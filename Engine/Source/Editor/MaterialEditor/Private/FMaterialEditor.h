@@ -33,7 +33,7 @@ namespace Durin::MaterialEditor
 	enum class EMaterialEditorMode : uint8 { Material, Function };
 	inline const FAssetEditorToolkitId MaterialFunctionWorkspaceType("MaterialFunctionEditor");
 
-	class FMaterialEditor final : public FBaseAssetToolkit
+	class FMaterialEditor final : public FBaseAssetToolkit, public IAssetEditorApplyBeforeClose
 	{
 	public:
 		auto GetLastOperationError() const -> std::string override { return ErrorMessage; }
@@ -55,6 +55,7 @@ namespace Durin::MaterialEditor
 		auto CreateReloadParticipant() -> std::shared_ptr<IObjectReplacementParticipant> override;
 		MATERIALEDITOR_API auto OnIsAssetDirty(const DObject& Object) const -> bool override;
 		auto OnRequestCloseAsset(DObject& Asset) -> EAssetEditorCloseResult override;
+		auto ApplyBeforeClose(DObject& Asset) -> bool override;
 		MATERIALEDITOR_API auto OnCanSaveActiveDocument() const -> bool override;
 		MATERIALEDITOR_API auto OnSaveActiveDocument() -> bool override;
 		MATERIALEDITOR_API auto OnCanUndo() const -> bool override;
@@ -72,6 +73,7 @@ namespace Durin::MaterialEditor
 
 	private:
 		friend struct FMaterialEditorTestAccess;
+		friend struct FMaterialEditingSessionTestAccess;
 		friend struct FMaterialGraphCanvasTestAccess;
 		friend struct FMaterialFunctionEditorTestAccess;
 		friend class FMaterialEditorReloadParticipant;
@@ -79,7 +81,9 @@ namespace Durin::MaterialEditor
 		auto ResetEditingSession(DMaterial& Source) -> bool;
 		auto ReleaseMaterialSession() -> void;
 		auto GetActiveMaterial() const -> DMaterialInterface*;
-		auto SaveMaterial() -> bool;
+		enum class EApplyMode : uint8 { Request, Wait, Replay, UpdatePending };
+		enum class EApplyResult : uint8 { Complete, Pending, Rejected };
+		auto ApplyDocument(EApplyMode ApplyMode) -> EApplyResult;
 		auto DrawDocument(std::string_view Resource, DMaterialInterface* Material) -> void;
 		auto DrawToolbar(DMaterialInterface* Material) -> void;
 		auto DrawPreferences(std::string& OutError) -> void;
@@ -100,8 +104,6 @@ namespace Durin::MaterialEditor
 		auto CancelCanvasInteraction() -> bool;
 		auto CaptureCanvasViewport() -> void;
 
-		auto ApplyFunction(bool bForce = false) -> bool;
-		auto SaveFunction() -> bool;
 		auto ResetFunctionSession(DMaterialFunction& Source) -> bool;
 		auto ReleaseFunctionSession() -> void;
 		auto RegisterUndo() -> void;
@@ -128,6 +130,7 @@ namespace Durin::MaterialEditor
 		std::array<char, 128> ParameterSearchText{};
 		std::string ErrorMessage;
 		FPropertyView PropertyView;
+		bool bExecutingApply = false;
 		bool bPendingLayoutReset = false;
 	};
 }

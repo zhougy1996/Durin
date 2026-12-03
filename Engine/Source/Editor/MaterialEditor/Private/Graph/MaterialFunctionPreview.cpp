@@ -1,22 +1,24 @@
-#include "Materials/MaterialFunctionValidation.h"
-#include "Materials/MaterialExpressionFunctionCall.h"
-#include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialExpressionMaterialAttributes.h"
-#include "Materials/MaterialExpressionVector.h"
-#include "Materials/MaterialExpressionConstant.h"
-#include "Materials/MaterialExpressionTextureParameter.h"
-#include "Materials/MaterialExpressionTextureSample.h"
-#include "Materials/Material.h"
 #include "MaterialFunctionPreview.h"
 #include "MaterialGraphEditInternals.h"
-#include "MaterialGraphCommands.h"
+
+#include "Asset/AssetCompilingManager.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialFunction.h"
+#include "Materials/MaterialFunctionValidation.h"
 
 namespace Durin::MaterialEditor
 {
 	struct FMaterialFunctionPreviewInvalidation::FState
 	{
 		TWeakObjectPtr<DMaterialFunctionInterface> Function;
+		TWeakObjectPtr<DMaterial> Preview;
 		bool bRequested = true;
+
+		auto RequestRefresh() -> void
+		{
+			bRequested = true;
+			if (auto* Material = Preview.Get()) FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Material);
+		}
 	};
 
 	FMaterialFunctionPreviewInvalidation::FMaterialFunctionPreviewInvalidation()
@@ -36,7 +38,7 @@ namespace Durin::MaterialEditor
 					// Conservative recovery for malformed excessive dependency closures.
 					if (Function == &Changed || Visited.size() > MaterialFunctionMaxDependencies)
 					{
-						Current->bRequested = true;
+						Current->RequestRefresh();
 						return;
 					}
 					for (const auto& Dependency : Function->GetFunctionDependencies()) Pending.push_back(Dependency.Get());
@@ -49,14 +51,15 @@ namespace Durin::MaterialEditor
 		GetMaterialFunctionChangedEvent().Remove(Handle);
 	}
 
-	auto FMaterialFunctionPreviewInvalidation::SetFunction(DMaterialFunctionInterface* Function) -> void
+	auto FMaterialFunctionPreviewInvalidation::SetFunction(DMaterialFunctionInterface* Function, DMaterial* Preview) -> void
 	{
-		if (State->Function.Get() == Function) return;
-		State->Function = Function;
+		if (State->Function.Get() == Function && State->Preview.Get() == Preview) return;
 		RequestRefresh();
+		State->Function = Function;
+		State->Preview = Preview;
 	}
 
-	auto FMaterialFunctionPreviewInvalidation::RequestRefresh() -> void { State->bRequested = true; }
+	auto FMaterialFunctionPreviewInvalidation::RequestRefresh() -> void { State->RequestRefresh(); }
 	auto FMaterialFunctionPreviewInvalidation::ConsumeRefreshRequest() -> bool
 	{
 		return std::exchange(State->bRequested, false);
@@ -66,107 +69,14 @@ namespace Durin::MaterialEditor
 		const FGuid& OutputId, DMaterial& Preview) -> FMaterialGraphCommandResult
 	{
 		using namespace GraphEditInternals;
-		using Type = EMaterialProgramValueType;
-		const auto& Signature = Function.GetFunctionSignature();
-		const auto Output = std::ranges::find(Signature.Outputs, OutputId, &FMaterialFunctionPort::Id);
-		if (Output == Signature.Outputs.end()) return RejectCommand("The preview output no longer exists.");
+		auto* Working = Cast<DMaterialFunction>(&Function);
+		if (!Working) return RejectCommand("The preview function has no editable expression graph.");
 		std::vector<FMaterialFunctionOwnerStamp> Closure;
-		const std::array<DMaterialFunctionInterface*, 1> Roots{&Function};
+		const std::array<DMaterialFunctionInterface*, 1> Roots{Working};
 		auto Validation = ValidateMaterialFunctionDependencies(Roots, Closure);
 		if (!Validation) return RejectCommand("The function cannot be previewed.", std::move(Validation.Diagnostics));
-		FMaterialExpressionCollection Candidate;
-		FMaterialRootInputs Root;
-		const auto Add = [&]<typename Expression>() -> Expression* {
-			auto* Value = NewObject<Expression>();
-			Value->Id = FGuid::NewGuid();
-			Candidate.Expressions.emplace_back(Value);
-			return Value;
-		};
-		std::array<FMaterialExpressionInput, static_cast<size_t>(Type::MaterialAttributes) + 1> RequiredValues;
-		auto* Call = Add.operator()<DMaterialExpressionFunctionCall>();
-		if (!Call->SetMaterialFunction(&Function)) return RejectCommand("The preview function is unavailable.");
-		for (const auto& Port : Signature.Inputs)
-			if (Port.bRequired)
-			{
-				if (static_cast<size_t>(Port.Type) >= RequiredValues.size())
-					return RejectCommand("The preview input type is unsupported.");
-				auto& Source = RequiredValues[static_cast<size_t>(Port.Type)];
-				if (!Source.IsConnected())
-				{
-					switch (Port.Type)
-					{
-					case Type::Float: Source = {Add.operator()<DMaterialExpressionScalarConstant>()}; break;
-					case Type::Float2: Source = {Add.operator()<DMaterialExpressionVector2Constant>()}; break;
-					case Type::Float3: Source = {Add.operator()<DMaterialExpressionVector3Constant>()}; break;
-					case Type::Float4: Source = {Add.operator()<DMaterialExpressionVector4Constant>()}; break;
-					case Type::TextureCube:
-					case Type::Texture2D:
-					{
-						auto* Texture = Add.operator()<DMaterialExpressionTextureParameter>();
-						Texture->Metadata.Id = FGuid::NewGuid();
-						Texture->Metadata.Name = "PreviewTexture";
-						Texture->DefaultValue.Dimension = Port.Type == Type::TextureCube ? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D;
-						Source = {Texture}; break;
-					}
-					case Type::MaterialAttributes:
-					{
-						auto* Surface = Add.operator()<DMaterialExpressionMakeMaterialAttributes>();
-						Source = {Surface}; break;
-					}
-					default: return RejectCommand("The preview input type is unsupported.");
-					}
-				}
-				const auto Binding = std::ranges::find(Call->FunctionInputs, Port.Id, &FMaterialExpressionFunctionInputBinding::InputId);
-				Binding->Input = Source;
-			}
-		FMaterialExpressionInput Value{Call, 0, OutputId};
-		FMaterialStaticProperties Properties;
-		if (Output->Type == Type::MaterialAttributes)
-		{
-			Root.bUseMaterialAttributes = true;
-			Root.Attributes = Value;
-		}
-		else
-		{
-			Properties.ShadingModel = EMaterialShadingModel::Unlit;
-			if (Output->Type == Type::Texture2D)
-			{
-				auto* Sample = Add.operator()<DMaterialExpressionTextureSample2D>();
-				Sample->Texture = Value; Value = {Sample};
-			}
-			if (Output->Type == Type::TextureCube)
-			{
-				auto* Sample = Add.operator()<DMaterialExpressionTextureSampleCube>();
-				Sample->Texture = Value; Value = {Sample};
-			}
-			if (Output->Type == Type::Float)
-			{
-				auto* Splat = Add.operator()<DMaterialExpressionSplat3>();
-				Splat->Input = Value; Value = {Splat};
-			}
-			else if (Output->Type == Type::Float2)
-			{
-				auto* X = Add.operator()<DMaterialExpressionComponentMask>(); X->Input = Value;
-				auto* Y = Add.operator()<DMaterialExpressionComponentMask>(); Y->Input = Value;
-				Y->SetChannels({false, true, false, false});
-				auto* Vector = Add.operator()<DMaterialExpressionMakeVector3>();
-				Vector->X = {X}; Vector->Y = {Y}; Vector->Z.SetConstant({0}); Value = {Vector};
-			}
-			else if (Output->Type != Type::Float3)
-			{
-				auto* Mask = Add.operator()<DMaterialExpressionComponentMask>();
-				Mask->Input = Value; Mask->SelectFirstComponents(EMaterialProgramValueType::Float3); Value = {Mask};
-			}
-			Root.Get(EMaterialProperty::MP_EmissiveColor).Connection = Value;
-		}
-		for (size_t Index = 0; Index < Candidate.Expressions.size(); ++Index)
-			SetNodeLayout(*Candidate.Expressions[Index], static_cast<int32>(Index % 4) * 320,
-				static_cast<int32>(Index / 4) * 240);
-
-		auto Result = CommitGraphEdit(Preview, {}, "Build Function Preview", Candidate, &Root);
-		if (Result)
-			if (const auto Applied = Preview.SetStaticProperties(Properties); !Applied)
-				return RejectCommand("The preview properties are invalid. " + Applied.error());
-		return Result;
+		if (const auto Configured = Preview.SetFunctionPreview(*Working, OutputId); !Configured)
+			return RejectCommand(Configured.error());
+		return {};
 	}
 }

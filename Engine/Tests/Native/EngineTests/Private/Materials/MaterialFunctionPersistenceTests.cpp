@@ -1,12 +1,15 @@
 #include "Editor/AssetEditorTestHost.h"
 #include "Editor/AssetEditorTestQueries.h"
 #include "Misc/UnifiedError.h"
+#include "Misc/FileHelper.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "FunctionPortTestFixture.h"
 #include "MaterialGraph.h"
 #include "MaterialFunctionTestSupport.h"
 #include "Toolkits/ToolkitManager.h"
 #include "Asset/PackageReload.h"
+#include "Asset/AssetCompilingManager.h"
+#include "AssetRegistry/Catalog.h"
 
 TEST(FMaterialFunctionPersistenceTests, WorkspaceSavesAndReloadsFunctionsAcrossOpenDocuments)
 {
@@ -168,6 +171,102 @@ namespace
 		std::shared_ptr<FAssetEditorToolkit> Toolkit;
 		std::string Resource;
 	};
+}
+
+TEST_F(FMaterialFunctionDocumentTests, PreviewRequestsRetireOnGraphEditAndDocumentClose)
+{
+	InitializeAssetCompilingManager();
+	auto& Session = Document();
+	TStrongObjectPtr<DMaterial> Preview(Cast<DMaterial>(Session.PreviewMaterial.Get()));
+	ASSERT_TRUE(Preview);
+	auto* Working = Session.Function();
+	const auto Output = Working->GetFunctionSignature().Outputs.front().Id;
+	const auto Compile = [&] {
+		ASSERT_TRUE(Session.PreviewInvalidation.ConsumeRefreshRequest());
+		ASSERT_TRUE(BuildMaterialFunctionPreview(*Working, Output, *Preview));
+		ASSERT_TRUE(Preview->CompileEdits());
+		EXPECT_EQ(Preview->GetMaterialCompileStatus().State, EMaterialCompileState::Running);
+	};
+
+	ASSERT_NO_FATAL_FAILURE(Compile());
+	ASSERT_TRUE(Rename(*Working, "Revised preview output"));
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	EXPECT_EQ(Preview->GetMaterialCompileStatus().State, EMaterialCompileState::Canceled);
+	EXPECT_FALSE(Preview->GetGameThreadShaderMap());
+
+	ASSERT_NO_FATAL_FAILURE(Compile());
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Preview);
+	ASSERT_TRUE(Preview->GetMaterialCompileStatus().IsCurrent());
+	ASSERT_TRUE(Preview->GetGameThreadShaderMap());
+	EXPECT_EQ(Preview->GetFunctionPreviewSource(), Working);
+	EXPECT_TRUE(Preview->GetExpressionCollection().Expressions.empty());
+
+	std::string Error;
+	ASSERT_TRUE(Session.Publish(Error)) << Error;
+	Session.PreviewInvalidation.RequestRefresh();
+	ASSERT_NO_FATAL_FAILURE(Compile());
+	const auto Resource = Preview->GetMaterialResource()->shared_from_this();
+	ASSERT_TRUE(Resource->HasPendingPreparation());
+	const auto Installed = Resource->GetGameThreadShaderMap();
+	ASSERT_TRUE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	EXPECT_FALSE(Preview);
+	EXPECT_FALSE(Resource->HasPendingPreparation());
+	EXPECT_EQ(Resource->Outcome, EMaterialCompileState::Canceled);
+	EXPECT_EQ(Resource->GetGameThreadShaderMap(), Installed);
+}
+
+TEST_F(FMaterialFunctionDocumentTests, ApplyAndClosePublishesWithoutSaving)
+{
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate(Source->GetPackage()->GetPackagePath(), Path));
+	const auto Data = FindPackageExact(Path);
+	ASSERT_TRUE(Data);
+	const auto SavedBytes = FFileHelper::LoadFileToArray(Data->PhysicalPath);
+	ASSERT_TRUE(SavedBytes);
+
+	ASSERT_TRUE(Rename(*Document().Function(), "Applied on close"));
+	EXPECT_NE(Source->GetFunctionSignature().Outputs.front().Name, "Applied on close");
+	ASSERT_EQ(Toolkit->RequestCloseAsset(*Source), EAssetEditorCloseResult::PendingConfirmation);
+	auto& Editors = *Host->GetAssetEditorSubsystem();
+	const auto Prompt = Editors.GetPendingClosePrompt();
+	ASSERT_TRUE(Prompt);
+	EXPECT_TRUE(Prompt->bCanApply);
+	ASSERT_EQ(Editors.ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Apply), EAssetEditorCloseResult::Closed);
+	EXPECT_FALSE(Editors.GetPendingClosePrompt());
+	EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
+	EXPECT_EQ(Source->GetFunctionSignature().Outputs.front().Name, "Applied on close");
+	EXPECT_TRUE(Source->GetPackage()->IsDirty());
+	const auto ClosedBytes = FFileHelper::LoadFileToArray(Data->PhysicalPath);
+	ASSERT_TRUE(ClosedBytes);
+	EXPECT_EQ(*ClosedBytes, *SavedBytes);
+}
+
+TEST_F(FMaterialFunctionDocumentTests, OpeningWorkingCopyPreservesMissingNestedCallBinding)
+{
+	ASSERT_TRUE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
+	TStrongObjectPtr<DMaterialFunction> Callee(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Source));
+	const auto Node = Graph->InsertFunctionCall(*Callee, 100, 200, false);
+	ASSERT_TRUE(Node);
+	auto* OriginalCall = Cast<DMaterialExpressionFunctionCall>((*Node)->GetMaterialExpression());
+	ASSERT_TRUE(OriginalCall);
+	ASSERT_FALSE(OriginalCall->FunctionInputs.empty());
+	OriginalCall->FunctionInputs.clear();
+	const FGuid CallId = OriginalCall->Id;
+
+	ASSERT_TRUE(Host->Open(Resource, Source->GetClass()->GetQualifiedName().ToString()));
+	Toolkit = Host->GetAssetEditorSubsystem()->GetActiveAssetToolkit();
+	ASSERT_TRUE(Toolkit);
+	auto& Session = Document();
+	auto* CopiedNode = Session.Graph->FindNode(CallId);
+	ASSERT_TRUE(CopiedNode);
+	auto* CopiedCall = Cast<DMaterialExpressionFunctionCall>(CopiedNode->GetMaterialExpression());
+	ASSERT_TRUE(CopiedCall);
+	EXPECT_TRUE(CopiedCall->FunctionInputs.empty());
+	EXPECT_EQ(CopiedCall->FunctionOutputs, OriginalCall->FunctionOutputs);
+	EXPECT_EQ(CopiedCall->GetOuter(), Session.Function());
+	EXPECT_FALSE(Session.IsDirty());
 }
 
 TEST_F(FMaterialFunctionDocumentTests, LayoutOnlyApplyPreservesExpressionsAndFunctionRevision)

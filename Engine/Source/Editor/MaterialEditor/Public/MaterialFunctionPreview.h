@@ -16,7 +16,7 @@ namespace Durin::MaterialEditor
 		MATERIALEDITOR_API ~FMaterialFunctionPreviewInvalidation();
 		FMaterialFunctionPreviewInvalidation(const FMaterialFunctionPreviewInvalidation&) = delete;
 		auto operator=(const FMaterialFunctionPreviewInvalidation&) -> FMaterialFunctionPreviewInvalidation& = delete;
-		MATERIALEDITOR_API auto SetFunction(DMaterialFunctionInterface* Function) -> void;
+		MATERIALEDITOR_API auto SetFunction(DMaterialFunctionInterface* Function, DMaterial* Preview = nullptr) -> void;
 		MATERIALEDITOR_API auto RequestRefresh() -> void;
 		MATERIALEDITOR_API auto ConsumeRefreshRequest() -> bool;
 	private:
@@ -25,8 +25,8 @@ namespace Durin::MaterialEditor
 		FDelegateHandle Handle;
 	};
 
-	// Builds an explicit transient root graph. Required inputs receive neutral
-	// preview values; optional inputs retain the function's declared defaults.
+	// Configures a transient material to capture directly from the function's
+	// expressions. Required inputs receive neutral preview values.
 	MATERIALEDITOR_API auto BuildMaterialFunctionPreview(DMaterialFunctionInterface& Function,
 		const FGuid& OutputId, DMaterial& Preview) -> FMaterialGraphCommandResult;
 }

@@ -190,12 +190,30 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA
+	auto DMaterial::ApplyMaterialGraph(const DMaterial& Draft) -> FMaterialProgramValidationResult
+	{
+		auto Properties = Draft.GetStaticProperties();
+		if (const auto Valid = ValidateMaterialConfiguration(Draft.Domain, Properties); !Valid)
+			return {.Diagnostics = {{.Message = Valid.error()}}};
+		Properties.GeometryUsage &= uint8(~4u);
+		std::vector<DMaterialExpression*> Expressions;
+		for (const auto& Expression : Draft.GetExpressionCollection().Expressions)
+			Expressions.push_back(Expression.Get());
+		return ReplaceMaterialGraph(Expressions, Draft.CaptureRootInputs(), {Draft.Domain, Properties}, Draft.GetRootPosition());
+	}
+
 	auto DMaterial::SetMaterialExpressions(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult
 	{
 		return SetMaterialExpressions(Expressions, CaptureRootInputs());
 	}
 
 	auto DMaterial::SetMaterialExpressions(std::span<DMaterialExpression* const> Expressions, FMaterialRootInputs Outputs) -> FMaterialProgramValidationResult
+	{
+		return ReplaceMaterialGraph(Expressions, std::move(Outputs), {Domain, StaticProperties}, GetRootPosition());
+	}
+
+	auto DMaterial::ReplaceMaterialGraph(std::span<DMaterialExpression* const> Expressions, FMaterialRootInputs Outputs,
+		const FMaterialConfiguration& Configuration, std::pair<int32, int32> RootPosition) -> FMaterialProgramValidationResult
 	{
 		check(IsInGameThread());
 		if (!GetEditorOnlyData()) return {.Diagnostics = {{.Message = "Material editor data is unavailable."}}};
@@ -206,14 +224,22 @@ namespace Durin
 		Result = DeriveExpressionParameterSchema(Candidate, Schema);
 		if (!Result) return Result;
 		FXxHash128 Code;
-		if (GetMaterialDomainInputProperties(Domain).empty()) return {.Diagnostics = {{.Message = "Unsupported material domain."}}};
+		if (GetMaterialDomainInputProperties(Configuration.Domain).empty()) return {.Diagnostics = {{.Message = "Unsupported material domain."}}};
 		Result = ValidateExpressionGraph(Candidate, Outputs, &Code);
 		if (!Result) return Result;
 		Result = Private::ReplaceOwnedExpressions(*this, GetEditorOnlyData()->ExpressionCollection, Expressions, &Outputs);
 		if (!Result) return Result;
+		const bool bDomainChanged = Domain != Configuration.Domain;
+		const bool bConfigurationChanged = bDomainChanged || StaticProperties != Configuration.Properties;
+		const bool bShaderChanged = Code != ObservedExpressionCode || bDomainChanged
+			|| CanonicalizeMaterialShaderProperties(StaticProperties) != CanonicalizeMaterialShaderProperties(Configuration.Properties);
+		// Commit every authored field before package, parameter, graph, or property listeners can run.
 		ApplyRootInputs(std::move(Outputs));
+		Domain = Configuration.Domain;
+		StaticProperties = Configuration.Properties;
+		if (bConfigurationChanged) PublishedConfiguration = Configuration;
+		std::tie(EditorX, EditorY) = RootPosition;
 		FObjectCacheContext Context;
-		const bool bShaderChanged = Code != ObservedExpressionCode;
 		ObservedExpressionCode = Code;
 		auto Advance = [](uint64& Revision) { Revision = Revision == std::numeric_limits<uint64>::max() ? 1 : Revision + 1; };
 		ParameterSchema = std::move(Schema);
@@ -225,7 +251,9 @@ namespace Durin
 			Private::FMaterialCompilationLifecycle::ScheduleEdit(*this, &Context);
 		}
 		MarkPackageDirty();
-		MarkRenderDataDirty(bShaderChanged ? EMaterialRenderDirtyFlags::ShaderMap : EMaterialRenderDirtyFlags::DynamicParameters, true, &Context);
+		auto DirtyFlags = bShaderChanged ? EMaterialRenderDirtyFlags::ShaderMap : EMaterialRenderDirtyFlags::DynamicParameters;
+		if (bConfigurationChanged) DirtyFlags |= EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState;
+		MarkRenderDataDirty(DirtyFlags, true, &Context);
 		GraphChanges.Publish(*this);
 		OnObjectPropertyChanged().Broadcast(*this, {});
 		return Result;

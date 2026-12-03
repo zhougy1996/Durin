@@ -24,11 +24,16 @@
 #include "DObject/Class.h"
 #include "DObject/Package.h"
 #include "Modules/ModuleManager.h"
+#include "Templates/GuardValue.h"
 
 namespace Durin
 {
 	namespace
 	{
+#if DURIN_WITH_EDITORONLY_DATA
+		thread_local const DPackage* MaterialWorkingPackage = nullptr;
+#endif
+
 		auto AdvanceRevision(uint64& Revision) -> void
 		{
 			Revision = Revision == std::numeric_limits<uint64>::max()
@@ -68,6 +73,15 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA
+	auto DMaterial::DuplicateForEditing(DPackage& WorkingPackage) const -> std::expected<DMaterial*, std::string>
+	{
+		const TGuardValue WorkingCopyScope(MaterialWorkingPackage, static_cast<const DPackage*>(&WorkingPackage));
+		const auto Copy = StaticDuplicateObjectEx({.SourceObject = this, .DestOuter = &WorkingPackage,
+			.DestName = GetFName(), .ApplyFlags = EObjectFlags::Transient});
+		if (!Copy) return std::unexpected(ToString(Copy.error()));
+		return static_cast<DMaterial*>(*Copy);
+	}
+
 	auto DMaterial::SetEditCompileMode(EMaterialEditCompileMode Mode) -> void
 	{
 		if (EditCompileMode == Mode) return;
@@ -366,8 +380,10 @@ namespace Durin
 			return;
 		}
 #if DURIN_WITH_EDITORONLY_DATA
-		for (const auto& Expression : GetEditorOnlyData()->ExpressionCollection.Expressions)
-			if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get())) Call->UpdateFromFunctionResource(false);
+		// An editor working copy starts with the source's exact stored call bindings.
+		if (GetConstructionPurpose() != EObjectConstructionPurpose::Duplication || !HasAnyObjectFlags(EObjectFlags::Transient))
+			for (const auto& Expression : GetEditorOnlyData()->ExpressionCollection.Expressions)
+				if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get())) Call->UpdateFromFunctionResource(false);
 		const auto SchemaValidation = DeriveExpressionParameterSchema(GetEditorOnlyData()->ExpressionCollection, ParameterSchema);
 		if (!SchemaValidation)
 		{
@@ -388,7 +404,8 @@ namespace Durin
 		}
 		CachedExpressionData.reset();
 		AdvanceRevision(MaterialProgramRevision);
-		RequestProgramCompile();
+		// The editor submits the first preview after the working graph and compile mode are ready.
+		if (!MaterialWorkingPackage || GetOuter() != MaterialWorkingPackage) RequestProgramCompile();
 		PublishMaterialRenderProxyState();
 		NotifyParameterChanges();
 		GraphChanges.Publish(*this);

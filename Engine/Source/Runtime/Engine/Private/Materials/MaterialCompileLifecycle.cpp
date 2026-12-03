@@ -208,6 +208,14 @@ namespace Durin
 			Resource->Compilation.reset();
 			if (Resource->RequestedInput != Material.CaptureCompilationInputStamp(*Resource)) return false;
 			Resource->bRequested = false;
+		#if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
+			if (const auto* Base = Cast<DMaterial>(&Material); Base && Base->GetFunctionPreviewOutput().IsValid()
+				&& Resource->CachedCompilerInput && !Resource->CachedCompilerInput->MatchesExpressionData(Material))
+			{
+				Resource->Outcome = EMaterialCompileState::Canceled;
+				return false;
+			}
+		#endif
 			auto& Status = *Resource;
 
 			Status.Outcome = Result.Outcome == EMaterialProgramStatus::Ok ? EMaterialCompileState::Ready

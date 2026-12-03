@@ -14,8 +14,10 @@ namespace Durin
 	auto DAssetEditorSubsystem::QueueClose(FAssetEditorToolkit& Toolkit, FObjectKey Asset, std::string Label) -> void
 	{
 		if (!Toolkit.IsEditorOpen() || FindPendingClose(Toolkit)) return;
+		const bool bCanApply = !Toolkit.IsReadOnly() && dynamic_cast<IAssetEditorApplyBeforeClose*>(&Toolkit);
 		PendingCloses.push_back(std::make_shared<FPendingClose>(FPendingClose{
-			.Prompt = {NextCloseRequest++, std::string(Toolkit.GetWindowId()), std::move(Label)},
+			.Prompt = {.RequestId = NextCloseRequest++, .WindowId = std::string(Toolkit.GetWindowId()),
+				.Label = std::move(Label), .bCanApply = bCanApply},
 			.Toolkit = Toolkit.weak_from_this(),
 			.WindowReason = Toolkit.ActiveCloseReason ? Toolkit.ActiveCloseReason
 				: Toolkit.GetEditingObjects().size() == 1 ? std::optional(EAssetEditorCloseReason::AssetEditorHostClosed) : std::nullopt,
@@ -36,6 +38,7 @@ namespace Durin
 		if (Found == PendingCloses.end()) return EAssetEditorCloseResult::Rejected;
 		const auto Request = *Found;
 		if (Request->bResolving || Request->bResume) return EAssetEditorCloseResult::Rejected;
+		if (Response == EAssetEditorCloseResponse::Apply && !Request->Prompt.bCanApply) return EAssetEditorCloseResult::Rejected;
 		const auto Toolkit = Request->Toolkit.lock();
 		if (!Toolkit || !Toolkit->IsEditorOpen())
 		{
@@ -51,6 +54,8 @@ namespace Durin
 		Request->bResolving = true;
 		DispatchEditorCallback([&] { Result = Toolkit->ResolveAssetClose(Request->Asset, Response); });
 		Request->bResolving = false;
+		if (Result == EAssetEditorCloseResult::PendingConfirmation && Response == EAssetEditorCloseResponse::Apply)
+			Request->Prompt.Error = Toolkit->GetLastOperationError();
 		if (Result == EAssetEditorCloseResult::Closed && Request->WindowReason && Toolkit->IsEditorOpen())
 			Request->bResume = true;
 		else if (Result != EAssetEditorCloseResult::PendingConfirmation || !Toolkit->IsEditorOpen())

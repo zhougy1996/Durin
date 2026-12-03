@@ -26,6 +26,8 @@ namespace Durin
 		uint64 RequestId = 0;
 		std::string WindowId;
 		std::string Label;
+		bool bCanApply = false;
+		std::string Error;
 	};
 
 	// Tracks asset/editor associations per Editor host, independently of the main frame.

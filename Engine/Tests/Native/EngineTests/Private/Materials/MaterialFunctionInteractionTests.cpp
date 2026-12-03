@@ -5,20 +5,27 @@
 #include "FunctionPortTestFixture.h"
 #include "MaterialFunctionTestSupport.h"
 
-TEST(FMaterialFunctionInteractionTests, PreviewWrappersCompileEveryOutputTypeWithoutChangingTheFunction)
+TEST(FMaterialFunctionInteractionTests, PreviewSnapshotsCompileEveryOutputTypeWithoutChangingTheFunction)
 {
 	using namespace Durin;
 	using namespace Durin::MaterialEditor;
 	InitializeDObjectSystem();
 	FScopedOfflinePreparation Offline;
 	auto* Function = NewObject<DMaterialFunction>();
-	auto* Preview = NewObject<DMaterial>();
+	auto* Preview = NewObject<DMaterial>(DMaterial::StaticClass(), GetTransientPackage(), NAME_None, EObjectFlags::Transient);
 	Preview->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	for (uint32 Index = 0; Index <= static_cast<uint32>(EMaterialProgramValueType::MaterialAttributes); ++Index)
+	constexpr auto LastOutputType = static_cast<uint32>(EMaterialProgramValueType::MaterialAttributes);
+	for (uint32 Index = 0; Index <= LastOutputType + 1; ++Index)
 	{
-		const auto Type = static_cast<EMaterialProgramValueType>(Index);
+		const bool bNormalFallback = Index > LastOutputType;
+		const auto Type = bNormalFallback ? EMaterialProgramValueType::Texture2D : static_cast<EMaterialProgramValueType>(Index);
 		auto Input = FunctionPort(1, Type, "Input");
-		Input.bRequired = true;
+		Input.bRequired = !bNormalFallback;
+		if (bNormalFallback)
+		{
+			Input.Default.Kind = EMaterialFunctionDefaultKind::Texture;
+			Input.Default.TextureFallback = EMaterialTextureFallback::FlatRGNormal;
+		}
 		const auto Output = FunctionPort(2, Type, "Output");
 		const FMaterialFunctionSignature Signature{{Input}, {Output}};
 		auto* InputExpression = NewObject<DMaterialExpressionFunctionInput>();
@@ -30,28 +37,30 @@ TEST(FMaterialFunctionInteractionTests, PreviewWrappersCompileEveryOutputTypeWit
 		const auto Revision = Function->GetFunctionRevision();
 		const auto Built = BuildMaterialFunctionPreview(*Function, Output.Id, *Preview);
 		ASSERT_TRUE(Built) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Built);
-		const auto Roots = Preview->CaptureRootInputs();
-		if (Type == EMaterialProgramValueType::MaterialAttributes)
-		{
-			EXPECT_TRUE(Roots.bUseMaterialAttributes);
-			EXPECT_EQ(Roots.Attributes.GetOutputId(), Output.Id);
-		}
-		else
-		{
-			EXPECT_TRUE(Roots.Get(EMaterialProperty::MP_EmissiveColor).Connection.IsConnected());
-		}
+		EXPECT_TRUE(Preview->GetExpressionCollection().Expressions.empty());
+		EXPECT_EQ(Preview->GetFunctionPreviewSource(), Function);
+		EXPECT_EQ(Preview->GetFunctionPreviewOutput(), Output.Id);
+		for (const auto& Expression : SourceExpressions) EXPECT_EQ(Expression->GetOuter(), Function);
 		ASSERT_TRUE(Preview->CompileEdits()) << "type " << Index << ": " << FormatMaterialProgramDiagnostics(Preview->GetMaterialCompileDiagnostics());
 		ASSERT_TRUE(Preview->GetGameThreadShaderMap());
+		if (bNormalFallback)
+		{
+			const auto& Captured = Preview->GetMaterialResource()->AcceptedGraphInput;
+			ASSERT_TRUE(Captured);
+			const auto& Root = Captured->IR.GetAttribute(EMaterialProperty::MP_EmissiveColor);
+			ASSERT_TRUE(Root.bExpression);
+			EXPECT_TRUE(MIR::Matches(Captured->IR.Nodes.at(Root.ExpressionIndex).GetInstruction(), MIR::EOperator::DecodeNormalRG));
+		}
 		EXPECT_EQ(Function->GetFunctionSignature(), Signature);
 		EXPECT_EQ(Function->GetExpressionCollection().Expressions, SourceExpressions);
 		EXPECT_EQ(Function->GetFunctionRevision(), Revision);
 	}
-	const auto BeforeOutputs = Preview->CaptureRootInputs();
+	const auto BeforeOutput = Preview->GetFunctionPreviewOutput();
 	const auto Accepted = Preview->GetGameThreadShaderMap();
 	const auto Missing = BuildMaterialFunctionPreview(*Function, FGuid::NewGuid(), *Preview);
 	ASSERT_FALSE(Missing);
 	EXPECT_FALSE(Missing.Message.empty());
-	EXPECT_EQ(Preview->CaptureRootInputs(), BeforeOutputs);
+	EXPECT_EQ(Preview->GetFunctionPreviewOutput(), BeforeOutput);
 	EXPECT_EQ(Preview->GetGameThreadShaderMap(), Accepted);
 	ASSERT_TRUE(BuildMaterialFunctionPreview(*Function, Function->GetFunctionSignature().Outputs.front().Id, *Preview));
 	MarkAsGarbage(Preview); MarkAsGarbage(Function); CollectGarbage(Durin::EObjectFlags::Standalone);

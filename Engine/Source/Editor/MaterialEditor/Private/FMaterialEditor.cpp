@@ -34,6 +34,7 @@
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialInstance.h"
 #include "Math/Color.h"
+#include "Templates/GuardValue.h"
 #include "MonaImGui.h"
 #include "Widgets/MonaImGuiPropertyTable.h"
 #include "Widgets/MonaImGuiWidgets.h"
@@ -208,7 +209,7 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::OnDiscardAsset(DObject& Object) -> bool
 	{
-		if (!RequestDeactivate()) return false;
+		if (bExecutingApply || !RequestDeactivate()) return false;
 		if (Mode == EMaterialEditorMode::Function)
 		{
 			auto* Source = Cast<DMaterialFunction>(&Object);
@@ -243,11 +244,17 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::OnRequestCloseAsset(DObject& Asset) -> EAssetEditorCloseResult
 	{
+		if (bExecutingApply) return EAssetEditorCloseResult::Rejected;
 		const auto Result = FBaseAssetToolkit::OnRequestCloseAsset(Asset);
 		if (Result != EAssetEditorCloseResult::Closed || IsReadOnly()) return Result;
 		const bool HasDraft = Mode == EMaterialEditorMode::Function ? FunctionSession && FunctionSession->IsDirty()
 			: EditingSession && EditingSession->HasUnappliedChanges();
 		return HasDraft ? EAssetEditorCloseResult::PendingConfirmation : EAssetEditorCloseResult::Closed;
+	}
+
+	auto FMaterialEditor::ApplyBeforeClose(DObject& Asset) -> bool
+	{
+		return GetActiveAsset() == &Asset && ApplyDocument(EApplyMode::Wait) == EApplyResult::Complete;
 	}
 
 	auto FMaterialEditor::OnIsAssetDirty(const DObject&) const -> bool
@@ -266,7 +273,10 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::OnSaveActiveDocument() -> bool
 	{
-		return Mode == EMaterialEditorMode::Function ? SaveFunction() : SaveMaterial();
+		const TStrongObjectPtr<DObject> Source(GetActiveAsset());
+		if (!Source || ApplyDocument(EApplyMode::Wait) != EApplyResult::Complete || GetActiveAsset() != Source.Get())
+			return false;
+		return EditorSession.Save(Source.Get(), {}, [this](std::string Message) { SetError(std::move(Message)); });
 	}
 
 	auto FMaterialEditor::OnDrawToolkit(bool bActive) -> bool
@@ -279,12 +289,7 @@ namespace Durin::MaterialEditor
 			CloseWindow(EAssetEditorCloseReason::AssetUnloadingOrInvalid);
 			return false;
 		}
-		if (Session)
-		{
-			std::string Error;
-			Session->Tick(Error);
-			if (!Error.empty()) SetError(std::move(Error));
-		}
+		if (Session && Session->IsApplyPending()) ApplyDocument(EApplyMode::UpdatePending);
 		if (!IsEditorOpen() || !Session || Session != EditingSession || !GetActiveMaterial()) return false;
 		return DrawAssetTabs(Workspace::RootKey,
 			[&](DObject& Source) {
@@ -346,23 +351,42 @@ namespace Durin::MaterialEditor
 		return EditingSession ? EditingSession->GetWorkingMaterial() : nullptr;
 	}
 
-	auto FMaterialEditor::SaveMaterial() -> bool
+	auto FMaterialEditor::ApplyDocument(EApplyMode ApplyMode) -> EApplyResult
 	{
-		const auto Session = EditingSession;
-		if (!FinishActivePropertyEdit(false) || !CancelCanvasInteraction()
-			|| !IsEditorOpen() || EditingSession != Session) return false;
-		auto* Source = Session ? Session->GetSourceMaterial() : nullptr;
-		if (Session)
+		if (!IsEditorOpen() || IsReadOnly() || bExecutingApply) return EApplyResult::Rejected;
+		const auto Material = EditingSession;
+		const auto Function = FunctionSession;
+		const FObjectKey Source(GetActiveAsset());
+		const auto IsCurrent = [&] {
+			return IsEditorOpen() && EditingSession == Material && FunctionSession == Function
+				&& FObjectKey(GetActiveAsset()) == Source;
+		};
+		if (!GetActiveAsset() || (!Material && !Function)) return EApplyResult::Rejected;
+		const TGuardValue Applying(bExecutingApply, true);
+		if (ApplyMode == EApplyMode::Request || ApplyMode == EApplyMode::Wait)
 		{
-			std::string Error;
-			if (!Session->FinishAndApply(Error))
+			const bool bReady = Function ? Function->Canvas->FinishDetailsEdit(false) && RequestDeactivate()
+				: FinishActivePropertyEdit(false) && CancelCanvasInteraction();
+			if (!IsCurrent()) return EApplyResult::Rejected;
+			if (!bReady)
 			{
-				SetError(std::move(Error));
-				return false;
+				SetError("Finish the active edit before applying the document.");
+				return EApplyResult::Rejected;
 			}
-			if (!IsEditorOpen() || EditingSession != Session || Session->GetSourceMaterial() != Source) return false;
 		}
-		return EditorSession.Save(Source, {}, [this](std::string Message) { SetError(std::move(Message)); });
+		std::string Error;
+		bool bSucceeded = true;
+		if (Function) bSucceeded = Function->Publish(Error, ApplyMode == EApplyMode::Replay);
+		else if (ApplyMode == EApplyMode::UpdatePending) Material->Tick(Error);
+		else if (ApplyMode == EApplyMode::Request) bSucceeded = Material->RequestApply(Error);
+		else bSucceeded = Material->FinishAndApply(Error);
+		if (!IsCurrent()) return EApplyResult::Rejected;
+		if (!bSucceeded || !Error.empty())
+		{
+			SetError(Error.empty() ? "The document could not be applied." : std::move(Error));
+			return EApplyResult::Rejected;
+		}
+		return Material && Material->IsApplyPending() ? EApplyResult::Pending : EApplyResult::Complete;
 	}
 
 	auto FMaterialEditor::OnCanUndo() const -> bool
@@ -387,12 +411,14 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::OnUndo() -> bool
 	{
+		if (bExecutingApply) return false;
 		if (Mode == EMaterialEditorMode::Function && !RequestDeactivate()) return false;
 		return EditorSession.Undo();
 	}
 
 	auto FMaterialEditor::OnRedo() -> bool
 	{
+		if (bExecutingApply) return false;
 		if (Mode == EMaterialEditorMode::Function && !RequestDeactivate()) return false;
 		return EditorSession.Redo();
 	}
@@ -414,7 +440,7 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::DrawToolbar(DMaterialInterface* Material) -> void
 	{
-		if (ImGui::Button("Save")) SaveMaterial();
+		if (ImGui::Button("Save")) SaveActiveDocument();
 		if (!IsEditorOpen()) return;
 		ImGui::SameLine();
 		if (Material)
@@ -425,15 +451,7 @@ namespace Durin::MaterialEditor
 				if (Session)
 				{
 					ImGui::BeginDisabled(!Session->HasUnappliedChanges() || Session->IsApplyPending());
-					if (ImGui::Button(Session->IsApplyPending() ? "Applying..." : "Apply")
-						&& FinishActivePropertyEdit(false))
-					{
-						if (CancelCanvasInteraction() && IsEditorOpen() && EditingSession == Session)
-						{
-							std::string Error;
-							if (!Session->RequestApply(Error)) SetError(std::move(Error));
-						}
-					}
+					if (ImGui::Button(Session->IsApplyPending() ? "Applying..." : "Apply")) ApplyDocument(EApplyMode::Request);
 					ImGui::EndDisabled();
 					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Apply the preview changes to the source material and scene.");
 					ImGui::SameLine();

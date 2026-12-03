@@ -1457,8 +1457,17 @@ TEST(FMaterialGraphPersistenceTests, WorkingCopyAppliesDomainAndModelAcrossSaveA
 		{
 			Tests::FTestEditorTransactorOwner Transactions;
 			FMaterialEditingSession Session; std::string Error;
+			const auto SourceRequest = Source->GetMaterialCompileDebugInfo().RequestId;
 			ASSERT_TRUE(Session.Initialize(*Source,EMaterialEditCompileMode::Manual,Error)) << Error;
 			auto* Draft=Session.GetWorkingMaterial(); ASSERT_TRUE(Draft);
+			EXPECT_NE(Draft->GetPackage(), Source->GetPackage());
+			EXPECT_EQ(Draft->GetStateId(), Source->GetStateId());
+			EXPECT_EQ(CaptureMaterialOutputBindings(*Draft), CaptureMaterialOutputBindings(*Source));
+			EXPECT_EQ(Draft->GetEditCompileMode(), EMaterialEditCompileMode::Manual);
+			EXPECT_EQ(Draft->GetMaterialCompileDebugInfo().RequestId, 1u);
+			EXPECT_EQ(Source->GetMaterialCompileDebugInfo().RequestId, SourceRequest);
+			ASSERT_TRUE(Draft->GetGameThreadShaderMap());
+			EXPECT_EQ(Draft->GetGameThreadShaderMap()->GetCompilationOutput().Domain, OriginalDomain);
 			EXPECT_EQ(Draft->GetDomain(),OriginalDomain); EXPECT_EQ(Draft->GetStaticProperties(),OriginalProperties); EXPECT_FALSE(Session.HasUnappliedChanges());
 			ASSERT_TRUE(MaterialEditing::SetConfiguration(*Draft, Configuration)); EXPECT_TRUE(Session.HasUnappliedChanges());
 			EXPECT_EQ(Source->GetDomain(),OriginalDomain); EXPECT_EQ(Source->GetStaticProperties(),OriginalProperties); EXPECT_FALSE(Source->GetPackage()->IsDirty());

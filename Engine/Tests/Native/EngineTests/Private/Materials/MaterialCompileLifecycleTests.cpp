@@ -408,6 +408,36 @@ namespace
 	};
 }
 
+TEST_F(FMaterialAsyncCompileTests, FunctionPreviewRejectsResultsFromAnOlderSnapshot)
+{
+	using namespace Durin;
+	auto* Function = MakeObject<DMaterialFunction>("FunctionPreviewSnapshotSource");
+	auto* Preview = MakeObject<DMaterial>("FunctionPreviewSnapshotMaterial");
+	Preview->SetFlags(EObjectFlags::Transient);
+	auto* Constant = MakeObject<DMaterialExpressionScalarConstant>("FunctionPreviewSnapshotValue");
+	Constant->Id = FGuid::NewGuid();
+	Constant->Value = .165f;
+	auto* Output = MakeObject<DMaterialExpressionFunctionOutput>("FunctionPreviewSnapshotOutput");
+	Output->Id = FGuid::NewGuid();
+	Output->Port = {.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float, .Name = "Value"};
+	Output->Source = {Constant};
+	const std::array<DMaterialExpression*, 2> Expressions{Constant, Output};
+	ASSERT_TRUE(Function->SetFunctionExpressions(Expressions));
+	ASSERT_TRUE(Preview->SetFunctionPreview(*Function, Output->Port.Id));
+	ASSERT_TRUE(Preview->CompileEdits());
+	ASSERT_EQ(Preview->GetMaterialCompileStatus().State, EMaterialCompileState::Running);
+
+	Constant->Value = .735f;
+	ASSERT_TRUE(Function->SetFunctionExpressions(Expressions));
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Preview);
+	EXPECT_EQ(Preview->GetMaterialCompileStatus().State, EMaterialCompileState::Canceled);
+	EXPECT_FALSE(Preview->GetGameThreadShaderMap());
+
+	ASSERT_TRUE(Preview->CompileEdits());
+	ASSERT_TRUE(WaitForMaterialCompile(*Preview));
+	EXPECT_TRUE(Preview->GetGameThreadShaderMap());
+}
+
 TEST_F(FMaterialAsyncCompileTests, RetainedRequestTracksShaderAndVertexFactoryRegistrations)
 {
 	using namespace Durin;

@@ -46,8 +46,9 @@ namespace Durin
 		if (!IsTemplateObject() && !StateId.IsValid()) StateId = GetLegacyMaterialStateId(*this);
 		bSignatureCached = false;
 #if DURIN_WITH_EDITORONLY_DATA
-		for (const auto& Expression : GetExpressionCollection().Expressions)
-			if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get())) Call->UpdateFromFunctionResource(false);
+		if (GetConstructionPurpose() != EObjectConstructionPurpose::Duplication || !HasAnyObjectFlags(EObjectFlags::Transient))
+			for (const auto& Expression : GetExpressionCollection().Expressions)
+				if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get())) Call->UpdateFromFunctionResource(false);
 		GraphChanges.Publish(*this);
 #endif
 	}

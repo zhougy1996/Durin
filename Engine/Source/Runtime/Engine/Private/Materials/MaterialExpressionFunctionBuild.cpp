@@ -182,7 +182,13 @@ namespace Durin
 				return Fail("Function binding does not satisfy its evaluation stage constraint.", PortId);
 			return Bound->second;
 		}
-		if (Port->bRequired) return Fail("Required function input has no binding.");
+		if (Port->bRequired)
+		{
+			if (!bFunctionPreview) return Fail("Required function input has no binding.");
+			const auto Value = FunctionPreviewInput(Port->Type);
+			BoundInputs.emplace(PortId, Value);
+			return Value;
+		}
 		if (PortStack.size() >= MaterialFunctionMaxInputs || std::ranges::contains(PortStack, PortId))
 			return Fail("Function input defaults contain a cycle.");
 		PortStack.push_back(PortId);

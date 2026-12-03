@@ -5,6 +5,7 @@
 #include "Materials/MaterialExpressionIO.h"
 
 #include "Asset/BulkData.h"
+#include "DObject/WeakObjectPtr.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Materials/MaterialProgramTypes.h"
@@ -16,6 +17,7 @@
 namespace Durin
 {
 	class DTexture;
+	class DMaterialFunction;
 	class IObjectReplacementParticipant;
 	struct FMaterialConfiguration
 	{
@@ -113,6 +115,8 @@ namespace Durin
 		auto GetStateId() const -> FGuid { return StateId; }
 		ENGINE_API auto SetMaterialConfiguration(const FMaterialConfiguration& Configuration) -> FMaterialProgramValidationResult;
 #if DURIN_WITH_EDITORONLY_DATA
+		ENGINE_API auto DuplicateForEditing(DPackage& WorkingPackage) const -> std::expected<DMaterial*, std::string>;
+		[[nodiscard]] ENGINE_API auto ApplyMaterialGraph(const DMaterial& Draft) -> FMaterialProgramValidationResult;
 		[[nodiscard]] ENGINE_API auto SetMaterialExpressions(std::span<DMaterialExpression* const> Expressions) -> FMaterialProgramValidationResult;
 		[[nodiscard]] ENGINE_API auto SetMaterialExpressions(std::span<DMaterialExpression* const> Expressions,
 			FMaterialRootInputs Outputs) -> FMaterialProgramValidationResult;
@@ -161,6 +165,10 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto SetParameterValueEditorOnly(const FName& ParameterName, const FMaterialParameterMetadata& Meta) -> bool;
 		auto GetGraphChanges() -> FMaterialGraphChangeSource& { return GraphChanges; }
+		// Transient preview configuration. The working function retains its expressions.
+		ENGINE_API auto SetFunctionPreview(DMaterialFunction& Function, FGuid Output) -> std::expected<void, std::string>;
+		ENGINE_API auto GetFunctionPreviewSource() const -> DMaterialFunction*;
+		auto GetFunctionPreviewOutput() const -> FGuid { return FunctionPreviewOutput; }
 #endif
 
 	private:
@@ -171,6 +179,8 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		auto GetEditorOnlyDataClass() const -> DClass* override { return DMaterialEditorOnlyData::StaticClass(); }
 		mutable std::shared_ptr<const FMaterialCachedExpressionData> CachedExpressionData;
+		TWeakObjectPtr<DMaterialFunction> FunctionPreviewSource;
+		FGuid FunctionPreviewOutput;
 		FMaterialGraphChangeSource GraphChanges;
 		uint64 LastGraphReplayOperation = 0;
 		// The last published configuration survives reflected transaction loads.
@@ -192,6 +202,8 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		static void VisitNumericField(auto& Owner, EMaterialProperty Property, auto&& Visit);
 		auto ApplyRootInputs(FMaterialRootInputs Inputs) -> void;
+		auto ReplaceMaterialGraph(std::span<DMaterialExpression* const> Expressions, FMaterialRootInputs Outputs,
+			const FMaterialConfiguration& Configuration, std::pair<int32, int32> RootPosition) -> FMaterialProgramValidationResult;
 
 		DPROPERTY(EditorOnly)
 		bool bUseMaterialAttributes = false;

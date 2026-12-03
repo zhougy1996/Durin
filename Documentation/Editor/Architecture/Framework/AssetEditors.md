@@ -117,7 +117,8 @@ asset association indexes before broadcasting replacement associations.
 ## Methods, Close Policy, And Hosts
 
 `CloseWindow` requests permission through `OnRequestClose`, whose default asks the Toolkit to close each edited asset. Dirty assets
-request Save, Discard, or Cancel. A veto or pending confirmation keeps the editor open.
+request Save, Discard, or Cancel. Toolkits that support in-memory publication
+also offer Apply and Close. A veto or pending confirmation keeps the editor open.
 `FToolkitManager::CloseToolkit` commits closing in this order:
 
 1. Mark closed and invoke the Toolkit's asset and window close hooks.
@@ -152,7 +153,7 @@ asset tabs.
 
 The asset editor subsystem owns one pending close per Toolkit and orders
 confirmations by arrival. MainFrame presents the oldest prompt and submits its
-decision using the request identity. Failed Save or Discard retains the same
+decision using the request identity. Failed Save, Apply, or Discard retains the same
 request. Cancellation withdraws the request and cancels an enclosing MainFrame
 exit or restart. A confirmed window close resumes through the Toolkit on the
 next admitted Editor tick. Closing a grouped editor's last asset also retires

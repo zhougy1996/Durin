@@ -39,6 +39,7 @@ namespace Durin
 		Save,
 		Discard,
 		Cancel,
+		Apply,
 	};
 
 }

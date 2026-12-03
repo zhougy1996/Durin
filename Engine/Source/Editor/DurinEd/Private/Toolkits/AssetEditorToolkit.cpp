@@ -266,8 +266,20 @@ namespace Durin
 		auto* Existing = Key.ResolveObjectPtr();
 		if (!Existing || !HasEditingObject(*Existing)) return EAssetEditorCloseResult::Rejected;
 		const std::string Resource = Existing->GetObjectPath();
-		const bool bResolved = Response == EAssetEditorCloseResponse::Save
-			? SaveAsset(*Existing) : DiscardAsset(*Existing);
+		bool bResolved = false;
+		switch (Response)
+		{
+		case EAssetEditorCloseResponse::Save: bResolved = SaveAsset(*Existing); break;
+		case EAssetEditorCloseResponse::Discard: bResolved = DiscardAsset(*Existing); break;
+		case EAssetEditorCloseResponse::Apply:
+		{
+			auto* Apply = dynamic_cast<IAssetEditorApplyBeforeClose*>(this);
+			if (!Apply || IsReadOnly()) return EAssetEditorCloseResult::Rejected;
+			bResolved = ExecuteEditorCommand([&] { return Apply->ApplyBeforeClose(*Existing); });
+			break;
+		}
+		default: return EAssetEditorCloseResult::Rejected;
+		}
 		if (IsClosed()) return EAssetEditorCloseResult::Closed;
 		if (!IsEditorOpen()) return EAssetEditorCloseResult::Rejected;
 		if (!bResolved) return EAssetEditorCloseResult::PendingConfirmation;

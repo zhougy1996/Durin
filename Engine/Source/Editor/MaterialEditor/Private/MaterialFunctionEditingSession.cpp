@@ -1,14 +1,13 @@
 #include "MaterialFunctionEditingSession.h"
+#include "MaterialEditingWorkingPackage.h"
 #include "MaterialGraph.h"
 #include "Materials/MaterialExpression.h"
 
 #include "DObject/Archive.h"
 #include "DObject/Class.h"
-#include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialFunctionValidation.h"
-#include "Misc/MountPaths.h"
 
 namespace Durin::MaterialEditor
 {
@@ -31,15 +30,11 @@ namespace Durin::MaterialEditor
 		if (!Original.GetPackage()) { Error = "A function document requires a source package."; return false; }
 		Source = &Original;
 		RefreshSourceRevision();
-		const auto Mount = FMountPaths::FindMountForVirtualPath(Original.GetPackage()->GetPackagePath());
-		if (!Mount) { Error = ToString(Mount.error()); return false; }
-		FPackagePath Path;
-		if (const auto Result = FPackagePath::TryCreateWithDiagnostic(std::format("{}__FunctionEditorPreview/{}",
-			Mount->Mount->VirtualRoot, FGuid::NewGuid().ToString()), Path); !Result)
-		{ Error = ToString(Result.error()); return false; }
-		WorkingPackage = NewObject<DPackage>(nullptr, FName(Path.GetView()), EObjectFlags::Transient);
-		WorkingPackage->InitializeAssetPackage(Path);
-		const auto Copy = DuplicateObject(&Original, WorkingPackage.Get(), Original.GetFName());
+		auto Package = CreateWorkingPackage(*Original.GetPackage(), "__FunctionEditorPreview");
+		if (!Package) { Error = std::move(Package.error()); return false; }
+		WorkingPackage = std::move(*Package);
+		const auto Copy = StaticDuplicateObjectEx({.SourceObject = &Original, .DestOuter = WorkingPackage.Get(),
+			.DestName = Original.GetFName(), .ApplyFlags = EObjectFlags::Transient});
 		if (!Copy) { Error = ToString(Copy.error()); return false; }
 		Working = Cast<DMaterialFunction>(Copy.value());
 		Working->ClearFlags(EObjectFlags::Standalone | EObjectFlags::Public);

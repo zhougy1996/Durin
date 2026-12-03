@@ -83,12 +83,16 @@ labels onto the current source expressions and preserves their identity. It does
 not request a compile or advance the material or function semantic revision.
 
 The working package's native transaction state tracks unapplied edits to domain,
-static properties, expression children, roots and presentation. Initialization
-installs the complete configuration before copying the graph, so PostProcess scene
-reads compile in their own domain. A domain-only change also advances the source
-revision when published. Apply validates domain/model/blend admission, copies the current
-graph and complete configuration in a graph-notification batch, and compiles the
-resulting source generation. Save then persists that source; reopening reconstructs
+static properties, expression children, roots and presentation. Material and
+function working copies preserve their stored function call bindings. Duplication
+validates the complete authored graph before `PostLoad` restores derived state.
+The material session submits the first preview compile after it sets the compile
+mode and prepares the editing graph. Ordinary asset loading still submits its
+initial compilation from `PostLoad`.
+A domain-only change also advances the source revision when published.
+Apply validates domain/model/blend admission, copies the current
+graph, configuration and root position before notifying source observers, and
+compiles the resulting source generation. Save then persists that source. Reopening reconstructs
 the same domain, model, retained roots and selected shader contract. Preview and
 source do not share mutable expression children.
 
@@ -164,15 +168,15 @@ opens a dedicated `FMaterialInstanceEditor` Toolkit for its live parameter and
 rendering overrides. The instance editor links to its parent for graph editing.
 Ordinary multi-selection opens one Toolkit per asset. Requests to group more
 than one asset from these families are rejected before opening any editor.
-`FMaterialEditingSession` strongly owns the working material and its unique
-transient package under the source mount. The transient material is not a
+`FMaterialEditingSession` strongly owns a duplicate of the source material in a
+unique transient working package under the source mount. Material and function
+sessions share working-package creation. The transient material is not a
 top-level asset export. That package supplies isolated transaction revisions;
-the source asset supplies the Toolkit's resource identity. Undo/Redo edits the
-working copy, including after Apply, and does not implicitly republish to the
-source. Successful Apply clears the working package dirty bit
+the source asset supplies the Toolkit's resource identity. Successful Apply
+clears the working package dirty bit
 and leaves the source dirty until Save. A draft edited during Apply remains
-dirty. Closing or resetting the working copy forgets its transaction records
-and cancels its compile jobs before retirement.
+dirty. Closing or resetting the editor retires the working copy and cancels its
+compile jobs.
 
 Each `FMaterialFunctionEditingSession` owns a transient duplicate of the source
 function and its working package, canvas, and derived preview. The session
@@ -180,8 +184,11 @@ also retains the source while it is open. Graph,
 port and layout edits affect only the draft; ordinary source-package saves and
 dependent materials cannot observe them. The editor also compares the draft to the applied source when Undo restores a clean working package. Source-package disk dirtiness does not set
 the function Toolkit's unapplied marker or require a second close confirmation.
-The derived preview uses a separate transient package so preview compilation and
-presentation mutations cannot dirty the editable draft.
+The derived preview uses a separate transient package. On the owning thread it
+captures the selected output directly from the working function's expressions.
+The function owns its expressions throughout capture, and workers consume the
+detached compiler input. Semantic edits and output changes cancel obsolete
+preview requests. Closing the document retires the preview and cancels its work.
 
 Function Apply checks source function and graph revisions for external
 conflicts, validates the prospective dependency closure (including recursion
@@ -201,10 +208,16 @@ Dependent graphs receive function changes through their existing subscriptions.
 See [graph transactions](MaterialGraphOperations.md#transactions-and-gestures)
 for command recording and gesture completion.
 
-Following UE's material-function editor, successful Undo/Redo republishes each
-function session touched by that transaction, including after Apply. The toolkit
-uses existing transaction notifications, so history replay from another toolkit
-also updates affected functions without applying unrelated dirty drafts.
+After Undo/Redo restores a working graph, the toolkit applies the restored state
+to its source. This also applies after a prior Apply and when another toolkit
+initiates the replay. Publication is restricted to current working packages
+affected by the transaction. Material graph changes wait for a successful
+compile, and layout-only changes use the presentation path.
+
+The toolbar, Save, history replay, and Apply and Close share the toolkit's Apply
+entry point. Save persists the source package after Apply succeeds. Apply and
+Close publishes to the in-memory source and closes the editor, leaving the
+source package dirty. A failed Apply keeps the draft and close confirmation open.
 
 Function Discard drops only the draft and recreates it from the current in-memory
 source. Applied-but-unsaved source changes remain dirty and are not reverted.
@@ -215,14 +228,14 @@ Relocation preserves the draft and remaps its resource identity and source token
 
 Publication and drawing keep the session alive across synchronous callbacks, and
 publication also retains its source. A single scoped publication guard rejects
-reentrant Apply, Discard, normal close, function-toolkit history commands and reload. Forced Toolkit
+reentrant Apply, Discard, normal close and toolkit history commands. Forced Toolkit
 close releases the session, unregisters history notifications and retires
 preview presentation immediately. An executing callback can finish safely but
 cannot perform a late Save or resume rendering a retired session. The session releases its working copy and package. Closing or rebuilding a draft
 preserves the global history, cursor and Undo barriers. History references keep
 old draft objects alive across GC. Replay targets those original objects, and
 only a transaction affecting the current working package can trigger publication
-from the open function editor.
+from the open editor.
 
 Discard cancels pending Apply. If the source is clean, it simply recreates the
 working copy from the source. If the source has unsaved applied changes, the

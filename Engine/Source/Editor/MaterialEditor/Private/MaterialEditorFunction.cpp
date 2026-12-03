@@ -20,7 +20,6 @@
 #include "MaterialFunctionPreview.h"
 #include "Workspace/MaterialEditorWorkspace.h"
 #include "Asset/Asset.h"
-#include "Asset/AssetCompilingManager.h"
 #include "DObject/Package.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Asset/AssetPicker.h"
@@ -40,9 +39,9 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialFunctionEditingSession::RetirePreview() -> void
 	{
+		PreviewInvalidation.SetFunction(nullptr);
 		if (Preview) Preview->SetVisible(false);
 		Preview.reset();
-		if (auto* Value = Material()) FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Value);
 	}
 
 	FMaterialFunctionEditingSession::~FMaterialFunctionEditingSession()
@@ -60,23 +59,6 @@ namespace Durin::MaterialEditor
 			ProfileSettings->SetViewport(Source->GetObjectPath(), {.Zoom = Zoom, .Pan = Pan});
 		}
 		ProfileSettings->Save();
-	}
-
-	auto FMaterialEditor::ApplyFunction(bool bForce) -> bool
-	{
-		const auto Session = FunctionSession;
-		if (!IsEditorOpen() || !Session) return false;
-		std::string Error;
-		if (!Session->Publish(Error, bForce)) { SetError(std::move(Error)); return false; }
-		return IsEditorOpen() && FunctionSession == Session;
-	}
-
-	auto FMaterialEditor::SaveFunction() -> bool
-	{
-		const auto Session = FunctionSession;
-		if (!Session || !Session->Canvas->FinishDetailsEdit(false) || !RequestDeactivate()
-			|| !ApplyFunction() || FunctionSession != Session) return false;
-		return EditorSession.Save(Session->GetSource(), {}, [this](std::string Message) { SetError(std::move(Message)); });
 	}
 
 	auto FMaterialEditor::ReleaseFunctionSession() -> void
@@ -129,10 +111,10 @@ namespace Durin::MaterialEditor
 		if (const auto Session = FunctionSession)
 		{
 			if (Session->Graph) Session->Graph->LinkGraphNodesFromMaterial();
-			ApplyFunction(true);
 		}
 		else if (EditingSession && EditingSession->Graph)
 			EditingSession->Graph->LinkGraphNodesFromMaterial();
+		ApplyDocument(EApplyMode::Replay);
 	}
 
 	auto FMaterialEditor::ResetFunctionSession(DMaterialFunction& Source) -> bool
@@ -156,7 +138,6 @@ namespace Durin::MaterialEditor
 				.OpenFunction = [this](std::string_view Path) { OpenReferencedMaterialAsset(*this, Path, DMaterialFunction::StaticClass()->GetQualifiedName().ToString()); }});
 		if (const auto* State = ProfileSettings->FindViewport(Source.GetObjectPath()))
 			Document->Canvas->SetViewport(State->Zoom, State->Pan);
-		Document->PreviewInvalidation.SetFunction(Function);
 		const auto Mount = FMountPaths::FindMountForVirtualPath(Function->GetPackage()->GetPackagePath());
 		if (!Mount) { ErrorMessage = (Mount ? std::string{} : ToString(Mount.error())); return false; }
 		FPackagePath PreviewPath;
@@ -171,6 +152,7 @@ namespace Durin::MaterialEditor
 		auto* Material = NewObject<DMaterial>(DMaterial::StaticClass(), Package, "Preview", EObjectFlags::Transient);
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		Document->PreviewMaterial = FStrongObjectPtr(Material);
+		Document->PreviewInvalidation.SetFunction(Function, Material);
 		Document->Preview = std::make_shared<FMaterialPreview>(GetWindowId());
 		if (!Function->GetFunctionSignature().Outputs.empty()) Document->Output = Function->GetFunctionSignature().Outputs.front().Id;
 		if (FunctionSession != Previous || IsClosed()) return false;
@@ -374,10 +356,8 @@ namespace Durin::MaterialEditor
 		const auto PreviewLease = Document.Preview;
 		const auto IsCurrent = [&] { return IsEditorOpen() && FunctionSession.get() == &Document; };
 		if (!EditorSession.GetEditor()) { ImGui::TextDisabled("Editor transactions are unavailable."); return; }
-		if (ImGui::Button("Apply"))
-		{
-			if (Document.Canvas->FinishDetailsEdit(false) && RequestDeactivate()) ApplyFunction();
-		}
+		if (ImGui::Button("Apply")) ApplyDocument(EApplyMode::Request);
+		if (!IsCurrent()) return;
 		ImGui::SameLine();
 		if (ImGui::Button("Save")) SaveActiveDocument();
 		if (!IsCurrent()) return;
@@ -402,7 +382,6 @@ namespace Durin::MaterialEditor
 			ImGui::EndPopup();
 		}
 		if (!ErrorMessage.empty()) ImGui::TextWrapped("%s", ErrorMessage.c_str());
-		Document.PreviewInvalidation.SetFunction(&Function);
 		if (Document.PreviewInvalidation.ConsumeRefreshRequest())
 		{
 			auto Result = BuildMaterialFunctionPreview(Function, Document.Output, *Document.Material());

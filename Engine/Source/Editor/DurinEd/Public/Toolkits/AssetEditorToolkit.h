@@ -25,6 +25,13 @@ namespace Durin
 	class FToolkitAssetReloadParticipant;
 	struct FAssetEditorInitArgs;
 
+	class IAssetEditorApplyBeforeClose
+	{
+	public:
+		virtual ~IAssetEditorApplyBeforeClose() = default;
+		virtual auto ApplyBeforeClose(DObject& Asset) -> bool = 0;
+	};
+
 	// Editor-instance commands enforce View policy before feature callbacks.
 	class FAssetEditorToolkit : public IAssetEditorInstance, public std::enable_shared_from_this<FAssetEditorToolkit>
 	{

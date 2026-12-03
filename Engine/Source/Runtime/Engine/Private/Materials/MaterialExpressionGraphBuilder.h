@@ -7,6 +7,8 @@
 
 #include "Materials/MaterialExpressionBuild.h"
 
+namespace Durin { class DMaterialFunction; }
+
 namespace Durin::MIR
 {
 	// One graph invocation. Child invocations share IR storage, but own bindings and caches.
@@ -52,11 +54,15 @@ namespace Durin::MIR
 		auto Fail(std::string Message, FGuid PortId = {}) -> uint32;
 		auto GetNode(uint32 Index) const -> const FNode& { return Result.IR.Nodes.at(Index); }
 		auto Finish(std::span<const FMaterialExpressionInput> Roots) -> FBuildResult;
+		auto FinishFunctionPreview(const DMaterialFunction& Function, const FMaterialFunctionPort& Output,
+			const std::set<EMaterialProperty>* Demanded) -> FBuildResult;
 		template<typename RootOwner>
 		auto FinishSurface(const RootOwner& Outputs, EMaterialDomain Domain = EMaterialDomain::Surface,
 			const std::set<EMaterialProperty>* Demanded = nullptr,
-			std::optional<EMaterialShadingModel> Model = {}) -> FBuildResult;
+			std::optional<EMaterialShadingModel> Model = {}, std::optional<uint32> PreviewOutput = {}) -> FBuildResult;
 	private:
+		auto FunctionPreviewInput(EMaterialProgramValueType Type) -> FValue;
+		auto FunctionPreviewColor(const FValue& Value, EMaterialProgramValueType Type) -> uint32;
 		auto BuildCustomOutputs(std::optional<EMaterialShadingModel> Model) -> void;
 		friend class FEmitter;
 		auto AttributeLiteral(EMaterialProperty Property, const FMaterialProgramLiteral& Value) -> uint32;
@@ -75,6 +81,7 @@ namespace Durin::MIR
 		auto Admit(std::span<DMaterialExpression* const> InExpressions) -> void;
 		bool bCompileReachableOnly;
 		bool bValidateAuthoring = false;
+		bool bFunctionPreview = false;
 		FXxHash128Builder AuthoringCodeHash;
 		auto OpaqueAuthoringValue(EAuthoring Operation, EMaterialProgramValueType Type,
 			std::vector<uint32> Inputs = {}) -> uint32;

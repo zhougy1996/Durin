@@ -1,5 +1,6 @@
 #include "Widgets/MaterialEditingSession.h"
 #include "Graph/MaterialGraphCanvas.h"
+#include "MaterialEditingWorkingPackage.h"
 #include "MaterialGraph.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -7,22 +8,9 @@
 #include "Asset/AssetCompilingManager.h"
 #include "CoreGlobals.h"
 #include "DObject/Package.h"
-#include "DObject/ObjectLifecycle.h"
-#include "Misc/MountPaths.h"
 
 namespace Durin::MaterialEditor
 {
-	namespace
-	{
-		auto CopyExpressions(DMaterial& Destination, const DMaterial& Source) -> FMaterialProgramValidationResult
-		{
-			std::vector<DMaterialExpression*> Expressions;
-			for (const auto& Expression : Source.GetExpressionCollection().Expressions)
-				Expressions.push_back(Expression.Get());
-			return Destination.SetMaterialExpressions(Expressions, Source.CaptureRootInputs());
-		}
-	}
-
 	FMaterialEditingSession::FMaterialEditingSession() = default;
 
 	FMaterialEditingSession::~FMaterialEditingSession()
@@ -41,33 +29,12 @@ namespace Durin::MaterialEditor
 		}
 		Source = &InSource;
 		SourceRevision = Source->GetGraphChanges().GetEditRevision();
-		FPackagePath Path;
-		const auto Mount = FMountPaths::FindMountForVirtualPath(Source->GetPackage()->GetPackagePath());
-		if (!Mount)
-		{
-			Error = (Mount ? std::string{} : ToString(Mount.error()));
-			return false;
-		}
-		if (const auto PathValidation = FPackagePath::TryCreateWithDiagnostic(std::format("{}__MaterialEditorPreview/{}",
-			Mount->Mount->VirtualRoot, FGuid::NewGuid().ToString()), Path); !PathValidation) { Error = ToString(PathValidation.error()); return false; }
-		WorkingPackage = NewObject<DPackage>(nullptr, FName(Path.GetView()), EObjectFlags::Transient);
-		WorkingPackage->InitializeAssetPackage(Path);
-		Working = NewObject<DMaterial>(DMaterial::StaticClass(), WorkingPackage.Get(),
-			InSource.GetFName(), EObjectFlags::Transient);
-		Working->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-		if (const auto Configuration = Working->SetMaterialConfiguration({InSource.GetDomain(), InSource.GetStaticProperties()}); !Configuration)
-		{
-			Error = FormatMaterialProgramDiagnostics(Configuration.Diagnostics);
-			return false;
-		}
-		if (!CopyExpressions(*Working, InSource))
-		{
-			Error = "The source material's authored state is invalid.";
-			return false;
-		}
-		const auto [X, Y] = InSource.GetRootPosition();
-		Working->SetRootPosition(X, Y);
-		Working->CompileEdits();
+		auto Package = CreateWorkingPackage(*InSource.GetPackage(), "__MaterialEditorPreview");
+		if (!Package) { Error = std::move(Package.error()); return false; }
+		WorkingPackage = std::move(*Package);
+		const auto Copy = InSource.DuplicateForEditing(*WorkingPackage);
+		if (!Copy) { Error = Copy.error(); return false; }
+		Working = *Copy;
 		Working->SetEditCompileMode(Mode);
 		Graph = DMaterialGraph::Create(*Working);
 		PublishedWorkingRevision = Working->GetGraphChanges().GetEditRevision();
@@ -77,6 +44,7 @@ namespace Durin::MaterialEditor
 			if (!GIsTransacting && Working->GetGraphChanges().GetEditRevision() != PublishedWorkingRevision)
 				WorkingPackage->MarkDirty();
 		});
+		Working->CompileEdits();
 
 		return true;
 	}
@@ -172,17 +140,11 @@ namespace Durin::MaterialEditor
 		if (!CheckSource(Error)) return false;
 		if (!HasUnappliedChanges()) return true;
 		const bool bSemantic = HasSemanticChanges();
-		const FMaterialConfiguration Configuration{Working->GetDomain(), Working->GetStaticProperties()};
 		if (bSemantic)
 		{
 			if (!Working->GetMaterialCompileStatus().IsCurrent())
 			{
 				Error = "Apply requires a successful compilation of the current preview. Compile the latest edits and retry.";
-				return false;
-			}
-			if (const auto Validation = ValidateMaterialConfiguration(Configuration.Domain, Configuration.Properties); !Validation)
-			{
-				Error = Validation.error();
 				return false;
 			}
 		}
@@ -200,24 +162,25 @@ namespace Durin::MaterialEditor
 			{
 				const auto PreviousMode = Source->GetEditCompileMode();
 				Source->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-				const auto Result = CopyExpressions(*Source, *Working);
+				const auto Result = Source->ApplyMaterialGraph(*Working);
 				if (!Result)
 				{
 					Source->SetEditCompileMode(PreviousMode);
-					Error = "The material changes could not be applied to the source.";
+					Error = Result.Diagnostics.empty() ? "The material changes could not be applied to the source."
+						: Result.Diagnostics.front().Message;
 					return false;
 				}
-				require(Source->SetMaterialConfiguration(Configuration));
 				if (Source->GetMaterialCompileStatus().HasUnsubmittedEdits()) Source->CompileEdits();
 				Source->SetEditCompileMode(PreviousMode);
 			}
 			else
 			{
 				Source->SetMaterialGraphPresentation(Working->GetMaterialGraphPresentation());
+				Source->SetRootPosition(X, Y);
 			}
-			Source->SetRootPosition(X, Y);
+			// History callbacks publish to the source while replay suppresses object-level dirtying.
 			if (Source->GetGraphChanges().GetEditRevision() != SourceRevision)
-				Source->MarkPackageDirty();
+				Source->GetPackage()->MarkDirty();
 			SourceRevision = Source->GetGraphChanges().GetEditRevision();
 		}
 		// Publication listeners can edit the draft while the source is being updated.

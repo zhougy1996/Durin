@@ -8,6 +8,7 @@
 #include "MaterialInputFingerprint.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
+#include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -49,7 +50,8 @@ namespace Durin
 
 	template<typename RootOwner>
 	auto MIR::FGraphBuilderImpl::FinishSurface(const RootOwner& Outputs,
-		EMaterialDomain Domain, const std::set<EMaterialProperty>* Demanded, std::optional<EMaterialShadingModel> Model)
+		EMaterialDomain Domain, const std::set<EMaterialProperty>* Demanded, std::optional<EMaterialShadingModel> Model,
+		std::optional<uint32> PreviewOutput)
 		-> MIR::FBuildResult
 	{
 		Result.IR.Domain = Domain;
@@ -67,7 +69,7 @@ namespace Durin
 		if ((!Demanded || UseAttributes) && !Attributes.IsConnected() && Attributes.OutputIndex != 0)
 		{ Fail("Disconnected material attributes input has an output selector."); return Finish({}); }
 		AuthoringCodeHash.UpdateValue(UseAttributes);
-		uint32 Aggregate = MIR::InvalidIndex;
+		uint32 Aggregate = UseAttributes ? PreviewOutput.value_or(MIR::InvalidIndex) : MIR::InvalidIndex;
 		if (UseAttributes && Attributes.IsConnected() && (!Demanded || !Demanded->empty()))
 		{
 			Aggregate = ResolveIndex(Attributes);
@@ -102,6 +104,8 @@ namespace Durin
 				}
 			}
 			if (Aggregate != MIR::InvalidIndex) Index = Attribute(Aggregate, Definition.Property);
+			if (!UseAttributes && PreviewOutput && Definition.Property == EMaterialProperty::MP_EmissiveColor)
+				Index = *PreviewOutput;
 			if (Index != MIR::InvalidIndex && MaterialInputAllowsValidCast(
 				MIR::FInstruction{MIR::FMakeMaterialAttributes{}}, uint32(Definition.Property)))
 				Index = *TryValidCast(Index, Root.Type).GetIndex();
@@ -121,9 +125,84 @@ namespace Durin
 			Root.bExpression = true; Root.ExpressionIndex = Index;
 		}
 
-		if (Result.Diagnostics.empty()) BuildCustomOutputs(Model);
+		if (Result.Diagnostics.empty() && !PreviewOutput) BuildCustomOutputs(Model);
 		return Finish({});
 	}
+
+	auto MIR::FGraphBuilderImpl::FunctionPreviewInput(EMaterialProgramValueType Type) -> FValue
+	{
+		using T = EMaterialProgramValueType;
+		constexpr std::array<float, 4> Zero{};
+		if (Type <= T::Float4) return Literal(std::span(Zero).first(static_cast<size_t>(Type) + 1));
+		if (Type == T::Texture2D || Type == T::TextureCube)
+			return FTextureDefault{.Dimension = Type == T::TextureCube ? EMaterialTextureDimension::TextureCube : EMaterialTextureDimension::Texture2D};
+		if (Type == T::MaterialAttributes)
+			return Aggregate(InvalidIndex, [](EMaterialProperty) -> std::optional<uint32> { return {}; });
+		return Fail("The preview input type is unsupported.");
+	}
+
+#if DURIN_WITH_EDITORONLY_DATA
+	auto MIR::FGraphBuilderImpl::FunctionPreviewColor(const FValue& Value, EMaterialProgramValueType Type) -> uint32
+	{
+		using T = EMaterialProgramValueType;
+		if (!Result.Diagnostics.empty()) return InvalidIndex;
+		if (const auto* Texture = Value.GetTexture())
+		{
+			if (Texture->Fallback == EMaterialTextureFallback::FlatRGNormal)
+			{
+				const auto RG = Literal(std::array{.5f, .5f});
+				return Emit({.Instruction = FOperator{EOperator::DecodeNormalRG}, .ResultType = T::Float3, .Inputs = {RG}});
+			}
+			constexpr std::array White{1.f, 1.f, 1.f}, Black{0.f, 0.f, 0.f};
+			return Literal(Texture->Fallback == EMaterialTextureFallback::White ? White : Black);
+		}
+		const auto* Index = Value.GetIndex();
+		if (!Index || *Index == InvalidIndex) return Fail("The preview output has no renderable value.");
+		if (Type == T::Float2)
+		{
+			const auto X = Emit({.Instruction = FSwizzle{1, {0}}, .ResultType = T::Float, .Inputs = {*Index}});
+			const auto Y = Emit({.Instruction = FSwizzle{1, {1}}, .ResultType = T::Float, .Inputs = {*Index}});
+			const auto Z = Literal(std::array{0.f});
+			return Emit({.Instruction = EComposite::MakeFloat3, .ResultType = T::Float3, .Inputs = {X, Y, Z}});
+		}
+		if (Type == T::Texture2D || Type == T::TextureCube)
+		{
+			const bool bCube = Type == T::TextureCube;
+			const auto Coordinate = bCube ? Literal(std::array{1.f, 0.f, 0.f}) : Coordinates();
+			const auto Sample = Emit({.Instruction = FTextureRead{EMaterialTextureReadMode::Implicit,
+				bCube ? ETexture::TextureSampleCube : ETexture::TextureSample2D},
+				.ResultType = T::Float4, .Inputs = {*Index, Coordinate}});
+			return ValidCast(Sample, T::Float3);
+		}
+		return ValidCast(*Index, T::Float3);
+	}
+
+	auto MIR::FGraphBuilderImpl::FinishFunctionPreview(const DMaterialFunction& Function,
+		const FMaterialFunctionPort& Output, const std::set<EMaterialProperty>* Demanded) -> FBuildResult
+	{
+		Signature = &Function.GetFunctionSignature();
+		FunctionPath = Function.GetObjectPath();
+		bFunctionPreview = true;
+		const auto Terminal = std::ranges::find_if(Expressions, [&](const auto& Entry) {
+			const auto* Expression = Cast<DMaterialExpressionFunctionOutput>(Entry.second);
+			return Expression && Expression->Port.Id == Output.Id;
+		});
+		if (Terminal == Expressions.end())
+		{
+			Fail("The preview output has no terminal expression.", Output.Id);
+			return Finish({});
+		}
+		Shared->ActiveFunctions.push_back(&Function);
+		const auto OutputValue = Resolve({Terminal->second});
+		Shared->ActiveFunctions.pop_back();
+		FMaterialRootInputs Roots;
+		Roots.bUseMaterialAttributes = Output.Type == EMaterialProgramValueType::MaterialAttributes;
+		const auto Value = Roots.bUseMaterialAttributes ? OutputValue.GetIndex() : nullptr;
+		const auto PreviewValue = Value ? *Value : FunctionPreviewColor(OutputValue, Output.Type);
+		if (!Result.Diagnostics.empty()) return Finish({});
+		return FinishSurface(Roots, EMaterialDomain::Surface, Demanded, {}, PreviewValue);
+	}
+#endif
 
 	template<typename RootOwner>
 	auto MIR::FGraphBuilderImpl::ValidateSurface(std::span<DMaterialExpression* const> Expressions,
@@ -259,9 +338,23 @@ namespace Durin
 			Result.Diagnostics.push_back({.Message = Resolved.error()});
 			return Result;
 		}
+		const auto* Function = Owner->GetFunctionPreviewSource();
+		const FMaterialFunctionPort* PreviewOutput = nullptr;
+		if (Function)
+		{
+			const auto& Outputs = Function->GetFunctionSignature().Outputs;
+			const auto Output = std::ranges::find(Outputs, Owner->GetFunctionPreviewOutput(), &FMaterialFunctionPort::Id);
+			if (Output == Outputs.end())
+			{
+				Result.Diagnostics.push_back({.Message = "The preview output no longer exists."});
+				return Result;
+			}
+			PreviewOutput = &*Output;
+		}
 		std::vector<DMaterialExpression*> Expressions;
 		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::WalkGraph);
-		for (const auto& Expression : Owner->GetExpressionCollection().Expressions) Expressions.push_back(Expression.Get());
+		const auto& SourceExpressions = Function ? Function->GetExpressionCollection() : Owner->GetExpressionCollection();
+		for (const auto& Expression : SourceExpressions.Expressions) Expressions.push_back(Expression.Get());
 		const bool ForCompilation = Purpose == EMaterialCapturePurpose::Compilation;
 		const auto Properties = Material.GetStaticProperties();
 		const auto Domain = Owner->GetDomain();
@@ -269,6 +362,7 @@ namespace Durin
 		const auto Demanded = ForCompilation
 			? std::optional(GetMaterialCompilationProperties(Properties, Selection->Names)) : std::nullopt;
 		std::vector<FMaterialFunctionOwnerStamp> Owners;
+		if (Function) Owners.push_back({FObjectKey(Function), Function->GetObjectPath(), Function->GetFunctionRevision()});
 		MIR::FGraphBuilderImpl Context(Expressions, {.FindFunction = [&](const DMaterialFunctionInterface& Function)
 			-> std::optional<MIR::FFunctionBody> {
 			const auto* Concrete = Cast<DMaterialFunction>(&Function);
@@ -277,8 +371,9 @@ namespace Durin
 			return Concrete->GetExpressionBody();
 		}, .Quality = Environment.Quality, .FeatureLevel = Environment.FeatureLevel,
 			.StaticBools = Environment.StaticBools}, ForCompilation);
-		auto Built = Context.FinishSurface(*Owner, Domain, Demanded ? &*Demanded : nullptr,
-			ForCompilation ? std::optional{Properties.ShadingModel} : std::nullopt);
+		auto Built = Function ? Context.FinishFunctionPreview(*Function, *PreviewOutput, Demanded ? &*Demanded : nullptr)
+			: Context.FinishSurface(*Owner, Domain, Demanded ? &*Demanded : nullptr,
+				ForCompilation ? std::optional{Properties.ShadingModel} : std::nullopt);
 		if (!Built)
 		{
 			Result.Diagnostics = std::move(Built.Diagnostics);
@@ -346,12 +441,24 @@ namespace Durin
 		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::UpdateCachedExpressionData);
 		auto Data = std::make_shared<FMaterialCachedExpressionData>();
 		const auto* RootBody = &GetExpressionCollection();
-		std::vector<const FMaterialExpressionCollection*> Pending{RootBody};
 		std::set<FGuid> FunctionIds;
 		std::set<std::tuple<FGuid, uint32, uint32, FGuid>> CollectionLayouts;
 		std::map<FGuid, std::pair<FName, bool>> StaticDeclarations;
 		std::unordered_set<DMaterialFunction*> Functions;
 		std::unordered_set<DMaterialParameterCollection*> Collections;
+		std::vector<const FMaterialExpressionCollection*> Pending;
+		if (FunctionPreviewOutput.IsValid())
+		{
+			if (auto* Function = GetFunctionPreviewSource())
+			{
+				Functions.insert(Function);
+				FunctionIds.insert(Function->GetStateId());
+				Data->Functions.push_back({FObjectKey(Function), Function->GetObjectPath(), Function->GetFunctionRevision()});
+				Pending.push_back(&Function->GetExpressionCollection());
+			}
+			else Data->Error = "The function preview source is no longer available.";
+		}
+		else Pending.push_back(RootBody);
 		while (!Pending.empty())
 		{
 			const auto* Body = Pending.back();
@@ -420,6 +527,34 @@ namespace Durin
 		}
 		Data->DependencyHash = FXxHash128::HashBuffer(Dependencies.GetBytes());
 		return CachedExpressionData = std::move(Data);
+	}
+
+	auto DMaterial::GetFunctionPreviewSource() const -> DMaterialFunction*
+	{
+		return FunctionPreviewSource.Get();
+	}
+
+	auto DMaterial::SetFunctionPreview(DMaterialFunction& Function, FGuid Output) -> std::expected<void, std::string>
+	{
+		check(IsInGameThread());
+		if (!HasAnyObjectFlags(EObjectFlags::Transient) || !GetExpressionCollection().Expressions.empty()
+			|| GetDomain() != EMaterialDomain::Surface)
+			return std::unexpected("A function preview requires an empty transient surface material.");
+		const auto& Outputs = Function.GetFunctionSignature().Outputs;
+		const auto Port = std::ranges::find(Outputs, Output, &FMaterialFunctionPort::Id);
+		if (Port == Outputs.end()) return std::unexpected("The preview output no longer exists.");
+		if (Port->Type > EMaterialProgramValueType::MaterialAttributes)
+			return std::unexpected("The preview output type is unsupported.");
+		FMaterialStaticProperties Properties;
+		if (Port->Type != EMaterialProgramValueType::MaterialAttributes) Properties.ShadingModel = EMaterialShadingModel::Unlit;
+		SetEditCompileMode(EMaterialEditCompileMode::Manual);
+		if (const auto Applied = SetStaticProperties(Properties); !Applied) return Applied;
+		FunctionPreviewSource = &Function;
+		FunctionPreviewOutput = Output;
+		CachedExpressionData.reset();
+		AdvanceAuthoredRevision();
+		Private::FMaterialCompilationLifecycle::ScheduleEdit(*this);
+		return {};
 	}
 #endif
 
