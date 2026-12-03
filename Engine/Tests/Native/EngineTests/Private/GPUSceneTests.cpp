@@ -1383,7 +1383,7 @@ namespace
             // Abandon a built graph. Neither view publishes an executable indirect list.
             {
                 FRDGBuilder Abandoned;
-                First->BuildRenderingCommands(Abandoned, FirstTelemetry, true, false, EGPUCullingFailure::CommandAdmission);
+                First->BuildRenderingCommands(Abandoned, Executor.GetImmediateCommandList(), FirstTelemetry, true, false, EGPUCullingFailure::CommandAdmission);
             }
             EXPECT_FALSE(First->IsCullingDispatched()); EXPECT_FALSE(Second->IsCullingDispatched());
             EXPECT_EQ(FirstTelemetry.GPUCullingBufferBytes, 128u * 12u + 2u * 20u);
@@ -1392,7 +1392,7 @@ namespace
             RHI.EnableIndependentComputeForCompilation();
             {
                 FRDGBuilder Rejected; Rejected.SetAsyncComputeEnabled(true);
-                const auto Params = Second->BuildRenderingCommands(Rejected, SecondTelemetry, true, false, EGPUCullingFailure::CommandAdmission);
+                const auto Params = Second->BuildRenderingCommands(Rejected, Executor.GetImmediateCommandList(), SecondTelemetry, true, false, EGPUCullingFailure::CommandAdmission);
                 auto Reads = Rejected.AllocParameters<FInstanceCullingDrawParams>();
                 Reads->InstanceIdOffsetBuffer = Params.InstanceIdOffsetBuffer;
                 Reads->DrawIndirectArgsBuffer = Params.DrawIndirectArgsBuffer;
@@ -1418,7 +1418,7 @@ namespace
                 auto CompileRejected = MakeContext(FirstView);
                 FInstanceCullingTelemetry Telemetry;
                 FRDGBuilder Graph;
-                CompileRejected->BuildRenderingCommands(Graph, Telemetry, false, false, EGPUCullingFailure::CommandAdmission);
+                CompileRejected->BuildRenderingCommands(Graph, Executor.GetImmediateCommandList(), Telemetry, false, false, EGPUCullingFailure::CommandAdmission);
                 FRDGBudget Budget; Budget.MaxPasses = 0; Graph.SetBudget(Budget);
                 EXPECT_FALSE(Graph.Execute(Executor.GetImmediateCommandList(), &Allocator));
                 EXPECT_FALSE(Graph.GetGPUCompletion()); EXPECT_FALSE(CompileRejected->IsCullingDispatched());
@@ -1427,7 +1427,7 @@ namespace
             FInstanceCullingTelemetry RetryTelemetry;
             {
                 FRDGBuilder Graph;
-                Retry->BuildRenderingCommands(Graph, RetryTelemetry, false, false, EGPUCullingFailure::CommandAdmission);
+                Retry->BuildRenderingCommands(Graph, Executor.GetImmediateCommandList(), RetryTelemetry, false, false, EGPUCullingFailure::CommandAdmission);
                 const auto Result = Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
                 EXPECT_TRUE(Result) << (Result ? "" : ToString(Result.error()));
                 Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);

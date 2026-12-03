@@ -3125,29 +3125,24 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FByteBuffer ContactForwardOutput;
 	Durin::FByteBuffer ContactForwardHDR;
 	RenderCapture(true, false, ContactForwardOutput, false, &ContactForwardHDR);
+	auto CaptureContactRoute = [&](bool bForceFragment, Durin::FByteBuffer& Output,
+		Durin::FByteBuffer& HDR, Durin::FByteBuffer* Surface = nullptr) {
+		return RenderCapture(true, false, Output, false, &HDR, nullptr,
+			false, nullptr, Surface, Durin::EGBufferDebugMode::Disabled,
+			nullptr, nullptr, Durin::ERenderMode::Lit, false,
+			Durin::EDeferredDirectionalDebugMode::Disabled, nullptr,
+			Durin::EDirectionalShadowCandidate::SingleMap,
+			Durin::EDirectionalShadowFilterQuality::Low,
+			Durin::EDirectionalShadowDiagnosticMode::Lit, 0.0f, bForceFragment);
+	};
 	Durin::FByteBuffer ContactHybridOutput;
 	Durin::FByteBuffer ContactHybridHDR;
 	Durin::FByteBuffer ContactHybridSurface;
-	const Durin::FViewRenderTelemetry ContactHybridTelemetry = RenderCapture(
-		true, false, ContactHybridOutput, false, &ContactHybridHDR, nullptr,
-		false, nullptr, &ContactHybridSurface,
-		Durin::EGBufferDebugMode::Disabled, nullptr, nullptr,
-		Durin::ERenderMode::Lit, false,
-		Durin::EDeferredDirectionalDebugMode::Disabled, nullptr,
-		Durin::EDirectionalShadowCandidate::SingleMap,
-		Durin::EDirectionalShadowFilterQuality::Low,
-		Durin::EDirectionalShadowDiagnosticMode::Lit, 0.0f
-	);
+	const auto ContactHybridTelemetry = CaptureContactRoute(
+		false, ContactHybridOutput, ContactHybridHDR, &ContactHybridSurface);
 	Durin::FByteBuffer ContactFragmentOutput;
 	Durin::FByteBuffer ContactFragmentHDR;
-	const Durin::FViewRenderTelemetry ContactFragmentTelemetry = RenderCapture(
-		true, false, ContactFragmentOutput, false, &ContactFragmentHDR, nullptr,
-		false, nullptr, nullptr, Durin::EGBufferDebugMode::Disabled,
-		nullptr, nullptr, Durin::ERenderMode::Lit, false,
-		Durin::EDeferredDirectionalDebugMode::Disabled, nullptr,
-		Durin::EDirectionalShadowCandidate::SingleMap,
-		Durin::EDirectionalShadowFilterQuality::Low,
-		Durin::EDirectionalShadowDiagnosticMode::Lit, 0.0f, true);
+	const auto ContactFragmentTelemetry = CaptureContactRoute(true, ContactFragmentOutput, ContactFragmentHDR);
 	EXPECT_EQ(ContactFragmentOutput, ContactHybridOutput);
 	EXPECT_EQ(ContactFragmentHDR, ContactHybridHDR);
 	ExpectDeferredParity(ContactForwardHDR, ContactHybridHDR, ContactHybridSurface, "production-contact-shadow");
@@ -3168,6 +3163,25 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	EXPECT_EQ(ContactFragmentTelemetry.ContactShadow.ContactShadowFragmentViews, 1u);
 	EXPECT_EQ(ContactFragmentTelemetry.ContactShadow.ContactShadowDispatches, 0u);
 	EXPECT_EQ(ContactFragmentTelemetry.ContactShadow.ContactShadowDraws, 1u);
+
+	// Exercise resource invalidation through the same graph used for normal rendering.
+	auto ExpectContactRecovery = [&](bool bForceFragment) {
+		Durin::FByteBuffer Output, HDR;
+		const auto Telemetry = CaptureContactRoute(bForceFragment, Output, HDR);
+		EXPECT_EQ(Telemetry.ContactShadow.ContactShadowEnabledViews, 1u);
+		EXPECT_EQ(Telemetry.ContactShadow.ContactShadowDispatches, bForceFragment ? 0u : 1u);
+		EXPECT_EQ(Telemetry.ContactShadow.ContactShadowDraws, bForceFragment ? 1u : 0u);
+		EXPECT_EQ(Telemetry.ContactShadow.ContactShadowPassFailures, 0u);
+		EXPECT_EQ(Output, ContactHybridOutput);
+		EXPECT_EQ(HDR, ContactHybridHDR);
+	};
+	EXPECT_TRUE(Renderer.RequestResourceInvalidation(Durin::ERendererResourceInvalidationCause::ManualRetry).bSuccess);
+	Durin::FlushRenderingCommands();
+	ExpectContactRecovery(false);
+	EXPECT_TRUE(Renderer.RequestResourceInvalidation(Durin::ERendererResourceInvalidationCause::Device).bSuccess);
+	Durin::FlushRenderingCommands();
+	ExpectContactRecovery(false);
+	ExpectContactRecovery(true);
 
 	// The pass must run exactly once when enabled, zero when disabled, and
 	// never report a resource/input failure.

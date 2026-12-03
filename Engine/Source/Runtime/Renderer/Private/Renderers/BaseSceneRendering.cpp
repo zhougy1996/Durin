@@ -19,28 +19,9 @@
 
 namespace Durin
 {
-#define DURIN_TEXTURE(Field) \
-	MakeRDGTextureReadMetadata<FParameters, decltype(FParameters::Field)>(#Field, offsetof(FParameters, Field))
-#define DURIN_VALUE(Field, Type) \
-	MakeRDGValueParameterMemberMetadata<FParameters, decltype(FParameters::Field), Type>(#Field, offsetof(FParameters, Field))
-#define DURIN_NESTED(Field, Type) \
-	MakeRDGNestedParameterMemberMetadata<FParameters, decltype(FParameters::Field)>(#Field, offsetof(FParameters, Field), Type::GetRDGParametersMetadata())
-#define DURIN_DEFINE_METADATA(TypeName, ...)                                                           \
-	auto TypeName::GetRDGParametersMetadata() -> const FRDGParametersMetadata*                         \
-	{                                                                                                  \
-		using FParameters = TypeName;                                                                  \
-		static const std::array Members = {__VA_ARGS__};                                               \
-		static const auto Metadata = MakeInlineRDGParametersMetadata<FParameters>(#TypeName, Members); \
-		return &Metadata;                                                                              \
-	}
-
-	DURIN_DEFINE_METADATA(FBaseScenePassResources, DURIN_NESTED(InstanceCulling, FInstanceCullingDrawParams), MakeRDGBufferAccessMetadata<FParameters, decltype(FParameters::LocalLights)>("LocalLights", offsetof(FParameters, LocalLights)), DURIN_TEXTURE(DirectionalShadow), DURIN_TEXTURE(DefaultWhite), DURIN_TEXTURE(DefaultShadowArray), DURIN_TEXTURE(EnvironmentIrradiance), DURIN_TEXTURE(EnvironmentPrefiltered), DURIN_TEXTURE(EnvironmentBrdfLut), DURIN_TEXTURE(EnvironmentSky), MakeRDGColorAttachmentBindingMetadata<FParameters, decltype(FParameters::SceneColorOutput)>("SceneColorOutput", offsetof(FParameters, SceneColorOutput)), MakeRDGDepthStencilAttachmentBindingMetadata<FParameters, decltype(FParameters::SceneDepthOutput)>("SceneDepthOutput", offsetof(FParameters, SceneDepthOutput)));
-	DURIN_DEFINE_METADATA(FBaseScenePassParameters, DURIN_VALUE(GBufferCompletion, FGBufferPassResult), DURIN_VALUE(Completion, FSceneColorPassResult), DURIN_NESTED(Resources, FBaseScenePassResources));
-	DURIN_DEFINE_METADATA(FProductionDeferredPassParameters, DURIN_NESTED(Inputs, FDeferredLightingInputParameters), DURIN_VALUE(Predecessor, FSceneColorPassResult), DURIN_VALUE(Completion, FSceneColorPassResult), MakeRDGColorAttachmentBindingMetadata<FParameters, decltype(FParameters::SceneColorOutput)>("SceneColorOutput", offsetof(FParameters, SceneColorOutput)));
-#undef DURIN_DEFINE_METADATA
-#undef DURIN_NESTED
-#undef DURIN_VALUE
-#undef DURIN_TEXTURE
+	DURIN_DEFINE_RDG_PARAMETERS(FBaseScenePassResources)
+	DURIN_DEFINE_RDG_PARAMETERS(FBaseScenePassParameters)
+	DURIN_DEFINE_RDG_PARAMETERS(FProductionDeferredPassParameters)
 
 	namespace
 	{

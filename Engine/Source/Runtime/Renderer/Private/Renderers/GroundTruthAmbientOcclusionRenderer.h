@@ -13,6 +13,9 @@ namespace Durin
 	class FFullscreenGeometryResources;
 	class FRHICommandListImmediate;
 	struct FSceneView;
+	struct FAmbientOcclusionFeatureInputs;
+	struct FAmbientOcclusionGraphOutput;
+	class FRDGBuilder;
 
 	class RENDERER_API FGroundTruthAmbientOcclusionRenderer final
 	{
@@ -150,27 +153,6 @@ namespace Durin
 		static auto DescribeTargets(uint32 Width, uint32 Height,
 			EGroundTruthAmbientOcclusionQuality Quality)
 			-> std::vector<FRHITextureCreateDesc>;
-		auto RenderRaw_RenderThread(
-			FRHICommandListImmediate& CommandList,
-			const FTargets& Targets,
-			FRHITexture* Normals,
-			FRHITexture* Surface,
-			FRHITexture* Depth,
-			const FSceneView& View) -> bool;
-		auto RenderFilter_RenderThread(
-			FRHICommandListImmediate& CommandList,
-			const FTargets& Targets,
-			FRHITexture* Normals,
-			FRHITexture* Surface,
-			FRHITexture* Depth,
-			const FSceneView& View) -> bool;
-		auto RenderResolve_RenderThread(
-			FRHICommandListImmediate& CommandList,
-			const FTargets& Targets,
-			FRHITexture* Normals,
-			FRHITexture* Surface,
-			FRHITexture* Depth,
-			const FSceneView& View) -> bool;
 		auto ReleaseResources_RenderThread() -> void;
 
 		// Returns readiness of the selected routes. The preparation batch owns precache coverage.
@@ -178,6 +160,8 @@ namespace Durin
 			FRHICommandListImmediate& CommandList, FViewResourcePreparation::FBatch& Preparation,
 			std::optional<EGroundTruthAmbientOcclusionQuality> Quality = {}) -> bool;
 	private:
+		friend RENDERER_API auto AddAmbientOcclusionPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+			const FAmbientOcclusionFeatureInputs& Inputs) -> FAmbientOcclusionGraphOutput;
 		auto EnsureGeometry_RenderThread(FRHICommandListImmediate& CommandList) -> bool;
 
 		FFullscreenGeometryResources& FullscreenGeometry;

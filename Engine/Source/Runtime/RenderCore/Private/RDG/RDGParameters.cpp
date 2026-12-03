@@ -158,6 +158,14 @@ namespace Durin::RDGPrivate
 						? sizeof(std::optional<FRDGTextureParameter>)
 						: sizeof(FRDGTextureParameter);
 					break;
+				case ERDGParameterMemberKind::TextureSRV:
+					ExpectedElementSize = Member.bOptional
+						? sizeof(std::optional<FRDGTextureSRVHandle>) : sizeof(FRDGTextureSRVHandle);
+					break;
+				case ERDGParameterMemberKind::TextureUAV:
+					ExpectedElementSize = Member.bOptional
+						? sizeof(std::optional<FRDGTextureUAVHandle>) : sizeof(FRDGTextureUAVHandle);
+					break;
 				case ERDGParameterMemberKind::Buffer:
 					ExpectedElementSize = Member.bOptional
 						? sizeof(std::optional<FRDGBufferParameter>)
@@ -233,6 +241,23 @@ namespace Durin::RDGPrivate
 						&& Member.RangeKind == ERDGParameterRangeKind::TextureSubresource
 						&& !Member.bPassManagedTransition
 						&& Member.ResultAccess == ERHIAccess::None;
+					break;
+				case ERDGParameterMemberKind::TextureSRV:
+				case ERDGParameterMemberKind::TextureUAV:
+					bShapeValid = bTextureKind
+						&& Member.RangeKind == ERDGParameterRangeKind::TextureSubresource
+						&& !Member.bPassManagedTransition && Member.ResultAccess == ERHIAccess::None
+						&& Member.bShaderBinding;
+					if (Member.Kind == ERDGParameterMemberKind::TextureSRV)
+						bShapeValid = bShapeValid && Member.Use == ERDGUse::Read && !Member.bDiscard
+							&& (Member.Access == ERHIAccess::GraphicsShaderRead
+								|| Member.Access == ERHIAccess::ComputeShaderRead)
+							&& Member.ShaderBindingType == ERHIBindingType::Texture;
+					else
+						bShapeValid = bShapeValid && (Member.Use == ERDGUse::Write
+							|| (Member.Use == ERDGUse::ReadWrite && !Member.bDiscard))
+							&& Member.Access == ERHIAccess::ComputeShaderReadWrite
+							&& Member.ShaderBindingType == ERHIBindingType::StorageImage;
 					break;
 				case ERDGParameterMemberKind::Buffer:
 					bShapeValid = bBufferKind
@@ -323,6 +348,8 @@ namespace Durin::RDGPrivate
 						|| Member.Kind == ERDGParameterMemberKind::BufferAccess;
 					const bool bTextureBinding = (Member.Kind
 						== ERDGParameterMemberKind::Texture
+						|| Member.Kind == ERDGParameterMemberKind::TextureSRV
+						|| Member.Kind == ERDGParameterMemberKind::TextureUAV
 						|| Member.Kind == ERDGParameterMemberKind::TextureAccess)
 						&& (Member.ShaderBindingType == ERHIBindingType::Texture
 							|| Member.ShaderBindingType
@@ -590,6 +617,8 @@ namespace Durin
 					switch (Member.Kind)
 					{
 					case ERDGParameterMemberKind::Texture:
+					case ERDGParameterMemberKind::TextureSRV:
+					case ERDGParameterMemberKind::TextureUAV:
 					case ERDGParameterMemberKind::TextureAccess:
 					case ERDGParameterMemberKind::ManagedTexture:
 						AddCategory(Layout->TextureElements); break;

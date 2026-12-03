@@ -39,7 +39,7 @@ namespace Durin
 		const FPreparedStaticMeshView& Meshes, FResolvedSceneResources& Resolved,
 		const FRendererQualificationPolicy& Qualification) -> bool;
 
-	auto AddSingleLayerWaterPasses(FRDGBuilder& Graph, const FSceneView& View,
+	auto AddSingleLayerWaterPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FSceneView& View,
 		const FSceneColorGraphOutput& Base,
 		const FResolvedSceneResources& Resolved, const FFullscreenGeometryResources& Geometry,
 		const FSceneEnvironmentInputs& Environment, std::optional<FRDGTextureHandle> DirectionalShadow,

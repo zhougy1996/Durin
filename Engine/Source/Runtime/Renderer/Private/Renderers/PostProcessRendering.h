@@ -26,11 +26,7 @@ namespace Durin
 	#define DURIN_POST_PROCESS_RESOURCES(Field) \
 		Field(Output, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata) \
 		Field(SceneColor, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(SceneDepth, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(GBufferDebugOutput, (std::optional<FRDGColorAttachmentParameter>), MakeRDGAttachmentMetadata, \
-			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store, ERHIAccess::GraphicsShaderRead) \
-		Field(GBuffer, (std::array<std::optional<FRDGTextureParameter>, 3>), MakeRDGTextureReadMetadata) \
-		Field(ModelData, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
+		Field(GBufferDebug, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
 		Field(IsolatedDeferred, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
 		Field(BasePassDebug, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
 		Field(Bloom, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata)
@@ -41,6 +37,7 @@ namespace Durin
 		Field(OutputReady, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata) \
 		Field(DeferredLighting, (std::optional<TRDGValueRead<FIsolatedDeferredPassResult>>), MakeRDGValueFieldMetadata) \
 		Field(BasePassDebugCompletion, (std::optional<TRDGValueRead<FGBufferPassResult>>), MakeRDGValueFieldMetadata) \
+		Field(GBufferDebugCompletion, (std::optional<TRDGValueRead<FGBufferPassResult>>), MakeRDGValueFieldMetadata) \
 		Field(Material, (FPostProcessMaterialOutput), MakeRDGNestedFieldMetadata) \
 		Field(Resources, (FPostProcessPassResources), MakeRDGNestedFieldMetadata)
 	DURIN_DECLARE_RDG_PARAMETERS(FPostProcessPassParameters, RENDERER_API, DURIN_POST_PROCESS_PARAMETERS);
@@ -66,6 +63,6 @@ namespace Durin
 	};
 
 	inline constexpr std::string_view PostProcessPassName = "Scene.PostProcess";
-	auto AddPostProcessPasses(FRDGBuilder& Graph, const FPostProcessFeatureInputs& Inputs)
+	auto AddPostProcessPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FPostProcessFeatureInputs& Inputs)
 		-> void;
 } // namespace Durin

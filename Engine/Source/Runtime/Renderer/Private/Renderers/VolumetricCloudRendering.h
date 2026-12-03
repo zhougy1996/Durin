@@ -37,33 +37,6 @@ namespace Durin
 		const FPreparedVolumetricCloud* Cloud = nullptr;
 	};
 
-	struct FVolumetricCloudShadowPassResources final
-	{
-		std::optional<FRDGTextureParameter> SceneDepth;
-		std::optional<FRDGTextureParameter> SceneDepthCompute;
-		std::optional<FRDGTextureParameter> CloudBaseDensity;
-		std::optional<FRDGTextureParameter> CloudDetailDensity;
-		std::optional<FRDGTextureParameter> CloudWeather;
-		std::optional<FRDGTextureParameter> CloudBaseDensityCompute;
-		std::optional<FRDGTextureParameter> CloudDetailDensityCompute;
-		std::optional<FRDGTextureParameter> CloudWeatherCompute;
-		std::optional<FRDGManagedTextureParameter> CloudShadowFragmentOutput;
-		std::optional<FRDGTextureParameter> CloudShadowComputeOutput;
-
-		static RENDERER_API auto GetRDGParametersMetadata()
-			-> const FRDGParametersMetadata*;
-	};
-
-	struct FVolumetricCloudShadowPassParameters final
-	{
-		TRDGValueRead<FGBufferPassResult> GBufferCompletion;
-		TRDGValueWrite<FVolumetricCloudShadowPassResult> Completion;
-		FVolumetricCloudShadowPassResources Resources;
-
-		static RENDERER_API auto GetRDGParametersMetadata()
-			-> const FRDGParametersMetadata*;
-	};
-
 	struct FVolumetricCloudSpatialPassResources final
 	{
 		std::optional<FRDGTextureParameter> SceneDepth;
@@ -151,7 +124,6 @@ namespace Durin
 		FVolumetricCloudShadowRenderer& Renderer;
 		FResolvedSceneResources& Resolved;
 		FSceneRenderTelemetry& Telemetry;
-		const FRendererQualificationPolicy& Qualification;
 		const FSceneTextures& SceneTextures;
 		FCloudDensityInputs Density;
 		const FSceneFrameFeaturePlan::FCloudShadow& Feature;
@@ -186,7 +158,7 @@ namespace Durin
 	};
 
 	inline constexpr std::string_view VolumetricCloudShadowPassName = "Scene.VolumetricCloudShadow";
-	auto AddVolumetricCloudShadowPasses(FRDGBuilder& Graph, const FCloudShadowFeatureInputs& Inputs)
+	auto AddVolumetricCloudShadowPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FCloudShadowFeatureInputs& Inputs)
 		-> FCloudShadowGraphOutput;
 
 	inline constexpr std::string_view VolumetricCloudSpatialPassName = "Scene.VolumetricCloudSpatial";

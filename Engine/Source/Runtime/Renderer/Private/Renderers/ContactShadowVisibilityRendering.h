@@ -17,36 +17,6 @@ namespace Durin
 	struct FSceneRenderTelemetry;
 	struct FSceneView;
 
-	struct FContactShadowGraphicsPassParameters final
-	{
-		TRDGValueRead<FDirectionalShadowPassResult> DirectionalShadow;
-		TRDGValueRead<FGBufferPassResult> GBufferCompletion;
-		TRDGValueWrite<FContactShadowVisibilityPassResult> Completion;
-		std::optional<FRDGTextureParameter> GBufferMaterial;
-		std::optional<FRDGTextureParameter> GBufferNormals;
-		std::optional<FRDGTextureParameter> GBufferSurface;
-		std::optional<FRDGTextureParameter> SceneDepth;
-		std::optional<FRDGColorAttachmentParameter> Output;
-
-		static RENDERER_API auto GetRDGParametersMetadata()
-			-> const FRDGParametersMetadata*;
-	};
-
-	struct FContactShadowComputePassParameters final
-	{
-		TRDGValueRead<FDirectionalShadowPassResult> DirectionalShadow;
-		TRDGValueRead<FGBufferPassResult> GBufferCompletion;
-		TRDGValueWrite<FContactShadowVisibilityPassResult> Completion;
-		std::optional<FRDGTextureParameter> GBufferMaterial;
-		std::optional<FRDGTextureParameter> GBufferNormals;
-		std::optional<FRDGTextureParameter> GBufferSurface;
-		std::optional<FRDGTextureParameter> SceneDepth;
-		std::optional<FRDGTextureParameter> ContactVisibilityOutput;
-
-		static RENDERER_API auto GetRDGParametersMetadata()
-			-> const FRDGParametersMetadata*;
-	};
-
 	struct FContactShadowGraphOutput final
 	{
 		// Absence means the feature was not requested; no producer pass exists.
@@ -69,6 +39,9 @@ namespace Durin
 	};
 
 	inline constexpr std::string_view ContactShadowVisibilityPassName = "Scene.ContactShadowVisibility";
-	auto AddContactShadowVisibilityPasses(FRDGBuilder& Graph, const FContactShadowFeatureInputs& Inputs)
+	RENDERER_API auto GetContactShadowRDGParametersMetadata(FContactShadowVisibilityRenderer::ERoute Route)
+		-> const FRDGParametersMetadata*;
+	auto AddContactShadowVisibilityPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+		const FContactShadowFeatureInputs& Inputs)
 		-> FContactShadowGraphOutput;
 } // namespace Durin

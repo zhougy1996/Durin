@@ -1,6 +1,7 @@
 #include "Shader/MaterialShader.h"
 #include "Renderers/MaterialShaderInputs.h"
 #include "Renderers/PostProcessRenderer.h"
+#include "Renderers/PostProcessRendering.h"
 #include "Renderers/ScreenPass.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/ViewInfo.h"
@@ -16,6 +17,7 @@
 #include "SceneView.h"
 #include "DynamicRHI.h"
 #include "RDG/RDG.h"
+#include "RDG/RDGShaderParameterStruct.h"
 #include "Renderers/RendererResourceDiagnostics.h"
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/RendererResourceCoordinator.h"
@@ -71,12 +73,16 @@ namespace Durin
 	class FBloomFragmentShader : public FGlobalShader
 	{
 	public:
-		DURIN_BEGIN_SHADER_PARAMETERS(FBloomFragmentShader)
-			DURIN_SHADER_PARAMETER_TEXTURE(BloomSource);
-			DURIN_SHADER_PARAMETER_TEXTURE(BloomDetail);
-			DURIN_SHADER_PARAMETER_SAMPLER(SceneColorSampler);
-			DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(BloomPass);
-		DURIN_END_SHADER_PARAMETERS();
+		DURIN_BEGIN_RDG_SHADER_PARAMETER_STRUCT(FBloomFragmentShader, "FBloomPassParameters", ERDGPassType::Graphics)
+			DURIN_RDG_SHADER_REQUIRED_TEXTURE_SRV(BloomSource, "Texture2D")
+			DURIN_RDG_SHADER_REQUIRED_TEXTURE_SRV(BloomDetail, "Texture2D")
+			DURIN_RDG_SHADER_OPTIONAL_TEXTURE_READ(MaterialSource)
+			DURIN_RDG_SHADER_OPTIONAL_VALUE_READ(MaterialApplied, bool)
+			DURIN_RDG_SHADER_OPTIONAL_VALUE_READ(SceneReady, FSceneColorPassResult)
+			DURIN_RDG_SHADER_SAMPLER(SceneColorSampler)
+			DURIN_RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(BloomPass)
+			DURIN_RDG_SHADER_COLOR_ATTACHMENT_BINDING(Output)
+		DURIN_END_RDG_SHADER_PARAMETER_STRUCT()
 		DURIN_DECLARE_GLOBAL_SHADER(FBloomFragmentShader, FGlobalShader,
 			"/Engine/PostProcess", EShaderFrequency::Fragment, "BloomFragmentMain");
 	};
@@ -142,6 +148,13 @@ namespace Durin
 		};
 		static_assert(sizeof(FPostProcessViewUniform) == 48);
 		static_assert(alignof(FPostProcessViewUniform) == alignof(float));
+
+		enum class EBloomStage : uint32 { Extract, Downsample, Upsample, ExtractQuarter };
+
+		constexpr auto IsBloomExtractStage(EBloomStage Stage) -> bool
+		{
+			return Stage == EBloomStage::Extract || Stage == EBloomStage::ExtractQuarter;
+		}
 
 		struct FBloomPassUniform
 		{
@@ -316,25 +329,89 @@ namespace Durin
 			std::move(Shader), std::move(Pipeline), Draw.SceneColorSampler});
 	}
 
-	auto FPostProcessRenderer::DrawBloom_RenderThread(FRHICommandListImmediate& Commands,
-		const FPreparedBloom& Draw, EBloomStage Stage, FRHITexture* Source,
-		FRHITexture* Detail, FRHITexture* Output, const FSceneView& View) -> void
+	auto FPostProcessRenderer::AddBloomPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+		const std::shared_ptr<const FPreparedBloom>& Draw, const FSceneView& View,
+		const FSceneColorGraphOutput& SceneColor, const FPostProcessMaterialOutput& Material) -> FRDGTextureParameter
 	{
-		const auto SourceRect = IsBloomExtractStage(Stage) ? View.ViewRect : FSceneViewRect{0, 0, Source->GetSizeX(), Source->GetSizeY()};
-		RendererPrivate::DrawScreenPass(Commands, FullscreenGeometry, SourceRect, {0, 0, Output->GetSizeX(), Output->GetSizeY()},
-			Draw.PipelineInitializer, [&](const FSceneViewRect& InputRect) {
-				const FVector2f InvSourceSize(1.0f / Source->GetSizeX(), 1.0f / Source->GetSizeY());
-				const FBloomPassUniform Uniform{
-					GetViewRectUV(InputRect, InvSourceSize),
-					InvSourceSize, DisplayMapping::CalculateExposureScale(View.Settings.PostProcess.ExposureEV),
-					static_cast<uint32>(Stage)};
-				FBloomFragmentShader::FParameters Parameters;
-				Parameters.BloomSource = Source;
-				Parameters.BloomDetail = Detail ? Detail : Source;
-				Parameters.SceneColorSampler = Draw.Sampler;
-				Parameters.BloomPass = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
-				SetShaderParameters(Commands, Draw.FragmentShader, Parameters);
-			});
+		using FParameters = FBloomFragmentShader::FParameters;
+		constexpr uint32 MaxLevels = 5;
+		const bool bQuarter = View.Settings.PostProcess.BloomResolution == EBloomResolution::Quarter;
+		const uint32 LevelLimit = bQuarter ? MaxLevels - 1 : MaxLevels;
+		const EBloomStage ExtractStage = bQuarter ? EBloomStage::ExtractQuarter : EBloomStage::Extract;
+		constexpr FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
+		const float ExposureScale = DisplayMapping::CalculateExposureScale(View.Settings.PostProcess.ExposureEV);
+		auto AddPass = [&](std::string Name, EBloomStage Stage, FIntPoint Extent,
+			FRDGTextureParameter Source, std::optional<FRDGTextureParameter> Detail = std::nullopt) -> FRDGTextureParameter
+		{
+			const auto Output = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
+				"Bloom", Extent.x, Extent.y, EPixelFormat::RGBA16_FLOAT)
+				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource)
+				.SetClearValue(FClearValueBinding(0, 0, 0, 0))}, Name + ".Color");
+			auto Parameters = Graph.AllocParameters<FParameters>();
+			Parameters->BloomSource = Graph.CreateSRV(Source.Texture, Source.Range);
+			Parameters->BloomDetail = Detail ? Graph.CreateSRV(Detail->Texture, Detail->Range) : Parameters->BloomSource;
+			Parameters->SceneColorSampler = Draw->Sampler;
+			Parameters->Output = {Output, ColorRange, ERHIRenderTargetLoadAction::Clear};
+			const bool bExtract = IsBloomExtractStage(Stage);
+			if (bExtract)
+			{
+				Parameters->SceneReady = {SceneColor.Completion};
+				Parameters->MaterialApplied = Material.Applied;
+				Parameters->MaterialSource = Material.Color;
+			}
+			const auto SourceExtent = Graph.GetTextureDesc(Source.Texture)->Extent;
+			const auto SourceRect = bExtract ? View.ViewRect : FSceneViewRect{0, 0,
+				static_cast<uint32>(SourceExtent.x), static_cast<uint32>(SourceExtent.y)};
+			const FVector2f InvSourceSize(1.0f / SourceExtent.x, 1.0f / SourceExtent.y);
+			const FBloomPassUniform Uniform{GetViewRectUV(SourceRect, InvSourceSize), InvSourceSize,
+				ExposureScale, static_cast<uint32>(Stage)};
+			Parameters->BloomPass = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
+
+			(void)Graph.AddRasterPass(Name, std::move(Parameters),
+				[&Geometry = FullscreenGeometry, Draw, SourceRect, Extent](FRHICommandListImmediate& PassCommands,
+					const FParameters& P, const FRDGParameterResolver& Resolver) {
+					const auto* SceneReady = Resolver.ReadValue(P.SceneReady);
+					if (SceneReady && !SceneReady->IsSuccess()) return;
+					const auto* MaterialApplied = Resolver.ReadValue(P.MaterialApplied);
+					RendererPrivate::DrawScreenPass(PassCommands, Geometry, SourceRect,
+						{0, 0, static_cast<uint32>(Extent.x), static_cast<uint32>(Extent.y)}, Draw->PipelineInitializer,
+						[&](const FSceneViewRect&) {
+							if (MaterialApplied && *MaterialApplied && P.MaterialSource)
+							{
+								const FRDGShaderSRVSelection SourceSelection{P.BloomSource, *P.MaterialSource};
+								SetShaderParameters(PassCommands, Draw->FragmentShader, P, Resolver, &SourceSelection);
+							}
+							else
+								SetShaderParameters(PassCommands, Draw->FragmentShader, P, Resolver);
+						});
+				});
+			return {Output, ColorRange};
+		};
+
+		std::array<FIntPoint, MaxLevels> Extents;
+		std::array<FRDGTextureParameter, MaxLevels> Levels;
+		FIntPoint Extent(static_cast<int32>(View.ViewRect.Width), static_cast<int32>(View.ViewRect.Height));
+		FRDGTextureParameter Result{SceneColor.Color.Texture, ColorRange};
+		uint32 NumLevels = 0;
+		for (; NumLevels < LevelLimit; ++NumLevels)
+		{
+			const int32 Divisor = NumLevels == 0 && bQuarter ? 4 : 2;
+			Extent = {(Extent.x + Divisor - 1) / Divisor, (Extent.y + Divisor - 1) / Divisor};
+			Extents[NumLevels] = Extent;
+			const bool bExtract = NumLevels == 0;
+			Result = AddPass(bExtract ? "Scene.Bloom.Extract" : "Scene.Bloom.Downsample." + std::to_string(NumLevels),
+				bExtract ? ExtractStage : EBloomStage::Downsample, Extent, Result);
+			Levels[NumLevels] = Result;
+			if (Extent.x == 1 && Extent.y == 1)
+			{
+				++NumLevels;
+				break;
+			}
+		}
+		for (uint32 Level = NumLevels - 1; Level > 0; --Level)
+			Result = AddPass("Scene.Bloom.Upsample." + std::to_string(Level - 1),
+				EBloomStage::Upsample, Extents[Level - 1], Result, Levels[Level - 1]);
+		return Result;
 	}
 
 	auto FPostProcessRenderer::DescribeSceneTargets(uint32 Width, uint32 Height)

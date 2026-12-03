@@ -1,4 +1,7 @@
 #include "Renderers/InstanceCulling.h"
+#include "Math/Operations.h"
+#include "RDG/RDGShaderParameterStruct.h"
+#include "RHICommandList.h"
 #include "RendererResourceSlotCache.h"
 #include "RenderPipelineCreation.h"
 #include "Renderers/MeshRendererShared.h"
@@ -8,7 +11,6 @@
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/ViewRenderTelemetry.h"
-#include "InstanceUniformShaderParameters.h"
 #include "SceneView.h"
 
 namespace Durin
@@ -18,19 +20,55 @@ namespace Durin
 		class FInstanceCullingComputeShader final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FInstanceCullingComputeShader)
-				DURIN_SHADER_PARAMETER_GRAPH_STORAGE_BUFFER(Candidates);
-				DURIN_SHADER_PARAMETER_GRAPH_STORAGE_BUFFER(VisibleInstances);
-				DURIN_SHADER_PARAMETER_GRAPH_STORAGE_BUFFER(IndirectArguments);
-				DURIN_SHADER_PARAMETER_GRAPH_STORAGE_BUFFER(InstanceSceneData);
-				DURIN_SHADER_PARAMETER_UNIFORM_BUFFER(Params);
-			DURIN_END_SHADER_PARAMETERS();
+			DURIN_BEGIN_RDG_SHADER_PARAMETER_STRUCT(FInstanceCullingComputeShader,
+				"FInstanceCullingPassParameters", ERDGPassType::Compute)
+				DURIN_RDG_SHADER_STORAGE_BUFFER(Candidates, ERDGUse::Read)
+				DURIN_RDG_SHADER_STORAGE_BUFFER(VisibleInstances, ERDGUse::ReadWrite)
+				DURIN_RDG_SHADER_STORAGE_BUFFER(IndirectArguments, ERDGUse::ReadWrite)
+				DURIN_RDG_SHADER_STORAGE_BUFFER(InstanceSceneData, ERDGUse::Read)
+				DURIN_RDG_SHADER_UNIFORM_BUFFER(Params)
+			DURIN_END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FInstanceCullingComputeShader, FGlobalShader, "/Engine/InstanceCulling", EShaderFrequency::Compute, "CullMain");
 		};
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FInstanceCullingComputeShader);
 		const FGlobalShaderSetRegistration GInstanceCullingShaderSet(
 			"Renderer", "InstanceCulling", EShaderRequestEligibility::GameAndEditor, {&FInstanceCullingComputeShader::StaticType()}
 		);
+
+		struct alignas(16) FInstanceCullingUniform final
+		{
+			std::array<FVector4f, 6> Planes{};
+			FVector4f WorldOriginAndRelativeTolerance{};
+			FVector4f ViewOriginLow{};
+			uint32 CandidateCount = 0;
+			uint32 PlaneCount = 0;
+			uint32 Padding0 = 0;
+			uint32 Padding = 0;
+		};
+		static_assert(sizeof(FInstanceCullingUniform) == 144);
+
+		auto CreateInstanceCullingUniformBuffer(FRHICommandListImmediate& Commands,
+			const FVector3& ViewLocation, const std::optional<FViewFrustum>& Frustum, uint32 CandidateCount)
+			-> FRHIUniformBufferRange
+		{
+			FInstanceCullingUniform Uniform;
+			const FVector3f OriginHigh(ViewLocation);
+			Uniform.WorldOriginAndRelativeTolerance = FVector4f(OriginHigh, PlaneTouchRelativeEpsilon);
+			Uniform.ViewOriginLow = FVector4f(FVector3f(ViewLocation - FVector3(OriginHigh)), 0.f);
+			if (!Math::IsFinite(Uniform.WorldOriginAndRelativeTolerance) || !Math::IsFinite(Uniform.ViewOriginLow)) return {};
+			if (Frustum)
+			{
+				for (const FVector4& Plane : Frustum->Planes)
+				{
+					const FVector3 Normal(Plane);
+					const FVector4f TranslatedPlane(FVector4(Normal, Plane.w + Math::Dot(Normal, ViewLocation)));
+					if (!Math::IsFinite(TranslatedPlane)) return {};
+					Uniform.Planes[Uniform.PlaneCount++] = TranslatedPlane;
+				}
+			}
+			Uniform.CandidateCount = CandidateCount;
+			return Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
+		}
 
 	} // namespace
 	struct FInstanceCullingManager::FState
@@ -76,47 +114,6 @@ namespace Durin
 		FRenderPipelinePreparationBatch::Add(Pipeline);
 		const auto Status = Pipeline->GetState();
 		return Status != ERHIPipelineState::Failed && Status != ERHIPipelineState::Canceled;
-	}
-
-	auto FInstanceCullingManager::Dispatch_RenderThread(
-		FRHICommandListImmediate& CommandList, const FVector3& ViewLocation, const std::optional<FViewFrustum>& Frustum, uint32 CandidateCount, const FRDGShaderParameterScope& GraphShaderParameters, EGPUCullingFailure Failure
-	) -> bool
-	{
-		check(!CommandList.IsInsideRenderPass());
-		if (Failure == EGPUCullingFailure::ShaderUnavailable
-			|| Failure == EGPUCullingFailure::PipelineUnavailable
-			|| Failure == EGPUCullingFailure::CommandAdmission) return false;
-		const auto& Payload = State->GPUCulling;
-		if (!Payload || CandidateCount == 0) return false;
-		FInstanceCullingUniform Uniform;
-		const FVector3f OriginHigh(ViewLocation);
-		Uniform.WorldOriginAndRelativeTolerance = FVector4f(OriginHigh, PlaneTouchRelativeEpsilon);
-		Uniform.ViewOriginLow = FVector4f(FVector3f(ViewLocation - FVector3(OriginHigh)), 0.f);
-		if (!Math::IsFinite(Uniform.WorldOriginAndRelativeTolerance) || !Math::IsFinite(Uniform.ViewOriginLow)) return false;
-		if (Frustum)
-		{
-			if (!Math::IsFinite(Uniform.WorldOriginAndRelativeTolerance)) return false;
-			for (const FVector4& Plane : Frustum->Planes)
-			{
-				const FVector3 Normal(Plane);
-				const FVector4f TranslatedPlane(FVector4(Normal, Plane.w + Math::Dot(Normal, ViewLocation)));
-				if (!Math::IsFinite(TranslatedPlane)) return false;
-				Uniform.Planes[Uniform.PlaneCount++] = TranslatedPlane;
-			}
-		}
-		Uniform.CandidateCount = CandidateCount;
-		const auto UniformBuffer = CommandList.CreateUniformBufferRange(
-			&Uniform, sizeof(Uniform)
-		);
-		if (!UniformBuffer.Buffer) return false;
-		CommandList.SwitchPipeline(ERHIPipeline::Compute);
-		SetComputePipelineState(CommandList, Payload->PipelineInitializer, "InstanceCullingPipeline");
-		FInstanceCullingComputeShader::FParameters Parameters;
-		Parameters.Params = UniformBuffer;
-		SetShaderParameters(CommandList, Payload->Shader, GraphShaderParameters, Parameters);
-		CommandList.Dispatch((CandidateCount + 63u) / 64u, 1, 1);
-		CommandList.SwitchPipeline(ERHIPipeline::Graphics);
-		return true;
 	}
 
 	FInstanceCullingContext::FInstanceCullingContext(std::shared_ptr<const FInstanceCullingView> InView, RendererPrivate::FMeshPassKey InPass, FInstanceCullingManager& InManager)
@@ -244,24 +241,6 @@ namespace Durin
 		return !Candidates.empty();
 	}
 
-	auto FInstanceCullingPassParameters::GetRDGParametersMetadata()
-		-> const FRDGParametersMetadata*
-	{
-		using FParameters = FInstanceCullingPassParameters;
-		static const std::array Members{
-			WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<FParameters, decltype(Candidates), FRDGBufferParameter>("Candidates", offsetof(FParameters, Candidates), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::ComputeShaderRead), ERHIBindingType::StorageBuffer),
-			WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<FParameters, decltype(VisibleInstances), FRDGBufferParameter>("VisibleInstances", offsetof(FParameters, VisibleInstances), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes, ERDGUse::ReadWrite, ERHIAccess::ComputeShaderReadWrite), ERHIBindingType::StorageBuffer),
-			WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<FParameters, decltype(Arguments), FRDGBufferParameter>("IndirectArguments", offsetof(FParameters, Arguments), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes, ERDGUse::ReadWrite, ERHIAccess::ComputeShaderReadWrite), ERHIBindingType::StorageBuffer),
-			WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<FParameters, decltype(InstanceSceneData), FRDGBufferParameter>("InstanceSceneData", offsetof(FParameters, InstanceSceneData), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::ComputeShaderRead), ERHIBindingType::StorageBuffer),
-
-		};
-		static const auto Metadata = MakeInlineRDGParametersMetadata<FParameters>(
-			"FInstanceCullingPassParameters", Members
-		);
-		return &Metadata;
-	}
-
-
 	auto FInstanceCullingDrawParams::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
 	{
 		using P = FInstanceCullingDrawParams;
@@ -289,7 +268,7 @@ namespace Durin
 			.InstanceDataByteOffset = static_cast<uint32>(InstanceOffset), .IndirectArgsByteOffset = P.IndirectArgsByteOffset + ArgumentOffset};
 	}
 
-	auto FInstanceCullingContext::BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute, bool bObserveVisibility, EGPUCullingFailure Failure) -> FInstanceCullingDrawParams
+	auto FInstanceCullingContext::BuildRenderingCommands(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute, bool bObserveVisibility, EGPUCullingFailure Failure) -> FInstanceCullingDrawParams
 	{
 		require(!bBuilt);
 		bBuilt = true;
@@ -297,7 +276,6 @@ namespace Durin
 		Telemetry.GPUCullingSceneCapacityBytes += SceneCapacityBytes;
 		Telemetry.GPUCullingStandaloneSceneCapacityBytes += StandaloneSceneCapacityBytes;
 		if (Candidates.empty()) return Result;
-		auto& CullingManager = Manager;
 		auto GPUCullingPlan = shared_from_this();
 		static constexpr std::array PassNames{"Forward", "SortedTranslucency", "ShadowDepth", "GBuffer", "HitProxy"};
 		const auto PassName = std::format("Scene.{}.GPUCulling", PassNames[static_cast<size_t>(Pass.Pass)]);
@@ -330,37 +308,43 @@ namespace Durin
 		Graph.QueueBufferUploadOwned(VisibleInstances, 0, FByteBuffer(VisibleBytes));
 		Graph.QueueBufferUpload(IndirectArguments, 0, std::as_bytes(std::span(GPUCullingPlan->Arguments)));
 		{
-			auto CullParameters = Graph.AllocParameters<
-				FInstanceCullingPassParameters>();
+			using FCullParameters = FInstanceCullingComputeShader::FParameters;
+			auto CullParameters = Graph.AllocParameters<FCullParameters>();
 			CullParameters->Candidates = {CandidateBuffer, 0, CandidateBytes};
 			CullParameters->VisibleInstances = {VisibleInstances, 0, VisibleBytes};
-			CullParameters->Arguments = {IndirectArguments, 0, ArgumentBytes};
+			CullParameters->IndirectArguments = {IndirectArguments, 0, ArgumentBytes};
 			auto Import = [&](const FBufferRHIRef& Resource) {
 				auto Handle = Graph.FindExternalBuffer(Resource);
 				if (!Handle.IsValid()) Handle = Graph.RegisterExternalBuffer(Resource, std::format("GPUScene.Read.{}", reinterpret_cast<uintptr_t>(Resource.GetReference())), ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 				return FRDGBufferParameter{Handle, 0, Resource->GetSize()};
 			};
 			CullParameters->InstanceSceneData = Import(InstanceSceneData);
-			const auto CullPass = Graph.AddPass(PassName, ERDGPassType::Compute, std::move(CullParameters), [Plan = GPUCullingPlan, &CullingManager, &Telemetry, View = View, Failure](FRHICommandListImmediate& Commands, const FInstanceCullingPassParameters& Parameters, const FRDGParameterResolver& Resolver) {
-				const auto ShaderParameters = Resolver.GetShaderParameters(Parameters);
-				TScopedRendererGPUTimingQuery GPUCullingTiming(
-					Commands, GetGPUCullingTimingQuerySink()
-				);
-				const bool Dispatched = CullingManager.Dispatch_RenderThread(
-					Commands, View->Location, View->Frustum, static_cast<uint32>(Plan->Candidates.size()),
-					ShaderParameters, Failure
-				);
-				if (Dispatched) GPUCullingTiming.Commit();
-				Plan->bDispatched = Dispatched;
-				if (Plan->bDispatched)
-				{
+			const auto CandidateCount = static_cast<uint32>(Candidates.size());
+			if (Failure != EGPUCullingFailure::ShaderUnavailable
+				&& Failure != EGPUCullingFailure::PipelineUnavailable && Failure != EGPUCullingFailure::CommandAdmission)
+				CullParameters->Params = CreateInstanceCullingUniformBuffer(Commands, View->Location, View->Frustum, CandidateCount);
+
+			const auto CullPass = Graph.AddPass(PassName, ERDGPassType::Compute, std::move(CullParameters),
+				[Plan = GPUCullingPlan, &Telemetry, CandidateCount](FRHICommandListImmediate& PassCommands,
+					const FCullParameters& Parameters, const FRDGParameterResolver& Resolver) {
+					const auto& Payload = Plan->Manager.State->GPUCulling;
+					if (!Payload || !Parameters.Params.Buffer)
+					{
+						++Telemetry.GPUCullingDispatchFailureViews;
+						return;
+					}
+
+					TScopedRendererGPUTimingQuery GPUCullingTiming(PassCommands, GetGPUCullingTimingQuerySink());
+					check(!PassCommands.IsInsideRenderPass());
+					PassCommands.SwitchPipeline(ERHIPipeline::Compute);
+					SetComputePipelineState(PassCommands, Payload->PipelineInitializer, "InstanceCullingPipeline");
+					SetShaderParameters(PassCommands, Payload->Shader, Parameters, Resolver);
+					PassCommands.Dispatch((CandidateCount + 63u) / 64u, 1, 1);
+					PassCommands.SwitchPipeline(ERHIPipeline::Graphics);
+					GPUCullingTiming.Commit();
+					Plan->bDispatched = true;
 					++Telemetry.GPUCullingDispatchedViews;
-				}
-				else
-				{
-					++Telemetry.GPUCullingDispatchFailureViews;
-				}
-			});
+				});
 			if (bAsyncCompute) Graph.SetPassAsyncComputeEligible(CullPass);
 		}
 		Result.InstanceIdOffsetBuffer = FRDGBufferParameter{VisibleInstances, 0, VisibleBytes};

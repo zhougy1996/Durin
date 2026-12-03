@@ -36,67 +36,16 @@ namespace Durin
 			-> FGBufferPassResult;
 	}
 
-	auto FGBufferPassParameters::GetRDGParametersMetadata()
-		-> const FRDGParametersMetadata*
-	{
-		static const std::array Members{
-			MakeRDGValueParameterMemberMetadata<
-				FGBufferPassParameters, decltype(Completion),
-				FGBufferPassResult>("Completion",
-					offsetof(FGBufferPassParameters, Completion)),
-			MakeRDGColorAttachmentBindingMetadata<FGBufferPassParameters, decltype(Colors)>("Colors", offsetof(FGBufferPassParameters, Colors)),
-			MakeRDGDepthStencilAttachmentBindingMetadata<FGBufferPassParameters, decltype(Depth)>("Depth", offsetof(FGBufferPassParameters, Depth)),
-			MakeRDGNestedParameterMemberMetadata<FGBufferPassParameters, decltype(InstanceCulling)>("InstanceCulling", offsetof(FGBufferPassParameters, InstanceCulling), FInstanceCullingDrawParams::GetRDGParametersMetadata()),
-		};
-		static const auto Metadata =
-			MakeInlineRDGParametersMetadata<FGBufferPassParameters>(
-				"FGBufferPassParameters", Members);
-		return &Metadata;
-	}
+	DURIN_DEFINE_RDG_PARAMETERS(FGBufferPassParameters)
 
-	struct FGBufferCaptureParameters final
-	{
-		std::array<FRDGTextureParameter, 3> Colors;
-		FRDGTextureParameter SceneColor, Depth;
-		std::optional<FRDGTextureParameter> ModelData;
-
-		static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-		{
-			using P = FGBufferCaptureParameters;
-			static const std::array Members{
-				MakeRDGTextureReadMetadata<P, decltype(Colors)>("Colors", offsetof(P, Colors)),
-				MakeRDGTextureReadMetadata<P, decltype(SceneColor)>("SceneColor", offsetof(P, SceneColor)),
-				MakeRDGTextureReadMetadata<P, decltype(Depth)>("Depth", offsetof(P, Depth)),
-				MakeRDGTextureReadMetadata<P, decltype(ModelData)>("ModelData", offsetof(P, ModelData))
-			};
-			static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FGBufferCaptureParameters", Members);
-			return &Metadata;
-		}
-	};
-
-	struct FBasePassDebugPassParameters final
-	{
-		TRDGValueRead<FGBufferPassResult> GBuffer;
-		TRDGValueWrite<FGBufferPassResult> Completion;
-		std::array<std::optional<FRDGTextureParameter>, 3> Textures;
-		std::optional<FRDGTextureParameter> Seed;
-		std::optional<FRDGTextureParameter> Depth;
-		std::optional<FRDGColorAttachmentParameter> Output;
-		static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-		{
-			using P = FBasePassDebugPassParameters;
-			static const std::array Members{
-				MakeRDGValueParameterMemberMetadata<P, decltype(GBuffer), FGBufferPassResult>("GBuffer", offsetof(P, GBuffer)),
-				MakeRDGValueParameterMemberMetadata<P, decltype(Completion), FGBufferPassResult>("Completion", offsetof(P, Completion)),
-				MakeRDGTextureReadMetadata<P, decltype(Textures)>("Textures", offsetof(P, Textures)),
-				MakeRDGTextureReadMetadata<P, decltype(Seed)>("Seed", offsetof(P, Seed)),
-				MakeRDGTextureReadMetadata<P, decltype(Depth)>("Depth", offsetof(P, Depth)),
-				MakeRDGAttachmentMetadata<P, decltype(Output)>("Output", offsetof(P, Output), ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store, ERHIAccess::GraphicsShaderRead)
-			};
-			static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FBasePassDebugPassParameters", Members);
-			return &Metadata;
-		}
-	};
+	#define DURIN_GBUFFER_CAPTURE_FIELDS(Field) \
+		Field(Colors, (std::array<FRDGTextureParameter, 3>), MakeRDGTextureReadMetadata) \
+		Field(SceneColor, (FRDGTextureParameter), MakeRDGTextureReadMetadata) \
+		Field(Depth, (FRDGTextureParameter), MakeRDGTextureReadMetadata) \
+		Field(ModelData, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata)
+	DURIN_DECLARE_RDG_PARAMETERS(FGBufferCaptureParameters, , DURIN_GBUFFER_CAPTURE_FIELDS);
+	#undef DURIN_GBUFFER_CAPTURE_FIELDS
+	DURIN_DEFINE_RDG_PARAMETERS(FGBufferCaptureParameters)
 
 	auto AcquireGBufferTextures(FRDGBuilder& Graph, FSceneTextures& SceneTextures, EGBufferLayout Layout) -> FGBufferViewBindings
 	{
@@ -120,7 +69,7 @@ namespace Durin
 	}
 
 	auto AddGBufferPasses(
-		FRDGBuilder& Graph, const FGBufferFeatureInputs& Inputs) -> FGBufferGraphOutput
+		FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FGBufferFeatureInputs& Inputs) -> FGBufferGraphOutput
 	{
 		const auto& Options = Inputs.Options;
 		const auto [Width, Height] = Inputs.SceneTextures.Extent;
@@ -182,7 +131,7 @@ namespace Durin
 		}
         const bool bObserveVisibility = Inputs.MeshDrawCommandStats.CollectGPUVisibilityStats();
         const auto DrawParams = GPUCullingPlan
-			? GPUCullingPlan->BuildRenderingCommands(Graph, Inputs.Telemetry.View.GBuffer, Options.bEnableAsyncCompute, bObserveVisibility, Inputs.Failure)
+			? GPUCullingPlan->BuildRenderingCommands(Graph, Commands, Inputs.Telemetry.View.GBuffer, Options.bEnableAsyncCompute, bObserveVisibility, Inputs.Failure)
 			: FInstanceCullingDrawParams{};
 
 		auto Parameters = Graph.AllocParameters<FGBufferPassParameters>();
@@ -269,21 +218,10 @@ namespace Durin
 			|| Inputs.Options.GBufferDebugMode == EGBufferDebugMode::MaterialInputs)
 		{
 			Output.BasePassDebug = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D("Scene.BasePassDebug", Width, Height, EPixelFormat::RGBA16_FLOAT).SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy), .ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GBufferDebug)}, "Scene.BasePassDebug");
-			Output.BasePassDebugCompletion = Graph.CreateValue<FGBufferPassResult>("Scene.BasePassDebugValue", "gbuffer-result");
-			auto Debug = Graph.AllocParameters<FBasePassDebugPassParameters>();
-			Debug->GBuffer = {GBufferCompletion};
-			Debug->Completion = {*Output.BasePassDebugCompletion};
-			SceneTextureGroups::FillGBuffer(GBuffer, Debug->Textures);
-			Debug->Seed = FRDGTextureParameter{Inputs.SceneTextures.Color, {ERHITextureAspect::Color, 0, 1, 0, 1}};
-			Debug->Depth = FRDGTextureParameter{Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
-			Debug->Output = FRDGColorAttachmentParameter{*Output.BasePassDebug, {ERHITextureAspect::Color, 0, 1, 0, 1}};
-			(void)Graph.AddPass("Scene.BasePassDebug", ERDGPassType::Graphics, std::move(Debug), [&Renderer = Inputs.DebugRenderer, &View = Inputs.View, Width, Height, Mode = Inputs.Options.GBufferDebugMode](FRHICommandListImmediate& Commands, const FBasePassDebugPassParameters& P, const FRDGParameterResolver& Resolver) {
-				auto& Result = Resolver.WriteValue(P.Completion);
-				Result.Status = EScenePassStatus::Failed;
-				if (!Resolver.ReadValue(P.GBuffer).IsComplete()) return;
-				const auto G = SceneTextureGroups::ResolveGBuffer(Resolver, P.Textures);
-				if (G && Renderer.Render_RenderThread(Commands, G->Material, G->Normals, G->Surface, Resolver.GetTexture(P.Seed), Resolver.GetTexture(P.Depth), Resolver.GetColorAttachment(P.Output).Texture, View, Mode, Width, Height)) Result.Status = EScenePassStatus::Complete;
-			});
+			Output.BasePassDebugCompletion = Inputs.DebugRenderer.AddPass(Graph, Commands, "Scene.BasePassDebug",
+				{.View = Inputs.View, .Mode = Inputs.Options.GBufferDebugMode, .Extent = {Width, Height},
+				 .GBuffer = &GBuffer, .DebugColor = Inputs.SceneTextures.Color, .Depth = Inputs.SceneTextures.Depth,
+				 .Output = *Output.BasePassDebug, .GBufferReady = GBufferCompletion});
 		}
 		return Output;
 	}

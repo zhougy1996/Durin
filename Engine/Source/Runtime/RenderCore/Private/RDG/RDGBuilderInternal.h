@@ -21,6 +21,7 @@ namespace Durin
 		FRDGPhaseTimings Phases;
 		uint64 Owner = 0;
 		std::vector<RDGPrivate::FGraphResource> Resources;
+		std::vector<FRDGTextureParameter> TextureViews;
 		std::unordered_map<const void*, uint32> ExternalResources;
 		std::vector<RDGPrivate::FGraphPass> Passes;
 		std::vector<FRDGCompileError> DeclarationErrors;

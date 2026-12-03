@@ -20,16 +20,13 @@ namespace Durin
 	struct FViewInfo;
 	class FRDGBuilder;
 	struct FMaterialSceneTextureUniform;
+	struct FPostProcessMaterialOutput;
+	struct FRDGTextureParameter;
+	struct FSceneColorGraphOutput;
 	class FPostProcessVertexShader;
 	class FCopySceneColorFragmentShader;
 	class FFXAAFragmentShader;
 	class FBloomFragmentShader;
-	enum class EBloomStage : uint32 { Extract, Downsample, Upsample, ExtractQuarter };
-
-	constexpr auto IsBloomExtractStage(EBloomStage Stage) -> bool
-	{
-		return Stage == EBloomStage::Extract || Stage == EBloomStage::ExtractQuarter;
-	}
 	struct FPreparedBloom
 	{
 		TShaderMapRef<FBloomFragmentShader> FragmentShader;
@@ -96,9 +93,10 @@ namespace Durin
 			std::span<const FViewInfo> Views, FRDGTextureHandle Color, FRDGTextureHandle Depth) -> bool;
 		auto Prepare_RenderThread(FRHICommandListImmediate& Commands, const FViewInfo& View, const FScene* Scene,
 			const FSceneViewRenderOptions& Options, EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad, FPreparedPostProcess& Draw) -> bool;
-		auto DrawBloom_RenderThread(FRHICommandListImmediate& Commands, const FPreparedBloom& Draw,
-			EBloomStage Stage, FRHITexture* Source, FRHITexture* Detail, FRHITexture* Output,
-			const FSceneView& View) -> void;
+		auto AddBloomPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+			const std::shared_ptr<const FPreparedBloom>& Draw, const FSceneView& View,
+			const FSceneColorGraphOutput& SceneColor, const FPostProcessMaterialOutput& Material)
+			-> FRDGTextureParameter;
 		static auto DescribeSceneTargets(uint32 Width, uint32 Height)
 			-> std::array<FRHITextureCreateDesc, 2>;
 		auto Draw_RenderThread(

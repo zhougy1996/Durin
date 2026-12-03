@@ -718,7 +718,7 @@ namespace Durin
 						const auto Shadow = TierShadows.Render_RenderThread(
 							CommandList, &*ShadowFragmentTargets,
 							&*ShadowComputeTargets,
-							{.bRequested = true, .BaseDensity = Base, .DetailDensity = Detail, .Weather = Weather, .SceneDepth = ShadowDepth, .DensitySampler = TierSampler, .View = &View, .QualityTier = Profile.Tier, .Width = OutputWidth, .Height = OutputHeight}, {}
+							{.bRequested = true, .BaseDensity = Base, .DetailDensity = Detail, .Weather = Weather, .SceneDepth = ShadowDepth, .DensitySampler = TierSampler, .View = &View, .QualityTier = Profile.Tier, .Width = OutputWidth, .Height = OutputHeight}
 						);
 						const auto Spatial = TierClouds.Render_RenderThread(
 							CommandList, &*FragmentTargets, &*ComputeTargets,

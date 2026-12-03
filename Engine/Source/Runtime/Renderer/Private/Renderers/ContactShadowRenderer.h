@@ -10,7 +10,9 @@ namespace Durin
 {
 	class FRHICommandListImmediate;
 	class FFullscreenGeometryResources;
-	class FRDGShaderParameterScope;
+	class FRDGBuilder;
+	struct FContactShadowGraphOutput;
+	struct FContactShadowFeatureInputs;
 	struct FSceneView;
 
 	class RENDERER_API FContactShadowVisibilityRenderer final
@@ -62,20 +64,6 @@ namespace Durin
 			ERouteReason Reason = ERouteReason::DisabledOrUnneeded;
 		};
 
-		// Returns either a complete sampled visibility result or factor one.
-		struct FRenderResult
-		{
-			FRHITexture* Visibility = nullptr;
-			ERoute Route = ERoute::FactorOne;
-			ERouteReason Reason = ERouteReason::DisabledOrUnneeded;
-		};
-		struct FRenderPolicy
-		{
-			std::optional<FRouteDecision> PreparedRoute;
-			bool bGraphManagedTextureAccess = false;
-			const FRDGShaderParameterScope* GraphShaderParameters = nullptr;
-		};
-
 		static constexpr uint64 BytesPerPixel = 1;
 		static constexpr uint64 MaximumRetainedBytesPerRoute =
 			16ull * 1024ull * 1024ull;
@@ -96,16 +84,6 @@ namespace Durin
 			uint32 Width,
 			uint32 Height, bool bForceFragment) -> FRouteDecision;
 
-		// Owns the render-targetable fragment fallback for one extent.
-		struct FTargets { FTextureRHIRef Visibility; };
-		// Owns the sampled/storage compute target and its validated canonical views.
-		struct FComputeTargets
-		{
-			FTextureRHIRef Visibility;
-			FTextureViewRHIRef SampledView;
-			FTextureViewRHIRef StorageView;
-		};
-
 		FContactShadowVisibilityRenderer(
 			FFullscreenGeometryResources& InFullscreenGeometry);
 		~FContactShadowVisibilityRenderer();
@@ -118,18 +96,12 @@ namespace Durin
 			-> FRHITextureCreateDesc;
 		static auto DescribeComputeTarget(uint32 Width, uint32 Height)
 			-> FRHITextureCreateDesc;
-		auto Render_RenderThread(
-			FRHICommandListImmediate& CommandList, bool bRequested,
-			const FTargets* FragmentTargets,
-			const FComputeTargets* ComputeTargets,
-			FRHITexture* Material, FRHITexture* Normals, FRHITexture* Surface,
-			 FRHITexture* SceneDepth,
-			const FSceneView& View, const FVector3& LightDirection,
-			uint32 Width, uint32 Height,
-			const FRenderPolicy& Policy) -> FRenderResult;
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:
+		friend auto AddContactShadowVisibilityPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+			const FContactShadowFeatureInputs& Inputs) -> FContactShadowGraphOutput;
+
 		auto EnsureComputeResources_RenderThread() -> bool;
 		auto EnsureFragmentResources_RenderThread(
 			FRHICommandListImmediate& CommandList) -> bool;

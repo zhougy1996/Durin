@@ -69,6 +69,8 @@ namespace Durin
 		// CPU-only storage that owns no graph use; declared so that a parameter
 		// structure's coverage can be proven.
 		Opaque,
+		TextureSRV,
+		TextureUAV,
 	};
 
 	// Identifies where an exact runtime range is stored by a parameter wrapper.
@@ -117,6 +119,28 @@ namespace Durin
 		uint64 Owner = 0;
 		uint32 Index = 0;
 	};
+
+	// Identifies a shader view of a texture in a single builder lifetime.
+	template<ERDGParameterMemberKind Kind>
+		requires (Kind == ERDGParameterMemberKind::TextureSRV || Kind == ERDGParameterMemberKind::TextureUAV)
+	class TRDGTextureViewHandle final
+	{
+	public:
+		TRDGTextureViewHandle() = default;
+		auto IsValid() const -> bool { return Owner != 0; }
+		auto operator==(const TRDGTextureViewHandle&) const -> bool = default;
+
+	private:
+		friend class FRDGBuilder;
+		friend class FRDGParameterResolver;
+		TRDGTextureViewHandle(uint64 InOwner, uint32 InIndex)
+			: Owner(InOwner), Index(InIndex) {}
+		uint64 Owner = 0;
+		uint32 Index = 0;
+	};
+
+	using FRDGTextureSRVHandle = TRDGTextureViewHandle<ERDGParameterMemberKind::TextureSRV>;
+	using FRDGTextureUAVHandle = TRDGTextureViewHandle<ERDGParameterMemberKind::TextureUAV>;
 
 	// Identifies one buffer registered in a single builder lifetime.
 	class FRDGBufferHandle final

@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 
+#include "RDG/RDGDefinitions.h"
+
 #include "Renderers/VolumetricCloudSpatialRenderer.h"
 #include "RHIResources.h"
 
@@ -10,6 +12,9 @@ namespace Durin
 	class FFullscreenGeometryResources;
 	class FRHICommandListImmediate;
 	struct FSceneView;
+	struct FCloudShadowFeatureInputs;
+	struct FCloudShadowGraphOutput;
+	struct FVolumetricCloudShadowPassResult;
 
 	class RENDERER_API FVolumetricCloudShadowRenderer final
 	{
@@ -71,11 +76,6 @@ namespace Durin
 			bool bFragmentReady = false;
 			bool bComputeExtentSupported = false;
 		};
-		struct FRenderPolicy
-		{
-			std::optional<FRouteDecision> PreparedRoute;
-			bool bGraphManagedTextureAccess = false;
-		};
 		using FTimingQuerySink = void (*)(const FGPUTimingQueryRHIRef&, ERoute);
 		using FCaptureSink = void (*)(FRHITexture*, ERoute);
 		static auto SetTimingQuerySink(FTimingQuerySink Sink) -> void;
@@ -125,11 +125,16 @@ namespace Durin
 		auto Render_RenderThread(FRHICommandListImmediate& CommandList,
 			const FTargets* FragmentTargets,
 			const FComputeTargets* ComputeTargets,
-			const FRenderInput& Input,
-			const FRenderPolicy& Policy) -> FRenderResult;
+			const FRenderInput& Input) -> FRenderResult;
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:
+		friend auto AddVolumetricCloudShadowPasses(FRDGBuilder&, FRHICommandListImmediate&, const FCloudShadowFeatureInputs&)
+			-> FCloudShadowGraphOutput;
+		struct FPassInputs;
+		auto AddShadowPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FPassInputs& Inputs)
+			-> TRDGValueHandle<FVolumetricCloudShadowPassResult>;
+
 		auto EnsureComputeResources_RenderThread() -> bool;
 		auto EnsureFragmentResources_RenderThread(
 			FRHICommandListImmediate& CommandList) -> bool;

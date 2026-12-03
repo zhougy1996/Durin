@@ -12,27 +12,25 @@
 #include "Renderers/SceneRenderGraphTypes.h"
 #include "Renderers/GBufferRenderer.h"
 #include "Renderers/MeshRendererShared.h"
-#include "RDG/RDGParameters.h"
+#include "RDG/RDGParameterStruct.h"
 
 namespace Durin
 {
 	class FGBufferRenderer;
 	class FGBufferDebugRenderer;
+	class FRHICommandListImmediate;
 	class FStaticMeshRenderer;
 	struct FPreparedReceiverGeometry;
 	struct FSceneRenderTelemetry;
 	struct FSceneView;
 
-	struct FGBufferPassParameters final
-	{
-		TRDGValueWrite<FGBufferPassResult> Completion;
-		std::array<std::optional<FRDGColorAttachmentBinding>, 5> Colors;
-		FRDGDepthStencilAttachmentBinding Depth;
-		FInstanceCullingDrawParams InstanceCulling;
-
-		static RENDERER_API auto GetRDGParametersMetadata()
-			-> const FRDGParametersMetadata*;
-	};
+	#define DURIN_GBUFFER_PASS_FIELDS(Field) \
+		Field(Completion, (TRDGValueWrite<FGBufferPassResult>), MakeRDGValueFieldMetadata) \
+		Field(Colors, (std::array<std::optional<FRDGColorAttachmentBinding>, 5>), MakeRDGColorAttachmentBindingMetadata) \
+		Field(Depth, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata) \
+		Field(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
+	DURIN_DECLARE_RDG_PARAMETERS(FGBufferPassParameters, RENDERER_API, DURIN_GBUFFER_PASS_FIELDS);
+	#undef DURIN_GBUFFER_PASS_FIELDS
 
 	// The first writer clears each attachment. Later writers preserve sibling rectangles.
 	struct FGBufferViewBindings final
@@ -74,6 +72,6 @@ namespace Durin
 	};
 
 	inline constexpr std::string_view GBufferPassName = "Scene.GBuffer";
-	auto AddGBufferPasses(FRDGBuilder& Graph, const FGBufferFeatureInputs& Inputs)
+	auto AddGBufferPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FGBufferFeatureInputs& Inputs)
 		-> FGBufferGraphOutput;
 } // namespace Durin

@@ -352,6 +352,8 @@ namespace Durin
 		using FTraits = TRDGParameterMemberTraits<MemberType>;
 		constexpr bool bExpectedWrapper =
 			std::same_as<ExpectedType, FRDGTextureParameter>
+			|| std::same_as<ExpectedType, FRDGTextureSRVHandle>
+			|| std::same_as<ExpectedType, FRDGTextureUAVHandle>
 			|| std::same_as<ExpectedType, FRDGBufferParameter>
 			|| std::same_as<ExpectedType, FRDGTextureAccess>
 			|| std::same_as<ExpectedType, FRDGBufferAccess>
@@ -516,6 +518,37 @@ namespace Durin
 		Metadata.ShaderBindingName = BindingName != nullptr ? BindingName : Metadata.Name;
 		Metadata.ShaderBindingType = BindingType;
 		return Metadata;
+	}
+
+	template<typename ParameterStruct, typename MemberType, ERDGPassType Domain>
+	constexpr auto MakeRDGTextureSRVMetadata(const char* Name, uint32 Offset)
+		-> FRDGParameterMemberMetadata
+	{
+		static_assert(Domain == ERDGPassType::Graphics || Domain == ERDGPassType::Compute);
+		return WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<
+			ParameterStruct, MemberType, FRDGTextureSRVHandle>(
+				Name, Offset, ERDGParameterMemberKind::TextureSRV, ERDGResourceKind::Texture,
+				ERDGParameterRangeKind::TextureSubresource, ERDGUse::Read,
+				Domain == ERDGPassType::Graphics ? ERHIAccess::GraphicsShaderRead
+					: ERHIAccess::ComputeShaderRead), ERHIBindingType::Texture);
+	}
+
+	template<typename ParameterStruct, typename MemberType>
+	constexpr auto MakeRDGComputeTextureSRVMetadata(const char* Name, uint32 Offset)
+		-> FRDGParameterMemberMetadata
+	{
+		return MakeRDGTextureSRVMetadata<ParameterStruct, MemberType, ERDGPassType::Compute>(Name, Offset);
+	}
+
+	template<typename ParameterStruct, typename MemberType>
+	constexpr auto MakeRDGComputeTextureUAVMetadata(const char* Name, uint32 Offset,
+		ERDGUse Use, bool bDiscard) -> FRDGParameterMemberMetadata
+	{
+		return WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<
+			ParameterStruct, MemberType, FRDGTextureUAVHandle>(
+				Name, Offset, ERDGParameterMemberKind::TextureUAV, ERDGResourceKind::Texture,
+				ERDGParameterRangeKind::TextureSubresource, Use,
+				ERHIAccess::ComputeShaderReadWrite, bDiscard), ERHIBindingType::StorageImage);
 	}
 
 	template<typename ParameterStruct, typename MemberType>
@@ -734,6 +767,7 @@ namespace Durin
 			bool bWrite) const -> void*;
 		friend class FRDGParameterResolver;
 		RENDERCORE_API auto GetDeclaredAttachment(std::string_view FieldPath) const -> FRDGAttachmentView;
+		RENDERCORE_API auto GetTextureViewParameter(uint64 Owner, uint32 Index) const -> FRDGTextureParameter;
 
 		const FRDGBuilder& Graph;
 		uint32 PassIndex = 0;
@@ -783,6 +817,25 @@ namespace Durin
 
 		auto GetTexture(const FRDGTextureParameter& Parameter) const
 			-> FRHITexture*;
+		template<ERDGParameterMemberKind Kind>
+		auto ResolveTextureView(const TRDGTextureViewHandle<Kind>& View,
+			FRDGTextureParameter& DeclaredView) const -> FRHITexture*
+		{
+			FindMember(&View, Kind, Kind, false);
+			DeclaredView = Resources.GetTextureViewParameter(View.Owner, View.Index);
+			return Resources.GetTexture(DeclaredView.Texture);
+		}
+		template<ERDGParameterMemberKind Kind>
+		auto GetTexture(const std::optional<TRDGTextureViewHandle<Kind>>& View) const -> FRHITexture*
+		{
+			if (!View)
+			{
+				FindMember(&View, Kind, Kind, true);
+				return nullptr;
+			}
+			FRDGTextureParameter DeclaredView;
+			return ResolveTextureView(*View, DeclaredView);
+		}
 		auto GetColorAttachment(const FRDGColorAttachmentBinding& Parameter) const -> FRDGAttachmentView;
 		auto GetColorAttachment(const std::optional<FRDGColorAttachmentBinding>& Parameter) const -> FRDGAttachmentView;
 		auto GetDepthStencilAttachment(const FRDGDepthStencilAttachmentBinding& Parameter) const -> FRDGAttachmentView;

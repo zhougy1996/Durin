@@ -5189,6 +5189,78 @@ namespace Durin
 		EXPECT_TRUE(Builder.GetCullingDecisions()[2].bCulled);
 	}
 
+	TEST_F(FRDGTests, TextureViewHandlesTrackDependenciesByParentMip)
+	{
+		struct FWriteParameters
+		{
+			FRDGTextureUAVHandle Output;
+			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+			{
+				static constexpr std::array Members{
+					MakeRDGComputeTextureUAVMetadata<FWriteParameters, decltype(Output)>(
+						"Output", offsetof(FWriteParameters, Output), ERDGUse::Write, true)};
+				static const auto Metadata = MakeInlineRDGParametersMetadata<FWriteParameters>(
+					"FWriteParameters", Members);
+				return &Metadata;
+			}
+		};
+		struct FReadParameters
+		{
+			FRDGTextureSRVHandle Input;
+			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+			{
+				static constexpr std::array Members{
+					MakeRDGComputeTextureSRVMetadata<FReadParameters, decltype(Input)>(
+						"Input", offsetof(FReadParameters, Input))};
+				static const auto Metadata = MakeInlineRDGParametersMetadata<FReadParameters>(
+					"FReadParameters", Members);
+				return &Metadata;
+			}
+		};
+
+		FRDGBuilder Graph;
+		const auto Physical = MakeGraphTexture("ViewParent", 2);
+		const auto Texture = Graph.CreateTexture(DescribeGraphTexture(*Physical), "ViewParent");
+		const auto Mip0 = WholeColor();
+		auto Mip1 = Mip0;
+		Mip1.FirstMip = 1;
+		const auto WriteMip0 = Graph.CreateUAV(Texture, Mip0);
+		const auto WriteMip1 = Graph.CreateUAV(Texture, Mip1);
+		const auto ReadMip0 = Graph.CreateSRV(Texture, Mip0);
+		ASSERT_TRUE(WriteMip0.IsValid());
+		ASSERT_TRUE(WriteMip1.IsValid());
+		ASSERT_TRUE(ReadMip0.IsValid());
+		EXPECT_NE(WriteMip0, WriteMip1);
+
+		const auto NoGPUCommands = [](FRHICommandListImmediate&, const auto&, const FRDGParameterResolver&) {};
+		auto AddWrite = [&](std::string_view Name, FRDGTextureUAVHandle Output) {
+			auto Parameters = Graph.AllocParameters<FWriteParameters>();
+			Parameters->Output = Output;
+			return Graph.AddPass(Name, ERDGPassType::Compute, std::move(Parameters), NoGPUCommands);
+		};
+		ASSERT_TRUE(AddWrite("WriteMip0", WriteMip0).IsValid());
+		ASSERT_TRUE(AddWrite("WriteMip1", WriteMip1).IsValid());
+		auto Reader = Graph.AllocParameters<FReadParameters>();
+		Reader->Input = ReadMip0;
+		ASSERT_TRUE(Graph.AddPass("ReadMip0", ERDGPassType::Compute,
+			std::move(Reader), NoGPUCommands).IsValid());
+
+		const auto Compiled = FRDGBuilderTestAccessor::Compile(Graph);
+		ASSERT_TRUE(Compiled) << ToString(Compiled.error());
+		ASSERT_EQ(Graph.GetPasses().size(), 3u);
+		ASSERT_EQ(Graph.GetResourceLifetimes().size(), 1u);
+		const auto Dependencies = Graph.GetDependencies();
+		ASSERT_EQ(Dependencies.size(), 1u);
+		EXPECT_EQ(Graph.GetPasses()[Dependencies[0].BeforePass].Name, "WriteMip0");
+		EXPECT_EQ(Graph.GetPasses()[Dependencies[0].AfterPass].Name, "ReadMip0");
+		EXPECT_EQ(Dependencies[0].Kind, ERDGDependencyKind::Value);
+		const auto Transitions = Graph.GetPasses()[Dependencies[0].AfterPass].Barriers.GetTextureTransitions();
+		ASSERT_EQ(Transitions.size(), 1u);
+		EXPECT_EQ(Transitions[0].Range, Mip0);
+		EXPECT_EQ(Transitions[0].ExpectedBefore, ERHIAccess::ComputeShaderReadWrite);
+		EXPECT_EQ(Transitions[0].RequiredAfter, ERHIAccess::ComputeShaderRead);
+	}
+
 	TEST_F(FRDGTests, AcceptsStructuredExternalBuffersBeforeRecording)
 	{
 		FRHICommandList Commands;

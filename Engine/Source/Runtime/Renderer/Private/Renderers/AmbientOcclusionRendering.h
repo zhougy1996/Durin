@@ -15,27 +15,6 @@ namespace Durin
 	struct FSceneRenderTelemetry;
 	struct FSceneView;
 
-	struct FAmbientOcclusionPassResources final
-	{
-		std::array<std::optional<FRDGTextureParameter>, 3> GBuffer;
-		std::optional<FRDGTextureParameter> SceneDepth;
-		std::array<std::optional<FRDGManagedTextureParameter>, 4>
-			AmbientOcclusionManaged;
-
-		static RENDERER_API auto GetRDGParametersMetadata()
-			-> const FRDGParametersMetadata*;
-	};
-
-	struct FAmbientOcclusionPassParameters final
-	{
-		TRDGValueRead<FGBufferPassResult> GBufferCompletion;
-		TRDGValueWrite<FGroundTruthAmbientOcclusionPassResult> Completion;
-		FAmbientOcclusionPassResources Resources;
-
-		static RENDERER_API auto GetRDGParametersMetadata()
-			-> const FRDGParametersMetadata*;
-	};
-
 	struct FAmbientOcclusionLightingTextures;
 	struct FAmbientOcclusionLightingParameters final
 	{
@@ -68,6 +47,6 @@ namespace Durin
 	};
 
 	inline constexpr std::string_view AmbientOcclusionPassName = "Scene.AmbientOcclusion";
-	auto AddAmbientOcclusionPasses(FRDGBuilder& Graph, const FAmbientOcclusionFeatureInputs& Inputs)
+	RENDERER_API auto AddAmbientOcclusionPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FAmbientOcclusionFeatureInputs& Inputs)
 		-> FAmbientOcclusionGraphOutput;
 } // namespace Durin

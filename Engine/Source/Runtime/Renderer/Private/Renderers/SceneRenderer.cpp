@@ -110,14 +110,14 @@ namespace Durin
 				Bindings = AcquireGBufferTextures(Graph, SceneTextures, View.Logical.PreparedView->Receiver.StaticMeshes.GBufferLayout);
 			}
 			if (bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
-			AddBasePasses(Graph, View, Bindings);
+			AddBasePasses(Graph, Commands, View, Bindings);
 		}
 
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
 			if (bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
-			AddLightingPasses(Graph, View);
+			AddLightingPasses(Graph, Commands, View);
 		}
 
 		OutputReady = Views.front().SceneColorOutput.Completion;
@@ -145,13 +145,13 @@ namespace Durin
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			if (bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
-			AddOutputPasses(Graph, Views[Index]);
+			AddOutputPasses(Graph, Commands, Views[Index]);
 		}
 		if (AuthoringSink) AuthoringSink(FTime::Nanoseconds() - AuthoringStarted);
 		return true;
 	}
 
-	auto FSceneRenderer::AddBasePasses(FRDGBuilder& Graph, FViewInfo& View, const std::optional<FGBufferViewBindings>& Bindings) -> void
+	auto FSceneRenderer::AddBasePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View, const std::optional<FGBufferViewBindings>& Bindings) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ComposeBasePass");
 		const auto& Logical = View.Logical;
@@ -176,7 +176,7 @@ namespace Durin
 			Lighting.LocalRead = FRDGBufferAccess{Buffer, 0, Range.Size, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
 		}
 		PrepareGraphResources(Graph, View);
-		View.GBufferOutput = AddGBufferPasses(Graph, { .View = View,
+		View.GBufferOutput = AddGBufferPasses(Graph, Commands, { .View = View,
 			.Receiver = PreparedView.Receiver,
 			.Resolved = Resolved.Scene, .Telemetry = Telemetry,
 			.CullingManager = Service.InstanceCullingManager,
@@ -191,7 +191,7 @@ namespace Durin
 			View.Transaction.ViewState->HZBOcclusionTester.Submit(Graph, View.GBufferOutput, PreparedView.OcclusionFeedback);
 	}
 
-	auto FSceneRenderer::AddLightingPasses(FRDGBuilder& Graph, FViewInfo& View) -> void
+	auto FSceneRenderer::AddLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View) -> void
 	{
 		const auto& GraphResources = View.GraphResources;
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ComposeLighting");
@@ -217,7 +217,7 @@ namespace Durin
 				.Renderer = Service.DirectionalShadowRenderer,
 				.Resolved = Resolved.Scene, .Telemetry = Telemetry});
 		const auto AmbientOcclusionOutput =
-			AddAmbientOcclusionPasses(Graph, { .View = View,
+			AddAmbientOcclusionPasses(Graph, Commands, { .View = View,
 				.Options = Options, .GBuffer = View.GBufferOutput,
 				.Allocator = Service.RDGAllocator,
 				.Renderer = Service.GroundTruthAmbientOcclusionRenderer,
@@ -225,7 +225,7 @@ namespace Durin
 				.Extent = SceneTextures.Extent,
 				.Feature = Features.AmbientOcclusion});
 		const auto ContactShadowOutput =
-			AddContactShadowVisibilityPasses(Graph, { .View = View,
+			AddContactShadowVisibilityPasses(Graph, Commands, { .View = View,
 				.Shadow = DirectionalShadow,
 				.Resolved = Resolved.Scene, .Telemetry = Telemetry,
 				.Allocator = Service.RDGAllocator,
@@ -234,13 +234,12 @@ namespace Durin
 				.GBuffer = View.GBufferOutput, .Feature = Features.ContactVisibility,
 				.Extent = SceneTextures.Extent});
 		const auto CloudShadowOutput =
-			AddVolumetricCloudShadowPasses(Graph, {
+			AddVolumetricCloudShadowPasses(Graph, Commands, {
 				.Record = {View, VolumetricCloud, PreparedView.Lighting},
 				.GBuffer = View.GBufferOutput,
 				.Allocator = Service.RDGAllocator,
 				.Renderer = Service.VolumetricCloudShadowRenderer,
 				.Resolved = Resolved.Scene, .Telemetry = Telemetry,
-				.Qualification = View.Logical.Qualification,
 				.SceneTextures = SceneTextures,
 				.Density = CloudDensity,
 				.Feature = Features.CloudShadow});
@@ -287,7 +286,7 @@ namespace Durin
 		const auto CloudCompositeOutput = AddVolumetricCloudCompositePasses(Graph, CloudView, {
 			.BaseScene = BaseSceneOutput, .Spatial = CloudSpatialOutput,
 			.CloudShadow = CloudShadowOutput, .bFailComposite = Logical.Qualification.bFailCloudComposite});
-		const auto WaterOutput = AddSingleLayerWaterPasses(Graph, View,
+		const auto WaterOutput = AddSingleLayerWaterPasses(Graph, Commands, View,
 			CloudCompositeOutput, Resolved.Scene, Service.FullscreenGeometry,
 			GraphResources.Environment, GraphResources.DirectionalShadow, SceneTextures.Extent,
 			Logical.Qualification);
@@ -299,10 +298,10 @@ namespace Durin
 			.Failure = Logical.Qualification.RasterFailure});
 	}
 
-	auto FSceneRenderer::AddOutputPasses(FRDGBuilder& Graph, FViewInfo& View) -> void
+	auto FSceneRenderer::AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View) -> void
 	{
 		const auto& Logical = View.Logical;
-		AddPostProcessPasses(Graph, { .View = View, .GBufferDebugMode = Family.Options.GBufferDebugMode, .SceneColor = View.SceneColorOutput,
+		AddPostProcessPasses(Graph, Commands, { .View = View, .GBufferDebugMode = Family.Options.GBufferDebugMode, .SceneColor = View.SceneColorOutput,
 			.GBuffer = View.GBufferOutput, .Deferred = View.DeferredOutput,
 			.GBufferDebug = Service.GBufferDebugRenderer,
 			.Renderer = Service.PostProcessRenderer, .Telemetry = View.Observation.Telemetry,

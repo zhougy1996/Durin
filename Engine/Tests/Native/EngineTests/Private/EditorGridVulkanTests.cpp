@@ -29,12 +29,13 @@
 #include "RenderingThread.h"
 #include "Threading/TaskRuntime.h"
 #include "RendererModule.h"
-#include "Renderers/ContactShadowRenderer.h"
 #include "Renderers/DeferredDirectionalLightingRenderer.h"
 #include "Renderers/GBufferRenderer.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "Renderers/GroundTruthAmbientOcclusionRenderer.h"
+#include "Renderers/AmbientOcclusionRendering.h"
+#include "Renderers/SceneRenderTelemetry.h"
 #include "RendererFeatureTargetTestFixture.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/SceneVisibility.h"
@@ -1134,8 +1135,39 @@ namespace Durin
 				return bReady;
 			});
 			PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
-				(*Results)[ResultIndex] = bPrepared && ReleasedTargets && AmbientOcclusion.RenderRaw_RenderThread(
-					Commands, *ReleasedTargets, Normals, Surface, Depth, View);
+				if (!bPrepared || !ReleasedTargets) return true;
+				const bool bHalf = ResultIndex == 7;
+				const auto Quality = bHalf ? EGroundTruthAmbientOcclusionQuality::HalfResolution
+					: EGroundTruthAmbientOcclusionQuality::FullResolution;
+				FRDGBuilder Graph;
+				const auto Import = [&](const FTextureRHIRef& Texture, std::string_view Name) {
+					return Graph.RegisterExternalTexture(Texture, Name, ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+				};
+				const auto NormalInput = Import(Normals, "GTAO.TestNormals");
+				const auto SurfaceInput = Import(Surface, "GTAO.TestSurface");
+				const FGBufferGraphOutput GBuffer{
+					.Textures = FGBufferTextureHandles{{SurfaceInput, NormalInput, SurfaceInput}},
+					.Depth = Import(Depth, "GTAO.TestDepth")};
+				FRendererRDGAllocator Allocator(Coordinator);
+				FSceneRenderTelemetry Telemetry;
+				FSceneViewRenderOptions Options;
+				if (bHalf) Options.GroundTruthAmbientOcclusionDebugMode = EGroundTruthAmbientOcclusionDebugMode::Raw;
+				const FAmbientOcclusionGraphOutput Output = AddAmbientOcclusionPasses(Graph, Commands,
+					{.View = View, .Options = Options, .GBuffer = GBuffer, .Allocator = Allocator,
+					 .Renderer = AmbientOcclusion, .Telemetry = Telemetry, .Extent = {64, 32},
+					 .Feature = {.bEnabled = true, .Quality = Quality}});
+				const auto& Texture = bHalf ? Output.Lighting.Resolved : Output.Lighting.Filtered;
+				EXPECT_TRUE(Texture);
+				if (!Texture) return true;
+				FTextureRHIRef Visibility;
+				Graph.QueueTextureExtraction(Texture->Texture, &Visibility, ERHIAccess::GraphicsShaderRead);
+				const auto Execution = Graph.Execute(Commands, &Allocator);
+				EXPECT_TRUE(Execution.has_value()) << (Execution ? "" : ToString(Execution.error()));
+				const auto& Stats = Telemetry.View.AmbientOcclusion;
+				(*Results)[ResultIndex] = Execution && Visibility
+					&& Stats.GroundTruthAmbientOcclusionEnabledViews == 1u
+					&& Stats.GroundTruthAmbientOcclusionDebugViews == (bHalf ? 1u : 0u);
+				Allocator.Release_RenderThread();
 				return true;
 			});
 		}
@@ -1147,173 +1179,6 @@ namespace Durin
 			return true;
 		});
 
-		for (size_t Index = 0; Index < Results->size(); ++Index)
-			EXPECT_TRUE((*Results)[Index]) << Index;
-
-		ShutdownRenderingThread();
-		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
-		RHIExit();
-	}
-
-	TEST_F(FEditorGridVulkanTests, ContactVisibilityTargetsRecreateAcrossInvalidation)
-	{
-		ASSERT_EQ(GDynamicRHI, nullptr);
-		FModuleManager::Get().LoadModule("RenderCore");
-		RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
-		ASSERT_NE(GDynamicRHI, nullptr);
-		InitRenderingThread();
-		CompileGlobalShaderMap();
-
-		FRendererResourceCoordinator Coordinator;
-		FFullscreenGeometryResources FullscreenGeometry;
-		FContactShadowVisibilityRenderer ContactVisibility(FullscreenGeometry);
-		auto Results = std::make_shared<std::array<bool, 14>>();
-		FTextureRHIRef Material, Normals, Surface, Depth;
-		std::optional<FContactShadowVisibilityRenderer::FTargets> FragmentTargets;
-		std::optional<FContactShadowVisibilityRenderer::FComputeTargets> DispatchTargets;
-		FSceneView View;
-		View.ViewProjectionMatrix = FMatrix(1.0);
-		View.ViewRect.Width = 65;
-		View.ViewRect.Height = 33;
-		EnqueueRenderCommand("ContactVisibilityTargetLifecycle",
-			[&Coordinator, &ContactVisibility,
-				&FullscreenGeometry, Results, &Material, &Normals, &Surface, &Depth, &FragmentTargets, &DispatchTargets](
-				FRHICommandListImmediate& CommandList) {
-				(*Results)[0] =
-					Tests::FRendererFeatureTargetFixture::CreateContactFragment(64, 32)
-						.has_value();
-				Coordinator.Apply_RenderThread(
-					ERendererResourceInvalidationCause::ManualRetry,
-					FRendererResourceInvalidationTargets{});
-				auto Recovered =
-					Tests::FRendererFeatureTargetFixture::CreateContactFragment(64, 32);
-				(*Results)[1] = Recovered.has_value()
-					&& Recovered->Visibility != nullptr
-					&& Recovered->Visibility->GetFormat() == EPixelFormat::R8_UNORM;
-				FRHITexture* RecoveredTexture = Recovered.has_value()
-					? Recovered->Visibility.GetReference() : nullptr;
-				auto Alternate =
-					Tests::FRendererFeatureTargetFixture::CreateContactFragment(32, 16);
-				(*Results)[2] = Alternate.has_value()
-					&& Alternate->Visibility->GetSizeX() == 32
-					&& Alternate->Visibility->GetSizeY() == 16;
-				Coordinator.Apply_RenderThread(
-					ERendererResourceInvalidationCause::Device,
-					FRendererResourceInvalidationTargets{});
-				auto DeviceTargets =
-					Tests::FRendererFeatureTargetFixture::CreateContactFragment(64, 32);
-				(*Results)[3] = DeviceTargets.has_value()
-					&& DeviceTargets->Visibility.GetReference() != RecoveredTexture;
-				FRHITexture* DeviceTexture = DeviceTargets.has_value()
-					? DeviceTargets->Visibility.GetReference() : nullptr;
-				ContactVisibility.ReleaseResources_RenderThread();
-				auto Released =
-					Tests::FRendererFeatureTargetFixture::CreateContactFragment(64, 32);
-				(*Results)[4] = Released.has_value()
-					&& Released->Visibility.GetReference() != DeviceTexture;
-				(*Results)[5] = FContactShadowVisibilityRenderer::
-					CalculateTargetBytes(64, 32) == 2048;
-				(*Results)[6] =
-					FContactShadowVisibilityRenderer::DescribeFragmentTarget(64, 32)
-						.Format == EPixelFormat::R8_UNORM;
-				(*Results)[7] =
-					Tests::FRendererFeatureTargetFixture::CreateContactCompute(65, 33)
-						.has_value();
-				Coordinator.Apply_RenderThread(
-					ERendererResourceInvalidationCause::ManualRetry,
-					FRendererResourceInvalidationTargets{});
-				auto ComputeTargets =
-					Tests::FRendererFeatureTargetFixture::CreateContactCompute(65, 33);
-				(*Results)[8] = ComputeTargets.has_value()
-					&& ComputeTargets->Visibility != nullptr
-					&& ComputeTargets->Visibility->GetFormat() == EPixelFormat::R8_UNORM
-					&& ComputeTargets->SampledView != nullptr
-					&& ComputeTargets->StorageView != nullptr;
-				FRHITexture* ComputeTexture = ComputeTargets.has_value()
-					? ComputeTargets->Visibility.GetReference() : nullptr;
-				Coordinator.Apply_RenderThread(
-					ERendererResourceInvalidationCause::Device,
-					FRendererResourceInvalidationTargets{});
-				auto RecreatedCompute =
-					Tests::FRendererFeatureTargetFixture::CreateContactCompute(65, 33);
-				(*Results)[9] = RecreatedCompute.has_value()
-					&& RecreatedCompute->Visibility.GetReference() != ComputeTexture;
-				FRHITexture* RecreatedComputeTexture = RecreatedCompute.has_value()
-					? RecreatedCompute->Visibility.GetReference() : nullptr;
-				ContactVisibility.ReleaseResources_RenderThread();
-				auto ReleasedCompute =
-					Tests::FRendererFeatureTargetFixture::CreateContactCompute(65, 33);
-				(*Results)[10] = ReleasedCompute.has_value()
-					&& ReleasedCompute->Visibility.GetReference()
-						!= RecreatedComputeTexture;
-				(*Results)[11] = FContactShadowVisibilityRenderer::
-					CalculateGroupCount(65) == 9;
-
-				FValidationFrame Frame(CommandList);
-				auto MakeInput = [&CommandList](const char* Name,
-					EPixelFormat Format, ETextureCreateFlags Flags) {
-					return GDynamicRHI->RHICreateTexture(CommandList,
-						FRHITextureCreateDesc::Create2D(Name, 65, 33, Format)
-							.SetFlags(Flags));
-				};
-				const ETextureCreateFlags Sampled = ETextureCreateFlags::ShaderResource;
-				Material = MakeInput(
-					"ContactFailureMaterial", EPixelFormat::RGBA8_UNORM, Sampled);
-				Normals = MakeInput(
-					"ContactFailureNormals", EPixelFormat::RGBA8_UNORM, Sampled);
-				Surface = MakeInput(
-					"ContactFailureSurface", EPixelFormat::RGBA8_UNORM, Sampled);
-				Depth = MakeInput("ContactFailureDepth",
-					EPixelFormat::D32, ETextureCreateFlags::DepthStencilTargetable
-						| ETextureCreateFlags::ShaderResource);
-				ASSERT_TRUE(Material && Normals && Surface && Depth);
-				const std::array InputTransitions{
-					FRHITextureTransition::Whole(Material, ERHIAccess::Discard,
-						ERHIAccess::GraphicsShaderRead),
-					FRHITextureTransition::Whole(Normals, ERHIAccess::Discard,
-						ERHIAccess::GraphicsShaderRead),
-					FRHITextureTransition::Whole(Surface, ERHIAccess::Discard,
-						ERHIAccess::GraphicsShaderRead),
-					FRHITextureTransition::Whole(Depth, ERHIAccess::Discard,
-						ERHIAccess::GraphicsShaderRead)};
-				CommandList.TransitionTextures(InputTransitions);
-				FragmentTargets =
-					Tests::FRendererFeatureTargetFixture::CreateContactFragment(65, 33);
-				DispatchTargets =
-					Tests::FRendererFeatureTargetFixture::CreateContactCompute(65, 33);
-			});
-		FlushRenderingCommands();
-		ASSERT_TRUE(FragmentTargets && DispatchTargets);
-		View.Settings.DirectionalShadow.ContactRoutePreference = EContactShadowRoutePreference::Compute;
-		const FVector3 LightDirection(0.0, 0.0, -1.0);
-		const bool bFragmentPrepared = PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
-			return ContactVisibility.PrepareRoute_RenderThread(Commands, View, LightDirection, 65, 33, true).Route
-				== FContactShadowVisibilityRenderer::ERoute::Fragment;
-		});
-		EXPECT_TRUE(bFragmentPrepared);
-		bool bFirstFrame = true;
-		const bool bPrepared = PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
-			if (bFirstFrame) Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::ManualRetry, {});
-			bFirstFrame = false;
-			return ContactVisibility.PrepareRoute_RenderThread(Commands, View, LightDirection, 65, 33, false).Route == FContactShadowVisibilityRenderer::ERoute::Compute;
-		});
-		PumpValidationFrames([&](FRHICommandListImmediate& CommandList) {
-			const auto ComputeOutput = ContactVisibility.Render_RenderThread(
-				CommandList, true, &*FragmentTargets, &*DispatchTargets,
-				Material, Normals, Surface, Depth, View,
-				FVector3(0.0, 0.0, -1.0), 65, 33, {});
-			(*Results)[12] = bPrepared && ComputeOutput.Route
-				== FContactShadowVisibilityRenderer::ERoute::Compute;
-			(*Results)[13] = ComputeOutput.Visibility
-				== DispatchTargets->Visibility.GetReference();
-
-			ContactVisibility.ReleaseResources_RenderThread();
-			FullscreenGeometry.ReleaseResources_RenderThread();
-			Material = Normals = Surface = Depth = nullptr;
-			FragmentTargets.reset();
-			DispatchTargets.reset();
-			return true;
-		});
 		for (size_t Index = 0; Index < Results->size(); ++Index)
 			EXPECT_TRUE((*Results)[Index]) << Index;
 

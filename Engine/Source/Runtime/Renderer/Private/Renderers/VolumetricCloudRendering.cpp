@@ -30,16 +30,6 @@ namespace Durin
 		MakeRDGTextureReadMetadata<FParameters, decltype(FParameters::Field), ERDGPassType::Compute>( \
 			#Field, offsetof(FParameters, Field))
 
-	DURIN_DEFINE_METADATA(FVolumetricCloudShadowPassResources,
-		DURIN_GRAPHICS_READ(SceneDepth), DURIN_COMPUTE_READ(SceneDepthCompute),
-		DURIN_GRAPHICS_READ(CloudBaseDensity),
-		DURIN_GRAPHICS_READ(CloudDetailDensity), DURIN_GRAPHICS_READ(CloudWeather),
-		DURIN_COMPUTE_READ(CloudBaseDensityCompute),
-		DURIN_COMPUTE_READ(CloudDetailDensityCompute),
-		DURIN_COMPUTE_READ(CloudWeatherCompute),
-		DURIN_MANAGED_TEXTURE(CloudShadowFragmentOutput),
-		MakeRDGComputeTextureWriteMetadata<FParameters, decltype(FParameters::CloudShadowComputeOutput)>(
-			"CloudShadowComputeOutput", offsetof(FParameters, CloudShadowComputeOutput)));
 	DURIN_DEFINE_METADATA(FVolumetricCloudSpatialPassResources,
 		DURIN_GRAPHICS_READ(SceneDepth), DURIN_COMPUTE_READ(SceneDepthCompute),
 		DURIN_GRAPHICS_READ(CloudBaseDensity),
@@ -64,10 +54,6 @@ namespace Durin
 	#define DURIN_NESTED(Type) MakeRDGNestedParameterMemberMetadata<FParameters, \
 		decltype(FParameters::Resources)>("Resources", offsetof(FParameters, Resources), \
 			Type::GetRDGParametersMetadata())
-	DURIN_DEFINE_METADATA(FVolumetricCloudShadowPassParameters,
-		DURIN_VALUE(GBufferCompletion, FGBufferPassResult),
-		DURIN_VALUE(Completion, FVolumetricCloudShadowPassResult),
-		DURIN_NESTED(FVolumetricCloudShadowPassResources));
 	DURIN_DEFINE_METADATA(FVolumetricCloudSpatialPassParameters,
 		DURIN_VALUE(BaseScene, FSceneColorPassResult),
 		DURIN_VALUE(Completion, FVolumetricCloudSpatialPassResult),
@@ -88,24 +74,6 @@ namespace Durin
 
 	namespace
 	{
-		struct FCloudShadowRecorder final
-		{
-			FRendererRDGAllocator& RDGAllocator;
-			FVolumetricCloudShadowRenderer& VolumetricCloudShadowRenderer;
-			FRendererQualificationPolicy Qualification;
-			FSceneRenderTelemetry& Telemetry;
-			FResolvedSceneResources& ResolvedSceneResources;
-
-			auto RenderVolumetricCloudShadows_RenderThread(
-				FRHICommandListImmediate&, const FVolumetricCloudShadowRecordInputs&,
-				const FVolumetricCloudShadowRenderer::FRouteDecision&,
-				const FVolumetricCloudShadowRenderer::FTargets*,
-				const FVolumetricCloudShadowRenderer::FComputeTargets*,
-				FRHITexture*, FRHITexture*, FRHITexture*,
-				FRHITexture*, uint32, uint32, bool)
-				-> FVolumetricCloudShadowPassResult;
-		};
-
 		struct FCloudSpatialRecorder final
 		{
 			FRendererRDGAllocator& RDGAllocator;
@@ -183,141 +151,6 @@ namespace Durin
 		if (!Policy.IsFullResolution())
 			Spatial.bTemporalReady = Batch.Observe(!Qualification.ApplyPreparationPending(EScenePreparationPending::CloudTemporal)
 				&& Renderer.EnsureTemporalResources_RenderThread(Commands));
-	}
-
-	auto AddVolumetricCloudShadowPasses(
-		FRDGBuilder& Graph, const FCloudShadowFeatureInputs& Inputs) -> FCloudShadowGraphOutput
-	{
-		if (!Inputs.Feature.bEnabled) return {};
-		FCloudShadowRecorder Recorder{Inputs.Allocator, Inputs.Renderer,
-			Inputs.Qualification, Inputs.Telemetry, Inputs.Resolved};
-		const auto RecordInputs = Inputs.Record;
-		const auto PreparedCloudShadowRoute = Inputs.Feature.Decision.Route;
-		const auto PreparedCloudShadowDecision = Inputs.Feature.Decision;
-		auto* CloudWeatherTexture = Inputs.Resolved.VolumetricCloud ? Inputs.Resolved.VolumetricCloud->Weather : nullptr;
-		const auto [Width, Height] = Inputs.SceneTextures.Extent;
-		std::optional<FRDGTextureHandle> Visibility;
-		const auto CloudShadowCompletion = Graph.CreateValue<
-			FVolumetricCloudShadowPassResult>(
-				"Scene.CloudShadowValue", "cloud-shadow-result");
-		if (PreparedCloudShadowRoute
-			== FVolumetricCloudShadowRenderer::ERoute::Fragment)
-			Visibility = Graph.CreateTexture(
-				FRDGTextureDesc{.Texture = FRHITextureCreateDesc::Create2D(
-					"VolumetricCloudVisibility", Width, Height,
-					EPixelFormat::R8_UNORM)
-					.SetFlags(ETextureCreateFlags::RenderTargetable
-						| ETextureCreateFlags::ShaderResource
-						| ETextureCreateFlags::SourceCopy
-						| ETextureCreateFlags::CPUReadback)
-					.SetClearValue(FClearValueBinding(1.0f, 1.0f, 1.0f, 1.0f)),
-					.ObservationTag = static_cast<uint32>(
-						ERDGAllocationObservation::VolumetricCloudShadowFragment)},
-				"Scene.VolumetricCloudShadow.Fragment");
-		if (PreparedCloudShadowRoute
-			== FVolumetricCloudShadowRenderer::ERoute::Compute)
-			Visibility = Graph.CreateTexture(
-				FRDGTextureDesc{.Texture = FRHITextureCreateDesc::Create2D(
-					"VolumetricCloudVisibilityCompute", Width, Height,
-					EPixelFormat::R8_UNORM)
-					.SetFlags(ETextureCreateFlags::Storage
-						| ETextureCreateFlags::ShaderResource
-						| ETextureCreateFlags::SourceCopy
-						| ETextureCreateFlags::CPUReadback),
-					.ObservationTag = static_cast<uint32>(
-						ERDGAllocationObservation::VolumetricCloudShadowCompute)},
-				"Scene.VolumetricCloudShadow.Compute");
-		const bool bCompute = PreparedCloudShadowRoute
-			== FVolumetricCloudShadowRenderer::ERoute::Compute;
-		auto Parameters = Graph.AllocParameters<
-			FVolumetricCloudShadowPassParameters>();
-		Parameters->GBufferCompletion = {.Value = *Inputs.GBuffer.Completion};
-		Parameters->Completion = {.Value = CloudShadowCompletion};
-		if (PreparedCloudShadowRoute
-			!= FVolumetricCloudShadowRenderer::ERoute::FactorOne)
-		{
-			FRDGTextureParameter Depth{Inputs.SceneTextures.Depth,
-				{ERHITextureAspect::Depth, 0, 1, 0, 1}};
-			if (bCompute) Parameters->Resources.SceneDepthCompute = Depth;
-			else Parameters->Resources.SceneDepth = Depth;
-		}
-		auto AssignCloudInput = [&](auto& Graphics, auto& Compute,
-			const auto& Texture, FRHITexture* Physical) {
-			if (!Texture || !Physical) return;
-			FRDGTextureParameter Parameter{*Texture,
-				{GetTextureAspects(Physical->GetFormat()), 0,
-					Physical->GetNumMips(), 0, Physical->GetArraySize()}};
-			if (bCompute) Compute = Parameter;
-			else Graphics = Parameter;
-		};
-		if (Inputs.Resolved.VolumetricCloud && Inputs.Record.Cloud)
-		{
-			AssignCloudInput(Parameters->Resources.CloudBaseDensity,
-				Parameters->Resources.CloudBaseDensityCompute,
-				Inputs.Density.BaseDensity,
-				Inputs.Record.Cloud->Textures.BaseDensity);
-			AssignCloudInput(Parameters->Resources.CloudDetailDensity,
-				Parameters->Resources.CloudDetailDensityCompute,
-				Inputs.Density.DetailDensity,
-				Inputs.Record.Cloud->Textures.DetailDensity);
-			AssignCloudInput(Parameters->Resources.CloudWeather,
-				Parameters->Resources.CloudWeatherCompute,
-				Inputs.Density.Weather, CloudWeatherTexture);
-		}
-		if (Visibility && !bCompute)
-			Parameters->Resources.CloudShadowFragmentOutput = {
-				*Visibility,
-				{ERHITextureAspect::Color, 0, 1, 0, 1}};
-		if (Visibility && bCompute)
-			Parameters->Resources.CloudShadowComputeOutput = {
-				*Visibility,
-				{ERHITextureAspect::Color, 0, 1, 0, 1}};
-		(void)Graph.AddPass(VolumetricCloudShadowPassName,
-			bCompute ? ERDGPassType::Compute : ERDGPassType::Graphics,
-			std::move(Parameters),
-			[Recorder, RecordInputs, PreparedCloudShadowDecision,
-				PreparedCloudShadowRoute, Width, Height](FRHICommandListImmediate& Commands,
-				const FVolumetricCloudShadowPassParameters& PassParameters,
-				const FRDGParameterResolver& Resolver) mutable {
-				std::optional<FVolumetricCloudShadowRenderer::FTargets>
-					FragmentTargets;
-				if (PassParameters.Resources.CloudShadowFragmentOutput)
-					FragmentTargets = {.Visibility = Resolver.GetTexture(
-						PassParameters.Resources.CloudShadowFragmentOutput)};
-				std::optional<FVolumetricCloudShadowRenderer::FComputeTargets>
-					ComputeTargets;
-				if (PassParameters.Resources.CloudShadowComputeOutput)
-					ComputeTargets = {.Visibility = Resolver.GetTexture(
-						PassParameters.Resources.CloudShadowComputeOutput)};
-				FRHITexture* Depth = Resolver.GetTexture(
-					PassParameters.Resources.SceneDepth);
-				if (Depth == nullptr) Depth = Resolver.GetTexture(
-					PassParameters.Resources.SceneDepthCompute);
-				FRHITexture* SceneDepth = PreparedCloudShadowRoute
-							!= FVolumetricCloudShadowRenderer::ERoute::FactorOne
-						? Depth : nullptr;
-				auto GetCloudInput = [&](const auto& Graphics, const auto& Compute) {
-					FRHITexture* Texture = Resolver.GetTexture(Graphics);
-					return Texture != nullptr ? Texture : Resolver.GetTexture(Compute);
-				};
-				Resolver.WriteValue(PassParameters.Completion) =
-					Recorder.RenderVolumetricCloudShadows_RenderThread(
-						Commands,
-						RecordInputs, PreparedCloudShadowDecision,
-						FragmentTargets ? &*FragmentTargets : nullptr,
-						ComputeTargets ? &*ComputeTargets : nullptr,
-						SceneDepth,
-						GetCloudInput(PassParameters.Resources.CloudBaseDensity,
-							PassParameters.Resources.CloudBaseDensityCompute),
-						GetCloudInput(PassParameters.Resources.CloudDetailDensity,
-							PassParameters.Resources.CloudDetailDensityCompute),
-						GetCloudInput(PassParameters.Resources.CloudWeather,
-							PassParameters.Resources.CloudWeatherCompute),
-						Width, Height,
-						Resolver.ReadValue(PassParameters.GBufferCompletion).IsComplete());
-			});
-		return {.Completion = CloudShadowCompletion,
-			.Visibility = Visibility};
 	}
 
 	auto AddVolumetricCloudSpatialPasses(
@@ -575,88 +408,6 @@ namespace Durin
 		Output.Color.Texture = *Inputs.Spatial.Composite;
 		Output.Completion = VolumetricCloudCompletion;
 		return Output;
-	}
-
-	auto FCloudShadowRecorder::RenderVolumetricCloudShadows_RenderThread(
-		FRHICommandListImmediate& CommandList,
-		const FVolumetricCloudShadowRecordInputs& Inputs,
-		const FVolumetricCloudShadowRenderer::FRouteDecision& PreparedRoute,
-		const FVolumetricCloudShadowRenderer::FTargets* FragmentTargets,
-		const FVolumetricCloudShadowRenderer::FComputeTargets* ComputeTargets,
-		FRHITexture* SceneDepth,
-		FRHITexture* BaseDensity,
-		FRHITexture* DetailDensity,
-		FRHITexture* Weather,
-		uint32 Width,
-		uint32 Height,
-		bool bGBufferComplete
-	) -> FVolumetricCloudShadowPassResult
-	{
-		FVolumetricCloudShadowPassResult PassResult;
-		const FPreparedVolumetricCloud* Cloud = Inputs.Cloud;
-		const FResolvedVolumetricCloud* ResolvedCloud =
-			ResolvedSceneResources.VolumetricCloud
-				? &*ResolvedSceneResources.VolumetricCloud : nullptr;
-		const bool bInputsReady = bGBufferComplete
-								&& Cloud != nullptr && ResolvedCloud != nullptr
-								&& !Inputs.Lighting.Lights.Directional.empty()
-								&& Cloud->Textures.BaseDensity
-								&& Cloud->Textures.DetailDensity
-								&& ResolvedCloud->DensitySampler
-								&& SceneDepth;
-		if (!bInputsReady) return PassResult;
-		PassResult.Status = EScenePassStatus::Failed;
-		const bool bForceFragment =
-			Qualification.bForceFragmentVolumetricCloud;
-		if (bForceFragment) ComputeTargets = nullptr;
-		const auto QualityTier = CanonicalizeVolumetricCloudQuality(
-			Inputs.View.Settings.VolumetricCloud.Quality);
-		const auto Result = VolumetricCloudShadowRenderer.Render_RenderThread(
-			CommandList, FragmentTargets, ComputeTargets,
-			{.bRequested = true,
-				 .BaseDensity = BaseDensity,
-				 .DetailDensity = DetailDensity,
-			 .Weather = Weather,
-			 .SceneDepth = SceneDepth,
-				 .DensitySampler = ResolvedCloud->DensitySampler,
-			 .Parameters = Cloud->Parameters,
-				 .View = &Inputs.View,
-			 .QualityTier = QualityTier,
-			 .Width = Width,
-			 .Height = Height},
-			{.PreparedRoute = PreparedRoute,
-			 .bGraphManagedTextureAccess = true}
-		);
-		auto& ViewTelemetry = Telemetry.View;
-		const size_t ReasonIndex = static_cast<size_t>(Result.Reason);
-		if (ReasonIndex < ViewTelemetry.VolumetricCloud.VolumetricCloudShadowRouteReasons.size())
-			++ViewTelemetry.VolumetricCloud.VolumetricCloudShadowRouteReasons[ReasonIndex];
-		ViewTelemetry.VolumetricCloud.VolumetricCloudShadowRetainedBytes =
-			RDGAllocator.GetObservedRetainedBytes_RenderThread(
-				ERDGAllocationObservation::VolumetricCloudShadowFragment)
-			+ RDGAllocator.GetObservedRetainedBytes_RenderThread(
-				ERDGAllocationObservation::VolumetricCloudShadowCompute);
-		if (!Result.Visibility)
-		{
-			++ViewTelemetry.VolumetricCloud.VolumetricCloudShadowFactorOneViews;
-			return PassResult;
-		}
-		PassResult.Status = EScenePassStatus::Complete;
-		ViewTelemetry.VolumetricCloud.VolumetricCloudShadowActiveBytes = Result.TargetBytes;
-		ViewTelemetry.VolumetricCloud.VolumetricCloudShadowSamples = static_cast<uint64>(Width)
-												* Height * Result.SampleCount;
-		++ViewTelemetry.VolumetricCloud.VolumetricCloudShadowEnabledViews;
-		if (Result.Route == FVolumetricCloudShadowRenderer::ERoute::Compute)
-		{
-			++ViewTelemetry.VolumetricCloud.VolumetricCloudShadowComputeViews;
-			++ViewTelemetry.VolumetricCloud.VolumetricCloudShadowDispatches;
-		}
-		else
-		{
-			++ViewTelemetry.VolumetricCloud.VolumetricCloudShadowFragmentViews;
-			++ViewTelemetry.VolumetricCloud.VolumetricCloudShadowDraws;
-		}
-		return PassResult;
 	}
 
 	auto FCloudSpatialRecorder::RenderVolumetricCloudSpatial_RenderThread(

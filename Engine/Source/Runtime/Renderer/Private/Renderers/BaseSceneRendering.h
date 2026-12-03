@@ -10,7 +10,7 @@
 #include "Renderers/SceneRenderResults.h"
 
 #include "Renderers/DeferredDirectionalLightingRendering.h"
-#include "RDG/RDGParameters.h"
+#include "RDG/RDGParameterStruct.h"
 
 namespace Durin
 {
@@ -31,42 +31,35 @@ namespace Durin
 		bool bRequireEnvironmentTexture = false;
 	};
 
-	struct FBaseScenePassResources final
-	{
-		FInstanceCullingDrawParams InstanceCulling;
-		std::optional<FRDGBufferAccess> LocalLights;
-		std::optional<FRDGTextureParameter> DirectionalShadow;
-		std::optional<FRDGTextureParameter> DefaultWhite;
-		std::optional<FRDGTextureParameter> DefaultShadowArray;
-		std::optional<FRDGTextureParameter> EnvironmentIrradiance;
-		std::optional<FRDGTextureParameter> EnvironmentPrefiltered;
-		std::optional<FRDGTextureParameter> EnvironmentBrdfLut;
-		std::optional<FRDGTextureParameter> EnvironmentSky;
-		std::optional<FRDGColorAttachmentBinding> SceneColorOutput;
-		std::optional<FRDGDepthStencilAttachmentBinding> SceneDepthOutput;
+	#define DURIN_BASE_SCENE_RESOURCE_FIELDS(Field) \
+		Field(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata) \
+		Field(LocalLights, (std::optional<FRDGBufferAccess>), MakeRDGBufferAccessMetadata) \
+		Field(DirectionalShadow, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
+		Field(DefaultWhite, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
+		Field(DefaultShadowArray, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
+		Field(EnvironmentIrradiance, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
+		Field(EnvironmentPrefiltered, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
+		Field(EnvironmentBrdfLut, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
+		Field(EnvironmentSky, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
+		Field(SceneColorOutput, (std::optional<FRDGColorAttachmentBinding>), MakeRDGColorAttachmentBindingMetadata) \
+		Field(SceneDepthOutput, (std::optional<FRDGDepthStencilAttachmentBinding>), MakeRDGDepthStencilAttachmentBindingMetadata)
+	DURIN_DECLARE_RDG_PARAMETERS(FBaseScenePassResources, RENDERER_API, DURIN_BASE_SCENE_RESOURCE_FIELDS);
+	#undef DURIN_BASE_SCENE_RESOURCE_FIELDS
 
-		static RENDERER_API auto GetRDGParametersMetadata()
-			-> const FRDGParametersMetadata*;
-	};
+	#define DURIN_BASE_SCENE_PASS_FIELDS(Field) \
+		Field(GBufferCompletion, (std::optional<TRDGValueRead<FGBufferPassResult>>), MakeRDGValueFieldMetadata) \
+		Field(Completion, (TRDGValueWrite<FSceneColorPassResult>), MakeRDGValueFieldMetadata) \
+		Field(Resources, (FBaseScenePassResources), MakeRDGNestedFieldMetadata)
+	DURIN_DECLARE_RDG_PARAMETERS(FBaseScenePassParameters, RENDERER_API, DURIN_BASE_SCENE_PASS_FIELDS);
+	#undef DURIN_BASE_SCENE_PASS_FIELDS
 
-	struct FBaseScenePassParameters final
-	{
-		std::optional<TRDGValueRead<FGBufferPassResult>> GBufferCompletion;
-		TRDGValueWrite<FSceneColorPassResult> Completion;
-		FBaseScenePassResources Resources;
-
-		static RENDERER_API auto GetRDGParametersMetadata()
-			-> const FRDGParametersMetadata*;
-	};
-
-	struct FProductionDeferredPassParameters final
-	{
-		FDeferredLightingInputParameters Inputs;
-		TRDGValueRead<FSceneColorPassResult> Predecessor;
-		TRDGValueWrite<FSceneColorPassResult> Completion;
-		FRDGColorAttachmentBinding SceneColorOutput;
-		static RENDERER_API auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
-	};
+	#define DURIN_PRODUCTION_DEFERRED_PASS_FIELDS(Field) \
+		Field(Inputs, (FDeferredLightingInputParameters), MakeRDGNestedFieldMetadata) \
+		Field(Predecessor, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata) \
+		Field(Completion, (TRDGValueWrite<FSceneColorPassResult>), MakeRDGValueFieldMetadata) \
+		Field(SceneColorOutput, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
+	DURIN_DECLARE_RDG_PARAMETERS(FProductionDeferredPassParameters, RENDERER_API, DURIN_PRODUCTION_DEFERRED_PASS_FIELDS);
+	#undef DURIN_PRODUCTION_DEFERRED_PASS_FIELDS
 
 	struct FSceneColorGraphOutput final
 	{

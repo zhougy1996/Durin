@@ -316,7 +316,7 @@ namespace Durin
 					.bRequested = true, .BaseDensity = Base, .DetailDensity = Detail, .Weather = Weather, .SceneDepth = Depth, .DensitySampler = Sampler, .Parameters = Input.Parameters, .View = &View, .QualityTier = FVolumetricCloudRenderer::EQualityTier::High, .Width = 64, .Height = 32
 				};
 				const auto FragmentShadow = CloudShadows.Render_RenderThread(
-					CommandList, &*ShadowFragmentTargets, nullptr, ShadowInput, {}
+					CommandList, &*ShadowFragmentTargets, nullptr, ShadowInput
 				);
 				(*Results)[28] = FragmentShadow.Visibility
 									 == ShadowFragmentTargets->Visibility.GetReference()
@@ -331,7 +331,7 @@ namespace Durin
 				);
 				const auto ComputeShadow = CloudShadows.Render_RenderThread(
 					CommandList, &*ShadowFragmentTargets, &*ShadowComputeTargets,
-					ShadowInput, {}
+					ShadowInput
 				);
 				(*Results)[30] = ComputeShadow.Visibility
 									 == ShadowComputeTargets->Visibility.GetReference()
@@ -366,7 +366,7 @@ namespace Durin
 				ShadowInput.Parameters.LightDirection = FVector3f(0.0f);
 				const auto InvalidShadow = CloudShadows.Render_RenderThread(
 					CommandList, &*ShadowFragmentTargets, &*ShadowComputeTargets,
-					ShadowInput, {}
+					ShadowInput
 				);
 				(*Results)[32] = !InvalidShadow.Visibility
 								 && InvalidShadow.Reason

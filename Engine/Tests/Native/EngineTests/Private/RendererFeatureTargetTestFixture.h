@@ -4,7 +4,6 @@
 
 #include "DynamicRHI.h"
 #include "RHI.h"
-#include "Renderers/ContactShadowRenderer.h"
 #include "Renderers/DeferredDirectionalLightingRenderer.h"
 #include "Renderers/GBufferRenderer.h"
 #include "Renderers/GroundTruthAmbientOcclusionRenderer.h"
@@ -53,28 +52,6 @@ namespace Durin::Tests
 				.Selector = bHalf ? (*Textures)[2] : FTextureRHIRef{},
 				.Resolved = bHalf ? (*Textures)[3] : FTextureRHIRef{},
 				.Quality = Quality};
-		}
-
-		static auto CreateContactFragment(uint32 Width, uint32 Height)
-			-> std::optional<FContactShadowVisibilityRenderer::FTargets>
-		{
-			if (!IsContactExtentValid(Width, Height)) return std::nullopt;
-			auto Texture = RHICreateTexture(
-				FContactShadowVisibilityRenderer::DescribeFragmentTarget(
-					Width, Height));
-			return Texture ? std::optional{
-				FContactShadowVisibilityRenderer::FTargets{
-					.Visibility = std::move(Texture)}} : std::nullopt;
-		}
-
-		static auto CreateContactCompute(uint32 Width, uint32 Height)
-			-> std::optional<FContactShadowVisibilityRenderer::FComputeTargets>
-		{
-			if (!IsContactExtentValid(Width, Height)) return std::nullopt;
-			return CreateComputeTarget<
-				FContactShadowVisibilityRenderer::FComputeTargets>(
-				FContactShadowVisibilityRenderer::DescribeComputeTarget(
-					Width, Height));
 		}
 
 		static auto CreateDeferred(uint32 Width, uint32 Height)
@@ -191,13 +168,6 @@ namespace Durin::Tests
 				MakeDefaultTextureViewDesc(*Texture, ERHITextureViewUsage::Storage));
 			return Result.SampledView && Result.StorageView
 				? std::optional<Targets>{std::move(Result)} : std::nullopt;
-		}
-
-		static auto IsContactExtentValid(uint32 Width, uint32 Height) -> bool
-		{
-			return Width != 0 && Height != 0
-				&& FContactShadowVisibilityRenderer::CalculateTargetBytes(Width, Height)
-					<= FContactShadowVisibilityRenderer::MaximumRetainedBytesPerRoute;
 		}
 
 		static auto IsCloudExtentValid(uint32 Width, uint32 Height) -> bool

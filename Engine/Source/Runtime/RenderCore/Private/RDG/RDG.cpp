@@ -34,12 +34,12 @@ namespace Durin::RDGPrivate
 
 		}
 
-	template<typename TextureIndex, typename BufferIndex, typename TokenIndex>
+	template<typename TextureIndex, typename BufferIndex, typename TokenIndex, typename TextureView>
 	auto LowerParameterUse(const FRDGParameterMemberMetadata& Member,
 		const void* ElementData, std::string_view FieldPath, uint64 Owner,
 		std::span<const FGraphResource> Resources,
 		TextureIndex&& GetTextureIndex, BufferIndex&& GetBufferIndex,
-		TokenIndex&& GetTokenIndex)
+		TokenIndex&& GetTokenIndex, TextureView&& GetTextureView)
 		-> FLoweredParameterUse
 	{
 		FLoweredParameterUse Result;
@@ -73,6 +73,11 @@ namespace Durin::RDGPrivate
 				Use.bDiscard = Policy->bDiscard;
 				Use.bStore = Policy->bStore;
 			}
+		};
+		auto ReadTextureView = [&](const auto& Handle) {
+			const auto* View = GetTextureView(Handle);
+			Use.ResourceIndex = View ? GetTextureIndex(View->Texture) : UINT32_MAX;
+			if (View) Use.TextureRange = View->Range;
 		};
 
 		switch (Member.Kind)
@@ -110,6 +115,12 @@ namespace Durin::RDGPrivate
 					Use.ResourceIndex = GetTextureIndex(Value.Texture);
 					Use.TextureRange = Value.Range;
 				});
+			break;
+		case ERDGParameterMemberKind::TextureSRV:
+			Result.bPresent = Visit.template operator()<FRDGTextureSRVHandle>(ReadTextureView);
+			break;
+		case ERDGParameterMemberKind::TextureUAV:
+			Result.bPresent = Visit.template operator()<FRDGTextureUAVHandle>(ReadTextureView);
 			break;
 		case ERDGParameterMemberKind::Buffer:
 			Result.bPresent = Visit.template operator()<
@@ -470,6 +481,52 @@ namespace Durin
 		const auto& Resource = State->Resources[Texture.Index];
 		if (Resource.Kind != ERDGResourceKind::Texture) return std::nullopt;
 		return Resource.TextureDesc;
+	}
+
+	auto FRDGBuilder::RegisterTextureView(FRDGTextureHandle Texture,
+		const FRHITextureSubresourceRange& Range, ETextureCreateFlags RequiredUsage) -> std::optional<uint32>
+	{
+		RequireBuilding();
+		const auto Desc = GetTextureDesc(Texture);
+		if (!Desc)
+		{
+			State->DeclarationErrors.push_back(FRDGUseError{ERDGUseError::ResourceHandleInvalid});
+			return std::nullopt;
+		}
+		if (!EnumHasAllFlags(Desc->Flags, RequiredUsage))
+		{
+			State->DeclarationErrors.push_back(FRDGUseError{ERDGUseError::RequiredAccessInvalid});
+			return std::nullopt;
+		}
+		if (Range.Aspects == ERHITextureAspect::None
+			|| !EnumHasAllFlags(GetTextureAspects(Desc->Format), Range.Aspects)
+			|| Range.NumMips == 0 || Range.FirstMip >= Desc->NumMips
+			|| Range.NumMips > Desc->NumMips - Range.FirstMip
+			|| Range.NumArrayLayers == 0 || Range.FirstArrayLayer >= Desc->ArraySize
+			|| Range.NumArrayLayers > Desc->ArraySize - Range.FirstArrayLayer
+			|| (RequiredUsage == ETextureCreateFlags::Storage
+				&& (Range.Aspects != ERHITextureAspect::Color || Range.NumMips != 1)))
+		{
+			State->DeclarationErrors.push_back(FRDGUseError{ERDGUseError::TextureRangeInvalid});
+			return std::nullopt;
+		}
+		const auto Index = static_cast<uint32>(State->TextureViews.size());
+		State->TextureViews.push_back({Texture, Range});
+		return Index;
+	}
+
+	auto FRDGBuilder::CreateSRV(FRDGTextureHandle Texture,
+		const FRHITextureSubresourceRange& Range) -> FRDGTextureSRVHandle
+	{
+		const auto Index = RegisterTextureView(Texture, Range, ETextureCreateFlags::ShaderResource);
+		return Index ? FRDGTextureSRVHandle(State->Owner, *Index) : FRDGTextureSRVHandle{};
+	}
+
+	auto FRDGBuilder::CreateUAV(FRDGTextureHandle Texture,
+		const FRHITextureSubresourceRange& Range) -> FRDGTextureUAVHandle
+	{
+		const auto Index = RegisterTextureView(Texture, Range, ETextureCreateFlags::Storage);
+		return Index ? FRDGTextureUAVHandle(State->Owner, *Index) : FRDGTextureUAVHandle{};
 	}
 
 	auto FRDGBuilder::FindExternalBuffer(FRHIBuffer* Buffer) const -> FRDGBufferHandle
@@ -891,6 +948,10 @@ namespace Durin
 				[&](FRDGTokenHandle Handle) {
 					return Handle.Owner == State->Owner ? Handle.Index
 						: std::numeric_limits<uint32>::max();
+				},
+				[&](const auto& Handle) -> const FRDGTextureParameter* {
+					return Handle.Owner == State->Owner && Handle.Index < State->TextureViews.size()
+						? &State->TextureViews[Handle.Index] : nullptr;
 				});
 			if (Lowered.bPresent)
 				ParameterizedPass.Uses.push_back(std::move(Lowered.Use));

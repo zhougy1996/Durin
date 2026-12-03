@@ -13,23 +13,11 @@
 namespace Durin
 {
 	class FInstanceCullingManager;
+	class FRHICommandListImmediate;
 	struct FInstanceCullingTelemetry;
 	struct FPreparedStaticMeshDraw;
 	struct FMeshDrawCommandStateCache;
 	struct FSceneView;
-
-	struct alignas(16) FInstanceCullingUniform final
-	{
-		std::array<FVector4f, 6> Planes{};
-		FVector4f WorldOriginAndRelativeTolerance{};
-		FVector4f ViewOriginLow{};
-		uint32 CandidateCount = 0;
-		uint32 PlaneCount = 0;
-		uint32 Padding0 = 0;
-		uint32 Padding = 0;
-	};
-	static_assert(sizeof(FInstanceCullingUniform) == 144);
-
 
 	// Pass-local references into counted scene data; no copied attributes.
 	struct FInstanceCullingCandidate
@@ -49,15 +37,6 @@ namespace Durin
 
 	RENDERER_API auto GetMeshDrawCommandOverrideArgs(const FInstanceCullingDrawParams& Parameters, const FRDGParameterResolver& Resolver) -> RendererPrivate::FMeshDrawCommandOverrideArgs;
 
-	struct FInstanceCullingPassParameters
-	{
-		FRDGBufferParameter Candidates;
-		FRDGBufferParameter VisibleInstances;
-		FRDGBufferParameter Arguments;
-		FRDGBufferParameter InstanceSceneData;
-		static RENDERER_API auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
-	};
-
 	struct FInstanceCullingView
 	{
 		FVector3 Location{};
@@ -75,7 +54,7 @@ namespace Durin
 		static constexpr size_t MaximumGeneratedBytes = 4 * 1024 * 1024;
 		RENDERER_API FInstanceCullingContext(std::shared_ptr<const FInstanceCullingView> InView, RendererPrivate::FMeshPassKey InPass, FInstanceCullingManager& InManager);
 		RENDERER_API auto SetupDrawCommands(RendererPrivate::FMeshCommandOneFrameArray& VisibleMeshDrawCommands, std::span<const RendererPrivate::FMeshDrawCommandCullingPayload> Sources, size_t* Overflow = nullptr, size_t Budget = MaximumGeneratedBytes, FInstanceCullingAdmissionDiagnostics* Diagnostics = nullptr) -> bool;
-		RENDERER_API auto BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute, bool bObserveVisibility, EGPUCullingFailure Failure) -> FInstanceCullingDrawParams;
+		RENDERER_API auto BuildRenderingCommands(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute, bool bObserveVisibility, EGPUCullingFailure Failure) -> FInstanceCullingDrawParams;
 		RENDERER_API auto SubmitDrawCommands(std::span<const RendererPrivate::FVisibleMeshDrawCommand> VisibleMeshDrawCommands, const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs, uint32 StartIndex, uint32 NumMeshDrawCommands, FRHICommandList& Commands, FMeshDrawCommandStateCache* Cache = nullptr, RendererPrivate::FMeshDrawCommandPassStats* Statistics = nullptr) const -> RendererPrivate::FMeshDrawCommandPassResult;
 		auto GetArgumentIndex(uint32 Draw) const -> uint32
 		{
@@ -118,12 +97,12 @@ namespace Durin
 		RENDERER_API ~FInstanceCullingManager();
 		RENDERER_API auto ResetViews() -> void;
 		RENDERER_API auto EnsureResources_RenderThread(EGPUCullingFailure Failure = EGPUCullingFailure::None, bool bPrecachePipeline = false) -> bool;
-		RENDERER_API auto Dispatch_RenderThread(FRHICommandListImmediate& Commands, const FVector3& ViewLocation, const std::optional<FViewFrustum>& Frustum, uint32 CandidateCount, const FRDGShaderParameterScope& Parameters, EGPUCullingFailure Failure) -> bool;
 		RENDERER_API auto ReleaseResources_RenderThread() -> void;
 		RENDERER_API auto RegisterView(const FSceneView& View, std::optional<FViewFrustum> Frustum = {}) -> uint32;
 		RENDERER_API auto CreateContext(uint32 ViewId, RendererPrivate::FMeshPassKey Pass) -> std::shared_ptr<FInstanceCullingContext>;
 
 	private:
+		friend class FInstanceCullingContext;
 		struct FState;
 		std::unique_ptr<FState> State;
 		std::vector<std::shared_ptr<const FInstanceCullingView>> Views;

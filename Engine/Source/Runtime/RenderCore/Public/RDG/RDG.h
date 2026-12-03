@@ -41,6 +41,10 @@ namespace Durin
 			-> FRDGTextureHandle;
 		// Owned description snapshot; foreign or non-texture handles have no description.
 		RENDERCORE_API auto GetTextureDesc(FRDGTextureHandle Texture) const -> std::optional<FRHITextureDesc>;
+		RENDERCORE_API auto CreateSRV(FRDGTextureHandle Texture,
+			const FRHITextureSubresourceRange& Range) -> FRDGTextureSRVHandle;
+		RENDERCORE_API auto CreateUAV(FRDGTextureHandle Texture,
+			const FRHITextureSubresourceRange& Range) -> FRDGTextureUAVHandle;
 		RENDERCORE_API auto RegisterExternalBuffer(const FBufferRHIRef& Buffer,
 			std::string_view Name, ERHIAccess InitialAccess,
 			ERHIAccess FinalAccess) -> FRDGBufferHandle;
@@ -167,6 +171,8 @@ namespace Durin
 	private:
 		RENDERCORE_API auto SetRasterPass(FRDGPassHandle Pass, const FRDGRasterPassOptions& Options) -> void;
 		auto FindTextureUploadDesc(FRDGTextureHandle Texture) -> const FRHITextureDesc*;
+		auto RegisterTextureView(FRDGTextureHandle Texture, const FRHITextureSubresourceRange& Range,
+			ETextureCreateFlags RequiredUsage) -> std::optional<uint32>;
 		auto QueueTextureUploadData(FRDGTextureHandle Texture,
 			std::shared_ptr<const FRHITextureUploadData> Data) -> FRDGPassHandle;
 		auto QueueBufferUploadData(FRDGBufferHandle Buffer, uint32 Offset,

@@ -577,18 +577,13 @@ namespace Durin
 		ASSERT_EQ(GSceneCloudGraphCaptures.size(), 6u);
 		// Contact shadows are disabled throughout; absent cloud inputs also omit
 		// the cloud-shadow producer and its completion dependencies.
-		// Shadow recording declares three layer passes and one typed consumer.
-		// Three visible Base Scene stages replace the callback plus its old
-		// production-binding preparation pass: one net pass and one net edge.
-		const std::array<uint32, 6> ExpectedPasses{10, 10, 13, 13, 13, 13};
-		const std::array<uint32, 6> ExpectedDependencies{19, 19, 30, 30, 30, 30};
-		// RDG also emits entry handoffs for discarded render-pass attachments and
-		// same-state writes; render-pass-owned final transitions do not replace them.
-		// Logical handoffs preserve each of the three directional-shadow layers.
-		// Former native-pass transitions now appear as graph barriers. Fragment
-		// cloud visibility also needs two explicit depth handoffs around raster work.
-		// RDG transitions the three GBuffer records and scene depth from base-pass writes to sampling.
-		const std::array<uint32, 6> ExpectedTextureTransitions{25, 25, 42, 29, 42, 29};
+		// Half-resolution GTAO schedules selector, raw, both filter passes, resolve,
+		// and completion. Cloud-enabled captures also schedule shadow, spatial, and
+		// composite passes, with an extra submission batch for the cloud work.
+		const std::array<uint32, 6> ExpectedPasses{15, 15, 18, 18, 18, 18};
+		const std::array<uint32, 6> ExpectedDependencies{35, 35, 43, 43, 43, 43};
+		const std::array<uint32, 6> ExpectedTextureTransitions{26, 26, 43, 30, 43, 30};
+		const std::array<uint32, 6> MaximumBatches{4, 4, 5, 5, 5, 5};
 		for (size_t Index = 0; Index < GSceneCloudGraphCaptures.size(); ++Index)
 		{
 			const auto& Statistics = GSceneCloudGraphCaptures[Index].Statistics;
@@ -675,6 +670,30 @@ namespace Durin
 			{
 				const auto Visibility = std::ranges::find_if(Capture.Resources, IsShadowVisibility);
 				ASSERT_NE(Visibility, Capture.Resources.end());
+				const auto ShadowPass = std::ranges::find(Capture.Passes, "Scene.VolumetricCloudShadow", &FRDGPassCapture::Name);
+				ASSERT_NE(ShadowPass, Capture.Passes.end());
+				const bool bCompute = Index % 2 == 0;
+				const auto ReadAccess = bCompute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead;
+				for (const auto Binding : {"BaseDensity", "DetailDensity", "WeatherTexture", "SceneDepth"})
+				{
+					EXPECT_EQ(std::ranges::count_if(Capture.Parameters, [&](const auto& Parameter) {
+						return Parameter.PassDeclarationIndex == ShadowPass->DeclarationIndex
+							&& Parameter.Kind == ERDGParameterMemberKind::TextureSRV
+							&& Parameter.bPresent && Parameter.ShaderBindingName == Binding
+							&& Parameter.ShaderBindingType == ERHIBindingType::Texture
+							&& Parameter.Use == ERDGUse::Read && Parameter.Access == ReadAccess;
+					}), 1) << Binding;
+				}
+				const auto OutputKind = bCompute ? ERDGParameterMemberKind::TextureUAV
+					: ERDGParameterMemberKind::ManagedColorAttachment;
+				EXPECT_EQ(std::ranges::count_if(Capture.Parameters, [&](const auto& Parameter) {
+					return Parameter.PassDeclarationIndex == ShadowPass->DeclarationIndex
+						&& Parameter.ResourceId == Visibility->ResourceId && Parameter.Kind == OutputKind
+						&& Parameter.bDiscard && Parameter.bStore
+						&& (bCompute ? Parameter.ShaderBindingName == "CloudVisibilityOutput"
+							&& Parameter.ShaderBindingType == ERHIBindingType::StorageImage
+							: Parameter.ResultAccess == ERHIAccess::GraphicsShaderRead);
+				}), 1);
 				for (const auto Consumer : {"Scene.ProductionDeferred", "Scene.VolumetricCloud"})
 				{
 					const auto Pass = std::ranges::find(Capture.Passes, Consumer, &FRDGPassCapture::Name);
@@ -700,7 +719,7 @@ namespace Durin
 			EXPECT_EQ(Statistics.TextureTransitionSubresources, ExpectedTextureTransitions[Index]) << Index;
 			EXPECT_EQ(Statistics.TextureTransitions,
 				ExpectedTextureTransitions[Index]) << Index << '\n' << GSceneCloudGraphCaptures[Index].Dump;
-			EXPECT_LE(Capture.ExecutionPlan.Batches.size(), 4u) << Index;
+			EXPECT_LE(Capture.ExecutionPlan.Batches.size(), MaximumBatches[Index]) << Index;
 			// Wall-clock RDG timings vary with host contention and cold driver work.
 			// Keep them diagnostic; performance gates belong in qualification tests.
 			std::cout << "RDG_SCENE_TIMING capture=" << Index

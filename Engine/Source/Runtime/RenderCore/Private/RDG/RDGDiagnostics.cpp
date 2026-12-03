@@ -51,6 +51,8 @@ namespace Durin::RDGPrivate
 		case ERDGParameterMemberKind::Texture: return "texture";
 		case ERDGParameterMemberKind::Buffer: return "buffer";
 		case ERDGParameterMemberKind::TextureAccess: return "texture-access";
+		case ERDGParameterMemberKind::TextureSRV: return "texture-srv";
+		case ERDGParameterMemberKind::TextureUAV: return "texture-uav";
 		case ERDGParameterMemberKind::BufferAccess: return "buffer-access";
 		case ERDGParameterMemberKind::ColorAttachmentBinding: return "color-attachment-binding";
 		case ERDGParameterMemberKind::DepthStencilAttachmentBinding: return "depth-stencil-attachment-binding";

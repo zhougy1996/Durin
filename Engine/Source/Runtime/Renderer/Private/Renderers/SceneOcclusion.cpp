@@ -1,6 +1,7 @@
 #include "Renderers/SceneOcclusion.h"
 
 #include "Profiling/Profiling.h"
+#include "RDG/RDGShaderParameterStruct.h"
 #include "Renderers/GBufferRendering.h"
 #include "Scene.h"
 #include "SceneInfo.h"
@@ -23,21 +24,21 @@ namespace Durin
 		class FHZBReduceDepthCS final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FHZBReduceDepthCS)
-				DURIN_SHADER_PARAMETER_GRAPH_TEXTURE(SceneDepth, "Texture2D");
-				DURIN_SHADER_PARAMETER_GRAPH_STORAGE_BUFFER(DepthTiles);
-			DURIN_END_SHADER_PARAMETERS();
+			DURIN_BEGIN_RDG_SHADER_PARAMETER_STRUCT(FHZBReduceDepthCS, "SceneOcclusion.Reduce", ERDGPassType::Compute)
+				DURIN_RDG_SHADER_REQUIRED_TEXTURE_SRV(SceneDepth, "Texture2D")
+				DURIN_RDG_SHADER_STORAGE_BUFFER(DepthTiles, ERDGUse::Write)
+			DURIN_END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FHZBReduceDepthCS, FGlobalShader, "/Engine/SceneOcclusion", EShaderFrequency::Compute, "ReduceDepth");
 		};
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FHZBReduceDepthCS);
 		class FHZBTestBoundsCS final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FHZBTestBoundsCS)
-				DURIN_SHADER_PARAMETER_GRAPH_STORAGE_BUFFER(TestDepthTiles);
-				DURIN_SHADER_PARAMETER_GRAPH_STORAGE_BUFFER(TestBounds);
-				DURIN_SHADER_PARAMETER_GRAPH_STORAGE_BUFFER(Occluded);
-			DURIN_END_SHADER_PARAMETERS();
+			DURIN_BEGIN_RDG_SHADER_PARAMETER_STRUCT(FHZBTestBoundsCS, "SceneOcclusion.TestBounds", ERDGPassType::Compute)
+				DURIN_RDG_SHADER_STORAGE_BUFFER(TestDepthTiles, ERDGUse::ReadWrite)
+				DURIN_RDG_SHADER_STORAGE_BUFFER(TestBounds, ERDGUse::Read)
+				DURIN_RDG_SHADER_STORAGE_BUFFER(Occluded, ERDGUse::Write)
+			DURIN_END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FHZBTestBoundsCS, FGlobalShader, "/Engine/SceneOcclusionBounds", EShaderFrequency::Compute, "TestBoundsMain");
 		};
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FHZBTestBoundsCS);
@@ -47,43 +48,6 @@ namespace Durin
 		const FGlobalShaderSetRegistration GHZBBoundsShaders("Renderer", "SceneOcclusionBounds",
 			EShaderRequestEligibility::GameAndEditor, {&FHZBTestBoundsCS::StaticType()});
 
-		struct FReduceParameters
-		{
-			FRDGTextureParameter SceneDepth;
-			FRDGBufferParameter DepthTiles;
-			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-			{
-				using P = FReduceParameters;
-				static const std::array Members{
-					WithRDGShaderBinding(MakeRDGTextureReadMetadata<P, decltype(SceneDepth), ERDGPassType::Compute>(
-						"SceneDepth", offsetof(P, SceneDepth)), ERHIBindingType::Texture),
-					WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<P, decltype(DepthTiles), FRDGBufferParameter>(
-						"DepthTiles", offsetof(P, DepthTiles), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer,
-						ERDGParameterRangeKind::BufferBytes, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite), ERHIBindingType::StorageBuffer)};
-				static const auto Metadata = MakeInlineRDGParametersMetadata<P>("SceneOcclusion.Reduce", Members);
-				return &Metadata;
-			}
-		};
-		struct FTestBoundsParameters
-		{
-			FRDGBufferParameter TestDepthTiles, TestBounds, Occluded;
-			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-			{
-				using P = FTestBoundsParameters;
-				auto Buffer = [](const char* Name, size_t Offset, ERDGUse Use, ERHIAccess Access)
-				{
-					return WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<P, FRDGBufferParameter, FRDGBufferParameter>(
-						Name, Offset, ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer,
-						ERDGParameterRangeKind::BufferBytes, Use, Access), ERHIBindingType::StorageBuffer);
-				};
-				static const std::array Members{
-					Buffer("TestDepthTiles", offsetof(P, TestDepthTiles), ERDGUse::ReadWrite, ERHIAccess::ComputeShaderReadWrite),
-					Buffer("TestBounds", offsetof(P, TestBounds), ERDGUse::Read, ERHIAccess::ComputeShaderRead),
-					Buffer("Occluded", offsetof(P, Occluded), ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite)};
-				static const auto Metadata = MakeInlineRDGParametersMetadata<P>("SceneOcclusion.TestBounds", Members);
-				return &Metadata;
-			}
-		};
 	}
 
 	auto FOcclusionViewKey::CanReuseResults(const FOcclusionViewKey& Previous) const -> bool
@@ -315,15 +279,15 @@ namespace Durin
 		if (Count > Caps->MaxComputeWorkGroupCount[0] || BoundsBytes > Caps->MaxStorageBufferRange) return;
 		const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(Bytes, sizeof(FVector2f),
 			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess)}, "Scene.Occlusion.DepthTiles");
-		auto Reduce = Graph.AllocParameters<FReduceParameters>();
-		Reduce->SceneDepth = {GBuffer.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
+		auto Reduce = Graph.AllocParameters<FHZBReduceDepthCS::FParameters>();
+		Reduce->SceneDepth = Graph.CreateSRV(GBuffer.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1});
 		Reduce->DepthTiles = {Buffer, 0, Bytes};
 		Graph.AddPass("Scene.Occlusion.Reduce", ERDGPassType::Compute, std::move(Reduce),
-			[Shader, Init, Pipeline, X, Y](FRHICommandListImmediate& Commands, const FReduceParameters& Params, const FRDGParameterResolver& Resolver) {
+			[Shader, Init, Pipeline, X, Y](FRHICommandListImmediate& Commands,
+				const FHZBReduceDepthCS::FParameters& Params, const FRDGParameterResolver& Resolver) {
 				Commands.SwitchPipeline(ERHIPipeline::Compute);
 				SetComputePipelineState(Commands, Init);
-				FHZBReduceDepthCS::FParameters Bindings;
-				SetShaderParameters(Commands, Shader, Resolver.GetShaderParameters(Params), Bindings);
+				SetShaderParameters(Commands, Shader, Params, Resolver);
 				Commands.Dispatch(X, Y, 1);
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 			});
@@ -331,16 +295,16 @@ namespace Durin
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 		const auto Results = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(ResultBytes, sizeof(uint32),
 			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::SourceCopy)}, "Scene.Occlusion.Results");
-		auto Test = Graph.AllocParameters<FTestBoundsParameters>();
+		auto Test = Graph.AllocParameters<FHZBTestBoundsCS::FParameters>();
 		Test->TestDepthTiles = {Buffer, 0, Bytes};
 		Test->TestBounds = {Bounds, 0, BoundsBytes};
 		Test->Occluded = {Results, 0, ResultBytes};
 		Graph.AddPass("Scene.Occlusion.TestBounds", ERDGPassType::Compute, std::move(Test),
-			[TestShader, TestInit, TestPipeline, Count](FRHICommandListImmediate& Commands, const FTestBoundsParameters& Params, const FRDGParameterResolver& Resolver) {
+			[TestShader, TestInit, TestPipeline, Count](FRHICommandListImmediate& Commands,
+				const FHZBTestBoundsCS::FParameters& Params, const FRDGParameterResolver& Resolver) {
 				Commands.SwitchPipeline(ERHIPipeline::Compute);
 				SetComputePipelineState(Commands, TestInit);
-				FHZBTestBoundsCS::FParameters Bindings;
-				SetShaderParameters(Commands, TestShader, Resolver.GetShaderParameters(Params), Bindings);
+				SetShaderParameters(Commands, TestShader, Params, Resolver);
 				Commands.Dispatch(Count, 1, 1);
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 			});

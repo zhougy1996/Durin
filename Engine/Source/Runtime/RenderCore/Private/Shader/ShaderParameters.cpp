@@ -176,7 +176,8 @@ namespace Durin
 		const FShaderParameterBindings& ShaderBindings,
 		const FRDGShaderParameterScope& GraphParameters,
 		const FShaderParametersMetadata* OrdinaryParametersMetadata,
-		const void* OrdinaryParameterData) -> void
+		const void* OrdinaryParameterData,
+		const FRDGShaderSRVSelection* Selection) -> void
 	{
 		const FRDGParameterResolver& Resolver =
 			GraphParameters.GetResolver();
@@ -220,6 +221,7 @@ namespace Durin
 		ExactViews.reserve(ExactViewCount);
 		const auto* OrdinaryBytes = static_cast<const std::byte*>(
 			OrdinaryParameterData);
+		bool bSelectionApplied = false;
 
 		for (size_t BindingIndex = 0; BindingIndex < ParameterBindings.size(); ++BindingIndex)
 		{
@@ -250,20 +252,43 @@ namespace Durin
 							Resolver.GetPassName(), Leaf.Path, ArrayElement, ShaderName, Binding.Name);
 						return *Optional;
 					};
-					if (Member.Kind == ERDGParameterMemberKind::Texture
-						|| Member.Kind == ERDGParameterMemberKind::TextureAccess)
+					if (Binding.Type == ERHIBindingType::Texture
+						|| Binding.Type == ERHIBindingType::StorageImage)
 					{
-						FRHITextureSubresourceRange Range;
-						FRDGTextureHandle Handle;
+						FRDGTextureParameter DeclaredView;
 						auto ResolveTexture = [&]<typename Wrapper>() {
 							const auto& GraphTexture = ReadWrapper.template operator()<Wrapper>();
-							Range = GraphTexture.Range;
-							Handle = GraphTexture.Texture;
-							return Resolver.GetTexture(GraphTexture);
+							if constexpr (std::same_as<Wrapper, FRDGTextureSRVHandle>
+								|| std::same_as<Wrapper, FRDGTextureUAVHandle>)
+								return Resolver.ResolveTextureView(GraphTexture, DeclaredView);
+							else
+							{
+								DeclaredView = {GraphTexture.Texture, GraphTexture.Range};
+								return Resolver.GetTexture(GraphTexture);
+							}
 						};
-						FRHITexture* Texture = Member.Kind == ERDGParameterMemberKind::Texture
-							? ResolveTexture.template operator()<FRDGTextureParameter>()
-							: ResolveTexture.template operator()<FRDGTextureAccess>();
+						FRHITexture* Texture = nullptr;
+						switch (Member.Kind)
+						{
+						case ERDGParameterMemberKind::Texture:
+							Texture = ResolveTexture.template operator()<FRDGTextureParameter>(); break;
+						case ERDGParameterMemberKind::TextureAccess:
+							Texture = ResolveTexture.template operator()<FRDGTextureAccess>(); break;
+						case ERDGParameterMemberKind::TextureSRV:
+							if (Selection && ElementData == &Selection->Parameter)
+							{
+								require(!Member.bOptional && Binding.ArraySize == 1);
+								Texture = Resolver.GetTexture(Selection->Selected);
+								DeclaredView = Selection->Selected;
+								bSelectionApplied = true;
+							}
+							else
+								Texture = ResolveTexture.template operator()<FRDGTextureSRVHandle>();
+							break;
+						case ERDGParameterMemberKind::TextureUAV:
+							Texture = ResolveTexture.template operator()<FRDGTextureUAVHandle>(); break;
+						default: requiref(false, "Unexpected graph texture parameter kind."); break;
+						}
 						if (Texture->GetResourceType()
 							== ERHIResourceType::TextureReference)
 							Texture = static_cast<FRHITextureReference*>(Texture)
@@ -276,7 +301,7 @@ namespace Durin
 							Binding.Type == ERHIBindingType::StorageImage
 								? ERHITextureViewUsage::Storage
 								: ERHITextureViewUsage::Sampled);
-						Desc.Range = Range;
+						Desc.Range = DeclaredView.Range;
                         // A cube storage write addresses a 2D face (or a face array),
                         // while sampling retains the cube interpretation.
                         if (Binding.Type == ERHIBindingType::StorageImage
@@ -285,7 +310,7 @@ namespace Durin
                                 ? ERHITextureViewDimension::Texture2D : ERHITextureViewDimension::Texture2DArray;
 						FTextureViewRHIRef View;
 						if (GDynamicRHI)
-							View = Resolver.GetTextureViewCache(Handle).GetOrCreate(Texture, Desc);
+							View = Resolver.GetTextureViewCache(DeclaredView.Texture).GetOrCreate(Texture, Desc);
 						else
 						{
 							if (IsTextureViewDescValid(Texture, Desc))
@@ -366,6 +391,9 @@ namespace Durin
 			}
 		}
 
+		requiref(!Selection || bSelectionApplied,
+			"Render graph pass '{}' SRV selection must target a bound shader '{}' parameter.",
+			Resolver.GetPassName(), ShaderName);
 		RHICmdList.SetShaderParameters(RHIShader, Resources);
 	}
 

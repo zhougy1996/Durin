@@ -323,7 +323,7 @@ namespace Durin
 			{"Engine/Tests/Data/MetalShaderQualification/ResourceArray.slang", "", {"v:0,0", "v:1,0", "v:2,0"}, "Logical-to-native array expansion"},
 			{"Engine/Tests/Native/RenderCoreTests/Private/ShaderReflectionTests.cpp", "FShaderReflectionTests.MetalComputeReservesArrayAndPushConstantSlots", {"v:0,0", "v:1,0", "v:2,0"}, "Compact Metal array slots and push-buffer reservation"},
 			{"Engine/Tests/Native/RenderCoreTests/Private/ShaderReflectionTests.cpp", "FShaderReflectionTests.ContactVisibilityUsesCompilerAllocationsAcrossStagesAndCookReplay", {"v:11,2"}, "Controlled graphics/compute relocation through DDC and Cook"},
-			{"Engine/Tests/Native/EngineTests/Private/Materials/MaterialCompilerTests.cpp", "FMaterialBindingContractTests.CompilerLocationsSurviveAdmissionAndSourceFreeCookReplay", {"v:11,2"}, "Controlled accepted-material allocation relocation"},
+			{"Engine/Tests/Native/EngineTests/Private/Materials/MaterialCompilerTests.cpp", "FMaterialBindingContractTests.AdmissionPreservesCompilerAssignedLocations", {"v:11,2"}, "Controlled accepted-material allocation relocation"},
 			{"Engine/Tests/Native/MetalShaderQualificationTests/Private/MetalShaderQualificationTests.mm", "FMetalShaderQualificationTests.R8StorageTextureWriteProducesCheckedReadback", {"m:texture:0"}, "Direct native MSL R8StorageTextureWriteProducesCheckedReadback ABI"},
 			{"Engine/Tests/Native/MetalShaderQualificationTests/Private/MetalShaderQualificationTests.mm", "FMetalShaderQualificationTests.SRGBTextureSamplingDecodesToLinearColor", {"m:texture:0"}, "Direct native MSL SRGBTextureSamplingDecodesToLinearColor ABI"},
 			{"Engine/Tests/Native/MetalShaderQualificationTests/Private/MetalShaderQualificationTests.mm", "FMetalShaderQualificationTests.DepthArrayComparisonSamplesCorrectLayer", {"m:texture:0", "m:sampler:0", "m:buffer:0"}, "Direct native MSL DepthArrayComparisonSamplesCorrectLayer ABI"},
@@ -882,7 +882,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		}
 	}
 
-	TEST_F(FShaderReflectionTests, GeometryPassPublishesFourTargetsForEveryVertexFactoryDomain)
+	TEST_F(FShaderReflectionTests, GeometryErrorPassPublishesFourTargetsForEveryVertexFactoryDomain)
 	{
 		const std::filesystem::path ShaderPath =
 			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
@@ -918,7 +918,8 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 			EXPECT_EQ(Fragment.SourceEntryPoint, "GeometryFragmentMain")
 				<< Name;
 			EXPECT_EQ(GetSpirvOutputLocations(Fragment), (std::set<uint32>{0, 1, 2, 3})) << Name;
-			EXPECT_TRUE(HasSpirvInputBuiltIn(Fragment, 17u)) << Name;
+			// The fixed error material writes constant outputs without reading FrontFacing.
+			EXPECT_FALSE(HasSpirvInputBuiltIn(Fragment, 17u)) << Name;
 			ASSERT_TRUE(Fragment.Reflection.ResourceBindings.empty())
 				<< Name;
 			EXPECT_EQ(FindBinding(Fragment, "Lighting"), nullptr) << Name;

@@ -693,6 +693,13 @@ namespace Durin
 		return *Graph.Compiled->Backings[Handle.Index].TextureViews;
 	}
 
+	auto FRDGPassResources::GetTextureViewParameter(uint64 Owner, uint32 Index) const -> FRDGTextureParameter
+	{
+		requiref(Owner == Graph.State->Owner && Index < Graph.State->TextureViews.size(),
+			"Render graph callback used an invalid texture view handle.");
+		return Graph.State->TextureViews[Index];
+	}
+
 	auto FRDGPassResources::GetTexture(
 		FRDGTextureHandle Handle) const -> FRHITexture*
 	{

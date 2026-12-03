@@ -430,12 +430,25 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 		EXPECT_FALSE(std::ranges::any_of(NoWater.Graph.Resources, [](const auto& Resource) { return Resource.Name.starts_with("Water."); }));
 		EXPECT_FALSE(std::ranges::any_of(NoWater.Graph.Passes, [](const auto& Pass) { return Pass.Name.starts_with("Water."); }));
 		const auto Pass = [&](std::string_view Name) { return std::ranges::find(Front.Graph.Passes, Name, &FRDGPassCapture::Name); };
-		ASSERT_NE(Pass("Water.Snapshot"), Front.Graph.Passes.end());
+		const auto Snapshot = Pass("Water.Snapshot");
+		ASSERT_NE(Snapshot, Front.Graph.Passes.end());
+		const std::array SnapshotInputs{
+			std::pair{"SceneColor", ERHITextureAspect::Color},
+			std::pair{"WaterSnapshotDepth", ERHITextureAspect::Depth}};
+		for (const auto& [Name, Aspect] : SnapshotInputs)
+		{
+			EXPECT_EQ(std::ranges::count_if(Front.Graph.Uses, [&](const auto& Use) {
+				return Use.PassDeclarationIndex == Snapshot->DeclarationIndex
+					&& Use.ShaderBindingName == Name && Use.ShaderBindingType == ERHIBindingType::Texture
+					&& Use.Use == ERDGUse::Read && Use.Access == ERHIAccess::GraphicsShaderRead
+					&& Use.TextureRange == FRHITextureSubresourceRange{Aspect, 0, 1, 0, 1};
+			}), 1) << Name;
+		}
 		EXPECT_EQ(std::ranges::find(Front.Graph.Resources, "Water.SnapshotResult", &FRDGResourceCapture::Name), Front.Graph.Resources.end());
 		ASSERT_NE(Pass("Water.NearestDepth"), Front.Graph.Passes.end());
 		ASSERT_NE(Pass("Water.Shading"), Front.Graph.Passes.end());
 		ASSERT_NE(Pass("Scene.Color"), Front.Graph.Passes.end());
-		EXPECT_LT(Pass("Water.Snapshot"), Pass("Water.NearestDepth"));
+		EXPECT_LT(Snapshot, Pass("Water.NearestDepth"));
 		EXPECT_LT(Pass("Water.NearestDepth"), Pass("Water.Shading"));
 		EXPECT_LT(Pass("Water.Shading"), Pass("Scene.Color"));
 		for (const auto Name : {"Water.BackgroundColor", "Water.BackgroundDeviceZ", "Water.Coverage"})
