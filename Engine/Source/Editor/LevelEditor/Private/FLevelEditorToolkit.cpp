@@ -390,7 +390,7 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::SaveForExit() -> bool
 	{
-		return PrepareForExit() && (GetUnsavedChanges().empty() || SaveActiveDocument());
+		return PrepareForExit() && (GetUnsavedChanges().empty() || SaveCurrent());
 	}
 
 	auto FLevelEditorToolkit::GetEditorDisplayName() const -> std::string
@@ -533,14 +533,15 @@ namespace Durin::LevelEditor
 		return RootWindowState.bFocused || RootWindowState.bActivated;
 	}
 
-	auto FLevelEditorToolkit::OnCanSaveActiveDocument() const -> bool
+	auto FLevelEditorToolkit::OnCanSaveAsset(const DObject& Object) const -> bool
 	{
-		return DocumentController && DocumentController->CanSaveCurrentLevel();
+		return DocumentController && DocumentController->GetCurrentLevelAsset() == &Object
+			&& DocumentController->CanSaveCurrentLevel();
 	}
 
-	auto FLevelEditorToolkit::OnSaveActiveDocument() -> bool
+	auto FLevelEditorToolkit::OnSaveAsset(DObject& Object) -> bool
 	{
-		return CanSaveActiveDocument() && DocumentController->SaveCurrentLevel();
+		return OnCanSaveAsset(Object) && DocumentController->SaveCurrentLevel();
 	}
 
 	auto FLevelEditorToolkit::OnCanUndo() const -> bool

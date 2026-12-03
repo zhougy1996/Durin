@@ -24,7 +24,7 @@ namespace Durin::MaterialEditor
 		auto OnDiscardAsset(DObject& Object) -> bool override;
 		auto OnPackageReloaded(DPackage*, DPackage*) -> void override;
 		auto OnIsAssetDirty(const DObject& Object) const -> bool override;
-		auto OnCanSaveActiveDocument() const -> bool override;
+		auto OnCanSaveAsset(const DObject& Object) const -> bool override;
 		auto OnCanUndo() const -> bool override { return Session.CanUndo(); }
 		auto OnCanRedo() const -> bool override { return Session.CanRedo(); }
 		auto GetUndoDescription() const -> std::string override

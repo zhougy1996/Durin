@@ -40,11 +40,10 @@ namespace Durin::MaterialEditor
 	protected:
 		auto PostInitAssetEditor() -> void override;
 		auto OnDrawToolkit(bool bActive) -> bool override;
-		auto OnSaveAsset(DObject&) -> bool override { return OnSaveActiveDocument(); }
+		auto OnSaveAsset(DObject& Object) -> bool override;
 		auto OnDiscardAsset(DObject& Object) -> bool override;
 		auto OnIsAssetDirty(const DObject& Object) const -> bool override;
-		auto OnCanSaveActiveDocument() const -> bool override;
-		auto OnSaveActiveDocument() -> bool override;
+		auto OnCanSaveAsset(const DObject& Object) const -> bool override;
 		auto OnCanUndo() const -> bool override { return EditorSession.CanUndo(); }
 		auto OnCanRedo() const -> bool override { return EditorSession.CanRedo(); }
 		auto OnUndo() -> bool override { return RequestDeactivate() && EditorSession.Undo(); }

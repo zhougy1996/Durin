@@ -66,9 +66,9 @@ namespace Durin::MaterialEditor
 		return Session.IsDirty(&Object);
 	}
 
-	auto MMaterialParameterCollectionEditor::OnCanSaveActiveDocument() const -> bool
+	auto MMaterialParameterCollectionEditor::OnCanSaveAsset(const DObject& Object) const -> bool
 	{
-		return Session.CanSave(GetActiveAsset());
+		return Session.CanSave(&Object);
 	}
 
 	auto MMaterialParameterCollectionEditor::OnDrawToolkit(bool bActive) -> bool

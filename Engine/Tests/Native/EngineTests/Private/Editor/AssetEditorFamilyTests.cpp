@@ -148,7 +148,7 @@ namespace
 			const auto Opacity = AssetForge::Builtins::MaterialParameters::OpacityName();
 			auto* Instance = Cast<DMaterialInstance>(Object);
 			if (Instance) ASSERT_TRUE(Instance->SetScalarParameterValue(Opacity, 0.375f));
-			ASSERT_TRUE(EditorInstance->GetToolkit()->SaveActiveDocument());
+			ASSERT_TRUE(EditorInstance->GetToolkit()->SaveCurrent());
 			if (Instance) ASSERT_TRUE(Instance->SetScalarParameterValue(Opacity, 0.75f));
 			Object->MarkPackageDirty();
 			ASSERT_TRUE(EditorInstance->GetToolkit()->DiscardAsset(*Object)) << EditorInstance->GetToolkit()->GetLastOperationError();
@@ -216,8 +216,7 @@ namespace
 		EXPECT_FALSE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
 		const auto Prompt = Toolkit->GetPendingClosePrompt();
 		ASSERT_TRUE(Prompt);
-		ASSERT_EQ(EAssetEditorCloseResult::Closed,
-			Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Discard));
+		ASSERT_TRUE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Discard));
 		FEditorEngineTestAccess::SetStartupState(*Host, EHostStartupState::Ready);
 		Host->Tick(0.0f, false);
 		EXPECT_TRUE(Toolkit->IsClosed());
@@ -307,8 +306,8 @@ namespace
 		EXPECT_TRUE(Durin::Testing::GetReflectedEditors(AssetEditorSubsystem).empty());
 		EXPECT_EQ(nullptr, Mesh->GetOwningAssetEditor());
 		EXPECT_EQ(Mesh.get(), AssetEditorSubsystem->FindEditorForAsset(Fixtures.StaticMesh, false));
-		EXPECT_FALSE(Mesh->CanSaveActiveDocument());
-		EXPECT_FALSE(Mesh->SaveActiveDocument());
+		EXPECT_FALSE(Mesh->CanSaveCurrent());
+		EXPECT_FALSE(Mesh->SaveCurrent());
 		EXPECT_FALSE(Mesh->CanUndo());
 		EXPECT_TRUE(Mesh->IsReadOnly());
 		EXPECT_TRUE(Mesh->GetPresentationRootKey("StaticMeshEditor").starts_with("StaticMeshEditor.Window."));
@@ -326,7 +325,7 @@ namespace
 			ASSERT_TRUE(Open(*Object, EAssetOpenMethod::View));
 			auto* View = Durin::Testing::FindReflectedEditor(AssetEditorSubsystem, Object, EAssetOpenMethod::View);
 			ASSERT_NE(nullptr, View);
-			EXPECT_FALSE(View->GetToolkit()->SaveActiveDocument());
+			EXPECT_FALSE(View->GetToolkit()->SaveCurrent());
 			ASSERT_TRUE(Open(*Object));
 			EXPECT_NE(View, Durin::Testing::FindReflectedEditor(AssetEditorSubsystem, Object, EAssetOpenMethod::Edit));
 		}
@@ -340,7 +339,7 @@ namespace
 		auto* EditorInstance = Durin::Testing::FindReflectedEditor(AssetEditorSubsystem, Function, EAssetOpenMethod::Edit);
 		ASSERT_NE(nullptr, EditorInstance);
 		EXPECT_EQ("MaterialFunctionEditor", EditorInstance->GetEditorName().ToString());
-		EXPECT_TRUE(EditorInstance->GetToolkit()->CanSaveActiveDocument());
+		EXPECT_TRUE(EditorInstance->GetToolkit()->CanSaveCurrent());
 		EXPECT_FALSE(Open(*Function, EAssetOpenMethod::View));
 		EXPECT_TRUE(EditorInstance->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
 	}
@@ -501,7 +500,7 @@ namespace
 		for (const auto& Toolkit : {Edit, View})
 		{
 			EXPECT_TRUE(Toolkit->IsReadOnly());
-			EXPECT_FALSE(Toolkit->SaveActiveDocument());
+			EXPECT_FALSE(Toolkit->SaveCurrent());
 			EXPECT_FALSE(Toolkit->Undo());
 		}
 		const auto Window = Edit->GetPresentationRootKey("StaticMeshEditor");
@@ -580,8 +579,8 @@ namespace
 		EXPECT_EQ(Object->GetObjectPath(), EditorInstance->GetToolkit()->GetActiveAsset()->GetObjectPath());
 		EXPECT_EQ(Window, EditorInstance->GetToolkit()->GetPresentationRootKey("MaterialEditor"));
 		EXPECT_EQ(Profile, EditorInstance->GetToolkit()->GetLayoutProfileKey());
-		EXPECT_TRUE(EditorInstance->GetToolkit()->CanSaveActiveDocument());
-		EXPECT_TRUE(EditorInstance->GetToolkit()->SaveActiveDocument());
+		EXPECT_TRUE(EditorInstance->GetToolkit()->CanSaveCurrent());
+		EXPECT_TRUE(EditorInstance->GetToolkit()->SaveCurrent());
 		const auto Snapshot = AssetEditorSubsystem->CaptureEditorState();
 		ASSERT_TRUE(AssetEditorSubsystem->CloseAllAssetEditors());
 		ASSERT_TRUE(AssetEditorSubsystem->RestoreEditorState(Snapshot));
@@ -659,7 +658,7 @@ namespace
 		EXPECT_EQ(View->GetEditingObjects(), std::vector<DObject*>{Replacement});
 		EXPECT_EQ(AssetEditorSubsystem->FindEditorsForAsset(Replacement).size(), 2u);
 		EXPECT_EQ(Selection, FPreviewAccess::VolumeSelection(*EditorInstance->GetToolkit(), Resource));
-		EXPECT_TRUE(EditorInstance->GetToolkit()->SaveActiveDocument());
+		EXPECT_TRUE(EditorInstance->GetToolkit()->SaveCurrent());
 	}
 
 	TEST_F(FAssetEditorFamilyTests, RetiredVolumeToolkitDoesNotCancelReopenedEditorsBuild)

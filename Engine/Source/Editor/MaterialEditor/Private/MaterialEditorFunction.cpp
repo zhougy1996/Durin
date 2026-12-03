@@ -114,7 +114,7 @@ namespace Durin::MaterialEditor
 		}
 		else if (EditingSession && EditingSession->Graph)
 			EditingSession->Graph->LinkGraphNodesFromMaterial();
-		ApplyDocument(EApplyMode::Replay);
+		ApplyWorkingCopy(EApplyMode::Replay);
 	}
 
 	auto FMaterialEditor::ResetFunctionSession(DMaterialFunction& Source) -> bool
@@ -356,10 +356,10 @@ namespace Durin::MaterialEditor
 		const auto PreviewLease = Document.Preview;
 		const auto IsCurrent = [&] { return IsEditorOpen() && FunctionSession.get() == &Document; };
 		if (!EditorSession.GetEditor()) { ImGui::TextDisabled("Editor transactions are unavailable."); return; }
-		if (ImGui::Button("Apply")) ApplyDocument(EApplyMode::Request);
+		if (ImGui::Button("Apply")) ApplyWorkingCopy(EApplyMode::Request);
 		if (!IsCurrent()) return;
 		ImGui::SameLine();
-		if (ImGui::Button("Save")) SaveActiveDocument();
+		if (ImGui::Button("Save")) SaveCurrent();
 		if (!IsCurrent()) return;
 		ImGui::SameLine();
 		if (ImGui::Button("Compile Preview") && Document.Canvas->FinishDetailsEdit(false))

@@ -101,7 +101,7 @@ TEST_F(FTextureAssetEditorTests, DefinitionCreatesAndReusesRealTextureEditorsWit
 	const auto View = AssetEditorSubsystem->GetActiveAssetToolkit();
 	ASSERT_TRUE(View);
 	EXPECT_TRUE(View->IsReadOnly());
-	EXPECT_FALSE(View->SaveActiveDocument());
+	EXPECT_FALSE(View->SaveCurrent());
 	EXPECT_FALSE(View->Undo());
 	EXPECT_NE(View->GetPresentationRootKey("TextureEditor"), Edit->GetToolkit()->GetPresentationRootKey("TextureEditor"));
 	EXPECT_TRUE(AssetEditorSubsystem->CloseAllAssetEditors());

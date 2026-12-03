@@ -74,8 +74,8 @@ namespace Durin::LevelEditor
 		LEVELEDITOR_API auto ResolveUnsavedLevel(EUnsavedLevelDialogDecision Decision) -> bool;
 		LEVELEDITOR_API auto RequestCloseLevel() -> bool;
 		LEVELEDITOR_API auto SaveLevelAs(const FPackagePath& Path) -> bool;
-		LEVELEDITOR_API auto OnCanSaveActiveDocument() const -> bool override;
-		LEVELEDITOR_API auto OnSaveActiveDocument() -> bool override;
+		LEVELEDITOR_API auto OnCanSaveAsset(const DObject& Object) const -> bool override;
+		LEVELEDITOR_API auto OnSaveAsset(DObject& Object) -> bool override;
 		LEVELEDITOR_API auto OnCanUndo() const -> bool override;
 		LEVELEDITOR_API auto OnCanRedo() const -> bool override;
 		LEVELEDITOR_API auto GetUndoDescription() const -> std::string override;

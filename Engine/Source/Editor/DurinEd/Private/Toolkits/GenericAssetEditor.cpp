@@ -58,7 +58,8 @@ namespace Durin
 		auto OnPackageReloaded(DPackage*, DPackage*) -> void override
 		{ if (auto* Active = GetActiveAsset()) OnActivateAsset(*Active); }
 		auto OnIsAssetDirty(const DObject& Object) const -> bool override { return Session.IsDirty(&Object); }
-		auto OnCanSaveActiveDocument() const -> bool override { return !bReadOnlyMount && Session.CanSave(GetActiveAsset()); }
+		auto OnCanSaveAsset(const DObject& Object) const -> bool override
+		{ return !IsOnReadOnlyMount(Object) && Session.CanSave(&Object); }
 		auto OnCanUndo() const -> bool override { return !bReadOnlyMount && Session.CanUndo(); }
 		auto OnCanRedo() const -> bool override { return !bReadOnlyMount && Session.CanRedo(); }
 		auto OnUndo() -> bool override { return OnCanUndo() && RequestDeactivate() && Session.Undo(); }

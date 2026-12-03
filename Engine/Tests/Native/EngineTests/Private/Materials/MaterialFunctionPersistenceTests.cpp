@@ -71,9 +71,10 @@ TEST(FMaterialFunctionPersistenceTests, WorkspaceSavesAndReloadsFunctionsAcrossO
 	ASSERT_TRUE(OutputNode);
 	ASSERT_TRUE(OutputNode->OnRenameNode("Saved Surface", false));
 	EXPECT_TRUE(Workspace->IsAssetDirty(*First));
-	EXPECT_EQ(Workspace->RequestCloseAsset(*First), EAssetEditorCloseResult::PendingConfirmation);
-	EXPECT_EQ(Workspace->ResolvePendingClose(
-		Workspace->GetPendingClosePrompt()->RequestId, EAssetEditorCloseResponse::Cancel), EAssetEditorCloseResult::Cancelled);
+	EXPECT_FALSE(Workspace->RequestCloseAsset(*First));
+	const auto Prompt = Workspace->GetPendingClosePrompt();
+	ASSERT_TRUE(Prompt);
+	EXPECT_TRUE(Workspace->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Cancel));
 	EXPECT_NE(First->GetFunctionSignature().Outputs[0].Name, "Saved Surface");
 	std::string ApplyError;
 	ASSERT_TRUE(FMaterialFunctionEditorTestAccess::Document(*Workspace, Resource).Publish(ApplyError)) << ApplyError;
@@ -228,10 +229,10 @@ TEST_F(FMaterialFunctionDocumentTests, ApplyAndClosePublishesWithoutSaving)
 
 	ASSERT_TRUE(Rename(*Document().Function(), "Applied on close"));
 	EXPECT_NE(Source->GetFunctionSignature().Outputs.front().Name, "Applied on close");
-	ASSERT_EQ(Toolkit->RequestCloseAsset(*Source), EAssetEditorCloseResult::PendingConfirmation);
+	ASSERT_FALSE(Toolkit->RequestCloseAsset(*Source));
 	const auto Prompt = Toolkit->GetPendingClosePrompt();
 	ASSERT_TRUE(Prompt);
-	ASSERT_EQ(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Apply), EAssetEditorCloseResult::Closed);
+	ASSERT_TRUE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Apply));
 	EXPECT_FALSE(Toolkit->GetPendingClosePrompt());
 	EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
 	EXPECT_EQ(Source->GetFunctionSignature().Outputs.front().Name, "Applied on close");
@@ -255,10 +256,10 @@ TEST_F(FMaterialFunctionDocumentTests, DiscardDraftAndClosePreservesAppliedFunct
 	ASSERT_TRUE(Rename(*Document().Function(), "Discarded output"));
 	const auto AppliedRevision = Source->GetFunctionRevision();
 
-	ASSERT_EQ(Toolkit->RequestCloseAsset(*Source), EAssetEditorCloseResult::PendingConfirmation);
+	ASSERT_FALSE(Toolkit->RequestCloseAsset(*Source));
 	const auto Prompt = Toolkit->GetPendingClosePrompt();
 	ASSERT_TRUE(Prompt);
-	ASSERT_EQ(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Discard), EAssetEditorCloseResult::Closed);
+	ASSERT_TRUE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Discard));
 	EXPECT_FALSE(Toolkit->GetPendingClosePrompt());
 	EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
 	EXPECT_EQ(Source->GetFunctionSignature().Outputs.front().Name, "Applied output");
@@ -354,9 +355,10 @@ TEST_F(FMaterialFunctionDocumentTests, WorkingEditsStayIsolatedAndUndoRedoPublis
 	EXPECT_EQ(Initial, Source->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_FALSE(Source->GetPackage()->IsDirty());
 	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
-	EXPECT_EQ(EAssetEditorCloseResult::PendingConfirmation, Toolkit->RequestCloseAsset(*Source));
-	EXPECT_EQ(EAssetEditorCloseResult::Cancelled, Toolkit->ResolvePendingClose(
-		Toolkit->GetPendingClosePrompt()->RequestId, EAssetEditorCloseResponse::Cancel));
+	EXPECT_FALSE(Toolkit->RequestCloseAsset(*Source));
+	const auto Prompt = Toolkit->GetPendingClosePrompt();
+	ASSERT_TRUE(Prompt);
+	EXPECT_TRUE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Cancel));
 	EXPECT_EQ("Draft", Working->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_FALSE(Invalidation.ConsumeRefreshRequest());
 	ASSERT_TRUE(Toolkit->CanUndo());
@@ -570,7 +572,7 @@ TEST_F(FMaterialFunctionDocumentTests, SaveRejectsReentrantDiscardCloseAndUndo)
 		if (&Changed != Source.Get()) return;
 		++Notifications;
 		EXPECT_FALSE(Toolkit->DiscardAsset(*Source));
-		EXPECT_EQ(EAssetEditorCloseResult::Rejected, Toolkit->RequestCloseAsset(*Source));
+		EXPECT_FALSE(Toolkit->RequestCloseAsset(*Source));
 		EXPECT_FALSE(Toolkit->Undo());
 		EXPECT_EQ(Working, Document().Function());
 	});

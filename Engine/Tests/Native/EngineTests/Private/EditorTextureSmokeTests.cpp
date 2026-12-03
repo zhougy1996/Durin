@@ -227,8 +227,8 @@ namespace Durin
 		auto MaterialWorkspace = TestHost.GetAssetEditorSubsystem()->GetActiveAssetToolkit();
 		ASSERT_NE(MaterialWorkspace, nullptr);
 		LoadedMaterial->MarkPackageDirty();
-		EXPECT_TRUE(MaterialWorkspace->CanSaveActiveDocument());
-		EXPECT_TRUE(MaterialWorkspace->SaveActiveDocument());
+		EXPECT_TRUE(MaterialWorkspace->CanSaveCurrent());
+		EXPECT_TRUE(MaterialWorkspace->SaveCurrent());
 		EXPECT_FALSE(LoadedMaterial->GetPackage()->IsDirty());
 		Durin::FByteBuffer AfterSave;
 		auto AfterSaveRead = FFileHelper::LoadFileToArray(MaterialFile);

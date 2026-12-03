@@ -617,7 +617,7 @@ namespace
 		EXPECT_EQ(nullptr, Host->GetEditorWorld());
 		EXPECT_TRUE(Toolkit->IsEditorOpen());
 		EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
-		EXPECT_FALSE(Toolkit->CanSaveActiveDocument());
+		EXPECT_FALSE(Toolkit->CanSaveCurrent());
 		EXPECT_EQ("Level Editor", Toolkit->GetEditorDisplayName());
 		ASSERT_TRUE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
 		auto* Reopened = Module->GetOrCreateLevelEditor(*Editors);
@@ -692,7 +692,7 @@ namespace
 			ASSERT_TRUE(History->Undo());
 			EXPECT_EQ(Other->GetFName(), OriginalName);
 		};
-		ASSERT_TRUE(Toolkit->SaveActiveDocument());
+		ASSERT_TRUE(Toolkit->SaveCurrent());
 		CheckBranches();
 		ASSERT_TRUE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
 		CheckBranches();
@@ -952,7 +952,7 @@ namespace
 		EXPECT_NE(nullptr, Hosts.back()->GetMainSceneViewport());
 		EXPECT_FALSE(ClosedToolkit->IsEditorOpen());
 		EXPECT_FALSE(ClosedToolkit->DrawToolkit(true));
-		EXPECT_FALSE(ClosedToolkit->SaveActiveDocument());
+		EXPECT_FALSE(ClosedToolkit->SaveCurrent());
 		EXPECT_EQ(1u, Durin::Testing::GetReflectedEditors(Hosts.back()->GetEditorSubsystem<DAssetEditorSubsystem>()).size());
 	}
 }

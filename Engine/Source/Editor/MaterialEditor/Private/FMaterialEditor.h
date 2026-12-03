@@ -54,13 +54,13 @@ namespace Durin::MaterialEditor
 		auto GetOwnedEditingObjects() const -> std::optional<std::vector<DObject*>> override;
 		auto CreateReloadParticipant() -> std::shared_ptr<IObjectReplacementParticipant> override;
 		MATERIALEDITOR_API auto OnIsAssetDirty(const DObject& Object) const -> bool override;
-		auto OnRequestCloseAsset(DObject& Asset) -> EAssetEditorCloseResult override;
+		auto OnRequestCloseAsset(DObject& Asset) -> bool override;
+		auto NeedsCloseConfirmation(const DObject& Asset) const -> bool override;
 		auto ApplyBeforeClose(DObject& Asset) -> bool override;
 		auto PrepareToDiscardDraft(DObject& Asset) -> bool override;
 		auto GetClosePrimaryAction() const -> EAssetEditorCloseResponse override { return EAssetEditorCloseResponse::Apply; }
 		auto DrawClosePrompt(const FAssetEditorClosePrompt& Prompt) -> std::optional<EAssetEditorCloseResponse> override;
-		MATERIALEDITOR_API auto OnCanSaveActiveDocument() const -> bool override;
-		MATERIALEDITOR_API auto OnSaveActiveDocument() -> bool override;
+		MATERIALEDITOR_API auto OnCanSaveAsset(const DObject& Object) const -> bool override;
 		MATERIALEDITOR_API auto OnCanUndo() const -> bool override;
 		MATERIALEDITOR_API auto OnCanRedo() const -> bool override;
 		MATERIALEDITOR_API auto GetUndoDescription() const -> std::string override;
@@ -86,7 +86,7 @@ namespace Durin::MaterialEditor
 		auto GetActiveMaterial() const -> DMaterialInterface*;
 		enum class EApplyMode : uint8 { Request, Wait, Replay, UpdatePending };
 		enum class EApplyResult : uint8 { Complete, Pending, Rejected };
-		auto ApplyDocument(EApplyMode ApplyMode) -> EApplyResult;
+		auto ApplyWorkingCopy(EApplyMode ApplyMode) -> EApplyResult;
 		auto DrawDocument(std::string_view Resource, DMaterialInterface* Material) -> void;
 		auto DrawToolbar(DMaterialInterface* Material) -> void;
 		auto DrawPreferences(std::string& OutError) -> void;

@@ -666,7 +666,7 @@ TEST(FMaterialGraphInteractionTests, DeactivateCommitsParameterDragAndAllowsRelo
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FLOAT_EQ(Preview->FindParameterDefinition(Definition.Id)->Value.GetScalar(), .25f);
 	EXPECT_FALSE(Transactions->CanUndo());
-	EXPECT_EQ(Toolkit->RequestCloseAsset(*Source), EAssetEditorCloseResult::Closed);
+	EXPECT_TRUE(Toolkit->RequestCloseAsset(*Source));
 	EXPECT_FALSE(FMaterialGraphCanvasTestAccess::HasCanvas(Editor));
 	ImGui::EndFrame();
 }

@@ -202,9 +202,12 @@ namespace Durin::MaterialEditor
 		ProfileSettings->Save();
 	}
 
-	auto FMaterialEditor::OnSaveAsset(DObject&) -> bool
+	auto FMaterialEditor::OnSaveAsset(DObject& Object) -> bool
 	{
-		return OnSaveActiveDocument();
+		const TStrongObjectPtr<DObject> Source(&Object);
+		if (GetActiveAsset() != Source.Get() || ApplyWorkingCopy(EApplyMode::Wait) != EApplyResult::Complete
+			|| GetActiveAsset() != Source.Get()) return false;
+		return EditorSession.Save(Source.Get(), {}, [this](std::string Message) { SetError(std::move(Message)); });
 	}
 
 	auto FMaterialEditor::OnDiscardAsset(DObject& Object) -> bool
@@ -242,19 +245,21 @@ namespace Durin::MaterialEditor
 		OnActivateAsset(*Source);
 	}
 
-	auto FMaterialEditor::OnRequestCloseAsset(DObject& Asset) -> EAssetEditorCloseResult
+	auto FMaterialEditor::OnRequestCloseAsset(DObject& Asset) -> bool
 	{
-		if (bExecutingApply) return EAssetEditorCloseResult::Rejected;
-		const auto Result = FBaseAssetToolkit::OnRequestCloseAsset(Asset);
-		if (Result != EAssetEditorCloseResult::Closed || IsReadOnly()) return Result;
-		const bool HasDraft = Mode == EMaterialEditorMode::Function ? FunctionSession && FunctionSession->IsDirty()
+		return !bExecutingApply && FBaseAssetToolkit::OnRequestCloseAsset(Asset);
+	}
+
+	auto FMaterialEditor::NeedsCloseConfirmation(const DObject&) const -> bool
+	{
+		if (IsReadOnly()) return false;
+		return Mode == EMaterialEditorMode::Function ? FunctionSession && FunctionSession->IsDirty()
 			: EditingSession && EditingSession->HasUnappliedChanges();
-		return HasDraft ? EAssetEditorCloseResult::PendingConfirmation : EAssetEditorCloseResult::Closed;
 	}
 
 	auto FMaterialEditor::ApplyBeforeClose(DObject& Asset) -> bool
 	{
-		return GetActiveAsset() == &Asset && ApplyDocument(EApplyMode::Wait) == EApplyResult::Complete;
+		return GetActiveAsset() == &Asset && ApplyWorkingCopy(EApplyMode::Wait) == EApplyResult::Complete;
 	}
 
 	auto FMaterialEditor::PrepareToDiscardDraft(DObject& Asset) -> bool
@@ -290,19 +295,9 @@ namespace Durin::MaterialEditor
 			&& (EditingSession->HasUnappliedChanges() || EditorSession.IsDirty(EditingSession->GetSourceMaterial()));
 	}
 
-	auto FMaterialEditor::OnCanSaveActiveDocument() const -> bool
+	auto FMaterialEditor::OnCanSaveAsset(const DObject& Object) const -> bool
 	{
-		return EditorSession.CanSave(Mode == EMaterialEditorMode::Function
-			? static_cast<DObject*>(FunctionSession ? FunctionSession->GetSource() : nullptr)
-			: EditingSession ? EditingSession->GetSourceMaterial() : nullptr);
-	}
-
-	auto FMaterialEditor::OnSaveActiveDocument() -> bool
-	{
-		const TStrongObjectPtr<DObject> Source(GetActiveAsset());
-		if (!Source || ApplyDocument(EApplyMode::Wait) != EApplyResult::Complete || GetActiveAsset() != Source.Get())
-			return false;
-		return EditorSession.Save(Source.Get(), {}, [this](std::string Message) { SetError(std::move(Message)); });
+		return EditorSession.CanSave(&Object);
 	}
 
 	auto FMaterialEditor::OnDrawToolkit(bool bActive) -> bool
@@ -315,7 +310,7 @@ namespace Durin::MaterialEditor
 			CloseWindow(EAssetEditorCloseReason::AssetUnloadingOrInvalid);
 			return false;
 		}
-		if (Session && Session->IsApplyPending()) ApplyDocument(EApplyMode::UpdatePending);
+		if (Session && Session->IsApplyPending()) ApplyWorkingCopy(EApplyMode::UpdatePending);
 		if (!IsEditorOpen() || !Session || Session != EditingSession || !GetActiveMaterial()) return false;
 		return DrawAssetTabs(Workspace::RootKey,
 			[&](DObject& Source) {
@@ -377,7 +372,7 @@ namespace Durin::MaterialEditor
 		return EditingSession ? EditingSession->GetWorkingMaterial() : nullptr;
 	}
 
-	auto FMaterialEditor::ApplyDocument(EApplyMode ApplyMode) -> EApplyResult
+	auto FMaterialEditor::ApplyWorkingCopy(EApplyMode ApplyMode) -> EApplyResult
 	{
 		if (!IsEditorOpen() || IsReadOnly() || bExecutingApply) return EApplyResult::Rejected;
 		const auto Material = EditingSession;
@@ -466,7 +461,7 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::DrawToolbar(DMaterialInterface* Material) -> void
 	{
-		if (ImGui::Button("Save")) SaveActiveDocument();
+		if (ImGui::Button("Save")) SaveCurrent();
 		if (!IsEditorOpen()) return;
 		ImGui::SameLine();
 		if (Material)
@@ -477,7 +472,7 @@ namespace Durin::MaterialEditor
 				if (Session)
 				{
 					ImGui::BeginDisabled(!Session->HasUnappliedChanges() || Session->IsApplyPending());
-					if (ImGui::Button(Session->IsApplyPending() ? "Applying..." : "Apply")) ApplyDocument(EApplyMode::Request);
+					if (ImGui::Button(Session->IsApplyPending() ? "Applying..." : "Apply")) ApplyWorkingCopy(EApplyMode::Request);
 					ImGui::EndDisabled();
 					if (ImGui::IsItemHovered()) ImGui::SetTooltip("Apply the preview changes to the source material and scene.");
 					ImGui::SameLine();

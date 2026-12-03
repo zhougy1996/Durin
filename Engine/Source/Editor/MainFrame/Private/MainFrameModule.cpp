@@ -429,13 +429,11 @@ namespace Durin::MainFrame
 		auto DrawAssetEditorCloseConfirmation(FMainFrameContext& Context) -> void
 		{
 			auto* Editors = Context.AssetEditors.Get();
-			if (FAssetEditorToolkit::DrawCloseConfirmation(Editors ? Editors->GetNextCloseToolkit() : nullptr)
-				== EAssetEditorCloseResult::Cancelled)
-			{
+			FAssetEditorToolkit::DrawCloseConfirmation(Editors ? Editors->GetNextCloseToolkit() : nullptr, [&Context] {
 				Context.bExitRequested = false;
 				Context.bExitSaveFailed = false;
 				Context.PluginRestartProject.clear();
-			}
+			});
 		}
 
 		auto DrawExitConfirmation(FMainFrameContext& Context) -> void
@@ -643,8 +641,8 @@ namespace Durin::MainFrame
 			if (ImGui::BeginMenu("File"))
 			{
                 ImGui::MenuItem("Export Game...",nullptr,&ViewState.bExportOpen);
-				if (ImGui::MenuItem("Save Current", "Ctrl+S", false, ActiveWorkspace && ActiveWorkspace->CanSaveActiveDocument()))
-					ActiveWorkspace->SaveActiveDocument();
+				if (ImGui::MenuItem("Save Current", "Ctrl+S", false, ActiveWorkspace && ActiveWorkspace->CanSaveCurrent()))
+					ActiveWorkspace->SaveCurrent();
 				ImGui::Separator();
 				for (const std::shared_ptr<FAssetEditorToolkit>& Workspace : Toolkits) Workspace->DrawFileMenu();
 				if (ImGui::BeginMenu("Recent Assets"))
@@ -938,7 +936,7 @@ namespace Durin::MainFrame
 			ActiveWorkspace = AssetEditors.GetActiveAssetToolkit();
 			const ImGuiIO& IO = ImGui::GetIO();
 			if (ActiveWorkspace && IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false))
-				ActiveWorkspace->SaveActiveDocument();
+				ActiveWorkspace->SaveCurrent();
 			if (IO.KeyCtrl && !IO.WantTextInput
 				&& ImGui::IsKeyPressed(ImGuiKey_Space, false))
 			{

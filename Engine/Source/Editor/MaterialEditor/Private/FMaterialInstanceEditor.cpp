@@ -219,15 +219,16 @@ namespace Durin::MaterialEditor
 		return EditorSession.IsDirty(&Object);
 	}
 
-	auto FMaterialInstanceEditor::OnCanSaveActiveDocument() const -> bool
+	auto FMaterialInstanceEditor::OnCanSaveAsset(const DObject& Object) const -> bool
 	{
-		return EditorSession.CanSave(Source.Get());
+		return EditorSession.CanSave(&Object);
 	}
 
-	auto FMaterialInstanceEditor::OnSaveActiveDocument() -> bool
+	auto FMaterialInstanceEditor::OnSaveAsset(DObject& Object) -> bool
 	{
-		return FinishActivePropertyEdit(false) && IsEditorOpen()
-			&& EditorSession.Save(Source.Get(), {}, [this](std::string Message) { SetError(std::move(Message)); });
+		const TStrongObjectPtr<DObject> Target(&Object);
+		return FinishActivePropertyEdit(false) && IsEditorOpen() && Source.Get() == Target.Get()
+			&& EditorSession.Save(Target.Get(), {}, [this](std::string Message) { SetError(std::move(Message)); });
 	}
 
 	auto FMaterialInstanceEditor::OnDiscardAsset(DObject& Object) -> bool
@@ -375,7 +376,7 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialInstanceEditor::DrawToolbar(DMaterialInstance& Instance) -> void
 	{
-		if (ImGui::Button("Save")) SaveActiveDocument();
+		if (ImGui::Button("Save")) SaveAsset(Instance);
 		if (!IsEditorOpen() || Source.Get() != &Instance) return;
 		ImGui::SameLine();
 		if (ImGui::Button("Compile")) RequestMaterialRecompile(Instance);

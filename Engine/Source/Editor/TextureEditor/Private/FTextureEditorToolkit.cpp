@@ -186,7 +186,14 @@ namespace Durin::TextureEditor
 
 	auto FTextureEditorToolkit::OnSaveAsset(DObject& Object) -> bool
 	{
-		return SaveTexture(Cast<DTexture>(&Object));
+		auto* Texture = Cast<DTexture>(&Object);
+		return Session.Save(Texture, [this, Texture] {
+			if (Texture->IsAsyncCacheComplete()) return true;
+			SetError(
+				"This texture is still building. Save when the build finishes, "
+				"or cancel the build before saving.");
+			return false;
+		}, [this](std::string Message) { SetError(std::move(Message)); });
 	}
 
 	auto FTextureEditorToolkit::OnDiscardAsset(DObject& Object) -> bool
@@ -232,16 +239,11 @@ namespace Durin::TextureEditor
 		return Session.IsDirty(&Object);
 	}
 
-	auto FTextureEditorToolkit::OnCanSaveActiveDocument() const -> bool
+	auto FTextureEditorToolkit::OnCanSaveAsset(const DObject& Object) const -> bool
 	{
-		DTexture* Texture = GetActiveTexture();
+		const auto* Texture = Cast<DTexture>(&Object);
 		return Texture && Texture->IsAsyncCacheComplete()
 			&& Session.CanSave(Texture);
-	}
-
-	auto FTextureEditorToolkit::OnSaveActiveDocument() -> bool
-	{
-		return SaveTexture(GetActiveTexture());
 	}
 
 	auto FTextureEditorToolkit::OnCanUndo() const -> bool
@@ -306,18 +308,6 @@ namespace Durin::TextureEditor
 		return Cast<DTexture>(GetActiveAsset());
 	}
 
-	auto FTextureEditorToolkit::SaveTexture(DTexture* Texture) -> bool
-	{
-		if (IsReadOnly()) return false;
-		return Session.Save(Texture, [this, Texture] {
-			if (Texture->IsAsyncCacheComplete()) return true;
-			SetError(
-				"This texture is still building. Save when the build finishes, "
-				"or cancel the build before saving.");
-			return false;
-		}, [this](std::string Message) { SetError(std::move(Message)); });
-	}
-
 	auto FTextureEditorToolkit::CancelUnobservedCompilation(DTexture* Texture) -> void
 	{
 		if (!Texture || IsReadOnly()) return;
@@ -353,7 +343,7 @@ namespace Durin::TextureEditor
 		const bool bPending = !Texture->IsAsyncCacheComplete();
 		ImGui::BeginDisabled(IsReadOnly());
 		if (bPending) ImGui::BeginDisabled();
-		if (ImGui::Button("Save")) SaveTexture(Texture);
+		if (ImGui::Button("Save")) SaveAsset(*Texture);
 		if (bPending) ImGui::EndDisabled();
 		ImGui::SameLine();
 		if (ImGui::Button("Refresh"))

@@ -36,8 +36,7 @@ namespace Durin::TextureEditor
 		TEXTUREEDITOR_API auto OnPackageReloaded(DPackage* Previous, DPackage* Replacement) -> void override;
 		TEXTUREEDITOR_API auto OnResourceIdRemapped(std::string_view Source, std::string_view Destination) -> void override;
 		TEXTUREEDITOR_API auto OnIsAssetDirty(const DObject& Object) const -> bool override;
-		TEXTUREEDITOR_API auto OnCanSaveActiveDocument() const -> bool override;
-		TEXTUREEDITOR_API auto OnSaveActiveDocument() -> bool override;
+		TEXTUREEDITOR_API auto OnCanSaveAsset(const DObject& Object) const -> bool override;
 		TEXTUREEDITOR_API auto OnCanUndo() const -> bool override;
 		TEXTUREEDITOR_API auto OnCanRedo() const -> bool override;
 		TEXTUREEDITOR_API auto GetUndoDescription() const -> std::string override;
@@ -52,7 +51,6 @@ namespace Durin::TextureEditor
 	private:
 		friend struct FTextureEditorToolkitTestAccess;
 		auto GetActiveTexture() const -> DTexture*;
-		auto SaveTexture(DTexture* Texture) -> bool;
 		auto CancelUnobservedCompilation(DTexture* Texture) -> void;
 		auto DrawDocument(DTexture2D* Texture) -> void;
 		auto DrawToolbar(DTexture2D* Texture) -> void;

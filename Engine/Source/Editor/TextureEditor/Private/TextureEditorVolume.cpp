@@ -67,7 +67,7 @@ namespace Durin::TextureEditor
 	{
 		if (!Texture) return;
 		ImGui::BeginDisabled(IsReadOnly());
-		if (ImGui::Button("Save")) SaveTexture(Texture);
+		if (ImGui::Button("Save")) SaveAsset(*Texture);
 		ImGui::SameLine();
 		if (ImGui::Button("Refresh"))
 		{

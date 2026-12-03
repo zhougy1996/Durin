@@ -24,15 +24,6 @@ namespace Durin
 		std::string Value;
 	};
 
-	// Reports whether a close request completed, needs confirmation, was rejected, or was cancelled.
-	enum class EAssetEditorCloseResult : uint8
-	{
-		Rejected,
-		Closed,
-		PendingConfirmation,
-		Cancelled,
-	};
-
 	// Selects how the host resolves a pending asset editor close.
 	enum class EAssetEditorCloseResponse : uint8
 	{

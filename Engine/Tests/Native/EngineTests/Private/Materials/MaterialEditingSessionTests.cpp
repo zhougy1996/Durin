@@ -158,10 +158,10 @@ TEST_F(FMaterialDocumentApplyTests, UndoRedoRepublishesAndApplyAndCloseDoesNotSa
 
 	ASSERT_NO_FATAL_FAILURE(EditDraft(.67f));
 	EXPECT_EQ(GetRoughness(), Applied);
-	ASSERT_EQ(Toolkit->RequestCloseAsset(*Source), EAssetEditorCloseResult::PendingConfirmation);
+	ASSERT_FALSE(Toolkit->RequestCloseAsset(*Source));
 	const auto Prompt = Toolkit->GetPendingClosePrompt();
 	ASSERT_TRUE(Prompt);
-	ASSERT_EQ(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Apply), EAssetEditorCloseResult::Closed);
+	ASSERT_TRUE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Apply));
 	EXPECT_FALSE(Toolkit->GetPendingClosePrompt());
 	EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
 	EXPECT_NE(GetRoughness(), Applied);
@@ -180,17 +180,17 @@ TEST_F(FMaterialDocumentApplyTests, ApplyAndCloseRetainsPromptOnSourceConflict)
 		{.Kind = EMaterialInputDefaultKind::Literal, .Literal = {.X = .73f}}, false));
 	const auto External = Source->GetNumericInputForProperty(Property)->Capture();
 
-	ASSERT_EQ(Toolkit->RequestCloseAsset(*Source), EAssetEditorCloseResult::PendingConfirmation);
+	ASSERT_FALSE(Toolkit->RequestCloseAsset(*Source));
 	const auto Prompt = Toolkit->GetPendingClosePrompt();
 	ASSERT_TRUE(Prompt);
-	EXPECT_EQ(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Apply), EAssetEditorCloseResult::PendingConfirmation);
+	EXPECT_FALSE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Apply));
 	const auto Failed = Toolkit->GetPendingClosePrompt();
 	ASSERT_TRUE(Failed);
 	EXPECT_EQ(Failed->RequestId, Prompt->RequestId);
 	EXPECT_NE(Failed->Error.find("source material changed"), std::string::npos);
 	EXPECT_EQ(Source->GetNumericInputForProperty(Property)->Capture(), External);
 	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
-	EXPECT_EQ(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Cancel), EAssetEditorCloseResult::Cancelled);
+	EXPECT_TRUE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Cancel));
 }
 
 TEST_F(FMaterialDocumentApplyTests, DiscardDraftAndClosePreservesAppliedMaterialWithoutSaving)
@@ -211,11 +211,11 @@ TEST_F(FMaterialDocumentApplyTests, DiscardDraftAndClosePreservesAppliedMaterial
 	ASSERT_NO_FATAL_FAILURE(EditDraft(.67f));
 	const TWeakObjectPtr<DMaterial> Original(Source);
 
-	ASSERT_EQ(Toolkit->RequestCloseAsset(*Source), EAssetEditorCloseResult::PendingConfirmation);
+	ASSERT_FALSE(Toolkit->RequestCloseAsset(*Source));
 	const auto Prompt = Toolkit->GetPendingClosePrompt();
 	ASSERT_TRUE(Prompt);
-	EXPECT_EQ(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Save), EAssetEditorCloseResult::Rejected);
-	ASSERT_EQ(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Discard), EAssetEditorCloseResult::Closed);
+	EXPECT_FALSE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Save));
+	ASSERT_TRUE(Toolkit->ResolvePendingClose(Prompt->RequestId, EAssetEditorCloseResponse::Discard));
 	EXPECT_FALSE(Toolkit->GetPendingClosePrompt());
 	EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
 	ASSERT_EQ(Original.Get(), Source);
