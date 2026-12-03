@@ -25,21 +25,21 @@ namespace Durin
 		class FHZBReduceDepthCS final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_RDG_SHADER_PARAMETER_STRUCT(FHZBReduceDepthCS, "SceneOcclusion.Reduce", ERDGPassType::Compute)
-				DURIN_RDG_SHADER_REQUIRED_TEXTURE_SRV(SceneDepth, "Texture2D")
-				DURIN_RDG_SHADER_STORAGE_BUFFER(DepthTiles, ERDGUse::Write)
-			DURIN_END_RDG_SHADER_PARAMETER_STRUCT()
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FHZBReduceDepthCS, "SceneOcclusion.Reduce", ERDGPassType::Compute)
+				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D")
+				RDG_SHADER_STORAGE_BUFFER(DepthTiles, ERDGUse::Write)
+			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FHZBReduceDepthCS, FGlobalShader, "/Engine/SceneOcclusion", EShaderFrequency::Compute, "ReduceDepth");
 		};
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FHZBReduceDepthCS);
 		class FHZBTestBoundsCS final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_RDG_SHADER_PARAMETER_STRUCT(FHZBTestBoundsCS, "SceneOcclusion.TestBounds", ERDGPassType::Compute)
-				DURIN_RDG_SHADER_STORAGE_BUFFER(TestDepthTiles, ERDGUse::ReadWrite)
-				DURIN_RDG_SHADER_STORAGE_BUFFER(TestBounds, ERDGUse::Read)
-				DURIN_RDG_SHADER_STORAGE_BUFFER(Occluded, ERDGUse::Write)
-			DURIN_END_RDG_SHADER_PARAMETER_STRUCT()
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FHZBTestBoundsCS, "SceneOcclusion.TestBounds", ERDGPassType::Compute)
+				RDG_SHADER_STORAGE_BUFFER(TestDepthTiles, ERDGUse::ReadWrite)
+				RDG_SHADER_STORAGE_BUFFER(TestBounds, ERDGUse::Read)
+				RDG_SHADER_STORAGE_BUFFER(Occluded, ERDGUse::Write)
+			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FHZBTestBoundsCS, FGlobalShader, "/Engine/SceneOcclusionBounds", EShaderFrequency::Compute, "TestBoundsMain");
 		};
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FHZBTestBoundsCS);

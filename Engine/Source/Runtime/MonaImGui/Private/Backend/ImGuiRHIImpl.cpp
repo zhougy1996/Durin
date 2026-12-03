@@ -35,9 +35,9 @@ namespace Durin::MonaImGui
 	class FImGuiVertexShader : public FShader
 	{
 	public:
-		DURIN_BEGIN_SHADER_PARAMETERS(FImGuiVertexShader)
-			DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Projection);
-		DURIN_END_SHADER_PARAMETERS();
+		BEGIN_SHADER_PARAMETERS(FImGuiVertexShader)
+			SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Projection);
+		END_SHADER_PARAMETERS();
 
 		DURIN_DECLARE_SHADER(FImGuiVertexShader, FShader, "/Engine/ImGui", EShaderFrequency::Vertex, "VertexMain");
 	};
@@ -46,10 +46,10 @@ namespace Durin::MonaImGui
 	class FImGuiFragmentShader : public FShader
 	{
 	public:
-		DURIN_BEGIN_SHADER_PARAMETERS(FImGuiFragmentShader)
-			DURIN_SHADER_PARAMETER_TEXTURE(FontTexture);
-			DURIN_SHADER_PARAMETER_SAMPLER(FontSampler);
-		DURIN_END_SHADER_PARAMETERS();
+		BEGIN_SHADER_PARAMETERS(FImGuiFragmentShader)
+			SHADER_PARAMETER_TEXTURE(FontTexture);
+			SHADER_PARAMETER_SAMPLER(FontSampler);
+		END_SHADER_PARAMETERS();
 
 		DURIN_DECLARE_SHADER(FImGuiFragmentShader, FShader, "/Engine/ImGui", EShaderFrequency::Fragment, "FragmentMain");
 	};

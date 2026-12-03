@@ -393,9 +393,9 @@ namespace
 			const auto First = GPU.GetShaderParameters(FirstGraph);
 			const auto Again = GPU.GetShaderParameters(FirstGraph);
 			const auto Second = GPU.GetShaderParameters(SecondGraph);
-			ASSERT_TRUE(First.GPUSceneInstanceSceneData); ASSERT_TRUE(Second.GPUSceneInstanceSceneData);
-			EXPECT_EQ(First.GPUSceneInstanceSceneData->Buffer, Again.GPUSceneInstanceSceneData->Buffer);
-			EXPECT_NE(First.GPUSceneInstanceSceneData->Buffer, Second.GPUSceneInstanceSceneData->Buffer);
+			ASSERT_TRUE(First.GPUSceneInstanceSceneData.Buffer); ASSERT_TRUE(Second.GPUSceneInstanceSceneData.Buffer);
+			EXPECT_EQ(First.GPUSceneInstanceSceneData.Buffer, Again.GPUSceneInstanceSceneData.Buffer);
+			EXPECT_NE(First.GPUSceneInstanceSceneData.Buffer, Second.GPUSceneInstanceSceneData.Buffer);
 			const auto Allocation = GPU.AllocateDynamicPrimitiveRange(32);
 			{
 				FRDGBuilder Abandoned;
@@ -416,14 +416,14 @@ namespace
 			const auto New = GPU.GetShaderParameters(NewGraph);
 			EXPECT_GT(New.GPUSceneResourceGeneration, First.GPUSceneResourceGeneration);
 			EXPECT_NE(GPU.GetResourceBuffers()[1], OldBuffers[1]);
-			EXPECT_EQ(FirstGraph.FindExternalBuffer(OldBuffers[1]), First.GPUSceneInstanceSceneData->Buffer);
+			EXPECT_EQ(FirstGraph.FindExternalBuffer(OldBuffers[1]), First.GPUSceneInstanceSceneData.Buffer);
 			GPU.ReleaseDynamicPrimitiveRange(Allocation);
 			GPU.ReleaseRHI();
 			FRDGBuilder EmptyGraph;
 			const auto Empty = GPU.GetShaderParameters(EmptyGraph);
-			EXPECT_FALSE(Empty.GPUSceneInstanceSceneData);
+			EXPECT_FALSE(Empty.GPUSceneInstanceSceneData.Buffer);
 			EXPECT_EQ(Empty.GPUSceneNumAllocatedInstances, 0u);
-			EXPECT_EQ(FirstGraph.FindExternalBuffer(OldBuffers[1]), First.GPUSceneInstanceSceneData->Buffer);
+			EXPECT_EQ(FirstGraph.FindExternalBuffer(OldBuffers[1]), First.GPUSceneInstanceSceneData.Buffer);
 		});
 		FlushRenderingCommands();
 	}
@@ -445,8 +445,8 @@ namespace
 			ASSERT_EQ(&*Graph, Address);
 			EXPECT_NE(Graph->GetGraphId(), OldId);
 			const auto Read = GPU.GetShaderParameters(*Graph);
-			ASSERT_TRUE(Read.GPUSceneInstanceSceneData);
-			EXPECT_EQ(Read.GPUSceneInstanceSceneData->Buffer, Graph->FindExternalBuffer(GPU.GetResourceBuffers()[1]));
+			ASSERT_TRUE(Read.GPUSceneInstanceSceneData.Buffer);
+			EXPECT_EQ(Read.GPUSceneInstanceSceneData.Buffer, Graph->FindExternalBuffer(GPU.GetResourceBuffers()[1]));
 			EXPECT_EQ(Read.GPUSceneResourceGeneration, Generation);
 			EXPECT_LT(Read.GPUSceneNumAllocatedInstances, Abandoned.Parameters.GPUSceneNumAllocatedInstances);
 			Abandoned = {};
@@ -471,19 +471,19 @@ namespace
 			FResolvedStaticMeshView View; View.GPUSceneBuffers = Set; View.DynamicInstancingInstanceIds = Set->InstanceIds;
 			const auto First = View.GetInstanceCullingDrawParams(Graph);
 			const auto Again = Set->GetShaderParameters(Graph);
-			ASSERT_TRUE(First.Scene.GPUScenePrimitiveSceneData); ASSERT_TRUE(First.InstanceIdsBuffer);
-			ASSERT_TRUE(First.DynamicInstanceIdsBuffer);
-			EXPECT_EQ(First.DynamicInstanceIdsBuffer->Buffer, First.InstanceIdsBuffer->Buffer);
-			EXPECT_EQ(First.Scene.GPUScenePrimitiveSceneData->Buffer, Again.GPUScenePrimitiveSceneData->Buffer);
-			EXPECT_EQ(First.InstanceIdsBuffer->Buffer, Graph.FindExternalBuffer(Set->InstanceIds));
+			ASSERT_TRUE(First.Scene.GPUScenePrimitiveSceneData.Buffer); ASSERT_TRUE(First.InstanceIdsBuffer.Buffer);
+			ASSERT_TRUE(First.DynamicInstanceIdsBuffer.Buffer);
+			EXPECT_EQ(First.DynamicInstanceIdsBuffer.Buffer, First.InstanceIdsBuffer.Buffer);
+			EXPECT_EQ(First.Scene.GPUScenePrimitiveSceneData.Buffer, Again.GPUScenePrimitiveSceneData.Buffer);
+			EXPECT_EQ(First.InstanceIdsBuffer.Buffer, Graph.FindExternalBuffer(Set->InstanceIds));
 			// Independent pass ID lists do not accumulate into a receiver/cascade-shaped fixed array.
 			for (int Index = 0; Index < 64; ++Index)
 			{
 				const auto Other = MakeBuffer(); View.DynamicInstancingInstanceIds = Other;
 				const auto Parameters = View.GetInstanceCullingDrawParams(Graph);
-				ASSERT_TRUE(Parameters.DynamicInstanceIdsBuffer);
-				EXPECT_EQ(Parameters.Scene.GPUSceneInstanceSceneData->Buffer, First.Scene.GPUSceneInstanceSceneData->Buffer);
-				EXPECT_EQ(Parameters.DynamicInstanceIdsBuffer->Buffer, Graph.FindExternalBuffer(Other));
+				ASSERT_TRUE(Parameters.DynamicInstanceIdsBuffer.Buffer);
+				EXPECT_EQ(Parameters.Scene.GPUSceneInstanceSceneData.Buffer, First.Scene.GPUSceneInstanceSceneData.Buffer);
+				EXPECT_EQ(Parameters.DynamicInstanceIdsBuffer.Buffer, Graph.FindExternalBuffer(Other));
 			}
 			FRDGBuilder Conflict;
 			Conflict.RegisterExternalBuffer(Set->InstanceIds, "ConflictingRead", ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead);

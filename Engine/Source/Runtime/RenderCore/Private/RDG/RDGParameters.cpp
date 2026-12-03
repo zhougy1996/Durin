@@ -138,61 +138,42 @@ namespace Durin::RDGPrivate
 				switch (Member.Kind)
 				{
 				case ERDGParameterMemberKind::ColorAttachmentBinding:
-					ExpectedElementSize = Member.bOptional
-						? sizeof(std::optional<FRDGColorAttachmentBinding>) : sizeof(FRDGColorAttachmentBinding);
+					ExpectedElementSize = sizeof(FRDGColorAttachmentBinding);
 					break;
 				case ERDGParameterMemberKind::DepthStencilAttachmentBinding:
-					ExpectedElementSize = Member.bOptional
-						? sizeof(std::optional<FRDGDepthStencilAttachmentBinding>) : sizeof(FRDGDepthStencilAttachmentBinding);
+					ExpectedElementSize = sizeof(FRDGDepthStencilAttachmentBinding);
 					break;
 				case ERDGParameterMemberKind::TextureAccess:
-					ExpectedElementSize = Member.bOptional
-						? sizeof(std::optional<FRDGTextureAccess>) : sizeof(FRDGTextureAccess);
+					ExpectedElementSize = sizeof(FRDGTextureAccess);
 					break;
 				case ERDGParameterMemberKind::BufferAccess:
-					ExpectedElementSize = Member.bOptional
-						? sizeof(std::optional<FRDGBufferAccess>) : sizeof(FRDGBufferAccess);
+					ExpectedElementSize = sizeof(FRDGBufferAccess);
 					break;
 				case ERDGParameterMemberKind::Texture:
-					ExpectedElementSize = Member.bOptional
-						? sizeof(std::optional<FRDGTextureParameter>)
-						: sizeof(FRDGTextureParameter);
+					ExpectedElementSize = sizeof(FRDGTextureParameter);
 					break;
 				case ERDGParameterMemberKind::TextureSRV:
-					ExpectedElementSize = Member.bOptional
-						? sizeof(std::optional<FRDGTextureSRVHandle>) : sizeof(FRDGTextureSRVHandle);
+					ExpectedElementSize = sizeof(FRDGTextureSRVHandle);
 					break;
 				case ERDGParameterMemberKind::TextureUAV:
-					ExpectedElementSize = Member.bOptional
-						? sizeof(std::optional<FRDGTextureUAVHandle>) : sizeof(FRDGTextureUAVHandle);
+					ExpectedElementSize = sizeof(FRDGTextureUAVHandle);
 					break;
 				case ERDGParameterMemberKind::Buffer:
-					ExpectedElementSize = Member.bOptional
-						? sizeof(std::optional<FRDGBufferParameter>)
-						: sizeof(FRDGBufferParameter);
+					ExpectedElementSize = sizeof(FRDGBufferParameter);
 					break;
 				case ERDGParameterMemberKind::Token:
-					ExpectedElementSize = Member.bOptional
-						? sizeof(std::optional<FRDGTokenParameter>)
-						: sizeof(FRDGTokenParameter);
+					ExpectedElementSize = sizeof(FRDGTokenParameter);
 					break;
 				case ERDGParameterMemberKind::ColorAttachment:
 				case ERDGParameterMemberKind::ManagedColorAttachment:
-					ExpectedElementSize = Member.bOptional
-						? sizeof(std::optional<FRDGColorAttachmentParameter>)
-						: sizeof(FRDGColorAttachmentParameter);
+					ExpectedElementSize = sizeof(FRDGColorAttachmentParameter);
 					break;
 				case ERDGParameterMemberKind::DepthStencilAttachment:
 				case ERDGParameterMemberKind::ManagedDepthStencilAttachment:
-					ExpectedElementSize = Member.bOptional
-						? sizeof(std::optional<
-							FRDGDepthStencilAttachmentParameter>)
-						: sizeof(FRDGDepthStencilAttachmentParameter);
+					ExpectedElementSize = sizeof(FRDGDepthStencilAttachmentParameter);
 					break;
 				case ERDGParameterMemberKind::ManagedTexture:
-					ExpectedElementSize = Member.bOptional
-						? sizeof(std::optional<FRDGManagedTextureParameter>)
-						: sizeof(FRDGManagedTextureParameter);
+					ExpectedElementSize = sizeof(FRDGManagedTextureParameter);
 					break;
 				case ERDGParameterMemberKind::ValueRead:
 					ExpectedElementSize = Member.bOptional
@@ -210,8 +191,11 @@ namespace Durin::RDGPrivate
 				{
 					return std::unexpected(FRDGMetadataError{ERDGMetadataError::WrapperLayoutMismatch, MetadataContext(*Metadata, Member, ExpectedElementSize)});
 				}
-				if (Member.bOptional
-					!= (Member.ReadOptionalValueAddress != nullptr))
+				const bool bOptionalValue = Member.bOptional
+					&& (Member.Kind == ERDGParameterMemberKind::ValueRead
+						|| Member.Kind == ERDGParameterMemberKind::ValueWrite);
+				if (Member.bOptional != bOptionalValue
+					|| bOptionalValue != (Member.ReadOptionalValueAddress != nullptr))
 				{
 					return std::unexpected(FRDGMetadataError{ERDGMetadataError::OptionalLayoutMismatch, MetadataContext(*Metadata, Member)});
 				}
@@ -700,7 +684,7 @@ namespace Durin
 						if (It != Layout->OffsetIndex.end()
 							&& Layout->Elements[*It].Offset == Offset
 							&& !Layout->Leaves[Layout->Elements[*It].LeafIndex]
-								.Metadata->bOptional)
+								.Metadata->ReadOptionalValueAddress)
 							ElementIndex = *It;
 					}
 				}
@@ -751,13 +735,6 @@ namespace Durin
 		return Resources.GetDeclaredAttachment(Element.FieldPath);
 	}
 
-	auto FRDGParameterResolver::GetColorAttachment(const std::optional<FRDGColorAttachmentBinding>& Parameter) const -> FRDGAttachmentView
-	{
-		const auto& Element = FindElement(&Parameter, ERDGParameterMemberKind::ColorAttachmentBinding,
-			ERDGParameterMemberKind::ColorAttachmentBinding, true);
-		return Resources.GetDeclaredAttachment(Element.FieldPath);
-	}
-
 	auto FRDGParameterResolver::GetDepthStencilAttachment(const FRDGDepthStencilAttachmentBinding& Parameter) const -> FRDGAttachmentView
 	{
 		const auto& Element = FindElement(&Parameter, ERDGParameterMemberKind::DepthStencilAttachmentBinding,
@@ -765,39 +742,18 @@ namespace Durin
 		return Resources.GetDeclaredAttachment(Element.FieldPath);
 	}
 
-	auto FRDGParameterResolver::GetDepthStencilAttachment(const std::optional<FRDGDepthStencilAttachmentBinding>& Parameter) const -> FRDGAttachmentView
-	{
-		const auto& Element = FindElement(&Parameter, ERDGParameterMemberKind::DepthStencilAttachmentBinding,
-			ERDGParameterMemberKind::DepthStencilAttachmentBinding, true);
-		return Resources.GetDeclaredAttachment(Element.FieldPath);
-	}
-
 	auto FRDGParameterResolver::GetTexture(const FRDGTextureAccess& Parameter) const -> FRHITexture*
 	{
 		FindMember(&Parameter, ERDGParameterMemberKind::TextureAccess,
 			ERDGParameterMemberKind::TextureAccess, false);
-		return Resources.GetTexture(Parameter.Texture);
-	}
-
-	auto FRDGParameterResolver::GetTexture(const std::optional<FRDGTextureAccess>& Parameter) const -> FRHITexture*
-	{
-		FindMember(&Parameter, ERDGParameterMemberKind::TextureAccess,
-			ERDGParameterMemberKind::TextureAccess, true);
-		return Parameter ? Resources.GetTexture(Parameter->Texture) : nullptr;
+		return !Parameter.Texture ? nullptr : Resources.GetTexture(Parameter.Texture);
 	}
 
 	auto FRDGParameterResolver::GetBuffer(const FRDGBufferAccess& Parameter) const -> FRHIBuffer*
 	{
 		FindMember(&Parameter, ERDGParameterMemberKind::BufferAccess,
 			ERDGParameterMemberKind::BufferAccess, false);
-		return Resources.GetBuffer(Parameter.Buffer);
-	}
-
-	auto FRDGParameterResolver::GetBuffer(const std::optional<FRDGBufferAccess>& Parameter) const -> FRHIBuffer*
-	{
-		FindMember(&Parameter, ERDGParameterMemberKind::BufferAccess,
-			ERDGParameterMemberKind::BufferAccess, true);
-		return Parameter ? Resources.GetBuffer(Parameter->Buffer) : nullptr;
+		return !Parameter.Buffer ? nullptr : Resources.GetBuffer(Parameter.Buffer);
 	}
 
 	auto FRDGParameterResolver::GetTexture(
@@ -805,15 +761,7 @@ namespace Durin
 	{
 		FindMember(&Parameter, ERDGParameterMemberKind::Texture,
 			ERDGParameterMemberKind::Texture, false);
-		return Resources.GetTexture(Parameter.Texture);
-	}
-
-	auto FRDGParameterResolver::GetTexture(const std::optional<
-		FRDGTextureParameter>& Parameter) const -> FRHITexture*
-	{
-		FindMember(&Parameter, ERDGParameterMemberKind::Texture,
-			ERDGParameterMemberKind::Texture, true);
-		return Parameter ? Resources.GetTexture(Parameter->Texture) : nullptr;
+		return !Parameter.Texture ? nullptr : Resources.GetTexture(Parameter.Texture);
 	}
 
 	auto FRDGParameterResolver::GetTexture(
@@ -821,15 +769,7 @@ namespace Durin
 	{
 		FindMember(&Parameter, ERDGParameterMemberKind::ManagedTexture,
 			ERDGParameterMemberKind::ManagedTexture, false);
-		return Resources.GetTexture(Parameter.Texture);
-	}
-
-	auto FRDGParameterResolver::GetTexture(const std::optional<
-		FRDGManagedTextureParameter>& Parameter) const -> FRHITexture*
-	{
-		FindMember(&Parameter, ERDGParameterMemberKind::ManagedTexture,
-			ERDGParameterMemberKind::ManagedTexture, true);
-		return Parameter ? Resources.GetTexture(Parameter->Texture) : nullptr;
+		return !Parameter.Texture ? nullptr : Resources.GetTexture(Parameter.Texture);
 	}
 
 	auto FRDGParameterResolver::GetBuffer(
@@ -837,15 +777,7 @@ namespace Durin
 	{
 		FindMember(&Parameter, ERDGParameterMemberKind::Buffer,
 			ERDGParameterMemberKind::Buffer, false);
-		return Resources.GetBuffer(Parameter.Buffer);
-	}
-
-	auto FRDGParameterResolver::GetBuffer(const std::optional<
-		FRDGBufferParameter>& Parameter) const -> FRHIBuffer*
-	{
-		FindMember(&Parameter, ERDGParameterMemberKind::Buffer,
-			ERDGParameterMemberKind::Buffer, true);
-		return Parameter ? Resources.GetBuffer(Parameter->Buffer) : nullptr;
+		return !Parameter.Buffer ? nullptr : Resources.GetBuffer(Parameter.Buffer);
 	}
 
 	namespace
@@ -869,19 +801,8 @@ namespace Durin
 		const auto& Member = FindMember(&Parameter,
 			ERDGParameterMemberKind::ColorAttachment,
 			ERDGParameterMemberKind::ManagedColorAttachment, false);
-		return MakeAttachmentView(Resources, Parameter.Texture, Parameter.Range,
-			Member);
-	}
-
-	auto FRDGParameterResolver::GetColorAttachment(const std::optional<
-		FRDGColorAttachmentParameter>& Parameter) const
-		-> FRDGAttachmentView
-	{
-		const auto& Member = FindMember(&Parameter,
-			ERDGParameterMemberKind::ColorAttachment,
-			ERDGParameterMemberKind::ManagedColorAttachment, true);
-		return Parameter ? MakeAttachmentView(Resources, Parameter->Texture,
-			Parameter->Range, Member) : FRDGAttachmentView{};
+		return !Parameter.Texture ? FRDGAttachmentView{}
+			: MakeAttachmentView(Resources, Parameter.Texture, Parameter.Range, Member);
 	}
 
 	auto FRDGParameterResolver::GetDepthStencilAttachment(
@@ -891,19 +812,8 @@ namespace Durin
 		const auto& Member = FindMember(&Parameter,
 			ERDGParameterMemberKind::DepthStencilAttachment,
 			ERDGParameterMemberKind::ManagedDepthStencilAttachment, false);
-		return MakeAttachmentView(Resources, Parameter.Texture, Parameter.Range,
-			Member);
-	}
-
-	auto FRDGParameterResolver::GetDepthStencilAttachment(
-		const std::optional<FRDGDepthStencilAttachmentParameter>& Parameter)
-		const -> FRDGAttachmentView
-	{
-		const auto& Member = FindMember(&Parameter,
-			ERDGParameterMemberKind::DepthStencilAttachment,
-			ERDGParameterMemberKind::ManagedDepthStencilAttachment, true);
-		return Parameter ? MakeAttachmentView(Resources, Parameter->Texture,
-			Parameter->Range, Member) : FRDGAttachmentView{};
+		return !Parameter.Texture ? FRDGAttachmentView{}
+			: MakeAttachmentView(Resources, Parameter.Texture, Parameter.Range, Member);
 	}
 
 	FRDGAllocatedResources::FRDGAllocatedResources(uint32 Count)

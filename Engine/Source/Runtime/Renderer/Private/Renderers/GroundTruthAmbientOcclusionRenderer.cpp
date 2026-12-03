@@ -34,32 +34,32 @@ namespace Durin
 		enum class EGTAOStage : uint8 { Selector, Raw, Horizontal, Vertical, Resolve, RawDiagnostic };
 
 		#define DURIN_GTAO_STAGE_PARAMETERS \
-			DURIN_RDG_SHADER_OPTIONAL_VALUE_READ(GBufferReady, FGBufferPassResult) \
-			DURIN_RDG_SHADER_OPTIONAL_VALUE_READ(Previous, EGTAOStageResult) \
-			DURIN_RDG_SHADER_VALUE_WRITE(Completion, EGTAOStageResult) \
-			DURIN_RDG_SHADER_MANAGED_COLOR_ATTACHMENT(Output, ERHIRenderTargetLoadAction::Clear, \
+			RDG_SHADER_OPTIONAL_VALUE_READ(GBufferReady, FGBufferPassResult) \
+			RDG_SHADER_OPTIONAL_VALUE_READ(Previous, EGTAOStageResult) \
+			RDG_SHADER_VALUE_WRITE(Completion, EGTAOStageResult) \
+			RDG_SHADER_MANAGED_COLOR_ATTACHMENT(Output, ERHIRenderTargetLoadAction::Clear, \
 				ERHIRenderTargetStoreAction::Store, ERHIAccess::GraphicsShaderRead)
 
 		#define DURIN_GTAO_RAW_PARAMETERS(ShaderType) \
-			DURIN_BEGIN_RDG_SHADER_PARAMETER_STRUCT(ShaderType, #ShaderType, ERDGPassType::Graphics) \
-				DURIN_RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D") \
-				DURIN_RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D") \
-				DURIN_RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D") \
-				DURIN_RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(View) \
-				DURIN_RDG_SHADER_TEXTURE_SRV(RawSelector, "Texture2D") \
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(ShaderType, #ShaderType, ERDGPassType::Graphics) \
+				RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D") \
+				RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D") \
+				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D") \
+				RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(View) \
+				RDG_SHADER_TEXTURE_SRV(RawSelector, "Texture2D") \
 				DURIN_GTAO_STAGE_PARAMETERS \
-			DURIN_END_RDG_SHADER_PARAMETER_STRUCT()
+			END_RDG_SHADER_PARAMETER_STRUCT()
 
 		#define DURIN_GTAO_FILTER_PARAMETERS(ShaderType) \
-			DURIN_BEGIN_RDG_SHADER_PARAMETER_STRUCT(ShaderType, #ShaderType, ERDGPassType::Graphics) \
-				DURIN_RDG_SHADER_REQUIRED_TEXTURE_SRV(FilterInputVisibility, "Texture2D") \
-				DURIN_RDG_SHADER_TEXTURE_SRV(FilterGBufferNormals, "Texture2D") \
-				DURIN_RDG_SHADER_TEXTURE_SRV(FilterGBufferSurface, "Texture2D") \
-				DURIN_RDG_SHADER_TEXTURE_SRV(FilterSceneDepth, "Texture2D") \
-				DURIN_RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Filter) \
-				DURIN_RDG_SHADER_REQUIRED_TEXTURE_SRV(FilterSelector, "Texture2D") \
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(ShaderType, #ShaderType, ERDGPassType::Graphics) \
+				RDG_SHADER_TEXTURE_SRV(FilterInputVisibility, "Texture2D") \
+				RDG_SHADER_TEXTURE_SRV(FilterGBufferNormals, "Texture2D") \
+				RDG_SHADER_TEXTURE_SRV(FilterGBufferSurface, "Texture2D") \
+				RDG_SHADER_TEXTURE_SRV(FilterSceneDepth, "Texture2D") \
+				RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Filter) \
+				RDG_SHADER_TEXTURE_SRV(FilterSelector, "Texture2D") \
 				DURIN_GTAO_STAGE_PARAMETERS \
-			DURIN_END_RDG_SHADER_PARAMETER_STRUCT()
+			END_RDG_SHADER_PARAMETER_STRUCT()
 
 		class FGTAORawFragmentShader final : public FGlobalShader
 		{
@@ -399,7 +399,7 @@ namespace Durin
 			Lighting.Resolved = {Resolved, GTAOColorRange};
 		}
 
-		std::optional<FRDGTextureSRVHandle> Normals, Surface, Depth;
+		FRDGTextureSRVHandle Normals, Surface, Depth;
 		if (Inputs.GBuffer.Textures && Inputs.GBuffer.Depth.IsValid())
 		{
 			Normals = Graph.CreateSRV(Inputs.GBuffer.Textures->Colors[1], GTAOColorRange);
@@ -508,7 +508,7 @@ namespace Durin
 			Parameters->GBufferSurface = Surface;
 			Parameters->SceneDepth = Depth;
 			Parameters->RawSelector = bHalf && Stage != EGTAOStage::Selector
-				? std::optional{Graph.CreateSRV(Selector, GTAOColorRange)} : Surface;
+				? Graph.CreateSRV(Selector, GTAOColorRange) : Surface;
 			Parameters->View = ViewBuffer;
 			return AddStage(Name, Stage, Map.GetShader<Shader>(), std::move(Parameters), Output,
 				ViewBuffer, Previous, DrawRect, Stage == EGTAOStage::Selector ? 0.f : 1.f);

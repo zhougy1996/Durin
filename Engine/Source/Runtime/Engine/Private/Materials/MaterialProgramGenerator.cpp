@@ -206,7 +206,7 @@ import SceneData;
 			OutSource += std::format("    float4 Value{};\n", Index);
 		OutSource += "};\n";
 		OutSource += Declaration("Material");
-		OutSource += std::string("#define DURIN_MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;\n#include \"Material/ViewParameters.inl\"\n#undef DURIN_MATERIAL_PARAMETER\n");
+		OutSource += std::string("#define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;\n#include \"Material/ViewParameters.inl\"\n#undef MATERIAL_PARAMETER\n");
 		for (const auto& Field : Layout.Fields)
 		{
 			if (Field.Storage != EMaterialRenderFieldStorage::Resource) continue;

@@ -47,14 +47,9 @@ namespace Durin::RDGPrivate
 		Use = MakeParameterUse(Member, FieldPath);
 
 		auto Visit = [&]<typename Wrapper>(auto&& ReadWrapper) {
-			if (Member.bOptional)
-			{
-				const auto& Optional = *static_cast<
-					const std::optional<Wrapper>*>(ElementData);
-				if (!Optional.has_value()) return false;
-				ReadWrapper(*Optional);
-			}
-			else ReadWrapper(*static_cast<const Wrapper*>(ElementData));
+			const auto& Parameter = *static_cast<const Wrapper*>(ElementData);
+			if (!RDGPrivate::HasResource(Parameter)) return false;
+			ReadWrapper(Parameter);
 			return true;
 		};
 
@@ -131,12 +126,13 @@ namespace Durin::RDGPrivate
 				});
 			break;
 		case ERDGParameterMemberKind::Token:
-			Result.bPresent = Visit.template operator()<
-				FRDGTokenParameter>([&](const auto& Value) {
-					Use.ResourceIndex = GetTokenIndex(Value.Token);
-					Use.bDiscard = Member.Use != ERDGUse::Read;
-				});
+		{
+			const auto& Value = *static_cast<const FRDGTokenParameter*>(ElementData);
+			Result.bPresent = true;
+			Use.ResourceIndex = GetTokenIndex(Value.Token);
+			Use.bDiscard = Member.Use != ERDGUse::Read;
 			break;
+		}
 		case ERDGParameterMemberKind::ColorAttachment:
 		case ERDGParameterMemberKind::ManagedColorAttachment:
 			Result.bPresent = Visit.template operator()<

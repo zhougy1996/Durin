@@ -19,9 +19,9 @@
 
 namespace Durin
 {
-	DURIN_DEFINE_RDG_PARAMETERS(FBaseScenePassResources)
-	DURIN_DEFINE_RDG_PARAMETERS(FBaseScenePassParameters)
-	DURIN_DEFINE_RDG_PARAMETERS(FProductionDeferredPassParameters)
+	DEFINE_RDG_PARAMETERS(FBaseScenePassResources)
+	DEFINE_RDG_PARAMETERS(FBaseScenePassParameters)
+	DEFINE_RDG_PARAMETERS(FProductionDeferredPassParameters)
 
 	namespace
 	{

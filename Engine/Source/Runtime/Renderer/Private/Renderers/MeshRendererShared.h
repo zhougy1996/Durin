@@ -38,18 +38,18 @@ namespace Durin::RendererPrivate
 {
     class FLocalVFParameterOwner {
     public:
-        DURIN_BEGIN_SHADER_PARAMETERS(FLocalVFParameterOwner)
+        BEGIN_SHADER_PARAMETERS(FLocalVFParameterOwner)
 #include "Material/GPUSceneParameters.inl"
-        DURIN_END_SHADER_PARAMETERS();
+        END_SHADER_PARAMETERS();
         static auto GetParametersMetadata() -> const FShaderParametersMetadata*
         { return GetShaderParametersMetadataOrNull<FLocalVFParameterOwner>(); }
     };
     class FSplineVFParameterOwner {
     public:
-        DURIN_BEGIN_SHADER_PARAMETERS(FSplineVFParameterOwner)
+        BEGIN_SHADER_PARAMETERS(FSplineVFParameterOwner)
 #include "Material/GPUSceneParameters.inl"
 #include "Material/SplineParameters.inl"
-        DURIN_END_SHADER_PARAMETERS();
+        END_SHADER_PARAMETERS();
         static auto GetParametersMetadata() -> const FShaderParametersMetadata*
         { return GetShaderParametersMetadataOrNull<FSplineVFParameterOwner>(); }
     };
@@ -171,11 +171,11 @@ namespace Durin::RendererPrivate
 			{ return {.Entry = EMaterialShaderEntry::LocalVertex,
 				.GetRequiredProperties = MaterialShaderInputs::WorldPositionOffset, .GeometryUsage = 1, .PassUsage = 31, .VertexFactory = []() -> const FVertexFactoryType* { return &GetLocalVertexFactoryShaderType(); }}; }
 
-		DURIN_BEGIN_SHADER_PARAMETERS(FStaticMeshVertexShader)
-				DURIN_MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
+		BEGIN_SHADER_PARAMETERS(FStaticMeshVertexShader)
+				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
-			DURIN_END_SHADER_PARAMETERS();
+			END_SHADER_PARAMETERS();
 
 		DURIN_DECLARE_MESH_MATERIAL_SHADER(
 			FStaticMeshVertexShader,
@@ -197,12 +197,12 @@ namespace Durin::RendererPrivate
 		{
 			GetSplineVertexFactoryShaderType().ModifyCompilationEnvironment(Parameters, Options);
 		}
-		DURIN_BEGIN_SHADER_PARAMETERS(FSplineMeshVertexShader)
-				DURIN_MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
+		BEGIN_SHADER_PARAMETERS(FSplineMeshVertexShader)
+				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 #include "Material/SplineParameters.inl"
-			DURIN_END_SHADER_PARAMETERS();
+			END_SHADER_PARAMETERS();
 		DURIN_DECLARE_MESH_MATERIAL_SHADER(FSplineMeshVertexShader, FMeshMaterialShader, "/Engine/StaticMeshBasePass", EShaderFrequency::Vertex, "SplineVertexMain");
 	};
 

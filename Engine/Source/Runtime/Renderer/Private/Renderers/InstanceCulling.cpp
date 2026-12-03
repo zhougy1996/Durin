@@ -21,14 +21,14 @@ namespace Durin
 		class FInstanceCullingComputeShader final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_RDG_SHADER_PARAMETER_STRUCT(FInstanceCullingComputeShader,
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FInstanceCullingComputeShader,
 				"FInstanceCullingPassParameters", ERDGPassType::Compute)
-				DURIN_RDG_SHADER_STORAGE_BUFFER(Candidates, ERDGUse::Read)
-				DURIN_RDG_SHADER_STORAGE_BUFFER(VisibleInstances, ERDGUse::ReadWrite)
-				DURIN_RDG_SHADER_STORAGE_BUFFER(IndirectArguments, ERDGUse::ReadWrite)
-				DURIN_RDG_SHADER_STORAGE_BUFFER(InstanceSceneData, ERDGUse::Read)
-				DURIN_RDG_SHADER_UNIFORM_BUFFER(Params)
-			DURIN_END_RDG_SHADER_PARAMETER_STRUCT()
+				RDG_SHADER_STORAGE_BUFFER(Candidates, ERDGUse::Read)
+				RDG_SHADER_STORAGE_BUFFER(VisibleInstances, ERDGUse::ReadWrite)
+				RDG_SHADER_STORAGE_BUFFER(IndirectArguments, ERDGUse::ReadWrite)
+				RDG_SHADER_STORAGE_BUFFER(InstanceSceneData, ERDGUse::Read)
+				RDG_SHADER_UNIFORM_BUFFER(Params)
+			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FInstanceCullingComputeShader, FGlobalShader, "/Engine/InstanceCulling", EShaderFrequency::Compute, "CullMain");
 		};
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FInstanceCullingComputeShader);
@@ -258,14 +258,14 @@ namespace Durin
 	}
 	auto GetMeshDrawCommandOverrideArgs(const FInstanceCullingDrawParams& P, const FRDGParameterResolver& Resolver) -> RendererPrivate::FMeshDrawCommandOverrideArgs
 	{
-		require(!P.InstanceIdOffsetBuffer || P.InstanceDataByteOffset <= P.InstanceIdOffsetBuffer->Size);
-		require(!P.DrawIndirectArgsBuffer || P.IndirectArgsByteOffset <= P.DrawIndirectArgsBuffer->Size);
-		const uint64 InstanceOffset = P.InstanceDataByteOffset + (P.InstanceIdOffsetBuffer ? P.InstanceIdOffsetBuffer->Offset : uint64(0));
+		require(!P.InstanceIdOffsetBuffer.Buffer || P.InstanceDataByteOffset <= P.InstanceIdOffsetBuffer.Size);
+		require(!P.DrawIndirectArgsBuffer.Buffer || P.IndirectArgsByteOffset <= P.DrawIndirectArgsBuffer.Size);
+		const uint64 InstanceOffset = P.InstanceDataByteOffset + (P.InstanceIdOffsetBuffer.Buffer ? P.InstanceIdOffsetBuffer.Offset : uint64(0));
 		require(InstanceOffset <= UINT32_MAX && InstanceOffset % sizeof(uint32) == 0);
-		const uint64 ArgumentOffset = P.DrawIndirectArgsBuffer ? P.DrawIndirectArgsBuffer->Offset : 0;
+		const uint64 ArgumentOffset = P.DrawIndirectArgsBuffer.Buffer ? P.DrawIndirectArgsBuffer.Offset : 0;
 		require(P.IndirectArgsByteOffset <= UINT64_MAX - ArgumentOffset);
-		return {.InstanceBuffer = P.InstanceIdOffsetBuffer ? Resolver.GetBuffer(*P.InstanceIdOffsetBuffer) : nullptr,
-			.IndirectArgsBuffer = P.DrawIndirectArgsBuffer ? Resolver.GetBuffer(*P.DrawIndirectArgsBuffer) : nullptr,
+		return {.InstanceBuffer = P.InstanceIdOffsetBuffer.Buffer ? Resolver.GetBuffer(P.InstanceIdOffsetBuffer) : nullptr,
+			.IndirectArgsBuffer = P.DrawIndirectArgsBuffer.Buffer ? Resolver.GetBuffer(P.DrawIndirectArgsBuffer) : nullptr,
 			.InstanceDataByteOffset = static_cast<uint32>(InstanceOffset), .IndirectArgsByteOffset = P.IndirectArgsByteOffset + ArgumentOffset};
 	}
 

@@ -75,7 +75,7 @@ namespace Durin::RDGPrivate
 
 // These declarations live inside a shader class. Each field contributes one
 // record at the actual member offset in the same RDG and shader parameter object.
-#define DURIN_BEGIN_RDG_SHADER_PARAMETER_STRUCT(Shader, GraphStructName, Domain) \
+#define BEGIN_RDG_SHADER_PARAMETER_STRUCT(Shader, GraphStructName, Domain) \
 private: \
 	using FRDGShaderParametersOwner = Shader; \
 public: \
@@ -85,7 +85,7 @@ public: \
 		static constexpr auto PassDomain = Domain; \
 		static constexpr const char* RDGStructName = GraphStructName;
 
-#define DURIN_PRIVATE_RDG_SHADER_VALUE(Name, Payload, Wrapper) \
+#define PRIVATE_RDG_SHADER_VALUE(Name, Payload, Wrapper) \
 	Wrapper Name; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
@@ -93,17 +93,17 @@ public: \
 			#Name, offsetof(FParameters, Name)), {}}; \
 	}
 
-#define DURIN_RDG_SHADER_VALUE_READ(Name, Payload) \
-	DURIN_PRIVATE_RDG_SHADER_VALUE(Name, Payload, TRDGValueRead<Payload>)
+#define RDG_SHADER_VALUE_READ(Name, Payload) \
+	PRIVATE_RDG_SHADER_VALUE(Name, Payload, TRDGValueRead<Payload>)
 
-#define DURIN_RDG_SHADER_OPTIONAL_VALUE_READ(Name, Payload) \
-	DURIN_PRIVATE_RDG_SHADER_VALUE(Name, Payload, std::optional<TRDGValueRead<Payload>>)
+#define RDG_SHADER_OPTIONAL_VALUE_READ(Name, Payload) \
+	PRIVATE_RDG_SHADER_VALUE(Name, Payload, std::optional<TRDGValueRead<Payload>>)
 
-#define DURIN_RDG_SHADER_VALUE_WRITE(Name, Payload) \
-	DURIN_PRIVATE_RDG_SHADER_VALUE(Name, Payload, TRDGValueWrite<Payload>)
+#define RDG_SHADER_VALUE_WRITE(Name, Payload) \
+	PRIVATE_RDG_SHADER_VALUE(Name, Payload, TRDGValueWrite<Payload>)
 
-#define DURIN_PRIVATE_RDG_SHADER_TEXTURE_SRV(MemberName, SlangType, Wrapper) \
-	Wrapper MemberName; \
+#define RDG_SHADER_TEXTURE_SRV(MemberName, SlangType) \
+	FRDGTextureSRVHandle MemberName; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
 		constexpr uint32 Offset = offsetof(FParameters, MemberName); \
@@ -112,21 +112,15 @@ public: \
 				.Type = ERHIBindingType::Texture, .bGraphResource = true, .ShaderType = SlangType}}; \
 	}
 
-#define DURIN_RDG_SHADER_TEXTURE_SRV(MemberName, SlangType) \
-	DURIN_PRIVATE_RDG_SHADER_TEXTURE_SRV(MemberName, SlangType, std::optional<FRDGTextureSRVHandle>)
-
-#define DURIN_RDG_SHADER_REQUIRED_TEXTURE_SRV(MemberName, SlangType) \
-	DURIN_PRIVATE_RDG_SHADER_TEXTURE_SRV(MemberName, SlangType, FRDGTextureSRVHandle)
-
-#define DURIN_RDG_SHADER_OPTIONAL_TEXTURE_READ(Name) \
-	std::optional<FRDGTextureParameter> Name; \
+#define RDG_SHADER_TEXTURE_READ(Name) \
+	FRDGTextureParameter Name; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
 		return {MakeRDGTextureReadMetadata<FParameters, decltype(Name), PassDomain>( \
 			#Name, offsetof(FParameters, Name)), {}}; \
 	}
 
-#define DURIN_RDG_SHADER_STORAGE_BUFFER(MemberName, Use) \
+#define RDG_SHADER_STORAGE_BUFFER(MemberName, Use) \
 	FRDGBufferParameter MemberName; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
@@ -140,7 +134,7 @@ public: \
 				.Type = ERHIBindingType::StorageBuffer, .bGraphResource = true}}; \
 	}
 
-#define DURIN_RDG_SHADER_COLOR_ATTACHMENT_BINDING(Name) \
+#define RDG_SHADER_COLOR_ATTACHMENT_BINDING(Name) \
 	FRDGColorAttachmentBinding Name; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
@@ -148,8 +142,8 @@ public: \
 			#Name, offsetof(FParameters, Name)), {}}; \
 	}
 
-#define DURIN_RDG_SHADER_TEXTURE_UAV(MemberName, SlangType, Use, Discard) \
-	std::optional<FRDGTextureUAVHandle> MemberName; \
+#define RDG_SHADER_TEXTURE_UAV(MemberName, SlangType, Use, Discard) \
+	FRDGTextureUAVHandle MemberName; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
 		static_assert(PassDomain == ERDGPassType::Compute); \
@@ -159,8 +153,8 @@ public: \
 				.Type = ERHIBindingType::StorageImage, .bGraphResource = true, .ShaderType = SlangType}}; \
 	}
 
-#define DURIN_PRIVATE_RDG_SHADER_COLOR_ATTACHMENT(Name, Load, Store, ResultAccess) \
-	std::optional<FRDGColorAttachmentParameter> Name; \
+#define PRIVATE_RDG_SHADER_COLOR_ATTACHMENT(Name, Load, Store, ResultAccess) \
+	FRDGColorAttachmentParameter Name; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
 		static_assert(PassDomain == ERDGPassType::Graphics); \
@@ -168,29 +162,29 @@ public: \
 			#Name, offsetof(FParameters, Name), Load, Store, ResultAccess), {}}; \
 	}
 
-#define DURIN_RDG_SHADER_COLOR_ATTACHMENT(Name, Load, Store) \
-	DURIN_PRIVATE_RDG_SHADER_COLOR_ATTACHMENT(Name, Load, Store, ERHIAccess::None)
+#define RDG_SHADER_COLOR_ATTACHMENT(Name, Load, Store) \
+	PRIVATE_RDG_SHADER_COLOR_ATTACHMENT(Name, Load, Store, ERHIAccess::None)
 
-#define DURIN_RDG_SHADER_MANAGED_COLOR_ATTACHMENT(Name, Load, Store, ResultAccess) \
-	DURIN_PRIVATE_RDG_SHADER_COLOR_ATTACHMENT(Name, Load, Store, ResultAccess)
+#define RDG_SHADER_MANAGED_COLOR_ATTACHMENT(Name, Load, Store, ResultAccess) \
+	PRIVATE_RDG_SHADER_COLOR_ATTACHMENT(Name, Load, Store, ResultAccess)
 
-#define DURIN_PRIVATE_RDG_SHADER_UNIFORM_BUFFER(Name, Payload, BindingType) \
+#define PRIVATE_RDG_SHADER_UNIFORM_BUFFER(Name, Payload, BindingType) \
 	FRHIUniformBufferRange Name{}; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
 		return RDGPrivate::DescribeUniformBuffer<FParameters, BindingType, Payload>(#Name, offsetof(FParameters, Name)); \
 	}
 
-#define DURIN_RDG_SHADER_UNIFORM_BUFFER_LAYOUT(Name, Payload, BindingType) \
-	DURIN_PRIVATE_RDG_SHADER_UNIFORM_BUFFER(Name, Payload, BindingType)
+#define RDG_SHADER_UNIFORM_BUFFER_LAYOUT(Name, Payload, BindingType) \
+	PRIVATE_RDG_SHADER_UNIFORM_BUFFER(Name, Payload, BindingType)
 
-#define DURIN_RDG_SHADER_UNIFORM_BUFFER(Name) \
-	DURIN_PRIVATE_RDG_SHADER_UNIFORM_BUFFER(Name, void, ERHIBindingType::UniformBuffer)
+#define RDG_SHADER_UNIFORM_BUFFER(Name) \
+	PRIVATE_RDG_SHADER_UNIFORM_BUFFER(Name, void, ERHIBindingType::UniformBuffer)
 
-#define DURIN_RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Name) \
-	DURIN_PRIVATE_RDG_SHADER_UNIFORM_BUFFER(Name, void, ERHIBindingType::UniformBufferDynamic)
+#define RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Name) \
+	PRIVATE_RDG_SHADER_UNIFORM_BUFFER(Name, void, ERHIBindingType::UniformBufferDynamic)
 
-#define DURIN_RDG_SHADER_SAMPLER(Name) \
+#define RDG_SHADER_SAMPLER(Name) \
 	FRHISampler* Name = nullptr; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
@@ -199,7 +193,7 @@ public: \
 			MakeShaderParameterMemberMetadata<ERHIBindingType::Sampler, decltype(Name)>(#Name, Offset)}; \
 	}
 
-#define DURIN_END_RDG_SHADER_PARAMETER_STRUCT() \
+#define END_RDG_SHADER_PARAMETER_STRUCT() \
 		using FFieldIndices = std::make_integer_sequence<int, __COUNTER__ - FirstField>; \
 		static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata* \
 		{ \

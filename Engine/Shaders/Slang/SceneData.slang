@@ -1,9 +1,9 @@
 module SceneData;
 import Material.MeshUniforms;
 
-#define DURIN_MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
+#define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
 #include "Material/GPUSceneParameters.inl"
-#undef DURIN_MATERIAL_PARAMETER
+#undef MATERIAL_PARAMETER
 
 public struct FInstanceSceneData
 {

@@ -17,9 +17,9 @@
 
 namespace Durin
 {
-	DURIN_DEFINE_RDG_PARAMETERS(FDeferredDirectionalLightingPassResources)
-	DURIN_DEFINE_RDG_PARAMETERS(FDeferredLightingInputParameters)
-	DURIN_DEFINE_RDG_PARAMETERS(FDeferredDirectionalLightingPassParameters)
+	DEFINE_RDG_PARAMETERS(FDeferredDirectionalLightingPassResources)
+	DEFINE_RDG_PARAMETERS(FDeferredLightingInputParameters)
+	DEFINE_RDG_PARAMETERS(FDeferredDirectionalLightingPassParameters)
 
 	namespace
 	{
@@ -115,8 +115,8 @@ namespace Durin
 				{ERHITextureAspect::Color, 0, 1, 0, 1}
 			};
 
-		const auto TextureHandle = [](const std::optional<FRDGTextureParameter>& Read) {
-			return Read ? Read->Texture : FRDGTextureHandle{};
+		const auto TextureHandle = [](const FRDGTextureParameter& Read) {
+			return Read.Texture;
 		};
 		FDeferredLightingPolicy Policy{
 			.PersistentAliases = {Inputs.DirectionalShadow.Shadow, Inputs.DefaultWhite, Inputs.DefaultShadowArray,
@@ -141,7 +141,7 @@ namespace Durin
 			{
 				std::optional<FDeferredDirectionalLightingRenderer::FTargets>
 					IsolatedTargets;
-				if (PassParameters.IsolatedDeferredOutput)
+				if (PassParameters.IsolatedDeferredOutput.Texture)
 					IsolatedTargets = {.Color = Resolver.GetColorAttachment(PassParameters.IsolatedDeferredOutput).Texture};
 				DeferredResult = Recorder.RenderIsolatedDeferred_RenderThread(
 					Commands, IsolatedTargets ? &*IsolatedTargets : nullptr,
@@ -198,7 +198,7 @@ namespace Durin
 			.Normals = GBufferTargets->Normals,
 			.Surface = GBufferTargets->Surface,
 			.BasePassColor = Resolver.GetTexture(Resources.BasePassColor),
-			.ModelData = Resources.ModelData ? Resolver.GetTexture(Resources.ModelData) : GBufferTargets->Material.GetReference(),
+			.ModelData = Resources.ModelData.Texture ? Resolver.GetTexture(Resources.ModelData) : GBufferTargets->Material.GetReference(),
 			.Depth = SceneDepth,
 			.EnvironmentIrradiance = ResolvePersistent(Policy.PersistentAliases.Irradiance),
 			.EnvironmentPrefiltered = ResolvePersistent(Policy.PersistentAliases.Prefiltered),
@@ -213,7 +213,7 @@ namespace Durin
 			.ContactVisibility = ContactVisibility ? ContactVisibility : White,
 			.VolumetricCloudVisibility = CloudShadowVisibility ? CloudShadowVisibility : White,
 			.Lighting = Lighting,
-			.LocalLights = Resources.LocalLights ? FRHIStorageBufferRange{Resolver.GetBuffer(*Resources.LocalLights), 0, static_cast<uint32>(Resources.LocalLights->Size)} : FRHIStorageBufferRange{},
+			.LocalLights = Resources.LocalLights.Buffer ? FRHIStorageBufferRange{Resolver.GetBuffer(Resources.LocalLights), 0, static_cast<uint32>(Resources.LocalLights.Size)} : FRHIStorageBufferRange{},
 			.View = &RenderView,
 			.DiagnosticMode = static_cast<uint32>(
 				Policy.bProduction ? EDeferredDirectionalDebugMode::Disabled : Options.DeferredDirectionalDebugMode

@@ -317,9 +317,9 @@ namespace Durin
 		class FStaticFragmentShader : public FShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FStaticFragmentShader)
-				DURIN_SHADER_PARAMETER_TEXTURE(FontTexture);
-			DURIN_END_SHADER_PARAMETERS();
+			BEGIN_SHADER_PARAMETERS(FStaticFragmentShader)
+				SHADER_PARAMETER_TEXTURE(FontTexture);
+			END_SHADER_PARAMETERS();
 
 			DURIN_DECLARE_SHADER(FStaticFragmentShader, FShader, "/Unit/StaticShader", EShaderFrequency::Fragment, "fragmentMain");
 		};
@@ -327,10 +327,10 @@ namespace Durin
 		class FStorageFragmentShader : public FShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FStorageFragmentShader)
-				DURIN_SHADER_PARAMETER_STORAGE_BUFFER(DataBuffer);
-				DURIN_SHADER_PARAMETER_STORAGE_IMAGE(OutputImage);
-			DURIN_END_SHADER_PARAMETERS();
+			BEGIN_SHADER_PARAMETERS(FStorageFragmentShader)
+				SHADER_PARAMETER_STORAGE_BUFFER(DataBuffer);
+				SHADER_PARAMETER_STORAGE_IMAGE(OutputImage);
+			END_SHADER_PARAMETERS();
 
 			DURIN_DECLARE_SHADER(FStorageFragmentShader, FShader, "/Unit/StorageShader", EShaderFrequency::Fragment, "fragmentMain");
 		};
@@ -338,12 +338,12 @@ namespace Durin
 		class FComputePipelineFixtureShader : public FShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FComputePipelineFixtureShader)
-				DURIN_SHADER_PARAMETER_STORAGE_BUFFER(OutputBuffer);
-				DURIN_SHADER_PARAMETER_STORAGE_IMAGE(OutputImage);
-				DURIN_SHADER_PARAMETER_TEXTURE(SampledInput);
-				DURIN_SHADER_PARAMETER_UNIFORM_BUFFER(Constants);
-			DURIN_END_SHADER_PARAMETERS();
+			BEGIN_SHADER_PARAMETERS(FComputePipelineFixtureShader)
+				SHADER_PARAMETER_STORAGE_BUFFER(OutputBuffer);
+				SHADER_PARAMETER_STORAGE_IMAGE(OutputImage);
+				SHADER_PARAMETER_TEXTURE(SampledInput);
+				SHADER_PARAMETER_UNIFORM_BUFFER(Constants);
+			END_SHADER_PARAMETERS();
 
 			DURIN_DECLARE_SHADER(FComputePipelineFixtureShader, FShader,
 				"/Unit/ComputePipelineFixture", EShaderFrequency::Compute,
@@ -353,12 +353,12 @@ namespace Durin
 		class FGraphComposedFixtureShader : public FShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FGraphComposedFixtureShader)
-				DURIN_SHADER_PARAMETER_GRAPH_TEXTURE(SampledInput);
-				DURIN_SHADER_PARAMETER_GRAPH_STORAGE_IMAGE(OutputImage);
-				DURIN_SHADER_PARAMETER_GRAPH_STORAGE_BUFFER(DataBuffer);
-				DURIN_SHADER_PARAMETER_SAMPLER(InputSampler);
-			DURIN_END_SHADER_PARAMETERS();
+			BEGIN_SHADER_PARAMETERS(FGraphComposedFixtureShader)
+				SHADER_PARAMETER_GRAPH_TEXTURE(SampledInput);
+				SHADER_PARAMETER_GRAPH_STORAGE_IMAGE(OutputImage);
+				SHADER_PARAMETER_GRAPH_STORAGE_BUFFER(DataBuffer);
+				SHADER_PARAMETER_SAMPLER(InputSampler);
+			END_SHADER_PARAMETERS();
 
 			DURIN_DECLARE_SHADER(FGraphComposedFixtureShader, FShader,
 				"/Unit/GraphComposedFixture", EShaderFrequency::Compute,
@@ -368,10 +368,10 @@ namespace Durin
 		class FArrayFragmentShader : public FShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FArrayFragmentShader)
-				DURIN_SHADER_PARAMETER_TEXTURE_ARRAY(Textures, 2);
-				DURIN_SHADER_PARAMETER_SAMPLER_ARRAY(Samplers, 2);
-			DURIN_END_SHADER_PARAMETERS();
+			BEGIN_SHADER_PARAMETERS(FArrayFragmentShader)
+				SHADER_PARAMETER_TEXTURE_ARRAY(Textures, 2);
+				SHADER_PARAMETER_SAMPLER_ARRAY(Samplers, 2);
+			END_SHADER_PARAMETERS();
 
 			DURIN_DECLARE_SHADER(FArrayFragmentShader, FShader,
 				"/Unit/ArrayShader", EShaderFrequency::Fragment, "fragmentMain");
@@ -392,9 +392,9 @@ namespace Durin
 		class FDerivedShaderWithParameters : public FIntermediateShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FDerivedShaderWithParameters)
-				DURIN_SHADER_PARAMETER_TEXTURE(FontTexture);
-			DURIN_END_SHADER_PARAMETERS();
+			BEGIN_SHADER_PARAMETERS(FDerivedShaderWithParameters)
+				SHADER_PARAMETER_TEXTURE(FontTexture);
+			END_SHADER_PARAMETERS();
 
 			DURIN_DECLARE_SHADER(FDerivedShaderWithParameters, FIntermediateShader, "/Unit/InheritanceShader", EShaderFrequency::Fragment, "derivedWithParamsMain");
 		};
@@ -402,9 +402,9 @@ namespace Durin
 		class FIncludedParametersShader : public FShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FIncludedParametersShader)
-				DURIN_SHADER_PARAMETER_TEXTURE(FontTexture);
-			DURIN_END_SHADER_PARAMETERS();
+			BEGIN_SHADER_PARAMETERS(FIncludedParametersShader)
+				SHADER_PARAMETER_TEXTURE(FontTexture);
+			END_SHADER_PARAMETERS();
 
 			DURIN_DECLARE_SHADER(FIncludedParametersShader, FShader, "/Unit/IncludeShader", EShaderFrequency::Fragment, "includeBaseMain");
 		};
@@ -412,17 +412,17 @@ namespace Durin
 		class FExplicitIncludeOnlyShader : public FIntermediateShader
 		{
 		public:
-			DURIN_INCLUDE_SHADER_PARAMETERS_FOR(FExplicitIncludeOnlyShader, FIncludedParametersShader);
+			INCLUDE_SHADER_PARAMETERS_FOR(FExplicitIncludeOnlyShader, FIncludedParametersShader);
 			DURIN_DECLARE_SHADER(FExplicitIncludeOnlyShader, FIntermediateShader, "/Unit/IncludeShader", EShaderFrequency::Fragment, "includeOnlyMain");
 		};
 
 		class FExplicitIncludeWithOwnParametersShader : public FIntermediateShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FExplicitIncludeWithOwnParametersShader)
-				DURIN_SHADER_PARAMETER_SAMPLER(FontSampler);
-			DURIN_END_SHADER_PARAMETERS();
-			DURIN_INCLUDE_SHADER_PARAMETERS(FIncludedParametersShader);
+			BEGIN_SHADER_PARAMETERS(FExplicitIncludeWithOwnParametersShader)
+				SHADER_PARAMETER_SAMPLER(FontSampler);
+			END_SHADER_PARAMETERS();
+			INCLUDE_SHADER_PARAMETERS(FIncludedParametersShader);
 
 			DURIN_DECLARE_SHADER(FExplicitIncludeWithOwnParametersShader, FIntermediateShader, "/Unit/IncludeShader", EShaderFrequency::Fragment, "includeOwnMain");
 		};
@@ -691,7 +691,7 @@ namespace Durin
 				.Type = ERHIBindingType::StorageImage, .ArraySize = 1},
 			{.Name = "DataBuffer", .StageFlags = EShaderStageFlags::Compute,
 				.SetIndex = 0, .BindingIndex = 2,
-				.Type = ERHIBindingType::StorageBuffer, .ArraySize = 1},
+				.Type = ERHIBindingType::StorageBuffer, .ArraySize = 1, .ResourceShape = EShaderResourceShape::Buffer},
 			{.Name = "InputSampler", .StageFlags = EShaderStageFlags::Compute,
 				.SetIndex = 0, .BindingIndex = 3,
 				.Type = ERHIBindingType::Sampler, .ArraySize = 1}};
@@ -703,6 +703,18 @@ namespace Durin
 		EXPECT_TRUE(Bindings[1].bGraphResource);
 		EXPECT_TRUE(Bindings[2].bGraphResource);
 		EXPECT_FALSE(Bindings[3].bGraphResource);
+
+		Reflection.ResourceBindings.erase(Reflection.ResourceBindings.begin());
+		ASSERT_TRUE(BuildShaderParameterBindings(Metadata, Reflection, Bindings));
+		ASSERT_EQ(Bindings.size(), 3u);
+		EXPECT_EQ(Bindings.front().Name, "OutputImage");
+
+		const auto Schema = BuildShaderParameterSchema(*Metadata);
+		ASSERT_TRUE(Schema);
+		const auto Allocations = BuildShaderParameterMapFromSchema(*Schema,
+			EShaderFrequency::Compute, Reflection);
+		ASSERT_TRUE(Allocations) << Allocations.error();
+		EXPECT_EQ(Allocations->FindParameterAllocation("SampledInput"), nullptr);
 	}
 
 	TEST_F(FShaderFoundationTests, ShaderMapInitializeReusesCachedResourcesForEquivalentIdentity)

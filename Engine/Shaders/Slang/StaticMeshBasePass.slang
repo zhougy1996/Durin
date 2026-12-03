@@ -19,15 +19,15 @@ import SceneData;
 
 
 
-#define DURIN_MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
+#define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
 #include "Material/ViewParameters.inl"
-#undef DURIN_MATERIAL_PARAMETER
+#undef MATERIAL_PARAMETER
 
 
 #if DURIN_SPLINE_MESH
-#define DURIN_MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
+#define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
 #include "Material/SplineParameters.inl"
-#undef DURIN_MATERIAL_PARAMETER
+#undef MATERIAL_PARAMETER
 
 #endif
 
@@ -94,9 +94,9 @@ float4 FragmentMain(VSOutput input,
 }
 
 struct HitProxyUniform { uint4 Id; float4 ViewOrigin; };
-#define DURIN_MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
+#define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
 #include "Material/HitProxyParameters.inl"
-#undef DURIN_MATERIAL_PARAMETER
+#undef MATERIAL_PARAMETER
 
 [shader("fragment")]
 uint2 HitProxyFragmentMain(VSOutput input) : SV_Target0 { return uint2(HitProxy.Id.x, asuint(length(input.worldPosition - HitProxy.ViewOrigin.xyz))); }

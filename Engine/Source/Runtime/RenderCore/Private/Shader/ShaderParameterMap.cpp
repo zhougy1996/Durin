@@ -162,7 +162,7 @@ namespace Durin
 				const auto* Allocation = ParameterMap.FindParameterAllocation(Name);
 				if (!Allocation)
 				{
-					if (Member.bOptional) continue;
+					if (Member.bOptional || Member.bGraphResource) continue;
 					return std::unexpected(std::format("Shader parameter '{}' was not found in compiler allocations", Name));
 				}
 				if ((Allocation->Type != Member.Type && !(Allocation->Type == ERHIBindingType::UniformBuffer

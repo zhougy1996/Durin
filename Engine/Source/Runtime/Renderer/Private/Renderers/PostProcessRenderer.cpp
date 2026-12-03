@@ -34,19 +34,19 @@ namespace Durin
 	class FPostProcessInputParameters
 	{
 	public:
-		DURIN_BEGIN_SHADER_PARAMETERS(FPostProcessInputParameters)
-			DURIN_SHADER_PARAMETER_TEXTURE(SceneColor);
-			DURIN_SHADER_PARAMETER_TEXTURE(Bloom);
-			DURIN_SHADER_PARAMETER_SAMPLER(SceneColorSampler);
-			DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(View);
-		DURIN_END_SHADER_PARAMETERS();
+		BEGIN_SHADER_PARAMETERS(FPostProcessInputParameters)
+			SHADER_PARAMETER_TEXTURE(SceneColor);
+			SHADER_PARAMETER_TEXTURE(Bloom);
+			SHADER_PARAMETER_SAMPLER(SceneColorSampler);
+			SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(View);
+		END_SHADER_PARAMETERS();
 	};
 
 	class FCopySceneColorFragmentShader : public FGlobalShader
 	{
 	public:
 		using FParameters = FPostProcessInputParameters::FParameters;
-		DURIN_INCLUDE_SHADER_PARAMETERS_FOR(FCopySceneColorFragmentShader, FPostProcessInputParameters);
+		INCLUDE_SHADER_PARAMETERS_FOR(FCopySceneColorFragmentShader, FPostProcessInputParameters);
 
 		DURIN_DECLARE_GLOBAL_SHADER(
 			FCopySceneColorFragmentShader,
@@ -59,9 +59,9 @@ namespace Durin
 	class FPostProcessMaterialFallbackShader final : public FGlobalShader
 	{
 	public:
-		DURIN_BEGIN_SHADER_PARAMETERS(FPostProcessMaterialFallbackShader)
-			DURIN_SHADER_PARAMETER_TEXTURE(SceneColor);
-		DURIN_END_SHADER_PARAMETERS();
+		BEGIN_SHADER_PARAMETERS(FPostProcessMaterialFallbackShader)
+			SHADER_PARAMETER_TEXTURE(SceneColor);
+		END_SHADER_PARAMETERS();
 		DURIN_DECLARE_GLOBAL_SHADER(FPostProcessMaterialFallbackShader, FGlobalShader, "/Engine/PostProcess",
 			EShaderFrequency::Fragment, "MaterialFallbackMain");
 	};
@@ -71,7 +71,7 @@ namespace Durin
 	{
 	public:
 		using FParameters = FPostProcessInputParameters::FParameters;
-		DURIN_INCLUDE_SHADER_PARAMETERS_FOR(FFXAAFragmentShader, FPostProcessInputParameters);
+		INCLUDE_SHADER_PARAMETERS_FOR(FFXAAFragmentShader, FPostProcessInputParameters);
 
 		DURIN_DECLARE_GLOBAL_SHADER(
 			FFXAAFragmentShader,
@@ -84,14 +84,14 @@ namespace Durin
 	class FBloomFragmentShader : public FGlobalShader
 	{
 	public:
-		DURIN_BEGIN_RDG_SHADER_PARAMETER_STRUCT(FBloomFragmentShader, "FBloomPassParameters", ERDGPassType::Graphics)
-			DURIN_RDG_SHADER_REQUIRED_TEXTURE_SRV(BloomSource, "Texture2D")
-			DURIN_RDG_SHADER_REQUIRED_TEXTURE_SRV(BloomDetail, "Texture2D")
-			DURIN_RDG_SHADER_OPTIONAL_VALUE_READ(SceneReady, FSceneColorPassResult)
-			DURIN_RDG_SHADER_SAMPLER(SceneColorSampler)
-			DURIN_RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(BloomPass)
-			DURIN_RDG_SHADER_COLOR_ATTACHMENT_BINDING(Output)
-		DURIN_END_RDG_SHADER_PARAMETER_STRUCT()
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FBloomFragmentShader, "FBloomPassParameters", ERDGPassType::Graphics)
+			RDG_SHADER_TEXTURE_SRV(BloomSource, "Texture2D")
+			RDG_SHADER_TEXTURE_SRV(BloomDetail, "Texture2D")
+			RDG_SHADER_OPTIONAL_VALUE_READ(SceneReady, FSceneColorPassResult)
+			RDG_SHADER_SAMPLER(SceneColorSampler)
+			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(BloomPass)
+			RDG_SHADER_COLOR_ATTACHMENT_BINDING(Output)
+		END_RDG_SHADER_PARAMETER_STRUCT()
 		DURIN_DECLARE_GLOBAL_SHADER(FBloomFragmentShader, FGlobalShader,
 			"/Engine/PostProcess", EShaderFrequency::Fragment, "BloomFragmentMain");
 	};
@@ -104,9 +104,9 @@ namespace Durin
 	class FSceneRectClearShader final : public FGlobalShader
 	{
 	public:
-		DURIN_BEGIN_SHADER_PARAMETERS(FSceneRectClearShader)
-			DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(RectClear);
-		DURIN_END_SHADER_PARAMETERS();
+		BEGIN_SHADER_PARAMETERS(FSceneRectClearShader)
+			SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(RectClear);
+		END_SHADER_PARAMETERS();
 		DURIN_DECLARE_GLOBAL_SHADER(FSceneRectClearShader, FGlobalShader, "/Engine/PostProcess",
 			EShaderFrequency::Fragment, "ClearSceneRect");
 	};
@@ -121,11 +121,11 @@ namespace Durin
 			{ return {.Entry = EMaterialShaderEntry::PostProcess,
 				.GetRequiredProperties = MaterialShaderInputs::Emissive, .Domain = EMaterialDomain::PostProcess,
 				.PassSource = "Material/PostProcessPass"}; }
-			DURIN_BEGIN_SHADER_PARAMETERS(FPostProcessMaterialShader)
-				DURIN_MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBuffer, true, Draw);
-				DURIN_MATERIAL_PARAMETER(View, MaterialView, ConstantBuffer<MaterialViewUniform>, UniformBuffer, UniformBuffer, true, Pass);
+			BEGIN_SHADER_PARAMETERS(FPostProcessMaterialShader)
+				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBuffer, true, Draw);
+				MATERIAL_PARAMETER(View, MaterialView, ConstantBuffer<MaterialViewUniform>, UniformBuffer, UniformBuffer, true, Pass);
 #include "Material/SceneTexturesParameters.inl"
-			DURIN_END_SHADER_PARAMETERS();
+			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_MATERIAL_SHADER(FPostProcessMaterialShader, FMaterialShader,
 				"/Engine/PostProcess", EShaderFrequency::Fragment, "PostProcessMaterialMain");
 		};
@@ -352,7 +352,7 @@ namespace Durin
 		constexpr FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
 		const float ExposureScale = DisplayMapping::CalculateExposureScale(View.Settings.PostProcess.ExposureEV);
 		auto AddPass = [&](std::string Name, EBloomStage Stage, FIntPoint Extent,
-			FRDGTextureParameter Source, std::optional<FRDGTextureParameter> Detail = std::nullopt) -> FRDGTextureParameter
+			FRDGTextureParameter Source, FRDGTextureParameter Detail = {}) -> FRDGTextureParameter
 		{
 			const auto Output = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
 				"Bloom", Extent.x, Extent.y, EPixelFormat::RGBA16_FLOAT)
@@ -360,7 +360,7 @@ namespace Durin
 				.SetClearValue(FClearValueBinding(0, 0, 0, 0))}, Name + ".Color");
 			auto Parameters = Graph.AllocParameters<FParameters>();
 			Parameters->BloomSource = Graph.CreateSRV(Source.Texture, Source.Range);
-			Parameters->BloomDetail = Detail ? Graph.CreateSRV(Detail->Texture, Detail->Range) : Parameters->BloomSource;
+			Parameters->BloomDetail = Detail.Texture ? Graph.CreateSRV(Detail.Texture, Detail.Range) : Parameters->BloomSource;
 			Parameters->SceneColorSampler = Draw->Sampler;
 			Parameters->Output = {Output, ColorRange, ERHIRenderTargetLoadAction::Clear};
 			const bool bExtract = IsBloomExtractStage(Stage);

@@ -37,24 +37,24 @@ namespace Durin
 				"/Engine/VolumetricCloudShadow", EShaderFrequency::Vertex, "VertexMain");
 		};
 		#define DURIN_CLOUD_SHADOW_INPUTS \
-			DURIN_RDG_SHADER_OPTIONAL_VALUE_READ(GBufferReady, FGBufferPassResult) \
-			DURIN_RDG_SHADER_VALUE_WRITE(Completion, FVolumetricCloudShadowPassResult) \
-			DURIN_RDG_SHADER_TEXTURE_SRV(BaseDensity, "Texture3D") \
-			DURIN_RDG_SHADER_TEXTURE_SRV(DetailDensity, "Texture3D") \
-			DURIN_RDG_SHADER_TEXTURE_SRV(WeatherTexture, "Texture2D") \
-			DURIN_RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D") \
-			DURIN_RDG_SHADER_SAMPLER(DensitySampler)
+			RDG_SHADER_OPTIONAL_VALUE_READ(GBufferReady, FGBufferPassResult) \
+			RDG_SHADER_VALUE_WRITE(Completion, FVolumetricCloudShadowPassResult) \
+			RDG_SHADER_TEXTURE_SRV(BaseDensity, "Texture3D") \
+			RDG_SHADER_TEXTURE_SRV(DetailDensity, "Texture3D") \
+			RDG_SHADER_TEXTURE_SRV(WeatherTexture, "Texture2D") \
+			RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D") \
+			RDG_SHADER_SAMPLER(DensitySampler)
 
 		class FCloudShadowFragmentShader final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudShadowFragmentShader,
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudShadowFragmentShader,
 				"FCloudShadowFragmentParameters", ERDGPassType::Graphics)
 				DURIN_CLOUD_SHADOW_INPUTS
-				DURIN_RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Params)
-				DURIN_RDG_SHADER_MANAGED_COLOR_ATTACHMENT(Output, ERHIRenderTargetLoadAction::Clear,
+				RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Params)
+				RDG_SHADER_MANAGED_COLOR_ATTACHMENT(Output, ERHIRenderTargetLoadAction::Clear,
 					ERHIRenderTargetStoreAction::Store, ERHIAccess::GraphicsShaderRead)
-			DURIN_END_RDG_SHADER_PARAMETER_STRUCT()
+			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudShadowFragmentShader, FGlobalShader,
 				"/Engine/VolumetricCloudShadow", EShaderFrequency::Fragment,
 				"CloudVisibilityFragmentMain");
@@ -62,12 +62,12 @@ namespace Durin
 		class FCloudShadowComputeShader final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudShadowComputeShader,
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FCloudShadowComputeShader,
 				"FCloudShadowComputeParameters", ERDGPassType::Compute)
 				DURIN_CLOUD_SHADOW_INPUTS
-				DURIN_RDG_SHADER_UNIFORM_BUFFER(Params)
-				DURIN_RDG_SHADER_TEXTURE_UAV(CloudVisibilityOutput, "RWTexture2D", ERDGUse::Write, true)
-			DURIN_END_RDG_SHADER_PARAMETER_STRUCT()
+				RDG_SHADER_UNIFORM_BUFFER(Params)
+				RDG_SHADER_TEXTURE_UAV(CloudVisibilityOutput, "RWTexture2D", ERDGUse::Write, true)
+			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudShadowComputeShader, FGlobalShader,
 				"/Engine/VolumetricCloudShadow", EShaderFrequency::Compute,
 				"CloudVisibilityComputeMain");
@@ -327,7 +327,7 @@ namespace Durin
 	{
 		FRenderInput Draw;
 		FRouteDecision Decision;
-		std::optional<FRDGTextureParameter> BaseDensity, DetailDensity, Weather, Depth;
+		FRDGTextureParameter BaseDensity, DetailDensity, Weather, Depth;
 		FRDGTextureHandle Output;
 		TRDGValueHandle<FGBufferPassResult> GBufferReady;
 		FRendererRDGAllocator* Allocator = nullptr;
@@ -349,10 +349,10 @@ namespace Durin
 		const auto Uniform = Inputs.Output && Inputs.bSceneReady
 			? CreateCloudShadowUniform(Commands, Inputs.Draw) : FRHIUniformBufferRange{};
 
-		auto MakeSRV = [&](const std::optional<FRDGTextureParameter>& Read)
-			-> std::optional<FRDGTextureSRVHandle> {
-			if (!Read) return std::nullopt;
-			return Graph.CreateSRV(Read->Texture, Read->Range);
+		auto MakeSRV = [&](const FRDGTextureParameter& Read)
+			-> FRDGTextureSRVHandle {
+			if (!Read.Texture) return {};
+			return Graph.CreateSRV(Read.Texture, Read.Range);
 		};
 		auto AddPass = [&]<typename Shader>(ERDGPassType Domain) {
 			using FParameters = typename Shader::FParameters;

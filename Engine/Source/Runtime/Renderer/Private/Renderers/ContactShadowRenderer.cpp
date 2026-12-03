@@ -63,19 +63,19 @@ namespace Durin
 		class FContactVisibilityFragmentShader final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_RDG_SHADER_PARAMETER_STRUCT(FContactVisibilityFragmentShader,
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FContactVisibilityFragmentShader,
 				"FContactShadowGraphicsPassParameters", ERDGPassType::Graphics)
-				DURIN_RDG_SHADER_VALUE_READ(DirectionalShadow, FDirectionalShadowPassResult)
-				DURIN_RDG_SHADER_VALUE_READ(GBufferCompletion, FGBufferPassResult)
-				DURIN_RDG_SHADER_VALUE_WRITE(Completion, FContactShadowVisibilityPassResult)
-				DURIN_RDG_SHADER_TEXTURE_SRV(GBufferMaterial, "Texture2D")
-				DURIN_RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D")
-				DURIN_RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D")
-				DURIN_RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D")
-				DURIN_RDG_SHADER_UNIFORM_BUFFER_LAYOUT(Params, FContactVisibilityUniform, ERHIBindingType::UniformBufferDynamic)
-				DURIN_RDG_SHADER_COLOR_ATTACHMENT(Output,
+				RDG_SHADER_VALUE_READ(DirectionalShadow, FDirectionalShadowPassResult)
+				RDG_SHADER_VALUE_READ(GBufferCompletion, FGBufferPassResult)
+				RDG_SHADER_VALUE_WRITE(Completion, FContactShadowVisibilityPassResult)
+				RDG_SHADER_TEXTURE_SRV(GBufferMaterial, "Texture2D")
+				RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D")
+				RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D")
+				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D")
+				RDG_SHADER_UNIFORM_BUFFER_LAYOUT(Params, FContactVisibilityUniform, ERHIBindingType::UniformBufferDynamic)
+				RDG_SHADER_COLOR_ATTACHMENT(Output,
 					ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store)
-			DURIN_END_RDG_SHADER_PARAMETER_STRUCT()
+			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FContactVisibilityFragmentShader, FGlobalShader,
 				"/Engine/ContactShadow", EShaderFrequency::Fragment,
 				"ContactVisibilityFragmentMain");
@@ -84,18 +84,18 @@ namespace Durin
 		class FContactVisibilityComputeShader final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_RDG_SHADER_PARAMETER_STRUCT(FContactVisibilityComputeShader,
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FContactVisibilityComputeShader,
 				"FContactShadowComputePassParameters", ERDGPassType::Compute)
-				DURIN_RDG_SHADER_VALUE_READ(DirectionalShadow, FDirectionalShadowPassResult)
-				DURIN_RDG_SHADER_VALUE_READ(GBufferCompletion, FGBufferPassResult)
-				DURIN_RDG_SHADER_VALUE_WRITE(Completion, FContactShadowVisibilityPassResult)
-				DURIN_RDG_SHADER_TEXTURE_SRV(GBufferMaterial, "Texture2D")
-				DURIN_RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D")
-				DURIN_RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D")
-				DURIN_RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D")
-				DURIN_RDG_SHADER_UNIFORM_BUFFER_LAYOUT(Params, FContactVisibilityUniform, ERHIBindingType::UniformBuffer)
-				DURIN_RDG_SHADER_TEXTURE_UAV(ContactVisibilityOutput, "RWTexture2D", ERDGUse::Write, true)
-			DURIN_END_RDG_SHADER_PARAMETER_STRUCT()
+				RDG_SHADER_VALUE_READ(DirectionalShadow, FDirectionalShadowPassResult)
+				RDG_SHADER_VALUE_READ(GBufferCompletion, FGBufferPassResult)
+				RDG_SHADER_VALUE_WRITE(Completion, FContactShadowVisibilityPassResult)
+				RDG_SHADER_TEXTURE_SRV(GBufferMaterial, "Texture2D")
+				RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D")
+				RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D")
+				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D")
+				RDG_SHADER_UNIFORM_BUFFER_LAYOUT(Params, FContactVisibilityUniform, ERHIBindingType::UniformBuffer)
+				RDG_SHADER_TEXTURE_UAV(ContactVisibilityOutput, "RWTexture2D", ERDGUse::Write, true)
+			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FContactVisibilityComputeShader, FGlobalShader,
 				"/Engine/ContactShadow", EShaderFrequency::Compute,
 				"ContactVisibilityComputeMain");

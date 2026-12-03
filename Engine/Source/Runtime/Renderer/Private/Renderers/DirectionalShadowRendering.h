@@ -15,18 +15,16 @@ namespace Durin
 	struct FPreparedDirectionalShadow;
 	struct FSceneRenderTelemetry;
 
-	#define DURIN_SHADOW_RESOURCE_FIELDS(Field) \
-		Field(InstanceCulling, (std::array<FInstanceCullingDrawParams, DirectionalShadowCascadeCount>), MakeRDGNestedFieldMetadata) \
-		Field(DirectionalShadowOutput, (std::optional<FRDGDepthStencilAttachmentParameter>), MakeRDGAttachmentMetadata, \
+	BEGIN_RDG_PARAMETERS(FDirectionalShadowPassResources, RENDERER_API)
+		RDG_PARAMETER_FIELD(InstanceCulling, (std::array<FInstanceCullingDrawParams, DirectionalShadowCascadeCount>), MakeRDGNestedFieldMetadata)
+		RDG_PARAMETER_FIELD(DirectionalShadowOutput, (FRDGDepthStencilAttachmentParameter), MakeRDGAttachmentMetadata,
 			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store, ERHIAccess::GraphicsShaderRead)
-	DURIN_DECLARE_RDG_PARAMETERS(FDirectionalShadowPassResources, RENDERER_API, DURIN_SHADOW_RESOURCE_FIELDS);
-	#undef DURIN_SHADOW_RESOURCE_FIELDS
+	END_RDG_PARAMETERS();
 
-	#define DURIN_SHADOW_PASS_FIELDS(Field) \
-		Field(Completion, (TRDGValueWrite<FDirectionalShadowPassResult>), MakeRDGValueFieldMetadata) \
-		Field(Resources, (FDirectionalShadowPassResources), MakeRDGNestedFieldMetadata)
-	DURIN_DECLARE_RDG_PARAMETERS(FDirectionalShadowPassParameters, RENDERER_API, DURIN_SHADOW_PASS_FIELDS);
-	#undef DURIN_SHADOW_PASS_FIELDS
+	BEGIN_RDG_PARAMETERS(FDirectionalShadowPassParameters, RENDERER_API)
+		RDG_PARAMETER_FIELD(Completion, (TRDGValueWrite<FDirectionalShadowPassResult>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(Resources, (FDirectionalShadowPassResources), MakeRDGNestedFieldMetadata)
+	END_RDG_PARAMETERS();
 
 	struct FDirectionalShadowGraphOutput final
 	{

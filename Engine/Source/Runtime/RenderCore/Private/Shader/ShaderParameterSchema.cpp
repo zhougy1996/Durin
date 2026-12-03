@@ -104,7 +104,7 @@ namespace Durin
 					std::ranges::replace(ShaderName, '.', '_');
 					Schema.Fields.push_back({Path, std::move(ShaderName), Member.Kind,
 						Member.Type == ERHIBindingType::UniformBufferDynamic ? ERHIBindingType::UniformBuffer : Member.Type,
-						Member.ArraySize, Member.Kind == EShaderParameterMemberKind::Value ? Member.Size : 0, Member.bOptional,
+						Member.ArraySize, Member.Kind == EShaderParameterMemberKind::Value ? Member.Size : 0, Member.bOptional || Member.bGraphResource,
 						Member.ShaderType ? Member.ShaderType : "", Member.OwnerName ? Member.OwnerName : "", Member.Type, Member.Scope});
 					if (HostBindings && Member.Kind == EShaderParameterMemberKind::Resource)
 						HostBindings->push_back({Schema.Fields.back().ShaderName, Offset + Member.Offset,

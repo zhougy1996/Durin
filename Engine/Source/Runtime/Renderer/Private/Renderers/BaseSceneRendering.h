@@ -31,35 +31,32 @@ namespace Durin
 		bool bRequireEnvironmentTexture = false;
 	};
 
-	#define DURIN_BASE_SCENE_RESOURCE_FIELDS(Field) \
-		Field(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata) \
-		Field(LocalLights, (std::optional<FRDGBufferAccess>), MakeRDGBufferAccessMetadata) \
-		Field(DirectionalShadow, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(DefaultWhite, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(DefaultShadowArray, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(EnvironmentIrradiance, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(EnvironmentPrefiltered, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(EnvironmentBrdfLut, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(EnvironmentSky, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(SceneColorOutput, (std::optional<FRDGColorAttachmentBinding>), MakeRDGColorAttachmentBindingMetadata) \
-		Field(SceneDepthOutput, (std::optional<FRDGDepthStencilAttachmentBinding>), MakeRDGDepthStencilAttachmentBindingMetadata)
-	DURIN_DECLARE_RDG_PARAMETERS(FBaseScenePassResources, RENDERER_API, DURIN_BASE_SCENE_RESOURCE_FIELDS);
-	#undef DURIN_BASE_SCENE_RESOURCE_FIELDS
+	BEGIN_RDG_PARAMETERS(FBaseScenePassResources, RENDERER_API)
+		RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
+		RDG_PARAMETER_FIELD(LocalLights, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+		RDG_PARAMETER_FIELD(DirectionalShadow, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(DefaultWhite, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(DefaultShadowArray, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(EnvironmentIrradiance, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(EnvironmentPrefiltered, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(EnvironmentBrdfLut, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(EnvironmentSky, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(SceneColorOutput, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
+		RDG_PARAMETER_FIELD(SceneDepthOutput, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata)
+	END_RDG_PARAMETERS();
 
-	#define DURIN_BASE_SCENE_PASS_FIELDS(Field) \
-		Field(GBufferCompletion, (std::optional<TRDGValueRead<FGBufferPassResult>>), MakeRDGValueFieldMetadata) \
-		Field(Completion, (TRDGValueWrite<FSceneColorPassResult>), MakeRDGValueFieldMetadata) \
-		Field(Resources, (FBaseScenePassResources), MakeRDGNestedFieldMetadata)
-	DURIN_DECLARE_RDG_PARAMETERS(FBaseScenePassParameters, RENDERER_API, DURIN_BASE_SCENE_PASS_FIELDS);
-	#undef DURIN_BASE_SCENE_PASS_FIELDS
+	BEGIN_RDG_PARAMETERS(FBaseScenePassParameters, RENDERER_API)
+		RDG_PARAMETER_FIELD(GBufferCompletion, (std::optional<TRDGValueRead<FGBufferPassResult>>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(Completion, (TRDGValueWrite<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(Resources, (FBaseScenePassResources), MakeRDGNestedFieldMetadata)
+	END_RDG_PARAMETERS();
 
-	#define DURIN_PRODUCTION_DEFERRED_PASS_FIELDS(Field) \
-		Field(Inputs, (FDeferredLightingInputParameters), MakeRDGNestedFieldMetadata) \
-		Field(Predecessor, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata) \
-		Field(Completion, (TRDGValueWrite<FSceneColorPassResult>), MakeRDGValueFieldMetadata) \
-		Field(SceneColorOutput, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
-	DURIN_DECLARE_RDG_PARAMETERS(FProductionDeferredPassParameters, RENDERER_API, DURIN_PRODUCTION_DEFERRED_PASS_FIELDS);
-	#undef DURIN_PRODUCTION_DEFERRED_PASS_FIELDS
+	BEGIN_RDG_PARAMETERS(FProductionDeferredPassParameters, RENDERER_API)
+		RDG_PARAMETER_FIELD(Inputs, (FDeferredLightingInputParameters), MakeRDGNestedFieldMetadata)
+		RDG_PARAMETER_FIELD(Predecessor, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(Completion, (TRDGValueWrite<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(SceneColorOutput, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
+	END_RDG_PARAMETERS();
 
 	struct FSceneColorGraphOutput final
 	{

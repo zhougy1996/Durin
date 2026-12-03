@@ -8,7 +8,7 @@ Last reviewed: 2026-11-19
 
 ## High-Level Flow
 
-Declare `FParameters` with `DURIN_BEGIN_SHADER_PARAMETERS` and typed resource
+Declare `FParameters` with `BEGIN_SHADER_PARAMETERS` and typed resource
 macros; register it through the shader type. Compilation owns descriptor
 coordinates. Shader-map initialization admits reflection and caches
 `FShaderParameterBindings`. Ordinary `SetShaderParameters` reads those offsets;
@@ -71,24 +71,24 @@ Metal translation and is idempotent across direct, prepared and Cook requests.
 ## Typed Submission Helper
 
 Use `SetShaderParameters(CommandList, ShaderRef, Parameters)` with the same
-retained shader-map generation used to build the pipeline. Required resources
-must be present; optional metadata permits an absent compiled allocation, not a
-null resource when reflection requires one. Arrays must match reflected extent.
+retained shader-map generation used to build the pipeline. Every resource in the selected shader bindings must be valid at submission.
+Graph resource declarations and ordinary fields with optional metadata may be
+absent from reflection. Arrays must match reflected extent.
 The reflection adapter `BuildShaderParameterBindings` shares map/binding logic.
 
 Uniform payloads use explicit `FRHIUniformBufferRange` snapshots; host parameter
-structs are not byte-upload blocks. `DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_LAYOUT`
+structs are not byte-upload blocks. `SHADER_PARAMETER_UNIFORM_BUFFER_LAYOUT`
 can declare expected payload size and named constant members. Compiler layouts
 remain independent of the enclosing C++ resource struct.
 
-`DURIN_SHADER_PARAMETER_TEXTURE_VIEW` and `...STORAGE_IMAGE_VIEW` retain exact
+`SHADER_PARAMETER_TEXTURE_VIEW` and `...STORAGE_IMAGE_VIEW` retain exact
 counted texture views. Use them for explicit mip/layer/face selection. Graph
 callbacks first resolve declared ranges; writable cube faces use 2D/array views,
 while sampling preserves cube interpretation.
 
 ## Render Graph Composed Submission
 
-Mark shader-backed graph resources with `DURIN_SHADER_PARAMETER_GRAPH_TEXTURE`,
+Mark shader-backed graph resources with `SHADER_PARAMETER_GRAPH_TEXTURE`,
 `...GRAPH_STORAGE_IMAGE` or `...GRAPH_STORAGE_BUFFER`. Supply the callback-local
 `FRDGShaderParameterScope` to the composed submission overload. The graph layout
 supplies capability/range; shader reflection supplies actual descriptor positions.
@@ -108,7 +108,7 @@ Buffer-only submissions allocate no exact-view staging.
 The scope borrows frozen parameters and the active resolver; do not retain it
 outside the callback. Captures expose authoring fields, normalized uses and
 parameter paths; descriptor coordinates stay in shader reflection. Graph
-capabilities and optional-wrapper address handling belong to
+capabilities and nullable resource handling belong to
 [Render Graph](../Pipeline/RenderGraph.md#reflected-shader-composition).
 
 ## Scene resource bindings

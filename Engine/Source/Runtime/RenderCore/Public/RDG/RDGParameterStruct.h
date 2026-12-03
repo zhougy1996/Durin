@@ -22,32 +22,78 @@ namespace Durin
 		return MakeRDGNestedParameterMemberMetadata<Owner, Member>(
 			Name, Offset, Element::GetRDGParametersMetadata());
 	}
+	namespace RDGPrivate
+	{
+		template<int Line>
+		struct TParameterFieldLine {};
+
+		struct FParameterMetadataBuilder final
+		{
+			template<typename Parameters, int FirstLine, int... Offsets>
+			static auto Get(const char* Name, std::integer_sequence<int, Offsets...>)
+				-> const FRDGParametersMetadata*
+			{
+				static const auto Members = Describe<Parameters>(
+					std::integer_sequence<int, (FirstLine + Offsets)...>{});
+				static const auto Metadata = MakeInlineRDGParametersMetadata<Parameters>(Name, Members);
+				return &Metadata;
+			}
+
+		private:
+			template<typename Parameters, int... Lines>
+			static auto Describe(std::integer_sequence<int, Lines...>)
+			{
+				constexpr size_t Count = (size_t{0} + ... + size_t(
+					!std::is_void_v<decltype(Parameters::DescribeField(TParameterFieldLine<Lines>{}))>));
+				std::array<FRDGParameterMemberMetadata, Count> Members{};
+				auto Out = Members.begin();
+				auto Append = [&]<int Line>(TParameterFieldLine<Line> Tag) {
+					if constexpr (!std::is_void_v<decltype(Parameters::DescribeField(Tag))>)
+						*Out++ = Parameters::DescribeField(Tag);
+				};
+				(Append(TParameterFieldLine<Lines>{}), ...);
+				return Members;
+			}
+		};
+	}
 }
 
-// Each field supplies its name, parenthesized C++ type, metadata builder and
-// any access or attachment arguments. Both expansions preserve declaration order.
-#define DURIN_RDG_FIELD_TYPE(...) __VA_ARGS__
-#define DURIN_RDG_DECLARE_FIELD(Name, Type, Builder, ...) DURIN_RDG_FIELD_TYPE Type Name;
-#define DURIN_RDG_DESCRIBE_FIELD(Name, Type, Builder, ...) \
-	Builder<FParameters, decltype(FParameters::Name)>( \
-		#Name, offsetof(FParameters, Name) __VA_OPT__(,) __VA_ARGS__),
-
-#define DURIN_DECLARE_RDG_PARAMETERS(Struct, Api, Fields) \
+// Put each field on its own source line. Line tags keep header declarations
+// identical across translation units and allow multiline field arguments.
+#define RDG_PARAMETER_FIELD_TYPE(...) __VA_ARGS__
+#define BEGIN_RDG_PARAMETERS(Struct, ...) \
 	struct Struct final \
 	{ \
-		Fields(DURIN_RDG_DECLARE_FIELD) \
-		static Api auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*; \
+		static __VA_ARGS__ auto GetRDGParametersMetadata() -> const ::Durin::FRDGParametersMetadata*; \
 	private: \
-		static auto DescribeParameters() -> const FRDGParametersMetadata* \
+		friend struct ::Durin::RDGPrivate::FParameterMetadataBuilder; \
+		using FRDGParameterStruct = Struct; \
+		static constexpr const char* RDGStructName = #Struct; \
+		static constexpr int RDGFirstFieldLine = __LINE__ + 1; \
+		static void DescribeField(...); \
+	public:
+
+#define RDG_PARAMETER_FIELD(Name, Type, Builder, ...) \
+	RDG_PARAMETER_FIELD_TYPE Type Name; \
+	private: \
+		static auto DescribeField(::Durin::RDGPrivate::TParameterFieldLine<__LINE__>) \
+			-> ::Durin::FRDGParameterMemberMetadata \
 		{ \
-			using FParameters = Struct; \
-			static const std::array Members{Fields(DURIN_RDG_DESCRIBE_FIELD)}; \
-			static const auto Metadata = MakeInlineRDGParametersMetadata<Struct>(#Struct, Members); \
-			return &Metadata; \
+			return Builder<FRDGParameterStruct, decltype(Name)>( \
+				#Name, offsetof(FRDGParameterStruct, Name) __VA_OPT__(,) __VA_ARGS__); \
+		} \
+	public:
+
+#define END_RDG_PARAMETERS() \
+	private: \
+		static auto DescribeParameters() -> const ::Durin::FRDGParametersMetadata* \
+		{ \
+			return ::Durin::RDGPrivate::FParameterMetadataBuilder::Get<FRDGParameterStruct, RDGFirstFieldLine>( \
+				RDGStructName, std::make_integer_sequence<int, __LINE__ - RDGFirstFieldLine>{}); \
 		} \
 	}
 
-#define DURIN_DEFINE_RDG_PARAMETERS(Struct) \
+#define DEFINE_RDG_PARAMETERS(Struct) \
 	auto Struct::GetRDGParametersMetadata() -> const FRDGParametersMetadata* \
 	{ \
 		return DescribeParameters(); \

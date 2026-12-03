@@ -28,13 +28,13 @@ namespace Durin
 			{ return {.Entry = EMaterialShaderEntry::HitProxy,
 				.GetRequiredProperties = MaterialShaderInputs::OpacityMask, .GeometryUsage = 255, .PassUsage = 8, .bEditorOnly = true}; }
 
-			DURIN_BEGIN_SHADER_PARAMETERS(FHitProxyFragmentShader)
-				DURIN_MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
+			BEGIN_SHADER_PARAMETERS(FHitProxyFragmentShader)
+				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
 #include "Material/ViewParameters.inl"
 #include "Material/PrimitiveParameters.inl"
 #include "Material/GPUSceneParameters.inl"
 #include "Material/HitProxyParameters.inl"
-			DURIN_END_SHADER_PARAMETERS();
+			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_MATERIAL_SHADER(FHitProxyFragmentShader, FCompiledSurfaceMaterialShader,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment, "HitProxyFragmentMain");
 		};
@@ -57,9 +57,9 @@ namespace Durin
 		class FHitProxyOverlayFragmentShader final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FHitProxyOverlayFragmentShader)
-				DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Id);
-			DURIN_END_SHADER_PARAMETERS();
+			BEGIN_SHADER_PARAMETERS(FHitProxyOverlayFragmentShader)
+				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Id);
+			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FHitProxyOverlayFragmentShader, FGlobalShader,
 				"/Engine/HitProxyOverlay", EShaderFrequency::Fragment, "FragmentMain");
 		};

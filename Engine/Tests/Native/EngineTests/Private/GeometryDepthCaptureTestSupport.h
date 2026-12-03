@@ -20,18 +20,18 @@ namespace Durin::Tests
 	class FDepthCaptureFragmentShader final : public FGlobalShader
 	{
 	public:
-		DURIN_BEGIN_SHADER_PARAMETERS(FDepthCaptureFragmentShader)
-			DURIN_SHADER_PARAMETER_TEXTURE(SceneDepth);
-		DURIN_END_SHADER_PARAMETERS();
+		BEGIN_SHADER_PARAMETERS(FDepthCaptureFragmentShader)
+			SHADER_PARAMETER_TEXTURE(SceneDepth);
+		END_SHADER_PARAMETERS();
 		DURIN_DECLARE_GLOBAL_SHADER(FDepthCaptureFragmentShader, FGlobalShader,
 			"/GeometryQualification/Depth", EShaderFrequency::Fragment, "FragmentMain");
 	};
 	class FShadowCaptureFragmentShader final : public FGlobalShader
 	{
 	public:
-		DURIN_BEGIN_SHADER_PARAMETERS(FShadowCaptureFragmentShader)
-			DURIN_SHADER_PARAMETER_TEXTURE_VIEW(ShadowDepth);
-		DURIN_END_SHADER_PARAMETERS();
+		BEGIN_SHADER_PARAMETERS(FShadowCaptureFragmentShader)
+			SHADER_PARAMETER_TEXTURE_VIEW(ShadowDepth);
+		END_SHADER_PARAMETERS();
 		DURIN_DECLARE_GLOBAL_SHADER(FShadowCaptureFragmentShader, FGlobalShader,
 			"/GeometryQualification/Depth", EShaderFrequency::Fragment, "ShadowMain");
 	};

@@ -1,9 +1,9 @@
 import Material.SingleLayerWaterLighting;
 
 #if !DURIN_GENERATED_MATERIAL
-#define DURIN_MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage)
+#define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage)
 #include "SingleLayerWaterParameters.inl"
-#undef DURIN_MATERIAL_PARAMETER
+#undef MATERIAL_PARAMETER
 #endif
 
 #if DURIN_GENERATED_MATERIAL && DURIN_MATERIAL_SHADING_MODEL == 3 && DURIN_NUM_GetSingleLayerWaterMaterialOutput
@@ -14,9 +14,9 @@ struct SingleLayerWaterMaterialOutput
     float4 specularF0 : SV_Target2;
 };
 
-#define DURIN_MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
+#define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
 #include "SingleLayerWaterParameters.inl"
-#undef DURIN_MATERIAL_PARAMETER
+#undef MATERIAL_PARAMETER
 
 [shader("fragment")]
 SingleLayerWaterMaterialOutput SingleLayerWaterFragmentMain(VSOutput input, bool isFrontFace : SV_IsFrontFace)

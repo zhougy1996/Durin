@@ -178,11 +178,11 @@ namespace Durin::Tests
 	class FQualificationVertexShader final : public FMeshMaterialShader
 	{
 	public:
-		DURIN_BEGIN_SHADER_PARAMETERS(FQualificationVertexShader)
-			DURIN_MATERIAL_PARAMETER(VertexFactory, Transform, ConstantBuffer<MaterialPrimitiveUniform>, UniformBuffer, UniformBufferDynamic, false, Draw);
-			DURIN_MATERIAL_PARAMETER(View, MaterialView, ConstantBuffer<MaterialViewUniform>, UniformBuffer, UniformBufferDynamic, false, Pass);
-			DURIN_MATERIAL_PARAMETER(VertexFactory, Deformation, ConstantBuffer<DeformationData>, UniformBuffer, UniformBufferDynamic, false, Draw);
-		DURIN_END_SHADER_PARAMETERS();
+		BEGIN_SHADER_PARAMETERS(FQualificationVertexShader)
+			MATERIAL_PARAMETER(VertexFactory, Transform, ConstantBuffer<MaterialPrimitiveUniform>, UniformBuffer, UniformBufferDynamic, false, Draw);
+			MATERIAL_PARAMETER(View, MaterialView, ConstantBuffer<MaterialViewUniform>, UniformBuffer, UniformBufferDynamic, false, Pass);
+			MATERIAL_PARAMETER(VertexFactory, Deformation, ConstantBuffer<DeformationData>, UniformBuffer, UniformBufferDynamic, false, Draw);
+		END_SHADER_PARAMETERS();
 		DURIN_DECLARE_MESH_MATERIAL_SHADER(FQualificationVertexShader, FMeshMaterialShader,
 			"/GeometryQualification/Vertex", EShaderFrequency::Vertex, "VertexMain");
 	};

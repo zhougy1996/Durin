@@ -21,10 +21,10 @@
 
 namespace Durin
 {
-	DURIN_DEFINE_RDG_PARAMETERS(FVolumetricCloudSpatialPassResources)
-	DURIN_DEFINE_RDG_PARAMETERS(FVolumetricCloudSpatialPassParameters)
-	DURIN_DEFINE_RDG_PARAMETERS(FVolumetricCloudCompositePassResources)
-	DURIN_DEFINE_RDG_PARAMETERS(FVolumetricCloudCompositePassParameters)
+	DEFINE_RDG_PARAMETERS(FVolumetricCloudSpatialPassResources)
+	DEFINE_RDG_PARAMETERS(FVolumetricCloudSpatialPassParameters)
+	DEFINE_RDG_PARAMETERS(FVolumetricCloudCompositePassResources)
+	DEFINE_RDG_PARAMETERS(FVolumetricCloudCompositePassParameters)
 
 	namespace
 	{
@@ -107,8 +107,8 @@ namespace Durin
 		const FRHITexture* DetailDensity, const FRHITexture* Weather) -> FCloudDensityReads
 	{
 		const auto DescribeRead = [](FRDGTextureHandle Handle, const FRHITexture* Texture)
-			-> std::optional<FRDGTextureParameter> {
-			if (!Handle || !Texture) return std::nullopt;
+			-> FRDGTextureParameter {
+			if (!Handle || !Texture) return {};
 			return FRDGTextureParameter{Handle, GetFullTextureSubresourceRange(*Texture)};
 		};
 		return {
@@ -274,11 +274,11 @@ namespace Durin
 				const FVolumetricCloudSpatialPassParameters& PassParameters,
 				const FRDGParameterResolver& Resolver) mutable {
 				std::optional<FVolumetricCloudRenderer::FTargets> FragmentTargets;
-				if (PassParameters.Resources.CloudFragmentOutput)
+				if (PassParameters.Resources.CloudFragmentOutput.Texture)
 					FragmentTargets = {.Cloud = Resolver.GetTexture(
 						PassParameters.Resources.CloudFragmentOutput)};
 				std::optional<FVolumetricCloudRenderer::FComputeTargets> ComputeTargets;
-				if (PassParameters.Resources.CloudComputeOutput)
+				if (PassParameters.Resources.CloudComputeOutput.Texture)
 					ComputeTargets = {.Cloud = Resolver.GetTexture(
 						PassParameters.Resources.CloudComputeOutput)};
 				auto GetCloudInput = [&](const auto& Graphics, const auto& Compute) {
@@ -373,15 +373,15 @@ namespace Durin
 				const FVolumetricCloudCompositePassParameters& PassParameters,
 				const FRDGParameterResolver& Resolver) mutable {
 				std::optional<FVolumetricCloudRenderer::FTargets> FragmentTargets;
-				if (PassParameters.Resources.CloudFragment)
+				if (PassParameters.Resources.CloudFragment.Texture)
 					FragmentTargets = {.Cloud = Resolver.GetTexture(
 						PassParameters.Resources.CloudFragment)};
 				std::optional<FVolumetricCloudRenderer::FComputeTargets> ComputeTargets;
-				if (PassParameters.Resources.CloudCompute)
+				if (PassParameters.Resources.CloudCompute.Texture)
 					ComputeTargets = {.Cloud = Resolver.GetTexture(
 						PassParameters.Resources.CloudCompute)};
 				std::optional<FVolumetricCloudRenderer::FTargets> CompositeTargets;
-				if (PassParameters.Resources.CloudCompositeOutput)
+				if (PassParameters.Resources.CloudCompositeOutput.Texture)
 					CompositeTargets = {.Cloud = Resolver.GetTexture(
 						PassParameters.Resources.CloudCompositeOutput)};
 				const auto* Shadow = Resolver.ReadValue(PassParameters.CloudShadow);

@@ -10,8 +10,8 @@
 
 namespace Durin
 {
-	DURIN_DEFINE_RDG_PARAMETERS(FEditorAssistancePassResources)
-	DURIN_DEFINE_RDG_PARAMETERS(FEditorAssistancePassParameters)
+	DEFINE_RDG_PARAMETERS(FEditorAssistancePassResources)
+	DEFINE_RDG_PARAMETERS(FEditorAssistancePassParameters)
 
 	auto AddEditorAssistancePasses(
 		FRDGBuilder& Graph, const FEditorAssistanceFeatureInputs& Inputs) -> FRDGPassHandle

@@ -21,33 +21,31 @@ namespace Durin
 	struct FSceneRenderTelemetry;
 	struct FSceneView;
 
-	#define DURIN_DEFERRED_LIGHTING_RESOURCES(Field) \
-		Field(LocalLights, (std::optional<FRDGBufferAccess>), MakeRDGBufferAccessMetadata) \
-		Field(DirectionalShadow, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(GBuffer, (std::array<std::optional<FRDGTextureParameter>, 3>), MakeRDGTextureReadMetadata) \
-		Field(BasePassColor, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(ModelData, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(SceneDepth, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(AmbientOcclusion, (FAmbientOcclusionLightingParameters), MakeRDGNestedFieldMetadata) \
-		Field(ContactVisibility, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(CloudShadowVisibility, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(DefaultWhite, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(DefaultShadowArray, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(EnvironmentIrradiance, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(EnvironmentPrefiltered, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(EnvironmentBrdfLut, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata)
-	DURIN_DECLARE_RDG_PARAMETERS(FDeferredDirectionalLightingPassResources, RENDERER_API, DURIN_DEFERRED_LIGHTING_RESOURCES);
-	#undef DURIN_DEFERRED_LIGHTING_RESOURCES
+	BEGIN_RDG_PARAMETERS(FDeferredDirectionalLightingPassResources, RENDERER_API)
+		RDG_PARAMETER_FIELD(LocalLights, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+		RDG_PARAMETER_FIELD(DirectionalShadow, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(GBuffer, (std::array<FRDGTextureParameter, 3>), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(BasePassColor, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(ModelData, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(SceneDepth, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(AmbientOcclusion, (FAmbientOcclusionLightingParameters), MakeRDGNestedFieldMetadata)
+		RDG_PARAMETER_FIELD(ContactVisibility, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(CloudShadowVisibility, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(DefaultWhite, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(DefaultShadowArray, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(EnvironmentIrradiance, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(EnvironmentPrefiltered, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(EnvironmentBrdfLut, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+	END_RDG_PARAMETERS();
 
-	#define DURIN_DEFERRED_LIGHTING_INPUTS(Field) \
-		Field(DirectionalShadow, (TRDGValueRead<FDirectionalShadowPassResult>), MakeRDGValueFieldMetadata) \
-		Field(GBufferCompletion, (std::optional<TRDGValueRead<FGBufferPassResult>>), MakeRDGValueFieldMetadata) \
-		Field(AmbientOcclusion, (std::optional<TRDGValueRead<FGroundTruthAmbientOcclusionPassResult>>), MakeRDGValueFieldMetadata) \
-		Field(ContactShadow, (std::optional<TRDGValueRead<FContactShadowVisibilityPassResult>>), MakeRDGValueFieldMetadata) \
-		Field(CloudShadow, (std::optional<TRDGValueRead<FVolumetricCloudShadowPassResult>>), MakeRDGValueFieldMetadata) \
-		Field(Resources, (FDeferredDirectionalLightingPassResources), MakeRDGNestedFieldMetadata)
-	DURIN_DECLARE_RDG_PARAMETERS(FDeferredLightingInputParameters, RENDERER_API, DURIN_DEFERRED_LIGHTING_INPUTS);
-	#undef DURIN_DEFERRED_LIGHTING_INPUTS
+	BEGIN_RDG_PARAMETERS(FDeferredLightingInputParameters, RENDERER_API)
+		RDG_PARAMETER_FIELD(DirectionalShadow, (TRDGValueRead<FDirectionalShadowPassResult>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(GBufferCompletion, (std::optional<TRDGValueRead<FGBufferPassResult>>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(AmbientOcclusion, (std::optional<TRDGValueRead<FGroundTruthAmbientOcclusionPassResult>>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(ContactShadow, (std::optional<TRDGValueRead<FContactShadowVisibilityPassResult>>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(CloudShadow, (std::optional<TRDGValueRead<FVolumetricCloudShadowPassResult>>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(Resources, (FDeferredDirectionalLightingPassResources), MakeRDGNestedFieldMetadata)
+	END_RDG_PARAMETERS();
 
 	struct FDeferredLightingPersistentInputs final
 	{
@@ -67,13 +65,12 @@ namespace Durin
 		bool bProduction = false;
 	};
 
-	#define DURIN_DEFERRED_LIGHTING_PARAMETERS(Field) \
-		Field(Inputs, (FDeferredLightingInputParameters), MakeRDGNestedFieldMetadata) \
-		Field(Completion, (TRDGValueWrite<FIsolatedDeferredPassResult>), MakeRDGValueFieldMetadata) \
-		Field(IsolatedDeferredOutput, (std::optional<FRDGColorAttachmentParameter>), MakeRDGAttachmentMetadata, \
+	BEGIN_RDG_PARAMETERS(FDeferredDirectionalLightingPassParameters, RENDERER_API)
+		RDG_PARAMETER_FIELD(Inputs, (FDeferredLightingInputParameters), MakeRDGNestedFieldMetadata)
+		RDG_PARAMETER_FIELD(Completion, (TRDGValueWrite<FIsolatedDeferredPassResult>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(IsolatedDeferredOutput, (FRDGColorAttachmentParameter), MakeRDGAttachmentMetadata,
 			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store, ERHIAccess::GraphicsShaderRead)
-	DURIN_DECLARE_RDG_PARAMETERS(FDeferredDirectionalLightingPassParameters, RENDERER_API, DURIN_DEFERRED_LIGHTING_PARAMETERS);
-	#undef DURIN_DEFERRED_LIGHTING_PARAMETERS
+	END_RDG_PARAMETERS();
 
 	struct FDeferredLightingOutcomes final
 	{

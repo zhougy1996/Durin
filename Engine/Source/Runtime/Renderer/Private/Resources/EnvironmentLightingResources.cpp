@@ -32,10 +32,10 @@ namespace Durin
 	{
 		const bool bUseSky = Environment && Environment->Irradiance && Environment->Prefiltered
 			&& Environment->BrdfLut && Environment->Sampler;
-		const auto Import = [&](std::string_view Name, FRHITexture* Texture) -> std::optional<FRDGTextureParameter> {
+		const auto Import = [&](std::string_view Name, FRHITexture* Texture) -> FRDGTextureParameter {
 			const auto Handle = Graph.RegisterExternalTexture(FTextureRHIRef(Texture), Name,
 				ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-			if (!Texture) return std::nullopt;
+			if (!Texture) return {};
 			return FRDGTextureParameter{Handle, GetFullTextureSubresourceRange(*Texture)};
 		};
 		return {
@@ -51,12 +51,12 @@ namespace Durin
         class FSkyLightingShader final : public FGlobalShader
         {
         public:
-            DURIN_BEGIN_SHADER_PARAMETERS(FSkyLightingShader)
-                DURIN_SHADER_PARAMETER_TEXTURE_VIEW(Source);
-                DURIN_SHADER_PARAMETER_SAMPLER(SourceSampler);
-                DURIN_SHADER_PARAMETER_UNIFORM_BUFFER(Params);
-                DURIN_SHADER_PARAMETER_STORAGE_IMAGE_VIEW(Output);
-            DURIN_END_SHADER_PARAMETERS();
+            BEGIN_SHADER_PARAMETERS(FSkyLightingShader)
+                SHADER_PARAMETER_TEXTURE_VIEW(Source);
+                SHADER_PARAMETER_SAMPLER(SourceSampler);
+                SHADER_PARAMETER_UNIFORM_BUFFER(Params);
+                SHADER_PARAMETER_STORAGE_IMAGE_VIEW(Output);
+            END_SHADER_PARAMETERS();
             DURIN_DECLARE_GLOBAL_SHADER(FSkyLightingShader, FGlobalShader, "/Engine/SkyLighting", EShaderFrequency::Compute, "ComputeMain");
         };
         DURIN_IMPLEMENT_GLOBAL_SHADER(FSkyLightingShader);

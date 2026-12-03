@@ -28,11 +28,11 @@
 
 namespace Durin
 {
-	#define DURIN_MATERIAL_TEST_PARAMETERS(Field) \
-		Field(Scene, (FMaterialSceneTexturePassParameters), MakeRDGNestedFieldMetadata) \
-		Field(Output, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
-	DURIN_DECLARE_RDG_PARAMETERS(FMaterialTestParameters, , DURIN_MATERIAL_TEST_PARAMETERS);
-	DURIN_DEFINE_RDG_PARAMETERS(FMaterialTestParameters)
+	BEGIN_RDG_PARAMETERS(FMaterialTestParameters)
+		RDG_PARAMETER_FIELD(Scene, (FMaterialSceneTexturePassParameters), MakeRDGNestedFieldMetadata)
+		RDG_PARAMETER_FIELD(Output, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
+	END_RDG_PARAMETERS();
+	DEFINE_RDG_PARAMETERS(FMaterialTestParameters)
 	#undef DURIN_MATERIAL_TEST_PARAMETERS
 
 	auto MakeMaterialTestParameters(FRDGBuilder& Graph)
@@ -142,10 +142,10 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			FRDGBuilder Other; Missing = Inputs; Missing.PostProcessInput0->Texture = Other.CreateTexture({.Texture=FRHITextureCreateDesc::Create2D("Foreign",8,8,EPixelFormat::RGBA16_FLOAT)},"Foreign");
 			EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Entry, Missing, Parameters->Scene));
 			ASSERT_TRUE(TryFillMaterialSceneTextureParameters(Graph, Entry, Inputs, Parameters->Scene));
-			ASSERT_TRUE(Parameters->Scene.PostProcessInput0);
-			EXPECT_EQ(Parameters->Scene.PostProcessInput0->Texture, ColorHandle);
-			ASSERT_EQ(Parameters->Scene.SceneDepth.has_value(), Depth);
-			if (Depth) EXPECT_EQ(Parameters->Scene.SceneDepth->Texture, DepthHandle);
+			ASSERT_TRUE(Parameters->Scene.PostProcessInput0.Texture);
+			EXPECT_EQ(Parameters->Scene.PostProcessInput0.Texture, ColorHandle);
+			ASSERT_EQ(bool(Parameters->Scene.SceneDepth.Texture), Depth);
+			if (Depth) EXPECT_EQ(Parameters->Scene.SceneDepth.Texture, DepthHandle);
 			const auto OutputHandle = Parameters->Output.Texture;
             if (Extent == 8 && Depth && !Reversed && !Clear)
             {

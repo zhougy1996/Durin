@@ -17,31 +17,28 @@ namespace Durin
 			uint32 VisibleInstances = 0;
 		};
 
-		#define DURIN_BASELINE_DEPTH_FIELDS(Field) \
-			Field(Depth, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata)
-		DURIN_DECLARE_RDG_PARAMETERS(FBaselineDepthParameters, , DURIN_BASELINE_DEPTH_FIELDS);
-		#undef DURIN_BASELINE_DEPTH_FIELDS
+		BEGIN_RDG_PARAMETERS(FBaselineDepthParameters)
+			RDG_PARAMETER_FIELD(Depth, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata)
+		END_RDG_PARAMETERS();
 
-		#define DURIN_BASELINE_BASE_FIELDS(Field) \
-			Field(Colors, (std::array<std::optional<FRDGColorAttachmentParameter>, 3>), MakeRDGAttachmentMetadata, \
-				ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store) \
-			Field(Depth, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata)
-		DURIN_DECLARE_RDG_PARAMETERS(FBaselineBaseParameters, , DURIN_BASELINE_BASE_FIELDS);
-		#undef DURIN_BASELINE_BASE_FIELDS
+		BEGIN_RDG_PARAMETERS(FBaselineBaseParameters)
+			RDG_PARAMETER_FIELD(Colors, (std::array<FRDGColorAttachmentParameter, 3>), MakeRDGAttachmentMetadata,
+				ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store)
+			RDG_PARAMETER_FIELD(Depth, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata)
+		END_RDG_PARAMETERS();
 
-		#define DURIN_BASELINE_COMPUTE_FIELDS(Field) \
-			Field(Inputs, (std::array<std::optional<FRDGTextureAccess>, 6>), MakeRDGTextureAccessMetadata) \
-			Field(Outputs, (std::array<std::optional<FRDGTextureAccess>, 2>), MakeRDGTextureAccessMetadata) \
-			Field(Arguments, (std::optional<FRDGBufferAccess>), MakeRDGBufferAccessMetadata) \
-			Field(Visibility, (std::optional<FRDGBufferAccess>), MakeRDGBufferAccessMetadata) \
-			Field(CullWrite, (std::optional<TRDGValueWrite<FBaselineCullResult>>), MakeRDGValueFieldMetadata) \
-			Field(CullRead, (std::optional<TRDGValueRead<FBaselineCullResult>>), MakeRDGValueFieldMetadata)
-		DURIN_DECLARE_RDG_PARAMETERS(FBaselineComputeParameters, , DURIN_BASELINE_COMPUTE_FIELDS);
-		#undef DURIN_BASELINE_COMPUTE_FIELDS
+		BEGIN_RDG_PARAMETERS(FBaselineComputeParameters)
+			RDG_PARAMETER_FIELD(Inputs, (std::array<FRDGTextureAccess, 6>), MakeRDGTextureAccessMetadata)
+			RDG_PARAMETER_FIELD(Outputs, (std::array<FRDGTextureAccess, 2>), MakeRDGTextureAccessMetadata)
+			RDG_PARAMETER_FIELD(Arguments, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+			RDG_PARAMETER_FIELD(Visibility, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+			RDG_PARAMETER_FIELD(CullWrite, (std::optional<TRDGValueWrite<FBaselineCullResult>>), MakeRDGValueFieldMetadata)
+			RDG_PARAMETER_FIELD(CullRead, (std::optional<TRDGValueRead<FBaselineCullResult>>), MakeRDGValueFieldMetadata)
+		END_RDG_PARAMETERS();
 
-		DURIN_DEFINE_RDG_PARAMETERS(FBaselineDepthParameters)
-		DURIN_DEFINE_RDG_PARAMETERS(FBaselineBaseParameters)
-		DURIN_DEFINE_RDG_PARAMETERS(FBaselineComputeParameters)
+		DEFINE_RDG_PARAMETERS(FBaselineDepthParameters)
+		DEFINE_RDG_PARAMETERS(FBaselineBaseParameters)
+		DEFINE_RDG_PARAMETERS(FBaselineComputeParameters)
 
 		auto BaselineColorRange() -> FRHITextureSubresourceRange
 		{

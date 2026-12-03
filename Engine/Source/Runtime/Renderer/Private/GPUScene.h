@@ -34,13 +34,13 @@ namespace Durin
 	};
 
 	// Shared graph registration for scene snapshots and draw-mode ID dependencies.
-	RENDERER_API auto RegisterGPUSceneBuffer(FRDGBuilder& Graph, const FBufferRHIRef& Buffer) -> std::optional<FRDGBufferParameter>;
+	RENDERER_API auto RegisterGPUSceneBuffer(FRDGBuilder& Graph, const FBufferRHIRef& Buffer) -> FRDGBufferParameter;
 
 	struct FGPUSceneResourceParameters
 	{
-		std::optional<FRDGBufferParameter> GPUScenePrimitiveSceneData;
-		std::optional<FRDGBufferParameter> GPUSceneInstanceSceneData;
-		std::optional<FRDGBufferParameter> GPUSceneInstancePayloadData;
+		FRDGBufferParameter GPUScenePrimitiveSceneData;
+		FRDGBufferParameter GPUSceneInstanceSceneData;
+		FRDGBufferParameter GPUSceneInstancePayloadData;
 		uint32 GPUSceneNumAllocatedPrimitives = 0;
 		uint32 GPUSceneNumAllocatedInstances = 0;
 		uint64 GPUSceneResourceGeneration = 0;

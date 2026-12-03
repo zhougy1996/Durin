@@ -11,14 +11,14 @@ namespace Durin::SceneTextureGroups
 	// Return the original pass member because the resolver authorizes reads by address.
 	template<typename Resources>
 	auto FindPersistentTextureRead(const Resources& Parameters, FRDGTextureHandle Handle,
-		const std::optional<FRDGTextureParameter>* AdditionalRead = nullptr)
-		-> const std::optional<FRDGTextureParameter>*
+		const FRDGTextureParameter* AdditionalRead = nullptr)
+		-> const FRDGTextureParameter*
 	{
 		if (!Handle) return nullptr;
 		for (const auto* Field : {&Parameters.DirectionalShadow, &Parameters.DefaultWhite,
 			&Parameters.DefaultShadowArray, &Parameters.EnvironmentIrradiance,
 			&Parameters.EnvironmentPrefiltered, &Parameters.EnvironmentBrdfLut, AdditionalRead})
-			if (Field && *Field && (*Field)->Texture == Handle) return Field;
+			if (Field && Field->Texture == Handle) return Field;
 		return nullptr;
 	}
 
@@ -47,15 +47,15 @@ namespace Durin::SceneTextureGroups
 		}
 
 	private:
-		auto Assign(std::optional<FRDGTextureParameter>& Parameter, FTextureInput Input) -> void
+		auto Assign(FRDGTextureParameter& Parameter, FTextureInput Input) -> void
 		{
 			if (Input.Handle && Input.Texture)
 				Assign(Parameter, FRDGTextureParameter{Input.Handle, GetFullTextureSubresourceRange(*Input.Texture)});
 		}
 
-		auto Assign(std::optional<FRDGTextureParameter>& Parameter, const std::optional<FRDGTextureParameter>& Read) -> void
+		auto Assign(FRDGTextureParameter& Parameter, const FRDGTextureParameter& Read) -> void
 		{
-			if (!Read || FindPersistentTextureRead(Parameters, Read->Texture)) return;
+			if (!Read.Texture || FindPersistentTextureRead(Parameters, Read.Texture)) return;
 			Parameter = Read;
 		}
 
@@ -64,7 +64,7 @@ namespace Durin::SceneTextureGroups
 
 	template<typename Resources>
 	auto ResolvePersistentTexture(const FRDGParameterResolver& Resolver, const Resources& Parameters,
-		FRDGTextureHandle Handle, const std::optional<FRDGTextureParameter>* AdditionalRead = nullptr) -> FRHITexture*
+		FRDGTextureHandle Handle, const FRDGTextureParameter* AdditionalRead = nullptr) -> FRHITexture*
 	{
 		const auto* Field = FindPersistentTextureRead(Parameters, Handle, AdditionalRead);
 		return Field ? Resolver.GetTexture(*Field) : nullptr;
@@ -89,7 +89,7 @@ namespace Durin::SceneTextureGroups
 
 	// These helpers borrow the original parameter members; resolver authority is address-based.
 	template<typename Wrapper>
-	auto ResolveTexture(const FRDGParameterResolver& Resolver, const std::optional<Wrapper>& Parameter) -> FRHITexture*
+	auto ResolveTexture(const FRDGParameterResolver& Resolver, const Wrapper& Parameter) -> FRHITexture*
 	{
 		if constexpr (std::same_as<Wrapper, FRDGColorAttachmentParameter>)
 			return Resolver.GetColorAttachment(Parameter).Texture;
@@ -98,25 +98,25 @@ namespace Durin::SceneTextureGroups
 	}
 
 	template<typename Wrapper>
-	auto FillGBuffer(const std::optional<FGBufferTextureHandles>& Textures, std::optional<Wrapper>& Material, std::optional<Wrapper>& Normals, std::optional<Wrapper>& Surface) -> void
+	auto FillGBuffer(const std::optional<FGBufferTextureHandles>& Textures, Wrapper& Material, Wrapper& Normals, Wrapper& Surface) -> void
 	{
 		const std::array Members{&Material, &Normals, &Surface};
 		for (size_t Index = 0; Index < Members.size(); ++Index)
 		{
-			Members[Index]->reset();
+			*Members[Index] = {};
 			if (Textures)
 				*Members[Index] = Wrapper{Textures->Colors[Index], {ERHITextureAspect::Color, 0, 1, 0, 1}};
 		}
 	}
 
 	template<typename Wrapper>
-	auto FillGBuffer(const std::optional<FGBufferTextureHandles>& Textures, std::array<std::optional<Wrapper>, 3>& Parameters) -> void
+	auto FillGBuffer(const std::optional<FGBufferTextureHandles>& Textures, std::array<Wrapper, 3>& Parameters) -> void
 	{
 		FillGBuffer(Textures, Parameters[0], Parameters[1], Parameters[2]);
 	}
 
 	template<typename Wrapper>
-	auto ResolveGBuffer(const FRDGParameterResolver& Resolver, const std::optional<Wrapper>& Material, const std::optional<Wrapper>& Normals, const std::optional<Wrapper>& Surface)
+	auto ResolveGBuffer(const FRDGParameterResolver& Resolver, const Wrapper& Material, const Wrapper& Normals, const Wrapper& Surface)
 		-> std::optional<FGBufferRenderer::FTargets>
 	{
 		FRHITexture* MaterialTexture = ResolveTexture(Resolver, Material);
@@ -127,7 +127,7 @@ namespace Durin::SceneTextureGroups
 	}
 
 	template<typename Wrapper>
-	auto ResolveGBuffer(const FRDGParameterResolver& Resolver, const std::array<std::optional<Wrapper>, 3>& Parameters)
+	auto ResolveGBuffer(const FRDGParameterResolver& Resolver, const std::array<Wrapper, 3>& Parameters)
 		-> std::optional<FGBufferRenderer::FTargets>
 	{
 		return ResolveGBuffer(Resolver, Parameters[0], Parameters[1], Parameters[2]);

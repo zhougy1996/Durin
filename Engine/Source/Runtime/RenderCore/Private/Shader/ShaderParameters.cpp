@@ -202,7 +202,7 @@ namespace Durin
 			Resolver.GetPassName());
 
 		const auto Join = ShaderBindings.GetRDGLayoutBindings(*Layout);
-		checkf(Join.has_value(), "Render graph pass '{}' shader '{}': {}", Resolver.GetPassName(), ShaderName,
+		requiref(Join.has_value(), "Render graph pass '{}' shader '{}': {}", Resolver.GetPassName(), ShaderName,
 			Join ? std::string{} : Join.error());
 		const auto ParameterBindings = ShaderBindings.GetResources();
 
@@ -244,13 +244,12 @@ namespace Durin
 						.ArrayElement = ArrayElement,
 						.Type = Binding.Type};
 					auto ReadWrapper = [&]<typename Wrapper>() -> const Wrapper& {
-						if (!Member.bOptional) return *static_cast<const Wrapper*>(ElementData);
-						const auto& Optional = *static_cast<const std::optional<Wrapper>*>(ElementData);
-						checkf(Optional.has_value(),
+						const auto& Resource = *static_cast<const Wrapper*>(ElementData);
+						requiref(RDGPrivate::HasResource(Resource),
 							"Render graph pass '{}' parameter '{}[{}]' is unavailable "
 							"for required shader '{}' binding '{}'",
 							Resolver.GetPassName(), Leaf.Path, ArrayElement, ShaderName, Binding.Name);
-						return *Optional;
+						return Resource;
 					};
 					if (Binding.Type == ERHIBindingType::Texture
 						|| Binding.Type == ERHIBindingType::StorageImage)

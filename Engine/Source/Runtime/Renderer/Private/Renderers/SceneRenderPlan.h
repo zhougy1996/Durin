@@ -43,7 +43,7 @@ namespace Durin
 		FRHIUniformBufferRange UniformBuffer;
 		FBufferRHIRef LocalBuffer;
 		std::vector<FForwardLocalLightUniform> LocalRecords;
-		std::optional<FRDGBufferAccess> LocalRead;
+		FRDGBufferAccess LocalRead;
 
 		auto GetLocalRange() const -> FRHIStorageBufferRange
 		{

@@ -17,19 +17,17 @@ namespace Durin
 {
 	namespace
 	{
-		#define DURIN_SHADOW_CASCADE_FIELDS(Field) \
-			Field(Completion, (TRDGValueWrite<FStaticMeshRenderObservations>), MakeRDGValueFieldMetadata) \
-			Field(Resources, (FDirectionalShadowPassResources), MakeRDGNestedFieldMetadata)
-		DURIN_DECLARE_RDG_PARAMETERS(FDirectionalShadowCascadeParameters, , DURIN_SHADOW_CASCADE_FIELDS);
-		#undef DURIN_SHADOW_CASCADE_FIELDS
-		DURIN_DEFINE_RDG_PARAMETERS(FDirectionalShadowCascadeParameters)
+		BEGIN_RDG_PARAMETERS(FDirectionalShadowCascadeParameters)
+			RDG_PARAMETER_FIELD(Completion, (TRDGValueWrite<FStaticMeshRenderObservations>), MakeRDGValueFieldMetadata)
+			RDG_PARAMETER_FIELD(Resources, (FDirectionalShadowPassResources), MakeRDGNestedFieldMetadata)
+		END_RDG_PARAMETERS();
+		DEFINE_RDG_PARAMETERS(FDirectionalShadowCascadeParameters)
 
-		#define DURIN_SHADOW_COMPLETE_FIELDS(Field) \
-			Field(Completion, (TRDGValueWrite<FDirectionalShadowPassResult>), MakeRDGValueFieldMetadata) \
-			Field(Cascades, (std::array<std::optional<TRDGValueRead<FStaticMeshRenderObservations>>, DirectionalShadowCascadeCount>), MakeRDGValueFieldMetadata)
-		DURIN_DECLARE_RDG_PARAMETERS(FDirectionalShadowCompleteParameters, , DURIN_SHADOW_COMPLETE_FIELDS);
-		#undef DURIN_SHADOW_COMPLETE_FIELDS
-		DURIN_DEFINE_RDG_PARAMETERS(FDirectionalShadowCompleteParameters)
+		BEGIN_RDG_PARAMETERS(FDirectionalShadowCompleteParameters)
+			RDG_PARAMETER_FIELD(Completion, (TRDGValueWrite<FDirectionalShadowPassResult>), MakeRDGValueFieldMetadata)
+			RDG_PARAMETER_FIELD(Cascades, (std::array<std::optional<TRDGValueRead<FStaticMeshRenderObservations>>, DirectionalShadowCascadeCount>), MakeRDGValueFieldMetadata)
+		END_RDG_PARAMETERS();
+		DEFINE_RDG_PARAMETERS(FDirectionalShadowCompleteParameters)
 
 		auto RecordDirectionalShadow(
 			FRHICommandListImmediate& CommandList,
@@ -51,8 +49,8 @@ namespace Durin
 		}
 	} // namespace
 
-	DURIN_DEFINE_RDG_PARAMETERS(FDirectionalShadowPassResources)
-	DURIN_DEFINE_RDG_PARAMETERS(FDirectionalShadowPassParameters)
+	DEFINE_RDG_PARAMETERS(FDirectionalShadowPassResources)
+	DEFINE_RDG_PARAMETERS(FDirectionalShadowPassParameters)
 
 	auto AddDirectionalShadowPasses(
 		FRDGBuilder& Graph, const FDirectionalShadowFeatureInputs& Inputs)

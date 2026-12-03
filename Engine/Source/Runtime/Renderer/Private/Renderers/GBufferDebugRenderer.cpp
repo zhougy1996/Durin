@@ -29,19 +29,19 @@ namespace Durin
 		class FGBufferDebugFragmentShader final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_RDG_SHADER_PARAMETER_STRUCT(FGBufferDebugFragmentShader,
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FGBufferDebugFragmentShader,
 				"FGBufferDebugParameters", ERDGPassType::Graphics)
-				DURIN_RDG_SHADER_OPTIONAL_VALUE_READ(GBufferReady, FGBufferPassResult)
-				DURIN_RDG_SHADER_OPTIONAL_VALUE_READ(SceneReady, FSceneColorPassResult)
-				DURIN_RDG_SHADER_TEXTURE_SRV(GBufferMaterial, "Texture2D")
-				DURIN_RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D")
-				DURIN_RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D")
-				DURIN_RDG_SHADER_TEXTURE_SRV(DebugColor, "Texture2D")
-				DURIN_RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D")
-				DURIN_RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Params)
-				DURIN_RDG_SHADER_COLOR_ATTACHMENT_BINDING(Output)
-				DURIN_RDG_SHADER_VALUE_WRITE(Completion, FGBufferPassResult)
-			DURIN_END_RDG_SHADER_PARAMETER_STRUCT()
+				RDG_SHADER_OPTIONAL_VALUE_READ(GBufferReady, FGBufferPassResult)
+				RDG_SHADER_OPTIONAL_VALUE_READ(SceneReady, FSceneColorPassResult)
+				RDG_SHADER_TEXTURE_SRV(GBufferMaterial, "Texture2D")
+				RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D")
+				RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D")
+				RDG_SHADER_TEXTURE_SRV(DebugColor, "Texture2D")
+				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D")
+				RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Params)
+				RDG_SHADER_COLOR_ATTACHMENT_BINDING(Output)
+				RDG_SHADER_VALUE_WRITE(Completion, FGBufferPassResult)
+			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FGBufferDebugFragmentShader, FGlobalShader,
 				"/Engine/GBufferDebug", EShaderFrequency::Fragment,
 				"DebugFragmentMain");

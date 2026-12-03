@@ -14,9 +14,9 @@ struct FMaterialSceneTextureUniform
     float4 ProjectionRow3;
     float4 DepthParameters; // x: clear depth
 };
-#define DURIN_MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
+#define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
 #include "SceneTexturesParameters.inl"
-#undef DURIN_MATERIAL_PARAMETER
+#undef MATERIAL_PARAMETER
 
 float2 MaterialSceneTextureUV(float2 uv, float4 viewport, float4 size)
 {

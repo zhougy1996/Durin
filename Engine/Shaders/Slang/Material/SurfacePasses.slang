@@ -2,10 +2,10 @@
 // Included after generated evaluation functions; the environment includes this
 // file without instantiation so its exact bytes participate in dependency identity.
 #if !DURIN_GENERATED_MATERIAL
-#define DURIN_MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage)
+#define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage)
 #include "SkyParameters.inl"
 #include "HitProxyParameters.inl"
-#undef DURIN_MATERIAL_PARAMETER
+#undef MATERIAL_PARAMETER
 #endif
 #if DURIN_GENERATED_MATERIAL
 #if DURIN_MATERIAL_PIXEL_STAGE
@@ -17,9 +17,9 @@ struct MaterialSkyUniform
     float4 RayBasis[3];
     float4 Viewport;
 };
-#define DURIN_MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
+#define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
 #include "SkyParameters.inl"
-#undef DURIN_MATERIAL_PARAMETER
+#undef MATERIAL_PARAMETER
 
 // The cube direction is homogeneous. Its unnormalized camera ray is affine in
 // screen space, so its footprint is independent of framebuffer quad alignment.
@@ -62,9 +62,9 @@ FResolvedGeneratedSurfaceShading ResolveGeneratedSurfaceShading(
     return result;
 }
 struct HitProxyUniform { uint4 Id; float4 ViewOrigin; };
-#define DURIN_MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
+#define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
 #include "HitProxyParameters.inl"
-#undef DURIN_MATERIAL_PARAMETER
+#undef MATERIAL_PARAMETER
 
 [shader("fragment")]
 uint2 HitProxyFragmentMain(VSOutput input) : SV_Target0

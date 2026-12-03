@@ -27,34 +27,34 @@ namespace Durin
 		};
 
 #define DURIN_DEFERRED_FRAGMENT_PARAMETERS()                             \
-	DURIN_SHADER_PARAMETER_TEXTURE(GBufferMaterial);                     \
-	DURIN_SHADER_PARAMETER_TEXTURE(GBufferNormals);                      \
-	DURIN_SHADER_PARAMETER_TEXTURE(GBufferSurface);                      \
-	DURIN_SHADER_PARAMETER_TEXTURE(GBufferModelData);                    \
-	DURIN_SHADER_PARAMETER_TEXTURE(SceneDepth);                          \
-	DURIN_SHADER_PARAMETER_TEXTURE(EnvironmentIrradiance);               \
-	DURIN_SHADER_PARAMETER_TEXTURE(EnvironmentPrefiltered);              \
-	DURIN_SHADER_PARAMETER_TEXTURE(EnvironmentBrdfLut);                  \
-	DURIN_SHADER_PARAMETER_SAMPLER(EnvironmentSampler);                  \
-	DURIN_SHADER_PARAMETER_TEXTURE(DirectionalShadowTexture);            \
-	DURIN_SHADER_PARAMETER_SAMPLER(DirectionalShadowSampler);            \
-	DURIN_SHADER_PARAMETER_TEXTURE(GroundTruthAmbientOcclusionRaw);      \
-	DURIN_SHADER_PARAMETER_TEXTURE(GroundTruthAmbientOcclusionFiltered); \
-	DURIN_SHADER_PARAMETER_TEXTURE(GroundTruthAmbientOcclusionResolved); \
-	DURIN_SHADER_PARAMETER_TEXTURE(GroundTruthAmbientOcclusionSelector); \
-	DURIN_SHADER_PARAMETER_TEXTURE(ContactVisibility);                   \
-	DURIN_SHADER_PARAMETER_TEXTURE(VolumetricCloudVisibility);           \
-	DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(View);                 \
-	DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Lighting);             \
-	DURIN_SHADER_PARAMETER_STORAGE_BUFFER(LocalLights);
+	SHADER_PARAMETER_TEXTURE(GBufferMaterial);                     \
+	SHADER_PARAMETER_TEXTURE(GBufferNormals);                      \
+	SHADER_PARAMETER_TEXTURE(GBufferSurface);                      \
+	SHADER_PARAMETER_TEXTURE(GBufferModelData);                    \
+	SHADER_PARAMETER_TEXTURE(SceneDepth);                          \
+	SHADER_PARAMETER_TEXTURE(EnvironmentIrradiance);               \
+	SHADER_PARAMETER_TEXTURE(EnvironmentPrefiltered);              \
+	SHADER_PARAMETER_TEXTURE(EnvironmentBrdfLut);                  \
+	SHADER_PARAMETER_SAMPLER(EnvironmentSampler);                  \
+	SHADER_PARAMETER_TEXTURE(DirectionalShadowTexture);            \
+	SHADER_PARAMETER_SAMPLER(DirectionalShadowSampler);            \
+	SHADER_PARAMETER_TEXTURE(GroundTruthAmbientOcclusionRaw);      \
+	SHADER_PARAMETER_TEXTURE(GroundTruthAmbientOcclusionFiltered); \
+	SHADER_PARAMETER_TEXTURE(GroundTruthAmbientOcclusionResolved); \
+	SHADER_PARAMETER_TEXTURE(GroundTruthAmbientOcclusionSelector); \
+	SHADER_PARAMETER_TEXTURE(ContactVisibility);                   \
+	SHADER_PARAMETER_TEXTURE(VolumetricCloudVisibility);           \
+	SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(View);                 \
+	SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Lighting);             \
+	SHADER_PARAMETER_STORAGE_BUFFER(LocalLights);
 
 		class FDeferredDirectionalFragmentShader final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FDeferredDirectionalFragmentShader)
-				DURIN_SHADER_PARAMETER_TEXTURE(BasePassColor);
+			BEGIN_SHADER_PARAMETERS(FDeferredDirectionalFragmentShader)
+				SHADER_PARAMETER_TEXTURE(BasePassColor);
 				DURIN_DEFERRED_FRAGMENT_PARAMETERS()
-			DURIN_END_SHADER_PARAMETERS();
+			END_SHADER_PARAMETERS();
 
 			DURIN_DECLARE_GLOBAL_SHADER(FDeferredDirectionalFragmentShader, FGlobalShader, "/Engine/DeferredDirectionalLighting", EShaderFrequency::Fragment, "FragmentMain");
 		};
@@ -62,9 +62,9 @@ namespace Durin
 		class FDeferredProductionFragmentShader final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FDeferredProductionFragmentShader)
+			BEGIN_SHADER_PARAMETERS(FDeferredProductionFragmentShader)
 				DURIN_DEFERRED_FRAGMENT_PARAMETERS()
-			DURIN_END_SHADER_PARAMETERS();
+			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FDeferredProductionFragmentShader, FGlobalShader, "/Engine/DeferredProductionLighting", EShaderFrequency::Fragment, "ProductionFragmentMain");
 		};
 

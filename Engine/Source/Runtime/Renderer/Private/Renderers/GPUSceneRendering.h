@@ -74,7 +74,7 @@ namespace Durin
 		auto operator=(const FGPUSceneDynamicContext&) -> FGPUSceneDynamicContext& = delete;
 		RENDERER_API auto RegisterGraphUse(const FRDGBuilder& Graph) -> bool;
 		RENDERER_API auto UploadInstanceIds(FRHICommandListImmediate& Commands, std::span<const uint32> Ids, FRDGBuilder* Graph = nullptr) -> FBufferRHIRef;
-		auto GetInstanceIdsParameter(FRDGBuilder& Graph, const FBufferRHIRef& Buffer) const -> std::optional<FRDGBufferParameter>;
+		auto GetInstanceIdsParameter(FRDGBuilder& Graph, const FBufferRHIRef& Buffer) const -> FRDGBufferParameter;
 		auto GetAttributeUploadRanges() const -> uint32 { return PendingUpdate ? PendingUpdate->UploadRanges : 0; }
 		auto GetGPUScene() const -> FGPUScene& { return *GPUScene; }
 		auto IsUsingPersistentGPUScene() const -> bool { return !bStandaloneScene; }

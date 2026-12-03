@@ -24,13 +24,12 @@ namespace Durin
 	struct FSceneRenderTelemetry;
 	struct FSceneView;
 
-	#define DURIN_GBUFFER_PASS_FIELDS(Field) \
-		Field(Completion, (TRDGValueWrite<FGBufferPassResult>), MakeRDGValueFieldMetadata) \
-		Field(Colors, (std::array<std::optional<FRDGColorAttachmentBinding>, 5>), MakeRDGColorAttachmentBindingMetadata) \
-		Field(Depth, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata) \
-		Field(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
-	DURIN_DECLARE_RDG_PARAMETERS(FGBufferPassParameters, RENDERER_API, DURIN_GBUFFER_PASS_FIELDS);
-	#undef DURIN_GBUFFER_PASS_FIELDS
+	BEGIN_RDG_PARAMETERS(FGBufferPassParameters, RENDERER_API)
+		RDG_PARAMETER_FIELD(Completion, (TRDGValueWrite<FGBufferPassResult>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(Colors, (std::array<FRDGColorAttachmentBinding, 5>), MakeRDGColorAttachmentBindingMetadata)
+		RDG_PARAMETER_FIELD(Depth, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata)
+		RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
+	END_RDG_PARAMETERS();
 
 	// The first writer clears each attachment. Later writers preserve sibling rectangles.
 	struct FGBufferViewBindings final

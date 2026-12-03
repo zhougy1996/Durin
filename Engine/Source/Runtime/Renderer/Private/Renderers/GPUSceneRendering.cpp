@@ -16,7 +16,7 @@ namespace Durin
 		return Upload->Buffer;
 	}
 
-	auto FGPUSceneDynamicContext::GetInstanceIdsParameter(FRDGBuilder& Graph, const FBufferRHIRef& Buffer) const -> std::optional<FRDGBufferParameter>
+	auto FGPUSceneDynamicContext::GetInstanceIdsParameter(FRDGBuilder& Graph, const FBufferRHIRef& Buffer) const -> FRDGBufferParameter
 	{
 		for (const auto& Upload : InstanceIdUploads)
 			if (Upload->Buffer == Buffer && Upload->PendingGraph == Graph.GetGraphId())
@@ -186,7 +186,7 @@ namespace Durin
 		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FGPUSceneResourceParameters", Members);
 		return &Metadata;
 	}
-	auto RegisterGPUSceneBuffer(FRDGBuilder& Graph, const FBufferRHIRef& Buffer) -> std::optional<FRDGBufferParameter>
+	auto RegisterGPUSceneBuffer(FRDGBuilder& Graph, const FBufferRHIRef& Buffer) -> FRDGBufferParameter
 	{
 		if (!Buffer) return {};
 		const auto Existing = Graph.FindExternalBuffer(Buffer);

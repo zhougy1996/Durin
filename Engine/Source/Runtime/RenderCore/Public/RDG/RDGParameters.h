@@ -178,7 +178,7 @@ namespace Durin
 		// Alignment of one declared element. Zero leaves coverage unverified for
 		// metadata assembled without the typed builders.
 		uint32 ElementAlignment = 0;
-		bool bOptional = false;
+		bool bOptional = false; // Wrapped typed-value fields only.
 		ERDGParameterMemberKind Kind =
 			ERDGParameterMemberKind::Texture;
 		ERDGResourceKind ResourceKind = ERDGResourceKind::Texture;
@@ -370,14 +370,14 @@ namespace Durin
 			"Render graph parameter member type does not match its declaration");
 		static_assert(std::is_standard_layout_v<ParameterStruct>,
 			"Render graph parameter structs must use standard layout");
-		auto Metadata = FRDGParameterMemberMetadata{
+		static_assert(!FTraits::bOptional, "Graph resource fields use plain wrappers or arrays of wrappers");
+		return FRDGParameterMemberMetadata{
 			.Name = Name,
 			.Offset = Offset,
 			.ElementSize = FTraits::ElementSize,
 			.ArraySize = FTraits::ArraySize,
 			.ElementAlignment = static_cast<uint32>(
 				alignof(typename FTraits::ValueType)),
-			.bOptional = FTraits::bOptional,
 			.Kind = Kind,
 			.ResourceKind = ResourceKind,
 			.RangeKind = RangeKind,
@@ -389,13 +389,17 @@ namespace Durin
 			.bPassManagedTransition = bPassManagedTransition,
 			.ResultAccess = ResultAccess,
 		};
-		if constexpr (FTraits::bOptional)
-			Metadata.ReadOptionalValueAddress = [](const void* Element) {
-				const auto& Optional = *static_cast<const std::optional<
-					ExpectedType>*>(Element);
-				return Optional ? static_cast<const void*>(&*Optional) : nullptr;
-			};
-		return Metadata;
+	}
+
+	namespace RDGPrivate
+	{
+		template<typename Resource>
+		auto HasResource(const Resource& Parameter) -> bool
+		{
+			if constexpr (requires { Parameter.Texture; }) return bool(Parameter.Texture);
+			else if constexpr (requires { Parameter.Buffer; }) return bool(Parameter.Buffer);
+			else return bool(Parameter);
+		}
 	}
 
 	template<typename ParameterStruct, typename MemberType>
@@ -822,54 +826,29 @@ namespace Durin
 			FRDGTextureParameter& DeclaredView) const -> FRHITexture*
 		{
 			FindMember(&View, Kind, Kind, false);
+			if (!View) return nullptr;
 			DeclaredView = Resources.GetTextureViewParameter(View.Owner, View.Index);
 			return Resources.GetTexture(DeclaredView.Texture);
 		}
 		template<ERDGParameterMemberKind Kind>
-		auto GetTexture(const std::optional<TRDGTextureViewHandle<Kind>>& View) const -> FRHITexture*
+		auto GetTexture(const TRDGTextureViewHandle<Kind>& View) const -> FRHITexture*
 		{
-			if (!View)
-			{
-				FindMember(&View, Kind, Kind, true);
-				return nullptr;
-			}
 			FRDGTextureParameter DeclaredView;
-			return ResolveTextureView(*View, DeclaredView);
+			return ResolveTextureView(View, DeclaredView);
 		}
 		auto GetColorAttachment(const FRDGColorAttachmentBinding& Parameter) const -> FRDGAttachmentView;
-		auto GetColorAttachment(const std::optional<FRDGColorAttachmentBinding>& Parameter) const -> FRDGAttachmentView;
 		auto GetDepthStencilAttachment(const FRDGDepthStencilAttachmentBinding& Parameter) const -> FRDGAttachmentView;
-		auto GetDepthStencilAttachment(const std::optional<FRDGDepthStencilAttachmentBinding>& Parameter) const -> FRDGAttachmentView;
 		auto GetTexture(const FRDGTextureAccess& Parameter) const -> FRHITexture*;
-		auto GetTexture(const std::optional<FRDGTextureAccess>& Parameter) const
-			-> FRHITexture*;
 		auto GetBuffer(const FRDGBufferAccess& Parameter) const -> FRHIBuffer*;
-		auto GetBuffer(const std::optional<FRDGBufferAccess>& Parameter) const
-			-> FRHIBuffer*;
-		auto GetTexture(
-			const std::optional<FRDGTextureParameter>& Parameter) const
-			-> FRHITexture*;
 		auto GetTexture(const FRDGManagedTextureParameter& Parameter) const
 			-> FRHITexture*;
-		auto GetTexture(
-			const std::optional<FRDGManagedTextureParameter>& Parameter) const
-			-> FRHITexture*;
 		auto GetBuffer(const FRDGBufferParameter& Parameter) const
-			-> FRHIBuffer*;
-		auto GetBuffer(
-			const std::optional<FRDGBufferParameter>& Parameter) const
 			-> FRHIBuffer*;
 		auto GetColorAttachment(
 			const FRDGColorAttachmentParameter& Parameter) const
 			-> FRDGAttachmentView;
-		auto GetColorAttachment(const std::optional<
-			FRDGColorAttachmentParameter>& Parameter) const
-			-> FRDGAttachmentView;
 		auto GetDepthStencilAttachment(
 			const FRDGDepthStencilAttachmentParameter& Parameter) const
-			-> FRDGAttachmentView;
-		auto GetDepthStencilAttachment(const std::optional<
-			FRDGDepthStencilAttachmentParameter>& Parameter) const
 			-> FRDGAttachmentView;
 		auto GetTextureViewCache(FRDGTextureHandle Handle) const -> FRHITextureViewCache& { return Resources.GetTextureViewCache(Handle); }
 		auto GetPassName() const -> std::string_view { return PassName; }

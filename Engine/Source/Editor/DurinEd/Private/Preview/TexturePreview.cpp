@@ -44,11 +44,11 @@ namespace Durin
 		class FTexturePreviewFragmentShader : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FTexturePreviewFragmentShader)
-				DURIN_SHADER_PARAMETER_TEXTURE(PreviewTexture);
-				DURIN_SHADER_PARAMETER_SAMPLER(PreviewSampler);
-				DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(PreviewSettings);
-			DURIN_END_SHADER_PARAMETERS();
+			BEGIN_SHADER_PARAMETERS(FTexturePreviewFragmentShader)
+				SHADER_PARAMETER_TEXTURE(PreviewTexture);
+				SHADER_PARAMETER_SAMPLER(PreviewSampler);
+				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(PreviewSettings);
+			END_SHADER_PARAMETERS();
 
 			DURIN_DECLARE_GLOBAL_SHADER(
 				FTexturePreviewFragmentShader,
@@ -70,11 +70,11 @@ namespace Durin
 		class FCubePreviewFragmentShader : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FCubePreviewFragmentShader)
-				DURIN_SHADER_PARAMETER_TEXTURE(PreviewCube);
-				DURIN_SHADER_PARAMETER_SAMPLER(PreviewSampler);
-				DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(CubeView);
-			DURIN_END_SHADER_PARAMETERS();
+			BEGIN_SHADER_PARAMETERS(FCubePreviewFragmentShader)
+				SHADER_PARAMETER_TEXTURE(PreviewCube);
+				SHADER_PARAMETER_SAMPLER(PreviewSampler);
+				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(CubeView);
+			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FCubePreviewFragmentShader, FGlobalShader, "/Engine/TexturePreview",
 				EShaderFrequency::Fragment, "CubeFragmentMain");
 		};
@@ -89,12 +89,12 @@ namespace Durin
 		class FCubePreviewDisplayShader : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FCubePreviewDisplayShader)
-				DURIN_SHADER_PARAMETER_TEXTURE(SceneColor);
-				DURIN_SHADER_PARAMETER_TEXTURE(Bloom);
-				DURIN_SHADER_PARAMETER_SAMPLER(SceneColorSampler);
-				DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(View);
-			DURIN_END_SHADER_PARAMETERS();
+			BEGIN_SHADER_PARAMETERS(FCubePreviewDisplayShader)
+				SHADER_PARAMETER_TEXTURE(SceneColor);
+				SHADER_PARAMETER_TEXTURE(Bloom);
+				SHADER_PARAMETER_SAMPLER(SceneColorSampler);
+				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(View);
+			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FCubePreviewDisplayShader, FGlobalShader, "/Engine/PostProcess",
 				EShaderFrequency::Fragment, "FXAAFragmentMain");
 		};

@@ -8,8 +8,8 @@ namespace Durin
 {
 	struct FRuntimeAttachmentParameters final
 	{
-		std::optional<FRDGColorAttachmentBinding> Color;
-		std::optional<FRDGDepthStencilAttachmentBinding> Depth;
+		FRDGColorAttachmentBinding Color;
+		FRDGDepthStencilAttachmentBinding Depth;
 
 		static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
 		{
@@ -26,8 +26,8 @@ namespace Durin
 
 	struct FInstanceAccessParameters final
 	{
-		std::array<std::optional<FRDGTextureAccess>, 2> Textures;
-		std::optional<FRDGBufferAccess> Buffer;
+		std::array<FRDGTextureAccess, 2> Textures;
+		FRDGBufferAccess Buffer;
 
 		static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
 		{
@@ -60,7 +60,7 @@ namespace Durin
 	struct FInstanceShaderAccessParameters final
 	{
 		FRDGTextureAccess Texture;
-		std::optional<FRDGBufferAccess> Buffer;
+		FRDGBufferAccess Buffer;
 
 		static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
 		{

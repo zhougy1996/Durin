@@ -7,9 +7,9 @@ namespace
 	using namespace Durin;
     class FM15VFParameterOwner {
     public:
-        DURIN_BEGIN_SHADER_PARAMETERS(FM15VFParameterOwner)
+        BEGIN_SHADER_PARAMETERS(FM15VFParameterOwner)
 #include "Tests/M15VFParameters.inl"
-        DURIN_END_SHADER_PARAMETERS();
+        END_SHADER_PARAMETERS();
         static auto GetParametersMetadata() -> const FShaderParametersMetadata*
         { return GetShaderParametersMetadataOrNull<FM15VFParameterOwner>(); }
     };
@@ -52,11 +52,11 @@ namespace
 			O.Macros.emplace_back("DURIN_M15_POLICY_PROOF", std::to_string(uint8(P.Quality)));
 			if (UseAlternateShaderMacro.load()) O.Macros.emplace_back("DURIN_M15_ALTERNATE", "1");
 		}
-        DURIN_BEGIN_SHADER_PARAMETERS(FM15TestVertexShader)
+        BEGIN_SHADER_PARAMETERS(FM15TestVertexShader)
 #include "Tests/M15VFParameters.inl"
 #include "Material/ViewParameters.inl"
 #include "Material/GPUSceneParameters.inl"
-        DURIN_END_SHADER_PARAMETERS();
+        END_SHADER_PARAMETERS();
 		DURIN_DECLARE_MESH_MATERIAL_SHADER(FM15TestVertexShader, Durin::FMeshMaterialShader,
 			"/Engine/StaticMeshBasePass", Durin::EShaderFrequency::Vertex, "VertexMain");
 	};

@@ -33,29 +33,29 @@ namespace Durin
 		class FCloudFragmentShader final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FCloudFragmentShader)
-				DURIN_SHADER_PARAMETER_TEXTURE(BaseDensity);
-				DURIN_SHADER_PARAMETER_TEXTURE(DetailDensity);
-				DURIN_SHADER_PARAMETER_TEXTURE(WeatherTexture);
-				DURIN_SHADER_PARAMETER_TEXTURE(SceneDepth);
-				DURIN_SHADER_PARAMETER_SAMPLER(DensitySampler);
-				DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Params);
-			DURIN_END_SHADER_PARAMETERS();
+			BEGIN_SHADER_PARAMETERS(FCloudFragmentShader)
+				SHADER_PARAMETER_TEXTURE(BaseDensity);
+				SHADER_PARAMETER_TEXTURE(DetailDensity);
+				SHADER_PARAMETER_TEXTURE(WeatherTexture);
+				SHADER_PARAMETER_TEXTURE(SceneDepth);
+				SHADER_PARAMETER_SAMPLER(DensitySampler);
+				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Params);
+			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudFragmentShader, FGlobalShader, "/Engine/VolumetricCloud", EShaderFrequency::Fragment, "CloudFragmentMain");
 		};
 
 		class FCloudComputeShader final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FCloudComputeShader)
-				DURIN_SHADER_PARAMETER_TEXTURE(BaseDensity);
-				DURIN_SHADER_PARAMETER_TEXTURE(DetailDensity);
-				DURIN_SHADER_PARAMETER_TEXTURE(WeatherTexture);
-				DURIN_SHADER_PARAMETER_TEXTURE(SceneDepth);
-				DURIN_SHADER_PARAMETER_SAMPLER(DensitySampler);
-				DURIN_SHADER_PARAMETER_UNIFORM_BUFFER(Params);
-				DURIN_SHADER_PARAMETER_STORAGE_IMAGE(CloudOutput);
-			DURIN_END_SHADER_PARAMETERS();
+			BEGIN_SHADER_PARAMETERS(FCloudComputeShader)
+				SHADER_PARAMETER_TEXTURE(BaseDensity);
+				SHADER_PARAMETER_TEXTURE(DetailDensity);
+				SHADER_PARAMETER_TEXTURE(WeatherTexture);
+				SHADER_PARAMETER_TEXTURE(SceneDepth);
+				SHADER_PARAMETER_SAMPLER(DensitySampler);
+				SHADER_PARAMETER_UNIFORM_BUFFER(Params);
+				SHADER_PARAMETER_STORAGE_IMAGE(CloudOutput);
+			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudComputeShader, FGlobalShader, "/Engine/VolumetricCloud", EShaderFrequency::Compute, "CloudComputeMain");
 		};
 
@@ -74,33 +74,33 @@ namespace Durin
 		class FCloudTemporalFragmentShader final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FCloudTemporalFragmentShader)
-				DURIN_SHADER_PARAMETER_TEXTURE(CurrentCloud);
-				DURIN_SHADER_PARAMETER_TEXTURE(PreviousCloud);
-				DURIN_SHADER_PARAMETER_SAMPLER(HistorySampler);
-				DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Params);
-			DURIN_END_SHADER_PARAMETERS();
+			BEGIN_SHADER_PARAMETERS(FCloudTemporalFragmentShader)
+				SHADER_PARAMETER_TEXTURE(CurrentCloud);
+				SHADER_PARAMETER_TEXTURE(PreviousCloud);
+				SHADER_PARAMETER_SAMPLER(HistorySampler);
+				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Params);
+			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudTemporalFragmentShader, FGlobalShader, "/Engine/VolumetricCloudTemporal", EShaderFrequency::Fragment, "FragmentMain");
 		};
 
 		class FCloudCompositeFragmentShader final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FCloudCompositeFragmentShader)
-				DURIN_SHADER_PARAMETER_TEXTURE(SceneColorTexture);
-				DURIN_SHADER_PARAMETER_TEXTURE(CloudTexture);
-				DURIN_SHADER_PARAMETER_TEXTURE(SceneDepthTexture);
-				DURIN_SHADER_PARAMETER_TEXTURE(DebugTexture);
-				DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Params);
-			DURIN_END_SHADER_PARAMETERS();
+			BEGIN_SHADER_PARAMETERS(FCloudCompositeFragmentShader)
+				SHADER_PARAMETER_TEXTURE(SceneColorTexture);
+				SHADER_PARAMETER_TEXTURE(CloudTexture);
+				SHADER_PARAMETER_TEXTURE(SceneDepthTexture);
+				SHADER_PARAMETER_TEXTURE(DebugTexture);
+				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Params);
+			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudCompositeFragmentShader, FGlobalShader, "/Engine/VolumetricCloudComposite", EShaderFrequency::Fragment, "FragmentMain");
 		};
 		class FCloudSceneColorCopyShader final : public FGlobalShader
 		{
 		public:
-			DURIN_BEGIN_SHADER_PARAMETERS(FCloudSceneColorCopyShader)
-				DURIN_SHADER_PARAMETER_TEXTURE(SceneColorTexture);
-			DURIN_END_SHADER_PARAMETERS();
+			BEGIN_SHADER_PARAMETERS(FCloudSceneColorCopyShader)
+				SHADER_PARAMETER_TEXTURE(SceneColorTexture);
+			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudSceneColorCopyShader, FGlobalShader, "/Engine/CloudSceneColorCopy", EShaderFrequency::Fragment, "FragmentMain");
 		};
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FCloudSceneColorCopyShader);

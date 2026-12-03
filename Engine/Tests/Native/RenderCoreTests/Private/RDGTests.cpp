@@ -520,8 +520,8 @@ namespace Durin
 		struct alignas(64) FGraphParameterLayoutFixture final
 		{
 			FRDGTextureParameter Input;
-			std::array<std::optional<FRDGBufferParameter>, 2> Buffers;
-			std::optional<FRDGColorAttachmentParameter> Color;
+			std::array<FRDGBufferParameter, 2> Buffers;
+			FRDGColorAttachmentParameter Color;
 			FRDGDepthStencilAttachmentParameter Depth;
 			FRDGManagedTextureParameter Managed;
 			FNestedGraphParameters Nested;
@@ -775,12 +775,12 @@ namespace Durin
 
 		struct FAllGraphUseParameters final
 		{
-			std::array<std::optional<FRDGTextureParameter>, 2> Inputs;
+			std::array<FRDGTextureParameter, 2> Inputs;
 			FRDGBufferParameter Buffer;
 			FRDGColorAttachmentParameter Color;
 			FRDGDepthStencilAttachmentParameter Depth;
 			FRDGColorAttachmentParameter ManagedColor;
-			std::optional<FRDGDepthStencilAttachmentParameter> ManagedDepth;
+			FRDGDepthStencilAttachmentParameter ManagedDepth;
 			FRDGManagedTextureParameter ManagedTexture;
 			FNestedGraphParameters Nested;
 
@@ -905,7 +905,7 @@ namespace Durin
 
 		struct FComposedTextureArrayParameters final
 		{
-			std::array<std::optional<FRDGTextureParameter>, 2> Textures;
+			std::array<FRDGTextureParameter, 2> Textures;
 
 			static auto GetRDGParametersMetadata()
 				-> const FRDGParametersMetadata*
@@ -1289,8 +1289,8 @@ namespace Durin
 				++Calls;
 			});
 		// The resolver and lazy diagnostics consume the submission snapshot, even
-		// if an escaped mutable pointer changes the original optional payload.
-		Payload->Color.reset();
+		// if an escaped mutable pointer changes the original attachment field.
+		Payload->Color = {};
 		const auto Result = Builder.Execute(GetCommandList());
 		ASSERT_TRUE(Result.has_value()) << ToString(Result.error());
 		EXPECT_EQ(Calls, 1u);
@@ -1347,10 +1347,10 @@ namespace Durin
 			const auto Handle = CreateTestTexture(Builder, "Dead", MakeGraphTexture("Dead", 2));
 			auto Parameters = Builder.AllocParameters<FRuntimeAttachmentParameters>();
 			Parameters->Color = FRDGColorAttachmentBinding{Handle, WholeColor(), ERHIRenderTargetLoadAction::Clear};
-			if (Case == 0) Parameters->Color->Range.NumMips = 2;
-			if (Case == 1) Parameters->Color->LoadAction = static_cast<ERHIRenderTargetLoadAction>(255);
-			if (Case == 2) Parameters->Color->Access = ERHIAccess::GraphicsShaderRead;
-			if (Case == 3) Parameters->Color->StoreAction = static_cast<ERHIRenderTargetStoreAction>(255);
+			if (Case == 0) Parameters->Color.Range.NumMips = 2;
+			if (Case == 1) Parameters->Color.LoadAction = static_cast<ERHIRenderTargetLoadAction>(255);
+			if (Case == 2) Parameters->Color.Access = ERHIAccess::GraphicsShaderRead;
+			if (Case == 3) Parameters->Color.StoreAction = static_cast<ERHIRenderTargetStoreAction>(255);
 			FRDGBuilderTestAccessor::AddPass(Builder, "Dead", ERDGPassType::Graphics, std::move(Parameters));
 			const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 			ASSERT_FALSE(Result.has_value());
@@ -1375,7 +1375,7 @@ namespace Durin
 			Parameters->Depth = FRDGDepthStencilAttachmentBinding{Handle, {Aspect, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Load};
 			Builder.AddPass("Depth", ERDGPassType::Graphics, std::move(Parameters),
 				[](FRHICommandListImmediate&, const FRuntimeAttachmentParameters& Values, const FRDGParameterResolver& Resolver) {
-					const auto Attachment = Resolver.GetDepthStencilAttachment(*Values.Depth);
+					const auto Attachment = Resolver.GetDepthStencilAttachment(Values.Depth);
 					EXPECT_EQ(Attachment.Access, ERHIAccess::DepthStencilReadWrite);
 					EXPECT_EQ(Attachment.LoadAction, ERHIRenderTargetLoadAction::Load);
 					const auto Native = MakeRDGNativeAttachmentBinding(Attachment);
@@ -1571,9 +1571,7 @@ namespace Durin
 				[&](FRHICommandListImmediate&, const FInstanceAccessParameters& Values, const FRDGParameterResolver& Resolver) {
 					EXPECT_EQ(Resolver.GetTexture(Values.Textures[0]), nullptr);
 					EXPECT_EQ(Resolver.GetTexture(Values.Textures[1]), Texture.GetReference());
-					EXPECT_EQ(Resolver.GetTexture(*Values.Textures[1]), Texture.GetReference());
 					EXPECT_EQ(Resolver.GetBuffer(Values.Buffer), Buffer.GetReference());
-					EXPECT_EQ(Resolver.GetBuffer(*Values.Buffer), Buffer.GetReference());
 					++Calls;
 				});
 			const auto Result = Builder.Execute(GetCommandList());
@@ -1601,10 +1599,10 @@ namespace Durin
 		auto* Payload = &Parameters.Get();
 		FRDGBuilderTestAccessor::AddPass(Builder, "Frozen", ERDGPassType::Compute, std::move(Parameters));
 		// Change all runtime authority before compilation, not just after Capture.
-		Payload->Inputs[1].Textures[1]->Access = ERHIAccess::None;
-		Payload->Inputs[1].Textures[1]->Range.FirstMip = 99;
+		Payload->Inputs[1].Textures[1].Access = ERHIAccess::None;
+		Payload->Inputs[1].Textures[1].Range.FirstMip = 99;
 		Payload->Inputs[0].Textures[0] = Payload->Inputs[1].Textures[1];
-		Payload->Inputs[1].Textures[1].reset();
+		Payload->Inputs[1].Textures[1] = {};
 		const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 		ASSERT_TRUE(Result.has_value()) << ToString(Result.error());
 		const auto& Capture = Builder.Capture();
@@ -2551,9 +2549,9 @@ namespace Durin
 		EXPECT_STREQ(Metadata->Members[5].Name, "Nested");
 		EXPECT_EQ(Metadata->Members[1].ArraySize, 2u);
 		EXPECT_EQ(Metadata->Members[1].ElementSize,
-			sizeof(std::optional<FRDGBufferParameter>));
-		EXPECT_TRUE(Metadata->Members[1].bOptional);
-		EXPECT_TRUE(Metadata->Members[2].bOptional);
+			sizeof(FRDGBufferParameter));
+		EXPECT_FALSE(Metadata->Members[1].bOptional);
+		EXPECT_FALSE(Metadata->Members[2].bOptional);
 		EXPECT_EQ(Metadata->Members[2].LoadAction,
 			ERHIRenderTargetLoadAction::Clear);
 		EXPECT_TRUE(Metadata->Members[2].bPassManagedTransition);
@@ -2588,8 +2586,8 @@ namespace Durin
 				const FRDGParameterResolver& Resolver) {
 				const auto ShaderParameters = Resolver.GetShaderParameters(Values);
 				EXPECT_EQ(ShaderParameters.GetData(), &Values);
-				EXPECT_EQ(Resolver.GetTexture(*Values.Textures[0]), TextureA.GetReference());
-				EXPECT_EQ(Resolver.GetTexture(*Values.Textures[1]), TextureB.GetReference());
+				EXPECT_EQ(Resolver.GetTexture(Values.Textures[0]), TextureA.GetReference());
+				EXPECT_EQ(Resolver.GetTexture(Values.Textures[1]), TextureB.GetReference());
 				bExecuted = true;
 			});
 
@@ -2662,7 +2660,7 @@ namespace Durin
 	}
 
 	TEST_F(FRDGTests,
-		ComposedShaderSubmissionRejectsUnavailableRequiredOptional)
+		ComposedShaderSubmissionRejectsMissingReflectedResource)
 	{
 		FRDGBuilder Builder;
 		auto Parameters = Builder.AllocParameters<
@@ -2771,16 +2769,16 @@ namespace Durin
 		const auto TokenHandle = Builder.CreateToken("ParameterToken");
 		Parameters->Input = {TextureHandle,
 			{ERHITextureAspect::Color, 1, 1, 0, 1}};
-		Parameters->Buffers[0] = std::nullopt;
+		Parameters->Buffers[0] = {};
 		Parameters->Color = FRDGColorAttachmentParameter{
 			TextureHandle, WholeColor(2)};
 		Parameters->Nested.Completion = {TokenHandle};
 
 		EXPECT_EQ(Parameters->Input.Texture, TextureHandle);
 		EXPECT_EQ(Parameters->Input.Range.FirstMip, 1u);
-		EXPECT_FALSE(Parameters->Buffers[0].has_value());
-		ASSERT_TRUE(Parameters->Color.has_value());
-		EXPECT_EQ(Parameters->Color->Range.NumMips, 2u);
+		EXPECT_FALSE(Parameters->Buffers[0].Buffer);
+		ASSERT_TRUE(Parameters->Color.Texture);
+		EXPECT_EQ(Parameters->Color.Range.NumMips, 2u);
 		EXPECT_EQ(Parameters->Nested.Completion.Token, TokenHandle);
 	}
 
@@ -3440,7 +3438,7 @@ namespace Durin
 				auto Parameters = Builder.AllocParameters<FAllGraphUseParameters>();
 				Parameters->Inputs[0] = FRDGTextureParameter{
 					Input, WholeColor()};
-				Parameters->Inputs[1] = std::nullopt;
+				Parameters->Inputs[1] = {};
 				Parameters->Buffer = {BufferHandle, 32, 128};
 				Parameters->Color = {Color, WholeColor()};
 				Parameters->Depth = {Depth,
@@ -3779,8 +3777,8 @@ namespace Durin
 		const auto Completion = Builder.CreateToken("Completion");
 		auto Parameters = Builder.AllocParameters<FGraphParameterLayoutFixture>();
 		Parameters->Input = {Input, WholeColor()};
-		Parameters->Buffers[0] = std::nullopt;
-		Parameters->Buffers[1] = std::nullopt;
+		Parameters->Buffers[0] = {};
+		Parameters->Buffers[1] = {};
 		Parameters->Color = {Color, WholeColor()};
 		Parameters->Depth = {Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
 		Parameters->Managed = {Managed, WholeColor()};
@@ -3814,7 +3812,7 @@ namespace Durin
 		EXPECT_EQ(CallbackCount, 1u);
 	}
 
-	TEST_F(FRDGTests, ParameterResolverAuthorizesOptionalObjectAndContainedValue)
+	TEST_F(FRDGTests, ParameterResolverSkipsEmptyResource)
 	{
 		auto Texture = MakeGraphTexture("Optional", 2);
 		FRDGBuilder Builder;
@@ -3824,17 +3822,14 @@ namespace Durin
 			Builder.AllocParameters<FComposedTextureArrayParameters>();
 		Parameters->Textures[0] = FRDGTextureParameter{Handle,
 			{ERHITextureAspect::Color, 0, 1, 0, 1}};
-		Parameters->Textures[1] = FRDGTextureParameter{Handle,
-			{ERHITextureAspect::Color, 1, 1, 0, 1}};
-		Builder.AddPass("OptionalAliases", ERDGPassType::Graphics,
+		Builder.AddPass("NullableResource", ERDGPassType::Graphics,
 			std::move(Parameters),
 			[&](FRHICommandListImmediate&,
 				const FComposedTextureArrayParameters& Values,
 				const FRDGParameterResolver& Resolver) {
 				EXPECT_EQ(Resolver.GetTexture(Values.Textures[0]),
 					Texture.GetReference());
-				EXPECT_EQ(Resolver.GetTexture(*Values.Textures[1]),
-					Texture.GetReference());
+				EXPECT_EQ(Resolver.GetTexture(Values.Textures[1]), nullptr);
 			});
 
 		const auto Result = Builder.Execute(GetCommandList());
@@ -3917,7 +3912,7 @@ namespace Durin
 			{ERHITextureAspect::Color, 0, 1, 0, 1}}, {Handle,
 			{ERHITextureAspect::Color, 1, 1, 0, 1}}}};
 		const FRDGTextureParameter Copied = Parameters->Textures[0];
-		const std::optional<FRDGTextureParameter> ForeignOptional;
+		const FRDGTextureParameter ForeignOptional;
 		Builder.AddPass("Copied", ERDGPassType::Graphics,
 			std::move(Parameters),
 			[&](FRHICommandListImmediate&, const FTwoTextureGraphParameters&,
@@ -3929,8 +3924,7 @@ namespace Durin
 		EXPECT_DEATH(static_cast<void>(Builder.Execute(GetCommandList())),
 			"not declared by the executing pass parameters");
 
-		// An empty optional is nullable only when that exact optional object is a
-		// declared field; a foreign empty optional remains an invalid capability.
+		// Only a declared nullable field can resolve an empty handle.
 		FRDGBuilder OptionalBuilder;
 		const auto OptionalHandle = OptionalBuilder.RegisterExternalTexture(Texture, "Declared", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 		auto OptionalParameters =
@@ -6759,7 +6753,7 @@ namespace Durin
 			EXPECT_FALSE(FRDGBuilderTestAccessor::HasDiagnostics(Builder));
 			// Mutating the payload after submission cannot change the declared capabilities.
 			Payload->Textures[0] = Payload->Textures[1];
-			Payload->Textures[1].reset();
+			Payload->Textures[1] = {};
 			Capture = Builder.Capture();
 			EXPECT_TRUE(FRDGBuilderTestAccessor::HasDiagnostics(Builder));
 			EXPECT_EQ(Capture.Dump, Builder.Dump());
@@ -7391,7 +7385,7 @@ namespace Durin
 				FComposedTextureArrayParameters>();
 			Parameters->Textures[0] = FRDGTextureParameter{
 				Input, WholeColor()};
-			Parameters->Textures[1] = std::nullopt;
+			Parameters->Textures[1] = {};
 			const auto Pass = FRDGBuilderTestAccessor::AddPass(Builder, "Consume",
 				ERDGPassType::Graphics, std::move(Parameters));
 			Builder.MarkPassRoot(Pass, "publish");

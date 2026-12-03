@@ -36,16 +36,15 @@ namespace Durin
 			-> FGBufferPassResult;
 	}
 
-	DURIN_DEFINE_RDG_PARAMETERS(FGBufferPassParameters)
+	DEFINE_RDG_PARAMETERS(FGBufferPassParameters)
 
-	#define DURIN_GBUFFER_CAPTURE_FIELDS(Field) \
-		Field(Colors, (std::array<FRDGTextureParameter, 3>), MakeRDGTextureReadMetadata) \
-		Field(SceneColor, (FRDGTextureParameter), MakeRDGTextureReadMetadata) \
-		Field(Depth, (FRDGTextureParameter), MakeRDGTextureReadMetadata) \
-		Field(ModelData, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata)
-	DURIN_DECLARE_RDG_PARAMETERS(FGBufferCaptureParameters, , DURIN_GBUFFER_CAPTURE_FIELDS);
-	#undef DURIN_GBUFFER_CAPTURE_FIELDS
-	DURIN_DEFINE_RDG_PARAMETERS(FGBufferCaptureParameters)
+	BEGIN_RDG_PARAMETERS(FGBufferCaptureParameters)
+		RDG_PARAMETER_FIELD(Colors, (std::array<FRDGTextureParameter, 3>), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(SceneColor, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(Depth, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(ModelData, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+	END_RDG_PARAMETERS();
+	DEFINE_RDG_PARAMETERS(FGBufferCaptureParameters)
 
 	auto CreateGBufferTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent, EGBufferLayout Layout) -> FGBufferTextureHandles
 	{
@@ -154,7 +153,7 @@ namespace Durin
 				const auto Depth = Resolver.GetDepthStencilAttachment(PassParameters.Depth);
 				FRHIRenderPassInfo Native{};
 				auto& Layout = Native.RenderTargetLayout;
-				Layout.NumColorRenderTargets = PassParameters.Colors[4] ? 5 : 4;
+				Layout.NumColorRenderTargets = PassParameters.Colors[4].Texture ? 5 : 4;
 				for (uint32 Index = 0; Index < Layout.NumColorRenderTargets; ++Index)
 				{
 					const auto Attachment = Resolver.GetColorAttachment(PassParameters.Colors[Index]);
@@ -180,7 +179,7 @@ namespace Durin
 			});
 		if (bHasGPUCandidates && bObserveVisibility)
 			Inputs.Telemetry.View.GBuffer.GPUCullingVisibility = Inputs.MeshDrawCommandStats.QueueDrawRDGIndirectArgsReadback(
-				Graph, {RendererPrivate::EMeshPipelinePass::GBuffer}, *DrawParams.DrawIndirectArgsBuffer,
+				Graph, {RendererPrivate::EMeshPipelinePass::GBuffer}, DrawParams.DrawIndirectArgsBuffer,
 				static_cast<uint32>(GPUCullingPlan->GetCandidates().size()), GPUCullingPlan->GetArguments(), GBufferCompletion,
 				[Plan = MeshPass.GetInstanceCullingContext()->shared_from_this()](const FGBufferPassResult& Result) {
 					return Plan->IsCullingDispatched() && Result.IsComplete();

@@ -16,17 +16,17 @@
 
 namespace Durin
 {
-	DURIN_DEFINE_RDG_PARAMETERS(FPostProcessPassResources)
-	DURIN_DEFINE_RDG_PARAMETERS(FPostProcessPassParameters)
+	DEFINE_RDG_PARAMETERS(FPostProcessPassResources)
+	DEFINE_RDG_PARAMETERS(FPostProcessPassParameters)
 
 	namespace
 	{
-		#define MATERIAL_EFFECT_FIELDS(Field) \
-			Field(Scene, (FMaterialSceneTexturePassParameters), MakeRDGNestedFieldMetadata) \
-			Field(Output, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata) \
-			Field(Input, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
-		DURIN_DECLARE_RDG_PARAMETERS(FMaterialEffectParameters, , MATERIAL_EFFECT_FIELDS);
-		DURIN_DEFINE_RDG_PARAMETERS(FMaterialEffectParameters)
+		BEGIN_RDG_PARAMETERS(FMaterialEffectParameters)
+			RDG_PARAMETER_FIELD(Scene, (FMaterialSceneTexturePassParameters), MakeRDGNestedFieldMetadata)
+			RDG_PARAMETER_FIELD(Output, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
+			RDG_PARAMETER_FIELD(Input, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
+		END_RDG_PARAMETERS();
+		DEFINE_RDG_PARAMETERS(FMaterialEffectParameters)
 		#undef MATERIAL_EFFECT_FIELDS
 
 		auto AddPostProcessMaterialPass(FRDGBuilder& Graph, FPostProcessRenderer& Renderer,
@@ -141,10 +141,10 @@ namespace Durin
 	{
 		const auto& Resources = Pass.Resources;
 		auto* SceneColor = Resolver.GetTexture(Resources.SceneColor);
-		if (Resources.BasePassDebug)
+		if (Resources.BasePassDebug.Texture)
 		{
 			const auto* Debug = Resolver.ReadValue(Pass.BasePassDebugCompletion);
-			if (Debug && Debug->IsComplete() && Resources.BasePassDebug)
+			if (Debug && Debug->IsComplete() && Resources.BasePassDebug.Texture)
 			{
 				SceneColor = Resolver.GetTexture(Resources.BasePassDebug);
 				++Telemetry.View.GBuffer.GBufferDebugViews;
@@ -153,9 +153,9 @@ namespace Durin
 				++Telemetry.View.GBuffer.GBufferDebugFailures;
 		}
 
-		auto* PostProcessInput = Pass.MaterialColor ? Resolver.GetTexture(Pass.MaterialColor) : SceneColor;
+		auto* PostProcessInput = Pass.MaterialColor.Texture ? Resolver.GetTexture(Pass.MaterialColor) : SceneColor;
 
-		if (Resources.GBufferDebug)
+		if (Resources.GBufferDebug.Texture)
 		{
 			const auto* Debug = Resolver.ReadValue(Pass.GBufferDebugCompletion);
 			if (Debug && Debug->IsComplete())
@@ -167,7 +167,7 @@ namespace Durin
 				++Telemetry.View.GBuffer.GBufferDebugFailures;
 		}
 		else if (const auto* Deferred = Resolver.ReadValue(Pass.DeferredLighting);
-			Deferred && Deferred->bOutputValid && Resources.IsolatedDeferred)
+			Deferred && Deferred->bOutputValid && Resources.IsolatedDeferred.Texture)
 		{
 			PostProcessInput = Resolver.GetTexture(Resources.IsolatedDeferred);
 		}

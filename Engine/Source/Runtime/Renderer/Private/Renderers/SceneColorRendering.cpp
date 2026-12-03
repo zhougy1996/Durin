@@ -12,8 +12,8 @@
 
 namespace Durin
 {
-	DURIN_DEFINE_RDG_PARAMETERS(FSceneColorPassResources)
-	DURIN_DEFINE_RDG_PARAMETERS(FSceneColorPassParameters)
+	DEFINE_RDG_PARAMETERS(FSceneColorPassResources)
+	DEFINE_RDG_PARAMETERS(FSceneColorPassParameters)
 
 	namespace
 	{

@@ -23,9 +23,9 @@ namespace Durin
 	class FSimpleLineFragmentShader : public FGlobalShader
 	{
 	public:
-		DURIN_BEGIN_SHADER_PARAMETERS(FSimpleLineFragmentShader)
-			DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Style);
-		DURIN_END_SHADER_PARAMETERS();
+		BEGIN_SHADER_PARAMETERS(FSimpleLineFragmentShader)
+			SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Style);
+		END_SHADER_PARAMETERS();
 
 		DURIN_DECLARE_GLOBAL_SHADER(FSimpleLineFragmentShader, FGlobalShader,
 			"/Engine/Gizmo", EShaderFrequency::Fragment, "LineFragmentMain");
@@ -41,11 +41,11 @@ namespace Durin
 	class FSimpleSpriteFragmentShader : public FGlobalShader
 	{
 	public:
-		DURIN_BEGIN_SHADER_PARAMETERS(FSimpleSpriteFragmentShader)
-			DURIN_SHADER_PARAMETER_TEXTURE(Atlas);
-			DURIN_SHADER_PARAMETER_SAMPLER(AtlasSampler);
-			DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(IconStyle);
-		DURIN_END_SHADER_PARAMETERS();
+		BEGIN_SHADER_PARAMETERS(FSimpleSpriteFragmentShader)
+			SHADER_PARAMETER_TEXTURE(Atlas);
+			SHADER_PARAMETER_SAMPLER(AtlasSampler);
+			SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(IconStyle);
+		END_SHADER_PARAMETERS();
 
 		DURIN_DECLARE_GLOBAL_SHADER(FSimpleSpriteFragmentShader, FGlobalShader,
 			"/Engine/Gizmo", EShaderFrequency::Fragment, "IconFragmentMain");

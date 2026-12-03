@@ -18,9 +18,9 @@ namespace Durin
 	class FGizmoVertexShader : public FGlobalShader
 	{
 	public:
-		DURIN_BEGIN_SHADER_PARAMETERS(FGizmoVertexShader)
-			DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Transform);
-		DURIN_END_SHADER_PARAMETERS();
+		BEGIN_SHADER_PARAMETERS(FGizmoVertexShader)
+			SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Transform);
+		END_SHADER_PARAMETERS();
 
 		DURIN_DECLARE_GLOBAL_SHADER(
 			FGizmoVertexShader,

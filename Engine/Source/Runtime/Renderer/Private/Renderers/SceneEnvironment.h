@@ -11,9 +11,9 @@ namespace Durin
 
 	struct FSceneEnvironmentInputs final
 	{
-		std::optional<FRDGTextureParameter> Irradiance;
-		std::optional<FRDGTextureParameter> Prefiltered;
-		std::optional<FRDGTextureParameter> BrdfLut;
+		FRDGTextureParameter Irradiance;
+		FRDGTextureParameter Prefiltered;
+		FRDGTextureParameter BrdfLut;
 		FRHISampler* Sampler = nullptr;
 	};
 

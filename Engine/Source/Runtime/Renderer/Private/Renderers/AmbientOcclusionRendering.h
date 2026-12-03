@@ -34,10 +34,10 @@ namespace Durin
 	struct FAmbientOcclusionLightingTextures;
 	struct FAmbientOcclusionLightingParameters final
 	{
-		std::optional<FRDGTextureParameter> Filtered;
-		std::optional<FRDGTextureParameter> RawDiagnostic;
-		std::optional<FRDGTextureParameter> Resolved;
-		std::optional<FRDGTextureParameter> Selector;
+		FRDGTextureParameter Filtered;
+		FRDGTextureParameter RawDiagnostic;
+		FRDGTextureParameter Resolved;
+		FRDGTextureParameter Selector;
 
 		static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
 		auto Resolve(const FRDGParameterResolver& Resolver, const FGroundTruthAmbientOcclusionPassResult& Result,

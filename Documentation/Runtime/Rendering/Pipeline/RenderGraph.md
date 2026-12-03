@@ -262,9 +262,22 @@ The reference expires with the builder; callers copy only data needed beyond it.
 object in builder-owned aligned storage. The metadata for `T` owns its stable
 structure name, size, alignment, and ordered member descriptions. Supported
 members are texture, buffer, token, typed-value read/write, color attachment,
-depth/stencil attachment, and managed-texture wrappers; a member may be a fixed array, an
-`std::optional` wrapper, or a nested registered parameter structure. A CPU-only
+depth/stencil attachment, and managed-texture wrappers. Members may also be
+fixed arrays or nested registered parameter structures. A default-constructed
+texture, buffer, view, or attachment handle omits that resource use. Typed-value
+fields may use `std::optional`. A CPU-only
 member declared with `MakeRDGOpaqueMemberMetadata` participates in coverage only.
+Declare fields with BEGIN and END macros so the C++ member and its metadata use
+the same field declaration. Put each field invocation on its own line.
+The owning translation unit defines the metadata accessor.
+
+```cpp
+BEGIN_RDG_PARAMETERS(FSceneReadParameters)
+    RDG_PARAMETER_FIELD(SceneColor, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+END_RDG_PARAMETERS();
+DEFINE_RDG_PARAMETERS(FSceneReadParameters)
+```
+
 Static wrappers store graph-local handles and exact runtime ranges; their metadata
 stores invariant use, access, discard, attachment actions, managed-transition,
 and result-access intent.
@@ -310,7 +323,7 @@ therefore reported but not coverage-verified. CPU-only members are declared with
 dependency or transition, and remain plain fields of the submitted object.
 
 The parameterized `AddPass` consumes the mutable reference, freezes the
-allocation, and scans the layout elements once to lower engaged fields into
+allocation, and scans the layout elements once to lower present fields into
 the canonical compiler use model. Submission is atomic: malformed
 metadata, a foreign allocation or handle, an invalid range or access/domain
 combination, incompatible overlapping fields, or a reused reference publishes neither a
@@ -330,15 +343,14 @@ A parameterized callback receives the const submitted object and a non-copyable
 `FRDGParameterResolver`. The resolver accepts only the exact wrapper or
 optional-member address declared by that pass and returns typed texture,
 buffer, color-attachment, or depth/stencil-attachment views. Raw handles,
-copied wrappers, wrong-kind fields, foreign optionals, and fields from another
-pass are authoring failures. A disengaged optional resolves to absence only
-when that exact optional is a declared member. Cull or incomplete retained
-backing prevents the callback from running.
+copied wrappers, wrong-kind fields, and fields from another pass are authoring
+failures. An empty handle resolves to absence in an authorized resource field.
+Cull or incomplete retained backing prevents the callback from running.
 
 Resolver authorization normalizes the requested address against the immutable
 parameter root and searches the layout's offset index. Submission records only
-one compact alias for each engaged optional so both the optional object and its
-contained wrapper remain valid call forms even when their addresses differ.
+one compact alias for each engaged optional typed-value field so both the
+optional object and its contained wrapper remain valid call forms.
 No resolver call recursively interprets parameter metadata.
 
 Each lowered use owns a deterministic parameter path such as
@@ -402,7 +414,7 @@ A texture or buffer parameter member may additionally declare one reflected
 shader binding role with
 `WithRDGShaderBinding`. That annotation names
 the binding and its `Texture`, `StorageImage`, or `StorageBuffer` type on the
-same member that owns graph use, access, range, optionality, and array extent.
+same member that owns graph use, access, range, and array extent.
 It never appends a hidden graph use: graph lowering remains authoritative for
 dependencies and transitions, while cached shader reflection remains
 authoritative for set, binding, and descriptor-array coordinates.
@@ -421,9 +433,10 @@ the annotation cannot widen the submitted access. Static decoration errors are
 metadata errors; instance access errors are normalized declaration errors with
 the pass and field path.
 
-Fixed arrays bind in element order and must match reflection extent. A
-disengaged optional is legal when the selected shader does not reflect its
-binding, but fails before RHI recording when active reflection requires it.
+Fixed arrays bind in element order and must match reflection extent. The
+selected shader may omit a graph binding from reflection. Each reflected graph
+binding requires a populated resource for every element at submission, with
+missing resources rejected before RHI recording.
 Missing graph authority, copied or foreign owner objects, duplicate aliases,
 wrong binding type, wrong pass domain, missing backing, or an incomplete array
 also fail before an affected parameter command, draw, or dispatch. Attachments,

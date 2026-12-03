@@ -13,9 +13,9 @@ namespace Durin
 	class FMaterialSceneTextureParameterOwner
 	{
 	public:
-		DURIN_BEGIN_SHADER_PARAMETERS(FMaterialSceneTextureParameterOwner)
+		BEGIN_SHADER_PARAMETERS(FMaterialSceneTextureParameterOwner)
 #include "Material/SceneTexturesParameters.inl"
-		DURIN_END_SHADER_PARAMETERS();
+		END_SHADER_PARAMETERS();
 		static auto GetParametersMetadata() -> const FShaderParametersMetadata*
 		{ return GetShaderParametersMetadataOrNull<FMaterialSceneTextureParameterOwner>(); }
 	};
@@ -38,8 +38,8 @@ namespace Durin
 	};
 	struct FMaterialSceneTexturePassParameters
 	{
-		std::optional<FRDGTextureParameter> PostProcessInput0;
-		std::optional<FRDGTextureParameter> SceneDepth;
+		FRDGTextureParameter PostProcessInput0;
+		FRDGTextureParameter SceneDepth;
 		FMaterialSceneTextureUniform Uniform;
 		static RENDERER_API auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
 	};

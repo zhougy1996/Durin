@@ -17,25 +17,23 @@ namespace Durin
 	struct FPreparedPostProcess;
 	struct FSceneRenderTelemetry;
 
-	#define DURIN_POST_PROCESS_RESOURCES(Field) \
-		Field(Output, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata) \
-		Field(SceneColor, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(GBufferDebug, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(IsolatedDeferred, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(BasePassDebug, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(Bloom, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata)
-	DURIN_DECLARE_RDG_PARAMETERS(FPostProcessPassResources, RENDERER_API, DURIN_POST_PROCESS_RESOURCES);
-	#undef DURIN_POST_PROCESS_RESOURCES
+	BEGIN_RDG_PARAMETERS(FPostProcessPassResources, RENDERER_API)
+		RDG_PARAMETER_FIELD(Output, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
+		RDG_PARAMETER_FIELD(SceneColor, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(GBufferDebug, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(IsolatedDeferred, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(BasePassDebug, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(Bloom, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+	END_RDG_PARAMETERS();
 
-	#define DURIN_POST_PROCESS_PARAMETERS(Field) \
-		Field(OutputReady, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata) \
-		Field(DeferredLighting, (std::optional<TRDGValueRead<FIsolatedDeferredPassResult>>), MakeRDGValueFieldMetadata) \
-		Field(BasePassDebugCompletion, (std::optional<TRDGValueRead<FGBufferPassResult>>), MakeRDGValueFieldMetadata) \
-		Field(GBufferDebugCompletion, (std::optional<TRDGValueRead<FGBufferPassResult>>), MakeRDGValueFieldMetadata) \
-		Field(MaterialColor, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(Resources, (FPostProcessPassResources), MakeRDGNestedFieldMetadata)
-	DURIN_DECLARE_RDG_PARAMETERS(FPostProcessPassParameters, RENDERER_API, DURIN_POST_PROCESS_PARAMETERS);
-	#undef DURIN_POST_PROCESS_PARAMETERS
+	BEGIN_RDG_PARAMETERS(FPostProcessPassParameters, RENDERER_API)
+		RDG_PARAMETER_FIELD(OutputReady, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(DeferredLighting, (std::optional<TRDGValueRead<FIsolatedDeferredPassResult>>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(BasePassDebugCompletion, (std::optional<TRDGValueRead<FGBufferPassResult>>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(GBufferDebugCompletion, (std::optional<TRDGValueRead<FGBufferPassResult>>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(MaterialColor, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(Resources, (FPostProcessPassResources), MakeRDGNestedFieldMetadata)
+	END_RDG_PARAMETERS();
 
 	struct FPostProcessFeatureInputs final
 	{

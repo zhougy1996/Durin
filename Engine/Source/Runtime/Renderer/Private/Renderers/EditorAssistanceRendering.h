@@ -20,17 +20,15 @@ namespace Durin
 			Depth.LoadAction, Depth.StoreAction, Depth.FinalAccess);
 	}
 
-	#define DURIN_EDITOR_ASSISTANCE_PASS_RESOURCES(Field) \
-		Field(EditorOutput, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata) \
-		Field(EditorDepth, (std::optional<FRDGDepthStencilAttachmentParameter>), MakeEditorAssistanceDepthMetadata)
-	DURIN_DECLARE_RDG_PARAMETERS(FEditorAssistancePassResources, RENDERER_API, DURIN_EDITOR_ASSISTANCE_PASS_RESOURCES);
-	#undef DURIN_EDITOR_ASSISTANCE_PASS_RESOURCES
+	BEGIN_RDG_PARAMETERS(FEditorAssistancePassResources, RENDERER_API)
+		RDG_PARAMETER_FIELD(EditorOutput, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
+		RDG_PARAMETER_FIELD(EditorDepth, (FRDGDepthStencilAttachmentParameter), MakeEditorAssistanceDepthMetadata)
+	END_RDG_PARAMETERS();
 
-	#define DURIN_EDITOR_ASSISTANCE_PASS_PARAMETERS(Field) \
-		Field(OutputReady, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata) \
-		Field(Resources, (FEditorAssistancePassResources), MakeRDGNestedFieldMetadata)
-	DURIN_DECLARE_RDG_PARAMETERS(FEditorAssistancePassParameters, RENDERER_API, DURIN_EDITOR_ASSISTANCE_PASS_PARAMETERS);
-	#undef DURIN_EDITOR_ASSISTANCE_PASS_PARAMETERS
+	BEGIN_RDG_PARAMETERS(FEditorAssistancePassParameters, RENDERER_API)
+		RDG_PARAMETER_FIELD(OutputReady, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(Resources, (FEditorAssistancePassResources), MakeRDGNestedFieldMetadata)
+	END_RDG_PARAMETERS();
 
 	struct FEditorAssistanceFeatureInputs final
 	{

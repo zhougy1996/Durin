@@ -423,10 +423,10 @@ TEST(FRendererSceneContractTests, DeferredLightingResolvesDeclaredAliasesAndFail
 				{White, Textures[5].GetReference()}, {}, {ShadowArray, Textures[6].GetReference()},
 				{.Irradiance = FRDGTextureParameter{Cube, ColorRange}, .Prefiltered = FRDGTextureParameter{Cube, ColorRange},
 				 .BrdfLut = FRDGTextureParameter{Black, ColorRange}});
-			EXPECT_FALSE(PassTextures.DirectionalShadow);
-			ASSERT_TRUE(PassTextures.EnvironmentIrradiance);
-			EXPECT_EQ(PassTextures.EnvironmentIrradiance->Texture, Cube);
-			EXPECT_FALSE(PassTextures.EnvironmentPrefiltered);
+			EXPECT_FALSE(PassTextures.DirectionalShadow.Texture);
+			ASSERT_TRUE(PassTextures.EnvironmentIrradiance.Texture);
+			EXPECT_EQ(PassTextures.EnvironmentIrradiance.Texture, Cube);
+			EXPECT_FALSE(PassTextures.EnvironmentPrefiltered.Texture);
 			const auto Shadow = Graph.CreateValue<FDirectionalShadowPassResult>("Shadow", "directional-shadow-result");
 			const auto GBuffer = Graph.CreateValue<FGBufferPassResult>("GBuffer", "gbuffer-result");
 			const auto Ambient = Graph.CreateValue<FGroundTruthAmbientOcclusionPassResult>("Ambient", "ambient-occlusion-result");
@@ -705,8 +705,8 @@ TEST(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneRead
 		// Two distinct dynamic runs remain; the third aliases the direct IDs.
 		Cascade.DynamicInstanceIdsBuffer = FRDGBufferParameter{Buffers[Index < 2 ? 4 + Index : 3], 0, 64};
 	}
-	EXPECT_TRUE(Resources.InstanceCulling[1].Scene.GPUScenePrimitiveSceneData);
-	EXPECT_TRUE(Resources.InstanceCulling[2].DynamicInstanceIdsBuffer);
+	EXPECT_TRUE(Resources.InstanceCulling[1].Scene.GPUScenePrimitiveSceneData.Buffer);
+	EXPECT_TRUE(Resources.InstanceCulling[2].DynamicInstanceIdsBuffer.Buffer);
 	for (size_t Index = 0; Index < Resources.InstanceCulling.size(); ++Index)
 		EXPECT_EQ(Resources.InstanceCulling[Index].Scene.GPUSceneNumAllocatedPrimitives, 10u + Index);
 	// The same resource must still be declared by every consuming logical pass.

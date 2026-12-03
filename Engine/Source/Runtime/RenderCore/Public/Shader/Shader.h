@@ -333,7 +333,7 @@ namespace Durin
 		const void* OrdinaryParameterData
 	) -> void;
 
-	#define DURIN_PRIVATE_SHADER_PARAMETER(MemberType, MemberName, BindingTypeValue, OptionalValue) \
+	#define PRIVATE_SHADER_PARAMETER(MemberType, MemberName, BindingTypeValue, OptionalValue) \
 		MemberType MemberName{}; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
@@ -343,7 +343,7 @@ namespace Durin
 			); \
 		}
 
-	#define DURIN_PRIVATE_SHADER_PARAMETER_ARRAY(MemberType, MemberName, ArrayCount, BindingTypeValue, OptionalValue) \
+	#define PRIVATE_SHADER_PARAMETER_ARRAY(MemberType, MemberName, ArrayCount, BindingTypeValue, OptionalValue) \
 		std::array<MemberType, ArrayCount> MemberName{}; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
@@ -353,7 +353,7 @@ namespace Durin
 			); \
 		}
 
-	#define DURIN_MATERIAL_PARAMETER(Owner, MemberName, SlangType, Reflected, Runtime, Optional, Usage) \
+	#define MATERIAL_PARAMETER(Owner, MemberName, SlangType, Reflected, Runtime, Optional, Usage) \
 		typename TShaderParameterCppType<ERHIBindingType::Runtime>::Type MemberName{}; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
@@ -363,7 +363,7 @@ namespace Durin
 			Member.Scope = EShaderParameterBindingScope::Usage; return Member; \
 		}
 
-	#define DURIN_BEGIN_SHADER_PARAMETERS(ShaderClass) \
+	#define BEGIN_SHADER_PARAMETERS(ShaderClass) \
 	private: \
 		using FShaderParametersOwner = ShaderClass; \
 		template<int Index> struct TShaderParameterTag {}; \
@@ -371,23 +371,23 @@ namespace Durin
 	public: \
 		struct FParameters {
 
-	#define DURIN_SHADER_PARAMETER_TEXTURE(MemberName) \
-		DURIN_PRIVATE_SHADER_PARAMETER(FRHITexture*, MemberName, ERHIBindingType::Texture, false)
+	#define SHADER_PARAMETER_TEXTURE(MemberName) \
+		PRIVATE_SHADER_PARAMETER(FRHITexture*, MemberName, ERHIBindingType::Texture, false)
 
-	#define DURIN_SHADER_PARAMETER_TEXTURE_OPTIONAL(MemberName) \
-		DURIN_PRIVATE_SHADER_PARAMETER(FRHITexture*, MemberName, ERHIBindingType::Texture, true)
+	#define SHADER_PARAMETER_TEXTURE_OPTIONAL(MemberName) \
+		PRIVATE_SHADER_PARAMETER(FRHITexture*, MemberName, ERHIBindingType::Texture, true)
 
-	#define DURIN_SHADER_PARAMETER_TEXTURE_ARRAY(MemberName, ArrayCount) \
-		DURIN_PRIVATE_SHADER_PARAMETER_ARRAY(FRHITexture*, MemberName, ArrayCount, ERHIBindingType::Texture, false)
+	#define SHADER_PARAMETER_TEXTURE_ARRAY(MemberName, ArrayCount) \
+		PRIVATE_SHADER_PARAMETER_ARRAY(FRHITexture*, MemberName, ArrayCount, ERHIBindingType::Texture, false)
 
 	// Explicit views preserve exact subresource ranges in ordinary typed submission.
-	#define DURIN_SHADER_PARAMETER_TEXTURE_VIEW(MemberName) \
-		DURIN_PRIVATE_SHADER_PARAMETER(FRHITextureView*, MemberName, ERHIBindingType::Texture, false)
+	#define SHADER_PARAMETER_TEXTURE_VIEW(MemberName) \
+		PRIVATE_SHADER_PARAMETER(FRHITextureView*, MemberName, ERHIBindingType::Texture, false)
 
-	#define DURIN_SHADER_PARAMETER_STORAGE_IMAGE_VIEW(MemberName) \
-		DURIN_PRIVATE_SHADER_PARAMETER(FRHITextureView*, MemberName, ERHIBindingType::StorageImage, false)
+	#define SHADER_PARAMETER_STORAGE_IMAGE_VIEW(MemberName) \
+		PRIVATE_SHADER_PARAMETER(FRHITextureView*, MemberName, ERHIBindingType::StorageImage, false)
 
-	#define DURIN_SHADER_PARAMETER_GRAPH_TEXTURE(MemberName, ...) \
+	#define SHADER_PARAMETER_GRAPH_TEXTURE(MemberName, ...) \
 		FRHITexture* MemberName = nullptr; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
@@ -396,7 +396,7 @@ namespace Durin
 			Member.ShaderType = "" __VA_ARGS__; return Member; \
 		}
 
-	#define DURIN_SHADER_PARAMETER_GRAPH_TEXTURE_ARRAY(MemberName, ArrayCount) \
+	#define SHADER_PARAMETER_GRAPH_TEXTURE_ARRAY(MemberName, ArrayCount) \
 		std::array<FRHITexture*, ArrayCount> MemberName{}; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
@@ -404,22 +404,22 @@ namespace Durin
 				#MemberName, static_cast<uint32>(offsetof(FParameters, MemberName))); \
 		}
 
-	#define DURIN_SHADER_PARAMETER_SAMPLER(MemberName) \
-		DURIN_PRIVATE_SHADER_PARAMETER(FRHISampler*, MemberName, ERHIBindingType::Sampler, false)
+	#define SHADER_PARAMETER_SAMPLER(MemberName) \
+		PRIVATE_SHADER_PARAMETER(FRHISampler*, MemberName, ERHIBindingType::Sampler, false)
 
-	#define DURIN_SHADER_PARAMETER_SAMPLER_OPTIONAL(MemberName) \
-		DURIN_PRIVATE_SHADER_PARAMETER(FRHISampler*, MemberName, ERHIBindingType::Sampler, true)
+	#define SHADER_PARAMETER_SAMPLER_OPTIONAL(MemberName) \
+		PRIVATE_SHADER_PARAMETER(FRHISampler*, MemberName, ERHIBindingType::Sampler, true)
 
-	#define DURIN_SHADER_PARAMETER_SAMPLER_ARRAY(MemberName, ArrayCount) \
-		DURIN_PRIVATE_SHADER_PARAMETER_ARRAY(FRHISampler*, MemberName, ArrayCount, ERHIBindingType::Sampler, false)
+	#define SHADER_PARAMETER_SAMPLER_ARRAY(MemberName, ArrayCount) \
+		PRIVATE_SHADER_PARAMETER_ARRAY(FRHISampler*, MemberName, ArrayCount, ERHIBindingType::Sampler, false)
 
-	#define DURIN_SHADER_PARAMETER_STORAGE_IMAGE(MemberName) \
-		DURIN_PRIVATE_SHADER_PARAMETER(FRHITexture*, MemberName, ERHIBindingType::StorageImage, false)
+	#define SHADER_PARAMETER_STORAGE_IMAGE(MemberName) \
+		PRIVATE_SHADER_PARAMETER(FRHITexture*, MemberName, ERHIBindingType::StorageImage, false)
 
-	#define DURIN_SHADER_PARAMETER_STORAGE_IMAGE_ARRAY(MemberName, ArrayCount) \
-		DURIN_PRIVATE_SHADER_PARAMETER_ARRAY(FRHITexture*, MemberName, ArrayCount, ERHIBindingType::StorageImage, false)
+	#define SHADER_PARAMETER_STORAGE_IMAGE_ARRAY(MemberName, ArrayCount) \
+		PRIVATE_SHADER_PARAMETER_ARRAY(FRHITexture*, MemberName, ArrayCount, ERHIBindingType::StorageImage, false)
 
-	#define DURIN_SHADER_PARAMETER_GRAPH_STORAGE_IMAGE(MemberName, ...) \
+	#define SHADER_PARAMETER_GRAPH_STORAGE_IMAGE(MemberName, ...) \
 		FRHITexture* MemberName = nullptr; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
@@ -428,7 +428,7 @@ namespace Durin
 			Member.ShaderType = "" __VA_ARGS__; return Member; \
 		}
 
-	#define DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_LAYOUT(MemberName, PayloadType, BindingTypeValue) \
+	#define SHADER_PARAMETER_UNIFORM_BUFFER_LAYOUT(MemberName, PayloadType, BindingTypeValue) \
 		FRHIUniformBufferRange MemberName{}; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
@@ -437,7 +437,7 @@ namespace Durin
 			Member.ConstantBufferSize = sizeof(PayloadType); Member.ConstantMembers = PayloadType::GetShaderConstantMembers(); return Member; \
 		}
 
-	#define DURIN_SHADER_PARAMETER_UNIFORM_BUFFER(MemberName) \
+	#define SHADER_PARAMETER_UNIFORM_BUFFER(MemberName) \
 		FRHIUniformBufferRange MemberName; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
@@ -447,10 +447,10 @@ namespace Durin
 			); \
 		}
 
-	#define DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_ARRAY(MemberName, ArrayCount) \
-		DURIN_PRIVATE_SHADER_PARAMETER_ARRAY(FRHIUniformBufferRange, MemberName, ArrayCount, ERHIBindingType::UniformBuffer, false)
+	#define SHADER_PARAMETER_UNIFORM_BUFFER_ARRAY(MemberName, ArrayCount) \
+		PRIVATE_SHADER_PARAMETER_ARRAY(FRHIUniformBufferRange, MemberName, ArrayCount, ERHIBindingType::UniformBuffer, false)
 
-	#define DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(MemberName) \
+	#define SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(MemberName) \
 		FRHIUniformBufferRange MemberName; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
@@ -460,7 +460,7 @@ namespace Durin
 			); \
 		}
 
-	#define DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC_OPTIONAL(MemberName) \
+	#define SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC_OPTIONAL(MemberName) \
 		FRHIUniformBufferRange MemberName; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
@@ -470,10 +470,10 @@ namespace Durin
 			); \
 		}
 
-	#define DURIN_SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC_ARRAY(MemberName, ArrayCount) \
-		DURIN_PRIVATE_SHADER_PARAMETER_ARRAY(FRHIUniformBufferRange, MemberName, ArrayCount, ERHIBindingType::UniformBufferDynamic, false)
+	#define SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC_ARRAY(MemberName, ArrayCount) \
+		PRIVATE_SHADER_PARAMETER_ARRAY(FRHIUniformBufferRange, MemberName, ArrayCount, ERHIBindingType::UniformBufferDynamic, false)
 
-	#define DURIN_SHADER_PARAMETER_STORAGE_BUFFER(MemberName) \
+	#define SHADER_PARAMETER_STORAGE_BUFFER(MemberName) \
 		FRHIStorageBufferRange MemberName; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
@@ -483,7 +483,7 @@ namespace Durin
 			); \
 		}
 
-	#define DURIN_SHADER_PARAMETER_STORAGE_BUFFER_OPTIONAL(MemberName) \
+	#define SHADER_PARAMETER_STORAGE_BUFFER_OPTIONAL(MemberName) \
 		FRHIStorageBufferRange MemberName; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
@@ -493,10 +493,10 @@ namespace Durin
 			); \
 		}
 
-	#define DURIN_SHADER_PARAMETER_STORAGE_BUFFER_ARRAY(MemberName, ArrayCount) \
-		DURIN_PRIVATE_SHADER_PARAMETER_ARRAY(FRHIStorageBufferRange, MemberName, ArrayCount, ERHIBindingType::StorageBuffer, false)
+	#define SHADER_PARAMETER_STORAGE_BUFFER_ARRAY(MemberName, ArrayCount) \
+		PRIVATE_SHADER_PARAMETER_ARRAY(FRHIStorageBufferRange, MemberName, ArrayCount, ERHIBindingType::StorageBuffer, false)
 
-	#define DURIN_SHADER_PARAMETER_GRAPH_STORAGE_BUFFER(MemberName) \
+	#define SHADER_PARAMETER_GRAPH_STORAGE_BUFFER(MemberName) \
 		FRHIStorageBufferRange MemberName; \
 		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
 		{ \
@@ -504,7 +504,7 @@ namespace Durin
 				#MemberName, static_cast<uint32>(offsetof(FParameters, MemberName))); \
 		}
 
-	#define DURIN_END_SHADER_PARAMETERS() \
+	#define END_SHADER_PARAMETERS() \
 		}; \
 	private: \
 		static constexpr int ShaderParameterCounterEnd = __COUNTER__; \
@@ -528,13 +528,13 @@ namespace Durin
 			return GetOwnParametersMetadata(); \
 		}
 
-	#define DURIN_INCLUDE_SHADER_PARAMETERS(ParameterOwnerClass) \
+	#define INCLUDE_SHADER_PARAMETERS(ParameterOwnerClass) \
 		friend auto GetIncludedShaderParametersMetadata(TShaderParametersOwnerTag<FShaderParametersOwner>) -> const FShaderParametersMetadata* \
 		{ \
 			return GetShaderParametersMetadataOrNull<ParameterOwnerClass>(); \
 		}
 
-	#define DURIN_INCLUDE_SHADER_PARAMETERS_FOR(ShaderClass, ParameterOwnerClass) \
+	#define INCLUDE_SHADER_PARAMETERS_FOR(ShaderClass, ParameterOwnerClass) \
 		friend auto GetIncludedShaderParametersMetadata(TShaderParametersOwnerTag<ShaderClass>) -> const FShaderParametersMetadata* \
 		{ \
 			return GetShaderParametersMetadataOrNull<ParameterOwnerClass>(); \

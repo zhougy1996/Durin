@@ -15,20 +15,18 @@ namespace Durin
 	class FStaticMeshRenderer;
 	struct FSceneRenderTelemetry;
 
-	#define DURIN_SCENE_COLOR_PASS_RESOURCES(Field) \
-		Field(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata) \
-		Field(LocalLights, (std::optional<FRDGBufferAccess>), MakeRDGBufferAccessMetadata) \
-		Field(SceneColorOutput, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata) \
-		Field(SceneDepthOutput, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata)
-	DURIN_DECLARE_RDG_PARAMETERS(FSceneColorPassResources, RENDERER_API, DURIN_SCENE_COLOR_PASS_RESOURCES);
-	#undef DURIN_SCENE_COLOR_PASS_RESOURCES
+	BEGIN_RDG_PARAMETERS(FSceneColorPassResources, RENDERER_API)
+		RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
+		RDG_PARAMETER_FIELD(LocalLights, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+		RDG_PARAMETER_FIELD(SceneColorOutput, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
+		RDG_PARAMETER_FIELD(SceneDepthOutput, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata)
+	END_RDG_PARAMETERS();
 
-	#define DURIN_SCENE_COLOR_PASS_PARAMETERS(Field) \
-		Field(BaseScene, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata) \
-		Field(Completion, (TRDGValueWrite<FSceneColorPassResult>), MakeRDGValueFieldMetadata) \
-		Field(Resources, (FSceneColorPassResources), MakeRDGNestedFieldMetadata)
-	DURIN_DECLARE_RDG_PARAMETERS(FSceneColorPassParameters, RENDERER_API, DURIN_SCENE_COLOR_PASS_PARAMETERS);
-	#undef DURIN_SCENE_COLOR_PASS_PARAMETERS
+	BEGIN_RDG_PARAMETERS(FSceneColorPassParameters, RENDERER_API)
+		RDG_PARAMETER_FIELD(BaseScene, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(Completion, (TRDGValueWrite<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(Resources, (FSceneColorPassResources), MakeRDGNestedFieldMetadata)
+	END_RDG_PARAMETERS();
 
 	struct FSceneColorFeatureInputs final
 	{

@@ -1,1 +1,1 @@
-DURIN_MATERIAL_PARAMETER(Sky, MaterialSky, ConstantBuffer<MaterialSkyUniform>, UniformBuffer, UniformBufferDynamic, true, Pass)
+MATERIAL_PARAMETER(Sky, MaterialSky, ConstantBuffer<MaterialSkyUniform>, UniformBuffer, UniformBufferDynamic, true, Pass)

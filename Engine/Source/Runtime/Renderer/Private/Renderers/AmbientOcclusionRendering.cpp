@@ -46,15 +46,15 @@ namespace Durin
 	auto FAmbientOcclusionLightingParameters::Resolve(const FRDGParameterResolver& Resolver,
 		const FGroundTruthAmbientOcclusionPassResult& Result, FRHITexture* White) const -> FAmbientOcclusionLightingTextures
 	{
-		if (!Result.IsComplete() || !Filtered) return {White, White, White, White};
+		if (!Result.IsComplete() || !Filtered.Texture) return {White, White, White, White};
 		auto* FilteredTexture = Resolver.GetTexture(Filtered);
 		return {
 			.Raw = Result.bRawDiagnosticUsesScratch ? Resolver.GetTexture(RawDiagnostic) : FilteredTexture,
 			.Filtered = FilteredTexture,
-			.Resolved = Resolved ? Resolver.GetTexture(Resolved) : FilteredTexture,
-			.Selector = Selector ? Resolver.GetTexture(Selector) : White,
+			.Resolved = Resolved.Texture ? Resolver.GetTexture(Resolved) : FilteredTexture,
+			.Selector = Selector.Texture ? Resolver.GetTexture(Selector) : White,
 			.bEnabled = true,
-			.bHalfResolution = Resolved.has_value()
+			.bHalfResolution = bool(Resolved.Texture)
 		};
 	}
 } // namespace Durin
