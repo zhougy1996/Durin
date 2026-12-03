@@ -176,8 +176,7 @@ namespace Durin
 		const FShaderParameterBindings& ShaderBindings,
 		const FRDGShaderParameterScope& GraphParameters,
 		const FShaderParametersMetadata* OrdinaryParametersMetadata,
-		const void* OrdinaryParameterData,
-		const FRDGShaderSRVSelection* Selection) -> void
+		const void* OrdinaryParameterData) -> void
 	{
 		const FRDGParameterResolver& Resolver =
 			GraphParameters.GetResolver();
@@ -221,7 +220,6 @@ namespace Durin
 		ExactViews.reserve(ExactViewCount);
 		const auto* OrdinaryBytes = static_cast<const std::byte*>(
 			OrdinaryParameterData);
-		bool bSelectionApplied = false;
 
 		for (size_t BindingIndex = 0; BindingIndex < ParameterBindings.size(); ++BindingIndex)
 		{
@@ -275,15 +273,7 @@ namespace Durin
 						case ERDGParameterMemberKind::TextureAccess:
 							Texture = ResolveTexture.template operator()<FRDGTextureAccess>(); break;
 						case ERDGParameterMemberKind::TextureSRV:
-							if (Selection && ElementData == &Selection->Parameter)
-							{
-								require(!Member.bOptional && Binding.ArraySize == 1);
-								Texture = Resolver.GetTexture(Selection->Selected);
-								DeclaredView = Selection->Selected;
-								bSelectionApplied = true;
-							}
-							else
-								Texture = ResolveTexture.template operator()<FRDGTextureSRVHandle>();
+							Texture = ResolveTexture.template operator()<FRDGTextureSRVHandle>();
 							break;
 						case ERDGParameterMemberKind::TextureUAV:
 							Texture = ResolveTexture.template operator()<FRDGTextureUAVHandle>(); break;
@@ -391,9 +381,6 @@ namespace Durin
 			}
 		}
 
-		requiref(!Selection || bSelectionApplied,
-			"Render graph pass '{}' SRV selection must target a bound shader '{}' parameter.",
-			Resolver.GetPassName(), ShaderName);
 		RHICmdList.SetShaderParameters(RHIShader, Resources);
 	}
 

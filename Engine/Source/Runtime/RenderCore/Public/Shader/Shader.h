@@ -322,14 +322,6 @@ namespace Durin
 		const void* ParameterData
 	) -> void;
 
-	// Both fields belong to the current immutable pass object. The selected
-	// texture has its own RDG read declaration and exact subresource range.
-	struct FRDGShaderSRVSelection
-	{
-		const FRDGTextureSRVHandle& Parameter;
-		const FRDGTextureParameter& Selected;
-	};
-
 	RENDERCORE_API auto SetRDGShaderParametersImpl(
 		FRHICommandListBase& RHICmdList,
 		FRHIShader* RHIShader,
@@ -338,8 +330,7 @@ namespace Durin
 		const FShaderParameterBindings& ParameterBindings,
 		const FRDGShaderParameterScope& GraphParameters,
 		const FShaderParametersMetadata* OrdinaryParametersMetadata,
-		const void* OrdinaryParameterData,
-		const FRDGShaderSRVSelection* Selection = nullptr
+		const void* OrdinaryParameterData
 	) -> void;
 
 	#define DURIN_PRIVATE_SHADER_PARAMETER(MemberType, MemberName, BindingTypeValue, OptionalValue) \
@@ -744,8 +735,7 @@ namespace Durin
 	auto SetShaderParameters(FRHICommandListBase& RHICmdList,
 		const TShaderRef<ShaderType>& Shader,
 		const FRDGShaderParameterScope& GraphParameters,
-		const typename ShaderType::FParameters& OrdinaryParameters,
-		const FRDGShaderSRVSelection* Selection = nullptr) -> void
+		const typename ShaderType::FParameters& OrdinaryParameters) -> void
 	{
 		const ShaderType* ShaderContent = Shader.GetShader();
 		check(ShaderContent);
@@ -762,7 +752,7 @@ namespace Durin
 		SetRDGShaderParametersImpl(RHICmdList, Shader.GetRHIShader(),
 			ShaderTypeContent->GetName(), ShaderTypeContent->GetFrequency(),
 			ShaderContent->GetBindings(), GraphParameters,
-			ParametersMetadata, &OrdinaryParameters, Selection);
+			ParametersMetadata, &OrdinaryParameters);
 	}
 
 	template<typename ShaderType>
@@ -770,10 +760,9 @@ namespace Durin
 	auto SetShaderParameters(FRHICommandListBase& RHICmdList,
 		const TShaderRef<ShaderType>& Shader,
 		const typename ShaderType::FParameters& Parameters,
-		const FRDGParameterResolver& Resolver,
-		const FRDGShaderSRVSelection* Selection = nullptr) -> void
+		const FRDGParameterResolver& Resolver) -> void
 	{
-		SetShaderParameters(RHICmdList, Shader, Resolver.GetShaderParameters(Parameters), Parameters, Selection);
+		SetShaderParameters(RHICmdList, Shader, Resolver.GetShaderParameters(Parameters), Parameters);
 	}
 
 	template<typename ShaderType>

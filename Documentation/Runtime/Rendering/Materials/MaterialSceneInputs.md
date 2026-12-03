@@ -4,7 +4,7 @@ Summary: Define logical material scene reads, viewport/depth conversion and Rend
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-11-17
+Last reviewed: 2026-12-03
 
 ## Authoring and Compilation
 
@@ -73,11 +73,13 @@ completed geometry and excludes depthless translucency. Both reads use the base
 mip, one layer and the corresponding color or depth aspect.
 
 After validation, `AddPostProcessMaterialPass` creates a distinct RGBA16F
-target with the full extent of Input0. It declares the color attachment and
-clear action alongside the scene reads, then registers a raster pass that draws
-into the current view rectangle. RDG manages ordering, transitions and resource
-lifetime. Bloom extraction and final display use the material output only when
-the draw succeeds.
+target with the full extent of Input0. The raster pass clears it to the view's
+background color and draws the material directly into the constrained view
+rectangle. If scene bindings fail during recording, a separate fragment shader
+loads Input0 at each pixel of the unconstrained view rectangle, preserving HDR
+color, alpha and letterbox pixels. Both paths publish the same texture to Bloom
+extraction and final display. A material rejected before graph construction
+leaves Input0 as the current color.
 
 `ResolveMaterialSceneTextureBindings` runs inside the pass callback with that
 pass's resolver authority. It atomically builds counted views, samplers and an

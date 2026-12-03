@@ -268,3 +268,9 @@ float4 FXAAFragmentMain(VSOutput input) : SV_Target
     float3 resolved = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
     return float4(resolved, alpha);
 }
+
+[shader("fragment")]
+float4 MaterialFallbackMain(float4 position : SV_Position) : SV_Target0
+{
+    return SceneColor.Load(int3(int2(position.xy), 0));
+}

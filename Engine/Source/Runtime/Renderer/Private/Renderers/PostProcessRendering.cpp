@@ -16,35 +16,24 @@
 
 namespace Durin
 {
-	DURIN_DEFINE_RDG_PARAMETERS(FPostProcessMaterialOutput)
 	DURIN_DEFINE_RDG_PARAMETERS(FPostProcessPassResources)
 	DURIN_DEFINE_RDG_PARAMETERS(FPostProcessPassParameters)
 
 	namespace
 	{
-		struct FMaterialEffectParameters
-		{
-			FMaterialSceneTexturePassParameters Scene;
-			FRDGColorAttachmentBinding Output;
-			TRDGValueRead<FSceneColorPassResult> Input;
-			TRDGValueWrite<bool> Applied;
-			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-			{
-				using P = FMaterialEffectParameters;
-				static const std::array Members{
-					MakeRDGNestedParameterMemberMetadata<P, decltype(P::Scene)>("Scene", offsetof(P, Scene), FMaterialSceneTexturePassParameters::GetRDGParametersMetadata()),
-					MakeRDGColorAttachmentBindingMetadata<P, decltype(P::Output)>("Output", offsetof(P, Output)),
-					MakeRDGValueParameterMemberMetadata<P, decltype(P::Input), FSceneColorPassResult>("Input", offsetof(P, Input)),
-					MakeRDGValueParameterMemberMetadata<P, decltype(P::Applied), bool>("Applied", offsetof(P, Applied))};
-				static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FMaterialEffectParameters", Members);
-				return &Metadata;
-			}
-		};
+		#define MATERIAL_EFFECT_FIELDS(Field) \
+			Field(Scene, (FMaterialSceneTexturePassParameters), MakeRDGNestedFieldMetadata) \
+			Field(Output, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata) \
+			Field(Input, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
+		DURIN_DECLARE_RDG_PARAMETERS(FMaterialEffectParameters, , MATERIAL_EFFECT_FIELDS);
+		DURIN_DEFINE_RDG_PARAMETERS(FMaterialEffectParameters)
+		#undef MATERIAL_EFFECT_FIELDS
+
 		auto AddPostProcessMaterialPass(FRDGBuilder& Graph, FPostProcessRenderer& Renderer,
 			const FSceneView& View, const FSceneColorGraphOutput& SceneColor,
-			std::shared_ptr<const FPreparedPostProcessMaterial> Prepared) -> FPostProcessMaterialOutput
+			std::shared_ptr<const FPreparedPostProcessMaterial> Prepared) -> FScreenPassTexture
 		{
-			if (!Prepared) return {};
+			if (!Prepared) return SceneColor.Color;
 			FMaterialSceneTextureInputs Textures;
 			Textures.PostProcessInput0 = SceneColor.Color;
 			Textures.SceneDepth = FScreenPassTexture{SceneColor.Depth, Textures.PostProcessInput0->ViewMin, Textures.PostProcessInput0->ViewSize};
@@ -54,36 +43,25 @@ namespace Durin
 			auto Effect = Graph.AllocParameters<FMaterialEffectParameters>();
 			if (!TryFillMaterialSceneTextureParameters(Graph,
 				Prepared->Material.ShaderMap->GetCompilationOutput().Entries[0], Textures, Effect->Scene))
-				return {};
+				return SceneColor.Color;
 			const auto Extent = Graph.GetTextureDesc(SceneColor.Color.Texture)->Extent;
-			const FClearValueBinding ClearColor(View.ClearColor.r, View.ClearColor.g, View.ClearColor.b, View.ClearColor.a);
 			const auto Output = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
 				"PostProcessMaterialOutput", Extent.x, Extent.y, EPixelFormat::RGBA16_FLOAT)
-				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)
-				.SetClearValue(ClearColor)}, "Material.PostProcessOutput");
-			const auto Applied = Graph.CreateValue<bool>("Scene.PostProcessMaterial.Applied", "optional-material-result");
-			Effect->Output = {Output, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
-			Effect->Input = {SceneColor.Completion};
-			Effect->Applied = {Applied};
+				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource
+					| ETextureCreateFlags::SourceCopy)}, "Material.PostProcessOutput");
+			constexpr FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
+			Effect->Output = {Output, ColorRange, ERHIRenderTargetLoadAction::Clear};
 			FRDGRasterPassOptions Raster;
-			Raster.ColorClearValues[0] = ClearColor;
+			Raster.ColorClearValues[0] = FClearValueBinding(View.ClearColor.r, View.ClearColor.g, View.ClearColor.b, View.ClearColor.a);
+			Effect->Input = {SceneColor.Completion};
 			Graph.AddRasterPass("Scene.PostProcessMaterial", std::move(Effect),
 				[Prepared = std::move(Prepared), &View, &Renderer](FRHICommandListImmediate& Commands,
 					const FMaterialEffectParameters& P, const FRDGParameterResolver& Resolver) {
-					const auto& Result = Resolver.ReadValue(P.Input);
-					auto* Input = Resolver.GetTexture(P.Scene.PostProcessInput0);
-					Resolver.WriteValue(P.Applied) = Result.IsSuccess() && Renderer.DrawMaterial_RenderThread(
-						Commands, *Prepared, View, Input, Resolver.GetTexture(P.Scene.SceneDepth), P.Scene.Uniform);
+					if (Resolver.ReadValue(P.Input).IsSuccess())
+						Renderer.DrawMaterial_RenderThread(Commands, *Prepared, View, Resolver.GetTexture(P.Scene.PostProcessInput0),
+							Resolver.GetTexture(P.Scene.SceneDepth), P.Scene.Uniform);
 				}, Raster);
-			return {.Color = FRDGTextureParameter{Output, {ERHITextureAspect::Color, 0, 1, 0, 1}},
-				.Applied = TRDGValueRead<bool>{Applied}};
-		}
-
-		auto ResolveMaterialOutput(const FRDGParameterResolver& Resolver,
-			const FPostProcessMaterialOutput& Material, FRHITexture* Fallback) -> FRHITexture*
-		{
-			const auto* Applied = Resolver.ReadValue(Material.Applied);
-			return Applied && *Applied ? Resolver.GetTexture(Material.Color) : Fallback;
+			return {Output, SceneColor.Color.ViewMin, SceneColor.Color.ViewSize};
 		}
 
 		struct FPostProcessRecorder final
@@ -110,8 +88,11 @@ namespace Durin
 		const bool bPresentOutput = Inputs.bPresentOutput;
 		auto Parameters = Graph.AllocParameters<FPostProcessPassParameters>();
 		Parameters->OutputReady = {Inputs.OutputReady};
-		Parameters->Material = AddPostProcessMaterialPass(Graph, Inputs.Renderer, View, Inputs.SceneColor,
+		auto CurrentColor = Inputs.SceneColor;
+		CurrentColor.Color = AddPostProcessMaterialPass(Graph, Inputs.Renderer, View, Inputs.SceneColor,
 			std::move(Recorder.Draw.Material));
+		if (CurrentColor.Color.Texture != Inputs.SceneColor.Color.Texture)
+			Parameters->MaterialColor = {CurrentColor.Color.Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}};
 		if (Inputs.Deferred.Completion)
 			Parameters->DeferredLighting = TRDGValueRead<FIsolatedDeferredPassResult>{Inputs.Deferred.Completion};
 		if (Inputs.GBuffer.BasePassDebug) Parameters->Resources.BasePassDebug = FRDGTextureParameter{Inputs.GBuffer.BasePassDebug, {ERHITextureAspect::Color, 0, 1, 0, 1}};
@@ -120,7 +101,7 @@ namespace Durin
 			{ERHITextureAspect::Color, 0, 1, 0, 1}};
 		if (Recorder.Draw.Bloom)
 			Parameters->Resources.Bloom = Recorder.PostProcessRenderer.AddBloomPasses(
-				Graph, Commands, Recorder.Draw.Bloom, View, Inputs.SceneColor, Parameters->Material);
+				Graph, Commands, Recorder.Draw.Bloom, View, CurrentColor);
 		const auto& Attachment = Recorder.Draw.PipelineInitializer.RenderTargetLayout.ColorAttachments[0].RenderTarget;
 		constexpr FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
 		Parameters->Resources.Output = {Inputs.Output, ColorRange, Attachment.LoadAction, Attachment.StoreAction};
@@ -178,7 +159,7 @@ namespace Durin
 				++Telemetry.View.GBuffer.GBufferDebugFailures;
 		}
 
-		auto* PostProcessInput = ResolveMaterialOutput(Resolver, Pass.Material, SceneColor);
+		auto* PostProcessInput = Pass.MaterialColor ? Resolver.GetTexture(Pass.MaterialColor) : SceneColor;
 
 		if (Resources.GBufferDebug)
 		{

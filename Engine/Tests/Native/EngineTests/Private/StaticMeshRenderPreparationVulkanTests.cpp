@@ -7135,7 +7135,10 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 		Publish(Programs[1]);
 		EnqueueRenderCommand("CheckSplitPostProcessMaterialOutputs", [&](FRHICommandListImmediate& Commands) {
 			constexpr uint32 EyeWidth = 64, Height = 64, Width = 2 * EyeWidth;
-			const auto RenderSplit = [&](bool bRightMaterial, FByteBuffer& Pixels) {
+			const auto RenderSplit = [&](std::array<bool, 2> HasMaterial, bool bRejectBindings, FByteBuffer& Pixels) {
+				auto Policy = GetRendererQualificationPolicy();
+				Policy.bFailPostProcessMaterialBindings = bRejectBindings;
+				FScopedRendererQualificationPolicy Qualification(Policy);
 				FSceneViewFamily Family;
 				Family.Scene = &*Scene;
 				Family.bCaptureGraph = true;
@@ -7145,7 +7148,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 					View.ViewFamily = &Family;
 					View.UnconstrainedViewRect = {Eye * EyeWidth, 0, EyeWidth, Height};
 					View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
-					if (Eye == 0 || bRightMaterial) View.Settings.PostProcess.Material = Slot;
+					if (HasMaterial[Eye]) View.Settings.PostProcess.Material = Slot;
 					AddSceneView(std::move(View));
 				}
 				const auto Target = GDynamicRHI->RHICreateTexture(Commands,
@@ -7163,7 +7166,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 				{
 					const auto Output = std::ranges::find(Resources, std::format("View[{}]/Material.PostProcessOutput", Eye),
 						&FRDGResourceCapture::Name);
-					if (Eye == 1 && !bRightMaterial) { EXPECT_EQ(Output, Resources.end()); continue; }
+					if (!HasMaterial[Eye]) { EXPECT_EQ(Output, Resources.end()); continue; }
 					ASSERT_NE(Output, Resources.end());
 					EXPECT_FALSE(Output->bExternal);
 					EXPECT_EQ(Output->TextureExtent, FIntPoint(Width, Height));
@@ -7171,8 +7174,13 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 				ReadGeometryTexture(Commands, Target, Pixels);
 			};
 			FByteBuffer LeftOnly, Both;
-			RenderSplit(false, LeftOnly);
-			RenderSplit(true, Both);
+			RenderSplit({true, false}, false, LeftOnly);
+			RenderSplit({true, true}, false, Both);
+			FByteBuffer Baseline, Rejected;
+			RenderSplit({false, false}, false, Baseline);
+			RenderSplit({true, true}, true, Rejected);
+			ASSERT_EQ(Baseline.size(), Width * Height * 4u);
+			EXPECT_EQ(Rejected, Baseline);
 			ASSERT_EQ(LeftOnly.size(), Width * Height * 4u);
 			ASSERT_EQ(Both.size(), LeftOnly.size());
 			bool bRightChanged = false;
@@ -7211,6 +7219,12 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 		Render(64, 2, false, false, RejectedBloom, false, 2, true);
 		Slot.reset();
 		Render(64, 2, false, false, BaselineBloom, false, 0, true);
+		const auto CopyCount = [](const FCapture& Capture) {
+			return std::ranges::count(Capture.Graph.Passes, "Scene.PostProcessMaterial.CopyInput", &FRDGPassCapture::Name);
+		};
+		EXPECT_EQ(CopyCount(WithBloom), 0);
+		EXPECT_EQ(CopyCount(RejectedBloom), 0);
+		EXPECT_EQ(CopyCount(BaselineBloom), 0);
 		EXPECT_TRUE(EffectPass(RejectedBloom));
 		EXPECT_FALSE(EffectPass(BaselineBloom));
 		EXPECT_EQ(RejectedBloom.Input, BaselineBloom.Input);

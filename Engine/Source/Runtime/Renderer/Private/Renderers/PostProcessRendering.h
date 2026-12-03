@@ -17,12 +17,6 @@ namespace Durin
 	struct FPreparedPostProcess;
 	struct FSceneRenderTelemetry;
 
-	#define DURIN_POST_PROCESS_MATERIAL_OUTPUT(Field) \
-		Field(Color, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
-		Field(Applied, (std::optional<TRDGValueRead<bool>>), MakeRDGValueFieldMetadata)
-	DURIN_DECLARE_RDG_PARAMETERS(FPostProcessMaterialOutput, RENDERER_API, DURIN_POST_PROCESS_MATERIAL_OUTPUT);
-	#undef DURIN_POST_PROCESS_MATERIAL_OUTPUT
-
 	#define DURIN_POST_PROCESS_RESOURCES(Field) \
 		Field(Output, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata) \
 		Field(SceneColor, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
@@ -38,7 +32,7 @@ namespace Durin
 		Field(DeferredLighting, (std::optional<TRDGValueRead<FIsolatedDeferredPassResult>>), MakeRDGValueFieldMetadata) \
 		Field(BasePassDebugCompletion, (std::optional<TRDGValueRead<FGBufferPassResult>>), MakeRDGValueFieldMetadata) \
 		Field(GBufferDebugCompletion, (std::optional<TRDGValueRead<FGBufferPassResult>>), MakeRDGValueFieldMetadata) \
-		Field(Material, (FPostProcessMaterialOutput), MakeRDGNestedFieldMetadata) \
+		Field(MaterialColor, (std::optional<FRDGTextureParameter>), MakeRDGTextureReadMetadata) \
 		Field(Resources, (FPostProcessPassResources), MakeRDGNestedFieldMetadata)
 	DURIN_DECLARE_RDG_PARAMETERS(FPostProcessPassParameters, RENDERER_API, DURIN_POST_PROCESS_PARAMETERS);
 	#undef DURIN_POST_PROCESS_PARAMETERS

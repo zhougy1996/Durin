@@ -20,7 +20,6 @@ namespace Durin
 	struct FViewInfo;
 	class FRDGBuilder;
 	struct FMaterialSceneTextureUniform;
-	struct FPostProcessMaterialOutput;
 	struct FRDGTextureParameter;
 	struct FSceneColorGraphOutput;
 	class FPostProcessVertexShader;
@@ -34,9 +33,12 @@ namespace Durin
 		FSamplerRHIRef Sampler;
 	};
 
+	class FPostProcessMaterialFallbackShader;
 	struct FPreparedPostProcessMaterial
 	{
 		FMaterialRenderData Material;
+		TShaderMapRef<FPostProcessMaterialFallbackShader> FallbackShader;
+		FGraphicsPipelineStateInitializer FallbackPipeline;
 		FShaderRHIRef Fragment;
 		FShaderRHIRef Vertex;
 		FVertexDeclarationRHIRef PipelineVertexDeclaration;
@@ -95,7 +97,7 @@ namespace Durin
 			const FSceneViewRenderOptions& Options, EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad, FPreparedPostProcess& Draw) -> bool;
 		auto AddBloomPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 			const std::shared_ptr<const FPreparedBloom>& Draw, const FSceneView& View,
-			const FSceneColorGraphOutput& SceneColor, const FPostProcessMaterialOutput& Material)
+			const FSceneColorGraphOutput& SceneColor)
 			-> FRDGTextureParameter;
 		static auto DescribeSceneTargets(uint32 Width, uint32 Height)
 			-> std::array<FRHITextureCreateDesc, 2>;
@@ -106,7 +108,7 @@ namespace Durin
 			bool bPresentOutput, const FSceneView& View, FRHITexture* Bloom) -> void;
 		auto DrawMaterial_RenderThread(FRHICommandListImmediate& Commands,
 			const FPreparedPostProcessMaterial& Prepared, const FSceneView& View, FRHITexture* Input0,
-			FRHITexture* Depth, const FMaterialSceneTextureUniform& Uniform) -> bool;
+			FRHITexture* Depth, const FMaterialSceneTextureUniform& Uniform) -> void;
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:
