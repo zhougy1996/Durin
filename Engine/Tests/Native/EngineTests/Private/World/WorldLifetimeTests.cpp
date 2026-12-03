@@ -9,6 +9,7 @@
 #include "Modules/ModuleManager.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
+#include "Asset/Redirector.h"
 #include "Engine/WorldSubsystem.h"
 #include "Engine/AssetManager.h"
 #include "AssetRegistry/Catalog.h"
@@ -17,6 +18,7 @@
 #include "NativeDObjectTestSupport.h"
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/Class.h"
+#include "DObject/DurinPropertyTypes.h"
 #include "Misc/MountPathTestSupport.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Preview/PreviewScene.h"
@@ -795,6 +797,7 @@ namespace Durin
 	{
 		static auto Tick(DEngine& Engine) -> void { Engine.TickMapChange(); }
 		static auto SetRenderer(DEngine& Engine, IRendererModule& Renderer) -> void { Engine.RendererModule = &Renderer; }
+		static auto SetAssetManager(DEngine& Engine, DAssetManager* Manager) -> void { Engine.AssetManager = Manager; }
 	};
 }
 
@@ -1037,6 +1040,123 @@ TEST(FWorldTests, MapChangeCommitsWithoutAViewportOrWaitingForComponentPSOs)
 	auto* Retired = Host.Get(); Host.Reset(); MarkObjectHierarchyAsGarbage(Retired); CollectGarbage(Durin::EObjectFlags::Standalone);
 	const auto Unloaded = Durin::Testing::EnsurePackageNotResident(PackagePath, EAssetPackageUnloadPolicy::DiscardUnsaved);
 	EXPECT_TRUE(Unloaded) << Unloaded.error();
+}
+
+TEST(FWorldTests, PackageMapChangeFollowsRedirectAndKeepsSourceWorldAcrossCollection)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	const auto Root = Testing::CreateTestFixtureDirectory("PackageMapChange");
+	const std::array Definitions{FMountPoint{.VirtualRoot = "/PackageMapChange/", .Owner = EMountOwner::Test,
+		.Root = Root, .bAutoScan = true, .bContentWritable = true}};
+	Testing::FScopedMountRegistryFixture Mounts(Definitions);
+	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
+	FPackagePath MapPath, AliasPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/PackageMapChange/Map", MapPath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/PackageMapChange/OldMap", AliasPath));
+	auto* Package = CreatePackage(MapPath);
+	ASSERT_NE(Package, nullptr);
+	Package->MarkAsNewlyCreated();
+	const FName WorldName("WorldWithDifferentName");
+	auto* Source = NewObject<DWorld>(Package, WorldName, EObjectFlags::Public);
+	ASSERT_NE(Source, nullptr);
+	ASSERT_NE(Source->GetPersistentLevel(), nullptr);
+	ASSERT_TRUE(SavePackage(Package));
+	auto* Alias = CreatePackage(AliasPath);
+	ASSERT_NE(Alias, nullptr);
+	Alias->MarkAsNewlyCreated();
+	auto* Redirector = NewObject<DAssetRedirector>(Alias, "OldMap", EObjectFlags::Public);
+	ASSERT_NE(Redirector, nullptr);
+	Redirector->SetDestinationObject(Source);
+	ASSERT_TRUE(SavePackage(Alias));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(AliasPath));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(MapPath));
+	TStrongObjectPtr<DAssetManager> Manager(NewObject<DAssetManager>());
+	ASSERT_TRUE(Manager->StartInitialLoading());
+	FTopLevelAssetPath WorldPath;
+	ASSERT_TRUE(FTopLevelAssetPath::TryCreate(MapPath, WorldName.ToString(), WorldPath));
+	ASSERT_TRUE(Manager->GetPrimaryAssetIdForPath(WorldPath).IsValid());
+
+	FPreviewLifecycleRenderer Renderer;
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
+	FMapChangeTestAccess::SetRenderer(*Host, Renderer);
+	FMapChangeTestAccess::SetAssetManager(*Host, Manager.Get());
+	Host->SetWorld(CreateWorld(Host.Get(), EWorldType::Editor));
+	ASSERT_TRUE(Host->OpenLevel(FSoftObjectPath(AliasPath)));
+	FMapChangeTestAccess::Tick(*Host);
+	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	while (!FindResidentPackage(AliasPath) && std::chrono::steady_clock::now() < Deadline)
+	{
+		ProcessAsyncLoading(10, 100);
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	ASSERT_NE(FindResidentPackage(AliasPath), nullptr);
+	auto* LoadedPackage = FindResidentPackage(MapPath);
+	ASSERT_NE(LoadedPackage, nullptr);
+	TWeakObjectPtr<DWorld> LoadedSource(Cast<DWorld>(LoadedPackage->FindTopLevelAsset(WorldName)));
+	ASSERT_TRUE(LoadedSource.IsValid());
+	CollectGarbage(EObjectFlags::Standalone);
+	ASSERT_TRUE(LoadedSource.IsValid());
+	FMapChangeTestAccess::Tick(*Host);
+	EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::LoadingAssets);
+	while (Host->IsPreparingMapChange() && std::chrono::steady_clock::now() < Deadline)
+	{
+		ProcessAsyncLoading(10, 100);
+		FMapChangeTestAccess::Tick(*Host);
+	}
+	ASSERT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Committed) << Host->GetMapChangeProgress()->Diagnostic;
+	ASSERT_NE(Host->GetWorld()->GetPersistentLevel(), nullptr);
+	EXPECT_NE(Host->GetWorld(), LoadedSource.Get());
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_TRUE(LoadedSource.IsValid());
+
+	Host->PreExit();
+	MarkObjectHierarchyAsGarbage(Host.Get());
+	Host.Reset();
+	CollectGarbage(EObjectFlags::Standalone);
+	EXPECT_FALSE(LoadedSource.IsValid());
+}
+
+TEST(FWorldTests, PackageMapChangeRejectsWorldWithoutPersistentLevel)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	const auto Root = Testing::CreateTestFixtureDirectory("PackageMapWithoutLevel");
+	const std::array Definitions{FMountPoint{.VirtualRoot = "/PackageMapWithoutLevel/", .Owner = EMountOwner::Test,
+		.Root = Root}};
+	Testing::FScopedMountRegistryFixture Mounts(Definitions);
+	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/PackageMapWithoutLevel/Candidate", Path));
+	auto* Package = CreatePackage(Path);
+	ASSERT_NE(Package, nullptr);
+	auto* Source = NewObject<DWorld>(Package, "Candidate", EObjectFlags::Public);
+	ASSERT_NE(Source, nullptr);
+	auto* PersistentLevel = static_cast<FObjectProperty*>(DWorld::StaticClass()->FindPropertyByName("PersistentLevel"));
+	ASSERT_NE(PersistentLevel, nullptr);
+	PersistentLevel->SetObjectPropertyValue(Source, nullptr);
+	ASSERT_EQ(Source->GetPersistentLevel(), nullptr);
+
+	FPreviewLifecycleRenderer Renderer;
+	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
+	FMapChangeTestAccess::SetRenderer(*Host, Renderer);
+	auto* Previous = CreateWorld(Host.Get(), EWorldType::Editor);
+	Host->SetWorld(Previous);
+	ASSERT_TRUE(Host->OpenLevel(FSoftObjectPath(Path)));
+	for (int Frame = 0; Frame < 12 && Host->IsPreparingMapChange(); ++Frame)
+	{
+		FMapChangeTestAccess::Tick(*Host);
+		ProcessAsyncLoading(10, 100);
+	}
+	ASSERT_FALSE(Host->IsPreparingMapChange());
+	EXPECT_EQ(Host->GetMapChangeProgress()->Phase, EMapChangePhase::Failed);
+	EXPECT_NE(Host->GetMapChangeProgress()->Diagnostic.find("PersistentLevel"), std::string::npos);
+	EXPECT_EQ(Host->GetWorld(), Previous);
+
+	Host->PreExit();
+	MarkObjectHierarchyAsGarbage(Host.Get());
+	Host.Reset();
+	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FWorldTests, PrimaryMapPreloadTransfersRetentionToTheWorld)

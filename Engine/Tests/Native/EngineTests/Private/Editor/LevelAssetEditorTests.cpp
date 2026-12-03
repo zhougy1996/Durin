@@ -28,6 +28,7 @@
 #include "AssetDefinition/AssetDefinitionRegistry.h"
 #include "AssetDefinition/AssetDefinition.h"
 #include "NativeDObjectTestSupport.h"
+#include "NativeAssetTestSupport.h"
 #include "DObject/Class.h"
 #include "Engine/World.h"
 #include "Engine/WorldSubsystem.h"
@@ -41,6 +42,7 @@
 #include "Engine/Level.h"
 #include "Engine/MapChange.h"
 #include "Asset/PackageSerialization.h"
+#include "Asset/Redirector.h"
 #include "DObject/Package.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeTestSupport.h"
@@ -448,6 +450,40 @@ namespace
 		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = Targets}));
 		EXPECT_EQ(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("SavedActor")->GetActorLabel(), "Saved on switch");
 		EXPECT_EQ(Prompts, 0);
+	}
+
+	TEST_F(FLevelMapLifecycleTests, AssetOpenFollowsMapRedirectAndRejectsWrongWorldName)
+	{
+		FPackagePath OtherPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/Other", OtherPath));
+		DWorld* Other = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(OtherPath, Other));
+		ASSERT_TRUE(SavePackage(Other->GetPackage()));
+		const auto OtherObjectPath = Other->GetObjectPath();
+		FPackagePath AliasPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/OldOther", AliasPath));
+		DAssetRedirector* Redirector = nullptr;
+		const auto Created = Testing::CreateAssetRedirectorForTests(AliasPath, OtherPath, Redirector);
+		ASSERT_TRUE(Created) << Created.error().ToString();
+		ASSERT_TRUE(SavePackage(Redirector->GetPackage()));
+		FSoftObjectPath WrongWorld;
+		ASSERT_TRUE(FSoftObjectPath::TryCreate("/LevelDiskReload/Other.MissingWorld", WrongWorld));
+		const FAssetOpenTarget InvalidTarget{WrongWorld, Target.AssetClassName};
+		EXPECT_FALSE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = {InvalidTarget}}));
+		EXPECT_EQ(Host->GetEditorWorld(), World);
+		EXPECT_TRUE(Toolkit->PrepareForExit());
+		EXPECT_EQ(Actor->GetActorLabel(), "Unsaved edit");
+
+		FSoftObjectPath AliasObjectPath;
+		ASSERT_TRUE(FSoftObjectPath::TryCreate(Redirector->GetObjectPath(), AliasObjectPath));
+		const FAssetOpenTarget AliasTarget{AliasObjectPath, Target.AssetClassName};
+		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = {AliasTarget}}));
+		ASSERT_EQ(Host->GetEditorWorld(), World);
+		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
+		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(LevelEditor::EUnsavedLevelDialogDecision::Discard));
+		EXPECT_EQ(CurrentResource(), OtherObjectPath);
+		EXPECT_FALSE(OriginalWorld.IsValid());
+		EXPECT_TRUE(Diagnostic.empty()) << Diagnostic;
 	}
 
 	TEST_F(FLevelMapLifecycleTests, SceneFailureCreatesFreshWorldAndClearsDocument)
@@ -888,6 +924,31 @@ namespace
 		EXPECT_EQ(Actor->GetActorLabel(), "Unsaved edit");
 		// Even through the base Engine API, runtime travel cannot bypass editor loading.
 		EXPECT_FALSE(static_cast<DEngine*>(Host.Get())->OpenLevel(Target.AssetPath));
+	}
+
+	TEST_F(FLevelMapLifecycleTests, WrongWorldObjectInExistingMapPackageLeavesCurrentWorldIntact)
+	{
+		const auto WrongPath = Target.AssetPath.GetPackagePath().ToString() + ".MissingWorld";
+		const auto Generation = Host->GetSceneGeneration();
+		const auto Deinitializations = FMapLifecycleSubsystem::Deinitializations;
+		auto& Modes = GLevelEditorModeTools(*Host);
+		ASSERT_EQ(Modes.GetActiveModeId(), "Select");
+		int MapNotifications = 0;
+		const auto Handle = Host->MapChanged.AddLambda([&](DWorld*, EMapChangeType) { ++MapNotifications; });
+		EXPECT_FALSE(FEditorFileUtils::LoadMap(WrongPath));
+		Host->MapChanged.Remove(Handle);
+
+		EXPECT_NE(Diagnostic.find("The requested object is not the map package's level."), std::string::npos);
+		ASSERT_EQ(Host->GetEditorWorld(), World);
+		EXPECT_TRUE(OriginalWorld.IsValid());
+		EXPECT_FALSE(World->IsShutdownRequested());
+		EXPECT_EQ(World->GetCurrentLevel(), Level);
+		EXPECT_EQ(Host->GetSceneGeneration(), Generation);
+		EXPECT_EQ(FMapLifecycleSubsystem::Deinitializations, Deinitializations);
+		EXPECT_EQ(MapNotifications, 0);
+		EXPECT_EQ(Modes.GetActiveModeId(), "Select");
+		EXPECT_EQ(Actor->GetActorLabel(), "Unsaved edit");
+		EXPECT_TRUE(Level->GetPackage()->IsDirty());
 	}
 
 	TEST(FLevelAssetEditorTests, SuccessiveEditorLifetimesOwnLevelEditorsAndRejectViewAndRestore)

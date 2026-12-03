@@ -23,6 +23,7 @@ namespace Durin
 		auto Tick() -> void;
 		auto Advance() -> void;
 		auto Commit() -> void;
+		auto CapturePackagedWorld(FStreamableHandle& Handle) -> void;
 		auto GetMapAsset() const -> DWorld*;
 		auto GetProgress() const -> FMapChangeProgress;
 		auto SetPhase(EMapChangePhase Next) -> void;
@@ -38,6 +39,8 @@ namespace Durin
 		std::chrono::steady_clock::time_point Started = std::chrono::steady_clock::now(), PhaseStarted = Started;
 		std::string Error;
 		std::shared_ptr<FStreamableHandle> Assets, Preload;
+		TStrongObjectPtr<DWorld> PackagedWorld;
+		std::string PackageWorldError;
 		TStrongObjectPtr<DWorld> World;
 		FScenePtr Scene;
 		bool bAdvancing = false, bCancelRequested = false;

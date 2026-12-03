@@ -305,6 +305,7 @@ namespace Durin
 		}
 		CurrentLevel = Level;
 		LevelResidency.reset();
+		PackageWorldResidency.Reset();
 		if (Level)
 		{
 			AddLevelMembership(Level);

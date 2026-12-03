@@ -1,5 +1,6 @@
 #include "Asset/References.h"
 #include "NativeAssetRuntimeTestSupport.h"
+#include "NativeAssetTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "AssetTools/MutationTesting.h"
 #include "NativeAssetRenameTestSupport.h"
@@ -7,6 +8,7 @@
 
 #include "Asset/Load.h"
 #include "Asset/LoadErrors.h"
+#include "Asset/Redirector.h"
 #include "Asset/Testing.h"
 #include "AssetRegistry/Catalog.h"
 #include "AssetRegistry/Scan.h"
@@ -91,7 +93,7 @@ namespace
 		return Scenario;
 	}
 
-	auto ConfigureAssets(FDefaultLevelScenario& Scenario)
+	auto ConfigureAssets(FDefaultLevelScenario& Scenario, std::span<const Durin::FMountPoint> AdditionalMounts = {})
 		-> std::unique_ptr<Durin::Testing::FScopedMountRegistryFixture>
 	{
 		Durin::ShutdownAssetRuntime();
@@ -99,12 +101,13 @@ namespace
 		Durin::InitializeAssetRuntime();
 		Durin::FPaths::SetDerivedDataCacheDirForTests(
 			(Scenario.Root / "DerivedDataCache").generic_string());
-		const std::array Mounts = {Durin::FMountPoint{
+		std::vector<Durin::FMountPoint> Mounts = {{
 			.VirtualRoot = "/DefaultLevelTests/",
 			.Owner = Durin::EMountOwner::Test,
 			.Root = Scenario.Root / "Content",
 			.bAutoScan = true,
 			.bContentWritable = true}};
+		Mounts.insert(Mounts.end(), AdditionalMounts.begin(), AdditionalMounts.end());
 		auto Fixture = std::make_unique<
 			Durin::Testing::FScopedMountRegistryFixture>(Mounts);
 		EXPECT_TRUE(Durin::RefreshAssetRegistry(
@@ -369,4 +372,49 @@ TEST(FProjectDefaultLevelReferenceStoreTests, EditorStartupMapOverridesTheGameDe
 	WriteSettings("");
 	ASSERT_TRUE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error)) << Error;
 	EXPECT_FALSE(Path.IsValid());
+}
+
+TEST(FProjectDefaultLevelReferenceStoreTests, EditorStartupMapRejectsNonWorldAssetsAndCrossMountRedirects)
+{
+	auto Scenario = BuildScenario("EditorStartupRejectedMaps");
+	const auto ExternalContent = Scenario.Root / "ExternalContent";
+	std::filesystem::create_directories(ExternalContent);
+	const std::array AdditionalMounts = {Durin::FMountPoint{
+		.VirtualRoot = "/DefaultLevelTestsExternal/",
+		.Owner = Durin::EMountOwner::Test,
+		.Root = ExternalContent,
+		.bAutoScan = true,
+		.bContentWritable = true}};
+	auto MountFixture = ConfigureAssets(Scenario, AdditionalMounts);
+	const auto ExternalPath = MakePath("/DefaultLevelTestsExternal/Levels/External");
+	Durin::DWorld* World = nullptr;
+	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(ExternalPath, World));
+	ASSERT_TRUE(Durin::SavePackage(World->GetPackage()));
+	const auto AliasPath = MakePath("/DefaultLevelTests/Levels/ExternalAlias");
+	Durin::DAssetRedirector* Redirector = nullptr;
+	const auto Created = Durin::Testing::CreateAssetRedirectorForTests(AliasPath, ExternalPath, Redirector);
+	ASSERT_TRUE(Created) << Created.error().ToString();
+	ASSERT_TRUE(Durin::SavePackage(Redirector->GetPackage()));
+	Durin::FSoftObjectPath Path;
+	ASSERT_TRUE(Durin::ResolveLevelPackage(AliasPath, Path));
+	ASSERT_EQ(Path.GetPackagePath(), ExternalPath);
+
+	const auto NonWorldPath = MakePath("/DefaultLevelTests/Levels/NonWorld");
+	Durin::DLevel* NonWorld = nullptr;
+	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(NonWorldPath, NonWorld));
+	ASSERT_TRUE(Durin::SavePackage(NonWorld->GetPackage()));
+	const auto ConfigPath = Scenario.Root / "Configs" / "Project.yaml";
+	const auto ExpectRejected = [&](const Durin::FPackagePath& StartupMap, std::string_view ExpectedError) {
+		std::ofstream Settings(ConfigPath);
+		Settings << "Game:\n  DefaultLevel: " << Scenario.NewPath.GetView()
+			<< "\nEditor:\n  StartupMap: " << StartupMap.GetView() << '\n';
+		Settings.close();
+		ASSERT_TRUE(Settings.good());
+		std::string Error;
+		EXPECT_FALSE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error));
+		EXPECT_FALSE(Path.IsValid());
+		EXPECT_NE(Error.find(ExpectedError), std::string::npos) << Error;
+	};
+	ExpectRejected(AliasPath, "outside the selected project mount");
+	ExpectRejected(NonWorldPath, "is invalid");
 }

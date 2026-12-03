@@ -458,6 +458,35 @@ TEST_F(FGameStartupTests, ModuleSettingsAndPathErrorsShareTheStartupFailureBound
 	}
 }
 
+TEST_F(FGameStartupTests, DefaultMapPackageIsAdmittedBeforeAssetLoading)
+{
+	using namespace Durin;
+	const auto Root = Testing::CreateTestFixtureDirectory("DefaultMapPackageStartup");
+	std::filesystem::create_directories(Root / "Configs");
+	std::filesystem::create_directories(Root / "Content");
+	const auto Project = Root / "Startup.dproject";
+	{
+		std::ofstream Descriptor(Project);
+		Descriptor << R"({"ProjectName":"DefaultMapPackageStartup","BaseModules":[]})";
+		ASSERT_TRUE(Descriptor.good());
+		std::ofstream Settings(Root / "Configs" / "Project.yaml");
+		Settings << "Game:\n  DefaultLevel: /Game/Levels/NotYetLoaded\n";
+		ASSERT_TRUE(Settings.good());
+	}
+	const auto Admission = InitializeCurrentProject({.RequestedProjectFile = Project.generic_string(), .bRecordInteractiveHistory = false});
+	ASSERT_TRUE(Admission) << Admission.error().ToString();
+	bSelectedProject = true;
+	Testing::FScopedMountRegistryFixture Mounts;
+	Testing::RegisterMountPointForTests("/Game/", (Root / "Content").generic_string() + "/", true, false);
+
+	Engine->AdvanceStartup();
+
+	EXPECT_EQ(Engine->GetStartupState(), EHostStartupState::Pending) << Engine->GetStartupError();
+	ASSERT_TRUE(Engine->IsPreparingMapChange());
+	EXPECT_EQ(Engine->GetMapChangeProgress()->Phase, EMapChangePhase::LoadingAssets);
+	Engine->CancelPendingMapChange();
+}
+
 TEST_F(FGameStartupTests, CanceledOrLostInitialMapCannotBecomeReady)
 {
 	using namespace Durin;

@@ -1,9 +1,12 @@
 #include "Engine/MapChangeHandler.h"
 
 #include "Engine/Engine.h"
+#include "Engine/AssetManager.h"
 #include "Engine/World.h"
 #include "Engine/StreamableManager.h"
 #include "Engine/Level.h"
+#include "Asset/Redirector.h"
+#include "DObject/Package.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Archive.h"
 #include "IRendererModule.h"
@@ -13,6 +16,38 @@
 
 namespace Durin
 {
+	namespace
+	{
+		auto FindPackagedWorld(const DPackage& Package) -> std::expected<DWorld*, std::string_view>
+		{
+			const auto Exports = Package.GetTopLevelAssets();
+			DWorld* World = nullptr;
+			for (DObject* Export : Exports)
+			{
+				if (auto* Candidate = Cast<DWorld>(Export))
+				{
+					if (World) return std::unexpected("Map package contains multiple top-level Worlds.");
+					World = Candidate;
+				}
+			}
+			if (World) return World;
+
+			// A single redirector export preserves the identity of a renamed map.
+			if (Exports.size() == 1)
+			{
+				DObject* Object = Exports.front();
+				std::unordered_set<const DAssetRedirector*> Visited;
+				while (const auto* Redirector = Cast<DAssetRedirector>(Object))
+				{
+					if (!Visited.insert(Redirector).second) return std::unexpected("Map package has a cyclic World redirect.");
+					Object = Redirector->GetDestinationObject();
+				}
+				if (auto* Destination = Cast<DWorld>(Object)) return Destination;
+			}
+			return std::unexpected("Map package contains no top-level World.");
+		}
+	}
+
 	auto FMapChangeHandler::DescribeException() -> std::string
 	{
 		try { throw; }
@@ -37,6 +72,7 @@ namespace Durin
 		if (Assets) Assets->CancelHandle();
 		Assets.reset();
 		Preload.reset();
+		PackagedWorld.Reset();
 	}
 	auto FMapChangeHandler::Fail(std::string Cause) -> void
 	{
@@ -66,7 +102,26 @@ namespace Durin
 		return {Id, Phase, std::chrono::duration<double>(Now - Started).count(),
 			std::chrono::duration<double>(Now - PhaseStarted).count(), Error};
 	}
-	auto FMapChangeHandler::GetMapAsset() const -> DWorld* { return Assets ? Cast<DWorld>(Assets->GetLoadedAsset()) : nullptr; }
+	auto FMapChangeHandler::CapturePackagedWorld(FStreamableHandle& Handle) -> void
+	{
+		if (!Handle.HasLoadCompleted() || Handle.HasError()) return;
+		try
+		{
+			if (const auto* Package = Handle.GetLoadedPackage())
+			{
+				const auto Found = FindPackagedWorld(*Package);
+				if (Found) PackagedWorld = *Found;
+				else PackageWorldError = Found.error();
+			}
+		}
+		catch (...) { PackageWorldError = DescribeException(); }
+	}
+
+	auto FMapChangeHandler::GetMapAsset() const -> DWorld*
+	{
+		if (Path.IsPackage()) return PackagedWorld.Get();
+		return Assets ? Cast<DWorld>(Assets->GetLoadedAsset()) : nullptr;
+	}
 	auto FMapChangeHandler::Cancel() -> void
 	{
 		CheckGameThread();
@@ -119,12 +174,28 @@ namespace Durin
 		switch (Phase)
 		{
 		case EMapChangePhase::LoadingAssets:
-			if (!Assets) Assets = GetStreamableManager().RequestAsyncLoad(Path, {}, DWorld::StaticClass());
+			if (!Assets)
+			{
+				Assets = GetStreamableManager().RequestAsyncLoad(Path, {}, Path.IsPackage() ? nullptr : DWorld::StaticClass());
+				if (Path.IsPackage())
+					Assets->SetLoadCompletedCallback([this](FStreamableHandle& Handle) { CapturePackagedWorld(Handle); });
+			}
 			if (!Assets->IsComplete() || (Preload && !Preload->IsComplete())) return;
 			if (Preload && Preload->HasError()) return Fail(Preload->GetError()->ToString());
 			if (Assets->HasError()) return Fail(Assets->GetError()->ToString());
 			if (Assets->WasCanceled() || (Preload && Preload->WasCanceled())) return Cancel();
+			if (!PackageWorldError.empty()) return Fail(std::move(PackageWorldError));
 			if (!GetMapAsset() || !GetMapAsset()->GetPersistentLevel()) return Fail("Map World or PersistentLevel is missing.");
+			if (auto* Manager = Path.IsPackage() && !Preload ? Host.GetAssetManager() : nullptr)
+			{
+				FTopLevelAssetPath WorldPath;
+				if (FTopLevelAssetPath::TryCreate(PackagedWorld->GetObjectPath(), WorldPath))
+				{
+					const auto PrimaryId = Manager->GetPrimaryAssetIdForPath(WorldPath);
+					if (PrimaryId.IsValid()) Preload = Manager->PreloadPrimaryAssets(std::span(&PrimaryId, 1));
+				}
+				if (Preload) return;
+			}
 			SetPhase(EMapChangePhase::RegisteringWorld);
 			return;
 		case EMapChangePhase::RegisteringWorld:
@@ -158,6 +229,7 @@ namespace Durin
 	auto FMapChangeHandler::Commit() -> void
 	{
 		World->LevelResidency = std::move(Assets);
+		World->PackageWorldResidency = std::move(PackagedWorld);
 		Preload.reset();
 		Host.AdoptSceneWorld(World.Get(), std::move(Scene), Id);
 		World.Reset();

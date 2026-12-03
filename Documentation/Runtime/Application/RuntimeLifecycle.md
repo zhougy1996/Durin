@@ -258,8 +258,12 @@ Closed admission or an already pending change rejects the request without changi
 existing progress. Editor hosts reject runtime travel, including calls through a
 base Engine pointer; editor loading uses synchronous `FEditorFileUtils::LoadMap`.
 
-For runtime hosts, the private `FMapChangeHandler` retains the asynchronous asset handle and
-initializes an isolated World/Scene. Resources own preparation, publication and
+For runtime hosts, the private `FMapChangeHandler` accepts a package path or an
+exact World object path. Game startup submits the configured default-level
+package. The map change selects and retains the source World when package loading
+completes, validates its persistent level, and starts primary-asset preload for
+the selected World when available. It then initializes an isolated World/Scene.
+Resources own preparation, publication and
 diagnostics. Cooked materials cache programs through their compilation owner and
 existing retry queue; textures begin asynchronous platform-data caching in PostLoad
 and publish through `UpdateResource`. Mesh components request residency on registration.
@@ -281,9 +285,10 @@ destroys the current editor World and scene, releases document references and
 collects map packages before loading. Both same-map reopening and switching maps
 follow this path. Asset definitions, startup, and scripting all execute the
 same synchronous file utility; there is no editor map request queue, completion
-callback, cancel API, or document-loading progress state. The file utility explicitly deactivates the Level editor mode manager before
-resetting transactions. Generic toolkit deactivation is not a map lifecycle hook.
-Preflight rejection preserves the current World. An admitted load cannot be
+callback, cancel API, or document-loading progress state. `Map_Load()` resolves
+the requested map before deactivating the Level editor mode manager and resetting
+transactions. Preflight rejection preserves the current World. A failure after
+replacement begins attempts to recover with a blank map. An admitted load cannot be
 canceled midway through teardown and accepts no runtime preload or BeginPlay options.
 
 Runtime `FMapChangeRequest` carries only loading inputs and an `OnComplete` result

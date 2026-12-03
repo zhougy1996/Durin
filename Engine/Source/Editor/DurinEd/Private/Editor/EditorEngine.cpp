@@ -259,7 +259,19 @@ namespace Durin
 
 	auto DEditorEngine::Map_Load(const FSoftObjectPath& Path, std::string& Error) -> bool
 	{
-		return LoadEditorMap(Path, Error, false);
+		bool bReplacementStarted = false;
+		bool bSucceeded = false;
+		try { bSucceeded = LoadEditorMap(Path, Error, false, &bReplacementStarted); }
+		catch (const std::exception& Exception) { Error = Exception.what(); }
+		catch (...) { Error = "Unknown map loading exception."; }
+		if (bReplacementStarted && (!bSucceeded || !GetEditorWorld()) && !bShutdownRequested)
+		{
+			bSucceeded = false;
+			try { if (!NewMap()) Error += " Could not create a blank map."; }
+			catch (const std::exception& Exception) { Error += std::format(" Blank map creation failed: {}", Exception.what()); }
+			catch (...) { Error += " Blank map creation failed."; }
+		}
+		return bSucceeded;
 	}
 
 	auto DEditorEngine::LoadDefaultMapAtStartup() -> void
@@ -287,22 +299,43 @@ namespace Durin
 			.Message = "Could not open the editor startup map", .Details = std::move(Error)});
 	}
 
-	auto DEditorEngine::LoadEditorMap(const FSoftObjectPath& Path, std::string& Error, bool bStartupMap) -> bool
+	auto DEditorEngine::LoadEditorMap(const FSoftObjectPath& Path, std::string& Error, bool bStartupMap,
+		bool* OutReplacementStarted) -> bool
 	{
 		CheckGameThread();
 		Error.clear();
 		if (bShutdownRequested || IsPlaying() || bLoadingEditorMap)
 		{ Error = "Map loading requires an idle editor outside Play in Editor."; return false; }
 		FScopedEditorMapOperation Operation(bLoadingEditorMap);
-		FSoftObjectPath Resolved;
-		if (const auto Validation = ResolveLevelPackage(Path.GetPackagePath(), Resolved); !Validation)
-		{ Error = Validation.error().ToString(); return false; }
-		if (Resolved != Path) { Error = "The requested object is not the map package's level."; return false; }
+		// Startup passes the World path already resolved and checked against the project mount.
+		FSoftObjectPath Resolved = Path;
+		if (!bStartupMap)
+		{
+			if (const auto Validation = ResolveLevelPackage(Path.GetPackagePath(), Resolved); !Validation)
+			{ Error = Validation.error().ToString(); return false; }
+			if (!Path.IsPackage() && Resolved != Path)
+			{ Error = "The requested object is not the map package's level."; return false; }
+		}
 		if (const auto Admission = CheckPackageCollectionAllowed(); !Admission)
 		{ Error = Admission.error().ToString(); return false; }
 		if (!RendererModule) { Error = "Renderer services are unavailable."; return false; }
-		if (Trans && !Trans->CanTransact())
-		{ Error = "Loading the map requires available transaction history."; return false; }
+		if (!bStartupMap)
+		{
+			GLevelEditorModeTools(*this).DeactivateAllModes();
+			// Mode exit callbacks can change admission before the current World is retired.
+			if (bShutdownRequested || IsPlaying())
+			{ Error = "Map loading requires an idle editor outside Play in Editor."; return false; }
+			if (const auto Admission = CheckPackageCollectionAllowed(); !Admission)
+			{ Error = Admission.error().ToString(); return false; }
+			if (!RendererModule) { Error = "Renderer services are unavailable."; return false; }
+		}
+		if (Trans && (!Trans->CanTransact() || (!bStartupMap && Trans->IsActive())))
+		{
+			Error = bStartupMap ? "Loading the map requires available transaction history."
+				: "Finish the current transaction or recovery before opening a level.";
+			return false;
+		}
+		if (OutReplacementStarted) *OutReplacementStarted = true;
 		if (Trans) Trans->Reset("Loading map");
 		if (!bStartupMap)
 		{
@@ -318,12 +351,12 @@ namespace Durin
 			const auto Collection = CollectPackageExports(Packages);
 			if (!Collection.Admission) { Error = Collection.Admission.error().ToString(); return false; }
 			for (const auto& Referenced : Collection.ReferencedPackages)
-				if (Referenced == Path.GetPackagePath() || Referenced == PreviousPackage)
+				if (Referenced == Resolved.GetPackagePath() || Referenced == PreviousPackage)
 					Error += Referenced.ToString() + " remains referenced.\n";
 			if (!Error.empty()) return false;
 		}
 		std::optional<UnifiedError::FError> LoadError;
-		TStrongObjectPtr<DWorld> World(LoadObject<DWorld>(Path, nullptr, &LoadError));
+		TStrongObjectPtr<DWorld> World(LoadObject<DWorld>(Resolved, nullptr, &LoadError));
 		if (!World || !World->GetPersistentLevel()) { Error = LoadError ? LoadError->ToString() : "Map package contains no level."; return false; }
 		auto Scene = RendererModule->CreateScene();
 		if (!Scene) { Error = "Map scene creation failed."; return false; }

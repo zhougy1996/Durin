@@ -5,6 +5,7 @@
 #include "EngineAPI.h"
 #include "WorldPartition/WorldPartition.h"
 #include "DObject/ObjectPtr.h"
+#include "DObject/StrongObjectPtr.h"
 #include "DObject/WeakObjectPtr.h"
 #include "Engine/Level.h"
 #include "Engine/WorldSubsystem.h"
@@ -259,6 +260,7 @@ namespace Durin
 		TObjectPtr<DLevel> CurrentLevel;
 		// Residency follows the active Level, not its completed loading handler.
 		std::shared_ptr<FStreamableHandle> LevelResidency;
+		TStrongObjectPtr<DWorld> PackageWorldResidency;
 		friend class FMapChangeHandler;
 
 		// Owned by the world host (DEngine or an editor preview scene). Components

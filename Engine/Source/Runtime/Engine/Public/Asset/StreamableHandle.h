@@ -95,6 +95,7 @@ namespace Durin
 		friend class FStreamableManager;
 		friend struct FStreamableManagerState;
 		friend class DAssetManager;
+		friend class FMapChangeHandler;
 	};
 
 	// Tools/tests advance one delegate frame per GameThread pump.

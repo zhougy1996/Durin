@@ -1,13 +1,11 @@
 #include "FileHelpers.h"
-#include "Asset/PackageCollection.h"
-#include "EditorModeManager.h"
 #include "Editor/EditorEngine.h"
 #include "Engine/World.h"
 #include "Asset/PackageSerialization.h"
+#include "DObject/AssetPath.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/Package.h"
 #include "DObject/StrongObjectPtr.h"
-#include "Engine/Level.h"
 #include "Misc/FeedbackContext.h"
 #include "Threading/RunnableThread.h"
 
@@ -55,42 +53,9 @@ namespace Durin
 		{ FFeedbackContext::Get().Error("Map loading requires an idle editor outside Play in Editor."); return false; }
 		FSoftObjectPath Path;
 		if (!FSoftObjectPath::TryCreate(Filename, Path))
-		{
-			FPackagePath PackagePath;
-			if (!FPackagePath::TryCreate(Filename, PackagePath))
-			{ FFeedbackContext::Get().Error("Invalid map path: " + Filename); return false; }
-			if (const auto Resolved = ResolveLevelPackage(PackagePath, Path); !Resolved)
-			{ FFeedbackContext::Get().Error(Resolved.error().ToString()); return false; }
-		}
-		FSoftObjectPath Resolved;
-		if (const auto Validation = ResolveLevelPackage(Path.GetPackagePath(), Resolved); !Validation)
-		{ FFeedbackContext::Get().Error(Validation.error().ToString()); return false; }
-		if (Resolved != Path)
-		{ FFeedbackContext::Get().Error("The requested object is not the map package's level."); return false; }
-		if (const auto Admission = CheckPackageCollectionAllowed(); !Admission)
-		{ FFeedbackContext::Get().Error(Admission.error().ToString()); return false; }
-		if (!Editor->GetRendererModule())
-		{ FFeedbackContext::Get().Error("Renderer services are unavailable."); return false; }
-		// As in UE FileHelpers, map loading explicitly deactivates editor modes.
-		try
-		{
-			GLevelEditorModeTools(*Editor).DeactivateAllModes();
-		}
-		catch (const std::exception& Exception) { FFeedbackContext::Get().Error(Exception.what()); return false; }
-		if (const auto* Trans = Editor->GetTransactor(); Trans && (!Trans->CanTransact() || Trans->IsActive()))
-		{ FFeedbackContext::Get().Error("Finish the current transaction or recovery before opening a level."); return false; }
+		{ FFeedbackContext::Get().Error("Invalid map path: " + Filename); return false; }
 		std::string Error;
-		bool Succeeded = false;
-		try { Succeeded = Editor->Map_Load(Path, Error); }
-		catch (const std::exception& Exception) { Error = Exception.what(); }
-		catch (...) { Error = "Unknown map loading exception."; }
-		if ((!Succeeded || !Editor->GetEditorWorld()) && !Editor->IsShutdownRequested())
-		{
-			Succeeded = false;
-			try { if (!Editor->NewMap()) Error += " Could not create a blank map."; }
-			catch (const std::exception& Exception) { Error += std::format(" Blank map creation failed: {}", Exception.what()); }
-			catch (...) { Error += " Blank map creation failed."; }
-		}
+		const bool Succeeded = Editor->Map_Load(Path, Error);
 		if (!Succeeded) FFeedbackContext::Get().Error(Error.empty() ? "Map loading failed." : Error);
 		return Succeeded;
 	}

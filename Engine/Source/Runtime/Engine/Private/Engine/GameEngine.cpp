@@ -1,6 +1,5 @@
 #include "Tickable.h"
 #include "Engine/GameEngine.h"
-#include "Engine/AssetManager.h"
 #include "Engine/MapChange.h"
 
 #include "Asset/Asset.h"
@@ -93,13 +92,7 @@ namespace Durin
 		if (bShutdownRequested || IsEngineExitRequested()) return std::unexpected("Game startup was canceled.");
 		if (DefaultLevel.IsValid())
 		{
-			FSoftObjectPath LevelPath;
-			if (const auto Resolution = ResolveLevelPackage(DefaultLevel, LevelPath); !Resolution)
-				return std::unexpected(Resolution.error().ToString());
-			auto* Manager = GetAssetManager();
-			const auto PrimaryId = Manager ? Manager->GetPrimaryAssetIdForPath(LevelPath.GetAssetPath()) : FPrimaryAssetId{};
-			const auto Preload = PrimaryId.IsValid() ? Manager->PreloadPrimaryAssets(std::span(&PrimaryId, 1)) : nullptr;
-			if (!OpenLevel({.Path = LevelPath, .Preload = Preload, .GameMode = GameModeClass}))
+			if (!OpenLevel({.Path = FSoftObjectPath(DefaultLevel), .GameMode = GameModeClass}))
 				return std::unexpected("Could not start the default map change.");
 		}
 		return {};
