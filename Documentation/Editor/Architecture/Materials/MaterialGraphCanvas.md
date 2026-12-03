@@ -90,11 +90,10 @@ disclosure arrow to expand a parameter in place. The expanded row exposes its
 name, display name, group, sort order, compatible presentation modes, scalar
 range hints and numeric default values. Details and
 Parameters share continuous scalar/vector drags and Color presentation controls
-for base-material defaults. The controls display the interactive value during the gesture.
-Release, Escape or hiding a scalar or vector control commits the last drag value
-as one undo step. The color picker groups edits until dismissal and provides a
-Cancel button to restore its original color. These edits preserve parameter IDs,
-instance overrides and per-node sampling inputs through ordinary transactions.
+for base-material defaults. The controls display the interactive value during
+the gesture. Graph defaults use a linear HDR color picker. Instance overrides
+use linear LDR controls. See [transactions and gestures](MaterialGraphOperations.md#transactions-and-gestures)
+for when these edits commit and how cancellation works.
 Instances show their parameter override list in Parameters because they do not
 own a graph. The Window menu reopens Parameters and its visibility is persisted.
 Instance parameter groups omit a sole outer container with no direct values.
@@ -109,9 +108,11 @@ Numeric controls and parameter/literal type conversions are shared by graph
 editing paths so each supported vector dimension has one conversion contract.
 
 Material and function graphs use one canvas renderer, toolbar, interaction handler
-and hit test. Each canvas draws the session's `DMaterialGraph`. Canvas gestures, clipboard actions and Details edits use the same graph. Creation actions execute against it, the schema handles links, and nodes receive edited pin defaults. A move keeps its
-position draft until release and commits through the working asset command. Replacing a document's underlying asset recreates its canvas while
-preserving the viewport; changing tabs does not rebind a canvas.
+and hit test. Each canvas draws the session's `DMaterialGraph`. A move displays
+draft positions until release. Graph commands use the shared
+[transaction rules](MaterialGraphOperations.md#transactions-and-gestures).
+Replacing a document's underlying asset recreates its canvas and preserves the
+viewport. Changing tabs keeps each canvas bound to its document.
 Error reporting and function-asset navigation are editor services supplied once
 when constructing the canvas, not arguments to each draw or Details call. Both
 material and function editors provide function navigation for double-clicks.
@@ -192,8 +193,8 @@ defaults are edited in Details.
 
 Visible links are coarsely culled before curve drawing. When nodes or a surface
 output are selected, unrelated links dim while adjacent paths receive a thicker
-typed stroke. Occupied-input reconnection retains its authored link until a
-valid source drop succeeds as one replace transaction.
+typed stroke. Occupied-input reconnection preserves the authored link until
+the schema accepts a replacement.
 
 Constant menu creation exposes one entry, initially Float. The node context menu's
 Type selector switches between Float, Float2, Float3, and Float4 through the
@@ -204,10 +205,8 @@ explicitly fans out one node's output or promotes it to a named parameter.
 
 Math operations expose one creation row per operation, with no vector-width suffix.
 Source-link creation selects the matching numeric shape; empty-canvas creation
-starts at Float (Float2 for Normalize). Connecting operands adapts the node and
-downstream math widths in the same transaction. Scalar operands broadcast to the
-vector width; different non-scalar widths reject atomically. Lerp Alpha remains
-scalar and Normalize requires a vector. Pins retain their resolved type display.
+starts at Float (Float2 for Normalize). Pins display the resolved operand types
+after the graph applies the [connection rules](MaterialGraphOperations.md#inspection-and-commands).
 
 World Position (Float3) and Time (Float) are input nodes with fixed output widths.
 World Position reads the surface position in world space. Time reads elapsed real

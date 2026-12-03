@@ -35,9 +35,9 @@ Each entry owns sorted, unique `(InputId, Filter)` requirements. All selected
 reads are required. Input0/Linear is also required for output alpha, including
 constant effects. These values are separate from authored texture parameter
 IDs and compact material texture indices. MIR/canonical identities include the
-read payload. Detached translation and source-free DMAT retain requirements,
-domain and typed entry identities; they contain no Renderer resource pointers.
-Cooked admission verifies the package root's domain as well as its parameters.
+read payload. The accepted shader map records the material domain, typed entries
+and their scene-input requirements in its compilation output. RDG supplies the
+actual scene resources at draw time.
 
 ## Viewport and Depth Conversion
 

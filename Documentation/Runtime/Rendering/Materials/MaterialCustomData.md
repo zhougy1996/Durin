@@ -24,9 +24,8 @@ it does not fall back to primitive data.
 Runtime values live outside material parameter declarations, render proxies and
 shader identities. Changing a node's index or type changes material code;
 changing an object's values does not compile or publish a material. The node
-types use the normal reflected graph catalog, package persistence and Cook
-pipeline. Runtime component/instance values themselves are transient and are
-not serialized as authored component defaults in this slice.
+types use the reflected graph catalog and authored package persistence.
+Component and instance values are transient.
 
 ## Stable StaticMesh instances
 
@@ -105,11 +104,9 @@ hit proxies and GBuffer share the accepted vertex product. WPO does not expand
 bounds or change collision geometry. Authors must keep bounds conservative for
 their maximum displacement, as required by [vertex evaluation](MaterialVertexEvaluation.md).
 
-MIR/normalization revision 8 introduced these numeric reads. Current producer
-and Cook compatibility versions are owned by [shader stage selection](MaterialShaderStages.md).
-Cook retains compiled stages and typed graph identity; incompatible pass
-contracts or container schemas require recooking. The material parameter layout
-version remains independent of primitive/instance channels.
+The [shader stage selection contract](MaterialShaderStages.md) describes how
+the compiler shares stage products that consume these channels. The material
+parameter layout version is independent of primitive and instance channels.
 
 ## Design references
 

@@ -367,8 +367,7 @@ Asset validation traverses every stored connection in both root modes.
 Authoring parameter reachability uses the owner's stored mode independently of
 shader entry selection and verifies function stamps before reusing its cache.
 Collection capture stores only detached asset path, collection GUID, schema,
-uniform layout and default bytes; no collection object reference reaches worker
-execution. Cooking continues through this compilation boundary. Collection GUID,
-schema and layout participate in versioned IR, shader/cache identity and DMAT;
-authored defaults and per-world values do not, so value changes can reuse the
-accepted shader artifact.
+uniform layout and default bytes. Workers consume the detached record. The
+collection GUID, schema and layout participate in the IR and shader cache
+identity. Changing authored defaults or per-world values can reuse the accepted
+shader artifact.

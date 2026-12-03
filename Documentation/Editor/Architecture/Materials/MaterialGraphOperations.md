@@ -223,8 +223,8 @@ Each expression owns its integral graph-space coordinates and display label in
 the reflected `EditorLayout` field. The material retains its root coordinates.
 Read-only inspection computes
 fallback positions for expressions without authored layout. The editor-only
-fields are excluded from program validation, normalized IR, compile snapshots,
-shader-map identity, derived data and the cooked DMAT payload.
+fields are excluded from program validation, normalized IR, compile snapshots
+and shader-map identity.
 
 MaterialEditor owns transient pan, zoom, hover, selection, marquee, link drag,
 and the graph session state. These interaction values are transient.
@@ -595,8 +595,8 @@ Material and graph editing commands record by default. Passing
 still captures the affected objects. Standalone commands can run without an
 editor. Both paths validate the proposed edit before publication.
 Read-only inspection, copying and layout calculation need no transaction service.
-Move gestures retain their original service and use a private position submission
-path; their Commit never redirects to a replacement editor. Working-copy dirty state and explicit low-level gesture bindings are separate from command modes.
+See the [editor lifecycle](MaterialEditorLifecycle.md#document-and-asset-lifecycle)
+for working-copy history, publication and dirty state after replay.
 
 Same-class constant edits, ordinary pin defaults and constant toggles, swizzle masks, function port rename/reorder, and ordinary single or bulk link edits record the authored expressions
 with `DObject::Modify(false)` in one `FScopedTransaction`. Link and numeric
@@ -639,16 +639,16 @@ The Details panel binds scalar and vector constant expressions to the shared
 through the expression's property notification. Graph commands coordinate type
 adaptation, expression membership and shared parameter references within one
 validated publication and compensation boundary.
-Layout gestures keep draft coordinates on the canvas. A completed gesture
-records only the moved objects. Whole-object replay restores the moved
-expression's historical fields and preserves later changes on stationary
-expressions. A committed parameter gesture records its transactional preview parameter and each
-declaration expression sharing the parameter GUID. Replay restores the declarations together and
-rebuilds the material's parameter schema from the settled graph.
+Move gestures retain the transaction service they started with. Commit submits
+the draft positions through that service and records only the moved objects.
+Whole-object replay restores the moved expression's historical fields and
+preserves later changes on stationary expressions. A committed parameter
+gesture records its transactional preview parameter and each declaration
+expression sharing the parameter GUID. Replay restores the declarations
+together and rebuilds the material's parameter schema from the settled graph.
 
-Material-instance color overrides use the reflected override array and linear
-LDR controls. Graph default colors use a linear HDR picker. Releasing an edited
-picker control commits one graph color gesture while the popup stays open.
+Releasing an edited graph color picker control commits one gesture while the
+popup stays open.
 Idle frames and closing the popup after that release add no Undo entry.
 
 Graph scalar, vector and color controls collect input during drawing and use
@@ -678,9 +678,8 @@ after all objects have been restored. Shader-affecting changes schedule a
 compile generation. Parameter defaults and pipeline-only settings refresh
 render data through their respective publication paths.
 
-Rejected commands leave authored values, graph revisions and notifications
-untouched. Presentation-only changes skip semantic publication. Expressions
-record their labels, so Undo can restore an empty name.
+Presentation-only changes skip semantic publication. Expressions record their
+labels, so Undo can restore an empty name.
 
 Structural and expression changes share the global object transaction. `CreateParameter`, `RenameParameter`
 and `DeleteParameter` share the live editing boundary with numeric promotion,
@@ -696,9 +695,9 @@ command result directly. Parameter creation returns an owned expression or a
 failure message; a failed creation publishes no expression. Definition and value
 validation remain typed in Engine and are formatted at the editor boundary.
 
-Rejected graph commands leave the authored graph and revisions intact. A
-subsequent valid command can be undone. Same-class replacement validates the
-draft and updates the original object, preserving its identity and layout.
+Rejected graph commands leave authored values, graph revisions and notifications
+untouched. Same-class replacement validates the draft and updates the original
+object, preserving its identity and layout.
 After admission and a successful model write, scope destruction
 publishes history. A publication failure leaves the authored graph edit applied
 and is reported by the transactor.

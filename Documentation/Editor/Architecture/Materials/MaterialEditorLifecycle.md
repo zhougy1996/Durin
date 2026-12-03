@@ -198,6 +198,8 @@ The material toolkit routes successful history events for its working package to
 `PostUndo` and `PostRedo`. It relinks existing graph pins after the owner and
 expression callbacks have restored membership and published authored changes.
 Dependent graphs receive function changes through their existing subscriptions.
+See [graph transactions](MaterialGraphOperations.md#transactions-and-gestures)
+for command recording and gesture completion.
 
 Following UE's material-function editor, successful Undo/Redo republishes each
 function session touched by that transaction, including after Apply. The toolkit

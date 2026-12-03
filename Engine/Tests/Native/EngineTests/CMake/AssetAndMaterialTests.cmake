@@ -406,8 +406,12 @@ durin_add_native_test(MaterialGraphEditingTests
 	STACKS editor renderer
 	TIMEOUT 300
 	SOURCES
-		Private/Materials/MaterialGraphOperationsTests.cpp
 		Private/Materials/MaterialFunctionEditingTests.cpp
+		Private/Materials/MaterialGraphCatalogTests.cpp
+		Private/Materials/MaterialGraphClipboardAndLayoutTests.cpp
+		Private/Materials/MaterialGraphOperationsTests.cpp
+		Private/Materials/MaterialGraphParameterTests.cpp
+		Private/Materials/MaterialGraphTransactionTests.cpp
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${_durin_level_editor_private}

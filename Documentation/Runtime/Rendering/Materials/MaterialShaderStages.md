@@ -66,12 +66,10 @@ HitProxy live-time cache invalidation consumes the coverage and selected vertex
 entry contexts rather than unrelated whole-module surface requirements.
 Pixel products remain shared
 across factories.
-All declared passes and selection algorithms share the selected geometry entries. Editor compilation retains
-declared HitProxy use; both production Game Cook preparation paths explicitly
-exclude it through `FMaterialCompilerEnvironment::bIncludeEditorPasses`.
-An editor-only material with no remaining Game use fails compilation rather
-than publishing an empty program. The default has six editor stages and five
-Game stages; a Local Forward-only material has two.
+All declared passes share the selected geometry entries. The compiler excludes
+HitProxy when `FMaterialCompilerEnvironment::bIncludeEditorPasses` is false.
+The default selects six stages with editor passes and five without them.
+A Local Forward-only material selects two.
 
 GPU grouping remains an optional renderer optimization. Local geometry uses its
 same vertex stage with either direct or GPU-selected IDs; GeometryUsage no longer
@@ -183,7 +181,7 @@ After reflection validation, each immutable entry publishes canonical logical
 `FMaterialShaderBinding` names, qualified identities, owner/provider references,
 runtime kind and lifetime scope together with the compiler's actual set, binding,
 resource kind, dimension, array size and constant-buffer size. Translation carries no accepted
-bindings. Final assembly and Cook admission require the exact optimized binding
+bindings. Final assembly requires the exact optimized binding
 sequence to match reflection, with no unknown, duplicate, mistyped, wrong-array or
 out-of-scope resource. Material/collection reads must belong to the analyzed entry
 closure. Conservative analysis can exceed optimized reads; mandatory HitProxy and
@@ -194,9 +192,8 @@ Each entry retains a semantic schema identity and a product-bound allocation
 identity covering Shader/VF/target/permutation, code, locations and constant layout.
 The material compiler environment hashes registered Shader/VF parameter-owner
 schemas so metadata edits invalidate translated products. Generated stage requests
-also include their exact composed schema identity. Static runtime preparation
-applies the same registered-type compilation environment as the Cook producer;
-parameter metadata does not introduce separate per-type backend macro variants.
+also include their exact composed schema identity. Parameter metadata does not
+introduce separate per-type backend macro variants.
 
 Typed runtime maps verify accepted references against their code's reflection
 before creating resources. Renderer uses the accepted physical locations;
@@ -209,10 +206,10 @@ location instead of assuming set 0/binding 31. RDG continues to own declared sce
 lifetimes; physical binding metadata does not manufacture graph dependencies.
 Failure rejects the complete candidate and preserves existing published content.
 
-## Atomic admission and Cook
+## Atomic admission
 
-Typed entry selections and complete requests persist with translated and cooked
-products. Admission checks the canonical full-key sequence, exact supported
+The compilation output records typed entry selections and requirements.
+Admission checks the canonical full-key sequence, exact supported
 selection, target, pass/output ABI, factory and layout identity. Binary stages
 are paired with contracts in canonical full-key order and checked for entry and
 frequency agreement. Missing,
@@ -220,31 +217,21 @@ extra, duplicate or mistyped entries reject the candidate. Reflection validates
 the closed pass allowlist and requires material resource/collection bindings to
 belong to that entry's analyzed closure. Optimization may remove conservative
 requirements; it may not introduce unrelated bindings. No partial set publishes.
-Cook reconstructs collection schemas before admission and checks selection
-against saved material usage. Production Game excludes Editor HitProxy entries.
 
 Renderer Shader Map admission verifies required generated geometry and fragment
 entries before fixed-source fallback. This includes the registered opaque
 shadow type, whose declared material pass remains Shadow. Excluded uses
-fail admission without compiler work. Game continues to load accepted binaries
-without MIR, generated source, ShaderBuild or authoring graphs.
+fail admission without compiler work.
 
-Cooked preparation validates the saved schema and product-bound allocation
-identities using registered runtime Shader/VF metadata before publication.
-Compatible dynamic instances share the immutable accepted program and allocation
+Compatible dynamic instances share the accepted shader map and allocation
 records; numeric updates replace parameter payloads without compiling another
 program. Optimized stages may retain no bindings when their entire parameter
 closure is unused; required-resource validation follows the accepted per-entry
 contract rather than a blanket nonempty-binding rule.
 
-Pass contract 28, DMAT 29 and detached translation schema 19 carry this
-contract. Normalization/generator revisions 20/31, compile adapter 26 and the
-ShaderBuild compile algorithm revision 7 invalidate earlier producer artifacts.
-Generic parameter schemas/allocation envelopes use version 2, DSHD uses version 7
-and shared ShaderBuild output uses version 8. These codecs retain resource shape
-and constant layouts through DDC and Cook.
-Recook incompatible derived products; authored graph schemas remain unchanged.
-The [material system](MaterialSystem.md) owns the remaining compatibility versions.
+ShaderBuild owns persistent stage caching. Material translation runs in memory.
+For the current Material Cook support boundary, see the
+[compile lifecycle](MaterialSystem.md#compile-lifecycle).
 
 The design follows UE's separation of material shaders, mesh material shaders
 and Vertex Factory permutations, and its sparse compilation selection described

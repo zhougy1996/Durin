@@ -2,12 +2,16 @@
 
 Summary: Evolve authored materials through compiled layouts, reusable graphs and instances to extensible material attributes and explicit execution contracts.
 
-Last reviewed: 2026-11-17
+Last reviewed: 2026-12-03
 
 Status: Active
 Completed:
 
 ## Current Status
+
+Material Cook preparation currently rejects packages that require compiled
+materials. The milestone results below record the Cook behavior qualified at
+the time. See the current [compile lifecycle](../Runtime/Rendering/Materials/MaterialSystem.md#compile-lifecycle).
 
 M14's [Material Attributes and Execution Contracts Refactor](../Plans/Archive/2026-11/MaterialAttributesAndExecutionContractsRefactor.md)
 completed on 2026-11-17. Stages 0-2 and 5 passed their recorded gates and

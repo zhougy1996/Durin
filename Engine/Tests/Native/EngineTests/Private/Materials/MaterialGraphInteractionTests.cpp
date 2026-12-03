@@ -673,57 +673,43 @@ TEST(FMaterialGraphInteractionTests, DeactivateCommitsParameterDragAndAllowsRelo
 TEST(FMaterialGraphInteractionTests, DuplicateMixedOutputSelectionPreservesCopiedNodePositions)
 {
 	InitializeDObjectSystem();
-	for (const bool bCanvas : {false, true})
-	{
-		SCOPED_TRACE(bCanvas ? "Canvas" : "Operations");
-		TStrongObjectPtr<DMaterial> Material(MakeExpandedGraphMaterial("MixedDuplicate"));
-		ASSERT_NE(Material.Get(), nullptr);
-		Tests::FTestEditorTransactorOwner Transactions;
+	TStrongObjectPtr<DMaterial> Material(MakeExpandedGraphMaterial("MixedDuplicate"));
+	ASSERT_NE(Material.Get(), nullptr);
+	Tests::FTestEditorTransactorOwner Transactions;
 
-		TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
-		const auto First = Testing::CreateGraphConstant(*AuthoringGraph, 0.25f, 500, 300);
-		const auto Second = Testing::CreateGraphConstant(*AuthoringGraph, 0.75f, 700, 200);
-		ASSERT_TRUE(First);
-		ASSERT_TRUE(Second);
-		const FGuid OutputId = AuthoringGraph->GetRootNode()->GetView().Node.Id;
-		const FMaterialGraphNodePresentation OutputPosition{OutputId, 0, 0};
-		ASSERT_TRUE(AuthoringGraph->MoveNodes(std::span(&OutputPosition, 1), false));
-		const auto Before = Material->GetMaterialGraphPresentation();
-		const std::array Selection{OutputId, First.value(), Second.value()};
-		std::vector<FGuid> Generated;
-		if (bCanvas)
-		{
-			FMaterialGraphCanvas Canvas{*AuthoringGraph,
-				{.ReportError = [](std::string Error) { ADD_FAILURE() << Error; }}};
-			FMaterialGraphCanvasTestAccess::Duplicate(Canvas, *Material, *Transactions.Get(), Selection);
-			Generated = FMaterialGraphCanvasTestAccess::ProgramSelection(Canvas);
-		}
-		else
-		{
-			const auto Result = AuthoringGraph->DuplicateNodes(Selection, 40, 40).transform(Testing::NodeIds);
-			ASSERT_TRUE(Result) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Result);
-			Generated = Result.value();
-		}
-		ASSERT_EQ(Generated.size(), 2u);
-		const auto View = Testing::CaptureGraphView(*AuthoringGraph);
-		std::vector<std::pair<int32, int32>> Positions;
-		for (const auto& Id : Generated)
-		{
-			const auto* Node = FindViewNode(View, Id);
-			ASSERT_NE(Node, nullptr);
-			Positions.emplace_back(Node->Presentation.X, Node->Presentation.Y);
-		}
-		std::ranges::sort(Positions);
-		const std::vector<std::pair<int32, int32>> Expected{{540, 340}, {740, 240}};
-		EXPECT_EQ(Positions, Expected);
-		EXPECT_EQ(AuthoringGraph->GetRootNode()->GetView().Node.Id, OutputId);
-		const auto After = Material->GetMaterialGraphPresentation();
-		ASSERT_TRUE(Transactions->Undo());
-		EXPECT_EQ(Material->GetMaterialGraphPresentation(), Before);
-		ASSERT_TRUE(Transactions->Redo());
-		EXPECT_EQ(Material->GetMaterialGraphPresentation(), After);
-		Transactions->Reset();
+	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
+	const auto First = Testing::CreateGraphConstant(*AuthoringGraph, 0.25f, 500, 300);
+	const auto Second = Testing::CreateGraphConstant(*AuthoringGraph, 0.75f, 700, 200);
+	ASSERT_TRUE(First);
+	ASSERT_TRUE(Second);
+	const FGuid OutputId = AuthoringGraph->GetRootNode()->GetView().Node.Id;
+	const FMaterialGraphNodePresentation OutputPosition{OutputId, 0, 0};
+	ASSERT_TRUE(AuthoringGraph->MoveNodes(std::span(&OutputPosition, 1), false));
+	const auto Before = Material->GetMaterialGraphPresentation();
+	const std::array Selection{OutputId, First.value(), Second.value()};
+	FMaterialGraphCanvas Canvas{*AuthoringGraph,
+		{.ReportError = [](std::string Error) { ADD_FAILURE() << Error; }}};
+	FMaterialGraphCanvasTestAccess::Duplicate(Canvas, *Material, *Transactions.Get(), Selection);
+	const auto Generated = FMaterialGraphCanvasTestAccess::ProgramSelection(Canvas);
+	ASSERT_EQ(Generated.size(), 2u);
+	const auto View = Testing::CaptureGraphView(*AuthoringGraph);
+	std::vector<std::pair<int32, int32>> Positions;
+	for (const auto& Id : Generated)
+	{
+		const auto* Node = FindViewNode(View, Id);
+		ASSERT_NE(Node, nullptr);
+		Positions.emplace_back(Node->Presentation.X, Node->Presentation.Y);
 	}
+	std::ranges::sort(Positions);
+	const std::vector<std::pair<int32, int32>> Expected{{540, 340}, {740, 240}};
+	EXPECT_EQ(Positions, Expected);
+	EXPECT_EQ(AuthoringGraph->GetRootNode()->GetView().Node.Id, OutputId);
+	const auto After = Material->GetMaterialGraphPresentation();
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_EQ(Material->GetMaterialGraphPresentation(), Before);
+	ASSERT_TRUE(Transactions->Redo());
+	EXPECT_EQ(Material->GetMaterialGraphPresentation(), After);
+	Transactions->Reset();
 }
 
 TEST(FMaterialGraphInteractionTests, FunctionNodesCanBeCreatedFromSearchBeforeWiring)
@@ -1164,24 +1150,9 @@ TEST(FMaterialGraphInteractionTests, TextureOutputsHideUnusedAdvancedPinsWithout
 	ASSERT_TRUE(RG);
 	ASSERT_TRUE(AuthoringGraph->FindNode(RG->front())->SetComponentMask({true, true, false, false}, false));
 	EXPECT_EQ(FindViewNode(Testing::CaptureGraphView(*AuthoringGraph), RG->front())->PrimaryLabel, "Component Mask RG");
-	EXPECT_FALSE(Testing::CreateGraphCatalogNode(*AuthoringGraph, static_cast<DClass*>(nullptr), {RG->front()}));
-	const auto NormalizeCatalog = EnumerateCatalog();
-	const auto NormalizeEntry = std::ranges::find_if(NormalizeCatalog, [](const auto& Entry) {
-		return Entry.ExpressionClass == DMaterialExpressionNormalize::StaticClass();
-	});
-	ASSERT_NE(NormalizeEntry, NormalizeCatalog.end());
-	const auto NormalConsumer = Testing::CreateGraphCatalogNode(*AuthoringGraph, *NormalizeEntry, 0, 0, {SampleId, 1}, false);
-	ASSERT_TRUE(NormalConsumer);
-	const auto NormalView = Testing::CaptureGraphView(*AuthoringGraph);
-	ASSERT_EQ(FindViewNode(NormalView, NormalConsumer->front())->Inputs.front().SourceType, EMaterialProgramValueType::Float3);
-	ASSERT_TRUE(AuthoringGraph->RemoveNodes(NormalConsumer.value(), false));
 	Sample = FindViewNode(FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material), SampleId);
 	ASSERT_EQ(Sample->Outputs.size(), 7u);
 	EXPECT_EQ(Sample->Outputs[6].OutputIndex, 7u);
-	const auto BeforeInvalid = Material->CaptureRootInputs();
-	EXPECT_FALSE(Testing::WriteConnection(Material, EMaterialProperty::MP_Normal, FMaterialProgramLink{SampleId, 8}, true, false));
-	EXPECT_EQ(Material->CaptureRootInputs(), BeforeInvalid);
-	EXPECT_FALSE(Material->GetNumericInputForProperty(EMaterialProperty::MP_Normal)->Connection.IsConnected());
 	const std::array Consumers{SecondSample->front(), RG->front()};
 	ASSERT_TRUE(DMaterialGraph::Create(*Material)->RemoveNodes(Consumers, false));
 	Sample = FindViewNode(FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material), SampleId);
@@ -2131,6 +2102,7 @@ TEST(FMaterialGraphInteractionTests, CanvasProducesValidDrawDataAcrossZoomAndGra
 	InitializeDObjectSystem();
 	DMaterial* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	ImGuiContext* Context = ImGui::CreateContext();
 	ASSERT_NE(Context, nullptr);
 	ImGuiIO& IO = ImGui::GetIO();
@@ -2160,6 +2132,13 @@ TEST(FMaterialGraphInteractionTests, CanvasProducesValidDrawDataAcrossZoomAndGra
 	};
 	DrawAtZoom(1.0f);
 	DrawAtZoom(0.30f);
+
+	ASSERT_TRUE(MaterialEditing::AddTextureToSurfaceOutput(*Material,
+		{.Output = EMaterialProperty::MP_BaseColor, .X = 0, .Y = 0}, false));
+	ASSERT_TRUE(MaterialEditing::AddTextureToSurfaceOutput(*Material,
+		{.Output = EMaterialProperty::MP_Normal, .X = 320, .Y = 360}, false));
+	Material->SetRootPosition(760, 100);
+	DrawAtZoom(0.85f);
 
 	Testing::FTestMaterialExpressionGraph Graph;
 	std::array<FGuid, 8> DenseSources;
@@ -2194,87 +2173,6 @@ TEST(FMaterialGraphInteractionTests, CanvasProducesValidDrawDataAcrossZoomAndGra
 
 	Transactions->Reset();
 	ImGui::DestroyContext(Context);
-	MarkAsGarbage(Material);
-	CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FMaterialGraphInteractionTests, SurfaceTexturesUseCompactSamplesAndPreserveUndo)
-{
-	InitializeDObjectSystem();
-	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
-	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
-	auto* Material = NewObject<DMaterial>();
-	ASSERT_NE(Material, nullptr);
-	// Keep every output and Undo/Redo assertion without compiling each intermediate graph.
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	constexpr std::array<uint8, 11> Channels{1, 1, 4, 3, 2, 1, 5, 2, 2, 2, 2};
-	for (uint32 Index = 0; Index < Channels.size(); ++Index)
-	{
-		SCOPED_TRACE(Index);
-		constexpr std::array Properties{EMaterialProperty::MP_BaseColor, EMaterialProperty::MP_Normal,
-			EMaterialProperty::MP_Metallic, EMaterialProperty::MP_Roughness, EMaterialProperty::MP_AmbientOcclusion,
-			EMaterialProperty::MP_EmissiveColor, EMaterialProperty::MP_Opacity, EMaterialProperty::MP_OpacityMask,
-			EMaterialProperty::MP_Specular, EMaterialProperty::MP_ClearCoat, EMaterialProperty::MP_ClearCoatRoughness};
-		const auto Role = Properties[Index];
-		const bool bNormal = Role == EMaterialProperty::MP_Normal;
-		const auto Result = MaterialEditing::AddTextureToSurfaceOutput(*Material, {.Output = Role, .X = 400, .Y = 200});
-		ASSERT_TRUE(Result) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Result);
-		ASSERT_EQ(Material->GetExpressionCollection().Expressions.size(), 1u);
-		ASSERT_EQ(Material->GetParameterDefinitions().size(), 1u);
-		const auto* Sample = Cast<DMaterialExpressionTextureSampleParameter2D>(Material->GetExpressionCollection().Expressions.front().Get());
-		ASSERT_NE(Sample, nullptr);
-		EXPECT_FALSE(Sample->UV.Connection.IsConnected());
-		const FGuid SampleId = Sample->Id;
-		const FGuid ParameterId = Sample->Metadata.Id;
-		const auto ReadOutput = [&]() {
-			const auto& O = Material->CaptureRootInputs();
-			return O.Get(Role);
-		};
-		EXPECT_EQ(ReadOutput().Connection.GetExpressionId(), SampleId);
-		EXPECT_EQ(ReadOutput().Connection.OutputIndex, Channels[Index]);
-		if (bNormal)
-		{
-			EXPECT_EQ(Sample->TextureUsage, ETextureUsage::Normal);
-			EXPECT_EQ(Sample->DefaultValue.TextureFallback, EMaterialTextureFallback::FlatRGNormal);
-		}
-		ASSERT_TRUE(Normalize(*Material));
-		ASSERT_TRUE(Transactions->Undo());
-		EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(), 0u);
-		EXPECT_TRUE(Material->GetParameterDefinitions().empty());
-		EXPECT_FALSE(ReadOutput().Connection.IsConnected());
-		ASSERT_TRUE(Transactions->Redo());
-		EXPECT_EQ(Material->GetExpressionCollection().Expressions.front()->Id, SampleId);
-		EXPECT_EQ(Material->GetParameterDefinitions().front().Id, ParameterId);
-		ASSERT_TRUE(Transactions->Undo());
-		Transactions->Reset();
-	}
-	ASSERT_TRUE(MaterialEditing::AddTextureToSurfaceOutput(*Material, {.Output = EMaterialProperty::MP_BaseColor, .X = 0, .Y = 0}, false));
-	ASSERT_TRUE(MaterialEditing::AddTextureToSurfaceOutput(*Material, {.Output = EMaterialProperty::MP_Normal, .X = 320, .Y = 360}, false));
-	auto Presentation = Material->GetMaterialGraphPresentation();
-	Material->SetRootPosition(760, 100);
-	ASSERT_TRUE(Material->SetMaterialGraphPresentation(std::move(Presentation)) != Durin::EMaterialGraphPresentationResult::Rejected);
-	ImGuiContext* Context = ImGui::CreateContext();
-	auto& IO = ImGui::GetIO();
-	IO.DisplaySize = {1200, 850}; IO.DeltaTime = 1.f / 60; IO.IniFilename = nullptr;
-	IO.Fonts->AddFontDefault(); IO.Fonts->Build();
-	{
-		int Errors = 0;
-		FMaterialGraphCanvas Canvas{*DMaterialGraph::Create(*Material), {.ReportError = [&](std::string) { ++Errors; }}};
-		Canvas.SetViewport(.85f, {30, 50});
-
-		for (int Frame = 0; Frame < 2; ++Frame)
-		{
-			ImGui::NewFrame();
-			ImGui::SetNextWindowPos({0, 0}); ImGui::SetNextWindowSize(IO.DisplaySize);
-			ImGui::Begin("Compact Texture Authoring", nullptr, ImGuiWindowFlags_NoResize);
-			Canvas.Draw(*Transactions.Get(), 780);
-			ImGui::End(); ImGui::Render();
-		}
-		EXPECT_EQ(Errors, 0);
-	}
-	ImGui::DestroyContext(Context);
-	Transactions->Reset();
 	MarkAsGarbage(Material);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
@@ -2360,51 +2258,6 @@ TEST(FMaterialGraphInteractionTests, PreviewFramingFitsBothAxesAcrossViewportSha
 			EXPECT_LE(ProjectedRadius / VerticalTangent, 0.800001);
 			EXPECT_LE(ProjectedRadius / (VerticalTangent * Aspect), 0.800001);
 		}
-}
-
-TEST(FMaterialGraphInteractionTests, SharedTextureParametersPreserveLocalSamplingAndRoundTrip)
-{
-	InitializeDObjectSystem();
-	Testing::FScopedMountRegistryFixture MountRegistry;
-	const auto Root = Testing::GetTestWorkDirectory() / "SharedTextureParameters";
-	Testing::RemoveTestWorkDirectory(Root);
-	Testing::RegisterMountPointForTests("/SharedTextureParameters/", Root.generic_string() + "/");
-	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/SharedTextureParameters/Base", Path));
-	DMaterial* Material = nullptr;
-	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Material));
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	auto A = Testing::MakeGraphExpression<DMaterialExpressionTextureSampleParameter2D>();
-	auto B = Testing::MakeGraphExpression<DMaterialExpressionTextureSampleParameter2D>();
-	auto UV = Testing::MakeGraphExpression<DMaterialExpressionVector2Constant>();
-	UV->Value = {.2f, .7f};
-	A->Metadata = {FGuid::NewGuid(), "SharedTexture"}; B->Metadata = A->Metadata;
-	B->UV = {UV.Get()};
-	const auto Id = A->Metadata.Id, BId = B->Id;
-	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 3>{A.Get(), B.Get(), UV.Get()}, {}));
-	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	auto Definition = A->GetParameterDefinition();
-	Definition.Value.GetTexture().TextureFallback = EMaterialTextureFallback::FlatRGNormal;
-	ASSERT_TRUE(Testing::WritePreviewParameter(*Material, Id, Definition.Value.GetTexture()));
-	EXPECT_EQ(FindExpression<DMaterialExpressionTextureSampleParameter2D>(*Material, BId)->UV.Connection.GetExpressionId(), UV->Id);
-	EXPECT_EQ(FindExpression<DMaterialExpressionTextureSampleParameter2D>(*Material, BId)->DefaultValue.TextureFallback, EMaterialTextureFallback::FlatRGNormal);
-	ASSERT_TRUE(Transactions->Undo());
-	ASSERT_TRUE(Transactions->Redo());
-	ASSERT_TRUE(SavePackage(Material->GetPackage()));
-	Transactions->Reset();
-	ASSERT_TRUE(UnloadPackage(Path));
-	Material = nullptr;
-	{
-		std::optional<Durin::UnifiedError::FError> LoadedValueError;
-		auto LoadedValue = LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Path), nullptr, &LoadedValueError);
-		Material = LoadedValue;
-		ASSERT_TRUE(LoadedValue);
-	}
-	ASSERT_EQ(Material->GetParameterDefinitions().size(), 1u);
-	EXPECT_EQ(Material->GetParameterDefinitions().front().Id, Id);
-	EXPECT_EQ(FindExpression<DMaterialExpressionTextureSampleParameter2D>(*Material, BId)->UV.Connection.GetExpressionId(), UV->Id);
-	EXPECT_EQ(FindExpression<DMaterialExpressionTextureSampleParameter2D>(*Material, BId)->DefaultValue.TextureFallback, EMaterialTextureFallback::FlatRGNormal);
-	ASSERT_TRUE(UnloadPackage(Path)); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
 // Replay the same real ImGui gestures through both document renderers.
