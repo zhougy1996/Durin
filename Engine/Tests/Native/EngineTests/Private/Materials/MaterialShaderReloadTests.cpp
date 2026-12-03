@@ -5,6 +5,7 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Materials/MaterialCompileTestSupport.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialShaderReload.h"
 #include "Materials/MaterialTranslation.h"
@@ -37,6 +38,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsDefaultWater)
 	Testing::RegisterMountPointForTests("/Engine/", FPaths::EngineContentDir(), true, false);
 	Testing::RegisterMountPointForTests("/Plugins/Water/", (Engine / "Plugins/Water/Content").generic_string() + "/", true, false);
 	ASSERT_NE(FModuleManager::Get().LoadModule("ShaderBuild"), nullptr);
+	StartMaterialCompilerEnvironmentWarmup();
 	ASSERT_NE(FModuleManager::Get().LoadModule("Water"), nullptr);
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	const auto Load = [](const char* Name) {

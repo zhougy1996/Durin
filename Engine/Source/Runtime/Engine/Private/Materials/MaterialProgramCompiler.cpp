@@ -340,6 +340,15 @@ namespace Durin
 		return Result;
 	}
 
+	static constexpr std::string_view GMaterialCompilerEnvironmentPath = "/Engine/MaterialCompilerEnvironment";
+
+	auto StartMaterialCompilerEnvironmentWarmup() -> void
+	{
+		if (auto* ShaderBuild = IShaderBuildModule::Get())
+			ShaderBuild->StartSourceTreeWarmup(GMaterialCompilerEnvironmentPath,
+				MakeMaterialShaderMacroOptions(FShaderCompileOptions{}.Target, {.OpacityMaskThreshold = 0.5f}));
+	}
+
 	static auto BuildCompilerEnvironment(FMaterialCompilerEnvironment& OutEnvironment, std::optional<FShaderTargetIdentity> Target,
 		const FMaterialStaticProperties* Properties, EMaterialDomain Domain, const FMaterialCompilationConfiguration* Configuration,
 		bool IncludeEditor, FMaterialShaderSelection* Selection = nullptr) -> std::expected<void, std::string>
@@ -356,7 +365,7 @@ namespace Durin
 		Options = MakeMaterialShaderCompileOptions(SelectedTarget, {.OpacityMaskThreshold = 0.5f});
 		auto* ShaderBuild = IShaderBuildModule::Get();
 		if (!ShaderBuild) return std::unexpected("ShaderBuild module is unavailable.");
-		auto BaseTree = ShaderBuild->BuildSourceTree("/Engine/MaterialCompilerEnvironment", Options);
+		auto BaseTree = ShaderBuild->BuildSourceTree(GMaterialCompilerEnvironmentPath, Options);
 		if (!BaseTree) return std::unexpected(std::move(BaseTree.error()));
 
 		FMaterialCompilerEnvironment Environment;

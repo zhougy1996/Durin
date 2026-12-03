@@ -65,7 +65,37 @@ namespace Durin
 		auto BuildSourceTree(std::string_view VirtualShaderPath, const FShaderCompileOptions& Options)
 			-> std::expected<std::shared_ptr<const FShaderSourceTree>, std::string> override
 		{
+			std::shared_future<void> Pending;
+			{
+				std::lock_guard Lock(WarmupMutex);
+				if (Warmup.valid() && !Options.SourceArtifacts && WarmupOptions.VirtualShaderPath == VirtualShaderPath
+					&& WarmupOptions.Target == Options.Target
+					&& std::ranges::equal(WarmupOptions.Macros, Options.Macros, [](const auto& A, const auto& B) {
+						return A.Name == B.Name && A.Value == B.Value;
+					}))
+					Pending = Warmup;
+			}
+			if (Pending.valid()) Pending.wait();
+			// Re-enter the cache so source changes applied during warmup are respected.
 			return Builder->BuildSourceTree(VirtualShaderPath, Options);
+		}
+
+		auto StartSourceTreeWarmup(std::string_view VirtualShaderPath, FShaderCompileOptions Options) -> void override
+		{
+			std::lock_guard Lock(WarmupMutex);
+			if (Warmup.valid() || VirtualShaderPath.empty() || Options.SourceArtifacts) return;
+			Options.VirtualShaderPath = VirtualShaderPath;
+			try
+			{
+				WarmupOptions = Options;
+				Warmup = std::async(std::launch::async, [Builder = Builder.get(), Options = std::move(Options)] {
+					Builder->BuildSourceTree(Options.VirtualShaderPath, Options);
+				}).share();
+			}
+			catch (const std::system_error& Error)
+			{
+				DURIN_WARN("Shader source warmup could not start: {}", Error.what());
+			}
 		}
 
 		auto GetNativeLibraryProducerIdentity() -> std::expected<std::string, std::string> override
@@ -131,6 +161,11 @@ namespace Durin
 		}
 		auto StopBuilds() -> void
 		{
+			if (Warmup.valid())
+			{
+				Warmup.wait();
+				Warmup = {};
+			}
 			if (Builder) Builder->Close();
 			if (BuildService) BuildService->Close();
 			Builder.reset();
@@ -140,6 +175,9 @@ namespace Durin
 		std::shared_ptr<FShaderBuildService> BuildService;
 		std::unique_ptr<FShaderSourceChanges> SourceChanges;
 		std::unique_ptr<FShaderBuilder> Builder;
+		std::mutex WarmupMutex;
+		FShaderCompileOptions WarmupOptions;
+		std::shared_future<void> Warmup;
 	};
 	namespace ShaderBuildPrivate
 	{

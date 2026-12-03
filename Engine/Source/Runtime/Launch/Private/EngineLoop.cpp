@@ -1,5 +1,6 @@
 #if DURIN_WITH_EDITOR
 #include "DerivedDataCache/DerivedDataCacheDiagnostics.h"
+#include "Materials/MaterialProgramCompiler.h"
 #endif
 #include "DObject/Package.h"
 #include "Texture/Texture.h"
@@ -188,6 +189,8 @@ namespace Durin
 			DURIN_ERROR("Engine pre-initialization failed because ShaderBuild could not start.");
 			return false;
 		}
+		if (const char* Warmup = std::getenv("DURIN_MATERIAL_SHADER_WARMUP"); Warmup && std::string_view(Warmup) == "1")
+			StartMaterialCompilerEnvironmentWarmup();
 #else
 		const auto Backend = ResolveRHIBackend(std::getenv("DURIN_RHI_BACKEND"));
 		if (!Backend)

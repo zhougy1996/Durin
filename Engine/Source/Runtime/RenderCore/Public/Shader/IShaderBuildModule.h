@@ -111,6 +111,8 @@ namespace Durin
 		// Game-thread reload consumer. An incomplete batch requires validating registered roots.
 		// Drains the watcher and applies the batch to the source-tree cache before returning it.
 		virtual auto TakeSourceChanges() -> FShaderSourceChangeBatch { return {}; }
+		// Schedules one optional mounted-source query for startup.
+		virtual auto StartSourceTreeWarmup(std::string_view VirtualShaderPath, FShaderCompileOptions Options) -> void {}
 	};
 
 	RENDERCORE_API auto GetShaderCookInputIdentity(
