@@ -1347,15 +1347,11 @@ TEST(FActorComponentDetailsTests, SearchesNamedComponentsAndKeepsRootTransformSi
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FActorComponentDetailsTests, ReusesCameraAndMaterialCustomizationsInActorTable)
+TEST(FActorComponentDetailsTests, CombinesReflectedCameraAndCustomizedMeshInActorTable)
 {
 	InitializeDObjectSystem();
-	auto& Registry = Durin::LevelEditor::FLevelEditorCustomizationRegistry::Get();
-	FDetailCustomizationGuard CameraGuard{Durin::FDetailCustomizationRegistry::Get().RegisterDetailCustomization(Durin::DCameraComponent::StaticClass(),
-		Durin::LevelEditor::CreateCameraDetailsCustomization())};
 	FDetailCustomizationGuard MeshGuard{Durin::FDetailCustomizationRegistry::Get().RegisterDetailCustomization(Durin::DStaticMeshComponent::StaticClass(),
 		Durin::LevelEditor::CreateStaticMeshComponentDetailsCustomization())};
-	ASSERT_TRUE(CameraGuard.Handle);
 	ASSERT_TRUE(MeshGuard.Handle);
 	auto* Actor = Durin::NewObject<Durin::AActor>();
 	ASSERT_NE(Actor->AddInstanceComponent(Durin::DCameraComponent::StaticClass(), "ViewCamera"), nullptr);
@@ -1363,8 +1359,8 @@ TEST(FActorComponentDetailsTests, ReusesCameraAndMaterialCustomizationsInActorTa
 	Durin::LevelEditor::FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
 	for (const auto& [Search, Expected] : std::array{
-		std::pair{"Field Of View", 1u}, std::pair{"Materials", 1u},
-		std::pair{"ProjectionSettings", 0u}, std::pair{"OverrideMaterials", 0u}})
+		std::pair{"View Distance", 1u}, std::pair{"Materials", 1u},
+		std::pair{"ProjectionSettings", 1u}, std::pair{"OverrideMaterials", 0u}})
 	{
 		Durin::FDetailLayoutBuilder Builder(Search);
 		Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder, Search);
@@ -1552,41 +1548,6 @@ TEST(FDetailLayoutBuilderTests, BindsCustomizationContextAndRendersCategoryOrder
 	EXPECT_TRUE(bOpen);
 	EXPECT_EQ(Order, (std::vector<int>{1, 2}));
 	Durin::MarkObjectHierarchyAsGarbage(Actor);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
-TEST(FObjectPropertyViewCustomizationTests, CameraDetailsOnlyCustomizeTheCameraComponent)
-{
-	InitializeDObjectSystem();
-	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
-	EXPECT_NO_THROW(World->InitializeSubsystems());
-	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "PropertyCustomizationLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
-	auto* Actor = Level->SpawnActor<Durin::ACameraActor>("Camera");
-	ASSERT_NE(Actor, nullptr);
-	Durin::DCameraComponent* Component = Actor->GetCameraComponent();
-	ASSERT_NE(Component, nullptr);
-
-	Durin::LevelEditor::FLevelEditorContext Context;
-	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
-	const std::shared_ptr<Durin::IDetailCustomization> Customization = Durin::LevelEditor::CreateCameraDetailsCustomization();
-	Durin::LevelEditor::FLevelDetailLayoutBuilder ActorBuilder(Editor, "camera");
-	ActorBuilder.ApplyCustomization(Actor, *Customization);
-	EXPECT_EQ(ActorBuilder.GetVisibleRowCount(), 0u);
-	EXPECT_FALSE(ActorBuilder.IsReplacingDefaultProperties());
-
-	Durin::LevelEditor::FLevelDetailLayoutBuilder ComponentBuilder(Editor, "camera");
-	ComponentBuilder.ApplyCustomization(Component, *Customization);
-	EXPECT_EQ(ComponentBuilder.GetVisibleRowCount(), 2u);
-	EXPECT_FALSE(ComponentBuilder.IsReplacingDefaultProperties());
-	Durin::FProperty* TransformProperty = Component->GetClass()->FindPropertyByName("RelativeLocation");
-	Durin::FProperty* ProjectionProperty = Component->GetClass()->FindPropertyByName("ProjectionSettings");
-	ASSERT_NE(TransformProperty, nullptr);
-	ASSERT_NE(ProjectionProperty, nullptr);
-	EXPECT_FALSE(ComponentBuilder.IsPropertyHidden(*TransformProperty));
-	EXPECT_TRUE(ComponentBuilder.IsPropertyHidden(*ProjectionProperty));
-
-	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
@@ -2005,37 +1966,72 @@ TEST(FPlayerStartActorVisualizerTests, DrawsSelectableSpawnShapeAndFacingCue)
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FObjectPropertyViewCustomizationTests, CameraViewDistanceSearchAndUndoUseOriginalMembers)
+TEST(FObjectPropertyViewCustomizationTests, ReflectedCameraViewDistanceDragCreatesOneUndoStep)
 {
 	InitializeDObjectSystem();
 	auto* Camera = Durin::NewObject<Durin::DCameraComponent>();
 	Durin::LevelEditor::FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
-	for (const auto Search : {"Projection", "Fade Start", "Render Distance", "View Distance"})
+	for (const auto Search : {"Projection", "View Distance"})
 	{
 		Durin::LevelEditor::FLevelDetailLayoutBuilder Layout(Editor, Search);
-		Layout.ApplyCustomization(Camera, *Durin::LevelEditor::CreateCameraDetailsCustomization());
 		Layout.AddDefaultProperties(Camera);
 		EXPECT_EQ(Layout.GetVisibleRowCount(), 1u) << Search;
 	}
-	auto* Root = static_cast<Durin::FStructProperty*>(Camera->GetClass()->FindPropertyByName("ViewDistance"));
-	ASSERT_NE(Root, nullptr);
-	auto* Field = Root->GetStruct()->FindPropertyByName("RenderDistance");
-	ASSERT_NE(Field, nullptr);
-	auto* Settings = Root->ContainerPtrToValuePtr<Durin::FViewDistanceSettings>(Camera);
-	const float Before = Settings->RenderDistance;
+	const auto Before = Camera->GetViewDistance();
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	Durin::FPropertyView View;
 	const Durin::FPropertyViewContext ViewContext{};
 	ASSERT_TRUE(View.HandleOwnerContext(ViewContext, Camera));
-	ASSERT_TRUE(View.SubmitPropertyValueEdit(ViewContext,
-		Durin::FPropertyEditTarget::ForMember(Camera, Root).ForStructMember(Field),
-		[](auto* Property, void* Container, uint32 Index) { *Property->template ContainerPtrToValuePtr<float>(Container, Index) = 300000.0f; }, false));
-	EXPECT_EQ(Settings->RenderDistance, 300000.0f);
+	Durin::LevelEditor::FLevelDetailLayoutBuilder Layout(Editor, "View Distance");
+	Layout.AddDefaultProperties(Camera);
+
+	const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(ImGui::CreateContext(), ImGui::DestroyContext);
+	auto& IO = ImGui::GetIO();
+	IO.DisplaySize = {640, 480};
+	IO.DeltaTime = 1.f / 60;
+	IO.IniFilename = nullptr;
+	IO.Fonts->AddFontDefault();
+	IO.Fonts->Build();
+	ImVec2 Center;
+	auto DrawFrame = [&] {
+		ImGui::NewFrame();
+		ImGui::SetNextWindowSize({600, 400});
+		ImGui::Begin("Camera drag test");
+		if (Durin::MonaImGui::PropertyEdit::BeginTable("CameraRows"))
+		{
+			Layout.DrawRows(View, ViewContext);
+			// Render Distance is the last control in the reflected view-distance struct.
+			const auto Min = ImGui::GetItemRectMin();
+			const auto Max = ImGui::GetItemRectMax();
+			Center = {(Min.x + Max.x) * 0.5f, (Min.y + Max.y) * 0.5f};
+			Durin::MonaImGui::PropertyEdit::EndTable();
+		}
+		EXPECT_TRUE(View.EndInteractionFrame(ViewContext));
+		ImGui::End();
+		ImGui::Render();
+	};
+	DrawFrame();
+	IO.AddMousePosEvent(Center.x, Center.y);
+	DrawFrame();
+	IO.AddMouseButtonEvent(0, true);
+	DrawFrame();
+	IO.AddMousePosEvent(Center.x + 20, Center.y);
+	DrawFrame();
+	const float Intermediate = Camera->GetViewDistance().RenderDistance;
+	EXPECT_GT(Intermediate, Before.RenderDistance);
+	IO.AddMousePosEvent(Center.x + 40, Center.y);
+	DrawFrame();
+	IO.AddMouseButtonEvent(0, false);
+	DrawFrame();
+	const float After = Camera->GetViewDistance().RenderDistance;
+	EXPECT_GT(After, Intermediate);
+	EXPECT_EQ(Camera->GetViewFadeStart(), Before.FadeStart);
 	ASSERT_TRUE(Transactions->Undo());
-	EXPECT_EQ(Settings->RenderDistance, Before);
+	EXPECT_EQ(Camera->GetViewDistance(), Before);
+	EXPECT_FALSE(Transactions->CanUndo());
 	ASSERT_TRUE(Transactions->Redo());
-	EXPECT_EQ(Settings->RenderDistance, 300000.0f);
+	EXPECT_EQ(Camera->GetViewDistance().RenderDistance, After);
 	Transactions->Reset();
 	Durin::MarkObjectHierarchyAsGarbage(Camera);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);

@@ -213,8 +213,15 @@ namespace Durin
 		}
 
 		auto DrawNumericProperty(const FProperty& Property, ImGuiDataType DataType, void* Value,
-			MonaImGui::PropertyEdit::FWidgetState& OutState) -> bool
+			MonaImGui::PropertyEdit::FWidgetState& OutState, const FFloatDragOptions* FloatDrag) -> bool
 		{
+			if (FloatDrag && DataType == ImGuiDataType_Float)
+			{
+				const bool bChanged = ImGui::DragScalar("##Value", DataType, Value, FloatDrag->Speed,
+					&FloatDrag->Min, &FloatDrag->Max, FloatDrag->Format.c_str(), ImGuiSliderFlags_AlwaysClamp);
+				OutState = {ImGui::IsItemActive(), ImGui::IsItemDeactivatedAfterEdit()};
+				return bChanged;
+			}
 			const auto Kind = Property.GetKind();
 			alignas(uint64) std::array<std::byte, sizeof(uint64)> MinimumStorage{};
 			alignas(uint64) std::array<std::byte, sizeof(uint64)> MaximumStorage{};
@@ -437,6 +444,40 @@ namespace Durin
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Details.ReflectedRow");
 		if (!ReconcileInteraction(Context)) return false;
+		return DrawPropertyRow(Context, Object, Property, Object, ArrayIndex, Options, nullptr);
+	}
+
+	auto FPropertyView::EditProperty(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
+		const FPropertyViewOptions& Options) -> bool
+	{
+		if (!ReconcileInteraction(Context) || !IsValid(Target.Object)) return false;
+		FResolvedPropertyValue Leaf;
+		if (auto Result = ResolveReflectedPropertyValue(Target, Leaf); !Result)
+		{
+			ReportEditError(Context, FormatPropertyEditPathError(Result.error()));
+			return false;
+		}
+
+		// Keep control identity stable when array or map storage moves between frames.
+		ImGuiID Id = ImGui::GetID(Target.Object);
+		Id = ImHashData(&Target.SnapshotArrayIndex, sizeof(Target.SnapshotArrayIndex), Id);
+		for (const auto& Segment : Target.Path)
+		{
+			Id = ImHashData(&Segment.Property, sizeof(Segment.Property), Id);
+			Id = ImHashData(&Segment.Index, sizeof(Segment.Index), Id);
+			Id = ImHashData(Segment.MapKeyData.data(), Segment.MapKeyData.size(), Id);
+		}
+		Id = ImHashData(Target.LogicalIdentity.data(), Target.LogicalIdentity.size(), Id);
+		ImGui::PushOverrideID(Id);
+		const bool bChanged = DrawPropertyRow(Context, Target.Object, const_cast<FProperty*>(Leaf.Property),
+			Leaf.Container, Leaf.ArrayIndex, Options, &Target);
+		ImGui::PopID();
+		return bChanged;
+	}
+
+	auto FPropertyView::DrawPropertyRow(const FPropertyViewContext& Context, DObject* Object, FProperty* Property,
+		void* Container, uint32 ArrayIndex, const FPropertyViewOptions& Options, const FPropertyEditTarget* Target) -> bool
+	{
 		std::string Label;
 		bool bReadOnly = false;
 		{
@@ -445,7 +486,10 @@ namespace Durin
 			if (!IsVisibleArrayIndex(*Property, ArrayIndex)) return false;
 			Label = Options.Label;
 			if (Label.empty()) Label = MakePropertyLabel(*Property, ArrayIndex);
-			bReadOnly = Context.bReadOnly || Property->HasAnyPropertyFlags(EPropertyFlags::ReadOnly);
+			bReadOnly = Context.bReadOnly || Property->HasAnyPropertyFlags(EPropertyFlags::ReadOnly)
+				|| (Target && std::ranges::any_of(Target->Path, [](const auto& Segment) {
+					return Segment.Property->HasAnyPropertyFlags(EPropertyFlags::ReadOnly);
+				}));
 		}
 		ImGui::PushID(Property);
 		ImGui::PushID(static_cast<int>(ArrayIndex));
@@ -454,12 +498,12 @@ namespace Durin
 			&& (Kind != DurinCodeGen::EPropertyGenFlags::Struct || HasInlineStructWidget(static_cast<FStructProperty*>(Property)->GetStruct()));
 		bool bChanged = false;
 		if (bInline)
-			bChanged = DrawAndSubmitPropertyWidget(Context, Object, Property, Object, ArrayIndex, Label, bReadOnly,
-				nullptr, false, Options.bShowTransformHeader);
+			bChanged = DrawAndSubmitPropertyWidget(Context, Object, Property, Container, ArrayIndex, Label, bReadOnly,
+				Target, false, Options.bShowTransformHeader, Options.FloatDrag ? &*Options.FloatDrag : nullptr);
 		else
 		{
-			const auto EditTarget = FPropertyEditTarget::ForMember(Object, Property, ArrayIndex);
-			bChanged = EditPropertyValue(Context, Object, Property, Object, ArrayIndex, Label, bReadOnly, EditTarget, Options.bShowTransformHeader);
+			const auto& EditTarget = Target ? *Target : FPropertyEditTarget::ForMember(Object, Property, ArrayIndex);
+			bChanged = EditPropertyValue(Context, Object, Property, Container, ArrayIndex, Label, bReadOnly, EditTarget, Options.bShowTransformHeader);
 		}
 		ImGui::PopID();
 		ImGui::PopID();
@@ -499,13 +543,14 @@ namespace Durin
 
 	auto FPropertyView::DrawAndSubmitPropertyWidget(const FPropertyViewContext& Context, DObject* Object,
 		FProperty* Property, void* Container, uint32 ArrayIndex, const std::string& Label, bool bReadOnly,
-		const FPropertyEditTarget* ExistingTarget, bool bStructMember, bool bShowTransformHeader) -> bool
+		const FPropertyEditTarget* ExistingTarget, bool bStructMember, bool bShowTransformHeader,
+		const FFloatDragOptions* FloatDrag) -> bool
 	{
 		FPropertyWidgetEditResult Edit;
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Details.Property.Widget");
 			Edit = EditPropertyWidget(Context, Property, Container, ArrayIndex, Label,
-				bReadOnly || Property->HasAnyPropertyFlags(EPropertyFlags::ReadOnly), bShowTransformHeader);
+				bReadOnly || Property->HasAnyPropertyFlags(EPropertyFlags::ReadOnly), bShowTransformHeader, FloatDrag);
 		}
 		const bool bNeedsTarget = (Edit.bChanged && Edit.AssignValue) || (Edit.bContinuous && Controls.Matches(Edit.Interaction.Id));
 		if (!bNeedsTarget) return false;
@@ -685,7 +730,7 @@ namespace Durin
 		void* Container,
 		uint32 ArrayIndex,
 		const std::string& Label,
-		bool bReadOnly, bool bShowTransformHeader
+		bool bReadOnly, bool bShowTransformHeader, const FFloatDragOptions* FloatDrag
 	) -> FPropertyWidgetEditResult
 	{
 		const DurinCodeGen::EPropertyGenFlags Kind = Property->GetKind();
@@ -717,7 +762,7 @@ namespace Durin
 			check(Property->GetElementSize() <= Value.size());
 			std::memcpy(Value.data(), Property->GetValuePtr(Container, ArrayIndex), Property->GetElementSize());
 			MonaImGui::PropertyEdit::FWidgetState State;
-			const bool bChanged = DrawNumericProperty(*Property, DataType, Value.data(), State);
+			const bool bChanged = DrawNumericProperty(*Property, DataType, Value.data(), State, FloatDrag);
 			CaptureResult(bChanged, true, State);
 			if (bChanged)
 			{

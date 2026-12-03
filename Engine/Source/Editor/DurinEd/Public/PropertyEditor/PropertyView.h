@@ -68,12 +68,21 @@ namespace Durin
 		bool bReadOnly = false;
 	};
 
+	struct FFloatDragOptions
+	{
+		float Speed;
+		float Min;
+		float Max;
+		std::string Format;
+	};
+
 	// Overrides presentation for one reflected property row.
 	struct FPropertyViewOptions
 	{
 		std::string Label;
 		// Shows only the existing Location/Rotation/Scale controls when their category provides the header.
 		bool bShowTransformHeader = true;
+		std::optional<FFloatDragOptions> FloatDrag;
 	};
 
 	// An embeddable immediate-mode property view. It owns only transient widget/edit
@@ -88,6 +97,9 @@ namespace Durin
 			uint32 ArrayIndex = 0,
 			const FPropertyViewOptions& Options = {}
 		) -> bool;
+
+		DURINED_API auto EditProperty(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
+			const FPropertyViewOptions& Options = {}) -> bool;
 
 		DURINED_API auto SubmitPropertyValueEdit(
 			const FPropertyViewContext& Context,
@@ -136,6 +148,8 @@ namespace Durin
 			bool bActive = false;
 		};
 
+		auto DrawPropertyRow(const FPropertyViewContext& Context, DObject* Object, FProperty* Property,
+			void* Container, uint32 ArrayIndex, const FPropertyViewOptions& Options, const FPropertyEditTarget* Target) -> bool;
 		auto EditPropertyValue(
 			const FPropertyViewContext& Context,
 			DObject* Object,
@@ -148,14 +162,15 @@ namespace Durin
 		) -> bool;
 		auto DrawAndSubmitPropertyWidget(const FPropertyViewContext& Context, DObject* Object,
 			FProperty* Property, void* Container, uint32 ArrayIndex, const std::string& Label, bool bReadOnly,
-			const FPropertyEditTarget* ExistingTarget = nullptr, bool bStructMember = false, bool bShowTransformHeader = true) -> bool;
+			const FPropertyEditTarget* ExistingTarget = nullptr, bool bStructMember = false, bool bShowTransformHeader = true,
+			const FFloatDragOptions* FloatDrag = nullptr) -> bool;
 		auto EditPropertyWidget(
 			const FPropertyViewContext& Context,
 			FProperty* Property,
 			void* Container,
 			uint32 ArrayIndex,
 			const std::string& Label,
-			bool bReadOnly, bool bShowTransformHeader = true
+			bool bReadOnly, bool bShowTransformHeader = true, const FFloatDragOptions* FloatDrag = nullptr
 		) -> FPropertyWidgetEditResult;
 		auto EditStructPropertyWidget(FProperty* Property, void* Container, uint32 ArrayIndex,
 			const std::string& Label, bool bReadOnly, bool bShowTransformHeader = true) -> FPropertyWidgetEditResult;

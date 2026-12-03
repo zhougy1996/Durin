@@ -377,9 +377,7 @@ TEST(FCameraEditingTests, SharedTransactionsPreserveAtomicProjectionSemanticsAnd
 	EXPECT_EQ(FieldOfViewMetadata.Step.Kind, Durin::EPropertyMetadataNumericKind::Float);
 	EXPECT_FLOAT_EQ(FieldOfViewMetadata.Step.Float, 0.1f);
 	EXPECT_FLOAT_EQ(FieldOfViewMetadata.ClampMin.Float, 1.0f);
-	EXPECT_FLOAT_EQ(FieldOfViewMetadata.ClampMax.Float, 179.0f);
-	EXPECT_FLOAT_EQ(FieldOfViewMetadata.UIMin.Float, 20.0f);
-	EXPECT_FLOAT_EQ(FieldOfViewMetadata.UIMax.Float, 120.0f);
+	EXPECT_FLOAT_EQ(FieldOfViewMetadata.ClampMax.Float, 170.0f);
 
 	auto GetSettings = [&] {
 		return Projection->ContainerPtrToValuePtr<Durin::FCameraProjectionSettings>(Camera);

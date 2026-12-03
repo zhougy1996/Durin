@@ -28,13 +28,13 @@ namespace Durin
 
 		// Vertical field of view in degrees.
 		DPROPERTY(Edit, Category = "Projection", Units = "Degrees", Step = "0.1", Precision = 1,
-			ClampMin = "1", ClampMax = "179", UIMin = "20", UIMax = "120")
+			ClampMin = "1", ClampMax = "170")
 		float FieldOfViewDegrees = 60.0f;
 
-		DPROPERTY(Edit, Category = "Projection")
+		DPROPERTY(Edit, Category = "Projection", Step = "0.01", Precision = 3, ClampMin = "0.001")
 		float NearClip = 0.1f;
 
-		DPROPERTY(Edit, Category = "Projection")
+		DPROPERTY(Edit, Category = "Projection", Step = "1", Precision = 1)
 		float FarClip = 500000.0f;
 
 		// Preserve the historical viewport-driven framing unless a camera explicitly opts into a fixed output shape.
@@ -42,7 +42,7 @@ namespace Durin
 		ECameraAspectRatioMode AspectRatioMode = ECameraAspectRatioMode::Viewport;
 
 		// Used only when AspectRatioMode is Custom.
-		DPROPERTY(Edit, Category = "Projection")
+		DPROPERTY(Edit, Category = "Projection", Step = "0.01", Precision = 3, ClampMin = "0.1", ClampMax = "10")
 		float CustomAspectRatio = 16.0f / 9.0f;
 
 		auto operator==(const FCameraProjectionSettings&) const -> bool = default;
@@ -55,10 +55,10 @@ namespace Durin
 	{
 		GENERATED_BODY()
 
-		DPROPERTY(Edit, Category = "View Distance")
+		DPROPERTY(Edit, Category = "View Distance", Step = "100", Precision = 1, ClampMin = "0")
 		float FadeStart = 180000.0f;
 
-		DPROPERTY(Edit, Category = "View Distance")
+		DPROPERTY(Edit, Category = "View Distance", Step = "100", Precision = 1, ClampMin = "0")
 		float RenderDistance = 200000.0f;
 
 		auto operator==(const FViewDistanceSettings&) const -> bool = default;
