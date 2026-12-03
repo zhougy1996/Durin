@@ -98,6 +98,7 @@ namespace Durin
 		// Deinitialize and shell teardown share this to preserve UI/provider release order.
 		DURINED_API auto CloseAssetEditorsForShutdown(bool bExitApproved = false) -> void;
 		DURINED_API auto PublishEvent(FAssetEditorEvent Event) -> void;
+		auto RegisterAssetToolkit(const std::shared_ptr<FAssetEditorToolkit>& Toolkit, DAssetEditor* Editor = nullptr) -> bool;
 		auto SynchronizeToolkitAssets(FAssetEditorToolkit& Toolkit, std::vector<FAssetEditorEvent>* Events = nullptr) -> void;
 		auto AddAssetAssociation(DObject* Asset, IAssetEditorInstance* Instance, std::vector<FAssetEditorEvent>* Events) -> void;
 		auto RemoveAssetAssociation(const FObjectKey& Key, IAssetEditorInstance* Instance, std::vector<FAssetEditorEvent>* Events) -> void;

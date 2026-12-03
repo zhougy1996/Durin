@@ -53,16 +53,33 @@ namespace Durin
 		DispatchEditorCallback([&] {
 			if (const auto Previous = GetActiveAssetToolkit(); Previous && !Previous->RequestDeactivate()) return;
 			if (!CanCall()) return;
-			if (!Toolkit->InitAssetEditor({.OpenArgs = Effective, .Assets = {Assets.begin(), Assets.end()}}, DispatchingDefinition) || !CanCall())
+			if (!Toolkit->InitAssetEditor({.OpenArgs = Effective, .Assets = {Assets.begin(), Assets.end()}}, DispatchingDefinition))
 			{ Toolkit->NotifyClosed(); return; }
-			if (!FToolkitManager::Get().RegisterNewToolkit(Toolkit))
-			{ Toolkit->NotifyClosed(); return; }
-			SynchronizeToolkitAssets(*Toolkit);
-			if (!OwnsToolkit(*Toolkit) || Toolkit->IsClosed()) return;
-			Toolkit->FocusWindow();
-			Initialized = OwnsToolkit(*Toolkit) && !Toolkit->IsClosed();
+			Initialized = RegisterAssetToolkit(Toolkit);
 		});
 		return Initialized;
+	}
+	auto DAssetEditorSubsystem::RegisterAssetToolkit(const std::shared_ptr<FAssetEditorToolkit>& Toolkit,
+		DAssetEditor* Editor) -> bool
+	{
+		if (!Toolkit || !CanCall() || !FToolkitManager::Get().RegisterNewToolkit(Toolkit))
+		{
+			if (Editor)
+			{
+				Editor->bClosed = true;
+				Editor->ReleaseToolkit();
+				MarkObjectHierarchyAsGarbage(Editor);
+			}
+			else if (Toolkit) Toolkit->NotifyClosed();
+			return false;
+		}
+
+		SynchronizeToolkitAssets(*Toolkit);
+		if (!Toolkit->IsEditorOpen() || (Editor && Editor->IsClosed())) return false;
+		auto* Instance = Toolkit->GetEditorInstance();
+		if (!Instance) return false;
+		Instance->FocusWindow();
+		return Toolkit->IsEditorOpen() && (!Editor || !Editor->IsClosed());
 	}
 	auto DAssetEditorSubsystem::SynchronizeToolkitAssets(FAssetEditorToolkit& Toolkit, std::vector<FAssetEditorEvent>* Events) -> void
 	{

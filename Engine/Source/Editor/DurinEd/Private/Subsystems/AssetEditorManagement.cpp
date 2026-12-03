@@ -84,12 +84,7 @@ namespace Durin
 		if (!CanCall()) return nullptr;
 		const TStrongObjectPtr<DAssetEditor> KeepAlive(&Candidate);
 		const auto Toolkit = Candidate.Initialize(Args, DispatchingDefinition);
-		if (!Toolkit || !CanCall() || !FToolkitManager::Get().RegisterNewToolkit(Toolkit))
-		{ Candidate.bClosed = true; Candidate.ReleaseToolkit(); MarkObjectHierarchyAsGarbage(&Candidate); return nullptr; }
-		SynchronizeToolkitAssets(*Toolkit);
-		if (!CanCall() || Candidate.IsClosed() || !OwnsToolkit(*Toolkit)) return nullptr;
-		Candidate.FocusWindow();
-		return CanCall() && !Candidate.IsClosed() ? &Candidate : nullptr;
+		return RegisterAssetToolkit(Toolkit, &Candidate) ? &Candidate : nullptr;
 	}
 
 
