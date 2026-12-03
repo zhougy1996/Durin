@@ -1,5 +1,6 @@
 #include "Engine/World.h"
 #include "Asset/AssetCompilingManager.h"
+#include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "Misc/MountPathTestSupport.h"

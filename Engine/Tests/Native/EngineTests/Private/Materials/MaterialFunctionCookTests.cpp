@@ -1,4 +1,5 @@
 #include "NativeRHIBackendTestSupport.h"
+#include "Asset/Load.h"
 #include "DObject/Package.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"

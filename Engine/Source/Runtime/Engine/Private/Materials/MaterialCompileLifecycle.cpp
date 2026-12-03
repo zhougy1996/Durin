@@ -6,6 +6,7 @@
 #include "MaterialCollectionBinding.h"
 #include "MaterialPreparationQueue.h"
 #include "Asset/OfflinePreparation.h"
+#include "Asset/Load.h"
 #include "Asset/Asset.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialCompileLifecycle.h"

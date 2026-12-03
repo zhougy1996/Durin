@@ -22,6 +22,7 @@
 #include "Thumbnail/AssetThumbnailTestFixtures.h"
 
 #include "Asset/PackageSerialization.h"
+#include "Asset/Load.h"
 #include "Asset/Mutation.h"
 #include "Asset/AssetCook.h"
 #include "DObject/Class.h"

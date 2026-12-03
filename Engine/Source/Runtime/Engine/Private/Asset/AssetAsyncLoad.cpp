@@ -1,4 +1,5 @@
 #include "Engine/StreamableManager.h"
+#include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "AssetAsyncLoadInternal.h"

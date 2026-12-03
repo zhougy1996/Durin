@@ -13,6 +13,7 @@
 #include "Panels/ContentBrowserItemView.h"
 #include "Panels/AssetCreationDialog.h"
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 #include "Asset/PackageSerialization.h"
 #include "AssetTools/IAssetTools.h"
 #include "Engine/Level.h"

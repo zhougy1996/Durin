@@ -11,6 +11,7 @@
 #include "ApplicationCore.h"
 #include "Application/ModalLoopTick.h"
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 #include "RHI.h"
 #include "RHIGlobals.h"
 #include "Mona.h"

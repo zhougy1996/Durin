@@ -12,6 +12,7 @@
 #include "Hash/XxHash.h"
 
 #include "Asset/AssetCompilingManager.h"
+#include "Asset/Load.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialCompilationConfiguration.h"

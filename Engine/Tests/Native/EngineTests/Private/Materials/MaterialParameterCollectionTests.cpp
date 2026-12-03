@@ -25,6 +25,7 @@
 #include "StaticMeshMaterialTestFixture.h"
 #include "FunctionPortTestFixture.h"
 #include "Asset/AssetCompilingManager.h"
+#include "Asset/Load.h"
 
 namespace
 {

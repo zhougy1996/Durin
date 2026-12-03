@@ -30,6 +30,7 @@
 #include "Materials/MaterialExpressionBuild.h"
 #include "Materials/MaterialFunction.h"
 #include "Asset/OfflinePreparation.h"
+#include "Asset/Load.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeAssetTestSupport.h"
 

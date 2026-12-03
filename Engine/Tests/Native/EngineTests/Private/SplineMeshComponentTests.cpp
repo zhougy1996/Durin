@@ -4,6 +4,7 @@
 #include "StaticMeshTestAccess.h"
 #include "Components/PropertyEditValidation.h"
 #include "Asset/AssetCompilingManager.h"
+#include "Asset/Load.h"
 #include "Components/SplineMeshComponent.h"
 #include "Components/SplineComponent.h"
 

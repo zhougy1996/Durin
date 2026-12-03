@@ -1,4 +1,5 @@
 #include "Asset/PackageInspection.h"
+#include "Asset/Load.h"
 #include "DObject/Package.h"
 #include "FactoryImportTestSupport.h"
 #include "NativeAssetRenameTestSupport.h"

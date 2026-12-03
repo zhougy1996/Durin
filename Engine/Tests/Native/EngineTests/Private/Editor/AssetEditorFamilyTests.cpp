@@ -4,6 +4,7 @@
 #include "Thumbnail/AssetThumbnailTestFixtures.h"
 #include "Editor/AssetEditorTestQueries.h"
 #include "Asset/PackageReload.h"
+#include "Asset/Load.h"
 #include "Asset/Testing/PackageReloadTesting.h"
 #include "Editor/EditorEngineTestSupport.h"
 #include "Subsystems/AssetEditorSubsystem.h"

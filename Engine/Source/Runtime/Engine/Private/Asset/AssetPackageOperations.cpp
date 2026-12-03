@@ -1,6 +1,7 @@
 #include "AssetLiveLoadGuard.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
+#include "Asset/Load.h"
 #include "Asset/RegistryOperations.h"
 #include "AssetRuntimeStateInternal.h"
 #include "AssetMutationRegistryInternal.h"

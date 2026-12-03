@@ -5,6 +5,7 @@
 #include "../Materials/ExplicitMaterialProgramTestFixture.h"
 #include "../Materials/MaterialShaderInventoryTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
+#include "Asset/Load.h"
 #pragma once
 
 #include "CoreMinimal.h"

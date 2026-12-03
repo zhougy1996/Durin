@@ -1,6 +1,7 @@
 #include "AssetLoadAuditInternal.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
+#include "Asset/Load.h"
 #include "DObject/PackagePersistence.h"
 #include "PackageLoadTransaction.h"
 #include "Asset/PackageCollection.h"

@@ -5,6 +5,7 @@
 #include "Image/ImageDecoder.h"
 #include "DObject/PrimaryAssetId.h"
 #include "Engine/StreamableManager.h"
+#include "Asset/Load.h"
 #include "Thumbnail/ThumbnailManager.h"
 #include "ComponentPSOPrecacheTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"

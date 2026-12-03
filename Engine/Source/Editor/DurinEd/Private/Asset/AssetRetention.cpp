@@ -1,4 +1,5 @@
 #include "Asset/AssetRetention.h"
+#include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 
 #include "Asset/Asset.h"

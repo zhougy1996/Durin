@@ -2,6 +2,7 @@
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 #include "Asset/PackageSerialization.h"
 #include "Asset/RegistryOperations.h"
 #include "Asset/PackageResource.h"

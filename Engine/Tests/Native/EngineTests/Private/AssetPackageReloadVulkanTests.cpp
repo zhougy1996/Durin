@@ -1,6 +1,7 @@
 #include "NativeAssetBuildTestSupport.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/Testing/PackageReloadTesting.h"
+#include "Asset/Load.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "EngineTestSupport.h"
 #include "VulkanEngineTestSupport.h"

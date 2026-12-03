@@ -1,4 +1,5 @@
 #include "CoreMinimal.h"
+#include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 
 #if DURIN_WATER_PLUGIN_TESTS

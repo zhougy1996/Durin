@@ -1,4 +1,5 @@
 #include "Asset/AssetPicker.h"
+#include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 #include "Thumbnail/ThumbnailManager.h"
 

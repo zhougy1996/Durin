@@ -16,6 +16,7 @@
 #include "Materials/MaterialExpressionCustomOutput.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 
 #include "Materials/Material.h"
 #include "Materials/MaterialFunction.h"

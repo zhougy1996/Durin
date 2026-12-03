@@ -1,4 +1,5 @@
 #include "StaticMeshMaterialTestFixture.h"
+#include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "StaticMesh/StaticMeshImportSettings.h"

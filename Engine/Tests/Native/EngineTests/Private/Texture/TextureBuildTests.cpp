@@ -1,6 +1,7 @@
 #include "NativePropertyControlTestSupport.h"
 #include "DObject/Package.h"
 #include "Asset/PackageInspection.h"
+#include "Asset/Load.h"
 #include "Texture/Texture2DBuildDiagnostics.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"

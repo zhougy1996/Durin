@@ -7,6 +7,7 @@
 #include "DObject/Package.h"
 #include "DObject/PropertyChange.h"
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 
 #include "DObject/DurinPropertyTypes.h"
 #include "Hash/XxHash.h"

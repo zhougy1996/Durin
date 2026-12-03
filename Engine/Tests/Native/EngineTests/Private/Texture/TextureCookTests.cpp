@@ -12,6 +12,7 @@
 #include "NativeAssetTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Asset/PackageSerialization.h"
+#include "Asset/Load.h"
 #include "AssetRegistry/Catalog.h"
 #include "VulkanEngineTestSupport.h"
 #include "Asset/Mutation.h"

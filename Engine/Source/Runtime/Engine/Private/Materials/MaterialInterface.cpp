@@ -16,6 +16,7 @@
 #include "MaterialDependencyIndex.h"
 
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 #include "Asset/AssetImportData.h"
 #include "Asset/OfflinePreparation.h"
 #include "Shader/ShaderCompilingManager.h"

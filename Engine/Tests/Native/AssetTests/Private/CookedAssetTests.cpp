@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "Asset/PackageLoadTransaction.h"
+#include "Asset/Load.h"
 #include "Engine/AssetManager.h"
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/PackageFormat.h"

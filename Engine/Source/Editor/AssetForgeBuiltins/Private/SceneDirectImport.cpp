@@ -1,6 +1,7 @@
 #include "Misc/FeedbackContext.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Asset/Testing/PackageSaveTesting.h"
+#include "Asset/Load.h"
 #include "Physics/BodySetup.h"
 #include "Physics/PhysicsMeshCompilation.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"

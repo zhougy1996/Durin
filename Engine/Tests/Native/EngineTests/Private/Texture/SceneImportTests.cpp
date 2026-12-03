@@ -15,6 +15,7 @@ using Durin::Testing::FSceneTaskHarness;
 using Durin::Testing::ImportSceneForTest;
 #include "Misc/FeedbackContext.h"
 #include "Asset/Testing/PackageSaveTesting.h"
+#include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"

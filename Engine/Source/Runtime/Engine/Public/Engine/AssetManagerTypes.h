@@ -1,9 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "EngineAPI.h"
+#include "Asset/StreamableDelegate.h"
 #include "DObject/AssetBundleData.h"
-#include "Asset/StreamableHandle.h"
+#include "EngineAPI.h"
 
 namespace Durin
 {

@@ -1,6 +1,7 @@
 #include "AssetRuntimeStateInternal.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
+#include "Asset/Load.h"
 
 #include "DObject/Package.h"
 #include "DObject/SoftObjectPathServices.h"

@@ -1,4 +1,5 @@
 #include "Asset/SceneAssetImportData.h"
+#include "Asset/Load.h"
 #include "MaterialGraphPinTestSupport.h"
 #include "DObject/Package.h"
 #include "DObject/Property.h"

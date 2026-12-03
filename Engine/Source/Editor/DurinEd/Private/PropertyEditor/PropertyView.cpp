@@ -2,6 +2,7 @@
 #include "PropertyEditor/PropertyView.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
+#include "Asset/Load.h"
 #include "Profiling/Profiling.h"
 #include "PropertyEditor/PropertyValueDraft.h"
 

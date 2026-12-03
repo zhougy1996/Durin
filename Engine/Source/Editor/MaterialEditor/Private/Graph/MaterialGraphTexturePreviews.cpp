@@ -5,6 +5,7 @@
 #include "RenderResource.h"
 #include "MaterialGraphCommands.h"
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 #include "Preview/TexturePreview.h"
 #include "Asset/AssetDragDrop.h"
 #include "MonaCoreGlobals.h"

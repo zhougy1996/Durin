@@ -2,6 +2,7 @@
 
 #include "Actors/Pawn.h"
 #include "Engine/StreamableManager.h"
+#include "Asset/Load.h"
 #include "Engine/World.h"
 #include "RoadNet/RoadNetActor.h"
 #include "WorldPartition/WorldPartitionSubsystem.h"

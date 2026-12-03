@@ -5,6 +5,7 @@
 #include "MonaImGui.h"
 
 #include "Asset/PackageSerialization.h"
+#include "Asset/Load.h"
 #include "Asset/Mutation.h"
 #include "Asset/Asset.h"
 #include "Editor/EditorEngine.h"

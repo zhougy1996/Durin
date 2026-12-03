@@ -4,6 +4,7 @@
 #include "Actors/Pawn.h"
 #include "Actors/PlayerController.h"
 #include "Asset/StreamableHandle.h"
+#include "Asset/Load.h"
 #include "Components/CameraComponent.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Engine/ActorIterator.h"

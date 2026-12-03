@@ -16,6 +16,7 @@
 #include "Threading/RunnableThread.h"
 
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "DObject/Archive.h"
 

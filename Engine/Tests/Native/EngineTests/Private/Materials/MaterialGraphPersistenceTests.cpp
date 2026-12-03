@@ -25,6 +25,7 @@
 #include "Materials/MaterialExpressionTextureSample.h"
 #include "Materials/MaterialExpressionVector4Parameter.h"
 #include "Asset/OfflinePreparation.h"
+#include "Asset/Load.h"
 #include "Graph/MaterialEditingOperations.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"

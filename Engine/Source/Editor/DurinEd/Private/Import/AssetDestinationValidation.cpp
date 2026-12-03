@@ -2,6 +2,7 @@
 #include "Import/AssetDestinationValidation.h"
 
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 #include "DObject/Package.h"
 
 namespace Durin

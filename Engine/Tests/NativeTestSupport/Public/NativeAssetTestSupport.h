@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/AssetWriteErrors.h"
 #include "Asset/PackageRemoval.h"

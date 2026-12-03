@@ -1,4 +1,5 @@
 #include "Asset/PackageInspection.h"
+#include "Asset/Load.h"
 #include "BuildServiceBackendPrivate.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"

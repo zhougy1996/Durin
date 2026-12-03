@@ -50,6 +50,7 @@
 #include "Panels/ConsolePanel.h"
 #include "Widgets/EditorNotificationOverlay.h"
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 #include "AssetTools/IAssetTools.h"
 #include "Import/EditorReimportHandler.h"
 #include "Import/ImportDialogSupport.h"

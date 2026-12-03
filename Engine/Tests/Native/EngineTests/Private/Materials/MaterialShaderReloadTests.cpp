@@ -1,6 +1,7 @@
 #include "EngineTestSupport.h"
 #include "MaterialShaderInventoryTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
+#include "Asset/Load.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Materials/MaterialCompileTestSupport.h"

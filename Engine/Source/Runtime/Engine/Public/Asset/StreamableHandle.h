@@ -2,15 +2,17 @@
 
 #include "CoreMinimal.h"
 
-#include "Asset/Load.h"
+#include "Asset/StreamableDelegate.h"
+#include "DObject/AssetPath.h"
+#include "DObject/DObjectFwd.h"
+#include "EngineAPI.h"
+#include "Misc/UnifiedError.h"
 
 namespace Durin
 {
 	class FAssetLoadRequestService;
 	class FStreamableManager;
 	enum class EAssetLoadState : uint8 { Pending, Loading, Succeeded, Failed, Cancelled };
-	class FStreamableHandle;
-	using FStreamableDelegate = std::function<void(FStreamableHandle&)>;
 
 	// GameThread-only. Active handles retain their loaded package and selected object.
 	// Release/destruction drops only this handle's references, without scheduling GC.

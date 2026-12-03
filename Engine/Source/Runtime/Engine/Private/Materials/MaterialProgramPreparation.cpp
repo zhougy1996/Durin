@@ -6,6 +6,7 @@
 #include "MaterialShaderReload.h"
 #include "MaterialTranslatedProgram.h"
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 #include "Asset/AssetCompilationNotifications.h"
 #include "DObject/WeakObjectPtr.h"
 #include "DynamicRHI.h"

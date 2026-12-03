@@ -2,6 +2,7 @@
 #include "Physics/PhysicsCookHelper.h"
 #include "Physics/PhysicsMeshInputTask.h"
 #include "Asset/OfflinePreparation.h"
+#include "Asset/Load.h"
 #include "Asset/CookedPreparation.h"
 #include "Logging/LogMacros.h"
 #include "StaticMesh/StaticMesh.h"

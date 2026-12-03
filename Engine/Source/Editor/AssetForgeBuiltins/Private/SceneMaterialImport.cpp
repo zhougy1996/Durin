@@ -1,6 +1,7 @@
 #include "SceneImportInternal.h"
 #include "Materials/Material.h"
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialInstance.h"
 

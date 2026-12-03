@@ -8,6 +8,7 @@
 #include "Engine/MapChange.h"
 #include "Modules/ModuleManager.h"
 #include "Asset/AssetCompilingManager.h"
+#include "Asset/Load.h"
 #include "Engine/WorldSubsystem.h"
 #include "Engine/AssetManager.h"
 #include "AssetRegistry/Catalog.h"

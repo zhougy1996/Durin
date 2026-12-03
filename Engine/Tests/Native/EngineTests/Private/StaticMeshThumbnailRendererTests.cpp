@@ -6,6 +6,7 @@
 #include "Thumbnail/ThumbnailRenderer.h"
 #include "Thumbnail/ThumbnailManager.h"
 #include "Asset/AssetCompilingManager.h"
+#include "Asset/Load.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "Thumbnail/StaticMeshThumbnailRenderer.h"
 

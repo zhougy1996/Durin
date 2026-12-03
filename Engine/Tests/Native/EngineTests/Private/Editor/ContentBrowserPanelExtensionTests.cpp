@@ -18,6 +18,7 @@
 #include "Misc/MountPathTestSupport.h"
 #include "imgui_internal.h"
 #include "Asset/AssetDragDrop.h"
+#include "Asset/Load.h"
 
 #include <gtest/gtest.h>
 

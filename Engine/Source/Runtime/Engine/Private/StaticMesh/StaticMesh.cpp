@@ -3,6 +3,7 @@
 #include "StaticMeshBuildPrivate.h"
 
 #include "Asset/CookedMeshLoadManagerPrivate.h"
+#include "Asset/Load.h"
 #include "StaticMesh/StaticMeshLoadUpdate.h"
 
 #include "DObject/Package.h"

@@ -2,6 +2,7 @@
 #include "Misc/UnifiedError.h"
 
 #include "Asset/AssetCompilingManager.h"
+#include "Asset/Load.h"
 #include "Asset/Asset.h"
 #include "CoreGlobals.h"
 #include "DObject/DObjectGlobals.h"

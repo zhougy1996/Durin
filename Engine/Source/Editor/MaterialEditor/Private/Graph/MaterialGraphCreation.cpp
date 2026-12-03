@@ -26,6 +26,7 @@
 #include "DObject/Package.h"
 #include "MaterialGraphValueTypes.h"
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 
 namespace Durin::MaterialEditor
 {

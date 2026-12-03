@@ -1,6 +1,7 @@
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshGeometry.h"
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 
 #include "Math/Operations.h"
 #include "CoreGlobals.h"

@@ -14,6 +14,7 @@
 #include "Modules/ModuleManager.h"
 #include "Texture/TextureDerivedData.h"
 #include "Asset/AssetCook.h"
+#include "Asset/Load.h"
 #include "Asset/EditorBulkDataStorage.h"
 #include "Asset/PackageInspection.h"
 #include "Asset/PackageSerialization.h"

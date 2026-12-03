@@ -14,6 +14,7 @@ using Durin::Testing::ImportSceneForTest;
 #include "Threading/TaskRuntime.h"
 #include "NativeAssetTestSupport.h"
 #include "Asset/Testing.h"
+#include "Asset/Load.h"
 #include "VulkanEngineTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/AssetRetention.h"

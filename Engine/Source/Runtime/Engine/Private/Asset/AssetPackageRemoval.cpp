@@ -1,4 +1,5 @@
 #include "Asset/AssetWriteErrors.h"
+#include "Asset/Load.h"
 #include "AssetRegistry/RegistryResult.h"
 #include "AssetRuntimeStateInternal.h"
 #include "Asset/PackageRemoval.h"

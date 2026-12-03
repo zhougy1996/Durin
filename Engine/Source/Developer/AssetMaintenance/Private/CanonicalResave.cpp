@@ -1,4 +1,5 @@
 #include "Asset/Testing/PackageSaveTesting.h"
+#include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "Asset/LoadAudit.h"

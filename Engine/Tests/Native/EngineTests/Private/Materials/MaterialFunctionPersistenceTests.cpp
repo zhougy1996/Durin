@@ -8,6 +8,7 @@
 #include "MaterialFunctionTestSupport.h"
 #include "Toolkits/ToolkitManager.h"
 #include "Asset/PackageReload.h"
+#include "Asset/Load.h"
 #include "Asset/AssetCompilingManager.h"
 #include "AssetRegistry/Catalog.h"
 

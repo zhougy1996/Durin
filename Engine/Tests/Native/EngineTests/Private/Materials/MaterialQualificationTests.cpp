@@ -17,6 +17,7 @@
 #include "DObject/OverridableManager.h"
 #include "Shader/ShaderDiagnostics.h"
 #include "Asset/AssetCompilingManager.h"
+#include "Asset/Load.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialShaderMap.h"
 #ifdef _WIN32

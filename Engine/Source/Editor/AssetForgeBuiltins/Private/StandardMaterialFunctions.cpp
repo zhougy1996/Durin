@@ -9,6 +9,7 @@
 #include "Misc/UnifiedError.h"
 
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 #include "Asset/PackageSerialization.h"
 #include "DObject/Package.h"
 #include "DObject/Class.h"

@@ -8,6 +8,7 @@
 #include "Transactions/Transaction.h"
 #include "Graph/MaterialGraphCreationShortcuts.h"
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 #include "DObject/Class.h"
 #include "Asset/AssetPicker.h"
 #include "Misc/StringHelper.h"

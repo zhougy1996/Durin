@@ -8,6 +8,7 @@
 #include "Misc/UnifiedError.h"
 #include "HAL/PlatformLTS.h"
 #include "Asset/Testing/PackageReloadTesting.h"
+#include "Asset/Load.h"
 #include "Materials/MaterialPackageReloadDiagnostic.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "CoreGlobals.h"

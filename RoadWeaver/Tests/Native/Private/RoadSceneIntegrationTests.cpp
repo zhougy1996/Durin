@@ -1,6 +1,7 @@
 #include "Engine/World.h"
 #include "WorldPartition/WorldPartitionCook.h"
 #include "Engine/StreamableManager.h"
+#include "Asset/Load.h"
 #include "Asset/Cook.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Misc/UnifiedError.h"

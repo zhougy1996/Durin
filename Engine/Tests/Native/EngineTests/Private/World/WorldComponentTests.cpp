@@ -1,4 +1,5 @@
 #include "DObject/StrongObjectPtr.h"
+#include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Misc/MountPathTestSupport.h"

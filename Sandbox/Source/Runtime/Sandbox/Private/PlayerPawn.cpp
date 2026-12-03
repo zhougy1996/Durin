@@ -1,6 +1,7 @@
 #include "PlayerPawn.h"
 
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 #include "Components/CameraComponent.h"
 #include "Components/ShapeComponent.h"
 #include "Components/StaticMeshComponent.h"

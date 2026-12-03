@@ -16,6 +16,7 @@
 #include "StaticMeshMaterialTestFixture.h"
 #include "Materials/MaterialCustomVersion.h"
 #include "Asset/LoadErrors.h"
+#include "Asset/Load.h"
 #include "Materials/MaterialFunction.h"
 
 TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingGraph)

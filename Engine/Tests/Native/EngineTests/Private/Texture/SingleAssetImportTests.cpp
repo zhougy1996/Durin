@@ -4,6 +4,7 @@
 #include "DObject/StrongObjectPtr.h"
 #include "AssetForge/Builtins/StaticMeshFactory.h"
 #include "Asset/AssetCompilingManager.h"
+#include "Asset/Load.h"
 #include "StaticMesh/StaticMeshImportSettings.h"
 #include "AssetForge/Builtins/ImportedScene.h"
 #include "AssetForge/Builtins/TextureCubeImport.h"

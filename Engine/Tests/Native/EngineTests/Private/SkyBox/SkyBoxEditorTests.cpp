@@ -1,4 +1,5 @@
 #include "NativeAssetRuntimeTestSupport.h"
+#include "Asset/Load.h"
 #include "AssetRegistry/Catalog.h"
 #include "AssetRegistry/Scan.h"
 #include "Misc/UnifiedError.h"

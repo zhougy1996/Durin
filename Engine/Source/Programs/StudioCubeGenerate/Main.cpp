@@ -1,5 +1,6 @@
 #include "CoreMinimal.h"
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/PackageSerialization.h"
 #include "CoreGlobals.h"

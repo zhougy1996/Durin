@@ -2,6 +2,7 @@
 #include "Serialization/BinaryFormat.h"
 #include "DObject/AssetManagementSerialization.h"
 #include "Engine/AssetManager.h"
+#include "Asset/Load.h"
 #include "Engine/PrimaryDataAsset.h"
 #include "Engine/Level.h"
 #include "Asset/Asset.h"

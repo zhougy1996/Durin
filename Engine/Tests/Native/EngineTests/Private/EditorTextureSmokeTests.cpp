@@ -6,6 +6,7 @@
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/ExplicitMaterialProgramTestFixture.h"
 #include "Asset/AssetCompilingManager.h"
+#include "Asset/Load.h"
 #include <gtest/gtest.h>
 
 #include "NativeDObjectTestSupport.h"

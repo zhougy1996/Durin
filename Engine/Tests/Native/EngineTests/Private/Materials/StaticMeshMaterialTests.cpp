@@ -1,4 +1,5 @@
 #include "Editor/EditorTransactionTestSupport.h"
+#include "Asset/Load.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"

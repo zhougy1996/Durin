@@ -5,6 +5,7 @@
 #include "NativeAssetTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Asset/PackageSerialization.h"
+#include "Asset/Load.h"
 #include "Asset/Mutation.h"
 #include "Asset/AssetCook.h"
 #include "Import/EditorReimportHandler.h"

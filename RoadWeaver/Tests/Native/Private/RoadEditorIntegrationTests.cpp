@@ -13,6 +13,7 @@
 #include "Misc/FileHelper.h"
 #include "AssetRegistry/Scan.h"
 #include "Asset/PackageSerialization.h"
+#include "Asset/Load.h"
 #include "Engine/World.h"
 #include "Modules/ModuleManager.h"
 #include "WorldPartition/WorldPartitionSubsystem.h"

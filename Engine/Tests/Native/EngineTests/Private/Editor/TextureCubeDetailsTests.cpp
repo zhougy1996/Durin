@@ -6,6 +6,7 @@
 #include "DObject/StrongObjectPtr.h"
 
 #include "Asset/PackageSerialization.h"
+#include "Asset/Load.h"
 #include "Asset/Mutation.h"
 #include "EngineTestSupport.h"
 #include "Misc/MountPaths.h"
