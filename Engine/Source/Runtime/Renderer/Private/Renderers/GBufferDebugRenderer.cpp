@@ -171,8 +171,8 @@ namespace Durin
 		const auto Completion = Graph.CreateValue<FGBufferPassResult>(std::format("{}.Result", Name), "gbuffer-result");
 		auto Parameters = Graph.AllocParameters<FParameters>();
 		Parameters->Completion = {Completion};
-		if (Inputs.GBufferReady) Parameters->GBufferReady = TRDGValueRead<FGBufferPassResult>{*Inputs.GBufferReady};
-		if (Inputs.SceneReady) Parameters->SceneReady = TRDGValueRead<FSceneColorPassResult>{*Inputs.SceneReady};
+		if (Inputs.GBufferReady) Parameters->GBufferReady = TRDGValueRead<FGBufferPassResult>{Inputs.GBufferReady};
+		if (Inputs.SceneReady) Parameters->SceneReady = TRDGValueRead<FSceneColorPassResult>{Inputs.SceneReady};
 
 		const auto [Width, Height] = Inputs.Extent;
 		const auto& View = Inputs.View;
@@ -188,7 +188,7 @@ namespace Durin
 		Parameters->Output = {Inputs.Output, ColorRange, ERHIRenderTargetLoadAction::Clear};
 		if (bCanRender && !bUnavailableChannel)
 		{
-			const auto Seed = Graph.CreateSRV(*Inputs.DebugColor, ColorRange);
+			const auto Seed = Graph.CreateSRV(Inputs.DebugColor, ColorRange);
 			Parameters->DebugColor = Seed;
 			Parameters->GBufferMaterial = bHasGBuffer ? Graph.CreateSRV(Inputs.GBuffer->Colors[0], ColorRange) : Seed;
 			Parameters->GBufferNormals = bHasGBuffer ? Graph.CreateSRV(Inputs.GBuffer->Colors[1], ColorRange) : Seed;

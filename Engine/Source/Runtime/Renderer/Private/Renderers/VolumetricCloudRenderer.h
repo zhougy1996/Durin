@@ -10,6 +10,7 @@ namespace Durin
 	class FRendererResourceCoordinator;
 	class FFullscreenGeometryResources;
 	class FRHICommandListImmediate;
+	struct FPSOPrecacheData;
 	struct FSceneView;
 	struct FSceneViewTemporalContext;
 	class FSceneViewState;
@@ -106,11 +107,14 @@ namespace Durin
 		auto EnsureDensitySampler_RenderThread() -> FRHISampler*;
 		auto EnsureTemporalResources_RenderThread(FRHICommandListImmediate& CommandList) -> bool;
 		auto EnsureCompositeResources_RenderThread(FRHICommandListImmediate& CommandList) -> bool;
+		void CollectTemporalPSOInitializers(std::vector<FPSOPrecacheData>& Initializers) const;
+		void CollectCompositePSOInitializers(std::vector<FPSOPrecacheData>& Initializers) const;
 		auto PrepareRoute_RenderThread(
 			FRHICommandListImmediate& CommandList,
 			const FRenderInput& Input,
 			bool bFragmentTargetExpected,
-			bool bComputeTargetExpected) -> FSpatial::FRouteDecision;
+			bool bComputeTargetExpected,
+			std::vector<FPSOPrecacheData>* Initializers = nullptr) -> FSpatial::FRouteDecision;
 		auto Render_RenderThread(FRHICommandListImmediate& CommandList,
 			const FTargets* FragmentTargets,
 			const FComputeTargets* ComputeTargets,

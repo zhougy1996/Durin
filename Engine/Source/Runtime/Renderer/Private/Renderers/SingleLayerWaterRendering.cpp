@@ -4,6 +4,7 @@
 #include "Renderers/ScreenPass.h"
 #include "RenderPipelineCreation.h"
 #include "Resources/RenderTargetLayouts.h"
+#include "Resources/TextureSubresourceRange.h"
 #include "Shader/ShaderCompilerCore.h"
 
 #include "RDG/RDG.h"
@@ -269,7 +270,7 @@ namespace Durin
 	auto AddSingleLayerWaterPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FSceneView& View,
 		const FSceneColorGraphOutput& Base,
 		const FResolvedSceneResources& Resolved, const FFullscreenGeometryResources& Geometry,
-		const FSceneEnvironmentInputs& Environment, std::optional<FRDGTextureHandle> DirectionalShadow,
+		const FSceneEnvironmentInputs& Environment, FRDGTextureHandle DirectionalShadow,
 		FSceneTextureExtent Extent, const FRendererQualificationPolicy& Qualification) -> FSceneColorGraphOutput
 	{
 		using namespace RendererPrivate;
@@ -332,8 +333,7 @@ namespace Durin
 		Shading->Irradiance = Environment.Irradiance;
 		Shading->BrdfLut = Environment.BrdfLut;
 		if (const auto* Shadow = Meshes.DirectionalShadowTexture; DirectionalShadow && Shadow)
-			Shading->DirectionalShadow = Read(*DirectionalShadow,
-				{GetTextureAspects(Shadow->GetFormat()), 0, Shadow->GetNumMips(), 0, Shadow->GetArraySize()});
+			Shading->DirectionalShadow = Read(DirectionalShadow, GetFullTextureSubresourceRange(*Shadow));
 		Shading->SceneDepth = {Base.Depth, DepthRange};
 		Shading->Color = {Base.Color.Texture, ColorRange};
 		Shading->NormalRoughness = {NormalRoughness, ColorRange, ERHIRenderTargetLoadAction::Clear};

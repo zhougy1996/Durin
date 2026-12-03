@@ -1,40 +1,63 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Renderers/SceneTextures.h"
-
 #include "Renderers/SceneRenderResults.h"
-
-#include "Renderers/GBufferRendering.h"
+#include "Renderers/SceneTextures.h"
+#include "Renderers/VolumetricCloudShadowRenderer.h"
+#include "Renderers/VolumetricCloudSpatialRenderer.h"
+#include "RendererAPI.h"
 #include "RDG/RDGParameters.h"
 
 namespace Durin
 {
 	class FRendererRDGAllocator;
 	class FVolumetricCloudRenderer;
-	class FVolumetricCloudShadowRenderer;
-	struct FViewInfo;
+	class FSceneViewState;
+	struct FGBufferGraphOutput;
 	struct FViewResourcePreparation;
+	struct FPreparedDirectionalLight;
 	struct FPreparedLighting;
 	struct FPreparedVolumetricCloud;
 	struct FRendererQualificationPolicy;
+	struct FResolvedVolumetricCloud;
 	struct FSceneColorGraphOutput;
 	struct FSceneRenderTelemetry;
+	struct FSceneView;
+	struct FSceneViewTemporalContext;
 
-	void PrepareVolumetricCloudResources(FRHICommandListImmediate& Commands, FViewInfo& View,
-		FSceneTextureExtent OutputExtent, FViewResourcePreparation& Demand, FVolumetricCloudRenderer& Renderer, FVolumetricCloudShadowRenderer& ShadowRenderer);
+	struct FPreparedCloudSpatial final
+	{
+		FVolumetricCloudSpatialRenderer::FRouteDecision Decision;
+		FVolumetricCloudSpatialRenderer::FExtent Extent;
+		bool bTemporalReady = true;
+	};
+
+	struct FPreparedVolumetricCloudPasses final
+	{
+		std::optional<FVolumetricCloudShadowRenderer::FRouteDecision> Shadow;
+		std::optional<FPreparedCloudSpatial> Spatial;
+	};
+
+	struct FVolumetricCloudPreparationInputs final
+	{
+		const FSceneView& View;
+		const FPreparedVolumetricCloud* Cloud = nullptr;
+		std::span<const FPreparedDirectionalLight> DirectionalLights;
+		const FResolvedVolumetricCloud* Resolved = nullptr;
+		const FRendererQualificationPolicy& Qualification;
+		FSceneTextureExtent OutputExtent;
+		bool bProductionDeferred = false;
+	};
+
+	RENDERER_API auto PrepareVolumetricCloudResources_RenderThread(FRHICommandListImmediate& Commands,
+		const FVolumetricCloudPreparationInputs& Inputs, FViewResourcePreparation& Demand, FVolumetricCloudRenderer& Renderer,
+		FVolumetricCloudShadowRenderer& ShadowRenderer) -> FPreparedVolumetricCloudPasses;
 
 	struct FVolumetricCloudShadowRecordInputs final
 	{
 		const FSceneView& View;
 		const FPreparedVolumetricCloud* Cloud = nullptr;
 		const FPreparedLighting& Lighting;
-	};
-
-	struct FVolumetricCloudRecordInputs final
-	{
-		const FSceneView& View;
-		const FPreparedVolumetricCloud* Cloud = nullptr;
 	};
 
 	struct FVolumetricCloudSpatialPassResources final
@@ -95,26 +118,27 @@ namespace Durin
 	struct FCloudShadowGraphOutput final
 	{
 		// Absence means the feature was not requested; no producer pass exists.
-		std::optional<TRDGValueHandle<FVolumetricCloudShadowPassResult>> Completion;
-		std::optional<FRDGTextureHandle> Visibility;
+		TRDGValueHandle<FVolumetricCloudShadowPassResult> Completion;
+		FRDGTextureHandle Visibility;
 	};
 
-	struct FCloudSpatialGraphOutput final
-	{
-		std::optional<TRDGValueHandle<FVolumetricCloudSpatialPassResult>> Completion;
-		std::optional<FRDGTextureHandle> Fragment;
-		std::optional<FRDGTextureHandle> Compute;
-		std::optional<FRDGTextureHandle> Composite;
-	};
-
-
-	// Authoring handles and physical range metadata shared by cloud stages.
+	// A default handle means the corresponding texture was not imported.
 	struct FCloudDensityInputs final
 	{
-		std::optional<FRDGTextureHandle> BaseDensity;
-		std::optional<FRDGTextureHandle> DetailDensity;
-		std::optional<FRDGTextureHandle> Weather;
+		FRDGTextureHandle BaseDensity;
+		FRDGTextureHandle DetailDensity;
+		FRDGTextureHandle Weather;
 	};
+
+	struct FCloudDensityReads final
+	{
+		std::optional<FRDGTextureParameter> BaseDensity;
+		std::optional<FRDGTextureParameter> DetailDensity;
+		std::optional<FRDGTextureParameter> Weather;
+	};
+
+	auto DescribeCloudDensityReads(const FCloudDensityInputs& Density, const FRHITexture* BaseDensity,
+		const FRHITexture* DetailDensity, const FRHITexture* Weather) -> FCloudDensityReads;
 
 	struct FCloudShadowFeatureInputs final
 	{
@@ -122,39 +146,29 @@ namespace Durin
 		const FGBufferGraphOutput& GBuffer;
 		FRendererRDGAllocator& Allocator;
 		FVolumetricCloudShadowRenderer& Renderer;
-		FResolvedSceneResources& Resolved;
+		const FResolvedVolumetricCloud* Resolved = nullptr;
 		FSceneRenderTelemetry& Telemetry;
 		const FSceneTextures& SceneTextures;
 		FCloudDensityInputs Density;
-		const FSceneFrameFeaturePlan::FCloudShadow& Feature;
+		const std::optional<FVolumetricCloudShadowRenderer::FRouteDecision>& Prepared;
 	};
 
-	struct FCloudViewInputs final
+	struct FVolumetricCloudPassInputs final
 	{
-		FVolumetricCloudRecordInputs Record;
+		const FSceneView& View;
+		const FPreparedVolumetricCloud* Cloud = nullptr;
 		FRendererRDGAllocator& Allocator;
 		FVolumetricCloudRenderer& Renderer;
-		FResolvedSceneResources& Resolved;
+		const FResolvedVolumetricCloud* Resolved = nullptr;
 		FSceneRenderTelemetry& Telemetry;
 		FSceneViewTemporalContext& Temporal;
 		FSceneViewState*& ViewState;
 		FCloudDensityInputs Density;
-		const FSceneFrameFeaturePlan::FCloudSpatial& Feature;
-	};
-
-	struct FCloudSpatialFeatureInputs final
-	{
+		const std::optional<FPreparedCloudSpatial>& Prepared;
 		const FSceneColorGraphOutput& BaseScene;
+		const FCloudShadowGraphOutput& CloudShadow;
 		const FRendererQualificationPolicy& Qualification;
 		FSceneTextureExtent Extent;
-	};
-
-	struct FCloudCompositeFeatureInputs final
-	{
-		const FSceneColorGraphOutput& BaseScene;
-		const FCloudSpatialGraphOutput& Spatial;
-		const FCloudShadowGraphOutput& CloudShadow;
-		bool bFailComposite = false;
 	};
 
 	inline constexpr std::string_view VolumetricCloudShadowPassName = "Scene.VolumetricCloudShadow";
@@ -162,12 +176,6 @@ namespace Durin
 		-> FCloudShadowGraphOutput;
 
 	inline constexpr std::string_view VolumetricCloudSpatialPassName = "Scene.VolumetricCloudSpatial";
-	auto AddVolumetricCloudSpatialPasses(FRDGBuilder& Graph, const FCloudViewInputs& CloudView,
-		const FCloudSpatialFeatureInputs& Inputs)
-		-> FCloudSpatialGraphOutput;
-
 	inline constexpr std::string_view VolumetricCloudCompositePassName = "Scene.VolumetricCloud";
-	auto AddVolumetricCloudCompositePasses(FRDGBuilder& Graph, const FCloudViewInputs& CloudView,
-		const FCloudCompositeFeatureInputs& Inputs)
-		-> FSceneColorGraphOutput;
+	auto AddVolumetricCloudPasses(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs) -> FSceneColorGraphOutput;
 } // namespace Durin

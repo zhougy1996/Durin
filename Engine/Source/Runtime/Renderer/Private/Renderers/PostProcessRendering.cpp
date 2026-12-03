@@ -1,4 +1,5 @@
 #include "Renderers/PostProcessRendering.h"
+#include "Renderers/GBufferRendering.h"
 #include "RDG/RDG.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/GBufferDebugRenderer.h"
@@ -112,9 +113,9 @@ namespace Durin
 		Parameters->Material = AddPostProcessMaterialPass(Graph, Inputs.Renderer, View, Inputs.SceneColor,
 			std::move(Recorder.Draw.Material));
 		if (Inputs.Deferred.Completion)
-			Parameters->DeferredLighting = TRDGValueRead<FIsolatedDeferredPassResult>{*Inputs.Deferred.Completion};
-		if (Inputs.GBuffer.BasePassDebug) Parameters->Resources.BasePassDebug = FRDGTextureParameter{*Inputs.GBuffer.BasePassDebug, {ERHITextureAspect::Color, 0, 1, 0, 1}};
-		if (Inputs.GBuffer.BasePassDebugCompletion) Parameters->BasePassDebugCompletion = TRDGValueRead<FGBufferPassResult>{*Inputs.GBuffer.BasePassDebugCompletion};
+			Parameters->DeferredLighting = TRDGValueRead<FIsolatedDeferredPassResult>{Inputs.Deferred.Completion};
+		if (Inputs.GBuffer.BasePassDebug) Parameters->Resources.BasePassDebug = FRDGTextureParameter{Inputs.GBuffer.BasePassDebug, {ERHITextureAspect::Color, 0, 1, 0, 1}};
+		if (Inputs.GBuffer.BasePassDebugCompletion) Parameters->BasePassDebugCompletion = TRDGValueRead<FGBufferPassResult>{Inputs.GBuffer.BasePassDebugCompletion};
 		Parameters->Resources.SceneColor = {Inputs.SceneColor.Color.Texture,
 			{ERHITextureAspect::Color, 0, 1, 0, 1}};
 		if (Recorder.Draw.Bloom)
@@ -130,7 +131,7 @@ namespace Durin
 				 .ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GBufferDebug)}, "Scene.GBuffer.Debug");
 			const auto* GBuffer = Inputs.GBuffer.Textures ? &*Inputs.GBuffer.Textures : nullptr;
 			const auto DebugColor = DebugMode == EGBufferDebugMode::ModelData
-				? (GBuffer ? GBuffer->ModelData : std::nullopt) : std::optional{Inputs.SceneColor.Color.Texture};
+				? (GBuffer ? GBuffer->ModelData : FRDGTextureHandle{}) : Inputs.SceneColor.Color.Texture;
 			const auto Complete = Inputs.GBufferDebug.AddPass(Graph, Commands, "Scene.GBuffer.Debug",
 				{.View = View, .Mode = DebugMode, .Extent = Inputs.Extent, .GBuffer = GBuffer,
 				 .DebugColor = DebugColor, .Depth = Inputs.SceneColor.Depth, .Output = Debug,
@@ -140,7 +141,7 @@ namespace Durin
 		}
 		if (Inputs.Deferred.Isolated)
 			Parameters->Resources.IsolatedDeferred = {
-				*Inputs.Deferred.Isolated,
+				Inputs.Deferred.Isolated,
 				{ERHITextureAspect::Color, 0, 1, 0, 1}};
 		const auto PostProcessPass =
 			Graph.AddPass(PostProcessPassName, ERDGPassType::Graphics, std::move(Parameters),

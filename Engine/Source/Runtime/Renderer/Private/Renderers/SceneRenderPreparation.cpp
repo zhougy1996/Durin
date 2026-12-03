@@ -1,5 +1,7 @@
 #include "Renderers/SceneRenderer.h"
 #include "Materials/DefaultMaterialService.h"
+#include "Renderers/AmbientOcclusionRendering.h"
+#include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/RenderStageTimings.h"
 #include "Renderers/GPUSceneRendering.h"
 #include "GPUScene.h"
@@ -34,8 +36,7 @@ namespace Durin
 		Result.LocalLightRecordBudget = Qualification.LocalLightRecordBudget.value_or(DefaultLocalLightRecordBudget);
 		Result.MainViewCulling = ResolveMainViewCullingPolicy(View);
 		const bool bLit = View.Settings.Mode.RenderMode == ERenderMode::Lit;
-		Result.Deferred.bSceneColor = bLit && View.Settings.Mode.RasterMode == ERasterMode::Solid;
-		Result.Deferred.bIsolated = Options.DeferredDirectionalDebugMode != EDeferredDirectionalDebugMode::Disabled
+		Result.bIsolatedDeferred = Options.DeferredDirectionalDebugMode != EDeferredDirectionalDebugMode::Disabled
 			|| Options.GroundTruthAmbientOcclusionDebugMode != EGroundTruthAmbientOcclusionDebugMode::Disabled
 			|| Qualification.bEnableDeferredDirectional;
 
@@ -45,11 +46,11 @@ namespace Durin
 		const bool bLocalOutput = DeferredOutput == EDeferredDirectionalDebugMode::Local
 			|| DeferredOutput == EDeferredDirectionalDebugMode::Final
 			|| (DeferredOutput == EDeferredDirectionalDebugMode::Disabled && Qualification.bEnableDeferredDirectional);
-		Result.bDeferredLocalLights = Result.Deferred.bSceneColor
+		Result.bDeferredLocalLights = GetSceneColorRoute(View.Settings.Mode) == ESceneColorRoute::Deferred
 			|| (bLocalOutput && Options.GroundTruthAmbientOcclusionDebugMode == EGroundTruthAmbientOcclusionDebugMode::Disabled);
 
 		const auto Diagnostic = View.Settings.DirectionalShadow.DiagnosticMode;
-		Result.bDirectionalShadow = bLit || Result.Deferred.bIsolated
+		Result.bDirectionalShadow = bLit || Result.bIsolatedDeferred
 			|| (Diagnostic > EDirectionalShadowDiagnosticMode::Lit && Diagnostic < EDirectionalShadowDiagnosticMode::Count);
 		return Result;
 	}
@@ -499,32 +500,20 @@ namespace Durin
 		return ERenderViewResult::Success;
 	}
 
-	auto FSceneRenderer::BuildSceneFrameFeaturePlan(const FViewInfo& View) const -> FSceneFrameFeaturePlan
+	auto FSceneRenderer::BuildPerViewPipelineState(const FViewInfo& View) const -> FPerViewPipelineState
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.BuildFeaturePlan");
 		const auto& PreparedView = *View.Logical.PreparedView;
 		const auto& Options = Family.Options;
 		const auto& Qualification = View.Logical.Qualification;
-		FSceneFrameFeaturePlan Plan;
-		Plan.Deferred = View.Logical.Requirements.Deferred;
-		const bool bProductionDeferred = Plan.Deferred.bSceneColor;
-		Plan.AmbientOcclusion.bEnabled = (bProductionDeferred && View.Settings.AmbientOcclusion.bEnabled)
-			|| Qualification.bEnableGroundTruthAmbientOcclusion
-			|| Options.GroundTruthAmbientOcclusionDebugMode != EGroundTruthAmbientOcclusionDebugMode::Disabled;
-		Plan.AmbientOcclusion.Quality = View.Settings.AmbientOcclusion.Quality;
+		FPerViewPipelineState Plan;
+		const bool bProductionDeferred = FamilyPipelineState.UsesDeferredSceneColor();
+		Plan.AmbientOcclusionRequest = AnalyzeAmbientOcclusionRequest(View, Options, Qualification, bProductionDeferred);
 		Plan.bGBufferDebug = Options.GBufferDebugMode != EGBufferDebugMode::Disabled;
-		Plan.GBuffer.bEnabled = Qualification.bEnableGBuffer || Plan.RequiresDeferredInputs();
-		Plan.ContactVisibility.bEnabled = bProductionDeferred
-			&& View.Settings.DirectionalShadow.bEnableContactShadows
-			&& PreparedView.DirectionalShadow
-			&& PreparedView.DirectionalShadow->View.bEnabled;
-		Plan.CloudShadow.bEnabled = bProductionDeferred
-			&& PreparedView.VolumetricCloud
-			&& !PreparedView.Lighting.Lights.Directional.empty();
-		Plan.CloudSpatial.bEnabled = bProductionDeferred
-			&& PreparedView.VolumetricCloud
-			&& PreparedView.VolumetricCloud->Textures.BaseDensity
-			&& PreparedView.VolumetricCloud->Textures.DetailDensity;
+		Plan.bNeedsGBuffer = bProductionDeferred || View.Logical.Requirements.bIsolatedDeferred
+			|| Plan.AmbientOcclusionRequest.has_value() || Qualification.bEnableGBuffer;
+		Plan.ContactShadowRequest = AnalyzeContactShadowRequest(View,
+			PreparedView.DirectionalShadow ? &*PreparedView.DirectionalShadow : nullptr, Qualification, bProductionDeferred);
 		return Plan;
 	}
 

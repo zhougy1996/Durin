@@ -11,6 +11,8 @@
 #include "Misc/Paths.h"
 #include "Misc/RuntimePaths.h"
 #include "NativeTestSupport.h"
+#include "PipelineStateCache.h"
+#include "PSOPrecache.h"
 #include "RenderPipelineCreation.h"
 #include "RHI.h"
 #include "RHICommandList.h"
@@ -677,9 +679,23 @@ namespace Durin
 					Input.Height = 32;
 					Input.QualityTier = FVolumetricCloudRenderer::EQualityTier::Reference;
 					FRenderPipelinePreparationBatch Batch;
-					Clouds.PrepareRoute_RenderThread(Commands, Input, true, false);
-					Clouds.PrepareRoute_RenderThread(Commands, Input, false, true);
-					Clouds.EnsureCompositeResources_RenderThread(Commands);
+					FPSOPrecacheDataArray Initializers;
+					Clouds.PrepareRoute_RenderThread(Commands, Input, true, false, &Initializers);
+					Clouds.PrepareRoute_RenderThread(Commands, Input, false, true, &Initializers);
+					if (Clouds.EnsureCompositeResources_RenderThread(Commands))
+						Clouds.CollectCompositePSOInitializers(Initializers);
+					EXPECT_EQ(Initializers.size(), 4u);
+					EXPECT_EQ(Batch.GetPipelineCount(), 0u);
+					for (const auto& Initializer : Initializers)
+					{
+						std::shared_ptr<FPipelineState> Pipeline;
+						if (Initializer.GetType() == FPSOPrecacheData::EType::Graphics)
+							Pipeline = PipelineStateCache::PrecacheGraphicsPipelineState(Initializer.GetGraphicsInitializer());
+						else
+							Pipeline = PipelineStateCache::PrecacheComputePipelineState(Initializer.GetComputeInitializer());
+						EXPECT_TRUE(Pipeline);
+						if (Pipeline) Batch.Add(Pipeline);
+					}
 					Batch.CollectRequests(Pipelines);
 					GDynamicRHI->RHIEndFrame_RenderThread(Commands);
 				});

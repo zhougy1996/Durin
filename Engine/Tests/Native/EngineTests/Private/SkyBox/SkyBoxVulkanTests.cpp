@@ -773,8 +773,27 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 					std::span(WithGrid).subspan(Row * 17 * 4, 17 * 4)));
 			}
 
-			// The GBuffer pass must load the same attachments written by the left forward view.
-			GridView.Settings.Mode.RenderMode = ERenderMode::Lit;
+			{
+				auto MixedFamily = Family;
+				MixedFamily.GetViews()[1].Settings.Mode.RenderMode = ERenderMode::Lit;
+				MixedFamily.GetViewPreparations = [](std::span<FViewPreparationRequest>) {
+					ADD_FAILURE() << "A mixed-route family reached view preparation";
+				};
+				EnqueueRenderCommand("RejectMixedSceneColorRoutes", [&](FRHICommandListImmediate& Commands) {
+					FSkyValidationFrame Frame(Commands);
+					const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
+					const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, MixedFamily, SplitTarget);
+					EXPECT_EQ(Outcome.Result, ERenderViewResult::InvalidOutput);
+					EXPECT_FALSE(Outcome.GraphCapture);
+					const auto Preparation = FRenderResourcePreparation::Create();
+					EXPECT_EQ(Renderer.PrepareViewFamilyResources(Commands, MixedFamily, SplitTarget, Preparation).State,
+						ERenderResourcePreparationState::Failed);
+					EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
+				});
+				FlushRenderingCommands();
+			}
+
+			// The constrained right view has its own clear values and depth convention.
 			GridView.EditorGrid.bVisible = false;
 			GridView.AspectRatioConstraint = 0.5f;
 			GridView.ClearColor = {0.0625f, 0.25f, 0.5f, 1.f};
@@ -782,8 +801,8 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(90.0, 0.5, GridView.NearClipDistance,
 				GridView.FarClipDistance, GridView.DepthConvention, GridView.ProjectionMatrix));
 
-			FByteBuffer Hybrid;
-			ASSERT_TRUE(RenderWithOptions(GridView, Hybrid, Family.Options, ERenderMode::Lit));
+			FByteBuffer Constrained;
+			ASSERT_TRUE(Render(GridView, Constrained));
 			Family.StatisticsScope = EViewStatisticsScope::None;
 			ExpectedStatistics = 0;
 			Family.GetViews()[1] = FSceneView(GridView);
@@ -796,13 +815,16 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 				EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan(Row * 34 * 4, 17 * 4),
 					std::span(Result->PrincipalAxes[0]).subspan(Row * 17 * 4, 17 * 4)));
 				EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + 17) * 4, 17 * 4),
-					std::span(Hybrid).subspan(Row * 17 * 4, 17 * 4)));
+					std::span(Constrained).subspan(Row * 17 * 4, 17 * 4)));
 			}
 
 			{
 				auto WarmupFamily = Family;
-				// Only the lit view requests AO. Its retry must survive the following unlit view.
-				std::swap(WarmupFamily.GetViews()[0], WarmupFamily.GetViews()[1]);
+				for (auto& View : WarmupFamily.GetViews())
+					View.Settings.Mode.RenderMode = ERenderMode::Lit;
+				// The first view's AO retry must survive preparation of the other view.
+				WarmupFamily.GetViews()[0].Settings.AmbientOcclusion.bEnabled = true;
+				WarmupFamily.GetViews()[1].Settings.AmbientOcclusion.bEnabled = false;
 				WarmupFamily.GetViewPreparations = [](std::span<FViewPreparationRequest>) {
 					ADD_FAILURE() << "Family warmup requested a per-draw preparation handle";
 				};
@@ -823,7 +845,6 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			}
 
 			// Both cameras see the same opaque triangle at different positions in their rectangles.
-			const auto OriginalLeft = Family.GetViews()[0];
 			const FPrimitiveComponentId SplitTriangle(4);
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, SplitTriangle, OcclusionComponent->CreateSceneProxy(),
 				glm::rotate(glm::translate(FMatrix(1.0), FVector3(0, 0, 1.5)), glm::pi<double>(), FVectorConstants::Right));
@@ -912,25 +933,23 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 				for (size_t Eye = 0; Eye < 2; ++Eye)
 					EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + Eye * 17) * 4, 17 * 4),
 						std::span(References[Eye]).subspan(Row * 17 * 4, 17 * 4))) << Row << ", " << Eye;
-			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, ProbeId);
+			CollectionProbe->OnCollect = {};
 			ASSERT_TRUE(FSceneInterfaceTestAccess::TryRemoveLightProxy(Scene, SplitLight));
 			FByteBuffer WithoutLight;
 			ASSERT_TRUE(RenderWithOptions(Cameras[1], WithoutLight, Family.Options, ERenderMode::Lit));
 			EXPECT_NE(WithoutLight, References[1]);
 			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, SplitTriangle);
-			Family.GetViews()[0] = OriginalLeft;
-
 			std::optional<FScopedRendererQualificationPolicy> InjectedFailure;
-			Family.GetViewPreparations = [&](std::span<FViewPreparationRequest>) {
-				// Only the second (forward) view takes this injected failure.
-				InjectedFailure.emplace(FRendererQualificationPolicy{.RasterFailure = ESceneRasterFailure::Forward});
+			Family.GetViewPreparations = {};
+			CollectionProbe->OnCollect = [&] {
+				// The first view already snapshotted its policy. Fail the second view.
+				if (!InjectedFailure)
+					InjectedFailure.emplace(FRendererQualificationPolicy{.RasterFailure = ESceneRasterFailure::ProductionDeferred});
 			};
-			std::swap(Family.GetViews()[0], Family.GetViews()[1]);
-			std::swap(Family.GetViews()[0].UnconstrainedViewRect, Family.GetViews()[1].UnconstrainedViewRect);
 			Family.GetViews()[0].EditorGrid.bVisible = true;
 			Output.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
 				++Completions;
-				EXPECT_EQ(Outcome.Result, ERenderViewResult::RequiredEnvironmentUnavailable);
+				EXPECT_EQ(Outcome.Result, ERenderViewResult::RendererResourcesUnavailable);
 				EXPECT_TRUE(Outcome.PerViewStatistics.empty());
 				InjectedFailure.reset();
 				FByteBuffer AfterFailure;
@@ -941,6 +960,7 @@ TEST(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax
 			};
 			Renderer.BeginRenderingViewFamily(std::move(Family), std::move(Output));
 			FlushRenderingCommands();
+			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, ProbeId);
 			EXPECT_EQ(Completions, ExpectedCompletions + 1);
 		}
 		Durin::FSceneViewInitOptions StatefulView =

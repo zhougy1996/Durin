@@ -1,6 +1,8 @@
 #include "Renderers/VolumetricCloudShadowRenderer.h"
+#include "PSOPrecache.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/VolumetricCloudRendering.h"
+#include "Renderers/GBufferRendering.h"
 #include "Renderers/SceneRenderPlan.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/RendererRDGAllocator.h"
@@ -9,7 +11,6 @@
 #include "RDG/RDGShaderParameterStruct.h"
 
 #include "Math/Operations.h"
-#include "RenderPipelineCreation.h"
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "RHI.h"
@@ -141,11 +142,6 @@ namespace Durin
 			return Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
 		}
 
-		auto DescribeDensityRead(FRDGTextureHandle Handle, const FRHITexture& Texture) -> FRDGTextureParameter
-		{
-			return {Handle, {GetTextureAspects(Texture.GetFormat()), 0, Texture.GetNumMips(), 0, Texture.GetArraySize()}};
-		}
-
 	}
 
 	struct FVolumetricCloudShadowRenderer::FState
@@ -236,14 +232,7 @@ namespace Durin
 		Initializer.ComputeShader = RHIShader;
 		Initializer.PipelineLayout = Candidate.ComputeShader.GetPipelineLayout();
 		Candidate.PipelineInitializer = Initializer;
-		const auto& Payload = State->ComputeResources.emplace(std::move(Candidate));
-		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-		{
-			auto Pipeline = PipelineStateCache::PrecacheComputePipelineState(Payload.PipelineInitializer);
-			if (!Pipeline) return false;
-			FRenderPipelinePreparationBatch::Add(Pipeline);
-			if (Pipeline->GetState() == ERHIPipelineState::Failed || Pipeline->GetState() == ERHIPipelineState::Canceled) return false;
-		}
+		State->ComputeResources.emplace(std::move(Candidate));
 		return true;
 	}
 
@@ -273,14 +262,7 @@ namespace Durin
 		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
 		Initializer.PipelineLayout = Candidate.FragmentShader.GetPipelineLayout();
 		Candidate.PipelineInitializer = Initializer;
-		const auto& Payload = State->FragmentResources.emplace(std::move(Candidate));
-		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-		{
-			auto Pipeline = PipelineStateCache::PrecacheGraphicsPipelineState(Payload.PipelineInitializer);
-			if (!Pipeline) return false;
-			FRenderPipelinePreparationBatch::Add(Pipeline);
-			if (Pipeline->GetState() == ERHIPipelineState::Failed || Pipeline->GetState() == ERHIPipelineState::Canceled) return false;
-		}
+		State->FragmentResources.emplace(std::move(Candidate));
 		return true;
 	}
 
@@ -288,7 +270,8 @@ namespace Durin
 		FRHICommandListImmediate& CommandList,
 		const FRenderInput& Input,
 		bool bFragmentTargetExpected,
-		bool bComputeTargetExpected) -> FRouteDecision
+		bool bComputeTargetExpected,
+		FPSOPrecacheDataArray* Initializers) -> FRouteDecision
 	{
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
@@ -308,7 +291,10 @@ namespace Durin
 		if (Input.Width == 0 || Input.Height == 0)
 			return {ERoute::FactorOne, ERouteReason::InvalidExtent};
 		if (bComputeTargetExpected)
-			EnsureComputeResources_RenderThread();
+		{
+			if (EnsureComputeResources_RenderThread() && Initializers)
+				Initializers->emplace_back(State->ComputeResources->PipelineInitializer);
+		}
 		const FRHICapabilities* Capabilities =
 			GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
 		const uint32 GroupsX = CalculateGroupCount(Input.Width);
@@ -325,7 +311,10 @@ namespace Durin
 			.bComputeExtentSupported = bComputeExtent};
 		FRouteDecision Decision = SelectRoute(Inputs);
 		if (Decision.Route != ERoute::Compute && bFragmentTargetExpected)
-			EnsureFragmentResources_RenderThread(CommandList);
+		{
+			if (EnsureFragmentResources_RenderThread(CommandList) && Initializers)
+				Initializers->emplace_back(State->FragmentResources->PipelineInitializer);
+		}
 		Inputs.bFragmentReady = bFragmentTargetExpected
 			&& State->FragmentResources.has_value()
 			&& FullscreenGeometry.GetVertexBuffer_RenderThread() != nullptr
@@ -338,8 +327,8 @@ namespace Durin
 		FRenderInput Draw;
 		FRouteDecision Decision;
 		std::optional<FRDGTextureParameter> BaseDensity, DetailDensity, Weather, Depth;
-		std::optional<FRDGTextureHandle> Output;
-		std::optional<TRDGValueHandle<FGBufferPassResult>> GBufferReady;
+		FRDGTextureHandle Output;
+		TRDGValueHandle<FGBufferPassResult> GBufferReady;
 		FRendererRDGAllocator* Allocator = nullptr;
 		FSceneRenderTelemetry* Telemetry = nullptr;
 		FRenderResult* ImmediateResult = nullptr;
@@ -368,7 +357,7 @@ namespace Durin
 			using FParameters = typename Shader::FParameters;
 			constexpr bool bCompute = std::same_as<Shader, FCloudShadowComputeShader>;
 			auto Parameters = Graph.AllocParameters<FParameters>();
-			if (Inputs.GBufferReady) Parameters->GBufferReady = TRDGValueRead<FGBufferPassResult>{*Inputs.GBufferReady};
+			if (Inputs.GBufferReady) Parameters->GBufferReady = TRDGValueRead<FGBufferPassResult>{Inputs.GBufferReady};
 			Parameters->Completion = {Completion};
 			Parameters->BaseDensity = MakeSRV(Inputs.BaseDensity);
 			Parameters->DetailDensity = MakeSRV(Inputs.DetailDensity);
@@ -379,9 +368,9 @@ namespace Durin
 			if (Inputs.Output)
 			{
 				if constexpr (bCompute)
-					Parameters->CloudVisibilityOutput = Graph.CreateUAV(*Inputs.Output, CloudShadowColorRange);
+					Parameters->CloudVisibilityOutput = Graph.CreateUAV(Inputs.Output, CloudShadowColorRange);
 				else
-					Parameters->Output = FRDGColorAttachmentParameter{*Inputs.Output, CloudShadowColorRange};
+					Parameters->Output = FRDGColorAttachmentParameter{Inputs.Output, CloudShadowColorRange};
 			}
 			(void)Graph.AddPass(VolumetricCloudShadowPassName, Domain, std::move(Parameters),
 				[this, Decision, Width, Height, Rect, SampleCount, bSceneReady = Inputs.bSceneReady,
@@ -514,12 +503,17 @@ namespace Durin
 			return Graph.RegisterExternalTexture(FTextureRHIRef(Texture), Name,
 				ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 		};
+		const auto DensityReads = DescribeCloudDensityReads(
+			{.BaseDensity = Import(Input.BaseDensity, "CloudShadow.BaseDensity"),
+			 .DetailDensity = Import(Input.DetailDensity, "CloudShadow.DetailDensity"),
+			 .Weather = Import(Input.Weather, "CloudShadow.Weather")},
+			Input.BaseDensity, Input.DetailDensity, Input.Weather);
 		FRenderResult Result;
 		(void)AddShadowPass(Graph, Commands, {
 			.Draw = Input, .Decision = Decision,
-			.BaseDensity = DescribeDensityRead(Import(Input.BaseDensity, "CloudShadow.BaseDensity"), *Input.BaseDensity),
-			.DetailDensity = DescribeDensityRead(Import(Input.DetailDensity, "CloudShadow.DetailDensity"), *Input.DetailDensity),
-			.Weather = DescribeDensityRead(Import(Input.Weather, "CloudShadow.Weather"), *Input.Weather),
+			.BaseDensity = DensityReads.BaseDensity,
+			.DetailDensity = DensityReads.DetailDensity,
+			.Weather = DensityReads.Weather,
 			.Depth = FRDGTextureParameter{Import(Input.SceneDepth, "CloudShadow.Depth"), CloudShadowDepthRange},
 			.Output = Graph.RegisterExternalTexture(Target, "CloudShadow.Visibility", ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead),
 			.ImmediateResult = &Result});
@@ -532,12 +526,12 @@ namespace Durin
 	auto AddVolumetricCloudShadowPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 		const FCloudShadowFeatureInputs& Inputs) -> FCloudShadowGraphOutput
 	{
-		if (!Inputs.Feature.bEnabled) return {};
+		if (!Inputs.Prepared) return {};
 		using FRenderer = FVolumetricCloudShadowRenderer;
 		using ERoute = FRenderer::ERoute;
-		const auto Decision = Inputs.Feature.Decision;
+		const auto Decision = *Inputs.Prepared;
 		const auto [Width, Height] = Inputs.SceneTextures.Extent;
-		std::optional<FRDGTextureHandle> Visibility;
+		FRDGTextureHandle Visibility;
 		if (Decision.Route == ERoute::Compute)
 			Visibility = Graph.CreateTexture({.Texture = FRenderer::DescribeComputeTarget(Width, Height),
 				.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::VolumetricCloudShadowCompute)},
@@ -548,14 +542,9 @@ namespace Durin
 				"Scene.VolumetricCloudShadow.Fragment");
 
 		const auto* Cloud = Inputs.Record.Cloud;
-		const auto* Resolved = Inputs.Resolved.VolumetricCloud ? &*Inputs.Resolved.VolumetricCloud : nullptr;
+		const auto* Resolved = Inputs.Resolved;
 		const bool bSceneReady = Inputs.GBuffer.Completion && Cloud && Resolved && !Inputs.Record.Lighting.Lights.Directional.empty()
 			&& Cloud->Textures.BaseDensity && Cloud->Textures.DetailDensity && Resolved->DensitySampler;
-		auto DescribeRead = [](const auto& Handle, FRHITexture* Texture) -> std::optional<FRDGTextureParameter> {
-			if (!Handle || !Texture) return std::nullopt;
-			return DescribeDensityRead(*Handle, *Texture);
-		};
-
 		FRenderer::FPassInputs Pass{
 			.Draw = {.bRequested = true, .DensitySampler = Resolved ? Resolved->DensitySampler : nullptr,
 				.Parameters = Cloud ? Cloud->Parameters : FVolumetricCloudSpatialRenderer::FParameters{},
@@ -569,9 +558,11 @@ namespace Durin
 			.bSceneReady = bSceneReady};
 		if (Visibility && bSceneReady)
 		{
-			Pass.BaseDensity = DescribeRead(Inputs.Density.BaseDensity, Cloud->Textures.BaseDensity);
-			Pass.DetailDensity = DescribeRead(Inputs.Density.DetailDensity, Cloud->Textures.DetailDensity);
-			Pass.Weather = DescribeRead(Inputs.Density.Weather, Resolved->Weather);
+			const auto DensityReads = DescribeCloudDensityReads(Inputs.Density,
+				Cloud->Textures.BaseDensity, Cloud->Textures.DetailDensity, Resolved->Weather);
+			Pass.BaseDensity = DensityReads.BaseDensity;
+			Pass.DetailDensity = DensityReads.DetailDensity;
+			Pass.Weather = DensityReads.Weather;
 			Pass.Depth = FRDGTextureParameter{Inputs.SceneTextures.Depth, CloudShadowDepthRange};
 		}
 		return {.Completion = Inputs.Renderer.AddShadowPass(Graph, Commands, Pass), .Visibility = Visibility};

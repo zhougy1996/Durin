@@ -11,6 +11,7 @@ namespace Durin
 {
 	class FFullscreenGeometryResources;
 	class FRHICommandListImmediate;
+	struct FPSOPrecacheData;
 	struct FSceneView;
 	struct FCloudShadowFeatureInputs;
 	struct FCloudShadowGraphOutput;
@@ -121,7 +122,8 @@ namespace Durin
 			FRHICommandListImmediate& CommandList,
 			const FRenderInput& Input,
 			bool bFragmentTargetExpected,
-			bool bComputeTargetExpected) -> FRouteDecision;
+			bool bComputeTargetExpected,
+			std::vector<FPSOPrecacheData>* Initializers = nullptr) -> FRouteDecision;
 		auto Render_RenderThread(FRHICommandListImmediate& CommandList,
 			const FTargets* FragmentTargets,
 			const FComputeTargets* ComputeTargets,

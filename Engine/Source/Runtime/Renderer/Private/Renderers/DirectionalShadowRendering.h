@@ -37,13 +37,13 @@ namespace Durin
 	struct FDirectionalShadowGraphOutput final
 	{
 		TRDGValueHandle<FDirectionalShadowPassResult> Completion;
-		std::optional<FRDGTextureHandle> Shadow;
+		FRDGTextureHandle Shadow;
 	};
 
 	struct FDirectionalShadowFeatureInputs final
 	{
 		const FPreparedDirectionalShadow* ShadowRecord;
-		std::optional<FRDGTextureHandle> Shadow;
+		FRDGTextureHandle Shadow;
 		FDirectionalShadowRenderer& Renderer;
 		FResolvedSceneResources& Resolved;
 		FSceneRenderTelemetry& Telemetry;

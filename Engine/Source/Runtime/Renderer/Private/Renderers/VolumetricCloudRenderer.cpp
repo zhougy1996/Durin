@@ -1,4 +1,5 @@
 #include "Renderers/VolumetricCloudRenderer.h"
+#include "PSOPrecache.h"
 #include "Renderers/SceneViewPreparation.h"
 
 #include "Renderers/RendererResourceDiagnostics.h"
@@ -270,14 +271,7 @@ namespace Durin
 		Initializer.PipelineLayout =
 			CandidatePayload.FragmentShader.GetPipelineLayout();
 		CandidatePayload.PipelineInitializer = Initializer;
-		const auto& Payload = State->TemporalResources.emplace(std::move(CandidatePayload));
-		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-		{
-			auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Payload.PipelineInitializer, "VolumetricCloudTemporalPipeline");
-			if (!Request) return false;
-			FRenderPipelinePreparationBatch::Add(Request);
-			if (Request->GetState() == ERHIPipelineState::Failed || Request->GetState() == ERHIPipelineState::Canceled) return false;
-		}
+		State->TemporalResources.emplace(std::move(CandidatePayload));
 		return true;
 	}
 
@@ -307,18 +301,21 @@ namespace Durin
 		Candidate.CopyPipeline = Initializer;
 		Candidate.CopyPipeline.BoundShaders.FragmentShader = Candidate.CopyShader.GetRHIShader(false);
 		Candidate.CopyPipeline.PipelineLayout = Candidate.CopyShader.GetPipelineLayout();
-		const auto& Payload = State->CompositeResources.emplace(std::move(Candidate));
-		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-		{
-			for (const auto* Pipeline : {&Payload.PipelineInitializer, &Payload.CopyPipeline})
-			{
-				auto PipelineState = PipelineStateCache::PrecacheGraphicsPipelineState(*Pipeline, "VolumetricCloudCompositePipeline");
-				if (!PipelineState) return false;
-				FRenderPipelinePreparationBatch::Add(PipelineState);
-				if (PipelineState->GetState() == ERHIPipelineState::Failed || PipelineState->GetState() == ERHIPipelineState::Canceled) return false;
-			}
-		}
+		State->CompositeResources.emplace(std::move(Candidate));
 		return true;
+	}
+
+	void FVolumetricCloudRenderer::CollectTemporalPSOInitializers(FPSOPrecacheDataArray& Initializers) const
+	{
+		check(State->TemporalResources);
+		Initializers.emplace_back(State->TemporalResources->PipelineInitializer);
+	}
+
+	void FVolumetricCloudRenderer::CollectCompositePSOInitializers(FPSOPrecacheDataArray& Initializers) const
+	{
+		check(State->CompositeResources);
+		Initializers.emplace_back(State->CompositeResources->PipelineInitializer);
+		Initializers.emplace_back(State->CompositeResources->CopyPipeline);
 	}
 
 	auto FVolumetricCloudRenderer::EnsureDensitySampler_RenderThread()
@@ -392,14 +389,7 @@ namespace Durin
 		Initializer.ComputeShader = RHIShader;
 		Initializer.PipelineLayout = Candidate.ComputeShader.GetPipelineLayout();
 		Candidate.PipelineInitializer = Initializer;
-		const auto& Payload = State->ComputeResources.emplace(std::move(Candidate));
-		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-		{
-			auto Pipeline = PipelineStateCache::PrecacheComputePipelineState(Payload.PipelineInitializer);
-			if (!Pipeline) return false;
-			FRenderPipelinePreparationBatch::Add(Pipeline);
-			if (Pipeline->GetState() == ERHIPipelineState::Failed || Pipeline->GetState() == ERHIPipelineState::Canceled) return false;
-		}
+		State->ComputeResources.emplace(std::move(Candidate));
 		return true;
 	}
 
@@ -430,14 +420,7 @@ namespace Durin
 		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
 		Initializer.PipelineLayout = Candidate.FragmentShader.GetPipelineLayout();
 		Candidate.PipelineInitializer = Initializer;
-		const auto& Payload = State->FragmentResources.emplace(std::move(Candidate));
-		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-		{
-			auto Pipeline = PipelineStateCache::PrecacheGraphicsPipelineState(Payload.PipelineInitializer);
-			if (!Pipeline) return false;
-			FRenderPipelinePreparationBatch::Add(Pipeline);
-			if (Pipeline->GetState() == ERHIPipelineState::Failed || Pipeline->GetState() == ERHIPipelineState::Canceled) return false;
-		}
+		State->FragmentResources.emplace(std::move(Candidate));
 		return true;
 	}
 
@@ -717,7 +700,8 @@ namespace Durin
 		FRHICommandListImmediate& CommandList,
 		const FRenderInput& Input,
 		bool bFragmentTargetExpected,
-		bool bComputeTargetExpected) -> FSpatial::FRouteDecision
+		bool bComputeTargetExpected,
+		FPSOPrecacheDataArray* Initializers) -> FSpatial::FRouteDecision
 	{
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
@@ -751,7 +735,10 @@ namespace Durin
 			&& CloudView.ViewRect.Height != 0;
 		if (Input.bRequested && bInputsValid && Input.Width != 0
 			&& Input.Height != 0 && bComputeTargetExpected)
-			EnsureComputeResources_RenderThread();
+		{
+			if (EnsureComputeResources_RenderThread() && Initializers)
+				Initializers->emplace_back(State->ComputeResources->PipelineInitializer);
+		}
 		const FRHICapabilities* Capabilities =
 			GDynamicRHI != nullptr ? GDynamicRHI->RHIGetCapabilities() : nullptr;
 		FSpatial::FRouteInputs Inputs{
@@ -770,7 +757,10 @@ namespace Durin
 		FSpatial::FRouteDecision Decision = FSpatial::SelectRoute(Inputs);
 		if (Decision.Route != ERoute::Compute && Input.bRequested && bInputsValid
 			&& bFragmentTargetExpected)
-			EnsureFragmentResources_RenderThread(CommandList);
+		{
+			if (EnsureFragmentResources_RenderThread(CommandList) && Initializers)
+				Initializers->emplace_back(State->FragmentResources->PipelineInitializer);
+		}
 		Inputs.bFragmentPayloadReady =
 			State->FragmentResources.has_value()
 			&& FullscreenGeometry.GetVertexBuffer_RenderThread() != nullptr

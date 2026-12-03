@@ -2,18 +2,34 @@
 
 #include "CoreMinimal.h"
 #include "Renderers/SceneTextures.h"
-
 #include "Renderers/SceneRenderResults.h"
-
-#include "Renderers/GBufferRendering.h"
+#include "RendererAPI.h"
 #include "RDG/RDGParameters.h"
+#include "SceneView.h"
 
 namespace Durin
 {
 	class FGroundTruthAmbientOcclusionRenderer;
 	class FRendererRDGAllocator;
+	struct FGBufferGraphOutput;
+	struct FRendererQualificationPolicy;
 	struct FSceneRenderTelemetry;
-	struct FSceneView;
+	struct FViewResourcePreparation;
+
+	struct FAmbientOcclusionPassSettings final
+	{
+		EGroundTruthAmbientOcclusionQuality Quality = EGroundTruthAmbientOcclusionQuality::FullResolution;
+		EGroundTruthAmbientOcclusionDebugMode DebugMode = EGroundTruthAmbientOcclusionDebugMode::Disabled;
+	};
+
+	RENDERER_API auto AnalyzeAmbientOcclusionRequest(const FSceneView& View, const FSceneViewRenderOptions& Options,
+		const FRendererQualificationPolicy& Qualification, bool bProductionDeferred)
+		-> std::optional<FAmbientOcclusionPassSettings>;
+
+	auto PrepareAmbientOcclusion_RenderThread(FRHICommandListImmediate& Commands,
+		FGroundTruthAmbientOcclusionRenderer& Renderer, FViewResourcePreparation& Demand,
+		const FRendererQualificationPolicy& Qualification, const std::optional<FAmbientOcclusionPassSettings>& Request)
+		-> std::optional<FAmbientOcclusionPassSettings>;
 
 	struct FAmbientOcclusionLightingTextures;
 	struct FAmbientOcclusionLightingParameters final
@@ -30,20 +46,19 @@ namespace Durin
 
 	struct FAmbientOcclusionGraphOutput final
 	{
-		std::optional<TRDGValueHandle<FGroundTruthAmbientOcclusionPassResult>> Completion;
+		TRDGValueHandle<FGroundTruthAmbientOcclusionPassResult> Completion;
 		FAmbientOcclusionLightingParameters Lighting;
 	};
 
 	struct FAmbientOcclusionFeatureInputs final
 	{
 		const FSceneView& View;
-		const FSceneViewRenderOptions& Options;
 		const FGBufferGraphOutput& GBuffer;
 		FRendererRDGAllocator& Allocator;
 		FGroundTruthAmbientOcclusionRenderer& Renderer;
 		FSceneRenderTelemetry& Telemetry;
 		FSceneTextureExtent Extent;
-		const FSceneFrameFeaturePlan::FAmbientOcclusion& Feature;
+		const std::optional<FAmbientOcclusionPassSettings>& Prepared;
 	};
 
 	inline constexpr std::string_view AmbientOcclusionPassName = "Scene.AmbientOcclusion";

@@ -12,6 +12,7 @@
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Resources/RenderTargetLayouts.h"
+#include "Resources/TextureSubresourceRange.h"
 #include "SceneInfo.h"
 #include "Misc/Time.h"
 #include "Renderers/SceneViewPreparation.h"
@@ -35,8 +36,7 @@ namespace Durin
 			const auto Handle = Graph.RegisterExternalTexture(FTextureRHIRef(Texture), Name,
 				ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 			if (!Texture) return std::nullopt;
-			return FRDGTextureParameter{Handle,
-				{GetTextureAspects(Texture->GetFormat()), 0, Texture->GetNumMips(), 0, Texture->GetArraySize()}};
+			return FRDGTextureParameter{Handle, GetFullTextureSubresourceRange(*Texture)};
 		};
 		return {
 			.Irradiance = Import("Scene.Environment.Irradiance", bUseSky ? Environment->Irradiance.GetReference() : Defaults.GetCube_RenderThread()),

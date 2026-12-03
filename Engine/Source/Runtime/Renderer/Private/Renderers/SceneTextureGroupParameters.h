@@ -4,60 +4,86 @@
 
 #include "Renderers/GBufferRenderer.h"
 #include "Renderers/SceneEnvironment.h"
+#include "Resources/TextureSubresourceRange.h"
 
 namespace Durin::SceneTextureGroups
 {
+	// Return the original pass member because the resolver authorizes reads by address.
+	template<typename Resources>
+	auto FindPersistentTextureRead(const Resources& Parameters, FRDGTextureHandle Handle,
+		const std::optional<FRDGTextureParameter>* AdditionalRead = nullptr)
+		-> const std::optional<FRDGTextureParameter>*
+	{
+		if (!Handle) return nullptr;
+		for (const auto* Field : {&Parameters.DirectionalShadow, &Parameters.DefaultWhite,
+			&Parameters.DefaultShadowArray, &Parameters.EnvironmentIrradiance,
+			&Parameters.EnvironmentPrefiltered, &Parameters.EnvironmentBrdfLut, AdditionalRead})
+			if (Field && *Field && (*Field)->Texture == Handle) return Field;
+		return nullptr;
+	}
+
 	// Declares each persistent handle once, including shared fallback textures.
+	template<typename Resources>
 	class FPersistentTextureReads final
 	{
 	public:
-		auto Assign(std::optional<FRDGTextureParameter>& Parameter, const std::optional<FRDGTextureHandle>& Handle, FRHITexture* Physical) -> void
+		struct FTextureInput final
 		{
-			if (Handle && Physical)
-				Assign(Parameter, FRDGTextureParameter{*Handle, {GetTextureAspects(Physical->GetFormat()), 0, Physical->GetNumMips(), 0, Physical->GetArraySize()}});
-		}
+			FRDGTextureHandle Handle;
+			const FRHITexture* Texture = nullptr;
+		};
 
-		template<typename Resources>
-		auto AssignEnvironment(Resources& Parameters, const FSceneEnvironmentInputs& Environment) -> void
+		explicit FPersistentTextureReads(Resources& InParameters) : Parameters(InParameters) {}
+
+		auto AssignLighting(FTextureInput DirectionalShadow, FTextureInput DefaultWhite, FTextureInput DefaultShadowArray,
+			const FSceneEnvironmentInputs& Environment) -> void
 		{
+			Assign(Parameters.DirectionalShadow, DirectionalShadow);
+			Assign(Parameters.DefaultWhite, DefaultWhite);
+			Assign(Parameters.DefaultShadowArray, DefaultShadowArray);
 			Assign(Parameters.EnvironmentIrradiance, Environment.Irradiance);
 			Assign(Parameters.EnvironmentPrefiltered, Environment.Prefiltered);
 			Assign(Parameters.EnvironmentBrdfLut, Environment.BrdfLut);
 		}
 
 	private:
+		auto Assign(std::optional<FRDGTextureParameter>& Parameter, FTextureInput Input) -> void
+		{
+			if (Input.Handle && Input.Texture)
+				Assign(Parameter, FRDGTextureParameter{Input.Handle, GetFullTextureSubresourceRange(*Input.Texture)});
+		}
+
 		auto Assign(std::optional<FRDGTextureParameter>& Parameter, const std::optional<FRDGTextureParameter>& Read) -> void
 		{
-			if (!Read || std::ranges::contains(Declared, Read->Texture)) return;
-			Declared.push_back(Read->Texture);
+			if (!Read || FindPersistentTextureRead(Parameters, Read->Texture)) return;
 			Parameter = Read;
 		}
 
-		std::vector<FRDGTextureHandle> Declared;
+		Resources& Parameters;
 	};
 
 	template<typename Resources>
-	auto AssignSkyRead(Resources& Parameters, const std::optional<FRDGTextureHandle>& Sky, FRHITexture* Texture) -> void
+	auto ResolvePersistentTexture(const FRDGParameterResolver& Resolver, const Resources& Parameters,
+		FRDGTextureHandle Handle, const std::optional<FRDGTextureParameter>* AdditionalRead = nullptr) -> FRHITexture*
 	{
-		if (!Sky || !Texture) return;
-		for (const auto* Field : {&Parameters.DirectionalShadow, &Parameters.DefaultWhite, &Parameters.DefaultShadowArray, &Parameters.EnvironmentIrradiance, &Parameters.EnvironmentPrefiltered, &Parameters.EnvironmentBrdfLut})
-			if (*Field && (*Field)->Texture == *Sky) return;
-		Parameters.EnvironmentSky = FRDGTextureParameter{*Sky, {GetTextureAspects(Texture->GetFormat()), 0, Texture->GetNumMips(), 0, Texture->GetArraySize()}};
+		const auto* Field = FindPersistentTextureRead(Parameters, Handle, AdditionalRead);
+		return Field ? Resolver.GetTexture(*Field) : nullptr;
+	}
+
+	template<typename Resources>
+	auto AssignSkyRead(Resources& Parameters, FRDGTextureHandle Sky, FRHITexture* Texture) -> void
+	{
+		if (!Sky || !Texture || FindPersistentTextureRead(Parameters, Sky)) return;
+		Parameters.EnvironmentSky = FRDGTextureParameter{Sky, GetFullTextureSubresourceRange(*Texture)};
 	}
 
 	template<typename Resources, typename Environment>
-	auto ResolveSky(const FRDGParameterResolver& Resolver, const Resources& Parameters, const std::optional<FRDGTextureHandle>& Sky, const Environment* Input) -> std::optional<Environment>
+	auto ResolveSky(const FRDGParameterResolver& Resolver, const Resources& Parameters, FRDGTextureHandle Sky, const Environment* Input) -> std::optional<Environment>
 	{
 		if (!Input) return std::nullopt;
 		auto Result = *Input;
-		if (!Sky) return Result;
-		Result.Texture = nullptr;
-		for (const auto* Field : {&Parameters.DirectionalShadow, &Parameters.DefaultWhite, &Parameters.DefaultShadowArray, &Parameters.EnvironmentIrradiance, &Parameters.EnvironmentPrefiltered, &Parameters.EnvironmentBrdfLut, &Parameters.EnvironmentSky})
-			if (*Field && (*Field)->Texture == *Sky)
-			{
-				Result.Texture = Resolver.GetTexture(*Field);
-				break;
-			}
+		if (Sky)
+			Result.Texture = ResolvePersistentTexture(Resolver, Parameters, Sky, &Parameters.EnvironmentSky);
 		return Result;
 	}
 

@@ -1,4 +1,6 @@
 #include "Renderers/RenderStageTimings.h"
+#include "Renderers/AmbientOcclusionRendering.h"
+#include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/SceneRenderingService.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/VolumetricCloudRendering.h"
@@ -86,10 +88,10 @@ namespace Durin
 		if (!Preparation) return Preparation.error();
 		ViewInfo.Logical.PreparedView = std::move(*Preparation);
 		const FSceneRenderPlan& PreparedView = *ViewInfo.Logical.PreparedView;
-		ViewInfo.Features = BuildSceneFrameFeaturePlan(ViewInfo);
+		ViewInfo.PipelineState = BuildPerViewPipelineState(ViewInfo);
 		const auto& Settings = PreparedView.PreparationConfig.Settings;
-		if ((ViewInfo.Features.Deferred.bSceneColor ? !Settings.bHybrid : !Settings.bForward)
-			|| ((ViewInfo.Features.RequiresDeferredInputs() || ViewInfo.Features.GBuffer.bEnabled) && !Settings.bHybrid))
+		if ((!FamilyPipelineState.UsesDeferredSceneColor() && !Settings.bForward)
+			|| (ViewInfo.PipelineState.bNeedsGBuffer && !Settings.bHybrid))
 			return ERenderViewResult::RendererResourcesUnavailable;
 		if (PreparedView.DirectionalShadow)
 		{
@@ -113,7 +115,7 @@ namespace Durin
 			FViewResourcePreparation::FBatch SkyBatch(Demand);
 			auto& Skydome = Service.SkydomeMeshPass;
 			if (!Skydome.EnsureResources_RenderThread() || !Skydome.PrepareMaterial_RenderThread(
-				CommandList, ViewInfo, Scene, *Environment, ViewInfo.Features.Deferred.bSceneColor))
+				CommandList, ViewInfo, Scene, *Environment, FamilyPipelineState.UsesDeferredSceneColor()))
 				return SkyBatch.HasResourcePending() ? ERenderViewResult::RendererResourcesPending : ERenderViewResult::RendererResourcesUnavailable;
 		}
 		Timings.Next("ResolveSceneResources");
@@ -209,8 +211,9 @@ namespace Durin
 				if (Pass.Name.starts_with(Scope)) OutStatistics->Summary.DrawCalls += Pass.RecordedDraws;
 	}
 
-	auto FSceneRenderer::InitViewRectangles() -> ERenderViewResult
+	auto FSceneRenderer::InitFamilyLayout() -> ERenderViewResult
 	{
+		if (!FamilyPipelineState.SceneColorRoute) return ERenderViewResult::InvalidOutput;
 		const FSceneViewRect FullRect{0, 0, Output.GetSizeX(), Output.GetSizeY()};
 		// Validate the complete layout before callbacks or temporal history are touched.
 		for (size_t Index = 0; Index < Views.size(); ++Index)
@@ -230,15 +233,13 @@ namespace Durin
 			}
 			View.SetViewRectangle(Rect);
 		}
-		bFamilyOutput = Views.size() > 1 || Views.front().UnconstrainedViewRect != FullRect;
-
 		return ERenderViewResult::Success;
 	}
 
 	auto FSceneRenderer::PrepareFamilyResources(FRHICommandListImmediate& Commands, FViewResourcePreparation& Demand) -> ERenderViewResult
 	{
 		FPreparedShaderMapScope ShaderScope(true);
-		auto Collected = InitViewRectangles();
+		auto Collected = InitFamilyLayout();
 		if (Collected != ERenderViewResult::Success) return Collected;
 
 		size_t Count = 0;
@@ -259,7 +260,7 @@ namespace Durin
 	auto FSceneRenderer::InitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
 		FHistoryCandidates& Histories) -> ERenderViewResult
 	{
-		const auto Layout = InitViewRectangles();
+		const auto Layout = InitFamilyLayout();
 		if (Layout != ERenderViewResult::Success) return Layout;
 		// Finish collection for every view before freezing a shared scene revision for GPU upload.
 		struct FViewSubmission
@@ -368,7 +369,7 @@ namespace Durin
 		}
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
-			const auto Scope = bFamilyOutput ? std::format("View[{}]/", Index) : std::string{};
+			const auto Scope = FamilyPipelineState.bFamilyOutput ? std::format("View[{}]/", Index) : std::string{};
 			FinishSubmission(Views[Index], Graph,
 				Index < Result.PerViewStatistics.size() ? &Result.PerViewStatistics[Index] : nullptr, Scope);
 		}
@@ -435,14 +436,14 @@ namespace Durin
 		const bool bPrecache = Demand.Requests != nullptr;
 		const auto& Qualification = ViewInfo.Logical.Qualification;
 		const auto& PreparedView = *ViewInfo.Logical.PreparedView;
-		auto& FeaturePlan = ViewInfo.Features;
+		auto& FeaturePlan = ViewInfo.PipelineState;
 		auto& ResolvedSceneResources = ViewInfo.Resolved.Scene;
 		auto& StaticMeshRenderer = Service.StaticMeshRenderer;
 		auto& EditorAssistanceRenderer = Service.EditorAssistanceRenderer;
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareFeatureResources");
 			const RenderTargetLayouts::EViewportOutput ViewportOutput =
-				GetViewportOutput(Family.bPresentOutput);
+				GetViewportOutput(FamilyPipelineState.bPresentOutput);
 			const RendererEditorAssistance::FRequest EditorAssistanceRequest =
 				FEditorAssistanceRenderer::AnalyzeRequest(ViewInfo, ViewportOutput, {},
 					Output.GetFormat());
@@ -452,40 +453,44 @@ namespace Durin
 				PreparedEditorAssistance = EditorAssistanceRenderer.Prepare_RenderThread(
 					CommandList, ViewInfo, EditorAssistanceRequest);
 			const auto OutputLoad = &ViewInfo != &Views.front() ? EPostProcessOutputLoad::Load
-				: bFamilyOutput ? EPostProcessOutputLoad::ClearFamily : EPostProcessOutputLoad::ClearView;
+				: FamilyPipelineState.bFamilyOutput ? EPostProcessOutputLoad::ClearFamily : EPostProcessOutputLoad::ClearView;
 			if (!Service.PostProcessRenderer.Prepare_RenderThread(CommandList, ViewInfo, Scene, Family.Options,
 				Output.GetFormat(), OutputLoad, ResolvedSceneResources.PostProcess))
 				return ERenderViewResult::RendererResourcesUnavailable;
-			const bool bWantsProductionDeferred =
-				FeaturePlan.Deferred.bSceneColor;
+			const bool bWantsProductionDeferred = FamilyPipelineState.UsesDeferredSceneColor();
+			const bool bWantsIsolatedDeferred = ViewInfo.Logical.Requirements.bIsolatedDeferred;
 			if (bWantsProductionDeferred && !PrepareSingleLayerWaterResources(CommandList, Service.FullscreenGeometry,
 				PreparedView.Receiver.StaticMeshes, ResolvedSceneResources, Qualification))
 				return ERenderViewResult::RendererResourcesUnavailable;
-			if (FeaturePlan.ContactVisibility.bEnabled)
-			{
-				FeaturePlan.ContactVisibility.Decision = Service.ContactShadowRenderer.PrepareRoute_RenderThread(
-					CommandList, ViewInfo, PreparedView.DirectionalShadow->View.LightDirection,
-					Output.GetSizeX(), Output.GetSizeY(), Qualification.bForceFragmentContactVisibility);
-			}
-			PrepareVolumetricCloudResources(CommandList, ViewInfo, {Output.GetSizeX(), Output.GetSizeY()}, Demand,
-				Service.VolumetricCloudRenderer, Service.VolumetricCloudShadowRenderer);
+			const FSceneTextureExtent OutputExtent{Output.GetSizeX(), Output.GetSizeY()};
+			ResolvedSceneResources.ContactShadow = PrepareContactShadow_RenderThread(CommandList,
+				Service.ContactShadowRenderer, ViewInfo, OutputExtent, FeaturePlan.ContactShadowRequest);
+			ResolvedSceneResources.VolumetricCloudPasses = PrepareVolumetricCloudResources_RenderThread(CommandList,
+				{.View = ViewInfo,
+				 .Cloud = PreparedView.VolumetricCloud ? &*PreparedView.VolumetricCloud : nullptr,
+				 .DirectionalLights = PreparedView.Lighting.Lights.Directional,
+				 .Resolved = ResolvedSceneResources.VolumetricCloud ? &*ResolvedSceneResources.VolumetricCloud : nullptr,
+				 .Qualification = Qualification, .OutputExtent = OutputExtent, .bProductionDeferred = bWantsProductionDeferred},
+				Demand, Service.VolumetricCloudRenderer, Service.VolumetricCloudShadowRenderer);
 			const FRHICapabilities* Capabilities = GDynamicRHI
 				? GDynamicRHI->RHIGetCapabilities() : nullptr;
-			if (FeaturePlan.GBuffer.bEnabled && PreparedView.Receiver.StaticMeshes.GBufferLayout == EGBufferLayout::WithModelData
-				&& (!Capabilities || Capabilities->MaxColorAttachments < 5))
-				return ERenderViewResult::RendererResourcesUnavailable;
-			FeaturePlan.GBuffer.InstanceCullingMode = EInstanceCullingMode::Disabled;
-			if (FeaturePlan.GBuffer.bEnabled && Family.Options.bEnableGPUCulling)
+			ResolvedSceneResources.GBufferInstanceCullingMode = EInstanceCullingMode::Disabled;
+			if (FeaturePlan.bNeedsGBuffer)
 			{
-				FeaturePlan.GBuffer.InstanceCullingMode = !Capabilities || !Capabilities->bSupportsIndirectDraw
-					? EInstanceCullingMode::Unsupported
-					: Service.InstanceCullingManager.EnsureResources_RenderThread(Qualification.GPUCullingFailure, bPrecache)
-						? EInstanceCullingMode::Enabled : EInstanceCullingMode::ResourcesUnavailable;
-			}
-			if (FeaturePlan.GBuffer.bEnabled)
+				if (PreparedView.Receiver.StaticMeshes.GBufferLayout == EGBufferLayout::WithModelData
+					&& (!Capabilities || Capabilities->MaxColorAttachments < 5))
+					return ERenderViewResult::RendererResourcesUnavailable;
+				if (Family.Options.bEnableGPUCulling)
+				{
+					ResolvedSceneResources.GBufferInstanceCullingMode = !Capabilities || !Capabilities->bSupportsIndirectDraw
+						? EInstanceCullingMode::Unsupported
+						: Service.InstanceCullingManager.EnsureResources_RenderThread(Qualification.GPUCullingFailure, bPrecache)
+							? EInstanceCullingMode::Enabled : EInstanceCullingMode::ResourcesUnavailable;
+				}
 				FeatureBatch.Observe(StaticMeshRenderer.PrepareGBufferPipelines_RenderThread(
 					Service.GBufferRenderer, PreparedView.Receiver.StaticMeshes,
 					ResolvedSceneResources.Receiver.StaticMeshes));
+			}
 			const auto& Receiver = PreparedView.Receiver.StaticMeshes;
 			auto& ResolvedReceiver = ResolvedSceneResources.Receiver.StaticMeshes;
 			const auto MeshCommands = bPrepareOnly
@@ -495,23 +500,15 @@ namespace Durin
 			if (MeshCommands.Uniforms == FStaticMeshRenderer::EUniformPreparation::Failed)
 				return ERenderViewResult::RendererResourcesUnavailable;
 			FeatureBatch.Observe(MeshCommands.IsComplete());
-			if (FeaturePlan.Deferred.IsEnabled())
+			if (bWantsProductionDeferred || bWantsIsolatedDeferred)
 			{
 				FViewResourcePreparation::FBatch DeferredBatch(Demand);
 				if (!Service.DeferredDirectionalLightingRenderer.EnsureResources_RenderThread(CommandList,
-					DeferredBatch, bWantsProductionDeferred, FeaturePlan.Deferred.bIsolated))
+					DeferredBatch, bWantsProductionDeferred, bWantsIsolatedDeferred))
 					return ERenderViewResult::RendererResourcesUnavailable;
 			}
-			if (FeaturePlan.AmbientOcclusion.bEnabled)
-			{
-				FViewResourcePreparation::FBatch AOBatch(Demand);
-				if (Qualification.ApplyPreparationPending(EScenePreparationPending::AmbientOcclusion)
-					|| !Service.GroundTruthAmbientOcclusionRenderer.EnsureResources_RenderThread(CommandList,
-						AOBatch, FeaturePlan.AmbientOcclusion.Quality))
-				{
-					FeaturePlan.AmbientOcclusion.bEnabled = false;
-				}
-			}
+			ResolvedSceneResources.AmbientOcclusion = PrepareAmbientOcclusion_RenderThread(CommandList,
+				Service.GroundTruthAmbientOcclusionRenderer, Demand, Qualification, FeaturePlan.AmbientOcclusionRequest);
 			if (FeaturePlan.bGBufferDebug
 				&& !Service.GBufferDebugRenderer.EnsureResources_RenderThread(CommandList, bPrecache))
 			{

@@ -47,25 +47,19 @@ namespace Durin
 	#undef DURIN_GBUFFER_CAPTURE_FIELDS
 	DURIN_DEFINE_RDG_PARAMETERS(FGBufferCaptureParameters)
 
-	auto AcquireGBufferTextures(FRDGBuilder& Graph, FSceneTextures& SceneTextures, EGBufferLayout Layout) -> FGBufferViewBindings
+	auto CreateGBufferTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent, EGBufferLayout Layout) -> FGBufferTextureHandles
 	{
-		const bool bNeedsModelData = Layout == EGBufferLayout::WithModelData;
-		auto& Storage = SceneTextures.GBuffer;
-		const auto [Width, Height] = SceneTextures.Extent;
+		const auto [Width, Height] = Extent;
 		const auto Create = [&](const char* Name) {
 			return Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(Name, Width, Height, EPixelFormat::RGBA8_UNORM)
 				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy),
 				.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GBuffer)}, Name);
 		};
-		const bool bLoadColors = Storage.has_value();
-		if (!Storage)
-			Storage.emplace(FGBufferTextureHandles{{Create("Scene.GBuffer.Material"), Create("Scene.GBuffer.Normals"), Create("Scene.GBuffer.Surface")}});
-		const bool bLoadModelData = Storage->ModelData.has_value();
-		if (bNeedsModelData && !bLoadModelData)
-			Storage->ModelData = Create("Scene.GBuffer.ModelData");
-		FGBufferViewBindings Bindings{*Storage, bLoadColors, bLoadModelData};
-		if (!bNeedsModelData) Bindings.Textures.ModelData.reset();
-		return Bindings;
+		FGBufferTextureHandles Textures{{Create("Scene.GBuffer.Material"),
+			Create("Scene.GBuffer.Normals"), Create("Scene.GBuffer.Surface")}};
+		if (Layout == EGBufferLayout::WithModelData)
+			Textures.ModelData = Create("Scene.GBuffer.ModelData");
+		return Textures;
 	}
 
 	auto AddGBufferPasses(
@@ -73,7 +67,7 @@ namespace Durin
 	{
 		const auto& Options = Inputs.Options;
 		const auto [Width, Height] = Inputs.SceneTextures.Extent;
-		if (!Inputs.Feature.bEnabled) return {.Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
+		if (!Inputs.GBuffer) return {.Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
 		// Factory classification belongs to the consuming feature, after final draw admission.
 		auto& Meshes = Inputs.Resolved.Receiver.StaticMeshes;
 		const auto& Prepared = Inputs.Receiver.StaticMeshes;
@@ -96,7 +90,7 @@ namespace Durin
 		const auto& GBuffer = Bindings.Textures;
 		const auto GBufferCompletion = Graph.CreateValue<FGBufferPassResult>(
 			"Scene.GBufferValue", "gbuffer-result");
-		const auto CullingMode = Inputs.Feature.InstanceCullingMode;
+		const auto CullingMode = Inputs.Resolved.GBufferInstanceCullingMode;
 		const bool bUseGPUCulling = CullingMode == EInstanceCullingMode::Enabled;
 		size_t OverflowCandidates = 0;
 		FInstanceCullingAdmissionDiagnostics Admission;
@@ -143,7 +137,7 @@ namespace Durin
 		for (size_t Index = 0; Index < GBuffer.Colors.size(); ++Index)
 			Parameters->Colors[Index] = ColorBinding(GBuffer.Colors[Index], Bindings.bLoadColors);
 		Parameters->Colors[3] = ColorBinding(Inputs.SceneTextures.Color, Inputs.bLoadSceneTextures);
-		if (GBuffer.ModelData) Parameters->Colors[4] = ColorBinding(*GBuffer.ModelData, Bindings.bLoadModelData);
+		if (GBuffer.ModelData) Parameters->Colors[4] = ColorBinding(GBuffer.ModelData, Bindings.bLoadModelData);
 		Parameters->Depth = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1},
 			Inputs.bLoadSceneTextures ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear};
 		Parameters->InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(Graph, DrawParams);
@@ -201,7 +195,7 @@ namespace Durin
 				Reads->Colors[Index] = {GBuffer.Colors[Index], ColorRange};
 			Reads->SceneColor = {Inputs.SceneTextures.Color, ColorRange};
 			Reads->Depth = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
-			if (GBuffer.ModelData) Reads->ModelData = {*GBuffer.ModelData, ColorRange};
+			if (GBuffer.ModelData) Reads->ModelData = {GBuffer.ModelData, ColorRange};
 			const auto Pass = Graph.AddPass("Scene.CaptureGBuffer", ERDGPassType::Graphics, std::move(Reads),
 				[Capture, CaptureModelData](FRHICommandListImmediate& Commands, const FGBufferCaptureParameters& P,
 					const FRDGParameterResolver& Resolver) {
@@ -221,7 +215,7 @@ namespace Durin
 			Output.BasePassDebugCompletion = Inputs.DebugRenderer.AddPass(Graph, Commands, "Scene.BasePassDebug",
 				{.View = Inputs.View, .Mode = Inputs.Options.GBufferDebugMode, .Extent = {Width, Height},
 				 .GBuffer = &GBuffer, .DebugColor = Inputs.SceneTextures.Color, .Depth = Inputs.SceneTextures.Depth,
-				 .Output = *Output.BasePassDebug, .GBufferReady = GBufferCompletion});
+				 .Output = Output.BasePassDebug, .GBufferReady = GBufferCompletion});
 		}
 		return Output;
 	}

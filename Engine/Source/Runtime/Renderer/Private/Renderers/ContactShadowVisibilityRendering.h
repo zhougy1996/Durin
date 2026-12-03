@@ -1,27 +1,40 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Renderers/SceneTextures.h"
-
-#include "Renderers/SceneRenderResults.h"
-
+#include "Math/Vector.h"
 #include "Renderers/ContactShadowRenderer.h"
-#include "Renderers/GBufferRendering.h"
+#include "Renderers/SceneRenderResults.h"
+#include "Renderers/SceneTextures.h"
 #include "RDG/RDGParameters.h"
 
 namespace Durin
 {
 	class FRendererRDGAllocator;
 	struct FDirectionalShadowGraphOutput;
+	struct FGBufferGraphOutput;
 	struct FPreparedDirectionalShadow;
+	struct FRendererQualificationPolicy;
+	struct FResolvedSceneResources;
 	struct FSceneRenderTelemetry;
 	struct FSceneView;
+
+	struct FContactShadowRequest final
+	{
+		FVector3 LightDirection{0.0};
+		bool bForceFragment = false;
+	};
+
+	RENDERER_API auto AnalyzeContactShadowRequest(const FSceneView& View, const FPreparedDirectionalShadow* Shadow,
+		const FRendererQualificationPolicy& Qualification, bool bProductionDeferred) -> std::optional<FContactShadowRequest>;
+	auto PrepareContactShadow_RenderThread(FRHICommandListImmediate& Commands, FContactShadowVisibilityRenderer& Renderer,
+		const FSceneView& View, FSceneTextureExtent Extent, const std::optional<FContactShadowRequest>& Request)
+		-> std::optional<FContactShadowVisibilityRenderer::FRouteDecision>;
 
 	struct FContactShadowGraphOutput final
 	{
 		// Absence means the feature was not requested; no producer pass exists.
-		std::optional<TRDGValueHandle<FContactShadowVisibilityPassResult>> Completion;
-		std::optional<FRDGTextureHandle> Visibility;
+		TRDGValueHandle<FContactShadowVisibilityPassResult> Completion;
+		FRDGTextureHandle Visibility;
 	};
 
 	struct FContactShadowFeatureInputs final
@@ -34,7 +47,7 @@ namespace Durin
 		FContactShadowVisibilityRenderer& Renderer;
 		const FDirectionalShadowGraphOutput& DirectionalShadow;
 		const FGBufferGraphOutput& GBuffer;
-		const FSceneFrameFeaturePlan::FContactVisibility& Feature;
+		const std::optional<FContactShadowVisibilityRenderer::FRouteDecision>& Prepared;
 		FSceneTextureExtent Extent;
 	};
 

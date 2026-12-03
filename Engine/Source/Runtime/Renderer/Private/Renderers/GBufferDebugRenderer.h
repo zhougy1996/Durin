@@ -19,11 +19,11 @@ namespace Durin
 		EGBufferDebugMode Mode;
 		FSceneTextureExtent Extent;
 		const FGBufferTextureHandles* GBuffer;
-		std::optional<FRDGTextureHandle> DebugColor;
+		FRDGTextureHandle DebugColor;
 		FRDGTextureHandle Depth;
 		FRDGTextureHandle Output;
-		std::optional<TRDGValueHandle<FGBufferPassResult>> GBufferReady;
-		std::optional<TRDGValueHandle<FSceneColorPassResult>> SceneReady;
+		TRDGValueHandle<FGBufferPassResult> GBufferReady;
+		TRDGValueHandle<FSceneColorPassResult> SceneReady;
 	};
 
 	class FGBufferDebugRenderer final

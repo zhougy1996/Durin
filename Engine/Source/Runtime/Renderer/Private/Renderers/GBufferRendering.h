@@ -40,16 +40,49 @@ namespace Durin
 		bool bLoadModelData;
 	};
 
-	auto AcquireGBufferTextures(FRDGBuilder& Graph, FSceneTextures& SceneTextures, EGBufferLayout Layout) -> FGBufferViewBindings;
+	// Collect GBuffer writers in view order before creating the shared attachments.
+	class FGBufferFamilyLayout final
+	{
+	public:
+		void AddView(size_t Index, EGBufferLayout Layout)
+		{
+			if (!FirstColorWriter) FirstColorWriter = Index;
+			if (Layout == EGBufferLayout::WithModelData && !FirstModelDataWriter) FirstModelDataWriter = Index;
+		}
+
+		auto GetLayout() const -> std::optional<EGBufferLayout>
+		{
+			if (FirstModelDataWriter) return EGBufferLayout::WithModelData;
+			if (FirstColorWriter) return EGBufferLayout::Default;
+			return std::nullopt;
+		}
+
+		auto BindView(size_t Index, EGBufferLayout Layout, const FGBufferTextureHandles& Textures) const -> FGBufferViewBindings
+		{
+			check(FirstColorWriter && Index >= *FirstColorWriter);
+			const bool bUsesModelData = Layout == EGBufferLayout::WithModelData;
+			check(!bUsesModelData || (Textures.ModelData && FirstModelDataWriter && Index >= *FirstModelDataWriter));
+			return {
+				{Textures.Colors, bUsesModelData ? Textures.ModelData : FRDGTextureHandle{}},
+				Index != *FirstColorWriter,
+				bUsesModelData && Index != *FirstModelDataWriter};
+		}
+
+	private:
+		std::optional<size_t> FirstColorWriter;
+		std::optional<size_t> FirstModelDataWriter;
+	};
+
+	auto CreateGBufferTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent, EGBufferLayout Layout) -> FGBufferTextureHandles;
 
 	struct FGBufferGraphOutput final
 	{
-		std::optional<TRDGValueHandle<FGBufferPassResult>> Completion;
+		TRDGValueHandle<FGBufferPassResult> Completion;
 		std::optional<FGBufferTextureHandles> Textures;
 		FRDGTextureHandle Depth;
 		FRDGTextureHandle BasePassColor;
-		std::optional<FRDGTextureHandle> BasePassDebug;
-		std::optional<TRDGValueHandle<FGBufferPassResult>> BasePassDebugCompletion;
+		FRDGTextureHandle BasePassDebug;
+		TRDGValueHandle<FGBufferPassResult> BasePassDebugCompletion;
 	};
 
 	struct FGBufferFeatureInputs final
@@ -67,7 +100,6 @@ namespace Durin
 		FGBufferDebugRenderer& DebugRenderer;
 		const FSceneViewRenderOptions& Options;
 		EGPUCullingFailure Failure = EGPUCullingFailure::None;
-		const FSceneFrameFeaturePlan::FGBuffer& Feature;
 		bool bIsolatedDeferred;
 	};
 

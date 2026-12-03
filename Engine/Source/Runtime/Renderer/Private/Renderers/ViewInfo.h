@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "SceneView.h"
 #include "Renderers/DeferredDirectionalLightingRendering.h"
+#include "Renderers/GBufferRendering.h"
 #include "Renderers/PostProcessRendering.h"
 #include "Renderers/MeshDrawCommandStats.h"
 
@@ -12,6 +13,7 @@
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/SceneRenderGraphTypes.h"
+#include "Renderers/VolumetricCloudRendering.h"
 
 namespace Durin
 {
@@ -50,18 +52,16 @@ namespace Durin
 
 		struct FGraphResources
 		{
-			std::optional<FRDGTextureHandle> DirectionalShadow;
-			std::optional<FRDGTextureHandle> VolumetricCloudBaseDensity;
-			std::optional<FRDGTextureHandle> VolumetricCloudDetailDensity;
-			std::optional<FRDGTextureHandle> VolumetricCloudWeather;
-			std::optional<FRDGTextureHandle> DefaultWhite;
-			std::optional<FRDGTextureHandle> DefaultShadowArray;
+			FRDGTextureHandle DirectionalShadow;
+			FCloudDensityInputs CloudDensity;
+			FRDGTextureHandle DefaultWhite;
+			FRDGTextureHandle DefaultShadowArray;
 			FSceneEnvironmentInputs Environment;
 		};
 
 		FLogical Logical;
 		FResolved Resolved;
-		FSceneFrameFeaturePlan Features;
+		FPerViewPipelineState PipelineState;
 		FTransaction Transaction;
 		FObservation Observation;
 		FGraphResources GraphResources;

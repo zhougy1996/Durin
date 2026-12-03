@@ -57,12 +57,12 @@ namespace Durin
 
 	struct FDeferredLightingPersistentInputs final
 	{
-		std::optional<FRDGTextureHandle> DirectionalShadow;
-		std::optional<FRDGTextureHandle> White;
-		std::optional<FRDGTextureHandle> ShadowArray;
-		std::optional<FRDGTextureHandle> Irradiance;
-		std::optional<FRDGTextureHandle> Prefiltered;
-		std::optional<FRDGTextureHandle> BrdfLut;
+		FRDGTextureHandle DirectionalShadow;
+		FRDGTextureHandle White;
+		FRDGTextureHandle ShadowArray;
+		FRDGTextureHandle Irradiance;
+		FRDGTextureHandle Prefiltered;
+		FRDGTextureHandle BrdfLut;
 	};
 
 	struct FDeferredLightingPolicy final
@@ -99,10 +99,10 @@ namespace Durin
 
 	struct FDeferredLightingGraphOutput final
 	{
-		std::optional<TRDGValueHandle<FIsolatedDeferredPassResult>> Completion;
+		TRDGValueHandle<FIsolatedDeferredPassResult> Completion;
 		FDeferredLightingInputParameters Inputs;
 		FDeferredLightingPolicy Policy;
-		std::optional<FRDGTextureHandle> Isolated;
+		FRDGTextureHandle Isolated;
 	};
 
 	struct FDeferredLightingFeatureInputs final
@@ -119,8 +119,8 @@ namespace Durin
 		FDeferredDirectionalLightingRenderer& Renderer;
 		FResolvedSceneResources& Resolved;
 		FSceneRenderTelemetry& Telemetry;
-		std::optional<FRDGTextureHandle> DefaultWhite;
-		std::optional<FRDGTextureHandle> DefaultShadowArray;
+		FRDGTextureHandle DefaultWhite;
+		FRDGTextureHandle DefaultShadowArray;
 		FSceneEnvironmentInputs Environment;
 		FSceneTextureExtent Extent;
 		FDeferredLightingOutputs Outputs;

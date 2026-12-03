@@ -1,6 +1,7 @@
 #include "Renderers/GroundTruthAmbientOcclusionRenderer.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/AmbientOcclusionRendering.h"
+#include "Renderers/GBufferRendering.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/SceneRendererProfiling.h"
@@ -364,14 +365,14 @@ namespace Durin
 	auto AddAmbientOcclusionPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 		const FAmbientOcclusionFeatureInputs& Inputs) -> FAmbientOcclusionGraphOutput
 	{
-		if (!Inputs.Feature.bEnabled) return {};
+		if (!Inputs.Prepared) return {};
 		using FRenderer = FGroundTruthAmbientOcclusionRenderer;
 		const auto& View = Inputs.View;
 		auto& Renderer = Inputs.Renderer;
 		const auto [Width, Height] = Inputs.Extent;
-		const auto Quality = Inputs.Feature.Quality;
+		const auto Quality = Inputs.Prepared->Quality;
 		const bool bHalf = Quality == EGroundTruthAmbientOcclusionQuality::HalfResolution;
-		const auto Debug = Inputs.Options.GroundTruthAmbientOcclusionDebugMode;
+		const auto Debug = Inputs.Prepared->DebugMode;
 		const FRenderer::FRectangle FullRect{View.ViewRect.X, View.ViewRect.Y, View.ViewRect.Width, View.ViewRect.Height};
 		const auto HalfRect = FRenderer::MapFullRectangleToHalf(FullRect);
 		const auto DrawRect = bHalf ? HalfRect : FullRect;
@@ -443,13 +444,13 @@ namespace Durin
 		const auto Vertex = Map.GetShader<FGTAOVertexShader>();
 		auto AddStage = [&]<typename Shader>(std::string_view Name, EGTAOStage Stage, const TShaderMapRef<Shader>& Pixel,
 			TRDGParametersRef<typename Shader::FParameters> Parameters, FRDGTextureHandle Output,
-			const FRHIUniformBufferRange& Uniform, std::optional<TRDGValueHandle<EGTAOStageResult>> Previous,
+			const FRHIUniformBufferRange& Uniform, TRDGValueHandle<EGTAOStageResult> Previous,
 			FRenderer::FRectangle Rect, float Clear) {
 			using FParameters = typename Shader::FParameters;
 			const auto Completion = Graph.CreateValue<EGTAOStageResult>(std::format("{}.Result", Name), "gtao-stage-result");
 			Parameters->Output = FRDGColorAttachmentParameter{Output, GTAOColorRange};
-			if (Previous) Parameters->Previous = TRDGValueRead<EGTAOStageResult>{*Previous};
-			else if (Inputs.GBuffer.Completion) Parameters->GBufferReady = TRDGValueRead<FGBufferPassResult>{*Inputs.GBuffer.Completion};
+			if (Previous) Parameters->Previous = TRDGValueRead<EGTAOStageResult>{Previous};
+			else if (Inputs.GBuffer.Completion) Parameters->GBufferReady = TRDGValueRead<FGBufferPassResult>{Inputs.GBuffer.Completion};
 			Parameters->Completion = {Completion};
 			FGraphicsPipelineStateInitializer Pipeline;
 			const bool bDrawReady = bGeometryReady && Uniform.Buffer
@@ -501,7 +502,7 @@ namespace Durin
 		};
 
 		auto AddRaw = [&]<typename Shader>(std::string_view Name, EGTAOStage Stage, FRDGTextureHandle Output,
-			std::optional<TRDGValueHandle<EGTAOStageResult>> Previous = {}) {
+			TRDGValueHandle<EGTAOStageResult> Previous = {}) {
 			auto Parameters = Graph.AllocParameters<typename Shader::FParameters>();
 			Parameters->GBufferNormals = Normals;
 			Parameters->GBufferSurface = Surface;

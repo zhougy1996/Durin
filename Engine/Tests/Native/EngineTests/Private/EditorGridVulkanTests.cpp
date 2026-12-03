@@ -35,6 +35,7 @@
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "Renderers/GroundTruthAmbientOcclusionRenderer.h"
 #include "Renderers/AmbientOcclusionRendering.h"
+#include "Renderers/GBufferRendering.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "RendererFeatureTargetTestFixture.h"
 #include "Renderers/SceneRendererProfiling.h"
@@ -1150,12 +1151,12 @@ namespace Durin
 					.Depth = Import(Depth, "GTAO.TestDepth")};
 				FRendererRDGAllocator Allocator(Coordinator);
 				FSceneRenderTelemetry Telemetry;
-				FSceneViewRenderOptions Options;
-				if (bHalf) Options.GroundTruthAmbientOcclusionDebugMode = EGroundTruthAmbientOcclusionDebugMode::Raw;
+				const std::optional Prepared{FAmbientOcclusionPassSettings{
+					.Quality = Quality, .DebugMode = bHalf ? EGroundTruthAmbientOcclusionDebugMode::Raw
+						: EGroundTruthAmbientOcclusionDebugMode::Disabled}};
 				const FAmbientOcclusionGraphOutput Output = AddAmbientOcclusionPasses(Graph, Commands,
-					{.View = View, .Options = Options, .GBuffer = GBuffer, .Allocator = Allocator,
-					 .Renderer = AmbientOcclusion, .Telemetry = Telemetry, .Extent = {64, 32},
-					 .Feature = {.bEnabled = true, .Quality = Quality}});
+					{.View = View, .GBuffer = GBuffer, .Allocator = Allocator,
+					 .Renderer = AmbientOcclusion, .Telemetry = Telemetry, .Extent = {64, 32}, .Prepared = Prepared});
 				const auto& Texture = bHalf ? Output.Lighting.Resolved : Output.Lighting.Filtered;
 				EXPECT_TRUE(Texture);
 				if (!Texture) return true;

@@ -1,4 +1,5 @@
 #include "Renderers/DeferredDirectionalLightingRendering.h"
+#include "Renderers/GBufferRendering.h"
 #include "RDG/RDG.h"
 #include "Renderers/SceneTextureGroupParameters.h"
 #include "Renderers/VolumetricCloudRendering.h"
@@ -75,8 +76,8 @@ namespace Durin
 		auto* EnvironmentSampler = Inputs.Environment.Sampler;
 		const auto [Width, Height] = Inputs.Extent;
 		const bool bIsolated = Inputs.Outputs.bIsolated;
-		std::optional<FRDGTextureHandle> IsolatedDeferred;
-		std::optional<TRDGValueHandle<FIsolatedDeferredPassResult>> DeferredDirectionalLightingCompletion;
+		FRDGTextureHandle IsolatedDeferred;
+		TRDGValueHandle<FIsolatedDeferredPassResult> DeferredDirectionalLightingCompletion;
 		if (bIsolated)
 			DeferredDirectionalLightingCompletion = Graph.CreateValue<FIsolatedDeferredPassResult>(
 				"Scene.DeferredDirectionalLightingValue", "deferred-directional-lighting-result"
@@ -94,24 +95,22 @@ namespace Durin
 		};
 		if (Inputs.GBuffer.Completion)
 			Parameters->Inputs.GBufferCompletion = TRDGValueRead<FGBufferPassResult>{
-				.Value = *Inputs.GBuffer.Completion
+				.Value = Inputs.GBuffer.Completion
 			};
 		if (Inputs.AmbientOcclusion.Completion)
 			Parameters->Inputs.AmbientOcclusion = TRDGValueRead<FGroundTruthAmbientOcclusionPassResult>{
-				.Value = *Inputs.AmbientOcclusion.Completion
+				.Value = Inputs.AmbientOcclusion.Completion
 			};
 		if (Inputs.ContactShadow.Completion)
 			Parameters->Inputs.ContactShadow = TRDGValueRead<FContactShadowVisibilityPassResult>{
-				.Value = *Inputs.ContactShadow.Completion
+				.Value = Inputs.ContactShadow.Completion
 			};
 		if (Inputs.CloudShadow.Completion)
 			Parameters->Inputs.CloudShadow = TRDGValueRead<FVolumetricCloudShadowPassResult>{
-				.Value = *Inputs.CloudShadow.Completion
+				.Value = Inputs.CloudShadow.Completion
 			};
 		if (DeferredDirectionalLightingCompletion)
-			Parameters->Completion = {.Value = *DeferredDirectionalLightingCompletion};
-		SceneTextureGroups::FPersistentTextureReads PersistentReads;
-		PersistentReads.Assign(Parameters->Inputs.Resources.DirectionalShadow, Inputs.DirectionalShadow.Shadow, DirectionalShadowTexture);
+			Parameters->Completion = {.Value = DeferredDirectionalLightingCompletion};
 		if (Inputs.GBuffer.Textures)
 		{
 			SceneTextureGroups::FillGBuffer(Inputs.GBuffer.Textures, Parameters->Inputs.Resources.GBuffer);
@@ -120,32 +119,35 @@ namespace Durin
 		Parameters->Inputs.Resources.AmbientOcclusion = Inputs.AmbientOcclusion.Lighting;
 		if (Inputs.ContactShadow.Visibility)
 			Parameters->Inputs.Resources.ContactVisibility = {
-				*Inputs.ContactShadow.Visibility, {ERHITextureAspect::Color, 0, 1, 0, 1}};
+				Inputs.ContactShadow.Visibility, {ERHITextureAspect::Color, 0, 1, 0, 1}};
 		if (Inputs.CloudShadow.Visibility)
 			Parameters->Inputs.Resources.CloudShadowVisibility = {
-				*Inputs.CloudShadow.Visibility,
+				Inputs.CloudShadow.Visibility,
 				{ERHITextureAspect::Color, 0, 1, 0, 1}
 			};
-		PersistentReads.Assign(Parameters->Inputs.Resources.DefaultWhite, Inputs.DefaultWhite, Inputs.DefaultTextures.Get_RenderThread(EDefaultTexture::White));
-		PersistentReads.Assign(Parameters->Inputs.Resources.DefaultShadowArray, Inputs.DefaultShadowArray, Inputs.DefaultTextures.GetArray_RenderThread());
-		PersistentReads.AssignEnvironment(Parameters->Inputs.Resources, Inputs.Environment);
+		SceneTextureGroups::FPersistentTextureReads{Parameters->Inputs.Resources}.AssignLighting(
+			{Inputs.DirectionalShadow.Shadow, DirectionalShadowTexture},
+			{Inputs.DefaultWhite, Inputs.DefaultTextures.Get_RenderThread(EDefaultTexture::White)},
+			{Inputs.DefaultShadowArray, Inputs.DefaultTextures.GetArray_RenderThread()}, Inputs.Environment);
 		if (IsolatedDeferred)
 			Parameters->IsolatedDeferredOutput = {
-				*IsolatedDeferred,
+				IsolatedDeferred,
 				{ERHITextureAspect::Color, 0, 1, 0, 1}
 			};
 
-		const auto TextureHandle = [](const FRDGTextureParameter& Read) { return Read.Texture; };
+		const auto TextureHandle = [](const std::optional<FRDGTextureParameter>& Read) {
+			return Read ? Read->Texture : FRDGTextureHandle{};
+		};
 		FDeferredLightingPolicy Policy{
 			.PersistentAliases = {Inputs.DirectionalShadow.Shadow, Inputs.DefaultWhite, Inputs.DefaultShadowArray,
-				Inputs.Environment.Irradiance.transform(TextureHandle), Inputs.Environment.Prefiltered.transform(TextureHandle),
-				Inputs.Environment.BrdfLut.transform(TextureHandle)},
+				TextureHandle(Inputs.Environment.Irradiance), TextureHandle(Inputs.Environment.Prefiltered),
+				TextureHandle(Inputs.Environment.BrdfLut)},
 			.EnvironmentSampler = EnvironmentSampler,
 			.DirectionalShadowSampler = Inputs.DirectionalShadowRenderer.GetSampler_RenderThread(),
 			.bProduction = Inputs.Outputs.bSceneColor
 		};
 		if (Inputs.GBuffer.Textures && Inputs.GBuffer.Textures->ModelData)
-			Parameters->Inputs.Resources.ModelData = FRDGTextureParameter{*Inputs.GBuffer.Textures->ModelData, {ERHITextureAspect::Color, 0, 1, 0, 1}};
+			Parameters->Inputs.Resources.ModelData = FRDGTextureParameter{Inputs.GBuffer.Textures->ModelData, {ERHITextureAspect::Color, 0, 1, 0, 1}};
 		auto ProductionInputs = Parameters->Inputs;
 		if (bIsolated) Parameters->Inputs.Resources.BasePassColor = FRDGTextureParameter{Inputs.GBuffer.BasePassColor,{ERHITextureAspect::Color,0,1,0,1}};
 		if (!bIsolated)
@@ -202,11 +204,8 @@ namespace Durin
 		);
 		FRHITexture* SceneDepth = GBufferTargets ? Resolver.GetTexture(Resources.SceneDepth) : nullptr
 		;
-		const auto ResolvePersistent = [&](const std::optional<FRDGTextureHandle>& Handle) -> FRHITexture* {
-			if (!Handle) return nullptr;
-			for (const auto* Field : {&Resources.DirectionalShadow, &Resources.DefaultWhite, &Resources.DefaultShadowArray, &Resources.EnvironmentIrradiance, &Resources.EnvironmentPrefiltered, &Resources.EnvironmentBrdfLut})
-				if (*Field && (*Field)->Texture == *Handle) return Resolver.GetTexture(*Field);
-			return nullptr;
+		const auto ResolvePersistent = [&](FRDGTextureHandle Handle) -> FRHITexture* {
+		return SceneTextureGroups::ResolvePersistentTexture(Resolver, Resources, Handle);
 		};
 		FRHITexture* DirectionalShadowTexture = ResolvePersistent(Policy.PersistentAliases.DirectionalShadow);
 		FRHITexture* White = ResolvePersistent(Policy.PersistentAliases.White);

@@ -82,8 +82,8 @@ namespace Durin
 		FSkydomeMeshPass& SkyBox;
 		FResolvedSceneResources& Resolved;
 		FSceneRenderTelemetry& Telemetry;
-		std::optional<FRDGTextureHandle> DefaultWhite;
-		std::optional<FRDGTextureHandle> DefaultShadowArray;
+		FRDGTextureHandle DefaultWhite;
+		FRDGTextureHandle DefaultShadowArray;
 		FSceneEnvironmentInputs Environment;
 		bool bDeferredSceneColor;
 		ESceneRasterFailure Failure = ESceneRasterFailure::None;

@@ -6,6 +6,8 @@
 #include "RDG/RDGShaderParameterStruct.h"
 #include "RenderPipelineCreation.h"
 #include "Renderers/DirectionalShadowRendering.h"
+#include "Renderers/GBufferRendering.h"
+#include "Renderers/SceneRenderPlan.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/SceneRenderTelemetry.h"
@@ -349,13 +351,30 @@ namespace Durin
 		}
 	}
 
+	auto AnalyzeContactShadowRequest(const FSceneView& View, const FPreparedDirectionalShadow* Shadow,
+		const FRendererQualificationPolicy& Qualification, bool bProductionDeferred) -> std::optional<FContactShadowRequest>
+	{
+		if (!bProductionDeferred || !View.Settings.DirectionalShadow.bEnableContactShadows || !Shadow || !Shadow->View.bEnabled)
+			return std::nullopt;
+		return FContactShadowRequest{Shadow->View.LightDirection, Qualification.bForceFragmentContactVisibility};
+	}
+
+	auto PrepareContactShadow_RenderThread(FRHICommandListImmediate& Commands, FContactShadowVisibilityRenderer& Renderer,
+		const FSceneView& View, FSceneTextureExtent Extent, const std::optional<FContactShadowRequest>& Request)
+		-> std::optional<FContactShadowVisibilityRenderer::FRouteDecision>
+	{
+		if (!Request) return std::nullopt;
+		return Renderer.PrepareRoute_RenderThread(Commands, View, Request->LightDirection, Extent.Width, Extent.Height,
+			Request->bForceFragment);
+	}
+
 	auto AddContactShadowVisibilityPasses(
 		FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FContactShadowFeatureInputs& Inputs) -> FContactShadowGraphOutput
 	{
-		if (!Inputs.Feature.bEnabled) return {};
-		const auto PreparedContactRoute = Inputs.Feature.Decision;
+		if (!Inputs.Prepared) return {};
+		const auto PreparedContactRoute = *Inputs.Prepared;
 		const auto [Width, Height] = Inputs.Extent;
-		std::optional<FRDGTextureHandle> Visibility;
+		FRDGTextureHandle Visibility;
 		const auto ContactShadowVisibilityCompletion = Graph.CreateValue<
 			FContactShadowVisibilityPassResult>(
 				"Scene.ContactShadowVisibilityValue",
@@ -381,7 +400,7 @@ namespace Durin
 			Parameters.Params = UniformBuffer;
 			Parameters.DirectionalShadow = {
 				.Value = Inputs.DirectionalShadow.Completion};
-			Parameters.GBufferCompletion = {.Value = *Inputs.GBuffer.Completion};
+			Parameters.GBufferCompletion = {.Value = Inputs.GBuffer.Completion};
 			Parameters.Completion = {
 				.Value = ContactShadowVisibilityCompletion};
 			if (Inputs.GBuffer.Textures)
@@ -505,7 +524,7 @@ namespace Durin
 			FillCommonParameters(Parameters.Get());
 			if (Visibility)
 				Parameters->ContactVisibilityOutput = Graph.CreateUAV(
-					*Visibility,
+					Visibility,
 					{ERHITextureAspect::Color, 0, 1, 0, 1});
 			const auto Pass = Graph.AddPass(ContactShadowVisibilityPassName,
 				ERDGPassType::Compute, std::move(Parameters), Execute);
@@ -518,7 +537,7 @@ namespace Durin
 			FillCommonParameters(Parameters.Get());
 			if (Visibility)
 				Parameters->Output = FRDGColorAttachmentParameter{
-					*Visibility,
+					Visibility,
 					{ERHITextureAspect::Color, 0, 1, 0, 1}};
 			(void)Graph.AddPass(ContactShadowVisibilityPassName, ERDGPassType::Graphics,
 				std::move(Parameters), Execute);

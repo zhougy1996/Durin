@@ -17,7 +17,7 @@ namespace Durin
 	struct FGBufferTextureHandles final
 	{
 		std::array<FRDGTextureHandle, 3> Colors;
-		std::optional<FRDGTextureHandle> ModelData;
+		FRDGTextureHandle ModelData;
 	};
 
 	// Shared allocations for all views in one scene render graph.

@@ -310,7 +310,7 @@ namespace Durin
 			});
 		using P = RendererPrivate::TMeshDrawCommandReadbackParameters<FGBufferPassResult>;
 		auto Copy = Graph.AllocParameters<P>();
-		Copy->Arguments = {Results, 0, ResultBytes}; Copy->Completion = {*GBuffer.Completion};
+		Copy->Arguments = {Results, 0, ResultBytes}; Copy->Completion = {GBuffer.Completion};
 		const auto Pass = Graph.AddPass("Scene.Occlusion.Readback", ERDGPassType::Copy, std::move(Copy),
 			[Feedback, ResultBytes](FRHICommandListImmediate& Commands, const P& Params, const FRDGParameterResolver& Resolver) {
 				const auto Result = Resolver.ReadValue(Params.Completion);

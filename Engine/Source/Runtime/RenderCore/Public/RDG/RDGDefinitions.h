@@ -109,6 +109,7 @@ namespace Durin
 	public:
 		FRDGTextureHandle() = default;
 		auto IsValid() const -> bool { return Owner != 0; }
+		explicit operator bool() const { return IsValid(); }
 		auto operator==(const FRDGTextureHandle&) const -> bool = default;
 
 	private:
@@ -128,6 +129,7 @@ namespace Durin
 	public:
 		TRDGTextureViewHandle() = default;
 		auto IsValid() const -> bool { return Owner != 0; }
+		explicit operator bool() const { return IsValid(); }
 		auto operator==(const TRDGTextureViewHandle&) const -> bool = default;
 
 	private:
@@ -148,6 +150,7 @@ namespace Durin
 	public:
 		FRDGBufferHandle() = default;
 		auto IsValid() const -> bool { return Owner != 0; }
+		explicit operator bool() const { return IsValid(); }
 		auto operator==(const FRDGBufferHandle&) const -> bool = default;
 
 	private:
@@ -165,6 +168,7 @@ namespace Durin
 	public:
 		FRDGPassHandle() = default;
 		auto IsValid() const -> bool { return Owner != 0; }
+		explicit operator bool() const { return IsValid(); }
 		auto operator==(const FRDGPassHandle&) const -> bool = default;
 
 	private:
@@ -181,6 +185,7 @@ namespace Durin
 	public:
 		FRDGTokenHandle() = default;
 		auto IsValid() const -> bool { return Owner != 0; }
+		explicit operator bool() const { return IsValid(); }
 		auto operator==(const FRDGTokenHandle&) const -> bool = default;
 
 	private:
@@ -204,6 +209,7 @@ namespace Durin
 	public:
 		TRDGValueHandle() = default;
 		auto IsValid() const -> bool { return Owner != 0; }
+		explicit operator bool() const { return IsValid(); }
 		auto operator==(const TRDGValueHandle&) const -> bool = default;
 		auto OwnerForValidation() const -> uint64 { return Owner; }
 		auto IndexForValidation() const -> uint32 { return Index; }

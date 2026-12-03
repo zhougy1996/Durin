@@ -1,7 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Renderers/GBufferRendering.h"
 #include "Renderers/SceneTextures.h"
+#include "Renderers/SceneRenderGraphTypes.h"
 
 #include "Renderers/ViewInfo.h"
 #include "Renderers/SceneRenderResults.h"
@@ -32,8 +34,8 @@ namespace Durin
 		// Same-builder handle for appended consumers; honor the imported final access.
 		auto GetOutputTexture() const -> FRDGTextureHandle
 		{
-			check(OutputTexture.has_value());
-			return *OutputTexture;
+			check(OutputTexture);
+			return OutputTexture;
 		}
 
 		// Family scene-color gate, readable after successful graph execution.
@@ -45,14 +47,15 @@ namespace Durin
 	private:
 		friend struct FSceneRendererTestAccess;
 		static auto CreateSceneTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FSceneTextures;
-		auto ConfigureGraph(FRDGBuilder& Graph, const FSceneViewRenderOptions& Options) const -> void;
+		auto ConfigureGraph(FRDGBuilder& Graph) const -> void;
 		auto AddBasePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View, const std::optional<FGBufferViewBindings>& Bindings) -> void;
 		auto AddLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View) -> void;
+		auto AddFamilySceneColorChecks(FRDGBuilder& Graph) const -> TRDGValueHandle<FSceneColorPassResult>;
 		auto AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View) -> void;
 		auto PrepareGraphResources(FRDGBuilder& Graph, FViewInfo& View) -> void;
 
 		struct FHistoryCandidates;
-		auto InitViewRectangles() -> ERenderViewResult;
+		auto InitFamilyLayout() -> ERenderViewResult;
 		auto InitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
 			FHistoryCandidates& Histories) -> ERenderViewResult;
 		auto CollectViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& ViewInfo,
@@ -75,7 +78,7 @@ namespace Durin
 			FRHICommandListImmediate& CommandList,
 			FViewInfo& ViewInfo, FViewResourcePreparation& Preparation, bool bPrepareOnly
 		) -> ERenderViewResult;
-		auto BuildSceneFrameFeaturePlan(const FViewInfo& View) const -> FSceneFrameFeaturePlan;
+		auto BuildPerViewPipelineState(const FViewInfo& View) const -> FPerViewPipelineState;
 		auto ExecuteGraph_RenderThread(
 			FRDGBuilder& Graph,
 			FRHICommandListImmediate& CommandList,
@@ -86,11 +89,11 @@ namespace Durin
 		const FSceneViewFamily& Family;
 		FRHITexture& Output;
 		FScene* const Scene;
-		bool bFamilyOutput = false;
+		const FFamilyPipelineState FamilyPipelineState;
 		// Sized before preparation. Pass callbacks retain references to these records.
 		std::vector<FViewInfo> Views;
 		FSceneTextures SceneTextures;
 		TRDGValueHandle<FSceneColorPassResult> OutputReady;
-		std::optional<FRDGTextureHandle> OutputTexture;
+		FRDGTextureHandle OutputTexture;
 	};
 } // namespace Durin

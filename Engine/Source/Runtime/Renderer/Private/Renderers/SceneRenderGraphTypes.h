@@ -2,13 +2,13 @@
 
 #include "CoreMinimal.h"
 
-#include "Renderers/ContactShadowRenderer.h"
+#include "Renderers/AmbientOcclusionRendering.h"
+#include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/PostProcessRenderer.h"
 #include "Renderers/SingleLayerWaterRendering.h"
 #include "Renderers/SceneRenderPlan.h"
 #include "Renderers/SceneTextures.h"
-#include "Renderers/VolumetricCloudShadowRenderer.h"
-#include "Renderers/VolumetricCloudSpatialRenderer.h"
+#include "Renderers/VolumetricCloudRendering.h"
 #include "SceneView.h"
 #include "Renderers/ViewPreparationMath.h"
 
@@ -18,8 +18,6 @@ namespace Durin
 	{
 		bool bSceneColor = false;
 		bool bIsolated = false;
-
-		[[nodiscard]] auto IsEnabled() const -> bool { return bSceneColor || bIsolated; }
 	};
 
 	struct FSceneViewRequirements
@@ -29,65 +27,48 @@ namespace Durin
 		bool bForwardLocalLights = false;
 		bool bDeferredLocalLights = false;
 		bool bDirectionalShadow = false;
-		FDeferredLightingOutputs Deferred;
+		bool bIsolatedDeferred = false;
 	};
 
 	// Frozen during resource preparation, before any culling groups or graph buffers exist.
 	enum class EInstanceCullingMode : uint8 { Disabled, Unsupported, ResourcesUnavailable, Enabled };
 
-	// Per-view feature choices finalized during preparation and consumed by the graph.
-	struct FSceneFrameFeaturePlan final
+	enum class ESceneColorRoute : uint8 { Forward, Deferred };
+
+	constexpr auto GetSceneColorRoute(const FSceneViewModeSettings& Mode) -> ESceneColorRoute
 	{
-		struct FGBuffer final
-		{
-			bool bEnabled = false;
-			EInstanceCullingMode InstanceCullingMode = EInstanceCullingMode::Disabled;
-		};
+		return Mode.RenderMode == ERenderMode::Lit && Mode.RasterMode == ERasterMode::Solid
+			? ESceneColorRoute::Deferred : ESceneColorRoute::Forward;
+	}
 
-		struct FAmbientOcclusion final
-		{
-			bool bEnabled = false;
-			EGroundTruthAmbientOcclusionQuality Quality =
-				EGroundTruthAmbientOcclusionQuality::FullResolution;
-		};
+	// Output routing and RDG policy shared by the entire view family.
+	struct FFamilyPipelineState final
+	{
+		std::optional<ESceneColorRoute> SceneColorRoute;
+		bool bFamilyOutput = false;
+		bool bPresentOutput = false;
+		bool bEnableAsyncCompute = false;
+		bool bEnableTransientAliasing = false;
 
-		struct FContactVisibility final
-		{
-			bool bEnabled = false;
-			FContactShadowVisibilityRenderer::FRouteDecision Decision;
-		};
+		auto UsesDeferredSceneColor() const -> bool { return SceneColorRoute == ESceneColorRoute::Deferred; }
+	};
 
-		struct FCloudShadow final
-		{
-			bool bEnabled = false;
-			FVolumetricCloudShadowRenderer::FRouteDecision Decision;
-		};
-
-		struct FCloudSpatial final
-		{
-			bool bEnabled = false;
-			FVolumetricCloudSpatialRenderer::FRouteDecision Decision;
-			bool bTemporalReady = true;
-			FVolumetricCloudSpatialRenderer::FExtent Extent;
-		};
-
-		FDeferredLightingOutputs Deferred;
-		FGBuffer GBuffer;
-		FAmbientOcclusion AmbientOcclusion;
-		FContactVisibility ContactVisibility;
-		FCloudShadow CloudShadow;
-		FCloudSpatial CloudSpatial;
+	// Feature choices collected for the current view.
+	struct FPerViewPipelineState final
+	{
+		bool bNeedsGBuffer = false;
+		std::optional<FAmbientOcclusionPassSettings> AmbientOcclusionRequest;
+		std::optional<FContactShadowRequest> ContactShadowRequest;
 		bool bGBufferDebug = false;
-
-		[[nodiscard]] auto RequiresDeferredInputs() const -> bool
-		{
-			return Deferred.IsEnabled() || AmbientOcclusion.bEnabled;
-		}
 	};
 
 	struct FResolvedSceneResources
 	{
 		FPreparedPostProcess PostProcess;
+		EInstanceCullingMode GBufferInstanceCullingMode = EInstanceCullingMode::Disabled;
+		std::optional<FAmbientOcclusionPassSettings> AmbientOcclusion;
+		std::optional<FContactShadowVisibilityRenderer::FRouteDecision> ContactShadow;
+		FPreparedVolumetricCloudPasses VolumetricCloudPasses;
 		std::optional<FPreparedWaterSnapshot> WaterSnapshot;
 		std::optional<FPreparedWaterReflection> WaterReflection;
 		FResolvedLighting Lighting;

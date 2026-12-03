@@ -4473,6 +4473,25 @@ namespace Durin
 			ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::ColorAttachmentReadWrite}));
 	}
 
+	TEST_F(FRDGTests, HandlesSupportExplicitBooleanChecks)
+	{
+		const auto CheckHandle = []<typename Handle>(Handle Registered) {
+			static_assert(!std::is_convertible_v<Handle, bool>);
+			EXPECT_FALSE(static_cast<bool>(Handle{}));
+			EXPECT_TRUE(static_cast<bool>(Registered));
+		};
+		FRDGBuilder Graph;
+		const auto Texture = CreateTestTexture(Graph, "Texture", MakeGraphTexture("Texture"));
+		const FRDGBufferDesc BufferDesc{.Buffer = FRHIBufferDesc{64, 4, EBufferUsageFlags::UnorderedAccess}};
+		CheckHandle(Texture);
+		CheckHandle(Graph.CreateSRV(Texture, WholeColor()));
+		CheckHandle(Graph.CreateUAV(Texture, WholeColor()));
+		CheckHandle(Graph.CreateBuffer(BufferDesc, "Buffer"));
+		CheckHandle(FRDGBuilderTestAccessor::AddPass(Graph, "Pass", ERDGPassType::Compute));
+		CheckHandle(Graph.CreateToken("Token"));
+		CheckHandle(Graph.CreateValue<int>("Value", "test-value"));
+	}
+
 	TEST_F(FRDGTests, RejectsMissingProducerForeignHandleAndInvalidOrder)
 	{
 		auto Texture = MakeGraphTexture("Missing");

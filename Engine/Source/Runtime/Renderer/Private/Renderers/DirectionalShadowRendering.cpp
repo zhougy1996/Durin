@@ -143,7 +143,7 @@ namespace Durin
 					Pass->Resources.InstanceCulling[Cascade] = Resolved->DirectionalShadow->StaticMeshes[Cascade].GetInstanceCullingDrawParams(Graph);
 					Pass->Completion = {.Value = Value};
 					Pass->Resources.DirectionalShadowOutput = {
-						.Texture = *Inputs.Shadow, .Range = {ERHITextureAspect::Depth, 0, 1, Cascade, 1}};
+						.Texture = Inputs.Shadow, .Range = {ERHITextureAspect::Depth, 0, 1, Cascade, 1}};
 					const auto* Prepared = &ShadowRecord->StaticMeshes[Cascade];
 					const FResolvedStaticMeshView* Bindings = &Resolved->DirectionalShadow->StaticMeshes[Cascade];
 					(void)Graph.AddRecordingPass(std::format("Scene.DirectionalShadow.Cascade{}", Cascade),
@@ -182,7 +182,7 @@ namespace Durin
 			// Only rendered layers receive the render pass's final read layout.
 			// Unused array layers must retain their imported shader-read state.
 			Parameters->Resources.DirectionalShadowOutput = {
-				.Texture = *Inputs.Shadow,
+				.Texture = Inputs.Shadow,
 				.Range = {ERHITextureAspect::Depth, 0, 1, 0,
 					ShadowRecord->View.CascadeCount}};
 		}

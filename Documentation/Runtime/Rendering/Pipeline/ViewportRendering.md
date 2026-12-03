@@ -49,6 +49,11 @@ when it supplies its own world-to-clip transform. The editor's main offscreen vi
 Both queued submission overloads seal each view's simple elements before transferring the family to the render thread. A directly invoked render-thread draw or resource warmup seals its private view copy, so the caller can continue editing its own family. Gizmo meshes travel in the view's separate overlay primitive array.
 
 The render thread acquires the output once and executes one RDG for the family.
+Every view in a family selects the same scene-color route. Solid Lit views
+select deferred shading, and the other view modes select forward shading. A
+family requesting both routes returns `InvalidOutput` before per-view resource
+preparation. Isolated lighting diagnostics and forward draws within the
+deferred route, including translucency, follow their existing pass contracts.
 The family allocates one HDR scene-color texture and one depth texture at the
 output extent. Forward and GBuffer passes load these attachments and draw in
 the view's fitted rectangle. The family clears both attachments once and draws
