@@ -9,10 +9,6 @@ namespace Durin::TexturePrivate
 	using namespace DerivedData;
 	namespace
 	{
-
-		auto Identity(const FTextureSource& Source) -> FBuildInputReference
-		{ return {"Source", Source.GetIdentity(), "TextureSource", TextureSourceSchemaVersion,
-			Source.GetKind() == ETextureSourceKind::LongLatCube ? "Panorama.RGBA32F" : "Cube.RGBA8", 1}; }
 		auto Settings(const FBuildContext& Context) -> std::expected<FTextureCubeBuildKeyInput, std::string>
 		{
 			const auto* Layout = Context.FindConstant<uint64>("Layout");
@@ -67,15 +63,17 @@ namespace Durin::TexturePrivate
 				if (Sources.size() != 1 || Sources[0].Name != "Source" || Sources[0].Source != "CapturedSource" || !Source.IsValid()
 					|| (Source.GetKind() != ETextureSourceKind::TextureCube && Source.GetKind() != ETextureSourceKind::LongLatCube))
 					return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-				return OnResolved({std::vector{Identity(Source)}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
+				return OnResolved({std::vector{MakeTextureSourceInputReference(Source.GetIdentity(), Source.GetKind())},
+					Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
 			}
 			auto ResolveInputData(const FBuildAction& Action, IRequestOwner& Owner, FOnBuildInputDataResolved&& OnResolved) const -> void override
 			{
 				const auto Inputs = Action.GetInputs();
 				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
-				if (Inputs.size() != 1 || Inputs[0] != Identity(Source) || !PreparedValid)
-					return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 				const bool HDR = Source.GetKind() == ETextureSourceKind::LongLatCube;
+				const auto Kind = HDR ? ETextureSourceKind::LongLatCube : ETextureSourceKind::TextureCube;
+				if (Inputs.size() != 1 || Inputs[0] != MakeTextureSourceInputReference(Source.GetIdentity(), Kind) || !PreparedValid)
+					return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 				FBuildInput Result{.Identity = Inputs[0]};
 				if (Captured) Result.Values = *Captured;
 				else
@@ -131,9 +129,9 @@ namespace Durin::TexturePrivate
 					return Context.FailExecution("TextureCube builder identity does not match the action.");
 				auto Options = Settings(Context); if (!Options) return Fail(std::move(Options.error()));
 				const bool HDR = Options->SourceLayout == ETextureCubeBuildSourceLayout::EquirectangularPanorama;
+				const auto Kind = HDR ? ETextureSourceKind::LongLatCube : ETextureSourceKind::TextureCube;
 				const auto* Source = Context.FindInput("Source");
-				if (!Source || Source->Identity.IdentityScheme != "TextureSource" || Source->Identity.IdentityVersion != TextureSourceSchemaVersion
-					|| Source->Identity.Representation != (HDR ? "Panorama.RGBA32F" : "Cube.RGBA8") || Source->Identity.RepresentationVersion != 1
+				if (!Source || !MatchesTextureSourceInputFormat(Source->Identity, Kind)
 					|| Source->Values.size() != (HDR ? 1u : TextureCubeFaceCount)) return Fail("Cube input representation is invalid.");
 				FBinaryReader Metadata(Source->Metadata.GetBytes(), {.MaximumTotalBytes = 16});
 				uint32 Width = 0, Height = 0, Channels = 0, Transparency = 0;

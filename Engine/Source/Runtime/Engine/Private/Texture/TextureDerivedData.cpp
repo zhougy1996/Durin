@@ -7,7 +7,7 @@
 #include "Texture/TexturePayloadContainer.h"
 
 #if DURIN_WITH_EDITOR
-#include "DerivedDataBuildDefinition.h"
+#include "TextureDerivedDataBuild.h"
 #include "TargetPlatform.h"
 #endif
 
@@ -135,6 +135,44 @@ namespace Durin
 	}
 
 #if DURIN_WITH_EDITOR
+	namespace TexturePrivate
+	{
+		namespace
+		{
+			constexpr char TextureSourceIdentityScheme[] = "TextureSource";
+			constexpr uint32 TextureSourceRepresentationVersion = 1;
+
+			auto GetTextureSourceRepresentation(ETextureSourceKind Kind) -> std::string_view
+			{
+				switch (Kind)
+				{
+				case ETextureSourceKind::Texture2D: return "Texture2D.RGBA8";
+				case ETextureSourceKind::TextureCube: return "Cube.RGBA8";
+				case ETextureSourceKind::LongLatCube: return "Panorama.RGBA32F";
+				case ETextureSourceKind::Volume: return "Volume.Voxels";
+				default: return {};
+				}
+			}
+		}
+
+		auto MakeTextureSourceInputReference(FXxHash128 SourceIdentity, ETextureSourceKind Kind)
+			-> DerivedData::FBuildInputReference
+		{
+			const auto Representation = GetTextureSourceRepresentation(Kind);
+			if (Representation.empty()) return {};
+			return {"Source", SourceIdentity, TextureSourceIdentityScheme, TextureSourceSchemaVersion,
+				std::string(Representation), TextureSourceRepresentationVersion};
+		}
+
+		auto MatchesTextureSourceInputFormat(const DerivedData::FBuildInputReference& Input, ETextureSourceKind Kind) -> bool
+		{
+			const auto Representation = GetTextureSourceRepresentation(Kind);
+			return !Representation.empty() && Input.IdentityScheme == TextureSourceIdentityScheme
+				&& Input.IdentityVersion == TextureSourceSchemaVersion && Input.Representation == Representation
+				&& Input.RepresentationVersion == TextureSourceRepresentationVersion;
+		}
+	}
+
 	auto GetTextureBuildDescriptor(ETextureBuildKind TextureKind) -> DerivedData::FBuildFunctionDescriptor
 	{
 		using namespace DerivedData;

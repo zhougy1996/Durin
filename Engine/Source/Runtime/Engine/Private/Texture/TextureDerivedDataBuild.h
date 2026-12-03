@@ -4,15 +4,21 @@
 #include "EngineAPI.h"
 #include "Misc/Build.h"
 #if DURIN_WITH_EDITOR
+#include "DerivedDataBuildDefinition.h"
 #include "DerivedDataBuildSession.h"
 
 #include "Texture/Texture2DBuild.h"
 #include "Texture/TextureCubeBuildTypes.h"
+#include "Texture/TextureSource.h"
 #include "Texture/VolumeTextureBuild.h"
 #include "TextureDerivedDataKey.h"
 
 namespace Durin::TexturePrivate
 {
+	ENGINE_API auto MakeTextureSourceInputReference(FXxHash128 SourceIdentity, ETextureSourceKind Kind)
+		-> DerivedData::FBuildInputReference;
+	auto MatchesTextureSourceInputFormat(const DerivedData::FBuildInputReference& Input, ETextureSourceKind Kind) -> bool;
+
 	ENGINE_API auto MakeTexture2DBuildFunction()
 		-> std::shared_ptr<const DerivedData::IBuildFunction>;
 	ENGINE_API auto MakeTexture2DInputResolver(const FTextureSource& Source)

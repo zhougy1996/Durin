@@ -11,10 +11,6 @@ namespace Durin::TexturePrivate
 	using namespace DerivedData;
 	namespace
 	{
-
-		auto Identity(const FTextureSource& Source) -> FBuildInputReference
-		{ return {"Source", Source.GetIdentity(), "TextureSource", TextureSourceSchemaVersion, "Texture2D.RGBA8", 1}; }
-
 		auto ReadSettings(const FBuildContext& Context) -> std::expected<FTexture2DBuildInput, std::string>
 		{
 			const auto* Usage = Context.FindConstant<uint64>("Usage");
@@ -54,13 +50,14 @@ namespace Durin::TexturePrivate
 				if (Sources.size() != 1 || Sources[0].Name != "Source" || Sources[0].Source != "CapturedSource"
 					|| !ValidateTexture2DBuildSource(Source) || Source.GetIdentity().IsZero())
 					return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-				return OnResolved({std::vector{Identity(Source)}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
+				return OnResolved({std::vector{MakeTextureSourceInputReference(Source.GetIdentity(), ETextureSourceKind::Texture2D)},
+					Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
 			}
 			auto ResolveInputData(const FBuildAction& Action, IRequestOwner& Owner, FOnBuildInputDataResolved&& OnResolved) const -> void override
 			{
 				const auto Inputs = Action.GetInputs();
 				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
-				if (Inputs.size() != 1 || Inputs[0] != Identity(Source))
+				if (Inputs.size() != 1 || Inputs[0] != MakeTextureSourceInputReference(Source.GetIdentity(), ETextureSourceKind::Texture2D))
 					return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 				// GetMipData verifies the decoded payload hash against captured semantic metadata.
 				const auto Mips = Source.GetMipData();
@@ -109,8 +106,8 @@ namespace Durin::TexturePrivate
 					return Context.FailExecution("Texture2D builder identity does not match the action.");
 				auto Input = ReadSettings(Context); if (!Input) return Fail(std::move(Input.error()));
 				const auto* Source = Context.FindInput("Source");
-				if (!Source || Source->Identity.IdentityScheme != "TextureSource" || Source->Identity.IdentityVersion != TextureSourceSchemaVersion
-					|| Source->Identity.Representation != "Texture2D.RGBA8" || Source->Identity.RepresentationVersion != 1) return Fail("Texture2D input representation is invalid.");
+				if (!Source || !MatchesTextureSourceInputFormat(Source->Identity, ETextureSourceKind::Texture2D))
+					return Fail("Texture2D input representation is invalid.");
 				FBinaryReader Reader(Source->Metadata.GetBytes(), {.MaximumTotalBytes = 4 + MaximumTextureMipCount * 12});
 				uint32 Count = 0;
 				if (!Reader.ReadU32(Count) || !Count || Count > MaximumTextureMipCount || Source->Values.size() != Count) return Fail("Texture2D input mip count is invalid.");

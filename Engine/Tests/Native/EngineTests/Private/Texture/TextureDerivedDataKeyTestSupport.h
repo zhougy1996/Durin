@@ -16,15 +16,14 @@ namespace Durin::Testing
 
 	inline auto CreateTextureAction(
 		const std::expected<DerivedData::FBuildDefinition, DerivedData::FBuildDefinitionError>& Definition,
-		ETextureBuildKind Kind, FXxHash128 SourceIdentity, std::string Representation, FTextureActionVersionOverrides Versions)
+		ETextureBuildKind Kind, FXxHash128 SourceIdentity, ETextureSourceKind SourceKind, FTextureActionVersionOverrides Versions)
 		-> std::expected<DerivedData::FBuildAction, std::string>
 	{
 		if (!Definition) return std::unexpected("Invalid texture build definition.");
 		auto Descriptor = GetTextureBuildDescriptor(Kind);
 		Descriptor.Version = Versions.FunctionVersion.value_or(Descriptor.Version);
 		Descriptor.OutputSchema = Versions.OutputSchemaVersion.value_or(Descriptor.OutputSchema);
-		const std::array Identities{DerivedData::FBuildInputReference{"Source", SourceIdentity,
-			"TextureSource", TextureSourceSchemaVersion, std::move(Representation), 1}};
+		const std::array Identities{TexturePrivate::MakeTextureSourceInputReference(SourceIdentity, SourceKind)};
 		return CreateFixtureBuildAction(*Definition, std::move(Descriptor), Identities);
 	}
 
@@ -33,7 +32,7 @@ namespace Durin::Testing
 	{
 		if (!Input.IsValid()) return std::unexpected("Invalid Texture2D build definition.");
 		return CreateTextureAction(TexturePrivate::MakeTexture2DSessionDefinition(Input), ETextureBuildKind::Texture2D,
-			Input.SourceIdentity, "Texture2D.RGBA8", Versions);
+			Input.SourceIdentity, ETextureSourceKind::Texture2D, Versions);
 	}
 
 	inline auto MakeTextureCubeBuildAction(const FTextureCubeBuildKeyInput& Input, FTextureActionVersionOverrides Versions = {})
@@ -41,14 +40,14 @@ namespace Durin::Testing
 	{
 		const bool Panorama = Input.SourceLayout == ETextureCubeBuildSourceLayout::EquirectangularPanorama;
 		return CreateTextureAction(TexturePrivate::MakeTextureCubeSessionDefinition(Input), ETextureBuildKind::TextureCube,
-			Input.CanonicalSourceIdentity, Panorama ? "Panorama.RGBA32F" : "Cube.RGBA8", Versions);
+			Input.CanonicalSourceIdentity, Panorama ? ETextureSourceKind::LongLatCube : ETextureSourceKind::TextureCube, Versions);
 	}
 
 	inline auto MakeVolumeTextureBuildAction(const FVolumeTextureBuildKeyInput& Input, FTextureActionVersionOverrides Versions = {})
 		-> std::expected<DerivedData::FBuildAction, std::string>
 	{
 		return CreateTextureAction(TexturePrivate::MakeVolumeTextureSessionDefinition(Input), ETextureBuildKind::VolumeTexture,
-			Input.CanonicalSourceIdentity, "Volume.Voxels", Versions);
+			Input.CanonicalSourceIdentity, ETextureSourceKind::Volume, Versions);
 	}
 
 	inline auto BuildTexture2DDerivedDataKey(const FTexture2DBuildKeyInput& Input) -> FCacheKeyProxy

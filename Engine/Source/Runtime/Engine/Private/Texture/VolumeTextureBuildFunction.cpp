@@ -9,9 +9,6 @@ namespace Durin::TexturePrivate
 	using namespace DerivedData;
 	namespace
 	{
-
-		auto Identity(const FTextureSource& Source) -> FBuildInputReference
-		{ return {"Source", Source.GetIdentity(), "TextureSource", TextureSourceSchemaVersion, "Volume.Voxels", 1}; }
 		auto ReadConstants(const FBuildContext& Context) -> std::expected<FVolumeTextureBuildKeyInput, std::string>
 		{
 			FVolumeTextureBuildKeyInput Result;
@@ -47,13 +44,14 @@ namespace Durin::TexturePrivate
 				if (Sources.size() != 1 || Sources[0].Name != "Source" || Sources[0].Source != "CapturedSource"
 					|| !Source.IsValid() || Source.GetKind() != ETextureSourceKind::Volume)
 					return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-				return OnResolved({std::vector{Identity(Source)}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
+				return OnResolved({std::vector{MakeTextureSourceInputReference(Source.GetIdentity(), ETextureSourceKind::Volume)},
+					Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
 			}
 			auto ResolveInputData(const FBuildAction& Action, IRequestOwner& Owner, FOnBuildInputDataResolved&& OnResolved) const -> void override
 			{
 				const auto Inputs = Action.GetInputs();
 				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
-				if (Inputs.size() != 1 || Inputs[0] != Identity(Source))
+				if (Inputs.size() != 1 || Inputs[0] != MakeTextureSourceInputReference(Source.GetIdentity(), ETextureSourceKind::Volume))
 					return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 				const auto Mips = Source.GetMipData(); // Verifies the captured decoded payload hash.
 				if (!Mips.IsValid()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
@@ -82,8 +80,8 @@ namespace Durin::TexturePrivate
 					return Context.FailExecution("VolumeTexture builder identity does not match the action.");
 				auto Constants = ReadConstants(Context); if (!Constants) return Fail(std::move(Constants.error()));
 				const auto* SourceInput = Context.FindInput("Source");
-				if (!SourceInput || SourceInput->Identity.IdentityScheme != "TextureSource" || SourceInput->Identity.IdentityVersion != TextureSourceSchemaVersion || SourceInput->Identity.Representation != "Volume.Voxels"
-					|| SourceInput->Identity.RepresentationVersion != 1 || SourceInput->Values.size() != 1 || SourceInput->Values[0].Name != "Voxels") return Fail("Volume input representation is invalid.");
+				if (!SourceInput || !MatchesTextureSourceInputFormat(SourceInput->Identity, ETextureSourceKind::Volume)
+					|| SourceInput->Values.size() != 1 || SourceInput->Values[0].Name != "Voxels") return Fail("Volume input representation is invalid.");
 				FBinaryReader Metadata(SourceInput->Metadata.GetBytes(), {.MaximumTotalBytes = 16});
 				uint32 Width = 0, Height = 0, Depth = 0, Format = 0;
 				constexpr ETextureSourceFormat Formats[] = {ETextureSourceFormat::R8_UNORM, ETextureSourceFormat::RG8_UNORM,

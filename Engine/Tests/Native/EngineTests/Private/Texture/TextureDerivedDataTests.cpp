@@ -1142,3 +1142,66 @@ TEST(FTextureDerivedDataTests, AdaptersRejectMismatchedBuilderIdentityBeforeRead
 		.BuilderVersion = Module->GetBuildVersion(ETextureBuildKind::VolumeTexture) ^ 1ull,
 		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game}), TexturePrivate::MakeVolumeTextureBuildFunction());
 }
+
+TEST(FTextureDerivedDataTests, ProducersRejectWrongSourceVersionsBeforeReadingRecipeMetadata)
+{
+	using namespace Durin;
+	using namespace Durin::DerivedData;
+	using namespace Durin::TexturePrivate;
+	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
+	const auto* Module = ITextureCompressorModule::Get();
+	ASSERT_NE(Module, nullptr);
+
+	auto Check = [](const auto& Definition, std::shared_ptr<const IBuildFunction> Function, ETextureSourceKind Kind,
+		std::vector<std::string> ValueNames, std::string_view FormatError, std::string_view MetadataError) {
+		SCOPED_TRACE(Function->GetName());
+		SCOPED_TRACE(static_cast<uint32>(Kind));
+		ASSERT_TRUE(Definition);
+		auto Service = CreateBuild();
+		ASSERT_TRUE(Service->Register(std::move(Function)));
+		auto Session = Service->CreateSession("Texture input versions", {}, CreateInlineBuildScheduler());
+		FBuildInput Input{.Identity = MakeTextureSourceInputReference({1, 2}, Kind)};
+		const auto Bytes = FSharedByteBuffer::Take(FByteBuffer{std::byte{1}});
+		for (auto& Name : ValueNames) Input.Values.push_back({std::move(Name), Bytes});
+		auto ExpectError = [&](std::string_view Expected) {
+			FRequestOwner Owner;
+			std::optional<FBuildCompleteParams> Result;
+			Session.Build(*Definition, FBuildInputs::FromInputs({Input}), EBuildPolicy::Build, Owner,
+				[&](auto&& Complete) { Result.emplace(std::move(Complete)); });
+			Owner.Wait();
+			ASSERT_TRUE(Result);
+			EXPECT_EQ(Result->Status, EStatus::Error);
+			EXPECT_TRUE(HasBuildExecutionFlag(Result->BuildStatus, EBuildExecutionFlags::BuildLocal));
+			ASSERT_EQ(Result->Output.GetMessages().size(), 1u);
+			EXPECT_EQ(Result->Output.GetMessages().front().Text, Expected);
+		};
+
+		// The control reaches the missing metadata. Changing only a version must fail earlier.
+		ExpectError(MetadataError);
+		++Input.Identity.RepresentationVersion;
+		ExpectError(FormatError);
+		--Input.Identity.RepresentationVersion;
+		++Input.Identity.IdentityVersion;
+		ExpectError(FormatError);
+	};
+	Check(MakeTexture2DSessionDefinition(FTexture2DBuildKeyInput{
+		.BuilderVersion = Module->GetBuildVersion(ETextureBuildKind::Texture2D),
+		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game}),
+		MakeTexture2DBuildFunction(), ETextureSourceKind::Texture2D, {"Mip/0"},
+		"Texture2D input representation is invalid.", "Texture2D input mip count is invalid.");
+	FTextureCubeBuildKeyInput Cube{.BuilderVersion = Module->GetBuildVersion(ETextureBuildKind::TextureCube),
+		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game};
+	Check(MakeTextureCubeSessionDefinition(Cube), MakeTextureCubeBuildFunction(), ETextureSourceKind::TextureCube,
+		{"Face/0", "Face/1", "Face/2", "Face/3", "Face/4", "Face/5"},
+		"Cube input representation is invalid.", "Cube input metadata is invalid.");
+	Cube.SourceLayout = ETextureCubeBuildSourceLayout::EquirectangularPanorama;
+	Cube.FaceDimension = 1;
+	Cube.bSRGB = false;
+	Check(MakeTextureCubeSessionDefinition(Cube), MakeTextureCubeBuildFunction(), ETextureSourceKind::LongLatCube,
+		{"Panorama"}, "Cube input representation is invalid.", "Cube input metadata is invalid.");
+	Check(MakeVolumeTextureSessionDefinition(FVolumeTextureBuildKeyInput{.Width = 1, .Height = 1, .Depth = 1,
+		.BuilderVersion = Module->GetBuildVersion(ETextureBuildKind::VolumeTexture),
+		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game}),
+		MakeVolumeTextureBuildFunction(), ETextureSourceKind::Volume, {"Voxels"},
+		"Volume input representation is invalid.", "Volume input metadata disagrees with its constants.");
+}
