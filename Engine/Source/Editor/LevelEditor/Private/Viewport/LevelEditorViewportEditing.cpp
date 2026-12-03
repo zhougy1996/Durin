@@ -1,6 +1,6 @@
 #include "Viewport/SelectEdMode.h"
 
-#include "Transactions/Transaction.h"
+#include "Transactions/Transactor.h"
 #include "Viewport/LevelEditorViewportClient.h"
 #include "Viewport/CombinedTransformGizmo.h"
 #include "LevelEditorTransformTargets.h"
@@ -9,9 +9,39 @@
 #include "Actors/EditorActorSubsystem.h"
 #include "Engine/Actor.h"
 #include "LevelEditorSelectionSet.h"
+#include "LevelEditorCustomizations.h"
 
 namespace Durin::LevelEditor
 {
+	namespace
+	{
+		auto FindElementVisualizer(DActorComponent* Component) -> std::shared_ptr<IComponentEditorVisualizer>
+		{
+			if (!Component) return {};
+			auto Visualizer = FLevelEditorCustomizationRegistry::Get().FindComponentVisualizer(Component->GetClass());
+			return Visualizer && Visualizer->GetInteraction() ? Visualizer : nullptr;
+		}
+
+		auto SelectedElementVisualizer(const ILevelEditor& Host) -> std::shared_ptr<IComponentEditorVisualizer>
+		{
+			const auto* Elements = Host.GetElementSelection();
+			if (!Elements || Elements->GetElements().empty()) return {};
+			return FindElementVisualizer(Elements->GetSelectedComponent());
+		}
+
+		auto SelectVisualizerElement(ILevelEditor& Host, const FViewportPickResult& Pick, const FSceneView& View, const FLevelEditorViewportInput& Input) -> bool
+		{
+			if (Host.IsReadOnly() || Pick.Status != EViewportPickStatus::Completed || !Pick.Hit || !Pick.Hit->Element.IsValid()) return false;
+			auto* Component = Pick.Hit->Component.Get();
+			if (const auto Visualizer = FindElementVisualizer(Component))
+			{
+				Visualizer->GetInteraction()->HandleElementClick(Host, *Component, Pick.Hit->Element, View, Input);
+				return true;
+			}
+			return false;
+		}
+	}
+
 	auto MakeActorTransformGizmoTargets(const FLevelEditorSelectionSet& Selection) -> FTransformGizmoTargetSet
 	{
 		FTransformGizmoTargetSet Result;
@@ -33,11 +63,34 @@ namespace Durin::LevelEditor
 	{
 		auto* Selection = Host.GetMutableSelectionSet();
 		if (!Selection) return false;
-		if (!Host.IsReadOnly() && Host.GetLevel() && !Selection->GetSelectedActors().empty() && (Input.bDuplicate || Input.bDelete))
+		const auto Visualizer = SelectedElementVisualizer(Host);
+		auto& Gizmo = Client.GetTransformGizmo();
+		if (!Input.PressedKeys.empty() && !Host.IsReadOnly() && !Gizmo.IsDragging())
+		{
+			if (const auto Selected = FindElementVisualizer(Selection->GetSelectedComponent()))
+			{
+				const auto Handled = std::ranges::find_if(Input.PressedKeys, [&](EKey Key) {
+					return Selected->GetInteraction()->HandleInputKey(Host, Key, Input.GetKeyModifiers());
+				});
+				if (Handled != Input.PressedKeys.end())
+				{
+					Input.PressedKeys.erase(Handled);
+					return true;
+				}
+			}
+		}
+		if (Visualizer && Input.bCancel && !Gizmo.IsDragging() && !Host.IsReadOnly())
+		{
+			FScopedTransaction Transaction("Clear Element Selection");
+			Host.GetMutableElementSelection()->Clear();
+			return true;
+		}
+		const bool bDuplicate = Input.bCtrl && std::ranges::contains(Input.PressedKeys, EKey::D);
+		if (!Host.IsReadOnly() && !Gizmo.IsDragging() && Host.GetLevel() && !Selection->GetSelectedActors().empty()
+			&& (bDuplicate || std::ranges::contains(Input.PressedKeys, EKey::Delete)))
 		{
 			std::vector<AActor*> Actors;
 			for (const auto& Actor : Selection->GetSelectedActors()) Actors.push_back(Actor.Get());
-			const bool bDuplicate = Input.bDuplicate;
 			auto* Editor = Host.GetActorEditor();
 			if (!Editor) Host.ReportEditError("Actor editing service is unavailable.");
 			else if (bDuplicate)
@@ -53,23 +106,52 @@ namespace Durin::LevelEditor
 			}
 			else if (Editor->DestroyActors(*Host.GetLevel(), Actors, {Host.IsReadOnly()})) Selection->SetSelectedActors({});
 			else Host.ReportEditError("Actor deletion failed.");
-			Input.bDuplicate = Input.bDelete = false;
+			std::erase(Input.PressedKeys, bDuplicate ? EKey::D : EKey::Delete);
 			return true;
 		}
-		const FTransformGizmoTargetSet Targets = GetGizmoTargets(Host);
-		if (!Client.GetTransformGizmo().Update(Targets, View, Input, Transactions))
+		// An actor pivot can overlap its first control point. Give that initial pick
+		// (and Ctrl multi-selection) priority over starting a gizmo drag.
+		std::optional<FViewportPickResult> Pick;
+		if (Input.bRequestSelection && !Host.IsReadOnly() && !Gizmo.IsDragging() && (!Visualizer || Input.bCtrl || Input.bLeftMouseDoubleClicked))
+		{
+			Pick = Client.PickViewport(Host.GetLevel(), View, Input.MousePosition);
+			if (SelectVisualizerElement(Host, *Pick, View, Input)) return true;
+		}
+		const auto Targets = Visualizer && !Host.IsReadOnly()
+			? Visualizer->GetInteraction()->GetGizmoTargets(Host) : MakeActorTransformGizmoTargets(*Selection);
+		const bool bWasDragging = Gizmo.IsDragging();
+		std::shared_ptr<const IComponentVisualizerInteraction> Interaction;
+		if (Visualizer && !Host.IsReadOnly())
+			Interaction = {Visualizer, Visualizer->GetInteraction()};
+		if (!Gizmo.Update(Targets, View, Input, Transactions, std::move(Interaction), &Host, &Client))
 			Host.ReportEditError("Unable to apply or restore the transform gesture.");
-		if (Client.GetTransformGizmo().IsHovered() || Client.GetTransformGizmo().IsDragging())
+		if (Gizmo.IsHovered() || Gizmo.IsDragging() || (bWasDragging && Input.bCancel))
 		{
 			return true;
 		}
+		if (Visualizer && Input.bFocusSelection && !Input.bWantTextInput && !Host.IsReadOnly())
+		{
+			FVector3 Center(0.0);
+			uint32 Count = 0;
+			for (const auto& Target : Targets.Targets)
+				if (Target && Target->IsValid()) { Center += Target->GetTransform().Translation; ++Count; }
+			if (Count) Client.FocusLocation(Center / static_cast<double>(Count));
+			return true;
+		}
 		if (!Input.bRequestSelection) return false;
-		ApplyResult(Host, Client.PickViewport(Host.GetLevel(), View, Input.MousePosition), Input.bCtrl);
+		if (!Pick)
+		{
+			Pick = Client.PickViewport(Host.GetLevel(), View, Input.MousePosition);
+			if (SelectVisualizerElement(Host, *Pick, View, Input)) return true;
+		}
+		ApplyResult(Host, *Pick, Input.bCtrl);
 		return true;
 	}
 
 	auto DSelectEdMode::GetGizmoTargets(const ILevelEditor& Host) const -> FTransformGizmoTargetSet
 	{
+		if (!Host.IsReadOnly())
+			if (const auto Visualizer = SelectedElementVisualizer(Host)) return Visualizer->GetInteraction()->GetGizmoTargets(Host);
 		const auto* Selection = Host.GetSelectionSet();
 		return Selection ? MakeActorTransformGizmoTargets(*Selection) : FTransformGizmoTargetSet{};
 	}

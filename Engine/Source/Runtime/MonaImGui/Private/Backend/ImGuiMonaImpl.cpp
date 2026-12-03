@@ -885,6 +885,18 @@ namespace Durin::MonaImGui
 	}
 	// clang-format on
 
+	auto GetPressedKeys() -> std::vector<EKey>
+	{
+		std::vector<EKey> Pressed;
+		for (uint16 Index = 1; Index <= static_cast<uint16>(EKey::KeypadEnter); ++Index)
+		{
+			const auto Key = static_cast<EKey>(Index);
+			const auto Mapped = ConvertKeyToImGuiType(Key);
+			if (Mapped != ImGuiKey_None && ImGui::IsKeyPressed(Mapped, false)) Pressed.push_back(Key);
+		}
+		return Pressed;
+	}
+
 	static auto ConvertMouseButtonToImGuiType(EMouseButton Button) -> int32
 	{
 		switch (Button)

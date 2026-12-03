@@ -219,7 +219,8 @@ TEST(FViewportPickingContractTests, SelectModeDuplicateAndDeleteUseStructuralHis
 	Durin::LevelEditor::FEditorModeTools Manager;
 	ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
 	Durin::LevelEditor::FLevelEditorViewportInput Input;
-	Input.bDuplicate = true;
+	Input.bCtrl = true;
+	Input.PressedKeys = {Durin::EKey::D};
 	ASSERT_TRUE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, Transactions));
 	auto* Copy = Context.GetPrimarySelectedActor();
 	ASSERT_NE(Copy, nullptr);
@@ -230,7 +231,7 @@ TEST(FViewportPickingContractTests, SelectModeDuplicateAndDeleteUseStructuralHis
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_TRUE(Fixture.Level->ContainsActor(Copy));
 	Context.GetMutableSelectionSet().SelectActor(Copy);
-	Input.bDelete = true;
+	Input.PressedKeys = {Durin::EKey::Delete};
 	ASSERT_TRUE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, Transactions));
 	EXPECT_FALSE(Fixture.Level->ContainsActor(Copy));
 	EXPECT_TRUE(Context.GetSelectedActors().empty());

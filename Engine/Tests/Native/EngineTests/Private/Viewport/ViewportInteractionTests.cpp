@@ -1221,6 +1221,80 @@ TEST(FTransformGizmoTests, CenterScaleTakesPriorityOverAxisHandles)
 	ExpectVectorNear(Probe.Objects[0]->GetTransform().Scale3D, {1.5, 1.5, 1.5}, 0.001);
 }
 
+TEST(FTransformGizmoTests, VisualizerConsumesOrAdjustsEachSnappedViewportDeltaOnce)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	InitializeDObjectSystem();
+	FGizmoGestureProbe Probe;
+	ASSERT_TRUE(Probe.Initialize(1));
+	Tests::FTestEditorTransactorOwner History;
+	const auto Before = Probe.Objects.front()->GetTransform().Translation;
+	const auto After = Before + FVector3(0.0, 2.0, 0.0);
+	struct FInteraction final : IComponentVisualizerInteraction
+	{
+		void HandleElementClick(ILevelEditor&, DActorComponent&, const FEditorSubElementSelection&,
+			const FSceneView&, const FLevelEditorViewportInput&) const override {}
+		FTransformGizmoTargetSet GetGizmoTargets(const ILevelEditor&) const override { return {}; }
+		bool TrackingStarted(ILevelEditor&, const FViewportClient&, const FTransformGizmoTargetSet&, const FTransform&, bool) const override
+		{
+			EXPECT_NE(GUndo, nullptr);
+			return false;
+		}
+		bool HandleInputDelta(const FViewportClient& Client, FViewportTransformDelta& Delta) const override { return Apply(Client, Delta); }
+		void TrackingStopped(const FViewportClient&, EVisualizerTrackingEnd End) const override
+		{
+			EXPECT_EQ(GUndo, nullptr);
+			EXPECT_EQ(End, EVisualizerTrackingEnd::Committed);
+			++Stops;
+		}
+		std::function<bool(const FViewportClient&, FViewportTransformDelta&)> Apply;
+		mutable int Stops = 0;
+	};
+	FLevelEditorContext Context;
+	Tests::FLevelEditorModeTestHost Host(Context, NewObject<DAssetEditorSubsystem>());
+	Probe.Gizmo.GetSnapSettings().bEnabled = true;
+	Probe.Gizmo.GetSnapSettings().Translation = 0.01f;
+	auto Interaction = std::make_shared<FInteraction>();
+	ASSERT_TRUE(Probe.Gizmo.Update(Probe.Targets, Probe.View, Probe.Input, History.Get(), Interaction, &Host, &Probe.Client));
+	ASSERT_TRUE(Probe.Gizmo.IsDragging());
+	Probe.Input.bLeftMousePressed = false;
+	const auto PressPosition = Probe.Input.MousePosition;
+	Probe.Input.MousePosition += Probe.Motion;
+	int TransformEvents = 0;
+	Probe.Gizmo.GetActiveTarget()->OnTransformChanged.AddLambda([&](DTransformProxy*, FTransform) { ++TransformEvents; });
+	FVector3 FirstStep{};
+	int DeltaCalls = 0;
+	Interaction->Apply = [&](const FViewportClient& Client, FViewportTransformDelta& Delta) {
+		EXPECT_EQ(&Client, &Probe.Client);
+		FirstStep = Delta.Translation;
+		EXPECT_GT(Math::Length(FirstStep), 0.0);
+		++DeltaCalls;
+		return true;
+	};
+	ASSERT_TRUE(Probe.Gizmo.Update(Probe.Targets, Probe.View, Probe.Input, History.Get()));
+	ASSERT_TRUE(Probe.Gizmo.Update(Probe.Targets, Probe.View, Probe.Input, History.Get()));
+	EXPECT_EQ(DeltaCalls, 1);
+	EXPECT_EQ(TransformEvents, 0);
+	Interaction->Apply = [&](const FViewportClient& Client, FViewportTransformDelta& Delta) {
+		EXPECT_EQ(&Client, &Probe.Client);
+		ExpectVectorNear(Delta.Translation, -FirstStep);
+		Delta.Translation = After - Before;
+		return false;
+	};
+	Probe.Input.MousePosition = PressPosition;
+	ASSERT_TRUE(Probe.Gizmo.Update(Probe.Targets, Probe.View, Probe.Input, History.Get()));
+	EXPECT_EQ(TransformEvents, 1);
+	Probe.Release(History.Get());
+	EXPECT_EQ(Interaction->Stops, 1);
+	ExpectVectorNear(Probe.Objects.front()->GetTransform().Translation, After);
+	ASSERT_EQ(History->GetQueueLength(), 1u);
+	ASSERT_TRUE(History->Undo());
+	ExpectVectorNear(Probe.Objects.front()->GetTransform().Translation, Before);
+	ASSERT_TRUE(History->Redo());
+	ExpectVectorNear(Probe.Objects.front()->GetTransform().Translation, After);
+}
+
 TEST(FTransformGizmoTests, ReleaseRecordsOneProxyChangeForTheSelection)
 {
 	using namespace Durin;

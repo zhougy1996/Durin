@@ -3,10 +3,13 @@
 #include "CoreMinimal.h"
 
 #include "LevelEditorAPI.h"
+#include "Input/InputCoreTypes.h"
+#include "Math/MathFwd.h"
 #include "DObject/WeakObjectPtr.h"
 #include "PropertyEditor/PropertyView.h"
 #include "SceneView.h"
 #include "LevelEditorSelection.h"
+#include "Viewport/ViewportTransformDelta.h"
 
 namespace Durin
 {
@@ -15,6 +18,7 @@ namespace Durin
 	class DClass;
 	class DLevel;
 	class DObject;
+	class FViewportClient;
 }
 
 namespace Durin::LevelEditor
@@ -135,11 +139,38 @@ namespace Durin::LevelEditor
 		std::vector<FEditorVisualizationPrimitive> Primitives;
 	};
 
+	class ILevelEditor;
+	struct FTransformGizmoTargetSet;
+	struct FLevelEditorViewportInput;
+
+	enum class EVisualizerTrackingEnd : uint8 { Committed, CanceledWithReplay, CanceledWithoutReplay };
+
+	// Optional editing behavior for picked component elements. Selection belongs to the editor.
+	class IComponentVisualizerInteraction
+	{
+	public:
+		virtual ~IComponentVisualizerInteraction() = default;
+		virtual auto HandleElementClick(ILevelEditor& Editor, DActorComponent& Component,
+			const FEditorSubElementSelection& Element, const FSceneView& View, const FLevelEditorViewportInput& Input) const -> void = 0;
+		virtual auto GetGizmoTargets(const ILevelEditor& Editor) const -> FTransformGizmoTargetSet = 0;
+		// Return true when the component owns the key, including edits disallowed by its selection rules.
+		virtual auto HandleInputKey(ILevelEditor&, EKey, EKeyModFlags) const -> bool { return false; }
+		// Returning true takes ownership of all writes until TrackingStopped.
+		virtual bool TrackingStarted(ILevelEditor&, const FViewportClient&, const FTransformGizmoTargetSet&,
+			const FTransform& Initial, bool bAlt) const { return false; }
+		virtual bool MatchesTrackingSelection(const FViewportClient&, const FTransformGizmoTargetSet&) const { return true; }
+		// Consume this step, or adjust it and return false for the default gizmo write.
+		virtual bool HandleInputDelta(const FViewportClient&, FViewportTransformDelta& Delta) const { return false; }
+		virtual void TrackingStopped(const FViewportClient&, EVisualizerTrackingEnd) const {}
+	};
+
 	// Defines a component-specific producer of editor viewport overlays.
 	class IComponentEditorVisualizer
 	{
 	public:
 		virtual ~IComponentEditorVisualizer() = default;
+		virtual auto IsElementValid(const DActorComponent&, const FEditorSubElementSelection& Element) const -> bool { return Element.IsValid(); }
+		virtual auto GetInteraction() const -> const IComponentVisualizerInteraction* { return nullptr; }
 		virtual auto DrawVisualization(DActorComponent* Component, const FEditorVisualizationContext& Context, FEditorVisualizationCollector& Collector) const -> void = 0;
 	};
 

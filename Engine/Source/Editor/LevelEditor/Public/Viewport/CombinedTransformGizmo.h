@@ -12,6 +12,7 @@
 
 namespace Durin
 {
+	class FViewportClient;
 	class DTransactor;
 	class DTransformGizmoStateTarget;
 	class DTransformProxy;
@@ -19,6 +20,9 @@ namespace Durin
 
 namespace Durin::LevelEditor
 {
+	class IComponentVisualizerInteraction;
+	class ILevelEditor;
+
 	// Selects translation, rotation, or scale manipulation.
 	enum class ETransformGizmoMode : uint8 { Translate, Rotate, Scale };
 	// Selects the basis used by translation and rotation handles.
@@ -55,7 +59,8 @@ namespace Durin
 		LEVELEDITOR_API void Shutdown() override;
 		LEVELEDITOR_API void SetActiveTarget(DTransformProxy* Target, DTransactor* Transactions = nullptr);
 		LEVELEDITOR_API bool Update(const FSceneView& View, const LevelEditor::FLevelEditorViewportInput& Input);
-		LEVELEDITOR_API auto Update(const LevelEditor::FTransformGizmoTargetSet& Targets, const FSceneView& View, const LevelEditor::FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool;
+		LEVELEDITOR_API auto Update(const LevelEditor::FTransformGizmoTargetSet& Targets, const FSceneView& View, const LevelEditor::FLevelEditorViewportInput& Input, DTransactor* Transactions,
+			std::shared_ptr<const LevelEditor::IComponentVisualizerInteraction> Interaction = {}, LevelEditor::ILevelEditor* Editor = nullptr, const FViewportClient* Viewport = nullptr) -> bool;
 		LEVELEDITOR_API auto AppendOverlayPrimitives(FSceneView& View) const -> void override;
 		// Returns false if committing the edit failed. Cancellation may defer releasing the drag.
 		LEVELEDITOR_API bool EndDrag(const LevelEditor::FTransformGizmoTargetSet& Targets);
@@ -76,7 +81,8 @@ namespace Durin
 
 	private:
 		auto RebuildState(const LevelEditor::FTransformGizmoTargetSet& Targets, const FSceneView& View, DTransactor* Transactions) -> bool;
-		auto BeginDrag(const LevelEditor::FTransformGizmoTargetSet& Targets, const FSceneView& View, const LevelEditor::FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool;
+		auto BeginDrag(const LevelEditor::FTransformGizmoTargetSet& Targets, const FSceneView& View, const LevelEditor::FLevelEditorViewportInput& Input, DTransactor* Transactions,
+			std::shared_ptr<const LevelEditor::IComponentVisualizerInteraction> Interaction, LevelEditor::ILevelEditor* Editor, const FViewportClient* Viewport) -> bool;
 		bool CanContinueDrag(const LevelEditor::FTransformGizmoTargetSet& Targets, DTransactor* Transactions);
 		auto ClearDrag() -> void;
 
@@ -91,5 +97,7 @@ namespace Durin
 		TStrongObjectPtr<DTransformGizmoStateTarget> StateTarget;
 		TWeakObjectPtr<DTransactor> Transactor;
 		bool bUpdating = false;
+		FTransform DragStartFrame;
+		FTransform PreviousHandleFrame;
 	};
 }

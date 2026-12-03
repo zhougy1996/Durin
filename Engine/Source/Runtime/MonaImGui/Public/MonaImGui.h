@@ -15,6 +15,7 @@ namespace Durin
 {
 	class FRHITexture;
 	class MWindow;
+	enum class EKey : uint16;
 
 	namespace MonaImGui
 	{
@@ -23,6 +24,7 @@ namespace Durin
 		// Safe before initialization. Call before Mona and rendering services stop.
 		MONAIMGUI_API auto Shutdown() -> void;
 
+		MONAIMGUI_API auto GetPressedKeys() -> std::vector<EKey>;
 		MONAIMGUI_API auto DrawTexture(const FRHITexture* Texture, const FVector2f& Size) -> void;
 		MONAIMGUI_API auto BindMainViewportToWindow(const std::shared_ptr<MWindow>& Window) -> void;
 		// Returns the medium-weight Latin UI font, or the default font when the

@@ -562,6 +562,7 @@ namespace Durin::LevelEditor
 		Input.bAlt = IO.KeyAlt;
 		Input.bShift = IO.KeyShift;
 		Input.bCtrl = IO.KeyCtrl;
+		Input.bSuper = IO.KeySuper;
 		Input.bLeftMouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Left);
 		Input.bMiddleMouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Middle);
 		Input.bRightMouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Right);
@@ -585,9 +586,7 @@ namespace Durin::LevelEditor
 			if (ImGui::IsKeyPressed(ImGuiKey_E, false)) Gizmo.SetMode(ETransformGizmoMode::Rotate);
 			if (ImGui::IsKeyPressed(ImGuiKey_R, false)) Gizmo.SetMode(ETransformGizmoMode::Scale);
 		}
-		Input.bDelete = bGizmoShortcutAllowed && ImGui::IsKeyPressed(ImGuiKey_Delete, false);
-		Input.bDuplicate = bGizmoShortcutAllowed && Input.bCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false);
-		Input.bAppend = bGizmoShortcutAllowed && ImGui::IsKeyPressed(ImGuiKey_Insert, false);
+		if (bGizmoShortcutAllowed) Input.PressedKeys = MonaImGui::GetPressedKeys();
 		const ImVec2 ViewportMin = ImGui::GetItemRectMin();
 		const ImVec2 ViewportMax = ImGui::GetItemRectMax();
 		const ImVec2 MousePosition = ImGui::GetMousePos();
@@ -598,7 +597,9 @@ namespace Durin::LevelEditor
 		const bool bPopupOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
 		if (bToolbarHovered || bPopupOpen) Input.bLeftMousePressed = false;
 		DTransactor* Transactions = Context.EditorHost != nullptr ? Context.EditorHost->GetTransactor() : nullptr;
-		ViewportClient->Update(Context.GetLevel(), Context.GetPrimarySelectedActor(), Input);
+		// Let the handle claim an Alt press before camera navigation starts orbiting.
+		const bool bRouteAltPress = Input.bAlt && Input.bLeftMousePressed;
+		if (!bRouteAltPress) ViewportClient->Update(Context.GetLevel(), Context.GetPrimarySelectedActor(), Input);
 		if (Input.bFocusSelection && !Input.bWantTextInput
 			&& Context.GetPrimarySelectedActor() != nullptr && SceneViewport)
 			SceneViewport->RequestHistoryReset();
@@ -614,6 +615,7 @@ namespace Durin::LevelEditor
 		Input.bRequestSelection = Input.bHovered && Input.bLeftMousePressed && !Input.bAlt && !Input.bWantTextInput && !bToolbarHovered && !bPopupOpen;
 		if (Input.bRequestSelection) ImGui::SetWindowFocus();
 		EditModeManager.Tick(LevelEditor, *ViewportClient, SceneView, Input, Transactions);
+		if (bRouteAltPress) ViewportClient->Update(Context.GetLevel(), Context.GetPrimarySelectedActor(), Input);
 		if (ViewportClient->GetTransformGizmo().IsDragging())
 		{
 			Input.bLeftMousePressed = false;

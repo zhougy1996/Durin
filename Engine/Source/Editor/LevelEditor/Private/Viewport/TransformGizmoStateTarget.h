@@ -5,6 +5,7 @@
 #include "LevelEditorAPI.h"
 #include "Viewport/TransformGizmoTransactionProvider.h"
 #include "Viewport/TransformProxy.h"
+#include "LevelEditorCustomizations.h"
 #include "TransformGizmoStateTarget.gen.h"
 
 namespace Durin
@@ -17,7 +18,7 @@ namespace Durin
 	public:
 		explicit DTransformGizmoStateTarget(const FObjectInitializer& Initializer) : Super(Initializer) {}
 		LEVELEDITOR_API void Initialize(DTransformProxy* InProxy, FTransformGizmoTransactionProvider InTransactionProvider, std::string_view InAction);
-		LEVELEDITOR_API bool BeginUpdate();
+		LEVELEDITOR_API bool BeginUpdate(const std::function<bool()>& StartTracking = {});
 		LEVELEDITOR_API bool EndUpdate();
 		LEVELEDITOR_API void CancelUpdate();
 		LEVELEDITOR_API bool CanContinueWith(const DTransactor* Transactions) const;
@@ -25,6 +26,10 @@ namespace Durin
 		bool IsCancelPending() const { return bCancelPending; }
 
 	private:
+		friend class DCombinedTransformGizmo;
+		std::shared_ptr<const LevelEditor::IComponentVisualizerInteraction> Interaction;
+		const FViewportClient* Viewport = nullptr;
+		bool bDirectEdit = false;
 		bool CanContinue() const;
 		bool OwnsEditState() const;
 		void EndProxySequence();

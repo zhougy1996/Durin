@@ -11,7 +11,9 @@ durin_add_native_test(SplineTests
 		Private/SplineMeshComponentTests.cpp
 		Private/SplineMeshDeformerTests.cpp
 	PRIVATE_SOURCES
+		${_durin_level_editor_private}/Customizations/SplineComponentVisualizer.cpp
 		${_durin_level_editor_private}/Customizations/SplineEditorCustomizations.cpp
+		${_durin_level_editor_private}/Customizations/SplineEditorOperations.cpp
 		${_durin_level_editor_private}/Customizations/LevelEditorCustomizations.cpp
 		${_durin_level_editor_private}/Viewport/ViewportCameraTransform.cpp
 		${_durin_level_editor_private}/Viewport/LevelEditorViewportClient.cpp

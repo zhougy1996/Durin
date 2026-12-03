@@ -60,7 +60,8 @@ namespace Durin
 		return std::isfinite(HandleFrame.WorldScale) && HandleFrame.WorldScale > 0.0f;
 	}
 
-	auto DCombinedTransformGizmo::BeginDrag(const FTransformGizmoTargetSet& Targets, const FSceneView& View, const FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool
+	auto DCombinedTransformGizmo::BeginDrag(const FTransformGizmoTargetSet& Targets, const FSceneView& View, const FLevelEditorViewportInput& Input, DTransactor* Transactions,
+		std::shared_ptr<const IComponentVisualizerInteraction> Interaction, ILevelEditor* Editor, const FViewportClient* Viewport) -> bool
 	{
 		if (!HoveredHandle || !HoveredHandle->BeginDrag(View, Input.MousePosition)) return false;
 		StateTarget = NewObject<DTransformGizmoStateTarget>();
@@ -68,6 +69,7 @@ namespace Durin
 		TStrongObjectPtr<DTransformProxy> Replacement;
 		if (!InvokeTransformGizmoCallback("binding capture", [&] {
 			auto* Proxy = GetActiveTarget();
+			PreviousHandleFrame = DragStartFrame = Proxy->GetTransform();
 			if (Proxy->MatchesTargetTransforms() || StateTarget->IsCancelPending()) return;
 			const auto Frame = Proxy->GetTransform();
 			Replacement = NewObject<DTransformProxy>();
@@ -76,7 +78,13 @@ namespace Durin
 		if (Replacement) Replacement->Activate(ActiveTarget);
 		const char* Action = Mode == ETransformGizmoMode::Translate ? "Translate" : Mode == ETransformGizmoMode::Rotate ? "Rotate" : "Scale";
 		StateTarget->Initialize(GetActiveTarget(), FTransformGizmoTransactionProvider(Transactions), Action);
-		return StateTarget->BeginUpdate();
+		return StateTarget->BeginUpdate([&] {
+			if (!Interaction) return false;
+			const bool bDirect = Interaction->TrackingStarted(*Editor, *Viewport, Targets, DragStartFrame, Input.bAlt);
+			StateTarget->Interaction = std::move(Interaction);
+			StateTarget->Viewport = Viewport;
+			return bDirect;
+		}) && (!Input.bAlt || StateTarget->bDirectEdit);
 	}
 
 	void DCombinedTransformGizmo::Setup()
@@ -134,6 +142,13 @@ namespace Durin
 
 	auto DCombinedTransformGizmo::ClearDrag() -> void
 	{
+		// A component gesture can change both the selection and its authored frame.
+		if (StateTarget && StateTarget->bDirectEdit)
+		{
+			ActiveTarget.reset();
+			HoveredHandle = nullptr;
+			HandleFrame.WorldScale = 0.0f;
+		}
 		StateTarget.Reset();
 		ActiveHandle = nullptr;
 	}
@@ -149,7 +164,7 @@ namespace Durin
 		if (!Proxy || !StateTarget->CanContinueWith(Transactions)) return false;
 		bool bMatches = false;
 		const TGuardValue Guard(bUpdating, true);
-		return InvokeTransformGizmoCallback("selection validation", [&] { bMatches = Proxy->MatchesSelection(Targets); })
+		return InvokeTransformGizmoCallback("selection validation", [&] { bMatches = StateTarget->bDirectEdit ? StateTarget->Interaction->MatchesTrackingSelection(*StateTarget->Viewport, Targets) : Proxy->MatchesSelection(Targets); })
 			&& bMatches && StateTarget->CanContinueWith(Transactions);
 	}
 
@@ -183,9 +198,11 @@ namespace Durin
 		if (!StateTarget->IsCancelPending()) ClearDrag();
 	}
 
-	auto DCombinedTransformGizmo::Update(const FTransformGizmoTargetSet& Targets, const FSceneView& View, const FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool
+	auto DCombinedTransformGizmo::Update(const FTransformGizmoTargetSet& Targets, const FSceneView& View, const FLevelEditorViewportInput& Input, DTransactor* Transactions,
+		std::shared_ptr<const IComponentVisualizerInteraction> Interaction, ILevelEditor* Editor, const FViewportClient* Viewport) -> bool
 	{
 		if (bUpdating) return true;
+		if (Interaction && (!Editor || !Viewport)) return false;
 		bool bReady = false;
 		const auto RefreshSelection = [&] {
 			return InvokeTransformGizmoCallback("selection refresh", [&] { bReady = RebuildState(Targets, View, Transactions); });
@@ -206,9 +223,22 @@ namespace Durin
 					auto Snap = SnapSettings;
 					Snap.bEnabled |= Input.bCtrl;
 					auto* Proxy = GetActiveTarget();
-					if (const auto Frame = ActiveHandle->Drag(View, Input.MousePosition, Proxy->InitialFrame, Snap))
-						bSucceeded = InvokeTransformGizmoCallback("set transform", [&] { Proxy->SetTransform(*Frame); })
-							&& CanContinueDrag(Targets, Transactions);
+					const auto& Initial = StateTarget->bDirectEdit ? DragStartFrame : Proxy->InitialFrame;
+					if (const auto Frame = ActiveHandle->Drag(View, Input.MousePosition, Initial, Snap))
+						bSucceeded = InvokeTransformGizmoCallback("set transform", [&] {
+							if (!StateTarget->Interaction)
+							{
+								if (StateTarget->CanContinueWith(Transactions)) Proxy->SetTransform(*Frame);
+								return;
+							}
+							auto Delta = FViewportTransformDelta::Between(PreviousHandleFrame, *Frame);
+							PreviousHandleFrame = *Frame;
+							if (Delta.IsIdentity()) return;
+							if (StateTarget->Interaction->HandleInputDelta(*StateTarget->Viewport, Delta)) return;
+							if (StateTarget->bDirectEdit) throw std::logic_error("The tracking visualizer declined its drag frame.");
+							if (!Delta.IsIdentity() && StateTarget->CanContinueWith(Transactions))
+								Proxy->SetTransform(Delta.ApplyTo(Proxy->GetTransform()));
+						}) && (StateTarget->bDirectEdit ? StateTarget->CanContinueWith(Transactions) : CanContinueDrag(Targets, Transactions));
 				}
 				if (!bSucceeded) { CancelUpdate(); return false; }
 				return true;
@@ -228,9 +258,11 @@ namespace Durin
 		}
 		HoveredHandle = Input.bHovered ? static_cast<FTransformHandleBehavior*>(HitTestInputBehaviors(View, Input.MousePosition)) : nullptr;
 		if (!Input.bLeftMousePressed || HoveredHandle == nullptr) return true;
+		if (Input.bAlt && (!Targets.bSupportsAltTranslation || Mode != ETransformGizmoMode::Translate || !Transactions || !Interaction))
+			return true;
 		{
 			const TGuardValue Guard(bUpdating, true);
-			if (BeginDrag(Targets, View, Input, Transactions)) return true;
+			if (BeginDrag(Targets, View, Input, Transactions, std::move(Interaction), Editor, Viewport)) return true;
 		}
 		CancelUpdate();
 		return false;
@@ -241,8 +273,9 @@ namespace Durin
 		auto* Proxy = GetActiveTarget();
 		if (!Proxy || HandleFrame.WorldScale <= 0.0f) return;
 		auto Display = HandleFrame;
-		Display.Pivot = Proxy->GetTransform().Translation;
-		if (GetEffectiveSpace() == ETransformGizmoSpace::Local) Display.Basis = Proxy->GetTransform().Rotation;
+		const auto Frame = StateTarget && StateTarget->bDirectEdit ? PreviousHandleFrame : Proxy->GetTransform();
+		Display.Pivot = Frame.Translation;
+		if (GetEffectiveSpace() == ETransformGizmoSpace::Local) Display.Basis = Frame.Rotation;
 		for (const auto& Behavior : GetInputBehaviors())
 		{
 			const auto* Handle = static_cast<const FTransformHandleBehavior*>(Behavior.get());

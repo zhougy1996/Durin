@@ -580,7 +580,7 @@ namespace
 		EXPECT_TRUE(Level->GetPackage()->IsDirty());
 	}
 
-	TEST_F(FLevelMapLifecycleTests, SplineModeUsesTheOpenEditorsSelectionAndGizmoTargets)
+	TEST_F(FLevelMapLifecycleTests, SelectModeUsesTheOpenEditorsSplineSelectionAndGizmoTargets)
 	{
 		using namespace Durin::LevelEditor;
 		auto Editor = Module->FindLevelEditor(*Editors);
@@ -594,13 +594,13 @@ namespace
 		Selection->SelectActor(Actor);
 		Selection->SelectComponent(Spline);
 		auto& Modes = GLevelEditorModeTools(*Host);
-		ASSERT_TRUE(Editor->ActivateViewportEditMode("Spline"));
-		const auto* Elements = Editor->GetElementSelection();
-		ASSERT_NE(Elements, nullptr);
-		EXPECT_EQ(Elements->GetPrimary(), (FEditorSubElementSelection{EEditorSubElementKind::Point, 0}));
-		EXPECT_EQ(Modes.GetActiveMode()->GetGizmoTargets(*Editor).Targets.size(), 1u);
+		ASSERT_FALSE(Editor->ActivateViewportEditMode("Spline"));
 		ASSERT_TRUE(Modes.Activate("Select", *Editor));
-		EXPECT_TRUE(Elements->GetElements().empty());
+		auto* Elements = Editor->GetMutableElementSelection();
+		ASSERT_NE(Elements, nullptr);
+		Elements->Select(Spline, {EEditorSubElementKind::Point, 0});
+		EXPECT_EQ(Modes.GetActiveMode()->GetGizmoTargets(*Editor).Targets.size(), 1u);
+		EXPECT_EQ(Modes.GetActiveModeId(), "Select");
 	}
 
 	TEST_F(FLevelMapLifecycleTests, CloseLevelCancellationKeepsTheWorldAndDiscardKeepsTheWindow)

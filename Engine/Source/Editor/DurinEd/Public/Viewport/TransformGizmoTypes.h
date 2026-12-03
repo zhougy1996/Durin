@@ -104,6 +104,7 @@ namespace Durin::LevelEditor
 	{
 		std::vector<std::shared_ptr<const FTransformComponentBinding>> Targets;
 		std::string CollectionLabel = "Targets";
+		bool bSupportsAltTranslation = false;
 		// Applies the writes for one gizmo frame together when the selection supports it.
 		FComponentTransformBatchSetter SetTransforms = nullptr;
 		auto IsEmpty() const -> bool { return Targets.empty(); }

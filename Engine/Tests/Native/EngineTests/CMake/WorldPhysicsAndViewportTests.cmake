@@ -116,8 +116,9 @@ set(_durin_viewport_private_sources
 	${_durin_level_editor_private}/Customizations/StaticMeshMaterialSlotDetails.cpp
 	${_durin_level_editor_private}/Customizations/DirectionalLightEditorCustomizations.cpp
 	${_durin_level_editor_private}/Customizations/PlayerStartEditorCustomizations.cpp
-	${_durin_level_editor_private}/Customizations/LevelEditorCustomizations.cpp
+	${_durin_level_editor_private}/Customizations/SplineComponentVisualizer.cpp
 	${_durin_level_editor_private}/Customizations/SplineEditorCustomizations.cpp
+	${_durin_level_editor_private}/Customizations/SplineEditorOperations.cpp
 	${_durin_level_editor_private}/Customizations/VolumetricCloudDetails.cpp
 	${_durin_level_editor_private}/Settings/LevelViewportState.cpp
 	${_durin_level_editor_private}/Customizations/ComponentElementSelection.cpp

@@ -404,7 +404,7 @@ namespace Durin::LevelEditor
 		}
 
 		if (Input.bRightMousePressed && Input.bHovered) bRightMouseNavigation = true;
-		if (Input.bLeftMousePressed && Input.bHovered && Input.bAlt) bOrbitNavigation = true;
+		if (Input.bLeftMousePressed && Input.bHovered && Input.bAlt && !TransformGizmo->IsDragging()) bOrbitNavigation = true;
 		if (Input.bMiddleMousePressed && Input.bHovered) bPanNavigation = true;
 		if (!Input.bRightMouseDown) bRightMouseNavigation = false;
 		bFlyNavigation = bRightMouseNavigation && !Input.bAlt;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Input/InputCoreTypes.h"
 
 namespace Durin::LevelEditor
 {
@@ -16,6 +17,7 @@ namespace Durin::LevelEditor
 		bool bAlt = false;
 		bool bShift = false;
 		bool bCtrl = false;
+		bool bSuper = false;
 		bool bLeftMouseDown = false;
 		bool bMiddleMouseDown = false;
 		bool bRightMouseDown = false;
@@ -32,10 +34,18 @@ namespace Durin::LevelEditor
 		bool bFocusSelection = false;
 		bool bRequestSelection = false;
 		bool bCancel = false;
-		bool bDelete = false;
-		bool bDuplicate = false;
-		bool bAppend = false;
+		std::vector<EKey> PressedKeys;
 		FVector2f MousePosition{0.0f};
 		FVector2f ViewportSize{0.0f};
+
+		auto GetKeyModifiers() const -> EKeyModFlags
+		{
+			EKeyModFlags Mods = EKeyModFlags::None;
+			if (bCtrl) Mods |= EKeyModFlags::Control;
+			if (bShift) Mods |= EKeyModFlags::Shift;
+			if (bAlt) Mods |= EKeyModFlags::Alt;
+			if (bSuper) Mods |= EKeyModFlags::Super;
+			return Mods;
+		}
 	};
 }
