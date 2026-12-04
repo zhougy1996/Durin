@@ -25,13 +25,6 @@ namespace Durin
 	enum class EMapChangeType : uint8;
 }
 
-namespace Durin
-{
-	enum class EPlayStartLocation : uint8;
-	enum class EPlayDestination : uint8;
-
-}
-
 namespace Durin::LevelEditor
 {
 	class ILevelEditorPanel;
@@ -147,8 +140,6 @@ namespace Durin::LevelEditor
 		auto CancelStaleRequest() -> void;
 		auto CompletePendingTransition() -> bool;
 		auto SetError(std::string Message) -> void;
-		auto StartPlay(EPlayStartLocation StartLocation, EPlayDestination Destination) -> void;
-		auto ApplyPlayChanges(bool bSelectedOnly) -> void;
 		auto BuildDefaultLayout(uint32 DockSpaceId, float DockSpaceWidth, float DockSpaceHeight) -> void;
 
 		TWeakObjectPtr<DEditorEngine> EditorOwner;

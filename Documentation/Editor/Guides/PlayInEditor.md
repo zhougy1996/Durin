@@ -3,8 +3,10 @@
 The Level Editor can run the current in-memory level without modifying its asset.
 Use the **Play** menu or these shortcuts:
 
-- `F5`: start or stop Play
-- `Ctrl+F5`: play from the level start in a separate window
+- `F5`: start Play with the toolbar's selected start location, destination, and
+  physics setting, or stop the active session
+- `Ctrl+F5`: start from the level start in a separate window for this session,
+  or stop the active session
 - `F6`: pause or resume
 - `F7`: advance one frame while paused
 

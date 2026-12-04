@@ -14,6 +14,7 @@
 #include "Engine/World.h"
 #include "Workspace/LevelEditorContext.h"
 #include "Workspace/LevelEditorWorkspace.h"
+#include "Math/Operations.h"
 #include "Math/Vector.h"
 #include "Client/SceneViewport.h"
 #include "Application/MonaApplication.h"
@@ -21,6 +22,7 @@
 #include "SceneViewProjection.h"
 #include "Viewport/LevelEditorViewportClient.h"
 #include "Viewport/CameraPreviewViewportClient.h"
+#include "Viewport/ViewportCameraTransform.h"
 #include "Viewport/ViewportPresentation.h"
 #include "Widgets/MViewport.h"
 #include "Widgets/MWindow.h"
@@ -41,13 +43,15 @@ namespace Durin::LevelEditor
 
 	} // namespace
 
-	FSceneViewportPanel::FSceneViewportPanel(ILevelEditor& InLevelEditor, DEditorEngine& Editor, FViewportPlayControls InPlayControls)
+	FSceneViewportPanel::FSceneViewportPanel(ILevelEditor& InLevelEditor, FLevelEditorContext& Context, std::function<bool()> FinishEdits)
 		: LevelEditor(InLevelEditor)
-		, EditorOwner(&Editor)
-		, EditModeManager(GLevelEditorModeTools(Editor))
-		, PlayControls(std::move(InPlayControls))
-		, PreferredPlayStartLocation(EPlayStartLocation::LevelStart)
-		, PreferredPlayDestination(EPlayDestination::EmbeddedViewport)
+		, EditorOwner(Context.EditorHost)
+		, EditModeManager(GLevelEditorModeTools(*Context.EditorHost))
+		, PlayCommands(*Context.EditorHost,
+			[this, &Context, FinishEdits = std::move(FinishEdits)](FPlayRequest& Request) {
+				return PreparePlayRequest(Context, FinishEdits, Request);
+			},
+			[&Context](std::string Error) { Context.SetError(std::move(Error)); })
 	{
 		ViewportClient = std::make_unique<FLevelEditorViewportClient>();
 		ViewportToolbar = std::make_unique<FViewportToolbar>();
@@ -79,6 +83,27 @@ namespace Durin::LevelEditor
 		};
 		ViewportActions.FocusActor = [this](AActor* Actor) { FocusActor(Actor); };
 		RegisterViewportConsoleCommands();
+	}
+
+	auto FSceneViewportPanel::PreparePlayRequest(
+		FLevelEditorContext& Context, const std::function<bool()>& FinishEdits, FPlayRequest& Request) const -> bool
+	{
+		if (!Context.GetLevel() || (FinishEdits && !FinishEdits())) return false;
+		Request.SourceLevel = Context.GetLevel();
+		if (Request.StartLocation != EPlayStartLocation::EditorCamera) return true;
+
+		FLevelViewportCameraState Camera;
+		if (!CaptureCameraState(Request.SourceLevel, Camera))
+		{
+			Context.SetError("The editor camera is unavailable.");
+			return false;
+		}
+		Request.CameraLocation = Camera.Location;
+		const FReal Pitch = Math::DegreesToRadians(Camera.Pitch);
+		const FReal Yaw = Math::DegreesToRadians(Camera.Yaw);
+		const FVector3 Forward(std::cos(Pitch) * std::cos(Yaw), std::cos(Pitch) * std::sin(Yaw), std::sin(Pitch));
+		Request.CameraTarget = Request.CameraLocation + Forward;
+		return true;
 	}
 
 	auto FSceneViewportPanel::RequestRenderStatisticsSnapshot() const
@@ -228,12 +253,6 @@ namespace Durin::LevelEditor
 		}
 		ViewportClient->SetSelectedActors(Context.GetSelectedActors(), Context.GetPrimarySelectedActor());
 		ViewportClient->SetSelectedComponent(Context.GetSelectedComponent(), Context.ElementSelection.GetElements());
-	}
-
-	auto FSceneViewportPanel::SetPreferredPlayMode(EPlayStartLocation StartLocation, EPlayDestination Destination) -> void
-	{
-		PreferredPlayStartLocation = StartLocation;
-		PreferredPlayDestination = Destination;
 	}
 
 	auto FSceneViewportPanel::GetTransformGizmo() -> DCombinedTransformGizmo*
@@ -451,7 +470,7 @@ namespace Durin::LevelEditor
 				}
 				ViewportToolbar->Draw(
 					Context, LevelEditor, ViewportClient.get(), RenderSettingsClient, &EditModeManager,
-					PlayControls, PreferredPlayStartLocation, PreferredPlayDestination, ToolbarLayout);
+					PlayCommands, ToolbarLayout);
 				DrawCameraPreview(VpMin, VpMax);
 				if (ShouldDrawViewportOrientationOverlay(
 					Context.EditorHost && Context.EditorHost->IsPlaying(), bPlayingInNewWindow))

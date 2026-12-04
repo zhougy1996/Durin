@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "DObject/WeakObjectPtr.h"
-namespace Durin { class DEditorEngine; }
+#include "Editor/PlayWorldCommands.h"
 
 #include "Panels/LevelEditorPanel.h"
 #include "Viewport/LevelViewportActions.h"
@@ -12,12 +12,6 @@ namespace Durin { class DEditorEngine; }
 #include "Console/ConsoleCommand.h"
 
 struct ImVec2;
-
-namespace Durin
-{
-	enum class EPlayStartLocation : uint8;
-	enum class EPlayDestination : uint8;
-}
 
 namespace Durin
 {
@@ -41,9 +35,9 @@ namespace Durin::LevelEditor
 	class FSceneViewportPanel final : public ILevelEditorPanel
 	{
 	public:
-		FSceneViewportPanel(ILevelEditor& InLevelEditor, DEditorEngine& Editor, FViewportPlayControls InPlayControls);
+		FSceneViewportPanel(ILevelEditor& InLevelEditor, FLevelEditorContext& Context, std::function<bool()> FinishEdits);
 		auto GetViewportActions() const -> const FLevelViewportActions& { return ViewportActions; }
-		auto ShouldSimulatePhysics() const -> bool { return PlayControls.bSimulatePhysics; }
+		auto GetPlayCommands() -> FPlayWorldCommands& { return PlayCommands; }
 		~FSceneViewportPanel() override;
 
 		auto GetWindowName() const -> const char* override { return "Scene Viewport"; }
@@ -56,7 +50,6 @@ namespace Durin::LevelEditor
 		auto RequestInitialPresentation() -> void { SetOpen(true); bInitialPresentationRequested = true; }
 		auto PrepareForLevelChange(std::string& Error) -> bool;
 		auto FinalizeViewportFrame(FLevelEditorContext& Context) -> void;
-		auto SetPreferredPlayMode(EPlayStartLocation StartLocation, EPlayDestination Destination) -> void;
 		auto GetTransformGizmo() -> DCombinedTransformGizmo*;
 		auto GetTransformGizmo() const -> const DCombinedTransformGizmo*;
 		auto GetEditModeManager() -> FEditorModeTools& { return EditModeManager; }
@@ -80,6 +73,7 @@ namespace Durin::LevelEditor
 		auto FocusActor(const AActor* Actor) -> void;
 
 	private:
+		auto PreparePlayRequest(FLevelEditorContext& Context, const std::function<bool()>& FinishEdits, FPlayRequest& Request) const -> bool;
 		auto DrawCameraPreview(const ImVec2& ViewportMin, const ImVec2& ViewportMax) -> void;
 		auto UpdateCameraPreview(FLevelEditorContext& Context) -> void;
 		auto UpdateViewportSize() -> void;
@@ -97,14 +91,12 @@ namespace Durin::LevelEditor
 		std::unique_ptr<FViewportToolbar> ViewportToolbar;
 		FEditorModeTools& EditModeManager;
 		FLevelViewportActions ViewportActions;
-		FViewportPlayControls PlayControls;
+		FPlayWorldCommands PlayCommands;
 		bool bViewportHovered = false;
 		bool bInitialPresentationRequested = false;
 		bool bViewportFocused = false;
 		bool bShowStatistics = false;
 		std::function<void()> OpenRenderingDiagnostics;
-		EPlayStartLocation PreferredPlayStartLocation;
-		EPlayDestination PreferredPlayDestination;
 		std::vector<FConsoleCommandHandle> ViewportConsoleCommandHandles;
 	};
 } // namespace Durin::LevelEditor

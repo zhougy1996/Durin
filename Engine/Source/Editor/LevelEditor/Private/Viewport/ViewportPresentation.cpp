@@ -1,12 +1,15 @@
 #include "Viewport/ViewportPresentation.h"
 
 #include "Editor/EditorEngine.h"
+#include "Editor/PlayWorldCommands.h"
 #include "Transactions/Transactor.h"
 #include "Client/SceneViewport.h"
 #include "Client/ViewportClient.h"
+#include "Engine/Actor.h"
 #include "Engine/Engine.h"
 #include "Engine/EngineGlobals.h"
 #include "Engine/World.h"
+#include "KeepSimulationChanges.h"
 #include "Math/Vector.h"
 #include "MonaImGui.h"
 #include "Widgets/MonaImGuiPropertyTable.h"
@@ -23,6 +26,21 @@ namespace Durin::LevelEditor
 {
 	namespace
 	{
+		auto ApplyPlayChanges(const FLevelEditorContext& Context, EKeepSimulationScope Scope) -> void
+		{
+			auto* Editor = Context.EditorHost;
+			if (!Editor || !Editor->GetCapabilities().bRunTools || !Editor->IsPlaying()) return;
+			std::vector<AActor*> Actors;
+			if (Scope == EKeepSimulationScope::SelectedActors)
+			{
+				for (const auto& Actor : Context.GetSelectedActors()) if (Actor) Actors.push_back(Actor.Get());
+				if (Actors.empty()) return;
+			}
+			const auto Result = KeepSimulationChanges(*Editor, Scope, Actors);
+			if (!Result) Context.SetError(Result.error());
+			else DURIN_INFO("Applied runtime changes from {} actor(s) to the editor level.", *Result);
+		}
+
 		struct FStableEditorFrameTimingState final
 		{
 			ImGuiContext* Context = nullptr;
@@ -956,9 +974,7 @@ namespace Durin::LevelEditor
 		FLevelEditorViewportClient* EditorViewportClient,
 		FViewportClient* RenderSettingsClient,
 		FEditorModeTools* EditModeManager,
-		FViewportPlayControls& PlayControls,
-		EPlayStartLocation& PreferredPlayStartLocation,
-		EPlayDestination& PreferredPlayDestination,
+		FPlayWorldCommands& PlayCommands,
 		const FViewportToolbarLayout& Layout
 	) const -> void
 	{
@@ -1226,31 +1242,31 @@ namespace Durin::LevelEditor
 		const float PlayY = Layout.PlayButtonPosition.y;
 		if (!bPlaying)
 		{
-			const char* StartLabel = PreferredPlayStartLocation == EPlayStartLocation::EditorCamera ? "Editor Camera" : "Level Start";
-			const char* DestinationLabel = PreferredPlayDestination == EPlayDestination::NewWindow ? "New Window" : "Viewport";
+			auto& Options = PlayCommands.GetOptions();
+			const char* StartLabel = Options.StartLocation == EPlayStartLocation::EditorCamera ? "Editor Camera" : "Level Start";
+			const char* DestinationLabel = Options.Destination == EPlayDestination::NewWindow ? "New Window" : "Viewport";
 			const std::string PlayTooltip = std::format("Play from {} in {} (F5)", StartLabel, DestinationLabel);
 			const FSplitButtonResult PlayResult = DrawPlaySplitButton(ImVec2(PlayX, PlayY), Layout.PlayButtonWidth, Layout.DropDownWidth, Layout.Height, "Play", PlayTooltip.c_str());
-			if (PlayResult.bPrimaryPressed && PlayControls.StartPlay)
-				PlayControls.StartPlay(PreferredPlayStartLocation, PreferredPlayDestination);
+			if (PlayResult.bPrimaryPressed) PlayCommands.Start();
 			if (PlayResult.bSecondaryPressed)
 				ImGui::OpenPopup("ViewportPlayOptionsPopup");
 			SetNextToolbarPopupPosition(ImVec2(PlayX, PlayY), ImVec2(Layout.PlayButtonWidth + Layout.DropDownWidth, Layout.Height));
 			if (ImGui::BeginPopup("ViewportPlayOptionsPopup"))
 			{
 				ImGui::TextDisabled("Start Location");
-				if (ImGui::RadioButton("Level Start", PreferredPlayStartLocation == EPlayStartLocation::LevelStart)) PreferredPlayStartLocation = EPlayStartLocation::LevelStart;
-				if (ImGui::RadioButton("Editor Camera", PreferredPlayStartLocation == EPlayStartLocation::EditorCamera)) PreferredPlayStartLocation = EPlayStartLocation::EditorCamera;
+				if (ImGui::RadioButton("Level Start", Options.StartLocation == EPlayStartLocation::LevelStart)) Options.StartLocation = EPlayStartLocation::LevelStart;
+				if (ImGui::RadioButton("Editor Camera", Options.StartLocation == EPlayStartLocation::EditorCamera)) Options.StartLocation = EPlayStartLocation::EditorCamera;
 				ImGui::Separator();
 				ImGui::TextDisabled("Destination");
-				if (ImGui::RadioButton("Embedded Viewport", PreferredPlayDestination == EPlayDestination::EmbeddedViewport)) PreferredPlayDestination = EPlayDestination::EmbeddedViewport;
-				if (ImGui::RadioButton("New Window", PreferredPlayDestination == EPlayDestination::NewWindow)) PreferredPlayDestination = EPlayDestination::NewWindow;
+				if (ImGui::RadioButton("Embedded Viewport", Options.Destination == EPlayDestination::EmbeddedViewport)) Options.Destination = EPlayDestination::EmbeddedViewport;
+				if (ImGui::RadioButton("New Window", Options.Destination == EPlayDestination::NewWindow)) Options.Destination = EPlayDestination::NewWindow;
 				ImGui::Separator();
-				ImGui::Checkbox("Simulate Physics", &PlayControls.bSimulatePhysics);
+				ImGui::Checkbox("Simulate Physics", &Options.bSimulatePhysics);
 				ImGui::Spacing();
 				if (ImGui::Button("Play Now", ImVec2(ImGui::GetContentRegionAvail().x, 0.0f)))
 				{
 					ImGui::CloseCurrentPopup();
-					if (PlayControls.StartPlay) PlayControls.StartPlay(PreferredPlayStartLocation, PreferredPlayDestination);
+					PlayCommands.Start();
 				}
 				ImGui::EndPopup();
 			}
@@ -1259,27 +1275,24 @@ namespace Durin::LevelEditor
 		{
 			const FRuntimeControlResult RuntimeResult = DrawRuntimeControlGroup(
 				ImVec2(PlayX, PlayY), Layout.RuntimeButtonWidth, Layout.DropDownWidth, Layout.Height, bPaused);
-			if (RuntimeResult.bStopPressed) Context.EditorHost->StopPlaySession();
+			if (RuntimeResult.bStopPressed) PlayCommands.Stop();
 			else
 			{
-				if (RuntimeResult.bPausePressed) Context.EditorHost->SetPlaySessionPaused(!bPaused);
-				if (RuntimeResult.bStepPressed) Context.EditorHost->StepPlaySession();
+				if (RuntimeResult.bPausePressed) PlayCommands.TogglePause();
+				if (RuntimeResult.bStepPressed) PlayCommands.Step();
 				if (RuntimeResult.bOptionsPressed) ImGui::OpenPopup("ViewportRuntimeOptionsPopup");
 			}
 			SetNextToolbarPopupPosition(ImVec2(PlayX, PlayY), ImVec2(Layout.RuntimeButtonWidth * 3.0f + Layout.DropDownWidth, Layout.Height));
 			if (ImGui::BeginPopup("ViewportRuntimeOptionsPopup"))
 			{
 				const bool bHasSelection = !Context.GetSelectedActors().empty();
-				if (ImGui::MenuItem("Apply Selected Runtime Changes", nullptr, false, bHasSelection) && PlayControls.ApplyPlayChanges) PlayControls.ApplyPlayChanges(true);
-				if (ImGui::MenuItem("Apply All Runtime Changes") && PlayControls.ApplyPlayChanges) PlayControls.ApplyPlayChanges(false);
+				if (ImGui::MenuItem("Apply Selected Runtime Changes", nullptr, false, bHasSelection))
+					ApplyPlayChanges(Context, EKeepSimulationScope::SelectedActors);
+				if (ImGui::MenuItem("Apply All Runtime Changes"))
+					ApplyPlayChanges(Context, EKeepSimulationScope::AllActors);
 				ImGui::Separator();
-				bool bPhysicsEnabled = Context.EditorHost->GetPlayWorld()
-					&& Context.EditorHost->GetPlayWorld()->IsPhysicsSimulationEnabled();
-				if (ImGui::Checkbox("Simulate Physics", &bPhysicsEnabled)
-					&& Context.EditorHost->GetPlayWorld())
-				{
-					Context.EditorHost->GetPlayWorld()->SetPhysicsSimulationEnabled(bPhysicsEnabled);
-				}
+				bool bPhysicsEnabled = PlayCommands.IsRuntimePhysicsEnabled();
+				if (ImGui::Checkbox("Simulate Physics", &bPhysicsEnabled)) PlayCommands.SetRuntimePhysicsEnabled(bPhysicsEnabled);
 				ImGui::EndPopup();
 			}
 		}

@@ -104,6 +104,12 @@ runtime roles and no retained controller, pawn, view target, or semantic input.
 ## Editor Integration
 
 The active workspace receives Save, Undo, and Redo commands from the host.
+`DurinEd` provides `FPlayWorldCommands` for the shared toolbar and shortcut
+actions. The scene viewport owns its command instance and start preferences,
+and prepares the Play request with the current level and optional editor camera.
+The Level Editor toolkit routes shortcuts when the workspace has focus and
+supplies the Details editing check that runs before starting Play.
+
 Starting Play pushes an undo barrier at the committed cursor. The host disables
 history replay while the Play world is active. Stopping Play removes the session
 barrier and preserves both history branches. If the buffer contains PIE references,

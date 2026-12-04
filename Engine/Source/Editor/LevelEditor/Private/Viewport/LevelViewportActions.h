@@ -5,20 +5,11 @@
 namespace Durin
 {
 	class AActor;
-	enum class EPlayStartLocation : uint8;
-	enum class EPlayDestination : uint8;
 }
 
 namespace Durin::LevelEditor
 {
 	class DEdMode;
-
-	struct FViewportPlayControls
-	{
-		std::function<void(EPlayStartLocation, EPlayDestination)> StartPlay;
-		std::function<void(bool)> ApplyPlayChanges;
-		bool bSimulatePhysics = true;
-	};
 
 	struct FLevelViewportActions
 	{

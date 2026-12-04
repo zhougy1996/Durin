@@ -4,7 +4,6 @@
 
 #include "Engine/EngineGlobals.h"
 #include "SceneView.h"
-#include "Viewport/LevelViewportActions.h"
 #include "MonaImGui.h"
 #include "ThirdParty/ImGui/imgui.h"
 
@@ -12,12 +11,7 @@ namespace Durin
 {
 	class FViewportClient;
 	class FSceneViewport;
-}
-
-namespace Durin
-{
-	enum class EPlayStartLocation : uint8;
-	enum class EPlayDestination : uint8;
+	class FPlayWorldCommands;
 }
 
 namespace Durin::LevelEditor
@@ -193,9 +187,7 @@ namespace Durin::LevelEditor
 			FLevelEditorViewportClient* EditorViewportClient,
 			FViewportClient* RenderSettingsClient,
 			FEditorModeTools* EditModeManager,
-			FViewportPlayControls& PlayControls,
-			EPlayStartLocation& PreferredPlayStartLocation,
-			EPlayDestination& PreferredPlayDestination,
+			FPlayWorldCommands& PlayCommands,
 			const FViewportToolbarLayout& Layout
 		) const -> void;
 	};

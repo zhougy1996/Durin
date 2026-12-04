@@ -1,5 +1,6 @@
 #include "Panels/DetailsPanelTargeting.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
+#include "Editor/PlayWorldCommands.h"
 #include "Panels/WorldOutlinerRangeSelection.h"
 #include "DObject/Package.h"
 
@@ -9,6 +10,7 @@
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
+#include "MonaImGui.h"
 #include "Workspace/LevelEditorContext.h"
 #include "EngineTestSupport.h"
 
@@ -195,4 +197,94 @@ TEST(FActiveLevelStateTests, PlaySwitchesDisplayedWorldAndClearsSelectionInBothD
 	EXPECT_EQ(Context.GetLevel(), Level);
 	EXPECT_FALSE(Context.IsReadOnly());
 	EXPECT_TRUE(Context.GetSelectedActors().empty());
+}
+
+TEST(FPlayWorldCommandsTests, SharesStartOptionsAndRoutesSessionControls)
+{
+	using namespace Durin;
+	Tests::FActorEditorFixture Editor;
+	auto& EditorHost = *Editor.GetEditor();
+	auto* Level = Editor.GetWorld()->InitializePersistentLevel();
+	ASSERT_NE(Level, nullptr);
+	ASSERT_TRUE(Editor.GetWorld()->SetCurrentLevel(Level));
+
+	bool bAllowStart = false;
+	int PrepareCalls = 0;
+	FPlayRequest LastRequest;
+	FPlayWorldCommands Commands(EditorHost, [&](FPlayRequest& Request)
+	{
+		++PrepareCalls;
+		LastRequest = Request;
+		Request.SourceLevel = Level;
+		Request.CameraLocation = {-5.0, -5.0, 3.0};
+		Request.CameraTarget = {0.0, 0.0, 0.0};
+		return bAllowStart;
+	}, [](std::string Error) { ADD_FAILURE() << Error; });
+	Commands.GetOptions().StartLocation = EPlayStartLocation::EditorCamera;
+	Commands.GetOptions().bSimulatePhysics = false;
+
+	const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(ImGui::CreateContext(), ImGui::DestroyContext);
+	auto& IO = ImGui::GetIO();
+	IO.DisplaySize = {640, 480};
+	IO.DeltaTime = 1.f / 60;
+	IO.IniFilename = nullptr;
+	IO.Fonts->Build();
+	auto Press = [&](ImGuiKey Key, bool bCtrl = false)
+	{
+		IO.AddKeyEvent(ImGuiMod_Ctrl, bCtrl);
+		IO.AddKeyEvent(Key, true);
+		ImGui::NewFrame();
+		Commands.ProcessShortcuts();
+		ImGui::EndFrame();
+		IO.AddKeyEvent(Key, false);
+		IO.AddKeyEvent(ImGuiMod_Ctrl, false);
+		ImGui::NewFrame();
+		ImGui::EndFrame();
+	};
+
+	EXPECT_FALSE(Commands.Start());
+	Press(ImGuiKey_F5);
+	EXPECT_EQ(PrepareCalls, 2);
+	EXPECT_FALSE(EditorHost.IsPlaying());
+	Press(ImGuiKey_F5, true);
+	EXPECT_EQ(PrepareCalls, 3);
+	EXPECT_EQ(LastRequest.StartLocation, EPlayStartLocation::LevelStart);
+	EXPECT_EQ(LastRequest.Destination, EPlayDestination::NewWindow);
+	EXPECT_FALSE(LastRequest.bSimulatePhysics);
+	EXPECT_FALSE(EditorHost.IsPlaying());
+
+	bAllowStart = true;
+	ASSERT_TRUE(Commands.Start());
+	EXPECT_EQ(LastRequest.StartLocation, EPlayStartLocation::EditorCamera);
+	EXPECT_EQ(LastRequest.Destination, EPlayDestination::EmbeddedViewport);
+	EXPECT_FALSE(Commands.IsRuntimePhysicsEnabled());
+	Commands.Stop();
+	ASSERT_FALSE(EditorHost.IsPlaying());
+
+	Press(ImGuiKey_F5);
+	ASSERT_TRUE(EditorHost.IsPlaying());
+	EXPECT_EQ(PrepareCalls, 5);
+	EXPECT_EQ(LastRequest.StartLocation, EPlayStartLocation::EditorCamera);
+	EXPECT_EQ(LastRequest.Destination, EPlayDestination::EmbeddedViewport);
+	EXPECT_FALSE(Commands.IsRuntimePhysicsEnabled());
+
+	auto* PlayWorld = EditorHost.GetPlayWorld();
+	ASSERT_NE(PlayWorld, nullptr);
+	int TimerCalls = 0;
+	PlayWorld->GetTimerManager().SetTimer(0.1, [&] { ++TimerCalls; }, 0.1);
+	const FWorldTickContext Tick{.DeltaSeconds = 0.11f};
+	Press(ImGuiKey_F6);
+	ASSERT_TRUE(EditorHost.IsPlaySessionPaused());
+	PlayWorld->Tick(Tick);
+	EXPECT_EQ(TimerCalls, 0);
+	Press(ImGuiKey_F7);
+	PlayWorld->Tick(Tick);
+	EXPECT_EQ(TimerCalls, 1);
+	PlayWorld->Tick(Tick);
+	EXPECT_EQ(TimerCalls, 1);
+	EXPECT_TRUE(EditorHost.IsPlaySessionPaused());
+	Press(ImGuiKey_F6);
+	EXPECT_FALSE(EditorHost.IsPlaySessionPaused());
+	Press(ImGuiKey_F5);
+	EXPECT_FALSE(EditorHost.IsPlaying());
 }

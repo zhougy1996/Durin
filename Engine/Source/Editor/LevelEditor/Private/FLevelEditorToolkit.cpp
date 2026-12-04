@@ -3,8 +3,6 @@
 #include "Asset/LoadErrors.h"
 #include "ThirdParty/ImGui/imgui_internal.h"
 #include "FLevelEditorToolkit.h"
-#include "KeepSimulationChanges.h"
-#include "LevelEditorSubsystem.h"
 
 #include "Asset/Asset.h"
 #include "Editor/EditorEngine.h"
@@ -24,7 +22,6 @@
 #include "Workspace/LevelEditorWorkspace.h"
 #include "Workspace/LevelEditorPresentationPolicy.h"
 #include "Project/Project.h"
-#include "Math/Operations.h"
 #include "MonaImGui.h"
 #include "Widgets/MonaImGuiWidgets.h"
 #include "Icons/FontAwesomeIcons.h"
@@ -169,10 +166,7 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::CreatePanels() -> void
 	{
-		FViewportPlayControls PlayControls;
-		PlayControls.StartPlay = [this](EPlayStartLocation Start, EPlayDestination Destination) { StartPlay(Start, Destination); };
-		PlayControls.ApplyPlayChanges = [this](bool bSelectedOnly) { ApplyPlayChanges(bSelectedOnly); };
-		auto SceneViewport = std::make_unique<FSceneViewportPanel>(*this, *Context->EditorHost, std::move(PlayControls));
+		auto SceneViewport = std::make_unique<FSceneViewportPanel>(*this, *Context, [this] { return RequestDeactivate(); });
 		SceneViewportPanel = SceneViewport.get();
 		Context->Viewport = &SceneViewportPanel->GetViewportActions();
 		WorkspaceSettings.ApplyTo(*SceneViewportPanel);
@@ -434,20 +428,8 @@ namespace Durin::LevelEditor
 
 		const bool bPlaying = Context->EditorHost && Context->EditorHost->IsPlaying();
 		ActiveLevelState->SynchronizeActiveWorld();
-		const ImGuiIO& IO = ImGui::GetIO();
 		if (bActive || RootWindowState.bFocused)
-		{
-			if (!IO.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F5, false) && Context->EditorHost && Context->EditorHost->GetCapabilities().bRunTools)
-			{
-				if (Context->EditorHost->IsPlaying()) Context->EditorHost->StopPlaySession();
-				else
-				{
-					StartPlay(EPlayStartLocation::LevelStart, IO.KeyCtrl ? EPlayDestination::NewWindow : EPlayDestination::EmbeddedViewport);
-				}
-			}
-			if (!IO.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F6, false) && Context->EditorHost && Context->EditorHost->IsPlaying()) Context->EditorHost->SetPlaySessionPaused(!Context->EditorHost->IsPlaySessionPaused());
-			if (!IO.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F7, false) && Context->EditorHost) Context->EditorHost->StepPlaySession();
-		}
+			SceneViewportPanel->GetPlayCommands().ProcessShortcuts();
 		if (Context->EditorHost && bPlaying != Context->EditorHost->IsPlaying())
 		{
 			ActiveLevelState->SynchronizeActiveWorld();
@@ -565,49 +547,6 @@ namespace Durin::LevelEditor
 	{
 		EditorError = std::move(Message);
 		DURIN_ERROR("Level editor: {}", EditorError);
-	}
-
-	auto FLevelEditorToolkit::StartPlay(EPlayStartLocation StartLocation, EPlayDestination Destination) -> void
-	{
-		if (!Context || !Context->EditorHost || !Context->GetLevel() || !Context->EditorHost->GetCapabilities().bEditWorld) return;
-		if (!RequestDeactivate()) return;
-		if (SceneViewportPanel) SceneViewportPanel->SetPreferredPlayMode(StartLocation, Destination);
-		FPlayRequest Request;
-		Request.SourceLevel = Context->GetLevel();
-		Request.StartLocation = StartLocation;
-		Request.Destination = Destination;
-		Request.bSimulatePhysics = SceneViewportPanel->ShouldSimulatePhysics();
-		if (StartLocation == EPlayStartLocation::EditorCamera && SceneViewportPanel)
-		{
-			FLevelViewportCameraState CameraState;
-			if (!SceneViewportPanel->CaptureCameraState(Context->GetLevel(), CameraState))
-			{
-				SetError("The editor camera is unavailable.");
-				return;
-			}
-			Request.CameraLocation = CameraState.Location;
-			const FReal Pitch = Math::DegreesToRadians(CameraState.Pitch);
-			const FReal Yaw = Math::DegreesToRadians(CameraState.Yaw);
-			const FVector3 Forward(std::cos(Pitch) * std::cos(Yaw), std::cos(Pitch) * std::sin(Yaw), std::sin(Pitch));
-			Request.CameraTarget = Request.CameraLocation + Forward;
-		}
-		std::string Error;
-		if (!Context->EditorHost->StartPlaySession(Request, &Error)) SetError(std::move(Error));
-	}
-
-	auto FLevelEditorToolkit::ApplyPlayChanges(bool bSelectedOnly) -> void
-	{
-		if (!Context || !Context->EditorHost) return;
-		std::vector<AActor*> Actors;
-		if (bSelectedOnly)
-		{
-			for (const auto& Actor : Context->GetSelectedActors()) if (Actor) Actors.push_back(Actor.Get());
-			if (Actors.empty()) return;
-		}
-		const auto Result = KeepSimulationChanges(*Context->EditorHost,
-			bSelectedOnly ? EKeepSimulationScope::SelectedActors : EKeepSimulationScope::AllActors, Actors);
-		if (!Result) SetError(Result.error());
-		else DURIN_INFO("Applied runtime changes from {} actor(s) to the editor level.", *Result);
 	}
 
 	auto FLevelEditorToolkit::BuildDefaultLayout(uint32 DockSpaceId, float DockSpaceWidth, float DockSpaceHeight) -> void
