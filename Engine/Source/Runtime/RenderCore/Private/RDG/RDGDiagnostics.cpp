@@ -149,11 +149,15 @@ namespace Durin
 				: Resource.Kind == ERDGResourceKind::Token ? "logical" : "requested";
 			Capture.AllocationDisposition = Lifetime.bCulled ? "culled"
 				: Resource.bExternal ? "external"
-				: Resource.Kind == ERDGResourceKind::Token ? "none"
-				: Compiled->Backings[Index].AllocationDisposition.empty() ? "pending"
-				: Compiled->Backings[Index].AllocationDisposition;
-			Capture.PhysicalAllocationId = Compiled->Backings[Index].PhysicalAllocationId;
-			Capture.AliasSourceId = Compiled->Backings[Index].AliasSourceId;
+				: Resource.Kind == ERDGResourceKind::Token ? "none" : "pending";
+			if (!State->Execution.Backings.empty())
+			{
+				const auto& Backing = State->Execution.Backings[Index];
+				if (!Backing.AllocationDisposition.empty())
+					Capture.AllocationDisposition = Backing.AllocationDisposition;
+				Capture.PhysicalAllocationId = Backing.PhysicalAllocationId;
+				Capture.AliasSourceId = Backing.AliasSourceId;
+			}
 		}
 
 		// Reconstruct the same deterministic layout only on explicit inspection.
@@ -199,6 +203,13 @@ namespace Durin
 
 	auto FRDGBuilder::GetPasses() const
 		-> std::span<const FRDGCompiledPass> { return Compiled->Passes; }
+
+	auto FRDGBuilder::GetRecordedDrawCount(uint32 PassIndex) const -> uint64
+	{
+		const auto& Counts = State->Execution.PassDrawCounts;
+		return PassIndex < Counts.size() ? Counts[PassIndex] : 0;
+	}
+
 	auto FRDGBuilder::GetDependencies() const
 		-> std::span<const FRDGDependency> { return Compiled->Dependencies; }
 	auto FRDGBuilder::GetResourceLifetimes() const
@@ -218,7 +229,7 @@ namespace Durin
 	{ return Compiled->ExecutionPlan; }
 
 	auto FRDGBuilder::GetSubmissionSyncPoints() const -> std::span<const FRHIGPUSyncPointRef>
-	{ return State->SubmissionSyncPoints; }
+	{ return State->Execution.SubmissionSyncPoints; }
 
 	auto FRDGBuilder::GetBudget() const -> const FRDGBudget&
 	{
@@ -250,7 +261,7 @@ namespace Durin
 		Result.Phases = State->Phases;
 		Result.CompileMicroseconds = State->CompileMicroseconds;
 		Result.ExecuteMicroseconds =
-			State->ExecuteMicroseconds;
+			State->Execution.Microseconds;
 		Result.bPassRegressionBudgetExceeded = Result.DeclaredPasses
 			> Compiled->Budget.RegressionMaxPasses;
 		Result.bDependencyRegressionBudgetExceeded = Result.Dependencies
@@ -270,11 +281,11 @@ namespace Durin
 	{
 		EnsureDiagnostics();
 		FRDGCapture Result;
-		Result.ExecutionResult = State->ExecutionResult;
+		Result.ExecutionResult = State->Execution.Result;
 		Result.bCompiled = State->bCompiled;
 		Result.Budget = State->Budget;
 		Result.Statistics = GetStatistics();
-		Result.AllocationStatistics = Compiled->AllocationStatistics;
+		Result.AllocationStatistics = State->Execution.AllocationStatistics;
 		Result.Resources = Diagnostics->Resources;
 		Result.Parameters = Diagnostics->Parameters;
 		Result.Uses = Diagnostics->Uses;
@@ -327,18 +338,19 @@ namespace Durin
 			for (uint32 Handoff : Split.HandoffIndices) Output << Handoff << ',';
 			Output << '\n';
 		}
+		const auto& Allocations = State->Execution.AllocationStatistics;
 		Output << "allocation active-resources="
-			<< Compiled->AllocationStatistics.ActiveResources
+			<< Allocations.ActiveResources
 			<< " retained-resources="
-			<< Compiled->AllocationStatistics.RetainedResources
-			<< " active-bytes=" << Compiled->AllocationStatistics.ActiveBytes
-			<< " retained-bytes=" << Compiled->AllocationStatistics.RetainedBytes
+			<< Allocations.RetainedResources
+			<< " active-bytes=" << Allocations.ActiveBytes
+			<< " retained-bytes=" << Allocations.RetainedBytes
 			<< " peak-active-bytes="
-			<< Compiled->AllocationStatistics.PeakActiveBytes
-			<< " hits=" << Compiled->AllocationStatistics.ReuseHits
-			<< " misses=" << Compiled->AllocationStatistics.ReuseMisses
-			<< " evictions=" << Compiled->AllocationStatistics.Evictions
-			<< " failures=" << Compiled->AllocationStatistics.Failures << '\n';
+			<< Allocations.PeakActiveBytes
+			<< " hits=" << Allocations.ReuseHits
+			<< " misses=" << Allocations.ReuseMisses
+			<< " evictions=" << Allocations.Evictions
+			<< " failures=" << Allocations.Failures << '\n';
 		for (uint32 Index = 0; Index < Compiled->Passes.size(); ++Index)
 		{
 			const auto& Pass = Compiled->Passes[Index];

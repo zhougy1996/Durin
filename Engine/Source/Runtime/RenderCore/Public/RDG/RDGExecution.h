@@ -398,6 +398,5 @@ namespace Durin
 		bool bRaster = false;
 		bool bRasterBegin = false;
 		bool bRasterEnd = false;
-		uint64 RecordedDraws = 0;
 	};
 } // namespace Durin

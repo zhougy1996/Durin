@@ -6,11 +6,6 @@ namespace Durin::RDGPrivate
 {
 	namespace
 	{
-		struct FLoweredParameterUse final
-		{
-			FGraphUse Use;
-			bool bPresent = false;
-		};
 		auto ResourceContract(const FGraphResource& Resource) -> FRDGResourceContractContext;
 		auto ExternalContractsEqual(const FGraphResource& Left, const FGraphResource& Right) -> bool;
 
@@ -33,150 +28,6 @@ namespace Durin::RDGPrivate
 		}
 
 		}
-
-	template<typename TextureIndex, typename BufferIndex, typename TokenIndex, typename TextureView>
-	auto LowerParameterUse(const FRDGParameterMemberMetadata& Member,
-		const void* ElementData, std::string_view FieldPath, uint64 Owner,
-		std::span<const FGraphResource> Resources,
-		TextureIndex&& GetTextureIndex, BufferIndex&& GetBufferIndex,
-		TokenIndex&& GetTokenIndex, TextureView&& GetTextureView)
-		-> FLoweredParameterUse
-	{
-		FLoweredParameterUse Result;
-		auto& Use = Result.Use;
-		Use = MakeParameterUse(Member, FieldPath);
-
-		auto Visit = [&]<typename Wrapper>(auto&& ReadWrapper) {
-			const auto& Parameter = *static_cast<const Wrapper*>(ElementData);
-			if (!RDGPrivate::HasResource(Parameter)) return false;
-			ReadWrapper(Parameter);
-			return true;
-		};
-
-		auto ReadAttachment = [&](const auto& Value) {
-			Use.ResourceIndex = GetTextureIndex(Value.Texture);
-			Use.TextureRange = Value.Range;
-			Use.bGraphAttachment = true;
-			Use.LoadAction = Value.LoadAction;
-			const auto ExpectedAccess = Member.Kind == ERDGParameterMemberKind::ColorAttachmentBinding
-				? ERHIAccess::ColorAttachmentReadWrite : ERHIAccess::DepthStencilReadWrite;
-			const auto Policy = NormalizeRDGAttachment(Value.Access, Value.LoadAction, Value.StoreAction);
-			if (Policy && Value.Access == ExpectedAccess)
-			{
-				Use.Use = Policy->Use;
-				Use.Access = Policy->Access;
-				Use.bDiscard = Policy->bDiscard;
-				Use.bStore = Policy->bStore;
-			}
-		};
-		auto ReadTextureView = [&](const auto& Handle) {
-			const auto* View = GetTextureView(Handle);
-			Use.ResourceIndex = View ? GetTextureIndex(View->Texture) : UINT32_MAX;
-			if (View) Use.TextureRange = View->Range;
-		};
-
-		switch (Member.Kind)
-		{
-		case ERDGParameterMemberKind::ColorAttachmentBinding:
-			Result.bPresent = Visit.template operator()<FRDGColorAttachmentBinding>(ReadAttachment);
-			break;
-		case ERDGParameterMemberKind::DepthStencilAttachmentBinding:
-			Result.bPresent = Visit.template operator()<FRDGDepthStencilAttachmentBinding>(ReadAttachment);
-			break;
-		case ERDGParameterMemberKind::TextureAccess:
-			Result.bPresent = Visit.template operator()<FRDGTextureAccess>(
-				[&](const auto& Value) {
-					Use.ResourceIndex = GetTextureIndex(Value.Texture);
-					Use.TextureRange = Value.Range;
-					Use.Use = Value.Use;
-					Use.Access = Value.Access;
-					Use.bDiscard = Value.bDiscard;
-				});
-			break;
-		case ERDGParameterMemberKind::BufferAccess:
-			Result.bPresent = Visit.template operator()<FRDGBufferAccess>(
-				[&](const auto& Value) {
-					Use.ResourceIndex = GetBufferIndex(Value.Buffer);
-					Use.BufferOffset = Value.Offset;
-					Use.BufferSize = Value.Size;
-					Use.Use = Value.Use;
-					Use.Access = Value.Access;
-					Use.bDiscard = Value.bDiscard;
-				});
-			break;
-		case ERDGParameterMemberKind::Texture:
-			Result.bPresent = Visit.template operator()<
-				FRDGTextureParameter>([&](const auto& Value) {
-					Use.ResourceIndex = GetTextureIndex(Value.Texture);
-					Use.TextureRange = Value.Range;
-				});
-			break;
-		case ERDGParameterMemberKind::TextureSRV:
-			Result.bPresent = Visit.template operator()<FRDGTextureSRVHandle>(ReadTextureView);
-			break;
-		case ERDGParameterMemberKind::TextureUAV:
-			Result.bPresent = Visit.template operator()<FRDGTextureUAVHandle>(ReadTextureView);
-			break;
-		case ERDGParameterMemberKind::Buffer:
-			Result.bPresent = Visit.template operator()<
-				FRDGBufferParameter>([&](const auto& Value) {
-					Use.ResourceIndex = GetBufferIndex(Value.Buffer);
-					Use.BufferOffset = Value.Offset;
-					Use.BufferSize = Value.Size;
-				});
-			break;
-		case ERDGParameterMemberKind::Token:
-		{
-			const auto& Value = *static_cast<const FRDGTokenParameter*>(ElementData);
-			Result.bPresent = true;
-			Use.ResourceIndex = GetTokenIndex(Value.Token);
-			Use.bDiscard = Member.Use != ERDGUse::Read;
-			break;
-		}
-		case ERDGParameterMemberKind::ColorAttachment:
-		case ERDGParameterMemberKind::ManagedColorAttachment:
-			Result.bPresent = Visit.template operator()<
-				FRDGColorAttachmentParameter>([&](const auto& Value) {
-					Use.ResourceIndex = GetTextureIndex(Value.Texture);
-					Use.TextureRange = Value.Range;
-				});
-			break;
-		case ERDGParameterMemberKind::DepthStencilAttachment:
-		case ERDGParameterMemberKind::ManagedDepthStencilAttachment:
-			Result.bPresent = Visit.template operator()<
-				FRDGDepthStencilAttachmentParameter>([&](const auto& Value) {
-					Use.ResourceIndex = GetTextureIndex(Value.Texture);
-					Use.TextureRange = Value.Range;
-				});
-			break;
-		case ERDGParameterMemberKind::ManagedTexture:
-			Result.bPresent = Visit.template operator()<
-				FRDGManagedTextureParameter>([&](const auto& Value) {
-					Use.ResourceIndex = GetTextureIndex(Value.Texture);
-					Use.TextureRange = Value.Range;
-				});
-			break;
-		case ERDGParameterMemberKind::ValueRead:
-		case ERDGParameterMemberKind::ValueWrite:
-		{
-			uint64 ValueOwner = 0;
-			uint32 Index = 0;
-			Result.bPresent = Member.ReadValueHandle != nullptr
-				&& Member.ReadValueHandle(ElementData, ValueOwner, Index);
-			Use.ResourceIndex = ValueOwner == Owner
-				? Index : std::numeric_limits<uint32>::max();
-			Use.bDiscard = Member.Use == ERDGUse::Write;
-			if (Result.bPresent && (Index >= Resources.size()
-				|| Resources[Index].ValueTypeIdentity
-					!= Member.ValueTypeIdentity))
-				Use.ResourceIndex = std::numeric_limits<uint32>::max();
-			break;
-		}
-		case ERDGParameterMemberKind::Nested: break;
-		case ERDGParameterMemberKind::Opaque: break;
-		}
-		return Result;
-	}
 
 	auto DescribeTexture(const FRHITexture& Texture) -> FRHITextureDesc
 	{
@@ -217,6 +68,30 @@ namespace Durin
 	using namespace RDGPrivate;
 	namespace
 	{
+		auto FreezePassParameters(const FGraphParameterStorage& Storage, std::string_view Name,
+			const FRDGParameterLayout* Layout, const void* Parameters, size_t AllocationIndex,
+			const void* LifetimeIdentity) -> std::expected<void, FRDGIdentityError>
+		{
+			const auto Failure = [&](ERDGIdentityError Reason) {
+				const auto* Metadata = Layout != nullptr ? Layout->Metadata : nullptr;
+				return std::unexpected(FRDGIdentityError{Reason, FRDGIdentityErrorContext{
+					.Name = std::string(Name),
+					.TypeName = Metadata && Metadata->StructName ? Metadata->StructName : "FParameters",
+					.Index = AllocationIndex}});
+			};
+
+			auto* Allocation = AllocationIndex < Storage.Allocations.size()
+				? Storage.Allocations[AllocationIndex].get() : nullptr;
+			if (Parameters == nullptr || Layout == nullptr || Allocation == nullptr
+				|| Allocation != LifetimeIdentity || Allocation->Data != Parameters
+				|| Allocation->Layout != Layout || !Allocation->bConstructed)
+				return Failure(ERDGIdentityError::ParameterAllocationInvalid);
+			if (Allocation->bFrozen)
+				return Failure(ERDGIdentityError::ParameterAllocationSubmitted);
+			Allocation->bFrozen = true;
+			return {};
+		}
+
 		struct FTextureUploadParameters final
 		{
 			FRDGTextureAccess Texture;
@@ -282,12 +157,13 @@ namespace Durin
 	{ return State->Lifecycle; }
 
 	auto FRDGBuilder::GetExecutionResult() const -> const std::optional<FRDGExecutionResult>&
-	{ return State->ExecutionResult; }
+	{ return State->Execution.Result; }
 
 	auto FRDGBuilder::GetGPUCompletion() const -> FRHIGPUSyncPointRef
 	{
-		if (!State->ExecutionResult || !State->ExecutionResult->has_value() || State->SubmissionSyncPoints.empty()) return {};
-		return State->SubmissionSyncPoints.back();
+		const auto& Execution = State->Execution;
+		if (!Execution.Result || !Execution.Result->has_value() || Execution.SubmissionSyncPoints.empty()) return {};
+		return Execution.SubmissionSyncPoints.back();
 	}
 
 	auto FRDGBuilder::HasCompiledPlan() const -> bool
@@ -873,98 +749,34 @@ namespace Durin
 		-> FRDGPassHandle
 	{
 		RequireBuilding();
-		const FRDGParametersMetadata* Metadata = Layout != nullptr
-			? Layout->Metadata : nullptr;
-
-		auto* Allocation = AllocationIndex < State->ParameterStorage.Allocations.size()
-			? State->ParameterStorage.Allocations[AllocationIndex].get() : nullptr;
-		if (Parameters == nullptr || Lifetime == nullptr || Layout == nullptr
-			|| Allocation == nullptr || Allocation != Lifetime.get()
-			|| Allocation->Data != Parameters || Allocation->Layout != Layout
-			|| !Allocation->bConstructed)
+		if (auto Frozen = FreezePassParameters(State->ParameterStorage, Name, Layout, Parameters,
+			AllocationIndex, Lifetime.get()); !Frozen)
 		{
-			State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::ParameterAllocationInvalid,
-				FRDGIdentityErrorContext{.Name = std::string(Name),
-					.TypeName = Metadata && Metadata->StructName ? Metadata->StructName : "FParameters",
-					.Index = AllocationIndex}});
+			State->RecordDeclarationError(std::move(Frozen.error()));
 			return {};
 		}
-		if (Allocation->bFrozen)
-		{
-			State->RecordDeclarationError(FRDGIdentityError{ERDGIdentityError::ParameterAllocationSubmitted,
-				FRDGIdentityErrorContext{.Name = std::string(Name),
-					.TypeName = Metadata && Metadata->StructName ? Metadata->StructName : "FParameters",
-					.Index = AllocationIndex}});
-			return {};
-		}
-		Allocation->bFrozen = true;
 
-		FGraphPass ParameterizedPass;
-		ParameterizedPass.Name = State->Qualify(Name);
-		ParameterizedPass.Type = Type;
-		ParameterizedPass.ParameterizedExecute = std::move(ParameterizedExecute);
-		ParameterizedPass.RecordingExecute = std::move(RecordingExecute);
-		ParameterizedPass.RecordingPolicy = RecordingPolicy;
-		ParameterizedPass.ParameterLayout = Layout;
-		ParameterizedPass.Parameters = Parameters;
+		FGraphPass Pass{
+			.Name = State->Qualify(Name),
+			.Type = Type,
+			.ParameterizedExecute = std::move(ParameterizedExecute),
+			.RecordingExecute = std::move(RecordingExecute),
+			.RecordingPolicy = RecordingPolicy,
+			.ParameterLayout = Layout,
+			.Parameters = Parameters};
+		auto Declarations = CollectPassParameterDeclarations(*Layout, Parameters);
+		Pass.Uses = std::move(Declarations.Uses);
+		Pass.OptionalAliases = std::move(Declarations.OptionalAliases);
 
-		std::vector<FOptionalAlias> OptionalAliases;
-		const auto* Bytes = static_cast<const std::byte*>(Parameters);
-		for (uint32 LayoutElementIndex = 0;
-			LayoutElementIndex < Layout->Elements.size(); ++LayoutElementIndex)
-		{
-			const FRDGParameterLayoutElement& Element =
-				Layout->Elements[LayoutElementIndex];
-			const FRDGParameterMemberMetadata& Member =
-				*Layout->Leaves[Element.LeafIndex].Metadata;
-			const void* ElementData = Bytes + Element.Offset;
-			const std::string& FieldPath = Element.FieldPath;
-			if (Member.bOptional && Member.ReadOptionalValueAddress != nullptr)
-			{
-				const void* ValueAddress = Member.ReadOptionalValueAddress(ElementData);
-				if (ValueAddress != nullptr)
-				{
-					const auto AliasOffset = static_cast<uint32>(
-						static_cast<const std::byte*>(ValueAddress) - Bytes);
-					OptionalAliases.emplace_back(
-						AliasOffset, LayoutElementIndex);
-				}
-			}
-
-			FLoweredParameterUse Lowered = LowerParameterUse(Member,
-				ElementData, FieldPath, State->Owner, State->Resources,
-				[&](FRDGTextureHandle Handle) {
-					return Handle.Owner == State->Owner ? Handle.Index
-						: std::numeric_limits<uint32>::max();
-				},
-				[&](FRDGBufferHandle Handle) {
-					return Handle.Owner == State->Owner ? Handle.Index
-						: std::numeric_limits<uint32>::max();
-				},
-				[&](FRDGTokenHandle Handle) {
-					return Handle.Owner == State->Owner ? Handle.Index
-						: std::numeric_limits<uint32>::max();
-				},
-				[&](const auto& Handle) -> const FRDGTextureParameter* {
-					return Handle.Owner == State->Owner && Handle.Index < State->TextureViews.size()
-						? &State->TextureViews[Handle.Index] : nullptr;
-				});
-			if (Lowered.bPresent)
-				ParameterizedPass.Uses.push_back(std::move(Lowered.Use));
-		}
-		std::ranges::sort(OptionalAliases);
-		ParameterizedPass.OptionalAliases = FOptionalAliasTable(OptionalAliases);
-
-		if (auto UseError = ValidatePassDeclarations(ParameterizedPass, State->Resources);
+		if (auto UseError = ValidatePassDeclarations(Pass, State->Resources);
 			!UseError.has_value())
 		{
-			if (auto* Context = &UseError.error().Context)
-				Context->PassIndex = static_cast<uint32>(State->Passes.size());
+			UseError.error().Context.PassIndex = static_cast<uint32>(State->Passes.size());
 			State->RecordDeclarationError(std::move(UseError.error()));
 			return {};
 		}
 		const uint32 Index = static_cast<uint32>(State->Passes.size());
-		State->Passes.push_back(std::move(ParameterizedPass));
+		State->Passes.push_back(std::move(Pass));
 		return {State->Owner, Index};
 	}
 

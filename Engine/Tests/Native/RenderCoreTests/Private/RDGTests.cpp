@@ -4373,9 +4373,23 @@ namespace Durin
 		Builder.MarkPassRoot(DrawPass, "synthetic indirect draw");
 		Builder.MarkPassRoot(DispatchPass, "synthetic indirect dispatch");
 
+		Allocator.OnAllocate = [&] {
+			const auto Capture = Builder.Capture();
+			ASSERT_EQ(Capture.Resources.size(), 2u);
+			EXPECT_EQ(Capture.Resources.front().AllocationDisposition, "pending");
+			EXPECT_EQ(Capture.Resources.front().PhysicalAllocationId, 0u);
+			EXPECT_EQ(Builder.GetRecordedDrawCount(1), 0u);
+		};
 		const auto Result = Builder.Execute(
 			Executor.GetImmediateCommandList(), &Allocator);
 		ASSERT_TRUE(Result.has_value()) << ToString(Result.error());
+		const auto Capture = Builder.Capture();
+		ASSERT_EQ(Capture.Resources.size(), 2u);
+		EXPECT_EQ(Capture.Resources.front().AllocationDisposition, "allocated");
+		EXPECT_NE(Capture.Resources.front().PhysicalAllocationId, 0u);
+		EXPECT_EQ(Builder.GetRecordedDrawCount(0), 0u);
+		EXPECT_EQ(Builder.GetRecordedDrawCount(1), 1u);
+		EXPECT_EQ(Builder.GetRecordedDrawCount(3), 0u);
 		Executor.Submit({}, ERHISubmitFlags::None);
 		ASSERT_EQ(Backend.IndirectOperations.size(), 2u);
 		EXPECT_EQ(Backend.IndirectOperations[0].second, 16u);

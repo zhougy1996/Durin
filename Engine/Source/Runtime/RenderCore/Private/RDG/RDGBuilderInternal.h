@@ -4,11 +4,23 @@
 
 #include "RDGInternal.h"
 
-// The builder owns declarations, immutable compiled records, and lazy diagnostics.
+// The builder owns declarations, execution state, immutable compiled records, and lazy diagnostics.
 namespace Durin
 {
 	struct FRDGBuilder::FState
 	{
+		struct FExecutionState final
+		{
+			std::vector<RDGPrivate::FGraphResourceBacking> Backings;
+			FRDGAllocationStatistics AllocationStatistics;
+			std::vector<uint64> PassDrawCounts;
+			std::vector<FRHIGPUSyncPointRef> SubmissionSyncPoints;
+			std::shared_ptr<FRDGAllocationRetirement> AllocationRetirement;
+			std::optional<FRDGExecutionResult> Result;
+			uint64 Microseconds = 0;
+		};
+
+		FExecutionState Execution;
 		std::string NameScope;
 		auto Qualify(std::string_view Name) const -> std::string
 		{
@@ -17,7 +29,6 @@ namespace Durin
 		bool bAsyncComputeEnabled = false;
 		bool bTransientAliasingEnabled = false;
 		uint64 CompileMicroseconds = 0;
-		uint64 ExecuteMicroseconds = 0;
 		FRDGPhaseTimings Phases;
 		uint64 Owner = 0;
 		std::vector<RDGPrivate::FGraphResource> Resources;
@@ -35,13 +46,16 @@ namespace Durin
 		bool bEnableCulling = false;
 		FRDGBudget Budget;
 		ERDGBuilderState Lifecycle = ERDGBuilderState::Building;
-		std::optional<FRDGExecutionResult> ExecutionResult;
-		std::vector<FRHIGPUSyncPointRef> SubmissionSyncPoints;
-		std::shared_ptr<FRDGAllocationRetirement> AllocationRetirement;
 		bool bCompiled = false;
 		uint32 PendingConstructions = 0;
 		RDGPrivate::FGraphParameterStorage ParameterStorage;
 		RDGPrivate::FGraphParameterStorage ValueStorage;
+	};
+
+	struct FRDGBuilder::FPassParameterDeclarations final
+	{
+		std::vector<RDGPrivate::FGraphUse> Uses;
+		RDGPrivate::FOptionalAliasTable OptionalAliases;
 	};
 
 	struct FRDGBuilder::FDiagnostics final
@@ -55,7 +69,7 @@ namespace Durin
 
 	struct FRDGBuilder::FCompiledState
 	{
-		// Keeps all execution-only state for one scheduled pass in one record.
+		// Frozen callback and resource access information for one scheduled pass.
 		struct FCompiledPassRuntime final
 		{
 			const FRDGParameterizedPassExecute* ParameterizedExecute = nullptr;
@@ -75,7 +89,6 @@ namespace Durin
 		uint64 Owner = 0;
 		// Borrows declarations owned by this single-use builder.
 		std::span<const RDGPrivate::FGraphResource> Resources;
-		std::vector<RDGPrivate::FGraphResourceBacking> Backings;
 		std::vector<FRDGCompiledPass> Passes;
 		std::vector<FCompiledPassRuntime> RuntimePasses;
 		std::vector<FRDGDependency> Dependencies;
@@ -86,7 +99,6 @@ namespace Durin
 		FRDGExecutionPlan ExecutionPlan;
 		std::vector<FRDGAllocationRequest> AllocationRequests;
 		FRDGBudget Budget;
-		FRDGAllocationStatistics AllocationStatistics;
 	};
 
 }

@@ -154,6 +154,8 @@ namespace Durin
 		RENDERCORE_API auto GetGPUCompletion() const -> FRHIGPUSyncPointRef;
 		RENDERCORE_API auto HasCompiledPlan() const -> bool;
 		RENDERCORE_API auto GetPasses() const -> std::span<const FRDGCompiledPass>;
+		// Uses the scheduled index from GetPasses(). Returns zero before recording.
+		RENDERCORE_API auto GetRecordedDrawCount(uint32 PassIndex) const -> uint64;
 		RENDERCORE_API auto GetDependencies() const -> std::span<const FRDGDependency>;
 		RENDERCORE_API auto GetResourceLifetimes() const
 			-> std::span<const FRDGResourceLifetime>;
@@ -249,7 +251,7 @@ namespace Durin
 			const FExecutionContext& Context) -> FRDGPreparationResult;
 		auto PublishExtractions() -> void;
 		struct FCompiledState;
-		std::unique_ptr<FCompiledState> Compiled;
+		std::unique_ptr<const FCompiledState> Compiled;
 		struct FDiagnostics;
 		mutable std::unique_ptr<FDiagnostics> Diagnostics;
 
@@ -264,6 +266,9 @@ namespace Durin
 			FRDGBuilder& Builder;
 		};
 
+		struct FPassParameterDeclarations;
+		auto CollectPassParameterDeclarations(const FRDGParameterLayout& Layout, const void* Parameters) const
+			-> FPassParameterDeclarations;
 		RENDERCORE_API auto AddParameterizedPass(std::string_view Name,
 			ERDGPassType Type,
 			const FRDGParameterLayout* Layout, void* Parameters, size_t AllocationIndex,

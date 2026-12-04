@@ -783,6 +783,483 @@ namespace Durin
 {
 	using namespace RDGPrivate;
 
+	namespace
+	{
+		struct FPassHandoff final
+		{
+			uint32 ResourceId;
+			uint32 ConsumerPass;
+			uint32 TransitionIndex;
+			bool bTexture;
+			ERDGQueueAssignment SourceQueue = ERDGQueueAssignment::Graphics;
+			std::array<uint32, 2> ProducerPasses{};
+			uint32 ProducerCount = 0;
+
+			auto GetProducerPasses() const -> std::span<const uint32>
+			{
+				return std::span(ProducerPasses).first(ProducerCount);
+			}
+		};
+
+		auto BuildPassBarriers(const FTrackingLayout& Cells, FGraphPassView Passes,
+			std::span<const FGraphResource> Resources, std::span<const FPassTrackingUses> TrackingUses,
+			std::span<const uint32> DeclarationToPass, bool bAsyncEnabled, const FRDGBudget& Budget,
+			std::span<FRDGCompiledPass> ScheduledPasses, std::span<const FRDGResourceLifetime> Lifetimes,
+			FRDGBarrierBatch& FinalBarriers) -> std::expected<std::vector<FPassHandoff>, FRDGLimitError>
+		{
+			std::vector<FPassHandoff> Handoffs;
+			size_t BufferTransitionCount = 0;
+			size_t TextureTransitionCount = 0;
+			std::vector<std::array<uint32, 2>> RangeUsers(Cells.Ranges.size(), {UINT32_MAX, UINT32_MAX});
+			std::optional<FRDGLimitError> TransitionError;
+			// Transitions are coalesced per submitted use before publication: one use
+			// of a mip/layer range must not create one barrier per subresource, and a
+			// published handoff index must never move afterwards.
+			struct FPendingTransition final
+			{
+				FRDGTransitionCapture Event;
+				std::array<uint32, 2> Producers{UINT32_MAX, UINT32_MAX};
+				bool bTexture = false;
+			};
+			std::vector<FPendingTransition> Pending;
+
+			const auto AppendBarrier = [&](const FPendingTransition& Entry) -> bool {
+				const auto& Event = Entry.Event;
+				auto& Barriers = Event.bFinal ? FinalBarriers
+					: ScheduledPasses[Event.PassIndex].Barriers;
+				FPassHandoff Handoff{Event.ResourceId,
+					Event.bFinal ? static_cast<uint32>(ScheduledPasses.size()) : Event.PassIndex,
+					static_cast<uint32>(Entry.bTexture
+						? Barriers.GetTextureTransitions().size() : Barriers.GetBufferTransitions().size()),
+					Entry.bTexture};
+				Handoff.SourceQueue = Event.SourceQueue;
+				for (uint32 Producer : Entry.Producers)
+					if (Producer != UINT32_MAX && Producer != Handoff.ConsumerPass)
+						Handoff.ProducerPasses[Handoff.ProducerCount++] = Producer;
+				Handoffs.push_back(Handoff);
+				if (Entry.bTexture)
+				{
+					if (++TextureTransitionCount > Budget.MaxTextureTransitions)
+					{
+						TransitionError = SafetyLimit(ERDGLimit::TextureTransitions, TextureTransitionCount, Budget.MaxTextureTransitions);
+						return false;
+					}
+					Barriers.AddTransition(FRDGTextureTransition{Event.ResourceId, Event.TextureRange,
+						Event.Before, Event.After, Event.bDiscardContents});
+				}
+				else
+				{
+					if (++BufferTransitionCount > Budget.MaxBufferTransitions)
+					{
+						TransitionError = SafetyLimit(ERDGLimit::BufferTransitions, BufferTransitionCount, Budget.MaxBufferTransitions);
+						return false;
+					}
+					Barriers.AddTransition(FRDGBufferTransition{Event.ResourceId, Event.BufferOffset,
+						Event.BufferSize, Event.Before, Event.After, Event.bDiscardContents});
+				}
+				return true;
+			};
+
+			// Two ordered runs describe one use: identical consecutive layers, then
+			// identical whole-mip ranges. Each tracked subresource may have a
+			// different native source layout, so equal access alone is not enough.
+			const auto Coalesce = [&](bool bLayers) {
+				const auto Mergeable = [bLayers](const FRDGTransitionCapture& A,
+					const FRDGTransitionCapture& B) {
+					if (A.Before == ERHIAccess::Tracked
+						|| A.ResourceId != B.ResourceId
+						|| A.Before != B.Before
+						|| A.After != B.After
+						|| A.bDiscardContents != B.bDiscardContents
+						// Different origin or destination queues need distinct ownership
+						// transfers even when the access pair matches.
+						|| A.SourceQueue != B.SourceQueue
+						|| A.DestinationQueue != B.DestinationQueue
+						|| A.TextureRange.Aspects != B.TextureRange.Aspects) return false;
+					return bLayers
+						? A.TextureRange.FirstMip == B.TextureRange.FirstMip
+							&& A.TextureRange.NumMips == B.TextureRange.NumMips
+							&& A.TextureRange.FirstArrayLayer + A.TextureRange.NumArrayLayers
+								== B.TextureRange.FirstArrayLayer
+						: A.TextureRange.FirstArrayLayer == B.TextureRange.FirstArrayLayer
+							&& A.TextureRange.NumArrayLayers == B.TextureRange.NumArrayLayers
+							&& A.TextureRange.FirstMip + A.TextureRange.NumMips
+								== B.TextureRange.FirstMip;
+				};
+				size_t Count = 0;
+				for (size_t Index = 0; Index < Pending.size(); ++Index)
+				{
+					auto& Entry = Pending[Index];
+					if (Count != 0 && Entry.bTexture)
+					{
+						auto& Previous = Pending[Count - 1];
+						if (Previous.bTexture
+							&& Previous.Producers == Entry.Producers
+							&& Mergeable(Previous.Event, Entry.Event))
+						{
+							if (bLayers)
+								Previous.Event.TextureRange.NumArrayLayers
+									+= Entry.Event.TextureRange.NumArrayLayers;
+							else Previous.Event.TextureRange.NumMips
+								+= Entry.Event.TextureRange.NumMips;
+							continue;
+						}
+					}
+					if (Count != Index) Pending[Count] = Entry;
+					++Count;
+				}
+				Pending.resize(Count);
+			};
+
+			const auto FlushPending = [&]() -> bool {
+				if (Pending.empty()) return true;
+				Coalesce(true);
+				Coalesce(false);
+				for (const auto& Entry : Pending)
+					if (!AppendBarrier(Entry)) return false;
+				Pending.clear();
+				return true;
+			};
+
+			const bool bTraversed = TraverseExecutionStates(Cells, Resources,
+				Passes, TrackingUses, ScheduledPasses, Lifetimes, bAsyncEnabled,
+				[&](const FRDGTransitionCapture& Event, size_t CellIndex) -> bool
+				{
+					if (Event.Kind != ERDGTransitionKind::RHIBarrier) return true;
+					Pending.push_back({Event, RangeUsers[CellIndex],
+						Resources[Event.ResourceId].Kind == ERDGResourceKind::Texture});
+					return true;
+				}, [&](uint32 Declaration, const FGraphUse&, size_t CellIndex, const FRangeCell&, bool) {
+					const bool bAsync = bAsyncEnabled && Passes[Declaration].bAsyncComputeEligible;
+					RangeUsers[CellIndex][bAsync ? 1 : 0] = DeclarationToPass[Declaration];
+				}, [&](uint32) { return FlushPending(); });
+			if (!bTraversed || !FlushPending())
+				return std::unexpected(TransitionError.value_or(
+					SafetyLimit(ERDGLimit::TextureTransitions, TextureTransitionCount,
+						Budget.MaxTextureTransitions)));
+			return Handoffs;
+		}
+
+		auto BuildSubmissionBatches(FGraphPassView Passes, std::span<const FRDGCompiledPass> ScheduledPasses,
+			std::span<const FRDGDependency> Dependencies, std::span<const uint32> DeclarationToPass,
+			std::span<const FPassHandoff> PassHandoffs, const FRDGBarrierBatch& FinalBarriers,
+			bool bAsyncEnabled, const auto& UploadBytesForPass,
+			std::vector<FRDGSubmissionBatch>& Batches) -> std::vector<FRDGSubmissionId>
+		{
+			const auto ScheduledCount = static_cast<uint32>(ScheduledPasses.size());
+			const auto QueueForPass = [&](uint32 Index) {
+				if (Index == ScheduledCount) return ERDGQueueAssignment::Graphics;
+				const auto Declaration = ScheduledPasses[Index].DeclarationIndex;
+				return bAsyncEnabled && Passes[Declaration].bAsyncComputeEligible
+					? ERDGQueueAssignment::AsyncCompute : ERDGQueueAssignment::Graphics;
+			};
+			// Keep cross-queue fork/join points at submission boundaries: moving a
+			// wait earlier or a signal later would serialize independent work.
+			std::vector<bool> CrossQueueIncoming(ScheduledCount, false);
+			std::vector<bool> CrossQueueOutgoing(ScheduledCount, false);
+			const auto PreserveQueueBoundary = [&](uint32 Before, uint32 After) {
+				if (QueueForPass(Before) == QueueForPass(After)) return;
+				CrossQueueOutgoing[Before] = true;
+				if (After < ScheduledCount) CrossQueueIncoming[After] = true;
+			};
+			for (const auto& Edge : Dependencies)
+				PreserveQueueBoundary(DeclarationToPass[Edge.BeforePass], DeclarationToPass[Edge.AfterPass]);
+			for (const auto& Handoff : PassHandoffs)
+			{
+				if (Handoff.ConsumerPass < ScheduledCount && Handoff.SourceQueue != QueueForPass(Handoff.ConsumerPass))
+					CrossQueueIncoming[Handoff.ConsumerPass] = true;
+				for (const uint32 ProducerPass : Handoff.GetProducerPasses())
+					PreserveQueueBoundary(ProducerPass, Handoff.ConsumerPass);
+			}
+
+			Batches.reserve(ScheduledCount + (ScheduledCount != 0));
+			std::vector<FRDGSubmissionId> PassToSubmission(ScheduledCount + 1, FRDGSubmissionId{UINT32_MAX});
+			uint64 UploadBatchBytes = 0;
+			for (uint32 Index = 0; Index < ScheduledCount; ++Index)
+			{
+				const auto Queue = QueueForPass(Index);
+				const uint64 UploadBytes = UploadBytesForPass(Index);
+				const bool bPreviousDispatch = Index != 0 && Batches.back().bDispatchAfter;
+				const bool bJoinUploads = !bPreviousDispatch && UploadBytes != 0 && UploadBatchBytes != 0
+					&& Batches.back().Queue == Queue
+					&& Batches.back().NumPasses < MaxUploadBatchCount
+					&& UploadBatchBytes <= MaxUploadBatchBytes
+					&& UploadBytes <= MaxUploadBatchBytes - UploadBatchBytes;
+				const bool bJoinPasses = Index != 0 && !bPreviousDispatch && UploadBytes == 0 && UploadBatchBytes == 0
+					// Preserve prompt dispatch of the first ordinary pass to the RHI thread.
+					&& (Batches.size() > 1
+						|| (ScheduledPasses[Index - 1].bRaster && ScheduledPasses[Index].bRaster))
+					&& Batches.back().Queue == Queue
+					&& Batches.back().NumPasses < MaxPassesPerSubmission
+					&& !CrossQueueIncoming[Index] && !CrossQueueOutgoing[Index - 1];
+				if (bJoinUploads || bJoinPasses)
+				{
+					++Batches.back().NumPasses;
+					UploadBatchBytes += UploadBytes;
+				}
+				else
+				{
+					Batches.push_back({.Id = {static_cast<uint32>(Batches.size())},
+						.Queue = Queue, .FirstPass = Index, .NumPasses = 1});
+					UploadBatchBytes = UploadBytes;
+				}
+				Batches.back().bDispatchAfter =
+					Passes[ScheduledPasses[Index].DeclarationIndex].bDispatchAfter;
+				PassToSubmission[Index] = Batches.back().Id;
+			}
+			if (ScheduledCount != 0 || !FinalBarriers.GetBufferTransitions().empty()
+				|| !FinalBarriers.GetTextureTransitions().empty())
+			{
+				PassToSubmission[ScheduledCount] = {static_cast<uint32>(Batches.size())};
+				Batches.push_back({.Id = PassToSubmission[ScheduledCount],
+					.FirstPass = ScheduledCount, .bEpilogue = true});
+			}
+			return PassToSubmission;
+		}
+
+		auto MergeRasterPasses(FGraphPassView Passes, std::span<FRDGCompiledPass> ScheduledPasses,
+			std::span<const FRDGSubmissionId> PassToSubmission) -> void
+		{
+			// Merge only inside an existing submission: never move a queue wait,
+			// signal or native boundary across a fork/join frontier.
+			for (uint32 Index = 1; Index < ScheduledPasses.size(); ++Index)
+			{
+				auto& Previous = ScheduledPasses[Index - 1];
+				auto& Current = ScheduledPasses[Index];
+				if (!Previous.bRaster || !Current.bRaster || PassToSubmission[Index - 1] != PassToSubmission[Index]) continue;
+				const auto& Before = Passes[Previous.DeclarationIndex];
+				const auto& After = Passes[Current.DeclarationIndex];
+				if (!Before.Raster->bAllowMerge || !After.Raster->bAllowMerge
+					|| !Current.Barriers.GetBufferTransitions().empty()) continue;
+				std::vector<const FGraphUse*> Attachments;
+				for (const auto& Use : Before.Uses) if (Use.bGraphAttachment) Attachments.push_back(&Use);
+				size_t Slot = 0;
+				bool bCompatible = true;
+				for (const auto& Use : After.Uses)
+				{
+					if (!Use.bGraphAttachment)
+					{
+						if (Use.Kind != ERDGResourceKind::Token && IsWriteUse(Use.Use)) bCompatible = false;
+						continue;
+					}
+					if (Slot >= Attachments.size()) { bCompatible = false; break; }
+					const auto& Prior = *Attachments[Slot++];
+					if (Use.ResourceIndex != Prior.ResourceIndex || !RangesEqual(Use, Prior)
+						|| Use.Access != Prior.Access || !Prior.bStore || !Use.bStore
+						|| Use.LoadAction != ERHIRenderTargetLoadAction::Load) bCompatible = false;
+				}
+				for (const auto& Use : Before.Uses)
+					if (!Use.bGraphAttachment && Use.Kind != ERDGResourceKind::Token && IsWriteUse(Use.Use)) bCompatible = false;
+				for (const auto& Barrier : Current.Barriers.GetTextureTransitions())
+					if (!std::ranges::any_of(Attachments, [&](const FGraphUse* Use) {
+						return Use->ResourceIndex == Barrier.ResourceId && Use->TextureRange == Barrier.Range
+							&& Barrier.ExpectedBefore == Use->Access && Barrier.RequiredAfter == Use->Access
+							&& !Barrier.bDiscardContents;
+					})) bCompatible = false;
+				if (bCompatible && Slot == Attachments.size())
+				{
+					Previous.bRasterEnd = false;
+					Current.bRasterBegin = false;
+					FBarrierBatchAccess::Textures(Current.Barriers).clear();
+				}
+			}
+		}
+
+		auto LowerSubmissionHandoffs(std::span<const FPassHandoff> PassHandoffs,
+			std::span<const FRDGCompiledPass> ScheduledPasses,
+			std::span<const FRDGSubmissionId> PassToSubmission, FRDGExecutionPlan& Execution) -> void
+		{
+			Execution.Handoffs.reserve(PassHandoffs.size());
+			for (const auto& PassHandoff : PassHandoffs)
+			{
+				const uint32 ConsumerPass = PassHandoff.ConsumerPass;
+				if (ConsumerPass < ScheduledPasses.size())
+				{
+					const auto& Pass = ScheduledPasses[ConsumerPass];
+					if (Pass.bRaster && !Pass.bRasterBegin) continue;
+				}
+				FRDGResourceHandoff Handoff{PassHandoff.ResourceId, PassToSubmission[ConsumerPass],
+					PassHandoff.TransitionIndex, PassHandoff.bTexture};
+				Handoff.ConsumerPass = ConsumerPass;
+				Handoff.SourceQueue = PassHandoff.SourceQueue;
+				for (const uint32 ProducerPass : PassHandoff.GetProducerPasses())
+				{
+					const auto Producer = PassToSubmission[ProducerPass];
+					if (Producer != Handoff.Consumer
+						&& (Handoff.ProducerCount == 0 || Handoff.ProducerStorage[Handoff.ProducerCount - 1] != Producer))
+						Handoff.ProducerStorage[Handoff.ProducerCount++] = Producer;
+				}
+				Execution.Handoffs.push_back(Handoff);
+			}
+		}
+
+		auto BuildSubmissionDependencies(std::span<const FRDGDependency> Dependencies,
+			std::span<const uint32> DeclarationToPass, std::span<const FRDGSubmissionId> PassToSubmission,
+			FRDGExecutionPlan& Execution) -> void
+		{
+			for (uint32 HandoffIndex = 0; HandoffIndex < Execution.Handoffs.size(); ++HandoffIndex)
+			{
+				const auto& Handoff = Execution.Handoffs[HandoffIndex];
+				if (Handoff.ProducerCount != 1) continue;
+				const auto Producer = Handoff.ProducerStorage[0];
+				auto Existing = std::ranges::find_if(Execution.SplitBarriers, [&](const auto& Batch) {
+					return Batch.Producer == Producer && Batch.Consumer == Handoff.Consumer;
+				});
+				if (Existing == Execution.SplitBarriers.end())
+				{
+					Execution.SplitBarriers.push_back({Producer, Handoff.Consumer, {HandoffIndex}});
+				}
+				else Existing->HandoffIndices.push_back(HandoffIndex);
+			}
+			Execution.Dependencies.reserve(Dependencies.size() + PassToSubmission.size() - 1);
+			for (const auto& Edge : Dependencies)
+			{
+				const auto Before = PassToSubmission[DeclarationToPass[Edge.BeforePass]];
+				const auto After = PassToSubmission[DeclarationToPass[Edge.AfterPass]];
+				require(Before.Index != UINT32_MAX && After.Index != UINT32_MAX && Before.Index <= After.Index);
+				if (Before != After)
+					Execution.Dependencies.push_back({Before, After, Edge.Kind, Edge.Cause});
+			}
+			// Preserve FIFO within each logical queue without serializing independent
+			// branches. Publication joins both terminal queue prefixes.
+			std::array<uint32, 2> QueueTails{UINT32_MAX, UINT32_MAX};
+			for (const auto& Batch : Execution.Batches)
+			{
+				auto& Tail = QueueTails[static_cast<size_t>(Batch.Queue)];
+				if (Tail != UINT32_MAX)
+					Execution.Dependencies.push_back({{Tail}, Batch.Id, ERDGDependencyKind::Execution, "queue-order"});
+				if (Batch.bEpilogue && QueueTails[1] != UINT32_MAX)
+					Execution.Dependencies.push_back({{QueueTails[1]}, Batch.Id, ERDGDependencyKind::Execution, "queue-join"});
+				Tail = Batch.Id.Index;
+			}
+			for (const auto& Handoff : Execution.Handoffs)
+				for (const auto Producer : Handoff.GetProducers())
+					if (Execution.Batches[Producer.Index].Queue != Execution.Batches[Handoff.Consumer.Index].Queue)
+						Execution.Dependencies.push_back({Producer, Handoff.Consumer,
+							ERDGDependencyKind::Execution, "resource-handoff"});
+		}
+
+		auto BuildAllocationRequests(std::span<const FGraphResource> Resources,
+			std::span<const FRDGResourceLifetime> Lifetimes) -> std::vector<FRDGAllocationRequest>
+		{
+			std::vector<FRDGAllocationRequest> Requests;
+			Requests.reserve(Resources.size());
+			for (uint32 Index = 0; Index < Resources.size(); ++Index)
+			{
+				const auto& Resource = Resources[Index];
+				const auto& Lifetime = Lifetimes[Index];
+				if (Lifetime.bCulled || Resource.bExternal || Resource.Kind == ERDGResourceKind::Token) continue;
+
+				Requests.push_back({
+					.ResourceId = Index,
+					.Kind = Resource.Kind,
+					.TextureDesc = Resource.TextureDesc,
+					.BufferDesc = Resource.BufferDesc,
+					.FirstPass = Lifetime.FirstPass,
+					.LastPass = Lifetime.LastPass,
+					.ObservationTag = Resource.ObservationTag,
+					.bExtracted = Resource.IsExported()});
+			}
+			return Requests;
+		}
+
+		// Each entry stores a submission index plus one. Zero means no submission on that queue.
+		using FQueueFrontier = std::array<uint32, 2>;
+
+		auto BuildSubmissionReachability(const FRDGExecutionPlan& Plan) -> std::vector<FQueueFrontier>
+		{
+			std::vector<std::vector<uint32>> Predecessors(Plan.Batches.size());
+			for (const auto& Edge : Plan.Dependencies)
+				Predecessors[Edge.After.Index].push_back(Edge.Before.Index);
+
+			std::vector<FQueueFrontier> Reachable(Plan.Batches.size(), {0, 0});
+			for (const auto& Batch : Plan.Batches)
+			{
+				auto& Frontier = Reachable[Batch.Id.Index];
+				for (uint32 Before : Predecessors[Batch.Id.Index])
+					for (size_t Queue = 0; Queue < Frontier.size(); ++Queue)
+						Frontier[Queue] = std::max(Frontier[Queue], Reachable[Before][Queue]);
+				Frontier[static_cast<size_t>(Batch.Queue)] = Batch.Id.Index + 1;
+			}
+			return Reachable;
+		}
+
+		auto GetAliasingBucket(const FRDGAllocationRequest& Request) -> std::array<uint64, 10>
+		{
+			const auto Kind = static_cast<uint64>(Request.Kind);
+			if (Request.Kind == ERDGResourceKind::Texture)
+			{
+				const auto& Desc = Request.TextureDesc;
+				return {Kind, uint64(Desc.Dimension), uint64(Desc.Flags), uint64(Desc.Format),
+					uint64(Desc.Extent.x), uint64(Desc.Extent.y), Desc.Depth, Desc.ArraySize, Desc.NumMips, Desc.NumSamples};
+			}
+			return {Kind, Request.BufferDesc.Size, Request.BufferDesc.Stride, uint64(Request.BufferDesc.Usage)};
+		}
+
+		auto PlanTransientAliasing(std::span<const FGraphResource> Resources,
+			std::span<const FRDGCompiledPass> ScheduledPasses, std::span<const FRDGSubmissionId> PassToSubmission,
+			const FRDGBarrierBatch& FinalBarriers, const FRDGExecutionPlan& Plan,
+			std::span<FRDGAllocationRequest> Requests, const auto& GetPassResources) -> std::vector<FRDGAliasingHandoff>
+		{
+			const auto Reachable = BuildSubmissionReachability(Plan);
+			std::vector<FQueueFrontier> LastUsers(Resources.size(), {0, 0});
+			for (uint32 Index = 0; Index < ScheduledPasses.size(); ++Index)
+			{
+				const auto Submission = PassToSubmission[Index].Index;
+				const auto Queue = static_cast<size_t>(Plan.Batches[Submission].Queue);
+				for (uint32 ResourceId : GetPassResources(Index))
+					LastUsers[ResourceId][Queue] = Submission + 1;
+			}
+			if (!Plan.Batches.empty() && Plan.Batches.back().bEpilogue)
+			{
+				const auto Epilogue = Plan.Batches.back().Id.Index + 1;
+				const auto Graphics = static_cast<size_t>(ERDGQueueAssignment::Graphics);
+				for (const auto& Transition : FinalBarriers.GetTextureTransitions())
+					LastUsers[Transition.ResourceId][Graphics] = Epilogue;
+				for (const auto& Transition : FinalBarriers.GetBufferTransitions())
+					LastUsers[Transition.ResourceId][Graphics] = Epilogue;
+			}
+
+			std::vector<FRDGAliasingHandoff> Handoffs;
+			std::map<std::array<uint64, 10>, std::vector<size_t>> BucketTails;
+			for (size_t Index = 0; Index < Requests.size(); ++Index)
+			{
+				auto& Request = Requests[Index];
+				const auto& Resource = Resources[Request.ResourceId];
+				if (Request.bExtracted || Resource.FinalAccess != ERHIAccess::None
+					|| (Resource.Kind == ERDGResourceKind::Buffer && EnumHasAnyFlags(Resource.BufferDesc.Usage,
+						EBufferUsageFlags::Dynamic | EBufferUsageFlags::KeepCPUAccessible))) continue;
+				const auto& FirstPass = ScheduledPasses[Request.FirstPass];
+				if (FirstPass.bRaster && !FirstPass.bRasterBegin) continue;
+
+				const auto& Frontier = Reachable[PassToSubmission[Request.FirstPass].Index];
+				auto& Tails = BucketTails[GetAliasingBucket(Request)];
+				const auto Tail = std::ranges::find_if(Tails, [&](size_t PriorIndex) {
+					const auto& Prior = Requests[PriorIndex];
+					if (Prior.Kind != Request.Kind || Prior.LastPass >= Request.FirstPass) return false;
+					const bool bDescriptorsMatch = Request.Kind == ERDGResourceKind::Texture
+						? TextureDescriptionsEqual(Prior.TextureDesc, Request.TextureDesc)
+						: BufferDescriptionsEqual(Prior.BufferDesc, Request.BufferDesc);
+					// Pass order permits reuse inside a batch. Queue reachability also has
+					// to cover the old resource's last user on each queue.
+					const auto& Last = LastUsers[Prior.ResourceId];
+					return bDescriptorsMatch && Frontier[0] >= Last[0] && Frontier[1] >= Last[1];
+				});
+				if (Tail == Tails.end())
+				{
+					Tails.push_back(Index);
+					continue;
+				}
+
+				Request.AliasSourceId = Requests[*Tail].ResourceId;
+				Handoffs.push_back({Request.AliasSourceId, Request.ResourceId, Request.FirstPass});
+				*Tail = Index;
+			}
+			return Handoffs;
+		}
+
+	}
+
 	auto FRDGBuilder::Compile() -> FRDGCompileResult
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Compile");
@@ -901,19 +1378,12 @@ namespace Durin
 			auto CompiledState = std::make_unique<FRDGBuilder::FCompiledState>();
 			CompiledState->Owner = State->Owner;
 			CompiledState->Resources = State->Resources;
-			CompiledState->Backings.resize(ResourceCount);
-			for (uint32 Index = 0; Index < ResourceCount; ++Index)
-			{
-				CompiledState->Backings[Index].Texture = State->Resources[Index].Texture;
-				CompiledState->Backings[Index].Buffer = State->Resources[Index].Buffer;
-			}
 			CompiledState->Budget = State->Budget;
 			CompiledState->Passes.reserve(PassCount);
 			CompiledState->RuntimePasses.reserve(PassCount);
 			CompiledState->Dependencies.reserve(
 				DependencyGraph.Dependencies.size());
 			CompiledState->ResourceLifetimes.reserve(ResourceCount);
-			CompiledState->AllocationRequests.reserve(ResourceCount);
 			for (const auto& Edge : DependencyGraph.Dependencies)
 				if (Retained[Edge.BeforePass] && Retained[Edge.AfterPass])
 					CompiledState->Dependencies.push_back(Edge);
@@ -924,8 +1394,6 @@ namespace Durin
 			}
 
 			std::vector<uint32> LastResourcePass(ResourceCount, std::numeric_limits<uint32>::max());
-			size_t BufferTransitionCount = 0;
-			size_t TextureTransitionCount = 0;
 			for (uint32 ScheduledIndex = 0; ScheduledIndex < PassCount; ++ScheduledIndex)
 			{
 				if (!Retained[ScheduledIndex]) continue;
@@ -982,412 +1450,39 @@ namespace Durin
 
 			auto& Execution = CompiledState->ExecutionPlan;
 			const uint32 ScheduledCount = static_cast<uint32>(CompiledState->Passes.size());
-			std::vector<uint32> DeclarationToSubmission(PassCount, UINT32_MAX);
+			std::vector<uint32> DeclarationToPass(PassCount, UINT32_MAX);
 			for (uint32 Index = 0; Index < ScheduledCount; ++Index)
-				DeclarationToSubmission[CompiledState->Passes[Index].DeclarationIndex] = Index;
+				DeclarationToPass[CompiledState->Passes[Index].DeclarationIndex] = Index;
 			for (const auto& Edge : CompiledState->Dependencies)
 			{
-				const uint32 Before = DeclarationToSubmission[Edge.BeforePass];
-				const uint32 After = DeclarationToSubmission[Edge.AfterPass];
+				const uint32 Before = DeclarationToPass[Edge.BeforePass];
+				const uint32 After = DeclarationToPass[Edge.AfterPass];
 				require(Before != UINT32_MAX && After != UINT32_MAX && Before < After);
 				if (!Edge.bRecordingPrerequisite) continue;
 				auto& Boundary = CompiledState->RuntimePasses[After].PrerequisiteEnd;
 				Boundary = std::max(Boundary, Before + 1);
 			}
-			std::vector<std::array<uint32, 2>> RangeUsers(Cells.Ranges.size(), {UINT32_MAX, UINT32_MAX});
-			std::optional<FRDGLimitError> TransitionError;
-			// Transitions are coalesced per submitted use before publication: one use
-			// of a mip/layer range must not create one barrier per subresource, and a
-			// published handoff index must never move afterwards.
-			struct FPendingTransition final
-			{
-				FRDGTransitionCapture Event;
-				std::array<uint32, 2> Producers{UINT32_MAX, UINT32_MAX};
-				bool bTexture = false;
-			};
-			std::vector<FPendingTransition> Pending;
+			const auto PassHandoffs = BuildPassBarriers(Cells, Passes, State->Resources, TrackingUses,
+				DeclarationToPass, State->bAsyncComputeEnabled, State->Budget,
+				CompiledState->Passes, CompiledState->ResourceLifetimes, CompiledState->FinalBarriers);
+			if (!PassHandoffs) return std::unexpected(PassHandoffs.error());
 
-			const auto Publish = [&](const FPendingTransition& Entry) -> bool {
-				const auto& Event = Entry.Event;
-				auto& Barriers = Event.bFinal ? CompiledState->FinalBarriers
-					: CompiledState->Passes[Event.PassIndex].Barriers;
-				FRDGResourceHandoff Handoff{Event.ResourceId,
-					{Event.bFinal ? ScheduledCount : Event.PassIndex},
-					static_cast<uint32>(Entry.bTexture
-						? Barriers.GetTextureTransitions().size() : Barriers.GetBufferTransitions().size()),
-					Entry.bTexture};
-				Handoff.SourceQueue = Event.SourceQueue;
-				for (uint32 Producer : Entry.Producers)
-					if (Producer != UINT32_MAX && Producer != Handoff.Consumer.Index)
-						Handoff.ProducerStorage[Handoff.ProducerCount++] = {Producer};
-				Execution.Handoffs.push_back(std::move(Handoff));
-				if (Entry.bTexture)
-				{
-					if (++TextureTransitionCount > State->Budget.MaxTextureTransitions)
-					{
-						TransitionError = SafetyLimit(ERDGLimit::TextureTransitions, TextureTransitionCount, State->Budget.MaxTextureTransitions);
-						return false;
-					}
-					Barriers.AddTransition(FRDGTextureTransition{Event.ResourceId, Event.TextureRange,
-						Event.Before, Event.After, Event.bDiscardContents});
-				}
-				else
-				{
-					if (++BufferTransitionCount > State->Budget.MaxBufferTransitions)
-					{
-						TransitionError = SafetyLimit(ERDGLimit::BufferTransitions, BufferTransitionCount, State->Budget.MaxBufferTransitions);
-						return false;
-					}
-					Barriers.AddTransition(FRDGBufferTransition{Event.ResourceId, Event.BufferOffset,
-						Event.BufferSize, Event.Before, Event.After, Event.bDiscardContents});
-				}
-				return true;
-			};
+			const auto PassToSubmission = BuildSubmissionBatches(Passes, CompiledState->Passes,
+				CompiledState->Dependencies, DeclarationToPass, *PassHandoffs, CompiledState->FinalBarriers,
+				State->bAsyncComputeEnabled,
+				[&](uint32 Index) { return CompiledState->RuntimePasses[Index].BufferUploadBytes; },
+				Execution.Batches);
+			MergeRasterPasses(Passes, CompiledState->Passes, PassToSubmission);
+			LowerSubmissionHandoffs(*PassHandoffs, CompiledState->Passes, PassToSubmission, Execution);
+			BuildSubmissionDependencies(CompiledState->Dependencies, DeclarationToPass, PassToSubmission, Execution);
 
-			// Two ordered runs describe one use: identical consecutive layers, then
-			// identical whole-mip ranges. Each tracked subresource may have a
-			// different native source layout, so equal access alone is not enough.
-			const auto Coalesce = [&](bool bLayers) {
-				const auto Mergeable = [bLayers](const FRDGTransitionCapture& A,
-					const FRDGTransitionCapture& B) {
-					if (A.Before == ERHIAccess::Tracked
-						|| A.ResourceId != B.ResourceId
-						|| A.Before != B.Before
-						|| A.After != B.After
-						|| A.bDiscardContents != B.bDiscardContents
-						// Different origin or destination queues need distinct ownership
-						// transfers even when the access pair matches.
-						|| A.SourceQueue != B.SourceQueue
-						|| A.DestinationQueue != B.DestinationQueue
-						|| A.TextureRange.Aspects != B.TextureRange.Aspects) return false;
-					return bLayers
-						? A.TextureRange.FirstMip == B.TextureRange.FirstMip
-							&& A.TextureRange.NumMips == B.TextureRange.NumMips
-							&& A.TextureRange.FirstArrayLayer + A.TextureRange.NumArrayLayers
-								== B.TextureRange.FirstArrayLayer
-						: A.TextureRange.FirstArrayLayer == B.TextureRange.FirstArrayLayer
-							&& A.TextureRange.NumArrayLayers == B.TextureRange.NumArrayLayers
-							&& A.TextureRange.FirstMip + A.TextureRange.NumMips
-								== B.TextureRange.FirstMip;
-				};
-				size_t Count = 0;
-				for (size_t Index = 0; Index < Pending.size(); ++Index)
-				{
-					auto& Entry = Pending[Index];
-					if (Count != 0 && Entry.bTexture)
-					{
-						auto& Previous = Pending[Count - 1];
-						if (Previous.bTexture
-							&& Previous.Producers == Entry.Producers
-							&& Mergeable(Previous.Event, Entry.Event))
-						{
-							if (bLayers)
-								Previous.Event.TextureRange.NumArrayLayers
-									+= Entry.Event.TextureRange.NumArrayLayers;
-							else Previous.Event.TextureRange.NumMips
-								+= Entry.Event.TextureRange.NumMips;
-							continue;
-						}
-					}
-					if (Count != Index) Pending[Count] = Entry;
-					++Count;
-				}
-				Pending.resize(Count);
-			};
-
-			const auto FlushPending = [&]() -> bool {
-				if (Pending.empty()) return true;
-				Coalesce(true);
-				Coalesce(false);
-				for (const auto& Entry : Pending)
-					if (!Publish(Entry)) return false;
-				Pending.clear();
-				return true;
-			};
-
-			const bool bTraversed = TraverseExecutionStates(Cells, State->Resources,
-				Passes, TrackingUses, CompiledState->Passes, CompiledState->ResourceLifetimes, State->bAsyncComputeEnabled,
-				[&](const FRDGTransitionCapture& Event, size_t CellIndex) -> bool
-				{
-					if (Event.Kind != ERDGTransitionKind::RHIBarrier) return true;
-					Pending.push_back({Event, RangeUsers[CellIndex],
-						State->Resources[Event.ResourceId].Kind == ERDGResourceKind::Texture});
-					return true;
-				}, [&](uint32 Declaration, const FGraphUse&, size_t CellIndex, const FRangeCell&, bool) {
-					const bool bAsync = State->bAsyncComputeEnabled && Passes[Declaration].bAsyncComputeEligible;
-					RangeUsers[CellIndex][bAsync ? 1 : 0] = DeclarationToSubmission[Declaration];
-				}, [&](uint32) { return FlushPending(); });
-			if (!bTraversed || !FlushPending())
-				return std::unexpected(TransitionError.value_or(
-					SafetyLimit(ERDGLimit::TextureTransitions, TextureTransitionCount,
-						State->Budget.MaxTextureTransitions)));
-
-			const auto QueueForPass = [&](uint32 Index) {
-				if (Index == ScheduledCount) return ERDGQueueAssignment::Graphics;
-				const auto Declaration = CompiledState->Passes[Index].DeclarationIndex;
-				return State->bAsyncComputeEnabled && Passes[Declaration].bAsyncComputeEligible
-					? ERDGQueueAssignment::AsyncCompute : ERDGQueueAssignment::Graphics;
-			};
-			// Keep cross-queue fork/join points at submission boundaries: moving a
-			// wait earlier or a signal later would serialize independent work.
-			std::vector<bool> CrossQueueIncoming(ScheduledCount, false);
-			std::vector<bool> CrossQueueOutgoing(ScheduledCount, false);
-			const auto PreserveQueueBoundary = [&](uint32 Before, uint32 After) {
-				if (QueueForPass(Before) == QueueForPass(After)) return;
-				CrossQueueOutgoing[Before] = true;
-				if (After < ScheduledCount) CrossQueueIncoming[After] = true;
-			};
-			for (const auto& Edge : CompiledState->Dependencies)
-				PreserveQueueBoundary(DeclarationToSubmission[Edge.BeforePass], DeclarationToSubmission[Edge.AfterPass]);
-			for (const auto& Handoff : Execution.Handoffs)
-			{
-				if (Handoff.Consumer.Index < ScheduledCount && Handoff.SourceQueue != QueueForPass(Handoff.Consumer.Index))
-					CrossQueueIncoming[Handoff.Consumer.Index] = true;
-				for (const auto Producer : Handoff.GetProducers())
-					PreserveQueueBoundary(Producer.Index, Handoff.Consumer.Index);
-			}
-
-			Execution.Batches.reserve(ScheduledCount + (ScheduledCount != 0));
-			std::vector<uint32> PassToSubmission(ScheduledCount + 1, UINT32_MAX);
-			uint64 UploadBatchBytes = 0;
-			for (uint32 Index = 0; Index < ScheduledCount; ++Index)
-			{
-				const auto Queue = QueueForPass(Index);
-				const uint64 UploadBytes = CompiledState->RuntimePasses[Index].BufferUploadBytes;
-				const bool bPreviousDispatch = Index != 0 && Execution.Batches.back().bDispatchAfter;
-				const bool bJoinUploads = !bPreviousDispatch && UploadBytes != 0 && UploadBatchBytes != 0
-					&& Execution.Batches.back().Queue == Queue
-					&& Execution.Batches.back().NumPasses < MaxUploadBatchCount
-					&& UploadBatchBytes <= MaxUploadBatchBytes
-					&& UploadBytes <= MaxUploadBatchBytes - UploadBatchBytes;
-				const bool bJoinPasses = Index != 0 && !bPreviousDispatch && UploadBytes == 0 && UploadBatchBytes == 0
-					// Preserve prompt dispatch of the first ordinary pass to the RHI thread.
-					&& (Execution.Batches.size() > 1
-						|| (CompiledState->Passes[Index - 1].bRaster && CompiledState->Passes[Index].bRaster))
-					&& Execution.Batches.back().Queue == Queue
-					&& Execution.Batches.back().NumPasses < MaxPassesPerSubmission
-					&& !CrossQueueIncoming[Index] && !CrossQueueOutgoing[Index - 1];
-				if (bJoinUploads || bJoinPasses)
-				{
-					++Execution.Batches.back().NumPasses;
-					UploadBatchBytes += UploadBytes;
-				}
-				else
-				{
-					Execution.Batches.push_back({.Id = {static_cast<uint32>(Execution.Batches.size())},
-						.Queue = Queue, .FirstPass = Index, .NumPasses = 1});
-					UploadBatchBytes = UploadBytes;
-				}
-				Execution.Batches.back().bDispatchAfter =
-					Passes[CompiledState->Passes[Index].DeclarationIndex].bDispatchAfter;
-				PassToSubmission[Index] = Execution.Batches.back().Id.Index;
-			}
-			if (ScheduledCount != 0 || !CompiledState->FinalBarriers.GetBufferTransitions().empty()
-				|| !CompiledState->FinalBarriers.GetTextureTransitions().empty())
-			{
-				PassToSubmission[ScheduledCount] = static_cast<uint32>(Execution.Batches.size());
-				Execution.Batches.push_back({.Id = {PassToSubmission[ScheduledCount]},
-					.FirstPass = ScheduledCount, .bEpilogue = true});
-			}
-			for (auto& Submission : DeclarationToSubmission)
-				if (Submission != UINT32_MAX) Submission = PassToSubmission[Submission];
-			// Merge only inside an existing submission: never move a queue wait,
-			// signal or native boundary across a fork/join frontier.
-			for (uint32 Index = 1; Index < ScheduledCount; ++Index)
-			{
-				auto& Previous = CompiledState->Passes[Index - 1];
-				auto& Current = CompiledState->Passes[Index];
-				if (!Previous.bRaster || !Current.bRaster || PassToSubmission[Index - 1] != PassToSubmission[Index]) continue;
-				const auto& Before = Passes[Previous.DeclarationIndex];
-				const auto& After = Passes[Current.DeclarationIndex];
-				if (!Before.Raster->bAllowMerge || !After.Raster->bAllowMerge
-					|| !Current.Barriers.GetBufferTransitions().empty()) continue;
-				std::vector<const FGraphUse*> Attachments;
-				for (const auto& Use : Before.Uses) if (Use.bGraphAttachment) Attachments.push_back(&Use);
-				size_t Slot = 0;
-				bool bCompatible = true;
-				for (const auto& Use : After.Uses)
-				{
-					if (!Use.bGraphAttachment)
-					{
-						if (Use.Kind != ERDGResourceKind::Token && IsWriteUse(Use.Use)) bCompatible = false;
-						continue;
-					}
-					if (Slot >= Attachments.size()) { bCompatible = false; break; }
-					const auto& Prior = *Attachments[Slot++];
-					if (Use.ResourceIndex != Prior.ResourceIndex || !RangesEqual(Use, Prior)
-						|| Use.Access != Prior.Access || !Prior.bStore || !Use.bStore
-						|| Use.LoadAction != ERHIRenderTargetLoadAction::Load) bCompatible = false;
-				}
-				for (const auto& Use : Before.Uses)
-					if (!Use.bGraphAttachment && Use.Kind != ERDGResourceKind::Token && IsWriteUse(Use.Use)) bCompatible = false;
-				for (const auto& Barrier : Current.Barriers.GetTextureTransitions())
-					if (!std::ranges::any_of(Attachments, [&](const FGraphUse* Use) {
-						return Use->ResourceIndex == Barrier.ResourceId && Use->TextureRange == Barrier.Range
-							&& Barrier.ExpectedBefore == Use->Access && Barrier.RequiredAfter == Use->Access
-							&& !Barrier.bDiscardContents;
-					})) bCompatible = false;
-				if (bCompatible && Slot == Attachments.size())
-				{
-					Previous.bRasterEnd = false;
-					Current.bRasterBegin = false;
-					FBarrierBatchAccess::Textures(Current.Barriers).clear();
-				}
-			}
-			std::erase_if(Execution.Handoffs, [&](const FRDGResourceHandoff& Handoff) {
-				return Handoff.Consumer.Index < ScheduledCount
-					&& CompiledState->Passes[Handoff.Consumer.Index].bRaster
-					&& !CompiledState->Passes[Handoff.Consumer.Index].bRasterBegin;
-			});
-			for (auto& Handoff : Execution.Handoffs)
-			{
-				Handoff.ConsumerPass = Handoff.Consumer.Index;
-				Handoff.Consumer.Index = PassToSubmission[Handoff.Consumer.Index];
-				uint32 Count = 0;
-				for (const auto Producer : Handoff.GetProducers())
-				{
-					const FRDGSubmissionId Mapped{PassToSubmission[Producer.Index]};
-					if (Mapped != Handoff.Consumer
-						&& (Count == 0 || Handoff.ProducerStorage[Count - 1] != Mapped))
-						Handoff.ProducerStorage[Count++] = Mapped;
-				}
-				Handoff.ProducerCount = Count;
-				for (; Count < Handoff.ProducerStorage.size(); ++Count)
-					Handoff.ProducerStorage[Count] = {};
-			}
-			for (uint32 HandoffIndex = 0; HandoffIndex < Execution.Handoffs.size(); ++HandoffIndex)
-			{
-				const auto& Handoff = Execution.Handoffs[HandoffIndex];
-				if (Handoff.ProducerCount != 1 || Handoff.ProducerStorage[0] == Handoff.Consumer) continue;
-				const auto Producer = Handoff.ProducerStorage[0];
-				auto Existing = std::ranges::find_if(Execution.SplitBarriers, [&](const auto& Batch) {
-					return Batch.Producer == Producer && Batch.Consumer == Handoff.Consumer;
-				});
-				if (Existing == Execution.SplitBarriers.end())
-				{
-					Execution.SplitBarriers.push_back({Producer, Handoff.Consumer, {HandoffIndex}});
-				}
-				else Existing->HandoffIndices.push_back(HandoffIndex);
-			}
-			Execution.Dependencies.reserve(CompiledState->Dependencies.size() + ScheduledCount);
-			for (const auto& Edge : CompiledState->Dependencies)
-			{
-				const uint32 Before = DeclarationToSubmission[Edge.BeforePass];
-				const uint32 After = DeclarationToSubmission[Edge.AfterPass];
-				require(Before != UINT32_MAX && After != UINT32_MAX && Before <= After);
-				if (Before != After)
-					Execution.Dependencies.push_back({{Before}, {After}, Edge.Kind, Edge.Cause});
-			}
-			// Preserve FIFO within each logical queue without serializing independent
-			// branches. Publication joins both terminal queue prefixes.
-			std::array<uint32, 2> QueueTails{UINT32_MAX, UINT32_MAX};
-			for (const auto& Batch : Execution.Batches)
-			{
-				auto& Tail = QueueTails[static_cast<size_t>(Batch.Queue)];
-				if (Tail != UINT32_MAX)
-					Execution.Dependencies.push_back({{Tail}, Batch.Id, ERDGDependencyKind::Execution, "queue-order"});
-				if (Batch.bEpilogue && QueueTails[1] != UINT32_MAX)
-					Execution.Dependencies.push_back({{QueueTails[1]}, Batch.Id, ERDGDependencyKind::Execution, "queue-join"});
-				Tail = Batch.Id.Index;
-			}
-			for (const auto& Handoff : Execution.Handoffs)
-				for (const auto Producer : Handoff.GetProducers())
-					if (Execution.Batches[Producer.Index].Queue != Execution.Batches[Handoff.Consumer.Index].Queue)
-						Execution.Dependencies.push_back({Producer, Handoff.Consumer,
-							ERDGDependencyKind::Execution, "resource-handoff"});
-
-			for (uint32 ResourceIndex = 0; ResourceIndex < State->Resources.size(); ++ResourceIndex)
-			{
-				const auto& Resource = State->Resources[ResourceIndex];
-				const auto& Lifetime = CompiledState->ResourceLifetimes[ResourceIndex];
-				if (!Lifetime.bCulled && !Resource.bExternal
-					&& Resource.Kind != ERDGResourceKind::Token)
-				{
-					CompiledState->AllocationRequests.push_back({
-						.ResourceId = ResourceIndex,
-						.Kind = Resource.Kind,
-						.TextureDesc = Resource.TextureDesc,
-						.BufferDesc = Resource.BufferDesc,
-						.FirstPass = Lifetime.FirstPass,
-						.LastPass = Lifetime.LastPass,
-						.ObservationTag = Resource.ObservationTag,
-						.bExtracted = Resource.IsExported()});
-				}
-			}
-			// Two logical queue clocks prove every terminal prior user precedes
-			// acquisition. Scalar pass intervals alone cannot prove async ordering.
+			CompiledState->AllocationRequests = BuildAllocationRequests(
+				State->Resources, CompiledState->ResourceLifetimes);
 			if (State->bTransientAliasingEnabled)
-			{
-				std::vector<std::array<uint32, 2>> Clocks(Execution.Batches.size(), {0, 0});
-				std::vector<std::vector<uint32>> Predecessors(Execution.Batches.size());
-				for (const auto& Edge : Execution.Dependencies)
-					Predecessors[Edge.After.Index].push_back(Edge.Before.Index);
-				for (const auto& Batch : Execution.Batches)
-				{
-					auto& Clock = Clocks[Batch.Id.Index];
-					for (uint32 Before : Predecessors[Batch.Id.Index])
-						for (size_t Queue = 0; Queue != 2; ++Queue)
-							Clock[Queue] = std::max(Clock[Queue], Clocks[Before][Queue]);
-					Clock[static_cast<size_t>(Batch.Queue)] = Batch.Id.Index + 1;
-				}
-				std::vector<std::array<uint32, 2>> LastUsers(ResourceCount, {0, 0});
-				for (uint32 Index = 0; Index < ScheduledCount; ++Index)
-				{
-					const uint32 Submission = PassToSubmission[Index];
-					const auto Queue = static_cast<size_t>(Execution.Batches[Submission].Queue);
-					for (uint32 ResourceId : CompiledState->RuntimePasses[Index].ResourceIndices)
-						LastUsers[ResourceId][Queue] = Submission + 1;
-				}
-				std::map<std::array<uint64, 10>, std::vector<size_t>> AliasBuckets;
-				if (!Execution.Batches.empty() && Execution.Batches.back().bEpilogue)
-				{
-					const uint32 End = Execution.Batches.back().Id.Index + 1;
-					for (const auto& Transition : CompiledState->FinalBarriers.GetTextureTransitions()) LastUsers[Transition.ResourceId][0] = End;
-					for (const auto& Transition : CompiledState->FinalBarriers.GetBufferTransitions()) LastUsers[Transition.ResourceId][0] = End;
-				}
-				for (size_t Index = 0; Index < CompiledState->AllocationRequests.size(); ++Index)
-				{
-					auto& Request = CompiledState->AllocationRequests[Index];
-					const auto& Resource = State->Resources[Request.ResourceId];
-					if (Request.bExtracted || Resource.FinalAccess != ERHIAccess::None
-						|| (Resource.Kind == ERDGResourceKind::Buffer && EnumHasAnyFlags(Resource.BufferDesc.Usage,
-							EBufferUsageFlags::Dynamic | EBufferUsageFlags::KeepCPUAccessible))
-						|| (CompiledState->Passes[Request.FirstPass].bRaster && !CompiledState->Passes[Request.FirstPass].bRasterBegin)) continue;
-					std::array<uint64, 10> Key{};
-					Key[0] = static_cast<uint64>(Request.Kind);
-					if (Request.Kind == ERDGResourceKind::Texture)
-					{
-						const auto& Desc = Request.TextureDesc;
-						Key = {Key[0], uint64(Desc.Dimension), uint64(Desc.Flags), uint64(Desc.Format),
-							uint64(Desc.Extent.x), uint64(Desc.Extent.y), Desc.Depth, Desc.ArraySize, Desc.NumMips, Desc.NumSamples};
-					}
-					else
-					{
-						Key[1] = Request.BufferDesc.Size;
-						Key[2] = Request.BufferDesc.Stride;
-						Key[3] = uint64(Request.BufferDesc.Usage);
-					}
-					auto& AliasTails = AliasBuckets[Key];
-					bool bAssigned = false;
-					for (auto& Tail : AliasTails)
-					{
-						const auto& Prior = CompiledState->AllocationRequests[Tail];
-						if (Prior.Kind != Request.Kind || Prior.LastPass >= Request.FirstPass) continue;
-						if (Request.Kind == ERDGResourceKind::Texture
-							? !TextureDescriptionsEqual(Prior.TextureDesc, Request.TextureDesc)
-							: !BufferDescriptionsEqual(Prior.BufferDesc, Request.BufferDesc)) continue;
-						const auto& Clock = Clocks[PassToSubmission[Request.FirstPass]];
-						const auto& Last = LastUsers[Prior.ResourceId];
-						if (Clock[0] < Last[0] || Clock[1] < Last[1]) continue;
-						Request.AliasSourceId = Prior.ResourceId;
-						Execution.AliasingHandoffs.push_back({Prior.ResourceId, Request.ResourceId, Request.FirstPass});
-						Tail = Index;
-						bAssigned = true;
-						break;
-					}
-					if (!bAssigned) AliasTails.push_back(Index);
-				}
-			}
+				Execution.AliasingHandoffs = PlanTransientAliasing(State->Resources, CompiledState->Passes,
+					PassToSubmission, CompiledState->FinalBarriers, Execution, CompiledState->AllocationRequests,
+					[&](uint32 Index) -> std::span<const uint32> { return CompiledState->RuntimePasses[Index].ResourceIndices; });
+
 			std::ranges::sort(CompiledState->Dependencies,
 				[](const auto& A, const auto& B) {
 					return std::tie(A.BeforePass, A.AfterPass, A.Cause)

@@ -146,31 +146,31 @@ namespace Durin
 				if (State != ERDGBuilderState::Recorded) State = ERDGBuilderState::Failed;
 			}
 		} Guard{State->Lifecycle};
-		State->ExecutionResult = std::unexpected(FRDGExecutionError{
+		State->Execution.Result = std::unexpected(FRDGExecutionError{
 			FRDGCompileError{ERDGStateError::CompilationIncomplete}});
 		if (auto Result = Compile(); !Result)
 		{
-			State->ExecutionResult = std::unexpected(FRDGExecutionError{std::move(Result.error())});
-			return *State->ExecutionResult;
+			State->Execution.Result = std::unexpected(FRDGExecutionError{std::move(Result.error())});
+			return *State->Execution.Result;
 		}
 		State->Lifecycle = ERDGBuilderState::Preparing;
-		State->ExecutionResult = std::unexpected(FRDGExecutionError{
+		State->Execution.Result = std::unexpected(FRDGExecutionError{
 			FRDGPreparationError{ERDGStateError::PreparationIncomplete}});
 		if (auto Result = Record(CommandList, Allocator); !Result)
 		{
-			State->ExecutionResult = std::unexpected(FRDGExecutionError{std::move(Result.error())});
-			return *State->ExecutionResult;
+			State->Execution.Result = std::unexpected(FRDGExecutionError{std::move(Result.error())});
+			return *State->Execution.Result;
 		}
 		State->Lifecycle = ERDGBuilderState::Recorded;
-		State->ExecutionResult = FRDGExecutionResult{};
-		return *State->ExecutionResult;
+		State->Execution.Result = FRDGExecutionResult{};
+		return *State->Execution.Result;
 	}
 
 	auto FRDGBuilder::Record(
 		FRHICommandListImmediate& CommandList, FRDGAllocator* Allocator) -> FRDGPreparationResult
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Record");
-		FScopedMicrosecondTimer ExecuteTimer(State->ExecuteMicroseconds);
+		FScopedMicrosecondTimer ExecuteTimer(State->Execution.Microseconds);
 		FExecutionContext Context;
 		{
 			FScopedMicrosecondTimer PreparationTimer(State->Phases.PreparationMicroseconds);
@@ -179,8 +179,9 @@ namespace Durin
 		}
 
 		FScopedMicrosecondTimer RecordingTimer(State->Phases.RecordingMicroseconds);
+		State->Execution.PassDrawCounts.resize(Compiled->Passes.size());
 		State->Lifecycle = ERDGBuilderState::Recording;
-		State->ExecutionResult = std::unexpected(FRDGExecutionError{ERDGStateError::RecordingIncomplete});
+		State->Execution.Result = std::unexpected(FRDGExecutionError{ERDGStateError::RecordingIncomplete});
 		if (auto Result = RecordPasses(CommandList, Context); !Result) return Result;
 		PublishExtractions();
 		return {};
@@ -188,6 +189,14 @@ namespace Durin
 
 	auto FRDGBuilder::AllocateResources(FRDGAllocator* Allocator) -> FRDGPreparationResult
 	{
+		auto& Backings = State->Execution.Backings;
+		Backings.resize(Compiled->Resources.size());
+		for (size_t Index = 0; Index < Backings.size(); ++Index)
+		{
+			Backings[Index].Texture = Compiled->Resources[Index].Texture;
+			Backings[Index].Buffer = Compiled->Resources[Index].Buffer;
+		}
+
 		if (Allocator != nullptr && !Compiled->AllocationRequests.empty())
 		{
 			FRDGAllocatedResources Candidate(
@@ -198,9 +207,9 @@ namespace Durin
 				&& GDynamicRHI->RHIGetQueueCapabilities().bIndependentCompute
 				&& Allocator->SupportsAsyncCompute())
 			{
-				State->AllocationRetirement = std::make_shared<FRDGAllocationRetirement>();
+				State->Execution.AllocationRetirement = std::make_shared<FRDGAllocationRetirement>();
 				AsyncRequests = Compiled->AllocationRequests;
-				for (auto& Request : AsyncRequests) Request.Retirement = State->AllocationRetirement;
+				for (auto& Request : AsyncRequests) Request.Retirement = State->Execution.AllocationRetirement;
 				Requests = AsyncRequests;
 			}
 			auto AllocationResult = [&] {
@@ -213,7 +222,7 @@ namespace Durin
 					Result.has_value()));
 				return Result;
 			}();
-			Compiled->AllocationStatistics = Candidate.Statistics;
+			State->Execution.AllocationStatistics = Candidate.Statistics;
 			if (!AllocationResult.has_value())
 			{
 				return AllocationResult;
@@ -260,7 +269,7 @@ namespace Durin
 			}
 			for (const FRDGAllocationRequest& Request : Compiled->AllocationRequests)
 			{
-				auto& Resource = Compiled->Backings[Request.ResourceId];
+				auto& Resource = Backings[Request.ResourceId];
 				Resource.AliasSourceId = Candidate.AliasSources[Request.ResourceId];
 				Resource.TextureViews = std::move(Candidate.TextureViews[Request.ResourceId]);
 				Resource.AllocationDisposition =
@@ -289,7 +298,7 @@ namespace Durin
 			return std::unexpected(ERDGPreparationError::AllocatorMissing);
 		}
 		// Imports and transient aliases without a pool owner retain views for this execution.
-		for (auto& Backing : Compiled->Backings)
+		for (auto& Backing : Backings)
 		{
 			if (Backing.Texture && !Backing.TextureViews) Backing.TextureViews = std::make_shared<FRHITextureViewCache>();
 		}
@@ -301,23 +310,23 @@ namespace Durin
 	{
 		Context.PreparedPassBarriers.reserve(Compiled->Passes.size());
 		for (const auto& Pass : Compiled->Passes)
-			Context.PreparedPassBarriers.push_back(PrepareBarrierBatch(Pass.Barriers, Compiled->Backings, Context.PreparedTransitions));
-		Context.PreparedEpilogue = PrepareBarrierBatch(Compiled->FinalBarriers, Compiled->Backings, Context.PreparedTransitions);
+			Context.PreparedPassBarriers.push_back(PrepareBarrierBatch(Pass.Barriers, State->Execution.Backings, Context.PreparedTransitions));
+		Context.PreparedEpilogue = PrepareBarrierBatch(Compiled->FinalBarriers, State->Execution.Backings, Context.PreparedTransitions);
 		Context.RasterPasses.resize(Compiled->Passes.size());
 		Context.AliasingBarriers.resize(Compiled->Passes.size());
 		auto PhysicalResource = [&](uint32 Id) -> FRHIResource* {
-			const auto& Backing = Compiled->Backings[Id];
+			const auto& Backing = State->Execution.Backings[Id];
 			return Backing.Texture ? static_cast<FRHIResource*>(Backing.Texture.GetReference())
 				: static_cast<FRHIResource*>(Backing.Buffer.GetReference());
 		};
 		std::unordered_set<uint32> AcquiredRoots;
 		for (const auto& Handoff : Compiled->ExecutionPlan.AliasingHandoffs)
 		{
-			if (Compiled->Backings[Handoff.AfterResource].AliasSourceId != Handoff.BeforeResource) continue;
+			if (State->Execution.Backings[Handoff.AfterResource].AliasSourceId != Handoff.BeforeResource) continue;
 			Context.AliasingBarriers[Handoff.ConsumerPass].emplace_back(
 				PhysicalResource(Handoff.BeforeResource), PhysicalResource(Handoff.AfterResource));
 			uint32 Root = Handoff.BeforeResource;
-			while (Compiled->Backings[Root].AliasSourceId != UINT32_MAX) Root = Compiled->Backings[Root].AliasSourceId;
+			while (State->Execution.Backings[Root].AliasSourceId != UINT32_MAX) Root = State->Execution.Backings[Root].AliasSourceId;
 			if (AcquiredRoots.insert(Root).second)
 				Context.AliasingBarriers[Compiled->ResourceLifetimes[Root].FirstPass].emplace_back(nullptr, PhysicalResource(Root));
 		}
@@ -333,11 +342,11 @@ namespace Durin
 			{
 				if (!Use.bGraphAttachment) continue;
 				Native.Bindings.push_back(MakeRDGNativeAttachmentBinding({
-					.Texture = Compiled->Backings[Use.ResourceIndex].Texture.GetReference(),
+					.Texture = State->Execution.Backings[Use.ResourceIndex].Texture.GetReference(),
 					.Range = Use.TextureRange, .LoadAction = Use.LoadAction,
 					.StoreAction = Use.bStore ? ERHIRenderTargetStoreAction::Store : ERHIRenderTargetStoreAction::DontCare,
 					.Access = Use.Access, .bGraphBoundary = true,
-					.ViewCache = Compiled->Backings[Use.ResourceIndex].TextureViews.get()}));
+					.ViewCache = State->Execution.Backings[Use.ResourceIndex].TextureViews.get()}));
 				const auto& Binding = Native.Bindings.back();
 				auto& Layout = Native.Info.RenderTargetLayout;
 				if (Use.Access == ERHIAccess::ColorAttachmentReadWrite)
@@ -440,7 +449,7 @@ namespace Durin
 		Context.Predecessors.resize(Compiled->ExecutionPlan.Batches.size());
 		if (Context.bExplicitSubmissions)
 		{
-			State->SubmissionSyncPoints.resize(Compiled->ExecutionPlan.Batches.size());
+			State->Execution.SubmissionSyncPoints.resize(Compiled->ExecutionPlan.Batches.size());
 			for (const auto& Edge : Compiled->ExecutionPlan.Dependencies)
 				Context.Predecessors[Edge.After.Index].push_back(Edge.Before.Index);
 			for (auto& Inputs : Context.Predecessors)
@@ -548,8 +557,8 @@ namespace Durin
 				FRHIGPUSubmissionDesc Desc{.Queue = Context.PhysicalQueue(Batch.Queue)};
 				if (Context.WaitForInitial[Batch.Id.Index]) Desc.Waits.push_back(InitialSignal);
 				for (uint32 Input : Context.Predecessors[Batch.Id.Index])
-					Desc.Waits.push_back(State->SubmissionSyncPoints[Input]);
-				State->SubmissionSyncPoints[Batch.Id.Index] = CommandList.BeginGPUSubmission(Desc);
+					Desc.Waits.push_back(State->Execution.SubmissionSyncPoints[Input]);
+				State->Execution.SubmissionSyncPoints[Batch.Id.Index] = CommandList.BeginGPUSubmission(Desc);
 			}
 			struct FCloseSubmission
 			{
@@ -633,14 +642,14 @@ namespace Durin
 						auto PassCommands = TakeRecordedPassCommands(Index);
 						if (!PassCommands)
 							return std::unexpected(FRDGPreparationError{ERDGStateError::RecordingIncomplete});
-						Compiled->Passes[Index].RecordedDraws = PassCommands->GetNumRecordedDrawCommands();
+						State->Execution.PassDrawCounts[Index] = PassCommands->GetNumRecordedDrawCommands();
 						CommandList.QueueCommandList(std::move(*PassCommands));
 					}
 					else
 					{
 						const auto DrawCountBeforePass = CommandList.GetNumRecordedDrawCommands();
 						(*Runtime.ParameterizedExecute)(CommandList, Resolver);
-						Compiled->Passes[Index].RecordedDraws = CommandList.GetNumRecordedDrawCommands() - DrawCountBeforePass;
+						State->Execution.PassDrawCounts[Index] = CommandList.GetNumRecordedDrawCommands() - DrawCountBeforePass;
 					}
 				}
 				if (Pass.bRasterEnd)
@@ -659,15 +668,15 @@ namespace Durin
 
 	auto FRDGBuilder::PublishExtractions() -> void
 	{
-		if (State->AllocationRetirement)
+		if (State->Execution.AllocationRetirement)
 		{
-			require(!State->SubmissionSyncPoints.empty());
-			State->AllocationRetirement->Completion = State->SubmissionSyncPoints.back();
+			require(!State->Execution.SubmissionSyncPoints.empty());
+			State->Execution.AllocationRetirement->Completion = State->Execution.SubmissionSyncPoints.back();
 		}
 		for (uint32 Index = 0; Index < Compiled->Resources.size(); ++Index)
 		{
 			const auto& Resource = Compiled->Resources[Index];
-			const auto& Backing = Compiled->Backings[Index];
+			const auto& Backing = State->Execution.Backings[Index];
 			if (Resource.TextureDestination != nullptr)
 				*Resource.TextureDestination = Backing.Texture;
 			if (Resource.BufferDestination != nullptr)
@@ -682,7 +691,7 @@ namespace Durin
 		if (Use == Pass.Uses.end()) return {};
 		requiref(Use->bGraphAttachment,
 			"Render graph pass '{}' resolved an unavailable attachment '{}'.", Pass.Name, FieldPath);
-		const auto& Backing = Graph.Compiled->Backings[Use->ResourceIndex];
+		const auto& Backing = Graph.State->Execution.Backings[Use->ResourceIndex];
 		require(Backing.Texture);
 		return {Backing.Texture.GetReference(), Use->TextureRange, Use->LoadAction,
 			Use->bStore ? ERHIRenderTargetStoreAction::Store : ERHIRenderTargetStoreAction::DontCare,
@@ -692,7 +701,7 @@ namespace Durin
 	auto FRDGPassResources::GetTextureViewCache(FRDGTextureHandle Handle) const -> FRHITextureViewCache&
 	{
 		GetTexture(Handle);
-		return *Graph.Compiled->Backings[Handle.Index].TextureViews;
+		return *Graph.State->Execution.Backings[Handle.Index].TextureViews;
 	}
 
 	auto FRDGPassResources::GetTextureViewParameter(uint64 Owner, uint32 Index) const -> FRDGTextureParameter
@@ -717,7 +726,7 @@ namespace Durin
 			Handle.Index < Graph.Compiled->Resources.size()
 				? Graph.Compiled->Resources[Handle.Index].Name : "<invalid>");
 		const auto& Resource = Graph.Compiled->Resources[Handle.Index];
-		const auto& Backing = Graph.Compiled->Backings[Handle.Index];
+		const auto& Backing = Graph.State->Execution.Backings[Handle.Index];
 		requiref(Resource.Kind == ERDGResourceKind::Texture && Backing.Texture, "Render graph callback resolved an unavailable texture.");
 		return Backing.Texture.GetReference();
 	}
@@ -737,7 +746,7 @@ namespace Durin
 			Handle.Index < Graph.Compiled->Resources.size()
 				? Graph.Compiled->Resources[Handle.Index].Name : "<invalid>");
 		const auto& Resource = Graph.Compiled->Resources[Handle.Index];
-		const auto& Backing = Graph.Compiled->Backings[Handle.Index];
+		const auto& Backing = Graph.State->Execution.Backings[Handle.Index];
 		requiref(Resource.Kind == ERDGResourceKind::Buffer && Backing.Buffer, "Render graph callback resolved an unavailable buffer.");
 		return Backing.Buffer.GetReference();
 	}

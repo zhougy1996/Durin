@@ -199,8 +199,12 @@ namespace Durin
 			ViewInfo.Resolved.Scene.Receiver.StaticMeshes, Telemetry.View);
 		FSceneTelemetryPublication(Telemetry, OutStatistics).Commit();
 		if (OutStatistics && !Scope.empty())
-			for (const auto& Pass : Graph.GetPasses())
-				if (Pass.Name.starts_with(Scope)) OutStatistics->Summary.DrawCalls += Pass.RecordedDraws;
+		{
+			const auto Passes = Graph.GetPasses();
+			for (uint32 Index = 0; Index < Passes.size(); ++Index)
+				if (Passes[Index].Name.starts_with(Scope))
+					OutStatistics->Summary.DrawCalls += Graph.GetRecordedDrawCount(Index);
+		}
 	}
 
 	auto FSceneRenderer::InitFamilyLayout() -> ERenderViewResult
