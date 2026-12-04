@@ -26,22 +26,29 @@ namespace Durin
 		return Proxy && Proxy->EditStateOwner.Get() == this;
 	}
 
-	bool DTransformGizmoStateTarget::BeginUpdate(const std::function<bool()>& StartTracking)
+	bool DTransformGizmoStateTarget::BeginUpdate(const std::function<void()>& StartTracking)
 	{
 		if (!Proxy || Proxy->EditStateOwner.IsValid() || Proxy->RecordingChange || !CanContinue()) return false;
 		const auto Description = Proxy->DescribeChange(Action);
 		if (!TransactionProvider.BeginUndoTransaction(Description) || !CanContinue()) return false;
 
-		if (StartTracking && !InvokeTransformGizmoCallback("tracking start", [&] { bDirectEdit = StartTracking(); })) return false;
+		if (StartTracking)
+			return InvokeTransformGizmoCallback("tracking start", StartTracking) && CanContinue();
+		return BeginProxyEdit();
+	}
+
+	bool DTransformGizmoStateTarget::BeginProxyEdit()
+	{
 		if (!CanContinue()) return false;
-		if (bDirectEdit) return true;
+		if (OwnsEditState()) return true;
+		if (Proxy->EditStateOwner.IsValid() || Proxy->RecordingChange) return false;
 
 		bPivotEdit = Proxy->bSetPivotMode;
 		Proxy->EditStateOwner = this;
 		return InvokeTransformGizmoCallback("edit begin", [&] {
 			if (TransactionProvider.IsRecording() && (bPivotEdit || !Proxy->RecordsComponentState()))
 			{
-				ChangeSource.emplace(Proxy.Get(), TransactionProvider.GetHistoryId(), Description);
+				ChangeSource.emplace(Proxy.Get(), TransactionProvider.GetHistoryId(), Proxy->DescribeChange(Action));
 				ChangeSource->BeginChange();
 			}
 			else
@@ -53,9 +60,30 @@ namespace Durin
 		}) && CanContinue();
 	}
 
-	bool DTransformGizmoStateTarget::EndUpdate()
+	bool DTransformGizmoStateTarget::ApplyProxyDelta(const LevelEditor::FViewportTransformDelta& Delta)
 	{
-		if ((!bDirectEdit && !OwnsEditState()) || !CanContinue()) return false;
+		if (!BeginProxyEdit()) return false;
+		const auto Frame = Delta.ApplyTo(Proxy->GetTransform());
+		if (!CanContinue()) return false;
+		bProxyWritePending = true;
+		Proxy->SetTransform(Frame);
+		if (!CanContinue()) return false;
+		if (ChangeSource)
+		{
+			// Insert the command before the next input callback can append another edit.
+			auto Change = ChangeSource->TakeInteractiveChange();
+			ChangeSource.reset();
+			bProxySequenceOpen = true;
+			if (!TransactionProvider.EmitObjectChange(Proxy.Get(), std::move(Change))) return false;
+		}
+		bProxyWritePending = false;
+		return true;
+	}
+
+	bool DTransformGizmoStateTarget::FinishProxyEdit()
+	{
+		if (!CanContinue()) return false;
+		if (!OwnsEditState()) return true;
 		std::unique_ptr<FChange> FinalChange;
 		if (!InvokeTransformGizmoCallback("edit end", [&] {
 			if (ChangeSource) FinalChange = ChangeSource->EndChange();
@@ -66,7 +94,25 @@ namespace Durin
 			if (!TransactionProvider.EmitObjectChange(ChangeSource->GetChangeTarget(), std::move(FinalChange)) || !CanContinue())
 				return false;
 		}
-		if (!TransactionProvider.EndUndoTransaction()) return false;
+		return true;
+	}
+
+	bool DTransformGizmoStateTarget::RebindProxy(DTransformProxy* Replacement)
+	{
+		if (!FinishProxyEdit()) return false;
+		if (OwnsEditState())
+		{
+			ChangeSource.reset();
+			PreviousProxyEdits.push_back(Proxy);
+		}
+		Proxy = Replacement;
+		return true;
+	}
+
+	bool DTransformGizmoStateTarget::EndUpdate()
+	{
+		if (!OwnsEditState() && !Interaction) return false;
+		if (!FinishProxyEdit() || !TransactionProvider.EndUndoTransaction()) return false;
 		if (Interaction) InvokeTransformGizmoCallback("tracking end", [&] { Interaction->TrackingStopped(*Viewport, LevelEditor::EVisualizerTrackingEnd::Committed); });
 		ReleaseGesture();
 		return true;
@@ -75,8 +121,8 @@ namespace Durin
 	void DTransformGizmoStateTarget::CancelUpdate()
 	{
 		bCancelPending = true;
-		bool bReplay = bDirectEdit;
-		if (OwnsEditState() && TransactionProvider.IsRecording())
+		bool bReplay = Interaction != nullptr;
+		if (!Interaction && OwnsEditState() && TransactionProvider.IsRecording())
 		{
 			InvokeTransformGizmoCallback("cancellation validation", [&] {
 				bReplay = Proxy->HasValidTargets() && TransactionProvider.IsRecording();
@@ -84,19 +130,23 @@ namespace Durin
 		}
 		if (TransactionProvider.CancelUndoTransaction(bReplay)) bReplayed = true;
 		if (TransactionProvider.IsRecording() || ((Interaction || OwnsEditState()) && GUndo)) return;
-		if (OwnsEditState())
-		{
-			bool bRestored = true;
-			InvokeTransformGizmoCallback("restore", [&] {
-				if (bPivotEdit)
-				{
-					const TGuardValue PivotMode(Proxy->bSetPivotMode, true);
-					Proxy->SetTransform(Proxy->InitialFrame);
-				}
-				else bRestored = Proxy->Restore(bReplayed);
-			});
-			if (!bRestored || GUndo) return;
-		}
+		const auto Restore = [&](DTransformProxy& EditProxy, bool bPivot, bool bWritePending) {
+			// A replayed interactive command already restored its place in the gesture.
+			if (Interaction && bReplayed && !bWritePending && EditProxy.HasValidTargets()) return true;
+			if (!bPivot) return EditProxy.Restore(bReplayed);
+			const TGuardValue PivotMode(EditProxy.bSetPivotMode, true);
+			EditProxy.SetTransform(EditProxy.InitialFrame);
+			return true;
+		};
+		bool bRestored = true;
+		if (!InvokeTransformGizmoCallback("restore", [&] {
+			if (OwnsEditState()) bRestored = Restore(*Proxy, bPivotEdit, bProxyWritePending);
+			for (const auto& Previous : PreviousProxyEdits | std::views::reverse)
+			{
+				if (!bRestored || GUndo) break;
+				bRestored = Restore(*Previous, Previous->bSetPivotMode, false);
+			}
+		}) || !bRestored || GUndo) return;
 		if (Interaction && !InvokeTransformGizmoCallback("tracking cancellation", [&] {
 			Interaction->TrackingStopped(*Viewport, bReplayed ? LevelEditor::EVisualizerTrackingEnd::CanceledWithReplay
 				: LevelEditor::EVisualizerTrackingEnd::CanceledWithoutReplay);
@@ -117,6 +167,12 @@ namespace Durin
 
 	void DTransformGizmoStateTarget::ReleaseGesture()
 	{
+		for (const auto& Previous : PreviousProxyEdits)
+		{
+			Previous->EditStateOwner.Reset();
+			Previous->ClearEditState();
+		}
+		PreviousProxyEdits.clear();
 		Interaction.reset();
 		Viewport = nullptr;
 		ChangeSource.reset();

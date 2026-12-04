@@ -99,6 +99,7 @@ namespace Durin
 		TStrongObjectPtr<DTransformGizmoStateTarget> StateTarget;
 		TWeakObjectPtr<DTransactor> Transactor;
 		bool bUpdating = false;
+		bool bVisualizerMovedTargets = false;
 		FTransform DragStartFrame;
 		FTransform PreviousHandleFrame;
 	};

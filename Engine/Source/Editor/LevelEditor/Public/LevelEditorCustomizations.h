@@ -37,10 +37,10 @@ namespace Durin::LevelEditor
 		virtual auto GetGizmoTargets(const ILevelEditor& Editor) const -> FTransformGizmoTargetSet = 0;
 		// Return true when the component owns the key, including edits disallowed by its selection rules.
 		virtual auto HandleInputKey(ILevelEditor&, EKey, EKeyModFlags) const -> bool { return false; }
-		// Returning true takes ownership of all writes until TrackingStopped.
-		virtual bool TrackingStarted(ILevelEditor&, const FViewportClient&, const FTransformGizmoTargetSet&,
-			const FTransform& Initial, bool bAlt) const { return false; }
-		virtual bool MatchesTrackingSelection(const FViewportClient&, const FTransformGizmoTargetSet&) const { return true; }
+		// Called once inside the gesture transaction, before the first delta.
+		virtual void TrackingStarted(ILevelEditor&, const FViewportClient&, const FTransformGizmoTargetSet&,
+			const FTransform& Initial, bool bAlt) const {}
+		virtual bool MatchesTrackingSelection(const FViewportClient&, const FTransformGizmoTargetSet&, bool bMatchesProxy) const { return bMatchesProxy; }
 		// Consume this step, or adjust it and return false for the default gizmo write.
 		virtual bool HandleInputDelta(const FViewportClient&, FViewportTransformDelta& Delta) const { return false; }
 		virtual void TrackingStopped(const FViewportClient&, EVisualizerTrackingEnd) const {}

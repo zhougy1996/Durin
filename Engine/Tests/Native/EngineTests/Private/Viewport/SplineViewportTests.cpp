@@ -1111,7 +1111,7 @@ TEST(FSplineViewportAuthoringTests, VisualizerRotatesAndScalesSelectedPointsArou
 	FTransform Start;
 	Start.Translation = {3, 1, 0};
 	FLevelEditorViewportClient Viewport;
-	ASSERT_TRUE(Interaction->TrackingStarted(Host, Viewport, Targets, Start, false));
+	Interaction->TrackingStarted(Host, Viewport, Targets, Start, false);
 	FViewportTransformDelta Step;
 	Step.Rotation = Math::MakeQuaternionFromAxisAngleRadians(Math::DegreesToRadians(90.0), FVector3(0, 0, 1));
 	Step.Scale = FVector3(1.0);

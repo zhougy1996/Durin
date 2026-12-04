@@ -18,7 +18,7 @@ namespace Durin
 	public:
 		explicit DTransformGizmoStateTarget(const FObjectInitializer& Initializer) : Super(Initializer) {}
 		LEVELEDITOR_API void Initialize(DTransformProxy* InProxy, FTransformGizmoTransactionProvider InTransactionProvider, std::string_view InAction);
-		LEVELEDITOR_API bool BeginUpdate(const std::function<bool()>& StartTracking = {});
+		LEVELEDITOR_API bool BeginUpdate(const std::function<void()>& StartTracking = {});
 		LEVELEDITOR_API bool EndUpdate();
 		LEVELEDITOR_API void CancelUpdate();
 		LEVELEDITOR_API bool CanContinueWith(const DTransactor* Transactions) const;
@@ -29,7 +29,11 @@ namespace Durin
 		friend class DCombinedTransformGizmo;
 		std::shared_ptr<const LevelEditor::IComponentVisualizerInteraction> Interaction;
 		const FViewportClient* Viewport = nullptr;
-		bool bDirectEdit = false;
+		bool BeginProxyEdit();
+		bool FinishProxyEdit();
+		bool ApplyProxyDelta(const LevelEditor::FViewportTransformDelta& Delta);
+		bool RebindProxy(DTransformProxy* Replacement);
+		std::vector<TStrongObjectPtr<DTransformProxy>> PreviousProxyEdits;
 		bool CanContinue() const;
 		bool OwnsEditState() const;
 		void EndProxySequence();
@@ -37,6 +41,7 @@ namespace Durin
 		TStrongObjectPtr<DTransformProxy> Proxy;
 		std::optional<FTransformProxyChangeSource> ChangeSource;
 		bool bReplayed = false;
+		bool bProxyWritePending = false;
 		FTransformGizmoTransactionProvider TransactionProvider;
 		std::string Action;
 		bool bPivotEdit = false;

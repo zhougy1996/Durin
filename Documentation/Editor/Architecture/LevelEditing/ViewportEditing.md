@@ -261,8 +261,13 @@ The fallback preserves fields the gesture did not write and
 uses the original local values even if another transaction moved the component.
 
 `DTransformGizmoStateTarget::BeginUpdate()` opens the gesture through
-`FTransformGizmoTransactionProvider::BeginUndoTransaction()`, then starts the
-edit sequence. The provider owns the scoped transaction and checks that its
+`FTransformGizmoTransactionProvider::BeginUndoTransaction()`. A component
+visualizer receives `TrackingStarted()` inside this scope. Each nonzero snapped
+delta goes to `HandleInputDelta()` once. Returning true consumes the delta.
+Returning false passes the possibly adjusted delta to the proxy. The first
+proxy write starts its edit sequence. If a consumed step moved or replaced the
+targets, the next proxy write binds to their current transforms. All writes
+share the gesture transaction. The provider checks that its
 recording still belongs to the gesture. `FTransformProxyChangeSource`
 starts and ends the proxy sequence when the gesture needs a proxy command.
 The change source retains the initial frame at the start.
@@ -270,9 +275,11 @@ Each preview write calls `Modify()` when the
 binding enables it. Actor roots and spline targets replay their component snapshots.
 
 On release, `EndUpdate()` closes the edit sequence. Pivot edits and selections
-with command-backed targets record one proxy change
-with both frames. Appending the command after the object snapshots makes its
-final frame authoritative on Redo.
+with command-backed targets record a proxy change with both frames. For an
+ordinary drag, the command follows the object snapshots. During visualizer
+tracking, a proxy command enters the transaction at its first write, before
+another input callback can add edits. On Undo it captures the live target
+values at that point in the replay order for Redo.
 The command drives its original bindings with the recorded frame on
 Undo and Redo, even after a selection change. While that selection is active,
 replay also restores the command's proxy as the handle target. Changing
@@ -299,7 +306,7 @@ PIE recordings also mark the asset package on each preview write. Target capabil
 On Escape, the Gizmo transaction provider applies its pending transaction and then
 cancels the owning scope. Plain transaction cancellation only discards the recording. This leaves the Undo/Redo cursor and the existing Redo entries
 in place. Cancellation replays the records already in the transaction and
-discards the staged proxy change. Gesture snapshots restore surviving targets
+discards any staged proxy change. Gesture snapshots restore surviving targets
 whose values remain unrestored after replay. Bindings compare the current authored value with the value saved at gesture start.
 Aligned spline tangent handles include the opposite tangent in that comparison.
 The gesture also restores history-free previews and surviving targets when its

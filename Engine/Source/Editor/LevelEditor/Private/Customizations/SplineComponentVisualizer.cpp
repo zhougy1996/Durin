@@ -490,15 +490,14 @@ namespace Durin::LevelEditor
 				return MakeSplineGizmoTargets(Editor.GetElementSelection());
 			}
 
-			bool TrackingStarted(ILevelEditor& Editor, const FViewportClient& Viewport, const FTransformGizmoTargetSet& Targets,
+			void TrackingStarted(ILevelEditor& Editor, const FViewportClient& Viewport, const FTransformGizmoTargetSet& Targets,
 				const FTransform& Frame, bool bAlt) const override
 			{
 				if (!Drags.try_emplace(&Viewport, *Editor.GetMutableElementSelection(), Targets, Frame, bAlt).second)
 					throw std::logic_error("The viewport is already tracking a spline.");
-				return true;
 			}
 
-			bool MatchesTrackingSelection(const FViewportClient& Viewport, const FTransformGizmoTargetSet& Targets) const override
+			bool MatchesTrackingSelection(const FViewportClient& Viewport, const FTransformGizmoTargetSet& Targets, bool) const override
 			{
 				return Drags.at(&Viewport).MatchesSelection(Targets);
 			}

@@ -53,6 +53,7 @@ durin_add_native_test(RoadViewportQualificationTests
 		${_road_level_editor_private}/Viewport/ViewportPickingService.cpp
 		${_road_level_editor_private}/Viewport/LevelEditorViewportEditing.cpp
 		${_road_level_editor_private}/Viewport/CombinedTransformGizmo.cpp
+		${_road_level_editor_private}/Viewport/TransformGizmoStateTarget.cpp
 		${_road_level_editor_private}/Viewport/TransformGizmoHandles.cpp
 		${_road_level_editor_private}/Viewport/TransformProxy.cpp
 		${_road_level_editor_private}/Customizations/ComponentElementSelection.cpp

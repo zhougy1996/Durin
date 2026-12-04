@@ -41,10 +41,25 @@ namespace Durin
 		}
 		FTransform From, To;
 		bool bSetPivotMode = false;
+		bool bInterleaved = false;
 		auto ToString() const -> std::string override { return Description; }
 
-		auto Apply(DObject* Owner) -> void override { Replay(*static_cast<DTransformProxy*>(Owner), To); }
-		auto Revert(DObject* Owner) -> void override { Replay(*static_cast<DTransformProxy*>(Owner), From); }
+		auto Apply(DObject* Owner) -> void override { Replay(*static_cast<DTransformProxy*>(Owner), To, RedoTargets); }
+		auto Revert(DObject* Owner) -> void override
+		{
+			auto& Proxy = *static_cast<DTransformProxy*>(Owner);
+			if (bInterleaved)
+			{
+				// Later visualizer records have already been undone. Keep the live values
+				// at this point in history, including component edits captured by Modify().
+				To = Proxy.GetTransform();
+				RedoTargets.resize(RegisteredCount);
+				for (size_t Index = 0; Index < RegisteredCount; ++Index)
+					if (!Proxy.Targets[Index].Target->Options.bRecordComponentState)
+						RedoTargets[Index] = Proxy.Targets[Index].Target->GetTransform();
+			}
+			Replay(Proxy, From);
+		}
 		auto AddReferencedObjects(FReferenceCollector& Collector) -> void override
 		{
 			auto* Proxy = Cast<DTransformProxy>(ProxyKey.ResolveObjectPtr());
@@ -66,14 +81,15 @@ namespace Durin
 		}
 
 	private:
-		void Replay(DTransformProxy& Proxy, const FTransform& Frame) const
+		std::vector<FTransform> RedoTargets;
+		void Replay(DTransformProxy& Proxy, const FTransform& Frame, std::span<const FTransform> TargetValues = {}) const
 		{
 			const bool bCancelReplay = GUndo && GIsTransacting;
 			const TGuardValue PivotMode(Proxy.bSetPivotMode, bSetPivotMode);
 			if (bSetPivotMode) Proxy.SetTransform(Frame);
 			else if (RegisteredCount)
 			{
-				if (!Proxy.ApplyTransform(Frame, HistoryId))
+				if (!Proxy.ApplyTransform(Frame, HistoryId, TargetValues))
 					throw std::runtime_error("The transform recording changed during replay.");
 			}
 			else Proxy.SharedFrame = Frame; // Empty gestures have no component writes to replay.
@@ -293,7 +309,7 @@ namespace Durin
 		});
 	}
 
-	bool DTransformProxy::ApplyTransform(const FTransform& Frame, uint64 ReplayHistoryId)
+	bool DTransformProxy::ApplyTransform(const FTransform& Frame, uint64 ReplayHistoryId, std::span<const FTransform> ReplayTargets)
 	{
 		const FFrameMapping Mapping(Frame, ReferenceFrame, bRotatePerObject && Targets.size() > 1);
 		const bool bAtStart = !ReplayHistoryId && InitialReferenceFrame && SameTransform(Frame, InitialFrame);
@@ -314,7 +330,8 @@ namespace Durin
 			if (!bValid)
 				throw std::runtime_error("A transform target is no longer available.");
 			FTransform World;
-			if (!Mapping.ToWorld(Bound.Relative, World))
+			if (!ReplayTargets.empty()) World = ReplayTargets[Index];
+			else if (!Mapping.ToWorld(Bound.Relative, World))
 				throw std::runtime_error("The transform cannot be represented by the target.");
 			if (Bound.Target->Options.bRecordComponentState)
 			{
@@ -452,6 +469,13 @@ namespace Durin
 	auto FTransformProxyChangeSource::EndChange() -> std::unique_ptr<FChange>
 	{
 		return FinishChange(true);
+	}
+
+	auto FTransformProxyChangeSource::TakeInteractiveChange() -> std::unique_ptr<FChange>
+	{
+		Proxy.Get()->RecordingChange = nullptr;
+		Change->bInterleaved = true;
+		return std::move(Change);
 	}
 
 	void FTransformProxyChangeSource::CancelChange()

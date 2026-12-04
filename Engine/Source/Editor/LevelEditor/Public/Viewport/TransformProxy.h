@@ -75,7 +75,7 @@ namespace Durin
 		void RebuildBinding(const LevelEditor::FTransformGizmoTargetSet& Selection);
 		FTransform ReferenceFrame;
 		void CollectTargetReferences(FReferenceCollector& Collector) const;
-		bool ApplyTransform(const FTransform& Frame, uint64 ReplayHistoryId);
+		bool ApplyTransform(const FTransform& Frame, uint64 ReplayHistoryId, std::span<const FTransform> ReplayTargets = {});
 		std::weak_ptr<TStrongObjectPtr<DTransformProxy>> ActiveSelection;
 		FVector3 LastCenter{};
 		FQuat LastRotation{1.0, 0.0, 0.0, 0.0};
@@ -105,6 +105,8 @@ namespace Durin
 		bool bOverrideSetPivotMode = false;
 
 	private:
+		friend class DTransformGizmoStateTarget;
+		auto TakeInteractiveChange() -> std::unique_ptr<FChange>;
 		auto FinishChange(bool bEmit) -> std::unique_ptr<FChange>;
 		TWeakObjectPtr<DTransformProxy> Proxy;
 		uint64 HistoryId;
