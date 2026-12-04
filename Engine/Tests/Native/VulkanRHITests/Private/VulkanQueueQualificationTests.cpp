@@ -306,7 +306,7 @@ namespace Durin::VulkanRHI
 			for (uint32 Reuse = 0; Reuse < 4; ++Reuse)
 			{
 				FRDGBuilder Graph;
-				Graph.SetTransientAliasingEnabled(true);
+				Graph.Configure({.bEnableTransientAliasing = true});
 				for (uint32 Index = 0; Index < 3; ++Index)
 				{
 					const auto Color = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D("AliasImage", 8, 8, EPixelFormat::RGBA8_UNORM)

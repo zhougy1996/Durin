@@ -429,6 +429,11 @@ namespace Durin::RDGPrivate
 			requiref(Use.ResourceIndex < Resources.size() && Resources[Use.ResourceIndex].Kind == Use.Kind,
 				"{}", DescribeUseError("resource handle invalid", Pass, Use, nullptr, UseIndex));
 			const auto& Resource = Resources[Use.ResourceIndex];
+			if (!Pass.bRoot && Resource.bExternal && IsWriteUse(Use.Use))
+			{
+				Pass.bRoot = true;
+				Pass.RootReason = "external write";
+			}
 			const auto Require = [&](bool bValid, const char* Reason) {
 				requiref(bValid, "{}", DescribeUseError(Reason, Pass, Use, &Resource, UseIndex));
 			};
@@ -1233,28 +1238,28 @@ namespace Durin
 		FScopedMicrosecondTimer ValidationTimer(State->Phases.ValidationMicroseconds);
 		if (State->PendingConstructions != 0)
 			return std::unexpected("storage incomplete");
-		if (State->Resources.size() > State->Budget.MaxResources)
-			return std::unexpected(SafetyLimit("resources", State->Resources.size(), State->Budget.MaxResources));
+		if (State->Resources.size() > State->Options.Budget.MaxResources)
+			return std::unexpected(SafetyLimit("resources", State->Resources.size(), State->Options.Budget.MaxResources));
 		size_t TotalUses = 0;
 		size_t ExplicitDependencyCount = 0;
 		for (const auto& Pass : State->Passes)
 		{
 			TotalUses += Pass.Uses.size();
 			ExplicitDependencyCount += Pass.Prerequisites.size();
-			if (TotalUses > State->Budget.MaxUses)
-				return std::unexpected(SafetyLimit("uses", TotalUses, State->Budget.MaxUses));
+			if (TotalUses > State->Options.Budget.MaxUses)
+				return std::unexpected(SafetyLimit("uses", TotalUses, State->Options.Budget.MaxUses));
 		}
 		bool bHasExport = false;
 		for (const auto& Resource : State->Resources)
 			if (Resource.IsExported())
 			{
 				bHasExport = true;
-				if (++TotalUses > State->Budget.MaxUses)
-					return std::unexpected(SafetyLimit("uses", TotalUses, State->Budget.MaxUses));
+				if (++TotalUses > State->Options.Budget.MaxUses)
+					return std::unexpected(SafetyLimit("uses", TotalUses, State->Options.Budget.MaxUses));
 			}
 		const size_t TotalPasses = State->Passes.size() + (bHasExport ? 1 : 0);
-		if (TotalPasses > State->Budget.MaxPasses)
-			return std::unexpected(SafetyLimit("passes", TotalPasses, State->Budget.MaxPasses));
+		if (TotalPasses > State->Options.Budget.MaxPasses)
+			return std::unexpected(SafetyLimit("passes", TotalPasses, State->Options.Budget.MaxPasses));
 		FGraphPass Export;
 		Export.Name = "RDG.Export";
 		Export.bRoot = true;
@@ -1282,11 +1287,11 @@ namespace Durin
 		const uint32 PassCount = static_cast<uint32>(Passes.size());
 		const uint32 ResourceCount = static_cast<uint32>(State->Resources.size());
 		FDependencyGraph DependencyGraph{
-			.MaxDependencies = State->Budget.MaxDependencies,
+			.MaxDependencies = State->Options.Budget.MaxDependencies,
 		};
 		DependencyGraph.Dependencies.reserve(
 			std::min<size_t>(ExplicitDependencyCount + TotalUses,
-				State->Budget.MaxDependencies));
+				State->Options.Budget.MaxDependencies));
 		if (auto Error = AddExplicitDependencies(Passes, DependencyGraph); !Error.has_value())
 			return Error;
 
@@ -1299,7 +1304,7 @@ namespace Durin
 		ValidationTimer.Stop();
 		FScopedMicrosecondTimer RangeTimer(State->Phases.RangeMicroseconds);
 		auto Layout = BuildTrackingLayout(State->Resources, ResourceUses,
-			State->Budget.MaxSubresources);
+			State->Options.Budget.MaxSubresources);
 		if (!Layout) return std::unexpected(Layout.error());
 		auto Cells = std::move(*Layout);
 
@@ -1315,14 +1320,14 @@ namespace Durin
 		}
 		if (auto Error = BuildHazardDependencies(Passes,
 			TrackingUses, State->Resources, Cells, DependencyGraph,
-			State->bAsyncComputeEnabled); !Error.has_value())
+			State->Options.bEnableAsyncCompute); !Error.has_value())
 			return Error;
 
 		DependencyTimer.Stop();
 		FScopedMicrosecondTimer CullingTimer(State->Phases.CullingMicroseconds);
 		const std::vector<bool> Retained = FindRetainedPasses(Passes,
 			DependencyGraph.Dependencies,
-			State->bEnableCulling);
+			State->Options.bEnablePassCulling);
 
 		CullingTimer.Stop();
 		{
@@ -1331,7 +1336,6 @@ namespace Durin
 			auto CompiledState = std::make_unique<FRDGBuilder::FCompiledState>();
 			CompiledState->Owner = State->Owner;
 			CompiledState->Resources = State->Resources;
-			CompiledState->Budget = State->Budget;
 			CompiledState->Passes.reserve(PassCount);
 			CompiledState->RuntimePasses.reserve(PassCount);
 			CompiledState->Dependencies.reserve(
@@ -1429,14 +1433,14 @@ namespace Durin
 				First = End;
 			}
 			const auto PassHandoffs = BuildPassBarriers(Cells, Passes, State->Resources, TrackingUses,
-				DeclarationToPass, State->bAsyncComputeEnabled, State->Budget,
+				DeclarationToPass, State->Options.bEnableAsyncCompute, State->Options.Budget,
 				CompiledState->Passes, CompiledState->ResourceLifetimes, CompiledState->FinalBarriers);
 			if (!PassHandoffs) return std::unexpected(PassHandoffs.error());
 
 			CompiledState->ScheduledQueues.resize(PassCount);
 			const auto PassToSubmission = BuildSubmissionBatches(Passes, CompiledState->Passes,
 				CompiledState->Dependencies, DeclarationToPass, *PassHandoffs, CompiledState->FinalBarriers,
-				State->bAsyncComputeEnabled, CompiledState->ScheduledQueues, Execution.Batches);
+				State->Options.bEnableAsyncCompute, CompiledState->ScheduledQueues, Execution.Batches);
 			MergeRasterPasses(Passes, CompiledState->Passes, PassToSubmission);
 			for (uint32 Index = 0; Index < ScheduledCount; ++Index)
 			{
@@ -1458,7 +1462,7 @@ namespace Durin
 
 			CompiledState->AllocationRequests = BuildAllocationRequests(
 				State->Resources, CompiledState->ResourceLifetimes);
-			if (State->bTransientAliasingEnabled)
+			if (State->Options.bEnableTransientAliasing)
 				Execution.AliasingHandoffs = PlanTransientAliasing(State->Resources, CompiledState->Passes,
 					PassToSubmission, CompiledState->FinalBarriers, Execution, CompiledState->AllocationRequests,
 					[&](uint32 Index) -> std::span<const uint32> { return CompiledState->RuntimePasses[Index].ResourceIndices; });

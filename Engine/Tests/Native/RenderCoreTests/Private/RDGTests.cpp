@@ -1296,8 +1296,7 @@ namespace Durin
 		for (uint32 Scenario = 0; Scenario != 5; ++Scenario)
 		{
 			FRDGBuilder Builder;
-			Builder.SetTransientAliasingEnabled(true);
-			Builder.SetAsyncComputeEnabled(Scenario != 0);
+			Builder.Configure({.bEnableAsyncCompute = Scenario != 0, .bEnableTransientAliasing = true});
 			const FRDGBufferDesc Desc{.Buffer = FRHIBufferDesc{64, 4, EBufferUsageFlags::UnorderedAccess}};
 			const auto A = Builder.CreateBuffer(Desc, "A");
 			const auto B = Builder.CreateBuffer(Desc, "B");
@@ -1356,7 +1355,7 @@ namespace Durin
 			FContext Backend;
 			FRHICommandListExecutor Executor(Backend);
 			FRDGBuilder Builder;
-			Builder.SetTransientAliasingEnabled(true);
+			Builder.Configure({.bEnableTransientAliasing = true});
 			const FRDGBufferDesc Desc{.Buffer = FRHIBufferDesc{64, 4, EBufferUsageFlags::UnorderedAccess}};
 			for (uint32 Index = 0; Index != 3; ++Index)
 			{
@@ -1432,7 +1431,7 @@ namespace Durin
 		for (const auto Store : {ERHIRenderTargetStoreAction::Store, ERHIRenderTargetStoreAction::DontCare})
 		{
 			FRDGBuilder Builder;
-			Builder.EnablePassCulling();
+			Builder.Configure({.bEnablePassCulling = true});
 			const auto Handle = CreateTestTexture(Builder, "Color", MakeGraphTexture("Color"));
 			for (uint32 Index = 0; Index < 2; ++Index)
 			{
@@ -1465,7 +1464,7 @@ namespace Durin
 		for (uint32 Case = 0; Case < 4; ++Case)
 		{
 			FRDGBuilder Builder;
-			Builder.EnablePassCulling();
+			Builder.Configure({.bEnablePassCulling = true});
 			const auto Handle = CreateTestTexture(Builder, "Dead", MakeGraphTexture("Dead", 2));
 			auto Parameters = Builder.AllocParameters<FRuntimeAttachmentParameters>();
 			Parameters->Color = FRDGColorAttachmentBinding{Handle, WholeColor(), ERHIRenderTargetLoadAction::Clear};
@@ -1744,7 +1743,7 @@ namespace Durin
 		for (const auto& Case : Cases)
 		{
 			FRDGBuilder Builder;
-			Builder.EnablePassCulling();
+			Builder.Configure({.bEnablePassCulling = true});
 			const auto Handle = CreateTestTexture(Builder, "Dead", MakeGraphTexture("Dead"));
 			auto Parameters = Builder.AllocParameters<FInstanceAccessParameters>();
 			Parameters->Textures[0] = FRDGTextureAccess{Handle, WholeColor(), Case.Use, Case.Access, Case.bDiscard};
@@ -1759,7 +1758,7 @@ namespace Durin
 	TEST_F(FRDGTests, InstanceShaderDecorationCannotWidenDeclaredAccess)
 	{
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const auto Handle = CreateTestTexture(Builder, "Dead", MakeGraphTexture("Dead"));
 		auto Parameters = Builder.AllocParameters<FInstanceShaderAccessParameters>();
 		ASSERT_TRUE(Parameters);
@@ -1772,7 +1771,7 @@ namespace Durin
 		for (const bool bDiscard : {false, true})
 		{
 			FRDGBuilder Builder;
-			Builder.EnablePassCulling();
+			Builder.Configure({.bEnablePassCulling = true});
 			const auto Handle = CreateTestTexture(Builder, "Versioned", MakeGraphTexture("Versioned"));
 			for (const auto* Name : {"First", "Second"})
 			{
@@ -1797,7 +1796,7 @@ namespace Durin
 		for (uint32 Case = 0; Case < 4; ++Case)
 		{
 			FRDGBuilder Builder, Other;
-			Builder.EnablePassCulling();
+			Builder.Configure({.bEnablePassCulling = true});
 			auto Parameters = Builder.AllocParameters<FInstanceAccessParameters>();
 			if (Case < 2)
 			{
@@ -2062,7 +2061,7 @@ namespace Durin
 		FRHICommandListExecutor Executor(Context);
 		FTestRDGAllocator Allocator;
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const auto Texture = Builder.CreateTexture({.Texture =
 			FRHITextureCreateDesc::Create3D("Volume").SetExtent(2, 2).SetDepth(2)
 				.SetFormat(EPixelFormat::R8_UNORM).SetFlags(ETextureCreateFlags::DestinationCopy)}, "Volume");
@@ -2257,7 +2256,7 @@ namespace Durin
 		FRHICommandListExecutor Executor(Context);
 		FTestRDGAllocator Allocator;
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const FRDGBufferDesc Desc{.Buffer = FRHIBufferDesc(16, 4, EBufferUsageFlags::DestinationCopy)};
 		const auto Live = Builder.CreateBuffer(Desc, "Live");
 		const auto Dead = Builder.CreateBuffer(Desc, "Dead");
@@ -2290,7 +2289,7 @@ namespace Durin
 	TEST_F(FRDGTests, DispatchHintClosesBatchWithoutRetainingDeadPasses)
 	{
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const auto Dead = FRDGBuilderTestAccessor::AddPass(Builder, "Dead", ERDGPassType::Copy);
 		const auto First = FRDGBuilderTestAccessor::AddPass(Builder, "First", ERDGPassType::Copy);
 		const auto Feedback = FRDGBuilderTestAccessor::AddPass(Builder, "Feedback", ERDGPassType::Copy);
@@ -2314,7 +2313,7 @@ namespace Durin
 	TEST_F(FRDGTests, QueuedUploadBatchesKeepExactCrossQueueHandoffs)
 	{
 		FRDGBuilder Builder;
-		Builder.SetAsyncComputeEnabled(true);
+		Builder.Configure({.bEnableAsyncCompute = true});
 		const FRDGBufferDesc Desc{.Buffer = FRHIBufferDesc(16, 4,
 			EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::DestinationCopy)};
 		const auto A = Builder.CreateBuffer(Desc, "A");
@@ -2395,8 +2394,7 @@ namespace Durin
 		EXPECT_DEATH(FRDGBuilderTestAccessor::AddPass(Builder, "Late", ERDGPassType::Copy), "require Building state");
 		EXPECT_DEATH(Builder.CreateValue<int>("Late", "int"), "require Building state");
 		EXPECT_DEATH(Builder.AllocParameters<FNestedGraphParameters>(), "require Building state");
-		EXPECT_DEATH(Builder.SetBudget({}), "require Building state");
-		EXPECT_DEATH(Builder.EnablePassCulling(), "require Building state");
+		EXPECT_DEATH(Builder.Configure({}), "require Building state");
 		EXPECT_DEATH(Builder.AddPassDependency(Pass, Pass), "require Building state");
 		EXPECT_DEATH(Builder.MarkPassRoot(Pass), "require Building state");
 		EXPECT_DEATH(FRDGBuilderTestAccessor::UseToken(Builder, Pass, Token, ERDGUse::Read), "require Building state");
@@ -2451,7 +2449,7 @@ namespace Durin
 			const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
 				64, 4, EBufferUsageFlags::UnorderedAccess)}, "Buffer");
 			const auto Pass = FRDGBuilderTestAccessor::AddPass(Builder, "Write", ERDGPassType::Compute,
-				[&](FRHICommandListImmediate&, const FRDGPassResources&) { Builder.EnablePassCulling(); });
+				[&](FRHICommandListImmediate&, const FRDGPassResources&) { Builder.Configure({.bEnablePassCulling = true}); });
 			FRDGBuilderTestAccessor::UseBuffer(Builder, Pass, Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true);
 			if (InAllocator) Allocator.OnAllocate = [&] { Builder.CreateToken("Late"); };
 			EXPECT_DEATH(static_cast<void>(Builder.Execute(GetCommandList(), &Allocator)), "require Building state");
@@ -2661,7 +2659,7 @@ namespace Durin
 	TEST_F(FRDGTests, ShaderPruningKeepsBindingsAcrossShadersAndPreservesPassUses)
 	{
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const auto Unused = CreateTestTexture(Builder, "Unused", MakeGraphTexture("Unused"));
 		const auto Producer = FRDGBuilderTestAccessor::AddPass(Builder, "UnusedProducer", ERDGPassType::Graphics);
 		FRDGBuilderTestAccessor::UseColorAttachment(Builder, Producer, Unused, WholeColor(),
@@ -3000,7 +2998,7 @@ namespace Durin
 		FRHICommandListExecutor Executor(Backend);
 		auto& Commands = Executor.GetImmediateCommandList();
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		auto AddCulledPass = [&](std::string_view Name) {
 			Builder.AddRecordingPass(Name, ERDGPassType::Copy,
 				Builder.AllocParameters<FFirstLifetimeGraphParameters>(),
@@ -3376,7 +3374,7 @@ namespace Durin
 			FRDGBuilder Builder;
 			auto Parameters =
 				Builder.AllocParameters<FFirstLifetimeGraphParameters>();
-			Builder.SetBudget({.MaxPasses = 0});
+			Builder.Configure({.Budget = {.MaxPasses = 0}});
 			FRDGBuilderTestAccessor::AddPass(Builder, "Rejected", ERDGPassType::Graphics);
 			auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 			EXPECT_FALSE(Result.has_value());
@@ -3936,7 +3934,7 @@ namespace Durin
 	{
 		{
 			FRDGBuilder Builder;
-			Builder.EnablePassCulling();
+			Builder.Configure({.bEnablePassCulling = true});
 			const auto Token = Builder.CreateToken("CulledToken");
 			auto Parameters = Builder.AllocParameters<FNestedGraphParameters>();
 			Parameters->Completion = {Token};
@@ -3990,7 +3988,7 @@ namespace Durin
 		std::vector<FRDGBarrierBatch> Plan;
 		{
 			FRDGBuilder Builder;
-			Builder.EnablePassCulling();
+			Builder.Configure({.bEnablePassCulling = true});
 			const auto A = CreateTestBuffer(Builder, "A", BufferA, ERHIAccess::TransferRead);
 			const auto TA = CreateTestTexture(Builder, "TA", TextureA, ERHIAccess::TransferRead);
 			const auto Unused = CreateTestBuffer(Builder, "Unused", BufferA);
@@ -4423,7 +4421,7 @@ namespace Durin
 		FRDGBuilderTestAccessor::UseManagedTexture(Builder, Pass, Texture, WholeColor(),
 			ERDGUse::Read, ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferRead);
 		// The internal transition must not consume the one-barrier budget needed at exit.
-		Builder.SetBudget({.MaxTextureTransitions = 1});
+		Builder.Configure({.Budget = {.MaxTextureTransitions = 1}});
 		const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 		ASSERT_TRUE(Result.has_value()) << Result.error();
 		EXPECT_FALSE(FRDGBuilderTestAccessor::HasDiagnostics(Builder));
@@ -4517,7 +4515,7 @@ namespace Durin
 	TEST_F(FRDGTests, ResourceUseSlicesPreserveInterleavedUsesAndEmptyResources)
 	{
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		Builder.CreateToken("UnusedFirst");
 		const auto A = Builder.CreateToken("A");
 		Builder.CreateToken("UnusedMiddle");
@@ -4555,7 +4553,7 @@ namespace Durin
 		for (bool bCull : {false, true})
 		{
 			FRDGBuilder Builder;
-			if (bCull) Builder.EnablePassCulling();
+			Builder.Configure({.bEnablePassCulling = bCull});
 			const auto Texture = CreateTestTexture(Builder, "Texture", MakeGraphTexture("Texture"));
 			const auto Token = Builder.CreateToken("Value");
 			const auto First = FRDGBuilderTestAccessor::AddPass(Builder, "First", ERDGPassType::Compute);
@@ -4595,7 +4593,7 @@ namespace Durin
 	TEST_F(FRDGTests, ReadWriteRetentionPreservesItsInputValue)
 	{
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
 			64, 4, EBufferUsageFlags::UnorderedAccess)}, "Buffer");
 		const auto Producer = FRDGBuilderTestAccessor::AddPass(Builder, "Producer", ERDGPassType::Compute);
@@ -4632,7 +4630,7 @@ namespace Durin
 					for (bool bRoot : {false, true})
 					{
 						FRDGBuilder Builder;
-						if (bCull) Builder.EnablePassCulling();
+						Builder.Configure({.bEnablePassCulling = bCull});
 						FRDGPassHandle Previous;
 						for (uint32 Index = 0; Index < Count; ++Index)
 						{
@@ -4664,7 +4662,7 @@ namespace Durin
 				FRDGBuilder Owner;
 				const auto Foreign = FRDGBuilderTestAccessor::AddPass(Owner, "Foreign", ERDGPassType::Compute);
 				FRDGBuilder Builder;
-				Builder.EnablePassCulling();
+				Builder.Configure({.bEnablePassCulling = true});
 				const auto Local = FRDGBuilderTestAccessor::AddPass(Builder, "Local", ERDGPassType::Compute);
 				const auto Invalid = bForeign ? Foreign : FRDGPassHandle{};
 				EXPECT_DEATH(Builder.AddPassDependency(bInvalidConsumer ? Local : Invalid,
@@ -4673,7 +4671,7 @@ namespace Durin
 		for (bool bSelf : {false, true})
 		{
 			FRDGBuilder Builder;
-			Builder.EnablePassCulling();
+			Builder.Configure({.bEnablePassCulling = true});
 			const auto First = FRDGBuilderTestAccessor::AddPass(Builder, "First", ERDGPassType::Compute);
 			const auto Second = FRDGBuilderTestAccessor::AddPass(Builder, "Second", ERDGPassType::Compute);
 			EXPECT_DEATH(Builder.AddPassDependency(bSelf ? First : Second, First), "dependency not forward");
@@ -4730,8 +4728,7 @@ namespace Durin
 		for (const bool bAsync : {false, true})
 		{
 			FRDGBuilder Builder;
-			Builder.SetAsyncComputeEnabled(bAsync);
-			Builder.SetBudget({.RegressionMaxTextureTransitions = 2});
+			Builder.Configure({.bEnableAsyncCompute = bAsync, .Budget = {.RegressionMaxTextureTransitions = 2}});
 			auto Desc = DescribeGraphTexture(*MakeGraphTexture("Array", 5));
 			Desc.Texture.ArraySize = 6;
 			const auto Texture = Builder.CreateTexture(Desc, "Array");
@@ -4796,7 +4793,7 @@ namespace Durin
 		for (const bool bAsync : {false, true})
 		{
 			FRDGBuilder Builder;
-			Builder.SetAsyncComputeEnabled(bAsync);
+			Builder.Configure({.bEnableAsyncCompute = bAsync});
 			auto Desc = DescribeGraphTexture(*MakeGraphTexture("Array", 2));
 			Desc.Texture.ArraySize = 2;
 			const auto Texture = Builder.CreateTexture(Desc, "Array");
@@ -4896,7 +4893,7 @@ namespace Durin
 	{
 		FRDGBuilder Builder;
 		FRDGExecutionPlan DuringRecording;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const auto Value = Builder.CreateToken("Output");
 		FRDGBuilderTestAccessor::AddPass(Builder, "Culled", ERDGPassType::Graphics);
 		const auto Producer = FRDGBuilderTestAccessor::AddPass(Builder, "Producer", ERDGPassType::Compute,
@@ -4936,8 +4933,7 @@ namespace Durin
 			for (int Run = 0; Run < 2; ++Run)
 			{
 				FRDGBuilder Builder;
-				Builder.EnablePassCulling();
-				Builder.SetAsyncComputeEnabled(bEnabled);
+				Builder.Configure({.bEnablePassCulling = true, .bEnableAsyncCompute = bEnabled});
 				const auto Dead = FRDGBuilderTestAccessor::AddPass(Builder, "Dead", ERDGPassType::Compute);
 				Builder.SetPassAsyncComputeEligible(Dead);
 				const auto G0 = FRDGBuilderTestAccessor::AddPass(Builder, "G0", ERDGPassType::Graphics);
@@ -4998,8 +4994,7 @@ namespace Durin
 			FRHICommandListExecutor Executor(Backend);
 			FTestRDGAllocator Allocator;
 			FRDGBuilder Graph, Other;
-			Graph.EnablePassCulling();
-			Graph.SetAsyncComputeEnabled(true);
+			Graph.Configure({.bEnablePassCulling = true, .bEnableAsyncCompute = true});
 			const auto Foreign = FRDGBuilderTestAccessor::AddPass(Other, "Same", ERDGPassType::Compute);
 			const auto Culled = FRDGBuilderTestAccessor::AddPass(Graph, "Same", ERDGPassType::Compute);
 			const auto Graphics = FRDGBuilderTestAccessor::AddPass(Graph, "Same", ERDGPassType::Compute);
@@ -5035,7 +5030,7 @@ namespace Durin
 	TEST_F(FRDGTests, ResourceHandoffRetainsLatestReaderOnEveryLogicalQueue)
 	{
 		FRDGBuilder Builder;
-		Builder.SetAsyncComputeEnabled(true);
+		Builder.Configure({.bEnableAsyncCompute = true});
 		const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(64, 4,
 			EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::ShaderResource)}, "Shared");
 		for (uint32 Index = 0; Index < 5; ++Index)
@@ -5064,7 +5059,7 @@ namespace Durin
 		for (bool bEnabled : {false, true})
 		{
 			FRDGBuilder Builder;
-			Builder.SetAsyncComputeEnabled(bEnabled);
+			Builder.Configure({.bEnableAsyncCompute = bEnabled});
 			const auto Physical = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
 				"Input", 64, 4, EBufferUsageFlags::ShaderResource));
 			const auto Buffer = Builder.RegisterExternalBuffer(Physical, "Input",
@@ -5132,7 +5127,7 @@ namespace Durin
 	TEST_F(FRDGTests, SubmissionBatchingPreservesCrossQueueForkAndLateJoin)
 	{
 		FRDGBuilder Builder;
-		Builder.SetAsyncComputeEnabled(true);
+		Builder.Configure({.bEnableAsyncCompute = true});
 		std::array<FRDGPassHandle, 6> Passes;
 		for (uint32 Index = 0; Index < Passes.size(); ++Index)
 			Passes[Index] = FRDGBuilderTestAccessor::AddPass(Builder, std::to_string(Index),
@@ -5210,6 +5205,41 @@ namespace Durin
 		EXPECT_TRUE(Builder.GetExecutionPlan().Handoffs.empty());
 	}
 
+	TEST_F(FRDGTests, ExternalWritesRootEachProducerWhileUnusedReadersAreCulled)
+	{
+		FRDGBuilder Builder;
+		Builder.Configure({.bEnablePassCulling = true});
+		const auto Physical = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
+			"Imported", 64, 4, EBufferUsageFlags::ShaderResource | EBufferUsageFlags::UnorderedAccess));
+		const auto Buffer = Builder.RegisterExternalBuffer(Physical, "Imported",
+			ERHIAccess::ComputeShaderRead, ERHIAccess::ComputeShaderRead);
+		const auto Texture = Builder.RegisterExternalTexture(MakeGraphTexture("Output"), "Output",
+			ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
+		const auto Read = FRDGBuilderTestAccessor::AddPass(Builder, "ReadOnly", ERDGPassType::Compute);
+		FRDGBuilderTestAccessor::UseBuffer(Builder, Read, Buffer, 0, 64, ERDGUse::Read, ERHIAccess::ComputeShaderRead);
+		for (auto Name : {"Write", "Overwrite"})
+		{
+			const auto Write = FRDGBuilderTestAccessor::AddPass(Builder, Name, ERDGPassType::Compute);
+			FRDGBuilderTestAccessor::UseBuffer(Builder, Write, Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true);
+		}
+		const auto Output = FRDGBuilderTestAccessor::AddPass(Builder, "Output", ERDGPassType::Graphics);
+		FRDGBuilderTestAccessor::UseColorAttachment(Builder, Output, Texture, WholeColor(),
+			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store);
+		const auto Overlay = FRDGBuilderTestAccessor::AddPass(Builder, "Overlay", ERDGPassType::Graphics);
+		FRDGBuilderTestAccessor::UseColorAttachment(Builder, Overlay, Texture, WholeColor(),
+			ERHIRenderTargetLoadAction::Load, ERHIRenderTargetStoreAction::Store);
+		const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
+		ASSERT_TRUE(Result) << Result.error();
+		const auto Decisions = Builder.GetCullingDecisions();
+		ASSERT_EQ(Decisions.size(), 5u);
+		EXPECT_TRUE(Decisions.front().bCulled);
+		for (const auto& Decision : Decisions.subspan(1))
+		{
+			EXPECT_FALSE(Decision.bCulled) << Decision.Name;
+			EXPECT_EQ(Decision.Reason, "external write") << Decision.Name;
+		}
+	}
+
 	TEST_F(FRDGTests, CullsUnreachableBranchesAndReportsExactLifetimes)
 	{
 		auto RetainedBuffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create(
@@ -5219,7 +5249,7 @@ namespace Durin
 			"Culled", 64, 4, EBufferUsageFlags::UnorderedAccess
 		));
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const auto Retained = CreateTestBuffer(Builder, "Retained", RetainedBuffer);
 		const auto Culled = CreateTestBuffer(Builder, "Culled", CulledBuffer);
 		const auto Produce = FRDGBuilderTestAccessor::AddPass(Builder, "Produce", ERDGPassType::Compute);
@@ -5391,7 +5421,7 @@ namespace Durin
 	{
 		auto Texture = MakeGraphTexture("DiscardSync");
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const auto Target = Builder.RegisterExternalTexture(Texture, "DiscardSync",
 			ERHIAccess::ComputeShaderRead, ERHIAccess::GraphicsShaderRead);
 		const auto Read = FRDGBuilderTestAccessor::AddPass(Builder, "Read", ERDGPassType::Compute);
@@ -5423,7 +5453,7 @@ namespace Durin
 	{
 		auto Texture = MakeGraphTexture("Versioned");
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const auto Resource = CreateTestTexture(Builder, "Versioned", Texture);
 		const auto Old = FRDGBuilderTestAccessor::AddPass(Builder, "Old", ERDGPassType::Compute);
 		FRDGBuilderTestAccessor::UseTexture(Builder, Old, Resource, WholeColor(), ERDGUse::Write,
@@ -5446,7 +5476,7 @@ namespace Durin
 	TEST_F(FRDGTests, RetainedLogicalResourcesPublishExactPreparationCapture)
 	{
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		FRDGBufferDesc Desc{
 			.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)};
 		const auto Retained = Builder.CreateBuffer(Desc, "Retained");
@@ -5515,7 +5545,7 @@ namespace Durin
 		FTextureRHIRef FirstExtraction;
 		FTextureRHIRef SecondExtraction;
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const FRDGTextureDesc Desc{
 			.Texture = FRHITextureCreateDesc::Create2D(
 				"DiagnosticOnly", 16, 16, EPixelFormat::RGBA8_UNORM)
@@ -5721,7 +5751,7 @@ namespace Durin
 			for (uint32 Mode = 0; Mode < 3; ++Mode)
 			{
 				FRDGBuilder Builder;
-				if (Cull) Builder.EnablePassCulling();
+				Builder.Configure({.bEnablePassCulling = Cull});
 				FTextureRHIRef Destination = MakeRefCount<FRHITexture>(
 					FRHITextureCreateDesc::Create2D("Previous", 8, 8, EPixelFormat::RGBA8_UNORM));
 				const auto* Previous = Destination.GetReference();
@@ -5755,7 +5785,7 @@ namespace Durin
 			FRDGCapture Capture;
 			{
 				FRDGBuilder Builder;
-				if (bFail) Builder.SetBudget({.MaxBufferTransitions = 1});
+				if (bFail) Builder.Configure({.Budget = {.MaxBufferTransitions = 1}});
 				const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
 					64, 4, EBufferUsageFlags::UnorderedAccess)}, "Output");
 				const auto Write = FRDGBuilderTestAccessor::AddPass(Builder, "RDG.Export", ERDGPassType::Compute);
@@ -5797,7 +5827,7 @@ namespace Durin
 			for (uint64 WrittenSize : {0u, 32u, 64u})
 			{
 				FRDGBuilder Builder;
-				if (Cull) Builder.EnablePassCulling();
+				Builder.Configure({.bEnablePassCulling = Cull});
 				FBufferRHIRef Destination;
 				const auto Buffer = Builder.CreateBuffer(FRDGBufferDesc{
 					.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)},
@@ -5832,7 +5862,7 @@ namespace Durin
 			for (const bool bCloseGap : {false, true})
 			{
 				FRDGBuilder Builder;
-				if (bCull) Builder.EnablePassCulling();
+				Builder.Configure({.bEnablePassCulling = bCull});
 				const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
 					64, 4, EBufferUsageFlags::UnorderedAccess)}, "PartialOutput");
 				// Initialize out of order, then optionally bridge the middle gap.
@@ -5885,7 +5915,7 @@ namespace Durin
 	TEST_F(FRDGTests, SamePassDiscardWritesCanInitializeDisjointBufferRanges)
 	{
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
 			64, 4, EBufferUsageFlags::UnorderedAccess)}, "Output");
 		const auto Write = FRDGBuilderTestAccessor::AddPass(Builder, "Write", ERDGPassType::Compute);
@@ -5907,7 +5937,7 @@ namespace Durin
 			for (const uint64 WrittenSize : {32u, 64u})
 			{
 				FRDGBuilder Builder;
-				Builder.EnablePassCulling();
+				Builder.Configure({.bEnablePassCulling = true});
 				const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
 					64, 4, EBufferUsageFlags::UnorderedAccess)}, "Buffer");
 				const auto First = FRDGBuilderTestAccessor::AddPass(Builder, "First", ERDGPassType::Compute);
@@ -5937,7 +5967,7 @@ namespace Durin
 	TEST_F(FRDGTests, BufferExtractionConservativelyRetainsEarlierPartialProducers)
 	{
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		Builder.CreateToken("UnusedBeforeExport");
 		FBufferRHIRef Destination;
 		const auto Buffer = Builder.CreateBuffer(FRDGBufferDesc{
@@ -6024,7 +6054,7 @@ namespace Durin
 	{
 		FBufferRHIRef Extracted;
 		FRDGBuilder Producer;
-		Producer.SetAsyncComputeEnabled(true);
+		Producer.Configure({.bEnableAsyncCompute = true});
 		const auto Output = Producer.CreateBuffer(
 			FRDGBufferDesc{.Buffer = FRHIBufferDesc(
 				64, 4, EBufferUsageFlags::UnorderedAccess)}, "CrossGraph.Output");
@@ -6046,7 +6076,7 @@ namespace Durin
 			ERDGQueueAssignment::Graphics);
 
 		FRDGBuilder Consumer;
-		Consumer.SetAsyncComputeEnabled(true);
+		Consumer.Configure({.bEnableAsyncCompute = true});
 		const auto Imported = Consumer.RegisterExternalBuffer(Extracted,
 			"CrossGraph.Input", ERHIAccess::GraphicsShaderRead,
 			ERHIAccess::GraphicsShaderRead);
@@ -6200,7 +6230,7 @@ namespace Durin
 	TEST_F(FRDGTests, ExplicitEffectRootSurvivesWithoutResourceOutputs)
 	{
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const auto Timestamp = FRDGBuilderTestAccessor::AddPass(Builder,
 			"Timestamp", ERDGPassType::Graphics);
 		Builder.MarkPassRoot(Timestamp, "timestamp");
@@ -6214,7 +6244,7 @@ namespace Durin
 	TEST_F(FRDGTests, LogicalTokensDriveDependenciesAndLifetimesWithoutRHIState)
 	{
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const auto Prepared = Builder.CreateToken("Prepared");
 		const auto Output = Builder.CreateToken("Output");
 		const auto Prepare = FRDGBuilderTestAccessor::AddPass(Builder, "Prepare", ERDGPassType::Graphics);
@@ -6247,7 +6277,7 @@ namespace Durin
 		)
 							 .SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource));
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		std::array<FRDGTextureHandle, 4> Colors{};
 		const std::array Names{"Scene.GBuffer.Material", "Scene.GBuffer.Normals",
 			"Scene.GBuffer.Surface", "Scene.GBuffer.Emissive"};
@@ -6396,7 +6426,7 @@ namespace Durin
 	{
 		auto Compile = [](FRDGBudget Budget) {
 			FRDGBuilder Builder;
-			Builder.SetBudget(Budget);
+			Builder.Configure({.Budget = Budget});
 			auto Desc = DescribeGraphTexture(*MakeGraphTexture("Sparse", 4));
 			Desc.Texture.ArraySize = 4;
 			const auto Texture = Builder.CreateTexture(Desc, "Sparse");
@@ -6561,8 +6591,7 @@ namespace Durin
 	{
 		{
 			FRDGBuilder Builder;
-			Builder.SetBudget({.MaxDependencies = 0});
-			Builder.EnablePassCulling();
+			Builder.Configure({.bEnablePassCulling = true, .Budget = {.MaxDependencies = 0}});
 			const auto Token = Builder.CreateToken("Token");
 			const auto Write = FRDGBuilderTestAccessor::AddPass(Builder, "Write", ERDGPassType::Compute);
 			const auto Read = FRDGBuilderTestAccessor::AddPass(Builder, "Read", ERDGPassType::Compute);
@@ -6573,7 +6602,7 @@ namespace Durin
 		for (bool bTexture : {false, true})
 		{
 			FRDGBuilder Builder;
-			Builder.SetBudget({.MaxBufferTransitions = 0, .MaxTextureTransitions = 0});
+			Builder.Configure({.Budget = {.MaxBufferTransitions = 0, .MaxTextureTransitions = 0}});
 			const auto First = FRDGBuilderTestAccessor::AddPass(Builder, "First", ERDGPassType::Compute);
 			const auto Second = FRDGBuilderTestAccessor::AddPass(Builder, "Second", ERDGPassType::Compute);
 			if (bTexture)
@@ -6601,7 +6630,7 @@ namespace Durin
 		for (const auto Budget : {FRDGBudget{.MaxPasses = 1}, FRDGBudget{.MaxUses = 1}})
 		{
 			FRDGBuilder Builder;
-			Builder.SetBudget(Budget);
+			Builder.Configure({.Budget = Budget});
 			const auto Texture = CreateTestTexture(Builder, "Export", MakeGraphTexture("Export"));
 			const auto Write = FRDGBuilderTestAccessor::AddPass(Builder, "Write", ERDGPassType::Compute);
 			FRDGBuilderTestAccessor::UseTexture(Builder, Write, Texture, WholeColor(), ERDGUse::Write,
@@ -6611,7 +6640,7 @@ namespace Durin
 			EXPECT_FALSE(FRDGBuilderTestAccessor::Compile(Builder));
 		}
 		FRDGBuilder Builder;
-		Builder.SetBudget({.MaxDependencies = 1});
+		Builder.Configure({.Budget = {.MaxDependencies = 1}});
 		const auto Write = FRDGBuilderTestAccessor::AddPass(Builder, "Write", ERDGPassType::Compute);
 		const auto Read = FRDGBuilderTestAccessor::AddPass(Builder, "Read", ERDGPassType::Compute);
 		Builder.AddPassDependency(Write, Read);
@@ -6627,13 +6656,26 @@ namespace Durin
 		EXPECT_EQ(Builder.GetDependencies().size(), 1u);
 	}
 
+	TEST_F(FRDGTests, ConfigureReplacesGraphPoliciesBeforeCompilation)
+	{
+		FRDGBuilder Builder;
+		Builder.Configure({.bEnablePassCulling = true, .bEnableAsyncCompute = true, .Budget = {.MaxPasses = 0}});
+		const auto Pass = FRDGBuilderTestAccessor::AddPass(Builder, "Compute", ERDGPassType::Compute);
+		Builder.SetPassAsyncComputeEligible(Pass);
+		Builder.Configure({});
+		ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Builder));
+		ASSERT_EQ(Builder.GetPasses().size(), 1u);
+		EXPECT_EQ(Builder.GetExecutionPlan().Batches.front().Queue, ERDGQueueAssignment::Graphics);
+		EXPECT_EQ(Builder.GetBudget().MaxPasses, FRDGBudget{}.MaxPasses);
+	}
+
 	TEST_F(FRDGTests, ReportsStructuralRegressionBudgetsWithoutRejectingGraph)
 	{
 		FRDGBuilder Builder;
-		Builder.SetBudget({
+		Builder.Configure({.Budget = {
 			.MaxPasses = 8,
 			.RegressionMaxPasses = 1,
-		});
+		}});
 		FRDGBuilderTestAccessor::AddPass(Builder, "First", ERDGPassType::Graphics);
 		FRDGBuilderTestAccessor::AddPass(Builder, "Second", ERDGPassType::Graphics);
 		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
@@ -6802,7 +6844,7 @@ namespace Durin
 	TEST_F(FRDGTests, CombinesSamePassBufferAccessWithoutLosingBindingRanges)
 	{
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
 			64, 4, EBufferUsageFlags::UnorderedAccess)}, "Buffer");
 		const auto Initialize = FRDGBuilderTestAccessor::AddPass(Builder, "Initialize", ERDGPassType::Compute);
@@ -6842,7 +6884,7 @@ namespace Durin
 	TEST_F(FRDGTests, InterleavedBufferDeclarationsKeepRangesAcrossPasses)
 	{
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const auto A = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
 			64, 4, EBufferUsageFlags::UnorderedAccess)}, "A");
 		const auto Token = Builder.CreateToken("Token");
@@ -6887,7 +6929,7 @@ namespace Durin
 	TEST_F(FRDGTests, FixedTextureLayoutFinalizesOnlyRetainedUsedSubresources)
 	{
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const auto Texture = Builder.RegisterExternalTexture(MakeGraphTexture("Imported", 4),
 			"Imported", ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferRead);
 		const auto Used = FRDGBuilderTestAccessor::AddPass(Builder, "Used", ERDGPassType::Compute);
@@ -6981,7 +7023,7 @@ namespace Durin
 		FRDGCapture Capture;
 		{
 			FRDGBuilder Builder;
-			Builder.EnablePassCulling();
+			Builder.Configure({.bEnablePassCulling = true});
 			const auto Value = Builder.CreateValue<FTypedValuePayload>(
 				"Value", "scene-result");
 			auto Write = Builder.AllocParameters<FTypedValueWriteParameters>();
@@ -7015,7 +7057,7 @@ namespace Durin
 	TEST_F(FRDGTests, TypedValuesReuseTokenDependencyAndCullingSemantics)
 	{
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const auto Value = Builder.CreateValue<FTypedValuePayload>(
 			"Scene.Result", "scene-result");
 		bool bProduced = false;
@@ -7128,7 +7170,7 @@ namespace Durin
 	TEST_F(FRDGTests, CompletedValueReadRejectsBuildingRecordingAndCulledProducer)
 	{
 		FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const auto Value = Builder.CreateValue<int>("Culled", "int", 19);
 		const auto Producer = FRDGBuilderTestAccessor::AddPass(Builder, "CulledProducer", ERDGPassType::Compute);
 		FRDGBuilderTestAccessor::UseValue(Builder, Producer, Value, ERDGUse::Write);
@@ -7244,7 +7286,7 @@ namespace Durin
 		int CulledDestructions = 0;
 		{
 			FRDGBuilder Builder;
-			Builder.EnablePassCulling();
+			Builder.Configure({.bEnablePassCulling = true});
 			const auto Value = Builder.CreateValue<FTypedValuePayload>(
 				"Culled", "tracked", &CulledDestructions);
 			const auto Write = FRDGBuilderTestAccessor::AddPass(Builder, "CulledWrite",

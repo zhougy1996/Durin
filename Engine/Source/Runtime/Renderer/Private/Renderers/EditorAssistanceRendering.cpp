@@ -14,9 +14,9 @@ namespace Durin
 	DEFINE_RDG_PARAMETERS(FEditorAssistancePassParameters)
 
 	auto AddEditorAssistancePasses(
-		FRDGBuilder& Graph, const FEditorAssistanceFeatureInputs& Inputs) -> FRDGPassHandle
+		FRDGBuilder& Graph, const FEditorAssistanceFeatureInputs& Inputs) -> void
 	{
-		if (!Inputs.Prepared.HasDrawableOperation()) return {};
+		if (!Inputs.Prepared.HasDrawableOperation()) return;
 		auto* Renderer = &Inputs.Renderer;
 		const auto& RecordView = Inputs.View;
 		const bool bPresentOutput = Inputs.bPresentOutput;
@@ -27,7 +27,7 @@ namespace Durin
 		Parameters->Resources.EditorDepth = {
 			.Texture = Inputs.SceneDepth,
 			.Range = {ERHITextureAspect::Depth, 0, 1, 0, 1}};
-		return Graph.AddPass(EditorAssistancePassName, ERDGPassType::Graphics, std::move(Parameters),
+		Graph.AddPass(EditorAssistancePassName, ERDGPassType::Graphics, std::move(Parameters),
 			[Renderer,
 				RecordView = &RecordView, &PreparedEditorAssistance,
 				bPresentOutput](FRHICommandListImmediate& Commands,

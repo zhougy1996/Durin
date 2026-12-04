@@ -254,7 +254,7 @@ namespace
 			FGPUSceneUpdateResult Result;
 			EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) {
 			FRDGBuilder Graph;
-			Graph.EnablePassCulling();
+			Graph.Configure({.bEnablePassCulling = true});
 			Result = (*Scene)->GPUScene->Update(Graph);
 			const auto Written = Backend.WrittenBytes;
 			Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
@@ -967,7 +967,7 @@ namespace
     {
         using namespace RendererPrivate;
         EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) {
-            FRDGBuilder Graph; Graph.EnablePassCulling();
+            FRDGBuilder Graph; Graph.Configure({.bEnablePassCulling = true});
             const auto Completion = Graph.CreateValue<bool>("DrawComplete", "bool");
             std::array Expected{FRHIDrawIndexedIndirectArguments{3, 0, 0, 0, 0}};
             FMeshDrawCommandStatsManager Disabled;
@@ -1381,7 +1381,7 @@ namespace
             EXPECT_EQ(FirstTelemetry.GPUCullingStandaloneSceneCapacityBytes, 0u);
             RHI.EnableIndependentComputeForCompilation();
             {
-                FRDGBuilder Rejected; Rejected.SetAsyncComputeEnabled(true);
+                FRDGBuilder Rejected; Rejected.Configure({.bEnableAsyncCompute = true});
                 const auto Params = Second->BuildRenderingCommands(Rejected, Executor.GetImmediateCommandList(), SecondTelemetry, true, false, EGPUCullingFailure::CommandAdmission);
                 auto Reads = Rejected.AllocParameters<FInstanceCullingDrawParams>();
                 Reads->InstanceIdOffsetBuffer = Params.InstanceIdOffsetBuffer;
@@ -1408,7 +1408,7 @@ namespace
                 FInstanceCullingTelemetry Telemetry;
                 FRDGBuilder Graph;
                 CompileRejected->BuildRenderingCommands(Graph, Executor.GetImmediateCommandList(), Telemetry, false, false, EGPUCullingFailure::CommandAdmission);
-                FRDGBudget Budget; Budget.MaxPasses = 0; Graph.SetBudget(Budget);
+                FRDGBudget Budget; Budget.MaxPasses = 0; Graph.Configure({.Budget = Budget});
                 EXPECT_FALSE(FRDGBuilderTestAccessor::Compile(Graph));
                 EXPECT_FALSE(Graph.GetGPUCompletion()); EXPECT_FALSE(CompileRejected->IsCullingDispatched());
             }
@@ -1494,7 +1494,7 @@ namespace
 		{
 			FRDGBuilder Graph;
 			auto Pending = (*Scene)->GPUScene->Update(Graph);
-			FRDGBudget Budget; Budget.MaxPasses = 0; Graph.SetBudget(Budget);
+			FRDGBudget Budget; Budget.MaxPasses = 0; Graph.Configure({.Budget = Budget});
 			EXPECT_FALSE(FRDGBuilderTestAccessor::Compile(Graph));
 			EXPECT_FALSE(Graph.GetGPUCompletion());
 			EXPECT_FALSE((*Scene)->GPUScene->CompleteUpdate(Graph, Pending));
@@ -1508,7 +1508,7 @@ namespace
 		{
 			FRDGBuilder Graph;
 			auto Pending = (*Scene)->GPUScene->Update(Graph);
-			FRDGBudget Budget; Budget.MaxPasses = 0; Graph.SetBudget(Budget);
+			FRDGBudget Budget; Budget.MaxPasses = 0; Graph.Configure({.Budget = Budget});
 			EXPECT_FALSE(FRDGBuilderTestAccessor::Compile(Graph));
 			EXPECT_FALSE((*Scene)->GPUScene->CompleteUpdate(Graph, Pending));
 		}

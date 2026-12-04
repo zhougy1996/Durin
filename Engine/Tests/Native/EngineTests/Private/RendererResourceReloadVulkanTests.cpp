@@ -178,7 +178,7 @@ float4 FragmentMain() : SV_Target
 				FRendererRDGAllocator Allocator(Coordinator);
 				auto Record = [&] {
 					FRDGBuilder Graph;
-					Graph.SetAsyncComputeEnabled(true);
+					Graph.Configure({.bEnableAsyncCompute = true});
 					const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)}, "Pooled");
 					const auto Pass = FRDGBuilderTestAccessor::AddPass(Graph, "Write", ERDGPassType::Compute,
 						[](FRHICommandListImmediate&, const FRDGPassResources&) {});

@@ -754,15 +754,15 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 						ASSERT_NE(Output, Capture.Passes.end());
 						EXPECT_LT(Output, Overlay);
 						const auto& Decisions = Capture.CullingDecisions;
-						auto ExpectOutputRoot = [&](std::string_view Name, bool bRoot) {
+						auto ExpectOutputRoot = [&](std::string_view Name) {
 							const auto Decision = std::ranges::find(Decisions, Name, &FRDGCullingDecision::Name);
 							ASSERT_NE(Decision, Decisions.end()) << Name;
 							EXPECT_FALSE(Decision->bCulled) << Name;
-							EXPECT_EQ(Decision->Reason == "offscreen-output", bRoot) << Name;
+							EXPECT_EQ(Decision->Reason, "external write") << Name;
 						};
-						ExpectOutputRoot("View[0]/Scene.PostProcess", true);
-						ExpectOutputRoot("View[1]/Scene.PostProcess", false);
-						ExpectOutputRoot("View[1]/Scene.EditorAssistance", true);
+						ExpectOutputRoot("View[0]/Scene.PostProcess");
+						ExpectOutputRoot("View[1]/Scene.PostProcess");
+						ExpectOutputRoot("View[1]/Scene.EditorAssistance");
 						EXPECT_FALSE(std::ranges::any_of(Capture.Resources, [](const auto& Resource) {
 							return Resource.Name.ends_with("Scene.PostProcessValue");
 						}));

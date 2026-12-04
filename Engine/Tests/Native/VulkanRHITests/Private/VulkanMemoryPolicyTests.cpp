@@ -119,7 +119,7 @@ namespace Durin::VulkanRHI
 					EXPECT_EQ(Actual, (FByteBuffer(Bytes.begin(), Bytes.end())));
 					EXPECT_EQ(Join.GetState(), ERHIGPUSubmissionState::Complete);
 					FRDGBuilder Graph;
-					Graph.SetAsyncComputeEnabled(true);
+					Graph.Configure({.bEnableAsyncCompute = true});
 					const auto Imported = Graph.RegisterExternalTexture(Texture, "Imported",
 						ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 					for (uint32 Index = 0; Index < 3; ++Index)

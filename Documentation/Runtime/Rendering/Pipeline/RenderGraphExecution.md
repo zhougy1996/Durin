@@ -60,9 +60,11 @@ or backend state. Graph-owned typed values use those same value versions,
 producer/consumer edges, execution frontiers, culling closure, and logical
 lifetimes for non-RHI outcomes.
 
-Pass culling is opt-in and root-driven. Present, offscreen output, temporal
-publication, readback, capture, timestamps, and other external effects mark an
-explicit root reason. Compilation retains each root and its complete reverse
+Pass culling is opt-in. Each pass declaring a write or read-write to an imported
+texture or buffer is a root, even when a later pass overwrites the same range.
+Reading an import alone does not retain the reader. Writes to graph-created
+resources follow the existing value dependencies, including terminal extraction.
+Side effects outside declared resources, such as readback or timestamps, use explicit roots. Compilation retains each root and its complete reverse
 Value/Explicit predecessor closure; Execution edges do not propagate retention.
 Other passes are reported as unreachable. Declaration validation for the active build precedes culling. Resource-use indexing stores one contiguous use-pointer array and a prefix-offset
 table, preserving declaration order within each resource. Explicit inspection
@@ -262,11 +264,13 @@ when the graph has work. Empty graphs create no synthetic batch.
 Batch pass intervals index the compact scheduled pass array, not declaration
 indices; culling therefore cannot leave a dangling submission reference.
 `SetPassAsyncComputeEligible` marks only compute passes owned by the builder;
-invalid or foreign handles produce declaration errors. `SetAsyncComputeEnabled`
-controls the graph's scheduling policy and defaults to false. When enabled,
+invalid or foreign handles produce declaration errors. During graph construction,
+`FRDGBuilder::Configure` replaces the pass culling, async compute, transient aliasing,
+and budget settings together. The three switches default to false and the budget
+defaults to `FRDGBudget{}`. When `bEnableAsyncCompute` is enabled,
 eligible retained passes receive the logical async-compute role. Other passes
 retain the graphics role. Eligibility, policy and physical hardware availability
-are separate inputs. Both setters are building-only declarations.
+are separate inputs.
 The scene renderer exposes this policy through the per-view
 `FSceneViewRenderOptions::bEnableAsyncCompute` opt-in, which defaults to false.
 The production contact-shadow compute and GBuffer GPU-culling passes are eligible

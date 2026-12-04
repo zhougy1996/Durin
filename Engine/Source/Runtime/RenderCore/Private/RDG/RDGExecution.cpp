@@ -191,7 +191,7 @@ namespace Durin
 		Backings.resize(Compiled->Resources.size());
 		Context.Queues = GDynamicRHI ? &GDynamicRHI->RHIGetQueueCapabilities() : nullptr;
 		Context.bExplicitSubmissions = Context.Queues && !Context.Queues->Queues.empty();
-		Context.bAsync = State->bAsyncComputeEnabled && Context.bExplicitSubmissions
+		Context.bAsync = State->Options.bEnableAsyncCompute && Context.bExplicitSubmissions
 			&& Context.Queues->bIndependentCompute && Context.Queues->Compute != Context.Queues->Graphics
 			&& (Compiled->AllocationRequests.empty() || (Allocator && Allocator->SupportsAsyncCompute()));
 		if (Context.bExplicitSubmissions) State->Execution.GraphicsQueue = Context.PhysicalQueue(ERDGQueueAssignment::Graphics);

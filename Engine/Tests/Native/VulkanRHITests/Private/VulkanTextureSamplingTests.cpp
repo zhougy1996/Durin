@@ -1533,7 +1533,7 @@ namespace Durin
 					if (*QueuePolicy && !Queues.bIndependentCompute)
 						EXPECT_EQ(Queues.Compute, Queues.Graphics);
 					FRDGBuilder Graph;
-					Graph.SetAsyncComputeEnabled(true);
+					Graph.Configure({.bEnableAsyncCompute = true});
 					const auto GraphBuffer = Graph.RegisterExternalBuffer(OutputBuffer, "Buffer",
 						ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite);
 					const auto GraphImage = Graph.RegisterExternalTexture(OutputImage, "Image",

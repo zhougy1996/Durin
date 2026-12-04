@@ -93,7 +93,7 @@ namespace Durin
 		auto PopulateBaselineProductionGraph(FRDGBuilder& Builder,
 			FTextureRHIRef& OutputDestination) -> void
 		{
-			Builder.EnablePassCulling();
+			Builder.Configure({.bEnablePassCulling = true});
 
 			const auto Shadow = Builder.CreateTexture(
 				BaselineDepthDesc("Scene.Shadow"), "Scene.Shadow");
@@ -334,7 +334,7 @@ namespace Durin
 	TEST(FRDGQualificationTests, ParameterTraversalStaysWithinFoundationBudget)
 	{
 		FRDGBuilder Builder;
-		Builder.SetBudget({.MaxCompileMicroseconds = 1'000'000});
+		Builder.Configure({.Budget = {.MaxCompileMicroseconds = 1'000'000}});
 		const auto Started = std::chrono::steady_clock::now();
 		auto Parameters = Builder.AllocParameters<FLargeTokenGraphParameters>();
 		for (uint32 Index = 0; Index < Parameters->Tokens.size(); ++Index)

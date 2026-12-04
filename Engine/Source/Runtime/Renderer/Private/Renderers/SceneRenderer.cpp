@@ -80,17 +80,19 @@ namespace Durin
 			constexpr auto Max = std::numeric_limits<uint32>::max();
 			return AttributeRanges > (Max - Base) / std::max(1u, PerRange) ? Max : Base + uint32(AttributeRanges) * PerRange;
 		};
-		Graph.SetAsyncComputeEnabled(FamilyPipelineState.bEnableAsyncCompute);
-		Graph.SetTransientAliasingEnabled(FamilyPipelineState.bEnableTransientAliasing);
-		Graph.SetBudget({
-			.MaxPasses = WithUploads(Limit(256), 1),
-			.MaxDependencies = WithUploads(Limit(4096), Limit(256)),
-			.MaxBufferTransitions = WithUploads(Limit(4096), Limit(256)),
-			.MaxTextureTransitions = Limit(4096),
-			.MaxCompileMicroseconds = Limit(5000),
-			.MaxExecuteMicroseconds = Limit(250000),
+		Graph.Configure({
+			.bEnablePassCulling = true,
+			.bEnableAsyncCompute = FamilyPipelineState.bEnableAsyncCompute,
+			.bEnableTransientAliasing = FamilyPipelineState.bEnableTransientAliasing,
+			.Budget = {
+				.MaxPasses = WithUploads(Limit(256), 1),
+				.MaxDependencies = WithUploads(Limit(4096), Limit(256)),
+				.MaxBufferTransitions = WithUploads(Limit(4096), Limit(256)),
+				.MaxTextureTransitions = Limit(4096),
+				.MaxCompileMicroseconds = Limit(5000),
+				.MaxExecuteMicroseconds = Limit(250000),
+			},
 		});
-		Graph.EnablePassCulling();
 	}
 
 	auto FSceneRenderer::Render(FRDGBuilder& Graph, FRHICommandListImmediate& Commands) -> bool
@@ -337,7 +339,7 @@ namespace Durin
 	auto FSceneRenderer::AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View) -> void
 	{
 		const auto& Logical = View.Logical;
-		const auto PostProcessPass = AddPostProcessPasses(Graph, Commands, { .View = View, .GBufferDebugMode = Family.Options.GBufferDebugMode, .SceneColor = View.SceneColorOutput,
+		AddPostProcessPasses(Graph, Commands, { .View = View, .GBufferDebugMode = Family.Options.GBufferDebugMode, .SceneColor = View.SceneColorOutput,
 			.GBuffer = View.GBufferOutput, .Deferred = View.DeferredOutput,
 			.GBufferDebug = Service.GBufferDebugRenderer,
 			.Renderer = Service.PostProcessRenderer, .Telemetry = View.Observation.Telemetry,
@@ -346,13 +348,11 @@ namespace Durin
 			.bGBufferDebug = View.PipelineState.bGBufferDebug,
 			.OutputReady = OutputReady,
 			.bPresentOutput = FamilyPipelineState.bPresentOutput, .Draw = std::move(View.Resolved.Scene.PostProcess)});
-		const auto EditorAssistancePass = AddEditorAssistancePasses(Graph, { .View = View,
+		AddEditorAssistancePasses(Graph, { .View = View,
 			.Prepared = Logical.EditorAssistance, .OutputReady = OutputReady, .Output = GetOutputTexture(),
 			.Renderer = Service.EditorAssistanceRenderer,
 			.SceneDepth = SceneTextures.Depth,
 			.bPresentOutput = FamilyPipelineState.bPresentOutput});
-		Graph.MarkPassRoot(EditorAssistancePass ? EditorAssistancePass : PostProcessPass,
-			FamilyPipelineState.bPresentOutput ? "present" : "offscreen-output");
 	}
 
 	auto FSceneRenderer::CreateSceneTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FSceneTextures

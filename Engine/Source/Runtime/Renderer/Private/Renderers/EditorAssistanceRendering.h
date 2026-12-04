@@ -43,5 +43,5 @@ namespace Durin
 
 	inline constexpr std::string_view EditorAssistancePassName = "Scene.EditorAssistance";
 	auto AddEditorAssistancePasses(FRDGBuilder& Graph, const FEditorAssistanceFeatureInputs& Inputs)
-		-> FRDGPassHandle;
+		-> void;
 } // namespace Durin

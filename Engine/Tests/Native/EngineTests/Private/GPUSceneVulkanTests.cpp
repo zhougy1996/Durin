@@ -61,7 +61,7 @@ namespace Durin
 					FRendererRDGAllocator Allocator(Coordinator);
 					if (Recover) Scene->GPUScene->ReleaseRHI();
 					FRDGBuilder Graph;
-					Graph.EnablePassCulling();
+					Graph.Configure({.bEnablePassCulling = true});
 					auto Update = Scene->GPUScene->Update(Graph);
 					if (Reject)
 					{

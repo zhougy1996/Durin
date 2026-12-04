@@ -57,7 +57,7 @@ namespace Durin
 			const auto& Pass = Passes[Index];
 			Result->CullingDecisions.push_back({Pass.Name, !Compiled->ScheduledQueues[Index].has_value(),
 				Compiled->ScheduledQueues[Index].has_value() ? (Pass.bRoot ? Pass.RootReason : "value dependency")
-					: "unreachable from an explicit root"});
+					: "unreachable from a root"});
 			if (Pass.ParameterLayout == nullptr) continue;
 			size_t UseIndex = 0;
 			for (const auto& Element : Pass.ParameterLayout->Elements)
@@ -122,7 +122,7 @@ namespace Durin
 		// Reconstruct the same deterministic layout only on explicit inspection.
 		// This does not schedule, allocate, execute, or alter the compiled plan.
 		auto Layout = BuildTrackingLayout(Compiled->Resources, ResourceUses,
-			Compiled->Budget.MaxSubresources);
+			State->Options.Budget.MaxSubresources);
 		requiref(Layout.has_value(), "compiled RDG diagnostic layout failed: {}", Layout.error());
 		auto Cells = std::move(*Layout);
 		std::vector<uint32> Versions(Cells.Ranges.size(), 0);
@@ -134,7 +134,7 @@ namespace Durin
 					Passes[Pass.DeclarationIndex]);
 		}
 		const bool bTraversed = TraverseExecutionStates(Cells, Compiled->Resources,
-			Passes, TrackingUses, Compiled->Passes, Compiled->ResourceLifetimes, State->bAsyncComputeEnabled,
+			Passes, TrackingUses, Compiled->Passes, Compiled->ResourceLifetimes, State->Options.bEnableAsyncCompute,
 			[&](const FRDGTransitionCapture& Event, size_t) -> bool
 			{
 				auto Transition = Event;
@@ -203,7 +203,7 @@ namespace Durin
 
 	auto FRDGBuilder::GetBudget() const -> const FRDGBudget&
 	{
-		return State->Budget;
+		return State->Options.Budget;
 	}
 
 	auto FRDGBuilder::GetStatistics() const -> FRDGStatistics
@@ -233,13 +233,13 @@ namespace Durin
 		Result.ExecuteMicroseconds =
 			State->Execution.Microseconds;
 		Result.bPassRegressionBudgetExceeded = Result.DeclaredPasses
-			> Compiled->Budget.RegressionMaxPasses;
+			> State->Options.Budget.RegressionMaxPasses;
 		Result.bDependencyRegressionBudgetExceeded = Result.Dependencies
-			> Compiled->Budget.RegressionMaxDependencies;
+			> State->Options.Budget.RegressionMaxDependencies;
 		Result.bBufferTransitionRegressionBudgetExceeded = Result.BufferTransitions
-			> Compiled->Budget.RegressionMaxBufferTransitions;
+			> State->Options.Budget.RegressionMaxBufferTransitions;
 		Result.bTextureTransitionRegressionBudgetExceeded = Result.TextureTransitions
-			> Compiled->Budget.RegressionMaxTextureTransitions;
+			> State->Options.Budget.RegressionMaxTextureTransitions;
 		Result.bCompileBudgetExceeded = Result.CompileMicroseconds
 			> GetBudget().MaxCompileMicroseconds;
 		Result.bExecuteBudgetExceeded = Result.ExecuteMicroseconds
@@ -252,7 +252,7 @@ namespace Durin
 		EnsureDiagnostics();
 		FRDGCapture Result;
 		Result.bCompiled = State->bCompiled;
-		Result.Budget = State->Budget;
+		Result.Budget = State->Options.Budget;
 		Result.Statistics = GetStatistics();
 		Result.AllocationStatistics = State->Execution.AllocationStatistics;
 		Result.Resources = Diagnostics->Resources;

@@ -157,7 +157,7 @@ skipping that check. Handles never cross graph ownership.
 
 ### Transient Backing Aliasing
 
-`SetTransientAliasingEnabled` opts a builder into alias planning and defaults to
+`FRDGBuilderOptions::bEnableTransientAliasing` opts a builder into alias planning and defaults to
 false. Renderer forwards `FSceneViewRenderOptions::bEnableTransientAliasing`, also
 false by default. Compatible texture or device-local buffer descriptions are
 bucketed deterministically. Each candidate must follow every prior user on both

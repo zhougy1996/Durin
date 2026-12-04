@@ -585,7 +585,7 @@ namespace Durin::VulkanRHI
 				for (uint32 Reuse = 0; Reuse != 2; ++Reuse)
 				{
 					FRDGBuilder Graph;
-					Graph.SetTransientAliasingEnabled(true);
+					Graph.Configure({.bEnableTransientAliasing = true});
 					const auto DepthHandle = Graph.RegisterExternalTexture(Depth, "Depth", ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite);
 					for (uint32 Index = 0; Index != 3; ++Index)
 					{

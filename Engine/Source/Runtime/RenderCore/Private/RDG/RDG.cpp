@@ -656,28 +656,10 @@ namespace Durin
 		State->Passes[Pass.Index].bAsyncComputeEligible = bEligible;
 	}
 
-	auto FRDGBuilder::SetAsyncComputeEnabled(bool bEnabled) -> void
+	auto FRDGBuilder::Configure(const FRDGBuilderOptions& Options) -> void
 	{
 		RequireBuilding();
-		State->bAsyncComputeEnabled = bEnabled;
-	}
-
-	auto FRDGBuilder::SetTransientAliasingEnabled(bool bEnabled) -> void
-	{
-		RequireBuilding();
-		State->bTransientAliasingEnabled = bEnabled;
-	}
-
-	auto FRDGBuilder::EnablePassCulling() -> void
-	{
-		RequireBuilding();
-		State->bEnableCulling = true;
-	}
-
-	auto FRDGBuilder::SetBudget(const FRDGBudget& Budget) -> void
-	{
-		RequireBuilding();
-		State->Budget = Budget;
+		State->Options = Options;
 	}
 
 	auto FRDGBuilder::AddPassDependency(FRDGPassHandle Producer,

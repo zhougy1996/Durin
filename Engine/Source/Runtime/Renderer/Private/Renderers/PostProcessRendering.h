@@ -55,5 +55,5 @@ namespace Durin
 
 	inline constexpr std::string_view PostProcessPassName = "Scene.PostProcess";
 	auto AddPostProcessPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FPostProcessFeatureInputs& Inputs)
-		-> FRDGPassHandle;
+		-> void;
 } // namespace Durin

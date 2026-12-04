@@ -286,7 +286,7 @@ TEST(FRendererSceneContractTests, OptionalVisibilityResultsRetainOnlyRequestedPr
 	{
 		FRHICommandListExecutor Executor;
 		FRDGBuilder Graph;
-		Graph.EnablePassCulling();
+		Graph.Configure({.bEnablePassCulling = true});
 		const auto Ambient = Graph.CreateValue<FGroundTruthAmbientOcclusionPassResult>(
 			"Ambient", "ambient-occlusion-result");
 		const auto Contact = Graph.CreateValue<FContactShadowVisibilityPassResult>(
@@ -373,7 +373,7 @@ TEST(FRendererSceneContractTests, DeferredLightingResolvesDeclaredAliasesAndFail
 		{
 			FRHICommandListExecutor Executor;
 			FRDGBuilder Graph;
-			Graph.EnablePassCulling();
+			Graph.Configure({.bEnablePassCulling = true});
 			std::vector<FTextureRHIRef> Textures;
 			const auto Import = [&](const char* Name, bool bDepth = false) {
 				auto Texture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(Name, 8, 8,
@@ -1543,7 +1543,7 @@ TEST(FRendererSceneContractTests, SceneRenderGraphInspectionPublishesOwningSnaps
 	Durin::SetSceneRenderGraphCaptureSink(ObserveRenderGraphCapture);
 	{
 		Durin::FRDGBuilder Builder;
-		Builder.EnablePassCulling();
+		Builder.Configure({.bEnablePassCulling = true});
 		const auto Output = Builder.CreateToken("Scene.Output");
 		auto Parameters = Builder.AllocParameters<FInspectionOutputParameters>();
 		Parameters->Output = {Output};
@@ -2944,7 +2944,7 @@ namespace Durin::Tests
 			auto Execute = [&]() {
 				FRHICommandListExecutor Executor;
 				FRDGBuilder Graph;
-				Graph.SetTransientAliasingEnabled(true);
+				Graph.Configure({.bEnableTransientAliasing = true});
 				for (uint32 Index = 0; Index != 3; ++Index)
 				{
 					const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)}, std::format("Buffer{}", Index));

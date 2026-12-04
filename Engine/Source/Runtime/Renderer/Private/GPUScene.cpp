@@ -393,8 +393,7 @@ namespace Durin
 				FByteBuffer Initial(Bytes);
 				const auto Source = std::as_bytes(std::span(Values));
 				std::ranges::copy(Source, Initial.begin());
-				const auto Pass = Graph.QueueBufferUploadOwned(Buffer, 0, std::move(Initial));
-				Graph.MarkPassRoot(Pass, "GPUScene persistent upload");
+				Graph.QueueBufferUploadOwned(Buffer, 0, std::move(Initial));
 				Result.UploadBytes += Bytes; ++Result.UploadRanges; ++Result.BufferRebuilds;
 			}
 			else
@@ -409,8 +408,7 @@ namespace Durin
 					uint32 End = Begin + 1;
 					while (Cursor < Dirty.Indices.size() && Dirty.Indices[Cursor] == End) { ++Cursor; ++End; }
 					const auto Data = std::as_bytes(std::span(Values).subspan(Begin, End - Begin));
-					const auto Pass = Graph.QueueBufferUpload(Buffer, Begin * sizeof(T), Data);
-					Graph.MarkPassRoot(Pass, "GPUScene persistent patch");
+					Graph.QueueBufferUpload(Buffer, Begin * sizeof(T), Data);
 					Result.UploadBytes += Data.size(); ++Result.UploadRanges;
 				}
 			}
@@ -537,8 +535,7 @@ namespace Durin
 			Allocation->PendingGraph = Graph->GetGraphId();
 			const auto Handle = Graph->RegisterExternalBuffer(Buffer, std::format("GPUScene.InstanceIds.{}", reinterpret_cast<uintptr_t>(Buffer.GetReference())),
 				bReusedStorage ? ERHIAccess::GraphicsShaderRead : ERHIAccess::None, ERHIAccess::GraphicsShaderRead);
-			const auto Pass = Graph->QueueBufferUpload(Handle, 0, std::as_bytes(Ids));
-			Graph->MarkPassRoot(Pass, "GPUScene instance ID upload");
+			Graph->QueueBufferUpload(Handle, 0, std::as_bytes(Ids));
 			return Allocation;
 		}
 		const std::array Before{FRHIBufferTransition::Whole(Buffer,

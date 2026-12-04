@@ -26,8 +26,7 @@ namespace Durin
 		{
 			return Name.empty() || NameScope.empty() ? std::string(Name) : std::format("{}/{}", NameScope, Name);
 		}
-		bool bAsyncComputeEnabled = false;
-		bool bTransientAliasingEnabled = false;
+		FRDGBuilderOptions Options;
 		uint64 CompileMicroseconds = 0;
 		FRDGPhaseTimings Phases;
 		uint64 Owner = 0;
@@ -52,8 +51,6 @@ namespace Durin
 			Passes.push_back(std::move(Pass));
 		}
 
-		bool bEnableCulling = false;
-		FRDGBudget Budget;
 		ERDGBuilderState Lifecycle = ERDGBuilderState::Building;
 		bool bCompiled = false;
 		uint32 PendingConstructions = 0;
@@ -123,7 +120,6 @@ namespace Durin
 		std::vector<FRDGAllocationRequest> AllocationRequests;
 		std::vector<uint32> AllocationRequestIndices;
 		auto BuildResourceSchedule() -> void;
-		FRDGBudget Budget;
 	};
 
 }

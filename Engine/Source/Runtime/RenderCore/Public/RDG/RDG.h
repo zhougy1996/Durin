@@ -11,6 +11,14 @@ namespace Durin
 {
 	class FRHIBufferUploadData;
 	class FRHITextureUploadData;
+	struct FRDGBuilderOptions final
+	{
+		bool bEnablePassCulling = false;
+		bool bEnableAsyncCompute = false;
+		bool bEnableTransientAliasing = false;
+		FRDGBudget Budget{};
+	};
+
 	// Owns declarations, storage and private compilation records for one graph execution.
 	// Thread-confined; all declaration methods require Building in every configuration.
 	class FRDGBuilder final
@@ -25,6 +33,9 @@ namespace Durin
 		FRDGBuilder(FRDGBuilder&&) = delete;
 		auto operator=(FRDGBuilder&&)
 			-> FRDGBuilder& = delete;
+
+		// Replaces all graph-wide policies while building. Omitted fields take their defaults.
+		RENDERCORE_API auto Configure(const FRDGBuilderOptions& Options) -> void;
 
 		// The existing handle-owner identity survives address reuse; it grants no resource access.
 		RENDERCORE_API auto GetGraphId() const -> uint64;
@@ -128,13 +139,9 @@ namespace Durin
 			std::string_view Reason = "side-effect") -> void;
 		// Prefer dispatch after this pass closes its submission batch.
 		RENDERCORE_API auto AddDispatchHint(FRDGPassHandle Pass) -> void;
-		RENDERCORE_API auto EnablePassCulling() -> void;
 		// Eligibility is an author declaration; enabling the policy does not imply
 		// that an independent physical queue is available during execution.
 		RENDERCORE_API auto SetPassAsyncComputeEligible(FRDGPassHandle Pass, bool bEligible = true) -> void;
-		RENDERCORE_API auto SetAsyncComputeEnabled(bool bEnabled) -> void;
-		RENDERCORE_API auto SetTransientAliasingEnabled(bool bEnabled) -> void;
-		RENDERCORE_API auto SetBudget(const FRDGBudget& Budget) -> void;
 
 		// 3. Compile, prepare, record, and publish outputs in one execution.
 		RENDERCORE_API auto Execute(FRHICommandListImmediate& CommandList,
