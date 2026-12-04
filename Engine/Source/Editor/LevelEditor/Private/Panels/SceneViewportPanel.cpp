@@ -69,20 +69,27 @@ namespace Durin::LevelEditor
 		CameraPreviewSceneViewport->RequestResourcePreparation();
 		CameraPreviewViewportWidget->SetDisplaySource(CameraPreviewSceneViewport);
 		if (EditorOwner.Get() != nullptr) EditorOwner.Get()->RegisterAuxiliarySceneViewport(CameraPreviewSceneViewport);
-		ViewportActions.ActivateEditMode = [this](std::string_view Id) { return EditModeManager.Activate(Id, LevelEditor); };
-		ViewportActions.EndModeTransform = [this](const DEdMode& Mode, bool bDeactivating) {
-			ViewportClient->EndModeTransform(Mode, LevelEditor, bDeactivating);
-		};
-		ViewportActions.CancelTransform = [this] {
-			if (auto* Gizmo = GetTransformGizmo())
-			{
-				Gizmo->CancelUpdate();
-				return !Gizmo->IsDragging();
-			}
-			return true;
-		};
-		ViewportActions.FocusActor = [this](AActor* Actor) { FocusActor(Actor); };
 		RegisterViewportConsoleCommands();
+	}
+
+	auto FSceneViewportPanel::ActivateEditMode(std::string_view Id) -> bool
+	{
+		return EditModeManager.Activate(Id, LevelEditor);
+	}
+
+	void FSceneViewportPanel::EndModeTransform(const DEdMode& Mode, bool bDeactivating)
+	{
+		ViewportClient->EndModeTransform(Mode, LevelEditor, bDeactivating);
+	}
+
+	auto FSceneViewportPanel::CancelTransform() -> bool
+	{
+		if (auto* Gizmo = GetTransformGizmo())
+		{
+			Gizmo->CancelUpdate();
+			return !Gizmo->IsDragging();
+		}
+		return true;
 	}
 
 	auto FSceneViewportPanel::PreparePlayRequest(

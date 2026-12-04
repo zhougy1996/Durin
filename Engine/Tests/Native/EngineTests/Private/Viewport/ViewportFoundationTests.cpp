@@ -10,6 +10,7 @@
 #include "Asset/Load.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/StrongObjectPtr.h"
+#include "Lifecycle/LevelDialogPresenter.h"
 #include "Math/Operations.h"
 #include "MonaImGui.h"
 #include "ThirdParty/ImGui/imgui_internal.h"
@@ -24,6 +25,38 @@
 #undef IsMaximized
 #undef IsMinimized
 #endif
+
+TEST(FLevelDialogPresenterTests, FollowsTheRequestPhaseAcrossFrames)
+{
+	using namespace Durin::LevelEditor;
+	const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(ImGui::CreateContext(), ImGui::DestroyContext);
+	auto& IO = ImGui::GetIO();
+	IO.DisplaySize = {640, 480};
+	IO.DeltaTime = 1.f / 60;
+	IO.IniFilename = nullptr;
+	IO.Fonts->Build();
+
+	FLevelDialogPresenter Dialogs;
+	auto DrawFrame = [&](bool bAwaitingDecision, bool bAwaitingPath)
+	{
+		ImGui::NewFrame();
+		ImGui::Begin("Level Editor");
+		Dialogs.DrawUnsaved(bAwaitingDecision, [](EUnsavedLevelDialogDecision) { return false; });
+		Dialogs.DrawSaveAs(bAwaitingPath, [](const Durin::FPackagePath&) { return false; }, [] {});
+		EXPECT_EQ(ImGui::IsPopupOpen("Unsaved Level"), bAwaitingDecision);
+		EXPECT_EQ(ImGui::IsPopupOpen("Save Level As"), bAwaitingPath);
+		ImGui::End();
+		ImGui::EndFrame();
+	};
+
+	Dialogs.OpenUnsaved("Save changes before closing the current level?");
+	DrawFrame(true, false);
+	DrawFrame(true, false);
+	Dialogs.OpenSaveAs();
+	DrawFrame(false, true);
+	DrawFrame(false, true);
+	DrawFrame(false, false);
+}
 
 namespace
 {

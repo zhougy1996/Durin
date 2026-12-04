@@ -230,14 +230,14 @@ namespace Durin
 				if (!AssetEditorSubsystem) return;
 				for (const auto& Entry : FToolkitManager::Get().GetToolkits(AssetEditorSubsystem))
 				if (auto Toolkit = std::dynamic_pointer_cast<FLevelEditorToolkit>(Entry))
-					Toolkit->RequestContentBrowserImport(Invocation.Context.VirtualDirectory, LevelEditor::EImportDialogType::Scene);
+					Toolkit->RequestSceneImport(Invocation.Context.VirtualDirectory);
 			},
 			.DrawHostPresentation = [](const ContentBrowser::FExtensionHost& Host, bool bAllowed) {
 				auto* AssetEditorSubsystem = Host.AssetEditors.Get();
 				if (!AssetEditorSubsystem) return;
 				for (const auto& Entry : FToolkitManager::Get().GetToolkits(AssetEditorSubsystem))
 				if (auto Toolkit = std::dynamic_pointer_cast<FLevelEditorToolkit>(Entry))
-					Toolkit->DrawContentBrowserImport(LevelEditor::EImportDialogType::Scene, bAllowed);
+					Toolkit->DrawSceneImport(bAllowed);
 			},
 			}, Error);
 		if (!Handle.IsValid())

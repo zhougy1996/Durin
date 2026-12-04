@@ -21,18 +21,16 @@ namespace Durin::Tests
 		auto GetLevel() const -> DLevel* override { return Workspace.GetLevel(); }
 		auto IsReadOnly() const -> bool override { return Workspace.IsReadOnly(); }
 		auto GetActorEditor() const -> DEditorActorSubsystem* override { return Workspace.GetActorEditor(); }
-		auto ActivateViewportEditMode(std::string_view Id) -> bool override
-		{
-			return Workspace.Viewport && Workspace.Viewport->ActivateEditMode && Workspace.Viewport->ActivateEditMode(Id);
-		}
+		std::function<void(const LevelEditor::DEdMode&, bool)> OnEndModeTransform;
+		std::function<bool()> OnCancelTransform;
+		auto ActivateViewportEditMode(std::string_view) -> bool override { return false; }
 		void EndModeTransform(const LevelEditor::DEdMode& Mode, bool bDeactivating) override
 		{
-			if (Workspace.Viewport && Workspace.Viewport->EndModeTransform)
-				Workspace.Viewport->EndModeTransform(Mode, bDeactivating);
+			if (OnEndModeTransform) OnEndModeTransform(Mode, bDeactivating);
 		}
 		auto CancelViewportTransform() -> bool override
 		{
-			return !Workspace.Viewport || !Workspace.Viewport->CancelTransform || Workspace.Viewport->CancelTransform();
+			return !OnCancelTransform || OnCancelTransform();
 		}
 		auto ReportEditError(std::string Message) -> void override { Workspace.SetError(std::move(Message)); }
 	private:

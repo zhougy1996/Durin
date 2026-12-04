@@ -5,6 +5,7 @@
 #include "DurinEdAPI.h"
 #include "EditorModeManager.h"
 #include "DObject/ObjectKey.h"
+#include "DObject/WeakObjectPtr.h"
 #include "Engine/Engine.h"
 #include "Delegates/Delegate.h"
 #include "Engine/HostStartup.h"
@@ -82,6 +83,7 @@ namespace Durin
 	class DWorld;
 	class AActor;
 	class DObject;
+	class DPackage;
 	class FSceneViewport;
 	class FViewportClient;
 	class FRenderCommandFence;
@@ -159,6 +161,8 @@ namespace Durin
 		TMulticastDelegate<void(DWorld*, EMapChangeType)> MapChanged;
 		// Synchronous engine operation with failure recovery and feedback.
 		DURINED_API auto Map_Load(const FSoftObjectPath& Path) -> bool;
+		// Dirty, saveable packages affected by a map load, excluding the current editor map.
+		DURINED_API auto GetOtherDirtyMapPackagesForLoad() const -> std::vector<TWeakObjectPtr<DPackage>>;
 		DURINED_API auto NewMap() -> DWorld*;
 		DURINED_API auto CloseMap(std::string& Error) -> bool;
 		DURINED_API auto SaveMapAs(const FPackagePath& Path, std::string& Error) -> bool;

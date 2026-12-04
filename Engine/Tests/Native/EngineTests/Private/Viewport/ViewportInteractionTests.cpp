@@ -143,8 +143,6 @@ TEST(FLevelViewportEditModeTests, KeepsInstancesPerManagerAndRepairsUnavailableM
 	DObjectForceRegistration(Classes.front());
 	ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
 	Durin::LevelEditor::FLevelEditorContext ContextA;
-	Durin::LevelEditor::FLevelViewportActions ViewportA;
-	ContextA.Viewport = &ViewportA;
 	Durin::Tests::FLevelEditorModeTestHost ModeHostA(ContextA, NewObject<DAssetEditorSubsystem>());
 	Durin::LevelEditor::FLevelEditorContext ContextB;
 	Durin::Tests::FLevelEditorModeTestHost ModeHostB(ContextB, ModeHostA.GetAssetEditorSubsystem());
@@ -184,7 +182,7 @@ TEST(FLevelViewportEditModeTests, KeepsInstancesPerManagerAndRepairsUnavailableM
 	EXPECT_TRUE(ManagerA.Tick(ModeHostA, Client, View, Input, nullptr));
 	EXPECT_EQ(ProbeA->TickCount, 1);
 	DProbeEditMode::bAvailable = false;
-	ViewportA.EndModeTransform = [&](const auto& Mode, bool bDeactivating) {
+	ModeHostA.OnEndModeTransform = [&](const auto& Mode, bool bDeactivating) {
 		EXPECT_EQ(&Mode, ManagerA.GetActiveMode());
 		EXPECT_TRUE(bDeactivating);
 		EXPECT_EQ(ProbeA->ExitCount, 0);
@@ -193,7 +191,7 @@ TEST(FLevelViewportEditModeTests, KeepsInstancesPerManagerAndRepairsUnavailableM
 	EXPECT_THROW(ManagerA.Synchronize(ModeHostA), std::runtime_error);
 	EXPECT_EQ(ManagerA.GetActiveModeId(), "Probe");
 	EXPECT_EQ(ProbeA->ExitCount, 0);
-	ViewportA.EndModeTransform = {};
+	ModeHostA.OnEndModeTransform = {};
 	ManagerA.Synchronize(ModeHostA);
 	EXPECT_EQ(ManagerA.GetActiveModeId(), "Select");
 	EXPECT_EQ(ProbeA->ExitCount, 1);
@@ -727,8 +725,7 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	ASSERT_NE(Actor, nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
-	Durin::LevelEditor::FActiveLevelState LevelState(Context);
-	LevelState.Synchronize(World);
+	Context.SynchronizeWorld(World);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
 	Durin::FSceneView View;
@@ -760,9 +757,7 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	DragInput.bLeftMouseDown = true;
 	DragInput.ViewportSize = {800.0f, 600.0f};
 	DragInput.MousePosition = HandleScreen;
-	Durin::LevelEditor::FLevelViewportActions ViewportActions;
-	Context.Viewport = &ViewportActions;
-	ViewportActions.EndModeTransform = [&](const auto& Mode, bool bDeactivating) { Client.EndModeTransform(Mode, ModeHost, bDeactivating); };
+	ModeHost.OnEndModeTransform = [&](const auto& Mode, bool bDeactivating) { Client.EndModeTransform(Mode, ModeHost, bDeactivating); };
 	Durin::LevelEditor::FEditorModeTools Modes;
 	ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
 	Modes.Tick(ModeHost, Client, TranslateView, DragInput, TransformTransactions.Get());

@@ -97,8 +97,9 @@ namespace Durin::LevelEditor
 
 	} // namespace
 
-	FWorldOutlinerPanel::FWorldOutlinerPanel(FLevelEditorContext& Context, std::function<std::string(std::string_view)> InRenameLevel)
-		: RangeSelection(Context.GetMutableSelectionSet()), RenameLevel(std::move(InRenameLevel))
+	FWorldOutlinerPanel::FWorldOutlinerPanel(FLevelEditorContext& Context, std::function<std::string(std::string_view)> InRenameLevel,
+		std::function<void(const AActor*)> InFocusActor)
+		: RangeSelection(Context.GetMutableSelectionSet()), RenameLevel(std::move(InRenameLevel)), FocusActor(std::move(InFocusActor))
 	{
 		HierarchyChangedHandle = FEditorSupportDelegates::ActorHierarchyChanged.AddLambda([this](DLevel& Level) {
 			if (DisplayedLevel.Get() == &Level) bHierarchyDirty = true;
@@ -224,7 +225,7 @@ namespace Durin::LevelEditor
 		if (!ImGui::BeginPopupContextItem("ActorContext")) return;
 		bLevelSelected = false;
 		if (!Context.IsActorSelected(Actor)) Context.GetMutableSelectionSet().SelectActor(Actor);
-		if (ImGui::MenuItem("Focus", "F") && Context.Viewport && Context.Viewport->FocusActor) Context.Viewport->FocusActor(Actor);
+		if (ImGui::MenuItem("Focus", "F")) FocusActor(Actor);
 		if (Context.IsReadOnly())
 		{
 			ImGui::Separator();
@@ -434,7 +435,7 @@ namespace Durin::LevelEditor
 		if (bOutlinerFocused && !IO.WantTextInput && IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A, false)) Context.GetMutableSelectionSet().SetSelectedActors(VisibleActors);
 		if (bOutlinerFocused && !IO.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F, false))
 		{
-			if (AActor* Actor = Context.GetPrimarySelectedActor(); Actor && Context.Viewport && Context.Viewport->FocusActor) Context.Viewport->FocusActor(Actor);
+			if (AActor* Actor = Context.GetPrimarySelectedActor(); Actor) FocusActor(Actor);
 		}
 		if (!Context.IsReadOnly() && bOutlinerFocused && !IO.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F2, false))
 		{

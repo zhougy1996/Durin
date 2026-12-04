@@ -4,8 +4,7 @@
 
 #include "LevelEditorSelectionSet.h"
 #include "ComponentElementSelection.h"
-#include "Lifecycle/ActiveLevelState.h"
-#include "Viewport/LevelViewportActions.h"
+#include "Tools/EditorScriptCall.h"
 
 namespace Durin
 {
@@ -21,15 +20,16 @@ namespace Durin
 
 namespace Durin::LevelEditor
 {
-	// Coordinates shared selection for editor modes and panels observing the active level.
+	// Tracks the displayed world, level, and shared selection for the workspace.
 	struct FLevelEditorContext
 	{
 		DEditorEngine* EditorHost = nullptr;
 		auto GetActorEditor() const -> DEditorActorSubsystem*;
-		auto GetWorld() const -> DWorld* { return ActiveLevelState ? ActiveLevelState->GetWorld() : nullptr; }
-		auto GetLevel() const -> DLevel* { return ActiveLevelState ? ActiveLevelState->GetLevel() : nullptr; }
-		auto IsReadOnly() const -> bool { return ActiveLevelState && ActiveLevelState->IsReadOnly(); }
-		const FLevelViewportActions* Viewport = nullptr;
+		auto SynchronizeActiveWorld() -> void;
+		auto SynchronizeWorld(DWorld* CurrentWorld) -> void;
+		auto GetWorld() const -> DWorld* { return World; }
+		auto GetLevel() const -> DLevel* { return Level; }
+		auto IsReadOnly() const -> bool { return bReadOnly; }
 		std::function<void(std::string)> ReportError;
 
 		auto GetMutableSelectionSet() -> FLevelEditorSelectionSet& { return SelectionSet; }
@@ -41,12 +41,15 @@ namespace Durin::LevelEditor
 		auto SetError(std::string Message) const -> void { if (ReportError) ReportError(std::move(Message)); }
 
 	private:
-		friend class FActiveLevelState;
-		const FActiveLevelState* ActiveLevelState = nullptr;
-		auto SynchronizeSelection(bool bWorldOrLevelChanged) -> void;
+		DWorld* World = nullptr;
+		DLevel* Level = nullptr;
+		bool bReadOnly = false;
 		FLevelEditorSelectionSet SelectionSet{[this] { return GetWorld(); }, [this] { ElementSelection.Clear(); }};
 
 	public:
 		FComponentElementSelection ElementSelection{SelectionSet};
+
+	private:
+		std::optional<FEditorScriptTargetPolicyRegistration> ScriptEditPolicy;
 	};
 } // namespace Durin::LevelEditor

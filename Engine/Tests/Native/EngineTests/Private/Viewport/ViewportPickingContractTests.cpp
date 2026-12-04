@@ -212,9 +212,8 @@ TEST(FViewportPickingContractTests, SelectModeDuplicateAndDeleteUseStructuralHis
 	auto* Transactions = Fixture.Editor.GetTransactions();
 	Durin::LevelEditor::FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
-	Durin::LevelEditor::FActiveLevelState LevelState(Context);
 	Context.EditorHost = Fixture.Editor.GetEditor();
-	LevelState.Synchronize(Fixture.World);
+	Context.SynchronizeWorld(Fixture.World);
 	Context.GetMutableSelectionSet().SelectActor(Fixture.Actor);
 	Durin::LevelEditor::FEditorModeTools Manager;
 	ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
@@ -251,8 +250,7 @@ TEST(FViewportPickingContractTests, SelectModeAppliesCtrlIntentWithinInputEvent)
 	Existing->SetActorTransform(ExistingTransform);
 	Durin::LevelEditor::FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
-	Durin::LevelEditor::FActiveLevelState LevelState(Context);
-	LevelState.Synchronize(Fixture.World);
+	Context.SynchronizeWorld(Fixture.World);
 	Context.GetMutableSelectionSet().SelectActor(Existing);
 	Durin::LevelEditor::FEditorModeTools Manager;
 	ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
@@ -280,9 +278,8 @@ TEST(FViewportPickingContractTests, ViewportClickSeedsReverseOutlinerRange)
 	ASSERT_TRUE(First && Middle);
 	FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
-	Durin::LevelEditor::FActiveLevelState LevelState(Context);
 	FWorldOutlinerRangeSelection Outliner(Context.GetMutableSelectionSet());
-	LevelState.Synchronize(Fixture.World);
+	Context.SynchronizeWorld(Fixture.World);
 	FEditorModeTools Manager;
 	ModeHost.GetAssetEditorSubsystem()->RegisterEditorModes();
 	FLevelEditorViewportInput Input;

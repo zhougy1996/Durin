@@ -5,7 +5,6 @@
 #include "Editor/PlayWorldCommands.h"
 
 #include "Panels/LevelEditorPanel.h"
-#include "Viewport/LevelViewportActions.h"
 #include "Viewport/CombinedTransformGizmo.h"
 #include "EditorModeManager.h"
 #include "Widgets/MWidget.h"
@@ -36,7 +35,9 @@ namespace Durin::LevelEditor
 	{
 	public:
 		FSceneViewportPanel(ILevelEditor& InLevelEditor, FLevelEditorContext& Context, std::function<bool()> FinishEdits);
-		auto GetViewportActions() const -> const FLevelViewportActions& { return ViewportActions; }
+		auto ActivateEditMode(std::string_view Id) -> bool;
+		void EndModeTransform(const DEdMode& Mode, bool bDeactivating);
+		auto CancelTransform() -> bool;
 		auto GetPlayCommands() -> FPlayWorldCommands& { return PlayCommands; }
 		~FSceneViewportPanel() override;
 
@@ -90,7 +91,6 @@ namespace Durin::LevelEditor
 		std::shared_ptr<FSceneViewport> CameraPreviewSceneViewport;
 		std::unique_ptr<FViewportToolbar> ViewportToolbar;
 		FEditorModeTools& EditModeManager;
-		FLevelViewportActions ViewportActions;
 		FPlayWorldCommands PlayCommands;
 		bool bViewportHovered = false;
 		bool bInitialPresentationRequested = false;

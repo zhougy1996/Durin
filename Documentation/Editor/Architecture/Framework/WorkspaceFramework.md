@@ -220,8 +220,10 @@ keeps its read-only preview. MainFrame renders the subsystem's oldest pending
 close request and submits Save, Discard, or Cancel to the subsystem.
 
 The Level Toolkit uses its own dock space and reads the current level from the
-editor world. It owns interactive level transitions, viewport state, and
-`FActiveLevelState`, which tracks the displayed world and level for the workspace.
+editor world. It owns interactive level transitions, viewport state, and the
+workspace context. The context tracks the displayed world and level. Changing
+either clears the selection. Synchronizing the same world and level prunes
+invalid selections.
 Closing the Level Editor window preserves the current world. Close Level runs
 the map-close workflow.
 

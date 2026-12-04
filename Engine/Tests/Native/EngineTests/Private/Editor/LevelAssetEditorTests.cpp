@@ -25,7 +25,7 @@
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Toolkits/ToolkitManager.h"
 #include "FLevelEditorToolkit.h"
-#include "Lifecycle/UnsavedLevelDialogPresenter.h"
+#include "Lifecycle/LevelDialogPresenter.h"
 #include "AssetDefinition/AssetDefinitionRegistry.h"
 #include "AssetDefinition/AssetDefinition.h"
 #include "NativeDObjectTestSupport.h"
@@ -495,6 +495,60 @@ namespace
 		EXPECT_EQ(Prompts, 0);
 	}
 
+	TEST_F(FLevelMapLifecycleTests, MapOpenConfirmsNewlyDirtyResidentMapsBeforeCollectingThem)
+	{
+		FPackagePath DestinationPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/Destination", DestinationPath));
+		DWorld* Destination = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(DestinationPath, Destination));
+		ASSERT_TRUE(SavePackage(Destination->GetPackage()));
+		FSoftObjectPath DestinationObjectPath;
+		ASSERT_TRUE(FSoftObjectPath::TryCreate(Destination->GetObjectPath(), DestinationObjectPath));
+
+		FPackagePath BackgroundPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/Background", BackgroundPath));
+		DWorld* Background = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(BackgroundPath, Background));
+		auto* BackgroundActor = Background->GetPersistentLevel()->SpawnActor<AActor>("BackgroundActor");
+		ASSERT_NE(BackgroundActor, nullptr);
+		ASSERT_TRUE(SavePackage(Background->GetPackage()));
+		const TWeakObjectPtr<DWorld> BackgroundBeforeLoad(Background);
+
+		FPackagePath DraftPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/Draft", DraftPath));
+		DWorld* Draft = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(DraftPath, Draft));
+		// Model a draft kept resident by the editor across normal garbage collection.
+		Draft->SetFlags(EObjectFlags::Standalone);
+		Draft->GetPackage()->MarkDirty();
+		const TWeakObjectPtr<DWorld> UnsavedDraft(Draft);
+
+		EXPECT_TRUE(Host->GetOtherDirtyMapPackagesForLoad().empty());
+		const FAssetOpenTarget DestinationTarget{DestinationObjectPath, Target.AssetClassName};
+		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = {DestinationTarget}}));
+		ASSERT_EQ(Host->GetEditorWorld(), World);
+		ASSERT_TRUE(BackgroundActor->SetActorLabel("Saved from confirmation"));
+		Background->GetPackage()->MarkDirty();
+		const auto DirtyMaps = Host->GetOtherDirtyMapPackagesForLoad();
+		ASSERT_EQ(DirtyMaps.size(), 1u);
+		EXPECT_EQ(DirtyMaps.front().Get(), Background->GetPackage());
+
+		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
+		using Decision = LevelEditor::EUnsavedLevelDialogDecision;
+		EXPECT_FALSE(LevelToolkit.ResolveUnsavedLevel(Decision::Discard));
+		ASSERT_EQ(Host->GetEditorWorld(), World);
+		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(Decision::Save));
+		EXPECT_EQ(CurrentResource(), DestinationObjectPath.ToString());
+		EXPECT_FALSE(BackgroundBeforeLoad.IsValid());
+		ASSERT_TRUE(UnsavedDraft.IsValid());
+		MarkObjectHierarchyAsGarbage(UnsavedDraft.Get()->GetPackage());
+
+		ASSERT_TRUE(FEditorFileUtils::LoadMap(BackgroundPath.ToString())) << Diagnostic;
+		const auto* ReloadedActor = Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("BackgroundActor");
+		ASSERT_NE(ReloadedActor, nullptr);
+		EXPECT_EQ(ReloadedActor->GetActorLabel(), "Saved from confirmation");
+	}
+
 	TEST_F(FLevelMapLifecycleTests, AssetOpenFollowsMapRedirectAndRejectsWrongWorldName)
 	{
 		FPackagePath OtherPath;
@@ -513,6 +567,8 @@ namespace
 		ASSERT_TRUE(FSoftObjectPath::TryCreate("/LevelDiskReload/Other.MissingWorld", WrongWorld));
 		const FAssetOpenTarget InvalidTarget{WrongWorld, Target.AssetClassName};
 		EXPECT_FALSE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = {InvalidTarget}}));
+		EXPECT_NE(Diagnostic.find("The level asset could not be resolved."), std::string::npos);
+		Diagnostic.clear();
 		EXPECT_EQ(Host->GetEditorWorld(), World);
 		EXPECT_TRUE(Toolkit->PrepareForExit());
 		EXPECT_EQ(Actor->GetActorLabel(), "Unsaved edit");
@@ -520,7 +576,10 @@ namespace
 		FSoftObjectPath AliasObjectPath;
 		ASSERT_TRUE(FSoftObjectPath::TryCreate(Redirector->GetObjectPath(), AliasObjectPath));
 		const FAssetOpenTarget AliasTarget{AliasObjectPath, Target.AssetClassName};
-		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = {AliasTarget}}));
+		const auto AliasTargets = Definition->PrepareToActivateAssets({.AssetEditors = Editors, .Assets = {AliasTarget}});
+		ASSERT_EQ(AliasTargets.size(), 1u);
+		EXPECT_EQ(AliasTargets.front().AssetPath, AliasObjectPath);
+		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = AliasTargets}));
 		ASSERT_EQ(Host->GetEditorWorld(), World);
 		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
 		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(LevelEditor::EUnsavedLevelDialogDecision::Discard));
@@ -755,15 +814,17 @@ namespace
 	{
 		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
 		using Decision = LevelEditor::EUnsavedLevelDialogDecision;
-		ASSERT_TRUE(LevelToolkit.RequestCloseLevel());
+		ASSERT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Handled);
+		EXPECT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Unhandled);
 		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(Decision::Cancel));
 		EXPECT_EQ(Level, Host->GetEditorWorld()->GetCurrentLevel());
 		EXPECT_EQ(Toolkit->GetEditingObjects(), std::vector<DObject*>{World});
-		ASSERT_TRUE(LevelToolkit.RequestCloseLevel());
+		ASSERT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Handled);
 		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(Decision::Discard));
 		EXPECT_FALSE(OriginalWorld.IsValid());
 		EXPECT_EQ(nullptr, Host->GetEditorWorld());
 		EXPECT_TRUE(Toolkit->IsEditorOpen());
+		EXPECT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Unhandled);
 		EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
 		EXPECT_FALSE(Toolkit->CanSaveCurrent());
 		EXPECT_EQ("Level Editor", Toolkit->GetEditorDisplayName());
@@ -779,16 +840,34 @@ namespace
 		EXPECT_TRUE(Toolkit->GetEditingObjects().empty());
 	}
 
+	TEST_F(FLevelMapLifecycleTests, CleanCloseIsHandledEvenWhenTeardownFails)
+	{
+		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
+		Level->GetPackage()->ClearDirty();
+		Host->OnPrepareMapTeardown.BindLambda([](std::string& Error) {
+			Error = "Close vetoed by the level view.";
+			return false;
+		});
+		EXPECT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Handled);
+		EXPECT_EQ(Host->GetEditorWorld(), World);
+		EXPECT_EQ(LevelToolkit.GetLastOperationError(), "Close vetoed by the level view.");
+		EXPECT_FALSE(LevelToolkit.ResolveUnsavedLevel(LevelEditor::EUnsavedLevelDialogDecision::Discard));
+	}
+
 	TEST_F(FLevelMapLifecycleTests, SaveAsPublishesOnlyTheSavedLevelAndKeepsItsWindow)
 	{
 		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
 		const std::string Window(Toolkit->GetWindowId());
-		EXPECT_FALSE(LevelToolkit.SaveLevelAs(Target.AssetPath.GetPackagePath()));
-		EXPECT_EQ(Level, Host->GetEditorWorld()->GetCurrentLevel());
-		EXPECT_EQ(Toolkit->GetEditingObjects(), std::vector<DObject*>{World});
 		FPackagePath SavedPath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/SavedAs", SavedPath));
-		ASSERT_TRUE(LevelToolkit.SaveLevelAs(SavedPath)) << LevelToolkit.GetLastOperationError();
+		EXPECT_FALSE(LevelToolkit.SubmitSavePath(SavedPath));
+		EXPECT_FALSE(std::filesystem::exists(Root / "SavedAs.dasset"));
+		ASSERT_EQ(LevelToolkit.RequestSaveAs(), EAssetCommandResult::Handled);
+		EXPECT_EQ(LevelToolkit.RequestSaveAs(), EAssetCommandResult::Unhandled);
+		EXPECT_FALSE(LevelToolkit.SubmitSavePath(Target.AssetPath.GetPackagePath()));
+		EXPECT_EQ(Level, Host->GetEditorWorld()->GetCurrentLevel());
+		EXPECT_EQ(Toolkit->GetEditingObjects(), std::vector<DObject*>{World});
+		ASSERT_TRUE(LevelToolkit.SubmitSavePath(SavedPath));
 		auto* Saved = Host->GetEditorWorld()->GetCurrentLevel();
 		ASSERT_NE(Level, Saved);
 		ASSERT_NE(nullptr, Saved);
@@ -895,7 +974,8 @@ namespace
 		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/FirstSave", Path));
 		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
 		EXPECT_EQ(LevelToolkit.RenameCurrentLevel("Draft"), "Transient levels cannot be renamed as assets.");
-		ASSERT_TRUE(LevelToolkit.SaveLevelAs(Path)) << LevelToolkit.GetLastOperationError();
+		ASSERT_EQ(LevelToolkit.RequestSaveAs(), EAssetCommandResult::Handled);
+		ASSERT_TRUE(LevelToolkit.SubmitSavePath(Path));
 		auto* Saved = Host->GetEditorWorld()->GetCurrentLevel();
 		ASSERT_NE(nullptr, Saved);
 		EXPECT_FALSE(Saved->HasAnyObjectFlags(EObjectFlags::Transient));
@@ -915,15 +995,18 @@ namespace
 		using Decision = LevelEditor::EUnsavedLevelDialogDecision;
 
 		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = Targets}));
+		FPackagePath SavedPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/SavedDuringMapOpen", SavedPath));
+		EXPECT_FALSE(LevelToolkit.SubmitSavePath(SavedPath));
+		EXPECT_FALSE(std::filesystem::exists(Root / "SavedDuringMapOpen.dasset"));
+		EXPECT_EQ(LevelToolkit.RequestSaveAs(), EAssetCommandResult::Unhandled);
 		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(Decision::Save));
 		EXPECT_FALSE(LevelToolkit.ResolveUnsavedLevel(Decision::Discard));
-		EXPECT_FALSE(LevelToolkit.SaveLevelAs(Target.AssetPath.GetPackagePath()));
+		EXPECT_FALSE(LevelToolkit.SubmitSavePath(Target.AssetPath.GetPackagePath()));
 		EXPECT_EQ(DraftWorld, Host->GetEditorWorld());
 		EXPECT_FALSE(Toolkit->PrepareForExit());
 
-		FPackagePath SavedPath;
-		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/SavedDuringMapOpen", SavedPath));
-		ASSERT_TRUE(LevelToolkit.SaveLevelAs(SavedPath)) << Diagnostic;
+		ASSERT_TRUE(LevelToolkit.SubmitSavePath(SavedPath)) << Diagnostic;
 		EXPECT_EQ(Target.AssetPath.ToString(), CurrentResource());
 		EXPECT_TRUE(Toolkit->PrepareForExit());
 		ASSERT_TRUE(FEditorFileUtils::LoadMap(SavedPath.ToString()));

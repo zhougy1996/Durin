@@ -6,11 +6,6 @@
 
 namespace Durin::LevelEditor
 {
-	enum class EImportDialogType : uint8
-	{
-		Scene,
-	};
-
 	// Allows Level-owned workflows to reveal import results through a host-owned browser.
 	struct FContentBrowserCallbacks
 	{

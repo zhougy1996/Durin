@@ -16,7 +16,6 @@
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
-#include "Lifecycle/ActiveLevelState.h"
 #include "Toolkits/AssetEditorSession.h"
 #include "Workspace/LevelEditorContext.h"
 #include "Workspace/LevelEditorWorkspace.h"
@@ -69,7 +68,7 @@ namespace Durin::LevelEditor
 			Editor->OnPrepareMapTeardown.Unbind();
 			Editor->MapChanged.Remove(MapChangedHandle);
 		}
-		if (Context && SceneViewportPanel && ActiveLevelState)
+		if (Context && SceneViewportPanel)
 		{
 			if (!bViewportPreparedForClose) // Forced host teardown bypasses OnRequestClose.
 			{
@@ -81,11 +80,9 @@ namespace Durin::LevelEditor
 		PendingLevelRequest.reset();
 		AssetMoveCoordinator.reset();
 		SceneImportDialog.reset();
-		if (Context) Context->Viewport = nullptr;
 		Panels.clear();
 		SceneViewportPanel = nullptr; RenderingDiagnosticsPanel = nullptr; DetailsPanel = nullptr;
 		ActiveLevelPackage.Reset();
-		ActiveLevelState.reset();
 		Context.reset();
 		ContentBrowserCallbacks = {};
 		OpenProjectBrowser = {};
@@ -139,7 +136,7 @@ namespace Durin::LevelEditor
 		AssetMoveCoordinator = std::make_unique<FEditorAssetMoveCoordinator>(*Context, WorkspaceSettings, *SceneViewportPanel);
 		BindMapEvents();
 		CreateImportDialogs();
-		ActiveLevelState->SynchronizeActiveWorld();
+		Context->SynchronizeActiveWorld();
 		SceneViewportPanel->GetEditModeManager().Synchronize(*this);
 		ViewportSettingsPage = FEditorSettingsPageRegistration({
 			.Id = "editor.viewport.host." + std::to_string(FObjectKeyHash{}(FObjectKey(EditorOwner.Get()))), .Label = "Viewport and Controls",
@@ -155,7 +152,6 @@ namespace Durin::LevelEditor
 		Context = std::make_unique<FLevelEditorContext>();
 		Context->EditorHost = EditorOwner.Get();
 		Context->ReportError = [this](std::string Message) { SetError(std::move(Message)); };
-		ActiveLevelState = std::make_unique<FActiveLevelState>(*Context);
 	}
 
 	auto FLevelEditorToolkit::PruneAndSaveWorkspaceSettings() -> void
@@ -168,7 +164,6 @@ namespace Durin::LevelEditor
 	{
 		auto SceneViewport = std::make_unique<FSceneViewportPanel>(*this, *Context, [this] { return RequestDeactivate(); });
 		SceneViewportPanel = SceneViewport.get();
-		Context->Viewport = &SceneViewportPanel->GetViewportActions();
 		WorkspaceSettings.ApplyTo(*SceneViewportPanel);
 		Panels.emplace_back(std::move(SceneViewport));
 		auto RenderingDiagnostics =
@@ -179,9 +174,9 @@ namespace Durin::LevelEditor
 				RenderingDiagnosticsPanel->SetOpen(true);
 		});
 		Panels.emplace_back(std::move(RenderingDiagnostics));
-		Panels.emplace_back(std::make_unique<FWorldOutlinerPanel>(*Context, [this](std::string_view NewName) {
-			return RenameCurrentLevel(NewName);
-		}));
+		Panels.emplace_back(std::make_unique<FWorldOutlinerPanel>(*Context,
+			[this](std::string_view NewName) { return RenameCurrentLevel(NewName); },
+			[this](const AActor* Actor) { SceneViewportPanel->FocusActor(Actor); }));
 		FDetailsAssetActions AssetActions;
 		AssetActions.RevealAsset = [this](const FPackagePath& Path, std::string& Error) {
 			if (ContentBrowserCallbacks.RevealAsset
@@ -231,7 +226,7 @@ namespace Durin::LevelEditor
 		auto* Level = World ? World->GetCurrentLevel() : nullptr;
 		auto* Package = Level ? Level->GetPackage() : nullptr;
 		if (Package && ActiveLevelPackage.Get() != Package) FAssetEditorSession::Activate(Package);
-		ActiveLevelState->Synchronize(World);
+		Context->SynchronizeWorld(World);
 		WorkspaceSettings.RestoreViewportState(Level, *SceneViewportPanel);
 		ActiveLevelPackage = Package;
 		SceneViewportPanel->RequestInitialPresentation();
@@ -242,7 +237,7 @@ namespace Durin::LevelEditor
 	{
 		WorkspaceSettings.CaptureViewportState(*Context, *SceneViewportPanel);
 		WorkspaceSettings.Save(SceneViewportPanel);
-		ActiveLevelState->Synchronize(nullptr);
+		Context->SynchronizeWorld(nullptr);
 		SceneViewportPanel->RestoreCameraState(nullptr, nullptr);
 	}
 
@@ -273,28 +268,14 @@ namespace Durin::LevelEditor
 			MakeImportDialog<FSceneImportDialog>(ImportCallbacks);
 	}
 
-	auto FLevelEditorToolkit::RequestContentBrowserImport(
-		std::string_view Directory,
-		EImportDialogType Type) -> void
+	auto FLevelEditorToolkit::RequestSceneImport(std::string_view Directory) -> void
 	{
-		switch (Type)
-		{
-		case EImportDialogType::Scene:
-			if (SceneImportDialog) SceneImportDialog->Open(Directory);
-			break;
-		}
+		if (SceneImportDialog) SceneImportDialog->Open(Directory);
 	}
 
-	auto FLevelEditorToolkit::DrawContentBrowserImport(
-		EImportDialogType Type, bool bAllowAssetMutation) -> void
+	auto FLevelEditorToolkit::DrawSceneImport(bool bAllowAssetMutation) -> void
 	{
-		switch (Type)
-		{
-		case EImportDialogType::Scene:
-			if (SceneImportDialog)
-				SceneImportDialog->Draw(bAllowAssetMutation);
-			break;
-		}
+		if (SceneImportDialog) SceneImportDialog->Draw(bAllowAssetMutation);
 	}
 
 	auto FLevelEditorToolkit::GetToolkitId() const -> const FAssetEditorToolkitId&
@@ -315,17 +296,17 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::ActivateViewportEditMode(std::string_view Id) -> bool
 	{
-		return SceneViewportPanel && SceneViewportPanel->GetViewportActions().ActivateEditMode(Id);
+		return SceneViewportPanel && SceneViewportPanel->ActivateEditMode(Id);
 	}
 
 	void FLevelEditorToolkit::EndModeTransform(const DEdMode& Mode, bool bDeactivating)
 	{
-		if (SceneViewportPanel) SceneViewportPanel->GetViewportActions().EndModeTransform(Mode, bDeactivating);
+		if (SceneViewportPanel) SceneViewportPanel->EndModeTransform(Mode, bDeactivating);
 	}
 
 	auto FLevelEditorToolkit::CancelViewportTransform() -> bool
 	{
-		return !SceneViewportPanel || SceneViewportPanel->GetViewportActions().CancelTransform();
+		return !SceneViewportPanel || SceneViewportPanel->CancelTransform();
 	}
 
 	auto FLevelEditorToolkit::RequestDeactivate() -> bool
@@ -427,12 +408,12 @@ namespace Durin::LevelEditor
 		}
 
 		const bool bPlaying = Context->EditorHost && Context->EditorHost->IsPlaying();
-		ActiveLevelState->SynchronizeActiveWorld();
+		Context->SynchronizeActiveWorld();
 		if (bActive || RootWindowState.bFocused)
 			SceneViewportPanel->GetPlayCommands().ProcessShortcuts();
 		if (Context->EditorHost && bPlaying != Context->EditorHost->IsPlaying())
 		{
-			ActiveLevelState->SynchronizeActiveWorld();
+			Context->SynchronizeActiveWorld();
 		}
 		ImVec2 DockSpaceSize = ImGui::GetContentRegionAvail();
 		const bool bNeedsDefaultLayout = ImGui::DockBuilderGetNode(DockSpaceId) == nullptr;

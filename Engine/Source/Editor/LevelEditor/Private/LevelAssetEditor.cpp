@@ -2,11 +2,8 @@
 #include "FLevelEditorToolkit.h"
 #include "LevelEditorModule.h"
 #include "Asset/RegistryOperations.h"
-#include "Asset/Load.h"
-#include "DObject/Package.h"
 #include "Engine/World.h"
 #include "Misc/FeedbackContext.h"
-#include "Transactions/Transactor.h"
 #include "Editor/EditorEngine.h"
 #include "DObject/Class.h"
 #include "Icons/FontAwesomeIcons.h"
@@ -27,35 +24,13 @@ namespace Durin
 	auto DLevelAssetDefinition::PrepareToActivateAssets(const FAssetActivateArgs& Args) const -> std::vector<FAssetOpenTarget>
 	{
 		auto* Editor = Args.AssetEditors ? Args.AssetEditors->GetEditor() : nullptr;
-		auto Targets = Args.Assets;
-		if (!Editor || Targets.empty()) return {};
+		if (!Editor || Args.Assets.empty()) return {};
 		if (Editor->IsPlaying())
 		{
 			FFeedbackContext::Get().Error("Stop Play in Editor before opening a level.");
 			return {};
 		}
-		const auto Resolved = ResolveAssetObjectPathForOperation(Targets.front().AssetPath, {.ExpectedClass = DWorld::StaticClass()});
-		if (!Resolved)
-		{
-			FFeedbackContext::Get().Error("The level asset could not be resolved.");
-			return {};
-		}
-		Targets.resize(1);
-		Targets.front().AssetPath = Resolved.FinalPath;
-		if (const auto* World = Editor->GetEditorWorld(); World && World->GetObjectPath() == Resolved.FinalPath.ToString()) return Targets;
-		auto* Transactions = Editor->GetTransactor();
-		if (Transactions && (!Transactions->CanTransact() || Transactions->IsActive()))
-		{
-			FFeedbackContext::Get().Error("Finish the current edit or transaction recovery before opening a level.");
-			return {};
-		}
-		const auto* Package = FindResidentPackage(Resolved.FinalPath.GetPackagePath());
-		if (Package && Package->IsNewlyCreated())
-		{
-			FFeedbackContext::Get().Error("The level you are trying to open needs to be saved first.");
-			return {};
-		}
-		return Targets;
+		return {Args.Assets.front()};
 	}
 
 	auto DLevelAssetDefinition::OpenAssets(const FAssetOpenArgs& Args) const -> EAssetCommandResult
@@ -69,7 +44,12 @@ namespace Durin
 		{
 			if (Target.AssetClassName != GetAssetClassPath()) continue;
 			const auto Resolved = ResolveAssetObjectPathForOperation(Target.AssetPath, {.ExpectedClass = DWorld::StaticClass()});
-			if (Resolved && Toolkit->RequestOpenLevel(Resolved.FinalPath) == EAssetCommandResult::Handled)
+			if (!Resolved)
+			{
+				FFeedbackContext::Get().Error("The level asset could not be resolved.");
+				continue;
+			}
+			if (Toolkit->RequestOpenLevel(Resolved.FinalPath) == EAssetCommandResult::Handled)
 				return EAssetCommandResult::Handled;
 		}
 		return EAssetCommandResult::Unhandled;

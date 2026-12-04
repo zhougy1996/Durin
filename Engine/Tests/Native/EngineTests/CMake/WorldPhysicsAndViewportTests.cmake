@@ -105,6 +105,7 @@ set(_durin_viewport_test_sources
 	Private/Viewport/DetailsSelectionTests.cpp
 )
 set(_durin_viewport_private_sources
+	${_durin_level_editor_private}/Lifecycle/LevelDialogPresenter.cpp
 	${_durin_level_editor_private}/Operations/ActorFactoryStaticMesh.cpp
 	${_durin_level_editor_private}/Panels/DetailsPanelTargeting.cpp
 	${_durin_level_editor_private}/Viewport/ViewportCameraTransform.cpp
@@ -123,7 +124,6 @@ set(_durin_viewport_private_sources
 	${_durin_level_editor_private}/Customizations/VolumetricCloudDetails.cpp
 	${_durin_level_editor_private}/Settings/LevelViewportState.cpp
 	${_durin_level_editor_private}/Customizations/ComponentElementSelection.cpp
-	${_durin_level_editor_private}/Lifecycle/ActiveLevelState.cpp
 	${_durin_level_editor_private}/Workspace/LevelEditorContext.cpp
 	${_durin_level_editor_private}/Workspace/LevelEditorSelectionSet.cpp
 )

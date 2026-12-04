@@ -70,6 +70,17 @@ namespace Durin
 			explicit FScopedEditorMapOperation(bool& InActive) : Active(InActive) { Active = true; }
 			~FScopedEditorMapOperation() { Active = false; }
 		};
+
+		auto CollectMapPackagesForLoad(const DPackage* CurrentLevelPackage) -> std::vector<TWeakObjectPtr<DPackage>>
+		{
+			std::vector<TWeakObjectPtr<DPackage>> Packages;
+			for (auto* Object : GDObjectArray.GetAll(EObjectQueryScope::LiveOnly))
+				if (auto* Package = Cast<DPackage>(Object); Package && Package->IsAssetPackage() && !Package->IsGraphPrivate()
+					&& (!Package->IsNewlyCreated() || Package == CurrentLevelPackage)
+					&& std::ranges::any_of(Package->GetTopLevelAssets(), [](DObject* Asset) { return Cast<DWorld>(Asset) != nullptr; }))
+					Packages.emplace_back(Package);
+			return Packages;
+		}
 	}
 
 
@@ -302,6 +313,21 @@ namespace Durin
 		return bSucceeded;
 	}
 
+	auto DEditorEngine::GetOtherDirtyMapPackagesForLoad() const -> std::vector<TWeakObjectPtr<DPackage>>
+	{
+		CheckGameThread();
+		const auto* CurrentLevel = EditorWorld ? EditorWorld->GetCurrentLevel() : nullptr;
+		const auto* CurrentLevelPackage = CurrentLevel ? CurrentLevel->GetPackage() : nullptr;
+		const auto* CurrentMapPackage = EditorWorld ? Cast<DPackage>(EditorWorld->GetOuter()) : nullptr;
+		auto Packages = CollectMapPackagesForLoad(CurrentLevelPackage);
+		std::erase_if(Packages, [CurrentMapPackage, CurrentLevelPackage](const auto& Entry) {
+			const auto* Package = Entry.Get();
+			return !Package || Package == CurrentMapPackage || Package == CurrentLevelPackage || !Package->IsDirty()
+				|| Package->IsPendingKill() || Package->HasAnyObjectFlags(EObjectFlags::Transient);
+		});
+		return Packages;
+	}
+
 	auto DEditorEngine::LoadDefaultMapAtStartup() -> void
 	{
 		FSoftObjectPath Path;
@@ -367,14 +393,10 @@ namespace Durin
 		if (Trans) Trans->Reset("Loading map");
 		if (!bStartupMap)
 		{
-			const auto PreviousPackage = EditorWorld && EditorWorld->GetCurrentLevel() && EditorWorld->GetCurrentLevel()->GetPackage()
-				? EditorWorld->GetCurrentLevel()->GetPackage()->GetPackagePathIdentity() : FPackagePath{};
-			std::vector<TWeakObjectPtr<DPackage>> Packages;
-			for (auto* Object : GDObjectArray.GetAll(EObjectQueryScope::LiveOnly))
-				if (auto* Package = Cast<DPackage>(Object); Package && Package->IsAssetPackage() && !Package->IsGraphPrivate()
-					&& (!Package->IsNewlyCreated() || (EditorWorld && EditorWorld->GetCurrentLevel() && EditorWorld->GetCurrentLevel()->GetPackage() == Package))
-					&& std::ranges::any_of(Package->GetTopLevelAssets(), [](DObject* Asset) { return Cast<DWorld>(Asset) != nullptr; }))
-					Packages.emplace_back(Package);
+			const auto* CurrentLevel = EditorWorld ? EditorWorld->GetCurrentLevel() : nullptr;
+			const auto* CurrentLevelPackage = CurrentLevel ? CurrentLevel->GetPackage() : nullptr;
+			const auto PreviousPackage = CurrentLevelPackage ? CurrentLevelPackage->GetPackagePathIdentity() : FPackagePath{};
+			const auto Packages = CollectMapPackagesForLoad(CurrentLevelPackage);
 			EditorDestroyWorld();
 			const auto Collection = CollectPackageExports(Packages);
 			if (!Collection.Admission) { Error = Collection.Admission.error().ToString(); return false; }

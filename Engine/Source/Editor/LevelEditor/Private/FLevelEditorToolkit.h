@@ -12,7 +12,7 @@
 #include "LevelEditorContentBrowserCallbacks.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Framework/TabManager.h"
-#include "Lifecycle/UnsavedLevelDialogPresenter.h"
+#include "Lifecycle/LevelDialogPresenter.h"
 #include "Settings/EditorSettings.h"
 
 namespace Durin
@@ -28,7 +28,6 @@ namespace Durin
 namespace Durin::LevelEditor
 {
 	class ILevelEditorPanel;
-	class FActiveLevelState;
 	class FLevelEditorWorkspaceSettings;
 	class FEditorAssetMoveCoordinator;
 	class FSceneViewportPanel;
@@ -68,11 +67,14 @@ namespace Durin::LevelEditor
 		auto PrepareForExit() -> bool override;
 		auto SaveForExit() -> bool override;
 		auto GetUnsavedChanges() const -> std::vector<FAssetEditorUnsavedChange> override;
+		// Handled means the workspace owns the request and reports any execution failure.
 		auto RequestOpenLevel(const FSoftObjectPath& Path) -> EAssetCommandResult;
+		LEVELEDITOR_API auto RequestCloseLevel() -> EAssetCommandResult;
+		LEVELEDITOR_API auto RequestSaveAs() -> EAssetCommandResult;
 		// Reports whether the decision advanced, cancelled, or successfully completed the request.
 		LEVELEDITOR_API auto ResolveUnsavedLevel(EUnsavedLevelDialogDecision Decision) -> bool;
-		LEVELEDITOR_API auto RequestCloseLevel() -> bool;
-		LEVELEDITOR_API auto SaveLevelAs(const FPackagePath& Path) -> bool;
+		// Submits the destination for a request that is waiting for a save path.
+		LEVELEDITOR_API auto SubmitSavePath(const FPackagePath& Path) -> bool;
 		// Returns the rename dialog's error text, or an empty string on success.
 		LEVELEDITOR_API auto RenameCurrentLevel(std::string_view NewName) -> std::string;
 		LEVELEDITOR_API auto OnCanSaveAsset(const DObject& Object) const -> bool override;
@@ -104,10 +106,6 @@ namespace Durin::LevelEditor
 			std::string TargetPath;
 			std::vector<TWeakObjectPtr<DPackage>> OtherDirtyMaps;
 			ELevelRequestPhase Phase = ELevelRequestPhase::ConfirmUnsaved;
-			bool bOpenDialog = true;
-			std::string Message;
-			std::string Error;
-			std::array<char, 512> SaveAsPath{};
 		};
 
 		auto InitializeContext() -> void;
@@ -119,10 +117,8 @@ namespace Durin::LevelEditor
 		auto PrepareLevelViewForClose() -> bool;
 		auto ReleaseLevelView() -> void;
 		auto CreateImportDialogs() -> void;
-		auto RequestContentBrowserImport(
-			std::string_view Directory, EImportDialogType Type) -> void;
-		auto DrawContentBrowserImport(
-			EImportDialogType Type, bool bAllowAssetMutation) -> void;
+		auto RequestSceneImport(std::string_view Directory) -> void;
+		auto DrawSceneImport(bool bAllowAssetMutation) -> void;
 		auto DrawViewportPreferences(std::string& OutError) -> void;
 		auto ResetViewportPreferences() -> bool;
 		auto RequestOpenProject(std::string ProjectFile) -> void;
@@ -131,12 +127,12 @@ namespace Durin::LevelEditor
 		auto IsCurrentLevelDirty() const -> bool;
 		auto CanEditCurrentLevel() const -> bool;
 		auto SaveCurrentLevel() -> bool;
-		auto SaveCurrentLevelAs(const FPackagePath& Path, std::string* OutError = nullptr) -> bool;
 		auto CloseCurrentLevel() -> bool;
-		auto RequestSaveAs() -> void;
 		auto DrawLevelDialogs() -> void;
 		auto IsAwaiting(ELevelRequestPhase Phase) const -> bool;
-		auto BeginTransition(ELevelOperation Operation, std::string Path = {}) -> bool;
+		auto BeginTransition(ELevelOperation Operation, std::string Path = {}) -> void;
+		auto ShowUnsavedLevelPrompt() -> void;
+		auto RefreshOpenLevelConfirmation() -> bool;
 		auto CancelStaleRequest() -> void;
 		auto CompletePendingTransition() -> bool;
 		auto SetError(std::string Message) -> void;
@@ -144,7 +140,6 @@ namespace Durin::LevelEditor
 
 		TWeakObjectPtr<DEditorEngine> EditorOwner;
 		std::unique_ptr<FLevelEditorContext> Context;
-		std::unique_ptr<FActiveLevelState> ActiveLevelState;
 		FDelegateHandle MapChangedHandle;
 		TWeakObjectPtr<DPackage> ActiveLevelPackage;
 		// Module-owned services outlive this registered workspace.
@@ -153,7 +148,7 @@ namespace Durin::LevelEditor
 		FContentBrowserCallbacks ContentBrowserCallbacks;
 		std::function<void()> OpenProjectBrowser;
 		std::optional<FPendingLevelRequest> PendingLevelRequest;
-		FUnsavedLevelDialogPresenter UnsavedLevelDialog;
+		FLevelDialogPresenter LevelDialogs;
 		std::unique_ptr<FEditorAssetMoveCoordinator> AssetMoveCoordinator;
 		std::unique_ptr<FSceneImportDialog> SceneImportDialog;
 		std::vector<std::unique_ptr<ILevelEditorPanel>> Panels;

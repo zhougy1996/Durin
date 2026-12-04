@@ -135,8 +135,7 @@ TEST(FSplineDetailsCustomizationTests, EmitsVisiblePropertyTableRows)
 	ASSERT_NE(Spline, nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
-	Durin::LevelEditor::FActiveLevelState LevelState(Context);
-	LevelState.Synchronize(World);
+	Context.SynchronizeWorld(World);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.GetMutableSelectionSet().SelectComponent(Spline);
 	ASSERT_TRUE(Spline->SetClosedLoopAtPosition(3.0));
@@ -316,8 +315,7 @@ TEST(FSplineViewportAuthoringTests, OpeningLoopDropsClosingSegmentButKeepsLastPo
 	const FEditorSubElementSelection Segment{EEditorSubElementKind::Segment, Last};
 	const FEditorSubElementSelection Tangent{EEditorSubElementKind::LeaveTangent, Last};
 	FLevelEditorContext Context;
-	Durin::LevelEditor::FActiveLevelState LevelState(Context);
-	LevelState.Synchronize(World);
+	Context.SynchronizeWorld(World);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	auto& Selection = Context.ElementSelection;
 	Selection.Select(Spline, Point);
@@ -325,7 +323,7 @@ TEST(FSplineViewportAuthoringTests, OpeningLoopDropsClosingSegmentButKeepsLastPo
 	Selection.Toggle(Spline, Tangent);
 	ASSERT_EQ(Selection.GetElements(), (std::vector{Point, Segment, Tangent}));
 	Spline->SetClosedLoop(false);
-	LevelState.Synchronize(World);
+	Context.SynchronizeWorld(World);
 	EXPECT_EQ(Selection.GetElements(), (std::vector{Point, Tangent}));
 	Selection.Select(Spline, Segment);
 	EXPECT_EQ(Selection.GetPrimary(), Tangent);
@@ -350,8 +348,7 @@ TEST(FSplineViewportAuthoringTests, SwitchingComponentsRecordsOrderedElementSele
 	auto* Other = Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "Other");
 	ASSERT_TRUE(Spline && Other);
 	FLevelEditorContext Context;
-	FActiveLevelState LevelState(Context);
-	LevelState.Synchronize(World);
+	Context.SynchronizeWorld(World);
 	auto& Selection = Context.GetMutableSelectionSet();
 	Selection.SelectActor(Actor);
 	const FEditorSubElementSelection Point{EEditorSubElementKind::Point, 1};
@@ -390,8 +387,7 @@ TEST(FSplineViewportAuthoringTests, SelectModeRoutesPointClicksDragsAndDeleteToV
 	ASSERT_TRUE(Guard.Handle);
 	FLevelEditorContext Context;
 	Tests::FLevelEditorModeTestHost Host(Context, NewObject<DAssetEditorSubsystem>());
-	FActiveLevelState LevelState(Context);
-	LevelState.Synchronize(World);
+	Context.SynchronizeWorld(World);
 	Host.GetAssetEditorSubsystem()->RegisterEditorModes();
 	FEditorModeTools Modes;
 	ASSERT_TRUE(Modes.Activate("Select", Host));
@@ -545,8 +541,7 @@ TEST(FSplineViewportAuthoringTests, AltTranslationDragsOneNewPointInTheSameTrans
 	ASSERT_TRUE(Guard.Handle);
 	FLevelEditorContext Context;
 	Tests::FLevelEditorModeTestHost Host(Context, NewObject<DAssetEditorSubsystem>());
-	FActiveLevelState LevelState(Context);
-	LevelState.Synchronize(World);
+	Context.SynchronizeWorld(World);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Host.GetAssetEditorSubsystem()->RegisterEditorModes();
 	FEditorModeTools Modes;
@@ -670,8 +665,7 @@ TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRe
 	};
 	Durin::LevelEditor::FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
-	Durin::LevelEditor::FActiveLevelState LevelState(Context);
-	LevelState.Synchronize(World);
+	Context.SynchronizeWorld(World);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.GetMutableSelectionSet().SelectComponent(Spline);
 	Context.ElementSelection.Select(Spline, PointElement(0));
@@ -797,8 +791,7 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	ASSERT_TRUE(Second->SetSplinePoints({FSplinePoint(SecondStart), FSplinePoint(SecondStart + FVectorConstants::Right)}));
 	FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
-	Durin::LevelEditor::FActiveLevelState LevelState(Context);
-	LevelState.Synchronize(World);
+	Context.SynchronizeWorld(World);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.ElementSelection.Select(Spline, {EEditorSubElementKind::Point, 0});
 	FEditorModeTools Manager;
@@ -982,8 +975,7 @@ TEST(FSplineViewportAuthoringTests, TangentEditMakesSavedMapEligibleForSave)
 	Tests::FTestEditorTransactorOwner History;
 	FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
-	Durin::LevelEditor::FActiveLevelState LevelState(Context);
-	LevelState.Synchronize(World);
+	Context.SynchronizeWorld(World);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.ElementSelection.Select(Spline, {EEditorSubElementKind::Point, 0});
 	auto IsPendingSave = [&] { return std::ranges::contains(FEditorFileUtils::GetDirtyPackages(true, false), Package); };
@@ -1024,8 +1016,7 @@ TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOrigina
 
 	FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
-	Durin::LevelEditor::FActiveLevelState LevelState(Context);
-	LevelState.Synchronize(World);
+	Context.SynchronizeWorld(World);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.ElementSelection.Select(Spline, {EEditorSubElementKind::Point, 0});
 	Context.ElementSelection.Toggle(Spline, {EEditorSubElementKind::Point, 1});
@@ -1049,9 +1040,7 @@ TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOrigina
 	Frame.Translation.y += 1.0;
 	Proxy->SetTransform(Frame);
 	ASSERT_NE(Spline->GetSplinePoints(), Before);
-	Durin::LevelEditor::FLevelViewportActions ViewportActions;
-	Context.Viewport = &ViewportActions;
-	ViewportActions.CancelTransform = [&] {
+	ModeHost.OnCancelTransform = [&] {
 		State->CancelUpdate();
 		return !State->IsCancelPending();
 	};
@@ -1074,7 +1063,7 @@ TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOrigina
 	ASSERT_TRUE(History->Redo());
 	EXPECT_EQ(Spline->GetSplinePoints(), Aligned);
 
-	Context.Viewport = nullptr;
+	ModeHost.OnCancelTransform = {};
 	auto LegacyAligned = *Spline->GetSplinePoint(1);
 	LegacyAligned.ArriveTangent = FVector3(0.0, 3.0, 0.0);
 	ASSERT_TRUE(Spline->SetSplinePoint(1, LegacyAligned));
@@ -1109,8 +1098,7 @@ TEST(FSplineViewportAuthoringTests, VisualizerRotatesAndScalesSelectedPointsArou
 	const auto Before = Spline->GetSplinePoints();
 	FLevelEditorContext Context;
 	Tests::FLevelEditorModeTestHost Host(Context, NewObject<DAssetEditorSubsystem>());
-	FActiveLevelState LevelState(Context);
-	LevelState.Synchronize(World);
+	Context.SynchronizeWorld(World);
 	auto Guard = RegisterSplineVisualizer();
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.ElementSelection.Select(Spline, {EEditorSubElementKind::Point, 0});
@@ -1158,14 +1146,11 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 
 	FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
-	Durin::LevelEditor::FActiveLevelState LevelState(Context);
-	LevelState.Synchronize(World);
+	Context.SynchronizeWorld(World);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.GetMutableSelectionSet().SelectComponent(Spline);
 	FLevelEditorViewportClient Client;
-	FLevelViewportActions ViewportActions;
-	Context.Viewport = &ViewportActions;
-	ViewportActions.EndModeTransform = [&](const auto& Mode, bool bDeactivating) { Client.EndModeTransform(Mode, ModeHost, bDeactivating); };
+	ModeHost.OnEndModeTransform = [&](const auto& Mode, bool bDeactivating) { Client.EndModeTransform(Mode, ModeHost, bDeactivating); };
 	FEditorModeTools Manager;
 	auto Guard = RegisterSplineVisualizer();
 	ASSERT_TRUE(Guard.Handle);
@@ -1389,9 +1374,9 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 
 				if (bMoveComponent)
 				{
-					ViewportActions.CancelTransform = [&] { Gizmo.CancelUpdate(); return !Gizmo.IsDragging(); };
+					ModeHost.OnCancelTransform = [&] { Gizmo.CancelUpdate(); return !Gizmo.IsDragging(); };
 					EXPECT_FALSE(SetSelectedSplineTangentMode(ModeHost, *Spline, true, ESplineTangentMode::ManualAligned));
-					ViewportActions.CancelTransform = {};
+					ModeHost.OnCancelTransform = {};
 				}
 				Gizmo.CancelUpdate();
 				EXPECT_TRUE(Gizmo.IsDragging());
@@ -1471,8 +1456,7 @@ TEST(FSplineMeshActorViewportTests, PointTargetRecreatesGeneratedSegmentsAndCanc
 
 	Durin::LevelEditor::FLevelEditorContext Context;
 	Durin::Tests::FLevelEditorModeTestHost ModeHost(Context, Durin::NewObject<Durin::DAssetEditorSubsystem>());
-	Durin::LevelEditor::FActiveLevelState LevelState(Context);
-	LevelState.Synchronize(World);
+	Context.SynchronizeWorld(World);
 	Context.GetMutableSelectionSet().SelectActor(Actor);
 	Context.GetMutableSelectionSet().SelectComponent(Spline);
 	Context.ElementSelection.Select(Spline,
