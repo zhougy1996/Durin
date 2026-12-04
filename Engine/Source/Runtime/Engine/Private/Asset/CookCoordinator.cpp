@@ -28,6 +28,7 @@
 #include "DObject/Object.h"
 #include "DObject/Package.h"
 #include "Engine/ProjectGameSettings.h"
+#include "Engine/GameMapsSettings.h"
 #include "Engine/AssetManager.h"
 #include "Engine/PrimaryDataAsset.h"
 #include "DObject/DObjectGlobals.h"
@@ -432,15 +433,15 @@ namespace Durin
 				Roots.push_back(DefaultData.GetPackagePath());
 				if (Trace) Trace->Parents.try_emplace(Roots.back(), FPackagePath{}, "Game.DefaultData");
 			}
-			if (!Settings.DefaultLevel.empty())
+			FPackagePath DefaultLevel;
+			if (const auto PathValidation = DGameMapsSettings::ParseGameDefaultMap(Settings, DefaultLevel); !PathValidation)
 			{
-				FPackagePath DefaultLevel;
-				if (const auto PathValidation = FPackagePath::TryCreateWithDiagnostic(Settings.DefaultLevel, DefaultLevel); !PathValidation)
-				{
-					OutResult.AssetIdentity = Settings.DefaultLevel;
-					OutResult.DefaultLevelCause = std::make_shared<FObjectPathError>(PathValidation.error());
-					return Finish(ECookRunStatus::Failed, ECookRunError::InvalidDefaultLevel);
-				}
+				OutResult.AssetIdentity = Settings.DefaultLevel;
+				OutResult.DefaultLevelCause = std::make_shared<FObjectPathError>(PathValidation.error());
+				return Finish(ECookRunStatus::Failed, ECookRunError::InvalidDefaultLevel);
+			}
+			if (DefaultLevel.IsValid())
+			{
 				Roots.push_back(std::move(DefaultLevel));
 				if (Trace) Trace->Parents.try_emplace(Roots.back(), FPackagePath{}, "Game.DefaultLevel");
 			}

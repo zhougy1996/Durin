@@ -7,6 +7,7 @@
 #include "DObject/Class.h"
 #include "Engine/Level.h"
 #include "Engine/ProjectGameSettings.h"
+#include "Engine/GameMapsSettings.h"
 #include "Misc/FileHelper.h"
 #include "HAL/PlatformFile.h"
 #include "Project/Project.h"
@@ -84,16 +85,9 @@ namespace Durin::LevelEditor
 				FProjectGameSettingsStore(OutState.SettingsFile).Load(Settings);
 			if (!SettingsResult)
 				return StoreError(Durin::PackageReadErrors::CorruptFile, SettingsResult.Message);
-			if (!Settings.DefaultLevel.empty())
-			{
-				std::string PathError;
-				if (const auto PathValidation = FPackagePath::TryCreateWithDiagnostic(Settings.DefaultLevel, OutState.Path); !PathValidation)
-				{
-					PathError = ToString(PathValidation.error());
-					return StoreError(Durin::AssetLoadErrors::InvalidPath, std::format("Project default level is invalid: {}",
-							PathError));
-				}
-			}
+			if (const auto PathValidation = DGameMapsSettings::ParseGameDefaultMap(Settings, OutState.Path); !PathValidation)
+				return StoreError(Durin::AssetLoadErrors::InvalidPath,
+					std::format("Project default level is invalid: {}", ToString(PathValidation.error())));
 			OutState.Fingerprint = MakeFingerprint(
 				OutState.SettingsFile, true, OutState.Bytes);
 			return {};

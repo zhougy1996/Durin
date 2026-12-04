@@ -204,9 +204,12 @@ Game:
   DefaultData: /Game/Gameplay/PlayerPawnDefaults.PlayerPawnDefaults
 ```
 
-`FProjectGameSettingsStore` is the shared reader and default-level writer for
-standalone startup, PIE, the Level Editor, and external asset-reference
-contribution. `DefaultLevel` is optional. `NativeModule` and `GameModeClass`
+`DGameMapsSettings` exposes the editor startup and game default map selections.
+It reads `Editor.StartupMap` and `Game.DefaultLevel` from the existing project
+configuration. The Maps page can apply both changes in one atomic update.
+`FProjectGameSettingsStore` reads the Game section for standalone startup, PIE,
+Cook, and the external asset-reference contributor.
+`DefaultLevel` is optional. `NativeModule` and `GameModeClass`
 must either both be absent/empty for lifecycle-only play or both be non-empty
 scalars. Updates to the default level preserve the native pair and unrelated
 YAML settings; the obsolete `Editor.DefaultLevel` route is not read as an

@@ -9,7 +9,6 @@
 #include "Delegates/Delegate.h"
 #include "Engine/HostStartup.h"
 #include "Editor/EditorSubsystem.h"
-#include "Editor/EditorStartup.h"
 #include "AssetDefinition/AssetOpenTypes.h"
 #include "Transactions/Transactor.h"
 

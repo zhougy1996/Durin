@@ -7,6 +7,7 @@
 namespace Durin
 {
 	class DClass;
+	class DGameMapsSettings;
 	struct FProjectInfo;
 
 	// Holds the single Engine-owned projection of the Configs/Project.yaml Game section.
@@ -59,6 +60,11 @@ namespace Durin
 		auto GetSettingsFile() const -> const std::filesystem::path& { return SettingsFile; }
 
 	private:
+		friend class DGameMapsSettings;
+		auto BuildMapUpdate(std::optional<std::string_view> DefaultLevel, std::optional<std::string_view> StartupMap,
+			FByteBuffer& OutBytes) const -> FProjectGameSettingsResult;
+		auto SaveMapUpdate(std::optional<std::string_view> DefaultLevel, std::optional<std::string_view> StartupMap) const
+			-> FProjectGameSettingsResult;
 		std::filesystem::path SettingsFile;
 	};
 

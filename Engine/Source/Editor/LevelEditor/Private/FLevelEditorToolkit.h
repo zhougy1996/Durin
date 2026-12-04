@@ -10,7 +10,6 @@
 #include "LevelEditorAPI.h"
 #include "ILevelEditor.h"
 #include "LevelEditorContentBrowserCallbacks.h"
-#include "DObject/SoftObjectPtr.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Framework/TabManager.h"
 #include "Lifecycle/UnsavedLevelDialogPresenter.h"
@@ -92,7 +91,6 @@ namespace Durin::LevelEditor
 		LEVELEDITOR_API auto OnUndo() -> bool override;
 		LEVELEDITOR_API auto OnRedo() -> bool override;
 		LEVELEDITOR_API auto DrawFileMenu() -> void override;
-		LEVELEDITOR_API auto DrawEditMenu() -> void override;
 		LEVELEDITOR_API auto DrawWindowMenu() -> void override;
 		LEVELEDITOR_API auto OnDrawToolkit(bool bActive) -> bool override;
 		LEVELEDITOR_API auto ResetLayout() -> void override;
@@ -132,11 +130,8 @@ namespace Durin::LevelEditor
 			std::string_view Directory, EImportDialogType Type) -> void;
 		auto DrawContentBrowserImport(
 			EImportDialogType Type, bool bAllowAssetMutation) -> void;
-		auto DrawProjectSettings(std::string& OutError) -> void;
 		auto DrawViewportPreferences(std::string& OutError) -> void;
 		auto ResetViewportPreferences() -> bool;
-		auto LoadProjectSettings() -> bool;
-		auto SaveProjectSettings() -> bool;
 		auto RequestOpenProject(std::string ProjectFile) -> void;
 		auto GetEditorLevel() const -> DLevel*;
 		auto GetCurrentLevelAsset() const -> DWorld*;
@@ -179,9 +174,6 @@ namespace Durin::LevelEditor
 		bool bResetLayoutRequested = false;
 		bool bWasActive = false;
 		FEditorSettingsPageRegistration ViewportSettingsPage;
-		FEditorSettingsPageRegistration ProjectSettingsPage;
-		TSoftObjectPtr<DWorld> StartupLevel;
-		TSoftObjectPtr<DWorld> PendingStartupLevel;
 		std::string EditorError;
 		bool bViewportPreparedForClose = false;
 		bool bReleased = false;

@@ -39,6 +39,7 @@
         "Public/WorldPartition/WorldPartitionStreamingSourceComponent.h",
         "Public/WorldPartition/WorldPartitionSubsystem.h",
         "Public/Engine/World.h",
+        "Public/Engine/GameMapsSettings.h",
         "Public/Engine/WorldSubsystem.h",
         "Public/Engine/Subsystem.h",
         "Public/Engine/Level.h",

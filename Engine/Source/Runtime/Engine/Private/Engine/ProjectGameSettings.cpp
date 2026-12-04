@@ -94,11 +94,17 @@ namespace Durin
 		std::string_view DefaultLevel,
 		FByteBuffer& OutBytes) const -> FProjectGameSettingsResult
 	{
+		return BuildMapUpdate(DefaultLevel, std::nullopt, OutBytes);
+	}
+
+	auto FProjectGameSettingsStore::BuildMapUpdate(std::optional<std::string_view> DefaultLevel,
+		std::optional<std::string_view> StartupMap, FByteBuffer& OutBytes) const -> FProjectGameSettingsResult
+	{
 		OutBytes.clear();
 		FYamlDocument Document;
 		FProjectGameSettingsResult Result = LoadDocument(SettingsFile, Document);
 		if (!Result) return Result;
-		if (Document.IsValid())
+		if (DefaultLevel && Document.IsValid())
 		{
 			const FYamlNodeView ExistingGame = Document.GetRootView().GetView("Game");
 			if (ExistingGame.IsValid())
@@ -126,11 +132,20 @@ namespace Durin
 		}
 		FYamlNodeRef Root = Document.GetMutableRoot();
 		Root.EnsureMap();
-		FYamlNodeRef Game = Root.GetRef("Game");
-		if (!Game.IsValid()) Game = Root.AddMap("Game");
-		else if (!Game.IsMap())
-			return Failure(EProjectGameSettingsError::InvalidGameSection, std::format("{} must be a YAML map.", SettingsRoute));
-		Game.SetChildValue("DefaultLevel", DefaultLevel);
+		if (DefaultLevel)
+		{
+			FYamlNodeRef Game = Root.GetRef("Game");
+			if (!Game.IsValid()) Game = Root.AddMap("Game");
+			Game.SetChildValue("DefaultLevel", *DefaultLevel);
+		}
+		if (StartupMap)
+		{
+			auto Editor = Root.GetRef("Editor");
+			if (!Editor.IsValid()) Editor = Root.AddMap("Editor");
+			else if (!Editor.IsMap())
+				return Failure(EProjectGameSettingsError::InvalidScalar, "Configs/Project.yaml:Editor must be a YAML map.");
+			Editor.SetChildValue("StartupMap", *StartupMap);
+		}
 		const std::string Serialized = Document.ToString();
 		if (Serialized.empty()) return Failure(EProjectGameSettingsError::IoError, "Project game settings serialized to empty bytes.");
 		const auto SerializedBytes = std::as_bytes(std::span(Serialized));
@@ -140,8 +155,14 @@ namespace Durin
 
 	auto FProjectGameSettingsStore::SaveDefaultLevel(std::string_view DefaultLevel) const -> FProjectGameSettingsResult
 	{
+		return SaveMapUpdate(DefaultLevel, std::nullopt);
+	}
+
+	auto FProjectGameSettingsStore::SaveMapUpdate(std::optional<std::string_view> DefaultLevel,
+		std::optional<std::string_view> StartupMap) const -> FProjectGameSettingsResult
+	{
 		FByteBuffer Bytes;
-		FProjectGameSettingsResult Result = BuildDefaultLevelUpdate(DefaultLevel, Bytes);
+		FProjectGameSettingsResult Result = BuildMapUpdate(DefaultLevel, StartupMap, Bytes);
 		if (!Result) return Result;
 		if (auto PublicationError = FFileHelper::SaveArrayToFileAtomically(
 				Bytes,

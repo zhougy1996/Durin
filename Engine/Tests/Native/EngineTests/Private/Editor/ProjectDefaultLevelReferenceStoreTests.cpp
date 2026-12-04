@@ -20,7 +20,7 @@
 #include "Engine/Level.h"
 #include "Engine/LevelPackageResolution.h"
 #include "Engine/ProjectGameSettings.h"
-#include "Editor/EditorStartup.h"
+#include "Engine/GameMapsSettings.h"
 #include "Engine/World.h"
 
 #include "Misc/Paths.h"
@@ -299,13 +299,13 @@ TEST(FProjectDefaultLevelReferenceStoreTests, StartupResolutionFollowsRedirectsA
 	}
 	Durin::FSoftObjectPath Path;
 	std::string Error;
-	ASSERT_TRUE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error)) << Error;
+	ASSERT_TRUE(Durin::DGameMapsSettings::LoadEditorStartupMap(Scenario.Project, Path, Error)) << Error;
 	EXPECT_EQ(Path.GetPackagePath(), Scenario.NewPath);
 	EXPECT_EQ(Path.GetAssetPath().GetAssetName(), Scenario.NewPath.GetPackageName());
 	EXPECT_TRUE(Error.empty());
 	// A similarly prefixed mount must not admit a resolved level from another project.
 	Scenario.Project.MountRoot = "/DefaultLevelTest";
-	EXPECT_FALSE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error));
+	EXPECT_FALSE(Durin::DGameMapsSettings::LoadEditorStartupMap(Scenario.Project, Path, Error));
 	EXPECT_FALSE(Path.IsValid());
 	EXPECT_NE(Error.find("outside the selected project mount"), std::string::npos);
 }
@@ -315,7 +315,7 @@ TEST(FProjectDefaultLevelReferenceStoreTests, StartupResolutionAcceptsNoLevelAnd
 	FDefaultLevelScenario Scenario = BuildScenario("StartupConfiguration");
 	Durin::FSoftObjectPath Path;
 	std::string Error = "stale error";
-	ASSERT_TRUE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error)) << Error;
+	ASSERT_TRUE(Durin::DGameMapsSettings::LoadEditorStartupMap(Scenario.Project, Path, Error)) << Error;
 	EXPECT_FALSE(Path.IsValid());
 	EXPECT_TRUE(Error.empty());
 	for (const auto Text : {"Editor: [", "Editor: []\n", "Editor:\n  StartupMap: []\n",
@@ -324,7 +324,7 @@ TEST(FProjectDefaultLevelReferenceStoreTests, StartupResolutionAcceptsNoLevelAnd
 		std::ofstream Settings(Scenario.Root / "Configs" / "Project.yaml");
 		Settings << Text;
 		Settings.close();
-		EXPECT_FALSE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error));
+		EXPECT_FALSE(Durin::DGameMapsSettings::LoadEditorStartupMap(Scenario.Project, Path, Error));
 		EXPECT_FALSE(Path.IsValid());
 		EXPECT_FALSE(Error.empty());
 	}
@@ -341,14 +341,14 @@ TEST(FProjectDefaultLevelReferenceStoreTests, StartupResolutionRejectsMissingAnd
 	WriteStartupMap("/DefaultLevelTests/Levels/Missing");
 	Durin::FSoftObjectPath Path;
 	std::string Error;
-	EXPECT_FALSE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error));
+	EXPECT_FALSE(Durin::DGameMapsSettings::LoadEditorStartupMap(Scenario.Project, Path, Error));
 	EXPECT_FALSE(Error.empty());
 	WriteStartupMap(Scenario.NewPath.GetView());
 	auto* Package = Durin::FindResidentPackage(Scenario.NewPath);
 	ASSERT_NE(Package, nullptr);
 	ASSERT_NE(Durin::NewObject<Durin::DWorld>(Package, "Secondary"), nullptr);
 	ASSERT_TRUE(Durin::SavePackage(Package));
-	EXPECT_FALSE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error));
+	EXPECT_FALSE(Durin::DGameMapsSettings::LoadEditorStartupMap(Scenario.Project, Path, Error));
 	EXPECT_FALSE(Path.IsValid());
 	EXPECT_FALSE(Error.empty());
 }
@@ -363,23 +363,54 @@ TEST(FProjectDefaultLevelReferenceStoreTests, SavesAndClearsEditorStartupMapInde
 	}
 	Durin::FSoftObjectPath Path;
 	std::string Error;
-	ASSERT_TRUE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error)) << Error;
+	ASSERT_TRUE(Durin::DGameMapsSettings::LoadEditorStartupMap(Scenario.Project, Path, Error)) << Error;
 	EXPECT_FALSE(Path.IsValid());
 	const auto Selected = Durin::Testing::MakePackageLeafAssetObjectPathForTests(Scenario.NewPath);
-	ASSERT_TRUE(Durin::EditorStartup::SaveStartupLevel(Scenario.Project, Selected, Error)) << Error;
-	ASSERT_TRUE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error)) << Error;
+	ASSERT_TRUE(Durin::DGameMapsSettings::SaveMaps(Scenario.Project, Selected, std::nullopt, Error)) << Error;
+	ASSERT_TRUE(Durin::DGameMapsSettings::LoadEditorStartupMap(Scenario.Project, Path, Error)) << Error;
 	EXPECT_EQ(Path, Selected);
 	const auto Saved = LoadSettings(Scenario);
 	const auto Editor = Saved.GetRootView().GetView("Editor");
 	EXPECT_EQ(Editor.GetView("StartupMap").GetString(), Scenario.NewPath.GetView());
 	EXPECT_EQ(Editor.GetView("Preserve").GetString(), "Keep");
 	EXPECT_EQ(Saved.GetRootView().GetView("RootValue").GetInt(), 17);
-	ASSERT_TRUE(Durin::EditorStartup::SaveStartupLevel(Scenario.Project, {}, Error)) << Error;
-	ASSERT_TRUE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error)) << Error;
+	ASSERT_TRUE(Durin::DGameMapsSettings::SaveMaps(Scenario.Project, Durin::FSoftObjectPath{}, std::nullopt, Error)) << Error;
+	ASSERT_TRUE(Durin::DGameMapsSettings::LoadEditorStartupMap(Scenario.Project, Path, Error)) << Error;
 	EXPECT_FALSE(Path.IsValid());
 	Durin::FProjectGameSettings Game;
 	ASSERT_TRUE(Durin::FProjectGameSettingsStore::ForProject(Scenario.Project).Load(Game));
 	EXPECT_EQ(Game.DefaultLevel, Scenario.OldPath.GetView());
+}
+
+TEST(FProjectDefaultLevelReferenceStoreTests, MapSettingsApplyBothChangesOnlyAfterValidation)
+{
+	auto Scenario = BuildScenario("ApplyMaps");
+	auto MountFixture = ConfigureAssets(Scenario);
+	const auto Selected = Durin::Testing::MakePackageLeafAssetObjectPathForTests(Scenario.NewPath);
+	const auto Missing = Durin::Testing::MakePackageLeafAssetObjectPathForTests(MakePath("/DefaultLevelTests/Levels/Missing"));
+	std::string Error;
+	EXPECT_FALSE(Durin::DGameMapsSettings::SaveMaps(Scenario.Project, Selected, Missing, Error));
+	EXPECT_FALSE(Error.empty());
+	const auto Before = LoadSettings(Scenario);
+	EXPECT_FALSE(Before.GetRootView().GetView("Editor").IsValid());
+	EXPECT_EQ(Before.GetRootView().GetView("Game").GetView("DefaultLevel").GetString(), Scenario.OldPath.GetView());
+
+	ASSERT_TRUE(Durin::DGameMapsSettings::SaveMaps(Scenario.Project, Selected, Selected, Error)) << Error;
+	Durin::FSoftObjectPath StartupMap;
+	Durin::FSoftObjectPath DefaultMap;
+	ASSERT_TRUE(Durin::DGameMapsSettings::LoadEditorStartupMap(Scenario.Project, StartupMap, Error)) << Error;
+	ASSERT_TRUE(Durin::DGameMapsSettings::LoadGameDefaultMap(Scenario.Project, DefaultMap, Error)) << Error;
+	EXPECT_EQ(StartupMap, Selected);
+	EXPECT_EQ(DefaultMap, Selected);
+	const auto After = LoadSettings(Scenario);
+	EXPECT_EQ(After.GetRootView().GetView("Game").GetView("DefaultLevel").GetString(), Scenario.NewPath.GetView());
+	EXPECT_EQ(After.GetRootView().GetView("Game").GetView("Preserve").GetString(), "Keep");
+
+	ASSERT_TRUE(Durin::DGameMapsSettings::SaveMaps(Scenario.Project, std::nullopt, Durin::FSoftObjectPath{}, Error)) << Error;
+	ASSERT_TRUE(Durin::DGameMapsSettings::LoadGameDefaultMap(Scenario.Project, DefaultMap, Error)) << Error;
+	ASSERT_TRUE(Durin::DGameMapsSettings::LoadEditorStartupMap(Scenario.Project, StartupMap, Error)) << Error;
+	EXPECT_FALSE(DefaultMap.IsValid());
+	EXPECT_EQ(StartupMap, Selected);
 }
 
 TEST(FProjectDefaultLevelReferenceStoreTests, EditorStartupMapRejectsNonWorldAssetsAndCrossMountRedirects)
@@ -419,7 +450,7 @@ TEST(FProjectDefaultLevelReferenceStoreTests, EditorStartupMapRejectsNonWorldAss
 		Settings.close();
 		ASSERT_TRUE(Settings.good());
 		std::string Error;
-		EXPECT_FALSE(Durin::EditorStartup::ResolveStartupLevel(Scenario.Project, Path, Error));
+		EXPECT_FALSE(Durin::DGameMapsSettings::LoadEditorStartupMap(Scenario.Project, Path, Error));
 		EXPECT_FALSE(Path.IsValid());
 		EXPECT_NE(Error.find(ExpectedError), std::string::npos) << Error;
 	};

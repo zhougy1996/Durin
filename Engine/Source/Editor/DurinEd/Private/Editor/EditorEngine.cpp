@@ -11,7 +11,7 @@
 #include "Tickable.h"
 #include "Editor/EditorEngine.h"
 #include "WorldPartition/WorldPartitionCook.h"
-#include "Editor/EditorStartup.h"
+#include "Engine/GameMapsSettings.h"
 #include "Tools/EditorToolSubsystem.h"
 #include "Notifications/Notification.h"
 #include "Notifications/EditorNotificationSubsystem.h"
@@ -306,7 +306,7 @@ namespace Durin
 	{
 		FSoftObjectPath Path;
 		std::string Error;
-		if (EditorStartup::ResolveStartupLevel(*GetCurrentProject(), Path, Error))
+		if (DGameMapsSettings::LoadEditorStartupMap(*GetCurrentProject(), Path, Error))
 		{
 			if (!Path.IsValid()) return;
 			try

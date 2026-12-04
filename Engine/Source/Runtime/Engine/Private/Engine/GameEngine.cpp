@@ -16,6 +16,7 @@
 #include "Engine/Level.h"
 #include "Engine/Actor.h"
 #include "Engine/ProjectGameSettings.h"
+#include "Engine/GameMapsSettings.h"
 #include "Engine/World.h"
 #include "Project/Project.h"
 #include "Interfaces/IProjectManager.h"
@@ -81,9 +82,8 @@ namespace Durin
 			const auto GameMode = ResolveNativeGameMode(Settings);
 			if (!GameMode) return std::unexpected(GameMode.Result.Message);
 			GameModeClass = GameMode.GameModeClass;
-			if (!Settings.DefaultLevel.empty())
-				if (const auto Validation = FPackagePath::TryCreateWithDiagnostic(Settings.DefaultLevel, DefaultLevel); !Validation)
-					return std::unexpected(std::format("Invalid Game.DefaultLevel '{}': {}", Settings.DefaultLevel, ToString(Validation.error())));
+			if (const auto Validation = DGameMapsSettings::ParseGameDefaultMap(Settings, DefaultLevel); !Validation)
+				return std::unexpected(std::format("Invalid Game.DefaultLevel '{}': {}", Settings.DefaultLevel, ToString(Validation.error())));
 		}
 		if (bShutdownRequested || IsEngineExitRequested()) return std::unexpected("Game startup was canceled.");
 		if (!IProjectManager::Get().LoadModulesForProject(ELoadingPhase::EngineReady, [&] { return bShutdownRequested || IsEngineExitRequested(); }))

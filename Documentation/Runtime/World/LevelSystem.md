@@ -135,20 +135,17 @@ CPU/GPU render data is restored from DDC or rebuilt from canonical authored
 geometry. Version one intentionally supports a single active level and does not
 include sub-level streaming, PIE cloning, or Save As.
 
-At startup the editor opens the project's optional `Game.DefaultLevel` from
-`Configs/Project.yaml`. `FProjectGameSettingsStore` is the single parser and
-writer used by the Level Editor, standalone startup, and the project-settings
-reference contributor. YAML stores a package path rather than exposing the
-package's exact top-level object spelling. Startup and the editor follow package
-redirects, then require the resolved package to contain exactly one top-level
-`DLevel`; zero or multiple matching assets are invalid. The editor retains that
-resolved exact object identity internally, while its picker displays and saves
-the package path without loading the level. Relocation leaves YAML unchanged.
-The reference store contributes the default as a typed external Cook root and
-canonicalizes it in memory for runtime output without editing YAML; explicit
-redirector Fix Up is the only transaction that rewrites the setting. Projects
-without a default level start with an empty editor; missing or invalid defaults
-and failed level loads are non-fatal.
+The editor opens the optional `Editor.StartupMap`, and standalone play opens
+`Game.DefaultLevel`. `DGameMapsSettings` exposes both selections while
+`Configs/Project.yaml` stores their package paths. Resolving an editor startup
+map follows package redirects and requires exactly one top-level `DWorld` in
+the resolved package. The editor keeps the exact object identity for selection
+and saves the package path without loading the level. An absent editor startup
+map leaves the editor empty. A failed editor startup load leaves the workspace
+available and reports the error.
+
+Cook includes the game default map as a root. Relocation leaves its authored
+YAML path in place until an explicit settings update or redirector Fix Up.
 
 ## World Partition actor references
 

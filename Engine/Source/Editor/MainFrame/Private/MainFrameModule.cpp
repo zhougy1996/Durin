@@ -46,6 +46,7 @@
 #include "Profiling/Profiling.h"
 #include "Settings/MainFrameSettings.h"
 #include "Settings/EditorSettingsWindow.h"
+#include "Settings/GameMapsSettingsPage.h"
 #include "Settings/EditorSettings.h"
 #include "Panels/ConsolePanel.h"
 #include "Widgets/EditorNotificationOverlay.h"
@@ -154,6 +155,7 @@ namespace Durin::MainFrame
         FPluginManagementWindow PluginWindow;
         FExportWindow ExportWindow;
 		std::shared_ptr<FMainFrameSettings> MainFrameSettings;
+		std::unique_ptr<FGameMapsSettingsPage> GameMapsSettings;
 		std::shared_ptr<MWindow> RootWindow;
 		TWeakObjectPtr<DAssetEditorSubsystem> AssetEditors;
 		std::shared_ptr<IToolkitHost> WorldHost;
@@ -677,6 +679,7 @@ namespace Durin::MainFrame
 				ImGui::Separator();
 				ImGui::MenuItem("Plugins...", nullptr, &ViewState.bPluginsOpen);
                 if (ImGui::MenuItem("Editor Preferences...")) FEditorSettingsRegistry::Get().RequestOpen("editor.appearance");
+				if (ImGui::MenuItem("Project Settings...")) FEditorSettingsRegistry::Get().RequestOpen(FGameMapsSettingsPage::PageId);
 				for (const std::shared_ptr<FAssetEditorToolkit>& Workspace : Toolkits) Workspace->DrawEditMenu();
 				ImGui::EndMenu();
 			}
@@ -1211,6 +1214,7 @@ namespace Durin
 		Context.RootWindow = std::move(StartupWindow);
 		MonaImGui::BindMainViewportToWindow(Context.RootWindow);
 		Context.AssetEditors = Editor.GetEditorSubsystem<DAssetEditorSubsystem>();
+		Context.GameMapsSettings = std::make_unique<FGameMapsSettingsPage>(Editor);
 		check(Context.AssetEditors.IsValid());
 		Context.AssetEditors.Get()->SetToolkitHostFactory([Weak = std::weak_ptr<FMainFrameContext>(MainFrameContext)](const FAssetOpenArgs& Args) {
 			const auto Owner = Weak.lock();

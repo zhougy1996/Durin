@@ -7,7 +7,6 @@
 #include "LevelEditorSubsystem.h"
 
 #include "Asset/Asset.h"
-#include "Asset/AssetPicker.h"
 #include "Editor/EditorEngine.h"
 #include "Notifications/Notification.h"
 #include "Transactions/Transaction.h"
@@ -68,7 +67,6 @@ namespace Durin::LevelEditor
 		bReleased = true;
 		FBaseAssetToolkit::OnClose();
 		ViewportSettingsPage = {};
-		ProjectSettingsPage = {};
 		if (auto* Editor = EditorOwner.Get(); Editor && MapChangedHandle.IsValid())
 		{
 			Editor->OnPrepareMapTeardown.Unbind();
@@ -152,14 +150,6 @@ namespace Durin::LevelEditor
 			.Description = "Level viewport navigation, rendering, overlays and transform snapping. Changes take effect immediately and are saved to the workspace.",
 			.Draw = [this](std::string& Error) { DrawViewportPreferences(Error); },
 			.Reset = [this] { return ResetViewportPreferences(); },
-		});
-		ProjectSettingsPage = FEditorSettingsPageRegistration({
-			.Id = "project.general.host." + std::to_string(FObjectKeyHash{}(FObjectKey(EditorOwner.Get()))), .Label = "General and Startup",
-			.Keywords = "project name file default level startup",
-			.Description = "Settings shared by the current project. Apply saves the default startup level.",
-			.bProject = true,
-			.Draw = [this](std::string& Error) { DrawProjectSettings(Error); },
-			.OnOpen = [this] { (void)LoadProjectSettings(); PendingStartupLevel = StartupLevel; },
 		});
 	}
 
@@ -311,40 +301,6 @@ namespace Durin::LevelEditor
 				SceneImportDialog->Draw(bAllowAssetMutation);
 			break;
 		}
-	}
-
-	auto FLevelEditorToolkit::LoadProjectSettings() -> bool
-	{
-		StartupLevel.Reset();
-		const FProjectInfo* Project = GetCurrentProject();
-		if (!Project) return false;
-		FSoftObjectPath Path;
-		std::string Error;
-		if (!EditorStartup::ResolveStartupLevel(*Project, Path, Error))
-		{
-			SetError(std::move(Error));
-			return false;
-		}
-		if (Path.IsValid()) StartupLevel = std::move(Path);
-		return true;
-	}
-
-	auto FLevelEditorToolkit::SaveProjectSettings() -> bool
-	{
-		const FProjectInfo* Project = GetCurrentProject();
-		if (!Project)
-		{
-			SetError("No project is open.");
-			return false;
-		}
-		std::string Error;
-		if (!EditorStartup::SaveStartupLevel(*Project, PendingStartupLevel.ToSoftObjectPath(), Error))
-		{
-			SetError(std::move(Error));
-			return false;
-		}
-		StartupLevel = PendingStartupLevel;
-		return true;
 	}
 
 	auto FLevelEditorToolkit::GetToolkitId() const -> const FAssetEditorToolkitId&
@@ -587,18 +543,6 @@ namespace Durin::LevelEditor
 		if (bPlaying) ImGui::EndDisabled();
 	}
 
-	auto FLevelEditorToolkit::DrawEditMenu() -> void
-	{
-		const bool bPlaying = Context->EditorHost && Context->EditorHost->IsPlaying();
-		if (bPlaying) ImGui::BeginDisabled();
-		if (ImGui::MenuItem("Project Settings..."))
-		{
-			PendingStartupLevel = StartupLevel;
-			FEditorSettingsRegistry::Get().RequestOpen("project.general.host." + std::to_string(FObjectKeyHash{}(FObjectKey(EditorOwner.Get()))));
-		}
-		if (bPlaying) ImGui::EndDisabled();
-	}
-
 	auto FLevelEditorToolkit::DrawWindowMenu() -> void
 	{
 		if (ImGui::BeginMenu("Panels###Durin.LevelEditor.Windows"))
@@ -615,107 +559,6 @@ namespace Durin::LevelEditor
 			}
 			ImGui::EndMenu();
 		}
-	}
-
-	auto FLevelEditorToolkit::DrawProjectSettings(std::string& OutError) -> void
-	{
-		const bool bPlaying = Context->EditorHost && Context->EditorHost->IsPlaying();
-		if (bPlaying) ImGui::TextDisabled("Stop Play before changing project settings.");
-		ImGui::BeginDisabled(bPlaying);
-		const FProjectInfo* Project = GetCurrentProject();
-		ImGui::Text("Configure the current project and editor defaults.");
-		ImGui::Spacing();
-		ImGui::SeparatorText("Project");
-		if (Project)
-		{
-			if (ImGui::BeginTable("ProjectInfo", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoSavedSettings))
-			{
-				ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, MonaImGui::ScaleUI(110.0f));
-				ImGui::TableNextRow();
-				ImGui::TableSetColumnIndex(0);
-				ImGui::TextDisabled("Name");
-				ImGui::TableSetColumnIndex(1);
-				ImGui::TextWrapped("%s", Project->Name.c_str());
-				ImGui::TableNextRow();
-				ImGui::TableSetColumnIndex(0);
-				ImGui::TextDisabled("Project file");
-				ImGui::TableSetColumnIndex(1);
-				ImGui::TextWrapped("%s", Project->ProjectFile.c_str());
-				ImGui::EndTable();
-			}
-			ImGui::Spacing();
-			ImGui::SeparatorText("Editor");
-			ImGui::AlignTextToFramePadding();
-			ImGui::TextDisabled("Editor startup map");
-			ImGui::SameLine(MonaImGui::ScaleUI(130.0f));
-			ImGui::SetNextItemWidth(-1.0f);
-			static std::array<char, 128> LevelSearchText{};
-			const FAssetPickerResult PickerResult = AssetPicker::Draw({
-				.ComboId = "##StartupLevel",
-				.SearchId = "##StartupLevelSearch",
-				.SearchHint = "Search levels...",
-				.RequiredClass = DWorld::StaticClass(),
-				.ClassPolicy = EAssetClassPolicy::Exact,
-				.AssignmentMode = EAssetAssignmentMode::AssetPath,
-				.CurrentSelectionPath =
-					PendingStartupLevel.ToSoftObjectPath().ToString(),
-				.SearchText = LevelSearchText,
-				.bAllowNone = true,
-				.NoneLabel = "None",
-				.AssignPathSelection = [this](
-					std::string_view SelectionPath, std::string& OutError) {
-					if (SelectionPath.empty())
-					{
-						PendingStartupLevel.Reset();
-						return true;
-					}
-					FTopLevelAssetPath AssetPath;
-					if (const auto PathValidation = FTopLevelAssetPath::TryCreateWithDiagnostic(
-							SelectionPath, AssetPath); !PathValidation)
-					{
-						OutError = ToString(PathValidation.error());
-						return false;
-					}
-					FSoftObjectPath LevelPath;
-					const auto Resolution =
-						ResolveLevelPackage(
-							AssetPath.GetPackagePath(), LevelPath);
-					if (!Resolution)
-					{
-						OutError = Resolution.error().ToString();
-						return false;
-					}
-					if (LevelPath.GetAssetPath() != AssetPath)
-					{
-						OutError = "Select the top-level World asset for this map package.";
-						return false;
-					}
-					PendingStartupLevel = std::move(LevelPath);
-					return true;
-				},
-				.PathPrefixFilter = Project->MountRoot,
-			});
-			if (!PickerResult.Error.empty()) OutError = PickerResult.Error;
-		}
-		else
-		{
-			ImGui::TextDisabled("No project is currently open.");
-		}
-		ImGui::Separator();
-		const float ButtonWidth = MonaImGui::ScaleUI(86.0f);
-		const float ButtonGap = ImGui::GetStyle().ItemSpacing.x;
-		ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - ButtonWidth * 2.0f - ButtonGap);
-		if (ImGui::Button("Revert", ImVec2(ButtonWidth, 0.0f))) { PendingStartupLevel = StartupLevel; OutError.clear(); }
-		ImGui::SameLine();
-		const bool bCanApply = Project && PendingStartupLevel != StartupLevel;
-		if (!bCanApply) ImGui::BeginDisabled();
-		if (ImGui::Button("Apply", ImVec2(ButtonWidth, 0.0f)))
-		{
-			if (!SaveProjectSettings()) OutError = EditorError;
-			else OutError.clear();
-		}
-		if (!bCanApply) ImGui::EndDisabled();
-		ImGui::EndDisabled();
 	}
 
 	auto FLevelEditorToolkit::SetError(std::string Message) -> void
