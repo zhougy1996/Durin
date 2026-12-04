@@ -179,12 +179,6 @@ namespace
 			FRHIQueueCapabilities Queues;
 		};
 
-	class FRejectGPUSceneAllocator final : public FRDGAllocator
-	{
-	public:
-		auto Allocate(std::span<const FRDGAllocationRequest>, FRDGAllocatedResources&) -> FRDGAllocationResult override
-		{ return std::unexpected(FRDGAllocationBudgetError{1, 0}); }
-	};
 
 	class FSnapshotProxy final : public FPrimitiveSceneProxy
 	{
@@ -263,9 +257,9 @@ namespace
 			Graph.EnablePassCulling();
 			Result = (*Scene)->GPUScene->Update(Graph);
 			const auto Written = Backend.WrittenBytes;
-			const auto Executed = Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+			Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
 			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-			EXPECT_TRUE(Executed) << (Executed ? "" : ToString(Executed.error()));
+
 			EXPECT_TRUE((*Scene)->GPUScene->CompleteUpdate(Graph, Result));
 			EXPECT_EQ(Backend.WrittenBytes - Written, Result.UploadBytes);
 			EXPECT_TRUE(Graph.GetGPUCompletion());
@@ -410,7 +404,7 @@ namespace
 			EXPECT_TRUE(GPU.IsDirty());
 			FRDGBuilder UpdateGraph;
 			const auto Update = GPU.Update(UpdateGraph);
-			ASSERT_TRUE(UpdateGraph.Execute(Executor.GetImmediateCommandList(), &Allocator));
+			UpdateGraph.Execute(Executor.GetImmediateCommandList(), &Allocator);
 			ASSERT_TRUE(GPU.CompleteUpdate(UpdateGraph, Update));
 			FRDGBuilder NewGraph;
 			const auto New = GPU.GetShaderParameters(NewGraph);
@@ -452,7 +446,7 @@ namespace
 			Abandoned = {};
 			EXPECT_TRUE(GPU.IsDirty());
 			const auto Retry = GPU.Update(*Graph);
-			ASSERT_TRUE(Graph->Execute(Executor.GetImmediateCommandList(), &Allocator));
+			Graph->Execute(Executor.GetImmediateCommandList(), &Allocator);
 			EXPECT_TRUE(GPU.CompleteUpdate(*Graph, Retry));
 			GPU.ReleaseDynamicPrimitiveRange(Allocation);
 		});
@@ -487,8 +481,7 @@ namespace
 			}
 			FRDGBuilder Conflict;
 			Conflict.RegisterExternalBuffer(Set->InstanceIds, "ConflictingRead", ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead);
-			(void)View.GetInstanceCullingDrawParams(Conflict);
-			EXPECT_FALSE(Conflict.Execute(Executor.GetImmediateCommandList(), &Allocator));
+			EXPECT_DEATH((void)View.GetInstanceCullingDrawParams(Conflict), "external contract conflict");
 		});
 		FlushRenderingCommands();
 	}
@@ -501,7 +494,7 @@ namespace
 			auto& Commands = Executor.GetImmediateCommandList();
 			const auto Before = GPU->GetStatistics();
 			const auto Previous = GPU->GetResourceBuffers();
-			for (const bool Reject : {true, false})
+			for (const bool bAbandon : {true, false})
 			{
 				FRDGBuilder Graph;
 				auto Left = std::make_shared<FGPUSceneDynamicContext>(GPU);
@@ -519,14 +512,11 @@ namespace
 				EXPECT_NE(First->InstanceIds, Second->InstanceIds);
 				EXPECT_EQ(GPU->GetResourceBuffers(), Previous);
 				EXPECT_EQ(GPU->GetStatistics().InstanceIdUploadBytes, Before.InstanceIdUploadBytes);
-				if (Reject)
-					Graph.RegisterExternalBuffer(First->InstanceIds, "Invalid entrance", ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead);
-				const auto Executed = Graph.Execute(Commands, &Allocator);
-				ASSERT_EQ(Executed.has_value(), !Reject);
+				if (!bAbandon) Graph.Execute(Commands, &Allocator);
 				EXPECT_EQ(GPU->GetStatistics().UploadBytes, Before.UploadBytes);
 				Left->RegisterGraphUse(Graph);
 				Right->RegisterGraphUse(Graph);
-				if (Reject)
+				if (bAbandon)
 				{
 					EXPECT_EQ(GPU->GetResourceBuffers(), Previous);
 					EXPECT_TRUE(GPU->IsDirty());
@@ -968,7 +958,7 @@ namespace
                 const auto Empty = GetMeshDrawCommandOverrideArgs({}, Resolver); EXPECT_FALSE(Empty.InstanceBuffer); EXPECT_FALSE(Empty.IndirectArgsBuffer);
             });
             Graph.MarkPassRoot(Pass, "Parameter boundary test");
-            EXPECT_TRUE(Graph.Execute(Executor.GetImmediateCommandList(), &Allocator));
+            Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
         });
         FlushRenderingCommands();
     }
@@ -998,7 +988,7 @@ namespace
                 Query = GPUOnly.QueueDrawRDGIndirectArgsReadback(Graph, {}, {Handle, 0, sizeof(Expected)}, 64, Expected, Completion, [](bool Ready) { return Ready; });
                 ASSERT_TRUE(Query); EXPECT_EQ(Query->GetState(), ERHIGPUReadbackState::Pending);
             }
-            EXPECT_TRUE(Graph.Execute(Executor.GetImmediateCommandList(), &Allocator));
+            Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
             EXPECT_EQ(Query->GetState(), ERHIGPUReadbackState::Canceled);
             EXPECT_FALSE(Query->GetCounts());
             EXPECT_EQ(Graph.GetPasses().size(), 2u);
@@ -1046,7 +1036,7 @@ namespace
 			const auto Handle = Graph.RegisterExternalBuffer(Original, "Ids.Reader", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 			const auto Pass = Graph.QueueBufferUpload(Handle, 0, std::as_bytes(std::span(A)));
 			Graph.MarkPassRoot(Pass, "pending instance ID use");
-			ASSERT_TRUE(Graph.Execute(Commands, &Allocator));
+			Graph.Execute(Commands, &Allocator);
 			First->RegisterGraphUse(Graph); Shared->RegisterGraphUse(Graph);
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			First.reset(); Shared.reset();
@@ -1398,8 +1388,7 @@ namespace
                 Reads->DrawIndirectArgsBuffer = Params.DrawIndirectArgsBuffer;
                 Rejected.AddPass("Culling.Consumer", ERDGPassType::Graphics, std::move(Reads),
                     [](FRHICommandListImmediate&, const FInstanceCullingDrawParams&, const FRDGParameterResolver&) {});
-                FRejectGPUSceneAllocator Reject;
-                EXPECT_FALSE(Rejected.Execute(Executor.GetImmediateCommandList(), &Reject));
+                ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Rejected));
                 EXPECT_TRUE(Rejected.HasCompiledPlan());
                 EXPECT_FALSE(Rejected.GetGPUCompletion()); EXPECT_FALSE(Second->IsCullingDispatched());
                 EXPECT_TRUE(std::ranges::any_of(Rejected.GetExecutionPlan().Batches, [](const auto& Batch) { return Batch.Queue == ERDGQueueAssignment::AsyncCompute; }));
@@ -1420,7 +1409,7 @@ namespace
                 FRDGBuilder Graph;
                 CompileRejected->BuildRenderingCommands(Graph, Executor.GetImmediateCommandList(), Telemetry, false, false, EGPUCullingFailure::CommandAdmission);
                 FRDGBudget Budget; Budget.MaxPasses = 0; Graph.SetBudget(Budget);
-                EXPECT_FALSE(Graph.Execute(Executor.GetImmediateCommandList(), &Allocator));
+                EXPECT_FALSE(FRDGBuilderTestAccessor::Compile(Graph));
                 EXPECT_FALSE(Graph.GetGPUCompletion()); EXPECT_FALSE(CompileRejected->IsCullingDispatched());
             }
             auto Retry = MakeContext(FirstView);
@@ -1428,8 +1417,8 @@ namespace
             {
                 FRDGBuilder Graph;
                 Retry->BuildRenderingCommands(Graph, Executor.GetImmediateCommandList(), RetryTelemetry, false, false, EGPUCullingFailure::CommandAdmission);
-                const auto Result = Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
-                EXPECT_TRUE(Result) << (Result ? "" : ToString(Result.error()));
+                Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+
                 Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
                 EXPECT_TRUE(Graph.GetGPUCompletion());
                 EXPECT_FALSE(Retry->IsCullingDispatched());
@@ -1506,7 +1495,7 @@ namespace
 			FRDGBuilder Graph;
 			auto Pending = (*Scene)->GPUScene->Update(Graph);
 			FRDGBudget Budget; Budget.MaxPasses = 0; Graph.SetBudget(Budget);
-			EXPECT_FALSE(Graph.Execute(Executor.GetImmediateCommandList(), &Allocator));
+			EXPECT_FALSE(FRDGBuilderTestAccessor::Compile(Graph));
 			EXPECT_FALSE(Graph.GetGPUCompletion());
 			EXPECT_FALSE((*Scene)->GPUScene->CompleteUpdate(Graph, Pending));
 		}
@@ -1520,7 +1509,7 @@ namespace
 			FRDGBuilder Graph;
 			auto Pending = (*Scene)->GPUScene->Update(Graph);
 			FRDGBudget Budget; Budget.MaxPasses = 0; Graph.SetBudget(Budget);
-			EXPECT_FALSE(Graph.Execute(Executor.GetImmediateCommandList(), &Allocator));
+			EXPECT_FALSE(FRDGBuilderTestAccessor::Compile(Graph));
 			EXPECT_FALSE((*Scene)->GPUScene->CompleteUpdate(Graph, Pending));
 		}
 		});
@@ -1544,23 +1533,6 @@ namespace
 		EXPECT_EQ(Run().UploadBytes, 0u);
 	}
 
-	TEST_F(FGPUSceneTests, AllocationRejectionRebuildsNativeStorageBeforeRetry)
-	{
-		Add(1); Run();
-		EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) {
-			FRejectGPUSceneAllocator Reject;
-			FRDGBuilder Graph;
-			auto Pending = (*Scene)->GPUScene->Update(Graph);
-			const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(16, 4, EBufferUsageFlags::DestinationCopy)}, "RejectedBuffer");
-			const auto Upload = Graph.QueueBufferUploadOwned(Buffer, 0, FByteBuffer(16));
-			Graph.MarkPassRoot(Upload);
-			EXPECT_FALSE(Graph.Execute(Executor.GetImmediateCommandList(), &Reject));
-			EXPECT_FALSE((*Scene)->GPUScene->CompleteUpdate(Graph, Pending));
-		});
-		FlushRenderingCommands();
-		EXPECT_EQ(Run().BufferRebuilds, 3u);
-		EXPECT_EQ(Run().UploadBytes, 0u);
-	}
 
 	TEST_F(FGPUSceneTests, SceneMembershipReferenceRejectsRemovalAndSlotReuse)
 	{
@@ -1592,7 +1564,7 @@ namespace
 			EXPECT_NE(Range.InstanceOffset, Info().InstanceSceneDataOffset);
 			EXPECT_TRUE(GPU.WriteDynamicPrimitive(Range, 0, Math::TranslationMatrix(FVector3(13.0, 0.0, 0.0)), FBox(FVector3(-1.0), FVector3(1.0)), {}, {}));
 			FRDGBuilder Upload; auto Transaction = GPU.Update(Upload);
-			EXPECT_TRUE(Upload.Execute(Executor.GetImmediateCommandList(), &Allocator)); EXPECT_TRUE(GPU.CompleteUpdate(Upload, Transaction));
+			Upload.Execute(Executor.GetImmediateCommandList(), &Allocator); EXPECT_TRUE(GPU.CompleteUpdate(Upload, Transaction));
 			const auto& Packed = GPU.GetInstanceSceneData()[Range.InstanceOffset];
 			EXPECT_EQ(std::bit_cast<uint32>(Packed.Data[FInstanceSceneShaderData::HeaderOffset].x), Range.PrimitiveOffset);
 			EXPECT_FLOAT_EQ(Packed.Data[12].x, 13.f);
@@ -1604,7 +1576,7 @@ namespace
 			Reads->InstanceIdsBuffer = FRDGBufferParameter{Handle, 0, Buffer->GetSize()};
 			Drawing.AddPass("DrawingUsesDynamicRange", ERDGPassType::Graphics, std::move(Reads),
 				[](FRHICommandListImmediate&, const FInstanceCullingDrawParams&, const FRDGParameterResolver&) {});
-			EXPECT_TRUE(Drawing.Execute(Executor.GetImmediateCommandList(), &Allocator));
+			Drawing.Execute(Executor.GetImmediateCommandList(), &Allocator);
 			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			GPU.RegisterGraphUse(Drawing); ASSERT_TRUE(Drawing.GetGPUCompletion()); EXPECT_FALSE(Drawing.GetGPUCompletion().IsComplete());
 			GPU.ReleaseDynamicPrimitiveRange(Range);

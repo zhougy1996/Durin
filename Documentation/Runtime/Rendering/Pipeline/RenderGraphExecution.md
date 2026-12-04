@@ -12,17 +12,15 @@ Declaration validation collects the per-pass resource grouping once. Compatible
 unmanaged read aliases accumulate access without pairwise range comparisons;
 compilation and diagnostics reuse the collected buffer indices. Original fields
 and exact ranges remain authoritative for capabilities, initialization and
-conflict diagnostics. Writes, managed transitions and incompatible texture
-layouts retain exact overlap checks. Presence of the collected grouping is the
-sole validation state, including for empty passes; manual declarations invalidate it.
+conflict diagnostics. Debug and Release perform exact overlap checks for writes, managed transitions and
+incompatible texture layouts. Shipping collects tracking indices without overlap checks. Manual test declarations refresh the grouping when a use is added.
 
 The executable sequence is the declaration sequence filtered by retention.
 `AddPassDependency(Producer, Consumer)` is legal only while Building and requires
 valid handles from this builder with `Producer.Index < Consumer.Index`. It may
 be called after both passes are declared. Retaining the consumer retains its
 producer; duplicate edges are idempotent. Invalid/foreign handles, self edges,
-and backward edges produce deterministic compile errors even on unreachable
-passes. Compilation failure consumes the builder and publishes no partial result.
+and backward edges trigger a fatal check in the dependency declaration, including for unreachable passes.
 
 Migrate `AddDependency(Consumer, Producer)` to
 `AddPassDependency(Producer, Consumer)`; the old API is removed. A formerly
@@ -55,11 +53,7 @@ also points forward;
 compilation performs no reordering. A same-range overwrite chain therefore
 produces linear rather than all-pairs dependencies.
 
-Compilation fails as one complete result for invalid or foreign handles,
-unnamed or duplicate identities, missing producers, illegal access/use pairs,
-incompatible overlapping declarations within a pass, invalid normalized ranges or usage,
-pass-domain/access mismatch, and invalid dependency direction. No pass callback
-runs and no transition records when compilation fails.
+Compilation checks producer coverage, typed value writers and graph-wide limits before recording.
 
 Logical tokens express compatibility-only ordering edges without transitions
 or backend state. Graph-owned typed values use those same value versions,
@@ -70,8 +64,7 @@ Pass culling is opt-in and root-driven. Present, offscreen output, temporal
 publication, readback, capture, timestamps, and other external effects mark an
 explicit root reason. Compilation retains each root and its complete reverse
 Value/Explicit predecessor closure; Execution edges do not propagate retention.
-Other passes are reported as unreachable. Full declaration validation precedes
-culling. Resource-use indexing stores one contiguous use-pointer array and a prefix-offset
+Other passes are reported as unreachable. Declaration validation for the active build precedes culling. Resource-use indexing stores one contiguous use-pointer array and a prefix-offset
 table, preserving declaration order within each resource. Explicit inspection
 reuses the same index builder. Predecessor slices use contiguous pass indices
 and prefix offsets, built once from finalized edges, including any
@@ -91,7 +84,7 @@ Compatible reads of the same resource may appear in multiple fields of one pass.
 Buffer tracking combines their access masks into one resource state while keeping
 each declared byte range and parameter path for capability checks and diagnostics.
 Texture reads may overlap when their combined access has one representable layout.
-Managed transitions, overlapping writes and incompatible states remain rejected;
+Debug and Release diagnose conflicting managed transitions, overlapping writes and incompatible states;
 range, use/access and external-import validation precede this compatibility rule.
 The rule is local to a pass and does not erase another pass's dependencies.
 
@@ -124,8 +117,7 @@ use and an RHI `WriteBuffer` command. The destination must declare
 `DestinationCopy`. Upload sources allocate on demand and share observational
 CPU byte accounting with pending uniform data and native upload commands.
 There is no per-upload, per-builder, or global fixed CPU payload quota.
-Invalid ranges or missing copy usage fail compilation before any upload
-command is recorded.
+The upload call checks ranges and copy usage.
 `CreateStructuredBuffer` and `CreateStructuredBufferOwned` create a buffer
 with structured, shader-resource, and copy-destination usage, then queue its
 complete initial contents through the same path. Their byte size must be a
@@ -147,7 +139,7 @@ packs only the requested CPU region at declaration into immutable
 `FRHITextureUploadData`. The recording command retains this same allocation;
 recording does not copy or repack the bytes. The destination must declare
 `DestinationCopy`; invalid handles, regions, pitches, or incomplete source data
-fail compilation before recording. The pass declares only the affected mip and
+trigger a fatal check when the upload is queued. The pass declares only the affected mip and
 array slice in `TransferWrite`. A complete overwrite declares a discard write;
 a partial update declares preserving read/write access, requires existing
 contents, and retains its preceding producer even when culling is enabled.
@@ -160,8 +152,7 @@ graph or command owner releases them.
 same frozen typed parameters/resolver. Its callback must close every render pass,
 diagnostic region and timing query; the graph seals and queues the list only after
 the callback returns successfully. The list owns captured command resources after
-builder destruction. An exception destroys that callback's unpublished list and
-leaves the graph failed. This does not roll back previously queued passes.
+builder destruction. An exception during recording is fatal.
 These callbacks default to serial recording. `ERDGRecordingPolicy::Parallel`
 declares an independent CPU callback: it may read frozen parameters/resources and
 access declared typed values, but cannot mutate renderer caches, global telemetry
@@ -173,12 +164,7 @@ Deduplicated edges retain CPU authority even when another GPU cause upgrades
 retention. Serial callbacks also cut waves. Single-pass waves and unavailable
 schedulers run inline. Worker results are joined and queued individually in pass
 order, so a ready prefix can dispatch while later callbacks are still recording.
-Failure or cancellation discards the unpublished suffix and drains every launched
-task; previously queued passes remain, including the prefix of the current wave.
-Task-handle storage is reserved before dispatch so allocation failure cannot
-orphan work borrowing the graph. A failed graph remains consumed: later callbacks
-and extraction publication do not run, and another `Execute` cannot replay its
-accepted prefix. Queued command payloads retain their owners independently of
+Queued command payloads retain their owners independently of
 the graph and release them when replay storage retires.
 With a threaded RHI executor and physical queue capabilities, recording dispatches
 the first complete execution batch immediately, then coalesces up to eight
@@ -192,7 +178,6 @@ to a later safe boundary. Whole-view GPU timing therefore delays dispatch until
 the renderer closes that query after graph recording. `RDG.DispatchRecordedBatches` reports each dispatch boundary.
 This hands commands to the RHI thread without forcing native GPU submission or
 waiting for replay completion. Intra-frame dispatch consumes zero frame slots. Inline and context-free recording retain their deferred behavior.
-A later recording failure does not undo an already dispatched prefix.
 
 Immediate-only `AddPass` callbacks remain supported. Barriers,
 queue ownership and submission assembly remain on the immediate timeline; an
@@ -201,8 +186,8 @@ Assembly follows `QueueCommandList` admission rules: the immediate list must not
 be inside a render pass, diagnostic region or timing query when the owned list
 is inserted. Migrating a caller with surrounding scopes requires moving those
 scopes to a supported recording boundary first.
-Lookup of a foreign, undeclared, incorrectly typed, or unavailable handle is
-an unrecoverable authoring-contract failure. Graphics, compute, and copy passes
+All builds reject foreign, incorrectly typed and unavailable handles. Debug and
+Release also check pass membership when resolving a handle. Graphics, compute, and copy passes
 accept only their corresponding graphics/attachment, compute, and transfer
 access families.
 
@@ -211,11 +196,9 @@ records containing resource ID, kind, exact description, retained lifetime,
 observation tag, and explicit `bExtracted` ownership intent. For independent
 queue execution, execution-local copies additionally carry a shared
 `FRDGAllocationRetirement` proof; compiled logical requests remain free of runtime sync points.
-Allocators detach extracted allocations from reusable storage before returning
-success; counted references then own the exported resource, with no implicit
+Allocators detach extracted allocations from reusable storage before returning; counted references then own the exported resource, with no implicit
 return to the pool when those references expire. Renderer may promote an
-existing compatible pool entry into an export. A later recording failure still
-leaves that allocation detached and does not publish the extraction destination.
+existing compatible pool entry into an export.
 Ordinary allocations are borrowed for one ordered execution; preserving their
 contents across executions requires extraction, not merely a strong reference.
 
@@ -305,7 +288,7 @@ itself after grouping. Queue FIFO makes each recorded use cover earlier uses on 
 same queue; it never replaces a use on another queue. Cross-queue producers add
 execution dependencies to the handoff consumer. Initial transitions have no
 graph producer. Texture ranges use exact aspect/mip/layer cells; buffers retain
-the compiler's conservative whole-resource tracking. Captures and dumps retain
+the compiler's conservative whole-resource tracking. Captures retain
 these producer endpoints separately from runtime completion sync points.
 Range ownership starts on the logical graphics queue. A queue change emits a
 handoff even for equal read access, and records the source queue independently
@@ -327,13 +310,13 @@ recording. These owning objects replace their ordinary barrier entries and are
 recorded at the source producer's tail and consumer's prologue. A separate
 graphics preamble releases initially graphics-owned ranges with no graph
 producer; only affected consumers wait its sync point. Transfer creation failure
-fails preparation before callbacks or graph commands are recorded.
+is fatal before callbacks or graph commands are recorded.
 The current single-queue Vulkan mapping coalesces same-queue batches into
 native payloads and satisfies their dependencies through FIFO execution and
 resource barriers, without a CPU wait between passes. The native test accessor
 exposes runtime submission signals in batch order; these are separate from the
 immutable plan and do not certify graph success or extraction publication.
-`FRDGCapture::ExecutionPlan` owns a copy, and the dump includes stable
+`FRDGCapture::ExecutionPlan` owns the stable
 batch identities, queue roles, dependency causes and handoff locations. No
 native completion values or physical queue-family indices enter this data.
 

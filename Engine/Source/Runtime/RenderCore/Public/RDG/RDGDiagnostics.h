@@ -177,8 +177,6 @@ namespace Durin
 	// Owns an immutable diagnostic snapshot independent of graph/RHI lifetimes.
 	struct FRDGCapture final
 	{
-		// Original execution report; rejected repeated attempts do not replace it.
-		std::optional<FRDGExecutionResult> ExecutionResult;
 		// False before execution or after compilation failure; compiled arrays are empty.
 		bool bCompiled = false;
 		FRDGBudget Budget;
@@ -193,6 +191,5 @@ namespace Durin
 		std::vector<FRDGResourceLifetime> ResourceLifetimes;
 		std::vector<FRDGCullingDecision> CullingDecisions;
 		FRDGExecutionPlan ExecutionPlan;
-		std::string Dump;
 	};
 } // namespace Durin

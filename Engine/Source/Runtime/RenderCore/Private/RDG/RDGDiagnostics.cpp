@@ -2,47 +2,6 @@
 
 namespace Durin::RDGPrivate
 {
-	namespace
-	{
-		auto DependencyKindName(ERDGDependencyKind Kind) -> const char*;
-		auto PassTypeName(ERDGPassType Type) -> const char*;
-		auto GraphUseName(ERDGUse Use) -> const char*;
-
-		auto DependencyKindName(ERDGDependencyKind Kind) -> const char*
-		{
-			switch (Kind)
-			{
-			case ERDGDependencyKind::Value: return "value";
-			case ERDGDependencyKind::Execution: return "execution";
-			case ERDGDependencyKind::Explicit: return "explicit";
-			}
-			return "unknown";
-		}
-
-		auto PassTypeName(ERDGPassType Type) -> const char*
-		{
-			switch (Type)
-			{
-			case ERDGPassType::Graphics: return "graphics";
-			case ERDGPassType::Compute: return "compute";
-			case ERDGPassType::Copy: return "copy";
-			}
-			return "unknown";
-		}
-
-		auto GraphUseName(ERDGUse Use) -> const char*
-		{
-			switch (Use)
-			{
-			case ERDGUse::Read: return "read";
-			case ERDGUse::Write: return "write";
-			case ERDGUse::ReadWrite: return "read-write";
-			}
-			return "unknown";
-		}
-
-		}
-
 	auto ParameterMemberKindName(ERDGParameterMemberKind Kind)
 		-> const char*
 	{
@@ -164,7 +123,7 @@ namespace Durin
 		// This does not schedule, allocate, execute, or alter the compiled plan.
 		auto Layout = BuildTrackingLayout(Compiled->Resources, ResourceUses,
 			Compiled->Budget.MaxSubresources);
-		requiref(Layout.has_value(), "compiled RDG diagnostic layout failed: {}", ToString(Layout.error()));
+		requiref(Layout.has_value(), "compiled RDG diagnostic layout failed: {}", Layout.error());
 		auto Cells = std::move(*Layout);
 		std::vector<uint32> Versions(Cells.Ranges.size(), 0);
 		std::vector<uint32> VersionPasses(Cells.Ranges.size(), std::numeric_limits<uint32>::max());
@@ -281,7 +240,6 @@ namespace Durin
 	{
 		EnsureDiagnostics();
 		FRDGCapture Result;
-		Result.ExecutionResult = State->Execution.Result;
 		Result.bCompiled = State->bCompiled;
 		Result.Budget = State->Budget;
 		Result.Statistics = GetStatistics();
@@ -294,7 +252,6 @@ namespace Durin
 		Result.ResourceLifetimes = Compiled->ResourceLifetimes;
 		Result.CullingDecisions = Diagnostics->CullingDecisions;
 		Result.ExecutionPlan = Compiled->ExecutionPlan;
-		Result.Dump = Dump();
 		Result.Passes.reserve(Compiled->Passes.size());
 		for (const auto& Pass : Compiled->Passes)
 			Result.Passes.push_back({Pass.Name, Pass.Type, Pass.DeclarationIndex,
@@ -304,162 +261,4 @@ namespace Durin
 				Pass.bRaster, Pass.bRasterBegin, Pass.bRasterEnd});
 		return Result;
 	}
-
-	auto FRDGBuilder::Dump() const -> std::string
-	{
-		if (!State->bCompiled) return "render-graph: no compiled plan";
-		EnsureDiagnostics();
-		std::ostringstream Output;
-		Output << "render-graph passes=" << Compiled->Passes.size()
-			<< " edges=" << Compiled->Dependencies.size() << '\n';
-		const auto Statistics = GetStatistics();
-		Output << "texture-transitions=" << Statistics.TextureTransitions
-			<< " texture-subresource-transitions=" << Statistics.TextureTransitionSubresources << '\n';
-		for (const auto& Batch : Compiled->ExecutionPlan.Batches)
-			Output << "submission " << Batch.Id.Index << " queue="
-				<< (Batch.Queue == ERDGQueueAssignment::Graphics ? "graphics" : "async-compute")
-				<< " passes=" << Batch.FirstPass << '+' << Batch.NumPasses
-				<< " epilogue=" << Batch.bEpilogue << '\n';
-		for (const auto& Edge : Compiled->ExecutionPlan.Dependencies)
-			Output << "submission-dependency " << Edge.Before.Index << " -> " << Edge.After.Index
-				<< " kind=" << static_cast<uint32>(Edge.Kind) << " cause=" << Edge.Cause << '\n';
-		for (const auto& Handoff : Compiled->ExecutionPlan.Handoffs)
-		{
-			Output << "handoff resource=" << Handoff.ResourceId << " submission=" << Handoff.Consumer.Index
-				<< " pass=" << Handoff.ConsumerPass << " texture=" << Handoff.bTexture << " transition=" << Handoff.TransitionIndex
-				<< " source-queue=" << static_cast<uint32>(Handoff.SourceQueue) << " producers=";
-			for (const auto Producer : Handoff.GetProducers()) Output << Producer.Index << ',';
-			Output << '\n';
-		}
-		for (const auto& Split : Compiled->ExecutionPlan.SplitBarriers)
-		{
-			Output << "split-barrier producer=" << Split.Producer.Index
-				<< " consumer=" << Split.Consumer.Index << " handoffs=";
-			for (uint32 Handoff : Split.HandoffIndices) Output << Handoff << ',';
-			Output << '\n';
-		}
-		const auto& Allocations = State->Execution.AllocationStatistics;
-		Output << "allocation active-resources="
-			<< Allocations.ActiveResources
-			<< " retained-resources="
-			<< Allocations.RetainedResources
-			<< " active-bytes=" << Allocations.ActiveBytes
-			<< " retained-bytes=" << Allocations.RetainedBytes
-			<< " peak-active-bytes="
-			<< Allocations.PeakActiveBytes
-			<< " hits=" << Allocations.ReuseHits
-			<< " misses=" << Allocations.ReuseMisses
-			<< " evictions=" << Allocations.Evictions
-			<< " failures=" << Allocations.Failures << '\n';
-		for (uint32 Index = 0; Index < Compiled->Passes.size(); ++Index)
-		{
-			const auto& Pass = Compiled->Passes[Index];
-			Output << "pass " << Index << " decl=" << Pass.DeclarationIndex
-				<< " type=" << PassTypeName(Pass.Type) << " name=" << Pass.Name
-				<< " buffers=" << Pass.Barriers.GetBufferTransitions().size()
-				<< " textures=" << Pass.Barriers.GetTextureTransitions().size();
-			if (!Pass.ParameterStructName.empty())
-				Output << " parameters=" << Pass.ParameterStructName;
-			if (Pass.bRaster)
-				Output << " raster-begin=" << Pass.bRasterBegin << " raster-end=" << Pass.bRasterEnd;
-			Output << '\n';
-		}
-		for (const auto& Edge : Compiled->Dependencies)
-			Output << "edge " << Edge.BeforePass << "->" << Edge.AfterPass
-				<< " kind=" << DependencyKindName(Edge.Kind)
-				<< " cause=" << Edge.Cause << " recording-prerequisite=" << Edge.bRecordingPrerequisite << '\n';
-		for (const auto& Alias : Compiled->ExecutionPlan.AliasingHandoffs)
-			Output << "alias " << Alias.BeforeResource << "->" << Alias.AfterResource << " pass=" << Alias.ConsumerPass << '\n';
-		Output << "final buffers=" << Compiled->FinalBarriers.GetBufferTransitions().size()
-			<< " textures=" << Compiled->FinalBarriers.GetTextureTransitions().size() << '\n';
-		for (const auto& Lifetime : Compiled->ResourceLifetimes)
-			Output << "lifetime name=" << Lifetime.Name << " first="
-				   << Lifetime.FirstPass << " last=" << Lifetime.LastPass
-				   << " external=" << Lifetime.bExternal
-				   << " culled=" << Lifetime.bCulled << '\n';
-		for (const auto& Decision : Diagnostics->CullingDecisions)
-			Output << "culling name=" << Decision.Name << " culled="
-				<< Decision.bCulled << " reason=" << Decision.Reason << '\n';
-		for (const auto& Resource : Diagnostics->Resources)
-			Output << "resource id=" << Resource.ResourceId << " name="
-				   << Resource.Name << " kind=" << static_cast<uint32>(Resource.Kind)
-				   << " external=" << Resource.bExternal << " preparation="
-				   << Resource.Preparation << " allocation="
-				   << Resource.AllocationDisposition << " allocation-id="
-				   << Resource.PhysicalAllocationId << " value-type="
-				   << Resource.ValueType << " format="
-				   << static_cast<uint32>(Resource.TextureFormat) << " extent="
-				   << Resource.TextureExtent.x << 'x' << Resource.TextureExtent.y
-				   << " layers=" << Resource.TextureArraySize << " mips="
-				   << static_cast<uint32>(Resource.TextureMips) << " buffer-size="
-				   << Resource.BufferSize << " stride=" << Resource.BufferStride << '\n';
-		for (const auto& Parameter : Diagnostics->Parameters)
-		{
-			Output << "parameter pass=" << Parameter.PassDeclarationIndex
-				<< " field=" << Parameter.FieldPath << " kind="
-				<< ParameterMemberKindName(Parameter.Kind) << " present="
-				<< Parameter.bPresent << " resource=";
-			if (Parameter.bPresent) Output << Parameter.ResourceId;
-			else Output << "none";
-			Output << " direction=" << GraphUseName(Parameter.Use)
-				<< " access=" << static_cast<uint32>(Parameter.Access)
-				<< " aspects="
-				<< static_cast<uint32>(Parameter.TextureRange.Aspects) << " mip="
-				<< Parameter.TextureRange.FirstMip << '+'
-				<< Parameter.TextureRange.NumMips << " layer="
-				<< Parameter.TextureRange.FirstArrayLayer << '+'
-				<< Parameter.TextureRange.NumArrayLayers << " offset="
-				<< Parameter.BufferOffset << " size=" << Parameter.BufferSize
-				<< " discard=" << Parameter.bDiscard << " store="
-				<< Parameter.bStore << " managed="
-				<< Parameter.bPassManagedTransition << " result-access="
-				<< static_cast<uint32>(Parameter.ResultAccess);
-			if (!Parameter.ShaderBindingName.empty())
-				Output << " shader-binding=" << Parameter.ShaderBindingName
-					<< " binding-type="
-					<< static_cast<uint32>(Parameter.ShaderBindingType);
-			if (Parameter.Kind == ERDGParameterMemberKind::ColorAttachmentBinding
-				|| Parameter.Kind == ERDGParameterMemberKind::DepthStencilAttachmentBinding)
-				Output << " load-action=" << static_cast<uint32>(Parameter.LoadAction)
-					<< " store-action=" << static_cast<uint32>(Parameter.StoreAction);
-			Output << '\n';
-		}
-		for (const auto& Use : Diagnostics->Uses)
-		{
-			Output << "use pass=" << Use.PassDeclarationIndex << " resource="
-				<< Use.ResourceId << " direction=" << GraphUseName(Use.Use)
-				<< " version=" << Use.Version << " access="
-				<< static_cast<uint32>(Use.Access) << " aspects="
-				<< static_cast<uint32>(Use.TextureRange.Aspects) << " mip="
-				<< Use.TextureRange.FirstMip << '+' << Use.TextureRange.NumMips
-				<< " layer=" << Use.TextureRange.FirstArrayLayer << '+'
-				<< Use.TextureRange.NumArrayLayers << " offset=" << Use.BufferOffset
-				<< " size=" << Use.BufferSize << " discard=" << Use.bDiscard
-				<< " store=" << Use.bStore;
-			if (!Use.ParameterPath.empty())
-				Output << " field=" << Use.ParameterPath;
-			if (!Use.ShaderBindingName.empty())
-				Output << " shader-binding=" << Use.ShaderBindingName
-					<< " binding-type="
-					<< static_cast<uint32>(Use.ShaderBindingType);
-			Output << '\n';
-		}
-		for (const auto& Transition : Diagnostics->Transitions)
-			Output << "transition resource=" << Transition.ResourceId << " pass="
-				<< Transition.PassIndex << " before="
-				<< static_cast<uint32>(Transition.Before) << " after="
-				<< static_cast<uint32>(Transition.After) << " aspects="
-				<< static_cast<uint32>(Transition.TextureRange.Aspects) << " mip="
-				<< Transition.TextureRange.FirstMip << '+'
-				<< Transition.TextureRange.NumMips << " layer="
-				<< Transition.TextureRange.FirstArrayLayer << '+'
-				<< Transition.TextureRange.NumArrayLayers << " offset="
-				<< Transition.BufferOffset << " size=" << Transition.BufferSize
-				<< " discard=" << Transition.bDiscardContents
-				<< " kind=" << (Transition.Kind == ERDGTransitionKind::RHIBarrier
-					? "rhi-barrier" : Transition.Kind == ERDGTransitionKind::RasterOrdered ? "raster-ordered" : "pass-managed")
-				<< " final=" << Transition.bFinal << '\n';
-		return Output.str();
-	}
-
 }

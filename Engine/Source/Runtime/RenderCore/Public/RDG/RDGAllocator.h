@@ -7,39 +7,6 @@
 
 namespace Durin
 {
-	enum class ERDGAllocationError : uint8
-	{
-		AllocatorFailure,
-		AllocationKindInvalid,
-		AllocationRetirementPending,
-		PhysicalAllocationFailed,
-		AllocationPublicationFailed,
-	};
-	RENDERCORE_API auto ToString(ERDGAllocationError Error) -> std::string_view;
-
-	struct FRDGAllocationBudgetError
-	{
-		uint64 Actual = 0, Limit = 0;
-	};
-	RENDERCORE_API auto ToString(const FRDGAllocationBudgetError& Error) -> std::string;
-
-	struct FRDGAllocationFailure
-	{
-		ERDGAllocationError Reason;
-		uint32 ResourceId = UINT32_MAX;
-	};
-	RENDERCORE_API auto ToString(const FRDGAllocationFailure& Error) -> std::string;
-
-	struct FRDGAllocationError
-	{
-		using FDetail = std::variant<FRDGAllocationFailure, FRDGAllocationBudgetError>;
-		FDetail Detail;
-		template<typename T> requires std::constructible_from<FDetail, T>
-		FRDGAllocationError(T Error) : Detail(std::move(Error)) {}
-	};
-	RENDERCORE_API auto ToString(const FRDGAllocationError& Error) -> std::string;
-	using FRDGAllocationResult = std::expected<void, FRDGAllocationError>;
-
 	// A successful terminal graph join proves completion of every using queue.
 	// Unpublished, canceled and failed recordings never authorize pool reuse.
 	class FRDGAllocationRetirement final
@@ -82,7 +49,6 @@ namespace Durin
 		uint64 ReuseHits = 0;
 		uint64 ReuseMisses = 0;
 		uint64 Evictions = 0;
-		uint64 Failures = 0;
 	};
 
 	// Owns one complete candidate allocation result until graph execution retires.
@@ -113,10 +79,8 @@ namespace Durin
 		FRDGAllocationStatistics Statistics;
 	};
 
-	// Allocates one retained batch atomically. Implementations must not publish a
-	// partial result when returning failure. bExtracted resources transfer out of
-	// reusable ownership even if subsequent recording fails. Other allocations
-	// are borrowed for one ordered Execute; retaining a reference is not an export.
+	// Allocates all retained requests. Extracted resources leave reusable ownership.
+	// Other allocations are borrowed for one ordered Execute.
 	// Reuse requires ordered GPU uses on the same RHI timeline, or explicit GPU
 	// completion/synchronization across timelines. CPU return is not GPU completion.
 	class RENDERCORE_API FRDGAllocator
@@ -127,6 +91,6 @@ namespace Durin
 		virtual auto SupportsAsyncCompute() const -> bool { return false; }
 		virtual auto Allocate(std::span<const FRDGAllocationRequest> Requests,
 			FRDGAllocatedResources& OutResources)
-			-> FRDGAllocationResult = 0;
+			-> void = 0;
 	};
 } // namespace Durin

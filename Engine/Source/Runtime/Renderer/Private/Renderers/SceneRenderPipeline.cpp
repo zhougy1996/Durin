@@ -337,7 +337,8 @@ namespace Durin
 			if (Render(Graph, Commands))
 			{
 				auto Capture = Family.bCaptureGraph ? std::make_shared<FRDGCapture>() : nullptr;
-				if (ExecuteGraph_RenderThread(Graph, Commands, Capture.get())) Result.Result = ERenderViewResult::Success;
+				ExecuteGraph_RenderThread(Graph, Commands, Capture.get());
+				Result.Result = ERenderViewResult::Success;
 				Result.GraphCapture = std::move(Capture);
 			}
 		}
@@ -516,13 +517,13 @@ namespace Durin
 		FRDGBuilder& Graph,
 		FRHICommandListImmediate& CommandList,
 		FRDGCapture* OutRenderGraphCapture
-	) -> bool
+	) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ExecuteGraph");
 		FGPUTimingQueryRHIRef Timing;
 		if (Service.ViewGPUTimingSink && ShouldSampleRHIGPUTiming()) Timing = GDynamicRHI->RHICreateGPUTimingQuery();
 		if (Timing) CommandList.BeginGPUTimingQuery(Timing);
-		const auto Result = Graph.Execute(CommandList, &Service.RDGAllocator);
+		Graph.Execute(CommandList, &Service.RDGAllocator);
 		if (Timing)
 		{
 			CommandList.EndGPUTimingQuery(Timing);
@@ -532,15 +533,7 @@ namespace Durin
 		// Hand its closed prefix to RHI before later view/UI work is recorded.
 		if (CommandList.IsRHIThreadEnabled() && CommandList.CanDispatchToRHIThread())
 			CommandList.DispatchToRHIThread();
-		const bool Executed = Result.has_value();
-		if (!Executed)
-		{
-			DURIN_WARN("Scene render graph {} failed: {}",
-				Durin::GetRDGExecutionStatus(Result) == ERDGExecutionStatus::CompileFailed ? "compilation" : "execution",
-				ToString(Result.error()));
-		}
 		PublishSceneRenderGraphCapture(
 			Graph, OutRenderGraphCapture);
-		return Executed;
 	}
 } // namespace Durin

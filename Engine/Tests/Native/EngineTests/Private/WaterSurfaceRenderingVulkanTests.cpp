@@ -468,7 +468,6 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 		std::filesystem::create_directories(Evidence);
 		const auto Name = bReversed ? "ReversedZ" : "ForwardZ";
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(Front.Pixels, Evidence / (std::string(Name) + ".rgba8")));
-		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Front.Graph.Dump)), Evidence / (std::string(Name) + "-rdg.txt")));
 
 		const FVariant Mixed{.bOverlay = true, .bFront = true, .bPost = true, .bMixedDepth = true};
 		FCapture Flat, GPUDisplaced, CPUDisplaced;

@@ -132,62 +132,42 @@ namespace Durin
 	};
 
 	auto FRDGBuilder::Execute(FRHICommandListImmediate& CommandList,
-		FRDGAllocator* Allocator) -> FRDGExecutionResult
+		FRDGAllocator* Allocator) noexcept -> void try
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Execute");
-		if (State->Lifecycle != ERDGBuilderState::Building)
-			return std::unexpected(ERDGStateError::BuilderConsumed);
+		RequireBuilding();
 		State->Lifecycle = ERDGBuilderState::Compiling;
-		struct FFailureGuard
-		{
-			ERDGBuilderState& State;
-			~FFailureGuard()
-			{
-				if (State != ERDGBuilderState::Recorded) State = ERDGBuilderState::Failed;
-			}
-		} Guard{State->Lifecycle};
-		State->Execution.Result = std::unexpected(FRDGExecutionError{
-			FRDGCompileError{ERDGStateError::CompilationIncomplete}});
-		if (auto Result = Compile(); !Result)
-		{
-			State->Execution.Result = std::unexpected(FRDGExecutionError{std::move(Result.error())});
-			return *State->Execution.Result;
-		}
+		const auto CompiledGraph = Compile();
+		requiref(CompiledGraph, "RDG compilation failed: {}", CompiledGraph.error());
 		State->Lifecycle = ERDGBuilderState::Preparing;
-		State->Execution.Result = std::unexpected(FRDGExecutionError{
-			FRDGPreparationError{ERDGStateError::PreparationIncomplete}});
-		if (auto Result = Record(CommandList, Allocator); !Result)
-		{
-			State->Execution.Result = std::unexpected(FRDGExecutionError{std::move(Result.error())});
-			return *State->Execution.Result;
-		}
+		Record(CommandList, Allocator);
 		State->Lifecycle = ERDGBuilderState::Recorded;
-		State->Execution.Result = FRDGExecutionResult{};
-		return *State->Execution.Result;
+	}
+	catch (const std::exception& Error)
+	{
+		requiref(false, "RDG execution threw: {}", Error.what());
 	}
 
 	auto FRDGBuilder::Record(
-		FRHICommandListImmediate& CommandList, FRDGAllocator* Allocator) -> FRDGPreparationResult
+		FRHICommandListImmediate& CommandList, FRDGAllocator* Allocator) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Record");
 		FScopedMicrosecondTimer ExecuteTimer(State->Execution.Microseconds);
 		FExecutionContext Context;
 		{
 			FScopedMicrosecondTimer PreparationTimer(State->Phases.PreparationMicroseconds);
-			if (auto Result = AllocateResources(Allocator); !Result) return Result;
-			if (auto Result = PrepareExecution(Context, Allocator); !Result) return Result;
+			AllocateResources(Allocator);
+			PrepareExecution(Context, Allocator);
 		}
 
 		FScopedMicrosecondTimer RecordingTimer(State->Phases.RecordingMicroseconds);
 		State->Execution.PassDrawCounts.resize(Compiled->Passes.size());
 		State->Lifecycle = ERDGBuilderState::Recording;
-		State->Execution.Result = std::unexpected(FRDGExecutionError{ERDGStateError::RecordingIncomplete});
-		if (auto Result = RecordPasses(CommandList, Context); !Result) return Result;
+		RecordPasses(CommandList, Context);
 		PublishExtractions();
-		return {};
 	}
 
-	auto FRDGBuilder::AllocateResources(FRDGAllocator* Allocator) -> FRDGPreparationResult
+	auto FRDGBuilder::AllocateResources(FRDGAllocator* Allocator) -> void
 	{
 		auto& Backings = State->Execution.Backings;
 		Backings.resize(Compiled->Resources.size());
@@ -197,8 +177,9 @@ namespace Durin
 			Backings[Index].Buffer = Compiled->Resources[Index].Buffer;
 		}
 
-		if (Allocator != nullptr && !Compiled->AllocationRequests.empty())
+		if (!Compiled->AllocationRequests.empty())
 		{
+			requiref(Allocator != nullptr, "RDG transient resources require an allocator.");
 			FRDGAllocatedResources Candidate(
 				static_cast<uint32>(Compiled->Resources.size()));
 			std::span<const FRDGAllocationRequest> Requests = Compiled->AllocationRequests;
@@ -212,21 +193,13 @@ namespace Durin
 				for (auto& Request : AsyncRequests) Request.Retirement = State->Execution.AllocationRetirement;
 				Requests = AsyncRequests;
 			}
-			auto AllocationResult = [&] {
-				DURIN_PROFILE_CPU_ZONE_NAMED("RDG.AllocateResources");
-				auto Result = Allocator->Allocate(Requests, Candidate);
-				DURIN_PROFILE_CPU_ZONE_TEXT(std::format(
-					"requests={} reuse_hits={} reuse_misses={} failures={} success={}",
-					Requests.size(), Candidate.Statistics.ReuseHits,
-					Candidate.Statistics.ReuseMisses, Candidate.Statistics.Failures,
-					Result.has_value()));
-				return Result;
-			}();
-			State->Execution.AllocationStatistics = Candidate.Statistics;
-			if (!AllocationResult.has_value())
 			{
-				return AllocationResult;
+				DURIN_PROFILE_CPU_ZONE_NAMED("RDG.AllocateResources");
+				Allocator->Allocate(Requests, Candidate);
+				DURIN_PROFILE_CPU_ZONE_TEXT(std::format("requests={} reuse_hits={} reuse_misses={}",
+					Requests.size(), Candidate.Statistics.ReuseHits, Candidate.Statistics.ReuseMisses));
 			}
+			State->Execution.AllocationStatistics = Candidate.Statistics;
 			for (const FRDGAllocationRequest& Request : Compiled->AllocationRequests)
 			{
 				if (Candidate.AliasSources[Request.ResourceId] != UINT32_MAX)
@@ -237,34 +210,23 @@ namespace Durin
 						|| Candidate.AllocationIds[Source] != Candidate.AllocationIds[Request.ResourceId]
 						|| (Candidate.Textures[Request.ResourceId] && Candidate.Textures[Request.ResourceId] == Candidate.Textures[Source])
 						|| (Candidate.Buffers[Request.ResourceId] && Candidate.Buffers[Request.ResourceId] == Candidate.Buffers[Source]))
-						return std::unexpected(FRDGAllocationError{FRDGAllocationFailure{
-							ERDGAllocationError::AllocationKindInvalid, Request.ResourceId}});
+						requiref(false, "Invalid RDG alias backing for {}.", Compiled->Resources[Request.ResourceId].Name);
 				}
 				const bool bReady = Request.Kind == ERDGResourceKind::Texture
 					? static_cast<bool>(Candidate.Textures[Request.ResourceId])
 					: static_cast<bool>(Candidate.Buffers[Request.ResourceId]);
-				if (!bReady)
-				{
-					return std::unexpected(FRDGMissingAllocationError{Request.ResourceId});
-				}
+				requiref(bReady, "Missing RDG backing for {}.", Compiled->Resources[Request.ResourceId].Name);
 				if (Request.Kind == ERDGResourceKind::Texture)
 				{
 					const FRHITextureDesc Actual = DescribeTexture(
 						*Candidate.Textures[Request.ResourceId]);
-					if (!TextureBackingIsCompatible(Actual, Request.TextureDesc))
-					{
-						return std::unexpected(FRDGTextureAllocationError{.ResourceId = Request.ResourceId,
-								.Expected = Request.TextureDesc,
-								.Actual = Actual});
-					}
+					requiref(TextureBackingIsCompatible(Actual, Request.TextureDesc),
+						"Incompatible RDG texture backing for {}.", Compiled->Resources[Request.ResourceId].Name);
 				}
-				else if (!BufferBackingIsCompatible(
-					Candidate.Buffers[Request.ResourceId]->GetDesc(),
-					Request.BufferDesc))
+				else
 				{
-					return std::unexpected(FRDGBufferAllocationError{.ResourceId = Request.ResourceId,
-							.Expected = Request.BufferDesc,
-							.Actual = Candidate.Buffers[Request.ResourceId]->GetDesc()});
+					requiref(BufferBackingIsCompatible(Candidate.Buffers[Request.ResourceId]->GetDesc(), Request.BufferDesc),
+						"Incompatible RDG buffer backing for {}.", Compiled->Resources[Request.ResourceId].Name);
 				}
 			}
 			for (const FRDGAllocationRequest& Request : Compiled->AllocationRequests)
@@ -293,20 +255,15 @@ namespace Durin
 					);
 			}
 		}
-		else if (!Compiled->AllocationRequests.empty())
-		{
-			return std::unexpected(ERDGPreparationError::AllocatorMissing);
-		}
 		// Imports and transient aliases without a pool owner retain views for this execution.
 		for (auto& Backing : Backings)
 		{
 			if (Backing.Texture && !Backing.TextureViews) Backing.TextureViews = std::make_shared<FRHITextureViewCache>();
 		}
-		return {};
 	}
 
 	auto FRDGBuilder::PrepareExecution(FExecutionContext& Context,
-		FRDGAllocator* Allocator) -> FRDGPreparationResult
+		FRDGAllocator* Allocator) -> void
 	{
 		Context.PreparedPassBarriers.reserve(Compiled->Passes.size());
 		for (const auto& Pass : Compiled->Passes)
@@ -396,7 +353,7 @@ namespace Durin
 					Context.PreparedTransitions.LoweredBuffers[Index] = true;
 				}
 				auto Transfer = GDynamicRHI->RHICreateQueueTransfer(Desc);
-				if (!Transfer) return std::unexpected(ERDGPreparationError::QueueTransferFailed);
+				requiref(Transfer, "RDG queue transfer creation failed.");
 				Context.Acquires[Consumer.Id.Index].push_back(Transfer);
 				const auto Producer = std::ranges::find_if(Handoff.GetProducers(), [&](const auto Id) {
 					return Compiled->ExecutionPlan.Batches[Id.Index].Queue == Handoff.SourceQueue;
@@ -441,7 +398,7 @@ namespace Durin
 					}
 				}
 				auto Transition = GDynamicRHI->RHICreateTransition(std::move(Desc));
-				if (!Transition) return std::unexpected(ERDGPreparationError::TransitionCreationFailed);
+				requiref(Transition, "RDG transition creation failed.");
 				Context.TransitionBegins[Split.Producer.Index].push_back(Transition);
 				Context.TransitionEnds[Split.Consumer.Index].push_back(std::move(Transition));
 			}
@@ -458,11 +415,10 @@ namespace Durin
 				Inputs.erase(std::unique(Inputs.begin(), Inputs.end()), Inputs.end());
 			}
 		}
-		return {};
 	}
 
 	auto FRDGBuilder::RecordPasses(FRHICommandListImmediate& CommandList,
-		const FExecutionContext& Context) -> FRDGPreparationResult
+		const FExecutionContext& Context) -> void
 	{
 		auto RecordOwnedPassCommands = [this](uint32 PassIndex) {
 			FRHICommandList PassCommands;
@@ -477,7 +433,7 @@ namespace Durin
 		};
 		struct FPendingRecordings
 		{
-			std::vector<Tasks::TTask<std::optional<FRHICommandList>>> RecordTasks;
+			std::vector<Tasks::TTask<FRHICommandList>> RecordTasks;
 			size_t NextTaskIndex = 0;
 			~FPendingRecordings()
 			{
@@ -490,7 +446,7 @@ namespace Durin
 			bool bOpen = false;
 			~FCloseRaster() { if (bOpen) Commands.EndRenderPass(); }
 		};
-		auto TakeRecordedPassCommands = [&](uint32 FirstPassIndex) -> std::optional<FRHICommandList> {
+		auto TakeRecordedPassCommands = [&](uint32 FirstPassIndex) -> FRHICommandList {
 			if (PendingRecordings.NextTaskIndex == PendingRecordings.RecordTasks.size())
 			{
 				PendingRecordings.RecordTasks.clear();
@@ -511,9 +467,12 @@ namespace Durin
 				PendingRecordings.RecordTasks.reserve(EndPassIndex - FirstPassIndex);
 				for (uint32 PassIndex = FirstPassIndex; PassIndex < EndPassIndex; ++PassIndex)
 					PendingRecordings.RecordTasks.push_back(Tasks::LaunchTask("RDG.RecordPass",
-						[RecordOwnedPassCommands, PassIndex]() -> std::optional<FRHICommandList> {
+						[this, RecordOwnedPassCommands, PassIndex]() noexcept -> FRHICommandList {
 							try { return RecordOwnedPassCommands(PassIndex); }
-							catch (...) { return std::nullopt; }
+							catch (const std::exception& Error) {
+								requiref(false, "RDG parallel pass recording failed in {}: {}", Compiled->Passes[PassIndex].Name, Error.what());
+								std::terminate();
+							}
 						}));
 			}
 			// Consume in pass order; later recorders may still be using the graph.
@@ -640,10 +599,8 @@ namespace Durin
 					if (Runtime.RecordingExecute && *Runtime.RecordingExecute)
 					{
 						auto PassCommands = TakeRecordedPassCommands(Index);
-						if (!PassCommands)
-							return std::unexpected(FRDGPreparationError{ERDGStateError::RecordingIncomplete});
-						State->Execution.PassDrawCounts[Index] = PassCommands->GetNumRecordedDrawCommands();
-						CommandList.QueueCommandList(std::move(*PassCommands));
+						State->Execution.PassDrawCounts[Index] = PassCommands.GetNumRecordedDrawCommands();
+						CommandList.QueueCommandList(std::move(PassCommands));
 					}
 					else
 					{
@@ -663,7 +620,6 @@ namespace Durin
 			CloseSubmission.Close();
 			DispatchCompletedBatch(Batch.Id.Index + 1 == Compiled->ExecutionPlan.Batches.size(), Batch.bDispatchAfter);
 		}
-		return {};
 	}
 
 	auto FRDGBuilder::PublishExtractions() -> void
@@ -717,8 +673,8 @@ namespace Durin
 		requiref(Handle.Owner == Graph.Compiled->Owner
 			&& Handle.Index < Graph.Compiled->Resources.size(),
 			"Render graph callback used an invalid texture handle.");
-		requiref(PassIndex < Graph.Compiled->RuntimePasses.size()
-			&& std::ranges::find(Graph.Compiled->RuntimePasses[PassIndex].ResourceIndices,
+		requiref(PassIndex < Graph.Compiled->RuntimePasses.size(), "Invalid RDG runtime pass index {}.", PassIndex);
+		checkf(std::ranges::find(Graph.Compiled->RuntimePasses[PassIndex].ResourceIndices,
 				Handle.Index) != Graph.Compiled->RuntimePasses[PassIndex].ResourceIndices.end(),
 			"Render graph pass '{}' accessed undeclared texture resource {} ('{}').",
 			PassIndex < Graph.Compiled->Passes.size()
@@ -737,8 +693,8 @@ namespace Durin
 		requiref(Handle.Owner == Graph.Compiled->Owner
 			&& Handle.Index < Graph.Compiled->Resources.size(),
 			"Render graph callback used an invalid buffer handle.");
-		requiref(PassIndex < Graph.Compiled->RuntimePasses.size()
-			&& std::ranges::find(Graph.Compiled->RuntimePasses[PassIndex].ResourceIndices,
+		requiref(PassIndex < Graph.Compiled->RuntimePasses.size(), "Invalid RDG runtime pass index {}.", PassIndex);
+		checkf(std::ranges::find(Graph.Compiled->RuntimePasses[PassIndex].ResourceIndices,
 				Handle.Index) != Graph.Compiled->RuntimePasses[PassIndex].ResourceIndices.end(),
 			"Render graph pass '{}' accessed undeclared buffer resource {} ('{}').",
 			PassIndex < Graph.Compiled->Passes.size()
@@ -761,7 +717,7 @@ namespace Durin
 		const auto& Resource = Compiled->Resources[Index];
 		requiref(Resource.ValueTypeIdentity != nullptr && Resource.ValueTypeIdentity == TypeIdentity,
 			"Reading a render graph result used a wrongly typed value handle.");
-		requiref(std::ranges::any_of(Compiled->RuntimePasses, [Index](const auto& Pass) {
+		checkf(std::ranges::any_of(Compiled->RuntimePasses, [Index](const auto& Pass) {
 			return std::ranges::any_of(Pass.ValueUses, [Index](const auto& Use) {
 				return Use.first == Index && Use.second == ERDGUse::Write;
 			});
@@ -782,8 +738,8 @@ namespace Durin
 		requiref(Resource.ValueTypeIdentity != nullptr
 			&& Resource.ValueTypeIdentity == TypeIdentity,
 			"Render graph callback used a wrongly typed value handle.");
-		requiref(PassIndex < Graph.Compiled->RuntimePasses.size()
-			&& std::ranges::any_of(Graph.Compiled->RuntimePasses[PassIndex].ValueUses,
+		requiref(PassIndex < Graph.Compiled->RuntimePasses.size(), "Invalid RDG runtime pass index {}.", PassIndex);
+		checkf(std::ranges::any_of(Graph.Compiled->RuntimePasses[PassIndex].ValueUses,
 				[&](const auto& Use) {
 					return Use.first == Index && Use.second == (bWrite
 						? ERDGUse::Write : ERDGUse::Read);

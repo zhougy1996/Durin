@@ -1119,8 +1119,8 @@ namespace Durin
 					Builder.QueueBufferUpload(Target, 8, std::as_bytes(std::span{Source}).subspan(8));
 					Source[4] = 77;
 					Builder.QueueBufferUpload(Target, 4, std::as_bytes(std::span{Source}).subspan(4, 4));
-					const auto Result = Builder.Execute(Commands);
-					ASSERT_TRUE(Result) << ToString(Result.error());
+					Builder.Execute(Commands);
+
 				}
 				const FRHITextureSubresourceRange WholeColor{
 					ERHITextureAspect::Color, 0, 1, 0, 1};
@@ -1559,8 +1559,8 @@ namespace Durin
 						FRDGBuilderTestAccessor::UseTexture(Graph, Pass, GraphImage, WholeColor,
 							Index == 0 ? ERDGUse::Write : ERDGUse::ReadWrite, ERHIAccess::ComputeShaderReadWrite, Index == 0);
 					}
-					const auto Result = Graph.Execute(Commands);
-					ASSERT_TRUE(Result.has_value()) << ToString(Result.error());
+					Graph.Execute(Commands);
+
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::None);
 					ASSERT_EQ(FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph).size(), 3u);
 					for (uint32 Index = 0; Index < 2; ++Index)

@@ -4,7 +4,7 @@ Summary: Define how callers declare, parameterize and submit one frame-local ren
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-02
+Last reviewed: 2026-12-04
 
 ## Reading and Calling the Graph
 
@@ -17,9 +17,8 @@ The authoring sequence follows the same setup/execute separation as
    the parameter reference into `AddPass` or `AddRecordingPass`. Repeat in
    producer-before-consumer order. Callbacks run later during execution.
 3. Queue extractions for resources needed outside the graph, or mark passes with
-   external effects as roots. Call `Execute(CommandList, Allocator)` once and
-   check its result before using extracted outputs.
-4. Inspect `Capture()`, `GetStatistics()`, or the execution result on the same
+   external effects as roots. Call `Execute(CommandList, Allocator)` once before using extracted outputs.
+4. Inspect `Capture()` or `GetStatistics()` on the same
    builder when diagnostics are needed.
 
 `AddPass` receives an immediate command list. `AddRecordingPass` receives an
@@ -40,14 +39,12 @@ or executing a graph through `FRDGBuilder`; narrower consumers use:
 
 - `RDG/RDGDefinitions.h` for shared enums, resource descriptions, and graph handles.
 - `RDG/RDGParameters.h` for parameter wrappers, metadata/layout construction,
-  resolution, shader scopes, and metadata errors.
-- `RDG/RDGAllocator.h` for allocation requests, results, retirement, and allocator errors.
-- `RDG/RDGExecution.h` for compilation/preparation/execution errors and results,
-  budgets, dependencies, barriers, and the logical execution plan.
+  resolution, shader scopes, and layout validation.
+- `RDG/RDGAllocator.h` for allocation requests, backing publication and retirement.
+- `RDG/RDGExecution.h` for execution state, budgets, dependencies, barriers, and the logical execution plan.
 - `RDG/RDGDiagnostics.h` for owning captures and observational statistics.
 
-Errors belong to the contract that produces them; shared definitions do not
-collect error domains. `RDG/RDG.h` includes these contracts, preserving the complete
+`RDG/RDG.h` includes these contracts, preserving the complete
 graph-authoring entry point. Narrower headers do not include `RDG/RDG.h`.
 
 `FRDGBuilder` owns declarations, parameters, typed values, callbacks, compiled
@@ -76,70 +73,32 @@ returned reference table through its own lifetime; allocator borrowing and RHI
 retirement rules still apply.
 
 The thread-confined lifecycle is Building -> Compiling -> Preparing -> Recording
--> Recorded, with terminal Failed on supported failures or C++ unwinding. Every
-execution attempt consumes Building, including compile and preparation failure.
-`Execute` returns `FRDGExecutionResult`, an alias for
-`std::expected<void, FRDGExecutionError>`. Success has no diagnostic payload.
-Only this boundary combines compile, preparation, and execution-state errors;
-`GetRDGExecutionStatus()` derives CompileFailed, PreparationFailed, Recorded,
-or InvalidState from the result and its active error alternative. There is no
-independently stored execution status. `GetExecutionResult()` and Capture hold
-an optional original result: absence means Execute has not started, including
-when only the native test compiler has run. Diagnostic text never determines
-success.
-Recorded means CPU recording succeeded, not GPU completion.
-A second or reentrant Execute returns InvalidState before allocations, commands,
-callbacks, or extraction, without changing the original execution report or
-compiler evidence. Supported exceptions propagate with terminal Failed state;
-interrupted recording retains an InvalidState report and incomplete-recording
-error. Fatal authoring assertions are not recovered.
-
-Reentry from parameter/value constructors consumes the builder with CompileFailed
-while storage construction is incomplete; storage cleanup still occurs exactly
-once at builder destruction.
+-> Recorded. `Execute` returns void after CPU recording and extraction publication.
+GPU completion is tracked separately. Reentrant or repeated execution is a
+release-enabled contract violation. An exception from user recording code
+terminates the process.
 
 All declaration and mutation methods require Building through release-enabled
 `requiref`, including parameter submission and allocation, resource/value/token
 creation, extraction, uses, dependencies, roots, culling, and budget edits.
 Callbacks and allocators cannot reopen authoring. The state gate does not make
-concurrent calls thread-safe. A retry requires a fresh builder and fresh graph
-declarations. External initial access must match the actual ordered entrance
+concurrent calls thread-safe. External initial access must match the actual ordered entrance
 state; a fresh builder cannot discover unrelated external uses or infer the
 previous graph's final access.
 
 ### Failure Channels
 
-Authoring failures and lifecycle failures report through two deliberately
-separate channels, and a site belongs to exactly one:
+Every build checks handle ownership and bounds, actual value types, resource ranges,
+explicit dependency direction, and physical resource availability. Debug and Release
+also check authoring contracts such as nonempty names, pass/access compatibility,
+overlapping declarations, and callback access to declared resources. Shipping trusts
+these contracts. Resource and pass names may repeat. Graph-local handles identify declarations.
+Compilation validates producer coverage, typed value writer counts and graph-wide budgets. The renderer can still defer optional
+work during view preparation before it submits a graph.
 
-- **Declaration errors** cover authoring intent that a caller can get wrong while
-  the process remains healthy: unnamed or duplicate identities, invalid ranges,
-  illegal access/use pairs, incompatible overlapping fields, unsupported raster
-  attachment sets, external contract conflicts and allocation-metadata defects.
-  The failing call records one deterministic error and yields an absent handle;
-  `Execute` returns that error and no callback runs. The editor turns an
-  unrecoverable frame into a reported failure instead of a process termination, so
-  a malformed graph never aborts authoring.
-- **Fatal assertions** cover violations no caller can recover from: opening
-  authoring outside Building, resolving an undeclared, foreign or wrongly typed
-  handle from inside a callback, reentering `Execute`, and internal compiler
-  invariants.
-
-Raster attachment eligibility therefore reports as a declaration error even
-though it is detected after the pass exists. Do not move a recoverable authoring
-check into an assertion, and do not route a callback-time contract violation
-through declaration errors: the first loses the frame, and the second defers the
-fault to a point with no declaration context.
-
-Capture, Dump, statistics, budgets, and compiler records remain inspectable on
-the builder. Before compilation or after compile failure, Capture has
-`bCompiled = false`, empty compiler records, and the declared budget; Dump
-reports no compiled plan. Partial compiler output is never published.
-Successful compilation retains `bCompiled = true` evidence after preparation
-failure. An owning `FRDGCapture` survives builder destruction. Native compiler
-tests use a test-only friend accessor defined in the native fixture that returns only diagnostic
-success/error evidence and seals the builder; production has no compile-only
-entry point.
+`Capture()` provides an owning snapshot of compiler records and statistics for
+inspection. Native compiler tests can seal a builder and inspect its plan
+without allocating or recording commands.
 
 The graph is the declaration and scheduling authority. It emits existing
 `FRHIBufferTransition` and `FRHITextureTransition` descriptors, while RHI and
@@ -159,13 +118,11 @@ skipping that check. Handles never cross graph ownership.
 
 - External resources registered through `RegisterExternalTexture` or
   `RegisterExternalBuffer` declare exact initial/final access and are retained
-  strongly by physical identity. A missing final access is a compile error. Repeated registration
+  strongly by physical identity. Registration requires an explicit final access. Repeated registration
   of the same non-null physical texture or buffer returns the first graph
   handle when kind, physical description, initial access, and final access all
   agree. The first name and declaration order remain canonical. A conflicting
-  repeat records one deterministic declaration error naming both stable
-  contracts; null imports retain the ordinary missing-resource failure and do
-  not become identity keys. Structured and byte-address buffers use ordinary
+  repeat triggers a fatal check naming both registrations. Importing a null resource is fatal. Structured and byte-address buffers use ordinary
   physical buffer identity and can be imported with the same access contract.
   Use graph-created buffers and owned graph uploads for graph-managed contents.
 - Graph-created resources begin at `ERHIAccess::Discard`, require a stored
@@ -180,9 +137,8 @@ skipping that check. Handles never cross graph ownership.
   access. It appears in scheduled passes, captures, and structural budgets;
   an output-free graph has no export node. External resources with discarded
   initial contents also require a stored producer. A counted reference is
-  published to the destination only after complete successful execution. Compile, preparation, allocation, or recording failure leaves
-  every destination unchanged. Duplicate resource or destination extraction
-  is a deterministic declaration error.
+  published to the destination only after complete successful execution. Each resource can be extracted once. Each extraction needs a distinct destination;
+  Debug and Release detect destination reuse.
 - Every use declares one nonempty exact byte range or texture
   aspect/mip/layer range. Texture tracking uses fixed aspect/mip/layer indices;
   distinct subresources remain independent. Ordinary buffers use one
@@ -226,9 +182,8 @@ Captures distinguish planned handoffs from actual `AliasSourceId` publication.
 
 `CreateValue<T>(Name, StableTypeName, ConstructorArguments...)` constructs one
 payload in aligned builder-owned storage and returns a graph-local
-`TRDGValueHandle<T>`. The stable type name is explicit diagnostic
-metadata rather than RTTI text. One graph cannot assign different stable names
-to the same C++ type or reuse one stable name for different C++ types.
+`TRDGValueHandle<T>`. The type name is a diagnostic label and may be empty, shared by different types,
+or different for two values of the same type. Value access checks the actual C++ type identity.
 
 Each typed value requires exactly one declared writer; all consumers declare
 reads. Production parameter members use `TRDGValueWrite<T>` or
@@ -239,20 +194,16 @@ and therefore do not create a second dependency scheduler.
 
 Value payloads and destructor records remain owned by the builder throughout
 compilation and recording. Builder destruction destroys each constructed payload
-exactly once. Compile failure, preparation failure, recording success or
-unwinding, and culling do not shorten storage lifetime.
-`FRDGPassResources::ReadValue`/`WriteValue` and the corresponding
-parameter-resolver methods enforce the executing pass's exact declared
-direction. Parameter resolution additionally requires the exact submitted
-wrapper address; copied, wrong-pass, wrong-direction, foreign, or wrongly typed
-members are rejected. Captures expose the stable value type and parameter field
+exactly once. Culling preserves storage lifetime.
+Value callbacks must use the direction declared by the executing pass. Debug and
+Release verify that direction. All builds check the actual value type. Parameter
+resolution also requires the exact submitted wrapper address. Captures expose the stable value type and parameter field
 path without addresses or compiler-specific type spelling.
 
 `ReadValueAfterExecute(Handle)` returns a const reference to the same
-builder-owned CPU payload after successful command recording. It validates graph
-identity, type, storage, and that the declared producer survived culling and
-executed. Calls during setup/recording or after any execution failure are
-rejected, including when an earlier producer already wrote a partial result.
+builder-owned CPU payload after successful command recording. It validates graph identity, type and storage. Callers must retain the
+producer. Debug and Release verify it executed; in Shipping, a culled writer
+can leave the constructed initial value in storage. Reads during setup or recording violate the lifecycle contract.
 Reading does not retain a pass, extract GPU resources, or wait for the GPU.
 The reference expires with the builder; callers copy only data needed beyond it.
 
@@ -289,23 +240,22 @@ serve graphics, compute, and copy declarations without retaining instance or
 graph state. Submission snapshots both forms into the same canonical uses;
 compilation and lazy diagnostics never reread access from the parameter object.
 A dynamic read cannot write or discard, and write/read-write requires write
-access. Resource category, pass domain, handle ownership, exact range, and shader
-decoration are validated before culling. Dynamic access has no managed exit
+access. All builds validate resource category, handle ownership and exact range
+before culling. Debug and Release also validate pass domain and shader decoration. Dynamic access has no managed exit
 state. Optional and fixed-array traversal and resolver address authority are
 the same as for static wrappers.
 
 `MakeRDGIndirectArgumentMetadata` fixes one buffer member to read-only
 `IndirectArgumentRead`. It is legal in graphics and compute passes, cannot be
 decorated as a reflected shader binding, and preserves its exact record range
-in dependencies, barriers, captures, dumps, budgets, extraction, and queue
+in dependencies, barriers, captures, budgets, extraction, and queue
 handoff planning.
 
 The first typed use in each module compiles that constexpr-friendly metadata
 into one function-local immutable `FRDGParameterLayout`. The layout owns
 root-relative leaf and element offsets, deterministic field paths, compact
 category indices, an offset-sorted authorization index, and a name-sorted
-shader-binding index. A valid type reuses the same layout for every allocation;
-a malformed type reuses its stable validation error. Allocations and compiled
+shader-binding index. Every allocation of a type shares its layout. Malformed metadata is fatal during layout construction. Allocations and compiled
 passes carry the exact layout pointer, so no process-global metadata registry or
 metadata-address lookup participates in graph lifetime.
 
@@ -324,14 +274,11 @@ dependency or transition, and remain plain fields of the submitted object.
 
 The parameterized `AddPass` consumes the mutable reference, freezes the
 allocation, and scans the layout elements once to lower present fields into
-the canonical compiler use model. Submission is atomic: malformed
-metadata, a foreign allocation or handle, an invalid range or access/domain
-combination, incompatible overlapping fields, or a reused reference publishes neither a
-pass callback nor a partial use set. The public `AddPass` requires a parameter
+the canonical compiler use model. Submission validates parameter storage, handles and ranges before publishing the pass.
+Debug and Release additionally diagnose incompatible access and overlapping fields. The public `AddPass` requires a parameter
 object and a typed callback; raw declarations and resource-view callbacks are
 private test-accessor operations. Both test and production callbacks enter one
-erased callback slot and one recording path. Test-only mixed-authority
-injection is still rejected before compilation.
+erased callback slot and one recording path. Debug and Release reject manual use injection on a parameterized pass.
 
 Parameter storage and destructor records remain owned by the builder. Objects
 are destroyed in reverse allocation order when the builder dies, not when a
@@ -354,11 +301,8 @@ optional object and its contained wrapper remain valid call forms.
 No resolver call recursively interprets parameter metadata.
 
 Each lowered use owns a deterministic parameter path such as
-`FGBufferPassParameters.Colors[0]`. Validation prefixes the existing normalized
-reason with the pass and field path, dumps append `field=<Path>`, and owning
-captures preserve the same string. Manual uses keep an empty path and retain
-their previous dump text. Paths never contain allocation identity, addresses,
-timestamps, or measured duration.
+`FGBufferPassParameters.Colors[0]`. The capture preserves this path so an author can correlate the declaration
+with its normalized use. Manual uses have an empty parameter path.
 
 ### Runtime Attachment Boundaries
 
@@ -396,8 +340,7 @@ ranges and accesses must agree, intermediate stores must preserve contents and
 subsequent loads must be `Load`. New barriers, non-attachment GPU writes, managed
 transitions and queue/submission frontiers prevent merging. The first load/clear
 and final store remain native operations; internal attachment ordering is captured
-as `RasterOrdered`, excluded from executable barrier counts. Failure closes the
-native raster boundary before closing its GPU submission.
+as `RasterOrdered`, excluded from executable barrier counts.
 
 Forward, hybrid bootstrap and sorted translucency use this
 entry point. Production deferred still uses an ordinary graph attachment with a
@@ -466,9 +409,8 @@ also fail before an affected parameter command, draw, or dispatch. Attachments,
 tokens, managed-transition wrappers, dynamic arrays, null descriptors, and
 partially bound arrays cannot be shader-composed.
 
-Use captures preserve `ShaderBindingName` and `ShaderBindingType`; dumps append
-`shader-binding=<Name>` and `binding-type=<Type>` beside the stable graph field
-path. Uncomposed and manual uses retain their previous capture form.
+Use captures preserve `ShaderBindingName` and `ShaderBindingType` alongside the
+stable graph field path.
 
 ## Production Authoring Contract
 
@@ -476,8 +418,7 @@ Use the [authoring sequence](#reading-and-calling-the-graph),
 [typed parameters](#typed-pass-parameters) and
 [composed shader binding](#reflected-shader-composition) contracts above.
 Declare exact cross-pass access, explicit external-effect roots and graph budgets.
-Prepare resources before callbacks; preserve graph-owned transitions and failure
-handling. Do not add hidden inter-pass resources, mutable string blackboards or
+Prepare resources before callbacks and preserve graph-owned transitions. Do not add hidden inter-pass resources, mutable string blackboards or
 observer-controlled execution.
 
 Compiler semantics belong in `RenderContractTests`; production wiring belongs
@@ -503,5 +444,4 @@ public API directly.
 
 - [Render graph execution](RenderGraphExecution.md) owns compilation order, dependency
   kinds, barrier batches, submission batching and queue policy.
-- [Render graph diagnostics](RenderGraphDiagnostics.md) owns result/error domains,
-  capture and dump shape, structural budgets and CPU timing.
+- [Render graph diagnostics](RenderGraphDiagnostics.md) owns capture contents, structural budgets and CPU timing.

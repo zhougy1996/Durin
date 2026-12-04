@@ -16,7 +16,6 @@ namespace Durin
 			std::vector<uint64> PassDrawCounts;
 			std::vector<FRHIGPUSyncPointRef> SubmissionSyncPoints;
 			std::shared_ptr<FRDGAllocationRetirement> AllocationRetirement;
-			std::optional<FRDGExecutionResult> Result;
 			uint64 Microseconds = 0;
 		};
 
@@ -35,12 +34,21 @@ namespace Durin
 		std::vector<FRDGTextureParameter> TextureViews;
 		std::unordered_map<const void*, uint32> ExternalResources;
 		std::vector<RDGPrivate::FGraphPass> Passes;
-		std::optional<FRDGCompileError> FirstDeclarationError;
 
-		template<typename ErrorType>
-		auto RecordDeclarationError(ErrorType&& Error) -> void
+		auto AddResource(RDGPrivate::FGraphResource Resource) -> void
 		{
-			if (!FirstDeclarationError) FirstDeclarationError.emplace(std::forward<ErrorType>(Error));
+			checkf(!Resource.Name.empty(), "resource name empty");
+			requiref(!Resource.bExternal || Resource.Texture || Resource.Buffer, "physical resource missing: {}", Resource.Name);
+			requiref(!Resource.bExternal || Resource.FinalAccess != ERHIAccess::None, "external final access missing: {}", Resource.Name);
+			requiref(!EnumHasAnyFlags(Resource.FinalAccess, ERHIAccess::Discard | ERHIAccess::Tracked),
+				"final access invalid: {}", Resource.Name);
+			Resources.push_back(std::move(Resource));
+		}
+
+		auto AddPass(RDGPrivate::FGraphPass Pass) -> void
+		{
+			checkf(!Pass.Name.empty(), "pass name empty");
+			Passes.push_back(std::move(Pass));
 		}
 
 		bool bEnableCulling = false;
@@ -83,7 +91,9 @@ namespace Durin
 			// Borrows immutable declaration storage for the builder execution lifetime.
 			std::span<const RDGPrivate::FOptionalAlias> OptionalAliases;
 			std::vector<uint32> ResourceIndices;
+#if DO_CHECK
 			std::vector<std::pair<uint32, ERDGUse>> ValueUses;
+#endif
 		};
 
 		uint64 Owner = 0;

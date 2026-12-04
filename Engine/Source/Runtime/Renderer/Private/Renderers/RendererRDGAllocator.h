@@ -30,19 +30,6 @@ namespace Durin
 		Count,
 	};
 
-	// Defines the structural retained-memory ceiling for descriptor-driven RDG
-	// allocation without changing feature attribution or eviction priority.
-	struct FRendererRDGAllocationPolicy final
-	{
-		static constexpr uint64 MaximumRetainedBytes =
-			640ull * 1024ull * 1024ull;
-
-		static constexpr auto IsBatchWithinStructuralBudget(uint64 Bytes) -> bool
-		{
-			return Bytes <= MaximumRetainedBytes;
-		}
-	};
-
 	class RENDERER_API FRendererRDGAllocator final : public FRDGAllocator
 	{
 	public:
@@ -56,7 +43,7 @@ namespace Durin
 		auto Release_RenderThread() -> void;
 		auto Allocate(std::span<const FRDGAllocationRequest> Requests,
 			FRDGAllocatedResources& OutResources)
-			-> FRDGAllocationResult override;
+			-> void override;
 
 
 	private:

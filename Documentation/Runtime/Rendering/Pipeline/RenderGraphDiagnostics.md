@@ -1,92 +1,37 @@
 # Render Graph Diagnostics
 
-Summary: Define render graph error domains, capture and dump contents, structural budgets and CPU timing.
+Summary: Define render graph validation, capture contents, structural budgets and CPU timing.
 
 Modules: RenderCore
 
-Last reviewed: 2026-12-02
+Last reviewed: 2026-12-04
 
-## Result and Error Domains
+## Validation and Capture
 
-Results use domain-specific `std::expected` aliases, including
-`FRDGMetadataResult`, `FRDGCompileResult`, `FRDGAllocationResult`,
-`FRDGPreparationResult`, and `FRDGExecutionResult`. There is no universal
-`FRDGResult`, `FRDGError`, global `ERDGError`, or generic diagnostic wrapper.
-Metadata, use, identity, dependency, and allocation failures have domain-local
-reason enums with fixed context types. Single-meaning failures (limits, external
-contract conflicts, missing backing, and incompatible backing) are concrete
-error types without an additional code. Aggregation variants contain complete
-errors rather than an independently selected code and context. Callers inspect
-the relevant alternative or domain reason. There is no global error-category
-classification or `GetCategory()` interface; diagnostic text is derived from
-the concrete error at presentation boundaries.
-Structural budget errors contain only the exceeded dimension,
-actual count, and limit; helpers that construct them return an error value,
-not a potentially successful result. Tracking-layout construction returns its
-owned value with a budget error and has no output parameter.
+`FRDGBuilder::Execute` and `FRDGAllocator::Allocate` return void. A graph must
+compile and its selected resources must have compatible backing before pass
+recording begins. Every build checks execution state, handle bounds and physical
+backing. Build-specific declaration checks follow the [authoring contract](RenderGraph.md#failure-channels).
+A normally returning graph has published its
+extractions. Resource retirement follows the GPU completion signal.
 
-Compilation aggregates declaration and dependency diagnostics only; allocation
-errors and backend causes do not enter metadata validation or compiler results.
+`Capture()` copies pointer-free pass, resource, parameter, use and transition
+records, dependencies, lifetimes, culling decisions, allocation observations
+and CPU timings. The editor can inspect this snapshot after builder destruction.
+Detailed compiler records are materialized on demand.
 
-Parameter layout construction returns
-`std::expected<std::unique_ptr<const FRDGParameterLayout>, FRDGMetadataError>`
-and caches either the completed immutable layout or its validation error.
-Error contexts retain names, indices, ranges, and expected/actual descriptions;
-no diagnostic borrows builder metadata or physical resource pointers.
-`ToString` overloads are declared beside their error types and implemented in
-`RDG/RDGErrorStrings.cpp`. Enum overloads return static `std::string_view` text;
-structured-error overloads return `std::string` with owned context and causes.
-Callers check the result before formatting `Result.error()` at logs, assertions,
-and UI boundaries; there is no formatter for `std::expected` itself.
-A retained result remains usable after graph destruction.
-
-`FRDGAllocator::Allocate` returns `FRDGAllocationResult`. Its error distinguishes
-a byte-budget failure from `FRDGAllocationFailure`, which carries a resource
-identity and allocation reason. Local
-allocation steps use only the latter error; aggregation occurs on return from
-the allocator. It does not carry unrelated Shader or RenderResource error
-alternatives. Its output
-table also carries allocation statistics on failure; the output parameter is
-retained for that diagnostic contract. Preparation adds backing compatibility
-and queue preparation failures, while preserving allocation identities and domain
-reasons.
-Renderer allocation publishes a complete batch only after all resources validate.
-A null resource aborts preparation before pass recording; backend logs own the
-native cause. RDG keeps no failure classification or retry state. Later graph
-executions may attempt allocation again. Rollback, retirement, extraction, and
-execution-state rules still apply.
-Capture dependency `Cause` strings, allocation
-observation tags, and resource names describe graph identities; they are not
-error codes or error transport. Console-command messages and Core modular-feature
-retirement messages likewise remain owned by their separate contracts.
-
-## Capture, Dump and Budgets
-
-`Dump()` reports stable scheduled pass identities, declaration indices,
-parameter-structure names, domains, dependency kinds/causes, logical resources,
-submitted parameter fields, normalized uses and versions, transition counts,
-preparation disposition, and final-batch counts. The dump omits builder
-identities, addresses, timestamps, and measured duration so equal declarations
-produce equal text. `Capture()` copies that dump plus pointer-free
-pass/resource/parameter/use/transition records, dependencies, lifetimes,
-culling decisions, statistics, and the original `ExecutionResult` into an owning
-value that remains valid after graph destruction. Rejected repeated execution
-attempts do not replace this report. Before execution the optional report is
-empty; compile and preparation failures retain their typed error
-and owned context. Renderer capture publication includes compile failures as
-well as preparation failures and successful recordings. Compile timing is
-available through `GetStatistics().CompileMicroseconds`.
+## Budgets and Timing
 
 `AllocationStatistics` records active/retained resource counts and logical
-bytes, peak active bytes, cumulative reuse hits/misses, evictions, and failures.
+bytes, peak active bytes, cumulative reuse hits/misses, and evictions.
 Allocated resource records carry the allocator's stable, nonzero pointer-free
 allocation ID and hit/miss disposition. External resources carry the external
-disposition with allocation ID zero; culled and failed resources also use ID
+disposition with allocation ID zero; culled resources also use ID
 zero. A graph-local resource index is never presented as physical identity.
 `ObservationTag` may attribute memory to a typed owner, but is excluded from
 compatibility, selection, scheduling, eviction priority, and success.
 
-Renderer allocation compatibility, retention, and failure transactions are
+Renderer allocation compatibility and retirement are
 defined by [frame resource lifetimes](RendererFramePreparation.md#resource-lifetime-classes)
 and [resource recovery](RendererResourceRecovery.md).
 
@@ -141,14 +86,12 @@ and publication). `CompileMicroseconds` covers the whole private compile call.
 callbacks, final transitions and extraction publication. Neither total includes
 caller-side graph authoring or GPU completion. Phase durations round down to
 microseconds and need not sum to the total because of boundary and cleanup work.
-Timers retain elapsed work on early return and supported exception unwinding;
-unentered phases remain zero. Failed compilation still publishes no compiler
-records. Invalid repeated execution leaves all timing evidence unchanged.
+Unentered phases remain zero.
 
 `RDGQualificationTests` owns two diagnostic workloads. A synthetic 128-pass
 same-range hazard chain gates compile cost under 250 milliseconds in Debug. A
 production-shaped frame graph fixes the declared and scheduled pass counts,
-dependency count, transition counts, per-name culling decisions and dump text, so
+dependency count, transition counts and per-name culling decisions, so
 a plan rewrite cannot silently change the shape of a real frame. Neither workload
 freezes a device-independent threshold; measured values and their comparison
 protocol belong to the

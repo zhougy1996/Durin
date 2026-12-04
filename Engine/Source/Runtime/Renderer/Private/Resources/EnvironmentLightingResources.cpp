@@ -474,15 +474,9 @@ namespace Durin
         Graph.QueueTextureExtraction(Irradiance,&Candidate->Irradiance,ERHIAccess::GraphicsShaderRead);
         Graph.QueueTextureExtraction(Prefiltered,&Candidate->Prefiltered,ERHIAccess::GraphicsShaderRead);
 
-        const auto Result=Graph.Execute(Commands,&Allocator);
+        Graph.Execute(Commands,&Allocator);
         if (Query) Commands.EndGPUTimingQuery(Query);
         Commands.SwitchPipeline(ERHIPipeline::Graphics);
-        if (!Result.has_value())
-        {
-            Light->UpdateStatus->State.store(ESkyLightUpdateState::Failed);
-            S.Schedule.Fail(Request, Time, Light->RefreshInterval);
-            return;
-        }
         auto Completion = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});
         Commands.EndGPUSubmission();
         Candidate->BrdfLut = Lut ? std::move(Lut) : State->Lut;

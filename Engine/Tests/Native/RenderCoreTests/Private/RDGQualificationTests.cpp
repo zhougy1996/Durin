@@ -348,20 +348,20 @@ namespace Durin
 			.count();
 		EXPECT_LT(DeclarationMicroseconds, 1'000'000);
 		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
-		ASSERT_TRUE(Result.has_value()) << ToString(Result.error());
+		ASSERT_TRUE(Result.has_value()) << Result.error();
 		EXPECT_EQ(Builder.Capture().Uses.size(), 128u);
 		EXPECT_FALSE(Builder.GetStatistics().bCompileBudgetExceeded);
 		EXPECT_EQ(Builder.Capture().Uses.back().ParameterPath,
 			"FLargeTokenGraphParameters.Tokens[127]");
 	}
 
-	TEST(FRDGQualificationTests, DumpIsDeterministicAndSyntheticCompileCostIsBounded)
+	TEST(FRDGQualificationTests, ExecutionPlanIsDeterministicAndSyntheticCompileCostIsBounded)
 	{
 		auto CompileFixture = [] {
 			FRDGBuilder Builder;
 			PopulateRDGSyntheticCompileGraph(Builder);
 			const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
-			EXPECT_TRUE(Result.has_value()) << ToString(Result.error());
+			EXPECT_TRUE(Result.has_value()) << Result.error();
 			return Builder.Capture();
 		};
 		constexpr size_t WarmupCompiles = 30;
@@ -398,7 +398,7 @@ namespace Durin
 		RecordProperty("baseline_authority", "diagnostic");
 
 		auto Second = CompileFixture();
-		EXPECT_EQ(First.Dump, Second.Dump);
+		EXPECT_EQ(First.ExecutionPlan, Second.ExecutionPlan);
 		EXPECT_LT(Second.Statistics.CompileMicroseconds, 250000u);
 		EXPECT_EQ(First.Dependencies.size(), 127u);
 	}
@@ -410,7 +410,7 @@ namespace Durin
 			FTextureRHIRef OutputDestination;
 			PopulateBaselineProductionGraph(Builder, OutputDestination);
 			const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
-			EXPECT_TRUE(Result.has_value()) << ToString(Result.error());
+			EXPECT_TRUE(Result.has_value()) << Result.error();
 			return Builder.Capture();
 		};
 
@@ -451,7 +451,7 @@ namespace Durin
 		// The dump stays byte-identical, so a plan rewrite cannot hide behind
 		// non-deterministic diagnostic text.
 		auto Second = CompileFixture();
-		EXPECT_EQ(First.Dump, Second.Dump);
+		EXPECT_EQ(First.ExecutionPlan, Second.ExecutionPlan);
 		EXPECT_GT(FirstMedian, 0u);
 		EXPECT_GT(WorstP95, 0u);
 		EXPECT_EQ(FirstRun, 1u);

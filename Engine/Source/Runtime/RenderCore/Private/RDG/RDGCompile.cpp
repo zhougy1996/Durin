@@ -54,25 +54,20 @@ namespace Durin::RDGPrivate
 		// generated, so no compiled batch is rewritten after publication.
 		auto AccessHasWrite(ERHIAccess Access) -> bool;
 		auto IsAccessAllowed(ERDGPassType Type, ERHIAccess Access) -> bool;
-		auto IsExportAccessAllowed(ERDGResourceKind Kind, ERHIAccess Access) -> bool;
 		auto BufferRangesOverlap(const FGraphUse& A, const FGraphUse& B) -> bool;
 		auto TextureRangesOverlap(const FGraphUse& A, const FGraphUse& B) -> bool;
 		auto RangesOverlap(const FGraphUse& A, const FGraphUse& B) -> bool;
 		auto RangesEqual(const FGraphUse& A, const FGraphUse& B) -> bool;
-		auto MakeUseErrorContext(const FGraphPass& Pass, const FGraphUse& Use,
+		auto DescribeUseError(std::string_view Reason, const FGraphPass& Pass, const FGraphUse& Use,
 			const FGraphResource* Resource = nullptr, uint32 UseIndex = UINT32_MAX,
-			uint32 OtherUseIndex = UINT32_MAX, std::string_view OtherPath = {}) -> FRDGUseErrorContext;
+			uint32 OtherUseIndex = UINT32_MAX, std::string_view OtherPath = {}) -> std::string;
 		auto AddDependencyEdge(FDependencyGraph& Graph, uint32 Before,
 			uint32 After, const std::string& Cause, ERDGDependencyKind Kind, bool bRecordingPrerequisite = false)
-			-> std::expected<void, std::variant<FRDGDependencyError, FRDGLimitError>>;
-		auto ValidateGraphResources(std::span<const FGraphResource> Resources)
-			-> std::expected<void, FRDGIdentityError>;
-		auto ValidateGraphPasses(FGraphPassView Passes,
-			std::span<const FGraphResource> Resources,
-			FDependencyGraph& Graph) -> FRDGCompileResult;
+			-> std::expected<void, std::string>;
+		auto AddExplicitDependencies(FGraphPassView Passes, FDependencyGraph& Graph) -> FRDGCompileResult;
 		auto ValidateTypedValueWriters(
 			std::span<const FGraphResource> Resources,
-			const FResourceUseTable& ResourceUses) -> std::expected<void, FRDGIdentityError>;
+			const FResourceUseTable& ResourceUses) -> std::expected<void, std::string>;
 		auto ValidateBufferContents(FGraphPassView Passes,
 			std::span<const FGraphResource> Resources) -> FRDGCompileResult;
 		auto BuildHazardDependencies(FGraphPassView Passes,
@@ -120,28 +115,6 @@ namespace Durin::RDGPrivate
 				static_cast<uint32>(~static_cast<uint32>(Allowed))));
 		}
 
-		auto IsExportAccessAllowed(ERDGResourceKind Kind, ERHIAccess Access) -> bool
-		{
-			constexpr ERHIAccess Allowed = ERHIAccess::VertexBufferRead
-				| ERHIAccess::IndexBufferRead | ERHIAccess::GraphicsUniformRead
-				| ERHIAccess::ComputeUniformRead | ERHIAccess::GraphicsShaderRead
-				| ERHIAccess::ComputeShaderRead | ERHIAccess::TransferRead
-				| ERHIAccess::HostRead | ERHIAccess::ColorAttachmentReadWrite
-				| ERHIAccess::DepthStencilReadWrite | ERHIAccess::GraphicsShaderReadWrite
-				| ERHIAccess::ComputeShaderReadWrite | ERHIAccess::TransferWrite
-				| ERHIAccess::HostWrite | ERHIAccess::Present
-				| ERHIAccess::IndirectArgumentRead;
-			const ERHIAccess TextureOnly = ERHIAccess::Present
-				| ERHIAccess::ColorAttachmentReadWrite | ERHIAccess::DepthStencilReadWrite;
-			const ERHIAccess BufferOnly = ERHIAccess::VertexBufferRead
-				| ERHIAccess::IndexBufferRead | ERHIAccess::GraphicsUniformRead
-				| ERHIAccess::ComputeUniformRead
-				| ERHIAccess::IndirectArgumentRead;
-			return Access != ERHIAccess::None && EnumHasAllFlags(Allowed, Access)
-				&& !EnumHasAnyFlags(Access,
-					Kind == ERDGResourceKind::Texture ? BufferOnly : TextureOnly);
-		}
-
 		auto BufferRangesOverlap(const FGraphUse& A, const FGraphUse& B) -> bool
 		{
 			return A.BufferOffset < B.BufferOffset + B.BufferSize
@@ -177,29 +150,22 @@ namespace Durin::RDGPrivate
 				: A.BufferOffset == B.BufferOffset && A.BufferSize == B.BufferSize;
 		}
 
-		auto MakeUseErrorContext(const FGraphPass& Pass, const FGraphUse& Use,
+		auto DescribeUseError(std::string_view Reason, const FGraphPass& Pass, const FGraphUse& Use,
 			const FGraphResource* Resource, uint32 UseIndex,
-			uint32 OtherUseIndex, std::string_view OtherPath) -> FRDGUseErrorContext
+			uint32 OtherUseIndex, std::string_view OtherPath) -> std::string
 		{
-			return {.PassName = Pass.Name, .ResourceName = Resource ? Resource->Name : "",
-				.ParameterPath = std::string(Use.ParameterPath), .OtherParameterPath = std::string(OtherPath),
-				.Kind = Use.Kind, .PassType = Pass.Type, .Use = Use.Use,
-				.ResourceIndex = Use.ResourceIndex, .UseIndex = UseIndex, .OtherUseIndex = OtherUseIndex,
-				.Access = Use.Access, .ResultAccess = Use.ResultAccess,
-				.BufferOffset = Use.BufferOffset, .BufferSize = Use.BufferSize,
-				.BufferCapacity = Resource ? Resource->BufferDesc.Size : 0,
-				.TextureRange = Use.TextureRange,
-				.TextureMips = Resource ? Resource->TextureDesc.NumMips : 0u,
-				.TextureLayers = Resource ? Resource->TextureDesc.ArraySize : 0u};
+			return std::format("{}: pass={} resource={} field={} use={} other-field={} other-use={} offset={} size={}",
+				Reason, Pass.Name, Resource ? Resource->Name : "", Use.ParameterPath, UseIndex, OtherPath,
+				OtherUseIndex, Use.BufferOffset, Use.BufferSize);
 		}
 
 		auto AddDependencyEdge(FDependencyGraph& Graph, uint32 Before,
 			uint32 After, const std::string& Cause, ERDGDependencyKind Kind, bool bRecordingPrerequisite)
-			-> std::expected<void, std::variant<FRDGDependencyError, FRDGLimitError>>
+			-> std::expected<void, std::string>
 		{
 			if (Before >= After)
 			{
-				return std::unexpected(FRDGDependencyError{ERDGDependencyError::DependencyNotForward, Before, After});
+				return std::unexpected(std::format("dependency not forward: {} -> {}", Before, After));
 			}
 			const uint64 Key = (static_cast<uint64>(Before) << 32) | After;
 			const auto Found = Graph.EdgeIndices.find(Key);
@@ -217,89 +183,30 @@ namespace Durin::RDGPrivate
 			}
 			if (Graph.Dependencies.size() >= Graph.MaxDependencies)
 			{
-				return std::unexpected(FRDGLimitError{ERDGLimit::Dependencies, Graph.Dependencies.size() + 1,
-					Graph.MaxDependencies});
+				return std::unexpected(SafetyLimit("dependencies", Graph.Dependencies.size() + 1, Graph.MaxDependencies));
 			}
 			Graph.EdgeIndices.emplace(Key, Graph.Dependencies.size());
 			Graph.Dependencies.push_back({Before, After, Cause, Kind, bRecordingPrerequisite});
 			return {};
 		}
 
-		auto ValidateGraphResources(std::span<const FGraphResource> Resources)
-			-> std::expected<void, FRDGIdentityError>
+		auto AddExplicitDependencies(FGraphPassView Passes, FDependencyGraph& Graph) -> FRDGCompileResult
 		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.ValidateGraphResources");
-			std::unordered_set<std::string_view> Names;
-			Names.reserve(Resources.size());
-			for (uint32 ResourceIndex = 0; ResourceIndex < Resources.size();
-				++ResourceIndex)
-			{
-				const auto& Resource = Resources[ResourceIndex];
-				if (Resource.Name.empty())
-					return std::unexpected(FRDGIdentityError{ERDGIdentityError::ResourceNameEmpty,
-						FRDGIdentityErrorContext{.Name = Resource.Name,
-							.Index = ResourceIndex,
-							.Actual = static_cast<uint64>(Resource.FinalAccess)}});
-				if (Resource.bExternal && !Resource.Texture && !Resource.Buffer)
-					return std::unexpected(FRDGIdentityError{ERDGIdentityError::PhysicalResourceMissing,
-						FRDGIdentityErrorContext{.Name = Resource.Name,
-							.Index = ResourceIndex,
-							.Actual = static_cast<uint64>(Resource.FinalAccess)}});
-				if (Resource.bExternal && Resource.FinalAccess == ERHIAccess::None)
-					return std::unexpected(FRDGIdentityError{ERDGIdentityError::ExternalFinalAccessMissing,
-						FRDGIdentityErrorContext{.Name = Resource.Name,
-							.Index = ResourceIndex,
-							.Actual = static_cast<uint64>(Resource.FinalAccess)}});
-				if (EnumHasAnyFlags(Resource.FinalAccess, ERHIAccess::Discard | ERHIAccess::Tracked))
-					return std::unexpected(FRDGIdentityError{ERDGIdentityError::FinalAccessInvalid,
-						FRDGIdentityErrorContext{.Name = Resource.Name,
-							.Index = ResourceIndex,
-							.Actual = static_cast<uint64>(Resource.FinalAccess)}});
-				if (!Names.insert(Resource.Name).second)
-					return std::unexpected(FRDGIdentityError{ERDGIdentityError::ResourceNameDuplicate,
-						FRDGIdentityErrorContext{.Name = Resource.Name,
-							.Index = ResourceIndex,
-							.Actual = static_cast<uint64>(Resource.FinalAccess)}});
-			}
-			return {};
-		}
-
-		auto ValidateGraphPasses(FGraphPassView Passes,
-			std::span<const FGraphResource> Resources,
-			FDependencyGraph& Graph) -> FRDGCompileResult
-		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.ValidateGraphPasses");
-			std::unordered_set<std::string_view> Names;
-			Names.reserve(Passes.size());
 			for (uint32 PassIndex = 0; PassIndex < Passes.size(); ++PassIndex)
 			{
 				const auto& Pass = Passes[PassIndex];
-				if (Pass.Name.empty())
-					return std::unexpected(FRDGIdentityError{ERDGIdentityError::PassNameEmpty,
-						FRDGIdentityErrorContext{.Name = Pass.Name, .Index = PassIndex}});
-				if (!Names.insert(Pass.Name).second)
-					return std::unexpected(FRDGIdentityError{ERDGIdentityError::PassNameDuplicate,
-						FRDGIdentityErrorContext{.Name = Pass.Name, .Index = PassIndex}});
 				for (uint32 Prerequisite : Pass.Prerequisites)
 				{
-					if (Prerequisite >= Passes.size())
-						return std::unexpected(FRDGDependencyError{ERDGDependencyError::ProducerHandleInvalid, Prerequisite, PassIndex});
 					if (auto Error = AddDependencyEdge(Graph, Prerequisite, PassIndex, "explicit",
 						ERDGDependencyKind::Explicit, true); !Error.has_value()) return Error;
 				}
-				if (!Pass.TrackingUseIndices)
-					if (auto Error = ValidatePassDeclarations(Pass, Resources); !Error.has_value())
-					{
-						if (auto* Context = &Error.error().Context) Context->PassIndex = PassIndex;
-						return Error;
-					}
 			}
 			return {};
 		}
 
 		auto ValidateTypedValueWriters(
 			std::span<const FGraphResource> Resources,
-			const FResourceUseTable& ResourceUses) -> std::expected<void, FRDGIdentityError>
+			const FResourceUseTable& ResourceUses) -> std::expected<void, std::string>
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.ValidateTypedValueWriters");
 			for (uint32 ResourceIndex = 0; ResourceIndex < Resources.size();
@@ -312,11 +219,8 @@ namespace Durin::RDGPrivate
 						return Use->Use == ERDGUse::Write;
 					});
 				if (Writers != 1)
-					return std::unexpected(FRDGIdentityError{ERDGIdentityError::ValueWriterCount,
-						FRDGIdentityErrorContext{.Name = Resource.Name,
-							.TypeName = Resource.ValueTypeName,
-							.Expected = 1,
-							.Actual = Writers}});
+					return std::unexpected(std::format("value writer count: name={} type-name={} expected={} actual={}",
+				Resource.Name, Resource.ValueTypeName, 1, Writers));
 			}
 			return {};
 		}
@@ -340,9 +244,7 @@ namespace Durin::RDGPrivate
 					if (Use.Use != ERDGUse::Write && !Use.bDiscard
 						&& !It->second.Contains(Use.BufferOffset, Use.BufferOffset + Use.BufferSize))
 						{
-							auto Context = MakeUseErrorContext(Pass, Use, &Resource);
-							Context.PassIndex = PassIndex;
-							return std::unexpected(FRDGUseError{ERDGUseError::BufferProducerMissing, std::move(Context)});
+							return std::unexpected(DescribeUseError("buffer producer missing", Pass, Use, &Resource));
 						}
 				}
 				for (const auto& Use : Pass.Uses)
@@ -379,9 +281,7 @@ namespace Durin::RDGPrivate
 						if (Use.Kind != ERDGResourceKind::Buffer && Use.Use != ERDGUse::Write && !Use.bDiscard
 							&& !Cell.bProduced)
 							{
-								auto Context = MakeUseErrorContext(Passes[PassIndex], Use, &Resource);
-								Context.PassIndex = PassIndex;
-								return std::unexpected(FRDGUseError{ERDGUseError::ResourceProducerMissing, std::move(Context)});
+								return std::unexpected(DescribeUseError("resource producer missing", Passes[PassIndex], Use, &Resource));
 							}
 						if (Use.Use == ERDGUse::Read)
 						{
@@ -484,17 +384,40 @@ namespace Durin::RDGPrivate
 			: (Use.bPassManagedTransition ? Use.ResultAccess : Use.Access);
 	}
 
-	auto ValidatePassDeclarations(const FGraphPass& Pass,
-		std::span<const FGraphResource> Resources)
-		-> std::expected<void, FRDGUseError>
+	auto IsExportAccessAllowed(ERDGResourceKind Kind, ERHIAccess Access) -> bool
 	{
-		Pass.TrackingUseIndices.reset();
+		constexpr ERHIAccess Allowed = ERHIAccess::VertexBufferRead
+			| ERHIAccess::IndexBufferRead | ERHIAccess::GraphicsUniformRead
+			| ERHIAccess::ComputeUniformRead | ERHIAccess::GraphicsShaderRead
+			| ERHIAccess::ComputeShaderRead | ERHIAccess::TransferRead
+			| ERHIAccess::HostRead | ERHIAccess::ColorAttachmentReadWrite
+			| ERHIAccess::DepthStencilReadWrite | ERHIAccess::GraphicsShaderReadWrite
+			| ERHIAccess::ComputeShaderReadWrite | ERHIAccess::TransferWrite
+			| ERHIAccess::HostWrite | ERHIAccess::Present
+			| ERHIAccess::IndirectArgumentRead;
+		const ERHIAccess TextureOnly = ERHIAccess::Present
+			| ERHIAccess::ColorAttachmentReadWrite | ERHIAccess::DepthStencilReadWrite;
+		const ERHIAccess BufferOnly = ERHIAccess::VertexBufferRead
+			| ERHIAccess::IndexBufferRead | ERHIAccess::GraphicsUniformRead
+			| ERHIAccess::ComputeUniformRead
+			| ERHIAccess::IndirectArgumentRead;
+		return Access != ERHIAccess::None && EnumHasAllFlags(Allowed, Access)
+			&& !EnumHasAnyFlags(Access,
+				Kind == ERDGResourceKind::Texture ? BufferOnly : TextureOnly);
+	}
+
+	auto ValidatePassDeclarations(FGraphPass& Pass,
+		std::span<const FGraphResource> Resources)
+		-> void
+	{
 		struct FResourceState
 		{
-			std::vector<uint32> Declarations;
 			uint32 TrackingIndex = UINT32_MAX;
+#if DO_CHECK
+			std::vector<uint32> Declarations;
 			ERHIAccess ReadAccess = ERHIAccess::None;
 			bool bCompatibleReads = true;
+#endif
 		};
 		std::unordered_map<uint32, FResourceState> ResourceUses;
 		std::vector<uint32> TrackingUseIndices;
@@ -503,109 +426,79 @@ namespace Durin::RDGPrivate
 		for (uint32 UseIndex = 0; UseIndex < Pass.Uses.size(); ++UseIndex)
 		{
 			const auto& Use = Pass.Uses[UseIndex];
-			if (Use.ResourceIndex >= Resources.size()
-				|| Resources[Use.ResourceIndex].Kind != Use.Kind)
-			{
-				return std::unexpected(FRDGUseError{ERDGUseError::ResourceHandleInvalid, MakeUseErrorContext(Pass, Use, nullptr, UseIndex)});
-			}
+			requiref(Use.ResourceIndex < Resources.size() && Resources[Use.ResourceIndex].Kind == Use.Kind,
+				"{}", DescribeUseError("resource handle invalid", Pass, Use, nullptr, UseIndex));
 			const auto& Resource = Resources[Use.ResourceIndex];
-			if (Use.bGraphAttachment && (Use.TextureRange.NumMips != 1 || Use.TextureRange.NumArrayLayers != 1
-				|| (Use.Access == ERHIAccess::ColorAttachmentReadWrite
-					&& Use.TextureRange.Aspects != ERHITextureAspect::Color)
-				|| (Use.Access == ERHIAccess::DepthStencilReadWrite
-					&& Use.TextureRange.Aspects != ERHITextureAspect::Depth)))
-				return std::unexpected(FRDGUseError{ERDGUseError::TextureRangeInvalid, MakeUseErrorContext(Pass, Use, &Resource, UseIndex)});
-			if (Use.bInstanceAccess && !IsExportAccessAllowed(Use.Kind, Use.Access))
+			const auto Require = [&](bool bValid, const char* Reason) {
+				requiref(bValid, "{}", DescribeUseError(Reason, Pass, Use, &Resource, UseIndex));
+			};
+			if (Use.bGraphAttachment)
 			{
-				return std::unexpected(FRDGUseError{ERDGUseError::RequiredAccessInvalid, MakeUseErrorContext(Pass, Use, &Resource, UseIndex)});
+				const auto Aspects = Use.TextureRange.Aspects;
+				Require(Use.TextureRange.NumMips == 1 && Use.TextureRange.NumArrayLayers == 1
+					&& (Use.Access != ERHIAccess::ColorAttachmentReadWrite || Aspects == ERHITextureAspect::Color)
+					&& (Use.Access != ERHIAccess::DepthStencilReadWrite || Aspects == ERHITextureAspect::Depth),
+					"texture range invalid");
 			}
+			if (Use.Kind != ERDGResourceKind::Token)
+				Require(Use.Access != ERHIAccess::None
+					&& !EnumHasAnyFlags(Use.Access, ERHIAccess::Discard | ERHIAccess::Tracked), "required access invalid");
+#if DO_CHECK
+			const auto Check = [&](bool bValid, const char* Reason) {
+				checkf(bValid, "{}", DescribeUseError(Reason, Pass, Use, &Resource, UseIndex));
+			};
 			if (Use.bInstanceAccess)
 			{
-				ERHITextureLayout Layout;
-				// RHI write states are exclusive; texture reads must also select
-				// one representable native layout for the declared aspects.
-				if ((AccessHasWrite(Use.Access) && !std::has_single_bit(static_cast<uint32>(Use.Access)))
-					|| (Use.Kind == ERDGResourceKind::Texture
-						&& (!GetTextureLayoutForAccess(Use.Access, Layout)
-							|| (Use.Access == ERHIAccess::DepthStencilReadWrite
-								&& EnumHasAnyFlags(Use.TextureRange.Aspects, ERHITextureAspect::Color))
-							|| (Use.Access == ERHIAccess::ColorAttachmentReadWrite
-								&& Use.TextureRange.Aspects != ERHITextureAspect::Color))))
-					return std::unexpected(FRDGUseError{ERDGUseError::RequiredAccessInvalid, MakeUseErrorContext(Pass, Use, &Resource, UseIndex)});
+				Check(IsExportAccessAllowed(Use.Kind, Use.Access), "required access invalid");
+				Check(!AccessHasWrite(Use.Access) || std::has_single_bit(static_cast<uint32>(Use.Access)),
+					"required access invalid");
+				if (Use.Kind == ERDGResourceKind::Texture)
+				{
+					ERHITextureLayout Layout;
+					Check(GetTextureLayoutForAccess(Use.Access, Layout)
+						&& (Use.Access != ERHIAccess::DepthStencilReadWrite
+							|| !EnumHasAnyFlags(Use.TextureRange.Aspects, ERHITextureAspect::Color))
+						&& (Use.Access != ERHIAccess::ColorAttachmentReadWrite
+							|| Use.TextureRange.Aspects == ERHITextureAspect::Color), "required access invalid");
+				}
 			}
-			if (Pass.bExport && !IsExportAccessAllowed(Use.Kind, Use.Access))
+			if (Use.Kind != ERDGResourceKind::Token)
 			{
-				return std::unexpected(FRDGUseError{ERDGUseError::FinalAccessInvalid, MakeUseErrorContext(Pass, Use, &Resource, UseIndex)});
+				Check(IsAccessAllowed(Pass.Type, Use.Access), "pass access incompatible");
+				Check((Use.Use != ERDGUse::Read || !AccessHasWrite(Use.Access))
+					&& (Use.Use != ERDGUse::Write || AccessHasWrite(Use.Access)), "use access mismatch");
 			}
-			if (Use.Kind != ERDGResourceKind::Token
-				&& (Use.Access == ERHIAccess::None
-					|| EnumHasAnyFlags(Use.Access, ERHIAccess::Discard | ERHIAccess::Tracked)))
-			{
-				return std::unexpected(FRDGUseError{ERDGUseError::RequiredAccessInvalid, MakeUseErrorContext(Pass, Use, &Resource, UseIndex)});
-			}
-			if (Use.Kind != ERDGResourceKind::Token
-				&& !Pass.bExport && !IsAccessAllowed(Pass.Type, Use.Access))
-			{
-				return std::unexpected(FRDGUseError{ERDGUseError::PassAccessIncompatible, MakeUseErrorContext(Pass, Use, &Resource, UseIndex)});
-			}
-			if (Use.Kind != ERDGResourceKind::Token
-				&& !Pass.bExport && ((Use.Use == ERDGUse::Read
-						&& AccessHasWrite(Use.Access))
-					|| (Use.Use == ERDGUse::Write
-						&& !AccessHasWrite(Use.Access))))
-			{
-				return std::unexpected(FRDGUseError{ERDGUseError::UseAccessMismatch, MakeUseErrorContext(Pass, Use, &Resource, UseIndex)});
-			}
-			if (Use.bDiscard && Use.Use == ERDGUse::Read)
-			{
-				return std::unexpected(FRDGUseError{ERDGUseError::ReadDiscardInvalid, MakeUseErrorContext(Pass, Use, nullptr, UseIndex)});
-			}
-			if (Use.bInstanceAccess
-				&& ((Use.Use != ERDGUse::Read && Use.Use != ERDGUse::Write && Use.Use != ERDGUse::ReadWrite)
-					|| (Use.Use == ERDGUse::ReadWrite && !AccessHasWrite(Use.Access))))
-			{
-				return std::unexpected(FRDGUseError{ERDGUseError::UseAccessMismatch, MakeUseErrorContext(Pass, Use, &Resource, UseIndex)});
-			}
+			Check(!Use.bDiscard || Use.Use != ERDGUse::Read, "read discard invalid");
+			if (Use.bInstanceAccess)
+				Check(Use.Use == ERDGUse::Read || Use.Use == ERDGUse::Write
+					|| (Use.Use == ERDGUse::ReadWrite && AccessHasWrite(Use.Access)), "use access mismatch");
 			if (!Use.ShaderBindingName.empty())
 			{
 				const bool bUav = Use.ShaderBindingType == ERHIBindingType::StorageImage
 					|| (Use.ShaderBindingType == ERHIBindingType::StorageBuffer && Use.Use != ERDGUse::Read);
 				const ERHIAccess ShaderRead = ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead;
 				const ERHIAccess ShaderWrite = ERHIAccess::GraphicsShaderReadWrite | ERHIAccess::ComputeShaderReadWrite;
-				if (bUav ? Use.Use == ERDGUse::Read || !EnumHasAnyFlags(Use.Access, ShaderWrite)
-					: Use.Use == ERDGUse::Write || !EnumHasAnyFlags(Use.Access, ShaderRead | ShaderWrite))
-					return std::unexpected(FRDGUseError{ERDGUseError::UseAccessMismatch, MakeUseErrorContext(Pass, Use, &Resource, UseIndex)});
+				Check(bUav ? Use.Use != ERDGUse::Read && EnumHasAnyFlags(Use.Access, ShaderWrite)
+					: Use.Use != ERDGUse::Write && EnumHasAnyFlags(Use.Access, ShaderRead | ShaderWrite), "use access mismatch");
 			}
-			if (Use.bPassManagedTransition
-				&& (Use.ResultAccess == ERHIAccess::None
-					|| EnumHasAnyFlags(Use.ResultAccess, ERHIAccess::Discard | ERHIAccess::Tracked)))
+#endif
+			if (Use.bPassManagedTransition)
+				Require(Use.ResultAccess != ERHIAccess::None
+					&& !EnumHasAnyFlags(Use.ResultAccess, ERHIAccess::Discard | ERHIAccess::Tracked), "managed result access invalid");
+			if (Use.Kind == ERDGResourceKind::Buffer)
+				Require(Use.BufferSize > 0 && Use.BufferOffset <= Resource.BufferDesc.Size
+					&& Use.BufferSize <= Resource.BufferDesc.Size - Use.BufferOffset, "buffer range invalid");
+			if (Use.Kind == ERDGResourceKind::Texture)
 			{
-				return std::unexpected(FRDGUseError{ERDGUseError::ManagedResultAccessInvalid, MakeUseErrorContext(Pass, Use, &Resource, UseIndex)});
-			}
-			if (Use.Kind == ERDGResourceKind::Buffer
-				&& (Use.BufferSize == 0
-					|| Use.BufferOffset > Resource.BufferDesc.Size
-					|| Use.BufferSize > Resource.BufferDesc.Size
-						- Use.BufferOffset))
-			{
-				return std::unexpected(FRDGUseError{ERDGUseError::BufferRangeInvalid, MakeUseErrorContext(Pass, Use, &Resource, UseIndex)});
-			}
-			if (Use.Kind == ERDGResourceKind::Texture
-				&& (Use.TextureRange.Aspects == ERHITextureAspect::None
-					|| Use.TextureRange.NumMips == 0
-					|| Use.TextureRange.NumArrayLayers == 0
-					|| Use.TextureRange.FirstMip + Use.TextureRange.NumMips
-						> Resource.TextureDesc.NumMips
-					|| Use.TextureRange.FirstArrayLayer
-						+ Use.TextureRange.NumArrayLayers
-						> Resource.TextureDesc.ArraySize
-					|| !EnumHasAllFlags(
-						GetTextureAspects(Resource.TextureDesc.Format),
-						Use.TextureRange.Aspects)))
-			{
-				return std::unexpected(FRDGUseError{ERDGUseError::TextureRangeInvalid, MakeUseErrorContext(Pass, Use, &Resource, UseIndex)});
+				const auto& Range = Use.TextureRange;
+				const auto& Desc = Resource.TextureDesc;
+				Require(Range.Aspects != ERHITextureAspect::None && EnumHasAllFlags(GetTextureAspects(Desc.Format), Range.Aspects)
+					&& Range.NumMips > 0 && Range.FirstMip < Desc.NumMips && Range.NumMips <= Desc.NumMips - Range.FirstMip
+					&& Range.NumArrayLayers > 0 && Range.FirstArrayLayer < Desc.ArraySize
+					&& Range.NumArrayLayers <= Desc.ArraySize - Range.FirstArrayLayer, "texture range invalid");
 			}
 			auto& State = ResourceUses[Use.ResourceIndex];
+#if DO_CHECK
 			const bool bRead = Use.Use == ERDGUse::Read && !Use.bPassManagedTransition;
 			ERHITextureLayout ReadLayout;
 			const bool bCompatibleReads = State.bCompatibleReads && bRead
@@ -629,31 +522,30 @@ namespace Durin::RDGPrivate
 								|| (Use.Kind == ERDGResourceKind::Texture
 									&& GetTextureLayoutForAccess(Use.Access | Earlier.Access, Layout))) continue;
 						}
-						return std::unexpected(FRDGUseError{ERDGUseError::UsesOverlap,
-							MakeUseErrorContext(Pass, Use, &Resource, UseIndex, OtherUse, Earlier.ParameterPath)});
+						checkf(false, "{}", DescribeUseError("uses overlap", Pass, Use, &Resource, UseIndex, OtherUse, Earlier.ParameterPath));
 					}
 			}
 			State.Declarations.push_back(UseIndex);
 			State.bCompatibleReads = bCompatibleReads;
 			State.ReadAccess |= Use.Access;
+#endif
 			if (Use.Kind != ERDGResourceKind::Buffer || State.TrackingIndex == UINT32_MAX)
 				State.TrackingIndex = TrackingCount++;
 			TrackingUseIndices.push_back(State.TrackingIndex);
 		}
 		Pass.TrackingUseIndices = std::move(TrackingUseIndices);
-		return {};
 	}
 
-	auto SafetyLimit(ERDGLimit Dimension, size_t Actual, size_t Limit)
-		-> FRDGLimitError
+	auto SafetyLimit(std::string_view Dimension, size_t Actual, size_t Limit)
+		-> std::string
 	{
-		return {Dimension, Actual, Limit};
+		return std::format("structural limit: {} actual={} limit={}", Dimension, Actual, Limit);
 	}
 
 	auto BuildTrackingUses(const FGraphPass& Pass) -> FPassTrackingUses
 	{
 		const auto& Uses = Pass.Uses;
-		require(Pass.TrackingUseIndices && Pass.TrackingUseIndices->size() == Uses.size());
+		require(Pass.TrackingUseIndices.size() == Uses.size());
 		FPassTrackingUses Result;
 		Result.Uses.reserve(Uses.size());
 		Result.DeclarationOffsets.reserve(Uses.size() + 1);
@@ -663,7 +555,7 @@ namespace Durin::RDGPrivate
 			const auto& Use = Uses[UseIndex];
 			if (Use.Kind == ERDGResourceKind::Buffer)
 			{
-				const auto TrackingUseIndex = (*Pass.TrackingUseIndices)[UseIndex];
+				const auto TrackingUseIndex = Pass.TrackingUseIndices[UseIndex];
 				if (TrackingUseIndex < Result.Uses.size())
 				{
 					++Result.DeclarationOffsets[TrackingUseIndex + 1];
@@ -684,7 +576,7 @@ namespace Durin::RDGPrivate
 		auto WriteOffsets = Result.DeclarationOffsets;
 		for (size_t UseIndex = 0; UseIndex < Uses.size(); ++UseIndex)
 			if (Uses[UseIndex].Kind == ERDGResourceKind::Buffer)
-				Result.BufferDeclarations[WriteOffsets[(*Pass.TrackingUseIndices)[UseIndex]]++] = &Uses[UseIndex];
+				Result.BufferDeclarations[WriteOffsets[Pass.TrackingUseIndices[UseIndex]]++] = &Uses[UseIndex];
 		return Result;
 	}
 
@@ -709,7 +601,7 @@ namespace Durin::RDGPrivate
 
 	auto BuildTrackingLayout(std::span<const FGraphResource> Resources,
 		const FResourceUseTable& ResourceUses, uint32 MaxSubresources)
-		-> std::expected<FTrackingLayout, FRDGLimitError>
+		-> std::expected<FTrackingLayout, std::string>
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.BuildTrackingLayout");
 		FTrackingLayout Result;
@@ -721,9 +613,9 @@ namespace Durin::RDGPrivate
 			auto& Layout = Result.Resources[ResourceIndex];
 			Layout.Begin = Result.Ranges.size();
 			auto Add = [&](FRHITextureSubresourceRange Range,
-				uint64 BufferOffset = 0, uint64 BufferSize = 0) -> FRDGLimitResult {
+				uint64 BufferOffset = 0, uint64 BufferSize = 0) -> FRDGCompileResult {
 				if (Result.Ranges.size() >= MaxSubresources)
-					return std::unexpected(SafetyLimit(ERDGLimit::Subresources,
+					return std::unexpected(SafetyLimit("subresources",
 						Result.Ranges.size() + 1, MaxSubresources));
 				Result.Ranges.push_back({Resource.Kind, ResourceIndex, Range,
 					BufferOffset, BufferSize});
@@ -805,13 +697,13 @@ namespace Durin
 			std::span<const FGraphResource> Resources, std::span<const FPassTrackingUses> TrackingUses,
 			std::span<const uint32> DeclarationToPass, bool bAsyncEnabled, const FRDGBudget& Budget,
 			std::span<FRDGCompiledPass> ScheduledPasses, std::span<const FRDGResourceLifetime> Lifetimes,
-			FRDGBarrierBatch& FinalBarriers) -> std::expected<std::vector<FPassHandoff>, FRDGLimitError>
+			FRDGBarrierBatch& FinalBarriers) -> std::expected<std::vector<FPassHandoff>, std::string>
 		{
 			std::vector<FPassHandoff> Handoffs;
 			size_t BufferTransitionCount = 0;
 			size_t TextureTransitionCount = 0;
 			std::vector<std::array<uint32, 2>> RangeUsers(Cells.Ranges.size(), {UINT32_MAX, UINT32_MAX});
-			std::optional<FRDGLimitError> TransitionError;
+			std::optional<std::string> TransitionError;
 			// Transitions are coalesced per submitted use before publication: one use
 			// of a mip/layer range must not create one barrier per subresource, and a
 			// published handoff index must never move afterwards.
@@ -841,7 +733,7 @@ namespace Durin
 				{
 					if (++TextureTransitionCount > Budget.MaxTextureTransitions)
 					{
-						TransitionError = SafetyLimit(ERDGLimit::TextureTransitions, TextureTransitionCount, Budget.MaxTextureTransitions);
+						TransitionError = SafetyLimit("texture-transitions", TextureTransitionCount, Budget.MaxTextureTransitions);
 						return false;
 					}
 					Barriers.AddTransition(FRDGTextureTransition{Event.ResourceId, Event.TextureRange,
@@ -851,7 +743,7 @@ namespace Durin
 				{
 					if (++BufferTransitionCount > Budget.MaxBufferTransitions)
 					{
-						TransitionError = SafetyLimit(ERDGLimit::BufferTransitions, BufferTransitionCount, Budget.MaxBufferTransitions);
+						TransitionError = SafetyLimit("buffer-transitions", BufferTransitionCount, Budget.MaxBufferTransitions);
 						return false;
 					}
 					Barriers.AddTransition(FRDGBufferTransition{Event.ResourceId, Event.BufferOffset,
@@ -935,7 +827,7 @@ namespace Durin
 				}, [&](uint32) { return FlushPending(); });
 			if (!bTraversed || !FlushPending())
 				return std::unexpected(TransitionError.value_or(
-					SafetyLimit(ERDGLimit::TextureTransitions, TextureTransitionCount,
+					SafetyLimit("texture-transitions", TextureTransitionCount,
 						Budget.MaxTextureTransitions)));
 			return Handoffs;
 		}
@@ -1267,11 +1159,9 @@ namespace Durin
 		FScopedMicrosecondTimer CompileTimer(State->CompileMicroseconds);
 		FScopedMicrosecondTimer ValidationTimer(State->Phases.ValidationMicroseconds);
 		if (State->PendingConstructions != 0)
-			return std::unexpected(ERDGStateError::StorageIncomplete);
-		if (State->FirstDeclarationError)
-			return std::unexpected(*State->FirstDeclarationError);
+			return std::unexpected("storage incomplete");
 		if (State->Resources.size() > State->Budget.MaxResources)
-			return std::unexpected(SafetyLimit(ERDGLimit::Resources, State->Resources.size(), State->Budget.MaxResources));
+			return std::unexpected(SafetyLimit("resources", State->Resources.size(), State->Budget.MaxResources));
 		size_t TotalUses = 0;
 		size_t ExplicitDependencyCount = 0;
 		for (const auto& Pass : State->Passes)
@@ -1279,7 +1169,7 @@ namespace Durin
 			TotalUses += Pass.Uses.size();
 			ExplicitDependencyCount += Pass.Prerequisites.size();
 			if (TotalUses > State->Budget.MaxUses)
-				return std::unexpected(SafetyLimit(ERDGLimit::Uses, TotalUses, State->Budget.MaxUses));
+				return std::unexpected(SafetyLimit("uses", TotalUses, State->Budget.MaxUses));
 		}
 		bool bHasExport = false;
 		for (const auto& Resource : State->Resources)
@@ -1287,15 +1177,11 @@ namespace Durin
 			{
 				bHasExport = true;
 				if (++TotalUses > State->Budget.MaxUses)
-					return std::unexpected(SafetyLimit(ERDGLimit::Uses, TotalUses, State->Budget.MaxUses));
+					return std::unexpected(SafetyLimit("uses", TotalUses, State->Budget.MaxUses));
 			}
 		const size_t TotalPasses = State->Passes.size() + (bHasExport ? 1 : 0);
 		if (TotalPasses > State->Budget.MaxPasses)
-			return std::unexpected(SafetyLimit(ERDGLimit::Passes, TotalPasses, State->Budget.MaxPasses));
-		if (auto Error = ValidateGraphResources(State->Resources);
-			!Error.has_value())
-			return Error;
-
+			return std::unexpected(SafetyLimit("passes", TotalPasses, State->Budget.MaxPasses));
 		FGraphPass Export;
 		Export.Name = "RDG.Export";
 		Export.bRoot = true;
@@ -1314,14 +1200,9 @@ namespace Durin
 					0, Resource.TextureDesc.NumMips, 0, Resource.TextureDesc.ArraySize};
 			else
 				Use.BufferSize = Resource.BufferDesc.Size;
+			// Each extraction contributes one use of a distinct resource.
+			Export.TrackingUseIndices.push_back(static_cast<uint32>(Export.Uses.size()));
 			Export.Uses.push_back(Use);
-		}
-		if (!Export.Uses.empty())
-		{
-			while (std::ranges::any_of(State->Passes, [&](const FGraphPass& Pass) {
-				return Pass.Name == Export.Name;
-			}))
-				Export.Name += ".Output";
 		}
 
 		const FGraphPassView Passes{State->Passes, bHasExport ? &Export : nullptr};
@@ -1333,8 +1214,7 @@ namespace Durin
 		DependencyGraph.Dependencies.reserve(
 			std::min<size_t>(ExplicitDependencyCount + TotalUses,
 				State->Budget.MaxDependencies));
-		if (auto Error = ValidateGraphPasses(Passes,
-			State->Resources, DependencyGraph); !Error.has_value())
+		if (auto Error = AddExplicitDependencies(Passes, DependencyGraph); !Error.has_value())
 			return Error;
 
 		const FResourceUseTable ResourceUses = BuildResourceUseTable(
@@ -1418,17 +1298,13 @@ namespace Durin
 				CompiledPass.bRasterBegin = CompiledPass.bRaster;
 				CompiledPass.bRasterEnd = CompiledPass.bRaster;
 				Runtime.ResourceIndices.reserve(Pass.Uses.size());
-				size_t ValueUseCount = 0;
 				size_t BufferUseCount = 0;
 				size_t TextureUseCount = 0;
 				for (const auto& Use : Pass.Uses)
 				{
-					if (State->Resources[Use.ResourceIndex].ValueTypeIdentity != nullptr)
-						++ValueUseCount;
 					if (Use.Kind == ERDGResourceKind::Buffer) ++BufferUseCount;
 					else if (Use.Kind == ERDGResourceKind::Texture) ++TextureUseCount;
 				}
-				Runtime.ValueUses.reserve(ValueUseCount);
 				CompiledPass.Barriers.Reserve(BufferUseCount, TextureUseCount);
 				for (const auto& Use : Pass.Uses)
 				{
@@ -1437,8 +1313,10 @@ namespace Durin
 						LastResourcePass[Use.ResourceIndex] = CompiledPassIndex;
 						Runtime.ResourceIndices.push_back(Use.ResourceIndex);
 					}
+#if DO_CHECK
 					if (State->Resources[Use.ResourceIndex].ValueTypeIdentity != nullptr)
 						Runtime.ValueUses.emplace_back(Use.ResourceIndex, Use.Use);
+#endif
 					auto& Lifetime = CompiledState->ResourceLifetimes[Use.ResourceIndex];
 					Lifetime.FirstPass = std::min(Lifetime.FirstPass, CompiledPassIndex);
 					Lifetime.LastPass = CompiledPassIndex;

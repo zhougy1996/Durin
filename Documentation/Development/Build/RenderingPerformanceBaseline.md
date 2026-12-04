@@ -32,7 +32,7 @@ acceptance.
 
 | Target | Workload and authority | Primary observations |
 | --- | --- | --- |
-| `RDGQualificationTests` | Backend-free synthetic and production-shaped graph compilation; diagnostic on every host | declaration/compile median and p95, deterministic dump, dependency and transition counts, per-name culling decisions |
+| `RDGQualificationTests` | Backend-free synthetic and production-shaped graph compilation; diagnostic on every host | declaration/compile median and p95, dependency and transition counts, per-name culling decisions |
 | `VulkanCreationQualificationTests` | Real Vulkan cold/hot/concurrent creation and checked binding submission | shader/PSO/resource creation time, instrumentation overhead, allocation and request pressure; binding producer and queue/replay CPU samples |
 | `MaterialCreationQualificationTests` | Fixed production material frames | producer/render/GPU completion spans, synchronous operations, queue and native creation counts |
 | `MaterialQualificationTests` | Backend-free material publication/resolve and compiler/editor workloads | parameter-scale proxy publication/resolve median/p95, cached resolve cost, compiler/layout costs |

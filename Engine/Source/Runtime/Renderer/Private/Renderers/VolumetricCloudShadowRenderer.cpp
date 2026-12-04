@@ -515,9 +515,7 @@ namespace Durin
 			.Depth = FRDGTextureParameter{Import(Input.SceneDepth, "CloudShadow.Depth"), CloudShadowDepthRange},
 			.Output = Graph.RegisterExternalTexture(Target, "CloudShadow.Visibility", ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead),
 			.ImmediateResult = &Result});
-		if (!Graph.Execute(Commands))
-			return {.Reason = Decision.Route == ERoute::Compute
-				? ERouteReason::ComputeTargetUnavailable : ERouteReason::FragmentUnavailable};
+		Graph.Execute(Commands);
 		return Result;
 	}
 

@@ -6,52 +6,6 @@
 
 namespace Durin
 {
-	enum class ERDGMetadataError : uint8
-	{
-		MetadataNull,
-		MetadataNameEmpty,
-		MetadataLayoutMismatch,
-		MetadataNestingLimit,
-		MemberNameEmpty,
-		MemberNameDuplicate,
-		MemberLayoutEmpty,
-		MemberOffsetInvalid,
-		MemberCoverageIncomplete,
-		NestedMetadataInvalid,
-		UnexpectedNestedMetadata,
-		WrapperLayoutMismatch,
-		OptionalLayoutMismatch,
-		DeclarationSemanticsInvalid,
-		ShaderBindingNameEmpty,
-		ShaderBindingDuplicate,
-		ShaderDeclarationIncompatible,
-		ShaderBindingAuthorityMissing,
-		NestedShaderBindingDuplicate,
-		ParameterLayoutMismatch,
-	};
-	RENDERCORE_API auto ToString(ERDGMetadataError Error) -> std::string_view;
-
-	// Diagnostic records own names and value descriptions; no graph or RHI pointers.
-	struct FRDGMetadataErrorContext
-	{
-		std::string StructName, MemberName, OtherMemberName, BindingName;
-		uint64 MemberIndex = 0, ExpectedSize = 0, ActualSize = 0;
-		uint64 ExpectedAlignment = 0, ActualAlignment = 0, Offset = 0, ArraySize = 0, Depth = 0;
-		// Coverage diagnostics: where the next member had to start, and how many
-		// bytes no declared member describes.
-		uint64 ExpectedOffset = 0, UncoveredSize = 0;
-	};
-
-	// Each reason enum belongs to one diagnostic domain.
-	struct FRDGMetadataError
-	{
-		ERDGMetadataError Reason;
-		FRDGMetadataErrorContext Context{};
-	};
-	RENDERCORE_API auto ToString(const FRDGMetadataError& Error) -> std::string;
-
-	using FRDGMetadataResult = std::expected<void, FRDGMetadataError>;
-
 	// Carries a graph-local texture handle and its exact runtime subresource range.
 	struct FRDGTextureParameter final
 	{
@@ -259,14 +213,10 @@ namespace Durin
 		std::vector<FRDGParameterShaderBinding> ShaderBindings;
 	};
 
-	// Caches either the immutable layout or its deterministic validation error.
-	using FRDGParameterLayoutBuildResult =
-		std::expected<std::unique_ptr<const FRDGParameterLayout>, FRDGMetadataError>;
-
 	RENDERCORE_API auto BuildRDGParameterLayout(
 		const FRDGParametersMetadata* Metadata,
 		uint32 ExpectedSize, uint32 ExpectedAlignment)
-		-> FRDGParameterLayoutBuildResult;
+		-> std::unique_ptr<const FRDGParameterLayout>;
 
 	template<typename ParameterStruct, size_t N>
 	constexpr auto MakeInlineRDGParametersMetadata(
@@ -290,21 +240,11 @@ namespace Durin
 	};
 
 	template<CRDGParameters ParameterStruct>
-	auto GetRDGParameterLayoutBuildResult()
-		-> const FRDGParameterLayoutBuildResult&
-	{
-		static const FRDGParameterLayoutBuildResult Result =
-			BuildRDGParameterLayout(ParameterStruct::GetRDGParametersMetadata(),
-				static_cast<uint32>(sizeof(ParameterStruct)),
-				static_cast<uint32>(alignof(ParameterStruct)));
-		return Result;
-	}
-
-	template<CRDGParameters ParameterStruct>
 	auto GetRDGParameterLayout() -> const FRDGParameterLayout*
 	{
-		const auto& Result = GetRDGParameterLayoutBuildResult<ParameterStruct>();
-		return Result ? Result->get() : nullptr;
+		static const auto Layout = BuildRDGParameterLayout(ParameterStruct::GetRDGParametersMetadata(),
+			static_cast<uint32>(sizeof(ParameterStruct)), static_cast<uint32>(alignof(ParameterStruct)));
+		return Layout.get();
 	}
 
 	template<typename MemberType>
@@ -699,15 +639,10 @@ namespace Durin
 
 	private:
 		friend class FRDGBuilder;
-		// Authoring a graph through an unavailable allocation is a contract
-		// violation, not a null pointer: report the structure instead of letting the
-		// caller fault on a null member access. The declaration error that caused the
-		// missing allocation is still reported by Execute.
 		auto RequireAvailable() const -> void
 		{
 			requiref(IsValid(),
-				"Render graph parameter allocation for '{}' is unavailable; "
-				"the declaration error is reported by Execute.",
+				"Render graph parameter allocation for '{}' is unavailable.",
 				StructureName());
 		}
 		static auto StructureName() -> std::string_view

@@ -7,13 +7,6 @@
 
 namespace Durin
 {
-	auto RendererPrivate::RequiresGPUSceneResourceRecovery(const FRDGBuilder& Graph) -> bool
-	{
-		const auto& Result = Graph.GetExecutionResult();
-		// Failures after compilation may have already dispatched writes.
-		return Result && !Result->has_value() && GetRDGExecutionStatus(*Result) != ERDGExecutionStatus::CompileFailed;
-	}
-
 	struct FGPUSceneUpdate
 	{
 		uint64 GraphId = 0;
@@ -457,10 +450,8 @@ namespace Durin
 		const auto& Pending = Result.Update;
 		require(Pending && State->Pending.lock() == Pending && Pending->GraphId == Graph.GetGraphId() && !Pending->bCompleted);
 		Pending->bCompleted = true;
-		const auto& Execution = Graph.GetExecutionResult();
-		if (!Execution || !Execution->has_value() || Pending->ResourceGeneration != State->ResourceGeneration)
+		if (Graph.GetState() != ERDGBuilderState::Recorded || Pending->ResourceGeneration != State->ResourceGeneration)
 		{
-			if (RendererPrivate::RequiresGPUSceneResourceRecovery(Graph)) ReleaseRHI();
 			return false;
 		}
 		require(Pending->Primitive && Pending->Instance && Pending->Payload);
@@ -564,7 +555,7 @@ namespace Durin
 	{
 		if (Upload->PendingGraph == Graph.GetGraphId())
 		{
-			if (Graph.GetExecutionResult() && Graph.GetExecutionResult()->has_value())
+			if (Graph.GetState() == ERDGBuilderState::Recorded)
 			{
 				State->Statistics.InstanceIdUploadBytes += Upload->Ids.size() * sizeof(uint32);
 				Upload->PendingGraph = 0;
@@ -600,7 +591,6 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		if (Graph.GetGPUCompletion()) State->LastUse = Graph.GetGPUCompletion();
-		else if (RendererPrivate::RequiresGPUSceneResourceRecovery(Graph)) ReleaseRHI();
 	}
 	auto FGPUScene::FindInstanceId(FPersistentPrimitiveIndex Primitive, FPrimitiveInstanceId StableInstanceId) const -> std::optional<uint32>
 	{

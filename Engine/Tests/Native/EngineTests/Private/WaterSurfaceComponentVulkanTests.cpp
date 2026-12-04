@@ -221,7 +221,6 @@ TEST(FWaterSurfaceComponentVulkanTests, RegistrationEditsAndRuntimeRenderingShar
 			std::filesystem::create_directories(Directory);
 			for (const size_t Index : {0u, 1u, 3u, 4u})
 				ASSERT_TRUE(FFileHelper::SaveArrayToFile(Pixels[Index], Directory / std::format("component-{}.rgba8", Index)));
-			ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(WaterGraph.Dump)), Directory / "component-rdg.txt"));
 		}
 	}
 }

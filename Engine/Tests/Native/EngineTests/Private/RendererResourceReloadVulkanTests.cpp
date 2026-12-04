@@ -176,28 +176,16 @@ float4 FragmentMain() : SV_Target
 			EnqueueRenderCommand("AsyncPoolReuseTest", [](FRHICommandListImmediate& Commands) {
 				FRendererResourceCoordinator Coordinator;
 				FRendererRDGAllocator Allocator(Coordinator);
-				auto Record = [&](bool bFailRecording = false) {
+				auto Record = [&] {
 					FRDGBuilder Graph;
 					Graph.SetAsyncComputeEnabled(true);
 					const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)}, "Pooled");
 					const auto Pass = FRDGBuilderTestAccessor::AddPass(Graph, "Write", ERDGPassType::Compute,
-						[bFailRecording](FRHICommandListImmediate&, const FRDGPassResources&) {
-							if (bFailRecording) throw std::runtime_error("controlled recording failure");
-						});
+						[](FRHICommandListImmediate&, const FRDGPassResources&) {});
 					Graph.SetPassAsyncComputeEligible(Pass);
 					FRDGBuilderTestAccessor::UseBuffer(Graph, Pass, Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true);
 
-					if (bFailRecording)
-					{
-						EXPECT_THROW(Graph.Execute(Commands, &Allocator), std::runtime_error);
-						EXPECT_EQ(Graph.GetState(), ERDGBuilderState::Failed);
-					}
-					else
-					{
-						const auto Result = Graph.Execute(Commands, &Allocator);
-						EXPECT_TRUE(Result.has_value()) << ToString(Result.error());
-						if (!Result.has_value()) return std::pair{uint64(0), FRHIGPUSyncPointRef{}};
-					}
+					Graph.Execute(Commands, &Allocator);
 					return std::pair{Graph.Capture().Resources[0].PhysicalAllocationId, FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph).back()};
 				};
 				const auto First = Record();
@@ -225,16 +213,6 @@ float4 FragmentMain() : SV_Target
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 					EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Reused.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
 				});
-				const auto Failed = Record(true);
-				const auto AfterFailure = Record();
-				EXPECT_NE(AfterFailure.first, Failed.first);
-				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-				EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(AfterFailure.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
-				const auto AfterDrain = Record();
-				EXPECT_NE(AfterDrain.first, Failed.first);
-				EXPECT_EQ(AfterDrain.first, AfterFailure.first);
-				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-				EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(AfterDrain.second, 1'000'000'000), ERHIGPUWaitResult::Complete);
 				Allocator.Release_RenderThread();
 			});
 			FlushRenderingCommands();

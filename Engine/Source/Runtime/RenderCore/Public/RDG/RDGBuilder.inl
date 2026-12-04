@@ -35,7 +35,6 @@ namespace Durin
 		void* Storage = AllocateValueStorage(Name, StableTypeName,
 			&RDGPrivate::GValueTypeIdentity<T>, sizeof(T), alignof(T),
 			[](void* Value) { std::destroy_at(static_cast<T*>(Value)); }, Index);
-		if (Storage == nullptr) return {};
 		FStorageConstructionScope Construction(*this);
 		std::construct_at(static_cast<T*>(Storage),
 			std::forward<Args>(ConstructorArgs)...);
@@ -56,20 +55,16 @@ namespace Durin
 			"Render graph parameter structs must be destructible");
 		std::weak_ptr<void> Lifetime;
 		size_t AllocationIndex = TRDGParametersRef<ParameterStruct>::InvalidAllocationIndex;
-		const auto& LayoutResult =
-			GetRDGParameterLayoutBuildResult<ParameterStruct>();
+		const auto* Layout = GetRDGParameterLayout<ParameterStruct>();
 		void* Storage = AllocateParameterStorage(sizeof(ParameterStruct),
-			alignof(ParameterStruct),
-			ParameterStruct::GetRDGParametersMetadata(),
-			LayoutResult,
+			alignof(ParameterStruct), Layout,
 			[](void* Value) { std::destroy_at(
 				static_cast<ParameterStruct*>(Value)); }, Lifetime, AllocationIndex);
-		if (Storage == nullptr) return {};
 		FStorageConstructionScope Construction(*this);
 		auto* Parameters = std::construct_at(
 			static_cast<ParameterStruct*>(Storage));
 		MarkParameterStorageConstructed(AllocationIndex);
-		return {Parameters, std::move(Lifetime), LayoutResult->get(), AllocationIndex};
+		return {Parameters, std::move(Lifetime), Layout, AllocationIndex};
 	}
 
 	template<typename ParameterStruct, typename ExecuteFunction>
@@ -89,7 +84,6 @@ namespace Durin
 				std::invoke(Callback, CommandList,
 					static_cast<const ParameterStruct&>(*TypedData), Resolver);
 			};
-		RequireBuilding();
 		auto Lifetime = Parameters.Lifetime.lock();
 		void* Data = std::exchange(Parameters.Data, nullptr);
 		const FRDGParameterLayout* Layout =

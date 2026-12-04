@@ -71,7 +71,7 @@ namespace Durin::VulkanRHI
 		public:
 			FTextureRHIRef Root;
 			std::map<uint32, FTextureRHIRef> Textures;
-			auto Allocate(std::span<const FRDGAllocationRequest> Requests, FRDGAllocatedResources& Output) -> FRDGAllocationResult override
+			auto Allocate(std::span<const FRDGAllocationRequest> Requests, FRDGAllocatedResources& Output) -> void override
 			{
 				Textures.clear();
 				for (const auto& R : Requests)
@@ -85,10 +85,8 @@ namespace Durin::VulkanRHI
 						Textures[R.ResourceId] = Root;
 					}
 					else Textures[R.ResourceId] = GDynamicRHI->RHICreateAliasedTexture(Desc, Textures.at(R.AliasSourceId));
-					if (!Output.SetTexture(R.ResourceId, Textures[R.ResourceId], 1, "fixture", R.AliasSourceId))
-						return std::unexpected(FRDGAllocationFailure{ERDGAllocationError::PhysicalAllocationFailed, R.ResourceId});
+					require(Output.SetTexture(R.ResourceId, Textures[R.ResourceId], 1, "fixture", R.AliasSourceId));
 				}
-				return {};
 			}
 		};
 
@@ -261,8 +259,8 @@ namespace Durin::VulkanRHI
 			FRDGBuilderTestAccessor::UseBuffer(Graph, Consumer, B, 256, 256, ERDGUse::Read, ERHIAccess::TransferRead);
 			FRDGBuilderTestAccessor::UseTexture(Graph, Consumer, T, Whole, ERDGUse::Write, ERHIAccess::TransferWrite);
 			Graph.MarkPassRoot(Consumer, "native readback");
-			const auto Result = Graph.Execute(Commands);
-			ASSERT_TRUE(Result) << ToString(Result.error());
+			Graph.Execute(Commands);
+
 			ASSERT_EQ(Graph.GetExecutionPlan().SplitBarriers.size(), 2u);
 			EXPECT_GE(Graph.GetExecutionPlan().Batches.size(), 2u);
 			FByteBuffer Actual;
@@ -319,8 +317,8 @@ namespace Durin::VulkanRHI
 					Graph.AddRasterPass(std::format("Clear{}", Index), std::move(P),
 						[](FRHICommandListImmediate&, const FColorParameters&, const FRDGParameterResolver&) {}, Options);
 				}
-				const auto Result = Graph.Execute(Commands, &Allocator);
-				ASSERT_TRUE(Result) << ToString(Result.error());
+				Graph.Execute(Commands, &Allocator);
+
 				EXPECT_EQ(Graph.GetExecutionPlan().AliasingHandoffs.size(), 2u);
 				for (const auto& [Id, Texture] : Allocator.Textures)
 					EXPECT_TRUE(static_cast<FVulkanTexture*>(Texture.GetReference())->SharesBackingAllocationWith(*static_cast<FVulkanTexture*>(Allocator.Root.GetReference())));

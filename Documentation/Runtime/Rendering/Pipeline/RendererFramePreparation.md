@@ -2,7 +2,7 @@
 
 Summary: Define submission ownership, CPU preparation, resource resolution, graph execution and transactional output.
 Modules: Engine, Renderer, RenderCore, RHI
-Last reviewed: 2026-11-30
+Last reviewed: 2026-12-04
 
 ## Ownership Boundary
 
@@ -221,7 +221,8 @@ Aliasable and ordinary resources occupy separate compatibility buckets.
 
 The allocator reserves reusable entries, evicts oldest unreserved entries and
 publishes only a complete successful batch. Texture and buffer requests share the
-640 MiB retained-pool policy; oversized active batches reject. This does not bound
+640 MiB eviction target. If the projected pool still exceeds the target after
+eviction, the allocator warns once per over-budget period and proceeds with allocation. This does not bound
 in-flight deletions, exports, other owners or backend overhead. Allocation IDs are
 nonzero/stable across reuse; external resources have ID zero. The builder retains
 returned references through recording. Reuse/eviction never waits for GPU idle.
@@ -279,10 +280,10 @@ must be complete. Persistent physical aliases resolve through their declared mem
 | Boundary | Failure policy |
 | --- | --- |
 | Preparation/readiness | Optional AO/cloud/shadow resources choose documented fallback/disabled routes before authoring; GPU culling can use direct draws. Required output/environment/base-lighting failures reject the view. |
-| Authored pass | Recording failure propagates; readiness fallback does not hide execution errors. GBuffer geometry presence comes from execution outcome, never statistics. |
+| Authored pass | Recording failure is fatal; readiness fallback does not hide execution errors. GBuffer geometry presence comes from execution outcome, never statistics. |
 | Hybrid chain | Bootstrap → production → retained geometry → Scene Color preserve predecessor failure before raster work. |
 | Final output | Postprocess preserves exact upstream error; editor assistance reads the same completion. No partial statistics publication. |
-| Graph failure | Do not read CPU result values. Retry uses a fresh builder; a consumed graph is never retried. |
+| Graph execution | Invalid graphs and allocation or recording failures are fatal. CPU result values become readable when recording completes. |
 | Feature history | Successful feature history publication is independent of later final-output failure; abort only unfinished candidates. |
 
 Environment selection completes before registration: either a complete candidate

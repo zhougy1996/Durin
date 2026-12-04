@@ -59,20 +59,15 @@ namespace Durin::VulkanRHI
 		{
 		public:
 			FTransitionTestRDGAllocator(FBufferRHIRef InBuffer,
-				FTextureRHIRef InTexture, bool bInFail = false)
-				: Buffer(std::move(InBuffer)), Texture(std::move(InTexture)),
-				bFail(bInFail)
+				FTextureRHIRef InTexture)
+				: Buffer(std::move(InBuffer)), Texture(std::move(InTexture))
 			{
 			}
 
 			auto Allocate(std::span<const FRDGAllocationRequest> Requests,
 				FRDGAllocatedResources& OutResources)
-				-> FRDGAllocationResult override
+				-> void override
 			{
-				if (bFail)
-				{
-					return std::unexpected(FRDGAllocationFailure{ERDGAllocationError::AllocatorFailure});
-				}
 				for (const FRDGAllocationRequest& Request : Requests)
 				{
 					const bool bPublished =
@@ -81,19 +76,13 @@ namespace Durin::VulkanRHI
 							Request.ResourceId + 1)
 						: OutResources.SetBuffer(Request.ResourceId, Buffer,
 							Request.ResourceId + 1);
-					if (!bPublished)
-					{
-						return std::unexpected(FRDGAllocationFailure{ERDGAllocationError::AllocationPublicationFailed});
-					}
+					require(bPublished);
 				}
-
-				return {};
 			}
 
 		private:
 			FBufferRHIRef Buffer;
 			FTextureRHIRef Texture;
-			bool bFail = false;
 		};
 	} // namespace
 
@@ -400,8 +389,8 @@ namespace Durin::VulkanRHI
 							EXPECT_NE(Resolver.GetTexture(Values.Inputs[0]), nullptr);
 							EXPECT_NE(Resolver.GetTexture(Values.Inputs[1]), nullptr);
 						});
-					const auto Result = Graph.Execute(Commands);
-					ASSERT_TRUE(Result) << ToString(Result.error());
+					Graph.Execute(Commands);
+
 					EXPECT_FALSE(Graph.GetPasses()[0].bRasterEnd);
 					EXPECT_FALSE(Graph.GetPasses()[1].bRasterBegin);
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
@@ -512,42 +501,7 @@ namespace Durin::VulkanRHI
 		RHIExit();
 	}
 
-	TEST(FVulkanResourceTransitionTests, FailedGraphRetainsItsSubmittedPrefixWithoutPublishingExtraction)
-	{
-		FInlineRHITestScope Scope;
-		ASSERT_TRUE(RHIInit(GetVulkanTestInitializationContext()));
-		::Durin::Testing::RunOnRHIRenderingThreadForTests([&] {
-			auto& Commands = FRHICommandListImmediate::Get();
-			auto Buffer = RHICreateBuffer(FRHIBufferCreateDesc::Create("PartialGraph", 64, 4,
-				EBufferUsageFlags::Static | EBufferUsageFlags::DestinationCopy));
-			ASSERT_TRUE(Buffer);
-			FBufferRHIRef Extracted;
-			FRHIGPUSyncPointRef Prefix;
-			{
-				FRDGBuilder Graph;
-				const auto Resource = Graph.RegisterExternalBuffer(Buffer, "PartialGraph",
-					ERHIAccess::None, ERHIAccess::TransferWrite);
-				const auto Pass = FRDGBuilderTestAccessor::AddPass(Graph, "SubmitThenFail", ERDGPassType::Copy,
-					[&](FRHICommandListImmediate& List, const FRDGPassResources&) {
-						List.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-						Prefix = GetLastVulkanSyncPointForTesting();
-						throw std::runtime_error("injected graph callback failure");
-					});
-				FRDGBuilderTestAccessor::UseBuffer(Graph, Pass, Resource, 0, 64,
-					ERDGUse::Write, ERHIAccess::TransferWrite, true);
-				Graph.QueueBufferExtraction(Resource, &Extracted, ERHIAccess::TransferWrite);
-				EXPECT_THROW(Graph.Execute(Commands), std::runtime_error);
-				EXPECT_FALSE(Extracted);
-				EXPECT_EQ(Prefix.GetState(), ERHIGPUSubmissionState::Submitted);
-			}
-			// The builder no longer owns the resource, but the submitted command storage does.
-			EXPECT_GT(Buffer->GetRefCount(), 1u);
-			EXPECT_FALSE(Prefix.IsRetirementEligible());
-			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
-			EXPECT_EQ(GDynamicRHI->RHIWaitForCompletion(Prefix, 1'000'000'000), ERHIGPUWaitResult::Complete);
-			WaitForAllVulkanSubmissionsForTesting();
-		});
-	}
+
 
 	TEST(FVulkanResourceTransitionTests, TransientBufferAliasingOwnsDistinctHandlesAndPreservesCopiedBytes)
 	{
@@ -602,7 +556,7 @@ namespace Durin::VulkanRHI
 		public:
 			FTextureRHIRef Root;
 			std::map<uint32, FTextureRHIRef> Textures;
-			auto Allocate(std::span<const FRDGAllocationRequest> Requests, FRDGAllocatedResources& Output) -> FRDGAllocationResult override
+			auto Allocate(std::span<const FRDGAllocationRequest> Requests, FRDGAllocatedResources& Output) -> void override
 			{
 				Textures.clear();
 				for (const auto& Request : Requests)
@@ -616,10 +570,8 @@ namespace Durin::VulkanRHI
 						Textures[Request.ResourceId] = Root;
 					}
 					else Textures[Request.ResourceId] = GDynamicRHI->RHICreateAliasedTexture(Desc, Textures.at(Request.AliasSourceId));
-					if (!Output.SetTexture(Request.ResourceId, Textures[Request.ResourceId], 1, "fixture", Request.AliasSourceId))
-						return std::unexpected(FRDGAllocationFailure{ERDGAllocationError::PhysicalAllocationFailed, Request.ResourceId});
+					require(Output.SetTexture(Request.ResourceId, Textures[Request.ResourceId], 1, "fixture", Request.AliasSourceId));
 				}
-				return {};
 			}
 		};
 		for (const char* Mode : {"inline", "threaded"})
@@ -653,8 +605,8 @@ namespace Durin::VulkanRHI
 						Graph.AddRasterPass(std::format("Clear{}", Index), std::move(Parameters),
 							[](FRHICommandListImmediate&, const FGraphRasterBoundaryParameters&, const FRDGParameterResolver&) {}, Options);
 					}
-					const auto Result = Graph.Execute(Commands, &Allocator);
-					ASSERT_TRUE(Result) << ToString(Result.error());
+					Graph.Execute(Commands, &Allocator);
+
 					ASSERT_EQ(Graph.GetExecutionPlan().AliasingHandoffs.size(), 2u);
 					ASSERT_EQ(Allocator.Textures.size(), 3u);
 					auto* Root = static_cast<FVulkanTexture*>(Allocator.Root.GetReference());
@@ -696,30 +648,6 @@ namespace Durin::VulkanRHI
 			ASSERT_TRUE(Buffer && Texture);
 			bool bExecuted = false;
 			{
-				FRDGBuilder RejectedBuilder;
-				RejectedBuilder.EnablePassCulling();
-				const auto RejectedBuffer = RejectedBuilder.CreateBuffer(
-					FRDGBufferDesc{.Buffer = Buffer->GetDesc()}, "RejectedBuffer");
-				const auto RejectedPass = FRDGBuilderTestAccessor::AddPass(RejectedBuilder, "Rejected",
-					ERDGPassType::Copy,
-					[&](FRHICommandListImmediate&, const FRDGPassResources&) {
-						bExecuted = true;
-					});
-				FRDGBuilderTestAccessor::UseBuffer(RejectedBuilder, RejectedPass, RejectedBuffer, 0, 64,
-					ERDGUse::Write, ERHIAccess::TransferWrite, true);
-				RejectedBuilder.MarkPassRoot(RejectedPass, "external-effect");
-				FRDGExecutionResult AllocationError;
-				{
-					FTransitionTestRDGAllocator RejectedAllocator(Buffer, Texture, true);
-
-					const auto Rejected = RejectedBuilder.Execute(Commands, &RejectedAllocator);
-					EXPECT_EQ(Durin::GetRDGExecutionStatus(Rejected), ERDGExecutionStatus::PreparationFailed);
-					AllocationError = Rejected;
-				}
-				EXPECT_FALSE(bExecuted);
-				EXPECT_TRUE(FRDGBuilderTestAccessor::GetSubmissionSyncPoints(RejectedBuilder).empty());
-				EXPECT_TRUE(HasRDGTestReason(AllocationError.error(), ERDGAllocationError::AllocatorFailure));
-
 				FRDGBuilder Builder;
 				const auto GraphBuffer = Builder.CreateBuffer(
 					FRDGBufferDesc{.Buffer = Buffer->GetDesc()}, "GraphBuffer",
@@ -743,9 +671,8 @@ namespace Durin::VulkanRHI
 				{
 					FTransitionTestRDGAllocator Allocator(Buffer, Texture);
 
-					const auto Result = Builder.Execute(Commands, &Allocator);
-					ASSERT_TRUE(Result.has_value()) << ToString(Result.error());
-					EXPECT_EQ(Durin::GetRDGExecutionStatus(Builder.Execute(Commands, &Allocator)), ERDGExecutionStatus::InvalidState);
+					Builder.Execute(Commands, &Allocator);
+
 				}
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread,
 					ERHISubmitFlags::SubmitToGPU);
@@ -772,8 +699,8 @@ namespace Durin::VulkanRHI
 				const auto CompactWrite = FRDGBuilderTestAccessor::AddPass(Compact, "CompactWrite", ERDGPassType::Copy);
 				FRDGBuilderTestAccessor::UseTexture(Compact, CompactWrite, CompactTexture,
 					{ERHITextureAspect::Color, 0, 2, 0, 1}, ERDGUse::Write, ERHIAccess::TransferWrite, true);
-				const auto CompactResult = Compact.Execute(Commands);
-				ASSERT_TRUE(CompactResult.has_value()) << ToString(CompactResult.error());
+				Compact.Execute(Commands);
+
 				EXPECT_EQ(Compact.GetStatistics().TextureTransitions, 2u);
 				EXPECT_EQ(Compact.GetStatistics().TextureTransitionSubresources, 4u);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
@@ -787,13 +714,12 @@ namespace Durin::VulkanRHI
 				const auto Rewrite = FRDGBuilderTestAccessor::AddPass(Next, "Rewrite", ERDGPassType::Copy);
 				FRDGBuilderTestAccessor::UseBuffer(Next, Rewrite, External, 0, 64, ERDGUse::Write,
 					ERHIAccess::TransferWrite, true);
-				const auto Handoff = Next.Execute(Commands);
-				ASSERT_TRUE(Handoff.has_value()) << ToString(Handoff.error());
+				Next.Execute(Commands);
+
 				ASSERT_EQ(Next.GetPasses()[0].Barriers.GetBufferTransitions().size(), 1u);
 				EXPECT_EQ(Next.GetPasses()[0].Barriers.GetBufferTransitions()[0].ExpectedBefore,
 					ERHIAccess::VertexBufferRead);
 				const auto CommandCount = Commands.GetNumRecordedCommands();
-				EXPECT_EQ(Durin::GetRDGExecutionStatus(Next.Execute(Commands)), ERDGExecutionStatus::InvalidState);
 				EXPECT_EQ(Commands.GetNumRecordedCommands(), CommandCount);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread,
 					ERHISubmitFlags::SubmitToGPU);

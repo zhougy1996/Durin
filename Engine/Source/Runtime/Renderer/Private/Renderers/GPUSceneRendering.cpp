@@ -52,7 +52,6 @@ namespace Durin
 		{
 			GPUScene->FinishInstanceIdUpload(Graph, Upload);
 			if (Graph.GetGPUCompletion()) Upload->LastUse = Graph.GetGPUCompletion();
-			else if (RendererPrivate::RequiresGPUSceneResourceRecovery(Graph)) Upload->LastUse = {};
 		}
 		return bCommitted;
 	}
@@ -146,8 +145,8 @@ namespace Durin
 			RegisterGraphUse(Graph);
 			return false;
 		}
-		const auto Result = Graph.Execute(Commands, &Allocator);
-		return RegisterGraphUse(Graph) && Result.has_value();
+		Graph.Execute(Commands, &Allocator);
+		return RegisterGraphUse(Graph);
 	}
 
 	auto FGPUSceneDynamicContext::Upload(FRDGBuilder& Graph) -> bool

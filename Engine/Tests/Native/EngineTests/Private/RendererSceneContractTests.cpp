@@ -218,17 +218,6 @@ static_assert(!std::is_copy_assignable_v<Durin::FSceneViewStateOwner>);
 static_assert(std::is_move_constructible_v<Durin::FSceneViewStateOwner>);
 static_assert(std::is_move_assignable_v<Durin::FSceneViewStateOwner>);
 
-TEST(FRendererSceneContractTests, RDGAllocationPolicyKeepsStructuralBoundary)
-{
-	using FPolicy = Durin::FRendererRDGAllocationPolicy;
-	EXPECT_TRUE(FPolicy::IsBatchWithinStructuralBudget(
-		FPolicy::MaximumRetainedBytes
-	));
-	EXPECT_FALSE(FPolicy::IsBatchWithinStructuralBudget(
-		FPolicy::MaximumRetainedBytes + 1
-	));
-}
-
 TEST(FRendererSceneContractTests, QualificationPolicyIsLexicallyScoped)
 {
 	EXPECT_FALSE(Durin::GetRendererQualificationPolicy().bEnableGBuffer);
@@ -339,8 +328,8 @@ TEST(FRendererSceneContractTests, OptionalVisibilityResultsRetainOnlyRequestedPr
 				CheckResult(Pass.CloudShadow);
 			});
 		Graph.MarkPassRoot(Consumer, "test output");
-		const auto Execution = Graph.Execute(Executor.GetImmediateCommandList());
-		ASSERT_TRUE(Execution.has_value()) << ToString(Execution.error());
+		Graph.Execute(Executor.GetImmediateCommandList());
+
 		EXPECT_EQ(ProducerCalls, bRequested ? 1u : 0u);
 		EXPECT_EQ(ConsumerCalls, 1u);
 		EXPECT_EQ(Graph.GetStatistics().ScheduledPasses, bRequested ? 2u : 1u);
@@ -516,8 +505,8 @@ TEST(FRendererSceneContractTests, DeferredLightingResolvesDeclaredAliasesAndFail
 					EXPECT_FALSE(ResolveDeferredLightingResources(Resolver, Pass.Resources, FailedGBuffer, Policy, View, Options, {}).has_value());
 				});
 			Graph.MarkPassRoot(Consumer);
-			const auto Execution = Graph.Execute(Executor.GetImmediateCommandList());
-			ASSERT_TRUE(Execution) << ToString(Execution.error());
+			Graph.Execute(Executor.GetImmediateCommandList());
+
 			EXPECT_EQ(OptionalCalls, bOptionalProducers ? 1u : 0u);
 		}
 }
@@ -719,7 +708,7 @@ TEST(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneRead
 		Graph.MarkPassRoot(Pass);
 	}
 	const auto Compiled = FRDGBuilderTestAccessor::Compile(Graph);
-	ASSERT_TRUE(Compiled) << ToString(Compiled.error());
+	ASSERT_TRUE(Compiled) << Compiled.error();
 	const auto Capture = Graph.Capture();
 	ASSERT_EQ(Capture.Uses.size(), 30u);
 	for (const auto& Use : Capture.Uses)
@@ -1564,47 +1553,23 @@ TEST(FRendererSceneContractTests, SceneRenderGraphInspectionPublishesOwningSnaps
 		);
 		Builder.MarkPassRoot(Final, "offscreen-output");
 		Durin::FRHICommandListExecutor Executor;
-		const auto Result = Builder.Execute(Executor.GetImmediateCommandList());
-		ASSERT_TRUE(Result.has_value()) << ToString(Result.error());
+		Builder.Execute(Executor.GetImmediateCommandList());
+
 		Durin::PublishSceneRenderGraphCapture(Builder, &ExplicitCapture);
 	}
 	Durin::SetSceneRenderGraphCaptureSink(nullptr);
 	GObservedRenderGraphCaptures = nullptr;
 	ASSERT_EQ(Captures.size(), 1u);
-	EXPECT_EQ(ExplicitCapture.Dump, Captures[0].Dump);
-	EXPECT_TRUE(ExplicitCapture.ExecutionResult.value().has_value());
-	EXPECT_TRUE(Captures[0].ExecutionResult.value().has_value());
+	EXPECT_EQ(ExplicitCapture.ExecutionPlan, Captures[0].ExecutionPlan);
 	ASSERT_EQ(Captures[0].Passes.size(), 1u);
 	EXPECT_EQ(Captures[0].Passes[0].Name, "Scene.FinalOutput");
 	EXPECT_EQ(Captures[0].Passes[0].ParameterStructName, "FInspectionOutputParameters");
 	ASSERT_EQ(Captures[0].Parameters.size(), 1u);
 	EXPECT_EQ(Captures[0].Parameters[0].FieldPath, "FInspectionOutputParameters.Output");
 	EXPECT_EQ(Captures[0].CullingDecisions[0].Reason, "offscreen-output");
-	EXPECT_NE(Captures[0].Dump.find("Scene.FinalOutput"), std::string::npos);
 }
 
-TEST(FRendererSceneContractTests, SceneRenderGraphInspectionPublishesCompileFailure)
-{
-	std::vector<Durin::FRDGCapture> Captures;
-	Durin::FRDGCapture ExplicitCapture;
-	GObservedRenderGraphCaptures = &Captures;
-	Durin::SetSceneRenderGraphCaptureSink(ObserveRenderGraphCapture);
-	{
-		Durin::FRDGBuilder Builder;
-		Durin::FRDGBuilderTestAccessor::AddPass(Builder, "", Durin::ERDGPassType::Copy);
-		Durin::FRHICommandListExecutor Executor;
-		const auto Result = Builder.Execute(Executor.GetImmediateCommandList());
-		EXPECT_EQ(Durin::GetRDGExecutionStatus(Result), Durin::ERDGExecutionStatus::CompileFailed);
-		Durin::PublishSceneRenderGraphCapture(Builder, &ExplicitCapture);
-	}
-	Durin::SetSceneRenderGraphCaptureSink(nullptr);
-	GObservedRenderGraphCaptures = nullptr;
-	ASSERT_EQ(Captures.size(), 1u);
-	EXPECT_FALSE(Captures[0].bCompiled);
-	EXPECT_EQ(Durin::GetRDGExecutionStatus(Captures[0].ExecutionResult.value()), Durin::ERDGExecutionStatus::CompileFailed);
-	EXPECT_TRUE(Durin::HasRDGTestReason(Captures[0].ExecutionResult.value().error(), Durin::ERDGIdentityError::PassNameEmpty));
-	EXPECT_EQ(ToString(ExplicitCapture.ExecutionResult.value().error()), ToString(Captures[0].ExecutionResult.value().error()));
-}
+
 
 TEST(FRendererSceneContractTests, TelemetryPublishesOnlyAfterSuccessfulCommit)
 {
@@ -1874,7 +1839,6 @@ TEST(FRendererSceneContractTests, SceneViewportRenderGraphCaptureIsExplicitAndIs
 	EXPECT_FALSE(Auxiliary->ConsumeRenderGraphCaptureRequest());
 
 	auto Capture = std::make_shared<Durin::FRDGCapture>();
-	Capture->Dump = "main graph";
 	Capture->Statistics.DeclaredPasses = 7;
 	Durin::EnqueueRenderCommand("PublishViewportRenderGraph",
 		[Main, Capture](Durin::FRHICommandListImmediate&) {
@@ -1888,7 +1852,7 @@ TEST(FRendererSceneContractTests, SceneViewportRenderGraphCaptureIsExplicitAndIs
 	EXPECT_TRUE(MainSnapshot.bAvailable);
 	ASSERT_NE(MainSnapshot.Capture, nullptr);
 	EXPECT_EQ(MainSnapshot.Revision, 1u);
-	EXPECT_EQ(MainSnapshot.Capture->Dump, "main graph");
+	EXPECT_EQ(MainSnapshot.Capture, Capture);
 	EXPECT_EQ(MainSnapshot.Capture->Statistics.DeclaredPasses, 7u);
 	EXPECT_FALSE(Auxiliary->GetRenderGraphSnapshot().bAvailable);
 
@@ -1903,7 +1867,7 @@ TEST(FRendererSceneContractTests, SceneViewportRenderGraphCaptureIsExplicitAndIs
 	EXPECT_FALSE(Failed.bAvailable);
 	EXPECT_EQ(Failed.Revision, 2u);
 	EXPECT_EQ(Failed.Capture, nullptr);
-	EXPECT_EQ(MainSnapshot.Capture->Dump, "main graph");
+	EXPECT_EQ(MainSnapshot.Capture, Capture);
 }
 
 TEST(FRendererSceneContractTests, DirectionalShadowCandidatesStartFromSceneAndKeepRelevantOffCameraCasters)
@@ -2883,7 +2847,7 @@ namespace Durin::Tests
 		public:
 			explicit FUnpublishedAllocator(FRendererRDGAllocator& InPool) : Pool(InPool) {}
 			auto Allocate(std::span<const FRDGAllocationRequest> Requests,
-				FRDGAllocatedResources& Resources) -> FRDGAllocationResult override
+				FRDGAllocatedResources& Resources) -> void override
 			{
 				std::vector<FRDGAllocationRequest> Copies(Requests.begin(), Requests.end());
 				for (auto& Copy : Copies) Copy.Retirement = std::make_shared<FRDGAllocationRetirement>();
@@ -2900,7 +2864,7 @@ namespace Durin::Tests
 				std::shared_ptr<const FRDGAllocationRetirement> InRetirement)
 				: Pool(InPool), Retirement(std::move(InRetirement)) {}
 			auto Allocate(std::span<const FRDGAllocationRequest> Requests,
-				FRDGAllocatedResources& Resources) -> FRDGAllocationResult override
+				FRDGAllocatedResources& Resources) -> void override
 			{
 				std::vector<FRDGAllocationRequest> Copies(Requests.begin(), Requests.end());
 				for (auto& Copy : Copies) Copy.Retirement = Retirement;
@@ -2910,7 +2874,6 @@ namespace Durin::Tests
 			FRendererRDGAllocator& Pool;
 			std::shared_ptr<const FRDGAllocationRetirement> Retirement;
 		};
-
 
 		struct FRDGTestRequest final
 		{
@@ -2957,8 +2920,7 @@ namespace Durin::Tests
 				}
 			}
 
-			const auto Result = Builder.Execute(Executor.GetImmediateCommandList(), &Allocator);
-			EXPECT_NE(Durin::GetRDGExecutionStatus(Result), ERDGExecutionStatus::CompileFailed) << (Result ? "success" : ToString(Result.error()));
+			Builder.Execute(Executor.GetImmediateCommandList(), &Allocator);
 			return Builder.Capture();
 		}
 
@@ -2992,18 +2954,17 @@ namespace Durin::Tests
 						[&](FRHICommandListImmediate&, const FRDGPassResources&) { ++Callbacks; });
 					FRDGBuilderTestAccessor::UseBuffer(Graph, Pass, Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true);
 				}
-				const auto Result = Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
-				if (Result)
+				Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
 				{
 					const auto Capture = Graph.Capture();
 					EXPECT_EQ(Capture.AllocationStatistics.ActiveBytes, 64u);
 					EXPECT_EQ(Capture.AllocationStatistics.RetainedResources, 1u);
 					EXPECT_EQ(Capture.Resources[0].PhysicalAllocationId, Capture.Resources[2].PhysicalAllocationId);
 				}
-				return Result;
+
 			};
-			ASSERT_TRUE(Execute());
-			ASSERT_TRUE(Execute());
+			Execute();
+			Execute();
 			EXPECT_EQ(RHI.Creates, 1u);
 			EXPECT_EQ(RHI.AliasCreates, 4u);
 			EXPECT_EQ(Callbacks, 6u);
@@ -3030,7 +2991,7 @@ namespace Durin::Tests
 					testing::ExitedWithCode(EXIT_FAILURE), "RDG native allocation: out of memory");
 	}
 
-	TEST(FRendererRDGAllocatorTests, UnpublishedRetirementCannotEvictOrExceedThePoolBudget)
+	TEST(FRendererRDGAllocatorTests, UnpublishedRetirementStaysProtectedAbovePoolBudget)
 	{
 		FAllocatorRenderingThreadScope RenderingThread;
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
@@ -3042,16 +3003,15 @@ namespace Durin::Tests
 			EXPECT_EQ(Held.AllocationStatistics.RetainedBytes, 480 * MiB);
 			const auto Full = ExecuteAllocationBatch(Allocator, {{false, 160}});
 			EXPECT_EQ(Full.AllocationStatistics.RetainedBytes, 640 * MiB);
-			const auto Rejected = ExecuteAllocationBatch(Allocator, {{false, 161}});
-			EXPECT_EQ(Rejected.AllocationStatistics.ActiveResources, 0u);
-			EXPECT_EQ(Rejected.AllocationStatistics.Failures, 1u);
-			EXPECT_EQ(Rejected.AllocationStatistics.Evictions, 1u);
-			EXPECT_EQ(Rejected.AllocationStatistics.RetainedBytes, 480 * MiB);
-			EXPECT_EQ(Rejected.AllocationStatistics.RetainedResources, 2u);
-			EXPECT_EQ(RHI.Creates, 3u);
-			EXPECT_LE(RHI.PeakBytes, 640 * MiB);
+			const auto OverBudget = ExecuteAllocationBatch(Allocator, {{false, 161}});
+			EXPECT_EQ(OverBudget.AllocationStatistics.ActiveResources, 1u);
+			EXPECT_EQ(OverBudget.AllocationStatistics.Evictions, 1u);
+			EXPECT_EQ(OverBudget.AllocationStatistics.RetainedBytes, 641 * MiB);
+			EXPECT_EQ(OverBudget.AllocationStatistics.RetainedResources, 3u);
+			EXPECT_EQ(RHI.Creates, 4u);
 			Allocator.Release_RenderThread();
-			const auto Recovered = ExecuteAllocationBatch(Allocator, {{false, 161}});
+			const auto Recovered = ExecuteAllocationBatch(Allocator, {{false, 641}});
+			EXPECT_EQ(Recovered.AllocationStatistics.ActiveBytes, 641 * MiB);
 			EXPECT_EQ(Recovered.AllocationStatistics.ActiveResources, 1u);
 		});
 		FlushRenderingCommands();
@@ -3101,10 +3061,9 @@ namespace Durin::Tests
 				Unrelated.Resources[0].PhysicalAllocationId);
 
 			const auto Pressured = ExecuteAllocationBatch(Complete, {{false, 321}});
-			EXPECT_EQ(Pressured.AllocationStatistics.ActiveResources, 0u);
-			EXPECT_EQ(Pressured.AllocationStatistics.Failures, 1u);
-			EXPECT_EQ(Pressured.AllocationStatistics.RetainedResources, 1u);
-			EXPECT_EQ(Pressured.AllocationStatistics.RetainedBytes, 320 * MiB);
+			EXPECT_EQ(Pressured.AllocationStatistics.ActiveResources, 1u);
+			EXPECT_EQ(Pressured.AllocationStatistics.RetainedResources, 2u);
+			EXPECT_EQ(Pressured.AllocationStatistics.RetainedBytes, 641 * MiB);
 			Allocator.Release_RenderThread();
 			const auto Recovered = ExecuteAllocationBatch(Complete, {{false, 321}});
 			EXPECT_EQ(Recovered.AllocationStatistics.ActiveResources, 1u);
@@ -3391,7 +3350,6 @@ TEST(FRendererSceneContractTests, CompactOrderingMatchesFullKeysAndRetainsTempla
 	EXPECT_EQ(Shared.GetState().VertexFactory.data(), Visible.GetState().VertexFactory.data());
 }
 
-
 TEST(FRendererSceneContractTests, ResolvesRegisteredMeshFactoriesWithoutFamilyDispatch)
 {
 	using namespace Durin;
@@ -3473,17 +3431,6 @@ namespace Durin
 		FlushRenderingCommands();
 	}
 
-	class FRejectAllocation final : public FRDGAllocator
-	{
-	public:
-		auto Allocate(std::span<const FRDGAllocationRequest>, FRDGAllocatedResources&)
-			-> FRDGAllocationResult override
-		{
-			return std::unexpected(FRDGAllocationError{FRDGAllocationFailure{
-				.Reason = ERDGAllocationError::AllocationRetirementPending
-			}});
-		}
-	};
 
 	TEST(FRendererSceneContractTests, AcceptedPipelineDoesNotRetryDescriptionsOrHideRequiredFailure)
 	{
@@ -3645,10 +3592,7 @@ namespace Durin
 			FRDGBuilderTestAccessor::UseTexture(Graph, Consumer, Submission.GetOutputTexture(),
 				{ERHITextureAspect::Color, 0, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead);
 			Graph.MarkPassRoot(Consumer);
-			FRejectAllocation Allocator;
-			const auto Execution = Graph.Execute(Commands, &Allocator);
-			ASSERT_FALSE(Execution.has_value());
-			EXPECT_EQ(GetRDGExecutionStatus(Execution), ERDGExecutionStatus::PreparationFailed);
+			ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Graph));
 			ASSERT_TRUE(Graph.HasCompiledPlan());
 			EXPECT_EQ(Graph.GetPasses().back().Name, "Caller.ReadScene");
 			const auto Capture = Graph.Capture();
@@ -3662,7 +3606,7 @@ namespace Durin
 			for (const auto& Parameter : Capture.Parameters)
 				if (Parameter.PassDeclarationIndex == Base->DeclarationIndex)
 					EXPECT_FALSE(Parameter.bPassManagedTransition) << Parameter.FieldPath;
-			EXPECT_EQ(Graph.GetState(), ERDGBuilderState::Failed);
+			EXPECT_EQ(Graph.GetState(), ERDGBuilderState::Preparing);
 		});
 		FlushRenderingCommands();
 	}
@@ -4037,7 +3981,6 @@ TEST(FRendererSceneContractTests, OnlyTheUnreadyBatchIsExcludedAcrossPassBuckets
     EXPECT_EQ(Receiver.GetNumSections(), 3u);
     EXPECT_EQ(Receiver.Opaque.front().ResolvedIndex, 0u);
 }
-
 
 
 TEST(FRendererSceneContractTests, ShadowOnlyPendingComponentIsExcludedFromItsOwnCascade)

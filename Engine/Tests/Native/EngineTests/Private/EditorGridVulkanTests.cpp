@@ -179,8 +179,6 @@ namespace Durin
 
 
 
-
-
 		auto BuildViewMatrix(
 			const FVector3& Location,
 			const FVector3& Forward
@@ -789,8 +787,8 @@ namespace Durin
 							ERHIAccess::ComputeShaderReadWrite);
 					}
 
-					const auto Result = Builder.Execute(CommandList, &Allocator);
-					ASSERT_TRUE(Result.has_value()) << ToString(Result.error());
+					Builder.Execute(CommandList, &Allocator);
+
 					(*Captures)[Index] = Builder.Capture();
 				}
 				Allocator.Release_RenderThread();
@@ -1166,10 +1164,10 @@ namespace Durin
 				if (!Texture.Texture) return true;
 				FTextureRHIRef Visibility;
 				Graph.QueueTextureExtraction(Texture.Texture, &Visibility, ERHIAccess::GraphicsShaderRead);
-				const auto Execution = Graph.Execute(Commands, &Allocator);
-				EXPECT_TRUE(Execution.has_value()) << (Execution ? "" : ToString(Execution.error()));
+				Graph.Execute(Commands, &Allocator);
+
 				const auto& Stats = Telemetry.View.AmbientOcclusion;
-				(*Results)[ResultIndex] = Execution && Visibility
+				(*Results)[ResultIndex] = Visibility
 					&& Stats.GroundTruthAmbientOcclusionEnabledViews == 1u
 					&& Stats.GroundTruthAmbientOcclusionDebugViews == (bHalf ? 1u : 0u);
 				Allocator.Release_RenderThread();

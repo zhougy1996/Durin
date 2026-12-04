@@ -1,5 +1,6 @@
 #include "Renderers/RendererRDGAllocator.h"
 
+#include "Logging/LogMacros.h"
 #include "RenderResourceCreation.h"
 #include "Resources/RendererResourceCoordinator.h"
 #include "RHI.h"
@@ -10,6 +11,8 @@ namespace Durin
 {
 	namespace
 	{
+		constexpr uint64 RetainedPoolBudget = 640ull * 1024 * 1024;
+
 		struct FTextureDescriptorKey final
 		{
 			ETextureDimension Dimension = ETextureDimension::Texture2D;
@@ -214,7 +217,7 @@ namespace Durin
 		uint64 ReuseHits = 0;
 		uint64 ReuseMisses = 0;
 		uint64 Evictions = 0;
-		uint64 Failures = 0;
+		bool bOverBudget = false;
 		uint64 RetainedBytes = 0;
 		uint32 RetainedResources = 0;
 	};
@@ -250,6 +253,7 @@ namespace Durin
 		State->Textures.clear();
 		State->Buffers.clear();
 		State->DeviceGeneration.reset();
+		State->bOverBudget = false;
 		State->NextSequence = 0;
 		State->RetainedBytes = 0;
 		State->RetainedResources = 0;
@@ -258,7 +262,7 @@ namespace Durin
 	auto FRendererRDGAllocator::Allocate(
 		std::span<const FRDGAllocationRequest> Requests,
 		FRDGAllocatedResources& OutResources
-	) -> FRDGAllocationResult
+	) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.AllocateRDGResources");
 		check(IsInRenderingThread());
@@ -279,8 +283,7 @@ namespace Durin
 				.PeakActiveBytes = State->PeakActiveBytes,
 				.ReuseHits = State->ReuseHits,
 				.ReuseMisses = State->ReuseMisses,
-				.Evictions = State->Evictions,
-				.Failures = State->Failures});
+				.Evictions = State->Evictions});
 		};
 
 		std::vector<uint64> RequestLogicalBytes;
@@ -309,15 +312,6 @@ namespace Durin
 			if (!bNativeAliasing || Request.AliasSourceId == UINT32_MAX)
 				RequestedBytes = AddSaturated(RequestedBytes, LogicalBytes);
 		}
-		if (!FRendererRDGAllocationPolicy::IsBatchWithinStructuralBudget(
-			RequestedBytes))
-		{
-			++State->Failures;
-			PublishStatistics(0, 0);
-			return std::unexpected(FRDGAllocationBudgetError{
-				RequestedBytes, FRendererRDGAllocationPolicy::MaximumRetainedBytes});
-		}
-
 		struct FCandidate final
 		{
 			uint32 ResourceId = 0;
@@ -336,29 +330,6 @@ namespace Durin
 		CandidateIndices.reserve(Requests.size());
 		std::unordered_set<uint64> ActiveAllocationIds;
 		ActiveAllocationIds.reserve(Requests.size());
-		const uint64 FirstNewSequence = State->NextSequence;
-
-		auto RemoveNewEntries = [&](auto& Entries) {
-			Entries.EraseIf([&](const auto& Entry) {
-				if (Entry.Sequence < FirstNewSequence) return false;
-				State->RetainedBytes -= Entry.LogicalBytes;
-				--State->RetainedResources;
-				return true;
-			});
-		};
-		auto Rollback = [&] {
-			RemoveNewEntries(State->Textures);
-			RemoveNewEntries(State->Buffers);
-		};
-		using FAllocationStepResult = std::expected<void, FRDGAllocationFailure>;
-		auto Fail = [&](ERDGAllocationError Reason, uint32 ResourceId = UINT32_MAX) -> std::unexpected<FRDGAllocationFailure> {
-			Rollback();
-			++State->Failures;
-			PublishStatistics(0, 0);
-			return std::unexpected(FRDGAllocationFailure{Reason, ResourceId});
-		};
-
-
 		// Reserve the entire reusable set before eviction, including later requests
 		// with duplicate descriptors. Allocation IDs survive vector compaction.
 		std::vector<uint64> PlannedAllocationIds;
@@ -412,8 +383,7 @@ namespace Durin
 				PlanCandidate(State->Buffers,
 					FBufferDescriptorKey{Request.BufferDesc.Size, Request.BufferDesc.Stride,
 						Request.BufferDesc.Usage, AliasingResources.contains(Request.ResourceId)}, LogicalBytes);
-			else return Fail(ERDGAllocationError::AllocationKindInvalid,
-				Request.ResourceId);
+			else requiref(false, "Invalid RDG allocation kind for resource {}.", Request.ResourceId);
 		}
 
 		auto EvictUntil = [&](uint64 Limit) {
@@ -460,9 +430,13 @@ namespace Durin
 			}
 		};
 		const auto PreviousEvictions = State->Evictions;
-		EvictUntil(FRendererRDGAllocationPolicy::MaximumRetainedBytes - MissingBytes);
-		if (State->RetainedBytes > FRendererRDGAllocationPolicy::MaximumRetainedBytes - MissingBytes)
-			return Fail(ERDGAllocationError::AllocationRetirementPending);
+		EvictUntil(RetainedPoolBudget - std::min(MissingBytes, RetainedPoolBudget));
+		const uint64 ProjectedBytes = AddSaturated(State->RetainedBytes, MissingBytes);
+		const bool bOverBudget = ProjectedBytes > RetainedPoolBudget;
+		if (bOverBudget && !State->bOverBudget)
+			DURIN_WARN("RDG pool exceeds its {} byte budget after eviction ({} retained, {} new, {} requested).",
+				RetainedPoolBudget, State->RetainedBytes, MissingBytes, RequestedBytes);
+		State->bOverBudget = bOverBudget;
 		if (MissingBytes != 0
 			&& (State->Evictions != PreviousEvictions))
 		{
@@ -474,7 +448,7 @@ namespace Durin
 		auto ReserveCandidate = [&](auto& Entries, const auto& Key,
 			uint64 LogicalBytes,
 			const FRDGAllocationRequest& Request, auto CreatePhysical,
-			auto AssignPhysical, FCandidate& Candidate) -> FAllocationStepResult {
+			auto AssignPhysical, FCandidate& Candidate) -> void {
 			auto* It = Entries.Find(Candidate.AllocationId);
 			Candidate.bReuseHit = It != nullptr;
 			if (Candidate.bReuseHit) ++State->ReuseHits;
@@ -484,6 +458,7 @@ namespace Durin
 				typename std::remove_reference_t<decltype(Entries)>::FEntry Entry;
 				Entry.Key = Key;
 				Entry.Physical = CreatePhysical();
+				requiref(Entry.Physical, "RDG allocation failed for resource {} ({} bytes).", Request.ResourceId, LogicalBytes);
 				Entry.Sequence = State->NextSequence++;
 				Entry.LogicalBytes = LogicalBytes;
 				Entry.ObservationTag = Request.ObservationTag;
@@ -497,7 +472,6 @@ namespace Durin
 			Candidate.AllocationId = It->Sequence + 1;
 			ActiveAllocationIds.insert(Candidate.AllocationId);
 			AssignPhysical(Candidate, *It);
-			return {};
 		};
 
 		for (size_t RequestIndex = 0; RequestIndex < Requests.size(); ++RequestIndex)
@@ -510,10 +484,9 @@ namespace Durin
 			if (bNativeAliasing && Request.AliasSourceId != UINT32_MAX)
 			{
 				const auto FoundSource = CandidateIndices.find(Request.AliasSourceId);
-				if (FoundSource == CandidateIndices.end() || Request.bExtracted)
-					return Fail(ERDGAllocationError::AllocationKindInvalid, Request.ResourceId);
+				requiref(FoundSource != CandidateIndices.end() && !Request.bExtracted, "Invalid RDG alias source for resource {}.", Request.ResourceId);
 				const auto* Source = &Candidates[FoundSource->second];
-				if (Source->bExtracted) return Fail(ERDGAllocationError::AllocationKindInvalid, Request.ResourceId);
+				requiref(!Source->bExtracted, "RDG resource {} aliases an extracted resource.", Request.ResourceId);
 				Candidate.AllocationId = Source->AllocationId;
 				Candidate.bAliased = true;
 				Candidate.AliasSourceId = Request.AliasSourceId;
@@ -530,18 +503,18 @@ namespace Durin
 					Desc.Aliasing = ERHITransientAliasing::Enabled;
 					Candidate.Buffer = GDynamicRHI->RHICreateAliasedBuffer(Desc, Source->Buffer.GetReference());
 				}
+				requiref(Candidate.Texture || Candidate.Buffer, "RDG alias allocation failed for resource {} ({} bytes).", Request.ResourceId, LogicalBytes);
 				CandidateIndices.emplace(Candidate.ResourceId, Candidates.size());
 				Candidates.push_back(std::move(Candidate));
 				continue;
 			}
-			FAllocationStepResult ReserveResult;
 			if (Request.Kind == ERDGResourceKind::Texture)
 			{
 				FRHITextureCreateDesc Desc = FRHITextureCreateDesc::Create(
 					"RDGTexture", Request.TextureDesc.Dimension);
 				static_cast<FRHITextureDesc&>(Desc) = Request.TextureDesc;
 				Desc.Aliasing = AliasingResources.contains(Request.ResourceId) ? ERHITransientAliasing::Enabled : ERHITransientAliasing::Disabled;
-				ReserveResult = ReserveCandidate(State->Textures,
+				ReserveCandidate(State->Textures,
 					MakeDescriptorKey(Desc), LogicalBytes,
 					Request, [&] {
 						return GDynamicRHI->RHICreateTexture(
@@ -556,7 +529,7 @@ namespace Durin
 			{
 				const FBufferDescriptorKey Key{Request.BufferDesc.Size,
 					Request.BufferDesc.Stride, Request.BufferDesc.Usage, AliasingResources.contains(Request.ResourceId)};
-				ReserveResult = ReserveCandidate(State->Buffers, Key,
+				ReserveCandidate(State->Buffers, Key,
 					LogicalBytes, Request,
 					[&] {
 						auto Desc = FRHIBufferCreateDesc::Create("RDGBuffer", Request.BufferDesc);
@@ -567,26 +540,21 @@ namespace Durin
 						OutCandidate.Buffer = Entry.Physical;
 					}, Candidate);
 			}
-			else return Fail(ERDGAllocationError::AllocationKindInvalid,
-				Request.ResourceId);
-			if (!ReserveResult.has_value()) return ReserveResult;
+			else requiref(false, "Invalid RDG allocation kind for resource {}.", Request.ResourceId);
 			CandidateIndices.emplace(Candidate.ResourceId, Candidates.size());
 			Candidates.push_back(std::move(Candidate));
 		}
 
-		auto Published = OutResources;
 		for (auto& Candidate : Candidates)
 		{
 			const bool bPublished = Candidate.Texture
-				? Published.SetTexture(Candidate.ResourceId,
+				? OutResources.SetTexture(Candidate.ResourceId,
 					std::move(Candidate.Texture), Candidate.AllocationId,
 					Candidate.bAliased ? "transient-alias" : Candidate.bReuseHit ? "reuse-hit" : "reuse-miss", Candidate.AliasSourceId, std::move(Candidate.TextureViews))
-				: Published.SetBuffer(Candidate.ResourceId,
+				: OutResources.SetBuffer(Candidate.ResourceId,
 					std::move(Candidate.Buffer), Candidate.AllocationId,
 					Candidate.bAliased ? "transient-alias" : Candidate.bReuseHit ? "reuse-hit" : "reuse-miss", Candidate.AliasSourceId);
-			if (!bPublished)
-				return Fail(ERDGAllocationError::AllocationPublicationFailed,
-					Candidate.ResourceId);
+			requiref(bPublished, "Invalid RDG allocation publication for resource {}.", Candidate.ResourceId);
 		}
 
 		// Detach exports before any graph callback can allocate another batch.
@@ -609,8 +577,6 @@ namespace Durin
 			DetachExports(State->Buffers);
 		}
 
-		OutResources = std::move(Published);
 		PublishStatistics(RequestedBytes, static_cast<uint32>(Requests.size()));
-		return {};
 	}
 } // namespace Durin

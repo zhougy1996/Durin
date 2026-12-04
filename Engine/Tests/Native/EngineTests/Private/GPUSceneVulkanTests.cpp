@@ -65,8 +65,6 @@ namespace Durin
 					auto Update = Scene->GPUScene->Update(Graph);
 					if (Reject)
 					{
-						FRDGBudget Budget; Budget.MaxPasses = 0; Graph.SetBudget(Budget);
-						EXPECT_FALSE(Graph.Execute(Commands, &Allocator));
 						EXPECT_FALSE(Scene->GPUScene->CompleteUpdate(Graph, Update));
 						return;
 					}
@@ -93,8 +91,8 @@ namespace Durin
 							});
 						Graph.QueueTextureExtraction(Texture, &Readback[Index], ERHIAccess::TransferRead);
 					}
-					const auto Executed = Graph.Execute(Commands, &Allocator);
-					ASSERT_TRUE(Executed) << ToString(Executed.error());
+					Graph.Execute(Commands, &Allocator);
+
 					ASSERT_TRUE(Scene->GPUScene->CompleteUpdate(Graph, Update));
                     if (CancelReadbacks) {
                         Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);

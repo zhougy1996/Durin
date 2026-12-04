@@ -83,7 +83,7 @@ namespace Durin
 			FRDGBuilder& Graph,
 			FRHICommandListImmediate& CommandList,
 			FRDGCapture* OutRenderGraphCapture
-		) -> bool;
+		) -> void;
 
 		FSceneRenderingService& Service;
 		const FSceneViewFamily& Family;

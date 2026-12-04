@@ -344,23 +344,11 @@ one retained descriptor batch to `FRDGAllocator` before the first consuming
 pass. The pool key contains the complete allocation-compatible descriptor and
 excludes diagnostic names, observation tags, and feature identity. Texture and
 buffer requests share whole-batch reservation, pre-allocation
-eviction, rollback, publication, and error reporting; only typed RHI creation
-differs. `RHICreateTexture` and `RHICreateBuffer` return complete resources.
-Native allocation failure terminates; RDG does not report a retryable physical
-allocation failure or inject one into production allocation logic.
-
-A rejected logical batch rolls back newly retained candidates and publishes
-no graph allocation or extraction destination. The
-graph returns a preparation failure before recording any pass.
-
-The allocator retains no failed-descriptor cache, retry counter, or cooldown.
-A later graph execution may retry a rejected logical reservation. Native
-allocation failures have no later graph execution in the same process.
-Before a later creation attempt, RHI collects completed retirement without
-prematurely deleting in-flight resources. A new attempt always needs a newly
-authored builder. Compile or preparation failure consumes the current builder; retrying the same builder returns
-InvalidState without consulting the allocator. Pass execution receives counted resources and never
-performs target lookup, creation, or recovery policy itself.
+eviction and publication. The allocator warns when protected entries or the
+active batch exceed the pool target. It allocates required backing and the graph
+validates the complete batch before recording. Invalid publication, incompatible
+backing and native creation failure terminate execution. Reclamation only
+releases completed resources. Pass callbacks receive the prepared resources.
 
 Qualification policy does not participate in generation state or mutate a
 prepared plan. A Renderer-private scoped policy may add feature-bounded target

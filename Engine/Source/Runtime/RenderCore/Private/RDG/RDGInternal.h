@@ -9,6 +9,7 @@
 // Private vocabulary shared by graph authoring, compilation, and execution.
 namespace Durin::RDGPrivate
 {
+	using FRDGCompileResult = std::expected<void, std::string>;
 	// Narrow write access for one plan adjustment: merging two compatible raster
 	// passes removes the attachment barriers the absorbed boundary declared.
 	// Barrier batches are otherwise appended once and never rewritten.
@@ -134,9 +135,8 @@ namespace Durin::RDGPrivate
 		// Terminal exports consume contents but may hand off a writable access state.
 		bool bExport = false;
 		std::string RootReason;
-		// Presence means validation succeeded, including for empty declarations.
 		// Compilation and diagnostics reuse the collected per-use resource grouping.
-		mutable std::optional<std::vector<uint32>> TrackingUseIndices;
+		std::vector<uint32> TrackingUseIndices;
 		const FRDGParameterLayout* ParameterLayout = nullptr;
 		const void* Parameters = nullptr;
 		FOptionalAliasTable OptionalAliases;
@@ -180,7 +180,6 @@ namespace Durin::RDGPrivate
 		void (*Destroy)(void*) = nullptr;
 		const FRDGParameterLayout* Layout = nullptr;
 		bool bConstructed = false;
-		bool bFrozen = false;
 	};
 
 	struct FGraphParameterStorage final
@@ -242,9 +241,9 @@ namespace Durin::RDGPrivate
 
 	// Resource indices, kinds and shapes remain stable after declaration.
 	// Resource final states and graph topology are validated separately.
-	auto ValidatePassDeclarations(const FGraphPass& Pass,
-		std::span<const FGraphResource> Resources)
-		-> std::expected<void, FRDGUseError>;
+	auto IsExportAccessAllowed(ERDGResourceKind Kind, ERHIAccess Access) -> bool;
+	auto ValidatePassDeclarations(FGraphPass& Pass,
+		std::span<const FGraphResource> Resources) -> void;
 
 	// Borrows frozen uses in declaration order within each resource's contiguous slice.
 	struct FResourceUseTable final
@@ -259,8 +258,8 @@ namespace Durin::RDGPrivate
 		}
 	};
 
-	auto SafetyLimit(ERDGLimit Dimension, size_t Actual, size_t Limit)
-		-> FRDGLimitError;
+	auto SafetyLimit(std::string_view Dimension, size_t Actual, size_t Limit)
+		-> std::string;
 
 	// Fixed texture subresource indices, exact buffer intervals when required, and one cell per token.
 	// All phase consumers borrow this layout as const data.
@@ -424,6 +423,6 @@ namespace Durin::RDGPrivate
 	// Buffer layout boundaries are derived from frozen exact use endpoints.
 	auto BuildTrackingLayout(std::span<const FGraphResource> Resources,
 		const FResourceUseTable& ResourceUses, uint32 MaxSubresources)
-		-> std::expected<FTrackingLayout, FRDGLimitError>;
+		-> std::expected<FTrackingLayout, std::string>;
 
 }

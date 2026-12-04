@@ -132,8 +132,8 @@ namespace Durin::VulkanRHI
 							{ERHITextureAspect::Color, 0, 1, 0, 1}, ERDGUse::Read,
 							bCompute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead);
 					}
-					const auto Recorded = Graph.Execute(Commands);
-					ASSERT_TRUE(Recorded.has_value()) << ToString(Recorded.error());
+					Graph.Execute(Commands);
+
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::None);
 					ASSERT_EQ(FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph).size(), 4u);
 					for (uint32 Index = 0; Index < 4; ++Index)
@@ -263,7 +263,7 @@ namespace Durin::VulkanRHI
 			FRDGBuilder Graph;
 			FRDGBuilderTestAccessor::AddPass(Graph, "TimedPass", ERDGPassType::Copy,
 				[](FRHICommandListImmediate&, const FRDGPassResources&) {});
-			EXPECT_TRUE(Graph.Execute(Commands));
+			Graph.Execute(Commands);
 			Commands.EndGPUTimingQuery(Timing);
 			EXPECT_TRUE(Commands.CanDispatchToRHIThread());
 			Commands.DispatchToRHIThread();
@@ -292,7 +292,7 @@ namespace Durin::VulkanRHI
 					bOverlapped = bReplayed.load(std::memory_order_acquire);
 				});
 			auto& Commands = FRHICommandListImmediate::Get();
-			EXPECT_TRUE(Graph.Execute(Commands));
+			Graph.Execute(Commands);
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			EXPECT_TRUE(bOverlapped);
 		});

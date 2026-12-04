@@ -121,7 +121,7 @@ namespace Durin
 			ExecuteFunction&& ExecuteCallback, const FRDGRasterPassOptions& Options = {}) -> FRDGPassHandle;
 
 		// Building only: Producer must precede Consumer in this builder. Retaining
-		// Consumer retains Producer; invalid declarations fail compilation.
+		// Consumer retains Producer. Invalid handles and backward dependencies are fatal here.
 		RENDERCORE_API auto AddPassDependency(FRDGPassHandle Producer,
 			FRDGPassHandle Consumer) -> void;
 		RENDERCORE_API auto MarkPassRoot(FRDGPassHandle Pass,
@@ -137,18 +137,15 @@ namespace Durin
 		RENDERCORE_API auto SetBudget(const FRDGBudget& Budget) -> void;
 
 		// 3. Compile, prepare, record, and publish outputs in one execution.
-		// Consumes this builder even on failure. Retrying requires a newly authored graph.
 		RENDERCORE_API auto Execute(FRHICommandListImmediate& CommandList,
-			FRDGAllocator* Allocator = nullptr) -> FRDGExecutionResult;
+			FRDGAllocator* Allocator = nullptr) noexcept -> void;
 		// Reads an executed producer's CPU result after successful command recording.
 		// Does not retain culled passes or wait for GPU completion. The const reference
 		// remains valid only while this builder exists.
 		template<typename T>
 		auto ReadValueAfterExecute(TRDGValueHandle<T> Handle) const -> const T&;
-		// 4. Inspect lifecycle and diagnostics, including after execution failure.
+		// 4. Inspect lifecycle and diagnostics.
 		RENDERCORE_API auto GetState() const -> ERDGBuilderState;
-		// Absent before Execute. Duplicate execution leaves the original report unchanged.
-		RENDERCORE_API auto GetExecutionResult() const -> const std::optional<FRDGExecutionResult>&;
 		// Successful terminal join of every using queue; absent before success.
 		// Persistent external-resource owners use it to retire logical allocations.
 		RENDERCORE_API auto GetGPUCompletion() const -> FRHIGPUSyncPointRef;
@@ -166,15 +163,14 @@ namespace Durin
 		RENDERCORE_API auto GetBudget() const -> const FRDGBudget&;
 		RENDERCORE_API auto GetStatistics() const -> FRDGStatistics;
 		// Detailed evidence is materialized on first inspection and cached outside the execution plan.
-		// Owning pointer-free snapshots survive builder destruction and preparation failure.
+		// Owning pointer-free snapshots survive builder destruction.
 		RENDERCORE_API auto Capture() const -> FRDGCapture;
-		RENDERCORE_API auto Dump() const -> std::string;
 
 	private:
 		RENDERCORE_API auto SetRasterPass(FRDGPassHandle Pass, const FRDGRasterPassOptions& Options) -> void;
-		auto FindTextureUploadDesc(FRDGTextureHandle Texture) -> const FRHITextureDesc*;
+		auto GetTextureUploadDesc(FRDGTextureHandle Texture) -> const FRHITextureDesc&;
 		auto RegisterTextureView(FRDGTextureHandle Texture, const FRHITextureSubresourceRange& Range,
-			ETextureCreateFlags RequiredUsage) -> std::optional<uint32>;
+			ETextureCreateFlags RequiredUsage) -> uint32;
 		auto QueueTextureUploadData(FRDGTextureHandle Texture,
 			std::shared_ptr<const FRHITextureUploadData> Data) -> FRDGPassHandle;
 		auto QueueBufferUploadData(FRDGBufferHandle Buffer, uint32 Offset,
@@ -236,19 +232,19 @@ namespace Durin
 		RENDERCORE_API auto RequireBuilding() const -> void;
 		// Test-only runtime evidence in logical batch order, never a graph-success proof.
 		RENDERCORE_API auto GetSubmissionSyncPoints() const -> std::span<const FRHIGPUSyncPointRef>;
-		auto Compile() -> FRDGCompileResult;
+		auto Compile() -> std::expected<void, std::string>;
 		auto EnsureDiagnostics() const -> void;
-		RENDERCORE_API auto CompileForTesting() -> FRDGCompileResult;
+		RENDERCORE_API auto CompileForTesting() -> std::expected<void, std::string>;
 		auto Record(FRHICommandListImmediate& CommandList,
-			FRDGAllocator* Allocator) -> FRDGPreparationResult;
+			FRDGAllocator* Allocator) -> void;
 		// Execution phases: validate all allocations and queue transfers before callbacks;
 		// publish destinations only after every pass and the epilogue record successfully.
 		struct FExecutionContext;
-		auto AllocateResources(FRDGAllocator* Allocator) -> FRDGPreparationResult;
+		auto AllocateResources(FRDGAllocator* Allocator) -> void;
 		auto PrepareExecution(FExecutionContext& Context,
-			FRDGAllocator* Allocator) -> FRDGPreparationResult;
+			FRDGAllocator* Allocator) -> void;
 		auto RecordPasses(FRHICommandListImmediate& CommandList,
-			const FExecutionContext& Context) -> FRDGPreparationResult;
+			const FExecutionContext& Context) -> void;
 		auto PublishExtractions() -> void;
 		struct FCompiledState;
 		std::unique_ptr<const FCompiledState> Compiled;
@@ -282,10 +278,9 @@ namespace Durin
 			ERHIAccess Access, bool bDiscard, bool bStore = true,
 			bool bPassManagedTransition = false,
 			ERHIAccess ResultAccess = ERHIAccess::None) -> void;
-		RENDERCORE_API auto CanDeclareManualUse(FRDGPassHandle Pass) -> bool;
+		RENDERCORE_API auto RequireManualPass(FRDGPassHandle Pass) -> void;
 		RENDERCORE_API auto AllocateParameterStorage(size_t Size, size_t Alignment,
-			const FRDGParametersMetadata* Metadata,
-			const FRDGParameterLayoutBuildResult& LayoutResult,
+			const FRDGParameterLayout* Layout,
 			void (*Destroy)(void*), std::weak_ptr<void>& OutLifetime,
 			size_t& OutAllocationIndex) -> void*;
 		RENDERCORE_API auto MarkParameterStorageConstructed(size_t AllocationIndex) -> void;

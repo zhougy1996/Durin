@@ -5,27 +5,15 @@ namespace Durin::RDGPrivate
 {
 	namespace
 	{
-		auto MetadataContext(const FRDGParametersMetadata& Metadata,
-			const FRDGParameterMemberMetadata& Member, uint64 ExpectedSize = 0) -> FRDGMetadataErrorContext;
 		// Standard-layout members start at the aligned end of the previous member.
 		auto AlignedEnd(uint64 End, uint32 Alignment) -> uint64;
 		auto ValidateParameterMetadata(
 			const FRDGParametersMetadata* Metadata,
 			uint32 ExpectedSize, uint32 ExpectedAlignment,
-			uint32 Depth = 0) -> FRDGMetadataResult;
+			uint32 Depth = 0) -> void;
 		auto ValidateShaderCompositionMetadata(
 			const FRDGParametersMetadata* Metadata)
-			-> FRDGMetadataResult;
-
-		auto MetadataContext(const FRDGParametersMetadata& Metadata,
-			const FRDGParameterMemberMetadata& Member, uint64 ExpectedSize) -> FRDGMetadataErrorContext
-		{
-			return {.StructName = Metadata.StructName, .MemberName = Member.Name ? Member.Name : "",
-				.BindingName = Member.ShaderBindingName ? Member.ShaderBindingName : "",
-				.MemberIndex = static_cast<uint64>(&Member - Metadata.Members.data()),
-				.ExpectedSize = ExpectedSize ? ExpectedSize : Metadata.StructSize, .ActualSize = Member.ElementSize,
-				.Offset = Member.Offset, .ArraySize = Member.ArraySize};
-		}
+			-> void;
 
 		auto AlignedEnd(uint64 End, uint32 Alignment) -> uint64
 		{
@@ -36,33 +24,19 @@ namespace Durin::RDGPrivate
 		auto ValidateParameterMetadata(
 			const FRDGParametersMetadata* Metadata,
 			uint32 ExpectedSize, uint32 ExpectedAlignment,
-			uint32 Depth) -> FRDGMetadataResult
+			uint32 Depth) -> void
 		{
-			if (Metadata == nullptr)
-			{
-				return std::unexpected(FRDGMetadataError{ERDGMetadataError::MetadataNull});
-			}
-			if (Metadata->StructName == nullptr || Metadata->StructName[0] == '\0')
-			{
-				return std::unexpected(FRDGMetadataError{ERDGMetadataError::MetadataNameEmpty});
-			}
-			if (Metadata->StructSize != ExpectedSize
-				|| Metadata->StructAlignment != ExpectedAlignment)
-			{
-				return std::unexpected(FRDGMetadataError{ERDGMetadataError::MetadataLayoutMismatch,
-					FRDGMetadataErrorContext{.StructName = Metadata->StructName,
-						.ExpectedSize = ExpectedSize,
-						.ActualSize = Metadata->StructSize,
-						.ExpectedAlignment = ExpectedAlignment,
-						.ActualAlignment = Metadata->StructAlignment}});
-			}
-			if (Depth >= 32)
-			{
-				return std::unexpected(FRDGMetadataError{ERDGMetadataError::MetadataNestingLimit,
-					FRDGMetadataErrorContext{.StructName = Metadata->StructName,
-						.ExpectedSize = 32,
-						.Depth = Depth}});
-			}
+			requiref(Metadata != nullptr,
+				"metadata null");
+			requiref(Metadata->StructName != nullptr && Metadata->StructName[0] != '\0',
+				"metadata name empty");
+			requiref(Metadata->StructSize == ExpectedSize
+				&& Metadata->StructAlignment == ExpectedAlignment,
+				"metadata layout mismatch: struct-name={} expected-size={} actual-size={} expected-alignment={} actual-alignment={}",
+				Metadata->StructName, ExpectedSize, Metadata->StructSize, ExpectedAlignment, Metadata->StructAlignment);
+			requiref(Depth < 32,
+				"metadata nesting limit: struct-name={} expected-size={} depth={}",
+				Metadata->StructName, 32, Depth);
 
 			uint64 PreviousEnd = 0;
 			std::vector<std::string_view> MemberNames;
@@ -71,25 +45,17 @@ namespace Durin::RDGPrivate
 			ShaderBindingNames.reserve(Metadata->Members.size());
 			for (const auto& Member : Metadata->Members)
 			{
-				if (Member.Name == nullptr || Member.Name[0] == '\0')
-				{
-					return std::unexpected(FRDGMetadataError{ERDGMetadataError::MemberNameEmpty, MetadataContext(*Metadata, Member)});
-				}
-				if (std::ranges::contains(MemberNames, Member.Name))
-				{
-					return std::unexpected(FRDGMetadataError{ERDGMetadataError::MemberNameDuplicate, MetadataContext(*Metadata, Member)});
-				}
+				requiref(Member.Name != nullptr && Member.Name[0] != '\0',
+					"member name empty in {}", Metadata->StructName);
+				requiref(!std::ranges::contains(MemberNames, Member.Name),
+					"member name duplicate: {}.{}", Metadata->StructName, Member.Name);
 				MemberNames.emplace_back(Member.Name);
-				if (Member.ElementSize == 0 || Member.ArraySize == 0)
-				{
-					return std::unexpected(FRDGMetadataError{ERDGMetadataError::MemberLayoutEmpty, MetadataContext(*Metadata, Member)});
-				}
+				requiref(Member.ElementSize != 0 && Member.ArraySize != 0,
+					"member layout empty: {}.{}", Metadata->StructName, Member.Name);
 				const uint64 End = static_cast<uint64>(Member.Offset)
 					+ static_cast<uint64>(Member.ElementSize) * Member.ArraySize;
-				if (Member.Offset < PreviousEnd || End > Metadata->StructSize)
-				{
-					return std::unexpected(FRDGMetadataError{ERDGMetadataError::MemberOffsetInvalid, MetadataContext(*Metadata, Member)});
-				}
+				requiref(Member.Offset >= PreviousEnd && End <= Metadata->StructSize,
+					"member offset invalid: {}.{}", Metadata->StructName, Member.Name);
 				// A standard-layout structure places each member at the aligned end
 				// of the previous one, so a larger start proves that a member was
 				// omitted from the metadata. An omitted member would silently drop
@@ -99,17 +65,10 @@ namespace Durin::RDGPrivate
 				if (Member.ElementAlignment != 0)
 				{
 					const uint64 ExpectedOffset = AlignedEnd(PreviousEnd, Member.ElementAlignment);
-					if (Member.Offset != ExpectedOffset)
-					{
-						return std::unexpected(FRDGMetadataError{ERDGMetadataError::MemberCoverageIncomplete,
-							FRDGMetadataErrorContext{.StructName = Metadata->StructName,
-								.MemberName = Member.Name,
-								.MemberIndex = static_cast<uint64>(&Member - Metadata->Members.data()),
-								.Offset = Member.Offset,
-								.ExpectedOffset = ExpectedOffset,
-								.UncoveredSize = Member.Offset > PreviousEnd
-									? Member.Offset - PreviousEnd : 0}});
-					}
+					requiref(Member.Offset == ExpectedOffset,
+						"member coverage incomplete: struct-name={} member-name={} member-index={} offset={} expected-offset={} uncovered-size={}",
+						Metadata->StructName, Member.Name, static_cast<uint64>(&Member - Metadata->Members.data()), Member.Offset, ExpectedOffset, Member.Offset > PreviousEnd
+									? Member.Offset - PreviousEnd : 0);
 				}
 				PreviousEnd = End;
 
@@ -119,21 +78,16 @@ namespace Durin::RDGPrivate
 
 				if (Member.Kind == ERDGParameterMemberKind::Nested)
 				{
-					if (Member.bOptional || Member.NestedParameters == nullptr
-						|| Member.ElementSize != Member.NestedParameters->StructSize)
-					{
-						return std::unexpected(FRDGMetadataError{ERDGMetadataError::NestedMetadataInvalid, MetadataContext(*Metadata, Member)});
-					}
-					if (auto Error = ValidateParameterMetadata(Member.NestedParameters,
+					requiref(!Member.bOptional && Member.NestedParameters != nullptr
+						&& Member.ElementSize == Member.NestedParameters->StructSize,
+						"nested metadata invalid: {}.{}", Metadata->StructName, Member.Name);
+					ValidateParameterMetadata(Member.NestedParameters,
 						Member.NestedParameters->StructSize,
-						Member.NestedParameters->StructAlignment, Depth + 1); !Error.has_value())
-						return Error;
+						Member.NestedParameters->StructAlignment, Depth + 1);
 					continue;
 				}
-				if (Member.NestedParameters != nullptr)
-				{
-					return std::unexpected(FRDGMetadataError{ERDGMetadataError::UnexpectedNestedMetadata, MetadataContext(*Metadata, Member)});
-				}
+				requiref(Member.NestedParameters == nullptr,
+					"unexpected nested metadata: {}.{}", Metadata->StructName, Member.Name);
 				uint32 ExpectedElementSize = 0;
 				switch (Member.Kind)
 				{
@@ -187,18 +141,14 @@ namespace Durin::RDGPrivate
 					break;
 				case ERDGParameterMemberKind::Nested: break;
 				}
-				if (Member.ElementSize != ExpectedElementSize)
-				{
-					return std::unexpected(FRDGMetadataError{ERDGMetadataError::WrapperLayoutMismatch, MetadataContext(*Metadata, Member, ExpectedElementSize)});
-				}
+				requiref(Member.ElementSize == ExpectedElementSize,
+					"wrapper layout mismatch: {}.{}", Metadata->StructName, Member.Name);
 				const bool bOptionalValue = Member.bOptional
 					&& (Member.Kind == ERDGParameterMemberKind::ValueRead
 						|| Member.Kind == ERDGParameterMemberKind::ValueWrite);
-				if (Member.bOptional != bOptionalValue
-					|| bOptionalValue != (Member.ReadOptionalValueAddress != nullptr))
-				{
-					return std::unexpected(FRDGMetadataError{ERDGMetadataError::OptionalLayoutMismatch, MetadataContext(*Metadata, Member)});
-				}
+				requiref(Member.bOptional == bOptionalValue
+					&& bOptionalValue == (Member.ReadOptionalValueAddress != nullptr),
+					"optional layout mismatch: {}.{}", Metadata->StructName, Member.Name);
 
 				const bool bTextureKind = Member.ResourceKind
 					== ERDGResourceKind::Texture;
@@ -309,23 +259,17 @@ namespace Durin::RDGPrivate
 					break;
 				case ERDGParameterMemberKind::Nested: break;
 				}
-				if (!bShapeValid)
-				{
-					return std::unexpected(FRDGMetadataError{ERDGMetadataError::DeclarationSemanticsInvalid, MetadataContext(*Metadata, Member)});
-				}
+				requiref(bShapeValid,
+					"declaration semantics invalid: {}.{}", Metadata->StructName, Member.Name);
 
 				if (Member.bShaderBinding)
 				{
-					if (Member.ShaderBindingName == nullptr
-						|| Member.ShaderBindingName[0] == '\0')
-					{
-						return std::unexpected(FRDGMetadataError{ERDGMetadataError::ShaderBindingNameEmpty, MetadataContext(*Metadata, Member)});
-					}
-					if (std::ranges::contains(ShaderBindingNames,
-						Member.ShaderBindingName))
-					{
-						return std::unexpected(FRDGMetadataError{ERDGMetadataError::ShaderBindingDuplicate, MetadataContext(*Metadata, Member)});
-					}
+					requiref(Member.ShaderBindingName != nullptr
+						&& Member.ShaderBindingName[0] != '\0',
+						"shader binding name empty: {}.{}", Metadata->StructName, Member.Name);
+					requiref(!std::ranges::contains(ShaderBindingNames,
+						Member.ShaderBindingName),
+						"shader binding duplicate: {}.{}", Metadata->StructName, Member.Name);
 					ShaderBindingNames.emplace_back(Member.ShaderBindingName);
 
 					const bool bInstanceAccess = Member.Kind == ERDGParameterMemberKind::TextureAccess
@@ -358,15 +302,14 @@ namespace Durin::RDGPrivate
 						: Member.Use != ERDGUse::Write
 							&& EnumHasAnyFlags(Member.Access,
 								ShaderRead | ShaderReadWrite);
-					if ((!bTextureBinding && !bBufferBinding)
-						|| (!bInstanceAccess && !bAccessCompatible))
-					{
-						return std::unexpected(FRDGMetadataError{ERDGMetadataError::ShaderDeclarationIncompatible, MetadataContext(*Metadata, Member)});
-					}
+					requiref((bTextureBinding || bBufferBinding)
+						&& (bInstanceAccess || bAccessCompatible),
+						"shader declaration incompatible: {}.{}", Metadata->StructName, Member.Name);
 				}
-				else if (Member.ShaderBindingName != nullptr)
+				else
 				{
-					return std::unexpected(FRDGMetadataError{ERDGMetadataError::ShaderBindingAuthorityMissing, MetadataContext(*Metadata, Member)});
+					requiref(Member.ShaderBindingName == nullptr,
+						"shader binding authority missing: {}.{}", Metadata->StructName, Member.Name);
 				}
 			}
 			// The tail must be accounted for as well: the structure ends where the
@@ -375,31 +318,22 @@ namespace Durin::RDGPrivate
 			if (!Metadata->Members.empty())
 			{
 				const uint64 CoveredEnd = AlignedEnd(PreviousEnd, Metadata->StructAlignment);
-				if (CoveredEnd != Metadata->StructSize)
-				{
-					return std::unexpected(FRDGMetadataError{ERDGMetadataError::MemberCoverageIncomplete,
-						FRDGMetadataErrorContext{.StructName = Metadata->StructName,
-							.MemberName = Metadata->Members.back().Name,
-							.MemberIndex = static_cast<uint64>(Metadata->Members.size() - 1),
-							.ExpectedSize = Metadata->StructSize,
-							.ActualSize = CoveredEnd,
-							.Offset = PreviousEnd,
-							.UncoveredSize = Metadata->StructSize > PreviousEnd
-								? Metadata->StructSize - PreviousEnd : 0}});
-				}
+				requiref(CoveredEnd == Metadata->StructSize,
+					"member coverage incomplete: struct-name={} member-name={} member-index={} expected-size={} actual-size={} offset={} uncovered-size={}",
+					Metadata->StructName, Metadata->Members.back().Name, static_cast<uint64>(Metadata->Members.size() - 1), Metadata->StructSize, CoveredEnd, PreviousEnd, Metadata->StructSize > PreviousEnd
+								? Metadata->StructSize - PreviousEnd : 0);
 			}
-			return {};
 		}
 
 		auto ValidateShaderCompositionMetadata(
 			const FRDGParametersMetadata* Metadata)
-			-> FRDGMetadataResult
+			-> void
 		{
 			std::vector<std::pair<std::string_view, std::string>> Bindings;
-			std::function<FRDGMetadataResult(const FRDGParametersMetadata*,
+			std::function<void(const FRDGParametersMetadata*,
 				const std::string&)> Traverse;
 			Traverse = [&](const FRDGParametersMetadata* StructMetadata,
-				const std::string& ParentPath) -> FRDGMetadataResult {
+				const std::string& ParentPath) -> void {
 				for (const auto& Member : StructMetadata->Members)
 				{
 					const std::string Path = ParentPath.empty()
@@ -407,8 +341,7 @@ namespace Durin::RDGPrivate
 						: ParentPath + "." + Member.Name;
 					if (Member.Kind == ERDGParameterMemberKind::Nested)
 					{
-						if (auto Error = Traverse(Member.NestedParameters, Path);
-							!Error.has_value()) return Error;
+						Traverse(Member.NestedParameters, Path);
 						continue;
 					}
 					if (!Member.bShaderBinding) continue;
@@ -416,22 +349,15 @@ namespace Durin::RDGPrivate
 						[&](const auto& Binding) {
 							return Binding.first == Member.ShaderBindingName;
 						});
-					if (Existing != Bindings.end())
-					{
-						return std::unexpected(FRDGMetadataError{ERDGMetadataError::NestedShaderBindingDuplicate,
-							FRDGMetadataErrorContext{.StructName = Metadata->StructName,
-								.MemberName = Path,
-								.OtherMemberName = Existing->second,
-								.BindingName = Member.ShaderBindingName}});
-					}
+					requiref(Existing == Bindings.end(),
+						"nested shader binding duplicate: struct-name={} member-name={} other-member-name={} binding-name={}",
+						Metadata->StructName, Path, Existing->second, Member.ShaderBindingName);
 					Bindings.emplace_back(Member.ShaderBindingName, Path);
 				}
-				return {};
 			};
-			return Traverse(Metadata, {});
+			Traverse(Metadata, {});
 		}
-
-		}
+	}
 
 	auto MakeParameterUse(const FRDGParameterMemberMetadata& Member,
 		std::string_view FieldPath) -> FGraphUse
@@ -733,12 +659,10 @@ namespace Durin
 
 	auto BuildRDGParameterLayout(const FRDGParametersMetadata* Metadata,
 		uint32 ExpectedSize, uint32 ExpectedAlignment)
-		-> FRDGParameterLayoutBuildResult
+		-> std::unique_ptr<const FRDGParameterLayout>
 	{
-		if (auto Result = ValidateParameterMetadata(Metadata, ExpectedSize, ExpectedAlignment); !Result)
-			return std::unexpected(std::move(Result.error()));
-		if (auto Result = ValidateShaderCompositionMetadata(Metadata); !Result)
-			return std::unexpected(std::move(Result.error()));
+		ValidateParameterMetadata(Metadata, ExpectedSize, ExpectedAlignment);
+		ValidateShaderCompositionMetadata(Metadata);
 
 		auto Layout = std::make_unique<FRDGParameterLayout>();
 		Layout->Metadata = Metadata;
