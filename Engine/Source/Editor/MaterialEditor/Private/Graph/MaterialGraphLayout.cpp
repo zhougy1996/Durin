@@ -13,18 +13,20 @@ namespace Durin::MaterialEditor
 
 	namespace
 	{
-		auto ApplyPositions(const DMaterialGraph& Graph, std::span<const FMaterialGraphNodePresentation> Positions,
+		auto ApplyPositions(const DMaterialGraph& Graph, std::span<const FMaterialGraphNodePosition> Positions,
 			FMaterialGraphPresentation& Presentation, std::string* OutError) -> bool
 		{
 			for (const auto& Position : Positions)
 			{
-				if (!Graph.FindNode(Position.NodeId))
+				const auto* Node = Graph.ResolveNode(Position.Node);
+				if (!Node)
 					return FailWithError(OutError, "A moved material graph node does not exist.");
 				if (Position.X < -MaterialGraphPresentationCoordinateLimit || Position.X > MaterialGraphPresentationCoordinateLimit
 					|| Position.Y < -MaterialGraphPresentationCoordinateLimit || Position.Y > MaterialGraphPresentationCoordinateLimit)
 					return FailWithError(OutError, "A material graph position is outside the supported coordinate range.");
-				const auto It = std::ranges::find(Presentation.Nodes, Position.NodeId, &FMaterialGraphNodePresentation::NodeId);
-				if (It == Presentation.Nodes.end()) Presentation.Nodes.push_back(Position);
+				const auto Id = Node->GetView().Node.Id;
+				const auto It = std::ranges::find(Presentation.Nodes, Id, &FMaterialGraphNodePresentation::NodeId);
+				if (It == Presentation.Nodes.end()) Presentation.Nodes.push_back({Id, Position.X, Position.Y});
 				else { It->X = Position.X; It->Y = Position.Y; }
 			}
 			return true;
@@ -59,21 +61,6 @@ namespace Durin::MaterialEditor
 	auto DMaterialGraph::MoveSelection(std::span<const FMaterialGraphNodePosition> Positions,
 		bool bShouldTransact, std::string* OutError) const -> bool
 	{
-		std::vector<FMaterialGraphNodePresentation> Resolved;
-		Resolved.reserve(Positions.size());
-		for (const auto& Position : Positions)
-		{
-			const auto* Node = ResolveNode(Position.Node);
-			if (!Node) return FailWithError(OutError, "A moved material graph node does not exist.");
-			Resolved.push_back({Node->GetView().Node.Id, Position.X, Position.Y});
-		}
-		return MoveNodes(Resolved, bShouldTransact, OutError);
-	}
-
-	auto DMaterialGraph::MoveNodes(
-		std::span<const FMaterialGraphNodePresentation> Positions,
-		bool bShouldTransact, std::string* OutError) const -> bool
-	{
 		if (!CanApplyEditorEdit()) return FailWithError(OutError, "Editor edits are unavailable.");
 		if (OutError) OutError->clear();
 		if (!Owner.IsValid()) return FailWithError(OutError, "The material graph owner is no longer available.");
@@ -83,30 +70,31 @@ namespace Durin::MaterialEditor
 		return CommitPositions(Positions, bShouldTransact, false, "Move Material Nodes", OutError);
 	}
 
-	auto DMaterialGraph::CommitPositions(std::span<const FMaterialGraphNodePresentation> Positions,
+	auto DMaterialGraph::CommitPositions(std::span<const FMaterialGraphNodePosition> Positions,
 		bool bShouldTransact, bool bAuthorDefaultPositions, std::string_view Description, std::string* OutError) const -> bool
 	{
 		auto& Asset = *Owner.Get();
 		auto* Material = Cast<DMaterial>(&Asset);
 		const auto& Expressions = FMaterialExpressionEditing::GetExpressions(Asset);
 		std::unordered_set<FGuid> Requested;
-		std::vector<std::pair<DMaterialExpression*, const FMaterialGraphNodePresentation*>> Changes;
-		const FMaterialGraphNodePresentation* RootPosition = nullptr;
+		std::vector<std::pair<DMaterialExpression*, const FMaterialGraphNodePosition*>> Changes;
+		const FMaterialGraphNodePosition* RootPosition = nullptr;
 		for (const auto& Position : Positions)
 		{
-			if (!Requested.insert(Position.NodeId).second)
-				return FailWithError(OutError, "A material graph move request contains a duplicate node GUID.");
-			const auto* Node = FindNode(Position.NodeId);
+			const auto* Node = ResolveNode(Position.Node);
 			if (!Node) return FailWithError(OutError, "A moved material graph node does not exist.");
+			const auto Id = Node->GetView().Node.Id;
+			if (!Requested.insert(Id).second)
+				return FailWithError(OutError, "A material graph move request contains a duplicate node GUID.");
 			if (Position.X < -MaterialGraphPresentationCoordinateLimit || Position.X > MaterialGraphPresentationCoordinateLimit
 				|| Position.Y < -MaterialGraphPresentationCoordinateLimit || Position.Y > MaterialGraphPresentationCoordinateLimit)
 				return FailWithError(OutError, "A material graph position is outside the supported coordinate range.");
-			if (Material && Position.NodeId == RootViewId)
+			if (Material && Id == RootViewId)
 			{
 				if (Material->GetRootPosition() != std::pair{Position.X, Position.Y}) RootPosition = &Position;
 				continue;
 			}
-			auto* Expression = FindMaterialExpression(Expressions, Position.NodeId);
+			auto* Expression = FindMaterialExpression(Expressions, Id);
 			if (!Expression || Expression != Node->GetMaterialExpression())
 				return FailWithError(OutError, "A moved material graph node no longer belongs to the asset.");
 			const auto& Before = Node->GetView().Presentation;
@@ -118,16 +106,19 @@ namespace Durin::MaterialEditor
 		if (RootPosition) Objects.push_back(Material);
 		for (const auto& Change : Changes) Objects.push_back(Change.first);
 		const auto Result = RecordGraphObjects(Asset, bShouldTransact, Description, Objects, /*bBatchGraphChanges=*/true, [&]() -> FMaterialGraphCommandResult {
+			std::vector<FGuid> MovedNodes;
+			MovedNodes.reserve(Changes.size());
 			for (const auto& [Expression, Position] : Changes)
 			{
 				auto& Layout = Expression->EditorLayout;
 				Layout.bAuthored = true;
 				Layout.X = Position->X;
 				Layout.Y = Position->Y;
+				MovedNodes.push_back(Expression->Id);
 			}
 			if (RootPosition) Material->SetRootPosition(RootPosition->X, RootPosition->Y);
 			else Asset.MarkPackageDirty();
-			GetMaterialGraphChangeSource(Asset).PublishPresentation(Asset);
+			if (!MovedNodes.empty()) GetMaterialGraphChangeSource(Asset).PublishPositions(Asset, MovedNodes);
 			return {};
 		});
 		if (!Result) return FailWithError(OutError, Result.Message);
@@ -141,13 +132,13 @@ namespace Durin::MaterialEditor
 		if (OutError) OutError->clear();
 		if (!Owner.IsValid()) return FailWithError(OutError, "The material graph owner is no longer available.");
 		OutPresentation = ReadGraphPresentation(*Owner.Get());
-		std::vector<FMaterialGraphNodePresentation> Positions;
+		std::vector<FMaterialGraphNodePosition> Positions;
 		if (!CalculateLayoutPositions(NodeIds, OutPresentation, Positions, OutError)) return false;
 		return ApplyPositions(*this, Positions, OutPresentation, OutError);
 	}
 
 	auto DMaterialGraph::CalculateLayoutPositions(std::span<const FGuid> NodeIds, const FMaterialGraphPresentation& Presentation,
-		std::vector<FMaterialGraphNodePresentation>& Positions, std::string* OutError) const -> bool
+		std::vector<FMaterialGraphNodePosition>& Positions, std::string* OutError) const -> bool
 	{
 		struct FLayoutNode { FGuid Id; std::vector<FGuid> Inputs; float Width = 224.0f; float Height = 94.0f; };
 		std::vector<FLayoutNode> Nodes;
@@ -328,7 +319,7 @@ namespace Durin::MaterialEditor
 		if (!CanApplyEditorEdit()) return FailWithError(OutError, "Editor edits are unavailable.");
 		if (!Owner.IsValid()) return FailWithError(OutError, "The material graph owner is no longer available.");
 		auto Presentation = ReadGraphPresentation(*Owner.Get());
-		std::vector<FMaterialGraphNodePresentation> Positions;
+		std::vector<FMaterialGraphNodePosition> Positions;
 		if (!CalculateLayoutPositions(NodeIds, Presentation, Positions, OutError)) return false;
 		return CommitPositions(Positions, bShouldTransact, true, "Layout Graph Nodes", OutError);
 	}

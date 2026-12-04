@@ -115,7 +115,7 @@ namespace Durin
 		EditorX = X;
 		EditorY = Y;
 		MarkPackageDirty();
-		GraphChanges.PublishPresentation(*this);
+		GraphChanges.PublishPositions(*this, {}, true);
 	}
 
 	auto DMaterial::DeriveExpressionParameterSchema(const FMaterialExpressionCollection& Collection,

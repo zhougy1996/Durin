@@ -23,8 +23,6 @@ namespace Durin::MaterialEditor
 	class DMaterialGraphNode;
 	struct FMaterialGraphPin;
 
-	inline constexpr uint32 CurrentMaterialGraphClipboardSchemaVersion = 14;
-
 	// Identifies the stable outcome of one graph inspection or mutation request.
 	enum class EMaterialGraphCommandStatus : uint8
 	{
@@ -50,6 +48,7 @@ namespace Durin::MaterialEditor
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
 		std::string Message;
 
+		auto DidChange() const -> bool { return Status == EMaterialGraphCommandStatus::Succeeded; }
 		auto HasError() const -> bool
 		{
 			return Status == EMaterialGraphCommandStatus::Rejected
@@ -212,7 +211,6 @@ namespace Durin::MaterialEditor
 	// Retains texture defaults and called functions independently of the source owner.
 	struct FMaterialGraphClipboardPayload
 	{
-		uint32 SchemaVersion = CurrentMaterialGraphClipboardSchemaVersion;
 		TWeakObjectPtr<DObject> SourceRoot;
 		std::vector<FMaterialGraphClipboardNode> Nodes;
 		FMaterialExpressionInput AggregateSurface;

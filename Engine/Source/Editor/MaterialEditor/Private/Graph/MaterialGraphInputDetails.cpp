@@ -738,9 +738,9 @@ namespace Durin::MaterialEditor
 							if (!ImGui::Selectable(std::format("{}: {}##{}", Source.PrimaryLabel, Pin.Name,
 								Output.GetId().ToString()).c_str())) continue;
 
-							std::string Error;
-							Changed = SelectedNode->SetAttributeInput(Attribute, Output, true, &Error);
-							if (!Error.empty()) ReportError(std::move(Error));
+							const auto Result = SelectedNode->SetAttributeInput(Attribute, Output);
+							CheckCommand(Result);
+							Changed = Result.DidChange();
 							ImGui::EndCombo();
 							return Changed;
 						}

@@ -78,7 +78,7 @@ namespace Durin::MaterialEditor
 		MATERIALEDITOR_API auto SetComponentMask(std::array<bool, 4> Channels, bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 		MATERIALEDITOR_API auto CanSetAttributeInput(EMaterialProperty Property, const FMaterialGraphPin* Output) const -> FMaterialGraphConnectionResponse;
 		MATERIALEDITOR_API auto SetAttributeInput(EMaterialProperty Property, const FMaterialGraphPin& Output,
-			bool bShouldTransact = true, std::string* OutError = nullptr) -> bool;
+			bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 		MATERIALEDITOR_API auto ClearAttributeInput(EMaterialProperty Property,
 			bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 		MATERIALEDITOR_API auto SetAttributeOutputEnabled(FGuid AttributeId, bool Enabled,
@@ -152,15 +152,12 @@ namespace Durin::MaterialEditor
 		// Semantic position commands resolve against the receiving graph, including after reload.
 		MATERIALEDITOR_API auto MoveSelection(std::span<const FMaterialGraphNodePosition> Positions,
 			bool bShouldTransact = true, std::string* OutError = nullptr) const -> bool;
-		// Position commands ignore labels and preserve unrelated presentation fields.
-		MATERIALEDITOR_API auto MoveNodes(std::span<const FMaterialGraphNodePresentation> Positions,
-			bool bShouldTransact = true, std::string* OutError = nullptr) const -> bool;
 		MATERIALEDITOR_API auto CalculateLayout(std::span<const FGuid> NodeIds,
 			FMaterialGraphPresentation& OutPresentation, std::string* OutError = nullptr) const -> bool;
 		MATERIALEDITOR_API auto Layout(std::span<const FGuid> NodeIds = {},
 			bool bShouldTransact = true, std::string* OutError = nullptr) const -> bool;
-		MATERIALEDITOR_API auto CopySelection(std::span<const FGuid> NodeIds,
-			FMaterialGraphClipboardPayload& OutPayload, std::string* OutError = nullptr) const -> bool;
+		MATERIALEDITOR_API auto CopySelection(std::span<const FGuid> NodeIds) const
+			-> TMaterialGraphResult<FMaterialGraphClipboardPayload>;
 		MATERIALEDITOR_API auto Paste(const FMaterialGraphClipboardPayload& Payload,
 			int32 X, int32 Y, bool bShouldTransact = true) -> TMaterialGraphResult<std::vector<DMaterialGraphNode*>>;
 		MATERIALEDITOR_API auto DuplicateNodes(std::span<const FGuid> NodeIds,
@@ -198,8 +195,8 @@ namespace Durin::MaterialEditor
 		auto CreateCatalogNode(DClass* ExpressionClass, int32 X, int32 Y,
 			const FMaterialGraphPin* Source, bool bShouldTransact, std::vector<DMaterialGraphNode*>* AuxiliaryNodes) -> TMaterialGraphResult<DMaterialGraphNode*>;
 		auto CalculateLayoutPositions(std::span<const FGuid> NodeIds, const FMaterialGraphPresentation& Presentation,
-			std::vector<FMaterialGraphNodePresentation>& Positions, std::string* OutError) const -> bool;
-		auto CommitPositions(std::span<const FMaterialGraphNodePresentation> Positions,
+			std::vector<FMaterialGraphNodePosition>& Positions, std::string* OutError) const -> bool;
+		auto CommitPositions(std::span<const FMaterialGraphNodePosition> Positions,
 			bool bShouldTransact, bool bAuthorDefaultPositions, std::string_view Description, std::string* OutError) const -> bool;
 		friend class FMaterialGraphCanvas;
 		auto HasExpressionConsumer(const DMaterialExpression& Source) const -> bool;
@@ -221,8 +218,8 @@ namespace Durin::MaterialEditor
 		FMaterialAttributeValues Outputs;
 		auto RefreshNodes(std::optional<std::span<const FGuid>> Selected = {}) -> void;
 		auto LinkMaterialExpressionsFromGraph(const FMaterialGraphPin& Input, const FMaterialGraphPin* Output,
-			bool Replace, bool bShouldTransact, std::string* OutError) -> bool;
-		auto BreakOutputLinks(const FMaterialGraphPin& Output, bool bShouldTransact, std::string* OutError) -> bool;
+			bool Replace, bool bShouldTransact) -> FMaterialGraphCommandResult;
+		auto BreakOutputLinks(const FMaterialGraphPin& Output, bool bShouldTransact) -> FMaterialGraphCommandResult;
 		// Local widget handle; persistent commands address the root by kind and material property.
 		FGuid RootViewId = FGuid::NewGuid();
 		TWeakObjectPtr<DObject> Owner;

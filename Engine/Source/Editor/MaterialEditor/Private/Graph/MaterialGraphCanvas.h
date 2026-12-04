@@ -93,9 +93,7 @@ namespace Durin::MaterialEditor
 			EMaterialProgramValueType Type, const FMaterialProgramLiteral& Value) -> void;
 		friend struct FMaterialGraphCanvasTestAccess;
 		auto ReportError(std::string Message) const -> void;
-		// Returns true for both Succeeded and NoChange.
 		auto BreakPinLinks(const FMaterialGraphPin* Pin) -> bool;
-		auto ConnectPins(const FMaterialGraphPin* Input, const FMaterialGraphPin* Source, bool Replace) -> bool;
 		auto CheckCommand(const FMaterialGraphCommandResult& Result) const -> bool;
 		template<class T> auto CheckCommand(const TMaterialGraphResult<T>& Result) const -> bool
 		{
@@ -103,8 +101,37 @@ namespace Durin::MaterialEditor
 		}
 		TStrongObjectPtr<DMaterialGraph> EditorGraph;
 		const FMaterialGraphEditorServices Services;
-		struct FVisualNode;
-		struct FVisualGraph;
+		struct FVisualNode
+		{
+			const FMaterialGraphNodeView* View = nullptr;
+			ImVec2 Position{};
+			ImVec2 Size{};
+			bool bCanExpand = false;
+			std::vector<size_t> InputOrdinals;
+			std::vector<size_t> OutputOrdinals;
+			ImVec2 Minimum{};
+			ImVec2 Maximum{};
+			ImVec2 OutputPin{};
+			std::vector<ImVec2> OutputPins;
+			std::vector<ImVec2> InputPins;
+			auto OutputIndex(const FMaterialProgramLink& Link) const -> size_t
+			{
+				for (size_t Index = 0; Index < OutputOrdinals.size(); ++Index)
+					if (View->Outputs[OutputOrdinals[Index]].PortId == Link.SourceOutputId
+						&& View->Outputs[OutputOrdinals[Index]].OutputIndex == Link.SourceOutputIndex) return Index;
+				return 0;
+			}
+			auto OutputPosition(const FMaterialProgramLink& Link) const -> ImVec2
+			{
+				return OutputPins.empty() ? OutputPin : OutputPins[OutputIndex(Link)];
+			}
+		};
+
+		struct FVisualGraph
+		{
+			std::vector<FVisualNode> Nodes;
+			std::unordered_map<FGuid, size_t> Indices;
+		};
 		struct FPointerHit
 		{
 			const FVisualNode* Node = nullptr;
@@ -119,7 +146,7 @@ namespace Durin::MaterialEditor
 		auto HitTest(const FVisualGraph& VisualGraph, const ImVec2& Minimum,
 			const ImVec2& Maximum, const ImVec2& Mouse) const -> FPointerHit;
 		auto HandlePointerInput(DObject& Owner, DTransactor& Transactions,
-			const FMaterialGraphView& View, const FVisualGraph& VisualGraph,
+			const FVisualGraph& VisualGraph,
 			const ImVec2& Minimum, const ImVec2& Maximum, const ImVec2& Size,
 			const ImVec2& Mouse, bool bPointerAvailable) -> void;
 		struct FTexturePreviewState;
@@ -135,8 +162,8 @@ namespace Durin::MaterialEditor
 			FObjectKey Transactor;
 			uint64 SemanticRevision = 0;
 			bool bReleased = false;
-			std::vector<FMaterialGraphNodePresentation> StartPositions;
-			std::vector<FMaterialGraphNodePresentation> Draft;
+			std::vector<FMaterialGraphNodePosition> StartPositions;
+			std::vector<FMaterialGraphNodePosition> Draft;
 		};
 		struct FPinHandle
 		{
@@ -180,18 +207,15 @@ namespace Durin::MaterialEditor
 			FNodeCreationMenuInteraction,
 			FContextMenuInteraction>;
 
-		auto PrepareView(DMaterial& Material) -> const FMaterialGraphView&;
-		auto PrepareVisualGraph(const FMaterialGraphView& View,
-			const ImVec2& CanvasMinimum) -> const FVisualGraph&;
+		auto PrepareVisualGraph(const ImVec2& CanvasMinimum) -> const FVisualGraph&;
 		enum class EFrameScope { All, Selection };
 		auto GetSelectedProgramNodes() const -> std::vector<FGuid>;
-		auto FrameNodes(const FMaterialGraphView& View,
-			const ImVec2& CanvasSize, EFrameScope Scope) -> void;
+		auto FrameNodes(const ImVec2& CanvasSize, EFrameScope Scope) -> void;
 		auto DrawLinks(const FVisualGraph& VisualGraph,
 			const ImVec2& CanvasMinimum, const ImVec2& CanvasMaximum,
 			ImDrawList& DrawList) const -> void;
 		auto HandleKeyboardInput(DObject& Owner,
-			DTransactor& Transactions, const FMaterialGraphView& View,
+			DTransactor& Transactions,
 			const ImVec2& CanvasMinimum, const ImVec2& CanvasSize,
 			const ImVec2& Mouse, bool bInputAvailable) -> void;
 		auto CopyNodes(DObject& Owner, std::span<const FGuid> NodeIds) -> void;
@@ -204,14 +228,13 @@ namespace Durin::MaterialEditor
 		auto RemoveNodes(DObject& Owner, DTransactor& Transactions,
 			std::span<const FGuid> NodeIds) -> void;
 		auto DrawContextMenu(DObject& Owner,
-			DTransactor& Transactions, const FMaterialGraphView& View) -> void;
+			DTransactor& Transactions) -> void;
 		auto RememberCreation(const FMaterialGraphCreationAction& Node) -> void;
 		auto HasClipboard() const -> bool;
 		auto DrawCreationMenu(DObject& Owner, DTransactor& Transactions) -> void;
 		auto ResetInteraction() -> void;
 		auto ToggleNodePins(const FGuid& NodeId) -> void;
-		auto PrepareFunctionView(DMaterialFunction& Function) -> void;
-		auto PrepareGraphView(DObject& Owner) -> void;
+		auto ValidateInteraction() -> void;
 		auto GetSelectedDetailsNode() const -> DMaterialGraphNode*;
 		auto DrawFunctionPortDetails(DMaterialGraphNode& Node, DMaterialFunction& Function,
 			DMaterialExpression& Terminal, const FMaterialFunctionPort& Port, bool bOutput) -> void;
@@ -223,7 +246,6 @@ namespace Durin::MaterialEditor
 
 		ImVec2 Pan{40.0f, 40.0f};
 		float Zoom = 1.0f;
-		bool bFunctionGraph = false;
 		FGuid OutputNodeId;
 		auto SelectionKey(FGuid Id) const -> FMaterialGraphNodeAddress
 		{
@@ -237,8 +259,6 @@ namespace Durin::MaterialEditor
 		std::optional<EMaterialProperty> SelectedSurfaceOutput;
 		std::vector<std::string> RecentCreationMenuEntries;
 		FDelegateHandle GraphSynchronizedHandle;
-		FMaterialGraphChangeSet PendingGraphChanges;
-		bool bViewStale = true;
 		std::optional<ImVec2> LastPasteAnchor;
 		uint32 RepeatedPasteCount = 0;
 		bool bCreationMenuResultsDirty = true;
@@ -248,13 +268,12 @@ namespace Durin::MaterialEditor
 		std::vector<size_t> CachedCreationMenuResults;
 		size_t CachedCreationMenuRecentCount = 0;
 		std::vector<FMaterialGraphCatalogEntry> Catalog;
-		FMaterialGraphView CachedView;
-		std::unordered_map<FGuid, size_t> CachedNodeIndices;
-		std::unique_ptr<FVisualGraph> CachedVisualGraph;
+		FVisualGraph CachedVisualGraph;
 		std::shared_ptr<FTexturePreviewState> TexturePreviews;
 		bool bVisualGraphTopologyStale = true;
 		std::unordered_set<FGuid> ExpandedPinNodes;
-		std::unordered_set<FGuid> CollapsiblePinNodes;
+		static auto IsCollapsibleInput(const FMaterialGraphPinView& Pin) -> bool;
+		static auto IsCollapsibleOutput(const DMaterialGraphNode& Node, size_t Ordinal) -> bool;
 		std::array<char, 129> PromotionNameDraft{};
 		std::array<char, 256> NodeTextureSearch{};
 		FInteraction Interaction = FIdleInteraction{};

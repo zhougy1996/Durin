@@ -37,7 +37,7 @@ namespace Durin::MaterialEditor
 	auto FMaterialEditor::SetAutoCompile(bool bEnabled) -> void
 	{
 		ProfileSettings->bAutoCompile = bEnabled;
-		if (const auto Session = EditingSession)
+		if (const auto Session = GetMaterialSession())
 			if (auto* Material = Session->GetWorkingMaterial())
 				Material->SetEditCompileMode(bEnabled ? EMaterialEditCompileMode::Automatic : EMaterialEditCompileMode::Manual);
 	}

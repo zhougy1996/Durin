@@ -11,9 +11,10 @@ Expression ownership and command publication are defined in
 diagnostic navigation are defined in [Material Graph Canvas](MaterialGraphCanvas.md).
 
 `FMaterialEditor` is the private controller for both material and material-function
-sessions. Their reflected factories select Material or Function mode; each
-instance owns its document model, profiles, errors and preview state. Materials
-and material functions edit isolated transient working graphs. Function Apply
+sessions. Each factory selects the session type before the toolkit opens an asset.
+Each toolkit owns its document model, profiles, errors and preview state. It holds
+one active draft of the selected type and releases it on close. Materials and
+material functions edit isolated transient working graphs. Function Apply
 validates and publishes the selected graph to the original function; Save applies
 before persisting its source package. Function preview materials remain transient
 shader-compilation consumers. A preview rebuild validates detached expressions,

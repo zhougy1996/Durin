@@ -238,7 +238,7 @@ namespace Durin::MaterialEditor
 		{
 			auto Canvas = std::make_unique<FMaterialGraphCanvas>(*DMaterialGraph::Create(Material), FMaterialGraphEditorServices{});
 			auto& Result = *Canvas;
-			Editor.EditingSession->Canvas = std::move(Canvas);
+			Editor.GetMaterialSession()->Canvas = std::move(Canvas);
 			return Result;
 		}
 		static auto Parameters(const FMaterialGraphCanvas& Canvas) -> const FMaterialEditorPreviewParameters&
@@ -248,7 +248,7 @@ namespace Durin::MaterialEditor
 		static auto ApplyPortDraft(FMaterialGraphCanvas& Canvas, DMaterialGraphNode& Node) -> FMaterialGraphCommandResult
 		{ return Canvas.ApplyFunctionPortDraft(Node); }
 		static auto HasCanvas(const FMaterialEditor& Editor) -> bool
-		{ return Editor.EditingSession && Editor.EditingSession->Canvas; }
+		{ return Editor.GetMaterialSession() && Editor.GetMaterialSession()->Canvas; }
 		static auto ObserveParameter(FMaterialGraphCanvas& Canvas, const FGuid& Id,
 			ImGuiID Widget, MonaImGui::PropertyEdit::EPropertyInteractionEnd End, float Value) -> void
 		{
@@ -285,10 +285,10 @@ namespace Durin::MaterialEditor
 		static auto Select(FMaterialGraphCanvas& Canvas,
 			std::initializer_list<FMaterialGraphNodeAddress> Nodes) -> void
 		{ Canvas.SelectedNodes = Nodes; }
-		static auto Frame(FMaterialGraphCanvas& Canvas, const FMaterialGraphView& View,
+		static auto Frame(FMaterialGraphCanvas& Canvas,
 			bool bAll) -> void
 		{
-			Canvas.FrameNodes(View, {1000.0f, 600.0f}, bAll
+			Canvas.FrameNodes({1000.0f, 600.0f}, bAll
 				? FMaterialGraphCanvas::EFrameScope::All
 				: FMaterialGraphCanvas::EFrameScope::Selection);
 		}
@@ -296,10 +296,30 @@ namespace Durin::MaterialEditor
 		{ return Canvas.GetSelectedProgramNodes(); }
 		static auto TogglePins(FMaterialGraphCanvas& Canvas, const FGuid& NodeId) -> void
 		{ Canvas.ToggleNodePins(NodeId); }
-		static auto CanTogglePins(const FMaterialGraphCanvas& Canvas, const FGuid& NodeId) -> bool
-		{ return Canvas.CollapsiblePinNodes.contains(NodeId); }
-		static auto Prepare(FMaterialGraphCanvas& Canvas, DMaterial& Material)
-			-> const FMaterialGraphView& { return Canvas.PrepareView(Material); }
+		static auto Visuals(FMaterialGraphCanvas& Canvas) -> const FMaterialGraphCanvas::FVisualGraph&
+		{
+			return Canvas.PrepareVisualGraph({});
+		}
+		static auto CanTogglePins(FMaterialGraphCanvas& Canvas, const FGuid& NodeId) -> bool
+		{
+			const auto& Geometry = Visuals(Canvas);
+			return Geometry.Nodes[Geometry.Indices.at(NodeId)].bCanExpand;
+		}
+		static auto Prepare(FMaterialGraphCanvas& Canvas, DObject&) -> FMaterialGraphView
+		{
+			FMaterialGraphView Snapshot;
+			for (const auto& Visual : Visuals(Canvas).Nodes)
+			{
+				auto& Node = Snapshot.Nodes.emplace_back(*Visual.View);
+				Node.Presentation.X = static_cast<int32>(Visual.Position.x);
+				Node.Presentation.Y = static_cast<int32>(Visual.Position.y);
+				Node.Inputs.clear();
+				Node.Outputs.clear();
+				for (auto I : Visual.InputOrdinals) Node.Inputs.push_back(Visual.View->Inputs[I]);
+				for (auto I : Visual.OutputOrdinals) Node.Outputs.push_back(Visual.View->Outputs[I]);
+			}
+			return Snapshot;
+		}
 		static auto Details(const FMaterialGraphCanvas& Canvas) -> const FMaterialGraphNodeView*
 		{
 			const auto* Node = Canvas.GetSelectedDetailsNode();
@@ -308,7 +328,7 @@ namespace Durin::MaterialEditor
 		static auto HoldPin(const FMaterialGraphPin& Pin) { return FMaterialGraphCanvas::FPinHandle(Pin); }
 		static auto PrepareVisuals(FMaterialGraphCanvas& Canvas) -> void
 		{
-			Canvas.PrepareVisualGraph(Canvas.CachedView, {});
+			Visuals(Canvas);
 		}
 		static auto TopologyStale(const FMaterialGraphCanvas& Canvas) -> bool
 		{ return Canvas.bVisualGraphTopologyStale; }
@@ -316,8 +336,6 @@ namespace Durin::MaterialEditor
 		{ return std::holds_alternative<FMaterialGraphCanvas::FIdleInteraction>(Canvas.Interaction); }
 		static auto Linking(const FMaterialGraphCanvas& Canvas) -> bool
 		{ return std::holds_alternative<FMaterialGraphCanvas::FLinkingInteraction>(Canvas.Interaction); }
-		static auto PrepareFunction(FMaterialGraphCanvas& Canvas, DMaterialFunction& Function) -> const FMaterialGraphView&
-		{ Canvas.PrepareFunctionView(Function); return Canvas.CachedView; }
 	static auto MoveActive(const FMaterialGraphCanvas& Canvas) -> bool
 	{ return std::holds_alternative<FMaterialGraphCanvas::FMovingInteraction>(Canvas.Interaction); }
 		static auto SearchMenu(FMaterialGraphCanvas& Canvas, const char* Query) -> void
@@ -414,7 +432,7 @@ TEST(FMaterialGraphInteractionTests, RegeneratingPreviewParametersRetiresOnlyTha
 	const auto BeforeReload = PropertyEditor::MakePropertyHandle(First.Find(Id)->GetEditTarget());
 	Material->RefreshReloadedAssetBindings();
 	EXPECT_TRUE(BeforeReload->IsEditable());
-	ASSERT_TRUE(Graph->MoveNodes(std::array{FMaterialGraphNodePresentation{Graph->GetRootNode()->GetView().Node.Id, 124, -48}}, false));
+	ASSERT_TRUE(Graph->MoveSelection(std::array{FMaterialGraphNodePosition{Graph->GetRootNode()->GetView().Node.Id, 124, -48}}, false));
 	EXPECT_TRUE(BeforeReload->IsEditable());
 	ASSERT_TRUE(MaterialEditing::RenameParameter(*Material, Id, FName("RenamedWeight"), false));
 	EXPECT_FALSE(BeforeReload->IsEditable());
@@ -688,8 +706,8 @@ TEST(FMaterialGraphInteractionTests, DuplicateMixedOutputSelectionPreservesCopie
 	ASSERT_TRUE(First);
 	ASSERT_TRUE(Second);
 	const FGuid OutputId = AuthoringGraph->GetRootNode()->GetView().Node.Id;
-	const FMaterialGraphNodePresentation OutputPosition{OutputId, 0, 0};
-	ASSERT_TRUE(AuthoringGraph->MoveNodes(std::span(&OutputPosition, 1), false));
+	const FMaterialGraphNodePosition OutputPosition{OutputId, 0, 0};
+	ASSERT_TRUE(AuthoringGraph->MoveSelection(std::span(&OutputPosition, 1), false));
 	const auto Before = Material->GetMaterialGraphPresentation();
 	const std::array Selection{OutputId, First.value(), Second.value()};
 	FMaterialGraphCanvas Canvas{*AuthoringGraph,
@@ -1079,7 +1097,7 @@ TEST(FMaterialGraphInteractionTests, NodePinChevronExpandsOnlyClickedNodeWithout
 	const auto Second = DocumentCommandGraph->InsertFunctionCall(*Function, 400, 250, false).transform(Testing::GraphNodeId);
 	ASSERT_TRUE(First); ASSERT_TRUE(Second);
 	const auto FirstId = First.value(), SecondId = Second.value();
-	FMaterialGraphCanvas Canvas{*DMaterialGraph::Create(*Material)};
+	FMaterialGraphCanvas Canvas{*DocumentCommandGraph};
 	const auto& Initial = FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material);
 	const auto CollapsedCount = FindViewNode(Initial, FirstId)->Inputs.size();
 	EXPECT_TRUE(FMaterialGraphCanvasTestAccess::CanTogglePins(Canvas, FirstId));
@@ -1102,7 +1120,8 @@ TEST(FMaterialGraphInteractionTests, NodePinChevronExpandsOnlyClickedNodeWithout
 		const auto* Child = ImGui::GetCurrentWindow()->DC.ChildWindows.back();
 		const ImVec2 Origin{Child->Pos.x + Child->WindowPadding.x + 40,
 			Child->Pos.y + Child->WindowPadding.y + 40 + ImGui::GetFrameHeightWithSpacing()};
-		const auto* Node = FindViewNode(FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material), FirstId);
+		const auto Snapshot = FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material);
+		const auto* Node = FindViewNode(Snapshot, FirstId);
 		Arrow = {Origin.x + GraphNodeWidth(*Node) * .5f, Origin.y + 250 + GraphNodeHeight(*Node) + 10};
 		ImGui::End(); ImGui::Render();
 	};
@@ -1131,7 +1150,8 @@ TEST(FMaterialGraphInteractionTests, TextureOutputsHideUnusedAdvancedPinsWithout
 	ASSERT_TRUE(Added);
 	const auto SampleId = Added.value();
 	FMaterialGraphCanvas Canvas{*DMaterialGraph::Create(*Material)};
-	const auto* Sample = FindViewNode(FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material), SampleId);
+	auto Snapshot = FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material);
+	const auto* Sample = FindViewNode(Snapshot, SampleId);
 	ASSERT_NE(Sample, nullptr);
 	ASSERT_EQ(Sample->Outputs.size(), 6u);
 	constexpr std::array Names{"RGB", "R", "G", "B", "A", "RGBA"};
@@ -1142,7 +1162,8 @@ TEST(FMaterialGraphInteractionTests, TextureOutputsHideUnusedAdvancedPinsWithout
 		EXPECT_EQ(Sample->Outputs[Index].OutputIndex, Indices[Index]);
 	}
 	FMaterialGraphCanvasTestAccess::TogglePins(Canvas, SampleId);
-	Sample = FindViewNode(FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material), SampleId);
+	Snapshot = FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material);
+	Sample = FindViewNode(Snapshot, SampleId);
 	ASSERT_EQ(Sample->Outputs.size(), 7u);
 	EXPECT_EQ(Sample->Outputs[6].OutputIndex, 7u);
 	EXPECT_FALSE(std::ranges::any_of(Sample->Outputs, [](const auto& Pin) { return Pin.Name == "Normal"; }));
@@ -1155,12 +1176,14 @@ TEST(FMaterialGraphInteractionTests, TextureOutputsHideUnusedAdvancedPinsWithout
 	ASSERT_TRUE(RG);
 	ASSERT_TRUE(AuthoringGraph->FindNode(RG->front())->SetComponentMask({true, true, false, false}, false));
 	EXPECT_EQ(FindViewNode(Testing::CaptureGraphView(*AuthoringGraph), RG->front())->PrimaryLabel, "Component Mask RG");
-	Sample = FindViewNode(FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material), SampleId);
+	Snapshot = FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material);
+	Sample = FindViewNode(Snapshot, SampleId);
 	ASSERT_EQ(Sample->Outputs.size(), 7u);
 	EXPECT_EQ(Sample->Outputs[6].OutputIndex, 7u);
 	const std::array Consumers{SecondSample->front(), RG->front()};
 	ASSERT_TRUE(DMaterialGraph::Create(*Material)->RemoveNodes(Consumers, false));
-	Sample = FindViewNode(FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material), SampleId);
+	Snapshot = FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material);
+	Sample = FindViewNode(Snapshot, SampleId);
 	EXPECT_EQ(Sample->Outputs.size(), 6u);
 	EXPECT_EQ(Material->GetNumericInputForProperty(EMaterialProperty::MP_BaseColor)->Connection.OutputIndex, 1u);
 	MarkAsGarbage(Material);
@@ -1171,44 +1194,40 @@ TEST(FMaterialGraphInteractionTests, CanvasFramesExplicitScopeWithMaterialOutput
 {
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	FMaterialGraphView View;
-	FMaterialGraphNodeView Node;
-	Node.Node.Id = FGuid::NewGuid();
-	Node.Presentation.X = -1000;
-	Node.Presentation.Y = -100;
-	View.Nodes.push_back(Node);
-	FMaterialGraphCanvas Canvas{*DMaterialGraph::Create(*Material)};
-	FMaterialGraphNodeView Output;
-	Output.Node.Id = FGuid::NewGuid(); Output.Node.bMaterialOutput = true;
-	Output.Presentation = {Output.Node.Id, 800, 100};
-	Output.PrimaryLabel = "Material Output";
-	Output.Inputs.resize(9);
-	View.Nodes.push_back(Output);
+	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
+	const auto Created = Testing::CreateGraphConstant(*Graph, 0.5f);
+	ASSERT_TRUE(Created);
+	const std::array Positions{FMaterialGraphNodePosition{*Created, -1000, -100},
+		FMaterialGraphNodePosition{EMaterialGraphEndpoint::MaterialRoot, 800, 100}};
+	ASSERT_TRUE(Graph->MoveSelection(Positions, false));
+	FMaterialGraphCanvas Canvas{*Graph};
+	const auto& Node = Graph->FindNode(*Created)->GetView();
+	const auto& Output = Graph->GetRootNode()->GetView();
 	const auto ExpectCenter = [&](float X, float Y) {
 		const auto [Zoom, Pan] = Canvas.GetViewport();
 		EXPECT_NEAR((500.f - Pan.x) / Zoom, X, .001f);
 		EXPECT_NEAR((300.f - Pan.y) / Zoom, Y, .001f);
 	};
-	FMaterialGraphCanvasTestAccess::Select(Canvas, {Output.Node.Id});
-	FMaterialGraphCanvasTestAccess::Frame(Canvas, View, false);
+	FMaterialGraphCanvasTestAccess::Select(Canvas, {EMaterialGraphEndpoint::MaterialRoot});
+	FMaterialGraphCanvasTestAccess::Frame(Canvas, false);
 	ExpectCenter(800.f + GraphNodeWidth(Output) * .5f, 100.f + GraphNodeHeight(Output) * .5f);
 	EXPECT_EQ(FMaterialGraphCanvasTestAccess::ProgramSelection(Canvas), std::vector<FGuid>{Output.Node.Id});
 	const auto Selection = Canvas.GetSelection();
-	FMaterialGraphCanvasTestAccess::Frame(Canvas, View, true);
+	FMaterialGraphCanvasTestAccess::Frame(Canvas, true);
 	EXPECT_EQ(Canvas.GetSelection(), Selection);
 	const auto AllViewport = Canvas.GetViewport();
-	FMaterialGraphCanvasTestAccess::Select(Canvas, {Node.Node.Id, Output.Node.Id});
-	FMaterialGraphCanvasTestAccess::Frame(Canvas, View, false);
+	FMaterialGraphCanvasTestAccess::Select(Canvas, {Node.Node.Id, EMaterialGraphEndpoint::MaterialRoot});
+	FMaterialGraphCanvasTestAccess::Frame(Canvas, false);
 	EXPECT_FLOAT_EQ(Canvas.GetViewport().first, AllViewport.first);
 	EXPECT_FLOAT_EQ(Canvas.GetViewport().second.x, AllViewport.second.x);
 	EXPECT_FLOAT_EQ(Canvas.GetViewport().second.y, AllViewport.second.y);
 	FMaterialGraphCanvasTestAccess::Select(Canvas, {Node.Node.Id});
-	FMaterialGraphCanvasTestAccess::Frame(Canvas, View, false);
+	FMaterialGraphCanvasTestAccess::Frame(Canvas, false);
 	ExpectCenter(-1000.0f + GraphNodeWidth(Node) * 0.5f,
 		-100.0f + GraphNodeHeight(Node) * 0.5f);
 	FMaterialGraphCanvasTestAccess::Select(Canvas, {});
 	const auto Before = Canvas.GetViewport();
-	FMaterialGraphCanvasTestAccess::Frame(Canvas, View, false);
+	FMaterialGraphCanvasTestAccess::Frame(Canvas, false);
 	EXPECT_FLOAT_EQ(Canvas.GetViewport().first, Before.first);
 	EXPECT_FLOAT_EQ(Canvas.GetViewport().second.x, Before.second.x);
 	EXPECT_FLOAT_EQ(Canvas.GetViewport().second.y, Before.second.y);
@@ -1277,43 +1296,36 @@ TEST(FMaterialGraphInteractionTests, CanvasPositionRefreshPreservesTopologyStora
 	ASSERT_TRUE(Material->SetMaterialExpressions(std::array<DMaterialExpression*, 2>{Parameter.Get(), Saturate.Get()}, {}));
 	TStrongObjectPtr<DMaterialGraph> EditorGraph(DMaterialGraph::Create(*Material));
 	ASSERT_TRUE(EditorGraph->Layout({}, false));
-	FMaterialGraphCanvas Canvas{*DMaterialGraph::Create(*Material)};
-	const auto& View = FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material);
-	ASSERT_FALSE(View.Nodes.empty());
-	FMaterialGraphCanvasTestAccess::PrepareVisuals(Canvas);
-	const auto* Nodes = View.Nodes.data();
-	std::vector<const FMaterialGraphPinView*> Pins;
-	for (const auto& Node : View.Nodes) Pins.push_back(Node.Inputs.data());
+	FMaterialGraphCanvas Canvas{*EditorGraph};
+	const auto& Visuals = FMaterialGraphCanvasTestAccess::Visuals(Canvas);
+	ASSERT_FALSE(Visuals.Nodes.empty());
+	const auto* Nodes = Visuals.Nodes.data();
+	const auto* ParameterView = Visuals.Nodes[Visuals.Indices.at(ParameterId)].View;
+	EXPECT_EQ(ParameterView, &EditorGraph->FindNode(ParameterId)->GetView());
+	const auto* Pins = ParameterView->Outputs.data();
 	for (int Sample = 0; Sample < 20; ++Sample)
 	{
 		auto Presentation = Material->GetMaterialGraphPresentation();
 		Presentation.Nodes.front().X += 7;
 		Material->SetRootPosition(Material->GetRootPosition().first, Material->GetRootPosition().second + 3);
 		ASSERT_TRUE(Material->SetMaterialGraphPresentation(Presentation) != Durin::EMaterialGraphPresentationResult::Rejected);
-		FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material);
-		EXPECT_EQ(View.Nodes.data(), Nodes);
 		EXPECT_FALSE(FMaterialGraphCanvasTestAccess::TopologyStale(Canvas));
-		EXPECT_EQ(FindViewNode(View, Presentation.Nodes.front().NodeId)->Presentation,
-			Presentation.Nodes.front());
-		EXPECT_EQ(std::ranges::find_if(View.Nodes, [](const auto& N) { return N.Node.bMaterialOutput; })->Presentation.Y, Material->GetRootPosition().second);
-		for (size_t Index = 0; Index < Pins.size(); ++Index)
-			EXPECT_EQ(View.Nodes[Index].Inputs.data(), Pins[Index]);
+		FMaterialGraphCanvasTestAccess::PrepareVisuals(Canvas);
+		EXPECT_EQ(Visuals.Nodes.data(), Nodes);
+		EXPECT_EQ(Visuals.Nodes[Visuals.Indices.at(Presentation.Nodes.front().NodeId)].Position.x, Presentation.Nodes.front().X);
+		EXPECT_EQ(Visuals.Nodes[Visuals.Indices.at(EditorGraph->GetRootNode()->GetView().Node.Id)].Position.y, Material->GetRootPosition().second);
+		EXPECT_EQ(ParameterView->Outputs.data(), Pins);
 	}
-	const auto ParameterNode = std::ranges::find_if(View.Nodes,
-		[](const auto& Node) { return Node.Node.GetParameterId().IsValid(); });
-	ASSERT_NE(ParameterNode, View.Nodes.end());
-	ASSERT_TRUE(MaterialEditing::RenameParameter(*Material, ParameterNode->Node.GetParameterId(), FName("RenamedCanvasParameter"), false));
+	ASSERT_TRUE(MaterialEditing::RenameParameter(*Material, Definition.Id, FName("RenamedCanvasParameter"), false));
 	FMaterialGraphCanvasTestAccess::Select(Canvas, {ParameterId});
 	const auto* Details = FMaterialGraphCanvasTestAccess::Details(Canvas);
 	ASSERT_NE(Details, nullptr);
 	EXPECT_EQ(Details->PrimaryLabel, Material->FindParameterDefinition(Definition.Id)->DisplayName);
-	FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material);
-	EXPECT_EQ(FindViewNode(View, ParameterId)->PrimaryLabel, Details->PrimaryLabel);
 	FMaterialGraphCanvasTestAccess::PrepareVisuals(Canvas);
+	EXPECT_EQ(Visuals.Nodes[Visuals.Indices.at(ParameterId)].View, Details);
 	const auto AuthoredRevision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
 	ASSERT_TRUE(Material->SetParameterValueByInfo({.Name = "RenamedCanvasParameter"}, FMaterialParameterValue::MakeScalar(.75f)));
 	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, AuthoredRevision);
-	FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material);
 	EXPECT_TRUE(FMaterialGraphCanvasTestAccess::TopologyStale(Canvas));
 	FMaterialGraphCanvasTestAccess::PrepareVisuals(Canvas);
 	FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material);
@@ -1372,7 +1384,7 @@ TEST(FMaterialGraphInteractionTests, FunctionCanvasConnectsAndMovesNodesWithUndo
 	const ImVec2 Header{Origin.x + 20, Origin.y + 300 + 12};
 	const ImVec2 Moved{Header.x + 60, Header.y + 40};
 	const auto PreviewX = [&] {
-		const auto& View = FMaterialGraphCanvasTestAccess::PrepareFunction(Canvas, *Function);
+		const auto& View = FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Function);
 		return FindViewNode(View, Constant.value())->Presentation.X;
 	};
 	const auto BeginMove = [&] {
@@ -1486,7 +1498,7 @@ TEST(FMaterialGraphInteractionTests, CanvasConnectsASecondFunctionOutputAndRefre
 	const uint32 MetallicInput = static_cast<uint32>(EMaterialProperty::MP_Metallic) + 1;
 	const FMaterialProgramLink AmountSource{Call.value(), 0, Output.Id};
 	EXPECT_FALSE(Testing::WriteConnection(Material, Testing::ExpressionInput(Surface.value(), MetallicInput), AmountSource, false, false));
-	ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(Surface.value(), MetallicInput), AmountSource, true, false));
+	ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(Surface.value(), MetallicInput), AmountSource, true, false).DidChange());
 	const auto SurfaceInspection = Testing::CaptureGraphView(*DocumentCommandGraph);
 	const auto* SurfaceView = FindViewNode(SurfaceInspection, Surface.value());
 	ASSERT_NE(SurfaceView, nullptr);
@@ -2116,28 +2128,27 @@ TEST(FMaterialGraphInteractionTests, FunctionCanvasCacheTracksPositionsAndDepend
 	const auto* Details = FMaterialGraphCanvasTestAccess::Details(Canvas);
 	ASSERT_NE(Details, nullptr);
 	EXPECT_EQ(Details->Outputs.size(), Dependency->GetFunctionSignature().Outputs.size());
-	FMaterialGraphCanvasTestAccess::PrepareFunction(Canvas, *Function);
+	FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Function);
 	FMaterialGraphCanvasTestAccess::PrepareVisuals(Canvas);
 	EXPECT_FALSE(FMaterialGraphCanvasTestAccess::TopologyStale(Canvas));
 	auto Positions = Function->GetFunctionPresentation();
 	Positions.Nodes.front().X += 70;
 	ASSERT_TRUE(Function->SetFunctionPresentation(Positions));
-	const auto& Moved = FMaterialGraphCanvasTestAccess::PrepareFunction(Canvas, *Function);
+	const auto& Moved = FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Function);
 	EXPECT_EQ(FindViewNode(Moved, Positions.Nodes.front().NodeId)->Presentation.X, Positions.Nodes.front().X);
 	FMaterialGraphCanvasTestAccess::PrepareVisuals(Canvas);
 	const auto Value = Testing::CreateGraphConstant(*DependencyDocumentAuthoringGraph, 0.5f);
 	ASSERT_TRUE(Value);
 	ASSERT_TRUE(DependencyDocumentAuthoringGraph->AddPort(true, {.Name = "Extra"}, {Value.value()}, 0, 0, false));
 	EXPECT_EQ(Details->Outputs.size(), Dependency->GetFunctionSignature().Outputs.size());
-	const auto& Updated = FMaterialGraphCanvasTestAccess::PrepareFunction(Canvas, *Function);
 	EXPECT_TRUE(FMaterialGraphCanvasTestAccess::TopologyStale(Canvas));
+	const auto& Updated = FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Function);
 	EXPECT_EQ(FindViewNode(Updated, Call.value())->Outputs.size(), Details->Outputs.size());
 	auto* Leaf = NewObject<DMaterialFunction>();
 	ASSERT_TRUE(DependencyDocumentAuthoringGraph->InsertFunctionCall(*Leaf, 0, 0, false));
-	FMaterialGraphCanvasTestAccess::PrepareFunction(Canvas, *Function);
+	FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Function);
 	FMaterialGraphCanvasTestAccess::PrepareVisuals(Canvas);
 	ASSERT_TRUE(Testing::CreateGraphConstant(*DMaterialGraph::Create(*Leaf), .8f));
-	FMaterialGraphCanvasTestAccess::PrepareFunction(Canvas, *Function);
 	// A transitive implementation edit does not change this document's visible pins.
 	EXPECT_FALSE(FMaterialGraphCanvasTestAccess::TopologyStale(Canvas));
 	MarkAsGarbage(Leaf);
@@ -2322,9 +2333,10 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 
 	TStrongObjectPtr<DMaterialGraph> DocumentCommandGraph(DMaterialGraph::Create(*Owner));
 	{
-		auto Positions = GraphEditInternals::ReadGraphPresentation(*Owner).Nodes;
-		for (auto& Position : Positions) { Position.X = 1800; Position.Y = 1200; }
-		ASSERT_TRUE(DocumentCommandGraph->MoveNodes(Positions, false));
+		std::vector<FMaterialGraphNodePosition> Positions;
+		for (const auto& Node : GraphEditInternals::ReadGraphPresentation(*Owner).Nodes)
+			Positions.push_back({Node.NodeId, 1800, 1200});
+		ASSERT_TRUE(DocumentCommandGraph->MoveSelection(Positions, false));
 	}
 	auto Source = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
 	auto Previous = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
@@ -2439,7 +2451,7 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 	const auto Call = DocumentCommandGraph->InsertFunctionCall(*Dependency, 700, 0, false).transform(Testing::GraphNodeId);
 	ASSERT_TRUE(Call);
 	const auto CallId = Call.value();
-	ASSERT_TRUE(Testing::WriteConnection(Owner, Testing::ExpressionInput(CallId, 0, PortId), FMaterialProgramLink{PreviousId}, false, false));
+	ASSERT_TRUE(Testing::WriteConnection(Owner, Testing::ExpressionInput(CallId, 0, PortId), FMaterialProgramLink{PreviousId}, false, false).DidChange());
 	const auto CallView = Testing::CaptureGraphView(*DocumentCommandGraph);
 	const auto* CallNode = FindViewNode(CallView, CallId);
 	const auto Port = std::ranges::find(CallNode->Inputs, PortId, &FMaterialGraphPinView::PortId);
@@ -2513,7 +2525,7 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SurfaceDetailsCommitImmediatelyAndU
 	const auto AddId = Add->front();
 	ASSERT_TRUE(AuthoringGraph->GetSchema().TryCreateConnection(
 		AuthoringGraph->FindNode(SurfaceId)->GetOutputPin(1), AuthoringGraph->FindNode(AddId)->GetInputPin(1),
-		false, false));
+		false, false).DidChange());
 	const auto CheckConnections = [&](bool BaseColorEnabled) {
 		const auto* Source = AuthoringGraph->FindNode(SurfaceId);
 		const auto* Target = AuthoringGraph->FindNode(AddId);
@@ -2730,7 +2742,7 @@ TEST(FMaterialGraphInteractionTests, FunctionCreationActionsShareCompatibilityAn
 	Default.Kind = EMaterialInputDefaultKind::Literal; Default.Type = EMaterialProgramValueType::Float3;
 	Default.Literal = {.1f, .2f, .3f, 0.f};
 	ASSERT_TRUE(Testing::WriteInputDefault(Material.Get(), Testing::ExpressionInput(Id, 0, Port.Id), Default, false));
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Address, FMaterialProgramLink{}, true, true));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Address, FMaterialProgramLink{}, true, true).DidChange());
 	const auto Disconnected = Testing::CaptureGraphView(*AuthoringGraph);
 	const auto* Call = FindViewNode(Disconnected, Id);
 	ASSERT_NE(Call, nullptr);

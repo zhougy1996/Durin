@@ -164,7 +164,7 @@ TEST(FMaterialGraphOperationsTests, TextureSamplingPinsPreserveStoredOutputIndic
 			ASSERT_TRUE(Output);
 			EXPECT_EQ(Output->StoredIndex, Index);
 			EXPECT_EQ(Output->Name, Node->Outputs[Ordinal].Name);
-			ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Testing::ExpressionInput(Target, 0), FMaterialProgramLink{Id, Index}, true, false));
+			ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Testing::ExpressionInput(Target, 0), FMaterialProgramLink{Id, Index}, true, false).DidChange());
 			const auto Connected = Testing::CaptureGraphView(*AuthoringGraph);
 			EXPECT_EQ(FindViewNode(Connected, Target)->Inputs[0].SourceType, Output->Type);
 		}
@@ -222,7 +222,7 @@ TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectedPins)
 	EXPECT_EQ(Output.Type, Type::Float3);
 	EXPECT_FALSE(Output.PortId.IsValid());
 
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Target, TangentNormal, false, false));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Target, TangentNormal, false, false).DidChange());
 	const auto* Input = Testing::InputView(*Graph, Target);
 	ASSERT_NE(Input, nullptr);
 	EXPECT_EQ(Input->Link, TangentNormal);
@@ -233,7 +233,7 @@ TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectedPins)
 	EXPECT_FALSE(Testing::WriteConnection(Material.Get(), Target, {WavesId, 2}, true, false));
 
 	const auto Normal = EMaterialProperty::MP_Normal;
-	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, TangentNormal, Normal, false, false));
+	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, TangentNormal, Normal, false, false).DidChange());
 	EXPECT_EQ(Material->GetExpressionInputForProperty(Normal)->OutputIndex, 1);
 }
 #endif
@@ -272,8 +272,8 @@ TEST(FMaterialGraphOperationsTests,
 	FMaterialGraphPresentation AggregatePresentation;
 	AggregatePresentation.Nodes.push_back({SurfaceId, 100, 100});
 	ASSERT_TRUE(Material->SetMaterialGraphPresentation(AggregatePresentation) != Durin::EMaterialGraphPresentationResult::Rejected);
-	ASSERT_TRUE(Testing::WriteConnection(&*Material, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{}, true, false));
-	ASSERT_TRUE(Testing::WriteConnection(&*Material, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{SurfaceId}, true, false));
+	ASSERT_TRUE(Testing::WriteConnection(&*Material, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{}, true, false).DidChange());
+	ASSERT_TRUE(Testing::WriteConnection(&*Material, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{SurfaceId}, true, false).DidChange());
 	EXPECT_EQ(Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->GetExpressionId(),
 		SurfaceId);
 	EXPECT_FALSE(Material->GetNumericInputForProperty(EMaterialProperty::MP_BaseColor)->Connection.IsConnected());
@@ -282,14 +282,17 @@ TEST(FMaterialGraphOperationsTests,
 	EXPECT_FALSE(Normalized.IR.bAggregateAttributes);
 	// Both authoring modes normalize to final per-property output roots.
 	EXPECT_TRUE(Normalized.IR.GetAttribute(EMaterialProperty::MP_BaseColor).bExpression);
-	FMaterialGraphClipboardPayload Payload;
+
 	TStrongObjectPtr<DMaterialGraph> MaterialEditorGraph(DMaterialGraph::Create(*Material));
-	ASSERT_TRUE(MaterialEditorGraph->CopySelection(std::array{SurfaceId}, Payload));
-	EXPECT_TRUE(Payload.AggregateSurface.IsConnected());
-	ASSERT_TRUE(MaterialEditorGraph->Paste(Payload, 300, 100, false));
-	EXPECT_NE(Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->GetExpressionId(),
-		SurfaceId);
-	ASSERT_TRUE(Testing::WriteConnection(&*Material, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{}, true, false));
+	auto Payload = MaterialEditorGraph->CopySelection(std::array{SurfaceId});
+	ASSERT_TRUE(Payload);
+	EXPECT_TRUE(Payload->AggregateSurface.IsConnected());
+	const auto Pasted = MaterialEditorGraph->Paste(*Payload, 300, 100, false);
+	ASSERT_TRUE(Pasted);
+	ASSERT_EQ(Pasted->size(), 1u);
+	EXPECT_EQ(Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->Expression.Get(),
+		Pasted->front()->GetMaterialExpression());
+	ASSERT_TRUE(Testing::WriteConnection(&*Material, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{}, true, false).DidChange());
 	EXPECT_FALSE(Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->IsConnected());
 	MarkAsGarbage(Material);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -873,7 +876,7 @@ TEST(FMaterialGraphOperationsTests, ConstantPaletteUsesOneEntryAndTypeChangesPre
 	}
 	ResultType = EMaterialProgramValueType::Float;
 	ASSERT_TRUE(ApplyValue());
-	ASSERT_TRUE(Testing::WriteConnection(&*Material, EMaterialProperty::MP_Roughness, FMaterialProgramLink{NodeId}, true));
+	ASSERT_TRUE(Testing::WriteConnection(&*Material, EMaterialProperty::MP_Roughness, FMaterialProgramLink{NodeId}, true).DidChange());
 	const auto Connected = CaptureExpressions(*Material);
 	const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
 	ResultType = EMaterialProgramValueType::Float4;

@@ -57,6 +57,8 @@ namespace Durin
 		// Called only after successful owner publication; no-op publications are silent.
 		ENGINE_API auto Publish(DObject& Owner) -> void;
 		ENGINE_API auto PublishPresentation(DObject& Owner) -> void;
+		// Publishes committed positions for known nodes without collecting the full layout.
+		ENGINE_API auto PublishPositions(DObject& Owner, std::span<const FGuid> NodeIds, bool bRootPosition = false) -> void;
 		// Starts tracking authored publications even without a graph observer.
 		ENGINE_API auto GetEditRevision() -> uint64;
 		ENGINE_API auto BeginBatch() -> void;

@@ -43,7 +43,7 @@ namespace Durin::MaterialEditor
 	struct FMaterialEditingSessionTestAccess
 	{
 		static auto Session(FAssetEditorToolkit& Toolkit) -> FMaterialEditingSession&
-		{ return *static_cast<FMaterialEditor&>(Toolkit).EditingSession; }
+		{ return *static_cast<FMaterialEditor&>(Toolkit).GetMaterialSession(); }
 		static auto Graph(FAssetEditorToolkit& Toolkit) -> DMaterialGraph&
 		{ return *Session(Toolkit).Graph; }
 	};
@@ -269,6 +269,13 @@ TEST_F(FMaterialDocumentApplyTests, ReloadRejectsARevisionChangedAfterPreparatio
 	ASSERT_TRUE(Participant->Validate());
 	Replacement->SetRootPosition(120, -70);
 	EXPECT_FALSE(Participant->Validate());
+
+	ASSERT_TRUE(Participant->Prepare(Map));
+	ASSERT_TRUE(Participant->Validate());
+	ASSERT_TRUE(Toolkit->DiscardAsset(*Source));
+	EXPECT_FALSE(Participant->Validate());
+	ASSERT_TRUE(Participant->Prepare(Map));
+	EXPECT_TRUE(Participant->Validate());
 }
 
 TEST_F(FMaterialDocumentApplyTests, DiscardDraftAndClosePreservesAppliedMaterialWithoutSaving)
@@ -316,7 +323,7 @@ TEST_F(FMaterialEditingSessionTests, EditorGraphsRebuildFromWorkingAssetsWithout
 	const auto Call = MaterialAuthoringGraph->InsertFunctionCall(*Callee, 100, 200, false).transform(Testing::GraphNodeId);
 	ASSERT_TRUE(Call);
 	const auto ResultLink = FMaterialProgramLink{Call.value(), 0, Port.Id};
-	ASSERT_TRUE(Testing::WriteConnection(Source, EMaterialProperty::MP_Roughness, ResultLink, true, false));
+	ASSERT_TRUE(Testing::WriteConnection(Source, EMaterialProperty::MP_Roughness, ResultLink, true, false).DidChange());
 	DMaterialExpressionFunctionCall* Expression = nullptr;
 	for (const auto& Entry : Source->GetExpressionCollection().Expressions)
 		if (Entry->Id == Call.value()) Expression = Cast<DMaterialExpressionFunctionCall>(Entry.Get());
@@ -527,7 +534,7 @@ TEST_F(FMaterialEditingSessionTests, ReconstructNodeReadsRenamedFunctionPinsAndR
 
 	const FMaterialProgramLink Link{Call.value(), 0, Port.Id};
 	const auto RootAddress = EMaterialProperty::MP_Roughness;
-	ASSERT_TRUE(Testing::TryCreateConnection(*CallerAuthoringGraph, Link, RootAddress, true, Mode));
+	ASSERT_TRUE(Testing::TryCreateConnection(*CallerAuthoringGraph, Link, RootAddress, true, Mode).DidChange());
 
 	auto* CallNode = CallerAuthoringGraph->FindNode(Link.SourceNodeId);
 	auto* OutputNode = FunctionAuthoringGraph->FindNode(Terminal.value());
@@ -981,7 +988,7 @@ TEST_F(FMaterialEditingSessionTests, ApplyNotifiesObserversAfterGraphConfigurati
 	const auto Constant = Testing::CreateGraphConstant(*Session.Graph, .37f);
 	ASSERT_TRUE(Constant);
 	ASSERT_TRUE(Testing::TryCreateConnection(*Session.Graph, EMaterialProperty::MP_Roughness,
-		FMaterialProgramLink{*Constant}, true, false));
+		FMaterialProgramLink{*Constant}, true, false).DidChange());
 	auto Properties = Draft.GetStaticProperties();
 	Properties.bTwoSided = !Properties.bTwoSided;
 	ASSERT_TRUE(Draft.SetMaterialConfiguration({Draft.GetDomain(), Properties}));

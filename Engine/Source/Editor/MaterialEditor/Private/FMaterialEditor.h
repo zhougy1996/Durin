@@ -29,8 +29,6 @@ namespace Durin::MaterialEditor
 	class FMaterialEditingSession;
 	struct FMaterialFunctionEditingSession;
 
-	// Controls material and function sessions with isolated family editing policies.
-	enum class EMaterialEditorMode : uint8 { Material, Function };
 	inline const FAssetEditorToolkitId MaterialFunctionWorkspaceType("MaterialFunctionEditor");
 
 	class FMaterialEditor final : public FBaseAssetToolkit
@@ -39,8 +37,8 @@ namespace Durin::MaterialEditor
 		auto GetLastOperationError() const -> std::string override { return ErrorMessage; }
 		auto GetLayoutVersion() const -> uint32 override;
 		auto OnResourceIdRemapped(std::string_view Source, std::string_view Destination) -> void override;
-		explicit FMaterialEditor(
-			EMaterialEditorMode InMode = EMaterialEditorMode::Material);
+		FMaterialEditor();
+		explicit FMaterialEditor(std::in_place_type_t<FMaterialFunctionEditingSession>);
 
 		MATERIALEDITOR_API ~FMaterialEditor() override;
 		MATERIALEDITOR_API auto GetToolkitId() const -> const FAssetEditorToolkitId& override;
@@ -80,8 +78,9 @@ namespace Durin::MaterialEditor
 		friend struct FMaterialGraphCanvasTestAccess;
 		friend struct FMaterialFunctionEditorTestAccess;
 
+		auto ResetSession(DObject& Source) -> bool;
 		auto ResetEditingSession(DMaterial& Source) -> bool;
-		auto ReleaseMaterialSession() -> void;
+		auto ReleaseActiveSession() -> void;
 		auto GetActiveMaterial() const -> DMaterialInterface*;
 		auto HasUnappliedChanges() const -> bool;
 		auto ApplyWorkingCopy() -> bool;
@@ -107,23 +106,26 @@ namespace Durin::MaterialEditor
 		auto CaptureCanvasViewport() -> void;
 
 		auto ResetFunctionSession(DMaterialFunction& Source) -> bool;
-		auto ReleaseFunctionSession() -> void;
 		auto RegisterUndo() -> void;
 		auto UnregisterUndo() -> void;
 		auto HandleTransaction(const FTransactionContext& Context) -> void;
-		auto SaveFunctionViewport() -> void;
 		auto CancelFunctionInteractions() -> bool;
 		auto ResetFunctionLayout() -> void;
 		auto DrawFunction(bool bActive) -> bool;
 		auto DrawMaterialFunctionView(std::string_view Resource, FMaterialFunctionEditingSession& Session) -> void;
 		auto DrawFunctionCallDetails(FMaterialFunctionEditingSession& Session) -> void;
 		auto DrawInputs(FMaterialFunctionEditingSession& Session) -> void;
-		const EMaterialEditorMode Mode;
-		std::shared_ptr<FMaterialFunctionEditingSession> FunctionSession;
+		using FMaterialSessionPtr = std::shared_ptr<FMaterialEditingSession>;
+		using FFunctionSessionPtr = std::shared_ptr<FMaterialFunctionEditingSession>;
+		// The factory fixes the alternative. A null pointer means there is no open draft.
+		std::variant<FMaterialSessionPtr, FFunctionSessionPtr> ActiveSession;
+		auto IsFunctionEditor() const -> bool { return std::holds_alternative<FFunctionSessionPtr>(ActiveSession); }
+		auto GetMaterialSession() const -> const FMaterialSessionPtr& { return std::get<FMaterialSessionPtr>(ActiveSession); }
+		auto GetFunctionSession() const -> const FFunctionSessionPtr& { return std::get<FFunctionSessionPtr>(ActiveSession); }
+		auto GetWorkingObject() const -> DObject*;
 		FDelegateHandle UndoHandle;
 		FDelegateHandle RedoHandle;
 
-		std::shared_ptr<FMaterialEditingSession> EditingSession;
 		FAssetEditorSession EditorSession;
 		std::unique_ptr<FMaterialEditorProfileSettings> ProfileSettings;
 		FEditorSettingsPageRegistration SettingsPage;

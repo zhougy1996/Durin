@@ -135,9 +135,9 @@ TEST(FMaterialGraphOperationsTests, CommandsAreAtomicAndTransactionsRestoreSeman
 	const uint64 SemanticRevision =
 		Material->GetMaterialCompileDebugInfo().AuthoredRevision;
 
-	const FMaterialGraphNodePresentation Moved{CreatedId, 320, 160};
+	const FMaterialGraphNodePosition Moved{CreatedId, 320, 160};
 	TStrongObjectPtr<DMaterialGraph> EditorGraph(DMaterialGraph::Create(*Material));
-	ASSERT_TRUE(EditorGraph->MoveNodes(std::span(&Moved, 1)));
+	ASSERT_TRUE(EditorGraph->MoveSelection(std::span(&Moved, 1)));
 	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision,
 		SemanticRevision);
 	const FMaterialGraphView MovedGraph = Testing::CaptureGraphView(*EditorGraph);
@@ -222,9 +222,9 @@ TEST(FMaterialGraphOperationsTests, MoveAndDefaultHistoryDoNotGrowWithUnrelatedN
 		}
 		ASSERT_TRUE(Material->SetMaterialExpressions(Nodes));
 		Durin::Tests::FTestEditorTransactorOwner Transactions;
-		const FMaterialGraphNodePresentation Moved{NodeId, 40, 80};
+		const FMaterialGraphNodePosition Moved{NodeId, 40, 80};
 		TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
-		ASSERT_TRUE(Graph->MoveNodes(std::span(&Moved, 1)));
+		ASSERT_TRUE(Graph->MoveSelection(std::span(&Moved, 1)));
 		const auto MoveBytes = Transactions->GetUndoSize();
 		EXPECT_GT(MoveBytes, 0u);
 		if (SmallMoveBytes) EXPECT_EQ(MoveBytes, *SmallMoveBytes);
@@ -505,7 +505,7 @@ TEST(FMaterialGraphOperationsTests, GraphChangesJoinAnOuterRecording)
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const auto Pending = Transactions->Begin("test", "Other operation");
 	ASSERT_GE(Pending, 0);
-	EXPECT_TRUE(Testing::WriteConnection(Material.Get(), Testing::ExpressionInput(Destination->front(), 0), FMaterialProgramLink{Source.value()}, false));
+	EXPECT_TRUE(Testing::WriteConnection(Material.Get(), Testing::ExpressionInput(Destination->front(), 0), FMaterialProgramLink{Source.value()}, false).DidChange());
 	EXPECT_NE(CaptureExpressions(*Material), Before);
 	EXPECT_EQ(Material->GetExpressionCollection().Expressions, Original);
 	EXPECT_GT(Material->GetMaterialProgramRevision(), Revision);
@@ -560,7 +560,7 @@ TEST(FMaterialGraphOperationsTests, CompoundCreationAndDeletionReplayAcrossGC)
 	ASSERT_TRUE(Created);
 	const FGuid Id = Created.value();
 	ASSERT_TRUE(Graph->FindNode(Id)->SetConstantValue(FMaterialParameterValue::MakeScalar(.75f)));
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), EMaterialProperty::MP_Roughness, FMaterialProgramLink{Id}, true));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), EMaterialProperty::MP_Roughness, FMaterialProgramLink{Id}, true).DidChange());
 	ASSERT_EQ(History->End(), 1);
 	ASSERT_EQ(History->GetQueueLength(), 1u);
 	auto Find = [&]() { return Cast<DMaterialExpressionScalarConstant>(
@@ -776,7 +776,7 @@ TEST(FMaterialGraphOperationsTests, WidthChangesDoNotRecordUnrelatedExpressions)
 	}
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Multiply->GetOutputValueType(0), EMaterialProgramValueType::Float3);
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Testing::ExpressionInput(Add->Id, 0), FMaterialProgramLink{Scalar->Id}, true));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Testing::ExpressionInput(Add->Id, 0), FMaterialProgramLink{Scalar->Id}, true).DidChange());
 	EXPECT_EQ(Add->GetOutputValueType(0), EMaterialProgramValueType::Float);
 	EXPECT_EQ(Multiply->GetOutputValueType(0), EMaterialProgramValueType::Float);
 	ASSERT_TRUE(Transactions->Undo());
@@ -923,13 +923,13 @@ TEST(FMaterialGraphOperationsTests, MoveNodesPublishesWhenOneExpressionCannotBeR
 	const auto BeforeFirst = Graph->FindNode(First->Id)->GetView().Presentation;
 	const auto BeforeSecond = Graph->FindNode(Second->Id)->GetView().Presentation;
 	const std::array Moves{
-		FMaterialGraphNodePresentation{First->Id, BeforeFirst.X + 32, BeforeFirst.Y},
-		FMaterialGraphNodePresentation{Second->Id, BeforeSecond.X + 32, BeforeSecond.Y}};
+		FMaterialGraphNodePosition{First->Id, BeforeFirst.X + 32, BeforeFirst.Y},
+		FMaterialGraphNodePosition{Second->Id, BeforeSecond.X + 32, BeforeSecond.Y}};
 
 	Tests::FTestEditorTransactorOwner History;
 	// A default subobject of an instance is ineligible for transaction capture.
 	First->SetFlags(EObjectFlags::DefaultSubobject);
-	const bool bMoved = Graph->MoveNodes(Moves);
+	const bool bMoved = Graph->MoveSelection(Moves);
 	First->ClearFlags(EObjectFlags::DefaultSubobject);
 	ASSERT_TRUE(bMoved);
 	EXPECT_EQ(Graph->FindNode(First->Id)->GetView().Presentation.X, Moves[0].X);

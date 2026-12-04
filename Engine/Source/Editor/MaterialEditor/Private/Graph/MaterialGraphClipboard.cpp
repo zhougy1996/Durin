@@ -14,52 +14,47 @@ namespace Durin::MaterialEditor
 {
 	using namespace GraphEditInternals;
 
-	auto DMaterialGraph::CopySelection(std::span<const FGuid> NodeIds,
-		FMaterialGraphClipboardPayload& OutPayload, std::string* OutError) const -> bool
+	auto DMaterialGraph::CopySelection(std::span<const FGuid> NodeIds) const
+		-> TMaterialGraphResult<FMaterialGraphClipboardPayload>
 	{
-		if (OutError) OutError->clear();
-		OutPayload = {};
-		if (!Owner.IsValid()) return FailWithError(OutError, "The material graph owner is no longer available.");
+		if (!Owner.IsValid()) return std::unexpected(RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner));
 		const auto* Material = Cast<DMaterial>(Owner.Get());
 		const auto& Expressions = FMaterialExpressionEditing::GetExpressions(*Owner.Get());
 		const auto& Presentation = Material ? Material->GetMaterialGraphPresentation().Nodes
 			: Cast<DMaterialFunction>(Owner.Get())->GetFunctionPresentation().Nodes;
 		if (NodeIds.empty() || NodeIds.size() > MaterialProgramMaxNodeCount + (Material ? 1u : 0u))
-			return FailWithError(OutError, "The material graph copy selection is empty or exceeds the node bound.");
+			return std::unexpected(RejectCommand("The material graph copy selection is empty or exceeds the node bound."));
 		std::unordered_set<FGuid> Selected(NodeIds.begin(), NodeIds.end());
-		if (Selected.size() != NodeIds.size()) return FailWithError(OutError, "The material graph copy selection contains duplicate node GUIDs.");
+		if (Selected.size() != NodeIds.size()) return std::unexpected(RejectCommand("The material graph copy selection contains duplicate node GUIDs."));
 		if (Material) Selected.erase(RootViewId);
-		if (Selected.empty()) return FailWithError(OutError, "The material output terminal cannot be copied.");
+		if (Selected.empty()) return std::unexpected(RejectCommand("The material output terminal cannot be copied."));
 		std::unordered_map<FGuid, FMaterialGraphNodePresentation> Positions;
 		for (const auto& Position : Presentation) Positions.emplace(Position.NodeId, Position);
 		int32 MinimumX = MaterialGraphPresentationCoordinateLimit, MinimumY = MaterialGraphPresentationCoordinateLimit;
 		for (const auto& Id : Selected)
 		{
 			if (std::ranges::none_of(Expressions, [&](const auto& Expression) { return Expression->Id == Id; }))
-				return FailWithError(OutError, "A copied material graph node does not exist.");
+				return std::unexpected(RejectCommand("A copied material graph node does not exist."));
 			const auto It = Positions.find(Id);
-			if (It == Positions.end()) return FailWithError(OutError, "A copied material graph node has no authored position.");
+			if (It == Positions.end()) return std::unexpected(RejectCommand("A copied material graph node has no authored position."));
 			MinimumX = std::min(MinimumX, It->second.X); MinimumY = std::min(MinimumY, It->second.Y);
 		}
 		std::vector<FGuid> Ordered(Selected.begin(), Selected.end());
 		std::ranges::sort(Ordered);
-		OutPayload.SourceRoot = Owner.Get();
+		FMaterialGraphClipboardPayload Payload;
+		Payload.SourceRoot = Owner.Get();
 		std::unordered_map<DMaterialExpression*, DMaterialExpression*> CopiedExpressions;
 		for (const auto& Id : Ordered)
 		{
 			const auto It = std::ranges::find(Expressions, Id, [](const auto& Expression) { return Expression->Id; });
 			const auto& Position = Positions.at(Id);
 			const auto Duplicated = DuplicateObject(It->Get(), GetTransientPackage(), NAME_None);
-			if (!Duplicated)
-			{
-				if (OutError) *OutError = ToString(Duplicated.error());
-				return false;
-			}
+			if (!Duplicated) return std::unexpected(RejectCommand(ToString(Duplicated.error())));
 			auto* Copy = *Duplicated;
 			CopiedExpressions.emplace(It->Get(), Copy);
-			OutPayload.Nodes.push_back({TStrongObjectPtr<DMaterialExpression>(Copy), Position.DisplayName, Position.X - MinimumX, Position.Y - MinimumY});
+			Payload.Nodes.push_back({TStrongObjectPtr<DMaterialExpression>(Copy), Position.DisplayName, Position.X - MinimumX, Position.Y - MinimumY});
 		}
-		for (const auto& Node : OutPayload.Nodes)
+		for (const auto& Node : Payload.Nodes)
 			VisitStoredMaterialInputs(*Node.Expression, [&](FMaterialExpressionInput& Input) {
 				const auto It = CopiedExpressions.find(Input.Expression.Get());
 				if (It != CopiedExpressions.end()) Input.Expression = It->second;
@@ -68,9 +63,9 @@ namespace Durin::MaterialEditor
 		{
 			const auto& Surface = *Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes);
 			if (const auto It = CopiedExpressions.find(Surface.Expression.Get()); It != CopiedExpressions.end())
-				OutPayload.AggregateSurface.Connect(Surface.OutputIndex, It->second);
+				Payload.AggregateSurface.Connect(Surface.OutputIndex, It->second);
 		}
-		return true;
+		return Payload;
 	}
 
 	auto DMaterialGraph::Paste(const FMaterialGraphClipboardPayload& Payload,
@@ -79,8 +74,6 @@ namespace Durin::MaterialEditor
 		if (!CanApplyEditorEdit()) return std::unexpected(RejectCommand("Editor edits are unavailable."));
 		if (!Owner.IsValid()) return std::unexpected(RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner));
 		FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner.Get())};
-		if (Payload.SchemaVersion != CurrentMaterialGraphClipboardSchemaVersion)
-			return std::unexpected(RejectCommand("The material graph clipboard schema version is unsupported."));
 		if (Payload.Nodes.empty() || Payload.Nodes.size() > MaterialProgramMaxNodeCount
 			|| Candidate.Expressions.size() + Payload.Nodes.size() > MaterialProgramMaxNodeCount)
 			return std::unexpected(RejectCommand("Pasting would exceed the material graph node bounds."));
@@ -208,20 +201,15 @@ namespace Durin::MaterialEditor
 		int32 OffsetX, int32 OffsetY, bool bShouldTransact) -> TMaterialGraphResult<std::vector<DMaterialGraphNode*>>
 	{
 		if (!CanApplyEditorEdit()) return std::unexpected(RejectCommand("Editor edits are unavailable."));
-		FMaterialGraphClipboardPayload Payload;
-		std::string Error;
-		if (!CopySelection(NodeIds, Payload, &Error))
-		{
-			const auto Status = Owner.IsValid() ? EMaterialGraphCommandStatus::Rejected : EMaterialGraphCommandStatus::StaleOwner;
-			return std::unexpected(RejectCommand(std::move(Error), {}, Status));
-		}
+		auto Payload = CopySelection(NodeIds);
+		if (!Payload) return std::unexpected(std::move(Payload.error()));
 		const auto* Material = Cast<DMaterial>(Owner.Get());
 		const auto& Presentation = Material ? Material->GetMaterialGraphPresentation().Nodes
 			: Cast<DMaterialFunction>(Owner.Get())->GetFunctionPresentation().Nodes;
 		int32 MinimumX = MaterialGraphPresentationCoordinateLimit;
 		int32 MinimumY = MaterialGraphPresentationCoordinateLimit;
 		std::unordered_set<FGuid> Selected;
-		for (const auto& Entry : Payload.Nodes) Selected.insert(Entry.Expression->Id);
+		for (const auto& Entry : Payload->Nodes) Selected.insert(Entry.Expression->Id);
 		for (const FMaterialGraphNodePresentation& Position : Presentation)
 			if (Selected.contains(Position.NodeId))
 			{
@@ -235,21 +223,18 @@ namespace Durin::MaterialEditor
 			|| AnchorY < -MaterialGraphPresentationCoordinateLimit
 			|| AnchorY > MaterialGraphPresentationCoordinateLimit)
 			return std::unexpected(RejectCommand("Duplicating would place a material graph node outside the supported coordinate range."));
-		return Paste(Payload, static_cast<int32>(AnchorX), static_cast<int32>(AnchorY), bShouldTransact);
+		return Paste(*Payload, static_cast<int32>(AnchorX), static_cast<int32>(AnchorY), bShouldTransact);
 	}
 
 	auto DMaterialGraph::CutSelection(std::span<const FGuid> NodeIds,
 		FMaterialGraphClipboardPayload& OutPayload, bool bShouldTransact) -> FMaterialGraphCommandResult
 	{
 		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
-		std::string Error;
-		if (!CopySelection(NodeIds, OutPayload, &Error))
-		{
-			const auto Status = Owner.IsValid() ? EMaterialGraphCommandStatus::Rejected : EMaterialGraphCommandStatus::StaleOwner;
-			return RejectCommand(std::move(Error), {}, Status);
-		}
-		FMaterialGraphCommandResult Removed = RemoveNodes(NodeIds, bShouldTransact);
-		if (!Removed) OutPayload = {};
+		OutPayload = {};
+		auto Payload = CopySelection(NodeIds);
+		if (!Payload) return std::move(Payload.error());
+		auto Removed = RemoveNodes(NodeIds, bShouldTransact);
+		if (Removed) OutPayload = std::move(*Payload);
 		return Removed;
 	}
 }

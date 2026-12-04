@@ -100,7 +100,7 @@ attribute from the base Surface. Undo restores the recorded objects and links.
 `CanCreateConnection` checks live membership in the same graph, direction,
 type compatibility, occupancy, and cycles. `TryCreateConnection` additionally
 requires explicit replacement for an occupied input. Repeating the same link
-produces no edit, history entry, or error text. `BreakPinLinks` clears one
+returns `NoChange` and leaves history intact. `BreakPinLinks` clears one
 input or all consumers of an output, including retained inactive connections.
 A dynamic Set Material Attributes input uses the same admission rules when
 adding its binding.
@@ -125,8 +125,9 @@ can also refresh the root interface.
 `Rejected`, and `StaleOwner`. Branch on status. `Message` owns the text from
 the rejection boundary, and `Diagnostics` preserves typed validation evidence
 and source locations. `FormatMaterialGraphCommandResult` supplies the display
-text. Connection and movement APIs with boolean results report failure through
-their optional error output.
+text. Connection and disconnection commands return this result directly.
+Use `DidChange()` when a caller needs to refresh after an actual edit. Movement
+commands report failure through their optional error output.
 
 Preparation validates the proposed edit before recording participants and
 publishing. A rejected or no-op candidate leaves authored state, package
@@ -249,7 +250,7 @@ for working-copy dirty state and history.
 
 The canvas drag interaction captures the selected positions, semantic revision,
 and transactor at the start. Drag samples validate detached coordinates for
-drawing. On release the canvas submits the draft once through `MoveNodes()`
+drawing. On release the canvas submits the draft once through `MoveSelection()`
 using the original transaction service. A busy service leaves the draft pending
 for retry. Escape or a changed semantic revision discards the draft. Undo restores the
 recorded positions or the prior displayed placement when a node had no
@@ -265,17 +266,16 @@ presentation labels, relative positions, a weak source-owner identity, and an
 optional copied aggregate Surface binding. Its strong expression roots retain
 referenced textures and functions even if the source asset is unloaded. See the
 [clipboard definition](../../../../Engine/Source/Editor/MaterialEditor/Public/MaterialGraphOperations.h)
-for the schema and the
+for the payload fields and the
 [graph bounds](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialProgramTypes.h)
 for the node limit.
 
-Copy clears the output payload on entry and orders copied expressions by GUID.
-It requires authored positions and omits the material output terminal. A
-failed copy can leave a partial output, so callers use it only on success.
+Copy returns the complete payload or a command error. It orders copied expressions
+by GUID, requires authored positions, and omits the material output terminal.
 Cut copies before removing the selected expressions in one validated command.
 Duplicate uses copy and paste with the requested offset and records one edit.
 
-Paste validates the schema, aggregate graph count, relative placement,
+Paste validates the aggregate graph count, relative placement,
 expression eligibility, and dependencies before publication. It clones the
 clipboard again, assigns fresh node GUIDs, and remaps selected links while
 preserving their output selectors. Paste leaves the payload reusable.
@@ -310,7 +310,8 @@ unselected nodes as occupied space. An invalid selection or a bounded placement
 failure leaves the owner untouched.
 
 `Layout` applies the completed positions as one presentation edit.
-`MoveNodes` can include the material root with selected expressions. A no-op
+`MoveSelection` accepts node addresses and coordinates. A material root address
+resolves against the receiving graph. A no-op
 position command creates no history. Layout preserves expression membership,
 links, labels, and shader identity. Opening or framing a graph uses displayed
 fallback positions where needed. Only explicit presentation edits persist

@@ -38,7 +38,7 @@ namespace Durin::MaterialEditor
 	struct FMaterialFunctionEditorTestAccess
 	{
 		static auto& GetFunctionSession(FAssetEditorToolkit& Toolkit, std::string_view)
-		{ return *static_cast<FMaterialEditor&>(Toolkit).FunctionSession; }
+		{ return *static_cast<FMaterialEditor&>(Toolkit).GetFunctionSession(); }
 	};
 }
 

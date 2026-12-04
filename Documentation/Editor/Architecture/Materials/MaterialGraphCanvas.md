@@ -261,9 +261,9 @@ anchor add a 24-unit offset and select the generated nodes. Node creation and
 clipboard commands use the shared canvas menus and keyboard shortcuts.
 Menu requests and editing keyboard commands do not replace an active drag.
 Resetting an interaction cancels any remaining move or parameter edit session.
-Material and function canvases update their drawing cache from the current graph
-nodes after a [graph notification](MaterialGraphOperations.md#change-observation).
-Position-only notifications preserve node and pin storage in the cache. A direct
+The canvas reads each editor node’s view directly. It caches drawing geometry and
+visible pin ordinals, refreshing them after a [graph notification](MaterialGraphOperations.md#change-observation)
+changes their topology or content. Position edits reuse that storage. A direct
 callee interface edit refreshes call pins. Body and layout edits stay within the
 callee's graph. Interaction cleanup restores positions from the current graph.
 Right-clicking a node or surface input retains its editing context menu. Search ranks exact,

@@ -18,7 +18,7 @@ namespace Durin::MaterialEditor
 	{ return std::make_shared<FMaterialInstanceEditor>(); }
 	DMaterialFunctionAssetEditor::DMaterialFunctionAssetEditor(const FObjectInitializer& Initializer) : Super(Initializer) {}
 	auto DMaterialFunctionAssetEditor::CreateToolkit() -> std::shared_ptr<FAssetEditorToolkit>
-	{ return std::make_shared<FMaterialEditor>(EMaterialEditorMode::Function); }
+	{ return std::make_shared<FMaterialEditor>(std::in_place_type<FMaterialFunctionEditingSession>); }
 	DMaterialParameterCollectionAssetEditor::DMaterialParameterCollectionAssetEditor(const FObjectInitializer& Initializer) : Super(Initializer) {}
 	auto DMaterialParameterCollectionAssetEditor::CreateToolkit() -> std::shared_ptr<FAssetEditorToolkit>
 	{ return std::make_shared<MMaterialParameterCollectionEditor>(); }

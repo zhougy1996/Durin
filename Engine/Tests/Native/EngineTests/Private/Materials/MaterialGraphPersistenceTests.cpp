@@ -159,7 +159,7 @@ TEST(FMaterialGraphPersistenceTests, DisconnectedNormalIgnoresRetainedConstantAc
 		Tests::FTestEditorTransactorOwner History;
 		CheckNormal(true);
 		EXPECT_FALSE(Graph->GetRootNode()->InlineInputNode(Testing::ResolvePin(*Graph->GetRootNode(), Pin)));
-		ASSERT_TRUE(Graph->GetSchema().BreakPinLinks(Testing::ResolvePin(*Graph, Pin)));
+		ASSERT_TRUE(Graph->GetSchema().BreakPinLinks(Testing::ResolvePin(*Graph, Pin)).DidChange());
 		CheckNormal(false);
 		ASSERT_TRUE(History->Undo());
 		CheckNormal(true);
@@ -214,9 +214,9 @@ TEST(FMaterialGraphPersistenceTests, MixedRootAndExpressionMovementReplaysWithPr
 			Scalar = *Created;
 			const auto Initial = Material->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Capture();
 			const auto InitialPosition = Material->GetRootPosition();
-			ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Key, FMaterialProgramLink{Scalar}, true, false));
+			ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Key, FMaterialProgramLink{Scalar}, true, false).DidChange());
 			EXPECT_EQ(Testing::InputView(*Graph, Key)->Link.SourceNodeId, Scalar);
-			ASSERT_TRUE(Graph->GetSchema().BreakPinLinks(Testing::ResolvePin(*Graph, Key), false));
+			ASSERT_TRUE(Graph->GetSchema().BreakPinLinks(Testing::ResolvePin(*Graph, Key), false).DidChange());
 			EXPECT_EQ(*Material->GetNumericInputForProperty(EMaterialProperty::MP_Roughness), Initial);
 			ASSERT_TRUE(SavePackage(Material->GetPackage()));
 			Tests::FTestEditorTransactorOwner History;
@@ -239,7 +239,7 @@ TEST(FMaterialGraphPersistenceTests, MixedRootAndExpressionMovementReplaysWithPr
 				FScopedTransaction Transaction("Edit root and move selection");
 				if (MoveFirst) Move();
 				ASSERT_TRUE(Graph->GetRootNode()->PinDefaultValueChanged(Testing::ResolvePin(*Graph->GetRootNode(), Key), {.Kind = EMaterialInputDefaultKind::Literal, .Literal = {.X = .375f}}));
-				ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Key, FMaterialProgramLink{Scalar}));
+				ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Key, FMaterialProgramLink{Scalar}).DidChange());
 				if (!MoveFirst) Move();
 			}
 			ASSERT_EQ(History->GetQueueLength(), 1u);
@@ -251,7 +251,7 @@ TEST(FMaterialGraphPersistenceTests, MixedRootAndExpressionMovementReplaysWithPr
 			ASSERT_TRUE(History->Redo());
 			ASSERT_TRUE(Testing::InputView(*Graph, Key));
 			EXPECT_EQ(Testing::InputView(*Graph, Key)->Link.SourceNodeId, Scalar);
-			ASSERT_TRUE(Graph->GetSchema().BreakPinLinks(Testing::ResolvePin(*Graph, Key)));
+			ASSERT_TRUE(Graph->GetSchema().BreakPinLinks(Testing::ResolvePin(*Graph, Key)).DidChange());
 			EXPECT_TRUE(Testing::InputView(*Graph, Key)->bUseConstant);
 			EXPECT_FLOAT_EQ(Testing::InputView(*Graph, Key)->InlineDefault.Literal.X, .375f);
 			ASSERT_TRUE(History->Undo());
@@ -308,16 +308,16 @@ TEST(FMaterialGraphPersistenceTests, ObjectTransactionsRefreshCompilationAndLeav
 		EXPECT_EQ(History->GetQueueLength(), 0u);
 		auto* SourceExpression = Graph->FindNode(Id)->GetMaterialExpression();
 		SourceExpression->ClearFlags(EObjectFlags::Transactional);
-		ASSERT_TRUE(Graph->GetSchema().TryCreateConnection(Testing::ResolvePin(*Graph, Input), Testing::ResolvePin(*Graph, Source)));
+		ASSERT_TRUE(Graph->GetSchema().TryCreateConnection(Testing::ResolvePin(*Graph, Input), Testing::ResolvePin(*Graph, Source)).DidChange());
 		EXPECT_FALSE(SourceExpression->HasAnyObjectFlags(EObjectFlags::Transactional));
 		EXPECT_TRUE(Connected());
 		EXPECT_EQ(History->GetQueueLength(), 1u);
 		auto Before = Revision();
 		const bool bConnectedWasDirty = Material->GetPackage()->IsDirty();
-		std::string Error = "previous error";
-		EXPECT_FALSE(Graph->GetSchema().TryCreateConnection(Testing::ResolvePin(*Graph, Input), Testing::ResolvePin(*Graph, Source),
-			false, true, &Error));
-		EXPECT_TRUE(Error.empty());
+		const auto Repeated = Graph->GetSchema().TryCreateConnection(Testing::ResolvePin(*Graph, Input), Testing::ResolvePin(*Graph, Source),
+			false, true);
+		EXPECT_EQ(Repeated.Status, EMaterialGraphCommandStatus::NoChange);
+		EXPECT_TRUE(Repeated.Message.empty());
 		EXPECT_EQ(Material->GetPackage()->IsDirty(), bConnectedWasDirty);
 		EXPECT_EQ(Revision(), Before);
 		EXPECT_EQ(History->GetQueueLength(), 1u);
@@ -390,7 +390,7 @@ TEST(FMaterialGraphPersistenceTests, SchemaConnectionsReplayAndReopenForMaterial
 			EXPECT_FALSE(Schema.TryCreateConnection(Testing::ResolvePin(*OtherGraph, Output), Testing::ResolvePin(*Graph, Input)));
 			EXPECT_FALSE(Asset->GetPackage()->IsDirty());
 			ASSERT_TRUE(Schema.CanCreateConnection(Testing::ResolvePin(*Graph, Output), Testing::ResolvePin(*Graph, Input)).Allows(false));
-			ASSERT_TRUE(Schema.TryCreateConnection(Testing::ResolvePin(*Graph, Output), Testing::ResolvePin(*Graph, Input)));
+			ASSERT_TRUE(Schema.TryCreateConnection(Testing::ResolvePin(*Graph, Output), Testing::ResolvePin(*Graph, Input)).DidChange());
 			EXPECT_EQ(Testing::InputView(*Graph, Input)->Link, Link);
 			CheckSource(*Asset, true);
 			const bool bWasDirty = Asset->GetPackage()->IsDirty();
@@ -406,7 +406,7 @@ TEST(FMaterialGraphPersistenceTests, SchemaConnectionsReplayAndReopenForMaterial
 			ASSERT_TRUE(History->Redo());
 			EXPECT_EQ(Testing::InputView(*Graph, Input)->Link, Link);
 			CheckSource(*Asset, true);
-			ASSERT_TRUE(Schema.TryCreateConnection(Testing::ResolvePin(*Graph, Replacement), Testing::ResolvePin(*Graph, Input), true));
+			ASSERT_TRUE(Schema.TryCreateConnection(Testing::ResolvePin(*Graph, Replacement), Testing::ResolvePin(*Graph, Input), true).DidChange());
 			const auto CheckReplacement = [&] {
 				const auto* Source = Testing::ResolvePin(*Graph, Replacement);
 				const auto* Sink = Testing::ResolvePin(*Graph, Input);
@@ -420,15 +420,13 @@ TEST(FMaterialGraphPersistenceTests, SchemaConnectionsReplayAndReopenForMaterial
 			CheckSource(*Asset, true);
 			ASSERT_TRUE(History->Redo());
 			CheckReplacement();
-			ASSERT_TRUE(Schema.BreakPinLinks(Testing::ResolvePin(*Graph, Replacement)));
+			ASSERT_TRUE(Schema.BreakPinLinks(Testing::ResolvePin(*Graph, Replacement)).DidChange());
 			const bool bDisconnectedWasDirty = Asset->GetPackage()->IsDirty();
-			std::string Error;
-			EXPECT_FALSE(Schema.BreakPinLinks(nullptr, true, &Error));
-			EXPECT_FALSE(Error.empty());
-			EXPECT_FALSE(Schema.BreakPinLinks(Testing::ResolvePin(*Graph, Replacement), true, &Error));
-			EXPECT_TRUE(Error.empty());
-			EXPECT_FALSE(Schema.BreakPinLinks(Testing::ResolvePin(*Graph, Input), true, &Error));
-			EXPECT_TRUE(Error.empty());
+			const auto Invalid = Schema.BreakPinLinks(nullptr, true);
+			EXPECT_EQ(Invalid.Status, EMaterialGraphCommandStatus::Rejected);
+			EXPECT_FALSE(Invalid.Message.empty());
+			EXPECT_EQ(Schema.BreakPinLinks(Testing::ResolvePin(*Graph, Replacement), true).Status, EMaterialGraphCommandStatus::NoChange);
+			EXPECT_EQ(Schema.BreakPinLinks(Testing::ResolvePin(*Graph, Input), true).Status, EMaterialGraphCommandStatus::NoChange);
 			EXPECT_EQ(Asset->GetPackage()->IsDirty(), bDisconnectedWasDirty);
 			CheckSource(*Asset, false);
 			ASSERT_TRUE(History->Undo());
@@ -685,7 +683,7 @@ TEST(FMaterialGraphPersistenceTests, SecondFunctionOutputRetainsItsIndexAcrossHi
 		TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 		const auto Pin = EMaterialProperty::MP_Roughness;
 		const auto Source = FMaterialProgramLink{Call.value(), 0, Port.Id};
-		ASSERT_TRUE(Graph->GetSchema().TryCreateConnection(Testing::ResolvePin(*Graph, Source), Testing::ResolvePin(*Graph, Pin)));
+		ASSERT_TRUE(Graph->GetSchema().TryCreateConnection(Testing::ResolvePin(*Graph, Source), Testing::ResolvePin(*Graph, Pin)).DidChange());
 		Check(*Material);
 		ASSERT_TRUE(History->Undo());
 		EXPECT_FALSE(Material->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Connection.IsConnected());
@@ -806,7 +804,7 @@ TEST(FMaterialGraphPersistenceTests, ShippedMaterialAndFunctionRetainAuthoredGra
 			ASSERT_FALSE(Graph->GetNodes().empty());
 			MovedNode = Graph->FindNode(Asset->GetExpressionCollection().Expressions.front()->Id)->GetView().Presentation;
 			MovedNode->X += 24;
-			ASSERT_TRUE(Graph->MoveNodes(std::span(&*MovedNode, 1), false));
+			ASSERT_TRUE(Graph->MoveSelection(std::array{FMaterialGraphNodePosition{MovedNode->NodeId, MovedNode->X, MovedNode->Y}}, false));
 			auto Layout = ReadLayout(*Asset);
 			const auto Position = std::ranges::find(Layout, MovedNode->NodeId, &FMaterialGraphNodePresentation::NodeId);
 			ASSERT_NE(Position, Layout.end());
@@ -1076,7 +1074,7 @@ TEST(FMaterialGraphPersistenceTests, PostProcessCompilesStoredRootModeAcrossDoma
 		ASSERT_TRUE(Color.bExpression);
 		EXPECT_EQ(IR.Nodes.at(Color.ExpressionIndex).GetLiteral(), (FMaterialProgramLiteral{.75f, .5f, .25f}));
 		Tests::FTestEditorTransactorOwner History;
-		ASSERT_TRUE(Graph->GetSchema().BreakPinLinks(Testing::ResolvePin(*Graph, PackedPin)));
+		ASSERT_TRUE(Graph->GetSchema().BreakPinLinks(Testing::ResolvePin(*Graph, PackedPin)).DidChange());
 		const auto Open = SnapshotMaterialCompilerInput(*Material, Environment);
 		ASSERT_TRUE(Open);
 		EXPECT_TRUE(Open.Snapshot->FunctionOwners.empty());

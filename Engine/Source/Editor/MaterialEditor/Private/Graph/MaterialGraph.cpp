@@ -312,11 +312,6 @@ namespace Durin::MaterialEditor
 			return {R::Make, {}};
 		}
 
-		auto ConnectionCommitChanged(const FMaterialGraphCommandResult& Result, std::string* OutError) -> bool
-		{
-			if (OutError) *OutError = FormatMaterialGraphCommandResult(Result);
-			return Result.GetStatus() == EMaterialGraphCommandStatus::Succeeded;
-		}
 	}
 
 	auto FMaterialGraphSchema::CanCreateConnection(const FMaterialGraphPin* A, const FMaterialGraphPin* B) const -> FMaterialGraphConnectionResponse
@@ -333,25 +328,20 @@ namespace Durin::MaterialEditor
 	}
 
 	auto FMaterialGraphSchema::TryCreateConnection(const FMaterialGraphPin* A, const FMaterialGraphPin* B,
-		bool Replace, bool bShouldTransact, std::string* OutError) const -> bool
+		bool Replace, bool bShouldTransact) const -> FMaterialGraphCommandResult
 	{
-		if (OutError) OutError->clear();
 		const auto Response = CanCreateConnection(A, B);
-		if (!Response.Allows(Replace))
-		{
-			if (OutError) *OutError = Response.Reason;
-			return false;
-		}
+		if (!Response.Allows(Replace)) return GraphEditInternals::RejectCommand(std::string(Response.Reason));
 		const auto* Input = A->Direction == EMaterialGraphPinDirection::Input ? A : B;
-		return PinGraph(Input)->LinkMaterialExpressionsFromGraph(*Input, Input == A ? B : A, Replace, bShouldTransact, OutError);
+		return PinGraph(Input)->LinkMaterialExpressionsFromGraph(*Input, Input == A ? B : A, Replace, bShouldTransact);
 	}
 
-	auto FMaterialGraphSchema::BreakPinLinks(const FMaterialGraphPin* Pin, bool bShouldTransact, std::string* OutError) const -> bool
+	auto FMaterialGraphSchema::BreakPinLinks(const FMaterialGraphPin* Pin, bool bShouldTransact) const -> FMaterialGraphCommandResult
 	{
 		auto* Graph = PinGraph(Pin);
-		if (!Graph) return GraphEditInternals::FailWithError(OutError, "The pin is unavailable.");
-		if (Pin->Direction == EMaterialGraphPinDirection::Output) return Graph->BreakOutputLinks(*Pin, bShouldTransact, OutError);
-		return Graph->LinkMaterialExpressionsFromGraph(*Pin, nullptr, true, bShouldTransact, OutError);
+		if (!Graph) return GraphEditInternals::RejectCommand("The pin is unavailable.");
+		if (Pin->Direction == EMaterialGraphPinDirection::Output) return Graph->BreakOutputLinks(*Pin, bShouldTransact);
+		return Graph->LinkMaterialExpressionsFromGraph(*Pin, nullptr, true, bShouldTransact);
 	}
 
 	auto DMaterialGraphNode::CanSetAttributeInput(EMaterialProperty Property, const FMaterialGraphPin* Output) const -> FMaterialGraphConnectionResponse
@@ -369,34 +359,34 @@ namespace Durin::MaterialEditor
 	}
 
 	auto DMaterialGraphNode::SetAttributeInput(EMaterialProperty Property, const FMaterialGraphPin& Output,
-		bool bShouldTransact, std::string* OutError) -> bool
+		bool bShouldTransact) -> FMaterialGraphCommandResult
 	{
 		using namespace GraphEditInternals;
 		const auto Response = CanSetAttributeInput(Property, &Output);
-		if (!Response.Allows(true)) return FailWithError(OutError, Response.Reason);
+		if (!Response.Allows(true)) return RejectCommand(std::string(Response.Reason));
 		auto* Graph = Cast<DMaterialGraph>(GetOuter());
 		if (const auto* Input = FindInputPin(static_cast<uint32>(Property) + 1))
-			return Graph->GetSchema().TryCreateConnection(&Output, Input, true, bShouldTransact, OutError);
+			return Graph->GetSchema().TryCreateConnection(&Output, Input, true, bShouldTransact);
 
-		if (!CanApplyEditorEdit()) return FailWithError(OutError, "Editor edits are unavailable.");
+		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
 		auto* Target = Cast<DMaterialExpressionSetMaterialAttributes>(GetMaterialExpression());
 		auto* Source = Output.GetOwningNode();
 		const auto& Pin = Source->GetView().Outputs[Output.DisplayIndex];
 		auto& Owner = *Target->GetOuter();
 		FProposedCallOutputs Outputs;
 		const auto Link = ResolveGraphOutput(Source->GetMaterialExpression(), Pin.OutputIndex, Pin.PortId, Outputs);
-		if (Link.OutputIndex < 0) return FailWithError(OutError, "The source output is unavailable.");
+		if (Link.OutputIndex < 0) return RejectCommand("The source output is unavailable.");
 		auto Bindings = Target->Attributes;
 		Bindings.emplace_back(Property, Link);
 		const FMaterialExpressionCollection Collection{FMaterialExpressionEditing::GetExpressions(Owner)};
 		if (auto Valid = ValidateStructuralEdit(Owner, Collection, nullptr, {}); !Valid)
-			return ConnectionCommitChanged(Valid, OutError);
+			return Valid;
 		std::vector<DObject*> Objects{Target};
 		CollectCallOutputEdits(Outputs, Objects);
-		return ConnectionCommitChanged(RecordGraphEdit(Owner, bShouldTransact, "Set Material Attribute Input", Objects, [&] {
+		return RecordGraphEdit(Owner, bShouldTransact, "Set Material Attribute Input", Objects, [&] {
 			WriteCallOutputs(Outputs);
 			Target->Attributes.swap(Bindings);
-		}), OutError);
+		});
 	}
 
 	auto DMaterialGraphNode::ClearAttributeInput(EMaterialProperty Property, bool bShouldTransact) -> FMaterialGraphCommandResult
@@ -413,12 +403,12 @@ namespace Durin::MaterialEditor
 			std::array<DMaterialExpression*, 1>{Target}, [&] { Target->Attributes.erase(It); });
 	}
 
-	auto DMaterialGraph::BreakOutputLinks(const FMaterialGraphPin& Output, bool bShouldTransact, std::string* OutError) -> bool
+	auto DMaterialGraph::BreakOutputLinks(const FMaterialGraphPin& Output, bool bShouldTransact) -> FMaterialGraphCommandResult
 	{
-		if (OutError) OutError->clear();
 		using namespace GraphEditInternals;
 		auto* Owner = GetMaterialOrFunction();
-		if (!CanApplyEditorEdit()) return FailWithError(OutError, "Editor edits are unavailable.");
+		if (!Owner) return RejectCommand("The graph owner is unavailable.", {}, EMaterialGraphCommandStatus::StaleOwner);
+		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
 		auto* Upstream = Output.GetOwningNode()->GetMaterialExpression();
 		struct FConsumer
 		{
@@ -460,10 +450,10 @@ namespace Durin::MaterialEditor
 				FProposedLinks Links;
 				for (const auto& Consumer : Consumers) Links.emplace(Consumer.Input, FMaterialExpressionInput{});
 				auto Candidate = Material->GetExpressionCollection();
-				return ConnectionCommitChanged(CommitGraphEdit(*Material, bShouldTransact, "Break Output Pin Links", Candidate, &Root, std::move(Links)), OutError);
+				return CommitGraphEdit(*Material, bShouldTransact, "Break Output Pin Links", Candidate, &Root, std::move(Links));
 			}
 		}
-		if (Consumers.empty()) return false;
+		if (Consumers.empty()) return {.Status = EMaterialGraphCommandStatus::NoChange};
 		std::vector<DMaterialExpression*> Objects;
 		FProposedLinks Links;
 		for (const auto& Consumer : Consumers)
@@ -471,9 +461,8 @@ namespace Durin::MaterialEditor
 			if (!std::ranges::contains(Objects, Consumer.Expression)) Objects.push_back(Consumer.Expression);
 			Links.emplace(Consumer.Input, FMaterialExpressionInput{});
 		}
-		const auto Result = EditExpressionInputs(*Owner, bShouldTransact, "Break Output Pin Links", std::move(Objects),
+		return EditExpressionInputs(*Owner, bShouldTransact, "Break Output Pin Links", std::move(Objects),
 			[&] { for (const auto& Consumer : Consumers) *Consumer.Input = {}; }, Links);
-		return ConnectionCommitChanged(Result, OutError);
 	}
 
 	auto DMaterialGraphNode::GetMaterialExpression() const -> DMaterialExpression*
@@ -554,87 +543,87 @@ namespace Durin::MaterialEditor
 		}
 
 		auto WriteRootInput(DMaterial* Material, EMaterialProperty Property, DMaterialExpression* Source, int32 Index, FGuid Port,
-			bool Replace, bool bShouldTransact, std::string* Error) -> bool
+			bool Replace, bool bShouldTransact) -> FMaterialGraphCommandResult
 		{
-			if (!CanApplyEditorEdit()) return FailWithError(Error, "Editor edits are unavailable.");
-			if (!Material) return FailWithError(Error, "Invalid material root address.");
+			if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
+			if (!Material) return RejectCommand("The material is unavailable.", {}, EMaterialGraphCommandStatus::StaleOwner);
 			auto Root = Material->CaptureRootInputs();
 			auto* Input = Root.GetExpressionInputForProperty(Property);
-			if (!Input) return FailWithError(Error, "The material attribute pin is invalid.");
+			if (!Input) return RejectCommand("The material attribute pin is invalid.");
 			FProposedCallOutputs Outputs;
 			const auto Next = ResolveGraphOutput(Source, Port.IsValid() ? 0 : Index, Port, Outputs);
-			if (Next.OutputIndex < 0) return FailWithError(Error, "The source output no longer exists.");
-			if (!FMaterialGraphSchema::CanReplaceConnection(*Input, Next, Replace)) return FailWithError(Error, "The graph input is already connected.");
+			if (Next.OutputIndex < 0) return RejectCommand("The source output no longer exists.");
+			if (!FMaterialGraphSchema::CanReplaceConnection(*Input, Next, Replace)) return RejectCommand("The graph input is already connected.");
 			const bool bRootChanged = *Input != Next;
 			*Input = Next;
 			if (auto Valid = ValidateProposedGraph(*Material, Material->GetExpressionCollection(), {}, &Root, nullptr); !Valid)
-				return ConnectionCommitChanged(Valid, Error);
+				return Valid;
 			std::vector<DObject*> Objects;
 			if (bRootChanged) Objects.push_back(Material->GetEditorOnlyData());
 			CollectCallOutputEdits(Outputs, Objects);
-			if (Objects.empty()) return ConnectionCommitChanged({.Status = EMaterialGraphCommandStatus::NoChange}, Error);
-			return ConnectionCommitChanged(RecordGraphEdit(*Material, bShouldTransact, "Connect Material Input", Objects, [&] {
+			if (Objects.empty()) return {.Status = EMaterialGraphCommandStatus::NoChange};
+			return RecordGraphEdit(*Material, bShouldTransact, "Connect Material Input", Objects, [&] {
 				WriteCallOutputs(Outputs);
 				if (bRootChanged) require(FMaterialExpressionEditing::SetRootInputs(*Material, std::move(Root)));
-			}), Error);
+			});
 		}
 
 		auto WriteInput(DObject* Owner, DMaterialExpression& Node, FExpressionInputKey Key,
-			DMaterialExpression* Upstream, int32 SourceIndex, FGuid UnboundPort, bool bReplaceExisting, bool bShouldTransact, std::string* OutError) -> bool
+			DMaterialExpression* Upstream, int32 SourceIndex, FGuid UnboundPort, bool bReplaceExisting, bool bShouldTransact) -> FMaterialGraphCommandResult
 		{
-			if (OutError) OutError->clear();
-			if (!CanApplyEditorEdit()) return FailWithError(OutError, "Editor edits are unavailable.");
-			if (!Owner) return GraphEditInternals::FailWithError(OutError, "The material graph owner is no longer available.");
+			if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
+			if (!Owner) return GraphEditInternals::RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner);
 			FMaterialExpressionInput* Target = nullptr;
 			auto* Call = Cast<DMaterialExpressionFunctionCall>(&Node);
 			const FMaterialFunctionPort* Port = nullptr;
 			if (const auto* PortId = std::get_if<FGuid>(&Key))
 			{
-				if (!Call || !PortId->IsValid()) return GraphEditInternals::FailWithError(OutError, "The function call is unavailable.");
+				if (!Call || !PortId->IsValid()) return GraphEditInternals::RejectCommand("The function call is unavailable.");
 				const auto Info = Call->FindInputInfo(*PortId);
 				Port = Info.FunctionPort;
-				if (!Port) return GraphEditInternals::FailWithError(OutError, "The function input port no longer exists.");
+				if (!Port) return GraphEditInternals::RejectCommand("The function input port no longer exists.");
 				const auto Binding = Info.StoredIndex.value_or(-1);
 				if (Binding >= 0) Target = &Call->FunctionInputs[Binding].Input;
 			}
 			else
 			{
-				if (Call) return GraphEditInternals::FailWithError(OutError, "The input pin key is invalid.");
+				if (Call) return GraphEditInternals::RejectCommand("The input pin key is invalid.");
 				const uint32 Index = std::get<uint32>(Key);
 				if (std::in_range<int32>(Index)) Target = Node.GetInput(static_cast<int32>(Index));
-				if (!Target) return GraphEditInternals::FailWithError(OutError, "The graph input no longer exists.");
+				if (!Target) return GraphEditInternals::RejectCommand("The graph input no longer exists.");
 			}
 			FProposedCallOutputs Outputs;
 			const auto Connection = ResolveGraphOutput(Upstream, SourceIndex, UnboundPort, Outputs);
 			if (Connection.OutputIndex < 0)
-				return FailWithError(OutError, "The source output no longer exists.");
+				return RejectCommand("The source output no longer exists.");
 			const auto Previous = Target ? *Target : FMaterialExpressionInput{};
 			if (!FMaterialGraphSchema::CanReplaceConnection(Previous, Connection, bReplaceExisting))
-				return GraphEditInternals::FailWithError(OutError, "The graph input is already connected.");
-			if (Previous == Connection) return false;
+				return GraphEditInternals::RejectCommand("The graph input is already connected.");
+			if (Previous == Connection) return {.Status = EMaterialGraphCommandStatus::NoChange};
 			if (Target)
-				return ConnectionCommitChanged(EditExpressionInputs(*Owner, bShouldTransact, "Connect Graph Input", {&Node},
-					[&] { *Target = Connection; }, {{Target, Connection}}, std::move(Outputs)), OutError);
+				return EditExpressionInputs(*Owner, bShouldTransact, "Connect Graph Input", {&Node},
+					[&] { *Target = Connection; }, {{Target, Connection}}, std::move(Outputs));
 
 			const auto& Members = FMaterialExpressionEditing::GetExpressions(*Owner);
 			if (Upstream && !std::ranges::contains(Members, Upstream, [](const auto& Member) { return Member.Get(); }))
-				return FailWithError(OutError, "The source expression is unavailable.");
-			if (auto Valid = ValidateGraphEdit(*Owner); !Valid) return ConnectionCommitChanged(Valid, OutError);
+				return RejectCommand("The source expression is unavailable.");
+			if (auto Valid = ValidateGraphEdit(*Owner); !Valid) return Valid;
 			auto Bindings = Call->FunctionInputs;
 			Bindings.push_back({Port->Id, Port->Type, Connection});
 			std::vector<DObject*> Objects{Call};
 			CollectCallOutputEdits(Outputs, Objects);
-			return ConnectionCommitChanged(RecordGraphEdit(*Owner, bShouldTransact, "Connect Graph Input", Objects, [&] {
+			return RecordGraphEdit(*Owner, bShouldTransact, "Connect Graph Input", Objects, [&] {
 				WriteCallOutputs(Outputs);
 				Call->FunctionInputs.swap(Bindings);
-			}), OutError);
+			});
 		}
 
 	}
 
 	auto DMaterialGraph::LinkMaterialExpressionsFromGraph(const FMaterialGraphPin& Input, const FMaterialGraphPin* Output,
-		bool Replace, bool bShouldTransact, std::string* OutError) -> bool
+		bool Replace, bool bShouldTransact) -> FMaterialGraphCommandResult
 	{
+		if (!GetMaterialOrFunction()) return GraphEditInternals::RejectCommand("The graph owner is unavailable.", {}, EMaterialGraphCommandStatus::StaleOwner);
 		auto* Node = Input.GetOwningNode();
 		const auto& Target = Node->GetView().Inputs[Input.DisplayIndex];
 		auto* Expression = Node->GetMaterialExpression();
@@ -642,36 +631,37 @@ namespace Durin::MaterialEditor
 		{
 			const auto* Source = Output ? Output->GetOwningNode() : nullptr;
 			return WriteRootInput(Cast<DMaterial>(GetMaterialOrFunction()), *Target.MaterialProperty, Source ? Source->GetMaterialExpression() : nullptr,
-				Output ? Output->SourceIndex : 0, Output ? Source->GetView().Outputs[Output->DisplayIndex].PortId : FGuid{}, Replace, bShouldTransact, OutError);
+				Output ? Output->SourceIndex : 0, Output ? Source->GetView().Outputs[Output->DisplayIndex].PortId : FGuid{}, Replace, bShouldTransact);
 		}
-		if (!Expression) return GraphEditInternals::FailWithError(OutError, "The graph input is unavailable.");
-		if (!Output) return WriteInput(GetMaterialOrFunction(), *Expression, GraphEditInternals::GetExpressionInputKey(Target), nullptr, 0, {}, Replace, bShouldTransact, OutError);
+		if (!Expression) return GraphEditInternals::RejectCommand("The graph input is unavailable.");
+		if (!Output) return WriteInput(GetMaterialOrFunction(), *Expression, GraphEditInternals::GetExpressionInputKey(Target), nullptr, 0, {}, Replace, bShouldTransact);
 		auto* Source = Output->GetOwningNode();
 		auto* Upstream = Source->GetMaterialExpression();
-		if (!Upstream) return GraphEditInternals::FailWithError(OutError, "The source output no longer exists.");
+		if (!Upstream) return GraphEditInternals::RejectCommand("The source output no longer exists.");
 		const auto PortId = Source->GetView().Outputs[Output->DisplayIndex].PortId;
 		const auto Index = Output->SourceIndex;
 		const auto Pin = GraphEditInternals::FindExpressionOutputPin(*Upstream, Index, PortId);
 		if (!Pin || Pin->Output.PortId != PortId || Pin->SourceIndex != Index)
-			return GraphEditInternals::FailWithError(OutError, "The source output no longer exists or its binding has changed.");
-		return WriteInput(GetMaterialOrFunction(), *Expression, GraphEditInternals::GetExpressionInputKey(Target), Upstream, Index, Index < 0 ? PortId : FGuid{}, Replace, bShouldTransact, OutError);
+			return GraphEditInternals::RejectCommand("The source output no longer exists or its binding has changed.");
+		return WriteInput(GetMaterialOrFunction(), *Expression, GraphEditInternals::GetExpressionInputKey(Target), Upstream, Index, Index < 0 ? PortId : FGuid{}, Replace, bShouldTransact);
 	}
 
 	// Low-level repair writes may address input slots without a projected graph pin.
 	auto GraphEditInternals::WriteExpressionConnection(DObject* Owner, DMaterialExpression* Target, FExpressionInputKey Key,
-		FMaterialExpressionInput Source, bool Replace, bool bShouldTransact, std::string* OutError, FGuid SourcePort) -> bool
+		FMaterialExpressionInput Source, bool Replace, bool bShouldTransact, FGuid SourcePort) -> FMaterialGraphCommandResult
 	{
-		if (!Owner || !Target) return FailWithError(OutError, "The graph input no longer exists.");
+		if (!Owner) return RejectCommand("The graph owner is unavailable.", {}, EMaterialGraphCommandStatus::StaleOwner);
+		if (!Target) return RejectCommand("The graph input no longer exists.");
 		const auto& Members = FMaterialExpressionEditing::GetExpressions(*Owner);
 		if (!std::ranges::contains(Members, Target, [](const auto& Member) { return Member.Get(); }))
-			return FailWithError(OutError, "The graph input no longer exists.");
+			return RejectCommand("The graph input no longer exists.");
 		auto* Upstream = Source.Expression.Get();
 		if (SourcePort.IsValid())
 		{
 			if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Upstream))
 			{
 				const auto Pin = FindExpressionOutputPin(*Call, -1, SourcePort);
-				if (!Pin) return FailWithError(OutError, "The source output no longer exists.");
+				if (!Pin) return RejectCommand("The source output no longer exists.");
 				Source.OutputIndex = Pin->SourceIndex;
 			}
 			else Source = FMaterialExpressionInput(Upstream, 0, SourcePort);
@@ -679,22 +669,22 @@ namespace Durin::MaterialEditor
 		const auto Unbound = Cast<DMaterialExpressionFunctionCall>(Upstream) && Source.OutputIndex < 0 ? SourcePort : FGuid{};
 		if (Unbound.IsValid() ? !std::ranges::contains(Members, Upstream, [](const auto& Member) { return Member.Get(); })
 			: !IsSourceAvailable(Members, Source))
-			return FailWithError(OutError, "The source output no longer exists.");
-		return WriteInput(Owner, *Target, Key, Upstream, Source.OutputIndex, Unbound, Replace, bShouldTransact, OutError);
+			return RejectCommand("The source output no longer exists.");
+		return WriteInput(Owner, *Target, Key, Upstream, Source.OutputIndex, Unbound, Replace, bShouldTransact);
 	}
 
 	auto GraphEditInternals::WriteRootConnection(DMaterial* Material, EMaterialProperty Property,
-		FMaterialExpressionInput Source, bool Replace, bool bShouldTransact, std::string* OutError, FGuid SourcePort) -> bool
+		FMaterialExpressionInput Source, bool Replace, bool bShouldTransact, FGuid SourcePort) -> FMaterialGraphCommandResult
 	{
-		if (!Material) return FailWithError(OutError, "The material is unavailable.");
+		if (!Material) return RejectCommand("The material is unavailable.", {}, EMaterialGraphCommandStatus::StaleOwner);
 		const auto& Members = FMaterialExpressionEditing::GetExpressions(*Material);
 		if (SourcePort.IsValid())
 		{
 			if (!std::ranges::contains(Members, Source.Expression.Get(), [](const auto& Member) { return Member.Get(); }))
-				return FailWithError(OutError, "The source output no longer exists.");
+				return RejectCommand("The source output no longer exists.");
 		}
-		else if (!IsSourceAvailable(Members, Source)) return FailWithError(OutError, "The source output no longer exists.");
-		return WriteRootInput(Material, Property, Source.Expression.Get(), Source.OutputIndex, SourcePort, Replace, bShouldTransact, OutError);
+		else if (!IsSourceAvailable(Members, Source)) return RejectCommand("The source output no longer exists.");
+		return WriteRootInput(Material, Property, Source.Expression.Get(), Source.OutputIndex, SourcePort, Replace, bShouldTransact);
 	}
 
 	auto DMaterialGraph::FindOutputGraphPin(const FMaterialProgramLink& Link) const -> const FMaterialGraphPin*

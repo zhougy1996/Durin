@@ -32,21 +32,6 @@ namespace Durin::MaterialEditor
 	FMaterialFunctionEditingSession::~FMaterialFunctionEditingSession() = default;
 
 
-	auto FMaterialEditor::SaveFunctionViewport() -> void
-	{
-		if (const auto* Source = FunctionSession ? FunctionSession->GetSource() : nullptr)
-		{
-			const auto [Zoom, Pan] = FunctionSession->Canvas->GetViewport();
-			ProfileSettings->SetViewport(Source->GetObjectPath(), {.Zoom = Zoom, .Pan = Pan});
-		}
-		ProfileSettings->Save();
-	}
-
-	auto FMaterialEditor::ReleaseFunctionSession() -> void
-	{
-		if (auto Session = std::exchange(FunctionSession, {})) Session->Preview.Retire();
-	}
-
 	auto FMaterialEditor::RegisterUndo() -> void
 	{
 		if (UndoHandle.IsValid() || !EditorSession.GetEditor()) return;
@@ -77,26 +62,20 @@ namespace Durin::MaterialEditor
 		const auto Index = Transactions->FindTransactionIndex(Context.TransactionId);
 		if (Index == INDEX_NONE) return;
 		const auto* Entry = Transactions->GetTransaction(Index);
-		const auto Function = FunctionSession;
-		const auto Material = EditingSession;
-		auto* Working = Function ? static_cast<DObject*>(Function->Function())
-			: Material ? Material->GetWorkingMaterial() : nullptr;
+		const auto* Working = GetWorkingObject();
 		if (!Working || !Entry || !std::ranges::contains(Entry->GetAffectedPackages(), Working->GetPackage())) return;
 
-		const auto& Graph = Function ? Function->Graph : Material->Graph;
-		if (Graph) Graph->LinkGraphNodesFromMaterial();
+		std::visit([](auto Draft) {
+			if (Draft->Graph) Draft->Graph->LinkGraphNodesFromMaterial();
+		}, ActiveSession);
 	}
 
 	auto FMaterialEditor::ResetFunctionSession(DMaterialFunction& Source) -> bool
 	{
-		const auto Previous = FunctionSession;
+		const auto Previous = GetFunctionSession();
 		if (Previous && Previous->IsPublishing()) { SetError("Function publication is in progress."); return false; }
-		if (!RequestDeactivate() || FunctionSession != Previous) return false;
-		if (Previous)
-		{
-			const auto [Zoom, Pan] = Previous->Canvas->GetViewport();
-			ProfileSettings->SetViewport(Source.GetObjectPath(), {.Zoom = Zoom, .Pan = Pan});
-		}
+		if (!RequestDeactivate() || GetFunctionSession() != Previous || IsClosed()) return false;
+		CaptureCanvasViewport();
 		auto Session = std::make_shared<FMaterialFunctionEditingSession>();
 		std::string Error;
 		if (!Session->Initialize(Source, Error))
@@ -113,15 +92,16 @@ namespace Durin::MaterialEditor
 			SetError(std::move(Initialized.error()));
 			return false;
 		}
-		if (FunctionSession != Previous || IsClosed()) return false;
-		ReleaseFunctionSession();
-		FunctionSession = std::move(Session);
+		if (GetFunctionSession() != Previous || IsClosed()) return false;
+		ReleaseActiveSession();
+		if (IsClosed() || GetFunctionSession()) return false;
+		std::get<FFunctionSessionPtr>(ActiveSession) = std::move(Session);
 		return true;
 	}
 
 	auto FMaterialEditor::CancelFunctionInteractions() -> bool
 	{
-		const auto Session = FunctionSession;
+		const auto Session = GetFunctionSession();
 		return !Session || (!Session->IsPublishing() && Session->Canvas->CancelInteraction());
 	}
 
@@ -135,7 +115,8 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::NavigateToNode(const FGuid& NodeId) -> bool
 	{
-		const auto Session = FunctionSession;
+		if (!IsFunctionEditor()) return false;
+		const auto Session = GetFunctionSession();
 		if (!IsEditorOpen() || !Session || !Session->Function()) return false;
 		const auto& Nodes = Session->Function()->GetExpressionCollection().Expressions;
 		return std::ranges::any_of(Nodes, [&](const auto& Node) { return Node->Id == NodeId; })
@@ -145,7 +126,7 @@ namespace Durin::MaterialEditor
 	auto FMaterialEditor::DrawFunction(bool bActive) -> bool
 	{
 		if (!bActive) RequestDeactivate();
-		const auto Session = FunctionSession;
+		const auto Session = GetFunctionSession();
 		if (!Session) return false;
 		if (!IsValid(Session->GetSource()))
 		{
@@ -154,7 +135,7 @@ namespace Durin::MaterialEditor
 		}
 		return DrawAssetTabs("MaterialFunctionEditor",
 			[&](DObject& Source) {
-				if (FunctionSession == Session && Session->Function()) DrawMaterialFunctionView(Source.GetObjectPath(), *Session);
+				if (GetFunctionSession() == Session && Session->Function()) DrawMaterialFunctionView(Source.GetObjectPath(), *Session);
 			},
 			[&](DObject&, bool Visible) {
 				if (!Visible)
@@ -218,7 +199,7 @@ namespace Durin::MaterialEditor
 	{
 		auto& Function = *Session.Function();
 		auto& Preview = Session.Preview;
-		const auto IsCurrent = [&] { return IsEditorOpen() && FunctionSession.get() == &Session; };
+		const auto IsCurrent = [&] { return IsEditorOpen() && GetFunctionSession().get() == &Session; };
 		if (!EditorSession.GetEditor()) { ImGui::TextDisabled("Editor transactions are unavailable."); return; }
 		if (ImGui::Button("Apply")) ApplyWorkingCopy();
 		if (!IsCurrent()) return;

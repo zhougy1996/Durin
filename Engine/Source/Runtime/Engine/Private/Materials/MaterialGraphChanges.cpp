@@ -111,6 +111,14 @@ namespace Durin
 			}
 			return State;
 		}
+		auto MarkLayoutNodeDifference(FMaterialGraphChangeSet& Result, FGuid Id,
+			const FMaterialGraphNodePresentation* Before, const FMaterialGraphNodePresentation* After) -> void
+		{
+			if (Before && After && *Before == *After) return;
+			const std::string_view OldName = Before ? std::string_view(Before->DisplayName) : std::string_view{};
+			const std::string_view NewName = After ? std::string_view(After->DisplayName) : std::string_view{};
+			Result.MarkNode(Id, OldName == NewName ? N::Position : N::Position | N::Content);
+		}
 		auto DifferenceLayout(const FMaterialGraphLayoutSnapshot& Before,
 			const FMaterialGraphLayoutSnapshot& After) -> FMaterialGraphChangeSet
 		{
@@ -121,16 +129,40 @@ namespace Durin
 			for (const auto& Position : After.Presentation.Nodes)
 			{
 				const auto It = Positions.find(Position.NodeId);
-				if (It == Positions.end() || It->second != Position)
-				{
-					Result.MarkNode(Position.NodeId, N::Position);
-					if (It == Positions.end() ? !Position.DisplayName.empty() : It->second.DisplayName != Position.DisplayName)
-						Result.MarkNode(Position.NodeId, N::Content);
-				}
+				MarkLayoutNodeDifference(Result, Position.NodeId, It == Positions.end() ? nullptr : &It->second, &Position);
 				Positions.erase(Position.NodeId);
 			}
 			for (const auto& [Id, Position] : Positions)
-				Result.MarkNode(Id, Position.DisplayName.empty() ? N::Position : N::Position | N::Content);
+				MarkLayoutNodeDifference(Result, Id, &Position, nullptr);
+			return Result;
+		}
+		auto UpdateObservedPositions(const DObject& Owner, FMaterialGraphLayoutSnapshot& Observed,
+			std::vector<FGuid>& NodeIds, bool bRootPosition) -> FMaterialGraphChangeSet
+		{
+			FMaterialGraphChangeSet Result;
+			const auto* Material = Cast<DMaterial>(&Owner);
+			if (Material && bRootPosition && Observed.RootPosition != Material->GetRootPosition())
+			{
+				Observed.RootPosition = Material->GetRootPosition();
+				Result.MarkGraph(G::RootPosition);
+			}
+			if (NodeIds.empty()) return Result;
+			const auto& Expressions = GetOwnerExpressions(Owner, Material).Expressions;
+			std::ranges::sort(NodeIds);
+			NodeIds.erase(std::ranges::unique(NodeIds).begin(), NodeIds.end());
+			auto& Nodes = Observed.Presentation.Nodes;
+			for (const auto& Id : NodeIds)
+			{
+				const auto* Expression = FindMaterialExpression(Expressions, Id);
+				if (!Expression || !Expression->EditorLayout.bAuthored) continue;
+				const auto& Layout = Expression->EditorLayout;
+				FMaterialGraphNodePresentation Position{Id, Layout.X, Layout.Y, Layout.DisplayName};
+				const auto It = std::ranges::lower_bound(Nodes, Id, {}, &FMaterialGraphNodePresentation::NodeId);
+				const bool bExisting = It != Nodes.end() && It->NodeId == Id;
+				MarkLayoutNodeDifference(Result, Id, bExisting ? &*It : nullptr, &Position);
+				if (bExisting) *It = std::move(Position);
+				else Nodes.insert(It, std::move(Position));
+			}
 			return Result;
 		}
 		auto Difference(const FGraphState& Before, const FGraphState& After) -> FMaterialGraphChangeSet
@@ -188,6 +220,9 @@ namespace Durin
 		uint32 BatchDepth = 0;
 		bool bPending = false;
 		bool bGraphPending = false;
+		bool bPresentationPending = false;
+		bool bRootPositionPending = false;
+		std::vector<FGuid> PendingPositions;
 		TWeakObjectPtr<DObject> Owner;
 		bool bDispatching = false;
 	};
@@ -254,6 +289,19 @@ namespace Durin
 		check(IsInGameThread());
 		if (Impl) ++Impl->EditRevision;
 		if (!Impl || !Impl->Changed.IsBound()) return;
+		Impl->bPresentationPending = true;
+		Impl->bPending = true;
+		Flush(Owner);
+	}
+
+	auto FMaterialGraphChangeSource::PublishPositions(DObject& Owner, std::span<const FGuid> NodeIds, bool bRootPosition) -> void
+	{
+		check(IsInGameThread());
+		if (NodeIds.empty() && !bRootPosition) return;
+		if (Impl) ++Impl->EditRevision;
+		if (!Impl || !Impl->Changed.IsBound()) return;
+		Impl->PendingPositions.insert(Impl->PendingPositions.end(), NodeIds.begin(), NodeIds.end());
+		Impl->bRootPositionPending |= bRootPosition;
 		Impl->bPending = true;
 		Flush(Owner);
 	}
@@ -269,6 +317,9 @@ namespace Durin
 		while (Impl->bPending && Impl->Changed.IsBound())
 		{
 			Impl->bPending = false;
+			const bool bPresentation = std::exchange(Impl->bPresentationPending, false);
+			const bool bRootPosition = std::exchange(Impl->bRootPositionPending, false);
+			auto Positions = std::exchange(Impl->PendingPositions, {});
 			FMaterialGraphChangeSet Changes;
 			if (std::exchange(Impl->bGraphPending, false))
 			{
@@ -276,7 +327,7 @@ namespace Durin
 				Changes = Difference(Impl->Observed, Current);
 				Impl->Observed = std::move(Current);
 			}
-			else
+			else if (bPresentation)
 			{
 				const auto* Material = Cast<DMaterial>(&Owner);
 				auto Current = CaptureLayout(GetOwnerExpressions(Owner, Material), Material);
@@ -284,6 +335,7 @@ namespace Durin
 				Changes = DifferenceLayout(Observed, Current);
 				Observed = std::move(Current);
 			}
+			else Changes = UpdateObservedPositions(Owner, Impl->Observed.Graph.Layout, Positions, bRootPosition);
 			if (!Changes.IsEmpty()) Impl->Changed.Broadcast(Changes);
 		}
 	}

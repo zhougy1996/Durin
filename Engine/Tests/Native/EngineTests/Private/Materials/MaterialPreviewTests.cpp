@@ -22,7 +22,7 @@ namespace Durin::MaterialEditor
 	{
 		static auto CreatePreview(FMaterialEditor& Editor) -> void
 		{
-			Editor.EditingSession->Preview = std::make_shared<FMaterialPreview>(Editor.GetWindowId());
+			Editor.GetMaterialSession()->Preview = std::make_shared<FMaterialPreview>(Editor.GetWindowId());
 		}
 	};
 }

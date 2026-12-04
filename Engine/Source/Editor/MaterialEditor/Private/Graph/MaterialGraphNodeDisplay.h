@@ -83,23 +83,28 @@ namespace Durin::MaterialEditor
 			+ (IsCompactGraphOperation(Node) || HasCompactTextureHeader(Node) ? 0.0f : Metrics.SecondaryHeight);
 	}
 
-	inline auto GraphTexturePreviewTop(const FMaterialGraphNodeView& Node) -> float
+	inline auto GraphTexturePreviewTop(const FMaterialGraphNodeView& Node, size_t InputCount) -> float
 	{
 		return GraphNodePinOffset(Node) + GraphNodePinRowHeight(Node)
-			* std::max(0.0f, static_cast<float>(Node.Inputs.size()) - 0.5f);
+			* std::max(0.0f, static_cast<float>(InputCount) - 0.5f);
 	}
 
-	inline auto GraphNodeHeight(const FMaterialGraphNodeView& Node) -> float
+	inline auto GraphNodeHeight(const FMaterialGraphNodeView& Node, size_t InputCount, size_t OutputCount) -> float
 	{
 		const auto& Metrics = FMaterialGraphGeometry::GetMetrics();
 		if (IsHeaderOnlyGraphNode(Node)) return Metrics.HeaderHeight;
 		if (Node.Node.IsNumericParameter())
 			return Metrics.HeaderHeight + Metrics.SecondaryHeight;
-		const auto Rows = std::max({Node.Inputs.size(), Node.Outputs.size(), size_t(1)});
+		const auto Rows = std::max({InputCount, OutputCount, size_t(1)});
 		const float PinHeight = GraphNodePinOffset(Node) + GraphNodePinRowHeight(Node) * Rows;
 		if (HasGraphTexturePreview(Node))
-			return std::max(PinHeight, GraphTexturePreviewTop(Node) + GraphTexturePreviewSize) + Metrics.BodyPadding;
+			return std::max(PinHeight, GraphTexturePreviewTop(Node, InputCount) + GraphTexturePreviewSize) + Metrics.BodyPadding;
 		return PinHeight + Metrics.BodyPadding;
+	}
+
+	inline auto GraphNodeHeight(const FMaterialGraphNodeView& Node) -> float
+	{
+		return GraphNodeHeight(Node, Node.Inputs.size(), Node.Outputs.size());
 	}
 
 	inline auto GraphOutputLabel(const FMaterialGraphNodeView& Node, size_t Index) -> std::string

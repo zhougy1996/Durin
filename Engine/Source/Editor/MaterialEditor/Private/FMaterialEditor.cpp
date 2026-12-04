@@ -107,8 +107,9 @@ namespace Durin::MaterialEditor
 	};
 	auto FMaterialEditor::GetOwnedEditingObjects() const -> std::optional<std::vector<DObject*>>
 	{
-		auto* Source = FunctionSession ? static_cast<DObject*>(FunctionSession->GetSource())
-			: EditingSession ? EditingSession->GetSource() : nullptr;
+		auto* Source = std::visit([](const auto& Draft) -> DObject* {
+			return Draft ? Draft->GetSource() : nullptr;
+		}, ActiveSession);
 		return IsValid(Source) ? std::vector<DObject*>{Source} : std::vector<DObject*>{};
 	}
 
@@ -116,40 +117,46 @@ namespace Durin::MaterialEditor
 	{
 		const auto Owner = std::dynamic_pointer_cast<FMaterialEditor>(weak_from_this().lock());
 		if (!Owner) return nullptr;
-		if (Mode == EMaterialEditorMode::Function)
-			return std::make_shared<FMaterialEditorReloadParticipant<FMaterialFunctionEditingSession, DMaterialFunction>>(Owner, FunctionSession);
-		return std::make_shared<FMaterialEditorReloadParticipant<FMaterialEditingSession, DMaterial>>(Owner, EditingSession);
+		if (IsFunctionEditor())
+			return std::make_shared<FMaterialEditorReloadParticipant<FMaterialFunctionEditingSession, DMaterialFunction>>(Owner, GetFunctionSession());
+		return std::make_shared<FMaterialEditorReloadParticipant<FMaterialEditingSession, DMaterial>>(Owner, GetMaterialSession());
 	}
 
-	FMaterialEditor::FMaterialEditor(
-		EMaterialEditorMode InMode)
-		: Mode(InMode)
-		, ProfileSettings(InMode == EMaterialEditorMode::Function
-			? std::make_unique<FMaterialEditorProfileSettings>("MaterialFunctionPreferences.yaml")
-			: std::make_unique<FMaterialEditorProfileSettings>())
+	FMaterialEditor::FMaterialEditor()
+		: ProfileSettings(std::make_unique<FMaterialEditorProfileSettings>())
+	{
+	}
+
+	FMaterialEditor::FMaterialEditor(std::in_place_type_t<FMaterialFunctionEditingSession>)
+		: ActiveSession(std::in_place_type<FFunctionSessionPtr>)
+		, ProfileSettings(std::make_unique<FMaterialEditorProfileSettings>("MaterialFunctionPreferences.yaml"))
 	{
 	}
 
 	FMaterialEditor::~FMaterialEditor()
 	{
-		SaveFunctionViewport();
+		CaptureCanvasViewport();
 		UnregisterUndo();
-		ReleaseFunctionSession();
 		SettingsPage = {};
-		FinishActivePropertyEdit(true);
+		if (!IsFunctionEditor()) FinishActivePropertyEdit(true);
 		ProfileSettings->Save();
-		ReleaseMaterialSession();
+		ReleaseActiveSession();
 	}
 
 	auto FMaterialEditor::GetToolkitId() const -> const FAssetEditorToolkitId&
 	{
-		return Mode == EMaterialEditorMode::Function ? MaterialFunctionWorkspaceType : Workspace::Type;
+		return IsFunctionEditor() ? MaterialFunctionWorkspaceType : Workspace::Type;
 	}
 
 	auto FMaterialEditor::OnOpenAsset(DObject& Object) -> bool
 	{
-		if (EditingSession || FunctionSession) return false;
-		if (Mode == EMaterialEditorMode::Function)
+		const bool bHasDraft = std::visit([](const auto& Draft) { return Draft != nullptr; }, ActiveSession);
+		return !bHasDraft && ResetSession(Object);
+	}
+
+	auto FMaterialEditor::ResetSession(DObject& Object) -> bool
+	{
+		if (IsFunctionEditor())
 		{
 			auto* Function = Cast<DMaterialFunction>(&Object);
 			return Function && ResetFunctionSession(*Function);
@@ -160,23 +167,26 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::OnActivateAsset(DObject&) -> void
 	{
-		auto* EditingObject = FunctionSession
-			? static_cast<DObject*>(FunctionSession->Function()) : GetActiveMaterial();
-		EditorSession.Activate(EditingObject);
+		EditorSession.Activate(GetWorkingObject());
+	}
+
+	auto FMaterialEditor::GetWorkingObject() const -> DObject*
+	{
+		if (!IsFunctionEditor()) return GetActiveMaterial();
+		const auto& Draft = GetFunctionSession();
+		return Draft ? Draft->Function() : nullptr;
 	}
 
 	auto FMaterialEditor::RequestDeactivate() -> bool
 	{
-		if (Mode == EMaterialEditorMode::Function) return CancelFunctionInteractions();
+		if (IsFunctionEditor()) return CancelFunctionInteractions();
 		return CancelCanvasInteraction() && FinishActivePropertyEdit(true);
 	}
 
 	auto FMaterialEditor::OnCloseAsset(DObject&) -> void
 	{
 		CaptureCanvasViewport();
-		if (FunctionSession) SaveFunctionViewport();
-		ReleaseFunctionSession();
-		ReleaseMaterialSession();
+		ReleaseActiveSession();
 		ProfileSettings->Save();
 	}
 
@@ -190,30 +200,16 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::OnDiscardAsset(DObject& Object) -> bool
 	{
-		if (bExecutingApply || GetActiveAsset() != &Object) return false;
-		if (auto* Function = Cast<DMaterialFunction>(&Object))
-		{
-			if (!ResetFunctionSession(*Function)) return false;
-		}
-		else
-		{
-			auto* Material = Cast<DMaterial>(&Object);
-			if (!Material || !ResetEditingSession(*Material)) return false;
-		}
+		if (bExecutingApply || GetActiveAsset() != &Object || !ResetSession(Object)) return false;
 		OnActivateAsset(Object);
 		return true;
 	}
 
 	auto FMaterialEditor::OnPackageReloaded(DPackage*, DPackage* Replacement) -> void
 	{
-		auto* Source = GetActiveAsset();
-		if (!Source || Source->GetPackage() != Replacement || !RequestDeactivate()) return;
-		if (auto* Function = Cast<DMaterialFunction>(Source))
-		{
-			if (!ResetFunctionSession(*Function)) return;
-		}
-		else if (!ResetEditingSession(*Cast<DMaterial>(Source))) return;
-		OnActivateAsset(*Source);
+		const TStrongObjectPtr<DObject> Source(GetActiveAsset());
+		if (!Source || Source->GetPackage() != Replacement) return;
+		if (ResetSession(*Source) && GetActiveAsset() == Source.Get()) OnActivateAsset(*Source);
 	}
 
 	auto FMaterialEditor::OnRequestCloseAsset(DObject& Asset) -> bool
@@ -269,18 +265,18 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::OnDrawToolkit(bool bActive) -> bool
 	{
-		if (Mode == EMaterialEditorMode::Function) return DrawFunction(bActive);
+		if (IsFunctionEditor()) return DrawFunction(bActive);
 		if (!bActive) RequestDeactivate();
-		const auto Session = EditingSession;
+		const auto Session = GetMaterialSession();
 		if (Session && !IsValid(Session->GetSource()))
 		{
 			CloseWindow(EAssetEditorCloseReason::AssetUnloadingOrInvalid);
 			return false;
 		}
-		if (!IsEditorOpen() || !Session || Session != EditingSession || !GetActiveMaterial()) return false;
+		if (!IsEditorOpen() || !Session || Session != GetMaterialSession() || !GetActiveMaterial()) return false;
 		return DrawAssetTabs(Workspace::RootKey,
 			[&](DObject& Source) {
-				if (Session == EditingSession) DrawMaterialView(Source.GetObjectPath(), Session->GetWorkingMaterial());
+				if (Session == GetMaterialSession()) DrawMaterialView(Source.GetObjectPath(), Session->GetWorkingMaterial());
 			},
 			[&](DObject&, bool bVisible) {
 				if (bVisible) return;
@@ -295,7 +291,7 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::ResetLayout() -> void
 	{
-		if (Mode == EMaterialEditorMode::Function) { ResetFunctionLayout(); return; }
+		if (IsFunctionEditor()) { ResetFunctionLayout(); return; }
 		ProfileSettings->bPreviewVisible = true;
 		ProfileSettings->bDetailsVisible = true;
 		ProfileSettings->bParametersVisible = true;
@@ -305,8 +301,8 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::ResetEditingSession(DMaterial& Source) -> bool
 	{
-		const auto Previous = EditingSession;
-		if (!RequestDeactivate() || Previous != EditingSession) return false;
+		const auto Previous = GetMaterialSession();
+		if (!RequestDeactivate() || Previous != GetMaterialSession() || IsClosed()) return false;
 		CaptureCanvasViewport();
 		auto Session = std::make_shared<FMaterialEditingSession>();
 		std::string Error;
@@ -316,47 +312,50 @@ namespace Durin::MaterialEditor
 			SetError(std::move(Error));
 			return false;
 		}
-		if (Previous != EditingSession || IsClosed()) return false;
-		ReleaseMaterialSession();
-		EditingSession = std::move(Session);
+		if (Previous != GetMaterialSession() || IsClosed()) return false;
+		ReleaseActiveSession();
+		if (IsClosed() || GetMaterialSession()) return false;
+		std::get<FMaterialSessionPtr>(ActiveSession) = std::move(Session);
 		if (Previous && Previous->Canvas && Previous->GetSource() == &Source)
 			GetOrCreateCanvas().RestoreSelection(Previous->Canvas->GetSelection());
 		return true;
 	}
 
-	auto FMaterialEditor::ReleaseMaterialSession() -> void
+	auto FMaterialEditor::ReleaseActiveSession() -> void
 	{
-		if (auto Session = std::exchange(EditingSession, {}))
+		if (IsFunctionEditor())
 		{
-			if (Session->Preview) Session->Preview->SetVisible(false);
+			if (auto Draft = std::exchange(std::get<FFunctionSessionPtr>(ActiveSession), {}))
+				Draft->Preview.Retire();
 		}
+		else if (auto Draft = std::exchange(std::get<FMaterialSessionPtr>(ActiveSession), {}); Draft && Draft->Preview)
+			Draft->Preview->SetVisible(false);
 	}
 
 	auto FMaterialEditor::GetActiveMaterial() const -> DMaterialInterface*
 	{
-		return EditingSession ? EditingSession->GetWorkingMaterial() : nullptr;
+		const auto& Draft = GetMaterialSession();
+		return Draft ? Draft->GetWorkingMaterial() : nullptr;
 	}
 
 	auto FMaterialEditor::HasUnappliedChanges() const -> bool
 	{
-		return Mode == EMaterialEditorMode::Function ? FunctionSession && FunctionSession->HasUnappliedChanges()
-			: EditingSession && EditingSession->HasUnappliedChanges();
+		return std::visit([](const auto& Draft) { return Draft && Draft->HasUnappliedChanges(); }, ActiveSession);
 	}
 
 	auto FMaterialEditor::ApplyWorkingCopy() -> bool
 	{
 		if (!IsEditorOpen() || IsReadOnly() || bExecutingApply) return false;
-		const auto Material = EditingSession;
-		const auto Function = FunctionSession;
+		const auto Session = ActiveSession;
 		const FObjectKey Source(GetActiveAsset());
 		const auto IsCurrent = [&] {
-			return IsEditorOpen() && EditingSession == Material && FunctionSession == Function
-				&& FObjectKey(GetActiveAsset()) == Source;
+			return IsEditorOpen() && ActiveSession == Session && FObjectKey(GetActiveAsset()) == Source;
 		};
-		if (!GetActiveAsset() || (!Material && !Function)) return false;
+		if (!GetActiveAsset() || !GetWorkingObject()) return false;
 		const TGuardValue Applying(bExecutingApply, true);
-		const bool bReady = Function ? Function->Canvas->FinishDetailsEdit(false) && RequestDeactivate()
-			: FinishActivePropertyEdit(false) && CancelCanvasInteraction();
+		const bool bReady = IsFunctionEditor()
+			? GetFunctionSession()->Canvas->FinishDetailsEdit(false) && IsCurrent() && CancelFunctionInteractions()
+			: FinishActivePropertyEdit(false) && IsCurrent() && CancelCanvasInteraction();
 		if (!IsCurrent()) return false;
 		if (!bReady)
 		{
@@ -364,7 +363,8 @@ namespace Durin::MaterialEditor
 			return false;
 		}
 		std::string Error;
-		const bool bSucceeded = Function ? Function->Publish(Error) : Material->FinishAndApply(Error);
+		const bool bSucceeded = IsFunctionEditor()
+			? GetFunctionSession()->Publish(Error) : GetMaterialSession()->FinishAndApply(Error);
 		if (!IsCurrent()) return false;
 		if (!bSucceeded)
 		{
@@ -397,28 +397,28 @@ namespace Durin::MaterialEditor
 	auto FMaterialEditor::OnUndo() -> bool
 	{
 		if (bExecutingApply) return false;
-		if (Mode == EMaterialEditorMode::Function && !RequestDeactivate()) return false;
+		if (IsFunctionEditor() && !RequestDeactivate()) return false;
 		return EditorSession.Undo();
 	}
 
 	auto FMaterialEditor::OnRedo() -> bool
 	{
 		if (bExecutingApply) return false;
-		if (Mode == EMaterialEditorMode::Function && !RequestDeactivate()) return false;
+		if (IsFunctionEditor() && !RequestDeactivate()) return false;
 		return EditorSession.Redo();
 	}
 
 	auto FMaterialEditor::DrawMaterialView(std::string_view Resource, DMaterialInterface* Material) -> void
 	{
-		const auto Session = EditingSession;
+		const auto Session = GetMaterialSession();
 		DrawToolbar(Material);
-		if (!IsEditorOpen() || EditingSession != Session) return;
+		if (!IsEditorOpen() || GetMaterialSession() != Session) return;
 		ImGui::Spacing();
 
 		DrawDockLayout(Resource, Material);
-		if (!IsEditorOpen() || EditingSession != Session) return;
+		if (!IsEditorOpen() || GetMaterialSession() != Session) return;
 		PropertyView.EndInteractionFrame(MakePropertyViewContext());
-		if (Session && Session->Canvas && EditingSession == Session) Session->Canvas->EndParameterFrame();
+		if (Session && Session->Canvas && GetMaterialSession() == Session) Session->Canvas->EndParameterFrame();
 
 		MonaImGui::ErrorDialog("Material Editor Error", ErrorMessage);
 	}
@@ -432,7 +432,7 @@ namespace Durin::MaterialEditor
 		{
 			if (auto* Base = Cast<DMaterial>(Material))
 			{
-				const auto Session = EditingSession;
+				const auto Session = GetMaterialSession();
 				if (Session)
 				{
 					ImGui::BeginDisabled(!Session->HasUnappliedChanges());
@@ -442,7 +442,7 @@ namespace Durin::MaterialEditor
 					if (bApply)
 					{
 						ApplyWorkingCopy();
-						if (!IsEditorOpen() || EditingSession != Session) return;
+						if (!IsEditorOpen() || GetMaterialSession() != Session) return;
 					}
 					ImGui::SameLine();
 				}
@@ -466,7 +466,7 @@ namespace Durin::MaterialEditor
 				ImGui::SameLine();
 				ImGui::TextDisabled("Compiling material...");
 			}
-			const auto* Source = EditingSession ? EditingSession->GetSource() : nullptr;
+			const auto* Source = GetMaterialSession() ? GetMaterialSession()->GetSource() : nullptr;
 			if (Source && Source != Material && Source->GetMaterialCompileStatus().State == EMaterialCompileState::Running)
 			{
 				ImGui::SameLine();
@@ -534,8 +534,8 @@ namespace Durin::MaterialEditor
 	auto FMaterialEditor::DrawDockLayout(
 		std::string_view Resource, DMaterialInterface* Material) -> void
 	{
-		const auto Session = EditingSession;
-		const auto IsCurrent = [&] { return IsEditorOpen() && EditingSession == Session; };
+		const auto Session = GetMaterialSession();
+		const auto IsCurrent = [&] { return IsEditorOpen() && GetMaterialSession() == Session; };
 		const auto DockType = Workspace::MakeDockType(GetPresentationRootKey(Workspace::EditorViewLayoutSlot));
 		static constexpr std::string_view PanelIds[]{"Graph", "Preview", "Details", "Parameters", "Diagnostics"};
 		RestoreDockLayout(Workspace::EditorViewLayoutSlot, DockType, Workspace::LayoutVersion, PanelIds);
@@ -597,11 +597,11 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::DrawPreviewPanel(DMaterialInterface* Material, float Height) -> void
 	{
-		auto& Preview = EditingSession->Preview;
+		auto& Preview = GetMaterialSession()->Preview;
 		if (Preview == nullptr) Preview = std::make_shared<FMaterialPreview>(GetWindowId());
 		// A close callback may release the toolkit's preview while this draw unwinds.
 		const auto DrawingPreview = Preview;
-		const auto* Canvas = EditingSession->Canvas.get();
+		const auto* Canvas = GetMaterialSession()->Canvas.get();
 		if (Canvas && Canvas->GetSelection().contains(EMaterialGraphEndpoint::MaterialRoot))
 			DrawingPreview->DrawRootInputs(Material, Height, Canvas->GetRootInputDraft());
 		else
@@ -873,9 +873,9 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::FinishActivePropertyEdit(bool bCancel) -> bool
 	{
+		const auto Session = GetMaterialSession();
 		const FPropertyViewContext Context = MakePropertyViewContext();
-		if (!PropertyView.FinishActiveEdit(&Context, bCancel)) return false;
-		const auto Session = EditingSession;
+		if (!PropertyView.FinishActiveEdit(&Context, bCancel) || Session != GetMaterialSession()) return false;
 		return !Session || !Session->Canvas || Session->Canvas->FinishDetailsEdit(bCancel);
 	}
 
@@ -896,24 +896,25 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::CancelCanvasInteraction() -> bool
 	{
-		const auto Session = EditingSession;
+		const auto Session = GetMaterialSession();
 		return !Session || !Session->Canvas || Session->Canvas->CancelInteraction();
 	}
 
 	auto FMaterialEditor::GetOrCreateCanvas() -> FMaterialGraphCanvas&
 	{
-		auto& Canvas = EditingSession->Canvas;
+		const auto Draft = GetMaterialSession();
+		auto& Canvas = Draft->Canvas;
 		if (!Canvas)
 		{
-			Canvas = std::make_unique<FMaterialGraphCanvas>(*EditingSession->Graph,
+			Canvas = std::make_unique<FMaterialGraphCanvas>(*Draft->Graph,
 				FMaterialGraphEditorServices{
 					.ReportError = [this](std::string Message) { SetError(std::move(Message)); },
 					.OpenFunction = [this](std::string_view Path) { OpenReferencedMaterialAsset(*this, Path, DMaterialFunction::StaticClass()->GetQualifiedName().ToString()); },
-					.RootInputCommitted = [Session = std::weak_ptr(EditingSession)](uint64 PreviousRevision) {
+					.RootInputCommitted = [Session = std::weak_ptr(Draft)](uint64 PreviousRevision) {
 						if (const auto PreviewSession = Session.lock(); PreviewSession && PreviewSession->Preview)
 							PreviewSession->Preview->OnRootInputCommitted(PreviousRevision, PreviewSession->GetWorkingMaterial()->GetMaterialContentRevision());
 					}});
-			if (const auto* State = ProfileSettings->FindViewport(EditingSession->GetSource()->GetObjectPath()))
+			if (const auto* State = ProfileSettings->FindViewport(Draft->GetSource()->GetObjectPath()))
 				Canvas->SetViewport(State->Zoom, State->Pan);
 		}
 		return *Canvas;
@@ -921,21 +922,25 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::CaptureCanvasViewport() -> void
 	{
-		const auto* Source = EditingSession ? EditingSession->GetSource() : nullptr;
-		if (!Source || !EditingSession || !EditingSession->Canvas) return;
-		const auto [Zoom, Pan] = EditingSession->Canvas->GetViewport();
-		ProfileSettings->SetViewport(Source->GetObjectPath(), {.Zoom = Zoom, .Pan = Pan});
+		std::visit([this](const auto& Draft) {
+			if (!Draft || !Draft->GetSource() || !Draft->Canvas) return;
+			const auto [Zoom, Pan] = Draft->Canvas->GetViewport();
+			ProfileSettings->SetViewport(Draft->GetSource()->GetObjectPath(), {.Zoom = Zoom, .Pan = Pan});
+		}, ActiveSession);
 	}
 	auto FMaterialEditor::OnResourceIdRemapped(std::string_view Source, std::string_view Destination) -> void
 	{
-		if (FunctionSession && FunctionSession->GetSource()
-			&& FunctionSession->GetSource()->GetObjectPath() == Destination) FunctionSession->RefreshSourceRevision();
+		if (IsFunctionEditor())
+		{
+			const auto& Draft = GetFunctionSession();
+			if (Draft && Draft->GetSource() && Draft->GetSource()->GetObjectPath() == Destination) Draft->RefreshSourceRevision();
+		}
 		ProfileSettings->MoveViewport(Source, Destination);
 		ProfileSettings->Save();
 	}
 
 	auto FMaterialEditor::GetLayoutVersion() const -> uint32
-	{ return Mode == EMaterialEditorMode::Function ? Workspace::FunctionLayoutVersion : Workspace::LayoutVersion; }
+	{ return IsFunctionEditor() ? Workspace::FunctionLayoutVersion : Workspace::LayoutVersion; }
 	auto FMaterialEditor::PostInitAssetEditor() -> void
 	{
 		FBaseAssetToolkit::PostInitAssetEditor();
@@ -943,7 +948,7 @@ namespace Durin::MaterialEditor
 		if (const auto* Owner = GetOwningAssetEditor())
 			ProfileSettings->SelectStorage("MaterialEditor/Profiles/" + FXxHash128::HashBuffer(GetLayoutProfileKey()).ToString() + ".yaml");
 		RegisterUndo();
-		if (Mode == EMaterialEditorMode::Function) return;
+		if (IsFunctionEditor()) return;
 		SettingsPage = FEditorSettingsPageRegistration({
 			.Id = GetPreferencesPageId(), .Label = "Material Editor" + (GetOwningAssetEditor()->GetInstanceKey().empty() ? std::string{} : " [" + std::string(GetOwningAssetEditor()->GetInstanceKey()) + "]"),
 			.Keywords = "auto compile preview details parameters diagnostics panels",
@@ -959,12 +964,11 @@ namespace Durin::MaterialEditor
 	auto FMaterialEditor::OnClose() -> void
 	{
 		RequestDeactivate();
-		SaveFunctionViewport();
 		UnregisterUndo();
-		ReleaseFunctionSession();
 		SettingsPage = {};
 		CaptureCanvasViewport();
-		ReleaseMaterialSession();
+		ProfileSettings->Save();
+		ReleaseActiveSession();
 		FBaseAssetToolkit::OnClose();
 	}
 	auto FMaterialEditor::GetPreferencesPageId() const -> std::string

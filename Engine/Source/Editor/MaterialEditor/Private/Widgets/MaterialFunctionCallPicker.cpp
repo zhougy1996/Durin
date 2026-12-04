@@ -26,7 +26,7 @@ namespace Durin::MaterialEditor
 		ImGui::PopID();
 		if (Disconnect)
 		{
-			Graph.GetSchema().BreakPinLinks(Disconnect, true, &Error);
+			Error = FormatMaterialGraphCommandResult(Graph.GetSchema().BreakPinLinks(Disconnect));
 		}
 	}
 

@@ -81,7 +81,7 @@ TEST(FMaterialGraphOperationsTests, MaskAndAppendRefreshWidthsAndRecoverFromDiag
 	const auto Tail = Testing::CreateGraphConstant(*AuthoringGraph, 0.f);
 	ASSERT_TRUE(Tail);
 	Tests::FTestEditorTransactorOwner Transactions;
-	ASSERT_TRUE(Testing::TryCreateConnection(*AuthoringGraph, Testing::ExpressionInput(Id, 1), FMaterialProgramLink{Tail.value()}));
+	ASSERT_TRUE(Testing::TryCreateConnection(*AuthoringGraph, Testing::ExpressionInput(Id, 1), FMaterialProgramLink{Tail.value()}).DidChange());
 	ASSERT_EQ(Transactions->GetQueueLength(), 1u);
 	CheckWidths(Type::Float3);
 	const auto Before = CaptureExpressions(*Material);
@@ -213,7 +213,7 @@ TEST(FMaterialGraphOperationsTests, FunctionNodeEditsRestoreDownstreamWidthsInOn
 	ASSERT_TRUE(Append);
 	const auto Tail = Testing::CreateGraphConstant(*AuthoringGraph, 0.f);
 	ASSERT_TRUE(Tail);
-	ASSERT_TRUE(Testing::TryCreateConnection(*AuthoringGraph, Testing::ExpressionInput(Append->front(), 1), FMaterialProgramLink{Tail.value()}, false, false));
+	ASSERT_TRUE(Testing::TryCreateConnection(*AuthoringGraph, Testing::ExpressionInput(Append->front(), 1), FMaterialProgramLink{Tail.value()}, false, false).DidChange());
 	TStrongObjectPtr<DMaterialGraphNode> ConstantNode(AuthoringGraph->FindNode(Constant.value()));
 	TStrongObjectPtr<DMaterialGraphNode> MaskNode(AuthoringGraph->FindNode(Mask->front()));
 	ASSERT_TRUE(ConstantNode && MaskNode);
@@ -272,7 +272,7 @@ TEST(FMaterialGraphOperationsTests, SwitchPreviewAndReflectTrackActiveLinksAcros
 	const auto Default = Testing::ExpressionInput(Quality->front(), 0);
 	ASSERT_TRUE(Testing::WriteInputDefault(Material.Get(), Default, {.Kind = EMaterialInputDefaultKind::Literal,
 		.Type = Type::Float2, .Literal = {1, 1}}));
-	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Testing::ExpressionInput(Reflect->front(), 0), FMaterialProgramLink{Quality->front()}));
+	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Testing::ExpressionInput(Reflect->front(), 0), FMaterialProgramLink{Quality->front()}).DidChange());
 	const auto Check = [&](Type Expected) {
 		EXPECT_EQ(Graph->FindNode(Quality->front())->GetView().Outputs.front().Type, Expected);
 		EXPECT_EQ(Graph->FindNode(Reflect->front())->GetView().Outputs.front().Type, Expected);
@@ -286,10 +286,10 @@ TEST(FMaterialGraphOperationsTests, SwitchPreviewAndReflectTrackActiveLinksAcros
 		EXPECT_EQ(Built.IR.Nodes.at(Built.Roots.front()).ResultType, Expected);
 	};
 	Check(Type::Float2);
-	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Testing::ExpressionInput(Quality->front(), 1), FMaterialProgramLink{Triple->front()}));
+	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Testing::ExpressionInput(Quality->front(), 1), FMaterialProgramLink{Triple->front()}).DidChange());
 	Check(Type::Float2);
 	CheckCompiledWidth(Type::Float2);
-	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Testing::ExpressionInput(Quality->front(), 2), FMaterialProgramLink{Triple->front()}));
+	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Testing::ExpressionInput(Quality->front(), 2), FMaterialProgramLink{Triple->front()}).DidChange());
 	Check(Type::Float3);
 	ASSERT_TRUE(History->Undo());
 	Check(Type::Float2);
@@ -309,7 +309,7 @@ TEST(FMaterialGraphOperationsTests, UnaryWidthsFollowVectorConstantNodesAndUndo)
 	const auto Negate = Testing::CreateGraphCatalogNode(*Graph, DMaterialExpressionNegate::StaticClass());
 	const auto Interpolator = Testing::CreateGraphCatalogNode(*Graph, DMaterialExpressionVertexInterpolator::StaticClass());
 	ASSERT_TRUE(Negate && Interpolator);
-	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Testing::ExpressionInput(Interpolator->front(), 0), FMaterialProgramLink{Negate->front()}));
+	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Testing::ExpressionInput(Interpolator->front(), 0), FMaterialProgramLink{Negate->front()}).DidChange());
 	const auto Check = [&](Type Expected) {
 		EXPECT_EQ(Graph->FindNode(Negate->front())->GetView().Outputs.front().Type, Expected);
 		EXPECT_EQ(Graph->FindNode(Interpolator->front())->GetView().Outputs.front().Type, Expected);
@@ -321,7 +321,7 @@ TEST(FMaterialGraphOperationsTests, UnaryWidthsFollowVectorConstantNodesAndUndo)
 	Check(Type::Float3);
 	auto* Node = Graph->FindNode(Negate->front());
 	EXPECT_FALSE(Node->InlineInputNode(Testing::ResolvePin(*Node, Input)));
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Input, {}, true));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Input, {}, true).DidChange());
 	Check(Type::Float);
 	ASSERT_TRUE(History->Undo());
 	Check(Type::Float3);
@@ -354,8 +354,8 @@ TEST(FMaterialGraphOperationsTests, TernaryWidthsTrackAlphaClampModeAndHistory)
 	ASSERT_TRUE(Clamp);
 	const auto Smooth = Testing::CreateGraphCatalogNode(*Graph, DMaterialExpressionSmoothStep::StaticClass());
 	ASSERT_TRUE(Smooth);
-	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Testing::ExpressionInput(Clamp->front(), 1), FMaterialProgramLink{Lerp->front()}));
-	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Testing::ExpressionInput(Smooth->front(), 2), FMaterialProgramLink{Clamp->front()}));
+	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Testing::ExpressionInput(Clamp->front(), 1), FMaterialProgramLink{Lerp->front()}).DidChange());
+	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Testing::ExpressionInput(Smooth->front(), 2), FMaterialProgramLink{Clamp->front()}).DidChange());
 	const auto Check = [&](Type LerpWidth, Type DownstreamWidth) {
 		EXPECT_EQ(Graph->FindNode(Lerp->front())->GetView().Outputs.front().Type, LerpWidth);
 		EXPECT_EQ(Graph->FindNode(Clamp->front())->GetView().Outputs.front().Type, DownstreamWidth);
@@ -363,7 +363,7 @@ TEST(FMaterialGraphOperationsTests, TernaryWidthsTrackAlphaClampModeAndHistory)
 	};
 	Check(Type::Float, Type::Float);
 	const auto Alpha = Testing::ExpressionInput(Lerp->front(), 2);
-	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Alpha, FMaterialProgramLink{Triple->front()}));
+	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Alpha, FMaterialProgramLink{Triple->front()}).DidChange());
 	Check(Type::Float3, Type::Float3);
 	auto Draft = Testing::MakeGraphExpression<DMaterialExpressionClamp>();
 	Draft->Id = Clamp->front();
@@ -376,7 +376,7 @@ TEST(FMaterialGraphOperationsTests, TernaryWidthsTrackAlphaClampModeAndHistory)
 	Check(Type::Float3, Type::Float3);
 	ASSERT_TRUE(History->Redo());
 	Check(Type::Float3, Type::Float);
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Alpha, {}, true));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Alpha, {}, true).DidChange());
 	Check(Type::Float, Type::Float);
 }
 
@@ -403,7 +403,7 @@ TEST(FMaterialGraphOperationsTests, RewiringPowerPropagatesThroughUnaryAndBinary
 	};
 	CheckWidths(Type::Float2);
 	const auto Exponent = Testing::ExpressionInput(Power->front(), 1);
-	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Exponent, FMaterialProgramLink{Triple->front()}, false));
+	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, Exponent, FMaterialProgramLink{Triple->front()}, false).DidChange());
 	CheckWidths(Type::Float3);
 	ASSERT_TRUE(History->Undo());
 	CheckWidths(Type::Float2);
@@ -416,7 +416,7 @@ TEST(FMaterialGraphOperationsTests, RewiringPowerPropagatesThroughUnaryAndBinary
 		std::array{FMaterialExpressionInput{Graph->FindNode(Max->front())->GetMaterialExpression()}});
 	ASSERT_TRUE(Built);
 	EXPECT_EQ(Built.IR.Nodes[Built.Roots.front()].ResultType, Type::Float3);
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Exponent, {}, true));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Exponent, {}, true).DidChange());
 	CheckWidths(Type::Float2);
 }
 
@@ -443,8 +443,8 @@ TEST(FMaterialGraphOperationsTests, MathWidthsPropagateBroadcastAndUndoAtomicall
 		const auto Add = Create(DMaterialExpressionAdd::StaticClass());
 		ASSERT_TRUE(Vector); ASSERT_TRUE(Scalar); ASSERT_TRUE(Other); ASSERT_TRUE(Multiply); ASSERT_TRUE(Add);
 		const auto M = Multiply->front(), A = Add->front();
-		ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(A, 0), FMaterialProgramLink{M}, false, false));
-		ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(M, 1), FMaterialProgramLink{Scalar->front()}, false, false));
+		ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(A, 0), FMaterialProgramLink{M}, false, false).DidChange());
+		ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(M, 1), FMaterialProgramLink{Scalar->front()}, false, false).DidChange());
 		const auto Before = CaptureExpressions(*Material);
 		const auto Connect = [&](FGuid From, bool Replace, bool Mode = true) {
 			return AuthoringGraph->GetSchema().TryCreateConnection(AuthoringGraph->FindNode(From)->GetOutputPin(0), AuthoringGraph->FindNode(M)->GetInputPin(0), Replace, Mode);
@@ -465,7 +465,7 @@ TEST(FMaterialGraphOperationsTests, MathWidthsPropagateBroadcastAndUndoAtomicall
 			return N.ResultType == Width && MIR::InRange(N.GetInstruction(), MIR::EComposite::Splat2, MIR::EComposite::Splat4);
 		}));
 		const auto After = CaptureExpressions(*Material);
-		ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(M, 1), FMaterialProgramLink{Other->front()}, true));
+		ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(M, 1), FMaterialProgramLink{Other->front()}, true).DidChange());
 		EXPECT_FALSE(HasGraphDiagnostics(*Material));
 		ASSERT_TRUE(Transactions->Undo());
 		EXPECT_EQ(CaptureExpressions(*Material), After);
@@ -479,7 +479,7 @@ TEST(FMaterialGraphOperationsTests, MathWidthsPropagateBroadcastAndUndoAtomicall
 		CheckWidths(Type::Float);
 		const auto MakeVector = Create(DMaterialExpressionMakeVector2::StaticClass());
 		ASSERT_TRUE(MakeVector);
-		ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(MakeVector->front(), 0), FMaterialProgramLink{A}, false, false));
+		ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(MakeVector->front(), 0), FMaterialProgramLink{A}, false, false).DidChange());
 		const auto Fixed = CaptureExpressions(*Material);
 		ASSERT_TRUE(Connect(Vector->front(), true));
 		EXPECT_FALSE(HasGraphDiagnostics(*Material));
@@ -508,22 +508,22 @@ TEST(FMaterialGraphOperationsTests, FixedInputsBroadcastScalarsAndUndoWithoutAut
 	ASSERT_TRUE(Scalar); ASSERT_TRUE(Vector); ASSERT_TRUE(Surface);
 	const auto S = Scalar->front(), V = Vector->front(), M = Surface->front();
 	const auto Before = CaptureExpressions(*Material);
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Testing::ExpressionInput(M, 0), FMaterialProgramLink{S}, false));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Testing::ExpressionInput(M, 0), FMaterialProgramLink{S}, false).DidChange());
 	const auto After = CaptureExpressions(*Material);
 	EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(), 3u);
 	const auto View = Testing::CaptureGraphView(*AuthoringGraph);
 	const auto& Types = FindViewNode(View, M)->Inputs[0].AcceptedTypes;
 	EXPECT_NE(std::ranges::find(Types, Type::Float), Types.end());
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Testing::ExpressionInput(M, 0), FMaterialProgramLink{V}, true));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Testing::ExpressionInput(M, 0), FMaterialProgramLink{V}, true).DidChange());
 	EXPECT_TRUE(HasGraphDiagnostics(*Material));
 	ASSERT_TRUE(Transactions->Undo());
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Testing::ExpressionInput(M, 2), FMaterialProgramLink{V}, false));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Testing::ExpressionInput(M, 2), FMaterialProgramLink{V}, false).DidChange());
 	EXPECT_FALSE(HasGraphDiagnostics(*Material));
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(CaptureExpressions(*Material), After);
 	ASSERT_TRUE(Transactions->Undo()); EXPECT_EQ(CaptureExpressions(*Material), Before);
 	ASSERT_TRUE(Transactions->Redo()); EXPECT_EQ(CaptureExpressions(*Material), After);
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), EMaterialProperty::MP_BaseColor, FMaterialProgramLink{S}, true));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), EMaterialProperty::MP_BaseColor, FMaterialProgramLink{S}, true).DidChange());
 	EXPECT_EQ(Material->GetNumericInputForProperty(EMaterialProperty::MP_BaseColor)->Connection.GetExpressionId(), S);
 	std::vector<DMaterialExpression*> Expressions;
 	for (const auto& E : Material->GetExpressionCollection().Expressions) Expressions.push_back(E.Get());
@@ -538,7 +538,7 @@ TEST(FMaterialGraphOperationsTests, FixedInputsBroadcastScalarsAndUndoWithoutAut
 	const auto Emissive = EMaterialProperty::MP_EmissiveColor;
 	EXPECT_FALSE(AuthoringGraph->GetSchema().CanCreateConnection(Testing::ResolvePin(*AuthoringGraph, FMaterialProgramLink{V}),
 		AuthoringGraph->FindRootPin(Emissive)).Allows(true));
-	ASSERT_TRUE(Testing::TryCreateConnection(*AuthoringGraph, FMaterialProgramLink{Wide->front()}, Emissive, false, false));
+	ASSERT_TRUE(Testing::TryCreateConnection(*AuthoringGraph, FMaterialProgramLink{Wide->front()}, Emissive, false, false).DidChange());
 	EXPECT_EQ(Material->GetExpressionInputForProperty(Emissive)->GetExpressionId(), Wide->front());
 }
 
@@ -562,14 +562,14 @@ TEST(FMaterialGraphOperationsTests, FunctionLerpAcceptsVectorAlphaAndTracksItsWi
 	const auto View = Testing::CaptureGraphView(*AuthoringGraph);
 	EXPECT_EQ(FindViewNode(View, N)->Node.ResultType, Type::Float3);
 	EXPECT_EQ(FindViewNode(View, L)->Node.ResultType, Type::Float3);
-	ASSERT_TRUE(Testing::WriteConnection(Function, Testing::ExpressionInput(N, 0), FMaterialProgramLink{S}, true, false));
-	ASSERT_TRUE(Testing::WriteConnection(Function, Testing::ExpressionInput(L, 2), FMaterialProgramLink{V}, false, false));
+	ASSERT_TRUE(Testing::WriteConnection(Function, Testing::ExpressionInput(N, 0), FMaterialProgramLink{S}, true, false).DidChange());
+	ASSERT_TRUE(Testing::WriteConnection(Function, Testing::ExpressionInput(L, 2), FMaterialProgramLink{V}, false, false).DidChange());
 	EXPECT_FALSE(HasGraphDiagnostics(*Function));
 	EXPECT_EQ(AuthoringGraph->FindNode(L)->GetView().Node.ResultType, Type::Float3);
-	ASSERT_TRUE(Testing::WriteConnection(Function, Testing::ExpressionInput(L, 2), FMaterialProgramLink{S}, true, false));
+	ASSERT_TRUE(Testing::WriteConnection(Function, Testing::ExpressionInput(L, 2), FMaterialProgramLink{S}, true, false).DidChange());
 	EXPECT_EQ(AuthoringGraph->FindNode(L)->GetView().Node.ResultType, Type::Float);
-	ASSERT_TRUE(Testing::WriteConnection(Function, Testing::ExpressionInput(N, 0), FMaterialProgramLink{}, true, false));
-	ASSERT_TRUE(Testing::WriteConnection(Function, Testing::ExpressionInput(N, 0), FMaterialProgramLink{V}, false, false));
+	ASSERT_TRUE(Testing::WriteConnection(Function, Testing::ExpressionInput(N, 0), FMaterialProgramLink{}, true, false).DidChange());
+	ASSERT_TRUE(Testing::WriteConnection(Function, Testing::ExpressionInput(N, 0), FMaterialProgramLink{V}, false, false).DidChange());
 }
 
 TEST(FMaterialGraphOperationsTests, CompactInputCommandsPreserveSharingFallbacksAndUndo)
@@ -587,7 +587,7 @@ TEST(FMaterialGraphOperationsTests, CompactInputCommandsPreserveSharingFallbacks
 	const auto Extracted = AuthoringGraph->FindNode(Id)->ExtractInputDefault(Testing::ResolvePin(*AuthoringGraph->FindNode(Id), Testing::ExpressionInput(Id, 1))).transform(Testing::GraphNodeId);
 	ASSERT_TRUE(Extracted) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Extracted);
 	const auto ExtractedId = Extracted.value();
-	ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(Id, 0), FMaterialProgramLink{ExtractedId}, false));
+	ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(Id, 0), FMaterialProgramLink{ExtractedId}, false).DidChange());
 	ASSERT_TRUE(AuthoringGraph->FindNode(Id)->InlineInputNode(Testing::ResolvePin(*AuthoringGraph->FindNode(Id), Testing::ExpressionInput(Id, 1))));
 	EXPECT_TRUE(std::ranges::any_of(Material->GetExpressionCollection().Expressions, [&](const auto& Node) { return Node->Id == ExtractedId; }));
 	ASSERT_TRUE(AuthoringGraph->FindNode(Id)->InlineInputNode(Testing::ResolvePin(*AuthoringGraph->FindNode(Id), Testing::ExpressionInput(Id, 0))));
@@ -628,13 +628,13 @@ TEST(FMaterialGraphOperationsTests, RemovalAndInliningReplayDownstreamWidthsOnBo
 		ASSERT_TRUE(Multiply);
 		const auto B = Testing::ExpressionInput(AddId, 1);
 		ASSERT_TRUE(Testing::TryCreateConnection(*AuthoringGraph, B, FMaterialProgramLink{Scalar.value()},
-			false, false));
+			false, false).DidChange());
 		auto* Target = Cast<DMaterialExpressionAdd>(AuthoringGraph->FindNode(AddId)->GetMaterialExpression());
 		auto* Downstream = Cast<DMaterialExpressionMultiply>(AuthoringGraph->FindNode(Multiply->front())->GetMaterialExpression());
 		ASSERT_TRUE(Target && Downstream);
 
 		EXPECT_EQ(Target->ConstB, 1.f);
-		ASSERT_TRUE(Testing::WriteConnection(Owner, B, FMaterialProgramLink{}, true));
+		ASSERT_TRUE(Testing::WriteConnection(Owner, B, FMaterialProgramLink{}, true).DidChange());
 		EXPECT_FALSE(Target->B.IsConnected());
 
 		EXPECT_EQ(Target->ConstB, 1.f);
@@ -753,15 +753,15 @@ TEST(FMaterialGraphOperationsTests, UniformVectorInliningPreservesAddWidth)
 	ASSERT_TRUE(Nodes);
 	const auto Id = Nodes->front();
 	const auto B = Testing::ExpressionInput(Id, 1);
-	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, B, FMaterialProgramLink{Scalar.value()}, false, false));
+	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, B, FMaterialProgramLink{Scalar.value()}, false, false).DidChange());
 	const auto InlineA = [&] {
 		auto* Node = Graph->FindNode(Id);
 		return Node->InlineInputNode(Testing::ResolvePin(*Node, Testing::ExpressionInput(Id, 0)), false);
 	};
 	EXPECT_FALSE(InlineA());
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), B, FMaterialProgramLink{}, true, false));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), B, FMaterialProgramLink{}, true, false).DidChange());
 	EXPECT_FALSE(InlineA());
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), B, FMaterialProgramLink{Source.value()}, false, false));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), B, FMaterialProgramLink{Source.value()}, false, false).DidChange());
 	ASSERT_TRUE(InlineA());
 	const auto* Add = Cast<DMaterialExpressionAdd>(Graph->FindNode(Id)->GetMaterialExpression());
 	ASSERT_NE(Add, nullptr);
@@ -1030,7 +1030,7 @@ TEST(FMaterialGraphOperationsTests,
 	EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(), 0u);
 	EXPECT_TRUE(Material->GetParameterDefinitions().empty());
 	ASSERT_TRUE(Transactions->Redo());
-	ASSERT_TRUE(Testing::WriteConnection(&*Material, EMaterialProperty::MP_BaseColor, FMaterialProgramLink{}, true));
+	ASSERT_TRUE(Testing::WriteConnection(&*Material, EMaterialProperty::MP_BaseColor, FMaterialProgramLink{}, true).DidChange());
 	EXPECT_FALSE(Material->GetNumericInputForProperty(EMaterialProperty::MP_BaseColor)->Connection.IsConnected());
 	EXPECT_EQ(ReadMaterialNumericDefault(*Material->GetNumericInputForProperty(EMaterialProperty::MP_BaseColor), EMaterialProperty::MP_BaseColor),
 		(std::vector<float>{EditedBaseColor.X, EditedBaseColor.Y, EditedBaseColor.Z}));
@@ -1149,7 +1149,7 @@ TEST(FMaterialGraphOperationsTests, VertexOffsetPinRetainsConnectionsAndDefaults
 	const auto Pin = std::ranges::find(Terminal->Inputs, PinId, &FMaterialGraphPinView::MaterialProperty);
 	ASSERT_NE(Pin, Terminal->Inputs.end());
 	EXPECT_EQ(Pin->Constraint.Stages, EMaterialEvaluationStage::Vertex);
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), PinId, FMaterialProgramLink{Normal->front()}, false));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), PinId, FMaterialProgramLink{Normal->front()}, false).DidChange());
 	ASSERT_TRUE(MaterialEditing::SetUseMaterialAttributes(*Material, true, false));
 	View = Testing::CaptureGraphView(*AuthoringGraph);
 	Terminal = FindViewNode(View, OutputId);
@@ -1165,7 +1165,7 @@ TEST(FMaterialGraphOperationsTests, VertexOffsetPinRetainsConnectionsAndDefaults
 	ASSERT_TRUE(Built);
 	EXPECT_FALSE(Built.IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset).bExpression);
 	EXPECT_EQ(Built.IR.GetAttribute(EMaterialProperty::MP_WorldPositionOffset).Literal, FMaterialProgramLiteral{});
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), EMaterialProperty::MP_WorldPositionOffset, FMaterialProgramLink{}, true));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), EMaterialProperty::MP_WorldPositionOffset, FMaterialProgramLink{}, true).DidChange());
 	EXPECT_EQ(ReadMaterialNumericDefault(*Material->GetNumericInputForProperty(EMaterialProperty::MP_WorldPositionOffset), EMaterialProperty::MP_WorldPositionOffset),
 		(std::vector<float>{1.f, 2.f, 3.f}));
 	ASSERT_TRUE(Transactions->Undo());
@@ -1194,7 +1194,7 @@ TEST(FMaterialGraphOperationsTests, MaterialOutputUsesStablePinsAndOrdinaryNodeC
 	EXPECT_TRUE(GetMaterialDomainInputProperties(static_cast<EMaterialDomain>(255)).empty());
 	std::vector<FMaterialGraphChangeSet> Events;
 	const auto Handle = Material->GetGraphChanges().Subscribe(*Material.Get(), [&](const auto& Change) { Events.push_back(Change); });
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), EMaterialProperty::MP_Roughness, FMaterialProgramLink{Created.value()}, false));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), EMaterialProperty::MP_Roughness, FMaterialProgramLink{Created.value()}, false).DidChange());
 	EXPECT_EQ(Material->GetExpressionInputForProperty(EMaterialProperty::MP_Roughness)->GetExpressionId(), Created.value());
 	EXPECT_FALSE(Material->GetExpressionInputForProperty(EMaterialProperty::MP_BaseColor)->IsConnected());
 	ASSERT_EQ(Events.size(), 1u);
@@ -1203,8 +1203,8 @@ TEST(FMaterialGraphOperationsTests, MaterialOutputUsesStablePinsAndOrdinaryNodeC
 	EXPECT_FALSE(Material->GetExpressionInputForProperty(EMaterialProperty::MP_Roughness)->IsConnected());
 	ASSERT_TRUE(Transactions->Redo());
 	const auto Revision = Material->GetMaterialCompileDebugInfo().AuthoredRevision;
-	const FMaterialGraphNodePresentation Position{OutputId, 600, 120};
-	ASSERT_TRUE(AuthoringGraph->MoveNodes(std::span(&Position, 1)));
+	const FMaterialGraphNodePosition Position{OutputId, 600, 120};
+	ASSERT_TRUE(AuthoringGraph->MoveSelection(std::span(&Position, 1)));
 	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
 	EXPECT_TRUE(Events.back().Has(EMaterialGraphChange::RootPosition));
 	const FMaterialInputDefault Default{.Kind = EMaterialInputDefaultKind::Literal,
@@ -1221,8 +1221,8 @@ TEST(FMaterialGraphOperationsTests, MaterialOutputUsesStablePinsAndOrdinaryNodeC
 	EXPECT_FALSE(GraphEditInternals::WriteInputDefault(Material.Get(), static_cast<EMaterialProperty>(255), Default, false));
 	const auto BeforeRejected = Events.size();
 	EXPECT_FALSE(AuthoringGraph->RemoveNodes(std::span(&OutputId, 1)));
-	FMaterialGraphClipboardPayload Clipboard;
-	EXPECT_FALSE(AuthoringGraph->CopySelection(std::span(&OutputId, 1), Clipboard));
+
+	EXPECT_FALSE(AuthoringGraph->CopySelection(std::span(&OutputId, 1)));
 	{
 		const auto Missing = FGuid::NewGuid();
 		EXPECT_EQ(AuthoringGraph->RemoveNodes(std::span(&Missing, 1)).Status, EMaterialGraphCommandStatus::NoChange);
@@ -1245,7 +1245,7 @@ TEST(FMaterialGraphOperationsTests, InvalidTypesRemainEditableAndUndoRestoresDia
 	ASSERT_TRUE(Vector); ASSERT_TRUE(Scalar);
 	const auto Original = Material->GetExpressionCollection().Expressions;
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), EMaterialProperty::MP_BaseColor, FMaterialProgramLink{Vector->front()}, true));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), EMaterialProperty::MP_BaseColor, FMaterialProgramLink{Vector->front()}, true).DidChange());
 	EXPECT_TRUE(HasGraphDiagnostics(*Material));
 	ASSERT_TRUE(AuthoringGraph->FindNode(Scalar.value())->SetConstantValue(FMaterialParameterValue::MakeScalar(.75f)));
 	EXPECT_TRUE(HasGraphDiagnostics(*Material));
@@ -1306,11 +1306,11 @@ TEST(FMaterialGraphOperationsTests, AttributeInputsSharePinAdmissionAndUndoStruc
 	EXPECT_EQ(Selected->StoredIndex, Slot);
 	EXPECT_FALSE(GetExpression->GetOutput(1));
 	const auto* RootInput = Material->GetExpressionInputForProperty(Property);
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Property, {GetId, 0, PortId}, false, false));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Property, {GetId, 0, PortId}, false, false).DidChange());
 	EXPECT_EQ(RootInput->OutputIndex, Slot);
 	EXPECT_EQ(RootInput->GetOutputId(), PortId);
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Property, {}, true, false));
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Property, {GetId, Slot}, false, false));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Property, {}, true, false).DidChange());
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Property, {GetId, Slot}, false, false).DidChange());
 	EXPECT_EQ(RootInput->OutputIndex, Slot);
 	EXPECT_EQ(RootInput->GetOutputId(), PortId);
 	const auto Scalar = Testing::CreateGraphConstant(*AuthoringGraph, .25f);
@@ -1342,7 +1342,7 @@ TEST(FMaterialGraphOperationsTests, AttributeInputsSharePinAdmissionAndUndoStruc
 	EXPECT_EQ(History->GetQueueLength(), 0u);
 	ASSERT_TRUE(Testing::ResolvePin(*AuthoringGraph, Source));
 	ASSERT_TRUE(Node->CanSetAttributeInput(Property, Testing::ResolvePin(*AuthoringGraph, Source)).Allows(true));
-	ASSERT_TRUE(Node->SetAttributeInput(Property, *Testing::ResolvePin(*AuthoringGraph, Source)));
+	ASSERT_TRUE(Node->SetAttributeInput(Property, *Testing::ResolvePin(*AuthoringGraph, Source)).DidChange());
 	const auto* SetExpression = Node->GetMaterialExpression();
 	ASSERT_NE(SetExpression, nullptr);
 	EXPECT_EQ(SetExpression->GetInputName(Slot + 1), Definition->Name);
@@ -1354,7 +1354,7 @@ TEST(FMaterialGraphOperationsTests, AttributeInputsSharePinAdmissionAndUndoStruc
 		Schema.CanCreateConnection(Testing::ResolvePin(*AuthoringGraph, Source), Testing::ResolvePin(*AuthoringGraph, Pin)).Response);
 	EXPECT_FALSE(Node->CanSetAttributeInput(Property, Testing::ResolvePin(*AuthoringGraph, WrongWidth)).Allows(true));
 	EXPECT_FALSE(Schema.CanCreateConnection(Testing::ResolvePin(*AuthoringGraph, WrongWidth), Testing::ResolvePin(*AuthoringGraph, Pin)).Allows(true));
-	EXPECT_FALSE(Node->SetAttributeInput(Property, *Testing::ResolvePin(*AuthoringGraph, Source)));
+	EXPECT_EQ(Node->SetAttributeInput(Property, *Testing::ResolvePin(*AuthoringGraph, Source)).Status, EMaterialGraphCommandStatus::NoChange);
 	EXPECT_EQ(History->GetQueueLength(), 1u);
 	ASSERT_TRUE(Testing::InputView(*AuthoringGraph, Pin));
 	EXPECT_EQ(Testing::InputView(*AuthoringGraph, Pin)->Link.SourceNodeId, Source.SourceNodeId);
@@ -1365,7 +1365,7 @@ TEST(FMaterialGraphOperationsTests, AttributeInputsSharePinAdmissionAndUndoStruc
 	ASSERT_TRUE(OtherOutput);
 	EXPECT_EQ(Node->CanSetAttributeInput(Property, OtherOutput).Response, EMaterialGraphConnectionResponse::ReplaceInput);
 	EXPECT_EQ(Schema.CanCreateConnection(OtherOutput, Testing::ResolvePin(*AuthoringGraph, Pin)).Response, EMaterialGraphConnectionResponse::ReplaceInput);
-	ASSERT_TRUE(Node->SetAttributeInput(Property, *OtherOutput));
+	ASSERT_TRUE(Node->SetAttributeInput(Property, *OtherOutput).DidChange());
 	EXPECT_EQ(Testing::InputView(*AuthoringGraph, Pin)->Link.SourceNodeId, OtherSource.SourceNodeId);
 	ASSERT_TRUE(History->Undo());
 	EXPECT_EQ(Testing::InputView(*AuthoringGraph, Pin)->Link.SourceNodeId, Source.SourceNodeId);
@@ -1399,8 +1399,8 @@ TEST(FMaterialGraphOperationsTests, ExtractOutputDefaultPreservesMaterialAttribu
 	Graph.Outputs.Get(EMaterialProperty::MP_Metallic).SetConstant({.7f});
 	ASSERT_TRUE(Graph.Apply(*Material));
 	TStrongObjectPtr<DMaterialGraph> EditorGraph(DMaterialGraph::Create(*Material));
-	const FMaterialGraphNodePresentation Position{EditorGraph->GetRootNode()->GetView().Node.Id, 600, 120};
-	ASSERT_TRUE(EditorGraph->MoveNodes(std::span(&Position, 1), false));
+	const FMaterialGraphNodePosition Position{EditorGraph->GetRootNode()->GetView().Node.Id, 600, 120};
+	ASSERT_TRUE(EditorGraph->MoveSelection(std::span(&Position, 1), false));
 
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const auto Before = Material->CaptureRootInputs();
@@ -1470,11 +1470,11 @@ TEST(FMaterialGraphOperationsTests, OutputModeKeepsRootPinsAndLinksAcrossUndoRed
 	ASSERT_TRUE(Transactions->Redo());
 	CheckPins(true);
 	// Editing either stored connection set never switches the mode or clears the other.
-	ASSERT_TRUE(Testing::WriteConnection(Material, EMaterialProperty::MP_BaseColor, FMaterialProgramLink{}, true, false));
+	ASSERT_TRUE(Testing::WriteConnection(Material, EMaterialProperty::MP_BaseColor, FMaterialProgramLink{}, true, false).DidChange());
 	EXPECT_TRUE(Material->UsesMaterialAttributes());
 	EXPECT_EQ(*Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes), Before.Attributes);
-	ASSERT_TRUE(Testing::WriteConnection(Material, EMaterialProperty::MP_BaseColor, FMaterialProgramLink{Before.Get(EMaterialProperty::MP_BaseColor).Connection.GetExpressionId(), static_cast<uint8>(Before.Get(EMaterialProperty::MP_BaseColor).Connection.OutputIndex), Before.Get(EMaterialProperty::MP_BaseColor).Connection.GetOutputId()}, true, false));
-	ASSERT_TRUE(Testing::WriteConnection(Material, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{}, true, false));
+	ASSERT_TRUE(Testing::WriteConnection(Material, EMaterialProperty::MP_BaseColor, FMaterialProgramLink{Before.Get(EMaterialProperty::MP_BaseColor).Connection.GetExpressionId(), static_cast<uint8>(Before.Get(EMaterialProperty::MP_BaseColor).Connection.OutputIndex), Before.Get(EMaterialProperty::MP_BaseColor).Connection.GetOutputId()}, true, false).DidChange());
+	ASSERT_TRUE(Testing::WriteConnection(Material, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{}, true, false).DidChange());
 	EXPECT_EQ(*Material->GetNumericInputForProperty(EMaterialProperty::MP_BaseColor), Before.Get(EMaterialProperty::MP_BaseColor));
 	// An empty packed input uses standard defaults, independently of retained individual values.
 	std::vector<DMaterialExpression*> Expressions;
@@ -1600,32 +1600,35 @@ TEST(FMaterialGraphOperationsTests, RootConnectionsPreserveDefaultsAndRecordOnly
 	const auto Target = EMaterialProperty::MP_Roughness;
 	const auto Original = FMaterialProgramLink{First.value()};
 	const auto Source = FMaterialProgramLink{Second.value()};
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Target, Original, true, false));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Target, Original, true, false).DidChange());
 	const auto Before = Material->CaptureRootInputs();
 	Tests::FTestEditorTransactorOwner Transactions;
-	std::string Error;
-	EXPECT_FALSE(Testing::WriteConnection(Material.Get(), Target, Source, false, true, &Error));
-	EXPECT_EQ(Error.find("The graph input is already connected."), 0u);
-	EXPECT_FALSE(Testing::WriteConnection(Material.Get(), Target, Original, false));
-	EXPECT_FALSE(GraphEditInternals::WriteRootConnection(Material.Get(), Target, {Testing::FindExpression(Material.Get(), Second.value()), 256},
-		true, true, &Error));
-	EXPECT_EQ(Error, "The source output no longer exists.");
-	EXPECT_FALSE(Testing::WriteConnection(Material.Get(), Target, FMaterialProgramLink{FGuid::NewGuid()}, true, true, &Error));
-	EXPECT_EQ(Error.find("The source output no longer exists."), 0u);
-	EXPECT_FALSE(Testing::WriteConnection(Material.Get(), static_cast<EMaterialProperty>(254), Source, true, true, &Error));
-	EXPECT_EQ(Error, "The material attribute pin is invalid.");
+	const auto Occupied = Testing::WriteConnection(Material.Get(), Target, Source, false, true);
+	EXPECT_EQ(Occupied.Status, EMaterialGraphCommandStatus::Rejected);
+	EXPECT_EQ(Occupied.Message, "The graph input is already connected.");
+	EXPECT_EQ(Testing::WriteConnection(Material.Get(), Target, Original, false).Status, EMaterialGraphCommandStatus::NoChange);
+	const auto InvalidOutput = GraphEditInternals::WriteRootConnection(Material.Get(), Target,
+		{Testing::FindExpression(Material.Get(), Second.value()), 256}, true, true);
+	EXPECT_EQ(InvalidOutput.Status, EMaterialGraphCommandStatus::Rejected);
+	EXPECT_EQ(InvalidOutput.Message, "The source output no longer exists.");
+	const auto MissingSource = Testing::WriteConnection(Material.Get(), Target, FMaterialProgramLink{FGuid::NewGuid()}, true, true);
+	EXPECT_EQ(MissingSource.Status, EMaterialGraphCommandStatus::Rejected);
+	EXPECT_EQ(MissingSource.Message, "The source output no longer exists.");
+	const auto InvalidProperty = Testing::WriteConnection(Material.Get(), static_cast<EMaterialProperty>(254), Source, true, true);
+	EXPECT_EQ(InvalidProperty.Status, EMaterialGraphCommandStatus::Rejected);
+	EXPECT_EQ(InvalidProperty.Message, "The material attribute pin is invalid.");
 	EXPECT_EQ(Material->CaptureRootInputs(), Before);
 	EXPECT_FALSE(Transactions->CanUndo());
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Target, Source, true));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Target, Source, true).DidChange());
 	ASSERT_NE(Testing::InputView(*AuthoringGraph, Target), nullptr);
 	EXPECT_EQ(Testing::InputView(*AuthoringGraph, Target)->Link, Source);
-	EXPECT_FALSE(Testing::WriteConnection(Material.Get(), Target, Source, true));
+	EXPECT_EQ(Testing::WriteConnection(Material.Get(), Target, Source, true).Status, EMaterialGraphCommandStatus::NoChange);
 	EXPECT_EQ(Transactions->GetQueueLength(), 1u);
 	const auto Default = Before.Get(Target).Constant;
 	EXPECT_TRUE(std::ranges::equal(Material->GetNumericInputForProperty(Target)->Constant, Default));
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Material->CaptureRootInputs(), Before);
-	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Target, FMaterialProgramLink{}, true));
+	ASSERT_TRUE(Testing::WriteConnection(Material.Get(), Target, FMaterialProgramLink{}, true).DidChange());
 	EXPECT_FALSE(Material->GetNumericInputForProperty(Target)->Connection.IsConnected());
 	EXPECT_TRUE(std::ranges::equal(Material->GetNumericInputForProperty(Target)->Constant, Default));
 	const auto* RootPin = AuthoringGraph->FindRootPin(Target);
@@ -1771,9 +1774,10 @@ TEST(FMaterialGraphOperationsTests, TextureSamplingModeUsesSharedUndoAndRetainsI
 	EXPECT_EQ(CaptureExpressions(*Material), Before);
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(CaptureExpressions(*Material), After);
-	FMaterialGraphClipboardPayload Clipboard;
-	ASSERT_TRUE(AuthoringGraph->CopySelection(std::array{Sample->Id}, Clipboard));
-	ASSERT_TRUE(AuthoringGraph->Paste(Clipboard, 200, 200));
+
+	auto Clipboard = AuthoringGraph->CopySelection(std::array{Sample->Id});
+	ASSERT_TRUE(Clipboard);
+	ASSERT_TRUE(AuthoringGraph->Paste(*Clipboard, 200, 200));
 	const auto& Expressions = Material->GetExpressionCollection().Expressions;
 	EXPECT_EQ(std::ranges::count_if(Expressions, [](const auto& E) {
 		const auto* S = Cast<DMaterialExpressionTextureSampleParameter2D>(E.Get());
