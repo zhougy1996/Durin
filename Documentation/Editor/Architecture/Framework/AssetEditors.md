@@ -108,7 +108,7 @@ share the same family/method/mode/role rules;
 primary status and explicit host requirements additionally constrain reuse.
 The subsystem forwards asset relocation to the owning Toolkit through
 `OnResourceIdRemapped`. This preserves the window identity.
-Explicit package reload and editor Discard use the same subsystem participant
+Explicit package reload and package-level Discard use the same subsystem participant
 assembly. Affected Toolkits are selected through the asset association index.
 Participants validate their source binding and commit replacement references.
 On publication the subsystem refreshes Toolkit presentation and updates the

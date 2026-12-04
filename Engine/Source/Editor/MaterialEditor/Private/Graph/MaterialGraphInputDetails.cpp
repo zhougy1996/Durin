@@ -1,8 +1,10 @@
 #include "MaterialGraphCanvas.h"
+#include "DObject/Class.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
+#include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionParameter.h"
@@ -33,6 +35,94 @@ namespace Durin::MaterialEditor
 			if (const auto* Function = Cast<DMaterialFunction>(Owner)) return Function->GetFunctionRevision();
 			return 0;
 		}
+
+		auto GetFunctionPort(const DMaterialExpression* Expression) -> const FMaterialFunctionPort*
+		{
+			if (const auto* Input = Cast<DMaterialExpressionFunctionInput>(Expression)) return &Input->Port;
+			if (const auto* Output = Cast<DMaterialExpressionFunctionOutput>(Expression)) return &Output->Port;
+			return nullptr;
+		}
+
+		template<typename Enum>
+		auto DrawFunctionPortChoice(const char* Label, Enum& Value, const char* Options) -> bool
+		{
+			int Choice = static_cast<int>(Value);
+			if (!DetailsStyle::EditRow(Label, [&] { return ImGui::Combo("##Value", &Choice, Options); })) return false;
+			Value = static_cast<Enum>(Choice);
+			return true;
+		}
+
+		auto DrawFunctionPortDefault(FMaterialFunctionPort& Port, const FMaterialFunctionSignature& Signature) -> bool
+		{
+			using Kind = EMaterialFunctionDefaultKind;
+			using Type = EMaterialProgramValueType;
+			auto& Default = Port.Default;
+			bool bChanged = DrawFunctionPortChoice("Default Kind", Default.Kind, "None\0Numeric\0Texture\0Surface\0Other Input\0UV0\0");
+			switch (Default.Kind)
+			{
+			case Kind::Numeric:
+				if (Port.Type <= Type::Float4)
+					bChanged |= DetailsStyle::EditRow("Default", [&] {
+						return ImGui::InputScalarN("##Value", ImGuiDataType_Float, &Default.Numeric.X, static_cast<int>(Port.Type) + 1);
+					});
+				break;
+			case Kind::Input:
+				bChanged |= DetailsStyle::EditRow("Default Input", [&] {
+					if (!ImGui::BeginCombo("##Value", "Select input")) return false;
+					bool bSelected = false;
+					for (const auto& Input : Signature.Inputs)
+					{
+						if (Input.Type != Port.Type || Input.Id == Port.Id) continue;
+						ImGui::PushID(Input.Id.ToString().c_str());
+						if (ImGui::Selectable(Input.Name.c_str(), Input.Id == Default.InputId))
+						{
+							Default.InputId = Input.Id;
+							bSelected = true;
+						}
+						ImGui::PopID();
+					}
+					ImGui::EndCombo();
+					return bSelected;
+				});
+				break;
+			case Kind::Texture:
+			{
+				const char* Addresses = "Repeat\0Mirrored Repeat\0Clamp To Edge\0";
+				bChanged |= DrawFunctionPortChoice("Fallback", Default.TextureFallback,
+					Port.Type == Type::TextureCube ? "White\0Black\0" : "White\0Black\0Flat RG Normal\0");
+				bChanged |= DrawFunctionPortChoice("Min Filter", Default.Sampler.MinFilter,
+					"Nearest\0Linear\0Nearest Mipmap Nearest\0Linear Mipmap Nearest\0Nearest Mipmap Linear\0Linear Mipmap Linear\0");
+				bChanged |= DrawFunctionPortChoice("Mag Filter", Default.Sampler.MagFilter, "Nearest\0Linear\0");
+				bChanged |= DrawFunctionPortChoice("Address U", Default.Sampler.AddressU, Addresses);
+				bChanged |= DrawFunctionPortChoice("Address V", Default.Sampler.AddressV, Addresses);
+				bChanged |= DrawFunctionPortChoice("Address W", Default.Sampler.AddressW, Addresses);
+				break;
+			}
+			case Kind::MaterialAttributes:
+				for (const auto& Definition : FMaterialAttributeDefinitionMap::GetDefinitions())
+				{
+					auto Value = GetMaterialSurfaceOutputDefault(std::as_const(Default.Surface), Definition.Property);
+					const int Components = static_cast<int>(GetMaterialSurfaceOutputType(Definition.Property)) + 1;
+					if (DetailsStyle::EditRow(Definition.Name.data(), [&] {
+						return ImGui::InputScalarN("##Value", ImGuiDataType_Float, &Value.X, Components);
+					}))
+					{
+						GetMaterialSurfaceOutputDefault(Default.Surface, Definition.Property) = Value;
+						bChanged = true;
+					}
+				}
+				break;
+			case Kind::None:
+			case Kind::UV0:
+				break;
+			}
+			return bChanged;
+		}
+	}
+
+	auto DMaterialFunctionPortDetailsDraft::GetEditTarget() -> FPropertyEditTarget
+	{
+		return FPropertyEditTarget::ForMember(this, StaticClass()->FindPropertyByName("Port"));
 	}
 
 	auto FMaterialGraphCanvas::CommitParameterValue(const FMaterialParameterDefinition& Parameter,
@@ -367,6 +457,12 @@ namespace Durin::MaterialEditor
 		{
 			if (FinishDetailsEdit(ImGui::IsKeyPressed(ImGuiKey_Escape, false))) ExpressionDetails->SetObject(nullptr);
 		}
+		if (FunctionPortDetails)
+		{
+			const auto* Node = GetSelectedDetailsNode();
+			if (!Node || FObjectKey(Node->GetMaterialExpression()) != FunctionPortDetails->Terminal)
+				FunctionPortDetails.reset();
+		}
 		if (!NodeLiteralDraft) return;
 		const auto* Owner = EditorGraph->GetMaterialOrFunction();
 		if (!Owner || ImGui::IsKeyPressed(ImGuiKey_Escape, false)
@@ -380,6 +476,91 @@ namespace Durin::MaterialEditor
 		const auto Draft = *std::exchange(NodeLiteralDraft, std::nullopt);
 		if (const auto* Pin = Draft.Pin.Resolve(*EditorGraph))
 			CheckCommand(Pin->GetOwningNode()->PinDefaultValueChanged(Pin, Draft.Value));
+	}
+
+	auto FMaterialGraphCanvas::DrawFunctionPortDetails(DMaterialGraphNode& Node, DMaterialFunction& Function,
+		DMaterialExpression& Terminal, const FMaterialFunctionPort& Port, bool bOutput) -> void
+	{
+		const FObjectKey Identity(&Terminal);
+		if (!FunctionPortDetails || FunctionPortDetails->Terminal != Identity || FunctionPortDetails->Baseline != Port)
+		{
+			if (!FinishDetailsEdit(true)) return;
+			auto* Draft = NewObject<DMaterialFunctionPortDetailsDraft>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
+			Draft->Port = Port;
+			FunctionPortDetails = FFunctionPortDetails{Identity, Port, TStrongObjectPtr<DMaterialFunctionPortDetailsDraft>(Draft)};
+		}
+
+		const auto Draft = FunctionPortDetails->Draft;
+		ExpressionDetailsFrame = ImGui::GetFrameCount();
+		ExpressionDetails->SetObject(Draft.Get());
+		ExpressionDetails->Draw({.bShouldTransact = false, .ReportError = Services.ReportError, .ReportPropertyError = Services.ReportError},
+			{.ExtendLayout = [&](FDetailLayoutBuilder& Layout) {
+				Layout.ReplaceDefaultProperties();
+				Layout.AddCustomRow({}, [&](FPropertyView& View, const FPropertyViewContext& Context) {
+					using Type = EMaterialProgramValueType;
+					using Kind = EMaterialFunctionDefaultKind;
+					const auto Target = Draft->GetEditTarget();
+					const auto EditField = [&](const char* Member, const char* Label) {
+						return View.EditProperty(Context, Target.ForStructMember(FMaterialFunctionPort::StaticStruct()->FindPropertyByName(Member)),
+							{.Label = Label});
+					};
+					const auto EditPort = [&](const FMaterialFunctionPort& Value) {
+						return View.SubmitPropertyValueEdit(Context, Target, [&](FProperty* Property, void* Container, uint32 Index) {
+							*Property->ContainerPtrToValuePtr<FMaterialFunctionPort>(Container, Index) = Value;
+						}, false);
+					};
+
+					bool bChanged = EditField("Name", "Name");
+					auto Value = Draft->Port;
+					if (DrawFunctionPortChoice("Type", Value.Type, "Float\0Float2\0Float3\0Float4\0Texture2D\0TextureCube\0Material Attributes\0"))
+					{
+						Value.Default = {};
+						if (!bOutput && !Value.bRequired)
+							Value.Default.Kind = Value.Type <= Type::Float4 ? Kind::Numeric
+								: Value.Type <= Type::TextureCube ? Kind::Texture : Kind::MaterialAttributes;
+						bChanged |= EditPort(Value);
+					}
+					bChanged |= EditField("DisplayOrder", "Order");
+					bChanged |= EditField("bAdvanced", "Advanced");
+					if (bOutput) return bChanged;
+
+					bChanged |= EditField("bRequired", "Required");
+					Value = Draft->Port;
+					if (Value.bRequired)
+					{
+						Value.Default = {};
+						if (Value != Draft->Port) bChanged |= EditPort(Value);
+					}
+					else if (DrawFunctionPortDefault(Value, Function.GetFunctionSignature())) bChanged |= EditPort(Value);
+					return bChanged;
+				});
+			}});
+
+		const bool bApply = ImGui::Button("Apply Port");
+		ImGui::SameLine();
+		const bool bRemove = ImGui::Button("Remove Port");
+		if (bApply && FinishDetailsEdit(false)) CheckCommand(ApplyFunctionPortDraft(Node));
+		else if (bRemove && FinishDetailsEdit(false)) CheckCommand(EditorGraph->RemovePort(bOutput, Draft->Port.Id));
+	}
+
+	auto FMaterialGraphCanvas::ApplyFunctionPortDraft(DMaterialGraphNode& Node) -> FMaterialGraphCommandResult
+	{
+		const auto* Terminal = Node.GetMaterialExpression();
+		const auto* Port = GetFunctionPort(Terminal);
+		if (!FunctionPortDetails || !Port || FunctionPortDetails->Terminal != FObjectKey(Terminal) || FunctionPortDetails->Baseline != *Port)
+			return GraphEditInternals::RejectCommand("The function port changed while it was being edited.");
+		const auto Draft = FunctionPortDetails->Draft;
+		auto Value = Draft->Port;
+		if (Cast<DMaterialExpressionFunctionOutput>(Terminal))
+		{
+			Value.bRequired = false;
+			Value.Default = {};
+		}
+		else if (Value.bRequired) Value.Default = {};
+		const auto Result = Node.SetFunctionPort(Value);
+		if (Result && FunctionPortDetails && FunctionPortDetails->Draft.Get() == Draft.Get())
+			FunctionPortDetails->Baseline = std::move(Value);
+		return Result;
 	}
 
 	auto FMaterialGraphCanvas::DrawSelectionDetails() -> void
@@ -400,6 +581,14 @@ namespace Durin::MaterialEditor
 				ImGui::TextColored({1, .65f, .25f, 1}, "Diagnostic UV field: %s", UVNames[*SelectedDiagnostic->UVFieldIndex]);
 			else if (SelectedDiagnostic->InputIndex)
 				ImGui::TextColored({1, .65f, .25f, 1}, "Diagnostic input: %u", *SelectedDiagnostic->InputIndex);
+		}
+		if (const auto* Port = GetFunctionPort(Expression.Get()))
+		{
+			if (auto* Function = Cast<DMaterialFunction>(&Owner))
+				DrawFunctionPortDetails(*SelectedNode, *Function, *Expression, *Port,
+					Cast<DMaterialExpressionFunctionOutput>(Expression.Get()) != nullptr);
+			ImGui::PopID();
+			return;
 		}
 		if (Cast<DMaterialExpressionScalarConstant>(Expression.Get()) || Cast<DMaterialExpressionVector2Constant>(Expression.Get())
 			|| Cast<DMaterialExpressionVector3Constant>(Expression.Get()) || Cast<DMaterialExpressionVector4Constant>(Expression.Get()))

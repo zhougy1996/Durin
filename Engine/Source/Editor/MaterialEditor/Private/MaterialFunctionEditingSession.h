@@ -2,48 +2,41 @@
 
 #include "CoreMinimal.h"
 #include "DObject/StrongObjectPtr.h"
+#include "Graph/MaterialFunctionPreviewController.h"
 #include "Materials/MaterialFunction.h"
-#include "MaterialFunctionPreview.h"
 
 namespace Durin::MaterialEditor
 {
 	class DMaterialGraph;
 	class FMaterialGraphCanvas;
-	class FMaterialPreview;
 
 	// Owns the editable function draft and its derived presentation.
 	struct FMaterialFunctionEditingSession
 	{
+	private:
 		TStrongObjectPtr<DMaterialFunction> Source;
 		TStrongObjectPtr<DPackage> WorkingPackage;
 		TStrongObjectPtr<DMaterialFunction> Working;
 		std::pair<uint64, uint64> SourceRevision;
 		uint64 PublishedWorkingRevision = 0;
 		bool bPublishing = false;
-		FStrongObjectPtr PreviewPackage;
-		FStrongObjectPtr PreviewMaterial;
+
+	public:
 		TStrongObjectPtr<DMaterialGraph> Graph;
 		std::unique_ptr<FMaterialGraphCanvas> Canvas;
-		std::shared_ptr<FMaterialPreview> Preview;
-		FGuid Output;
-		FMaterialFunctionPreviewInvalidation PreviewInvalidation;
-		bool bPreviewValid = false;
-		bool bOutputPort = false;
-		FGuid EditingPort;
-		FGuid SelectedPortNode;
-		FMaterialFunctionPort PortBaseline;
-		FMaterialFunctionPort PortDraft;
-		std::array<char, 129> PortName{};
-		std::vector<FMaterialProgramDiagnostic> Diagnostics;
+		FMaterialFunctionPreviewController Preview;
 		FMaterialFunctionEditingSession();
 		~FMaterialFunctionEditingSession();
 		auto GetSource() const -> DMaterialFunction* { return Source.Get(); }
 		auto Function() const -> DMaterialFunction* { return Working.Get(); }
-		auto Material() const -> DMaterial*;
 		auto Initialize(DMaterialFunction& Original, std::string& Error) -> bool;
 		auto IsDirty() const -> bool;
-		auto Publish(std::string& Error, bool bForce = false) -> bool;
-		auto RetirePreview() -> void;
+		auto IsPublishing() const -> bool { return bPublishing; }
+		// A revision is available only while the draft is clean and idle.
+		auto GetReloadableDraftRevision() const -> std::optional<uint64>;
+		static auto ReadSourceRevision(DMaterialFunction& Asset) -> std::pair<uint64, uint64>;
+		auto ReplaceReloadedSource(TStrongObjectPtr<DMaterialFunction> Replacement, std::pair<uint64, uint64> Revision) noexcept -> void;
+		auto Publish(std::string& Error) -> bool;
 		auto RefreshSourceRevision() -> void;
 	};
 }

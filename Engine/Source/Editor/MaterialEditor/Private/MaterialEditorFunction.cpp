@@ -1,6 +1,5 @@
 #include "FMaterialEditor.h"
 #include "MaterialEditorUI.h"
-#include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
 #include "MaterialFunctionEditingSession.h"
@@ -11,13 +10,10 @@
 #include "ThirdParty/ImGui/imgui_internal.h"
 #include "DObject/Class.h"
 #include "DObject/Archive.h"
-#include "DObject/ObjectLifecycle.h"
 #include "Settings/MaterialEditorProfileSettings.h"
-#include "Widgets/MaterialPreview.h"
 #include "Widgets/MaterialFunctionCallPicker.h"
 #include "Graph/MaterialGraphCanvas.h"
 #include "Graph/MaterialGraphValueTypes.h"
-#include "MaterialFunctionPreview.h"
 #include "Workspace/MaterialEditorWorkspace.h"
 #include "Asset/Asset.h"
 #include "DObject/Package.h"
@@ -26,7 +22,6 @@
 #include "Editor/EditorEngine.h"
 #include "Transactions/Transaction.h"
 #include "Transactions/Transactor.h"
-#include "Misc/MountPaths.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditor.h"
 
@@ -34,21 +29,7 @@ namespace Durin::MaterialEditor
 {
 	FMaterialFunctionEditingSession::FMaterialFunctionEditingSession() = default;
 
-	auto FMaterialFunctionEditingSession::Material() const -> DMaterial*
-	{ return Cast<DMaterial>(PreviewMaterial.Get()); }
-
-	auto FMaterialFunctionEditingSession::RetirePreview() -> void
-	{
-		PreviewInvalidation.SetFunction(nullptr);
-		if (Preview) Preview->SetVisible(false);
-		Preview.reset();
-	}
-
-	FMaterialFunctionEditingSession::~FMaterialFunctionEditingSession()
-	{
-		RetirePreview();
-		if (PreviewPackage.Get()) MarkObjectHierarchyAsGarbage(PreviewPackage.Get());
-	}
+	FMaterialFunctionEditingSession::~FMaterialFunctionEditingSession() = default;
 
 
 	auto FMaterialEditor::SaveFunctionViewport() -> void
@@ -63,21 +44,19 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::ReleaseFunctionSession() -> void
 	{
-		if (auto Session = std::exchange(FunctionSession, {})) Session->RetirePreview();
+		if (auto Session = std::exchange(FunctionSession, {})) Session->Preview.Retire();
 	}
 
 	auto FMaterialEditor::RegisterUndo() -> void
 	{
 		if (UndoHandle.IsValid() || !EditorSession.GetEditor()) return;
 		auto* Transactions = EditorSession.GetEditor()->GetTransactor();
-		auto Listener = [Weak = weak_from_this()](bool bUndo) {
-			return [Weak, bUndo](const FTransactionContext& Context, bool bSucceeded) {
-				if (auto Owner = std::dynamic_pointer_cast<FMaterialEditor>(Weak.lock()); bSucceeded && Owner && Owner->IsEditorOpen())
-					Owner->HandleTransaction(Context, bUndo);
-			};
+		const auto Listener = [Weak = weak_from_this()](const FTransactionContext& Context, bool bSucceeded) {
+			if (auto Owner = std::dynamic_pointer_cast<FMaterialEditor>(Weak.lock()); bSucceeded && Owner && Owner->IsEditorOpen())
+				Owner->HandleTransaction(Context);
 		};
-		UndoHandle = Transactions->OnUndo().AddLambda(Listener(true));
-		RedoHandle = Transactions->OnRedo().AddLambda(Listener(false));
+		UndoHandle = Transactions->OnUndo().AddLambda(Listener);
+		RedoHandle = Transactions->OnRedo().AddLambda(Listener);
 	}
 
 	auto FMaterialEditor::UnregisterUndo() -> void
@@ -92,35 +71,26 @@ namespace Durin::MaterialEditor
 		RedoHandle.Reset();
 	}
 
-	auto FMaterialEditor::HandleTransaction(const FTransactionContext& Context, bool bUndo) -> void
+	auto FMaterialEditor::HandleTransaction(const FTransactionContext& Context) -> void
 	{
 		auto* Transactions = EditorSession.GetEditor()->GetTransactor();
 		const auto Index = Transactions->FindTransactionIndex(Context.TransactionId);
 		if (Index == INDEX_NONE) return;
 		const auto* Entry = Transactions->GetTransaction(Index);
-		auto* Working = FunctionSession ? static_cast<DObject*>(FunctionSession->Function())
-			: EditingSession ? EditingSession->GetWorkingMaterial() : nullptr;
+		const auto Function = FunctionSession;
+		const auto Material = EditingSession;
+		auto* Working = Function ? static_cast<DObject*>(Function->Function())
+			: Material ? Material->GetWorkingMaterial() : nullptr;
 		if (!Working || !Entry || !std::ranges::contains(Entry->GetAffectedPackages(), Working->GetPackage())) return;
-		if (bUndo) PostUndo(true);
-		else PostRedo(true);
-	}
 
-	auto FMaterialEditor::PostUndo(bool bSuccess) -> void
-	{
-		if (!bSuccess || !IsEditorOpen()) return;
-		if (const auto Session = FunctionSession)
-		{
-			if (Session->Graph) Session->Graph->LinkGraphNodesFromMaterial();
-		}
-		else if (EditingSession && EditingSession->Graph)
-			EditingSession->Graph->LinkGraphNodesFromMaterial();
-		ApplyWorkingCopy(EApplyMode::Replay);
+		const auto& Graph = Function ? Function->Graph : Material->Graph;
+		if (Graph) Graph->LinkGraphNodesFromMaterial();
 	}
 
 	auto FMaterialEditor::ResetFunctionSession(DMaterialFunction& Source) -> bool
 	{
 		const auto Previous = FunctionSession;
-		if (Previous && Previous->bPublishing) { SetError("Function publication is in progress."); return false; }
+		if (Previous && Previous->IsPublishing()) { SetError("Function publication is in progress."); return false; }
 		if (!RequestDeactivate() || FunctionSession != Previous) return false;
 		if (Previous)
 		{
@@ -138,23 +108,11 @@ namespace Durin::MaterialEditor
 				.OpenFunction = [this](std::string_view Path) { OpenReferencedMaterialAsset(*this, Path, DMaterialFunction::StaticClass()->GetQualifiedName().ToString()); }});
 		if (const auto* State = ProfileSettings->FindViewport(Source.GetObjectPath()))
 			Session->Canvas->SetViewport(State->Zoom, State->Pan);
-		const auto Mount = FMountPaths::FindMountForVirtualPath(Function->GetPackage()->GetPackagePath());
-		if (!Mount) { ErrorMessage = (Mount ? std::string{} : ToString(Mount.error())); return false; }
-		FPackagePath PreviewPath;
-		if (const auto PathValidation = FPackagePath::TryCreateWithDiagnostic(std::format("{}__FunctionPreview/{}", Mount->Mount->VirtualRoot, FGuid::NewGuid().ToString()), PreviewPath); !PathValidation)
+		if (auto Initialized = Session->Preview.Initialize(*Function, GetWindowId()); !Initialized)
 		{
-			ErrorMessage = ToString(PathValidation.error());
+			SetError(std::move(Initialized.error()));
 			return false;
 		}
-		auto* Package = NewObject<DPackage>(nullptr, FName(PreviewPath.GetView()), EObjectFlags::Transient);
-		Package->InitializeAssetPackage(PreviewPath);
-		Session->PreviewPackage = FStrongObjectPtr(Package);
-		auto* Material = NewObject<DMaterial>(DMaterial::StaticClass(), Package, "Preview", EObjectFlags::Transient);
-		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-		Session->PreviewMaterial = FStrongObjectPtr(Material);
-		Session->PreviewInvalidation.SetFunction(Function, Material);
-		Session->Preview = std::make_shared<FMaterialPreview>(GetWindowId());
-		if (!Function->GetFunctionSignature().Outputs.empty()) Session->Output = Function->GetFunctionSignature().Outputs.front().Id;
 		if (FunctionSession != Previous || IsClosed()) return false;
 		ReleaseFunctionSession();
 		FunctionSession = std::move(Session);
@@ -164,7 +122,7 @@ namespace Durin::MaterialEditor
 	auto FMaterialEditor::CancelFunctionInteractions() -> bool
 	{
 		const auto Session = FunctionSession;
-		return !Session || (!Session->bPublishing && Session->Canvas->CancelInteraction());
+		return !Session || (!Session->IsPublishing() && Session->Canvas->CancelInteraction());
 	}
 
 	auto FMaterialEditor::ResetFunctionLayout() -> void
@@ -199,9 +157,9 @@ namespace Durin::MaterialEditor
 				if (FunctionSession == Session && Session->Function()) DrawMaterialFunctionView(Source.GetObjectPath(), *Session);
 			},
 			[&](DObject&, bool Visible) {
-				if (Session->Preview) Session->Preview->SetVisible(Visible);
 				if (!Visible)
 				{
+					Session->Preview.SetVisible(false);
 					const auto DockType = Workspace::MakeDockType(GetPresentationRootKey(Workspace::EditorViewLayoutSlot));
 					if (ImGui::DockBuilderGetNode(TabLayout::MakeDockSpaceId(DockType, Workspace::FunctionLayoutVersion)))
 						TabLayout::SubmitDockSpace(DockType, Workspace::FunctionLayoutVersion,
@@ -243,134 +201,53 @@ namespace Durin::MaterialEditor
 		}
 	}
 
-	auto FMaterialEditor::DrawInterface(FMaterialFunctionEditingSession& Session) -> void
+	auto FMaterialEditor::DrawFunctionCallDetails(FMaterialFunctionEditingSession& Session) -> void
 	{
-		auto& Function = *Session.Function();
-		const auto Apply = [&](FMaterialGraphCommandResult Result) { if (!Result) ErrorMessage = FormatMaterialGraphCommandResult(Result); };
-		if (Session.Canvas->GetSelection().size() != 1)
-		{
-			Session.SelectedPortNode = {};
-			return;
-		}
+		if (Session.Canvas->GetSelection().size() != 1) return;
 		const auto* Id = std::get_if<FGuid>(&*Session.Canvas->GetSelection().begin());
 		if (!Id) return;
-		auto* Node = Session.Graph->FindNode(*Id);
-		if (!Node) return;
-		auto* Selected = Node->GetMaterialExpression();
-		if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Selected); Call && Call->Function.IsValid())
-		{
-			if (ImGui::Button("Open Function")) OpenReferencedMaterialAsset(*this, Call->Function->GetObjectPath(),
-				Call->Function->GetClass()->GetQualifiedName().ToString());
-			DrawMaterialFunctionCallInputs(*Session.Graph, *Id, ErrorMessage);
-		}
-		const auto* Input = Cast<DMaterialExpressionFunctionInput>(Selected);
-		const auto* Output = Cast<DMaterialExpressionFunctionOutput>(Selected);
-		const auto* Port = Input ? &Input->Port : Output ? &Output->Port : nullptr;
-		if (!Port) { Session.SelectedPortNode = {}; return; }
-		if (Session.SelectedPortNode != *Id || Session.PortBaseline != *Port)
-		{
-			Session.SelectedPortNode = *Id;
-			Session.EditingPort = Port->Id;
-			Session.bOutputPort = Output != nullptr;
-			Session.PortBaseline = Session.PortDraft = *Port;
-			std::snprintf(Session.PortName.data(), Session.PortName.size(), "%s", Port->Name.c_str());
-		}
-		ImGui::InputText("Name", Session.PortName.data(), Session.PortName.size());
-		int Type = static_cast<int>(Session.PortDraft.Type);
-		if (ImGui::Combo("Type", &Type, "Float\0Float2\0Float3\0Float4\0Texture2D\0TextureCube\0Material Attributes\0"))
-		{
-			Session.PortDraft.Type = static_cast<EMaterialProgramValueType>(Type);
-			Session.PortDraft.Default = {};
-			if (!Session.bOutputPort) Session.PortDraft.Default.Kind = Type < 4 ? EMaterialFunctionDefaultKind::Numeric
-				: Type <= 5 ? EMaterialFunctionDefaultKind::Texture : EMaterialFunctionDefaultKind::MaterialAttributes;
-		}
-		ImGui::InputInt("Order", &Session.PortDraft.DisplayOrder);
-		ImGui::Checkbox("Advanced", &Session.PortDraft.bAdvanced);
-		if (!Session.bOutputPort)
-		{
-			ImGui::Checkbox("Required", &Session.PortDraft.bRequired);
-			if (!Session.PortDraft.bRequired)
-			{
-				int Kind = static_cast<int>(Session.PortDraft.Default.Kind);
-				if (ImGui::Combo("Default Kind", &Kind, "None\0Numeric\0Texture\0Surface\0Other Input\0UV0\0"))
-					Session.PortDraft.Default.Kind = static_cast<EMaterialFunctionDefaultKind>(Kind);
-				if (Session.PortDraft.Default.Kind == EMaterialFunctionDefaultKind::Numeric)
-				{
-					const int Components = static_cast<int>(Session.PortDraft.Type) + 1;
-					if (Components >= 1 && Components <= 4)
-						ImGui::InputScalarN("Default", ImGuiDataType_Float, &Session.PortDraft.Default.Numeric.X, Components);
-				}
-				else if (Session.PortDraft.Default.Kind == EMaterialFunctionDefaultKind::Input)
-				{
-					if (ImGui::BeginCombo("Default Input", "Select input"))
-					{
-						for (const auto& Port : Function.GetFunctionSignature().Inputs)
-							if (Port.Type == Session.PortDraft.Type && Port.Id != Session.EditingPort && ImGui::Selectable(Port.Name.c_str()))
-								Session.PortDraft.Default.InputId = Port.Id;
-						ImGui::EndCombo();
-					}
-				}
-				else if (Session.PortDraft.Default.Kind == EMaterialFunctionDefaultKind::Texture)
-				{
-					int Fallback = static_cast<int>(Session.PortDraft.Default.TextureFallback);
-					if (ImGui::Combo("Fallback", &Fallback, Session.PortDraft.Type == EMaterialProgramValueType::TextureCube ? "White\0Black\0" : "White\0Black\0Flat RG Normal\0")) Session.PortDraft.Default.TextureFallback = static_cast<EMaterialTextureFallback>(Fallback);
-					auto& Sampler = Session.PortDraft.Default.Sampler;
-					int Min = static_cast<int>(Sampler.MinFilter), Mag = static_cast<int>(Sampler.MagFilter);
-					int U = static_cast<int>(Sampler.AddressU), V = static_cast<int>(Sampler.AddressV), W = static_cast<int>(Sampler.AddressW);
-					if (ImGui::Combo("Min Filter", &Min, "Nearest\0Linear\0Nearest Mipmap Nearest\0Linear Mipmap Nearest\0Nearest Mipmap Linear\0Linear Mipmap Linear\0")) Sampler.MinFilter = static_cast<EMaterialSamplerMinFilter>(Min);
-					if (ImGui::Combo("Mag Filter", &Mag, "Nearest\0Linear\0")) Sampler.MagFilter = static_cast<EMaterialSamplerMagFilter>(Mag);
-					if (ImGui::Combo("Address U", &U, "Repeat\0Mirrored Repeat\0Clamp To Edge\0")) Sampler.AddressU = static_cast<EMaterialSamplerAddressMode>(U);
-					if (ImGui::Combo("Address V", &V, "Repeat\0Mirrored Repeat\0Clamp To Edge\0")) Sampler.AddressV = static_cast<EMaterialSamplerAddressMode>(V);
-					if (ImGui::Combo("Address W", &W, "Repeat\0Mirrored Repeat\0Clamp To Edge\0")) Sampler.AddressW = static_cast<EMaterialSamplerAddressMode>(W);
-				}
-				else if (Session.PortDraft.Default.Kind == EMaterialFunctionDefaultKind::MaterialAttributes)
-					for (uint32 Index = 0; Index < FMaterialAttributeDefinitionMap::GetDefinitions().size(); ++Index)
-					{
-						ImGui::PushID(static_cast<int>(Index));
-						auto& Value = GetMaterialSurfaceOutputDefault(Session.PortDraft.Default.Surface, FMaterialAttributeDefinitionMap::GetDefinitions()[Index].Property);
-						ImGui::InputScalarN(FMaterialAttributeDefinitionMap::GetDefinitions()[Index].Name.data(), ImGuiDataType_Float, &Value.X,
-							static_cast<int>(GetMaterialSurfaceOutputType(FMaterialAttributeDefinitionMap::GetDefinitions()[Index].Property)) + 1);
-						ImGui::PopID();
-					}
-			}
-			else Session.PortDraft.Default = {};
-		}
-		if (ImGui::Button("Apply Port"))
-		{
-			Session.PortDraft.Name = Session.PortName.data();
-			if (Session.bOutputPort) { Session.PortDraft.bRequired = false; Session.PortDraft.Default = {}; }
-			const auto Result = Node->SetFunctionPort(Session.PortDraft);
-			if (Result) Session.PortBaseline = Session.PortDraft;
-			else ErrorMessage = FormatMaterialGraphCommandResult(Result);
-		}
-		if (Session.EditingPort.IsValid())
-		{
-			ImGui::SameLine();
-			if (ImGui::Button("Remove Port")) Apply(Session.Graph->RemovePort(Session.bOutputPort, Session.EditingPort));
-		}
+		const auto* Node = Session.Graph->FindNode(*Id);
+		const auto* Call = Node ? Cast<DMaterialExpressionFunctionCall>(Node->GetMaterialExpression()) : nullptr;
+		if (!Call || !Call->Function.IsValid()) return;
+		if (ImGui::Button("Open Function")) OpenReferencedMaterialAsset(*this, Call->Function->GetObjectPath(),
+			Call->Function->GetClass()->GetQualifiedName().ToString());
+		DrawMaterialFunctionCallInputs(*Session.Graph, *Id, ErrorMessage);
 	}
 
 	auto FMaterialEditor::DrawMaterialFunctionView(std::string_view Resource, FMaterialFunctionEditingSession& Session) -> void
 	{
 		auto& Function = *Session.Function();
-		const auto PreviewLease = Session.Preview;
+		auto& Preview = Session.Preview;
 		const auto IsCurrent = [&] { return IsEditorOpen() && FunctionSession.get() == &Session; };
 		if (!EditorSession.GetEditor()) { ImGui::TextDisabled("Editor transactions are unavailable."); return; }
-		if (ImGui::Button("Apply")) ApplyWorkingCopy(EApplyMode::Request);
+		if (ImGui::Button("Apply")) ApplyWorkingCopy();
 		if (!IsCurrent()) return;
 		ImGui::SameLine();
 		if (ImGui::Button("Save")) SaveCurrent();
 		if (!IsCurrent()) return;
 		ImGui::SameLine();
 		if (ImGui::Button("Compile Preview") && Session.Canvas->FinishDetailsEdit(false))
-			Session.PreviewInvalidation.RequestRefresh();
+			Preview.RequestRefresh();
 		ImGui::SameLine();
-		if (ImGui::BeginCombo("Output", Session.Output.IsValid() ? "Selected output" : "Choose output"))
+		const auto& Outputs = Function.GetFunctionSignature().Outputs;
+		const auto Selected = std::ranges::find(Outputs, Preview.GetOutput(), &FMaterialFunctionPort::Id);
+		const char* OutputLabel = Selected != Outputs.end() ? Selected->Name.c_str()
+			: Outputs.empty() ? "No outputs" : "Choose output";
+		FGuid ChosenOutput;
+		ImGui::BeginDisabled(Outputs.empty());
+		if (ImGui::BeginCombo("Output", OutputLabel))
 		{
-			for (const auto& Port : Function.GetFunctionSignature().Outputs)
-				if (ImGui::Selectable(Port.Name.c_str(), Port.Id == Session.Output)) { Session.Output = Port.Id; Session.PreviewInvalidation.RequestRefresh(); }
+			for (const auto& Port : Outputs)
+			{
+				ImGui::PushID(Port.Id.ToString().c_str());
+				if (ImGui::Selectable(Port.Name.c_str(), Port.Id == Preview.GetOutput())) ChosenOutput = Port.Id;
+				ImGui::PopID();
+			}
 			ImGui::EndCombo();
 		}
+		ImGui::EndDisabled();
+		if (ChosenOutput.IsValid()) Preview.SelectOutput(ChosenOutput);
+		if (!IsCurrent()) return;
 		ImGui::SameLine();
 		if (ImGui::Button("Window")) ImGui::OpenPopup("FunctionWindows");
 		if (ImGui::BeginPopup("FunctionWindows"))
@@ -381,24 +258,19 @@ namespace Durin::MaterialEditor
 			if (ImGui::MenuItem("Reset Layout")) ResetFunctionLayout();
 			ImGui::EndPopup();
 		}
-		if (!ErrorMessage.empty()) ImGui::TextWrapped("%s", ErrorMessage.c_str());
-		if (Session.PreviewInvalidation.ConsumeRefreshRequest())
-		{
-			auto Result = BuildMaterialFunctionPreview(Function, Session.Output, *Session.Material());
-			if (!IsCurrent()) return;
-			Session.Diagnostics = Result.Diagnostics;
-			Session.bPreviewValid = static_cast<bool>(Result);
-			if (!Result) ErrorMessage = FormatMaterialGraphCommandResult(Result);
-			else Session.Material()->CompileEdits();
-		}
-		else if (Session.Material()->GetMaterialCompileStatus().HasUnsubmittedEdits())
-			Session.Material()->CompileEdits();
+		DrawDraftActions();
 		if (!IsCurrent()) return;
+		if (!ErrorMessage.empty()) ImGui::TextWrapped("%s", ErrorMessage.c_str());
 		const auto DockType = Workspace::MakeDockType(GetPresentationRootKey(Workspace::EditorViewLayoutSlot));
 		static constexpr std::string_view PanelIds[]{"Graph", "Preview", "Details", "Inputs"};
 		RestoreDockLayout(Workspace::EditorViewLayoutSlot, DockType, Workspace::FunctionLayoutVersion, PanelIds);
 		const auto Size = ImGui::GetContentRegionAvail();
-		if (Size.x <= 0.0f || Size.y <= 0.0f) return;
+		if (Size.x <= 0.0f || Size.y <= 0.0f)
+		{
+			Preview.SetVisible(false);
+			Preview.Refresh();
+			return;
+		}
 		if (bPendingLayoutReset || !ImGui::DockBuilderGetNode(TabLayout::MakeDockSpaceId(DockType, Workspace::FunctionLayoutVersion)))
 		{
 			Workspace::BuildDefaultLayout(DockType, Size, true);
@@ -418,7 +290,7 @@ namespace Durin::MaterialEditor
 			if (BeginPanel("Details", "Details", &ProfileSettings->bDetailsVisible))
 			{
 				Session.Canvas->DrawSelectionDetails();
-				if (IsCurrent()) DrawInterface(Session);
+				if (IsCurrent()) DrawFunctionCallDetails(Session);
 			}
 			ImGui::End();
 			if (!IsCurrent()) return;
@@ -431,25 +303,38 @@ namespace Durin::MaterialEditor
 			ImGui::End();
 			if (!IsCurrent()) return;
 		}
+		Preview.Refresh();
+		if (!IsCurrent()) return;
 		const bool bPreviewPanel = ProfileSettings->bPreviewVisible;
 		const bool PreviewVisible = bPreviewPanel
 			&& BeginPanel("Preview", "Preview", &ProfileSettings->bPreviewVisible);
-		if (PreviewLease) PreviewLease->SetVisible(PreviewVisible);
+		Preview.SetVisible(PreviewVisible);
+		std::optional<std::pair<std::string, FGuid>> Navigation;
 		if (PreviewVisible)
 		{
 			const auto DrawDiagnostic = [&](const FMaterialProgramDiagnostic& Diagnostic) {
 				if (ImGui::Selectable(Diagnostic.Message.c_str()))
-				{
-					if (Diagnostic.FunctionAssetPath.empty() || Diagnostic.FunctionAssetPath == Function.GetObjectPath()) Session.Canvas->SelectAndFrame(Diagnostic.NodeId);
-					else NavigateToFunctionNode(*this, Diagnostic.FunctionAssetPath, Diagnostic.NodeId);
-				}
+					Navigation.emplace(Diagnostic.FunctionAssetPath, Diagnostic.NodeId);
 			};
-			for (const auto& Diagnostic : Session.Diagnostics) DrawDiagnostic(Diagnostic);
-			for (const auto& Diagnostic : Session.Material()->GetMaterialCompileDiagnostics()) DrawDiagnostic(Diagnostic);
-			if (Session.bPreviewValid) PreviewLease->Draw(Session.Material());
-			else ImGui::TextDisabled("The selected output is unavailable.");
+			if (!Preview.GetOutput().IsValid()) ImGui::TextDisabled("No function outputs to preview.");
+			if (const auto* Configuration = Preview.GetConfiguration())
+			{
+				if (!*Configuration && Configuration->Diagnostics.empty())
+					ImGui::TextWrapped("%s", Configuration->Message.c_str());
+				for (const auto& Diagnostic : Configuration->Diagnostics) DrawDiagnostic(Diagnostic);
+			}
+			for (const auto& Diagnostic : Preview.GetCompileDiagnostics()) DrawDiagnostic(Diagnostic);
+			Preview.Draw();
 		}
 		if (bPreviewPanel) ImGui::End();
+		if (!IsCurrent()) return;
+		if (Navigation)
+		{
+			const auto& [Path, NodeId] = *Navigation;
+			if (Path.empty() || Path == Function.GetObjectPath()) Session.Canvas->SelectAndFrame(NodeId);
+			else NavigateToFunctionNode(*this, Path, NodeId);
+			if (!IsCurrent()) return;
+		}
 		SaveDockLayout(Workspace::EditorViewLayoutSlot, DockType, Workspace::FunctionLayoutVersion, PanelIds);
 	}
 }

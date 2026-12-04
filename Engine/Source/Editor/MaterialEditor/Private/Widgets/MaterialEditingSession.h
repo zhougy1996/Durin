@@ -14,21 +14,19 @@ namespace Durin::MaterialEditor
 	// and refuses to overwrite an externally edited source material.
 	class FMaterialEditingSession
 	{
-		friend class FMaterialEditorReloadParticipant;
 	public:
 		FMaterialEditingSession();
 		~FMaterialEditingSession();
 		auto Initialize(DMaterial& Source, EMaterialEditCompileMode Mode,
 			std::string& Error) -> bool;
 		auto GetWorkingMaterial() const -> DMaterial* { return Working.Get(); }
-		auto GetSourceMaterial() const -> DMaterial* { return Source.Get(); }
+		auto GetSource() const -> DMaterial* { return Source.Get(); }
 		auto HasUnappliedChanges() const -> bool;
-		auto IsApplyPending() const -> bool { return bApplyPending; }
-		// Starts preview compilation when necessary; Tick publishes only its current result.
-		auto RequestApply(std::string& Error) -> bool;
-		auto Tick(std::string& Error) -> void;
-		auto CancelApply() -> void { bApplyPending = false; }
-		// Save's selected-owner barrier; never drains unrelated compilation.
+		// A revision is available only while the draft is clean and idle.
+		auto GetReloadableDraftRevision() const -> std::optional<uint64>;
+		static auto ReadSourceRevision(DMaterial& Asset) -> uint64;
+		auto ReplaceReloadedSource(TStrongObjectPtr<DMaterial> Replacement, uint64 Revision) noexcept -> void;
+		// Finishes compilation for this draft before publishing semantic changes.
 		auto FinishAndApply(std::string& Error) -> bool;
 
 		TStrongObjectPtr<DMaterialGraph> Graph;
@@ -44,9 +42,7 @@ namespace Durin::MaterialEditor
 		TStrongObjectPtr<DMaterial> Working;
 		FDelegateHandle WorkingChangeHandle;
 		uint64 SourceRevision = 0;
-		uint64 RequestedWorkingRevision = 0;
 		uint64 PublishedWorkingRevision = 0;
 		bool bPublishing = false;
-		bool bApplyPending = false;
 	};
 }

@@ -28,7 +28,7 @@ namespace Durin::MaterialEditor
 			return false;
 		}
 		Source = &InSource;
-		SourceRevision = Source->GetGraphChanges().GetEditRevision();
+		SourceRevision = ReadSourceRevision(*Source);
 		auto Package = CreateWorkingPackage(*InSource.GetPackage(), "__MaterialEditorPreview");
 		if (!Package) { Error = std::move(Package.error()); return false; }
 		WorkingPackage = std::move(*Package);
@@ -54,11 +54,28 @@ namespace Durin::MaterialEditor
 		if (!Working || !WorkingPackage) return false;
 		if (WorkingPackage->IsDirty()) return true;
 		if (!Source) return false;
-		if (Source->GetGraphChanges().GetEditRevision() != SourceRevision)
+		if (ReadSourceRevision(*Source) != SourceRevision)
 			return Working->GetGraphChanges().GetEditRevision() != PublishedWorkingRevision;
 		return Source->GetRootPosition() != Working->GetRootPosition()
 			|| Source->GetMaterialGraphPresentation() != Working->GetMaterialGraphPresentation()
 			|| HasSemanticChanges();
+	}
+
+	auto FMaterialEditingSession::GetReloadableDraftRevision() const -> std::optional<uint64>
+	{
+		if (!Working || bPublishing || HasUnappliedChanges()) return std::nullopt;
+		return Working->GetGraphChanges().GetEditRevision();
+	}
+
+	auto FMaterialEditingSession::ReadSourceRevision(DMaterial& Asset) -> uint64
+	{
+		return Asset.GetGraphChanges().GetEditRevision();
+	}
+
+	auto FMaterialEditingSession::ReplaceReloadedSource(TStrongObjectPtr<DMaterial> Replacement, uint64 Revision) noexcept -> void
+	{
+		Source = std::move(Replacement);
+		SourceRevision = Revision;
 	}
 
 	auto FMaterialEditingSession::HasSemanticChanges() const -> bool
@@ -84,7 +101,7 @@ namespace Durin::MaterialEditor
 			Error = "The source material is no longer available.";
 			return false;
 		}
-		if (Source->GetGraphChanges().GetEditRevision() != SourceRevision)
+		if (ReadSourceRevision(*Source) != SourceRevision)
 		{
 			Error = "The source material changed outside this document. Discard or reopen before applying.";
 			return false;
@@ -92,39 +109,8 @@ namespace Durin::MaterialEditor
 		return true;
 	}
 
-	auto FMaterialEditingSession::RequestApply(std::string& Error) -> bool
-	{
-		if (!CheckSource(Error)) return false;
-		if (!HasUnappliedChanges()) return true;
-		if (!HasSemanticChanges())
-		{
-			bApplyPending = false;
-			return ApplyCurrent(Error);
-		}
-		bApplyPending = true;
-		RequestedWorkingRevision = Working->GetGraphChanges().GetEditRevision();
-		if (!Working->GetMaterialCompileStatus().IsCurrent()) Working->CompileEdits();
-		Tick(Error);
-		return Error.empty();
-	}
-
-	auto FMaterialEditingSession::Tick(std::string& Error) -> void
-	{
-		if (!bApplyPending || !Working) return;
-		if (Working->GetGraphChanges().GetEditRevision() != RequestedWorkingRevision)
-		{
-			bApplyPending = false;
-			Error = "The preview changed while Apply was compiling. Apply the latest edits again.";
-			return;
-		}
-		if (!Working->IsCompilationFinished()) return;
-		bApplyPending = false;
-		ApplyCurrent(Error);
-	}
-
 	auto FMaterialEditingSession::FinishAndApply(std::string& Error) -> bool
 	{
-		bApplyPending = false;
 		if (!CheckSource(Error)) return false;
 		if (!HasUnappliedChanges()) return true;
 		if (!HasSemanticChanges()) return ApplyCurrent(Error);
@@ -178,7 +164,6 @@ namespace Durin::MaterialEditor
 				Source->SetMaterialGraphPresentation(Working->GetMaterialGraphPresentation());
 				Source->SetRootPosition(X, Y);
 			}
-			// History callbacks publish to the source while replay suppresses object-level dirtying.
 			if (Source->GetGraphChanges().GetEditRevision() != SourceRevision)
 				Source->GetPackage()->MarkDirty();
 			SourceRevision = Source->GetGraphChanges().GetEditRevision();

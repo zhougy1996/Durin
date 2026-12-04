@@ -66,13 +66,14 @@ does not deregister a FeatureLevel preparation already in progress. Semantic edi
 associations while retaining installed previews. Compile submits the
 working material through ordinary cache reuse. Running indicators derive from
 live resource associations rather than a stored execution enum. Cancel Compile cancels its pending
-work and pending Apply intent without blocking for worker retirement. Engine pumps automatic deadlines even for hidden
+work without blocking for worker retirement. Engine pumps automatic deadlines even for hidden
 documents. Closing the document cancels compilation and retires the working copy.
 Reopening or package replacement creates a fresh working copy with the preference.
 
-Apply requests compilation if necessary and publishes after the current preview
-has compiled successfully. Editing again while Apply is waiting cancels that
-publication intent. A failed or canceled compilation leaves the source unchanged.
+For semantic material edits, Apply submits compilation if needed and waits for
+the current draft's pending compilation before publishing. This includes a
+pending attempt when the installed program is already current. The wait is
+limited to the current draft. Apply requires a successful result for that draft.
 Apply checks the source material's authored publication revision for conflicts.
 Package relocation and edits to sibling assets leave that revision unchanged.
 Publication updates the existing source through material mutation boundaries and
@@ -97,12 +98,11 @@ the same domain, model, retained roots and selected shader contract. Preview and
 source do not share mutable expression children.
 
 
-Before applying changes, Save finishes the selected preview's pending compilation,
-even when the installed program is already current, then applies it and saves the
-source package. It never drains unrelated compiler jobs. Unapplied changes,
-preview compilation status, and source disk dirtiness are separate states. The
-document unsaved marker includes either unapplied changes or a dirty source
-package. Graph validation and dynamic parameter updates remain immediate on the
+Save uses the same Apply path and then saves the source package. Unapplied changes,
+preview compilation status, and source disk dirtiness are separate states. Both
+toolbars indicate when the draft needs Apply and when the source package needs
+Save. The document unsaved marker and the application exit flow include either
+condition. Graph validation and dynamic parameter updates remain immediate on the
 working copy; they reach the source and its scene dependents only through Apply.
 
 ## Reachable parameter views
@@ -182,51 +182,61 @@ Each `FMaterialFunctionEditingSession` owns a transient duplicate of the source
 function and its working package, canvas, and derived preview. The session
 also retains the source while it is open. Graph,
 port and layout edits affect only the draft; ordinary source-package saves and
-dependent materials cannot observe them. The editor also compares the draft to the applied source when Undo restores a clean working package. Source-package disk dirtiness does not set
-the function Toolkit's unapplied marker or require a second close confirmation.
-The derived preview uses a separate transient package. On the owning thread it
-captures the selected output directly from the working function's expressions.
+dependent materials cannot observe them. The editor also compares the draft to
+the applied source when Undo restores a clean working package.
+The function preview controller owns its output selection, transient material
+package, refresh requests, and viewport. It keeps the selected output while its
+GUID remains in the draft signature, including after Undo/Redo. If that output
+is removed, it selects the first output by display order, with ties resolved
+in signature order. An empty output list clears the preview presentation and
+diagnostics. On the owning thread the compiler captures the selected output
+directly from the working function's expressions.
 The function owns its expressions throughout capture, and workers consume the
 detached compiler input. Semantic edits and output changes cancel obsolete
 preview requests. Closing the document retires the preview and cancels its work.
 
 Function Apply checks source function and graph revisions for external
-conflicts, validates the prospective dependency closure (including recursion
-through the original source identity), then publishes expressions and presentation
-through the existing mutation APIs. It preserves source identity, notifies
-dependents and leaves the source package dirty without writing disk. Apply clears
+conflicts. Layout-only Apply updates presentation through the layout setter.
+Semantic Apply validates the prospective dependency closure, including recursion
+through the original source identity, then publishes expressions and their
+presentation through the expression setter. Semantic publication preserves
+source identity and notifies dependents. Both paths leave the source package
+dirty until Save. Apply clears
 the working package dirty bit only if notification callbacks did not edit the draft
 again. Save applies first and then persists the source. Function Apply is
 synchronous; shader compilation stays on the derived transient preview material
 and consuming materials. Compiler worker snapshots remain independent of this
 editor session state.
 
-The material toolkit routes successful history events for its working package to
-`PostUndo` and `PostRedo`. It relinks existing graph pins after the owner and
+The material toolkit handles successful history events for its working package.
+It relinks existing graph pins after the owner and
 expression callbacks have restored membership and published authored changes.
 Dependent graphs receive function changes through their existing subscriptions.
 See [graph transactions](MaterialGraphOperations.md#transactions-and-gestures)
 for command recording and gesture completion.
 
-After Undo/Redo restores a working graph, the toolkit applies the restored state
-to its source. This also applies after a prior Apply and when another toolkit
-initiates the replay. Publication is restricted to current working packages
-affected by the transaction. Material graph changes wait for a successful
-compile, and layout-only changes use the presentation path.
+Undo/Redo restores the draft and refreshes its graph for the affected current
+working package, including when another toolkit initiates the replay. A restored
+draft that differs from the last applied version needs a new Apply to reach the
+source and its dependents.
 
-The toolbar, Save, history replay, and Apply and Close share the toolkit's Apply
+The toolbar, Save, and Apply and Close share the toolkit's Apply
 entry point. Save persists the source package after Apply succeeds. Apply and
 Close publishes to the in-memory source and closes the editor, leaving the
 source package dirty. A failed Apply keeps the draft and close confirmation open.
-The close confirmation offers Apply and Close, Discard Draft and Close, and Cancel.
+The close confirmation is driven by unapplied draft changes and offers Apply and
+Close, Discard Draft and Close, and Cancel.
 Discard Draft and Close releases the working copy and preserves any already-applied
 source changes in memory. The toolbar and application exit still offer Save.
 
-The explicit function Discard command drops the draft and recreates it from the current in-memory
-source. Applied-but-unsaved source changes remain dirty and are not reverted.
-Explicit package reload asks the Toolkit for a replacement participant. It rejects
-a publishing or dirty draft and validates the prepared revision before commit.
-The Toolkit rebuilds the clean draft against the committed replacement.
+Discard Draft rebuilds either editor's draft from the current in-memory source.
+Applied changes stay in
+memory and the source package remains available to Save. Reload from Disk uses
+package reload to restore the saved source after the user confirms any unsaved
+package changes. Both sessions expose the same reload operations for checking a
+clean, idle draft and accepting a replacement source. The participant validates
+the captured draft and replacement revisions before committing. The Toolkit
+rebuilds the draft against the committed replacement.
 Relocation preserves the draft and remaps its resource identity and source token.
 
 Publication and drawing keep the session alive across synchronous callbacks, and
@@ -237,14 +247,10 @@ preview presentation immediately. An executing callback can finish safely but
 cannot perform a late Save or resume rendering a retired session. The session releases its working copy and package. Closing or rebuilding a draft
 preserves the global history, cursor and Undo barriers. History references keep
 old draft objects alive across GC. Replay targets those original objects, and
-only a transaction affecting the current working package can trigger publication
-from the open editor.
+only a transaction affecting the current working package refreshes the open
+editor's graph.
 
-The explicit base-material Discard command cancels pending Apply. If the source is clean, it recreates the
-working copy from the source. If the source has unsaved applied changes, the
-ordinary package-discard reload restores disk state and rebuilds the working
-copy. External package replacement also resets the working copy; relocation
-retains it while updating the Toolkit's resource path. Deletion and module shutdown
+Deletion and module shutdown
 release the working copy with its canvas and preview. Material-instance Toolkits
 continue editing their own overrides live and see base edits only after Apply.
 Material callbacks remain synchronous. Runtime discovery is sealed before

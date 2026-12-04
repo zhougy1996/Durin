@@ -79,16 +79,15 @@ namespace Durin::MaterialEditor
 		friend struct FMaterialEditingSessionTestAccess;
 		friend struct FMaterialGraphCanvasTestAccess;
 		friend struct FMaterialFunctionEditorTestAccess;
-		friend class FMaterialEditorReloadParticipant;
 
 		auto ResetEditingSession(DMaterial& Source) -> bool;
 		auto ReleaseMaterialSession() -> void;
 		auto GetActiveMaterial() const -> DMaterialInterface*;
-		enum class EApplyMode : uint8 { Request, Wait, Replay, UpdatePending };
-		enum class EApplyResult : uint8 { Complete, Pending, Rejected };
-		auto ApplyWorkingCopy(EApplyMode ApplyMode) -> EApplyResult;
+		auto HasUnappliedChanges() const -> bool;
+		auto ApplyWorkingCopy() -> bool;
 		auto DrawMaterialView(std::string_view Resource, DMaterialInterface* Material) -> void;
 		auto DrawToolbar(DMaterialInterface* Material) -> void;
+		auto DrawDraftActions() -> void;
 		auto DrawPreferences(std::string& OutError) -> void;
 		auto GetPreferencesPageId() const -> std::string;
 		auto SetAutoCompile(bool bEnabled) -> void;
@@ -111,15 +110,13 @@ namespace Durin::MaterialEditor
 		auto ReleaseFunctionSession() -> void;
 		auto RegisterUndo() -> void;
 		auto UnregisterUndo() -> void;
-		auto HandleTransaction(const FTransactionContext& Context, bool bUndo) -> void;
-		auto PostUndo(bool bSuccess) -> void;
-		auto PostRedo(bool bSuccess) -> void { PostUndo(bSuccess); }
+		auto HandleTransaction(const FTransactionContext& Context) -> void;
 		auto SaveFunctionViewport() -> void;
 		auto CancelFunctionInteractions() -> bool;
 		auto ResetFunctionLayout() -> void;
 		auto DrawFunction(bool bActive) -> bool;
 		auto DrawMaterialFunctionView(std::string_view Resource, FMaterialFunctionEditingSession& Session) -> void;
-		auto DrawInterface(FMaterialFunctionEditingSession& Session) -> void;
+		auto DrawFunctionCallDetails(FMaterialFunctionEditingSession& Session) -> void;
 		auto DrawInputs(FMaterialFunctionEditingSession& Session) -> void;
 		const EMaterialEditorMode Mode;
 		std::shared_ptr<FMaterialFunctionEditingSession> FunctionSession;

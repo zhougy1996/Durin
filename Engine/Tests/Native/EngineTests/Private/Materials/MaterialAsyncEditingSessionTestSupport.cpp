@@ -1,15 +1,12 @@
-#include "MaterialCompileFailureTestSupport.h"
 #include "TypedMaterialGraphTestFixture.h"
 #include "Widgets/MaterialEditingSession.h"
 #include "MaterialGraphOperations.h"
-#include "Editor/EditorTransactionTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "DObject/Package.h"
 #include "DObject/ObjectLifecycle.h"
-#include "Materials/MaterialInstance.h"
+#include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialFunction.h"
-#include "Modules/ModuleManager.h"
 #include "NativeDObjectTestSupport.h"
 #include "EngineTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
@@ -49,53 +46,32 @@ auto QualifyMaterialEditingSessionAsync() -> void
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Draft);
 	const auto Original = Source->CaptureRootInputs();
 	const auto SourceRevision = Source->GetMaterialCompileDebugInfo().AuthoredRevision;
-	auto Outputs = Original;
-	Outputs.Get(EMaterialProperty::MP_Roughness).SetConstant({0.132711f});
-	ASSERT_TRUE(Draft->SetMaterialExpressions({}, Outputs));
-	ASSERT_TRUE(Session.RequestApply(Error)) << Error;
-	ASSERT_TRUE(Session.IsApplyPending());
-	EXPECT_EQ(Source->CaptureRootInputs(), Original);
-	ASSERT_TRUE(Testing::FailMaterialCompilation(*Draft));
-	Session.Tick(Error);
+	const TStrongObjectPtr<DMaterialFunction> Callee(NewObject<DMaterialFunction>());
+	const auto& Output = Callee->GetFunctionSignature().Outputs.front();
+	auto Call = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>({41, 1, 1, 1});
+	Call->FunctionOutputs = {{Output.Id, Output.Type}};
+	const std::array<DMaterialExpression*, 1> Expressions{Call.Get()};
+	auto Invalid = Original;
+	Invalid.bUseMaterialAttributes = true;
+	Invalid.Attributes = {Call.Get(), 0, Output.Id};
+	ASSERT_TRUE(Draft->SetMaterialExpressions(Expressions, Invalid));
+	EXPECT_FALSE(Session.FinishAndApply(Error));
 	EXPECT_FALSE(Error.empty());
-	EXPECT_FALSE(Session.IsApplyPending());
+	EXPECT_EQ(Draft->GetMaterialCompileStatus().State, EMaterialCompileState::Failed);
 	EXPECT_EQ(Source->CaptureRootInputs(), Original);
 	EXPECT_FALSE(Package->IsDirty());
 	EXPECT_TRUE(Session.HasUnappliedChanges());
 	EXPECT_EQ(Source->GetMaterialCompileDebugInfo().AuthoredRevision, SourceRevision);
 
 	Error.clear();
+	auto Outputs = Original;
 	Outputs.Get(EMaterialProperty::MP_Roughness).SetConstant({0.242713f});
 	ASSERT_TRUE(Draft->SetMaterialExpressions({}, Outputs));
-	ASSERT_TRUE(Session.RequestApply(Error)) << Error;
-	ASSERT_TRUE(Session.IsApplyPending());
-	Outputs.Get(EMaterialProperty::MP_Roughness).SetConstant({0.352717f});
-	ASSERT_TRUE(Draft->SetMaterialExpressions({}, Outputs));
-	Session.Tick(Error);
-	EXPECT_FALSE(Error.empty());
-	EXPECT_FALSE(Session.IsApplyPending());
-	EXPECT_EQ(Source->CaptureRootInputs(), Original);
-
-	Error.clear();
-	ASSERT_TRUE(Session.RequestApply(Error)) << Error;
-	FAssetCompilingManager::Get().FinishCompilationForObject(*Draft);
-	Session.Tick(Error);
-	EXPECT_TRUE(Error.empty()) << Error;
-	EXPECT_FALSE(Session.IsApplyPending());
+	ASSERT_TRUE(Draft->GetMaterialCompileStatus().HasUnsubmittedEdits());
+	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
+	EXPECT_TRUE(Draft->IsCompilationFinished());
 	EXPECT_EQ(CaptureMaterialOutputBindings(*Source), CaptureMaterialOutputBindings(Outputs));
 	EXPECT_FALSE(Session.HasUnappliedChanges());
-
-	Outputs.Get(EMaterialProperty::MP_Roughness).SetConstant({0.632719f});
-	ASSERT_TRUE(Draft->SetMaterialExpressions({}, Outputs));
-	ASSERT_TRUE(Session.RequestApply(Error)) << Error;
-	ASSERT_TRUE(Session.IsApplyPending());
-	Session.CancelApply();
-	FAssetCompilingManager::Get().FinishCompilationForObject(*Draft);
-	Session.Tick(Error);
-	EXPECT_TRUE(Error.empty()) << Error;
-	EXPECT_FALSE(Session.IsApplyPending());
-	EXPECT_TRUE(Session.HasUnappliedChanges());
-	EXPECT_NE(Source->CaptureRootInputs(), Outputs);
 
 	// Automatic deadlines must be serviced for transient drafts even when their
 	// document is hidden; the source must remain unchanged after completion.

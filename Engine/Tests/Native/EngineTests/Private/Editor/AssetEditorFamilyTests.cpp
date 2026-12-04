@@ -365,9 +365,9 @@ namespace
 		const auto FunctionProfile = FunctionToolkit->GetLayoutProfileKey();
 		EXPECT_NE(MaterialProfile, FunctionProfile);
 		Function->MarkPackageDirty();
-		// An applied source's disk dirtiness is independent of the isolated draft.
-		EXPECT_FALSE(FunctionToolkit->IsAssetDirty(*Function));
-		ASSERT_TRUE(FunctionToolkit->SaveAsset(*Function));
+		EXPECT_TRUE(FunctionToolkit->IsAssetDirty(*Function));
+		EXPECT_EQ(FunctionToolkit->GetUnsavedChanges().size(), 1u);
+		ASSERT_TRUE(FunctionToolkit->SaveForExit());
 		EXPECT_FALSE(FunctionToolkit->IsAssetDirty(*Function));
 		ASSERT_TRUE(Open(*Material));
 		EXPECT_EQ(MaterialToolkit, AssetEditorSubsystem->GetActiveAssetToolkit());

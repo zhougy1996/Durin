@@ -11,6 +11,18 @@
 #include "Asset/Load.h"
 #include "Asset/AssetCompilingManager.h"
 #include "AssetRegistry/Catalog.h"
+#include "Materials/MaterialExpressionEditing.h"
+
+namespace Durin::MaterialEditor
+{
+	struct FMaterialFunctionPreviewTestAccess
+	{
+		static auto GetMaterial(const FMaterialFunctionPreviewController& Preview) -> DMaterial*
+		{ return Preview.Material.Get(); }
+		static auto GetViewport(const FMaterialFunctionPreviewController& Preview) -> std::weak_ptr<FMaterialPreview>
+		{ return Preview.Viewport; }
+	};
+}
 
 TEST(FMaterialFunctionPersistenceTests, WorkspaceSavesAndReloadsFunctionsAcrossOpenDocuments)
 {
@@ -178,14 +190,15 @@ TEST_F(FMaterialFunctionDocumentTests, PreviewRequestsRetireOnGraphEditAndDocume
 {
 	InitializeAssetCompilingManager();
 	auto& Session = Document();
-	TStrongObjectPtr<DMaterial> Preview(Cast<DMaterial>(Session.PreviewMaterial.Get()));
+	TStrongObjectPtr<DMaterial> Preview(FMaterialFunctionPreviewTestAccess::GetMaterial(Session.Preview));
 	ASSERT_TRUE(Preview);
 	auto* Working = Session.Function();
 	const auto Output = Working->GetFunctionSignature().Outputs.front().Id;
 	const auto Compile = [&] {
-		ASSERT_TRUE(Session.PreviewInvalidation.ConsumeRefreshRequest());
-		ASSERT_TRUE(BuildMaterialFunctionPreview(*Working, Output, *Preview));
-		ASSERT_TRUE(Preview->CompileEdits());
+		Session.Preview.Refresh();
+		ASSERT_NE(Session.Preview.GetConfiguration(), nullptr);
+		ASSERT_TRUE(*Session.Preview.GetConfiguration());
+		EXPECT_EQ(Preview->GetFunctionPreviewOutput(), Output);
 		EXPECT_EQ(Preview->GetMaterialCompileStatus().State, EMaterialCompileState::Running);
 	};
 
@@ -204,7 +217,7 @@ TEST_F(FMaterialFunctionDocumentTests, PreviewRequestsRetireOnGraphEditAndDocume
 
 	std::string Error;
 	ASSERT_TRUE(Session.Publish(Error)) << Error;
-	Session.PreviewInvalidation.RequestRefresh();
+	Session.Preview.RequestRefresh();
 	ASSERT_NO_FATAL_FAILURE(Compile());
 	const auto Resource = Preview->GetMaterialResource()->shared_from_this();
 	ASSERT_TRUE(Resource->HasPendingPreparation());
@@ -215,6 +228,66 @@ TEST_F(FMaterialFunctionDocumentTests, PreviewRequestsRetireOnGraphEditAndDocume
 	EXPECT_FALSE(Resource->HasPendingPreparation());
 	EXPECT_EQ(Resource->Outcome, EMaterialCompileState::Canceled);
 	EXPECT_EQ(Resource->GetGameThreadShaderMap(), Installed);
+}
+
+TEST_F(FMaterialFunctionDocumentTests, PreviewFallsBackByDisplayOrderAndKeepsTheFallbackOnUndo)
+{
+	FScopedOfflinePreparation Offline;
+	auto& Session = Document();
+	const auto& Signature = Session.Function()->GetFunctionSignature();
+	const FGuid Original = Signature.Outputs.front().Id;
+	const auto* Input = Testing::FindFunctionTerminal<DMaterialExpressionFunctionInput>(*Session.Graph, Signature.Inputs.front().Id);
+	ASSERT_NE(Input, nullptr);
+	const auto InputNode = Input->GetView().Node.Id;
+	const FMaterialFunctionPort Selected{.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::MaterialAttributes,
+		.Name = "Selected", .DisplayOrder = -20};
+	const FMaterialFunctionPort Fallback{.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::MaterialAttributes,
+		.Name = "Fallback", .DisplayOrder = -10};
+	ASSERT_TRUE(Session.Graph->AddPort(true, Selected, {InputNode}, 400, 100, false));
+	ASSERT_TRUE(Session.Graph->AddPort(true, Fallback, {InputNode}, 400, 200, false));
+	Session.Preview.Refresh();
+	EXPECT_EQ(Session.Preview.GetOutput(), Original);
+	ASSERT_TRUE(Session.Preview.SelectOutput(Selected.Id));
+	Session.Preview.Refresh();
+	const auto* Preview = FMaterialFunctionPreviewTestAccess::GetMaterial(Session.Preview);
+	ASSERT_NE(Preview, nullptr);
+	EXPECT_EQ(Preview->GetFunctionPreviewOutput(), Selected.Id);
+	{
+		FScopedEditorTransactionContext Context(Host->GetAssetEditorSubsystem()->GetEditor());
+		ASSERT_TRUE(Session.Graph->RemovePort(true, Selected.Id));
+	}
+	Session.Preview.Refresh();
+	EXPECT_EQ(Session.Preview.GetOutput(), Fallback.Id);
+	EXPECT_EQ(Preview->GetFunctionPreviewOutput(), Fallback.Id);
+	ASSERT_TRUE(Toolkit->Undo());
+	EXPECT_TRUE(std::ranges::contains(Session.Function()->GetFunctionSignature().Outputs, Selected.Id, &FMaterialFunctionPort::Id));
+	Session.Preview.Refresh();
+	EXPECT_EQ(Session.Preview.GetOutput(), Fallback.Id);
+	EXPECT_EQ(Preview->GetFunctionPreviewOutput(), Fallback.Id);
+}
+
+TEST_F(FMaterialFunctionDocumentTests, PreviewClearsItsPresentationWhenThereAreNoOutputs)
+{
+	FScopedOfflinePreparation Offline;
+	auto& Session = Document();
+	Session.Preview.Refresh();
+	ASSERT_TRUE(Session.Preview.GetOutput().IsValid());
+	ASSERT_NE(Session.Preview.GetConfiguration(), nullptr);
+	ASSERT_TRUE(*Session.Preview.GetConfiguration());
+	const auto* Preview = FMaterialFunctionPreviewTestAccess::GetMaterial(Session.Preview);
+	ASSERT_NE(Preview, nullptr);
+	const auto Request = Preview->GetMaterialCompileDebugInfo().RequestId;
+
+	// Exercise an outputless preview target without relaxing the function graph's storage rules.
+	auto& Expressions = FMaterialExpressionEditing::GetExpressions(*Session.Function());
+	std::erase_if(Expressions, [](const auto& Expression) { return Cast<DMaterialExpressionFunctionOutput>(Expression.Get()) != nullptr; });
+	FMaterialExpressionEditing::Publish(*Session.Function());
+	ASSERT_TRUE(Session.Function()->GetFunctionSignature().Outputs.empty());
+	Session.Preview.Refresh();
+	EXPECT_FALSE(Session.Preview.GetOutput().IsValid());
+	EXPECT_EQ(Session.Preview.GetConfiguration(), nullptr);
+	EXPECT_TRUE(Session.Preview.GetCompileDiagnostics().empty());
+	EXPECT_EQ(Preview->GetMaterialCompileDebugInfo().RequestId, Request);
 }
 
 TEST_F(FMaterialFunctionDocumentTests, ApplyAndClosePublishesWithoutSaving)
@@ -312,6 +385,43 @@ TEST_F(FMaterialFunctionDocumentTests, LayoutOnlyApplyPreservesExpressionsAndFun
 	EXPECT_EQ(Source->GetFunctionRevision(), Revision);
 }
 
+TEST_F(FMaterialFunctionDocumentTests, LayoutOnlyApplyAllowsAnUnboundInputInADependency)
+{
+	ASSERT_TRUE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
+	TStrongObjectPtr<DMaterialFunction> Dependency(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterialFunction> Nested(NewObject<DMaterialFunction>());
+	TStrongObjectPtr<DMaterialGraph> SourceGraph(DMaterialGraph::Create(*Source));
+	ASSERT_TRUE(SourceGraph->InsertFunctionCall(*Dependency, 100, 200, false));
+	ASSERT_TRUE(Host->Open(Resource, Source->GetClass()->GetQualifiedName().ToString()));
+	Toolkit = Host->GetAssetEditorSubsystem()->GetActiveAssetToolkit();
+	ASSERT_TRUE(Toolkit);
+
+	TStrongObjectPtr<DMaterialGraph> NestedGraph(DMaterialGraph::Create(*Nested));
+	auto Required = FunctionPort(90, EMaterialProgramValueType::Float, "Required value");
+	Required.bRequired = true;
+	ASSERT_TRUE(NestedGraph->AddPort(false, Required, {}, 0, 0, false));
+	TStrongObjectPtr<DMaterialGraph> DependencyGraph(DMaterialGraph::Create(*Dependency));
+	ASSERT_TRUE(DependencyGraph->InsertFunctionCall(*Nested, 100, 200, false));
+
+	const auto* Expression = Source->GetExpressionCollection().Expressions.front().Get();
+	const auto Revision = Source->GetFunctionRevision();
+	const auto InitialName = Source->GetFunctionSignature().Outputs.front().Name;
+	const FMaterialFunctionPresentation Layout{.Nodes = {{Expression->Id, 120, -70, "Moved input"}}};
+	ASSERT_TRUE(Document().Function()->SetFunctionPresentation(Layout));
+	std::string Error;
+	ASSERT_TRUE(Document().Publish(Error)) << Error;
+	EXPECT_EQ(Source->GetFunctionPresentation(), Layout);
+	EXPECT_EQ(Source->GetExpressionCollection().Expressions.front().Get(), Expression);
+	EXPECT_EQ(Source->GetFunctionRevision(), Revision);
+	EXPECT_FALSE(Document().IsDirty());
+
+	ASSERT_TRUE(Rename(*Document().Function(), "Semantic change"));
+	EXPECT_FALSE(Document().Publish(Error));
+	EXPECT_NE(Error.find("non-recursive function dependencies"), std::string::npos);
+	EXPECT_EQ(Source->GetFunctionSignature().Outputs.front().Name, InitialName);
+	EXPECT_TRUE(Document().IsDirty());
+}
+
 TEST_F(FMaterialFunctionDocumentTests, EditorGraphFollowsTheFunctionSessionLifetime)
 {
 	auto* Graph = Document().Graph.Get();
@@ -341,7 +451,7 @@ TEST_F(FMaterialFunctionDocumentTests, EditorGraphFollowsTheFunctionSessionLifet
 	EXPECT_FALSE(RetiredNode.IsValid());
 }
 
-TEST_F(FMaterialFunctionDocumentTests, WorkingEditsStayIsolatedAndUndoRedoPublishLikeUE)
+TEST_F(FMaterialFunctionDocumentTests, WorkingEditsAndHistoryStayIsolatedUntilApply)
 {
 	auto* Working = Document().Function();
 	ASSERT_NE(Working, Source.Get());
@@ -366,14 +476,16 @@ TEST_F(FMaterialFunctionDocumentTests, WorkingEditsStayIsolatedAndUndoRedoPublis
 	EXPECT_FALSE(Document().IsDirty());
 	ASSERT_TRUE(Toolkit->Redo());
 	EXPECT_EQ("Draft", Working->GetFunctionSignature().Outputs.front().Name);
-	EXPECT_EQ("Draft", Source->GetFunctionSignature().Outputs.front().Name);
-	EXPECT_TRUE(Invalidation.ConsumeRefreshRequest());
+	EXPECT_EQ(Initial, Source->GetFunctionSignature().Outputs.front().Name);
+	EXPECT_FALSE(Source->GetPackage()->IsDirty());
+	EXPECT_TRUE(Document().IsDirty());
+	EXPECT_FALSE(Invalidation.ConsumeRefreshRequest());
 	std::string Error;
 	ASSERT_TRUE(Document().Publish(Error)) << Error;
 	EXPECT_EQ("Draft", Source->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_TRUE(Source->GetPackage()->IsDirty());
 	EXPECT_FALSE(Document().IsDirty());
-	EXPECT_FALSE(Invalidation.ConsumeRefreshRequest());
+	EXPECT_TRUE(Invalidation.ConsumeRefreshRequest());
 	ASSERT_TRUE(Toolkit->SaveAsset(*Source)) << Toolkit->GetLastOperationError();
 	EXPECT_FALSE(Source->GetPackage()->IsDirty());
 	EXPECT_FALSE(Working->GetPackage()->IsDirty());
@@ -419,14 +531,18 @@ TEST_F(FMaterialFunctionDocumentTests, DiscardDropsOnlyTheDraftAndPreservesAppli
 	std::string Error;
 	ASSERT_TRUE(Document().Publish(Error)) << Error;
 	EXPECT_TRUE(Source->GetPackage()->IsDirty());
-	EXPECT_FALSE(Toolkit->IsAssetDirty(*Source));
+	EXPECT_FALSE(Document().IsDirty());
+	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
 	ASSERT_TRUE(Rename(*Document().Function(), "Discard this draft", true));
+	EXPECT_TRUE(Document().IsDirty());
 	ASSERT_TRUE(Toolkit->DiscardAsset(*Source)) << Toolkit->GetLastOperationError();
 	EXPECT_EQ(Original, Document().GetSource());
 	EXPECT_EQ("Applied but unsaved", Source->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_EQ("Applied but unsaved", Document().Function()->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_TRUE(Source->GetPackage()->IsDirty());
-	EXPECT_FALSE(Toolkit->IsAssetDirty(*Source));
+	EXPECT_FALSE(Document().IsDirty());
+	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
+	EXPECT_EQ(Toolkit->GetUnsavedChanges().size(), 1u);
 	EXPECT_TRUE(Toolkit->CanUndo());
 	ASSERT_TRUE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
 	EXPECT_EQ("Applied but unsaved", Source->GetFunctionSignature().Outputs.front().Name);
@@ -587,7 +703,7 @@ TEST_F(FMaterialFunctionDocumentTests, SaveRejectsReentrantDiscardCloseAndUndo)
 TEST_F(FMaterialFunctionDocumentTests, ForcedCloseDuringSaveRetiresPreviewAndSkipsDiskSave)
 {
 	ASSERT_TRUE(Rename(*Document().Function(), "Applied during close", true));
-	std::weak_ptr<FMaterialPreview> Preview = Document().Preview;
+	const auto Preview = FMaterialFunctionPreviewTestAccess::GetViewport(Document().Preview);
 	int Notifications = 0;
 	const auto Handle = GetMaterialFunctionChangedEvent().AddLambda([&](const DMaterialFunctionInterface& Changed) {
 		if (&Changed != Source.Get()) return;
@@ -623,21 +739,31 @@ TEST_F(FMaterialFunctionDocumentTests, PublicationKeepsNewDraftEditsFromNotifica
 	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
 	ASSERT_TRUE(Document().Publish(Error)) << Error;
 	EXPECT_EQ("Newer draft", Source->GetFunctionSignature().Outputs.front().Name);
-	EXPECT_FALSE(Toolkit->IsAssetDirty(*Source));
+	EXPECT_FALSE(Document().IsDirty());
+	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
 }
 
-TEST_F(FMaterialFunctionDocumentTests, UndoRedoAfterApplyRepublishTheWorkingGraph)
+TEST_F(FMaterialFunctionDocumentTests, UndoRedoAfterApplyRestoreOnlyTheWorkingGraph)
 {
 	const auto Initial = Source->GetFunctionSignature().Outputs.front().Name;
 	ASSERT_TRUE(Rename(*Document().Function(), "Applied transaction", true));
-	std::string Error;
-	ASSERT_TRUE(Document().Publish(Error)) << Error;
+	ASSERT_TRUE(Toolkit->SaveAsset(*Source)) << Toolkit->GetLastOperationError();
 	ASSERT_TRUE(Toolkit->Undo());
-	EXPECT_EQ(Initial, Source->GetFunctionSignature().Outputs.front().Name);
-	EXPECT_FALSE(Toolkit->IsAssetDirty(*Source));
+	EXPECT_EQ(Initial, Document().Function()->GetFunctionSignature().Outputs.front().Name);
+	EXPECT_EQ("Applied transaction", Source->GetFunctionSignature().Outputs.front().Name);
+	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
+	EXPECT_FALSE(Source->GetPackage()->IsDirty());
 	ASSERT_TRUE(Toolkit->Redo());
+	EXPECT_EQ("Applied transaction", Document().Function()->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_EQ("Applied transaction", Source->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_FALSE(Toolkit->IsAssetDirty(*Source));
+	EXPECT_FALSE(Source->GetPackage()->IsDirty());
+	ASSERT_TRUE(Toolkit->Undo());
+	std::string Error;
+	ASSERT_TRUE(Document().Publish(Error)) << Error;
+	EXPECT_EQ(Initial, Source->GetFunctionSignature().Outputs.front().Name);
+	EXPECT_FALSE(Document().IsDirty());
+	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
 	EXPECT_TRUE(Source->GetPackage()->IsDirty());
 }
 
@@ -667,7 +793,7 @@ TEST_F(FMaterialFunctionDocumentTests, ExplicitReloadRejectsDirtyDraftAndRebases
 	EXPECT_FALSE(Toolkit->IsAssetDirty(*Source));
 }
 
-TEST_F(FMaterialFunctionDocumentTests, GlobalHistoryPublishesOnlyTheAffectedDocument)
+TEST_F(FMaterialFunctionDocumentTests, GlobalHistoryRestoresOnlyTheAffectedDraft)
 {
 	FPackagePath Path;
 	ASSERT_TRUE(FPackagePath::TryCreate("/FunctionSessions/" + FGuid::NewGuid().ToString(), Path));
@@ -682,11 +808,13 @@ TEST_F(FMaterialFunctionDocumentTests, GlobalHistoryPublishesOnlyTheAffectedDocu
 	ASSERT_TRUE(Rename(*OtherDocument.Function(), "Other transaction", true));
 	ASSERT_TRUE(Rename(*Document().Function(), "Unrelated draft"));
 	ASSERT_TRUE(Toolkit->Undo());
+	EXPECT_EQ(OtherInitial, OtherDocument.Function()->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_EQ(OtherInitial, OtherSource->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_EQ(FirstInitial, Source->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_TRUE(Document().IsDirty());
 	ASSERT_TRUE(Toolkit->Redo());
-	EXPECT_EQ("Other transaction", OtherSource->GetFunctionSignature().Outputs.front().Name);
+	EXPECT_EQ("Other transaction", OtherDocument.Function()->GetFunctionSignature().Outputs.front().Name);
+	EXPECT_EQ(OtherInitial, OtherSource->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_EQ(FirstInitial, Source->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_TRUE(Document().IsDirty());
 	ASSERT_TRUE(Toolkit->DiscardAsset(*Source));
@@ -694,12 +822,16 @@ TEST_F(FMaterialFunctionDocumentTests, GlobalHistoryPublishesOnlyTheAffectedDocu
 
 TEST_F(FMaterialFunctionDocumentTests, ReloadAdmissionRejectsPublicationAndChangesAfterPreparation)
 {
+	TStrongObjectPtr<DMaterialFunction> Replacement(NewObject<DMaterialFunction>(Source->GetPackage(), "ReloadReplacement", EObjectFlags::Transient));
 	FObjectReplacementMap Map;
 	const std::array Entries{
-		FObjectReplacementMap::FEntry{.Previous = Source->GetPackage(), .Replacement = Document().WorkingPackage.Get()},
-		FObjectReplacementMap::FEntry{.Previous = Source.Get(), .Replacement = Document().Function()}};
+		FObjectReplacementMap::FEntry{.Previous = Source.Get(), .Replacement = Replacement.Get()}};
 	ASSERT_TRUE(Map.BuildFromObjects(Entries));
 	auto Participant = Toolkit->CreateReloadParticipant();
+	ASSERT_TRUE(Participant->Prepare(Map));
+	ASSERT_TRUE(Participant->Validate());
+	ASSERT_TRUE(Rename(*Replacement, "Replacement changed after prepare"));
+	EXPECT_FALSE(Participant->Validate());
 	ASSERT_TRUE(Participant->Prepare(Map));
 	ASSERT_TRUE(Participant->Validate());
 	ASSERT_TRUE(Rename(*Document().Function(), "Changed after prepare"));

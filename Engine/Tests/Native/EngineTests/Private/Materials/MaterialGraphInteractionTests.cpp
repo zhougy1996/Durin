@@ -243,6 +243,10 @@ namespace Durin::MaterialEditor
 		}
 		static auto Parameters(const FMaterialGraphCanvas& Canvas) -> const FMaterialEditorPreviewParameters&
 		{ return Canvas.PreviewParameters; }
+		static auto PortDraft(FMaterialGraphCanvas& Canvas) -> DMaterialFunctionPortDetailsDraft*
+		{ return Canvas.FunctionPortDetails ? Canvas.FunctionPortDetails->Draft.Get() : nullptr; }
+		static auto ApplyPortDraft(FMaterialGraphCanvas& Canvas, DMaterialGraphNode& Node) -> FMaterialGraphCommandResult
+		{ return Canvas.ApplyFunctionPortDraft(Node); }
 		static auto HasCanvas(const FMaterialEditor& Editor) -> bool
 		{ return Editor.EditingSession && Editor.EditingSession->Canvas; }
 		static auto ObserveParameter(FMaterialGraphCanvas& Canvas, const FGuid& Id,
@@ -2587,6 +2591,78 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SurfaceDetailsCommitImmediatelyAndU
 
 INSTANTIATE_TEST_SUITE_P(MaterialAndFunction, FMaterialGraphCanvasInteractionTests,
 	::testing::Bool(), [](const auto& Info) { return Info.param ? "Function" : "Material"; });
+
+TEST(FMaterialGraphInteractionTests, FunctionPortDetailsStageReflectedEditsAndApplyInOneTransaction)
+{
+	InitializeDObjectSystem();
+	const TStrongObjectPtr<DMaterialFunction> Function(NewObject<DMaterialFunction>());
+	const TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Function));
+	const FMaterialFunctionPort Original{.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float, .Name = "Gain",
+		.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric}};
+	const auto Added = Graph->AddPort(false, Original, {}, 0, 0, false);
+	ASSERT_TRUE(Added);
+	const auto NodeId = (*Added)->GetView().Node.Id;
+	Durin::Tests::FTestEditorTransactorOwner Transactions;
+	FMaterialGraphCanvas Canvas{*Graph, {.ReportError = [](std::string Error) { ADD_FAILURE() << Error; }}};
+	FMaterialGraphCanvasTestAccess::Select(Canvas, {NodeId});
+
+	const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Context(ImGui::CreateContext(), ImGui::DestroyContext);
+	auto& IO = ImGui::GetIO();
+	IO.DisplaySize = {800, 600};
+	IO.DeltaTime = 1.0f / 60.0f;
+	IO.IniFilename = nullptr;
+	IO.Fonts->AddFontDefault();
+	IO.Fonts->Build();
+	const auto Draw = [&] {
+		ImGui::NewFrame();
+		ImGui::SetNextWindowSize({600, 400});
+		ImGui::Begin("Function port details");
+		Canvas.DrawSelectionDetails();
+		Canvas.EndNodeLiteralFrame();
+		ImGui::End();
+		ImGui::Render();
+	};
+	Draw();
+	auto* Draft = FMaterialGraphCanvasTestAccess::PortDraft(Canvas);
+	ASSERT_NE(Draft, nullptr);
+	EXPECT_EQ(Draft->Port, Original);
+	const auto ReadPort = [&]() -> FMaterialFunctionPort {
+		return Cast<DMaterialExpressionFunctionInput>(Graph->FindNode(NodeId)->GetMaterialExpression())->Port;
+	};
+	FPropertyView View;
+	const FPropertyViewContext EditContext{.bShouldTransact = false, .ReportPropertyError = [](std::string Error) { ADD_FAILURE() << Error; }};
+	const auto StagePort = [&](std::string_view Name, float Default) {
+		const auto NameTarget = Draft->GetEditTarget().ForStructMember(FMaterialFunctionPort::StaticStruct()->FindPropertyByName("Name"));
+		if (!View.SubmitPropertyValueEdit(EditContext, NameTarget, [&](FProperty* Property, void* Container, uint32 Index) {
+			*Property->ContainerPtrToValuePtr<std::string>(Container, Index) = Name;
+		}, false)) return false;
+		return View.SubmitPropertyValueEdit(EditContext, Draft->GetEditTarget(), [&](FProperty* Property, void* Container, uint32 Index) {
+			auto& Value = *Property->ContainerPtrToValuePtr<FMaterialFunctionPort>(Container, Index);
+			Value.Default.Numeric.X = Default;
+		}, false);
+	};
+	ASSERT_TRUE(StagePort("", 0.3f));
+	ASSERT_TRUE(Draft->Port.Name.empty());
+	EXPECT_FALSE(FMaterialGraphCanvasTestAccess::ApplyPortDraft(Canvas, *Graph->FindNode(NodeId)));
+	EXPECT_EQ(ReadPort(), Original);
+	EXPECT_EQ(Transactions->GetQueueLength(), 0u);
+
+	ASSERT_TRUE(StagePort("Amplitude", 0.6f));
+	EXPECT_EQ(ReadPort(), Original);
+	EXPECT_EQ(Transactions->GetQueueLength(), 0u);
+	const auto Staged = Draft->Port;
+	ASSERT_TRUE(FMaterialGraphCanvasTestAccess::ApplyPortDraft(Canvas, *Graph->FindNode(NodeId)));
+	EXPECT_EQ(ReadPort(), Staged);
+	EXPECT_EQ(ReadPort().Id, Original.Id);
+	EXPECT_EQ(Transactions->GetQueueLength(), 1u);
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_EQ(ReadPort(), Original);
+	Draw();
+	ASSERT_NE(FMaterialGraphCanvasTestAccess::PortDraft(Canvas), nullptr);
+	EXPECT_EQ(FMaterialGraphCanvasTestAccess::PortDraft(Canvas)->Port, Original);
+	ASSERT_TRUE(Transactions->Redo());
+	EXPECT_EQ(ReadPort(), Staged);
+}
 
 TEST(FMaterialGraphInteractionTests, FunctionCreationActionsShareCompatibilityAndPortIdentity)
 {
