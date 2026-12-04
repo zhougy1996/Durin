@@ -266,7 +266,7 @@ namespace Durin
 		Snapshot->WaterSnapshotDepth = Graph.CreateSRV(Base.Depth, DepthRange);
 		Snapshot->ColorOutput = {BackgroundColor, ColorRange, ERHIRenderTargetLoadAction::DontCare};
 		Snapshot->DepthOutput = {BackgroundDepth, ColorRange, ERHIRenderTargetLoadAction::DontCare};
-		(void)AddFullscreenPass(Graph, "Water.Snapshot", std::move(Snapshot),
+		(void)AddFullscreenPass(Graph, "Water.Snapshot", Snapshot,
 			Geometry, *Resolved.WaterSnapshot, View.ViewRect,
 			[](const FWaterSnapshotFragmentShader::FParameters& P, const FRDGParameterResolver& R) {
 				return R.ReadValue(P.Base).IsSuccess();
@@ -277,7 +277,7 @@ namespace Durin
 		Depth->Depth = {Base.Depth, DepthRange};
 		Depth->Coverage = {Coverage, ColorRange, ERHIRenderTargetLoadAction::Clear};
 		Depth->Completion = {DepthDone};
-		(void)Graph.AddRasterPass("Water.NearestDepth", std::move(Depth),
+		(void)Graph.AddRasterPass("Water.NearestDepth", Depth,
 			[&View, &DepthDraws](FRHICommandListImmediate& Commands, const FWaterDepthParameters& P, const FRDGParameterResolver& R) {
 				auto& Result = R.WriteValue(P.Completion);
 				Result = R.ReadValue(P.Base);
@@ -303,7 +303,7 @@ namespace Durin
 		Shading->NormalRoughness = {NormalRoughness, ColorRange, ERHIRenderTargetLoadAction::Clear};
 		Shading->SpecularF0 = {SpecularF0, ColorRange, ERHIRenderTargetLoadAction::Clear};
 		Shading->Completion = {ShadingDone};
-		(void)Graph.AddPass("Water.Shading", ERDGPassType::Graphics, std::move(Shading),
+		(void)Graph.AddPass("Water.Shading", ERDGPassType::Graphics, Shading,
 			[&View, &Draws, Readback](FRHICommandListImmediate& Commands, const FWaterShadingParameters& P, const FRDGParameterResolver& R) {
 				auto& Result = R.WriteValue(P.Completion);
 				Result = R.ReadValue(P.Nearest);
@@ -348,7 +348,7 @@ namespace Durin
 		Reflection->WaterReflectionLighting = Resolved.Lighting.UniformBuffer;
 		Reflection->Color = {Base.Color.Texture, ColorRange};
 		Reflection->Completion = {ReflectionDone};
-		(void)AddFullscreenPass(Graph, "Water.SkyReflection", std::move(Reflection),
+		(void)AddFullscreenPass(Graph, "Water.SkyReflection", Reflection,
 			Geometry, *Resolved.WaterReflection, View.ViewRect,
 			[](const FReflectionParameters& P, const FRDGParameterResolver& R) {
 				auto& Result = R.WriteValue(P.Completion);

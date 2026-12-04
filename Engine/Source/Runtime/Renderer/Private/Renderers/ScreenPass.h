@@ -64,7 +64,7 @@ namespace Durin::RendererPrivate
 	template<typename PixelShaderType, typename BeforeDrawFunction = std::nullptr_t>
 		requires CRDGParameters<typename PixelShaderType::FParameters>
 	auto AddFullscreenPass(FRDGBuilder& Graph, std::string_view Name,
-		TRDGParametersRef<typename PixelShaderType::FParameters>&& Parameters,
+		TRDGParametersRef<typename PixelShaderType::FParameters>& Parameters,
 		const FFullscreenGeometryResources& Geometry,
 		const TPreparedFullscreenPass<PixelShaderType>& Draw,
 		const FSceneViewRect& OutputRect, BeforeDrawFunction BeforeDraw = nullptr,
@@ -72,7 +72,7 @@ namespace Durin::RendererPrivate
 		-> FRDGPassHandle
 	{
 		ClearUnusedGraphResources(Parameters, {Draw.VertexShader.GetShader(), Draw.FragmentShader.GetShader()});
-		return Graph.AddRasterPass(Name, std::move(Parameters),
+		return Graph.AddRasterPass(Name, Parameters,
 			[&Geometry, Draw, OutputRect, BeforeDraw = std::move(BeforeDraw)](
 				FRHICommandListImmediate& Commands, const typename PixelShaderType::FParameters& P,
 				const FRDGParameterResolver& Resolver) mutable {

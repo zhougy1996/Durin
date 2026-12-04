@@ -72,7 +72,7 @@ namespace Durin
 		{
 			// Vulkan resets timestamp slots outside native render passes. Keep the
 			// same declared attachments and draw callback for the measured pass.
-			(void)Graph.AddPass(SceneColorPassName, ERDGPassType::Graphics, std::move(Parameters),
+			(void)Graph.AddPass(SceneColorPassName, ERDGPassType::Graphics, Parameters,
 				[Record = std::move(Record), TimingSink](FRHICommandListImmediate& Commands,
 					const FSceneColorPassParameters& Pass, const FRDGParameterResolver& Resolver) mutable {
 					const auto Color = MakeRDGNativeAttachmentBinding(Resolver.GetColorAttachment(Pass.Resources.SceneColorOutput));
@@ -92,7 +92,7 @@ namespace Durin
 				});
 		}
 		else
-			(void)Graph.AddRasterPass(SceneColorPassName, std::move(Parameters), std::move(Record));
+			(void)Graph.AddRasterPass(SceneColorPassName, Parameters, std::move(Record));
 		return {.Completion = SceneColorCompletion, .Color = Inputs.BaseScene.Color, .Depth = Inputs.BaseScene.Depth};
 	}
 

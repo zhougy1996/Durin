@@ -325,7 +325,7 @@ namespace Durin
 				&& Failure != EGPUCullingFailure::PipelineUnavailable && Failure != EGPUCullingFailure::CommandAdmission)
 				CullParameters->Params = CreateInstanceCullingUniformBuffer(Commands, View->Location, View->Frustum, CandidateCount);
 
-			Telemetry.GPUCullingPass = Graph.AddPass(PassName, ERDGPassType::Compute, std::move(CullParameters),
+			Telemetry.GPUCullingPass = Graph.AddPass(PassName, ERDGPassType::Compute, CullParameters,
 				[Plan = GPUCullingPlan, &Telemetry, CandidateCount](FRHICommandListImmediate& PassCommands,
 					const FCullParameters& Parameters, const FRDGParameterResolver& Resolver) {
 					const auto& Payload = Plan->Manager.State->GPUCulling;

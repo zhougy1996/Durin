@@ -283,7 +283,7 @@ namespace Durin
 		auto Reduce = Graph.AllocParameters<FHZBReduceDepthCS::FParameters>();
 		Reduce->SceneDepth = Graph.CreateSRV(GBuffer.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1});
 		Reduce->DepthTiles = {Buffer, 0, Bytes};
-		RendererPrivate::AddComputePass(Graph, "Scene.Occlusion.Reduce", std::move(Reduce),
+		RendererPrivate::AddComputePass(Graph, "Scene.Occlusion.Reduce", Reduce,
 			Shader, Pipeline, {X, Y, 1});
 		const auto Bounds = Graph.RegisterExternalBuffer(Feedback->Batch->BoundsBuffer, "Scene.Occlusion.Bounds",
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
@@ -293,12 +293,12 @@ namespace Durin
 		Test->TestDepthTiles = {Buffer, 0, Bytes};
 		Test->TestBounds = {Bounds, 0, BoundsBytes};
 		Test->Occluded = {Results, 0, ResultBytes};
-		RendererPrivate::AddComputePass(Graph, "Scene.Occlusion.TestBounds", std::move(Test),
+		RendererPrivate::AddComputePass(Graph, "Scene.Occlusion.TestBounds", Test,
 			TestShader, TestPipeline, {Count, 1, 1});
 		using P = RendererPrivate::TMeshDrawCommandReadbackParameters<FGBufferPassResult>;
 		auto Copy = Graph.AllocParameters<P>();
 		Copy->Arguments = {Results, 0, ResultBytes}; Copy->Completion = {GBuffer.Completion};
-		const auto Pass = Graph.AddPass("Scene.Occlusion.Readback", ERDGPassType::Copy, std::move(Copy),
+		const auto Pass = Graph.AddPass("Scene.Occlusion.Readback", ERDGPassType::Copy, Copy,
 			[Feedback, ResultBytes](FRHICommandListImmediate& Commands, const P& Params, const FRDGParameterResolver& Resolver) {
 				const auto Result = Resolver.ReadValue(Params.Completion);
 				if (Result.IsComplete() && Result.bRenderedGeometry)

@@ -315,7 +315,7 @@ namespace Durin::VulkanRHI
 					P->Color = {Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
 					FRDGRasterPassOptions Options;
 					Options.ColorClearValues[0] = FClearValueBinding(Reuse % 2 ? 0.0f : 1.0f, Reuse % 2 ? 1.0f : 0.0f, Index / 2.0f, 1.0f);
-					Graph.AddRasterPass(std::format("Clear{}", Index), std::move(P),
+					Graph.AddRasterPass(std::format("Clear{}", Index), P,
 						[](FRHICommandListImmediate&, const FColorParameters&, const FRDGParameterResolver&) {}, Options);
 				}
 				Graph.Execute(Commands, &Allocator);

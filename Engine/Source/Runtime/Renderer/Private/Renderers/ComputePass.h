@@ -35,7 +35,7 @@ namespace Durin::RendererPrivate
 	template<typename ShaderType>
 		requires CRDGParameters<typename ShaderType::FParameters>
 	auto AddComputePass(FRDGBuilder& Graph, std::string_view Name,
-		TRDGParametersRef<typename ShaderType::FParameters>&& Parameters,
+		TRDGParametersRef<typename ShaderType::FParameters>& Parameters,
 		const TShaderMapRef<ShaderType>& Shader, const FComputePipelineStateRef& Pipeline,
 		std::array<uint32, 3> GroupCount)
 		-> FRDGPassHandle
@@ -43,7 +43,7 @@ namespace Durin::RendererPrivate
 		requiref(Pipeline && Pipeline->GetState() == ERHIPipelineState::Ready,
 			"AddComputePass requires a ready compute pipeline");
 		ClearUnusedGraphResources(Parameters, Shader);
-		return Graph.AddPass(Name, ERDGPassType::Compute, std::move(Parameters),
+		return Graph.AddPass(Name, ERDGPassType::Compute, Parameters,
 			[Shader, Pipeline, GroupCount](FRHICommandListImmediate& Commands,
 				const typename ShaderType::FParameters& P, const FRDGParameterResolver& Resolver) {
 				DispatchComputeShaderWithPipeline(Commands, Shader, P, Resolver, GroupCount,

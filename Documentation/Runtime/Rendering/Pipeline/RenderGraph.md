@@ -13,18 +13,19 @@ The authoring sequence follows the same setup/execute separation as
 
 1. Create a frame-local `FRDGBuilder`; register external resources or declare
    graph-owned textures, buffers, and values.
-2. Call `AllocParameters<T>()`, fill the declared inputs and outputs, then move
-   the parameter reference into `AddPass` or `AddRecordingPass`. Repeat in
+2. Call `AllocParameters<T>()`, fill the declared inputs and outputs, then pass
+   the reference to `AddPass` or `AddRasterPass`. Repeat in
    producer-before-consumer order. Callbacks run later during execution.
 3. Queue extractions for resources needed outside the graph, or mark passes with
    external effects as roots. Call `Execute(CommandList, Allocator)` once before using extracted outputs.
 4. Inspect `Capture()` or `GetStatistics()` on the same
    builder when diagnostics are needed.
 
-`AddPass` receives an immediate command list. `AddRecordingPass` receives an
-owned recording list; its optional `Parallel` policy permits independent CPU
-recording. Both consume typed parameters and derive resource dependencies from
-those parameters. CPU parallel recording and async-compute queue eligibility
+`AddPass` selects the command list from the callback signature. A callback accepting
+`FRHICommandList&` records into an owned list and must be safe to run concurrently with
+independent callbacks. A callback
+requiring `FRHICommandListImmediate&` runs on the immediate list. Both borrow graph-owned parameters and derive resource dependencies from
+their fields. Raster callbacks can take just the immediate command list when they only need the bound attachments. CPU parallel recording and async-compute queue eligibility
 are separate declarations.
 
 Include `RDG/RDG.h` for graph authoring; `RDGBuilder.inl` adapts typed callbacks.
@@ -270,8 +271,9 @@ therefore reported but not coverage-verified. CPU-only members are declared with
 `MakeRDGOpaqueMemberMetadata`: they complete coverage, contribute no leaf, use,
 dependency or transition, and remain plain fields of the submitted object.
 
-The parameterized `AddPass` consumes the mutable reference, freezes the
-allocation, and scans the layout elements once to lower present fields into
+The first submission makes the parameter object read-only. Further passes may
+reuse the same object. Shader helpers that clear unused fields require a fresh
+mutable block. Each submission scans the layout elements once to lower present fields into
 the canonical compiler use model. Submission validates parameter storage, handles and ranges before publishing the pass.
 Debug and Release additionally diagnose incompatible access and overlapping fields. The public `AddPass` requires a parameter
 object and a typed callback; raw declarations and resource-view callbacks are

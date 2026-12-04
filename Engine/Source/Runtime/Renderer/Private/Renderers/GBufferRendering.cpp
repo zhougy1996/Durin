@@ -141,7 +141,7 @@ namespace Durin
 			Inputs.bLoadSceneTextures ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear};
 		Parameters->InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(Graph, DrawParams);
 		const auto GBufferPass = Graph.AddPass(GBufferPassName, ERDGPassType::Graphics,
-			std::move(Parameters),
+			Parameters,
 			[&StaticMeshes = Inputs.StaticMeshes,
 				&Resolved = Inputs.Resolved,
 				&Telemetry = Inputs.Telemetry,
@@ -195,7 +195,7 @@ namespace Durin
 			Reads->SceneColor = {Inputs.SceneTextures.Color, ColorRange};
 			Reads->Depth = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
 			if (GBuffer.ModelData) Reads->ModelData = {GBuffer.ModelData, ColorRange};
-			const auto Pass = Graph.AddPass("Scene.CaptureGBuffer", ERDGPassType::Graphics, std::move(Reads),
+			const auto Pass = Graph.AddPass("Scene.CaptureGBuffer", ERDGPassType::Graphics, Reads,
 				[Capture, CaptureModelData](FRHICommandListImmediate& Commands, const FGBufferCaptureParameters& P,
 					const FRDGParameterResolver& Resolver) {
 					if (Capture) Capture(Commands, Resolver.GetTexture(P.Colors[0]), Resolver.GetTexture(P.Colors[1]),

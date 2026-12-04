@@ -267,7 +267,7 @@ namespace Durin
 				{ERHITextureAspect::Color, 0, 1, 0, 1}};
 		const auto SpatialPass = Graph.AddPass(VolumetricCloudSpatialPassName,
 			bCompute ? ERDGPassType::Compute : ERDGPassType::Graphics,
-			std::move(Parameters),
+			Parameters,
 			[Recorder, RecordInputs, PreparedCloudDecision,
 				PreparedCloudRoute](
 				FRHICommandListImmediate& Commands,
@@ -367,7 +367,7 @@ namespace Durin
 		Parameters->Resources.CloudCompositeOutput = {
 			CompositeTexture,
 			{ERHITextureAspect::Color, 0, 1, 0, 1}};
-		(void)Graph.AddPass(VolumetricCloudCompositePassName, ERDGPassType::Graphics, std::move(Parameters),
+		(void)Graph.AddPass(VolumetricCloudCompositePassName, ERDGPassType::Graphics, Parameters,
 			[Recorder, RecordInputs](
 				FRHICommandListImmediate& Commands,
 				const FVolumetricCloudCompositePassParameters& PassParameters,

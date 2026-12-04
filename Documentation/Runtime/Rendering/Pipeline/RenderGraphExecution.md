@@ -150,20 +150,19 @@ canonical graphics state. Texture uploads use ordinary Copy recording passes;
 the buffer-specific upload grouping above does not apply to them. Their packed
 bytes share the existing upload byte accounting from declaration until the final
 graph or command owner releases them.
-`AddRecordingPass` instead receives a regular owned `FRHICommandList` and the
-same frozen typed parameters/resolver. Its callback must close every render pass,
+An `AddPass` callback accepting `FRHICommandList&` receives an owned list
+along with the frozen typed parameters and resolver. Its callback must close every render pass,
 diagnostic region and timing query; the graph seals and queues the list only after
 the callback returns successfully. The list owns captured command resources after
 builder destruction. An exception during recording is fatal.
-These callbacks default to serial recording. `ERDGRecordingPolicy::Parallel`
-declares an independent CPU callback: it may read frozen parameters/resources and
+Each owned-list callback must support concurrent CPU recording. It may read frozen parameters/resources and
 access declared typed values, but cannot mutate renderer caches, global telemetry
 or graph metadata, launch child tasks, or depend on RHI/owner-thread progress.
 Eligible consecutive callbacks form waves of at most eight. CPU prerequisites
 (typed values, logical tokens and explicit edges) cut a wave before their consumer;
 GPU texture/buffer hazards preserve replay order without serializing recording.
 Deduplicated edges retain CPU authority even when another GPU cause upgrades
-retention. Serial callbacks also cut waves. Single-pass waves and unavailable
+retention. Immediate callbacks and buffer upload batches also cut waves. Single-pass waves and unavailable
 schedulers run inline. Worker results are joined and queued individually in pass
 order, so a ready prefix can dispatch while later callbacks are still recording.
 Queued command payloads retain their owners independently of

@@ -410,8 +410,8 @@ namespace Durin
 		auto Parameters = AllocParameters<FTextureUploadParameters>();
 		Parameters->Texture = {Texture, {ERHITextureAspect::Color, Data->GetMip(), 1, Data->GetLayer(), 1},
 			bFull ? ERDGUse::Write : ERDGUse::ReadWrite, ERHIAccess::TransferWrite, bFull};
-		return AddRecordingPass("TextureUpload_" + std::to_string(State->Passes.size()),
-			ERDGPassType::Copy, std::move(Parameters),
+		return AddPass("TextureUpload_" + std::to_string(State->Passes.size()),
+			ERDGPassType::Copy, Parameters,
 			[Data = std::move(Data)](FRHICommandList& Commands, const FTextureUploadParameters& Params,
 				const FRDGParameterResolver& Resolver) {
 				if (Data->IsVolume()) Commands.UpdateTexture3D(Resolver.GetTexture(Params.Texture), Data);
@@ -450,8 +450,8 @@ namespace Durin
 		Parameters->Buffer = {Buffer, Offset, Owned->GetData().size()};
 		const std::string Name = "BufferUpload_" + std::to_string(State->Passes.size());
 		const uint64 UploadBytes = Owned->GetData().size();
-		const auto Pass = AddRecordingPass(Name, ERDGPassType::Copy,
-			std::move(Parameters),
+		const auto Pass = AddPass(Name, ERDGPassType::Copy,
+			Parameters,
 			[Data = std::move(Owned)](FRHICommandList& Commands,
 				const FBufferUploadParameters& Params,
 				const FRDGParameterResolver& Resolver) {
@@ -572,8 +572,7 @@ namespace Durin
 		ERDGPassType Type,
 		const FRDGParameterLayout* Layout, void* Parameters, size_t AllocationIndex,
 		std::shared_ptr<void> Lifetime,
-		FRDGParameterizedPassExecute ParameterizedExecute, FRDGRecordingPassExecute RecordingExecute,
-		ERDGRecordingPolicy RecordingPolicy)
+		FRDGParameterizedPassExecute ParameterizedExecute, FRDGRecordingPassExecute RecordingExecute)
 		-> FRDGPassHandle
 	{
 		RequireBuilding();
@@ -584,7 +583,6 @@ namespace Durin
 			.Type = Type,
 			.ParameterizedExecute = std::move(ParameterizedExecute),
 			.RecordingExecute = std::move(RecordingExecute),
-			.RecordingPolicy = RecordingPolicy,
 			.ParameterLayout = Layout,
 			.Parameters = Parameters};
 		auto Declarations = CollectPassParameterDeclarations(*Layout, Parameters);

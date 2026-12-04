@@ -606,7 +606,8 @@ namespace Durin
 			: Data(std::exchange(Other.Data, nullptr)),
 			  Lifetime(std::move(Other.Lifetime)),
 			  Layout(std::exchange(Other.Layout, nullptr)),
-			  AllocationIndex(std::exchange(Other.AllocationIndex, InvalidAllocationIndex))
+			  AllocationIndex(std::exchange(Other.AllocationIndex, InvalidAllocationIndex)),
+			  bSubmitted(Other.bSubmitted)
 		{
 		}
 		auto operator=(TRDGParametersRef&& Other) noexcept
@@ -618,6 +619,7 @@ namespace Durin
 				Lifetime = std::move(Other.Lifetime);
 				Layout = std::exchange(Other.Layout, nullptr);
 				AllocationIndex = std::exchange(Other.AllocationIndex, InvalidAllocationIndex);
+				bSubmitted = Other.bSubmitted;
 			}
 			return *this;
 		}
@@ -628,9 +630,14 @@ namespace Durin
 
 		auto IsValid() const -> bool { return Data != nullptr && !Lifetime.expired(); }
 		explicit operator bool() const { return IsValid(); }
-		auto Get() -> ParameterStruct& { RequireAvailable(); return *Data; }
+		auto Get() -> ParameterStruct&
+		{
+			RequireAvailable();
+			checkf(!bSubmitted, "Submitted render graph parameters are read-only.");
+			return *Data;
+		}
 		auto Get() const -> const ParameterStruct& { RequireAvailable(); return *Data; }
-		auto operator->() -> ParameterStruct* { RequireAvailable(); return Data; }
+		auto operator->() -> ParameterStruct* { return &Get(); }
 		auto operator->() const -> const ParameterStruct*
 		{
 			RequireAvailable();
@@ -669,6 +676,7 @@ namespace Durin
 		static constexpr size_t InvalidAllocationIndex = std::numeric_limits<size_t>::max();
 		// Builder allocations are append-only, so indices survive vector growth.
 		size_t AllocationIndex = InvalidAllocationIndex;
+		mutable bool bSubmitted = false;
 	};
 
 	struct FRDGAttachmentView;
@@ -905,7 +913,6 @@ namespace Durin
 	using FRDGParameterizedPassExecute = std::function<void(
 		FRHICommandListImmediate&, const FRDGParameterResolver&)>;
 	class FRHICommandList;
-	enum class ERDGRecordingPolicy : uint8 { Serial, Parallel };
 	using FRDGRecordingPassExecute = std::function<void(
 		FRHICommandList&, const FRDGParameterResolver&)>;
 } // namespace Durin

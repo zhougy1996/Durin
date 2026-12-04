@@ -314,7 +314,7 @@ TEST(FRendererSceneContractTests, OptionalVisibilityResultsRetainOnlyRequestedPr
 		}
 		uint32 ConsumerCalls = 0;
 		const auto Consumer = Graph.AddPass("Deferred", ERDGPassType::Graphics,
-			std::move(Parameters), [&](FRHICommandListImmediate&,
+			Parameters, [&](FRHICommandListImmediate&,
 				const FOptionalVisibilityTestParameters& Pass,
 				const FRDGParameterResolver& Resolver) {
 				++ConsumerCalls;
@@ -449,7 +449,7 @@ TEST(FRendererSceneContractTests, DeferredLightingResolvesDeclaredAliasesAndFail
 			}
 			const FDeferredLightingPolicy Policy{.PersistentAliases = {{}, White, ShadowArray, Cube, Cube, Black},
 				.bProduction = bProduction};
-			const auto Consumer = Graph.AddPass("Lighting", ERDGPassType::Graphics, std::move(Parameters),
+			const auto Consumer = Graph.AddPass("Lighting", ERDGPassType::Graphics, Parameters,
 				[&](FRHICommandListImmediate&, const FDeferredResourceTestParameters& Pass, const FRDGParameterResolver& Resolver) {
 					FSceneView View;
 					FSceneViewRenderOptions Options;
@@ -703,7 +703,7 @@ TEST(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneRead
 	{
 		auto Parameters = Graph.AllocParameters<FDirectionalShadowPassResources>();
 		Parameters.Get() = Resources;
-		const auto Pass = Graph.AddPass(Name, ERDGPassType::Graphics, std::move(Parameters),
+		const auto Pass = Graph.AddPass(Name, ERDGPassType::Graphics, Parameters,
 			[](FRHICommandListImmediate&, const FDirectionalShadowPassResources&, const FRDGParameterResolver&) {});
 		Graph.MarkPassRoot(Pass);
 	}
@@ -1549,7 +1549,7 @@ TEST(FRendererSceneContractTests, SceneRenderGraphInspectionPublishesOwningSnaps
 		Parameters->Output = {Output};
 		const auto Final = Durin::FRDGBuilderTestAccessor::AddPass(Builder,
 			"Scene.FinalOutput", Durin::ERDGPassType::Graphics,
-			std::move(Parameters)
+			Parameters
 		);
 		Builder.MarkPassRoot(Final, "offscreen-output");
 		Durin::FRHICommandListExecutor Executor;

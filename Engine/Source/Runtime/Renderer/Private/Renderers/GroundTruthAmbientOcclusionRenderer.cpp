@@ -443,7 +443,7 @@ namespace Durin
 		const auto& Map = GetGlobalShaderMap();
 		const auto Vertex = Map.GetShader<FGTAOVertexShader>();
 		auto AddStage = [&]<typename Shader>(std::string_view Name, EGTAOStage Stage, const TShaderMapRef<Shader>& Pixel,
-			TRDGParametersRef<typename Shader::FParameters> Parameters, FRDGTextureHandle Output,
+			TRDGParametersRef<typename Shader::FParameters>& Parameters, FRDGTextureHandle Output,
 			const FRHIUniformBufferRange& Uniform, TRDGValueHandle<EGTAOStageResult> Previous,
 			FRenderer::FRectangle Rect, float Clear) {
 			using FParameters = typename Shader::FParameters;
@@ -457,7 +457,7 @@ namespace Durin
 				&& MakeGTAOPipeline(Vertex, Pixel, Renderer.FullscreenGeometry.GetVertexDeclaration_RenderThread(),
 					Renderer.Rasterizer, Pipeline);
 
-			(void)Graph.AddPass(Name, ERDGPassType::Graphics, std::move(Parameters),
+			(void)Graph.AddPass(Name, ERDGPassType::Graphics, Parameters,
 				[&Geometry = Renderer.FullscreenGeometry, Timing, Pixel, Pipeline,
 				 Stage, Rect, Clear, bHalf, bHasGBuffer, bDrawReady](
 					FRHICommandListImmediate& PassCommands, const FParameters& P, const FRDGParameterResolver& R) {
@@ -509,7 +509,7 @@ namespace Durin
 			Parameters->RawSelector = bHalf && Stage != EGTAOStage::Selector
 				? Graph.CreateSRV(Selector, GTAOColorRange) : Surface;
 			Parameters->View = ViewBuffer;
-			return AddStage(Name, Stage, Map.GetShader<Shader>(), std::move(Parameters), Output,
+			return AddStage(Name, Stage, Map.GetShader<Shader>(), Parameters, Output,
 				ViewBuffer, Previous, DrawRect, Stage == EGTAOStage::Selector ? 0.f : 1.f);
 		};
 		auto AddFilter = [&]<typename Shader>(std::string_view Name, EGTAOStage Stage, FRDGTextureHandle Input,
@@ -521,7 +521,7 @@ namespace Durin
 			Parameters->FilterSceneDepth = Depth;
 			Parameters->FilterSelector = bHalf ? Graph.CreateSRV(Selector, GTAOColorRange) : Parameters->FilterInputVisibility;
 			Parameters->Filter = Uniform;
-			return AddStage(Name, Stage, Map.GetShader<Shader>(), std::move(Parameters), Output,
+			return AddStage(Name, Stage, Map.GetShader<Shader>(), Parameters, Output,
 				Uniform, Previous, Stage == EGTAOStage::Resolve ? FullRect : DrawRect, 1.f);
 		};
 
@@ -564,7 +564,7 @@ namespace Durin
 					"Scene.AmbientOcclusion.RawDiagnostic", EGTAOStage::RawDiagnostic, Scratch, Ready);
 			Finish->RawDiagnostic = TRDGValueRead<EGTAOStageResult>{DiagnosticReady};
 		}
-		(void)Graph.AddPass(AmbientOcclusionPassName, ERDGPassType::Graphics, std::move(Finish),
+		(void)Graph.AddPass(AmbientOcclusionPassName, ERDGPassType::Graphics, Finish,
 			[&Allocator = Inputs.Allocator, &Telemetry = Inputs.Telemetry, Timing, Quality, bHalf, Width, Height, Debug](
 				FRHICommandListImmediate& PassCommands, const FGTAOCompletionParameters& P, const FRDGParameterResolver& R) {
 				auto& Stats = Telemetry.View.AmbientOcclusion;

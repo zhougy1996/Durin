@@ -5,12 +5,19 @@ namespace Durin
 {
 	template<typename ParameterStruct, typename ExecuteFunction>
 	requires CRDGParameters<ParameterStruct>
-		&& std::invocable<ExecuteFunction&, FRHICommandListImmediate&, const ParameterStruct&, const FRDGParameterResolver&>
-	auto FRDGBuilder::AddRasterPass(std::string_view Name, TRDGParametersRef<ParameterStruct>&& Parameters,
+		&& (std::invocable<ExecuteFunction&, FRHICommandListImmediate&, const ParameterStruct&, const FRDGParameterResolver&>
+			|| std::invocable<ExecuteFunction&, FRHICommandListImmediate&>)
+	auto FRDGBuilder::AddRasterPass(std::string_view Name, const TRDGParametersRef<ParameterStruct>& Parameters,
 		ExecuteFunction&& ExecuteCallback, const FRDGRasterPassOptions& Options) -> FRDGPassHandle
 	{
-		const auto Pass = AddPass(Name, ERDGPassType::Graphics, std::move(Parameters),
-			std::forward<ExecuteFunction>(ExecuteCallback));
+		const auto Pass = AddPass(Name, ERDGPassType::Graphics, Parameters,
+			[Callback = std::forward<ExecuteFunction>(ExecuteCallback)](FRHICommandListImmediate& Cmd,
+				const ParameterStruct& Data, const FRDGParameterResolver& Resolver) mutable {
+				if constexpr (std::invocable<ExecuteFunction&, FRHICommandListImmediate&, const ParameterStruct&, const FRDGParameterResolver&>)
+					std::invoke(Callback, Cmd, Data, Resolver);
+				else
+					std::invoke(Callback, Cmd);
+			});
 		SetRasterPass(Pass, Options);
 		return Pass;
 	}
@@ -71,65 +78,50 @@ namespace Durin
 	requires CRDGParameters<ParameterStruct>
 		&& std::invocable<ExecuteFunction&, FRHICommandListImmediate&,
 			const ParameterStruct&, const FRDGParameterResolver&>
+		&& (!std::invocable<ExecuteFunction&, FRHICommandList&, const ParameterStruct&, const FRDGParameterResolver&>)
 	auto FRDGBuilder::AddPass(std::string_view Name, ERDGPassType Type,
-		TRDGParametersRef<ParameterStruct>&& Parameters,
+		const TRDGParametersRef<ParameterStruct>& Parameters,
 		ExecuteFunction&& ExecuteCallback) -> FRDGPassHandle
 	{
 		RequireBuilding();
-		ParameterStruct* TypedData = Parameters.Data;
+		const ParameterStruct* TypedData = Parameters.Data;
 		FRDGParameterizedPassExecute ErasedExecute =
 			[TypedData, Callback = std::forward<ExecuteFunction>(ExecuteCallback)](
 				FRHICommandListImmediate& CommandList,
 				const FRDGParameterResolver& Resolver) mutable {
 				std::invoke(Callback, CommandList,
-					static_cast<const ParameterStruct&>(*TypedData), Resolver);
+					*TypedData, Resolver);
 			};
-		auto Lifetime = Parameters.Lifetime.lock();
-		void* Data = std::exchange(Parameters.Data, nullptr);
-		const FRDGParameterLayout* Layout =
-			std::exchange(Parameters.Layout, nullptr);
-		if (Layout == nullptr)
-			Layout = GetRDGParameterLayout<ParameterStruct>();
-		Parameters.Lifetime.reset();
-		const size_t AllocationIndex = std::exchange(Parameters.AllocationIndex,
-			TRDGParametersRef<ParameterStruct>::InvalidAllocationIndex);
-		return AddParameterizedPass(Name, Type,
-			Layout, Data, AllocationIndex,
-			std::move(Lifetime), std::move(ErasedExecute));
+		Parameters.bSubmitted = true;
+		return AddParameterizedPass(Name, Type, Parameters.Layout, Parameters.Data, Parameters.AllocationIndex,
+			Parameters.Lifetime.lock(), std::move(ErasedExecute));
 	}
 
 	template<typename ParameterStruct, typename ExecuteFunction>
 	requires CRDGParameters<ParameterStruct>
 		&& std::invocable<ExecuteFunction&, FRHICommandList&, const ParameterStruct&, const FRDGParameterResolver&>
-	auto FRDGBuilder::AddRecordingPass(std::string_view Name, ERDGPassType Type,
-		TRDGParametersRef<ParameterStruct>&& Parameters, ExecuteFunction&& ExecuteCallback,
-		ERDGRecordingPolicy Policy) -> FRDGPassHandle
+	auto FRDGBuilder::AddPass(std::string_view Name, ERDGPassType Type,
+		const TRDGParametersRef<ParameterStruct>& Parameters, ExecuteFunction&& ExecuteCallback) -> FRDGPassHandle
 	{
 		RequireBuilding();
-		ParameterStruct* TypedData = Parameters.Data;
+		const ParameterStruct* TypedData = Parameters.Data;
 		FRDGRecordingPassExecute ErasedExecute =
 			[TypedData, Callback = std::forward<ExecuteFunction>(ExecuteCallback)](
 				FRHICommandList& CommandList, const FRDGParameterResolver& Resolver) mutable {
-				std::invoke(Callback, CommandList, static_cast<const ParameterStruct&>(*TypedData), Resolver);
+				std::invoke(Callback, CommandList, *TypedData, Resolver);
 			};
-		auto Lifetime = Parameters.Lifetime.lock();
-		void* Data = std::exchange(Parameters.Data, nullptr);
-		const auto* Layout = std::exchange(Parameters.Layout, nullptr);
-		if (!Layout) Layout = GetRDGParameterLayout<ParameterStruct>();
-		Parameters.Lifetime.reset();
-		const size_t AllocationIndex = std::exchange(Parameters.AllocationIndex,
-			TRDGParametersRef<ParameterStruct>::InvalidAllocationIndex);
-		return AddParameterizedPass(Name, Type, Layout, Data, AllocationIndex,
-			std::move(Lifetime), {}, std::move(ErasedExecute), Policy);
+		Parameters.bSubmitted = true;
+		return AddParameterizedPass(Name, Type, Parameters.Layout, Parameters.Data, Parameters.AllocationIndex,
+			Parameters.Lifetime.lock(), {}, std::move(ErasedExecute));
 	}
 
 	template<typename ParameterStruct>
 	requires CRDGParameters<ParameterStruct>
 	auto FRDGBuilder::AddTestPass(std::string_view Name, ERDGPassType Type,
-		TRDGParametersRef<ParameterStruct>&& Parameters,
+		const TRDGParametersRef<ParameterStruct>& Parameters,
 		FRDGPassExecute Execute) -> FRDGPassHandle
 	{
-		return AddPass(Name, Type, std::move(Parameters),
+		return AddPass(Name, Type, Parameters,
 			[Callback = std::move(Execute)](FRHICommandListImmediate& CommandList,
 				const ParameterStruct&, const FRDGParameterResolver& Resolver) {
 				if (Callback) Callback(CommandList, Resolver.Resources);

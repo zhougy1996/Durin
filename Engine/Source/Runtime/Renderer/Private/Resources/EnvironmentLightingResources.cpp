@@ -413,7 +413,7 @@ namespace Durin
             FSkyLightingUniform Uniform;
             Uniform.Dispatch={Op,0,Dimension,Samples};
             Uniform.Filter={Roughness,float(SourceDimension),float(SourceMips),0};
-            Graph.AddPass(std::format("Sky.{}.Mip{}",Op,Mip),ERDGPassType::Compute,std::move(P),
+            Graph.AddPass(std::format("Sky.{}.Mip{}",Op,Mip),ERDGPassType::Compute,P,
                 [this,Uniform,Dimension,Faces,Mip](FRHICommandListImmediate& Cmd,const FPassParameters& P,const FRDGParameterResolver& Resolver) mutable {
                     Cmd.SwitchPipeline(ERHIPipeline::Compute);
                     SetComputePipelineState(Cmd, State->PipelineInitializer);

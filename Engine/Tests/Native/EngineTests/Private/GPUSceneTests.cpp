@@ -951,7 +951,7 @@ namespace
             P->InstanceIdOffsetBuffer = FRDGBufferParameter{Graph.RegisterExternalBuffer(Ids, "Ids", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead), 16, 64};
             P->DrawIndirectArgsBuffer = FRDGBufferParameter{Graph.RegisterExternalBuffer(Arguments, "Args", ERHIAccess::IndirectArgumentRead, ERHIAccess::IndirectArgumentRead), 20, 80};
             P->InstanceDataByteOffset = 4; P->IndirectArgsByteOffset = 20;
-            const auto Pass = Graph.AddPass("DrawParams", ERDGPassType::Graphics, std::move(P), [&](FRHICommandListImmediate&, const FInstanceCullingDrawParams& Data, const FRDGParameterResolver& Resolver) {
+            const auto Pass = Graph.AddPass("DrawParams", ERDGPassType::Graphics, P, [&](FRHICommandListImmediate&, const FInstanceCullingDrawParams& Data, const FRDGParameterResolver& Resolver) {
                 const auto Native = GetMeshDrawCommandOverrideArgs(Data, Resolver);
                 EXPECT_EQ(Native.InstanceBuffer, Ids.GetReference()); EXPECT_EQ(Native.IndirectArgsBuffer, Arguments.GetReference());
                 EXPECT_EQ(Native.InstanceDataByteOffset, 20u); EXPECT_EQ(Native.IndirectArgsByteOffset, 40u);
@@ -1386,7 +1386,7 @@ namespace
                 auto Reads = Rejected.AllocParameters<FInstanceCullingDrawParams>();
                 Reads->InstanceIdOffsetBuffer = Params.InstanceIdOffsetBuffer;
                 Reads->DrawIndirectArgsBuffer = Params.DrawIndirectArgsBuffer;
-                Rejected.AddPass("Culling.Consumer", ERDGPassType::Graphics, std::move(Reads),
+                Rejected.AddPass("Culling.Consumer", ERDGPassType::Graphics, Reads,
                     [](FRHICommandListImmediate&, const FInstanceCullingDrawParams&, const FRDGParameterResolver&) {});
                 ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Rejected));
                 EXPECT_TRUE(Rejected.HasCompiledPlan());
@@ -1574,7 +1574,7 @@ namespace
 			const auto Handle = Drawing.RegisterExternalBuffer(Buffer, "DynamicSharedRead", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 			auto Reads = Drawing.AllocParameters<FInstanceCullingDrawParams>();
 			Reads->InstanceIdsBuffer = FRDGBufferParameter{Handle, 0, Buffer->GetSize()};
-			Drawing.AddPass("DrawingUsesDynamicRange", ERDGPassType::Graphics, std::move(Reads),
+			Drawing.AddPass("DrawingUsesDynamicRange", ERDGPassType::Graphics, Reads,
 				[](FRHICommandListImmediate&, const FInstanceCullingDrawParams&, const FRDGParameterResolver&) {});
 			Drawing.Execute(Executor.GetImmediateCommandList(), &Allocator);
 			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);

@@ -151,7 +151,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			Init.RenderTargetLayout.ColorAttachments[0].RenderTarget=MakeRDGAttachmentLayout(EPixelFormat::RGBA16_FLOAT,ERHIAccess::ColorAttachmentReadWrite,ERHIRenderTargetLoadAction::DontCare);
 			const std::array Codes{VertexCode,PixelCode}; ASSERT_TRUE(BuildPipelineLayoutFromShaders(Codes,Init.PipelineLayout));
 			const auto Pipeline=GDynamicRHI->RHICreateGraphicsPipelineState("MaterialSceneInput",Init); ASSERT_TRUE(Pipeline);
-			const auto Pass=Graph.AddRasterPass("Material.SceneTextures",std::move(Parameters),[&](FRHICommandListImmediate& Cmd,const FMaterialTestParameters& P,const FRDGParameterResolver& Resolver) {
+			const auto Pass=Graph.AddRasterPass("Material.SceneTextures",Parameters,[&](FRHICommandListImmediate& Cmd,const FMaterialTestParameters& P,const FRDGParameterResolver& Resolver) {
 				RendererPrivate::FMaterialViewUniform View; View.Viewport={0,0,4,4}; View.ReciprocalViewport={.25f,.25f,0,0};
 				const auto ViewBuffer=Cmd.CreateUniformBufferRange(&View,sizeof(View));
 				const auto& Accepted = Program.GetCompilationOutput().Entries[0].Bindings;

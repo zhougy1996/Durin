@@ -524,7 +524,7 @@ namespace Durin
 					Visibility,
 					{ERHITextureAspect::Color, 0, 1, 0, 1});
 			const auto Pass = Graph.AddPass(ContactShadowVisibilityPassName,
-				ERDGPassType::Compute, std::move(Parameters), Execute);
+				ERDGPassType::Compute, Parameters, Execute);
 			Graph.SetPassAsyncComputeEligible(Pass);
 		}
 		else
@@ -537,7 +537,7 @@ namespace Durin
 					Visibility,
 					{ERHITextureAspect::Color, 0, 1, 0, 1}};
 			(void)Graph.AddPass(ContactShadowVisibilityPassName, ERDGPassType::Graphics,
-				std::move(Parameters), Execute);
+				Parameters, Execute);
 		}
 		return {.Completion = ContactShadowVisibilityCompletion,
 			.Visibility = Visibility};

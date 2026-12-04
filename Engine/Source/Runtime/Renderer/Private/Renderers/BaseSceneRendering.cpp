@@ -90,7 +90,7 @@ namespace Durin
 			auto Parameters = MakeGeometryParameters(Completion, !Inputs.bLoadSceneTextures);
 			// Sky can alias a declared environment fallback; retain one range declaration.
 			SceneTextureGroups::AssignSkyRead(Parameters->Resources, Sky, SkyTexture);
-			(void)Graph.AddRasterPass(BaseScenePassName, std::move(Parameters), [Recorder, RecordInputs, Sky, Failure](FRHICommandListImmediate& Commands, const FBaseScenePassParameters& Pass, const FRDGParameterResolver& Resolver) mutable {
+			(void)Graph.AddRasterPass(BaseScenePassName, Parameters, [Recorder, RecordInputs, Sky, Failure](FRHICommandListImmediate& Commands, const FBaseScenePassParameters& Pass, const FRDGParameterResolver& Resolver) mutable {
 				TScopedRendererGPUTimingQuery Timing(Commands, GetSceneColorTimingQuerySink());
 				auto Environment = SceneTextureGroups::ResolveSky(Resolver, Pass.Resources, Sky, RecordInputs.Environment);
 				auto Record = RecordInputs;
@@ -107,7 +107,7 @@ namespace Durin
 			auto Parameters = MakeGeometryParameters(Bootstrap, false);
 			Parameters->GBufferCompletion = Inputs.Deferred.Inputs.GBufferCompletion;
 			SceneTextureGroups::AssignSkyRead(Parameters->Resources, Sky, SkyTexture);
-			(void)Graph.AddRasterPass(HybridBootstrapPassName, std::move(Parameters), [Recorder, RecordInputs, Sky, Timing, Failure](FRHICommandListImmediate& Commands, const FBaseScenePassParameters& Pass, const FRDGParameterResolver& Resolver) mutable {
+			(void)Graph.AddRasterPass(HybridBootstrapPassName, Parameters, [Recorder, RecordInputs, Sky, Timing, Failure](FRHICommandListImmediate& Commands, const FBaseScenePassParameters& Pass, const FRDGParameterResolver& Resolver) mutable {
 				Timing->Begin(Commands);
 				const auto* GBuffer = Resolver.ReadValue(Pass.GBufferCompletion);
 				if (!GBuffer || !GBuffer->IsComplete())
@@ -128,7 +128,7 @@ namespace Durin
 			Lighting->Predecessor = {.Value = Bootstrap};
 			Lighting->Completion = {.Value = Completion};
 			Lighting->SceneColorOutput = {Inputs.SceneTextures.Color, {ERHITextureAspect::Color, 0, 1, 0, 1}};
-			(void)Graph.AddPass(ProductionDeferredPassName, ERDGPassType::Graphics, std::move(Lighting), [Recorder, RecordInputs, Failure, Timing, Policy = Inputs.Deferred.Policy](FRHICommandListImmediate& Commands, const FProductionDeferredPassParameters& Pass, const FRDGParameterResolver& Resolver) mutable {
+			(void)Graph.AddPass(ProductionDeferredPassName, ERDGPassType::Graphics, Lighting, [Recorder, RecordInputs, Failure, Timing, Policy = Inputs.Deferred.Policy](FRHICommandListImmediate& Commands, const FProductionDeferredPassParameters& Pass, const FRDGParameterResolver& Resolver) mutable {
 				auto& Result = Resolver.WriteValue(Pass.Completion);
 				Result = Resolver.ReadValue(Pass.Predecessor);
 				if (Result.IsSuccess())

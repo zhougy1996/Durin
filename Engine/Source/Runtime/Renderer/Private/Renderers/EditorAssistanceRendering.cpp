@@ -27,7 +27,7 @@ namespace Durin
 		Parameters->Resources.EditorDepth = {
 			.Texture = Inputs.SceneDepth,
 			.Range = {ERHITextureAspect::Depth, 0, 1, 0, 1}};
-		Graph.AddPass(EditorAssistancePassName, ERDGPassType::Graphics, std::move(Parameters),
+		Graph.AddPass(EditorAssistancePassName, ERDGPassType::Graphics, Parameters,
 			[Renderer,
 				RecordView = &RecordView, &PreparedEditorAssistance,
 				bPresentOutput](FRHICommandListImmediate& Commands,

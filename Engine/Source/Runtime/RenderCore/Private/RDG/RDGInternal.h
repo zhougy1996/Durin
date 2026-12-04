@@ -116,7 +116,6 @@ namespace Durin::RDGPrivate
 		std::vector<uint32> Prerequisites;
 		FRDGParameterizedPassExecute ParameterizedExecute;
 		FRDGRecordingPassExecute RecordingExecute;
-		ERDGRecordingPolicy RecordingPolicy = ERDGRecordingPolicy::Serial;
 		// Nonzero only for owned upload helpers; declarations stay independently addressable.
 		uint64 BufferUploadBytes = 0;
 		bool bRoot = false;

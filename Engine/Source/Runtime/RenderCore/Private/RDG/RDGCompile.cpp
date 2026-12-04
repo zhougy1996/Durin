@@ -1419,7 +1419,8 @@ namespace Durin
 			constexpr uint32 MaxParallelRecordingPasses = 8;
 			auto CanRecordInParallel = [&](uint32 Index) {
 				const auto& Pass = Passes[CompiledState->Passes[Index].DeclarationIndex];
-				return Pass.RecordingPolicy == ERDGRecordingPolicy::Parallel && Pass.RecordingExecute;
+				// Buffer uploads record together on the upload batch command list.
+				return Pass.RecordingExecute && Pass.BufferUploadBytes == 0;
 			};
 			for (uint32 First = 0; First < ScheduledCount;)
 			{

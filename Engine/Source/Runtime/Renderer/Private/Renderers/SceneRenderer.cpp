@@ -182,7 +182,7 @@ namespace Durin
 			Graph.SetNameScope(std::format("View[{}]", NextView - 1));
 			SceneColorReady = Graph.CreateValue<FSceneColorPassResult>("ViewFamily.SceneColorReady", "scene-color-result");
 			Parameters->Result = {SceneColorReady};
-			(void)Graph.AddPass("ViewFamily.CheckSceneColor", ERDGPassType::Graphics, std::move(Parameters),
+			(void)Graph.AddPass("ViewFamily.CheckSceneColor", ERDGPassType::Graphics, Parameters,
 				[](FRHICommandListImmediate&, const FFamilySceneColorParameters& P, const FRDGParameterResolver& Resolver) {
 					auto& Result = Resolver.WriteValue(P.Result);
 					for (const auto& Input : P.Inputs)

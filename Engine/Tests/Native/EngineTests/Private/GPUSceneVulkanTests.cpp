@@ -83,7 +83,7 @@ namespace Durin
 						auto Parameters = Graph.AllocParameters<FGPUSceneReadbackParameters>();
 						Parameters->Source = {Buffers[Index].Buffer, 0, Buffers[Index].Size, ERDGUse::Read, ERHIAccess::TransferRead};
 						Parameters->Destination = {Texture, {.Aspects = ERHITextureAspect::Color, .NumMips = 1, .NumArrayLayers = 1}, ERDGUse::Write, ERHIAccess::TransferWrite, true};
-						Graph.AddPass(std::format("GPUScene.Copy{}", Index), ERDGPassType::Copy, std::move(Parameters),
+						Graph.AddPass(std::format("GPUScene.Copy{}", Index), ERDGPassType::Copy, Parameters,
 							[Width, Request = &BufferReadbacks[Index]](FRHICommandListImmediate& List, const FGPUSceneReadbackParameters& P, const FRDGParameterResolver& Resolver) {
 								const std::array Regions{FRHIBufferTextureCopyRegion{.TextureExtent = {Width, 1, 1}}};
 								List.CopyBufferToTexture(Resolver.GetBuffer(P.Source), Resolver.GetTexture(P.Destination), Regions);

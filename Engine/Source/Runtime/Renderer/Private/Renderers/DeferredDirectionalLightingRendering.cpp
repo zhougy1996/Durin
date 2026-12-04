@@ -132,7 +132,7 @@ namespace Durin
 		if (bIsolated) Parameters->Inputs.Resources.BasePassColor = FRDGTextureParameter{Inputs.GBuffer.BasePassColor,{ERHITextureAspect::Color,0,1,0,1}};
 		if (!bIsolated)
 			return {.Inputs = ProductionInputs, .Policy = Policy};
-		(void)Graph.AddPass(DeferredDirectionalLightingPassName, ERDGPassType::Graphics, std::move(Parameters), [Recorder, RecordView = &RecordView, &Options, Width, Height, Policy](FRHICommandListImmediate& Commands, const FDeferredDirectionalLightingPassParameters& PassParameters, const FRDGParameterResolver& Resolver) mutable {
+		(void)Graph.AddPass(DeferredDirectionalLightingPassName, ERDGPassType::Graphics, Parameters, [Recorder, RecordView = &RecordView, &Options, Width, Height, Policy](FRHICommandListImmediate& Commands, const FDeferredDirectionalLightingPassParameters& PassParameters, const FRDGParameterResolver& Resolver) mutable {
 			auto& DeferredResult = Resolver.WriteValue(PassParameters.Completion);
 			auto IsolatedPolicy = Policy;
 			IsolatedPolicy.bProduction = false;

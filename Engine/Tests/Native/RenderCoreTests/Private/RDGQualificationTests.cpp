@@ -136,7 +136,7 @@ namespace Durin
 					ERHIRenderTargetLoadAction::Clear,
 					ERHIRenderTargetStoreAction::Store,
 					ERHIAccess::DepthStencilReadWrite};
-				Builder.AddRasterPass("Scene.Shadow", std::move(Parameters),
+				Builder.AddRasterPass("Scene.Shadow", Parameters,
 					[](FRHICommandListImmediate&,
 						const FBaselineDepthParameters&,
 						const FRDGParameterResolver&) {});
@@ -150,7 +150,7 @@ namespace Durin
 					ERHIRenderTargetLoadAction::Clear,
 					ERHIRenderTargetStoreAction::Store,
 					ERHIAccess::DepthStencilReadWrite};
-				Builder.AddRasterPass("Scene.BasePass", std::move(Parameters),
+				Builder.AddRasterPass("Scene.BasePass", Parameters,
 					[](FRHICommandListImmediate&,
 						const FBaselineBaseParameters&,
 						const FRDGParameterResolver&) {});
@@ -167,7 +167,7 @@ namespace Durin
 					ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite};
 				Parameters->CullWrite = TRDGValueWrite<FBaselineCullResult>{CullValue};
 				Builder.AddPass("Scene.Cull", ERDGPassType::Compute,
-					std::move(Parameters),
+					Parameters,
 					[](FRHICommandListImmediate&,
 						const FBaselineComputeParameters&,
 						const FRDGParameterResolver&) {});
@@ -182,7 +182,7 @@ namespace Durin
 					BaselineColorRange(), ERDGUse::Write,
 					ERHIAccess::ComputeShaderReadWrite, true};
 				Builder.AddPass("Scene.AmbientOcclusion", ERDGPassType::Compute,
-					std::move(Parameters),
+					Parameters,
 					[](FRHICommandListImmediate&,
 						const FBaselineComputeParameters&,
 						const FRDGParameterResolver&) {});
@@ -196,7 +196,7 @@ namespace Durin
 					BaselineColorRange(), ERDGUse::Write,
 					ERHIAccess::ComputeShaderReadWrite, true};
 				Builder.AddPass("Scene.AmbientOcclusion.Filter",
-					ERDGPassType::Compute, std::move(Parameters),
+					ERDGPassType::Compute, Parameters,
 					[](FRHICommandListImmediate&,
 						const FBaselineComputeParameters&,
 						const FRDGParameterResolver&) {});
@@ -210,7 +210,7 @@ namespace Durin
 				Parameters->Outputs[0] = FRDGTextureAccess{Cloud, BaselineColorRange(),
 					ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true};
 				Builder.AddPass("Scene.Cloud", ERDGPassType::Compute,
-					std::move(Parameters),
+					Parameters,
 					[](FRHICommandListImmediate&,
 						const FBaselineComputeParameters&,
 						const FRDGParameterResolver&) {});
@@ -239,7 +239,7 @@ namespace Durin
 					BaselineMipRange(0), ERDGUse::Write,
 					ERHIAccess::ComputeShaderReadWrite, true};
 				Builder.AddPass("Scene.Lighting", ERDGPassType::Compute,
-					std::move(Parameters),
+					Parameters,
 					[](FRHICommandListImmediate&,
 						const FBaselineComputeParameters&,
 						const FRDGParameterResolver&) {});
@@ -253,7 +253,7 @@ namespace Durin
 					BaselineMipRange(1), ERDGUse::Write,
 					ERHIAccess::ComputeShaderReadWrite, true};
 				Builder.AddPass("Scene.PostProcess", ERDGPassType::Compute,
-					std::move(Parameters),
+					Parameters,
 					[](FRHICommandListImmediate&,
 						const FBaselineComputeParameters&,
 						const FRDGParameterResolver&) {});
@@ -267,7 +267,7 @@ namespace Durin
 					BaselineColorRange(), ERDGUse::Write,
 					ERHIAccess::ComputeShaderReadWrite, true};
 				Builder.AddPass("Scene.Final", ERDGPassType::Compute,
-					std::move(Parameters),
+					Parameters,
 					[](FRHICommandListImmediate&,
 						const FBaselineComputeParameters&,
 						const FRDGParameterResolver&) {});
@@ -341,7 +341,7 @@ namespace Durin
 			Parameters->Tokens[Index] = {
 				Builder.CreateToken("Token." + std::to_string(Index))};
 		const auto Pass = FRDGBuilderTestAccessor::AddPass(Builder, "LargeParameters",
-			ERDGPassType::Graphics, std::move(Parameters));
+			ERDGPassType::Graphics, Parameters);
 		ASSERT_TRUE(Pass.IsValid());
 		const auto DeclarationMicroseconds = std::chrono::duration_cast<
 			std::chrono::microseconds>(std::chrono::steady_clock::now() - Started)

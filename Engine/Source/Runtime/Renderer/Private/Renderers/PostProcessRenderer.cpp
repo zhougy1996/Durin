@@ -249,8 +249,8 @@ namespace Durin
 		FRDGRasterPassOptions Raster;
 		Raster.ColorClearValues[0] = FClearValueBinding(First.ClearColor.r, First.ClearColor.g, First.ClearColor.b, First.ClearColor.a);
 		Raster.DepthStencilClearValue = FClearValueBinding(First.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.f : 1.f, 0u);
-		(void)Graph.AddRasterPass("Scene.ClearFamily", std::move(P), [this, Views, DifferentClear, bDrawRects, Pipeline, Fragment]
-			(FRHICommandListImmediate& Cmd, const FBaseScenePassResources&, const FRDGParameterResolver&) {
+		(void)Graph.AddRasterPass("Scene.ClearFamily", P, [this, Views, DifferentClear, bDrawRects, Pipeline, Fragment]
+			(FRHICommandListImmediate& Cmd) {
 			if (!bDrawRects) return;
 			SetGraphicsPipelineState(Cmd, Pipeline);
 			Cmd.BindVertexBuffer(0, FullscreenGeometry.GetVertexBuffer_RenderThread(), 0);
@@ -373,7 +373,7 @@ namespace Durin
 				ExposureScale, static_cast<uint32>(Stage)};
 			Parameters->BloomPass = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
 
-			(void)RendererPrivate::AddFullscreenPass(Graph, Name, std::move(Parameters),
+			(void)RendererPrivate::AddFullscreenPass(Graph, Name, Parameters,
 				FullscreenGeometry, Draw->Pass,
 				{0, 0, static_cast<uint32>(Extent.x), static_cast<uint32>(Extent.y)},
 				[](const FParameters& P, const FRDGParameterResolver& Resolver) {

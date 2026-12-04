@@ -54,7 +54,7 @@ namespace Durin
 			FRDGRasterPassOptions Raster;
 			Raster.ColorClearValues[0] = FClearValueBinding(View.ClearColor.r, View.ClearColor.g, View.ClearColor.b, View.ClearColor.a);
 			Effect->Input = {SceneColor.Completion};
-			Graph.AddRasterPass("Scene.PostProcessMaterial", std::move(Effect),
+			Graph.AddRasterPass("Scene.PostProcessMaterial", Effect,
 				[Prepared = std::move(Prepared), &View, &Renderer](FRHICommandListImmediate& Commands,
 					const FMaterialEffectParameters& P, const FRDGParameterResolver& Resolver) {
 					if (Resolver.ReadValue(P.Input).IsSuccess())
@@ -124,7 +124,7 @@ namespace Durin
 			Parameters->Resources.IsolatedDeferred = {
 				Inputs.Deferred.Isolated,
 				{ERHITextureAspect::Color, 0, 1, 0, 1}};
-		Graph.AddPass(PostProcessPassName, ERDGPassType::Graphics, std::move(Parameters),
+		Graph.AddPass(PostProcessPassName, ERDGPassType::Graphics, Parameters,
 			[Recorder = std::move(Recorder), &View, bPresentOutput](
 				FRHICommandListImmediate& Commands,
 				const FPostProcessPassParameters& PassParameters,

@@ -73,18 +73,15 @@ namespace Durin
 			const uint32 Count = ShadowRecord->View.CascadeCount;
 			check(Count > 0 && Count <= DirectionalShadowCascadeCount);
 			std::array<std::optional<FDirectionalShadowCascadeRecording>, DirectionalShadowCascadeCount> Recordings;
-			size_t DrawCount = 0;
 			bool bReady = true;
 			for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 			{
 				Recordings[Cascade] = Renderer->CaptureCascade_RenderThread(Renderer->GetTexture_RenderThread(), Cascade);
 				bReady = bReady && Recordings[Cascade].has_value();
-				DrawCount += ShadowRecord->StaticMeshes[Cascade].GetNumSections();
 			}
 			if (bReady)
 			{
-				const auto RecordingPolicy = Policy == "parallel" || (Policy != "serial" && DrawCount >= 256)
-					? ERDGRecordingPolicy::Parallel : ERDGRecordingPolicy::Serial;
+				FRDGPassHandle PreviousCascade;
 				auto Complete = Graph.AllocParameters<FDirectionalShadowCompleteParameters>();
 				Complete->Completion = {.Value = DirectionalShadow};
 				for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
@@ -99,16 +96,19 @@ namespace Durin
 						.Texture = Inputs.Shadow, .Range = {ERHITextureAspect::Depth, 0, 1, Cascade, 1}};
 					const auto* PreparedMeshes = &ShadowRecord->StaticMeshes[Cascade];
 					const FResolvedStaticMeshView* ResolvedMeshes = &Resolved->DirectionalShadow->StaticMeshes[Cascade];
-					(void)Graph.AddRecordingPass(std::format("Scene.DirectionalShadow.Cascade{}", Cascade),
-						ERDGPassType::Graphics, std::move(Pass),
+					const auto CascadePass = Graph.AddPass(std::format("Scene.DirectionalShadow.Cascade{}", Cascade),
+						ERDGPassType::Graphics, Pass,
 						[Recording = *Recordings[Cascade], PreparedMeshes, ResolvedMeshes](FRHICommandList& Commands,
 							const FDirectionalShadowCascadeParameters& Parameters, const FRDGParameterResolver& Resolver) {
 							check(Resolver.GetDepthStencilAttachment(Parameters.Resources.DirectionalShadowOutput).Texture == Recording.Target);
 							Resolver.WriteValue(Parameters.Completion) = FDirectionalShadowRenderer::RecordCascade(
 								Commands, Recording, *PreparedMeshes, *ResolvedMeshes);
-						}, RecordingPolicy);
+						});
+					if (Policy == "serial" && PreviousCascade.IsValid())
+						Graph.AddPassDependency(PreviousCascade, CascadePass);
+					PreviousCascade = CascadePass;
 				}
-				const auto CompletionPass = Graph.AddPass(DirectionalShadowPassName, ERDGPassType::Graphics, std::move(Complete),
+				const auto CompletionPass = Graph.AddPass(DirectionalShadowPassName, ERDGPassType::Graphics, Complete,
 					[Target = Recordings[0]->Target, Count, Resolved, Telemetry](FRHICommandListImmediate& Commands,
 						const FDirectionalShadowCompleteParameters& Parameters, const FRDGParameterResolver& Resolver) {
 						std::array<FStaticMeshRenderObservations, DirectionalShadowCascadeCount> Counts;
@@ -139,7 +139,7 @@ namespace Durin
 				.Range = {ERHITextureAspect::Depth, 0, 1, 0,
 					ShadowRecord->View.CascadeCount}};
 		}
-		const auto CompletionPass = Graph.AddPass(DirectionalShadowPassName, ERDGPassType::Graphics, std::move(Parameters),
+		const auto CompletionPass = Graph.AddPass(DirectionalShadowPassName, ERDGPassType::Graphics, Parameters,
 			[Renderer, Resolved,
 				Telemetry, ShadowRecord](FRHICommandListImmediate& Commands,
 				const FDirectionalShadowPassParameters& PassParameters,

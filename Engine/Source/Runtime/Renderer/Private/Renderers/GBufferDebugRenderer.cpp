@@ -203,7 +203,7 @@ namespace Durin
 		Raster.ColorClearValues[0] = bUnavailableChannel
 			? FClearValueBinding(1.f, 0.f, 1.f, 1.f)
 			: FClearValueBinding(View.ClearColor.r, View.ClearColor.g, View.ClearColor.b, View.ClearColor.a);
-		(void)Graph.AddRasterPass(Name, std::move(Parameters),
+		(void)Graph.AddRasterPass(Name, Parameters,
 			[this, bCanRender, bUnavailableChannel, Rect](FRHICommandListImmediate& PassCommands,
 				const FParameters& P, const FRDGParameterResolver& R) {
 				auto& Result = R.WriteValue(P.Completion);

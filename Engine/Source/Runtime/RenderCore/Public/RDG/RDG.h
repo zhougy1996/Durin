@@ -101,7 +101,7 @@ namespace Durin
 		auto CreateValue(std::string_view Name, std::string_view StableTypeName,
 			Args&&... ConstructorArgs) -> TRDGValueHandle<T>;
 
-		// 2. Allocate and fill typed parameters, then transfer them to one pass.
+		// 2. Allocate and fill typed parameters, then share them read-only with passes.
 		template<typename ParameterStruct>
 		requires CRDGParameters<ParameterStruct>
 		auto AllocParameters() -> TRDGParametersRef<ParameterStruct>;
@@ -110,25 +110,26 @@ namespace Durin
 		requires CRDGParameters<ParameterStruct>
 			&& std::invocable<ExecuteFunction&, FRHICommandListImmediate&,
 				const ParameterStruct&, const FRDGParameterResolver&>
+			&& (!std::invocable<ExecuteFunction&, FRHICommandList&, const ParameterStruct&, const FRDGParameterResolver&>)
 		auto AddPass(std::string_view Name, ERDGPassType Type,
-			TRDGParametersRef<ParameterStruct>&& Parameters,
+			const TRDGParametersRef<ParameterStruct>& Parameters,
 			ExecuteFunction&& ExecuteCallback) -> FRDGPassHandle;
 		// Records a complete pass into an owned list. No immediate-only operations
 		// are available; render passes and diagnostic scopes must close in the callback.
-		// Parallel additionally promises independent CPU work using immutable inputs
+		// The callback must support concurrent recording using immutable inputs
 		// and declared values, without shared cache writes or owner-thread progress.
 		template<typename ParameterStruct, typename ExecuteFunction>
 		requires CRDGParameters<ParameterStruct>
 			&& std::invocable<ExecuteFunction&, FRHICommandList&, const ParameterStruct&, const FRDGParameterResolver&>
-		auto AddRecordingPass(std::string_view Name, ERDGPassType Type,
-			TRDGParametersRef<ParameterStruct>&& Parameters, ExecuteFunction&& ExecuteCallback,
-			ERDGRecordingPolicy Policy = ERDGRecordingPolicy::Serial) -> FRDGPassHandle;
+		auto AddPass(std::string_view Name, ERDGPassType Type,
+			const TRDGParametersRef<ParameterStruct>& Parameters, ExecuteFunction&& ExecuteCallback) -> FRDGPassHandle;
 		// Optional scheduling policy and explicit dependencies.
 		// The graph opens/closes the native raster pass. The callback records its body only.
 		template<typename ParameterStruct, typename ExecuteFunction>
 		requires CRDGParameters<ParameterStruct>
-			&& std::invocable<ExecuteFunction&, FRHICommandListImmediate&, const ParameterStruct&, const FRDGParameterResolver&>
-		auto AddRasterPass(std::string_view Name, TRDGParametersRef<ParameterStruct>&& Parameters,
+			&& (std::invocable<ExecuteFunction&, FRHICommandListImmediate&, const ParameterStruct&, const FRDGParameterResolver&>
+			|| std::invocable<ExecuteFunction&, FRHICommandListImmediate&>)
+		auto AddRasterPass(std::string_view Name, const TRDGParametersRef<ParameterStruct>& Parameters,
 			ExecuteFunction&& ExecuteCallback, const FRDGRasterPassOptions& Options = {}) -> FRDGPassHandle;
 
 		// Building only: Producer must precede Consumer in this builder. Retaining
@@ -190,7 +191,7 @@ namespace Durin
 		template<typename ParameterStruct>
 		requires CRDGParameters<ParameterStruct>
 		auto AddTestPass(std::string_view Name, ERDGPassType Type,
-			TRDGParametersRef<ParameterStruct>&& Parameters,
+			const TRDGParametersRef<ParameterStruct>& Parameters,
 			FRDGPassExecute Execute = {}) -> FRDGPassHandle;
 
 		RENDERCORE_API auto UseTexture(FRDGPassHandle Pass,
@@ -280,8 +281,7 @@ namespace Durin
 			ERDGPassType Type,
 			const FRDGParameterLayout* Layout, void* Parameters, size_t AllocationIndex,
 			std::shared_ptr<void> Lifetime,
-			FRDGParameterizedPassExecute ParameterizedExecute, FRDGRecordingPassExecute RecordingExecute = {},
-			ERDGRecordingPolicy RecordingPolicy = ERDGRecordingPolicy::Serial)
+			FRDGParameterizedPassExecute ParameterizedExecute, FRDGRecordingPassExecute RecordingExecute = {})
 			-> FRDGPassHandle;
 		// Validates test authority once and appends a complete texture declaration.
 		auto DeclareTextureUse(FRDGPassHandle Pass, FRDGTextureHandle Texture,

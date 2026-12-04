@@ -194,8 +194,8 @@ Shadow recording consumes const prepared/resolved values and returns local
 observations on regular command lists. Each cascade owns its complete render pass
 and exact array layer; ordered list assembly precedes telemetry/depth capture.
 Workers neither access renderer caches nor publish global telemetry. The graph
-joins tasks before submission records expire. Automatic independent recording starts
-at 256 total cascade draws with multiple cascades and a scheduler;
+joins tasks before submission records expire. Independent cascades can record concurrently when the scheduler is running.
+The serial comparison adds explicit dependencies between consecutive cascades;
 `DURIN_SHADOW_RECORDING=immediate|serial|parallel` selects comparison paths. A shadow
 GPU timing observer uses the immediate path to span all cascades.
 

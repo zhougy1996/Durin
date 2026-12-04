@@ -373,7 +373,7 @@ namespace Durin
 				else
 					Parameters->Output = FRDGColorAttachmentParameter{Inputs.Output, CloudShadowColorRange};
 			}
-			(void)Graph.AddPass(VolumetricCloudShadowPassName, Domain, std::move(Parameters),
+			(void)Graph.AddPass(VolumetricCloudShadowPassName, Domain, Parameters,
 				[this, Decision, Width, Height, Rect, SampleCount, bSceneReady = Inputs.bSceneReady,
 				 Allocator = Inputs.Allocator, Telemetry = Inputs.Telemetry, ImmediateResult = Inputs.ImmediateResult](
 					FRHICommandListImmediate& PassCommands, const FParameters& P, const FRDGParameterResolver& R) {

@@ -369,7 +369,7 @@ namespace Durin::VulkanRHI
 							Reuse == 0 ? 0.0f : 1.0f, 0.0f, 1.0f);
 						Options.DepthStencilClearValue = FClearValueBinding(0.25f, 0u);
 						Graph.AddRasterPass(Load == ERHIRenderTargetLoadAction::Clear ? "Clear" : "Load",
-							std::move(Parameters), [](FRHICommandListImmediate& List,
+							Parameters, [](FRHICommandListImmediate& List,
 								const FGraphRasterBoundaryParameters&, const FRDGParameterResolver&) {
 								EXPECT_TRUE(List.IsInsideRenderPass());
 							}, Options);
@@ -377,7 +377,7 @@ namespace Durin::VulkanRHI
 					auto Parameters = Graph.AllocParameters<FGraphSampleBoundaryParameters>();
 					Parameters->Inputs[0] = {ColorHandle, {ERHITextureAspect::Color, 1, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
 					Parameters->Inputs[1] = {DepthHandle, {ERHITextureAspect::Depth, 1, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
-					Graph.AddPass("Sample", ERDGPassType::Graphics, std::move(Parameters),
+					Graph.AddPass("Sample", ERDGPassType::Graphics, Parameters,
 						[](FRHICommandListImmediate&, const FGraphSampleBoundaryParameters& Values, const FRDGParameterResolver& Resolver) {
 							EXPECT_NE(Resolver.GetTexture(Values.Inputs[0]), nullptr);
 							EXPECT_NE(Resolver.GetTexture(Values.Inputs[1]), nullptr);
@@ -596,7 +596,7 @@ namespace Durin::VulkanRHI
 						Parameters->Depth = {DepthHandle, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
 						FRDGRasterPassOptions Options;
 						Options.ColorClearValues[0] = FClearValueBinding(Reuse == 0 ? 1.0f : 0.0f, Reuse == 0 ? 0.0f : 1.0f, Index / 2.0f, 1.0f);
-						Graph.AddRasterPass(std::format("Clear{}", Index), std::move(Parameters),
+						Graph.AddRasterPass(std::format("Clear{}", Index), Parameters,
 							[](FRHICommandListImmediate&, const FGraphRasterBoundaryParameters&, const FRDGParameterResolver&) {}, Options);
 					}
 					Graph.Execute(Commands, &Allocator);
