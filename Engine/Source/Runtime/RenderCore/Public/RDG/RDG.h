@@ -151,6 +151,8 @@ namespace Durin
 		RENDERCORE_API auto GetGPUCompletion() const -> FRHIGPUSyncPointRef;
 		RENDERCORE_API auto HasCompiledPlan() const -> bool;
 		RENDERCORE_API auto GetPasses() const -> std::span<const FRDGCompiledPass>;
+		// Available after recording for retained passes belonging to this graph.
+		RENDERCORE_API auto GetPassQueueInfo(FRDGPassHandle Pass) const -> std::optional<FRDGPassQueueInfo>;
 		// Uses the scheduled index from GetPasses(). Returns zero before recording.
 		RENDERCORE_API auto GetRecordedDrawCount(uint32 PassIndex) const -> uint64;
 		RENDERCORE_API auto GetDependencies() const -> std::span<const FRDGDependency>;

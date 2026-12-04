@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "RendererAPI.h"
+#include "RDG/RDGDefinitions.h"
 #include "RHIResources.h"
 #include "Renderers/MeshDrawCommandStats.h"
 #include "Renderers/VolumetricCloudSpatialRenderer.h"
@@ -217,6 +218,7 @@ namespace Durin
 	// Shared instance-selection counters; GBuffer exposes them through its existing telemetry surface.
 	struct FInstanceCullingTelemetry
 	{
+		FRDGPassHandle GPUCullingPass;
 		size_t GPUCullingPolicyDisabledViews = 0;
 		size_t GPUCullingBelowThresholdCandidates = 0;
 		size_t GPUCullingIncompatibleCandidates = 0;

@@ -177,23 +177,16 @@ namespace Durin
 	auto FSceneRenderer::FinishSubmission(FViewInfo& ViewInfo, FRDGBuilder& Graph, FSceneViewStatistics* OutStatistics, std::string_view Scope) -> void
 	{
 		auto& Telemetry = ViewInfo.Observation.Telemetry;
-		// Report the compiled assignment, independently of the async request bit.
-		if (Telemetry.View.GBuffer.GPUCullingDispatchedViews != 0)
+		auto& GBuffer = Telemetry.View.GBuffer;
+		if (GBuffer.GPUCullingDispatchedViews != 0)
 		{
-			const auto Passes = Graph.GetPasses();
-			for (uint32 Index = 0; Index < Passes.size(); ++Index)
-				if (Passes[Index].Name.starts_with(Scope) && std::string_view(Passes[Index].Name).substr(Scope.size()) == "Scene.GBuffer.GPUCulling")
-					for (const auto& Batch : Graph.GetExecutionPlan().Batches)
-						if (Index >= Batch.FirstPass && Index - Batch.FirstPass < Batch.NumPasses)
-						{
-							const auto Queues = GDynamicRHI->RHIGetQueueCapabilities();
-							if (Batch.Queue == ERDGQueueAssignment::AsyncCompute && Queues.Compute != Queues.Graphics)
-								++Telemetry.View.GBuffer.GPUCullingPhysicalComputeQueueViews;
-							else ++Telemetry.View.GBuffer.GPUCullingPhysicalGraphicsQueueViews;
-							if (Batch.Queue == ERDGQueueAssignment::AsyncCompute)
-								++Telemetry.View.GBuffer.GPUCullingScheduledAsyncQueueViews;
-							else ++Telemetry.View.GBuffer.GPUCullingScheduledGraphicsQueueViews;
-						}
+			if (const auto Queues = Graph.GetPassQueueInfo(GBuffer.GPUCullingPass))
+			{
+				if (Queues->bUsesIndependentCompute) ++GBuffer.GPUCullingPhysicalComputeQueueViews;
+				else ++GBuffer.GPUCullingPhysicalGraphicsQueueViews;
+				if (Queues->Scheduled == ERDGQueueAssignment::AsyncCompute) ++GBuffer.GPUCullingScheduledAsyncQueueViews;
+				else ++GBuffer.GPUCullingScheduledGraphicsQueueViews;
+			}
 		}
 		ReduceStaticMeshTelemetry(ViewInfo.Logical.PreparedView->Receiver.StaticMeshes,
 			ViewInfo.Resolved.Scene.Receiver.StaticMeshes, Telemetry.View);

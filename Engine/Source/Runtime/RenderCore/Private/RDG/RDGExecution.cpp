@@ -194,6 +194,8 @@ namespace Durin
 		Context.bAsync = State->bAsyncComputeEnabled && Context.bExplicitSubmissions
 			&& Context.Queues->bIndependentCompute && Context.Queues->Compute != Context.Queues->Graphics
 			&& (Compiled->AllocationRequests.empty() || (Allocator && Allocator->SupportsAsyncCompute()));
+		if (Context.bExplicitSubmissions) State->Execution.GraphicsQueue = Context.PhysicalQueue(ERDGQueueAssignment::Graphics);
+		if (Context.bAsync) State->Execution.IndependentComputeQueue = Context.PhysicalQueue(ERDGQueueAssignment::AsyncCompute);
 		if (Context.bAsync && !Compiled->AllocationRequests.empty())
 			Context.Retirement = std::make_shared<FRDGAllocationRetirement>();
 		for (const auto& [Physical, Index] : State->ExternalResources)

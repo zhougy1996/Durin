@@ -214,10 +214,16 @@ namespace Durin
 		class FSplitBarrierTestRHI final : public FDynamicRHI
 		{
 		public:
-			explicit FSplitBarrierTestRHI(bool bExplicitSubmissions = false)
+			explicit FSplitBarrierTestRHI(bool bExplicitSubmissions = false, bool bIndependentCompute = false)
 			{
 				Queues.bSplitBarriers = true;
 				if (bExplicitSubmissions) Queues.Queues.push_back({.Id = {}, .bGraphics = true});
+				if (bIndependentCompute)
+				{
+					Queues.bIndependentCompute = true;
+					Queues.Compute = {1};
+					Queues.Queues.push_back({.Id = Queues.Compute, .bCompute = true});
+				}
 				FRHICapabilities Capabilities;
 				Capabilities.SupportedTextureDimensions =
 					ERHITextureDimensionFlags::Texture2D
@@ -4967,6 +4973,62 @@ namespace Durin
 				if (Run != 0) EXPECT_EQ(Plan, Previous);
 				Previous = Plan;
 			}
+		}
+	}
+
+	TEST_F(FRDGTests, PassQueueInfoMatchesRecordedSubmissionsByHandle)
+	{
+		FSplitBarrierTestRHI RHI(true, true);
+		struct FRestoreRHI
+		{
+			FDynamicRHI* Previous;
+			~FRestoreRHI() { GDynamicRHI = Previous; }
+		} Restore{std::exchange(GDynamicRHI, &RHI)};
+		class FContext final : public FBarrierRecordingContext
+		{
+		public:
+			std::vector<FRHIQueueId> Submissions;
+			auto RHIGetQueueContext(FRHIQueueId) -> IRHICommandContext* override { return this; }
+			auto RHIBeginGPUSubmission(const FRHIGPUSubmissionDesc& Desc) -> void override { Submissions.push_back(Desc.Queue); }
+			auto RHIEndGPUSubmission(const FRHIGPUSyncPointRef&) -> void override {}
+		};
+		for (bool bNeedsSerialAllocator : {false, true})
+		{
+			FContext Backend;
+			FRHICommandListExecutor Executor(Backend);
+			FTestRDGAllocator Allocator;
+			FRDGBuilder Graph, Other;
+			Graph.EnablePassCulling();
+			Graph.SetAsyncComputeEnabled(true);
+			const auto Foreign = FRDGBuilderTestAccessor::AddPass(Other, "Same", ERDGPassType::Compute);
+			const auto Culled = FRDGBuilderTestAccessor::AddPass(Graph, "Same", ERDGPassType::Compute);
+			const auto Graphics = FRDGBuilderTestAccessor::AddPass(Graph, "Same", ERDGPassType::Compute);
+			const auto Compute = FRDGBuilderTestAccessor::AddPass(Graph, "Same", ERDGPassType::Compute);
+			Graph.MarkPassRoot(Graphics);
+			Graph.MarkPassRoot(Compute);
+			Graph.SetPassAsyncComputeEligible(Compute);
+			if (bNeedsSerialAllocator)
+			{
+				const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)}, "Temporary");
+				FRDGBuilderTestAccessor::UseBuffer(Graph, Graphics, Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true);
+			}
+			EXPECT_FALSE(Graph.GetPassQueueInfo(Compute));
+			Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
+			EXPECT_FALSE(Graph.GetPassQueueInfo({}));
+			EXPECT_FALSE(Graph.GetPassQueueInfo(Foreign));
+			EXPECT_FALSE(Graph.GetPassQueueInfo(Culled));
+			const auto G = Graph.GetPassQueueInfo(Graphics);
+			const auto C = Graph.GetPassQueueInfo(Compute);
+			ASSERT_TRUE(G && C);
+			EXPECT_EQ(G->Scheduled, ERDGQueueAssignment::Graphics);
+			EXPECT_EQ(C->Scheduled, ERDGQueueAssignment::AsyncCompute);
+			EXPECT_FALSE(G->bUsesIndependentCompute);
+			EXPECT_EQ(C->bUsesIndependentCompute, !bNeedsSerialAllocator);
+			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			ASSERT_EQ(Backend.Submissions.size(), 3u);
+			EXPECT_EQ(G->PhysicalQueue, Backend.Submissions[0]);
+			EXPECT_EQ(C->PhysicalQueue, Backend.Submissions[1]);
+			EXPECT_EQ(Backend.Submissions[1], bNeedsSerialAllocator ? RHI.RHIGetQueueCapabilities().Graphics : RHI.RHIGetQueueCapabilities().Compute);
 		}
 	}
 

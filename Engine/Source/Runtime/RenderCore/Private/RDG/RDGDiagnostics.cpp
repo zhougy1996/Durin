@@ -49,14 +49,14 @@ namespace Durin
 			return;
 		}
 		const FGraphPassView Passes{State->Passes,
-			Compiled->Retained.size() > State->Passes.size() ? &Compiled->ExportPass : nullptr};
+			Compiled->ScheduledQueues.size() > State->Passes.size() ? &Compiled->ExportPass : nullptr};
 		const auto ResourceUses = BuildResourceUseTable(Passes,
 			static_cast<uint32>(Compiled->Resources.size()));
-		for (uint32 Index = 0; Index < Compiled->Retained.size(); ++Index)
+		for (uint32 Index = 0; Index < Compiled->ScheduledQueues.size(); ++Index)
 		{
 			const auto& Pass = Passes[Index];
-			Result->CullingDecisions.push_back({Pass.Name, !Compiled->Retained[Index],
-				Compiled->Retained[Index] ? (Pass.bRoot ? Pass.RootReason : "value dependency")
+			Result->CullingDecisions.push_back({Pass.Name, !Compiled->ScheduledQueues[Index].has_value(),
+				Compiled->ScheduledQueues[Index].has_value() ? (Pass.bRoot ? Pass.RootReason : "value dependency")
 					: "unreachable from an explicit root"});
 			if (Pass.ParameterLayout == nullptr) continue;
 			size_t UseIndex = 0;
@@ -163,6 +163,17 @@ namespace Durin
 	auto FRDGBuilder::GetPasses() const
 		-> std::span<const FRDGCompiledPass> { return Compiled->Passes; }
 
+	auto FRDGBuilder::GetPassQueueInfo(FRDGPassHandle Pass) const -> std::optional<FRDGPassQueueInfo>
+	{
+		if (State->Lifecycle != ERDGBuilderState::Recorded || Pass.Owner != State->Owner
+			|| Pass.Index >= State->Passes.size()) return std::nullopt;
+		const auto Scheduled = Compiled->ScheduledQueues[Pass.Index];
+		if (!Scheduled) return std::nullopt;
+		const auto& Execution = State->Execution;
+		const bool bIndependent = *Scheduled == ERDGQueueAssignment::AsyncCompute && Execution.IndependentComputeQueue.has_value();
+		return FRDGPassQueueInfo{*Scheduled, bIndependent, bIndependent ? Execution.IndependentComputeQueue : Execution.GraphicsQueue};
+	}
+
 	auto FRDGBuilder::GetRecordedDrawCount(uint32 PassIndex) const -> uint64
 	{
 		const auto& Counts = State->Execution.PassDrawCounts;
@@ -198,7 +209,7 @@ namespace Durin
 	auto FRDGBuilder::GetStatistics() const -> FRDGStatistics
 	{
 		FRDGStatistics Result;
-		Result.DeclaredPasses = static_cast<uint32>(Compiled->Retained.size());
+		Result.DeclaredPasses = static_cast<uint32>(Compiled->ScheduledQueues.size());
 		Result.ScheduledPasses = static_cast<uint32>(Compiled->Passes.size());
 		Result.CulledPasses = Result.DeclaredPasses - Result.ScheduledPasses;
 		Result.Dependencies = static_cast<uint32>(Compiled->Dependencies.size());

@@ -835,7 +835,7 @@ namespace Durin
 		auto BuildSubmissionBatches(FGraphPassView Passes, std::span<const FRDGCompiledPass> ScheduledPasses,
 			std::span<const FRDGDependency> Dependencies, std::span<const uint32> DeclarationToPass,
 			std::span<const FPassHandoff> PassHandoffs, const FRDGBarrierBatch& FinalBarriers,
-			bool bAsyncEnabled,
+			bool bAsyncEnabled, std::span<std::optional<ERDGQueueAssignment>> ScheduledQueues,
 			std::vector<FRDGSubmissionBatch>& Batches) -> std::vector<FRDGSubmissionId>
 		{
 			const auto ScheduledCount = static_cast<uint32>(ScheduledPasses.size());
@@ -870,6 +870,7 @@ namespace Durin
 			for (uint32 Index = 0; Index < ScheduledCount; ++Index)
 			{
 				const auto Queue = QueueForPass(Index);
+				ScheduledQueues[ScheduledPasses[Index].DeclarationIndex] = Queue;
 				const uint64 UploadBytes = Passes[ScheduledPasses[Index].DeclarationIndex].BufferUploadBytes;
 				const bool bPreviousDispatch = Index != 0 && Batches.back().bDispatchAfter;
 				const bool bJoinUploads = !bPreviousDispatch && UploadBytes != 0 && UploadBatchBytes != 0
@@ -1432,9 +1433,10 @@ namespace Durin
 				CompiledState->Passes, CompiledState->ResourceLifetimes, CompiledState->FinalBarriers);
 			if (!PassHandoffs) return std::unexpected(PassHandoffs.error());
 
+			CompiledState->ScheduledQueues.resize(PassCount);
 			const auto PassToSubmission = BuildSubmissionBatches(Passes, CompiledState->Passes,
 				CompiledState->Dependencies, DeclarationToPass, *PassHandoffs, CompiledState->FinalBarriers,
-				State->bAsyncComputeEnabled, Execution.Batches);
+				State->bAsyncComputeEnabled, CompiledState->ScheduledQueues, Execution.Batches);
 			MergeRasterPasses(Passes, CompiledState->Passes, PassToSubmission);
 			for (uint32 Index = 0; Index < ScheduledCount; ++Index)
 			{
@@ -1468,7 +1470,6 @@ namespace Durin
 					return std::tie(A.BeforePass, A.AfterPass, A.Cause)
 						< std::tie(B.BeforePass, B.AfterPass, B.Cause);
 				});
-			CompiledState->Retained = Retained;
 			if (bHasExport)
 				CompiledState->ExportPass = std::move(Export);
 			Diagnostics.reset();

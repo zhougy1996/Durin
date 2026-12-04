@@ -325,7 +325,7 @@ namespace Durin
 				&& Failure != EGPUCullingFailure::PipelineUnavailable && Failure != EGPUCullingFailure::CommandAdmission)
 				CullParameters->Params = CreateInstanceCullingUniformBuffer(Commands, View->Location, View->Frustum, CandidateCount);
 
-			const auto CullPass = Graph.AddPass(PassName, ERDGPassType::Compute, std::move(CullParameters),
+			Telemetry.GPUCullingPass = Graph.AddPass(PassName, ERDGPassType::Compute, std::move(CullParameters),
 				[Plan = GPUCullingPlan, &Telemetry, CandidateCount](FRHICommandListImmediate& PassCommands,
 					const FCullParameters& Parameters, const FRDGParameterResolver& Resolver) {
 					const auto& Payload = Plan->Manager.State->GPUCulling;
@@ -342,7 +342,7 @@ namespace Durin
 					Plan->bDispatched = true;
 					++Telemetry.GPUCullingDispatchedViews;
 				});
-			if (bAsyncCompute) Graph.SetPassAsyncComputeEligible(CullPass);
+			if (bAsyncCompute) Graph.SetPassAsyncComputeEligible(Telemetry.GPUCullingPass);
 		}
 		Result.InstanceIdOffsetBuffer = FRDGBufferParameter{VisibleInstances, 0, VisibleBytes};
 		Result.DrawIndirectArgsBuffer = FRDGBufferParameter{IndirectArguments, 0, ArgumentBytes};

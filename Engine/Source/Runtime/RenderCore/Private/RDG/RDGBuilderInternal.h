@@ -13,6 +13,8 @@ namespace Durin
 		{
 			std::vector<FRDGResourceBacking> Backings;
 			FRDGAllocationStatistics AllocationStatistics;
+			std::optional<FRHIQueueId> GraphicsQueue;
+			std::optional<FRHIQueueId> IndependentComputeQueue;
 			std::vector<uint64> PassDrawCounts;
 			std::vector<FRHIGPUSyncPointRef> SubmissionSyncPoints;
 			uint64 Microseconds = 0;
@@ -114,7 +116,7 @@ namespace Durin
 		std::vector<FCompiledPassRuntime> RuntimePasses;
 		std::vector<FRDGDependency> Dependencies;
 		std::vector<FRDGResourceLifetime> ResourceLifetimes;
-		std::vector<bool> Retained;
+		std::vector<std::optional<ERDGQueueAssignment>> ScheduledQueues;
 		RDGPrivate::FGraphPass ExportPass;
 		FRDGBarrierBatch FinalBarriers;
 		FRDGExecutionPlan ExecutionPlan;

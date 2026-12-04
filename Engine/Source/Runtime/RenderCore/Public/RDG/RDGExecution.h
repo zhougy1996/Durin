@@ -4,11 +4,20 @@
 
 #include "RDG/RDGAllocator.h"
 #include "RDG/RDGParameters.h"
+#include "RHICompletion.h"
 
 namespace Durin::RDGPrivate { struct FBarrierBatchAccess; }
 
 namespace Durin
 {
+
+	struct FRDGPassQueueInfo final
+	{
+		ERDGQueueAssignment Scheduled;
+		bool bUsesIndependentCompute;
+		// Implicit graphics submissions do not expose a physical queue ID.
+		std::optional<FRHIQueueId> PhysicalQueue;
+	};
 
 	// Records one immutable dependency edge in compiler diagnostics.
 	struct FRDGDependency final
