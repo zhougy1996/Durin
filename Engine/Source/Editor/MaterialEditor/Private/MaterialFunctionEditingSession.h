@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Graph/MaterialFunctionPreviewController.h"
+#include "MaterialDraftChanges.h"
 #include "Materials/MaterialFunction.h"
 
 namespace Durin::MaterialEditor
@@ -18,7 +19,7 @@ namespace Durin::MaterialEditor
 		TStrongObjectPtr<DPackage> WorkingPackage;
 		TStrongObjectPtr<DMaterialFunction> Working;
 		std::pair<uint64, uint64> SourceRevision;
-		uint64 PublishedWorkingRevision = 0;
+		FMaterialDraftChanges DraftChanges;
 		bool bPublishing = false;
 
 	public:
@@ -30,7 +31,8 @@ namespace Durin::MaterialEditor
 		auto GetSource() const -> DMaterialFunction* { return Source.Get(); }
 		auto Function() const -> DMaterialFunction* { return Working.Get(); }
 		auto Initialize(DMaterialFunction& Original, std::string& Error) -> bool;
-		auto IsDirty() const -> bool;
+		auto GetDraftChange() const -> EMaterialDraftChange;
+		auto HasUnappliedChanges() const -> bool { return GetDraftChange() != EMaterialDraftChange::None; }
 		auto IsPublishing() const -> bool { return bPublishing; }
 		// A revision is available only while the draft is clean and idle.
 		auto GetReloadableDraftRevision() const -> std::optional<uint64>;

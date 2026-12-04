@@ -2,12 +2,11 @@
 #include "Graph/MaterialGraphCanvas.h"
 #include "MaterialEditingWorkingPackage.h"
 #include "MaterialGraph.h"
-#include "Materials/MaterialExpression.h"
-#include "Materials/MaterialExpressionIO.h"
 
 #include "Asset/AssetCompilingManager.h"
 #include "CoreGlobals.h"
 #include "DObject/Package.h"
+#include "Templates/GuardValue.h"
 
 namespace Durin::MaterialEditor
 {
@@ -37,11 +36,11 @@ namespace Durin::MaterialEditor
 		Working = *Copy;
 		Working->SetEditCompileMode(Mode);
 		Graph = DMaterialGraph::Create(*Working);
-		PublishedWorkingRevision = Working->GetGraphChanges().GetEditRevision();
 		WorkingPackage->ClearDirty();
+		DraftChanges.RecordApplied(DraftChanges.Read(*Working));
 		// Transient objects skip normal package dirtying. Replay restores the recorded dirty bit itself.
 		WorkingChangeHandle = Working->GetGraphChanges().Subscribe(*Working, [this](const FMaterialGraphChangeSet&) {
-			if (!GIsTransacting && Working->GetGraphChanges().GetEditRevision() != PublishedWorkingRevision)
+			if (!GIsTransacting && Working->GetGraphChanges().GetEditRevision() != DraftChanges.GetAppliedRevision())
 				WorkingPackage->MarkDirty();
 		});
 		Working->CompileEdits();
@@ -49,16 +48,9 @@ namespace Durin::MaterialEditor
 		return true;
 	}
 
-	auto FMaterialEditingSession::HasUnappliedChanges() const -> bool
+	auto FMaterialEditingSession::GetDraftChange() const -> EMaterialDraftChange
 	{
-		if (!Working || !WorkingPackage) return false;
-		if (WorkingPackage->IsDirty()) return true;
-		if (!Source) return false;
-		if (ReadSourceRevision(*Source) != SourceRevision)
-			return Working->GetGraphChanges().GetEditRevision() != PublishedWorkingRevision;
-		return Source->GetRootPosition() != Working->GetRootPosition()
-			|| Source->GetMaterialGraphPresentation() != Working->GetMaterialGraphPresentation()
-			|| HasSemanticChanges();
+		return Working ? DraftChanges.Read(*Working).Change : EMaterialDraftChange::None;
 	}
 
 	auto FMaterialEditingSession::GetReloadableDraftRevision() const -> std::optional<uint64>
@@ -78,24 +70,8 @@ namespace Durin::MaterialEditor
 		SourceRevision = Revision;
 	}
 
-	auto FMaterialEditingSession::HasSemanticChanges() const -> bool
-	{
-		return Source->GetDomain() != Working->GetDomain()
-			|| Source->GetStaticProperties() != Working->GetStaticProperties()
-			|| CaptureMaterialOutputBindings(*Source) != CaptureMaterialOutputBindings(*Working)
-			|| !std::ranges::equal(Source->GetExpressionCollection().Expressions, Working->GetExpressionCollection().Expressions,
-				[](const auto& Original, const auto& Draft) {
-					return Original && Draft && HaveSameMaterialExpressionFields(*Original, *Draft);
-				});
-	}
-
 	auto FMaterialEditingSession::CheckSource(std::string& Error) const -> bool
 	{
-		if (bPublishing)
-		{
-			Error = "Material publication is in progress.";
-			return false;
-		}
 		if (!Source || !Working || !Source->GetPackage())
 		{
 			Error = "The source material is no longer available.";
@@ -111,23 +87,32 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditingSession::FinishAndApply(std::string& Error) -> bool
 	{
+		if (bPublishing)
+		{
+			Error = "Material publication is in progress.";
+			return false;
+		}
 		if (!CheckSource(Error)) return false;
-		if (!HasUnappliedChanges()) return true;
-		if (!HasSemanticChanges()) return ApplyCurrent(Error);
-		const auto Status = Working->GetMaterialCompileStatus();
-		if (Status.HasUnsubmittedEdits() || (!Status.IsCurrent() && Working->IsCompilationFinished()))
-			Working->CompileEdits();
-		FAssetCompilingManager::Get().FinishCompilationForObject(*Working);
-		return ApplyCurrent(Error);
-	}
-
-	auto FMaterialEditingSession::ApplyCurrent(std::string& Error) -> bool
-	{
-		if (!CheckSource(Error)) return false;
-		if (!HasUnappliedChanges()) return true;
-		const bool bSemantic = HasSemanticChanges();
+		const auto Draft = DraftChanges.Read(*Working);
+		if (Draft.Change == EMaterialDraftChange::None)
+		{
+			WorkingPackage->ClearDirty();
+			return true;
+		}
+		const TGuardValue Publishing(bPublishing, true);
+		const bool bSemantic = Draft.Change == EMaterialDraftChange::Semantic;
 		if (bSemantic)
 		{
+			const auto Status = Working->GetMaterialCompileStatus();
+			if (Status.HasUnsubmittedEdits() || (!Status.IsCurrent() && Working->IsCompilationFinished()))
+				Working->CompileEdits();
+			FAssetCompilingManager::Get().FinishCompilationForObject(*Working);
+			if (!CheckSource(Error)) return false;
+			if (Working->GetGraphChanges().GetEditRevision() != Draft.Revision)
+			{
+				Error = "The draft changed while Apply was compiling it. Apply the latest edits again.";
+				return false;
+			}
 			if (!Working->GetMaterialCompileStatus().IsCurrent())
 			{
 				Error = "Apply requires a successful compilation of the current preview. Compile the latest edits and retry.";
@@ -135,13 +120,6 @@ namespace Durin::MaterialEditor
 			}
 		}
 		const auto [X, Y] = Working->GetRootPosition();
-		const auto WorkingRevision = Working->GetGraphChanges().GetEditRevision();
-		struct FPublishScope
-		{
-			bool& Flag;
-			explicit FPublishScope(bool& InFlag) : Flag(InFlag) { Flag = true; }
-			~FPublishScope() { Flag = false; }
-		} Publishing(bPublishing);
 		{
 			FScopedMaterialGraphChange GraphBatch(*Source);
 			if (bSemantic)
@@ -169,11 +147,8 @@ namespace Durin::MaterialEditor
 			SourceRevision = Source->GetGraphChanges().GetEditRevision();
 		}
 		// Publication listeners can edit the draft while the source is being updated.
-		if (Working->GetGraphChanges().GetEditRevision() == WorkingRevision)
-		{
-			PublishedWorkingRevision = WorkingRevision;
-			WorkingPackage->ClearDirty();
-		}
+		DraftChanges.RecordApplied(Draft);
+		if (Working->GetGraphChanges().GetEditRevision() == Draft.Revision) WorkingPackage->ClearDirty();
 		return true;
 	}
 }

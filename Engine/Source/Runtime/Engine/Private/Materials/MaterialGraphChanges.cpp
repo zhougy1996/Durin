@@ -4,7 +4,10 @@
 #if DURIN_WITH_EDITORONLY_DATA
 #include "Materials/MaterialGraphChanges.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialExpressionSnapshot.h"
 #include "Materials/MaterialFunction.h"
+#include "Materials/MaterialGraphSnapshot.h"
+#include "MaterialExpressionOwnership.h"
 #include "DObject/Archive.h"
 #include "DObject/Property.h"
 #include "DObject/ObjectKey.h"
@@ -45,6 +48,38 @@ namespace Durin
 
 	namespace
 	{
+		auto GetOwnerExpressions(const DObject& Owner, const DMaterial* Material) -> const FMaterialExpressionCollection&
+		{
+			if (Material) return Material->GetExpressionCollection();
+			const auto* Function = Cast<DMaterialFunction>(&Owner);
+			check(Function);
+			return Function->GetExpressionCollection();
+		}
+
+		auto CaptureLayout(const FMaterialExpressionCollection& Expressions, const DMaterial* Material)
+			-> FMaterialGraphLayoutSnapshot
+		{
+			return {Private::CollectExpressionLayout(Expressions), Material ? Material->GetRootPosition() : std::pair<int32, int32>{}};
+		}
+	}
+
+	auto CaptureMaterialGraphSnapshot(const DObject& Owner, FMaterialGraphSnapshot& Snapshot)
+		-> const FMaterialExpressionCollection&
+	{
+		const auto* Material = Cast<DMaterial>(&Owner);
+		const auto& Expressions = GetOwnerExpressions(Owner, Material);
+		Snapshot = {.Layout = CaptureLayout(Expressions, Material)};
+		if (Material)
+		{
+			Snapshot.Properties = Material->GetStaticProperties();
+			Snapshot.Domain = Material->GetDomain();
+			Snapshot.RootInputs = CaptureMaterialOutputBindings(*Material);
+		}
+		return Expressions;
+	}
+
+	namespace
+	{
 		std::vector<TWeakObjectPtr<DObject>> ObservedOwners;
 		struct FNodeState
 		{
@@ -57,35 +92,14 @@ namespace Durin
 		{
 			std::unordered_map<FGuid, FNodeState> Nodes;
 			std::vector<FGuid> Order;
-			FMaterialGraphPresentation Presentation;
-			FMaterialStaticProperties Properties;
-			EMaterialDomain Domain = EMaterialDomain::Surface;
-			std::optional<FMaterialOutputBindings> Root;
-			std::pair<int32, int32> RootPosition;
+			FMaterialGraphSnapshot Graph;
 			bool bValid = true;
 		};
 		auto Capture(DObject& Owner) -> FGraphState
 		{
 			FGraphState State;
-#if DURIN_WITH_EDITORONLY_DATA
-			const FMaterialExpressionCollection* Collection;
-			if (const auto* Material = Cast<DMaterial>(&Owner))
-			{
-				Collection = &Material->GetExpressionCollection();
-				State.Presentation = Material->GetMaterialGraphPresentation();
-				State.Properties = Material->GetStaticProperties();
-				State.Domain = Material->GetDomain();
-				State.Root = CaptureMaterialOutputBindings(*Material);
-				State.RootPosition = Material->GetRootPosition();
-			}
-			else
-			{
-				const auto* Function = Cast<DMaterialFunction>(&Owner);
-				check(Function);
-				Collection = &Function->GetExpressionCollection();
-				State.Presentation.Nodes = Function->GetFunctionPresentation().Nodes;
-			}
-			for (const auto& Expression : Collection->Expressions)
+			const auto& Collection = CaptureMaterialGraphSnapshot(Owner, State.Graph);
+			for (const auto& Expression : Collection.Expressions)
 			{
 				if (!Expression) { State.bValid = false; continue; }
 				State.Order.push_back(Expression->Id);
@@ -93,26 +107,18 @@ namespace Durin
 				Node.Identity = FObjectKey(Expression.Get());
 				Node.Class = Expression->GetClass();
 				if (const auto* Texture = Cast<DMaterialExpressionTextureParameter>(Expression.Get())) Node.TextureDimension = Texture->DefaultValue.Dimension;
-				Node.Class->ForEachProperty([&](FProperty* Property) {
-					if (Property->NamePrivate == FName("EditorLayout")) return;
-					for (uint32 Index = 0; Index < Property->GetArrayDim(); ++Index)
-					{
-						FPropertyValueSnapshotPayload Payload;
-						State.bValid &= CapturePropertyValuePayload(Property, Expression.Get(), Index, Payload).has_value();
-						Node.Properties.push_back(std::move(Payload));
-					}
-				});
+				State.bValid &= CaptureMaterialExpressionProperties(*Expression, Node.Properties);
 			}
-#endif
 			return State;
 		}
-		auto DifferencePresentation(const FMaterialGraphPresentation& Before,
-			const FMaterialGraphPresentation& After) -> FMaterialGraphChangeSet
+		auto DifferenceLayout(const FMaterialGraphLayoutSnapshot& Before,
+			const FMaterialGraphLayoutSnapshot& After) -> FMaterialGraphChangeSet
 		{
 			FMaterialGraphChangeSet Result;
+			if (Before.RootPosition != After.RootPosition) Result.MarkGraph(G::RootPosition);
 			std::unordered_map<FGuid, FMaterialGraphNodePresentation> Positions;
-			for (const auto& Position : Before.Nodes) Positions.emplace(Position.NodeId, Position);
-			for (const auto& Position : After.Nodes)
+			for (const auto& Position : Before.Presentation.Nodes) Positions.emplace(Position.NodeId, Position);
+			for (const auto& Position : After.Presentation.Nodes)
 			{
 				const auto It = Positions.find(Position.NodeId);
 				if (It == Positions.end() || It->second != Position)
@@ -158,15 +164,17 @@ namespace Durin
 					else Result.MarkNode(Id, N::Content | N::Interface | N::Inputs);
 				}
 			}
-			if (After.Root && (Before.Root != After.Root || Before.Properties.ShadingModel != After.Properties.ShadingModel
-				|| Before.Properties.BlendMode != After.Properties.BlendMode || Before.Domain != After.Domain))
+			const auto& OldGraph = Before.Graph;
+			const auto& NewGraph = After.Graph;
+			if (NewGraph.RootInputs && (OldGraph.RootInputs != NewGraph.RootInputs
+				|| OldGraph.Properties.ShadingModel != NewGraph.Properties.ShadingModel
+				|| OldGraph.Properties.BlendMode != NewGraph.Properties.BlendMode || OldGraph.Domain != NewGraph.Domain))
 				Result.MarkGraph(G::RootInputs);
-			if (Before.RootPosition != After.RootPosition) Result.MarkGraph(G::RootPosition);
-			Result.Merge(DifferencePresentation(Before.Presentation, After.Presentation));
+			Result.Merge(DifferenceLayout(OldGraph.Layout, NewGraph.Layout));
 			// Unpositioned nodes use collection order for their deterministic fallback layout.
 			if (Before.Order != After.Order)
 				for (const auto Id : After.Order)
-					if (!std::ranges::contains(After.Presentation.Nodes, Id, &FMaterialGraphNodePresentation::NodeId)) Result.MarkNode(Id, N::Position);
+					if (!std::ranges::contains(NewGraph.Layout.Presentation.Nodes, Id, &FMaterialGraphNodePresentation::NodeId)) Result.MarkNode(Id, N::Position);
 			return Result;
 		}
 	}
@@ -270,19 +278,11 @@ namespace Durin
 			}
 			else
 			{
-				FMaterialGraphPresentation Current;
-#if DURIN_WITH_EDITORONLY_DATA
-				if (const auto* Material = Cast<DMaterial>(&Owner))
-				{
-					Current = Material->GetMaterialGraphPresentation();
-					const auto Position = Material->GetRootPosition();
-					if (Impl->Observed.RootPosition != Position) Changes.MarkGraph(G::RootPosition);
-					Impl->Observed.RootPosition = Position;
-				}
-				else Current.Nodes = Cast<DMaterialFunction>(&Owner)->GetFunctionPresentation().Nodes;
-#endif
-				Changes.Merge(DifferencePresentation(Impl->Observed.Presentation, Current));
-				Impl->Observed.Presentation = std::move(Current);
+				const auto* Material = Cast<DMaterial>(&Owner);
+				auto Current = CaptureLayout(GetOwnerExpressions(Owner, Material), Material);
+				auto& Observed = Impl->Observed.Graph.Layout;
+				Changes = DifferenceLayout(Observed, Current);
+				Observed = std::move(Current);
 			}
 			if (!Changes.IsEmpty()) Impl->Changed.Broadcast(Changes);
 		}

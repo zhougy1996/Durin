@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "DObject/StrongObjectPtr.h"
+#include "MaterialDraftChanges.h"
 #include "Materials/Material.h"
 
 namespace Durin::MaterialEditor
@@ -21,7 +22,8 @@ namespace Durin::MaterialEditor
 			std::string& Error) -> bool;
 		auto GetWorkingMaterial() const -> DMaterial* { return Working.Get(); }
 		auto GetSource() const -> DMaterial* { return Source.Get(); }
-		auto HasUnappliedChanges() const -> bool;
+		auto GetDraftChange() const -> EMaterialDraftChange;
+		auto HasUnappliedChanges() const -> bool { return GetDraftChange() != EMaterialDraftChange::None; }
 		// A revision is available only while the draft is clean and idle.
 		auto GetReloadableDraftRevision() const -> std::optional<uint64>;
 		static auto ReadSourceRevision(DMaterial& Asset) -> uint64;
@@ -34,15 +36,13 @@ namespace Durin::MaterialEditor
 		std::shared_ptr<FMaterialPreview> Preview;
 
 	private:
-		auto HasSemanticChanges() const -> bool;
-		auto ApplyCurrent(std::string& Error) -> bool;
 		auto CheckSource(std::string& Error) const -> bool;
 		TStrongObjectPtr<DMaterial> Source;
 		TStrongObjectPtr<DPackage> WorkingPackage;
 		TStrongObjectPtr<DMaterial> Working;
 		FDelegateHandle WorkingChangeHandle;
 		uint64 SourceRevision = 0;
-		uint64 PublishedWorkingRevision = 0;
+		FMaterialDraftChanges DraftChanges;
 		bool bPublishing = false;
 	};
 }

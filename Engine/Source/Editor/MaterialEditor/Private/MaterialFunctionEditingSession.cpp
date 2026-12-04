@@ -13,12 +13,6 @@
 namespace Durin::MaterialEditor
 {
 
-	static auto HaveSameExpressions(const DMaterialFunction& Left, const DMaterialFunction& Right) -> bool
-	{
-		return std::ranges::equal(Left.GetExpressionCollection().Expressions, Right.GetExpressionCollection().Expressions,
-			[](const auto& A, const auto& B) { return A && B && HaveSameMaterialExpressionFields(*A, *B); });
-	}
-
 	auto FMaterialFunctionEditingSession::RefreshSourceRevision() -> void
 	{
 		if (auto* Original = Source.Get(); Original && Original->GetPackage())
@@ -41,25 +35,20 @@ namespace Durin::MaterialEditor
 		Working->ClearFlags(EObjectFlags::Standalone | EObjectFlags::Public);
 		Working->SetFlags(EObjectFlags::Transient | EObjectFlags::Transactional);
 		Graph = DMaterialGraph::Create(*Working);
-		PublishedWorkingRevision = Working->GetGraphChanges().GetEditRevision();
 		WorkingPackage->ClearDirty();
+		DraftChanges.RecordApplied(DraftChanges.Read(*Working));
 
 		return true;
 	}
 
-	auto FMaterialFunctionEditingSession::IsDirty() const -> bool
+	auto FMaterialFunctionEditingSession::GetDraftChange() const -> EMaterialDraftChange
 	{
-		if (!WorkingPackage) return false;
-		if (WorkingPackage->IsDirty()) return true;
-		if (!Source || !Working) return false;
-		if (SourceRevision != ReadSourceRevision(*Source))
-			return Working->GetGraphChanges().GetEditRevision() != PublishedWorkingRevision;
-		return Source->GetFunctionPresentation() != Working->GetFunctionPresentation() || !HaveSameExpressions(*Source, *Working);
+		return Working ? DraftChanges.Read(*Working).Change : EMaterialDraftChange::None;
 	}
 
 	auto FMaterialFunctionEditingSession::GetReloadableDraftRevision() const -> std::optional<uint64>
 	{
-		if (!Working || bPublishing || IsDirty()) return std::nullopt;
+		if (!Working || bPublishing || HasUnappliedChanges()) return std::nullopt;
 		return Working->GetGraphChanges().GetEditRevision();
 	}
 
@@ -78,15 +67,19 @@ namespace Durin::MaterialEditor
 	auto FMaterialFunctionEditingSession::Publish(std::string& Error) -> bool
 	{
 		if (bPublishing) { Error = "Function publication is in progress."; return false; }
-		if (!IsDirty()) return true;
 		const TStrongObjectPtr<DMaterialFunction> Original(Source.Get());
 		if (!Original || !Original->GetPackage() || !Working)
 		{ Error = "The source function is no longer available."; return false; }
+		const auto Draft = DraftChanges.Read(*Working);
+		if (Draft.Change == EMaterialDraftChange::None)
+		{
+			WorkingPackage->ClearDirty();
+			return true;
+		}
 		if (SourceRevision != ReadSourceRevision(*Original))
 		{ Error = "The source function changed outside this document. Discard or reopen before applying."; return false; }
-		const auto WorkingRevision = Working->GetGraphChanges().GetEditRevision();
 		const TGuardValue Publishing(bPublishing, true);
-		if (HaveSameExpressions(*Original, *Working))
+		if (Draft.Change == EMaterialDraftChange::LayoutOnly)
 		{
 			if (!Original->SetFunctionPresentation(Working->GetFunctionPresentation()))
 			{ Error = "The function layout could not be applied to the source."; return false; }
@@ -107,11 +100,8 @@ namespace Durin::MaterialEditor
 		}
 		Original->GetPackage()->MarkDirty();
 		// Notification listeners may edit the draft; those newer edits remain unpublished.
-		if (Working->GetGraphChanges().GetEditRevision() == WorkingRevision)
-		{
-			PublishedWorkingRevision = WorkingRevision;
-			WorkingPackage->ClearDirty();
-		}
+		DraftChanges.RecordApplied(Draft);
+		if (Working->GetGraphChanges().GetEditRevision() == Draft.Revision) WorkingPackage->ClearDirty();
 		RefreshSourceRevision();
 		return true;
 	}

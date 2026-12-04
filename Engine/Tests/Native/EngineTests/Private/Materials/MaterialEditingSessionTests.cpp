@@ -139,10 +139,10 @@ namespace
 
 TEST_F(FMaterialDocumentApplyTests, UndoRedoRestoreOnlyDraftAndApplyAndCloseDoesNotSave)
 {
+	const auto& Session = FMaterialEditingSessionTestAccess::Session(*Toolkit);
 	const auto GetRoughness = [&] { return Source->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Capture(); };
 	const auto GetDraftRoughness = [&] {
-		return FMaterialEditingSessionTestAccess::Session(*Toolkit).GetWorkingMaterial()
-			->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Capture();
+		return Session.GetWorkingMaterial()->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Capture();
 	};
 	const auto Original = GetRoughness();
 	ASSERT_NO_FATAL_FAILURE(EditDraft(.32f));
@@ -158,10 +158,13 @@ TEST_F(FMaterialDocumentApplyTests, UndoRedoRestoreOnlyDraftAndApplyAndCloseDoes
 	ASSERT_TRUE(Toolkit->Undo());
 	EXPECT_EQ(GetDraftRoughness(), Original);
 	EXPECT_EQ(GetRoughness(), Applied);
+	EXPECT_FALSE(Session.GetWorkingMaterial()->GetPackage()->IsDirty());
+	EXPECT_EQ(Session.GetDraftChange(), EMaterialDraftChange::Semantic);
 	EXPECT_FALSE(Source->GetPackage()->IsDirty());
 	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
 	ASSERT_TRUE(Toolkit->Redo());
 	EXPECT_EQ(GetDraftRoughness(), Applied);
+	EXPECT_EQ(Session.GetDraftChange(), EMaterialDraftChange::None);
 	EXPECT_EQ(GetRoughness(), Applied);
 	EXPECT_FALSE(Source->GetPackage()->IsDirty());
 	EXPECT_FALSE(Toolkit->IsAssetDirty(*Source));
@@ -881,6 +884,7 @@ TEST_F(FMaterialEditingSessionTests, LayoutOnlyApplyPreservesExpressionsAndCompi
 	const auto DraftRevision = Draft->GetMaterialCompileDebugInfo().AuthoredRevision;
 	const FMaterialGraphPresentation Layout{.Nodes = {{Id, 120, -70, "Parameter label"}}};
 	ASSERT_EQ(Draft->SetMaterialGraphPresentation(Layout), EMaterialGraphPresentationResult::Changed);
+	EXPECT_EQ(Session.GetDraftChange(), EMaterialDraftChange::LayoutOnly);
 	EXPECT_NE(Source->GetMaterialGraphPresentation(), Layout);
 	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
 	EXPECT_FALSE(Session.HasUnappliedChanges());
@@ -889,6 +893,7 @@ TEST_F(FMaterialEditingSessionTests, LayoutOnlyApplyPreservesExpressionsAndCompi
 	EXPECT_EQ(Source->GetMaterialCompileDebugInfo().AuthoredRevision, SourceRevision);
 	EXPECT_EQ(Source->GetMaterialProgramRevision(), SourceProgramRevision);
 	EXPECT_EQ(Draft->GetMaterialCompileDebugInfo().AuthoredRevision, DraftRevision);
+	EXPECT_EQ(Session.GetDraftChange(), EMaterialDraftChange::None);
 }
 
 TEST_F(FMaterialEditingSessionTests, ExternalSourceChangeRejectsApplyWithoutOverwritingEitherSide)
@@ -896,8 +901,12 @@ TEST_F(FMaterialEditingSessionTests, ExternalSourceChangeRejectsApplyWithoutOver
 	FMaterialEditingSession Session;
 	std::string Error;
 	ASSERT_TRUE(Session.Initialize(*Source, EMaterialEditCompileMode::Manual, Error)) << Error;
-	Edit(*Session.GetWorkingMaterial(), 0.31f);
 	Edit(*Source, 0.72f);
+	EXPECT_EQ(Session.GetDraftChange(), EMaterialDraftChange::None);
+	Session.GetWorkingMaterial()->SetRootPosition(120, -30);
+	EXPECT_EQ(Session.GetDraftChange(), EMaterialDraftChange::LayoutOnly);
+	Edit(*Session.GetWorkingMaterial(), 0.31f);
+	EXPECT_EQ(Session.GetDraftChange(), EMaterialDraftChange::Semantic);
 	EXPECT_FALSE(Session.FinishAndApply(Error));
 	EXPECT_NE(Error.find("outside"), std::string::npos);
 	EXPECT_FLOAT_EQ(Source->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Constant[0], 0.72f);

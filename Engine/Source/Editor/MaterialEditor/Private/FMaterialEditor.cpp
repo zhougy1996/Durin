@@ -339,7 +339,7 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::HasUnappliedChanges() const -> bool
 	{
-		return Mode == EMaterialEditorMode::Function ? FunctionSession && FunctionSession->IsDirty()
+		return Mode == EMaterialEditorMode::Function ? FunctionSession && FunctionSession->HasUnappliedChanges()
 			: EditingSession && EditingSession->HasUnappliedChanges();
 	}
 

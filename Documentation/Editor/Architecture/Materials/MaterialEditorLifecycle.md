@@ -74,6 +74,8 @@ For semantic material edits, Apply submits compilation if needed and waits for
 the current draft's pending compilation before publishing. This includes a
 pending attempt when the installed program is already current. The wait is
 limited to the current draft. Apply requires a successful result for that draft.
+After compilation, Apply checks the captured draft revision again. If an edit
+landed during compilation, the user can apply the newer draft explicitly.
 Apply checks the source material's authored publication revision for conflicts.
 Package relocation and edits to sibling assets leave that revision unchanged.
 Publication updates the existing source through material mutation boundaries and
@@ -83,8 +85,11 @@ Apply does not save the package to disk. Layout-only Apply copies positions and
 labels onto the current source expressions and preserves their identity. It does
 not request a compile or advance the material or function semantic revision.
 
-The working package's native transaction state tracks unapplied edits to domain,
-static properties, expression children, roots and presentation. Material and
+Both sessions compare authored fields and presentation against the last applied
+draft state. They classify in-place edits and history replay as unchanged,
+layout-only, or semantic. This comparison uses the applied draft as its baseline
+even when the working package is clean or the live source changed. Publication
+checks the live source revision separately. Material and
 function working copies preserve their stored function call bindings. Duplication
 validates the complete authored graph before `PostLoad` restores derived state.
 The material session submits the first preview compile after it sets the compile
@@ -182,8 +187,8 @@ Each `FMaterialFunctionEditingSession` owns a transient duplicate of the source
 function and its working package, canvas, and derived preview. The session
 also retains the source while it is open. Graph,
 port and layout edits affect only the draft; ordinary source-package saves and
-dependent materials cannot observe them. The editor also compares the draft to
-the applied source when Undo restores a clean working package.
+dependent materials cannot observe them. The same applied draft comparison
+detects outstanding edits after Undo restores a clean working package.
 The function preview controller owns its output selection, transient material
 package, refresh requests, and viewport. It keeps the selected output while its
 GUID remains in the draft signature, including after Undo/Redo. If that output

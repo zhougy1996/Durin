@@ -366,7 +366,7 @@ TEST_F(FMaterialFunctionDocumentTests, OpeningWorkingCopyPreservesMissingNestedC
 	EXPECT_TRUE(CopiedCall->FunctionInputs.empty());
 	EXPECT_EQ(CopiedCall->FunctionOutputs, OriginalCall->FunctionOutputs);
 	EXPECT_EQ(CopiedCall->GetOuter(), Session.Function());
-	EXPECT_FALSE(Session.IsDirty());
+	EXPECT_FALSE(Session.HasUnappliedChanges());
 }
 
 TEST_F(FMaterialFunctionDocumentTests, LayoutOnlyApplyPreservesExpressionsAndFunctionRevision)
@@ -376,13 +376,15 @@ TEST_F(FMaterialFunctionDocumentTests, LayoutOnlyApplyPreservesExpressionsAndFun
 	const auto Revision = Source->GetFunctionRevision();
 	const FMaterialFunctionPresentation Layout{.Nodes = {{Original->Id, 120, -70, "Function input"}}};
 	ASSERT_TRUE(Document().Function()->SetFunctionPresentation(Layout));
+	EXPECT_EQ(Document().GetDraftChange(), EMaterialDraftChange::LayoutOnly);
 	EXPECT_NE(Source->GetFunctionPresentation(), Layout);
 	std::string Error;
 	ASSERT_TRUE(Document().Publish(Error)) << Error;
-	EXPECT_FALSE(Document().IsDirty());
+	EXPECT_FALSE(Document().HasUnappliedChanges());
 	EXPECT_EQ(Source->GetExpressionCollection().Expressions.front().Get(), Original);
 	EXPECT_EQ(Source->GetFunctionPresentation(), Layout);
 	EXPECT_EQ(Source->GetFunctionRevision(), Revision);
+	EXPECT_EQ(Document().GetDraftChange(), EMaterialDraftChange::None);
 }
 
 TEST_F(FMaterialFunctionDocumentTests, LayoutOnlyApplyAllowsAnUnboundInputInADependency)
@@ -413,13 +415,13 @@ TEST_F(FMaterialFunctionDocumentTests, LayoutOnlyApplyAllowsAnUnboundInputInADep
 	EXPECT_EQ(Source->GetFunctionPresentation(), Layout);
 	EXPECT_EQ(Source->GetExpressionCollection().Expressions.front().Get(), Expression);
 	EXPECT_EQ(Source->GetFunctionRevision(), Revision);
-	EXPECT_FALSE(Document().IsDirty());
+	EXPECT_FALSE(Document().HasUnappliedChanges());
 
 	ASSERT_TRUE(Rename(*Document().Function(), "Semantic change"));
 	EXPECT_FALSE(Document().Publish(Error));
 	EXPECT_NE(Error.find("non-recursive function dependencies"), std::string::npos);
 	EXPECT_EQ(Source->GetFunctionSignature().Outputs.front().Name, InitialName);
-	EXPECT_TRUE(Document().IsDirty());
+	EXPECT_TRUE(Document().HasUnappliedChanges());
 }
 
 TEST_F(FMaterialFunctionDocumentTests, EditorGraphFollowsTheFunctionSessionLifetime)
@@ -440,7 +442,7 @@ TEST_F(FMaterialFunctionDocumentTests, EditorGraphFollowsTheFunctionSessionLifet
 			ASSERT_TRUE(Node->GetMaterialExpression());
 			EXPECT_EQ(Node->GetMaterialExpression()->GetOuter(), Document().Function());
 		}
-		EXPECT_FALSE(Document().IsDirty());
+		EXPECT_FALSE(Document().HasUnappliedChanges());
 		EXPECT_EQ(History->GetUndoCount(), Before);
 	}
 	TWeakObjectPtr<DMaterialGraph> RetiredGraph(Graph);
@@ -473,18 +475,18 @@ TEST_F(FMaterialFunctionDocumentTests, WorkingEditsAndHistoryStayIsolatedUntilAp
 	ASSERT_TRUE(Toolkit->CanUndo());
 	ASSERT_TRUE(Toolkit->Undo());
 	EXPECT_EQ(Initial, Working->GetFunctionSignature().Outputs.front().Name);
-	EXPECT_FALSE(Document().IsDirty());
+	EXPECT_FALSE(Document().HasUnappliedChanges());
 	ASSERT_TRUE(Toolkit->Redo());
 	EXPECT_EQ("Draft", Working->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_EQ(Initial, Source->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_FALSE(Source->GetPackage()->IsDirty());
-	EXPECT_TRUE(Document().IsDirty());
+	EXPECT_TRUE(Document().HasUnappliedChanges());
 	EXPECT_FALSE(Invalidation.ConsumeRefreshRequest());
 	std::string Error;
 	ASSERT_TRUE(Document().Publish(Error)) << Error;
 	EXPECT_EQ("Draft", Source->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_TRUE(Source->GetPackage()->IsDirty());
-	EXPECT_FALSE(Document().IsDirty());
+	EXPECT_FALSE(Document().HasUnappliedChanges());
 	EXPECT_TRUE(Invalidation.ConsumeRefreshRequest());
 	ASSERT_TRUE(Toolkit->SaveAsset(*Source)) << Toolkit->GetLastOperationError();
 	EXPECT_FALSE(Source->GetPackage()->IsDirty());
@@ -531,16 +533,16 @@ TEST_F(FMaterialFunctionDocumentTests, DiscardDropsOnlyTheDraftAndPreservesAppli
 	std::string Error;
 	ASSERT_TRUE(Document().Publish(Error)) << Error;
 	EXPECT_TRUE(Source->GetPackage()->IsDirty());
-	EXPECT_FALSE(Document().IsDirty());
+	EXPECT_FALSE(Document().HasUnappliedChanges());
 	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
 	ASSERT_TRUE(Rename(*Document().Function(), "Discard this draft", true));
-	EXPECT_TRUE(Document().IsDirty());
+	EXPECT_TRUE(Document().HasUnappliedChanges());
 	ASSERT_TRUE(Toolkit->DiscardAsset(*Source)) << Toolkit->GetLastOperationError();
 	EXPECT_EQ(Original, Document().GetSource());
 	EXPECT_EQ("Applied but unsaved", Source->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_EQ("Applied but unsaved", Document().Function()->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_TRUE(Source->GetPackage()->IsDirty());
-	EXPECT_FALSE(Document().IsDirty());
+	EXPECT_FALSE(Document().HasUnappliedChanges());
 	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
 	EXPECT_EQ(Toolkit->GetUnsavedChanges().size(), 1u);
 	EXPECT_TRUE(Toolkit->CanUndo());
@@ -610,7 +612,7 @@ TEST_F(FMaterialFunctionDocumentTests, DiscardAndClosePreserveMixedHistoryAcross
 	};
 	ReplayMixed();
 	EXPECT_EQ(Document().Function()->GetFunctionSignature().Outputs.front().Name, Initial);
-	EXPECT_FALSE(Document().IsDirty());
+	EXPECT_FALSE(Document().HasUnappliedChanges());
 	CheckRelease([&] { return Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed); });
 	ReplayMixed();
 	ASSERT_TRUE(History->Redo());
@@ -630,11 +632,11 @@ TEST_F(FMaterialFunctionDocumentTests, ApplyRejectsProspectiveSourceRecursionWit
 	EXPECT_NE(Error.find("non-recursive"), std::string::npos);
 	EXPECT_EQ(Initial, Source->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_FALSE(Source->GetPackage()->IsDirty());
-	EXPECT_TRUE(Document().IsDirty());
+	EXPECT_TRUE(Document().HasUnappliedChanges());
 	EXPECT_FALSE(Toolkit->SaveAsset(*Source));
 	EXPECT_FALSE(Source->GetPackage()->IsDirty());
 	ASSERT_TRUE(Toolkit->DiscardAsset(*Source));
-	EXPECT_FALSE(Document().IsDirty());
+	EXPECT_FALSE(Document().HasUnappliedChanges());
 }
 
 TEST_F(FMaterialFunctionDocumentTests, ApplyRejectsReentrantPublicationFromDependencyNotifications)
@@ -739,7 +741,7 @@ TEST_F(FMaterialFunctionDocumentTests, PublicationKeepsNewDraftEditsFromNotifica
 	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
 	ASSERT_TRUE(Document().Publish(Error)) << Error;
 	EXPECT_EQ("Newer draft", Source->GetFunctionSignature().Outputs.front().Name);
-	EXPECT_FALSE(Document().IsDirty());
+	EXPECT_FALSE(Document().HasUnappliedChanges());
 	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
 }
 
@@ -751,18 +753,21 @@ TEST_F(FMaterialFunctionDocumentTests, UndoRedoAfterApplyRestoreOnlyTheWorkingGr
 	ASSERT_TRUE(Toolkit->Undo());
 	EXPECT_EQ(Initial, Document().Function()->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_EQ("Applied transaction", Source->GetFunctionSignature().Outputs.front().Name);
+	EXPECT_FALSE(Document().Function()->GetPackage()->IsDirty());
+	EXPECT_EQ(Document().GetDraftChange(), EMaterialDraftChange::Semantic);
 	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
 	EXPECT_FALSE(Source->GetPackage()->IsDirty());
 	ASSERT_TRUE(Toolkit->Redo());
 	EXPECT_EQ("Applied transaction", Document().Function()->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_EQ("Applied transaction", Source->GetFunctionSignature().Outputs.front().Name);
+	EXPECT_EQ(Document().GetDraftChange(), EMaterialDraftChange::None);
 	EXPECT_FALSE(Toolkit->IsAssetDirty(*Source));
 	EXPECT_FALSE(Source->GetPackage()->IsDirty());
 	ASSERT_TRUE(Toolkit->Undo());
 	std::string Error;
 	ASSERT_TRUE(Document().Publish(Error)) << Error;
 	EXPECT_EQ(Initial, Source->GetFunctionSignature().Outputs.front().Name);
-	EXPECT_FALSE(Document().IsDirty());
+	EXPECT_FALSE(Document().HasUnappliedChanges());
 	EXPECT_TRUE(Toolkit->IsAssetDirty(*Source));
 	EXPECT_TRUE(Source->GetPackage()->IsDirty());
 }
@@ -811,12 +816,12 @@ TEST_F(FMaterialFunctionDocumentTests, GlobalHistoryRestoresOnlyTheAffectedDraft
 	EXPECT_EQ(OtherInitial, OtherDocument.Function()->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_EQ(OtherInitial, OtherSource->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_EQ(FirstInitial, Source->GetFunctionSignature().Outputs.front().Name);
-	EXPECT_TRUE(Document().IsDirty());
+	EXPECT_TRUE(Document().HasUnappliedChanges());
 	ASSERT_TRUE(Toolkit->Redo());
 	EXPECT_EQ("Other transaction", OtherDocument.Function()->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_EQ(OtherInitial, OtherSource->GetFunctionSignature().Outputs.front().Name);
 	EXPECT_EQ(FirstInitial, Source->GetFunctionSignature().Outputs.front().Name);
-	EXPECT_TRUE(Document().IsDirty());
+	EXPECT_TRUE(Document().HasUnappliedChanges());
 	ASSERT_TRUE(Toolkit->DiscardAsset(*Source));
 }
 

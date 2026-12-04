@@ -1,4 +1,5 @@
 #include "Materials/MaterialExpressionBuild.h"
+#include "Materials/MaterialExpressionSnapshot.h"
 #include "Materials/MaterialGraphChanges.h"
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
@@ -23,6 +24,9 @@
 #include "Materials/MaterialFunction.h"
 #include "Materials/Material.h"
 #include "DObject/Property.h"
+#if DURIN_WITH_EDITORONLY_DATA
+#include "DObject/Archive.h"
+#endif
 
 namespace Durin
 {
@@ -276,6 +280,23 @@ namespace Durin
 	{
 		return Left.GetClass() == Right.GetClass() && SameAuthoredFields(*Left.GetClass(), &Left, &Right);
 	}
+
+#if DURIN_WITH_EDITORONLY_DATA
+	auto CaptureMaterialExpressionProperties(const DMaterialExpression& Expression,
+		std::vector<FPropertyValueSnapshotPayload>& OutProperties) -> bool
+	{
+		bool bValid = true;
+		Expression.GetClass()->ForEachProperty([&](FProperty* Property) {
+			if (Property->NamePrivate == FName("EditorLayout")) return;
+			for (uint32 Index = 0; Index < Property->GetArrayDim(); ++Index)
+			{
+				auto& Payload = OutProperties.emplace_back();
+				bValid &= CapturePropertyValuePayload(Property, &Expression, Index, Payload).has_value();
+			}
+		});
+		return bValid;
+	}
+#endif
 
 	FMaterialExpressionInput::FMaterialExpressionInput(DMaterialExpression* Upstream, int32 Index, FGuid NamedOutput)
 		: FMaterialExpressionInput(Upstream, Index)
