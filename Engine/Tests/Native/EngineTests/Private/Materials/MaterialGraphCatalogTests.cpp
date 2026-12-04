@@ -78,14 +78,14 @@ TEST(FMaterialGraphOperationsTests, TextureSamplingPinsPreserveStoredOutputIndic
 		{
 			EXPECT_FALSE(Testing::CreateGraphCatalogNode(*AuthoringGraph, Opcode));
 			const auto Texture = Testing::CreateGraphCatalogNode(*AuthoringGraph, DMaterialExpressionTextureParameter::StaticClass());
-			ASSERT_TRUE(Texture) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Texture);
+			ASSERT_TRUE(Texture);
 			if (bCube) ASSERT_TRUE(AuthoringGraph->FindNode(Texture->front())->SetTextureDimension(EMaterialTextureDimension::TextureCube, false));
 			Resource = {Texture->front()};
 		}
 		const auto Sample = Testing::CreateGraphCatalogNode(*AuthoringGraph, Opcode, Resource);
 		const auto Surface = Testing::CreateGraphCatalogNode(*AuthoringGraph, DMaterialExpressionMakeMaterialAttributes::StaticClass());
-		ASSERT_TRUE(Sample) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Sample);
-		ASSERT_TRUE(Surface) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Surface);
+		ASSERT_TRUE(Sample);
+		ASSERT_TRUE(Surface);
 		const auto Id = Sample->front();
 		const auto Target = Surface->front();
 		const auto View = Testing::CaptureGraphView(*AuthoringGraph);
@@ -201,13 +201,13 @@ TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectedPins)
 	const auto Action = std::ranges::find(Menu, Id, &FMaterialGraphCreationAction::Id);
 	ASSERT_NE(Action, Menu.end());
 	const auto Created = Action->PerformAction(*Graph, 0, 0, nullptr, false);
-	ASSERT_TRUE(Created) << FormatMaterialGraphCommandResult(Created);
-	const auto* Waves = (*Created)->GetMaterialExpression();
+	ASSERT_TRUE(Created);
+	const auto* Waves = Created->GetMaterialExpression();
 	ASSERT_NE(Waves, nullptr);
 	const auto WavesId = Waves->Id;
 	EXPECT_EQ(Waves->GetClass(), Class);
-	EXPECT_EQ((*Created)->GetView().Node.ExpressionClass, Description->ExpressionClass);
-	ASSERT_EQ((*Created)->GetView().Outputs.size(), 2u);
+	EXPECT_EQ(Created->GetView().Node.ExpressionClass, Description->ExpressionClass);
+	ASSERT_EQ(Created->GetView().Outputs.size(), 2u);
 
 	EXPECT_FALSE(Testing::CreateGraphCatalogNode(*Graph, Rows.front(), 0, 0, {WavesId}, false));
 	const auto Add = Testing::CreateGraphCatalogNode(*Graph, DMaterialExpressionAdd::StaticClass());
@@ -233,7 +233,7 @@ TEST(FMaterialGraphOperationsTests, GerstnerWavesCreatesFromReflectedPins)
 	EXPECT_FALSE(Testing::WriteConnection(Material.Get(), Target, {WavesId, 2}, true, false));
 
 	const auto Normal = EMaterialProperty::MP_Normal;
-	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, TangentNormal, Normal, false, false).DidChange());
+	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, TangentNormal, Normal, false, false));
 	EXPECT_EQ(Material->GetExpressionInputForProperty(Normal)->OutputIndex, 1);
 }
 #endif
@@ -288,10 +288,9 @@ TEST(FMaterialGraphOperationsTests,
 	ASSERT_TRUE(Payload);
 	EXPECT_TRUE(Payload->AggregateSurface.IsConnected());
 	const auto Pasted = MaterialEditorGraph->Paste(*Payload, 300, 100, false);
-	ASSERT_TRUE(Pasted);
-	ASSERT_EQ(Pasted->size(), 1u);
-	EXPECT_EQ(Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->Expression.Get(),
-		Pasted->front()->GetMaterialExpression());
+	ASSERT_EQ(Pasted.size(), 1u);
+	EXPECT_EQ(Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->GetExpressionId(),
+		Pasted.front());
 	ASSERT_TRUE(Testing::WriteConnection(&*Material, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{}, true, false).DidChange());
 	EXPECT_FALSE(Material->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->IsConnected());
 	MarkAsGarbage(Material);
@@ -362,10 +361,10 @@ TEST(FMaterialGraphOperationsTests, NodeCreationPolicyPreservesHostMenusAndOptio
 			const auto Action = std::ranges::find(Menu, Opcode, MenuEntry);
 			ASSERT_NE(Action, Menu.end());
 			const auto Created = Action->PerformAction(*Graph, 0, 0, nullptr, false);
-			ASSERT_TRUE(Created) << FormatMaterialGraphCommandResult(Created);
-			const auto* Expression = (*Created)->GetMaterialExpression();
+			ASSERT_TRUE(Created);
+			const auto* Expression = Created->GetMaterialExpression();
 			ASSERT_NE(Expression, nullptr);
-			const auto& Inputs = (*Created)->GetView().Inputs;
+			const auto& Inputs = Created->GetView().Inputs;
 			ASSERT_EQ(Inputs.size(), (Opcode == DMaterialExpressionQualitySwitch::StaticClass()) ? 3u : 4u);
 			EXPECT_EQ(Inputs.front().Name, "Default");
 			EXPECT_EQ(Inputs.front().InlineDefault.Kind, EMaterialInputDefaultKind::Literal);
@@ -452,8 +451,8 @@ TEST(FMaterialGraphOperationsTests, DragFromVectorPinCreatesAndConnectsAdaptiveM
 				};
 				ASSERT_EQ(std::ranges::count_if(Actions, Matches), 1);
 				const auto Action = std::ranges::find_if(Actions, Matches);
-				const auto Created = Action->PerformAction(*Graph, 120, 200, Testing::ResolvePin(*Graph, Address), false).transform(Testing::GraphNodeId);
-				ASSERT_TRUE(Created) << FormatMaterialGraphCommandResult(Created);
+				const auto Created = Testing::CreatedNodeId(Action->PerformAction(*Graph, 120, 200, Testing::ResolvePin(*Graph, Address), false));
+				ASSERT_TRUE(Created);
 				const auto* Node = Graph->FindNode(Created.value());
 				ASSERT_NE(Node, nullptr);
 				const auto* Input = Node->GetInputPin(0);
@@ -605,7 +604,7 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodesAndAgreeWith
 		if (bWaterOutput)
 		{
 			const auto Blank = Testing::CreateGraphCatalogNode(*AuthoringGraph, Entry, 0, 0, {}, false);
-			ASSERT_TRUE(Blank) << FormatMaterialGraphCommandResult(Blank);
+			ASSERT_TRUE(Blank);
 			ASSERT_EQ(Blank->size(), 1u);
 			const auto* Node = AuthoringGraph->FindNode(Blank->front());
 			ASSERT_TRUE(Node);
@@ -628,7 +627,7 @@ TEST(FMaterialGraphOperationsTests, CatalogShapesCreateExpectedNodesAndAgreeWith
 			Prerequisite = {Created->front()};
 		}
 		const auto Created = Testing::CreateGraphCatalogNode(*AuthoringGraph, Entry, 0, 0, Prerequisite, false);
-		ASSERT_TRUE(Created) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Created);
+		ASSERT_TRUE(Created);
 		ASSERT_EQ(Created->size(), (Entry.ExpressionClass == DMaterialExpressionStaticSwitch::StaticClass()) ? 2u : 1u);
 		const auto* Node = AuthoringGraph->FindNode(Created->front());
 		ASSERT_NE(Node, nullptr);
@@ -729,7 +728,7 @@ TEST(FMaterialGraphOperationsTests, PaletteCreationAddsVisibleDefaultsInOneTrans
 	const auto Before = CaptureExpressions(*Material);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const auto Created = Testing::CreateGraphCatalogNode(*DMaterialGraph::Create(*Material), *Multiply, 400, 200, {});
-	ASSERT_TRUE(Created) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Created);
+	ASSERT_TRUE(Created);
 	ASSERT_EQ(Created->size(), 1u);
 	TStrongObjectPtr<DMaterialGraph> InspectionGraph(DMaterialGraph::Create(*Material));
 	const FMaterialGraphView View = Testing::CaptureGraphView(*InspectionGraph);
@@ -768,11 +767,11 @@ TEST(FMaterialGraphOperationsTests, StaticSwitchCreationOwnsUniqueDeclarationAnd
 		FScopedMaterialGraphChange Batch(*Material);
 		std::vector<DMaterialGraphNode*> Auxiliary;
 		const auto First = MakeCreationAction(*Entry).PerformAction(*AuthoringGraph, 400, 200, {}, true, &Auxiliary);
-		ASSERT_TRUE(First) << FormatMaterialGraphCommandResult(First);
+		ASSERT_TRUE(First);
 		ASSERT_EQ(Auxiliary.size(), 1u);
-		EXPECT_EQ((*First)->GetView().Node.ExpressionClass, DMaterialExpressionStaticSwitch::StaticClass());
+		EXPECT_EQ(First->GetView().Node.ExpressionClass, DMaterialExpressionStaticSwitch::StaticClass());
 		EXPECT_EQ(Auxiliary.front()->GetView().Node.ExpressionClass, DMaterialExpressionStaticBool::StaticClass());
-		const auto* Switch = (*First)->GetMaterialExpression();
+		const auto* Switch = First->GetMaterialExpression();
 		const auto* Declaration = Auxiliary.front()->GetMaterialExpression();
 		EXPECT_EQ(Declaration->GetOutputValueType(0), EMaterialProgramValueType::StaticBool);
 		EXPECT_FALSE(Declaration->GetOutput(1));
@@ -783,7 +782,7 @@ TEST(FMaterialGraphOperationsTests, StaticSwitchCreationOwnsUniqueDeclarationAnd
 		EXPECT_EQ(Switch->GetInput(0)->OutputIndex, 0);
 	}
 	const auto Second = Testing::CreateGraphCatalogNode(*AuthoringGraph, *Entry, 700, 200, {});
-	ASSERT_TRUE(Second) << FormatMaterialGraphCommandResult(Second);
+	ASSERT_TRUE(Second);
 	ASSERT_EQ(Second->size(), 2u);
 	std::vector<FName> DeclarationNames;
 	std::vector<FGuid> DeclarationIds;
@@ -823,7 +822,7 @@ TEST(FMaterialGraphOperationsTests, ConstantPaletteUsesOneEntryAndTypeChangesPre
 	EXPECT_EQ(Entries.front().ExpressionClass, DMaterialExpressionScalarConstant::StaticClass());
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const auto Created = Testing::CreateGraphCatalogNode(*DMaterialGraph::Create(*Material), Entries.front(), 0, 0, {});
-	ASSERT_TRUE(Created) << FormatMaterialGraphCommandResult(Created);
+	ASSERT_TRUE(Created);
 	const auto NodeId = Created->front();
 	auto ResultType = EMaterialProgramValueType::Float;
 	TStrongObjectPtr<DMaterialGraph> EditorGraph(DMaterialGraph::Create(*Material));
@@ -964,9 +963,6 @@ TEST(FMaterialGraphOperationsTests, InvalidCreationActionsLeaveGraphAndHistoryUn
 		Invalid.ExpressionClass = Class;
 		const auto Rejected = Testing::CreateGraphCatalogNode(*Graph, Invalid, 40, 80, {});
 		ASSERT_FALSE(Rejected);
-		EXPECT_EQ(Rejected.error().GetStatus(), EMaterialGraphCommandStatus::Rejected);
-		if (Class == DMaterialExpressionPrimitiveCustomData::StaticClass())
-			EXPECT_TRUE(Rejected.error().Message.starts_with("The catalog expression class is unavailable for direct creation."));
 		CheckUnchanged();
 	}
 
@@ -974,10 +970,6 @@ TEST(FMaterialGraphOperationsTests, InvalidCreationActionsLeaveGraphAndHistoryUn
 	const auto Source = FMaterialProgramLink{Constant.value()};
 	const auto Rejected = MakeFunctionCreationAction(InvalidPath).PerformAction(*Graph, 0, 0, Testing::ResolvePin(*Graph, Source));
 	ASSERT_FALSE(Rejected);
-	FTopLevelAssetPath Path;
-	const auto Parsed = FTopLevelAssetPath::TryCreateWithDiagnostic(InvalidPath, Path);
-	ASSERT_FALSE(Parsed);
-	EXPECT_NE(Rejected.error().Message.find(ToString(Parsed.error())), std::string::npos);
 	CheckUnchanged();
 
 	ASSERT_TRUE(MakeCreationAction(*Entry).PerformAction(*Graph, 40, 160));

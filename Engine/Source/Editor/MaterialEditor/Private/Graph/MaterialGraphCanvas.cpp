@@ -260,13 +260,6 @@ namespace Durin::MaterialEditor
 		if (Services.ReportError) Services.ReportError(std::move(Message));
 	}
 
-	auto FMaterialGraphCanvas::BreakPinLinks(const FMaterialGraphPin* Pin) -> bool
-	{
-		const auto Result = EditorGraph->GetSchema().BreakPinLinks(Pin);
-		CheckCommand(Result);
-		return Result.DidChange();
-	}
-
 	auto FMaterialGraphCanvas::CheckCommand(const FMaterialGraphCommandResult& Result) const -> bool
 	{
 		if (!Result.HasError()) return true;
@@ -539,23 +532,23 @@ namespace Durin::MaterialEditor
 		if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C) && !SelectedNodes.empty())
 		{
 			const std::vector<FGuid> Selection = GetSelectedProgramNodes();
-			CopyNodes(Owner, Selection);
+			CopyNodes(Selection);
 		}
 		if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_X) && !SelectedNodes.empty())
 		{
 			const std::vector<FGuid> Selection = GetSelectedProgramNodes();
-			CutNodes(Owner, Transactions, Selection);
+			CutNodes(Selection);
 		}
 		if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D) && !SelectedNodes.empty())
 		{
 			const std::vector<FGuid> Selection = GetSelectedProgramNodes();
-			DuplicateNodes(Owner, Transactions, Selection);
+			DuplicateNodes(Selection);
 		}
 		if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V) && GraphClipboard)
 		{
 			const ImVec2 GraphPosition = Multiply(
 				Subtract(Subtract(Mouse, CanvasMinimum), Pan), 1.0f / Zoom);
-			PasteNodes(Owner, Transactions, GraphPosition);
+			PasteNodes(GraphPosition);
 		}
 		if (ImGui::IsKeyPressed(ImGuiKey_Delete) && !SelectedNodes.empty())
 		{
@@ -567,55 +560,40 @@ namespace Durin::MaterialEditor
 				? EFrameScope::All : EFrameScope::Selection);
 	}
 
-	auto FMaterialGraphCanvas::CopyNodes(
-		DObject& Owner,
-		std::span<const FGuid> NodeIds) -> void
+	auto FMaterialGraphCanvas::CopyNodes(std::span<const FGuid> NodeIds) -> void
 	{
-		if (NodeIds.empty()) return;
-		auto Payload = EditorGraph->CopySelection(NodeIds);
-		if (CheckCommand(Payload)) GraphClipboard = std::move(*Payload);
+		if (auto Payload = EditorGraph->CopySelection(NodeIds)) GraphClipboard = std::move(Payload);
 	}
 
-	auto FMaterialGraphCanvas::CutNodes(
-		DObject& Owner,
-		DTransactor& Transactions,
-		std::span<const FGuid> NodeIds) -> void
+	auto FMaterialGraphCanvas::CutNodes(std::span<const FGuid> NodeIds) -> void
 	{
-		if (NodeIds.empty()) return;
-		FMaterialGraphClipboardPayload Payload;
-		const FMaterialGraphCommandResult Cut = EditorGraph->CutSelection(NodeIds, Payload);
-		if (!CheckCommand(Cut)) return;
+		auto Payload = EditorGraph->CutSelection(NodeIds);
+		if (!Payload) return;
 		GraphClipboard = std::move(Payload);
 		SelectedNodes.clear();
 	}
 
-	auto FMaterialGraphCanvas::DuplicateNodes(
-		DObject& Owner,
-		DTransactor& Transactions,
-		std::span<const FGuid> NodeIds) -> void
+	auto FMaterialGraphCanvas::DuplicateNodes(std::span<const FGuid> NodeIds) -> void
 	{
 		if (NodeIds.empty()) return;
 		const auto Duplicated = EditorGraph->DuplicateNodes(NodeIds, 40, 40);
-		if (!CheckCommand(Duplicated)) return;
+		if (Duplicated.empty()) return;
 		SelectedNodes.clear();
-		for (const auto* Node : *Duplicated) SelectedNodes.insert(SelectionKey(Node->GetView().Node.Id));
+		for (const auto& Id : Duplicated) SelectedNodes.insert(SelectionKey(Id));
 	}
 
-	auto FMaterialGraphCanvas::PasteNodes(
-		DObject& Owner,
-		DTransactor& Transactions,
-		const ImVec2& GraphPosition) -> void
+	auto FMaterialGraphCanvas::PasteNodes(const ImVec2& GraphPosition) -> void
 	{
 		if (!GraphClipboard) return;
 		const bool bRepeated = LastPasteAnchor && LastPasteAnchor->x == GraphPosition.x && LastPasteAnchor->y == GraphPosition.y;
 		const uint32 Offset = bRepeated ? RepeatedPasteCount + 1 : 0;
 		const auto Pasted = EditorGraph->Paste(*GraphClipboard, static_cast<int32>(std::round(GraphPosition.x)) + 24 * Offset, static_cast<int32>(std::round(GraphPosition.y)) + 24 * Offset);
-		if (!CheckCommand(Pasted)) return;
+		if (Pasted.empty()) return;
 		LastPasteAnchor = GraphPosition;
 		RepeatedPasteCount = Offset;
 		SelectedSurfaceOutput.reset();
 		SelectedNodes.clear();
-		for (const auto* Node : *Pasted) SelectedNodes.insert(SelectionKey(Node->GetView().Node.Id));
+		for (const auto& Id : Pasted) SelectedNodes.insert(SelectionKey(Id));
 	}
 
 	auto FMaterialGraphCanvas::RemoveNodes(
@@ -698,11 +676,11 @@ namespace Durin::MaterialEditor
 				ImGui::EndMenu();
 			}
 			if (ImGui::MenuItem("Copy"))
-				CopyNodes(Owner, ContextSelection);
+				CopyNodes(ContextSelection);
 			if (ImGui::MenuItem("Duplicate"))
-				DuplicateNodes(Owner, Transactions, ContextSelection);
+				DuplicateNodes(ContextSelection);
 			if (ImGui::MenuItem("Cut"))
-				CutNodes(Owner, Transactions, ContextSelection);
+				CutNodes(ContextSelection);
 			const bool CanRemoveSelection = std::ranges::none_of(ContextSelection, [&](const FGuid& Id) {
 				const auto* Node = EditorGraph->FindNode(Id);
 				return Node && !EditorGraph->GetSchema().CanRemove(Node->GetView().Node.bMaterialOutput);
@@ -715,7 +693,7 @@ namespace Durin::MaterialEditor
 			if (*ContextSurfaceOutput == EMaterialProperty::MP_MaterialAttributes)
 			{
 				if (ImGui::MenuItem("Disconnect Surface"))
-					BreakPinLinks(ContextPin);
+					EditorGraph->GetSchema().BreakPinLinks(ContextPin);
 			}
 			else
 			{
@@ -730,7 +708,7 @@ namespace Durin::MaterialEditor
 				};
 				if (Link.SourceNodeId.IsValid()
 					&& ImGui::MenuItem("Disconnect to Default"))
-					BreakPinLinks(ContextPin);
+					EditorGraph->GetSchema().BreakPinLinks(ContextPin);
 				if (ImGui::MenuItem("Reset Default"))
 					if (auto* Root = EditorGraph->FindNode(ContextNodeView->Node.Id))
 						CheckCommand(Root->SetPinUseConstant(EditorGraph->FindRootPin(*ContextSurfaceOutput), false));
@@ -810,11 +788,11 @@ namespace Durin::MaterialEditor
 			std::vector<DMaterialGraphNode*> AuxiliaryNodes;
 			const auto Created = MakeCreationAction(*Entry).PerformAction(*EditorGraph,
 				static_cast<int32>(std::round(Position.x)), static_cast<int32>(std::round(Position.y)), {}, true, &AuxiliaryNodes);
-			if (CheckCommand(Created))
+			if (Created)
 			{
 				SelectedNodes.clear();
 				SelectedSurfaceOutput.reset();
-				SelectedNodes.insert((*Created)->GetView().Node.Id);
+				SelectedNodes.insert(Created->GetView().Node.Id);
 				for (const auto* Node : AuxiliaryNodes) SelectedNodes.insert(SelectionKey(Node->GetView().Node.Id));
 				RememberCreation(MakeCreationAction(*Entry));
 			}
@@ -909,10 +887,10 @@ namespace Durin::MaterialEditor
 					const auto Position = Multiply(Subtract(Subtract(Mouse, CanvasMinimum), Pan), 1.0f / Zoom);
 					const auto Created = MakeFunctionCreationAction(Path.ToString()).PerformAction(*EditorGraph,
 						static_cast<int32>(std::round(Position.x)), static_cast<int32>(std::round(Position.y)));
-					if (CheckCommand(Created))
+					if (Created)
 					{
 						SelectedSurfaceOutput.reset();
-						SelectedNodes = {(*Created)->GetView().Node.Id};
+						SelectedNodes = {Created->GetView().Node.Id};
 						RememberCreation(MakeFunctionCreationAction(Path.ToString()));
 						ResetInteraction();
 					}
@@ -1099,7 +1077,7 @@ namespace Durin::MaterialEditor
 				{
 					ResetInteraction();
 					if (bPointerAvailable && HoveredInputPin)
-						CheckCommand(EditorGraph->GetSchema().TryCreateConnection(HoveredInputPin, Source, ImGui::GetIO().KeyShift));
+						EditorGraph->GetSchema().TryCreateConnection(HoveredInputPin, Source, ImGui::GetIO().KeyShift);
 					else if (bCanvasPointerInteractionAvailable && !HoveredNode && !HoveredOutput)
 						Interaction = FNodeCreationMenuInteraction{.Source = Handle,
 							.GraphPosition = Multiply(Subtract(Subtract(Mouse, CanvasMinimum), Pan), 1.0f / Zoom)};
@@ -1128,7 +1106,7 @@ namespace Durin::MaterialEditor
 				if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
 				{
 					ResetInteraction();
-					if (bPointerAvailable && HoveredOutputPin) CheckCommand(EditorGraph->GetSchema().TryCreateConnection(Input, HoveredOutputPin, true));
+					if (bPointerAvailable && HoveredOutputPin) EditorGraph->GetSchema().TryCreateConnection(Input, HoveredOutputPin, true);
 				}
 			}
 		}
@@ -1429,7 +1407,7 @@ namespace Durin::MaterialEditor
 			DetailLevel = FMaterialGraphGeometry::SelectDetailLevel(Zoom, DetailLevel);
 
 			DrawContextMenu(Owner, Transactions);
-			DrawCreationMenu(Owner, Transactions);
+			DrawCreationMenu(Owner);
 
 			DrawList->PopClipRect();
 		}

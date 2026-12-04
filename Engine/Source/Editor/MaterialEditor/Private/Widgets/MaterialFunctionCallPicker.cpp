@@ -5,8 +5,7 @@
 
 namespace Durin::MaterialEditor
 {
-	auto DrawMaterialFunctionCallInputs(DMaterialGraph& Graph, const FGuid& CallId,
-		std::string& Error) -> void
+	auto DrawMaterialFunctionCallInputs(DMaterialGraph& Graph, const FGuid& CallId) -> void
 	{
 		const auto* Node = Graph.FindNode(CallId);
 		if (!Node || !Cast<DMaterialExpressionFunctionCall>(Node->GetMaterialExpression())) return;
@@ -24,10 +23,7 @@ namespace Durin::MaterialEditor
 			ImGui::PopID();
 		}
 		ImGui::PopID();
-		if (Disconnect)
-		{
-			Error = FormatMaterialGraphCommandResult(Graph.GetSchema().BreakPinLinks(Disconnect));
-		}
+		if (Disconnect) Graph.GetSchema().BreakPinLinks(Disconnect);
 	}
 
 }

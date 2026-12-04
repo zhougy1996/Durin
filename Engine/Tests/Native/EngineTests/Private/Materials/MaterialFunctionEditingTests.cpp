@@ -21,11 +21,10 @@ TEST(FMaterialFunctionEditingTests, DuplicateUsesGraphOffsetsAndRejectsOutOfRang
 	const auto Created = Testing::CreateGraphConstant(*AuthoringGraph, 0.5f, 500, 300);
 	ASSERT_TRUE(Created);
 	const auto Before = Function->GetFunctionPresentation();
-	const auto Duplicated = AuthoringGraph->DuplicateNodes(std::array{Created.value()}, -40, 60).transform(Testing::NodeIds);
-	ASSERT_TRUE(Duplicated) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Duplicated);
-	ASSERT_EQ(Duplicated->size(), 1u);
+	const auto Duplicated = AuthoringGraph->DuplicateNodes(std::array{Created.value()}, -40, 60);
+	ASSERT_EQ(Duplicated.size(), 1u);
 	const auto After = Function->GetFunctionPresentation();
-	const auto Position = std::ranges::find(After.Nodes, Duplicated->front(), &FMaterialGraphNodePresentation::NodeId);
+	const auto Position = std::ranges::find(After.Nodes, Duplicated.front(), &FMaterialGraphNodePresentation::NodeId);
 	ASSERT_NE(Position, After.Nodes.end());
 	EXPECT_EQ(Position->X, 460);
 	EXPECT_EQ(Position->Y, 360);
@@ -37,12 +36,12 @@ TEST(FMaterialFunctionEditingTests, DuplicateUsesGraphOffsetsAndRejectsOutOfRang
 	const auto Expressions = Function->GetExpressionCollection().Expressions;
 	for (const auto Offset : {std::numeric_limits<int32>::min(), std::numeric_limits<int32>::max()})
 	{
-		EXPECT_FALSE(AuthoringGraph->DuplicateNodes(std::array{Created.value()}, Offset, 0));
-		EXPECT_FALSE(AuthoringGraph->DuplicateNodes(std::array{Created.value()}, 0, Offset));
+		EXPECT_TRUE(AuthoringGraph->DuplicateNodes(std::array{Created.value()}, Offset, 0).empty());
+		EXPECT_TRUE(AuthoringGraph->DuplicateNodes(std::array{Created.value()}, 0, Offset).empty());
 	}
 	// The anchor fits, but a later node would exceed the coordinate bound.
-	const std::array Selection{Created.value(), Duplicated->front()};
-	EXPECT_FALSE(AuthoringGraph->DuplicateNodes(Selection, MaterialGraphPresentationCoordinateLimit - 460, 0));
+	const std::array Selection{Created.value(), Duplicated.front()};
+	EXPECT_TRUE(AuthoringGraph->DuplicateNodes(Selection, MaterialGraphPresentationCoordinateLimit - 460, 0).empty());
 	EXPECT_EQ(Function->GetExpressionCollection().Expressions, Expressions);
 	EXPECT_EQ(Function->GetFunctionPresentation(), After);
 	EXPECT_FALSE(Transactions->Undo());
@@ -60,9 +59,9 @@ TEST(FMaterialFunctionEditingTests, PasteRejectsRecursiveDependenciesWithoutPubl
 	TStrongObjectPtr<DMaterialGraph> NestedAuthoringGraph(DMaterialGraph::Create(*Wrapper));
 	TStrongObjectPtr<DMaterialGraph> SourceAuthoringGraph(DMaterialGraph::Create(*Donor));
 	ASSERT_TRUE(Testing::CreateGraphConstant(*AuthoringGraph, 0.5f));
-	const auto Direct = NestedAuthoringGraph->InsertFunctionCall(*Function, 10, 20, false).transform(Testing::GraphNodeId);
+	const auto Direct = Testing::CreatedNodeId(NestedAuthoringGraph->InsertFunctionCall(*Function, 10, 20, false));
 	ASSERT_TRUE(Direct);
-	const auto Indirect = SourceAuthoringGraph->InsertFunctionCall(*Wrapper, 30, 40, false).transform(Testing::GraphNodeId);
+	const auto Indirect = Testing::CreatedNodeId(SourceAuthoringGraph->InsertFunctionCall(*Wrapper, 30, 40, false));
 	ASSERT_TRUE(Indirect);
 
 	auto DirectPayload = NestedAuthoringGraph->CopySelection(std::array{Direct.value()});
@@ -79,8 +78,7 @@ TEST(FMaterialFunctionEditingTests, PasteRejectsRecursiveDependenciesWithoutPubl
 	for (const auto* Payload : {&DirectPayload.value(), &IndirectPayload.value()})
 	{
 		const auto Rejected = AuthoringGraph->Paste(*Payload, 100, 200);
-		ASSERT_FALSE(Rejected);
-		EXPECT_EQ(Rejected.error().GetStatus(), EMaterialGraphCommandStatus::Rejected);
+		ASSERT_TRUE(Rejected.empty());
 		EXPECT_EQ(Function->GetExpressionCollection().Expressions, Expressions);
 		EXPECT_EQ(Function->GetFunctionPresentation(), Presentation);
 		EXPECT_EQ(Function->GetFunctionSignature(), Signature);
@@ -107,15 +105,15 @@ TEST(FMaterialFunctionEditingTests, UnfinishedCallsRemainEditableAndCompileAfter
 	Tests::FTestEditorTransactorOwner Transactions;
 	auto Input = FunctionPort(401, EMaterialProgramValueType::Float, "Amount");
 	Input.bRequired = true;
-	const auto InputNode = AuthoringGraph->AddPort(false, Input, {}, 0, 0, false).transform(Testing::GraphNodeId);
+	const auto InputNode = Testing::CreatedNodeId(AuthoringGraph->AddPort(false, Input, {}, 0, 0, false));
 	ASSERT_TRUE(InputNode);
 	const auto Output = FunctionPort(402, EMaterialProgramValueType::Float, "Result");
-	const auto OutputNode = AuthoringGraph->AddPort(true, Output, {}, 10, 20).transform(Testing::GraphNodeId);
+	const auto OutputNode = Testing::CreatedNodeId(AuthoringGraph->AddPort(true, Output, {}, 10, 20));
 	ASSERT_TRUE(OutputNode);
 	ASSERT_TRUE(Transactions.Get()->Undo());
 	ASSERT_TRUE(Transactions.Get()->Redo());
-	const auto Call = NestedAuthoringGraph->InsertFunctionCall(*Function, 30, 40, true).transform(Testing::GraphNodeId);
-	ASSERT_TRUE(Call) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Call);
+	const auto Call = Testing::CreatedNodeId(NestedAuthoringGraph->InsertFunctionCall(*Function, 30, 40, true));
+	ASSERT_TRUE(Call);
 	ASSERT_TRUE(Transactions.Get()->Undo());
 	EXPECT_TRUE(GetFunctionCalls(*Wrapper).empty());
 	ASSERT_TRUE(Transactions.Get()->Redo());
@@ -126,9 +124,9 @@ TEST(FMaterialFunctionEditingTests, UnfinishedCallsRemainEditableAndCompileAfter
 
 	auto Clipboard = NestedAuthoringGraph->CopySelection(std::array{Call.value()});
 	ASSERT_TRUE(Clipboard);
-	const auto Pasted = NestedAuthoringGraph->Paste(*Clipboard, 60, 80, false).transform(Testing::NodeIds);
-	ASSERT_TRUE(Pasted) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Pasted);
-	ASSERT_TRUE(NestedAuthoringGraph->RemoveNodes(Pasted.value(), false));
+	const auto Pasted = NestedAuthoringGraph->Paste(*Clipboard, 60, 80, false);
+	ASSERT_FALSE(Pasted.empty());
+	ASSERT_TRUE(NestedAuthoringGraph->RemoveNodes(Pasted, false));
 	const std::array<DMaterialFunctionInterface*, 1> Roots{Wrapper.Get()};
 	std::vector<FMaterialFunctionOwnerStamp> Closure;
 	EXPECT_TRUE(ValidateMaterialFunctionDependencies(Roots, Closure, EMaterialFunctionValidationMode::Editing));
@@ -142,13 +140,13 @@ TEST(FMaterialFunctionEditingTests, UnfinishedCallsRemainEditableAndCompileAfter
 	EXPECT_FALSE(ValidateMaterialFunctionDependencies(Roots, Closure));
 	ASSERT_TRUE(Transactions.Get()->Undo());
 	EXPECT_TRUE(ValidateMaterialFunctionDependencies(Roots, Closure));
-	const auto RootCall = RootAuthoringGraph->InsertFunctionCall(*Function, 100, 200, false).transform(Testing::GraphNodeId);
+	const auto RootCall = Testing::CreatedNodeId(RootAuthoringGraph->InsertFunctionCall(*Function, 100, 200, false));
 	ASSERT_TRUE(RootCall);
-	ASSERT_TRUE(Testing::TryCreateConnection(*RootAuthoringGraph, EMaterialProperty::MP_Roughness, FMaterialProgramLink{RootCall.value(), 0, Output.Id}, true, false).DidChange());
+	ASSERT_TRUE(Testing::TryCreateConnection(*RootAuthoringGraph, EMaterialProperty::MP_Roughness, FMaterialProgramLink{RootCall.value(), 0, Output.Id}, true, false));
 	EXPECT_FALSE(Material->CompileEdits());
 	const auto RootConstant = Testing::CreateGraphConstant(*RootAuthoringGraph, 0.6f);
 	ASSERT_TRUE(RootConstant);
-	ASSERT_TRUE(Testing::TryCreateConnection(*RootAuthoringGraph, Testing::ExpressionInput(RootCall.value(), 0, Input.Id), FMaterialProgramLink{RootConstant.value()}, false, false).DidChange());
+	ASSERT_TRUE(Testing::TryCreateConnection(*RootAuthoringGraph, Testing::ExpressionInput(RootCall.value(), 0, Input.Id), FMaterialProgramLink{RootConstant.value()}, false, false));
 	EXPECT_TRUE(Material->CompileEdits());
 }
 
@@ -165,15 +163,15 @@ TEST(FMaterialFunctionEditingTests, CallInsertionBindsRequiredInputsAndAdmitsNew
 	TStrongObjectPtr<DMaterialGraph> RootAuthoringGraph(DMaterialGraph::Create(*Material));
 	auto Port = FunctionPort(50, EMaterialProgramValueType::Float, "Required Amount");
 	Port.bRequired = true;
-	const auto Input = AuthoringGraph->AddPort(false, Port, {}, 0, 0, false).transform(Testing::GraphNodeId);
+	const auto Input = Testing::CreatedNodeId(AuthoringGraph->AddPort(false, Port, {}, 0, 0, false));
 	ASSERT_TRUE(Input);
 	const auto Constant = Testing::CreateGraphConstant(*RootAuthoringGraph, 0.6f);
 	ASSERT_TRUE(Constant);
-	const auto Unbound = RootAuthoringGraph->InsertFunctionCall(*Function, 0, 0, false).transform(Testing::GraphNodeId);
+	const auto Unbound = Testing::CreatedNodeId(RootAuthoringGraph->InsertFunctionCall(*Function, 0, 0, false));
 	ASSERT_TRUE(Unbound);
 	ASSERT_TRUE(RootAuthoringGraph->RemoveNodes(std::array{Unbound.value()}, false));
 	const std::array Inputs{FMaterialFunctionInputBinding{Port.Id, Port.Type, {Constant.value()}}};
-	const auto Call = RootAuthoringGraph->InsertFunctionCall(*Function, 0, 0, Inputs, false).transform(Testing::GraphNodeId);
+	const auto Call = Testing::CreatedNodeId(RootAuthoringGraph->InsertFunctionCall(*Function, 0, 0, Inputs, false));
 	ASSERT_TRUE(Call);
 	const auto Output = FunctionPort(51, EMaterialProgramValueType::Float, "New Amount");
 	ASSERT_TRUE(AuthoringGraph->AddPort(true, Output, {Input.value()}, 0, 0, false));
@@ -200,7 +198,7 @@ TEST(FMaterialFunctionEditingTests, UnboundCallPinsCreateBothBindingsInOneTransa
 	Input.bRequired = true;
 	auto Output = FunctionPort(53, EMaterialProgramValueType::Float, "Weight");
 	Output.DisplayOrder = -1;
-	const auto Terminal = FunctionGraph->AddPort(false, Input, {}, 0, 0, false).transform(Testing::GraphNodeId);
+	const auto Terminal = Testing::CreatedNodeId(FunctionGraph->AddPort(false, Input, {}, 0, 0, false));
 	ASSERT_TRUE(Terminal);
 	ASSERT_TRUE(FunctionGraph->AddPort(true, Output, {Terminal.value()}, 0, 0, false));
 	const auto First = Function->GetFunctionSignature().Outputs.front();
@@ -209,12 +207,12 @@ TEST(FMaterialFunctionEditingTests, UnboundCallPinsCreateBothBindingsInOneTransa
 	Source->FunctionOutputs = {{First.Id, First.Type}};
 	const auto CreatedSource = Graph->CreateExpression(*Source, 0, 0, false);
 	ASSERT_TRUE(CreatedSource);
-	const auto SourceId = Testing::GraphNodeId(*CreatedSource);
+	const auto SourceId = Testing::GraphNodeId(CreatedSource);
 	auto Target = Testing::MakeGraphExpression<DMaterialExpressionFunctionCall>();
 	Target->Function = Function.Get();
 	const auto CreatedTarget = Graph->CreateExpression(*Target, 300, 0, false);
 	ASSERT_TRUE(CreatedTarget);
-	const auto TargetId = Testing::GraphNodeId(*CreatedTarget);
+	const auto TargetId = Testing::GraphNodeId(CreatedTarget);
 	const FMaterialProgramLink SourceLink{SourceId, 0, Output.Id};
 	const auto InputKey = Testing::ExpressionInput(TargetId, 0, Input.Id);
 	const auto CheckPins = [&](int32 OutputSlot, int32 InputSlot) {
@@ -258,7 +256,7 @@ TEST(FMaterialFunctionEditingTests, UnboundCallPinsCreateBothBindingsInOneTransa
 
 	CheckPins(-1, -1);
 	Tests::FTestEditorTransactorOwner History;
-	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, SourceLink, InputKey).DidChange());
+	ASSERT_TRUE(Testing::TryCreateConnection(*Graph, SourceLink, InputKey));
 	CheckPins(1, 0);
 	ASSERT_TRUE(History->Undo());
 	CheckPins(-1, -1);
@@ -290,10 +288,10 @@ TEST(FMaterialFunctionEditingTests, SharedDocumentsEditStableCallsAndInterfacesW
 	EXPECT_NE(Function->GetFunctionSignature().Inputs[0].Name, Signature.Inputs[0].Name);
 	ASSERT_TRUE(Transactions.Get()->Redo());
 	EXPECT_EQ(Function->GetFunctionSignature(), Signature);
-	const auto Nested = WrapperDocumentAuthoringGraph->InsertFunctionCall(*Function, 10, 20, true).transform(Testing::GraphNodeId);
+	const auto Nested = Testing::CreatedNodeId(WrapperDocumentAuthoringGraph->InsertFunctionCall(*Function, 10, 20, true));
 	ASSERT_TRUE(Nested);
 	EXPECT_FALSE(FunctionAuthoringGraph->InsertFunctionCall(*Wrapper, 0, 0, false));
-	const auto Inserted = MaterialAuthoringGraph->InsertFunctionCall(*Wrapper, 30, 40, true).transform(Testing::GraphNodeId);
+	const auto Inserted = Testing::CreatedNodeId(MaterialAuthoringGraph->InsertFunctionCall(*Wrapper, 30, 40, true));
 	ASSERT_TRUE(Inserted);
 	ASSERT_EQ(GetFunctionCalls(*Material).size(), 1u);
 	ASSERT_TRUE(Transactions.Get()->Undo());
@@ -311,7 +309,7 @@ TEST(FMaterialFunctionEditingTests, SharedDocumentsEditStableCallsAndInterfacesW
 	auto Constant = Testing::MakeGraphExpression<DMaterialExpressionScalarConstant>();
 	const auto CreatedConstant = MaterialAuthoringGraph->CreateExpression(*Constant, 0, 0, false);
 	ASSERT_TRUE(CreatedConstant);
-	const auto ConstantId = Testing::GraphNodeId(*CreatedConstant);
+	const auto ConstantId = Testing::GraphNodeId(CreatedConstant);
 	ASSERT_TRUE(Testing::WriteConnection(Material, Testing::ExpressionInput(Inserted.value(), 0, Wrapper->GetFunctionSignature().Inputs[0].Id), FMaterialProgramLink{ConstantId}, false, false).DidChange());
 	EXPECT_EQ(GetFunctionCalls(*Material)[0]->FunctionInputs[0].Input.GetExpressionId(), ConstantId);
 	ASSERT_TRUE(MaterialAuthoringGraph->RemoveNodes(std::span(&ConstantId, 1), false));
@@ -336,7 +334,7 @@ TEST(FMaterialFunctionEditingTests, CommandsAuthorFunctionPortsAndCompileASelect
 	Tests::FTestEditorTransactorOwner Transactions;
 	auto Input = FunctionPort(90, EMaterialProgramValueType::Float, "Amount");
 	Input.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric, .Numeric = {.X = 0.37f}};
-	const auto AddedInput = AuthoringGraph->AddPort(false, Input, {}, -200, 0).transform(Testing::GraphNodeId);
+	const auto AddedInput = Testing::CreatedNodeId(AuthoringGraph->AddPort(false, Input, {}, -200, 0));
 	ASSERT_TRUE(AddedInput);
 	for (const auto& Expression : Function->GetExpressionCollection().Expressions)
 		EXPECT_TRUE(Expression->EditorLayout.bAuthored);
@@ -348,10 +346,10 @@ TEST(FMaterialFunctionEditingTests, CommandsAuthorFunctionPortsAndCompileASelect
 	const auto AddedNode = Testing::CreateGraphCatalogNode(*AuthoringGraph, DMaterialExpressionSaturate::StaticClass(), {AddedInput.value()}, 100, 0, true);
 	ASSERT_TRUE(AddedNode);
 	const auto Output = FunctionPort(91, EMaterialProgramValueType::Float, "Clamped Amount");
-	const auto AddedOutput = AuthoringGraph->AddPort(true, Output, {AddedNode.value()[0]}, 400, 0).transform(Testing::GraphNodeId);
+	const auto AddedOutput = Testing::CreatedNodeId(AuthoringGraph->AddPort(true, Output, {AddedNode.value()[0]}, 400, 0));
 	ASSERT_TRUE(AddedOutput);
 	EXPECT_FALSE(AuthoringGraph->RemovePort(false, Input.Id, false));
-	const auto Inserted = CallerAuthoringGraph->InsertFunctionCall(*Function, 0, 0, true).transform(Testing::GraphNodeId);
+	const auto Inserted = Testing::CreatedNodeId(CallerAuthoringGraph->InsertFunctionCall(*Function, 0, 0, true));
 	ASSERT_TRUE(Inserted);
 	ASSERT_TRUE(Testing::WriteConnection(Material, EMaterialProperty::MP_Roughness, FMaterialProgramLink{.SourceNodeId = Inserted.value(), .SourceOutputId = Output.Id}, true, true).DidChange());
 	ASSERT_TRUE(Material->CompileEdits());

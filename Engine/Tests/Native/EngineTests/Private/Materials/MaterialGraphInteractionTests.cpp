@@ -277,10 +277,9 @@ namespace Durin::MaterialEditor
 		{
 			Canvas.DrawRootInputValue(Pin, Revision, Pin.InlineDefault, 240.0f);
 		}
-		static auto Duplicate(FMaterialGraphCanvas& Canvas, DMaterial& Material,
-			DTransactor& Transactions, std::span<const FGuid> Nodes) -> void
+		static auto Duplicate(FMaterialGraphCanvas& Canvas, std::span<const FGuid> Nodes) -> void
 		{
-			Canvas.DuplicateNodes(Material, Transactions, Nodes);
+			Canvas.DuplicateNodes(Nodes);
 		}
 		static auto Select(FMaterialGraphCanvas& Canvas,
 			std::initializer_list<FMaterialGraphNodeAddress> Nodes) -> void
@@ -455,10 +454,7 @@ TEST(FMaterialGraphInteractionTests, PreviewBindingRejectsWrongTypesAndStaleSour
 	Definition.Name = "TypedSession";
 	Definition.Type = EMaterialParameterType::Scalar;
 	Definition.Value = FMaterialParameterValue::MakeScalar(.25f);
-	const auto Created = MaterialEditing::CreateParameter(*Material, Definition, false).transform(Testing::ExpressionNodeId);
-	ASSERT_TRUE(Created);
-
-	const auto* CreatedParameter = FindExpression<DMaterialExpressionParameter>(*Material, Created.value());
+	const auto* CreatedParameter = MaterialEditing::CreateParameter(*Material, Definition, false);
 	ASSERT_NE(CreatedParameter, nullptr);
 	const auto Id = CreatedParameter->Metadata.Id;
 	auto Preview = Parameters.Find(Id);
@@ -712,7 +708,7 @@ TEST(FMaterialGraphInteractionTests, DuplicateMixedOutputSelectionPreservesCopie
 	const std::array Selection{OutputId, First.value(), Second.value()};
 	FMaterialGraphCanvas Canvas{*AuthoringGraph,
 		{.ReportError = [](std::string Error) { ADD_FAILURE() << Error; }}};
-	FMaterialGraphCanvasTestAccess::Duplicate(Canvas, *Material, *Transactions.Get(), Selection);
+	FMaterialGraphCanvasTestAccess::Duplicate(Canvas, Selection);
 	const auto Generated = FMaterialGraphCanvasTestAccess::ProgramSelection(Canvas);
 	ASSERT_EQ(Generated.size(), 2u);
 	const auto View = Testing::CaptureGraphView(*AuthoringGraph);
@@ -982,8 +978,8 @@ TEST(FMaterialGraphInteractionTests, FunctionDefaultControlsPreserveInheritedCom
 		ASSERT_TRUE(DMaterialGraph::Create(*Function)->AddPort(false, {.Id = PortId, .Type = Case.Type, .Name = Case.Name,
 			.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric, .Numeric = Case.Default}}, {}, 0, 0, false));
 		TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
-		const auto Added = AuthoringGraph->InsertFunctionCall(*Function, 0, 0, false).transform(Testing::GraphNodeId);
-		ASSERT_TRUE(Added) << FormatMaterialGraphCommandResult(Added);
+		const auto Added = Testing::CreatedNodeId(AuthoringGraph->InsertFunctionCall(*Function, 0, 0, false));
+		ASSERT_TRUE(Added);
 		const auto CallId = Added.value();
 		Durin::Tests::FTestEditorTransactorOwner Transactions;
 		FMaterialGraphCanvas Canvas{*DMaterialGraph::Create(*Material), {.ReportError = [](std::string Error) { ADD_FAILURE() << Error; }}};
@@ -1048,7 +1044,7 @@ TEST(FMaterialGraphInteractionTests, HiddenAdvancedPinsRetainStableIdentitiesAnd
 		.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric}}, {}, 0, 0, false));
 	ASSERT_TRUE(FunctionAuthoringGraph->AddPort(false, {.Id = Visible, .Name = "Visible", .DisplayOrder = 1,
 		.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric}}, {}, 0, 0, false));
-	const auto Call = DocumentCommandGraph->InsertFunctionCall(*Function, 0, 0, false).transform(Testing::GraphNodeId);
+	const auto Call = Testing::CreatedNodeId(DocumentCommandGraph->InsertFunctionCall(*Function, 0, 0, false));
 	ASSERT_TRUE(Call);
 	EXPECT_TRUE(std::ranges::find(Function->GetFunctionSignature().Inputs, Advanced, &FMaterialFunctionPort::Id)->bAdvanced);
 	FMaterialGraphCanvas Canvas{*DMaterialGraph::Create(*Material)};
@@ -1093,8 +1089,8 @@ TEST(FMaterialGraphInteractionTests, NodePinChevronExpandsOnlyClickedNodeWithout
 	const FGuid Advanced = FGuid::NewGuid();
 	ASSERT_TRUE(FunctionAuthoringGraph->AddPort(false, {.Id = Advanced, .Name = "Extra", .bAdvanced = true,
 		.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric}}, {}, 0, 0, false));
-	const auto First = DocumentCommandGraph->InsertFunctionCall(*Function, 0, 250, false).transform(Testing::GraphNodeId);
-	const auto Second = DocumentCommandGraph->InsertFunctionCall(*Function, 400, 250, false).transform(Testing::GraphNodeId);
+	const auto First = Testing::CreatedNodeId(DocumentCommandGraph->InsertFunctionCall(*Function, 0, 250, false));
+	const auto Second = Testing::CreatedNodeId(DocumentCommandGraph->InsertFunctionCall(*Function, 400, 250, false));
 	ASSERT_TRUE(First); ASSERT_TRUE(Second);
 	const auto FirstId = First.value(), SecondId = Second.value();
 	FMaterialGraphCanvas Canvas{*DocumentCommandGraph};
@@ -1146,9 +1142,9 @@ TEST(FMaterialGraphInteractionTests, TextureOutputsHideUnusedAdvancedPinsWithout
 	InitializeDObjectSystem();
 	auto* Material = NewObject<DMaterial>();
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	const auto Added = MaterialEditing::AddTextureToSurfaceOutput(*Material, {}, false).transform(Testing::ExpressionNodeId);
-	ASSERT_TRUE(Added);
-	const auto SampleId = Added.value();
+	const auto Added = MaterialEditing::AddTextureToSurfaceOutput(*Material, {}, false);
+	ASSERT_TRUE(Added.DidChange()) << FormatMaterialGraphCommandResult(Added);
+	const auto SampleId = Material->GetExpressionInputForProperty(EMaterialProperty::MP_BaseColor)->GetExpressionId();
 	FMaterialGraphCanvas Canvas{*DMaterialGraph::Create(*Material)};
 	auto Snapshot = FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material);
 	const auto* Sample = FindViewNode(Snapshot, SampleId);
@@ -1345,7 +1341,7 @@ TEST(FMaterialGraphInteractionTests, FunctionCanvasConnectsAndMovesNodesWithUndo
 	ASSERT_TRUE(Constant);
 	const auto Other = Testing::CreateGraphConstant(*AuthoringGraph, 0.9f, 0, 550);
 	ASSERT_TRUE(Other);
-	const auto Port = AuthoringGraph->AddPort(true, {.Name = "Amount"}, {Constant.value()}, 350, 300, false).transform(Testing::GraphNodeId);
+	const auto Port = Testing::CreatedNodeId(AuthoringGraph->AddPort(true, {.Name = "Amount"}, {Constant.value()}, 350, 300, false));
 	ASSERT_TRUE(Port);
 	ImGuiContext* Context = ImGui::CreateContext();
 	auto& IO = ImGui::GetIO();
@@ -1482,18 +1478,18 @@ TEST(FMaterialGraphInteractionTests, CanvasConnectsASecondFunctionOutputAndRefre
 	TStrongObjectPtr<DMaterialGraph> DocumentCommandGraph(DMaterialGraph::Create(*Material));
 	FMaterialFunctionPort Input{.Id = FGuid::NewGuid(), .Name = "Amount",
 		.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric, .Numeric = {.X = 0.4f}}};
-	const auto AddedInput = FunctionAuthoringGraph->AddPort(false, Input, {}, 0, 0, false).transform(Testing::GraphNodeId);
+	const auto AddedInput = Testing::CreatedNodeId(FunctionAuthoringGraph->AddPort(false, Input, {}, 0, 0, false));
 	ASSERT_TRUE(AddedInput);
 	FMaterialFunctionPort Output{.Id = FGuid::NewGuid(), .Name = "Amount Output", .DisplayOrder = 1};
 	ASSERT_TRUE(FunctionAuthoringGraph->AddPort(true, Output, {AddedInput.value()}, 0, 0, false));
-	const auto Call = DocumentCommandGraph->InsertFunctionCall(*Function, 0, 0, false).transform(Testing::GraphNodeId);
+	const auto Call = Testing::CreatedNodeId(DocumentCommandGraph->InsertFunctionCall(*Function, 0, 0, false));
 	ASSERT_TRUE(Call);
 	const auto Constant = Testing::CreateGraphConstant(*DocumentCommandGraph, 0.f, 0, 300);
 	ASSERT_TRUE(Constant);
 	auto SurfaceExpression = Testing::MakeGraphExpression<DMaterialExpressionSetMaterialAttributes>();
 	SurfaceExpression->Surface = {FindMaterialExpression(Material->GetExpressionCollection().Expressions, Call.value()), 0, Function->GetFunctionSignature().Outputs[0].Id};
 	SurfaceExpression->Attributes = {{EMaterialProperty::MP_Metallic, {FindMaterialExpression(Material->GetExpressionCollection().Expressions, Constant.value())}}};
-	const auto Surface = DocumentCommandGraph->CreateExpression(*SurfaceExpression.Get(), 0, 450, false).transform(Testing::GraphNodeId);
+	const auto Surface = Testing::CreatedNodeId(DocumentCommandGraph->CreateExpression(*SurfaceExpression.Get(), 0, 450, false));
 	ASSERT_TRUE(Surface);
 	const uint32 MetallicInput = static_cast<uint32>(EMaterialProperty::MP_Metallic) + 1;
 	const FMaterialProgramLink AmountSource{Call.value(), 0, Output.Id};
@@ -1569,8 +1565,7 @@ TEST(FMaterialGraphInteractionTests, CanvasConnectsASecondFunctionOutputAndRefre
 	ImGui::Render();
 	EXPECT_NE(DetailsText.find("CanvasMultiOutputFunction.Renamed Amount"), std::string::npos);
 	const auto HistoryLength = Transactions->GetQueueLength();
-	const auto Break = Graph->GetSchema().BreakPinLinks(Testing::ResolvePin(*Graph, AmountSource));
-	ASSERT_TRUE(Break);
+	Graph->GetSchema().BreakPinLinks(Testing::ResolvePin(*Graph, AmountSource));
 	EXPECT_EQ(Transactions->GetQueueLength(), HistoryLength + 1);
 	const auto AssertLinks = [&](FMaterialProgramLink Expected) {
 		const auto& Pins = FMaterialGraphCanvasTestAccess::Prepare(Canvas, *Material);
@@ -1734,9 +1729,11 @@ TEST(FMaterialGraphInteractionTests, CanvasLinkReleaseEndsGestureAcrossFrames)
 		EXPECT_TRUE(FMaterialGraphCanvasTestAccess::Idle(Canvas));
 	};
 	Drop({Origin.x + 350, Origin.y + PinY}, false);
-	EXPECT_EQ(Errors, 1);
+	EXPECT_EQ(Consumer->Input.GetExpressionId(), PreviousSource);
+	EXPECT_FALSE(Transactions->CanUndo());
+	EXPECT_EQ(Errors, 0);
 	Drop({Origin.x + 350, Origin.y + PinY}, true);
-	EXPECT_EQ(Errors, 1);
+	EXPECT_EQ(Errors, 0);
 	EXPECT_EQ(FindViewNode(Testing::CaptureGraphView(*InspectionGraph), Destination)
 		->Inputs.front().Link.SourceNodeId, Source);
 	const auto RootPinPosition = [&](EMaterialProperty Property) {
@@ -1749,7 +1746,7 @@ TEST(FMaterialGraphInteractionTests, CanvasLinkReleaseEndsGestureAcrossFrames)
 	Drop(RootPinPosition(EMaterialProperty::MP_Roughness), false);
 	EXPECT_EQ(Material->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Connection.GetExpressionId(), Source);
 	Drop(RootPinPosition(EMaterialProperty::MP_BaseColor), false);
-	EXPECT_EQ(Errors, 1);
+	EXPECT_EQ(Errors, 0);
 	EXPECT_EQ(Material->GetNumericInputForProperty(EMaterialProperty::MP_BaseColor)->Connection.GetExpressionId(), Source);
 	Drop({Origin.x + 380, Origin.y + 10}, false);
 	Frame(Output, false);
@@ -1861,7 +1858,7 @@ TEST(FMaterialGraphInteractionTests, ParameterTextCommitsOnFocusLossOrEnterAndCa
 	const auto Created = MaterialEditing::CreateParameter(*Material, First, false);
 	ASSERT_TRUE(Created);
 	ASSERT_TRUE(MaterialEditing::CreateParameter(*Material, Second, false));
-	const auto NodeId = (*Created)->Id;
+	const auto NodeId = Created->Id;
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	FMaterialGraphCanvas Canvas{*DMaterialGraph::Create(*Material), {.ReportError = [](std::string Error) { ADD_FAILURE() << Error; }}};
 	const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Context(ImGui::CreateContext(), ImGui::DestroyContext);
@@ -2121,7 +2118,7 @@ TEST(FMaterialGraphInteractionTests, FunctionCanvasCacheTracksPositionsAndDepend
 	auto* Dependency = NewObject<DMaterialFunction>();
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Function));
 	TStrongObjectPtr<DMaterialGraph> DependencyDocumentAuthoringGraph(DMaterialGraph::Create(*Dependency));
-	const auto Call = AuthoringGraph->InsertFunctionCall(*Dependency, 100, 200, false).transform(Testing::GraphNodeId);
+	const auto Call = Testing::CreatedNodeId(AuthoringGraph->InsertFunctionCall(*Dependency, 100, 200, false));
 	ASSERT_TRUE(Call);
 	FMaterialGraphCanvas Canvas{*DMaterialGraph::Create(*Function)};
 	FMaterialGraphCanvasTestAccess::Select(Canvas, {Call.value()});
@@ -2343,14 +2340,14 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 	auto Consumer = Testing::MakeGraphExpression<DMaterialExpressionSaturate>();
 	const auto CreatedSource = DocumentCommandGraph->CreateExpression(*Source.Get(), 0, 0, false);
 	ASSERT_TRUE(CreatedSource);
-	const auto SourceId = Testing::GraphNodeId(*CreatedSource);
+	const auto SourceId = Testing::GraphNodeId(CreatedSource);
 	const auto CreatedPrevious = DocumentCommandGraph->CreateExpression(*Previous.Get(), 0, 280, false);
 	ASSERT_TRUE(CreatedPrevious);
-	const auto PreviousId = Testing::GraphNodeId(*CreatedPrevious);
+	const auto PreviousId = Testing::GraphNodeId(CreatedPrevious);
 	Consumer->Input = {FindMaterialExpression(FMaterialExpressionEditing::GetExpressions(*Owner), PreviousId)};
 	const auto CreatedConsumer = DocumentCommandGraph->CreateExpression(*Consumer.Get(), 350, 0, false);
 	ASSERT_TRUE(CreatedConsumer);
-	const auto ConsumerId = Testing::GraphNodeId(*CreatedConsumer);
+	const auto ConsumerId = Testing::GraphNodeId(CreatedConsumer);
 	ImGuiContext* Context = ImGui::CreateContext();
 	auto& IO = ImGui::GetIO();
 	IO.DisplaySize = {1200, 760}; IO.DeltaTime = 1.0f / 60.0f; IO.IniFilename = nullptr;
@@ -2448,7 +2445,7 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 	TStrongObjectPtr<DMaterialGraph> DependencyDocumentAuthoringGraph(DMaterialGraph::Create(*Dependency));
 	ASSERT_TRUE(DependencyDocumentAuthoringGraph->AddPort(false, {.Name = "Amount", .Default = {.Kind = EMaterialFunctionDefaultKind::Numeric}}, {}, 0, 0, false));
 	const auto PortId = Dependency->GetFunctionSignature().Inputs.back().Id;
-	const auto Call = DocumentCommandGraph->InsertFunctionCall(*Dependency, 700, 0, false).transform(Testing::GraphNodeId);
+	const auto Call = Testing::CreatedNodeId(DocumentCommandGraph->InsertFunctionCall(*Dependency, 700, 0, false));
 	ASSERT_TRUE(Call);
 	const auto CallId = Call.value();
 	ASSERT_TRUE(Testing::WriteConnection(Owner, Testing::ExpressionInput(CallId, 0, PortId), FMaterialProgramLink{PreviousId}, false, false).DidChange());
@@ -2484,10 +2481,22 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 	Key(ImGuiKey_X);
 	EXPECT_EQ(Testing::CaptureGraphView(*DocumentCommandGraph).Nodes.size(), BeforeDuplicate);
 	EXPECT_TRUE(Canvas.GetSelection().empty());
+	if (!bFunction)
+	{
+		FMaterialGraphCanvasTestAccess::Select(Canvas, {EMaterialGraphEndpoint::MaterialRoot, ConsumerId});
+		const auto SelectionBefore = Canvas.GetSelection();
+		const auto HistoryBefore = Transactions->GetQueueLength();
+		Key(ImGuiKey_X);
+		EXPECT_EQ(Canvas.GetSelection(), SelectionBefore);
+		EXPECT_TRUE(DocumentCommandGraph->FindNode(ConsumerId));
+		EXPECT_EQ(Transactions->GetQueueLength(), HistoryBefore);
+	}
 	Key(ImGuiKey_V);
 	ASSERT_EQ(Canvas.GetSelection().size(), 1u);
 	const auto PastedId = FMaterialGraphCanvasTestAccess::ProgramSelection(Canvas).front();
 	EXPECT_NE(PastedId, DuplicateId);
+	ASSERT_TRUE(DocumentCommandGraph->FindNode(PastedId));
+	EXPECT_TRUE(Cast<DMaterialExpressionScalarConstant>(DocumentCommandGraph->FindNode(PastedId)->GetMaterialExpression()));
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FALSE(DocumentCommandGraph->FindNode(PastedId));
 	ASSERT_TRUE(Transactions->Redo());
@@ -2519,13 +2528,13 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SurfaceDetailsCommitImmediatelyAndU
 	Surface->AttributeIDs = {BaseColorID, NormalID};
 	const auto CreatedSurface = AuthoringGraph->CreateExpression(*Surface.Get(), 0, 0, false);
 	ASSERT_TRUE(CreatedSurface);
-	const auto SurfaceId = Testing::GraphNodeId(*CreatedSurface);
+	const auto SurfaceId = Testing::GraphNodeId(CreatedSurface);
 	const auto Add = Testing::CreateGraphCatalogNode(*AuthoringGraph, DMaterialExpressionAdd::StaticClass(), {SurfaceId, 0, BaseColorID});
-	ASSERT_TRUE(Add) << FormatMaterialGraphCommandResult(Add);
+	ASSERT_TRUE(Add);
 	const auto AddId = Add->front();
 	ASSERT_TRUE(AuthoringGraph->GetSchema().TryCreateConnection(
 		AuthoringGraph->FindNode(SurfaceId)->GetOutputPin(1), AuthoringGraph->FindNode(AddId)->GetInputPin(1),
-		false, false).DidChange());
+		false, false));
 	const auto CheckConnections = [&](bool BaseColorEnabled) {
 		const auto* Source = AuthoringGraph->FindNode(SurfaceId);
 		const auto* Target = AuthoringGraph->FindNode(AddId);
@@ -2613,7 +2622,7 @@ TEST(FMaterialGraphInteractionTests, FunctionPortDetailsStageReflectedEditsAndAp
 		.Default = {.Kind = EMaterialFunctionDefaultKind::Numeric}};
 	const auto Added = Graph->AddPort(false, Original, {}, 0, 0, false);
 	ASSERT_TRUE(Added);
-	const auto NodeId = (*Added)->GetView().Node.Id;
+	const auto NodeId = Added->GetView().Node.Id;
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	FMaterialGraphCanvas Canvas{*Graph, {.ReportError = [](std::string Error) { ADD_FAILURE() << Error; }}};
 	FMaterialGraphCanvasTestAccess::Select(Canvas, {NodeId});
@@ -2707,8 +2716,8 @@ TEST(FMaterialGraphInteractionTests, FunctionCreationActionsShareCompatibilityAn
 	EXPECT_FALSE(AuthoringGraph->GetSchema().CanCreate(*Material, Action, EMaterialProgramValueType::Texture2D));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const auto Before = CaptureExpressions(*Material);
-	const auto Created = Action.PerformAction(*AuthoringGraph, 32, 64, Testing::ResolvePin(*AuthoringGraph, FMaterialProgramLink{Scalar.value()}), true).transform(Testing::GraphNodeId);
-	ASSERT_TRUE(Created) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Created);
+	const auto Created = Testing::CreatedNodeId(Action.PerformAction(*AuthoringGraph, 32, 64, Testing::ResolvePin(*AuthoringGraph, FMaterialProgramLink{Scalar.value()}), true));
+	ASSERT_TRUE(Created);
 	const auto Id = Created.value();
 	const auto View = Testing::CaptureGraphView(*AuthoringGraph);
 	const auto* Node = FindViewNode(View, Id);
@@ -2758,19 +2767,19 @@ TEST(FMaterialGraphInteractionTests, FunctionCreationActionsShareCompatibilityAn
 	EXPECT_FALSE(AuthoringGraph->GetSchema().CanCreate(*Material, MakePortCreationAction(false, EMaterialProgramValueType::Float)));
 	const auto OutputAction = MakePortCreationAction(true, EMaterialProgramValueType::Float3);
 	EXPECT_TRUE(FunctionAuthoringGraph->GetSchema().CanCreate(*Callee, OutputAction, EMaterialProgramValueType::Float));
-	const auto Input = MakePortCreationAction(false, EMaterialProgramValueType::Float).PerformAction(*FunctionAuthoringGraph, 0, 0, {}, false).transform(Testing::GraphNodeId);
+	const auto Input = Testing::CreatedNodeId(MakePortCreationAction(false, EMaterialProgramValueType::Float).PerformAction(*FunctionAuthoringGraph, 0, 0, {}, false));
 	ASSERT_TRUE(Input);
 	Transactions->Reset();
 	const auto Signature = Callee->GetFunctionSignature();
 	const auto Output = OutputAction.PerformAction(*FunctionAuthoringGraph, 10, 20, Testing::ResolvePin(*FunctionAuthoringGraph, FMaterialProgramLink{Input.value()}));
-	ASSERT_TRUE(Output) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Output);
+	ASSERT_TRUE(Output);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Callee->GetFunctionSignature(), Signature);
 	EXPECT_FALSE(Transactions->CanUndo());
 	for (const auto Type : {EMaterialProgramValueType::Texture2D, EMaterialProgramValueType::MaterialAttributes})
 	{
 		const auto TypedInput = MakePortCreationAction(false, Type).PerformAction(*FunctionAuthoringGraph, 0, 0, {}, false);
-		ASSERT_TRUE(TypedInput) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(TypedInput);
+		ASSERT_TRUE(TypedInput);
 	}
 }
 

@@ -320,7 +320,7 @@ TEST_F(FMaterialEditingSessionTests, EditorGraphsRebuildFromWorkingAssetsWithout
 	ASSERT_TRUE(FunctionAuthoringGraph->AddPort(true, Port, {}, 10, 20, false));
 
 	TStrongObjectPtr<DMaterialGraph> MaterialAuthoringGraph(DMaterialGraph::Create(*Source));
-	const auto Call = MaterialAuthoringGraph->InsertFunctionCall(*Callee, 100, 200, false).transform(Testing::GraphNodeId);
+	const auto Call = Testing::CreatedNodeId(MaterialAuthoringGraph->InsertFunctionCall(*Callee, 100, 200, false));
 	ASSERT_TRUE(Call);
 	const auto ResultLink = FMaterialProgramLink{Call.value(), 0, Port.Id};
 	ASSERT_TRUE(Testing::WriteConnection(Source, EMaterialProperty::MP_Roughness, ResultLink, true, false).DidChange());
@@ -485,8 +485,7 @@ TEST_F(FMaterialEditingSessionTests, FunctionGraphRelinksWideOutputSlotsByObject
 	Tests::FTestEditorTransactorOwner History;
 	const auto TerminalPin = [&] { return Graph->FindNode(Result->Id)->GetInputPin(0); };
 	const auto WidePin = [&] { return Graph->FindNode(Call->Id)->GetOutputPin(0); };
-	const auto Break = Graph->GetSchema().BreakPinLinks(TerminalPin());
-	ASSERT_TRUE(Break);
+	Graph->GetSchema().BreakPinLinks(TerminalPin());
 	EXPECT_FALSE(Result->Source.IsConnected());
 	const auto Connect = Graph->GetSchema().TryCreateConnection(WidePin(), TerminalPin());
 	ASSERT_TRUE(Connect);
@@ -516,10 +515,10 @@ TEST_F(FMaterialEditingSessionTests, ReconstructNodeReadsRenamedFunctionPinsAndR
 	FMaterialFunctionPort Port{.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float, .Name = "Value"};
 	FMaterialFunctionPort InputPort{.Id = FGuid::NewGuid(), .Type = EMaterialProgramValueType::Float, .Name = "Amount"};
 	InputPort.bRequired = true;
-	const auto SourceTerminal = FunctionAuthoringGraph->AddPort(false, InputPort, {}, 0, 0, Mode).transform(Testing::GraphNodeId);
+	const auto SourceTerminal = Testing::CreatedNodeId(FunctionAuthoringGraph->AddPort(false, InputPort, {}, 0, 0, Mode));
 	ASSERT_TRUE(SourceTerminal);
 	const FMaterialProgramLink InternalLink{SourceTerminal.value()};
-	const auto Terminal = FunctionAuthoringGraph->AddPort(true, Port, InternalLink, 0, 0, Mode).transform(Testing::GraphNodeId);
+	const auto Terminal = Testing::CreatedNodeId(FunctionAuthoringGraph->AddPort(true, Port, InternalLink, 0, 0, Mode));
 	ASSERT_TRUE(Terminal);
 
 
@@ -529,12 +528,12 @@ TEST_F(FMaterialEditingSessionTests, ReconstructNodeReadsRenamedFunctionPinsAndR
 	ASSERT_TRUE(Constant);
 	const FMaterialProgramLink CallerSource{Constant.value()};
 	const std::array Bindings{FMaterialFunctionInputBinding{InputPort.Id, InputPort.Type, CallerSource}};
-	const auto Call = CallerAuthoringGraph->InsertFunctionCall(*Callee, 0, 0, Bindings, Mode).transform(Testing::GraphNodeId);
+	const auto Call = Testing::CreatedNodeId(CallerAuthoringGraph->InsertFunctionCall(*Callee, 0, 0, Bindings, Mode));
 	ASSERT_TRUE(Call);
 
 	const FMaterialProgramLink Link{Call.value(), 0, Port.Id};
 	const auto RootAddress = EMaterialProperty::MP_Roughness;
-	ASSERT_TRUE(Testing::TryCreateConnection(*CallerAuthoringGraph, Link, RootAddress, true, Mode).DidChange());
+	ASSERT_TRUE(Testing::TryCreateConnection(*CallerAuthoringGraph, Link, RootAddress, true, Mode));
 
 	auto* CallNode = CallerAuthoringGraph->FindNode(Link.SourceNodeId);
 	auto* OutputNode = FunctionAuthoringGraph->FindNode(Terminal.value());
@@ -988,7 +987,7 @@ TEST_F(FMaterialEditingSessionTests, ApplyNotifiesObserversAfterGraphConfigurati
 	const auto Constant = Testing::CreateGraphConstant(*Session.Graph, .37f);
 	ASSERT_TRUE(Constant);
 	ASSERT_TRUE(Testing::TryCreateConnection(*Session.Graph, EMaterialProperty::MP_Roughness,
-		FMaterialProgramLink{*Constant}, true, false).DidChange());
+		FMaterialProgramLink{*Constant}, true, false));
 	auto Properties = Draft.GetStaticProperties();
 	Properties.bTwoSided = !Properties.bTwoSided;
 	ASSERT_TRUE(Draft.SetMaterialConfiguration({Draft.GetDomain(), Properties}));

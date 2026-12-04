@@ -5,6 +5,5 @@
 
 namespace Durin::MaterialEditor
 {
-	auto DrawMaterialFunctionCallInputs(DMaterialGraph& Graph, const FGuid& CallId,
-		std::string& Error) -> void;
+	auto DrawMaterialFunctionCallInputs(DMaterialGraph& Graph, const FGuid& CallId) -> void;
 }

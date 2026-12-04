@@ -79,7 +79,8 @@ ports retain pin IDs through local reconstruction.
 ### Creation and replacement
 
 `FMaterialGraphCreationAction::PerformAction` resolves its graph and optional
-live source before creating a node. Catalog actions use a registered expression
+live source before creating a node. Single-node creation returns the created
+node pointer, or null on failure. Catalog actions use a registered expression
 class. Function, port, and collection actions carry their typed context.
 `CanCreate` filters available actions, and execution validates the actual
 candidate, including the owner's `IsAllowedIn` policy. Creation with a source
@@ -99,8 +100,9 @@ attribute from the base Surface. Undo restores the recorded objects and links.
 
 `CanCreateConnection` checks live membership in the same graph, direction,
 type compatibility, occupancy, and cycles. `TryCreateConnection` additionally
-requires explicit replacement for an occupied input. Repeating the same link
-returns `NoChange` and leaves history intact. `BreakPinLinks` clears one
+requires explicit replacement for an occupied input. It returns true only for
+a changed connection. Repeating the same link returns false and leaves history
+intact. `BreakPinLinks` returns void and clears one
 input or all consumers of an output, including retained inactive connections.
 A dynamic Set Material Attributes input uses the same admission rules when
 adding its binding.
@@ -122,10 +124,10 @@ can also refresh the root interface.
 ### Command results
 
 `FMaterialGraphCommandResult::Status` distinguishes `Succeeded`, `NoChange`,
-`Rejected`, and `StaleOwner`. Branch on status. `Message` owns the text from
+and `Rejected`. An unavailable owner also yields `Rejected`. `Message` owns the text from
 the rejection boundary, and `Diagnostics` preserves typed validation evidence
 and source locations. `FormatMaterialGraphCommandResult` supplies the display
-text. Connection and disconnection commands return this result directly.
+text for commands that return a typed result.
 Use `DidChange()` when a caller needs to refresh after an actual edit. Movement
 commands report failure through their optional error output.
 
@@ -270,10 +272,13 @@ for the payload fields and the
 [graph bounds](../../../../Engine/Source/Runtime/Engine/Public/Materials/MaterialProgramTypes.h)
 for the node limit.
 
-Copy returns the complete payload or a command error. It orders copied expressions
+Copy returns an optional payload. It orders copied expressions
 by GUID, requires authored positions, and omits the material output terminal.
-Cut copies before removing the selected expressions in one validated command.
+Cut returns the copied payload only after removing the selected expressions in one validated command.
+The canvas replaces its clipboard only when copy or cut returns a payload.
 Duplicate uses copy and paste with the requested offset and records one edit.
+Paste and duplicate return the new node GUIDs in clipboard order. An empty list
+indicates failure. The canvas updates selection and paste offsets only after success.
 
 Paste validates the aggregate graph count, relative placement,
 expression eligibility, and dependencies before publication. It clones the

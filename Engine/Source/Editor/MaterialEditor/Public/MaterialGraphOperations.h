@@ -29,7 +29,6 @@ namespace Durin::MaterialEditor
 		Succeeded,
 		NoChange,
 		Rejected,
-		StaleOwner,
 	};
 
 	enum class EMaterialGraphEndpoint : uint8 { MaterialRoot };
@@ -49,24 +48,13 @@ namespace Durin::MaterialEditor
 		std::string Message;
 
 		auto DidChange() const -> bool { return Status == EMaterialGraphCommandStatus::Succeeded; }
-		auto HasError() const -> bool
-		{
-			return Status == EMaterialGraphCommandStatus::Rejected
-				|| Status == EMaterialGraphCommandStatus::StaleOwner;
-		}
+		auto HasError() const -> bool { return Status == EMaterialGraphCommandStatus::Rejected; }
 		explicit operator bool() const { return !HasError(); }
 		auto GetStatus() const -> EMaterialGraphCommandStatus { return Status; }
 	};
 
 	MATERIALEDITOR_API auto FormatMaterialGraphCommandResult(const FMaterialGraphCommandResult& Result) -> std::string;
 
-	template<class T> using TMaterialGraphResult = std::expected<T, FMaterialGraphCommandResult>;
-
-	template<class T>
-	auto FormatMaterialGraphCommandResult(const TMaterialGraphResult<T>& Result) -> std::string
-	{
-		return Result ? std::string{} : FormatMaterialGraphCommandResult(Result.error());
-	}
 
 	struct FMaterialGraphPinView
 	{
@@ -133,7 +121,7 @@ namespace Durin::MaterialEditor
 			FMaterialGraphCollectionParameterCreation> Payload;
 		MATERIALEDITOR_API auto PerformAction(DMaterialGraph& Graph, int32 X, int32 Y,
 			const FMaterialGraphPin* Source = nullptr, bool bShouldTransact = true,
-			std::vector<DMaterialGraphNode*>* AuxiliaryNodes = nullptr) const -> TMaterialGraphResult<DMaterialGraphNode*>;
+			std::vector<DMaterialGraphNode*>* AuxiliaryNodes = nullptr) const -> DMaterialGraphNode*;
 	};
 	MATERIALEDITOR_API auto MakeCreationAction(const FMaterialGraphCatalogEntry& Entry) -> FMaterialGraphCreationAction;
 	MATERIALEDITOR_API auto MakeFunctionCreationAction(std::string Path) -> FMaterialGraphCreationAction;

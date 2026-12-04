@@ -233,7 +233,7 @@ namespace Durin::MaterialEditor
 	{
 		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
 		if (NodeIds.size() > MaterialProgramMaxNodeCount) return RejectCommand("The removal selection exceeds the graph bound.");
-		if (!Owner) return RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner);
+		if (!Owner) return RejectCommand("The material graph owner is no longer available.");
 		FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner)};
 		const std::unordered_set<FGuid> Selection(NodeIds.begin(), NodeIds.end());
 		std::unordered_set<DMaterialExpression*> Removed;
@@ -328,20 +328,20 @@ namespace Durin::MaterialEditor
 	}
 
 	auto FMaterialGraphSchema::TryCreateConnection(const FMaterialGraphPin* A, const FMaterialGraphPin* B,
-		bool Replace, bool bShouldTransact) const -> FMaterialGraphCommandResult
+		bool Replace, bool bShouldTransact) const -> bool
 	{
 		const auto Response = CanCreateConnection(A, B);
-		if (!Response.Allows(Replace)) return GraphEditInternals::RejectCommand(std::string(Response.Reason));
+		if (!Response.Allows(Replace)) return false;
 		const auto* Input = A->Direction == EMaterialGraphPinDirection::Input ? A : B;
-		return PinGraph(Input)->LinkMaterialExpressionsFromGraph(*Input, Input == A ? B : A, Replace, bShouldTransact);
+		return PinGraph(Input)->LinkMaterialExpressionsFromGraph(*Input, Input == A ? B : A, Replace, bShouldTransact).DidChange();
 	}
 
-	auto FMaterialGraphSchema::BreakPinLinks(const FMaterialGraphPin* Pin, bool bShouldTransact) const -> FMaterialGraphCommandResult
+	auto FMaterialGraphSchema::BreakPinLinks(const FMaterialGraphPin* Pin, bool bShouldTransact) const -> void
 	{
 		auto* Graph = PinGraph(Pin);
-		if (!Graph) return GraphEditInternals::RejectCommand("The pin is unavailable.");
-		if (Pin->Direction == EMaterialGraphPinDirection::Output) return Graph->BreakOutputLinks(*Pin, bShouldTransact);
-		return Graph->LinkMaterialExpressionsFromGraph(*Pin, nullptr, true, bShouldTransact);
+		if (!Graph) return;
+		if (Pin->Direction == EMaterialGraphPinDirection::Output) Graph->BreakOutputLinks(*Pin, bShouldTransact);
+		else Graph->LinkMaterialExpressionsFromGraph(*Pin, nullptr, true, bShouldTransact);
 	}
 
 	auto DMaterialGraphNode::CanSetAttributeInput(EMaterialProperty Property, const FMaterialGraphPin* Output) const -> FMaterialGraphConnectionResponse
@@ -366,7 +366,7 @@ namespace Durin::MaterialEditor
 		if (!Response.Allows(true)) return RejectCommand(std::string(Response.Reason));
 		auto* Graph = Cast<DMaterialGraph>(GetOuter());
 		if (const auto* Input = FindInputPin(static_cast<uint32>(Property) + 1))
-			return Graph->GetSchema().TryCreateConnection(&Output, Input, true, bShouldTransact);
+			return Graph->LinkMaterialExpressionsFromGraph(*Input, &Output, true, bShouldTransact);
 
 		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
 		auto* Target = Cast<DMaterialExpressionSetMaterialAttributes>(GetMaterialExpression());
@@ -407,7 +407,7 @@ namespace Durin::MaterialEditor
 	{
 		using namespace GraphEditInternals;
 		auto* Owner = GetMaterialOrFunction();
-		if (!Owner) return RejectCommand("The graph owner is unavailable.", {}, EMaterialGraphCommandStatus::StaleOwner);
+		if (!Owner) return RejectCommand("The graph owner is unavailable.");
 		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
 		auto* Upstream = Output.GetOwningNode()->GetMaterialExpression();
 		struct FConsumer
@@ -546,7 +546,7 @@ namespace Durin::MaterialEditor
 			bool Replace, bool bShouldTransact) -> FMaterialGraphCommandResult
 		{
 			if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
-			if (!Material) return RejectCommand("The material is unavailable.", {}, EMaterialGraphCommandStatus::StaleOwner);
+			if (!Material) return RejectCommand("The material is unavailable.");
 			auto Root = Material->CaptureRootInputs();
 			auto* Input = Root.GetExpressionInputForProperty(Property);
 			if (!Input) return RejectCommand("The material attribute pin is invalid.");
@@ -572,7 +572,7 @@ namespace Durin::MaterialEditor
 			DMaterialExpression* Upstream, int32 SourceIndex, FGuid UnboundPort, bool bReplaceExisting, bool bShouldTransact) -> FMaterialGraphCommandResult
 		{
 			if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
-			if (!Owner) return GraphEditInternals::RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner);
+			if (!Owner) return GraphEditInternals::RejectCommand("The material graph owner is no longer available.");
 			FMaterialExpressionInput* Target = nullptr;
 			auto* Call = Cast<DMaterialExpressionFunctionCall>(&Node);
 			const FMaterialFunctionPort* Port = nullptr;
@@ -623,7 +623,7 @@ namespace Durin::MaterialEditor
 	auto DMaterialGraph::LinkMaterialExpressionsFromGraph(const FMaterialGraphPin& Input, const FMaterialGraphPin* Output,
 		bool Replace, bool bShouldTransact) -> FMaterialGraphCommandResult
 	{
-		if (!GetMaterialOrFunction()) return GraphEditInternals::RejectCommand("The graph owner is unavailable.", {}, EMaterialGraphCommandStatus::StaleOwner);
+		if (!GetMaterialOrFunction()) return GraphEditInternals::RejectCommand("The graph owner is unavailable.");
 		auto* Node = Input.GetOwningNode();
 		const auto& Target = Node->GetView().Inputs[Input.DisplayIndex];
 		auto* Expression = Node->GetMaterialExpression();
@@ -650,7 +650,7 @@ namespace Durin::MaterialEditor
 	auto GraphEditInternals::WriteExpressionConnection(DObject* Owner, DMaterialExpression* Target, FExpressionInputKey Key,
 		FMaterialExpressionInput Source, bool Replace, bool bShouldTransact, FGuid SourcePort) -> FMaterialGraphCommandResult
 	{
-		if (!Owner) return RejectCommand("The graph owner is unavailable.", {}, EMaterialGraphCommandStatus::StaleOwner);
+		if (!Owner) return RejectCommand("The graph owner is unavailable.");
 		if (!Target) return RejectCommand("The graph input no longer exists.");
 		const auto& Members = FMaterialExpressionEditing::GetExpressions(*Owner);
 		if (!std::ranges::contains(Members, Target, [](const auto& Member) { return Member.Get(); }))
@@ -676,7 +676,7 @@ namespace Durin::MaterialEditor
 	auto GraphEditInternals::WriteRootConnection(DMaterial* Material, EMaterialProperty Property,
 		FMaterialExpressionInput Source, bool Replace, bool bShouldTransact, FGuid SourcePort) -> FMaterialGraphCommandResult
 	{
-		if (!Material) return RejectCommand("The material is unavailable.", {}, EMaterialGraphCommandStatus::StaleOwner);
+		if (!Material) return RejectCommand("The material is unavailable.");
 		const auto& Members = FMaterialExpressionEditing::GetExpressions(*Material);
 		if (SourcePort.IsValid())
 		{

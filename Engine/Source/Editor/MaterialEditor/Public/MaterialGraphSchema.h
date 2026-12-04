@@ -28,11 +28,11 @@ namespace Durin::MaterialEditor
 		MATERIALEDITOR_API static auto ForOwner(const DObject& Owner) -> const FMaterialGraphSchema&;
 		virtual ~FMaterialGraphSchema() = default;
 		MATERIALEDITOR_API virtual auto CanCreateConnection(const FMaterialGraphPin* A, const FMaterialGraphPin* B) const -> FMaterialGraphConnectionResponse;
-		// Succeeded records a change. An identical link returns NoChange.
+		// Returns true only when the connection changed.
 		MATERIALEDITOR_API virtual auto TryCreateConnection(const FMaterialGraphPin* A, const FMaterialGraphPin* B,
-			bool Replace = false, bool bShouldTransact = true) const -> FMaterialGraphCommandResult;
+			bool Replace = false, bool bShouldTransact = true) const -> bool;
 		MATERIALEDITOR_API virtual auto BreakPinLinks(const FMaterialGraphPin* Pin,
-			bool bShouldTransact = true) const -> FMaterialGraphCommandResult;
+			bool bShouldTransact = true) const -> void;
 		MATERIALEDITOR_API virtual auto GetGraphContextActions(const DMaterialGraph& Graph,
 			const FMaterialGraphPin* Source = nullptr) const -> std::vector<FMaterialGraphCreationAction>;
 		virtual auto HasFunctionPorts() const -> bool = 0;

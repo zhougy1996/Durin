@@ -34,23 +34,11 @@ namespace Durin::MaterialEditor
 
 	namespace
 	{
-		struct FCreationFunctionResult
+		auto LoadCreationFunction(const std::string& Name) -> DMaterialFunctionInterface*
 		{
-			DMaterialFunctionInterface* Function = nullptr;
-			std::string Message;
-			explicit operator bool() const { return Function != nullptr; }
-		};
-		auto LoadCreationFunction(const std::string& Name) -> FCreationFunctionResult
-		{
-			std::optional<Durin::UnifiedError::FError> LoadedError;
 			FTopLevelAssetPath Path;
-			if (const auto Parsed = FTopLevelAssetPath::TryCreateWithDiagnostic(Name, Path); !Parsed)
-				return {.Message = "The material function path is invalid. " + ToString(Parsed.error())};
-			DMaterialFunctionInterface* Function = nullptr;
-			if (auto Loaded = LoadObject<DMaterialFunctionInterface>(Path, nullptr, &LoadedError); !Loaded)
-				return {.Message = "Unable to load the material function. " + LoadedError->ToString()};
-			else { Function = Loaded; }
-			return {.Function = Function};
+			if (!FTopLevelAssetPath::TryCreateWithDiagnostic(Name, Path)) return nullptr;
+			return LoadObject<DMaterialFunctionInterface>(Path);
 		}
 	}
 	auto FMaterialGraphSchema::ForOwner(const DObject& Owner) -> const FMaterialGraphSchema&
@@ -88,17 +76,17 @@ namespace Durin::MaterialEditor
 		if (!std::holds_alternative<std::string>(Action.Payload)) return true;
 		if (!SourceType) return true;
 		const auto Loaded = LoadCreationFunction(std::get<std::string>(Action.Payload));
-		return Loaded && std::ranges::any_of(Loaded.Function->GetFunctionSignature().Inputs,
+		return Loaded && std::ranges::any_of(Loaded->GetFunctionSignature().Inputs,
 			[&](const auto& Port) { return FMaterialGraphSchema::AcceptsPort(Port.Type, *SourceType); });
 	}
 	auto FMaterialGraphCreationAction::PerformAction(DMaterialGraph& Graph, int32 X, int32 Y,
 		const FMaterialGraphPin* Pin, bool bShouldTransact,
-			std::vector<DMaterialGraphNode*>* AuxiliaryNodes) const -> TMaterialGraphResult<DMaterialGraphNode*>
+			std::vector<DMaterialGraphNode*>* AuxiliaryNodes) const -> DMaterialGraphNode*
 	{
 		if (AuxiliaryNodes) AuxiliaryNodes->clear();
-		if (!CanApplyEditorEdit()) return std::unexpected(RejectCommand("Editor edits are unavailable."));
+		if (!CanApplyEditorEdit()) return nullptr;
 		const auto* Owner = Graph.GetMaterialOrFunction();
-		if (!Owner) return std::unexpected(RejectCommand("The graph owner is unavailable.", {}, EMaterialGraphCommandStatus::StaleOwner));
+		if (!Owner) return nullptr;
 		FMaterialProgramLink Source;
 		std::optional<EMaterialProgramValueType> SourceType;
 		if (Pin)
@@ -106,19 +94,19 @@ namespace Durin::MaterialEditor
 			const auto* Node = Pin->GetOwningNode();
 			if (Pin->Direction != EMaterialGraphPinDirection::Output || Graph.FindNode(Node->GetView().Node.Id) != Node
 				|| Node->GetOutputPin(Pin->DisplayIndex) != Pin)
-				return std::unexpected(RejectCommand("The source output no longer exists."));
+				return nullptr;
 			const auto& Output = Node->GetView().Outputs[Pin->DisplayIndex];
 			SourceType = Output.Type;
 			Source = {Node->GetView().Node.Id, Output.OutputIndex, Output.PortId};
 		}
 		if (!Graph.GetSchema().AllowsCreation(*Owner, *this, SourceType))
-			return std::unexpected(RejectCommand("This action is not compatible with the graph or source output."));
+			return nullptr;
 		if (const auto* Entry = std::get_if<FMaterialGraphCatalogEntry>(&Payload))
 			return Graph.CreateCatalogNode(Entry->ExpressionClass, X, Y, Pin, bShouldTransact, AuxiliaryNodes);
 		if (const auto* Spec = std::get_if<FMaterialGraphPortCreation>(&Payload))
 		{
 			const auto* Function = Cast<DMaterialFunction>(Graph.GetMaterialOrFunction());
-			if (!Function) return std::unexpected(RejectCommand("Only function graphs have ports."));
+			if (!Function) return nullptr;
 			const auto& Signature = Function->GetFunctionSignature();
 			const auto& Ports = Spec->bOutput ? Signature.Outputs : Signature.Inputs;
 			FMaterialFunctionPort Port;
@@ -140,35 +128,30 @@ namespace Durin::MaterialEditor
 			FTopLevelAssetPath Path;
 			if (!FTopLevelAssetPath::TryCreateWithDiagnostic(
 				Spec->CollectionPath, Path))
-				return std::unexpected(RejectCommand("The collection asset path is invalid."));
+				return nullptr;
 			auto Loaded = LoadObject<DMaterialParameterCollection>(Path);
-			if (!Loaded) return std::unexpected(RejectCommand(
-				"The collection asset could not be loaded."));
+			if (!Loaded) return nullptr;
 			if (!Loaded->FindDeclaration(Spec->ParameterId))
-				return std::unexpected(RejectCommand("The selected collection declaration no longer exists."));
+				return nullptr;
 			TStrongObjectPtr<DMaterialExpressionCollectionParameter> Expression(
 				NewRegisteredMaterialExpression<DMaterialExpressionCollectionParameter>());
-			if (!Expression) return std::unexpected(RejectCommand("The collection parameter expression class is unavailable."));
+			if (!Expression) return nullptr;
 			Expression->Collection = Loaded;
 			Expression->ParameterId = Spec->ParameterId;
 			return Graph.CreateExpression(*Expression, X, Y, bShouldTransact);
 		}
-		auto Loaded = LoadCreationFunction(std::get<std::string>(Payload));
-		if (!Loaded)
-		{
-			return std::unexpected(RejectCommand(std::move(Loaded.Message)));
-		}
-		auto* Function = Loaded.Function;
+		auto* Function = LoadCreationFunction(std::get<std::string>(Payload));
+		if (!Function) return nullptr;
 		std::vector<FMaterialFunctionInputBinding> Inputs;
 		if (SourceType)
 		{
 			for (const auto& Port : Function->GetFunctionSignature().Inputs)
 				if (FMaterialGraphSchema::AcceptsPort(Port.Type, *SourceType)) { Inputs.push_back({Port.Id, Port.Type, Source}); break; }
-			if (Inputs.empty()) return std::unexpected(RejectCommand("This function has no compatible input."));
+			if (Inputs.empty()) return nullptr;
 		}
 		return Graph.InsertFunctionCall(*Function, X, Y, Inputs, bShouldTransact);
 	}
-	auto DMaterialGraph::GetCreatedNode(const FGuid& Id) -> TMaterialGraphResult<DMaterialGraphNode*>
+	auto DMaterialGraph::GetCreatedNode(const FGuid& Id) -> DMaterialGraphNode*
 	{
 		if (auto* Node = FindNode(Id)) return Node;
 		// An outer change batch can defer the notification that normally creates these nodes.
@@ -177,29 +160,16 @@ namespace Durin::MaterialEditor
 			RefreshNodes();
 			if (auto* Node = FindNode(Id)) return Node;
 		}
-		return std::unexpected(RejectCommand("The created graph node is no longer available."));
-	}
-
-	auto DMaterialGraph::GetCreatedNodes(std::span<const FGuid> Ids) -> TMaterialGraphResult<std::vector<DMaterialGraphNode*>>
-	{
-		std::vector<DMaterialGraphNode*> Created;
-		Created.reserve(Ids.size());
-		for (const auto& Id : Ids)
-		{
-			auto Node = GetCreatedNode(Id);
-			if (!Node) return std::unexpected(std::move(Node.error()));
-			Created.push_back(*Node);
-		}
-		return Created;
+		return nullptr;
 	}
 
 	auto DMaterialGraph::AddPort(bool bOutput, FMaterialFunctionPort Port,
-		FMaterialProgramLink Source, int32 X, int32 Y, bool bShouldTransact) -> TMaterialGraphResult<DMaterialGraphNode*>
+		FMaterialProgramLink Source, int32 X, int32 Y, bool bShouldTransact) -> DMaterialGraphNode*
 	{
-		if (!CanApplyEditorEdit()) return std::unexpected(RejectCommand("Editor edits are unavailable."));
-		if (!Owner.IsValid()) return std::unexpected(RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner));
+		if (!CanApplyEditorEdit()) return nullptr;
+		if (!Owner.IsValid()) return nullptr;
 		auto* Function = Cast<DMaterialFunction>(Owner.Get());
-		if (!Function) return std::unexpected(RejectCommand("Only function documents have an interface."));
+		if (!Function) return nullptr;
 		auto Candidate = Function->GetExpressionCollection();
 		FProposedCallOutputs Outputs;
 		if (!Port.Id.IsValid()) Port.Id = FGuid::NewGuid();
@@ -207,10 +177,10 @@ namespace Durin::MaterialEditor
 		if (bOutput)
 		{
 			auto* Terminal = NewRegisteredMaterialExpression<DMaterialExpressionFunctionOutput>();
-			if (!Terminal) return std::unexpected(RejectCommand("The function output expression is unavailable."));
+			if (!Terminal) return nullptr;
 			Terminal->Id = NodeId; Terminal->Port = std::move(Port);
 			auto* Upstream = FindMaterialExpression(Candidate.Expressions, Source.SourceNodeId);
-			if (Source.SourceNodeId.IsValid() && !Upstream) return std::unexpected(RejectCommand("The source expression no longer exists."));
+			if (Source.SourceNodeId.IsValid() && !Upstream) return nullptr;
 			Terminal->Source = ResolveGraphOutput(Upstream, Source.SourceOutputIndex, Source.SourceOutputId, Outputs);
 			SetNodeLayout(*Terminal, X, Y);
 			Candidate.Expressions.emplace_back(Terminal);
@@ -218,14 +188,14 @@ namespace Durin::MaterialEditor
 		else
 		{
 			auto* Terminal = NewRegisteredMaterialExpression<DMaterialExpressionFunctionInput>();
-			if (!Terminal) return std::unexpected(RejectCommand("The function input expression is unavailable."));
+			if (!Terminal) return nullptr;
 			Terminal->Id = NodeId; Terminal->Port = std::move(Port);
 			SetNodeLayout(*Terminal, X, Y);
 			Candidate.Expressions.emplace_back(Terminal);
 		}
 		auto Result = CommitGraphEdit(*Function, bShouldTransact,
 			bOutput ? "Add Function Output" : "Add Function Input", Candidate, nullptr, {}, std::move(Outputs));
-		if (!Result) return std::unexpected(std::move(Result));
+		if (!Result) return nullptr;
 		return GetCreatedNode(NodeId);
 	}
 
@@ -233,7 +203,7 @@ namespace Durin::MaterialEditor
 		bool bShouldTransact) -> FMaterialGraphCommandResult
 	{
 		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
-		if (!Owner.IsValid()) return RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner);
+		if (!Owner.IsValid()) return RejectCommand("The material graph owner is no longer available.");
 		auto* Function = Cast<DMaterialFunction>(Owner.Get());
 		if (!Function) return RejectCommand("Only function documents have an interface.");
 		auto Candidate = Function->GetExpressionCollection();
@@ -251,11 +221,11 @@ namespace Durin::MaterialEditor
 	}
 
 	auto DMaterialGraph::CreateCatalogNode(DClass* ExpressionClass, int32 X, int32 Y,
-		const FMaterialGraphPin* Source, bool bShouldTransact, std::vector<DMaterialGraphNode*>* AuxiliaryNodes) -> TMaterialGraphResult<DMaterialGraphNode*>
+		const FMaterialGraphPin* Source, bool bShouldTransact, std::vector<DMaterialGraphNode*>* AuxiliaryNodes) -> DMaterialGraphNode*
 	{
 		const auto* Description = FindMaterialExpressionDescription(ExpressionClass);
 		if (!Description || !CanCreateMaterialExpressionDirectly(*Description))
-			return std::unexpected(RejectCommand("The catalog expression class is unavailable for direct creation."));
+			return nullptr;
 		FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner.Get())};
 		FProposedCallOutputs Outputs;
 		FMaterialExpressionInput FirstInput;
@@ -268,7 +238,7 @@ namespace Durin::MaterialEditor
 			else
 			{
 				FirstInput = ResolveGraphOutput(Expression, 0, Output.PortId, Outputs);
-				if (FirstInput.OutputIndex < 0) return std::unexpected(RejectCommand("The source output no longer exists."));
+				if (FirstInput.OutputIndex < 0) return nullptr;
 			}
 		}
 		auto MakeUniqueStaticBoolName = [&]() {
@@ -287,7 +257,7 @@ namespace Durin::MaterialEditor
 		{
 			TStrongObjectPtr<DMaterialExpressionStaticBool> Condition(
 				NewRegisteredMaterialExpression<DMaterialExpressionStaticBool>());
-			if (!Condition) return std::unexpected(RejectCommand("The static bool expression class is unavailable."));
+			if (!Condition) return nullptr;
 			Condition->Id = GeneratedStaticBoolId = FGuid::NewGuid();
 			Condition->DeclarationId = FGuid::NewGuid();
 			Condition->Name = MakeUniqueStaticBoolName();
@@ -296,11 +266,11 @@ namespace Durin::MaterialEditor
 			Candidate.Expressions.emplace_back(Condition.Get());
 		}
 		TStrongObjectPtr<DMaterialExpression> Expression(NewRegisteredMaterialExpression(ExpressionClass));
-		if (!Expression) return std::unexpected(RejectCommand("The catalog expression class is unavailable."));
+		if (!Expression) return nullptr;
 		if (!Expression->IsAllowedIn(Owner.Get()))
-			return std::unexpected(RejectCommand("This expression is not supported by the graph."));
+			return nullptr;
 		if (FirstInput.IsConnected() && !Expression->GetInput(0))
-			return std::unexpected(RejectCommand("This catalog expression has no input pin."));
+			return nullptr;
 		Expression->Id = FGuid::NewGuid();
 		if (auto* Declaration = Cast<DMaterialExpressionStaticBool>(Expression.Get()))
 		{
@@ -326,42 +296,42 @@ namespace Durin::MaterialEditor
 			if (!Cast<DMaterialExpressionNumeric>(Expression.Get()) && !Input.IsConnected() && Expression->IsInputConnectionRequired(static_cast<int32>(Index)))
 				bMissingRequiredInput = true;
 		});
-		if (bMissingRequiredInput) return std::unexpected(RejectCommand("Create this node from an output compatible with its required input."));
+		if (bMissingRequiredInput) return nullptr;
 		const auto Id = Expression->Id;
 		SetNodeLayout(*Expression, X, Y, std::move(DisplayName));
 		Candidate.Expressions.emplace_back(Expression.Get());
 		auto Result = CommitGraphEdit(*Owner.Get(), bShouldTransact, "Create Graph Expression", Candidate, nullptr, {}, std::move(Outputs));
-		if (!Result) return std::unexpected(std::move(Result));
+		if (!Result) return nullptr;
 		auto Primary = GetCreatedNode(Id);
 		if (Primary && AuxiliaryNodes && GeneratedStaticBoolId.IsValid())
 		{
 			auto Condition = GetCreatedNode(GeneratedStaticBoolId);
 			if (!Condition) return Condition;
-			AuxiliaryNodes->push_back(*Condition);
+			AuxiliaryNodes->push_back(Condition);
 		}
 		return Primary;
 	}
 
 	auto DMaterialGraph::CreateExpression(const DMaterialExpression& Expression, int32 X, int32 Y,
-		bool bShouldTransact) -> TMaterialGraphResult<DMaterialGraphNode*>
+		bool bShouldTransact) -> DMaterialGraphNode*
 	{
-		if (!CanApplyEditorEdit()) return std::unexpected(RejectCommand("Editor edits are unavailable."));
-		if (!Owner.IsValid()) return std::unexpected(RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner));
-		if (!Expression.IsAllowedIn(Owner.Get())) return std::unexpected(RejectCommand("This expression is not supported by the graph."));
+		if (!CanApplyEditorEdit()) return nullptr;
+		if (!Owner.IsValid()) return nullptr;
+		if (!Expression.IsAllowedIn(Owner.Get())) return nullptr;
 		FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner.Get())};
 		const auto Duplicated = DuplicateObject(&Expression, GetTransientPackage(), NAME_None);
-		if (!Duplicated) return std::unexpected(RejectCommand(ToString(Duplicated.error())));
+		if (!Duplicated) return nullptr;
 		auto* Copy = *Duplicated;
 		Candidate.Expressions.emplace_back(Copy);
 		Copy->Id = FGuid::NewGuid();
 		const auto Id = Copy->Id;
 		if (auto* Parameter = Cast<DMaterialExpressionParameter>(Copy))
 		{
-			if (const auto Error = ResolveParameterExpression(*Owner.Get(), Candidate.Expressions, *Parameter); !Error) return std::unexpected(Error);
+			if (const auto Error = ResolveParameterExpression(*Owner.Get(), Candidate.Expressions, *Parameter); !Error) return nullptr;
 		}
 		SetNodeLayout(*Copy, X, Y);
 		auto Result = CommitGraphEdit(*Owner.Get(), bShouldTransact, "Create Graph Expression", Candidate);
-		if (!Result) return std::unexpected(std::move(Result));
+		if (!Result) return nullptr;
 		return GetCreatedNode(Id);
 	}
 
@@ -369,7 +339,7 @@ namespace Durin::MaterialEditor
 		bool bShouldTransact) -> FMaterialGraphCommandResult
 	{
 		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
-		if (!Owner.IsValid()) return RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner);
+		if (!Owner.IsValid()) return RejectCommand("The material graph owner is no longer available.");
 		if (!Expression.IsAllowedIn(Owner.Get())) return RejectCommand("This expression is not supported by the graph.");
 		const auto Duplicated = DuplicateObject(&Expression, GetTransientPackage(), NAME_None);
 		if (!Duplicated) return RejectCommand(ToString(Duplicated.error()));
@@ -378,55 +348,55 @@ namespace Durin::MaterialEditor
 	}
 
 	auto DMaterialGraph::InsertFunctionCall(DMaterialFunctionInterface& Function,
-		int32 X, int32 Y, bool bShouldTransact) -> TMaterialGraphResult<DMaterialGraphNode*>
+		int32 X, int32 Y, bool bShouldTransact) -> DMaterialGraphNode*
 	{
 		return InsertFunctionCall(Function, X, Y, {}, bShouldTransact);
 	}
 
 	auto DMaterialGraph::InsertFunctionCall(DMaterialFunctionInterface& Function,
 		int32 X, int32 Y, std::span<const FMaterialFunctionInputBinding> Inputs,
-		bool bShouldTransact) -> TMaterialGraphResult<DMaterialGraphNode*>
+		bool bShouldTransact) -> DMaterialGraphNode*
 	{
-		if (!CanApplyEditorEdit()) return std::unexpected(RejectCommand("Editor edits are unavailable."));
-		if (!Owner.IsValid()) return std::unexpected(RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner));
+		if (!CanApplyEditorEdit()) return nullptr;
+		if (!Owner.IsValid()) return nullptr;
 		FMaterialExpressionCollection Candidate{FMaterialExpressionEditing::GetExpressions(*Owner.Get())};
 		std::vector<FMaterialFunctionOwnerStamp> Closure;
 		const std::array<DMaterialFunctionInterface*, 1> Roots{&Function};
 		auto Validation = ValidateMaterialFunctionDependencies(Roots, Closure, EMaterialFunctionValidationMode::Editing);
-		if (!Validation) return std::unexpected(RejectCommand("The selected function dependency is invalid.", std::move(Validation.Diagnostics)));
+		if (!Validation) return nullptr;
 		if (std::ranges::any_of(Closure, [&](const auto& Dependency) { return Dependency.AssetPath == Owner.Get()->GetObjectPath(); }))
-			return std::unexpected(RejectCommand("This call would introduce recursive function dependencies."));
+			return nullptr;
 		const FGuid Id = FGuid::NewGuid();
 		TStrongObjectPtr<DMaterialExpressionFunctionCall> Call(NewRegisteredMaterialExpression<DMaterialExpressionFunctionCall>());
-		if (!Call) return std::unexpected(RejectCommand("The function call expression class is unavailable."));
+		if (!Call) return nullptr;
 		Call->Id = Id;
-		if (!Call->SetMaterialFunction(&Function)) return std::unexpected(RejectCommand("The selected function is unavailable."));
+		if (!Call->SetMaterialFunction(&Function)) return nullptr;
 		std::unordered_set<FGuid> BoundInputs;
 		FProposedCallOutputs Outputs;
 		for (const auto& Input : Inputs)
 		{
 			auto* Source = FindMaterialExpression(FMaterialExpressionEditing::GetExpressions(*Owner.Get()), Input.Source.SourceNodeId);
-			if (Input.Source.SourceNodeId.IsValid() && !Source) return std::unexpected(RejectCommand("The source expression no longer exists."));
+			if (Input.Source.SourceNodeId.IsValid() && !Source) return nullptr;
 			FMaterialExpressionFunctionInputBinding Binding{Input.InputId, Input.ExpectedType,
 				ResolveGraphOutput(Source, Input.Source.SourceOutputIndex, Input.Source.SourceOutputId, Outputs)};
 			if (Input.Default.Kind != EMaterialInputDefaultKind::None)
 			{
 				const auto Count = static_cast<size_t>(Input.Default.Type) + 1;
 				const std::array Values{Input.Default.Literal.X, Input.Default.Literal.Y, Input.Default.Literal.Z, Input.Default.Literal.W};
-				if (Count > Values.size()) return std::unexpected(RejectCommand("The function input default has an invalid numeric width."));
+				if (Count > Values.size()) return nullptr;
 				Binding.InputDefault.assign(Values.begin(), Values.begin() + Count);
 			}
 			const auto Slot = std::ranges::find(Call->FunctionInputs, Input.InputId, &FMaterialExpressionFunctionInputBinding::InputId);
 			if (Slot == Call->FunctionInputs.end() || !BoundInputs.insert(Input.InputId).second)
-				return std::unexpected(RejectCommand("The function input is missing or bound more than once."));
+				return nullptr;
 			*Slot = std::move(Binding);
 		}
 		Validation = ValidateMaterialFunctionCallSignature(*Call.Get(), Function.GetFunctionSignature(), EMaterialFunctionValidationMode::Editing);
-		if (!Validation) return std::unexpected(RejectCommand("The function call bindings are invalid.", std::move(Validation.Diagnostics)));
+		if (!Validation) return nullptr;
 		Candidate.Expressions.emplace_back(Call.Get());
 		SetNodeLayout(*Call, X, Y);
 		auto Result = CommitGraphEdit(*Owner.Get(), bShouldTransact, "Insert Function Call", Candidate, nullptr, {}, std::move(Outputs));
-		if (!Result) return std::unexpected(std::move(Result));
+		if (!Result) return nullptr;
 		return GetCreatedNode(Id);
 	}
 

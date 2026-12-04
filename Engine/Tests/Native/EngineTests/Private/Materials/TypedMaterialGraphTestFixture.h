@@ -58,44 +58,40 @@ namespace Durin::Testing
 	}
 	// Replay can rebuild graph nodes. Capture selection identities while the returned nodes are live.
 	inline auto GraphNodeId(MaterialEditor::DMaterialGraphNode* Node) -> FGuid { return Node->GetView().Node.Id; }
-	inline auto ExpressionNodeId(DMaterialExpression* Expression) -> FGuid { return Expression->Id; }
-	inline auto NodeIds(const std::vector<MaterialEditor::DMaterialGraphNode*>& Nodes) -> std::vector<FGuid>
+	inline auto CreatedNodeId(MaterialEditor::DMaterialGraphNode* Node) -> std::optional<FGuid>
 	{
-		std::vector<FGuid> Ids;
-		for (const auto* Node : Nodes) Ids.push_back(Node->GetView().Node.Id);
-		return Ids;
+		if (!Node) return std::nullopt;
+		return GraphNodeId(Node);
 	}
 	inline auto CreateGraphConstant(MaterialEditor::DMaterialGraph& Graph, float Value = 0.f,
-		int32 X = 0, int32 Y = 0, bool Mode = false) -> MaterialEditor::TMaterialGraphResult<FGuid>
+		int32 X = 0, int32 Y = 0, bool Mode = false) -> std::optional<FGuid>
 	{
 		auto Constant = MakeGraphExpression<DMaterialExpressionScalarConstant>();
 		Constant->Value = Value;
-		return Graph.CreateExpression(*Constant.Get(), X, Y, Mode).transform(GraphNodeId);
+		return CreatedNodeId(Graph.CreateExpression(*Constant.Get(), X, Y, Mode));
 	}
 	inline auto CreateGraphCatalogNode(MaterialEditor::DMaterialGraph& Graph, const MaterialEditor::FMaterialGraphCatalogEntry& Entry,
 		int32 X, int32 Y, FMaterialProgramLink Input, bool Mode = true)
-		-> MaterialEditor::TMaterialGraphResult<std::vector<FGuid>>
+		-> std::optional<std::vector<FGuid>>
 	{
 		const auto* Source = Input.SourceNodeId.IsValid() ? Graph.FindOutputGraphPin(Input) : nullptr;
 		if (Input.SourceNodeId.IsValid() && !Source)
-			return std::unexpected(MaterialEditor::FMaterialGraphCommandResult{.Status = MaterialEditor::EMaterialGraphCommandStatus::Rejected,
-				.Message = "The source output no longer exists."});
+			return std::nullopt;
 		std::vector<MaterialEditor::DMaterialGraphNode*> AuxiliaryNodes;
 		auto Created = MakeCreationAction(Entry).PerformAction(Graph, X, Y, Source, Mode, &AuxiliaryNodes);
-		if (!Created) return std::unexpected(std::move(Created.error()));
-		std::vector<FGuid> Ids{GraphNodeId(*Created)};
+		if (!Created) return std::nullopt;
+		std::vector<FGuid> Ids{GraphNodeId(Created)};
 		for (auto* Node : AuxiliaryNodes) Ids.push_back(GraphNodeId(Node));
 		return Ids;
 	}
 	inline auto CreateGraphCatalogNode(MaterialEditor::DMaterialGraph& Graph,
 		const DClass* ExpressionClass,
 		FMaterialProgramLink Input = {}, int32 X = 0, int32 Y = 0, bool Mode = false)
-		-> MaterialEditor::TMaterialGraphResult<std::vector<FGuid>>
+		-> std::optional<std::vector<FGuid>>
 	{
 		const auto Catalog = MaterialEditor::EnumerateCatalog();
 		const auto Entry = std::ranges::find(Catalog, ExpressionClass, &MaterialEditor::FMaterialGraphCatalogEntry::ExpressionClass);
-		if (Entry == Catalog.end()) return std::unexpected(MaterialEditor::FMaterialGraphCommandResult{.Status = MaterialEditor::EMaterialGraphCommandStatus::Rejected,
-			.Message = "The expression class is missing from the catalog."});
+		if (Entry == Catalog.end()) return std::nullopt;
 		return CreateGraphCatalogNode(Graph, *Entry, X, Y, Input, Mode);
 	}
 }

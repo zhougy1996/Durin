@@ -128,7 +128,7 @@ namespace Durin::MaterialEditor
 		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
 		auto* Graph = Cast<DMaterialGraph>(GetOuter());
 		auto* Owner = Graph ? Graph->GetMaterialOrFunction() : nullptr;
-		if (!Owner) return RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner);
+		if (!Owner) return RejectCommand("The material graph owner is no longer available.");
 		auto* Expression = GetMaterialExpression();
 		if (!Expression) return RejectCommand("The expression no longer exists.");
 		if (!Cast<DMaterialExpressionScalarConstant>(Expression) && !Cast<DMaterialExpressionVector2Constant>(Expression)
@@ -191,7 +191,7 @@ namespace Durin::MaterialEditor
 		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
 		auto* Graph = Cast<DMaterialGraph>(GetOuter());
 		auto* Owner = Graph ? Graph->GetMaterialOrFunction() : nullptr;
-		if (!Owner) return RejectCommand("The material graph owner is no longer available.", {}, EMaterialGraphCommandStatus::StaleOwner);
+		if (!Owner) return RejectCommand("The material graph owner is no longer available.");
 		auto* Mask = Cast<DMaterialExpressionComponentMask>(GetMaterialExpression());
 		if (!Mask) return RejectCommand("Select a Component Mask node.");
 		if (Channels == Mask->GetChannels()) return {.Status = EMaterialGraphCommandStatus::NoChange};

@@ -163,8 +163,7 @@ namespace Durin::MaterialEditor
 				Port.Name = std::format("Input{}", Suffix);
 			Port.Default.Kind = EMaterialFunctionDefaultKind::Numeric;
 			const auto Result = Session.Graph->AddPort(false, Port, {}, 0, static_cast<int32>(Signature.Inputs.size()) * 120);
-			if (!Result) ErrorMessage = FormatMaterialGraphCommandResult(Result);
-			else Session.Canvas->SelectAndFrame((*Result)->GetView().Node.Id);
+			if (Result) Session.Canvas->SelectAndFrame(Result->GetView().Node.Id);
 		}
 		if (Signature.Inputs.empty()) ImGui::TextDisabled("No function inputs.");
 		for (const auto& Port : Signature.Inputs)
@@ -192,7 +191,7 @@ namespace Durin::MaterialEditor
 		if (!Call || !Call->Function.IsValid()) return;
 		if (ImGui::Button("Open Function")) OpenReferencedMaterialAsset(*this, Call->Function->GetObjectPath(),
 			Call->Function->GetClass()->GetQualifiedName().ToString());
-		DrawMaterialFunctionCallInputs(*Session.Graph, *Id, ErrorMessage);
+		DrawMaterialFunctionCallInputs(*Session.Graph, *Id);
 	}
 
 	auto FMaterialEditor::DrawMaterialFunctionView(std::string_view Resource, FMaterialFunctionEditingSession& Session) -> void

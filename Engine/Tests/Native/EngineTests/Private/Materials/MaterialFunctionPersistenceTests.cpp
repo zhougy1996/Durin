@@ -124,7 +124,7 @@ TEST(FMaterialFunctionPersistenceTests, WorkspaceSavesAndReloadsFunctionsAcrossO
 	EXPECT_EQ(GetFunctionCalls(*Second)[0]->Function.Get(), Reloaded);
 	EXPECT_FALSE(PreviewInvalidation.ConsumeRefreshRequest());
 	const auto Pasted = SecondEditorGraph->Paste(*Clipboard, 300, 300, false);
-	EXPECT_TRUE(Pasted) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Pasted);
+	EXPECT_FALSE(Pasted.empty());
 	EXPECT_EQ(GetFunctionCalls(*Second).back()->Function.Get(), Reloaded);
 	EXPECT_FALSE(Workspace->IsAssetDirty(*First));
 	TestHost.Shutdown(); Workspace.reset();
@@ -350,7 +350,7 @@ TEST_F(FMaterialFunctionDocumentTests, OpeningWorkingCopyPreservesMissingNestedC
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Source));
 	const auto Node = Graph->InsertFunctionCall(*Callee, 100, 200, false);
 	ASSERT_TRUE(Node);
-	auto* OriginalCall = Cast<DMaterialExpressionFunctionCall>((*Node)->GetMaterialExpression());
+	auto* OriginalCall = Cast<DMaterialExpressionFunctionCall>(Node->GetMaterialExpression());
 	ASSERT_TRUE(OriginalCall);
 	ASSERT_FALSE(OriginalCall->FunctionInputs.empty());
 	OriginalCall->FunctionInputs.clear();

@@ -84,7 +84,7 @@ namespace Durin::MaterialEditor
 		MATERIALEDITOR_API auto SetAttributeOutputEnabled(FGuid AttributeId, bool Enabled,
 			bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 		MATERIALEDITOR_API auto ExtractInputDefault(const FMaterialGraphPin* Pin,
-			bool bShouldTransact = true) -> TMaterialGraphResult<DMaterialGraphNode*>;
+			bool bShouldTransact = true) -> DMaterialGraphNode*;
 		MATERIALEDITOR_API auto InlineInputNode(const FMaterialGraphPin* Pin,
 			bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 		MATERIALEDITOR_API auto SetPinUseConstant(const FMaterialGraphPin* Pin, bool Enabled,
@@ -157,30 +157,30 @@ namespace Durin::MaterialEditor
 		MATERIALEDITOR_API auto Layout(std::span<const FGuid> NodeIds = {},
 			bool bShouldTransact = true, std::string* OutError = nullptr) const -> bool;
 		MATERIALEDITOR_API auto CopySelection(std::span<const FGuid> NodeIds) const
-			-> TMaterialGraphResult<FMaterialGraphClipboardPayload>;
+			-> std::optional<FMaterialGraphClipboardPayload>;
 		MATERIALEDITOR_API auto Paste(const FMaterialGraphClipboardPayload& Payload,
-			int32 X, int32 Y, bool bShouldTransact = true) -> TMaterialGraphResult<std::vector<DMaterialGraphNode*>>;
+			int32 X, int32 Y, bool bShouldTransact = true) -> std::vector<FGuid>;
 		MATERIALEDITOR_API auto DuplicateNodes(std::span<const FGuid> NodeIds,
-			int32 OffsetX = 40, int32 OffsetY = 40, bool bShouldTransact = true) -> TMaterialGraphResult<std::vector<DMaterialGraphNode*>>;
+			int32 OffsetX = 40, int32 OffsetY = 40, bool bShouldTransact = true) -> std::vector<FGuid>;
 		MATERIALEDITOR_API auto CutSelection(std::span<const FGuid> NodeIds,
-			FMaterialGraphClipboardPayload& OutPayload, bool bShouldTransact = true) -> FMaterialGraphCommandResult;
+			bool bShouldTransact = true) -> std::optional<FMaterialGraphClipboardPayload>;
 		MATERIALEDITOR_API auto PromoteInputToParameter(const FMaterialGraphPin* Pin,
-			bool bShouldTransact = true) -> TMaterialGraphResult<std::vector<DMaterialGraphNode*>>;
+			bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 		MATERIALEDITOR_API auto AddPort(bool bOutput, FMaterialFunctionPort Port,
 			FMaterialProgramLink Source = {}, int32 X = 0, int32 Y = 0,
-			bool bShouldTransact = true) -> TMaterialGraphResult<DMaterialGraphNode*>;
+			bool bShouldTransact = true) -> DMaterialGraphNode*;
 		MATERIALEDITOR_API auto RemovePort(bool bOutput, const FGuid& PortId,
 			bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 		// Creates a new graph member with its own GUID, even when Expression is already in the graph.
 		MATERIALEDITOR_API auto CreateExpression(const DMaterialExpression& Expression, int32 X = 0, int32 Y = 0,
-			bool bShouldTransact = true) -> TMaterialGraphResult<DMaterialGraphNode*>;
+			bool bShouldTransact = true) -> DMaterialGraphNode*;
 		MATERIALEDITOR_API auto ReplaceExpression(const DMaterialExpression& Expression,
 			bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 		MATERIALEDITOR_API auto InsertFunctionCall(DMaterialFunctionInterface& Function,
-			int32 X, int32 Y, bool bShouldTransact = true) -> TMaterialGraphResult<DMaterialGraphNode*>;
+			int32 X, int32 Y, bool bShouldTransact = true) -> DMaterialGraphNode*;
 		MATERIALEDITOR_API auto InsertFunctionCall(DMaterialFunctionInterface& Function,
 			int32 X, int32 Y, std::span<const FMaterialFunctionInputBinding> Inputs,
-			bool bShouldTransact = true) -> TMaterialGraphResult<DMaterialGraphNode*>;
+			bool bShouldTransact = true) -> DMaterialGraphNode*;
 		MATERIALEDITOR_API auto RemoveNodes(std::span<const FGuid> NodeIds,
 			bool bShouldTransact = true) -> FMaterialGraphCommandResult;
 		MATERIALEDITOR_API auto AddExpression(DMaterialExpression& Expression) -> DMaterialGraphNode*;
@@ -190,10 +190,9 @@ namespace Durin::MaterialEditor
 	private:
 		friend class DMaterialGraphNode;
 		friend struct FMaterialGraphCreationAction;
-		auto GetCreatedNode(const FGuid& Id) -> TMaterialGraphResult<DMaterialGraphNode*>;
-		auto GetCreatedNodes(std::span<const FGuid> Ids) -> TMaterialGraphResult<std::vector<DMaterialGraphNode*>>;
+		auto GetCreatedNode(const FGuid& Id) -> DMaterialGraphNode*;
 		auto CreateCatalogNode(DClass* ExpressionClass, int32 X, int32 Y,
-			const FMaterialGraphPin* Source, bool bShouldTransact, std::vector<DMaterialGraphNode*>* AuxiliaryNodes) -> TMaterialGraphResult<DMaterialGraphNode*>;
+			const FMaterialGraphPin* Source, bool bShouldTransact, std::vector<DMaterialGraphNode*>* AuxiliaryNodes) -> DMaterialGraphNode*;
 		auto CalculateLayoutPositions(std::span<const FGuid> NodeIds, const FMaterialGraphPresentation& Presentation,
 			std::vector<FMaterialGraphNodePosition>& Positions, std::string* OutError) const -> bool;
 		auto CommitPositions(std::span<const FMaterialGraphNodePosition> Positions,

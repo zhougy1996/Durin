@@ -5,7 +5,6 @@
 #include "Materials/MaterialExpressionDescription.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "Graph/MaterialGraphValueTypes.h"
-#include "Transactions/Transaction.h"
 #include "Graph/MaterialGraphCreationShortcuts.h"
 #include "Asset/Asset.h"
 #include "Asset/Load.h"
@@ -96,9 +95,7 @@ namespace Durin::MaterialEditor
 		bCreationMenuResultsDirty = true;
 	}
 
-	auto FMaterialGraphCanvas::DrawCreationMenu(
-		DObject& Owner,
-		DTransactor& Transactions) -> void
+	auto FMaterialGraphCanvas::DrawCreationMenu(DObject& Owner) -> void
 	{
 		auto* CreationMenu = std::get_if<FNodeCreationMenuInteraction>(&Interaction);
 		if (CreationMenu && CreationMenu->bOpenRequested)
@@ -268,7 +265,7 @@ namespace Durin::MaterialEditor
 			if (HasClipboard() && ImGui::Button("Paste"))
 			{
 				const ImVec2 Position = CreationMenu->GraphPosition;
-				PasteNodes(Owner, Transactions, Position);
+				PasteNodes(Position);
 				ResetInteraction();
 				ImGui::CloseCurrentPopup();
 				ImGui::EndPopup();
@@ -290,10 +287,10 @@ namespace Durin::MaterialEditor
 			const auto& Action = CachedCreationActions[Results[static_cast<size_t>(CreationMenu->Selection)]];
 			const auto Created = Action.PerformAction(*EditorGraph, static_cast<int32>(std::round(CreationMenu->GraphPosition.x)),
 				static_cast<int32>(std::round(CreationMenu->GraphPosition.y)), Source);
-			if (CheckCommand(Created))
+			if (Created)
 			{
 				SelectedSurfaceOutput.reset();
-				SelectedNodes = {(*Created)->GetView().Node.Id};
+				SelectedNodes = {Created->GetView().Node.Id};
 				RememberCreation(Action);
 				ResetInteraction();
 				ImGui::CloseCurrentPopup();

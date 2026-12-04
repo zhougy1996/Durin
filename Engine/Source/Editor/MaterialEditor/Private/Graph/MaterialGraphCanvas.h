@@ -93,12 +93,7 @@ namespace Durin::MaterialEditor
 			EMaterialProgramValueType Type, const FMaterialProgramLiteral& Value) -> void;
 		friend struct FMaterialGraphCanvasTestAccess;
 		auto ReportError(std::string Message) const -> void;
-		auto BreakPinLinks(const FMaterialGraphPin* Pin) -> bool;
 		auto CheckCommand(const FMaterialGraphCommandResult& Result) const -> bool;
-		template<class T> auto CheckCommand(const TMaterialGraphResult<T>& Result) const -> bool
-		{
-			return Result.has_value() || CheckCommand(Result.error());
-		}
 		TStrongObjectPtr<DMaterialGraph> EditorGraph;
 		const FMaterialGraphEditorServices Services;
 		struct FVisualNode
@@ -218,20 +213,17 @@ namespace Durin::MaterialEditor
 			DTransactor& Transactions,
 			const ImVec2& CanvasMinimum, const ImVec2& CanvasSize,
 			const ImVec2& Mouse, bool bInputAvailable) -> void;
-		auto CopyNodes(DObject& Owner, std::span<const FGuid> NodeIds) -> void;
-		auto CutNodes(DObject& Owner, DTransactor& Transactions,
-			std::span<const FGuid> NodeIds) -> void;
-		auto DuplicateNodes(DObject& Owner,
-			DTransactor& Transactions, std::span<const FGuid> NodeIds) -> void;
-		auto PasteNodes(DObject& Owner, DTransactor& Transactions,
-			const ImVec2& GraphPosition) -> void;
+		auto CopyNodes(std::span<const FGuid> NodeIds) -> void;
+		auto CutNodes(std::span<const FGuid> NodeIds) -> void;
+		auto DuplicateNodes(std::span<const FGuid> NodeIds) -> void;
+		auto PasteNodes(const ImVec2& GraphPosition) -> void;
 		auto RemoveNodes(DObject& Owner, DTransactor& Transactions,
 			std::span<const FGuid> NodeIds) -> void;
 		auto DrawContextMenu(DObject& Owner,
 			DTransactor& Transactions) -> void;
 		auto RememberCreation(const FMaterialGraphCreationAction& Node) -> void;
 		auto HasClipboard() const -> bool;
-		auto DrawCreationMenu(DObject& Owner, DTransactor& Transactions) -> void;
+		auto DrawCreationMenu(DObject& Owner) -> void;
 		auto ResetInteraction() -> void;
 		auto ToggleNodePins(const FGuid& NodeId) -> void;
 		auto ValidateInteraction() -> void;

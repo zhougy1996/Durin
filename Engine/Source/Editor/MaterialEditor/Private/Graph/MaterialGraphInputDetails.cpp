@@ -871,14 +871,18 @@ namespace Durin::MaterialEditor
 				{
 					const bool bCanInline = !bVectorNodes || Upstream->GetOwningNode()->GetView().Outputs[Upstream->DisplayIndex].Type == EMaterialProgramValueType::Float;
 					if (ImGui::MenuItem("Inline constant", nullptr, false, bCanInline && !bRootNormal && !bRootAttributes)) Submit(SelectedNode->InlineInputNode(InputPin));
-					if (!Changed && ImGui::MenuItem("Disconnect")) Changed = BreakPinLinks(InputPin);
+					if (!Changed && ImGui::MenuItem("Disconnect"))
+					{
+						EditorGraph->GetSchema().BreakPinLinks(InputPin);
+						Changed = true;
+					}
 				}
 				else if (!Changed)
 				{
-					if (ImGui::MenuItem("Extract constant", nullptr, false, Pin.InlineDefault.Kind == EMaterialInputDefaultKind::Literal)) Changed = CheckCommand(SelectedNode->ExtractInputDefault(InputPin));
+					if (ImGui::MenuItem("Extract constant", nullptr, false, Pin.InlineDefault.Kind == EMaterialInputDefaultKind::Literal)) Changed = SelectedNode->ExtractInputDefault(InputPin) != nullptr;
 					if (!Changed && Material && ImGui::MenuItem("Promote to parameter", nullptr, false, !bInheritedDynamic && !bInheritedContext
 						&& (!Pin.MaterialProperty || MaterialEditing::CanPromoteSurfaceOutput(*Material, *Pin.MaterialProperty))))
-						Changed = CheckCommand(EditorGraph->PromoteInputToParameter(InputPin));
+						Submit(EditorGraph->PromoteInputToParameter(InputPin));
 				}
 				if (!Changed && Pin.bSupportsConstant && ImGui::MenuItem(Pin.bUseConstant ? "Use definition default" : "Use retained constant"))
 					Submit(SelectedNode->SetPinUseConstant(InputPin, !Pin.bUseConstant));

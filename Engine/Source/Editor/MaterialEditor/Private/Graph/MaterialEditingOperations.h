@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "MaterialGraphOperations.h"
 
-namespace Durin { struct FMaterialConfiguration; }
+namespace Durin { class DMaterialExpressionParameter; struct FMaterialConfiguration; }
 
 namespace Durin::MaterialEditor::MaterialEditing
 {
@@ -13,7 +13,7 @@ namespace Durin::MaterialEditor::MaterialEditing
 
 	// Creates a node; an existing name reuses its compatible parameter definition.
 	MATERIALEDITOR_API auto CreateParameter(DMaterial& Material, FMaterialParameterDefinition Definition,
-		bool bShouldTransact = true) -> TMaterialGraphResult<DMaterialExpression*>;
+		bool bShouldTransact = true) -> DMaterialExpressionParameter*;
 	// Renames all references while preserving the parameter ID and instance overrides.
 	MATERIALEDITOR_API auto RenameParameter(DMaterial& Material, const FGuid& ParameterId, FName Name,
 		bool bShouldTransact = true) -> FMaterialGraphCommandResult;
@@ -33,5 +33,5 @@ namespace Durin::MaterialEditor::MaterialEditing
 	MATERIALEDITOR_API auto SurfaceTextureOutput(const DMaterial& Material, EMaterialProperty Property) -> std::optional<EMaterialSampleOutput>;
 	MATERIALEDITOR_API auto AddTextureToSurfaceOutput(DMaterial& Material, const FMaterialGraphSurfaceNodeRequest& Request,
 		bool bShouldTransact = true)
-		-> TMaterialGraphResult<DMaterialExpression*>;
+		-> FMaterialGraphCommandResult;
 }

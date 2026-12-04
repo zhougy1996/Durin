@@ -142,19 +142,19 @@ namespace Durin::MaterialEditor
 	}
 
 	auto MaterialEditing::CreateParameter(DMaterial& Material, FMaterialParameterDefinition Definition, bool bShouldTransact)
-		-> TMaterialGraphResult<DMaterialExpression*>
+		-> DMaterialExpressionParameter*
 	{
-		if (!CanApplyEditorEdit()) return std::unexpected(RejectCommand("Editor edits are unavailable."));
+		if (!CanApplyEditorEdit()) return nullptr;
 		if (!Definition.Id.IsValid()) Definition.Id = FGuid::NewGuid();
 		auto Candidate = Material.GetExpressionCollection();
 		auto Created = MakeParameterExpression(Definition);
-		if (!Created) return std::unexpected(RejectCommand(std::move(Created.Message)));
+		if (!Created) return nullptr;
 		auto Parameter = std::move(Created.Expression);
-		if (const auto Error = ResolveParameterExpression(Material, Candidate.Expressions, *Parameter); !Error) return std::unexpected(Error);
+		if (!ResolveParameterExpression(Material, Candidate.Expressions, *Parameter)) return nullptr;
 		SetNodeLayout(*Parameter, 0, 0);
 		Candidate.Expressions.emplace_back(Parameter.Get());
 		auto Result = CommitGraphEdit(Material, bShouldTransact, "Create Parameter", Candidate);
-		if (!Result) return std::unexpected(std::move(Result));
+		if (!Result) return nullptr;
 		return Parameter.Get();
 	}
 
@@ -245,12 +245,12 @@ namespace Durin::MaterialEditor
 	}
 
 	auto MaterialEditing::AddTextureToSurfaceOutput(DMaterial& Material, const FMaterialGraphSurfaceNodeRequest& Request, bool bShouldTransact)
-		-> TMaterialGraphResult<DMaterialExpression*>
+		-> FMaterialGraphCommandResult
 	{
-		if (!CanApplyEditorEdit()) return std::unexpected(RejectCommand("Editor edits are unavailable."));
+		if (!CanApplyEditorEdit()) return RejectCommand("Editor edits are unavailable.");
 		auto Candidate = Material.GetExpressionCollection();
 		const auto Channel = SurfaceTextureOutput(Material, Request.Output);
-		if (!Channel) return std::unexpected(RejectCommand("This root input cannot use a compact texture sample."));
+		if (!Channel) return RejectCommand("This root input cannot use a compact texture sample.");
 		auto Root = Material.CaptureRootInputs();
 		auto* Link = Root.GetExpressionInputForProperty(Request.Output);
 		TStrongObjectPtr<DMaterialExpressionTextureSampleParameter2D> Texture(NewObject<DMaterialExpressionTextureSampleParameter2D>());
@@ -267,8 +267,6 @@ namespace Durin::MaterialEditor
 		*Link = {Texture.Get(), static_cast<int32>(*Channel)};
 		SetNodeLayout(*Texture, Request.X, Request.Y, Texture->Metadata.DisplayName);
 		Candidate.Expressions.emplace_back(Texture.Get());
-		auto Result = CommitGraphEdit(Material, bShouldTransact, "Add Material Surface Texture", Candidate, &Root);
-		if (!Result) return std::unexpected(std::move(Result));
-		return Texture.Get();
+		return CommitGraphEdit(Material, bShouldTransact, "Add Material Surface Texture", Candidate, &Root);
 	}
 }

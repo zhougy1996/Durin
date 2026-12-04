@@ -54,7 +54,7 @@ namespace Durin::Testing
 
 	template<class A, class B>
 	auto TryCreateConnection(MaterialEditor::DMaterialGraph& Graph, const A& First, const B& Second, bool Replace = false,
-		bool Mode = true) -> MaterialEditor::FMaterialGraphCommandResult
+		bool Mode = true) -> bool
 	{
 		return Graph.GetSchema().TryCreateConnection(ResolvePin(Graph, First), ResolvePin(Graph, Second), Replace, Mode);
 	}

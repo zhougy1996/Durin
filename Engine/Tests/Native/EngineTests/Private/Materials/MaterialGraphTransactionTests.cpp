@@ -125,7 +125,7 @@ TEST(FMaterialGraphOperationsTests, CommandsAreAtomicAndTransactionsRestoreSeman
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 
 	const auto Created = Testing::CreateGraphConstant(*DMaterialGraph::Create(*Material), 0.25f, 120, -80, true);
-	ASSERT_TRUE(Created) << FormatMaterialGraphCommandResult(Created);
+	ASSERT_TRUE(Created);
 
 	const FGuid CreatedId = Created.value();
 	EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(),
@@ -210,7 +210,7 @@ TEST(FMaterialGraphOperationsTests, MoveAndDefaultHistoryDoNotGrowWithUnrelatedN
 		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 		Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 		auto Add = Testing::MakeGraphExpression<DMaterialExpressionAdd>();
-		const auto Created = DMaterialGraph::Create(*Material)->CreateExpression(*Add.Get(), 10, 20, false).transform(Testing::GraphNodeId);
+		const auto Created = Testing::CreatedNodeId(DMaterialGraph::Create(*Material)->CreateExpression(*Add.Get(), 10, 20, false));
 		ASSERT_TRUE(Created);
 		const auto NodeId = Created.value();
 		std::vector<DMaterialExpression*> Nodes;
@@ -387,7 +387,7 @@ TEST(FMaterialGraphOperationsTests, GraphSubscriptionsTrackReplacementDependenci
 	TStrongObjectPtr<DMaterialFunction> First(NewObject<DMaterialFunction>());
 	TStrongObjectPtr<DMaterialFunction> Second(NewObject<DMaterialFunction>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	const auto Call = DMaterialGraph::Create(*Material.Get())->InsertFunctionCall(*First.Get(), 0, 0, false).transform(Testing::GraphNodeId);
+	const auto Call = Testing::CreatedNodeId(DMaterialGraph::Create(*Material.Get())->InsertFunctionCall(*First.Get(), 0, 0, false));
 	ASSERT_TRUE(Call);
 	TStrongObjectPtr<DMaterialGraph> Graph(DMaterialGraph::Create(*Material));
 	// Emulate the external-reference rewrite performed by committed package replacement.
@@ -638,7 +638,7 @@ TEST(FMaterialGraphOperationsTests, StructuralReplayPreservesEachInstancesNameAn
 			Draft->Value = .25f;
 			const auto Created = Graph->CreateExpression(*Draft, 0, 0, !bUndo);
 			ASSERT_TRUE(Created);
-			auto* Original = (*Created)->GetMaterialExpression();
+			auto* Original = Created->GetMaterialExpression();
 			const FGuid OriginalId = Original->Id;
 			ASSERT_NE(OriginalId, Draft->Id);
 			const FName OriginalName = Original->GetFName();
@@ -655,7 +655,7 @@ TEST(FMaterialGraphOperationsTests, StructuralReplayPreservesEachInstancesNameAn
 			const auto Recreated = Graph->CreateExpression(*Draft, 10, 15, false);
 			ASSERT_TRUE(Recreated);
 			TStrongObjectPtr<DMaterialExpressionScalarConstant> Replacement(
-				Cast<DMaterialExpressionScalarConstant>((*Recreated)->GetMaterialExpression()));
+				Cast<DMaterialExpressionScalarConstant>(Recreated->GetMaterialExpression()));
 			ASSERT_TRUE(Replacement);
 			ASSERT_NE(Original, Replacement.Get());
 			const FGuid ReplacementId = Replacement->Id;
@@ -820,10 +820,7 @@ TEST(FMaterialGraphOperationsTests, CanceledParameterGestureExitsBeforeReplaceme
 	Definition.Name = "GestureValue";
 	Definition.Type = EMaterialParameterType::Scalar;
 	Definition.Value = FMaterialParameterValue::MakeScalar(.25f);
-	const auto Created = MaterialEditing::CreateParameter(*Material, Definition, false).transform(Testing::ExpressionNodeId);
-	ASSERT_TRUE(Created);
-
-	const auto* CreatedParameter = FindExpression<DMaterialExpressionParameter>(*Material, Created.value());
+	const auto* CreatedParameter = MaterialEditing::CreateParameter(*Material, Definition, false);
 	ASSERT_NE(CreatedParameter, nullptr);
 	const auto ParameterId = CreatedParameter->Metadata.Id;
 	Tests::FTestEditorTransactorOwner Transactions;

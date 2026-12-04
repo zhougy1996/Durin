@@ -26,10 +26,9 @@ namespace Durin::MaterialEditor::GraphEditInternals
 	// MaterialEditor is the presentation boundary for command failures. Recovery
 	// depends on status, never on message text or an implementation-specific cause.
 	inline auto RejectCommand(std::string Message,
-		std::vector<FMaterialProgramDiagnostic> Diagnostics = {},
-		EMaterialGraphCommandStatus Status = EMaterialGraphCommandStatus::Rejected) -> FMaterialGraphCommandResult
+		std::vector<FMaterialProgramDiagnostic> Diagnostics = {}) -> FMaterialGraphCommandResult
 	{
-		return {.Status = Status, .Diagnostics = std::move(Diagnostics), .Message = std::move(Message)};
+		return {.Status = EMaterialGraphCommandStatus::Rejected, .Diagnostics = std::move(Diagnostics), .Message = std::move(Message)};
 	}
 
 	inline auto FailWithError(std::string* OutError, std::string_view Message) -> bool

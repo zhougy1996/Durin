@@ -177,10 +177,10 @@ TEST(FMaterialGraphOperationsTests, SamplingClipboardRemapsSharedExplicitCoordin
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Material));
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const auto Created = Testing::CreateGraphCatalogNode(*AuthoringGraph, DMaterialExpressionTextureSampleParameter2D::StaticClass(), {}, 400, 0, true);
-	ASSERT_TRUE(Created) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Created);
+	ASSERT_TRUE(Created);
 	const auto Id = Created.value()[0];
 	const auto CreatedUV = Testing::CreateGraphCatalogNode(*AuthoringGraph, DMaterialExpressionTextureCoordinates::StaticClass(), {}, 0, 0, true);
-	ASSERT_TRUE(CreatedUV) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(CreatedUV);
+	ASSERT_TRUE(CreatedUV);
 	const auto CoordinatesId = CreatedUV.value()[0];
 	ASSERT_TRUE(Testing::WriteInputDefault(Material, Testing::ExpressionInput(CoordinatesId, 0, {}), {.Kind = EMaterialInputDefaultKind::Literal,
 		.Type = EMaterialProgramValueType::Float, .Literal = {1}}));
@@ -195,7 +195,7 @@ TEST(FMaterialGraphOperationsTests, SamplingClipboardRemapsSharedExplicitCoordin
 	EXPECT_EQ(Payload->Nodes.size(), 2u);
 	TStrongObjectPtr<DMaterialGraph> TargetEditorGraph(DMaterialGraph::Create(*Target));
 	const auto Pasted = TargetEditorGraph->Paste(*Payload, 0, 0, false);
-	ASSERT_TRUE(Pasted) << ::Durin::MaterialEditor::FormatMaterialGraphCommandResult(Pasted);
+	ASSERT_FALSE(Pasted.empty());
 	ASSERT_EQ(Target->GetParameterDefinitions().size(), 1u);
 	EXPECT_NE(Target->GetParameterDefinitions().front().Id, Material->GetParameterDefinitions().front().Id);
 	for (const auto& Node : Target->GetExpressionCollection().Expressions)
@@ -207,7 +207,7 @@ TEST(FMaterialGraphOperationsTests, SamplingClipboardRemapsSharedExplicitCoordin
 	}
 	auto* Function = NewObject<DMaterialFunction>();
 	TStrongObjectPtr<DMaterialGraph> FunctionEditorGraph(DMaterialGraph::Create(*Function));
-	EXPECT_FALSE(FunctionEditorGraph->Paste(*Payload, 0, 0, false));
+	EXPECT_TRUE(FunctionEditorGraph->Paste(*Payload, 0, 0, false).empty());
 	MarkAsGarbage(Function);
 	MarkAsGarbage(Target);
 	MarkAsGarbage(Material);
@@ -392,10 +392,7 @@ TEST(FMaterialGraphOperationsTests,
 
 	auto Payload = MaterialEditorGraph->CopySelection(AllNodes);
 	ASSERT_TRUE(Payload);
-	const auto Empty = MaterialEditorGraph->CopySelection({});
-	ASSERT_FALSE(Empty);
-	EXPECT_EQ(Empty.error().Status, EMaterialGraphCommandStatus::Rejected);
-	EXPECT_TRUE(Empty.error().Message.starts_with("The material graph copy selection is empty or exceeds the node bound."));
+	EXPECT_FALSE(MaterialEditorGraph->CopySelection({}));
 	ASSERT_EQ(Payload->Nodes.size(), AllNodes.size());
 	EXPECT_TRUE(std::ranges::any_of(Payload->Nodes,
 		[](const FMaterialGraphClipboardNode& Node) {
@@ -415,16 +412,14 @@ TEST(FMaterialGraphOperationsTests,
 	auto InvalidPosition = *Payload;
 	InvalidPosition.Nodes.front().RelativeX = -1;
 	const auto RejectedPosition = MaterialEditorGraph->Paste(InvalidPosition, 0, 0);
-	ASSERT_FALSE(RejectedPosition);
-	EXPECT_TRUE(RejectedPosition.error().Message.starts_with("The material graph clipboard contains an invalid relative position."));
+	ASSERT_TRUE(RejectedPosition.empty());
 	EXPECT_EQ(CaptureExpressions(*Material), BeforeProgram);
 	EXPECT_EQ(Material->GetMaterialGraphPresentation(), BeforePresentation);
 	EXPECT_FALSE(Transactions->CanUndo());
-	const auto Pasted = MaterialEditorGraph->Paste(*Payload, 1200, 400).transform(Testing::NodeIds);
-	ASSERT_TRUE(Pasted) << FormatMaterialGraphCommandResult(Pasted);
-	ASSERT_EQ(Pasted->size(), Payload->Nodes.size());
+	const auto Pasted = MaterialEditorGraph->Paste(*Payload, 1200, 400);
+	ASSERT_EQ(Pasted.size(), Payload->Nodes.size());
 	std::unordered_set<FGuid> OriginalIds(AllNodes.begin(), AllNodes.end());
-	for (const FGuid& Id : Pasted.value())
+	for (const FGuid& Id : Pasted)
 		EXPECT_FALSE(OriginalIds.contains(Id));
 	const FMaterialProgramPreparationResult AfterIdentity = PrepareAuthoredMaterialProgram(*Material);
 	ASSERT_TRUE(AfterIdentity);
@@ -443,9 +438,7 @@ TEST(FMaterialGraphOperationsTests,
 	ASSERT_EQ(Transactions->End(), 1);
 	EXPECT_EQ(Transactions->GetQueueLength(), QueueLength + 1);
 	ASSERT_TRUE(Transactions->Undo());
-	ASSERT_FALSE(Rejected);
-	EXPECT_EQ(Rejected.error().GetStatus(), EMaterialGraphCommandStatus::Rejected);
-	EXPECT_TRUE(Rejected.error().Message.starts_with("Pasting would exceed the material graph node bounds."));
+	ASSERT_TRUE(Rejected.empty());
 	EXPECT_EQ(CaptureExpressions(*Material), BeforeRejected);
 
 	const auto* Dependent = FindExpression<DMaterialExpressionSaturate>(*Material, Saturate->Id);
@@ -459,10 +452,9 @@ TEST(FMaterialGraphOperationsTests,
 	const auto* CopiedExpression = Cast<DMaterialExpressionSaturate>(Partial->Nodes.front().Expression.Get());
 	ASSERT_NE(CopiedExpression, nullptr);
 	EXPECT_EQ(CopiedExpression->Input, ExternalInput);
-	const auto PartialPaste = MaterialEditorGraph->Paste(*Partial, 0, 0).transform(Testing::NodeIds);
-	ASSERT_TRUE(PartialPaste) << FormatMaterialGraphCommandResult(PartialPaste);
-	ASSERT_EQ(PartialPaste->size(), 1u);
-	const auto* PastedDependent = FindExpression<DMaterialExpressionSaturate>(*Material, PartialPaste->front());
+	const auto PartialPaste = MaterialEditorGraph->Paste(*Partial, 0, 0);
+	ASSERT_EQ(PartialPaste.size(), 1u);
+	const auto* PastedDependent = FindExpression<DMaterialExpressionSaturate>(*Material, PartialPaste.front());
 	ASSERT_NE(PastedDependent, nullptr);
 	EXPECT_EQ(PastedDependent->Input, ExternalInput);
 	ASSERT_TRUE(Transactions->Undo());
@@ -471,15 +463,13 @@ TEST(FMaterialGraphOperationsTests,
 	const auto StandaloneCreated = Testing::CreateGraphConstant(*DMaterialGraph::Create(*Material), 0.75f, 80, 120, true);
 	ASSERT_TRUE(StandaloneCreated);
 	const FGuid StandaloneId = StandaloneCreated.value();
-	const auto Duplicated = MaterialEditorGraph->DuplicateNodes(std::span(&StandaloneId, 1), 40, 40).transform(Testing::NodeIds);
-	ASSERT_TRUE(Duplicated) << FormatMaterialGraphCommandResult(Duplicated);
-	ASSERT_EQ(Duplicated->size(), 1u);
-	EXPECT_NE(Duplicated->front(), StandaloneId);
-	FMaterialGraphClipboardPayload CutPayload;
-	const FMaterialGraphCommandResult Cut = MaterialEditorGraph->CutSelection(std::span(&StandaloneId, 1), CutPayload);
-	ASSERT_TRUE(Cut) << FormatMaterialGraphCommandResult(Cut);
-	ASSERT_EQ(CutPayload.Nodes.size(), 1u);
-	EXPECT_EQ(CutPayload.Nodes.front().Expression->Id, StandaloneId);
+	const auto Duplicated = MaterialEditorGraph->DuplicateNodes(std::span(&StandaloneId, 1), 40, 40);
+	ASSERT_EQ(Duplicated.size(), 1u);
+	EXPECT_NE(Duplicated.front(), StandaloneId);
+	const auto CutPayload = MaterialEditorGraph->CutSelection(std::span(&StandaloneId, 1));
+	ASSERT_TRUE(CutPayload);
+	ASSERT_EQ(CutPayload->Nodes.size(), 1u);
+	EXPECT_EQ(CutPayload->Nodes.front().Expression->Id, StandaloneId);
 	EXPECT_EQ(FindViewNode(Testing::CaptureGraphView(*MaterialEditorGraph), StandaloneId),
 		nullptr);
 	ASSERT_TRUE(Transactions->Undo());
@@ -504,12 +494,12 @@ TEST(FMaterialGraphOperationsTests, CrossGraphPasteUsesExpressionObjectsAndRepla
 	{
 		auto* To = From == MaterialGraph.Get() ? FunctionGraph.Get() : MaterialGraph.Get();
 		auto Attributes = Testing::MakeGraphExpression<DMaterialExpressionGetMaterialAttributes>();
-		const auto Added = From->CreateExpression(*Attributes, 0, 0, false).transform(Testing::GraphNodeId);
+		const auto Added = Testing::CreatedNodeId(From->CreateExpression(*Attributes, 0, 0, false));
 		ASSERT_TRUE(Added);
 		auto* Original = From->FindNode(Added.value())->GetMaterialExpression();
 		auto Saturate = Testing::MakeGraphExpression<DMaterialExpressionSaturate>();
 		Saturate->Input.Connect(Slot, Original);
-		const auto Consumer = From->CreateExpression(*Saturate, 300, 0, false).transform(Testing::GraphNodeId);
+		const auto Consumer = Testing::CreatedNodeId(From->CreateExpression(*Saturate, 300, 0, false));
 		ASSERT_TRUE(Consumer);
 
 		const std::array Selection{Original->Id, Consumer.value()};
@@ -528,17 +518,16 @@ TEST(FMaterialGraphOperationsTests, CrossGraphPasteUsesExpressionObjectsAndRepla
 		const auto Before = To->GetNodes().size();
 		// The source asset and its snapshot have the same node GUID but are different endpoints.
 		Link.Expression = Original;
-		EXPECT_FALSE(To->Paste(*Payload, 600, 0));
+		EXPECT_TRUE(To->Paste(*Payload, 600, 0).empty());
 		EXPECT_EQ(To->GetNodes().size(), Before);
 		EXPECT_FALSE(Transactions->Undo());
 		Link.Expression = Snapshot;
 		ASSERT_TRUE(From->RemoveNodes(Selection, false));
-		const auto Pasted = To->Paste(*Payload, 600, 0).transform(Testing::NodeIds);
-		ASSERT_TRUE(Pasted) << FormatMaterialGraphCommandResult(Pasted);
-		ASSERT_EQ(Pasted->size(), 2u);
+		const auto Pasted = To->Paste(*Payload, 600, 0);
+		ASSERT_EQ(Pasted.size(), 2u);
 		const auto Check = [&] {
-			const auto* SourceNode = To->FindNode(Pasted.value()[Upstream]);
-			const auto* TargetNode = To->FindNode(Pasted.value()[Downstream]);
+			const auto* SourceNode = To->FindNode(Pasted[Upstream]);
+			const auto* TargetNode = To->FindNode(Pasted[Downstream]);
 			ASSERT_TRUE(SourceNode && TargetNode);
 			const auto* Target = Cast<DMaterialExpressionSaturate>(TargetNode->GetMaterialExpression());
 			ASSERT_TRUE(Target);
@@ -572,7 +561,7 @@ TEST(FMaterialGraphOperationsTests, FunctionClipboardRetainsDependenciesAndRemap
 	Target->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 
 	TStrongObjectPtr<DMaterialGraph> SourceDocumentAuthoringGraph(DMaterialGraph::Create(*Source));
-	const auto Call = SourceDocumentAuthoringGraph->InsertFunctionCall(*Function, 0, 0, false).transform(Testing::GraphNodeId);
+	const auto Call = Testing::CreatedNodeId(SourceDocumentAuthoringGraph->InsertFunctionCall(*Function, 0, 0, false));
 	ASSERT_TRUE(Call);
 	const auto OutputId = Function->GetFunctionSignature().Outputs[0].Id;
 	ASSERT_TRUE(Testing::WriteConnection(Source, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{Call.value(), 0, OutputId}, true, false).DidChange());
@@ -589,12 +578,12 @@ TEST(FMaterialGraphOperationsTests, FunctionClipboardRetainsDependenciesAndRemap
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	const auto Before = CaptureExpressions(*Target);
 	TStrongObjectPtr<DMaterialGraph> TargetEditorGraph(DMaterialGraph::Create(*Target));
-	const auto Pasted = TargetEditorGraph->Paste(*Payload, 100, 100, true).transform(Testing::NodeIds);
-	ASSERT_TRUE(Pasted) << FormatMaterialGraphCommandResult(Pasted);
-	EXPECT_NE(Pasted.value()[0], Call.value());
+	const auto Pasted = TargetEditorGraph->Paste(*Payload, 100, 100, true);
+	ASSERT_FALSE(Pasted.empty());
+	EXPECT_NE(Pasted[0], Call.value());
 	EXPECT_EQ(Target->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->GetOutputId(), OutputId);
-	EXPECT_EQ(Target->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->GetExpressionId(), Pasted.value()[0]);
-	const auto* PastedCall = FindExpression<DMaterialExpressionFunctionCall>(*Target, Pasted.value()[0]);
+	EXPECT_EQ(Target->GetExpressionInputForProperty(EMaterialProperty::MP_MaterialAttributes)->GetExpressionId(), Pasted[0]);
+	const auto* PastedCall = FindExpression<DMaterialExpressionFunctionCall>(*Target, Pasted[0]);
 	ASSERT_NE(PastedCall, nullptr); EXPECT_EQ(PastedCall->Function.Get(), WeakFunction.Get());
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(CaptureExpressions(*Target), Before);
@@ -602,7 +591,7 @@ TEST(FMaterialGraphOperationsTests, FunctionClipboardRetainsDependenciesAndRemap
 	ASSERT_TRUE(Transactions->Redo());
 	const auto FunctionBefore = CaptureExpressions(*WeakFunction.Get());
 	TStrongObjectPtr<DMaterialGraph> WeakFunctionEditorGraph(DMaterialGraph::Create(*WeakFunction.Get()));
-	EXPECT_FALSE(WeakFunctionEditorGraph->Paste(*Payload, 0, 0, false));
+	EXPECT_TRUE(WeakFunctionEditorGraph->Paste(*Payload, 0, 0, false).empty());
 	EXPECT_EQ(CaptureExpressions(*WeakFunction.Get()), FunctionBefore);
 	Transactions->Reset();
 	*Payload = {};
@@ -619,7 +608,7 @@ TEST(FMaterialGraphOperationsTests, FunctionClipboardCopiesPortsAndSurfaceBindin
 	auto* Target = NewObject<DMaterialFunction>();
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*Source));
 	FMaterialFunctionPort Value{.Name = "Amount", .Default = {.Kind = EMaterialFunctionDefaultKind::Numeric}};
-	const auto Input = AuthoringGraph->AddPort(false, Value, {}, 0, 0, false).transform(Testing::GraphNodeId);
+	const auto Input = Testing::CreatedNodeId(AuthoringGraph->AddPort(false, Value, {}, 0, 0, false));
 	ASSERT_TRUE(Input);
 	const auto OriginalInputId = Source->GetFunctionSignature().Inputs.back().Id;
 	ASSERT_TRUE(AuthoringGraph->AddPort(false, {.Name = "Follow", .Default = {.Kind = EMaterialFunctionDefaultKind::Input, .InputId = OriginalInputId}}, {}, 0, 0, false));
@@ -627,7 +616,7 @@ TEST(FMaterialGraphOperationsTests, FunctionClipboardCopiesPortsAndSurfaceBindin
 	auto SetExpression = Testing::MakeGraphExpression<DMaterialExpressionSetMaterialAttributes>();
 	SetExpression->Surface = {Source->GetExpressionCollection().Expressions.front().Get()};
 	SetExpression->Attributes = {{EMaterialProperty::MP_Metallic, {FindMaterialExpression(Source->GetExpressionCollection().Expressions, Input.value())}}};
-	const auto Set = AuthoringGraph->CreateExpression(*SetExpression.Get(), 0, 0, false).transform(Testing::GraphNodeId);
+	const auto Set = Testing::CreatedNodeId(AuthoringGraph->CreateExpression(*SetExpression.Get(), 0, 0, false));
 	ASSERT_TRUE(Set);
 	ASSERT_TRUE(AuthoringGraph->AddPort(true, {.Type = EMaterialProgramValueType::MaterialAttributes, .Name = "Modified"}, {Set.value()}, 0, 0, false));
 	std::vector<FGuid> Selection;
@@ -638,8 +627,8 @@ TEST(FMaterialGraphOperationsTests, FunctionClipboardCopiesPortsAndSurfaceBindin
 	const auto Before = CaptureExpressions(*Target);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	TStrongObjectPtr<DMaterialGraph> TargetEditorGraph(DMaterialGraph::Create(*Target));
-	const auto Pasted = TargetEditorGraph->Paste(*Payload, 400, 100, true).transform(Testing::NodeIds);
-	ASSERT_TRUE(Pasted) << FormatMaterialGraphCommandResult(Pasted);
+	const auto Pasted = TargetEditorGraph->Paste(*Payload, 400, 100, true);
+	ASSERT_FALSE(Pasted.empty());
 	const auto& Graph = CaptureExpressions(*Target);
 	EXPECT_EQ(Graph.Signature.Inputs.size(), 4u);
 	const auto Follow = std::ranges::find(Graph.Signature.Inputs, std::string("Follow"), &FMaterialFunctionPort::Name);
@@ -647,7 +636,7 @@ TEST(FMaterialGraphOperationsTests, FunctionClipboardCopiesPortsAndSurfaceBindin
 	EXPECT_NE(Follow->Default.InputId, OriginalInputId);
 	EXPECT_NE(std::ranges::find(Graph.Signature.Inputs, Follow->Default.InputId, &FMaterialFunctionPort::Id), Graph.Signature.Inputs.end());
 	EXPECT_EQ(Graph.Signature.Outputs.size(), 3u);
-	std::unordered_set<FGuid> NewIds(Pasted.value().begin(), Pasted.value().end());
+	std::unordered_set<FGuid> NewIds(Pasted.begin(), Pasted.end());
 	for (const auto& Node : Graph.Expressions)
 		if (NewIds.contains(Node->Id))
 			VisitMaterialExpressionInputs(*Node.Get(), [&](uint32, FMaterialExpressionInput& Link) {
@@ -656,8 +645,7 @@ TEST(FMaterialGraphOperationsTests, FunctionClipboardCopiesPortsAndSurfaceBindin
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(CaptureExpressions(*Target), Before);
 	ASSERT_TRUE(Transactions->Redo());
-	FMaterialGraphClipboardPayload Cut;
-	ASSERT_TRUE(TargetEditorGraph->CutSelection(Pasted.value(), Cut, true));
+	ASSERT_TRUE(TargetEditorGraph->CutSelection(Pasted));
 	EXPECT_EQ(CaptureExpressions(*Target), Before);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Target->GetFunctionSignature().Outputs.size(), 3u);
@@ -695,7 +683,7 @@ TEST(FMaterialGraphOperationsTests, ForeignClipboardOwnsLocalDeclarationsAndReje
 	const auto BeforeRevision = Target->GetMaterialCompileDebugInfo().AuthoredRevision;
 	TStrongObjectPtr<DMaterialGraph> TargetEditorGraph(DMaterialGraph::Create(*Target));
 	const auto Pasted = TargetEditorGraph->Paste(*Payload, 300, 200);
-	ASSERT_TRUE(Pasted) << FormatMaterialGraphCommandResult(Pasted);
+	ASSERT_FALSE(Pasted.empty());
 	ASSERT_EQ(Target->GetParameterDefinitions().size(), 1u);
 	const auto LocalId = Target->GetParameterDefinitions().front().Id;
 	EXPECT_NE(LocalId, Definition.Id);
@@ -717,7 +705,7 @@ TEST(FMaterialGraphOperationsTests, ForeignClipboardOwnsLocalDeclarationsAndReje
 	const FVector4 LocalDefault{4, 3, 2, 1};
 	ASSERT_TRUE(Target->SetParameterValueByInfo(Target->GetParameterDefinitions().front().GetParameterInfo(),
 		FMaterialParameterValue::MakeVector4(LocalDefault)));
-	ASSERT_TRUE(TargetEditorGraph->Paste(*Payload, 600, 200, false));
+	ASSERT_FALSE(TargetEditorGraph->Paste(*Payload, 600, 200, false).empty());
 	EXPECT_EQ(Target->GetParameterDefinitions().size(), 1u);
 	ASSERT_EQ(Target->GetExpressionCollection().Expressions.size(), 4u);
 	for (const auto& Expression : Target->GetExpressionCollection().Expressions)
@@ -732,12 +720,12 @@ TEST(FMaterialGraphOperationsTests, ForeignClipboardOwnsLocalDeclarationsAndReje
 	const auto BeforePresentation = Target->GetMaterialGraphPresentation();
 	const auto Revision = Target->GetMaterialCompileDebugInfo().AuthoredRevision;
 	Cast<DMaterialExpressionParameter>(Payload->Nodes.front().Expression.Get())->Metadata.Name = {};
-	EXPECT_FALSE(TargetEditorGraph->Paste(*Payload, 0, 0, false));
+	EXPECT_TRUE(TargetEditorGraph->Paste(*Payload, 0, 0, false).empty());
 	EXPECT_EQ(CaptureExpressions(*Target), BeforeProgram);
 	EXPECT_EQ(Target->GetMaterialGraphPresentation(), BeforePresentation);
 	EXPECT_EQ(Target->GetMaterialCompileDebugInfo().AuthoredRevision, Revision);
 	Cast<DMaterialExpressionParameter>(Payload->Nodes.front().Expression.Get())->Metadata = {};
-	EXPECT_FALSE(TargetEditorGraph->Paste(*Payload, 0, 0, false));
+	EXPECT_TRUE(TargetEditorGraph->Paste(*Payload, 0, 0, false).empty());
 	EXPECT_EQ(CaptureExpressions(*Target), BeforeProgram);
 	MarkAsGarbage(Source);
 	MarkAsGarbage(Target);
@@ -763,12 +751,12 @@ TEST(FMaterialGraphOperationsTests, SameRootClipboardCreatesIndependentSnapshotO
 	auto Payload = MaterialEditorGraph->CopySelection(std::span(&Node->Id, 1));
 	ASSERT_TRUE(Payload);
 	ASSERT_TRUE(MaterialEditing::RenameParameter(*Material, Definition.Id, "RenamedAmount", false));
-	ASSERT_TRUE(MaterialEditorGraph->Paste(*Payload, 400, 0, false));
+	ASSERT_FALSE(MaterialEditorGraph->Paste(*Payload, 400, 0, false).empty());
 	EXPECT_NE(Cast<DMaterialExpressionParameter>(Material->GetExpressionCollection().Expressions.back().Get())->Metadata.Id, Definition.Id);
 	EXPECT_EQ(Cast<DMaterialExpressionParameter>(Material->GetExpressionCollection().Expressions.back().Get())->Metadata.Name, Definition.Name);
 	EXPECT_EQ(Material->GetParameterDefinitions().size(), 2u);
 	ASSERT_TRUE(Material->SetMaterialExpressions({}, {}));
-	EXPECT_TRUE(MaterialEditorGraph->Paste(*Payload, 400, 0, false));
+	EXPECT_FALSE(MaterialEditorGraph->Paste(*Payload, 400, 0, false).empty());
 	EXPECT_EQ(Material->GetParameterDefinitions().size(), 1u);
 	MarkAsGarbage(Material);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -803,7 +791,7 @@ TEST(FMaterialGraphOperationsTests, ClipboardRetainsTextureDefaultsAfterSourceCo
 	DMaterial* Target = NewObject<DMaterial>();
 	ASSERT_TRUE(Target->SetMaterialExpressions({}, {}));
 	TStrongObjectPtr<DMaterialGraph> TargetEditorGraph(DMaterialGraph::Create(*Target));
-	ASSERT_TRUE(TargetEditorGraph->Paste(*Payload, 0, 0, false));
+	ASSERT_FALSE(TargetEditorGraph->Paste(*Payload, 0, 0, false).empty());
 	EXPECT_EQ(Target->GetParameterDefinitions().front().Value.GetTexture().Texture.Get(), WeakTexture.Get());
 	MarkAsGarbage(Target);
 	CollectGarbage(Durin::EObjectFlags::Standalone);

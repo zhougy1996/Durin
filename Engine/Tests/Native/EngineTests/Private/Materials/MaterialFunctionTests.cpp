@@ -1326,7 +1326,7 @@ TEST(FMaterialFunctionTests, TypedFieldsRoundtripAndRejectInvalidCoordinateDefau
 	TStrongObjectPtr<DMaterialGraph> FunctionAuthoringGraph(DMaterialGraph::Create(*Function));
 	ASSERT_TRUE(Testing::CreateGraphCatalogNode(*AuthoringGraph, DMaterialExpressionTextureSampleParameter2D::StaticClass()));
 	ASSERT_TRUE(Testing::CreateGraphCatalogNode(*FunctionAuthoringGraph, DMaterialExpressionMultiply::StaticClass()));
-	const auto Call = AuthoringGraph->InsertFunctionCall(*Function, 300, 0, false).transform(Testing::GraphNodeId);
+	const auto Call = Testing::CreatedNodeId(AuthoringGraph->InsertFunctionCall(*Function, 300, 0, false));
 	ASSERT_TRUE(Call);
 	ASSERT_TRUE(Testing::WriteConnection(Material, EMaterialProperty::MP_MaterialAttributes, FMaterialProgramLink{Call.value(), 0, Function->GetFunctionSignature().Outputs[0].Id}, true, false).DidChange());
 	const auto CaptureFields = [](const auto& Owner) {

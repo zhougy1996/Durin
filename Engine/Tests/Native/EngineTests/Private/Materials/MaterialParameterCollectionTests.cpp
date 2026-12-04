@@ -442,8 +442,8 @@ TEST(FMaterialParameterCollectionPersistenceTests,
 	AuthoringMaterial->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	TStrongObjectPtr<DMaterialGraph> AuthoringGraph(DMaterialGraph::Create(*AuthoringMaterial));
 	const auto Action = MakeCollectionParameterCreationAction(Collection->GetObjectPath(), Tint.Id, "Tint");
-	const auto Created = Action.PerformAction(*AuthoringGraph, 120, 80, {}, false).transform(Testing::GraphNodeId);
-	ASSERT_TRUE(Created) << FormatMaterialGraphCommandResult(Created);
+	const auto Created = Testing::CreatedNodeId(Action.PerformAction(*AuthoringGraph, 120, 80, {}, false));
+	ASSERT_TRUE(Created);
 
 	const auto Authored = std::ranges::find_if(
 		AuthoringMaterial->GetExpressionCollection().Expressions,
@@ -475,9 +475,9 @@ TEST(FMaterialParameterCollectionPersistenceTests,
 	const auto* Reader = AuthoringGraph->FindNode(*Created);
 	ASSERT_NE(Reader, nullptr);
 	const auto Added = MakeCreationAction(*Add).PerformAction(*AuthoringGraph, 360, 80, Reader->GetOutputPin(0), false);
-	ASSERT_TRUE(Added) << FormatMaterialGraphCommandResult(Added);
-	EXPECT_EQ(Added.value()->GetView().Inputs.front().Link, (FMaterialProgramLink{*Created}));
-	EXPECT_EQ(Added.value()->GetView().Outputs.front().Type, EMaterialProgramValueType::Float3);
+	ASSERT_TRUE(Added);
+	EXPECT_EQ(Added->GetView().Inputs.front().Link, (FMaterialProgramLink{*Created}));
+	EXPECT_EQ(Added->GetView().Outputs.front().Type, EMaterialProgramValueType::Float3);
 
 	MarkObjectHierarchyAsGarbage(AuthoringMaterial);
 	ASSERT_TRUE(UnloadPackage(Path));
