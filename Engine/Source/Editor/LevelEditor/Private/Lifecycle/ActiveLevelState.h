@@ -13,7 +13,7 @@ namespace Durin::LevelEditor
 {
 	struct FLevelEditorContext;
 
-	// Tracks the displayed editor or play world for the lifetime of a document controller.
+	// Tracks the displayed editor or play world for the lifetime of the workspace.
 	class FActiveLevelState
 	{
 	public:

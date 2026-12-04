@@ -40,6 +40,7 @@ namespace Durin
 		DURINED_API auto OpenEditorForAsset(DObject* Asset) -> bool;
 		DURINED_API auto CanOpenAsset(const FAssetOpenTarget& Target,
 			EAssetOpenMethod Method = EAssetOpenMethod::Edit) -> bool;
+		// True when every requested asset command was handled. A level transition can still be pending or fail.
 		DURINED_API auto OpenAssets(const FAssetOpenArgs& Args) -> bool;
 		DURINED_API auto IsAssetOpen(const FSoftObjectPath& Path) const -> bool;
 		// Publishes to ToolkitManager only after all initial documents and host attachment succeed.

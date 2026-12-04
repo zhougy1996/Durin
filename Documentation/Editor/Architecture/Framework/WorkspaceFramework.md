@@ -219,16 +219,16 @@ keeps its read-only preview. MainFrame renders the subsystem's oldest pending
 close request and submits Save, Discard, or Cancel to the subsystem.
 
 The Level Toolkit uses its own dock space and reads the current level from the
-editor world. `FLevelLifecycleController` handles level transitions and viewport
-state. `FActiveLevelState` tracks the displayed world and level for the workspace.
+editor world. It owns interactive level transitions, viewport state, and
+`FActiveLevelState`, which tracks the displayed world and level for the workspace.
 Closing the Level Editor window preserves the current world. Close Level runs
 the map-close workflow.
 
 Interactive activation of the current level focuses its Toolkit and preserves
-the world and undo history. When switching or closing levels, the lifecycle
-controller presents Save, Discard and Cancel for unsaved changes. Switching also
-includes dirty disk-backed map packages eligible for collection. The controller
-keeps the destination path while awaiting a decision. Cancellation and save
+the world and undo history. When switching or closing levels, the Toolkit
+presents Save, Discard and Cancel for unsaved changes. Switching also
+includes dirty disk-backed map packages eligible for collection. The Toolkit
+keeps one pending request while awaiting a decision. Cancellation and save
 failure preserve the current level. An untitled level uses Save Level As.
 Editor startup uses the same map publication path once the startup map loads.
 Scripting `DLevelEditorSubsystem::LoadLevel` calls
@@ -236,20 +236,24 @@ Scripting `DLevelEditorSubsystem::LoadLevel` calls
 The Level Toolkit reads the current level from the editor world. It opens
 with or without a current level, and the host focuses its window directly.
 
-The file utility calls `GLevelEditorModeTools(Editor).DeactivateAllModes()`
-before invoking `Map_Load`. Mode exit ends gestures while their original targets
-remain valid. Ordinary toolkit `RequestDeactivate` settles Details editing only;
-it does not deactivate modes or clear viewport selection. Failure feedback and blank-map
-recovery belong to the file utility. Direct asset opening rejects never-saved
-level packages and searches for the first valid level. The file utility and
+The editor engine asks the active workspace to settle viewport edits through
+`OnPrepareMapTeardown`. Mode exit ends gestures while their original targets
+remain valid. A rejected preparation preserves the current world and transaction
+history. Without a workspace binding, the engine deactivates its modes directly.
+Ordinary toolkit `RequestDeactivate` settles Details editing and preserves the
+viewport mode and selection. The engine handles load failure feedback and
+blank-map recovery. Direct asset opening rejects never-saved level packages
+and searches for the first valid level. The file utility and
 scripting entrypoints load synchronously. `Handled` reports
 asset-command dispatch, while the file utility bool and scripting World result
-report actual loading success. The lifecycle controller permits one pending transition.
+report actual loading success.
 
 The editor engine owns map teardown and loading for both reopening and switching
-levels. At an admitted owner boundary it validates the target, resets transaction
-history, notifies views to release selection and viewport bindings, and
-destroys the old world, including its timers, subsystems, components and scene.
+levels. Once it validates the target and the workspace accepts teardown, it
+resets transaction history, notifies views to release selection and viewport
+bindings, and destroys the old world, including its timers, subsystems,
+components and scene. `MapChanged` carries teardown and publication
+notifications. The engine logs observer exceptions and continues the operation.
 Map packages are collected before reading the target from disk. Remaining
 external references reject loading with a diagnostic. After a destructive load
 failure the engine creates a fresh editor world with an editable transient
@@ -257,10 +261,11 @@ level. The Toolkit displays a transient level as `Untitled` and lists a
 persistent level as its edited asset. An empty editor world has no level to
 save.
 
-Save Level As writes a copy to a new package and activates the saved level in
-the editor world after the write succeeds. The Level controller captures the
-outgoing viewport state and restores the incoming level's state. It updates
-the asset association on the map notification.
+Save Level As writes a copy to a new package and then prepares to activate it.
+If preparation fails, the current world and its history remain active and the
+new package remains on disk. When activation succeeds, the Level Toolkit captures
+the outgoing viewport state, restores the incoming state and updates the asset
+association through the map notifications.
 
 Close Level runs the unsaved-level workflow and detaches the map through the
 editor engine. Cancellation preserves the current level and window. Closing

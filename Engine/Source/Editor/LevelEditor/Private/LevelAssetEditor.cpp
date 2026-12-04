@@ -69,7 +69,8 @@ namespace Durin
 		{
 			if (Target.AssetClassName != GetAssetClassPath()) continue;
 			const auto Resolved = ResolveAssetObjectPathForOperation(Target.AssetPath, {.ExpectedClass = DWorld::StaticClass()});
-			if (Resolved && Toolkit->RequestOpenLevel(Resolved.FinalPath)) return EAssetCommandResult::Handled;
+			if (Resolved && Toolkit->RequestOpenLevel(Resolved.FinalPath) == EAssetCommandResult::Handled)
+				return EAssetCommandResult::Handled;
 		}
 		return EAssetCommandResult::Unhandled;
 	}

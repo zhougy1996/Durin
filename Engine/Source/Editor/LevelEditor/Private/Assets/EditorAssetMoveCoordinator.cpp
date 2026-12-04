@@ -1,10 +1,12 @@
-#include "Engine/World.h"
 #include "Assets/EditorAssetMoveCoordinator.h"
 
+#include "AssetRenameData.h"
 #include "DObject/Package.h"
 
 #include "AssetTools/IAssetTools.h"
 #include "Engine/Level.h"
+#include "Engine/World.h"
+#include "Misc/FeedbackContext.h"
 #include "Settings/LevelEditorWorkspaceSettings.h"
 #include "Workspace/LevelEditorContext.h"
 #include "Panels/SceneViewportPanel.h"
@@ -28,30 +30,45 @@ namespace Durin::LevelEditor
 		Durin::OnAssetRenamed().Remove(RenameHandle);
 	}
 
-	auto FEditorAssetMoveCoordinator::MoveAssets(std::span<const FEditorAssetMove> Moves, std::string* OutError) -> bool
+	auto FEditorAssetMoveCoordinator::RenameLevel(DWorld& World, std::string_view NewName, std::string& OutDiagnostic) -> bool
 	{
-		if (OutError) OutError->clear();
-		if (Moves.empty()) return true;
-		if (Context.GetLevel() && Context.GetLevel()->GetPackage())
+		OutDiagnostic.clear();
+		if (NewName.empty())
 		{
-			if (std::ranges::any_of(Moves, [this](const FEditorAssetMove& Move) { return Move.Asset.Get() == Context.GetLevel()->GetWorld(); }))
-				WorkspaceSettings.CaptureViewportState(Context, SceneViewportPanel);
+			OutDiagnostic = "Level name cannot be empty.";
+			return false;
+		}
+		if (NewName.find_first_of("/\\") != std::string_view::npos)
+		{
+			OutDiagnostic = "Level name cannot contain path separators.";
+			return false;
 		}
 
-		std::string ResultError;
+		const auto* Package = World.GetPackage();
+		const auto& PackagePath = Package->GetPackagePathIdentity();
+		const auto Source = PackagePath.GetView();
+		const auto Directory = Source.substr(0, Source.find_last_of('/'));
+		FPackagePath Destination;
+		if (const auto Validation = FPackagePath::TryCreateWithDiagnostic(
+			std::string(Directory) + "/" + std::string(NewName), Destination); !Validation)
+		{
+			OutDiagnostic = ToString(Validation.error());
+			return false;
+		}
+
+		if (Context.GetWorld() == &World) WorkspaceSettings.CaptureViewportState(Context, SceneViewportPanel);
+		const FAssetRenameData Rename{TWeakObjectPtr<DObject>(&World), Directory, NewName};
 		auto& FallbackFeedback = FFeedbackContext::Get();
 		FFeedbackContext ResultFeedback({}, [&](ELogLevel Level, std::string_view Message) {
 			if (Level >= ELogLevel::Error)
 			{
-				if (!ResultError.empty()) ResultError += "\n";
-				ResultError += Message;
+				if (!OutDiagnostic.empty()) OutDiagnostic += "\n";
+				OutDiagnostic += Message;
 			}
 			FallbackFeedback.Serialize(Level, Message);
 		});
 		FScopedFeedbackContext FeedbackScope(ResultFeedback);
-		const auto Result = IAssetTools::Get().RenameAssets(Moves);
-		if (OutError) *OutError = std::move(ResultError);
-		return Result;
+		return IAssetTools::Get().RenameAssets(std::span{&Rename, 1});
 	}
 
 	auto FEditorAssetMoveCoordinator::OnAssetRenamed(const FAssetData& Asset, const FSoftObjectPath& Old) -> void

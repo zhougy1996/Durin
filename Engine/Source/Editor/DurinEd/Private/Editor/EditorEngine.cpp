@@ -244,10 +244,35 @@ namespace Durin
 		return EHostStartupState::Ready;
 	}
 
+	auto DEditorEngine::PrepareEditorWorldTeardown(std::string& Error) -> bool
+	{
+		try
+		{
+			if (EditorWorld && OnPrepareMapTeardown.IsBound())
+			{
+				if (OnPrepareMapTeardown.Execute(Error)) return true;
+				if (Error.empty()) Error = "The current level is not ready to be replaced.";
+				return false;
+			}
+			GLevelEditorModeTools(*this).DeactivateAllModes();
+			return true;
+		}
+		catch (const std::exception& Exception) { Error = Exception.what(); }
+		catch (...) { Error = "Unable to prepare the current level for teardown."; }
+		return false;
+	}
+
+	auto DEditorEngine::BroadcastMapChange(DWorld* World, EMapChangeType Type) -> void
+	{
+		try { MapChanged.Broadcast(World, Type); }
+		catch (const std::exception& Exception) { DURIN_ERROR("Map change notification failed: {}", Exception.what()); }
+		catch (...) { DURIN_ERROR("Map change notification failed."); }
+	}
+
 	auto DEditorEngine::EditorDestroyWorld() -> void
 	{
 		auto* Previous = EditorWorld.Get();
-		MapChanged.Broadcast(Previous, EMapChangeType::TearDownWorld);
+		BroadcastMapChange(Previous, EMapChangeType::TearDownWorld);
 		if (Previous) Previous->CleanupWorld();
 		SetWorld(nullptr);
 		EditorWorld = nullptr;
@@ -324,8 +349,8 @@ namespace Durin
 		if (!RendererModule) { Error = "Renderer services are unavailable."; return false; }
 		if (!bStartupMap)
 		{
-			GLevelEditorModeTools(*this).DeactivateAllModes();
-			// Mode exit callbacks can change admission before the current World is retired.
+			if (!PrepareEditorWorldTeardown(Error)) return false;
+			// Preparation can change admission before the current World is retired.
 			if (bShutdownRequested || IsPlaying())
 			{ Error = "Map loading requires an idle editor outside Play in Editor."; return false; }
 			if (const auto Admission = CheckPackageCollectionAllowed(); !Admission)
@@ -371,10 +396,7 @@ namespace Durin
 		{ Error = "Map world initialization failed."; return false; }
 		AdoptSceneWorld(World.Get(), std::move(Scene), GetSceneGeneration() + 1);
 		Unpublished.World = nullptr;
-		// Publication is final; observer failures must not report the map operation as failed.
-		try { MapChanged.Broadcast(World.Get(), EMapChangeType::LoadMap); }
-		catch (const std::exception& Exception) { DURIN_ERROR("Map change notification failed: {}", Exception.what()); }
-		catch (...) { DURIN_ERROR("Map change notification failed."); }
+		BroadcastMapChange(World.Get(), EMapChangeType::LoadMap);
 		return true;
 	}
 
@@ -386,6 +408,14 @@ namespace Durin
 		if (EditorWorld)
 		{
 			if (Trans && !Trans->CanTransact()) return nullptr;
+			std::string Error;
+			if (!PrepareEditorWorldTeardown(Error))
+			{
+				FFeedbackContext::Get().Error(Error);
+				return nullptr;
+			}
+			if (bShutdownRequested || IsPlaying() || !RendererModule
+				|| (Trans && (!Trans->CanTransact() || Trans->IsActive()))) return nullptr;
 			if (Trans) Trans->Reset("New map");
 			EditorDestroyWorld();
 		}
@@ -400,10 +430,7 @@ namespace Durin
 		if (bShutdownRequested || World->IsShutdownRequested() || !World->SetCurrentLevel(Level)) return nullptr;
 		AdoptSceneWorld(World.Get(), std::move(Scene), GetSceneGeneration() + 1);
 		Unpublished.World = nullptr;
-		// Publication is final; observer failures must not report the map operation as failed.
-		try { MapChanged.Broadcast(World.Get(), EMapChangeType::NewMap); }
-		catch (const std::exception& Exception) { DURIN_ERROR("Map change notification failed: {}", Exception.what()); }
-		catch (...) { DURIN_ERROR("Map change notification failed."); }
+		BroadcastMapChange(World.Get(), EMapChangeType::NewMap);
 		return World.Get();
 	}
 
@@ -424,10 +451,17 @@ namespace Durin
 		const FScopedEditorMapOperation Operation(bLoadingEditorMap);
 		if (Trans && !Trans->CanTransact())
 		{ Error = "Closing the map requires available transaction history."; return false; }
+		if (!PrepareEditorWorldTeardown(Error)) return false;
+		if (bShutdownRequested || IsPlaying() || (Trans && (!Trans->CanTransact() || Trans->IsActive())))
+		{ Error = "Closing the level requires an idle editor outside Play in Editor."; return false; }
+		if (DepartingMap.IsValid())
+		{
+			if (const auto Admission = CheckPackageCollectionAllowed(); !Admission)
+			{ Error = Admission.error().ToString(); return false; }
+		}
 		if (Trans) Trans->Reset("Closing map");
 		try
 		{
-			GLevelEditorModeTools(*this).DeactivateAllModes();
 			EditorDestroyWorld();
 		}
 		catch (const std::exception& Exception)
@@ -435,8 +469,7 @@ namespace Durin
 			Error = Exception.what();
 			return false;
 		}
-		try { MapChanged.Broadcast(nullptr, EMapChangeType::CloseMap); }
-		catch (...) { DURIN_ERROR("Close map notification failed."); }
+		BroadcastMapChange(nullptr, EMapChangeType::CloseMap);
 		if (DepartingMap.IsValid())
 		{
 			const auto Collection = CollectPackageExports(std::span{&DepartingMap, 1});
@@ -492,15 +525,15 @@ namespace Durin
 		Saved->InitializeSubsystems(this);
 		if (!Saved->SetCurrentLevel(Saved->GetPersistentLevel()))
 		{ Error = "The saved map could not be activated."; return false; }
-		try { MapChanged.Broadcast(World, EMapChangeType::TearDownWorld); }
-		catch (const std::exception& Exception) { Error = Exception.what(); return false; }
-		if (bShutdownRequested || World->IsShutdownRequested() || World->GetCurrentLevel() != Current)
+		if (!PrepareEditorWorldTeardown(Error)) return false;
+		BroadcastMapChange(World, EMapChangeType::TearDownWorld);
+		if (bShutdownRequested || IsPlaying() || World->IsShutdownRequested() || World->GetCurrentLevel() != Current
+			|| (Trans && (!Trans->CanTransact() || Trans->IsActive())))
 		{ Error = "The map was saved but could not be activated."; return false; }
 		if (Trans) Trans->Reset("Save map as");
 		AdoptSceneWorld(Saved.Get(), std::move(Scene), GetSceneGeneration() + 1);
 		Unpublished.World = nullptr;
-		try { MapChanged.Broadcast(Saved.Get(), EMapChangeType::SaveMapAs); }
-		catch (...) { DURIN_ERROR("Save As map notification failed."); }
+		BroadcastMapChange(Saved.Get(), EMapChangeType::SaveMapAs);
 		return true;
 	}
 

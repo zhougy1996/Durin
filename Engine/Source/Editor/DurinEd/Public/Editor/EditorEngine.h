@@ -154,9 +154,11 @@ namespace Durin
 		auto GetPlayState() const -> EPlayState { return PlayState; }
 		auto IsPlaying() const -> bool { return PlayState != EPlayState::Stopped; }
 		auto IsPlaySessionPaused() const -> bool { return PlayState == EPlayState::Paused; }
-		// Notifications release UI references; the editor engine owns teardown and loading.
+		// A workspace may reject teardown while the current world and its history are intact.
+		TDelegate<bool(std::string&)> OnPrepareMapTeardown;
+		// TearDownWorld releases references after admission. Other notifications publish the result.
 		TMulticastDelegate<void(DWorld*, EMapChangeType)> MapChanged;
-		// Synchronous engine operation; file utilities own failure recovery and feedback.
+		// Synchronous engine operation with failure recovery and feedback.
 		DURINED_API auto Map_Load(const FSoftObjectPath& Path) -> bool;
 		DURINED_API auto NewMap() -> DWorld*;
 		DURINED_API auto CloseMap(std::string& Error) -> bool;
@@ -183,6 +185,8 @@ namespace Durin
 			std::string* OutError) -> bool;
 		auto AreHostConsumersIdle() -> bool override { return !bLoadingEditorMap && !bApplyingPlayChanges && Super::AreHostConsumersIdle(); }
 		auto EditorDestroyWorld() -> void;
+		auto PrepareEditorWorldTeardown(std::string& Error) -> bool;
+		auto BroadcastMapChange(DWorld* World, EMapChangeType Type) -> void;
 		// Runtime travel is not an editor map-loading API.
 		using DEngine::OpenLevel;
 		using DEngine::CancelPendingMapChange;

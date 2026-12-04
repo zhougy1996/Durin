@@ -19,7 +19,7 @@ namespace Durin::LevelEditor
 	public:
 		using FResolve = std::function<bool(EUnsavedLevelDialogDecision)>;
 
-		auto Draw(bool bRequestOpen, const std::string& Message, const std::string& Error, const FResolve& Resolve)
-			-> std::optional<EUnsavedLevelDialogDecision>;
+		auto Draw(bool bActive, bool bRequestOpen, std::string_view Message, std::string_view Error, const FResolve& Resolve)
+			-> void;
 	};
 } // namespace Durin::LevelEditor

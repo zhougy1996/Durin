@@ -22,6 +22,8 @@ namespace Durin::LevelEditor
 		DURINED_API auto Tick(ILevelEditor& Editor, FLevelEditorViewportClient& Client, const FSceneView& View,
 			FLevelEditorViewportInput& Input, DTransactor* Transactions) -> bool;
 		DURINED_API auto DeactivateAllModes(ILevelEditor* Editor = nullptr) -> void;
+		// Drops a mode whose owner is being destroyed after a failed deactivation.
+		DURINED_API auto ForgetEditor(const ILevelEditor& Editor) -> void;
 		auto GetActiveModeId() const -> std::string_view { return ActiveMode ? std::string_view(ActiveMode->GetModeInfo().Id) : std::string_view{}; }
 		auto GetActiveMode() const -> DEdMode* { return ActiveMode.Get(); }
 

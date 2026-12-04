@@ -97,7 +97,7 @@ namespace Durin::LevelEditor
 
 	} // namespace
 
-	FWorldOutlinerPanel::FWorldOutlinerPanel(FLevelEditorContext& Context, std::function<bool(std::string_view)> InRenameLevel)
+	FWorldOutlinerPanel::FWorldOutlinerPanel(FLevelEditorContext& Context, std::function<std::string(std::string_view)> InRenameLevel)
 		: RangeSelection(Context.GetMutableSelectionSet()), RenameLevel(std::move(InRenameLevel))
 	{
 		HierarchyChangedHandle = FEditorSupportDelegates::ActorHierarchyChanged.AddLambda([this](DLevel& Level) {
@@ -466,7 +466,7 @@ namespace Durin::LevelEditor
 			{
 				return (Context.GetActorEditor() ? Context.GetActorEditor()->SetActorLabel(*Context.GetLevel(), RenamingActor.Get(), std::string(NewName), {Context.IsReadOnly()}) : false) ? std::string{} : "Rename failed.";
 			}
-			return RenameLevel(NewName) ? std::string() : "Failed to rename level.";
+			return RenameLevel(NewName);
 		});
 		if (RenameResult != EEditorRenameDialogResult::None)
 		{

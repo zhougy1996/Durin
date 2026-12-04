@@ -54,7 +54,7 @@ namespace Durin::LevelEditor
 		auto CaptureCameraState(DLevel* Level, FLevelViewportCameraState& OutState) const -> bool;
 		auto RestoreCameraState(DLevel* Level, const FLevelViewportCameraState* State) -> void;
 		auto RequestInitialPresentation() -> void { SetOpen(true); bInitialPresentationRequested = true; }
-		auto PrepareForLevelChange(FLevelEditorContext& Context) -> bool;
+		auto PrepareForLevelChange(std::string& Error) -> bool;
 		auto FinalizeViewportFrame(FLevelEditorContext& Context) -> void;
 		auto SetPreferredPlayMode(EPlayStartLocation StartLocation, EPlayDestination Destination) -> void;
 		auto GetTransformGizmo() -> DCombinedTransformGizmo*;

@@ -1,4 +1,3 @@
-#include "AssetTools/IAssetTools.h"
 #include "CoreMinimal.h"
 #include "AssetEditorTestQueries.h"
 #include "LevelEditorModule.h"
@@ -73,6 +72,31 @@ namespace Durin
 		if (!Class)
 			GetPrivateStaticClassBody("", "FMapLifecycleSubsystem", Class, nullptr, sizeof(FMapLifecycleSubsystem), alignof(FMapLifecycleSubsystem),
 				EClassFlags::None, InternalConstructor<FMapLifecycleSubsystem>, &DWorldSubsystem::StaticClass);
+		return Class;
+	}
+
+	class DCloseProbeEditMode final : public LevelEditor::DEdMode
+	{
+		static auto GetPrivateStaticClass() -> DClass*;
+		DECLARE_CLASS(DCloseProbeEditMode, LevelEditor::DEdMode, DCloseProbeEditMode::GetPrivateStaticClass)
+		DEFINE_DEFAULT_OBJECT_INITIALIZER_CONSTRUCTOR_CALL(DCloseProbeEditMode)
+	public:
+		explicit DCloseProbeEditMode(const FObjectInitializer& Initializer)
+			: Super(Initializer, {"CloseProbe", "Close Probe", 0}) {}
+		bool bFailExit = false;
+		auto Exit(LevelEditor::ILevelEditor&, bool) -> void override
+		{
+			if (bFailExit) throw std::runtime_error("Viewport edit still needs recovery.");
+		}
+		auto Tick(LevelEditor::ILevelEditor&, LevelEditor::FLevelEditorViewportClient&, const FSceneView&,
+			LevelEditor::FLevelEditorViewportInput&, DTransactor*) -> bool override { return false; }
+	};
+	auto DCloseProbeEditMode::GetPrivateStaticClass() -> DClass*
+	{
+		static DClass* Class = nullptr;
+		if (!Class)
+			GetPrivateStaticClassBody("", "DCloseProbeEditMode", Class, nullptr, sizeof(DCloseProbeEditMode), alignof(DCloseProbeEditMode),
+				EClassFlags::None, InternalConstructor<DCloseProbeEditMode>, &LevelEditor::DEdMode::StaticClass);
 		return Class;
 	}
 
@@ -251,6 +275,16 @@ namespace
 		FAssetOpenTarget Target;
 		std::vector<FAssetOpenTarget> Targets;
 		const DAssetDefinition* Definition = nullptr;
+		auto ActivateCloseProbeMode() -> DCloseProbeEditMode*
+		{
+			const std::array Classes{DCloseProbeEditMode::StaticClass()};
+			DObjectForceRegistration(Classes.front());
+			if (!Private::CreateClassDefaultObjectsForBatch(Classes)) return nullptr;
+			Editors->RegisterEditorModes();
+			const auto Editor = Module->FindLevelEditor(*Editors);
+			if (!Editor || !Editor->ActivateViewportEditMode("CloseProbe")) return nullptr;
+			return Cast<DCloseProbeEditMode>(GLevelEditorModeTools(*Host).GetActiveMode());
+		}
 		int Prompts = 0;
 		int ErrorReports = 0;
 		std::string Diagnostic;
@@ -495,6 +529,47 @@ namespace
 		EXPECT_TRUE(Diagnostic.empty()) << Diagnostic;
 	}
 
+	TEST_F(FLevelMapLifecycleTests, AssetOpenHandlesImmediateLoadFailure)
+	{
+		FPackagePath OtherPackagePath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/Other", OtherPackagePath));
+		DWorld* Other = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(OtherPackagePath, Other));
+		ASSERT_TRUE(SavePackage(Other->GetPackage()));
+		FSoftObjectPath OtherPath;
+		ASSERT_TRUE(FSoftObjectPath::TryCreate(Other->GetObjectPath(), OtherPath));
+		Level->GetPackage()->ClearDirty();
+		Renderer.FailNextScene = true;
+
+		EXPECT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = {{OtherPath, Target.AssetClassName}}}));
+		EXPECT_NE(Diagnostic.find("Map scene creation failed."), std::string::npos);
+		EXPECT_FALSE(OriginalWorld.IsValid());
+		EXPECT_TRUE(CurrentResource().empty());
+		EXPECT_TRUE(Toolkit->PrepareForExit());
+	}
+
+	TEST_F(FLevelMapLifecycleTests, ConfirmedMapOpenFailureEndsTheRequest)
+	{
+		FPackagePath OtherPackagePath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/Other", OtherPackagePath));
+		DWorld* Other = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(OtherPackagePath, Other));
+		ASSERT_TRUE(SavePackage(Other->GetPackage()));
+		FSoftObjectPath OtherPath;
+		ASSERT_TRUE(FSoftObjectPath::TryCreate(Other->GetObjectPath(), OtherPath));
+		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = {{OtherPath, Target.AssetClassName}}}));
+		ASSERT_EQ(Host->GetEditorWorld(), World);
+		EXPECT_FALSE(Toolkit->PrepareForExit());
+
+		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
+		Renderer.FailNextScene = true;
+		EXPECT_FALSE(LevelToolkit.ResolveUnsavedLevel(LevelEditor::EUnsavedLevelDialogDecision::Discard));
+		EXPECT_NE(Diagnostic.find("Map scene creation failed."), std::string::npos);
+		EXPECT_FALSE(OriginalWorld.IsValid());
+		EXPECT_TRUE(Toolkit->PrepareForExit());
+		EXPECT_TRUE(CurrentResource().empty());
+	}
+
 	TEST_F(FLevelMapLifecycleTests, SceneFailureCreatesFreshWorldAndClearsDocument)
 	{
 		// A failure beyond the destructive boundary must produce a fresh usable blank map.
@@ -592,6 +667,34 @@ namespace
 		EXPECT_TRUE(Modes->GetActiveModeId().empty());
 		EXPECT_EQ(Modes->GetActiveMode(), nullptr);
 		EXPECT_FALSE(PreviousLevel.IsValid());
+	}
+
+	TEST_F(FLevelMapLifecycleTests, WindowCloseWaitsForViewportEditsToSettle)
+	{
+		auto* Mode = ActivateCloseProbeMode();
+		ASSERT_NE(Mode, nullptr);
+		Mode->bFailExit = true;
+		EXPECT_FALSE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
+		EXPECT_TRUE(Toolkit->IsEditorOpen());
+		EXPECT_EQ(GLevelEditorModeTools(*Host).GetActiveMode(), Mode);
+		EXPECT_EQ(Host->GetEditorWorld(), World);
+		EXPECT_EQ(Toolkit->GetLastOperationError(), "Viewport edit still needs recovery.");
+
+		Mode->bFailExit = false;
+		EXPECT_TRUE(Toolkit->CloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed));
+		EXPECT_EQ(GLevelEditorModeTools(*Host).GetActiveMode(), nullptr);
+		EXPECT_EQ(Host->GetEditorWorld(), World);
+	}
+
+	TEST_F(FLevelMapLifecycleTests, ForcedWindowCloseReleasesFailedMode)
+	{
+		auto* Mode = ActivateCloseProbeMode();
+		ASSERT_NE(Mode, nullptr);
+		Mode->bFailExit = true;
+		Module->ReleaseLevelEditor(*Editors);
+		EXPECT_TRUE(Toolkit->IsClosed());
+		EXPECT_EQ(GLevelEditorModeTools(*Host).GetActiveMode(), nullptr);
+		EXPECT_EQ(Host->GetEditorWorld(), World);
 	}
 
 	TEST_F(FLevelMapLifecycleTests, ClosingDirtyWindowPreservesMapAndCanReopen)
@@ -700,8 +803,11 @@ namespace
 		EXPECT_EQ("Unsaved edit", SavedActor->GetActorLabel());
 
 		auto* Map = Saved->GetWorld();
-		const FAssetRenameData Rename{TWeakObjectPtr<DObject>(Map), "/LevelDiskReload", "RenamedMap"};
-		ASSERT_TRUE(IAssetTools::Get().RenameAssets(std::span{&Rename, 1}));
+		EXPECT_EQ(LevelToolkit.RenameCurrentLevel("Invalid/Name"), "Level name cannot contain path separators.");
+		EXPECT_NE(LevelToolkit.RenameCurrentLevel("Map").find("The rename destination package is occupied."), std::string::npos);
+		EXPECT_EQ(CurrentResource(), "/LevelDiskReload/SavedAs.SavedAs");
+		const auto RenameError = LevelToolkit.RenameCurrentLevel("RenamedMap");
+		ASSERT_TRUE(RenameError.empty()) << RenameError;
 		EXPECT_EQ(Map->GetPersistentLevel(), Saved);
 		EXPECT_EQ(Saved->FindActorByName("SavedActor"), SavedActor);
 		EXPECT_EQ(CurrentResource(), "/LevelDiskReload/RenamedMap.RenamedMap");
@@ -747,13 +853,15 @@ namespace
 		CheckBranches();
 		FPackagePath VetoedPath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/VetoedSaveAs", VetoedPath));
-		const auto Veto = Host->MapChanged.AddLambda([](DWorld*, EMapChangeType Type) {
-			if (Type == EMapChangeType::TearDownWorld) throw std::runtime_error("Cancel world switch");
+		Host->OnPrepareMapTeardown.BindLambda([](std::string& Error) {
+			Error = "Cancel world switch";
+			return false;
 		});
 		const bool Switched = Host->SaveMapAs(VetoedPath, Error);
-		Host->MapChanged.Remove(Veto);
+		Host->OnPrepareMapTeardown.Unbind();
 		EXPECT_FALSE(Switched);
 		EXPECT_EQ(Error, "Cancel world switch");
+		EXPECT_TRUE(std::filesystem::exists(Root / "VetoedSaveAs.dasset"));
 		CheckBranches();
 
 		FPackagePath SavedPath;
@@ -786,6 +894,7 @@ namespace
 		FPackagePath Path;
 		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/FirstSave", Path));
 		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
+		EXPECT_EQ(LevelToolkit.RenameCurrentLevel("Draft"), "Transient levels cannot be renamed as assets.");
 		ASSERT_TRUE(LevelToolkit.SaveLevelAs(Path)) << LevelToolkit.GetLastOperationError();
 		auto* Saved = Host->GetEditorWorld()->GetCurrentLevel();
 		ASSERT_NE(nullptr, Saved);
@@ -794,6 +903,31 @@ namespace
 		EXPECT_EQ(Toolkit->GetEditingObjects(), std::vector<DObject*>{Saved->GetWorld()});
 		EXPECT_NE(nullptr, Saved->FindActorByName("TransientActor"));
 		EXPECT_TRUE(Toolkit->GetUnsavedChanges().empty());
+	}
+
+	TEST_F(FLevelMapLifecycleTests, UntitledSaveAsRetriesThenResumesMapOpen)
+	{
+		Level->GetPackage()->ClearDirty();
+		auto* DraftWorld = Host->NewMap();
+		ASSERT_NE(nullptr, DraftWorld);
+		ASSERT_NE(nullptr, DraftWorld->GetCurrentLevel()->SpawnActor<AActor>("DraftActor"));
+		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
+		using Decision = LevelEditor::EUnsavedLevelDialogDecision;
+
+		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = Targets}));
+		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(Decision::Save));
+		EXPECT_FALSE(LevelToolkit.ResolveUnsavedLevel(Decision::Discard));
+		EXPECT_FALSE(LevelToolkit.SaveLevelAs(Target.AssetPath.GetPackagePath()));
+		EXPECT_EQ(DraftWorld, Host->GetEditorWorld());
+		EXPECT_FALSE(Toolkit->PrepareForExit());
+
+		FPackagePath SavedPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/SavedDuringMapOpen", SavedPath));
+		ASSERT_TRUE(LevelToolkit.SaveLevelAs(SavedPath)) << Diagnostic;
+		EXPECT_EQ(Target.AssetPath.ToString(), CurrentResource());
+		EXPECT_TRUE(Toolkit->PrepareForExit());
+		ASSERT_TRUE(FEditorFileUtils::LoadMap(SavedPath.ToString()));
+		EXPECT_NE(nullptr, Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("DraftActor"));
 	}
 
 	TEST_F(FLevelMapLifecycleTests, SaveDirtyPackagesIncludesMapAfterWindowCloses)
@@ -906,24 +1040,59 @@ namespace
 		EXPECT_EQ(Prompts, 0);
 	}
 
-	TEST_F(FLevelMapLifecycleTests, FailedLoadReplacesEvenASurvivingWorld)
+	TEST_F(FLevelMapLifecycleTests, TeardownNotificationExceptionDoesNotVetoLoad)
 	{
 		const auto PreviousErrorReports = ErrorReports;
-		bool Failed = false;
-		const auto Handle = Host->MapChanged.AddLambda([&](DWorld*, EMapChangeType Type) {
-			if (Type == EMapChangeType::TearDownWorld && !std::exchange(Failed, true))
-				throw std::runtime_error("teardown interrupted before world destruction");
+		const auto Handle = Host->MapChanged.AddLambda([](DWorld*, EMapChangeType Type) {
+			if (Type == EMapChangeType::TearDownWorld) throw std::runtime_error("teardown observer failure");
 		});
-		EXPECT_FALSE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString()));
+		const bool Loaded = FEditorFileUtils::LoadMap(Target.AssetPath.ToString());
 		Host->MapChanged.Remove(Handle);
-		EXPECT_EQ(ErrorReports - PreviousErrorReports, 1);
-		EXPECT_NE(Diagnostic.find("teardown interrupted"), std::string::npos);
-		EXPECT_NE(OriginalWorld.Get(), Host->GetEditorWorld());
-		if (auto* Retired = OriginalWorld.Get()) EXPECT_TRUE(Retired->IsShutdownRequested());
-		ASSERT_NE(Host->GetEditorWorld(), nullptr);
-		ASSERT_NE(Host->GetEditorWorld()->GetCurrentLevel(), nullptr);
-		EXPECT_EQ(Host->GetPackage(), Host->GetEditorWorld()->GetCurrentLevel()->GetPackage());
-		EXPECT_TRUE(CurrentResource().empty());
+		EXPECT_TRUE(Loaded);
+		EXPECT_EQ(ErrorReports, PreviousErrorReports);
+		EXPECT_FALSE(OriginalWorld.IsValid());
+		EXPECT_EQ(CurrentResource(), Target.AssetPath.ToString());
+	}
+
+	TEST_F(FLevelMapLifecycleTests, ViewportVetoPreservesMapAndHistoryUntilRetry)
+	{
+		auto* Mode = ActivateCloseProbeMode();
+		ASSERT_NE(Mode, nullptr);
+		auto* History = Host->GetTransactor();
+		ASSERT_NE(History, nullptr);
+		ASSERT_GE(Host->BeginTransaction("Edit before map replacement"), 0);
+		ASSERT_TRUE(Actor->Modify());
+		ASSERT_TRUE(Actor->SetActorLabel("Recorded edit"));
+		Host->EndTransaction();
+		ASSERT_TRUE(History->CanUndo());
+
+		const auto Generation = Host->GetSceneGeneration();
+		int Notifications = 0;
+		FPackagePath SavedPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/ViewportVeto", SavedPath));
+		const auto Handle = Host->MapChanged.AddLambda([&](DWorld*, EMapChangeType) { ++Notifications; });
+		Mode->bFailExit = true;
+		EXPECT_FALSE(Host->Map_Load(Target.AssetPath));
+		EXPECT_NE(Diagnostic.find("Viewport edit still needs recovery."), std::string::npos);
+		EXPECT_EQ(Host->NewMap(), nullptr);
+		std::string Error;
+		EXPECT_FALSE(Host->CloseMap(Error));
+		EXPECT_EQ(Error, "Viewport edit still needs recovery.");
+		EXPECT_FALSE(Host->SaveMapAs(SavedPath, Error));
+		EXPECT_EQ(Error, "Viewport edit still needs recovery.");
+		EXPECT_EQ(Notifications, 0);
+		EXPECT_EQ(Host->GetEditorWorld(), World);
+		EXPECT_EQ(Host->GetSceneGeneration(), Generation);
+		EXPECT_EQ(CurrentResource(), Target.AssetPath.ToString());
+		EXPECT_TRUE(History->CanUndo());
+
+		Mode->bFailExit = false;
+		const bool Loaded = Host->Map_Load(Target.AssetPath);
+		Host->MapChanged.Remove(Handle);
+		EXPECT_TRUE(Loaded);
+		EXPECT_EQ(Notifications, 2);
+		EXPECT_FALSE(OriginalWorld.IsValid());
+		EXPECT_FALSE(History->CanUndo());
 	}
 
 	TEST_F(FLevelMapLifecycleTests, InvalidMapAdmissionPreservesWorldAndReportsError)

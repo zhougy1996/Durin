@@ -102,7 +102,11 @@ namespace Durin::LevelEditor
 	FSceneViewportPanel::~FSceneViewportPanel()
 	{
 		try { EditModeManager.DeactivateAllModes(); }
-		catch (const std::exception& Error) { DURIN_ERROR("Viewport mode shutdown failed: {}", Error.what()); }
+		catch (const std::exception& Error)
+		{
+			EditModeManager.ForgetEditor(LevelEditor);
+			DURIN_ERROR("Viewport mode shutdown failed: {}", Error.what());
+		}
 		for (const FConsoleCommandHandle Handle : ViewportConsoleCommandHandles)
 			FConsoleCommandRegistry::Get().UnregisterCommand(Handle);
 		if (EditorOwner.Get() != nullptr) EditorOwner.Get()->UnregisterAuxiliarySceneViewport(CameraPreviewSceneViewport.get());
@@ -186,17 +190,17 @@ namespace Durin::LevelEditor
 		return true;
 	}
 
-	auto FSceneViewportPanel::PrepareForLevelChange(FLevelEditorContext& Context) -> bool
+	auto FSceneViewportPanel::PrepareForLevelChange(std::string& Error) -> bool
 	{
 		// End edits while their original world and target policies are still valid.
 		try { EditModeManager.DeactivateAllModes(&LevelEditor); }
-		catch (const std::exception& Error) { Context.SetError(Error.what()); return false; }
+		catch (const std::exception& Exception) { Error = Exception.what(); return false; }
 		if (ViewportClient)
 		{
 			ViewportClient->GetTransformGizmo().CancelUpdate();
 			if (ViewportClient->GetTransformGizmo().IsDragging())
 			{
-				Context.SetError("Unable to restore the transform gesture before changing levels.");
+				Error = "Unable to restore the transform gesture before changing levels.";
 				return false;
 			}
 			ViewportClient->GetTransformGizmo().SetActiveTarget(nullptr);

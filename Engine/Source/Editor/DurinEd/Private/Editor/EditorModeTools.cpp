@@ -70,6 +70,13 @@ namespace Durin::LevelEditor
 		ActiveMode.Reset();
 		LastEditor = nullptr;
 	}
+
+	auto FEditorModeTools::ForgetEditor(const ILevelEditor& Editor) -> void
+	{
+		if (LastEditor != &Editor) return;
+		ActiveMode.Reset();
+		LastEditor = nullptr;
+	}
 } // namespace Durin::LevelEditor
 
 namespace Durin

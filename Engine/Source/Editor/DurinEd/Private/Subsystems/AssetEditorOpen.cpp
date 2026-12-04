@@ -38,27 +38,27 @@ namespace Durin
 			std::vector<FSoftObjectPath>& Reserved;
 			~FPathScope() { for (const auto& Path : Reserved) Paths.erase(Path); }
 		} PathScope{OpeningPaths, Reserved};
-		bool Opened = true;
+		bool Handled = true;
 		for (const auto& Target : Args.Assets)
 		{
 			if (const auto Found = Seen.find(Target.AssetPath); Found != Seen.end())
-			{ if (Found->second != Target.AssetClassName) Opened = false; continue; }
+			{ if (Found->second != Target.AssetClassName) Handled = false; continue; }
 			Seen.emplace(Target.AssetPath, Target.AssetClassName);
 			if (!Target.AssetPath.IsValid() || Target.AssetClassName.empty() || OpeningPaths.contains(Target.AssetPath))
-			{ Opened = false; continue; }
+			{ Handled = false; continue; }
 			const auto* Definition = FAssetDefinitionRegistry::Get().GetAssetDefinitionForClass(Target.AssetClassName);
-			if (!Definition) { Opened = false; continue; }
+			if (!Definition) { Handled = false; continue; }
 			const auto Support = Definition->GetAssetOpenSupport({Args.OpenMethod});
 			const auto Mode = Support.ResolveToolkitMode(Args.ToolkitMode, Args.Host ? std::optional(Args.Host->GetToolkitMode()) : std::nullopt);
 			if (Support.OpenMethod != Args.OpenMethod || !Mode || (Args.Host && !Args.Host->IsAvailable()))
-			{ Opened = false; continue; }
+			{ Handled = false; continue; }
 			Selection.push_back({Target, FStrongObjectPtr(const_cast<DAssetDefinition*>(Definition)), Support, *Mode});
 			OpeningPaths.insert(Target.AssetPath);
 			Reserved.push_back(Target.AssetPath);
 		}
 		if (Args.bCreateSingleEditor)
 		{
-			if (!Opened || (Selection.size() > 1 && std::ranges::any_of(Selection,
+			if (!Handled || (Selection.size() > 1 && std::ranges::any_of(Selection,
 				[](const auto& Entry) { return !Entry.Support.bSupportsMultipleAssets; }))) return false;
 			std::optional<EToolkitMode> Required;
 			for (const auto& Entry : Selection) if (Entry.Support.RequiredToolkitMode)
@@ -96,11 +96,11 @@ namespace Durin
 				} Scope{DispatchingDefinition, std::move(DispatchingDefinition)};
 				DispatchingDefinition = Selection[Batch.front()].Definition;
 				const auto* Definition = Cast<DAssetDefinition>(DispatchingDefinition.Get());
-				if (Definition->OpenAssets(Selected) != EAssetCommandResult::Handled) Opened = false;
+				if (Definition->OpenAssets(Selected) != EAssetCommandResult::Handled) Handled = false;
 			});
 			if (!CanCall()) return false;
 		}
-		return Opened;
+		return Handled;
 	}
 	auto DAssetEditorSubsystem::IsAssetOpen(const FSoftObjectPath& Path) const -> bool
 	{
