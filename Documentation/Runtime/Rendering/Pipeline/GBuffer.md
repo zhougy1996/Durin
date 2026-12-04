@@ -93,7 +93,7 @@ exact indirect-record reads. Optional async assignment is a logical role; it
 can map to the same physical graphics queue. No CPU readback drives rendering.
 Unavailable capability, incompatible/small/over-budget groups and pre-record
 shader, pipeline or command admission failures select direct draws. Allocation
-failure rejects the graph transaction before callbacks; submission or completion
+failure terminates execution when the resource is acquired; submission or completion
 failure follows the existing terminal RHI contract. Neither path silently
 publishes incomplete geometry or performs an unordered late redraw.
 

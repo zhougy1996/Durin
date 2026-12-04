@@ -933,10 +933,4 @@ namespace Durin
 			: MakeAttachmentView(Resources, Parameter.Texture, Parameter.Range, Member);
 	}
 
-	FRDGAllocatedResources::FRDGAllocatedResources(uint32 Count)
-		: Textures(Count), Buffers(Count), TextureViews(Count), AllocationIds(Count),
-		  AliasSources(Count, UINT32_MAX), AllocationDispositions(Count)
-	{
-	}
-
 }

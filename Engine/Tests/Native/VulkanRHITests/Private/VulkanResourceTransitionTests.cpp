@@ -64,21 +64,14 @@ namespace Durin::VulkanRHI
 			{
 			}
 
-			auto Allocate(std::span<const FRDGAllocationRequest> Requests,
-				FRDGAllocatedResources& OutResources)
-				-> void override
+			auto Acquire(const FRDGAllocationRequest& Request, const FRDGResourceBacking* Source,
+				std::shared_ptr<const FRDGAllocationRetirement>, FRDGResourceBacking& Backing, FRDGAllocationStatistics& Statistics) -> void override
 			{
-				for (const FRDGAllocationRequest& Request : Requests)
-				{
-					const bool bPublished =
-						Request.Kind == ERDGResourceKind::Texture
-						? OutResources.SetTexture(Request.ResourceId, Texture,
-							Request.ResourceId + 1)
-						: OutResources.SetBuffer(Request.ResourceId, Buffer,
-							Request.ResourceId + 1);
-					require(bPublished);
-				}
+				if (Request.Kind == ERDGResourceKind::Texture) Backing.Texture = Texture;
+				else Backing.Buffer = Buffer;
+				Backing.PhysicalAllocationId = Request.ResourceId + 1;
 			}
+
 
 		private:
 			FBufferRHIRef Buffer;
@@ -556,22 +549,23 @@ namespace Durin::VulkanRHI
 		public:
 			FTextureRHIRef Root;
 			std::map<uint32, FTextureRHIRef> Textures;
-			auto Allocate(std::span<const FRDGAllocationRequest> Requests, FRDGAllocatedResources& Output) -> void override
+			auto Acquire(const FRDGAllocationRequest& Request, const FRDGResourceBacking* Source,
+				std::shared_ptr<const FRDGAllocationRetirement>, FRDGResourceBacking& Backing, FRDGAllocationStatistics& Statistics) -> void override
 			{
-				Textures.clear();
-				for (const auto& Request : Requests)
+				auto Desc = FRHITextureCreateDesc::Create("AliasingTest", Request.TextureDesc.Dimension);
+				static_cast<FRHITextureDesc&>(Desc) = Request.TextureDesc;
+				Desc.Aliasing = ERHITransientAliasing::Enabled;
+				if (Source) Backing.Texture = GDynamicRHI->RHICreateAliasedTexture(Desc, Source->Texture);
+				else
 				{
-					auto Desc = FRHITextureCreateDesc::Create("AliasingTest", Request.TextureDesc.Dimension);
-					static_cast<FRHITextureDesc&>(Desc) = Request.TextureDesc;
-					Desc.Aliasing = ERHITransientAliasing::Enabled;
-					if (Request.AliasSourceId == UINT32_MAX)
-					{
-						if (!Root) Root = GDynamicRHI->RHICreateTexture(FRHICommandListImmediate::Get(), Desc);
-						Textures[Request.ResourceId] = Root;
-					}
-					else Textures[Request.ResourceId] = GDynamicRHI->RHICreateAliasedTexture(Desc, Textures.at(Request.AliasSourceId));
-					require(Output.SetTexture(Request.ResourceId, Textures[Request.ResourceId], 1, "fixture", Request.AliasSourceId));
+					if (!Root) Root = GDynamicRHI->RHICreateTexture(FRHICommandListImmediate::Get(), Desc);
+					Backing.Texture = Root;
 				}
+				Textures[Request.ResourceId] = Backing.Texture;
+				Backing.PhysicalAllocationId = 1;
+				Backing.bAliasRoot = !Source && Request.bHasAliasSuccessor;
+				Backing.AliasSourceId = Request.AliasSourceId;
+				Backing.AllocationDisposition = "fixture";
 			}
 		};
 		for (const char* Mode : {"inline", "threaded"})

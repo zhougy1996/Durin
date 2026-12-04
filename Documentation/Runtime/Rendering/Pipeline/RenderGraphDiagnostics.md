@@ -22,8 +22,8 @@ Detailed compiler records are materialized on demand.
 
 ## Budgets and Timing
 
-`AllocationStatistics` records active/retained resource counts and logical
-bytes, peak active bytes, cumulative reuse hits/misses, and evictions.
+`AllocationStatistics` records the high-water live resource count and bytes during this graph,
+current pool retention, allocator peak live bytes, cumulative reuse hits/misses, and evictions.
 Allocated resource records carry the allocator's stable, nonzero pointer-free
 allocation ID and hit/miss disposition. External resources carry the external
 disposition with allocation ID zero; culled resources also use ID

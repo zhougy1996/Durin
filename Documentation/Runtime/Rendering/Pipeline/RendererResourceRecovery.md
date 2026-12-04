@@ -334,21 +334,10 @@ generation; previously recorded consumers retain their own resource references.
 
 Frame-transient targets use the Renderer-private RDG allocator described by
 [Renderer Frame Preparation and Render Graph Execution](RendererFramePreparation.md).
-Allocation publishes only after every retained texture or buffer resolves.
-Each graph execution attempts missing allocations once, without moving shaders,
-PSOs, samplers, or committed view history into transient ownership.
-
-The graph frame executor derives one immutable requirements value after logical
-preparation and persistent-resource resolution, then the single-use graph builder sends
-one retained descriptor batch to `FRDGAllocator` before the first consuming
-pass. The pool key contains the complete allocation-compatible descriptor and
-excludes diagnostic names, observation tags, and feature identity. Texture and
-buffer requests share whole-batch reservation, pre-allocation
-eviction and publication. The allocator warns when protected entries or the
-active batch exceed the pool target. It allocates required backing and the graph
-validates the complete batch before recording. Invalid publication, incompatible
-backing and native creation failure terminate execution. Reclamation only
-releases completed resources. Pass callbacks receive the prepared resources.
+Each graph-created resource is acquired at its first recording boundary. The pool
+protects active borrows and pending GPU retirement, evicts idle resources before
+a miss, and warns on retained-byte budget overruns. An incompatible or missing
+backing terminates execution at acquisition. Extractions publish after recording.
 
 Qualification policy does not participate in generation state or mutate a
 prepared plan. A Renderer-private scoped policy may add feature-bounded target

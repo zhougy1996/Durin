@@ -2846,13 +2846,12 @@ namespace Durin::Tests
 		{
 		public:
 			explicit FUnpublishedAllocator(FRendererRDGAllocator& InPool) : Pool(InPool) {}
-			auto Allocate(std::span<const FRDGAllocationRequest> Requests,
-				FRDGAllocatedResources& Resources) -> void override
+			auto Acquire(const FRDGAllocationRequest& Request, const FRDGResourceBacking* Source,
+				std::shared_ptr<const FRDGAllocationRetirement>, FRDGResourceBacking& Backing, FRDGAllocationStatistics& Statistics) -> void override
 			{
-				std::vector<FRDGAllocationRequest> Copies(Requests.begin(), Requests.end());
-				for (auto& Copy : Copies) Copy.Retirement = std::make_shared<FRDGAllocationRetirement>();
-				return Pool.Allocate(Copies, Resources);
+				Pool.Acquire(Request, Source, std::make_shared<FRDGAllocationRetirement>(), Backing, Statistics);
 			}
+			auto Release(const FRDGAllocationRequest& Request, const FRDGResourceBacking& Backing) -> void override { Pool.Release(Request, Backing); }
 		private:
 			FRendererRDGAllocator& Pool;
 		};
@@ -2863,13 +2862,12 @@ namespace Durin::Tests
 			FInjectedRetirementAllocator(FRendererRDGAllocator& InPool,
 				std::shared_ptr<const FRDGAllocationRetirement> InRetirement)
 				: Pool(InPool), Retirement(std::move(InRetirement)) {}
-			auto Allocate(std::span<const FRDGAllocationRequest> Requests,
-				FRDGAllocatedResources& Resources) -> void override
+			auto Acquire(const FRDGAllocationRequest& Request, const FRDGResourceBacking* Source,
+				std::shared_ptr<const FRDGAllocationRetirement>, FRDGResourceBacking& Backing, FRDGAllocationStatistics& Statistics) -> void override
 			{
-				std::vector<FRDGAllocationRequest> Copies(Requests.begin(), Requests.end());
-				for (auto& Copy : Copies) Copy.Retirement = Retirement;
-				return Pool.Allocate(Copies, Resources);
+				Pool.Acquire(Request, Source, Retirement, Backing, Statistics);
 			}
+			auto Release(const FRDGAllocationRequest& Request, const FRDGResourceBacking& Backing) -> void override { Pool.Release(Request, Backing); }
 		private:
 			FRendererRDGAllocator& Pool;
 			std::shared_ptr<const FRDGAllocationRetirement> Retirement;
@@ -3071,7 +3069,7 @@ namespace Durin::Tests
 		FlushRenderingCommands();
 	}
 
-	TEST(FRendererRDGAllocatorTests, BucketsReserveDuplicateDescriptorsInCreationOrder)
+	TEST(FRendererRDGAllocatorTests, DisjointLifetimesReuseOneEntryPerDescriptor)
 	{
 		FAllocatorRenderingThreadScope RenderingThread;
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
@@ -3085,30 +3083,30 @@ namespace Durin::Tests
 				Requests.push_back({false, 1});
 			}
 			const auto First = ExecuteAllocationBatch(Allocator, Requests);
-			ASSERT_EQ(First.AllocationStatistics.ActiveResources, 128u);
+			ASSERT_EQ(First.AllocationStatistics.ActiveResources, 1u);
 			for (auto& Request : Requests) Request.bTexture = !Request.bTexture;
 			for (uint32 Batch = 0; Batch < 3; ++Batch)
 			{
 				const auto Reused = ExecuteAllocationBatch(Allocator, Requests);
-				ASSERT_EQ(Reused.AllocationStatistics.ActiveResources, 128u);
+				ASSERT_EQ(Reused.AllocationStatistics.ActiveResources, 1u);
 				for (size_t Index = 0; Index < Requests.size(); ++Index)
 					EXPECT_EQ(Reused.Resources[Index].PhysicalAllocationId,
 						First.Resources[Index ^ 1].PhysicalAllocationId);
 			}
-			EXPECT_EQ(RHI.Creates, 128u);
+			EXPECT_EQ(RHI.Creates, 2u);
 			const auto Replaced = ExecuteAllocationBatch(Allocator, {{false, 640}});
-			EXPECT_EQ(Replaced.AllocationStatistics.Evictions, 128u);
+			EXPECT_EQ(Replaced.AllocationStatistics.Evictions, 2u);
 			EXPECT_EQ(Replaced.AllocationStatistics.RetainedResources, 1u);
 			const auto Restored = ExecuteAllocationBatch(Allocator, Requests);
-			EXPECT_EQ(Restored.AllocationStatistics.ActiveResources, 128u);
-			EXPECT_EQ(Restored.AllocationStatistics.Evictions, 129u);
-			EXPECT_EQ(RHI.Creates, 257u);
+			EXPECT_EQ(Restored.AllocationStatistics.ActiveResources, 1u);
+			EXPECT_EQ(Restored.AllocationStatistics.Evictions, 3u);
+			EXPECT_EQ(RHI.Creates, 5u);
 			EXPECT_LE(RHI.PeakBytes, 640 * MiB);
 		});
 		FlushRenderingCommands();
 	}
 
-	TEST(FRendererRDGAllocatorTests, BatchEvictionMergesKindsAndReindexesSurvivors)
+	TEST(FRendererRDGAllocatorTests, PressureEvictsOldestIdleEntriesAcrossKinds)
 	{
 		FAllocatorRenderingThreadScope RenderingThread;
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
@@ -3116,22 +3114,21 @@ namespace Durin::Tests
 			FRendererResourceCoordinator Coordinator;
 			FRendererRDGAllocator Allocator(Coordinator);
 			const auto First = ExecuteAllocationBatch(Allocator,
-				{{true, 100}, {false, 100}, {true, 100}, {false, 100},
-					{true, 100}, {false, 100}});
+				{{true, 98}, {false, 99}, {true, 100}, {false, 101},
+					{true, 102}, {false, 103}});
 			const auto Evicted = ExecuteAllocationBatch(Allocator,
-				{{false, 240}, {true, 100}});
-			ASSERT_EQ(Evicted.AllocationStatistics.ActiveResources, 2u);
-			EXPECT_EQ(Evicted.AllocationStatistics.Evictions, 2u);
-			EXPECT_EQ(Evicted.AllocationStatistics.RetainedBytes, 640 * MiB);
+				{{false, 240}, {true, 102}});
+			ASSERT_EQ(Evicted.AllocationStatistics.ActiveResources, 1u);
+			EXPECT_EQ(Evicted.AllocationStatistics.Evictions, 3u);
+			EXPECT_EQ(Evicted.AllocationStatistics.RetainedBytes, 546 * MiB);
 			EXPECT_EQ(RHI.Collections, 1u);
 			const auto Reused = ExecuteAllocationBatch(Allocator,
-				{{true, 100}, {true, 100}, {false, 100}, {false, 100}, {false, 240}});
-			ASSERT_EQ(Reused.AllocationStatistics.ActiveResources, 5u);
-			EXPECT_EQ(Reused.Resources[0].PhysicalAllocationId, First.Resources[0].PhysicalAllocationId);
-			EXPECT_EQ(Reused.Resources[1].PhysicalAllocationId, First.Resources[4].PhysicalAllocationId);
-			EXPECT_EQ(Reused.Resources[2].PhysicalAllocationId, First.Resources[3].PhysicalAllocationId);
-			EXPECT_EQ(Reused.Resources[3].PhysicalAllocationId, First.Resources[5].PhysicalAllocationId);
-			EXPECT_EQ(Reused.Resources[4].PhysicalAllocationId, Evicted.Resources[0].PhysicalAllocationId);
+				{{true, 102}, {false, 101}, {false, 103}, {false, 240}});
+			ASSERT_EQ(Reused.AllocationStatistics.ActiveResources, 1u);
+			EXPECT_EQ(Reused.Resources[0].PhysicalAllocationId, First.Resources[4].PhysicalAllocationId);
+			EXPECT_EQ(Reused.Resources[1].PhysicalAllocationId, First.Resources[3].PhysicalAllocationId);
+			EXPECT_EQ(Reused.Resources[2].PhysicalAllocationId, First.Resources[5].PhysicalAllocationId);
+			EXPECT_EQ(Reused.Resources[3].PhysicalAllocationId, Evicted.Resources[0].PhysicalAllocationId);
 			EXPECT_EQ(RHI.Creates, 7u);
 			EXPECT_LE(RHI.PeakBytes, 640 * MiB);
 		});
@@ -3147,29 +3144,29 @@ namespace Durin::Tests
 			FRendererRDGAllocator Allocator(Coordinator);
 			const auto First = ExecuteAllocationBatch(Allocator,
 				{{true, 1, true}, {true, 1}, {false, 1, true}, {false, 1}});
-			ASSERT_EQ(First.AllocationStatistics.ActiveResources, 4u);
+			ASSERT_EQ(First.AllocationStatistics.ActiveResources, 3u);
 			EXPECT_EQ(First.AllocationStatistics.RetainedResources, 2u);
 			const auto Second = ExecuteAllocationBatch(Allocator,
 				{{true, 1}, {true, 1}, {false, 1}, {false, 1}});
-			ASSERT_EQ(Second.AllocationStatistics.ActiveResources, 4u);
+			ASSERT_EQ(Second.AllocationStatistics.ActiveResources, 1u);
 			EXPECT_EQ(Second.Resources[0].PhysicalAllocationId, First.Resources[1].PhysicalAllocationId);
 			EXPECT_EQ(Second.Resources[2].PhysicalAllocationId, First.Resources[3].PhysicalAllocationId);
-			EXPECT_GT(Second.Resources[1].PhysicalAllocationId, First.Resources[3].PhysicalAllocationId);
-			EXPECT_GT(Second.Resources[3].PhysicalAllocationId, First.Resources[3].PhysicalAllocationId);
-			EXPECT_EQ(RHI.Creates, 6u);
+			EXPECT_EQ(Second.Resources[1].PhysicalAllocationId, Second.Resources[0].PhysicalAllocationId);
+			EXPECT_EQ(Second.Resources[3].PhysicalAllocationId, Second.Resources[2].PhysicalAllocationId);
+			EXPECT_EQ(RHI.Creates, 4u);
 			Allocator.Release_RenderThread();
 			const auto Released = ExecuteAllocationBatch(Allocator, {{true, 1}, {false, 1}});
-			EXPECT_EQ(Released.AllocationStatistics.ActiveResources, 2u);
-			EXPECT_EQ(RHI.Creates, 8u);
+			EXPECT_EQ(Released.AllocationStatistics.ActiveResources, 1u);
+			EXPECT_EQ(RHI.Creates, 6u);
 			Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::Device, {});
 			const auto Invalidated = ExecuteAllocationBatch(Allocator, {{true, 1}, {false, 1}});
-			EXPECT_EQ(Invalidated.AllocationStatistics.ActiveResources, 2u);
-			EXPECT_EQ(RHI.Creates, 10u);
+			EXPECT_EQ(Invalidated.AllocationStatistics.ActiveResources, 1u);
+			EXPECT_EQ(RHI.Creates, 8u);
 		});
 		FlushRenderingCommands();
 	}
 
-	TEST(FRendererRDGAllocatorTests, ReservesWholeBatchAndCollectsBeforeCreating)
+	TEST(FRendererRDGAllocatorTests, NonOverlappingRequestsUsePeakLiveBytes)
 	{
 		FAllocatorRenderingThreadScope RenderingThread;
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
@@ -3178,17 +3175,17 @@ namespace Durin::Tests
 			FRendererRDGAllocator Allocator(Coordinator);
 			const auto First = ExecuteAllocationBatch(Allocator,
 				{{true, 200}, {true, 200}, {false, 200}});
-			ASSERT_EQ(First.AllocationStatistics.ActiveBytes, 600 * MiB);
+			ASSERT_EQ(First.AllocationStatistics.ActiveBytes, 200 * MiB);
 			const auto Second = ExecuteAllocationBatch(Allocator,
 				{{false, 240}, {true, 200}, {true, 200}});
-			EXPECT_EQ(Second.AllocationStatistics.ActiveBytes, 640 * MiB);
-			EXPECT_EQ(RHI.Creates, 4u);
-			EXPECT_EQ(RHI.Collections, 1u);
+			EXPECT_EQ(Second.AllocationStatistics.ActiveBytes, 240 * MiB);
+			EXPECT_EQ(RHI.Creates, 3u);
+			EXPECT_EQ(RHI.Collections, 0u);
 			EXPECT_LE(RHI.PeakBytes, 640 * MiB);
-			EXPECT_EQ(Second.AllocationStatistics.Evictions, 1u);
+			EXPECT_EQ(Second.AllocationStatistics.Evictions, 0u);
 			EXPECT_EQ(First.Resources[0].PhysicalAllocationId, Second.Resources[1].PhysicalAllocationId);
 			EXPECT_EQ(First.Resources[1].PhysicalAllocationId, Second.Resources[2].PhysicalAllocationId);
-			EXPECT_NE(Second.Resources[1].PhysicalAllocationId, Second.Resources[2].PhysicalAllocationId);
+			EXPECT_EQ(Second.Resources[1].PhysicalAllocationId, Second.Resources[2].PhysicalAllocationId);
 		});
 		FlushRenderingCommands();
 	}

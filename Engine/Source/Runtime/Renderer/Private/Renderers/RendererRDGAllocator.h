@@ -41,9 +41,9 @@ namespace Durin
 		auto GetObservedRetainedBytes_RenderThread(
 			ERDGAllocationObservation Observation) const -> uint64;
 		auto Release_RenderThread() -> void;
-		auto Allocate(std::span<const FRDGAllocationRequest> Requests,
-			FRDGAllocatedResources& OutResources)
-			-> void override;
+		auto Acquire(const FRDGAllocationRequest& Request, const FRDGResourceBacking* AliasSource,
+			std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing, FRDGAllocationStatistics& Statistics) -> void override;
+		auto Release(const FRDGAllocationRequest& Request, const FRDGResourceBacking& Backing) -> void override;
 
 
 	private:

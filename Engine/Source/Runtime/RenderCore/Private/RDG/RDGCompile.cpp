@@ -835,7 +835,7 @@ namespace Durin
 		auto BuildSubmissionBatches(FGraphPassView Passes, std::span<const FRDGCompiledPass> ScheduledPasses,
 			std::span<const FRDGDependency> Dependencies, std::span<const uint32> DeclarationToPass,
 			std::span<const FPassHandoff> PassHandoffs, const FRDGBarrierBatch& FinalBarriers,
-			bool bAsyncEnabled, const auto& UploadBytesForPass,
+			bool bAsyncEnabled,
 			std::vector<FRDGSubmissionBatch>& Batches) -> std::vector<FRDGSubmissionId>
 		{
 			const auto ScheduledCount = static_cast<uint32>(ScheduledPasses.size());
@@ -870,7 +870,7 @@ namespace Durin
 			for (uint32 Index = 0; Index < ScheduledCount; ++Index)
 			{
 				const auto Queue = QueueForPass(Index);
-				const uint64 UploadBytes = UploadBytesForPass(Index);
+				const uint64 UploadBytes = Passes[ScheduledPasses[Index].DeclarationIndex].BufferUploadBytes;
 				const bool bPreviousDispatch = Index != 0 && Batches.back().bDispatchAfter;
 				const bool bJoinUploads = !bPreviousDispatch && UploadBytes != 0 && UploadBatchBytes != 0
 					&& Batches.back().Queue == Queue
@@ -892,7 +892,8 @@ namespace Durin
 				else
 				{
 					Batches.push_back({.Id = {static_cast<uint32>(Batches.size())},
-						.Queue = Queue, .FirstPass = Index, .NumPasses = 1});
+						.Queue = Queue, .FirstPass = Index, .NumPasses = 1,
+						.Type = UploadBytes ? ERDGSubmissionBatchType::Upload : ERDGSubmissionBatchType::Ordinary});
 					UploadBatchBytes = UploadBytes;
 				}
 				Batches.back().bDispatchAfter =
@@ -904,7 +905,7 @@ namespace Durin
 			{
 				PassToSubmission[ScheduledCount] = {static_cast<uint32>(Batches.size())};
 				Batches.push_back({.Id = PassToSubmission[ScheduledCount],
-					.FirstPass = ScheduledCount, .bEpilogue = true});
+					.FirstPass = ScheduledCount, .Type = ERDGSubmissionBatchType::Epilogue});
 			}
 			return PassToSubmission;
 		}
@@ -989,20 +990,6 @@ namespace Durin
 			std::span<const uint32> DeclarationToPass, std::span<const FRDGSubmissionId> PassToSubmission,
 			FRDGExecutionPlan& Execution) -> void
 		{
-			for (uint32 HandoffIndex = 0; HandoffIndex < Execution.Handoffs.size(); ++HandoffIndex)
-			{
-				const auto& Handoff = Execution.Handoffs[HandoffIndex];
-				if (Handoff.ProducerCount != 1) continue;
-				const auto Producer = Handoff.ProducerStorage[0];
-				auto Existing = std::ranges::find_if(Execution.SplitBarriers, [&](const auto& Batch) {
-					return Batch.Producer == Producer && Batch.Consumer == Handoff.Consumer;
-				});
-				if (Existing == Execution.SplitBarriers.end())
-				{
-					Execution.SplitBarriers.push_back({Producer, Handoff.Consumer, {HandoffIndex}});
-				}
-				else Existing->HandoffIndices.push_back(HandoffIndex);
-			}
 			Execution.Dependencies.reserve(Dependencies.size() + PassToSubmission.size() - 1);
 			for (const auto& Edge : Dependencies)
 			{
@@ -1020,15 +1007,57 @@ namespace Durin
 				auto& Tail = QueueTails[static_cast<size_t>(Batch.Queue)];
 				if (Tail != UINT32_MAX)
 					Execution.Dependencies.push_back({{Tail}, Batch.Id, ERDGDependencyKind::Execution, "queue-order"});
-				if (Batch.bEpilogue && QueueTails[1] != UINT32_MAX)
+				if (Batch.Type == ERDGSubmissionBatchType::Epilogue && QueueTails[1] != UINT32_MAX)
 					Execution.Dependencies.push_back({{QueueTails[1]}, Batch.Id, ERDGDependencyKind::Execution, "queue-join"});
 				Tail = Batch.Id.Index;
 			}
-			for (const auto& Handoff : Execution.Handoffs)
+			for (uint32 Index = 0; Index < Execution.Handoffs.size(); ++Index)
+			{
+				const auto& Handoff = Execution.Handoffs[Index];
+				auto& Consumer = Execution.Batches[Handoff.Consumer.Index];
+				FRDGSubmissionBatch* Source = nullptr;
 				for (const auto Producer : Handoff.GetProducers())
-					if (Execution.Batches[Producer.Index].Queue != Execution.Batches[Handoff.Consumer.Index].Queue)
+				{
+					auto& Batch = Execution.Batches[Producer.Index];
+					if (Batch.Queue == Handoff.SourceQueue) Source = &Batch;
+					if (Batch.Queue != Consumer.Queue)
 						Execution.Dependencies.push_back({Producer, Handoff.Consumer,
 							ERDGDependencyKind::Execution, "resource-handoff"});
+				}
+				if (Handoff.SourceQueue != Consumer.Queue)
+				{
+					if (Source) Source->TransferHandoffIndices.push_back(Index);
+					else
+					{
+						require(Handoff.SourceQueue == ERDGQueueAssignment::Graphics);
+						Execution.InitialTransferHandoffIndices.push_back(Index);
+						Consumer.bWaitForInitialTransfer = true;
+					}
+				}
+
+				// A logical queue change may still lower to a split on a single physical queue.
+				if (Handoff.ProducerCount != 1) continue;
+				const auto Producer = Handoff.ProducerStorage[0];
+				auto& Splits = Execution.Batches[Producer.Index].SplitBarrierIndices;
+				const auto Existing = std::ranges::find_if(Splits, [&](uint32 Split) {
+					return Execution.SplitBarriers[Split].Consumer == Handoff.Consumer;
+				});
+				if (Existing == Splits.end())
+				{
+					Splits.push_back(static_cast<uint32>(Execution.SplitBarriers.size()));
+					Execution.SplitBarriers.push_back({Producer, Handoff.Consumer, {Index}});
+				}
+				else Execution.SplitBarriers[*Existing].HandoffIndices.push_back(Index);
+			}
+
+			for (const auto& Edge : Execution.Dependencies)
+				Execution.Batches[Edge.After.Index].Predecessors.push_back(Edge.Before);
+			for (auto& Batch : Execution.Batches)
+			{
+				auto& Inputs = Batch.Predecessors;
+				std::ranges::sort(Inputs, {}, &FRDGSubmissionId::Index);
+				Inputs.erase(std::unique(Inputs.begin(), Inputs.end()), Inputs.end());
+			}
 		}
 
 		auto BuildAllocationRequests(std::span<const FGraphResource> Resources,
@@ -1060,17 +1089,13 @@ namespace Durin
 
 		auto BuildSubmissionReachability(const FRDGExecutionPlan& Plan) -> std::vector<FQueueFrontier>
 		{
-			std::vector<std::vector<uint32>> Predecessors(Plan.Batches.size());
-			for (const auto& Edge : Plan.Dependencies)
-				Predecessors[Edge.After.Index].push_back(Edge.Before.Index);
-
 			std::vector<FQueueFrontier> Reachable(Plan.Batches.size(), {0, 0});
 			for (const auto& Batch : Plan.Batches)
 			{
 				auto& Frontier = Reachable[Batch.Id.Index];
-				for (uint32 Before : Predecessors[Batch.Id.Index])
+				for (const auto Before : Batch.Predecessors)
 					for (size_t Queue = 0; Queue < Frontier.size(); ++Queue)
-						Frontier[Queue] = std::max(Frontier[Queue], Reachable[Before][Queue]);
+						Frontier[Queue] = std::max(Frontier[Queue], Reachable[Before.Index][Queue]);
 				Frontier[static_cast<size_t>(Batch.Queue)] = Batch.Id.Index + 1;
 			}
 			return Reachable;
@@ -1102,7 +1127,7 @@ namespace Durin
 				for (uint32 ResourceId : GetPassResources(Index))
 					LastUsers[ResourceId][Queue] = Submission + 1;
 			}
-			if (!Plan.Batches.empty() && Plan.Batches.back().bEpilogue)
+			if (!Plan.Batches.empty() && Plan.Batches.back().Type == ERDGSubmissionBatchType::Epilogue)
 			{
 				const auto Epilogue = Plan.Batches.back().Id.Index + 1;
 				const auto Graphics = static_cast<size_t>(ERDGQueueAssignment::Graphics);
@@ -1143,6 +1168,7 @@ namespace Durin
 					continue;
 				}
 
+				Requests[*Tail].bHasAliasSuccessor = true;
 				Request.AliasSourceId = Requests[*Tail].ResourceId;
 				Handoffs.push_back({Request.AliasSourceId, Request.ResourceId, Request.FirstPass});
 				*Tail = Index;
@@ -1150,6 +1176,52 @@ namespace Durin
 			return Handoffs;
 		}
 
+	}
+
+	auto FRDGBuilder::FCompiledState::BuildResourceSchedule() -> void
+	{
+		auto& Plan = ExecutionPlan;
+		Plan.PassResourceEvents.resize(Passes.size());
+		AllocationRequestIndices.resize(Resources.size(), UINT32_MAX);
+		const auto Epilogue = static_cast<uint32>(Passes.size());
+		std::vector<uint32> ReleasePass(Resources.size());
+		for (uint32 Index = 0; Index < AllocationRequests.size(); ++Index)
+		{
+			const auto& Request = AllocationRequests[Index];
+			AllocationRequestIndices[Request.ResourceId] = Index;
+			Plan.PassResourceEvents[Request.FirstPass].Acquire.push_back(Request.ResourceId);
+			RuntimePasses[Request.FirstPass].AliasBarrierResources.push_back(Request.ResourceId);
+			ReleasePass[Request.ResourceId] = Request.LastPass;
+		}
+
+		for (const auto& Alias : Plan.AliasingHandoffs) ReleasePass[Alias.BeforeResource] = Alias.ConsumerPass;
+		for (const auto& Barrier : FinalBarriers.GetBufferTransitions()) ReleasePass[Barrier.ResourceId] = Epilogue;
+		for (const auto& Barrier : FinalBarriers.GetTextureTransitions()) ReleasePass[Barrier.ResourceId] = Epilogue;
+
+		for (const auto& Request : AllocationRequests)
+		{
+			if (Request.bExtracted) continue;
+			const uint32 End = ReleasePass[Request.ResourceId];
+			auto& Releases = End == Epilogue ? Plan.EpilogueReleases : Plan.PassResourceEvents[End].Release;
+			Releases.push_back(Request.ResourceId);
+		}
+
+		// Keep pass order within both lists, including alias predecessors at a handoff.
+		for (uint32 Index = 0; Index < Passes.size(); ++Index)
+		{
+			if (!Passes[Index].bRasterBegin || Passes[Index].bRasterEnd) continue;
+			auto& First = Plan.PassResourceEvents[Index];
+			auto Releases = std::move(First.Release);
+			do
+			{
+				auto& Member = Plan.PassResourceEvents[++Index];
+				First.Acquire.append_range(Member.Acquire);
+				Member.Acquire.clear();
+				Releases.append_range(Member.Release);
+				Member.Release.clear();
+			} while (!Passes[Index].bRasterEnd);
+			Plan.PassResourceEvents[Index].Release = std::move(Releases);
+		}
 	}
 
 	auto FRDGBuilder::Compile() -> FRDGCompileResult
@@ -1289,8 +1361,6 @@ namespace Durin
 						? &State->Passes[ScheduledIndex].ParameterizedExecute : nullptr,
 					.RecordingExecute = ScheduledIndex < State->Passes.size()
 						? &State->Passes[ScheduledIndex].RecordingExecute : nullptr,
-					.RecordingPolicy = Pass.RecordingPolicy,
-					.BufferUploadBytes = Pass.BufferUploadBytes,
 					.ParameterLayout = Pass.ParameterLayout,
 					.Parameters = Pass.Parameters,
 					.OptionalAliases = Pass.OptionalAliases.View()};
@@ -1331,14 +1401,31 @@ namespace Durin
 			std::vector<uint32> DeclarationToPass(PassCount, UINT32_MAX);
 			for (uint32 Index = 0; Index < ScheduledCount; ++Index)
 				DeclarationToPass[CompiledState->Passes[Index].DeclarationIndex] = Index;
+			std::vector<uint32> PrerequisiteEnds(ScheduledCount, 0);
 			for (const auto& Edge : CompiledState->Dependencies)
 			{
 				const uint32 Before = DeclarationToPass[Edge.BeforePass];
 				const uint32 After = DeclarationToPass[Edge.AfterPass];
 				require(Before != UINT32_MAX && After != UINT32_MAX && Before < After);
 				if (!Edge.bRecordingPrerequisite) continue;
-				auto& Boundary = CompiledState->RuntimePasses[After].PrerequisiteEnd;
+				auto& Boundary = PrerequisiteEnds[After];
 				Boundary = std::max(Boundary, Before + 1);
+			}
+			constexpr uint32 MaxParallelRecordingPasses = 8;
+			auto CanRecordInParallel = [&](uint32 Index) {
+				const auto& Pass = Passes[CompiledState->Passes[Index].DeclarationIndex];
+				return Pass.RecordingPolicy == ERDGRecordingPolicy::Parallel && Pass.RecordingExecute;
+			};
+			for (uint32 First = 0; First < ScheduledCount;)
+			{
+				uint32 End = First + 1;
+				if (CanRecordInParallel(First))
+				{
+					while (End < ScheduledCount && End - First < MaxParallelRecordingPasses
+						&& PrerequisiteEnds[End] <= First && CanRecordInParallel(End)) ++End;
+					if (End - First > 1) CompiledState->RuntimePasses[First].ParallelRecordingEnd = End;
+				}
+				First = End;
 			}
 			const auto PassHandoffs = BuildPassBarriers(Cells, Passes, State->Resources, TrackingUses,
 				DeclarationToPass, State->bAsyncComputeEnabled, State->Budget,
@@ -1347,10 +1434,23 @@ namespace Durin
 
 			const auto PassToSubmission = BuildSubmissionBatches(Passes, CompiledState->Passes,
 				CompiledState->Dependencies, DeclarationToPass, *PassHandoffs, CompiledState->FinalBarriers,
-				State->bAsyncComputeEnabled,
-				[&](uint32 Index) { return CompiledState->RuntimePasses[Index].BufferUploadBytes; },
-				Execution.Batches);
+				State->bAsyncComputeEnabled, Execution.Batches);
 			MergeRasterPasses(Passes, CompiledState->Passes, PassToSubmission);
+			for (uint32 Index = 0; Index < ScheduledCount; ++Index)
+			{
+				const auto& Pass = CompiledState->Passes[Index];
+				if (!Pass.bRasterBegin) continue;
+				auto& Attachments = CompiledState->RuntimePasses[Index].RasterAttachments;
+				uint32 NextColorSlot = 0;
+				for (const auto& Use : Passes[Pass.DeclarationIndex].Uses)
+				{
+					if (!Use.bGraphAttachment) continue;
+					Attachments.push_back({.ResourceIndex = Use.ResourceIndex,
+						.ColorSlot = Use.Access == ERHIAccess::ColorAttachmentReadWrite ? NextColorSlot++ : 0,
+						.Range = Use.TextureRange, .Access = Use.Access, .LoadAction = Use.LoadAction,
+						.StoreAction = Use.bStore ? ERHIRenderTargetStoreAction::Store : ERHIRenderTargetStoreAction::DontCare});
+				}
+			}
 			LowerSubmissionHandoffs(*PassHandoffs, CompiledState->Passes, PassToSubmission, Execution);
 			BuildSubmissionDependencies(CompiledState->Dependencies, DeclarationToPass, PassToSubmission, Execution);
 
@@ -1360,6 +1460,8 @@ namespace Durin
 				Execution.AliasingHandoffs = PlanTransientAliasing(State->Resources, CompiledState->Passes,
 					PassToSubmission, CompiledState->FinalBarriers, Execution, CompiledState->AllocationRequests,
 					[&](uint32 Index) -> std::span<const uint32> { return CompiledState->RuntimePasses[Index].ResourceIndices; });
+
+			CompiledState->BuildResourceSchedule();
 
 			std::ranges::sort(CompiledState->Dependencies,
 				[](const auto& A, const auto& B) {

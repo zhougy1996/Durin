@@ -71,22 +71,23 @@ namespace Durin::VulkanRHI
 		public:
 			FTextureRHIRef Root;
 			std::map<uint32, FTextureRHIRef> Textures;
-			auto Allocate(std::span<const FRDGAllocationRequest> Requests, FRDGAllocatedResources& Output) -> void override
+			auto Acquire(const FRDGAllocationRequest& Request, const FRDGResourceBacking* Source,
+				std::shared_ptr<const FRDGAllocationRetirement>, FRDGResourceBacking& Backing, FRDGAllocationStatistics& Statistics) -> void override
 			{
-				Textures.clear();
-				for (const auto& R : Requests)
+				auto Desc = FRHITextureCreateDesc::Create("AliasingTest", Request.TextureDesc.Dimension);
+				static_cast<FRHITextureDesc&>(Desc) = Request.TextureDesc;
+				Desc.Aliasing = ERHITransientAliasing::Enabled;
+				if (Source) Backing.Texture = GDynamicRHI->RHICreateAliasedTexture(Desc, Source->Texture);
+				else
 				{
-					auto Desc = FRHITextureCreateDesc::Create("AliasImage", R.TextureDesc.Dimension);
-					static_cast<FRHITextureDesc&>(Desc) = R.TextureDesc;
-					Desc.Aliasing = ERHITransientAliasing::Enabled;
-					if (R.AliasSourceId == UINT32_MAX)
-					{
-						if (!Root) Root = GDynamicRHI->RHICreateTexture(FRHICommandListImmediate::Get(), Desc);
-						Textures[R.ResourceId] = Root;
-					}
-					else Textures[R.ResourceId] = GDynamicRHI->RHICreateAliasedTexture(Desc, Textures.at(R.AliasSourceId));
-					require(Output.SetTexture(R.ResourceId, Textures[R.ResourceId], 1, "fixture", R.AliasSourceId));
+					if (!Root) Root = GDynamicRHI->RHICreateTexture(FRHICommandListImmediate::Get(), Desc);
+					Backing.Texture = Root;
 				}
+				Textures[Request.ResourceId] = Backing.Texture;
+				Backing.PhysicalAllocationId = 1;
+				Backing.bAliasRoot = !Source && Request.bHasAliasSuccessor;
+				Backing.AliasSourceId = Request.AliasSourceId;
+				Backing.AllocationDisposition = "fixture";
 			}
 		};
 

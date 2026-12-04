@@ -68,12 +68,12 @@ namespace Durin
 				for (const auto Producer : Handoff.GetProducers())
 					EXPECT_LT(Producer.Index, Handoff.Consumer.Index);
 				const auto& Batch = Capture.ExecutionPlan.Batches[Handoff.Consumer.Index];
-				if (!Batch.bEpilogue)
+				if (Batch.Type != ERDGSubmissionBatchType::Epilogue)
 				{
 					ASSERT_GE(Handoff.ConsumerPass, Batch.FirstPass);
 					ASSERT_LT(Handoff.ConsumerPass, Batch.FirstPass + Batch.NumPasses);
 				}
-				const auto& Barriers = Batch.bEpilogue ? Builder.GetFinalBarriers()
+				const auto& Barriers = Batch.Type == ERDGSubmissionBatchType::Epilogue ? Builder.GetFinalBarriers()
 					: Builder.GetPasses()[Handoff.ConsumerPass].Barriers;
 				if (Handoff.bTexture)
 				{
@@ -437,6 +437,11 @@ namespace Durin
 			bool bAliasResources = false;
 			uint32 AllocationCount = 0;
 			std::function<void()> OnAllocate;
+			std::function<void(uint32)> OnRelease;
+			auto Release(const FRDGAllocationRequest& Request, const FRDGResourceBacking&) -> void override
+			{
+				if (OnRelease) OnRelease(Request.ResourceId);
+			}
 			std::vector<FRDGAllocationRequest> LastRequests;
 			std::vector<FTextureRHIRef> CreatedTextures;
 			FTextureRHIRef TextureOverride;
@@ -444,52 +449,39 @@ namespace Durin
 			std::unordered_map<uint32, FTextureRHIRef> TextureOverrides;
 			std::unordered_map<uint32, FBufferRHIRef> BufferOverrides;
 
-			auto Allocate(std::span<const FRDGAllocationRequest> Requests,
-				FRDGAllocatedResources& OutResources)
-				-> void override
+			auto Acquire(const FRDGAllocationRequest& Request, const FRDGResourceBacking* Source,
+				std::shared_ptr<const FRDGAllocationRetirement>, FRDGResourceBacking& Backing, FRDGAllocationStatistics& Statistics) -> void override
 			{
 				if (OnAllocate) OnAllocate();
-				LastRequests.assign(Requests.begin(), Requests.end());
-				if (bFail)
+				LastRequests.push_back(Request);
+				requiref(!bFail, "Test RDG allocation failed.");
+				if (bOmitResources) return;
+				++AllocationCount;
+				Backing.AliasSourceId = bAliasResources ? Request.AliasSourceId : UINT32_MAX;
+				Backing.PhysicalAllocationId = bAliasResources && Source ? Source->PhysicalAllocationId : AllocationCount;
+				Backing.bAliasRoot = bAliasResources && !Source && Request.bHasAliasSuccessor;
+				Backing.AllocationDisposition = "allocated";
+				if (Request.Kind == ERDGResourceKind::Texture)
 				{
-					requiref(false, "Test RDG allocation failed.");
+					FRHITextureCreateDesc Desc = FRHITextureCreateDesc::Create(
+						"TestRDG", Request.TextureDesc.Dimension);
+					static_cast<FRHITextureDesc&>(Desc) = Request.TextureDesc;
+					const auto Override = TextureOverrides.find(Request.ResourceId);
+					auto Texture = Override != TextureOverrides.end()
+						? Override->second : (TextureOverride
+							? TextureOverride : MakeRefCount<FRHITexture>(Desc));
+					CreatedTextures.push_back(Texture);
+					Backing.Texture = std::move(Texture);
 				}
-				if (bOmitResources)
+				else
 				{
-
-					return;
-				}
-				std::unordered_map<uint32, uint64> AllocationIds;
-				for (const FRDGAllocationRequest& Request : Requests)
-				{
-					++AllocationCount;
-					const uint32 AliasSource = bAliasResources ? Request.AliasSourceId : UINT32_MAX;
-					const uint64 AllocationId = AliasSource == UINT32_MAX ? AllocationCount : AllocationIds.at(AliasSource);
-					AllocationIds[Request.ResourceId] = AllocationId;
-					if (Request.Kind == ERDGResourceKind::Texture)
-					{
-						FRHITextureCreateDesc Desc = FRHITextureCreateDesc::Create(
-							"TestRDG", Request.TextureDesc.Dimension);
-						static_cast<FRHITextureDesc&>(Desc) = Request.TextureDesc;
-						const auto Override = TextureOverrides.find(Request.ResourceId);
-						auto Texture = Override != TextureOverrides.end()
-							? Override->second : (TextureOverride
-								? TextureOverride : MakeRefCount<FRHITexture>(Desc));
-						CreatedTextures.push_back(Texture);
-						require(OutResources.SetTexture(Request.ResourceId,
-							std::move(Texture), AllocationId, "allocated", AliasSource));
-					}
-					else
-					{
-						const auto Override = BufferOverrides.find(Request.ResourceId);
-						auto Buffer = Override != BufferOverrides.end()
-							? Override->second : (BufferOverride
-								? BufferOverride : MakeRefCount<FRHIBuffer>(
-									FRHIBufferCreateDesc::Create("TestRDG",
-										Request.BufferDesc)));
-						require(OutResources.SetBuffer(Request.ResourceId,
-							std::move(Buffer), AllocationId, "allocated", AliasSource));
-					}
+					const auto Override = BufferOverrides.find(Request.ResourceId);
+					auto Buffer = Override != BufferOverrides.end()
+						? Override->second : (BufferOverride
+							? BufferOverride : MakeRefCount<FRHIBuffer>(
+								FRHIBufferCreateDesc::Create("TestRDG",
+									Request.BufferDesc)));
+					Backing.Buffer = std::move(Buffer);
 				}
 			}
 		};
@@ -1188,6 +1180,111 @@ namespace Durin
 		}
 	}
 
+	TEST_F(FRDGTests, RasterGroupBindsColorSlotsInOrderAcrossDepthAttachment)
+	{
+		struct FParameters
+		{
+			FRDGColorAttachmentBinding First;
+			FRDGDepthStencilAttachmentBinding Depth;
+			FRDGColorAttachmentBinding Second;
+			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+			{
+				static const std::array Members{
+					MakeRDGColorAttachmentBindingMetadata<FParameters, decltype(First)>("First", offsetof(FParameters, First)),
+					MakeRDGDepthStencilAttachmentBindingMetadata<FParameters, decltype(Depth)>("Depth", offsetof(FParameters, Depth)),
+					MakeRDGColorAttachmentBindingMetadata<FParameters, decltype(Second)>("Second", offsetof(FParameters, Second))};
+				static const auto Metadata = MakeInlineRDGParametersMetadata<FParameters>("RasterSlots", Members);
+				return &Metadata;
+			}
+		};
+		class FContext final : public FBarrierRecordingContext
+		{
+		public:
+			uint32 Begins = 0;
+			auto RHIBeginRenderPass(const FRHIRenderPassInfo& Info, FName) -> void override
+			{
+				++Begins;
+				const auto& Layout = Info.RenderTargetLayout;
+				ASSERT_EQ(Layout.NumColorRenderTargets, 2u);
+				ASSERT_TRUE(Layout.bHasDepthStencil);
+				ASSERT_TRUE(Info.DepthStencilRenderTargetView);
+				EXPECT_EQ(Info.DepthStencilRenderTargetView->GetDesc().Range.Aspects, ERHITextureAspect::Depth);
+				for (uint32 Slot = 0; Slot < 2; ++Slot)
+				{
+					ASSERT_TRUE(Info.ColorRenderTargetViews[Slot]);
+					EXPECT_EQ(Info.ColorRenderTargetViews[Slot]->GetDesc().Range.FirstArrayLayer, 1u - Slot);
+					EXPECT_EQ(Layout.ColorAttachments[Slot].RenderTarget.LoadAction, ERHIRenderTargetLoadAction::Clear);
+				}
+				EXPECT_EQ(Layout.ColorAttachments[1].RenderTarget.StoreAction, ERHIRenderTargetStoreAction::DontCare);
+			}
+			auto RHIEndRenderPass() -> void override { EXPECT_EQ(Begins, 1u); }
+		} Backend;
+		FRHICommandListExecutor Executor(Backend);
+		FRDGBuilder Builder;
+		auto Color = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2DArray("Layers")
+			.SetExtent(16, 16).SetArraySize(2).SetFormat(EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable));
+		auto Depth = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Depth", 16, 16, EPixelFormat::D24S8)
+			.SetFlags(ETextureCreateFlags::DepthStencilTargetable));
+		const auto Layers = Builder.RegisterExternalTexture(Color, "Layers", ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite);
+		const auto DepthHandle = Builder.RegisterExternalTexture(Depth, "Depth", ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite);
+		auto Parameters = Builder.AllocParameters<FParameters>();
+		Parameters->First = {Layers, {ERHITextureAspect::Color, 0, 1, 1, 1}, ERHIRenderTargetLoadAction::Clear};
+		Parameters->Depth = {DepthHandle, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
+		Parameters->Second = {Layers, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear,
+			ERHIRenderTargetStoreAction::DontCare};
+		Builder.AddRasterPass("Raster", std::move(Parameters),
+			[](FRHICommandListImmediate&, const FParameters&, const FRDGParameterResolver&) {});
+		Builder.Execute(Executor.GetImmediateCommandList());
+		Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+		EXPECT_EQ(Backend.Begins, 1u);
+	}
+
+	TEST_F(FRDGTests, MergedRasterReturnsFirstPassInputsAtGroupEnd)
+	{
+		struct FParameters
+		{
+			FRDGColorAttachmentBinding Color;
+			FRDGBufferAccess Input;
+			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+			{
+				static const std::array Members{
+					MakeRDGColorAttachmentBindingMetadata<FParameters, decltype(Color)>("Color", offsetof(FParameters, Color)),
+					MakeRDGBufferAccessMetadata<FParameters, decltype(Input)>("Input", offsetof(FParameters, Input))};
+				static const auto Metadata = MakeInlineRDGParametersMetadata<FParameters>("RasterWithInput", Members);
+				return &Metadata;
+			}
+		};
+		FRDGBuilder Builder;
+		const auto Input = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(64, 4,
+			EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::ShaderResource)}, "Input");
+		const auto Color = CreateTestTexture(Builder, "Color", MakeGraphTexture("Color"));
+		const auto Produce = FRDGBuilderTestAccessor::AddPass(Builder, "Produce", ERDGPassType::Compute);
+		FRDGBuilderTestAccessor::UseBuffer(Builder, Produce, Input, 0, 64, ERDGUse::Write,
+			ERHIAccess::ComputeShaderReadWrite, true);
+		for (uint32 Index = 0; Index < 3; ++Index)
+		{
+			auto Parameters = Builder.AllocParameters<FParameters>();
+			Parameters->Color = {Color, WholeColor(), Index == 0
+				? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
+			if (Index == 0) Parameters->Input = {Input, 0, 64, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
+			Builder.AddRasterPass("Raster", std::move(Parameters),
+				[](FRHICommandListImmediate&, const FParameters&, const FRDGParameterResolver&) {});
+		}
+		ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Builder));
+		const auto& Events = Builder.GetExecutionPlan().PassResourceEvents;
+		ASSERT_EQ(Events.size(), 4u);
+		ASSERT_TRUE(Builder.GetPasses()[1].bRasterBegin);
+		ASSERT_FALSE(Builder.GetPasses()[2].bRasterBegin);
+		ASSERT_FALSE(Builder.GetPasses()[2].bRasterEnd);
+		ASSERT_TRUE(Builder.GetPasses()[3].bRasterEnd);
+		EXPECT_EQ(Events[1].Acquire, (std::vector<uint32>{1}));
+		EXPECT_TRUE(Events[1].Release.empty());
+		EXPECT_TRUE(Events[2].Acquire.empty());
+		EXPECT_TRUE(Events[2].Release.empty());
+		EXPECT_TRUE(Events[3].Acquire.empty());
+		EXPECT_EQ(Events[3].Release, (std::vector<uint32>{0, 1}));
+	}
+
 	TEST_F(FRDGTests, TransientAliasingRequiresAllTerminalQueueUsersAndExcludesExports)
 	{
 		for (uint32 Scenario = 0; Scenario != 5; ++Scenario)
@@ -1218,7 +1315,24 @@ namespace Durin
 			if (Scenario == 3) Builder.QueueBufferExtraction(A, &Export, ERHIAccess::GraphicsShaderRead);
 			if (Scenario == 4) Builder.QueueBufferExtraction(B, &Export, ERHIAccess::GraphicsShaderRead);
 			ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Builder));
-			EXPECT_EQ(Builder.GetExecutionPlan().AliasingHandoffs.size(), Scenario == 0 || Scenario == 2 ? 1u : 0u);
+			const auto& Plan = Builder.GetExecutionPlan();
+			ASSERT_EQ(Plan.PassResourceEvents.size(), Builder.GetPasses().size());
+			ASSERT_EQ(Plan.AliasingHandoffs.size(), Scenario == 0 || Scenario == 2 ? 1u : 0u);
+			EXPECT_EQ(Plan.PassResourceEvents.front().Acquire, (std::vector<uint32>{0u}));
+			if (!Plan.AliasingHandoffs.empty())
+			{
+				const auto& Events = Plan.PassResourceEvents[Plan.AliasingHandoffs.front().ConsumerPass];
+				EXPECT_EQ(Events.Acquire, (std::vector<uint32>{1u}));
+				EXPECT_EQ(Events.Release, (std::vector<uint32>{0u, 1u}));
+			}
+			if (Scenario == 1) EXPECT_EQ(Plan.EpilogueReleases, (std::vector<uint32>{0u}));
+			if (Scenario >= 3)
+			{
+				const uint32 ExportId = Scenario == 3 ? 0u : 1u;
+				for (const auto& Events : Plan.PassResourceEvents)
+					EXPECT_FALSE(std::ranges::contains(Events.Release, ExportId));
+				EXPECT_FALSE(std::ranges::contains(Plan.EpilogueReleases, ExportId));
+			}
 		}
 	}
 
@@ -2188,7 +2302,7 @@ namespace Durin
 		EXPECT_TRUE(Batches[1].bDispatchAfter);
 		EXPECT_EQ(Batches[1].FirstPass + Batches[1].NumPasses, Batches[2].FirstPass);
 		EXPECT_FALSE(Batches[2].bDispatchAfter);
-		EXPECT_TRUE(Batches[3].bEpilogue);
+		EXPECT_EQ(Batches[3].Type, ERDGSubmissionBatchType::Epilogue);
 	}
 
 	TEST_F(FRDGTests, QueuedUploadBatchesKeepExactCrossQueueHandoffs)
@@ -2209,6 +2323,9 @@ namespace Durin
 		ASSERT_TRUE(Result) << Result.error();
 		const auto& Plan = Builder.GetExecutionPlan();
 		ASSERT_EQ(Plan.Batches.size(), 3u);
+		EXPECT_EQ(Plan.Batches[0].Type, ERDGSubmissionBatchType::Ordinary);
+		EXPECT_EQ(Plan.Batches[1].Type, ERDGSubmissionBatchType::Upload);
+		EXPECT_EQ(Plan.Batches[2].Type, ERDGSubmissionBatchType::Epilogue);
 		EXPECT_EQ(Plan.Batches[1].NumPasses, 2u);
 		size_t Acquires = 0;
 		for (const auto& Handoff : Plan.Handoffs)
@@ -2293,7 +2410,7 @@ namespace Durin
 		Builder.QueueBufferExtraction(Buffer, &Extraction, ERHIAccess::ComputeShaderReadWrite);
 		Allocator.OnAllocate = [&] {
 			++AllocatorCalls;
-			EXPECT_EQ(Builder.GetState(), ERDGBuilderState::Preparing);
+			EXPECT_EQ(Builder.GetState(), ERDGBuilderState::Recording);
 			const auto Before = Builder.Capture();
 			const auto CommandCount = GetCommandList().GetNumRecordedCommands();
 			EXPECT_DEATH(Builder.Execute(GetCommandList(), &Allocator), "Building state");
@@ -2809,6 +2926,25 @@ namespace Durin
 		}
 		Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 		EXPECT_EQ(Replay, (std::vector<int>{1, 2}));
+	}
+
+	TEST_F(FRDGTests, ParallelRecordingGroupRunsInlineWithoutScheduler)
+	{
+		ASSERT_FALSE(IsTaskSchedulerRunning());
+		const auto CallerThread = FPlatformLTS::GetCurrentThreadId();
+		std::vector<uint32> Recorded;
+		FRDGBuilder Builder;
+		for (uint32 Index = 0; Index < 3; ++Index)
+		{
+			Builder.AddRecordingPass("Independent", ERDGPassType::Copy,
+				Builder.AllocParameters<FFirstLifetimeGraphParameters>(),
+				[&, Index](FRHICommandList&, const FFirstLifetimeGraphParameters&, const FRDGParameterResolver&) {
+					EXPECT_EQ(FPlatformLTS::GetCurrentThreadId(), CallerThread);
+					Recorded.push_back(Index);
+				}, ERDGRecordingPolicy::Parallel);
+		}
+		Builder.Execute(GetCommandList());
+		EXPECT_EQ(Recorded, (std::vector<uint32>{0, 1, 2}));
 	}
 
 	TEST_F(FRDGTests, GPUHazardsDoNotSerializeCPURecording)
@@ -3879,6 +4015,7 @@ namespace Durin
 			Allocator.BufferOverrides = {{0, BufferA}, {3, BufferB}};
 			Allocator.TextureOverrides = {{1, TextureA}, {4, TextureB}};
 			Allocator.OnAllocate = [&] {
+				if (!Plan.empty()) return;
 				for (const auto& Pass : Builder.GetPasses()) Plan.push_back(Pass.Barriers);
 				Plan.push_back(Builder.GetFinalBarriers());
 			};
@@ -4100,6 +4237,7 @@ namespace Durin
 		Builder.MarkPassRoot(DispatchPass, "synthetic indirect dispatch");
 
 		Allocator.OnAllocate = [&] {
+			if (Allocator.AllocationCount) return;
 			const auto Capture = Builder.Capture();
 			ASSERT_EQ(Capture.Resources.size(), 2u);
 			EXPECT_EQ(Capture.Resources.front().AllocationDisposition, "pending");
@@ -4770,7 +4908,7 @@ namespace Durin
 		EXPECT_EQ(Before.ExecutionPlan.Batches[0].FirstPass, 0u);
 		EXPECT_EQ(Before.ExecutionPlan.Batches[0].NumPasses, 1u);
 		EXPECT_EQ(Before.ExecutionPlan.Batches[1].FirstPass, 1u);
-		EXPECT_TRUE(Before.ExecutionPlan.Batches[2].bEpilogue);
+		EXPECT_EQ(Before.ExecutionPlan.Batches[2].Type, ERDGSubmissionBatchType::Epilogue);
 		EXPECT_EQ(Before.ExecutionPlan.Batches[2].NumPasses, 0u);
 		for (const auto& Batch : Before.ExecutionPlan.Batches)
 			EXPECT_EQ(Batch.Queue, ERDGQueueAssignment::Graphics);
@@ -4877,13 +5015,29 @@ namespace Durin
 			ASSERT_TRUE(Result.has_value()) << Result.error();
 			const auto& Plan = Builder.GetExecutionPlan();
 			ASSERT_EQ(Plan.Handoffs.size(), bEnabled ? 2u : 0u);
+			ASSERT_EQ(Plan.Batches.size(), 2u);
+			EXPECT_TRUE(Plan.Batches.front().Predecessors.empty());
+			EXPECT_EQ(Plan.Batches.back().Predecessors, (std::vector<FRDGSubmissionId>{{0}}));
+			EXPECT_EQ(Plan.Batches.front().bWaitForInitialTransfer, bEnabled);
+			EXPECT_FALSE(Plan.Batches.back().bWaitForInitialTransfer);
+			if (!bEnabled)
+			{
+				EXPECT_TRUE(Plan.InitialTransferHandoffIndices.empty());
+				EXPECT_TRUE(Plan.Batches.front().TransferHandoffIndices.empty());
+				EXPECT_TRUE(Plan.Batches.front().SplitBarrierIndices.empty());
+			}
 			if (bEnabled)
 			{
+				EXPECT_EQ(Plan.InitialTransferHandoffIndices, (std::vector<uint32>{0}));
+				EXPECT_EQ(Plan.Batches.front().TransferHandoffIndices, (std::vector<uint32>{1}));
+				ASSERT_EQ(Plan.Batches.front().SplitBarrierIndices, (std::vector<uint32>{0}));
+				ASSERT_EQ(Plan.SplitBarriers.size(), 1u);
+				EXPECT_EQ(Plan.SplitBarriers.front().HandoffIndices, (std::vector<uint32>{1}));
 				EXPECT_EQ(Plan.Handoffs[0].SourceQueue, ERDGQueueAssignment::Graphics);
 				EXPECT_TRUE(Plan.Handoffs[0].GetProducers().empty());
 				EXPECT_EQ(Plan.Handoffs[1].SourceQueue, ERDGQueueAssignment::AsyncCompute);
 				EXPECT_TRUE(std::ranges::equal(Plan.Handoffs[1].GetProducers(), (std::vector<FRDGSubmissionId>{{0}})));
-				EXPECT_TRUE(Plan.Batches[Plan.Handoffs[1].Consumer.Index].bEpilogue);
+				EXPECT_EQ(Plan.Batches[Plan.Handoffs[1].Consumer.Index].Type, ERDGSubmissionBatchType::Epilogue);
 				const auto Capture = Builder.Capture();
 				ASSERT_EQ(Capture.Transitions.size(), 2u);
 				for (const auto& Transition : Capture.Transitions)
@@ -4909,7 +5063,7 @@ namespace Durin
 		EXPECT_EQ(Plan.Batches[0].NumPasses, 1u);
 		EXPECT_EQ(Plan.Batches[1].FirstPass, 1u);
 		EXPECT_EQ(Plan.Batches[1].NumPasses, 8u);
-		EXPECT_TRUE(Plan.Batches[2].bEpilogue);
+		EXPECT_EQ(Plan.Batches[2].Type, ERDGSubmissionBatchType::Epilogue);
 		EXPECT_EQ(Recorded, (std::vector<uint32>{0, 1, 2, 3, 4, 5, 6, 7, 8}));
 	}
 
@@ -5379,7 +5533,35 @@ namespace Durin
 		EXPECT_TRUE(ExportedBuffer);
 	}
 
-	TEST_F(FRDGTests, PhysicalAllocationFailureTerminatesBeforeRecording)
+	TEST_F(FRDGTests, TransientsAreAcquiredAndReleasedAroundTheirUsers)
+	{
+		FRDGBuilder Builder;
+		FTestRDGAllocator Allocator;
+		std::vector<std::string> Events;
+		Allocator.OnAllocate = [&] { Events.push_back("acquire"); };
+		Allocator.OnRelease = [&](uint32 Id) { Events.push_back(std::format("release{}", Id)); };
+		const FRDGBufferDesc Desc{.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)};
+		const auto A = Builder.CreateBuffer(Desc, "A");
+		const auto B = Builder.CreateBuffer(Desc, "B");
+		const auto C = Builder.CreateBuffer(Desc, "C");
+		for (uint32 Index = 0; Index < 3; ++Index)
+		{
+			const auto Pass = FRDGBuilderTestAccessor::AddPass(Builder, "Compute", ERDGPassType::Compute,
+				[&, Index](FRHICommandListImmediate&, const FRDGPassResources&) {
+					Events.push_back(std::format("pass{}", Index));
+				});
+			const auto Output = Index == 0 ? A : Index == 1 ? B : C;
+			FRDGBuilderTestAccessor::UseBuffer(Builder, Pass, Output, 0, 64,
+				ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true);
+			if (Index == 1) FRDGBuilderTestAccessor::UseBuffer(Builder, Pass, A, 0, 64,
+				ERDGUse::Read, ERHIAccess::ComputeShaderRead);
+		}
+		Builder.Execute(GetCommandList(), &Allocator);
+		EXPECT_EQ(Events, (std::vector<std::string>{"acquire", "pass0", "acquire", "pass1",
+			"release0", "release1", "acquire", "pass2", "release2"}));
+	}
+
+	TEST_F(FRDGTests, PhysicalAllocationFailureTerminatesBeforeConsumingPass)
 	{
 		auto Original = MakeRefCount<FRHITexture>(
 			FRHITextureCreateDesc::Create2D(

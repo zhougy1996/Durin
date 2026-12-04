@@ -30,13 +30,13 @@ namespace Durin
 		uint32 FirstPass = 0;
 		uint32 LastPass = 0;
 		uint32 ObservationTag = 0;
-		// Exported allocations must leave the reusable pool before Allocate returns.
+		// Exported allocations must leave the reusable pool when acquired.
 		// Their counted references own them thereafter; no implicit pool return.
 		bool bExtracted = false;
-		std::shared_ptr<const FRDGAllocationRetirement> Retirement;
 		// Immediate predecessor sharing compatible backing, proven by submission reachability.
 		// Unsupported allocators may allocate independent storage instead.
 		uint32 AliasSourceId = UINT32_MAX;
+		bool bHasAliasSuccessor = false;
 	};
 
 	struct FRDGAllocationStatistics final
@@ -51,36 +51,19 @@ namespace Durin
 		uint64 Evictions = 0;
 	};
 
-	// Owns one complete candidate allocation result until graph execution retires.
-	class RENDERCORE_API FRDGAllocatedResources final
+	// The graph owns physical references only while this logical resource is live.
+	struct FRDGResourceBacking final
 	{
-	public:
-		auto SetTexture(uint32 ResourceId, FTextureRHIRef Texture,
-			uint64 AllocationId = 0,
-			std::string_view Disposition = "allocated", uint32 AliasSourceId = UINT32_MAX,
-			std::shared_ptr<FRHITextureViewCache> Views = {}) -> bool;
-		auto SetBuffer(uint32 ResourceId, FBufferRHIRef Buffer,
-			uint64 AllocationId = 0,
-			std::string_view Disposition = "allocated", uint32 AliasSourceId = UINT32_MAX) -> bool;
-		auto SetStatistics(const FRDGAllocationStatistics& InStatistics) -> void
-		{
-			Statistics = InStatistics;
-		}
-
-	private:
-		friend class FRDGBuilder;
-		explicit FRDGAllocatedResources(uint32 Count);
-		std::vector<FTextureRHIRef> Textures;
-		std::vector<std::shared_ptr<FRHITextureViewCache>> TextureViews;
-		std::vector<FBufferRHIRef> Buffers;
-		std::vector<uint64> AllocationIds;
-		std::vector<uint32> AliasSources;
-		std::vector<std::string> AllocationDispositions;
-		FRDGAllocationStatistics Statistics;
+		FTextureRHIRef Texture;
+		FBufferRHIRef Buffer;
+		std::shared_ptr<FRHITextureViewCache> TextureViews;
+		uint64 PhysicalAllocationId = 0;
+		uint32 AliasSourceId = UINT32_MAX;
+		std::string AllocationDisposition;
+		// The root needs an acquire barrier when the allocator enables native aliasing.
+		bool bAliasRoot = false;
 	};
 
-	// Allocates all retained requests. Extracted resources leave reusable ownership.
-	// Other allocations are borrowed for one ordered Execute.
 	// Reuse requires ordered GPU uses on the same RHI timeline, or explicit GPU
 	// completion/synchronization across timelines. CPU return is not GPU completion.
 	class RENDERCORE_API FRDGAllocator
@@ -89,8 +72,10 @@ namespace Durin
 		virtual ~FRDGAllocator() = default;
 		// Opt in only when reuse accounts for all prior GPU queue uses.
 		virtual auto SupportsAsyncCompute() const -> bool { return false; }
-		virtual auto Allocate(std::span<const FRDGAllocationRequest> Requests,
-			FRDGAllocatedResources& OutResources)
-			-> void = 0;
+		// Async executions share one retirement proof across all pool borrows.
+		virtual auto Acquire(const FRDGAllocationRequest& Request, const FRDGResourceBacking* AliasSource,
+			std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing, FRDGAllocationStatistics& Statistics) -> void = 0;
+		// Ends the recording borrow. Extracted resources have already left the pool.
+		virtual auto Release(const FRDGAllocationRequest&, const FRDGResourceBacking&) -> void {}
 	};
 } // namespace Durin

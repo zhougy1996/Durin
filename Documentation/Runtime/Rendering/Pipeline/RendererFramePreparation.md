@@ -212,24 +212,19 @@ shader contract. Material bindings and uniform ownership follow
 | --- | --- | --- |
 | External | Caller/asset/shared owner and graph | Register counted physical resources with exact entrance/final access. |
 | Persistent | Feature, service or view state | Ordered generation invalidation/release; committed history is outside the transient pool. |
-| Frame-transient | `FRendererRDGAllocator` | Allocate retained descriptions as one complete batch after compile/culling and before callbacks. |
+| Frame-transient | `FRendererRDGAllocator` | Acquire at first use and return at the last recorded use or extraction. |
 
-Allocation compatibility uses full texture/buffer descriptions, excluding debug
-names, graph identities, feature routes and observation tags. Equal descriptions
-need distinct entries unless compiler-proven opt-in aliasing permits shared backing.
-Aliasable and ordinary resources occupy separate compatibility buckets.
-
-The allocator reserves reusable entries, evicts oldest unreserved entries and
-publishes only a complete successful batch. Texture and buffer requests share the
-640 MiB eviction target. If the projected pool still exceeds the target after
-eviction, the allocator warns once per over-budget period and proceeds with allocation. This does not bound
-in-flight deletions, exports, other owners or backend overhead. Allocation IDs are
-nonzero/stable across reuse; external resources have ID zero. The builder retains
-returned references through recording. Reuse/eviction never waits for GPU idle.
+The pool keys textures and buffers by compatible descriptor. Disjoint ordered uses
+can borrow the same physical object. Overlapping ordinary uses require distinct
+objects. Native aliases use separate objects and share one physical allocation.
+The allocator evicts the oldest idle entries across both pools before a miss,
+protects active borrows and pending GPU retirement, and warns if retained
+usage exceeds the 640 MiB target. Extractions transfer counted ownership out of
+the pool. Physical allocation IDs remain stable across reuse.
 
 Compiler-selected alias handoffs and backend alias support remain authoritative;
 the allocator does not infer synchronization. Aliased backing is counted once.
-Failed alias/allocation creation publishes no resources or callbacks. Transient
+Missing backing terminates execution at acquisition. Transient
 release precedes coordinator shutdown; generation invalidation reconstructs demanded
 resources. See [resource recovery](RendererResourceRecovery.md).
 

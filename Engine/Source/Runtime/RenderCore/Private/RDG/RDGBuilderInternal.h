@@ -11,11 +11,10 @@ namespace Durin
 	{
 		struct FExecutionState final
 		{
-			std::vector<RDGPrivate::FGraphResourceBacking> Backings;
+			std::vector<FRDGResourceBacking> Backings;
 			FRDGAllocationStatistics AllocationStatistics;
 			std::vector<uint64> PassDrawCounts;
 			std::vector<FRHIGPUSyncPointRef> SubmissionSyncPoints;
-			std::shared_ptr<FRDGAllocationRetirement> AllocationRetirement;
 			uint64 Microseconds = 0;
 		};
 
@@ -77,20 +76,32 @@ namespace Durin
 
 	struct FRDGBuilder::FCompiledState
 	{
+		struct FRasterAttachment final
+		{
+			uint32 ResourceIndex;
+			uint32 ColorSlot;
+			FRHITextureSubresourceRange Range;
+			ERHIAccess Access;
+			ERHIRenderTargetLoadAction LoadAction;
+			ERHIRenderTargetStoreAction StoreAction;
+		};
+
 		// Frozen callback and resource access information for one scheduled pass.
 		struct FCompiledPassRuntime final
 		{
 			const FRDGParameterizedPassExecute* ParameterizedExecute = nullptr;
 			const FRDGRecordingPassExecute* RecordingExecute = nullptr;
-			ERDGRecordingPolicy RecordingPolicy = ERDGRecordingPolicy::Serial;
-			// A recording wave must start at or after this predecessor boundary.
-			uint32 PrerequisiteEnd = 0;
-			uint64 BufferUploadBytes = 0;
+			// Exclusive end on the first pass of a parallel recording group, zero elsewhere.
+			uint32 ParallelRecordingEnd = 0;
 			const FRDGParameterLayout* ParameterLayout = nullptr;
 			const void* Parameters = nullptr;
 			// Borrows immutable declaration storage for the builder execution lifetime.
 			std::span<const RDGPrivate::FOptionalAlias> OptionalAliases;
 			std::vector<uint32> ResourceIndices;
+			// Populated only on the first pass of a native raster group.
+			std::vector<FRasterAttachment> RasterAttachments;
+			// Aliasing barriers follow logical first use even when physical acquisition moves earlier.
+			std::vector<uint32> AliasBarrierResources;
 #if DO_CHECK
 			std::vector<std::pair<uint32, ERDGUse>> ValueUses;
 #endif
@@ -108,6 +119,8 @@ namespace Durin
 		FRDGBarrierBatch FinalBarriers;
 		FRDGExecutionPlan ExecutionPlan;
 		std::vector<FRDGAllocationRequest> AllocationRequests;
+		std::vector<uint32> AllocationRequestIndices;
+		auto BuildResourceSchedule() -> void;
 		FRDGBudget Budget;
 	};
 

@@ -89,8 +89,7 @@ The existing MaterialView and set-1 material/collection bindings stay separate.
 
 Invalid requirements, missing inputs or incompatible viewports cause parameter
 setup to return false. A binding failure during execution also bypasses the
-effect. Both paths retain Input0. An RDG allocation failure aborts graph
-execution before pass callbacks run. A retry builds a new graph for the frame.
+effect. Both paths retain Input0. An RDG allocation failure terminates execution at acquisition.
 
 See [Render Graph](../Pipeline/RenderGraph.md) for resolver authority and backing
 retirement, and [Material System](MaterialSystem.md) for material publication.

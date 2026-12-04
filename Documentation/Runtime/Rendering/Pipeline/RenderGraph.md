@@ -28,8 +28,7 @@ those parameters. CPU parallel recording and async-compute queue eligibility
 are separate declarations.
 
 Include `RDG/RDG.h` for graph authoring; `RDGBuilder.inl` adapts typed callbacks.
-`RDGCompile.cpp` builds the immutable logical plan. `RDGExecution.cpp` allocates
-and prepares physical resources before callbacks, then records and publishes
+`RDGCompile.cpp` builds the immutable logical plan. `RDGExecution.cpp` acquires transient resources at their recording boundaries and publishes
 extractions only after success. These are internal stages, not caller APIs.
 
 ## Ownership Boundary
@@ -58,19 +57,18 @@ Compiled passes and the final epilogue own `FRDGBarrierBatch` records. Each
 resource ID, exact range, access handoff, and discard intent together. There
 are no parallel resource-ID arrays or physical pointers in these batches.
 `GetPasses()` and `GetFinalBarriers()` expose the same logical plan before and
-after preparation and recording. One recording boundary resolves validated
+after preparation and recording. Each recording boundary resolves live
 backings into reusable temporary RHI batches; command recording copies those
 payloads without modifying the compiled plan.
 
 Graph-created textures and buffers use description-first `CreateTexture`/`CreateBuffer` declarations. `GetTextureDesc` returns an owned description snapshot for a texture in this builder; invalid or foreign handles return absence, without exporting backing pointers or borrowing declaration storage.
 
-Non-const `Execute(CommandList, Allocator)` compiles, prepares retained
-resources, records passes, and publishes extraction outputs. The optional
+Non-const `Execute(CommandList, Allocator)` compiles the graph, records passes, and publishes extraction outputs. The optional
 `FRDGAllocator*` supplies resource allocation; omitting it is valid only when no
-retained logical RHI resource requires allocation. The allocator receives one
-name-free batch of exact retained descriptors. The builder holds the complete
-returned reference table through its own lifetime; allocator borrowing and RHI
-retirement rules still apply.
+retained logical RHI resource requires allocation. The allocator acquires each retained resource into its graph-local backing at first use.
+The builder returns ordinary resources after their last recorded use. A merged raster
+pass or parallel recording group acquires its inputs before recording begins. Queue
+transfers, alias handoffs and epilogue barriers extend the physical lifetime as needed.
 
 The thread-confined lifecycle is Building -> Compiling -> Preparing -> Recording
 -> Recorded. `Execute` returns void after CPU recording and extraction publication.
@@ -171,7 +169,7 @@ and acquisitions inside merged raster passes are excluded.
 `ExecutionPlan.AliasingHandoffs` and allocation requests preserve the logical
 proof. Capable allocators return distinct resource objects sharing one allocation
 ID and explicitly identify `AliasSourceId`; independent allocation remains the
-fallback. Preparation validates this relation before callbacks. Recording acquires
+fallback. Execution validates this relation when acquiring the successor. Recording acquires
 reused pooled backing at its first use and emits memory handoffs before alias
 pass bodies, alongside the required queue acquires and initial transitions. Texture layouts and buffer state remain per resource.
 Native resource owners and existing retirement proofs keep backing alive through
@@ -334,7 +332,7 @@ and entry/exit state, so the two policies are distinct cache entries.
 `AddRasterPass` owns native Begin/End boundaries around an immediate callback
 that records the raster body. Color slots follow frozen parameter declaration
 order; options provide clear values and an explicit `bAllowMerge` escape hatch.
-Preparation resolves every counted attachment view before callbacks. Consecutive
+Recording resolves counted attachment views when opening the native render pass. Consecutive
 compatible passes merge within one submission only: exact attachment identities,
 ranges and accesses must agree, intermediate stores must preserve contents and
 subsequent loads must be `Load`. New barriers, non-attachment GPU writes, managed

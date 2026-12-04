@@ -55,7 +55,12 @@ namespace Durin
 		auto operator==(const FRDGSubmissionId&) const -> bool = default;
 	};
 
-	// Logical scheduling role; the backend may map both roles to one physical queue.
+	enum class ERDGSubmissionBatchType : uint8
+	{
+		Ordinary,
+		Upload,
+		Epilogue
+	};
 
 	// Contiguous scheduled pass interval, or a graph epilogue with no pass callback.
 	struct FRDGSubmissionBatch final
@@ -64,8 +69,13 @@ namespace Durin
 		ERDGQueueAssignment Queue = ERDGQueueAssignment::Graphics;
 		uint32 FirstPass = 0;
 		uint32 NumPasses = 0;
-		bool bEpilogue = false;
+		ERDGSubmissionBatchType Type = ERDGSubmissionBatchType::Ordinary;
 		bool bDispatchAfter = false;
+		bool bWaitForInitialTransfer = false;
+		std::vector<FRDGSubmissionId> Predecessors;
+		// Logical candidates indexed into the plan's Handoffs and SplitBarriers.
+		std::vector<uint32> TransferHandoffIndices;
+		std::vector<uint32> SplitBarrierIndices;
 		auto operator==(const FRDGSubmissionBatch&) const -> bool = default;
 	};
 
@@ -116,14 +126,25 @@ namespace Durin
 		auto operator==(const FRDGAliasingHandoff&) const -> bool = default;
 	};
 
+	// Graph-local resource IDs acquired for a pass and returned after recording it.
+	struct FRDGPassResourceEvents final
+	{
+		std::vector<uint32> Acquire;
+		std::vector<uint32> Release;
+		auto operator==(const FRDGPassResourceEvents&) const -> bool = default;
+	};
+
 	// Immutable logical execution data, prepared and replayed through separate state.
 	struct FRDGExecutionPlan final
 	{
 		std::vector<FRDGSubmissionBatch> Batches;
 		std::vector<FRDGSubmissionDependency> Dependencies;
 		std::vector<FRDGResourceHandoff> Handoffs;
+		std::vector<uint32> InitialTransferHandoffIndices;
 		std::vector<FRDGSplitBarrierBatch> SplitBarriers;
 		std::vector<FRDGAliasingHandoff> AliasingHandoffs;
+		std::vector<FRDGPassResourceEvents> PassResourceEvents;
+		std::vector<uint32> EpilogueReleases;
 		auto operator==(const FRDGExecutionPlan&) const -> bool = default;
 	};
 

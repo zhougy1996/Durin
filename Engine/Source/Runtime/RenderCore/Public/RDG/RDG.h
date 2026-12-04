@@ -237,15 +237,17 @@ namespace Durin
 		RENDERCORE_API auto CompileForTesting() -> std::expected<void, std::string>;
 		auto Record(FRHICommandListImmediate& CommandList,
 			FRDGAllocator* Allocator) -> void;
-		// Execution phases: validate all allocations and queue transfers before callbacks;
-		// publish destinations only after every pass and the epilogue record successfully.
 		struct FExecutionContext;
-		auto AllocateResources(FRDGAllocator* Allocator) -> void;
+		auto AcquireResource(FExecutionContext& Context, uint32 ResourceId) -> void;
+		auto BeginRasterPass(FRHICommandListImmediate& Commands, uint32 Index) -> void;
+		auto AcquireBacking(FExecutionContext& Context, const FRDGAllocationRequest& Request) -> void;
+		auto ReleaseResource(FExecutionContext& Context, uint32 ResourceId) -> void;
+		auto PrepareHandoffs(FExecutionContext& Context, const FRDGSubmissionBatch* Producer) -> void;
 		auto PrepareExecution(FExecutionContext& Context,
 			FRDGAllocator* Allocator) -> void;
 		auto RecordPasses(FRHICommandListImmediate& CommandList,
-			const FExecutionContext& Context) -> void;
-		auto PublishExtractions() -> void;
+			FExecutionContext& Context) -> void;
+		auto PublishExtractions(FExecutionContext& Context) -> void;
 		struct FCompiledState;
 		std::unique_ptr<const FCompiledState> Compiled;
 		struct FDiagnostics;

@@ -194,12 +194,18 @@ access families.
 After successful private compilation, the execution allocator receives immutable `FRDGAllocationRequest`
 records containing resource ID, kind, exact description, retained lifetime,
 observation tag, and explicit `bExtracted` ownership intent. For independent
-queue execution, execution-local copies additionally carry a shared
-`FRDGAllocationRetirement` proof; compiled logical requests remain free of runtime sync points.
+queue execution, each `Acquire` receives the same `FRDGAllocationRetirement`
+alongside its compiled request. A pool entry can be reused once the terminal
+queue join completes successfully. Single-queue execution passes an empty retirement pointer.
 Allocators detach extracted allocations from reusable storage before returning; counted references then own the exported resource, with no implicit
 return to the pool when those references expire. Renderer may promote an
 existing compatible pool entry into an export.
-Ordinary allocations are borrowed for one ordered execution; preserving their
+The compiled plan lists resource IDs to acquire and release at each pass. A merged
+raster group acquires its members’ backing at group entry and returns it after the
+native render pass ends. Aliasing barriers follow the original first-use pass. An alias
+predecessor stays live through its successor's first use. Resources needed by final
+barriers return after the epilogue, and extracted resources return after publication.
+Ordinary allocations are borrowed across their recorded uses; preserving their
 contents across executions requires extraction, not merely a strong reference.
 
 Pool reuse on the immediate RHI timeline relies on ordered command recording
@@ -215,16 +221,10 @@ Unpublished, pending, canceled, failed, or device-lost sync points never authori
 reuse. Selection for eviction is captured before compaction so concurrent GPU
 progress cannot remove an entry absent from eviction accounting. This is a
 conservative whole-graph completion requirement, not graph-local aliasing.
-If retained entries cannot be evicted within the pool's structural budget,
-allocation fails before creating new resources. It neither exceeds the budget
-nor recycles outstanding GPU uses; later attempts can succeed after completion
-or explicit pool invalidation.
-
-Allocation is atomic: returning false, omitting one resource, or
-publishing an incompatible description records nothing, publishes no
-extraction destination, and invokes no pass. Culled logical resources never
-enter the batch. Tests and production use this same counted-reference allocator
-contract; no raw-pointer backing publication path remains.
+Pool pressure evicts reusable idle entries before creating missing backing and warns
+if retained usage exceeds the target. Each acquisition validates the backing before
+the consuming work. A later allocation failure terminates execution even if earlier
+passes have recorded. Culled resources have no allocation events.
 
 Render-pass bodies that already own validated attachment initial/final layouts
 use the managed-attachment declaration. The graph records the attachment
@@ -276,6 +276,11 @@ option preserves the graph and maps both roles to graphics.
 Dependencies preserve compiler causes, add FIFO edges within each logical
 queue and join both terminal prefixes at the epilogue. Independent branches on
 different logical queues receive no artificial consecutive-pass edge.
+The compiler derives each batch’s sorted, unique predecessor list from these edges.
+Alias reachability and submission waits share that list. Queue-transfer and split
+barrier candidates are grouped by producer batch, with initial graphics releases
+in their own list. Execution selects candidates using the physical queue mapping
+and split-barrier capability.
 Resource handoffs identify exact transition indices in their
 consumer prologue or epilogue without retaining a physical resource pointer.
 `ConsumerPass` identifies the compiled pass owning a prologue transition even
@@ -298,19 +303,15 @@ requested for a transient resource. Disabling async policy removes these
 queue-only transitions. Logical ownership changes are conservatively ordered;
 they do not claim concurrent cross-queue sharing of one range.
 
-Preparation resolves all logical barriers into execution-local physical
-transition arrays before any graph callback or command is recorded. Recording
-traverses the batch intervals and emits RHI GPU submission scopes with owning
+Recording resolves barriers against live physical resources. The executor traverses the batch intervals and emits RHI GPU submission scopes with owning
 wait sync points. Physical async lowering requires enabled graph policy, an
 independent queue capability, and either no allocation requests or an allocator
 whose `SupportsAsyncCompute()` explicitly accepts multi-queue reuse. Other
 graphs map both roles to graphics. The allocator default is false.
-Preparation creates every cross-queue release/acquire object before graph
-recording. These owning objects replace their ordinary barrier entries and are
+The producer submission prepares its cross-queue transfer objects. These owning objects replace their ordinary barrier entries and are
 recorded at the source producer's tail and consumer's prologue. A separate
 graphics preamble releases initially graphics-owned ranges with no graph
-producer; only affected consumers wait its sync point. Transfer creation failure
-is fatal before callbacks or graph commands are recorded.
+producer; only affected consumers wait its sync point. Transfer creation failure is fatal at the handoff.
 The current single-queue Vulkan mapping coalesces same-queue batches into
 native payloads and satisfies their dependencies through FIFO execution and
 resource barriers, without a CPU wait between passes. The native test accessor

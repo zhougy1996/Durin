@@ -106,7 +106,7 @@ namespace Durin
 				? std::numeric_limits<uint64>::max() : Left * Right;
 		}
 
-		auto GetLogicalTextureBytes(const FRHITextureCreateDesc& Desc) -> uint64
+		auto GetLogicalTextureBytes(const FRHITextureDesc& Desc) -> uint64
 		{
 			uint32 Width = static_cast<uint32>(std::max(Desc.Extent.x, 1));
 			uint32 Height = static_cast<uint32>(std::max(Desc.Extent.y, 1));
@@ -136,6 +136,7 @@ namespace Durin
 		struct TEntry
 		{
 			Descriptor Key;
+			uint32 Borrowers = 0;
 			Resource Physical;
 			std::shared_ptr<const FRDGAllocationRetirement> Retirement;
 			uint64 Sequence = 0;
@@ -213,6 +214,8 @@ namespace Durin
 		TPool<FBufferDescriptorKey, TEntry<FBufferDescriptorKey, FBufferRHIRef>> Buffers;
 		std::optional<uint64> DeviceGeneration;
 		uint64 NextSequence = 0;
+		uint64 ActiveBytes = 0;
+		uint32 ActiveResources = 0;
 		uint64 PeakActiveBytes = 0;
 		uint64 ReuseHits = 0;
 		uint64 ReuseMisses = 0;
@@ -259,324 +262,161 @@ namespace Durin
 		State->RetainedResources = 0;
 	}
 
-	auto FRendererRDGAllocator::Allocate(
-		std::span<const FRDGAllocationRequest> Requests,
-		FRDGAllocatedResources& OutResources
-	) -> void
+	auto FRendererRDGAllocator::Acquire(const FRDGAllocationRequest& Request, const FRDGResourceBacking* AliasSource,
+		std::shared_ptr<const FRDGAllocationRetirement> Retirement, FRDGResourceBacking& Backing, FRDGAllocationStatistics& Statistics) -> void
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.AllocateRDGResources");
 		check(IsInRenderingThread());
 		const auto& Generation = Coordinator.GetGeneration_RenderThread();
-		// Pool validity must not depend on the owner's invalidation callback.
 		if (State->DeviceGeneration != Generation.Device)
 		{
 			Release_RenderThread();
 			State->DeviceGeneration = Generation.Device;
 		}
-		auto PublishStatistics = [&](uint64 ActiveBytes, uint32 ActiveResources) {
-			State->PeakActiveBytes = std::max(State->PeakActiveBytes, ActiveBytes);
-			OutResources.SetStatistics({
-				.ActiveResources = ActiveResources,
-				.RetainedResources = State->RetainedResources,
-				.ActiveBytes = ActiveBytes,
-				.RetainedBytes = State->RetainedBytes,
-				.PeakActiveBytes = State->PeakActiveBytes,
-				.ReuseHits = State->ReuseHits,
-				.ReuseMisses = State->ReuseMisses,
-				.Evictions = State->Evictions});
-		};
-
-		std::vector<uint64> RequestLogicalBytes;
-		const bool bNativeAliasing = GDynamicRHI->RHISupportsTransientAliasing();
-		std::unordered_set<uint32> AliasingResources;
-		if (bNativeAliasing)
-			for (const auto& Request : Requests)
-				if (Request.AliasSourceId != UINT32_MAX)
-				{
-					AliasingResources.insert(Request.ResourceId);
-					AliasingResources.insert(Request.AliasSourceId);
-				}
-		RequestLogicalBytes.reserve(Requests.size());
-		uint64 RequestedBytes = 0;
-		for (const FRDGAllocationRequest& Request : Requests)
-		{
-			uint64 LogicalBytes = Request.BufferDesc.Size;
-			if (Request.Kind == ERDGResourceKind::Texture)
-			{
-				FRHITextureCreateDesc Desc = FRHITextureCreateDesc::Create(
-					"RDGBudget", Request.TextureDesc.Dimension);
-				static_cast<FRHITextureDesc&>(Desc) = Request.TextureDesc;
-				LogicalBytes = GetLogicalTextureBytes(Desc);
-			}
-			RequestLogicalBytes.push_back(LogicalBytes);
-			if (!bNativeAliasing || Request.AliasSourceId == UINT32_MAX)
-				RequestedBytes = AddSaturated(RequestedBytes, LogicalBytes);
-		}
-		struct FCandidate final
-		{
-			uint32 ResourceId = 0;
-			FTextureRHIRef Texture;
-			FBufferRHIRef Buffer;
-			std::shared_ptr<FRHITextureViewCache> TextureViews;
-			uint64 AllocationId = 0;
-			bool bReuseHit = false;
-			bool bExtracted = false;
-			bool bAliased = false;
-			uint32 AliasSourceId = UINT32_MAX;
-		};
-		std::vector<FCandidate> Candidates;
-		Candidates.reserve(Requests.size());
-		std::unordered_map<uint32, size_t> CandidateIndices;
-		CandidateIndices.reserve(Requests.size());
-		std::unordered_set<uint64> ActiveAllocationIds;
-		ActiveAllocationIds.reserve(Requests.size());
-		// Reserve the entire reusable set before eviction, including later requests
-		// with duplicate descriptors. Allocation IDs survive vector compaction.
-		std::vector<uint64> PlannedAllocationIds;
-		PlannedAllocationIds.reserve(Requests.size());
-		uint64 MissingBytes = 0;
-		// Cursors live only during planning, before any bucket can be mutated.
-		std::unordered_map<const void*, std::set<size_t>::const_iterator> BucketCursors;
-		auto PlanCandidate = [&](const auto& Entries, const auto& Key,
-			uint64 LogicalBytes) -> void {
-			const auto BucketIt = Entries.Buckets.find(Key);
-			if (BucketIt != Entries.Buckets.end())
-			{
-				const auto& Bucket = BucketIt->second;
-				auto& Cursor = BucketCursors.try_emplace(
-					&Bucket, Bucket.Physical.begin()).first->second;
-				while (Cursor != Bucket.Physical.end())
-				{
-					const auto& Entry = Entries.Entries[*Cursor];
-					if (!Entry.Retirement || Entry.Retirement->IsReusable()) break;
-					++Cursor;
-				}
-				if (Cursor != Bucket.Physical.end())
-				{
-					const uint64 Id = Entries.Entries[*Cursor++].Sequence + 1;
-					PlannedAllocationIds.push_back(Id);
-					ActiveAllocationIds.insert(Id);
-					return;
-				}
-			}
-			PlannedAllocationIds.push_back(0);
-			MissingBytes = AddSaturated(MissingBytes, LogicalBytes);
-		};
-		for (size_t RequestIndex = 0; RequestIndex < Requests.size(); ++RequestIndex)
-		{
-			const auto& Request = Requests[RequestIndex];
-			const uint64 LogicalBytes = RequestLogicalBytes[RequestIndex];
-			if (bNativeAliasing && Request.AliasSourceId != UINT32_MAX)
-			{
-				PlannedAllocationIds.push_back(0);
-				continue;
-			}
-			if (Request.Kind == ERDGResourceKind::Texture)
-			{
-				auto Desc = FRHITextureCreateDesc::Create("RDGPlan", Request.TextureDesc.Dimension);
-				static_cast<FRHITextureDesc&>(Desc) = Request.TextureDesc;
-				Desc.Aliasing = AliasingResources.contains(Request.ResourceId) ? ERHITransientAliasing::Enabled : ERHITransientAliasing::Disabled;
-				PlanCandidate(State->Textures, MakeDescriptorKey(Desc),
-					LogicalBytes);
-			}
-			else if (Request.Kind == ERDGResourceKind::Buffer)
-				PlanCandidate(State->Buffers,
-					FBufferDescriptorKey{Request.BufferDesc.Size, Request.BufferDesc.Stride,
-						Request.BufferDesc.Usage, AliasingResources.contains(Request.ResourceId)}, LogicalBytes);
-			else requiref(false, "Invalid RDG allocation kind for resource {}.", Request.ResourceId);
-		}
-
-		auto EvictUntil = [&](uint64 Limit) {
-			if (State->RetainedBytes <= Limit) return;
-			size_t TextureIndex = 0;
-			size_t BufferIndex = 0;
-			std::unordered_set<uint64> EvictedSequences;
-			auto SkipReserved = [&](auto& Entries, size_t& Index) {
-				while (Index < Entries.size()
-					&& (!Entries[Index].Physical
-						|| (Entries[Index].Retirement && !Entries[Index].Retirement->IsReusable())
-						|| ActiveAllocationIds.contains(Entries[Index].Sequence + 1)))
-					++Index;
+		const bool bAliasable = (AliasSource || Request.bHasAliasSuccessor) && GDynamicRHI->RHISupportsTransientAliasing();
+		auto TextureDesc = FRHITextureCreateDesc::Create("RDGTexture", Request.TextureDesc.Dimension);
+		static_cast<FRHITextureDesc&>(TextureDesc) = Request.TextureDesc;
+		auto BufferDesc = FRHIBufferCreateDesc::Create("RDGBuffer", Request.BufferDesc);
+		TextureDesc.Aliasing = BufferDesc.Aliasing = bAliasable ? ERHITransientAliasing::Enabled : ERHITransientAliasing::Disabled;
+		const bool bTexture = Request.Kind == ERDGResourceKind::Texture;
+		const uint64 Bytes = bTexture ? GetLogicalTextureBytes(TextureDesc) : Request.BufferDesc.Size;
+		auto MakeRoom = [&] {
+			// Evict oldest idle entries across both descriptor pools.
+			size_t TextureIndex = 0, BufferIndex = 0;
+			std::unordered_set<uint64> Evicted;
+			auto SkipBusy = [](auto& Pool, size_t& Index) {
+				while (Index < Pool.size() && (Pool[Index].Borrowers ||
+					(Pool[Index].Retirement && !Pool[Index].Retirement->IsReusable()))) ++Index;
 			};
-			auto Select = [&](const auto& Entry) {
-				EvictedSequences.insert(Entry.Sequence);
-				State->RetainedBytes -= Entry.LogicalBytes;
-				--State->RetainedResources;
-				++State->Evictions;
-			};
-			// Snapshot selection: completion may advance before compaction, but
-			// only entries accounted for here may be removed from the pools.
-			while (State->RetainedBytes > Limit)
+			const auto Target = RetainedPoolBudget - std::min(Bytes, RetainedPoolBudget);
+			while (State->RetainedBytes > Target)
 			{
-				SkipReserved(State->Textures, TextureIndex);
-				SkipReserved(State->Buffers, BufferIndex);
-				if (TextureIndex == State->Textures.size()
-					&& BufferIndex == State->Buffers.size()) break;
-				if (BufferIndex == State->Buffers.size()
-					|| (TextureIndex < State->Textures.size()
-						&& State->Textures[TextureIndex].Sequence
-							< State->Buffers[BufferIndex].Sequence))
-					Select(State->Textures[TextureIndex++]);
-				else
-					Select(State->Buffers[BufferIndex++]);
-			}
-			if (!EvictedSequences.empty())
-			{
-				auto Remove = [&](const auto& Entry) {
-					return EvictedSequences.contains(Entry.Sequence);
+				SkipBusy(State->Textures, TextureIndex);
+				SkipBusy(State->Buffers, BufferIndex);
+				if (TextureIndex == State->Textures.size() && BufferIndex == State->Buffers.size()) break;
+				auto Select = [&](const auto& Entry) {
+					Evicted.insert(Entry.Sequence);
+					State->RetainedBytes -= Entry.LogicalBytes;
+					--State->RetainedResources;
+					++State->Evictions;
 				};
+				if (BufferIndex == State->Buffers.size() || (TextureIndex < State->Textures.size()
+					&& State->Textures[TextureIndex].Sequence < State->Buffers[BufferIndex].Sequence))
+					Select(State->Textures[TextureIndex++]);
+				else Select(State->Buffers[BufferIndex++]);
+			}
+			if (!Evicted.empty())
+			{
+				auto Remove = [&](const auto& Entry) { return Evicted.contains(Entry.Sequence); };
 				State->Textures.EraseIf(Remove);
 				State->Buffers.EraseIf(Remove);
+				GDynamicRHI->RHICollectCompletedResources();
 			}
 		};
-		const auto PreviousEvictions = State->Evictions;
-		EvictUntil(RetainedPoolBudget - std::min(MissingBytes, RetainedPoolBudget));
-		const uint64 ProjectedBytes = AddSaturated(State->RetainedBytes, MissingBytes);
-		const bool bOverBudget = ProjectedBytes > RetainedPoolBudget;
+		if (AliasSource && bAliasable)
+		{
+			Backing.PhysicalAllocationId = AliasSource->PhysicalAllocationId;
+			Backing.AliasSourceId = Request.AliasSourceId;
+			Backing.AllocationDisposition = "transient-alias";
+			if (bTexture)
+			{
+				Backing.Texture = GDynamicRHI->RHICreateAliasedTexture(TextureDesc, AliasSource->Texture);
+				++State->Textures.Find(Backing.PhysicalAllocationId)->Borrowers;
+			}
+			else
+			{
+				Backing.Buffer = GDynamicRHI->RHICreateAliasedBuffer(BufferDesc, AliasSource->Buffer);
+				++State->Buffers.Find(Backing.PhysicalAllocationId)->Borrowers;
+			}
+		}
+		else
+		{
+			Backing.bAliasRoot = bAliasable;
+			auto Borrow = [&](auto& Pool, const auto& Key, auto Create, auto Bind) {
+				typename std::remove_reference_t<decltype(Pool)>::FEntry* Entry = nullptr;
+				const auto Bucket = Pool.Buckets.find(Key);
+				if (Bucket != Pool.Buckets.end())
+					for (size_t Index : Bucket->second.Physical)
+					{
+						auto& Available = Pool[Index];
+						if (!Available.Borrowers && (!Available.Retirement || Available.Retirement->IsReusable()))
+						{
+							Entry = &Available;
+							break;
+						}
+					}
+				if (Entry)
+				{
+					++State->ReuseHits;
+					Backing.AllocationDisposition = "reuse-hit";
+				}
+				else
+				{
+					MakeRoom();
+					++State->ReuseMisses;
+					Backing.AllocationDisposition = "reuse-miss";
+					typename std::remove_reference_t<decltype(Pool)>::FEntry Fresh;
+					Fresh.Key = Key;
+					Fresh.Physical = Create();
+					requiref(Fresh.Physical, "RDG allocation failed for resource {} ({} bytes).", Request.ResourceId, Bytes);
+					Fresh.Sequence = State->NextSequence++;
+					Fresh.LogicalBytes = Bytes;
+					Entry = Pool.Add(std::move(Fresh));
+					State->RetainedBytes = AddSaturated(State->RetainedBytes, Bytes);
+					++State->RetainedResources;
+				}
+				++Entry->Borrowers;
+				Entry->ObservationTag = Request.ObservationTag;
+				Entry->Retirement = std::move(Retirement);
+				Backing.PhysicalAllocationId = Entry->Sequence + 1;
+				Bind(*Entry);
+				if (Request.bExtracted)
+				{
+					const auto Id = Backing.PhysicalAllocationId;
+					Pool.EraseIf([Id](const auto& Item) { return Item.Sequence + 1 == Id; });
+					State->RetainedBytes -= Bytes;
+					--State->RetainedResources;
+				}
+			};
+			if (bTexture)
+				Borrow(State->Textures, MakeDescriptorKey(TextureDesc),
+					[&] { return GDynamicRHI->RHICreateTexture(FRHICommandListImmediate::Get(), TextureDesc); },
+					[&](const auto& Entry) { Backing.Texture = Entry.Physical; Backing.TextureViews = Entry.Views; });
+			else
+				Borrow(State->Buffers, FBufferDescriptorKey{BufferDesc.Size, BufferDesc.Stride, BufferDesc.Usage, bAliasable},
+					[&] { return GDynamicRHI->RHICreateBuffer(FRHICommandListImmediate::Get(), BufferDesc); },
+					[&](const auto& Entry) { Backing.Buffer = Entry.Physical; });
+			State->ActiveBytes = AddSaturated(State->ActiveBytes, Bytes);
+		}
+		++State->ActiveResources;
+		Statistics.ActiveResources = std::max(Statistics.ActiveResources, State->ActiveResources);
+		Statistics.ActiveBytes = std::max(Statistics.ActiveBytes, State->ActiveBytes);
+		State->PeakActiveBytes = std::max(State->PeakActiveBytes, Statistics.ActiveBytes);
+		const bool bOverBudget = State->RetainedBytes > RetainedPoolBudget;
 		if (bOverBudget && !State->bOverBudget)
-			DURIN_WARN("RDG pool exceeds its {} byte budget after eviction ({} retained, {} new, {} requested).",
-				RetainedPoolBudget, State->RetainedBytes, MissingBytes, RequestedBytes);
+			DURIN_WARN("RDG pool exceeds its {} byte budget ({} retained).", RetainedPoolBudget, State->RetainedBytes);
 		State->bOverBudget = bOverBudget;
-		if (MissingBytes != 0
-			&& (State->Evictions != PreviousEvictions))
-		{
-			// Erasing pool references alone does not free native allocations.
-			// Only completed GPU deletions may be reclaimed here; never wait idle.
-			GDynamicRHI->RHICollectCompletedResources();
-		}
+		Statistics.RetainedResources = State->RetainedResources;
+		Statistics.RetainedBytes = State->RetainedBytes;
+		Statistics.PeakActiveBytes = State->PeakActiveBytes;
+		Statistics.ReuseHits = State->ReuseHits;
+		Statistics.ReuseMisses = State->ReuseMisses;
+		Statistics.Evictions = State->Evictions;
+	}
 
-		auto ReserveCandidate = [&](auto& Entries, const auto& Key,
-			uint64 LogicalBytes,
-			const FRDGAllocationRequest& Request, auto CreatePhysical,
-			auto AssignPhysical, FCandidate& Candidate) -> void {
-			auto* It = Entries.Find(Candidate.AllocationId);
-			Candidate.bReuseHit = It != nullptr;
-			if (Candidate.bReuseHit) ++State->ReuseHits;
-			else ++State->ReuseMisses;
-			if (!It)
-			{
-				typename std::remove_reference_t<decltype(Entries)>::FEntry Entry;
-				Entry.Key = Key;
-				Entry.Physical = CreatePhysical();
-				requiref(Entry.Physical, "RDG allocation failed for resource {} ({} bytes).", Request.ResourceId, LogicalBytes);
-				Entry.Sequence = State->NextSequence++;
-				Entry.LogicalBytes = LogicalBytes;
-				Entry.ObservationTag = Request.ObservationTag;
-				It = Entries.Add(std::move(Entry));
-				State->RetainedBytes = AddSaturated(
-					State->RetainedBytes, It->LogicalBytes);
-				++State->RetainedResources;
-			}
-			It->ObservationTag = Request.ObservationTag;
-			It->Retirement = Request.Retirement;
-			Candidate.AllocationId = It->Sequence + 1;
-			ActiveAllocationIds.insert(Candidate.AllocationId);
-			AssignPhysical(Candidate, *It);
+	auto FRendererRDGAllocator::Release(const FRDGAllocationRequest& Request, const FRDGResourceBacking& Backing) -> void
+	{
+		--State->ActiveResources;
+		if (Request.bExtracted)
+		{
+			State->ActiveBytes -= Backing.Texture ? GetLogicalTextureBytes(Request.TextureDesc) : Request.BufferDesc.Size;
+			return;
+		}
+		auto Return = [&](auto& Pool) {
+			auto* Entry = Pool.Find(Backing.PhysicalAllocationId);
+			check(Entry && Entry->Borrowers);
+			if (--Entry->Borrowers == 0) State->ActiveBytes -= Entry->LogicalBytes;
 		};
-
-		for (size_t RequestIndex = 0; RequestIndex < Requests.size(); ++RequestIndex)
-		{
-			const auto& Request = Requests[RequestIndex];
-			const uint64 LogicalBytes = RequestLogicalBytes[RequestIndex];
-			FCandidate Candidate{.ResourceId = Request.ResourceId,
-				.AllocationId = PlannedAllocationIds[RequestIndex],
-				.bExtracted = Request.bExtracted};
-			if (bNativeAliasing && Request.AliasSourceId != UINT32_MAX)
-			{
-				const auto FoundSource = CandidateIndices.find(Request.AliasSourceId);
-				requiref(FoundSource != CandidateIndices.end() && !Request.bExtracted, "Invalid RDG alias source for resource {}.", Request.ResourceId);
-				const auto* Source = &Candidates[FoundSource->second];
-				requiref(!Source->bExtracted, "RDG resource {} aliases an extracted resource.", Request.ResourceId);
-				Candidate.AllocationId = Source->AllocationId;
-				Candidate.bAliased = true;
-				Candidate.AliasSourceId = Request.AliasSourceId;
-				if (Request.Kind == ERDGResourceKind::Texture && Source->Texture)
-				{
-					auto Desc = FRHITextureCreateDesc::Create("RDGAliasedTexture", Request.TextureDesc.Dimension);
-					static_cast<FRHITextureDesc&>(Desc) = Request.TextureDesc;
-					Desc.Aliasing = ERHITransientAliasing::Enabled;
-					Candidate.Texture = GDynamicRHI->RHICreateAliasedTexture(Desc, Source->Texture.GetReference());
-				}
-				else if (Request.Kind == ERDGResourceKind::Buffer && Source->Buffer)
-				{
-					auto Desc = FRHIBufferCreateDesc::Create("RDGAliasedBuffer", Request.BufferDesc);
-					Desc.Aliasing = ERHITransientAliasing::Enabled;
-					Candidate.Buffer = GDynamicRHI->RHICreateAliasedBuffer(Desc, Source->Buffer.GetReference());
-				}
-				requiref(Candidate.Texture || Candidate.Buffer, "RDG alias allocation failed for resource {} ({} bytes).", Request.ResourceId, LogicalBytes);
-				CandidateIndices.emplace(Candidate.ResourceId, Candidates.size());
-				Candidates.push_back(std::move(Candidate));
-				continue;
-			}
-			if (Request.Kind == ERDGResourceKind::Texture)
-			{
-				FRHITextureCreateDesc Desc = FRHITextureCreateDesc::Create(
-					"RDGTexture", Request.TextureDesc.Dimension);
-				static_cast<FRHITextureDesc&>(Desc) = Request.TextureDesc;
-				Desc.Aliasing = AliasingResources.contains(Request.ResourceId) ? ERHITransientAliasing::Enabled : ERHITransientAliasing::Disabled;
-				ReserveCandidate(State->Textures,
-					MakeDescriptorKey(Desc), LogicalBytes,
-					Request, [&] {
-						return GDynamicRHI->RHICreateTexture(
-							FRHICommandListImmediate::Get(), Desc);
-					},
-					[](FCandidate& OutCandidate, const auto& Entry) {
-						OutCandidate.Texture = Entry.Physical;
-						OutCandidate.TextureViews = Entry.Views;
-					}, Candidate);
-			}
-			else if (Request.Kind == ERDGResourceKind::Buffer)
-			{
-				const FBufferDescriptorKey Key{Request.BufferDesc.Size,
-					Request.BufferDesc.Stride, Request.BufferDesc.Usage, AliasingResources.contains(Request.ResourceId)};
-				ReserveCandidate(State->Buffers, Key,
-					LogicalBytes, Request,
-					[&] {
-						auto Desc = FRHIBufferCreateDesc::Create("RDGBuffer", Request.BufferDesc);
-						Desc.Aliasing = AliasingResources.contains(Request.ResourceId) ? ERHITransientAliasing::Enabled : ERHITransientAliasing::Disabled;
-						return GDynamicRHI->RHICreateBuffer(FRHICommandListImmediate::Get(), Desc);
-					},
-					[](FCandidate& OutCandidate, const auto& Entry) {
-						OutCandidate.Buffer = Entry.Physical;
-					}, Candidate);
-			}
-			else requiref(false, "Invalid RDG allocation kind for resource {}.", Request.ResourceId);
-			CandidateIndices.emplace(Candidate.ResourceId, Candidates.size());
-			Candidates.push_back(std::move(Candidate));
-		}
-
-		for (auto& Candidate : Candidates)
-		{
-			const bool bPublished = Candidate.Texture
-				? OutResources.SetTexture(Candidate.ResourceId,
-					std::move(Candidate.Texture), Candidate.AllocationId,
-					Candidate.bAliased ? "transient-alias" : Candidate.bReuseHit ? "reuse-hit" : "reuse-miss", Candidate.AliasSourceId, std::move(Candidate.TextureViews))
-				: OutResources.SetBuffer(Candidate.ResourceId,
-					std::move(Candidate.Buffer), Candidate.AllocationId,
-					Candidate.bAliased ? "transient-alias" : Candidate.bReuseHit ? "reuse-hit" : "reuse-miss", Candidate.AliasSourceId);
-			requiref(bPublished, "Invalid RDG allocation publication for resource {}.", Candidate.ResourceId);
-		}
-
-		// Detach exports before any graph callback can allocate another batch.
-		// Failure after this point releases through RHI ownership, never pool reuse.
-		std::unordered_set<uint64> ExportedAllocationIds;
-		for (const auto& Candidate : Candidates)
-			if (Candidate.bExtracted)
-				ExportedAllocationIds.insert(Candidate.AllocationId);
-		auto DetachExports = [&](auto& Entries) {
-			Entries.EraseIf([&](const auto& Entry) {
-				if (!ExportedAllocationIds.contains(Entry.Sequence + 1)) return false;
-				State->RetainedBytes -= Entry.LogicalBytes;
-				--State->RetainedResources;
-				return true;
-			});
-		};
-		if (!ExportedAllocationIds.empty())
-		{
-			DetachExports(State->Textures);
-			DetachExports(State->Buffers);
-		}
-
-		PublishStatistics(RequestedBytes, static_cast<uint32>(Requests.size()));
+		if (Backing.Texture) Return(State->Textures);
+		else Return(State->Buffers);
 	}
 } // namespace Durin
