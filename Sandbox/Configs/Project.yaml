@@ -4,5 +4,8 @@ Game:
   GameModeClass: Durin::Sandbox::ADefaultGameMode
   DefaultData: /Game/Gameplay/PlayerPawnDefaults.PlayerPawnDefaults
 
+Editor:
+  StartupMap: /Game/Levels/GrayboxStage15
+
 Export:
   ApplicationId: org.durin.Sandbox
