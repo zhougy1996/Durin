@@ -2,3 +2,5 @@ Game:
   DefaultLevel: /Game/Levels/L_RoadWalk
   NativeModule: RoadWeaver
   GameModeClass: Durin::RoadNet::ARoadWalkGameMode
+Editor:
+  StartupMap: /Game/Levels/L_RoadWalk
