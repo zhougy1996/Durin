@@ -120,12 +120,13 @@ namespace Durin::RendererPrivate
 					Outputs[TaskIndex].RequiredPipelines.push_back(
 						PipelineStateCache::GetAndOrCreateGraphicsPipelineState(*Child, *Initializer));
 			}
-			auto Task = Tasks::LaunchTask("Renderer.DrawVisibleMeshCommands",
+			auto Task = Tasks::LaunchTask("Renderer.DrawVisibleMeshCommands", FRDGParameterResolver::BindParallelRecording(*Child,
 				[this, Child, First = StartIndex + First, Count, OverrideArgs, Output = &Outputs[TaskIndex], bStats = Statistics != nullptr] {
 					DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ParallelDraw.Record");
-					Output->Result = Draw(*Child, First, Count, OverrideArgs, nullptr, bStats ? &Output->Statistics : nullptr);
+					FMeshDrawCommandStateCache Cache;
+					Output->Result = Draw(*Child, First, Count, OverrideArgs, &Cache, bStats ? &Output->Statistics : nullptr);
 					Child->FinishRecording();
-				}, ParallelCommandListSet->GetPrereqs());
+				}), ParallelCommandListSet->GetPrereqs());
 			Drain.Tasks.push_back(Task);
 			ParallelCommandListSet->AddParallelCommandList(Child, std::move(Task));
 			First += Count;
@@ -320,7 +321,7 @@ namespace Durin::RendererPrivate
 		{
 			const uint32 Before = Cache->DrawCalls;
 			const auto& Visible = VisibleMeshDrawCommands[Index];
-			const bool Submitted = Visible.SubmitDraw(Commands, Cache);
+			const bool Submitted = Visible.SubmitDraw(Commands, Cache, {.PassParameters = OverrideArgs.PassParameters});
 			Result.Record(Visible.NumSourceDraws, Submitted, Cache->DrawCalls - Before, false);
 			if (Statistics) Statistics->Record(Visible.SourceDrawIndex, Visible.NumSourceDraws, Submitted, Cache->DrawCalls - Before, false);
 		}
@@ -328,7 +329,8 @@ namespace Durin::RendererPrivate
 	}
 
 	auto SetupMeshDrawCommands(FRHICommandListImmediate& Commands,
-		const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, bool bAllowDynamicInstancing, FRDGBuilder* Graph) -> bool
+		const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, bool bAllowDynamicInstancing, FRDGBuilder* Graph,
+		std::optional<uint64> RejectGBufferPrimitive) -> bool
 	{
 		std::vector<uint32> MergedIds;
 		std::vector<const FPreparedStaticMeshDraw*> SourceDraws(Resolved.Draws.size());
@@ -370,6 +372,8 @@ namespace Durin::RendererPrivate
 					&& Primitive->CollectedBinding->Declaration && Draw.Command->Geometry.ElementCount != 0
 					&& std::isfinite(Draw.TranslucentSortDepth) && Draw.Command->PipelineKey.Material == Draw.Command->Material.PlanningPassIdentity
 					&& Draw.Command->SortKey.Pipeline[0] == static_cast<uint32>(Item.BasePass) && Draw.Command->Pass == Item.BasePass);
+				if (Pass == EMeshPipelinePass::GBuffer && RejectGBufferPrimitive == Primitive->PrimitiveId.Value)
+					Item.bSourceReady = false;
 				if (const auto& Owner = Sources[Item.SourceDrawIndex].SceneData.Buffers; Owner
 					&& std::ranges::find(Target.SceneDataOwners, Owner) == Target.SceneDataOwners.end()) Target.SceneDataOwners.push_back(Owner);
 			}
@@ -395,6 +399,7 @@ namespace Durin::RendererPrivate
 				if (End - First > 1)
 				{
 					Leader.NumInstances = static_cast<uint32>(End - First);
+					Leader.InstanceIdStream = FInstanceCullingDrawParams::Dynamic;
 					Leader.PrimitiveIdBufferOffset = static_cast<uint32>(MergedIds.size());
 					for (size_t Index = First; Index < End; ++Index)
 						MergedIds.push_back(Sources[Visible[Index].SourceDrawIndex].SceneData.InstanceId);
@@ -417,7 +422,11 @@ namespace Durin::RendererPrivate
 		if (!Resolved.DynamicInstancingInstanceIds) return false;
 		for (auto& [Pass, Target] : Resolved.MeshDrawCommandPasses)
 			for (auto& Item : Target->VisibleMeshDrawCommands)
-				if (Item.NumInstances > 1) { Target->InstanceIdBuffer = Resolved.DynamicInstancingInstanceIds; Item.InstanceBuffer = Target->InstanceIdBuffer; }
+				if (Item.InstanceIdStream == FInstanceCullingDrawParams::Dynamic)
+				{
+					Target->InstanceIdBuffer = Resolved.DynamicInstancingInstanceIds;
+					Item.InstanceBuffer = Target->InstanceIdBuffer;
+				}
 		return true;
 	}
 }

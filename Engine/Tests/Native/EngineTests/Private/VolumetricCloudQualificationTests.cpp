@@ -551,7 +551,7 @@ namespace Durin
 									*CompositeTargets, SceneColor, Temporal.Cloud,
 									Depth, View);
 							const bool bComplete = Spatial.Cloud != nullptr
-												   && Temporal.Cloud != nullptr
+												   && bool(Temporal.Cloud)
 												   && Temporal.bCandidatePublished
 												   && LowComposite != nullptr
 												   && (Serial == 1 || Temporal.bHistoryAccepted);

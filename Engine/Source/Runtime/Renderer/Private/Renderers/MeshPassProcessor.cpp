@@ -2,6 +2,8 @@
 #include "Materials/DefaultMaterialService.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "SceneInfo.h"
+#include "Renderers/InstanceCullingDrawParams.h"
+#include "RDG/RDGParameters.h"
 #include "Scene.h"
 #include "Renderers/MaterialPSOPrecacheCollector.h"
 
@@ -18,18 +20,29 @@
 
 namespace Durin::RendererPrivate
 {
-	auto FMeshDrawShaderBindings::SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State, FRHIBuffer* InstanceBuffer, uint32 InstanceDataByteOffset) const -> bool
+	auto FMeshDrawShaderBindings::SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State, TRDGUniformBufferRef<FGPUSceneResourceParameters> Scene) const -> bool
 	{
-		if (!Shader || (InstanceBuffer && (InstanceDataByteOffset >= InstanceBuffer->GetSize()
-            || InstanceDataByteOffset % sizeof(uint32) != 0))) return false;
+		if (!Shader) return false;
 		if (State.Shader != Shader) { State.Shader = Shader; State.Parameters.clear(); }
 		State.Changed.clear();
-		for (auto Parameter : Parameters)
+		std::shared_ptr<const FRHIShaderParameterBatch> SceneBatch;
+		if (bUsesRDGScene && !SceneUniformBinding.Slots.empty())
 		{
-			if (InstanceBuffer && InstanceIdsAllocation
-				&& Parameter.SetIndex == InstanceIdsAllocation->first && Parameter.BindingIndex == InstanceIdsAllocation->second
-				&& Parameter.Type == ERHIBindingType::StorageBuffer)
-			{ Parameter.Resource = InstanceBuffer; Parameter.Offset = InstanceDataByteOffset; Parameter.Size = InstanceBuffer->GetSize() - InstanceDataByteOffset; }
+			SceneBatch = SceneUniformBinding.Prepare(Shader, Scene.GetRHI());
+			if (!SceneBatch) return false;
+		}
+		if (SceneBatch)
+		{
+			// A native draw may have cached individual descriptors at the same locations.
+			std::erase_if(State.Parameters, [&](const auto& Previous) {
+				return std::ranges::any_of(SceneBatch->GetParameters(), [&](const auto& Bound) {
+					return Previous.SetIndex == Bound.SetIndex && Previous.BindingIndex == Bound.BindingIndex;
+				});
+			});
+			Commands.SetPreparedShaderParameters(std::move(SceneBatch));
+		}
+		for (const auto& Parameter : Parameters)
+		{
 			const auto Found = std::ranges::find_if(State.Parameters, [&](const auto& Previous) {
 				return Previous.SetIndex == Parameter.SetIndex && Previous.BindingIndex == Parameter.BindingIndex
 					&& Previous.ArrayElement == Parameter.ArrayElement;
@@ -44,7 +57,8 @@ namespace Durin::RendererPrivate
 	}
 	auto FMeshDrawShaderBindings::operator==(const FMeshDrawShaderBindings& Other) const -> bool
 	{
-		return Shader == Other.Shader && InstanceIdsAllocation == Other.InstanceIdsAllocation
+		return Shader == Other.Shader && bUsesRDGScene == Other.bUsesRDGScene && SceneUniformBinding == Other.SceneUniformBinding
+			&& NativeInstanceIds.Buffer == Other.NativeInstanceIds.Buffer && NativeInstanceIds.Offset == Other.NativeInstanceIds.Offset && NativeInstanceIds.Size == Other.NativeInstanceIds.Size
 			&& std::ranges::equal(Parameters, Other.Parameters, [](const auto& A, const auto& B) {
 			return A.Resource == B.Resource && A.SetIndex == B.SetIndex && A.BindingIndex == B.BindingIndex
 				&& A.ArrayElement == B.ArrayElement && A.Type == B.Type && A.Offset == B.Offset && A.Size == B.Size && A.ResourceIndex == B.ResourceIndex;
@@ -400,8 +414,6 @@ namespace Durin::RendererPrivate
 	{
 		if (!bFinalized || !Commands.IsInsideRenderPass() || !Pipeline
 			|| !std::ranges::all_of(Bias, [](float Value) { return std::isfinite(Value); })) return false;
-        if (SceneArgs.PrimitiveIdsBuffer && (SceneArgs.InstanceDataByteOffset % sizeof(uint32) != 0
-            || SceneArgs.InstanceDataByteOffset >= SceneArgs.PrimitiveIdsBuffer->GetSize())) return false;
 		FMeshDrawCommandStateCache Local;
 		auto& Cache = StateCache ? *StateCache : Local;
 		const auto& Initializer = Pipeline->GetInitializer().PipelineInitializer;
@@ -417,10 +429,28 @@ namespace Durin::RendererPrivate
 		}
 		if (!SceneArgs.VertexPushConstants.empty())
 			Commands.PushConstants(EShaderStageFlags::Vertex, 0, static_cast<uint32>(SceneArgs.VertexPushConstants.size()), SceneArgs.VertexPushConstants.data());
+		constexpr auto Slot = ERHIUniformBufferStaticSlot::InstanceCulling;
+		if ((VertexPass.bUsesRDGScene || FragmentPass.bUsesRDGScene) && Commands.UsesGraphicsStaticSlot(Slot))
+		{
+			if (!Cache.SelectInstanceIdUniform(Commands, SceneArgs.Uniforms.InstanceIds)) return false;
+			const auto* View = SceneArgs.Uniforms.InstanceIds->GPUSceneInstanceIds;
+			const auto Count = SceneArgs.NumInstances ? SceneArgs.NumInstances
+				: std::visit([](const auto& Draw) { return Draw.InstanceCount; }, DrawParameters);
+			if (!View || SceneArgs.InstanceIdByteOffset % sizeof(uint32) || SceneArgs.InstanceIdByteOffset >= View->Size
+				|| uint64(Count) * sizeof(uint32) > View->Size - SceneArgs.InstanceIdByteOffset) return false;
+			Commands.SetUniformBufferDynamicOffset(ERHIUniformBufferStaticSlot::InstanceCulling, SceneArgs.InstanceIdByteOffset);
+		}
+		else if (Commands.UsesGraphicsStaticSlot(Slot))
+		{
+			auto Range = SceneArgs.InstanceIds;
+			if (!Range.Buffer) Range = VertexPass.NativeInstanceIds.Buffer ? VertexPass.NativeInstanceIds : FragmentPass.NativeInstanceIds;
+			if (!Range.Buffer) Range = VertexBindings.NativeInstanceIds.Buffer ? VertexBindings.NativeInstanceIds : FragmentBindings.NativeInstanceIds;
+			if (!Commands.SetStaticUniformBufferNativeView(Slot, Range)) return false;
+		}
 		VertexBindings.SetOnCommandList(Commands, Cache.Vertex);
-		if (VertexPass) VertexPass.SetOnCommandList(Commands, Cache.Vertex, SceneArgs.PrimitiveIdsBuffer, SceneArgs.InstanceDataByteOffset);
+		if (VertexPass && !VertexPass.SetOnCommandList(Commands, Cache.Vertex, SceneArgs.Uniforms.Scene)) return false;
 		if (FragmentBindings) FragmentBindings.SetOnCommandList(Commands, Cache.Fragment);
-		if (FragmentPass) FragmentPass.SetOnCommandList(Commands, Cache.Fragment, SceneArgs.PrimitiveIdsBuffer, SceneArgs.InstanceDataByteOffset);
+		if (FragmentPass && !FragmentPass.SetOnCommandList(Commands, Cache.Fragment, SceneArgs.Uniforms.Scene)) return false;
 		for (const auto& Stream : VertexStreams)
 		{
 			const auto Found = std::ranges::find(Cache.VertexStreams, Stream.StreamIndex, &FMeshDrawVertexStream::StreamIndex);
@@ -630,9 +660,14 @@ namespace Durin::RendererPrivate
 		const auto& Pipeline = Input.Pipeline;
 		const auto BindingPass = GetPass() == EMeshPipelinePass::SortedTranslucency
 			? EMeshPipelinePass::Forward : GetPass();
+		const auto* GraphScene = std::get_if<FRDGMeshGPUSceneBinding>(&Input.GPUScene);
+		const auto MakeKey = [&](FRHIShader* Shader) -> FMeshDrawCommandBindingCache::FPassKey {
+			return {BindingPass, Shader, GraphScene ? nullptr
+				: std::get<FGPUSceneShaderParameters>(Input.GPUScene).GPUSceneInstanceIds.Buffer, GraphScene != nullptr};
+		};
 		auto Collect = [&](FRHIShader* Shader, const FCompiledSurfaceBindingLayout& Layout,
 			FMeshDrawShaderBindings& Bindings) -> bool {
-			const auto Key = std::make_tuple(BindingPass, Shader, Input.GPUScene.GPUSceneInstanceIds.Buffer);
+			const auto Key = MakeKey(Shader);
 			if (!Input.HitProxy.Buffer)
 				if (const auto Found = Cache.Passes.find(Key); Found != Cache.Passes.end()) { Bindings = Found->second; return true; }
 			FMeshDrawShaderBindings Prepared;
@@ -646,7 +681,7 @@ namespace Durin::RendererPrivate
 		};
 		{
 			const auto& Vertex = Pipeline->GetInitializer().VertexShader;
-			const auto Found = Cache.Passes.find({BindingPass, Vertex->GetRHIShader(false), Input.GPUScene.GPUSceneInstanceIds.Buffer});
+			const auto Found = Cache.Passes.find(MakeKey(Vertex->GetRHIShader(false)));
 			if (!Input.HitProxy.Buffer && Found != Cache.Passes.end()) Out.Vertex = Found->second;
 			else
 			{
@@ -974,6 +1009,25 @@ namespace Durin::RendererPrivate
 namespace Durin
 {
 	using namespace RendererPrivate;
+	auto FMeshDrawCommandStateCache::SelectInstanceIdUniform(FRHICommandList& Commands, TRDGUniformBufferRef<FInstanceIdShaderParameters> Ids) -> bool
+	{
+		auto* Uniform = Ids.GetRHI();
+		if (!Uniform) return false;
+		constexpr auto Slot = ERHIUniformBufferStaticSlot::InstanceCulling;
+		if (Commands.GetStaticUniformBuffer(Slot).Uniform.GetReference() != Uniform)
+			Commands.SetStaticUniformBuffer(Slot, Uniform);
+		return true;
+	}
+	// Readback observers need the whole submitted batch. Lighting needs only the attachments.
+	auto FResolvedStaticMeshView::CanPublishGBufferFeedback() const -> bool
+	{
+		if (!Observations.GBufferSuccessfulDraws || Observations.GBufferRejectedDraws) return false;
+		size_t Expected = 0;
+		for (const auto& Draw : GetMeshDrawCommandPass({EMeshPipelinePass::GBuffer}).GetMeshDrawCommands())
+			Expected += Draw.NumSourceDraws;
+		return Expected == Observations.GBufferSuccessfulDraws;
+	}
+
 	auto FResolvedStaticMeshView::GetMeshDrawCommandPass(FMeshPassKey Pass) -> FParallelMeshDrawCommandPass&
 	{
 		auto& Entry = MeshDrawCommandPasses[Pass];

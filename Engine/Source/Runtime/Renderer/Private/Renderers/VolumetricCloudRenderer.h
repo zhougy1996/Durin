@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Shader/Shader.h"
 
 #include "Renderers/VolumetricCloudSpatialRenderer.h"
 #include "RHIResources.h"
@@ -25,7 +26,16 @@ namespace Durin
 		using ERoute = FSpatial::ERoute;
 		using ERouteReason = FSpatial::ERouteReason;
 		using FParameters = FSpatial::FParameters;
-		using FTextureBindings = FSpatial::FTextureBindings;
+		struct FTextureBindings
+		{
+			FPassShaderTexture BaseDensity;
+			FPassShaderTexture DetailDensity;
+			FPassShaderTexture Weather;
+			FPassShaderTexture SceneDepth;
+			FRHISampler* DensitySampler = nullptr;
+
+			auto HasRequiredInputs() const -> bool { return BaseDensity && DetailDensity && SceneDepth && DensitySampler; }
+		};
 		using FExecutionCounters = FSpatial::FExecutionCounters;
 		using EQualityTier = FSpatial::EQualityTier;
 
@@ -44,6 +54,7 @@ namespace Durin
 			FTextureRHIRef Cloud;
 			FTextureViewRHIRef SampledView;
 			FTextureViewRHIRef StorageView;
+			const FRDGTextureParameter* GraphOutput = nullptr;
 		};
 
 		struct FRenderInput
@@ -63,7 +74,6 @@ namespace Durin
 		struct FRenderPolicy
 		{
 			std::optional<FSpatial::FRouteDecision> PreparedRoute;
-			bool bGraphManagedTextureAccess = false;
 		};
 
 		struct FRenderResult
@@ -72,20 +82,29 @@ namespace Durin
 			FExecutionCounters Counters;
 		};
 
+		struct FTemporalPassTargets
+		{
+			FTextureRHIRef Candidate;
+			FPassShaderTexture PreviousCloud;
+		};
+
+		static auto PrepareHistoryCandidate(const FTextureRHIRef& Spare, uint32 Width, uint32 Height) -> FTextureRHIRef;
+
 		struct FTemporalReconstructionInput
 		{
-			FRHITexture* CurrentCloud = nullptr;
+			FPassShaderTexture CurrentCloud;
 			const FSceneView* View = nullptr;
 			const FSceneViewTemporalContext* TemporalContext = nullptr;
 			FSceneViewState* ViewState = nullptr;
 			FParameters Parameters;
 			EQualityTier QualityTier = FSpatial::DefaultQualityTier;
 			uint64 CloudHistoryKey = 0;
+			const FTemporalPassTargets* GraphTargets = nullptr;
 		};
 
 		struct FTemporalReconstructionResult
 		{
-			FRHITexture* Cloud = nullptr;
+			FPassShaderTexture Cloud;
 			uint64 HistoryBytes = 0;
 			bool bHistoryAccepted = false;
 			bool bCandidatePublished = false;
@@ -126,21 +145,21 @@ namespace Durin
 		)
 			-> FTemporalReconstructionResult;
 		auto Composite_RenderThread(FRHICommandListImmediate& CommandList,
-			const FTargets& CompositeTargets, FRHITexture* SceneColor,
-			FRHITexture* Cloud, FRHITexture* SceneDepth,
-			FRHITexture* ShadowVisibility, bool bHistoryAvailable,
+			const FTargets& CompositeTargets, FPassShaderTexture SceneColor,
+			FPassShaderTexture Cloud, FPassShaderTexture SceneDepth,
+			FPassShaderTexture ShadowVisibility, bool bHistoryAvailable,
 			bool bHistoryAccepted, const FSceneView& View)
 			-> FRHITexture*;
 		auto Composite_RenderThread(FRHICommandListImmediate& CommandList,
-			const FTargets& CompositeTargets, FRHITexture* SceneColor,
-			FRHITexture* Cloud, FRHITexture* SceneDepth,
+			const FTargets& CompositeTargets, FPassShaderTexture SceneColor,
+			FPassShaderTexture Cloud, FPassShaderTexture SceneDepth,
 			const FSceneView& View) -> FRHITexture*
 		{
 			return Composite_RenderThread(CommandList, CompositeTargets, SceneColor,
 				Cloud, SceneDepth, nullptr, false, false, View);
 		}
 		auto CopySceneColor_RenderThread(FRHICommandListImmediate& Commands,
-			const FTargets& Targets, FRHITexture* SceneColor) -> bool;
+			const FTargets& Targets, FPassShaderTexture SceneColor) -> bool;
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:

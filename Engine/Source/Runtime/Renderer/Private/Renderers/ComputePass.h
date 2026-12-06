@@ -13,12 +13,12 @@ namespace Durin::RendererPrivate
 	template<typename ShaderType, typename BindPipeline>
 	void DispatchComputeShaderWithPipeline(FRHICommandListImmediate& Commands,
 		const TShaderRef<ShaderType>& Shader, const typename ShaderType::FParameters& Parameters,
-		const FRDGParameterResolver& Resolver, std::array<uint32, 3> GroupCount, BindPipeline&& Bind)
+		std::array<uint32, 3> GroupCount, BindPipeline&& Bind)
 	{
 		check(!Commands.IsInsideRenderPass());
 		Commands.SwitchPipeline(ERHIPipeline::Compute);
 		Bind(Commands);
-		SetShaderParameters(Commands, Shader, Parameters, Resolver);
+		SetShaderParameters(Commands, Shader, Parameters);
 		Commands.Dispatch(GroupCount[0], GroupCount[1], GroupCount[2]);
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
 	}
@@ -26,9 +26,9 @@ namespace Durin::RendererPrivate
 	template<typename ShaderType>
 	void DispatchComputeShader(FRHICommandListImmediate& Commands, const FComputePipelineStateInitializer& Pipeline,
 		const TShaderRef<ShaderType>& Shader, const typename ShaderType::FParameters& Parameters,
-		const FRDGParameterResolver& Resolver, std::array<uint32, 3> GroupCount, FName PipelineName = {})
+		std::array<uint32, 3> GroupCount, FName PipelineName = {})
 	{
-		DispatchComputeShaderWithPipeline(Commands, Shader, Parameters, Resolver, GroupCount,
+		DispatchComputeShaderWithPipeline(Commands, Shader, Parameters, GroupCount,
 			[&](FRHICommandListImmediate& Cmd) { SetComputePipelineState(Cmd, Pipeline, PipelineName); });
 	}
 
@@ -45,8 +45,8 @@ namespace Durin::RendererPrivate
 		ClearUnusedGraphResources(Parameters, Shader);
 		return Graph.AddPass(Name, ERDGPassType::Compute, Parameters,
 			[Shader, Pipeline, GroupCount](FRHICommandListImmediate& Commands,
-				const typename ShaderType::FParameters& P, const FRDGParameterResolver& Resolver) {
-				DispatchComputeShaderWithPipeline(Commands, Shader, P, Resolver, GroupCount,
+				const typename ShaderType::FParameters& P, const FRDGParameterResolver&) {
+				DispatchComputeShaderWithPipeline(Commands, Shader, P, GroupCount,
 					[&](FRHICommandListImmediate& Cmd) { Cmd.SetComputePipelineState(Pipeline); });
 			});
 	}

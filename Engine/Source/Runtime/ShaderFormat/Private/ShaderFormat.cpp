@@ -92,6 +92,7 @@ namespace Durin::ShaderFormat
 		UpdateCanonicalHash(Hash, Shader.Target.SettingsDigest);
 		UpdateCanonicalHash(Hash, Shader.CodeFormat);
 		UpdateCanonicalHash(Hash, Shader.PlatformDataVersion);
+		if (Shader.Reflection.StaticSlotLayoutId) UpdateCanonicalHash(Hash, Shader.Reflection.StaticSlotLayoutId);
 		UpdateCanonicalHash(Hash, Shader.Frequency);
 		for (const auto Size : Shader.ComputeThreadGroupSize) UpdateCanonicalHash(Hash, Size);
 		UpdateCanonicalHashString(Hash, Shader.BinaryEntryPoint);
@@ -145,6 +146,7 @@ namespace Durin::ShaderFormat
 
 	auto ValidateShaderCode(const FShaderCode& Shader) -> bool
 	{
+		if (Shader.Reflection.StaticSlotLayoutId != FRHIShaderStaticSlotLayout::ExpectedIdForReflection(Shader.Reflection)) return false;
 		if (!ValidateExecutionMetadata(Shader.Target, Shader.Frequency, Shader.ComputeThreadGroupSize)
 			|| !ValidateCodeHash(Shader.Code, Shader.CodeHash)
 			|| Shader.Reflection.ResourceBindings.size() > 65536 || Shader.Reflection.PushConstantRanges.size() > 65536) return false;

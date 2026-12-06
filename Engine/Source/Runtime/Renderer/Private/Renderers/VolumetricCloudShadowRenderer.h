@@ -15,7 +15,6 @@ namespace Durin
 	struct FSceneView;
 	struct FCloudShadowFeatureInputs;
 	struct FCloudShadowGraphOutput;
-	struct FVolumetricCloudShadowPassResult;
 
 	class RENDERER_API FVolumetricCloudShadowRenderer final
 	{
@@ -135,7 +134,7 @@ namespace Durin
 			-> FCloudShadowGraphOutput;
 		struct FPassInputs;
 		auto AddShadowPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FPassInputs& Inputs)
-			-> TRDGValueHandle<FVolumetricCloudShadowPassResult>;
+			-> FRDGTextureRef;
 
 		auto EnsureComputeResources_RenderThread() -> bool;
 		auto EnsureFragmentResources_RenderThread(

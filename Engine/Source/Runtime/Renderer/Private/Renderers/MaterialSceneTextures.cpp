@@ -8,8 +8,8 @@ namespace Durin
 	{
 		using P = FMaterialSceneTexturePassParameters;
 		static const std::array Members{
-			MakeRDGTextureReadMetadata<P, decltype(P::PostProcessInput0)>("PostProcessInput0", offsetof(P, PostProcessInput0)),
-			MakeRDGTextureReadMetadata<P, decltype(P::SceneDepth)>("SceneDepth", offsetof(P, SceneDepth)),
+			MakeRDGTextureSRVMetadata<P, decltype(P::PostProcessInput0), ERDGPassType::Graphics>("PostProcessInput0", offsetof(P, PostProcessInput0)),
+			WithRDGShaderBinding(MakeRDGTextureSRVMetadata<P, decltype(P::SceneDepth), ERDGPassType::Graphics>("SceneDepth", offsetof(P, SceneDepth)), ERHIBindingType::Texture, "MaterialSceneDepth"),
 			MakeRDGOpaqueMemberMetadata<P, decltype(P::Uniform)>("Uniform", offsetof(P, Uniform))};
 		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FMaterialSceneTexturePassParameters", Members);
 		return &Metadata;
@@ -19,56 +19,73 @@ namespace Durin
 		const auto Pixel = FVector2f(Min) + glm::clamp(UV, FVector2f(0), FVector2f(1)) * FVector2f(Size);
 		return glm::clamp(Pixel, FVector2f(Min) + .5f, FVector2f(Min + Size) - .5f) / FVector2f(Extent);
 	}
-    auto ResolveMaterialSceneTextureBindings(FRHICommandListImmediate& Commands,
-        std::span<const FMaterialShaderBinding> Bindings, FRHITexture* Input0, FRHITexture* Depth,
-        const FMaterialSceneTextureUniform& Uniform) -> std::expected<FMaterialSceneTextureBindings, std::string>
-    {
-        FShaderParameterMap Map;
-        for (const auto& B : Bindings) {
-            if (B.OwnerName != "SceneTextures") continue;
-            auto Added = Map.AddParameterAllocation(B.Name, {B.SetIndex, B.BindingIndex, B.ArraySize, B.Type});
-            if (!Added) return std::unexpected(Added.error());
-        }
-        FShaderParameterBindings Resolved;
-        auto Bound = Resolved.Bind(FMaterialSceneTextureParameterOwner::GetParametersMetadata(), Map);
-        if (!Bound) return std::unexpected(Bound.error());
-        FMaterialSceneTextureBindings Result;
-        FMaterialSceneTextureParameterOwner::FParameters Values;
-        if (Map.ContainsParameterAllocation("MaterialSceneTextures")) {
-            Result.Uniform = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
-            Values.MaterialSceneTextures = Result.Uniform;
-        }
-        for (uint32 I = 0; I < 2; ++I) {
-            const auto Name = I == 0 ? "PostProcessInput0" : "MaterialSceneDepth";
-            if (!Map.ContainsParameterAllocation(Name)) continue;
-            auto* Texture = I == 0 ? Input0 : Depth;
-            if (!Texture) return std::unexpected("A required scene texture provider is unavailable");
-            auto View = MakeDefaultTextureViewDesc(*Texture, ERHITextureViewUsage::Sampled);
-            View.Range = {I == 0 ? ERHITextureAspect::Color : ERHITextureAspect::Depth, 0, 1, 0, 1};
-            Result.Textures[I] = GDynamicRHI->RHICreateTextureView(Texture, View);
-            if (!Result.Textures[I]) return std::unexpected("Scene texture view allocation failed");
-        }
-        Values.PostProcessInput0 = Input0; Values.MaterialSceneDepth = Depth;
-        for (uint32 I = 0; I < 2; ++I) {
-            const auto Name = I == 0 ? "MaterialScenePointSampler" : "MaterialSceneLinearSampler";
-            if (!Map.ContainsParameterAllocation(Name)) continue;
-            auto Desc = FRHISamplerDesc::PointClamp();
-            if (I == 1) { Desc.MinFilter = ESamplerFilter::Linear; Desc.MagFilter = ESamplerFilter::Linear; }
-            Result.Samplers[I] = GDynamicRHI->RHICreateSampler(Desc);
-            if (!Result.Samplers[I]) return std::unexpected("Scene sampler allocation failed");
-        }
-        Values.MaterialScenePointSampler = Result.Samplers[0]; Values.MaterialSceneLinearSampler = Result.Samplers[1];
-        Result.Parameters = ResolveShaderParameterResources(*FMaterialSceneTextureParameterOwner::GetParametersMetadata(), Resolved.GetResources(), &Values);
-        // The owner lowers the two texture members to its retained, aspect-specific views.
-        for (size_t I = 0; I < Resolved.GetResources().size(); ++I) {
-            const auto Offset = Resolved.GetResources()[I].Offset;
-            if (Offset == offsetof(FMaterialSceneTextureParameterOwner::FParameters, PostProcessInput0)) Result.Parameters[I].Resource = Result.Textures[0];
-            if (Offset == offsetof(FMaterialSceneTextureParameterOwner::FParameters, MaterialSceneDepth)) Result.Parameters[I].Resource = Result.Textures[1];
-        }
-        return Result;
-    }
+	auto PrepareMaterialSceneTextureBindings(FRHICommandListImmediate& Commands,
+		std::span<const FMaterialShaderBinding> Bindings, const FMaterialSceneTexturePassParameters& Scene)
+		-> std::expected<FMaterialSceneTextureBindings, std::string>
+	{
+		FShaderParameterMap Map;
+		for (const auto& Binding : Bindings)
+		{
+			if (Binding.OwnerName != "SceneTextures") continue;
+			auto Added = Map.AddParameterAllocation(Binding.Name,
+				{Binding.SetIndex, Binding.BindingIndex, Binding.ArraySize, Binding.Type});
+			if (!Added) return std::unexpected(Added.error());
+		}
+		FShaderParameterBindings Resolved;
+		const auto* Metadata = FMaterialSceneTextureParameterOwner::GetParametersMetadata();
+		auto Bound = Resolved.Bind(Metadata, Map);
+		if (!Bound) return std::unexpected(Bound.error());
+		FMaterialSceneTextureBindings Result;
+		using FValues = FMaterialSceneTextureParameterOwner::FParameters;
+		FValues Values{};
+		if (Map.ContainsParameterAllocation("MaterialSceneTextures"))
+		{
+			Result.Uniform = Commands.CreateUniformBufferRange(&Scene.Uniform, sizeof(Scene.Uniform));
+			if (!Result.Uniform.Buffer) return std::unexpected("Scene uniform allocation failed");
+			Values.MaterialSceneTextures = Result.Uniform;
+		}
+		for (uint32 I = 0; I < 2; ++I)
+		{
+			const auto Name = I == 0 ? "MaterialScenePointSampler" : "MaterialSceneLinearSampler";
+			if (!Map.ContainsParameterAllocation(Name)) continue;
+			auto Desc = FRHISamplerDesc::PointClamp();
+			if (I == 1) Desc.MinFilter = Desc.MagFilter = ESamplerFilter::Linear;
+			Result.Samplers[I] = GDynamicRHI->RHICreateSampler(Desc);
+			if (!Result.Samplers[I]) return std::unexpected("Scene sampler allocation failed");
+		}
+		Values.MaterialScenePointSampler = Result.Samplers[0];
+		Values.MaterialSceneLinearSampler = Result.Samplers[1];
+		Result.Parameters = ResolveShaderParameterResources(*Metadata, Resolved.GetResources(), &Values);
+		for (size_t I = 0; I < Resolved.GetResources().size(); ++I)
+		{
+			const auto Offset = Resolved.GetResources()[I].Offset;
+			if (Offset == offsetof(FValues, PostProcessInput0)) Result.TextureIndices[0] = I;
+			if (Offset == offsetof(FValues, MaterialSceneDepth)) Result.TextureIndices[1] = I;
+		}
+		if ((Result.TextureIndices[0] && !Scene.PostProcessInput0)
+			|| (Result.TextureIndices[1] && !Scene.SceneDepth))
+			return std::unexpected("A required scene texture provider is unavailable");
+		return Result;
+	}
 
-	auto TryFillMaterialSceneTextureParameters(const FRDGBuilder& Graph, const FMaterialShaderEntryRequest& Entry,
+	auto ResolveMaterialSceneTextureViews(const FMaterialSceneTextureBindings& Bindings,
+		const FMaterialSceneTexturePassParameters& Scene,
+		std::vector<FRHIShaderParameterResource>& Parameters) -> bool
+	{
+		const size_t Start = Parameters.size();
+		Parameters.insert(Parameters.end(), Bindings.Parameters.begin(), Bindings.Parameters.end());
+		for (size_t I = 0; I < Bindings.TextureIndices.size(); ++I)
+		{
+			if (!Bindings.TextureIndices[I]) continue;
+			const auto* Field = I == 0 ? Scene.PostProcessInput0 : Scene.SceneDepth;
+			auto* Resource = Field ? Field->GetRHI() : nullptr;
+			if (!Resource) return false;
+			Parameters[Start + *Bindings.TextureIndices[I]].Resource = Resource;
+		}
+		return true;
+	}
+
+	auto TryFillMaterialSceneTextureParameters(FRDGBuilder& Graph, const FMaterialShaderEntryRequest& Entry,
 		const FMaterialSceneTextureInputs& Inputs, FMaterialSceneTexturePassParameters& OutParameters) -> bool
 	{
 		if (Entry.Shader.ShaderType != "FPostProcessMaterialShader" || Entry.Shader.EntryPoint != "PostProcessMaterialMain"
@@ -121,8 +138,8 @@ namespace Durin
 		Uniform.ProjectionRows = Inputs.ProjectionRows;
 		Uniform.DepthParameters.x = Inputs.ClearDepth;
 		const auto& Input0 = *Inputs.PostProcessInput0;
-		Parameters.PostProcessInput0 = {Input0.Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}};
-		if (Required[1]) Parameters.SceneDepth = {Inputs.SceneDepth->Texture, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
+		Parameters.PostProcessInput0 = Graph.CreateSRV(Input0.Texture, {ERHITextureAspect::Color, 0, 1, 0, 1});
+		if (Required[1]) Parameters.SceneDepth = Graph.CreateSRV(Inputs.SceneDepth->Texture, {ERHITextureAspect::Depth, 0, 1, 0, 1});
 		OutParameters = Parameters;
 		return true;
 	}

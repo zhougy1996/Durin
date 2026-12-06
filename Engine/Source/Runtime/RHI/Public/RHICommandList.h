@@ -27,6 +27,17 @@ namespace Durin
 	class FRHIComputePipelineState;
 	class FRHICommandStorage;
 
+	struct FRHIStaticUniformBufferBinding
+	{
+		TRefCountPtr<FRHIUniformBuffer> Uniform;
+		uint64 ByteOffset = 0;
+		FRHIStorageBufferRange NativeView;
+		FBufferRHIRef NativeOwner;
+		// Resolve an aligned native descriptor and its remaining shader byte offset.
+		RHI_API auto ResolveStorageView(uint32 MemberIndex, uint32 ElementSize, FRHIStorageBufferRange& Range,
+			uint32& ShaderByteOffset) const -> bool;
+	};
+
 	// Provides backend-neutral command recording shared by regular and immediate lists.
 	class FRHICommandListBase
 	{
@@ -168,6 +179,11 @@ namespace Durin
 			std::shared_ptr<const FRHITextureUploadData> Data) -> void;
 		RHI_API auto PushConstants(EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* Data) -> void;
 		RHI_API auto SetShaderParameters(FRHIShader* InShader, std::span<const FRHIShaderParameterResource> InResourceParameters) -> void;
+		RHI_API auto UsesGraphicsStaticSlot(ERHIUniformBufferStaticSlot Slot) const -> bool;
+		RHI_API auto SetStaticUniformBufferNativeView(ERHIUniformBufferStaticSlot Slot, FRHIStorageBufferRange View) -> bool;
+		RHI_API auto SetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot, FRHIUniformBuffer* Uniform) -> void;
+		RHI_API auto SetUniformBufferDynamicOffset(ERHIUniformBufferStaticSlot Slot, uint64 ByteOffset) -> void;
+		RHI_API auto GetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot) const -> const FRHIStaticUniformBufferBinding&;
 		RHI_API auto SetPreparedShaderParameters(std::shared_ptr<const FRHIShaderParameterBatch> Batch) -> void;
 
 	protected:
@@ -181,6 +197,7 @@ namespace Durin
 
 		auto ValidateIndirectDrawRecording(const char* OperationName, FRHIBuffer* ArgumentBuffer,
 			uint64 Offset, size_t ArgumentSize) -> void;
+		auto ApplyGraphicsStaticSlots() -> void;
 		auto CountRecordedDrawCommand() -> void;
 
 		enum class ERecordingState : uint8

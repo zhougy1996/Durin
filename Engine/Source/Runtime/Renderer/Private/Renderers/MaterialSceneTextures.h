@@ -38,26 +38,28 @@ namespace Durin
 	};
 	struct FMaterialSceneTexturePassParameters
 	{
-		FRDGTextureParameter PostProcessInput0;
-		FRDGTextureParameter SceneDepth;
+		FRDGTextureSRVRef PostProcessInput0 = nullptr;
+		FRDGTextureSRVRef SceneDepth = nullptr;
 		FMaterialSceneTextureUniform Uniform;
 		static RENDERER_API auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
 	};
 	// Validates the declared scene reads and prepares their shader parameters.
-	RENDERER_API auto TryFillMaterialSceneTextureParameters(const FRDGBuilder& Graph,
+	RENDERER_API auto TryFillMaterialSceneTextureParameters(FRDGBuilder& Graph,
 		const FMaterialShaderEntryRequest& Entry, const FMaterialSceneTextureInputs& Inputs,
 		FMaterialSceneTexturePassParameters& OutParameters) -> bool;
 	RENDERER_API auto MaterialSceneTextureUV(FVector2f ViewportUV, FIntPoint TextureExtent,
 		FIntPoint ViewMin, FIntPoint ViewSize) -> FVector2f;
 	struct FMaterialSceneTextureBindings
 	{
-		std::array<FTextureViewRHIRef, 2> Textures;
+		std::array<std::optional<size_t>, 2> TextureIndices;
 		std::array<FSamplerRHIRef, 2> Samplers;
 		FRHIUniformBufferRange Uniform;
 		std::vector<FRHIShaderParameterResource> Parameters;
 	};
-    RENDERER_API auto ResolveMaterialSceneTextureBindings(FRHICommandListImmediate& Commands,
-        std::span<const FMaterialShaderBinding> Bindings, FRHITexture* Input0, FRHITexture* Depth,
-        const FMaterialSceneTextureUniform& Uniform)
-        -> std::expected<FMaterialSceneTextureBindings, std::string>;
+	RENDERER_API auto PrepareMaterialSceneTextureBindings(FRHICommandListImmediate& Commands,
+		std::span<const FMaterialShaderBinding> Bindings, const FMaterialSceneTexturePassParameters& Scene)
+		-> std::expected<FMaterialSceneTextureBindings, std::string>;
+	RENDERER_API auto ResolveMaterialSceneTextureViews(const FMaterialSceneTextureBindings& Bindings,
+		const FMaterialSceneTexturePassParameters& Scene,
+		std::vector<FRHIShaderParameterResource>& Parameters) -> bool;
 }

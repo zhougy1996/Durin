@@ -23,6 +23,7 @@ namespace Durin
 {
 	DEFINE_RDG_PARAMETERS(FVolumetricCloudSpatialPassResources)
 	DEFINE_RDG_PARAMETERS(FVolumetricCloudSpatialPassParameters)
+	DEFINE_RDG_PARAMETERS(FCloudTemporalPassParameters)
 	DEFINE_RDG_PARAMETERS(FVolumetricCloudCompositePassResources)
 	DEFINE_RDG_PARAMETERS(FVolumetricCloudCompositePassParameters)
 
@@ -40,7 +41,7 @@ namespace Durin
 		{
 			TRDGValueHandle<FVolumetricCloudSpatialPassResult> Completion;
 			ECloudRoute Route = ECloudRoute::Disabled;
-			FRDGTextureHandle Texture;
+			FRDGTextureRef Texture = nullptr;
 		};
 
 		auto PrecacheCloudPipeline(const FPSOPrecacheData& Initializer, FName Name = {}) -> bool
@@ -65,20 +66,17 @@ namespace Durin
 
 		struct FCloudSpatialRecorder final
 		{
-			FRendererRDGAllocator& RDGAllocator;
 			FVolumetricCloudRenderer& VolumetricCloudRenderer;
 			FRendererQualificationPolicy Qualification;
 			FSceneRenderTelemetry& Telemetry;
 			const FResolvedVolumetricCloud* ResolvedCloud;
 			FSceneViewTemporalContext& TemporalContext;
-			FSceneViewState*& ViewState;
 
 			auto RenderVolumetricCloudSpatial_RenderThread(
 				FRHICommandListImmediate&, const FVolumetricCloudRecordInputs&,
 				const FVolumetricCloudSpatialRenderer::FRouteDecision&,
 				const FVolumetricCloudRenderer::FTargets*,
-				const FVolumetricCloudRenderer::FComputeTargets*, FRHITexture*,
-				FRHITexture*, FRHITexture*, FRHITexture*)
+				const FVolumetricCloudRenderer::FComputeTargets*, const FVolumetricCloudRenderer::FTextureBindings&)
 				-> FVolumetricCloudSpatialPassResult;
 		};
 
@@ -87,26 +85,19 @@ namespace Durin
 			FRendererRDGAllocator& RDGAllocator;
 			FVolumetricCloudRenderer& VolumetricCloudRenderer;
 			FSceneRenderTelemetry& Telemetry;
-			FSceneViewTemporalContext& TemporalContext;
-			FSceneViewState*& ViewState;
-
-			bool bTemporalReady = true;
 			bool bFailComposite = false;
 
 			auto RenderVolumetricCloudComposite_RenderThread(
-				FRHICommandListImmediate&, const FVolumetricCloudRecordInputs&,
-				const FVolumetricCloudSpatialPassResult&,
-				const FVolumetricCloudRenderer::FTargets*,
-				const FVolumetricCloudRenderer::FComputeTargets*,
-				const FVolumetricCloudRenderer::FTargets*, FRHITexture*, FRHITexture*,
-				FRHITexture*) -> FSceneColorPassResult;
+				FRHICommandListImmediate&, const FSceneView&,
+				const FCloudTemporalPassResult&, FPassShaderTexture, const FVolumetricCloudRenderer::FTargets&, FPassShaderTexture, FPassShaderTexture,
+				FPassShaderTexture) -> FSceneColorPassResult;
 		};
 	} // namespace
 
 	auto DescribeCloudDensityReads(const FCloudDensityInputs& Density, const FRHITexture* BaseDensity,
 		const FRHITexture* DetailDensity, const FRHITexture* Weather) -> FCloudDensityReads
 	{
-		const auto DescribeRead = [](FRDGTextureHandle Handle, const FRHITexture* Texture)
+		const auto DescribeRead = [](FRDGTextureRef Handle, const FRHITexture* Texture)
 			-> FRDGTextureParameter {
 			if (!Handle || !Texture) return {};
 			return FRDGTextureParameter{Handle, GetFullTextureSubresourceRange(*Texture)};
@@ -195,14 +186,18 @@ namespace Durin
 				FVolumetricCloudRenderer::ERouteReason::DisabledOrUnneeded)];
 			return {};
 		}
-		FCloudSpatialRecorder Recorder{Inputs.Allocator, Inputs.Renderer,
-			Inputs.Qualification, Inputs.Telemetry,
-			Inputs.Resolved, Inputs.Temporal, Inputs.ViewState};
+		FCloudSpatialRecorder Recorder{Inputs.Renderer, Inputs.Qualification, Inputs.Telemetry, Inputs.Resolved, Inputs.Temporal};
 		const FVolumetricCloudRecordInputs RecordInputs{Inputs.View, Inputs.Cloud};
 		const auto Prepared = Inputs.Prepared.value_or(FPreparedCloudSpatial{});
-		const auto PreparedCloudDecision = Prepared.Decision;
+		auto PreparedCloudDecision = Prepared.Decision;
+		if (PreparedCloudDecision.Route != ECloudRoute::Disabled
+			&& (!DensityReads.BaseDensity.Texture || !DensityReads.DetailDensity.Texture || !DensityReads.Weather.Texture
+				|| !Inputs.Resolved || !Inputs.Resolved->DensitySampler || !Inputs.BaseScene.Depth))
+		{
+			PreparedCloudDecision = {ECloudRoute::Disabled, FVolumetricCloudRenderer::ERouteReason::InvalidInputs};
+		}
 		const auto PreparedCloudRoute = PreparedCloudDecision.Route;
-		FRDGTextureHandle SpatialTexture;
+		FRDGTextureRef SpatialTexture = nullptr;
 		const auto VolumetricCloudSpatialCompletion = Graph.CreateValue<
 			FVolumetricCloudSpatialPassResult>("Scene.VolumetricCloudSpatialValue",
 				"volumetric-cloud-spatial-result");
@@ -269,22 +264,24 @@ namespace Durin
 			bCompute ? ERDGPassType::Compute : ERDGPassType::Graphics,
 			Parameters,
 			[Recorder, RecordInputs, PreparedCloudDecision,
-				PreparedCloudRoute](
+				bCompute](
 				FRHICommandListImmediate& Commands,
 				const FVolumetricCloudSpatialPassParameters& PassParameters,
 				const FRDGParameterResolver& Resolver) mutable {
 				std::optional<FVolumetricCloudRenderer::FTargets> FragmentTargets;
 				if (PassParameters.Resources.CloudFragmentOutput.Texture)
-					FragmentTargets = {.Cloud = Resolver.GetTexture(
-						PassParameters.Resources.CloudFragmentOutput)};
+					FragmentTargets = {.Cloud = Resolver.GetColorAttachment(PassParameters.Resources.CloudFragmentOutput).Texture};
 				std::optional<FVolumetricCloudRenderer::FComputeTargets> ComputeTargets;
 				if (PassParameters.Resources.CloudComputeOutput.Texture)
-					ComputeTargets = {.Cloud = Resolver.GetTexture(
-						PassParameters.Resources.CloudComputeOutput)};
-				auto GetCloudInput = [&](const auto& Graphics, const auto& Compute) {
-					FRHITexture* Texture = Resolver.GetTexture(Graphics);
-					return Texture != nullptr ? Texture : Resolver.GetTexture(Compute);
-				};
+					ComputeTargets = {.Cloud = Resolver.GetTexture(PassParameters.Resources.CloudComputeOutput),
+						.GraphOutput = &PassParameters.Resources.CloudComputeOutput};
+				const auto& Resources = PassParameters.Resources;
+				const FVolumetricCloudRenderer::FTextureBindings Textures{
+					.BaseDensity = FPassShaderTexture::FromPass(bCompute ? Resources.CloudBaseDensityCompute : Resources.CloudBaseDensity),
+					.DetailDensity = FPassShaderTexture::FromPass(bCompute ? Resources.CloudDetailDensityCompute : Resources.CloudDetailDensity),
+					.Weather = FPassShaderTexture::FromPass(bCompute ? Resources.CloudWeatherCompute : Resources.CloudWeather),
+					.SceneDepth = FPassShaderTexture::FromPass(bCompute ? Resources.SceneDepthCompute : Resources.SceneDepth),
+					.DensitySampler = Recorder.ResolvedCloud ? Recorder.ResolvedCloud->DensitySampler : nullptr};
 				const FVolumetricCloudTimingQuerySink TimingSink =
 					GetVolumetricCloudTimingQuerySink();
 				TScopedRendererGPUTimingQuery Timing(Commands, TimingSink);
@@ -294,15 +291,7 @@ namespace Durin
 						RecordInputs, PreparedCloudDecision,
 						FragmentTargets ? &*FragmentTargets : nullptr,
 						ComputeTargets ? &*ComputeTargets : nullptr,
-						GetCloudInput(PassParameters.Resources.CloudBaseDensity,
-							PassParameters.Resources.CloudBaseDensityCompute),
-						GetCloudInput(PassParameters.Resources.CloudDetailDensity,
-							PassParameters.Resources.CloudDetailDensityCompute),
-						GetCloudInput(PassParameters.Resources.CloudWeather,
-							PassParameters.Resources.CloudWeatherCompute),
-					PreparedCloudRoute != ECloudRoute::Disabled
-							? GetCloudInput(PassParameters.Resources.SceneDepth,
-								PassParameters.Resources.SceneDepthCompute) : nullptr);
+						Textures);
 				Timing.Commit();
 			});
 		// Keep route diagnostics when there are no spatial targets.
@@ -313,11 +302,85 @@ namespace Durin
 			.Texture = SpatialTexture};
 	}
 
+	struct FCloudTemporalGraphOutput
+	{
+		TRDGValueHandle<FCloudTemporalPassResult> Completion;
+		FRDGTextureRef History = nullptr;
+	};
+
+	static auto AddCloudTemporalPass(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs,
+		const FCloudSpatialGraphOutput& Spatial) -> FCloudTemporalGraphOutput
+	{
+		const FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 0, 1, 0, 1};
+		const auto Quality = CanonicalizeVolumetricCloudQuality(Inputs.View.Settings.VolumetricCloud.Quality);
+		const auto Policy = FVolumetricCloudSpatialRenderer::ResolveQualityPolicy(Quality);
+		const auto Key = Inputs.Cloud ? Inputs.Cloud->HistoryKey : 0;
+		const bool bReady = Inputs.Prepared->bTemporalReady && Inputs.ViewState;
+		const auto Completion = Graph.CreateValue<FCloudTemporalPassResult>("Scene.CloudTemporalResult", "cloud-temporal-result");
+		auto Parameters = Graph.AllocParameters<FCloudTemporalPassParameters>();
+		Parameters->BaseScene = {Inputs.BaseScene.Completion};
+		Parameters->Spatial = {Spatial.Completion};
+		Parameters->Completion = {Completion};
+		Parameters->CurrentCloud = {Spatial.Texture, Range};
+		FRDGTextureRef Candidate = nullptr;
+		if (bReady && !Policy.IsFullResolution() && Policy.HistoryWeight > 0.0f)
+		{
+			const auto& History = Inputs.ViewState->GetVolumetricCloudHistory();
+			const auto [Width, Height] = Inputs.Prepared->Extent;
+			if (Inputs.Temporal.bHistoryValid && History.CanReproject(
+				FVolumetricCloudSpatialRenderer::CalculatePolicyKey(Quality), Key, Width, Height))
+				Parameters->PreviousCloud = {Graph.RegisterExternalTexture(History.CommittedTexture, "Scene.CloudPreviousHistory",
+					ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead), Range};
+			const auto Target = FVolumetricCloudRenderer::PrepareHistoryCandidate(History.SpareTexture, Width, Height);
+			if (Target)
+			{
+				Candidate = Graph.RegisterExternalTexture(Target, "Scene.CloudHistoryCandidate",
+					Target == History.SpareTexture ? ERHIAccess::GraphicsShaderRead : ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
+				Parameters->Candidate = {Candidate, Range};
+			}
+		}
+		const auto TemporalPass = Graph.AddPass(VolumetricCloudTemporalPassName, ERDGPassType::Graphics, Parameters,
+			[&Renderer = Inputs.Renderer, &View = Inputs.View, &Telemetry = Inputs.Telemetry.View.VolumetricCloud,
+			 &Context = Inputs.Temporal, State = Inputs.ViewState, Cloud = Inputs.Cloud, Quality, Key, bReady, Route = Spatial.Route]
+			(FRHICommandListImmediate& Commands, const FCloudTemporalPassParameters& P, const FRDGParameterResolver& Resolver) {
+				auto& Result = Resolver.WriteValue(P.Completion);
+				if (!Resolver.ReadValue(P.BaseScene).IsSuccess()) return;
+				const auto& SpatialResult = Resolver.ReadValue(P.Spatial);
+				Result.bSpatialValid = SpatialResult.Status == EScenePassStatus::Complete && SpatialResult.Route == Route;
+				Telemetry.VolumetricCloudHistoryBytes = 0;
+				if (!Result.bSpatialValid || !bReady) return;
+				const FVolumetricCloudRenderer::FTemporalPassTargets Targets{
+					.Candidate = P.Candidate.Texture ? Resolver.GetColorAttachment(P.Candidate).Texture : nullptr,
+					.PreviousCloud = FPassShaderTexture::FromPass(P.PreviousCloud)};
+				const auto Temporal = Renderer.ReconstructTemporal_RenderThread(Commands, {
+					.CurrentCloud = FPassShaderTexture::FromPass(P.CurrentCloud), .View = &View, .TemporalContext = &Context,
+					.ViewState = State, .Parameters = Cloud ? Cloud->Parameters : FVolumetricCloudRenderer::FParameters{},
+					.QualityTier = Quality, .CloudHistoryKey = Key, .GraphTargets = &Targets});
+				Result.bUseHistoryOutput = Targets.Candidate && Temporal.Cloud.External == Targets.Candidate.GetReference();
+				Result.bCandidatePublished = Temporal.bCandidatePublished;
+				Result.bHistoryAccepted = Temporal.bHistoryAccepted;
+				Telemetry.VolumetricCloudHistoryBytes = Temporal.HistoryBytes;
+				if (Temporal.bCandidatePublished) ++Telemetry.VolumetricCloudTemporalDraws;
+				if (Temporal.bHistoryAccepted) ++Telemetry.VolumetricCloudHistoryAccepted;
+				else if (Temporal.bCandidatePublished) ++Telemetry.VolumetricCloudHistoryRejected;
+			});
+		// History is committed by reconstruction even if the view bypasses composite.
+		if (Candidate || (bReady && (Policy.IsFullResolution() || Policy.HistoryWeight <= 0.0f)))
+			Graph.MarkPassRoot(TemporalPass, "cloud-view-history");
+		return {Completion, Candidate};
+	}
+
 	static auto AddCloudCompositePass(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs,
-		const FCloudDensityReads& DensityReads, const FCloudSpatialGraphOutput& Spatial) -> FSceneColorGraphOutput
+		const FCloudSpatialGraphOutput& Spatial) -> FSceneColorGraphOutput
 	{
 		if (Spatial.Route == ECloudRoute::Disabled)
 			return Inputs.BaseScene;
+		const bool bCanComposite = Inputs.BaseScene.Color.Texture && Inputs.View.ViewRect.Width
+			&& Inputs.View.ViewRect.Height && !Inputs.Qualification.bFailCloudComposite;
+		if (!bCanComposite && !(Inputs.Prepared->bTemporalReady && Inputs.ViewState))
+			return Inputs.BaseScene;
+		const auto Temporal = AddCloudTemporalPass(Graph, Inputs, Spatial);
+		if (!bCanComposite) return Inputs.BaseScene;
 		const auto [Width, Height] = Inputs.Extent;
 		const auto CompositeTexture = Graph.CreateTexture(
 			FRDGTextureDesc{.Texture = FRHITextureCreateDesc::Create2D(
@@ -332,74 +395,46 @@ namespace Durin
 					ERDGAllocationObservation::VolumetricCloudComposite)},
 			"Scene.VolumetricCloud.Composite");
 		FCloudCompositeRecorder Recorder{Inputs.Allocator, Inputs.Renderer, Inputs.Telemetry,
-			Inputs.Temporal, Inputs.ViewState, Inputs.Prepared->bTemporalReady, Inputs.Qualification.bFailCloudComposite};
-		const FVolumetricCloudRecordInputs RecordInputs{Inputs.View, Inputs.Cloud};
+			Inputs.Qualification.bFailCloudCompositeRecording};
 		const auto VolumetricCloudCompletion = Graph.CreateValue<
 			FSceneColorPassResult>("Scene.VolumetricCloudValue",
 				"scene-color-result");
 		auto Parameters = Graph.AllocParameters<
 			FVolumetricCloudCompositePassParameters>();
 		Parameters->BaseScene = {.Value = Inputs.BaseScene.Completion};
-		Parameters->Spatial = {.Value = Spatial.Completion};
-		if (Inputs.CloudShadow.Completion)
-			Parameters->CloudShadow = TRDGValueRead<FVolumetricCloudShadowPassResult>{
-				.Value = Inputs.CloudShadow.Completion};
+		Parameters->Temporal = {.Value = Temporal.Completion};
+		Parameters->Resources.HistoryOutput = {Temporal.History, {ERHITextureAspect::Color, 0, 1, 0, 1}};
 		Parameters->Completion = {.Value = VolumetricCloudCompletion};
 		Parameters->Resources.SceneColor = {Inputs.BaseScene.Color.Texture,
 			{ERHITextureAspect::Color, 0, 1, 0, 1}};
 		Parameters->Resources.SceneDepth = {Inputs.BaseScene.Depth,
 			{ERHITextureAspect::Depth, 0, 1, 0, 1}};
-		Parameters->Resources.CloudBaseDensity = DensityReads.BaseDensity;
-		Parameters->Resources.CloudDetailDensity = DensityReads.DetailDensity;
-		Parameters->Resources.CloudWeather = DensityReads.Weather;
 		if (Inputs.CloudShadow.Visibility)
+		{
 			Parameters->Resources.CloudShadowVisibility = {
 				Inputs.CloudShadow.Visibility,
 				{ERHITextureAspect::Color, 0, 1, 0, 1}};
-		if (Spatial.Route == ECloudRoute::Fragment)
-			Parameters->Resources.CloudFragment = {
-				Spatial.Texture,
-				{ERHITextureAspect::Color, 0, 1, 0, 1}};
-		else if (Spatial.Route == ECloudRoute::Compute)
-			Parameters->Resources.CloudCompute = {
-				Spatial.Texture,
-				{ERHITextureAspect::Color, 0, 1, 0, 1}};
+		}
+		Parameters->Resources.SpatialCloud = {Spatial.Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}};
 		Parameters->Resources.CloudCompositeOutput = {
 			CompositeTexture,
 			{ERHITextureAspect::Color, 0, 1, 0, 1}};
 		(void)Graph.AddPass(VolumetricCloudCompositePassName, ERDGPassType::Graphics, Parameters,
-			[Recorder, RecordInputs](
+			[Recorder, &View = Inputs.View](
 				FRHICommandListImmediate& Commands,
 				const FVolumetricCloudCompositePassParameters& PassParameters,
 				const FRDGParameterResolver& Resolver) mutable {
-				std::optional<FVolumetricCloudRenderer::FTargets> FragmentTargets;
-				if (PassParameters.Resources.CloudFragment.Texture)
-					FragmentTargets = {.Cloud = Resolver.GetTexture(
-						PassParameters.Resources.CloudFragment)};
-				std::optional<FVolumetricCloudRenderer::FComputeTargets> ComputeTargets;
-				if (PassParameters.Resources.CloudCompute.Texture)
-					ComputeTargets = {.Cloud = Resolver.GetTexture(
-						PassParameters.Resources.CloudCompute)};
-				std::optional<FVolumetricCloudRenderer::FTargets> CompositeTargets;
-				if (PassParameters.Resources.CloudCompositeOutput.Texture)
-					CompositeTargets = {.Cloud = Resolver.GetTexture(
-						PassParameters.Resources.CloudCompositeOutput)};
-				const auto* Shadow = Resolver.ReadValue(PassParameters.CloudShadow);
-				auto* ShadowVisibility = Shadow && Shadow->IsComplete()
-					? Resolver.GetTexture(PassParameters.Resources.CloudShadowVisibility) : nullptr;
 				auto& Result = Resolver.WriteValue(PassParameters.Completion);
 				Result = Resolver.ReadValue(PassParameters.BaseScene);
 				if (!Result.IsSuccess()) return;
-				Result = Recorder.RenderVolumetricCloudComposite_RenderThread(
-						Commands,
-						RecordInputs,
-						Resolver.ReadValue(PassParameters.Spatial),
-						FragmentTargets ? &*FragmentTargets : nullptr,
-						ComputeTargets ? &*ComputeTargets : nullptr,
-						CompositeTargets ? &*CompositeTargets : nullptr,
-						Resolver.GetTexture(PassParameters.Resources.SceneColor),
-						Resolver.GetTexture(PassParameters.Resources.SceneDepth),
-						ShadowVisibility);
+				const auto& Resources = PassParameters.Resources;
+				const auto& TemporalResult = Resolver.ReadValue(PassParameters.Temporal);
+				const FVolumetricCloudRenderer::FTargets Targets{Resolver.GetColorAttachment(Resources.CloudCompositeOutput).Texture};
+				Result = Recorder.RenderVolumetricCloudComposite_RenderThread(Commands, View, TemporalResult,
+					TemporalResult.bSpatialValid ? FPassShaderTexture::FromPass(TemporalResult.bUseHistoryOutput
+						? Resources.HistoryOutput : Resources.SpatialCloud) : FPassShaderTexture{},
+					Targets, FPassShaderTexture::FromPass(Resources.SceneColor), FPassShaderTexture::FromPass(Resources.SceneDepth),
+					FPassShaderTexture::FromPass(Resources.CloudShadowVisibility));
 			});
 		auto Output = Inputs.BaseScene;
 		Output.Color.Texture = CompositeTexture;
@@ -409,12 +444,13 @@ namespace Durin
 
 	auto AddVolumetricCloudPasses(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs) -> FSceneColorGraphOutput
 	{
-		const auto DensityReads = Inputs.Cloud && Inputs.Resolved
+		auto DensityReads = Inputs.Cloud && Inputs.Resolved
 			? DescribeCloudDensityReads(Inputs.Density, Inputs.Cloud->Textures.BaseDensity,
 				Inputs.Cloud->Textures.DetailDensity, Inputs.Resolved->Weather)
 			: FCloudDensityReads{};
+		if (Inputs.Qualification.bOmitCloudSpatialDensity) DensityReads.BaseDensity = {};
 		const auto Spatial = AddCloudSpatialPass(Graph, Inputs, DensityReads);
-		return AddCloudCompositePass(Graph, Inputs, DensityReads, Spatial);
+		return AddCloudCompositePass(Graph, Inputs, Spatial);
 	}
 
 	auto FCloudSpatialRecorder::RenderVolumetricCloudSpatial_RenderThread(
@@ -423,24 +459,17 @@ namespace Durin
 		const FVolumetricCloudSpatialRenderer::FRouteDecision& PreparedRoute,
 		const FVolumetricCloudRenderer::FTargets* FragmentTargets,
 		const FVolumetricCloudRenderer::FComputeTargets* ComputeTargets,
-		FRHITexture* BaseDensity,
-		FRHITexture* DetailDensity,
-		FRHITexture* Weather,
-		FRHITexture* Depth
+		const FVolumetricCloudRenderer::FTextureBindings& Textures
 	) -> FVolumetricCloudSpatialPassResult
 	{
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
 		const FSceneView& View = Inputs.View;
-		const uint32 Width = Depth != nullptr ? Depth->GetSizeX() : 0;
-		const uint32 Height = Depth != nullptr ? Depth->GetSizeY() : 0;
+		const auto DepthExtent = Textures.SceneDepth.GetExtent();
+		const uint32 Width = DepthExtent.x;
+		const uint32 Height = DepthExtent.y;
 		const FPreparedVolumetricCloud* Cloud = Inputs.Cloud;
-		const bool bInputsPresent = Cloud != nullptr && ResolvedCloud != nullptr
-									&& BaseDensity != nullptr
-									&& DetailDensity != nullptr
-									&& Weather != nullptr
-									&& ResolvedCloud->DensitySampler != nullptr
-									&& Depth != nullptr;
+		const bool bInputsPresent = Cloud && Textures.HasRequiredInputs() && Textures.Weather;
 		const auto QualityTier = CanonicalizeVolumetricCloudQuality(
 			View.Settings.VolumetricCloud.Quality);
 		const auto Quality = FVolumetricCloudSpatialRenderer::ResolveQualityPolicy(
@@ -452,12 +481,6 @@ namespace Durin
 		if (!bInputsPresent) FragmentTargets = nullptr;
 		if (!bInputsPresent || Qualification.bForceFragmentVolumetricCloud)
 			ComputeTargets = nullptr;
-		FVolumetricCloudRenderer::FTextureBindings Textures;
-		Textures.DensitySampler = ResolvedCloud ? ResolvedCloud->DensitySampler : nullptr;
-		Textures.BaseDensity = BaseDensity;
-		Textures.DetailDensity = DetailDensity;
-		Textures.Weather = Weather;
-		Textures.SceneDepth = Depth;
 		const FVolumetricCloudRenderer::FRenderResult Result =
 			VolumetricCloudRenderer.Render_RenderThread(CommandList, FragmentTargets,
 				ComputeTargets, {.bRequested = Cloud != nullptr, .Textures = Textures,
@@ -467,8 +490,7 @@ namespace Durin
 					.SuccessfulSequence = TemporalContext.SuccessfulSequence,
 					.Width = CloudExtent.Width, .Height = CloudExtent.Height,
 					.OutputWidth = Width, .OutputHeight = Height},
-			{.PreparedRoute = PreparedRoute,
-			 .bGraphManagedTextureAccess = true});
+			{.PreparedRoute = PreparedRoute});
 		auto& ViewTelemetry = Telemetry.View;
 		const auto RouteIndex = static_cast<size_t>(Result.Counters.Reason);
 		if (RouteIndex < ViewTelemetry.VolumetricCloud.VolumetricCloudRouteReasons.size())
@@ -498,46 +520,23 @@ namespace Durin
 
 	auto FCloudCompositeRecorder::RenderVolumetricCloudComposite_RenderThread(
 		FRHICommandListImmediate& CommandList,
-		const FVolumetricCloudRecordInputs& Inputs,
-		const FVolumetricCloudSpatialPassResult& Spatial,
-		const FVolumetricCloudRenderer::FTargets* FragmentTargets,
-		const FVolumetricCloudRenderer::FComputeTargets* ComputeTargets,
-		const FVolumetricCloudRenderer::FTargets* CompositeTargets,
-		FRHITexture* SceneColor,
-		FRHITexture* Depth,
-		FRHITexture* VolumetricCloudShadowVisibility
+		const FSceneView& View,
+		const FCloudTemporalPassResult& Temporal,
+		FPassShaderTexture Cloud,
+		const FVolumetricCloudRenderer::FTargets& CompositeTargets,
+		FPassShaderTexture SceneColor,
+		FPassShaderTexture Depth,
+		FPassShaderTexture VolumetricCloudShadowVisibility
 	) -> FSceneColorPassResult
 	{
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
-		const FSceneView& View = Inputs.View;
-		const FPreparedVolumetricCloud* Cloud = Inputs.Cloud;
-		const auto QualityTier = CanonicalizeVolumetricCloudQuality(
-			View.Settings.VolumetricCloud.Quality);
 		auto& ViewTelemetry = Telemetry.View;
-		FRHITexture* CurrentCloud = Spatial.Route
-				== ECloudRoute::Compute && ComputeTargets
-			? ComputeTargets->Cloud.GetReference()
-			: (Spatial.Route == ECloudRoute::Fragment
-				&& FragmentTargets ? FragmentTargets->Cloud.GetReference() : nullptr);
-		const FVolumetricCloudRenderer::FTemporalReconstructionResult Temporal =
-			CurrentCloud != nullptr && bTemporalReady ? VolumetricCloudRenderer.ReconstructTemporal_RenderThread(
-										  CommandList, {.CurrentCloud = CurrentCloud, .View = &View, .TemporalContext = &TemporalContext, .ViewState = ViewState, .Parameters = Cloud != nullptr ? Cloud->Parameters : FVolumetricCloudRenderer::FParameters{}, .QualityTier = QualityTier, .CloudHistoryKey = Cloud != nullptr ? Cloud->HistoryKey : 0}
-									  ) :
-									  FVolumetricCloudRenderer::FTemporalReconstructionResult{.Cloud = CurrentCloud};
-		ViewTelemetry.VolumetricCloud.VolumetricCloudHistoryBytes = Temporal.HistoryBytes;
-		if (Temporal.bCandidatePublished)
-			++ViewTelemetry.VolumetricCloud.VolumetricCloudTemporalDraws;
-		if (Temporal.bHistoryAccepted)
-			++ViewTelemetry.VolumetricCloud.VolumetricCloudHistoryAccepted;
-		else if (Temporal.bCandidatePublished)
-			++ViewTelemetry.VolumetricCloud.VolumetricCloudHistoryRejected;
-		FRHITexture* Composite = !bFailComposite && Temporal.Cloud != nullptr
-			&& CompositeTargets != nullptr
+		FRHITexture* Composite = !bFailComposite && Cloud
 			? VolumetricCloudRenderer.Composite_RenderThread(
 				CommandList,
-				*CompositeTargets,
-				SceneColor, Temporal.Cloud, Depth,
+				CompositeTargets,
+				SceneColor, Cloud, Depth,
 				VolumetricCloudShadowVisibility,
 				Temporal.bCandidatePublished,
 				Temporal.bHistoryAccepted, View) :
@@ -555,7 +554,7 @@ namespace Durin
 			++ViewTelemetry.VolumetricCloud.VolumetricCloudCompositeDraws;
 			return {.Result = ERenderViewResult::Success};
 		}
-		if (CompositeTargets && VolumetricCloudRenderer.CopySceneColor_RenderThread(CommandList, *CompositeTargets, SceneColor))
+		if (VolumetricCloudRenderer.CopySceneColor_RenderThread(CommandList, CompositeTargets, SceneColor))
 		{
 			++ViewTelemetry.VolumetricCloud.VolumetricCloudFallbackCopies;
 			return {.Result = ERenderViewResult::Success};

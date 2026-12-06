@@ -14,7 +14,7 @@ namespace Durin
 	class FRHICommandListImmediate;
 	struct FSceneView;
 	struct FAmbientOcclusionFeatureInputs;
-	struct FAmbientOcclusionGraphOutput;
+	struct FAmbientOcclusionLightingParameters;
 	class FRDGBuilder;
 
 	class RENDERER_API FGroundTruthAmbientOcclusionRenderer final
@@ -161,7 +161,7 @@ namespace Durin
 			std::optional<EGroundTruthAmbientOcclusionQuality> Quality = {}) -> bool;
 	private:
 		friend RENDERER_API auto AddAmbientOcclusionPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-			const FAmbientOcclusionFeatureInputs& Inputs) -> FAmbientOcclusionGraphOutput;
+			const FAmbientOcclusionFeatureInputs& Inputs) -> FAmbientOcclusionLightingParameters;
 		auto EnsureGeometry_RenderThread(FRHICommandListImmediate& CommandList) -> bool;
 
 		FFullscreenGeometryResources& FullscreenGeometry;

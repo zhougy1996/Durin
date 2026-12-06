@@ -17,7 +17,7 @@ namespace Durin
 
 	BEGIN_RDG_PARAMETERS(FSceneColorPassResources, RENDERER_API)
 		RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
-		RDG_PARAMETER_FIELD(LocalLights, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+		RDG_PARAMETER_FIELD(LocalLights, (FRDGBufferSRVRef), MakeMeshShaderBufferReadMetadata)
 		RDG_PARAMETER_FIELD(SceneColorOutput, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
 		RDG_PARAMETER_FIELD(SceneDepthOutput, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata)
 	END_RDG_PARAMETERS();

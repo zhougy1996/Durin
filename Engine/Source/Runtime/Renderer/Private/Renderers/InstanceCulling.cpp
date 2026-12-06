@@ -242,14 +242,26 @@ namespace Durin
 		return !Candidates.empty();
 	}
 
+	auto FInstanceIdShaderParameters::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+	{
+		using P = FInstanceIdShaderParameters;
+		static constexpr std::array Members{
+#define INSTANCE_CULLING_DRAW_OFFSET(Name)
+#define INSTANCE_CULLING_ID_SRV(Name) MakeMeshShaderBufferReadMetadata<P, decltype(P::Name)>(#Name, offsetof(P, Name)),
+#include "Material/InstanceCullingStaticSlot.inl"
+#undef INSTANCE_CULLING_ID_SRV
+#undef INSTANCE_CULLING_DRAW_OFFSET
+		};
+		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FInstanceIdShaderParameters", Members, true,
+			ERHIUniformBufferStaticSlot::InstanceCulling);
+		return &Metadata;
+	}
 	auto FInstanceCullingDrawParams::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
 	{
 		using P = FInstanceCullingDrawParams;
 		static const std::array Members{
-			MakeRDGNestedParameterMemberMetadata<P, decltype(Scene)>("Scene", offsetof(P, Scene), FGPUSceneResourceParameters::GetRDGParametersMetadata()),
-			MakeRDGResourceParameterMemberMetadata<P, decltype(InstanceIdsBuffer), FRDGBufferParameter>("InstanceIdsBuffer", offsetof(P, InstanceIdsBuffer), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::GraphicsShaderRead),
-			MakeRDGResourceParameterMemberMetadata<P, decltype(DynamicInstanceIdsBuffer), FRDGBufferParameter>("DynamicInstanceIdsBuffer", offsetof(P, DynamicInstanceIdsBuffer), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::GraphicsShaderRead),
-			MakeRDGResourceParameterMemberMetadata<P, decltype(InstanceIdOffsetBuffer), FRDGBufferParameter>("InstanceIdOffsetBuffer", offsetof(P, InstanceIdOffsetBuffer), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::GraphicsShaderRead),
+			MakeRDGUniformBufferMetadata<FGPUSceneResourceParameters>("Scene", offsetof(P, Scene)),
+			MakeRDGUniformBufferMetadata<FInstanceIdShaderParameters, P::StreamCount>("InstanceIds", offsetof(P, InstanceIds)),
 			MakeRDGIndirectArgumentMetadata<P, decltype(DrawIndirectArgsBuffer)>("DrawIndirectArgsBuffer", offsetof(P, DrawIndirectArgsBuffer)),
 			MakeRDGOpaqueMemberMetadata<P, decltype(InstanceDataByteOffset)>("InstanceDataByteOffset", offsetof(P, InstanceDataByteOffset)),
 			MakeRDGOpaqueMemberMetadata<P, decltype(IndirectArgsByteOffset)>("IndirectArgsByteOffset", offsetof(P, IndirectArgsByteOffset))};
@@ -258,15 +270,16 @@ namespace Durin
 	}
 	auto GetMeshDrawCommandOverrideArgs(const FInstanceCullingDrawParams& P, const FRDGParameterResolver& Resolver) -> RendererPrivate::FMeshDrawCommandOverrideArgs
 	{
-		require(!P.InstanceIdOffsetBuffer.Buffer || P.InstanceDataByteOffset <= P.InstanceIdOffsetBuffer.Size);
-		require(!P.DrawIndirectArgsBuffer.Buffer || P.IndirectArgsByteOffset <= P.DrawIndirectArgsBuffer.Size);
-		const uint64 InstanceOffset = P.InstanceDataByteOffset + (P.InstanceIdOffsetBuffer.Buffer ? P.InstanceIdOffsetBuffer.Offset : uint64(0));
-		require(InstanceOffset <= UINT32_MAX && InstanceOffset % sizeof(uint32) == 0);
-		const uint64 ArgumentOffset = P.DrawIndirectArgsBuffer.Buffer ? P.DrawIndirectArgsBuffer.Offset : 0;
-		require(P.IndirectArgsByteOffset <= UINT64_MAX - ArgumentOffset);
-		return {.InstanceBuffer = P.InstanceIdOffsetBuffer.Buffer ? Resolver.GetBuffer(P.InstanceIdOffsetBuffer) : nullptr,
-			.IndirectArgsBuffer = P.DrawIndirectArgsBuffer.Buffer ? Resolver.GetBuffer(P.DrawIndirectArgsBuffer) : nullptr,
-			.InstanceDataByteOffset = static_cast<uint32>(InstanceOffset), .IndirectArgsByteOffset = P.IndirectArgsByteOffset + ArgumentOffset};
+		RendererPrivate::FMeshDrawCommandOverrideArgs Args{.PassParameters = &P};
+		Args.InstanceIdByteOffset = P.InstanceDataByteOffset;
+		if (const auto& Arguments = P.DrawIndirectArgsBuffer; Arguments.Buffer)
+		{
+			require(P.IndirectArgsByteOffset <= Arguments.Size);
+			Args.IndirectArgsBuffer = Resolver.GetBuffer(Arguments);
+			Args.IndirectArgsByteOffset = Arguments.Offset + P.IndirectArgsByteOffset;
+			Args.IndirectArgsByteSize = Arguments.Size - P.IndirectArgsByteOffset;
+		}
+		return Args;
 	}
 
 	auto FInstanceCullingContext::BuildRenderingCommands(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute, bool bObserveVisibility, EGPUCullingFailure Failure) -> FInstanceCullingDrawParams
@@ -280,7 +293,8 @@ namespace Durin
 		auto GPUCullingPlan = shared_from_this();
 		static constexpr std::array PassNames{"Forward", "SortedTranslucency", "ShadowDepth", "GBuffer", "HitProxy"};
 		const auto PassName = std::format("Scene.{}.GPUCulling", PassNames[static_cast<size_t>(Pass.Pass)]);
-		FRDGBufferHandle VisibleInstances, IndirectArguments;
+		FRDGBufferRef VisibleInstances = nullptr;
+		FRDGBufferRef IndirectArguments = nullptr;
 		const uint32 CandidateBytes = static_cast<uint32>(
 			GPUCullingPlan->Candidates.size()
 			* sizeof(FInstanceCullingCandidate)
@@ -311,13 +325,13 @@ namespace Durin
 		{
 			using FCullParameters = FInstanceCullingComputeShader::FParameters;
 			auto CullParameters = Graph.AllocParameters<FCullParameters>();
-			CullParameters->Candidates = {CandidateBuffer, 0, CandidateBytes};
-			CullParameters->VisibleInstances = {VisibleInstances, 0, VisibleBytes};
-			CullParameters->IndirectArguments = {IndirectArguments, 0, ArgumentBytes};
+			CullParameters->Candidates = Graph.CreateSRV(CandidateBuffer, 0, CandidateBytes);
+			CullParameters->VisibleInstances = Graph.CreateUAV(VisibleInstances, 0, VisibleBytes);
+			CullParameters->IndirectArguments = Graph.CreateUAV(IndirectArguments, 0, ArgumentBytes);
 			auto Import = [&](const FBufferRHIRef& Resource) {
 				auto Handle = Graph.FindExternalBuffer(Resource);
-				if (!Handle.IsValid()) Handle = Graph.RegisterExternalBuffer(Resource, std::format("GPUScene.Read.{}", reinterpret_cast<uintptr_t>(Resource.GetReference())), ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-				return FRDGBufferParameter{Handle, 0, Resource->GetSize()};
+				if (!Handle) Handle = Graph.RegisterExternalBuffer(Resource, std::format("GPUScene.Read.{}", reinterpret_cast<uintptr_t>(Resource.GetReference())), ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+				return Graph.CreateSRV(Handle, 0, Resource->GetSize());
 			};
 			CullParameters->InstanceSceneData = Import(InstanceSceneData);
 			const auto CandidateCount = static_cast<uint32>(Candidates.size());
@@ -327,7 +341,7 @@ namespace Durin
 
 			Telemetry.GPUCullingPass = Graph.AddPass(PassName, ERDGPassType::Compute, CullParameters,
 				[Plan = GPUCullingPlan, &Telemetry, CandidateCount](FRHICommandListImmediate& PassCommands,
-					const FCullParameters& Parameters, const FRDGParameterResolver& Resolver) {
+					const FCullParameters& Parameters, const FRDGParameterResolver&) {
 					const auto& Payload = Plan->Manager.State->GPUCulling;
 					if (!Payload || !Parameters.Params.Buffer)
 					{
@@ -336,7 +350,7 @@ namespace Durin
 					}
 
 					TScopedRendererGPUTimingQuery GPUCullingTiming(PassCommands, GetGPUCullingTimingQuerySink());
-					RendererPrivate::DispatchComputeShader(PassCommands, Payload->PipelineInitializer, Payload->Shader, Parameters, Resolver,
+					RendererPrivate::DispatchComputeShader(PassCommands, Payload->PipelineInitializer, Payload->Shader, Parameters,
 						{(CandidateCount + 63u) / 64u, 1, 1}, "InstanceCullingPipeline");
 					GPUCullingTiming.Commit();
 					Plan->bDispatched = true;
@@ -344,7 +358,7 @@ namespace Durin
 				});
 			if (bAsyncCompute) Graph.SetPassAsyncComputeEligible(Telemetry.GPUCullingPass);
 		}
-		Result.InstanceIdOffsetBuffer = FRDGBufferParameter{VisibleInstances, 0, VisibleBytes};
+		Result.InstanceIds[Result.Visible] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(VisibleInstances, 0, VisibleBytes)});
 		Result.DrawIndirectArgsBuffer = FRDGBufferParameter{IndirectArguments, 0, ArgumentBytes};
 		return Result;
 	}
@@ -356,7 +370,7 @@ namespace Durin
 		RendererPrivate::FMeshDrawCommandPassResult Result;
 		if (StartIndex > VisibleMeshDrawCommands.size() || NumMeshDrawCommands > VisibleMeshDrawCommands.size() - StartIndex
 			|| MeshDrawCommandInfos.size() != VisibleMeshDrawCommands.size()
-			|| OverrideArgs.InstanceDataByteOffset % sizeof(uint32) != 0)
+			|| OverrideArgs.InstanceIdByteOffset % sizeof(uint32) != 0)
 		{ Result.bComplete = false; return Result; }
 		FMeshDrawCommandStateCache LocalCache;
 		auto& Cache = StateCache ? *StateCache : LocalCache;
@@ -370,7 +384,7 @@ namespace Durin
 				{
 					const auto& Original = FallbackCommands[Source];
 					const uint32 Before = Cache.DrawCalls;
-					const bool Submitted = Original.SubmitDraw(Commands, &Cache);
+					const bool Submitted = Original.SubmitDraw(Commands, &Cache, {.PassParameters = OverrideArgs.PassParameters});
 					Result.Record(Original.NumSourceDraws, Submitted, Cache.DrawCalls - Before, false);
 					if (Statistics) Statistics->Record(Original.SourceDrawIndex, Original.NumSourceDraws, Submitted, Cache.DrawCalls - Before, false);
 				}
@@ -380,17 +394,19 @@ namespace Durin
 			auto Submit = [&]() -> bool {
 				for (uint32 Source : MeshDrawCommandInfos[DrawIndex].Fallback.GetDrawIndices())
 					if (!FallbackCommands[Source].bSourceReady) return false;
-				if (Index == InvalidArgument) return Visible.SubmitDraw(Commands, &Cache);
-				if (!OverrideArgs.IndirectArgsBuffer || !OverrideArgs.InstanceBuffer
+				if (Index == InvalidArgument) return Visible.SubmitDraw(Commands, &Cache, {.PassParameters = OverrideArgs.PassParameters});
+				if (!OverrideArgs.IndirectArgsBuffer || !OverrideArgs.PassParameters
 					|| !EnumHasAnyFlags(OverrideArgs.IndirectArgsBuffer->GetUsage(), EBufferUsageFlags::DrawIndirect)) return false;
-				const uint64 Size = OverrideArgs.IndirectArgsBuffer->GetSize();
 				const uint64 RelativeOffset = uint64(Index) * sizeof(FRHIDrawIndexedIndirectArguments);
-				if (OverrideArgs.IndirectArgsByteOffset > Size || RelativeOffset > Size - OverrideArgs.IndirectArgsByteOffset
-					|| sizeof(FRHIDrawIndexedIndirectArguments) > Size - OverrideArgs.IndirectArgsByteOffset - RelativeOffset) return false;
-				return Visible.SubmitDraw(Commands, &Cache,
-					{.InstanceBuffer = OverrideArgs.InstanceBuffer, .IndirectArgsBuffer = OverrideArgs.IndirectArgsBuffer,
-						.InstanceDataByteOffset = OverrideArgs.InstanceDataByteOffset,
-						.IndirectArgsByteOffset = OverrideArgs.IndirectArgsByteOffset + RelativeOffset});
+				if (RelativeOffset > OverrideArgs.IndirectArgsByteSize
+					|| sizeof(FRHIDrawIndexedIndirectArguments) > OverrideArgs.IndirectArgsByteSize - RelativeOffset) return false;
+				auto DrawArgs = OverrideArgs;
+				const uint64 GroupOffset = uint64(Arguments[Index].FirstInstance) * sizeof(uint32);
+				if (GroupOffset > UINT64_MAX - DrawArgs.InstanceIdByteOffset) return false;
+				DrawArgs.InstanceIdByteOffset += GroupOffset;
+				DrawArgs.IndirectArgsByteOffset += RelativeOffset;
+				DrawArgs.IndirectArgsByteSize = sizeof(FRHIDrawIndexedIndirectArguments);
+				return Visible.SubmitDraw(Commands, &Cache, DrawArgs);
 			};
 			const bool Submitted = Submit();
 			Result.Record(Visible.NumSourceDraws, Submitted, Cache.DrawCalls - Before, Index != InvalidArgument);

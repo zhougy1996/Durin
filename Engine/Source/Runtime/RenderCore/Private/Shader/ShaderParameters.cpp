@@ -1,6 +1,6 @@
 #include "Shader/Shader.h"
 
-#include "DynamicRHI.h"
+#include "RDG/RDGTextureView.h"
 #include "RHICommandList.h"
 
 namespace Durin
@@ -81,6 +81,95 @@ namespace Durin
 			default:
 				AppendBindingElements<FRHIResource*>(Binding, Bytes, Resources);
 				break;
+			}
+		}
+
+		auto GetPassTextureView(const FRDGParameterResolver& Resolver, FRHITexture* Texture, const FRDGTextureParameter& DeclaredView,
+			ERHIBindingType BindingType, std::string_view ShaderName, std::string_view FieldName) -> FTextureViewRHIRef
+		{
+			requiref(Texture, "Pass '{}' shader texture '{}' has no backing", Resolver.GetPassName(), FieldName);
+			auto View = RDGPrivate::GetOrCreateShaderTextureView(Resolver.GetTextureViewCache(DeclaredView.Texture),
+				Texture, DeclaredView.Range, BindingType == ERHIBindingType::StorageImage
+					? ERHITextureViewUsage::Storage : ERHITextureViewUsage::Sampled);
+			checkf(View,
+				"Render graph pass '{}' parameter '{}' could not create "
+				"an exact view for shader '{}'",
+				Resolver.GetPassName(), FieldName, ShaderName);
+			return View;
+		}
+
+		auto AppendRDGShaderBinding(const FRDGParameterResolver& Resolver, const FRDGParameterLayoutLeaf& Leaf,
+			const void* ParameterData, const FShaderParameterBinding& Binding, std::string_view ShaderName,
+			std::vector<FRHIShaderParameterResource>& Resources, std::vector<TRefCountPtr<FRHIResource>>& RetainedTextureViews) -> void
+		{
+			const auto& Member = *Leaf.Metadata;
+			const auto* Base = Leaf.GetBase(ParameterData);
+			requiref(Base, "Missing RDG uniform buffer for {}", Leaf.Path);
+			const void* LeafData = Base + Leaf.Offset;
+
+			for (uint32 ArrayElement = 0; ArrayElement < Binding.ArraySize;
+				++ArrayElement)
+			{
+				const void* ElementData = static_cast<const std::byte*>(LeafData)
+					+ static_cast<size_t>(ArrayElement) * Member.ElementSize;
+				FRHIShaderParameterResource Parameter{
+					.SetIndex = Binding.SetIndex,
+					.BindingIndex = Binding.BindingIndex,
+					.ArrayElement = ArrayElement,
+					.Type = Binding.Type};
+				auto ReadWrapper = [&]<typename Wrapper>() -> const Wrapper& {
+					const auto& Resource = *static_cast<const Wrapper*>(ElementData);
+					requiref(RDGPrivate::HasResource(Resource),
+						"Render graph pass '{}' parameter '{}[{}]' is unavailable "
+						"for required shader '{}' binding '{}'",
+						Resolver.GetPassName(), Leaf.Path, ArrayElement, ShaderName, Binding.Name);
+					return Resource;
+				};
+				if (Member.Kind == ERDGParameterMemberKind::TextureSRV || Member.Kind == ERDGParameterMemberKind::TextureUAV)
+				{
+					const FRDGTextureView* View = Member.Kind == ERDGParameterMemberKind::TextureSRV
+						? static_cast<const FRDGTextureView*>(ReadWrapper.template operator()<FRDGTextureSRVRef>())
+						: static_cast<const FRDGTextureView*>(ReadWrapper.template operator()<FRDGTextureUAVRef>());
+					Parameter.Resource = View->GetRHI();
+					requiref(Parameter.Resource, "Render graph pass '{}' has no prepared view for '{}' in shader '{}'",
+						Resolver.GetPassName(), Leaf.Path, ShaderName);
+				}
+				else if (Binding.Type == ERHIBindingType::Texture || Binding.Type == ERHIBindingType::StorageImage)
+				{
+					auto Resolve = [&]<typename Wrapper>() {
+						const auto& Field = ReadWrapper.template operator()<Wrapper>();
+						return GetPassTextureView(Resolver, Resolver.GetTexture(Field), {Field.Texture, Field.Range},
+							Binding.Type, ShaderName, Leaf.Path);
+					};
+					auto View = Member.Kind == ERDGParameterMemberKind::TextureAccess
+						? Resolve.template operator()<FRDGTextureAccess>() : Resolve.template operator()<FRDGTextureParameter>();
+					Parameter.Resource = View.GetReference();
+					RetainedTextureViews.emplace_back(View.GetReference());
+				}
+				else
+				{
+					auto ResolveBuffer = [&]<typename Wrapper>() {
+						const auto& GraphBuffer = ReadWrapper.template operator()<Wrapper>();
+						Parameter.Resource = Resolver.GetBuffer(GraphBuffer);
+						const auto& Range = [&]() -> decltype(auto) {
+							if constexpr (std::is_pointer_v<Wrapper>) return *GraphBuffer;
+							else return (GraphBuffer);
+						}();
+						Parameter.Offset = static_cast<uint32>(Range.Offset);
+						Parameter.Size = static_cast<uint32>(Range.Size);
+						checkf(Parameter.Offset == Range.Offset && Parameter.Size == Range.Size,
+							"Render graph pass '{}' parameter '{}' buffer range exceeds "
+							"shader submission limits", Resolver.GetPassName(), Leaf.Path);
+					};
+					if (Member.Kind == ERDGParameterMemberKind::Buffer)
+						ResolveBuffer.template operator()<FRDGBufferParameter>();
+					else if (Member.Kind == ERDGParameterMemberKind::BufferSRV)
+						ResolveBuffer.template operator()<FRDGBufferSRVRef>();
+					else if (Member.Kind == ERDGParameterMemberKind::BufferUAV)
+						ResolveBuffer.template operator()<FRDGBufferUAVRef>();
+					else ResolveBuffer.template operator()<FRDGBufferAccess>();
+				}
+				Resources.push_back(Parameter);
 			}
 		}
 	} // namespace
@@ -192,20 +281,77 @@ namespace Durin
 		{
 			if (RetainedLeaves[Binding.LeafIndex]) continue;
 			const auto& Leaf = Layout.Leaves[Binding.LeafIndex];
+			if (!Leaf.UniformPath.empty()) continue; // Shared uniform buffers are immutable.
 			const auto Clear = [&]<typename Resource>() {
 				std::fill_n(reinterpret_cast<Resource*>(Bytes + Leaf.Offset), Leaf.Metadata->ArraySize, Resource{});
 			};
 			switch (Leaf.Metadata->Kind)
 			{
 			case ERDGParameterMemberKind::Texture: Clear.template operator()<FRDGTextureParameter>(); break;
-			case ERDGParameterMemberKind::TextureSRV: Clear.template operator()<FRDGTextureSRVHandle>(); break;
-			case ERDGParameterMemberKind::TextureUAV: Clear.template operator()<FRDGTextureUAVHandle>(); break;
+			case ERDGParameterMemberKind::TextureSRV: Clear.template operator()<FRDGTextureSRVRef>(); break;
+			case ERDGParameterMemberKind::TextureUAV: Clear.template operator()<FRDGTextureUAVRef>(); break;
 			case ERDGParameterMemberKind::TextureAccess: Clear.template operator()<FRDGTextureAccess>(); break;
+			case ERDGParameterMemberKind::BufferSRV: Clear.template operator()<FRDGBufferSRVRef>(); break;
+			case ERDGParameterMemberKind::BufferUAV: Clear.template operator()<FRDGBufferUAVRef>(); break;
 			case ERDGParameterMemberKind::Buffer: Clear.template operator()<FRDGBufferParameter>(); break;
 			case ERDGParameterMemberKind::BufferAccess: Clear.template operator()<FRDGBufferAccess>(); break;
 			default: requiref(false, "Invalid graph shader binding '{}'", Binding.Name); break;
 			}
 		}
+	}
+
+	auto SetPassShaderParametersImpl(FRHICommandListBase& Commands, FRHIShader* Shader, std::string_view ShaderName, EShaderFrequency Frequency,
+		std::span<const FShaderParameterBinding> Bindings, std::span<const std::byte> Data) -> void
+	{
+		std::vector<FRHIShaderParameterResource> Resources;
+		std::vector<FTextureViewRHIRef> Views;
+		const bool bCompute = Frequency == EShaderFrequency::Compute;
+		const auto ReadAccess = bCompute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead;
+		const auto* Pass = FRDGParameterResolver::FindForCommandList(Commands);
+		requiref(!Pass || Pass->GetPassType() == (bCompute ? ERDGPassType::Compute : ERDGPassType::Graphics),
+			"Pass domain is incompatible with shader '{}'", ShaderName);
+		for (const auto& Binding : Bindings)
+		{
+			if (!Binding.bGraphResource)
+			{
+				AppendOrdinaryBinding(Binding, Data, Resources);
+				continue;
+			}
+			require(Binding.ArraySize == 1 && Binding.Offset < Data.size());
+			const auto* Address = Data.data() + Binding.Offset;
+			FRHIShaderParameterResource Resource{.SetIndex = Binding.SetIndex, .BindingIndex = Binding.BindingIndex, .Type = Binding.Type};
+			if (Binding.Type == ERHIBindingType::StorageBuffer)
+			{
+				require(sizeof(const FRDGBufferAccess*) <= Data.size() - Binding.Offset);
+				const auto* Field = *reinterpret_cast<const FRDGBufferAccess* const*>(Address);
+				require(Pass && Field);
+				Resource.Resource = Pass->GetBuffer(*Field);
+				requiref(Field->Access == ReadAccess && Field->Use == ERDGUse::Read,
+					"Pass buffer access is incompatible with shader binding '{}'", Binding.Name);
+				require(Field->Offset <= UINT32_MAX && Field->Size <= UINT32_MAX);
+				Resource.Offset = static_cast<uint32>(Field->Offset);
+				Resource.Size = static_cast<uint32>(Field->Size);
+			}
+			else
+			{
+				require((Binding.Type == ERHIBindingType::Texture || Binding.Type == ERHIBindingType::StorageImage)
+					&& sizeof(FPassShaderTexture) <= Data.size() - Binding.Offset);
+				const auto& Input = *reinterpret_cast<const FPassShaderTexture*>(Address);
+				requiref(Pass ? Input.Field && !Input.External : !Input.Field,
+					"Shader '{}' binding '{}' requires a field declared by the executing pass", ShaderName, Binding.Name);
+				Resource.Resource = Input.External;
+				if (Pass)
+				{
+					const auto Access = Binding.Type == ERHIBindingType::StorageImage ? ERHIAccess::ComputeShaderReadWrite : ReadAccess;
+					auto* Texture = Pass->GetShaderTexture(*Input.Field, Access);
+					Views.push_back(GetPassTextureView(*Pass, Texture, *Input.Field, Binding.Type, ShaderName, Binding.Name));
+					Resource.Resource = Views.back().GetReference();
+				}
+			}
+			requiref(Resource.Resource, "Missing required shader parameter '{}'", Binding.Name);
+			Resources.push_back(Resource);
+		}
+		Commands.SetShaderParameters(Shader, Resources);
 	}
 
 	auto SetRDGShaderParametersImpl(
@@ -214,12 +360,11 @@ namespace Durin
 		std::string_view ShaderName,
 		EShaderFrequency ShaderFrequency,
 		const FShaderParameterBindings& ShaderBindings,
-		const FRDGShaderParameterScope& GraphParameters,
+		const FRDGParametersMetadata* GraphMetadata,
 		const FShaderParametersMetadata* OrdinaryParametersMetadata,
-		const void* OrdinaryParameterData) -> void
+		const void* ParameterData) -> void
 	{
-		const FRDGParameterResolver& Resolver =
-			GraphParameters.GetResolver();
+		const auto& Resolver = FRDGParameterResolver::ForCommandList(RHICmdList);
 		const bool bComputeShader = ShaderFrequency == EShaderFrequency::Compute;
 		const bool bGraphicsShader = ShaderFrequency == EShaderFrequency::Vertex
 			|| ShaderFrequency == EShaderFrequency::Fragment;
@@ -229,16 +374,7 @@ namespace Durin
 				&& Resolver.GetPassType() == ERDGPassType::Graphics),
 			"Render graph pass '{}' domain is incompatible with shader '{}' frequency",
 			Resolver.GetPassName(), ShaderName);
-		checkf(GraphParameters.GetData() != nullptr
-			&& GraphParameters.GetMetadata() != nullptr,
-			"Render graph pass '{}' has unavailable composed shader parameters",
-			Resolver.GetPassName());
-
-		const FRDGParameterLayout* Layout = GraphParameters.GetLayout();
-		checkf(Layout != nullptr,
-			"Render graph pass '{}' has unavailable composed parameter layout",
-			Resolver.GetPassName());
-
+		const auto* Layout = &Resolver.GetShaderParameterLayout(ParameterData, GraphMetadata);
 		const auto BindingToLeafIndices = ShaderBindings.GetRDGLayoutBindings(*Layout);
 		requiref(BindingToLeafIndices.has_value(), "Render graph pass '{}' shader '{}': {}", Resolver.GetPassName(), ShaderName,
 			BindingToLeafIndices ? std::string{} : BindingToLeafIndices.error());
@@ -259,7 +395,7 @@ namespace Durin
 		std::vector<TRefCountPtr<FRHIResource>> RetainedTextureViews;
 		RetainedTextureViews.reserve(TextureViewCount);
 		const auto* OrdinaryBytes = static_cast<const std::byte*>(
-			OrdinaryParameterData);
+			ParameterData);
 
 		for (size_t BindingIndex = 0; BindingIndex < ParameterBindings.size(); ++BindingIndex)
 		{
@@ -268,107 +404,7 @@ namespace Durin
 			if (LeafIndex != UINT32_MAX)
 			{
 				const auto& Leaf = Layout->Leaves[LeafIndex];
-				const auto& Member = *Leaf.Metadata;
-				const void* LeafData = static_cast<const std::byte*>(GraphParameters.GetData()) + Leaf.Offset;
-
-				for (uint32 ArrayElement = 0; ArrayElement < Binding.ArraySize;
-					++ArrayElement)
-				{
-					const void* ElementData = static_cast<const std::byte*>(LeafData)
-						+ static_cast<size_t>(ArrayElement) * Member.ElementSize;
-					FRHIShaderParameterResource Parameter{
-						.SetIndex = Binding.SetIndex,
-						.BindingIndex = Binding.BindingIndex,
-						.ArrayElement = ArrayElement,
-						.Type = Binding.Type};
-					auto ReadWrapper = [&]<typename Wrapper>() -> const Wrapper& {
-						const auto& Resource = *static_cast<const Wrapper*>(ElementData);
-						requiref(RDGPrivate::HasResource(Resource),
-							"Render graph pass '{}' parameter '{}[{}]' is unavailable "
-							"for required shader '{}' binding '{}'",
-							Resolver.GetPassName(), Leaf.Path, ArrayElement, ShaderName, Binding.Name);
-						return Resource;
-					};
-					if (Binding.Type == ERHIBindingType::Texture
-						|| Binding.Type == ERHIBindingType::StorageImage)
-					{
-						FRDGTextureParameter DeclaredView;
-						auto ResolveTexture = [&]<typename Wrapper>() {
-							const auto& GraphTexture = ReadWrapper.template operator()<Wrapper>();
-							if constexpr (std::same_as<Wrapper, FRDGTextureSRVHandle>
-								|| std::same_as<Wrapper, FRDGTextureUAVHandle>)
-								return Resolver.ResolveTextureView(GraphTexture, DeclaredView);
-							else
-							{
-								DeclaredView = {GraphTexture.Texture, GraphTexture.Range};
-								return Resolver.GetTexture(GraphTexture);
-							}
-						};
-						FRHITexture* Texture = nullptr;
-						switch (Member.Kind)
-						{
-						case ERDGParameterMemberKind::Texture:
-							Texture = ResolveTexture.template operator()<FRDGTextureParameter>(); break;
-						case ERDGParameterMemberKind::TextureAccess:
-							Texture = ResolveTexture.template operator()<FRDGTextureAccess>(); break;
-						case ERDGParameterMemberKind::TextureSRV:
-							Texture = ResolveTexture.template operator()<FRDGTextureSRVHandle>();
-							break;
-						case ERDGParameterMemberKind::TextureUAV:
-							Texture = ResolveTexture.template operator()<FRDGTextureUAVHandle>(); break;
-						default: requiref(false, "Unexpected graph texture parameter kind."); break;
-						}
-						if (Texture->GetResourceType()
-							== ERHIResourceType::TextureReference)
-							Texture = static_cast<FRHITextureReference*>(Texture)
-								->GetReferencedTexture_RenderThread();
-						checkf(Texture != nullptr && Texture->GetResourceType()
-							== ERHIResourceType::Texture,
-							"Render graph pass '{}' parameter '{}' resolved an unavailable "
-							"texture backing", Resolver.GetPassName(), Leaf.Path);
-						FRHITextureViewDesc Desc = MakeDefaultTextureViewDesc(*Texture,
-							Binding.Type == ERHIBindingType::StorageImage
-								? ERHITextureViewUsage::Storage
-								: ERHITextureViewUsage::Sampled);
-						Desc.Range = DeclaredView.Range;
-                        // A cube storage write addresses a 2D face (or a face array),
-                        // while sampling retains the cube interpretation.
-                        if (Binding.Type == ERHIBindingType::StorageImage
-                            && Texture->GetDimension() == ETextureDimension::TextureCube)
-                            Desc.Dimension = Desc.Range.NumArrayLayers == 1
-                                ? ERHITextureViewDimension::Texture2D : ERHITextureViewDimension::Texture2DArray;
-						FTextureViewRHIRef View;
-						if (GDynamicRHI)
-							View = Resolver.GetTextureViewCache(DeclaredView.Texture).GetOrCreate(Texture, Desc);
-						else
-						{
-							if (IsTextureViewDescValid(Texture, Desc))
-								View = new FRHITextureView(Texture, Desc);
-						}
-						checkf(View,
-							"Render graph pass '{}' parameter '{}' could not create "
-							"an exact view for shader '{}' binding '{}'",
-							Resolver.GetPassName(), Leaf.Path, ShaderName, Binding.Name);
-						Parameter.Resource = View.GetReference();
-						RetainedTextureViews.emplace_back(View.GetReference());
-					}
-					else
-					{
-						auto ResolveBuffer = [&]<typename Wrapper>() {
-							const auto& GraphBuffer = ReadWrapper.template operator()<Wrapper>();
-							Parameter.Resource = Resolver.GetBuffer(GraphBuffer);
-							Parameter.Offset = static_cast<uint32>(GraphBuffer.Offset);
-							Parameter.Size = static_cast<uint32>(GraphBuffer.Size);
-							checkf(Parameter.Offset == GraphBuffer.Offset && Parameter.Size == GraphBuffer.Size,
-								"Render graph pass '{}' parameter '{}' buffer range exceeds "
-								"shader submission limits", Resolver.GetPassName(), Leaf.Path);
-						};
-						if (Member.Kind == ERDGParameterMemberKind::Buffer)
-							ResolveBuffer.template operator()<FRDGBufferParameter>();
-						else ResolveBuffer.template operator()<FRDGBufferAccess>();
-					}
-					Resources.push_back(Parameter);
-				}
+				AppendRDGShaderBinding(Resolver, Leaf, ParameterData, Binding, ShaderName, Resources, RetainedTextureViews);
 				continue;
 			}
 

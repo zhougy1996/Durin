@@ -52,6 +52,7 @@ namespace Durin::LevelEditor
 		auto GetCameraTransform() const -> const FViewportCameraTransform& { return CameraTransform; }
 		auto GetMovementSpeed() const -> float { return MovementSpeed; }
 		auto SetMovementSpeed(float Speed) -> void;
+		auto SetCameraPose(const FVector3& Location, const FQuat& Rotation) -> void;
 		auto SetCameraLocation(const FVector3& WorldLocation) -> void;
 		auto MoveCameraLocal(const FVector3& LocalDelta) -> void;
 		auto IsFlyNavigating() const -> bool { return bFlyNavigation; }
@@ -70,6 +71,8 @@ namespace Durin::LevelEditor
 		void EndModeTransform(const DEdMode& Mode, const ILevelEditor& Editor, bool bDeactivating);
 		auto GetTransformGizmo() -> DCombinedTransformGizmo& { return *TransformGizmo.Get(); }
 		auto GetTransformGizmo() const -> const DCombinedTransformGizmo& { return *TransformGizmo.Get(); }
+		auto IsGPUInstanceCullingEnabled() const -> bool { return bGPUInstanceCulling; }
+		auto SetGPUInstanceCullingEnabled(bool bEnabled) -> void { bGPUInstanceCulling = bEnabled; }
 		auto IsGridVisible() const -> bool { return bShowGrid; }
 		auto SetGridVisible(bool bVisible) -> void;
 		auto GetNearClip() const -> float { return NearClip; }
@@ -103,6 +106,7 @@ namespace Durin::LevelEditor
 		float MovementSpeed = 5.0f;
 		FVector2f FlyLookVelocity{0.0f};
 		FVector3 FlyMovementVelocity{0.0};
+		bool bGPUInstanceCulling = false;
 		bool bShowGrid = true;
 		bool bRightMouseNavigation = false;
 		bool bFlyNavigation = false;

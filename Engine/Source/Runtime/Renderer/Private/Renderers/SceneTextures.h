@@ -14,17 +14,18 @@ namespace Durin
 	enum class EGBufferLayout : uint8 { Default, WithModelData };
 
 	// The three GBuffer color attachments are declared and consumed as one set.
-	struct FGBufferTextureHandles final
+	struct FGBufferTextures final
 	{
-		std::array<FRDGTextureHandle, 3> Colors;
-		FRDGTextureHandle ModelData;
+		std::array<FRDGTextureRef, 3> Colors{};
+		FRDGTextureRef ModelData = nullptr;
 	};
 
 	// Shared allocations for all views in one scene render graph.
 	struct FSceneTextures final
 	{
 		FSceneTextureExtent Extent;
-		FRDGTextureHandle Color, Depth;
-		std::optional<FGBufferTextureHandles> GBuffer;
+		FRDGTextureRef Color = nullptr;
+		FRDGTextureRef Depth = nullptr;
+		std::optional<FGBufferTextures> GBuffer;
 	};
 } // namespace Durin

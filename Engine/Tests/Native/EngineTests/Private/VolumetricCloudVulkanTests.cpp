@@ -365,6 +365,19 @@ namespace Durin
 					}
 				}
 				(*Results)[34] = bShadowParity && bHasOcclusion;
+				// Invalid uniform after route preparation must publish neither target.
+				auto SingularView = View;
+				SingularView.ProjectionMatrix = FMatrix(0.0);
+				auto SingularInput = ShadowInput;
+				SingularInput.View = &SingularView;
+				for (const bool UseCompute : {false, true})
+				{
+					const auto Failed = CloudShadows.Render_RenderThread(CommandList, &*ShadowFragmentTargets,
+						UseCompute ? &*ShadowComputeTargets : nullptr, SingularInput);
+					EXPECT_EQ(Failed.Visibility, nullptr);
+					EXPECT_EQ(Failed.Route, FVolumetricCloudShadowRenderer::ERoute::FactorOne);
+					EXPECT_EQ(Failed.Reason, FVolumetricCloudShadowRenderer::ERouteReason::InvalidInputs);
+				}
 				ShadowInput.Parameters.LightDirection = FVector3f(0.0f);
 				const auto InvalidShadow = CloudShadows.Render_RenderThread(
 					CommandList, &*ShadowFragmentTargets, &*ShadowComputeTargets,

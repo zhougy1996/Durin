@@ -21,6 +21,7 @@ namespace Durin
 	class FRHICommandList;
 	struct FStaticMeshRenderObservations;
 	struct FPreparedStaticMeshView;
+	struct FInstanceCullingDrawParams;
 	struct FResolvedStaticMeshView;
 	namespace RendererPrivate { struct FMeshPassPipeline; class FMeshPassProcessor; }
 	struct FResolvedMeshDrawRecord;
@@ -47,7 +48,7 @@ namespace Durin
 		~FStaticMeshRenderer();
 		// Pure recording over prepared immutable resources; counters belong to the caller.
 		RENDERER_API static auto RecordShadow(FRHICommandList& CommandList,
-			const FPreparedStaticMeshView& PreparedView, const FResolvedStaticMeshView& ResolvedView)
+			const FPreparedStaticMeshView& PreparedView, const FResolvedStaticMeshView& ResolvedView, const FInstanceCullingDrawParams* PassParameters = nullptr)
 			-> FStaticMeshRenderObservations;
 
 		FStaticMeshRenderer(const FStaticMeshRenderer&) = delete;
@@ -62,9 +63,9 @@ namespace Durin
 			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView,
 			FStaticMeshSectionResourceContext* ResourceContext = nullptr) -> FGeometryResolutionResult;
 		auto ExecutePass_RenderThread(FRHICommandListImmediate& CommandList, FResolvedStaticMeshView& ResolvedView,
-			RendererPrivate::FMeshPassKey Pass, EMeshBasePass Bucket, const FSceneView& View) -> void;
+			RendererPrivate::FMeshPassKey Pass, EMeshBasePass Bucket, const FSceneView& View, const FInstanceCullingDrawParams* PassParameters = nullptr) -> void;
 		auto ExecutePreparedDraw_RenderThread(
-			FRHICommandListImmediate& CommandList, const FPreparedStaticMeshDraw& Draw, FResolvedStaticMeshView& ResolvedView, RendererPrivate::FMeshPassKey Pass, FMeshDrawCommandStateCache* BindingGroup = nullptr
+			FRHICommandListImmediate& CommandList, const FPreparedStaticMeshDraw& Draw, FResolvedStaticMeshView& ResolvedView, RendererPrivate::FMeshPassKey Pass, FMeshDrawCommandStateCache* BindingGroup = nullptr, const FInstanceCullingDrawParams* PassParameters = nullptr
 		) -> void;
 		auto FinalizeExecution_RenderThread(FResolvedStaticMeshView& ResolvedView)
 			-> void;
@@ -73,7 +74,7 @@ namespace Durin
 			FResolvedStaticMeshView& ResolvedView,
 			const FSceneView& View,
 			const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs = {}
-		) -> FGeometryExecutionResult;
+		) -> void;
 		auto ReleaseResources_RenderThread() -> void;
 
 		enum class EUniformPreparation : uint8 { Complete, Partial, Failed };
@@ -86,8 +87,9 @@ namespace Durin
 		auto CheckDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene, const FSceneView& View,
 			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved)
 			-> FCommandPreparationResult;
+		enum class EGPUSceneBindingSource : uint8 { RenderGraph, Native };
 		auto BindDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene, const FSceneView& View,
-			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved,
+			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, EGPUSceneBindingSource BindingSource,
 			const FRHIUniformBufferRange& Lighting = {}, FRHIStorageBufferRange LocalLights = {})
 			-> FCommandPreparationResult;
 
@@ -96,7 +98,7 @@ namespace Durin
 			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView) -> bool;
 		auto BindDrawPasses_RenderThread(FRHICommandListImmediate& Commands, RendererPrivate::FMeshDrawCommandBindingCache& BindingCache,
 			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView,
-			const FRHIUniformBufferRange& Lighting, FRHIStorageBufferRange LocalLights = {}) -> bool;
+			EGPUSceneBindingSource BindingSource, const FRHIUniformBufferRange& Lighting, FRHIStorageBufferRange LocalLights) -> bool;
 		auto PrepareUniforms_RenderThread(FRHICommandListImmediate& CommandList,
 			FScene* Scene, const FSceneView& View, const FPreparedStaticMeshView& PreparedView,
 			FResolvedStaticMeshView& ResolvedView, RendererPrivate::FMeshDrawCommandBindingCache& BindingCache) -> EUniformPreparation;

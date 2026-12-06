@@ -451,18 +451,24 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 		EXPECT_LT(Snapshot, Pass("Water.NearestDepth"));
 		EXPECT_LT(Pass("Water.NearestDepth"), Pass("Water.Shading"));
 		EXPECT_LT(Pass("Water.Shading"), Pass("Scene.Color"));
-		for (const auto Name : {"Water.BackgroundColor", "Water.BackgroundDeviceZ", "Water.Coverage"})
+		const std::array ShadingInputs{
+			std::pair{"Water.BackgroundColor", "WaterBackgroundColor"},
+			std::pair{"Water.BackgroundDeviceZ", "WaterBackgroundDepth"},
+			std::pair{"Water.Coverage", "WaterCoverage"}};
+		for (const auto& [Name, Binding] : ShadingInputs)
 		{
 			const auto Texture = std::ranges::find(Front.Graph.Resources, Name, &FRDGResourceCapture::Name);
 			ASSERT_NE(Texture, Front.Graph.Resources.end());
-			const auto Shade = Pass("Water.Shading")->DeclarationIndex;
-			EXPECT_EQ(std::ranges::count_if(Front.Graph.Uses, [&](const auto& Use) {
-				return Use.PassDeclarationIndex == Shade && Use.ResourceId == Texture->ResourceId
-					&& Use.Use == ERDGUse::Read && Use.Access == ERHIAccess::GraphicsShaderRead;
-			}), 1);
-			EXPECT_EQ(std::ranges::count_if(Front.Graph.Uses, [&](const auto& Use) {
-				return Use.PassDeclarationIndex == Shade && Use.ResourceId == Texture->ResourceId && Use.Use != ERDGUse::Read;
-			}), 0);
+			auto Uses = Front.Graph.Uses | std::views::filter([&](const auto& Use) {
+				return Use.PassDeclarationIndex == Pass("Water.Shading")->DeclarationIndex && Use.ResourceId == Texture->ResourceId;
+			});
+			ASSERT_EQ(std::ranges::distance(Uses), 1) << Name;
+			const auto& Use = *Uses.begin();
+			EXPECT_EQ(Use.ShaderBindingName, Binding);
+			EXPECT_EQ(Use.ShaderBindingType, ERHIBindingType::Texture);
+			EXPECT_EQ(Use.Use, ERDGUse::Read);
+			EXPECT_EQ(Use.Access, ERHIAccess::GraphicsShaderRead);
+			EXPECT_EQ(Use.TextureRange, (FRHITextureSubresourceRange{ERHITextureAspect::Color, 0, 1, 0, 1}));
 		}
 		const auto Evidence = std::filesystem::path(FPaths::RootDir()) / "Build/SingleLayerWater/Stage2";
 		std::filesystem::create_directories(Evidence);
@@ -983,18 +989,21 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 		.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
 	struct FCapture { FByteBuffer HDR; FRDGCapture Graph; };
 	static FCapture* Sink = nullptr;
-	const auto Capture = [&](bool bDisable, FCapture& Out) {
+	const auto Render = [&](FRendererQualificationPolicy Policy, FCapture& Out) {
 		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, [&] {
 			Sink = &Out;
 			SetHDRSceneColorCaptureSink(+[](FRHICommandListImmediate& Commands, FRHITexture* Color, FRHITexture*) {
 				ReadWaterPixels(Commands, Color, Sink->HDR);
 			});
 			SetSceneRenderGraphCaptureSink(+[](const FRDGCapture& Graph) { Sink->Graph = Graph; });
-		}, {}, {}, {.bDisableWaterReflections = bDisable});
+		}, {}, {}, Policy);
 		SetHDRSceneColorCaptureSink(nullptr);
 		SetSceneRenderGraphCaptureSink(nullptr);
 		Sink = nullptr;
-		ASSERT_EQ(Result, ERenderViewResult::Success);
+		return Result;
+	};
+	const auto Capture = [&](bool bDisable, FCapture& Out) {
+		ASSERT_EQ(Render({.bDisableWaterReflections = bDisable}, Out), ERenderViewResult::Success);
 		ASSERT_EQ(Out.HDR.size(), 96u * 96u * 8u);
 	};
 	const auto ReflectionPasses = [](const FCapture& Capture) {
@@ -1054,6 +1063,18 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	View.ProjectionMatrix = Perspective;
 	Aim({0, 0, 3});
 	Capture(true, Disabled);
+	FCapture UniformFailure, ShadingFailure;
+	ASSERT_EQ(Render({.bFailWaterReflectionUniform = true}, UniformFailure), ERenderViewResult::Success);
+	EXPECT_EQ(ReflectionPasses(UniformFailure), 0);
+	EXPECT_EQ(std::ranges::count(UniformFailure.Graph.Passes, "Water.Shading", &FRDGPassCapture::Name), 1);
+	EXPECT_EQ(UniformFailure.HDR, Disabled.HDR);
+	EXPECT_NE(UniformFailure.HDR, Normal.HDR);
+	for (const bool bFailUniform : {false, true})
+	{
+		EXPECT_EQ(Render({.bFailWaterReflectionUniform = bFailUniform, .bFailWaterShading = true}, ShadingFailure),
+			ERenderViewResult::RendererResourcesUnavailable);
+		EXPECT_TRUE(ShadingFailure.HDR.empty());
+	}
 	Surface(721, -.1);
 	Capture(false, Rear);
 	PublishWater(.7f);
@@ -1100,7 +1121,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	const auto Evidence = std::filesystem::path(FPaths::RootDir()) / "Build/SingleLayerWater/Stage4";
 	std::filesystem::create_directories(Evidence);
 	for (const auto& [Name, Capture] : std::array{std::pair{"normal", &Normal}, std::pair{"rough", &Rough},
-		std::pair{"grazing", &Grazing}, std::pair{"disabled", &Disabled}})
+		std::pair{"grazing", &Grazing}, std::pair{"disabled", &Disabled}, std::pair{"uniform-failure", &UniformFailure}})
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(Capture->HDR, Evidence / (std::string(Name) + ".rgba16f")));
 }
 #endif

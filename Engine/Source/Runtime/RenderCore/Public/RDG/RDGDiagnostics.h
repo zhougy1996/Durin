@@ -27,7 +27,7 @@ namespace Durin
 	};
 
 	// Records a pointer-free use: texture subresource or declared buffer byte range.
-	// Buffer versions are resource-wide and advance once per writing pass.
+	// Versions advance once per written tracking cell and pass. Buffer uses keep their declared byte range.
 	struct FRDGUseCapture final
 	{
 		uint32 PassDeclarationIndex = 0;
@@ -42,7 +42,8 @@ namespace Durin
 		bool bStore = true;
 		std::string ParameterPath;
 		std::string ShaderBindingName;
-		ERHIBindingType ShaderBindingType = ERHIBindingType::Texture;
+		// Populated only for statically annotated shader fields.
+		std::optional<ERHIBindingType> ShaderBindingType;
 	};
 
 	// Records one submitted leaf parameter capability, including optional absence.
@@ -67,7 +68,8 @@ namespace Durin
 		bool bPassManagedTransition = false;
 		ERHIAccess ResultAccess = ERHIAccess::None;
 		std::string ShaderBindingName;
-		ERHIBindingType ShaderBindingType = ERHIBindingType::Texture;
+		// Populated only for statically annotated shader fields.
+		std::optional<ERHIBindingType> ShaderBindingType;
 		ERHIRenderTargetLoadAction LoadAction = ERHIRenderTargetLoadAction::Load;
 		ERHIRenderTargetStoreAction StoreAction = ERHIRenderTargetStoreAction::Store;
 	};

@@ -35,9 +35,9 @@ namespace Durin
 		const FSceneView& View;
 		const RendererEditorAssistance::FPrepared& Prepared;
 		TRDGValueHandle<FSceneColorPassResult> OutputReady;
-		FRDGTextureHandle Output;
+		FRDGTextureRef Output = nullptr;
 		FEditorAssistanceRenderer& Renderer;
-		FRDGTextureHandle SceneDepth;
+		FRDGTextureRef SceneDepth = nullptr;
 		bool bPresentOutput;
 	};
 

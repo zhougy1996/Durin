@@ -3,21 +3,14 @@
 #include "CoreMinimal.h"
 #include "Renderers/MeshPipelineDescription.h"
 #include "RendererAPI.h"
-#include "RHIGPUReadback.h"
+#include "InstanceCullingCapture.h"
 #include "RHICommandList.h"
-#include "RDG/RDG.h"
+#include "RDG/RDGBufferTransfer.h"
 
 namespace Durin::RendererPrivate { class FMeshDrawCommandStatsManager; }
 
 namespace Durin
 {
-	struct FGPUCullingVisibilityCounts
-	{
-		uint32 Candidates = 0;
-		uint32 Visible = 0;
-		uint32 Culled = 0;
-	};
-
 	// Optional observation only. Rendering never consumes this asynchronous result.
 	class RENDERER_API FGPUCullingVisibilityQuery final
 	{
@@ -54,21 +47,6 @@ namespace Durin::RendererPrivate
 		auto Record(uint32 Source, uint32 Count, bool Success, uint32 NativeCalls, bool Indirect) -> void
 		{ DrawData.push_back({Source, Count, NativeCalls, Success, Indirect}); }
 	};
-	template<typename TResult>
-	struct TMeshDrawCommandReadbackParameters
-	{
-		TRDGValueRead<TResult> Completion;
-		FRDGBufferParameter Arguments;
-		static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-		{
-			using P = TMeshDrawCommandReadbackParameters;
-			static const std::array Members{
-				MakeRDGValueParameterMemberMetadata<P, decltype(Completion), TResult>("Completion", offsetof(P, Completion)),
-				MakeRDGResourceParameterMemberMetadata<P, decltype(Arguments), FRDGBufferParameter>("Arguments", offsetof(P, Arguments), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::TransferRead)};
-			static const auto Metadata = MakeInlineRDGParametersMetadata<P>("MeshDrawCommandStats.Readback", Members);
-			return &Metadata;
-		}
-	};
 	// One render invocation owns CPU/GPU requests and pass results. Output handles
 	// retain immutable observations after the command-local manager is destroyed.
 	class FMeshDrawCommandStatsManager
@@ -82,11 +60,11 @@ namespace Durin::RendererPrivate
 		auto CreatePassStats(FMeshPassKey Pass) -> FMeshDrawCommandPassStats*
 		{ return CollectStats() ? &GetPassStats(Pass) : nullptr; }
 
-		template<typename TResult, typename TReady>
+		template<typename TReady>
 		auto QueueDrawRDGIndirectArgsReadback(FRDGBuilder& Graph, FMeshPassKey Pass,
 			FRDGBufferParameter Arguments, uint32 Candidates,
 			std::span<const FRHIDrawIndexedIndirectArguments> Expected,
-			TRDGValueHandle<TResult> Completion, TReady Ready) -> std::shared_ptr<const FGPUCullingVisibilityQuery>
+			FRDGPassHandle DrawPass, TReady Ready) -> std::shared_ptr<const FGPUCullingVisibilityQuery>
 		{
 			if (!CollectGPUVisibilityStats()) return {};
 			require(Arguments.Size && Arguments.Size <= UINT32_MAX && Arguments.Offset <= UINT32_MAX);
@@ -94,15 +72,15 @@ namespace Durin::RendererPrivate
 			require(!Statistics.GPUVisibility);
 			auto Query = std::make_shared<FGPUCullingVisibilityQuery>(Candidates, Expected);
 			Statistics.GPUVisibility = Query;
-			using P = TMeshDrawCommandReadbackParameters<TResult>;
+			using P = FRDGBufferReadbackParameters;
 			auto Parameters = Graph.AllocParameters<P>();
-			Parameters->Arguments = Arguments; Parameters->Completion = {Completion};
+			Parameters->Source = RDGCopySource(Arguments);
 			const auto ReadbackPass = Graph.AddPass("MeshDrawCommandStats.Readback", ERDGPassType::Copy, Parameters,
 				[Query, Ready = std::move(Ready)](FRHICommandListImmediate& Commands, const P& Parameters, const FRDGParameterResolver& Resolver) {
-					if (!Ready(Resolver.ReadValue(Parameters.Completion))) { Query->Readback.Cancel(); return; }
-					Query->Readback.EnqueueCopy(Commands, Resolver.GetBuffer(Parameters.Arguments),
-						static_cast<uint32>(Parameters.Arguments.Size), static_cast<uint32>(Parameters.Arguments.Offset));
+					if (!Ready()) { Query->Readback.Cancel(); return; }
+					EnqueueRDGBufferReadback(Commands, Resolver, Parameters.Source, Query->Readback);
 				});
+			Graph.AddPassDependency(DrawPass, ReadbackPass);
 			Graph.MarkPassRoot(ReadbackPass, "Explicit mesh draw statistics observer");
 			return Query;
 		}

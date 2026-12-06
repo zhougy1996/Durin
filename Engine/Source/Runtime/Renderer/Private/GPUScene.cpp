@@ -369,11 +369,11 @@ namespace Durin
 		Result.Update = Transaction; Result.Revision = State->Revision;
 		constexpr auto ReadAccess = ERHIAccess::GraphicsShaderRead;
 		auto Upload = [&]<typename T>(const std::vector<T>& Values, FState::FDirtyRecords& Dirty,
-			const FBufferRHIRef& Existing, FBufferRHIRef& Destination, const char* Name) -> FRDGBufferParameter
+			const FBufferRHIRef& Existing, FBufferRHIRef& Destination, const char* Name) -> FRDGBufferSRVRef
 		{
 			const uint32 RequiredCount = std::max(1u, static_cast<uint32>(Values.size()));
 			const bool Rebuild = !Existing || Existing->GetSize() / sizeof(T) < RequiredCount;
-			FRDGBufferHandle Buffer;
+			FRDGBufferRef Buffer = nullptr;
 			uint32 Bytes;
 			if (Rebuild)
 			{
@@ -413,7 +413,7 @@ namespace Durin
 				}
 			}
 			if (!bForDraw) Graph.QueueBufferExtraction(Buffer, &Destination, ReadAccess);
-			return {Buffer, 0, Bytes};
+			return Graph.CreateSRV(Buffer, 0, Bytes);
 		};
 		Result.Parameters.GPUScenePrimitiveSceneData = Upload(State->Primitives, State->PrimitiveDirty, State->PrimitiveBuffer, Transaction->Primitive, "GPUScene.PrimitiveSceneData");
 		Result.Parameters.GPUSceneInstanceSceneData = Upload(State->Instances, State->InstanceDirty, State->InstanceBuffer, Transaction->Instance, "GPUScene.InstanceSceneData");

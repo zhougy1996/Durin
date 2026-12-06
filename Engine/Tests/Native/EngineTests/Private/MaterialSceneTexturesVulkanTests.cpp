@@ -136,10 +136,10 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			FRDGBuilder Other; Missing = Inputs; Missing.PostProcessInput0->Texture = Other.CreateTexture({.Texture=FRHITextureCreateDesc::Create2D("Foreign",8,8,EPixelFormat::RGBA16_FLOAT)},"Foreign");
 			EXPECT_FALSE(TryFillMaterialSceneTextureParameters(Graph, Entry, Missing, Parameters->Scene));
 			ASSERT_TRUE(TryFillMaterialSceneTextureParameters(Graph, Entry, Inputs, Parameters->Scene));
-			ASSERT_TRUE(Parameters->Scene.PostProcessInput0.Texture);
-			EXPECT_EQ(Parameters->Scene.PostProcessInput0.Texture, ColorHandle);
-			ASSERT_EQ(bool(Parameters->Scene.SceneDepth.Texture), Depth);
-			if (Depth) EXPECT_EQ(Parameters->Scene.SceneDepth.Texture, DepthHandle);
+			ASSERT_TRUE(Parameters->Scene.PostProcessInput0);
+			EXPECT_EQ(Parameters->Scene.PostProcessInput0->Texture, ColorHandle);
+			ASSERT_EQ(bool(Parameters->Scene.SceneDepth), Depth);
+			if (Depth) EXPECT_EQ(Parameters->Scene.SceneDepth->Texture, DepthHandle);
 			const auto OutputHandle = Parameters->Output.Texture;
 			const FShaderCode& PixelCode = Program.CompiledShaders[0];
 			const auto MakeShader = [&](const FShaderCode& Code) { auto Desc=FRHIShaderCreateDesc::Create("SceneInputShader",Code.Frequency,Code.Code,Code.CodeHash); Desc.SetEntryPoint(Code.BinaryEntryPoint.c_str()); return GDynamicRHI->RHICreateShader(Desc); };
@@ -151,12 +151,17 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			Init.RenderTargetLayout.ColorAttachments[0].RenderTarget=MakeRDGAttachmentLayout(EPixelFormat::RGBA16_FLOAT,ERHIAccess::ColorAttachmentReadWrite,ERHIRenderTargetLoadAction::DontCare);
 			const std::array Codes{VertexCode,PixelCode}; ASSERT_TRUE(BuildPipelineLayoutFromShaders(Codes,Init.PipelineLayout));
 			const auto Pipeline=GDynamicRHI->RHICreateGraphicsPipelineState("MaterialSceneInput",Init); ASSERT_TRUE(Pipeline);
-			const auto Pass=Graph.AddRasterPass("Material.SceneTextures",Parameters,[&](FRHICommandListImmediate& Cmd,const FMaterialTestParameters& P,const FRDGParameterResolver& Resolver) {
+			const auto& Accepted = Entry.Bindings;
+			auto SceneBindings = PrepareMaterialSceneTextureBindings(Commands, Accepted, Parameters->Scene);
+			ASSERT_TRUE(SceneBindings) << SceneBindings.error();
+			auto MissingProvider = Parameters->Scene;
+			MissingProvider.PostProcessInput0 = {};
+			EXPECT_FALSE(PrepareMaterialSceneTextureBindings(Commands, Accepted, MissingProvider));
+			const auto Pass=Graph.AddRasterPass("Material.SceneTextures",Parameters,[&](FRHICommandListImmediate& Cmd,const FMaterialTestParameters& P,const FRDGParameterResolver&) {
 				RendererPrivate::FMaterialViewUniform View; View.Viewport={0,0,4,4}; View.ReciprocalViewport={.25f,.25f,0,0};
 				const auto ViewBuffer=Cmd.CreateUniformBufferRange(&View,sizeof(View));
-				const auto& Accepted = Program.GetCompilationOutput().Entries[0].Bindings;
-				auto SceneBindings=ResolveMaterialSceneTextureBindings(Cmd,Accepted,Resolver.GetTexture(P.Scene.PostProcessInput0),Resolver.GetTexture(P.Scene.SceneDepth),P.Scene.Uniform); ASSERT_TRUE(SceneBindings) << SceneBindings.error();
-				auto Bindings=SceneBindings->Parameters;
+				std::vector<FRHIShaderParameterResource> Bindings;
+				ASSERT_TRUE(ResolveMaterialSceneTextureViews(*SceneBindings, P.Scene, Bindings));
 				const auto ViewBinding = std::ranges::find(Accepted, std::string("MaterialView"), &FMaterialShaderBinding::Name);
 				if (ViewBinding != Accepted.end())
 					Bindings.push_back({.Resource=ViewBuffer.Buffer,.SetIndex=ViewBinding->SetIndex,.BindingIndex=ViewBinding->BindingIndex,.Type=ViewBinding->RuntimeType,.Offset=ViewBuffer.Offset,.Size=ViewBuffer.Size});
@@ -164,6 +169,19 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			}); Graph.MarkPassRoot(Pass,"pixel-proof");
 			FTextureRHIRef Output; Graph.QueueTextureExtraction(OutputHandle,&Output,ERHIAccess::TransferRead);
 			Graph.Execute(Commands, &Allocator);
+			const auto Capture = Graph.Capture();
+			for (const auto Name : {"PostProcessInput0", "MaterialSceneDepth"})
+			{
+				const auto Field = std::ranges::find(Capture.Parameters, Name, &FRDGParameterCapture::ShaderBindingName);
+				ASSERT_NE(Field, Capture.Parameters.end());
+				EXPECT_EQ(Field->Kind, ERDGParameterMemberKind::TextureSRV);
+				EXPECT_EQ(Field->ShaderBindingType, ERHIBindingType::Texture);
+				const bool bDepth = std::string_view(Name) == "MaterialSceneDepth";
+				EXPECT_EQ(Field->bPresent, !bDepth || Depth);
+				if (Field->bPresent)
+					EXPECT_EQ(Field->TextureRange, (FRHITextureSubresourceRange{
+						bDepth ? ERHITextureAspect::Depth : ERHITextureAspect::Color, 0, 1, 0, 1}));
+			}
 			ASSERT_TRUE(Output);
 			const auto Readback=GDynamicRHI->RHICreateTexture(Commands,FRHITextureCreateDesc::Create2D("SceneInputReadback",4,4,EPixelFormat::RGBA16_FLOAT).SetFlags(ETextureCreateFlags::CPUReadback|ETextureCreateFlags::DestinationCopy));
 			Commands.TransitionTextures(std::array{FRHITextureTransition{Readback,{ERHITextureAspect::Color,0,1,0,1},ERHIAccess::Discard,ERHIAccess::TransferWrite}});

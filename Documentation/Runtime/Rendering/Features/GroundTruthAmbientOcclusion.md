@@ -17,16 +17,20 @@ Unlit views neither allocate nor sample GTAO. Editor controls are defined by
 
 The local half-resolution sequence is GBuffer/D32, representative selector,
 raw GTAO, horizontal/vertical bilateral filtering, then full-resolution resolve.
-The resolved result precedes deferred consumption in the
+Deferred lighting declares a read of the full-resolution resolve on the half
+route and of the vertically filtered texture on the full route. These texture
+dependencies order the producer and consumer in the
 [frame schedule](../Pipeline/RendererFramePreparation.md#render-graph-frame-schedule).
 
 The full-resolution resolved factor is consumed only by the deferred
 environment-light call. Directional and local direct lighting,
 directional/contact shadow visibility, emissive, opacity, Unlit and translucent
 surfaces, SkyBox/background, display, and editor assistance do not consume it.
-The renderer binds an explicit white fallback and disables the texture load
-when GTAO is unavailable or disabled; it never darkens Scene Color after
-lighting.
+The graph checks the receiver inputs, fullscreen geometry, stage shaders and
+uniforms before publishing AO textures. Deferred lighting binds white and
+disables the AO load when the selected route is unavailable or disabled.
+If the receiver GBuffer fails during recording, the AO stages clear visibility
+to one and the selector to zero. Deferred lighting skips that receiver.
 
 ## Quality, mapping, and resolve contract
 

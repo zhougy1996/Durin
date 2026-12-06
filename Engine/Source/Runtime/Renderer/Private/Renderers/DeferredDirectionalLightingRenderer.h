@@ -6,6 +6,7 @@
 #include "RendererAPI.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "RHIResources.h"
+#include "Shader/Shader.h"
 
 namespace Durin
 {
@@ -15,12 +16,39 @@ namespace Durin
 
 	struct FAmbientOcclusionLightingTextures
 	{
-		FRHITexture* Raw = nullptr;
-		FRHITexture* Filtered = nullptr;
-		FRHITexture* Resolved = nullptr;
-		FRHITexture* Selector = nullptr;
+		const FRDGTextureParameter* Raw = nullptr;
+		const FRDGTextureParameter* Filtered = nullptr;
+		const FRDGTextureParameter* Resolved = nullptr;
+		const FRDGTextureParameter* Selector = nullptr;
 		bool bEnabled = false;
 		bool bHalfResolution = false;
+	};
+
+	struct FDeferredLightingShaderParameters
+	{
+		BEGIN_PASS_SHADER_PARAMETERS(FDeferredLightingShaderParameters)
+			PASS_SHADER_TEXTURE(BasePassColor);
+			PASS_SHADER_TEXTURE(GBufferMaterial);
+			PASS_SHADER_TEXTURE(GBufferNormals);
+			PASS_SHADER_TEXTURE(GBufferSurface);
+			PASS_SHADER_TEXTURE(GBufferModelData);
+			PASS_SHADER_TEXTURE(SceneDepth);
+			PASS_SHADER_TEXTURE(EnvironmentIrradiance);
+			PASS_SHADER_TEXTURE(EnvironmentPrefiltered);
+			PASS_SHADER_TEXTURE(EnvironmentBrdfLut);
+			SHADER_PARAMETER_SAMPLER(EnvironmentSampler);
+			PASS_SHADER_TEXTURE(DirectionalShadowTexture);
+			SHADER_PARAMETER_SAMPLER(DirectionalShadowSampler);
+			PASS_SHADER_TEXTURE(GroundTruthAmbientOcclusionRaw);
+			PASS_SHADER_TEXTURE(GroundTruthAmbientOcclusionFiltered);
+			PASS_SHADER_TEXTURE(GroundTruthAmbientOcclusionResolved);
+			PASS_SHADER_TEXTURE(GroundTruthAmbientOcclusionSelector);
+			PASS_SHADER_TEXTURE(ContactVisibility);
+			PASS_SHADER_TEXTURE(VolumetricCloudVisibility);
+			SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(View);
+			SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Lighting);
+			PASS_SHADER_BUFFER_SRV(LocalLights);
+		END_SHADER_PARAMETERS();
 	};
 
 	// Records isolated directional lighting into a caller-provided target and
@@ -47,6 +75,7 @@ namespace Durin
 			FVector4f ClearColor{0.0f};
 			FVector4f Params{0.0f};
 			FVector4f ContactParams{0.0f};
+			float DirectionalShadowEnabled = 0.0f;
 		};
 
 		struct FTargets
@@ -56,26 +85,13 @@ namespace Durin
 
 		struct FRenderParameters
 		{
-			FRHITexture* Material = nullptr;
-			FRHITexture* Normals = nullptr;
-			FRHITexture* Surface = nullptr;
-			FRHITexture* BasePassColor = nullptr;
-			FRHITexture* ModelData = nullptr;
-			FRHITexture* Depth = nullptr;
-			FRHITexture* EnvironmentIrradiance = nullptr;
-			FRHITexture* EnvironmentPrefiltered = nullptr;
-			FRHITexture* EnvironmentBrdfLut = nullptr;
-			FRHISampler* EnvironmentSampler = nullptr;
-			FRHITexture* DirectionalShadowTexture = nullptr;
-			FRHISampler* DirectionalShadowSampler = nullptr;
-			FAmbientOcclusionLightingTextures AmbientOcclusion;
-			FRHITexture* ContactVisibility = nullptr;
-			FRHITexture* VolumetricCloudVisibility = nullptr;
-			FRHIUniformBufferRange Lighting;
-			FRHIStorageBufferRange LocalLights;
+			FDeferredLightingShaderParameters::FParameters Shader;
+			bool bAmbientOcclusionEnabled = false;
+			bool bHalfResolution = false;
 			const FSceneView* View = nullptr;
 			uint32 DiagnosticMode = 0;
 			uint32 GroundTruthAmbientOcclusionDebugMode = 0;
+			bool bDirectionalShadowEnabled = false;
 			bool bContactVisibilityEnabled = false;
 			bool bContactVisibilityDebug = false;
 			bool bVolumetricCloudVisibilityEnabled = false;
@@ -99,11 +115,11 @@ namespace Durin
 		) -> bool;
 		static auto DescribeTarget(uint32 Width, uint32 Height)
 			-> FRHITextureCreateDesc;
-		auto Render_RenderThread(
-			FRHICommandListImmediate& CommandList,
-			const FTargets& Targets,
-			const FRenderParameters& Parameters
-		) -> bool;
+		struct FPreparedDraw;
+		auto PrepareIsolated_RenderThread(FRHICommandListImmediate& Commands, const FRenderParameters& Parameters)
+			-> std::shared_ptr<const FPreparedDraw>;
+		auto DrawIsolated_RenderThread(FRHICommandListImmediate& Commands, FRHITexture* Color,
+			const FPreparedDraw& Draw) -> void;
 		auto RenderProduction_RenderThread(
 			FRHICommandListImmediate& CommandList,
 			const FRHIRenderPassInfo& Pass,
@@ -113,19 +129,16 @@ namespace Durin
 
 	private:
 		auto EnsureCommonResources_RenderThread(FRHICommandListImmediate& CommandList) -> bool;
-		auto RenderInternal_RenderThread(
-			FRHICommandListImmediate& CommandList,
-			FRHITexture* SceneColor,
-			const FRenderParameters& Parameters,
-			bool bProduction,
-			const FRHIRenderPassInfo* ProductionPass = nullptr
-		) -> bool;
+		auto PrepareDraw(FRHICommandListImmediate& Commands, const FRenderParameters& Parameters,
+			bool bProduction, FPreparedDraw& Draw) -> bool;
+		auto RecordDraw(FRHICommandListImmediate& Commands, const FPreparedDraw& Draw,
+			const FRHIRenderPassInfo& PassInfo, bool bProduction) -> void;
 		struct FState;
 
 		FFullscreenGeometryResources& FullscreenGeometry;
 		std::unique_ptr<FState> State;
 	};
 
-	static_assert(sizeof(FDeferredDirectionalLightingRenderer::FViewUniform) == 176);
+	static_assert(sizeof(FDeferredDirectionalLightingRenderer::FViewUniform) == 192);
 	static_assert(alignof(FDeferredDirectionalLightingRenderer::FViewUniform) == 16);
 } // namespace Durin

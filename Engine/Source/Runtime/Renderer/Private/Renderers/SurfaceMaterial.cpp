@@ -1,4 +1,5 @@
 #include "Renderers/SurfaceMaterial.h"
+#include "GPUScene.h"
 #include "Profiling/Profiling.h"
 #include "Shader/ShaderCookedLibrary.h"
 
@@ -251,13 +252,38 @@ namespace Durin::RendererPrivate
                 || (B.Type != B.RuntimeType && !(B.Type == ERHIBindingType::UniformBuffer && B.RuntimeType == ERHIBindingType::UniformBufferDynamic))
                 || !Seen.emplace(B.SetIndex, B.BindingIndex).second || !Names.insert(B.Name).second) return;
             FEntry E; static_cast<FMaterialShaderBinding&>(E) = B;
-            if (B.QualifiedName.starts_with("Material.Texture.")) E.Storage = EStorage::Texture;
+            if (B.OwnerName == "InstanceCulling") {
+                if (B.Scope != EShaderParameterBindingScope::Pass || B.ArraySize != 1) return;
+                struct FStaticField { std::string_view Name; ERHIBindingType Type; EStorage Storage; };
+                static constexpr FStaticField Fields[] = {
+#define INSTANCE_CULLING_DRAW_OFFSET(Name) {#Name, ERHIBindingType::UniformBuffer, EStorage::StaticOffset},
+#define INSTANCE_CULLING_ID_SRV(Name) {#Name, ERHIBindingType::StorageBuffer, EStorage::StaticStorage},
+#include "Material/InstanceCullingStaticSlot.inl"
+#undef INSTANCE_CULLING_ID_SRV
+#undef INSTANCE_CULLING_DRAW_OFFSET
+                };
+                const auto Field = std::ranges::find(Fields, B.Name, &FStaticField::Name);
+                if (Field == std::end(Fields) || Field->Type != B.RuntimeType) return;
+                E.Storage = Field->Storage;
+            } else if (B.QualifiedName.starts_with("Material.Texture.")) E.Storage = EStorage::Texture;
             else if (B.QualifiedName.starts_with("Material.Sampler.")) E.Storage = EStorage::Sampler;
             else if (B.QualifiedName.starts_with("Material.Collection.")) E.Storage = EStorage::Collection;
             else {
                 const auto M = std::ranges::find_if(Metadata->Members, [&](const auto& V) { return V.Name && B.Name == V.Name; });
                 if (M != Metadata->Members.end()) E.StructureBinding = FShaderParameterBinding{
                     B.Name, M->Offset, B.SetIndex, B.BindingIndex, B.RuntimeType, B.ArraySize, false, B.OwnerName, B.Scope};
+            }
+            if (B.OwnerName == "Scene") {
+                uint32 ResourceIndex = 0;
+                for (const auto& Member : FGPUSceneResourceParameters::GetRDGParametersMetadata()->Members) {
+                    if (!Member.bShaderBinding) continue;
+                    if (B.Name == Member.ShaderBindingName) {
+                        if (B.RuntimeType != Member.ShaderBindingType || B.ArraySize != Member.ArraySize) return;
+                        E.SceneResourceIndex = ResourceIndex;
+                        break;
+                    }
+                    ++ResourceIndex;
+                }
             }
             Entries.push_back(std::move(E));
         }
@@ -269,7 +295,7 @@ namespace Durin::RendererPrivate
         const FRHIUniformBufferRange& Lighting, const FRHIUniformBufferRange& HitProxy,
         const FRHIUniformBufferRange& View, const FRHIUniformBufferRange& Primitive,
         std::span<const FRHIUniformBufferRange> Collections,
-        FMeshDrawShaderBindings& OutBindings, FRHIStorageBufferRange LocalLights, const FGPUSceneShaderParameters& GPUScene, const FRHIUniformBufferRange& Sky) -> bool
+        FMeshDrawShaderBindings& OutBindings, FRHIStorageBufferRange LocalLights, const FMeshGPUSceneBindingSource& GPUScene, const FRHIUniformBufferRange& Sky) -> bool
     {
         OutBindings = {};
         if (!Shader || !Layout.IsValid() || !Material.bCompiledLayout
@@ -278,10 +304,8 @@ namespace Durin::RendererPrivate
         Values.MaterialSky = Sky;
         Values.Material = MaterialBuffer; Values.MaterialView = View; Values.MaterialPrimitive = Primitive;
         Values.Lighting = Lighting; Values.HitProxy = HitProxy; Values.LocalLights = LocalLights;
-        Values.GPUScenePrimitiveSceneData = GPUScene.GPUScenePrimitiveSceneData;
-        Values.GPUSceneInstanceSceneData = GPUScene.GPUSceneInstanceSceneData;
-        Values.GPUSceneInstancePayloadData = GPUScene.GPUSceneInstancePayloadData;
-        Values.GPUSceneInstanceIds = GPUScene.GPUSceneInstanceIds;
+        const auto* GraphScene = std::get_if<FRDGMeshGPUSceneBinding>(&GPUScene);
+        const auto* NativeScene = std::get_if<FGPUSceneShaderParameters>(&GPUScene);
         Values.EnvironmentIrradiance = Material.EnvironmentIrradiance;
         Values.EnvironmentPrefiltered = Material.EnvironmentPrefiltered;
         Values.EnvironmentBrdfLut = Material.EnvironmentBrdfLut;
@@ -291,7 +315,6 @@ namespace Durin::RendererPrivate
         const auto* Uniform = MaterialBuffer.Buffer && MaterialBuffer.Buffer->GetResourceType() == ERHIResourceType::UniformBuffer
             ? static_cast<const FRHIUniformBuffer*>(MaterialBuffer.Buffer) : nullptr;
         std::vector<FRHIShaderParameterResource> Resources;
-        std::optional<std::pair<uint32, uint32>> InstanceIds;
         auto Member = [&](FRHIShaderParameterResource& Resource, uint32 Index) {
             if (!Uniform || Index >= Uniform->GetLayout().Resources.size()) return false;
             Resource.Resource = MaterialBuffer.Buffer; Resource.ResourceIndex = Index; return true;
@@ -307,7 +330,29 @@ namespace Durin::RendererPrivate
         {
             FRHIShaderParameterResource R;
             R.SetIndex = E.SetIndex; R.BindingIndex = E.BindingIndex; R.Type = E.RuntimeType;
-            if (E.Storage == FCompiledSurfaceBindingLayout::EStorage::Structure) {
+            if (E.Storage == FCompiledSurfaceBindingLayout::EStorage::StaticOffset) continue;
+            const bool IsInstanceIds = E.Storage == FCompiledSurfaceBindingLayout::EStorage::StaticStorage;
+            if (E.SceneResourceIndex != INDEX_NONE_U32 || IsInstanceIds) {
+                if (E.ArraySize != 1 || E.RuntimeType != ERHIBindingType::StorageBuffer) return false;
+                if (GraphScene) {
+                    OutBindings.bUsesRDGScene = true;
+                    if (!IsInstanceIds) OutBindings.SceneUniformBinding.Slots.push_back({E.SceneResourceIndex, E.SetIndex, E.BindingIndex, E.RuntimeType});
+                    continue;
+                }
+                FRHIStorageBufferRange Native = NativeScene->GPUSceneInstanceIds;
+                if (!IsInstanceIds) {
+                    const std::array SceneResources{
+#define GPU_SCENE_UNIFORM_PARAMETER(Owner, Name, ...) NativeScene->Name,
+#include "Material/GPUSceneUniformParameters.inl"
+#undef GPU_SCENE_UNIFORM_PARAMETER
+                    };
+                    Native = SceneResources[E.SceneResourceIndex];
+                }
+                if (!Native.Buffer) return false;
+                if (IsInstanceIds) { OutBindings.NativeInstanceIds = Native; continue; }
+                R.Resource = Native.Buffer; R.Offset = Native.Offset; R.Size = Native.Size;
+                Resources.push_back(R);
+            } else if (E.Storage == FCompiledSurfaceBindingLayout::EStorage::Structure) {
                 if (!E.StructureBinding) return false;
                 auto Resolved = ResolveShaderParameterResources(*FSurfaceParameterProviders::GetParametersMetadata(),
                     std::span(&*E.StructureBinding, 1), &Values);
@@ -341,9 +386,8 @@ namespace Durin::RendererPrivate
                 if (!R.Resource) return false;
                 Resources.push_back(R);
             }
-            if (E.Name == "GPUSceneInstanceIds") InstanceIds = std::pair{E.SetIndex, E.BindingIndex};
         }
-        OutBindings.Shader = Shader; OutBindings.Parameters = std::move(Resources); OutBindings.InstanceIdsAllocation = InstanceIds;
+        OutBindings.Shader = Shader; OutBindings.Parameters = std::move(Resources);
         return true;
     }
 

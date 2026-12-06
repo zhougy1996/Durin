@@ -29,7 +29,7 @@ namespace Durin
 		DEFINE_RDG_PARAMETERS(FMaterialEffectParameters)
 		#undef MATERIAL_EFFECT_FIELDS
 
-		auto AddPostProcessMaterialPass(FRDGBuilder& Graph, FPostProcessRenderer& Renderer,
+		auto AddPostProcessMaterialPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FPostProcessRenderer& Renderer,
 			const FSceneView& View, const FSceneColorGraphOutput& SceneColor,
 			std::shared_ptr<const FPreparedPostProcessMaterial> Prepared) -> FScreenPassTexture
 		{
@@ -44,6 +44,9 @@ namespace Durin
 			if (!TryFillMaterialSceneTextureParameters(Graph,
 				Prepared->Material.ShaderMap->GetCompilationOutput().Entries[0], Textures, Effect->Scene))
 				return SceneColor.Color;
+			auto Bindings = PrepareMaterialSceneTextureBindings(Commands,
+				Prepared->Material.ShaderMap->GetCompilationOutput().Entries[0].Bindings, Effect->Scene);
+			if (!Bindings) return SceneColor.Color;
 			const auto Extent = Graph.GetTextureDesc(SceneColor.Color.Texture)->Extent;
 			const auto Output = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
 				"PostProcessMaterialOutput", Extent.x, Extent.y, EPixelFormat::RGBA16_FLOAT)
@@ -55,11 +58,10 @@ namespace Durin
 			Raster.ColorClearValues[0] = FClearValueBinding(View.ClearColor.r, View.ClearColor.g, View.ClearColor.b, View.ClearColor.a);
 			Effect->Input = {SceneColor.Completion};
 			Graph.AddRasterPass("Scene.PostProcessMaterial", Effect,
-				[Prepared = std::move(Prepared), &View, &Renderer](FRHICommandListImmediate& Commands,
+				[Prepared = std::move(Prepared), Bindings = std::move(*Bindings), &View, &Renderer](FRHICommandListImmediate& Commands,
 					const FMaterialEffectParameters& P, const FRDGParameterResolver& Resolver) {
 					if (Resolver.ReadValue(P.Input).IsSuccess())
-						Renderer.DrawMaterial_RenderThread(Commands, *Prepared, View, Resolver.GetTexture(P.Scene.PostProcessInput0),
-							Resolver.GetTexture(P.Scene.SceneDepth), P.Scene.Uniform);
+						Renderer.DrawMaterial_RenderThread(Commands, *Prepared, View, Bindings, P.Scene, Resolver);
 				}, Raster);
 			return {Output, SceneColor.Color.ViewMin, SceneColor.Color.ViewSize};
 		}
@@ -84,52 +86,46 @@ namespace Durin
 			Inputs.Renderer, std::move(Inputs.Draw), Inputs.Telemetry};
 		const auto& View = Inputs.View;
 		const auto DebugMode = Inputs.GBufferDebugMode;
-		const auto [Width, Height] = Inputs.Extent;
 		const bool bPresentOutput = Inputs.bPresentOutput;
 		auto Parameters = Graph.AllocParameters<FPostProcessPassParameters>();
 		Parameters->OutputReady = {Inputs.OutputReady};
 		auto CurrentColor = Inputs.SceneColor;
-		CurrentColor.Color = AddPostProcessMaterialPass(Graph, Inputs.Renderer, View, Inputs.SceneColor,
+		CurrentColor.Color = AddPostProcessMaterialPass(Graph, Commands, Inputs.Renderer, View, Inputs.SceneColor,
 			std::move(Recorder.Draw.Material));
-		if (CurrentColor.Color.Texture != Inputs.SceneColor.Color.Texture)
-			Parameters->MaterialColor = {CurrentColor.Color.Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}};
-		if (Inputs.Deferred.Completion)
-			Parameters->DeferredLighting = TRDGValueRead<FIsolatedDeferredPassResult>{Inputs.Deferred.Completion};
-		if (Inputs.GBuffer.BasePassDebug) Parameters->Resources.BasePassDebug = FRDGTextureParameter{Inputs.GBuffer.BasePassDebug, {ERHITextureAspect::Color, 0, 1, 0, 1}};
-		if (Inputs.GBuffer.BasePassDebugCompletion) Parameters->BasePassDebugCompletion = TRDGValueRead<FGBufferPassResult>{Inputs.GBuffer.BasePassDebugCompletion};
-		Parameters->Resources.SceneColor = {Inputs.SceneColor.Color.Texture,
-			{ERHITextureAspect::Color, 0, 1, 0, 1}};
+		constexpr FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
+		const auto SceneColor = Inputs.GBuffer.BasePassDebug ? Inputs.GBuffer.BasePassDebug : Inputs.SceneColor.Color.Texture;
+		Parameters->Resources.SceneColor = Graph.CreateSRV(SceneColor, ColorRange);
+		auto InputColor = CurrentColor.Color.Texture != Inputs.SceneColor.Color.Texture ? CurrentColor.Color.Texture : SceneColor;
 		if (Recorder.Draw.Bloom)
 			Parameters->Resources.Bloom = Recorder.PostProcessRenderer.AddBloomPasses(
 				Graph, Commands, Recorder.Draw.Bloom, View, CurrentColor);
 		const auto& Attachment = Recorder.Draw.PipelineInitializer.RenderTargetLayout.ColorAttachments[0].RenderTarget;
-		constexpr FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
 		Parameters->Resources.Output = {Inputs.Output, ColorRange, Attachment.LoadAction, Attachment.StoreAction};
-		if (Inputs.bGBufferDebug && !Inputs.GBuffer.BasePassDebug)
+		const bool bBaseDebugRequested = Inputs.GBuffer.Textures && FGBufferDebugRenderer::UsesBasePassColor(DebugMode);
+		const bool bLateDebugRequested = Inputs.bGBufferDebug && !bBaseDebugRequested;
+		auto Debug = Inputs.GBuffer.BasePassDebug;
+		if (bLateDebugRequested)
 		{
-			const auto Debug = Graph.CreateTexture(
-				{.Texture = FGBufferDebugRenderer::DescribeTarget(Width, Height),
-				 .ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GBufferDebug)}, "Scene.GBuffer.Debug");
 			const auto* GBuffer = Inputs.GBuffer.Textures ? &*Inputs.GBuffer.Textures : nullptr;
 			const auto DebugColor = DebugMode == EGBufferDebugMode::ModelData
-				? (GBuffer ? GBuffer->ModelData : FRDGTextureHandle{}) : Inputs.SceneColor.Color.Texture;
-			const auto Complete = Inputs.GBufferDebug.AddPass(Graph, Commands, "Scene.GBuffer.Debug",
+				? (GBuffer ? GBuffer->ModelData : FRDGTextureRef{}) : Inputs.SceneColor.Color.Texture;
+			Debug = Inputs.GBufferDebug.AddPass(Graph, Commands, "Scene.GBuffer.Debug",
 				{.View = View, .Mode = DebugMode, .Extent = Inputs.Extent, .GBuffer = GBuffer,
-				 .DebugColor = DebugColor, .Depth = Inputs.SceneColor.Depth, .Output = Debug,
+				 .DebugColor = DebugColor, .Depth = Inputs.SceneColor.Depth, .bFailUniform = Inputs.bFailDebugUniform,
 				 .SceneReady = Inputs.OutputReady});
-			Parameters->Resources.GBufferDebug = FRDGTextureParameter{Debug, ColorRange};
-			Parameters->GBufferDebugCompletion = TRDGValueRead<FGBufferPassResult>{Complete};
+			if (Debug) InputColor = Debug;
 		}
-		if (Inputs.Deferred.Isolated)
-			Parameters->Resources.IsolatedDeferred = {
-				Inputs.Deferred.Isolated,
-				{ERHITextureAspect::Color, 0, 1, 0, 1}};
+		else if (Inputs.IsolatedDisplayColor)
+			InputColor = Inputs.IsolatedDisplayColor;
+		if (InputColor != SceneColor) Parameters->Resources.InputColor = Graph.CreateSRV(InputColor, ColorRange);
 		Graph.AddPass(PostProcessPassName, ERDGPassType::Graphics, Parameters,
-			[Recorder = std::move(Recorder), &View, bPresentOutput](
+			[Recorder = std::move(Recorder), &View, bPresentOutput, bDebugRequested = bBaseDebugRequested || bLateDebugRequested, bDebugAvailable = Debug != nullptr](
 				FRHICommandListImmediate& Commands,
 				const FPostProcessPassParameters& PassParameters,
 				const FRDGParameterResolver& Resolver) mutable {
 				if (!Resolver.ReadValue(PassParameters.OutputReady).IsSuccess()) return;
+				if (bDebugAvailable) ++Recorder.Telemetry.View.GBuffer.GBufferDebugViews;
+				else if (bDebugRequested) ++Recorder.Telemetry.View.GBuffer.GBufferDebugFailures;
 				Recorder.RenderPostProcess_RenderThread(
 					Commands, View, bPresentOutput, PassParameters, Resolver);
 			});
@@ -140,43 +136,13 @@ namespace Durin
 		const FPostProcessPassParameters& Pass, const FRDGParameterResolver& Resolver) -> void
 	{
 		const auto& Resources = Pass.Resources;
-		auto* SceneColor = Resolver.GetTexture(Resources.SceneColor);
-		if (Resources.BasePassDebug.Texture)
-		{
-			const auto* Debug = Resolver.ReadValue(Pass.BasePassDebugCompletion);
-			if (Debug && Debug->IsComplete() && Resources.BasePassDebug.Texture)
-			{
-				SceneColor = Resolver.GetTexture(Resources.BasePassDebug);
-				++Telemetry.View.GBuffer.GBufferDebugViews;
-			}
-			else
-				++Telemetry.View.GBuffer.GBufferDebugFailures;
-		}
-
-		auto* PostProcessInput = Pass.MaterialColor.Texture ? Resolver.GetTexture(Pass.MaterialColor) : SceneColor;
-
-		if (Resources.GBufferDebug.Texture)
-		{
-			const auto* Debug = Resolver.ReadValue(Pass.GBufferDebugCompletion);
-			if (Debug && Debug->IsComplete())
-			{
-				PostProcessInput = Resolver.GetTexture(Resources.GBufferDebug);
-				++Telemetry.View.GBuffer.GBufferDebugViews;
-			}
-			else
-				++Telemetry.View.GBuffer.GBufferDebugFailures;
-		}
-		else if (const auto* Deferred = Resolver.ReadValue(Pass.DeferredLighting);
-			Deferred && Deferred->bOutputValid && Resources.IsolatedDeferred.Texture)
-		{
-			PostProcessInput = Resolver.GetTexture(Resources.IsolatedDeferred);
-		}
-
+		const auto* SceneColor = &Resources.SceneColor;
+		const auto* PostProcessInput = Resources.InputColor ? &Resources.InputColor : SceneColor;
 		const FHDRSceneColorCaptureSink HDRCaptureSink =
 			GetHDRSceneColorCaptureSink();
 		if (HDRCaptureSink != nullptr)
 		{
-			HDRCaptureSink(CommandList, SceneColor, PostProcessInput);
+			HDRCaptureSink(CommandList, Resolver.GetTexture(*SceneColor), Resolver.GetTexture(*PostProcessInput));
 		}
 
 		const FPostProcessTimingQuerySink PostProcessTimingSink =
@@ -184,9 +150,9 @@ namespace Durin
 		TScopedRendererGPUTimingQuery PostProcessTiming(
 			CommandList, PostProcessTimingSink
 		);
-		PostProcessRenderer.Draw_RenderThread(CommandList, PostProcessInput, Resolver.GetColorAttachment(Resources.Output).Texture, Draw,
+		PostProcessRenderer.Draw_RenderThread(CommandList, *PostProcessInput, Resolver.GetColorAttachment(Resources.Output).Texture, Draw,
 			FClearValueBinding(View.ClearColor.r, View.ClearColor.g, View.ClearColor.b, View.ClearColor.a),
-			bPresentOutput, View, Resolver.GetTexture(Resources.Bloom));
+			bPresentOutput, View, Resources.Bloom);
 		PostProcessTiming.Commit();
 	}
 } // namespace Durin

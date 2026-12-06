@@ -37,8 +37,10 @@ namespace Durin
 	{
 	public:
 		auto GetRHIPipeline() const -> FGraphicsPipelineStateRHIRef;
+		auto GetShaders() const -> const auto& { return Shaders; }
 	private:
 		using FPipelineState::FPipelineState;
+		std::array<FShaderRHIRef, 2> Shaders;
 		friend class FRHIPipelineStateCache;
 	};
 	class RHI_API FComputePipelineState final : public FPipelineState

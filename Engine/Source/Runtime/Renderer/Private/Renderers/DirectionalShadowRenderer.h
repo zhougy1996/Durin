@@ -11,6 +11,7 @@ namespace Durin
 	class FRHICommandListImmediate;
 	class FRHICommandList;
 	struct FPreparedStaticMeshView;
+	struct FInstanceCullingDrawParams;
 	struct FResolvedStaticMeshView;
 	struct FStaticMeshRenderObservations;
 	struct FDirectionalShadowCascadeRecording
@@ -45,7 +46,7 @@ namespace Durin
 			-> std::optional<FDirectionalShadowCascadeRecording>;
 		RENDERER_API static auto RecordCascade(FRHICommandList& Commands,
 			const FDirectionalShadowCascadeRecording& Recording,
-			const FPreparedStaticMeshView& PreparedMeshes, const FResolvedStaticMeshView& ResolvedMeshes)
+			const FPreparedStaticMeshView& PreparedMeshes, const FResolvedStaticMeshView& ResolvedMeshes, const FInstanceCullingDrawParams& PassParameters)
 			-> FStaticMeshRenderObservations;
 		static auto Complete_RenderThread(FRHICommandListImmediate& Commands,
 			FRHITexture* Target, std::span<const FStaticMeshRenderObservations> Counts,
@@ -56,12 +57,12 @@ namespace Durin
 			FStaticMeshRenderer& StaticMeshes, const FPreparedDirectionalShadow& Shadow,
 			FResolvedDirectionalShadow& ResolvedShadow, FViewRenderTelemetry& Telemetry,
 			FStaticMeshSectionResourceContext& ResourceContext, bool bPrepareOnly) -> bool;
-		auto Render_RenderThread(
+		static auto Render_RenderThread(
 			FRHICommandListImmediate& CommandList,
-			FRHITexture* Target,
+			std::span<const FDirectionalShadowCascadeRecording> Recordings,
 			const FPreparedDirectionalShadow& Shadow,
 			FResolvedDirectionalShadow& ResolvedShadow,
-			FViewRenderTelemetry& Telemetry) -> bool;
+			FViewRenderTelemetry& Telemetry, std::span<const FInstanceCullingDrawParams> PassParameters) -> void;
 		auto GetTexture_RenderThread() const -> FRHITexture*;
 		auto GetSampledView_RenderThread() const -> FRHITextureView*;
 		auto GetSampler_RenderThread() const -> FRHISampler*;

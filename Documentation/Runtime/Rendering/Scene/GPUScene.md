@@ -2,7 +2,7 @@
 
 Summary: Define scene-owned Primitive and Instance records, incremental uploads, selected-instance shader access and allocation retirement.
 Modules: RenderCore, Engine, Renderer
-Last reviewed: 2026-11-24
+Last reviewed: 2026-12-06
 
 ## Scope and Ownership
 
@@ -300,11 +300,31 @@ the same retained command. A rejected command does not suppress later commands.
 Sorted translucency preserves its prepared order. Draw is serial within the supplied
 command list; independent worker shadow recording owns separate lists.
 
-RDG consumers declare nested `FInstanceCullingDrawParams` with instance-ID and
-indirect-argument byte ranges. `GetMeshDrawCommandOverrideArgs` combines declared
-and relative offsets once through Durin's explicit resolver, producing borrowed
-native overrides. `FMeshDrawCommandSceneArgs` lowers per-draw selection without
-mutating commands/bindings; `PrimitiveIdOffset` is measured in uint32 ID elements.
+The raster pass references a graph-owned immutable GPUScene uniform buffer.
+RDG enumerates the primitive, instance and payload SRVs and creates a
+resource-only RHI uniform buffer before the pass records commands. Each table
+entry retains a buffer view with its declared byte offset and size. Shader
+reflection maps the table indices to descriptor slots independently for each
+stage. Mesh draws bind the selected Scene as one resource group. Parallel
+recorders share the pass's immutable table. Each shadow cascade uses its own
+pass declarations. Hit proxies and environment captures prepare native
+descriptor ranges. Each recording batch binds the declared direct, CPU-compacted or GPU-generated
+ID uniform buffer to its command list's `InstanceCulling` static slot on first
+use and whenever the ID view changes. Binding a UB resets its offset to zero.
+Each draw checks its ID range and sets the byte offset relative to that SRV.
+Each RHI shader owns an immutable static-slot mapping derived from its compiled
+reflection. The shader and the RDG ID uniform buffer share the declaration in
+`Material/InstanceCullingStaticSlot.inl`. Compiled shaders and shader caches
+carry the expected layout ID independently of descriptor set and binding.
+Before recording a direct or indirect draw, RHI checks the bound UB's complete
+layout against the stage's expected ID and reports both IDs on a mismatch.
+It applies the current list's slot to the stages used by the bound graphics PSO. It binds the aligned
+storage descriptor and writes the residual byte offset to the draw uniform.
+Native draws use the geometry's first instance. For indirect draws, the argument record's first instance
+locates the compute output group and contributes once to the draw's byte
+offset. Each parallel recorder owns its slot and borrows the parent pass
+resolver until the command lists join. The indexed argument byte range
+remains an explicit `IndirectArgumentRead` and must contain the complete record.
 
 `FMeshDrawCommandPassResult` carries functional completion, source outcomes and
 native/indirect submission counts. Optional detail belongs to

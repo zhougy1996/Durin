@@ -32,33 +32,33 @@ namespace Durin
 		}
 
 		static auto UseTexture(FRDGBuilder& Builder, FRDGPassHandle Pass,
-			FRDGTextureHandle Texture,
+			FRDGTextureRef Texture,
 			const FRHITextureSubresourceRange& Range, ERDGUse Use,
 			ERHIAccess Access, bool bDiscard = false) -> void
 		{ Builder.UseTexture(Pass, Texture, Range, Use, Access, bDiscard); }
 
 		static auto UseBuffer(FRDGBuilder& Builder, FRDGPassHandle Pass,
-			FRDGBufferHandle Buffer, uint64 Offset, uint64 Size,
+			FRDGBufferRef Buffer, uint64 Offset, uint64 Size,
 			ERDGUse Use, ERHIAccess Access,
 			bool bDiscard = false) -> void
 		{ Builder.UseBuffer(Pass, Buffer, Offset, Size, Use, Access, bDiscard); }
 
 		static auto UseColorAttachment(FRDGBuilder& Builder, FRDGPassHandle Pass,
-			FRDGTextureHandle Texture,
+			FRDGTextureRef Texture,
 			const FRHITextureSubresourceRange& Range,
 			ERHIRenderTargetLoadAction LoadAction,
 			ERHIRenderTargetStoreAction StoreAction) -> void
 		{ Builder.UseColorAttachment(Pass, Texture, Range, LoadAction, StoreAction); }
 
 		static auto UseDepthStencilAttachment(FRDGBuilder& Builder, FRDGPassHandle Pass,
-			FRDGTextureHandle Texture,
+			FRDGTextureRef Texture,
 			const FRHITextureSubresourceRange& Range,
 			ERHIRenderTargetLoadAction LoadAction,
 			ERHIRenderTargetStoreAction StoreAction) -> void
 		{ Builder.UseDepthStencilAttachment(Pass, Texture, Range, LoadAction, StoreAction); }
 
 		static auto UseManagedColorAttachment(FRDGBuilder& Builder, FRDGPassHandle Pass,
-			FRDGTextureHandle Texture,
+			FRDGTextureRef Texture,
 			const FRHITextureSubresourceRange& Range,
 			ERHIRenderTargetLoadAction LoadAction,
 			ERHIRenderTargetStoreAction StoreAction,
@@ -66,7 +66,7 @@ namespace Durin
 		{ Builder.UseManagedColorAttachment(Pass, Texture, Range, LoadAction, StoreAction, ResultAccess); }
 
 		static auto UseManagedDepthStencilAttachment(FRDGBuilder& Builder, FRDGPassHandle Pass,
-			FRDGTextureHandle Texture,
+			FRDGTextureRef Texture,
 			const FRHITextureSubresourceRange& Range,
 			ERHIRenderTargetLoadAction LoadAction,
 			ERHIRenderTargetStoreAction StoreAction,
@@ -74,7 +74,7 @@ namespace Durin
 		{ Builder.UseManagedDepthStencilAttachment(Pass, Texture, Range, LoadAction, StoreAction, ResultAccess); }
 
 		static auto UseManagedTexture(FRDGBuilder& Builder, FRDGPassHandle Pass,
-			FRDGTextureHandle Texture,
+			FRDGTextureRef Texture,
 			const FRHITextureSubresourceRange& Range, ERDGUse Use,
 			ERHIAccess EntryAccess, ERHIAccess ResultAccess,
 			bool bDiscard = false) -> void

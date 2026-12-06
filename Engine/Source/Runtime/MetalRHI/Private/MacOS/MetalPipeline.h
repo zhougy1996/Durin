@@ -83,7 +83,7 @@ namespace Durin
 			std::shared_ptr<const FPipelineLayoutDesc> InLayout,
 			NS::SharedPtr<MTL::DepthStencilState> InDepthStencil,
 			std::shared_ptr<const FMetalBindingPlan> InBindings)
-			: Vertex(InVertex), Fragment(InFragment), Declaration(InDeclaration),
+			: FRHIGraphicsPipelineState(InVertex, InFragment), Vertex(InVertex), Fragment(InFragment), Declaration(InDeclaration),
 				Pipeline(std::move(InPipeline)), RenderTargets(std::move(InRenderTargets)),
 				Rasterizer(InRasterizer), PrimitiveType(InPrimitiveType),
 				Layout(std::move(InLayout)),

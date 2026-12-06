@@ -47,18 +47,6 @@ namespace Durin
 		bPendingClear = true;
 	}
 
-	auto FVolumetricCloudViewHistory::TakeReusable(uint32 Width, uint32 Height)
-		-> FTextureRHIRef
-	{
-		if (SpareTexture != nullptr && SpareTexture->GetSizeX() == Width
-			&& SpareTexture->GetSizeY() == Height)
-		{
-			return std::exchange(SpareTexture, nullptr);
-		}
-		SpareTexture = nullptr;
-		return nullptr;
-	}
-
 	auto FVolumetricCloudViewHistory::Commit() -> void
 	{
 		check(IsInRenderingThread());

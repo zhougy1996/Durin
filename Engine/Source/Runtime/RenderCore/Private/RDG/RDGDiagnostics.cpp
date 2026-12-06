@@ -9,6 +9,8 @@ namespace Durin::RDGPrivate
 		{
 		case ERDGParameterMemberKind::Texture: return "texture";
 		case ERDGParameterMemberKind::Buffer: return "buffer";
+		case ERDGParameterMemberKind::BufferSRV: return "buffer-srv";
+		case ERDGParameterMemberKind::BufferUAV: return "buffer-uav";
 		case ERDGParameterMemberKind::TextureAccess: return "texture-access";
 		case ERDGParameterMemberKind::TextureSRV: return "texture-srv";
 		case ERDGParameterMemberKind::TextureUAV: return "texture-uav";
@@ -97,12 +99,18 @@ namespace Durin
 			Result->Resources.push_back({Index, Resource.Name, Resource.Kind, Resource.bExternal, "unused"});
 			auto& Capture = Result->Resources.back();
 			Capture.ValueType = Resource.ValueTypeName;
-			Capture.TextureFormat = Resource.TextureDesc.Format;
-			Capture.TextureExtent = Resource.TextureDesc.Extent;
-			Capture.TextureArraySize = Resource.TextureDesc.ArraySize;
-			Capture.TextureMips = Resource.TextureDesc.NumMips;
-			Capture.BufferSize = Resource.BufferDesc.Size;
-			Capture.BufferStride = Resource.BufferDesc.Stride;
+			if (Resource.GraphTexture)
+			{
+				Capture.TextureFormat = Resource.GraphTexture->Desc.Format;
+				Capture.TextureExtent = Resource.GraphTexture->Desc.Extent;
+				Capture.TextureArraySize = Resource.GraphTexture->Desc.ArraySize;
+				Capture.TextureMips = Resource.GraphTexture->Desc.NumMips;
+			}
+			if (Resource.GraphBuffer)
+			{
+				Capture.BufferSize = Resource.GraphBuffer->Desc.Size;
+				Capture.BufferStride = Resource.GraphBuffer->Desc.Stride;
+			}
 			Capture.Preparation = Lifetime.bCulled ? "culled"
 				: Resource.bExternal ? "external"
 				: Resource.Kind == ERDGResourceKind::Token ? "logical" : "requested";

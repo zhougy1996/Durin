@@ -30,6 +30,7 @@ namespace Durin
 		bool bGraphResource = false;
 		std::string OwnerName;
 		EShaderParameterBindingScope Scope = EShaderParameterBindingScope::Draw;
+		auto operator==(const FShaderParameterBinding&) const -> bool = default;
 	};
 
 	// Describes the layout and binding semantics of one C++ shader-parameter member.
@@ -83,6 +84,21 @@ namespace Durin
 		uint32 Size = 0;
 		// Index of a resource member in Resource (a logical Uniform Buffer), or direct binding.
 		uint32 ResourceIndex = INDEX_NONE_U32;
+	};
+
+	// Reflection maps resource-table indices to the descriptor slots used by one shader stage.
+	struct FRHIShaderUniformBufferBinding
+	{
+		struct FSlot
+		{
+			uint32 ResourceIndex, SetIndex, BindingIndex;
+			ERHIBindingType Type;
+			auto operator==(const FSlot&) const -> bool = default;
+		};
+		std::vector<FSlot> Slots;
+		auto operator==(const FRHIShaderUniformBufferBinding&) const -> bool = default;
+		RHI_API auto Prepare(FRHIShader* Shader, FRHIUniformBuffer* Uniform) const
+			-> std::shared_ptr<const class FRHIShaderParameterBatch>;
 	};
 
 	// Counted resources and views retained by an immutable batch. Logical resources

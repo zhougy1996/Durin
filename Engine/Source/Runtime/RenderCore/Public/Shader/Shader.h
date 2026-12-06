@@ -328,9 +328,9 @@ namespace Durin
 		std::string_view ShaderName,
 		EShaderFrequency ShaderFrequency,
 		const FShaderParameterBindings& ParameterBindings,
-		const FRDGShaderParameterScope& GraphParameters,
+		const FRDGParametersMetadata* GraphMetadata,
 		const FShaderParametersMetadata* OrdinaryParametersMetadata,
-		const void* OrdinaryParameterData
+		const void* ParameterData
 	) -> void;
 
 	#define PRIVATE_SHADER_PARAMETER(MemberType, MemberName, BindingTypeValue, OptionalValue) \
@@ -370,6 +370,50 @@ namespace Durin
 		static constexpr int ShaderParameterCounterBegin = __COUNTER__; \
 	public: \
 		struct FParameters {
+
+	// A draw may select among pass-declared inputs after a producer publishes its result.
+	struct FPassShaderTexture
+	{
+		const FRDGTextureParameter* Field = nullptr;
+		FRHITexture* External = nullptr;
+
+		FPassShaderTexture() = default;
+		FPassShaderTexture(FRHITexture* Texture) : External(Texture) {}
+		FPassShaderTexture(const FTextureRHIRef& Texture) : External(Texture.GetReference()) {}
+		static auto FromPass(const FRDGTextureParameter& Input) -> FPassShaderTexture
+		{
+			FPassShaderTexture Result;
+			if (Input.Texture) Result.Field = &Input;
+			return Result;
+		}
+		explicit operator bool() const { return Field || External; }
+		auto GetExtent() const -> FIntPoint
+		{
+			if (!Field) return External ? FIntPoint(External->GetSizeX(), External->GetSizeY()) : FIntPoint(0, 0);
+			const auto Extent = Field->Texture->Desc.Extent;
+			const auto Shift = std::min(Field->Range.FirstMip, 31u);
+			return FIntPoint(std::max(1u, static_cast<uint32>(Extent.x) >> Shift), std::max(1u, static_cast<uint32>(Extent.y) >> Shift));
+		}
+	};
+
+	#define BEGIN_PASS_SHADER_PARAMETERS(ShaderClass) \
+		BEGIN_SHADER_PARAMETERS(ShaderClass) \
+		using FSelectedPassBindings = void;
+
+	#define PRIVATE_PASS_SHADER_RESOURCE(MemberName, FieldType, BindingType) \
+		FieldType MemberName{}; \
+		static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
+		{ \
+			return {.Name = #MemberName, .Offset = offsetof(FParameters, MemberName), .Size = sizeof(FieldType), \
+				.Type = BindingType, .bGraphResource = true}; \
+		}
+
+	#define PASS_SHADER_TEXTURE(Member) PRIVATE_PASS_SHADER_RESOURCE(Member, FPassShaderTexture, ERHIBindingType::Texture)
+	#define PASS_SHADER_STORAGE_IMAGE(Member) PRIVATE_PASS_SHADER_RESOURCE(Member, FPassShaderTexture, ERHIBindingType::StorageImage)
+	#define PASS_SHADER_BUFFER_SRV(Member) PRIVATE_PASS_SHADER_RESOURCE(Member, const FRDGBufferAccess*, ERHIBindingType::StorageBuffer)
+
+	RENDERCORE_API auto SetPassShaderParametersImpl(FRHICommandListBase& Commands, FRHIShader* Shader, std::string_view ShaderName,
+		EShaderFrequency Frequency, std::span<const FShaderParameterBinding> Bindings, std::span<const std::byte> Data) -> void;
 
 	#define SHADER_PARAMETER_TEXTURE(MemberName) \
 		PRIVATE_SHADER_PARAMETER(FRHITexture*, MemberName, ERHIBindingType::Texture, false)
@@ -741,10 +785,9 @@ namespace Durin
 	}
 
 	template<typename ShaderType>
+		requires (!CRDGParameters<typename ShaderType::FParameters>)
 	auto SetShaderParameters(FRHICommandListBase& RHICmdList, const TShaderRef<ShaderType>& Shader, const typename ShaderType::FParameters& Parameters) -> void
 	{
-		static_assert(!CRDGParameters<typename ShaderType::FParameters>,
-			"RDG shader parameters require a pass parameter resolver");
 		const ShaderType* ShaderContent = Shader.GetShader();
 		check(ShaderContent);
 		static_assert(std::is_standard_layout_v<typename ShaderType::FParameters>, "Shader parameter structs must use standard layout");
@@ -756,58 +799,22 @@ namespace Durin
 			"Shader '{}' parameter struct size mismatch",
 			ShaderContent->GetType() ? ShaderContent->GetType()->GetName() : "<unknown>"
 		);
-		SetShaderParametersImpl(RHICmdList, Shader.GetRHIShader(), *ParametersMetadata, ShaderContent->GetParameterBindings(), &Parameters);
-	}
-
-	// Binds every composed graph field from the exact immutable pass object.
-	// Ordinary sampler/uniform fields may be supplied by the existing typed
-	// shader struct; graph-backed entries in that struct are never read.
-	template<typename ShaderType>
-	auto SetShaderParameters(FRHICommandListBase& RHICmdList,
-		const TShaderRef<ShaderType>& Shader,
-		const FRDGShaderParameterScope& GraphParameters,
-		const typename ShaderType::FParameters& OrdinaryParameters) -> void
-	{
-		const ShaderType* ShaderContent = Shader.GetShader();
-		check(ShaderContent);
-		const FShaderType* ShaderTypeContent = ShaderContent->GetType();
-		checkf(ShaderTypeContent, "Composed shader submission requires a shader type");
-		const FShaderParametersMetadata* ParametersMetadata =
-			ShaderTypeContent->GetParametersMetadata();
-		checkf(ParametersMetadata,
-			"Shader '{}' must provide parameter metadata",
-			ShaderTypeContent->GetName());
-		if constexpr (CRDGParameters<typename ShaderType::FParameters>)
-			checkf(GraphParameters.GetData() == &OrdinaryParameters,
-				"Shader '{}' requires the exact submitted RDG parameter object", ShaderTypeContent->GetName());
-		SetRDGShaderParametersImpl(RHICmdList, Shader.GetRHIShader(),
-			ShaderTypeContent->GetName(), ShaderTypeContent->GetFrequency(),
-			ShaderContent->GetBindings(), GraphParameters,
-			ParametersMetadata, &OrdinaryParameters);
+		if constexpr (requires { typename ShaderType::FParameters::FSelectedPassBindings; })
+			SetPassShaderParametersImpl(RHICmdList, Shader.GetRHIShader(), ShaderContent->GetType()->GetName(), ShaderContent->GetType()->GetFrequency(),
+				ShaderContent->GetParameterBindings(), std::as_bytes(std::span(&Parameters, 1)));
+		else SetShaderParametersImpl(RHICmdList, Shader.GetRHIShader(), *ParametersMetadata, ShaderContent->GetParameterBindings(), &Parameters);
 	}
 
 	template<typename ShaderType>
 		requires CRDGParameters<typename ShaderType::FParameters>
-	auto SetShaderParameters(FRHICommandListBase& RHICmdList,
-		const TShaderRef<ShaderType>& Shader,
-		const typename ShaderType::FParameters& Parameters,
-		const FRDGParameterResolver& Resolver) -> void
+	auto SetShaderParameters(FRHICommandListBase& Commands, const TShaderRef<ShaderType>& Shader,
+		const typename ShaderType::FParameters& Parameters) -> void
 	{
-		SetShaderParameters(RHICmdList, Shader, Resolver.GetShaderParameters(Parameters), Parameters);
-	}
-
-	template<typename ShaderType>
-	auto SetShaderParameters(FRHICommandListBase& RHICmdList,
-		const TShaderRef<ShaderType>& Shader,
-		const FRDGShaderParameterScope& GraphParameters) -> void
-	{
-		const ShaderType* ShaderContent = Shader.GetShader();
-		check(ShaderContent);
-		const FShaderType* ShaderTypeContent = ShaderContent->GetType();
-		checkf(ShaderTypeContent, "Composed shader submission requires a shader type");
-		SetRDGShaderParametersImpl(RHICmdList, Shader.GetRHIShader(),
-			ShaderTypeContent->GetName(), ShaderTypeContent->GetFrequency(),
-			ShaderContent->GetBindings(), GraphParameters, nullptr, nullptr);
+		const auto* Content = Shader.GetShader();
+		require(Content && Content->GetType());
+		const auto& Type = *Content->GetType();
+		SetRDGShaderParametersImpl(Commands, Shader.GetRHIShader(), Type.GetName(), Type.GetFrequency(),
+			Content->GetBindings(), ShaderType::FParameters::GetRDGParametersMetadata(), Type.GetParametersMetadata(), &Parameters);
 	}
 	RENDERCORE_API auto BuildShaderMapCompileOptions(std::span<const FShaderType* const> ShaderTypes,
 		const FShaderCompileOptions* Input, FShaderCompileOptions& Output, bool AllowMixedSources = false) -> FShaderOperationResult;

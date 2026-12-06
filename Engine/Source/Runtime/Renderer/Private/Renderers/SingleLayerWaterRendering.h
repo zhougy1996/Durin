@@ -27,6 +27,6 @@ namespace Durin
 	auto AddSingleLayerWaterPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FSceneView& View,
 		const FSceneColorGraphOutput& Base,
 		const FResolvedSceneResources& Resolved, const FFullscreenGeometryResources& Geometry,
-		const FSceneEnvironmentInputs& Environment, FRDGTextureHandle DirectionalShadow,
+		const FSceneEnvironmentInputs& Environment, FRDGTextureRef DirectionalShadow,
 		FSceneTextureExtent Extent, const FRendererQualificationPolicy& Qualification) -> FSceneColorGraphOutput;
 }

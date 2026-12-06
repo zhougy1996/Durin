@@ -45,56 +45,58 @@ namespace Durin
 		RENDERCORE_API auto SetNameScope(std::string_view Scope) -> void;
 		RENDERCORE_API auto RegisterExternalTexture(const FTextureRHIRef& Texture,
 			std::string_view Name, ERHIAccess InitialAccess,
-			ERHIAccess FinalAccess) -> FRDGTextureHandle;
+			ERHIAccess FinalAccess) -> FRDGTextureRef;
 		RENDERCORE_API auto CreateTexture(const FRDGTextureDesc& Desc,
 			std::string_view Name,
 			ERHIAccess FinalAccess = ERHIAccess::None)
-			-> FRDGTextureHandle;
+			-> FRDGTextureRef;
 		// Owned description snapshot; foreign or non-texture handles have no description.
-		RENDERCORE_API auto GetTextureDesc(FRDGTextureHandle Texture) const -> std::optional<FRHITextureDesc>;
-		RENDERCORE_API auto CreateSRV(FRDGTextureHandle Texture,
-			const FRHITextureSubresourceRange& Range) -> FRDGTextureSRVHandle;
-		RENDERCORE_API auto CreateUAV(FRDGTextureHandle Texture,
-			const FRHITextureSubresourceRange& Range) -> FRDGTextureUAVHandle;
+		RENDERCORE_API auto GetTextureDesc(FRDGTextureRef Texture) const -> std::optional<FRHITextureDesc>;
+		RENDERCORE_API auto CreateSRV(FRDGTextureRef Texture,
+			const FRHITextureSubresourceRange& Range) -> FRDGTextureSRVRef;
+		RENDERCORE_API auto CreateUAV(FRDGTextureRef Texture,
+			const FRHITextureSubresourceRange& Range) -> FRDGTextureUAVRef;
 		RENDERCORE_API auto RegisterExternalBuffer(const FBufferRHIRef& Buffer,
 			std::string_view Name, ERHIAccess InitialAccess,
-			ERHIAccess FinalAccess) -> FRDGBufferHandle;
+			ERHIAccess FinalAccess) -> FRDGBufferRef;
 		// Borrow the existing graph identity without registering or changing its
 		// access contract. Unknown/null buffers return an invalid handle.
-		RENDERCORE_API auto FindExternalBuffer(FRHIBuffer* Buffer) const -> FRDGBufferHandle;
+		RENDERCORE_API auto CreateSRV(FRDGBufferRef Buffer, uint32 Offset, uint32 Size) -> FRDGBufferSRVRef;
+		RENDERCORE_API auto CreateUAV(FRDGBufferRef Buffer, uint32 Offset, uint32 Size) -> FRDGBufferUAVRef;
+		RENDERCORE_API auto FindExternalBuffer(FRHIBuffer* Buffer) const -> FRDGBufferRef;
 		RENDERCORE_API auto CreateBuffer(const FRDGBufferDesc& Desc,
 			std::string_view Name,
 			ERHIAccess FinalAccess = ERHIAccess::None)
-			-> FRDGBufferHandle;
+			-> FRDGBufferRef;
 		// Declares an exact TransferWrite range and owns the bytes until recording.
-		RENDERCORE_API auto QueueBufferUpload(FRDGBufferHandle Buffer,
+		RENDERCORE_API auto QueueBufferUpload(FRDGBufferRef Buffer,
 			uint32 Offset, FByteView Data) -> FRDGPassHandle;
-		RENDERCORE_API auto QueueBufferUploadOwned(FRDGBufferHandle Buffer,
+		RENDERCORE_API auto QueueBufferUploadOwned(FRDGBufferRef Buffer,
 			uint32 Offset, FByteBuffer Data) -> FRDGPassHandle;
 		// Snapshots source bytes and declares one mip/slice upload. Partial writes
 		// preserve existing contents; complete overwrites may discard them.
-		RENDERCORE_API auto QueueTextureUpload(FRDGTextureHandle Texture,
+		RENDERCORE_API auto QueueTextureUpload(FRDGTextureRef Texture,
 			uint32 MipIndex, uint32 ArraySlice, const FUpdateTextureRegion2D& Region,
 			uint32 SourcePitch, FByteView Data) -> FRDGPassHandle;
-		RENDERCORE_API auto QueueTextureUpload(FRDGTextureHandle Texture,
+		RENDERCORE_API auto QueueTextureUpload(FRDGTextureRef Texture,
 			uint32 MipIndex, const FUpdateTextureRegion3D& Region,
 			uint32 SourceRowPitch, uint32 SourceDepthPitch, FByteView Data) -> FRDGPassHandle;
 		RENDERCORE_API auto CreateStructuredBuffer(std::string_view Name,
 			uint32 Stride, FByteView Data,
 			EBufferUsageFlags AdditionalUsage = EBufferUsageFlags::None)
-			-> FRDGBufferHandle;
+			-> FRDGBufferRef;
 		RENDERCORE_API auto CreateStructuredBufferOwned(std::string_view Name,
 			uint32 Stride, FByteBuffer Data,
 			EBufferUsageFlags AdditionalUsage = EBufferUsageFlags::None)
-			-> FRDGBufferHandle;
+			-> FRDGBufferRef;
 		RENDERCORE_API auto CreateToken(std::string_view Name) -> FRDGTokenHandle;
 		// Exports the complete resource through a terminal consumer. Every subresource
 		// must have valid stored contents; Destination is published only after success.
-		RENDERCORE_API auto QueueTextureExtraction(FRDGTextureHandle Texture,
+		RENDERCORE_API auto QueueTextureExtraction(FRDGTextureRef Texture,
 			FTextureRHIRef* Destination, ERHIAccess FinalAccess) -> void;
 		// Requires prior stored writes or imported contents covering every byte.
 		// Partial writes retain earlier producers; publication occurs only after success.
-		RENDERCORE_API auto QueueBufferExtraction(FRDGBufferHandle Buffer,
+		RENDERCORE_API auto QueueBufferExtraction(FRDGBufferRef Buffer,
 			FBufferRHIRef* Destination, ERHIAccess FinalAccess) -> void;
 		template<typename T, typename... Args>
 		requires std::constructible_from<T, Args...> && std::destructible<T>
@@ -105,6 +107,19 @@ namespace Durin
 		template<typename ParameterStruct>
 		requires CRDGParameters<ParameterStruct>
 		auto AllocParameters() -> TRDGParametersRef<ParameterStruct>;
+
+		template<CRDGParameters T>
+		auto CreateUniformBuffer(const T& Values) -> TRDGUniformBufferRef<T>
+		{
+			auto Storage = AllocParameters<T>();
+			Storage.Get() = Values;
+			TRDGUniformBufferRef<T> Ref;
+			Ref.Owner = GetGraphId();
+			Ref.Data = Storage.Data;
+			if (const auto* Type = T::GetRDGParametersMetadata(); Type->bResourceUniformBuffer)
+				RegisterUniformBuffer(Ref.Data, *Type);
+			return Ref;
+		}
 
 		template<typename ParameterStruct, typename ExecuteFunction>
 		requires CRDGParameters<ParameterStruct>
@@ -178,12 +193,13 @@ namespace Durin
 
 	private:
 		RENDERCORE_API auto SetRasterPass(FRDGPassHandle Pass, const FRDGRasterPassOptions& Options) -> void;
-		auto GetTextureUploadDesc(FRDGTextureHandle Texture) -> const FRHITextureDesc&;
-		auto RegisterTextureView(FRDGTextureHandle Texture, const FRHITextureSubresourceRange& Range,
-			ETextureCreateFlags RequiredUsage) -> uint32;
-		auto QueueTextureUploadData(FRDGTextureHandle Texture,
+		auto GetTextureUploadDesc(FRDGTextureRef Texture) -> const FRHITextureDesc&;
+		auto ValidateBufferView(FRDGBufferRef Buffer, uint32 Offset, uint32 Size, EBufferUsageFlags AllowedUsage) const -> void;
+		auto ValidateTextureView(FRDGTextureRef Texture, const FRHITextureSubresourceRange& Range,
+			ETextureCreateFlags RequiredUsage) -> void;
+		auto QueueTextureUploadData(FRDGTextureRef Texture,
 			std::shared_ptr<const FRHITextureUploadData> Data) -> FRDGPassHandle;
-		auto QueueBufferUploadData(FRDGBufferHandle Buffer, uint32 Offset,
+		auto QueueBufferUploadData(FRDGBufferRef Buffer, uint32 Offset,
 			std::shared_ptr<const FRHIBufferUploadData> Data) -> FRDGPassHandle;
 		// Raw declaration injection is restricted to native compiler fixtures.
 		RENDERCORE_API auto AddTestPass(std::string_view Name, ERDGPassType Type,
@@ -195,39 +211,39 @@ namespace Durin
 			FRDGPassExecute Execute = {}) -> FRDGPassHandle;
 
 		RENDERCORE_API auto UseTexture(FRDGPassHandle Pass,
-			FRDGTextureHandle Texture,
+			FRDGTextureRef Texture,
 			const FRHITextureSubresourceRange& Range, ERDGUse Use,
 			ERHIAccess Access, bool bDiscard = false) -> void;
 		RENDERCORE_API auto UseBuffer(FRDGPassHandle Pass,
-			FRDGBufferHandle Buffer, uint64 Offset, uint64 Size,
+			FRDGBufferRef Buffer, uint64 Offset, uint64 Size,
 			ERDGUse Use, ERHIAccess Access,
 			bool bDiscard = false) -> void;
 		RENDERCORE_API auto UseColorAttachment(FRDGPassHandle Pass,
-			FRDGTextureHandle Texture,
+			FRDGTextureRef Texture,
 			const FRHITextureSubresourceRange& Range,
 			ERHIRenderTargetLoadAction LoadAction,
 			ERHIRenderTargetStoreAction StoreAction) -> void;
 		RENDERCORE_API auto UseDepthStencilAttachment(FRDGPassHandle Pass,
-			FRDGTextureHandle Texture,
+			FRDGTextureRef Texture,
 			const FRHITextureSubresourceRange& Range,
 			ERHIRenderTargetLoadAction LoadAction,
 			ERHIRenderTargetStoreAction StoreAction) -> void;
 		// Declares an attachment whose render-pass body performs its own RHI
 		// entry/final layout transitions and publishes ResultAccess on exit.
 		RENDERCORE_API auto UseManagedColorAttachment(FRDGPassHandle Pass,
-			FRDGTextureHandle Texture,
+			FRDGTextureRef Texture,
 			const FRHITextureSubresourceRange& Range,
 			ERHIRenderTargetLoadAction LoadAction,
 			ERHIRenderTargetStoreAction StoreAction,
 			ERHIAccess ResultAccess) -> void;
 		RENDERCORE_API auto UseManagedDepthStencilAttachment(FRDGPassHandle Pass,
-			FRDGTextureHandle Texture,
+			FRDGTextureRef Texture,
 			const FRHITextureSubresourceRange& Range,
 			ERHIRenderTargetLoadAction LoadAction,
 			ERHIRenderTargetStoreAction StoreAction,
 			ERHIAccess ResultAccess) -> void;
 		RENDERCORE_API auto UseManagedTexture(FRDGPassHandle Pass,
-			FRDGTextureHandle Texture,
+			FRDGTextureRef Texture,
 			const FRHITextureSubresourceRange& Range, ERDGUse Use,
 			ERHIAccess EntryAccess, ERHIAccess ResultAccess,
 			bool bDiscard = false) -> void;
@@ -248,6 +264,7 @@ namespace Durin
 		auto Record(FRHICommandListImmediate& CommandList,
 			FRDGAllocator* Allocator) -> void;
 		struct FExecutionContext;
+		RENDERCORE_API auto RegisterUniformBuffer(const void* Data, const FRDGParametersMetadata& Type) -> void;
 		auto AcquireResource(FExecutionContext& Context, uint32 ResourceId) -> void;
 		auto BeginRasterPass(FRHICommandListImmediate& Commands, uint32 Index) -> void;
 		auto AcquireBacking(FExecutionContext& Context, const FRDGAllocationRequest& Request) -> void;
@@ -284,7 +301,7 @@ namespace Durin
 			FRDGParameterizedPassExecute ParameterizedExecute, FRDGRecordingPassExecute RecordingExecute = {})
 			-> FRDGPassHandle;
 		// Validates test authority once and appends a complete texture declaration.
-		auto DeclareTextureUse(FRDGPassHandle Pass, FRDGTextureHandle Texture,
+		auto DeclareTextureUse(FRDGPassHandle Pass, FRDGTextureRef Texture,
 			const FRHITextureSubresourceRange& Range, ERDGUse Use,
 			ERHIAccess Access, bool bDiscard, bool bStore = true,
 			bool bPassManagedTransition = false,
@@ -296,13 +313,13 @@ namespace Durin
 			size_t& OutAllocationIndex) -> void*;
 		RENDERCORE_API auto MarkParameterStorageConstructed(size_t AllocationIndex) -> void;
 		RENDERCORE_API auto AllocateValueStorage(std::string_view Name,
-			std::string_view StableTypeName, const void* TypeIdentity, size_t Size,
+			std::string_view StableTypeName, const std::type_info* TypeIdentity, size_t Size,
 			size_t Alignment, void (*Destroy)(void*), uint32& OutIndex) -> void*;
 		RENDERCORE_API auto MarkValueStorageConstructed(uint32 ResourceIndex) -> void;
 		RENDERCORE_API auto UseValueErased(FRDGPassHandle Pass, uint64 Owner,
-			uint32 Index, const void* TypeIdentity, ERDGUse Use) -> void;
+			uint32 Index, const std::type_info* TypeIdentity, ERDGUse Use) -> void;
 		RENDERCORE_API auto ResolveValueAfterExecute(uint64 Owner, uint32 Index,
-			const void* TypeIdentity) const -> const void*;
+			const std::type_info* TypeIdentity) const -> const void*;
 		struct FState;
 		std::unique_ptr<FState> State;
 	};

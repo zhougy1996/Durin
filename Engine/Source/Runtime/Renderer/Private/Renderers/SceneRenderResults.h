@@ -15,65 +15,6 @@ namespace Durin
 		Failed
 	};
 
-	struct FDirectionalShadowPassResult
-	{
-		EScenePassStatus Status = EScenePassStatus::NotRequested;
-
-		[[nodiscard]] auto IsComplete() const -> bool
-		{
-			return Status == EScenePassStatus::Complete;
-		}
-	};
-
-	struct FGBufferPassResult
-	{
-		EScenePassStatus Status = EScenePassStatus::NotRequested;
-		bool bRenderedGeometry = false;
-
-		[[nodiscard]] auto IsComplete() const -> bool
-		{
-			return Status == EScenePassStatus::Complete;
-		}
-	};
-
-	struct FGroundTruthAmbientOcclusionPassResult
-	{
-		EScenePassStatus Status = EScenePassStatus::NotRequested;
-		bool bRawDiagnosticUsesScratch = false;
-
-		[[nodiscard]] auto IsComplete() const -> bool
-		{
-			return Status == EScenePassStatus::Complete;
-		}
-	};
-
-	struct FContactShadowVisibilityPassResult
-	{
-		EScenePassStatus Status = EScenePassStatus::NotRequested;
-		bool bDebug = false;
-
-		[[nodiscard]] auto IsComplete() const -> bool
-		{
-			return Status == EScenePassStatus::Complete;
-		}
-	};
-
-	struct FVolumetricCloudShadowPassResult
-	{
-		EScenePassStatus Status = EScenePassStatus::NotRequested;
-
-		[[nodiscard]] auto IsComplete() const -> bool
-		{
-			return Status == EScenePassStatus::Complete;
-		}
-	};
-
-	struct FIsolatedDeferredPassResult
-	{
-		bool bOutputValid = false;
-	};
-
-
 	struct FVolumetricCloudSpatialPassResult
 	{
 		EScenePassStatus Status = EScenePassStatus::NotRequested;

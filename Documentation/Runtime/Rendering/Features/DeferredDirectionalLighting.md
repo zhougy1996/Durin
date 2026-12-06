@@ -75,9 +75,19 @@ valid lighting inputs.
 
 Missing environment resources bind the same black cube/black LUT fallback as
 forward. Missing or disabled shadow input uses a complete fallback binding and
-a disabled shadow record, so the shader does not sample stale data. A partial
-GBuffer never runs deferred lighting. A zero-candidate view may run against the
-freshly cleared current-view attachments and produces the clear color.
+a disabled shadow record, so the shader does not sample stale data.
+
+Deferred lighting reads material, normals, surface and scene depth as RDG textures.
+A missing required attachment prevents publication of the deferred view. An empty
+view uses the cleared attachments and produces the clear color. If a mesh draw is
+rejected during recording, lighting still shades the geometry written by other draws.
+
+Contact Shadow contributes an optional R8 visibility texture. Graph construction checks the route,
+GBuffer inputs, uniforms and route-specific drawing resources before declaring its producer.
+Contact Shadow schedules visibility for views with admitted GBuffer draw commands.
+The texture dependency orders the lighting read after the contact draw or dispatch.
+An unavailable route or empty GBuffer selects the declared white texture, sets the
+contact factor to one and disables contact debug output.
 
 ## Shared lighting semantics
 

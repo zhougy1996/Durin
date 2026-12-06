@@ -240,7 +240,7 @@ namespace Durin::RDGPrivate
 					const auto& Resource = Resources[Use.ResourceIndex];
 					auto [It, bInserted] = Coverage.try_emplace(Use.ResourceIndex);
 					if (bInserted && Resource.HasInitialContents())
-						It->second.Intervals.emplace(0, Resource.BufferDesc.Size);
+						It->second.Intervals.emplace(0, Resource.GraphBuffer->Desc.Size);
 					if (Use.Use != ERDGUse::Write && !Use.bDiscard
 						&& !It->second.Contains(Use.BufferOffset, Use.BufferOffset + Use.BufferSize))
 						{
@@ -295,7 +295,7 @@ namespace Durin::RDGPrivate
 						// partial write cannot prove that their contents are dead. An
 						// explicit full discard can, without dropping WAW ordering.
 						const bool bFullBufferDiscard = Use.Kind == ERDGResourceKind::Buffer
-							&& Use.bDiscard && Use.BufferOffset == 0 && Use.BufferSize == Resource.BufferDesc.Size;
+							&& Use.bDiscard && Use.BufferOffset == 0 && Use.BufferSize == Resource.GraphBuffer->Desc.Size;
 						const bool bPreservesContents =
 							(Use.Use == ERDGUse::ReadWrite && !Use.bDiscard)
 							|| (Use.Kind == ERDGResourceKind::Buffer && !bFullBufferDiscard);
@@ -491,12 +491,12 @@ namespace Durin::RDGPrivate
 				Require(Use.ResultAccess != ERHIAccess::None
 					&& !EnumHasAnyFlags(Use.ResultAccess, ERHIAccess::Discard | ERHIAccess::Tracked), "managed result access invalid");
 			if (Use.Kind == ERDGResourceKind::Buffer)
-				Require(Use.BufferSize > 0 && Use.BufferOffset <= Resource.BufferDesc.Size
-					&& Use.BufferSize <= Resource.BufferDesc.Size - Use.BufferOffset, "buffer range invalid");
+				Require(Use.BufferSize > 0 && Use.BufferOffset <= Resource.GraphBuffer->Desc.Size
+					&& Use.BufferSize <= Resource.GraphBuffer->Desc.Size - Use.BufferOffset, "buffer range invalid");
 			if (Use.Kind == ERDGResourceKind::Texture)
 			{
 				const auto& Range = Use.TextureRange;
-				const auto& Desc = Resource.TextureDesc;
+				const auto& Desc = Resource.GraphTexture->Desc;
 				Require(Range.Aspects != ERHITextureAspect::None && EnumHasAllFlags(GetTextureAspects(Desc.Format), Range.Aspects)
 					&& Range.NumMips > 0 && Range.FirstMip < Desc.NumMips && Range.NumMips <= Desc.NumMips - Range.FirstMip
 					&& Range.NumArrayLayers > 0 && Range.FirstArrayLayer < Desc.ArraySize
@@ -636,11 +636,11 @@ namespace Durin::RDGPrivate
 					});
 				if (!bNeedsExactIndirectRanges)
 				{
-					if (auto Error = Add({}, 0, Resource.BufferDesc.Size); !Error)
+					if (auto Error = Add({}, 0, Resource.GraphBuffer->Desc.Size); !Error)
 						return std::unexpected(Error.error());
 					continue;
 				}
-				std::vector<uint64> Boundaries{0, Resource.BufferDesc.Size};
+				std::vector<uint64> Boundaries{0, Resource.GraphBuffer->Desc.Size};
 				Boundaries.reserve(ResourceUses[ResourceIndex].size() * 2 + 2);
 				for (const FGraphUse* Use : ResourceUses[ResourceIndex])
 				{
@@ -661,9 +661,9 @@ namespace Durin::RDGPrivate
 				if (auto Error = Add({}); !Error) return std::unexpected(Error.error());
 				continue;
 			}
-			Layout.Mips = Resource.TextureDesc.NumMips;
-			Layout.Layers = Resource.TextureDesc.ArraySize;
-			Layout.Aspects = GetTextureAspects(Resource.TextureDesc.Format);
+			Layout.Mips = Resource.GraphTexture->Desc.NumMips;
+			Layout.Layers = Resource.GraphTexture->Desc.ArraySize;
+			Layout.Aspects = GetTextureAspects(Resource.GraphTexture->Desc.Format);
 			for (ERHITextureAspect Aspect : {ERHITextureAspect::Color,
 				ERHITextureAspect::Depth, ERHITextureAspect::Stencil})
 				if (EnumHasAnyFlags(Layout.Aspects, Aspect))
@@ -1080,8 +1080,8 @@ namespace Durin
 				Requests.push_back({
 					.ResourceId = Index,
 					.Kind = Resource.Kind,
-					.TextureDesc = Resource.TextureDesc,
-					.BufferDesc = Resource.BufferDesc,
+					.TextureDesc = Resource.GraphTexture ? Resource.GraphTexture->Desc : FRHITextureDesc{},
+					.BufferDesc = Resource.GraphBuffer ? Resource.GraphBuffer->Desc : FRHIBufferDesc{},
 					.FirstPass = Lifetime.FirstPass,
 					.LastPass = Lifetime.LastPass,
 					.ObservationTag = Resource.ObservationTag,
@@ -1149,8 +1149,8 @@ namespace Durin
 			{
 				auto& Request = Requests[Index];
 				const auto& Resource = Resources[Request.ResourceId];
-				if (Request.bExtracted || Resource.FinalAccess != ERHIAccess::None
-					|| (Resource.Kind == ERDGResourceKind::Buffer && EnumHasAnyFlags(Resource.BufferDesc.Usage,
+				if (Request.bExtracted || Resource.DeclaredFinalAccess != ERHIAccess::None
+					|| (Resource.Kind == ERDGResourceKind::Buffer && EnumHasAnyFlags(Resource.GraphBuffer->Desc.Usage,
 						EBufferUsageFlags::Dynamic | EBufferUsageFlags::KeepCPUAccessible))) continue;
 				const auto& FirstPass = ScheduledPasses[Request.FirstPass];
 				if (FirstPass.bRaster && !FirstPass.bRasterBegin) continue;
@@ -1269,18 +1269,9 @@ namespace Durin
 		{
 			const auto& Resource = State->Resources[Index];
 			if (!Resource.IsExported()) continue;
-			FGraphUse Use;
-			Use.ResourceIndex = Index;
-			Use.Kind = Resource.Kind;
-			Use.Access = Resource.FinalAccess;
-			if (Resource.Kind == ERDGResourceKind::Texture)
-				Use.TextureRange = {GetTextureAspects(Resource.TextureDesc.Format),
-					0, Resource.TextureDesc.NumMips, 0, Resource.TextureDesc.ArraySize};
-			else
-				Use.BufferSize = Resource.BufferDesc.Size;
 			// Each extraction contributes one use of a distinct resource.
 			Export.TrackingUseIndices.push_back(static_cast<uint32>(Export.Uses.size()));
-			Export.Uses.push_back(Use);
+			Export.Uses.push_back(Resource.Extraction->Use);
 		}
 
 		const FGraphPassView Passes{State->Passes, bHasExport ? &Export : nullptr};
@@ -1369,6 +1360,27 @@ namespace Durin
 					.ParameterLayout = Pass.ParameterLayout,
 					.Parameters = Pass.Parameters,
 					.OptionalAliases = Pass.OptionalAliases.View()};
+				if (Pass.ParameterLayout)
+				{
+					for (const auto& Leaf : Pass.ParameterLayout->Leaves)
+					{
+						if (Leaf.UniformPath.empty() || !Leaf.UniformPath.back().Member->NestedParameters->bResourceUniformBuffer) continue;
+						if (const auto* Data = Leaf.GetBase(Pass.Parameters, State->Owner))
+						{
+							auto* Uniform = &State->UniformBuffers.at(Data);
+							if (std::ranges::find(Runtime.UniformBuffers, Uniform) == Runtime.UniformBuffers.end())
+								Runtime.UniformBuffers.push_back(Uniform);
+						}
+					}
+				}
+				// UniformBuffers contains distinct graph objects, including repeated pass fields only once.
+				std::array<uint32, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> CandidateCounts{};
+				for (auto* Uniform : Runtime.UniformBuffers)
+				{
+					if (Uniform->Type.StaticSlot == ERHIUniformBufferStaticSlot::Count) continue;
+					const auto Slot = static_cast<size_t>(Uniform->Type.StaticSlot);
+					Runtime.StaticUniformBuffers[Slot] = ++CandidateCounts[Slot] == 1 ? Uniform : nullptr;
+				}
 				CompiledPass.bRaster = Pass.Raster.has_value();
 				CompiledPass.bRasterBegin = CompiledPass.bRaster;
 				CompiledPass.bRasterEnd = CompiledPass.bRaster;
@@ -1383,6 +1395,8 @@ namespace Durin
 				CompiledPass.Barriers.Reserve(BufferUseCount, TextureUseCount);
 				for (const auto& Use : Pass.Uses)
 				{
+					if (Use.TextureView && !std::ranges::contains(Runtime.TextureViews, Use.TextureView))
+						Runtime.TextureViews.push_back(Use.TextureView);
 					if (LastResourcePass[Use.ResourceIndex] != CompiledPassIndex)
 					{
 						LastResourcePass[Use.ResourceIndex] = CompiledPassIndex;

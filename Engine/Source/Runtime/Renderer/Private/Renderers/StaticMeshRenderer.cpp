@@ -256,7 +256,7 @@ namespace Durin
 	}
 
 	auto FStaticMeshRenderer::RecordShadow(FRHICommandList& CommandList,
-		const FPreparedStaticMeshView& PreparedView, const FResolvedStaticMeshView& ResolvedView)
+		const FPreparedStaticMeshView& PreparedView, const FResolvedStaticMeshView& ResolvedView, const FInstanceCullingDrawParams* PassParameters)
 		-> FStaticMeshRenderObservations
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.RecordShadow");
@@ -265,7 +265,7 @@ namespace Durin
 		FStaticMeshRenderObservations Observations;
 		Observations.bRecordedOnWorker = !IsInRenderingThread();
 		const auto& Pass = std::as_const(ResolvedView).GetMeshDrawCommandPass({EMeshPipelinePass::ShadowDepth});
-		const auto Result = Pass.Draw(CommandList, {}, &BindingGroup);
+		const auto Result = Pass.Draw(CommandList, {.PassParameters = PassParameters}, &BindingGroup);
 		Observations.AttemptedDraws = Result.Attempted; Observations.SuccessfulDraws = Result.Successful;
 		Observations.RejectedDraws = Result.Rejected; Observations.NativeDrawSubmissions = Result.NativeSubmissions;
 		check(Observations.AttemptedDraws == Observations.SuccessfulDraws + Observations.RejectedDraws);
@@ -605,12 +605,12 @@ namespace Durin
 	}
 
 	auto FStaticMeshRenderer::BindDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene,
-		const FSceneView& View, const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, const FRHIUniformBufferRange& Lighting, FRHIStorageBufferRange LocalLights) -> FCommandPreparationResult
+		const FSceneView& View, const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, EGPUSceneBindingSource BindingSource, const FRHIUniformBufferRange& Lighting, FRHIStorageBufferRange LocalLights) -> FCommandPreparationResult
 	{
 		FMeshDrawCommandBindingCache BindingCache;
 		const auto Uniforms = PrepareUniforms_RenderThread(Commands, Scene, View, Prepared, Resolved, BindingCache);
 		return {Uniforms, Uniforms != EUniformPreparation::Failed
-			&& BindDrawPasses_RenderThread(Commands, BindingCache, Prepared, Resolved, Lighting, LocalLights)};
+			&& BindDrawPasses_RenderThread(Commands, BindingCache, Prepared, Resolved, BindingSource, Lighting, LocalLights)};
 	}
 
 	auto FStaticMeshRenderer::PrepareUniforms_RenderThread(FRHICommandListImmediate& CommandList,
@@ -905,14 +905,15 @@ namespace Durin
 
 	auto FStaticMeshRenderer::BindDrawPasses_RenderThread(FRHICommandListImmediate& Commands, FMeshDrawCommandBindingCache& BindingCache,
 		const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView,
-		const FRHIUniformBufferRange& Lighting, FRHIStorageBufferRange LocalLights) -> bool
+		EGPUSceneBindingSource BindingSource, const FRHIUniformBufferRange& Lighting, FRHIStorageBufferRange LocalLights) -> bool
 	{
 		check(IsInRenderingThread());
 		if (!ResolvedView.GPUSceneDynamicContext || ResolvedView.GPUScenePrimitives.size() != PreparedView.Primitives.size()) return false;
 		for (const auto& Primitive : ResolvedView.GPUScenePrimitives)
 			if (const auto& Buffers = Primitive.Buffers; Buffers
 				&& (Buffers->DynamicContext != ResolvedView.GPUSceneDynamicContext
-					|| !Buffers->SceneData[0] || !Buffers->SceneData[1] || !Buffers->InstanceIds)) return false;
+					|| !Buffers->InstanceIds || (BindingSource == EGPUSceneBindingSource::Native
+						&& (!Buffers->SceneData[0] || !Buffers->SceneData[1])))) return false;
 		ResolvedView.MeshDrawCommandPasses.clear();
 		if (ResolvedView.SelectedShadowCommands)
 			ResolvedView.GetMeshDrawCommandPass({EMeshPipelinePass::ShadowDepth})
@@ -938,14 +939,20 @@ namespace Durin
 				const uint32 InstanceOffset = Buffers ? SceneData.InstanceIdOffset : INDEX_NONE_U32;
 				const auto& Shaders = Input.Pipeline->GetInitializer();
 				const FMeshDrawCommandBindingCache::FPassGroupKey GroupKey{PassKey.Pass, Shaders.VertexShader.get(),
-					Shaders.FragmentLayout, Buffers ? Buffers->InstanceIds.GetReference() : nullptr};
+					Shaders.FragmentLayout, Buffers && BindingSource == EGPUSceneBindingSource::Native ? Buffers->InstanceIds.GetReference() : nullptr};
 				auto Group = Cached ? BindingCache.PassGroups.find(GroupKey) : BindingCache.PassGroups.end();
 
 				if (!Cached || Group == BindingCache.PassGroups.end())
 				{
 					Input.Lighting = Lighting;
 					Input.LocalLights = LocalLights;
-					if (Buffers) Input.GPUScene = Buffers->GetShaderParameters();
+					if (Buffers)
+					{
+						if (BindingSource == EGPUSceneBindingSource::RenderGraph)
+							Input.GPUScene = FRDGMeshGPUSceneBinding{};
+						else
+							Input.GPUScene = Buffers->GetShaderParameters();
+					}
 					Input.InstanceIdOffset = InstanceOffset;
 
 					if (!Cached)
@@ -965,7 +972,7 @@ namespace Durin
 	}
 
 	auto FStaticMeshRenderer::ExecutePreparedDraw_RenderThread(
-		FRHICommandListImmediate& CommandList, const FPreparedStaticMeshDraw& Item, FResolvedStaticMeshView& ResolvedView, FMeshPassKey Pass, FMeshDrawCommandStateCache* BindingGroup
+		FRHICommandListImmediate& CommandList, const FPreparedStaticMeshDraw& Item, FResolvedStaticMeshView& ResolvedView, FMeshPassKey Pass, FMeshDrawCommandStateCache* BindingGroup, const FInstanceCullingDrawParams* PassParameters
 	) -> void
 	{
 		check(IsInRenderingThread());
@@ -975,14 +982,14 @@ namespace Durin
 		const uint32 Before = Cache->DrawCalls;
 		++ResolvedView.Observations.AttemptedDraws;
 		const auto* Visible = ResolvedView.GetVisibleMeshDrawCommand(Item, Pass);
-		if (Visible && (Visible->SourceDrawIndex != Item.ResolvedIndex || Visible->SubmitDraw(CommandList, Cache)))
+		if (Visible && (Visible->SourceDrawIndex != Item.ResolvedIndex || Visible->SubmitDraw(CommandList, Cache, {.PassParameters = PassParameters})))
 			++ResolvedView.Observations.SuccessfulDraws;
 		else ++ResolvedView.Observations.RejectedDraws;
 		ResolvedView.Observations.NativeDrawSubmissions += Cache->DrawCalls - Before;
 	}
 
 	auto FStaticMeshRenderer::ExecutePass_RenderThread(FRHICommandListImmediate& CommandList,
-		FResolvedStaticMeshView& ResolvedView, FMeshPassKey PassKey, EMeshBasePass Bucket, const FSceneView& View) -> void
+		FResolvedStaticMeshView& ResolvedView, FMeshPassKey PassKey, EMeshBasePass Bucket, const FSceneView& View, const FInstanceCullingDrawParams* PassParameters) -> void
 	{
 		check(IsInRenderingThread()); check(CommandList.IsInsideRenderPass());
 		const auto& Pass = std::as_const(ResolvedView).GetMeshDrawCommandPass(PassKey);
@@ -997,7 +1004,7 @@ namespace Durin
 			CommandList.SetViewport(float(View.ViewRect.X), float(View.ViewRect.Y), FarDepth,
 				float(View.ViewRect.X + View.ViewRect.Width), float(View.ViewRect.Y + View.ViewRect.Height), FarDepth);
 		}
-		const auto Result = Pass.DispatchDraw(&ParallelCommandLists, CommandList, Range.FirstCommand, Range.NumCommands);
+		const auto Result = Pass.DispatchDraw(&ParallelCommandLists, CommandList, Range.FirstCommand, Range.NumCommands, {.PassParameters = PassParameters});
 		ResolvedView.Observations.AttemptedDraws += Result.Attempted;
 		ResolvedView.Observations.SuccessfulDraws += Result.Successful;
 		ResolvedView.Observations.RejectedDraws += Result.Rejected;
@@ -1017,7 +1024,7 @@ namespace Durin
 		FResolvedStaticMeshView& ResolvedView,
 		const FSceneView& View,
 		const FMeshDrawCommandOverrideArgs& OverrideArgs
-	) -> FGeometryExecutionResult
+	) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ExecuteGBuffer");
 		check(IsInRenderingThread()); check(CommandList.IsInsideRenderPass());
@@ -1033,7 +1040,6 @@ namespace Durin
 		O.GBufferLocalSkippedDraws += ResolvedView.GBufferSkippedSources[0]; O.GBufferSplineSkippedDraws += ResolvedView.GBufferSkippedSources[1];
 		O.GBufferSkippedDraws += ResolvedView.GBufferSkippedSources[0] + ResolvedView.GBufferSkippedSources[1];
 		check(O.GBufferAttemptedDraws == O.GBufferSuccessfulDraws + O.GBufferRejectedDraws);
-		return {Result.bComplete, Result.bRenderedGeometry, O.GBufferAttemptedDraws, O.GBufferSuccessfulDraws, O.GBufferRejectedDraws, O.GBufferSkippedDraws};
 	}
 
 	auto FStaticMeshRenderer::PrepareGBufferPipelines_RenderThread(FGBufferRenderer& GBuffer, const FPreparedStaticMeshView& PreparedView,

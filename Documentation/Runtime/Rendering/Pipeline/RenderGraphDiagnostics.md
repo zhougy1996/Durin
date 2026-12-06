@@ -2,9 +2,9 @@
 
 Summary: Define render graph validation, capture contents, structural budgets and CPU timing.
 
-Modules: RenderCore
+Modules: RenderCore, LevelEditor
 
-Last reviewed: 2026-12-04
+Last reviewed: 2026-12-05
 
 ## Validation and Capture
 
@@ -18,7 +18,43 @@ extractions. Resource retirement follows the GPU completion signal.
 `Capture()` copies pointer-free pass, resource, parameter, use and transition
 records, dependencies, lifetimes, culling decisions, allocation observations
 and CPU timings. The editor can inspect this snapshot after builder destruction.
-Detailed compiler records are materialized on demand.
+Detailed compiler records are materialized on demand. Snapshots identify textures and buffers by graph-local compiler indices.
+
+`ShaderBindingType` is optional in both parameter and use records. A static shader
+field carries its reflection name and descriptor type, even when an optional
+field is absent. Check `bPresent` before looking up its resource. An explicit
+access carries an empty binding name and no descriptor type. For example, a
+compute output can name a storage-buffer binding over bytes [0, 64), followed by
+an unnamed `IndirectArgumentRead` over [16, 36) on the same buffer.
+
+The Level Editor's selected pass shows one row per present declaration, including
+its field path and byte or texture range. It uses normalized use records for
+passes without a parameter layout. Logical dependencies have no GPU range.
+Treat these rows as graph declarations. A callback can skip a draw or choose a
+shader slot at recording time, and capture does not trace submitted descriptors.
+An unannotated shader-readable field stays a declared access even if the
+callback borrows it for a selected binding.
+
+### Check GPU instance culling in the Level Editor
+
+The main viewport's **Render Options > GPU Instance Culling** starts off for
+each new viewport. Enabling it admits eligible GBuffer groups to indirect
+submission. The Render Graph tab reports actual primary-view GBuffer local
+direct and indirect submissions for the captured frame. When the renderer
+queues an indirect argument readback, the panel also reports its pending,
+failed, canceled or ready state. Ready counts describe that capture.
+
+1. In Sandbox, open the level `/Game/Levels/GPUInstanceCulling64`. The Boxes actor has
+   one `DInstancedStaticMeshComponent` with 64 saved instances. Both cameras observe
+   that same component. Moving between the cameras preserves the instance data.
+2. Run `viewport.camera.actor AllVisible` in the editor console. With **GPU Instance Culling**
+   off, open **Window > Panels > Rendering Diagnostics > Render Graph** and choose
+   **Capture next frame**. Expect one GBuffer local direct draw and zero indirect draws.
+3. Enable **GPU Instance Culling** and capture again. Expect zero local direct draws,
+   one indirect draw, and 64 visible out of 64 candidates when the readback completes.
+4. Run `viewport.camera.actor AllCulled` and capture again. The aggregate bounds
+   span the frustum between the two clusters. Expect one indirect draw with zero
+   visible and 64 culled. The indexed indirect argument occupies 20 bytes.
 
 ## Budgets and Timing
 
@@ -35,15 +71,17 @@ Renderer allocation compatibility and retirement are
 defined by [frame resource lifetimes](RendererFramePreparation.md#resource-lifetime-classes)
 and [resource recovery](RendererResourceRecovery.md).
 
-`FRDGCapture::Parameters` contains one record for every submitted leaf
-field of every parameterized pass, including fields on a culled pass and a
+`FRDGCapture::Parameters` contains one record for each graph-tracked leaf
+element of a parameterized pass, including fields on a culled pass and a
 disengaged optional. The pass declaration index and full field path form its
 stable identity. A present field names the canonical resource ID and preserves
 its declared member kind, use/access, exact range, discard/store intent,
 managed-transition result, and optional shader binding. An absent field sets
 `bPresent` false and uses no synthetic resource ID. `Uses` remains the
 compiler-normalized evidence and may contain multiple exact cells for one
-field; correlate it with `Parameters` by pass declaration index and field path.
+field. Each buffer use retains the field's byte range, including when the same
+field appears in several tracking cells. Correlate uses with `Parameters` by pass
+declaration index and field path.
 `Dependencies` and `Transitions` remain compiler output and are never inferred
 again by inspection tooling.
 

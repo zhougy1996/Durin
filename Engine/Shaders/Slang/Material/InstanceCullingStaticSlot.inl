@@ -1,0 +1,2 @@
+INSTANCE_CULLING_DRAW_OFFSET(InstanceCullingDrawOffset)
+INSTANCE_CULLING_ID_SRV(GPUSceneInstanceIds)

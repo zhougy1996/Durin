@@ -132,6 +132,13 @@ namespace Durin
 				Candidate.Sampler = RHICreateSampler(
 					MakeDirectionalShadowSamplerDesc());
 
+				if (!Candidate.Target || !Candidate.SampledView || !Candidate.Sampler
+					|| std::ranges::any_of(Candidate.DepthAttachmentViews, [](const auto& View) { return !View; }))
+					return FResult::Failure(MakeRendererResourceCreateError(
+						ERenderResourceCreateErrorCategory::RHIResource, "DirectionalShadow", "Cascade depth array",
+						ERenderResourceCreateErrorReason::Unspecified,
+						ERenderResourceGenerationDependency::Device | ERenderResourceGenerationDependency::Manual));
+
 				const std::array InitialTransition{FRHITextureTransition::Whole(
 					Candidate.Target, ERHIAccess::Discard,
 					ERHIAccess::GraphicsShaderRead)};
@@ -166,7 +173,8 @@ namespace Durin
 			const auto& CasterView = Shadow.View.Cascades[Cascade].CasterView;
 			const auto Result = bPrepareOnly
 				? StaticMeshes.CheckDrawCommands_RenderThread(CommandList, Scene, CasterView, PreparedMeshes, ResolvedMeshes)
-				: StaticMeshes.BindDrawCommands_RenderThread(CommandList, Scene, CasterView, PreparedMeshes, ResolvedMeshes);
+				: StaticMeshes.BindDrawCommands_RenderThread(CommandList, Scene, CasterView, PreparedMeshes, ResolvedMeshes,
+					FStaticMeshRenderer::EGPUSceneBindingSource::RenderGraph);
 			bComplete &= Result.IsComplete();
 			bCanRender = Result.Uniforms != FStaticMeshRenderer::EUniformPreparation::Failed;
 		}
@@ -187,7 +195,7 @@ namespace Durin
 
 	auto FDirectionalShadowRenderer::RecordCascade(FRHICommandList& Commands,
 		const FDirectionalShadowCascadeRecording& Recording,
-		const FPreparedStaticMeshView& PreparedMeshes, const FResolvedStaticMeshView& ResolvedMeshes)
+		const FPreparedStaticMeshView& PreparedMeshes, const FResolvedStaticMeshView& ResolvedMeshes, const FInstanceCullingDrawParams& PassParameters)
 		-> FStaticMeshRenderObservations
 	{
 		check(!Commands.IsInsideRenderPass());
@@ -202,23 +210,19 @@ namespace Durin
 		const float Resolution = static_cast<float>(Recording.Target->GetSizeX());
 		Commands.SetViewport(0.0f, 0.0f, 0.0f, Resolution, Resolution, 1.0f);
 		Commands.SetScissor(0.0f, 0.0f, Resolution, Resolution);
-		auto Counts = FStaticMeshRenderer::RecordShadow(Commands, PreparedMeshes, ResolvedMeshes);
+		auto Counts = FStaticMeshRenderer::RecordShadow(Commands, PreparedMeshes, ResolvedMeshes, &PassParameters);
 		Commands.EndRenderPass();
 		return Counts;
 	}
 
 	auto FDirectionalShadowRenderer::Render_RenderThread(
 		FRHICommandListImmediate& CommandList,
-		FRHITexture* Target,
+		std::span<const FDirectionalShadowCascadeRecording> Recordings,
 		const FPreparedDirectionalShadow& Shadow,
 		FResolvedDirectionalShadow& ResolvedShadow,
-		FViewRenderTelemetry& Telemetry) -> bool
+		FViewRenderTelemetry& Telemetry, std::span<const FInstanceCullingDrawParams> PassParameters) -> void
 	{
 		check(!CommandList.IsInsideRenderPass());
-		FState::FResources* Resources = State->Resources.GetPayload();
-		if (!ResolvedShadow.bEnabled || Resources == nullptr
-			|| Resources->Target == nullptr || Target != Resources->Target)
-			return false;
 		FGPUTimingQueryRHIRef TimingQuery;
 		const FShadowDepthTimingQuerySink Sink =
 			GShadowDepthTimingQuerySink.load(std::memory_order_acquire);
@@ -231,19 +235,16 @@ namespace Durin
 		for (uint32 CascadeIndex = 0;
 			CascadeIndex < Shadow.View.CascadeCount; ++CascadeIndex)
 		{
-			const auto Recording = CaptureCascade_RenderThread(Target, CascadeIndex);
-			require(Recording.has_value());
-			Counts[CascadeIndex] = RecordCascade(CommandList, *Recording, Shadow.StaticMeshes[CascadeIndex],
-				ResolvedShadow.StaticMeshes[CascadeIndex]);
+			Counts[CascadeIndex] = RecordCascade(CommandList, Recordings[CascadeIndex], Shadow.StaticMeshes[CascadeIndex],
+				ResolvedShadow.StaticMeshes[CascadeIndex], PassParameters[CascadeIndex]);
 		}
 		if (TimingQuery)
 		{
 			CommandList.EndGPUTimingQuery(TimingQuery);
 			Sink(TimingQuery);
 		}
-		Complete_RenderThread(CommandList, Target, std::span(Counts).first(Shadow.View.CascadeCount),
+		Complete_RenderThread(CommandList, Recordings.front().Target, std::span(Counts).first(Shadow.View.CascadeCount),
 			ResolvedShadow, Telemetry);
-		return true;
 	}
 
 	auto FDirectionalShadowRenderer::Complete_RenderThread(FRHICommandListImmediate& Commands,

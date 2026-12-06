@@ -1,5 +1,6 @@
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/GBufferDebugRenderer.h"
+#include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/ScreenPass.h"
 #include "Renderers/SceneRenderResults.h"
 #include "RDG/RDG.h"
@@ -31,7 +32,6 @@ namespace Durin
 		public:
 			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FGBufferDebugFragmentShader,
 				"FGBufferDebugParameters", ERDGPassType::Graphics)
-				RDG_SHADER_OPTIONAL_VALUE_READ(GBufferReady, FGBufferPassResult)
 				RDG_SHADER_OPTIONAL_VALUE_READ(SceneReady, FSceneColorPassResult)
 				RDG_SHADER_TEXTURE_SRV(GBufferMaterial, "Texture2D")
 				RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D")
@@ -40,7 +40,6 @@ namespace Durin
 				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D")
 				RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Params)
 				RDG_SHADER_COLOR_ATTACHMENT_BINDING(Output)
-				RDG_SHADER_VALUE_WRITE(Completion, FGBufferPassResult)
 			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FGBufferDebugFragmentShader, FGlobalShader,
 				"/Engine/GBufferDebug", EShaderFrequency::Fragment,
@@ -113,14 +112,9 @@ namespace Durin
 
 	FGBufferDebugRenderer::~FGBufferDebugRenderer() = default;
 
-	auto FGBufferDebugRenderer::DescribeTarget(uint32 Width, uint32 Height)
-		-> FRHITextureCreateDesc
+	auto FGBufferDebugRenderer::UsesBasePassColor(EGBufferDebugMode Mode) -> bool
 	{
-		return FRHITextureCreateDesc::Create2D(
-			"GBufferDebugColor", Width, Height, EPixelFormat::RGBA16_FLOAT)
-			.SetFlags(ETextureCreateFlags::RenderTargetable
-				| ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)
-			.SetClearValue(FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f));
+		return Mode == EGBufferDebugMode::Emissive || Mode == EGBufferDebugMode::MaterialInputs;
 	}
 
 	auto FGBufferDebugRenderer::EnsureResources_RenderThread(FRHICommandListImmediate& CommandList, bool bPrecachePipeline) -> bool
@@ -165,15 +159,9 @@ namespace Durin
 	}
 
 	auto FGBufferDebugRenderer::AddPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		std::string_view Name, const FGBufferDebugPassInputs& Inputs) -> TRDGValueHandle<FGBufferPassResult>
+		std::string_view Name, const FGBufferDebugPassInputs& Inputs) -> FRDGTextureRef
 	{
 		using FParameters = FGBufferDebugFragmentShader::FParameters;
-		const auto Completion = Graph.CreateValue<FGBufferPassResult>(std::format("{}.Result", Name), "gbuffer-result");
-		auto Parameters = Graph.AllocParameters<FParameters>();
-		Parameters->Completion = {Completion};
-		if (Inputs.GBufferReady) Parameters->GBufferReady = TRDGValueRead<FGBufferPassResult>{Inputs.GBufferReady};
-		if (Inputs.SceneReady) Parameters->SceneReady = TRDGValueRead<FSceneColorPassResult>{Inputs.SceneReady};
-
 		const auto [Width, Height] = Inputs.Extent;
 		const auto& View = Inputs.View;
 		const auto Mode = Inputs.Mode;
@@ -181,22 +169,34 @@ namespace Durin
 		const bool bUsesDepthOnly = Mode == EGBufferDebugMode::Depth || Mode == EGBufferDebugMode::ViewPosition
 			|| Mode == EGBufferDebugMode::ReconstructionError;
 		const bool bUnavailableChannel = (!bHasGBuffer && !bUsesDepthOnly) || !Inputs.DebugColor;
-		const bool bCanRender = Inputs.Depth.IsValid() && Width != 0 && Height != 0
-			&& Mode != EGBufferDebugMode::Disabled && Mode < EGBufferDebugMode::Count;
+		if (!Inputs.Depth || !Width || !Height || Mode == EGBufferDebugMode::Disabled || Mode >= EGBufferDebugMode::Count)
+			return nullptr;
 		const auto Rect = View.ViewRect.Width && View.ViewRect.Height ? View.ViewRect : FSceneViewRect{0, 0, Width, Height};
 		constexpr FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
-		Parameters->Output = {Inputs.Output, ColorRange, ERHIRenderTargetLoadAction::Clear};
-		if (bCanRender && !bUnavailableChannel)
+		FRHIUniformBufferRange Uniform;
+		if (!bUnavailableChannel)
 		{
+			if (Inputs.bFailUniform || !EnsureResources_RenderThread(Commands) || !FullscreenGeometry.GetVertexBuffer_RenderThread()
+				|| !FullscreenGeometry.GetIndexBuffer_RenderThread()) return nullptr;
+			Uniform = CreateGBufferDebugUniform(Commands, View, Mode, Rect, bHasGBuffer);
+			if (!Uniform.Buffer) return nullptr;
+		}
+		const auto Output = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D("GBufferDebugColor",
+			Width, Height, EPixelFormat::RGBA16_FLOAT).SetFlags(ETextureCreateFlags::RenderTargetable
+				| ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy),
+			.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GBufferDebug)}, Name);
+		auto Parameters = Graph.AllocParameters<FParameters>();
+		Parameters->Output = {Output, ColorRange, ERHIRenderTargetLoadAction::Clear};
+		if (Inputs.SceneReady) Parameters->SceneReady = TRDGValueRead<FSceneColorPassResult>{Inputs.SceneReady};
+		if (!bUnavailableChannel)
+		{
+			Parameters->Params = Uniform;
 			const auto Seed = Graph.CreateSRV(Inputs.DebugColor, ColorRange);
 			Parameters->DebugColor = Seed;
 			Parameters->GBufferMaterial = bHasGBuffer ? Graph.CreateSRV(Inputs.GBuffer->Colors[0], ColorRange) : Seed;
 			Parameters->GBufferNormals = bHasGBuffer ? Graph.CreateSRV(Inputs.GBuffer->Colors[1], ColorRange) : Seed;
 			Parameters->GBufferSurface = bHasGBuffer ? Graph.CreateSRV(Inputs.GBuffer->Colors[2], ColorRange) : Seed;
 			Parameters->SceneDepth = Graph.CreateSRV(Inputs.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1});
-			if (EnsureResources_RenderThread(Commands) && FullscreenGeometry.GetVertexBuffer_RenderThread()
-				&& FullscreenGeometry.GetIndexBuffer_RenderThread())
-				Parameters->Params = CreateGBufferDebugUniform(Commands, View, Mode, Rect, bHasGBuffer);
 		}
 
 		FRDGRasterPassOptions Raster;
@@ -204,26 +204,14 @@ namespace Durin
 			? FClearValueBinding(1.f, 0.f, 1.f, 1.f)
 			: FClearValueBinding(View.ClearColor.r, View.ClearColor.g, View.ClearColor.b, View.ClearColor.a);
 		(void)Graph.AddRasterPass(Name, Parameters,
-			[this, bCanRender, bUnavailableChannel, Rect](FRHICommandListImmediate& PassCommands,
+			[this, Draw = bUnavailableChannel ? std::nullopt : State->Slot, Rect](FRHICommandListImmediate& PassCommands,
 				const FParameters& P, const FRDGParameterResolver& R) {
-				auto& Result = R.WriteValue(P.Completion);
-				Result.Status = EScenePassStatus::Failed;
-				const auto* GBufferReady = R.ReadValue(P.GBufferReady);
-				const auto* SceneReady = R.ReadValue(P.SceneReady);
-				if (!bCanRender || (GBufferReady && !GBufferReady->IsComplete())
-					|| (SceneReady && !SceneReady->IsSuccess()))
-					return;
-				if (!bUnavailableChannel)
-				{
-					if (!P.Params.Buffer || !State->Slot) return;
-					const auto& Draw = *State->Slot;
-					RendererPrivate::DrawScreenPass(PassCommands, FullscreenGeometry, Rect, Draw.PipelineInitializer,
-						[&] { SetShaderParameters(PassCommands, Draw.FragmentShader, P, R); },
-						"GBufferDebugPipeline");
-				}
-				Result.Status = EScenePassStatus::Complete;
+				const auto* Scene = R.ReadValue(P.SceneReady);
+				if (!Draw || (Scene && !Scene->IsSuccess())) return;
+				RendererPrivate::DrawScreenPass(PassCommands, FullscreenGeometry, Rect, Draw->PipelineInitializer,
+					[&] { SetShaderParameters(PassCommands, Draw->FragmentShader, P); }, "GBufferDebugPipeline");
 			}, Raster);
-		return Completion;
+		return Output;
 	}
 
 	auto FGBufferDebugRenderer::ReleaseResources_RenderThread() -> void

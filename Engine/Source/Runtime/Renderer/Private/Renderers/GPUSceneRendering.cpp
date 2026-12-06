@@ -1,4 +1,5 @@
 #include "Renderers/GPUSceneRendering.h"
+#include "Renderers/InstanceCullingDrawParams.h"
 #include "SceneInfo.h"
 #include "GPUScene.h"
 #include "PrimitiveSceneShaderData.h"
@@ -175,20 +176,20 @@ namespace Durin
 	{
 		using P = FGPUSceneResourceParameters;
 		static const std::array Members{
-			MakeRDGResourceParameterMemberMetadata<P, decltype(GPUScenePrimitiveSceneData), FRDGBufferParameter>("GPUScenePrimitiveSceneData", offsetof(P, GPUScenePrimitiveSceneData), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::GraphicsShaderRead),
-			MakeRDGResourceParameterMemberMetadata<P, decltype(GPUSceneInstanceSceneData), FRDGBufferParameter>("GPUSceneInstanceSceneData", offsetof(P, GPUSceneInstanceSceneData), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::GraphicsShaderRead),
-			MakeRDGResourceParameterMemberMetadata<P, decltype(GPUSceneInstancePayloadData), FRDGBufferParameter>("GPUSceneInstancePayloadData", offsetof(P, GPUSceneInstancePayloadData), ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, ERDGParameterRangeKind::BufferBytes, ERDGUse::Read, ERHIAccess::GraphicsShaderRead),
+#define GPU_SCENE_UNIFORM_PARAMETER(Owner, Name, ...) MakeMeshShaderBufferReadMetadata<P, decltype(Name)>(#Name, offsetof(P, Name)),
+#include "Material/GPUSceneUniformParameters.inl"
+#undef GPU_SCENE_UNIFORM_PARAMETER
 			MakeRDGOpaqueMemberMetadata<P, decltype(GPUSceneNumAllocatedPrimitives)>("GPUSceneNumAllocatedPrimitives", offsetof(P, GPUSceneNumAllocatedPrimitives)),
 			MakeRDGOpaqueMemberMetadata<P, decltype(GPUSceneNumAllocatedInstances)>("GPUSceneNumAllocatedInstances", offsetof(P, GPUSceneNumAllocatedInstances)),
 			MakeRDGOpaqueMemberMetadata<P, decltype(GPUSceneResourceGeneration)>("GPUSceneResourceGeneration", offsetof(P, GPUSceneResourceGeneration))};
-		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FGPUSceneResourceParameters", Members);
+		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FGPUSceneResourceParameters", Members, true);
 		return &Metadata;
 	}
 	auto RegisterGPUSceneBuffer(FRDGBuilder& Graph, const FBufferRHIRef& Buffer) -> FRDGBufferParameter
 	{
 		if (!Buffer) return {};
 		const auto Existing = Graph.FindExternalBuffer(Buffer);
-		const auto Name = Existing.IsValid() ? std::string{} : std::format("GPUScene.Read.{}", reinterpret_cast<uintptr_t>(Buffer.GetReference()));
+		const auto Name = Existing ? std::string{} : std::format("GPUScene.Read.{}", reinterpret_cast<uintptr_t>(Buffer.GetReference()));
 		// Every registration still validates external entrance/final access.
 		const auto Handle = Graph.RegisterExternalBuffer(Buffer, Name, ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 		return FRDGBufferParameter{Handle, 0, Buffer->GetSize()};
@@ -198,9 +199,13 @@ namespace Durin
 		uint32 NumPrimitives, uint32 NumInstances, uint64 Generation) -> FGPUSceneResourceParameters
 	{
 		FGPUSceneResourceParameters Result;
-		Result.GPUScenePrimitiveSceneData = RegisterGPUSceneBuffer(Graph, Buffers[0]);
-		Result.GPUSceneInstanceSceneData = RegisterGPUSceneBuffer(Graph, Buffers[1]);
-		Result.GPUSceneInstancePayloadData = RegisterGPUSceneBuffer(Graph, Buffers[2]);
+		const auto RegisterSRV = [&](const FBufferRHIRef& Buffer) -> FRDGBufferSRVRef {
+			const auto Range = RegisterGPUSceneBuffer(Graph, Buffer);
+			return Range.Buffer ? Graph.CreateSRV(Range.Buffer, Range.Offset, Range.Size) : nullptr;
+		};
+		Result.GPUScenePrimitiveSceneData = RegisterSRV(Buffers[0]);
+		Result.GPUSceneInstanceSceneData = RegisterSRV(Buffers[1]);
+		Result.GPUSceneInstancePayloadData = RegisterSRV(Buffers[2]);
 		Result.GPUSceneNumAllocatedPrimitives = NumPrimitives;
 		Result.GPUSceneNumAllocatedInstances = NumInstances;
 		Result.GPUSceneResourceGeneration = Generation;

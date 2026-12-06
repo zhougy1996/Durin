@@ -14,6 +14,64 @@
 
 namespace Durin
 {
+	auto FRHIUniformBufferLayout::InstanceCulling() -> const FRHIUniformBufferLayout&
+	{
+		static const FRHIUniformBufferLayout Layout{0, {
+#define INSTANCE_CULLING_DRAW_OFFSET(Name)
+#define INSTANCE_CULLING_ID_SRV(Name) {ERHIBindingType::StorageBuffer, INDEX_NONE_U32, #Name},
+#include "Material/InstanceCullingStaticSlot.inl"
+#undef INSTANCE_CULLING_ID_SRV
+#undef INSTANCE_CULLING_DRAW_OFFSET
+		}, ERHIUniformBufferStaticSlot::InstanceCulling};
+		return Layout;
+	}
+
+	auto FRHIUniformBufferLayout::ComputeStaticLayoutId() const -> uint64
+	{
+		if (StaticSlot == ERHIUniformBufferStaticSlot::Count) return 0;
+		FXxHash128Builder Hash;
+		UpdateCanonicalHashString(Hash, "InstanceCulling.StructuredUint32.v1");
+#define INSTANCE_CULLING_DRAW_OFFSET(Name) UpdateCanonicalHashString(Hash, #Name);
+#define INSTANCE_CULLING_ID_SRV(Name)
+#include "Material/InstanceCullingStaticSlot.inl"
+#undef INSTANCE_CULLING_ID_SRV
+#undef INSTANCE_CULLING_DRAW_OFFSET
+		UpdateCanonicalHash(Hash, StaticSlot);
+		UpdateCanonicalHash(Hash, ConstantBufferSize);
+		UpdateCanonicalHash(Hash, uint64(Resources.size()));
+		for (const auto& Member : Resources)
+		{
+			UpdateCanonicalHashString(Hash, Member.StaticMemberName);
+			UpdateCanonicalHash(Hash, Member.Type);
+			UpdateCanonicalHash(Hash, Member.FallbackResourceIndex);
+		}
+		return Hash.Finalize().HashLow;
+	}
+
+	auto FRHIShaderStaticSlotLayout::ExpectedIdForReflection(const FShaderReflectionData& Reflection) -> uint64
+	{
+		static const auto Id = FRHIUniformBufferLayout::InstanceCulling().ComputeStaticLayoutId();
+		return FromReflection(Reflection).DrawOffset ? Id : 0;
+	}
+
+	auto FRHIShaderStaticSlotLayout::FromReflection(const FShaderReflectionData& Reflection) -> FRHIShaderStaticSlotLayout
+	{
+		FRHIShaderStaticSlotLayout Layout;
+		for (const auto& Binding : Reflection.ResourceBindings)
+		{
+			if (Binding.ArraySize != 1) continue;
+			const FLocation Location{Binding.SetIndex, Binding.BindingIndex};
+#define INSTANCE_CULLING_ID_SRV(Field) if (Binding.Name == #Field && Binding.Type == ERHIBindingType::StorageBuffer) Layout.Storage = Location;
+#define INSTANCE_CULLING_DRAW_OFFSET(Field) if (Binding.Name == #Field && Binding.Type == ERHIBindingType::UniformBuffer) Layout.DrawOffset = Location;
+#include "Material/InstanceCullingStaticSlot.inl"
+#undef INSTANCE_CULLING_ID_SRV
+#undef INSTANCE_CULLING_DRAW_OFFSET
+		}
+		if (Layout.DrawOffset) Layout.Slot = ERHIUniformBufferStaticSlot::InstanceCulling;
+		Layout.ExpectedLayoutId = Reflection.StaticSlotLayoutId;
+		return Layout;
+	}
+
 	auto FRHITextureReference::SetReferencedTexture_RenderThread(TRefCountPtr<FRHITexture> InTexture) -> void
 	{
 		ReferencedTexture = std::move(InTexture);

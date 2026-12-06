@@ -9,7 +9,6 @@ namespace Durin
 	class FRHICommandListImmediate;
 	class FFullscreenGeometryResources;
 	struct FSceneView;
-	struct FGBufferPassResult;
 	struct FSceneColorPassResult;
 	enum class EGBufferDebugMode : uint8;
 
@@ -18,11 +17,10 @@ namespace Durin
 		const FSceneView& View;
 		EGBufferDebugMode Mode;
 		FSceneTextureExtent Extent;
-		const FGBufferTextureHandles* GBuffer;
-		FRDGTextureHandle DebugColor;
-		FRDGTextureHandle Depth;
-		FRDGTextureHandle Output;
-		TRDGValueHandle<FGBufferPassResult> GBufferReady;
+		const FGBufferTextures* GBuffer;
+		FRDGTextureRef DebugColor = nullptr;
+		FRDGTextureRef Depth = nullptr;
+		bool bFailUniform = false;
 		TRDGValueHandle<FSceneColorPassResult> SceneReady;
 	};
 
@@ -32,11 +30,10 @@ namespace Durin
 		FGBufferDebugRenderer(
 			FFullscreenGeometryResources& InFullscreenGeometry);
 		~FGBufferDebugRenderer();
-		static auto DescribeTarget(uint32 Width, uint32 Height)
-			-> FRHITextureCreateDesc;
+		static auto UsesBasePassColor(EGBufferDebugMode Mode) -> bool;
 
 		auto AddPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-			std::string_view Name, const FGBufferDebugPassInputs& Inputs) -> TRDGValueHandle<FGBufferPassResult>;
+			std::string_view Name, const FGBufferDebugPassInputs& Inputs) -> FRDGTextureRef;
 		auto ReleaseResources_RenderThread() -> void;
 		auto EnsureResources_RenderThread(FRHICommandListImmediate& CommandList, bool bPrecachePipeline = false) -> bool;
 

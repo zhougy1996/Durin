@@ -32,7 +32,7 @@ namespace Durin
 		RENDERER_API auto Render(FRDGBuilder& Graph, FRHICommandListImmediate& Commands) -> bool;
 
 		// Same-builder handle for appended consumers; honor the imported final access.
-		auto GetOutputTexture() const -> FRDGTextureHandle
+		auto GetOutputTexture() const -> FRDGTextureRef
 		{
 			check(OutputTexture);
 			return OutputTexture;
@@ -94,6 +94,6 @@ namespace Durin
 		std::vector<FViewInfo> Views;
 		FSceneTextures SceneTextures;
 		TRDGValueHandle<FSceneColorPassResult> OutputReady;
-		FRDGTextureHandle OutputTexture;
+		FRDGTextureRef OutputTexture = nullptr;
 	};
 } // namespace Durin

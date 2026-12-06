@@ -40,7 +40,8 @@ namespace Durin
 		);
 		auto Parameters = Graph.AllocParameters<FSceneColorPassParameters>();
 		Parameters->Resources.InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(Graph);
-		Parameters->Resources.LocalLights = Inputs.Resolved.Lighting.LocalRead;
+		Parameters->Resources.LocalLights = GetMeshLocalLightsSRV(Graph, Inputs.Resolved,
+			{RendererPrivate::EMeshPipelinePass::SortedTranslucency});
 		Parameters->BaseScene = {.Value = Inputs.BaseScene.Completion};
 		Parameters->Completion = {.Value = SceneColorCompletion};
 		Parameters->Resources.SceneColorOutput = {
@@ -65,7 +66,9 @@ namespace Durin
 				SceneColorResult = {};
 				return;
 			}
-			Recorder.RenderSceneTranslucency_RenderThread(Commands, RecordInputs);
+			auto Geometry = RecordInputs;
+			Geometry.MeshPassParameters = &PassParameters.Resources.InstanceCulling;
+			Recorder.RenderSceneTranslucency_RenderThread(Commands, Geometry);
 		};
 		const auto TimingSink = GetSortedTranslucencyTimingQuerySink();
 		if (TimingSink)
@@ -113,7 +116,7 @@ namespace Durin
 			 Inputs.Receiver.StaticMeshes.Translucent)
 		{
 			StaticMeshRenderer.ExecutePreparedDraw_RenderThread(CommandList, Draw,
-				ResolvedSceneResources.Receiver.StaticMeshes, {RendererPrivate::EMeshPipelinePass::SortedTranslucency}, &TranslucentBindings);
+				ResolvedSceneResources.Receiver.StaticMeshes, {RendererPrivate::EMeshPipelinePass::SortedTranslucency}, &TranslucentBindings, Inputs.MeshPassParameters);
 		}
 		// Lit opaque/masked sections were already consumed by GBuffer + deferred
 		// lighting, so the retained-forward attempted count intentionally does not

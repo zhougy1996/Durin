@@ -14,7 +14,6 @@ namespace Durin
 	namespace RendererPrivate { struct FMeshPassPipeline; }
 	class FRendererResourceCoordinator;
 	class FRHICommandListImmediate;
-	class FRDGShaderParameterScope;
 	struct FSceneView;
 
 	// Records geometry-buffer work into caller-provided attachments without

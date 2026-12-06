@@ -1,4 +1,5 @@
 #include "RDGBuilderInternal.h"
+#include "Templates/GuardValue.h"
 #include "DynamicRHI.h"
 
 namespace Durin::RDGPrivate
@@ -79,7 +80,7 @@ namespace Durin::RDGPrivate
 				if (Member.Kind == ERDGParameterMemberKind::Nested)
 				{
 					requiref(!Member.bOptional && Member.NestedParameters != nullptr
-						&& Member.ElementSize == Member.NestedParameters->StructSize,
+						&& (Member.ReadUniform || Member.ElementSize == Member.NestedParameters->StructSize),
 						"nested metadata invalid: {}.{}", Metadata->StructName, Member.Name);
 					ValidateParameterMetadata(Member.NestedParameters,
 						Member.NestedParameters->StructSize,
@@ -107,10 +108,16 @@ namespace Durin::RDGPrivate
 					ExpectedElementSize = sizeof(FRDGTextureParameter);
 					break;
 				case ERDGParameterMemberKind::TextureSRV:
-					ExpectedElementSize = sizeof(FRDGTextureSRVHandle);
+					ExpectedElementSize = sizeof(FRDGTextureSRVRef);
 					break;
 				case ERDGParameterMemberKind::TextureUAV:
-					ExpectedElementSize = sizeof(FRDGTextureUAVHandle);
+					ExpectedElementSize = sizeof(FRDGTextureUAVRef);
+					break;
+				case ERDGParameterMemberKind::BufferSRV:
+					ExpectedElementSize = sizeof(FRDGBufferSRVRef);
+					break;
+				case ERDGParameterMemberKind::BufferUAV:
+					ExpectedElementSize = sizeof(FRDGBufferUAVRef);
 					break;
 				case ERDGParameterMemberKind::Buffer:
 					ExpectedElementSize = sizeof(FRDGBufferParameter);
@@ -192,6 +199,17 @@ namespace Durin::RDGPrivate
 							|| (Member.Use == ERDGUse::ReadWrite && !Member.bDiscard))
 							&& Member.Access == ERHIAccess::ComputeShaderReadWrite
 							&& Member.ShaderBindingType == ERHIBindingType::StorageImage;
+					break;
+				case ERDGParameterMemberKind::BufferSRV:
+				case ERDGParameterMemberKind::BufferUAV:
+					bShapeValid = bBufferKind && Member.RangeKind == ERDGParameterRangeKind::BufferBytes
+						&& Member.bShaderBinding && Member.ShaderBindingType == ERHIBindingType::StorageBuffer
+						&& !Member.bPassManagedTransition && Member.ResultAccess == ERHIAccess::None
+						&& (Member.Kind == ERDGParameterMemberKind::BufferSRV
+							? Member.Use == ERDGUse::Read && !Member.bDiscard
+								&& (Member.Access == ERHIAccess::ComputeShaderRead || Member.Access == ERHIAccess::GraphicsShaderRead)
+							: (Member.Use == ERDGUse::Write || (Member.Use == ERDGUse::ReadWrite && !Member.bDiscard))
+								&& (Member.Access == ERHIAccess::ComputeShaderReadWrite || Member.Access == ERHIAccess::GraphicsShaderReadWrite));
 					break;
 				case ERDGParameterMemberKind::Buffer:
 					bShapeValid = bBufferKind
@@ -284,6 +302,8 @@ namespace Durin::RDGPrivate
 								== ERHIBindingType::StorageImage);
 					const bool bBufferBinding = (Member.Kind
 						== ERDGParameterMemberKind::Buffer
+						|| Member.Kind == ERDGParameterMemberKind::BufferSRV
+						|| Member.Kind == ERDGParameterMemberKind::BufferUAV
 						|| Member.Kind == ERDGParameterMemberKind::BufferAccess)
 						&& Member.ShaderBindingType
 							== ERHIBindingType::StorageBuffer;
@@ -401,7 +421,7 @@ namespace Durin::RDGPrivate
 		};
 		auto LowerParameterUse(const FRDGParameterMemberMetadata& Member,
 			const void* ElementData, std::string_view FieldPath, uint64 Owner,
-			std::span<const FGraphResource> Resources, const auto& GetResourceIndex, const auto& FindTextureView)
+			std::span<const FGraphResource> Resources, const auto& GetResourceIndex)
 			-> FLoweredParameterUse
 		{
 			FLoweredParameterUse Result;
@@ -431,9 +451,15 @@ namespace Durin::RDGPrivate
 					Use.bStore = Policy->bStore;
 				}
 			};
+			auto ReadBufferView = [&](const auto* View) {
+				Use.ResourceIndex = GetResourceIndex(View->Buffer);
+				Use.BufferOffset = View->Offset;
+				Use.BufferSize = View->Size;
+			};
 			auto ReadTextureView = [&](const auto& Handle) {
-				const auto* View = FindTextureView(Handle);
+				const auto* View = Handle;
 				Use.ResourceIndex = View ? GetResourceIndex(View->Texture) : UINT32_MAX;
+				Use.TextureView = View;
 				if (View) Use.TextureRange = View->Range;
 			};
 
@@ -474,10 +500,16 @@ namespace Durin::RDGPrivate
 					});
 				break;
 			case ERDGParameterMemberKind::TextureSRV:
-				Result.bPresent = Visit.template operator()<FRDGTextureSRVHandle>(ReadTextureView);
+				Result.bPresent = Visit.template operator()<FRDGTextureSRVRef>(ReadTextureView);
 				break;
 			case ERDGParameterMemberKind::TextureUAV:
-				Result.bPresent = Visit.template operator()<FRDGTextureUAVHandle>(ReadTextureView);
+				Result.bPresent = Visit.template operator()<FRDGTextureUAVRef>(ReadTextureView);
+				break;
+			case ERDGParameterMemberKind::BufferSRV:
+				Result.bPresent = Visit.template operator()<FRDGBufferSRVRef>(ReadBufferView);
+				break;
+			case ERDGParameterMemberKind::BufferUAV:
+				Result.bPresent = Visit.template operator()<FRDGBufferUAVRef>(ReadBufferView);
 				break;
 			case ERDGParameterMemberKind::Buffer:
 				Result.bPresent = Visit.template operator()<
@@ -529,8 +561,8 @@ namespace Durin::RDGPrivate
 					? Index : std::numeric_limits<uint32>::max();
 				Use.bDiscard = Member.Use == ERDGUse::Write;
 				if (Result.bPresent && (Index >= Resources.size()
-					|| Resources[Index].ValueTypeIdentity
-						!= Member.ValueTypeIdentity))
+					|| !Resources[Index].ValueTypeIdentity
+					|| *Resources[Index].ValueTypeIdentity != *Member.ValueTypeIdentity))
 					Use.ResourceIndex = std::numeric_limits<uint32>::max();
 				break;
 			}
@@ -551,11 +583,10 @@ namespace Durin
 		const void* Parameters) const -> FPassParameterDeclarations
 	{
 		const auto GetResourceIndex = [&](const auto& Handle) {
-			return Handle.Owner == State->Owner ? Handle.Index : UINT32_MAX;
-		};
-		const auto FindTextureView = [&](const auto& Handle) -> const FRDGTextureParameter* {
-			return Handle.Owner == State->Owner && Handle.Index < State->TextureViews.size()
-				? &State->TextureViews[Handle.Index] : nullptr;
+			if constexpr (std::is_pointer_v<std::remove_cvref_t<decltype(Handle)>>)
+				return Handle && Handle->Owner == State->Owner ? Handle->Index : UINT32_MAX;
+			else
+				return Handle.Owner == State->Owner ? Handle.Index : UINT32_MAX;
 		};
 
 		FPassParameterDeclarations Result;
@@ -568,8 +599,10 @@ namespace Durin
 				Layout.Elements[LayoutElementIndex];
 			const FRDGParameterMemberMetadata& Member =
 				*Layout.Leaves[Element.LeafIndex].Metadata;
-			const void* ElementData = Bytes + Element.Offset;
-			if (Member.bOptional && Member.ReadOptionalValueAddress != nullptr)
+			const auto* Base = Layout.Leaves[Element.LeafIndex].GetBase(Bytes, State->Owner);
+			if (!Base) continue;
+			const void* ElementData = Base + Element.Offset;
+			if (Base == Bytes && Member.bOptional && Member.ReadOptionalValueAddress != nullptr)
 			{
 				const void* ValueAddress = Member.ReadOptionalValueAddress(ElementData);
 				if (ValueAddress != nullptr)
@@ -582,7 +615,7 @@ namespace Durin
 			}
 
 			auto Lowered = LowerParameterUse(Member, ElementData, Element.FieldPath, State->Owner,
-				State->Resources, GetResourceIndex, FindTextureView);
+				State->Resources, GetResourceIndex);
 			if (Lowered.bPresent)
 				Result.Uses.push_back(std::move(Lowered.Use));
 		}
@@ -666,6 +699,7 @@ namespace Durin
 
 		auto Layout = std::make_unique<FRDGParameterLayout>();
 		Layout->Metadata = Metadata;
+		std::vector<FRDGParameterLayoutLeaf::FUniformStep> UniformPath;
 		std::function<void(const FRDGParametersMetadata*, uint32,
 			const std::string&)> Flatten;
 		Flatten = [&](const FRDGParametersMetadata* StructMetadata,
@@ -685,9 +719,10 @@ namespace Durin
 						std::string ElementPath = MemberPath;
 						if (Member.ArraySize > 1)
 							ElementPath += "[" + std::to_string(ElementIndex) + "]";
-						Flatten(Member.NestedParameters,
-							MemberOffset + ElementIndex * Member.ElementSize,
-							ElementPath);
+						const uint32 Offset = MemberOffset + ElementIndex * Member.ElementSize;
+						if (Member.ReadUniform) UniformPath.push_back({Offset, &Member});
+						Flatten(Member.NestedParameters, Member.ReadUniform ? 0 : Offset, ElementPath);
+						if (Member.ReadUniform) UniformPath.pop_back();
 					}
 					continue;
 				}
@@ -696,7 +731,7 @@ namespace Durin
 				const uint32 FirstElementIndex =
 					static_cast<uint32>(Layout->Elements.size());
 				Layout->Leaves.push_back({&Member, MemberOffset,
-					FirstElementIndex, MemberPath});
+					FirstElementIndex, MemberPath, UniformPath});
 				for (uint32 ElementIndex = 0;
 					ElementIndex < Member.ArraySize; ++ElementIndex)
 				{
@@ -725,6 +760,8 @@ namespace Durin
 						AddCategory(Layout->TextureElements); break;
 					case ERDGParameterMemberKind::Buffer:
 					case ERDGParameterMemberKind::BufferAccess:
+					case ERDGParameterMemberKind::BufferSRV:
+					case ERDGParameterMemberKind::BufferUAV:
 						AddCategory(Layout->BufferElements); break;
 					case ERDGParameterMemberKind::ValueRead:
 					case ERDGParameterMemberKind::ValueWrite:
@@ -749,6 +786,7 @@ namespace Durin
 		Flatten(Metadata, 0, {});
 		Layout->OffsetIndex.resize(Layout->Elements.size());
 		std::iota(Layout->OffsetIndex.begin(), Layout->OffsetIndex.end(), 0u);
+		std::erase_if(Layout->OffsetIndex, [&](uint32 I) { return !Layout->Leaves[Layout->Elements[I].LeafIndex].UniformPath.empty(); });
 		std::ranges::sort(Layout->OffsetIndex, {},
 			[&](uint32 Index) { return Layout->Elements[Index].Offset; });
 		std::ranges::sort(Layout->ShaderBindings, {},
@@ -820,6 +858,20 @@ namespace Durin
 				}
 			}
 		}
+		if (!Found && Layout && Address)
+		{
+			for (const auto& Element : Layout->Elements)
+			{
+				const auto& Leaf = Layout->Leaves[Element.LeafIndex];
+				if (Leaf.UniformPath.empty() || (Leaf.Metadata->Kind != ExpectedKind && Leaf.Metadata->Kind != AlternateKind)) continue;
+				const auto* Base = Leaf.GetBase(Parameters);
+				if (!Base) continue;
+				const void* Field = Base + Element.Offset;
+				if (!bOptional && Leaf.Metadata->ReadOptionalValueAddress)
+					Field = Leaf.Metadata->ReadOptionalValueAddress(Field);
+				if (Field == Address && (!bOptional || Leaf.Metadata->bOptional)) { Found = &Element; break; }
+			}
+		}
 		requiref(Found != nullptr,
 			"Render graph pass '{}' parameter resolver accessed a member that is not "
 			"declared by the executing pass parameters (requested capability '{}', "
@@ -835,14 +887,84 @@ namespace Durin
 		return *Layout->Leaves[Element.LeafIndex].Metadata;
 	}
 
-	auto FRDGParameterResolver::ValidateShaderParametersIdentity(
+	static thread_local const FRDGParameterResolver* GExecutingPass = nullptr;
+
+	auto FRDGTextureView::GetRHI() const -> FRHITextureView*
+	{
+		return GExecutingPass ? GExecutingPass->Resources.GetDeclaredTextureView(this) : nullptr;
+	}
+
+	FRDGParameterResolver::FRDGParameterResolver(
+		FRHICommandListBase& InCommands, const FRDGPassResources& InResources,
+		const FRDGParameterLayout* InLayout,
+		std::span<const std::pair<uint32, uint32>> InOptionalAliases,
+		const void* InParameters, std::string_view InPassName,
+		ERDGPassType InPassType)
+		: Previous(GExecutingPass), Commands(InCommands), Resources(InResources), Layout(InLayout),
+		  OptionalAliases(InOptionalAliases), Parameters(InParameters),
+		  PassName(InPassName), PassType(InPassType)
+	{
+		Resources.ApplyStaticUniformBuffers(InCommands);
+		GExecutingPass = this;
+	}
+
+	auto FRDGParameterResolver::ResolveCurrentUniformBuffer(uint64 Owner, const void* Data) -> FRHIUniformBuffer*
+	{
+		return GExecutingPass ? GExecutingPass->Resources.GetDeclaredUniformBuffer(Owner, Data) : nullptr;
+	}
+
+	auto FRDGParameterResolver::BindParallelRecording(FRHICommandListBase& Child, TMoveOnlyFunction<void()> Record)
+		-> TMoveOnlyFunction<void()>
+	{
+		return [Parent = GExecutingPass, &Child, Record = std::move(Record)]() mutable {
+			if (Parent)
+			{
+				FRDGParameterResolver Scope(Child, Parent->Resources, Parent->Layout, Parent->OptionalAliases,
+					Parent->Parameters, Parent->PassName, Parent->PassType);
+				Record();
+			}
+			else
+			{
+				// A native task may run inline while its worker is servicing a different RDG pass.
+				TGuardValue<const FRDGParameterResolver*> Scope(GExecutingPass, nullptr);
+				Record();
+			}
+		};
+	}
+
+	FRDGParameterResolver::~FRDGParameterResolver()
+	{
+		GExecutingPass = Previous;
+	}
+
+	auto FRDGParameterResolver::FindForCommandList(const FRHICommandListBase& Commands) -> const FRDGParameterResolver*
+	{
+		requiref(!GExecutingPass || &GExecutingPass->Commands == &Commands, "RDG shader binding requires the executing pass command list.");
+		return GExecutingPass;
+	}
+
+	auto FRDGParameterResolver::ForCommandList(const FRHICommandListBase& Commands) -> const FRDGParameterResolver&
+	{
+		requiref(FindForCommandList(Commands), "RDG shader binding requires the executing pass command list.");
+		return *GExecutingPass;
+	}
+
+	auto FRDGParameterResolver::GetShaderTexture(const FRDGTextureParameter& Parameter, ERHIAccess Access) const -> FRHITexture*
+	{
+		const auto& Member = FindMember(&Parameter, ERDGParameterMemberKind::Texture, ERDGParameterMemberKind::Texture, false);
+		requiref(Member.Access == Access, "Pass '{}' parameter '{}' has incompatible shader access", PassName, Member.Name);
+		return Resources.GetTexture(Parameter.Texture);
+	}
+
+	auto FRDGParameterResolver::GetShaderParameterLayout(
 		const void* Data, const FRDGParametersMetadata* InMetadata) const
-		-> void
+		-> const FRDGParameterLayout&
 	{
 		requiref(Data == Parameters && Layout != nullptr
 			&& InMetadata == Layout->Metadata,
 			"Render graph pass '{}' attempted composed shader submission from a "
 			"copied or foreign parameter object.", PassName);
+		return *Layout;
 	}
 
 	auto FRDGParameterResolver::GetColorAttachment(const FRDGColorAttachmentBinding& Parameter) const -> FRDGAttachmentView
@@ -900,7 +1022,7 @@ namespace Durin
 	namespace
 	{
 		auto MakeAttachmentView(const FRDGPassResources& Resources,
-			FRDGTextureHandle Texture,
+			FRDGTextureRef Texture,
 			const FRHITextureSubresourceRange& Range,
 			const FRDGParameterMemberMetadata& Member)
 			-> FRDGAttachmentView

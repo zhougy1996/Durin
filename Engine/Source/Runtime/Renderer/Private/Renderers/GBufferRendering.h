@@ -25,7 +25,6 @@ namespace Durin
 	struct FSceneView;
 
 	BEGIN_RDG_PARAMETERS(FGBufferPassParameters, RENDERER_API)
-		RDG_PARAMETER_FIELD(Completion, (TRDGValueWrite<FGBufferPassResult>), MakeRDGValueFieldMetadata)
 		RDG_PARAMETER_FIELD(Colors, (std::array<FRDGColorAttachmentBinding, 5>), MakeRDGColorAttachmentBindingMetadata)
 		RDG_PARAMETER_FIELD(Depth, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata)
 		RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
@@ -34,7 +33,7 @@ namespace Durin
 	// The first writer clears each attachment. Later writers preserve sibling rectangles.
 	struct FGBufferViewBindings final
 	{
-		FGBufferTextureHandles Textures;
+		FGBufferTextures Textures;
 		bool bLoadColors;
 		bool bLoadModelData;
 	};
@@ -56,13 +55,13 @@ namespace Durin
 			return std::nullopt;
 		}
 
-		auto BindView(size_t Index, EGBufferLayout Layout, const FGBufferTextureHandles& Textures) const -> FGBufferViewBindings
+		auto BindView(size_t Index, EGBufferLayout Layout, const FGBufferTextures& Textures) const -> FGBufferViewBindings
 		{
 			check(FirstColorWriter && Index >= *FirstColorWriter);
 			const bool bUsesModelData = Layout == EGBufferLayout::WithModelData;
 			check(!bUsesModelData || (Textures.ModelData && FirstModelDataWriter && Index >= *FirstModelDataWriter));
 			return {
-				{Textures.Colors, bUsesModelData ? Textures.ModelData : FRDGTextureHandle{}},
+				{Textures.Colors, bUsesModelData ? Textures.ModelData : FRDGTextureRef{}},
 				Index != *FirstColorWriter,
 				bUsesModelData && Index != *FirstModelDataWriter};
 		}
@@ -72,16 +71,15 @@ namespace Durin
 		std::optional<size_t> FirstModelDataWriter;
 	};
 
-	auto CreateGBufferTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent, EGBufferLayout Layout) -> FGBufferTextureHandles;
+	auto CreateGBufferTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent, EGBufferLayout Layout) -> FGBufferTextures;
 
 	struct FGBufferGraphOutput final
 	{
-		TRDGValueHandle<FGBufferPassResult> Completion;
-		std::optional<FGBufferTextureHandles> Textures;
-		FRDGTextureHandle Depth;
-		FRDGTextureHandle BasePassColor;
-		FRDGTextureHandle BasePassDebug;
-		TRDGValueHandle<FGBufferPassResult> BasePassDebugCompletion;
+		bool bHasDrawCommands = false;
+		std::optional<FGBufferTextures> Textures;
+		FRDGTextureRef Depth = nullptr;
+		FRDGTextureRef BasePassColor = nullptr;
+		FRDGTextureRef BasePassDebug = nullptr;
 	};
 
 	struct FGBufferFeatureInputs final
@@ -99,6 +97,7 @@ namespace Durin
 		FGBufferDebugRenderer& DebugRenderer;
 		const FSceneViewRenderOptions& Options;
 		EGPUCullingFailure Failure = EGPUCullingFailure::None;
+		bool bFailDebugUniform = false;
 		bool bIsolatedDeferred;
 	};
 

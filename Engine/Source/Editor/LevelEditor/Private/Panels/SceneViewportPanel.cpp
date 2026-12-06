@@ -177,6 +177,16 @@ namespace Durin::LevelEditor
 			const FVector3& Location = ViewportClient->GetCameraTransform().GetLocation();
 			return FConsoleCommandResult::Success(std::format("Editor camera position: {:.3f} {:.3f} {:.3f}", Location.x, Location.y, Location.z));
 		}});
+		RegisterCommand({"viewport.camera.actor", "Aligns the editor view to a named camera actor.", "viewport.camera.actor <actor name>", [this](std::span<const std::string> Args) {
+			if (!ViewportClient || !ViewportClient->GetCurrentLevel() || Args.size() != 1)
+				return FConsoleCommandResult::Failure("Usage: viewport.camera.actor <actor name>");
+			auto* Actor = ViewportClient->GetCurrentLevel()->FindActorByName(FName(Args.front()));
+			auto* Camera = Actor ? Actor->FindComponentByClass<DCameraComponent>() : nullptr;
+			if (!Camera) return FConsoleCommandResult::Failure("No camera component on the named actor.");
+			ViewportClient->SetCameraPose(Camera->GetWorldLocation(), Camera->GetWorldRotation());
+			if (SceneViewport) SceneViewport->RequestHistoryReset();
+			return FConsoleCommandResult::Success("Aligned editor view to " + Args.front());
+		}});
 		RegisterCommand({"viewport.camera.position", "Gets or sets the editor camera world position.", "viewport.camera.position [x y z]", [this](std::span<const std::string> Args) {
 			if (ViewportClient == nullptr || (!Args.empty() && Args.size() != 3)) return FConsoleCommandResult::Failure("Usage: viewport.camera.position [x y z]");
 			if (!Args.empty())

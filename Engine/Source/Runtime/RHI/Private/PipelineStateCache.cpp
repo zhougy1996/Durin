@@ -107,6 +107,7 @@ namespace Durin
 				else Bytes += sizeof(FEntry) + GetPipelineKeyOwnedBytes(*Key);
 				auto Metadata = Queue.ReserveCacheMetadata(Bytes);
 				auto Pipeline = std::shared_ptr<TPipeline>(new TPipeline(std::move(Observation), Metadata));
+				if constexpr (Graphics) Pipeline->Shaders = {Initializer.BoundShaders.VertexShader, Initializer.BoundShaders.FragmentShader};
 				FEntry Entry{Pipeline, std::move(Metadata)};
 				if constexpr (Graphics)
 					GraphicsEntries.emplace(Initializer, FGraphicsEntry{std::move(Entry), Initializer.BoundShaders.VertexShader,

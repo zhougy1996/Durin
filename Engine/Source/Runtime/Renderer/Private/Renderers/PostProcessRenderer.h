@@ -20,7 +20,9 @@ namespace Durin
 	struct FSceneView;
 	struct FViewInfo;
 	class FRDGBuilder;
-	struct FMaterialSceneTextureUniform;
+	struct FMaterialSceneTexturePassParameters;
+	struct FMaterialSceneTextureBindings;
+	class FRDGParameterResolver;
 	struct FRDGTextureParameter;
 	struct FSceneColorGraphOutput;
 	class FPostProcessVertexShader;
@@ -45,7 +47,7 @@ namespace Durin
 		FGraphicsPipelineStateInitializer PipelineInitializer;
 		std::vector<FRHIShaderParameterResource> Bindings;
 		std::vector<TRefCountPtr<FRHIResource>> Resources;
-		bool bRejectBindings = false;
+		bool bFailSceneTextureView = false;
 	};
 
 	enum class EPostProcessOutputLoad { ClearView, ClearFamily, Load };
@@ -92,23 +94,23 @@ namespace Durin
 			-> FPostProcessRenderer& = delete;
 
 		auto AddFamilyClearPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-			std::span<const FViewInfo> Views, FRDGTextureHandle Color, FRDGTextureHandle Depth) -> bool;
+			std::span<const FViewInfo> Views, FRDGTextureRef Color, FRDGTextureRef Depth) -> bool;
 		auto Prepare_RenderThread(FRHICommandListImmediate& Commands, const FViewInfo& View, const FScene* Scene,
 			const FSceneViewRenderOptions& Options, EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad, FPreparedPostProcess& Draw) -> bool;
 		auto AddBloomPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 			const std::shared_ptr<const FPreparedBloom>& Draw, const FSceneView& View,
 			const FSceneColorGraphOutput& SceneColor)
-			-> FRDGTextureParameter;
+			-> FRDGTextureSRVRef;
 		static auto DescribeSceneTargets(uint32 Width, uint32 Height)
 			-> std::array<FRHITextureCreateDesc, 2>;
 		auto Draw_RenderThread(
 			FRHICommandListImmediate& CommandList,
-			FRHITexture* SceneColor, FRHITexture* Output,
+			FRDGTextureSRVRef SceneColor, FRHITexture* Output,
 			const FPreparedPostProcess& Draw, const FClearValueBinding& ClearColor,
-			bool bPresentOutput, const FSceneView& View, FRHITexture* Bloom) -> void;
+			bool bPresentOutput, const FSceneView& View, FRDGTextureSRVRef Bloom) -> void;
 		auto DrawMaterial_RenderThread(FRHICommandListImmediate& Commands,
-			const FPreparedPostProcessMaterial& MaterialDraw, const FSceneView& View, FRHITexture* Input0,
-			FRHITexture* Depth, const FMaterialSceneTextureUniform& Uniform) -> void;
+			const FPreparedPostProcessMaterial& MaterialDraw, const FSceneView& View,
+			const FMaterialSceneTextureBindings& SceneBindings, const FMaterialSceneTexturePassParameters& SceneInputs, const FRDGParameterResolver& Resolver) -> void;
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:

@@ -103,7 +103,7 @@ public: \
 	PRIVATE_RDG_SHADER_VALUE(Name, Payload, TRDGValueWrite<Payload>)
 
 #define RDG_SHADER_TEXTURE_SRV(MemberName, SlangType) \
-	FRDGTextureSRVHandle MemberName; \
+	FRDGTextureSRVRef MemberName = nullptr; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
 		constexpr uint32 Offset = offsetof(FParameters, MemberName); \
@@ -121,14 +121,14 @@ public: \
 	}
 
 #define RDG_SHADER_STORAGE_BUFFER(MemberName, Use) \
-	FRDGBufferParameter MemberName; \
+	std::conditional_t<Use == ERDGUse::Read, FRDGBufferSRVRef, FRDGBufferUAVRef> MemberName = nullptr; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
 		static_assert(PassDomain == ERDGPassType::Compute); \
 		constexpr uint32 Offset = offsetof(FParameters, MemberName); \
 		constexpr auto Access = Use == ERDGUse::Read ? ERHIAccess::ComputeShaderRead : ERHIAccess::ComputeShaderReadWrite; \
-		return {WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<FParameters, decltype(MemberName), FRDGBufferParameter>( \
-			#MemberName, Offset, ERDGParameterMemberKind::Buffer, ERDGResourceKind::Buffer, \
+		return {WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<FParameters, decltype(MemberName), decltype(MemberName)>( \
+			#MemberName, Offset, Use == ERDGUse::Read ? ERDGParameterMemberKind::BufferSRV : ERDGParameterMemberKind::BufferUAV, ERDGResourceKind::Buffer, \
 			ERDGParameterRangeKind::BufferBytes, Use, Access), ERHIBindingType::StorageBuffer), \
 			{.Name = #MemberName, .Offset = Offset, .Size = sizeof(decltype(MemberName)), .ArraySize = 1, \
 				.Type = ERHIBindingType::StorageBuffer, .bGraphResource = true}}; \
@@ -143,7 +143,7 @@ public: \
 	}
 
 #define RDG_SHADER_TEXTURE_UAV(MemberName, SlangType, Use, Discard) \
-	FRDGTextureUAVHandle MemberName; \
+	FRDGTextureUAVRef MemberName = nullptr; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
 		static_assert(PassDomain == ERDGPassType::Compute); \

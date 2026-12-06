@@ -160,7 +160,7 @@ namespace Durin::RendererPrivate
 		std::vector<FRHIShaderParameterResource> Resources(Bindings.GetResources().begin(), Bindings.GetResources().end());
 		Resources.insert(Resources.end(), Additional.GetResources().begin(), Additional.GetResources().end());
 		Bindings.Parameters = std::move(Resources);
-		if (Additional.InstanceIdsAllocation) Bindings.InstanceIdsAllocation = Additional.InstanceIdsAllocation;
+		if (Additional.NativeInstanceIds.Buffer) Bindings.NativeInstanceIds = Additional.NativeInstanceIds;
 		return Bindings;
 	}
 

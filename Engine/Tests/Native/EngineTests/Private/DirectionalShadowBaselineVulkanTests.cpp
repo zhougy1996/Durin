@@ -215,6 +215,7 @@ namespace
 		double ShadowDistance = Durin::FSceneViewDirectionalShadowSettings::DefaultMaxDistance;
 		bool bCullCamera = false;
 		bool bEnableFXAA = true;
+		bool bFailLastCascade = false;
 	};
 
 	// Workers receive the policy selected before dispatch, never the environment.
@@ -1034,6 +1035,15 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		Receiver.Primitives.push_back({{18.0, 14.0, 0.0}, {2.0, 2.0, 1.0}, 90.0});
 		Fixtures.push_back(std::move(Receiver));
 	}
+	const size_t FailedCascade = Fixtures.size();
+	auto Failed = Fixtures.back();
+	Failed.Name = "cascades_missing_last_layer";
+	Failed.bFailLastCascade = true;
+	Fixtures.push_back(Failed);
+	Failed.Name = "cascades_missing_last_layer_unshadowed_reference";
+	Failed.bFailLastCascade = false;
+	Failed.bCastShadows = false;
+	Fixtures.push_back(Failed);
 	std::vector<std::array<Durin::FByteBuffer, Durin::DirectionalShadowCascadeCount>> DepthCaptures;
 	std::vector<FCaptureStatistics> Statistics;
 	Captures.reserve(Fixtures.size());
@@ -1128,7 +1138,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				// Contact-shadow supplement stays off for the shadow-map-only baseline.
 				View.Settings.DirectionalShadow.bEnableContactShadows = false;
 				Durin::FRendererQualificationPolicy Policy;
-				if (Fixture.bCullCamera)
+				if (Fixture.bFailLastCascade) Policy.RasterFailure = Durin::ESceneRasterFailure::DirectionalShadow;
+				if (Fixture.bCullCamera && Fixture.bCastShadows)
 					Policy.ObserveAdmittedDraws = [&](const Durin::FSceneRenderPlan& Plan) {
 						const auto& Camera = Plan.Receiver.StaticMeshes;
 						ASSERT_EQ(Camera.GetNumSections(), 1u);
@@ -1160,13 +1171,28 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSuccessfulDraws, 0u);
 			EXPECT_GT(GLastTelemetry.StaticMesh.StaticMeshSuccessfulDraws, 0u);
 		}
+		else if (Fixture.bFailLastCascade)
+		{
+			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSuccessfulDraws, 0u);
+			EXPECT_EQ(std::ranges::find(GLastSceneRenderGraphCapture.Resources, "Scene.DirectionalShadow",
+				&Durin::FRDGResourceCapture::Name), GLastSceneRenderGraphCapture.Resources.end());
+			const auto Lighting = std::ranges::find(GLastSceneRenderGraphCapture.Passes, "Scene.ProductionDeferred", &Durin::FRDGPassCapture::Name);
+			ASSERT_NE(Lighting, GLastSceneRenderGraphCapture.Passes.end());
+			const auto Default = std::ranges::find(GLastSceneRenderGraphCapture.Resources, "Scene.Default.ShadowArray",
+				&Durin::FRDGResourceCapture::Name);
+			ASSERT_NE(Default, GLastSceneRenderGraphCapture.Resources.end());
+			EXPECT_TRUE(std::ranges::any_of(GLastSceneRenderGraphCapture.Uses, [&](const auto& Use) {
+				return Use.PassDeclarationIndex == Lighting->DeclarationIndex && Use.ResourceId == Default->ResourceId
+					&& Use.Access == Durin::ERHIAccess::GraphicsShaderRead;
+			}));
+		}
 		else if (Fixture.bCastShadows)
 		{
 			ASSERT_TRUE(GReceivedSceneRenderGraphCapture);
 			uint32 CoveredLayers = 0;
 			for (const auto& Parameter : GLastSceneRenderGraphCapture.Parameters)
 			{
-				if (!Parameter.FieldPath.ends_with(".Resources.DirectionalShadowOutput")) continue;
+				if (!Parameter.FieldPath.ends_with(".DirectionalShadowOutput")) continue;
 				ASSERT_TRUE(Parameter.bPresent);
 				EXPECT_EQ(Parameter.Access, Durin::ERHIAccess::DepthStencilReadWrite);
 				EXPECT_EQ(Parameter.LoadAction, Durin::ERHIRenderTargetLoadAction::Clear);
@@ -1175,7 +1201,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				EXPECT_EQ(Parameter.ResultAccess, Durin::ERHIAccess::GraphicsShaderRead);
 				for (uint32 Index = 0; Index < Durin::DirectionalShadowCascadeCount; ++Index)
 				{
-					const auto Leaf = std::format(".Resources.InstanceCulling[{}].InstanceIdsBuffer", Index);
+					const auto Leaf = std::format(".InstanceCulling[{}].InstanceIds[0].GPUSceneInstanceIds", Index);
 					const auto& Fields = GLastSceneRenderGraphCapture.Parameters;
 					const auto Binding = std::ranges::find_if(Fields, [&](const auto& Field) {
 						return Field.PassDeclarationIndex == Parameter.PassDeclarationIndex && Field.FieldPath.ends_with(Leaf);
@@ -1205,25 +1231,25 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				if (Policy != "immediate")
 				{
 					const auto& Capture = GLastSceneRenderGraphCapture;
-					const auto& Fields = Capture.Parameters;
+					const auto Array = std::ranges::find(Capture.Resources, "Scene.DirectionalShadow", &Durin::FRDGResourceCapture::Name);
+					ASSERT_NE(Array, Capture.Resources.end());
+					const auto Receiver = std::ranges::find(Capture.Passes, "Scene.ProductionDeferred", &Durin::FRDGPassCapture::Name);
+					ASSERT_NE(Receiver, Capture.Passes.end());
 					for (uint32 Cascade = 0; Cascade < CascadePasses; ++Cascade)
 					{
-						SCOPED_TRACE(Cascade);
 						const auto Producer = std::ranges::find(Capture.Passes,
 							std::format("Scene.DirectionalShadow.Cascade{}", Cascade), &Durin::FRDGPassCapture::Name);
 						ASSERT_NE(Producer, Capture.Passes.end());
-						const auto Written = std::ranges::find_if(Fields, [&](const auto& Field) {
-							return Field.PassDeclarationIndex == Producer->DeclarationIndex
-								&& Field.FieldPath == "FDirectionalShadowCascadeParameters.Completion";
+						const auto Write = std::ranges::find_if(Capture.Uses, [&](const auto& Use) {
+							return Use.ResourceId == Array->ResourceId && Use.PassDeclarationIndex == Producer->DeclarationIndex
+								&& Use.TextureRange.FirstArrayLayer == Cascade && Use.Access == Durin::ERHIAccess::DepthStencilReadWrite;
 						});
-						const auto Read = std::ranges::find(Fields,
-							std::format("FDirectionalShadowCompleteParameters.Cascades[{}]", Cascade), &Durin::FRDGParameterCapture::FieldPath);
-						ASSERT_NE(Written, Fields.end());
-						ASSERT_NE(Read, Fields.end());
-						ASSERT_TRUE(Written->bPresent && Read->bPresent);
-						EXPECT_EQ(Written->Use, Durin::ERDGUse::Write);
-						EXPECT_EQ(Read->Use, Durin::ERDGUse::Read);
-						EXPECT_EQ(Read->ResourceId, Written->ResourceId);
+						ASSERT_NE(Write, Capture.Uses.end());
+						EXPECT_TRUE(std::ranges::any_of(Capture.Uses, [&](const auto& Use) {
+							return Use.ResourceId == Array->ResourceId && Use.PassDeclarationIndex == Receiver->DeclarationIndex
+								&& Use.TextureRange.FirstArrayLayer == Cascade && Use.Version == Write->Version
+								&& Use.Access == Durin::ERHIAccess::GraphicsShaderRead;
+						})) << Cascade;
 					}
 				}
 			}
@@ -1280,6 +1306,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 	}
 
 	ASSERT_EQ(Captures.size(), Fixtures.size());
+	EXPECT_EQ(Captures[FailedCascade], Captures[FailedCascade + 1]);
+	EXPECT_GT(CountChangedPixels(Captures[FailedCascade - 1], Captures[FailedCascade], 2), 0u);
 	for (const size_t SlopedIndex : {size_t{1}, MediumParityStart + 1, HighParityStart + 1})
 		EXPECT_EQ(CountChangedPixels(Captures[SlopedIndex], Captures[SlopedReference], 2), 0u)
 			<< Fixtures[SlopedIndex].Name;
@@ -1309,7 +1337,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 			<< ", max exposed-floor loss=" << MaxLitLoss
 			<< ", min shadow contrast=" << MinShadowContrast << '\n';
 	}
-	for (size_t Index = OffCameraStart; Index < Fixtures.size(); Index += 2)
+	for (size_t Index = OffCameraStart; Index < FailedCascade; Index += 2)
 		EXPECT_GT(CountChangedPixels(Captures[Index], Captures[Index + 1], 2), 0u) << Fixtures[Index].Name;
 	EXPECT_EQ(Captures[RecordingParityStart], Captures[RecordingParityStart + 1]);
 	EXPECT_EQ(Captures[RecordingParityStart], Captures[RecordingParityStart + 2]);

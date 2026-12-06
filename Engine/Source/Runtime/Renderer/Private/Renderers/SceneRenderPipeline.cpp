@@ -61,7 +61,10 @@ namespace Durin
 
 		FSceneRenderTelemetry& Telemetry = ViewInfo.Observation.Telemetry;
 		const bool bObserveViewTelemetry = IsViewRenderTelemetryObserved();
-		ViewInfo.Observation.MeshDrawCommandStats = RendererPrivate::FMeshDrawCommandStatsManager({.bDrawStats = OutStatistics || bObserveViewTelemetry, .bGPUVisibility = bObserveViewTelemetry});
+		const bool bCapturePrimary = Family.bCaptureGraph && !bPrepareOnly && &ViewInfo == &Views.front();
+		ViewInfo.Observation.MeshDrawCommandStats = RendererPrivate::FMeshDrawCommandStatsManager({
+			.bDrawStats = OutStatistics || bObserveViewTelemetry || bCapturePrimary,
+			.bGPUVisibility = bObserveViewTelemetry || bCapturePrimary});
 		ViewInfo.Logical.Qualification = GetRendererQualificationPolicy();
 		Telemetry.View.VolumetricCloud.VolumetricCloudQuality =
 			CanonicalizeVolumetricCloudQuality(ViewInfo.Settings.VolumetricCloud.Quality);
@@ -159,7 +162,7 @@ namespace Durin
 		Telemetry.View.StaticMesh.WithheldPrimitives = AdmitStaticMeshDraws(
 			ViewPlan.Receiver.StaticMeshes, ViewInfo.Resolved.Scene.Receiver.StaticMeshes);
 		if (!RendererPrivate::SetupMeshDrawCommands(CommandList, ViewPlan.Receiver.StaticMeshes,
-			ViewInfo.Resolved.Scene.Receiver.StaticMeshes, Options.bEnableDynamicInstancing, &Graph))
+			ViewInfo.Resolved.Scene.Receiver.StaticMeshes, Options.bEnableDynamicInstancing, &Graph, Qualification.RejectGBufferPrimitive))
 			return ERenderViewResult::RendererResourcesUnavailable;
 		if (ViewInfo.Resolved.Scene.DirectionalShadow && ViewInfo.Resolved.Scene.DirectionalShadow->bEnabled)
 			for (uint32 Cascade = 0; Cascade < ViewPlan.DirectionalShadow->View.CascadeCount; ++Cascade)
@@ -363,6 +366,19 @@ namespace Durin
 			FinishSubmission(Views[Index], Graph,
 				Index < Result.PerViewStatistics.size() ? &Result.PerViewStatistics[Index] : nullptr, Scope);
 		}
+		if (Result.GraphCapture && !Views.empty())
+		{
+			const auto& Primary = Views.front();
+			const auto& Draws = Primary.Resolved.Scene.Receiver.StaticMeshes.Observations;
+			Result.InstanceCulling.LocalDirectDraws = Draws.GBufferLocalDirectSubmissions;
+			Result.InstanceCulling.IndirectDraws = Draws.GBufferIndirectSubmissions;
+			if (auto Query = Primary.Observation.Telemetry.View.GBuffer.GPUCullingVisibility)
+				Result.InstanceCulling.PollVisibility = [Query](FGPUCullingVisibilityCounts& Counts) {
+					const auto State = Query->GetState();
+					if (State == ERHIGPUReadbackState::Ready) Counts = Query->GetCounts().value();
+					return State;
+				};
+		}
 		if (!Result.PerViewStatistics.empty() && Views.size() == 1)
 			Result.PerViewStatistics.front().Summary.DrawCalls = RecordedDraws;
 	}
@@ -483,7 +499,7 @@ namespace Durin
 			const auto MeshCommands = bPrepareOnly
 				? StaticMeshRenderer.CheckDrawCommands_RenderThread(CommandList, Scene, ViewInfo, Receiver, ResolvedReceiver)
 				: StaticMeshRenderer.BindDrawCommands_RenderThread(CommandList, Scene, ViewInfo, Receiver, ResolvedReceiver,
-					ResolvedSceneResources.Lighting.UniformBuffer, ResolvedSceneResources.Lighting.GetLocalRange());
+					FStaticMeshRenderer::EGPUSceneBindingSource::RenderGraph, ResolvedSceneResources.Lighting.UniformBuffer, ResolvedSceneResources.Lighting.GetLocalRange());
 			if (MeshCommands.Uniforms == FStaticMeshRenderer::EUniformPreparation::Failed)
 				return ERenderViewResult::RendererResourcesUnavailable;
 			FeatureBatch.Observe(MeshCommands.IsComplete());

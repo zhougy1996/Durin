@@ -78,6 +78,7 @@
         "Public/Components/MeshComponent.h",
         "Public/Components/PhysicsComponent.h",
         "Public/Components/StaticMeshComponent.h",
+        "Public/Components/InstancedStaticMeshComponent.h",
         "Public/Components/SplineMeshComponent.h",
         "Public/StaticMesh/StaticMesh.h",
         "Public/StaticMesh/StaticMeshImportSettings.h",

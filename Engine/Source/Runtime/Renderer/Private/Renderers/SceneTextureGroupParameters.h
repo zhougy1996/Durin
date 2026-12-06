@@ -10,7 +10,7 @@ namespace Durin::SceneTextureGroups
 {
 	// Return the original pass member because the resolver authorizes reads by address.
 	template<typename Resources>
-	auto FindPersistentTextureRead(const Resources& Parameters, FRDGTextureHandle Handle,
+	auto FindPersistentTextureRead(const Resources& Parameters, FRDGTextureRef Handle,
 		const FRDGTextureParameter* AdditionalRead = nullptr)
 		-> const FRDGTextureParameter*
 	{
@@ -29,7 +29,7 @@ namespace Durin::SceneTextureGroups
 	public:
 		struct FTextureInput final
 		{
-			FRDGTextureHandle Handle;
+			FRDGTextureRef Handle = nullptr;
 			const FRHITexture* Texture = nullptr;
 		};
 
@@ -64,21 +64,21 @@ namespace Durin::SceneTextureGroups
 
 	template<typename Resources>
 	auto ResolvePersistentTexture(const FRDGParameterResolver& Resolver, const Resources& Parameters,
-		FRDGTextureHandle Handle, const FRDGTextureParameter* AdditionalRead = nullptr) -> FRHITexture*
+		FRDGTextureRef Handle, const FRDGTextureParameter* AdditionalRead = nullptr) -> FRHITexture*
 	{
 		const auto* Field = FindPersistentTextureRead(Parameters, Handle, AdditionalRead);
 		return Field ? Resolver.GetTexture(*Field) : nullptr;
 	}
 
 	template<typename Resources>
-	auto AssignSkyRead(Resources& Parameters, FRDGTextureHandle Sky, FRHITexture* Texture) -> void
+	auto AssignSkyRead(Resources& Parameters, FRDGTextureRef Sky, FRHITexture* Texture) -> void
 	{
 		if (!Sky || !Texture || FindPersistentTextureRead(Parameters, Sky)) return;
 		Parameters.EnvironmentSky = FRDGTextureParameter{Sky, GetFullTextureSubresourceRange(*Texture)};
 	}
 
 	template<typename Resources, typename Environment>
-	auto ResolveSky(const FRDGParameterResolver& Resolver, const Resources& Parameters, FRDGTextureHandle Sky, const Environment* Input) -> std::optional<Environment>
+	auto ResolveSky(const FRDGParameterResolver& Resolver, const Resources& Parameters, FRDGTextureRef Sky, const Environment* Input) -> std::optional<Environment>
 	{
 		if (!Input) return std::nullopt;
 		auto Result = *Input;
@@ -98,7 +98,7 @@ namespace Durin::SceneTextureGroups
 	}
 
 	template<typename Wrapper>
-	auto FillGBuffer(const std::optional<FGBufferTextureHandles>& Textures, Wrapper& Material, Wrapper& Normals, Wrapper& Surface) -> void
+	auto FillGBuffer(const std::optional<FGBufferTextures>& Textures, Wrapper& Material, Wrapper& Normals, Wrapper& Surface) -> void
 	{
 		const std::array Members{&Material, &Normals, &Surface};
 		for (size_t Index = 0; Index < Members.size(); ++Index)
@@ -110,7 +110,7 @@ namespace Durin::SceneTextureGroups
 	}
 
 	template<typename Wrapper>
-	auto FillGBuffer(const std::optional<FGBufferTextureHandles>& Textures, std::array<Wrapper, 3>& Parameters) -> void
+	auto FillGBuffer(const std::optional<FGBufferTextures>& Textures, std::array<Wrapper, 3>& Parameters) -> void
 	{
 		FillGBuffer(Textures, Parameters[0], Parameters[1], Parameters[2]);
 	}

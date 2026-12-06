@@ -128,10 +128,15 @@ namespace Durin
 			auto& View = Views[Index];
 			std::optional<FGBufferViewBindings> Bindings;
 			if (View.PipelineState.bNeedsGBuffer)
+			{
 				Bindings = GBufferLayout.BindView(Index,
 					View.Logical.PreparedView->Receiver.StaticMeshes.GBufferLayout, *SceneTextures.GBuffer);
+				if (View.Logical.Qualification.RasterFailure == ESceneRasterFailure::GBuffer)
+					Bindings->Textures.Colors[0] = nullptr;
+			}
 			if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
 			AddBasePasses(Graph, Commands, View, Bindings);
+			if (FamilyPipelineState.UsesDeferredSceneColor() && !View.GBufferOutput.Textures) return false;
 		}
 
 		for (size_t Index = 0; Index < Views.size(); ++Index)
@@ -230,9 +235,10 @@ namespace Durin
 			.SceneTextures = SceneTextures, .bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,
 			.GBuffer = Bindings, .DebugRenderer = Service.GBufferDebugRenderer, .Options = Options,
 			.Failure = Logical.Qualification.GPUCullingFailure,
+			.bFailDebugUniform = Logical.Qualification.bFailGBufferDebugUniform,
 			.bIsolatedDeferred = Logical.Requirements.bIsolatedDeferred});
 		if (PreparedView.OcclusionFeedback && View.Transaction.ViewState)
-			View.Transaction.ViewState->HZBOcclusionTester.Submit(Graph, View.GBufferOutput, PreparedView.OcclusionFeedback);
+			View.Transaction.ViewState->HZBOcclusionTester.Submit(Graph, View.GBufferOutput, Resolved.Scene.Receiver.StaticMeshes, PreparedView.OcclusionFeedback);
 	}
 
 	auto FSceneRenderer::AddLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View) -> void
@@ -255,9 +261,9 @@ namespace Durin
 			PreparedView.Environment ? &*PreparedView.Environment : nullptr;
 		const auto DirectionalShadowOutput =
 			AddDirectionalShadowPasses(Graph, { .ShadowRecord = DirectionalShadow,
-				.Shadow = GraphResources.DirectionalShadow,
 				.Renderer = Service.DirectionalShadowRenderer,
-				.Resolved = Resolved.Scene, .Telemetry = Telemetry});
+				.Resolved = Resolved.Scene, .Telemetry = Telemetry,
+				.bFailLastCascade = Logical.Qualification.RasterFailure == ESceneRasterFailure::DirectionalShadow});
 		const auto AmbientOcclusionOutput =
 			AddAmbientOcclusionPasses(Graph, Commands, { .View = View,
 				.GBuffer = View.GBufferOutput,
@@ -272,7 +278,6 @@ namespace Durin
 				.Resolved = Resolved.Scene, .Telemetry = Telemetry,
 				.Allocator = Service.RDGAllocator,
 				.Renderer = Service.ContactShadowRenderer,
-				.DirectionalShadow = DirectionalShadowOutput,
 				.GBuffer = View.GBufferOutput, .Prepared = Resolved.Scene.ContactShadow,
 				.Extent = SceneTextures.Extent});
 		const auto CloudShadowOutput =
@@ -286,7 +291,7 @@ namespace Durin
 				.Density = GraphResources.CloudDensity,
 				.Prepared = Resolved.Scene.VolumetricCloudPasses.Shadow});
 		View.DeferredOutput =
-			AddDeferredDirectionalLightingPasses(Graph, { .View = View,
+			AddDeferredDirectionalLightingPasses(Graph, Commands, { .View = View,
 				.Options = Options, .DirectionalShadow = DirectionalShadowOutput,
 				.GBuffer = View.GBufferOutput, .AmbientOcclusion = AmbientOcclusionOutput,
 				.ContactShadow = ContactShadowOutput, .CloudShadow = CloudShadowOutput,
@@ -298,7 +303,8 @@ namespace Durin
 				.DefaultShadowArray = GraphResources.DefaultShadowArray,
 				.Environment = GraphResources.Environment,
 				.Extent = SceneTextures.Extent,
-				.Outputs = {.bSceneColor = bDeferredSceneColor, .bIsolated = Logical.Requirements.bIsolatedDeferred}});
+				.Outputs = {.bSceneColor = bDeferredSceneColor, .bIsolated = Logical.Requirements.bIsolatedDeferred},
+				.bOmitIsolatedLightingUniform = Logical.Qualification.bOmitIsolatedLightingUniform});
 		const FSceneGeometryRecordInputs GeometryInputs{
 			View, Environment, PreparedView.Receiver};
 		const auto BaseSceneOutput = AddBaseScenePasses(Graph, { .Record = GeometryInputs,
@@ -322,11 +328,12 @@ namespace Durin
 			.Resolved = ResolvedCloud, .Telemetry = Telemetry,
 			.Temporal = View.Transaction.Temporal, .ViewState = View.Transaction.ViewState,
 			.Density = GraphResources.CloudDensity, .Prepared = Resolved.Scene.VolumetricCloudPasses.Spatial,
-			.BaseScene = BaseSceneOutput, .CloudShadow = CloudShadowOutput, .Qualification = Logical.Qualification,
+			.BaseScene = BaseSceneOutput, .CloudShadow = CloudShadowOutput,
+			.Qualification = Logical.Qualification,
 			.Extent = SceneTextures.Extent});
 		const auto WaterOutput = AddSingleLayerWaterPasses(Graph, Commands, View,
 			CloudCompositeOutput, Resolved.Scene, Service.FullscreenGeometry,
-			GraphResources.Environment, GraphResources.DirectionalShadow, SceneTextures.Extent,
+			GraphResources.Environment, DirectionalShadowOutput, SceneTextures.Extent,
 			Logical.Qualification);
 		View.SceneColorOutput = AddSceneColorPasses(Graph, { .Record = GeometryInputs,
 			.BaseScene = WaterOutput,
@@ -340,12 +347,13 @@ namespace Durin
 	{
 		const auto& Logical = View.Logical;
 		AddPostProcessPasses(Graph, Commands, { .View = View, .GBufferDebugMode = Family.Options.GBufferDebugMode, .SceneColor = View.SceneColorOutput,
-			.GBuffer = View.GBufferOutput, .Deferred = View.DeferredOutput,
+			.GBuffer = View.GBufferOutput, .IsolatedDisplayColor = View.DeferredOutput.DisplayColor,
 			.GBufferDebug = Service.GBufferDebugRenderer,
 			.Renderer = Service.PostProcessRenderer, .Telemetry = View.Observation.Telemetry,
 			.Output = GetOutputTexture(),
 			.Extent = SceneTextures.Extent,
 			.bGBufferDebug = View.PipelineState.bGBufferDebug,
+			.bFailDebugUniform = Logical.Qualification.bFailGBufferDebugUniform,
 			.OutputReady = OutputReady,
 			.bPresentOutput = FamilyPipelineState.bPresentOutput, .Draw = std::move(View.Resolved.Scene.PostProcess)});
 		AddEditorAssistancePasses(Graph, { .View = View,
@@ -371,19 +379,12 @@ namespace Durin
 		const auto& Resolved = View.Resolved;
 
 		auto ImportPersistentTexture = [&](std::string_view Name,
-			FRHITexture* Texture) -> FRDGTextureHandle {
+			FRHITexture* Texture) -> FRDGTextureRef {
 			if (!Texture) return {};
 			return Graph.RegisterExternalTexture(FTextureRHIRef(Texture), Name,
 				ERHIAccess::GraphicsShaderRead,
 				ERHIAccess::GraphicsShaderRead);
 		};
-		FRHITexture* DirectionalShadowTexture =
-			Service.DirectionalShadowRenderer.GetTexture_RenderThread();
-		if (PreparedView.DirectionalShadow && Resolved.Scene.DirectionalShadow
-			&& Resolved.Scene.DirectionalShadow->bEnabled
-			&& DirectionalShadowTexture != nullptr)
-			GraphResources.DirectionalShadow = ImportPersistentTexture(
-				"Scene.DirectionalShadow", DirectionalShadowTexture);
 		if (Resolved.Scene.VolumetricCloud)
 		{
 			const auto& Textures = PreparedView.VolumetricCloud->Textures;

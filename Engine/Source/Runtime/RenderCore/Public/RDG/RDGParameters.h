@@ -6,17 +6,20 @@
 
 namespace Durin
 {
+	struct FShaderParameterBinding;
+	struct FRHIShaderParameterResource;
+
 	// Carries a graph-local texture handle and its exact runtime subresource range.
 	struct FRDGTextureParameter final
 	{
-		FRDGTextureHandle Texture;
+		FRDGTextureRef Texture = nullptr;
 		FRHITextureSubresourceRange Range{};
 	};
 
 	// Carries a graph-local buffer handle and its exact runtime byte range.
 	struct FRDGBufferParameter final
 	{
-		FRDGBufferHandle Buffer;
+		FRDGBufferRef Buffer = nullptr;
 		uint64 Offset = 0;
 		uint64 Size = 0;
 	};
@@ -25,7 +28,7 @@ namespace Durin
 	// the shared parameter layout. Ranges are exact and discard is independent.
 	struct FRDGTextureAccess final
 	{
-		FRDGTextureHandle Texture;
+		FRDGTextureRef Texture = nullptr;
 		FRHITextureSubresourceRange Range{};
 		ERDGUse Use = ERDGUse::Read;
 		ERHIAccess Access = ERHIAccess::None;
@@ -34,7 +37,7 @@ namespace Durin
 
 	struct FRDGBufferAccess final
 	{
-		FRDGBufferHandle Buffer;
+		FRDGBufferRef Buffer = nullptr;
 		uint64 Offset = 0;
 		uint64 Size = 0;
 		ERDGUse Use = ERDGUse::Read;
@@ -65,14 +68,14 @@ namespace Durin
 	// Carries a graph-local color attachment and its exact runtime range.
 	struct FRDGColorAttachmentParameter final
 	{
-		FRDGTextureHandle Texture;
+		FRDGTextureRef Texture = nullptr;
 		FRHITextureSubresourceRange Range{};
 	};
 
 	// Carries a graph-local depth/stencil attachment and its runtime range.
 	struct FRDGDepthStencilAttachmentParameter final
 	{
-		FRDGTextureHandle Texture;
+		FRDGTextureRef Texture = nullptr;
 		FRHITextureSubresourceRange Range{};
 	};
 
@@ -80,7 +83,7 @@ namespace Durin
 	// attachment access. These declarations have no managed result state.
 	struct FRDGColorAttachmentBinding final
 	{
-		FRDGTextureHandle Texture;
+		FRDGTextureRef Texture = nullptr;
 		FRHITextureSubresourceRange Range{};
 		ERHIRenderTargetLoadAction LoadAction = ERHIRenderTargetLoadAction::Load;
 		ERHIRenderTargetStoreAction StoreAction = ERHIRenderTargetStoreAction::Store;
@@ -89,7 +92,7 @@ namespace Durin
 
 	struct FRDGDepthStencilAttachmentBinding final
 	{
-		FRDGTextureHandle Texture;
+		FRDGTextureRef Texture = nullptr;
 		FRHITextureSubresourceRange Range{};
 		ERHIRenderTargetLoadAction LoadAction = ERHIRenderTargetLoadAction::Load;
 		ERHIRenderTargetStoreAction StoreAction = ERHIRenderTargetStoreAction::Store;
@@ -116,11 +119,26 @@ namespace Durin
 	// Carries a graph-local texture whose entry/exit transitions are pass-managed.
 	struct FRDGManagedTextureParameter final
 	{
-		FRDGTextureHandle Texture;
+		FRDGTextureRef Texture = nullptr;
 		FRHITextureSubresourceRange Range{};
 	};
 
 	struct FRDGParametersMetadata;
+
+	template<class T>
+	class TRDGUniformBufferRef
+	{
+	public:
+		TRDGUniformBufferRef() = default;
+		// Returns null outside recording or when the current pass did not declare this reference.
+		auto GetRHI() const -> FRHIUniformBuffer*;
+		auto operator->() const -> const T* { return Data; }
+		auto GetOwner() const -> uint64 { return Owner; }
+	private:
+		friend class FRDGBuilder;
+		const T* Data = nullptr;
+		uint64 Owner = 0;
+	};
 
 	// Describes one parameter field in stable declaration order.
 	struct FRDGParameterMemberMetadata final
@@ -148,7 +166,8 @@ namespace Durin
 		bool bPassManagedTransition = false;
 		ERHIAccess ResultAccess = ERHIAccess::None;
 		const FRDGParametersMetadata* NestedParameters = nullptr;
-		const void* ValueTypeIdentity = nullptr;
+		const void* (*ReadUniform)(const void*, uint64) = nullptr;
+		const std::type_info* ValueTypeIdentity = nullptr;
 		bool (*ReadValueHandle)(const void*, uint64&, uint32&) = nullptr;
 		const void* (*ReadOptionalValueAddress)(const void*) = nullptr;
 		// When enabled, this exact graph member also supplies one reflected
@@ -165,6 +184,8 @@ namespace Durin
 		uint32 StructSize = 0;
 		uint32 StructAlignment = 0;
 		std::span<const FRDGParameterMemberMetadata> Members;
+		bool bResourceUniformBuffer = false;
+		ERHIUniformBufferStaticSlot StaticSlot = ERHIUniformBufferStaticSlot::Count;
 	};
 
 	// Describes one non-nested member occurrence in a validated parameter type.
@@ -174,6 +195,22 @@ namespace Durin
 		uint32 Offset = 0;
 		uint32 FirstElementIndex = 0;
 		std::string Path;
+		struct FUniformStep
+		{
+			uint32 Offset;
+			const FRDGParameterMemberMetadata* Member;
+		};
+		std::vector<FUniformStep> UniformPath;
+		auto GetBase(const void* Root, uint64 Owner = 0) const -> const std::byte*
+		{
+			auto* Base = static_cast<const std::byte*>(Root);
+			for (const auto& Step : UniformPath)
+			{
+				Base = static_cast<const std::byte*>(Step.Member->ReadUniform(Base + Step.Offset, Owner));
+				if (!Base) break;
+			}
+			return Base;
+		}
 	};
 
 	// Describes one wrapper instance in deterministic metadata order.
@@ -221,7 +258,8 @@ namespace Durin
 	template<typename ParameterStruct, size_t N>
 	constexpr auto MakeInlineRDGParametersMetadata(
 		std::string_view StructName,
-		const std::array<FRDGParameterMemberMetadata, N>& Members)
+		const std::array<FRDGParameterMemberMetadata, N>& Members, bool bResourceUniformBuffer = false,
+		ERHIUniformBufferStaticSlot StaticSlot = ERHIUniformBufferStaticSlot::Count)
 		-> FRDGParametersMetadata
 	{
 		return FRDGParametersMetadata{
@@ -229,6 +267,8 @@ namespace Durin
 			.StructSize = static_cast<uint32>(sizeof(ParameterStruct)),
 			.StructAlignment = static_cast<uint32>(alignof(ParameterStruct)),
 			.Members = Members,
+			.bResourceUniformBuffer = bResourceUniformBuffer,
+			.StaticSlot = StaticSlot,
 		};
 	}
 
@@ -292,8 +332,10 @@ namespace Durin
 		using FTraits = TRDGParameterMemberTraits<MemberType>;
 		constexpr bool bExpectedWrapper =
 			std::same_as<ExpectedType, FRDGTextureParameter>
-			|| std::same_as<ExpectedType, FRDGTextureSRVHandle>
-			|| std::same_as<ExpectedType, FRDGTextureUAVHandle>
+			|| std::same_as<ExpectedType, FRDGTextureSRVRef>
+			|| std::same_as<ExpectedType, FRDGTextureUAVRef>
+			|| std::same_as<ExpectedType, FRDGBufferSRVRef>
+			|| std::same_as<ExpectedType, FRDGBufferUAVRef>
 			|| std::same_as<ExpectedType, FRDGBufferParameter>
 			|| std::same_as<ExpectedType, FRDGTextureAccess>
 			|| std::same_as<ExpectedType, FRDGBufferAccess>
@@ -470,7 +512,7 @@ namespace Durin
 	{
 		static_assert(Domain == ERDGPassType::Graphics || Domain == ERDGPassType::Compute);
 		return WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<
-			ParameterStruct, MemberType, FRDGTextureSRVHandle>(
+			ParameterStruct, MemberType, FRDGTextureSRVRef>(
 				Name, Offset, ERDGParameterMemberKind::TextureSRV, ERDGResourceKind::Texture,
 				ERDGParameterRangeKind::TextureSubresource, ERDGUse::Read,
 				Domain == ERDGPassType::Graphics ? ERHIAccess::GraphicsShaderRead
@@ -489,7 +531,7 @@ namespace Durin
 		ERDGUse Use, bool bDiscard) -> FRDGParameterMemberMetadata
 	{
 		return WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<
-			ParameterStruct, MemberType, FRDGTextureUAVHandle>(
+			ParameterStruct, MemberType, FRDGTextureUAVRef>(
 				Name, Offset, ERDGParameterMemberKind::TextureUAV, ERDGResourceKind::Texture,
 				ERDGParameterRangeKind::TextureSubresource, Use,
 				ERHIAccess::ComputeShaderReadWrite, bDiscard), ERHIBindingType::StorageImage);
@@ -518,6 +560,19 @@ namespace Durin
 			.Kind = ERDGParameterMemberKind::Nested,
 			.NestedParameters = NestedParameters,
 		};
+	}
+
+	template<class T, uint32 Count = 1>
+	auto MakeRDGUniformBufferMetadata(const char* Name, uint32 Offset) -> FRDGParameterMemberMetadata
+	{
+		using Ref = TRDGUniformBufferRef<T>;
+		return {.Name = Name, .Offset = Offset, .ElementSize = sizeof(Ref), .ArraySize = Count, .ElementAlignment = alignof(Ref),
+			.Kind = ERDGParameterMemberKind::Nested, .NestedParameters = T::GetRDGParametersMetadata(),
+			.ReadUniform = [](const void* Address, uint64 Owner) -> const void* {
+				const auto& Uniform = *static_cast<const Ref*>(Address);
+				requiref(!Uniform.GetOwner() || !Owner || Uniform.GetOwner() == Owner, "Foreign RDG uniform buffer");
+				return Uniform.operator->();
+			}};
 	}
 
 	// Declares CPU-only storage that owns no graph use. The layout skips it and no
@@ -570,7 +625,7 @@ namespace Durin
 			.Use = bRead ? ERDGUse::Read : ERDGUse::Write,
 			.bDiscard = bWrite,
 			.ValueTypeIdentity =
-				&RDGPrivate::GValueTypeIdentity<std::remove_cv_t<T>>,
+				&typeid(T),
 			.ReadValueHandle = [](const void* Element, uint64& Owner,
 				uint32& Index) -> bool {
 				const typename FTraits::ValueType* Wrapper = nullptr;
@@ -687,20 +742,20 @@ namespace Durin
 	public:
 		FRDGPassResources(const FRDGPassResources&) = delete;
 		auto operator=(const FRDGPassResources&) -> FRDGPassResources& = delete;
-		RENDERCORE_API auto GetTextureViewCache(FRDGTextureHandle Handle) const -> FRHITextureViewCache&;
-		RENDERCORE_API auto GetTexture(FRDGTextureHandle Handle) const -> FRHITexture*;
-		RENDERCORE_API auto GetBuffer(FRDGBufferHandle Handle) const -> FRHIBuffer*;
+		RENDERCORE_API auto GetTextureViewCache(FRDGTextureRef Handle) const -> FRHITextureViewCache&;
+		RENDERCORE_API auto GetTexture(FRDGTextureRef Handle) const -> FRHITexture*;
+		RENDERCORE_API auto GetBuffer(FRDGBufferRef Handle) const -> FRHIBuffer*;
 		template<typename T>
 		auto ReadValue(TRDGValueHandle<T> Handle) const -> const T&
 		{
 			return *static_cast<const T*>(ResolveValue(Handle.Owner, Handle.Index,
-				&RDGPrivate::GValueTypeIdentity<std::remove_cv_t<T>>, false));
+				&typeid(T), false));
 		}
 		template<typename T>
 		auto WriteValue(TRDGValueHandle<T> Handle) const -> T&
 		{
 			return *static_cast<T*>(ResolveValue(Handle.Owner, Handle.Index,
-				&RDGPrivate::GValueTypeIdentity<std::remove_cv_t<T>>, true));
+				&typeid(T), true));
 		}
 
 	private:
@@ -710,11 +765,14 @@ namespace Durin
 			: Graph(InGraph), PassIndex(InPassIndex)
 		{
 		}
-		RENDERCORE_API auto ResolveValue(uint64 Owner, uint32 Index, const void* TypeIdentity,
+		RENDERCORE_API auto ResolveValue(uint64 Owner, uint32 Index, const std::type_info* TypeIdentity,
 			bool bWrite) const -> void*;
 		friend class FRDGParameterResolver;
+		friend class FRDGTextureView;
+		auto GetDeclaredTextureView(const FRDGTextureView* View) const -> FRHITextureView*;
+		RENDERCORE_API auto ApplyStaticUniformBuffers(FRHICommandListBase& Target) const -> void;
+		RENDERCORE_API auto GetDeclaredUniformBuffer(uint64 Owner, const void* Data) const -> FRHIUniformBuffer*;
 		RENDERCORE_API auto GetDeclaredAttachment(std::string_view FieldPath) const -> FRDGAttachmentView;
-		RENDERCORE_API auto GetTextureViewParameter(uint64 Owner, uint32 Index) const -> FRDGTextureParameter;
 
 		const FRDGBuilder& Graph;
 		uint32 PassIndex = 0;
@@ -755,6 +813,12 @@ namespace Durin
 	class RENDERCORE_API FRDGParameterResolver final
 	{
 	public:
+		// Capture the scheduling pass. The caller joins the recorder before leaving that pass.
+		static auto BindParallelRecording(FRHICommandListBase& Child, TMoveOnlyFunction<void()> Record)
+			-> TMoveOnlyFunction<void()>;
+		static auto FindForCommandList(const FRHICommandListBase& Commands) -> const FRDGParameterResolver*;
+		static auto ForCommandList(const FRHICommandListBase& Commands) -> const FRDGParameterResolver&;
+		~FRDGParameterResolver();
 		FRDGParameterResolver(const FRDGParameterResolver&) = delete;
 		auto operator=(const FRDGParameterResolver&)
 			-> FRDGParameterResolver& = delete;
@@ -762,26 +826,24 @@ namespace Durin
 		auto operator=(FRDGParameterResolver&&)
 			-> FRDGParameterResolver& = delete;
 
+		auto GetShaderTexture(const FRDGTextureParameter& Parameter, ERHIAccess Access) const -> FRHITexture*;
 		auto GetTexture(const FRDGTextureParameter& Parameter) const
 			-> FRHITexture*;
 		template<ERDGParameterMemberKind Kind>
-		auto ResolveTextureView(const TRDGTextureViewHandle<Kind>& View,
-			FRDGTextureParameter& DeclaredView) const -> FRHITexture*
+		auto GetTexture(const TRDGTextureView<Kind>* const& View) const -> FRHITexture*
 		{
 			FindMember(&View, Kind, Kind, false);
-			if (!View) return nullptr;
-			DeclaredView = Resources.GetTextureViewParameter(View.Owner, View.Index);
-			return Resources.GetTexture(DeclaredView.Texture);
-		}
-		template<ERDGParameterMemberKind Kind>
-		auto GetTexture(const TRDGTextureViewHandle<Kind>& View) const -> FRHITexture*
-		{
-			FRDGTextureParameter DeclaredView;
-			return ResolveTextureView(View, DeclaredView);
+			return View ? Resources.GetTexture(View->Texture) : nullptr;
 		}
 		auto GetColorAttachment(const FRDGColorAttachmentBinding& Parameter) const -> FRDGAttachmentView;
 		auto GetDepthStencilAttachment(const FRDGDepthStencilAttachmentBinding& Parameter) const -> FRDGAttachmentView;
 		auto GetTexture(const FRDGTextureAccess& Parameter) const -> FRHITexture*;
+		template<ERDGParameterMemberKind Kind>
+		auto GetBuffer(const TRDGBufferView<Kind>* const& View) const -> FRHIBuffer*
+		{
+			FindMember(&View, Kind, Kind, false);
+			return View ? Resources.GetBuffer(View->Buffer) : nullptr;
+		}
 		auto GetBuffer(const FRDGBufferAccess& Parameter) const -> FRHIBuffer*;
 		auto GetTexture(const FRDGManagedTextureParameter& Parameter) const
 			-> FRHITexture*;
@@ -793,12 +855,11 @@ namespace Durin
 		auto GetDepthStencilAttachment(
 			const FRDGDepthStencilAttachmentParameter& Parameter) const
 			-> FRDGAttachmentView;
-		auto GetTextureViewCache(FRDGTextureHandle Handle) const -> FRHITextureViewCache& { return Resources.GetTextureViewCache(Handle); }
+		auto GetTextureViewCache(FRDGTextureRef Handle) const -> FRHITextureViewCache& { return Resources.GetTextureViewCache(Handle); }
 		auto GetPassName() const -> std::string_view { return PassName; }
 		auto GetPassType() const -> ERDGPassType { return PassType; }
-		template<CRDGParameters ParameterStruct>
-		auto GetShaderParameters(const ParameterStruct& InParameters) const
-			-> FRDGShaderParameterScope;
+		auto GetShaderParameterLayout(const void* Data, const FRDGParametersMetadata* Metadata) const
+			-> const FRDGParameterLayout&;
 		template<typename T>
 		auto ReadValue(const TRDGValueRead<T>& Parameter) const -> const T&
 		{
@@ -832,20 +893,15 @@ namespace Durin
 
 	private:
 		friend class FRDGBuilder;
-		friend class FRDGShaderParameterScope;
+		friend class FRDGTextureView;
+		template<class T> friend class TRDGUniformBufferRef;
+		static auto ResolveCurrentUniformBuffer(uint64 Owner, const void* Data) -> FRHIUniformBuffer*;
 		explicit FRDGParameterResolver(
-			const FRDGPassResources& InResources,
+			FRHICommandListBase& InCommands, const FRDGPassResources& InResources,
 			const FRDGParameterLayout* InLayout,
 			std::span<const std::pair<uint32, uint32>> InOptionalAliases,
 			const void* InParameters, std::string_view InPassName,
-			ERDGPassType InPassType)
-			: Resources(InResources), Layout(InLayout),
-			  OptionalAliases(InOptionalAliases), Parameters(InParameters),
-			  PassName(InPassName), PassType(InPassType)
-		{
-		}
-		auto ValidateShaderParametersIdentity(const void* Data,
-			const FRDGParametersMetadata* InMetadata) const -> void;
+			ERDGPassType InPassType);
 		auto FindMember(const void* Address,
 			ERDGParameterMemberKind ExpectedKind,
 			ERDGParameterMemberKind AlternateKind,
@@ -854,6 +910,8 @@ namespace Durin
 			ERDGParameterMemberKind AlternateKind, bool bOptional) const
 			-> const FRDGParameterLayoutElement&;
 
+		const FRDGParameterResolver* Previous;
+		const FRHICommandListBase& Commands;
 		const FRDGPassResources& Resources;
 		const FRDGParameterLayout* Layout = nullptr;
 		std::span<const std::pair<uint32, uint32>> OptionalAliases;
@@ -862,50 +920,10 @@ namespace Durin
 		ERDGPassType PassType = ERDGPassType::Graphics;
 	};
 
-	// A non-copyable callback-lifetime view of the exact immutable pass object.
-	// It is the only object accepted by composed shader submission.
-	class RENDERCORE_API FRDGShaderParameterScope final
+	template<class T>
+	auto TRDGUniformBufferRef<T>::GetRHI() const -> FRHIUniformBuffer*
 	{
-	public:
-		FRDGShaderParameterScope(const FRDGShaderParameterScope&) = delete;
-		auto operator=(const FRDGShaderParameterScope&)
-			-> FRDGShaderParameterScope& = delete;
-		FRDGShaderParameterScope(FRDGShaderParameterScope&&) = delete;
-		auto operator=(FRDGShaderParameterScope&&)
-			-> FRDGShaderParameterScope& = delete;
-
-		auto GetResolver() const -> const FRDGParameterResolver&
-		{
-			return Resolver;
-		}
-		auto GetData() const -> const void* { return Data; }
-		auto GetMetadata() const -> const FRDGParametersMetadata*
-		{
-			return Layout != nullptr ? Layout->Metadata : nullptr;
-		}
-		auto GetLayout() const -> const FRDGParameterLayout* { return Layout; }
-
-	private:
-		friend class FRDGParameterResolver;
-		FRDGShaderParameterScope(const FRDGParameterResolver& InResolver,
-			const void* InData, const FRDGParameterLayout* InLayout)
-			: Resolver(InResolver), Data(InData), Layout(InLayout)
-		{
-		}
-
-		const FRDGParameterResolver& Resolver;
-		const void* Data = nullptr;
-		const FRDGParameterLayout* Layout = nullptr;
-	};
-
-	template<CRDGParameters ParameterStruct>
-	auto FRDGParameterResolver::GetShaderParameters(
-		const ParameterStruct& InParameters) const
-		-> FRDGShaderParameterScope
-	{
-		const auto* InMetadata = ParameterStruct::GetRDGParametersMetadata();
-		ValidateShaderParametersIdentity(&InParameters, InMetadata);
-		return FRDGShaderParameterScope(*this, &InParameters, Layout);
+		return FRDGParameterResolver::ResolveCurrentUniformBuffer(Owner, Data);
 	}
 
 	using FRDGPassExecute = std::function<void(

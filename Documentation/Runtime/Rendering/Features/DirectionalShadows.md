@@ -109,6 +109,13 @@ path supplies all cascades; recorded cascade passes supply their own snapshot.
 RDG collects compatible aliased reads without clearing parameter fields or
 requiring a shadow-specific deduplication step. Distinct ID buffers, precise
 ranges, per-cascade bindings and allocation-count snapshots remain intact.
+Graph construction checks all requested cascade attachment views before importing
+the shadow array. Each cascade writes its depth layer. Deferred lighting reads
+the resulting array, and the telemetry and capture pass observes the recorded
+layers independently. A missing layer prevents publication of the entire array.
+Deferred lighting then binds the default depth array and uses attenuation one
+without sampling it.
+
 External imports still validate entrance/final contracts, and RDG rejects
 incompatible accesses, overlapping writes and invalid ranges.
 

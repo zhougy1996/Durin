@@ -33,11 +33,11 @@ namespace Durin
 		class FCloudFragmentShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_SHADER_PARAMETERS(FCloudFragmentShader)
-				SHADER_PARAMETER_TEXTURE(BaseDensity);
-				SHADER_PARAMETER_TEXTURE(DetailDensity);
-				SHADER_PARAMETER_TEXTURE(WeatherTexture);
-				SHADER_PARAMETER_TEXTURE(SceneDepth);
+			BEGIN_PASS_SHADER_PARAMETERS(FCloudFragmentShader)
+				PASS_SHADER_TEXTURE(BaseDensity);
+				PASS_SHADER_TEXTURE(DetailDensity);
+				PASS_SHADER_TEXTURE(WeatherTexture);
+				PASS_SHADER_TEXTURE(SceneDepth);
 				SHADER_PARAMETER_SAMPLER(DensitySampler);
 				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Params);
 			END_SHADER_PARAMETERS();
@@ -47,14 +47,14 @@ namespace Durin
 		class FCloudComputeShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_SHADER_PARAMETERS(FCloudComputeShader)
-				SHADER_PARAMETER_TEXTURE(BaseDensity);
-				SHADER_PARAMETER_TEXTURE(DetailDensity);
-				SHADER_PARAMETER_TEXTURE(WeatherTexture);
-				SHADER_PARAMETER_TEXTURE(SceneDepth);
+			BEGIN_PASS_SHADER_PARAMETERS(FCloudComputeShader)
+				PASS_SHADER_TEXTURE(BaseDensity);
+				PASS_SHADER_TEXTURE(DetailDensity);
+				PASS_SHADER_TEXTURE(WeatherTexture);
+				PASS_SHADER_TEXTURE(SceneDepth);
 				SHADER_PARAMETER_SAMPLER(DensitySampler);
 				SHADER_PARAMETER_UNIFORM_BUFFER(Params);
-				SHADER_PARAMETER_STORAGE_IMAGE(CloudOutput);
+				PASS_SHADER_STORAGE_IMAGE(CloudOutput);
 			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudComputeShader, FGlobalShader, "/Engine/VolumetricCloud", EShaderFrequency::Compute, "CloudComputeMain");
 		};
@@ -74,9 +74,9 @@ namespace Durin
 		class FCloudTemporalFragmentShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_SHADER_PARAMETERS(FCloudTemporalFragmentShader)
-				SHADER_PARAMETER_TEXTURE(CurrentCloud);
-				SHADER_PARAMETER_TEXTURE(PreviousCloud);
+			BEGIN_PASS_SHADER_PARAMETERS(FCloudTemporalFragmentShader)
+				PASS_SHADER_TEXTURE(CurrentCloud);
+				PASS_SHADER_TEXTURE(PreviousCloud);
 				SHADER_PARAMETER_SAMPLER(HistorySampler);
 				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Params);
 			END_SHADER_PARAMETERS();
@@ -86,11 +86,11 @@ namespace Durin
 		class FCloudCompositeFragmentShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_SHADER_PARAMETERS(FCloudCompositeFragmentShader)
-				SHADER_PARAMETER_TEXTURE(SceneColorTexture);
-				SHADER_PARAMETER_TEXTURE(CloudTexture);
-				SHADER_PARAMETER_TEXTURE(SceneDepthTexture);
-				SHADER_PARAMETER_TEXTURE(DebugTexture);
+			BEGIN_PASS_SHADER_PARAMETERS(FCloudCompositeFragmentShader)
+				PASS_SHADER_TEXTURE(SceneColorTexture);
+				PASS_SHADER_TEXTURE(CloudTexture);
+				PASS_SHADER_TEXTURE(SceneDepthTexture);
+				PASS_SHADER_TEXTURE(DebugTexture);
 				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Params);
 			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudCompositeFragmentShader, FGlobalShader, "/Engine/VolumetricCloudComposite", EShaderFrequency::Fragment, "FragmentMain");
@@ -98,8 +98,8 @@ namespace Durin
 		class FCloudSceneColorCopyShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_SHADER_PARAMETERS(FCloudSceneColorCopyShader)
-				SHADER_PARAMETER_TEXTURE(SceneColorTexture);
+			BEGIN_PASS_SHADER_PARAMETERS(FCloudSceneColorCopyShader)
+				PASS_SHADER_TEXTURE(SceneColorTexture);
 			END_SHADER_PARAMETERS();
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudSceneColorCopyShader, FGlobalShader, "/Engine/CloudSceneColorCopy", EShaderFrequency::Fragment, "FragmentMain");
 		};
@@ -472,7 +472,7 @@ namespace Durin
 
 		using FFallbackResult = TRenderResourceCreateResult<FState::FFallbackPayload>;
 		FState::FFallbackPayload* Fallback = nullptr;
-		if (Input.bRequested && bBaseInputsValid && Input.Textures.Weather == nullptr)
+		if (Input.bRequested && bBaseInputsValid && !Input.Textures.Weather)
 		{
 			Fallback = State->FallbackResources.Resolve(
 				Coordinator.GetGeneration_RenderThread(), [&CommandList]() -> FFallbackResult {
@@ -498,8 +498,8 @@ namespace Durin
 				ReportRendererResourceCreateDiagnostic
 			);
 		}
-		FRHITexture* Weather = Input.Textures.Weather != nullptr ? Input.Textures.Weather : (Fallback != nullptr ? Fallback->WhiteWeather.GetReference() : nullptr);
-		const bool bInputsValid = bBaseInputsValid && Weather != nullptr;
+		const FPassShaderTexture Weather = Input.Textures.Weather ? Input.Textures.Weather : FPassShaderTexture(Fallback ? Fallback->WhiteWeather.GetReference() : nullptr);
+		const bool bInputsValid = bBaseInputsValid && Weather;
 
 		if (Input.bRequested && bInputsValid && Input.Width != 0 && Input.Height != 0
 			&& ComputeTargets != nullptr)
@@ -625,41 +625,47 @@ namespace Durin
 			TimingQuery = GDynamicRHI->RHICreateGPUTimingQuery();
 			if (TimingQuery) CommandList.BeginGPUTimingQuery(TimingQuery);
 		}
-		FRHITexture* Cloud = nullptr;
-		if (Decision.Route == ERoute::Compute)
-		{
-			const std::array InputsToCompute{
-				FRHITextureTransition::Whole(Input.Textures.BaseDensity, ERHIAccess::GraphicsShaderRead, ERHIAccess::ComputeShaderRead),
-				FRHITextureTransition::Whole(Input.Textures.DetailDensity, ERHIAccess::GraphicsShaderRead, ERHIAccess::ComputeShaderRead),
-				FRHITextureTransition::Whole(Weather, ERHIAccess::GraphicsShaderRead, ERHIAccess::ComputeShaderRead),
-				FRHITextureTransition::Whole(Input.Textures.SceneDepth, ERHIAccess::GraphicsShaderRead, ERHIAccess::ComputeShaderRead)
-			};
-			if (!Policy.bGraphManagedTextureAccess)
-				CommandList.TransitionTextures(InputsToCompute);
-			const std::array OutputToCompute{FRHITextureTransition::Whole(ComputeTargets->Cloud, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite)};
-			if (!Policy.bGraphManagedTextureAccess)
-				CommandList.TransitionTextures(OutputToCompute);
-			CommandList.SwitchPipeline(ERHIPipeline::Compute);
-			SetComputePipelineState(CommandList, ComputePayload->PipelineInitializer);
-			FCloudComputeShader::FParameters Params;
+		const auto FillSpatialParameters = [&](auto& Params) {
 			Params.BaseDensity = Input.Textures.BaseDensity;
 			Params.DetailDensity = Input.Textures.DetailDensity;
 			Params.WeatherTexture = Weather;
 			Params.SceneDepth = Input.Textures.SceneDepth;
 			Params.DensitySampler = Input.Textures.DensitySampler;
 			Params.Params = UniformBuffer;
-			Params.CloudOutput = ComputeTargets->Cloud;
+		};
+		FRHITexture* Cloud = nullptr;
+		if (Decision.Route == ERoute::Compute)
+		{
+			if (!ComputeTargets->GraphOutput)
+			{
+				const std::array InputsToCompute{
+					FRHITextureTransition::Whole(Input.Textures.BaseDensity.External, ERHIAccess::GraphicsShaderRead, ERHIAccess::ComputeShaderRead),
+					FRHITextureTransition::Whole(Input.Textures.DetailDensity.External, ERHIAccess::GraphicsShaderRead, ERHIAccess::ComputeShaderRead),
+					FRHITextureTransition::Whole(Weather.External, ERHIAccess::GraphicsShaderRead, ERHIAccess::ComputeShaderRead),
+					FRHITextureTransition::Whole(Input.Textures.SceneDepth.External, ERHIAccess::GraphicsShaderRead, ERHIAccess::ComputeShaderRead)
+				};
+				CommandList.TransitionTextures(InputsToCompute);
+				const std::array OutputToCompute{FRHITextureTransition::Whole(ComputeTargets->Cloud, ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite)};
+				CommandList.TransitionTextures(OutputToCompute);
+			}
+			CommandList.SwitchPipeline(ERHIPipeline::Compute);
+			SetComputePipelineState(CommandList, ComputePayload->PipelineInitializer);
+			FCloudComputeShader::FParameters Params;
+			FillSpatialParameters(Params);
+			Params.CloudOutput = ComputeTargets->GraphOutput ? FPassShaderTexture::FromPass(*ComputeTargets->GraphOutput) : FPassShaderTexture(ComputeTargets->Cloud);
 			SetShaderParameters(CommandList, ComputePayload->ComputeShader, Params);
 			CommandList.Dispatch(Counters.GroupCountX, Counters.GroupCountY, 1);
-			const std::array TextureRestore{
-				FRHITextureTransition::Whole(ComputeTargets->Cloud, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::GraphicsShaderRead),
-				FRHITextureTransition::Whole(Input.Textures.BaseDensity, ERHIAccess::ComputeShaderRead, ERHIAccess::GraphicsShaderRead),
-				FRHITextureTransition::Whole(Input.Textures.DetailDensity, ERHIAccess::ComputeShaderRead, ERHIAccess::GraphicsShaderRead),
-				FRHITextureTransition::Whole(Weather, ERHIAccess::ComputeShaderRead, ERHIAccess::GraphicsShaderRead),
-				FRHITextureTransition::Whole(Input.Textures.SceneDepth, ERHIAccess::ComputeShaderRead, ERHIAccess::GraphicsShaderRead)
-			};
-			if (!Policy.bGraphManagedTextureAccess)
+			if (!ComputeTargets->GraphOutput)
+			{
+				const std::array TextureRestore{
+					FRHITextureTransition::Whole(ComputeTargets->Cloud, ERHIAccess::ComputeShaderReadWrite, ERHIAccess::GraphicsShaderRead),
+					FRHITextureTransition::Whole(Input.Textures.BaseDensity.External, ERHIAccess::ComputeShaderRead, ERHIAccess::GraphicsShaderRead),
+					FRHITextureTransition::Whole(Input.Textures.DetailDensity.External, ERHIAccess::ComputeShaderRead, ERHIAccess::GraphicsShaderRead),
+					FRHITextureTransition::Whole(Weather.External, ERHIAccess::ComputeShaderRead, ERHIAccess::GraphicsShaderRead),
+					FRHITextureTransition::Whole(Input.Textures.SceneDepth.External, ERHIAccess::ComputeShaderRead, ERHIAccess::GraphicsShaderRead)
+				};
 				CommandList.TransitionTextures(TextureRestore);
+			}
 			CommandList.SwitchPipeline(ERHIPipeline::Graphics);
 			Cloud = ComputeTargets->Cloud;
 		}
@@ -675,12 +681,7 @@ namespace Durin
 			CommandList.BindVertexBuffer(0, FullscreenGeometry.GetVertexBuffer_RenderThread(), 0);
 			CommandList.BindIndexBuffer(FullscreenGeometry.GetIndexBuffer_RenderThread(), 0);
 			FCloudFragmentShader::FParameters Params;
-			Params.BaseDensity = Input.Textures.BaseDensity;
-			Params.DetailDensity = Input.Textures.DetailDensity;
-			Params.WeatherTexture = Weather;
-			Params.SceneDepth = Input.Textures.SceneDepth;
-			Params.DensitySampler = Input.Textures.DensitySampler;
-			Params.Params = UniformBuffer;
+			FillSpatialParameters(Params);
 			SetShaderParameters(CommandList, FragmentPayload->FragmentShader, Params);
 			CommandList.DrawIndexed(3, 0, 0);
 			CommandList.EndRenderPass();
@@ -768,6 +769,14 @@ namespace Durin
 		return FSpatial::SelectRoute(Inputs);
 	}
 
+	auto FVolumetricCloudRenderer::PrepareHistoryCandidate(const FTextureRHIRef& Spare, uint32 Width, uint32 Height) -> FTextureRHIRef
+	{
+		if (Spare && Spare->GetSizeX() == Width && Spare->GetSizeY() == Height) return Spare;
+		return RHICreateTexture(FRHITextureCreateDesc::Create2D("VolumetricCloudTemporalHistory", Width, Height, EPixelFormat::RGBA16_FLOAT)
+			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource)
+			.SetClearValue(FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f)));
+	}
+
 	auto FVolumetricCloudRenderer::ReconstructTemporal_RenderThread(
 		FRHICommandListImmediate& CommandList,
 		const FTemporalReconstructionInput& Input
@@ -777,7 +786,7 @@ namespace Durin
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
 		FTemporalReconstructionResult Result{.Cloud = Input.CurrentCloud};
-		if (Input.CurrentCloud == nullptr || Input.View == nullptr
+		if (!Input.CurrentCloud || Input.View == nullptr
 			|| Input.TemporalContext == nullptr || Input.ViewState == nullptr)
 		{
 			return Result;
@@ -795,22 +804,14 @@ namespace Durin
 			return Result;
 		}
 
-		const uint32 Width = Input.CurrentCloud->GetSizeX();
-		const uint32 Height = Input.CurrentCloud->GetSizeY();
+		const uint32 Width = Input.CurrentCloud.GetExtent().x;
+		const uint32 Height = Input.CurrentCloud.GetExtent().y;
 		const bool bHistoryAccepted = Input.TemporalContext->bHistoryValid
 									  && History.CanReproject(
 										  PolicyKey, Input.CloudHistoryKey, Width, Height
 									  );
-		FTextureRHIRef Candidate = History.TakeReusable(Width, Height);
-		if (!Candidate)
-		{
-			Candidate = RHICreateTexture(FRHITextureCreateDesc::Create2D(
-											 "VolumetricCloudTemporalHistory", Width, Height,
-											 EPixelFormat::RGBA16_FLOAT
-			)
-											 .SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource)
-											 .SetClearValue(FClearValueBinding(0.0f, 0.0f, 0.0f, 1.0f)));
-		}
+		FTextureRHIRef Candidate = Input.GraphTargets ? Input.GraphTargets->Candidate
+			: PrepareHistoryCandidate(History.SpareTexture, Width, Height);
 		if (!Candidate)
 			return Result;
 
@@ -885,7 +886,8 @@ namespace Durin
 		);
 		FCloudTemporalFragmentShader::FParameters Params;
 		Params.CurrentCloud = Input.CurrentCloud;
-		Params.PreviousCloud = bHistoryAccepted ? History.CommittedTexture.GetReference() : Input.CurrentCloud;
+		Params.PreviousCloud = !bHistoryAccepted ? Input.CurrentCloud : Input.GraphTargets
+			? Input.GraphTargets->PreviousCloud : FPassShaderTexture(History.CommittedTexture);
 		Params.HistorySampler = Sampler;
 		Params.Params = UniformBuffer;
 		SetShaderParameters(CommandList, Payload->FragmentShader, Params);
@@ -918,7 +920,7 @@ namespace Durin
 	}
 
 	auto FVolumetricCloudRenderer::CopySceneColor_RenderThread(FRHICommandListImmediate& Commands,
-		const FTargets& Targets, FRHITexture* SceneColor) -> bool
+		const FTargets& Targets, FPassShaderTexture SceneColor) -> bool
 	{
 		const auto& Payload = State->CompositeResources;
 		if (!Payload || !Targets.Cloud || !SceneColor) return false;
@@ -933,26 +935,26 @@ namespace Durin
 
 	auto FVolumetricCloudRenderer::Composite_RenderThread(
 		FRHICommandListImmediate& CommandList,
-		const FTargets& CompositeTargets, FRHITexture* SceneColor,
-		FRHITexture* Cloud, FRHITexture* SceneDepth,
-		FRHITexture* ShadowVisibility, bool bHistoryAvailable,
+		const FTargets& CompositeTargets, FPassShaderTexture SceneColor,
+		FPassShaderTexture Cloud, FPassShaderTexture SceneDepth,
+		FPassShaderTexture ShadowVisibility, bool bHistoryAvailable,
 		bool bHistoryAccepted, const FSceneView& View
 	)
 		-> FRHITexture*
 	{
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
-		if (SceneColor == nullptr || Cloud == nullptr || SceneDepth == nullptr
+		if (!SceneColor || !Cloud || !SceneDepth
 			|| View.ViewRect.Width == 0
 			|| View.ViewRect.Height == 0) return nullptr;
 		if (!CompositeTargets.Cloud) return nullptr;
 		const auto& Payload = State->CompositeResources;
 		if (!Payload) return nullptr;
 		FCloudCompositeUniform Uniform;
-		Uniform.Extent[0] = static_cast<float>(SceneColor->GetSizeX());
-		Uniform.Extent[1] = static_cast<float>(SceneColor->GetSizeY());
-		Uniform.Extent[2] = static_cast<float>(Cloud->GetSizeX());
-		Uniform.Extent[3] = static_cast<float>(Cloud->GetSizeY());
+		Uniform.Extent[0] = static_cast<float>(SceneColor.GetExtent().x);
+		Uniform.Extent[1] = static_cast<float>(SceneColor.GetExtent().y);
+		Uniform.Extent[2] = static_cast<float>(Cloud.GetExtent().x);
+		Uniform.Extent[3] = static_cast<float>(Cloud.GetExtent().y);
 		Uniform.Viewport[0] = static_cast<float>(View.ViewRect.X);
 		Uniform.Viewport[1] = static_cast<float>(View.ViewRect.Y);
 		Uniform.Viewport[2] = static_cast<float>(View.ViewRect.Width);
@@ -963,7 +965,7 @@ namespace Durin
 		Uniform.Debug[0] = static_cast<float>(DebugMode);
 		Uniform.Debug[1] = !bHistoryAvailable ? -1.0f
 			: bHistoryAccepted ? 1.0f : 0.0f;
-		Uniform.Debug[2] = ShadowVisibility != nullptr ? 1.0f : 0.0f;
+		Uniform.Debug[2] = ShadowVisibility ? 1.0f : 0.0f;
 		const FRHIUniformBufferRange UniformBuffer =
 			CommandList.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
 		if (UniformBuffer.Buffer == nullptr || UniformBuffer.Size != sizeof(Uniform))
@@ -973,7 +975,7 @@ namespace Durin
 		Params.SceneColorTexture = SceneColor;
 		Params.CloudTexture = Cloud;
 		Params.SceneDepthTexture = SceneDepth;
-		Params.DebugTexture = ShadowVisibility != nullptr ? ShadowVisibility : SceneDepth;
+		Params.DebugTexture = ShadowVisibility ? ShadowVisibility : SceneDepth;
 		Params.Params = UniformBuffer;
 		SetShaderParameters(CommandList, Payload->FragmentShader, Params);
 		CommandList.DrawIndexed(3, 0, 0);

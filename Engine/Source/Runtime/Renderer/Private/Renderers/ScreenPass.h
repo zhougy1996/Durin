@@ -79,7 +79,7 @@ namespace Durin::RendererPrivate
 				if constexpr (!std::same_as<BeforeDrawFunction, std::nullptr_t>)
 					if (!BeforeDraw(P, Resolver)) return;
 				DrawScreenPass(Commands, Geometry, OutputRect, Draw.Pipeline,
-					[&] { SetShaderParameters(Commands, Draw.FragmentShader, P, Resolver); });
+					[&] { SetShaderParameters(Commands, Draw.FragmentShader, P); });
 			}, RasterOptions);
 	}
 }

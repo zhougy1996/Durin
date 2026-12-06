@@ -11,6 +11,17 @@ namespace Durin
 	{
 		static auto Enqueue(FGPUCullingVisibilityQuery& Query, FRHICommandListImmediate& Commands, FRHIBuffer* Buffer) -> void
 		{ Query.Readback.EnqueueCopy(Commands, Buffer, 4); }
+		static auto ReadSingleDraw(const FGPUCullingVisibilityQuery& Query) -> std::optional<FRHIDrawIndexedIndirectArguments>
+		{
+			std::lock_guard Lock(Query.Mutex);
+			if (Query.Readback.GetDataSize() != sizeof(FRHIDrawIndexedIndirectArguments)) return {};
+			const auto* Bytes = Query.Readback.Lock(sizeof(FRHIDrawIndexedIndirectArguments));
+			if (!Bytes) return {};
+			FRHIDrawIndexedIndirectArguments Args;
+			std::memcpy(&Args, Bytes, sizeof(Args));
+			Query.Readback.Unlock();
+			return Args;
+		}
 		static auto Cancel(FGPUCullingVisibilityQuery& Query) -> void { Query.Readback.Cancel(); }
 	};
 }
@@ -25,7 +36,8 @@ namespace Durin::Testing
 		auto RHIEndFrame() -> void override {  }
 		auto RHIBeginDiagnosticRegion(std::string_view Name) -> void override {  }
 		auto RHIEndDiagnosticRegion() -> void override {  }
-		auto RHIBeginRenderPass(const FRHIRenderPassInfo& InInfo, FName InName) -> void override {  }
+		uint32 RenderPassBegins = 0;
+		auto RHIBeginRenderPass(const FRHIRenderPassInfo&, FName) -> void override { ++RenderPassBegins; }
 		auto RHIEndRenderPass() -> void override {  }
 		auto RHIBeginDrawingViewport(FRHIViewport* InViewport, FRHITexture* InRenderTargetRHI) -> void override {  }
 		auto RHIEndDrawingViewport(FRHIViewport* InViewport, bool bInPresent, bool bInLockToVsync) -> void override {  }

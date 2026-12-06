@@ -13,6 +13,7 @@ namespace Durin
 	class FRDGBuilder;
 	class FPrimitiveSceneInfo;
 	struct FGBufferGraphOutput;
+	struct FResolvedStaticMeshView;
 
 	struct FOcclusionViewKey
 	{
@@ -71,7 +72,7 @@ namespace Durin
 			const FScene& Scene, const FRenderResourceGeneration& Generation, uint32 Width, uint32 Height,
 			uint64 Frame, double RealTimeSeconds, std::vector<const FPrimitiveSceneInfo*>& Candidates)
 			-> std::shared_ptr<FOcclusionFeedback>;
-		auto Submit(FRDGBuilder& Graph, const FGBufferGraphOutput& GBuffer,
+		auto Submit(FRDGBuilder& Graph, const FGBufferGraphOutput& GBuffer, const FResolvedStaticMeshView& Meshes,
 			const std::shared_ptr<FOcclusionFeedback>& Feedback) -> void;
 	private:
 		struct FMappedResults

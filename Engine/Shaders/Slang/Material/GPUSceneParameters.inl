@@ -1,5 +1,5 @@
 // Owner parameter declarations; compiler allocation is deliberately absent.
-MATERIAL_PARAMETER(Scene, GPUScenePrimitiveSceneData, StructuredBuffer<float4>, StorageBuffer, StorageBuffer, true, Pass)
-MATERIAL_PARAMETER(Scene, GPUSceneInstanceSceneData, StructuredBuffer<float4>, StorageBuffer, StorageBuffer, true, Pass)
-MATERIAL_PARAMETER(Scene, GPUSceneInstancePayloadData, StructuredBuffer<float4>, StorageBuffer, StorageBuffer, true, Pass)
-MATERIAL_PARAMETER(Scene, GPUSceneInstanceIds, StructuredBuffer<uint>, StorageBuffer, StorageBuffer, true, Pass)
+#define GPU_SCENE_UNIFORM_PARAMETER MATERIAL_PARAMETER
+#include "GPUSceneUniformParameters.inl"
+#undef GPU_SCENE_UNIFORM_PARAMETER
+#include "GPUSceneInstanceIdParameters.inl"

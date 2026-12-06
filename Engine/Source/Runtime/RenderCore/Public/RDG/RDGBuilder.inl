@@ -26,7 +26,7 @@ namespace Durin
 	auto FRDGBuilder::ReadValueAfterExecute(TRDGValueHandle<T> Handle) const -> const T&
 	{
 		return *static_cast<const T*>(ResolveValueAfterExecute(Handle.Owner,
-			Handle.Index, &RDGPrivate::GValueTypeIdentity<std::remove_cv_t<T>>));
+			Handle.Index, &typeid(T)));
 	}
 
 	template<typename T, typename... Args>
@@ -40,7 +40,7 @@ namespace Durin
 			"Render graph values require an unqualified object type");
 		uint32 Index = 0;
 		void* Storage = AllocateValueStorage(Name, StableTypeName,
-			&RDGPrivate::GValueTypeIdentity<T>, sizeof(T), alignof(T),
+			&typeid(T), sizeof(T), alignof(T),
 			[](void* Value) { std::destroy_at(static_cast<T*>(Value)); }, Index);
 		FStorageConstructionScope Construction(*this);
 		std::construct_at(static_cast<T*>(Storage),
@@ -133,6 +133,6 @@ namespace Durin
 		TRDGValueHandle<T> Value, ERDGUse Use) -> void
 	{
 		UseValueErased(Pass, Value.Owner, Value.Index,
-			&RDGPrivate::GValueTypeIdentity<std::remove_cv_t<T>>, Use);
+			&typeid(T), Use);
 	}
 } // namespace Durin

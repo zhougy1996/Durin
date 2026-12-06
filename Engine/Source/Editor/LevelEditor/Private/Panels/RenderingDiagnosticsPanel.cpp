@@ -40,6 +40,39 @@ namespace Durin::LevelEditor
 			return "Unknown";
 		}
 
+		auto DescribeUse(const auto& Use, const FRDGResourceCapture& Resource) -> std::string
+		{
+			if (Resource.Kind == ERDGResourceKind::Token) return "Logical dependency";
+			std::string Role;
+			if (Use.ShaderBindingType)
+			{
+				const auto Type = *Use.ShaderBindingType;
+				const char* Label = Type == ERHIBindingType::Texture ? "Texture" :
+					Type == ERHIBindingType::StorageImage ? "Storage image" : "Storage buffer";
+				Role = std::format("Shader binding {} ({})", Use.ShaderBindingName, Label);
+			}
+			else
+			{
+				switch (Use.Access)
+				{
+				case ERHIAccess::GraphicsShaderRead: Role = "Declared graphics shader read"; break;
+				case ERHIAccess::ComputeShaderRead: Role = "Declared compute shader read"; break;
+				case ERHIAccess::IndirectArgumentRead: Role = "Indirect arguments"; break;
+				case ERHIAccess::TransferRead: Role = "Transfer source"; break;
+				case ERHIAccess::TransferWrite: Role = "Transfer destination"; break;
+				case ERHIAccess::ColorAttachmentReadWrite: Role = "Color attachment access"; break;
+				case ERHIAccess::DepthStencilReadWrite: Role = "Depth/stencil attachment access"; break;
+				default: Role = "Declared access"; break;
+				}
+			}
+			if (Resource.Kind == ERDGResourceKind::Buffer)
+				return std::format("{} | bytes [{}, {})", Role, Use.BufferOffset, Use.BufferOffset + Use.BufferSize);
+			const auto& Range = Use.TextureRange;
+			return std::format("{} | aspect {:#x}, mips [{}, {}), layers [{}, {})", Role,
+				static_cast<uint32>(Range.Aspects), Range.FirstMip, Range.FirstMip + Range.NumMips,
+				Range.FirstArrayLayer, Range.FirstArrayLayer + Range.NumArrayLayers);
+		}
+
 		auto DependencyKindLabel(ERDGDependencyKind Kind) -> const char*
 		{
 			switch (Kind)
@@ -197,6 +230,24 @@ namespace Durin::LevelEditor
 			}
 			if (ImGui::BeginTabItem("Render Graph"))
 			{
+				if (Capture)
+				{
+					const auto& Culling = Graph.InstanceCulling;
+					ImGui::Text("GBuffer local direct draws: %zu  |  Indirect draws: %zu", Culling.LocalDirectDraws, Culling.IndirectDraws);
+					if (Culling.PollVisibility)
+					{
+						FGPUCullingVisibilityCounts Counts;
+						switch (Culling.PollVisibility(Counts))
+						{
+						case ERHIGPUReadbackState::Ready:
+							ImGui::Text("GPU instances: %u visible  |  %u culled  |  %u candidates", Counts.Visible, Counts.Culled, Counts.Candidates);
+							break;
+						case ERHIGPUReadbackState::Pending: ImGui::TextDisabled("GPU instance readback pending"); break;
+						case ERHIGPUReadbackState::Failed: ImGui::TextDisabled("GPU instance readback failed"); break;
+						case ERHIGPUReadbackState::Canceled: ImGui::TextDisabled("GPU instance readback canceled"); break;
+						}
+					}
+				}
 				DrawRenderGraph(Capture);
 				ImGui::EndTabItem();
 			}
@@ -443,13 +494,23 @@ namespace Durin::LevelEditor
 				ImGui::TextWrapped("%s", Pass.Name.c_str());
 				ImGui::TextDisabled("Declaration %u | %s",
 					Pass.DeclarationIndex, PassTypeLabel(Pass.Type));
-				for (const FRDGUseCapture& Use : Capture->Uses)
+				const auto DrawUse = [&](const auto& Use, const std::string& Path) {
+					if (Use.ResourceId >= Capture->Resources.size()) return;
+					const auto& Resource = Capture->Resources[Use.ResourceId];
+					ImGui::BulletText("%s | %s", UseLabel(Use.Use), Resource.Name.c_str());
+					ImGui::TextWrapped("%s", DescribeUse(Use, Resource).c_str());
+					if (!Path.empty()) ImGui::TextWrapped("%s", Path.c_str());
+				};
+				if (Pass.ParameterStructName.empty())
 				{
-					if (Use.PassDeclarationIndex != Pass.DeclarationIndex
-						|| Use.ResourceId >= Capture->Resources.size()) continue;
-					ImGui::BulletText("%s: %s",
-						UseLabel(Use.Use),
-						Capture->Resources[Use.ResourceId].Name.c_str());
+					for (const auto& Use : Capture->Uses)
+						if (Use.PassDeclarationIndex == Pass.DeclarationIndex) DrawUse(Use, Use.ParameterPath);
+				}
+				else
+				{
+					for (const auto& Field : Capture->Parameters)
+						if (Field.PassDeclarationIndex == Pass.DeclarationIndex && Field.bPresent)
+							DrawUse(Field, Field.FieldPath);
 				}
 			}
 		}

@@ -1,4 +1,5 @@
 #include "ShaderBuildVersion.h"
+#include "RHIResources.h"
 #include "Hash/XxHash.h"
 #include "Serialization/BinaryFormat.h"
 
@@ -10,6 +11,7 @@ namespace Durin::ShaderBuildPrivate
 		Writer.WriteString("Durin.ShaderBuild.Compile");
 		Writer.WriteU32(CompileAlgorithmRevision);
 		Writer.WriteU32(ReflectionAlgorithmRevision);
+		Writer.WriteU64(FRHIUniformBufferLayout::InstanceCulling().ComputeStaticLayoutId());
 #if defined(__APPLE__)
 		Writer.WriteU32(MetalTranslationAlgorithmRevision);
 #endif

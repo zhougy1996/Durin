@@ -52,10 +52,9 @@ namespace Durin
 
 		struct FGraphResources
 		{
-			FRDGTextureHandle DirectionalShadow;
 			FCloudDensityInputs CloudDensity;
-			FRDGTextureHandle DefaultWhite;
-			FRDGTextureHandle DefaultShadowArray;
+			FRDGTextureRef DefaultWhite = nullptr;
+			FRDGTextureRef DefaultShadowArray = nullptr;
 			FSceneEnvironmentInputs Environment;
 		};
 

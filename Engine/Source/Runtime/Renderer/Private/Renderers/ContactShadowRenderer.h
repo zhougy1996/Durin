@@ -99,7 +99,7 @@ namespace Durin
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:
-		friend auto AddContactShadowVisibilityPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+		friend RENDERER_API auto AddContactShadowVisibilityPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 			const FContactShadowFeatureInputs& Inputs) -> FContactShadowGraphOutput;
 
 		auto EnsureComputeResources_RenderThread() -> bool;

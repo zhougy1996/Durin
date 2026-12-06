@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "Renderers/SceneTextures.h"
-#include "Renderers/SceneRenderResults.h"
 #include "RendererAPI.h"
 #include "RDG/RDGParameters.h"
 #include "SceneView.h"
@@ -40,14 +39,7 @@ namespace Durin
 		FRDGTextureParameter Selector;
 
 		static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
-		auto Resolve(const FRDGParameterResolver& Resolver, const FGroundTruthAmbientOcclusionPassResult& Result,
-			FRHITexture* White) const -> FAmbientOcclusionLightingTextures;
-	};
-
-	struct FAmbientOcclusionGraphOutput final
-	{
-		TRDGValueHandle<FGroundTruthAmbientOcclusionPassResult> Completion;
-		FAmbientOcclusionLightingParameters Lighting;
+		auto Select(const FRDGTextureParameter* White) const -> FAmbientOcclusionLightingTextures;
 	};
 
 	struct FAmbientOcclusionFeatureInputs final
@@ -61,7 +53,7 @@ namespace Durin
 		const std::optional<FAmbientOcclusionPassSettings>& Prepared;
 	};
 
-	inline constexpr std::string_view AmbientOcclusionPassName = "Scene.AmbientOcclusion";
+	inline constexpr std::string_view AmbientOcclusionPassName = "Scene.AmbientOcclusion.Evaluate";
 	RENDERER_API auto AddAmbientOcclusionPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FAmbientOcclusionFeatureInputs& Inputs)
-		-> FAmbientOcclusionGraphOutput;
+		-> FAmbientOcclusionLightingParameters;
 } // namespace Durin

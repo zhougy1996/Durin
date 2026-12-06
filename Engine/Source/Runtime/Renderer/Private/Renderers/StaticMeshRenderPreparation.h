@@ -463,6 +463,7 @@ namespace Durin
 		FRHITexture* DirectionalShadowTexture = nullptr;
 		FRHISampler* DirectionalShadowSampler = nullptr;
 		FStaticMeshRenderObservations Observations;
+		auto CanPublishGBufferFeedback() const -> bool;
 
 		auto IsReady(const FPreparedStaticMeshDraw& Draw) const -> bool
 		{

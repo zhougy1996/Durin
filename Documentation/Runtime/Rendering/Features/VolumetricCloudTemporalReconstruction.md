@@ -4,7 +4,7 @@ Summary: Defines Renderer-owned cloud quality tiers, low-resolution spatial reco
 
 Modules: RenderCore, Renderer
 
-Last reviewed: 2026-10-29
+Last reviewed: 2026-12-05
 
 ## Quality policy and target extent
 
@@ -52,6 +52,8 @@ Pixels outside the fitted viewport retain scene color. Full-resolution
 [Volumetric cloud spatial rendering](VolumetricCloudSpatialRendering.md).
 
 ## Temporal history and transaction boundary
+
+The scene graph records reconstruction in `Scene.VolumetricCloudTemporal`, between spatial rendering and composite. The temporal pass declares the spatial texture, an eligible previous history texture, and a candidate render target. A matching spare can serve as the candidate. The completion value records whether reconstruction actually published that texture. Composite then samples its own declared history or spatial input. If a spatial input is unavailable at graph construction, the view forwards base scene color and omits reconstruction and composition. If only composition is unavailable, a view with eligible history still records reconstruction and publishes its result. When composition fails during recording, its output target is already a downstream dependency. A successful copy of the declared scene color fills that target and preserves the history committed by reconstruction. Failure of the copy retains the view failure contract.
 
 Each opted-in logical view owns one `FVolumetricCloudViewHistory` inside its
 private `FSceneViewState`. History stores low-resolution scene-linear

@@ -4,6 +4,7 @@
 #include "Renderers/SceneTextures.h"
 #include "Renderers/ScreenPassTexture.h"
 #include "Renderers/InstanceCullingDrawParams.h"
+#include "Renderers/MeshPipelineDescription.h"
 
 #include "Renderers/SceneRendererProfiling.h"
 
@@ -29,11 +30,15 @@ namespace Durin
 		const FPreparedEnvironment* Environment = nullptr;
 		const FPreparedReceiverGeometry& Receiver;
 		bool bRequireEnvironmentTexture = false;
+		const FInstanceCullingDrawParams* MeshPassParameters = nullptr;
 	};
+
+	auto GetMeshLocalLightsSRV(FRDGBuilder& Graph, const FResolvedSceneResources& Scene,
+		std::initializer_list<RendererPrivate::EMeshPipelinePass> Passes) -> FRDGBufferSRVRef;
 
 	BEGIN_RDG_PARAMETERS(FBaseScenePassResources, RENDERER_API)
 		RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
-		RDG_PARAMETER_FIELD(LocalLights, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+		RDG_PARAMETER_FIELD(LocalLights, (FRDGBufferSRVRef), MakeMeshShaderBufferReadMetadata)
 		RDG_PARAMETER_FIELD(DirectionalShadow, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
 		RDG_PARAMETER_FIELD(DefaultWhite, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
 		RDG_PARAMETER_FIELD(DefaultShadowArray, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
@@ -46,13 +51,12 @@ namespace Durin
 	END_RDG_PARAMETERS();
 
 	BEGIN_RDG_PARAMETERS(FBaseScenePassParameters, RENDERER_API)
-		RDG_PARAMETER_FIELD(GBufferCompletion, (std::optional<TRDGValueRead<FGBufferPassResult>>), MakeRDGValueFieldMetadata)
 		RDG_PARAMETER_FIELD(Completion, (TRDGValueWrite<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
 		RDG_PARAMETER_FIELD(Resources, (FBaseScenePassResources), MakeRDGNestedFieldMetadata)
 	END_RDG_PARAMETERS();
 
 	BEGIN_RDG_PARAMETERS(FProductionDeferredPassParameters, RENDERER_API)
-		RDG_PARAMETER_FIELD(Inputs, (FDeferredLightingInputParameters), MakeRDGNestedFieldMetadata)
+		RDG_PARAMETER_FIELD(Inputs, (FDeferredDirectionalLightingPassResources), MakeRDGNestedFieldMetadata)
 		RDG_PARAMETER_FIELD(Predecessor, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
 		RDG_PARAMETER_FIELD(Completion, (TRDGValueWrite<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
 		RDG_PARAMETER_FIELD(SceneColorOutput, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
@@ -62,7 +66,7 @@ namespace Durin
 	{
 		TRDGValueHandle<FSceneColorPassResult> Completion;
 		FScreenPassTexture Color;
-		FRDGTextureHandle Depth;
+		FRDGTextureRef Depth = nullptr;
 	};
 
 	struct FBaseSceneFeatureInputs final
@@ -71,7 +75,7 @@ namespace Durin
 		const FDeferredLightingGraphOutput& Deferred;
 		const FSceneTextures& SceneTextures;
 		bool bLoadSceneTextures = false;
-		const FDirectionalShadowGraphOutput& DirectionalShadow;
+		FRDGTextureRef DirectionalShadow;
 		FDefaultTextureResources& DefaultTextures;
 		FDirectionalShadowRenderer& DirectionalShadowRenderer;
 		FDeferredDirectionalLightingRenderer& DeferredRenderer;
@@ -79,8 +83,8 @@ namespace Durin
 		FSkydomeMeshPass& SkyBox;
 		FResolvedSceneResources& Resolved;
 		FSceneRenderTelemetry& Telemetry;
-		FRDGTextureHandle DefaultWhite;
-		FRDGTextureHandle DefaultShadowArray;
+		FRDGTextureRef DefaultWhite = nullptr;
+		FRDGTextureRef DefaultShadowArray = nullptr;
 		FSceneEnvironmentInputs Environment;
 		bool bDeferredSceneColor;
 		ESceneRasterFailure Failure = ESceneRasterFailure::None;

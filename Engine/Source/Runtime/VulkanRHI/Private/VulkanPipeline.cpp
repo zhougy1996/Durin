@@ -247,7 +247,8 @@ namespace Durin::VulkanRHI
 	FVulkanGraphicsPipelineState::FVulkanGraphicsPipelineState(FVulkanDevice& InDevice,
 		const FVulkanGraphicsPipelineInputs& Inputs, FGraphicsPipelineStateKey InKey,
 		FVulkanPipelineDependencies Dependencies, vk::Result& OutResult)
-		: Device(InDevice), Key(std::move(InKey))
+		: FRHIGraphicsPipelineState(Inputs.Initializer.BoundShaders.VertexShader, Inputs.Initializer.BoundShaders.FragmentShader),
+		  Device(InDevice), Key(std::move(InKey))
 	{
 		// Immutable dependencies and native object creation do not require replay.
 		const auto& Initializer = Inputs.Initializer;

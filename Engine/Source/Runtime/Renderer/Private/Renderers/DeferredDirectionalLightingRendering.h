@@ -38,23 +38,14 @@ namespace Durin
 		RDG_PARAMETER_FIELD(EnvironmentBrdfLut, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
 	END_RDG_PARAMETERS();
 
-	BEGIN_RDG_PARAMETERS(FDeferredLightingInputParameters, RENDERER_API)
-		RDG_PARAMETER_FIELD(DirectionalShadow, (TRDGValueRead<FDirectionalShadowPassResult>), MakeRDGValueFieldMetadata)
-		RDG_PARAMETER_FIELD(GBufferCompletion, (std::optional<TRDGValueRead<FGBufferPassResult>>), MakeRDGValueFieldMetadata)
-		RDG_PARAMETER_FIELD(AmbientOcclusion, (std::optional<TRDGValueRead<FGroundTruthAmbientOcclusionPassResult>>), MakeRDGValueFieldMetadata)
-		RDG_PARAMETER_FIELD(ContactShadow, (std::optional<TRDGValueRead<FContactShadowVisibilityPassResult>>), MakeRDGValueFieldMetadata)
-		RDG_PARAMETER_FIELD(CloudShadow, (std::optional<TRDGValueRead<FVolumetricCloudShadowPassResult>>), MakeRDGValueFieldMetadata)
-		RDG_PARAMETER_FIELD(Resources, (FDeferredDirectionalLightingPassResources), MakeRDGNestedFieldMetadata)
-	END_RDG_PARAMETERS();
-
 	struct FDeferredLightingPersistentInputs final
 	{
-		FRDGTextureHandle DirectionalShadow;
-		FRDGTextureHandle White;
-		FRDGTextureHandle ShadowArray;
-		FRDGTextureHandle Irradiance;
-		FRDGTextureHandle Prefiltered;
-		FRDGTextureHandle BrdfLut;
+		FRDGTextureRef DirectionalShadow = nullptr;
+		FRDGTextureRef White = nullptr;
+		FRDGTextureRef ShadowArray = nullptr;
+		FRDGTextureRef Irradiance = nullptr;
+		FRDGTextureRef Prefiltered = nullptr;
+		FRDGTextureRef BrdfLut = nullptr;
 	};
 
 	struct FDeferredLightingPolicy final
@@ -66,43 +57,28 @@ namespace Durin
 	};
 
 	BEGIN_RDG_PARAMETERS(FDeferredDirectionalLightingPassParameters, RENDERER_API)
-		RDG_PARAMETER_FIELD(Inputs, (FDeferredLightingInputParameters), MakeRDGNestedFieldMetadata)
-		RDG_PARAMETER_FIELD(Completion, (TRDGValueWrite<FIsolatedDeferredPassResult>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(Inputs, (FDeferredDirectionalLightingPassResources), MakeRDGNestedFieldMetadata)
 		RDG_PARAMETER_FIELD(IsolatedDeferredOutput, (FRDGColorAttachmentParameter), MakeRDGAttachmentMetadata,
 			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store, ERHIAccess::GraphicsShaderRead)
 	END_RDG_PARAMETERS();
 
-	struct FDeferredLightingOutcomes final
-	{
-		FDirectionalShadowPassResult DirectionalShadow;
-		FGBufferPassResult GBuffer;
-		FGroundTruthAmbientOcclusionPassResult AmbientOcclusion;
-		FContactShadowVisibilityPassResult ContactShadow;
-		FVolumetricCloudShadowPassResult CloudShadow;
-	};
-
-	RENDERER_API auto ResolveDeferredLightingResources(const FRDGParameterResolver& Resolver, const FDeferredDirectionalLightingPassResources& Resources, const FDeferredLightingOutcomes& Outcomes, const FDeferredLightingPolicy& Policy, const FSceneView& View, const FSceneViewRenderOptions& Options, const FRHIUniformBufferRange& Lighting)
-		-> std::optional<FDeferredDirectionalLightingRenderer::FRenderParameters>;
-
-	// Resolves only the executing callback's original declared members.
-	RENDERER_API auto ResolveDeferredLightingParameters(const FRDGParameterResolver& Resolver, const FDeferredLightingInputParameters& Inputs, const FDeferredLightingPolicy& Policy, const FSceneView& View, const FSceneViewRenderOptions& Options, const FRHIUniformBufferRange& Lighting)
+	RENDERER_API auto SelectDeferredLightingResources(const FDeferredDirectionalLightingPassResources& Resources, const FDeferredLightingPolicy& Policy, const FSceneView& View, const FSceneViewRenderOptions& Options, const FRHIUniformBufferRange& Lighting)
 		-> std::optional<FDeferredDirectionalLightingRenderer::FRenderParameters>;
 
 	struct FDeferredLightingGraphOutput final
 	{
-		TRDGValueHandle<FIsolatedDeferredPassResult> Completion;
-		FDeferredLightingInputParameters Inputs;
+		FDeferredDirectionalLightingPassResources Inputs;
 		FDeferredLightingPolicy Policy;
-		FRDGTextureHandle Isolated;
+		FRDGTextureRef DisplayColor = nullptr;
 	};
 
 	struct FDeferredLightingFeatureInputs final
 	{
 		const FSceneView& View;
 		const FSceneViewRenderOptions& Options;
-		const FDirectionalShadowGraphOutput& DirectionalShadow;
+		FRDGTextureRef DirectionalShadow;
 		const FGBufferGraphOutput& GBuffer;
-		const FAmbientOcclusionGraphOutput& AmbientOcclusion;
+		const FAmbientOcclusionLightingParameters& AmbientOcclusion;
 		const FContactShadowGraphOutput& ContactShadow;
 		const FCloudShadowGraphOutput& CloudShadow;
 		FDefaultTextureResources& DefaultTextures;
@@ -110,14 +86,15 @@ namespace Durin
 		FDeferredDirectionalLightingRenderer& Renderer;
 		FResolvedSceneResources& Resolved;
 		FSceneRenderTelemetry& Telemetry;
-		FRDGTextureHandle DefaultWhite;
-		FRDGTextureHandle DefaultShadowArray;
+		FRDGTextureRef DefaultWhite = nullptr;
+		FRDGTextureRef DefaultShadowArray = nullptr;
 		FSceneEnvironmentInputs Environment;
 		FSceneTextureExtent Extent;
 		FDeferredLightingOutputs Outputs;
+		bool bOmitIsolatedLightingUniform = false;
 	};
 
 	inline constexpr std::string_view DeferredDirectionalLightingPassName = "Scene.DeferredDirectionalLighting";
-	auto AddDeferredDirectionalLightingPasses(FRDGBuilder& Graph, const FDeferredLightingFeatureInputs& Inputs)
+	auto AddDeferredDirectionalLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FDeferredLightingFeatureInputs& Inputs)
 		-> FDeferredLightingGraphOutput;
 } // namespace Durin

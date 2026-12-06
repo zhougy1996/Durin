@@ -49,6 +49,8 @@ namespace Durin
 		uint64 ReuseHits = 0;
 		uint64 ReuseMisses = 0;
 		uint64 Evictions = 0;
+		uint32 UniformBuffersCreated = 0;
+		uint32 TextureViewsPrepared = 0;
 	};
 
 	// The graph owns physical references only while this logical resource is live.

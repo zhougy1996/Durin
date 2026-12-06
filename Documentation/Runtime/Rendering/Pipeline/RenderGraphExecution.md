@@ -4,7 +4,7 @@ Summary: Define how one declared render graph becomes an ordered, bounded submis
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-02
+Last reviewed: 2026-12-05
 
 ## Compilation and Ordering
 
@@ -28,7 +28,7 @@ backward declaration must move the producer before the consumer, with resource
 versions and callback capture lifetimes reviewed. Explicit edges cannot repair
 a resource read declared before its producer.
 
-Each texture subresource and whole buffer carries a produced-value version.
+Each tracked texture subresource or buffer interval carries a produced-value version.
 Value edges connect a producer to readers and read/write consumers; explicit edges also participate
 in reachability. A separate minimal execution frontier preserves required RAW,
 WAR, and WAW order without making overwritten values reachable. A discard
@@ -48,7 +48,7 @@ render graph, which keeps one reader per pipeline and consults it only across
 pipelines.
 
 Same-pass buffer declarations combine
-access masks and advance the resource version once. Every generated dependency
+compatible access masks for tracking and advance each written cell once per pass. Every generated dependency
 also points forward;
 compilation performs no reordering. A same-range overwrite chain therefore
 produces linear rather than all-pairs dependencies.
@@ -93,7 +93,9 @@ The rule is local to a pass and does not erase another pass's dependencies.
 ## Transition and Execution Contract
 
 Each compiled pass owns the buffer and texture transition batches that precede
-its callback. State is tracked per texture subresource and whole buffer. A
+its callback. Textures track each aspect, mip and array layer. Buffers normally
+use one tracking cell. A buffer used for indirect arguments is split at the
+start and end of every declared range on that buffer. A
 discard producer
 sets `bDiscardContents` and preserves the prior compiled access, including
 after a `DontCare` store. Content validity and value reachability are separate
@@ -102,7 +104,11 @@ use carries the compatibility `Discard` wildcard so the backend can recover
 the physical allocation's prior accesses on pool reuse. Final transition batches restore each used imported
 or explicitly finalized texture subresource or buffer used by retained passes.
 Unused texture subresources receive no final transition. Partial buffer discards
-never discard the whole resource; buffer barriers cover the complete allocation.
+preserve surrounding contents. Ordinary buffer barriers cover the allocation.
+Indirect argument barriers and queue handoffs cover their tracked intervals.
+A buffer can therefore be a storage shader output across its full extent and an
+indirect command input for just one record. The two pass declarations retain
+their own byte ranges, access masks and diagnostic identities.
 
 Transitions are coalesced where they are generated. One use of a mip/layer range
 publishes one entry per contiguous run with identical access, discard intent,
@@ -248,6 +254,8 @@ Version counters belong only to lazy diagnostics. Texture uses are reported per
 subresource; buffer uses retain declared byte ranges with resource-wide versions.
 
 ## Execution Plan and Queue Policy
+
+Conditional raster passes occupy independent native render passes. Their predicate runs on the immediate recorder with declared graph values available. Skipping the native body still processes the scheduled resource releases and submission dependencies.
 
 `GetExecutionPlan()` exposes immutable logical submission records. Each
 bounded group contains at most eight consecutive ordinary passes on one logical

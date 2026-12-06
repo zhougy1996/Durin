@@ -7,6 +7,7 @@
 #include "Renderers/GroundTruthAmbientOcclusionRenderer.h"
 #include "Renderers/ContactShadowRenderer.h"
 #include "Renderers/VolumetricCloudSpatialRenderer.h"
+#include "Renderers/VolumetricCloudRenderer.h"
 #include "Renderers/VolumetricCloudShadowRenderer.h"
 
 
@@ -320,14 +321,14 @@ namespace Durin
 		Parameters.LightDirection = FVector3f(0.0f);
 		EXPECT_FALSE(Parameters.IsValid());
 
-		FRenderer::FTextureBindings Bindings;
+		FVolumetricCloudRenderer::FTextureBindings Bindings;
 		EXPECT_FALSE(Bindings.HasRequiredInputs());
 		Bindings.BaseDensity = reinterpret_cast<FRHITexture*>(1);
 		Bindings.DetailDensity = reinterpret_cast<FRHITexture*>(2);
 		Bindings.SceneDepth = reinterpret_cast<FRHITexture*>(3);
 		Bindings.DensitySampler = reinterpret_cast<FRHISampler*>(4);
 		EXPECT_TRUE(Bindings.HasRequiredInputs());
-		EXPECT_EQ(Bindings.Weather, nullptr);
+		EXPECT_FALSE(Bindings.Weather);
 
 		const FRenderer::FRouteInputs Inputs{
 			.bRequested = true,
@@ -519,7 +520,7 @@ namespace Durin
 		EXPECT_EQ(Color.StoreAction, ERHIRenderTargetStoreAction::Store);
 		EXPECT_EQ(Color.FinalLayout, ERHITextureLayout::ShaderReadOnly);
 		EXPECT_EQ(Color.FinalAccess, ERHIAccess::GraphicsShaderRead);
-		EXPECT_EQ(sizeof(FDeferredDirectionalLightingRenderer::FViewUniform), 176u);
+		EXPECT_EQ(sizeof(FDeferredDirectionalLightingRenderer::FViewUniform), 192u);
 		EXPECT_EQ(FDeferredDirectionalLightingRenderer::BytesPerPixel, 8u);
 		EXPECT_EQ(FDeferredDirectionalLightingRenderer::CalculateTargetBytes(1920, 1080), 16'588'800u);
 		EXPECT_GE(FDeferredDirectionalLightingRenderer::MaximumRetainedBytes, 4u * FDeferredDirectionalLightingRenderer::CalculateTargetBytes(1920, 1080));

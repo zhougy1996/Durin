@@ -23,8 +23,7 @@ namespace Durin
 				&& Usage != ERHIBufferLifetimeUsage::SingleFrame
 				&& Usage != ERHIBufferLifetimeUsage::MultiFrame)
 				return false;
-			if (Layout.ConstantBufferSize == 0 || Layout.ConstantBufferSize % 16 != 0) return false;
-			return true;
+			return Layout.ConstantBufferSize % 16 == 0 && (Layout.ConstantBufferSize || !Layout.Resources.empty());
 		}
 
 		auto ValidateUniformBufferReferences(const FRHIUniformBufferLayout& Layout,
@@ -145,14 +144,15 @@ namespace Durin
 		requiref(ValidateUniformBufferLayout(Layout, Usage), "Invalid uniform buffer layout or lifetime usage.");
 		require(InitialData.size() == Layout.ConstantBufferSize);
 		require(ValidateUniformBufferReferences(Layout, References));
-		return GDynamicRHI ? GDynamicRHI->RHICreateUniformBuffer(Layout, Usage, InitialData, References)
+		// Resource-only tables have no backend constant allocation.
+		return GDynamicRHI && Layout.ConstantBufferSize ? GDynamicRHI->RHICreateUniformBuffer(Layout, Usage, InitialData, References)
 			: TRefCountPtr<FRHIUniformBuffer>(new FRHIUniformBuffer(Layout, Usage, InitialData, References));
 	}
 
 	FRHIUniformBuffer::FRHIUniformBuffer(const FRHIUniformBufferLayout& InLayout,
 		ERHIBufferLifetimeUsage Usage, FByteView InitialData, std::span<FRHIResource* const> References)
-		: FRHIResource(ERHIResourceType::UniformBuffer), Layout(InLayout), LifetimeUsage(Usage),
-		PendingData(FRHIBufferUploadData::Copy(InitialData))
+		: FRHIResource(ERHIResourceType::UniformBuffer), Layout(InLayout), StaticLayoutId(Layout.ComputeStaticLayoutId()), LifetimeUsage(Usage),
+		PendingData(InitialData.empty() ? nullptr : FRHIBufferUploadData::Copy(InitialData))
 	{
 		SetResourceTable(References);
 		for (auto* Reference : References) PendingReferences.emplace_back(Reference);
@@ -168,7 +168,7 @@ namespace Durin
 	auto FRHIUniformBuffer::UpdateContents(FByteView Data, std::span<FRHIResource* const> References) -> void
 	{
 		require(IsExecutingRHICommands());
-		PendingData = FRHIBufferUploadData::Copy(Data);
+		PendingData = Data.empty() ? nullptr : FRHIBufferUploadData::Copy(Data);
 		PendingReferences.clear();
 		for (auto* Reference : References) PendingReferences.emplace_back(Reference);
 	}
@@ -187,7 +187,7 @@ namespace Durin
 		require(IsRecording() && Buffer && Data.size() == Buffer->GetSize());
 		require(ValidateUniformBufferReferences(Buffer->GetLayout(), References, Buffer));
 		Buffer->SetResourceTable(References);
-		auto Upload = FRHIBufferUploadData::Copy(Data);
+		auto Upload = Data.empty() ? nullptr : FRHIBufferUploadData::Copy(Data);
 		std::vector<TRefCountPtr<FRHIResource>> Owners;
 		for (auto* Reference : References) Owners.emplace_back(Reference);
 		const auto Bytes = Data.size() + Owners.size() * sizeof(TRefCountPtr<FRHIResource>);
@@ -195,7 +195,7 @@ namespace Durin
 			Upload = std::move(Upload), Owners = std::move(Owners)]() mutable {
 			std::vector<FRHIResource*> References;
 			for (const auto& Owner : Owners) References.push_back(Owner.GetReference());
-			Buffer->UpdateContents(Upload->GetData(), References);
+			Buffer->UpdateContents(Upload ? Upload->GetData() : FByteView{}, References);
 			Upload.reset();
 			Owners.clear();
 			Buffer = nullptr;

@@ -4,7 +4,7 @@ Summary: Define compiler-owned resource allocation, typed binding and graph/RHI 
 
 Modules: RHI, RenderCore
 
-Last reviewed: 2026-11-19
+Last reviewed: 2026-12-05
 
 ## High-Level Flow
 
@@ -88,10 +88,9 @@ while sampling preserves cube interpretation.
 
 ## Render Graph Composed Submission
 
-Mark shader-backed graph resources with `SHADER_PARAMETER_GRAPH_TEXTURE`,
-`...GRAPH_STORAGE_IMAGE` or `...GRAPH_STORAGE_BUFFER`. Supply the callback-local
-`FRDGShaderParameterScope` to the composed submission overload. The graph layout
-supplies capability/range; shader reflection supplies actual descriptor positions.
+Declare shader-backed graph fields on the shader's RDG parameter structure. Assign texture or buffer SRVs and UAVs during setup. In the pass, call `SetShaderParameters(Commands, Shader, Parameters)`. The command list and the address of the registered parameter object identify the current recording scope. The graph supplies access and ranges. The selected shader supplies descriptor positions. Ordinary fields such as uniform buffers come from the same parameter object.
+
+When a producer's completion determines a draw's input, declare every candidate range on the pass during graph setup. Use `BEGIN_PASS_SHADER_PARAMETERS` for the draw layout and select the original member with `FPassShaderTexture::FromPass`. `PASS_SHADER_TEXTURE`, `PASS_SHADER_STORAGE_IMAGE` and `PASS_SHADER_BUFFER_SRV` use the selected member's range and access. Pass the completed draw parameters to `SetShaderParameters`. Submission verifies the command list, pass domain and field address before recording the descriptor batch. Several shader slots can select the same declared fallback. Standalone RHI draws using this layout can supply physical textures outside graph execution.
 
 Each shader instance's bindings cache the static name/type/extent join against
 a non-copyable immutable graph-layout identity. Cache keys observe its token

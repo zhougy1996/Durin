@@ -1015,16 +1015,18 @@ namespace Durin
 	auto FResolvedStaticMeshView::GetInstanceCullingDrawParams(FRDGBuilder& Graph, FInstanceCullingDrawParams Parameters) const -> FInstanceCullingDrawParams
 	{
 		if (!GPUSceneBuffers) return Parameters;
-		Parameters.Scene = GPUSceneBuffers->GetShaderParameters(Graph);
+		Parameters.Scene = Graph.CreateUniformBuffer(GPUSceneBuffers->GetShaderParameters(Graph));
 		// Direct and CPU-compacted commands may coexist with indirect draws.
 		// Each fallback command retains its selected ID buffer; the generated stream
-		// in InstanceIdOffsetBuffer overrides it only for admitted indirect draws.
-		const auto RegisterIds = [&](const FBufferRHIRef& Buffer) {
-			return GPUSceneBuffers->DynamicContext ? GPUSceneBuffers->DynamicContext->GetInstanceIdsParameter(Graph, Buffer)
+		// in the visible stream overrides it only for admitted indirect draws.
+		const auto RegisterIds = [&](const FBufferRHIRef& Buffer) -> TRDGUniformBufferRef<FInstanceIdShaderParameters> {
+			const auto Range = GPUSceneBuffers->DynamicContext ? GPUSceneBuffers->DynamicContext->GetInstanceIdsParameter(Graph, Buffer)
 				: RegisterGPUSceneBuffer(Graph, Buffer);
+			if (!Range.Buffer) return {};
+			return Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Range.Buffer, Range.Offset, Range.Size)});
 		};
-		Parameters.InstanceIdsBuffer = RegisterIds(GPUSceneBuffers->InstanceIds);
-		Parameters.DynamicInstanceIdsBuffer = RegisterIds(DynamicInstancingInstanceIds);
+		Parameters.InstanceIds[Parameters.Direct] = RegisterIds(GPUSceneBuffers->InstanceIds);
+		Parameters.InstanceIds[Parameters.Dynamic] = RegisterIds(DynamicInstancingInstanceIds);
 		return Parameters;
 	}
 	auto CollectGPUScenePrimitives(const FPreparedStaticMeshView& Prepared, const std::shared_ptr<FGPUSceneDynamicContext>& Context)

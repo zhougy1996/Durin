@@ -764,35 +764,6 @@ TEST(FRendererSceneContractTests, ShaderBindingsRecordOnlyChangedSlotsAndRespect
     EXPECT_EQ(Commands.GetNumRecordedCommands(), Before + 5);
 }
 
-TEST(FRendererSceneContractTests, InstanceBindingOverridesPreserveSourcesAndRestoreCachedRanges)
-{
-    using namespace Durin; using namespace RendererPrivate;
-    FRHICommandList Commands; Commands.SwitchPipeline(ERHIPipeline::Graphics);
-    const auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Vertex, FXxHash128{}));
-    const auto A = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("OriginalIds", 64, 4, EBufferUsageFlags::StructuredBuffer));
-    const auto B = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("OverrideIds", 96, 4, EBufferUsageFlags::StructuredBuffer));
-    FMeshDrawShaderBindings Bindings; Bindings.Shader = Shader;
-    Bindings.Parameters = {{A.GetReference(), 2, 7, 0, ERHIBindingType::StorageBuffer, 0, 64}};
-    Bindings.InstanceIdsAllocation = std::pair{2u, 7u};
-    FShaderBindingState State;
-    const auto Before = Commands.GetNumRecordedCommands();
-    ASSERT_TRUE(Bindings.SetOnCommandList(Commands, State));
-    ASSERT_TRUE(Bindings.SetOnCommandList(Commands, State, B, 16));
-    ASSERT_EQ(State.Parameters.size(), 1u);
-    EXPECT_EQ(State.Parameters[0].Resource, B.GetReference());
-    EXPECT_EQ(State.Parameters[0].Offset, 16u); EXPECT_EQ(State.Parameters[0].Size, 80u);
-    EXPECT_EQ(Bindings.Parameters[0].Resource, A.GetReference());
-    EXPECT_EQ(Bindings.Parameters[0].Offset, 0u); EXPECT_EQ(Bindings.Parameters[0].Size, 64u);
-    Bindings.SetOnCommandList(Commands, State, B, 16);
-    EXPECT_EQ(Commands.GetNumRecordedCommands(), Before + 2);
-    EXPECT_FALSE(Bindings.SetOnCommandList(Commands, State, B, 97));
-    EXPECT_FALSE(Bindings.SetOnCommandList(Commands, State, B, 1));
-    ASSERT_TRUE(Bindings.SetOnCommandList(Commands, State));
-    EXPECT_EQ(Commands.GetNumRecordedCommands(), Before + 3);
-    EXPECT_EQ(State.Parameters[0].Resource, A.GetReference());
-    EXPECT_EQ(State.Parameters[0].Offset, 0u); EXPECT_EQ(State.Parameters[0].Size, 64u);
-}
-
 TEST(FRendererSceneContractTests, SourceInvalidationRetiresOnlyItsPreparedHandles)
 {
     using namespace Durin; using namespace RendererPrivate;

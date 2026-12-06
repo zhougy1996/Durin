@@ -7,6 +7,14 @@
 // The builder owns declarations, execution state, immutable compiled records, and lazy diagnostics.
 namespace Durin
 {
+	struct FGraphUniformBuffer final
+	{
+		const std::byte* Parameters;
+		const FRDGParametersMetadata& Type;
+		TRefCountPtr<FRHIUniformBuffer> Native;
+		auto CreateRHI(FRHICommandListBase& Commands, const FRDGPassResources& Resources) -> void;
+	};
+
 	struct FRDGBuilder::FState
 	{
 		struct FExecutionState final
@@ -21,6 +29,7 @@ namespace Durin
 		};
 
 		FExecutionState Execution;
+		std::unordered_map<const void*, FGraphUniformBuffer> UniformBuffers;
 		std::string NameScope;
 		auto Qualify(std::string_view Name) const -> std::string
 		{
@@ -31,16 +40,21 @@ namespace Durin
 		FRDGPhaseTimings Phases;
 		uint64 Owner = 0;
 		std::vector<RDGPrivate::FGraphResource> Resources;
-		std::vector<FRDGTextureParameter> TextureViews;
+		std::vector<std::unique_ptr<FRDGBufferSRV>> BufferSRVs;
+		std::vector<std::unique_ptr<FRDGBufferUAV>> BufferUAVs;
+		std::vector<std::unique_ptr<FRDGTextureSRV>> TextureSRVs;
+		std::vector<std::unique_ptr<FRDGTextureUAV>> TextureUAVs;
 		std::unordered_map<const void*, uint32> ExternalResources;
 		std::vector<RDGPrivate::FGraphPass> Passes;
+
+		auto RegisterExternalResource(RDGPrivate::FGraphResource Resource, const void* Identity) -> uint32;
 
 		auto AddResource(RDGPrivate::FGraphResource Resource) -> void
 		{
 			checkf(!Resource.Name.empty(), "resource name empty");
 			requiref(!Resource.bExternal || Resource.Texture || Resource.Buffer, "physical resource missing: {}", Resource.Name);
-			requiref(!Resource.bExternal || Resource.FinalAccess != ERHIAccess::None, "external final access missing: {}", Resource.Name);
-			requiref(!EnumHasAnyFlags(Resource.FinalAccess, ERHIAccess::Discard | ERHIAccess::Tracked),
+			requiref(!Resource.bExternal || Resource.DeclaredFinalAccess != ERHIAccess::None, "external final access missing: {}", Resource.Name);
+			requiref(!EnumHasAnyFlags(Resource.DeclaredFinalAccess, ERHIAccess::Discard | ERHIAccess::Tracked),
 				"final access invalid: {}", Resource.Name);
 			Resources.push_back(std::move(Resource));
 		}
@@ -97,6 +111,9 @@ namespace Durin
 			// Borrows immutable declaration storage for the builder execution lifetime.
 			std::span<const RDGPrivate::FOptionalAlias> OptionalAliases;
 			std::vector<uint32> ResourceIndices;
+			std::vector<const FRDGTextureView*> TextureViews;
+			std::vector<FGraphUniformBuffer*> UniformBuffers;
+			std::array<FGraphUniformBuffer*, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> StaticUniformBuffers{};
 			// Populated only on the first pass of a native raster group.
 			std::vector<FRasterAttachment> RasterAttachments;
 			// Aliasing barriers follow logical first use even when physical acquisition moves earlier.

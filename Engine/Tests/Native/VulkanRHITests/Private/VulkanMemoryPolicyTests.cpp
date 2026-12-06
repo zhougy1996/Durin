@@ -5,6 +5,7 @@
 #include "Backend/RHICompletionBackend.h"
 #include "../../RDGTestAccess.h"
 #include "RDG/RDG.h"
+#include "RDG/RDGParameterStruct.h"
 
 #include "PCH.VulkanRHI.h"
 #include "DynamicRHI.h"
@@ -28,6 +29,11 @@ namespace Durin::VulkanRHI
 {
 	namespace
 	{
+		BEGIN_RDG_PARAMETERS(FOwnershipReadParameters)
+			RDG_PARAMETER_FIELD(Texture, (FRDGTextureAccess), MakeRDGTextureAccessMetadata)
+		END_RDG_PARAMETERS();
+		DEFINE_RDG_PARAMETERS(FOwnershipReadParameters)
+
 		auto CheckNativeComputeWait(const char* Policy, bool bSameFamily, std::optional<bool> TransferSync2 = {}, bool bRHITransfer = false, bool bThreaded = false) -> void
 		{
 			struct FPolicyScope
@@ -125,12 +131,13 @@ namespace Durin::VulkanRHI
 					for (uint32 Index = 0; Index < 3; ++Index)
 					{
 						const bool bCompute = Index != 1;
-						const auto Pass = FRDGBuilderTestAccessor::AddPass(Graph, std::to_string(Index),
-							bCompute ? ERDGPassType::Compute : ERDGPassType::Graphics);
+						auto Params = Graph.AllocParameters<FOwnershipReadParameters>();
+						Params->Texture = {Imported, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERDGUse::Read,
+							bCompute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead};
+						const auto Pass = Graph.AddPass(std::to_string(Index),
+							bCompute ? ERDGPassType::Compute : ERDGPassType::Graphics, Params,
+							[](FRHICommandListImmediate&, const FOwnershipReadParameters&, const FRDGParameterResolver&) {});
 						if (bCompute) Graph.SetPassAsyncComputeEligible(Pass);
-						FRDGBuilderTestAccessor::UseTexture(Graph, Pass, Imported,
-							{ERHITextureAspect::Color, 0, 1, 0, 1}, ERDGUse::Read,
-							bCompute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead);
 					}
 					Graph.Execute(Commands);
 

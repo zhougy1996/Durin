@@ -219,6 +219,7 @@ namespace Durin::LevelEditor
 	auto FLevelEditorViewportClient::CalcSceneViewFamily(uint32 Width, uint32 Height, const FSceneViewport* Viewport, FSceneViewFamily& Family) const -> bool
 	{
 		if (!FViewportClient::CalcSceneViewFamily(Width, Height, Viewport, Family)) return false;
+		Family.Options.bEnableGPUCulling = bGPUInstanceCulling;
 		auto& View = Family.GetViews().back();
 		View.SetViewRectangle(View.UnconstrainedViewRect);
 		CollectVisualizations(CurrentLevel, View);
@@ -350,6 +351,12 @@ namespace Durin::LevelEditor
 	{
 		if (!std::isfinite(Speed)) return;
 		MovementSpeed = std::clamp(Speed, MinMovementSpeed, MaxMovementSpeed);
+	}
+
+	auto FLevelEditorViewportClient::SetCameraPose(const FVector3& Location, const FQuat& Rotation) -> void
+	{
+		CameraTransform.SetFromTransform(Location, Rotation);
+		ResetFlyMotion();
 	}
 
 	auto FLevelEditorViewportClient::SetCameraLocation(const FVector3& WorldLocation) -> void

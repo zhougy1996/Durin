@@ -75,8 +75,8 @@ namespace Durin
 		RDG_PARAMETER_FIELD(CloudBaseDensityCompute, (FRDGTextureParameter), MakeCloudComputeReadMetadata)
 		RDG_PARAMETER_FIELD(CloudDetailDensityCompute, (FRDGTextureParameter), MakeCloudComputeReadMetadata)
 		RDG_PARAMETER_FIELD(CloudWeatherCompute, (FRDGTextureParameter), MakeCloudComputeReadMetadata)
-		RDG_PARAMETER_FIELD(CloudFragmentOutput, (FRDGManagedTextureParameter), MakeRDGManagedTextureMetadata,
-			ERHIAccess::GraphicsShaderRead, true, ERHIAccess::GraphicsShaderRead)
+		RDG_PARAMETER_FIELD(CloudFragmentOutput, (FRDGColorAttachmentParameter), MakeRDGAttachmentMetadata,
+			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store, ERHIAccess::GraphicsShaderRead)
 		RDG_PARAMETER_FIELD(CloudComputeOutput, (FRDGTextureParameter), MakeRDGComputeTextureWriteMetadata)
 	END_RDG_PARAMETERS();
 
@@ -86,40 +86,53 @@ namespace Durin
 		RDG_PARAMETER_FIELD(Resources, (FVolumetricCloudSpatialPassResources), MakeRDGNestedFieldMetadata)
 	END_RDG_PARAMETERS();
 
+	struct FCloudTemporalPassResult
+	{
+		bool bSpatialValid = false;
+		bool bUseHistoryOutput = false;
+		bool bCandidatePublished = false;
+		bool bHistoryAccepted = false;
+	};
+
+	BEGIN_RDG_PARAMETERS(FCloudTemporalPassParameters, RENDERER_API)
+		RDG_PARAMETER_FIELD(BaseScene, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(Spatial, (TRDGValueRead<FVolumetricCloudSpatialPassResult>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(CurrentCloud, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(PreviousCloud, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(Candidate, (FRDGColorAttachmentParameter), MakeRDGAttachmentMetadata,
+			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store, ERHIAccess::GraphicsShaderRead)
+		RDG_PARAMETER_FIELD(Completion, (TRDGValueWrite<FCloudTemporalPassResult>), MakeRDGValueFieldMetadata)
+	END_RDG_PARAMETERS();
+
 	BEGIN_RDG_PARAMETERS(FVolumetricCloudCompositePassResources, RENDERER_API)
 		RDG_PARAMETER_FIELD(SceneColor, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
 		RDG_PARAMETER_FIELD(SceneDepth, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
-		RDG_PARAMETER_FIELD(CloudBaseDensity, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
-		RDG_PARAMETER_FIELD(CloudDetailDensity, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
-		RDG_PARAMETER_FIELD(CloudWeather, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
 		RDG_PARAMETER_FIELD(CloudShadowVisibility, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
-		RDG_PARAMETER_FIELD(CloudFragment, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
-		RDG_PARAMETER_FIELD(CloudCompute, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
-		RDG_PARAMETER_FIELD(CloudCompositeOutput, (FRDGManagedTextureParameter), MakeRDGManagedTextureMetadata,
-			ERHIAccess::GraphicsShaderRead, true, ERHIAccess::GraphicsShaderRead)
+		RDG_PARAMETER_FIELD(HistoryOutput, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(SpatialCloud, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(CloudCompositeOutput, (FRDGColorAttachmentParameter), MakeRDGAttachmentMetadata,
+			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store, ERHIAccess::GraphicsShaderRead)
 	END_RDG_PARAMETERS();
 
 	BEGIN_RDG_PARAMETERS(FVolumetricCloudCompositePassParameters, RENDERER_API)
 		RDG_PARAMETER_FIELD(BaseScene, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
-		RDG_PARAMETER_FIELD(Spatial, (TRDGValueRead<FVolumetricCloudSpatialPassResult>), MakeRDGValueFieldMetadata)
-		RDG_PARAMETER_FIELD(CloudShadow, (std::optional<TRDGValueRead<FVolumetricCloudShadowPassResult>>), MakeRDGValueFieldMetadata)
+		RDG_PARAMETER_FIELD(Temporal, (TRDGValueRead<FCloudTemporalPassResult>), MakeRDGValueFieldMetadata)
 		RDG_PARAMETER_FIELD(Completion, (TRDGValueWrite<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
 		RDG_PARAMETER_FIELD(Resources, (FVolumetricCloudCompositePassResources), MakeRDGNestedFieldMetadata)
 	END_RDG_PARAMETERS();
 
 	struct FCloudShadowGraphOutput final
 	{
-		// Absence means the feature was not requested; no producer pass exists.
-		TRDGValueHandle<FVolumetricCloudShadowPassResult> Completion;
-		FRDGTextureHandle Visibility;
+		// A scheduled shadow is valid when its receiver GBuffer completes.
+		FRDGTextureRef Visibility = nullptr;
 	};
 
 	// A default handle means the corresponding texture was not imported.
 	struct FCloudDensityInputs final
 	{
-		FRDGTextureHandle BaseDensity;
-		FRDGTextureHandle DetailDensity;
-		FRDGTextureHandle Weather;
+		FRDGTextureRef BaseDensity = nullptr;
+		FRDGTextureRef DetailDensity = nullptr;
+		FRDGTextureRef Weather = nullptr;
 	};
 
 	struct FCloudDensityReads final
@@ -159,7 +172,7 @@ namespace Durin
 		const std::optional<FPreparedCloudSpatial>& Prepared;
 		const FSceneColorGraphOutput& BaseScene;
 		const FCloudShadowGraphOutput& CloudShadow;
-		const FRendererQualificationPolicy& Qualification;
+				const FRendererQualificationPolicy& Qualification;
 		FSceneTextureExtent Extent;
 	};
 
@@ -168,6 +181,7 @@ namespace Durin
 		-> FCloudShadowGraphOutput;
 
 	inline constexpr std::string_view VolumetricCloudSpatialPassName = "Scene.VolumetricCloudSpatial";
+	inline constexpr std::string_view VolumetricCloudTemporalPassName = "Scene.VolumetricCloudTemporal";
 	inline constexpr std::string_view VolumetricCloudCompositePassName = "Scene.VolumetricCloud";
 	auto AddVolumetricCloudPasses(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs) -> FSceneColorGraphOutput;
 } // namespace Durin

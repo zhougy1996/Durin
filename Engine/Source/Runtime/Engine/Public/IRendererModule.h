@@ -7,6 +7,7 @@
 #include "HitProxy.h"
 #include "SceneView.h"
 #include "ViewRenderStatistics.h"
+#include "InstanceCullingCapture.h"
 #include "RHIResources.h"
 #include "RHIFeatureLevel.h"
 #include "RenderResourcePreparation.h"
@@ -45,6 +46,7 @@ namespace Durin
 		// Requested prefix of the views in family order: empty, primary only, or all views.
 		std::vector<FSceneViewStatistics> PerViewStatistics;
 		std::shared_ptr<const FRDGCapture> GraphCapture;
+		FInstanceCullingCapture InstanceCulling;
 	};
 
 	ENGINE_API auto AddSceneView(FSceneViewInitOptions InitOptions) -> void;

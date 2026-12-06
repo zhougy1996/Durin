@@ -23,38 +23,6 @@ namespace Durin::RDGPrivate
 	inline constexpr uint32 MaxPassesPerSubmission = 8;
 	inline constexpr uint64 MaxUploadBatchBytes = 16ull * 1024 * 1024;
 
-	struct FGraphResource
-	{
-		std::string Name;
-		ERDGResourceKind Kind = ERDGResourceKind::Texture;
-		FTextureRHIRef Texture;
-		FBufferRHIRef Buffer;
-		FRHITextureDesc TextureDesc;
-		FRHIBufferDesc BufferDesc;
-		uint32 ObservationTag = 0;
-		ERHIAccess InitialAccess = ERHIAccess::Discard;
-		ERHIAccess FinalAccess = ERHIAccess::None;
-		bool bExternal = false;
-		// Caller-owned publication slots are written only after successful execution.
-		FTextureRHIRef* TextureDestination = nullptr;
-		FBufferRHIRef* BufferDestination = nullptr;
-
-		const void* ValueTypeIdentity = nullptr;
-		std::string ValueTypeName;
-		uint32 ValueStorageIndex = std::numeric_limits<uint32>::max();
-
-		auto IsExported() const -> bool
-		{
-			return TextureDestination != nullptr || BufferDestination != nullptr;
-		}
-
-		auto HasInitialContents() const -> bool
-		{
-			return bExternal && InitialAccess != ERHIAccess::None
-				&& !EnumHasAnyFlags(InitialAccess, ERHIAccess::Discard);
-		}
-	};
-
 	struct FGraphUse
 	{
 		uint32 ResourceIndex = 0;
@@ -68,12 +36,56 @@ namespace Durin::RDGPrivate
 		bool bStore = true;
 		bool bPassManagedTransition = false;
 		ERHIAccess ResultAccess = ERHIAccess::None;
+		const FRDGTextureView* TextureView = nullptr;
 		std::string_view ParameterPath;
 		std::string_view ShaderBindingName;
-		ERHIBindingType ShaderBindingType = ERHIBindingType::Texture;
+		std::optional<ERHIBindingType> ShaderBindingType;
 		bool bInstanceAccess = false;
 		bool bGraphAttachment = false;
 		ERHIRenderTargetLoadAction LoadAction = ERHIRenderTargetLoadAction::Load;
+	};
+
+	struct FGraphExtraction
+	{
+		FGraphUse Use;
+		FTextureRHIRef* TextureDestination = nullptr;
+		FBufferRHIRef* BufferDestination = nullptr;
+	};
+
+	struct FGraphResource
+	{
+		std::string Name;
+		ERDGResourceKind Kind = ERDGResourceKind::Texture;
+		std::unique_ptr<FRDGTexture> GraphTexture;
+		std::unique_ptr<FRDGBuffer> GraphBuffer;
+		FTextureRHIRef Texture;
+		FBufferRHIRef Buffer;
+		uint32 ObservationTag = 0;
+		ERHIAccess InitialAccess = ERHIAccess::Discard;
+		ERHIAccess DeclaredFinalAccess = ERHIAccess::None;
+		bool bExternal = false;
+		// Caller-owned publication slots are written only after successful execution.
+		std::unique_ptr<FGraphExtraction> Extraction;
+
+		const std::type_info* ValueTypeIdentity = nullptr;
+		std::string ValueTypeName;
+		uint32 ValueStorageIndex = std::numeric_limits<uint32>::max();
+
+		auto IsExported() const -> bool
+		{
+			return Extraction != nullptr;
+		}
+
+		auto GetFinalAccess() const -> ERHIAccess
+		{
+			return Extraction ? Extraction->Use.Access : DeclaredFinalAccess;
+		}
+
+		auto HasInitialContents() const -> bool
+		{
+			return bExternal && InitialAccess != ERHIAccess::None
+				&& !EnumHasAnyFlags(InitialAccess, ERHIAccess::Discard);
+		}
 	};
 
 	using FOptionalAlias = std::pair<uint32, uint32>;
@@ -365,7 +377,7 @@ namespace Durin::RDGPrivate
 								&& (Use.Kind != ERDGResourceKind::Buffer
 									|| (Use.BufferOffset == 0
 										&& Use.BufferSize == Resources[
-											Use.ResourceIndex].BufferDesc.Size))); !Error)
+											Use.ResourceIndex].GraphBuffer->Desc.Size))); !Error)
 							return Error;
 					if (Use.bPassManagedTransition)
 						if (auto Error = Emit(Use.Access, Use.ResultAccess,
@@ -391,13 +403,14 @@ namespace Durin::RDGPrivate
 			const auto& Range = Cells.Ranges[CellIndex];
 			const auto& Cell = States[CellIndex];
 			const auto& Resource = Resources[Range.ResourceIndex];
+			const auto FinalAccess = Resource.GetFinalAccess();
 			if (!Cell.bUsed || Range.Kind == ERDGResourceKind::Token
 				|| Lifetimes[Range.ResourceIndex].bCulled
-				|| ((Resource.FinalAccess == ERHIAccess::None || Resource.FinalAccess == Cell.Access)
+				|| ((FinalAccess == ERHIAccess::None || FinalAccess == Cell.Access)
 					&& Cell.Queue == ERDGQueueAssignment::Graphics)) continue;
 			if (auto Error = OnTransition(FRDGTransitionCapture{Range.ResourceIndex,
 				std::numeric_limits<uint32>::max(), Cell.Access,
-				Resource.FinalAccess == ERHIAccess::None ? Cell.Access : Resource.FinalAccess,
+				FinalAccess == ERHIAccess::None ? Cell.Access : FinalAccess,
 				Range.TextureRange, Range.BufferOffset, Range.BufferSize, true, false,
 				ERDGTransitionKind::RHIBarrier, Cell.Queue, ERDGQueueAssignment::Graphics}, CellIndex);
 				!Error) return Error;

@@ -1,4 +1,6 @@
 #include "GPUScene.h"
+#include "RDG/RDGBufferTransfer.h"
+#include "RDG/RDGParameterStruct.h"
 #include "SceneInfo.h"
 #include "SceneTestAccess.h"
 #include "Rendering/StaticMeshSceneProxy.h"
@@ -33,6 +35,78 @@ namespace Durin
 				return &Metadata;
 			}
 		};
+		BEGIN_RDG_PARAMETERS(FBufferReadbackParameters)
+			RDG_PARAMETER_FIELD(Source, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+		END_RDG_PARAMETERS();
+		DEFINE_RDG_PARAMETERS(FBufferReadbackParameters)
+
+		void CheckPartialBufferCopy(FRHICommandListImmediate& Commands)
+		{
+			FRendererResourceCoordinator Coordinator;
+			FRendererRDGAllocator Allocator(Coordinator);
+			FRDGBuilder Graph;
+			Graph.Configure({.bEnablePassCulling = true});
+			std::array<uint8, 32> Input{}, Expected;
+			for (uint8 I = 0; I < Input.size(); ++I) Input[I] = I;
+			Expected.fill(0xee);
+			const auto Desc = FRHIBufferDesc(32, 4, EBufferUsageFlags::SourceCopy | EBufferUsageFlags::DestinationCopy);
+			const auto Source = Graph.CreateBuffer({.Buffer = Desc}, "Partial.Source");
+			const auto Destination = Graph.CreateBuffer({.Buffer = Desc}, "Partial.Destination");
+			Graph.QueueBufferUpload(Source, 0, std::as_bytes(std::span(Input)));
+			Graph.QueueBufferUpload(Destination, 0, std::as_bytes(std::span(Expected)));
+			AddCopyBufferPass(Graph, "Partial.Copy", {Source, 4, 12}, {Destination, 12, 12});
+			FRHIGPUBufferReadback Completed, Canceled, Whole;
+			const auto Read = [&](const char* Name, FRHIGPUBufferReadback& Request, uint32 Offset, uint32 Size) {
+				auto Params = Graph.AllocParameters<FBufferReadbackParameters>();
+				Params->Source = RDGCopySource({Destination, Offset, Size});
+				const auto Pass = Graph.AddPass(Name, ERDGPassType::Copy, Params,
+					[&Request](FRHICommandListImmediate& List, const FBufferReadbackParameters& P, const FRDGParameterResolver& Resolver) {
+						EnqueueRDGBufferReadback(List, Resolver, P.Source, Request);
+					});
+				Graph.MarkPassRoot(Pass, "Observe copied bytes");
+			};
+			Read("Partial.Completed", Completed, 16, 8);
+			Read("Partial.Canceled", Canceled, 16, 8);
+			Read("Partial.Whole", Whole, 0, 32);
+			Graph.Execute(Commands, &Allocator);
+			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			Canceled.Cancel();
+			ASSERT_TRUE(Whole.Wait(Commands));
+			ASSERT_TRUE(Completed.Wait(Commands));
+			Commands.PollReadbacks();
+			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			EXPECT_FALSE(Canceled.IsInFlight());
+			EXPECT_EQ(Canceled.GetState(), ERHIGPUReadbackState::Canceled);
+			EXPECT_EQ(Canceled.Lock(8), nullptr);
+			EXPECT_EQ(Canceled.GetDataSize(), 0u);
+			std::copy_n(Input.begin() + 4, 12, Expected.begin() + 12);
+			const auto Check = [](FRHIGPUBufferReadback& Request, std::span<const uint8> Bytes) {
+				ASSERT_EQ(Request.GetDataSize(), Bytes.size());
+				const auto* Data = static_cast<const uint8*>(Request.Lock(static_cast<uint32>(Bytes.size())));
+				ASSERT_TRUE(Data);
+				EXPECT_TRUE(std::ranges::equal(std::span(Data, Bytes.size()), Bytes));
+				Request.Unlock();
+			};
+			Check(Completed, std::span(Expected).subspan(16, 8));
+			Check(Whole, Expected);
+
+			const auto Capture = Graph.Capture();
+			const auto CheckRange = [&](const char* Name, ERHIAccess Access, uint64 Offset, uint64 Size) {
+				SCOPED_TRACE(Name);
+				const auto Pass = std::ranges::find(Capture.Passes, Name, &FRDGPassCapture::Name);
+				ASSERT_NE(Pass, Capture.Passes.end());
+				EXPECT_TRUE(std::ranges::any_of(Capture.Uses, [&](const FRDGUseCapture& Use) {
+					return Use.PassDeclarationIndex == Pass->DeclarationIndex && Use.Access == Access
+						&& Use.BufferOffset == Offset && Use.BufferSize == Size;
+				}));
+			};
+			CheckRange("Partial.Copy", ERHIAccess::TransferRead, 4, 12);
+			CheckRange("Partial.Copy", ERHIAccess::TransferWrite, 12, 12);
+			CheckRange("Partial.Completed", ERHIAccess::TransferRead, 16, 8);
+			CheckRange("Partial.Canceled", ERHIAccess::TransferRead, 16, 8);
+			CheckRange("Partial.Whole", ERHIAccess::TransferRead, 0, 32);
+			Allocator.Release_RenderThread();
+		}
 	}
 
 	TEST(FGPUSceneVulkanTests, UploadsPatchesGrowthAndRecoveryMatchMirrorBytes)
@@ -46,6 +120,8 @@ namespace Durin
 		ASSERT_NE(GDynamicRHI, nullptr);
 		InitRenderingThread();
 		{
+			EnqueueRenderCommand("CheckPartialBufferCopy", CheckPartialBufferCopy);
+			FlushRenderingCommands();
 			FSceneTestOwner Scene;
 			FStaticMeshRenderData RenderData;
 			RenderData.LocalBounds = FBox(FVector3(-1.0), FVector3(1.0));
@@ -76,18 +152,23 @@ namespace Durin
 					std::array<FTextureRHIRef, 3> Readback;
 					for (uint32 Index = 0; Index < Buffers.size(); ++Index)
 					{
-						const uint32 Width = static_cast<uint32>(Buffers[Index].Size / 4);
+						ASSERT_TRUE(Buffers[Index]);
+						const auto& View = *Buffers[Index];
+						const uint32 Width = View.Size / 4;
 						const auto Texture = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
 							"GPUSceneReadback", Width, 1, EPixelFormat::RGBA8_UNORM)
 							.SetFlags(ETextureCreateFlags::SourceCopy | ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback)}, std::format("GPUScene.Readback{}", Index));
 						auto Parameters = Graph.AllocParameters<FGPUSceneReadbackParameters>();
-						Parameters->Source = {Buffers[Index].Buffer, 0, Buffers[Index].Size, ERDGUse::Read, ERHIAccess::TransferRead};
+						Parameters->Source = RDGCopySource({View.Buffer, View.Offset, View.Size});
 						Parameters->Destination = {Texture, {.Aspects = ERHITextureAspect::Color, .NumMips = 1, .NumArrayLayers = 1}, ERDGUse::Write, ERHIAccess::TransferWrite, true};
 						Graph.AddPass(std::format("GPUScene.Copy{}", Index), ERDGPassType::Copy, Parameters,
-							[Width, Request = &BufferReadbacks[Index]](FRHICommandListImmediate& List, const FGPUSceneReadbackParameters& P, const FRDGParameterResolver& Resolver) {
-								const std::array Regions{FRHIBufferTextureCopyRegion{.TextureExtent = {Width, 1, 1}}};
+							[Request = &BufferReadbacks[Index]](FRHICommandListImmediate& List, const FGPUSceneReadbackParameters& P, const FRDGParameterResolver& Resolver) {
+								const std::array Regions{FRHIBufferTextureCopyRegion{.BufferOffset = P.Source.Offset,
+									.TextureAspect = P.Destination.Range.Aspects, .TextureMip = P.Destination.Range.FirstMip,
+									.TextureFirstArrayLayer = P.Destination.Range.FirstArrayLayer, .TextureNumArrayLayers = P.Destination.Range.NumArrayLayers,
+									.TextureExtent = {static_cast<uint32>(P.Source.Size / 4), 1, 1}}};
 								List.CopyBufferToTexture(Resolver.GetBuffer(P.Source), Resolver.GetTexture(P.Destination), Regions);
-								Request->EnqueueCopy(List, Resolver.GetBuffer(P.Source), static_cast<uint32>(P.Source.Size));
+								EnqueueRDGBufferReadback(List, Resolver, P.Source, *Request);
 							});
 						Graph.QueueTextureExtraction(Texture, &Readback[Index], ERHIAccess::TransferRead);
 					}

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Renderers/MaterialShaderInputs.h"
 #include "GPUSceneParameters.h"
+#include "Renderers/InstanceCullingDrawParams.h"
 
 #include "Materials/MaterialRenderProxy.h"
 #include "DefaultTextures.h"
@@ -39,7 +40,6 @@ namespace Durin
 #include "Material/SurfaceParameters.inl"
 #include "Material/ViewParameters.inl"
 #include "Material/PrimitiveParameters.inl"
-#include "Material/GPUSceneParameters.inl"
 #include "Material/SplineParameters.inl"
 #include "Material/HitProxyParameters.inl"
 #include "Material/SceneTexturesParameters.inl"
@@ -54,11 +54,12 @@ namespace Durin
         class FCompiledSurfaceBindingLayout
         {
         public:
-            enum class EStorage : uint8 { Structure, Texture, Sampler, Collection };
+            enum class EStorage : uint8 { Structure, Texture, Sampler, Collection, StaticStorage, StaticOffset };
             struct FEntry : FMaterialShaderBinding
             {
                 EStorage Storage = EStorage::Structure;
                 std::optional<FShaderParameterBinding> StructureBinding;
+                uint32 SceneResourceIndex = INDEX_NONE_U32;
             };
             FCompiledSurfaceBindingLayout() = default;
             RENDERER_API explicit FCompiledSurfaceBindingLayout(std::span<const FMaterialShaderBinding> Bindings);
@@ -234,17 +235,23 @@ namespace Durin
 			}
 		};
 
+		struct FRDGMeshGPUSceneBinding
+		{
+		};
+		using FMeshGPUSceneBindingSource = std::variant<FGPUSceneShaderParameters, FRDGMeshGPUSceneBinding>;
+
 		// Non-owning shader bindings. Sources outlive recording; RHI commands copy their payload.
 		struct FMeshDrawShaderBindings
 		{
 			FRHIShader* Shader = nullptr;
 			std::vector<FRHIShaderParameterResource> Parameters;
-			// Accepted location of the instance selection provider, when this stage reads it.
-			std::optional<std::pair<uint32, uint32>> InstanceIdsAllocation;
+			FRHIShaderUniformBufferBinding SceneUniformBinding;
+			bool bUsesRDGScene = false;
+			FRHIStorageBufferRange NativeInstanceIds{};
 			FMeshDrawShaderBindings() = default;
 			auto GetShader() const -> FRHIShader* { return Shader; }
 			auto GetResources() const -> std::span<const FRHIShaderParameterResource> { return Parameters; }
-			RENDERER_API auto SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State, FRHIBuffer* InstanceBuffer = nullptr, uint32 InstanceDataByteOffset = 0) const -> bool;
+			RENDERER_API auto SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State, TRDGUniformBufferRef<FGPUSceneResourceParameters> Scene = {}) const -> bool;
 			RENDERER_API auto operator==(const FMeshDrawShaderBindings& Other) const -> bool;
 			explicit operator bool() const { return Shader != nullptr; }
 		};
@@ -258,7 +265,7 @@ namespace Durin
 			const FRHIUniformBufferRange& View,
 			const FRHIUniformBufferRange& Primitive,
 			std::span<const FRHIUniformBufferRange> Collections,
-			FMeshDrawShaderBindings& OutBindings, FRHIStorageBufferRange LocalLights = {}, const FGPUSceneShaderParameters& GPUScene = {},
+			FMeshDrawShaderBindings& OutBindings, FRHIStorageBufferRange LocalLights = {}, const FMeshGPUSceneBindingSource& GPUScene = {},
 			const FRHIUniformBufferRange& Sky = {}) -> bool;
 		RENDERER_API auto PrepareCompiledSurfaceMaterial(
 			FRHIShader* Shader, const FCompiledSurfaceBindingLayout& Layout,

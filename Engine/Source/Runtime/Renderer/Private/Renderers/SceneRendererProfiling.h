@@ -21,6 +21,8 @@ namespace Durin
 		HybridBootstrap,
 		ProductionDeferred,
 		SortedTranslucency,
+		DirectionalShadow,
+		GBuffer,
 	};
 	enum class EGPUCullingFailure : uint8
 	{
@@ -43,18 +45,26 @@ namespace Durin
 		bool bFailLocalLightAllocation = false;
 		bool bFailPostProcessMaterialPreparation = false;
 		bool bFailPostProcessMaterialBindings = false;
+		bool bFailPostProcessMaterialView = false;
 		bool bEnableGBuffer = false;
+		bool bFailGBufferDebugUniform = false;
 		bool bEnableDeferredDirectional = false;
+		bool bOmitIsolatedLightingUniform = false;
 		bool bEnableGroundTruthAmbientOcclusion = false;
 		bool bForceFragmentContactVisibility = false;
 		bool bForceFragmentVolumetricCloud = false;
 		bool bFailCloudComposite = false;
+		bool bFailCloudCompositeRecording = false;
+		bool bOmitCloudSpatialDensity = false;
 		EWaterVolumeReadback WaterVolumeReadback = EWaterVolumeReadback::None;
 		bool bDisableWaterReflections = false;
+		bool bFailWaterReflectionUniform = false;
+		bool bFailWaterShading = false;
 		EGPUCullingFailure GPUCullingFailure = EGPUCullingFailure::None;
 		ESceneRasterFailure RasterFailure = ESceneRasterFailure::None;
 		EScenePreparationPending PendingFeature = EScenePreparationPending::None;
 		std::optional<uint64> PendingPrimitive;
+		std::optional<uint64> RejectGBufferPrimitive;
 		std::optional<uint64> PendingShadowPrimitive;
 		std::optional<uint32> PendingShadowCascade;
 		std::function<void(const FSceneRenderPlan&)> ObserveAdmittedDraws;

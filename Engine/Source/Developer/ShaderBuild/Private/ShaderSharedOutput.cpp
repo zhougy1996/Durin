@@ -155,7 +155,7 @@ namespace Durin::ShaderSharedOutput
 				Shader.Reflection.PushConstantRanges.push_back(Range);
 			}
 			uint64 Size = 0; FByteBuffer Bytes; FXxHash128 Identity{};
-			if (!Reader.ReadU32(Shader.PlatformDataVersion) || !Reader.ReadU64(Size)
+			if (!Reader.ReadU64(Shader.Reflection.StaticSlotLayoutId) || !Reader.ReadU32(Shader.PlatformDataVersion) || !Reader.ReadU64(Size)
 				|| !Reader.ReadBytes(Bytes, Size, ShaderFormat::MaximumMetadataBytes)
 				|| !Reader.ReadU64(Identity.HashLow) || !Reader.ReadU64(Identity.HashHigh))
 				return std::unexpected(std::string("Shader payload resource reflection is invalid."));
@@ -279,6 +279,7 @@ namespace Durin::ShaderSharedOutput
 				if (!ValidRange(Range)) return Fail("Shader payload push constants are invalid.");
 				Descriptor.WriteU32(uint32(Range.StageFlags)); Descriptor.WriteU32(Range.Offset); Descriptor.WriteU32(Range.Size); Descriptor.WriteU32(0);
 			}
+			Descriptor.WriteU64(Shader.Reflection.StaticSlotLayoutId);
 			Descriptor.WriteU32(Shader.PlatformDataVersion); Descriptor.WriteU64(Shader.PlatformData.GetSize());
 			Descriptor.WriteBytes(Shader.PlatformData.GetBytes());
 			const auto IdentityValue = ShaderFormat::ComputeShaderIdentity(Shader);

@@ -150,6 +150,18 @@ namespace Durin
 		}
 	}
 
+	auto FRHIShaderUniformBufferBinding::Prepare(FRHIShader* Shader, FRHIUniformBuffer* Uniform) const
+		-> std::shared_ptr<const FRHIShaderParameterBatch>
+	{
+		if (!Uniform) return {};
+		std::vector<FRHIShaderParameterResource> Parameters;
+		Parameters.reserve(Slots.size());
+		for (const auto& Slot : Slots)
+			Parameters.push_back({.Resource = Uniform, .SetIndex = Slot.SetIndex, .BindingIndex = Slot.BindingIndex,
+				.Type = Slot.Type, .ResourceIndex = Slot.ResourceIndex});
+		return FRHIShaderParameterBatch::Create(Shader, Parameters);
+	}
+
 	auto FRHIShaderParameterBatch::Create(FRHIShader* InShader, std::span<const FRHIShaderParameterResource> InParameters)
 		-> std::shared_ptr<const FRHIShaderParameterBatch>
 	{
@@ -311,6 +323,8 @@ namespace Durin
 			void* Payload = nullptr;
 		};
 
+		std::array<FShaderRHIRef, 2> GraphicsShaders;
+		std::array<FRHIStaticUniformBufferBinding, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> StaticUniformBuffers;
 		FRHICommandStorage() = default;
 		auto Append(FRHICommandStorage& Other) -> void
 		{
@@ -1625,6 +1639,12 @@ namespace Durin
 		check(Storage);
 		std::unique_ptr<FRHICommandStorage> Detached = std::move(Storage);
 		Storage = std::make_unique<FRHICommandStorage>();
+		if (IsRecording())
+		{
+			// Sealing the immediate stream starts another storage segment on the same list.
+			Storage->GraphicsShaders = Detached->GraphicsShaders;
+			Storage->StaticUniformBuffers = Detached->StaticUniformBuffers;
+		}
 		return Detached;
 	}
 
@@ -1787,6 +1807,11 @@ namespace Durin
 	{
 		checkf(!bInsideRenderPass,
 			"SwitchPipeline cannot be recorded inside a render pass.");
+		if (Pipeline == ERHIPipeline::None)
+		{
+			Storage->GraphicsShaders = {};
+			Storage->StaticUniformBuffers = {};
+		}
 		if (ActivePipeline == Pipeline)
 		{
 			return;
@@ -1884,6 +1909,7 @@ namespace Durin
 	{
 		checkf(ActivePipeline == ERHIPipeline::Graphics,
 			"SetGraphicsPipelineState requires an active graphics pipeline while recording.");
+		Storage->GraphicsShaders = State.GetShaders();
 		RecordCommand<FSetGraphicsPipelineStateCommand>(State);
 		bHasActiveGraphicsPipelineState = true;
 		ActiveGraphicsPipeline = {};
@@ -1915,6 +1941,7 @@ namespace Durin
 		RecordCommand<FSetCachedPipelineStateCommand>(Request, Pipeline);
 		bHasActiveGraphicsPipelineState = true;
 		ActiveGraphicsPipeline = Pipeline;
+		Storage->GraphicsShaders = Pipeline->GetShaders();
 	}
 	auto FRHICommandListBase::SetComputePipelineState(const FComputePipelineStateRef& Pipeline) -> void
 	{
@@ -2081,6 +2108,7 @@ namespace Durin
 		checkf(ActivePipeline == ERHIPipeline::Graphics,
 			"Draw requires an active graphics pipeline while recording.");
 		if (Arguments.VertexCount == 0 || Arguments.InstanceCount == 0) return;
+		ApplyGraphicsStaticSlots();
 		RecordCommand<FDrawCommand>(Arguments);
 		CountRecordedDrawCommand();
 	}
@@ -2091,6 +2119,7 @@ namespace Durin
 		checkf(ActivePipeline == ERHIPipeline::Graphics,
 			"DrawIndexed requires an active graphics pipeline while recording.");
 		if (Arguments.IndexCount == 0 || Arguments.InstanceCount == 0) return;
+		ApplyGraphicsStaticSlots();
 		RecordCommand<FDrawIndexedCommand>(Arguments);
 		CountRecordedDrawCommand();
 	}
@@ -2119,6 +2148,7 @@ namespace Durin
 		uint64 Offset) -> void
 	{
 		ValidateIndirectDrawRecording("DrawIndirect", ArgumentBuffer, Offset, sizeof(FRHIDrawIndirectArguments));
+		ApplyGraphicsStaticSlots();
 		RecordCommand<FDrawIndirectCommand>(ArgumentBuffer, Offset);
 		CountRecordedDrawCommand();
 	}
@@ -2127,6 +2157,7 @@ namespace Durin
 		uint64 Offset) -> void
 	{
 		ValidateIndirectDrawRecording("DrawIndexedIndirect", ArgumentBuffer, Offset, sizeof(FRHIDrawIndexedIndirectArguments));
+		ApplyGraphicsStaticSlots();
 		RecordCommand<FDrawIndexedIndirectCommand>(ArgumentBuffer, Offset);
 		CountRecordedDrawCommand();
 	}
@@ -2289,6 +2320,98 @@ namespace Durin
 		std::vector<FRHIShaderParameterResource> CanonicalParameters;
 		if (!CanonicalizeShaderParameters(InResourceParameters, CanonicalParameters)) return;
 		RecordCommand<FSetShaderParametersCommand>(InShader, CanonicalParameters);
+	}
+
+	auto FRHIStaticUniformBufferBinding::ResolveStorageView(uint32 MemberIndex, uint32 ElementSize,
+		FRHIStorageBufferRange& Range, uint32& ShaderByteOffset) const -> bool
+	{
+		if (!Uniform || !ElementSize || ByteOffset % ElementSize) return false;
+		const auto Table = Uniform->GetResourceTable();
+		if (MemberIndex >= Table.size() || MemberIndex >= Uniform->GetLayout().Resources.size()
+			|| Uniform->GetLayout().Resources[MemberIndex].Type != ERHIBindingType::StorageBuffer
+			|| !Table[MemberIndex] || Table[MemberIndex]->GetResourceType() != ERHIResourceType::BufferView) return false;
+		const auto* View = static_cast<const FRHIBufferView*>(Table[MemberIndex].GetReference());
+		const auto& Desc = View->GetDesc();
+		if (!ValidateBufferViewDesc(View->GetBuffer(), Desc) || Desc.Type != ERHIBufferViewType::StructuredStorage
+			|| View->GetBuffer()->GetStride() != ElementSize
+			|| ByteOffset >= Desc.Size || Desc.Size - ByteOffset < ElementSize) return false;
+		const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
+		const uint32 Alignment = std::max(ElementSize, Caps ? Caps->MinStorageBufferOffsetAlignment : 0u);
+		const uint64 Start = Desc.Offset + ByteOffset;
+		// The descriptor stays fixed for all draws using this view; only the shader offset varies.
+		uint64 Aligned = Desc.Offset - Desc.Offset % Alignment;
+		if (Aligned % ElementSize) Aligned = 0;
+		const uint64 Size = Desc.Size + Desc.Offset - Aligned;
+		if (Aligned > UINT32_MAX || Size > UINT32_MAX) return false;
+		Range = {View->GetBuffer(), static_cast<uint32>(Aligned), static_cast<uint32>(Size)};
+		ShaderByteOffset = static_cast<uint32>(Start - Aligned);
+		return true;
+	}
+
+	auto FRHICommandListBase::UsesGraphicsStaticSlot(ERHIUniformBufferStaticSlot Slot) const -> bool
+	{
+		return bHasActiveGraphicsPipelineState && std::ranges::any_of(Storage->GraphicsShaders,
+			[Slot](const auto& Shader) { return Shader && Shader->GetStaticSlotLayout().Slot == Slot; });
+	}
+
+	auto FRHICommandListBase::ApplyGraphicsStaticSlots() -> void
+	{
+		if (!bHasActiveGraphicsPipelineState) return;
+		for (const auto& Shader : Storage->GraphicsShaders)
+		{
+			if (!Shader) continue;
+			const auto& Layout = Shader->GetStaticSlotLayout();
+			if (Layout.Slot == ERHIUniformBufferStaticSlot::Count) continue;
+			const auto& Binding = GetStaticUniformBuffer(Layout.Slot);
+			if (Binding.Uniform)
+			{
+				const auto Actual = Binding.Uniform->GetStaticLayoutId();
+				requiref(Layout.ExpectedLayoutId && Actual == Layout.ExpectedLayoutId,
+					"InstanceCulling static slot layout mismatch: expected {:#018x}, actual {:#018x}.", Layout.ExpectedLayoutId, Actual);
+			}
+			uint32 ByteOffset = 0;
+			auto View = Binding.NativeView;
+			std::array<FRHIShaderParameterResource, 2> Parameters;
+			size_t Count = 0;
+			if (Layout.Storage)
+			{
+				if (Binding.Uniform) require(Binding.ResolveStorageView(0, sizeof(uint32), View, ByteOffset));
+				if (View.Buffer) Parameters[Count++] = {View.Buffer, Layout.Storage->SetIndex, Layout.Storage->BindingIndex,
+					0, ERHIBindingType::StorageBuffer, View.Offset, View.Size};
+			}
+			const std::array<uint32, 4> Payload{ByteOffset, Binding.Uniform ? 1u : 0u, 0, 0};
+			const auto Offset = CreateUniformBufferRange(Payload.data(), sizeof(Payload));
+			Parameters[Count++] = {Offset.Buffer, Layout.DrawOffset->SetIndex, Layout.DrawOffset->BindingIndex,
+				0, ERHIBindingType::UniformBuffer, Offset.Offset, Offset.Size};
+			SetShaderParameters(Shader, std::span(Parameters).first(Count));
+		}
+	}
+
+	auto FRHICommandListBase::SetStaticUniformBufferNativeView(ERHIUniformBufferStaticSlot Slot, FRHIStorageBufferRange View) -> bool
+	{
+		require(IsRecording() && Slot < ERHIUniformBufferStaticSlot::Count);
+		if (View.Buffer && (!View.Size || View.Offset % sizeof(uint32) || View.Offset > View.Buffer->GetSize()
+			|| View.Size > View.Buffer->GetSize() - View.Offset)) return false;
+		Storage->StaticUniformBuffers[static_cast<size_t>(Slot)] = {.NativeView = View, .NativeOwner = View.Buffer};
+		return true;
+	}
+
+	auto FRHICommandListBase::SetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot, FRHIUniformBuffer* Uniform) -> void
+	{
+		require(IsRecording() && Slot < ERHIUniformBufferStaticSlot::Count);
+		Storage->StaticUniformBuffers[static_cast<size_t>(Slot)] = {Uniform, 0};
+	}
+	auto FRHICommandListBase::SetUniformBufferDynamicOffset(ERHIUniformBufferStaticSlot Slot, uint64 ByteOffset) -> void
+	{
+		require(IsRecording() && Slot < ERHIUniformBufferStaticSlot::Count);
+		auto& Binding = Storage->StaticUniformBuffers[static_cast<size_t>(Slot)];
+		require(Binding.Uniform);
+		Binding.ByteOffset = ByteOffset;
+	}
+	auto FRHICommandListBase::GetStaticUniformBuffer(ERHIUniformBufferStaticSlot Slot) const -> const FRHIStaticUniformBufferBinding&
+	{
+		require(IsRecording() && Slot < ERHIUniformBufferStaticSlot::Count);
+		return Storage->StaticUniformBuffers[static_cast<size_t>(Slot)];
 	}
 
 	auto FRHICommandListBase::SetPreparedShaderParameters(std::shared_ptr<const FRHIShaderParameterBatch> Batch) -> void

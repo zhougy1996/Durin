@@ -26,35 +26,15 @@ namespace Durin
 			DURIN_DECLARE_GLOBAL_SHADER(FDeferredProductionVertexShader, FGlobalShader, "/Engine/DeferredProductionLighting", EShaderFrequency::Vertex, "VertexMain");
 		};
 
-#define DURIN_DEFERRED_FRAGMENT_PARAMETERS()                             \
-	SHADER_PARAMETER_TEXTURE(GBufferMaterial);                     \
-	SHADER_PARAMETER_TEXTURE(GBufferNormals);                      \
-	SHADER_PARAMETER_TEXTURE(GBufferSurface);                      \
-	SHADER_PARAMETER_TEXTURE(GBufferModelData);                    \
-	SHADER_PARAMETER_TEXTURE(SceneDepth);                          \
-	SHADER_PARAMETER_TEXTURE(EnvironmentIrradiance);               \
-	SHADER_PARAMETER_TEXTURE(EnvironmentPrefiltered);              \
-	SHADER_PARAMETER_TEXTURE(EnvironmentBrdfLut);                  \
-	SHADER_PARAMETER_SAMPLER(EnvironmentSampler);                  \
-	SHADER_PARAMETER_TEXTURE(DirectionalShadowTexture);            \
-	SHADER_PARAMETER_SAMPLER(DirectionalShadowSampler);            \
-	SHADER_PARAMETER_TEXTURE(GroundTruthAmbientOcclusionRaw);      \
-	SHADER_PARAMETER_TEXTURE(GroundTruthAmbientOcclusionFiltered); \
-	SHADER_PARAMETER_TEXTURE(GroundTruthAmbientOcclusionResolved); \
-	SHADER_PARAMETER_TEXTURE(GroundTruthAmbientOcclusionSelector); \
-	SHADER_PARAMETER_TEXTURE(ContactVisibility);                   \
-	SHADER_PARAMETER_TEXTURE(VolumetricCloudVisibility);           \
-	SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(View);                 \
-	SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Lighting);             \
-	SHADER_PARAMETER_STORAGE_BUFFER(LocalLights);
 
 		class FDeferredDirectionalFragmentShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_SHADER_PARAMETERS(FDeferredDirectionalFragmentShader)
-				SHADER_PARAMETER_TEXTURE(BasePassColor);
-				DURIN_DEFERRED_FRAGMENT_PARAMETERS()
-			END_SHADER_PARAMETERS();
+			using FParameters = FDeferredLightingShaderParameters::FParameters;
+			friend auto GetOwnShaderParametersMetadata(TShaderParametersOwnerTag<FDeferredDirectionalFragmentShader>) -> const FShaderParametersMetadata*
+			{
+				return FDeferredLightingShaderParameters::GetOwnParametersMetadata();
+			}
 
 			DURIN_DECLARE_GLOBAL_SHADER(FDeferredDirectionalFragmentShader, FGlobalShader, "/Engine/DeferredDirectionalLighting", EShaderFrequency::Fragment, "FragmentMain");
 		};
@@ -62,13 +42,15 @@ namespace Durin
 		class FDeferredProductionFragmentShader final : public FGlobalShader
 		{
 		public:
-			BEGIN_SHADER_PARAMETERS(FDeferredProductionFragmentShader)
-				DURIN_DEFERRED_FRAGMENT_PARAMETERS()
-			END_SHADER_PARAMETERS();
+			using FParameters = FDeferredLightingShaderParameters::FParameters;
+			friend auto GetOwnShaderParametersMetadata(TShaderParametersOwnerTag<FDeferredProductionFragmentShader>) -> const FShaderParametersMetadata*
+			{
+				return FDeferredLightingShaderParameters::GetOwnParametersMetadata();
+			}
 			DURIN_DECLARE_GLOBAL_SHADER(FDeferredProductionFragmentShader, FGlobalShader, "/Engine/DeferredProductionLighting", EShaderFrequency::Fragment, "ProductionFragmentMain");
 		};
 
-#undef DURIN_DEFERRED_FRAGMENT_PARAMETERS
+
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FDeferredDirectionalVertexShader);
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FDeferredProductionVertexShader);
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FDeferredDirectionalFragmentShader);
@@ -186,77 +168,83 @@ namespace Durin
 											   .SetClearValue(FClearValueBinding(0.0f, 0.0f, 0.0f, 0.0f));
 	}
 
-	auto FDeferredDirectionalLightingRenderer::Render_RenderThread(
-		FRHICommandListImmediate& CommandList,
-		const FTargets& Targets,
-		const FRenderParameters& Parameters
-	) -> bool
+	struct FDeferredDirectionalLightingRenderer::FPreparedDraw
 	{
-		return RenderInternal_RenderThread(
-			CommandList, Targets.Color, Parameters, false
-		);
+		FGraphicsPipelineStateInitializer Pipeline;
+		TShaderMapRef<FDeferredDirectionalFragmentShader> IsolatedShader;
+		TShaderMapRef<FDeferredProductionFragmentShader> ProductionShader;
+		FDeferredLightingShaderParameters::FParameters Bindings;
+		const FSceneView* View = nullptr;
+	};
+
+	auto FDeferredDirectionalLightingRenderer::PrepareIsolated_RenderThread(FRHICommandListImmediate& Commands,
+		const FRenderParameters& Parameters) -> std::shared_ptr<const FPreparedDraw>
+	{
+		auto Draw = std::make_shared<FPreparedDraw>();
+		return PrepareDraw(Commands, Parameters, false, *Draw) ? Draw : nullptr;
 	}
 
-	auto FDeferredDirectionalLightingRenderer::RenderProduction_RenderThread(
-		FRHICommandListImmediate& CommandList,
-		const FRHIRenderPassInfo& Pass,
-		const FRenderParameters& Parameters
-	) -> bool
+	auto FDeferredDirectionalLightingRenderer::DrawIsolated_RenderThread(FRHICommandListImmediate& Commands,
+		FRHITexture* Color, const FPreparedDraw& Draw) -> void
 	{
-		return RenderInternal_RenderThread(
-			CommandList, Pass.ColorRenderTargets[0], Parameters, true, &Pass
-		);
+		FRHIRenderPassInfo Pass{};
+		Pass.RenderTargetLayout = RenderTargetLayouts::MakeDeferredDirectionalOutput();
+		Pass.ColorRenderTargets[0] = Color;
+		const auto& Clear = Draw.View->ClearColor;
+		Pass.ColorClearValues[0] = FClearValueBinding(Clear.r, Clear.g, Clear.b, Clear.a);
+		RecordDraw(Commands, Draw, Pass, false);
 	}
 
-	auto FDeferredDirectionalLightingRenderer::RenderInternal_RenderThread(
-		FRHICommandListImmediate& CommandList,
-		FRHITexture* SceneColor,
-		const FRenderParameters& Parameters,
-		bool bProduction,
-		const FRHIRenderPassInfo* ProductionPass
-	) -> bool
+	auto FDeferredDirectionalLightingRenderer::RenderProduction_RenderThread(FRHICommandListImmediate& Commands,
+		const FRHIRenderPassInfo& Pass, const FRenderParameters& Parameters) -> bool
+	{
+		FPreparedDraw Draw;
+		if (!Pass.ColorRenderTargets[0] || !PrepareDraw(Commands, Parameters, true, Draw)) return false;
+		RecordDraw(Commands, Draw, Pass, true);
+		return true;
+	}
+
+	auto FDeferredDirectionalLightingRenderer::PrepareDraw(FRHICommandListImmediate& CommandList,
+		const FRenderParameters& Parameters, bool bProduction, FPreparedDraw& Draw) -> bool
 	{
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
 		const FSceneView* View = Parameters.View;
-		if (SceneColor == nullptr || View == nullptr
+		if (View == nullptr
 			|| View->ViewRect.Width == 0 || View->ViewRect.Height == 0
-			|| Parameters.Material == nullptr || Parameters.Normals == nullptr
-			|| Parameters.Surface == nullptr || (!bProduction && Parameters.BasePassColor == nullptr)
-			|| Parameters.Depth == nullptr
-			|| Parameters.EnvironmentIrradiance == nullptr
-			|| Parameters.EnvironmentPrefiltered == nullptr
-			|| Parameters.EnvironmentBrdfLut == nullptr
-			|| Parameters.DirectionalShadowTexture == nullptr
-			|| Parameters.AmbientOcclusion.Raw == nullptr
-			|| Parameters.AmbientOcclusion.Filtered == nullptr
-			|| Parameters.AmbientOcclusion.Resolved == nullptr
-			|| Parameters.AmbientOcclusion.Selector == nullptr
-			|| Parameters.ContactVisibility == nullptr
-			|| Parameters.VolumetricCloudVisibility == nullptr
-			|| Parameters.Lighting.Buffer == nullptr)
+			|| !Parameters.Shader.GBufferMaterial.Field || !Parameters.Shader.GBufferNormals.Field
+			|| !Parameters.Shader.GBufferSurface.Field || (!bProduction && !Parameters.Shader.BasePassColor.Field)
+			|| !Parameters.Shader.SceneDepth.Field
+			|| !Parameters.Shader.EnvironmentIrradiance.Field
+			|| !Parameters.Shader.EnvironmentPrefiltered.Field
+			|| !Parameters.Shader.EnvironmentBrdfLut.Field
+			|| !Parameters.Shader.DirectionalShadowTexture.Field
+			|| !Parameters.Shader.GroundTruthAmbientOcclusionRaw.Field
+			|| !Parameters.Shader.GroundTruthAmbientOcclusionFiltered.Field
+			|| !Parameters.Shader.GroundTruthAmbientOcclusionResolved.Field
+			|| !Parameters.Shader.GroundTruthAmbientOcclusionSelector.Field
+			|| !Parameters.Shader.ContactVisibility.Field
+			|| !Parameters.Shader.VolumetricCloudVisibility.Field
+			|| Parameters.Shader.Lighting.Buffer == nullptr || !Parameters.Shader.LocalLights)
 		{
 			return false;
 		}
 		if (!EnsureCommonResources_RenderThread(CommandList)) return false;
 		const auto& Map = GetGlobalShaderMap();
 		const auto& Declaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
-		TShaderMapRef<FDeferredDirectionalFragmentShader> FragmentShader;
-		TShaderMapRef<FDeferredProductionFragmentShader> ProductionFragmentShader;
-		FGraphicsPipelineStateInitializer Pipeline;
 		if (bProduction)
 		{
 			const bool bAdditive = !Parameters.bContactVisibilityDebug
 				&& View->Settings.DirectionalShadow.DiagnosticMode == EDirectionalShadowDiagnosticMode::Lit;
-			ProductionFragmentShader = Map.GetShader<FDeferredProductionFragmentShader>();
-			if (!State->MakePipeline(Map.GetShader<FDeferredProductionVertexShader>(), ProductionFragmentShader,
-				Declaration, true, bAdditive, Pipeline)) return false;
+			Draw.ProductionShader = Map.GetShader<FDeferredProductionFragmentShader>();
+			if (!State->MakePipeline(Map.GetShader<FDeferredProductionVertexShader>(), Draw.ProductionShader,
+				Declaration, true, bAdditive, Draw.Pipeline)) return false;
 		}
 		else
 		{
-			FragmentShader = Map.GetShader<FDeferredDirectionalFragmentShader>();
-			if (!State->MakePipeline(Map.GetShader<FDeferredDirectionalVertexShader>(), FragmentShader,
-				Declaration, false, false, Pipeline)) return false;
+			Draw.IsolatedShader = Map.GetShader<FDeferredDirectionalFragmentShader>();
+			if (!State->MakePipeline(Map.GetShader<FDeferredDirectionalVertexShader>(), Draw.IsolatedShader,
+				Declaration, false, false, Draw.Pipeline)) return false;
 		}
 		if (FullscreenGeometry.GetVertexBuffer_RenderThread() == nullptr
 			|| FullscreenGeometry.GetIndexBuffer_RenderThread() == nullptr)
@@ -282,14 +270,15 @@ namespace Durin
 		Uniform.Params = {
 			1.0f / static_cast<float>(View->ViewRect.Width),
 			1.0f / static_cast<float>(View->ViewRect.Height),
-			Parameters.AmbientOcclusion.bEnabled ? static_cast<float>(Parameters.DiagnosticMode) : -static_cast<float>(Parameters.DiagnosticMode + 1u),
+			Parameters.bAmbientOcclusionEnabled ? static_cast<float>(Parameters.DiagnosticMode) : -static_cast<float>(Parameters.DiagnosticMode + 1u),
 			bProduction ? 1.0f :
 						  -static_cast<float>(Parameters.GroundTruthAmbientOcclusionDebugMode)
 		};
+		Uniform.DirectionalShadowEnabled = Parameters.bDirectionalShadowEnabled ? 1.0f : 0.0f;
 		Uniform.ContactParams = {
 			Parameters.bContactVisibilityEnabled ? 1.0f : 0.0f,
 			Parameters.bContactVisibilityDebug ? 1.0f : 0.0f,
-			Parameters.AmbientOcclusion.bHalfResolution ? 1.0f : 0.0f,
+			Parameters.bHalfResolution ? 1.0f : 0.0f,
 			Parameters.bVolumetricCloudVisibilityEnabled ? 1.0f : 0.0f
 		};
 		const FRHIUniformBufferRange ViewUniform =
@@ -297,71 +286,31 @@ namespace Durin
 		if (ViewUniform.Buffer == nullptr || ViewUniform.Size != sizeof(Uniform))
 			return false;
 
-		FRHIRenderPassInfo PassInfo{};
-		PassInfo.RenderTargetLayout = bProduction ? RenderTargetLayouts::MakeGraphHybridDeferredOutput() : RenderTargetLayouts::MakeDeferredDirectionalOutput();
-		PassInfo.ColorRenderTargets[0] = SceneColor;
-		PassInfo.ColorClearValues[0] = FClearValueBinding(
-			View->ClearColor.r, View->ClearColor.g,
-			View->ClearColor.b, View->ClearColor.a
-		);
-		if (ProductionPass) PassInfo = *ProductionPass;
+		Draw.View = View;
+		Draw.Bindings = Parameters.Shader;
+		Draw.Bindings.View = ViewUniform;
+		if (!Draw.Bindings.EnvironmentSampler) Draw.Bindings.EnvironmentSampler = State->FallbackEnvironmentSampler.GetReference();
+		if (!Draw.Bindings.DirectionalShadowSampler) Draw.Bindings.DirectionalShadowSampler = State->FallbackShadowSampler.GetReference();
+		return true;
+	}
+
+	auto FDeferredDirectionalLightingRenderer::RecordDraw(FRHICommandListImmediate& CommandList,
+		const FPreparedDraw& Draw, const FRHIRenderPassInfo& PassInfo, bool bProduction) -> void
+	{
 		CommandList.BeginRenderPass(PassInfo, bProduction ? "DeferredProductionLightingRenderPass" : "DeferredDirectionalQualificationRenderPass");
-		SetGraphicsPipelineState(CommandList, Pipeline);
-		RendererPrivate::SetViewportAndScissor(CommandList, View->ViewRect);
+		SetGraphicsPipelineState(CommandList, Draw.Pipeline);
+		RendererPrivate::SetViewportAndScissor(CommandList, Draw.View->ViewRect);
 		CommandList.BindVertexBuffer(0, FullscreenGeometry.GetVertexBuffer_RenderThread(), 0);
 		CommandList.BindIndexBuffer(
 			FullscreenGeometry.GetIndexBuffer_RenderThread(), 0
 		);
 
-		auto FillShaderParameters = [&](auto& ShaderParameters) {
-			ShaderParameters.GBufferMaterial = Parameters.Material;
-			ShaderParameters.GBufferNormals = Parameters.Normals;
-			ShaderParameters.GBufferSurface = Parameters.Surface;
-			ShaderParameters.GBufferModelData = Parameters.ModelData ? Parameters.ModelData : Parameters.Material;
-			if constexpr (requires { ShaderParameters.BasePassColor; })
-				ShaderParameters.BasePassColor = Parameters.BasePassColor;
-			ShaderParameters.SceneDepth = Parameters.Depth;
-			ShaderParameters.EnvironmentIrradiance =
-				Parameters.EnvironmentIrradiance;
-			ShaderParameters.EnvironmentPrefiltered =
-				Parameters.EnvironmentPrefiltered;
-			ShaderParameters.EnvironmentBrdfLut = Parameters.EnvironmentBrdfLut;
-			ShaderParameters.EnvironmentSampler = Parameters.EnvironmentSampler ? Parameters.EnvironmentSampler : State->FallbackEnvironmentSampler.GetReference();
-			ShaderParameters.DirectionalShadowTexture =
-				Parameters.DirectionalShadowTexture;
-			ShaderParameters.DirectionalShadowSampler =
-				Parameters.DirectionalShadowSampler ? Parameters.DirectionalShadowSampler : State->FallbackShadowSampler.GetReference();
-			ShaderParameters.GroundTruthAmbientOcclusionRaw =
-				Parameters.AmbientOcclusion.Raw;
-			ShaderParameters.GroundTruthAmbientOcclusionFiltered =
-				Parameters.AmbientOcclusion.Filtered;
-			ShaderParameters.GroundTruthAmbientOcclusionResolved =
-				Parameters.AmbientOcclusion.Resolved;
-			ShaderParameters.GroundTruthAmbientOcclusionSelector =
-				Parameters.AmbientOcclusion.Selector;
-			ShaderParameters.ContactVisibility = Parameters.ContactVisibility;
-			ShaderParameters.VolumetricCloudVisibility = Parameters.VolumetricCloudVisibility;
-			ShaderParameters.View = ViewUniform;
-			ShaderParameters.Lighting = Parameters.Lighting;
-			ShaderParameters.LocalLights = Parameters.LocalLights;
-		};
 		if (bProduction)
-		{
-			FDeferredProductionFragmentShader::FParameters ShaderParameters;
-			FillShaderParameters(ShaderParameters);
-			SetShaderParameters(CommandList, ProductionFragmentShader, ShaderParameters);
-		}
+			SetShaderParameters(CommandList, Draw.ProductionShader, Draw.Bindings);
 		else
-		{
-			FDeferredDirectionalFragmentShader::FParameters ShaderParameters;
-			FillShaderParameters(ShaderParameters);
-			SetShaderParameters(
-				CommandList, FragmentShader, ShaderParameters
-			);
-		}
+			SetShaderParameters(CommandList, Draw.IsolatedShader, Draw.Bindings);
 		CommandList.DrawIndexed(3, 0, 0);
 		CommandList.EndRenderPass();
-		return true;
 	}
 
 	auto FDeferredDirectionalLightingRenderer::ReleaseResources_RenderThread()

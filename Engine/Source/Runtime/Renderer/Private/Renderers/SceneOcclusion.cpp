@@ -3,7 +3,9 @@
 
 #include "Profiling/Profiling.h"
 #include "RDG/RDGShaderParameterStruct.h"
+#include "RDG/RDGBufferTransfer.h"
 #include "Renderers/GBufferRendering.h"
+#include "Renderers/StaticMeshRenderPreparation.h"
 #include "Scene.h"
 #include "SceneInfo.h"
 #include "Shader/GlobalShader.h"
@@ -249,10 +251,10 @@ namespace Durin
 		return Reserve(Frame);
 	}
 
-	auto FHZBOcclusionTester::Submit(FRDGBuilder& Graph, const FGBufferGraphOutput& GBuffer,
+	auto FHZBOcclusionTester::Submit(FRDGBuilder& Graph, const FGBufferGraphOutput& GBuffer, const FResolvedStaticMeshView& Meshes,
 		const std::shared_ptr<FOcclusionFeedback>& Feedback) -> void
 	{
-		if (!Feedback || !GBuffer.Completion) return;
+		if (!Feedback || !GBuffer.Textures || !GBuffer.bHasDrawCommands) return;
 		const auto X = TileCount(Feedback->Batch->Key.Width), Y = TileCount(Feedback->Batch->Key.Height);
 		const uint32 Bytes = X * Y * sizeof(FVector2f);
 		const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
@@ -282,7 +284,7 @@ namespace Durin
 			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess)}, "Scene.Occlusion.DepthTiles");
 		auto Reduce = Graph.AllocParameters<FHZBReduceDepthCS::FParameters>();
 		Reduce->SceneDepth = Graph.CreateSRV(GBuffer.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1});
-		Reduce->DepthTiles = {Buffer, 0, Bytes};
+		Reduce->DepthTiles = Graph.CreateUAV(Buffer, 0, Bytes);
 		RendererPrivate::AddComputePass(Graph, "Scene.Occlusion.Reduce", Reduce,
 			Shader, Pipeline, {X, Y, 1});
 		const auto Bounds = Graph.RegisterExternalBuffer(Feedback->Batch->BoundsBuffer, "Scene.Occlusion.Bounds",
@@ -290,19 +292,18 @@ namespace Durin
 		const auto Results = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(ResultBytes, sizeof(uint32),
 			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::SourceCopy)}, "Scene.Occlusion.Results");
 		auto Test = Graph.AllocParameters<FHZBTestBoundsCS::FParameters>();
-		Test->TestDepthTiles = {Buffer, 0, Bytes};
-		Test->TestBounds = {Bounds, 0, BoundsBytes};
-		Test->Occluded = {Results, 0, ResultBytes};
+		Test->TestDepthTiles = Graph.CreateUAV(Buffer, 0, Bytes);
+		Test->TestBounds = Graph.CreateSRV(Bounds, 0, BoundsBytes);
+		Test->Occluded = Graph.CreateUAV(Results, 0, ResultBytes);
 		RendererPrivate::AddComputePass(Graph, "Scene.Occlusion.TestBounds", Test,
 			TestShader, TestPipeline, {Count, 1, 1});
-		using P = RendererPrivate::TMeshDrawCommandReadbackParameters<FGBufferPassResult>;
+		using P = FRDGBufferReadbackParameters;
 		auto Copy = Graph.AllocParameters<P>();
-		Copy->Arguments = {Results, 0, ResultBytes}; Copy->Completion = {GBuffer.Completion};
+		Copy->Source = RDGCopySource({Results, 0, ResultBytes});
 		const auto Pass = Graph.AddPass("Scene.Occlusion.Readback", ERDGPassType::Copy, Copy,
-			[Feedback, ResultBytes](FRHICommandListImmediate& Commands, const P& Params, const FRDGParameterResolver& Resolver) {
-				const auto Result = Resolver.ReadValue(Params.Completion);
-				if (Result.IsComplete() && Result.bRenderedGeometry)
-					Feedback->Readback.EnqueueCopy(Commands, Resolver.GetBuffer(Params.Arguments), ResultBytes);
+			[Feedback, &Meshes](FRHICommandListImmediate& Commands, const P& Params, const FRDGParameterResolver& Resolver) {
+				if (Meshes.CanPublishGBufferFeedback())
+					EnqueueRDGBufferReadback(Commands, Resolver, Params.Source, Feedback->Readback);
 			});
 		Graph.MarkPassRoot(Pass, "Persistent view occlusion feedback");
 		Graph.AddDispatchHint(Pass);

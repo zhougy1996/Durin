@@ -109,20 +109,22 @@ namespace Durin::RendererPrivate
 	// Submission-scoped resources, never inserted into a retained command.
 	struct FMeshDrawCommandOverrideArgs
 	{
-		FRHIBuffer* InstanceBuffer = nullptr;
+		uint64 InstanceIdByteOffset = 0;
 		FRHIBuffer* IndirectArgsBuffer = nullptr;
-		uint32 InstanceDataByteOffset = 0;
 		uint64 IndirectArgsByteOffset = 0;
+		uint64 IndirectArgsByteSize = 0;
+		const FInstanceCullingDrawParams* PassParameters = nullptr;
 	};
 	struct FMeshDrawCommandSceneArgs
 	{
-		FRHIBuffer* PrimitiveIdsBuffer = nullptr;
-		uint32 InstanceDataByteOffset = 0;
+		FRHIStorageBufferRange InstanceIds{};
 		FRHIBuffer* IndirectArgsBuffer = nullptr;
-		uint32 PrimitiveIdOffset = INDEX_NONE_U32; // Durin shader's uint32 ID index.
+		uint32 PrimitiveIdOffset = INDEX_NONE_U32;
+		uint64 InstanceIdByteOffset = 0;
 		uint64 IndirectArgsByteOffset = 0;
 		uint32 NumInstances = 0; // Zero preserves the source count.
 		FByteView VertexPushConstants{};
+		FMeshDrawUniformBuffers Uniforms;
 	};
 	// Draw data and bindings only; resource lifetime belongs to the sources.
 	struct FMeshDrawCommand
@@ -166,6 +168,7 @@ namespace Durin::RendererPrivate
 		uint32 NumInstances = 0; // Zero preserves the source count.
 		uint32 SourceDrawIndex = INDEX_NONE_U32;
 		FRHIBuffer* InstanceBuffer = nullptr;
+		FInstanceCullingDrawParams::EInstanceIdStream InstanceIdStream = FInstanceCullingDrawParams::Direct;
 		uint32 NumSourceDraws = 1;
 		EMeshBasePass BasePass = EMeshBasePass::Opaque;
 		bool bSourceReady = true;
@@ -178,14 +181,21 @@ namespace Durin::RendererPrivate
 			// Generated IDs apply only to admitted indirect draws. Direct and CPU-merged
 			// fallbacks retain this command's ID stream and logical instance offset.
 			const bool bIndirect = Override.IndirectArgsBuffer != nullptr;
-			if (bIndirect && (!Override.InstanceBuffer || !Command->IndexBuffer)) return false;
+			if (bIndirect && (!Override.PassParameters || !Command->IndexBuffer
+				|| Override.IndirectArgsByteSize < sizeof(FRHIDrawIndexedIndirectArguments)
+				|| Override.IndirectArgsByteOffset > Override.IndirectArgsBuffer->GetSize()
+				|| Override.IndirectArgsByteSize > Override.IndirectArgsBuffer->GetSize() - Override.IndirectArgsByteOffset)) return false;
+			const uint32 FirstInstance = PrimitiveIdBufferOffset != INDEX_NONE_U32 ? PrimitiveIdBufferOffset
+				: std::visit([](const auto& Draw) { return Draw.FirstInstance; }, Command->DrawParameters);
 			return Command->SubmitVisible(Commands, Pass->Vertex, FragmentOverride ? *FragmentOverride : Pass->Fragment, DepthBias, Cache,
-				{.PrimitiveIdsBuffer = bIndirect ? Override.InstanceBuffer : InstanceBuffer,
-					.InstanceDataByteOffset = bIndirect ? Override.InstanceDataByteOffset : 0,
+				{.InstanceIds = Override.PassParameters ? FRHIStorageBufferRange{} : FRHIStorageBufferRange{InstanceBuffer, 0, InstanceBuffer ? InstanceBuffer->GetSize() : 0},
 					.IndirectArgsBuffer = Override.IndirectArgsBuffer,
 					.PrimitiveIdOffset = bIndirect ? INDEX_NONE_U32 : PrimitiveIdBufferOffset,
+					.InstanceIdByteOffset = bIndirect ? Override.InstanceIdByteOffset : uint64(FirstInstance) * sizeof(uint32),
 					.IndirectArgsByteOffset = Override.IndirectArgsByteOffset,
-					.NumInstances = bIndirect ? 0 : NumInstances});
+					.NumInstances = bIndirect ? NumSourceDraws : NumInstances,
+					.Uniforms = Override.PassParameters ? FMeshDrawUniformBuffers{Override.PassParameters->Scene,
+						Override.PassParameters->InstanceIds[bIndirect ? FInstanceCullingDrawParams::Visible : InstanceIdStream]} : FMeshDrawUniformBuffers{}});
 		}
 	};
 	// Functional submission result; independent of optional feature statistics.
@@ -208,7 +218,8 @@ namespace Durin::RendererPrivate
 	RENDERER_API auto BuildMeshDrawCommandRuns(std::span<const FVisibleMeshDrawCommand> Visible, std::span<const FMeshDrawCommandCullingPayload> Sources) -> std::vector<FMeshDrawCommandRun>;
 	// Preparation owns publication and in-place compaction. Recording only borrows spans.
 	RENDERER_API auto SetupMeshDrawCommands(FRHICommandListImmediate& Commands,
-		const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, bool bAllowDynamicInstancing, FRDGBuilder* Graph = nullptr) -> bool;
+		const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, bool bAllowDynamicInstancing, FRDGBuilder* Graph = nullptr,
+		std::optional<uint64> RejectGBufferPrimitive = {}) -> bool;
 	// One prepared pass list and its source mapping; resources are retained once per owner.
 	struct FParallelMeshDrawCommandPass
 	{
@@ -250,7 +261,7 @@ namespace Durin::RendererPrivate
 			FMeshDrawCommandPassStats* Statistics = nullptr) const -> FMeshDrawCommandPassResult;
 	private:
 		friend struct FMeshDrawCommandPassTestAccess;
-		friend RENDERER_API auto SetupMeshDrawCommands(FRHICommandListImmediate&, const FPreparedStaticMeshView&, FResolvedStaticMeshView&, bool, FRDGBuilder*) -> bool;
+		friend RENDERER_API auto SetupMeshDrawCommands(FRHICommandListImmediate&, const FPreparedStaticMeshView&, FResolvedStaticMeshView&, bool, FRDGBuilder*, std::optional<uint64>) -> bool;
 		// Each pass owns selection and retained cache metadata; dynamic commands share one allocation owner.
 		struct FRetainedCachedDraw
 		{
@@ -283,7 +294,7 @@ namespace Durin::RendererPrivate
 		FRHIUniformBufferRange Lighting;
 		FRHIUniformBufferRange HitProxy;
 		FRHIStorageBufferRange LocalLights{};
-		FGPUSceneShaderParameters GPUScene;
+		FMeshGPUSceneBindingSource GPUScene;
 		uint32 InstanceIdOffset = INDEX_NONE_U32;
 	};
 	// Scene publication consumes only the stable bindings in Input.
@@ -299,7 +310,7 @@ namespace Durin::RendererPrivate
 	{
 		using FBindings = FMeshDrawShaderBindings;
 		std::map<std::tuple<uint32, EMeshPipelinePass, uint32, FRHIShader*>, FBindings> Fragments;
-		using FPassKey = std::tuple<EMeshPipelinePass, FRHIShader*, FRHIBuffer*>;
+		using FPassKey = std::tuple<EMeshPipelinePass, FRHIShader*, FRHIBuffer*, bool>;
 		std::map<FPassKey, FBindings> Passes;
 		std::map<std::tuple<uint32, uint32, EMeshPipelinePass, FRHIShader*>, FMeshDrawShaderBindings> Vertices;
 		using FPassGroupKey = std::tuple<EMeshPipelinePass, const FMeshVertexShaderBinding*, const FCompiledSurfaceBindingLayout*, FRHIBuffer*>;

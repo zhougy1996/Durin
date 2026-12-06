@@ -30,13 +30,9 @@ namespace Durin
 				EShaderFrequency::Vertex, "VertexMain");
 		};
 
-		enum class EGTAOStageResult : uint8 { Unavailable, RawFailed, FilterFailed, ResolveFailed, Complete };
 		enum class EGTAOStage : uint8 { Selector, Raw, Horizontal, Vertical, Resolve, RawDiagnostic };
 
 		#define DURIN_GTAO_STAGE_PARAMETERS \
-			RDG_SHADER_OPTIONAL_VALUE_READ(GBufferReady, FGBufferPassResult) \
-			RDG_SHADER_OPTIONAL_VALUE_READ(Previous, EGTAOStageResult) \
-			RDG_SHADER_VALUE_WRITE(Completion, EGTAOStageResult) \
 			RDG_SHADER_MANAGED_COLOR_ATTACHMENT(Output, ERHIRenderTargetLoadAction::Clear, \
 				ERHIRenderTargetStoreAction::Store, ERHIAccess::GraphicsShaderRead)
 
@@ -283,77 +279,24 @@ namespace Durin
 					Raw->Commit();
 					break;
 				case EGTAOStage::Vertical:
-					Filter->End();
+					Filter->Commit();
 					if (!bHalf)
 					{
 						// Keep the zero-work resolve timing sample for the full route.
 						Resolve.emplace(Commands, GetGroundTruthAmbientOcclusionResolveTimingQuerySink());
 						Resolve->Commit();
-						Feature->End();
+						Feature->Commit();
 					}
 					break;
 				case EGTAOStage::Resolve:
 					Resolve->Commit();
-					Feature->End();
+					Feature->Commit();
 					break;
 				default: break;
 				}
 			}
 
-			auto Finish(bool bSucceeded) -> void
-			{
-				if (Raw) Raw->End();
-				if (Filter) Filter->End();
-				if (Resolve) Resolve->End();
-				if (Feature) Feature->End();
-				if (bSucceeded)
-				{
-					Feature->Commit();
-					Filter->Commit();
-				}
-				Resolve.reset();
-				Filter.reset();
-				Raw.reset();
-				Feature.reset();
-			}
 		};
-
-		struct FGTAOCompletionParameters
-		{
-			TRDGValueRead<EGTAOStageResult> FilteredOrResolved;
-			std::optional<TRDGValueRead<EGTAOStageResult>> RawDiagnostic;
-			FRDGTextureParameter Filtered;
-			TRDGValueWrite<FGroundTruthAmbientOcclusionPassResult> Completion;
-
-			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-			{
-				using P = FGTAOCompletionParameters;
-				static const std::array Members{
-					MakeRDGValueParameterMemberMetadata<P, decltype(FilteredOrResolved), EGTAOStageResult>(
-						"FilteredOrResolved", offsetof(P, FilteredOrResolved)),
-					MakeRDGValueParameterMemberMetadata<P, decltype(RawDiagnostic), EGTAOStageResult>(
-						"RawDiagnostic", offsetof(P, RawDiagnostic)),
-					MakeRDGTextureReadMetadata<P, decltype(Filtered)>("Filtered", offsetof(P, Filtered)),
-					MakeRDGValueParameterMemberMetadata<P, decltype(Completion), FGroundTruthAmbientOcclusionPassResult>(
-						"Completion", offsetof(P, Completion))};
-				static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FGTAOCompletionParameters", Members);
-				return &Metadata;
-			}
-		};
-
-		auto StageFailure(EGTAOStage Stage) -> EGTAOStageResult
-		{
-			switch (Stage)
-			{
-			case EGTAOStage::Horizontal:
-			case EGTAOStage::Vertical:
-				return EGTAOStageResult::FilterFailed;
-			case EGTAOStage::Resolve:
-				return EGTAOStageResult::ResolveFailed;
-			default:
-				return EGTAOStageResult::RawFailed;
-			}
-		}
 
 		auto ToViewport(FGroundTruthAmbientOcclusionRenderer::FRectangle Rect) -> FVector4f
 		{
@@ -363,7 +306,7 @@ namespace Durin
 	}
 
 	auto AddAmbientOcclusionPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		const FAmbientOcclusionFeatureInputs& Inputs) -> FAmbientOcclusionGraphOutput
+		const FAmbientOcclusionFeatureInputs& Inputs) -> FAmbientOcclusionLightingParameters
 	{
 		if (!Inputs.Prepared) return {};
 		using FRenderer = FGroundTruthAmbientOcclusionRenderer;
@@ -379,35 +322,17 @@ namespace Durin
 		const uint32 NativeWidth = bHalf ? FRenderer::CalculateHalfExtent(Width) : Width;
 		const uint32 NativeHeight = bHalf ? FRenderer::CalculateHalfExtent(Height) : Height;
 
-		auto CreateTarget = [&](const char* Name, uint32 TargetWidth, uint32 TargetHeight, float Clear) {
-			return Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
-				Name, TargetWidth, TargetHeight, EPixelFormat::R8_UNORM)
-				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)
-				.SetClearValue(FClearValueBinding(Clear, Clear, Clear, Clear)),
-				.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GroundTruthAmbientOcclusion)}, Name);
-		};
-		const auto Raw = CreateTarget("Scene.AmbientOcclusion.Raw", NativeWidth, NativeHeight, 1.f);
-		const auto Scratch = CreateTarget("Scene.AmbientOcclusion.Scratch", NativeWidth, NativeHeight, 1.f);
-		FRDGTextureHandle Selector, Resolved;
-		FAmbientOcclusionLightingParameters Lighting;
-		Lighting.Filtered = {Raw, GTAOColorRange};
-		if (bHalf)
-		{
-			Selector = CreateTarget("Scene.AmbientOcclusion.Selector", NativeWidth, NativeHeight, 0.f);
-			Resolved = CreateTarget("Scene.AmbientOcclusion.Resolved", Width, Height, 1.f);
-			Lighting.Selector = {Selector, GTAOColorRange};
-			Lighting.Resolved = {Resolved, GTAOColorRange};
-		}
-
-		FRDGTextureSRVHandle Normals, Surface, Depth;
-		if (Inputs.GBuffer.Textures && Inputs.GBuffer.Depth.IsValid())
+		FRDGTextureSRVRef Normals = nullptr;
+		FRDGTextureSRVRef Surface = nullptr;
+		FRDGTextureSRVRef Depth = nullptr;
+		if (Inputs.GBuffer.Textures && Inputs.GBuffer.Textures->Colors[1] && Inputs.GBuffer.Textures->Colors[2] && Inputs.GBuffer.Depth)
 		{
 			Normals = Graph.CreateSRV(Inputs.GBuffer.Textures->Colors[1], GTAOColorRange);
 			Surface = Graph.CreateSRV(Inputs.GBuffer.Textures->Colors[2], GTAOColorRange);
 			Depth = Graph.CreateSRV(Inputs.GBuffer.Depth, GTAODepthRange);
 		}
 		const bool bHasGBuffer = Normals && Surface && Depth;
-		const bool bGeometryReady = bHasGBuffer && FullRect.Width && FullRect.Height
+		const bool bGeometryReady = bHasGBuffer && Width && Height && FullRect.Width && FullRect.Height
 			&& Renderer.EnsureGeometry_RenderThread(Commands);
 
 		FRHIUniformBufferRange ViewBuffer, HorizontalBuffer, VerticalBuffer, ResolveBuffer;
@@ -439,69 +364,98 @@ namespace Durin
 			}
 		}
 
-		const auto Timing = std::make_shared<FGTAOTiming>();
 		const auto& Map = GetGlobalShaderMap();
 		const auto Vertex = Map.GetShader<FGTAOVertexShader>();
-		auto AddStage = [&]<typename Shader>(std::string_view Name, EGTAOStage Stage, const TShaderMapRef<Shader>& Pixel,
-			TRDGParametersRef<typename Shader::FParameters>& Parameters, FRDGTextureHandle Output,
-			const FRHIUniformBufferRange& Uniform, TRDGValueHandle<EGTAOStageResult> Previous,
-			FRenderer::FRectangle Rect, float Clear) {
-			using FParameters = typename Shader::FParameters;
-			const auto Completion = Graph.CreateValue<EGTAOStageResult>(std::format("{}.Result", Name), "gtao-stage-result");
-			Parameters->Output = FRDGColorAttachmentParameter{Output, GTAOColorRange};
-			if (Previous) Parameters->Previous = TRDGValueRead<EGTAOStageResult>{Previous};
-			else if (Inputs.GBuffer.Completion) Parameters->GBufferReady = TRDGValueRead<FGBufferPassResult>{Inputs.GBuffer.Completion};
-			Parameters->Completion = {Completion};
-			FGraphicsPipelineStateInitializer Pipeline;
-			const bool bDrawReady = bGeometryReady && Uniform.Buffer
-				&& MakeGTAOPipeline(Vertex, Pixel, Renderer.FullscreenGeometry.GetVertexDeclaration_RenderThread(),
-					Renderer.Rasterizer, Pipeline);
+		const auto MakePipeline = [&](const auto& Pixel, FGraphicsPipelineStateInitializer& Pipeline) {
+			return MakeGTAOPipeline(Vertex, Pixel, Renderer.FullscreenGeometry.GetVertexDeclaration_RenderThread(),
+				Renderer.Rasterizer, Pipeline);
+		};
+		FGraphicsPipelineStateInitializer RawPipeline, FilterPipeline, SelectorPipeline, ResolvePipeline;
+		const bool bRawReady = bGeometryReady && ViewBuffer.Buffer
+			&& (bHalf ? MakePipeline(Map.GetShader<FGTAOSelectorFragmentShader>(), SelectorPipeline)
+				&& MakePipeline(Map.GetShader<FGTAOHalfRawFragmentShader>(), RawPipeline)
+				: MakePipeline(Map.GetShader<FGTAORawFragmentShader>(), RawPipeline));
+		const bool bFilterReady = bRawReady && HorizontalBuffer.Buffer && VerticalBuffer.Buffer
+			&& (bHalf ? MakePipeline(Map.GetShader<FGTAOHalfFilterFragmentShader>(), FilterPipeline)
+				: MakePipeline(Map.GetShader<FGTAOFilterFragmentShader>(), FilterPipeline));
+		const bool bReady = bFilterReady && (!bHalf || (ResolveBuffer.Buffer
+			&& MakePipeline(Map.GetShader<FGTAOResolveFragmentShader>(), ResolvePipeline)));
+		if (!bReady)
+		{
+			auto& Stats = Inputs.Telemetry.View.AmbientOcclusion;
+			++Stats.GroundTruthAmbientOcclusionAttemptedViews;
+			Stats.GroundTruthAmbientOcclusionRetainedBytes = Inputs.Allocator.GetObservedRetainedBytes_RenderThread(
+				ERDGAllocationObservation::GroundTruthAmbientOcclusion);
+			if (!bHasGBuffer) ++Stats.GroundTruthAmbientOcclusionUnavailableViews;
+			else if (!bRawReady) ++Stats.GroundTruthAmbientOcclusionRawPassFailures;
+			else if (!bFilterReady) ++Stats.GroundTruthAmbientOcclusionFilterPassFailures;
+			else ++Stats.GroundTruthAmbientOcclusionResolvePassFailures;
+			return {};
+		}
 
+		auto CreateTarget = [&](const char* Name, uint32 TargetWidth, uint32 TargetHeight, float Clear) {
+			return Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
+				Name, TargetWidth, TargetHeight, EPixelFormat::R8_UNORM)
+				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)
+				.SetClearValue(FClearValueBinding(Clear, Clear, Clear, Clear)),
+				.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GroundTruthAmbientOcclusion)}, Name);
+		};
+		const auto Raw = CreateTarget("Scene.AmbientOcclusion.Raw", NativeWidth, NativeHeight, 1.f);
+		const auto Scratch = CreateTarget("Scene.AmbientOcclusion.Scratch", NativeWidth, NativeHeight, 1.f);
+		FRDGTextureRef Selector = nullptr;
+		FRDGTextureRef Resolved = nullptr;
+		FAmbientOcclusionLightingParameters Lighting;
+		Lighting.Filtered = {Raw, GTAOColorRange};
+		if (bHalf)
+		{
+			Selector = CreateTarget("Scene.AmbientOcclusion.Selector", NativeWidth, NativeHeight, 0.f);
+			Resolved = CreateTarget("Scene.AmbientOcclusion.Resolved", Width, Height, 1.f);
+			Lighting.Selector = {Selector, GTAOColorRange};
+			Lighting.Resolved = {Resolved, GTAOColorRange};
+		}
+
+		const auto Timing = std::make_shared<FGTAOTiming>();
+		auto AddStage = [&]<typename Shader>(std::string_view Name, EGTAOStage Stage, const TShaderMapRef<Shader>& Pixel,
+			TRDGParametersRef<typename Shader::FParameters>& Parameters, FRDGTextureRef Output,
+			const FGraphicsPipelineStateInitializer& Pipeline, FRenderer::FRectangle Rect, float Clear) {
+			using FParameters = typename Shader::FParameters;
+			Parameters->Output = FRDGColorAttachmentParameter{Output, GTAOColorRange};
 			(void)Graph.AddPass(Name, ERDGPassType::Graphics, Parameters,
 				[&Geometry = Renderer.FullscreenGeometry, Timing, Pixel, Pipeline,
-				 Stage, Rect, Clear, bHalf, bHasGBuffer, bDrawReady](
+				 Stage, Rect, Clear, bHalf, Quality, Width, Height, Debug,
+				 &Stats = Inputs.Telemetry.View.AmbientOcclusion, &Allocator = Inputs.Allocator](
 					FRHICommandListImmediate& PassCommands, const FParameters& P, const FRDGParameterResolver& R) {
-					auto& Result = R.WriteValue(P.Completion);
-					const auto* Prev = R.ReadValue(P.Previous);
-					const auto* GBufferReady = R.ReadValue(P.GBufferReady);
-					if (Prev && *Prev != EGTAOStageResult::Complete)
-						Result = *Prev;
-					else if (!bHasGBuffer || (GBufferReady && !GBufferReady->IsComplete()))
-						Result = EGTAOStageResult::Unavailable;
-					else
-						Result = bDrawReady ? EGTAOStageResult::Complete : StageFailure(Stage);
-
 					const auto Target = R.GetColorAttachment(P.Output);
-					const bool bDraw = Result == EGTAOStageResult::Complete;
-					if (bDraw) Timing->Begin(PassCommands, Stage);
+					Timing->Begin(PassCommands, Stage);
 
-					// Clear/store even when the stage is skipped so its declared
-					// shader-read exit layout is still published to the graph.
 					FRHIRenderPassInfo Pass{};
 					Pass.RenderTargetLayout = RenderTargetLayouts::MakeGroundTruthAmbientOcclusionOutput();
 					Pass.ColorRenderTargets[0] = Target.Texture;
 					Pass.ColorClearValues[0] = FClearValueBinding(Clear, Clear, Clear, Clear);
 					PassCommands.BeginRenderPass(Pass, "GroundTruthAmbientOcclusion");
-					if (bDraw)
-					{
-						RendererPrivate::DrawScreenPass(PassCommands, Geometry, {Rect.X, Rect.Y, Rect.Width, Rect.Height},
-							Pipeline, [&] { SetShaderParameters(PassCommands, Pixel, P, R); });
-					}
+					RendererPrivate::DrawScreenPass(PassCommands, Geometry, {Rect.X, Rect.Y, Rect.Width, Rect.Height},
+						Pipeline, [&] { SetShaderParameters(PassCommands, Pixel, P); });
 					PassCommands.EndRenderPass();
 
-					if (bDraw)
+					Timing->EndStage(PassCommands, Stage, bHalf);
+					if (Stage == EGTAOStage::Raw || Stage == EGTAOStage::Vertical)
+						if (const auto Capture = GetGroundTruthAmbientOcclusionCaptureSink())
+							Capture(PassCommands, Target.Texture, Stage == EGTAOStage::Vertical);
+					if (Stage == (bHalf ? EGTAOStage::Resolve : EGTAOStage::Vertical))
 					{
-						Timing->EndStage(PassCommands, Stage, bHalf);
-						if (Stage == EGTAOStage::Raw)
-							if (const auto Capture = GetGroundTruthAmbientOcclusionCaptureSink())
-								Capture(PassCommands, Target.Texture, false);
+						++Stats.GroundTruthAmbientOcclusionAttemptedViews;
+						Stats.GroundTruthAmbientOcclusionRetainedBytes = Allocator.GetObservedRetainedBytes_RenderThread(
+							ERDGAllocationObservation::GroundTruthAmbientOcclusion);
+						++Stats.GroundTruthAmbientOcclusionEnabledViews;
+						if (bHalf) ++Stats.GroundTruthAmbientOcclusionHalfResolutionViews;
+						else ++Stats.GroundTruthAmbientOcclusionFullResolutionViews;
+						Stats.GroundTruthAmbientOcclusionActiveBytes = FRenderer::CalculateTargetBytes(Width, Height, Quality);
+						if (Debug != EGroundTruthAmbientOcclusionDebugMode::Disabled) ++Stats.GroundTruthAmbientOcclusionDebugViews;
 					}
 				});
-			return Completion;
 		};
 
-		auto AddRaw = [&]<typename Shader>(std::string_view Name, EGTAOStage Stage, FRDGTextureHandle Output,
-			TRDGValueHandle<EGTAOStageResult> Previous = {}) {
+		auto AddRaw = [&]<typename Shader>(std::string_view Name, EGTAOStage Stage, FRDGTextureRef Output) {
 			auto Parameters = Graph.AllocParameters<typename Shader::FParameters>();
 			Parameters->GBufferNormals = Normals;
 			Parameters->GBufferSurface = Surface;
@@ -510,10 +464,10 @@ namespace Durin
 				? Graph.CreateSRV(Selector, GTAOColorRange) : Surface;
 			Parameters->View = ViewBuffer;
 			return AddStage(Name, Stage, Map.GetShader<Shader>(), Parameters, Output,
-				ViewBuffer, Previous, DrawRect, Stage == EGTAOStage::Selector ? 0.f : 1.f);
+				Stage == EGTAOStage::Selector ? SelectorPipeline : RawPipeline, DrawRect, Stage == EGTAOStage::Selector ? 0.f : 1.f);
 		};
-		auto AddFilter = [&]<typename Shader>(std::string_view Name, EGTAOStage Stage, FRDGTextureHandle Input,
-			FRDGTextureHandle Output, TRDGValueHandle<EGTAOStageResult> Previous, const FRHIUniformBufferRange& Uniform) {
+		auto AddFilter = [&]<typename Shader>(std::string_view Name, EGTAOStage Stage, FRDGTextureRef Input,
+			FRDGTextureRef Output, const FRHIUniformBufferRange& Uniform) {
 			auto Parameters = Graph.AllocParameters<typename Shader::FParameters>();
 			Parameters->FilterInputVisibility = Graph.CreateSRV(Input, GTAOColorRange);
 			Parameters->FilterGBufferNormals = Normals;
@@ -522,80 +476,41 @@ namespace Durin
 			Parameters->FilterSelector = bHalf ? Graph.CreateSRV(Selector, GTAOColorRange) : Parameters->FilterInputVisibility;
 			Parameters->Filter = Uniform;
 			return AddStage(Name, Stage, Map.GetShader<Shader>(), Parameters, Output,
-				Uniform, Previous, Stage == EGTAOStage::Resolve ? FullRect : DrawRect, 1.f);
+				Stage == EGTAOStage::Resolve ? ResolvePipeline : FilterPipeline, Stage == EGTAOStage::Resolve ? FullRect : DrawRect, 1.f);
 		};
 
-		TRDGValueHandle<EGTAOStageResult> Ready;
 		if (bHalf)
 		{
-			const auto SelectorReady = AddRaw.template operator()<FGTAOSelectorFragmentShader>(
+			AddRaw.template operator()<FGTAOSelectorFragmentShader>(
 				"Scene.AmbientOcclusion.Select", EGTAOStage::Selector, Selector);
-			Ready = AddRaw.template operator()<FGTAOHalfRawFragmentShader>(
-				"Scene.AmbientOcclusion.Evaluate", EGTAOStage::Raw, Raw, SelectorReady);
-			Ready = AddFilter.template operator()<FGTAOHalfFilterFragmentShader>(
-				"Scene.AmbientOcclusion.FilterHorizontal", EGTAOStage::Horizontal, Raw, Scratch, Ready, HorizontalBuffer);
-			Ready = AddFilter.template operator()<FGTAOHalfFilterFragmentShader>(
-				"Scene.AmbientOcclusion.FilterVertical", EGTAOStage::Vertical, Scratch, Raw, Ready, VerticalBuffer);
-			Ready = AddFilter.template operator()<FGTAOResolveFragmentShader>(
-				"Scene.AmbientOcclusion.Resolve", EGTAOStage::Resolve, Raw, Resolved, Ready, ResolveBuffer);
+			AddRaw.template operator()<FGTAOHalfRawFragmentShader>(
+				AmbientOcclusionPassName, EGTAOStage::Raw, Raw);
+			AddFilter.template operator()<FGTAOHalfFilterFragmentShader>(
+				"Scene.AmbientOcclusion.FilterHorizontal", EGTAOStage::Horizontal, Raw, Scratch, HorizontalBuffer);
+			AddFilter.template operator()<FGTAOHalfFilterFragmentShader>(
+				"Scene.AmbientOcclusion.FilterVertical", EGTAOStage::Vertical, Scratch, Raw, VerticalBuffer);
+			AddFilter.template operator()<FGTAOResolveFragmentShader>(
+				"Scene.AmbientOcclusion.Resolve", EGTAOStage::Resolve, Raw, Resolved, ResolveBuffer);
 		}
 		else
 		{
-			Ready = AddRaw.template operator()<FGTAORawFragmentShader>(
-				"Scene.AmbientOcclusion.Evaluate", EGTAOStage::Raw, Raw);
-			Ready = AddFilter.template operator()<FGTAOFilterFragmentShader>(
-				"Scene.AmbientOcclusion.FilterHorizontal", EGTAOStage::Horizontal, Raw, Scratch, Ready, HorizontalBuffer);
-			Ready = AddFilter.template operator()<FGTAOFilterFragmentShader>(
-				"Scene.AmbientOcclusion.FilterVertical", EGTAOStage::Vertical, Scratch, Raw, Ready, VerticalBuffer);
+			AddRaw.template operator()<FGTAORawFragmentShader>(
+				AmbientOcclusionPassName, EGTAOStage::Raw, Raw);
+			AddFilter.template operator()<FGTAOFilterFragmentShader>(
+				"Scene.AmbientOcclusion.FilterHorizontal", EGTAOStage::Horizontal, Raw, Scratch, HorizontalBuffer);
+			AddFilter.template operator()<FGTAOFilterFragmentShader>(
+				"Scene.AmbientOcclusion.FilterVertical", EGTAOStage::Vertical, Scratch, Raw, VerticalBuffer);
 		}
 
-		const auto Completion = Graph.CreateValue<FGroundTruthAmbientOcclusionPassResult>(
-			"Scene.AmbientOcclusionValue", "ambient-occlusion-result");
-		auto Finish = Graph.AllocParameters<FGTAOCompletionParameters>();
-		Finish->Completion = {Completion};
-		Finish->FilteredOrResolved = {Ready};
-		Finish->Filtered = {Raw, GTAOColorRange};
 		if (Debug == EGroundTruthAmbientOcclusionDebugMode::Raw)
 		{
 			Lighting.RawDiagnostic = {Scratch, GTAOColorRange};
-			const auto DiagnosticReady = bHalf ? AddRaw.template operator()<FGTAOHalfRawFragmentShader>(
-				"Scene.AmbientOcclusion.RawDiagnostic", EGTAOStage::RawDiagnostic, Scratch, Ready)
-				: AddRaw.template operator()<FGTAORawFragmentShader>(
-					"Scene.AmbientOcclusion.RawDiagnostic", EGTAOStage::RawDiagnostic, Scratch, Ready);
-			Finish->RawDiagnostic = TRDGValueRead<EGTAOStageResult>{DiagnosticReady};
+			if (bHalf) AddRaw.template operator()<FGTAOHalfRawFragmentShader>(
+				"Scene.AmbientOcclusion.RawDiagnostic", EGTAOStage::RawDiagnostic, Scratch);
+			else AddRaw.template operator()<FGTAORawFragmentShader>(
+				"Scene.AmbientOcclusion.RawDiagnostic", EGTAOStage::RawDiagnostic, Scratch);
 		}
-		(void)Graph.AddPass(AmbientOcclusionPassName, ERDGPassType::Graphics, Finish,
-			[&Allocator = Inputs.Allocator, &Telemetry = Inputs.Telemetry, Timing, Quality, bHalf, Width, Height, Debug](
-				FRHICommandListImmediate& PassCommands, const FGTAOCompletionParameters& P, const FRDGParameterResolver& R) {
-				auto& Stats = Telemetry.View.AmbientOcclusion;
-				++Stats.GroundTruthAmbientOcclusionAttemptedViews;
-				Stats.GroundTruthAmbientOcclusionRetainedBytes =
-					Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::GroundTruthAmbientOcclusion);
-				const auto Status = R.ReadValue(P.FilteredOrResolved);
-				Timing->Finish(Status == EGTAOStageResult::Complete);
-				auto& Result = R.WriteValue(P.Completion);
-				Result.Status = EScenePassStatus::Failed;
-				switch (Status)
-				{
-				case EGTAOStageResult::Unavailable: ++Stats.GroundTruthAmbientOcclusionUnavailableViews; return;
-				case EGTAOStageResult::RawFailed: ++Stats.GroundTruthAmbientOcclusionRawPassFailures; return;
-				case EGTAOStageResult::FilterFailed: ++Stats.GroundTruthAmbientOcclusionFilterPassFailures; return;
-				case EGTAOStageResult::ResolveFailed: ++Stats.GroundTruthAmbientOcclusionResolvePassFailures; return;
-				case EGTAOStageResult::Complete: break;
-				}
-				const auto* Diagnostic = R.ReadValue(P.RawDiagnostic);
-				Result.bRawDiagnosticUsesScratch = Diagnostic && *Diagnostic == EGTAOStageResult::Complete;
-				Result.Status = EScenePassStatus::Complete;
-				++Stats.GroundTruthAmbientOcclusionEnabledViews;
-				if (bHalf) ++Stats.GroundTruthAmbientOcclusionHalfResolutionViews;
-				else ++Stats.GroundTruthAmbientOcclusionFullResolutionViews;
-				Stats.GroundTruthAmbientOcclusionActiveBytes = FRenderer::CalculateTargetBytes(Width, Height, Quality);
-				if (Debug != EGroundTruthAmbientOcclusionDebugMode::Disabled)
-					++Stats.GroundTruthAmbientOcclusionDebugViews;
-				if (const auto Capture = GetGroundTruthAmbientOcclusionCaptureSink())
-					Capture(PassCommands, R.GetTexture(P.Filtered), true);
-			});
-		return {.Completion = Completion, .Lighting = Lighting};
+		return Lighting;
 	}
 
 	auto FGroundTruthAmbientOcclusionRenderer::ReleaseResources_RenderThread()

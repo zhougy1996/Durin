@@ -166,7 +166,8 @@ namespace
 	}
 } // namespace
 
-static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const std::filesystem::path& CaptureDirectory);
+static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::DTextureCube& SpecifiedCube,
+    const std::filesystem::path& CaptureDirectory);
 
 class FSkyBoxVulkanTests : public testing::Test
 {
@@ -1395,6 +1396,8 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 	Durin::MarkAsGarbage(OcclusionMesh);
 	Durin::MarkAsGarbage(OcclusionMaterial);
 	Environment.reset();
+	EXPECT_EQ(Durin::FindResidentPackage(ProceduralMaterialPath), nullptr);
+	ValidateDynamicSkyLighting(Renderer, *HdrCubeResult.Asset, CaptureDirectory);
 	Durin::FPackagePath CubePath;
 	if (Durin::FPackagePath::TryCreate("/SkyBoxAssetTests/VulkanPanoramaLdr", CubePath))
 	{
@@ -1428,8 +1431,6 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 	);
 	Durin::FlushRenderingCommands();
 	EXPECT_NE(Durin::FindResidentPackage(CubeMaterialPath), nullptr);
-	EXPECT_EQ(Durin::FindResidentPackage(ProceduralMaterialPath), nullptr);
-	ValidateDynamicSkyLighting(Renderer, CaptureDirectory);
 	EXPECT_EQ(Durin::FindResidentPackage(ProceduralMaterialPath), nullptr);
 	Durin::ShutdownDefaultMaterialService();
 	Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
@@ -1586,7 +1587,8 @@ TEST_F(FSkyBoxVulkanTests, PreservesSplitViewDepthOcclusionAcrossBufferGrowth)
 	FlushRenderingCommands();
 }
 
-static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const std::filesystem::path& CaptureDirectory)
+static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::DTextureCube& SpecifiedCube,
+    const std::filesystem::path& CaptureDirectory)
 {
     using namespace Durin;
     struct FRestoreSampling
@@ -1641,10 +1643,10 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const s
                 const auto& G=*Scene.SkyLighting->Published;
                 Revision=G.Revision;
                 PublishedRequest=G.Request;
-                EXPECT_EQ(G.Radiance->GetNumMips(),8u);
+                if (G.Radiance) EXPECT_EQ(G.Radiance->GetNumMips(),8u);
                 EXPECT_EQ(G.Prefiltered->GetNumMips(),8u);
                 EXPECT_EQ(G.Irradiance->GetSizeX(),16u);
-                if(Read) EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd,G.Radiance,0,4,After));
+                if (Read && G.Radiance) EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd,G.Radiance,0,4,After));
             }
             GDynamicRHI->RHIEndFrame_RenderThread(Cmd);
         });
@@ -1665,6 +1667,46 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const s
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
         return false;
+    };
+    const auto ReadFilterOutputs = [&](bool bCaptured) {
+        EnqueueRenderCommand("ReadSkyFilterSubresources", [&](FRHICommandListImmediate& Cmd) {
+            FSkyValidationFrame Frame(Cmd);
+            ASSERT_TRUE(Scene.SkyLighting->Published);
+            const auto& Generation = *Scene.SkyLighting->Published;
+            const auto Read = [&](const FTextureRHIRef& Texture, const char* Product, uint32 Size, uint32 Mips, uint32 Faces) {
+                ASSERT_TRUE(Texture) << Product;
+                ASSERT_EQ(Texture->GetFormat(), EPixelFormat::RGBA16_FLOAT);
+                ASSERT_EQ(Texture->GetNumMips(), Mips);
+                ASSERT_EQ(Texture->GetSizeX(), Size);
+                ASSERT_EQ(Texture->GetSizeY(), Size);
+                for (uint32 Mip = 0; Mip < Mips; ++Mip)
+                {
+                    const uint32 Extent = std::max(Size >> Mip, 1u);
+                    for (uint32 Face = 0; Face < Faces; ++Face)
+                    {
+                        const auto Name = std::format("{}-{}-mip{}-face{}.rgba16f",
+                            bCaptured ? "captured" : "specified", Product, Mip, Face);
+                        SCOPED_TRACE(Name);
+                        FByteBuffer Pixels;
+                        ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Texture, Mip, Face, Pixels));
+                        ASSERT_EQ(Pixels.size(), size_t(Extent) * Extent * 8);
+                        EXPECT_TRUE(FFileHelper::SaveArrayToFile(Pixels, CaptureDirectory / Name));
+                    }
+                }
+            };
+            if (bCaptured) Read(Generation.Radiance, "radiance", 128, 8, 6);
+            else
+            {
+                EXPECT_FALSE(Generation.Radiance);
+                EXPECT_EQ(Generation.Source.GetReference(), SpecifiedCube.GetTextureReferenceRHI()->GetReferencedTexture_RenderThread());
+                ASSERT_TRUE(Generation.Source);
+                EXPECT_GT(Generation.Source->GetNumMips(), 1u);
+            }
+            Read(Generation.Irradiance, "irradiance", 16, 1, 6);
+            Read(Generation.Prefiltered, "prefiltered", 128, 8, 6);
+            Read(Generation.BrdfLut, "brdf", 128, 1, 1);
+        });
+        FlushRenderingCommands();
     };
     for(int i=0;i<150 && !Ready;++i) { Pump(false, false); std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
     EXPECT_TRUE(Ready) << "Registration must drive first lighting without World Tick, views, or refresh-interval waits";
@@ -1814,6 +1856,16 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, const s
             GDynamicRHI->RHIEndFrame_RenderThread(Cmd);
         });
         FlushRenderingCommands();
+        Sky.SetColor("ToSun", glm::normalize(FVector3f(1, 2, 3)));
+        Sky.SetRadianceColors({1, 4, 8}, {2, 1, 3}, {4, 2, 1}, {16, 8, 4});
+        ASSERT_TRUE(WaitForSelectedSkyCapture());
+        ReadFilterOutputs(true);
+        Light->SetSource(ESkyLightSourceMode::SpecifiedCube, &SpecifiedCube);
+        ASSERT_TRUE(WaitForSelectedSkyCapture());
+        ReadFilterOutputs(false);
+        Light->SetSource(ESkyLightSourceMode::CapturedSky, nullptr);
+        Sky.SetRadianceColors({2,4,8},{2,4,8},{2,4,8},{0,0,0});
+        ASSERT_TRUE(WaitForSelectedSkyCapture());
         // Retain old generations deliberately until allocation admission fails.
         // Failure must leave the last complete active set available, then recover
         // when the outstanding consumers release their references.

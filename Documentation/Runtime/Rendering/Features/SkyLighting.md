@@ -4,7 +4,7 @@ Summary: Scene-owned Sky Lights consume ordinary HDR cubes or capture visible sk
 
 Modules: Engine, Renderer, RenderCore, VulkanRHI, MetalRHI, TextureCompressor, DurinEd, Launch
 
-Last reviewed: 2026-11-19
+Last reviewed: 2026-12-05
 
 ## Authoring and source selection
 
@@ -45,6 +45,12 @@ constant input C; consumers divide by pi. Specular is a 128-face RGBA16F cube
 with eight mips and 128 GGX samples, alpha=roughness squared, source LOD from
 sample solid angle, roughness=mip/7; mip zero copies radiance. These are
 lighting mips, distinct from ordinary TextureCube mips.
+
+Each cube filter dispatch declares one sampled RDG cube SRV and one writable
+2D UAV selecting a single face and mip. Captured radiance mip zero reads the
+capture cube. Each lower radiance mip reads all six faces of the preceding
+level. Irradiance and specular filtering sample the full radiance mip chain
+for a capture or the authored mip chain for a specified cube.
 
 The shared 128-square RGBA16F split-sum BRDF LUT uses 1024 samples and is
 cached by the filtering shader section’s content key. It does not depend on the

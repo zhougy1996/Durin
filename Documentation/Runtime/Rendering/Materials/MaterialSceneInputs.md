@@ -4,7 +4,7 @@ Summary: Define logical material scene reads, viewport/depth conversion and Rend
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-03
+Last reviewed: 2026-12-06
 
 ## Authoring and Compilation
 
@@ -72,24 +72,27 @@ Input0 is the composed RGBA16F scene color. Depth comes from
 completed geometry and excludes depthless translucency. Both reads use the base
 mip, one layer and the corresponding color or depth aspect.
 
-After validation, `AddPostProcessMaterialPass` creates a distinct RGBA16F
-target with the full extent of Input0. The raster pass clears it to the view's
-background color and draws the material directly into the constrained view
-rectangle. If scene bindings fail during recording, a separate fragment shader
-loads Input0 at each pixel of the unconstrained view rectangle, preserving HDR
-color, alpha and letterbox pixels. Both paths publish the same texture to Bloom
-extraction and final display. A material rejected before graph construction
-leaves Input0 as the current color.
+Before declaring an output, the renderer validates the reflected bindings and
+required graph inputs and prepares the scene uniform and samplers. Rejection
+returns the original screen texture, including its view rectangle. Cropping,
+split views and a subsequent Bloom pass all accept that input directly.
 
-`ResolveMaterialSceneTextureBindings` runs inside the pass callback with that
-pass's resolver authority. It atomically builds counted views, samplers and an
-owned uniform range from reflected scene bindings. Set 0 reserves binding 40
-for scene uniforms, 41 for Input0, 42 for depth, and 43/44 for Point/Linear.
-The existing MaterialView and set-1 material/collection bindings stay separate.
+An admitted material samples Input0 and writes a separate full-extent RGBA16F
+target. The raster pass clears the target to the view background and draws into
+the constrained rectangle. Display mapping owns the HDR-to-output conversion.
+The material slot takes a single-sample 2D input and has no override destination.
 
-Invalid requirements, missing inputs or incompatible viewports cause parameter
-setup to return false. A binding failure during execution also bypasses the
-effect. Both paths retain Input0. An RDG allocation failure terminates execution at acquisition.
+During recording, the material binds the graph-prepared Input0 and optional
+depth SRVs through `GetRHI()`.
+Metal can return a null sampled view. At this point Bloom and display already
+reference the material target. The reserved copy pipeline loads Input0 across
+the unconstrained view rectangle, including alpha and letterbox pixels. It loads mip zero from the
+declared Input0 backing, so the copy can run when the Input0 SRV is unavailable.
+RDG backing acquisition and fatal RHI failures follow their usual failure contract.
+
+Set 0 reserves binding 40 for scene uniforms, 41 for Input0, 42 for depth,
+and 43/44 for Point/Linear. MaterialView and set-1 material/collection bindings
+stay separate.
 
 See [Render Graph](../Pipeline/RenderGraph.md) for resolver authority and backing
 retirement, and [Material System](MaterialSystem.md) for material publication.
@@ -103,27 +106,16 @@ uses `GetMaterialNoFallback`, accepts only the current PostProcess entry ABI,
 and snapshots material uniforms, textures, samplers and collection payloads.
 The snapshot has no primitive, Vertex Factory, lighting or environment binding.
 
-`Scene.PostProcessMaterial` depends on completed HDR composition. Its resolver
-selects the cloud-composited input when that result is valid; otherwise it reads
-the ordinary composed SceneColor. It writes one separate RGBA16F target. An
-explicit result value controls the subsequent `Scene.PostProcess` input. That
-pass performs exposure, tone mapping and optional FXAA once; editor assistance
-follows. GBuffer, AO, isolated-light, shadow/contact and cloud diagnostic routes
-bypass the material effect.
+`Scene.PostProcessMaterial` depends on completed HDR composition. Bloom and
+final display consume the screen texture selected during graph construction.
+Final display performs exposure, tone mapping and optional FXAA once. GBuffer,
+AO, isolated-light, shadow/contact and cloud diagnostic routes bypass the effect.
 
-A disabled slot allocates no material output. An active slot adds at most one
-full-resolution target (8 bytes/pixel), without an Input0 copy. Native pipelines
-are cached in at most eight generation-aware slots. Resize replaces the optional
-target; disable and device release drop its owner. Counted submission snapshots
-keep in-flight resources alive. Scene bindings are rebuilt through the current
-pass resolver rather than retained from another frame.
-
-Pending compilation uses an intact accepted generation when available. A missing
-or terminally failed accepted program bypasses the effect with a diagnostic;
-compiler diagnostics remain attached to the material. Native pipeline/target or
-binding preparation failure also bypasses. No mesh ErrorMaterial or incomplete
-output is substituted. Graph-wide failures keep the ordinary renderer failure
-contract.
+An admitted slot adds one full-resolution target (8 bytes/pixel). Native
+material pipelines are cached in at most eight generation-aware slots.
+Pending compilation uses an intact accepted generation when available.
+A missing or terminally failed accepted program bypasses the effect with a
+diagnostic. Compiler diagnostics remain attached to the material.
 
 The material editor previews PostProcess over its normal studio input mesh with
 the default surface material. Surface previews continue to assign the selected

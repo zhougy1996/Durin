@@ -1,5 +1,7 @@
 #include "Resources/EnvironmentLightingResources.h"
 #include "RDG/RDG.h"
+#include "RDG/RDGShaderParameterStruct.h"
+#include "Renderers/ComputePass.h"
 #include "Renderers/SceneEnvironment.h"
 #include "Resources/DefaultTextureResources.h"
 #include "RenderResourceCreation.h"
@@ -51,12 +53,12 @@ namespace Durin
         class FSkyLightingShader final : public FGlobalShader
         {
         public:
-            BEGIN_SHADER_PARAMETERS(FSkyLightingShader)
-                SHADER_PARAMETER_TEXTURE_VIEW(Source);
-                SHADER_PARAMETER_SAMPLER(SourceSampler);
-                SHADER_PARAMETER_UNIFORM_BUFFER(Params);
-                SHADER_PARAMETER_STORAGE_IMAGE_VIEW(Output);
-            END_SHADER_PARAMETERS();
+            BEGIN_RDG_SHADER_PARAMETER_STRUCT(FSkyLightingShader, "SkyLightingPass", ERDGPassType::Compute)
+                RDG_SHADER_TEXTURE_SRV(Source, "TextureCube")
+                RDG_SHADER_SAMPLER(SourceSampler)
+                RDG_SHADER_UNIFORM_BUFFER(Params)
+                RDG_SHADER_TEXTURE_UAV(Output, "RWTexture2D", ERDGUse::Write, true)
+            END_RDG_SHADER_PARAMETER_STRUCT()
             DURIN_DECLARE_GLOBAL_SHADER(FSkyLightingShader, FGlobalShader, "/Engine/SkyLighting", EShaderFrequency::Compute, "ComputeMain");
         };
         DURIN_IMPLEMENT_GLOBAL_SHADER(FSkyLightingShader);
@@ -73,20 +75,6 @@ namespace Durin
 
             std::array<uint32,4> Dispatch{};
             FVector4f Filter{0};
-        };
-        struct FPassParameters
-        {
-            FRDGTextureParameter Source, Output;
-            static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-            {
-                static const std::array Members{
-                    MakeRDGTextureReadMetadata<FPassParameters, FRDGTextureParameter, ERDGPassType::Compute>(
-                        "Source", offsetof(FPassParameters, Source)),
-                    MakeRDGComputeTextureWriteMetadata<FPassParameters, FRDGTextureParameter>(
-                        "Output", offsetof(FPassParameters, Output))};
-                static const auto Metadata = MakeInlineRDGParametersMetadata<FPassParameters>("SkyLightingPass", Members);
-                return &Metadata;
-            }
         };
         auto CaptureSkyMeshes(FRHICommandListImmediate& Commands, FScene& Scene, FStaticMeshRenderer& Meshes,
             FRendererRDGAllocator& Allocator, const FVector3& Origin) -> FTextureRHIRef
@@ -133,7 +121,8 @@ namespace Durin
                 if (Resolved.GPUScenePrimitives.size() != Prepared.Primitives.size()
                     || !Dynamic->UploadImmediate(Commands, Allocator)
                     || !Meshes.PrepareResources_RenderThread(Commands, Prepared, Resolved)) return {};
-                const auto DrawCommands = Meshes.BindDrawCommands_RenderThread(Commands, &Scene, View, Prepared, Resolved);
+                const auto DrawCommands = Meshes.BindDrawCommands_RenderThread(Commands, &Scene, View, Prepared, Resolved,
+                    FStaticMeshRenderer::EGPUSceneBindingSource::Native);
                 if (!DrawCommands.IsComplete()) return {};
                 AdmitStaticMeshDraws(Prepared, Resolved);
                 if (!RendererPrivate::SetupMeshDrawCommands(Commands, Prepared, Resolved, false, nullptr)) return {};
@@ -396,60 +385,38 @@ namespace Durin
         }
         auto Input=Graph.RegisterExternalTexture(FTextureRHIRef(Source),"Sky.Source",
             ERHIAccess::GraphicsShaderRead,ERHIAccess::GraphicsShaderRead);
-        uint32 SourceDimension = Source->GetSizeX();
-        uint32 SourceMips = Source->GetNumMips();
-        uint32 SourceFirstMip = 0;
+        auto LightingSource = Graph.CreateSRV(Input, {ERHITextureAspect::Color, 0, Source->GetNumMips(), 0, 6});
         const auto CreateCube=[&](const char* Name,uint32 Dimension,uint32 Mips) {
             return Graph.CreateTexture({.Texture=FRHITextureCreateDesc::CreateCube(Name).SetExtent(Dimension)
                 .SetNumMips(Mips).SetFormat(EPixelFormat::RGBA16_FLOAT)
                 .SetFlags(ETextureCreateFlags::ShaderResource|ETextureCreateFlags::Storage|ETextureCreateFlags::SourceCopy|ETextureCreateFlags::CPUReadback)},Name);
         };
-        const auto AddPass=[&](FRDGTextureHandle Output,uint32 Op,uint32 Mip,uint32 Dimension,uint32 Samples,float Roughness,uint32 Faces) {
-            auto P=Graph.AllocParameters<FPassParameters>();
-            P->Source={Input,{ERHITextureAspect::Color,SourceFirstMip,SourceMips,0,6}};
-            // Declare the entire mip, then bind one writable 2D face at a time.
-            // Batching the faces avoids exhausting Metal's unsubmitted buffers.
-            P->Output={Output,{ERHITextureAspect::Color,Mip,1,0,Faces}};
-            FSkyLightingUniform Uniform;
-            Uniform.Dispatch={Op,0,Dimension,Samples};
-            Uniform.Filter={Roughness,float(SourceDimension),float(SourceMips),0};
-            Graph.AddPass(std::format("Sky.{}.Mip{}",Op,Mip),ERDGPassType::Compute,P,
-                [this,Uniform,Dimension,Faces,Mip](FRHICommandListImmediate& Cmd,const FPassParameters& P,const FRDGParameterResolver& Resolver) mutable {
-                    Cmd.SwitchPipeline(ERHIPipeline::Compute);
-                    SetComputePipelineState(Cmd, State->PipelineInitializer);
-                    auto* Texture=Resolver.GetTexture(P.Output);
-                    auto* SourceTexture=Resolver.GetTexture(P.Source);
-                    auto SourceDesc=MakeDefaultTextureViewDesc(*SourceTexture,ERHITextureViewUsage::Sampled);
-                    SourceDesc.Range=P.Source.Range;
-                    auto SourceView=GDynamicRHI->RHICreateTextureView(SourceTexture,SourceDesc);
-                    requiref(SourceView,"Sky lighting source view is unavailable.");
-                    for(uint32 Face=0;Face<Faces;++Face)
-                    {
-                        auto Desc=MakeDefaultTextureViewDesc(*Texture,ERHITextureViewUsage::Storage);
-                        Desc.Dimension=ERHITextureViewDimension::Texture2D;
-                        Desc.Range={ERHITextureAspect::Color,Mip,1,Face,1};
-                        auto View=GDynamicRHI->RHICreateTextureView(Texture,Desc);
-                        requiref(View, "Sky lighting could not create a writable face view.");
-                        Uniform.Dispatch[1]=Face;
-                        const auto Buffer=Cmd.CreateUniformBufferRange(&Uniform,sizeof(Uniform));
-                        // A complete update keeps prior bindings alive until replacement,
-                        // including Vulkan's pending descriptor resource owners.
-                        FSkyLightingShader::FParameters Parameters{};
-                        Parameters.Source = SourceView.GetReference();
-                        Parameters.SourceSampler = State->Sampler.GetReference();
-                        Parameters.Params = Buffer;
-                        Parameters.Output = View.GetReference();
-                        SetShaderParameters(Cmd, State->Shader, Parameters);
-                        Cmd.Dispatch((Dimension+7)/8,(Dimension+7)/8,1);
-                    }
-                });
+        const auto AddFilterMip = [&](FRDGTextureSRVRef SourceView, FRDGTextureRef Output, uint32 Op,
+            uint32 Mip, uint32 Dimension, uint32 Samples, float Roughness, uint32 Faces) {
+            const uint32 Groups = (Dimension + 7) / 8;
+            for (uint32 Face = 0; Face < Faces; ++Face)
+            {
+                const FSkyLightingUniform Uniform{
+                    .Dispatch = {Op, Face, Dimension, Samples},
+                    .Filter = {Roughness, float(SourceView->Texture->Desc.Extent.x), float(SourceView->Range.NumMips), 0}};
+                auto Parameters = Graph.AllocParameters<FSkyLightingShader::FParameters>();
+                Parameters->Source = SourceView;
+                Parameters->SourceSampler = State->Sampler.GetReference();
+                Parameters->Params = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
+                Parameters->Output = Graph.CreateUAV(Output, {ERHITextureAspect::Color, Mip, 1, Face, 1});
+                ClearUnusedGraphResources(Parameters, State->Shader);
+                Graph.AddPass(std::format("Sky.{}.Mip{}.Face{}", Op, Mip, Face), ERDGPassType::Compute, Parameters,
+                    [this, Groups](FRHICommandListImmediate& Cmd, const FSkyLightingShader::FParameters& P, const FRDGParameterResolver&) {
+                        RendererPrivate::DispatchComputeShader(Cmd, State->PipelineInitializer, State->Shader, P, {Groups, Groups, 1});
+                    });
+            }
         };
         FTextureRHIRef Lut;
         if (!State->Lut)
         {
             const auto Output=Graph.CreateTexture({.Texture=FRHITextureCreateDesc::Create2D("Sky.BrdfLut",128,128,EPixelFormat::RGBA16_FLOAT)
                 .SetFlags(ETextureCreateFlags::ShaderResource|ETextureCreateFlags::Storage|ETextureCreateFlags::SourceCopy|ETextureCreateFlags::CPUReadback)},"Sky.BrdfLut");
-            AddPass(Output,3,0,128,1024,0,1);
+            AddFilterMip(LightingSource,Output,3,0,128,1024,0,1);
             Graph.QueueTextureExtraction(Output,&Lut,ERHIAccess::GraphicsShaderRead);
         }
         if (Captured)
@@ -459,18 +426,18 @@ namespace Durin
             {
                 // Mip zero copies the capture. Each subsequent pass integrates its
                 // four children through a sampled view of the preceding mip.
-                AddPass(Radiance,0,Mip,128u >> Mip,Mip == 0 ? 1u : 2u,0,6);
-                Input = Radiance;
-                SourceFirstMip = Mip;
+                const auto Previous = Mip == 0 ? LightingSource
+                    : Graph.CreateSRV(Radiance, {ERHITextureAspect::Color, Mip - 1, 1, 0, 6});
+                AddFilterMip(Previous, Radiance, 0, Mip, 128u >> Mip, Mip == 0 ? 1u : 2u, 0, 6);
             }
             Graph.QueueTextureExtraction(Radiance,&Candidate->Radiance,ERHIAccess::GraphicsShaderRead);
-            SourceFirstMip=0; SourceDimension=128; SourceMips=8;
+            LightingSource = Graph.CreateSRV(Radiance, {ERHITextureAspect::Color, 0, 8, 0, 6});
         }
         const auto Irradiance=CreateCube("Sky.Irradiance",16,1);
         const auto Prefiltered=CreateCube("Sky.Prefiltered",128,8);
-        AddPass(Irradiance,1,0,16,256,0,6);
+        AddFilterMip(LightingSource,Irradiance,1,0,16,256,0,6);
         for(uint32 Mip=0;Mip<8;++Mip)
-            AddPass(Prefiltered,2,Mip,std::max(128u>>Mip,1u),128,float(Mip)/7,6);
+            AddFilterMip(LightingSource,Prefiltered,2,Mip,std::max(128u>>Mip,1u),128,float(Mip)/7,6);
         Graph.QueueTextureExtraction(Irradiance,&Candidate->Irradiance,ERHIAccess::GraphicsShaderRead);
         Graph.QueueTextureExtraction(Prefiltered,&Candidate->Prefiltered,ERHIAccess::GraphicsShaderRead);
 

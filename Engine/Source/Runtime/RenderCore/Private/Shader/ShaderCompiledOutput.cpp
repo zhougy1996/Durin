@@ -165,6 +165,7 @@ namespace Durin::ShaderCompiledOutput
 			}
 			if (!ShaderFormat::ValidateShaderCode(Shader))
 				return std::unexpected(std::string("Shader payload resource reflection is invalid."));
+			Writer.WriteU64(Shader.Reflection.StaticSlotLayoutId);
 			Writer.WriteU32(Shader.PlatformDataVersion);
 			Writer.WriteU64(Shader.PlatformData.GetSize());
 			Writer.WriteBytes(Shader.PlatformData.GetBytes());
@@ -302,7 +303,7 @@ namespace Durin::ShaderCompiledOutput
 				Shader.Reflection.PushConstantRanges.push_back(Range);
 			}
 			uint64 MetadataSize = 0; FByteBuffer Metadata; FXxHash128 ShaderIdentity{};
-			if (!Reader.ReadU32(Shader.PlatformDataVersion) || !Reader.ReadU64(MetadataSize)
+			if (!Reader.ReadU64(Shader.Reflection.StaticSlotLayoutId) || !Reader.ReadU32(Shader.PlatformDataVersion) || !Reader.ReadU64(MetadataSize)
 				|| !Reader.ReadBytes(Metadata, MetadataSize, ShaderFormat::MaximumMetadataBytes)
 				|| !Reader.ReadU64(ShaderIdentity.HashLow) || !Reader.ReadU64(ShaderIdentity.HashHigh))
 				return std::unexpected(std::string("Shader payload resource reflection is invalid."));

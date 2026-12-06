@@ -290,6 +290,14 @@ namespace Durin::LevelEditor
 			bool bChanged = DrawModeRow("Shading", Settings.Mode.RenderMode, RenderModeOptions);
 			bChanged |= DrawModeRow("Rasterization", Settings.Mode.RasterMode, RasterModeOptions);
 
+			if (EditorClient && &Client == EditorClient && Capabilities.bCanEditScene)
+			{
+				bool bEnabled = EditorClient->IsGPUInstanceCullingEnabled();
+				if (DrawToggleRow("GPU Instance Culling", bEnabled, true,
+					"Use indirect draws for eligible GBuffer instance groups in this editor viewport."))
+					EditorClient->SetGPUInstanceCullingEnabled(bEnabled);
+			}
+
 			if (BeginGroup("PostProcessing", "Post Processing"))
 			{
 				bChanged |= DrawToggleRow("GTAO", Settings.AmbientOcclusion.bEnabled, true,

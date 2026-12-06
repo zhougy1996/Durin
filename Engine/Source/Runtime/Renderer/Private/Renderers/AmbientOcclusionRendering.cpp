@@ -43,16 +43,16 @@ namespace Durin
 		return &Metadata;
 	}
 
-	auto FAmbientOcclusionLightingParameters::Resolve(const FRDGParameterResolver& Resolver,
-		const FGroundTruthAmbientOcclusionPassResult& Result, FRHITexture* White) const -> FAmbientOcclusionLightingTextures
+	auto FAmbientOcclusionLightingParameters::Select(
+		const FRDGTextureParameter* White) const -> FAmbientOcclusionLightingTextures
 	{
-		if (!Result.IsComplete() || !Filtered.Texture) return {White, White, White, White};
-		auto* FilteredTexture = Resolver.GetTexture(Filtered);
+		if (!Filtered.Texture) return {White, White, White, White};
+		auto* FilteredTexture = &Filtered;
 		return {
-			.Raw = Result.bRawDiagnosticUsesScratch ? Resolver.GetTexture(RawDiagnostic) : FilteredTexture,
+			.Raw = RawDiagnostic.Texture ? &RawDiagnostic : FilteredTexture,
 			.Filtered = FilteredTexture,
-			.Resolved = Resolved.Texture ? Resolver.GetTexture(Resolved) : FilteredTexture,
-			.Selector = Selector.Texture ? Resolver.GetTexture(Selector) : White,
+			.Resolved = Resolved.Texture ? &Resolved : FilteredTexture,
+			.Selector = Selector.Texture ? &Selector : White,
 			.bEnabled = true,
 			.bHalfResolution = bool(Resolved.Texture)
 		};

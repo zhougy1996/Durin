@@ -4,7 +4,7 @@ Summary: Define how callers declare, parameterize and submit one frame-local ren
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-04
+Last reviewed: 2026-12-06
 
 ## Reading and Calling the Graph
 
@@ -37,9 +37,9 @@ extractions only after success. These are internal stages, not caller APIs.
 Public headers follow the contracts they expose. Include `RDG/RDG.h` when authoring
 or executing a graph through `FRDGBuilder`; narrower consumers use:
 
-- `RDG/RDGDefinitions.h` for shared enums, resource descriptions, and graph handles.
+- `RDG/RDGDefinitions.h` for shared enums, graph resource references, and pass/value handles.
 - `RDG/RDGParameters.h` for parameter wrappers, metadata/layout construction,
-  resolution, shader scopes, and layout validation.
+  resolution, typed resource views, and layout validation.
 - `RDG/RDGAllocator.h` for allocation requests, backing publication and retirement.
 - `RDG/RDGExecution.h` for execution state, budgets, dependencies, barriers, and the logical execution plan.
 - `RDG/RDGDiagnostics.h` for owning captures and observational statistics.
@@ -48,8 +48,7 @@ or executing a graph through `FRDGBuilder`; narrower consumers use:
 graph-authoring entry point. Narrower headers do not include `RDG/RDG.h`.
 
 `FRDGBuilder` owns declarations, parameters, typed values, callbacks, compiled
-records, and retained resource references for one graph execution. Handles are
-valid only for their originating builder. There is no public compile operation
+records, and retained resource references for one graph execution. Texture, buffer and view references are borrowed pointers with stable addresses until builder destruction. Pass and value handles are local to their originating builder. There is no public compile operation
 or independently owned executable graph. Frozen resource declarations
 remain in builder storage; compiled records borrow them and keep physical
 backing and allocation observations in a separate execution table.
@@ -62,7 +61,7 @@ after preparation and recording. Each recording boundary resolves live
 backings into reusable temporary RHI batches; command recording copies those
 payloads without modifying the compiled plan.
 
-Graph-created textures and buffers use description-first `CreateTexture`/`CreateBuffer` declarations. `GetTextureDesc` returns an owned description snapshot for a texture in this builder; invalid or foreign handles return absence, without exporting backing pointers or borrowing declaration storage.
+Graph-created textures and buffers use description-first `CreateTexture`/`CreateBuffer` declarations. `GetTextureDesc` returns an owned description snapshot for a texture in this builder; null or foreign graph references return absence, without exporting backing pointers or borrowing declaration storage.
 
 Non-const `Execute(CommandList, Allocator)` compiles the graph, records passes, and publishes extraction outputs. The optional
 `FRDGAllocator*` supplies resource allocation; omitting it is valid only when no
@@ -106,21 +105,32 @@ execution state. Compilation never mutates a command list.
 
 ## Resource Contract
 
-`FindExternalBuffer(FRHIBuffer*)` returns an existing graph-local buffer handle,
-or an invalid handle for null/unknown buffers. It is a read-only identity query,
+The builder returns `FRDGTextureRef` and `FRDGBufferRef` with immutable descriptions. `CreateSRV` and `CreateUAV` return graph-owned, typed view pointers. Texture views select a subresource range. Before recording the first retained pass that declares a logical texture SRV or UAV, RDG prepares its native view from the physical texture's view cache. Later passes reuse it. A view used only by culled passes is never prepared. During recording, `GetRHI()` returns the prepared view only if the current pass declared that logical reference. This check also applies to parallel command lists. Storage-buffer views select a byte offset and nonempty byte count. Binding and graph dependencies use the same selection. For fixed-function commands, declare the resource and its exact range directly.
+
+`AddCopyBufferPass` accepts a source and destination byte range of equal length.
+RDG tracks transfer reads and writes over those intervals. The native copy uses
+the submitted offsets and length, preserving bytes outside the destination range.
+For GPU buffer readback, declare the source with `RDGCopySource` and record
+`EnqueueRDGBufferReadback` with that field. A rooted readback pass can also declare
+a producer completion value and test it before enqueue. The RHI readback request
+owns staging and reports readiness or cancellation independently of graph execution.
+
+`FindExternalBuffer(FRHIBuffer*)` returns the canonical graph-local buffer pointer, or null for unknown or null buffers. It is a read-only identity query,
 not registration or access validation. Repeated GPUScene imports share native identity through registration while
 retaining every parameter declaration. FindExternalBuffer avoids formatting an
 already registered resource's name.
 Each collection still validates the native resource's external contract, including
 manually prepopulated pass declarations; a declaration alone never authorizes
-skipping that check. Handles never cross graph ownership.
+skipping that check. Register or extract physical resources to cross graph lifetimes.
 
 - External resources registered through `RegisterExternalTexture` or
   `RegisterExternalBuffer` declare exact initial/final access and are retained
   strongly by physical identity. Registration requires an explicit final access. Repeated registration
-  of the same non-null physical texture or buffer returns the first graph
-  handle when kind, physical description, initial access, and final access all
-  agree. The first name and declaration order remain canonical. A conflicting
+  of the same non-null physical texture or buffer returns the original graph
+  pointer when kind, physical description, initial access, and final access all
+  agree. Queueing extraction sets the terminal access for this graph. Later imports
+  of the same physical resource still validate against its original registration.
+  The first name and declaration order remain canonical. A conflicting
   repeat triggers a fatal check naming both registrations. Importing a null resource is fatal. Structured and byte-address buffers use ordinary
   physical buffer identity and can be imported with the same access contract.
   Use graph-created buffers and owned graph uploads for graph-managed contents.
@@ -136,8 +146,11 @@ skipping that check. Handles never cross graph ownership.
   access. It appears in scheduled passes, captures, and structural budgets;
   an output-free graph has no export node. External resources with discarded
   initial contents also require a stored producer. A counted reference is
-  published to the destination only after complete successful execution. Each resource can be extracted once. Each extraction needs a distinct destination;
-  Debug and Release detect destination reuse.
+  published after CPU recording, the epilogue and all extracted allocation releases
+  succeed. Until then every destination retains its previous value. Abandoning
+  the builder or failing execution leaves the entire group unpublished. GPU
+  consumers on independent timelines still need the graph's completion point.
+  Each resource can be extracted once and requires a distinct destination.
 - Every use declares one nonempty exact byte range or texture
   aspect/mip/layer range. Texture tracking uses fixed aspect/mip/layer indices;
   distinct subresources remain independent. Ordinary buffers use one
@@ -214,7 +227,7 @@ structure name, size, alignment, and ordered member descriptions. Supported
 members are texture, buffer, token, typed-value read/write, color attachment,
 depth/stencil attachment, and managed-texture wrappers. Members may also be
 fixed arrays or nested registered parameter structures. A default-constructed
-texture, buffer, view, or attachment handle omits that resource use. Typed-value
+texture, buffer, view, or attachment reference omits that resource use. Typed-value
 fields may use `std::optional`. A CPU-only
 member declared with `MakeRDGOpaqueMemberMetadata` participates in coverage only.
 Declare fields with BEGIN and END macros so the C++ member and its metadata use
@@ -228,12 +241,12 @@ END_RDG_PARAMETERS();
 DEFINE_RDG_PARAMETERS(FSceneReadParameters)
 ```
 
-Static wrappers store graph-local handles and exact runtime ranges; their metadata
+Static wrappers store graph resource references and exact runtime ranges; their metadata
 stores invariant use, access, discard, attachment actions, managed-transition,
 and result-access intent.
 
 `FRDGTextureAccess` and `FRDGBufferAccess` instead carry `Use`, `Access`, and
-`bDiscard` in each instance alongside the handle and exact range. Their typed
+`bDiscard` in each instance alongside the resource reference and exact range. Their typed
 metadata constructors describe category and shape only. One cached layout can
 serve graphics, compute, and copy declarations without retaining instance or
 graph state. Submission snapshots both forms into the same canonical uses;
@@ -334,6 +347,8 @@ and entry/exit state, so the two policies are distinct cache entries.
 `AddRasterPass` owns native Begin/End boundaries around an immediate callback
 that records the raster body. Color slots follow frozen parameter declaration
 order; options provide clear values and an explicit `bAllowMerge` escape hatch.
+A conditional immediate raster pass supplies `ShouldExecute` in its options. RDG evaluates it after transitions and before opening the native pass. A false result skips attachment loads, clears, drawing and stores. Such a pass has its own native boundary and cannot merge. Resource transitions and discard declarations still apply. Downstream consumers must respect the producer's completion status before reading a conditionally produced texture.
+
 Recording resolves counted attachment views when opening the native render pass. Consecutive
 compatible passes merge within one submission only: exact attachment identities,
 ranges and accesses must agree, intermediate stores must preserve contents and
@@ -342,12 +357,10 @@ transitions and queue/submission frontiers prevent merging. The first load/clear
 and final store remain native operations; internal attachment ordering is captured
 as `RasterOrdered`, excluded from executable barrier counts.
 
-Forward, hybrid bootstrap and sorted translucency use this
-entry point. Production deferred still uses an ordinary graph attachment with a
+GBuffer, Contact Shadow fragment, water shading, forward, hybrid bootstrap and sorted translucency use graph-owned raster boundaries. Production deferred still uses an ordinary graph attachment with a
 callback-owned boundary.
 Sampled depth is a separate declared read in the production lighting callback;
-no attachment access is selected from a predecessor's runtime route. Legacy
-GBuffer, AO/cloud multi-operation callbacks and hit-proxy layouts retain their
+no attachment access is selected from a predecessor's runtime route. AO/cloud multi-operation callbacks and hit-proxy layouts retain their
 explicit managed contracts. Their declared result access remains an input to
 the compiler's subsequent ordinary attachment/sample transitions.
 
@@ -385,10 +398,8 @@ binding table, including every element of an unused array. Fixed-function uses
 and other unannotated graph fields stay declared. An empty shader set, an
 unavailable shader, or a failed layout join leaves the parameters intact.
 
-During its callback, a pass obtains a non-copyable
-`FRDGShaderParameterScope` scope from the exact submitted object and
-resolver. Composed `SetShaderParameters` resolves only those exact members,
-creates counted texture views for their declared subresources, carries exact
+Inside the pass callback, call `SetShaderParameters(Commands, Shader, Parameters)` with the registered parameter object. Binding checks the executing command list and parameter identity on the recording thread, resolves only those exact members,
+binds prepared logical texture views for their declared subresources, carries exact
 buffer byte ranges, and submits all selected graph and ordinary shader fields
 in one RHI parameter command. A graphics shader requires a graphics pass and a
 compute shader requires a compute pass. SRVs require graph read authority and
@@ -409,8 +420,18 @@ also fail before an affected parameter command, draw, or dispatch. Attachments,
 tokens, managed-transition wrappers, dynamic arrays, null descriptors, and
 partially bound arrays cannot be shader-composed.
 
-Use captures preserve `ShaderBindingName` and `ShaderBindingType` alongside the
-stable graph field path.
+When a draw chooses its input during recording, declare each candidate during
+graph setup. Display mapping selects a declared texture SRV and binds its
+prepared view through `GetRHI()` for both Copy and FXAA. When Bloom is disabled,
+the Bloom slot uses the selected color view and the draw sets Bloom intensity to
+zero. Other draws using `FPassShaderTexture::FromPass` select the original
+declared field so the binder can validate its range and access.
+
+Declare an indirect argument range, copy source/destination or readback source
+as an operation on the command list. Declare color and depth attachments with
+their load/store actions. A shader input already represented by a graph field
+contributes its own access. Diagnostics preserve the field path and the name
+and descriptor type of a static shader binding. See [capture interpretation](RenderGraphDiagnostics.md#validation-and-capture).
 
 ## Production Authoring Contract
 

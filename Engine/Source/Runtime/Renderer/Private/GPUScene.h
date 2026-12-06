@@ -39,9 +39,9 @@ namespace Durin
 
 	struct FGPUSceneResourceParameters
 	{
-		FRDGBufferParameter GPUScenePrimitiveSceneData;
-		FRDGBufferParameter GPUSceneInstanceSceneData;
-		FRDGBufferParameter GPUSceneInstancePayloadData;
+#define GPU_SCENE_UNIFORM_PARAMETER(Owner, Name, ...) FRDGBufferSRVRef Name = nullptr;
+#include "Material/GPUSceneUniformParameters.inl"
+#undef GPU_SCENE_UNIFORM_PARAMETER
 		uint32 GPUSceneNumAllocatedPrimitives = 0;
 		uint32 GPUSceneNumAllocatedInstances = 0;
 		uint64 GPUSceneResourceGeneration = 0;

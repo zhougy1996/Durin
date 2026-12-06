@@ -53,6 +53,7 @@ struct FDeferredDirectionalViewUniform
     // x = contact enabled, y = contact diagnostic, z = half-resolution AO,
     // w = cloud visibility enabled.
     float4 ContactParams;
+    float DirectionalShadowEnabled;
 };
 
 struct FDeferredLightingOutput
@@ -171,8 +172,8 @@ FDeferredLightingOutput EvaluateDeferredLighting(VSOutput input, bool includeEmi
         shadow.diagnosticColor = float3(1.0);
         // Use the BRDF's shading normal; normal maps can face the light even
         // when the geometric normal does not. Diagnostics still sample both sides.
-        if (Lighting.DirectionalShadowControl.y > 0.5
-            || dot(frame.normal, toLight) > 0.0)
+        if (View.DirectionalShadowEnabled > 0.5 && (Lighting.DirectionalShadowControl.y > 0.5
+            || dot(frame.normal, toLight) > 0.0))
             shadow = EvaluateDirectionalShadow(
                 worldPosition,
                 record.geometricNormal,

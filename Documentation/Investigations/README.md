@@ -1,5 +1,7 @@
 # Engineering Investigations
 
+- [Rendering fallback contracts](RenderingFallbackContracts.md) — candidate changes in post-process materials, clouds, water reflections, and diagnostic output selection.
+
 - [Native Vulkan presentation pacing on Windows](NativeVulkanPresentationPacing.md) —
   readiness, completion and UE-style synchronization probes retain native desktop
   stalls or reduce window presentation throughput; uncapped offscreen rendering

@@ -55,7 +55,11 @@ contact visibility, and cloud visibility. Cloud visibility affects only the
 selected directional-light contribution. Environment/ambient, emissive, sky,
 clear color, Unlit, translucency, and the cloud composite are unchanged. A
 missing, invalid, disabled, or failed cloud-shadow producer binds the white
-identity texture and does not fail the containing view.
+identity texture and does not fail the containing view. The producer checks
+its density and depth inputs, sampler, uniform and route resources before
+publishing the RDG texture. Deferred lighting and the cloud debug composite
+declare reads of that texture. Both require a completed receiver GBuffer to
+sample it. A completed GBuffer with background depth yields visibility one.
 
 ## Routes, diagnostics, and lifetime
 

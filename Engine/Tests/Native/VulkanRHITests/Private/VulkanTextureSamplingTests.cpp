@@ -5,6 +5,7 @@
 #include "Backend/RHICompletionBackend.h"
 #include "../../RDGTestAccess.h"
 #include "RDG/RDG.h"
+#include "RDG/RDGParameterStruct.h"
 
 #include "PCH.VulkanRHI.h"
 #include "CoreGlobals.h"
@@ -35,6 +36,12 @@ namespace Durin
 {
 	namespace
 	{
+		BEGIN_RDG_PARAMETERS(FInteropDispatchParameters)
+			RDG_PARAMETER_FIELD(Buffer, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+			RDG_PARAMETER_FIELD(Texture, (FRDGTextureAccess), MakeRDGTextureAccessMetadata)
+		END_RDG_PARAMETERS();
+		DEFINE_RDG_PARAMETERS(FInteropDispatchParameters)
+
 		constexpr uint32 TestMipCount = 3;
 		constexpr uint32 TestTextureCount = 6;
 		constexpr uint32 ResultCount = TestMipCount * TestTextureCount;
@@ -1396,7 +1403,7 @@ namespace Durin
 			InteropCompiled.CompiledShaders[1].Reflection};
 		ASSERT_TRUE((ReflectionError = BuildPipelineLayoutFromReflection(InteropReflections, InteropLayout))) << std::string(ReflectionError.error());
 
-		for (const char* QueuePolicy : {"", "same-family", "dedicated"})
+		for (const char* QueuePolicy : {"", "disabled", "same-family", "dedicated"})
 		for (const char* Mode : {"inline", "threaded"})
 		{
 			SCOPED_TRACE(Mode);
@@ -1516,13 +1523,6 @@ namespace Durin
 							| ETextureCreateFlags::CPUReadback
 							| ETextureCreateFlags::ShaderResource));
 				ASSERT_TRUE(GraphicsPipeline && GraphicsReadback);
-				FBufferViewRHIRef BufferView = GDynamicRHI->RHICreateBufferView(
-					OutputBuffer, MakeDefaultBufferViewDesc(*OutputBuffer,
-						ERHIBufferViewType::StructuredStorage));
-				FTextureViewRHIRef ImageView = GDynamicRHI->RHICreateTextureView(
-					OutputImage, MakeDefaultTextureViewDesc(*OutputImage,
-						ERHITextureViewUsage::Storage));
-				ASSERT_TRUE(BufferView && ImageView);
 
 				const FRHITextureSubresourceRange WholeColor{
 					ERHITextureAspect::Color, 0, 1, 0, 1};
@@ -1530,7 +1530,7 @@ namespace Durin
 					const auto& Queues = GDynamicRHI->RHIGetQueueCapabilities();
 					// A forced diagnostic topology still has to preserve the graphics
 					// fallback when the device exposes no independent compute queue.
-					if (*QueuePolicy && !Queues.bIndependentCompute)
+					if (std::string_view(QueuePolicy) == "disabled" || !Queues.bIndependentCompute)
 						EXPECT_EQ(Queues.Compute, Queues.Graphics);
 					FRDGBuilder Graph;
 					Graph.Configure({.bEnableAsyncCompute = true});
@@ -1540,34 +1540,51 @@ namespace Durin
 						ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
 					for (uint32 Index = 0; Index < 3; ++Index)
 					{
-						const auto Pass = FRDGBuilderTestAccessor::AddPass(Graph, "Dispatch" + std::to_string(Index),
-							ERDGPassType::Compute, [&, Index](FRHICommandListImmediate& List, const FRDGPassResources&) {
+						const auto Use = Index == 0 ? ERDGUse::Write : ERDGUse::ReadWrite;
+						auto Params = Graph.AllocParameters<FInteropDispatchParameters>();
+						Params->Buffer = {GraphBuffer, 0, 16, Use, ERHIAccess::ComputeShaderReadWrite, Index == 0};
+						Params->Texture = {GraphImage, WholeColor, Use, ERHIAccess::ComputeShaderReadWrite, Index == 0};
+						const auto Pass = Graph.AddPass("Dispatch" + std::to_string(Index),
+							ERDGPassType::Compute, Params, [Pipeline, SecondPipeline, Shader, SecondShader, Index](FRHICommandListImmediate& List,
+								const FInteropDispatchParameters& P, const FRDGParameterResolver& Resolver) {
+								auto* Texture = Resolver.GetTexture(P.Texture);
+								auto Desc = MakeDefaultTextureViewDesc(*Texture, ERHITextureViewUsage::Storage);
+								Desc.Range = P.Texture.Range;
+								auto StorageView = Resolver.GetTextureViewCache(P.Texture.Texture).GetOrCreate(Texture, Desc);
 								List.SwitchPipeline(ERHIPipeline::Compute);
 								List.SetComputePipelineState(Index == 0 ? *Pipeline : *SecondPipeline);
 								const uint32 Increment = Index == 0 ? 0 : 1;
 								List.PushConstants(EShaderStageFlags::Compute, 0, sizeof(Increment), &Increment);
 								std::array Parameters{
-									FRHIShaderParameterResource{.Resource = BufferView.GetReference(), .SetIndex = 0, .BindingIndex = 0, .Type = ERHIBindingType::StorageBuffer},
-									FRHIShaderParameterResource{.Resource = ImageView.GetReference(), .SetIndex = 0, .BindingIndex = 1, .Type = ERHIBindingType::StorageImage}};
+									FRHIShaderParameterResource{.Resource = Resolver.GetBuffer(P.Buffer),
+										.SetIndex = 0, .BindingIndex = 0, .Type = ERHIBindingType::StorageBuffer,
+										.Offset = static_cast<uint32>(P.Buffer.Offset), .Size = static_cast<uint32>(P.Buffer.Size)},
+									FRHIShaderParameterResource{.Resource = StorageView.GetReference(),
+										.SetIndex = 0, .BindingIndex = 1, .Type = ERHIBindingType::StorageImage}};
 								List.SetShaderParameters(Index == 0 ? Shader : SecondShader, Parameters);
 								List.Dispatch(4, 1, 1);
 								List.SwitchPipeline(ERHIPipeline::None);
 							});
 						Graph.SetPassAsyncComputeEligible(Pass);
-						FRDGBuilderTestAccessor::UseBuffer(Graph, Pass, GraphBuffer, 0, 16,
-							Index == 0 ? ERDGUse::Write : ERDGUse::ReadWrite, ERHIAccess::ComputeShaderReadWrite, Index == 0);
-						FRDGBuilderTestAccessor::UseTexture(Graph, Pass, GraphImage, WholeColor,
-							Index == 0 ? ERDGUse::Write : ERDGUse::ReadWrite, ERHIAccess::ComputeShaderReadWrite, Index == 0);
 					}
 					Graph.Execute(Commands);
 
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::None);
-					ASSERT_EQ(FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph).size(), 3u);
+					const auto Signals = FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph);
+					ASSERT_EQ(Signals.size(), 3u);
+					EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Signals.back()).Queue, Queues.Graphics);
 					for (uint32 Index = 0; Index < 2; ++Index)
-						EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph)[Index]).Queue, Queues.Compute);
+						EXPECT_EQ(FRHIGPUSyncPointBackend::GetPoint(Signals[Index]).Queue, Queues.Compute);
 				}
 				if (!*QueuePolicy)
 				{
+					FBufferViewRHIRef BufferView = GDynamicRHI->RHICreateBufferView(
+						OutputBuffer, MakeDefaultBufferViewDesc(*OutputBuffer,
+							ERHIBufferViewType::StructuredStorage));
+					FTextureViewRHIRef ImageView = GDynamicRHI->RHICreateTextureView(
+						OutputImage, MakeDefaultTextureViewDesc(*OutputImage,
+							ERHITextureViewUsage::Storage));
+					ASSERT_TRUE(BufferView && ImageView);
 					Commands.TransitionBuffers(std::array{FRHIBufferTransition{
 						OutputBuffer, 0, 16, ERHIAccess::Discard,
 						ERHIAccess::ComputeShaderReadWrite}});

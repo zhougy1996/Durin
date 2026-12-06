@@ -82,21 +82,6 @@ namespace Durin
 		[[nodiscard]] static RENDERER_API auto CalculateTexturePhases(
 			const FParameters& Parameters, const FVector3& Origin) -> FTexturePhases;
 
-		struct FTextureBindings
-		{
-			class FRHITexture* BaseDensity = nullptr;
-			FRHITexture* DetailDensity = nullptr;
-			FRHITexture* Weather = nullptr;
-			FRHITexture* SceneDepth = nullptr;
-			class FRHISampler* DensitySampler = nullptr;
-
-			[[nodiscard]] auto HasRequiredInputs() const -> bool
-			{
-				return BaseDensity != nullptr && DetailDensity != nullptr
-					   && SceneDepth != nullptr && DensitySampler != nullptr;
-			}
-		};
-
 		enum class ERoute : uint8
 		{
 			Disabled,

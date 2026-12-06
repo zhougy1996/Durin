@@ -4,7 +4,7 @@ Summary: Define the qualified opaque/masked geometry transport consumed by defer
 
 Modules: RenderCore, Renderer, RHI
 
-Last reviewed: 2026-11-23
+Last reviewed: 2026-12-06
 
 ## Scope and Ownership
 
@@ -13,14 +13,22 @@ SplineMesh draws. Unlit writes emissive SceneColor and depth with zero lighting 
 and editor-assistance surfaces do not publish records. Masked rejection occurs
 before any attachment write.
 
-Production solid Lit views always execute this pass, and it is the
+Production solid Lit views require a complete set of GBuffer attachments. This pass is the
 sole depth/material owner for eligible opaque/masked records. Explicit A/B
 tests may still request the isolated qualification route with the Renderer-private
 `FScopedRendererQualificationPolicy`; the graph executor snapshots that policy
-once and the isolated capture does not replace the selected product result.
+once. Graph setup prepares the isolated draw before declaring its color target.
+An admitted draw remains a graph root for capture and timing. It supplies the
+display input only for AO visualization, subject to the GBuffer debug selection.
+A rejected draw leaves display mapping on its ordinary input and creates no
+isolated target.
 Production `FSceneViewRenderOptions` contains no qualification route switch.
-`GBufferDebugMode` visualizes attachments produced by the current view. A missing
-channel displays solid magenta. Enabling visualization leaves mesh pass selection
+`GBufferDebugMode` visualizes attachments produced by the current view. Emissive
+and material-input visualization sample the base-pass color before later lighting.
+Other modes can publish a late debug texture. Post processing reads the selected
+RDG texture. A missing channel publishes a solid magenta target. When debug
+resources cannot be prepared, the pass publishes no texture and post processing
+retains its eligible input. Enabling visualization leaves mesh pass selection
 and the GBuffer layout unchanged, including for Forward wireframe views.
 
 `FSceneViewRenderOptions::bEnableGPUCulling` is a separate, default-disabled
@@ -45,6 +53,11 @@ HDR target. Direct specular belongs to water shading. Both passes preserve scene
 alpha and finish before sorted translucency. Views without eligible water draws
 schedule no water passes or targets. This path uses full-resolution inputs and
 supports above-water rendering and sky environment reflections.
+
+Graph construction forwards the shaded water color and depth when the reflection
+pipeline, environment inputs, lighting uniform or reflection view uniform is
+unavailable. Water shading owns the completion result in both cases. A rejected
+water shading draw fails the view and suppresses final output.
 
 ## Compatible Instance Culling
 
@@ -231,11 +244,10 @@ Compiled logical queue roles and physical graphics/compute queue
 counts are separate. A dedicated timestamp sink exposes the compute interval.
 
 Registering the view telemetry observer explicitly requests an asynchronous
-visibility query. Two rooted RDG copy passes copy the completed argument bytes
-into a five-pixel-wide RGBA8 byte carrier and enqueue the existing owning texture
-readback. The carrier does not convert or shade the bytes. A typed GBuffer
-completion dependency keeps the producer; skipped dispatch cancels observation.
-Without an observer neither copy nor carrier is authored. Rendering never waits
+visibility query. A rooted RDG copy pass declares the indirect argument byte range
+and enqueues a buffer readback. Its explicit prerequisite orders the observation
+after the GBuffer draw. A skipped culling dispatch or incomplete draw batch cancels the query.
+The graph adds the readback only when requested. Rendering never waits
 for, or consumes, the result. Queries distinguish Pending, Ready, Failed and
 Canceled, validate immutable argument fields and per-group capacity, then cache
 visible/culled counts for repeated readers. Pending or failed observation never

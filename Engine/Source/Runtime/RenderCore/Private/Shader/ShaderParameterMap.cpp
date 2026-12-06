@@ -47,6 +47,12 @@ namespace Durin
 				continue;
 			}
 			const auto& Leaf = Layout.Leaves[Found->LeafIndex];
+			const auto Next = std::next(Found);
+			if (!Leaf.UniformPath.empty() && Next != Layout.ShaderBindings.end() && Next->Name == Binding.Name)
+			{
+				Result = std::unexpected(std::format("binding '{}' requires selection of a uniform buffer instance", Binding.Name));
+				break;
+			}
 			if (Leaf.Metadata->ShaderBindingType != Binding.Type || Leaf.Metadata->ArraySize != Binding.ArraySize)
 			{
 				Result = std::unexpected(std::format("parameter '{}' shader binding '{}' {} does not match shader layout",

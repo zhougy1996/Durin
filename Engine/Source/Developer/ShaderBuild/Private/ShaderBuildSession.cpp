@@ -82,8 +82,9 @@ namespace Durin
 			const auto* Bytes = Context.FindConstant<std::string>("Options");
 			if (!Bytes) return {};
 			FBinaryReader Reader(std::as_bytes(std::span(Bytes->data(), Bytes->size())), {.MaximumTotalBytes = 1024 * 1024});
-			FOptions Result; uint32 Version = 0, Generated = 0, Count = 0;
+			FOptions Result; uint32 Version = 0, Generated = 0, Count = 0; uint64 StaticLayoutId = 0;
 			if (!Reader.ReadU32(Version) || Version != ShaderCompileConstantsSchemaVersion
+				|| !Reader.ReadU64(StaticLayoutId) || StaticLayoutId != FRHIUniformBufferLayout::InstanceCulling().ComputeStaticLayoutId()
 				|| !Reader.ReadString(Result.Value.VirtualShaderPath, ShaderCaptureLimits::MaximumPathBytes) || Result.Value.VirtualShaderPath.empty()
 				|| !Reader.ReadString(Result.Value.CompilerEnvironment, 32768)) return {};
 			uint32 Platform = 0, Backend = 0, Intermediate = 0, Output = 0;
@@ -272,6 +273,7 @@ namespace Durin
 			const std::vector<std::string>& Roots, bool Generated) -> void
 		{
 			Writer.WriteU32(ShaderCompileConstantsSchemaVersion);
+			Writer.WriteU64(FRHIUniformBufferLayout::InstanceCulling().ComputeStaticLayoutId());
 			Writer.WriteString(Options.VirtualShaderPath); Writer.WriteString(Options.CompilerEnvironment);
 			Writer.WriteU32(uint32(Options.Target.Platform)); Writer.WriteU32(uint32(Options.Target.Backend));
 			Writer.WriteU32(uint32(Options.Target.IntermediateFormat)); Writer.WriteU32(uint32(Options.Target.OutputFormat));

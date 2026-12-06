@@ -3,6 +3,7 @@
 
 #include "VulkanTestSupport.h"
 #include "RDG/RDG.h"
+#include "RDG/RDGParameterStruct.h"
 #include "../../RDGTestAccess.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "VulkanEngineTestSupport.h"
@@ -30,6 +31,11 @@ namespace Durin
 {
 	namespace
 	{
+		BEGIN_RDG_PARAMETERS(FPoolWriteParameters)
+			RDG_PARAMETER_FIELD(Buffer, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+		END_RDG_PARAMETERS();
+		DEFINE_RDG_PARAMETERS(FPoolWriteParameters)
+
 		class FReloadTestVertexShader : public FShader
 		{
 		public:
@@ -180,10 +186,11 @@ float4 FragmentMain() : SV_Target
 					FRDGBuilder Graph;
 					Graph.Configure({.bEnableAsyncCompute = true});
 					const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)}, "Pooled");
-					const auto Pass = FRDGBuilderTestAccessor::AddPass(Graph, "Write", ERDGPassType::Compute,
-						[](FRHICommandListImmediate&, const FRDGPassResources&) {});
+					auto Params = Graph.AllocParameters<FPoolWriteParameters>();
+					Params->Buffer = {Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true};
+					const auto Pass = Graph.AddPass("Write", ERDGPassType::Compute, Params,
+						[](FRHICommandListImmediate&, const FPoolWriteParameters&, const FRDGParameterResolver&) {});
 					Graph.SetPassAsyncComputeEligible(Pass);
-					FRDGBuilderTestAccessor::UseBuffer(Graph, Pass, Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true);
 
 					Graph.Execute(Commands, &Allocator);
 					return std::pair{Graph.Capture().Resources[0].PhysicalAllocationId, FRDGBuilderTestAccessor::GetSubmissionSyncPoints(Graph).back()};

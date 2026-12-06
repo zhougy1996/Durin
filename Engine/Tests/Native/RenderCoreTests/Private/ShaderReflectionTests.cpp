@@ -856,12 +856,14 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 			(std::set<uint32>{0, 1, 2, 3, 4, 5, 6, 7})
 		);
 
-		ASSERT_EQ(VertexShader.Reflection.ResourceBindings.size(), 5u);
+		EXPECT_EQ(VertexShader.Reflection.StaticSlotLayoutId, FRHIUniformBufferLayout::InstanceCulling().ComputeStaticLayoutId());
+		EXPECT_EQ(FragmentShader.Reflection.StaticSlotLayoutId, 0u);
+		ASSERT_EQ(VertexShader.Reflection.ResourceBindings.size(), 6u);
 		for (const auto Name : {"MaterialView", "GPUScenePrimitiveSceneData", "GPUSceneInstanceSceneData",
-			"GPUSceneInstancePayloadData", "GPUSceneInstanceIds"}) {
+			"GPUSceneInstancePayloadData", "GPUSceneInstanceIds", "InstanceCullingDrawOffset"}) {
 			const auto* Binding = FindBinding(VertexShader, Name);
 			ASSERT_NE(Binding, nullptr) << Name;
-			EXPECT_EQ(Binding->Type, std::string_view(Name) == "MaterialView" ? ERHIBindingType::UniformBuffer : ERHIBindingType::StorageBuffer);
+			EXPECT_EQ(Binding->Type, (std::string_view(Name) == "MaterialView" || std::string_view(Name) == "InstanceCullingDrawOffset") ? ERHIBindingType::UniformBuffer : ERHIBindingType::StorageBuffer);
 			EXPECT_EQ(Binding->ArraySize, 1u);
 			EXPECT_EQ(Binding->StageFlags, EShaderStageFlags::Vertex);
 		}
@@ -872,7 +874,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		ASSERT_TRUE((ErrorMessage = BuildPipelineLayoutFromShaders(Output.CompiledShaders, PipelineLayout))) << std::string(ErrorMessage.error());
 		ASSERT_EQ(PipelineLayout.BindingLayouts.size(), 1u);
 		const auto& ViewLayout = PipelineLayout.BindingLayouts[0].BindingLayouts;
-		ASSERT_EQ(ViewLayout.size(), 5u);
+		ASSERT_EQ(ViewLayout.size(), 6u);
 		for (const auto& Binding : VertexShader.Reflection.ResourceBindings)
 		{
 			const auto Slot = std::ranges::find(ViewLayout, Binding.BindingIndex, &FBindingLayoutItem::Slot);

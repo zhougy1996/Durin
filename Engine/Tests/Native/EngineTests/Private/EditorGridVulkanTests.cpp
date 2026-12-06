@@ -1149,17 +1149,17 @@ namespace Durin
 				const auto NormalInput = Import(Normals, "GTAO.TestNormals");
 				const auto SurfaceInput = Import(Surface, "GTAO.TestSurface");
 				const FGBufferGraphOutput GBuffer{
-					.Textures = FGBufferTextureHandles{{SurfaceInput, NormalInput, SurfaceInput}},
+					.Textures = FGBufferTextures{{SurfaceInput, NormalInput, SurfaceInput}},
 					.Depth = Import(Depth, "GTAO.TestDepth")};
 				FRendererRDGAllocator Allocator(Coordinator);
 				FSceneRenderTelemetry Telemetry;
 				const std::optional Prepared{FAmbientOcclusionPassSettings{
 					.Quality = Quality, .DebugMode = bHalf ? EGroundTruthAmbientOcclusionDebugMode::Raw
 						: EGroundTruthAmbientOcclusionDebugMode::Disabled}};
-				const FAmbientOcclusionGraphOutput Output = AddAmbientOcclusionPasses(Graph, Commands,
+				const auto Output = AddAmbientOcclusionPasses(Graph, Commands,
 					{.View = View, .GBuffer = GBuffer, .Allocator = Allocator,
 					 .Renderer = AmbientOcclusion, .Telemetry = Telemetry, .Extent = {64, 32}, .Prepared = Prepared});
-				const auto& Texture = bHalf ? Output.Lighting.Resolved : Output.Lighting.Filtered;
+				const auto& Texture = bHalf ? Output.Resolved : Output.Filtered;
 				EXPECT_TRUE(Texture.Texture);
 				if (!Texture.Texture) return true;
 				FTextureRHIRef Visibility;
@@ -1170,6 +1170,16 @@ namespace Durin
 				(*Results)[ResultIndex] = Visibility
 					&& Stats.GroundTruthAmbientOcclusionEnabledViews == 1u
 					&& Stats.GroundTruthAmbientOcclusionDebugViews == (bHalf ? 1u : 0u);
+				FRDGBuilder MissingInputs;
+				FSceneRenderTelemetry FailedTelemetry;
+				const auto Failed = AddAmbientOcclusionPasses(MissingInputs, Commands,
+					{.View = View, .GBuffer = {}, .Allocator = Allocator,
+					 .Renderer = AmbientOcclusion, .Telemetry = FailedTelemetry, .Extent = {64, 32}, .Prepared = Prepared});
+				EXPECT_FALSE(Failed.Filtered.Texture || Failed.RawDiagnostic.Texture || Failed.Resolved.Texture || Failed.Selector.Texture);
+				MissingInputs.Execute(Commands, &Allocator);
+				EXPECT_EQ(FailedTelemetry.View.AmbientOcclusion.GroundTruthAmbientOcclusionAttemptedViews, 1u);
+				EXPECT_EQ(FailedTelemetry.View.AmbientOcclusion.GroundTruthAmbientOcclusionUnavailableViews, 1u);
+				EXPECT_EQ(FailedTelemetry.View.AmbientOcclusion.GroundTruthAmbientOcclusionEnabledViews, 0u);
 				Allocator.Release_RenderThread();
 				return true;
 			});

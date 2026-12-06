@@ -10,7 +10,6 @@
 namespace Durin
 {
 	class FRendererRDGAllocator;
-	struct FDirectionalShadowGraphOutput;
 	struct FGBufferGraphOutput;
 	struct FPreparedDirectionalShadow;
 	struct FRendererQualificationPolicy;
@@ -32,9 +31,8 @@ namespace Durin
 
 	struct FContactShadowGraphOutput final
 	{
-		// Absence means the feature was not requested; no producer pass exists.
-		TRDGValueHandle<FContactShadowVisibilityPassResult> Completion;
-		FRDGTextureHandle Visibility;
+		// Sample only for a GBuffer with rendered geometry. Otherwise lighting uses white.
+		FRDGTextureRef Visibility = nullptr;
 	};
 
 	struct FContactShadowFeatureInputs final
@@ -45,7 +43,6 @@ namespace Durin
 		FSceneRenderTelemetry& Telemetry;
 		FRendererRDGAllocator& Allocator;
 		FContactShadowVisibilityRenderer& Renderer;
-		const FDirectionalShadowGraphOutput& DirectionalShadow;
 		const FGBufferGraphOutput& GBuffer;
 		const std::optional<FContactShadowVisibilityRenderer::FRouteDecision>& Prepared;
 		FSceneTextureExtent Extent;
@@ -54,7 +51,7 @@ namespace Durin
 	inline constexpr std::string_view ContactShadowVisibilityPassName = "Scene.ContactShadowVisibility";
 	RENDERER_API auto GetContactShadowRDGParametersMetadata(FContactShadowVisibilityRenderer::ERoute Route)
 		-> const FRDGParametersMetadata*;
-	auto AddContactShadowVisibilityPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+	RENDERER_API auto AddContactShadowVisibilityPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 		const FContactShadowFeatureInputs& Inputs)
 		-> FContactShadowGraphOutput;
 } // namespace Durin

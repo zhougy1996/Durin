@@ -5,6 +5,13 @@ module MeshUniforms;
 #include "ViewParameters.inl"
 #undef MATERIAL_PARAMETER
 
+public struct InstanceCullingOffsetUniform
+{
+    public uint ByteOffset;
+    public uint UseStaticSlot;
+    public uint2 Padding;
+};
+
 public struct MaterialViewUniform
 {
     public float4 Parameters;

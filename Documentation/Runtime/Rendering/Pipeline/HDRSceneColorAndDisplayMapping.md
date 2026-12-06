@@ -4,7 +4,7 @@ Summary: Define the scene-linear HDR intermediate and the single deterministic t
 
 Modules: RenderCore, Renderer, RHI
 
-Last reviewed: 2026-11-20
+Last reviewed: 2026-12-06
 
 ## Color Domains and Formats
 
@@ -89,7 +89,9 @@ The display pass samples the reconstructed result at 0.15 strength and adds
 it to scene RGB before applying exposure and the ACES fit. The Copy and FXAA
 paths both apply this composition, preserving scene alpha and the fitted
 view's letterbox. The effect adds no full-resolution HDR output. A view with
-Bloom disabled declares no Bloom passes or textures.
+Bloom disabled declares no Bloom passes or textures. With Bloom enabled,
+the display pass binds the final pyramid SRV. With Bloom disabled, the Bloom
+slot reuses the selected scene color SRV at zero intensity.
 
 ## Resources, Retention, and Failure
 

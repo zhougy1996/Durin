@@ -6,6 +6,7 @@
 #include "RHIResources.h"
 #include "RHIShaderParameters.h"
 #include "Renderers/MeshPipelineDescription.h"
+#include "RendererAPI.h"
 
 namespace Durin
 {
@@ -26,16 +27,6 @@ namespace Durin
 		{
 			return Status == EGeometryResolutionStatus::Complete;
 		}
-	};
-
-	struct FGeometryExecutionResult
-	{
-		bool bComplete = true;
-		bool bRenderedGeometry = false;
-		size_t AttemptedDraws = 0;
-		size_t SuccessfulDraws = 0;
-		size_t RejectedDraws = 0;
-		size_t SkippedDraws = 0;
 	};
 
 	enum class EMeshBasePass : uint8
@@ -162,6 +153,9 @@ namespace Durin
 	}
 
 
+	class FRHICommandList;
+	template<typename T> class TRDGUniformBufferRef;
+	struct FInstanceIdShaderParameters;
 	struct FShaderBindingState
 	{
 		FRHIShader* Shader = nullptr;
@@ -179,6 +173,7 @@ namespace Durin
 	// One uninterrupted recording span; reset after foreign RHI state changes.
 	struct FMeshDrawCommandStateCache
 	{
+		RENDERER_API auto SelectInstanceIdUniform(FRHICommandList& Commands, TRDGUniformBufferRef<FInstanceIdShaderParameters> Ids) -> bool;
 		uint32 DrawCalls = 0;
 		std::shared_ptr<const RendererPrivate::FMeshPipelineIdentity> PipelineId;
 		FShaderBindingState Vertex, Fragment;

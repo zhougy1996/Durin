@@ -112,8 +112,6 @@ namespace Durin
 		RENDERER_API auto SetPendingClear(
 			uint64 PolicyKey, uint64 CloudKey
 		) -> void;
-		RENDERER_API auto TakeReusable(uint32 Width, uint32 Height)
-			-> FTextureRHIRef;
 		RENDERER_API auto Commit() -> void;
 		RENDERER_API auto Abort() -> void;
 		RENDERER_API auto Reset() -> void;
