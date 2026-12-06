@@ -5,6 +5,7 @@
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
 #include "Asset/Cook.h"
+#include "Shader/IShaderBuildModule.h"
 #include "CookOutputInternal.h"
 #include "CookedAssetRegistry.h"
 #include "AssetRegistry/RegistryResult.h"
@@ -701,7 +702,8 @@ namespace Durin
 			.PackageBytes = std::move(PackageBytes),
 			.BulkBytes = std::move(Segment),
 			.BulkSummary = Summary,
-			.bRawBulkSegment = true
+			.bRawBulkSegment = true,
+			.MaterialShaderCode = std::move(Report.MaterialShaderCode)
 		};
 		Packages.push_back(std::move(Pending));
 		return {};
@@ -803,19 +805,35 @@ namespace Durin
 		if (const auto Taken = Context.TakeSavePlans(Plans); !Taken)
 			return {.Error = ECookContextPublishError::Finalization, .OutputRoot = OutputRoot, .PlanCause = Taken.Error};
 		FCookState State{Context.GetTargetPlatform(), Context.GetTargetProfile()};
+		FMaterialShaderCodeTable MaterialCode;
 		for (FCookSavePlan& Plan : Plans)
 		{
 			Plan.Serializer = AssetPrivate::CookPackageSerializer;
 			Plan.SerializerVersion = AssetPrivate::CookPackageSerializerVersion;
 			Plan.BuildProvenance = "captured";
 			State.Entries.push_back(AssetPrivate::MakeCookStateEntry(Plan));
+			for (auto& [Hash, Bytes] : Plan.MaterialShaderCode)
+				MaterialCode.try_emplace(Hash, FSharedByteBuffer::Take(std::move(Bytes)));
+			Plan.MaterialShaderCode.clear();
+		}
+		std::vector<FCookAuxiliaryOutput> Auxiliary;
+		if (!MaterialCode.empty())
+		{
+			FByteBuffer Bytes;
+			const auto Built = BuildCookedShaderLibrary(ToShaderTargetPlatform(State.TargetPlatform).value(),
+				EShaderTargetProfile::Game, Bytes, {}, MaterialCode);
+			if (!Built) return {.Error = ECookContextPublishError::Finalization, .OutputRoot = OutputRoot,
+				.PlanCause = FCookPlanError{.Code = ECookPlanError::Projection, .ProjectionDiagnostic = Built.Error}};
+			Auxiliary.push_back({ECookManifestEntryKind::ShaderLibrary, std::string(ShaderCookedLibraryRelativePath),
+				std::move(Bytes)});
+			Auxiliary.back().Digest = FXxHash128::HashBuffer(Auxiliary.back().Bytes);
 		}
 		FCookRunResult Result;
 		std::unique_ptr<ICookOutputStore> Store = CreateLocalLooseCookOutputStore(
 			OutputRoot, State.TargetPlatform, State.TargetProfile
 		);
 		FCookPublishResult PublishResult = Store->Publish(
-			Plans, {}, State, Result, {}, {});
+			Plans, Auxiliary, State, Result, {}, {});
 		if (!PublishResult)
 			return {.Error = ECookContextPublishError::Publication, .OutputRoot = OutputRoot,
 				.PublicationCause = std::move(PublishResult)};

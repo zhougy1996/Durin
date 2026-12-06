@@ -4,10 +4,10 @@
 
 namespace Durin
 {
-	inline constexpr uint32 MaterialCookedMapSchemaVersion = 2;
+	inline constexpr uint32 MaterialCookedMapSchemaVersion = 3;
 
 	auto EncodeMaterialCookedMaps(std::span<const FMaterialCompilerResult> Results, ECookTargetPlatform Platform,
 		FByteBuffer& Bytes) -> std::expected<void, std::string>;
-	auto DecodeMaterialCookedMap(FByteView Bytes, ECookTargetPlatform Platform, const FMaterialCompilationConfiguration& Key)
-		-> std::expected<FMaterialCompilerResult, std::string>;
+	auto DecodeMaterialCookedMap(FByteView Bytes, ECookTargetPlatform Platform, const FMaterialCompilationConfiguration& Key,
+		std::vector<FMaterialParameterCollectionLayout>& OutCollections, std::string& OutError) -> std::shared_ptr<const FMaterialShaderMap>;
 }

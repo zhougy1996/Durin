@@ -419,8 +419,9 @@ runtime stripping. Automatic hard imports remain transitive; explicit declaratio
 retain their direct/transitive semantics. Native behavior changes still require
 an appropriate schema/version bump.
 
-`CookState.bin` version 5 persists output dependencies and a separate input projection
-table, including omitted/build-only packages. Projections bind source, bulk and current
+`CookState.bin` version 6 persists output dependencies, referenced material stage code hashes, and a separate input projection
+table, including omitted/build-only packages. Package hits contribute their referenced
+code from the previous shader library. Missing code requires fresh capture. Projections bind source, bulk and current
 reflected/native/version/schema inputs to object selections and descriptors. External
 file descriptors keep locators separate from content identities. Class schemas are
 recomputed each run. Earlier, invalid, duplicate, truncated or incompatible state

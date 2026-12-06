@@ -231,16 +231,18 @@ namespace Durin
 			if (!Owner->CookedProgramData.HasData()) return FailPreparation("Cooked material programs are unavailable.");
 			auto Read = Owner->CookedProgramData.AcquireRead();
 			if (!Read) return FailPreparation(Read.error().Message);
-			auto Result = DecodeMaterialCookedMap(Read->GetBytes(), GetAssetRuntimeConfiguration().GetCookTargetPlatform(), Configuration);
-			if (!Result) return FailPreparation(Result.error());
-			const auto& Map = Result->GetShaderMap();
+			std::vector<FMaterialParameterCollectionLayout> Collections;
+			std::string Error;
+			auto DecodedMap = DecodeMaterialCookedMap(Read->GetBytes(), GetAssetRuntimeConfiguration().GetCookTargetPlatform(), Configuration, Collections, Error);
+			if (!DecodedMap) return FailPreparation(std::move(Error));
+			const auto& Map = *DecodedMap;
 			const auto& Output = Map.GetCompilationOutput();
 			FResolvedMaterialProperties Resolved;
 			if (!ResolveMaterialProperties(*Owner, Resolved)) return FailPreparation("Missing cooked material owner.");
 			const auto* Root = Cast<DMaterial>(ResolveObjectKey(Resolved.Root));
 			if (!Root || Root->GetDomain() != Output.Domain || Output.StaticProperties != CanonicalizeMaterialShaderProperties(Resolved.Properties))
 				return FailPreparation("Cooked material properties do not match the asset.");
-			for (const auto& Collection : Result->ActiveCollections)
+			for (const auto& Collection : Collections)
 			{
 				FSoftObjectPath Path;
 				if (!FSoftObjectPath::TryCreate(Collection.AssetPath, Path) || !LoadObject<DMaterialParameterCollection>(Path))
@@ -252,8 +254,8 @@ namespace Durin
 			Environment.Quality = Configuration.Quality;
 			RequestedInput = Owner->CaptureCompilationInputStamp(*Resource);
 			Diagnostics.clear();
-			SetGameThreadShaderMap(*Owner, FMaterialShaderMap::Register(Result->ShaderMap), Environment, Map.RequiredEntries,
-				Result->ActiveCollections, Resolved.Properties, false, std::nullopt, nullptr);
+			SetGameThreadShaderMap(*Owner, FMaterialShaderMap::Register(DecodedMap), Environment, Map.RequiredEntries,
+				Collections, Resolved.Properties, false, std::nullopt, nullptr);
 			bRequested = false;
 			return;
 		}

@@ -1,4 +1,5 @@
 #include "Shader/MaterialShader.h"
+#include "Shader/ShaderData.h"
 #include "Renderers/MaterialShaderInputs.h"
 #include "Renderers/PostProcessRenderer.h"
 #include "Renderers/PostProcessRendering.h"
@@ -508,9 +509,7 @@ namespace Durin
 			FState::FMaterialPipeline Candidate;
 			Candidate.Vertex = Vertex;
 			const FShaderCode& Code = Map.CompiledShaders[0];
-			auto Desc = FRHIShaderCreateDesc::Create("FPostProcessMaterialShader", Code.Frequency, Code.Code, Code.CodeHash);
-			Desc.SetEntryPoint(Code.BinaryEntryPoint.c_str());
-			Candidate.Fragment = GDynamicRHI->RHICreateShader(Desc);
+			Candidate.Fragment = GetOrCreateStageRHIShader(ShareShaderCode(Code));
 			FPipelineLayoutDesc Layout;
 			if (Candidate.Vertex && Candidate.Fragment && BuildPipelineLayoutFromShaders(std::span(&Code, 1), Layout))
 			{

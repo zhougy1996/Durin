@@ -1,4 +1,5 @@
 #include "Renderers/SkydomeMeshPass.h"
+#include "Shader/ShaderData.h"
 
 #include "RenderPipelineCreation.h"
 #include "Resources/RenderTargetLayouts.h"
@@ -162,11 +163,9 @@ namespace Durin
 			auto Pipeline = std::make_shared<FSkyMaterialPipeline>();
 			Pipeline->Program = Program;
 			Pipeline->Layout = FCompiledSurfaceBindingLayout(Entry->Bindings);
-			auto Desc = FRHIShaderCreateDesc::Create(Entry->Shader.ShaderType.c_str(), Code.Frequency, Code.Code, Code.CodeHash);
-			Desc.SetEntryPoint(Code.BinaryEntryPoint.c_str());
 			Pipeline->Vertex = Vertex;
 			Pipeline->Declaration = State->VertexDeclaration;
-			Pipeline->Fragment = GDynamicRHI->RHICreateShader(Desc);
+			Pipeline->Fragment = GetOrCreateStageRHIShader(ShareShaderCode(Code));
 			FPipelineLayoutDesc Layout;
 			if (!Pipeline->Fragment || !Pipeline->Layout.IsValid() || !BuildPipelineLayoutFromShaders(std::span(&Code,1),Layout)) return false;
 			for (const auto& Parameter : Entry->Bindings)

@@ -39,7 +39,8 @@ namespace Durin
 		EShaderTargetProfile TargetProfile,
 		FByteBuffer& OutBytes,
 		std::shared_ptr<const FShaderSourceArtifacts> Artifacts,
-		const std::function<bool()>& IsCancelled) -> FShaderCompletion
+		const std::function<bool()>& IsCancelled,
+		const FMaterialShaderCodeTable& MaterialCode) -> FShaderCompletion
 	{
 		OutBytes.clear();
 		if (IsCancelled && IsCancelled()) return FShaderCompletion::Canceled();
@@ -103,7 +104,7 @@ namespace Durin
 			Records.push_back({Request, Production.Finalize(), std::move(Output)});
 		}
 		FByteBuffer Candidate;
-		const auto Encoded = EncodeShaderCookedLibrary(TargetPlatform, TargetProfile, Records, Candidate);
+		const auto Encoded = EncodeShaderCookedLibrary(TargetPlatform, TargetProfile, Records, Candidate, MaterialCode);
 		if (IsCancelled && IsCancelled()) return FShaderCompletion::Canceled();
 		if (!Encoded) return Encoded;
 		OutBytes = std::move(Candidate);

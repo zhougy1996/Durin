@@ -96,6 +96,9 @@ namespace Durin
 				auto Bulk = FBulkData::TryCreateDetached(Bytes);
 				if (!Bulk) { Preparation.Result = {EObjectCookError::Preparation, FormatBulkDataError(Bulk.error())}; return true; }
 				Preparation.Primary = std::move(*Bulk);
+				for (const auto& Result : Work->Results)
+					for (const auto& Shader : Result.GetShaderMap().CompiledShaders)
+						Preparation.MaterialShaderCode.try_emplace(Shader.CodeHash, Shader.Code);
 				return true;
 			};
 			for (size_t Index = 0; Index < Inputs.size(); ++Index) {
@@ -173,7 +176,22 @@ namespace Durin
 			if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) {
 				if (GetAssetRuntimeConfiguration().GetCookTargetPlatform() != Context.GetTargetPlatform() || !CookedProgramData.HasData())
 					Context.Result = {EObjectCookError::Preparation, "No material payload for this target."};
-				else Context.Primary = CookedProgramData;
+				else
+				{
+					auto Read = CookedProgramData.AcquireRead();
+					if (!Read) { Context.Result = {EObjectCookError::Preparation, "Cannot read material payload."}; return; }
+					for (auto Level : SupportedMaterialFeatureLevels)
+						for (auto Quality : SupportedMaterialQualityLevels)
+						{
+							std::vector<FMaterialParameterCollectionLayout> Collections;
+							std::string Error;
+							auto Map = DecodeMaterialCookedMap(Read->GetBytes(), Context.GetTargetPlatform(), {Level, Quality}, Collections, Error);
+							if (!Map) { Context.Result = {EObjectCookError::Preparation, std::move(Error)}; return; }
+							for (const auto& Shader : Map->CompiledShaders)
+								Context.MaterialShaderCode.try_emplace(Shader.CodeHash, Shader.Code);
+						}
+					Context.Primary = CookedProgramData;
+				}
 				return;
 			}
 #if DURIN_WITH_EDITOR

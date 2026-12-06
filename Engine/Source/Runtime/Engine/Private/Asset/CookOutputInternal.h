@@ -18,7 +18,7 @@ namespace Durin::AssetPrivate
 	inline constexpr uint32 CookRegistryVersion = 1;
 	inline constexpr uint64 MaximumCookRegistryBytes = 256ull * 1024 * 1024;
 	inline constexpr uint32 CookStateMagic = 0x54414e53; // SNAT
-	inline constexpr uint32 CookStateVersion = 5;
+	inline constexpr uint32 CookStateVersion = 6;
 	inline constexpr uint64 MaximumCookStateBytes = 256ull * 1024 * 1024;
 	inline constexpr uint32 MaximumCookStateEntries = 1'000'000;
 	inline constexpr uint8 CookStateSegmentRawFieldProjection = 1 << 0;
@@ -68,6 +68,7 @@ namespace Durin::AssetPrivate
 		Entry.SegmentFlags = static_cast<uint8>(
 			(Plan.bRawBulkSegment ? CookStateSegmentRawFieldProjection : 0)
 			| (Plan.bOpaqueRawSegment ? CookStateSegmentOpaque : 0));
+		for (const auto& [Hash, Code] : Plan.MaterialShaderCode) Entry.MaterialShaderHashes.push_back(Hash);
 		return Entry;
 	}
 

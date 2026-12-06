@@ -13142,7 +13142,7 @@ namespace
 		auto BuildSourceTree(std::string_view, const Durin::FShaderCompileOptions&)
 			-> std::expected<std::shared_ptr<const Durin::FShaderSourceTree>, std::string> override { return std::unexpected("ShaderBuild module is unavailable."); }
 		auto GetStats() const -> Durin::FShaderBuildStats override { return {}; }
-		auto BuildCookedLibrary(Durin::EShaderTargetPlatform, Durin::EShaderTargetProfile, Durin::FByteBuffer& Out, std::shared_ptr<const Durin::FShaderSourceArtifacts> Sources, const std::function<bool()>&) -> Durin::FShaderCompletion override
+		auto BuildCookedLibrary(Durin::EShaderTargetPlatform, Durin::EShaderTargetProfile, Durin::FByteBuffer& Out, std::shared_ptr<const Durin::FShaderSourceArtifacts> Sources, const std::function<bool()>&, const Durin::FMaterialShaderCodeTable&) -> Durin::FShaderCompletion override
 		{
 			EXPECT_EQ(Sources, nullptr);
 			++Libraries;

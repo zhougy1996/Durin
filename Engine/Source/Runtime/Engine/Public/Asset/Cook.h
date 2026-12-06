@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Misc/UnifiedError.h"
+#include "Serialization/SharedByteBuffer.h"
 #include "Asset/CookInputResult.h"
 #include "Asset/AssetBuildTaskContext.h"
 #include "Asset/AssetWriteErrors.h"
@@ -160,6 +161,7 @@ namespace Durin
 		bool bRawBulkSegment = false;
 		bool bOpaqueRawSegment = false;
 		bool bReuseExistingOutput = false;
+		std::map<FXxHash128, FByteBuffer> MaterialShaderCode;
 
 		auto operator==(const FCookSavePlan&) const -> bool = default;
 	};
@@ -343,6 +345,7 @@ namespace Durin
 		std::string Serializer;
 		std::string BuildProvenance;
 		uint8 SegmentFlags = 0;
+		std::vector<FXxHash128> MaterialShaderHashes;
 		std::vector<FCookBuildDependency> BuildDependencies;
 	};
 
@@ -555,6 +558,7 @@ namespace Durin
 	struct FCookPackagePreparationReport
 	{
 		FCookPreparationMetrics Metrics;
+		std::map<FXxHash128, FByteBuffer> MaterialShaderCode;
 	};
 	// Prepare platform data first, then encode using scoped products. Outputs are
 	// unchanged on failure; Report is reset for every invocation, including rejection.
@@ -653,6 +657,7 @@ namespace Durin
 		FCookPackagePreparationOptions Options;
 		FBulkData Primary;
 		FBulkData Collision;
+		std::map<FXxHash128, FSharedByteBuffer> MaterialShaderCode;
 		FObjectCookResult Result;
 		std::string Package;
 		DObject* Object = nullptr;

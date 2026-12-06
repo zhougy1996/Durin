@@ -116,6 +116,13 @@ namespace Durin
 			Writer.WriteU64(Entry->SegmentSize);
 			Writer.WriteU32(Entry->SerializerVersion);
 			Writer.WriteU8(Entry->SegmentFlags);
+			if (Entry->MaterialShaderHashes.size() > 65536
+				|| !std::ranges::is_sorted(Entry->MaterialShaderHashes, std::less<FXxHash128>{})
+				|| std::ranges::adjacent_find(Entry->MaterialShaderHashes) != Entry->MaterialShaderHashes.end()
+				|| std::ranges::any_of(Entry->MaterialShaderHashes, &FXxHash128::IsZero))
+				return {.Error = ECookStateError::Entry, .VirtualPath = Entry->VirtualPackagePath};
+			Writer.WriteU32(static_cast<uint32>(Entry->MaterialShaderHashes.size()));
+			for (const auto& Hash : Entry->MaterialShaderHashes) Writer.WriteHash128(Hash);
 			FByteBuffer Dependencies;
 			if (const auto Encoded = EncodeCookBuildDependencies(Entry->BuildDependencies, Dependencies); !Encoded)
 				return {.Error = ECookStateError::Dependency, .VirtualPath = Entry->VirtualPackagePath, .DependencyCause = Encoded};
@@ -194,6 +201,17 @@ namespace Durin
 				|| !Reader.Read(Entry.SerializerVersion)
 				|| !Reader.Read(Entry.SegmentFlags))
 				return {.Error = ECookStateError::Entry, .VirtualPath = Entry.VirtualPackagePath, .EntryIndex = Index, .RemainingBytes = Reader.GetRemainingBytes()};
+			uint32 CodeCount{};
+			if (!Reader.Read(CodeCount) || CodeCount > 65536 || CodeCount > Reader.GetRemainingBytes() / 16)
+				return {.Error = ECookStateError::Entry, .VirtualPath = Entry.VirtualPackagePath};
+			for (uint32 I = 0; I < CodeCount; ++I)
+			{
+				FXxHash128 Hash;
+				if (!Reader.Read(Hash.HashLow) || !Reader.Read(Hash.HashHigh) || Hash.IsZero()
+					|| (!Entry.MaterialShaderHashes.empty() && !(Entry.MaterialShaderHashes.back() < Hash)))
+					return {.Error = ECookStateError::Entry, .VirtualPath = Entry.VirtualPackagePath};
+				Entry.MaterialShaderHashes.push_back(Hash);
+			}
 			if (auto Dependencies = Reader.ReadDependencies(Entry.BuildDependencies); !Dependencies)
 			{
 				Dependencies.VirtualPath = Entry.VirtualPackagePath;

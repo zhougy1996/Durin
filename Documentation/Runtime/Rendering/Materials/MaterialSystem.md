@@ -214,7 +214,9 @@ value owns a resource and can reuse the root map when all shader inputs match.
 An override of depth-write policy alone shares the parent map. An instance that inherits
 its map stores no shader bytecode. Its render proxy resolves parameter values
 and textures along the instance chain. Each map stores its identity, required
-variants, compiled stages and binding layouts in the owning package's bulk data.
+variants, stage code hashes and binding layouts in the owning package. The shared
+shader library stores each distinct material stage bytecode once across all packages
+and configurations. Game resolves these hashes before validating the map.
 Game selects the active configuration, validates the stored contracts and installs
 the map on the material resource. Runtime lookup uses shader type, permutation ID
 and vertex factory. Cook excludes editor passes such as HitProxy.

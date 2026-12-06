@@ -13,6 +13,9 @@
 #include "CoreGlobals.h"
 #include "DynamicRHI.h"
 #include "RendererModule.h"
+#include "Renderers/MeshPassProcessor.h"
+#include "Renderers/MeshVertexFactory.h"
+#include "Rendering/StaticMeshBatchBinding.h"
 #include "Threading/TaskRuntime.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
@@ -21,10 +24,12 @@
 #include "GeometrySubmissionTestSupport.h"
 #include "LightSceneTestSupport.h"
 #include "WaterRenderingTestSupport.h"
+#include "Windows/WindowsPlatform.h"
 
 enum class ECookedInstanceVariant { Inherited, StaticSwitch, SingleSided, Masked, NoDepthWrite };
 
-static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVariant Variant)
+static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVariant Variant,
+	const char* FaultLibrary = nullptr, std::string_view ErrorPrefix = {})
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
@@ -37,6 +42,33 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	const auto* Directory = std::getenv("DURIN_MATERIAL_GAME_CORPUS_DIR");
 	ASSERT_NE(Directory, nullptr) << "Export the MaterialCookTests corpus first.";
 	const auto Output = std::filesystem::absolute(Directory) / Snapshot;
+	// Windows rejects any other handle's read overlapping an exclusively locked byte range.
+	// Keep the locks from before shader initialization through the last pixel readback.
+	std::unique_ptr<void, decltype(&CloseHandle)> RangeLock(nullptr, &CloseHandle);
+	if (bSingleSided && !FaultLibrary)
+	{
+		const auto Text = FFileHelper::LoadFileToString(Output / "unused-stage-ranges.txt");
+		ASSERT_TRUE(Text);
+		const auto Handle = CreateFileW((Output / ShaderCookedLibraryRelativePath).c_str(), GENERIC_READ,
+			FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+		ASSERT_NE(Handle, INVALID_HANDLE_VALUE);
+		RangeLock.reset(Handle);
+		std::istringstream Ranges(*Text);
+		uint64 Offset, Size;
+		size_t Count = 0;
+		while (Ranges >> Offset >> Size)
+		{
+			OVERLAPPED Position{};
+			Position.Offset = static_cast<DWORD>(Offset);
+			Position.OffsetHigh = static_cast<DWORD>(Offset >> 32);
+			ASSERT_GT(Size, 0u);
+			ASSERT_TRUE(LockFileEx(Handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0,
+				static_cast<DWORD>(Size), static_cast<DWORD>(Size >> 32), &Position));
+			++Count;
+		}
+		ASSERT_TRUE(Ranges.eof());
+		ASSERT_GT(Count, 0u);
+	}
 	const auto Expected = FFileHelper::LoadFileToString(Output / "expected-maps.txt");
 	ASSERT_TRUE(Expected);
 	std::istringstream ExpectedMaps(*Expected);
@@ -45,7 +77,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 		.Root = Output / "MaterialTests", .bAutoScan = true}};
 	Testing::FScopedMountRegistryFixture Registry(Mounts);
 	ASSERT_TRUE(Registry.IsValid());
-	const auto Shaders = InitializeShaderData(FShaderDataConfiguration::Cooked(Output));
+	const auto Shaders = InitializeShaderData(FShaderDataConfiguration::Cooked(FaultLibrary ? Output.parent_path() / FaultLibrary : Output));
 	ASSERT_TRUE(Shaders) << Shaders.error();
 	const std::shared_ptr<void> ShaderScope(nullptr, [](void*) { ShutdownShaderData(); });
 	const bool OwnScheduler = !IsTaskSchedulerRunning();
@@ -73,6 +105,20 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	ASSERT_TRUE(Static);
 	auto* Base = Static->GetParent();
 	ASSERT_TRUE(Base);
+	if (FaultLibrary)
+	{
+		constexpr auto Level = ERHIFeatureLevel::ES3_1;
+		Leaf->CacheResourceShadersForRendering(Level, EMaterialQualityLevel::High, EMaterialShaderPrecompileMode::Synchronous);
+		EXPECT_FALSE(Leaf->GetGameThreadShaderMap(Level));
+		EXPECT_EQ(Leaf->GetMaterialCompileStatus(Level).State, EMaterialCompileState::Failed);
+		std::string MapId, RequiredHash;
+		ASSERT_TRUE(bool(ExpectedMaps >> MapId >> RequiredHash));
+		const auto Diagnostics = Leaf->GetMaterialCompileDiagnostics(Level);
+		ASSERT_FALSE(Diagnostics.empty());
+		EXPECT_EQ(Diagnostics.back().Message, std::format("{}{}.", ErrorPrefix, RequiredHash));
+		return;
+	}
+
 	const auto CheckResourceOwnership = [&] {
 		EXPECT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Static) > 0, bMiddleOwnsProgram);
 		EXPECT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Leaf) > 0, bLeafOwnsProgram);
@@ -160,6 +206,35 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	ASSERT_EQ(Materials[Parent].ShaderMap != Materials[Middle].ShaderMap, bMiddleOwnsProgram);
 	ASSERT_EQ(Materials[Parent].ShaderMap->ShaderMapId != Materials[Middle].ShaderMap->ShaderMapId, bMiddleOwnsProgram);
 	ASSERT_EQ(Materials[Middle].ShaderMap != Materials[TextureOverride].ShaderMap, bLeafOwnsProgram);
+	if (bStaticOverride)
+	{
+		EnqueueRenderCommand("CompareCookedMeshStages", [&](FRHICommandListImmediate&) {
+			using namespace RendererPrivate;
+			auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward);
+			const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
+			ASSERT_TRUE(Processor && Factory);
+			std::array<FMeshPassShaders, 2> Shaders;
+			for (const size_t Slot : {Parent, Middle})
+			{
+				const auto& Material = Materials[Slot];
+				const auto& Identity = Material.PlanningPassIdentity;
+				FMeshPassProcessorBatch Batch{Identity, *Factory, MakeMeshPipelineState(Identity, {}),
+					EGeometryTopology::TriangleList, {}};
+				const auto Prepared = Processor->PrepareShaders(Batch, Material.ShaderMap, {}, Shaders[Slot]);
+				ASSERT_TRUE(Prepared) << Prepared.Error;
+			}
+			auto* ParentVS = Shaders[Parent].VertexShader->GetRHIShader();
+			auto* MiddleVS = Shaders[Middle].VertexShader->GetRHIShader();
+			const auto& ParentPS = Shaders[Parent].FragmentShader;
+			const auto& MiddlePS = Shaders[Middle].FragmentShader;
+			ASSERT_TRUE(ParentVS && MiddleVS && ParentPS && MiddlePS);
+			EXPECT_EQ(ParentVS->GetHash(), MiddleVS->GetHash());
+			EXPECT_EQ(ParentVS, MiddleVS);
+			EXPECT_NE(ParentPS->GetHash(), MiddlePS->GetHash());
+			EXPECT_NE(ParentPS.GetReference(), MiddlePS.GetReference());
+		});
+		FlushRenderingCommands();
+	}
 	if (bSingleSided)
 	{
 		EXPECT_EQ(Materials[TextureOverride].ShaderMap->ShaderMapId, Materials[Parent].ShaderMap->ShaderMapId);
@@ -321,4 +396,14 @@ TEST(FMaterialCookGameDrawTests, EqualMaskedOverrideSharesNearestMaskedPermutati
 TEST(FMaterialCookGameDrawTests, DepthWriteOverrideSharesParentMapAndExposesRearGeometry)
 {
 	VerifyCookedInstanceDraws("NoDepthWrite", ECookedInstanceVariant::NoDepthWrite);
+}
+
+TEST(FMaterialCookGameDrawTests, MissingRequiredStageReportsHashOnLeaf)
+{
+	VerifyCookedInstanceDraws("SingleSided", ECookedInstanceVariant::SingleSided, "MissingStage", "Missing cooked material shader stage ");
+}
+
+TEST(FMaterialCookGameDrawTests, CorruptRequiredStageReportsChecksumAndHashOnLeaf)
+{
+	VerifyCookedInstanceDraws("SingleSided", ECookedInstanceVariant::SingleSided, "CorruptStage", "Shader payload checksum mismatch for ");
 }

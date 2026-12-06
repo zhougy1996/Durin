@@ -2,6 +2,7 @@
 #include "ShaderFormat.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Shader/ShaderData.h"
 #include "Materials/MaterialRenderTypes.h"
 
 #include "Serialization/Archive.h"
@@ -161,8 +162,6 @@ namespace Durin
 				Ar, Shader.BinaryEntryPoint, MaterialCookedProgramMaxStringBytes);
 			SerializeBoundedString(
 				Ar, Shader.DebugName, MaterialCookedProgramMaxStringBytes);
-			FByteBuffer Code = Ar.IsSaving() && !Shader.Code.IsEmpty() ? FByteBuffer(Shader.Code.begin(), Shader.Code.end()) : FByteBuffer{};
-			SerializeByteBuffer(Ar, Code, MaterialCookedProgramMaxPayloadBytes);
 			SerializeHash(Ar, Shader.CodeHash);
 			SerializeBoundedSequence(
 				Ar, Shader.Reflection.ResourceBindings,
@@ -191,7 +190,9 @@ namespace Durin
 			{
 				Shader.ShaderIdentity = Identity;
 				Shader.PlatformData = FSharedByteBuffer::Take(std::move(Metadata));
-				Shader.Code = FSharedByteBuffer::Take(std::move(Code));
+				std::string Error;
+				Shader.Code = LoadCookedMaterialShaderCode(Shader.CodeHash, Error);
+				if (Shader.Code.IsEmpty()) { Ar.Fail(EArchiveFailureCode::InvalidData, Error); return; }
 				const auto IdentityValue = ShaderFormat::ComputeShaderIdentity(Shader);
 				if (!ShaderFormat::ValidateShaderCode(Shader) || IdentityValue != Identity) Ar.Fail(EArchiveFailureCode::InvalidData, "Target shader artifact mismatch; recook required.");
 			}
@@ -289,23 +290,30 @@ namespace Durin
 		return {};
 	}
 
-	auto DecodeMaterialCookedMap(FByteView Bytes, ECookTargetPlatform Platform, const FMaterialCompilationConfiguration& Key)
-		-> std::expected<FMaterialCompilerResult, std::string>
+	auto DecodeMaterialCookedMap(FByteView Bytes, ECookTargetPlatform Platform, const FMaterialCompilationConfiguration& Key,
+		std::vector<FMaterialParameterCollectionLayout>& OutCollections, std::string& OutError) -> std::shared_ptr<const FMaterialShaderMap>
 	{
-		if (Bytes.size() < 24) return std::unexpected("Incomplete material payload.");
+		OutCollections.clear();
+		OutError.clear();
+		const auto Fail = [&](std::string Message) -> std::shared_ptr<const FMaterialShaderMap> {
+			OutError = std::move(Message);
+			return {};
+		};
+		if (Bytes.size() < 24) return Fail("Incomplete material payload.");
 		const auto Payload = Bytes.first(Bytes.size() - 16);
 		FCanonicalMemoryReader Trailer(Bytes.last(16));
 		FXxHash128 Checksum;
 		SerializeHash(Trailer, Checksum);
-		if (Checksum != FXxHash128::HashBuffer(Payload)) return std::unexpected("Material payload checksum mismatch.");
+		if (Checksum != FXxHash128::HashBuffer(Payload)) return Fail("Material payload checksum mismatch.");
 		FCanonicalMemoryReader Ar(Payload, EArchivePurpose::CookedPayload);
 		uint32 Magic{}, Version{};
 		ECookTargetPlatform StoredPlatform{};
 		Ar << Magic << Version << StoredPlatform;
 		if (Magic != MaterialCookedProgramMagic || Version != MaterialCookedMapSchemaVersion || StoredPlatform != Platform)
-			return std::unexpected("Incompatible material payload. Recook the material.");
+			return Fail("Incompatible material payload. Recook the material.");
 		const auto Target = Platform == ECookTargetPlatform::MacOS ? MetalLibraryShaderTarget : VulkanShaderTarget;
-		FMaterialCompilerResult Result;
+		std::shared_ptr<const FMaterialShaderMap> DecodedMap;
+		std::vector<FMaterialParameterCollectionLayout> Collections;
 		for (auto Level : SupportedMaterialFeatureLevels)
 			for (auto Quality : SupportedMaterialQualityLevels)
 			{
@@ -315,23 +323,22 @@ namespace Durin
 				Ar << StoredLevel << StoredQuality << Size;
 				FByteView Section;
 				if (Ar.IsError() || StoredLevel != Level || StoredQuality != Quality || Size > MaterialCookedProgramMaxPayloadBytes || !Ar.ReadRegion(Size, Section))
-					return std::unexpected("Invalid cooked material configuration record.");
+					return Fail("Invalid cooked material configuration record.");
 				if (Level != Key.FeatureLevel || Quality != Key.Quality) continue;
 				auto Map = std::make_shared<FMaterialShaderMap>();
 				FCanonicalMemoryReader Reader(Section, EArchivePurpose::CookedPayload);
-				SerializeMap(Reader, *Map, Result.ActiveCollections);
-				if (Reader.IsError() || !RequireArchiveEnd(Reader) || Map->CompilationOutput.bIncludeEditorPasses
+				SerializeMap(Reader, *Map, Collections);
+				if (Reader.IsError()) return Fail(Reader.GetFailure()->Message);
+				if (!RequireArchiveEnd(Reader) || Map->CompilationOutput.bIncludeEditorPasses
 					|| Map->CompilationOutput.FeatureLevel != Level || Map->CompilationOutput.Quality != Quality
 					|| Map->Target != (Platform == ECookTargetPlatform::MacOS ? "metal-library-1" : "vulkan-spirv-1.5")
 					|| !std::ranges::all_of(Map->CompiledShaders, [&](const auto& Shader) { return Shader.Target == Target; })
 					|| !ValidateMaterialShaderMap(*Map))
-					return std::unexpected("Invalid cooked material shader map or binding contract.");
-				Result.ShaderMap = std::move(Map);
-				Result.Quality = Quality;
-				Result.FeatureLevel = Level;
-				Result.Status = EMaterialProgramStatus::Ok;
+					return Fail("Invalid cooked material shader map or binding contract.");
+				DecodedMap = std::move(Map);
 			}
-		if (!RequireArchiveEnd(Ar) || !Result) return std::unexpected("Missing cooked material configuration.");
-		return Result;
+		if (!RequireArchiveEnd(Ar) || !DecodedMap) return Fail("Missing cooked material configuration.");
+		OutCollections = std::move(Collections);
+		return DecodedMap;
 	}
 }

@@ -1,5 +1,7 @@
 #include "Shader/IShaderBuildModule.h"
 
+#include "DynamicRHI.h"
+#include "RHIGlobals.h"
 #include "Shader/Shader.h"
 #include "Shader/ShaderData.h"
 
@@ -14,6 +16,8 @@ namespace Durin
 			std::atomic<EShaderCodeFormat> DefaultFormat{EShaderCodeFormat{0}};
 			std::vector<FShaderRuntimeRequest> Requests;
 			FShaderCookedLibrary Library;
+			std::unordered_map<FXxHash128, FShaderRHIRef> StageShaders;
+			FDelegateHandle ReleaseDeviceShaders;
 		};
 
 		auto ShaderDataState() -> FShaderDataState&
@@ -74,6 +78,14 @@ namespace Durin
 		{
 			return std::unexpected(std::string("Shader data domain is already initialized."));
 		}
+		if (Configuration.Domain == EShaderDataDomain::Cooked)
+		{
+			State.ReleaseDeviceShaders = GetRHIReleaseResourcesDelegate().AddLambda([] {
+				auto& State = ShaderDataState();
+				std::lock_guard Lock(State.Mutex);
+				State.StageShaders.clear();
+			});
+		}
 		State.Configuration = std::move(Configuration);
 		State.DefaultFormat.store(State.Configuration->TargetPlatform != EShaderTargetPlatform::MacOS
 			? EShaderCodeFormat::Spirv15 : State.Configuration->Domain == EShaderDataDomain::Cooked
@@ -86,6 +98,12 @@ namespace Durin
 	{
 		FShaderDataState& State = ShaderDataState();
 		std::lock_guard Lock(State.Mutex);
+		if (State.ReleaseDeviceShaders.IsValid())
+		{
+			GetRHIReleaseResourcesDelegate().Remove(State.ReleaseDeviceShaders);
+			State.ReleaseDeviceShaders.Reset();
+		}
+		State.StageShaders.clear();
 		State.Library = {};
 		State.Requests.clear();
 		State.Configuration.reset();
@@ -114,6 +132,53 @@ namespace Durin
 		return State.Configuration->Domain;
 	}
 
+	static auto OpenCookedLibrary(FShaderDataState& State) -> FShaderOperationResult
+	{
+		if (!State.Library.IsOpen())
+		{
+			if (auto Result = FreezeShaderRuntimeInventory(State.Configuration->TargetPlatform, State.Configuration->TargetProfile, State.Requests); !Result) return Result;
+			const std::filesystem::path LibraryPath = State.Configuration->CookRoot
+				/ ShaderCookedLibraryRelativePath;
+			if (auto Result = FShaderCookedLibrary::Open(LibraryPath, State.Configuration->TargetPlatform, State.Configuration->TargetProfile, State.Requests, State.Library); !Result) return Result;
+		}
+		return {};
+	}
+
+	auto GetOrCreateStageRHIShader(std::shared_ptr<const FShaderCode> Code) -> FShaderRHIRef
+	{
+		if (!Code) return {};
+		const auto Desc = MakeShaderCreateDesc(std::move(Code));
+		auto& State = ShaderDataState();
+		std::unique_lock Lock(State.Mutex);
+		if (!State.Configuration || State.Configuration->Domain != EShaderDataDomain::Cooked)
+		{
+			Lock.unlock();
+			return GDynamicRHI->RHICreateShader(Desc);
+		}
+		const auto Found = State.StageShaders.find(Desc.ShaderIdentity);
+		if (Found != State.StageShaders.end()) return Found->second;
+		auto Shader = GDynamicRHI->RHICreateShader(Desc);
+		if (Shader) State.StageShaders.emplace(Desc.ShaderIdentity, Shader);
+		return Shader;
+	}
+
+	auto LoadCookedMaterialShaderCode(FXxHash128 Hash, std::string& OutError) -> FSharedByteBuffer
+	{
+		auto& State = ShaderDataState();
+		std::lock_guard Lock(State.Mutex);
+		if (!State.Configuration || State.Configuration->Domain != EShaderDataDomain::Cooked)
+		{
+			OutError = std::format("Cannot load material shader stage {} outside the Cooked domain.", Hash.ToString());
+			return {};
+		}
+		if (auto Open = OpenCookedLibrary(State); !Open)
+		{
+			OutError = std::format("Cannot load material shader stage {}: {}", Hash.ToString(), Open.error());
+			return {};
+		}
+		return State.Library.FindMaterialCode(Hash, &OutError);
+	}
+
 	auto LoadCookedShaderRuntimeRequest(
 		std::string_view RequestName,
 		std::span<const FShaderType* const> ShaderTypes,
@@ -127,13 +192,7 @@ namespace Durin
 		{
 			return std::unexpected(std::string("Cooked Shader data was requested outside the Cooked domain."));
 		}
-		if (!State.Library.IsOpen())
-		{
-			if (auto Result = FreezeShaderRuntimeInventory(State.Configuration->TargetPlatform, State.Configuration->TargetProfile, State.Requests); !Result) return Result;
-			const std::filesystem::path LibraryPath = State.Configuration->CookRoot
-				/ ShaderCookedLibraryRelativePath;
-			if (auto Result = FShaderCookedLibrary::Open(LibraryPath, State.Configuration->TargetPlatform, State.Configuration->TargetProfile, State.Requests, State.Library); !Result) return Result;
-		}
+		if (auto Result = OpenCookedLibrary(State); !Result) return Result;
 		const auto Found = std::ranges::find_if(State.Requests,
 			[RequestName](const FShaderRuntimeRequest& Request) {
 				return Request.Name == RequestName;

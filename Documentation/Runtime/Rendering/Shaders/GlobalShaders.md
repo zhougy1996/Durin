@@ -72,7 +72,7 @@ Compiled stages retain immutable code and opaque, versioned target metadata.
 ShaderFormat owns target validation, the Metal metadata codec, and the shared
 `BuildLogicalBindings` conversion from reflection into logical declarations.
 RenderCore has no separate conversion adapter and allocates no native slots.
-DSHD v7, shared compiler output v8, and DSLB v7 preserve those bytes and validate
+DSHD v7, shared compiler output v8, and DSLB v8 preserve those bytes and validate
 the complete shader identity before publication. The identity covers target
 settings, format version, stage/group size, binary entry point, code, logical
 reflection (including resource shape and constant layouts), and execution metadata. `FShaderCode::CodeHash` remains the separately

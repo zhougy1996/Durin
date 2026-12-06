@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Shader/ShaderDiagnostics.h"
+#include "Serialization/SharedByteBuffer.h"
 
 #include "RenderCoreAPI.h"
 #include "Shader/ShaderCompilerCore.h"
@@ -10,7 +11,7 @@
 namespace Durin
 {
 	class FShaderType;
-	inline constexpr uint32 ShaderCookedLibrarySchemaVersion = 7;
+	inline constexpr uint32 ShaderCookedLibrarySchemaVersion = 9;
 	inline constexpr std::string_view ShaderCookedLibraryRelativePath =
 		"Shaders/ShaderLibrary.dslb";
 
@@ -126,13 +127,15 @@ namespace Durin
 		FShaderCompilerOutput Output;
 	};
 
+	using FMaterialShaderCodeTable = std::map<FXxHash128, FSharedByteBuffer>;
+
 	RENDERCORE_API auto EncodeShaderCookedLibrary(
 		EShaderTargetPlatform TargetPlatform,
 		EShaderTargetProfile TargetProfile,
 		std::span<const FShaderCookedLibraryRecord> Records,
-		FByteBuffer& OutBytes) -> FShaderOperationResult;
+		FByteBuffer& OutBytes, const FMaterialShaderCodeTable& MaterialCode = {}) -> FShaderOperationResult;
 
-	// Owns preflight-qualified library bytes and returns value-owned decoded data.
+	// Opens the directory and verifies each payload when first requested.
 	class FShaderCookedLibrary final
 	{
 	public:
@@ -149,6 +152,8 @@ namespace Durin
 			EShaderTargetProfile TargetProfile,
 			std::span<const FShaderRuntimeRequest> RequiredRequests,
 			FShaderCookedLibrary& OutLibrary) -> FShaderOperationResult;
+		RENDERCORE_API auto FindMaterialCode(FXxHash128 Hash, std::string* OutError = nullptr) const -> FSharedByteBuffer;
+		RENDERCORE_API auto GetMaterialCodeCount() const -> size_t;
 		RENDERCORE_API auto Load(const FShaderRuntimeRequest& Request, FShaderCompilerOutput& OutOutput) const -> FShaderOperationResult;
 		[[nodiscard]] auto IsOpen() const -> bool { return State != nullptr; }
 		RENDERCORE_API auto GetRecordCount() const -> uint32;
@@ -156,6 +161,10 @@ namespace Durin
 
 	private:
 		struct FState;
+		static auto OpenDirectory(std::shared_ptr<FState> Candidate,
+			EShaderTargetPlatform TargetPlatform, EShaderTargetProfile TargetProfile,
+			std::span<const FShaderRuntimeRequest> RequiredRequests,
+			FShaderCookedLibrary& OutLibrary) -> FShaderOperationResult;
 		std::shared_ptr<const FState> State;
 	};
 }

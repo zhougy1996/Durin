@@ -14,5 +14,6 @@ namespace Durin
 		EShaderTargetProfile TargetProfile,
 		FByteBuffer& OutBytes,
 		std::shared_ptr<const FShaderSourceArtifacts> Artifacts = {},
-		const std::function<bool()>& IsCancelled = {}) -> FShaderCompletion;
+		const std::function<bool()>& IsCancelled = {},
+		const FMaterialShaderCodeTable& MaterialCode = {}) -> FShaderCompletion;
 }

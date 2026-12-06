@@ -107,7 +107,8 @@ namespace Durin
 			EShaderTargetProfile TargetProfile,
 			FByteBuffer& OutBytes,
 			std::shared_ptr<const FShaderSourceArtifacts> Artifacts = {},
-			const std::function<bool()>& IsCancelled = {}) -> FShaderCompletion = 0;
+			const std::function<bool()>& IsCancelled = {},
+			const FMaterialShaderCodeTable& MaterialCode = {}) -> FShaderCompletion = 0;
 		// Game-thread reload consumer. An incomplete batch requires validating registered roots.
 		// Drains the watcher and applies the batch to the source-tree cache before returning it.
 		virtual auto TakeSourceChanges() -> FShaderSourceChangeBatch { return {}; }
@@ -124,5 +125,6 @@ namespace Durin
 		EShaderTargetPlatform TargetPlatform,
 		EShaderTargetProfile TargetProfile,
 		FByteBuffer& OutBytes,
-		const std::function<bool()>& IsCancelled = {}) -> FShaderCompletion;
+		const std::function<bool()>& IsCancelled = {},
+		const FMaterialShaderCodeTable& MaterialCode = {}) -> FShaderCompletion;
 }

@@ -38,6 +38,9 @@ namespace Durin
 	RENDERCORE_API auto GetShaderDataDomain() -> EShaderDataDomain;
 	// Defaults can be constructed before process Shader initialization in tools.
 	RENDERCORE_API auto GetConfiguredShaderTarget() -> std::optional<FShaderTargetIdentity>;
+	// Cooked maps share a device shader by its complete published stage identity.
+	RENDERCORE_API auto GetOrCreateStageRHIShader(std::shared_ptr<const FShaderCode> Code) -> FShaderRHIRef;
+	RENDERCORE_API auto LoadCookedMaterialShaderCode(FXxHash128 Hash, std::string& OutError) -> FSharedByteBuffer;
 	RENDERCORE_API auto LoadCookedShaderRuntimeRequest(
 		std::string_view RequestName,
 		std::span<const FShaderType* const> ShaderTypes,

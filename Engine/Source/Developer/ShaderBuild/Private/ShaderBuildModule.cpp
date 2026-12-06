@@ -122,10 +122,11 @@ namespace Durin
 			EShaderTargetProfile TargetProfile,
 			FByteBuffer& OutBytes,
 			std::shared_ptr<const FShaderSourceArtifacts> Artifacts,
-			const std::function<bool()>& IsCancelled) -> FShaderCompletion override
+			const std::function<bool()>& IsCancelled,
+			const FMaterialShaderCodeTable& MaterialCode) -> FShaderCompletion override
 		{
 			return ProduceCookedShaderLibrary(
-				*Builder, TargetPlatform, TargetProfile, OutBytes, std::move(Artifacts), IsCancelled);
+				*Builder, TargetPlatform, TargetProfile, OutBytes, std::move(Artifacts), IsCancelled, MaterialCode);
 		}
 
 		// Resident until normal editor/tool shutdown; dynamic reloading is unsupported.

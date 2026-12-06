@@ -8,6 +8,8 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Shader/ShaderCookedLibrary.h"
+#include "Shader/IShaderBuildModule.h"
 #include "MaterialExpressionRecipeTestSupport.h"
 #include "Misc/FileHelper.h"
 #include "Misc/MountPathTestSupport.h"
@@ -123,7 +125,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(InstancePath, false));
 	ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(TextureInstancePath, false));
 
-	const auto WriteExpectedMaps = [&] {
+	const auto WriteExpectedMaps = [&](std::set<FXxHash128>* HighStages) {
 		std::string Expected;
 		for (const auto* Owner : std::array<const DMaterialInterface*, 3>{Base, Instance, TextureInstance})
 		{
@@ -138,6 +140,8 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 			const auto Result = MIR::Compile(Snapshot.Snapshot->Input);
 			ASSERT_TRUE(Result) << FormatMaterialProgramDiagnostics(Result.Diagnostics);
 			const auto& Map = Result.GetShaderMap();
+			if (HighStages)
+				for (const auto& Shader : Map.CompiledShaders) HighStages->insert(Shader.CodeHash);
 			Expected += Map.ShaderMapId.ToString() + " ";
 			const auto* Stage = Map.FindCompiledShader({"FSurfaceFragmentShader", 0, {}});
 			ASSERT_TRUE(Stage);
@@ -146,9 +150,9 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Expected)), Output / "expected-maps.txt"));
 	};
 
-	const auto ExportReplay = [&](const char* Name) {
+	const auto ExportReplay = [&](const char* Name, std::set<FXxHash128>* HighStages = nullptr) {
 		if (!Export) return;
-		ASSERT_NO_FATAL_FAILURE(WriteExpectedMaps());
+		ASSERT_NO_FATAL_FAILURE(WriteExpectedMaps(HighStages));
 		std::filesystem::copy(Output, Output.parent_path() / Name,
 			std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
 	};
@@ -195,7 +199,109 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(TextureInstance->SetPropertyOverrides(LeafOverrides));
 	ASSERT_TRUE(SavePackage(TextureInstance->GetPackage()));
 	ASSERT_NO_FATAL_FAILURE(CookInstances(true));
-	ASSERT_NO_FATAL_FAILURE(ExportReplay("SingleSided"));
+	const auto LibraryPath = Output / ShaderCookedLibraryRelativePath;
+	const auto BeforeHits = FFileHelper::LoadFileToArray(LibraryPath);
+	ASSERT_TRUE(BeforeHits);
+	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
+	ASSERT_EQ(Result.Packages.size(), 5u);
+	for (const auto& Package : Result.Packages) ASSERT_EQ(Package.Status, ECookPackageStatus::CookHit);
+	const auto AfterHits = FFileHelper::LoadFileToArray(LibraryPath);
+	ASSERT_TRUE(AfterHits);
+	EXPECT_EQ(*AfterHits, *BeforeHits);
+
+	FShaderCookedLibrary Library;
+	ASSERT_TRUE(FShaderCookedLibrary::Open(LibraryPath, ToShaderTargetPlatform(Platform).value(), EShaderTargetProfile::Game, {}, Library));
+	const auto StateBytes = FFileHelper::LoadFileToArray(Output / "CookState.bin");
+	ASSERT_TRUE(StateBytes);
+	FCookState State;
+	ASSERT_TRUE(DecodeCookState(*StateBytes, State));
+	std::set<FXxHash128> ReferencedCode;
+	std::map<std::string, std::vector<FXxHash128>> PackageHashes;
+	for (const auto& Entry : State.Entries)
+	{
+		const auto& Hashes = Entry.MaterialShaderHashes;
+		if (Hashes.empty()) continue;
+		PackageHashes.emplace(Entry.VirtualPackagePath, Hashes);
+		ReferencedCode.insert(Hashes.begin(), Hashes.end());
+		const auto Header = FFileHelper::LoadFileToArray(Output / (Entry.VirtualPackagePath.substr(1) + ".dasset"));
+		ASSERT_TRUE(Header);
+		FByteBuffer Bulk;
+		if (Entry.SegmentSize)
+		{
+			auto Bytes = FFileHelper::LoadFileToArray(Output / (Entry.VirtualPackagePath.substr(1) + ".dbulk"));
+			ASSERT_TRUE(Bytes);
+			Bulk = std::move(*Bytes);
+		}
+		for (auto Hash : Hashes)
+		{
+			const auto Code = Library.FindMaterialCode(Hash);
+			ASSERT_FALSE(Code.IsEmpty());
+			EXPECT_EQ(FXxHash128::HashBuffer(Code), Hash);
+			EXPECT_TRUE(std::ranges::search(*Header, Code.GetBytes()).empty());
+			EXPECT_TRUE(std::ranges::search(Bulk, Code.GetBytes()).empty());
+		}
+	}
+	ASSERT_EQ(PackageHashes.size(), 3u);
+	EXPECT_EQ(PackageHashes.at(BasePath.ToString()), PackageHashes.at(TextureInstancePath.ToString()));
+	EXPECT_NE(PackageHashes.at(BasePath.ToString()), PackageHashes.at(InstancePath.ToString()));
+	EXPECT_EQ(Library.GetMaterialCodeCount(), ReferencedCode.size());
+	std::set<FXxHash128> HighStages;
+	ASSERT_NO_FATAL_FAILURE(ExportReplay("SingleSided", &HighStages));
+	if (Export)
+	{
+		// The replay only requests High. Protect every distinct, unused quality stage on disk.
+		std::string Ranges;
+		for (auto Hash : ReferencedCode)
+		{
+			if (HighStages.contains(Hash)) continue;
+			const auto Code = Library.FindMaterialCode(Hash);
+			ASSERT_FALSE(Code.IsEmpty());
+			const auto Range = std::ranges::search(*AfterHits, Code.GetBytes());
+			ASSERT_FALSE(Range.empty());
+			ASSERT_TRUE(std::ranges::search(Range.end(), AfterHits->end(), Code.begin(), Code.end()).empty());
+			Ranges += std::format("{} {}\n", Range.begin() - AfterHits->begin(), Code.size());
+		}
+		ASSERT_FALSE(Ranges.empty());
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Ranges)),
+			Output.parent_path() / "SingleSided/unused-stage-ranges.txt"));
+
+		// Keep the same packages and native requests for both failure replays.
+		const auto Expected = FFileHelper::LoadFileToString(Output / "expected-maps.txt");
+		ASSERT_TRUE(Expected);
+		std::istringstream Maps(*Expected);
+		std::string MapId, StageHash;
+		ASSERT_TRUE(bool(Maps >> MapId >> StageHash));
+		const auto Required = FXxHash128::FromString(StageHash);
+		ASSERT_TRUE(ReferencedCode.contains(Required));
+		FMaterialShaderCodeTable Remaining;
+		for (auto Hash : ReferencedCode)
+			if (Hash != Required) Remaining.emplace(Hash, Library.FindMaterialCode(Hash));
+		FByteBuffer MissingStage;
+		const auto Built = BuildCookedShaderLibrary(ToShaderTargetPlatform(Platform).value(),
+			EShaderTargetProfile::Game, MissingStage, {}, Remaining);
+		ASSERT_TRUE(Built) << Built.Error;
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(MissingStage, Output.parent_path() / "MissingStage" / ShaderCookedLibraryRelativePath));
+
+		auto CorruptStage = *AfterHits;
+		const auto Stage = Library.FindMaterialCode(Required);
+		ASSERT_FALSE(Stage.IsEmpty());
+		auto Range = std::ranges::search(CorruptStage, Stage.GetBytes());
+		ASSERT_FALSE(Range.empty());
+		ASSERT_TRUE(std::ranges::search(Range.end(), CorruptStage.end(), Stage.begin(), Stage.end()).empty());
+		*Range.begin() ^= std::byte{1};
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(CorruptStage, Output.parent_path() / "CorruptStage" / ShaderCookedLibraryRelativePath));
+	}
+
+	// Losing the auxiliary output must invalidate hits that depend on it.
+	Library = {};
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile({}, LibraryPath));
+	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
+	for (const auto& Package : Result.Packages)
+		EXPECT_EQ(Package.Status, PackageHashes.contains(Package.PackagePath.ToString())
+			? ECookPackageStatus::Captured : ECookPackageStatus::CookHit);
+	const auto Repaired = FFileHelper::LoadFileToArray(LibraryPath);
+	ASSERT_TRUE(Repaired);
+	EXPECT_EQ(*Repaired, *AfterHits);
 
 	// An explicit equal blend mode and an inactive mask threshold keep the opaque permutation.
 	Overrides.bOverrideBlendMode = true;
@@ -247,5 +353,5 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	ASSERT_EQ(Result.Packages.size(), 5u);
 	for (const auto& Package : Result.Packages) EXPECT_EQ(Package.Status, ECookPackageStatus::CookHit);
-	ASSERT_NO_FATAL_FAILURE(WriteExpectedMaps());
+	ASSERT_NO_FATAL_FAILURE(WriteExpectedMaps(nullptr));
 }

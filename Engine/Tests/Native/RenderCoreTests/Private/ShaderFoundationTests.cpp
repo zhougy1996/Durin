@@ -1619,7 +1619,7 @@ namespace Durin
 		{ return std::unexpected(std::string("ShaderBuild module is unavailable.")); }
 		auto GetStats() const -> FShaderBuildStats override { return {}; }
 		auto BuildCookedLibrary(EShaderTargetPlatform, EShaderTargetProfile, FByteBuffer&,
-			std::shared_ptr<const FShaderSourceArtifacts>, const std::function<bool()>&) -> FShaderCompletion override
+			std::shared_ptr<const FShaderSourceArtifacts>, const std::function<bool()>&, const Durin::FMaterialShaderCodeTable&) -> FShaderCompletion override
 		{ return FShaderCompletion::Failure("Unsupported fixture operation."); }
 	};
 

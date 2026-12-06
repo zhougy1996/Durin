@@ -223,8 +223,7 @@ namespace Durin
 			checkf(GDynamicRHI, "Cannot create RHI shader without an active DynamicRHI");
 
 			const FShaderCode& CompiledShader = Code->GetCompiledShader(ShaderIndex);
-			const FRHIShaderCreateDesc ShaderCreateDesc = MakeShaderCreateDesc(Code->GetSharedShaderCode(ShaderIndex));
-			Shaders[ShaderIndex] = GDynamicRHI->RHICreateShader(ShaderCreateDesc);
+			Shaders[ShaderIndex] = GetOrCreateStageRHIShader(Code->GetSharedShaderCode(ShaderIndex));
 
 			if (bRequired)
 			{

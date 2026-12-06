@@ -378,11 +378,11 @@ Source-only requests and forced cache-only requests reject those options.
 Cook freezes the target-eligible non-Material request inventory and asks
 ShaderBuild to resolve each exact request through the ordinary memory/DDC/
 compiler path. It publishes `Shaders/ShaderLibrary.dslb` in the same Cook
-transaction as packages and records it in `CookManifest.bin`.
+transaction as packages, with one bytecode record per distinct material stage code hash, and records it in `CookManifest.bin`.
 
-`DSLB` schema 7 is exact for one target/profile. Its sorted directory maps a
+`DSLB` schema 8 is exact for one target/profile. Its sorted directory maps a
 source-independent runtime request identity to one complete embedded `DSHD`
-value and records production identity and payload digests. RenderCore preflights
+value or a material stage code hash to its bytecode. Request records retain production identity and payload digests. RenderCore preflights
 the full header, directory, bounds, alignment, target/profile, inventory closure
 and whole-file digest before serving a record. A lazy record load revalidates
 its digest and exact request membership.
@@ -410,7 +410,7 @@ Runtime request identity has its own hash version, independent of the DSLB file
 schema. Changing the container layout does not change request membership keys.
 Request identity version 6 includes each registered member's semantic parameter
 schema identity. Registered compile requests also include the schema identity in
-their macro keys. DSLB v7 rejects libraries predating the common graphics
+their macro keys. DSLB v8 rejects libraries predating the common graphics
 stage-space policy; those libraries require recooking even when shader type and
 entry names are unchanged. The compile algorithm revision is 8.
 

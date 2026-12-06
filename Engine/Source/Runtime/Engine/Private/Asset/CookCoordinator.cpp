@@ -493,6 +493,21 @@ namespace Durin
 			for (const FCookStateEntry& Entry : PreviousState.Entries)
 				PriorEntries.emplace(Entry.VirtualPackagePath, &Entry);
 
+		const auto ShaderPlatform = ToShaderTargetPlatform(Request.TargetPlatform).value();
+		FMaterialShaderCodeTable MaterialCode;
+		FShaderCookedLibrary PreviousLibrary;
+		bool TriedPreviousLibrary = false;
+		auto HasPriorCode = [&](const FCookStateEntry& Entry) {
+			if (Entry.MaterialShaderHashes.empty()) return true;
+			if (!TriedPreviousLibrary)
+			{
+				TriedPreviousLibrary = true;
+				if (!FShaderCookedLibrary::Open(Request.OutputRoot / ShaderCookedLibraryRelativePath, ShaderPlatform,
+					EShaderTargetProfile::Game, {}, PreviousLibrary)) return false;
+			}
+			return std::ranges::all_of(Entry.MaterialShaderHashes,
+				[&](auto Hash) { return !PreviousLibrary.FindMaterialCode(Hash).IsEmpty(); });
+		};
 		std::vector<FCookSavePlan> Plans;
 		FCookState NewState{Request.TargetPlatform, Request.TargetProfile};
 		std::map<std::string, FByteBuffer> ReusedHeaders;
@@ -540,6 +555,14 @@ namespace Durin
 				}
 				RetainedOutputBytes += PackageBytes + BulkBytes;
 				OutResult.PeakRetainedBytes = std::max(OutResult.PeakRetainedBytes, RetainedOutputBytes + Inputs.GetRetainedBytes());
+				return true;
+			};
+			uint64 MaterialCodeBytes = 0;
+			auto RetainMaterialCode = [&](FXxHash128 Hash, FSharedByteBuffer Code) -> bool {
+				if (MaterialCode.contains(Hash)) return true;
+				if (!RetainOutput(Code.size(), 0)) return false;
+				MaterialCodeBytes += Code.size();
+				MaterialCode.emplace(Hash, std::move(Code));
 				return true;
 			};
 			auto InputFailure = [&](const FCookInputResult& Result) -> bool {
@@ -611,6 +634,7 @@ namespace Durin
 							else if (Prior->Serializer != Serializer || Prior->SerializerVersion != CookPackageSerializerVersion) Reason = "serializer changed or requires capture";
 							else if (Prior->BuildDependencies != Current) Reason = "build inputs changed";
 							else if (ExpectedFingerprint && Prior->InputFingerprint != *ExpectedFingerprint) Reason = "input fingerprint mismatch";
+							else if (!HasPriorCode(*Prior)) Reason = "prior shader library is missing required material code";
 							else if (!ReadCachedCookPlan(Request, *Prior, PreviousManifest, [&] { return CheckInputs().Succeeded(); }, Cached, Header))
 								Reason = "prior output failed manifest or file validation";
 							else
@@ -733,6 +757,12 @@ namespace Durin
 							if (!RetainOutput(Plan.PackageFileSize, Plan.SegmentFileSize)) return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
 							OutResult.ChangedBytes += Plan.PackageFileSize + Plan.SegmentFileSize;
 							NewState.Entries.push_back(MakeCookStateEntry(Plan));
+							for (auto& [Hash, Code] : Plan.MaterialShaderCode)
+							{
+								if (!RetainMaterialCode(Hash, FSharedByteBuffer::Take(std::move(Code))))
+									return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
+							}
+							Plan.MaterialShaderCode.clear();
 							OutResult.Packages.push_back({{}, OutputPath, Plan.Serializer, ECookPackageStatus::Captured, ECookOperationStage::Capture, Plan.PackageFileSize, Plan.SegmentFileSize});
 							NewState.Entries.back().BuildDependencies = OutputInputs;
 							if (auto Result = CheckInputs(); !Result) return InputFailure(Result);
@@ -745,15 +775,22 @@ namespace Durin
 					if (Request.ReportProgress) Request.ReportProgress({ECookOperationStage::StageAuxiliary, {}, Packages.size(), Packages.size()});
 					if (Injected(ECookOperationStage::StageAuxiliary, 0))
 						return Finish(ECookRunStatus::Failed, ECookRunError::AuxiliaryInjectedFailure);
+					// Hits carry references in CookState. Copy only code still reachable in this generation.
+					for (const auto& Entry : NewState.Entries)
+						for (const auto& Hash : Entry.MaterialShaderHashes)
+							if (!MaterialCode.contains(Hash) && !RetainMaterialCode(Hash, PreviousLibrary.FindMaterialCode(Hash)))
+								return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
 					FByteBuffer ShaderBytes;
-					const auto ShaderPlatform = ToShaderTargetPlatform(Request.TargetPlatform).value();
-					if (const auto ShaderResult = BuildCookedShaderLibrary(ShaderPlatform, EShaderTargetProfile::Game, ShaderBytes, Request.IsCancelled); !ShaderResult)
+					if (const auto ShaderResult = BuildCookedShaderLibrary(ShaderPlatform, EShaderTargetProfile::Game, ShaderBytes, Request.IsCancelled, MaterialCode); !ShaderResult)
 					{
 						OutResult.ShaderDiagnostic = ShaderResult.Error;
 						return ShaderResult.Status == EShaderBuildStatus::Canceled
 							? Finish(ECookRunStatus::Cancelled, ECookRunError::Cancelled)
 							: Finish(ECookRunStatus::Failed, ECookRunError::ShaderLibraryFailed);
 					}
+					MaterialCode.clear();
+					PreviousLibrary = {};
+					RetainedOutputBytes -= MaterialCodeBytes;
 					if (!RetainOutput(ShaderBytes.size(), 0)) return Finish(ECookRunStatus::Failed, ECookRunError::OutputLimit);
 					AuxiliaryOutputs.push_back({ECookManifestEntryKind::ShaderLibrary,
 						std::string(ShaderCookedLibraryRelativePath), std::move(ShaderBytes)});

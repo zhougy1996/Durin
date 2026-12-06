@@ -181,7 +181,7 @@ namespace Durin
 		FShaderOperationResult Error;
 		ASSERT_TRUE((Error = EncodeShaderCookedLibrary(EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Record, 1), Bytes))) << std::string(Error.error());
 
-		for (const size_t Offset : {size_t{4}, size_t{8}})
+		for (const size_t Offset : {size_t{4}, size_t{8}, size_t{140}})
 		{
 			auto Invalid = Bytes;
 			Invalid[Offset] ^= std::byte{0x40};
@@ -197,7 +197,9 @@ namespace Durin
 		const FShaderRuntimeRequest Missing = MakeRequest("Tests.Missing");
 		EXPECT_FALSE((Error = FShaderCookedLibrary::OpenBytes(std::make_shared<const Durin::FByteBuffer>(Bytes), EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Missing, 1), Library)));
 		Bytes.back() ^= std::byte{1};
-		EXPECT_FALSE((Error = FShaderCookedLibrary::OpenBytes(std::make_shared<const Durin::FByteBuffer>(Bytes), EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, {}, Library)));
+		ASSERT_TRUE((Error = FShaderCookedLibrary::OpenBytes(std::make_shared<const Durin::FByteBuffer>(Bytes), EShaderTargetPlatform::Win64, EShaderTargetProfile::Game, std::span(&Request, 1), Library)));
+		FShaderCompilerOutput Output;
+		EXPECT_FALSE(Library.Load(Request, Output));
 	}
 
 	TEST(FShaderCookedLibraryTests, CanceledCompilationCannotBePublishedAsCookedCompilerOutput)
@@ -255,13 +257,14 @@ namespace Durin
 		FXxHash128Builder FileDigest;
 		FileDigest.Update(std::span(Corrupt).first(92));
 		FileDigest.Update(Zeros);
-		FileDigest.Update(std::span(Corrupt).subspan(108));
+		FileDigest.Update(std::span(Corrupt).subspan(108, 80));
 		const FXxHash128 NewFileDigest = FileDigest.Finalize();
 		WriteU64At(Corrupt, 92, NewFileDigest.HashLow);
 		WriteU64At(Corrupt, 100, NewFileDigest.HashHigh);
-		EXPECT_FALSE((Error = FShaderCookedLibrary::OpenBytes(
+		ASSERT_TRUE((Error = FShaderCookedLibrary::OpenBytes(
 			std::make_shared<const FByteBuffer>(Corrupt), EShaderTargetPlatform::MacOS,
 			EShaderTargetProfile::Game, std::span(&Request, 1), Library)));
+		EXPECT_FALSE(Library.Load(Request, Loaded));
 		EXPECT_FALSE((Error = FShaderCookedLibrary::OpenBytes(
 			std::make_shared<const FByteBuffer>(Bytes), EShaderTargetPlatform::Win64,
 			EShaderTargetProfile::Game, {}, Library)));
