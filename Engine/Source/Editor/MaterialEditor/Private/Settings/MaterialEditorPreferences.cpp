@@ -39,7 +39,12 @@ namespace Durin::MaterialEditor
 		ProfileSettings->bAutoCompile = bEnabled;
 		if (const auto Session = GetMaterialSession())
 			if (auto* Material = Session->GetWorkingMaterial())
-				Material->SetEditCompileMode(bEnabled ? EMaterialEditCompileMode::Automatic : EMaterialEditCompileMode::Manual);
+			{
+				const auto Mode = bEnabled ? EMaterialEditCompileMode::Automatic : EMaterialEditCompileMode::Manual;
+				if (Material->GetEditCompileMode() == Mode) return;
+				Material->SetEditCompileMode(Mode);
+				if (bEnabled) Material->UpdatePreviewMaterial();
+			}
 	}
 
 	auto DrawMaterialEditorPreferences(FMaterialEditorProfileSettings& Settings, std::string& OutError) -> bool
@@ -47,7 +52,7 @@ namespace Durin::MaterialEditor
 		const auto Previous = Capture(Settings);
 		auto Next = Previous;
 		ImGui::SeparatorText("Compilation");
-		bool bChanged = ImGui::Checkbox("Auto compile after editing pauses", &Next.bAutoCompile);
+		bool bChanged = ImGui::Checkbox("Automatically compile preview", &Next.bAutoCompile);
 		ImGui::SeparatorText("Panels");
 		bChanged |= ImGui::Checkbox("Show preview", &Next.bPreview);
 		bChanged |= ImGui::Checkbox("Show details", &Next.bDetails);

@@ -978,6 +978,39 @@ TEST_F(FMaterialEditingSessionTests, ApplyPreservesDraftEditsMadeDuringSourcePub
 	EXPECT_FLOAT_EQ(Source->GetNumericInputForProperty(EMaterialProperty::MP_Roughness)->Constant[0], 0.72f);
 }
 
+TEST_F(FMaterialEditingSessionTests, ConnectingDraftPinsSubmitsOnlyTheAutomaticPreview)
+{
+	for (const auto Mode : {EMaterialEditCompileMode::Automatic, EMaterialEditCompileMode::Manual})
+	{
+		SCOPED_TRACE(static_cast<int>(Mode));
+		FMaterialEditingSession Session;
+		std::string Error;
+		ASSERT_TRUE(Session.Initialize(*Source, Mode, Error)) << Error;
+		auto& Draft = *Session.GetWorkingMaterial();
+		const auto Constant = Testing::CreateGraphConstant(*Session.Graph, .37f);
+		ASSERT_TRUE(Constant);
+		const auto Before = Draft.GetMaterialCompileDebugInfo().RequestId;
+		const auto SourceRequest = Source->GetMaterialCompileDebugInfo().RequestId;
+		const auto Connect = [&] {
+			return Testing::TryCreateConnection(*Session.Graph, EMaterialProperty::MP_Roughness,
+				FMaterialProgramLink{*Constant}, true, false);
+		};
+		ASSERT_TRUE(Connect());
+		const bool Automatic = Mode == EMaterialEditCompileMode::Automatic;
+		EXPECT_EQ(Draft.GetMaterialCompileDebugInfo().RequestId, Before + (Automatic ? 1u : 0u));
+		EXPECT_EQ(Draft.GetMaterialCompileStatus().HasUnsubmittedEdits(), !Automatic);
+		if (Automatic)
+		{
+			EXPECT_FALSE(Draft.GetMaterialCompileStatus().HasScheduledEdits());
+			FAssetCompilingManager::Get().FinishCompilationForObject(Draft);
+			EXPECT_TRUE(Draft.GetMaterialCompileStatus().IsCurrent());
+		}
+		EXPECT_FALSE(Connect());
+		EXPECT_EQ(Draft.GetMaterialCompileDebugInfo().RequestId, Before + (Automatic ? 1u : 0u));
+		EXPECT_EQ(Source->GetMaterialCompileDebugInfo().RequestId, SourceRequest);
+	}
+}
+
 TEST_F(FMaterialEditingSessionTests, ApplyNotifiesObserversAfterGraphConfigurationAndRootPositionAreWritten)
 {
 	FMaterialEditingSession Session;

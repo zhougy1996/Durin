@@ -84,7 +84,8 @@ namespace Durin
 		for (auto* Object : Objects)
 			if (auto* Material = Cast<DMaterialInterface>(Object); IsValid(Material))
 			{
-				while (Material->IsDynamicInstance() && IsValid(Material->GetParent())) Material = Material->GetParent();
+				Material = Material->ResolveShaderResourceOwner();
+				if (!Material) continue;
 				if (Material->GetMaterialCompileStatus().HasScheduledEdits())
 					Private::FMaterialCompilationLifecycle::RequestCurrent(*Material);
 				const auto Resources = Material->CompilationState.Resources;

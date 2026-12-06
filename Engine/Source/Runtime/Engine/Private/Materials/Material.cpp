@@ -95,12 +95,18 @@ namespace Durin
 			}
 	}
 
+	auto DMaterial::UpdatePreviewMaterial() -> void
+	{
+		if (EditCompileMode == EMaterialEditCompileMode::Automatic && GetMaterialCompileStatus().HasUnsubmittedEdits())
+			Private::FMaterialCompilationLifecycle::RequestCurrent(*this);
+	}
+
 	auto DMaterial::CompileEdits() -> bool
 	{
 		FObjectCacheContext Context;
 		bool bAccepted = Private::FMaterialCompilationLifecycle::RequestCurrent(*this, &Context);
 		for (auto* Owner : Context.GetMaterialsAffectedByMaterial(this))
-			if (IsValid(Owner) && Owner != this && !Owner->IsDynamicInstance())
+			if (IsValid(Owner) && Owner != this && Owner->ResolveShaderResourceOwner() == Owner)
 				bAccepted = Private::FMaterialCompilationLifecycle::RequestCurrent(*Owner, &Context) && bAccepted;
 		return bAccepted;
 	}
@@ -540,6 +546,9 @@ namespace Durin
 		// Object replay restores every participant before PostTransacted publishes the edit.
 		if (Event.Origin == EPropertyChangeOrigin::Undo || Event.Origin == EPropertyChangeOrigin::Redo) return;
 		DObject::PostEditChangeProperty(Event);
+		// Property handles send a final notification even when release does not change the value.
+		const bool bInteractive = (Event.ChangeType & EPropertyChangeType::Interactive) != 0;
+		if (bInteractive && bConfigurationChanged) return;
 		const auto Previous = PublishedConfiguration;
 		bool bGraphCodeChanged = false;
 		if (bGraphChanged)
@@ -548,17 +557,24 @@ namespace Durin
 			std::vector<FMaterialParameterDefinition> Schema;
 			if (DeriveExpressionParameterSchema(GetEditorOnlyData()->ExpressionCollection, Schema))
 			{
-				FXxHash128 Code;
-				// Invalidate failed drafts too, so a previous preview cannot hide the error.
-				const bool bCompilable = static_cast<bool>(ValidateExpressionGraph(&Code));
 				ParameterSchema = std::move(Schema);
-				bGraphCodeChanged = !bCompilable || Code != ObservedExpressionCode;
-				ObservedExpressionCode = Code;
-				if (bGraphCodeChanged) AdvanceRevision(MaterialProgramRevision);
+				if (!bInteractive)
+				{
+					FXxHash128 Code;
+					// Invalidate failed drafts too, so a previous preview cannot hide the error.
+					const bool bCompilable = static_cast<bool>(ValidateExpressionGraph(&Code));
+					bGraphCodeChanged = !bCompilable || Code != ObservedExpressionCode;
+					ObservedExpressionCode = Code;
+					if (bGraphCodeChanged) AdvanceRevision(MaterialProgramRevision);
+				}
 			}
 			else if (Previous.Domain == Domain && Previous.Properties == StaticProperties) return;
 		}
+		const auto Revision = GetMaterialContentRevision();
 		PublishMaterialEdit(Previous, bGraphChanged, bGraphCodeChanged);
+		// Graph commands publish their own preview after the surrounding transaction.
+		if (!Event.Path.empty() && GetMaterialContentRevision() != Revision)
+			UpdatePreviewMaterial();
 #else
 		Super::PostEditChangeProperty(Event);
 #endif

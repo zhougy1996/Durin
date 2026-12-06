@@ -134,6 +134,8 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto SetEditCompileMode(EMaterialEditCompileMode Mode) -> void;
 		auto GetEditCompileMode() const -> EMaterialEditCompileMode { return EditCompileMode; }
+		// Submit this material's pending revision when automatic preview is enabled.
+		ENGINE_API auto UpdatePreviewMaterial() -> void;
 		// Explicitly submits the current root and all loaded dependent variants, using caches.
 		ENGINE_API auto CompileEdits() -> bool;
 		ENGINE_API auto SetMaterialGraphPresentation(

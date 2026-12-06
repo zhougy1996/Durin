@@ -893,7 +893,7 @@ TEST(FMaterialGraphInteractionTests, RootInputDragPreviewsAndCommitsOneUndo)
 {
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
-	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Automatic);
 	const auto Property = EMaterialProperty::MP_Roughness;
 	const auto Address = Property;
 	auto* Graph = DMaterialGraph::Create(*Material);
@@ -933,13 +933,17 @@ TEST(FMaterialGraphInteractionTests, RootInputDragPreviewsAndCommitsOneUndo)
 		Frame({Start.x + 20.0f, Start.y}, true);
 		Frame({Start.x + 30.0f, Start.y}, true);
 	};
+	const auto InitialRequest = Material->GetMaterialCompileDebugInfo().RequestId;
 	Drag();
 	ASSERT_TRUE(Canvas.GetRootInputDraft());
+	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, InitialRequest);
 	const float Preview = Canvas.GetRootInputDraft()->second.Literal.X;
 	EXPECT_NE(Preview, 0.5f);
 	EXPECT_EQ(*Material->GetNumericInputForProperty(Property), Original);
 	EXPECT_EQ(Transactions->GetQueueLength(), 0u);
 	Frame({Start.x + 30.0f, Start.y}, false);
+	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, InitialRequest + 1);
+	EXPECT_FALSE(Material->GetMaterialCompileStatus().HasScheduledEdits());
 	EXPECT_FALSE(Canvas.GetRootInputDraft());
 	EXPECT_EQ(Transactions->GetQueueLength(), 1u);
 	EXPECT_FLOAT_EQ(Material->GetNumericInputForProperty(Property)->Constant[0], Preview);
@@ -949,9 +953,11 @@ TEST(FMaterialGraphInteractionTests, RootInputDragPreviewsAndCommitsOneUndo)
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_FLOAT_EQ(Material->GetNumericInputForProperty(Property)->Constant[0], Preview);
 
+	const auto BeforeCancel = Material->GetMaterialCompileDebugInfo().RequestId;
 	Drag();
 	ASSERT_TRUE(Canvas.GetRootInputDraft());
 	Frame(Start, false, false);
+	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, BeforeCancel);
 	EXPECT_FALSE(Canvas.GetRootInputDraft());
 	EXPECT_EQ(Transactions->GetQueueLength(), 1u);
 	EXPECT_FLOAT_EQ(Material->GetNumericInputForProperty(Property)->Constant[0], Preview);

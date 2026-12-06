@@ -4,7 +4,7 @@ Summary: Define material preview resources, compilation controls, Apply and Save
 
 Modules: MaterialEditor, Engine, DurinEd
 
-Last reviewed: 2026-11-23
+Last reviewed: 2026-12-06
 
 Expression ownership and command publication are defined in
 [Material Graph Operations](MaterialGraphOperations.md#ownership). Panels and
@@ -59,10 +59,12 @@ missing or pending allocations show a placeholder instead of source thumbnails.
 The toolbar exposes Compile and Apply. The user-scoped Auto Compile preference
 is edited in Settings > Editor > Material Editor, reached directly through the
 material Window menu, and is enabled by default. Opening a base material applies the preference to its working
-copy's Engine edit policy. Automatic edits wait for a
-400 ms quiet period before compiler-input construction. Each subsequent semantic
-edit restarts the deadline. Switching to manual removes scheduled submission;
-switching back schedules any unsubmitted edits. Withdrawing an edit deadline
+copy's Engine edit policy. With Auto Compile enabled, a committed graph command
+submits the preview when it changes the shader revision. Root-input drags commit
+on release and connections commit after validation. Reflected material properties
+and expression inputs publish their shader changes on the property's final
+notification. Automatic dependency updates retain the Engine's 400 ms quiet period. Switching to manual clears the deadline.
+Enabling Auto Compile submits pending edits. Withdrawing an edit deadline
 does not deregister a FeatureLevel preparation already in progress. Semantic edits immediately detach obsolete default and FeatureLevel compile
 associations while retaining installed previews. Compile submits the
 working material through ordinary cache reuse. Running indicators derive from
@@ -206,7 +208,12 @@ conflicts. Layout-only Apply updates presentation through the layout setter.
 Semantic Apply validates the prospective dependency closure, including recursion
 through the original source identity, then publishes expressions and their
 presentation through the expression setter. Semantic publication preserves
-source identity and notifies dependents. Both paths leave the source package
+source identity and notifies dependents. Reflected function-expression drags notify
+dependencies on release. A working function reaches source callers on Apply.
+Base materials and static permutations follow their compile policy, including
+the automatic 400 ms delay. Parameter-only instances retire obsolete local editor
+requests and refresh their proxies from the nearest parent resource.
+Both paths leave the source package
 dirty until Save. Apply clears
 the working package dirty bit only if notification callbacks did not edit the draft
 again. Save applies first and then persists the source. Function Apply is

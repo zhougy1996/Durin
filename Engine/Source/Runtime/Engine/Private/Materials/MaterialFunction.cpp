@@ -207,6 +207,7 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA
 		if (Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("ExpressionCollection"))
 		{
+			if (Event.ChangeType & EPropertyChangeType::Interactive) return;
 			const bool SignatureChanged = InvalidateSignature();
 			StateId = FGuid::NewGuid();
 			AdvanceFunctionRevision(Revision);

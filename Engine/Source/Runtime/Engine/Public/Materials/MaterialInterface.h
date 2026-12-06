@@ -193,6 +193,7 @@ namespace Durin
 	class DMaterialInterface : public DObject
 	{
 		GENERATED_BODY()
+		friend class DMaterial;
 		friend ENGINE_API auto NotifyMaterialFunctionChanged(const DMaterialFunctionInterface& Function, bool bRefreshCalls) -> void;
 		friend ENGINE_API auto NotifyMaterialParameterCollectionChanged(
 			DMaterialParameterCollection& Collection) -> void;

@@ -139,7 +139,7 @@ namespace Durin::MaterialEditor::GraphEditInternals
 		return ValidateProposedGraph(Owner, Collection, Links, nullptr, nullptr);
 	}
 
-	auto RecordGraphObjects(DObject& Owner, bool bShouldTransact, std::string_view Description,
+	static auto ApplyGraphTransaction(DObject& Owner, bool bShouldTransact, std::string_view Description,
 		std::span<DObject* const> Objects, bool bBatchGraphChanges,
 		const std::function<FMaterialGraphCommandResult()>& Apply) -> FMaterialGraphCommandResult
 	{
@@ -162,6 +162,18 @@ namespace Durin::MaterialEditor::GraphEditInternals
 			}
 		}
 		return Apply();
+	}
+
+	auto RecordGraphObjects(DObject& Owner, bool bShouldTransact, std::string_view Description,
+		std::span<DObject* const> Objects, bool bBatchGraphChanges,
+		const std::function<FMaterialGraphCommandResult()>& Apply) -> FMaterialGraphCommandResult
+	{
+		auto* Material = Cast<DMaterial>(&Owner);
+		const auto Revision = Material ? Material->GetMaterialContentRevision() : 0;
+		const auto Result = ApplyGraphTransaction(Owner, bShouldTransact, Description, Objects, bBatchGraphChanges, Apply);
+		if (Result.DidChange() && Material && Material->GetMaterialContentRevision() != Revision)
+			Material->UpdatePreviewMaterial();
+		return Result;
 	}
 
 	auto RecordGraphEdit(DObject& Owner, bool bShouldTransact, std::string Description,

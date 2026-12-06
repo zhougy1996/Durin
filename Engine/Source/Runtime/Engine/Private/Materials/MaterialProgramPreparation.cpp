@@ -389,7 +389,7 @@ namespace Durin
 
 	auto DMaterialInterface::ReloadResourceShaders(const std::shared_ptr<FMaterialResource>& Resource, EMaterialShaderReloadScope Scope) -> void
 	{
-		if (IsDynamicInstance() || IsTemplateObject() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
+		if (ResolveShaderResourceOwner() != this || IsTemplateObject() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
 		if (Scope == EMaterialShaderReloadScope::All)
 			Resource->ShaderDependencyGeneration = GetShaderReloadGeneration();
 		else

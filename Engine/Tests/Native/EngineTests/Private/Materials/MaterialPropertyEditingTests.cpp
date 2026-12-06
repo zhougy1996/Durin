@@ -1,4 +1,6 @@
 #include "NativePropertyControlTestSupport.h"
+#include "Asset/AssetCompilingManager.h"
+#include "Materials/MaterialShaderMap.h"
 #include "Engine/LevelStreaming.h"
 #include "DObject/Package.h"
 #include "MaterialResourceTestSupport.h"
@@ -487,6 +489,64 @@ TEST(FMaterialPropertyEditingTests, StaticMeshComponentValidatesPositionalOverri
 	Durin::MarkAsGarbage(Mesh);
 	Durin::MarkAsGarbage(Material);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FMaterialPropertyEditingTests, ReflectedConstantDragSubmitsFinalValueOnceOnRelease)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	TStrongObjectPtr<DMaterialExpressionScalarConstant> Prototype(NewObject<DMaterialExpressionScalarConstant>());
+	Prototype->Id = FGuid::NewGuid();
+	FMaterialRootInputs Outputs;
+	Outputs.Get(EMaterialProperty::MP_Roughness) = {Prototype.Get()};
+	const std::array<DMaterialExpression*, 1> Expressions{Prototype.Get()};
+	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
+	TStrongObjectPtr<DMaterialInstanceConstant> Dependent(NewObject<DMaterialInstanceConstant>());
+	ASSERT_TRUE(Dependent->SetParentEditorOnly(Material.Get()));
+	FMaterialPropertyOverrides Overrides;
+	Overrides.bOverrideBlendMode = true;
+	Overrides.Values.BlendMode = EMaterialBlendMode::Masked;
+	ASSERT_TRUE(Dependent->SetPropertyOverrides(Overrides));
+	ASSERT_TRUE(Material->CompileEdits());
+	auto& Manager = FAssetCompilingManager::Get();
+	Manager.FinishCompilationForObject(*Material);
+	Manager.FinishCompilationForObject(*Dependent);
+	const auto DependentRequest = Dependent->GetMaterialCompileDebugInfo().RequestId;
+	const auto InitialMap = Material->GetGameThreadShaderMap();
+	ASSERT_TRUE(InitialMap);
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Automatic);
+	const auto Before = Material->GetMaterialCompileDebugInfo();
+	auto* Constant = Cast<DMaterialExpressionScalarConstant>(Material->GetExpressionCollection().Expressions.front().Get());
+	ASSERT_TRUE(Constant);
+	const auto* Value = Constant->GetClass()->FindPropertyByName("Value");
+	ASSERT_TRUE(Value);
+	PropertyEditor::FPropertyControl Gesture;
+	const auto Handle = PropertyEditor::MakePropertyHandle(FPropertyEditTarget::ForMember(Constant, Value));
+	ASSERT_TRUE(Gesture.BeginGesture(Handle, false));
+	for (const float Sample : {.3125f, .8125f})
+	{
+		ASSERT_TRUE(Testing::ApplyControlInput(Gesture, Sample));
+		EXPECT_FLOAT_EQ(Constant->Value, Sample);
+		Manager.ProcessAsyncTasks();
+		EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, Before.RequestId);
+		EXPECT_FALSE(Material->GetMaterialCompileStatus().HasScheduledEdits());
+		EXPECT_EQ(Material->GetGameThreadShaderMap(), InitialMap);
+	}
+	ASSERT_TRUE(Gesture.Finish(false));
+	ASSERT_EQ(Handle->SetValue(.8125f), PropertyEditor::FPropertyAccess::Success);
+	EXPECT_EQ(Dependent->GetMaterialCompileDebugInfo().RequestId, DependentRequest);
+	EXPECT_TRUE(Dependent->GetMaterialCompileStatus().HasScheduledEdits());
+	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, Before.RequestId + 1);
+	EXPECT_FALSE(Material->GetMaterialCompileStatus().HasScheduledEdits());
+	Manager.FinishCompilationForObject(*Material);
+	const auto FinalMap = Material->GetGameThreadShaderMap();
+	ASSERT_TRUE(FinalMap);
+	EXPECT_NE(FinalMap->ShaderMapId, InitialMap->ShaderMapId);
+	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().CompiledRevision, Material->GetMaterialContentRevision());
+	EXPECT_FLOAT_EQ(Constant->Value, .8125f);
+	Manager.FinishCompilationForObject(*Dependent);
 }
 
 TEST(FMaterialPropertyEditingTests, ReflectedConstantValueEditPreservesExpressionIdentityAcrossUndoRedo)

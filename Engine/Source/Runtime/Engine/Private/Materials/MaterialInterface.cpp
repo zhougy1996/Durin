@@ -166,15 +166,24 @@ namespace Durin
 			{
 				auto& Revision = Material->CompilationState.AuthoredRevision;
 				Revision = Revision == std::numeric_limits<uint64>::max() ? 1 : Revision + 1;
-				Private::FMaterialCompilationLifecycle::ScheduleEdit(*Material, &Context);
+				if (Material->OwnsCookedShaderResource())
+					Private::FMaterialCompilationLifecycle::ScheduleEdit(*Material, &Context);
+				else
+				{
+					// A function change retires previous editor requests for parameter-only instances.
+					// Their proxies follow the parent's replacement in every rendering configuration.
+					Private::FMaterialCompilationLifecycle::MarkCanceled(*Material);
+					for (const auto& Resource : Material->CompilationState.Resources) MaterialReload::Forget(*Resource);
+					Material->CompilationState.Resources.clear();
+					Material->CompilationState.SubmittedRevision = Revision;
+				}
 			}
 		Context.EndDiscovery();
 		for (const auto Key : Owners)
 			if (auto* Material = Cast<DMaterialInterface>(Key.ResolveObjectPtr()))
 			{
-				// Dynamic instances have no compile request of their own. Publish only
-				// after every static parent has invalidated its obsolete programs.
-				if (Material->IsDynamicInstance())
+				// Refresh inheriting proxies after every owning parent has invalidated its program.
+				if (Material->ResolveShaderResourceOwner() != Material)
 					Material->PublishMaterialRenderProxyState(EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState);
 				Material->ParameterChanges.Broadcast();
 			}
@@ -484,6 +493,8 @@ namespace Durin
 
 	auto DMaterialInterface::GetAcceptedExpressionSources() const -> std::span<const MIR::FSource>
 	{
+		const auto* Owner = ResolveShaderResourceOwner();
+		if (Owner && Owner != this) return Owner->GetAcceptedExpressionSources();
 		const auto Resource = GetSelectedResource();
 		if (!Resource) return {};
 		if (Resource->AcceptedExpressionSources) return *Resource->AcceptedExpressionSources;
@@ -504,6 +515,8 @@ namespace Durin
 		if (!IsSupportedMaterialQualityLevel(Quality)
 			|| !IsSupportedMaterialFeatureLevel(FeatureLevel)
 			|| IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return false;
+		if (auto* Owner = ResolveShaderResourceOwner(); Owner && Owner != this)
+			return Owner->RequestPreviewProgramCompile(Quality, FeatureLevel);
 		FModuleManager::Get().LoadModule("RenderCore");
 		const auto* Capabilities = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
 		if (FeatureLevel > (Capabilities ? Capabilities->FeatureLevel : ERHIFeatureLevel::SM5)) return false;
@@ -613,7 +626,11 @@ namespace Durin
 		const DMaterialInterface* Owner = this;
 		for (uint32 Depth = 0; Depth < MaterialMaximumParentDepth; ++Depth)
 		{
-			if (!Owner->IsDynamicInstance() && (!bCooked || Owner->OwnsCookedShaderResource())) return Owner;
+			if (Owner->OwnsCookedShaderResource()) return Owner;
+			if (!bCooked && !Owner->IsDynamicInstance() && (!Owner->CompilationState.Resources.empty()
+				|| Owner->CompilationState.SubmittedRevision != Owner->CompilationState.AuthoredRevision)) return Owner;
+			// An authored instance without a parent must still report its own compile diagnostics.
+			if (!bCooked && !Owner->IsDynamicInstance() && !IsValid(Owner->GetParent())) return Owner;
 			Owner = Owner->GetParent();
 			if (!IsValid(Owner)) break;
 		}
