@@ -281,11 +281,11 @@ TEST(FMetalMaterialQualificationTests, ProductionMaterialVariantsCompileAsMetalL
 			const auto Compiled = Durin::MIR::Compile(Input);
 			ASSERT_TRUE(Compiled) << (Compiled.Diagnostics.empty() ? "missing diagnostic"
 				: Compiled.Diagnostics.front().Message);
-			ASSERT_EQ(Compiled.GetShaderMap().CompiledShaders.size(), Durin::GetMaterialCompiledEntryPoints().size());
+			ASSERT_EQ(Compiled.GetShaderMap().CompiledShaders.size(), Compiled.GetShaderMap().RequiredEntries.size());
 			EXPECT_EQ(Compiled.GetShaderMap().GetUniformExpressionSet().Layout.ResourceFieldCount, bTextured ? 1u : 0u);
 			EXPECT_EQ(Compiled.GetShaderMap().GetUniformExpressionSet().Layout.Fields.size(), bTextured ? 4u : 0u);
 			ASSERT_TRUE(Durin::ValidateMaterialCompiledStages(
-				Compiled.GetShaderMap().CompiledShaders, Compiled.GetShaderMap().GetUniformExpressionSet().Layout));
+				Compiled.GetShaderMap().CompiledShaders, Compiled.GetShaderMap().GetUniformExpressionSet().Layout, {}, {}, Compiled.GetShaderMap().RequiredEntries));
 			for (const auto& Shader : Compiled.GetShaderMap().CompiledShaders)
 			{
 				SCOPED_TRACE(Shader.SourceEntryPoint);

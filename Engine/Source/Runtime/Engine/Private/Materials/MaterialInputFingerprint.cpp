@@ -121,7 +121,7 @@ namespace Durin::MaterialBuildPrivate
 			Fingerprint.Optional(Source.InputIndex);
 			Fingerprint.Optional(Source.UVFieldIndex);
 		});
-		Fingerprint.Sequence(Selected, MaterialProgramMaxShaderEntries, [&](const auto& Name) { Fingerprint.String(Name, 128); });
+		Fingerprint.Sequence(Selected, MaterialProgramMaxShaderEntries, [&](const auto& Name) { Fingerprint.String(Name.ShaderType, 128); Fingerprint.Value(Name.PermutationId); Fingerprint.String(Name.VertexFactoryType, 128); });
 		return Fingerprint.Good ? Fingerprint.Hash.Finalize() : FXxHash128{};
 	}
 }

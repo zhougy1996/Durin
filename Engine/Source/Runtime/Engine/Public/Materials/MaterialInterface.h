@@ -251,7 +251,8 @@ namespace Durin
 		auto GetMaterialCompileDiagnostics() const
 			-> std::span<const FMaterialProgramDiagnostic>
 		{
-			return CompilationState.SelectedResource->Diagnostics;
+			const auto& Config = CompilationState.SelectedResource->Configuration;
+			return GetMaterialCompileDiagnostics(Config.FeatureLevel, Config.Quality);
 		}
 		ENGINE_API auto GetMaterialCompileStatus() const -> FMaterialCompileStatus;
 		ENGINE_API auto GetMaterialCompileDebugInfo() const -> FMaterialCompileDebugInfo;
@@ -260,6 +261,7 @@ namespace Durin
 		ENGINE_API auto GetMaterialContentRevision() const -> uint64;
 
 		ENGINE_API auto SerializeCooked(FArchive& Ar) -> void override;
+		ENGINE_API auto OnCookEvent(ECookEvent Event, FObjectCookContext& Context) const -> void override;
 		ENGINE_API auto BeginCacheForCookedPlatformData(const ITargetPlatform* TargetPlatform) -> void override;
 
 		// Tests the canonical Parent chain without relying on reverse registration state.
@@ -310,6 +312,11 @@ namespace Durin
 		virtual auto GetEditorOnlyDataClass() const -> DClass* = 0;
 #endif
 		ENGINE_API auto PostEditChangePropertyWithContext(const FPropertyChangedEvent& Event, FObjectCacheContext& Context) -> void;
+		// The local static overrides survive Cook and determine who supplies the program.
+		auto OwnsCookedShaderResource() const -> bool;
+		auto ResolveShaderResourceOwner() const -> const DMaterialInterface*;
+		auto ResolveShaderResourceOwner() -> DMaterialInterface*;
+		FBulkData CookedProgramData;
 		ENGINE_API auto RequestProgramCompile(
 			FObjectCacheContext* Context = nullptr,
 			std::optional<FMaterialCompilerEnvironment> RequestedEnvironment = std::nullopt,

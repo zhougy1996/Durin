@@ -303,8 +303,8 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsDefaultWater)
 	std::vector<std::string> ExpectedGenerated;
 	for (const auto& Stage : AfterLimits.CompiledShaders)
 	{
-		SCOPED_TRACE(Stage.ShaderType);
-		const auto* Prior = PriorMap.FindCompiledShader(Stage.ShaderType);
+		SCOPED_TRACE(Stage.Variant.ShaderType);
+		const auto* Prior = PriorMap.FindCompiledShader(Stage.Variant);
 		ASSERT_TRUE(Prior);
 		EXPECT_FALSE(Stage.InputHash.IsZero());
 		EXPECT_EQ(Stage.InputHash, Prior->InputHash);
@@ -456,8 +456,8 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsDefaultWater)
 		ASSERT_EQ(Restored->CompiledShaders.size(), BeforeShadow->CompiledShaders.size());
 		for (const auto& OriginalStage : BeforeShadow->CompiledShaders)
 		{
-			SCOPED_TRACE(OriginalStage.ShaderType);
-			const auto* RestoredStage = Restored->FindCompiledShader(OriginalStage.ShaderType);
+			SCOPED_TRACE(OriginalStage.Variant.ShaderType);
+			const auto* RestoredStage = Restored->FindCompiledShader(OriginalStage.Variant);
 			ASSERT_TRUE(RestoredStage);
 			EXPECT_EQ(RestoredStage->InputHash, OriginalStage.InputHash);
 			EXPECT_EQ(RestoredStage->CodeHash, OriginalStage.CodeHash);

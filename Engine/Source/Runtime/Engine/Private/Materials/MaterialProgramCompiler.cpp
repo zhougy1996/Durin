@@ -259,7 +259,7 @@ namespace Durin
 		std::ranges::sort(OrderedEntries);
 		for (const auto& Name : OrderedEntries)
 		{
-			const auto& Entry = *FindMaterialShaderEntry(Name);
+			const auto& Entry = *FindMaterialShaderEntry(Name.ShaderType);
 			if (!std::ranges::contains(Options.EntryPoints, std::string(Entry.Name))) {
 				Options.EntryPoints.emplace_back(Entry.Name.data()); Options.Frequencies.push_back(Entry.Frequency);
 			}
@@ -318,7 +318,7 @@ namespace Durin
 				{
 					UnselectedRoots.emplace();
 					for (const auto& Descriptor : GetMaterialShaderEntries())
-						if (!Selection.Entries.contains(Descriptor.ShaderType))
+						if (!std::ranges::contains(Selection.Names, Descriptor.ShaderType, &FMaterialShaderVariant::ShaderType))
 							for (auto& Path : GetMaterialShaderSourceRoots(&Descriptor)) UnselectedRoots->insert(std::move(Path));
 				}
 				if (UnselectedRoots->contains(Root.VirtualPath)) continue;
@@ -436,13 +436,13 @@ namespace Durin
 	}
 
 	auto BuildMaterialCompilerEnvironment(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
-		const FMaterialCompilationConfiguration& Configuration, FMaterialShaderSelection& Selection) -> std::expected<void, std::string>
+		const FMaterialCompilationConfiguration& Configuration, FMaterialShaderSelection& Selection, std::optional<FShaderTargetIdentity> CookTarget) -> std::expected<void, std::string>
 	{
 		FResolvedMaterialProperties Resolved;
 		if (auto Result = ResolveMaterialProperties(Material, Resolved); !Result) return Result;
 		const auto* Root = Cast<DMaterial>(ResolveObjectKey(Resolved.Root));
 		if (!Root) return std::unexpected("Material compiler root is unavailable.");
-		auto Result = BuildCompilerEnvironment(OutEnvironment, {}, &Resolved.Properties, Root->GetDomain(), &Configuration, true, &Selection);
+		auto Result = BuildCompilerEnvironment(OutEnvironment, CookTarget, &Resolved.Properties, Root->GetDomain(), &Configuration, !CookTarget, &Selection);
 		if (Result) OutEnvironment.BaseMaterialId = Root->GetStateId();
 		return Result;
 	}
@@ -915,7 +915,7 @@ namespace Durin
 		for (const auto& Name : Selection.Names)
 		{
 			auto& Roots = Selection.Entries[Name].Roots;
-			Roots = ResolveMaterialEntryRoots(*FindMaterialShaderEntry(Name), Properties);
+			Roots = ResolveMaterialEntryRoots(*FindMaterialShaderEntry(Name.ShaderType), Properties);
 			Selection.GraphRoots.Attributes.insert(Roots.Attributes.begin(), Roots.Attributes.end());
 		}
 	}
@@ -931,14 +931,14 @@ namespace Durin
 		AppendLittleEndian(Bytes, static_cast<uint32>(Selection.Names.size()));
 		for (const auto& Name : Selection.Names)
 		{
-			const auto& D = *FindMaterialShaderEntry(Name);
+			const auto& D = *FindMaterialShaderEntry(Name.ShaderType);
 			AppendString(Bytes, D.ShaderType); AppendString(Bytes, D.Name); AppendString(Bytes, D.PassSource);
 			auto& Entry = Selection.Entries.at(Name);
 			Entry.SourceRoots = GetMaterialShaderSourceRoots(&D);
-			const auto Parameters = BuildMaterialParameterSchema(Name, {}, {});
+			const auto Parameters = BuildMaterialParameterSchema(Name.ShaderType, {}, {});
 			const auto Schema = Parameters ? Parameters->Identity : FXxHash128{};
 			AppendLittleEndian(Bytes, Schema.HashLow); AppendLittleEndian(Bytes, Schema.HashHigh);
-			AppendLittleEndian(Bytes, static_cast<uint8>(D.Frequency)); AppendLittleEndian(Bytes, D.PermutationId);
+			AppendLittleEndian(Bytes, static_cast<uint8>(D.Frequency)); AppendLittleEndian(Bytes, Name.PermutationId);
 			Entry.Macros = GetMaterialShaderCompilationOptions(Name, ShaderProperties, Domain, Environment).Macros;
 			AppendLittleEndian(Bytes, uint32(Entry.Macros.size()));
 			for (const auto& M : Entry.Macros) { AppendString(Bytes, M.Name); AppendLittleEndian(Bytes, uint8(M.Value.has_value())); if (M.Value) AppendString(Bytes, *M.Value); }
@@ -1055,7 +1055,7 @@ namespace Durin
 		}
 		for (const auto& Name : Entries)
 		{
-			const auto* Entry = FindMaterialShaderEntry(Name);
+			const auto* Entry = FindMaterialShaderEntry(Name.ShaderType);
 			const auto& Resolved = Selection.Entries.at(Name);
 			const auto* Prior = CanReuse ? Previous->FindCompiledShader(Name) : nullptr;
 			FXxHash128 Fingerprint;
@@ -1083,8 +1083,8 @@ namespace Durin
 		const FMaterialShaderMap* Previous) -> FMaterialShaderMapId
 	{
 		if (Stages) Stages->clear();
-		const auto CollectStage = [&](const std::string& Name, FXxHash128 Fingerprint) {
-			if (Stages) Stages->push_back({.ShaderType = Name, .DependencyHash = Fingerprint});
+		const auto CollectStage = [&](const FMaterialShaderVariant& Name, FXxHash128 Fingerprint) {
+			if (Stages) Stages->push_back({.Variant = Name, .DependencyHash = Fingerprint});
 		};
 		FMaterialShaderMapId Id;
 		if (Environment.BaseMaterialId.IsValid())
@@ -1111,7 +1111,7 @@ namespace Durin
 			}
 			Id.Digest = Map.Finalize();
 		}
-		if (Stages) std::ranges::sort(*Stages, {}, &FMaterialCompiledShader::ShaderType);
+		if (Stages) std::ranges::sort(*Stages, {}, &FMaterialCompiledShader::Variant);
 		return Id;
 	}
 }

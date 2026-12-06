@@ -2,7 +2,7 @@
 
 Summary: Define offline Cook inputs, dependency reuse, typed failures, and transactional output publication.
 
-Last reviewed: 2026-11-18
+Last reviewed: 2026-12-06
 
 ## Coordinator and input ownership
 
@@ -10,13 +10,13 @@ Target interpretation and immutable operation capabilities follow
 [target platform build policy](TargetPlatforms.md). Each run owns a copy of its
 request before callbacks. Each asset family declares its native recipe inputs.
 
-Engine package capture prepares texture and StaticMesh render/collision
+Engine package capture prepares material shader maps, texture and StaticMesh render/collision
 products before Archive discovery/emission. Each asset owns `FCookedPlatformData`
 keyed by target platform, including pending work, input stamps and detached bulk.
 Serializers borrow completed products directly from the asset; there is no TLS
 product table. Direct Engine package serialization uses the same preparation
 entrypoint. Cancellation/failure drains work and clears the acquired entries
-before returning without publication. Material packages fail preparation while the compiler refactor is underway.
+before returning without publication.
 
 `FCookContext::AddPackage` accepts canonical cooked package bytes; package
 serialization captures any `FBulkData` ranges and produces the optional raw

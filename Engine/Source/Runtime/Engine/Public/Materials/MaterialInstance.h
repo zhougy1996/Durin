@@ -118,6 +118,10 @@ namespace Durin
 		{
 			return StaticParametersRuntime.StaticSwitchParameters;
 		}
+		auto GetEnabledStaticBoolOverrides() const
+		{
+			return GetStaticBoolOverrides() | std::views::filter(&FMaterialStaticBoolOverride::bOverride);
+		}
 #if DURIN_WITH_EDITORONLY_DATA
 		ENGINE_API auto SetStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info, bool Value, bool bOverride = true) -> bool;
 		ENGINE_API auto ClearStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info) -> bool;
@@ -145,7 +149,12 @@ namespace Durin
 		friend class DMaterialInstanceConstant;
 		auto ApplyParentAndPropertyOverrides(DMaterialInterface* InParent, const FMaterialPropertyOverrides& Overrides) -> bool;
 #endif
-		auto RefreshParameterBindings(bool bParentChanged = false) -> void;
+		auto RefreshParameterBindings(bool bParentChanged = false) -> bool;
+#if DURIN_WITH_EDITORONLY_DATA
+		// Reflected edits and transaction replay notify us after the authored records change.
+		std::vector<FMaterialStaticBoolOverride> LastEnabledStaticOverrides;
+		auto RefreshStaticSwitchCompileInputs() -> bool;
+#endif
 
 		DPROPERTY(Edit)
 		TObjectPtr<DMaterialInterface> Parent;
@@ -220,7 +229,5 @@ namespace Durin
 		ENGINE_API auto ApplyDynamicParameterUpdates(
 			std::span<const FMaterialDynamicParameterUpdate> Updates)
 			-> std::expected<void, std::string>;
-		using DMaterialInstance::GetGameThreadShaderMap;
-		ENGINE_API auto GetGameThreadShaderMap() const -> std::shared_ptr<const FMaterialShaderMap> override;
 	};
 }

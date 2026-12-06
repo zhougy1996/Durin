@@ -442,7 +442,7 @@ namespace Durin
 		Result.Evaluation = LinkMaterialEvaluation(Result.TranslationData->IR, Result.UniformExpressionSet.Layout,
 			*Result.Selection);
 		for (auto& Entry : Result.Entries)
-			Entry.Requirements = Result.Evaluation.Entries.at(Entry.Shader.ShaderType).Requirements;
+			Entry.Requirements = Result.Evaluation.Entries.at(Entry.GetVariant()).Requirements;
 		TraceTranslationStep(ETranslationStep::Reuse);
 		Result.Status = EMaterialProgramStatus::Ok;
 		return Result;
@@ -619,7 +619,7 @@ namespace Durin
 			}
 			if (Stages.empty())
 				for (const auto& Entry : Artifact->CompilationOutput.Entries)
-					Stages.push_back({.ShaderType = Entry.Shader.ShaderType});
+					Stages.push_back({.Variant = Entry.GetVariant()});
 			if (Stages.size() != Output.CompiledShaders.size())
 			{
 				Result.Diagnostics.push_back({.Message = "Material stage records do not match the compiled batch."});

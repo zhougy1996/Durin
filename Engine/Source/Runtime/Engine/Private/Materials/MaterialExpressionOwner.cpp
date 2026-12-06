@@ -165,6 +165,9 @@ namespace Durin
 	{
 		if (const auto Validation = ValidateMaterialStaticProperties(StaticProperties); !Validation)
 			return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = Validation.error()}});
+		if (GetMaterialDomainInputProperties(Domain).empty())
+			return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = "Unsupported material domain."}});
+		if (Context.bCooked && CookedProgramData.HasData()) return {};
 		if (Context.bCooked)
 			return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = "Material cooked program is unavailable."}});
 #if DURIN_WITH_EDITORONLY_DATA
@@ -173,8 +176,6 @@ namespace Durin
 		std::vector<FMaterialParameterDefinition> Schema;
 		if (const auto Validation = DeriveExpressionParameterSchema(GetEditorOnlyData()->ExpressionCollection, Schema); !Validation)
 			return RejectLoadedObjectGraph(GetObjectPath(), "Material graph has an invalid parameter schema.");
-		if (GetMaterialDomainInputProperties(Domain).empty())
-			return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = "Unsupported material domain."}});
 		const auto OwnershipError = Private::ValidateExpressionOwnership(*this, GetEditorOnlyData()->ExpressionCollection);
 		if (!OwnershipError) return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = OwnershipError.error()}});
 		auto Validation = ValidateExpressionGraph();

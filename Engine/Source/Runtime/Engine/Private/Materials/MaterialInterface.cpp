@@ -592,6 +592,39 @@ namespace Durin
 		return nullptr;
 	}
 
+	auto DMaterialInterface::OwnsCookedShaderResource() const -> bool
+	{
+		const auto* Instance = Cast<DMaterialInstance>(this);
+		if (!Instance) return true;
+		if (Instance->IsDynamicInstance()) return false;
+		if (!Instance->GetEnabledStaticBoolOverrides().empty()) return true;
+		const auto& Overrides = Instance->GetPropertyOverrides();
+		const auto* Parent = Instance->GetParent();
+		if (!Overrides.HasAnyOverride() || !IsValid(Parent)) return false;
+		const auto& ParentProperties = Parent->GetStaticProperties();
+		auto Effective = ParentProperties;
+		Overrides.ApplyTo(Effective);
+		return CanonicalizeMaterialShaderProperties(Effective) != CanonicalizeMaterialShaderProperties(ParentProperties);
+	}
+
+	auto DMaterialInterface::ResolveShaderResourceOwner() const -> const DMaterialInterface*
+	{
+		const bool bCooked = GetAssetRuntimeConfiguration().RequiresCookedPayload();
+		const DMaterialInterface* Owner = this;
+		for (uint32 Depth = 0; Depth < MaterialMaximumParentDepth; ++Depth)
+		{
+			if (!Owner->IsDynamicInstance() && (!bCooked || Owner->OwnsCookedShaderResource())) return Owner;
+			Owner = Owner->GetParent();
+			if (!IsValid(Owner)) break;
+		}
+		return nullptr;
+	}
+
+	auto DMaterialInterface::ResolveShaderResourceOwner() -> DMaterialInterface*
+	{
+		return const_cast<DMaterialInterface*>(std::as_const(*this).ResolveShaderResourceOwner());
+	}
+
 	auto DMaterialInterface::GetStaticProperties() const -> const FMaterialStaticProperties&
 	{
 		return GDefaultMaterialStaticProperties;
@@ -606,8 +639,7 @@ namespace Durin
 	auto DMaterialInterface::ResolveResourceProperties(const FMaterialResource& Resource) const
 		-> FMaterialStaticProperties
 	{
-		if (IsDynamicInstance()) return IsValid(GetParent())
-			? GetParent()->ResolveResourceProperties(Resource) : FMaterialStaticProperties{};
+		// The map may be inherited while the drawing instance supplies its own pipeline state.
 		const auto& Authored = GetStaticProperties();
 		FMaterialStaticProperties Result = Resource.ShaderMap
 			? Resource.AcceptedProperties.value_or(Authored) : Authored;
@@ -627,45 +659,43 @@ namespace Durin
 	auto DMaterialInterface::GetGameThreadShaderMap() const
 		-> std::shared_ptr<const FMaterialShaderMap>
 	{
-		return CompilationState.SelectedResource->ShaderMap;
+		const auto* Resource = GetMaterialResource();
+		return Resource ? Resource->ShaderMap : nullptr;
 	}
 
 	auto DMaterialInterface::GetMaterialCompileStatus() const -> FMaterialCompileStatus
 	{
-		if (IsDynamicInstance()) return IsValid(GetParent()) ? GetParent()->GetMaterialCompileStatus() : FMaterialCompileStatus{};
-		auto Status = GetResourceCompileStatus(CompilationState.SelectedResource);
-		Status.bHasScheduledEdits = CompilationState.EditCompileDeadline.has_value();
+		const auto* Owner = ResolveShaderResourceOwner();
+		if (!Owner) return {};
+		auto Status = Owner->GetResourceCompileStatus(Owner->CompilationState.SelectedResource);
+		Status.bHasScheduledEdits = Owner->CompilationState.EditCompileDeadline.has_value();
 		return Status;
 	}
 
 	auto DMaterialInterface::HasValidGameThreadShaderMap() const -> bool
 	{
-		if (IsDynamicInstance()) return IsValid(GetParent()) && GetParent()->HasValidGameThreadShaderMap();
-		return bool(CompilationState.SelectedResource->ShaderMap);
+		const auto* Resource = GetMaterialResource();
+		return Resource && Resource->ShaderMap;
 	}
 
 	auto DMaterialInterface::IsCompiling() const -> bool
 	{
 		CheckMaterialQueryThread();
-		if (IsDynamicInstance()) return IsValid(GetParent()) && GetParent()->IsCompiling();
-		return HasPendingMaterialCompilation(*this);
+		const auto* Owner = ResolveShaderResourceOwner();
+		return Owner && HasPendingMaterialCompilation(*Owner);
 	}
 
 	auto DMaterialInterface::IsComplete() const -> bool
 	{
 		CheckMaterialQueryThread();
-		if (IsDynamicInstance()) return IsValid(GetParent()) && GetParent()->IsComplete();
-		return CompilationState.SelectedResource->ShaderMap
-			&& GetMaterialCompileStatus().IsCurrent();
+		return GetMaterialCompileStatus().IsCurrent();
 	}
 
 	auto DMaterialInterface::GetUsedTextures(std::vector<DTexture*>& OutTextures) const -> void
 	{
 		CheckMaterialQueryThread();
 		OutTextures.clear();
-		const DMaterialInterface* Owner = this;
-		while (Owner->IsDynamicInstance() && IsValid(Owner->GetParent())) Owner = Owner->GetParent();
-		const auto& Program = Owner->CompilationState.SelectedResource->ShaderMap;
+		const auto Program = GetGameThreadShaderMap();
 		if (!Program) return;
 		for (uint32 Index = 0; Index < Program->GetUniformExpressionSet().ActiveParameters.size(); ++Index)
 		{
@@ -772,8 +802,8 @@ namespace Durin
 	auto DMaterialInterface::GetMaterialResource() const -> const FMaterialResource*
 	{
 		CheckMaterialQueryThread();
-		if (IsDynamicInstance()) return IsValid(GetParent()) ? GetParent()->GetMaterialResource() : nullptr;
-		return CompilationState.SelectedResource.get();
+		const auto* Owner = ResolveShaderResourceOwner();
+		return Owner ? Owner->CompilationState.SelectedResource.get() : nullptr;
 	}
 	auto DMaterialInterface::GetMaterialRenderParameters() const -> FMaterialInstanceParameterSet
 	{

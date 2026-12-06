@@ -37,7 +37,7 @@ namespace Durin
 			std::vector<FShaderMacroDefinition> Macros;
 		};
 		FMaterialShaderEntrySet Names;
-		std::map<std::string, FEntry, std::less<>> Entries;
+		std::map<FMaterialShaderVariant, FEntry> Entries;
 		FMaterialGraphRoots GraphRoots;
 		std::vector<FMaterialCompilerDependency> Dependencies;
 		// Indices into Dependencies, in canonical path order.
@@ -56,7 +56,8 @@ namespace Durin
 	auto FinalizeMaterialCompilationOutput(FMaterialCompilationOutput& Output, FMaterialShaderMapId Identity,
 		std::string_view Target, std::span<const FMaterialCompiledShader> Stages, std::vector<FMaterialProgramDiagnostic>& Diagnostics, const FMaterialShaderEntrySet* Selected) -> bool;
 	auto BuildMaterialCompilerEnvironment(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
-		const FMaterialCompilationConfiguration& Configuration, FMaterialShaderSelection& Selection) -> std::expected<void, std::string>;
+		const FMaterialCompilationConfiguration& Configuration, FMaterialShaderSelection& Selection,
+		std::optional<FShaderTargetIdentity> CookTarget = {}) -> std::expected<void, std::string>;
 	auto SnapshotMaterialCompilerInput(const DMaterialInterface& Material, FMaterialCompilerEnvironment Environment,
 		FMaterialShaderSelection& Selection) -> FMaterialCompilerSnapshotResult;
 	inline constexpr std::string_view MaterialEnvironmentPath = "/Engine/MaterialCompilerEnvironment";
@@ -104,7 +105,7 @@ namespace Durin
 		std::vector<uint32> VertexNodes;
 		FLinkedMaterialEntry WholePixel;
 		bool bVertexSuppliesSceneInstanceId = false;
-		std::map<std::string, FLinkedMaterialEntry, std::less<>> Entries;
+		std::map<FMaterialShaderVariant, FLinkedMaterialEntry> Entries;
 	};
 	auto LinkMaterialEvaluation(const MIR::FModule& IR, const FMaterialRenderLayout& Layout,
 		const FResolvedMaterialShaders& Selection, bool bLinkWholeMaterial = false) -> FLinkedMaterialEvaluation;
@@ -142,7 +143,7 @@ namespace Durin
 		// Owned by the in-flight translation until the job group has drained.
 		FMaterialCompiledShader* MaterialStage = nullptr;
 	};
-	auto PrepareMaterialShaderJobs(FMaterialTranslatedProgram& Translation,
+	ENGINE_API auto PrepareMaterialShaderJobs(FMaterialTranslatedProgram& Translation,
 		const FMaterialShaderMap* Previous) -> std::expected<std::vector<FShaderCompileJob>, std::string>;
 	auto BuildMaterialConfigurationIdentity(const FMaterialStaticProperties& StaticProperties,
 		const FMaterialCompilerEnvironment& Environment, std::span<const FMaterialParameterCollectionLayout> ActiveCollections,

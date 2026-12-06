@@ -334,14 +334,15 @@ namespace Durin
 			bOverridesChanged = PropertyOverrides != PreUndoConfiguration->second;
 			PreUndoConfiguration.reset();
 		}
-		RefreshParameterBindings(bParentChanged);
+		const bool bStaticSwitchesChanged = RefreshParameterBindings(bParentChanged);
 		Private::RefreshMaterialDependency(*this);
 		FObjectCacheContext Context;
 		Super::PostEditChangePropertyWithContext(Event, Context);
+		if (!bStaticSwitchesChanged && Event.MemberProperty && Event.MemberProperty->NamePrivate == FName("StaticParametersRuntime")) return;
 		auto DirtyFlags = EMaterialRenderDirtyFlags::DynamicParameters;
-		if (bParentChanged || bOverridesChanged)
+		if (bParentChanged || bOverridesChanged || bStaticSwitchesChanged)
 		{
-			InvalidateMaterialCompilation(true, !bParentChanged, &Context);
+			InvalidateMaterialCompilation(true, !bParentChanged && !bStaticSwitchesChanged, &Context);
 			DirtyFlags = DirtyFlags | EMaterialRenderDirtyFlags::AllRenderState;
 			if (bParentChanged) DirtyFlags = DirtyFlags | EMaterialRenderDirtyFlags::ParentChain;
 		}
@@ -372,13 +373,15 @@ namespace Durin
 		return Super::GetGameThreadShaderMap();
 	}
 
-	auto DMaterialInstanceDynamic::GetGameThreadShaderMap() const -> std::shared_ptr<const FMaterialShaderMap>
+#if DURIN_WITH_EDITORONLY_DATA
+	auto DMaterialInstance::RefreshStaticSwitchCompileInputs() -> bool
 	{
-		const auto* ParentMaterial = GetParent();
-		return IsValid(ParentMaterial) ? ParentMaterial->GetGameThreadShaderMap() : nullptr;
+		auto Enabled = GetEnabledStaticBoolOverrides();
+		if (std::ranges::is_permutation(LastEnabledStaticOverrides, Enabled)) return false;
+		LastEnabledStaticOverrides.assign(Enabled.begin(), Enabled.end());
+		return true;
 	}
 
-#if DURIN_WITH_EDITORONLY_DATA
 	auto DMaterialInstance::SetStaticBoolOverrideByInfo(const FMaterialParameterInfo& Info, bool Value, bool bOverride) -> bool
 	{
 		if (IsDynamicInstance() || !Info.IsGlobal()) return false;
@@ -397,7 +400,7 @@ namespace Durin
 			if (*Found == Record) return true;
 			*Found = Record;
 		}
-		InvalidateMaterialCompilation();
+		if (RefreshStaticSwitchCompileInputs()) InvalidateMaterialCompilation();
 		MarkPackageDirty();
 		return true;
 	}
@@ -409,7 +412,7 @@ namespace Durin
 		const auto It = std::ranges::find(StaticBoolOverrides, Info, &FMaterialStaticBoolOverride::ParameterInfo);
 		if (It == StaticBoolOverrides.end()) return false;
 		StaticBoolOverrides.erase(It);
-		InvalidateMaterialCompilation();
+		if (RefreshStaticSwitchCompileInputs()) InvalidateMaterialCompilation();
 		MarkPackageDirty();
 		return true;
 	}
@@ -418,12 +421,11 @@ namespace Durin
 	{
 		if (IsDynamicInstance() || !DeclarationId.IsValid()) return false;
 		auto& StaticBoolOverrides = StaticParametersRuntime.StaticSwitchParameters;
-		const auto Before = StaticBoolOverrides.size();
-		std::erase_if(StaticBoolOverrides, [&](const auto& Entry) {
+		const auto Removed = std::erase_if(StaticBoolOverrides, [&](const auto& Entry) {
 			return Entry.ParameterInfo == FMaterialParameterInfo{} && Entry.DeclarationId == DeclarationId;
 		});
-		if (StaticBoolOverrides.size() == Before) return false;
-		InvalidateMaterialCompilation();
+		if (!Removed) return false;
+		if (RefreshStaticSwitchCompileInputs()) InvalidateMaterialCompilation();
 		MarkPackageDirty();
 		return true;
 	}
@@ -438,7 +440,7 @@ namespace Durin
 		return Root ? Root->GetParameterDefinitions() : std::span<const FMaterialParameterDefinition>{};
 	}
 
-	auto DMaterialInstance::RefreshParameterBindings(bool bParentChanged) -> void
+	auto DMaterialInstance::RefreshParameterBindings(bool bParentChanged) -> bool
 	{
 		auto& StaticBoolOverrides = StaticParametersRuntime.StaticSwitchParameters;
 		std::unordered_set<FGuid> PreviousStaticIds;
@@ -459,7 +461,13 @@ namespace Durin
 				Override.ParameterInfo = {.Name = Declaration->Name};
 			}
 		}
-		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload() || !GetLocalParameterValueCount()) return;
+		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return false;
+#if DURIN_WITH_EDITORONLY_DATA
+		const bool bStaticSwitchesChanged = RefreshStaticSwitchCompileInputs();
+#else
+		const bool bStaticSwitchesChanged = false;
+#endif
+		if (!GetLocalParameterValueCount()) return bStaticSwitchesChanged;
 		std::unordered_set<FGuid> PreviousIds;
 		VisitParameterValueArrays([&](const auto& Records) {
 			for (const auto& Record : Records)
@@ -486,6 +494,7 @@ namespace Durin
 				}
 			}
 		});
+		return bStaticSwitchesChanged;
 	}
 
 	auto DMaterialInstance::GetLocalParameterValueByInfo(const FMaterialParameterInfo& Info, FMaterialParameterValue& OutValue) const -> bool
@@ -833,7 +842,9 @@ namespace Durin
 			return RejectLoadedObjectGraph(GetObjectPath(), "Material instance parent chain contains a cycle.");
 		if (auto Validation = ValidateMaterialStaticProperties(PropertyOverrides.Values); !Validation)
 			return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = Validation.error()}});
-		if (Context.bCooked)
+		if (Context.bCooked && !IsValid(Parent.Get()))
+			return RejectLoadedObjectGraph(GetObjectPath(), "Cooked material instance requires a parent.");
+		if (Context.bCooked && OwnsCookedShaderResource() && !CookedProgramData.HasData())
 			return RejectMaterialObjectGraph(GetObjectPath(), {{.Message = "Material cooked program is unavailable."}});
 		return {};
 	}

@@ -29,7 +29,15 @@ namespace Durin
 	inline constexpr uint32 MaterialProgramMaxShaderEntries = 64;
 	// Classification only. Persisted requests use Shader type/entry identities.
 	enum class EMaterialShaderEntry : uint8 { Forward, GBuffer, Shadow, HitProxy, LocalVertex, SplineVertex, PostProcess, SingleLayerWater, SingleLayerWaterDepth, SkyBackground };
-	using FMaterialShaderEntrySet = std::vector<std::string>;
+	// Registry-local stage identity within a material map and target.
+	struct FMaterialShaderVariant
+	{
+		std::string ShaderType;
+		uint32 PermutationId = 0;
+		std::string VertexFactoryType;
+		auto operator<=>(const FMaterialShaderVariant&) const = default;
+	};
+	using FMaterialShaderEntrySet = std::vector<FMaterialShaderVariant>;
 	struct FMaterialShaderEntryDescriptor
 	{
 		EMaterialShaderEntry Entry;
@@ -47,6 +55,7 @@ namespace Durin
 		const FVertexFactoryType* (*VertexFactory)() = nullptr;
 		// Optional Slang entry implementation, relative to the Engine shader root (without extension).
 		std::string_view PassSource;
+		std::vector<uint32> AdditionalPermutationIds;
 	};
 	// Detached policy input; workers never consult authored objects or UI state.
 	struct FMaterialShaderPermutationParameters : FShaderPermutationParameters
@@ -66,7 +75,7 @@ namespace Durin
 		bool bIncludeEditorPasses = true, EMaterialDomain Domain = EMaterialDomain::Surface,
 		const FMaterialCompilerEnvironment* Environment = nullptr) -> FMaterialShaderEntrySet;
 	ENGINE_API auto GetMaterialCompiledEntryPoints() -> std::vector<std::string_view>;
-	ENGINE_API auto GetMaterialShaderCompilationOptions(std::string_view ShaderType, const FMaterialStaticProperties& Properties,
+	ENGINE_API auto GetMaterialShaderCompilationOptions(const FMaterialShaderVariant& Variant, const FMaterialStaticProperties& Properties,
 		EMaterialDomain Domain, const FMaterialCompilerEnvironment& Environment) -> FShaderCompileOptions;
 	inline auto GetDefaultMaterialShaderEntries() -> FMaterialShaderEntrySet { return SelectMaterialShaderEntries({}); }
 
@@ -328,6 +337,13 @@ namespace Durin
 		std::vector<FMaterialShaderBinding> Bindings;
 		FXxHash128 ParameterSchemaIdentity{};
 		FXxHash128 ParameterMapIdentity{};
+		auto MatchesVariant(const FMaterialShaderVariant& Variant) const -> bool
+		{
+			return Shader.ShaderType == Variant.ShaderType && Shader.PermutationId == Variant.PermutationId
+				&& (Mesh ? Mesh->VertexFactoryType == Variant.VertexFactoryType : Variant.VertexFactoryType.empty());
+		}
+		auto GetVariant() const -> FMaterialShaderVariant
+		{ return {Shader.ShaderType, Shader.PermutationId, Mesh ? Mesh->VertexFactoryType : std::string{}}; }
 		auto operator==(const FMaterialShaderEntryRequest&) const -> bool = default;
 	};
 	// Shared uniform binding contract produced by material translation.
@@ -353,7 +369,7 @@ namespace Durin
 	};
 	struct FMaterialCompiledShader : FShaderCode
 	{
-		std::string ShaderType;
+		FMaterialShaderVariant Variant;
 		FXxHash128 DependencyHash{};
 		FXxHash128 InputHash{};
 	};

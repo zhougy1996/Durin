@@ -171,7 +171,7 @@ namespace Durin
 		const auto Mask = FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_OpacityMask);
 		for (const auto& [Name, Selected] : Selection.Entries)
 		{
-			const auto& Descriptor = *FindMaterialShaderEntry(Name);
+			const auto& Descriptor = *FindMaterialShaderEntry(Name.ShaderType);
 			const bool bVertex = Descriptor.Frequency == EShaderFrequency::Vertex;
 			auto& Entry = Evaluation.Entries[Name];
 			auto& Requirements = Entry.Requirements;
@@ -208,7 +208,7 @@ namespace Durin
 		return Evaluation;
 	}
 
-	static auto DescribeMaterialEntry(const FMaterialShaderEntryDescriptor& Descriptor,
+	static auto DescribeMaterialEntry(const FMaterialShaderVariant& Variant, const FMaterialShaderEntryDescriptor& Descriptor,
 		const FMaterialRenderLayout& Layout, const FMaterialStaticProperties& Properties,
 		const FMaterialCompilerEnvironment& Environment, FMaterialShaderMapId Identity) -> FMaterialShaderEntryRequest
 	{
@@ -217,10 +217,10 @@ namespace Durin
 			.Material = {.RenderLayout = Layout.Identity, .ProgramIdentity = Identity, .BlendMode = Properties.BlendMode,
 				.ShadingModel = Properties.ShadingModel, .OpacityMaskThreshold = CanonicalizeMaterialShaderProperties(Properties).OpacityMaskThreshold},
 			.ShaderType = std::string(Descriptor.ShaderType), .EntryPoint = std::string(Descriptor.Name),
-			.Target = Environment.Target, .PermutationId = Descriptor.PermutationId, .Frequency = Descriptor.Frequency,
+			.Target = Environment.Target, .PermutationId = Variant.PermutationId, .Frequency = Descriptor.Frequency,
 			.PassContractVersion = Environment.PassContractVersion, .OutputLayout = GetMaterialShaderOutputLayout(Descriptor, Properties)};
-		if (Descriptor.VertexFactory)
-			Request.Mesh = FMaterialMeshPermutation{.VertexFactoryType = std::string(Descriptor.VertexFactory()->GetName())};
+		if (!Variant.VertexFactoryType.empty())
+			Request.Mesh = FMaterialMeshPermutation{.VertexFactoryType = Variant.VertexFactoryType};
 		return Request;
 	}
 
@@ -242,9 +242,9 @@ namespace Durin
 		for (auto& Collection : Result.UniformExpressionSet.CollectionLayouts) { Collection.AssetPath.clear(); Collection.DefaultPayload.clear(); }
 		for (const auto& [Name, Plan] : Evaluation.Entries)
 		{
-			auto Entry = DescribeMaterialEntry(*FindMaterialShaderEntry(Name), Layout, Properties, Environment, Identity);
+			auto Entry = DescribeMaterialEntry(Name, *FindMaterialShaderEntry(Name.ShaderType), Layout, Properties, Environment, Identity);
 			Entry.Requirements = Plan.Requirements;
-			if (auto Schema = BuildMaterialParameterSchema(Name, Layout, Collections))
+			if (auto Schema = BuildMaterialParameterSchema(Name.ShaderType, Layout, Collections))
 				Entry.ParameterSchemaIdentity = Schema->Identity;
 			Result.Entries.push_back(std::move(Entry));
 		}
@@ -269,8 +269,8 @@ namespace Durin
 		std::vector<FMaterialShaderEntryRequest> Expected;
 		for (const auto& Name : Names)
 		{
-			const auto& Descriptor = *FindMaterialShaderEntry(Name);
-			auto Entry = DescribeMaterialEntry(Descriptor, Output.UniformExpressionSet.Layout, Output.StaticProperties, Environment, Identity);
+			const auto& Descriptor = *FindMaterialShaderEntry(Name.ShaderType);
+			auto Entry = DescribeMaterialEntry(Name, Descriptor, Output.UniformExpressionSet.Layout, Output.StaticProperties, Environment, Identity);
 			Entry.Requirements.AttributeIDs = ResolveMaterialEntryRoots(Descriptor, Output.StaticProperties).GetRequiredIDs();
 			Entry.Requirements.bUsesMask = std::ranges::binary_search(Entry.Requirements.AttributeIDs,
 				FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_OpacityMask));
@@ -311,8 +311,8 @@ namespace Durin
 				if (std::ranges::find(Output.UniformExpressionSet.CollectionLayouts, Id, &FMaterialParameterCollectionLayout::CollectionId) == Output.UniformExpressionSet.CollectionLayouts.end()) return Rejected;
 			// Stage products occupy the same canonical full-key slots as their contracts.
 			const auto* Shader = &Stages[Index];
-			if constexpr (requires { Shader->ShaderType; })
-				if (Shader->ShaderType != Entry.Shader.ShaderType) return Rejected;
+			if constexpr (requires { Shader->Variant; })
+				if (!Entry.MatchesVariant(Shader->Variant)) return Rejected;
 			if (Shader->SourceEntryPoint != Entry.Shader.EntryPoint || Shader->Frequency != Entry.Shader.Frequency) return Rejected;
 			const auto Schema = BuildMaterialParameterSchema(Expected[Index].Shader.ShaderType, Output.UniformExpressionSet.Layout, Output.UniformExpressionSet.CollectionLayouts);
 			if (!Schema || Entry.ParameterSchemaIdentity != Schema->Identity

@@ -4,7 +4,7 @@ Summary: Define the ownership, compilation, publication, and rendering contracts
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-03
+Last reviewed: 2026-12-06
 
 Engine owns authored material assets, resolves instances and prepares render
 resources. RenderCore defines shader and binding contracts. Renderer consumes
@@ -198,12 +198,34 @@ Bump it when a change in any of those contracts invalidates compiled material re
 versions the render layout independently.
 The packed render representation is transient.
 
-Material Cook preparation and cooked serialization currently reject persistent
-materials that require compiled programs. The compiler's editor-pass setting
-still controls stage selection, including whether Surface requests HitProxy.
+Cook builds a Game shader map for each supported feature level and quality of a
+base material or constant instance with enabled local static switches or base
+property overrides that change the effective shader properties relative to its
+immediate parent. Two-sidedness and depth-write policy apply to each draw and
+share the parent map when they are the only overrides. An instance that inherits
+its map stores no shader bytecode. Its render proxy resolves parameter values
+and textures along the instance chain. Each map stores its identity, required
+variants, compiled stages and binding layouts in the owning package's bulk data.
+Game selects the active configuration, validates the stored contracts and installs
+the map on the material resource. Runtime lookup uses shader type, permutation ID
+and vertex factory. Cook excludes editor passes such as HitProxy.
 See [declared shader usages](MaterialShaderStages.md#declared-usages) for the
 entry policy and [asset cooking](../../Assets/Build/Cooking.md) for package
 publication.
+
+To cook the instance chain and replay it in a separate Win64 Game process, run
+both commands in the same PowerShell session. Editor cooks the same output as
+base properties and static switch overrides change. Edits confined to disabled
+switch records preserve the compiled inputs and schedule no shader work. Game
+loads only the texture-override leaf in each snapshot. It checks shader identity
+and resource sharing, then verifies texture sampling and back-face culling by
+pixel readback.
+
+```powershell
+$env:DURIN_MATERIAL_GAME_CORPUS_DIR = Join-Path $PWD 'Build/MaterialCookGameReplay'
+.\DevTool.bat test MaterialCookTests
+.\DevTool.bat test --preset Win64-Debug-DurinGame MaterialCookGameDrawTests --mode qualification
+```
 
 ## Renderer Boundary
 

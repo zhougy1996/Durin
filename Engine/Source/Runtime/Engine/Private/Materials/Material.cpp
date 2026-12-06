@@ -17,7 +17,6 @@
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialProgramCompiler.h"
-#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialRenderTypes.h"
 #include "Asset/Asset.h"
 #include "DObject/Property.h"
@@ -305,7 +304,7 @@ namespace Durin
 		auto Entry = std::ranges::find(ParameterSchema, Info, &FMaterialParameterDefinition::GetParameterInfo);
 		if (Entry == ParameterSchema.end() || !Info.IsGlobal())
 			return std::unexpected("Material parameter does not exist: " + Info.Name.ToString());
-		if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) return std::unexpected("Cooked material programs are unavailable.");
+		if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) return std::unexpected("Editing material parameter defaults requires authored data.");
 		if (!Entry->Value.HasSameType(Value)) return std::unexpected("Material parameter value has an incompatible texture dimension or type.");
 		auto Definition = *Entry;
 		Definition.Value = Value;
@@ -357,6 +356,120 @@ namespace Durin
 		for (auto& Definition : ParameterSchema) Definition.Value.AddReferencedObjects(Collector);
 	}
 
+	auto DMaterial::SerializeCooked(FArchive& Ar) -> void
+	{
+#if DURIN_WITH_EDITORONLY_DATA
+		if (Ar.IsSaving() && !GetAssetRuntimeConfiguration().RequiresCookedPayload()
+			&& (!GetEditorOnlyData() || !DeriveExpressionParameterSchema(GetExpressionCollection(), ParameterSchema)))
+		{
+			Ar.Fail(EArchiveFailureCode::InvalidData, "Cannot Cook an invalid material parameter schema.");
+			return;
+		}
+#else
+		if (Ar.IsSaving() && !GetAssetRuntimeConfiguration().RequiresCookedPayload())
+		{
+			Ar.Fail(EArchiveFailureCode::InvalidData,
+				"Cooking authored materials requires editor-only data support.");
+			return;
+		}
+#endif
+		Super::SerializeCooked(Ar);
+		if (Ar.IsError()) return;
+		std::vector<FMaterialParameterDefinition> Loaded;
+		for (const auto Type : {EMaterialParameterType::Scalar, EMaterialParameterType::Vector2,
+			EMaterialParameterType::Vector, EMaterialParameterType::Vector4, EMaterialParameterType::Texture})
+		{
+			std::vector<FMaterialParameterDefinition> Values;
+			if (Ar.IsSaving())
+				for (const auto& Definition : ParameterSchema)
+					if (Definition.Type == Type) Values.push_back(Definition);
+			std::ranges::sort(Values, {}, [](const auto& Definition) { return StringUtils::FoldAscii(Definition.Name.ToString()); });
+			const FName RecordName(std::format("Durin::CookedMaterialParameter{}", static_cast<uint32>(Type)));
+			auto Field = EnterArchiveField(Ar, {FName("Durin::DMaterial"),
+				FName(std::format("TypedParameters{}", static_cast<uint32>(Type))),
+				FArchiveLogicalTypeDescriptor::Array(FArchiveLogicalTypeDescriptor::Struct(RecordName))});
+			uint64 Index = 0;
+			SerializeBoundedSequence(Ar, Values, MaterialProgramMaxNodeCount,
+				[&](FArchive& Inner, FMaterialParameterDefinition& Definition) {
+					auto Element = EnterArchiveArrayElement(Inner, Index++);
+					Inner.GetStructBaseline();
+					auto Member = [&](const char* Name, auto& Value, FArchiveLogicalTypeDescriptor LogicalType) {
+						auto Scope = EnterArchiveField(Inner, {RecordName, FName(Name), std::move(LogicalType)});
+						Inner << Value;
+					};
+					Member("Name", Definition.Name, FArchiveLogicalTypeDescriptor::Name());
+					{
+						auto Scope = EnterArchiveField(Inner, {RecordName, FName("DisplayName"), FArchiveLogicalTypeDescriptor::String()});
+						SerializeBoundedString(Inner, Definition.DisplayName, MaterialMaxParameterTextBytes);
+					}
+					Member("GroupName", Definition.GroupName, FArchiveLogicalTypeDescriptor::Name());
+					Member("SortOrder", Definition.SortOrder, FArchiveLogicalTypeDescriptor::Scalar(true, 32));
+					Member("Presentation", Definition.Presentation, FArchiveLogicalTypeDescriptor::Enum(FName("Durin::EMaterialParameterPresentation"), false, 8));
+					Definition.Type = Type;
+					if (Inner.IsLoading())
+					{
+						switch (Type)
+						{
+						case EMaterialParameterType::Scalar: Definition.Value = FMaterialParameterValue::MakeScalar(0); break;
+						case EMaterialParameterType::Vector2: Definition.Value = FMaterialParameterValue::MakeVector2(FVector2(0)); break;
+						case EMaterialParameterType::Vector: Definition.Value = FMaterialParameterValue::MakeVector(FVector3(0)); break;
+						case EMaterialParameterType::Vector4: Definition.Value = FMaterialParameterValue::MakeVector4(FVector4(0)); break;
+						case EMaterialParameterType::Texture: Definition.Value = FMaterialParameterValue::MakeTexture(nullptr); break;
+						}
+					}
+					switch (Type)
+					{
+					case EMaterialParameterType::Scalar:
+						Member("Value", Definition.Value.GetScalar(), FArchiveLogicalTypeDescriptor::Scalar(true, 32, true));
+						Member("HasRange", Definition.bHasRange, FArchiveLogicalTypeDescriptor::Scalar(false, 8));
+						Member("Minimum", Definition.MinimumValue, FArchiveLogicalTypeDescriptor::Scalar(true, 32, true));
+						Member("Maximum", Definition.MaximumValue, FArchiveLogicalTypeDescriptor::Scalar(true, 32, true));
+						break;
+					case EMaterialParameterType::Vector2:
+						Member("X", Definition.Value.GetVector2().x, FArchiveLogicalTypeDescriptor::Scalar(true, 64, true));
+						Member("Y", Definition.Value.GetVector2().y, FArchiveLogicalTypeDescriptor::Scalar(true, 64, true));
+						break;
+					case EMaterialParameterType::Vector:
+						Member("X", Definition.Value.GetVector().x, FArchiveLogicalTypeDescriptor::Scalar(true, 64, true));
+						Member("Y", Definition.Value.GetVector().y, FArchiveLogicalTypeDescriptor::Scalar(true, 64, true));
+						Member("Z", Definition.Value.GetVector().z, FArchiveLogicalTypeDescriptor::Scalar(true, 64, true));
+						break;
+					case EMaterialParameterType::Vector4:
+						Member("X", Definition.Value.GetVector4().x, FArchiveLogicalTypeDescriptor::Scalar(true, 64, true));
+						Member("Y", Definition.Value.GetVector4().y, FArchiveLogicalTypeDescriptor::Scalar(true, 64, true));
+						Member("Z", Definition.Value.GetVector4().z, FArchiveLogicalTypeDescriptor::Scalar(true, 64, true));
+						Member("W", Definition.Value.GetVector4().w, FArchiveLogicalTypeDescriptor::Scalar(true, 64, true));
+						break;
+					case EMaterialParameterType::Texture:
+					{
+						auto& Texture = Definition.Value.GetTexture();
+						{
+							auto Scope = EnterArchiveField(Inner, {RecordName, FName("Texture"), FArchiveLogicalTypeDescriptor::Object(FName("Durin::DTexture"))});
+							DObject* Object = Texture.Texture.Get();
+							SerializeArchiveObjectReference(Inner, Object);
+							if (Object && !Object->IsA(DTexture::StaticClass())) Inner.Fail(EArchiveFailureCode::InvalidData, "Cooked texture parameter has a non-texture reference.");
+							Texture.Texture = Cast<DTexture>(Object);
+						}
+						Member("MinFilter", Texture.SamplerState.MinFilter, FArchiveLogicalTypeDescriptor::Enum(FName("Durin::EMaterialSamplerMinFilter"), false, 8));
+						Member("MagFilter", Texture.SamplerState.MagFilter, FArchiveLogicalTypeDescriptor::Enum(FName("Durin::EMaterialSamplerMagFilter"), false, 8));
+						Member("AddressU", Texture.SamplerState.AddressU, FArchiveLogicalTypeDescriptor::Enum(FName("Durin::EMaterialSamplerAddressMode"), false, 8));
+						Member("AddressV", Texture.SamplerState.AddressV, FArchiveLogicalTypeDescriptor::Enum(FName("Durin::EMaterialSamplerAddressMode"), false, 8));
+						Member("AddressW", Texture.SamplerState.AddressW, FArchiveLogicalTypeDescriptor::Enum(FName("Durin::EMaterialSamplerAddressMode"), false, 8));
+						Member("Dimension", Texture.Dimension, FArchiveLogicalTypeDescriptor::Enum(FName("Durin::EMaterialTextureDimension"), false, 8));
+						Member("Fallback", Texture.TextureFallback, FArchiveLogicalTypeDescriptor::Enum(FName("Durin::EMaterialTextureFallback"), false, 8));
+						Member("Usage", Definition.TextureUsage, FArchiveLogicalTypeDescriptor::Enum(FName("Durin::ETextureUsage"), false, 8));
+						break;
+					}
+					}
+				});
+			if (Ar.IsError()) return;
+			if (Ar.IsLoading()) Loaded.insert(Loaded.end(), Values.begin(), Values.end());
+		}
+		if (Ar.IsLoading()) ParameterSchema = std::move(Loaded);
+		if (!Ar.IsError() && !ValidateMaterialParameterDefinitions(ParameterSchema, false))
+			Ar.Fail(EArchiveFailureCode::InvalidData, "Invalid generated cooked material parameter schema.");
+	}
+
 	auto DMaterial::PostLoad() -> void
 	{
 		Super::PostLoad();
@@ -373,11 +486,7 @@ namespace Durin
 		}
 		if (GetAssetRuntimeConfiguration().RequiresCookedPayload())
 		{
-			Private::FMaterialCompilationLifecycle::MarkCanceled(*this);
-			CompilationState.SelectedResource->RequestedInput = {};
-			CompilationState.SelectedResource->ClearAcceptedProgram();
-			CompilationState.SelectedResource->Diagnostics = {{.Message = "Cooked material programs are unavailable."}};
-			CompilationState.SelectedResource->Outcome = EMaterialCompileState::Failed;
+			CacheResourceShadersForRendering();
 			return;
 		}
 #if DURIN_WITH_EDITORONLY_DATA

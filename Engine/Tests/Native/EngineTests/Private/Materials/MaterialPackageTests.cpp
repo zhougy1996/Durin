@@ -125,6 +125,88 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 	EXPECT_NE(Different, Installed);
 }
 
+static void VerifyDisabledStaticSwitchDeletion(bool bReflectedEdit)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	TStrongObjectPtr<DMaterial> Base(NewObject<DMaterial>());
+	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
+	auto& Switch = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticBool},
+		EMaterialProgramValueType::StaticBool, {}, {}, {});
+	const FMaterialParameterInfo Info{.Name = "UseDetail"};
+	Cast<DMaterialExpressionStaticBool>(&Switch)->Name = Info.Name;
+	ASSERT_TRUE(Graph.Apply(*Base));
+	TStrongObjectPtr<DMaterialInstanceConstant> Parent(NewObject<DMaterialInstanceConstant>());
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
+	TStrongObjectPtr<DMaterialInstanceConstant> Leaf(NewObject<DMaterialInstanceConstant>());
+	ASSERT_TRUE(Parent->SetParentEditorOnly(Base.Get()));
+	ASSERT_TRUE(Parent->SetStaticBoolOverrideByInfo(Info, true));
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Parent.Get()));
+	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo(Info, false));
+	ASSERT_TRUE(Leaf->SetParentEditorOnly(Instance.Get()));
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	const auto ParentMap = Parent->GetGameThreadShaderMap();
+	ASSERT_TRUE(ParentMap);
+	ASSERT_TRUE(Instance->GetGameThreadShaderMap());
+	ASSERT_NE(Instance->GetGameThreadShaderMap(), ParentMap);
+	ASSERT_EQ(Leaf->GetGameThreadShaderMap(), Instance->GetGameThreadShaderMap());
+
+	const auto* Property = Instance->GetClass()->FindPropertyByName("StaticParametersRuntime");
+	ASSERT_TRUE(Property);
+	auto& Records = Property->ContainerPtrToValuePtr<FStaticParameterSetRuntimeData>(Instance.Get())->StaticSwitchParameters;
+	const auto EnabledRevision = Instance->GetMaterialContentRevision();
+	if (bReflectedEdit)
+	{
+		ASSERT_EQ(Records.size(), 1u);
+		Records.front().bOverride = false;
+		Instance->PostEditChangeProperty({.MemberProperty = Property});
+	}
+	else
+	{
+		ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo(Info, false, false));
+	}
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	ASSERT_GT(Instance->GetMaterialContentRevision(), EnabledRevision);
+	ASSERT_EQ(Instance->GetGameThreadShaderMap(), ParentMap);
+	ASSERT_EQ(Leaf->GetGameThreadShaderMap(), ParentMap);
+	ASSERT_EQ(Instance->GetStaticBoolOverrides().size(), 1u);
+	ASSERT_FALSE(Instance->GetStaticBoolOverrides().front().bOverride);
+
+	const auto InstanceState = Instance->GetMaterialCompileDebugInfo();
+	const auto LeafState = Leaf->GetMaterialCompileDebugInfo();
+	const auto RenderChanges = Instance->GetRenderChangeCount();
+	const auto Before = GetMaterialCompilationStatistics();
+	if (bReflectedEdit)
+	{
+		Records.clear();
+		Instance->PostEditChangeProperty({.MemberProperty = Property});
+	}
+	else
+	{
+		ASSERT_TRUE(Instance->ClearStaticBoolOverrideByInfo(Info));
+	}
+	ASSERT_TRUE(Instance->GetStaticBoolOverrides().empty());
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	EXPECT_EQ(Instance->GetMaterialContentRevision(), InstanceState.AuthoredRevision);
+	EXPECT_EQ(Leaf->GetMaterialContentRevision(), LeafState.AuthoredRevision);
+	EXPECT_EQ(Instance->GetRenderChangeCount(), RenderChanges);
+	EXPECT_EQ(Instance->GetMaterialCompileDebugInfo().RequestId, InstanceState.RequestId);
+	EXPECT_EQ(Leaf->GetMaterialCompileDebugInfo().RequestId, LeafState.RequestId);
+	EXPECT_EQ(GetMaterialCompilationStatistics().AcceptedRequests, Before.AcceptedRequests);
+	EXPECT_EQ(Instance->GetGameThreadShaderMap(), ParentMap);
+	EXPECT_EQ(Leaf->GetGameThreadShaderMap(), ParentMap);
+}
+
+TEST(FMaterialPackageTests, DeletingDisabledStaticSwitchPreservesInheritedMapAndCompileState)
+{
+	VerifyDisabledStaticSwitchDeletion(false);
+}
+
+TEST(FMaterialPackageTests, ReflectedDisabledSwitchDeletionPreservesInheritedMapAndCompileState)
+{
+	VerifyDisabledStaticSwitchDeletion(true);
+}
+
 TEST(FMaterialPackageTests, CancelAfterImmediateResidentHitPreservesInstalledMap)
 {
 	using namespace Durin;

@@ -39,7 +39,7 @@ namespace Durin
 		if (!ShaderMapId.IsValid() || Required.empty() || RequiredEntries != Required
 			|| Required.size() != CompiledShaders.size()
 			|| !std::ranges::equal(CompilationOutput.Entries, CompiledShaders,
-				[](const auto& Entry, const auto& Stage) { return Entry.Shader.ShaderType == Stage.ShaderType; })) return false;
+				[](const auto& Entry, const auto& Stage) { return Entry.MatchesVariant(Stage.Variant); })) return false;
 		for (const auto& Type : Required)
 		{
 			const auto* Stage = FindCompiledShader(Type);
@@ -64,7 +64,7 @@ namespace Durin
 		});
 		if (Entry == CompilationOutput.Entries.end()) return {};
 		const size_t Index = Entry - CompilationOutput.Entries.begin();
-		if (Index >= CompiledShaders.size() || CompiledShaders[Index].Frequency != Type.GetFrequency()
+		if (Index >= CompiledShaders.size() || !Entry->MatchesVariant(CompiledShaders[Index].Variant) || CompiledShaders[Index].Frequency != Type.GetFrequency()
 			|| CompiledShaders[Index].SourceEntryPoint != Type.GetEntryPoint()) return {};
 		return Index;
 	}
@@ -129,12 +129,12 @@ namespace Durin
 			+ CompilationOutput.UniformExpressionSet.ActiveParameters.capacity() * sizeof(FMaterialCompilerParameterDeclaration)
 			+ CompilationOutput.UniformExpressionSet.Layout.Fields.capacity() * sizeof(FMaterialRenderField) + CompiledShaders.capacity() * sizeof(FMaterialCompiledShader);
 		if (SourceMap) Size += sizeof(*SourceMap) + SourceMap->capacity() * sizeof(FMaterialTranslationSourceIndex);
-		Size += RequiredEntries.capacity() * sizeof(std::string) + CompilationOutput.Entries.capacity() * sizeof(FMaterialShaderEntryRequest);
+		Size += RequiredEntries.capacity() * sizeof(FMaterialShaderVariant) + CompilationOutput.Entries.capacity() * sizeof(FMaterialShaderEntryRequest);
 		for (const auto& Parameter : CompilationOutput.UniformExpressionSet.ActiveParameters)
 			if (const auto* Name = Parameter.Id.GetName()) Size += Name->capacity();
 		for (const auto& Field : CompilationOutput.UniformExpressionSet.Layout.Fields)
 			if (const auto* Name = Field.ParameterId.GetName()) Size += Name->capacity();
-		for (const auto& Name : RequiredEntries) Size += Name.capacity();
+		for (const auto& Variant : RequiredEntries) Size += Variant.ShaderType.capacity() + Variant.VertexFactoryType.capacity();
 		for (const auto& Entry : CompilationOutput.Entries)
 		{
 			const auto& Key = Entry.Shader; const auto& Q = Entry.Requirements;
@@ -151,7 +151,7 @@ namespace Durin
 		}
 		for (const auto& Dependency : Dependencies) Size += sizeof(Dependency) + Dependency.VirtualPath.capacity();
 		for (const auto& Shader : CompiledShaders) {
-			Size += Shader.ShaderType.capacity() + Shader.SourceEntryPoint.capacity() + Shader.BinaryEntryPoint.capacity() + Shader.DebugName.capacity() + Shader.Code.GetRetainedCapacityBytes();
+			Size += Shader.Variant.ShaderType.capacity() + Shader.Variant.VertexFactoryType.capacity() + Shader.SourceEntryPoint.capacity() + Shader.BinaryEntryPoint.capacity() + Shader.DebugName.capacity() + Shader.Code.GetRetainedCapacityBytes();
 			for (const auto& Binding : Shader.Reflection.ResourceBindings) {
 				Size += sizeof(Binding) + Binding.Name.capacity() + Binding.ConstantMembers.capacity() * sizeof(FShaderConstantMember);
 				for (const auto& M : Binding.ConstantMembers) Size += M.Name.capacity();

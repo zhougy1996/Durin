@@ -3,7 +3,7 @@
 Summary: Material geometry and Pass usages select an atomic required stage set whose compatible binaries share independently through ShaderBuild.
 Modules: Engine, RenderCore, Renderer, ShaderBuild
 
-Last reviewed: 2026-11-24
+Last reviewed: 2026-12-06
 
 ## Declared usages
 
@@ -38,7 +38,11 @@ Shader type/source-entry pairs, frequency, domain, geometry/pass eligibility,
 blend applicability, permutation ID and editor selection. The type constructor
 supplies its actual registered name, source entry and frequency; no separate
 material entry table or alias registry participates. `SelectMaterialShaderEntries`
-returns actual Shader type names in deterministic order. Semantic entry roles
+returns selected variants in deterministic order. Each variant identifies its registered
+Shader type, local permutation ID, and vertex factory when the entry requires one.
+A type may declare additional local permutation IDs. Type and factory policies
+evaluate each ID independently. Selection, stage compilation, reuse, map
+completeness and runtime lookup preserve that identity within the map. Semantic entry roles
 remain only for attribute/resource analysis.
 
 `FShaderPermutationParameters` carries target, permutation ID and optional VF.

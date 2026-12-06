@@ -7,7 +7,11 @@ struct FM15VFUniform { float4 Offset; };
 VSOutput VertexMain(FLocalVertexFactoryInput input, uint instanceId : SV_InstanceID, uint firstInstance : SV_StartInstanceLocation)
 {
     VSOutput output = EvaluateGeneratedGeometry(GetLocalVertexFactoryIntermediates(input), ResolveSceneInstanceId(instanceId, firstInstance));
+    #if DURIN_M15_VF_PROOF == 38
+    output.pos.xyz -= M15Offset.Offset.xyz;
+#else
     output.pos.xyz += M15Offset.Offset.xyz;
+#endif
     return output;
 }
 #endif

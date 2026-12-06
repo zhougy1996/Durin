@@ -23,7 +23,7 @@ namespace
 		using namespace Durin;
 		static const FVertexFactoryType Type("M15TestVertexFactory", EVertexFactoryFlags::None, nullptr,
 			{.ShaderModules = {"VertexFactory.LocalVertexFactory"}, .MaterialEntryInclude = "Tests/M15MaterialEntry.slang",
-			 .ShouldCompile = [](const FShaderPermutationParameters& P) { return P.Target == VulkanShaderTarget && P.PermutationId == 37; },
+			 .ShouldCompile = [](const FShaderPermutationParameters& P) { return P.Target == VulkanShaderTarget && (P.PermutationId == 37 || P.PermutationId == 38); },
 			 .ModifyEnvironment = [](const FShaderPermutationParameters& P, FShaderCompileOptions& O) {
 				O.Macros.emplace_back("DURIN_M15_VF_PROOF", std::to_string(P.PermutationId));
 			 }, .ParametersMetadata = FM15VFParameterOwner::GetParametersMetadata()});
@@ -42,11 +42,11 @@ namespace
 				return std::vector{EMaterialProperty::MP_WorldPositionOffset};
 			},
 			.GeometryUsage = 8, .PassUsage = 1,
-			.PermutationId = 37, .VertexFactory = &GetM15TestFactory}; }
+			.PermutationId = 37, .VertexFactory = &GetM15TestFactory, .AdditionalPermutationIds = {38}}; }
 		static auto ShouldCompileMaterialPermutation(const Durin::FMaterialShaderPermutationParameters& P) -> bool
 		{
 			return P.Domain == Durin::EMaterialDomain::Surface && P.Quality == Durin::EMaterialQualityLevel::Low
-				&& P.FeatureLevel == Durin::ERHIFeatureLevel::SM5 && P.PermutationId == 37
+				&& P.FeatureLevel == Durin::ERHIFeatureLevel::SM5 && (P.PermutationId == 37 || (P.PermutationId == 38 && (P.Properties.PassUsage & 2)))
 				&& ((P.ShaderType->GetName() == "FM15AlternateVertexShader") == UseAlternateShaderType.load())
 				&& (P.Properties.GeometryUsage & 8) && P.VertexFactoryType == GetM15TestFactory();
 		}

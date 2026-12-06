@@ -4,7 +4,7 @@ Summary: Resolve explicit tool targets into immutable capabilities while keeping
 
 Modules: Core, RHI, TargetPlatform, Engine, ShaderBuild, TextureCompressor
 
-Last reviewed: 2026-11-18
+Last reviewed: 2026-12-06
 
 ## Identities and dependencies
 
@@ -64,8 +64,8 @@ within one group fail admission. Missing or non-reevaluable instance projections
 require loading/rebuilding. The common publisher is independent of export order;
 the generic coordinator does not compose builder versions.
 
-Engine package capture prepares target-specific texture and StaticMesh payloads
-before Archive discovery and emission. Material preparation reports an unsupported operation.
+Engine package capture prepares target-specific material shader maps, texture
+payloads and StaticMesh payloads before Archive discovery and emission.
 Assets own their target-keyed pending state and detached BulkData, guarded by
 package identity and family input stamps. Nested captures of disjoint assets are
 independent; concurrent capture of the same asset/target is rejected. Preparation observes cancellation,

@@ -167,7 +167,7 @@ namespace Durin
 				Accepted->Target = Entries.front().Shader.Target;
 				Accepted->CompilationOutput.Entries = std::move(Entries);
 				for (size_t Index = 0; Index < ComposedStages.size(); ++Index)
-					Accepted->CompiledShaders.push_back({std::move(ComposedStages[Index]), Accepted->CompilationOutput.Entries[Index].Shader.ShaderType});
+					Accepted->CompiledShaders.push_back({std::move(ComposedStages[Index]), Accepted->CompilationOutput.Entries[Index].GetVariant()});
 				ASSERT_TRUE((ShaderResult = FMeshMaterialShaderMap::TryCompileSync({
 					.Identity = {.ProgramIdentity = Program}, .Target = (Metal ? "metal-library-1" : "vulkan-spirv-1.5"),
 					.VertexFactoryType = *Factory, .MeshPassKey = static_cast<uint32>(Pass),

@@ -5,6 +5,8 @@
 #include "MaterialPreparationQueue.h"
 #include "MaterialShaderReload.h"
 #include "MaterialTranslatedProgram.h"
+#include "MaterialCookedProgram.h"
+#include "Materials/Material.h"
 #include "Asset/Asset.h"
 #include "Asset/Load.h"
 #include "Asset/AssetCompilationNotifications.h"
@@ -99,7 +101,7 @@ namespace Durin
 		if (!Resource) return Status;
 		RefreshShaderDependencies(*Resource);
 		Status.State = Resource->HasPendingPreparation() ? EMaterialCompileState::Running : Resource->Outcome;
-		Status.bCurrent = !GetAssetRuntimeConfiguration().RequiresCookedPayload() && Resource->ShaderMap
+		Status.bCurrent = Resource->ShaderMap
 			&& Resource->ShaderMap->ShaderMapId.IsValid()
 			&& Resource->CompiledRevision == CompilationState.AuthoredRevision
 			&& Resource->CompiledDependencyRevision == Resource->ShaderDependencyGeneration;
@@ -115,19 +117,21 @@ namespace Durin
 
 	auto DMaterialInterface::GetMaterialCompileDebugInfo() const -> FMaterialCompileDebugInfo
 	{
-		if (IsDynamicInstance()) return IsValid(GetParent()) ? GetParent()->GetMaterialCompileDebugInfo() : FMaterialCompileDebugInfo{};
-		const auto& Configuration = CompilationState.SelectedResource->Configuration;
+		const auto* Resource = GetMaterialResource();
+		if (!Resource) return {};
+		const auto& Configuration = Resource->Configuration;
 		return GetMaterialCompileDebugInfo(Configuration.FeatureLevel, Configuration.Quality);
 	}
 
 	auto DMaterialInterface::GetMaterialCompileDebugInfo(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> FMaterialCompileDebugInfo
 	{
 		CheckGameThread();
-		if (IsDynamicInstance()) return IsValid(GetParent()) ? GetParent()->GetMaterialCompileDebugInfo(Level, Quality) : FMaterialCompileDebugInfo{};
+		const auto* Owner = ResolveShaderResourceOwner();
+		if (!Owner) return {};
 		FMaterialCompileDebugInfo Info;
-		Info.AuthoredRevision = CompilationState.AuthoredRevision;
-		Info.SubmittedRevision = CompilationState.SubmittedRevision;
-		if (const auto Resource = GetCompilationResource(Level, Quality)) {
+		Info.AuthoredRevision = Owner->CompilationState.AuthoredRevision;
+		Info.SubmittedRevision = Owner->CompilationState.SubmittedRevision;
+		if (const auto Resource = Owner->GetCompilationResource(Level, Quality)) {
 			Info.CompiledRevision = Resource->CompiledRevision;
 			Info.CompiledDependencyRevision = Resource->CompiledDependencyRevision;
 			Info.RequestId = Resource->RequestId;
@@ -146,10 +150,12 @@ namespace Durin
 	{
 		CheckGameThread();
 		if (Mode == EMaterialShaderPrecompileMode::None || IsPendingKill()) return;
-		if (IsDynamicInstance()) { if (IsValid(GetParent())) GetParent()->CacheResourceShadersForRendering(Mode); return; }
-		const auto& Key = CompilationState.SelectedResource->Configuration;
-		CompilationState.SelectedResource = GetCompilationResource(Key.FeatureLevel, Key.Quality, true);
-		CompilationState.SelectedResource->BeginCacheShaders(Mode);
+		auto* Owner = ResolveShaderResourceOwner();
+		if (!Owner || Owner->IsPendingKill()) return;
+		auto& Selected = Owner->CompilationState.SelectedResource;
+		const auto& Key = Selected->Configuration;
+		Selected = Owner->GetCompilationResource(Key.FeatureLevel, Key.Quality, true);
+		Selected->BeginCacheShaders(Mode);
 	}
 
 	auto DMaterialInterface::CacheResourceShadersForRendering(ERHIFeatureLevel Level, EMaterialShaderPrecompileMode Mode) -> void
@@ -160,15 +166,15 @@ namespace Durin
 		CheckGameThread();
 		if (Mode == EMaterialShaderPrecompileMode::None || IsPendingKill()
 			|| !IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return;
-		if (IsDynamicInstance()) { if (IsValid(GetParent())) GetParent()->CacheResourceShadersForRendering(Level, Quality, Mode); return; }
-		GetCompilationResource(Level, Quality, true)->BeginCacheShaders(Mode);
+		auto* Owner = ResolveShaderResourceOwner();
+		if (Owner && !Owner->IsPendingKill()) Owner->GetCompilationResource(Level, Quality, true)->BeginCacheShaders(Mode);
 	}
 
 	auto FMaterial::BuildShaderMapId() const -> FMaterialShaderMapId
 	{
 		CheckGameThread();
 		if (GetAssetRuntimeConfiguration().RequiresCookedPayload())
-			return {};
+			return ShaderMap ? ShaderMap->ShaderMapId : FMaterialShaderMapId{};
 		const auto* Owner = Cast<DMaterialInterface>(Material.Get());
 		if (!IsValid(Owner)) return {};
 		FMaterialCompilerEnvironment Environment;
@@ -201,7 +207,37 @@ namespace Durin
 		if (Configuration.FeatureLevel > PreparationFeatureLevel())
 			return FailPreparation("Material feature level exceeds RHI capability.");
 		if (GetAssetRuntimeConfiguration().RequiresCookedPayload())
-			return FailPreparation("Cooked material programs are unavailable.");
+		{
+			if (ShaderMap && Outcome == EMaterialCompileState::Ready) { bRequested = false; return; }
+			if (!Owner->CookedProgramData.HasData()) return FailPreparation("Cooked material programs are unavailable.");
+			auto Read = Owner->CookedProgramData.AcquireRead();
+			if (!Read) return FailPreparation(Read.error().Message);
+			auto Result = DecodeMaterialCookedMap(Read->GetBytes(), GetAssetRuntimeConfiguration().GetCookTargetPlatform(), Configuration);
+			if (!Result) return FailPreparation(Result.error());
+			const auto& Map = Result->GetShaderMap();
+			const auto& Output = Map.GetCompilationOutput();
+			FResolvedMaterialProperties Resolved;
+			if (!ResolveMaterialProperties(*Owner, Resolved)) return FailPreparation("Missing cooked material owner.");
+			const auto* Root = Cast<DMaterial>(ResolveObjectKey(Resolved.Root));
+			if (!Root || Root->GetDomain() != Output.Domain || Output.StaticProperties != CanonicalizeMaterialShaderProperties(Resolved.Properties))
+				return FailPreparation("Cooked material properties do not match the asset.");
+			for (const auto& Collection : Result->ActiveCollections)
+			{
+				FSoftObjectPath Path;
+				if (!FSoftObjectPath::TryCreate(Collection.AssetPath, Path) || !LoadObject<DMaterialParameterCollection>(Path))
+					return FailPreparation("Missing cooked material parameter collection.");
+			}
+			FMaterialCompilerEnvironment Environment;
+			Environment.Target = Map.Target;
+			Environment.FeatureLevel = Configuration.FeatureLevel;
+			Environment.Quality = Configuration.Quality;
+			RequestedInput = Owner->CaptureCompilationInputStamp(*Resource);
+			Diagnostics.clear();
+			SetGameThreadShaderMap(*Owner, FMaterialShaderMap::Register(Result->ShaderMap), Environment, Map.RequiredEntries,
+				Result->ActiveCollections, Resolved.Properties, false, std::nullopt, nullptr);
+			bRequested = false;
+			return;
+		}
 		for (;;)
 		{
 			Owner->RefreshShaderDependencies(*Resource);
@@ -234,17 +270,15 @@ namespace Durin
 
 	auto DMaterialInterface::GetGameThreadShaderMap(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> std::shared_ptr<const FMaterialShaderMap>
 	{
-		if (!IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return {};
-		if (IsDynamicInstance()) return IsValid(GetParent()) ? GetParent()->GetGameThreadShaderMap(Level, Quality) : nullptr;
-		const auto Resource = GetCompilationResource(Level, Quality);
+		const auto* Resource = GetMaterialResource(Level, Quality);
 		return Resource ? Resource->ShaderMap : nullptr;
 	}
 
 	auto DMaterialInterface::GetMaterialResource(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> const FMaterialResource*
 	{
 		if (!IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return nullptr;
-		if (IsDynamicInstance()) return IsValid(GetParent()) ? GetParent()->GetMaterialResource(Level, Quality) : nullptr;
-		return GetCompilationResource(Level, Quality).get();
+		const auto* Owner = ResolveShaderResourceOwner();
+		return Owner ? Owner->GetCompilationResource(Level, Quality).get() : nullptr;
 	}
 	auto DMaterialInterface::GetMaterialResourceProperties(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> FMaterialStaticProperties
 	{
@@ -260,9 +294,8 @@ namespace Durin
 	auto DMaterialInterface::GetMaterialCompileStatus(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> FMaterialCompileStatus
 	{
 		if (!IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return {.State = EMaterialCompileState::Failed};
-		if (IsDynamicInstance()) return IsValid(GetParent()) ? GetParent()->GetMaterialCompileStatus(Level, Quality) : FMaterialCompileStatus{};
-		auto Status = GetResourceCompileStatus(GetCompilationResource(Level, Quality));
-		return Status;
+		const auto* Owner = ResolveShaderResourceOwner();
+		return Owner ? Owner->GetResourceCompileStatus(Owner->GetCompilationResource(Level, Quality)) : FMaterialCompileStatus{};
 	}
 
 	auto DMaterialInterface::GetMaterialCompileDiagnostics(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const
@@ -273,13 +306,13 @@ namespace Durin
 			static const std::array Diagnostics{FMaterialProgramDiagnostic{.Message = "Unsupported material configuration."}};
 			return Diagnostics;
 		}
-		if (IsDynamicInstance())
+		const auto* Owner = ResolveShaderResourceOwner();
+		if (!Owner)
 		{
-			if (auto* Parent = GetParent(); IsValid(Parent)) return Parent->GetMaterialCompileDiagnostics(Level, Quality);
 			static const std::array Diagnostics{FMaterialProgramDiagnostic{.Message = "Missing material parent."}};
 			return Diagnostics;
 		}
-		const auto Resource = GetCompilationResource(Level, Quality);
+		const auto Resource = Owner->GetCompilationResource(Level, Quality);
 		return Resource ? std::span<const FMaterialProgramDiagnostic>(Resource->Diagnostics) : std::span<const FMaterialProgramDiagnostic>{};
 	}
 
@@ -303,16 +336,17 @@ namespace Durin
 	auto DMaterialInterface::PublishCompilationResources(EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters) const -> void
 	{
 		if (!bAcceptingMaterialProxyPublications) return;
+		const bool bLocalProgram = ResolveShaderResourceOwner() == this;
 		for (const auto& Resource : CompilationState.Resources)
 		{
-			if (!IsDynamicInstance() && Resource->ShaderMap && EnumHasAnyFlags(Flags,
+			if (bLocalProgram && Resource->ShaderMap && EnumHasAnyFlags(Flags,
 				EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::DynamicParameters)
 				&& !Resource->ShaderMap->HasCompatibleParameters(*this))
 			{
 				Resource->ClearAcceptedProgram();
 				Resource->Diagnostics.push_back({.Message = "Material parameters no longer match the compiled shader map."});
 			}
-			if (!IsDynamicInstance() && Resource->ShaderMap && EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap
+			if (bLocalProgram && Resource->ShaderMap && EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap
 				| EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::PipelineState))
 				Resource->AcceptedProperties = ResolveResourceProperties(*Resource);
 			if (Resource->Proxy && Resource->Configuration.Backend == PreparationBackend()
@@ -322,7 +356,7 @@ namespace Durin
 					Resource->bProxyInitialized ? Flags : EMaterialRenderDirtyFlags::AllRenderState, ChangedParameters);
 				Resource->bProxyInitialized = true;
 			}
-			if (!IsDynamicInstance() && (Resource->bRequested || !Resource->Compilation.expired()
+			if (bLocalProgram && (Resource->bRequested || !Resource->Compilation.expired()
 				|| (Resource->Proxy && Resource->Proxy->GetRefCount() > 1)))
 				Private::GetMaterialPreparationQueue().Add(FWeakObjectPtr(const_cast<DMaterialInterface*>(this)));
 		}
@@ -357,13 +391,13 @@ namespace Durin
 
 	auto DMaterialInterface::PumpResourcePreparations(const FAssetCompileProcessParams& Params) -> bool
 	{
+		if (ResolveShaderResourceOwner() != this) return false;
 		bool Pending = false;
 		// Capture resources: starting a request may select or allocate another configuration.
 		const auto Resources = CompilationState.Resources;
 		for (const auto& Resource : Resources)
 		{
 			if (Params.Deadline && std::chrono::steady_clock::now() >= *Params.Deadline) return true;
-			if (IsDynamicInstance()) continue;
 			const bool Demanded = Resource->bRequested || (Resource->Proxy && Resource->Proxy->GetRefCount() > 1);
 			if (Demanded && Resource->RequestedInput != CaptureCompilationInputStamp(*Resource)
 				&& CompilationState.SubmittedRevision == CompilationState.AuthoredRevision)

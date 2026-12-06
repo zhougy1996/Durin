@@ -114,9 +114,10 @@ namespace Durin
 	static auto GenerateMaterialProgramSlangImpl(const MIR::FModule& IR,
 		const FMaterialRenderLayout& Layout,
 		std::span<const FMaterialParameterCollectionLayout> Collections,
-		std::string& OutSource, const FLinkedMaterialEvaluation& Evaluation, const FMaterialShaderEntryDescriptor* Entry = nullptr,
+		std::string& OutSource, const FLinkedMaterialEvaluation& Evaluation, const FMaterialShaderVariant* Variant = nullptr,
 		const FMaterialShaderEntrySet* Selected = nullptr, bool ValidatedTranslation = false) -> std::expected<void, std::string>
 	{
+		const auto* Entry = Variant ? FindMaterialShaderEntry(Variant->ShaderType) : nullptr;
 		OutSource.clear();
 		if (const auto Hook = SlangGenerationHook.Load()) (*Hook)(Entry ? Entry->Name : std::string_view{});
 		if (!ValidatedTranslation)
@@ -132,7 +133,7 @@ namespace Durin
 			return std::unexpected("Invalid material IR for Slang generation.");
 		}
 		const bool VertexEntry = Entry && Entry->Frequency == EShaderFrequency::Vertex;
-		const auto& Plan = Entry ? Evaluation.Entries.at(std::string(Entry->ShaderType)) : Evaluation.WholePixel;
+		const auto& Plan = Entry ? Evaluation.Entries.at(*Variant) : Evaluation.WholePixel;
 		const bool PixelNeedsPrimitiveData = VertexEntry
 			? Evaluation.bVertexSuppliesSceneInstanceId : Plan.Requirements.Context.bMaterialPrimitive;
 		const auto& Interpolators = Evaluation.Interpolators;
@@ -147,8 +148,8 @@ namespace Durin
 		else if (Selected)
 			for (const auto& Name : *Selected)
 			{
-				const auto* Descriptor = FindMaterialShaderEntry(Name);
-				if (!Descriptor) return std::unexpected("Material shader entry is unavailable: " + Name);
+				const auto* Descriptor = FindMaterialShaderEntry(Name.ShaderType);
+				if (!Descriptor) return std::unexpected("Material shader entry is unavailable: " + Name.ShaderType);
 				Descriptors.push_back(*Descriptor);
 			}
 		else Descriptors = GetMaterialShaderEntries();
@@ -784,13 +785,15 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		const auto Rejected = FMaterialLayoutValidationResult{.Error = EMaterialLayoutError::InvalidReflection};
 		if (OrderedEntries.empty() || Stages.size() != OrderedEntries.size()) return Rejected;
 		if (std::ranges::adjacent_find(OrderedEntries) != OrderedEntries.end()) return Rejected;
-		for (const auto& Entry : OrderedEntries) if (!FindMaterialShaderEntry(Entry)) return Rejected;
-		if (!std::ranges::any_of(OrderedEntries, [](const auto& E) { return FindMaterialShaderEntry(E)->Domain == EMaterialDomain::PostProcess; }) && (!std::ranges::any_of(OrderedEntries, [](auto E) { return FindMaterialShaderEntry(E)->Frequency == EShaderFrequency::Vertex; })
-			|| !std::ranges::any_of(OrderedEntries, [](auto E) { return FindMaterialShaderEntry(E)->Frequency == EShaderFrequency::Fragment; }))) return Rejected;
+		for (const auto& Entry : OrderedEntries) if (!FindMaterialShaderEntry(Entry.ShaderType)) return Rejected;
+		if (!std::ranges::any_of(OrderedEntries, [](const auto& E) { return FindMaterialShaderEntry(E.ShaderType)->Domain == EMaterialDomain::PostProcess; }) && (!std::ranges::any_of(OrderedEntries, [](auto E) { return FindMaterialShaderEntry(E.ShaderType)->Frequency == EShaderFrequency::Vertex; })
+			|| !std::ranges::any_of(OrderedEntries, [](auto E) { return FindMaterialShaderEntry(E.ShaderType)->Frequency == EShaderFrequency::Fragment; }))) return Rejected;
 		for (size_t Index = 0; Index < OrderedEntries.size(); ++Index)
 		{
-			const auto& Entry = *FindMaterialShaderEntry(OrderedEntries[Index]);
+			const auto& Entry = *FindMaterialShaderEntry(OrderedEntries[Index].ShaderType);
 			const auto& Stage = Stages[Index];
+			if constexpr (requires { Stage.Variant; })
+				if (Stage.Variant != OrderedEntries[Index]) return Rejected;
 			if (Stage.Code.IsEmpty() || Stage.SourceEntryPoint != Entry.Name
 				|| Stage.Frequency != Entry.Frequency || !Stage.Reflection.PushConstantRanges.empty())
 				return {.Error = EMaterialLayoutError::InvalidReflection, .FieldIndex = static_cast<uint32>(Index)};
@@ -809,7 +812,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		if (auto Sequence = CheckMaterialStageSequence(Stages, Entries); !Sequence) return Sequence;
 		for (size_t Index = 0; Index < Entries.size(); ++Index)
 		{
-			const auto& Entry = *FindMaterialShaderEntry(Entries[Index]);
+			const auto& Entry = *FindMaterialShaderEntry(Entries[Index].ShaderType);
 			if (!ValidateMaterialShaderBindings(Stages[Index].Reflection, Entry.ShaderType, Entry.Frequency, Layout, Collections))
 				return {.Error = EMaterialLayoutError::InvalidReflection, .FieldIndex = static_cast<uint32>(Index)};
 		}
@@ -863,7 +866,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 	}
 
 	static auto MakeCommonMaterialShaderRequest(const FMaterialTranslatedProgram& Translation,
-		const FMaterialShaderEntryDescriptor* Entry = nullptr) -> FGeneratedShaderCompileRequest
+		const FMaterialShaderVariant* Variant = nullptr) -> FGeneratedShaderCompileRequest
 	{
 		FGeneratedShaderCompileRequest Request;
 		Request.Target = Translation.Target == "metal-library-1" ? MetalLibraryShaderTarget
@@ -872,7 +875,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 
 		Request.MaximumOutputBytes = 8ull * 1024 * 1024;
 		const auto& ManifestOptions = Translation.Selection->ManifestOptions;
-		const auto& Trees = Entry ? Translation.Selection->Entries.at(std::string(Entry->ShaderType)).SourceTrees : Translation.Selection->SourceTrees;
+		const auto& Trees = Variant ? Translation.Selection->Entries.at(*Variant).SourceTrees : Translation.Selection->SourceTrees;
 		for (const auto Index : Trees)
 		{
 			const auto& Dependency = Translation.Selection->Dependencies[Index];
@@ -904,7 +907,8 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		std::ranges::sort(OrderedEntries);
 		for (const auto& Name : OrderedEntries)
 		{
-			const auto& Entry = *FindMaterialShaderEntry(Name);
+			const auto& Entry = *FindMaterialShaderEntry(Name.ShaderType);
+			if (std::ranges::contains(Request.EntryPoints, Entry.Name)) continue;
 			Request.EntryPoints.emplace_back(Entry.Name);
 			Request.Frequencies.push_back(Entry.Frequency);
 		}
@@ -917,14 +921,15 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		const auto* Descriptor = FindMaterialShaderEntry(Contract.Shader.ShaderType);
 		if (!Descriptor) return std::unexpected("Material shader entry is unavailable.");
 		if (!Translation.TranslationData) return std::unexpected("Material translation is unavailable.");
-		auto Request = MakeCommonMaterialShaderRequest(Translation, Descriptor);
+		const auto Variant = Contract.GetVariant();
+		auto Request = MakeCommonMaterialShaderRequest(Translation, &Variant);
 		if (const auto Generated = GenerateMaterialProgramSlangImpl(Translation.TranslationData->IR,
 			Translation.UniformExpressionSet.Layout, Translation.ActiveCollections, Request.Source,
-			Translation.Evaluation, Descriptor, nullptr, true); !Generated)
+			Translation.Evaluation, &Variant, nullptr, true); !Generated)
 			return std::unexpected(Generated.error());
 		Request.VirtualPath = "/Generated/MaterialStages/" + FXxHash128::HashBuffer(Request.Source).ToString();
 		Request.EntryPoints = {Contract.Shader.EntryPoint}; Request.Frequencies = {Contract.Shader.Frequency};
-		Request.Macros = Translation.Selection->Entries.at(Contract.Shader.ShaderType).Macros;
+		Request.Macros = Translation.Selection->Entries.at(Variant).Macros;
 		Request.Macros.emplace_back("DURIN_PARAMETER_SCHEMA", std::format("\"{}\"", Contract.ParameterSchemaIdentity.ToString()));
 		if (!std::ranges::any_of(Request.Macros, [](const auto& M) { return M.Name == "DURIN_STAGE_PARAMETER_SPACES"; }))
 			Request.Macros.emplace_back("DURIN_STAGE_PARAMETER_SPACES", "1");
@@ -978,10 +983,10 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 		std::vector<FShaderCompileJob> Jobs;
 		for (const auto& Contract : Translation.Entries)
 		{
-			const auto& Type = Contract.Shader.ShaderType;
-			const auto Stage = std::ranges::find(Translation.CompiledShaders, Type, &FMaterialCompiledShader::ShaderType);
-			if (Stage == Translation.CompiledShaders.end()) return std::unexpected("Missing material shader entry: " + Type);
-			const auto* Prior = Previous ? Previous->FindCompiledShader(Type) : nullptr;
+			const auto Variant = Contract.GetVariant();
+			const auto Stage = std::ranges::find(Translation.CompiledShaders, Variant, &FMaterialCompiledShader::Variant);
+			if (Stage == Translation.CompiledShaders.end()) return std::unexpected("Missing material shader entry: " + Variant.ShaderType);
+			const auto* Prior = Previous ? Previous->FindCompiledShader(Variant) : nullptr;
 			if (Prior && Translation.TranslationData && Translation.TranslationData == Previous->TranslationData
 				&& Stage->DependencyHash == Prior->DependencyHash && !Prior->InputHash.IsZero())
 			{
@@ -989,7 +994,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				continue;
 			}
 			auto Request = GenerateStageRequest(Translation, Contract);
-			if (!Request) return std::unexpected("Failed to generate material shader entry: " + Type + ". " + Request.error());
+			if (!Request) return std::unexpected("Failed to generate material shader entry: " + Variant.ShaderType + ". " + Request.error());
 			Stage->InputHash = HashStageInput(Translation, Contract, *Request);
 			if (Prior && Prior->InputHash == Stage->InputHash)
 				static_cast<FShaderCode&>(*Stage) = *Prior;

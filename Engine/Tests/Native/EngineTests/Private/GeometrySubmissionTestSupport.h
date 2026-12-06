@@ -34,6 +34,8 @@ namespace Durin::Tests
 		}
 	};
 
+	enum class ETestTriangleLayout { SideBySide, ReversedWinding, DepthOverlap };
+
 	// Independent interleaved geometry: no asset, LOD, section, or local factory.
 	struct FProceduralGeometry
 	{
@@ -41,7 +43,8 @@ namespace Durin::Tests
 		FGeometryBufferView Vertices;
 		FGeometryBufferView Indices;
 		FGeometryBufferView Instances;
-		static auto Create(FRHICommandListImmediate& CommandList, uint64 Generation, bool bCustom) -> FProceduralGeometry
+		static auto Create(FRHICommandListImmediate& CommandList, uint64 Generation, bool bCustom,
+			ETestTriangleLayout Layout = ETestTriangleLayout::SideBySide) -> FProceduralGeometry
 		{
 			struct FVertex
 			{
@@ -51,10 +54,25 @@ namespace Durin::Tests
 				FVector2f UV[4]{};
 				FVector4f Color{1};
 			};
-			const std::array<FVertex, 6> Data{{
+			std::array<FVertex, 6> Data{{
 				{{-0.8f, -0.7f, 0.5f}}, {{-0.1f, -0.7f, 0.5f}}, {{-0.45f, 0.7f, 0.5f}},
 				{{0.1f, -0.7f, 0.5f}}, {{0.8f, -0.7f, 0.5f}}, {{0.45f, 0.7f, 0.5f}}
 			}};
+			if (Layout == ETestTriangleLayout::DepthOverlap)
+			{
+				// Identity projection, forward Z. The middle overlaps, while the outer edges remain exposed.
+				Data[0].Position = {-0.75f, -0.7f, 0.25f};
+				Data[1].Position = { 0.45f, -0.7f, 0.25f};
+				Data[2].Position = {-0.15f,  0.7f, 0.25f};
+				Data[3].Position = {-0.45f, -0.7f, 0.75f};
+				Data[4].Position = { 0.75f, -0.7f, 0.75f};
+				Data[5].Position = { 0.15f,  0.7f, 0.75f};
+			}
+			if (Layout == ETestTriangleLayout::ReversedWinding)
+			{
+				std::swap(Data[1], Data[2]);
+				std::swap(Data[4], Data[5]);
+			}
 			auto Desc = FRHIBufferCreateDesc::Create("IndependentGeometry", sizeof(Data), sizeof(FVertex), EBufferUsageFlags::VertexBuffer | EBufferUsageFlags::Static);
 			Desc.InitialData = {Data.data(), sizeof(Data)};
 			FProceduralGeometry Result;

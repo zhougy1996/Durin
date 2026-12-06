@@ -119,6 +119,11 @@ namespace Durin
 		MaterialPolicy(InMaterialPolicy), MaterialEnvironment(InMaterialEnvironment)
 	{
 		if (Description) {
+			auto& Additional = Description->AdditionalPermutationIds;
+			std::ranges::sort(Additional);
+			checkf(!std::ranges::contains(Additional, Description->PermutationId)
+				&& std::ranges::adjacent_find(Additional) == Additional.end(),
+				"Material shader permutation IDs must be unique within a registered type.");
 			checkf(Description->GetRequiredProperties, "Generated Material Shader entries must declare their required properties.");
 			checkf((InFrequency != EShaderFrequency::Vertex || Description->VertexFactory)
 				&& (Description->Domain != EMaterialDomain::PostProcess || (!Description->VertexFactory && InFrequency == EShaderFrequency::Fragment)),
@@ -186,7 +191,7 @@ namespace Durin
 	auto FMaterialShaderType::ShouldCompileMaterialPermutation(const FMaterialShaderPermutationParameters& P) const -> bool
 	{
 		if (!Description || P.ShaderType != this || P.Frequency != GetFrequency() || P.EntryPoint != GetEntryPoint()
-			|| P.PermutationId != Description->PermutationId || Description->Domain != P.Domain || (!P.bIncludeEditorPasses && Description->bEditorOnly)
+			|| (P.PermutationId != Description->PermutationId && !std::ranges::contains(Description->AdditionalPermutationIds, P.PermutationId)) || Description->Domain != P.Domain || (!P.bIncludeEditorPasses && Description->bEditorOnly)
 			|| !(Description->BlendModes & (1u << uint8(P.Properties.BlendMode)))
 			|| (P.Domain == EMaterialDomain::Surface && (!(Description->GeometryUsage & P.Properties.GeometryUsage)
 				|| !(Description->PassUsage & P.Properties.PassUsage)))) return false;
@@ -200,16 +205,17 @@ namespace Durin
 		if (P.VertexFactoryType) P.VertexFactoryType->ModifyCompilationEnvironment(P, O);
 		if (MaterialEnvironment) MaterialEnvironment(P, O);
 	}
-	auto GetMaterialShaderCompilationOptions(std::string_view Name, const FMaterialStaticProperties& Properties,
+	auto GetMaterialShaderCompilationOptions(const FMaterialShaderVariant& Variant, const FMaterialStaticProperties& Properties,
 		EMaterialDomain Domain, const FMaterialCompilerEnvironment& E) -> FShaderCompileOptions
 	{
+		const auto& Name = Variant.ShaderType;
 		const auto* D = FindMaterialShaderEntry(Name);
 		check(D);
 		const auto* Type = *std::ranges::find_if(FMaterialShaderType::GetTypeList(), [&](const auto* T) { return T->GetName() == Name; });
 		FMaterialShaderPermutationParameters P;
 		P.ShaderType = Type; P.VirtualShaderPath = Type->GetVirtualShaderPath(); P.EntryPoint = D->Name; P.Frequency = D->Frequency;
 		P.Target = E.Target == "metal-library-1" ? MetalLibraryShaderTarget : E.Target.starts_with("metal") ? MetalShaderTarget : VulkanShaderTarget;
-		P.PermutationId = D->PermutationId; P.VertexFactoryType = D->VertexFactory ? D->VertexFactory() : nullptr;
+		P.PermutationId = Variant.PermutationId; P.VertexFactoryType = D->VertexFactory ? D->VertexFactory() : nullptr;
 		P.Domain = Domain; P.Properties = CanonicalizeMaterialShaderProperties(Properties);
 		uint8 AvailablePasses = 0;
 		for (const auto& Entry : GetMaterialShaderEntries()) if (Entry.Frequency == EShaderFrequency::Fragment && (!Entry.bEditorOnly || E.bIncludeEditorPasses)) AvailablePasses |= Entry.PassUsage;
@@ -237,7 +243,13 @@ namespace Durin
 			P.PermutationId = D.PermutationId; P.VertexFactoryType = D.VertexFactory ? D.VertexFactory() : nullptr;
 			P.Domain = Domain; P.Properties = CanonicalizeMaterialShaderProperties(Properties); P.Properties.PassUsage &= Passes; P.bIncludeEditorPasses = Editor;
 			if (Environment) { P.Quality = Environment->Quality; P.FeatureLevel = Environment->FeatureLevel; }
-			if (Type->ShouldCompileMaterialPermutation(P)) Result.emplace_back(D.ShaderType);
+			const auto Select = [&](uint32 Id) {
+				P.PermutationId = Id;
+				if (Type->ShouldCompileMaterialPermutation(P))
+					Result.push_back({std::string(D.ShaderType), Id, P.VertexFactoryType ? std::string(P.VertexFactoryType->GetName()) : std::string{}});
+			};
+			Select(D.PermutationId);
+			for (const uint32 Id : D.AdditionalPermutationIds) Select(Id);
 		}
 		return Result;
 	}

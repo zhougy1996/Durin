@@ -482,7 +482,7 @@ TEST_F(FMaterialAsyncCompileTests, RetainedRequestTracksShaderAndVertexFactoryRe
 	auto RegistrationChange = Compile();
 	ASSERT_TRUE(RegistrationChange);
 	EXPECT_NE(RegistrationChange->ShaderMapId, ShaderChange->ShaderMapId);
-	EXPECT_TRUE(std::ranges::contains(RegistrationChange->RequiredEntries, Alternate.GetName()));
+	EXPECT_TRUE(std::ranges::contains(RegistrationChange->RequiredEntries, Alternate.GetName(), &FMaterialShaderVariant::ShaderType));
 
 	UseAlternateFactory = true;
 	auto FactoryChange = Compile();

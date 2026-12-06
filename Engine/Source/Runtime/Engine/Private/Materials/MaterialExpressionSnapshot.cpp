@@ -574,9 +574,8 @@ namespace Durin
 		for (const DMaterialInterface* Layer = &Material; Layer && Layer != Owner; Layer = Layer->GetParent())
 			if (const auto* Instance = Cast<DMaterialInstance>(Layer)) Instances.push_back(Instance);
 		for (const auto* Instance : Instances | std::views::reverse)
-			for (const auto& Override : Instance->GetStaticBoolOverrides())
+			for (const auto& Override : Instance->GetEnabledStaticBoolOverrides())
 			{
-				if (!Override.bOverride) continue;
 				const auto Named = Summary->StaticNames.find(Override.ParameterInfo.Name);
 				const auto Found = Override.ParameterInfo.IsGlobal() && Named != Summary->StaticNames.end()
 					? std::ranges::find(StaticBools, Named->second, &FMaterialCompilerEnvironment::FStaticBoolValue::DeclarationId)
@@ -712,13 +711,7 @@ namespace Durin
 		-> std::shared_ptr<const FMaterialParameterReachability>
 	{
 		check(IsInGameThread());
-		if (GetAssetRuntimeConfiguration().RequiresCookedPayload())
-		{
-			auto Result = std::make_shared<FMaterialParameterReachability>();
-			Result->Validation.Diagnostics.push_back({.Message = "Cooked material programs are unavailable."});
-			return Result;
-		}
-		if (IsDynamicInstance())
+		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload())
 		{
 			const auto Program = GetGameThreadShaderMap();
 			if (Program && ParameterReachability && ParameterReachabilityProgram.lock() == Program)

@@ -748,6 +748,8 @@ durin_add_native_test(MaterialCookTests
 		TextureEditor
 		MeshBuilder
 		$<TARGET_NAME_IF_EXISTS:Water>
+	RUNTIME_ONLY_TARGETS TextureCompressor
+	RUNTIME_ONLY_RATIONALE "Cook loads the texture build provider for material parameter assets."
 	COMPILE_DEFINITIONS DURIN_MATERIAL_WATER_TESTS=$<TARGET_EXISTS:Water>
 	DATA_DIRECTORIES ${DURIN_PROJECT_ROOT_DIR}/Tests/Data/AssetImport ${CMAKE_CURRENT_SOURCE_DIR}/Data
 	REQUIRES editor
@@ -758,6 +760,18 @@ durin_add_native_test(MaterialCookTests
 )
 
 if(WIN32 AND NOT DURIN_WITH_EDITOR)
+	durin_add_native_test(MaterialCookGameDrawTests
+		KIND qualification
+		DOMAINS material material-cook
+		MODULES engine renderer vulkan-rhi
+		BACKENDS vulkan
+		STACKS renderer
+		SOURCES Private/Materials/MaterialCookGameDrawTests.cpp
+		INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
+		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI
+		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
+		HEAVY_RUNTIME_RATIONALE "Replays an Editor Cook corpus in a runtime-only Vulkan process and verifies both material draws by readback."
+	)
 	durin_add_native_test(MaterialGamePreparationTests
 		KIND integration
 		DOMAINS material material-cook
@@ -767,8 +781,8 @@ if(WIN32 AND NOT DURIN_WITH_EDITOR)
 	)
 else()
 	durin_exclude_native_test_sources(
-		RATIONALE "Exercises cooked-only preparation in a Win64 Game process."
-		SOURCES Private/Materials/MaterialGamePreparationTests.cpp)
+		RATIONALE "Exercises cooked-only preparation and drawing in a Win64 Game process."
+		SOURCES Private/Materials/MaterialGamePreparationTests.cpp Private/Materials/MaterialCookGameDrawTests.cpp)
 endif()
 
 durin_add_native_test(MaterialPackageTests

@@ -39,9 +39,9 @@ namespace Durin
 		float CompileTime = 0;
 
 		// Pass processors supply their selected shader type. Shared vertex entries serve multiple passes.
-		auto FindCompiledShader(std::string_view ShaderType) const -> const FMaterialCompiledShader*
+		auto FindCompiledShader(const FMaterialShaderVariant& Variant) const -> const FMaterialCompiledShader*
 		{
-			const auto It = std::ranges::find(CompiledShaders, ShaderType, &FMaterialCompiledShader::ShaderType);
+			const auto It = std::ranges::find(CompiledShaders, Variant, &FMaterialCompiledShader::Variant);
 			return It == CompiledShaders.end() ? nullptr : &*It;
 		}
 		ENGINE_API auto FindShaderIndex(const FShaderType& Type, const FVertexFactoryType* Factory,
