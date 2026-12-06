@@ -67,7 +67,6 @@ namespace Durin
 	{
 		FRHIUniformBufferLayout UniformLayout;
 		UniformLayout.StaticSlot = Type.StaticSlot;
-		std::vector<FBufferViewRHIRef> Views;
 		std::vector<FRHIResource*> References;
 		for (const auto& Member : Type.Members)
 		{
@@ -75,18 +74,9 @@ namespace Durin
 			require(Member.Kind == ERDGParameterMemberKind::BufferSRV && Member.ArraySize == 1
 				&& Member.ShaderBindingType == ERHIBindingType::StorageBuffer);
 			const auto View = *reinterpret_cast<const FRDGBufferSRVRef*>(Parameters + Member.Offset);
-			FBufferViewRHIRef StorageView;
-			if (View)
-			{
-				auto* Buffer = Resources.GetBuffer(View->Buffer);
-				const auto ViewType = EnumHasAnyFlags(Buffer->GetUsage(), EBufferUsageFlags::ByteAddressBuffer)
-					? ERHIBufferViewType::ByteAddressStorage : ERHIBufferViewType::StructuredStorage;
-				const FRHIBufferViewDesc Desc{View->Offset, View->Size, ViewType};
-				require(ValidateBufferViewDesc(Buffer, Desc).has_value());
-				StorageView = new FRHIBufferView(Buffer, Desc);
-			}
-			Views.push_back(StorageView);
-			References.push_back(StorageView.GetReference());
+			auto* StorageView = View ? Resources.GetDeclaredBufferView(View) : nullptr;
+			require(!View || StorageView);
+			References.push_back(StorageView);
 			UniformLayout.Resources.push_back({Member.ShaderBindingType, INDEX_NONE_U32,
 				Type.StaticSlot == ERHIUniformBufferStaticSlot::Count ? "" : Member.ShaderBindingName});
 		}
@@ -203,6 +193,7 @@ namespace Durin
 			requiref(Resource.Texture, "Missing RDG backing for {}.", Name);
 			requiref(TextureBackingIsCompatible(DescribeTexture(*Resource.Texture), Request.TextureDesc),
 				"Incompatible RDG texture backing for {}.", Name);
+			State->Resources[Id].GraphTexture->Native = Resource.Texture.GetReference();
 			if (!Resource.TextureViews) Resource.TextureViews = std::make_shared<FRHITextureViewCache>();
 		}
 		else
@@ -210,6 +201,7 @@ namespace Durin
 			requiref(Resource.Buffer, "Missing RDG backing for {}.", Name);
 			requiref(BufferBackingIsCompatible(Resource.Buffer->GetDesc(), Request.BufferDesc),
 				"Incompatible RDG buffer backing for {}.", Name);
+			State->Resources[Id].GraphBuffer->Native = Resource.Buffer.GetReference();
 		}
 		if (Diagnostics)
 		{
@@ -224,10 +216,13 @@ namespace Durin
 	auto FRDGBuilder::ReleaseResource(FExecutionContext& Context, uint32 Id) -> void
 	{
 		auto& Backing = State->Execution.Backings[Id];
+		if (auto& Texture = State->Resources[Id].GraphTexture) Texture->Native = nullptr;
+		if (auto& Buffer = State->Resources[Id].GraphBuffer) Buffer->Native = nullptr;
 		Context.Allocator->Release(Compiled->AllocationRequests[Compiled->AllocationRequestIndices[Id]], Backing);
 		Backing.Texture = nullptr;
 		Backing.Buffer = nullptr;
 		Backing.TextureViews.reset();
+		Backing.BufferViews.clear();
 	}
 
 	auto FRDGBuilder::PrepareExecution(FExecutionContext& Context, FRDGAllocator* Allocator) -> void
@@ -247,9 +242,15 @@ namespace Durin
 			Context.Retirement = std::make_shared<FRDGAllocationRetirement>();
 		for (const auto& [Physical, Index] : State->ExternalResources)
 		{
+			if (auto& Texture = State->Resources[Index].GraphTexture) Texture->Native = Compiled->Resources[Index].Texture.GetReference();
+			if (auto& Buffer = State->Resources[Index].GraphBuffer) Buffer->Native = Compiled->Resources[Index].Buffer.GetReference();
 			Backings[Index].Texture = Compiled->Resources[Index].Texture;
 			Backings[Index].Buffer = Compiled->Resources[Index].Buffer;
-			if (Backings[Index].Texture) Backings[Index].TextureViews = std::make_shared<FRHITextureViewCache>();
+			if (Backings[Index].Texture)
+			{
+				const auto& Cache = State->Resources[Index].ExternalViewCache;
+				Backings[Index].TextureViews = Cache ? Cache : std::make_shared<FRHITextureViewCache>();
+			}
 		}
 		Context.Lowered.resize(Compiled->Passes.size() + 1);
 		Context.Acquires.resize(Compiled->ExecutionPlan.Batches.size());
@@ -308,7 +309,7 @@ namespace Durin
 		}
 	}
 
-	auto FRDGBuilder::BeginRasterPass(FRHICommandListImmediate& Commands, uint32 Index) -> void
+	auto FRDGBuilder::BeginRasterPass(FRHICommandList& Commands, uint32 Index) -> void
 	{
 		const auto& Pass = Compiled->Passes[Index];
 		const auto& Declaration = State->Passes[Pass.DeclarationIndex];
@@ -316,12 +317,12 @@ namespace Durin
 		auto& Layout = Info.RenderTargetLayout;
 		std::ranges::copy(Declaration.Raster->ColorClearValues, Info.ColorClearValues);
 		Info.DepthStencilClearValue = Declaration.Raster->DepthStencilClearValue;
-		for (const auto& Attachment : Compiled->RuntimePasses[Index].RasterAttachments)
+		for (const auto& Attachment : Declaration.GetRasterAttachments())
 		{
 			const auto& Backing = State->Execution.Backings[Attachment.ResourceIndex];
 			const auto Binding = MakeRDGNativeAttachmentBinding({
-				.Texture = Backing.Texture.GetReference(), .Range = Attachment.Range,
-				.LoadAction = Attachment.LoadAction, .StoreAction = Attachment.StoreAction,
+				.Texture = Backing.Texture.GetReference(), .Range = Attachment.TextureRange,
+				.LoadAction = Attachment.LoadAction, .StoreAction = Attachment.bStore ? ERHIRenderTargetStoreAction::Store : ERHIRenderTargetStoreAction::DontCare,
 				.Access = Attachment.Access, .bGraphBoundary = true, .ViewCache = Backing.TextureViews.get()});
 			if (Attachment.Access == ERHIAccess::ColorAttachmentReadWrite)
 			{
@@ -378,6 +379,17 @@ namespace Durin
 				View->bPrepared = true;
 				++State->Execution.AllocationStatistics.TextureViewsPrepared;
 			}
+			for (const auto* View : Compiled->RuntimePasses[Index].BufferViews)
+			{
+				if (View->Native) continue;
+				auto* Buffer = View->Buffer->Native;
+				auto& Views = State->Execution.Backings[View->Buffer->Index].BufferViews;
+				const auto Desc = View->GetNativeDesc();
+				FBufferViewRHIRef Native = GDynamicRHI ? GDynamicRHI->RHICreateBufferView(Buffer, Desc)
+					: FBufferViewRHIRef(new FRHIBufferView(Buffer, Desc));
+				require(Native);
+				View->Native = Views.emplace_back(std::move(Native)).GetReference();
+			}
 			for (auto* Uniform : Compiled->RuntimePasses[Index].UniformBuffers)
 			{
 				if (Uniform->Native) continue;
@@ -422,9 +434,11 @@ namespace Durin
 			const auto& Pass = Compiled->Passes[PassIndex];
 			const auto& Runtime = Compiled->RuntimePasses[PassIndex];
 			const FRDGPassResources Resources(*this, PassIndex);
-			const FRDGParameterResolver Resolver(PassCommands, Resources, Runtime.ParameterLayout,
-				Runtime.OptionalAliases, Runtime.Parameters, Pass.Name, Pass.Type);
-			(*Runtime.RecordingExecute)(PassCommands, Resolver);
+			const FRDGRecordingScope Scope(PassCommands, Resources, Runtime.ParameterLayout,
+				Runtime.Parameters, Pass.Name, Pass.Type);
+			if (Pass.bRaster) BeginRasterPass(PassCommands, PassIndex);
+			(*Runtime.RecordingExecute)(PassCommands);
+			if (Pass.bRaster) PassCommands.EndRenderPass();
 			PassCommands.FinishRecording();
 			return PassCommands;
 		};
@@ -455,6 +469,13 @@ namespace Durin
 				for (uint32 Index = FirstPassIndex; Index < EndPassIndex; ++Index) AcquirePass(Index);
 				PendingRecordings.RecordTasks.reserve(EndPassIndex - FirstPassIndex);
 				for (uint32 PassIndex = FirstPassIndex; PassIndex < EndPassIndex; ++PassIndex)
+				{
+					const auto& Runtime = Compiled->RuntimePasses[PassIndex];
+					std::array<Tasks::FTask, FCompiledState::MaxParallelRecordingPasses> Inputs;
+					size_t Count = 0;
+					for (uint32 Distance = 1; Distance <= PassIndex - FirstPassIndex; ++Distance)
+						if (Runtime.RecordingPrerequisiteMask & (1u << (Distance - 1)))
+							Inputs[Count++] = PendingRecordings.RecordTasks[PassIndex - FirstPassIndex - Distance];
 					PendingRecordings.RecordTasks.push_back(Tasks::LaunchTask("RDG.RecordPass",
 						[this, RecordOwnedPassCommands, PassIndex]() noexcept -> FRHICommandList {
 							try { return RecordOwnedPassCommands(PassIndex); }
@@ -462,7 +483,8 @@ namespace Durin
 								requiref(false, "RDG parallel pass recording failed in {}: {}", Compiled->Passes[PassIndex].Name, Error.what());
 								std::terminate();
 							}
-						}));
+						}, std::span(Inputs).first(Count)));
+				}
 			}
 			// Consume in pass order; later recorders may still be using the graph.
 			PendingRecordings.RecordTasks[PendingRecordings.NextTaskIndex].Wait();
@@ -547,9 +569,9 @@ namespace Durin
 					RecordAliases(Uploads, UploadIndex);
 					RecordBarriers(Uploads, UploadIndex);
 					const FRDGPassResources Resources(*this, UploadIndex);
-					const FRDGParameterResolver Resolver(Uploads, Resources, Runtime.ParameterLayout,
-						Runtime.OptionalAliases, Runtime.Parameters, Pass.Name, Pass.Type);
-					(*Runtime.RecordingExecute)(Uploads, Resolver);
+					const FRDGRecordingScope Scope(Uploads, Resources, Runtime.ParameterLayout,
+						Runtime.Parameters, Pass.Name, Pass.Type);
+					(*Runtime.RecordingExecute)(Uploads);
 				}
 				Uploads.FinishRecording();
 				CommandList.QueueCommandList(std::move(Uploads));
@@ -567,25 +589,20 @@ namespace Durin
 					RecordAliases(CommandList, Index);
 					RecordBarriers(CommandList, Index);
 					const FRDGPassResources Resources(*this, Index);
-					const FRDGParameterResolver Resolver(CommandList, Resources, Runtime.ParameterLayout,
-						Runtime.OptionalAliases, Runtime.Parameters, Pass.Name, Pass.Type);
-					if (Pass.bRasterBegin)
+					const FRDGRecordingScope Scope(CommandList, Resources, Runtime.ParameterLayout,
+						Runtime.Parameters, Pass.Name, Pass.Type);
+					const bool bOwned = Runtime.RecordingExecute && *Runtime.RecordingExecute;
+					if (Pass.bRasterBegin && !bOwned)
 					{
-						const auto& Options = *State->Passes[Pass.DeclarationIndex].Raster;
-						if (Options.ShouldExecute && !Options.ShouldExecute(Resolver))
-						{
-							ReleasePass(Index);
-							continue;
-						}
 						BeginRasterPass(CommandList, Index);
 						Raster.bOpen = true;
 					}
 					if ((Runtime.ParameterizedExecute && *Runtime.ParameterizedExecute)
-						|| (Runtime.RecordingExecute && *Runtime.RecordingExecute))
+						|| bOwned)
 					{
 						DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PassCallback");
 						DURIN_PROFILE_CPU_ZONE_TEXT(std::string_view(Pass.Name).substr(0, 128));
-						if (Runtime.RecordingExecute && *Runtime.RecordingExecute)
+						if (bOwned)
 						{
 							auto PassCommands = TakeRecordedPassCommands(Index);
 							State->Execution.PassDrawCounts[Index] = PassCommands.GetNumRecordedDrawCommands();
@@ -594,11 +611,11 @@ namespace Durin
 						else
 						{
 							const auto DrawCountBeforePass = CommandList.GetNumRecordedDrawCommands();
-							(*Runtime.ParameterizedExecute)(CommandList, Resolver);
+							(*Runtime.ParameterizedExecute)(CommandList);
 							State->Execution.PassDrawCounts[Index] = CommandList.GetNumRecordedDrawCommands() - DrawCountBeforePass;
 						}
 					}
-					if (Pass.bRasterEnd)
+					if (Pass.bRasterEnd && !bOwned)
 					{
 						CommandList.EndRenderPass();
 						Raster.bOpen = false;
@@ -653,10 +670,38 @@ namespace Durin
 				Defaults[Slot] ? Defaults[Slot]->Native.GetReference() : nullptr);
 	}
 
-	auto FRDGPassResources::GetDeclaredTextureView(const FRDGTextureView* View) const -> FRHITextureView*
+	auto FRDGPassResources::ValidateReadback(const FRDGBufferAccess& Source) const -> void
 	{
-		const auto& Views = Graph.Compiled->RuntimePasses[PassIndex].TextureViews;
+		require(Source.Buffer && Source.Buffer->Owner == Graph.GetGraphId());
+		const auto& Pass = Graph.State->Passes[Graph.Compiled->Passes[PassIndex].DeclarationIndex];
+		requiref(std::ranges::any_of(Pass.Uses, [&](const FGraphUse& Use) {
+			return Use.ResourceIndex == Source.Buffer->Index && Use.Access == ERHIAccess::TransferRead
+				&& Use.Use == ERDGUse::Read && Source.Offset >= Use.BufferOffset && Source.Size <= Use.BufferSize
+				&& Source.Offset - Use.BufferOffset <= Use.BufferSize - Source.Size;
+		}), "RDG pass '{}' readback exceeds its declared transfer read.", Pass.Name);
+	}
+
+	template<ERDGResourceKind Kind>
+	auto FRDGPassResources::GetDeclaredResource(const TRDGResource<Kind>* Resource) const -> typename TRDGResource<Kind>::FNative*
+	{
+		requiref(Resource && Resource->Owner == Graph.GetGraphId(), "RDG resource belongs to a different graph.");
+		const auto& Pass = Graph.Compiled->Passes[PassIndex];
+		requiref(std::ranges::contains(Graph.Compiled->RuntimePasses[PassIndex].DirectResourceIndices, Resource->Index),
+			"Render graph pass '{}' accessed undeclared {} resource '{}'.", Pass.Name,
+			Kind == ERDGResourceKind::Texture ? "texture" : "buffer", Graph.Compiled->Resources[Resource->Index].Name);
+		requiref(Resource->Native, "RDG resource has no backing during pass '{}'.", Pass.Name);
+		return Resource->Native;
+	}
+
+	auto FRDGPassResources::GetDeclaredBufferView(const FRDGBufferView* View) const -> FRHIBufferView*
+	{
+		const auto& Views = Graph.Compiled->RuntimePasses[PassIndex].BufferViews;
 		return std::ranges::contains(Views, View) ? View->Native : nullptr;
+	}
+
+	auto FRDGPassResources::DeclaresTextureView(const FRDGTextureView* View) const -> bool
+	{
+		return std::ranges::contains(Graph.Compiled->RuntimePasses[PassIndex].TextureViews, View);
 	}
 
 	auto FRDGPassResources::GetDeclaredUniformBuffer(uint64 Owner, const void* Data) const -> FRHIUniformBuffer*
@@ -667,13 +712,16 @@ namespace Durin
 		return nullptr;
 	}
 
-	auto FRDGPassResources::GetDeclaredAttachment(std::string_view FieldPath) const -> FRDGAttachmentView
+	auto FRDGPassResources::GetDeclaredAttachment(FRDGTextureRef Texture, const FRHITextureSubresourceRange& Range,
+		ERHIAccess Access, ERHIRenderTargetLoadAction Load, ERHIRenderTargetStoreAction Store) const -> FRDGAttachmentView
 	{
 		const auto& Pass = Graph.State->Passes[Graph.Compiled->Passes[PassIndex].DeclarationIndex];
-		const auto Use = std::ranges::find(Pass.Uses, FieldPath, &FGraphUse::ParameterPath);
-		if (Use == Pass.Uses.end()) return {};
-		requiref(Use->bGraphAttachment,
-			"Render graph pass '{}' resolved an unavailable attachment '{}'.", Pass.Name, FieldPath);
+		require(Texture->Owner == Graph.GetGraphId());
+		const auto Use = std::ranges::find_if(Pass.Uses, [&](const FGraphUse& Use) {
+			return Use.bGraphAttachment && Use.ResourceIndex == Texture->Index && Use.TextureRange == Range
+				&& Use.Access == Access && Use.LoadAction == Load && Use.bStore == (Store == ERHIRenderTargetStoreAction::Store);
+		});
+		requiref(Use != Pass.Uses.end(), "Render graph pass '{}' accessed an undeclared attachment range or action.", Pass.Name);
 		const auto& Backing = Graph.State->Execution.Backings[Use->ResourceIndex];
 		require(Backing.Texture);
 		return {Backing.Texture.GetReference(), Use->TextureRange, Use->LoadAction,
@@ -687,92 +735,14 @@ namespace Durin
 		return *Graph.State->Execution.Backings[Handle->Index].TextureViews;
 	}
 
-	auto FRDGPassResources::GetTexture(
-		FRDGTextureRef Handle) const -> FRHITexture*
+	auto FRDGPassResources::GetTexture(FRDGTextureRef Texture) const -> FRHITexture*
 	{
-		requiref(Handle && Handle->Owner == Graph.Compiled->Owner
-			&& Handle->Index < Graph.Compiled->Resources.size(),
-			"Render graph callback used an invalid texture handle.");
-		requiref(PassIndex < Graph.Compiled->RuntimePasses.size(), "Invalid RDG runtime pass index {}.", PassIndex);
-		checkf(std::ranges::find(Graph.Compiled->RuntimePasses[PassIndex].ResourceIndices,
-				Handle->Index) != Graph.Compiled->RuntimePasses[PassIndex].ResourceIndices.end(),
-			"Render graph pass '{}' accessed undeclared texture resource {} ('{}').",
-			PassIndex < Graph.Compiled->Passes.size()
-				? Graph.Compiled->Passes[PassIndex].Name : "<invalid>", Handle->Index,
-			Handle->Index < Graph.Compiled->Resources.size()
-				? Graph.Compiled->Resources[Handle->Index].Name : "<invalid>");
-		const auto& Resource = Graph.Compiled->Resources[Handle->Index];
-		const auto& Backing = Graph.State->Execution.Backings[Handle->Index];
-		requiref(Resource.Kind == ERDGResourceKind::Texture && Backing.Texture, "Render graph callback resolved an unavailable texture.");
-		return Backing.Texture.GetReference();
+		return GetDeclaredResource(Texture);
 	}
 
-	auto FRDGPassResources::GetBuffer(
-		FRDGBufferRef Handle) const -> FRHIBuffer*
+	auto FRDGPassResources::GetBuffer(FRDGBufferRef Buffer) const -> FRHIBuffer*
 	{
-		requiref(Handle && Handle->Owner == Graph.Compiled->Owner
-			&& Handle->Index < Graph.Compiled->Resources.size(),
-			"Render graph callback used an invalid buffer handle.");
-		requiref(PassIndex < Graph.Compiled->RuntimePasses.size(), "Invalid RDG runtime pass index {}.", PassIndex);
-		checkf(std::ranges::find(Graph.Compiled->RuntimePasses[PassIndex].ResourceIndices,
-				Handle->Index) != Graph.Compiled->RuntimePasses[PassIndex].ResourceIndices.end(),
-			"Render graph pass '{}' accessed undeclared buffer resource {} ('{}').",
-			PassIndex < Graph.Compiled->Passes.size()
-				? Graph.Compiled->Passes[PassIndex].Name : "<invalid>", Handle->Index,
-			Handle->Index < Graph.Compiled->Resources.size()
-				? Graph.Compiled->Resources[Handle->Index].Name : "<invalid>");
-		const auto& Resource = Graph.Compiled->Resources[Handle->Index];
-		const auto& Backing = Graph.State->Execution.Backings[Handle->Index];
-		requiref(Resource.Kind == ERDGResourceKind::Buffer && Backing.Buffer, "Render graph callback resolved an unavailable buffer.");
-		return Backing.Buffer.GetReference();
-	}
-
-	auto FRDGBuilder::ResolveValueAfterExecute(uint64 Owner, uint32 Index,
-		const std::type_info* TypeIdentity) const -> const void*
-	{
-		requiref(State->Lifecycle == ERDGBuilderState::Recorded,
-			"Reading a render graph result requires successful execution.");
-		requiref(Owner == Compiled->Owner && Index < Compiled->Resources.size(),
-			"Reading a render graph result used an invalid typed value handle.");
-		const auto& Resource = Compiled->Resources[Index];
-		requiref(Resource.ValueTypeIdentity != nullptr && *Resource.ValueTypeIdentity == *TypeIdentity,
-			"Reading a render graph result used a wrongly typed value handle.");
-		checkf(std::ranges::any_of(Compiled->RuntimePasses, [Index](const auto& Pass) {
-			return std::ranges::any_of(Pass.ValueUses, [Index](const auto& Use) {
-				return Use.first == Index && Use.second == ERDGUse::Write;
-			});
-		}), "Reading a render graph result requires an executed producer.");
-		requiref(Resource.ValueStorageIndex < State->ValueStorage.Allocations.size()
-			&& State->ValueStorage.Allocations[Resource.ValueStorageIndex]->bConstructed,
-			"Reading a render graph result resolved unavailable typed value storage.");
-		return State->ValueStorage.Allocations[Resource.ValueStorageIndex]->Data;
-	}
-
-	auto FRDGPassResources::ResolveValue(uint64 Owner, uint32 Index,
-		const std::type_info* TypeIdentity, bool bWrite) const -> void*
-	{
-		requiref(Owner == Graph.Compiled->Owner
-			&& Index < Graph.Compiled->Resources.size(),
-			"Render graph callback used an invalid typed value handle.");
-		const auto& Resource = Graph.Compiled->Resources[Index];
-		requiref(Resource.ValueTypeIdentity != nullptr
-			&& *Resource.ValueTypeIdentity == *TypeIdentity,
-			"Render graph callback used a wrongly typed value handle.");
-		requiref(PassIndex < Graph.Compiled->RuntimePasses.size(), "Invalid RDG runtime pass index {}.", PassIndex);
-		checkf(std::ranges::any_of(Graph.Compiled->RuntimePasses[PassIndex].ValueUses,
-				[&](const auto& Use) {
-					return Use.first == Index && Use.second == (bWrite
-						? ERDGUse::Write : ERDGUse::Read);
-				}),
-			"Render graph pass '{}' accessed typed value '{}' with an undeclared "
-			"or wrong-direction capability.",
-			PassIndex < Graph.Compiled->Passes.size()
-				? Graph.Compiled->Passes[PassIndex].Name : "<invalid>", Resource.Name);
-		requiref(Resource.ValueStorageIndex
-			< Graph.State->ValueStorage.Allocations.size(),
-			"Render graph callback resolved unavailable typed value storage.");
-		return Graph.State->ValueStorage.Allocations[
-			Resource.ValueStorageIndex]->Data;
+		return GetDeclaredResource(Buffer);
 	}
 
 }

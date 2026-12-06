@@ -36,11 +36,30 @@ namespace Durin
 {
 	namespace
 	{
-		BEGIN_RDG_PARAMETERS(FInteropDispatchParameters)
+		BEGIN_RDG_PARAMETERS(FInteropInitializeParameters)
 			RDG_PARAMETER_FIELD(Buffer, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
-			RDG_PARAMETER_FIELD(Texture, (FRDGTextureAccess), MakeRDGTextureAccessMetadata)
+			RDG_PARAMETER_FIELD(Texture, (FRDGTextureUAVRef), MakeRDGComputeTextureUAVMetadata, ERDGUse::Write, true)
 		END_RDG_PARAMETERS();
-		DEFINE_RDG_PARAMETERS(FInteropDispatchParameters)
+		DEFINE_RDG_PARAMETERS(FInteropInitializeParameters)
+
+		BEGIN_RDG_PARAMETERS(FInteropUpdateParameters)
+			RDG_PARAMETER_FIELD(Buffer, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+			RDG_PARAMETER_FIELD(Texture, (FRDGTextureUAVRef), MakeRDGComputeTextureUAVMetadata, ERDGUse::ReadWrite, false)
+		END_RDG_PARAMETERS();
+		DEFINE_RDG_PARAMETERS(FInteropUpdateParameters)
+
+		BEGIN_RDG_PARAMETERS(FRasterSamplingParameters)
+			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
+			RDG_PARAMETER_FIELD(Image, (FRDGTextureAccess), MakeRDGTextureAccessMetadata)
+		END_RDG_PARAMETERS();
+		DEFINE_RDG_PARAMETERS(FRasterSamplingParameters)
+
+		BEGIN_RDG_PARAMETERS(FRasterBufferParameters)
+			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
+			RDG_PARAMETER_FIELD(Words, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+		END_RDG_PARAMETERS();
+		DEFINE_RDG_PARAMETERS(FRasterBufferParameters)
+
 
 		constexpr uint32 TestMipCount = 3;
 		constexpr uint32 TestTextureCount = 6;
@@ -1538,35 +1557,34 @@ namespace Durin
 						ERHIAccess::Discard, ERHIAccess::ComputeShaderReadWrite);
 					const auto GraphImage = Graph.RegisterExternalTexture(OutputImage, "Image",
 						ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
-					for (uint32 Index = 0; Index < 3; ++Index)
+					const auto ImageUAV = Graph.CreateUAV(GraphImage, WholeColor);
+					auto AddDispatch = [&](uint32 Index, auto Params)
 					{
 						const auto Use = Index == 0 ? ERDGUse::Write : ERDGUse::ReadWrite;
-						auto Params = Graph.AllocParameters<FInteropDispatchParameters>();
 						Params->Buffer = {GraphBuffer, 0, 16, Use, ERHIAccess::ComputeShaderReadWrite, Index == 0};
-						Params->Texture = {GraphImage, WholeColor, Use, ERHIAccess::ComputeShaderReadWrite, Index == 0};
+						Params->Texture = ImageUAV;
 						const auto Pass = Graph.AddPass("Dispatch" + std::to_string(Index),
 							ERDGPassType::Compute, Params, [Pipeline, SecondPipeline, Shader, SecondShader, Index](FRHICommandListImmediate& List,
-								const FInteropDispatchParameters& P, const FRDGParameterResolver& Resolver) {
-								auto* Texture = Resolver.GetTexture(P.Texture);
-								auto Desc = MakeDefaultTextureViewDesc(*Texture, ERHITextureViewUsage::Storage);
-								Desc.Range = P.Texture.Range;
-								auto StorageView = Resolver.GetTextureViewCache(P.Texture.Texture).GetOrCreate(Texture, Desc);
+								const auto& P) {
 								List.SwitchPipeline(ERHIPipeline::Compute);
 								List.SetComputePipelineState(Index == 0 ? *Pipeline : *SecondPipeline);
 								const uint32 Increment = Index == 0 ? 0 : 1;
 								List.PushConstants(EShaderStageFlags::Compute, 0, sizeof(Increment), &Increment);
 								std::array Parameters{
-									FRHIShaderParameterResource{.Resource = Resolver.GetBuffer(P.Buffer),
+									FRHIShaderParameterResource{.Resource = P.Buffer.Buffer->GetRHI(),
 										.SetIndex = 0, .BindingIndex = 0, .Type = ERHIBindingType::StorageBuffer,
 										.Offset = static_cast<uint32>(P.Buffer.Offset), .Size = static_cast<uint32>(P.Buffer.Size)},
-									FRHIShaderParameterResource{.Resource = StorageView.GetReference(),
+									FRHIShaderParameterResource{.Resource = P.Texture->GetRHI(),
 										.SetIndex = 0, .BindingIndex = 1, .Type = ERHIBindingType::StorageImage}};
 								List.SetShaderParameters(Index == 0 ? Shader : SecondShader, Parameters);
 								List.Dispatch(4, 1, 1);
 								List.SwitchPipeline(ERHIPipeline::None);
 							});
 						Graph.SetPassAsyncComputeEligible(Pass);
-					}
+					};
+					AddDispatch(0, Graph.AllocParameters<FInteropInitializeParameters>());
+					for (uint32 Index = 1; Index < 3; ++Index)
+						AddDispatch(Index, Graph.AllocParameters<FInteropUpdateParameters>());
 					Graph.Execute(Commands);
 
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::None);
@@ -2061,14 +2079,14 @@ namespace Durin
 		ASSERT_TRUE(ValidationConfig.Set("on"));
 
 		FShaderCompileOptions Options;
-		Options.EntryPoints = {"VertexMain", "StorageMain", "SampleMain"};
+		Options.EntryPoints = {"VertexMain", "StorageMain", "SampleMain", "StoreWordMain", "ReadWordMain"};
 		Options.Frequencies = {EShaderFrequency::Vertex,
-			EShaderFrequency::Fragment, EShaderFrequency::Fragment};
+			EShaderFrequency::Fragment, EShaderFrequency::Fragment, EShaderFrequency::Fragment, EShaderFrequency::Fragment};
 		const FShaderCompilerOutput Compiled = FSlangShaderCompiler().Compile(
 			(std::filesystem::path(DURIN_TEST_DATA_DIR) / "DualUseTexture.slang").string(),
 			Options);
 		ASSERT_TRUE(Compiled) << FormatShaderCompilerErrors(Compiled.Errors);
-		ASSERT_EQ(Compiled.CompiledShaders.size(), 3u);
+		ASSERT_EQ(Compiled.CompiledShaders.size(), 5u);
 
 		for (const char* Mode : {"inline", "threaded"})
 		{
@@ -2130,9 +2148,10 @@ namespace Durin
 				Attachment.FinalLayout = ERHITextureLayout::ShaderReadOnly;
 				Attachment.FinalAccess = ERHIAccess::GraphicsShaderRead;
 				auto MakePipeline = [&](FRHIShader* Fragment, ERHIBindingType Type,
-					const char* Name) {
+					const char* Name, ERHIColorWriteMask Mask = ERHIColorWriteMask::All) {
 					FGraphicsPipelineStateInitializer Initializer;
 					Initializer.RenderTargetLayout = Layout;
+					Initializer.BlendState = RHICreateBlendState({FRHIColorBlendState{.ColorWriteMask = Mask}});
 					Initializer.BoundShaders = {Vertex, Fragment};
 					Initializer.VertexDeclaration = VertexDeclaration;
 					auto& Bindings = Initializer.PipelineLayout.BindingLayouts
@@ -2174,14 +2193,11 @@ namespace Durin
 				FTextureRHIRef StorageTarget1 = MakeTarget("DualUseStorageTarget1", false);
 				ASSERT_TRUE(StorageTarget0 && SampleTarget && StorageTarget1);
 
-				auto Draw = [&](FRHITexture* Target, FRHIGraphicsPipelineState* Pipeline,
-					FRHIShader* Shader, FRHITextureView* View, ERHIBindingType Type) {
-					FRHIRenderPassInfo Pass;
-					Pass.RenderTargetLayout = Layout;
-					Pass.ColorRenderTargets[0] = Target;
-					Commands.BeginRenderPass(Pass, "DualUseDescriptorPass");
+				auto RecordDraw = [&](FRHIGraphicsPipelineState* Pipeline, FRHIShader* Shader,
+					FRHITextureView* View, ERHIBindingType Type, uint32 Left) {
 					Commands.SetGraphicsPipelineState(*Pipeline);
-					Commands.SetViewport(0, 0, 0, 4, 4, 1);
+					Commands.SetViewport(float(Left), 0, 0, 4, 4, 1);
+					Commands.SetScissor(float(Left), 0, float(4 - Left), 4);
 					std::array Image{FRHIShaderParameterResource{
 						.Resource = View, .SetIndex = 0, .BindingIndex = 0,
 						.ArrayElement = 0, .Type = Type}};
@@ -2195,6 +2211,14 @@ namespace Durin
 						Commands.SetShaderParameters(Shader, SamplerParameter);
 					}
 					Commands.Draw({.VertexCount = 3});
+				};
+				auto Draw = [&](FRHITexture* Target, FRHIGraphicsPipelineState* Pipeline,
+					FRHIShader* Shader, FRHITextureView* View, ERHIBindingType Type) {
+					FRHIRenderPassInfo Pass;
+					Pass.RenderTargetLayout = Layout;
+					Pass.ColorRenderTargets[0] = Target;
+					Commands.BeginRenderPass(Pass, "DualUseDescriptorPass");
+					RecordDraw(Pipeline, Shader, View, Type, 0);
 					Commands.EndRenderPass();
 				};
 
@@ -2224,6 +2248,128 @@ namespace Durin
 				EXPECT_NEAR(std::to_integer<uint8>(Pixels[1]), 128, 1);
 				EXPECT_NEAR(std::to_integer<uint8>(Pixels[2]), 191, 1);
 				EXPECT_EQ(Pixels[3], std::byte{255});
+				// Exercise the same descriptors through two graph-owned raster draws.
+				// Red in the left half proves the first draw survived the second pass load.
+				Attachment = MakeRDGAttachmentLayout(EPixelFormat::RGBA8_UNORM,
+					ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::Clear);
+				const auto SeedView = GDynamicRHI->RHICreateTextureView(StorageTarget0,
+					MakeDefaultTextureViewDesc(*StorageTarget0, ERHITextureViewUsage::Sampled));
+				const auto FirstSample = MakePipeline(SampleFragment, ERHIBindingType::Texture, "FirstSample", ERHIColorWriteMask::Red);
+				const auto FirstStore = MakePipeline(StorageFragment, ERHIBindingType::StorageImage, "FirstStore", ERHIColorWriteMask::Red);
+				const auto SecondSample = MakePipeline(SampleFragment, ERHIBindingType::Texture, "SecondSample");
+				ASSERT_TRUE(SeedView && FirstSample && FirstStore && SecondSample);
+				for (bool bWriteInput : {false, true})
+				{
+					SCOPED_TRACE(bWriteInput);
+					const auto Input = bWriteInput ? RHICreateTexture(FRHITextureCreateDesc::Create2D("DrawProducedInput", 4, 4,
+						EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::Storage)) : DualUse;
+					ASSERT_TRUE(Input);
+					const auto ReadView = GDynamicRHI->RHICreateTextureView(Input, MakeDefaultTextureViewDesc(*Input, ERHITextureViewUsage::Sampled));
+					const auto WriteView = GDynamicRHI->RHICreateTextureView(Input, MakeDefaultTextureViewDesc(*Input, ERHITextureViewUsage::Storage));
+					ASSERT_TRUE(ReadView && WriteView);
+					const auto Output = MakeTarget("RasterOutput", true);
+					FRDGBuilder Graph;
+					const auto Color = Graph.RegisterExternalTexture(Output, "Output", ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
+					const auto Sampled = Graph.RegisterExternalTexture(Input, "Input", bWriteInput ? ERHIAccess::Discard
+						: ERHIAccess::GraphicsShaderReadWrite, ERHIAccess::GraphicsShaderRead);
+					auto First = Graph.AllocParameters<FRasterSamplingParameters>();
+					First->RenderTargets[0] = {Color, Whole, ERHIRenderTargetLoadAction::Clear};
+					if (bWriteInput)
+						First->Image = {Sampled, Whole, ERDGUse::Write, ERHIAccess::GraphicsShaderReadWrite, true};
+					else
+						First->Image = {Graph.RegisterExternalTexture(StorageTarget0, "Seed", ERHIAccess::GraphicsShaderRead,
+							ERHIAccess::GraphicsShaderRead), Whole, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
+					Graph.AddRasterPass("FirstDraw", First, [&](FRHICommandListImmediate&) {
+						if (bWriteInput) RecordDraw(FirstStore, StorageFragment, WriteView, ERHIBindingType::StorageImage, 0);
+						else RecordDraw(FirstSample, SampleFragment, SeedView, ERHIBindingType::Texture, 0);
+					});
+					auto Second = Graph.AllocParameters<FRasterSamplingParameters>();
+					Second->RenderTargets[0] = {Color, Whole, ERHIRenderTargetLoadAction::Load};
+					Second->Image = {Sampled, Whole, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
+					Graph.AddRasterPass("SecondDraw", Second, [&](FRHICommandListImmediate&) {
+						RecordDraw(SecondSample, SampleFragment, ReadView, ERHIBindingType::Texture, 2);
+					});
+					Graph.Execute(Commands);
+					ASSERT_EQ(Graph.GetPasses().size(), 2u);
+					EXPECT_EQ(Graph.GetPasses()[0].bRasterEnd, bWriteInput);
+					EXPECT_EQ(Graph.GetPasses()[1].bRasterBegin, bWriteInput);
+					const auto Capture = Graph.Capture();
+					const auto Resource = std::ranges::find(Capture.Resources, "Input", &FRDGResourceCapture::Name);
+					ASSERT_NE(Resource, Capture.Resources.end());
+					const uint32 Prologue = bWriteInput ? 1u : 0u;
+					EXPECT_EQ(std::ranges::count_if(Capture.Transitions, [&](const auto& Event) {
+						return Event.ResourceId == Resource->ResourceId && Event.Kind == ERDGTransitionKind::RHIBarrier
+							&& Event.PassIndex == Prologue && Event.After == ERHIAccess::GraphicsShaderRead;
+					}), 1);
+					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, Pixels));
+					ASSERT_EQ(Pixels.size(), 64u);
+					for (size_t Offset = 0; Offset < Pixels.size(); Offset += 4)
+					{
+						const bool bRight = (Offset / 4) % 4 >= 2;
+						EXPECT_NEAR(std::to_integer<uint8>(Pixels[Offset]), 64, 1);
+						EXPECT_NEAR(std::to_integer<uint8>(Pixels[Offset + 1]), bRight ? 128 : 0, 1);
+						EXPECT_NEAR(std::to_integer<uint8>(Pixels[Offset + 2]), bRight ? 191 : 0, 1);
+					}
+				}
+				const auto StoreWord = MakeShader(3);
+				const auto ReadWord = MakeShader(4);
+				ASSERT_TRUE(StoreWord && ReadWord);
+				const auto StorePSO = MakePipeline(StoreWord, ERHIBindingType::StorageBuffer, "StoreWord");
+				const auto ReadPSO = MakePipeline(ReadWord, ERHIBindingType::StorageBuffer, "ReadWord");
+				ASSERT_TRUE(StorePSO && ReadPSO);
+				for (bool bOverlap : {false, true})
+				{
+					SCOPED_TRACE(bOverlap);
+					const auto Output = MakeTarget("RasterBufferOutput", true);
+					ASSERT_TRUE(Output);
+					FRDGBuilder Graph;
+					const auto Color = Graph.RegisterExternalTexture(Output, "Color", ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
+					const auto Backing = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create("Words", 1536, 4, EBufferUsageFlags::StructuredBuffer
+						| EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::ShaderResource | EBufferUsageFlags::DestinationCopy));
+					ASSERT_TRUE(Backing);
+					const auto Words = Graph.RegisterExternalBuffer(Backing, "Words", ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
+					std::array<uint32, 384> Initial;
+					Initial.fill(32);
+					Initial[320] = 96;
+					Graph.QueueBufferUpload(Words, 0, std::as_bytes(std::span{Initial}));
+					auto AddDraw = [&](bool bStore, uint64 Offset, uint64 Size, float Left) {
+						auto P = Graph.AllocParameters<FRasterBufferParameters>();
+						P->RenderTargets[0] = {Color, Whole, bStore ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
+						P->Words = {Words, Offset, Size, bStore ? ERDGUse::ReadWrite : ERDGUse::Read,
+							bStore ? ERHIAccess::GraphicsShaderReadWrite : ERHIAccess::GraphicsShaderRead};
+						Graph.AddRasterPass(bStore ? "Store" : "Read", P, [&, bStore, Left](FRHICommandListImmediate& List, const FRasterBufferParameters& Params) {
+							List.SetGraphicsPipelineState(*(bStore ? StorePSO : ReadPSO));
+							List.SetViewport(Left, 0, 0, 4, 4, 1);
+							List.SetScissor(Left, 0, 4 - Left, 4);
+							List.SetShaderParameters(bStore ? StoreWord : ReadWord, std::array{FRHIShaderParameterResource{
+								.Resource = Params.Words.Buffer->GetRHI(), .SetIndex = 0, .BindingIndex = 0, .Type = ERHIBindingType::StorageBuffer,
+								.Offset = static_cast<uint32>(Params.Words.Offset), .Size = static_cast<uint32>(Params.Words.Size)}});
+							List.Draw({.VertexCount = 3});
+						});
+					};
+					AddDraw(true, 256, 512, 0);
+					AddDraw(false, bOverlap ? 512 : 768, 512, 2);
+					AddDraw(false, 1280, 256, 3);
+					Graph.Execute(Commands);
+					const auto& Passes = Graph.GetPasses();
+					ASSERT_GE(Passes.size(), 3u);
+					EXPECT_TRUE(Passes[Passes.size() - 3].bRasterEnd);
+					EXPECT_TRUE(Passes[Passes.size() - 2].bRasterBegin);
+					EXPECT_FALSE(Passes[Passes.size() - 2].bRasterEnd);
+					EXPECT_FALSE(Passes.back().bRasterBegin);
+					EXPECT_TRUE(Passes.back().bRasterEnd);
+					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, Pixels));
+					ASSERT_EQ(Pixels.size(), 64u);
+					for (size_t Offset = 0; Offset < Pixels.size(); Offset += 4)
+					{
+						const auto Column = (Offset / 4) % 4;
+						const bool bRight = Column >= 2;
+						EXPECT_EQ(std::to_integer<uint8>(Pixels[Offset]), bRight ? 0 : 255);
+						EXPECT_EQ(std::to_integer<uint8>(Pixels[Offset + 1]), Column == 3 ? 96 : (bRight ? (bOverlap ? 224 : 32) : 0));
+						EXPECT_EQ(Pixels[Offset + 2], std::byte{0});
+						EXPECT_EQ(Pixels[Offset + 3], std::byte{255});
+					}
+				}
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);
 				EXPECT_EQ(Backend.GetDebugMessageStatistics().ErrorCount, 0u);
 			});

@@ -5,48 +5,14 @@ namespace Durin
 {
 	template<typename ParameterStruct, typename ExecuteFunction>
 	requires CRDGParameters<ParameterStruct>
-		&& (std::invocable<ExecuteFunction&, FRHICommandListImmediate&, const ParameterStruct&, const FRDGParameterResolver&>
+		&& (std::invocable<ExecuteFunction&, FRHICommandListImmediate&, const ParameterStruct&>
 			|| std::invocable<ExecuteFunction&, FRHICommandListImmediate&>)
 	auto FRDGBuilder::AddRasterPass(std::string_view Name, const TRDGParametersRef<ParameterStruct>& Parameters,
 		ExecuteFunction&& ExecuteCallback, const FRDGRasterPassOptions& Options) -> FRDGPassHandle
 	{
-		const auto Pass = AddPass(Name, ERDGPassType::Graphics, Parameters,
-			[Callback = std::forward<ExecuteFunction>(ExecuteCallback)](FRHICommandListImmediate& Cmd,
-				const ParameterStruct& Data, const FRDGParameterResolver& Resolver) mutable {
-				if constexpr (std::invocable<ExecuteFunction&, FRHICommandListImmediate&, const ParameterStruct&, const FRDGParameterResolver&>)
-					std::invoke(Callback, Cmd, Data, Resolver);
-				else
-					std::invoke(Callback, Cmd);
-			});
+		const auto Pass = AddPass(Name, ERDGPassType::Graphics, Parameters, std::forward<ExecuteFunction>(ExecuteCallback));
 		SetRasterPass(Pass, Options);
 		return Pass;
-	}
-
-	template<typename T>
-	auto FRDGBuilder::ReadValueAfterExecute(TRDGValueHandle<T> Handle) const -> const T&
-	{
-		return *static_cast<const T*>(ResolveValueAfterExecute(Handle.Owner,
-			Handle.Index, &typeid(T)));
-	}
-
-	template<typename T, typename... Args>
-	requires std::constructible_from<T, Args...> && std::destructible<T>
-	auto FRDGBuilder::CreateValue(std::string_view Name, std::string_view StableTypeName,
-		Args&&... ConstructorArgs) -> TRDGValueHandle<T>
-	{
-		RequireBuilding();
-		static_assert(std::is_object_v<T> && !std::is_const_v<T>
-			&& !std::is_volatile_v<T>,
-			"Render graph values require an unqualified object type");
-		uint32 Index = 0;
-		void* Storage = AllocateValueStorage(Name, StableTypeName,
-			&typeid(T), sizeof(T), alignof(T),
-			[](void* Value) { std::destroy_at(static_cast<T*>(Value)); }, Index);
-		FStorageConstructionScope Construction(*this);
-		std::construct_at(static_cast<T*>(Storage),
-			std::forward<Args>(ConstructorArgs)...);
-		MarkValueStorageConstructed(Index);
-		return {GetGraphId(), Index};
 	}
 
 	template<typename ParameterStruct>
@@ -76,43 +42,32 @@ namespace Durin
 
 	template<typename ParameterStruct, typename ExecuteFunction>
 	requires CRDGParameters<ParameterStruct>
-		&& std::invocable<ExecuteFunction&, FRHICommandListImmediate&,
-			const ParameterStruct&, const FRDGParameterResolver&>
-		&& (!std::invocable<ExecuteFunction&, FRHICommandList&, const ParameterStruct&, const FRDGParameterResolver&>)
-	auto FRDGBuilder::AddPass(std::string_view Name, ERDGPassType Type,
-		const TRDGParametersRef<ParameterStruct>& Parameters,
-		ExecuteFunction&& ExecuteCallback) -> FRDGPassHandle
-	{
-		RequireBuilding();
-		const ParameterStruct* TypedData = Parameters.Data;
-		FRDGParameterizedPassExecute ErasedExecute =
-			[TypedData, Callback = std::forward<ExecuteFunction>(ExecuteCallback)](
-				FRHICommandListImmediate& CommandList,
-				const FRDGParameterResolver& Resolver) mutable {
-				std::invoke(Callback, CommandList,
-					*TypedData, Resolver);
-			};
-		Parameters.bSubmitted = true;
-		return AddParameterizedPass(Name, Type, Parameters.Layout, Parameters.Data, Parameters.AllocationIndex,
-			Parameters.Lifetime.lock(), std::move(ErasedExecute));
-	}
-
-	template<typename ParameterStruct, typename ExecuteFunction>
-	requires CRDGParameters<ParameterStruct>
-		&& std::invocable<ExecuteFunction&, FRHICommandList&, const ParameterStruct&, const FRDGParameterResolver&>
+		&& (RDGPrivate::CPassRecorder<ExecuteFunction, const ParameterStruct&>
+			|| RDGPrivate::CPassRecorder<ExecuteFunction>)
 	auto FRDGBuilder::AddPass(std::string_view Name, ERDGPassType Type,
 		const TRDGParametersRef<ParameterStruct>& Parameters, ExecuteFunction&& ExecuteCallback) -> FRDGPassHandle
 	{
 		RequireBuilding();
-		const ParameterStruct* TypedData = Parameters.Data;
-		FRDGRecordingPassExecute ErasedExecute =
-			[TypedData, Callback = std::forward<ExecuteFunction>(ExecuteCallback)](
-				FRHICommandList& CommandList, const FRDGParameterResolver& Resolver) mutable {
-				std::invoke(Callback, CommandList, *TypedData, Resolver);
-			};
+		// Preserve the existing recording mode for callbacks accepting both forms.
+		constexpr bool bWithParameters = RDGPrivate::CPassRecorder<ExecuteFunction, const ParameterStruct&>;
+		constexpr bool bOwnedList = bWithParameters
+			? std::invocable<ExecuteFunction&, FRHICommandList&, const ParameterStruct&>
+			: std::invocable<ExecuteFunction&, FRHICommandList&>;
+		using CommandListType = std::conditional_t<bOwnedList, FRHICommandList, FRHICommandListImmediate>;
+		auto Record = [Data = Parameters.Data, Callback = std::forward<ExecuteFunction>(ExecuteCallback)](
+			CommandListType& Commands) mutable {
+			if constexpr (bWithParameters)
+				std::invoke(Callback, Commands, *Data);
+			else
+				std::invoke(Callback, Commands);
+		};
 		Parameters.bSubmitted = true;
-		return AddParameterizedPass(Name, Type, Parameters.Layout, Parameters.Data, Parameters.AllocationIndex,
-			Parameters.Lifetime.lock(), {}, std::move(ErasedExecute));
+		if constexpr (bOwnedList)
+			return AddParameterizedPass(Name, Type, Parameters.Layout, Parameters.Data, Parameters.AllocationIndex,
+				Parameters.Lifetime.lock(), {}, std::move(Record));
+		else
+			return AddParameterizedPass(Name, Type, Parameters.Layout, Parameters.Data, Parameters.AllocationIndex,
+				Parameters.Lifetime.lock(), std::move(Record));
 	}
 
 	template<typename ParameterStruct>
@@ -121,18 +76,9 @@ namespace Durin
 		const TRDGParametersRef<ParameterStruct>& Parameters,
 		FRDGPassExecute Execute) -> FRDGPassHandle
 	{
-		return AddPass(Name, Type, Parameters,
-			[Callback = std::move(Execute)](FRHICommandListImmediate& CommandList,
-				const ParameterStruct&, const FRDGParameterResolver& Resolver) {
-				if (Callback) Callback(CommandList, Resolver.Resources);
-			});
-	}
-
-	template<typename T>
-	auto FRDGBuilder::UseValue(FRDGPassHandle Pass,
-		TRDGValueHandle<T> Value, ERDGUse Use) -> void
-	{
-		UseValueErased(Pass, Value.Owner, Value.Index,
-			&typeid(T), Use);
+		RequireBuilding();
+		Parameters.bSubmitted = true;
+		return AddParameterizedPass(Name, Type, Parameters.Layout, Parameters.Data, Parameters.AllocationIndex,
+			Parameters.Lifetime.lock(), std::move(Execute));
 	}
 } // namespace Durin

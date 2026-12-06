@@ -30,7 +30,7 @@ namespace Durin
 {
 	BEGIN_RDG_PARAMETERS(FMaterialTestParameters)
 		RDG_PARAMETER_FIELD(Scene, (FMaterialSceneTexturePassParameters), MakeRDGNestedFieldMetadata)
-		RDG_PARAMETER_FIELD(Output, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
+		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
 	END_RDG_PARAMETERS();
 	DEFINE_RDG_PARAMETERS(FMaterialTestParameters)
 	#undef DURIN_MATERIAL_TEST_PARAMETERS
@@ -41,7 +41,7 @@ namespace Durin
 			"MaterialTestOutput", 4, 4, EPixelFormat::RGBA16_FLOAT)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)}, "MaterialTestOutput");
 		auto Parameters = Graph.AllocParameters<FMaterialTestParameters>();
-		Parameters->Output = {Output, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::DontCare};
+		Parameters->RenderTargets[0] = {Output, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::DontCare};
 		return Parameters;
 	}
 
@@ -140,7 +140,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			EXPECT_EQ(Parameters->Scene.PostProcessInput0->Texture, ColorHandle);
 			ASSERT_EQ(bool(Parameters->Scene.SceneDepth), Depth);
 			if (Depth) EXPECT_EQ(Parameters->Scene.SceneDepth->Texture, DepthHandle);
-			const auto OutputHandle = Parameters->Output.Texture;
+			const auto OutputHandle = Parameters->RenderTargets[0].Texture;
 			const FShaderCode& PixelCode = Program.CompiledShaders[0];
 			const auto MakeShader = [&](const FShaderCode& Code) { auto Desc=FRHIShaderCreateDesc::Create("SceneInputShader",Code.Frequency,Code.Code,Code.CodeHash); Desc.SetEntryPoint(Code.BinaryEntryPoint.c_str()); return GDynamicRHI->RHICreateShader(Desc); };
 			const auto Vertex=MakeShader(VertexCode), Fragment=MakeShader(PixelCode); ASSERT_TRUE(Vertex); ASSERT_TRUE(Fragment);
@@ -157,7 +157,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			auto MissingProvider = Parameters->Scene;
 			MissingProvider.PostProcessInput0 = {};
 			EXPECT_FALSE(PrepareMaterialSceneTextureBindings(Commands, Accepted, MissingProvider));
-			const auto Pass=Graph.AddRasterPass("Material.SceneTextures",Parameters,[&](FRHICommandListImmediate& Cmd,const FMaterialTestParameters& P,const FRDGParameterResolver&) {
+			const auto Pass=Graph.AddRasterPass("Material.SceneTextures",Parameters,[&](FRHICommandListImmediate& Cmd,const FMaterialTestParameters& P) {
 				RendererPrivate::FMaterialViewUniform View; View.Viewport={0,0,4,4}; View.ReciprocalViewport={.25f,.25f,0,0};
 				const auto ViewBuffer=Cmd.CreateUniformBufferRange(&View,sizeof(View));
 				std::vector<FRHIShaderParameterResource> Bindings;

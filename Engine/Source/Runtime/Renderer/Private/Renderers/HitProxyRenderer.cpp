@@ -1,6 +1,8 @@
 #include "Renderers/SceneRenderingService.h"
 #include "Renderers/MaterialShaderInputs.h"
 #include "Resources/RenderTargetLayouts.h"
+#include "RDG/RDG.h"
+#include "RDG/RDGParameterStruct.h"
 #include "Renderers/MeshRendererShared.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Renderers/MeshPipelineDescription.h"
@@ -116,9 +118,15 @@ namespace Durin
 			return Hash.Finalize();
 		}
 
+		BEGIN_RDG_PARAMETERS(FHitProxyPassParameters)
+			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
+			RDG_PARAMETER_FIELD(OverlayVertices, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
+		END_RDG_PARAMETERS();
+		DEFINE_RDG_PARAMETERS(FHitProxyPassParameters)
+
 		auto MakeHitProxyLayout() -> FRHIRenderTargetLayout
 		{
-			auto Layout = RenderTargetLayouts::MakeSceneTargets();
+			auto Layout = RenderTargetLayouts::MakeGraphSceneTargets();
 			Layout.ColorAttachments[0].RenderTarget.Format = FHitProxyPixel::Format;
 			return Layout;
 		}
@@ -321,45 +329,54 @@ namespace Durin
 			OverlayBuffer = GDynamicRHI->RHICreateBuffer(Commands, BufferDesc);
 			if (!OverlayBuffer) { return {}; }
 			Commands.WriteBuffer(OverlayBuffer, Vertices.data(), Bytes, 0);
-			const std::array BufferTransitions{FRHIBufferTransition{
-				OverlayBuffer, 0, Bytes, ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead}};
-			Commands.TransitionBuffers(BufferTransitions);
 		}
 		const auto Color = RHICreateTexture(FRHITextureCreateDesc::Create2D("HitProxyIds", uint32(Width), uint32(Height), FHitProxyPixel::Format)
-			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
+			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::SourceCopy | ETextureCreateFlags::CPUReadback));
 		const auto Depth = RHICreateTexture(FRHITextureCreateDesc::Create2D("HitProxyDepth", uint32(Width), uint32(Height), EPixelFormat::D32)
 			.SetFlags(ETextureCreateFlags::DepthStencilTargetable));
 		if (!Color || !Depth) { return {}; }
-		FRHIRenderPassInfo Pass;
-		Pass.RenderTargetLayout = MakeHitProxyLayout();
-		Pass.ColorRenderTargets[0] = Color;
-		Pass.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 0.f);
-		Pass.DepthStencilRenderTarget = Depth;
-		Pass.DepthStencilClearValue = FClearValueBinding(View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.f : 1.f, 0u);
-		Commands.BeginRenderPass(Pass, "HitProxies");
-		Commands.SetViewport(float(View.ViewRect.X), float(View.ViewRect.Y), 0.f, float(Width), float(Height), 1.f);
-		for (const auto& Item : Draws)
+		FRDGBuilder Graph;
+		auto Pass = Graph.AllocParameters<FHitProxyPassParameters>();
+		Pass->RenderTargets[0] = {Graph.RegisterExternalTexture(Color, "HitProxyIds", ERHIAccess::Discard, ERHIAccess::TransferRead),
+			{ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
+		Pass->RenderTargets.DepthStencil = {Graph.RegisterExternalTexture(Depth, "HitProxyDepth", ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite),
+			{ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
+		if (OverlayBuffer)
 		{
-			const auto* Command = Item.Command;
-			if (!Command || !Command->SubmitDraw(Commands)) { bReady = false; break; }
+			Pass->OverlayVertices = {Graph.RegisterExternalBuffer(OverlayBuffer, "HitProxyOverlays",
+				ERHIAccess::TransferWrite, ERHIAccess::VertexBufferRead), 0, OverlayBuffer->GetSize(),
+				ERDGUse::Read, ERHIAccess::VertexBufferRead};
 		}
-		if (bReady && OverlayBuffer)
-		{
-			Commands.BindVertexBuffer(0, OverlayBuffer, 0);
-			for (uint32 Foreground = 0; Foreground < 2; ++Foreground)
-			{
-				SetGraphicsPipelineState(Commands, *OverlayPipelines[Foreground]);
-				for (const uint32 Index : OverlayOrder)
+		FRDGRasterPassOptions Raster;
+		Raster.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 0.f);
+		Raster.DepthStencilClearValue = FClearValueBinding(View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.f : 1.f, 0u);
+		Graph.AddRasterPass("HitProxies", Pass,
+			[Params = &Pass.Get(), &View, &Draws, &bReady, &OverlayPipelines, &OverlayOrder,
+			 &Request, &OverlayIds, &OverlayFragment](FRHICommandListImmediate& Cmd) {
+				Cmd.SetViewport(float(View.ViewRect.X), float(View.ViewRect.Y), 0.f, float(View.ViewRect.X + View.ViewRect.Width), float(View.ViewRect.Y + View.ViewRect.Height), 1.f);
+				for (const auto& Item : Draws)
 				{
-					if (Request.Overlays[Index].bForeground != bool(Foreground)) continue;
-					FHitProxyOverlayFragmentShader::FParameters Parameters;
-					Parameters.Id = OverlayIds[Index];
-					SetShaderParameters(Commands, OverlayFragment, Parameters);
-					Commands.Draw({.VertexCount = 6, .FirstVertex = Index * 6});
+					const auto* Command = Item.Command;
+					if (!Command || !Command->SubmitDraw(Cmd)) { bReady = false; return; }
 				}
-			}
-		}
-		Commands.EndRenderPass();
+				if (Params->OverlayVertices.Buffer)
+				{
+					Cmd.BindVertexBuffer(0, Params->OverlayVertices.Buffer->GetRHI(), 0);
+					for (uint32 Foreground = 0; Foreground < 2; ++Foreground)
+					{
+						SetGraphicsPipelineState(Cmd, *OverlayPipelines[Foreground]);
+						for (const uint32 Index : OverlayOrder)
+						{
+							if (Request.Overlays[Index].bForeground != bool(Foreground)) continue;
+							FHitProxyOverlayFragmentShader::FParameters Parameters;
+							Parameters.Id = OverlayIds[Index];
+							SetShaderParameters(Cmd, OverlayFragment, Parameters);
+							Cmd.Draw({.VertexCount = 6, .FirstVertex = Index * 6});
+						}
+					}
+				}
+			}, Raster);
+		Graph.Execute(Commands);
 		if (!bReady) { return {}; }
 		FByteBuffer Pixels;
 		if (!Commands.ReadTexture2D(Color, 0, 0, Pixels)) return {};
@@ -394,8 +411,7 @@ namespace Durin::RendererPrivate
 			auto DescribeMeshDraw(const FMeshPipelineState& State, FGraphicsPipelineStateInitializer::EPrimitiveTopology Topology,
 				FMaterialShaderBlendModeKey, bool bReversedZ) const -> FMeshPipelineDescription override
 			{
-				FMeshPipelineDescription Result{.RenderTargets = RenderTargetLayouts::MakeSceneTargets(), .Topology = Topology, .Rasterizer = State.Rasterizer};
-				Result.RenderTargets.ColorAttachments[0].RenderTarget.Format = FHitProxyPixel::Format;
+				FMeshPipelineDescription Result{.RenderTargets = MakeHitProxyLayout(), .Topology = Topology, .Rasterizer = State.Rasterizer};
 				Result.Rasterizer.PolygonMode = ERHIPolygonMode::Fill;
 				Result.Depth.bEnableTest = Result.Depth.bEnableWrite = true;
 				Result.Depth.CompareOp = bReversedZ ? ERHIDepthCompareOp::GreaterOrEqual : ERHIDepthCompareOp::LessOrEqual;

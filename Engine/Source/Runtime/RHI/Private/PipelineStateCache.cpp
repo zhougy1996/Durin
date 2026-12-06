@@ -242,7 +242,9 @@ namespace Durin
 			requiref(Matches(Expected.RenderTarget, Actual.RenderTarget) && Expected.bHasResolveTarget == Actual.bHasResolveTarget
 				&& (!Expected.bHasResolveTarget || Matches(Expected.ResolveTarget, Actual.ResolveTarget)), "Graphics PSO color attachment mismatch.");
 		}
-		requiref(!Layout.bHasDepthStencil || Matches(Layout.DepthStencilAttachment, Active->DepthStencilAttachment), "Graphics PSO depth/stencil attachment mismatch.");
+		requiref(!Layout.bHasDepthStencil || (Matches(Layout.DepthStencilAttachment, Active->DepthStencilAttachment)
+			&& (Layout.DepthStencilAttachment.InitialAccess == ERHIAccess::DepthStencilRead)
+				== (Active->DepthStencilAttachment.InitialAccess == ERHIAccess::DepthStencilRead)), "Graphics PSO depth/stencil attachment mismatch.");
 		CommandList.SetGraphicsPipelineState(PipelineStateCache::GetAndOrCreateGraphicsPipelineState(CommandList, Initializer, Name));
 	}
 	auto SetComputePipelineState(FRHICommandListBase& CommandList, const FComputePipelineStateInitializer& Initializer, FName Name) -> void

@@ -1,42 +1,5 @@
 #include "RDGBuilderInternal.h"
 
-namespace Durin::RDGPrivate
-{
-	auto ParameterMemberKindName(ERDGParameterMemberKind Kind)
-		-> const char*
-	{
-		switch (Kind)
-		{
-		case ERDGParameterMemberKind::Texture: return "texture";
-		case ERDGParameterMemberKind::Buffer: return "buffer";
-		case ERDGParameterMemberKind::BufferSRV: return "buffer-srv";
-		case ERDGParameterMemberKind::BufferUAV: return "buffer-uav";
-		case ERDGParameterMemberKind::TextureAccess: return "texture-access";
-		case ERDGParameterMemberKind::TextureSRV: return "texture-srv";
-		case ERDGParameterMemberKind::TextureUAV: return "texture-uav";
-		case ERDGParameterMemberKind::BufferAccess: return "buffer-access";
-		case ERDGParameterMemberKind::ColorAttachmentBinding: return "color-attachment-binding";
-		case ERDGParameterMemberKind::DepthStencilAttachmentBinding: return "depth-stencil-attachment-binding";
-		case ERDGParameterMemberKind::Token: return "token";
-		case ERDGParameterMemberKind::ColorAttachment:
-			return "color-attachment";
-		case ERDGParameterMemberKind::DepthStencilAttachment:
-			return "depth-stencil-attachment";
-		case ERDGParameterMemberKind::ManagedColorAttachment:
-			return "managed-color-attachment";
-		case ERDGParameterMemberKind::ManagedDepthStencilAttachment:
-			return "managed-depth-stencil-attachment";
-		case ERDGParameterMemberKind::ManagedTexture:
-			return "managed-texture";
-		case ERDGParameterMemberKind::ValueRead: return "value-read";
-		case ERDGParameterMemberKind::ValueWrite: return "value-write";
-		case ERDGParameterMemberKind::Nested: return "nested";
-		case ERDGParameterMemberKind::Opaque: return "opaque";
-		}
-		return "unknown";
-	}
-}
-
 namespace Durin
 {
 	using namespace RDGPrivate;
@@ -98,7 +61,6 @@ namespace Durin
 			const auto& Lifetime = Compiled->ResourceLifetimes[Index];
 			Result->Resources.push_back({Index, Resource.Name, Resource.Kind, Resource.bExternal, "unused"});
 			auto& Capture = Result->Resources.back();
-			Capture.ValueType = Resource.ValueTypeName;
 			if (Resource.GraphTexture)
 			{
 				Capture.TextureFormat = Resource.GraphTexture->Desc.Format;
@@ -136,19 +98,23 @@ namespace Durin
 		std::vector<uint32> Versions(Cells.Ranges.size(), 0);
 		std::vector<uint32> VersionPasses(Cells.Ranges.size(), std::numeric_limits<uint32>::max());
 		std::vector<FPassTrackingUses> TrackingUses(Passes.size());
+		for (uint32 Index = 0; Index < Compiled->Passes.size(); ++Index)
 		{
-			for (const auto& Pass : Compiled->Passes)
-				TrackingUses[Pass.DeclarationIndex] = BuildTrackingUses(
-					Passes[Pass.DeclarationIndex]);
+			const auto& Pass = Compiled->Passes[Index];
+			TrackingUses[Pass.DeclarationIndex] = BuildTrackingUses(Passes[Pass.DeclarationIndex], Cells);
 		}
+		bool bMovedBarriers = false;
 		const bool bTraversed = TraverseExecutionStates(Cells, Compiled->Resources,
 			Passes, TrackingUses, Compiled->Passes, Compiled->ResourceLifetimes, State->Options.bEnableAsyncCompute,
 			[&](const FRDGTransitionCapture& Event, size_t) -> bool
 			{
 				auto Transition = Event;
-				if (!Event.bFinal && Event.Kind == ERDGTransitionKind::RHIBarrier
-					&& Compiled->Passes[Event.PassIndex].bRaster && !Compiled->Passes[Event.PassIndex].bRasterBegin)
-					Transition.Kind = ERDGTransitionKind::RasterOrdered;
+				if (!Event.bFinal)
+				{
+					Compiled->RasterIntervals[Event.PassIndex].PlaceBarrier(Transition,
+						Compiled->Resources[Event.ResourceId].Kind == ERDGResourceKind::Texture);
+					bMovedBarriers |= Transition.PassIndex != Event.PassIndex;
+				}
 				Result->Transitions.push_back(Transition);
 				return true;
 			}, [&](uint32 DeclarationIndex, const FGraphUse& Use, size_t CellIndex, const FRangeCell& Cell, bool bWrites)
@@ -165,6 +131,8 @@ namespace Durin
 					Use.ShaderBindingType});
 			}, [](uint32) { return true; });
 		requiref(bTraversed, "compiled RDG diagnostic traversal failed");
+		if (bMovedBarriers)
+			std::ranges::stable_sort(Result->Transitions, {}, &FRDGTransitionCapture::PassIndex);
 		Diagnostics = std::move(Result);
 	}
 

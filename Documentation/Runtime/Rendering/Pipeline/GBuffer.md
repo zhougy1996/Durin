@@ -56,8 +56,11 @@ supports above-water rendering and sky environment reflections.
 
 Graph construction forwards the shaded water color and depth when the reflection
 pipeline, environment inputs, lighting uniform or reflection view uniform is
-unavailable. Water shading owns the completion result in both cases. A rejected
-water shading draw fails the view and suppresses final output.
+unavailable. Depth and shading select opaque or masked water materials and batch
+their commands independently. Each pass skips rejected commands and continues
+drawing. A depth-only surface can occlude later geometry. Sky reflection requires
+a written shading record, identified by the alpha channel of the cleared
+normal/roughness attachment. Later passes consume the scene attachments directly.
 
 ## Compatible Instance Culling
 
@@ -123,6 +126,11 @@ and the existing `RGBA16_FLOAT` SceneColor, seeded with Emissive RGB and alpha o
 | `GBufferSurface` | `RGBA8_UNORM` | Metallic R, Specular G, effective perceptual roughness B, flags/255 A |
 | Optional `GBufferModelData` | `RGBA8_UNORM` | ClearCoat weight R, clamped coat perceptual roughness G, zero B/A |
 
+Production and isolated deferred lighting declare the same texture SRVs. Each reads
+mip zero and layer zero, using the color aspect for GBuffer and the depth aspect
+for SceneDepth. A view without ModelData binds the material SRV to the ModelData
+slot. Both lighting routes obtain the native views during pass recording.
+
 The three GBuffer attachments clear to zero; SceneColor clears to the view clear color. Bit 0 of the decoded flags is `StandardLit`;
 baseline records use `1`. Low model bits `2` identify ClearCoat; authored
 Specular adds bit 7, giving `130` for ClearCoat. Bit 7 identifies authored nondefault or dynamic
@@ -185,7 +193,11 @@ clears each attachment and subsequent writers load it. Each geometry pass
 draws in its fitted view rectangle. Production lighting reads those same
 texels and accumulates into the corresponding scene-color rectangle. SceneColor retains the HDR seed;
 HybridBootstrap loads it; sky draws test equality against the view far depth
-without depth writes, so covered receivers retain their seed. Production deferred
+without depth writes, so covered receivers retain their seed. During graph setup
+the hybrid path validates the prepared required sky draw and prepares the production
+lighting pipeline and view uniform. On success the two passes share the loaded
+scene-color attachment. On rejection, graph setup omits the remaining lighting and output passes for
+that view. Other prepared views can still write their rectangles. Production deferred
 lighting adds lighting using
 RGB One/One blending with source-alpha Zero and destination-alpha One. It
 does not bind or sample SceneColor while writing it. D32 follows the

@@ -157,9 +157,9 @@ namespace Durin
 				auto& Record = ResolvedView.Draws[Item.ResolvedIndex];
 				const auto* Primitive = PreparedView.GetPrimitive(Item);
 				const auto Pass = Item.Command->PipelinePass;
-				const bool bReady = (Pass != EMeshPipelinePass::SingleLayerWater
-					|| PrepareSectionResources_RenderThread(Primitive, Item, Record, EMeshPipelinePass::SingleLayerWaterDepth, ResourceContext))
-					&& PrepareSectionResources_RenderThread(Primitive, Item, Record, Pass, ResourceContext);
+				const bool bDepthReady = Pass == EMeshPipelinePass::SingleLayerWater &&
+					PrepareSectionResources_RenderThread(Primitive, Item, Record, EMeshPipelinePass::SingleLayerWaterDepth, ResourceContext);
+				const bool bReady = PrepareSectionResources_RenderThread(Primitive, Item, Record, Pass, ResourceContext) || bDepthReady;
 				Record.bReady = bReady;
 				ResolvedView.Observations.ResourcePreparationSuccessfulDraws +=
 					bReady ? 1u : 0u;
@@ -881,6 +881,11 @@ namespace Durin
 				if (const auto Result = PreparePass(); !Result)
 				{
 					DURIN_ERROR("Mesh pass preparation failed: pass={}, error={}", static_cast<uint8>(PassKey.Pass), Result.Error);
+					if (PassKey.Pass == EMeshPipelinePass::SingleLayerWaterDepth || PassKey.Pass == EMeshPipelinePass::SingleLayerWater)
+					{
+						Pipeline.reset();
+						continue;
+					}
 					Record.bReady = false; AllReady = false; break;
 				}
 			}

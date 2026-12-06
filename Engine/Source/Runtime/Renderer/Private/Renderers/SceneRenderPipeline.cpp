@@ -162,7 +162,7 @@ namespace Durin
 		Telemetry.View.StaticMesh.WithheldPrimitives = AdmitStaticMeshDraws(
 			ViewPlan.Receiver.StaticMeshes, ViewInfo.Resolved.Scene.Receiver.StaticMeshes);
 		if (!RendererPrivate::SetupMeshDrawCommands(CommandList, ViewPlan.Receiver.StaticMeshes,
-			ViewInfo.Resolved.Scene.Receiver.StaticMeshes, Options.bEnableDynamicInstancing, &Graph, Qualification.RejectGBufferPrimitive))
+			ViewInfo.Resolved.Scene.Receiver.StaticMeshes, Options.bEnableDynamicInstancing, &Graph, &Qualification))
 			return ERenderViewResult::RendererResourcesUnavailable;
 		if (ViewInfo.Resolved.Scene.DirectionalShadow && ViewInfo.Resolved.Scene.DirectionalShadow->bEnabled)
 			for (uint32 Cascade = 0; Cascade < ViewPlan.DirectionalShadow->View.CascadeCount; ++Cascade)
@@ -354,19 +354,23 @@ namespace Durin
 
 	auto FSceneRenderer::FinishViews(FRDGBuilder& Graph, FSceneViewFamilyResult& Result, uint64 RecordedDraws) -> void
 	{
-		Result.Result = Graph.ReadValueAfterExecute(OutputReady).Result;
-		if (Result.Result != ERenderViewResult::Success)
-		{
-			Result.PerViewStatistics.clear();
-			return;
-		}
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
+			auto& View = Views[Index];
+			if (View.SceneResult != ERenderViewResult::Success) continue;
 			const auto Scope = FamilyPipelineState.bFamilyOutput ? std::format("View[{}]/", Index) : std::string{};
 			FinishSubmission(Views[Index], Graph,
 				Index < Result.PerViewStatistics.size() ? &Result.PerViewStatistics[Index] : nullptr, Scope);
 		}
-		if (Result.GraphCapture && !Views.empty())
+		if (std::ranges::none_of(Views, [](const auto& View) { return View.SceneResult == ERenderViewResult::Success; }))
+		{
+			Result.Result = Views.front().SceneResult;
+			Result.PerViewStatistics.clear();
+			return;
+		}
+		if (Family.StatisticsScope == EViewStatisticsScope::PrimaryView && Views.front().SceneResult != ERenderViewResult::Success)
+			Result.PerViewStatistics.clear();
+		if (Result.GraphCapture && Views.front().SceneResult == ERenderViewResult::Success)
 		{
 			const auto& Primary = Views.front();
 			const auto& Draws = Primary.Resolved.Scene.Receiver.StaticMeshes.Observations;

@@ -6,7 +6,7 @@
 #include "Renderers/SceneRenderGraphTypes.h"
 
 #include "Renderers/ViewInfo.h"
-#include "Renderers/SceneRenderResults.h"
+#include "IRendererModule.h"
 #include "RDG/RDGDefinitions.h"
 #include "GPUScene.h"
 
@@ -38,19 +38,12 @@ namespace Durin
 			return OutputTexture;
 		}
 
-		// Family scene-color gate, readable after successful graph execution.
-		auto GetOutputReady() const -> TRDGValueHandle<FSceneColorPassResult>
-		{
-			return OutputReady;
-		}
-
 	private:
 		friend struct FSceneRendererTestAccess;
 		static auto CreateSceneTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FSceneTextures;
 		auto ConfigureGraph(FRDGBuilder& Graph) const -> void;
 		auto AddBasePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View, const std::optional<FGBufferViewBindings>& Bindings) -> void;
 		auto AddLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View) -> void;
-		auto AddFamilySceneColorChecks(FRDGBuilder& Graph) const -> TRDGValueHandle<FSceneColorPassResult>;
 		auto AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View) -> void;
 		auto PrepareGraphResources(FRDGBuilder& Graph, FViewInfo& View) -> void;
 
@@ -93,7 +86,6 @@ namespace Durin
 		// Sized before preparation. Pass callbacks retain references to these records.
 		std::vector<FViewInfo> Views;
 		FSceneTextures SceneTextures;
-		TRDGValueHandle<FSceneColorPassResult> OutputReady;
 		FRDGTextureRef OutputTexture = nullptr;
 	};
 } // namespace Durin

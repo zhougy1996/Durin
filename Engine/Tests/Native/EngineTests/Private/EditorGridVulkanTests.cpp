@@ -655,7 +655,6 @@ namespace Durin
 			ASSERT_GE(RoutePixels[Index].size(), 4u);
 			EXPECT_NEAR(std::to_integer<uint8>(RoutePixels[Index][3]), 128u, 1u);
 			EXPECT_EQ(GLastViewTelemetry.Deferred.HybridDeferredEnabledViews, 1u);
-			EXPECT_EQ(GLastViewTelemetry.Deferred.HybridDeferredUnavailableViews, 0u);
 		}
 		EXPECT_LT(RoutePixels[1][0], RoutePixels[0][0]);
 		EXPECT_GT(RoutePixels[2][2], RoutePixels[0][2]);
@@ -1160,10 +1159,10 @@ namespace Durin
 					{.View = View, .GBuffer = GBuffer, .Allocator = Allocator,
 					 .Renderer = AmbientOcclusion, .Telemetry = Telemetry, .Extent = {64, 32}, .Prepared = Prepared});
 				const auto& Texture = bHalf ? Output.Resolved : Output.Filtered;
-				EXPECT_TRUE(Texture.Texture);
-				if (!Texture.Texture) return true;
+				EXPECT_TRUE(Texture);
+				if (!Texture) return true;
 				FTextureRHIRef Visibility;
-				Graph.QueueTextureExtraction(Texture.Texture, &Visibility, ERHIAccess::GraphicsShaderRead);
+				Graph.QueueTextureExtraction(Texture->Texture, &Visibility, ERHIAccess::GraphicsShaderRead);
 				Graph.Execute(Commands, &Allocator);
 
 				const auto& Stats = Telemetry.View.AmbientOcclusion;
@@ -1175,7 +1174,7 @@ namespace Durin
 				const auto Failed = AddAmbientOcclusionPasses(MissingInputs, Commands,
 					{.View = View, .GBuffer = {}, .Allocator = Allocator,
 					 .Renderer = AmbientOcclusion, .Telemetry = FailedTelemetry, .Extent = {64, 32}, .Prepared = Prepared});
-				EXPECT_FALSE(Failed.Filtered.Texture || Failed.RawDiagnostic.Texture || Failed.Resolved.Texture || Failed.Selector.Texture);
+				EXPECT_FALSE(Failed.Filtered || Failed.RawDiagnostic || Failed.Resolved || Failed.Selector);
 				MissingInputs.Execute(Commands, &Allocator);
 				EXPECT_EQ(FailedTelemetry.View.AmbientOcclusion.GroundTruthAmbientOcclusionAttemptedViews, 1u);
 				EXPECT_EQ(FailedTelemetry.View.AmbientOcclusion.GroundTruthAmbientOcclusionUnavailableViews, 1u);
@@ -1362,7 +1361,8 @@ namespace Durin
 			.PreferredPixelFormat = EPixelFormat::SRGBA8_UNORM,
 			.PresentationPolicy = EViewportPresentationPolicy::FramePaced});
 		ASSERT_NE(Viewport, nullptr);
-		auto RenderPresent = [&Renderer, &Viewport, &Scene, ViewStateId](
+		uint64 RecordedDraws = 0;
+		auto RenderPresent = [&Renderer, &Viewport, &Scene, &RecordedDraws, ViewStateId](
 								 uint32 Width,
 								 uint32 Height,
 								 float ExposureEV,
@@ -1373,7 +1373,8 @@ namespace Durin
 							 ) {
 			const auto Preparation = FRenderResourcePreparation::Create();
 			FTextureRHIRef PreparationTarget;
-			FSceneViewInitOptions View = bEditorAssistance ? MakeGridView({1.0, 1.0, -0.5}) : FSceneViewInitOptions{};
+			FSceneViewInitOptions View = bGBufferDebug ? MakeGridView({1.0, 1.0, -0.5}) : FSceneViewInitOptions{};
+			View.EditorGrid.bVisible = bEditorAssistance;
 			View.ViewState = ViewStateId;
 			View.UnconstrainedViewRect.Width = Width;
 			View.UnconstrainedViewRect.Height = Height;
@@ -1402,8 +1403,26 @@ namespace Durin
 				Commands.BeginDrawingViewport(Viewport, nullptr);
 				FTextureRHIRef BackBuffer = GDynamicRHI->RHIGetViewportBackBuffer(Viewport);
 				EXPECT_NE(BackBuffer, nullptr);
-				Result = BackBuffer ? Renderer.RenderViewFamily_RenderThread(Commands,
-					Durin::FSceneViewFamily(Scene.get(), View, Options, true), BackBuffer).Result : ERenderViewResult::InvalidOutput;
+				if (BackBuffer)
+				{
+					FSceneViewFamily Family(Scene.get(), View, Options, true);
+					Family.bCaptureGraph = true;
+					const auto Before = Commands.GetNumRecordedDrawCommands();
+					const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, BackBuffer);
+					RecordedDraws = Commands.GetNumRecordedDrawCommands() - Before;
+					Result = Outcome.Result;
+					EXPECT_TRUE(Outcome.GraphCapture);
+					if (Outcome.GraphCapture)
+					{
+						const auto& Passes = Outcome.GraphCapture->Passes;
+						const auto Overlay = std::ranges::find_if(Passes, [](const auto& Pass) {
+							return Pass.Name.ends_with("Scene.EditorAssistance");
+						});
+						EXPECT_EQ(Overlay != Passes.end(), bEditorAssistance);
+						if (Overlay != Passes.end()) EXPECT_TRUE(Overlay->bRaster);
+					}
+				}
+				else Result = ERenderViewResult::InvalidOutput;
 				Commands.EndDrawingViewport(Viewport, Result == ERenderViewResult::Success, false);
 				return true;
 			});
@@ -1425,8 +1444,10 @@ namespace Durin
 		SetViewRenderTelemetrySink(CaptureViewTelemetry);
 		EXPECT_EQ(RenderPresent(129, 129, 0.0f, true, false, false), ERenderViewResult::Success);
 		EXPECT_EQ(GLastViewTelemetry.Deferred.HybridDeferredEnabledViews, 1u);
-		EXPECT_EQ(GLastViewTelemetry.Deferred.HybridDeferredUnavailableViews, 0u);
+		EXPECT_EQ(RenderPresent(129, 129, 0.0f, true, false, false, true), ERenderViewResult::Success);
+		const auto WithoutGrid = RecordedDraws;
 		EXPECT_EQ(RenderPresent(129, 129, 0.0f, true, false, true, true), ERenderViewResult::Success);
+		EXPECT_EQ(RecordedDraws, WithoutGrid + 1);
 		EXPECT_EQ(GLastViewTelemetry.Deferred.DeferredDirectionalEnabledViews, 1u);
 		EXPECT_EQ(GLastViewTelemetry.Deferred.DeferredDirectionalUnavailableViews, 0u);
 		EXPECT_EQ(GLastViewTelemetry.Deferred.DeferredDirectionalPassFailures, 0u);

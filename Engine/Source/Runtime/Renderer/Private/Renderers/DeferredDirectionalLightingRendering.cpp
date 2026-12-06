@@ -1,24 +1,84 @@
 #include "Renderers/DeferredDirectionalLightingRendering.h"
 #include "Renderers/GBufferRendering.h"
 #include "RDG/RDG.h"
-#include "Renderers/SceneTextureGroupParameters.h"
 #include "Renderers/VolumetricCloudRendering.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/DirectionalShadowRenderer.h"
 #include "Renderers/RendererRDGAllocator.h"
-#include "Resources/DefaultTextureResources.h"
 
 #include "Renderers/SceneRendererProfiling.h"
 #include "Profiling/Profiling.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
-#include "Resources/RenderTargetLayouts.h"
 #include "SceneView.h"
 
 namespace Durin
 {
+	DEFINE_RDG_PARAMETERS(FDeferredShadowParameters)
+	DEFINE_RDG_PARAMETERS(FDeferredVisibilityParameters)
+	DEFINE_RDG_PARAMETERS(FDeferredAOParameters)
 	DEFINE_RDG_PARAMETERS(FDeferredDirectionalLightingPassResources)
 	DEFINE_RDG_PARAMETERS(FDeferredDirectionalLightingPassParameters)
+
+	BEGIN_RDG_PARAMETERS(FDeferredLightingCaptureParameters)
+		RDG_PARAMETER_FIELD(Color, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+	END_RDG_PARAMETERS();
+	DEFINE_RDG_PARAMETERS(FDeferredLightingCaptureParameters)
+
+	auto CreateDeferredEnvironmentParameters(FRDGBuilder& Graph, const FSceneEnvironmentInputs& Inputs) -> FDeferredEnvironmentParameters
+	{
+		const auto View = [&](const FRDGTextureParameter& Read) {
+			return Read.Texture ? Graph.CreateSRV(Read.Texture, Read.Range) : nullptr;
+		};
+		return {View(Inputs.Irradiance), View(Inputs.Prefiltered), View(Inputs.BrdfLut), Inputs.Sampler};
+	}
+
+	auto CreateDeferredShadowParameters(FRDGBuilder& Graph, FRDGTextureRef Cascades, FRDGTextureRef Fallback,
+		FRHISampler* ShadowSampler, FRHISampler* FallbackSampler) -> FDeferredShadowParameters
+	{
+		const auto Texture = Cascades ? Cascades : Fallback;
+		const auto Desc = Graph.GetTextureDesc(Texture);
+		if (!Desc) return {};
+		return {
+			.Bindings = {.DirectionalShadowTexture = Graph.CreateSRV(Texture, {ERHITextureAspect::Depth, 0, Desc->NumMips, 0, Desc->ArraySize}),
+			.DirectionalShadowSampler = Cascades && ShadowSampler ? ShadowSampler : FallbackSampler},
+			.bEnabled = Cascades != nullptr};
+	}
+
+	auto CreateDeferredAOParameters(const FAmbientOcclusionGraphOutput& Output, FRDGTextureSRVRef WhiteView) -> FDeferredAOParameters
+	{
+		const bool bEnabled = Output.Filtered != nullptr;
+		if (!bEnabled) return {{WhiteView, WhiteView, WhiteView, WhiteView}};
+		return {
+			.Bindings = {.GroundTruthAmbientOcclusionRaw = Output.RawDiagnostic ? Output.RawDiagnostic : Output.Filtered,
+			.GroundTruthAmbientOcclusionFiltered = Output.Filtered,
+			.GroundTruthAmbientOcclusionResolved = Output.Resolved ? Output.Resolved : Output.Filtered,
+			.GroundTruthAmbientOcclusionSelector = Output.Selector ? Output.Selector : WhiteView},
+			.bEnabled = true, .bHalfResolution = Output.Resolved != nullptr};
+	}
+
+	auto CreateDeferredVisibilityParameters(FRDGBuilder& Graph, FRDGTextureRef Contact,
+		FRDGTextureRef Cloud, FRDGTextureSRVRef WhiteView) -> FDeferredVisibilityParameters
+	{
+		const auto Select = [&](FRDGTextureRef Texture) {
+			return Texture ? Graph.CreateSRV(Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}) : WhiteView;
+		};
+		return {{Select(Contact), Select(Cloud)}, Contact != nullptr, Cloud != nullptr};
+	}
+
+	auto CreateDeferredGBufferSRVs(FRDGBuilder& Graph, const FGBufferTextures& Textures, FRDGTextureRef Depth) -> FDeferredGBufferParameters
+	{
+		const auto ColorView = [&](FRDGTextureRef Texture) {
+			return Texture ? Graph.CreateSRV(Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}) : nullptr;
+		};
+		FDeferredGBufferParameters Views{};
+		Views.GBufferMaterial = ColorView(Textures.Colors[0]);
+		Views.GBufferNormals = ColorView(Textures.Colors[1]);
+		Views.GBufferSurface = ColorView(Textures.Colors[2]);
+		Views.GBufferModelData = Textures.ModelData ? ColorView(Textures.ModelData) : Views.GBufferMaterial;
+		Views.SceneDepth = Depth ? Graph.CreateSRV(Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}) : nullptr;
+		return Views;
+	}
 
 	auto AddDeferredDirectionalLightingPasses(
 		FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FDeferredLightingFeatureInputs& Inputs
@@ -27,52 +87,26 @@ namespace Durin
 	{
 		const auto& RecordView = Inputs.View;
 		const auto& Options = Inputs.Options;
-		auto* DirectionalShadowTexture =
-			Inputs.DirectionalShadowRenderer.GetTexture_RenderThread();
-		auto* EnvironmentSampler = Inputs.Environment.Sampler;
 		const auto [Width, Height] = Inputs.Extent;
-		const bool bIsolated = Inputs.Outputs.bIsolated;
 		auto Parameters = Graph.AllocParameters<
 			FDeferredDirectionalLightingPassParameters>();
-		Parameters->Inputs.LocalLights = Inputs.Resolved.Lighting.LocalRead;
+		Parameters->Inputs.LocalLighting.LocalLights = Inputs.Resolved.Lighting.LocalLights;
 		if (Inputs.GBuffer.Textures)
-		{
-			SceneTextureGroups::FillGBuffer(Inputs.GBuffer.Textures, Parameters->Inputs.GBuffer);
-			Parameters->Inputs.SceneDepth = {Inputs.GBuffer.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
-		}
-		Parameters->Inputs.AmbientOcclusion = Inputs.AmbientOcclusion;
-		if (Inputs.ContactShadow.Visibility)
-			Parameters->Inputs.ContactVisibility = {
-				Inputs.ContactShadow.Visibility, {ERHITextureAspect::Color, 0, 1, 0, 1}};
-		if (Inputs.CloudShadow.Visibility)
-			Parameters->Inputs.CloudShadowVisibility = {
-				Inputs.CloudShadow.Visibility,
-				{ERHITextureAspect::Color, 0, 1, 0, 1}
-			};
-		SceneTextureGroups::FPersistentTextureReads{Parameters->Inputs}.AssignLighting(
-			{Inputs.DirectionalShadow, DirectionalShadowTexture},
-			{Inputs.DefaultWhite, Inputs.DefaultTextures.Get_RenderThread(EDefaultTexture::White)},
-			{Inputs.DirectionalShadow ? nullptr : Inputs.DefaultShadowArray, Inputs.DefaultTextures.GetArray_RenderThread()}, Inputs.Environment);
-		const auto TextureHandle = [](const FRDGTextureParameter& Read) {
-			return Read.Texture;
-		};
-		FDeferredLightingPolicy Policy{
-			.PersistentAliases = {Inputs.DirectionalShadow, Inputs.DefaultWhite, Inputs.DefaultShadowArray,
-				TextureHandle(Inputs.Environment.Irradiance), TextureHandle(Inputs.Environment.Prefiltered),
-				TextureHandle(Inputs.Environment.BrdfLut)},
-			.EnvironmentSampler = EnvironmentSampler,
-			.DirectionalShadowSampler = Inputs.DirectionalShadowRenderer.GetSampler_RenderThread(),
-			.bProduction = Inputs.Outputs.bSceneColor
-		};
-		if (Inputs.GBuffer.Textures && Inputs.GBuffer.Textures->ModelData)
-			Parameters->Inputs.ModelData = FRDGTextureParameter{Inputs.GBuffer.Textures->ModelData, {ERHITextureAspect::Color, 0, 1, 0, 1}};
-		FDeferredLightingGraphOutput Output{.Inputs = Parameters->Inputs, .Policy = Policy};
-		if (!bIsolated) return Output;
+			Parameters->Inputs.GBuffer = CreateDeferredGBufferSRVs(Graph, *Inputs.GBuffer.Textures, Inputs.GBuffer.Depth);
+		Parameters->Inputs.Shadow = CreateDeferredShadowParameters(Graph, Inputs.DirectionalShadow, Inputs.DefaultShadowArray,
+			Inputs.DirectionalShadowRenderer.GetSampler_RenderThread(), Inputs.Renderer.GetFallbackShadowSampler_RenderThread());
+		Parameters->Inputs.Environment = CreateDeferredEnvironmentParameters(Graph, Inputs.Environment);
+		const auto WhiteView = Inputs.DefaultWhite ? Graph.CreateSRV(Inputs.DefaultWhite, {ERHITextureAspect::Color, 0, 1, 0, 1}) : nullptr;
+		Parameters->Inputs.AmbientOcclusion = CreateDeferredAOParameters(Inputs.AmbientOcclusion, WhiteView);
+		Parameters->Inputs.Visibility = CreateDeferredVisibilityParameters(Graph, Inputs.ContactShadow.Visibility,
+			Inputs.CloudShadow.Visibility, WhiteView);
+		FDeferredLightingGraphOutput Output{.Inputs = Parameters->Inputs};
+		if (!Inputs.bIsolated) return Output;
 
-		Parameters->Inputs.BasePassColor = {Inputs.GBuffer.BasePassColor, {ERHITextureAspect::Color, 0, 1, 0, 1}};
-		Policy.bProduction = false;
+		if (Inputs.GBuffer.BasePassColor)
+			Parameters->BasePass.BasePassColor = Graph.CreateSRV(Inputs.GBuffer.BasePassColor, {ERHITextureAspect::Color, 0, 1, 0, 1});
 		const auto Lighting = Inputs.bOmitIsolatedLightingUniform ? FRHIUniformBufferRange{} : Inputs.Resolved.Lighting.UniformBuffer;
-		auto Selected = SelectDeferredLightingResources(Parameters->Inputs, Policy, RecordView, Options, Lighting);
+		auto Selected = SelectDeferredLightingResources(Parameters.Get(), RecordView, Options, Lighting);
 		auto& Telemetry = Inputs.Telemetry.View.Deferred;
 		if (!Selected)
 		{
@@ -80,7 +114,7 @@ namespace Durin
 			return Output;
 		}
 		Selected->GroundTruthAmbientOcclusionDebugMode = static_cast<uint32>(Options.GroundTruthAmbientOcclusionDebugMode);
-		auto Draw = Inputs.Renderer.PrepareIsolated_RenderThread(Commands, *Selected);
+		auto Draw = Parameters->Inputs.LocalLighting.LocalLights ? Inputs.Renderer.PrepareIsolated_RenderThread(Commands, *Selected) : nullptr;
 		if (!Draw)
 		{
 			++Telemetry.DeferredDirectionalPassFailures;
@@ -90,73 +124,63 @@ namespace Durin
 			.Texture = FDeferredDirectionalLightingRenderer::DescribeTarget(Width, Height),
 			.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::DeferredDirectional)},
 			"Scene.DeferredDirectionalLighting.Isolated");
-		Parameters->IsolatedDeferredOutput = {Target, {ERHITextureAspect::Color, 0, 1, 0, 1}};
-		const auto IsolatedPass = Graph.AddPass(DeferredDirectionalLightingPassName, ERDGPassType::Graphics, Parameters,
-			[Draw = std::move(Draw), &Renderer = Inputs.Renderer, &Telemetry, Width, Height,
+		const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
+		Parameters->RenderTargets[0] = {Target, ColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
+		const auto& Clear = RecordView.ClearColor;
+		FRDGRasterPassOptions Raster;
+		Raster.ColorClearValues[0] = FClearValueBinding(Clear.r, Clear.g, Clear.b, Clear.a);
+		const auto* Params = &Parameters.Get();
+		const auto IsolatedPass = Graph.AddRasterPass(DeferredDirectionalLightingPassName, Parameters,
+			[Draw = std::move(Draw), &Renderer = Inputs.Renderer, &Telemetry, OutputBytes = FDeferredDirectionalLightingRenderer::CalculateTargetBytes(Width, Height), Params,
 			 bDebug = Options.DeferredDirectionalDebugMode != EDeferredDirectionalDebugMode::Disabled](
-				FRHICommandListImmediate& Cmd, const FDeferredDirectionalLightingPassParameters& P, const FRDGParameterResolver& Resolver) {
-				auto* Color = Resolver.GetColorAttachment(P.IsolatedDeferredOutput).Texture;
+				FRHICommandListImmediate& Cmd) {
 				TScopedRendererGPUTimingQuery Timing(Cmd, GetDeferredDirectionalTimingQuerySink());
-				Renderer.DrawIsolated_RenderThread(Cmd, Color, *Draw);
+				Renderer.DrawIsolated_RenderThread(Cmd, *Params, *Draw);
 				Timing.End();
 				++Telemetry.DeferredDirectionalEnabledViews;
-				Telemetry.DeferredDirectionalOutputBytes = FDeferredDirectionalLightingRenderer::CalculateTargetBytes(Width, Height);
+				Telemetry.DeferredDirectionalOutputBytes = OutputBytes;
 				if (bDebug) ++Telemetry.DeferredDirectionalDebugViews;
 				Timing.Commit();
-				if (auto Capture = GetDeferredDirectionalCaptureSink()) Capture(Cmd, Color);
-			});
+			}, Raster);
 		Graph.MarkPassRoot(IsolatedPass, "Requested isolated lighting diagnostic");
+		if (const auto Capture = GetDeferredDirectionalCaptureSink())
+		{
+			auto Reads = Graph.AllocParameters<FDeferredLightingCaptureParameters>();
+			Reads->Color = {Target, ColorRange};
+			const auto* CaptureParams = &Reads.Get();
+			const auto Pass = Graph.AddPass("Scene.CaptureDeferredDirectionalLighting", ERDGPassType::Graphics, Reads,
+				[Capture, CaptureParams](FRHICommandListImmediate& Cmd) { Capture(Cmd, CaptureParams->Color.Texture->GetRHI()); });
+			Graph.MarkPassRoot(Pass, "Isolated lighting capture");
+		}
 		if (Options.GroundTruthAmbientOcclusionDebugMode != EGroundTruthAmbientOcclusionDebugMode::Disabled)
 			Output.DisplayColor = Target;
 		return Output;
 	}
 
-	auto SelectDeferredLightingResources(const FDeferredDirectionalLightingPassResources& Resources, const FDeferredLightingPolicy& Policy, const FSceneView& RenderView, const FSceneViewRenderOptions& Options, const FRHIUniformBufferRange& Lighting)
+	auto SelectDeferredLightingResources(const FDeferredDirectionalLightingPassResources& Resources, const FSceneView& RenderView, const FRHIUniformBufferRange& Lighting)
 		-> std::optional<FDeferredDirectionalLightingRenderer::FRenderParameters>
 	{
-		if (!Resources.SceneDepth.Texture || (!Policy.bProduction && !Resources.BasePassColor.Texture)
-			|| std::ranges::any_of(Resources.GBuffer, [](const auto& Read) { return !Read.Texture; }))
+		if (!Resources.GBuffer.IsComplete())
 			return std::nullopt;
-		const auto Persistent = [&](FRDGTextureRef Texture) {
-			return SceneTextureGroups::FindPersistentTextureRead(Resources, Texture);
-		};
-		const auto Field = [](const FRDGTextureParameter& Input) { return Input.Texture ? &Input : nullptr; };
-		const auto* DirectionalShadowTexture = Persistent(Policy.PersistentAliases.DirectionalShadow);
-		const auto* White = Persistent(Policy.PersistentAliases.White);
-		const auto* ContactVisibility = Field(Resources.ContactVisibility);
-		const auto* CloudShadowVisibility = Field(Resources.CloudShadowVisibility);
-		const auto AO = Resources.AmbientOcclusion.Select(White);
 		FDeferredDirectionalLightingRenderer::FRenderParameters Result;
 		auto& Shader = Result.Shader;
-		Shader.BasePassColor.Field = Field(Resources.BasePassColor);
-		Shader.GBufferMaterial.Field = &Resources.GBuffer[0];
-		Shader.GBufferNormals.Field = Field(Resources.GBuffer[1]);
-		Shader.GBufferSurface.Field = Field(Resources.GBuffer[2]);
-		Shader.GBufferModelData.Field = Resources.ModelData.Texture ? &Resources.ModelData : &Resources.GBuffer[0];
-		Shader.SceneDepth.Field = Field(Resources.SceneDepth);
-		Shader.EnvironmentIrradiance.Field = Persistent(Policy.PersistentAliases.Irradiance);
-		Shader.EnvironmentPrefiltered.Field = Persistent(Policy.PersistentAliases.Prefiltered);
-		Shader.EnvironmentBrdfLut.Field = Persistent(Policy.PersistentAliases.BrdfLut);
-		Shader.EnvironmentSampler = Policy.EnvironmentSampler;
-		Result.bDirectionalShadowEnabled = DirectionalShadowTexture != nullptr;
-		Shader.DirectionalShadowTexture.Field = DirectionalShadowTexture
-			? DirectionalShadowTexture : Persistent(Policy.PersistentAliases.ShadowArray);
-		Shader.DirectionalShadowSampler = DirectionalShadowTexture ? Policy.DirectionalShadowSampler : nullptr;
-		Shader.GroundTruthAmbientOcclusionRaw.Field = AO.Raw;
-		Shader.GroundTruthAmbientOcclusionFiltered.Field = AO.Filtered;
-		Shader.GroundTruthAmbientOcclusionResolved.Field = AO.Resolved;
-		Shader.GroundTruthAmbientOcclusionSelector.Field = AO.Selector;
-		Shader.ContactVisibility.Field = ContactVisibility ? ContactVisibility : White;
-		Shader.VolumetricCloudVisibility.Field = CloudShadowVisibility ? CloudShadowVisibility : White;
-		Shader.LocalLights = Resources.LocalLights.Buffer ? &Resources.LocalLights : nullptr;
+		Result.GBuffer = Resources.GBuffer;
+		Result.Environment = Resources.Environment;
+		Result.Shadow = Resources.Shadow;
 		Shader.Lighting = Lighting;
-		Result.bAmbientOcclusionEnabled = AO.bEnabled;
-		Result.bHalfResolution = AO.bHalfResolution;
+		Result.AmbientOcclusion = Resources.AmbientOcclusion;
 		Result.View = &RenderView;
-		Result.DiagnosticMode = static_cast<uint32>(Policy.bProduction ? EDeferredDirectionalDebugMode::Disabled : Options.DeferredDirectionalDebugMode);
-		Result.bContactVisibilityEnabled = ContactVisibility != nullptr;
-		Result.bContactVisibilityDebug = ContactVisibility && RenderView.Settings.DirectionalShadow.bShowContactDebug;
-		Result.bVolumetricCloudVisibilityEnabled = CloudShadowVisibility != nullptr;
+		Result.Visibility = Resources.Visibility;
+		Result.bContactVisibilityDebug = Resources.Visibility.bContactEnabled && RenderView.Settings.DirectionalShadow.bShowContactDebug;
+		return Result;
+	}
+
+	auto SelectDeferredLightingResources(const FDeferredDirectionalLightingPassParameters& Pass, const FSceneView& View, const FSceneViewRenderOptions& Options, const FRHIUniformBufferRange& Lighting)
+		-> std::optional<FDeferredDirectionalLightingRenderer::FRenderParameters>
+	{
+		if (!Pass.BasePass.BasePassColor) return std::nullopt;
+		auto Result = SelectDeferredLightingResources(Pass.Inputs, View, Lighting);
+		if (Result) Result->DiagnosticMode = static_cast<uint32>(Options.DeferredDirectionalDebugMode);
 		return Result;
 	}
 

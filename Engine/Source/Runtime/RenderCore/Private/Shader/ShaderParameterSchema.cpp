@@ -11,17 +11,21 @@ namespace Durin
 			if (Schema.Version != 2 || Schema.Fields.size() > 4096)
 				return std::unexpected("Unsupported or oversized shader parameter schema");
 			std::ranges::sort(Schema.Fields, {}, &FShaderParameterField::QualifiedName);
-			std::set<std::string> Names;
+			std::map<std::string, std::string> ShaderPaths;
 			std::string Previous;
 			FXxHash128Builder Hash;
 			Hash.UpdateValue(Schema.Version);
 			Hash.UpdateValue(static_cast<uint32>(Schema.Fields.size()));
 			for (const auto& Field : Schema.Fields)
 			{
+				const auto [Existing, Inserted] = ShaderPaths.emplace(Field.ShaderName, Field.QualifiedName);
+				if (!Inserted)
+					return std::unexpected(std::format("Shader binding '{}' declared by both '{}' and '{}'",
+						Field.ShaderName, Existing->second, Field.QualifiedName));
 				if (Field.QualifiedName.empty() || Field.QualifiedName == Previous
 					|| Field.QualifiedName.size() > 1024 || Field.QualifiedName.front() == '.'
 					|| Field.QualifiedName.back() == '.' || Field.QualifiedName.find("..") != std::string::npos
-					|| Field.ShaderName.empty() || !Names.insert(Field.ShaderName).second || !Field.ArraySize
+					|| Field.ShaderName.empty() || !Field.ArraySize
 					|| static_cast<uint8>(Field.Type) > static_cast<uint8>(ERHIBindingType::StorageImage)
 					|| Field.RuntimeType > ERHIBindingType::StorageImage || Field.Scope > EShaderParameterBindingScope::Pass
 					|| Field.ResourceShape > EShaderResourceShape::Texture1DArray || Field.ConstantMembers.size() > 2048
@@ -66,7 +70,7 @@ namespace Durin
 			return Schema;
 		}
 
-		auto Collect(const FShaderParametersMetadata& Metadata, std::string_view Prefix,
+		auto Collect(const FShaderParametersMetadata& Metadata, std::string_view Prefix, std::string_view ShaderPrefix,
 			std::vector<const FShaderParametersMetadata*>& Stack, FShaderParameterSchema& Schema,
 			uint32 Offset = 0, std::vector<FShaderParameterBinding>* HostBindings = nullptr)
 			-> std::expected<void, std::string>
@@ -78,7 +82,7 @@ namespace Durin
 			{
 				if (Metadata.IncludedParameters->StructSize > Metadata.StructSize)
 					return std::unexpected("Included shader parameters exceed structure storage");
-				auto Result = Collect(*Metadata.IncludedParameters, Prefix, Stack, Schema, Offset, HostBindings);
+				auto Result = Collect(*Metadata.IncludedParameters, Prefix, ShaderPrefix, Stack, Schema, Offset, HostBindings);
 				if (!Result) return Result;
 			}
 			for (const auto& Member : Metadata.Members)
@@ -88,11 +92,13 @@ namespace Durin
 					|| Member.Size > Metadata.StructSize - Member.Offset)
 					return std::unexpected("Invalid shader parameter member layout or name");
 				const std::string Path = Prefix.empty() ? Member.Name : std::format("{}.{}", Prefix, Member.Name);
-				if (Member.Kind == EShaderParameterMemberKind::Struct)
+				const std::string ShaderName = std::format("{}{}", ShaderPrefix, Member.Name);
+				if (Member.Kind == EShaderParameterMemberKind::Struct || Member.Kind == EShaderParameterMemberKind::StructInclude)
 				{
 					if (!Member.StructMetadata || Member.ArraySize != 1 || Member.StructMetadata->StructSize > Member.Size)
 						return std::unexpected("Invalid nested shader parameter metadata");
-					auto Result = Collect(*Member.StructMetadata, Path, Stack, Schema, Offset + Member.Offset, HostBindings);
+					const auto ChildPrefix = Member.Kind == EShaderParameterMemberKind::StructInclude ? std::string(ShaderPrefix) : ShaderName + "_";
+					auto Result = Collect(*Member.StructMetadata, Path, ChildPrefix, Stack, Schema, Offset + Member.Offset, HostBindings);
 					if (!Result) return Result;
 				}
 				else
@@ -100,9 +106,7 @@ namespace Durin
 					if (Member.StructMetadata || (Member.Kind != EShaderParameterMemberKind::Resource
 						&& Member.Kind != EShaderParameterMemberKind::Value))
 						return std::unexpected("Invalid shader parameter member kind");
-					std::string ShaderName = Path;
-					std::ranges::replace(ShaderName, '.', '_');
-					Schema.Fields.push_back({Path, std::move(ShaderName), Member.Kind,
+					Schema.Fields.push_back({Path, ShaderName, Member.Kind,
 						Member.Type == ERHIBindingType::UniformBufferDynamic ? ERHIBindingType::UniformBuffer : Member.Type,
 						Member.ArraySize, Member.Kind == EShaderParameterMemberKind::Value ? Member.Size : 0, Member.bOptional || Member.bGraphResource,
 						Member.ShaderType ? Member.ShaderType : "", Member.OwnerName ? Member.OwnerName : "", Member.Type, Member.Scope});
@@ -126,7 +130,7 @@ namespace Durin
 	{
 		FShaderParameterSchema Schema;
 		std::vector<const FShaderParametersMetadata*> Stack;
-		auto Result = Collect(Metadata, {}, Stack, Schema);
+		auto Result = Collect(Metadata, {}, {}, Stack, Schema);
 		if (!Result) return std::unexpected(Result.error());
 		return Canonicalize(std::move(Schema));
 	}
@@ -136,7 +140,7 @@ namespace Durin
 	{
 		FShaderParameterSchema Schema;
 		std::vector<const FShaderParametersMetadata*> Stack;
-		auto Result = Collect(Metadata, {}, Stack, Schema, 0, &HostBindings);
+		auto Result = Collect(Metadata, {}, {}, Stack, Schema, 0, &HostBindings);
 		if (!Result) return std::unexpected(Result.error());
 		return Canonicalize(std::move(Schema));
 	}

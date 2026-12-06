@@ -10,13 +10,20 @@
 namespace Durin::RDGPrivate
 {
 	using FRDGCompileResult = std::expected<void, std::string>;
-	// Narrow write access for one plan adjustment: merging two compatible raster
-	// passes removes the attachment barriers the absorbed boundary declared.
-	// Barrier batches are otherwise appended once and never rewritten.
-	struct FBarrierBatchAccess
+	// Physical owners for a scheduled pass. A standalone pass owns both boundaries.
+	struct FRasterPassInterval
 	{
-		static auto Textures(FRDGBarrierBatch& Batch) -> std::vector<FRDGTextureTransition>&
-		{ return Batch.TextureTransitions; }
+		uint32 First;
+		uint32 Last;
+
+		auto PlaceBarrier(FRDGTransitionCapture& Event, bool bTexture) const -> void
+		{
+			if (First == Event.PassIndex || Event.Kind != ERDGTransitionKind::RHIBarrier) return;
+			if (bTexture && Event.After != ERHIAccess::GraphicsShaderRead)
+				Event.Kind = ERDGTransitionKind::RasterOrdered;
+			else
+				Event.PassIndex = First;
+		}
 	};
 
 	inline constexpr uint32 MaxUploadBatchCount = 64;
@@ -36,12 +43,14 @@ namespace Durin::RDGPrivate
 		bool bStore = true;
 		bool bPassManagedTransition = false;
 		ERHIAccess ResultAccess = ERHIAccess::None;
+		const FRDGBufferView* BufferView = nullptr;
 		const FRDGTextureView* TextureView = nullptr;
 		std::string_view ParameterPath;
 		std::string_view ShaderBindingName;
 		std::optional<ERHIBindingType> ShaderBindingType;
 		bool bInstanceAccess = false;
 		bool bGraphAttachment = false;
+		uint32 ColorSlot = UINT32_MAX;
 		ERHIRenderTargetLoadAction LoadAction = ERHIRenderTargetLoadAction::Load;
 	};
 
@@ -59,6 +68,7 @@ namespace Durin::RDGPrivate
 		std::unique_ptr<FRDGTexture> GraphTexture;
 		std::unique_ptr<FRDGBuffer> GraphBuffer;
 		FTextureRHIRef Texture;
+		std::shared_ptr<FRHITextureViewCache> ExternalViewCache;
 		FBufferRHIRef Buffer;
 		uint32 ObservationTag = 0;
 		ERHIAccess InitialAccess = ERHIAccess::Discard;
@@ -67,9 +77,6 @@ namespace Durin::RDGPrivate
 		// Caller-owned publication slots are written only after successful execution.
 		std::unique_ptr<FGraphExtraction> Extraction;
 
-		const std::type_info* ValueTypeIdentity = nullptr;
-		std::string ValueTypeName;
-		uint32 ValueStorageIndex = std::numeric_limits<uint32>::max();
 
 		auto IsExported() const -> bool
 		{
@@ -88,45 +95,18 @@ namespace Durin::RDGPrivate
 		}
 	};
 
-	using FOptionalAlias = std::pair<uint32, uint32>;
-	static_assert(sizeof(FOptionalAlias) == 8);
-
-	struct FOptionalAliasTable final
-	{
-		FOptionalAliasTable() = default;
-		explicit FOptionalAliasTable(std::span<const FOptionalAlias> Aliases)
-			: Data(Aliases.empty()
-				? nullptr : std::make_unique<FOptionalAlias[]>(Aliases.size())),
-			  Count(static_cast<uint32>(Aliases.size()))
-		{
-			std::ranges::copy(Aliases, Data.get());
-		}
-		FOptionalAliasTable(const FOptionalAliasTable&) = delete;
-		auto operator=(const FOptionalAliasTable&)
-			-> FOptionalAliasTable& = delete;
-		FOptionalAliasTable(FOptionalAliasTable&&) noexcept = default;
-		auto operator=(FOptionalAliasTable&&) noexcept
-			-> FOptionalAliasTable& = default;
-
-		auto View() const -> std::span<const FOptionalAlias>
-		{
-			return {Data.get(), Count};
-		}
-
-		std::unique_ptr<FOptionalAlias[]> Data;
-		uint32 Count = 0;
-	};
-	static_assert(sizeof(FOptionalAliasTable) == 16);
-
 	struct FGraphPass
 	{
 		std::string Name;
 		ERDGPassType Type = ERDGPassType::Graphics;
 		bool bAsyncComputeEligible = false;
 		std::optional<FRDGRasterPassOptions> Raster;
+		bool bRenderPassOnlyWrites = true;
+		// Indices into Uses, in native color-slot order followed by the optional depth slot.
+		std::vector<uint32> RasterAttachmentIndices;
 		std::vector<FGraphUse> Uses;
 		std::vector<uint32> Prerequisites;
-		FRDGParameterizedPassExecute ParameterizedExecute;
+		FRDGPassExecute ParameterizedExecute;
 		FRDGRecordingPassExecute RecordingExecute;
 		// Nonzero only for owned upload helpers; declarations stay independently addressable.
 		uint64 BufferUploadBytes = 0;
@@ -135,11 +115,16 @@ namespace Durin::RDGPrivate
 		// Terminal exports consume contents but may hand off a writable access state.
 		bool bExport = false;
 		std::string RootReason;
-		// Compilation and diagnostics reuse the collected per-use resource grouping.
-		std::vector<uint32> TrackingUseIndices;
 		const FRDGParameterLayout* ParameterLayout = nullptr;
 		const void* Parameters = nullptr;
-		FOptionalAliasTable OptionalAliases;
+
+		auto GetRasterAttachments() const
+		{
+			return RasterAttachmentIndices | std::views::transform(
+				[this](uint32 Index) -> const FGraphUse& { return Uses[Index]; });
+		}
+
+		auto CanMergeAttachmentsBefore(const FGraphPass& Next) const -> bool;
 	};
 
 	// Borrows frozen builder declarations and a separately owned terminal export.
@@ -236,8 +221,6 @@ namespace Durin::RDGPrivate
 	auto BufferDescriptionsEqual(const FRHIBufferDesc& Left,
 		const FRHIBufferDesc& Right) -> bool;
 
-	auto ParameterMemberKindName(ERDGParameterMemberKind Kind)
-		-> const char*;
 
 	// Resource indices, kinds and shapes remain stable after declaration.
 	// Resource final states and graph topology are validated separately.
@@ -285,14 +268,13 @@ namespace Durin::RDGPrivate
 				return Visitor(Layout.Begin, Ranges[Layout.Begin]);
 			if (Use.Kind == ERDGResourceKind::Buffer)
 			{
-				for (size_t Index = Layout.Begin;
-					Index < Layout.Begin + Layout.Count; ++Index)
+				const auto End = Ranges.begin() + Layout.Begin + Layout.Count;
+				const auto First = std::partition_point(Ranges.begin() + Layout.Begin, End, [&](const FRangeCell& Range) {
+					return Range.BufferOffset + Range.BufferSize <= Use.BufferOffset;
+				});
+				for (auto It = First; It != End && It->BufferOffset < Use.BufferOffset + Use.BufferSize; ++It)
 				{
-					const auto& Range = Ranges[Index];
-					if (Range.BufferOffset >= Use.BufferOffset + Use.BufferSize
-						|| Use.BufferOffset >= Range.BufferOffset + Range.BufferSize)
-						continue;
-					if (auto Error = Visitor(Index, Range); !Error) return Error;
+					if (auto Error = Visitor(static_cast<size_t>(It - Ranges.begin()), *It); !Error) return Error;
 				}
 				if constexpr (std::same_as<std::invoke_result_t<FVisitor&, size_t,
 					const FRangeCell&>, bool>) return true;
@@ -321,7 +303,7 @@ namespace Durin::RDGPrivate
 	};
 
 	// Buffer declarations retain their binding ranges, but dependency and barrier
-	// analysis consume one combined access per resource and pass.
+	// analysis combine access per tracked interval and pass.
 	struct FPassTrackingUses final
 	{
 		std::vector<FGraphUse> Uses;
@@ -330,8 +312,8 @@ namespace Durin::RDGPrivate
 		std::vector<const FGraphUse*> BufferDeclarations;
 	};
 
-	// Uses the resource grouping already collected during declaration validation.
-	auto BuildTrackingUses(const FGraphPass& Pass) -> FPassTrackingUses;
+	// Group compatible declarations only within the same tracking cell.
+	auto BuildTrackingUses(const FGraphPass& Pass, const FTrackingLayout& Cells) -> FPassTrackingUses;
 
 	// Both compilation and lazy diagnostics consume this event stream. The caller
 	// owns the layout; no diagnostic records are retained by normal compilation.
@@ -375,9 +357,7 @@ namespace Durin::RDGPrivate
 							// Preserve tracked imports until the pass actually records its clear.
 							ERDGTransitionKind::RHIBarrier, Use.bDiscard && Cell.Access != ERHIAccess::Tracked
 								&& (Use.Kind != ERDGResourceKind::Buffer
-									|| (Use.BufferOffset == 0
-										&& Use.BufferSize == Resources[
-											Use.ResourceIndex].GraphBuffer->Desc.Size))); !Error)
+									|| (Use.BufferOffset == Range.BufferOffset && Use.BufferSize == Range.BufferSize))); !Error)
 							return Error;
 					if (Use.bPassManagedTransition)
 						if (auto Error = Emit(Use.Access, Use.ResultAccess,
@@ -404,7 +384,7 @@ namespace Durin::RDGPrivate
 			const auto& Cell = States[CellIndex];
 			const auto& Resource = Resources[Range.ResourceIndex];
 			const auto FinalAccess = Resource.GetFinalAccess();
-			if (!Cell.bUsed || Range.Kind == ERDGResourceKind::Token
+			if ((!Cell.bUsed && !(Range.Kind == ERDGResourceKind::Buffer && Resource.bExternal)) || Range.Kind == ERDGResourceKind::Token
 				|| Lifetimes[Range.ResourceIndex].bCulled
 				|| ((FinalAccess == ERHIAccess::None || FinalAccess == Cell.Access)
 					&& Cell.Queue == ERDGQueueAssignment::Graphics)) continue;

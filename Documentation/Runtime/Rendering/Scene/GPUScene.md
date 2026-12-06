@@ -322,8 +322,7 @@ It applies the current list's slot to the stages used by the bound graphics PSO.
 storage descriptor and writes the residual byte offset to the draw uniform.
 Native draws use the geometry's first instance. For indirect draws, the argument record's first instance
 locates the compute output group and contributes once to the draw's byte
-offset. Each parallel recorder owns its slot and borrows the parent pass
-resolver until the command lists join. The indexed argument byte range
+offset. Each parallel recorder owns its slot and inherits the parent pass declarations until the command lists join. The indexed argument byte range
 remains an explicit `IndirectArgumentRead` and must contain the complete record.
 
 `FMeshDrawCommandPassResult` carries functional completion, source outcomes and

@@ -135,10 +135,10 @@ namespace Durin
 				bLoad ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear};
 		};
 		for (size_t Index = 0; Index < GBuffer.Colors.size(); ++Index)
-			Parameters->Colors[Index] = ColorBinding(GBuffer.Colors[Index], Bindings.bLoadColors);
-		Parameters->Colors[3] = ColorBinding(Inputs.SceneTextures.Color, Inputs.bLoadSceneTextures);
-		if (GBuffer.ModelData) Parameters->Colors[4] = ColorBinding(GBuffer.ModelData, Bindings.bLoadModelData);
-		Parameters->Depth = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1},
+			Parameters->RenderTargets[Index] = ColorBinding(GBuffer.Colors[Index], Bindings.bLoadColors);
+		Parameters->RenderTargets[3] = ColorBinding(Inputs.SceneTextures.Color, Inputs.bLoadSceneTextures);
+		if (GBuffer.ModelData) Parameters->RenderTargets[4] = ColorBinding(GBuffer.ModelData, Bindings.bLoadModelData);
+		Parameters->RenderTargets.DepthStencil = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1},
 			Inputs.bLoadSceneTextures ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear};
 		Parameters->InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(Graph, DrawParams);
 		FRDGRasterPassOptions Raster;
@@ -154,12 +154,11 @@ namespace Durin
 				&View = Inputs.View, &Options,
 				Width, Height](
 				FRHICommandListImmediate& Commands,
-				const FGBufferPassParameters& PassParameters,
-				const FRDGParameterResolver& Resolver) {
-				const auto OverrideArgs = GetMeshDrawCommandOverrideArgs(PassParameters.InstanceCulling, Resolver);
+				const FGBufferPassParameters& PassParameters) {
+				const auto OverrideArgs = GetMeshDrawCommandOverrideArgs(PassParameters.InstanceCulling);
 				RecordGBuffer_RenderThread(
 					Commands, View, Resolved, Telemetry,
-					StaticMeshes, PassParameters.Colors[4].Texture != nullptr,
+					StaticMeshes, PassParameters.RenderTargets[4].Texture != nullptr,
 					Options, Width, Height, OverrideArgs);
 			}, Raster);
 		if (bHasGPUCandidates && bObserveVisibility)
@@ -181,11 +180,10 @@ namespace Durin
 			Reads->Depth = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
 			if (GBuffer.ModelData) Reads->ModelData = {GBuffer.ModelData, ColorRange};
 			const auto Pass = Graph.AddPass("Scene.CaptureGBuffer", ERDGPassType::Graphics, Reads,
-				[Capture, CaptureModelData](FRHICommandListImmediate& Commands, const FGBufferCaptureParameters& P,
-					const FRDGParameterResolver& Resolver) {
-					if (Capture) Capture(Commands, Resolver.GetTexture(P.Colors[0]), Resolver.GetTexture(P.Colors[1]),
-						Resolver.GetTexture(P.Colors[2]), Resolver.GetTexture(P.SceneColor), Resolver.GetTexture(P.Depth));
-					if (CaptureModelData) CaptureModelData(Commands, Resolver.GetTexture(P.ModelData));
+				[Capture, CaptureModelData](FRHICommandListImmediate& Commands, const FGBufferCaptureParameters& P) {
+					if (Capture) Capture(Commands, P.Colors[0].Texture->GetRHI(), P.Colors[1].Texture->GetRHI(),
+						P.Colors[2].Texture->GetRHI(), P.SceneColor.Texture->GetRHI(), P.Depth.Texture->GetRHI());
+					if (CaptureModelData) CaptureModelData(Commands, P.ModelData.Texture ? P.ModelData.Texture->GetRHI() : nullptr);
 				});
 			Graph.MarkPassRoot(Pass, "GBuffer capture");
 		}

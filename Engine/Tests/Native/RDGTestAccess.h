@@ -84,9 +84,5 @@ namespace Durin
 			ERDGUse Use) -> void
 		{ Builder.UseToken(Pass, Token, Use); }
 
-		template<typename... Args>
-		static auto UseValue(FRDGBuilder& Builder, Args&&... Arguments) -> decltype(auto)
-		{ return Builder.UseValue(std::forward<Args>(Arguments)...); }
-
 	};
 }

@@ -9,7 +9,6 @@ namespace Durin
 	class FRHICommandListImmediate;
 	class FFullscreenGeometryResources;
 	struct FSceneView;
-	struct FSceneColorPassResult;
 	enum class EGBufferDebugMode : uint8;
 
 	struct FGBufferDebugPassInputs
@@ -21,7 +20,6 @@ namespace Durin
 		FRDGTextureRef DebugColor = nullptr;
 		FRDGTextureRef Depth = nullptr;
 		bool bFailUniform = false;
-		TRDGValueHandle<FSceneColorPassResult> SceneReady;
 	};
 
 	class FGBufferDebugRenderer final

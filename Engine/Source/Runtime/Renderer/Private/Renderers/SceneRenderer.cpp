@@ -136,70 +136,24 @@ namespace Durin
 			}
 			if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
 			AddBasePasses(Graph, Commands, View, Bindings);
-			if (FamilyPipelineState.UsesDeferredSceneColor() && !View.GBufferOutput.Textures) return false;
+			if (FamilyPipelineState.UsesDeferredSceneColor() && !View.GBufferOutput.Textures)
+				View.SceneResult = ERenderViewResult::RendererResourcesUnavailable;
 		}
 
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
 			if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
-			AddLightingPasses(Graph, Commands, View);
+			if (View.SceneResult == ERenderViewResult::Success) AddLightingPasses(Graph, Commands, View);
 		}
 
-		OutputReady = AddFamilySceneColorChecks(Graph);
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
-			AddOutputPasses(Graph, Commands, Views[Index]);
+			if (Views[Index].SceneResult == ERenderViewResult::Success) AddOutputPasses(Graph, Commands, Views[Index]);
 		}
 		if (AuthoringSink) AuthoringSink(FTime::Nanoseconds() - AuthoringStarted);
 		return true;
-	}
-
-	namespace
-	{
-		struct FFamilySceneColorParameters
-		{
-			std::array<std::optional<TRDGValueRead<FSceneColorPassResult>>, 4> Inputs;
-			TRDGValueWrite<FSceneColorPassResult> Result;
-			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-			{
-				using P = FFamilySceneColorParameters;
-				static const std::array Members{
-					MakeRDGValueParameterMemberMetadata<P, decltype(Inputs), FSceneColorPassResult>("Inputs", offsetof(P, Inputs)),
-					MakeRDGValueParameterMemberMetadata<P, decltype(Result), FSceneColorPassResult>("Result", offsetof(P, Result))};
-				static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FFamilySceneColorParameters", Members);
-				return &Metadata;
-			}
-		};
-	}
-
-	auto FSceneRenderer::AddFamilySceneColorChecks(FRDGBuilder& Graph) const -> TRDGValueHandle<FSceneColorPassResult>
-	{
-		// All shared-output passes consume the same final result.
-		auto SceneColorReady = Views.front().SceneColorOutput.Completion;
-		for (size_t NextView = 1; NextView < Views.size();)
-		{
-			auto Parameters = Graph.AllocParameters<FFamilySceneColorParameters>();
-			Parameters->Inputs[0] = {SceneColorReady};
-			for (size_t Slot = 1; Slot < Parameters->Inputs.size() && NextView < Views.size(); ++Slot, ++NextView)
-				Parameters->Inputs[Slot] = {Views[NextView].SceneColorOutput.Completion};
-			Graph.SetNameScope(std::format("View[{}]", NextView - 1));
-			SceneColorReady = Graph.CreateValue<FSceneColorPassResult>("ViewFamily.SceneColorReady", "scene-color-result");
-			Parameters->Result = {SceneColorReady};
-			(void)Graph.AddPass("ViewFamily.CheckSceneColor", ERDGPassType::Graphics, Parameters,
-				[](FRHICommandListImmediate&, const FFamilySceneColorParameters& P, const FRDGParameterResolver& Resolver) {
-					auto& Result = Resolver.WriteValue(P.Result);
-					for (const auto& Input : P.Inputs)
-					{
-						const auto* Value = Resolver.ReadValue(Input);
-						if (!Value) break;
-						Result = *Value;
-						if (!Result.IsSuccess()) break;
-					}
-				});
-		}
-		return SceneColorReady;
 	}
 
 	auto FSceneRenderer::AddBasePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View, const std::optional<FGBufferViewBindings>& Bindings) -> void
@@ -220,10 +174,10 @@ namespace Durin
 				bUpload ? ERHIAccess::None : ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 			if (bUpload)
 			{
-				Graph.QueueBufferUpload(Buffer, 0, std::as_bytes(std::span(Lighting.LocalRecords)));
+				Graph.QueueBufferUpload(Buffer, Range.Offset, std::as_bytes(std::span(Lighting.LocalRecords)));
 				Telemetry.View.Lighting.LocalRecordUploadBytes = Range.Size;
 			}
-			Lighting.LocalRead = FRDGBufferAccess{Buffer, 0, Range.Size, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
+			Lighting.LocalLights = Graph.CreateSRV(Buffer, Range.Offset, Range.Size);
 		}
 		PrepareGraphResources(Graph, View);
 		View.GBufferOutput = AddGBufferPasses(Graph, Commands, { .View = View,
@@ -295,7 +249,6 @@ namespace Durin
 				.Options = Options, .DirectionalShadow = DirectionalShadowOutput,
 				.GBuffer = View.GBufferOutput, .AmbientOcclusion = AmbientOcclusionOutput,
 				.ContactShadow = ContactShadowOutput, .CloudShadow = CloudShadowOutput,
-				.DefaultTextures = Service.DefaultTextures,
 				.DirectionalShadowRenderer = Service.DirectionalShadowRenderer,
 				.Renderer = Service.DeferredDirectionalLightingRenderer,
 				.Resolved = Resolved.Scene, .Telemetry = Telemetry,
@@ -303,11 +256,11 @@ namespace Durin
 				.DefaultShadowArray = GraphResources.DefaultShadowArray,
 				.Environment = GraphResources.Environment,
 				.Extent = SceneTextures.Extent,
-				.Outputs = {.bSceneColor = bDeferredSceneColor, .bIsolated = Logical.Requirements.bIsolatedDeferred},
+				.bIsolated = Logical.Requirements.bIsolatedDeferred,
 				.bOmitIsolatedLightingUniform = Logical.Qualification.bOmitIsolatedLightingUniform});
 		const FSceneGeometryRecordInputs GeometryInputs{
 			View, Environment, PreparedView.Receiver};
-		const auto BaseSceneOutput = AddBaseScenePasses(Graph, { .Record = GeometryInputs,
+		const auto BaseSceneOutput = AddBaseScenePasses(Graph, Commands, { .Record = GeometryInputs,
 			.Deferred = View.DeferredOutput, .SceneTextures = SceneTextures,
 			.bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,
 			.DirectionalShadow = DirectionalShadowOutput,
@@ -316,31 +269,35 @@ namespace Durin
 			.DeferredRenderer = Service.DeferredDirectionalLightingRenderer,
 			.StaticMeshes = Service.StaticMeshRenderer,
 			.SkyBox = Service.SkydomeMeshPass,
-			.Resolved = Resolved.Scene, .Telemetry = Telemetry,
+			.Resolved = Resolved.Scene,
 			.DefaultWhite = GraphResources.DefaultWhite,
 			.DefaultShadowArray = GraphResources.DefaultShadowArray,
 			.Environment = GraphResources.Environment,
 			.bDeferredSceneColor = bDeferredSceneColor,
 			.Failure = Logical.Qualification.RasterFailure});
-		const auto CloudCompositeOutput = AddVolumetricCloudPasses(Graph, {
-			.View = View, .Cloud = VolumetricCloud,
+		if (!BaseSceneOutput)
+		{
+			View.SceneResult = BaseSceneOutput.error();
+			return;
+		}
+		View.SceneColorOutput = AddVolumetricCloudPasses(Graph, {
+			.View = View, .Commands = Commands, .Cloud = VolumetricCloud,
 			.Allocator = Service.RDGAllocator, .Renderer = Service.VolumetricCloudRenderer,
 			.Resolved = ResolvedCloud, .Telemetry = Telemetry,
 			.Temporal = View.Transaction.Temporal, .ViewState = View.Transaction.ViewState,
 			.Density = GraphResources.CloudDensity, .Prepared = Resolved.Scene.VolumetricCloudPasses.Spatial,
-			.BaseScene = BaseSceneOutput, .CloudShadow = CloudShadowOutput,
+			.BaseScene = *BaseSceneOutput, .CloudShadow = CloudShadowOutput,
 			.Qualification = Logical.Qualification,
 			.Extent = SceneTextures.Extent});
-		const auto WaterOutput = AddSingleLayerWaterPasses(Graph, Commands, View,
-			CloudCompositeOutput, Resolved.Scene, Service.FullscreenGeometry,
+		AddSingleLayerWaterPasses(Graph, Commands, View,
+			View.SceneColorOutput, Resolved.Scene, Service.FullscreenGeometry,
 			GraphResources.Environment, DirectionalShadowOutput, SceneTextures.Extent,
 			Logical.Qualification);
-		View.SceneColorOutput = AddSceneColorPasses(Graph, { .Record = GeometryInputs,
-			.BaseScene = WaterOutput,
+		AddSceneColorPasses(Graph, { .Record = GeometryInputs,
+			.BaseScene = View.SceneColorOutput,
 			.StaticMeshes = Service.StaticMeshRenderer,
 			.Resolved = Resolved.Scene, .Telemetry = Telemetry,
-			.bDeferredSceneColor = bDeferredSceneColor,
-			.Failure = Logical.Qualification.RasterFailure});
+			.bDeferredSceneColor = bDeferredSceneColor});
 	}
 
 	auto FSceneRenderer::AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View) -> void
@@ -354,13 +311,11 @@ namespace Durin
 			.Extent = SceneTextures.Extent,
 			.bGBufferDebug = View.PipelineState.bGBufferDebug,
 			.bFailDebugUniform = Logical.Qualification.bFailGBufferDebugUniform,
-			.OutputReady = OutputReady,
-			.bPresentOutput = FamilyPipelineState.bPresentOutput, .Draw = std::move(View.Resolved.Scene.PostProcess)});
+			.Draw = std::move(View.Resolved.Scene.PostProcess)});
 		AddEditorAssistancePasses(Graph, { .View = View,
-			.Prepared = Logical.EditorAssistance, .OutputReady = OutputReady, .Output = GetOutputTexture(),
+			.Prepared = Logical.EditorAssistance, .Output = GetOutputTexture(),
 			.Renderer = Service.EditorAssistanceRenderer,
-			.SceneDepth = SceneTextures.Depth,
-			.bPresentOutput = FamilyPipelineState.bPresentOutput});
+			.SceneDepth = SceneTextures.Depth});
 	}
 
 	auto FSceneRenderer::CreateSceneTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FSceneTextures

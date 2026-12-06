@@ -18,11 +18,11 @@ namespace Durin::RendererPrivate
 		RENDERER_API ~FParallelCommandListSet();
 		FParallelCommandListSet(const FParallelCommandListSet&) = delete;
 		auto operator=(const FParallelCommandListSet&) -> FParallelCommandListSet& = delete;
-		RENDERER_API auto NewParallelCommandList() -> FRHISubCommandList*;
-		RENDERER_API auto AddParallelCommandList(FRHISubCommandList* Commands, Tasks::FTask Completion) -> void;
+		// Prepare runs on the caller before the worker starts. The set owns and joins both list and task.
+		RENDERER_API auto NewParallelCommandList(const char* TaskName, TMoveOnlyFunction<void(FRHISubCommandList&)> Record,
+			TMoveOnlyFunction<void(FRHISubCommandList&)> Prepare = {}) -> Tasks::FTask;
 		RENDERER_API auto Dispatch() -> bool;
 		auto GetParentCommandList() const -> FRHICommandList& { return Parent; }
-		auto GetPrereqs() const -> const std::vector<Tasks::FTask>& { return Prerequisites; }
 		float MinDepth = 0.0f, MaxDepth = 1.0f;
 		uint32 Width = 8;
 		uint32 MinDrawsPerCommandList = 64;

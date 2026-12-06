@@ -172,13 +172,41 @@ namespace Durin
 			EXPECT_EQ(std::ranges::count_if(DisabledGraph.Passes, IsBloom), 0);
 			EXPECT_EQ(std::ranges::count_if(EnabledGraph.Passes, IsBloom), 9);
 			EXPECT_EQ(std::ranges::count_if(QuarterGraph.Passes, IsBloom), 7);
-			const auto CheckExtractExtent = [](const FRDGCapture& Graph, int32 Size) {
-				const auto Extract = std::ranges::find(Graph.Resources, "Scene.Bloom.Extract.Color", &FRDGResourceCapture::Name);
-				ASSERT_NE(Extract, Graph.Resources.end());
-				EXPECT_EQ(Extract->TextureExtent, FIntPoint(Size, Size));
+			const auto CheckPyramid = [](const FRDGCapture& Graph, int32 FirstSize) {
+				const auto SceneColor = std::ranges::find(Graph.Resources, "Scene.Color", &FRDGResourceCapture::Name);
+				ASSERT_NE(SceneColor, Graph.Resources.end());
+				uint32 Source = SceneColor->ResourceId;
+				std::vector<uint32> Levels;
+				auto CheckStage = [&](const std::string& Name, int32 Size, uint32 Detail) {
+					SCOPED_TRACE(Name);
+					const auto Pass = std::ranges::find(Graph.Passes, Name, &FRDGPassCapture::Name);
+					ASSERT_NE(Pass, Graph.Passes.end());
+					const auto Output = std::ranges::find(Graph.Resources, Name + ".Color", &FRDGResourceCapture::Name);
+					ASSERT_NE(Output, Graph.Resources.end());
+					EXPECT_EQ(Output->TextureExtent, FIntPoint(Size, Size));
+					EXPECT_EQ(Output->TextureFormat, EPixelFormat::RGBA16_FLOAT);
+					for (const auto& [Binding, Id] : {std::pair{"BloomSource", Source}, std::pair{"BloomDetail", Detail}})
+						EXPECT_EQ(std::ranges::count_if(Graph.Parameters, [&](const auto& P) {
+							return P.PassDeclarationIndex == Pass->DeclarationIndex && P.ShaderBindingName == Binding
+								&& P.ResourceId == Id && P.Access == ERHIAccess::GraphicsShaderRead;
+						}), 1) << Binding;
+					EXPECT_EQ(std::ranges::count_if(Graph.Parameters, [&](const auto& P) {
+						return P.PassDeclarationIndex == Pass->DeclarationIndex && P.FieldPath.ends_with(".RenderTargets.Output[0]")
+							&& P.ResourceId == Output->ResourceId && P.Access == ERHIAccess::ColorAttachmentReadWrite
+							&& P.LoadAction == ERHIRenderTargetLoadAction::Clear && P.StoreAction == ERHIRenderTargetStoreAction::Store;
+					}), 1);
+					Source = Output->ResourceId;
+				};
+				for (int32 Size = FirstSize; Size >= 1; Size /= 2)
+				{
+					CheckStage(Levels.empty() ? "Scene.Bloom.Extract" : "Scene.Bloom.Downsample." + std::to_string(Levels.size()), Size, Source);
+					Levels.push_back(Source);
+				}
+				for (size_t Level = Levels.size() - 1; Level > 0; --Level)
+					CheckStage("Scene.Bloom.Upsample." + std::to_string(Level - 1), FirstSize >> (Level - 1), Levels[Level - 1]);
 			};
-			CheckExtractExtent(EnabledGraph, 16);
-			CheckExtractExtent(QuarterGraph, 8);
+			CheckPyramid(EnabledGraph, 16);
+			CheckPyramid(QuarterGraph, 8);
 			const auto LastUpsample = std::ranges::find(EnabledGraph.Passes, "Scene.Bloom.Upsample.0", &FRDGPassCapture::Name);
 			const auto Display = std::ranges::find(EnabledGraph.Passes, "Scene.PostProcess", &FRDGPassCapture::Name);
 			ASSERT_NE(Display, EnabledGraph.Passes.end());

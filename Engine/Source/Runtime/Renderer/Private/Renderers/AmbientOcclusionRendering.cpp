@@ -1,5 +1,4 @@
 #include "Renderers/AmbientOcclusionRendering.h"
-#include "Renderers/DeferredDirectionalLightingRenderer.h"
 #include "Renderers/GroundTruthAmbientOcclusionRenderer.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/SceneViewPreparation.h"
@@ -31,30 +30,4 @@ namespace Durin
 		return Request;
 	}
 
-	auto FAmbientOcclusionLightingParameters::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-	{
-		using P = FAmbientOcclusionLightingParameters;
-		static const std::array Members{
-			MakeRDGTextureReadMetadata<P, decltype(P::Filtered)>("Filtered", offsetof(P, Filtered)),
-			MakeRDGTextureReadMetadata<P, decltype(P::RawDiagnostic)>("RawDiagnostic", offsetof(P, RawDiagnostic)),
-			MakeRDGTextureReadMetadata<P, decltype(P::Resolved)>("Resolved", offsetof(P, Resolved)),
-			MakeRDGTextureReadMetadata<P, decltype(P::Selector)>("Selector", offsetof(P, Selector))};
-		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FAmbientOcclusionLightingParameters", Members);
-		return &Metadata;
-	}
-
-	auto FAmbientOcclusionLightingParameters::Select(
-		const FRDGTextureParameter* White) const -> FAmbientOcclusionLightingTextures
-	{
-		if (!Filtered.Texture) return {White, White, White, White};
-		auto* FilteredTexture = &Filtered;
-		return {
-			.Raw = RawDiagnostic.Texture ? &RawDiagnostic : FilteredTexture,
-			.Filtered = FilteredTexture,
-			.Resolved = Resolved.Texture ? &Resolved : FilteredTexture,
-			.Selector = Selector.Texture ? &Selector : White,
-			.bEnabled = true,
-			.bHalfResolution = bool(Resolved.Texture)
-		};
-	}
 } // namespace Durin

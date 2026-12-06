@@ -263,6 +263,7 @@ namespace Durin::RenderTargetLayouts
 		}
 	}
 
+	auto MakeGraphDirectionalShadowDepth() -> FRHIRenderTargetLayout { return MakeGraphBoundary(MakeDirectionalShadowDepth()); }
 	auto MakeGraphSceneTargets() -> FRHIRenderTargetLayout { return MakeGraphBoundary(MakeSceneTargets()); }
 	auto MakeGraphGBufferTargets() -> FRHIRenderTargetLayout { return MakeGraphBoundary(MakeGBufferTargets()); }
 
@@ -283,7 +284,8 @@ namespace Durin::RenderTargetLayouts
 		Layout.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(
 			OutputFormat, ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::Load);
 		Layout.bHasDepthStencil = true;
-		Layout.DepthStencilAttachment = MakePreservedDepthAttachment(ERHIRenderTargetLoadAction::Load);
+		Layout.DepthStencilAttachment = MakeRDGAttachmentLayout(
+			EPixelFormat::D32, ERHIAccess::DepthStencilRead, ERHIRenderTargetLoadAction::Load);
 		return Layout;
 	}
 } // namespace Durin::RenderTargetLayouts

@@ -20,7 +20,6 @@
 #include "Renderers/VolumetricCloudShadowRenderer.h"
 #include "Renderers/SceneViewState.h"
 #include "Renderers/SceneVisibility.h"
-#include "Renderers/SceneRenderResults.h"
 #include "Resources/DefaultTextureResources.h"
 #include "Resources/EnvironmentLightingResources.h"
 #include "Resources/RendererResourceRetirement.h"

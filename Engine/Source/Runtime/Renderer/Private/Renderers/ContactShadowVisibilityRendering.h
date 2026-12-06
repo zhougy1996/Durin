@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 #include "Math/Vector.h"
 #include "Renderers/ContactShadowRenderer.h"
-#include "Renderers/SceneRenderResults.h"
 #include "Renderers/SceneTextures.h"
 #include "RDG/RDGParameters.h"
 

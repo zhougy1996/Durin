@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RDG/RDGParameterStruct.h"
 #include "Shader/Shader.h"
 
 namespace Durin::RDGPrivate
@@ -13,6 +14,7 @@ namespace Durin::RDGPrivate
 		FRDGParameterMemberMetadata Graph;
 		FShaderParameterMemberMetadata Shader;
 		std::span<const FShaderConstantMember> (*GetConstantMembers)() = nullptr;
+		FRDGParameterMemberMetadata (*GetGraphMember)() = nullptr;
 	};
 
 	template<typename Parameters, ERHIBindingType BindingType, typename Payload>
@@ -41,9 +43,11 @@ namespace Durin::RDGPrivate
 	auto GetInlineGraphParametersMetadata(const char* StructName) -> const FRDGParametersMetadata*
 	{
 		static constexpr auto Fields = DescribeShaderFields<Parameters, First>(Indices{});
-		static constexpr auto Members = [] {
+		static const auto Members = [] {
 			std::array<FRDGParameterMemberMetadata, Fields.size()> Result{};
-			std::ranges::transform(Fields, Result.begin(), &FRDGShaderField::Graph);
+			std::ranges::transform(Fields, Result.begin(), [](const FRDGShaderField& Field) {
+				return Field.GetGraphMember ? Field.GetGraphMember() : Field.Graph;
+			});
 			return Result;
 		}();
 		static const auto Metadata = MakeInlineRDGParametersMetadata<Parameters>(StructName, Members);
@@ -85,23 +89,6 @@ public: \
 		static constexpr auto PassDomain = Domain; \
 		static constexpr const char* RDGStructName = GraphStructName;
 
-#define PRIVATE_RDG_SHADER_VALUE(Name, Payload, Wrapper) \
-	Wrapper Name; \
-	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
-	{ \
-		return {MakeRDGValueParameterMemberMetadata<FParameters, decltype(Name), Payload>( \
-			#Name, offsetof(FParameters, Name)), {}}; \
-	}
-
-#define RDG_SHADER_VALUE_READ(Name, Payload) \
-	PRIVATE_RDG_SHADER_VALUE(Name, Payload, TRDGValueRead<Payload>)
-
-#define RDG_SHADER_OPTIONAL_VALUE_READ(Name, Payload) \
-	PRIVATE_RDG_SHADER_VALUE(Name, Payload, std::optional<TRDGValueRead<Payload>>)
-
-#define RDG_SHADER_VALUE_WRITE(Name, Payload) \
-	PRIVATE_RDG_SHADER_VALUE(Name, Payload, TRDGValueWrite<Payload>)
-
 #define RDG_SHADER_TEXTURE_SRV(MemberName, SlangType) \
 	FRDGTextureSRVRef MemberName = nullptr; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
@@ -124,9 +111,9 @@ public: \
 	std::conditional_t<Use == ERDGUse::Read, FRDGBufferSRVRef, FRDGBufferUAVRef> MemberName = nullptr; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
-		static_assert(PassDomain == ERDGPassType::Compute); \
+		static_assert(PassDomain == ERDGPassType::Compute || (PassDomain == ERDGPassType::Graphics && Use == ERDGUse::Read)); \
 		constexpr uint32 Offset = offsetof(FParameters, MemberName); \
-		constexpr auto Access = Use == ERDGUse::Read ? ERHIAccess::ComputeShaderRead : ERHIAccess::ComputeShaderReadWrite; \
+		constexpr auto Access = PassDomain == ERDGPassType::Graphics ? ERHIAccess::GraphicsShaderRead : Use == ERDGUse::Read ? ERHIAccess::ComputeShaderRead : ERHIAccess::ComputeShaderReadWrite; \
 		return {WithRDGShaderBinding(MakeRDGResourceParameterMemberMetadata<FParameters, decltype(MemberName), decltype(MemberName)>( \
 			#MemberName, Offset, Use == ERDGUse::Read ? ERDGParameterMemberKind::BufferSRV : ERDGParameterMemberKind::BufferUAV, ERDGResourceKind::Buffer, \
 			ERDGParameterRangeKind::BufferBytes, Use, Access), ERHIBindingType::StorageBuffer), \
@@ -134,12 +121,15 @@ public: \
 				.Type = ERHIBindingType::StorageBuffer, .bGraphResource = true}}; \
 	}
 
-#define RDG_SHADER_COLOR_ATTACHMENT_BINDING(Name) \
-	FRDGColorAttachmentBinding Name; \
+#define RENDER_TARGET_BINDING_SLOTS() \
+	FRenderTargetBindingSlots RenderTargets; \
 	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
 	{ \
-		return {MakeRDGColorAttachmentBindingMetadata<FParameters, decltype(Name)>( \
-			#Name, offsetof(FParameters, Name)), {}}; \
+		static_assert(PassDomain == ERDGPassType::Graphics); \
+		return {.GetGraphMember = [] { \
+			return MakeRDGNestedFieldMetadata<FParameters, FRenderTargetBindingSlots>( \
+				"RenderTargets", offsetof(FParameters, RenderTargets)); \
+		}}; \
 	}
 
 #define RDG_SHADER_TEXTURE_UAV(MemberName, SlangType, Use, Discard) \
@@ -152,21 +142,6 @@ public: \
 			{.Name = #MemberName, .Offset = Offset, .Size = sizeof(decltype(MemberName)), .ArraySize = 1, \
 				.Type = ERHIBindingType::StorageImage, .bGraphResource = true, .ShaderType = SlangType}}; \
 	}
-
-#define PRIVATE_RDG_SHADER_COLOR_ATTACHMENT(Name, Load, Store, ResultAccess) \
-	FRDGColorAttachmentParameter Name; \
-	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
-	{ \
-		static_assert(PassDomain == ERDGPassType::Graphics); \
-		return {MakeRDGAttachmentMetadata<FParameters, decltype(Name)>( \
-			#Name, offsetof(FParameters, Name), Load, Store, ResultAccess), {}}; \
-	}
-
-#define RDG_SHADER_COLOR_ATTACHMENT(Name, Load, Store) \
-	PRIVATE_RDG_SHADER_COLOR_ATTACHMENT(Name, Load, Store, ERHIAccess::None)
-
-#define RDG_SHADER_MANAGED_COLOR_ATTACHMENT(Name, Load, Store, ResultAccess) \
-	PRIVATE_RDG_SHADER_COLOR_ATTACHMENT(Name, Load, Store, ResultAccess)
 
 #define PRIVATE_RDG_SHADER_UNIFORM_BUFFER(Name, Payload, BindingType) \
 	FRHIUniformBufferRange Name{}; \

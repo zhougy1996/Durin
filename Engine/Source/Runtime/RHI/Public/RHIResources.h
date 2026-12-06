@@ -850,6 +850,7 @@ namespace Durin
 		TransferDestination,
 		General,
 		Present,
+		DepthStencilReadOnly,
 	};
 
 	// Describes backend-neutral resource access intent for transitions and pass boundaries.
@@ -872,6 +873,7 @@ namespace Durin
 		HostWrite = 1u << 13,
 		Present = 1u << 14,
 		IndirectArgumentRead = 1u << 15,
+		DepthStencilRead = 1u << 16,
 		// Single texture subresource: use its tracked source layout and preserve its contents.
 		Tracked = 1u << 30,
 		// Legacy expected-state wildcard: discard contents, but retain tracked synchronization.
@@ -985,6 +987,7 @@ namespace Durin
 					{
 					case ERHITextureLayout::Undefined: return Access == ERHIAccess::None;
 					case ERHITextureLayout::ColorAttachment: return Access == ERHIAccess::ColorAttachmentReadWrite;
+					case ERHITextureLayout::DepthStencilReadOnly: return Access == ERHIAccess::DepthStencilRead;
 					case ERHITextureLayout::DepthStencilAttachment: return Access == ERHIAccess::DepthStencilReadWrite;
 					case ERHITextureLayout::ShaderReadOnly: return Access == ERHIAccess::GraphicsShaderRead;
 					case ERHITextureLayout::TransferSource: return Access == ERHIAccess::TransferRead;
@@ -1018,6 +1021,10 @@ namespace Durin
 			if (bHasDepthStencil)
 			{
 				if (!IsValidAttachment(DepthStencilAttachment)) return false;
+				if (DepthStencilAttachment.InitialAccess == ERHIAccess::DepthStencilRead
+					&& (DepthStencilAttachment.LoadAction != ERHIRenderTargetLoadAction::Load
+						|| DepthStencilAttachment.StoreAction != ERHIRenderTargetStoreAction::Store
+						|| DepthStencilAttachment.StencilLoadAction == ERHIRenderTargetLoadAction::Clear)) return false;
 				RasterSamples = RasterSamples == 0 ? DepthStencilAttachment.NumSamples : RasterSamples;
 				if (RasterSamples != DepthStencilAttachment.NumSamples) return false;
 			}

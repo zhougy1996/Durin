@@ -1971,7 +1971,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	);
 	Durin::FlushRenderingCommands();
 	EXPECT_EQ(GLastTelemetry.Deferred.HybridDeferredEnabledViews, 1u);
-	EXPECT_EQ(GLastTelemetry.Deferred.HybridDeferredUnavailableViews, 0u);
 	EXPECT_EQ(GLastTelemetry.GBuffer.GBufferStaticMeshSuccessfulDraws, 2u);
 	EXPECT_EQ(GLastTelemetry.GBuffer.GBufferSplineMeshSuccessfulDraws, 1u);
 	EXPECT_EQ(GLastTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionAttemptedViews, 1u);

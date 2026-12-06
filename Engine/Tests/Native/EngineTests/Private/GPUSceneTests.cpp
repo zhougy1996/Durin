@@ -47,6 +47,7 @@ namespace
 		class FGPUSceneRecordingContext : public IRHICommandContext
 		{
 		public:
+            std::vector<std::string> RasterOperations;
             uint64 WrittenBytes = 0;
             FRHIGPUQueueTimeline Timeline{AllocateRHIDeviceGeneration(), {}};
             std::vector<FRHIGPUSyncPointRef> Signals;
@@ -56,7 +57,7 @@ namespace
             { auto Reservation = Timeline.Reserve(); EXPECT_TRUE(FRHIGPUSyncPointBackend::Attach(Signal, Reservation)); EXPECT_TRUE(Timeline.MarkSubmitted(Reservation)); Signals.push_back(Reservation); if (bCompleteImmediately) EXPECT_TRUE(Timeline.ObserveCompleted(Reservation)); }
 			std::vector<std::string> BarrierOperations;
 			auto RHIBeginRenderPass(const FRHIRenderPassInfo&, FName) -> void override
-			{ ADD_FAILURE() << "Unexpected render pass"; }
+			{ RasterOperations.emplace_back("Begin"); }
 			auto RHIBindVertexBuffer(uint32, FRHIBuffer*, uint32) -> void override
 			{ ADD_FAILURE() << "Unexpected vertex buffer binding"; }
 			std::vector<std::vector<FRHIBufferTransition>> BufferBatches;
@@ -72,15 +73,15 @@ namespace
 			auto RHIEndDiagnosticRegion() -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIEndDiagnosticRegion"; }
 			auto RHIEndRenderPass() -> void override
-			{ ADD_FAILURE() << "Unexpected backend operation: RHIEndRenderPass"; }
+			{ RasterOperations.emplace_back("End"); }
 			auto RHIBeginDrawingViewport(FRHIViewport* InViewport, FRHITexture* InRenderTargetRHI) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIBeginDrawingViewport"; }
 			auto RHIEndDrawingViewport(FRHIViewport* InViewport, bool bInPresent, bool bInLockToVsync) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIEndDrawingViewport"; }
 			auto RHISetViewport(float InMinX, float InMinY, float InMinZ, float InMaxX, float InMaxY, float InMaxZ) -> void override
-			{ ADD_FAILURE() << "Unexpected backend operation: RHISetViewport"; }
+			{ RasterOperations.emplace_back("Viewport"); }
 			auto RHISetScissor(float InMinX, float InMinY, float InWidth, float InHeight) -> void override
-			{ ADD_FAILURE() << "Unexpected backend operation: RHISetScissor"; }
+			{ RasterOperations.emplace_back("Scissor"); }
 			auto RHISetDepthBias(float InConstantFactor, float InClamp, float InSlopeFactor) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHISetDepthBias"; }
 			auto RHISetGraphicsPipelineState(FRHIGraphicsPipelineState& InGraphicsPipelineState) -> void override
@@ -192,6 +193,7 @@ namespace
 	{
 	protected:
 		FGPUSceneRecordingContext Backend;
+		std::vector<std::string> ExpectedRasterOperations;
 		FGPUSceneTestRHI RHI{Backend};
 		FDynamicRHI* Previous = GDynamicRHI;
 		FRendererResourceCoordinator Coordinator;
@@ -213,6 +215,7 @@ namespace
 			Scene.reset();
 			EnqueueRenderCommand("GPUSceneTest", [&](FRHICommandListImmediate&) { Allocator.Release_RenderThread(); RHIFlushDeferredResources(); });
 			FlushRenderingCommands();
+			EXPECT_EQ(Backend.RasterOperations, ExpectedRasterOperations);
 			GDynamicRHI = Previous;
 			ShutdownRenderingThread();
 			if (auto* Cache = RHI.RHIGetPipelineStateCache()) Cache->Shutdown();
@@ -881,13 +884,11 @@ namespace
             FRHICommandList Parent; Parent.SwitchPipeline(ERHIPipeline::Graphics); Parent.BeginRenderPass({}, "Prerequisites");
             const auto Before = Parent.GetNumRecordedCommands();
             FParallelCommandListSet Set(FSceneView{}, Parent);
-            auto* Child = Set.NewParallelCommandList();
             bool bPrerequisiteRan = false, bVisited = false;
-            auto Prerequisite = Tasks::LaunchTask("Test.DrawPrerequisite", [&] { bPrerequisiteRan = true; });
-            auto Task = Tasks::LaunchTask("Test.ParallelDraw", [Child, &bVisited, &bPrerequisiteRan] {
-                EXPECT_TRUE(bPrerequisiteRan); bVisited = true; Child->FinishRecording();
-            }, Prerequisite);
-            Set.AddParallelCommandList(Child, Task);
+            Set.Prerequisites.push_back(Tasks::LaunchTask("Test.DrawPrerequisite", [&] { bPrerequisiteRan = true; }));
+            Set.NewParallelCommandList("Test.ParallelDraw", [&](FRHISubCommandList& Child) {
+                EXPECT_TRUE(bPrerequisiteRan); bVisited = true; Child.FinishRecording();
+            });
             EXPECT_TRUE(Set.Dispatch()); EXPECT_TRUE(bVisited);
             EXPECT_GT(Parent.GetNumRecordedCommands(), Before);
             Parent.EndRenderPass(); Parent.FinishRecording();
@@ -902,11 +903,8 @@ namespace
             FRHICommandList Parent; Parent.SwitchPipeline(ERHIPipeline::Graphics); Parent.BeginRenderPass({}, "FailedGroup");
             const auto Before = Parent.GetNumRecordedCommands();
             FParallelCommandListSet Set(FSceneView{}, Parent);
-            auto* First = Set.NewParallelCommandList();
-            auto* Second = Set.NewParallelCommandList();
-            Set.AddParallelCommandList(First, Tasks::LaunchTask("Test.IncompleteRecording", [] {}));
-            auto Sibling = Tasks::LaunchTask("Test.DrawSuccess", [Second] { Second->FinishRecording(); });
-            Set.AddParallelCommandList(Second, Sibling);
+            Set.NewParallelCommandList("Test.IncompleteRecording", [](FRHISubCommandList&) {});
+            auto Sibling = Set.NewParallelCommandList("Test.DrawSuccess", [](FRHISubCommandList& Child) { Child.FinishRecording(); });
             EXPECT_FALSE(Set.Dispatch());
             EXPECT_TRUE(Sibling.IsCompleted());
             EXPECT_EQ(Parent.GetNumRecordedCommands(), Before);
@@ -926,11 +924,9 @@ namespace
             Tasks::FTask Recording;
             const auto Prepare = [&] {
                 FParallelCommandListSet Set(FSceneView{}, Parent);
-                auto* First = Set.NewParallelCommandList();
-                Recording = Tasks::LaunchTask("Test.AbandonedDraw", [First] { First->FinishRecording(); });
-                Set.AddParallelCommandList(First, Recording);
-                Set.NewParallelCommandList();
-                throw std::runtime_error("Interrupted before registering the second recorder");
+                Recording = Set.NewParallelCommandList("Test.AbandonedDraw", [](FRHISubCommandList& Child) { Child.FinishRecording(); });
+                Set.NewParallelCommandList("Test.FailedPreparation", [](FRHISubCommandList&) { ADD_FAILURE(); },
+                    [](FRHISubCommandList&) { throw std::runtime_error("Interrupted during preparation"); });
             };
             EXPECT_THROW(Prepare(), std::runtime_error);
             EXPECT_TRUE(Recording.IsCompleted());
@@ -943,6 +939,7 @@ namespace
 
     TEST_F(FGPUSceneTests, GraphUniformBuffersAreSharedOnlyByDeclaringPasses)
     {
+        ExpectedRasterOperations = {"Begin", "Viewport", "Scissor", "Viewport", "Scissor", "End"};
         EnqueueRenderCommand("SharedGraphUniformBuffers", [&](FRHICommandListImmediate& Commands) {
             FRDGBuilder Graph;
             Graph.Configure({.bEnablePassCulling = true});
@@ -958,7 +955,7 @@ namespace
             auto Dead = Graph.AllocParameters<FInstanceCullingDrawParams>();
             Dead->Scene = Graph.CreateUniformBuffer(*SceneUB.operator->());
             Graph.AddPass("Culled", ERDGPassType::Graphics, Dead,
-                [](FRHICommandListImmediate&, const FInstanceCullingDrawParams&, const FRDGParameterResolver&) { ADD_FAILURE(); });
+                [](FRHICommandListImmediate&, const FInstanceCullingDrawParams&) { ADD_FAILURE(); });
 
             TRefCountPtr<FRHIUniformBuffer> FirstScene, FirstIds;
             auto First = Graph.AllocParameters<FInstanceCullingDrawParams>();
@@ -966,7 +963,7 @@ namespace
             First->InstanceIds[First->Direct] = Ids;
             First->InstanceIds[First->Dynamic] = PrivateIds;
             Graph.MarkPassRoot(Graph.AddPass("FirstUse", ERDGPassType::Graphics, First,
-                [&](FRHICommandListImmediate& List, const FInstanceCullingDrawParams& Data, const FRDGParameterResolver&) {
+                [&](FRHICommandListImmediate& List, const FInstanceCullingDrawParams& Data) {
                     EXPECT_FALSE(List.GetStaticUniformBuffer(Slot).Uniform);
                     EXPECT_FALSE(List.GetStaticUniformBuffer(Slot).NativeView.Buffer);
                     FirstScene = Data.Scene.GetRHI();
@@ -983,7 +980,7 @@ namespace
                 Reader->InstanceIds[Reader->Direct] = Ids;
                 Reader->InstanceIds[Reader->Visible] = Ids; // Two declarations, one distinct candidate.
                 Graph.MarkPassRoot(Graph.AddPass(Index ? "ReaderB" : "ReaderA", ERDGPassType::Graphics, Reader,
-                    [&, Index](FRHICommandList& List, const FInstanceCullingDrawParams& Data, const FRDGParameterResolver&) {
+                    [&, Index](FRHICommandList& List, const FInstanceCullingDrawParams& Data) {
                         EXPECT_EQ(Data.Scene.GetRHI(), FirstScene.GetReference());
                         auto* SharedIds = Data.InstanceIds[Data.Direct].GetRHI();
                         ASSERT_EQ(SharedIds, FirstIds.GetReference());
@@ -1005,33 +1002,40 @@ namespace
             auto Mesh = Graph.AllocParameters<FInstanceCullingDrawParams>();
             Mesh->InstanceIds[Mesh->Direct] = Ids;
             Graph.MarkPassRoot(Graph.AddPass("MeshChildren", ERDGPassType::Graphics, Mesh,
-                [&](FRHICommandListImmediate& List, const FInstanceCullingDrawParams&, const FRDGParameterResolver&) {
+                [&](FRHICommandListImmediate& List, const FInstanceCullingDrawParams&) {
                     ASSERT_EQ(List.GetStaticUniformBuffer(Slot).Uniform.GetReference(), FirstIds.GetReference());
                     List.SetUniformBufferDynamicOffset(Slot, 12);
-                    FRHICommandList Parent;
-                    Parent.SwitchPipeline(ERHIPipeline::Graphics);
-                    Parent.BeginRenderPass({}, "MeshChildren");
-                    Parent.SetStaticUniformBuffer(Slot, FirstIds.GetReference());
-                    Parent.SetUniformBufferDynamicOffset(Slot, 8);
-                    RendererPrivate::FParallelCommandListSet Workers(FSceneView{}, Parent);
+                    List.SwitchPipeline(ERHIPipeline::Graphics);
+                    List.BeginRenderPass({}, "MeshChildren");
+                    RendererPrivate::FParallelCommandListSet Workers(FSceneView{}, List);
                     for (uint32 I = 0; I < 2; ++I) {
-                        auto* Child = Workers.NewParallelCommandList();
-                        Workers.AddParallelCommandList(Child, Tasks::LaunchTask("RecordStaticSlot", FRDGParameterResolver::BindParallelRecording(*Child, [&, Child, I] {
+                        Workers.NewParallelCommandList("RecordStaticSlot", [&, I](FRHISubCommandList& Child) {
                             EXPECT_EQ(Ids.GetRHI(), FirstIds.GetReference());
                             EXPECT_EQ(PrivateIds.GetRHI(), nullptr);
                             EXPECT_EQ(SceneUB.GetRHI(), nullptr);
-                            EXPECT_EQ(Child->GetStaticUniformBuffer(Slot).Uniform.GetReference(), FirstIds.GetReference());
-                            EXPECT_EQ(Child->GetStaticUniformBuffer(Slot).ByteOffset, 0u);
-                            Child->SetUniformBufferDynamicOffset(Slot, I * 4);
-                            EXPECT_EQ(Child->GetStaticUniformBuffer(Slot).ByteOffset, I * 4);
-                            Child->FinishRecording();
-                        })));
+                            EXPECT_EQ(Child.GetStaticUniformBuffer(Slot).Uniform.GetReference(), FirstIds.GetReference());
+                            EXPECT_EQ(Child.GetStaticUniformBuffer(Slot).ByteOffset, 0u);
+                            Child.SetUniformBufferDynamicOffset(Slot, I * 4);
+                            EXPECT_EQ(Child.GetStaticUniformBuffer(Slot).ByteOffset, I * 4);
+                            Child.FinishRecording();
+                        });
                     }
                     EXPECT_TRUE(Workers.Dispatch());
-                    EXPECT_EQ(Parent.GetStaticUniformBuffer(Slot).ByteOffset, 8u);
                     EXPECT_EQ(List.GetStaticUniformBuffer(Slot).ByteOffset, 12u);
-                    Parent.EndRenderPass();
-                    Parent.FinishRecording();
+                    List.EndRenderPass();
+                    FRHICommandList NativeParent;
+                    NativeParent.SwitchPipeline(ERHIPipeline::Graphics);
+                    NativeParent.BeginRenderPass({}, "NativeChildren");
+                    RendererPrivate::FParallelCommandListSet NativeWorkers(FSceneView{}, NativeParent);
+                    NativeWorkers.NewParallelCommandList("RecordNativeChild", [&](FRHISubCommandList& Child) {
+                        EXPECT_FALSE(Ids.GetRHI());
+                        EXPECT_FALSE(Child.GetStaticUniformBuffer(Slot).Uniform);
+                        Child.FinishRecording();
+                    });
+                    EXPECT_TRUE(NativeWorkers.Dispatch());
+                    EXPECT_EQ(Ids.GetRHI(), FirstIds.GetReference());
+                    NativeParent.EndRenderPass();
+                    NativeParent.FinishRecording();
                 }), "mesh children");
 
             Graph.Execute(Commands, &Allocator);
@@ -1063,12 +1067,13 @@ namespace
                 Graph.CreateSRV(SceneBuffer, 8, 32)});
             P->InstanceIds[P->Dynamic] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{
                 Graph.CreateSRV(SceneBuffer, 48, 16)});
+            const auto UndeclaredView = Graph.CreateSRV(SceneBuffer, 32, 48);
             const auto UndeclaredScene = Graph.CreateUniformBuffer(*P->Scene.operator->());
             const auto Undeclared = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{P->InstanceIds[P->Direct]->GPUSceneInstanceIds});
             P->DrawIndirectArgsBuffer = FRDGBufferParameter{Graph.RegisterExternalBuffer(Arguments, "Args", ERHIAccess::IndirectArgumentRead, ERHIAccess::IndirectArgumentRead), 20, 80};
             P->InstanceDataByteOffset = 4; P->IndirectArgsByteOffset = 20;
-            const auto Pass = Graph.AddPass("DrawParams", ERDGPassType::Graphics, P, [&](FRHICommandListImmediate&, const FInstanceCullingDrawParams& Data, const FRDGParameterResolver& Resolver) {
-                const auto Native = GetMeshDrawCommandOverrideArgs(Data, Resolver);
+            const auto Pass = Graph.AddPass("DrawParams", ERDGPassType::Graphics, P, [&](FRHICommandListImmediate& Parent, const FInstanceCullingDrawParams& Data) {
+                const auto Native = GetMeshDrawCommandOverrideArgs(Data);
                 using namespace RendererPrivate;
                 const auto StorageBinding = [](const char* Name, uint32 Set, uint32 Slot, const char* Owner = "Scene") {
                     return FMaterialShaderBinding{.Name = Name, .OwnerName = Owner, .SetIndex = Set, .BindingIndex = Slot,
@@ -1101,15 +1106,18 @@ namespace
                     ASSERT_NE(Scene, nullptr);
                     EXPECT_EQ(Scene->GetSize(), 0u);
                     EXPECT_EQ(UndeclaredScene.GetRHI(), nullptr);
+                    EXPECT_EQ(UndeclaredView->GetRHI(), nullptr);
                     auto Prepared = Bindings.SceneUniformBinding.Prepare(Shader, Scene);
                     ASSERT_TRUE(Prepared);
                     const auto Bound = Prepared->GetParameters();
                     ASSERT_EQ(Bound.size(), 3u);
+                    const std::array DeclaredViews{Data.Scene->GPUSceneInstancePayloadData, Data.Scene->GPUScenePrimitiveSceneData, Data.Scene->GPUSceneInstanceSceneData};
                     const std::array<uint64, 3> Offsets{64, 32, 0}, Sizes{32, 48, 16};
                     for (size_t I = 0; I < Bound.size(); ++I) {
                         ASSERT_EQ(Bound[I].Resource->GetResourceType(), ERHIResourceType::BufferView);
                         auto* View = static_cast<FRHIBufferView*>(Bound[I].Resource);
                         EXPECT_EQ(View->GetBuffer(), Ids.GetReference());
+                        EXPECT_EQ(View, DeclaredViews[I]->GetRHI());
                         EXPECT_EQ(View->GetDesc().Offset, Offsets[I]);
                         EXPECT_EQ(View->GetDesc().Size, Sizes[I]);
                         EXPECT_EQ(Bound[I].SetIndex, Reflected[I].SetIndex);
@@ -1155,34 +1163,42 @@ namespace
                     }
                     Recorder.FinishRecording();
 
-                    FRHICommandList Parent;
                     Parent.SwitchPipeline(ERHIPipeline::Graphics);
                     Parent.BeginRenderPass({}, "ParallelSceneUniform");
                     Parent.SetStaticUniformBuffer(Slot, Data.InstanceIds[Data.Visible].GetRHI());
                     Parent.SetUniformBufferDynamicOffset(Slot, 12);
                     FParallelCommandListSet Workers(FSceneView{}, Parent);
+                    std::atomic<uint32> BoundChildren{0};
                     for (int I = 0; I < 2; ++I) {
-                        auto* Child = Workers.NewParallelCommandList();
-                        Workers.AddParallelCommandList(Child, Tasks::LaunchTask("RecordSceneUniform", FRDGParameterResolver::BindParallelRecording(*Child, [&, Child, I] {
+                        Workers.NewParallelCommandList("RecordSceneUniform", [&, I](FRHISubCommandList& Child) {
                             FMeshDrawCommandStateCache ChildState;
                             EXPECT_EQ(Data.Scene.GetRHI(), Scene);
-                            EXPECT_FALSE(Child->GetStaticUniformBuffer(Slot).Uniform);
-                            CheckOffset(*Child, ChildState, I ? Dynamic : Direct, I * 4, I ? 52 : 8);
-                            Child->FinishRecording();
-                        })));
+                            EXPECT_EQ(DeclaredViews[0]->GetRHI(), Bound[0].Resource);
+                            EXPECT_EQ(UndeclaredView->GetRHI(), nullptr);
+                            EXPECT_FALSE(Child.GetStaticUniformBuffer(Slot).Uniform);
+                            CheckOffset(Child, ChildState, I ? Dynamic : Direct, I * 4, I ? 52 : 8);
+                            ++BoundChildren;
+                            const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                            while (BoundChildren.load() < 2 && std::chrono::steady_clock::now() < Deadline)
+                                std::this_thread::yield();
+                            EXPECT_EQ(BoundChildren.load(), 2u);
+                            const auto& Binding = Child.GetStaticUniformBuffer(Slot);
+                            EXPECT_EQ(Binding.Uniform.GetReference(), (I ? Dynamic : Direct).GetRHI());
+                            EXPECT_EQ(Binding.ByteOffset, I * 4u);
+                            Child.FinishRecording();
+                        });
                     }
                     EXPECT_TRUE(Workers.Dispatch());
                     EXPECT_EQ(Parent.GetStaticUniformBuffer(Slot).Uniform.GetReference(), Data.InstanceIds[Data.Visible].GetRHI());
                     EXPECT_EQ(Parent.GetStaticUniformBuffer(Slot).ByteOffset, 12u);
                     Parent.EndRenderPass();
-                    Parent.FinishRecording();
                 }
                 EXPECT_EQ(Native.InstanceIdByteOffset, 4u);
                 EXPECT_EQ(Native.IndirectArgsBuffer, Arguments.GetReference());
                 EXPECT_EQ(Native.IndirectArgsByteOffset, 40u);
                 EXPECT_EQ(Native.IndirectArgsByteSize, 60u);
                 const FInstanceCullingDrawParams EmptyParams;
-                const auto Empty = GetMeshDrawCommandOverrideArgs(EmptyParams, Resolver);
+                const auto Empty = GetMeshDrawCommandOverrideArgs(EmptyParams);
                 EXPECT_EQ(Empty.InstanceIdByteOffset, 0u);
                 EXPECT_FALSE(Empty.IndirectArgsBuffer);
             });
@@ -1208,7 +1224,7 @@ namespace
             auto Buffer = MakeRefCount<FSceneBuffer>(FRHIBufferCreateDesc::Create("StatsArgs", sizeof(Expected), 4, EBufferUsageFlags::SourceCopy));
             const auto Handle = Graph.RegisterExternalBuffer(Buffer, "StatsArgs", ERHIAccess::TransferRead, ERHIAccess::TransferRead);
             const auto Producer = FRDGBuilderTestAccessor::AddPass(Graph, "DrawProducer", ERDGPassType::Copy,
-                [&](FRHICommandListImmediate&, const FRDGPassResources&) { bDrawRecorded = true; });
+                [&](FRHICommandListImmediate&) { bDrawRecorded = true; });
             std::shared_ptr<const FGPUCullingVisibilityQuery> Query;
             {
                 FMeshDrawCommandStatsManager GPUOnly({.bGPUVisibility = true});
@@ -1615,7 +1631,7 @@ namespace
                 Reads->InstanceIds = Params.InstanceIds;
                 Reads->DrawIndirectArgsBuffer = Params.DrawIndirectArgsBuffer;
                 Rejected.AddPass("Culling.Consumer", ERDGPassType::Graphics, Reads,
-                    [](FRHICommandListImmediate&, const FInstanceCullingDrawParams&, const FRDGParameterResolver&) {});
+                    [](FRHICommandListImmediate&, const FInstanceCullingDrawParams&) {});
                 ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Rejected));
                 EXPECT_TRUE(Rejected.HasCompiledPlan());
                 EXPECT_FALSE(Rejected.GetGPUCompletion()); EXPECT_FALSE(Second->IsCullingDispatched());
@@ -1803,7 +1819,7 @@ namespace
 			auto Reads = Drawing.AllocParameters<FInstanceCullingDrawParams>();
 			Reads->InstanceIds[Reads->Direct] = Drawing.CreateUniformBuffer(FInstanceIdShaderParameters{Drawing.CreateSRV(Handle, 0, Buffer->GetSize())});
 			Drawing.AddPass("DrawingUsesDynamicRange", ERDGPassType::Graphics, Reads,
-				[](FRHICommandListImmediate&, const FInstanceCullingDrawParams&, const FRDGParameterResolver&) {});
+				[](FRHICommandListImmediate&, const FInstanceCullingDrawParams&) {});
 			Drawing.Execute(Executor.GetImmediateCommandList(), &Allocator);
 			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			GPU.RegisterGraphUse(Drawing); ASSERT_TRUE(Drawing.GetGPUCompletion()); EXPECT_FALSE(Drawing.GetGPUCompletion().IsComplete());

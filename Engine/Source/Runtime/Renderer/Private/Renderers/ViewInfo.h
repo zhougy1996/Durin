@@ -64,6 +64,7 @@ namespace Durin
 		FTransaction Transaction;
 		FObservation Observation;
 		FGraphResources GraphResources;
+		ERenderViewResult SceneResult = ERenderViewResult::Success;
 		FSceneColorGraphOutput SceneColorOutput;
 		FGBufferGraphOutput GBufferOutput;
 		FDeferredLightingGraphOutput DeferredOutput;

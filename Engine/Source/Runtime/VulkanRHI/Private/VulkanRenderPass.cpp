@@ -37,6 +37,7 @@ namespace Durin::VulkanRHI
 			{
 			case ERHITextureLayout::Undefined: return vk::ImageLayout::eUndefined;
 			case ERHITextureLayout::ColorAttachment: return vk::ImageLayout::eColorAttachmentOptimal;
+			case ERHITextureLayout::DepthStencilReadOnly: return vk::ImageLayout::eDepthStencilReadOnlyOptimal;
 			case ERHITextureLayout::DepthStencilAttachment: return vk::ImageLayout::eDepthStencilAttachmentOptimal;
 			case ERHITextureLayout::ShaderReadOnly: return vk::ImageLayout::eShaderReadOnlyOptimal;
 			case ERHITextureLayout::TransferSource: return vk::ImageLayout::eTransferSrcOptimal;
@@ -161,11 +162,14 @@ namespace Durin::VulkanRHI
 		vk::AttachmentReference DepthReference;
 		if (Key.Layout.bHasDepthStencil)
 		{
-			DepthReference = vk::AttachmentReference(static_cast<uint32>(Attachments.size()), vk::ImageLayout::eDepthStencilAttachmentOptimal);
+			const bool bReadOnly = Key.Layout.DepthStencilAttachment.InitialAccess == ERHIAccess::DepthStencilRead;
+			DepthReference = vk::AttachmentReference(static_cast<uint32>(Attachments.size()), bReadOnly
+				? vk::ImageLayout::eDepthStencilReadOnlyOptimal : vk::ImageLayout::eDepthStencilAttachmentOptimal);
 			Attachments.push_back(MakeAttachment(Key.Layout.DepthStencilAttachment));
 			AccumulateAccess(Key.Layout.DepthStencilAttachment, InitialStages, InitialAccess, FinalStages, FinalAccess);
 			SubpassStages |= vk::PipelineStageFlagBits::eEarlyFragmentTests | vk::PipelineStageFlagBits::eLateFragmentTests;
-			SubpassAccess |= vk::AccessFlagBits::eDepthStencilAttachmentRead | vk::AccessFlagBits::eDepthStencilAttachmentWrite;
+			SubpassAccess |= vk::AccessFlagBits::eDepthStencilAttachmentRead;
+			if (!bReadOnly) SubpassAccess |= vk::AccessFlagBits::eDepthStencilAttachmentWrite;
 		}
 
 		AttachmentCount = static_cast<uint32>(Attachments.size());

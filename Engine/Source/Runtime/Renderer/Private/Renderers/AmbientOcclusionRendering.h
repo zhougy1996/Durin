@@ -30,16 +30,12 @@ namespace Durin
 		const FRendererQualificationPolicy& Qualification, const std::optional<FAmbientOcclusionPassSettings>& Request)
 		-> std::optional<FAmbientOcclusionPassSettings>;
 
-	struct FAmbientOcclusionLightingTextures;
-	struct FAmbientOcclusionLightingParameters final
+	struct FAmbientOcclusionGraphOutput final
 	{
-		FRDGTextureParameter Filtered;
-		FRDGTextureParameter RawDiagnostic;
-		FRDGTextureParameter Resolved;
-		FRDGTextureParameter Selector;
-
-		static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
-		auto Select(const FRDGTextureParameter* White) const -> FAmbientOcclusionLightingTextures;
+		FRDGTextureSRVRef Filtered = nullptr;
+		FRDGTextureSRVRef RawDiagnostic = nullptr;
+		FRDGTextureSRVRef Resolved = nullptr;
+		FRDGTextureSRVRef Selector = nullptr;
 	};
 
 	struct FAmbientOcclusionFeatureInputs final
@@ -55,5 +51,5 @@ namespace Durin
 
 	inline constexpr std::string_view AmbientOcclusionPassName = "Scene.AmbientOcclusion.Evaluate";
 	RENDERER_API auto AddAmbientOcclusionPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FAmbientOcclusionFeatureInputs& Inputs)
-		-> FAmbientOcclusionLightingParameters;
+		-> FAmbientOcclusionGraphOutput;
 } // namespace Durin

@@ -662,7 +662,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 					ASSERT_TRUE(Outcome.GraphCapture);
 					EXPECT_EQ(std::ranges::count_if(Outcome.GraphCapture->Passes, [](const auto& Pass) {
 						return Pass.Name.ends_with("/ViewFamily.CheckSceneColor");
-					}), Count == 4 ? 1 : 2);
+					}), 0);
 					const auto& Capture = *Outcome.GraphCapture;
 					for (uint32 Index = 0; Index < Count; ++Index)
 					{
@@ -671,20 +671,11 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 						{
 							const auto Pass = std::ranges::find(Capture.Passes, Scope + Stage, &FRDGPassCapture::Name);
 							ASSERT_NE(Pass, Capture.Passes.end());
-							uint32 Gates = 0;
-							for (const auto& Use : Capture.Uses)
-							{
-								if (Use.PassDeclarationIndex != Pass->DeclarationIndex || Use.Use != ERDGUse::Read) continue;
-								const auto Resource = std::ranges::find(Capture.Resources, Use.ResourceId, &FRDGResourceCapture::ResourceId);
-								ASSERT_NE(Resource, Capture.Resources.end());
-								if (Resource->ValueType != "scene-color-result") continue;
-								++Gates;
-								if (std::string_view(Stage) == "Scene.PostProcess")
-									EXPECT_EQ(Resource->Name, std::format("View[{}]/ViewFamily.SceneColorReady", Count - 1));
-								else
-									EXPECT_EQ(Resource->Name, Scope + "Scene.BaseValue");
-							}
-							EXPECT_EQ(Gates, 1u) << Pass->Name;
+							EXPECT_TRUE(std::ranges::any_of(Capture.Parameters, [&](const FRDGParameterCapture& P) {
+								return P.PassDeclarationIndex == Pass->DeclarationIndex && P.bPresent
+									&& P.Kind == ERDGParameterMemberKind::TextureSRV
+									&& P.ShaderBindingName == (std::string_view(Stage) == "Scene.PostProcess" ? "SceneColor" : "BloomSource");
+							}));
 						}
 					}
 				};
@@ -747,11 +738,12 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 					EXPECT_TRUE(std::ranges::none_of(Capture.Passes, [](const auto& P) { return P.Name.ends_with("EditorAssistance.CopyDepth"); }));
 					if (Family.GetViews()[1].EditorGrid.bVisible)
 					{
-						ExpectUse("View[1]/Scene.EditorAssistance", "Scene.Depth", ERHIAccess::DepthStencilReadWrite);
+						ExpectUse("View[1]/Scene.EditorAssistance", "Scene.Depth", ERHIAccess::DepthStencilRead, false);
 						ExpectUse("View[1]/Scene.EditorAssistance", "Scene.Output", ERHIAccess::ColorAttachmentReadWrite, false);
 						const auto Overlay = std::ranges::find(Capture.Passes, "View[1]/Scene.EditorAssistance", &FRDGPassCapture::Name);
 						const auto Output = std::ranges::find(Capture.Passes, "View[1]/Scene.PostProcess", &FRDGPassCapture::Name);
 						ASSERT_NE(Overlay, Capture.Passes.end());
+						EXPECT_TRUE(Overlay->bRaster);
 						ASSERT_NE(Output, Capture.Passes.end());
 						EXPECT_LT(Output, Overlay);
 						const auto& Decisions = Capture.CullingDecisions;
@@ -945,6 +937,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 				Camera.UnconstrainedViewRect = {17u * uint32(Eye), 0, 17, 17};
 
 				Camera.ViewState = State;
+				Camera.Settings.PostProcess.bEnableBloom = true;
 				Camera.Settings.Mode.RenderMode = ERenderMode::Lit;
 				Family.GetViews()[Eye] = FSceneView(Camera);
 				FSceneViewStatistics Stats;
@@ -1016,10 +1009,15 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 						std::span(References[Eye]).subspan(Row * 17 * 4, 17 * 4))) << Row << ", " << Eye;
 			CollectionProbe->OnCollect = {};
 			ASSERT_TRUE(FSceneInterfaceTestAccess::TryRemoveLightProxy(Scene, SplitLight));
+			EXPECT_TRUE(FFileHelper::SaveArrayToFile(SplitPixels, Testing::GetTestWorkDirectory() / "hybrid-bloom.rgba"));
 			FByteBuffer WithoutLight;
 			ASSERT_TRUE(RenderWithOptions(Cameras[1], WithoutLight, Family.Options, ERenderMode::Lit));
 			EXPECT_NE(WithoutLight, References[1]);
 			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, SplitTriangle);
+			FByteBuffer HealthyLeft;
+			Cameras[0].EditorGrid.bVisible = true;
+			ASSERT_TRUE(RenderWithOptions(Cameras[0], HealthyLeft, Family.Options, ERenderMode::Lit));
+			ASSERT_NE(HealthyLeft, References[0]);
 			std::optional<FScopedRendererQualificationPolicy> InjectedFailure;
 			Family.GetViewPreparations = {};
 			CollectionProbe->OnCollect = [&] {
@@ -1030,12 +1028,32 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			Family.GetViews()[0].EditorGrid.bVisible = true;
 			Output.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
 				++Completions;
-				EXPECT_EQ(Outcome.Result, ERenderViewResult::RendererResourcesUnavailable);
-				EXPECT_TRUE(Outcome.PerViewStatistics.empty());
+				EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
+				if (Outcome.GraphCapture)
+				{
+					const auto& Graph = *Outcome.GraphCapture;
+					const auto& Passes = Graph.Passes;
+					const auto Extract = std::ranges::find(Passes, "View[0]/Scene.Bloom.Extract", &FRDGPassCapture::Name);
+					ASSERT_NE(Extract, Passes.end());
+					EXPECT_TRUE(std::ranges::any_of(Graph.Parameters, [&](const FRDGParameterCapture& Parameter) {
+						return Parameter.PassDeclarationIndex == Extract->DeclarationIndex && Parameter.bPresent
+							&& Parameter.Kind == ERDGParameterMemberKind::TextureSRV && Parameter.ShaderBindingName == "BloomSource";
+					}));
+					EXPECT_FALSE(std::ranges::any_of(Passes, [](const auto& Pass) {
+						return Pass.Name.starts_with("View[1]/Scene.Bloom.");
+					}));
+					EXPECT_EQ(std::ranges::count(Passes, "View[0]/Scene.ProductionDeferred", &FRDGPassCapture::Name), 1);
+					EXPECT_EQ(std::ranges::count(Passes, "View[1]/Scene.PostProcess", &FRDGPassCapture::Name), 0);
+					EXPECT_EQ(std::ranges::count(Passes, "View[1]/Scene.ProductionDeferred", &FRDGPassCapture::Name), 0);
+				}
+				EXPECT_TRUE(Outcome.GraphCapture);
 				InjectedFailure.reset();
 				FByteBuffer AfterFailure;
 				EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, AfterFailure));
-				EXPECT_EQ(AfterFailure, SplitPixels);
+				ASSERT_EQ(AfterFailure.size(), SplitPixels.size());
+				for (size_t Row = 0; Row < 17; ++Row)
+					EXPECT_TRUE(std::ranges::equal(std::span(AfterFailure).subspan(Row * 34 * 4, 17 * 4),
+						std::span(HealthyLeft).subspan(Row * 17 * 4, 17 * 4))) << Row;
 				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
 				SplitTarget = {};
 			};
@@ -1350,7 +1368,6 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			Result->Letterboxed);
 		EXPECT_EQ(Result->HybridLitSky, Result->ForwardLitSky);
 		EXPECT_EQ(Result->HybridSkyTelemetry.Deferred.HybridDeferredEnabledViews, 1u);
-		EXPECT_EQ(Result->HybridSkyTelemetry.Deferred.HybridDeferredUnavailableViews, 0u);
 		for (size_t FaceIndex = 0; FaceIndex < Durin::TextureCubeFaceCount; ++FaceIndex)
 		{
 			SCOPED_TRACE(std::format("principal face {}", FaceIndex));

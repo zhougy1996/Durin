@@ -45,7 +45,7 @@ namespace Durin::RendererPrivate
 		ClearUnusedGraphResources(Parameters, Shader);
 		return Graph.AddPass(Name, ERDGPassType::Compute, Parameters,
 			[Shader, Pipeline, GroupCount](FRHICommandListImmediate& Commands,
-				const typename ShaderType::FParameters& P, const FRDGParameterResolver&) {
+				const typename ShaderType::FParameters& P) {
 				DispatchComputeShaderWithPipeline(Commands, Shader, P, GroupCount,
 					[&](FRHICommandListImmediate& Cmd) { Cmd.SetComputePipelineState(Pipeline); });
 			});

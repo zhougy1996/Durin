@@ -1,5 +1,6 @@
 #include "../../RDGTestAccess.h"
 #include "RDG/RDG.h"
+#include "RHICommandList.h"
 #include "RDG/RDGParameterStruct.h"
 #include "RDGParameterTestSupport.h"
 #include "RDGCompileTestSupport.h"
@@ -9,35 +10,13 @@ namespace Durin
 {
 	namespace
 	{
-		// One CPU-authored result carried across compute passes. Values exercise the
-		// same value versions, culling closure and recording prerequisites as
-		// production graphs without requiring a device.
-		struct FBaselineCullResult final
-		{
-			uint32 VisibleInstances = 0;
-		};
-
-		BEGIN_RDG_PARAMETERS(FBaselineDepthParameters)
-			RDG_PARAMETER_FIELD(Depth, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata)
-		END_RDG_PARAMETERS();
-
-		BEGIN_RDG_PARAMETERS(FBaselineBaseParameters)
-			RDG_PARAMETER_FIELD(Colors, (std::array<FRDGColorAttachmentParameter, 3>), MakeRDGAttachmentMetadata,
-				ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store)
-			RDG_PARAMETER_FIELD(Depth, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata)
-		END_RDG_PARAMETERS();
-
 		BEGIN_RDG_PARAMETERS(FBaselineComputeParameters)
 			RDG_PARAMETER_FIELD(Inputs, (std::array<FRDGTextureAccess, 6>), MakeRDGTextureAccessMetadata)
 			RDG_PARAMETER_FIELD(Outputs, (std::array<FRDGTextureAccess, 2>), MakeRDGTextureAccessMetadata)
 			RDG_PARAMETER_FIELD(Arguments, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
 			RDG_PARAMETER_FIELD(Visibility, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
-			RDG_PARAMETER_FIELD(CullWrite, (std::optional<TRDGValueWrite<FBaselineCullResult>>), MakeRDGValueFieldMetadata)
-			RDG_PARAMETER_FIELD(CullRead, (std::optional<TRDGValueRead<FBaselineCullResult>>), MakeRDGValueFieldMetadata)
 		END_RDG_PARAMETERS();
 
-		DEFINE_RDG_PARAMETERS(FBaselineDepthParameters)
-		DEFINE_RDG_PARAMETERS(FBaselineBaseParameters)
 		DEFINE_RDG_PARAMETERS(FBaselineComputeParameters)
 
 		auto BaselineColorRange() -> FRHITextureSubresourceRange
@@ -78,18 +57,19 @@ namespace Durin
 					| ETextureCreateFlags::DestinationCopy)};
 		}
 
-		auto BaselineBufferDesc(uint32 Size, uint32 Stride) -> FRDGBufferDesc
+		auto BaselineBufferDesc(uint32 Size, uint32 Stride,
+			EBufferUsageFlags ExtraUsage = EBufferUsageFlags::None) -> FRDGBufferDesc
 		{
 			return {.Buffer = FRHIBufferDesc(Size, Stride,
 				EBufferUsageFlags::StructuredBuffer
 					| EBufferUsageFlags::UnorderedAccess
 					| EBufferUsageFlags::ShaderResource
-					| EBufferUsageFlags::DestinationCopy)};
+					| EBufferUsageFlags::DestinationCopy | ExtraUsage)};
 		}
 
 		// Mirrors the declaration shape of one deferred production frame: raster
-		// base and shadow boundaries, chained compute features, a cross-pass typed
-		// value, culling of a declared-but-unread branch and a terminal extraction.
+		// base and shadow boundaries, chained compute features, GPU culling buffers,
+		// culling of a declared-but-unread branch and a terminal extraction.
 		auto PopulateBaselineProductionGraph(FRDGBuilder& Builder,
 			FTextureRHIRef& OutputDestination) -> void
 		{
@@ -124,36 +104,32 @@ namespace Durin
 				BaselineColorDesc("Scene.Output", EPixelFormat::RGBA16_FLOAT),
 				"Scene.Output");
 			const auto CullArguments = Builder.CreateBuffer(
-				BaselineBufferDesc(512, 4), "Scene.CullArguments");
+				BaselineBufferDesc(sizeof(FRHIDispatchIndirectArguments), 4, EBufferUsageFlags::DrawIndirect), "Scene.CullArguments");
 			const auto Visibility = Builder.CreateBuffer(
 				BaselineBufferDesc(1024, 4), "Scene.Visibility");
-			const auto CullValue = Builder.CreateValue<FBaselineCullResult>(
-				"Scene.CullValue", "baseline-cull-result");
 
 			{
-				auto Parameters = Builder.AllocParameters<FBaselineDepthParameters>();
-				Parameters->Depth = {Shadow, BaselineDepthRange(),
+				auto Parameters = Builder.AllocParameters<FRenderTargetBindingSlots>();
+				Parameters->DepthStencil = {Shadow, BaselineDepthRange(),
 					ERHIRenderTargetLoadAction::Clear,
 					ERHIRenderTargetStoreAction::Store,
 					ERHIAccess::DepthStencilReadWrite};
 				Builder.AddRasterPass("Scene.Shadow", Parameters,
 					[](FRHICommandListImmediate&,
-						const FBaselineDepthParameters&,
-						const FRDGParameterResolver&) {});
+						const FRenderTargetBindingSlots&) {});
 			}
 			{
-				auto Parameters = Builder.AllocParameters<FBaselineBaseParameters>();
-				Parameters->Colors[0] = FRDGColorAttachmentParameter{GBufferA, BaselineColorRange()};
-				Parameters->Colors[1] = FRDGColorAttachmentParameter{GBufferB, BaselineColorRange()};
-				Parameters->Colors[2] = FRDGColorAttachmentParameter{GBufferC, BaselineColorRange()};
-				Parameters->Depth = {SceneDepth, BaselineDepthRange(),
+				auto Parameters = Builder.AllocParameters<FRenderTargetBindingSlots>();
+				Parameters->Output[0] = {GBufferA, BaselineColorRange(), ERHIRenderTargetLoadAction::Clear};
+				Parameters->Output[1] = {GBufferB, BaselineColorRange(), ERHIRenderTargetLoadAction::Clear};
+				Parameters->Output[2] = {GBufferC, BaselineColorRange(), ERHIRenderTargetLoadAction::Clear};
+				Parameters->DepthStencil = {SceneDepth, BaselineDepthRange(),
 					ERHIRenderTargetLoadAction::Clear,
 					ERHIRenderTargetStoreAction::Store,
 					ERHIAccess::DepthStencilReadWrite};
 				Builder.AddRasterPass("Scene.BasePass", Parameters,
 					[](FRHICommandListImmediate&,
-						const FBaselineBaseParameters&,
-						const FRDGParameterResolver&) {});
+						const FRenderTargetBindingSlots&) {});
 			}
 			{
 				auto Parameters = Builder.AllocParameters<FBaselineComputeParameters>();
@@ -161,16 +137,14 @@ namespace Durin
 					ERDGUse::Read, ERHIAccess::ComputeShaderRead};
 				Parameters->Inputs[1] = FRDGTextureAccess{SceneDepth, BaselineDepthRange(),
 					ERDGUse::Read, ERHIAccess::ComputeShaderRead};
-				Parameters->Arguments = FRDGBufferAccess{CullArguments, 0, 512,
+				Parameters->Arguments = FRDGBufferAccess{CullArguments, 0, sizeof(FRHIDispatchIndirectArguments),
 					ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite};
 				Parameters->Visibility = FRDGBufferAccess{Visibility, 0, 1024,
 					ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite};
-				Parameters->CullWrite = TRDGValueWrite<FBaselineCullResult>{CullValue};
 				Builder.AddPass("Scene.Cull", ERDGPassType::Compute,
 					Parameters,
-					[](FRHICommandListImmediate&,
-						const FBaselineComputeParameters&,
-						const FRDGParameterResolver&) {});
+					[](FRHICommandList&,
+						const FBaselineComputeParameters&) {});
 			}
 			{
 				auto Parameters = Builder.AllocParameters<FBaselineComputeParameters>();
@@ -184,8 +158,7 @@ namespace Durin
 				Builder.AddPass("Scene.AmbientOcclusion", ERDGPassType::Compute,
 					Parameters,
 					[](FRHICommandListImmediate&,
-						const FBaselineComputeParameters&,
-						const FRDGParameterResolver&) {});
+						const FBaselineComputeParameters&) {});
 			}
 			{
 				auto Parameters = Builder.AllocParameters<FBaselineComputeParameters>();
@@ -198,8 +171,7 @@ namespace Durin
 				Builder.AddPass("Scene.AmbientOcclusion.Filter",
 					ERDGPassType::Compute, Parameters,
 					[](FRHICommandListImmediate&,
-						const FBaselineComputeParameters&,
-						const FRDGParameterResolver&) {});
+						const FBaselineComputeParameters&) {});
 			}
 			{
 				// Declared but never read: retained only when something consumes it,
@@ -212,8 +184,7 @@ namespace Durin
 				Builder.AddPass("Scene.Cloud", ERDGPassType::Compute,
 					Parameters,
 					[](FRHICommandListImmediate&,
-						const FBaselineComputeParameters&,
-						const FRDGParameterResolver&) {});
+						const FBaselineComputeParameters&) {});
 			}
 			{
 				auto Parameters = Builder.AllocParameters<FBaselineComputeParameters>();
@@ -232,17 +203,17 @@ namespace Durin
 				// depth-aspect read rather than an attachment binding.
 				Parameters->Inputs[5] = FRDGTextureAccess{Shadow, BaselineDepthRange(),
 					ERDGUse::Read, ERHIAccess::ComputeShaderRead};
+				Parameters->Arguments = {CullArguments, 0, sizeof(FRHIDispatchIndirectArguments),
+					ERDGUse::Read, ERHIAccess::IndirectArgumentRead};
 				Parameters->Visibility = FRDGBufferAccess{Visibility, 0, 1024,
 					ERDGUse::Read, ERHIAccess::ComputeShaderRead};
-				Parameters->CullRead = TRDGValueRead<FBaselineCullResult>{CullValue};
 				Parameters->Outputs[0] = FRDGTextureAccess{SceneColor,
 					BaselineMipRange(0), ERDGUse::Write,
 					ERHIAccess::ComputeShaderReadWrite, true};
 				Builder.AddPass("Scene.Lighting", ERDGPassType::Compute,
 					Parameters,
-					[](FRHICommandListImmediate&,
-						const FBaselineComputeParameters&,
-						const FRDGParameterResolver&) {});
+					[](FRHICommandList&,
+						const FBaselineComputeParameters&) {});
 			}
 			{
 				auto Parameters = Builder.AllocParameters<FBaselineComputeParameters>();
@@ -255,8 +226,7 @@ namespace Durin
 				Builder.AddPass("Scene.PostProcess", ERDGPassType::Compute,
 					Parameters,
 					[](FRHICommandListImmediate&,
-						const FBaselineComputeParameters&,
-						const FRDGParameterResolver&) {});
+						const FBaselineComputeParameters&) {});
 			}
 			{
 				auto Parameters = Builder.AllocParameters<FBaselineComputeParameters>();
@@ -269,8 +239,7 @@ namespace Durin
 				Builder.AddPass("Scene.Final", ERDGPassType::Compute,
 					Parameters,
 					[](FRHICommandListImmediate&,
-						const FBaselineComputeParameters&,
-						const FRDGParameterResolver&) {});
+						const FBaselineComputeParameters&) {});
 			}
 			Builder.QueueTextureExtraction(Output, &OutputDestination,
 				ERHIAccess::GraphicsShaderRead);
@@ -444,7 +413,7 @@ namespace Durin
 		EXPECT_EQ(First.Statistics.CulledPasses, 1u);
 		EXPECT_EQ(First.Statistics.Dependencies, 10u);
 		EXPECT_EQ(First.Statistics.TextureTransitions, 20u);
-		EXPECT_EQ(First.Statistics.BufferTransitions, 3u);
+		EXPECT_EQ(First.Statistics.BufferTransitions, 4u);
 		EXPECT_FALSE(First.Statistics.IsStructuralRegressionBudgetExceeded());
 		EXPECT_TRUE(First.bCompiled);
 

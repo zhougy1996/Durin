@@ -5,6 +5,7 @@
 
 #include "Renderers/VolumetricCloudSpatialRenderer.h"
 #include "RHIResources.h"
+#include "RDG/RDGDefinitions.h"
 
 namespace Durin
 {
@@ -12,6 +13,13 @@ namespace Durin
 	class FFullscreenGeometryResources;
 	class FRHICommandListImmediate;
 	struct FPSOPrecacheData;
+	struct FVolumetricCloudPassInputs;
+	struct FCloudDensityReads;
+	struct FSceneRenderTelemetry;
+	struct FRDGTextureParameter;
+	struct FCloudTemporalGraphOutput;
+	enum class ECloudHistoryStatus : int8;
+	struct FSceneColorGraphOutput;
 	struct FSceneView;
 	struct FSceneViewTemporalContext;
 	class FSceneViewState;
@@ -28,10 +36,10 @@ namespace Durin
 		using FParameters = FSpatial::FParameters;
 		struct FTextureBindings
 		{
-			FPassShaderTexture BaseDensity;
-			FPassShaderTexture DetailDensity;
-			FPassShaderTexture Weather;
-			FPassShaderTexture SceneDepth;
+			FRHITexture* BaseDensity = nullptr;
+			FRHITexture* DetailDensity = nullptr;
+			FRHITexture* Weather = nullptr;
+			FRHITexture* SceneDepth = nullptr;
 			FRHISampler* DensitySampler = nullptr;
 
 			auto HasRequiredInputs() const -> bool { return BaseDensity && DetailDensity && SceneDepth && DensitySampler; }
@@ -54,7 +62,6 @@ namespace Durin
 			FTextureRHIRef Cloud;
 			FTextureViewRHIRef SampledView;
 			FTextureViewRHIRef StorageView;
-			const FRDGTextureParameter* GraphOutput = nullptr;
 		};
 
 		struct FRenderInput
@@ -71,40 +78,28 @@ namespace Durin
 			uint32 OutputHeight = 0;
 		};
 
-		struct FRenderPolicy
-		{
-			std::optional<FSpatial::FRouteDecision> PreparedRoute;
-		};
-
 		struct FRenderResult
 		{
 			FRHITexture* Cloud = nullptr;
 			FExecutionCounters Counters;
 		};
 
-		struct FTemporalPassTargets
-		{
-			FTextureRHIRef Candidate;
-			FPassShaderTexture PreviousCloud;
-		};
-
 		static auto PrepareHistoryCandidate(const FTextureRHIRef& Spare, uint32 Width, uint32 Height) -> FTextureRHIRef;
 
 		struct FTemporalReconstructionInput
 		{
-			FPassShaderTexture CurrentCloud;
+			FRHITexture* CurrentCloud = nullptr;
 			const FSceneView* View = nullptr;
 			const FSceneViewTemporalContext* TemporalContext = nullptr;
 			FSceneViewState* ViewState = nullptr;
 			FParameters Parameters;
 			EQualityTier QualityTier = FSpatial::DefaultQualityTier;
 			uint64 CloudHistoryKey = 0;
-			const FTemporalPassTargets* GraphTargets = nullptr;
 		};
 
 		struct FTemporalReconstructionResult
 		{
-			FPassShaderTexture Cloud;
+			FRHITexture* Cloud = nullptr;
 			uint64 HistoryBytes = 0;
 			bool bHistoryAccepted = false;
 			bool bCandidatePublished = false;
@@ -137,32 +132,59 @@ namespace Durin
 		auto Render_RenderThread(FRHICommandListImmediate& CommandList,
 			const FTargets* FragmentTargets,
 			const FComputeTargets* ComputeTargets,
-			const FRenderInput& Input,
-			const FRenderPolicy& Policy) -> FRenderResult;
+			const FRenderInput& Input) -> FRenderResult;
+		auto AddSpatialPass(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs, const FCloudDensityReads& DensityReads)
+			-> FRDGTextureRef;
+		auto AddTemporalPass(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs, FRDGTextureRef Spatial)
+			-> FCloudTemporalGraphOutput;
 		auto ReconstructTemporal_RenderThread(
 			FRHICommandListImmediate& CommandList,
 			const FTemporalReconstructionInput& Input
 		)
 			-> FTemporalReconstructionResult;
+		auto AddCompositePass(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs, const FCloudTemporalGraphOutput& Temporal)
+			-> FSceneColorGraphOutput;
 		auto Composite_RenderThread(FRHICommandListImmediate& CommandList,
-			const FTargets& CompositeTargets, FPassShaderTexture SceneColor,
-			FPassShaderTexture Cloud, FPassShaderTexture SceneDepth,
-			FPassShaderTexture ShadowVisibility, bool bHistoryAvailable,
+			const FTargets& CompositeTargets, FRHITexture* SceneColor,
+			FRHITexture* Cloud, FRHITexture* SceneDepth,
+			FRHITexture* ShadowVisibility, bool bHistoryAvailable,
 			bool bHistoryAccepted, const FSceneView& View)
 			-> FRHITexture*;
 		auto Composite_RenderThread(FRHICommandListImmediate& CommandList,
-			const FTargets& CompositeTargets, FPassShaderTexture SceneColor,
-			FPassShaderTexture Cloud, FPassShaderTexture SceneDepth,
+			const FTargets& CompositeTargets, FRHITexture* SceneColor,
+			FRHITexture* Cloud, FRHITexture* SceneDepth,
 			const FSceneView& View) -> FRHITexture*
 		{
 			return Composite_RenderThread(CommandList, CompositeTargets, SceneColor,
 				Cloud, SceneDepth, nullptr, false, false, View);
 		}
-		auto CopySceneColor_RenderThread(FRHICommandListImmediate& Commands,
-			const FTargets& Targets, FPassShaderTexture SceneColor) -> bool;
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:
+		struct FPreparedTemporalDraw
+		{
+			FRHIUniformBufferRange Uniform;
+			FRHISampler* Sampler = nullptr;
+		};
+
+		auto PrepareTemporalDraw(FRHICommandListImmediate& Commands, const FSceneView& View, const FSceneViewTemporalContext& Temporal,
+			const FParameters& Parameters, FSpatial::FExtent Extent, float HistoryWeight, bool bHistoryAccepted) -> FPreparedTemporalDraw;
+
+		struct FPreparedSpatialDraw
+		{
+			FRHIUniformBufferRange Uniform;
+			FSpatial::FViewportRect Viewport;
+			FExecutionCounters Counters;
+		};
+
+		auto PrepareSpatialDraw(FRHICommandListImmediate& Commands, const FRenderInput& Input,
+			FSpatial::FRouteDecision Route, bool bOmitUniform = false) -> FPreparedSpatialDraw;
+		void AddSpatialDrawPass(FRDGBuilder& Graph, const FPreparedSpatialDraw& Draw, const FCloudDensityReads& Density,
+			const FRDGTextureParameter& Depth, FRHISampler* Sampler, FRDGTextureRef Target, FSceneRenderTelemetry* Telemetry);
+		auto AddTemporalReconstruction(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FRDGTextureRef Spatial,
+			const FTemporalReconstructionInput& Input, bool bOmitUniform, FSceneRenderTelemetry* Telemetry) -> FCloudTemporalGraphOutput;
+		auto PrepareCompositeUniform(FRHICommandListImmediate& Commands, FIntPoint SceneExtent, FIntPoint CloudExtent,
+			bool bHasShadow, ECloudHistoryStatus HistoryStatus, const FSceneView& View) -> FRHIUniformBufferRange;
 		auto EnsureComputeResources_RenderThread() -> bool;
 		auto EnsureFragmentResources_RenderThread(
 			FRHICommandListImmediate& CommandList) -> bool;

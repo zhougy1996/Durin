@@ -5,14 +5,11 @@
 #include "RenderCoreAPI.h"
 #include "RHIResources.h"
 
-#include <typeinfo>
-
 namespace Durin
 {
 	class FRHICommandListImmediate;
 	class FRDGBuilder;
 	class FRDGBuilderTestAccessor;
-	class FRDGParameterResolver;
 
 	// Selects the command domain used by a declared graph pass.
 	enum class ERDGPassType : uint8
@@ -25,14 +22,12 @@ namespace Durin
 	// Logical scheduling role, independent of physical backend topology.
 	enum class ERDGQueueAssignment : uint8 { Graphics, AsyncCompute };
 
-	// Attachment slots follow parameter declaration order. Clear values are setup data.
+	// Clear values are indexed by native color slot.
 	struct FRDGRasterPassOptions final
 	{
 		std::array<FClearValueBinding, MaxSimultaneousRenderTargets> ColorClearValues{};
 		FClearValueBinding DepthStencilClearValue{1.0f, 0u};
 		bool bAllowMerge = true;
-		// Evaluated after resource transitions and before native attachment loads.
-		std::function<bool(const FRDGParameterResolver&)> ShouldExecute;
 	};
 
 	// Describes whether a pass observes or replaces one declared resource range.
@@ -66,8 +61,6 @@ namespace Durin
 		ManagedColorAttachment,
 		ManagedDepthStencilAttachment,
 		ManagedTexture,
-		ValueRead,
-		ValueWrite,
 		Nested,
 		// CPU-only storage that owns no graph use; declared so that a parameter
 		// structure's coverage can be proven.
@@ -114,13 +107,17 @@ namespace Durin
 	{
 	public:
 		using FDesc = std::conditional_t<Kind == ERDGResourceKind::Texture, FRHITextureDesc, FRHIBufferDesc>;
+		using FNative = std::conditional_t<Kind == ERDGResourceKind::Texture, FRHITexture, FRHIBuffer>;
 		const FDesc Desc;
+		RENDERCORE_API auto GetRHI() const -> FNative*;
 		TRDGResource(const TRDGResource&) = delete;
 		auto operator=(const TRDGResource&) -> TRDGResource& = delete;
 
 	private:
 		friend class FRDGBuilder;
 		friend class FRDGPassResources;
+		friend class FRDGTextureView;
+		FNative* Native = nullptr;
 		TRDGResource(uint64 InOwner, uint32 InIndex, const FDesc& InDesc) : Desc(InDesc), Owner(InOwner), Index(InIndex) {}
 		uint64 Owner;
 		uint32 Index;
@@ -138,6 +135,7 @@ namespace Durin
 		const FRHITextureSubresourceRange Range;
 		FRDGTextureView(const FRDGTextureView&) = delete;
 		RENDERCORE_API auto GetRHI() const -> FRHITextureView*;
+		RENDERCORE_API auto GetParentRHI() const -> FRHITexture*;
 
 	private:
 		template<ERDGParameterMemberKind> friend struct TRDGTextureView;
@@ -166,18 +164,30 @@ namespace Durin
 	using FRDGTextureSRVRef = const FRDGTextureSRV*;
 	using FRDGTextureUAVRef = const FRDGTextureUAV*;
 
-	template<ERDGParameterMemberKind Kind>
-	struct TRDGBufferView final
+	class FRDGBufferView
 	{
+	public:
 		const FRDGBufferRef Buffer;
 		const uint32 Offset;
 		const uint32 Size;
-		TRDGBufferView(const TRDGBufferView&) = delete;
+		FRDGBufferView(const FRDGBufferView&) = delete;
+		RENDERCORE_API auto GetRHI() const -> FRHIBufferView*;
 
 	private:
 		friend class FRDGBuilder;
-		TRDGBufferView(FRDGBufferRef InBuffer, uint32 InOffset, uint32 InSize)
-			: Buffer(InBuffer), Offset(InOffset), Size(InSize) {}
+		template<ERDGParameterMemberKind> friend struct TRDGBufferView;
+		friend class FRDGPassResources;
+		mutable FRHIBufferView* Native = nullptr;
+		FRDGBufferView(FRDGBufferRef InBuffer, uint32 InOffset, uint32 InSize);
+		auto GetNativeDesc() const -> FRHIBufferViewDesc;
+	};
+
+	template<ERDGParameterMemberKind Kind>
+	struct TRDGBufferView final : FRDGBufferView
+	{
+	private:
+		friend class FRDGBuilder;
+		using FRDGBufferView::FRDGBufferView;
 	};
 
 	using FRDGBufferSRV = TRDGBufferView<ERDGParameterMemberKind::BufferSRV>;
@@ -219,26 +229,4 @@ namespace Durin
 		uint32 Index = 0;
 	};
 
-
-	// Identifies one graph-owned payload with a compile-time C++ type.
-	template<typename T>
-	class TRDGValueHandle final
-	{
-	public:
-		TRDGValueHandle() = default;
-		auto IsValid() const -> bool { return Owner != 0; }
-		explicit operator bool() const { return IsValid(); }
-		auto operator==(const TRDGValueHandle&) const -> bool = default;
-		auto OwnerForValidation() const -> uint64 { return Owner; }
-		auto IndexForValidation() const -> uint32 { return Index; }
-
-	private:
-		friend class FRDGBuilder;
-		friend class FRDGPassResources;
-		friend class FRDGParameterResolver;
-		TRDGValueHandle(uint64 InOwner, uint32 InIndex)
-			: Owner(InOwner), Index(InIndex) {}
-		uint64 Owner = 0;
-		uint32 Index = 0;
-	};
 } // namespace Durin

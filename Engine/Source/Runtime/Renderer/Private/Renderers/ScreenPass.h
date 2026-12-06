@@ -59,27 +59,21 @@ namespace Durin::RendererPrivate
 		Commands.DrawIndexed(3, 0, 0);
 	}
 
-	// BeforeDraw runs inside the RDG raster pass. Returning false skips parameter
-	// binding and drawing. RDG still applies the attachment load and clear actions.
-	template<typename PixelShaderType, typename BeforeDrawFunction = std::nullptr_t>
+	template<typename PixelShaderType>
 		requires CRDGParameters<typename PixelShaderType::FParameters>
 	auto AddFullscreenPass(FRDGBuilder& Graph, std::string_view Name,
 		TRDGParametersRef<typename PixelShaderType::FParameters>& Parameters,
 		const FFullscreenGeometryResources& Geometry,
 		const TPreparedFullscreenPass<PixelShaderType>& Draw,
-		const FSceneViewRect& OutputRect, BeforeDrawFunction BeforeDraw = nullptr,
-		const FRDGRasterPassOptions& RasterOptions = {})
+		const FSceneViewRect& OutputRect)
 		-> FRDGPassHandle
 	{
 		ClearUnusedGraphResources(Parameters, {Draw.VertexShader.GetShader(), Draw.FragmentShader.GetShader()});
 		return Graph.AddRasterPass(Name, Parameters,
-			[&Geometry, Draw, OutputRect, BeforeDraw = std::move(BeforeDraw)](
-				FRHICommandListImmediate& Commands, const typename PixelShaderType::FParameters& P,
-				const FRDGParameterResolver& Resolver) mutable {
-				if constexpr (!std::same_as<BeforeDrawFunction, std::nullptr_t>)
-					if (!BeforeDraw(P, Resolver)) return;
+			[&Geometry, Draw, OutputRect](
+				FRHICommandListImmediate& Commands, const typename PixelShaderType::FParameters& P) {
 				DrawScreenPass(Commands, Geometry, OutputRect, Draw.Pipeline,
 					[&] { SetShaderParameters(Commands, Draw.FragmentShader, P); });
-			}, RasterOptions);
+			});
 	}
 }

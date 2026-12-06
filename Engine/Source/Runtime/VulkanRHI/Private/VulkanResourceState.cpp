@@ -210,6 +210,11 @@ namespace Durin::VulkanRHI
 				vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite,
 				vk::PipelineStageFlagBits::eColorAttachmentOutput,
 				vk::AccessFlagBits::eColorAttachmentRead | vk::AccessFlagBits::eColorAttachmentWrite);
+		else if (Access == ERHIAccess::DepthStencilRead)
+			Add(vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
+				vk::AccessFlagBits2::eDepthStencilAttachmentRead,
+				vk::PipelineStageFlagBits::eEarlyFragmentTests | vk::PipelineStageFlagBits::eLateFragmentTests,
+				vk::AccessFlagBits::eDepthStencilAttachmentRead);
 		else if (Access == ERHIAccess::DepthStencilReadWrite)
 		{
 			Result.StageMask2 = vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests;
@@ -242,6 +247,7 @@ namespace Durin::VulkanRHI
 			{
 			case ERHITextureLayout::Undefined: Result.Layout = vk::ImageLayout::eUndefined; break;
 			case ERHITextureLayout::ColorAttachment: Result.Layout = vk::ImageLayout::eColorAttachmentOptimal; break;
+			case ERHITextureLayout::DepthStencilReadOnly: Result.Layout = vk::ImageLayout::eDepthStencilReadOnlyOptimal; break;
 			case ERHITextureLayout::DepthStencilAttachment: Result.Layout = vk::ImageLayout::eDepthStencilAttachmentOptimal; break;
 			case ERHITextureLayout::ShaderReadOnly: Result.Layout = vk::ImageLayout::eShaderReadOnlyOptimal; break;
 			case ERHITextureLayout::TransferSource: Result.Layout = vk::ImageLayout::eTransferSrcOptimal; break;

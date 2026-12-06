@@ -55,14 +55,28 @@ Thumbnail preparation includes both sets. Their compile environments
 are separate: the production macro must not remove the isolated seed resource.
 `DeferredProductionLighting.slang` freezes that macro for both authored preparation
 and Cook, without relying on a Cook-only environment modifier.
-The production parameter metadata also omits `BasePassColor`; binding a dummy
-texture cannot repair a missing reflected parameter. Optional ModelData is slot 20, binding the material fallback when absent;
+The isolated RDG pass declares `BasePassColor` as a color SRV for mip 0 and
+layer 0 of the pre-lighting SceneColor. A missing seed skips this diagnostic.
+Production binds SceneColor as its output attachment.
+Optional ModelData is slot 20, binding the material fallback when absent;
 only ClearCoat records use its channels. Both models call shared direct/local/IBL
 layer helpers. Remaining slots retain their indices: D32, irradiance,
 prefiltered environment, the BRDF LUT, the environment sampler, the selected
 directional-shadow array and comparison sampler, one 176-byte deferred-view
 uniform, the shared 544-byte view lighting uniform, GTAO native raw,
-native filtered, contact visibility, and full-resolution resolved inputs. Slot 19 reads the same structured buffer as Lit forward materials. Both routes use the common directional and cascade constants and iterate the uploaded count (four by default, 32 in the candidate profile).
+native filtered, contact visibility, and full-resolution resolved inputs.
+Slot 19 reads the local-light records through a graphics RDG buffer SRV in both
+production and isolated lighting. Both draws bind the SRV from the executing
+pass through the shared shader parameter path. The same declaration supplies
+the graph dependency and the descriptor byte offset and size. A zero light count binds one 64-byte record from the shared
+empty buffer with no upload. Lit forward draws use the same SRV when their
+descriptor covers the same bytes. Both routes use the common directional and cascade constants and iterate the uploaded count (four by default, 32 in the candidate profile).
+
+Both lighting routes declare independent SRVs for irradiance, prefiltered environment, and the BRDF LUT during graph setup. Each cubemap view preserves the imported face and mip range. With no complete sky generation, both cube slots sample the shared default cube and the LUT samples the default black 2D texture.
+
+Both lighting routes select the directional shadow array and comparison sampler at graph setup. The declared depth SRV covers every layer of the selected array. When cascades are unavailable, lighting binds the default depth array and fallback comparison sampler and disables shadow sampling.
+
+Production and isolated lighting declare the contact and cloud visibility SRVs independently during graph setup. Each slot reads its producer's first color mip and layer when available. Missing producers share the white SRV used by GTAO. The corresponding enable bits track producer availability.
 
 The deferred-view uniform contains four projection rows, one view-to-world
 matrix, clear color, inverse viewport size, diagnostic identity, contact

@@ -273,7 +273,7 @@ namespace Durin
 				};
 
 				const auto Fragment = Clouds.Render_RenderThread(
-					CommandList, &*FragmentTargets, nullptr, Input, {}
+					CommandList, &*FragmentTargets, nullptr, Input
 				);
 				(*Results)[4] = Fragment.Cloud == FragmentTargets->Cloud.GetReference();
 				(*Results)[5] = Fragment.Counters.Route
@@ -286,7 +286,7 @@ namespace Durin
 				GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
 
 				const auto Compute = Clouds.Render_RenderThread(
-					CommandList, &*FragmentTargets, &*ComputeTargets, Input, {}
+					CommandList, &*FragmentTargets, &*ComputeTargets, Input
 				);
 				(*Results)[8] = Compute.Cloud == ComputeTargets->Cloud.GetReference();
 				(*Results)[9] = Compute.Counters.Route
@@ -348,18 +348,21 @@ namespace Durin
 					CommandList, ComputeShadow.Visibility, 0, 0, ComputeShadowPixels
 				);
 				bool bShadowParity = bFragmentShadowRead && bComputeShadowRead
-									 && FragmentShadowPixels.size() == ComputeShadowPixels.size()
-									 && !ComputeShadowPixels.empty();
+					&& FragmentShadowPixels.size() == size_t(ShadowInput.Width) * ShadowInput.Height
+					&& ComputeShadowPixels.size() == FragmentShadowPixels.size();
 				bool bHasOcclusion = false;
-				for (uint32 Y = View.ViewRect.Y;
-					 bShadowParity && Y < View.ViewRect.Y + View.ViewRect.Height; ++Y)
+				for (uint32 Y = 0; bShadowParity && Y < ShadowInput.Height; ++Y)
 				{
-					for (uint32 X = View.ViewRect.X;
-						 bShadowParity && X < View.ViewRect.X + View.ViewRect.Width; ++X)
+					for (uint32 X = 0; bShadowParity && X < ShadowInput.Width; ++X)
 					{
-						const size_t Index = static_cast<size_t>(Y) * 64u + X;
-						bShadowParity = std::abs(
-							std::to_integer<int>(FragmentShadowPixels[Index])
+						const size_t Index = size_t(Y) * ShadowInput.Width + X;
+						const auto& Rect = View.ViewRect;
+						if (X < Rect.X || X >= Rect.X + Rect.Width || Y < Rect.Y || Y >= Rect.Y + Rect.Height)
+						{
+							bShadowParity = FragmentShadowPixels[Index] == std::byte{255};
+							continue;
+						}
+						bShadowParity = std::abs(std::to_integer<int>(FragmentShadowPixels[Index])
 							- std::to_integer<int>(ComputeShadowPixels[Index])) <= 1;
 						bHasOcclusion |= ComputeShadowPixels[Index] < std::byte{255};
 					}
@@ -644,7 +647,7 @@ namespace Durin
 								 == 0;
 				const auto Disabled = Clouds.Render_RenderThread(
 					CommandList, &*FragmentTargets, &*ComputeTargets,
-					FVolumetricCloudRenderer::FRenderInput{}, {}
+					FVolumetricCloudRenderer::FRenderInput{}
 				);
 				(*Results)[12] = Disabled.Cloud == nullptr
 								 && Disabled.Counters.Route
@@ -697,7 +700,7 @@ namespace Durin
 					Clouds.PrepareRoute_RenderThread(Commands, Input, false, true, &Initializers);
 					if (Clouds.EnsureCompositeResources_RenderThread(Commands))
 						Clouds.CollectCompositePSOInitializers(Initializers);
-					EXPECT_EQ(Initializers.size(), 4u);
+					EXPECT_EQ(Initializers.size(), 3u);
 					EXPECT_EQ(Batch.GetPipelineCount(), 0u);
 					for (const auto& Initializer : Initializers)
 					{
@@ -717,7 +720,7 @@ namespace Durin
 				return Pipelines;
 			};
 			const auto Original = PreparePipelines();
-			ASSERT_EQ(Original.size(), 4u); // Compute, fragment, composite and scene-color fallback.
+			ASSERT_EQ(Original.size(), 3u); // Spatial fragment, spatial compute, and composite.
 			EXPECT_EQ(PreparePipelines(), Original);
 
 			const auto ShaderPath = Source / "VolumetricCloud.slang";
@@ -743,7 +746,6 @@ namespace Durin
 			EXPECT_NE(Updated[0], Original[0]);
 			EXPECT_NE(Updated[1], Original[1]);
 			EXPECT_EQ(Updated[2], Original[2]);
-			EXPECT_EQ(Updated[3], Original[3]);
 			Reload(Code + "\n#error intentional cloud reload failure\n");
 			EXPECT_EQ(PreparePipelines(), Updated);
 		};

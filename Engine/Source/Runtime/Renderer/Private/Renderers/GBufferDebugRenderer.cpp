@@ -2,7 +2,6 @@
 #include "Renderers/GBufferDebugRenderer.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/ScreenPass.h"
-#include "Renderers/SceneRenderResults.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGShaderParameterStruct.h"
 
@@ -32,14 +31,13 @@ namespace Durin
 		public:
 			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FGBufferDebugFragmentShader,
 				"FGBufferDebugParameters", ERDGPassType::Graphics)
-				RDG_SHADER_OPTIONAL_VALUE_READ(SceneReady, FSceneColorPassResult)
 				RDG_SHADER_TEXTURE_SRV(GBufferMaterial, "Texture2D")
 				RDG_SHADER_TEXTURE_SRV(GBufferNormals, "Texture2D")
 				RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D")
 				RDG_SHADER_TEXTURE_SRV(DebugColor, "Texture2D")
 				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D")
 				RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Params)
-				RDG_SHADER_COLOR_ATTACHMENT_BINDING(Output)
+				RENDER_TARGET_BINDING_SLOTS()
 			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FGBufferDebugFragmentShader, FGlobalShader,
 				"/Engine/GBufferDebug", EShaderFrequency::Fragment,
@@ -186,8 +184,7 @@ namespace Durin
 				| ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy),
 			.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GBufferDebug)}, Name);
 		auto Parameters = Graph.AllocParameters<FParameters>();
-		Parameters->Output = {Output, ColorRange, ERHIRenderTargetLoadAction::Clear};
-		if (Inputs.SceneReady) Parameters->SceneReady = TRDGValueRead<FSceneColorPassResult>{Inputs.SceneReady};
+		Parameters->RenderTargets[0] = {Output, ColorRange, ERHIRenderTargetLoadAction::Clear};
 		if (!bUnavailableChannel)
 		{
 			Parameters->Params = Uniform;
@@ -205,9 +202,8 @@ namespace Durin
 			: FClearValueBinding(View.ClearColor.r, View.ClearColor.g, View.ClearColor.b, View.ClearColor.a);
 		(void)Graph.AddRasterPass(Name, Parameters,
 			[this, Draw = bUnavailableChannel ? std::nullopt : State->Slot, Rect](FRHICommandListImmediate& PassCommands,
-				const FParameters& P, const FRDGParameterResolver& R) {
-				const auto* Scene = R.ReadValue(P.SceneReady);
-				if (!Draw || (Scene && !Scene->IsSuccess())) return;
+				const FParameters& P) {
+				if (!Draw) return;
 				RendererPrivate::DrawScreenPass(PassCommands, FullscreenGeometry, Rect, Draw->PipelineInitializer,
 					[&] { SetShaderParameters(PassCommands, Draw->FragmentShader, P); }, "GBufferDebugPipeline");
 			}, Raster);

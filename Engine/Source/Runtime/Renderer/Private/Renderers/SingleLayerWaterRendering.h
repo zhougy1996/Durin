@@ -28,5 +28,5 @@ namespace Durin
 		const FSceneColorGraphOutput& Base,
 		const FResolvedSceneResources& Resolved, const FFullscreenGeometryResources& Geometry,
 		const FSceneEnvironmentInputs& Environment, FRDGTextureRef DirectionalShadow,
-		FSceneTextureExtent Extent, const FRendererQualificationPolicy& Qualification) -> FSceneColorGraphOutput;
+		FSceneTextureExtent Extent, const FRendererQualificationPolicy& Qualification) -> void;
 }

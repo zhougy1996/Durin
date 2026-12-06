@@ -3,8 +3,6 @@
 #include "CoreMinimal.h"
 #include "Renderers/SceneTextures.h"
 
-#include "Renderers/SceneRenderResults.h"
-
 #include "Renderers/SceneColorRendering.h"
 #include "RDG/RDGParameterStruct.h"
 
@@ -24,15 +22,9 @@ namespace Durin
 	}
 
 	BEGIN_RDG_PARAMETERS(FPostProcessPassResources, RENDERER_API)
-		RDG_PARAMETER_FIELD(Output, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
+		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
 		RDG_PARAMETER_FIELD(SceneColor, (FRDGTextureSRVRef), MakePostProcessSRVMetadata)
-		RDG_PARAMETER_FIELD(InputColor, (FRDGTextureSRVRef), MakePostProcessSRVMetadata)
 		RDG_PARAMETER_FIELD(Bloom, (FRDGTextureSRVRef), MakePostProcessSRVMetadata)
-	END_RDG_PARAMETERS();
-
-	BEGIN_RDG_PARAMETERS(FPostProcessPassParameters, RENDERER_API)
-		RDG_PARAMETER_FIELD(OutputReady, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
-		RDG_PARAMETER_FIELD(Resources, (FPostProcessPassResources), MakeRDGNestedFieldMetadata)
 	END_RDG_PARAMETERS();
 
 	struct FPostProcessFeatureInputs final
@@ -49,8 +41,6 @@ namespace Durin
 		FSceneTextureExtent Extent;
 		bool bGBufferDebug;
 		bool bFailDebugUniform = false;
-		TRDGValueHandle<FSceneColorPassResult> OutputReady;
-		bool bPresentOutput;
 		FPreparedPostProcess&& Draw;
 	};
 

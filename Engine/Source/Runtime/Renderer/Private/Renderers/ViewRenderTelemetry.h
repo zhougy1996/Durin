@@ -280,7 +280,6 @@ namespace Durin
 		size_t DeferredDirectionalDebugViews = 0;
 		size_t DeferredDirectionalOutputBytes = 0;
 		size_t HybridDeferredEnabledViews = 0;
-		size_t HybridDeferredUnavailableViews = 0;
 	};
 
 	struct FAmbientOcclusionRenderTelemetry
@@ -307,7 +306,6 @@ namespace Durin
 		size_t VolumetricCloudDispatches = 0;
 		size_t VolumetricCloudDraws = 0;
 		size_t VolumetricCloudCompositeDraws = 0;
-		size_t VolumetricCloudFallbackCopies = 0;
 		uint64 VolumetricCloudPrimarySamples = 0;
 		uint64 VolumetricCloudLightSamples = 0;
 		EVolumetricCloudQuality VolumetricCloudQuality =

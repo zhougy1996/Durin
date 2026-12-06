@@ -189,7 +189,7 @@ float4 FragmentMain() : SV_Target
 					auto Params = Graph.AllocParameters<FPoolWriteParameters>();
 					Params->Buffer = {Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true};
 					const auto Pass = Graph.AddPass("Write", ERDGPassType::Compute, Params,
-						[](FRHICommandListImmediate&, const FPoolWriteParameters&, const FRDGParameterResolver&) {});
+						[](FRHICommandListImmediate&, const FPoolWriteParameters&) {});
 					Graph.SetPassAsyncComputeEligible(Pass);
 
 					Graph.Execute(Commands, &Allocator);

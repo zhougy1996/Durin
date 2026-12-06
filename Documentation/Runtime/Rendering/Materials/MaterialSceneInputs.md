@@ -72,6 +72,10 @@ Input0 is the composed RGBA16F scene color. Depth comes from
 completed geometry and excludes depthless translucency. Both reads use the base
 mip, one layer and the corresponding color or depth aspect.
 
+In hybrid deferred views, a base scene failure known during graph setup omits
+the material pass, its output texture and downstream Bloom. Sorted translucency records available draws. Forward and water passes that can
+fail during recording gate only the affected view’s downstream output.
+
 Before declaring an output, the renderer validates the reflected bindings and
 required graph inputs and prepares the scene uniform and samplers. Rejection
 returns the original screen texture, including its view rectangle. Cropping,
@@ -94,7 +98,7 @@ Set 0 reserves binding 40 for scene uniforms, 41 for Input0, 42 for depth,
 and 43/44 for Point/Linear. MaterialView and set-1 material/collection bindings
 stay separate.
 
-See [Render Graph](../Pipeline/RenderGraph.md) for resolver authority and backing
+See [Render Graph](../Pipeline/RenderGraph.md) for pass resource access and backing
 retirement, and [Material System](MaterialSystem.md) for material publication.
 
 ## Per-view Slot and Preview

@@ -257,7 +257,7 @@ namespace Durin
 			| ERHIAccess::HostRead
 			| ERHIAccess::IndirectArgumentRead;
 
-		constexpr ERHIAccess ExclusiveAccessMask = ERHIAccess::ColorAttachmentReadWrite
+		constexpr ERHIAccess ExclusiveAccessMask = ERHIAccess::DepthStencilRead | ERHIAccess::ColorAttachmentReadWrite
 			| ERHIAccess::DepthStencilReadWrite
 			| ERHIAccess::GraphicsShaderReadWrite
 			| ERHIAccess::ComputeShaderReadWrite
@@ -306,7 +306,7 @@ namespace Durin
 			if (EnumHasAnyFlags(Access, ERHIAccess::HostWrite)
 				&& !EnumHasAnyFlags(Usage, EBufferUsageFlags::Dynamic | EBufferUsageFlags::KeepCPUAccessible)) return false;
 			return !EnumHasAnyFlags(Access, ERHIAccess::ColorAttachmentReadWrite
-				| ERHIAccess::DepthStencilReadWrite | ERHIAccess::Present);
+				| ERHIAccess::DepthStencilReadWrite | ERHIAccess::DepthStencilRead | ERHIAccess::Present);
 		}
 
 		auto TextureUsageAdmits(const FRHITexture& Texture, ERHIAccess Access) -> bool
@@ -325,7 +325,7 @@ namespace Durin
 				return EnumHasAnyFlags(Usage, ETextureCreateFlags::CPUReadback);
 			if (Access == ERHIAccess::ColorAttachmentReadWrite)
 				return EnumHasAnyFlags(Usage, ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ResolveTargetable);
-			if (Access == ERHIAccess::DepthStencilReadWrite)
+			if (Access == ERHIAccess::DepthStencilReadWrite || Access == ERHIAccess::DepthStencilRead)
 				return EnumHasAnyFlags(Usage, ETextureCreateFlags::DepthStencilTargetable);
 			if (Access == ERHIAccess::GraphicsShaderReadWrite || Access == ERHIAccess::ComputeShaderReadWrite)
 				return EnumHasAnyFlags(Usage, ETextureCreateFlags::Storage);
@@ -346,7 +346,7 @@ namespace Durin
 		auto TextureAspectsAdmit(ERHITextureAspect Aspects, ERHIAccess Access) -> bool
 		{
 			if (EnumHasAnyFlags(Aspects, ERHITextureAspect::Color)
-				&& Access == ERHIAccess::DepthStencilReadWrite) return false;
+				&& EnumHasAnyFlags(Access, ERHIAccess::DepthStencilReadWrite | ERHIAccess::DepthStencilRead)) return false;
 			if (EnumHasAnyFlags(Aspects, ERHITextureAspect::Depth | ERHITextureAspect::Stencil)
 				&& (Access == ERHIAccess::ColorAttachmentReadWrite || Access == ERHIAccess::Present)) return false;
 			return true;
@@ -545,6 +545,11 @@ namespace Durin
 			|| Initializer.DepthStencilState->GetInitializer().bEnableStencil)
 			&& !Initializer.RenderTargetLayout.bHasDepthStencil)
 			return std::unexpected(ERHIGraphicsPipelineError::MissingDepthAttachment);
+		const auto& DepthState = Initializer.DepthStencilState->GetInitializer();
+		if (Initializer.RenderTargetLayout.bHasDepthStencil
+			&& Initializer.RenderTargetLayout.DepthStencilAttachment.InitialAccess == ERHIAccess::DepthStencilRead
+			&& (DepthState.bEnableWrite || (DepthState.bEnableStencil && DepthState.StencilWriteMask != 0)))
+			return std::unexpected(ERHIGraphicsPipelineError::InvalidFixedState);
 		if (Initializer.DepthStencilState->GetInitializer().bEnableStencil
 			&& !GetPixelFormatInfo(Initializer.RenderTargetLayout.DepthStencilAttachment.Format).bHasStencil)
 			return std::unexpected(ERHIGraphicsPipelineError::MissingStencilAttachment);
@@ -980,6 +985,7 @@ namespace Durin
 	{
 		if (Access == ERHIAccess::None || Access == ERHIAccess::Discard) OutLayout = ERHITextureLayout::Undefined;
 		else if (Access == ERHIAccess::ColorAttachmentReadWrite) OutLayout = ERHITextureLayout::ColorAttachment;
+		else if (Access == ERHIAccess::DepthStencilRead) OutLayout = ERHITextureLayout::DepthStencilReadOnly;
 		else if (Access == ERHIAccess::DepthStencilReadWrite) OutLayout = ERHITextureLayout::DepthStencilAttachment;
 		else if (Access == ERHIAccess::GraphicsShaderRead || Access == ERHIAccess::ComputeShaderRead
 			|| Access == (ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead)) OutLayout = ERHITextureLayout::ShaderReadOnly;

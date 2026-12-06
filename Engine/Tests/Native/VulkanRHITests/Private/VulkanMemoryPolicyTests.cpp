@@ -136,7 +136,7 @@ namespace Durin::VulkanRHI
 							bCompute ? ERHIAccess::ComputeShaderRead : ERHIAccess::GraphicsShaderRead};
 						const auto Pass = Graph.AddPass(std::to_string(Index),
 							bCompute ? ERDGPassType::Compute : ERDGPassType::Graphics, Params,
-							[](FRHICommandListImmediate&, const FOwnershipReadParameters&, const FRDGParameterResolver&) {});
+							[](FRHICommandListImmediate&, const FOwnershipReadParameters&) {});
 						if (bCompute) Graph.SetPassAsyncComputeEligible(Pass);
 					}
 					Graph.Execute(Commands);
@@ -269,7 +269,7 @@ namespace Durin::VulkanRHI
 			EXPECT_FALSE(Commands.CanDispatchToRHIThread());
 			FRDGBuilder Graph;
 			FRDGBuilderTestAccessor::AddPass(Graph, "TimedPass", ERDGPassType::Copy,
-				[](FRHICommandListImmediate&, const FRDGPassResources&) {});
+				[](FRHICommandListImmediate&) {});
 			Graph.Execute(Commands);
 			Commands.EndGPUTimingQuery(Timing);
 			EXPECT_TRUE(Commands.CanDispatchToRHIThread());
@@ -288,11 +288,11 @@ namespace Durin::VulkanRHI
 			bool bOverlapped = false;
 			FRDGBuilder Graph;
 			FRDGBuilderTestAccessor::AddPass(Graph, "Early", ERDGPassType::Copy,
-				[&](FRHICommandListImmediate& Commands, const FRDGPassResources&) {
+				[&](FRHICommandListImmediate& Commands) {
 					Commands.EnqueueLambda([&] { bReplayed.store(true, std::memory_order_release); });
 				});
 			FRDGBuilderTestAccessor::AddPass(Graph, "Later", ERDGPassType::Copy,
-				[&](FRHICommandListImmediate&, const FRDGPassResources&) {
+				[&](FRHICommandListImmediate&) {
 					const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 					while (!bReplayed.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < Deadline)
 						std::this_thread::yield();

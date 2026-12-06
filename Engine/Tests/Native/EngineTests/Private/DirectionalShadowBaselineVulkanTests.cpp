@@ -32,6 +32,8 @@
 #include "Modules/ModuleTestSupport.h"
 #include "NativeTestSupport.h"
 #include "RHICommandList.h"
+#include "RDG/RDG.h"
+#include "RDG/RDGParameterStruct.h"
 #include "RendererModule.h"
 #include "Resources/RendererResourceCoordinator.h"
 #include "Renderers/ContactShadowRenderer.h"
@@ -256,6 +258,40 @@ namespace
 	auto CaptureTelemetry(const Durin::FViewRenderTelemetry& Telemetry) -> void
 	{
 		GLastTelemetry = Telemetry;
+	}
+
+	auto CheckCascadeClearIsolation(Durin::FRHICommandListImmediate& Commands) -> void
+	{
+		using namespace Durin;
+		const auto Depth = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2DArray("CascadeClearProbe")
+			.SetExtent(8, 8).SetArraySize(3).SetFormat(EPixelFormat::D32)
+			.SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource));
+		ASSERT_TRUE(Depth);
+		FRDGBuilder Graph;
+		const auto Array = Graph.RegisterExternalTexture(Depth, "CascadeClearProbe", ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
+		constexpr std::array Values{0.25f, 0.5f, 0.75f};
+		// Clear the middle slice last so either over-wide clear destroys a sentinel.
+		for (uint32 Layer : {0u, 2u, 1u})
+		{
+			auto Targets = Graph.AllocParameters<FRenderTargetBindingSlots>();
+			Targets->DepthStencil = {Array, {ERHITextureAspect::Depth, 0, 1, Layer, 1}, ERHIRenderTargetLoadAction::Clear};
+			FRDGRasterPassOptions Options;
+			Options.DepthStencilClearValue = FClearValueBinding(Values[Layer], 0u);
+			Graph.AddRasterPass(std::format("ClearCascade{}", Layer), Targets, [](FRHICommandListImmediate&) {}, Options);
+		}
+		Graph.Execute(Commands);
+		for (uint32 Layer = 0; Layer < Values.size(); ++Layer)
+		{
+			FByteBuffer Pixels;
+			Tests::ReadGeometryTexture(Commands, Depth, Pixels, true, Layer);
+			ASSERT_EQ(Pixels.size(), 8u * 8u * sizeof(float));
+			for (size_t Offset = 0; Offset < Pixels.size(); Offset += sizeof(float))
+			{
+				float Actual;
+				std::memcpy(&Actual, Pixels.data() + Offset, sizeof(Actual));
+				ASSERT_EQ(Actual, Values[Layer]) << "slice=" << Layer << " byte=" << Offset;
+			}
+		}
 	}
 
 	auto CaptureSceneRenderGraph(const Durin::FRDGCapture& Capture) -> void
@@ -773,6 +809,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 	auto Box = MakeBoxRenderData();
 	Durin::EnqueueRenderCommand("ShadowBaselineCapture",
 		[&](Durin::FRHICommandListImmediate& CommandList) {
+			++Durin::GRenderFrameCounterRenderThread;
+			Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+			CheckCascadeClearIsolation(CommandList);
+			Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
 			ASSERT_TRUE(Quad->InitResources(CommandList));
 			ASSERT_TRUE(Box->InitResources(CommandList));
 		}
@@ -1162,6 +1202,19 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		Durin::SetShadowDepthCaptureSink(nullptr);
 		GDepthLayerCapture = nullptr;
 		if (std::string_view(Fixture.RecordingPolicy) != "auto") DepthCaptures.push_back(std::move(DepthLayers));
+		const auto CheckDeferredShadowSlot = [&](std::string_view Name, uint32 Layers) {
+			const auto& Capture = GLastSceneRenderGraphCapture;
+			const auto Texture = std::ranges::find(Capture.Resources, Name, &Durin::FRDGResourceCapture::Name);
+			const auto Lighting = std::ranges::find(Capture.Passes, "Scene.ProductionDeferred", &Durin::FRDGPassCapture::Name);
+			ASSERT_NE(Texture, Capture.Resources.end()) << Name;
+			ASSERT_NE(Lighting, Capture.Passes.end());
+			const Durin::FRHITextureSubresourceRange Range{Durin::ERHITextureAspect::Depth, 0, 1, 0, Layers};
+			EXPECT_EQ(std::ranges::count_if(Capture.Parameters, [&](const auto& Slot) {
+				return Slot.PassDeclarationIndex == Lighting->DeclarationIndex && Slot.ResourceId == Texture->ResourceId
+					&& Slot.ShaderBindingName == "DirectionalShadowTexture" && Slot.Kind == Durin::ERDGParameterMemberKind::TextureSRV
+					&& Slot.TextureRange == Range && Slot.Access == Durin::ERHIAccess::GraphicsShaderRead;
+			}), 1) << Name;
+		};
 		if (Fixture.RenderMode == Durin::ERenderMode::Unlit && Fixture.DiagnosticMode == Durin::EDirectionalShadowDiagnosticMode::Lit)
 		{
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSelectedLights, 0u);
@@ -1176,41 +1229,31 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSuccessfulDraws, 0u);
 			EXPECT_EQ(std::ranges::find(GLastSceneRenderGraphCapture.Resources, "Scene.DirectionalShadow",
 				&Durin::FRDGResourceCapture::Name), GLastSceneRenderGraphCapture.Resources.end());
-			const auto Lighting = std::ranges::find(GLastSceneRenderGraphCapture.Passes, "Scene.ProductionDeferred", &Durin::FRDGPassCapture::Name);
-			ASSERT_NE(Lighting, GLastSceneRenderGraphCapture.Passes.end());
-			const auto Default = std::ranges::find(GLastSceneRenderGraphCapture.Resources, "Scene.Default.ShadowArray",
-				&Durin::FRDGResourceCapture::Name);
-			ASSERT_NE(Default, GLastSceneRenderGraphCapture.Resources.end());
-			EXPECT_TRUE(std::ranges::any_of(GLastSceneRenderGraphCapture.Uses, [&](const auto& Use) {
-				return Use.PassDeclarationIndex == Lighting->DeclarationIndex && Use.ResourceId == Default->ResourceId
-					&& Use.Access == Durin::ERHIAccess::GraphicsShaderRead;
-			}));
+			CheckDeferredShadowSlot("Scene.Default.ShadowArray", 3);
 		}
 		else if (Fixture.bCastShadows)
 		{
 			ASSERT_TRUE(GReceivedSceneRenderGraphCapture);
+			if (Fixture.RenderMode == Durin::ERenderMode::Lit)
+				CheckDeferredShadowSlot("Scene.DirectionalShadow", Durin::DirectionalShadowCascadeCount);
 			uint32 CoveredLayers = 0;
 			for (const auto& Parameter : GLastSceneRenderGraphCapture.Parameters)
 			{
-				if (!Parameter.FieldPath.ends_with(".DirectionalShadowOutput")) continue;
+				if (!Parameter.FieldPath.ends_with(".RenderTargets.DepthStencil")) continue;
+				const auto& Passes = GLastSceneRenderGraphCapture.Passes;
+				const auto Raster = std::ranges::find(Passes, Parameter.PassDeclarationIndex, &Durin::FRDGPassCapture::DeclarationIndex);
+				ASSERT_NE(Raster, Passes.end());
+				if (!Raster->Name.starts_with("Scene.DirectionalShadow.Cascade")) continue;
 				ASSERT_TRUE(Parameter.bPresent);
 				EXPECT_EQ(Parameter.Access, Durin::ERHIAccess::DepthStencilReadWrite);
 				EXPECT_EQ(Parameter.LoadAction, Durin::ERHIRenderTargetLoadAction::Clear);
 				EXPECT_EQ(Parameter.StoreAction, Durin::ERHIRenderTargetStoreAction::Store);
-				EXPECT_TRUE(Parameter.bPassManagedTransition);
-				EXPECT_EQ(Parameter.ResultAccess, Durin::ERHIAccess::GraphicsShaderRead);
-				for (uint32 Index = 0; Index < Durin::DirectionalShadowCascadeCount; ++Index)
-				{
-					const auto Leaf = std::format(".InstanceCulling[{}].InstanceIds[0].GPUSceneInstanceIds", Index);
-					const auto& Fields = GLastSceneRenderGraphCapture.Parameters;
-					const auto Binding = std::ranges::find_if(Fields, [&](const auto& Field) {
-						return Field.PassDeclarationIndex == Parameter.PassDeclarationIndex && Field.FieldPath.ends_with(Leaf);
-					});
-					ASSERT_NE(Binding, Fields.end()) << Leaf;
-					if (Index < Parameter.TextureRange.FirstArrayLayer
-						|| Index >= Parameter.TextureRange.FirstArrayLayer + Parameter.TextureRange.NumArrayLayers)
-						EXPECT_FALSE(Binding->bPresent) << Leaf;
-				}
+				EXPECT_FALSE(Parameter.bPassManagedTransition);
+				EXPECT_EQ(Parameter.TextureRange.NumArrayLayers, 1u);
+				EXPECT_EQ(Parameter.TextureRange.FirstMip, 0u);
+				EXPECT_EQ(Parameter.TextureRange.NumMips, 1u);
+				EXPECT_EQ(Parameter.TextureRange.Aspects, Durin::ERHITextureAspect::Depth);
+				EXPECT_TRUE(Raster->bRaster && Raster->bRasterBegin && Raster->bRasterEnd);
 				for (uint32 Layer = Parameter.TextureRange.FirstArrayLayer;
 					Layer < Parameter.TextureRange.FirstArrayLayer + Parameter.TextureRange.NumArrayLayers; ++Layer)
 				{
@@ -1227,30 +1270,27 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				// here and compare their depth layers and final color below.
 				const auto CascadePasses = std::ranges::count_if(GLastSceneRenderGraphCapture.Passes,
 					[](const auto& Pass) { return Pass.Name.starts_with("Scene.DirectionalShadow.Cascade"); });
-				EXPECT_EQ(CascadePasses, Policy == "immediate" ? 0u : GLastTelemetry.DirectionalShadow.ShadowCascadeCount);
-				if (Policy != "immediate")
+				EXPECT_EQ(CascadePasses, GLastTelemetry.DirectionalShadow.ShadowCascadeCount);
+				const auto& Capture = GLastSceneRenderGraphCapture;
+				const auto Array = std::ranges::find(Capture.Resources, "Scene.DirectionalShadow", &Durin::FRDGResourceCapture::Name);
+				ASSERT_NE(Array, Capture.Resources.end());
+				const auto Receiver = std::ranges::find(Capture.Passes, "Scene.ProductionDeferred", &Durin::FRDGPassCapture::Name);
+				ASSERT_NE(Receiver, Capture.Passes.end());
+				for (uint32 Cascade = 0; Cascade < CascadePasses; ++Cascade)
 				{
-					const auto& Capture = GLastSceneRenderGraphCapture;
-					const auto Array = std::ranges::find(Capture.Resources, "Scene.DirectionalShadow", &Durin::FRDGResourceCapture::Name);
-					ASSERT_NE(Array, Capture.Resources.end());
-					const auto Receiver = std::ranges::find(Capture.Passes, "Scene.ProductionDeferred", &Durin::FRDGPassCapture::Name);
-					ASSERT_NE(Receiver, Capture.Passes.end());
-					for (uint32 Cascade = 0; Cascade < CascadePasses; ++Cascade)
-					{
-						const auto Producer = std::ranges::find(Capture.Passes,
-							std::format("Scene.DirectionalShadow.Cascade{}", Cascade), &Durin::FRDGPassCapture::Name);
-						ASSERT_NE(Producer, Capture.Passes.end());
-						const auto Write = std::ranges::find_if(Capture.Uses, [&](const auto& Use) {
-							return Use.ResourceId == Array->ResourceId && Use.PassDeclarationIndex == Producer->DeclarationIndex
-								&& Use.TextureRange.FirstArrayLayer == Cascade && Use.Access == Durin::ERHIAccess::DepthStencilReadWrite;
-						});
-						ASSERT_NE(Write, Capture.Uses.end());
-						EXPECT_TRUE(std::ranges::any_of(Capture.Uses, [&](const auto& Use) {
-							return Use.ResourceId == Array->ResourceId && Use.PassDeclarationIndex == Receiver->DeclarationIndex
-								&& Use.TextureRange.FirstArrayLayer == Cascade && Use.Version == Write->Version
-								&& Use.Access == Durin::ERHIAccess::GraphicsShaderRead;
-						})) << Cascade;
-					}
+					const auto Producer = std::ranges::find(Capture.Passes,
+						std::format("Scene.DirectionalShadow.Cascade{}", Cascade), &Durin::FRDGPassCapture::Name);
+					ASSERT_NE(Producer, Capture.Passes.end());
+					const auto Write = std::ranges::find_if(Capture.Uses, [&](const auto& Use) {
+						return Use.ResourceId == Array->ResourceId && Use.PassDeclarationIndex == Producer->DeclarationIndex
+							&& Use.TextureRange.FirstArrayLayer == Cascade && Use.Access == Durin::ERHIAccess::DepthStencilReadWrite;
+					});
+					ASSERT_NE(Write, Capture.Uses.end());
+					EXPECT_TRUE(std::ranges::any_of(Capture.Uses, [&](const auto& Use) {
+						return Use.ResourceId == Array->ResourceId && Use.PassDeclarationIndex == Receiver->DeclarationIndex
+							&& Use.TextureRange.FirstArrayLayer == Cascade && Use.Version == Write->Version
+							&& Use.Access == Durin::ERHIAccess::GraphicsShaderRead;
+					})) << Cascade;
 				}
 			}
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSelectedLights, 1u);
@@ -1286,6 +1326,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		}
 		else
 		{
+			if (Fixture.RenderMode == Durin::ERenderMode::Lit)
+				CheckDeferredShadowSlot("Scene.Default.ShadowArray", 3);
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSelectedLights, 1u);
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowValidReceiverViews, 0u);
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSceneTraversals, 0u);
@@ -1369,6 +1411,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 			Covered += Depth < 1.0f;
 		}
 		EXPECT_GT(Covered, 0u) << "empty shadow layer=" << Layer;
+		EXPECT_LT(Covered, Reference.size() / sizeof(float)) << "missing clear depth in layer=" << Layer;
 	}
 	ASSERT_EQ(Statistics.size(), Fixtures.size());
 	for (size_t Index = BacklitFixtureStart; Index < BacklitFixtureEnd; Index += 3)
@@ -2827,7 +2870,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	);
 	ExpectDeferredParity(ForwardOnlyHDR, HybridHDR, GBufferSurfacePixels);
 	EXPECT_EQ(HybridTelemetry.Deferred.HybridDeferredEnabledViews, 1u);
-	EXPECT_EQ(HybridTelemetry.Deferred.HybridDeferredUnavailableViews, 0u);
 
 	auto Translucent = MakeMaterial(Durin::EMaterialBlendMode::Translucent, {0.1, 0.8, 0.25}, Durin::EMaterialShadingModel::DefaultLit, Durin::FVector3(0.0), 0.45);
 	auto MixedUnlit = MakeMaterial(Durin::EMaterialBlendMode::Opaque, {0.12, 0.18, 0.75}, Durin::EMaterialShadingModel::Unlit, {2.0, 0.25, 0.1});

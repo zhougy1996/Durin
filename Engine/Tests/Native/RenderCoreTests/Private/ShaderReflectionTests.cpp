@@ -313,7 +313,7 @@ namespace Durin
 		};
 		std::vector<FException> Exceptions{
 			{"Engine/Tests/Native/VulkanRHITests/Data/RecoverableResourceFactories.slang", "", {"v:5,2", "v:3,0", "v:7,2"}, "Sparse sets, dynamic offsets and compatible pipeline transitions"},
-			{"Engine/Tests/Native/VulkanRHITests/Data/DualUseTexture.slang", "", {"v:0,0", "v:0,0", "v:1,0"}, "Entry-specific sampled/storage layout"},
+			{"Engine/Tests/Native/VulkanRHITests/Data/DualUseTexture.slang", "", {"v:0,0", "v:0,0", "v:0,0", "v:0,0", "v:1,0"}, "Entry-specific texture and buffer descriptors at binding zero"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/DeferredBufferVersions.slang", "", {"v:0,0", "v:1,0", "v:2,0"}, "Direct RHI versioned-resource replay ABI"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/VulkanTextureSampling.slang", "", {"v:0,0", "v:1,0", "v:2,0", "v:3,0", "v:4,0", "v:5,0", "v:6,0", "v:7,0"}, "Direct RHI texture/view/sampler ABI"},
 			{"Engine/Tests/Native/VulkanRHITests/Data/VolumeTextureCompute.slang", "", {"v:0,0", "v:1,0", "v:2,0", "v:3,0"}, "Independent 3D sampling and storage oracle"},

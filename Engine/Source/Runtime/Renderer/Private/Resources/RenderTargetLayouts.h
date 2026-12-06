@@ -36,6 +36,7 @@ namespace Durin::RenderTargetLayouts
 	// Graph-owned raster boundaries. Entry and exit remain in attachment access;
 	// RDG supplies inter-pass transitions. The legacy scene/GBuffer and feature
 	// helpers above retain their explicitly managed publication contracts.
+	RENDERER_API auto MakeGraphDirectionalShadowDepth() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphSceneTargets() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphGBufferTargets() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphHybridSceneBootstrap() -> FRHIRenderTargetLayout;

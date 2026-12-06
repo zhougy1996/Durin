@@ -54,7 +54,10 @@ Present remain downstream.
 
 Compute is selected when the reflected payload, sampled/storage target views,
 required inputs, extent, and public compute limits are valid. It dispatches one
-8x8 grid outside graphics render passes. Required textures transition from
+8x8 grid outside graphics render passes. Graph setup declares the base density,
+detail density, weather and depth ranges for the chosen route. Recording binds
+those fields directly. The compute route also declares the output UAV.
+Required textures transition from
 graphics sampling to compute sampling, the cloud target transitions from
 discard to compute read/write, and every input plus the output returns to
 graphics sampling before composition.

@@ -12,7 +12,7 @@ The authoring sequence follows the same setup/execute separation as
 [UE Render Dependency Graph](https://dev.epicgames.com/documentation/en-us/unreal-engine/render-dependency-graph-in-unreal-engine):
 
 1. Create a frame-local `FRDGBuilder`; register external resources or declare
-   graph-owned textures, buffers, and values.
+   graph-owned textures and buffers.
 2. Call `AllocParameters<T>()`, fill the declared inputs and outputs, then pass
    the reference to `AddPass` or `AddRasterPass`. Repeat in
    producer-before-consumer order. Callbacks run later during execution.
@@ -37,7 +37,7 @@ extractions only after success. These are internal stages, not caller APIs.
 Public headers follow the contracts they expose. Include `RDG/RDG.h` when authoring
 or executing a graph through `FRDGBuilder`; narrower consumers use:
 
-- `RDG/RDGDefinitions.h` for shared enums, graph resource references, and pass/value handles.
+- `RDG/RDGDefinitions.h` for shared enums, graph resource references, and pass handles.
 - `RDG/RDGParameters.h` for parameter wrappers, metadata/layout construction,
   resolution, typed resource views, and layout validation.
 - `RDG/RDGAllocator.h` for allocation requests, backing publication and retirement.
@@ -47,8 +47,8 @@ or executing a graph through `FRDGBuilder`; narrower consumers use:
 `RDG/RDG.h` includes these contracts, preserving the complete
 graph-authoring entry point. Narrower headers do not include `RDG/RDG.h`.
 
-`FRDGBuilder` owns declarations, parameters, typed values, callbacks, compiled
-records, and retained resource references for one graph execution. Texture, buffer and view references are borrowed pointers with stable addresses until builder destruction. Pass and value handles are local to their originating builder. There is no public compile operation
+`FRDGBuilder` owns declarations, parameters, callbacks, compiled
+records, and retained resource references for one graph execution. Texture, buffer and view references are borrowed pointers with stable addresses until builder destruction. Pass handles are local to their originating builder. There is no public compile operation
 or independently owned executable graph. Frozen resource declarations
 remain in builder storage; compiled records borrow them and keep physical
 backing and allocation observations in a separate execution table.
@@ -77,7 +77,7 @@ release-enabled contract violation. An exception from user recording code
 terminates the process.
 
 All declaration and mutation methods require Building through release-enabled
-`requiref`, including parameter submission and allocation, resource/value/token
+`requiref`, including parameter submission and allocation, resource/token
 creation, extraction, uses, dependencies, roots, culling, and budget edits.
 Callbacks and allocators cannot reopen authoring. The state gate does not make
 concurrent calls thread-safe. External initial access must match the actual ordered entrance
@@ -86,12 +86,12 @@ previous graph's final access.
 
 ### Failure Channels
 
-Every build checks handle ownership and bounds, actual value types, resource ranges,
+Every build checks handle ownership and bounds, resource ranges,
 explicit dependency direction, and physical resource availability. Debug and Release
 also check authoring contracts such as nonempty names, pass/access compatibility,
 overlapping declarations, and callback access to declared resources. Shipping trusts
 these contracts. Resource and pass names may repeat. Graph-local handles identify declarations.
-Compilation validates producer coverage, typed value writer counts and graph-wide budgets. The renderer can still defer optional
+Compilation validates producer coverage and graph-wide budgets. The renderer can still defer optional
 work during view preparation before it submits a graph.
 
 `Capture()` provides an owning snapshot of compiler records and statistics for
@@ -105,14 +105,13 @@ execution state. Compilation never mutates a command list.
 
 ## Resource Contract
 
-The builder returns `FRDGTextureRef` and `FRDGBufferRef` with immutable descriptions. `CreateSRV` and `CreateUAV` return graph-owned, typed view pointers. Texture views select a subresource range. Before recording the first retained pass that declares a logical texture SRV or UAV, RDG prepares its native view from the physical texture's view cache. Later passes reuse it. A view used only by culled passes is never prepared. During recording, `GetRHI()` returns the prepared view only if the current pass declared that logical reference. This check also applies to parallel command lists. Storage-buffer views select a byte offset and nonempty byte count. Binding and graph dependencies use the same selection. For fixed-function commands, declare the resource and its exact range directly.
+The builder returns `FRDGTextureRef` and `FRDGBufferRef` with immutable descriptions. `CreateSRV` and `CreateUAV` return graph-owned, typed view pointers. Texture views select a subresource range. Before recording the first retained pass that declares a logical texture SRV or UAV, RDG prepares its native view from the physical texture's view cache. Later passes reuse it. A view used only by culled passes is never prepared. During recording, `GetRHI()` returns the prepared view only if the current pass declared that logical reference. This check also applies to parallel command lists. Storage-buffer views select a byte offset and nonempty byte count. Creation validates the RHI view interpretation and alignment (structured stride or four bytes for byte-address storage). RDG prepares a native buffer view once for the first retained use. Shader bindings and uniform buffers consume the same view and range. The storage-buffer RHI binding submits the underlying buffer, offset, and size. For fixed-function commands, declare the resource and its exact range directly.
 
 `AddCopyBufferPass` accepts a source and destination byte range of equal length.
 RDG tracks transfer reads and writes over those intervals. The native copy uses
 the submitted offsets and length, preserving bytes outside the destination range.
 For GPU buffer readback, declare the source with `RDGCopySource` and record
-`EnqueueRDGBufferReadback` with that field. A rooted readback pass can also declare
-a producer completion value and test it before enqueue. The RHI readback request
+`EnqueueRDGBufferReadback` with that field. The RHI readback request
 owns staging and reports readiness or cancellation independently of graph execution.
 
 `FindExternalBuffer(FRHIBuffer*)` returns the canonical graph-local buffer pointer, or null for unknown or null buffers. It is a read-only identity query,
@@ -154,10 +153,9 @@ skipping that check. Register or extract physical resources to cross graph lifet
 - Every use declares one nonempty exact byte range or texture
   aspect/mip/layer range. Texture tracking uses fixed aspect/mip/layer indices;
   distinct subresources remain independent. Ordinary buffers use one
-  resource-wide dependency and barrier state. A buffer with an
-  `IndirectArgumentRead` use is instead split at its frozen use endpoints so
-  the fixed-function argument record receives an exact transition without
-  weakening unrelated bytes. Byte ranges remain authoritative for bindings
+  resource-wide dependency and barrier state. Buffers used for
+  `IndirectArgumentRead` are split at all declared byte-range endpoints. Each
+  interval tracks its own producers, readers, and access state. Byte ranges remain authoritative for bindings
   and parameter authorization, but do not establish independent graph resources.
   Buffer initialization is checked separately using coalesced byte intervals.
   Reads require prior stored writes or imported contents covering every declared
@@ -190,45 +188,15 @@ Native resource owners and existing retirement proofs keep backing alive through
 all GPU uses; a planned handoff is never a CPU recycling/completion proof.
 Captures distinguish planned handoffs from actual `AliasSourceId` publication.
 
-## Graph-Owned Typed Values
-
-`CreateValue<T>(Name, StableTypeName, ConstructorArguments...)` constructs one
-payload in aligned builder-owned storage and returns a graph-local
-`TRDGValueHandle<T>`. The type name is a diagnostic label and may be empty, shared by different types,
-or different for two values of the same type. Value access checks the actual C++ type identity.
-
-Each typed value requires exactly one declared writer; all consumers declare
-reads. Production parameter members use `TRDGValueWrite<T>` or
-`TRDGValueRead<T>`. Missing or duplicate writers, foreign handles,
-wrong C++ types, reads before the producer, and invalid directions fail
-deterministically before recording. Values lower to token-shaped compiler uses
-and therefore do not create a second dependency scheduler.
-
-Value payloads and destructor records remain owned by the builder throughout
-compilation and recording. Builder destruction destroys each constructed payload
-exactly once. Culling preserves storage lifetime.
-Value callbacks must use the direction declared by the executing pass. Debug and
-Release verify that direction. All builds check the actual value type. Parameter
-resolution also requires the exact submitted wrapper address. Captures expose the stable value type and parameter field
-path without addresses or compiler-specific type spelling.
-
-`ReadValueAfterExecute(Handle)` returns a const reference to the same
-builder-owned CPU payload after successful command recording. It validates graph identity, type and storage. Callers must retain the
-producer. Debug and Release verify it executed; in Shipping, a culled writer
-can leave the constructed initial value in storage. Reads during setup or recording violate the lifecycle contract.
-Reading does not retain a pass, extract GPU resources, or wait for the GPU.
-The reference expires with the builder; callers copy only data needed beyond it.
-
 ## Typed Pass Parameters
 
 `AllocParameters<T>()` constructs one registered standard-layout parameter
 object in builder-owned aligned storage. The metadata for `T` owns its stable
 structure name, size, alignment, and ordered member descriptions. Supported
-members are texture, buffer, token, typed-value read/write, color attachment,
+members are texture, buffer, token, color attachment,
 depth/stencil attachment, and managed-texture wrappers. Members may also be
 fixed arrays or nested registered parameter structures. A default-constructed
-texture, buffer, view, or attachment reference omits that resource use. Typed-value
-fields may use `std::optional`. A CPU-only
+texture, buffer, view, or attachment reference omits that resource use. A CPU-only
 member declared with `MakeRDGOpaqueMemberMetadata` participates in coverage only.
 Declare fields with BEGIN and END macros so the C++ member and its metadata use
 the same field declaration. Put each field invocation on its own line.
@@ -254,8 +222,7 @@ compilation and lazy diagnostics never reread access from the parameter object.
 A dynamic read cannot write or discard, and write/read-write requires write
 access. All builds validate resource category, handle ownership and exact range
 before culling. Debug and Release also validate pass domain and shader decoration. Dynamic access has no managed exit
-state. Optional and fixed-array traversal and resolver address authority are
-the same as for static wrappers.
+state. Fixed arrays follow the same traversal as static wrappers.
 
 `MakeRDGIndirectArgumentMetadata` fixes one buffer member to read-only
 `IndirectArgumentRead`. It is legal in graphics and compute passes, cannot be
@@ -299,19 +266,20 @@ pass is culled or execution returns early. Compile, retained-backing, callback, 
 therefore observe one stable immutable parameter object for its complete graph
 lifetime.
 
-A parameterized callback receives the const submitted object and a non-copyable
-`FRDGParameterResolver`. The resolver accepts only the exact wrapper or
-optional-member address declared by that pass and returns typed texture,
-buffer, color-attachment, or depth/stencil-attachment views. Raw handles,
-copied wrappers, wrong-kind fields, and fields from another pass are authoring
-failures. An empty handle resolves to absence in an authorized resource field.
-Cull or incomplete retained backing prevents the callback from running.
+A typed pass records commands using its const submitted parameters. A texture or buffer
+reference exposes its physical backing through `GetRHI()` while the executing pass
+declares that graph resource. A copied reference to the same logical resource is valid.
+The graph owner and resource index distinguish separate imports and graphs. Access
+outside recording or to an undeclared resource fails. A texture or buffer view and
+an RDG uniform buffer additionally require the exact declared logical view or uniform
+buffer. Their `GetRHI()` returns null when the declaration is absent. Check optional
+references before dereferencing them. A view declaration authorizes that view. For the parent texture, use the declared view's `GetParentRHI()`; direct access through the texture reference requires a separate texture declaration.
 
-Resolver authorization normalizes the requested address against the immutable
-parameter root and searches the layout's offset index. Submission records only
-one compact alias for each engaged optional typed-value field so both the
-optional object and its contained wrapper remain valid call forms.
-No resolver call recursively interprets parameter metadata.
+RenderCore installs the current recording scope on each command list and restores it
+after recording. Parallel children inherit their parent's declarations and static
+uniform-buffer bindings. Shader submission validates the frozen parameter allocation.
+Readback checks
+that the requested byte interval lies within a declared transfer read.
 
 Each lowered use owns a deterministic parameter path such as
 `FGBufferPassParameters.Colors[0]`. The capture preserves this path so an author can correlate the declaration
@@ -322,14 +290,13 @@ with its normalized use. Manual uses have an empty parameter path.
 `FRDGColorAttachmentBinding` and `FRDGDepthStencilAttachmentBinding` carry exact
 texture ranges, runtime load/store actions, and conservative attachment access.
 `NormalizeRDGAttachment` is the common policy for submission and native layout
-construction: `Load` reads/writes existing contents, `Clear` and `DontCare` write
+construction. Writable attachments with `Load` read and write existing contents, `Clear` and `DontCare` write
 a discarded new version, and store `DontCare` invalidates that range. Depth
-bindings admit the depth aspect only; independent stencil intent is rejected.
+bindings with `DepthStencilRead` require `Load` and `Store`, declare a read dependency, and use a read-only depth attachment layout. Depth bindings admit the depth aspect only; independent stencil intent is rejected.
 Native attachments require one mip and one array layer. Neither binding carries
 a managed result state or supports shader decoration.
 
-The resolver obtains attachment views from frozen normalized declarations,
-including optional presence and actions. `MakeRDGNativeAttachmentBinding` owns
+For a manually recorded native render pass, `GetAttachmentView()` checks the texture, range, access and load/store actions against the frozen attachment declarations. A copy of a declared binding yields the same attachment. Empty bindings yield an empty view. The graph retains its snapshot for transitions, graph-owned raster boundaries, and diagnostics. `MakeRDGNativeAttachmentBinding` owns
 the exact native texture view until `BeginRenderPass` records its own references.
 Binding it verifies the complete declared layout against the supplied native
 pass, including load/store, format, samples, and access. Unsupported view ranges
@@ -344,21 +311,38 @@ their managed publication contracts. Pipeline and recording callers must select
 the same helper; full layout equality and pipeline cache keys include actions
 and entry/exit state, so the two policies are distinct cache entries.
 
-`AddRasterPass` owns native Begin/End boundaries around an immediate callback
-that records the raster body. Color slots follow frozen parameter declaration
-order; options provide clear values and an explicit `bAllowMerge` escape hatch.
-A conditional immediate raster pass supplies `ShouldExecute` in its options. RDG evaluates it after transitions and before opening the native pass. A false result skips attachment loads, clears, drawing and stores. Such a pass has its own native boundary and cannot merge. Resource transitions and discard declarations still apply. Downstream consumers must respect the producer's completion status before reading a conditionally produced texture.
+`AddRasterPass` owns native Begin/End boundaries around the recording callback. Raster parameters use
+`FRenderTargetBindingSlots` directly or as a nested `RenderTargets` member. Shader parameter structs declare it with
+`RENDER_TARGET_BINDING_SLOTS()`. Each active color array index selects the corresponding shader output slot.
+Active indices must be contiguous from zero and can be assigned in any order.
+`RenderTargets.DepthStencil` selects the exact depth slice. Resource tracking, native binding, and merge
+compatibility use the same frozen declarations. Native binding and merge comparison visit
+color slots in order, followed by the optional depth slot. Raster options provide clear values and `bAllowMerge`.
+Choose whether to add a raster pass during graph construction so downstream passes declare the selected attachments.
 
 Recording resolves counted attachment views when opening the native render pass. Consecutive
 compatible passes merge within one submission only: exact attachment identities,
 ranges and accesses must agree, intermediate stores must preserve contents and
-subsequent loads must be `Load`. New barriers, non-attachment GPU writes, managed
-transitions and queue/submission frontiers prevent merging. The first load/clear
+subsequent loads must be `Load`. A texture transition for a first graphics shader read can move
+to the first pass of the group if no earlier group member used the affected subresources.
+Compilation fixes the first and last pass of each merged interval before emitting native
+barriers and their handoffs. The group acquires resources at its first pass and releases
+them at its last, subject to epilogue and extraction lifetimes. Diagnostics use the same
+interval for barrier placement and keep the parameter declaration at its logical consumer.
+A read-only buffer barrier can move to the group prologue when its tracked range has
+no earlier user in the group. For ordinary buffers, a write followed by a read of the
+same buffer keeps the pass boundary even when the declared byte ranges are disjoint.
+A raster pass that writes any non-attachment texture or buffer forms its own group,
+even when later passes never read that resource. Read-only inputs and logical tokens
+do not count as GPU writes. Managed transitions and queue/submission frontiers still prevent merging. The first load/clear
 and final store remain native operations; internal attachment ordering is captured
 as `RasterOrdered`, excluded from executable barrier counts.
 
-GBuffer, Contact Shadow fragment, water shading, forward, hybrid bootstrap and sorted translucency use graph-owned raster boundaries. Production deferred still uses an ordinary graph attachment with a
-callback-owned boundary.
+GBuffer, Contact Shadow fragment, water shading, forward, hybrid bootstrap and sorted translucency use graph-owned raster boundaries. Production deferred uses the same graph-owned raster boundaries.
+The forward and deferred paths validate required base-scene inputs while building
+each view. Sorted translucency loads the scene attachments and continues after a
+rejected draw. Post-process materials, Bloom and display consume the resulting
+textures directly.
 Sampled depth is a separate declared read in the production lighting callback;
 no attachment access is selected from a predecessor's runtime route. AO/cloud multi-operation callbacks and hit-proxy layouts retain their
 explicit managed contracts. Their declared result access remains an input to
@@ -424,8 +408,8 @@ When a draw chooses its input during recording, declare each candidate during
 graph setup. Display mapping selects a declared texture SRV and binds its
 prepared view through `GetRHI()` for both Copy and FXAA. When Bloom is disabled,
 the Bloom slot uses the selected color view and the draw sets Bloom intensity to
-zero. Other draws using `FPassShaderTexture::FromPass` select the original
-declared field so the binder can validate its range and access.
+zero. Cloud composition declares both candidate SRVs and selects the valid input
+with a uniform supplied at recording time.
 
 Declare an indirect argument range, copy source/destination or readback source
 as an operation on the command list. Declare color and depth attachments with

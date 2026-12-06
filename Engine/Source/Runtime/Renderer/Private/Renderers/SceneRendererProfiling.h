@@ -20,7 +20,6 @@ namespace Durin
 		Forward,
 		HybridBootstrap,
 		ProductionDeferred,
-		SortedTranslucency,
 		DirectionalShadow,
 		GBuffer,
 	};
@@ -53,13 +52,16 @@ namespace Durin
 		bool bEnableGroundTruthAmbientOcclusion = false;
 		bool bForceFragmentContactVisibility = false;
 		bool bForceFragmentVolumetricCloud = false;
-		bool bFailCloudComposite = false;
-		bool bFailCloudCompositeRecording = false;
+		bool bOmitCloudCompositeUniform = false;
+		bool bOmitCloudSpatialUniform = false;
+		bool bOmitCloudTemporalUniform = false;
 		bool bOmitCloudSpatialDensity = false;
 		EWaterVolumeReadback WaterVolumeReadback = EWaterVolumeReadback::None;
 		bool bDisableWaterReflections = false;
 		bool bFailWaterReflectionUniform = false;
-		bool bFailWaterShading = false;
+		std::optional<uint64> RejectTranslucentPrimitive;
+		std::optional<uint64> RejectWaterDepthPrimitive;
+		std::optional<uint64> RejectWaterShadingPrimitive;
 		EGPUCullingFailure GPUCullingFailure = EGPUCullingFailure::None;
 		ESceneRasterFailure RasterFailure = ESceneRasterFailure::None;
 		EScenePreparationPending PendingFeature = EScenePreparationPending::None;

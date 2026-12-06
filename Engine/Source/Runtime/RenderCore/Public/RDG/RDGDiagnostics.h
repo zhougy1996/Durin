@@ -17,7 +17,6 @@ namespace Durin
 		std::string AllocationDisposition;
 		uint64 PhysicalAllocationId = 0;
 		uint32 AliasSourceId = UINT32_MAX;
-		std::string ValueType;
 		EPixelFormat TextureFormat = EPixelFormat::Unknown;
 		FIntPoint TextureExtent{0, 0};
 		uint16 TextureArraySize = 0;

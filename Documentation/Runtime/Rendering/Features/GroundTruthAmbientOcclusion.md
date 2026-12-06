@@ -17,8 +17,13 @@ Unlit views neither allocate nor sample GTAO. Editor controls are defined by
 
 The local half-resolution sequence is GBuffer/D32, representative selector,
 raw GTAO, horizontal/vertical bilateral filtering, then full-resolution resolve.
-Deferred lighting declares a read of the full-resolution resolve on the half
-route and of the vertically filtered texture on the full route. These texture
+Graph setup selects the raw, filtered, resolved and selector SRVs for both
+production and isolated deferred lighting. The half-resolution route binds the
+full-size resolve and the representative selector. The full-resolution route
+reuses the filtered SRV for resolved visibility and binds white to the selector.
+Raw visualization uses the regenerated raw diagnostic SRV when present and the
+filtered SRV otherwise. With AO disabled or unavailable, all four slots share
+the same white SRV. These texture
 dependencies order the producer and consumer in the
 [frame schedule](../Pipeline/RendererFramePreparation.md#render-graph-frame-schedule).
 

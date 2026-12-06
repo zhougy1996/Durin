@@ -14,9 +14,8 @@ namespace Durin
 	struct FSceneRenderTelemetry;
 
 	BEGIN_RDG_PARAMETERS(FDirectionalShadowPassResources, RENDERER_API)
-		RDG_PARAMETER_FIELD(InstanceCulling, (std::array<FInstanceCullingDrawParams, DirectionalShadowCascadeCount>), MakeRDGNestedFieldMetadata)
-		RDG_PARAMETER_FIELD(DirectionalShadowOutput, (FRDGDepthStencilAttachmentParameter), MakeRDGAttachmentMetadata,
-			ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store, ERHIAccess::GraphicsShaderRead)
+		RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
+		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
 	END_RDG_PARAMETERS();
 
 	struct FDirectionalShadowFeatureInputs final

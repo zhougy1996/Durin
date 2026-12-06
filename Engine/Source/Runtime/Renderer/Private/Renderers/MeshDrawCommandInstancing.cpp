@@ -1,6 +1,8 @@
 #include "Renderers/MeshPassProcessor.h"
+#include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "RHICommandList.h"
+#include "RDG/RDGParameters.h"
 #include "Renderers/InstanceCulling.h"
 #include "InstanceUniformShaderParameters.h"
 #include "SceneView.h"
@@ -26,23 +28,18 @@ namespace Durin::RendererPrivate
 			if (Recording.Completion.IsValid()) require(Recording.Completion.Wait());
 	}
 
-	auto FParallelCommandListSet::NewParallelCommandList() -> FRHISubCommandList*
+	auto FParallelCommandListSet::NewParallelCommandList(const char* TaskName, TMoveOnlyFunction<void(FRHISubCommandList&)> Record,
+		TMoveOnlyFunction<void(FRHISubCommandList&)> Prepare) -> Tasks::FTask
 	{
 		require(!bDispatched);
 		auto Commands = std::make_unique<FRHISubCommandList>(Parent);
 		Commands->SetViewport(ViewRect[0], ViewRect[1], MinDepth, ViewRect[0] + ViewRect[2], ViewRect[1] + ViewRect[3], MaxDepth);
 		Commands->SetScissor(ViewRect[0], ViewRect[1], ViewRect[2], ViewRect[3]);
-		auto* Result = Commands.get();
-		Recordings.push_back({std::move(Commands), {}});
-		return Result;
-	}
-
-	auto FParallelCommandListSet::AddParallelCommandList(FRHISubCommandList* Commands, Tasks::FTask Completion) -> void
-	{
-		require(!bDispatched && Completion.IsValid());
-		const auto Found = std::ranges::find_if(Recordings, [Commands](const auto& Entry) { return Entry.Commands.get() == Commands; });
-		require(Found != Recordings.end() && !Found->Completion.IsValid());
-		Found->Completion = std::move(Completion);
+		if (Prepare) Prepare(*Commands);
+		auto Worker = MakeRDGParallelRecording(*Commands, std::move(Record));
+		auto& Entry = Recordings.emplace_back(std::move(Commands), Tasks::FTask{});
+		Entry.Completion = Tasks::LaunchTask(TaskName, std::move(Worker), Prerequisites);
+		return Entry.Completion;
 	}
 
 	auto FParallelCommandListSet::Dispatch() -> bool
@@ -109,26 +106,26 @@ namespace Durin::RendererPrivate
 		for (uint32 TaskIndex = 0, First = 0; First < NumMeshDrawCommands; ++TaskIndex)
 		{
 			const uint32 Count = std::min(DrawsPerTask, NumMeshDrawCommands - First);
-			auto* Child = ParallelCommandListSet->NewParallelCommandList();
-			const FMeshPipelineIdentity* PreviousPipelineId = nullptr;
-			for (const auto& Visible : std::span(VisibleMeshDrawCommands).subspan(StartIndex + First, Count))
-			{
-				const auto* Pipeline = Visible.Command ? Visible.Command->Pipeline : nullptr;
-				if (!Visible.bSourceReady || !Pipeline || Pipeline->GetIdentity().get() == PreviousPipelineId) continue;
-				PreviousPipelineId = Pipeline->GetIdentity().get();
-				if (const auto& Initializer = Pipeline->GetInitializer().PipelineInitializer)
-					Outputs[TaskIndex].RequiredPipelines.push_back(
-						PipelineStateCache::GetAndOrCreateGraphicsPipelineState(*Child, *Initializer));
-			}
-			auto Task = Tasks::LaunchTask("Renderer.DrawVisibleMeshCommands", FRDGParameterResolver::BindParallelRecording(*Child,
-				[this, Child, First = StartIndex + First, Count, OverrideArgs, Output = &Outputs[TaskIndex], bStats = Statistics != nullptr] {
+			auto Prepare = [&](FRHISubCommandList& Child) {
+				const FMeshPipelineIdentity* PreviousPipelineId = nullptr;
+				for (const auto& Visible : std::span(VisibleMeshDrawCommands).subspan(StartIndex + First, Count))
+				{
+					const auto* Pipeline = Visible.Command ? Visible.Command->Pipeline : nullptr;
+					if (!Visible.bSourceReady || !Pipeline || Pipeline->GetIdentity().get() == PreviousPipelineId) continue;
+					PreviousPipelineId = Pipeline->GetIdentity().get();
+					if (const auto& Initializer = Pipeline->GetInitializer().PipelineInitializer)
+						Outputs[TaskIndex].RequiredPipelines.push_back(
+							PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Child, *Initializer));
+				}
+			};
+			auto Task = ParallelCommandListSet->NewParallelCommandList("Renderer.DrawVisibleMeshCommands",
+				[this, First = StartIndex + First, Count, OverrideArgs, Output = &Outputs[TaskIndex], bStats = Statistics != nullptr](FRHISubCommandList& Child) {
 					DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ParallelDraw.Record");
 					FMeshDrawCommandStateCache Cache;
-					Output->Result = Draw(*Child, First, Count, OverrideArgs, &Cache, bStats ? &Output->Statistics : nullptr);
-					Child->FinishRecording();
-				}), ParallelCommandListSet->GetPrereqs());
-			Drain.Tasks.push_back(Task);
-			ParallelCommandListSet->AddParallelCommandList(Child, std::move(Task));
+					Output->Result = Draw(Child, First, Count, OverrideArgs, &Cache, bStats ? &Output->Statistics : nullptr);
+					Child.FinishRecording();
+				}, Prepare);
+			Drain.Tasks.push_back(std::move(Task));
 			First += Count;
 		}
 		FMeshDrawCommandPassResult Result;
@@ -330,7 +327,7 @@ namespace Durin::RendererPrivate
 
 	auto SetupMeshDrawCommands(FRHICommandListImmediate& Commands,
 		const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, bool bAllowDynamicInstancing, FRDGBuilder* Graph,
-		std::optional<uint64> RejectGBufferPrimitive) -> bool
+		const FRendererQualificationPolicy* Qualification) -> bool
 	{
 		std::vector<uint32> MergedIds;
 		std::vector<const FPreparedStaticMeshDraw*> SourceDraws(Resolved.Draws.size());
@@ -354,6 +351,7 @@ namespace Durin::RendererPrivate
 		{
 			auto& Target = *Entry;
 			const auto Pass = PassKey.Pass;
+			const bool bWaterPass = Pass == EMeshPipelinePass::SingleLayerWater || Pass == EMeshPipelinePass::SingleLayerWaterDepth;
 			if (Target.VisibleMeshDrawCommands.empty()) continue;
 			require(!Target.bFinalized);
 			if (!Target.BeginRecording()) return false;
@@ -372,7 +370,10 @@ namespace Durin::RendererPrivate
 					&& Primitive->CollectedBinding->Declaration && Draw.Command->Geometry.ElementCount != 0
 					&& std::isfinite(Draw.TranslucentSortDepth) && Draw.Command->PipelineKey.Material == Draw.Command->Material.PlanningPassIdentity
 					&& Draw.Command->SortKey.Pipeline[0] == static_cast<uint32>(Item.BasePass) && Draw.Command->Pass == Item.BasePass);
-				if (Pass == EMeshPipelinePass::GBuffer && RejectGBufferPrimitive == Primitive->PrimitiveId.Value)
+				if (Qualification && ((Item.BasePass == EMeshBasePass::Translucent && Qualification->RejectTranslucentPrimitive == Primitive->PrimitiveId.Value)
+					|| (Pass == EMeshPipelinePass::GBuffer && Qualification->RejectGBufferPrimitive == Primitive->PrimitiveId.Value)
+					|| (Pass == EMeshPipelinePass::SingleLayerWaterDepth && Qualification->RejectWaterDepthPrimitive == Primitive->PrimitiveId.Value)
+					|| (Pass == EMeshPipelinePass::SingleLayerWater && Qualification->RejectWaterShadingPrimitive == Primitive->PrimitiveId.Value)))
 					Item.bSourceReady = false;
 				if (const auto& Owner = Sources[Item.SourceDrawIndex].SceneData.Buffers; Owner
 					&& std::ranges::find(Target.SceneDataOwners, Owner) == Target.SceneDataOwners.end()) Target.SceneDataOwners.push_back(Owner);
@@ -385,6 +386,7 @@ namespace Durin::RendererPrivate
 				size_t End = First + 1;
 				if (bAllowDynamicInstancing && Sources[Visible[First].SourceDrawIndex].bSupportsDynamicInstancing)
 					while (End < Visible.size() && Sources[Visible[End].SourceDrawIndex].bSupportsDynamicInstancing
+						&& (!bWaterPass || Visible[End].bSourceReady == Visible[First].bSourceReady)
 						&& Visible[End].BasePass == Visible[First].BasePass
 						&& Visible[End].SourceDrawIndex == Visible[End - 1].SourceDrawIndex + 1
 						&& SameSceneDomain(Sources[Visible[End].SourceDrawIndex].SceneData, Sources[Visible[End - 1].SourceDrawIndex].SceneData)

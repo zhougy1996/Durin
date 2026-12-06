@@ -18,13 +18,12 @@ namespace Durin
 	class FScene;
 	struct FSceneViewRenderOptions;
 	struct FSceneView;
+	struct FSceneViewRect;
 	struct FViewInfo;
 	class FRDGBuilder;
 	struct FMaterialSceneTexturePassParameters;
 	struct FMaterialSceneTextureBindings;
-	class FRDGParameterResolver;
 	struct FRDGTextureParameter;
-	struct FSceneColorGraphOutput;
 	class FPostProcessVertexShader;
 	class FCopySceneColorFragmentShader;
 	class FFXAAFragmentShader;
@@ -99,18 +98,18 @@ namespace Durin
 			const FSceneViewRenderOptions& Options, EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad, FPreparedPostProcess& Draw) -> bool;
 		auto AddBloomPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 			const std::shared_ptr<const FPreparedBloom>& Draw, const FSceneView& View,
-			const FSceneColorGraphOutput& SceneColor)
+			FRDGTextureRef SceneColor)
 			-> FRDGTextureSRVRef;
 		static auto DescribeSceneTargets(uint32 Width, uint32 Height)
 			-> std::array<FRHITextureCreateDesc, 2>;
 		auto Draw_RenderThread(
 			FRHICommandListImmediate& CommandList,
-			FRDGTextureSRVRef SceneColor, FRHITexture* Output,
-			const FPreparedPostProcess& Draw, const FClearValueBinding& ClearColor,
-			bool bPresentOutput, const FSceneView& View, FRDGTextureSRVRef Bloom) -> void;
+			FRDGTextureSRVRef SceneColor,
+			const FPreparedPostProcess& Draw, const FSceneViewRect& OutputRect,
+			const FSceneView& View, FRDGTextureSRVRef Bloom) -> void;
 		auto DrawMaterial_RenderThread(FRHICommandListImmediate& Commands,
 			const FPreparedPostProcessMaterial& MaterialDraw, const FSceneView& View,
-			const FMaterialSceneTextureBindings& SceneBindings, const FMaterialSceneTexturePassParameters& SceneInputs, const FRDGParameterResolver& Resolver) -> void;
+			const FMaterialSceneTextureBindings& SceneBindings, const FMaterialSceneTexturePassParameters& SceneInputs) -> void;
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:

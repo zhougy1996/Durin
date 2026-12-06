@@ -178,7 +178,6 @@ struct FWaterReflectionView
     float4 Viewport;
 };
 
-Texture2D<float> WaterReflectionCoverage;
 Texture2D<float> WaterReflectionDepth;
 Texture2D<float4> WaterReflectionNormalRoughness;
 Texture2D<float4> WaterReflectionSpecularF0;
@@ -192,7 +191,8 @@ ConstantBuffer<FViewLightingUniform> WaterReflectionLighting;
 float4 WaterReflectionFragmentMain(VSOutput input) : SV_Target0
 {
     int3 pixel = int3(int2(input.pos.xy), 0);
-    if (WaterReflectionCoverage.Load(pixel) < 0.5)
+    float4 record = WaterReflectionNormalRoughness.Load(pixel);
+    if (record.w == 0.0)
         discard;
     float2 ndc = (input.pos.xy - WaterReflectionView.Viewport.xy) / WaterReflectionView.Viewport.zw * 2.0 - 1.0;
     float3 viewPosition;
@@ -202,7 +202,6 @@ float4 WaterReflectionFragmentMain(VSOutput input) : SV_Target0
         discard;
     float3 incident = WaterIncidentDirection(WaterReflectionView.Water, viewPosition, WaterViewForward(WaterReflectionView.Water));
     float3 toView = normalize(mul((float3x3)WaterReflectionView.ViewToWorld, -incident));
-    float4 record = WaterReflectionNormalRoughness.Load(pixel);
     float3 normal = DecodeOctahedralNormal(record.xy);
     float roughness = record.z;
     float3 reflection = reflect(-toView, normal);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "RDGRecordingScope.h"
+
 #include "CoreMinimal.h"
 
 #include "RDGInternal.h"
@@ -69,13 +71,11 @@ namespace Durin
 		bool bCompiled = false;
 		uint32 PendingConstructions = 0;
 		RDGPrivate::FGraphParameterStorage ParameterStorage;
-		RDGPrivate::FGraphParameterStorage ValueStorage;
 	};
 
 	struct FRDGBuilder::FPassParameterDeclarations final
 	{
 		std::vector<RDGPrivate::FGraphUse> Uses;
-		RDGPrivate::FOptionalAliasTable OptionalAliases;
 	};
 
 	struct FRDGBuilder::FDiagnostics final
@@ -89,38 +89,28 @@ namespace Durin
 
 	struct FRDGBuilder::FCompiledState
 	{
-		struct FRasterAttachment final
-		{
-			uint32 ResourceIndex;
-			uint32 ColorSlot;
-			FRHITextureSubresourceRange Range;
-			ERHIAccess Access;
-			ERHIRenderTargetLoadAction LoadAction;
-			ERHIRenderTargetStoreAction StoreAction;
-		};
+		static constexpr uint32 MaxParallelRecordingPasses = std::numeric_limits<uint8>::digits;
 
 		// Frozen callback and resource access information for one scheduled pass.
 		struct FCompiledPassRuntime final
 		{
-			const FRDGParameterizedPassExecute* ParameterizedExecute = nullptr;
+			const FRDGPassExecute* ParameterizedExecute = nullptr;
 			const FRDGRecordingPassExecute* RecordingExecute = nullptr;
 			// Exclusive end on the first pass of a parallel recording group, zero elsewhere.
 			uint32 ParallelRecordingEnd = 0;
+			// Bit N refers to the recording task N+1 scheduled passes earlier.
+			uint8 RecordingPrerequisiteMask = 0;
 			const FRDGParameterLayout* ParameterLayout = nullptr;
 			const void* Parameters = nullptr;
 			// Borrows immutable declaration storage for the builder execution lifetime.
-			std::span<const RDGPrivate::FOptionalAlias> OptionalAliases;
 			std::vector<uint32> ResourceIndices;
+			std::vector<uint32> DirectResourceIndices;
 			std::vector<const FRDGTextureView*> TextureViews;
+			std::vector<const FRDGBufferView*> BufferViews;
 			std::vector<FGraphUniformBuffer*> UniformBuffers;
 			std::array<FGraphUniformBuffer*, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> StaticUniformBuffers{};
-			// Populated only on the first pass of a native raster group.
-			std::vector<FRasterAttachment> RasterAttachments;
 			// Aliasing barriers follow logical first use even when physical acquisition moves earlier.
 			std::vector<uint32> AliasBarrierResources;
-#if DO_CHECK
-			std::vector<std::pair<uint32, ERDGUse>> ValueUses;
-#endif
 		};
 
 		uint64 Owner = 0;
@@ -128,6 +118,7 @@ namespace Durin
 		std::span<const RDGPrivate::FGraphResource> Resources;
 		std::vector<FRDGCompiledPass> Passes;
 		std::vector<FCompiledPassRuntime> RuntimePasses;
+		std::vector<RDGPrivate::FRasterPassInterval> RasterIntervals;
 		std::vector<FRDGDependency> Dependencies;
 		std::vector<FRDGResourceLifetime> ResourceLifetimes;
 		std::vector<std::optional<ERDGQueueAssignment>> ScheduledQueues;

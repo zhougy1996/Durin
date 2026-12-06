@@ -53,12 +53,10 @@ also points forward;
 compilation performs no reordering. A same-range overwrite chain therefore
 produces linear rather than all-pairs dependencies.
 
-Compilation checks producer coverage, typed value writers and graph-wide limits before recording.
+Compilation checks producer coverage and graph-wide limits before recording.
 
 Logical tokens express compatibility-only ordering edges without transitions
-or backend state. Graph-owned typed values use those same value versions,
-producer/consumer edges, execution frontiers, culling closure, and logical
-lifetimes for non-RHI outcomes.
+or backend state. Declare GPU-produced data with texture or buffer ranges. When a callback needs a CPU result from another recording task, use `AddPassDependency(Producer, Consumer)` and keep the captured result alive through recording.
 
 Pass culling is opt-in. Each pass declaring a write or read-write to an imported
 texture or buffer is a root, even when a later pass overwrites the same range.
@@ -156,16 +154,15 @@ canonical graphics state. Texture uploads use ordinary Copy recording passes;
 the buffer-specific upload grouping above does not apply to them. Their packed
 bytes share the existing upload byte accounting from declaration until the final
 graph or command owner releases them.
-An `AddPass` callback accepting `FRHICommandList&` receives an owned list
-along with the frozen typed parameters and resolver. Its callback must close every render pass,
+An `AddPass` callback can take the command list alone or also receive the frozen typed parameters.
+To use parameters from a command-list-only callback, capture a const pointer to the submitted allocation by value.
+An `FRHICommandList&` callback receives an owned list. An immediate-only callback records on the immediate list. Resource references resolve through `GetRHI()` in the current pass recording scope. Its callback must close every render pass,
 diagnostic region and timing query; the graph seals and queues the list only after
 the callback returns successfully. The list owns captured command resources after
 builder destruction. An exception during recording is fatal.
-Each owned-list callback must support concurrent CPU recording. It may read frozen parameters/resources and
-access declared typed values, but cannot mutate renderer caches, global telemetry
+Each owned-list callback must support concurrent CPU recording. It may read frozen parameters and resources, but cannot mutate renderer caches, global telemetry
 or graph metadata, launch child tasks, or depend on RHI/owner-thread progress.
-Eligible consecutive callbacks form waves of at most eight. CPU prerequisites
-(typed values, logical tokens and explicit edges) cut a wave before their consumer;
+Eligible consecutive callbacks form waves of at most eight. Within a wave, logical tokens and explicit dependencies become task prerequisites on the consuming recorder. Earlier waves have finished recording when the next wave starts.
 GPU texture/buffer hazards preserve replay order without serializing recording.
 Deduplicated edges retain CPU authority even when another GPU cause upgrades
 retention. Immediate callbacks and buffer upload batches also cut waves. Single-pass waves and unavailable

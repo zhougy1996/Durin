@@ -268,14 +268,14 @@ namespace Durin
 		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FInstanceCullingDrawParams", Members);
 		return &Metadata;
 	}
-	auto GetMeshDrawCommandOverrideArgs(const FInstanceCullingDrawParams& P, const FRDGParameterResolver& Resolver) -> RendererPrivate::FMeshDrawCommandOverrideArgs
+	auto GetMeshDrawCommandOverrideArgs(const FInstanceCullingDrawParams& P) -> RendererPrivate::FMeshDrawCommandOverrideArgs
 	{
 		RendererPrivate::FMeshDrawCommandOverrideArgs Args{.PassParameters = &P};
 		Args.InstanceIdByteOffset = P.InstanceDataByteOffset;
 		if (const auto& Arguments = P.DrawIndirectArgsBuffer; Arguments.Buffer)
 		{
 			require(P.IndirectArgsByteOffset <= Arguments.Size);
-			Args.IndirectArgsBuffer = Resolver.GetBuffer(Arguments);
+			Args.IndirectArgsBuffer = Arguments.Buffer->GetRHI();
 			Args.IndirectArgsByteOffset = Arguments.Offset + P.IndirectArgsByteOffset;
 			Args.IndirectArgsByteSize = Arguments.Size - P.IndirectArgsByteOffset;
 		}
@@ -341,7 +341,7 @@ namespace Durin
 
 			Telemetry.GPUCullingPass = Graph.AddPass(PassName, ERDGPassType::Compute, CullParameters,
 				[Plan = GPUCullingPlan, &Telemetry, CandidateCount](FRHICommandListImmediate& PassCommands,
-					const FCullParameters& Parameters, const FRDGParameterResolver&) {
+					const FCullParameters& Parameters) {
 					const auto& Payload = Plan->Manager.State->GPUCulling;
 					if (!Payload || !Parameters.Params.Buffer)
 					{

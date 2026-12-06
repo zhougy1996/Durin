@@ -12,6 +12,7 @@
 #include "RHICommandList.h"
 #include "RHIGlobals.h"
 #include "RDG/RDG.h"
+#include "RDG/RDGParameterStruct.h"
 #include "InlineRHITestScope.h"
 #include "VulkanBuffer.h"
 #include "VulkanTexture.h"
@@ -22,22 +23,6 @@ namespace Durin::VulkanRHI
 {
 	namespace
 	{
-		struct FGraphRasterBoundaryParameters final
-		{
-			FRDGColorAttachmentBinding Color;
-			FRDGDepthStencilAttachmentBinding Depth;
-			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-			{
-				static const std::array Members{
-					MakeRDGColorAttachmentBindingMetadata<FGraphRasterBoundaryParameters, decltype(Color)>(
-						"Color", offsetof(FGraphRasterBoundaryParameters, Color)),
-					MakeRDGDepthStencilAttachmentBindingMetadata<FGraphRasterBoundaryParameters, decltype(Depth)>(
-						"Depth", offsetof(FGraphRasterBoundaryParameters, Depth))};
-				static const auto Metadata = MakeInlineRDGParametersMetadata<FGraphRasterBoundaryParameters>(
-					"FGraphRasterBoundaryParameters", Members);
-				return &Metadata;
-			}
-		};
 
 		struct FGraphSampleBoundaryParameters final
 		{
@@ -361,16 +346,16 @@ namespace Durin::VulkanRHI
 					const auto DepthHandle = Graph.RegisterExternalTexture(Depth, "Depth", ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
 					for (const auto Load : {ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetLoadAction::Load})
 					{
-						auto Parameters = Graph.AllocParameters<FGraphRasterBoundaryParameters>();
-						Parameters->Color = {ColorHandle, {ERHITextureAspect::Color, 1, 1, 0, 1}, Load};
-						Parameters->Depth = {DepthHandle, {ERHITextureAspect::Depth, 1, 1, 0, 1}, Load};
+						auto Parameters = Graph.AllocParameters<FRenderTargetBindingSlots>();
+						Parameters->Output[0] = {ColorHandle, {ERHITextureAspect::Color, 1, 1, 0, 1}, Load};
+						Parameters->DepthStencil = {DepthHandle, {ERHITextureAspect::Depth, 1, 1, 0, 1}, Load};
 						FRDGRasterPassOptions Options;
 						Options.ColorClearValues[0] = FClearValueBinding(Reuse == 0 ? 1.0f : 0.0f,
 							Reuse == 0 ? 0.0f : 1.0f, 0.0f, 1.0f);
 						Options.DepthStencilClearValue = FClearValueBinding(0.25f, 0u);
 						Graph.AddRasterPass(Load == ERHIRenderTargetLoadAction::Clear ? "Clear" : "Load",
 							Parameters, [](FRHICommandListImmediate& List,
-								const FGraphRasterBoundaryParameters&, const FRDGParameterResolver&) {
+								const FRenderTargetBindingSlots&) {
 								EXPECT_TRUE(List.IsInsideRenderPass());
 							}, Options);
 					}
@@ -378,9 +363,9 @@ namespace Durin::VulkanRHI
 					Parameters->Inputs[0] = {ColorHandle, {ERHITextureAspect::Color, 1, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
 					Parameters->Inputs[1] = {DepthHandle, {ERHITextureAspect::Depth, 1, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead};
 					Graph.AddPass("Sample", ERDGPassType::Graphics, Parameters,
-						[](FRHICommandListImmediate&, const FGraphSampleBoundaryParameters& Values, const FRDGParameterResolver& Resolver) {
-							EXPECT_NE(Resolver.GetTexture(Values.Inputs[0]), nullptr);
-							EXPECT_NE(Resolver.GetTexture(Values.Inputs[1]), nullptr);
+						[](FRHICommandListImmediate&, const FGraphSampleBoundaryParameters& Values) {
+							EXPECT_NE(Values.Inputs[0].Texture->GetRHI(), nullptr);
+							EXPECT_NE(Values.Inputs[1].Texture->GetRHI(), nullptr);
 						});
 					Graph.Execute(Commands);
 
@@ -591,13 +576,13 @@ namespace Durin::VulkanRHI
 					{
 						const auto Color = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D("AliasColor", 8, 8, EPixelFormat::RGBA8_UNORM)
 							.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback)}, std::format("Color{}", Index));
-						auto Parameters = Graph.AllocParameters<FGraphRasterBoundaryParameters>();
-						Parameters->Color = {Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
-						Parameters->Depth = {DepthHandle, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
+						auto Parameters = Graph.AllocParameters<FRenderTargetBindingSlots>();
+						Parameters->Output[0] = {Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
+						Parameters->DepthStencil = {DepthHandle, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
 						FRDGRasterPassOptions Options;
 						Options.ColorClearValues[0] = FClearValueBinding(Reuse == 0 ? 1.0f : 0.0f, Reuse == 0 ? 0.0f : 1.0f, Index / 2.0f, 1.0f);
 						Graph.AddRasterPass(std::format("Clear{}", Index), Parameters,
-							[](FRHICommandListImmediate&, const FGraphRasterBoundaryParameters&, const FRDGParameterResolver&) {}, Options);
+							[](FRHICommandListImmediate&, const FRenderTargetBindingSlots&) {}, Options);
 					}
 					Graph.Execute(Commands, &Allocator);
 

@@ -8,7 +8,6 @@
 #include "Renderers/RendererResourceDiagnostics.h"
 #include "Renderers/StaticMeshRenderer.h"
 #include "Resources/RendererResourceCoordinator.h"
-#include "Resources/RenderTargetLayouts.h"
 
 #include "RHI.h"
 #include "RHICommandList.h"
@@ -29,8 +28,7 @@ namespace Durin
 		{
 			FTextureRHIRef Target;
 			FTextureViewRHIRef SampledView;
-			std::array<FTextureViewRHIRef,
-				DirectionalShadowCascadeCount> DepthAttachmentViews;
+			std::shared_ptr<FRHITextureViewCache> Views = std::make_shared<FRHITextureViewCache>();
 			FSamplerRHIRef Sampler;
 		};
 
@@ -50,9 +48,9 @@ namespace Durin
 		GShadowDepthCaptureSink.store(Sink, std::memory_order_release);
 	}
 
-	auto HasShadowDepthTimingQuerySink() -> bool
+	auto GetShadowDepthTimingQuerySink() -> FShadowDepthTimingQuerySink
 	{
-		return GShadowDepthTimingQuerySink.load(std::memory_order_acquire) != nullptr;
+		return GShadowDepthTimingQuerySink.load(std::memory_order_acquire);
 	}
 
 	FDirectionalShadowRenderer::FDirectionalShadowRenderer(
@@ -109,31 +107,31 @@ namespace Durin
 					.SetClearValue(FClearValueBinding(1.0f, 0u));
 				Candidate.Target = GDynamicRHI != nullptr
 					? GDynamicRHI->RHICreateTexture(CommandList, Desc) : nullptr;
+				bool bDepthViewsReady = false;
 				if (Candidate.Target != nullptr)
 				{
-					Candidate.SampledView = GDynamicRHI->RHICreateTextureView(
+					Candidate.SampledView = Candidate.Views->GetOrCreate(
 						Candidate.Target,
 						MakeDefaultTextureViewDesc(
 							*Candidate.Target, ERHITextureViewUsage::Sampled));
-					for (uint32 Layer = 0;
-						Layer < DirectionalShadowCascadeCount; ++Layer)
+					bDepthViewsReady = true;
+					for (uint32 Layer = 0; Layer < DirectionalShadowCascadeCount; ++Layer)
 					{
 						FRHITextureViewDesc Attachment = MakeDefaultTextureViewDesc(
 							*Candidate.Target,
 							ERHITextureViewUsage::DepthStencilAttachment);
-						Attachment.Dimension = ERHITextureViewDimension::Texture2D;
 						Attachment.Range.FirstArrayLayer = Layer;
-						Attachment.Range.NumArrayLayers = 1;
-						Candidate.DepthAttachmentViews[Layer] =
-							GDynamicRHI->RHICreateTextureView(
-								Candidate.Target, Attachment);
+						if (!Candidate.Views->GetOrCreate(Candidate.Target, Attachment))
+						{
+							bDepthViewsReady = false;
+							break;
+						}
 					}
 				}
 				Candidate.Sampler = RHICreateSampler(
 					MakeDirectionalShadowSamplerDesc());
 
-				if (!Candidate.Target || !Candidate.SampledView || !Candidate.Sampler
-					|| std::ranges::any_of(Candidate.DepthAttachmentViews, [](const auto& View) { return !View; }))
+				if (!bDepthViewsReady || !Candidate.SampledView || !Candidate.Sampler)
 					return FResult::Failure(MakeRendererResourceCreateError(
 						ERenderResourceCreateErrorCategory::RHIResource, "DirectionalShadow", "Cascade depth array",
 						ERenderResourceCreateErrorReason::Unspecified,
@@ -183,70 +181,6 @@ namespace Durin
 		return bComplete;
 	}
 
-	auto FDirectionalShadowRenderer::CaptureCascade_RenderThread(FRHITexture* Target, uint32 Cascade) const
-		-> std::optional<FDirectionalShadowCascadeRecording>
-	{
-		check(IsInRenderingThread());
-		const auto* Resources = State->Resources.GetPayload();
-		if (!Resources || !Resources->Target || Target != Resources->Target
-			|| Cascade >= Resources->DepthAttachmentViews.size() || !Resources->DepthAttachmentViews[Cascade]) return {};
-		return FDirectionalShadowCascadeRecording{Resources->Target, Resources->DepthAttachmentViews[Cascade]};
-	}
-
-	auto FDirectionalShadowRenderer::RecordCascade(FRHICommandList& Commands,
-		const FDirectionalShadowCascadeRecording& Recording,
-		const FPreparedStaticMeshView& PreparedMeshes, const FResolvedStaticMeshView& ResolvedMeshes, const FInstanceCullingDrawParams& PassParameters)
-		-> FStaticMeshRenderObservations
-	{
-		check(!Commands.IsInsideRenderPass());
-		check(Recording.Target && Recording.DepthAttachment);
-		Commands.SwitchPipeline(ERHIPipeline::Graphics);
-		FRHIRenderPassInfo Pass{};
-		Pass.RenderTargetLayout = RenderTargetLayouts::MakeDirectionalShadowDepth();
-		Pass.DepthStencilRenderTarget = Recording.Target;
-		Pass.DepthStencilRenderTargetView = Recording.DepthAttachment;
-		Pass.DepthStencilClearValue = FClearValueBinding(1.0f, 0u);
-		Commands.BeginRenderPass(Pass, "DirectionalShadowCascadeDepthRenderPass");
-		const float Resolution = static_cast<float>(Recording.Target->GetSizeX());
-		Commands.SetViewport(0.0f, 0.0f, 0.0f, Resolution, Resolution, 1.0f);
-		Commands.SetScissor(0.0f, 0.0f, Resolution, Resolution);
-		auto Counts = FStaticMeshRenderer::RecordShadow(Commands, PreparedMeshes, ResolvedMeshes, &PassParameters);
-		Commands.EndRenderPass();
-		return Counts;
-	}
-
-	auto FDirectionalShadowRenderer::Render_RenderThread(
-		FRHICommandListImmediate& CommandList,
-		std::span<const FDirectionalShadowCascadeRecording> Recordings,
-		const FPreparedDirectionalShadow& Shadow,
-		FResolvedDirectionalShadow& ResolvedShadow,
-		FViewRenderTelemetry& Telemetry, std::span<const FInstanceCullingDrawParams> PassParameters) -> void
-	{
-		check(!CommandList.IsInsideRenderPass());
-		FGPUTimingQueryRHIRef TimingQuery;
-		const FShadowDepthTimingQuerySink Sink =
-			GShadowDepthTimingQuerySink.load(std::memory_order_acquire);
-		if (Sink != nullptr && ShouldSampleRHIGPUTiming())
-		{
-			TimingQuery = GDynamicRHI->RHICreateGPUTimingQuery();
-			if (TimingQuery) CommandList.BeginGPUTimingQuery(TimingQuery);
-		}
-		std::array<FStaticMeshRenderObservations, DirectionalShadowCascadeCount> Counts;
-		for (uint32 CascadeIndex = 0;
-			CascadeIndex < Shadow.View.CascadeCount; ++CascadeIndex)
-		{
-			Counts[CascadeIndex] = RecordCascade(CommandList, Recordings[CascadeIndex], Shadow.StaticMeshes[CascadeIndex],
-				ResolvedShadow.StaticMeshes[CascadeIndex], PassParameters[CascadeIndex]);
-		}
-		if (TimingQuery)
-		{
-			CommandList.EndGPUTimingQuery(TimingQuery);
-			Sink(TimingQuery);
-		}
-		Complete_RenderThread(CommandList, Recordings.front().Target, std::span(Counts).first(Shadow.View.CascadeCount),
-			ResolvedShadow, Telemetry);
-	}
-
 	auto FDirectionalShadowRenderer::Complete_RenderThread(FRHICommandListImmediate& Commands,
 		FRHITexture* Target, std::span<const FStaticMeshRenderObservations> Counts,
 		FResolvedDirectionalShadow& ResolvedShadow, FViewRenderTelemetry& Telemetry) -> void
@@ -280,6 +214,12 @@ namespace Durin
 		Telemetry.DirectionalShadow.ShadowRejectedDraws =
 			Telemetry.DirectionalShadow.ShadowAttemptedDraws
 				- Telemetry.DirectionalShadow.ShadowSuccessfulDraws;
+	}
+
+	auto FDirectionalShadowRenderer::GetViewCache_RenderThread() const -> std::shared_ptr<FRHITextureViewCache>
+	{
+		const auto* Resources = State->Resources.GetPayload();
+		return Resources ? Resources->Views : nullptr;
 	}
 
 	auto FDirectionalShadowRenderer::GetTexture_RenderThread() const

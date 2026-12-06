@@ -76,6 +76,10 @@ not color processing.
 exposes the setting under **Post Processing > Bloom** and exposes its resolution
 under **Bloom Resolution**. The Material Editor preview exposes both controls.
 Bloom defaults to off, and diagnostic outputs bypass the effect.
+Hybrid deferred views schedule Bloom only when base scene preparation succeeds.
+Extraction reads the selected HDR texture through RDG. Forward views check
+their scene result at extraction because their draw can fail during recording.
+Final display writes each completed view to its rectangle on the shared output.
 
 RDG extracts highlights from the fitted view into a half-resolution HDR target
 by default. The quarter-resolution option uses a wider extraction footprint

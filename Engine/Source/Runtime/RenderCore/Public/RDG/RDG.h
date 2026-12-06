@@ -19,6 +19,13 @@ namespace Durin
 		FRDGBudget Budget{};
 	};
 
+	namespace RDGPrivate
+	{
+		template<class Function, class... Args>
+		concept CPassRecorder = std::invocable<Function&, FRHICommandList&, Args...>
+			|| std::invocable<Function&, FRHICommandListImmediate&, Args...>;
+	}
+
 	// Owns declarations, storage and private compilation records for one graph execution.
 	// Thread-confined; all declaration methods require Building in every configuration.
 	class FRDGBuilder final
@@ -46,6 +53,10 @@ namespace Durin
 		RENDERCORE_API auto RegisterExternalTexture(const FTextureRHIRef& Texture,
 			std::string_view Name, ERHIAccess InitialAccess,
 			ERHIAccess FinalAccess) -> FRDGTextureRef;
+		// Reuse exact native views already prepared by the external texture owner.
+		RENDERCORE_API auto RegisterExternalTexture(const FTextureRHIRef& Texture,
+			std::string_view Name, ERHIAccess InitialAccess,
+			ERHIAccess FinalAccess, std::shared_ptr<FRHITextureViewCache> ViewCache) -> FRDGTextureRef;
 		RENDERCORE_API auto CreateTexture(const FRDGTextureDesc& Desc,
 			std::string_view Name,
 			ERHIAccess FinalAccess = ERHIAccess::None)
@@ -98,10 +109,6 @@ namespace Durin
 		// Partial writes retain earlier producers; publication occurs only after success.
 		RENDERCORE_API auto QueueBufferExtraction(FRDGBufferRef Buffer,
 			FBufferRHIRef* Destination, ERHIAccess FinalAccess) -> void;
-		template<typename T, typename... Args>
-		requires std::constructible_from<T, Args...> && std::destructible<T>
-		auto CreateValue(std::string_view Name, std::string_view StableTypeName,
-			Args&&... ConstructorArgs) -> TRDGValueHandle<T>;
 
 		// 2. Allocate and fill typed parameters, then share them read-only with passes.
 		template<typename ParameterStruct>
@@ -121,28 +128,18 @@ namespace Durin
 			return Ref;
 		}
 
+		// Owned-list callbacks must support concurrent recording and close their own render passes.
 		template<typename ParameterStruct, typename ExecuteFunction>
 		requires CRDGParameters<ParameterStruct>
-			&& std::invocable<ExecuteFunction&, FRHICommandListImmediate&,
-				const ParameterStruct&, const FRDGParameterResolver&>
-			&& (!std::invocable<ExecuteFunction&, FRHICommandList&, const ParameterStruct&, const FRDGParameterResolver&>)
-		auto AddPass(std::string_view Name, ERDGPassType Type,
-			const TRDGParametersRef<ParameterStruct>& Parameters,
-			ExecuteFunction&& ExecuteCallback) -> FRDGPassHandle;
-		// Records a complete pass into an owned list. No immediate-only operations
-		// are available; render passes and diagnostic scopes must close in the callback.
-		// The callback must support concurrent recording using immutable inputs
-		// and declared values, without shared cache writes or owner-thread progress.
-		template<typename ParameterStruct, typename ExecuteFunction>
-		requires CRDGParameters<ParameterStruct>
-			&& std::invocable<ExecuteFunction&, FRHICommandList&, const ParameterStruct&, const FRDGParameterResolver&>
+			&& (RDGPrivate::CPassRecorder<ExecuteFunction, const ParameterStruct&>
+				|| RDGPrivate::CPassRecorder<ExecuteFunction>)
 		auto AddPass(std::string_view Name, ERDGPassType Type,
 			const TRDGParametersRef<ParameterStruct>& Parameters, ExecuteFunction&& ExecuteCallback) -> FRDGPassHandle;
 		// Optional scheduling policy and explicit dependencies.
-		// The graph opens/closes the native raster pass. The callback records its body only.
+		// The graph opens/closes the native raster pass on the callback's list. Only immediate passes can merge.
 		template<typename ParameterStruct, typename ExecuteFunction>
 		requires CRDGParameters<ParameterStruct>
-			&& (std::invocable<ExecuteFunction&, FRHICommandListImmediate&, const ParameterStruct&, const FRDGParameterResolver&>
+			&& (std::invocable<ExecuteFunction&, FRHICommandListImmediate&, const ParameterStruct&>
 			|| std::invocable<ExecuteFunction&, FRHICommandListImmediate&>)
 		auto AddRasterPass(std::string_view Name, const TRDGParametersRef<ParameterStruct>& Parameters,
 			ExecuteFunction&& ExecuteCallback, const FRDGRasterPassOptions& Options = {}) -> FRDGPassHandle;
@@ -162,11 +159,6 @@ namespace Durin
 		// 3. Compile, prepare, record, and publish outputs in one execution.
 		RENDERCORE_API auto Execute(FRHICommandListImmediate& CommandList,
 			FRDGAllocator* Allocator = nullptr) noexcept -> void;
-		// Reads an executed producer's CPU result after successful command recording.
-		// Does not retain culled passes or wait for GPU completion. The const reference
-		// remains valid only while this builder exists.
-		template<typename T>
-		auto ReadValueAfterExecute(TRDGValueHandle<T> Handle) const -> const T&;
 		// 4. Inspect lifecycle and diagnostics.
 		RENDERCORE_API auto GetState() const -> ERDGBuilderState;
 		// Successful terminal join of every using queue; absent before success.
@@ -249,9 +241,6 @@ namespace Durin
 			bool bDiscard = false) -> void;
 		RENDERCORE_API auto UseToken(FRDGPassHandle Pass, FRDGTokenHandle Token,
 			ERDGUse Use) -> void;
-		template<typename T>
-		auto UseValue(FRDGPassHandle Pass,
-			TRDGValueHandle<T> Value, ERDGUse Use) -> void;
 
 		friend class FRDGBuilderTestAccessor;
 		friend class FRDGPassResources;
@@ -266,7 +255,7 @@ namespace Durin
 		struct FExecutionContext;
 		RENDERCORE_API auto RegisterUniformBuffer(const void* Data, const FRDGParametersMetadata& Type) -> void;
 		auto AcquireResource(FExecutionContext& Context, uint32 ResourceId) -> void;
-		auto BeginRasterPass(FRHICommandListImmediate& Commands, uint32 Index) -> void;
+		auto BeginRasterPass(FRHICommandList& Commands, uint32 Index) -> void;
 		auto AcquireBacking(FExecutionContext& Context, const FRDGAllocationRequest& Request) -> void;
 		auto ReleaseResource(FExecutionContext& Context, uint32 ResourceId) -> void;
 		auto PrepareHandoffs(FExecutionContext& Context, const FRDGSubmissionBatch* Producer) -> void;
@@ -298,7 +287,7 @@ namespace Durin
 			ERDGPassType Type,
 			const FRDGParameterLayout* Layout, void* Parameters, size_t AllocationIndex,
 			std::shared_ptr<void> Lifetime,
-			FRDGParameterizedPassExecute ParameterizedExecute, FRDGRecordingPassExecute RecordingExecute = {})
+			FRDGPassExecute ParameterizedExecute, FRDGRecordingPassExecute RecordingExecute = {})
 			-> FRDGPassHandle;
 		// Validates test authority once and appends a complete texture declaration.
 		auto DeclareTextureUse(FRDGPassHandle Pass, FRDGTextureRef Texture,
@@ -312,14 +301,6 @@ namespace Durin
 			void (*Destroy)(void*), std::weak_ptr<void>& OutLifetime,
 			size_t& OutAllocationIndex) -> void*;
 		RENDERCORE_API auto MarkParameterStorageConstructed(size_t AllocationIndex) -> void;
-		RENDERCORE_API auto AllocateValueStorage(std::string_view Name,
-			std::string_view StableTypeName, const std::type_info* TypeIdentity, size_t Size,
-			size_t Alignment, void (*Destroy)(void*), uint32& OutIndex) -> void*;
-		RENDERCORE_API auto MarkValueStorageConstructed(uint32 ResourceIndex) -> void;
-		RENDERCORE_API auto UseValueErased(FRDGPassHandle Pass, uint64 Owner,
-			uint32 Index, const std::type_info* TypeIdentity, ERDGUse Use) -> void;
-		RENDERCORE_API auto ResolveValueAfterExecute(uint64 Owner, uint32 Index,
-			const std::type_info* TypeIdentity) const -> const void*;
 		struct FState;
 		std::unique_ptr<FState> State;
 	};

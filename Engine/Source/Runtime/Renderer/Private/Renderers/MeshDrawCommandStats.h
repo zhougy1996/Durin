@@ -76,9 +76,9 @@ namespace Durin::RendererPrivate
 			auto Parameters = Graph.AllocParameters<P>();
 			Parameters->Source = RDGCopySource(Arguments);
 			const auto ReadbackPass = Graph.AddPass("MeshDrawCommandStats.Readback", ERDGPassType::Copy, Parameters,
-				[Query, Ready = std::move(Ready)](FRHICommandListImmediate& Commands, const P& Parameters, const FRDGParameterResolver& Resolver) {
+				[Query, Ready = std::move(Ready)](FRHICommandListImmediate& Commands, const P& Parameters) {
 					if (!Ready()) { Query->Readback.Cancel(); return; }
-					EnqueueRDGBufferReadback(Commands, Resolver, Parameters.Source, Query->Readback);
+					EnqueueRDGBufferReadback(Commands, Parameters.Source, Query->Readback);
 				});
 			Graph.AddPassDependency(DrawPass, ReadbackPass);
 			Graph.MarkPassRoot(ReadbackPass, "Explicit mesh draw statistics observer");

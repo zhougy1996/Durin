@@ -97,7 +97,11 @@ optional `FParallelCommandListSet`. A null set, unavailable scheduler or small
 draw range uses `Draw`. Larger ranges are partitioned in final visible-command
 order, after dynamic instancing and instance-culling compaction. Each recorder
 sets its viewport/scissor and owns a fresh draw-state cache and optional local
-statistics. Worker task prerequisites gate recording. The rendering thread can service
+statistics. `NewParallelCommandList` prepares the child on the calling thread and
+schedules recording with the group's prerequisites. A child of the executing RDG
+command list receives the pass declarations and static uniform-buffer defaults.
+Each child starts with zero draw offsets. A child of a native parent records outside
+RDG even if created inside a graph callback. The rendering thread can service
 render-local tasks while joining recorders. The set joins
 recording before insertion and merges observations in draw order, so prepared scene data may be
 borrowed until the call returns. Failed recording tasks insert no partial group.

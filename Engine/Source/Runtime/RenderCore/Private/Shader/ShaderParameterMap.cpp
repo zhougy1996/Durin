@@ -34,17 +34,17 @@ namespace Durin
 		std::expected<std::shared_ptr<const std::vector<uint32>>, std::string> Result = BindingToLeafIndices;
 		for (const auto& Binding : Resources)
 		{
+			if (!Binding.bGraphResource)
+			{
+				BindingToLeafIndices->push_back(UINT32_MAX);
+				continue;
+			}
 			const auto Found = std::lower_bound(Layout.ShaderBindings.begin(), Layout.ShaderBindings.end(), Binding.Name,
 				[](const FRDGParameterShaderBinding& Candidate, std::string_view Name) { return Candidate.Name < Name; });
 			if (Found == Layout.ShaderBindings.end() || Found->Name != Binding.Name)
 			{
-				if (Binding.bGraphResource)
-				{
-					Result = std::unexpected(std::format("binding '{}' is declared as a graph resource but has no composed graph member", Binding.Name));
-					break;
-				}
-				BindingToLeafIndices->push_back(UINT32_MAX);
-				continue;
+				Result = std::unexpected(std::format("binding '{}' is declared as a graph resource but has no composed graph member", Binding.Name));
+				break;
 			}
 			const auto& Leaf = Layout.Leaves[Found->LeafIndex];
 			const auto Next = std::next(Found);
@@ -135,9 +135,9 @@ namespace Durin
 		if (!Metadata) return {};
 		std::vector<FShaderParameterBinding> Candidate;
 		std::vector<const FShaderParametersMetadata*> Stack;
-		std::set<std::string> Names;
+		std::map<std::string, std::string> Paths;
 		auto Visit = [&](auto&& Self, const FShaderParametersMetadata& Struct, uint32 Offset,
-			std::string_view Prefix) -> FShaderOperationResult {
+			std::string_view Prefix, std::string_view ParentPath) -> FShaderOperationResult {
 			if (Stack.size() >= 64 || std::ranges::contains(Stack, &Struct))
 				return std::unexpected("Cyclic or excessively nested shader parameter metadata");
 			Stack.push_back(&Struct);
@@ -145,7 +145,7 @@ namespace Durin
 			{
 				if (Struct.IncludedParameters->StructSize > Struct.StructSize)
 					return std::unexpected("Included shader parameter layout exceeds parent storage");
-				auto Result = Self(Self, *Struct.IncludedParameters, Offset, Prefix);
+				auto Result = Self(Self, *Struct.IncludedParameters, Offset, Prefix, ParentPath);
 				if (!Result) return Result;
 			}
 			for (const auto& Member : Struct.Members)
@@ -154,17 +154,20 @@ namespace Durin
 					|| Member.Size > Struct.StructSize - Member.Offset || !Member.ArraySize)
 					return std::unexpected("Invalid shader parameter metadata member");
 				const std::string Name = std::format("{}{}", Prefix, Member.Name);
-				if (Member.Kind == EShaderParameterMemberKind::Struct)
+				const auto Path = ParentPath.empty() ? std::string(Member.Name) : std::format("{}.{}", ParentPath, Member.Name);
+				if (Member.Kind == EShaderParameterMemberKind::Struct || Member.Kind == EShaderParameterMemberKind::StructInclude)
 				{
 					if (!Member.StructMetadata || Member.ArraySize != 1 || Member.StructMetadata->StructSize > Member.Size)
 						return std::unexpected("Invalid nested shader parameter structure");
-					auto Result = Self(Self, *Member.StructMetadata, Offset + Member.Offset, Name + "_");
+					auto Result = Self(Self, *Member.StructMetadata, Offset + Member.Offset,
+						Member.Kind == EShaderParameterMemberKind::StructInclude ? std::string(Prefix) : Name + "_", Path);
 					if (!Result) return Result;
 					continue;
 				}
 				if (Member.Kind != EShaderParameterMemberKind::Resource)
 					return std::unexpected("Inline shader parameters require constant-layout binding support");
-				if (!Names.insert(Name).second) return std::unexpected("Duplicate shader parameter name");
+				const auto [Existing, Inserted] = Paths.emplace(Name, Path);
+				if (!Inserted) return std::unexpected(std::format("Shader binding '{}' declared by both '{}' and '{}'", Name, Existing->second, Path));
 				const auto* Allocation = ParameterMap.FindParameterAllocation(Name);
 				if (!Allocation)
 				{
@@ -180,7 +183,7 @@ namespace Durin
 			Stack.pop_back();
 			return {};
 		};
-		auto Result = Visit(Visit, *Metadata, 0, {});
+		auto Result = Visit(Visit, *Metadata, 0, {}, {});
 		if (Result) Resources = std::move(Candidate);
 		return Result;
 	}

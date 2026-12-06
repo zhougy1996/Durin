@@ -64,8 +64,13 @@ final post-process pass samples its rectangle and writes directly to the
 corresponding rectangle on the shared output. The first view clears the output
 attachment and subsequent views load it. Editor overlays bind the family depth
 attachment directly.
-All views must finish scene color successfully before any pass writes the shared
-output. A scene-color failure preserves the previous output pixels.
+Once the family graph is built, each view writes its own output rectangle.
+A scene-color failure skips that view's display and overlays. Its pixels are
+unspecified. A family with any completed view succeeds and can present.
+If every view fails, the caller receives the first view's error. Family layout
+and submission setup errors are reported before the graph runs.
+
+For a partially rendered family, all-view statistics retain their indices, with default entries for skipped views. Primary-only statistics are empty when the primary view fails.
 
 The output owner receives one completion and the requested statistics in view
 order in `PerViewStatistics`. The viewport publishes statistics for the first (primary) view.

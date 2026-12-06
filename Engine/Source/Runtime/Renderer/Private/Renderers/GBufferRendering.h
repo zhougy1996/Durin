@@ -7,8 +7,6 @@
 
 #include "Renderers/SceneRendererProfiling.h"
 
-#include "Renderers/SceneRenderResults.h"
-
 #include "Renderers/SceneRenderGraphTypes.h"
 #include "Renderers/GBufferRenderer.h"
 #include "Renderers/MeshRendererShared.h"
@@ -25,8 +23,7 @@ namespace Durin
 	struct FSceneView;
 
 	BEGIN_RDG_PARAMETERS(FGBufferPassParameters, RENDERER_API)
-		RDG_PARAMETER_FIELD(Colors, (std::array<FRDGColorAttachmentBinding, 5>), MakeRDGColorAttachmentBindingMetadata)
-		RDG_PARAMETER_FIELD(Depth, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata)
+		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
 		RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
 	END_RDG_PARAMETERS();
 

@@ -15,7 +15,8 @@ namespace Durin
 	{
 		Resource,
 		Value,
-		Struct
+		Struct,
+		StructInclude
 	};
 
 	// Identifies one reflected shader resource at its byte offset and descriptor location.

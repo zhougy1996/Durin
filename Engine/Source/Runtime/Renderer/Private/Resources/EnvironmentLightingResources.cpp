@@ -13,7 +13,8 @@
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/SceneRendererProfiling.h"
-#include "Resources/RenderTargetLayouts.h"
+#include "Renderers/InstanceCullingDrawParams.h"
+#include "RDG/RDGParameterStruct.h"
 #include "Resources/TextureSubresourceRange.h"
 #include "SceneInfo.h"
 #include "Misc/Time.h"
@@ -76,8 +77,14 @@ namespace Durin
             std::array<uint32,4> Dispatch{};
             FVector4f Filter{0};
         };
+        BEGIN_RDG_PARAMETERS(FSkyMeshCaptureParameters)
+            RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
+            RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
+        END_RDG_PARAMETERS();
+        DEFINE_RDG_PARAMETERS(FSkyMeshCaptureParameters)
+
         auto CaptureSkyMeshes(FRHICommandListImmediate& Commands, FScene& Scene, FStaticMeshRenderer& Meshes,
-            FRendererRDGAllocator& Allocator, const FVector3& Origin) -> FTextureRHIRef
+            FRendererRDGAllocator& Allocator, const FVector3& Origin, const FGPUTimingQueryRHIRef& Query) -> FTextureRHIRef
         {
             constexpr uint32 Size = 128;
             const auto Cube = RHICreateTexture(FRHITextureCreateDesc::CreateCube("Sky.MeshCapture").SetExtent(Size)
@@ -85,10 +92,20 @@ namespace Durin
             const auto Depth = RHICreateTexture(FRHITextureCreateDesc::Create2D("Sky.CaptureDepth", Size, Size, EPixelFormat::D32)
                 .SetFlags(ETextureCreateFlags::DepthStencilTargetable));
             if (!Cube || !Depth) return {};
-            const std::array Begin{
-                FRHITextureTransition::Whole(Cube, ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite),
-                FRHITextureTransition::Whole(Depth, ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite)};
-            Commands.TransitionTextures(Begin);
+            auto Views = std::make_shared<FRHITextureViewCache>();
+            FRDGBuilder Graph;
+            const auto ColorTarget = Graph.RegisterExternalTexture(Cube, "Sky.MeshCapture",
+                ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead, Views);
+            const auto DepthTarget = Graph.RegisterExternalTexture(Depth, "Sky.CaptureDepth",
+                ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite);
+            const auto Dynamic = std::make_shared<FGPUSceneDynamicContext>(Scene.GPUScene);
+            struct FCaptureFace
+            {
+                FSceneView View;
+                FPreparedStaticMeshView Prepared;
+                FResolvedStaticMeshView Resolved;
+            };
+            std::array<FCaptureFace, 6> Faces;
             const std::array<FVector3, 6> Forward{{{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}}};
             const std::array<FVector3, 6> Right{{{0,0,-1},{0,0,1},{1,0,0},{1,0,0},{1,0,0},{-1,0,0}}};
             const std::array<FVector3, 6> Up{{{0,1,0},{0,1,0},{0,0,-1},{0,0,1},{0,1,0},{0,1,0}}};
@@ -107,45 +124,57 @@ namespace Durin
                     Options.FarClipDistance, Options.DepthConvention, Options.ProjectionMatrix)) return {};
                 Options.FeatureLevel = Scene.GetFeatureLevel();
                 Options.MaterialTimeSeconds = MaterialTime;
-                FSceneView View(Options);
+                auto& [View, Prepared, Resolved] = Faces[Face];
+                View = FSceneView(Options);
                 View.SetViewRectangle({0, 0, Size, Size});
                 FViewRenderTelemetry Telemetry;
                 const auto Visible = PrepareSceneVisibility(Scene, View, Telemetry);
-                auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Visible.SceneInfos, View,
+                Prepared = PrepareStaticMeshView_RenderThread(Commands, Visible.SceneInfos, View,
                     ERasterMode::Solid, ERenderPreparationMode::SkyCapture);
                 if (Prepared.bPreparationFailed) return {};
-                FResolvedStaticMeshView Resolved;
-                auto Dynamic = std::make_shared<FGPUSceneDynamicContext>(Scene.GPUScene);
                 Resolved.GPUSceneDynamicContext = Dynamic;
                 Resolved.GPUScenePrimitives = CollectGPUScenePrimitives(Prepared, Dynamic);
-                if (Resolved.GPUScenePrimitives.size() != Prepared.Primitives.size()
-                    || !Dynamic->UploadImmediate(Commands, Allocator)
-                    || !Meshes.PrepareResources_RenderThread(Commands, Prepared, Resolved)) return {};
+                if (Resolved.GPUScenePrimitives.size() != Prepared.Primitives.size()) return {};
+            }
+
+            if (!Dynamic->UploadImmediate(Commands, Allocator)) return {};
+            FRDGRasterPassOptions Raster;
+            Raster.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
+            for (uint32 Face = 0; Face < Faces.size(); ++Face)
+            {
+                auto& [View, Prepared, Resolved] = Faces[Face];
+                if (!Meshes.PrepareResources_RenderThread(Commands, Prepared, Resolved)) return {};
                 const auto DrawCommands = Meshes.BindDrawCommands_RenderThread(Commands, &Scene, View, Prepared, Resolved,
-                    FStaticMeshRenderer::EGPUSceneBindingSource::Native);
+                    FStaticMeshRenderer::EGPUSceneBindingSource::RenderGraph);
                 if (!DrawCommands.IsComplete()) return {};
                 AdmitStaticMeshDraws(Prepared, Resolved);
-                if (!RendererPrivate::SetupMeshDrawCommands(Commands, Prepared, Resolved, false, nullptr)) return {};
+                if (!RendererPrivate::SetupMeshDrawCommands(Commands, Prepared, Resolved, false, &Graph)) return {};
+
+                auto Parameters = Graph.AllocParameters<FSkyMeshCaptureParameters>();
+                Parameters->InstanceCulling = Resolved.GetInstanceCullingDrawParams(Graph);
+                Parameters->RenderTargets[0] = {ColorTarget, {ERHITextureAspect::Color, 0, 1, Face, 1}, ERHIRenderTargetLoadAction::Clear};
+                Parameters->RenderTargets.DepthStencil = {DepthTarget, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
+                // Keep an unavailable face view recoverable before the capture is recorded.
                 auto Desc = MakeDefaultTextureViewDesc(*Cube, ERHITextureViewUsage::ColorAttachment);
-                Desc.Dimension = ERHITextureViewDimension::Texture2D;
-                Desc.Range = {ERHITextureAspect::Color, 0, 1, Face, 1};
-                const auto Attachment = GDynamicRHI->RHICreateTextureView(Cube, Desc);
-                if (!Attachment) return {};
-                FRHIRenderPassInfo Pass;
-                Pass.RenderTargetLayout = RenderTargetLayouts::MakeGraphSceneTargets();
-                Pass.ColorRenderTargets[0] = Cube;
-                Pass.ColorRenderTargetViews[0] = Attachment;
-                Pass.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
-                Pass.DepthStencilRenderTarget = Depth;
-                Pass.DepthStencilClearValue = FClearValueBinding(1.f, 0u);
-                Commands.BeginRenderPass(Pass, "Sky.MeshCapture");
-                RendererPrivate::SetViewportAndScissor(Commands, View.ViewRect);
-                Meshes.ExecutePass_RenderThread(Commands, Resolved, {RendererPrivate::EMeshPipelinePass::Sky}, EMeshBasePass::Opaque, View);
-                Commands.EndRenderPass();
-                if (Resolved.Observations.SuccessfulDraws != Prepared.Opaque.size()) return {};
+                Desc.Range = Parameters->RenderTargets[0].Range;
+                if (!Views->GetOrCreate(Cube, Desc)) return {};
+                Graph.AddRasterPass(std::format("Sky.MeshCapture.Face{}", Face), Parameters,
+                    [&Meshes, &View, &Resolved, Params = &Parameters.Get()](FRHICommandListImmediate& Cmd) {
+                        RendererPrivate::SetViewportAndScissor(Cmd, View.ViewRect);
+                        Meshes.ExecutePass_RenderThread(Cmd, Resolved, {RendererPrivate::EMeshPipelinePass::Sky},
+                            EMeshBasePass::Opaque, View, &Params->InstanceCulling);
+                    }, Raster);
             }
-            const std::array End{FRHITextureTransition::Whole(Cube, ERHIAccess::ColorAttachmentReadWrite, ERHIAccess::GraphicsShaderRead)};
-            Commands.TransitionTextures(End);
+            // Uploads can queue an owned command list. Time the six raster passes and the following filters together.
+            if (Query) Commands.BeginGPUTimingQuery(Query);
+            Graph.Execute(Commands, &Allocator);
+            if (!Dynamic->RegisterGraphUse(Graph) || !std::ranges::all_of(Faces, [](const FCaptureFace& Face) {
+                return Face.Resolved.Observations.SuccessfulDraws == Face.Prepared.Opaque.size();
+            }))
+            {
+                if (Query) Commands.EndGPUTimingQuery(Query);
+                return {};
+            }
             return Cube;
         }
 
@@ -370,19 +399,15 @@ namespace Durin
         Candidate->Source=Captured ? nullptr : Source; Candidate->CaptureTime=Time;
         const bool bTiming = Light->bMeasureGPUTime && ShouldSampleRHIGPUTiming();
         auto Query = bTiming ? GDynamicRHI->RHICreateGPUTimingQuery() : FGPUTimingQueryRHIRef{};
-        if (Query) Commands.BeginGPUTimingQuery(Query);
         FRDGBuilder Graph;
         FTextureRHIRef Capture;
         if (Captured)
         {
-            Capture = CaptureSkyMeshes(Commands, Scene, Meshes, Allocator, Light->CaptureOrigin);
-            if (!Capture)
-            {
-                if (Query) Commands.EndGPUTimingQuery(Query);
-                return;
-            }
+            Capture = CaptureSkyMeshes(Commands, Scene, Meshes, Allocator, Light->CaptureOrigin, Query);
+            if (!Capture) return;
             Source = Capture;
         }
+        else if (Query) Commands.BeginGPUTimingQuery(Query);
         auto Input=Graph.RegisterExternalTexture(FTextureRHIRef(Source),"Sky.Source",
             ERHIAccess::GraphicsShaderRead,ERHIAccess::GraphicsShaderRead);
         auto LightingSource = Graph.CreateSRV(Input, {ERHITextureAspect::Color, 0, Source->GetNumMips(), 0, 6});
@@ -406,7 +431,7 @@ namespace Durin
                 Parameters->Output = Graph.CreateUAV(Output, {ERHITextureAspect::Color, Mip, 1, Face, 1});
                 ClearUnusedGraphResources(Parameters, State->Shader);
                 Graph.AddPass(std::format("Sky.{}.Mip{}.Face{}", Op, Mip, Face), ERDGPassType::Compute, Parameters,
-                    [this, Groups](FRHICommandListImmediate& Cmd, const FSkyLightingShader::FParameters& P, const FRDGParameterResolver&) {
+                    [this, Groups](FRHICommandListImmediate& Cmd, const FSkyLightingShader::FParameters& P) {
                         RendererPrivate::DispatchComputeShader(Cmd, State->PipelineInitializer, State->Shader, P, {Groups, Groups, 1});
                     });
             }

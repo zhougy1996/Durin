@@ -11,6 +11,7 @@
 #include "Shader/Shader.h"
 #include "Experimental/RHITransition.h"
 #include "RDG/RDG.h"
+#include "RDG/RDGParameterStruct.h"
 #include "VulkanDevice.h"
 #include "VulkanBuffer.h"
 #include "VulkanTexture.h"
@@ -91,17 +92,6 @@ namespace Durin::VulkanRHI
 			}
 		};
 
-		struct FColorParameters final
-		{
-			FRDGColorAttachmentBinding Color;
-			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-			{
-				static const std::array Members{MakeRDGColorAttachmentBindingMetadata<FColorParameters, decltype(Color)>(
-					"Color", offsetof(FColorParameters, Color))};
-				static const auto Metadata = MakeInlineRDGParametersMetadata<FColorParameters>("FQueueColorParameters", Members);
-				return &Metadata;
-			}
-		};
 	}
 
 	TEST(FVulkanQueueAdmissionTests, MissingDrawParametersKeepsDirectComputeButDisablesIndirectGraphics)
@@ -246,7 +236,7 @@ namespace Durin::VulkanRHI
 			const auto T = Graph.RegisterExternalTexture(Output, "Output", ERHIAccess::TransferWrite, ERHIAccess::TransferRead);
 			const FByteBuffer Expected(256, std::byte{123});
 			const auto Producer = FRDGBuilderTestAccessor::AddPass(Graph, "Producer", ERDGPassType::Copy,
-				[&](FRHICommandListImmediate& C, const FRDGPassResources&) { C.WriteBuffer(Buffer, 256, Expected); });
+				[&](FRHICommandListImmediate& C) { C.WriteBuffer(Buffer, 256, Expected); });
 			FRDGBuilderTestAccessor::UseBuffer(Graph, Producer, B, 256, 256, ERDGUse::Write, ERHIAccess::TransferWrite);
 			Graph.MarkPassRoot(Producer, "native split producer");
 			for (uint32 I = 0; I < 7; ++I)
@@ -255,7 +245,7 @@ namespace Durin::VulkanRHI
 				Graph.MarkPassRoot(Independent, "bounded native batch boundary");
 			}
 			const auto Consumer = FRDGBuilderTestAccessor::AddPass(Graph, "Consumer", ERDGPassType::Copy,
-				[&](FRHICommandListImmediate& C, const FRDGPassResources&) { C.CopyBufferToTexture(Buffer, Output,
+				[&](FRHICommandListImmediate& C) { C.CopyBufferToTexture(Buffer, Output,
 					std::array{FRHIBufferTextureCopyRegion{.BufferOffset = 256, .TextureExtent = {8, 8, 1}}}); });
 			FRDGBuilderTestAccessor::UseBuffer(Graph, Consumer, B, 256, 256, ERDGUse::Read, ERHIAccess::TransferRead);
 			FRDGBuilderTestAccessor::UseTexture(Graph, Consumer, T, Whole, ERDGUse::Write, ERHIAccess::TransferWrite);
@@ -311,12 +301,12 @@ namespace Durin::VulkanRHI
 				{
 					const auto Color = Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D("AliasImage", 8, 8, EPixelFormat::RGBA8_UNORM)
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::CPUReadback)}, std::format("Color{}", Index));
-					auto P = Graph.AllocParameters<FColorParameters>();
-					P->Color = {Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
+					auto P = Graph.AllocParameters<FRenderTargetBindingSlots>();
+					P->Output[0] = {Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
 					FRDGRasterPassOptions Options;
 					Options.ColorClearValues[0] = FClearValueBinding(Reuse % 2 ? 0.0f : 1.0f, Reuse % 2 ? 1.0f : 0.0f, Index / 2.0f, 1.0f);
 					Graph.AddRasterPass(std::format("Clear{}", Index), P,
-						[](FRHICommandListImmediate&, const FColorParameters&, const FRDGParameterResolver&) {}, Options);
+						[](FRHICommandListImmediate&, const FRenderTargetBindingSlots&) {}, Options);
 				}
 				Graph.Execute(Commands, &Allocator);
 

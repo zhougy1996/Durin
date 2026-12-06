@@ -56,8 +56,7 @@ namespace Durin
 				"FCloudShadowFragmentParameters", ERDGPassType::Graphics)
 				DURIN_CLOUD_SHADOW_INPUTS
 				RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Params)
-				RDG_SHADER_MANAGED_COLOR_ATTACHMENT(Output, ERHIRenderTargetLoadAction::Clear,
-					ERHIRenderTargetStoreAction::Store, ERHIAccess::GraphicsShaderRead)
+				RENDER_TARGET_BINDING_SLOTS()
 			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FCloudShadowFragmentShader, FGlobalShader,
 				"/Engine/VolumetricCloudShadow", EShaderFrequency::Fragment,
@@ -344,7 +343,6 @@ namespace Durin
 		const auto Decision = Inputs.Decision;
 		const uint32 Width = Inputs.Draw.Width;
 		const uint32 Height = Inputs.Draw.Height;
-		const auto Rect = Inputs.Draw.View ? Inputs.Draw.View->ViewRect : FSceneViewRect{};
 		const uint32 SampleCount = ResolveSampleCount(Inputs.Draw.QualityTier);
 		const auto Uniform = CreateCloudShadowUniform(Commands, Inputs.Draw);
 		const bool bComputeRoute = Decision.Route == ERoute::Compute;
@@ -376,102 +374,91 @@ namespace Durin
 			if (!Read.Texture) return {};
 			return Graph.CreateSRV(Read.Texture, Read.Range);
 		};
-		auto AddPass = [&]<typename Shader>(ERDGPassType Domain, const auto& Draw) {
-			using FParameters = typename Shader::FParameters;
-			constexpr bool bCompute = std::same_as<Shader, FCloudShadowComputeShader>;
-			auto Parameters = Graph.AllocParameters<FParameters>();
-			Parameters->BaseDensity = MakeSRV(Inputs.BaseDensity);
-			Parameters->DetailDensity = MakeSRV(Inputs.DetailDensity);
-			Parameters->WeatherTexture = MakeSRV(Inputs.Weather);
-			Parameters->SceneDepth = MakeSRV(Inputs.Depth);
-			Parameters->DensitySampler = Inputs.Draw.DensitySampler;
-			Parameters->Params = Uniform;
-			if constexpr (bCompute)
-				Parameters->CloudVisibilityOutput = Graph.CreateUAV(Output, CloudShadowColorRange);
-			else
-				Parameters->Output = FRDGColorAttachmentParameter{Output, CloudShadowColorRange};
-
-			(void)Graph.AddPass(VolumetricCloudShadowPassName, Domain, Parameters,
-				[this, Decision, Width, Height, Rect, SampleCount, Draw,
-				 Allocator = Inputs.Allocator, Telemetry = Inputs.Telemetry, ImmediateResult = Inputs.ImmediateResult](
-					FRHICommandListImmediate& PassCommands, const FParameters& P, const FRDGParameterResolver& R) {
-					constexpr bool bComputePass = std::same_as<Shader, FCloudShadowComputeShader>;
-					FRenderResult Result{.Reason = Decision.Reason};
-					const auto TimingSink = GVolumetricCloudShadowTimingQuerySink.load(std::memory_order_acquire);
-					auto BeginTiming = [&] {
-						FGPUTimingQueryRHIRef Query;
-						if (TimingSink && ShouldSampleRHIGPUTiming())
-						{
-							Query = GDynamicRHI->RHICreateGPUTimingQuery();
-							if (Query) PassCommands.BeginGPUTimingQuery(Query);
-						}
-						return Query;
-					};
-					FGPUTimingQueryRHIRef TimingQuery;
-					if constexpr (bComputePass)
-					{
-						auto* Output = R.GetTexture(P.CloudVisibilityOutput);
-						require(Output);
-						TimingQuery = BeginTiming();
-						RendererPrivate::DispatchComputeShader(PassCommands, Draw.PipelineInitializer, Draw.ComputeShader, P,
-							{CalculateGroupCount(Width), CalculateGroupCount(Height), 1});
-						Result.Visibility = Output;
-						Result.Route = ERoute::Compute;
-					}
-					else
-					{
-						const auto Output = R.GetColorAttachment(P.Output);
-						require(Output);
-						TimingQuery = BeginTiming();
-						FRHIRenderPassInfo Pass{};
-						Pass.RenderTargetLayout = RenderTargetLayouts::MakeVolumetricCloudShadowOutput();
-						Pass.ColorRenderTargets[0] = Output.Texture;
-						Pass.ColorClearValues[0] = FClearValueBinding(1.f, 1.f, 1.f, 1.f);
-						PassCommands.BeginRenderPass(Pass, "VolumetricCloudShadowRenderPass");
-						RendererPrivate::DrawScreenPass(PassCommands, FullscreenGeometry, Rect, Draw.PipelineInitializer,
-							[&] { SetShaderParameters(PassCommands, Draw.FragmentShader, P); });
-						Result.Visibility = Output.Texture;
-						Result.Route = ERoute::Fragment;
-						PassCommands.EndRenderPass();
-					}
-
-					if (Result.Visibility)
-					{
-						Result.SampleCount = SampleCount;
-						Result.TargetBytes = CalculateTargetBytes(Width, Height);
-						if (TimingQuery)
-						{
-							PassCommands.EndGPUTimingQuery(TimingQuery);
-							TimingSink(TimingQuery, Result.Route);
-						}
-						if (const auto Capture = GVolumetricCloudShadowCaptureSink.load(std::memory_order_acquire))
-							Capture(Result.Visibility, Result.Route);
-					}
-					if (ImmediateResult) *ImmediateResult = Result;
-					if (!Telemetry) return;
-
-					auto& Stats = Telemetry->View.VolumetricCloud;
-					++Stats.VolumetricCloudShadowRouteReasons[static_cast<size_t>(Result.Reason)];
-					Stats.VolumetricCloudShadowRetainedBytes = GetRetainedShadowBytes(*Allocator);
-					Stats.VolumetricCloudShadowActiveBytes = Result.TargetBytes;
-					Stats.VolumetricCloudShadowSamples = static_cast<uint64>(Width) * Height * SampleCount;
-					++Stats.VolumetricCloudShadowEnabledViews;
-					if constexpr (bComputePass)
-					{
-						++Stats.VolumetricCloudShadowComputeViews;
-						++Stats.VolumetricCloudShadowDispatches;
-					}
-					else
-					{
-						++Stats.VolumetricCloudShadowFragmentViews;
-						++Stats.VolumetricCloudShadowDraws;
-					}
-				});
+		auto SetCommonParameters = [&](auto& Parameters) {
+			Parameters.BaseDensity = MakeSRV(Inputs.BaseDensity);
+			Parameters.DetailDensity = MakeSRV(Inputs.DetailDensity);
+			Parameters.WeatherTexture = MakeSRV(Inputs.Weather);
+			Parameters.SceneDepth = MakeSRV(Inputs.Depth);
+			Parameters.DensitySampler = Inputs.Draw.DensitySampler;
+			Parameters.Params = Uniform;
 		};
-		if (Decision.Route == ERoute::Compute)
-			AddPass.template operator()<FCloudShadowComputeShader>(ERDGPassType::Compute, *State->ComputeResources);
+
+		auto WithTimingAndStats = [&](auto RecordDraw) {
+			return [RecordDraw = std::move(RecordDraw), Decision, SampleCount, TargetBytes = CalculateTargetBytes(Width, Height),
+			 Samples = static_cast<uint64>(Width) * Height * SampleCount, Allocator = Inputs.Allocator,
+			 Telemetry = Inputs.Telemetry, ImmediateResult = Inputs.ImmediateResult](FRHICommandListImmediate& Cmd) {
+				const auto TimingSink = GVolumetricCloudShadowTimingQuerySink.load(std::memory_order_acquire);
+				FGPUTimingQueryRHIRef Query;
+				if (TimingSink && ShouldSampleRHIGPUTiming())
+				{
+					Query = GDynamicRHI->RHICreateGPUTimingQuery();
+					if (Query) Cmd.BeginGPUTimingQuery(Query);
+				}
+				auto* Visibility = RecordDraw(Cmd);
+				if (Query)
+				{
+					Cmd.EndGPUTimingQuery(Query);
+					TimingSink(Query, Decision.Route);
+				}
+				if (const auto Capture = GVolumetricCloudShadowCaptureSink.load(std::memory_order_acquire))
+					Capture(Visibility, Decision.Route);
+				if (ImmediateResult)
+					*ImmediateResult = {.Visibility = Visibility, .Route = Decision.Route, .Reason = Decision.Reason,
+						.SampleCount = SampleCount, .TargetBytes = TargetBytes};
+				if (!Telemetry) return;
+
+				auto& Stats = Telemetry->View.VolumetricCloud;
+				++Stats.VolumetricCloudShadowRouteReasons[static_cast<size_t>(Decision.Reason)];
+				Stats.VolumetricCloudShadowRetainedBytes = GetRetainedShadowBytes(*Allocator);
+				Stats.VolumetricCloudShadowActiveBytes = TargetBytes;
+				Stats.VolumetricCloudShadowSamples = Samples;
+				++Stats.VolumetricCloudShadowEnabledViews;
+				if (Decision.Route == ERoute::Compute)
+				{
+					++Stats.VolumetricCloudShadowComputeViews;
+					++Stats.VolumetricCloudShadowDispatches;
+				}
+				else
+				{
+					++Stats.VolumetricCloudShadowFragmentViews;
+					++Stats.VolumetricCloudShadowDraws;
+				}
+			};
+		};
+
+		if (bComputeRoute)
+		{
+			auto Parameters = Graph.AllocParameters<FCloudShadowComputeShader::FParameters>();
+			SetCommonParameters(Parameters.Get());
+			Parameters->CloudVisibilityOutput = Graph.CreateUAV(Output, CloudShadowColorRange);
+			const auto* Params = &Parameters.Get();
+			const std::array<uint32, 3> GroupCount{CalculateGroupCount(Width), CalculateGroupCount(Height), 1};
+			Graph.AddPass(VolumetricCloudShadowPassName, ERDGPassType::Compute, Parameters,
+				WithTimingAndStats([Params, GroupCount, Draw = *State->ComputeResources](FRHICommandListImmediate& Cmd) {
+					auto* Visibility = Params->CloudVisibilityOutput->GetParentRHI();
+					require(Visibility);
+					RendererPrivate::DispatchComputeShader(Cmd, Draw.PipelineInitializer, Draw.ComputeShader, *Params, GroupCount);
+					return Visibility;
+				}));
+		}
 		else
-			AddPass.template operator()<FCloudShadowFragmentShader>(ERDGPassType::Graphics, *State->FragmentResources);
+		{
+			auto Parameters = Graph.AllocParameters<FCloudShadowFragmentShader::FParameters>();
+			SetCommonParameters(Parameters.Get());
+			Parameters->RenderTargets[0] = {Output, CloudShadowColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
+			const auto* Params = &Parameters.Get();
+			const auto Rect = Inputs.Draw.View->ViewRect;
+			FRDGRasterPassOptions Options;
+			Options.ColorClearValues[0] = FClearValueBinding(1.f, 1.f, 1.f, 1.f);
+			Graph.AddRasterPass(VolumetricCloudShadowPassName, Parameters,
+				WithTimingAndStats([Params, Rect, &Geometry = FullscreenGeometry, Draw = *State->FragmentResources](FRHICommandListImmediate& Cmd) {
+					auto* Visibility = Params->RenderTargets[0].Texture->GetRHI();
+					require(Visibility);
+					RendererPrivate::DrawScreenPass(Cmd, Geometry, Rect, Draw.PipelineInitializer,
+						[&] { SetShaderParameters(Cmd, Draw.FragmentShader, *Params); });
+					return Visibility;
+				}), Options);
+		}
 		return Output;
 	}
 

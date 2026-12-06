@@ -25,11 +25,9 @@ namespace Durin
 	public:
 		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FWaterSnapshotFragmentShader,
 			"FWaterSnapshotParameters", ERDGPassType::Graphics)
-			RDG_SHADER_VALUE_READ(Base, FSceneColorPassResult)
 			RDG_SHADER_TEXTURE_SRV(SceneColor, "Texture2D")
 			RDG_SHADER_TEXTURE_SRV(WaterSnapshotDepth, "Texture2D")
-			RDG_SHADER_COLOR_ATTACHMENT_BINDING(ColorOutput)
-			RDG_SHADER_COLOR_ATTACHMENT_BINDING(DepthOutput)
+			RENDER_TARGET_BINDING_SLOTS()
 		END_RDG_SHADER_PARAMETER_STRUCT()
 		DURIN_DECLARE_GLOBAL_SHADER(FWaterSnapshotFragmentShader, FGlobalShader, "/Engine/PostProcess",
 			EShaderFrequency::Fragment, "WaterSnapshotFragmentMain");
@@ -41,8 +39,6 @@ namespace Durin
 	public:
 		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FWaterReflectionFragmentShader,
 			"FWaterReflectionParameters", ERDGPassType::Graphics)
-			RDG_SHADER_VALUE_READ(Shading, FSceneColorPassResult)
-			RDG_SHADER_TEXTURE_SRV(WaterReflectionCoverage, "Texture2D")
 			RDG_SHADER_TEXTURE_SRV(WaterReflectionDepth, "Texture2D")
 			RDG_SHADER_TEXTURE_SRV(WaterReflectionNormalRoughness, "Texture2D")
 			RDG_SHADER_TEXTURE_SRV(WaterReflectionSpecularF0, "Texture2D")
@@ -51,7 +47,7 @@ namespace Durin
 			RDG_SHADER_SAMPLER(WaterReflectionSampler)
 			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(WaterReflectionView)
 			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(WaterReflectionLighting)
-			RDG_SHADER_COLOR_ATTACHMENT_BINDING(Color)
+			RENDER_TARGET_BINDING_SLOTS()
 		END_RDG_SHADER_PARAMETER_STRUCT()
 		DURIN_DECLARE_GLOBAL_SHADER(FWaterReflectionFragmentShader, FGlobalShader, "/Engine/PostProcess",
 			EShaderFrequency::Fragment, "WaterReflectionFragmentMain");
@@ -154,10 +150,7 @@ namespace Durin
 
 		BEGIN_RDG_PARAMETERS(FWaterDepthParameters)
 			RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
-			RDG_PARAMETER_FIELD(Base, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
-			RDG_PARAMETER_FIELD(Depth, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata)
-			RDG_PARAMETER_FIELD(Coverage, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
-			RDG_PARAMETER_FIELD(Completion, (TRDGValueWrite<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
+			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FWaterDepthParameters)
 
@@ -176,22 +169,17 @@ namespace Durin
 
 		BEGIN_RDG_PARAMETERS(FWaterShadingParameters)
 			RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
-			RDG_PARAMETER_FIELD(Nearest, (TRDGValueRead<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
 			RDG_PARAMETER_FIELD(WaterScene, (FWaterSceneTextures), MakeRDGNestedFieldMetadata)
 			RDG_PARAMETER_FIELD(LocalLights, (FRDGBufferSRVRef), MakeMeshShaderBufferReadMetadata)
 			RDG_PARAMETER_FIELD(EnvironmentIrradiance, (FRDGTextureSRVRef), WaterTextureSRV)
 			RDG_PARAMETER_FIELD(EnvironmentBrdfLut, (FRDGTextureSRVRef), WaterTextureSRV)
 			RDG_PARAMETER_FIELD(DirectionalShadowTexture, (FRDGTextureSRVRef), WaterTextureSRV)
-			RDG_PARAMETER_FIELD(SceneDepth, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata)
-			RDG_PARAMETER_FIELD(Color, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
-			RDG_PARAMETER_FIELD(NormalRoughness, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
-			RDG_PARAMETER_FIELD(SpecularF0, (FRDGColorAttachmentBinding), MakeRDGColorAttachmentBindingMetadata)
-			RDG_PARAMETER_FIELD(Completion, (TRDGValueWrite<FSceneColorPassResult>), MakeRDGValueFieldMetadata)
+			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FWaterShadingParameters)
 
-		auto DrawWaterSurfaces(FRHICommandListImmediate& Commands, const FSceneView& View, const FParallelMeshDrawCommandPass& Draws,
-			const FWaterSceneTextures& WaterScene, EWaterVolumeReadback Readback, const FInstanceCullingDrawParams& PassParameters) -> bool
+		auto CreateWaterViewUniform(FRHICommandListImmediate& Commands, const FSceneView& View, EWaterVolumeReadback Readback)
+			-> FRHIUniformBufferRange
 		{
 			struct alignas(16) FWaterViewUniform
 			{
@@ -202,8 +190,12 @@ namespace Durin
 			const FWaterViewUniform ViewData{{Projection[0], Projection[1], Projection[2], Projection[3]},
 				FVector4f(View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.0f : 1.0f,
 					float(Readback), View.Settings.Mode.bEnableWaterRefractionMask ? 1.0f : 0.0f, 0.0f)};
-			const auto ViewBuffer = Commands.CreateUniformBufferRange(&ViewData, sizeof(ViewData));
-			if (!ViewBuffer.Buffer) return false;
+			return Commands.CreateUniformBufferRange(&ViewData, sizeof(ViewData));
+		}
+
+		void DrawWaterSurfaces(FRHICommandListImmediate& Commands, const FParallelMeshDrawCommandPass& Draws,
+			const FWaterSceneTextures& WaterScene, const FRHIUniformBufferRange& ViewBuffer, const FInstanceCullingDrawParams& PassParameters)
+		{
 			// Material permutations supply the descriptor locations. The pass fields
 			// supply both the dependency and the exact native view for each name.
 			std::map<std::string_view, FTextureViewRHIRef> Textures;
@@ -213,35 +205,37 @@ namespace Durin
 				const auto& SRV = *reinterpret_cast<const FRDGTextureSRVRef*>(
 					reinterpret_cast<const std::byte*>(&WaterScene) + Field.Offset);
 				auto* ViewRHI = SRV ? SRV->GetRHI() : nullptr;
-				if (!ViewRHI) return false;
+				require(ViewRHI);
 				Textures.emplace(Field.ShaderBindingName, ViewRHI);
 			}
 			FMeshDrawCommandStateCache Cache;
-			std::map<const FMeshPassBindings*, FMeshDrawShaderBindings> PassBindings;
+			const auto BindWaterScene = [&](const FVisibleMeshDrawCommand& Draw) -> std::optional<FMeshDrawShaderBindings> {
+				auto Bindings = Draw.Pass->Fragment;
+				const auto& Layout = *Draw.Command->Pipeline->GetInitializer().FragmentLayout;
+				for (const auto& Entry : Layout.GetEntries())
+				{
+					if (Entry.OwnerName != "WaterScene") continue;
+					if (Entry.Name == "WaterView")
+					{
+						if (Entry.ArraySize != 1 || Entry.RuntimeType != ERHIBindingType::UniformBufferDynamic) return {};
+						Bindings.Parameters.push_back({ViewBuffer.Buffer, Entry.SetIndex, Entry.BindingIndex, 0,
+							Entry.RuntimeType, ViewBuffer.Offset, ViewBuffer.Size});
+						continue;
+					}
+					const auto Texture = Textures.find(Entry.Name);
+					if (Texture == Textures.end() || Entry.ArraySize != 1 || Entry.RuntimeType != ERHIBindingType::Texture) return {};
+					Bindings.Parameters.push_back({Texture->second.GetReference(), Entry.SetIndex, Entry.BindingIndex, 0, Entry.RuntimeType});
+				}
+				return Bindings;
+			};
+			std::map<const FMeshPassBindings*, std::optional<FMeshDrawShaderBindings>> PassBindings;
 			for (const auto& Draw : Draws.GetMeshDrawCommands())
 			{
-				auto [Found, Inserted] = PassBindings.try_emplace(Draw.Pass, Draw.Pass->Fragment);
-				if (Inserted)
-				{
-					const auto& Layout = *Draw.Command->Pipeline->GetInitializer().FragmentLayout;
-					for (const auto& Entry : Layout.GetEntries())
-					{
-						if (Entry.OwnerName != "WaterScene") continue;
-						if (Entry.Name == "WaterView")
-						{
-							if (Entry.ArraySize != 1 || Entry.RuntimeType != ERHIBindingType::UniformBufferDynamic) return false;
-							Found->second.Parameters.push_back({ViewBuffer.Buffer, Entry.SetIndex, Entry.BindingIndex, 0,
-								Entry.RuntimeType, ViewBuffer.Offset, ViewBuffer.Size});
-							continue;
-						}
-						const auto Texture = Textures.find(Entry.Name);
-						if (Texture == Textures.end() || Entry.ArraySize != 1 || Entry.RuntimeType != ERHIBindingType::Texture) return false;
-						Found->second.Parameters.push_back({Texture->second.GetReference(), Entry.SetIndex, Entry.BindingIndex, 0, Entry.RuntimeType});
-					}
-				}
-				if (!Draw.SubmitDraw(Commands, &Cache, {.PassParameters = &PassParameters}, &Found->second)) return false;
+				auto [Found, Inserted] = PassBindings.try_emplace(Draw.Pass);
+				if (Inserted) Found->second = BindWaterScene(Draw);
+				if (Found->second)
+					(void)Draw.SubmitDraw(Commands, &Cache, {.PassParameters = &PassParameters}, &*Found->second);
 			}
-			return true;
 		}
 	}
 
@@ -251,7 +245,7 @@ namespace Durin
 	{
 		const auto IsReadyWater = [&](const FPreparedStaticMeshDraw& Draw) {
 			return Resolved.Receiver.StaticMeshes.IsReady(Draw)
-				&& Draw.Command->Material.PlanningPassIdentity.ShaderMap.ShadingModel == EMaterialShadingModel::SingleLayerWater;
+				&& Draw.Command->PipelinePass == EMeshPipelinePass::SingleLayerWater;
 		};
 		if (!std::ranges::any_of(Meshes.Opaque, IsReadyWater) && !std::ranges::any_of(Meshes.Masked, IsReadyWater))
 			return true;
@@ -266,14 +260,14 @@ namespace Durin
 		const FSceneColorGraphOutput& Base,
 		const FResolvedSceneResources& Resolved, const FFullscreenGeometryResources& Geometry,
 		const FSceneEnvironmentInputs& Environment, FRDGTextureRef DirectionalShadow,
-		FSceneTextureExtent Extent, const FRendererQualificationPolicy& Qualification) -> FSceneColorGraphOutput
+		FSceneTextureExtent Extent, const FRendererQualificationPolicy& Qualification) -> void
 	{
 		using namespace RendererPrivate;
 		const auto& Meshes = Resolved.Receiver.StaticMeshes;
 		const auto& Draws = Meshes.GetMeshDrawCommandPass({EMeshPipelinePass::SingleLayerWater});
-		if (!Resolved.WaterSnapshot || Draws.GetMeshDrawCommands().empty()) return Base;
 		const auto& DepthDraws = Meshes.GetMeshDrawCommandPass({EMeshPipelinePass::SingleLayerWaterDepth});
-		const auto Readback = Qualification.WaterVolumeReadback;
+		if (!Resolved.WaterSnapshot || (Draws.GetMeshDrawCommands().empty() && DepthDraws.GetMeshDrawCommands().empty())) return;
+		const auto WaterView = CreateWaterViewUniform(Commands, View, Qualification.WaterVolumeReadback);
 
 		auto Texture = [&](const char* Name, EPixelFormat Format) {
 			return Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(Name, Extent.Width, Extent.Height, Format)
@@ -285,41 +279,29 @@ namespace Durin
 		const auto Coverage = Texture("Water.Coverage", EPixelFormat::R8_UNORM);
 		const auto NormalRoughness = Texture("Water.NormalRoughness", EPixelFormat::RGBA16_FLOAT);
 		const auto SpecularF0 = Texture("Water.SpecularF0", EPixelFormat::RGBA16_FLOAT);
-		const auto DepthDone = Graph.CreateValue<FSceneColorPassResult>("Water.DepthResult", "scene-color-result");
-		const auto ShadingDone = Graph.CreateValue<FSceneColorPassResult>("Water.ShadingResult", "scene-color-result");
 		auto Snapshot = Graph.AllocParameters<FWaterSnapshotFragmentShader::FParameters>();
-		Snapshot->Base = {Base.Completion};
 		Snapshot->SceneColor = Graph.CreateSRV(Base.Color.Texture, ColorRange);
 		Snapshot->WaterSnapshotDepth = Graph.CreateSRV(Base.Depth, DepthRange);
-		Snapshot->ColorOutput = {BackgroundColor, ColorRange, ERHIRenderTargetLoadAction::DontCare};
-		Snapshot->DepthOutput = {BackgroundDepth, ColorRange, ERHIRenderTargetLoadAction::DontCare};
+		Snapshot->RenderTargets[1] = {BackgroundDepth, ColorRange, ERHIRenderTargetLoadAction::DontCare};
+		Snapshot->RenderTargets[0] = {BackgroundColor, ColorRange, ERHIRenderTargetLoadAction::DontCare};
 		(void)AddFullscreenPass(Graph, "Water.Snapshot", Snapshot,
-			Geometry, *Resolved.WaterSnapshot, View.ViewRect,
-			[](const FWaterSnapshotFragmentShader::FParameters& P, const FRDGParameterResolver& R) {
-				return R.ReadValue(P.Base).IsSuccess();
-			});
+			Geometry, *Resolved.WaterSnapshot, View.ViewRect);
 
 		const auto InstanceCulling = Meshes.GetInstanceCullingDrawParams(Graph);
 		auto Depth = Graph.AllocParameters<FWaterDepthParameters>();
 		Depth->InstanceCulling = InstanceCulling;
-		Depth->Base = {Base.Completion};
-		Depth->Depth = {Base.Depth, DepthRange};
-		Depth->Coverage = {Coverage, ColorRange, ERHIRenderTargetLoadAction::Clear};
-		Depth->Completion = {DepthDone};
+		Depth->RenderTargets.DepthStencil = {Base.Depth, DepthRange};
+		Depth->RenderTargets[0] = {Coverage, ColorRange, ERHIRenderTargetLoadAction::Clear};
 		(void)Graph.AddRasterPass("Water.NearestDepth", Depth,
-			[&View, &DepthDraws](FRHICommandListImmediate& Commands, const FWaterDepthParameters& P, const FRDGParameterResolver& R) {
-				auto& Result = R.WriteValue(P.Completion);
-				Result = R.ReadValue(P.Base);
-				if (!Result.IsSuccess()) return;
+			[&View, &DepthDraws](FRHICommandListImmediate& Commands, const FWaterDepthParameters& P) {
 				SetWaterViewRect(Commands, View);
 				FMeshDrawCommandStateCache Cache;
 				for (const auto& Draw : DepthDraws.GetMeshDrawCommands())
-					if (!Draw.SubmitDraw(Commands, &Cache, {.PassParameters = &P.InstanceCulling})) { Result.Result = ERenderViewResult::RendererResourcesUnavailable; break; }
+					(void)Draw.SubmitDraw(Commands, &Cache, {.PassParameters = &P.InstanceCulling});
 			});
 
 		auto Shading = Graph.AllocParameters<FWaterShadingParameters>();
 		Shading->InstanceCulling = InstanceCulling;
-		Shading->Nearest = {DepthDone};
 		Shading->WaterScene.WaterBackgroundColor = Graph.CreateSRV(BackgroundColor, ColorRange);
 		Shading->WaterScene.WaterBackgroundDepth = Graph.CreateSRV(BackgroundDepth, ColorRange);
 		Shading->WaterScene.WaterCoverage = Graph.CreateSRV(Coverage, ColorRange);
@@ -331,35 +313,24 @@ namespace Durin
 			Shading->EnvironmentBrdfLut = Graph.CreateSRV(Environment.BrdfLut.Texture, Environment.BrdfLut.Range);
 		if (const auto* Shadow = Meshes.DirectionalShadowTexture; DirectionalShadow && Shadow)
 			Shading->DirectionalShadowTexture = Graph.CreateSRV(DirectionalShadow, GetFullTextureSubresourceRange(*Shadow));
-		Shading->SceneDepth = {Base.Depth, DepthRange};
-		Shading->Color = {Base.Color.Texture, ColorRange};
-		Shading->NormalRoughness = {NormalRoughness, ColorRange, ERHIRenderTargetLoadAction::Clear};
-		Shading->SpecularF0 = {SpecularF0, ColorRange, ERHIRenderTargetLoadAction::Clear};
-		Shading->Completion = {ShadingDone};
-		FRDGRasterPassOptions ShadingOptions;
-		ShadingOptions.ShouldExecute = [&P = Shading.Get()](const FRDGParameterResolver& R) {
-			auto& Result = R.WriteValue(P.Completion);
-			Result = R.ReadValue(P.Nearest);
-			return Result.IsSuccess();
-		};
+		Shading->RenderTargets.DepthStencil = {Base.Depth, DepthRange};
+		Shading->RenderTargets[0] = {Base.Color.Texture, ColorRange};
+		Shading->RenderTargets[1] = {NormalRoughness, ColorRange, ERHIRenderTargetLoadAction::Clear};
+		Shading->RenderTargets[2] = {SpecularF0, ColorRange, ERHIRenderTargetLoadAction::Clear};
 		(void)Graph.AddRasterPass("Water.Shading", Shading,
-			[&View, &Draws, Readback, bFailShading = Qualification.bFailWaterShading](FRHICommandListImmediate& Commands, const FWaterShadingParameters& P, const FRDGParameterResolver& R) {
+			[&View, &Draws, WaterView](FRHICommandListImmediate& Commands, const FWaterShadingParameters& P) {
 				SetWaterViewRect(Commands, View);
-				if (bFailShading || !DrawWaterSurfaces(Commands, View, Draws, P.WaterScene, Readback, P.InstanceCulling))
-					R.WriteValue(P.Completion).Result = ERenderViewResult::RendererResourcesUnavailable;
-			}, ShadingOptions);
-		const FSceneColorGraphOutput ShadedWater{.Completion = ShadingDone, .Color = Base.Color, .Depth = Base.Depth};
+				if (WaterView.Buffer) DrawWaterSurfaces(Commands, Draws, P.WaterScene, WaterView, P.InstanceCulling);
+			});
 		if (!Resolved.WaterReflection || !Environment.Sampler || !Environment.Prefiltered.Texture
 			|| !Environment.BrdfLut.Texture || !Resolved.Lighting.UniformBuffer.Buffer)
-			return ShadedWater;
+			return;
 		const auto ViewUniform = Qualification.bFailWaterReflectionUniform
 			? FRHIUniformBufferRange{} : CreateWaterReflectionViewUniform(Commands, View);
-		if (!ViewUniform.Buffer) return ShadedWater;
+		if (!ViewUniform.Buffer) return;
 
 		using FReflectionParameters = FWaterReflectionFragmentShader::FParameters;
 		auto Reflection = Graph.AllocParameters<FReflectionParameters>();
-		Reflection->Shading = {ShadingDone};
-		Reflection->WaterReflectionCoverage = Graph.CreateSRV(Coverage, ColorRange);
 		Reflection->WaterReflectionDepth = Graph.CreateSRV(Base.Depth, DepthRange);
 		Reflection->WaterReflectionNormalRoughness = Graph.CreateSRV(NormalRoughness, ColorRange);
 		Reflection->WaterReflectionSpecularF0 = Graph.CreateSRV(SpecularF0, ColorRange);
@@ -368,12 +339,8 @@ namespace Durin
 		Reflection->WaterReflectionSampler = Environment.Sampler;
 		Reflection->WaterReflectionView = ViewUniform;
 		Reflection->WaterReflectionLighting = Resolved.Lighting.UniformBuffer;
-		Reflection->Color = {Base.Color.Texture, ColorRange};
+		Reflection->RenderTargets[0] = {Base.Color.Texture, ColorRange};
 		(void)AddFullscreenPass(Graph, "Water.SkyReflection", Reflection,
-			Geometry, *Resolved.WaterReflection, View.ViewRect,
-			[](const FReflectionParameters& P, const FRDGParameterResolver& R) {
-				return R.ReadValue(P.Shading).IsSuccess();
-			});
-		return ShadedWater;
+			Geometry, *Resolved.WaterReflection, View.ViewRect);
 	}
 }

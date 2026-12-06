@@ -311,6 +311,7 @@ namespace Durin
 	{
 	public:
 		RHI_API explicit FRHISubCommandList(const FRHICommandList& Parent);
+		auto GetParentCommandList() const -> const FRHICommandListBase& { return *RenderPassParent; }
 		FRHISubCommandList(const FRHISubCommandList&) = delete;
 		auto operator=(const FRHISubCommandList&) -> FRHISubCommandList& = delete;
 	};

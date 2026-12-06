@@ -61,6 +61,7 @@ namespace Durin::LevelEditor
 				case ERHIAccess::TransferRead: Role = "Transfer source"; break;
 				case ERHIAccess::TransferWrite: Role = "Transfer destination"; break;
 				case ERHIAccess::ColorAttachmentReadWrite: Role = "Color attachment access"; break;
+				case ERHIAccess::DepthStencilRead: Role = "Read-only depth/stencil attachment"; break;
 				case ERHIAccess::DepthStencilReadWrite: Role = "Depth/stencil attachment access"; break;
 				default: Role = "Declared access"; break;
 				}

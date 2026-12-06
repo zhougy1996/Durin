@@ -16,8 +16,8 @@ namespace Durin
 	RENDERCORE_API auto AddCopyBufferPass(FRDGBuilder& Graph, std::string_view Name,
 		FRDGBufferParameter Source, FRDGBufferParameter Destination) -> FRDGPassHandle;
 
-	// Record after the caller's completion predicate succeeds. Source is the executing pass's field.
-	RENDERCORE_API auto EnqueueRDGBufferReadback(FRHICommandListImmediate& Commands, const FRDGParameterResolver& Resolver,
+	// Record after the caller's completion predicate succeeds. The source range must be covered by a transfer read declared by the executing pass.
+	RENDERCORE_API auto EnqueueRDGBufferReadback(FRHICommandListImmediate& Commands,
 		const FRDGBufferAccess& Source, FRHIGPUBufferReadback& Request) -> void;
 
 	BEGIN_RDG_PARAMETERS(FRDGBufferReadbackParameters, RENDERCORE_API)

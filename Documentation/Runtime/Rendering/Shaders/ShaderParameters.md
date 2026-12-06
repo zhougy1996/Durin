@@ -37,7 +37,15 @@ The executable exception table is authoritative; there is no directory exemption
 
 `FShaderParametersMetadata` describes names, C++ offsets, kinds, array extents,
 optionality, owners and Draw/Pass scope. C++ offsets never choose GPU locations.
-Included owners preserve names; nested structures prefix emitted names.
+Use `SHADER_PARAMETER_STRUCT_INCLUDE(ParameterOwner, Member)` to embed a typed
+parameter group at its actual C++ offset. Included leaves keep their shader
+binding names and their full member paths in the schema. A collision reports
+both paths. Data-driven nested structures prefix emitted names with the parent
+member. Whole-layout aliases can reuse the original parameter type.
+In an RDG pass, a reflected graph resource requires a matching declared graph
+field. An ordinary binding reads the draw payload even when the pass declares
+a resource with the same shader name. Graph resource pruning follows the same
+source rule.
 Metadata and referenced member storage must remain immutable and outlive users.
 `FShaderParametersMetadataBuilder` owns data-driven names/member storage; nested
 metadata still requires an independent owner.
@@ -90,7 +98,9 @@ while sampling preserves cube interpretation.
 
 Declare shader-backed graph fields on the shader's RDG parameter structure. Assign texture or buffer SRVs and UAVs during setup. In the pass, call `SetShaderParameters(Commands, Shader, Parameters)`. The command list and the address of the registered parameter object identify the current recording scope. The graph supplies access and ranges. The selected shader supplies descriptor positions. Ordinary fields such as uniform buffers come from the same parameter object.
 
-When a producer's completion determines a draw's input, declare every candidate range on the pass during graph setup. Use `BEGIN_PASS_SHADER_PARAMETERS` for the draw layout and select the original member with `FPassShaderTexture::FromPass`. `PASS_SHADER_TEXTURE`, `PASS_SHADER_STORAGE_IMAGE` and `PASS_SHADER_BUFFER_SRV` use the selected member's range and access. Pass the completed draw parameters to `SetShaderParameters`. Submission verifies the command list, pass domain and field address before recording the descriptor batch. Several shader slots can select the same declared fallback. Standalone RHI draws using this layout can supply physical textures outside graph execution.
+Cloud composite binds one reflected `CloudTexture` SRV. Graph setup selects the
+prepared reconstruction target or the current spatial texture. The temporal
+status uniform is used by the history debug view.
 
 Each shader instance's bindings cache the static name/type/extent join against
 a non-copyable immutable graph-layout identity. Cache keys observe its token
@@ -104,8 +114,7 @@ resource/view storage preserves exact-view lifetime and atomic publication; the
 existing immutable RHI batch is a replay owner, not reusable resolution scratch.
 Buffer-only submissions allocate no exact-view staging.
 
-The scope borrows frozen parameters and the active resolver; do not retain it
-outside the callback. Captures expose authoring fields, normalized uses and
+Shader submission checks the command list and frozen pass parameters against the current recording scope. Captures expose authoring fields, normalized uses and
 parameter paths; descriptor coordinates stay in shader reflection. Graph
 capabilities and nullable resource handling belong to
 [Render Graph](../Pipeline/RenderGraph.md#reflected-shader-composition).

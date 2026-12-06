@@ -416,13 +416,28 @@ namespace Durin
 			DURIN_DECLARE_SHADER(FExplicitIncludeOnlyShader, FIntermediateShader, "/Unit/IncludeShader", EShaderFrequency::Fragment, "includeOnlyMain");
 		};
 
+		struct FIncludedSamplerParameters
+		{
+			BEGIN_SHADER_PARAMETERS(FIncludedSamplerParameters)
+				SHADER_PARAMETER_SAMPLER(FontSampler);
+			END_SHADER_PARAMETERS()
+		};
+
+		struct FConflictingIncludes
+		{
+			BEGIN_SHADER_PARAMETERS(FConflictingIncludes)
+				SHADER_PARAMETER_STRUCT_INCLUDE(FIncludedParametersShader, First);
+				SHADER_PARAMETER_STRUCT_INCLUDE(FIncludedParametersShader, Second);
+			END_SHADER_PARAMETERS()
+		};
+
 		class FExplicitIncludeWithOwnParametersShader : public FIntermediateShader
 		{
 		public:
 			BEGIN_SHADER_PARAMETERS(FExplicitIncludeWithOwnParametersShader)
-				SHADER_PARAMETER_SAMPLER(FontSampler);
+				SHADER_PARAMETER_STRUCT_INCLUDE(FIncludedParametersShader, Common);
+				SHADER_PARAMETER_STRUCT_INCLUDE(FIncludedSamplerParameters, Sampling);
 			END_SHADER_PARAMETERS();
-			INCLUDE_SHADER_PARAMETERS(FIncludedParametersShader);
 
 			DURIN_DECLARE_SHADER(FExplicitIncludeWithOwnParametersShader, FIntermediateShader, "/Unit/IncludeShader", EShaderFrequency::Fragment, "includeOwnMain");
 		};
@@ -2261,7 +2276,25 @@ namespace Durin
 		EXPECT_EQ(DerivedWithParametersShader->GetParameterBindings()[0].Offset, offsetof(FDerivedShaderWithParameters::FParameters, FontTexture));
 	}
 
-	TEST_F(FShaderFoundationTests, ExplicitIncludedParametersAreFlattenedBeforeOwnParameters)
+	TEST_F(FShaderFoundationTests, DuplicateIncludedBindingsReportBothMemberPaths)
+	{
+		const auto* Metadata = GetShaderParametersMetadataOrNull<FConflictingIncludes>();
+		const auto Schema = BuildShaderParameterSchema(*Metadata);
+		ASSERT_FALSE(Schema);
+		EXPECT_NE(Schema.error().find("First.FontTexture"), std::string::npos);
+		EXPECT_NE(Schema.error().find("Second.FontTexture"), std::string::npos);
+
+		FShaderParameterMap Map;
+		ASSERT_TRUE(Map.AddParameterAllocation("FontTexture", {0, 3, 1, ERHIBindingType::Texture}));
+		FShaderParameterBindings Bindings;
+		const auto Result = Bindings.Bind(Metadata, Map);
+		ASSERT_FALSE(Result);
+		EXPECT_NE(Result.error().find("First.FontTexture"), std::string::npos);
+		EXPECT_NE(Result.error().find("Second.FontTexture"), std::string::npos);
+		EXPECT_TRUE(Bindings.GetResources().empty());
+	}
+
+	TEST_F(FShaderFoundationTests, FieldIncludesPreserveShaderNamesAndHostOffsets)
 	{
 		FShaderType& IncludedParametersType = FIncludedParametersShader::StaticType();
 		FShaderType& IncludeOnlyType = FExplicitIncludeOnlyShader::StaticType();
@@ -2273,8 +2306,8 @@ namespace Durin
 		ASSERT_EQ(IncludeOnlyType.GetParameterMetadata().size(), 1u);
 		EXPECT_STREQ(IncludeOnlyType.GetParameterMetadata()[0].Name, "FontTexture");
 		ASSERT_EQ(IncludeWithOwnType.GetParameterMetadata().size(), 2u);
-		EXPECT_STREQ(IncludeWithOwnType.GetParameterMetadata()[0].Name, "FontTexture");
-		EXPECT_STREQ(IncludeWithOwnType.GetParameterMetadata()[1].Name, "FontSampler");
+		EXPECT_STREQ(IncludeWithOwnType.GetParameterMetadata()[0].Name, "Common");
+		EXPECT_STREQ(IncludeWithOwnType.GetParameterMetadata()[1].Name, "Sampling");
 		EXPECT_EQ(IncludeWithOwnType.GetParametersMetadata()->IncludedParameters, nullptr);
 		EXPECT_TRUE(BuildShaderParameterSchema(*IncludeWithOwnType.GetParametersMetadata()));
 
@@ -2320,6 +2353,10 @@ namespace Durin
 		ASSERT_EQ(IncludeWithOwnShader->GetParameterBindings().size(), 2u);
 		EXPECT_EQ(IncludeWithOwnShader->GetParameterBindings()[0].BindingIndex, 4u);
 		EXPECT_EQ(IncludeWithOwnShader->GetParameterBindings()[1].BindingIndex, 5u);
+		using FParameters = FExplicitIncludeWithOwnParametersShader::FParameters;
+		static_assert(offsetof(FParameters, Sampling) > 0);
+		EXPECT_EQ(IncludeWithOwnShader->GetParameterBindings()[1].Offset,
+			offsetof(FParameters, Sampling) + offsetof(FIncludedSamplerParameters::FParameters, FontSampler));
 	}
 
 	TEST_F(FShaderFoundationTests, ShaderMapInitializeRejectsMismatchedSourceEntryPoint)

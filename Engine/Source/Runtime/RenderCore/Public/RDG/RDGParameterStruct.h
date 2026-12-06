@@ -4,17 +4,6 @@
 
 namespace Durin
 {
-	template<typename T>
-	auto RDGValuePayloadType(TRDGValueHandle<T>) -> std::type_identity<T>;
-
-	template<typename Owner, typename Member>
-	constexpr auto MakeRDGValueFieldMetadata(const char* Name, uint32 Offset)
-	{
-		using Wrapper = typename TRDGParameterMemberTraits<Member>::ValueType;
-		using Payload = typename decltype(RDGValuePayloadType(Wrapper{}.Value))::type;
-		return MakeRDGValueParameterMemberMetadata<Owner, Member, Payload>(Name, Offset);
-	}
-
 	template<typename Owner, typename Member>
 	auto MakeRDGNestedFieldMetadata(const char* Name, uint32 Offset)
 	{
@@ -92,6 +81,40 @@ namespace Durin
 				RDGStructName, std::make_integer_sequence<int, __LINE__ - RDGFirstFieldLine>{}); \
 		} \
 	}
+
+namespace Durin
+{
+	struct FRenderTargetBindingSlots;
+
+	template<typename ParameterStruct, typename MemberType>
+	constexpr auto MakeRDGColorAttachmentBindingMetadata(const char* Name, uint32 Offset)
+		-> FRDGParameterMemberMetadata
+	{
+		static_assert(std::same_as<ParameterStruct, FRenderTargetBindingSlots>);
+		return MakeRDGResourceParameterMemberMetadata<ParameterStruct, MemberType,
+			FRDGColorAttachmentBinding>(Name, Offset, ERDGParameterMemberKind::ColorAttachmentBinding,
+			ERDGResourceKind::Texture, ERDGParameterRangeKind::TextureSubresource,
+			ERDGUse::Read, ERHIAccess::None);
+	}
+
+	template<typename ParameterStruct, typename MemberType>
+	constexpr auto MakeRDGDepthStencilAttachmentBindingMetadata(const char* Name, uint32 Offset)
+		-> FRDGParameterMemberMetadata
+	{
+		static_assert(std::same_as<ParameterStruct, FRenderTargetBindingSlots>);
+		return MakeRDGResourceParameterMemberMetadata<ParameterStruct, MemberType,
+			FRDGDepthStencilAttachmentBinding>(Name, Offset, ERDGParameterMemberKind::DepthStencilAttachmentBinding,
+			ERDGResourceKind::Texture, ERDGParameterRangeKind::TextureSubresource,
+			ERDGUse::Read, ERHIAccess::None);
+	}
+
+	BEGIN_RDG_PARAMETERS(FRenderTargetBindingSlots, RENDERCORE_API)
+		RDG_PARAMETER_FIELD(Output, (std::array<FRDGColorAttachmentBinding, MaxSimultaneousRenderTargets>), MakeRDGColorAttachmentBindingMetadata)
+		RDG_PARAMETER_FIELD(DepthStencil, (FRDGDepthStencilAttachmentBinding), MakeRDGDepthStencilAttachmentBindingMetadata)
+		auto operator[](size_t Slot) -> FRDGColorAttachmentBinding& { return Output[Slot]; }
+		auto operator[](size_t Slot) const -> const FRDGColorAttachmentBinding& { return Output[Slot]; }
+	END_RDG_PARAMETERS();
+}
 
 #define DEFINE_RDG_PARAMETERS(Struct) \
 	auto Struct::GetRDGParametersMetadata() -> const FRDGParametersMetadata* \

@@ -6,8 +6,6 @@
 #include "RDG/RDGParameters.h"
 #include "RHICompletion.h"
 
-namespace Durin::RDGPrivate { struct FBarrierBatchAccess; }
-
 namespace Durin
 {
 
@@ -208,7 +206,6 @@ namespace Durin
 		{ return TextureTransitions; }
 
 	private:
-		friend struct RDGPrivate::FBarrierBatchAccess;
 		std::vector<FRDGBufferTransition> BufferTransitions;
 		std::vector<FRDGTextureTransition> TextureTransitions;
 	};

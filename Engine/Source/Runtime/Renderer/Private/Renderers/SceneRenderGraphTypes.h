@@ -14,12 +14,6 @@
 
 namespace Durin
 {
-	struct FDeferredLightingOutputs
-	{
-		bool bSceneColor = false;
-		bool bIsolated = false;
-	};
-
 	struct FSceneViewRequirements
 	{
 		FMainViewCullingPolicy MainViewCulling;

@@ -71,7 +71,7 @@ namespace Durin
 				RDG_SHADER_TEXTURE_SRV(GBufferSurface, "Texture2D")
 				RDG_SHADER_TEXTURE_SRV(SceneDepth, "Texture2D")
 				RDG_SHADER_UNIFORM_BUFFER_LAYOUT(Params, FContactVisibilityUniform, ERHIBindingType::UniformBufferDynamic)
-				RDG_SHADER_COLOR_ATTACHMENT_BINDING(Output)
+				RENDER_TARGET_BINDING_SLOTS()
 			END_RDG_SHADER_PARAMETER_STRUCT()
 			DURIN_DECLARE_GLOBAL_SHADER(FContactVisibilityFragmentShader, FGlobalShader,
 				"/Engine/ContactShadow", EShaderFrequency::Fragment,
@@ -394,13 +394,13 @@ namespace Durin
 			|| !Renderer.FullscreenGeometry.GetVertexBuffer_RenderThread() || !Renderer.FullscreenGeometry.GetIndexBuffer_RenderThread()))
 			Failure = EReason::FragmentUnavailable;
 
-		auto UpdateRetainedBytes = [&Stats, &Allocator = Inputs.Allocator] {
-			Stats.ContactShadowRetainedBytes = Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::ContactFragment)
+		auto GetRetainedBytes = [&Allocator = Inputs.Allocator] {
+			return Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::ContactFragment)
 				+ Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::ContactCompute);
 		};
 		if (Failure)
 		{
-			UpdateRetainedBytes();
+			Stats.ContactShadowRetainedBytes = GetRetainedBytes();
 			++Stats.ContactShadowRouteReasons[static_cast<size_t>(*Failure)];
 			++Stats.ContactShadowPassFailures;
 			++Stats.ContactShadowFactorOneViews;
@@ -420,47 +420,38 @@ namespace Durin
 			Parameters.GBufferSurface = Graph.CreateSRV(Textures->Colors[2], ColorRange);
 			Parameters.SceneDepth = Graph.CreateSRV(GBuffer.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1});
 		};
-		auto Execute = [&Renderer = Inputs.Renderer, &View = Inputs.View, &Stats = Inputs.Telemetry.View.ContactShadow,
-			PreparedContactRoute, Width, Height, UpdateRetainedBytes](FRHICommandListImmediate& PassCommands, const auto& Parameters, const auto& Draw) {
-			using FParameters = std::remove_cvref_t<decltype(Parameters)>;
-			constexpr bool bCompute = std::same_as<FParameters, FContactVisibilityComputeShader::FParameters>;
-			UpdateRetainedBytes();
-			auto BeginTiming = [&PassCommands](FContactShadowVisibilityRenderer::FTimingQuerySink Sink) {
+		auto WithTimingAndStats = [&](auto Record) {
+			return [Record = std::move(Record), &Stats, PreparedContactRoute, GetRetainedBytes,
+				TargetBytes = FContactShadowVisibilityRenderer::CalculateTargetBytes(Width, Height)](FRHICommandListImmediate& Cmd) {
+				Stats.ContactShadowRetainedBytes = GetRetainedBytes();
+				const auto TimingSink = GContactVisibilityTimingQuerySink.load(std::memory_order_acquire);
 				FGPUTimingQueryRHIRef Query;
-				if (Sink != nullptr && ShouldSampleRHIGPUTiming())
+				if (TimingSink && ShouldSampleRHIGPUTiming())
 				{
 					Query = GDynamicRHI->RHICreateGPUTimingQuery();
-					if (Query) PassCommands.BeginGPUTimingQuery(Query);
+					if (Query) Cmd.BeginGPUTimingQuery(Query);
 				}
-				return Query;
-			};
-			const auto TimingSink = GContactVisibilityTimingQuerySink.load(std::memory_order_acquire);
-			FGPUTimingQueryRHIRef TimingQuery;
-			if constexpr (bCompute)
-			{
-				TimingQuery = BeginTiming(TimingSink);
-				RendererPrivate::DispatchComputeShader(PassCommands, Draw.PipelineInitializer, Draw.ComputeShader, Parameters,
-					{FContactShadowVisibilityRenderer::CalculateGroupCount(Width), FContactShadowVisibilityRenderer::CalculateGroupCount(Height), 1});
-				++Stats.ContactShadowComputeViews;
-				++Stats.ContactShadowDispatches;
-			}
-			else
-			{
-				TimingQuery = BeginTiming(TimingSink);
-				RendererPrivate::DrawScreenPass(PassCommands, Renderer.FullscreenGeometry, View.ViewRect, Draw.PipelineInitializer,
-					[&] { SetShaderParameters(PassCommands, Draw.FragmentShader, Parameters); });
-				++Stats.ContactShadowFragmentViews;
-				++Stats.ContactShadowDraws;
-			}
 
-			if (TimingQuery)
-			{
-				PassCommands.EndGPUTimingQuery(TimingQuery);
-				TimingSink(TimingQuery, PreparedContactRoute.Route);
-			}
-			Stats.ContactShadowActiveBytes = FContactShadowVisibilityRenderer::CalculateTargetBytes(Width, Height);
-			++Stats.ContactShadowRouteReasons[static_cast<size_t>(PreparedContactRoute.Reason)];
-			++Stats.ContactShadowEnabledViews;
+				Record(Cmd);
+				if (PreparedContactRoute.Route == ERoute::Compute)
+				{
+					++Stats.ContactShadowComputeViews;
+					++Stats.ContactShadowDispatches;
+				}
+				else
+				{
+					++Stats.ContactShadowFragmentViews;
+					++Stats.ContactShadowDraws;
+				}
+				if (Query)
+				{
+					Cmd.EndGPUTimingQuery(Query);
+					TimingSink(Query, PreparedContactRoute.Route);
+				}
+				Stats.ContactShadowActiveBytes = TargetBytes;
+				++Stats.ContactShadowRouteReasons[static_cast<size_t>(PreparedContactRoute.Reason)];
+				++Stats.ContactShadowEnabledViews;
+			};
 		};
 
 		if (bCompute)
@@ -470,25 +461,29 @@ namespace Durin
 			P->ContactVisibilityOutput = Graph.CreateUAV(Visibility, ColorRange);
 			const auto& Draw = *Renderer.State->ComputeResources;
 			ClearUnusedGraphResources(P, Draw.ComputeShader);
+			const auto* Params = &P.Get();
+			const std::array<uint32, 3> GroupCount{Renderer.CalculateGroupCount(Width), Renderer.CalculateGroupCount(Height), 1};
 			const auto Pass = Graph.AddPass(ContactShadowVisibilityPassName, ERDGPassType::Compute, P,
-				[Execute, Draw](FRHICommandListImmediate& Cmd, const auto& Params, const FRDGParameterResolver&) {
-					Execute(Cmd, Params, Draw);
-				});
+				WithTimingAndStats([Draw, Params, GroupCount](FRHICommandListImmediate& Cmd) {
+					RendererPrivate::DispatchComputeShader(Cmd, Draw.PipelineInitializer, Draw.ComputeShader, *Params, GroupCount);
+				}));
 			Graph.SetPassAsyncComputeEligible(Pass);
 		}
 		else
 		{
 			auto P = Graph.AllocParameters<FContactVisibilityFragmentShader::FParameters>();
 			FillCommonParameters(P.Get());
-			P->Output = {Visibility, ColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
+			P->RenderTargets[0] = {Visibility, ColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
 			const auto& Draw = *Renderer.State->FragmentResources;
 			ClearUnusedGraphResources(P, {Draw.VertexShader.GetShader(), Draw.FragmentShader.GetShader()});
 			FRDGRasterPassOptions Options;
 			Options.ColorClearValues[0] = FClearValueBinding(1.0f, 1.0f, 1.0f, 1.0f);
+			const auto* Params = &P.Get();
 			Graph.AddRasterPass(ContactShadowVisibilityPassName, P,
-				[Execute, Draw](FRHICommandListImmediate& Cmd, const auto& Params, const FRDGParameterResolver&) {
-					Execute(Cmd, Params, Draw);
-				}, Options);
+				WithTimingAndStats([Draw, Params, &Geometry = Renderer.FullscreenGeometry, Rect = Inputs.View.ViewRect](FRHICommandListImmediate& Cmd) {
+					RendererPrivate::DrawScreenPass(Cmd, Geometry, Rect, Draw.PipelineInitializer,
+						[&] { SetShaderParameters(Cmd, Draw.FragmentShader, *Params); });
+				}), Options);
 		}
 		return {.Visibility = Visibility};
 	}
