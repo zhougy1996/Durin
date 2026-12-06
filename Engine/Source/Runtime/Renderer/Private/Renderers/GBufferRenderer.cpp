@@ -99,6 +99,7 @@ namespace Durin
 		if (!Factory || Factory->GetLayoutKey() != Request.LayoutKey) return nullptr;
 		const auto& Processor = RendererPrivate::FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, RendererPrivate::EMeshPipelinePass::GBuffer);
 		const RendererPrivate::FMeshPassProcessorBatch Batch{Request.Material, *Factory, {Request.Rasterizer, Request.Depth, {}, Request.bModelData}, Request.Topology, {}, true};
+		if (!Processor.ShouldDrawBatch(Batch)) return nullptr;
 		const FGBufferShaderMapKey ShaderKey{
 			.Material = Request.Material.ShaderMap,
 			.FactoryKey = Request.FactoryKey, .LayoutKey = Request.LayoutKey};
@@ -111,15 +112,12 @@ namespace Durin
 			[this, ShaderKey, &Processor, &Batch, ShaderMap = Request.ShaderMap]() -> FShaderResult {
 				FState::FShaderMapPayload Candidate;
 				FShaderCompileOptions Options;
-				ERenderResourceCreateErrorCategory FailureCategory;
-				const auto Result = Processor.PrepareShaders(Batch, ShaderMap, Options, Candidate, &FailureCategory);
+
+				const auto Result = Processor.PrepareShaders(Batch, ShaderMap, Options, Candidate);
 				if (Result.Status == ERenderResourceAvailability::Pending) return FShaderResult::Pending();
 				if (Result.Status == ERenderResourceAvailability::Canceled) return FShaderResult::Canceled();
 				if (!Result) return FShaderResult::Failure(MakeRendererResourceCreateError(
-					FailureCategory, "GBufferShaderMap", std::to_string(ShaderKey.FactoryKey.HashValue), Result.Error,
-					ERenderResourceGenerationDependency::Shader | ERenderResourceGenerationDependency::Manual
-						| (FailureCategory == ERenderResourceCreateErrorCategory::RHIResource
-							? ERenderResourceGenerationDependency::Device : ERenderResourceGenerationDependency::None)));
+					Result, "GBufferShaderMap", std::to_string(ShaderKey.FactoryKey.HashValue)));
 				return FShaderResult::Success(std::move(Candidate));
 			},
 			ReportRendererResourceCreateDiagnostic);

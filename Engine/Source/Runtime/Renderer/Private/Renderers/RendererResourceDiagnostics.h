@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "RenderResourceCreation.h"
+#include "Shader/ShaderMapPreparation.h"
 
 namespace Durin
 {
@@ -13,13 +14,16 @@ namespace Durin
 		ERenderResourceGenerationDependency RetryDependencies,
 		std::string Cause = {}) -> FRenderResourceCreateError;
 
-	inline auto MakeRendererResourceCreateError(
-		ERenderResourceCreateErrorCategory Category,
-		std::string Context, std::string Identity, std::string Cause,
-		ERenderResourceGenerationDependency RetryDependencies) -> FRenderResourceCreateError
+	inline auto MakeRendererResourceCreateError(const FShaderMapQueryResult& Result,
+		std::string Context, std::string Identity) -> FRenderResourceCreateError
 	{
-		return MakeRendererResourceCreateError(Category, std::move(Context), std::move(Identity),
-			ERenderResourceCreateErrorReason::ShaderFailure, RetryDependencies, std::move(Cause));
+		using EDependency = ERenderResourceGenerationDependency;
+		auto Dependencies = EDependency::Shader | EDependency::Manual;
+		if (Result.FailureCategory == ERenderResourceCreateErrorCategory::RHIResource)
+			Dependencies = Dependencies | EDependency::Device;
+		return {.Category = Result.FailureCategory, .Reason = ERenderResourceCreateErrorReason::ShaderFailure,
+			.Context = std::move(Context), .Identity = std::move(Identity), .Cause = Result.Error,
+			.RetryDependencies = Dependencies};
 	}
 
 	auto ReportRendererResourceCreateDiagnostic(

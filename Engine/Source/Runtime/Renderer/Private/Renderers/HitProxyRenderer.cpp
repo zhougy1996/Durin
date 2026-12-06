@@ -219,10 +219,14 @@ namespace Durin
 				Item.Draw = &Draw;
 				const auto Factory = FindMeshVertexFactory(Draw.Command->PipelineKey.FactoryKey);
 
-				if (!Item.Primitive || !Factory
-					|| !IsPreparedMaterialReady(Draw.Command->Material, "HitProxyMaterial")) { bReady = false; break; }
+				if (!Item.Primitive || !Factory) { bReady = false; break; }
+				const auto& Processor = *LocalProcessor;
+				const FMeshPassProcessorBatch Batch{Draw.Command->Material.PlanningPassIdentity, *Factory,
+					{Draw.Command->PipelineKey.Rasterizer, Draw.Command->PipelineKey.Depth, Draw.Command->PipelineKey.ColorBlend}, Draw.Command->PipelineKey.Topology, {}, Draw.Command->bSupportsGBuffer,
+					View.DepthConvention == ESceneDepthConvention::ReversedZ};
+				if (!Processor.ShouldDrawBatch(Batch)) continue;
+				if (!IsPreparedMaterialReady(Draw.Command->Material, "HitProxyMaterial")) { bReady = false; break; }
 				const auto Program = Draw.Command->Material.ShaderMap;
-				const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::HitProxy);
 				const auto* VertexType = Factory->UsesGeneratedMaterialVertexStage(Processor.GetVertexFactoryPass())
 					? Factory->GetShaderType(Processor.GetVertexFactoryPass()) : nullptr;
 				// Only this pass's coverage and selected vertex evaluation can make
@@ -233,9 +237,6 @@ namespace Durin
 				for (const auto& Texture : Draw.Command->Material.Representation.GetResources())
 					if (Texture && Texture->GetReferencedTexture_RenderThread())
 						bFrameDependent |= EnumHasAnyFlags(Texture->GetReferencedTexture_RenderThread()->GetFlags(), ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::Storage);
-				const FMeshPassProcessorBatch Batch{Draw.Command->Material.PlanningPassIdentity, *Factory,
-					{Draw.Command->PipelineKey.Rasterizer, Draw.Command->PipelineKey.Depth, Draw.Command->PipelineKey.ColorBlend}, Draw.Command->PipelineKey.Topology, {}, Draw.Command->bSupportsGBuffer,
-					View.DepthConvention == ESceneDepthConvention::ReversedZ};
 				const auto ShaderCompletion = Processor.PrepareShaders(Batch, Program, {}, Item);
 				if (ShaderCompletion.Status == ERenderResourceAvailability::Pending) { PreparationScope.MarkPending(); FRenderPipelinePreparationBatch::MarkResourcePending(); bReady = false; break; }
 				if (ShaderCompletion.Status == ERenderResourceAvailability::Canceled) { bReady = false; break; }

@@ -98,7 +98,8 @@ namespace Durin::RendererPrivate
 		const auto Factory = FindMeshVertexFactory(VertexFactoryType.GetStableKey());
 		if (!Factory)
 		{
-			return std::unexpected(std::format("Mesh Material shader type '{}' requires a Vertex Factory type.", (std::string(VertexType.GetName()))));
+			return {ERenderResourceCreateErrorCategory::InvalidConfiguration,
+				std::format("Mesh Material shader type '{}' requires a Vertex Factory type.", VertexType.GetName())};
 		}
 		const std::array<const FShaderType*, 2> Types{
 			&VertexType, &FragmentType};

@@ -204,7 +204,12 @@ TEST(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrComm
             FMeshPassShaders Empty;
             FGraphicsPipelineStateInitializer Initializer;
             auto ProcessorInstance = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass); auto& Processor = *ProcessorInstance;
-            const auto Preparation = Processor.BuildPSOInitializer(Batch, Empty, nullptr, Initializer);
+            ASSERT_EQ(Processor.ShouldDrawBatch(Batch), Relevant);
+            if (Relevant) {
+                const auto Preparation = Processor.BuildPSOInitializer(Batch, Empty, nullptr, Initializer);
+                EXPECT_EQ(Preparation.Status, EShaderBuildStatus::Error);
+                EXPECT_EQ(Preparation.Error, "Mesh pipeline preparation does not match the selected pass shaders.");
+            }
             FPreparedStaticMeshPrimitive Primitive; FPreparedStaticMeshDraw Draw;
             FResolvedStaticMeshView::FMaterialUniform Uniform;
             const FMeshDrawCommandBuildInput Input{Commands, Primitive, Draw, {}, Uniform};
@@ -213,9 +218,21 @@ TEST(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrComm
             FDynamicPassMeshDrawListContext Context(Storage, Published, Cache);
             Processor.SetDrawListContext(&Context);
             const auto Result = Processor.BuildMeshDrawCommands(Batch, Input);
-            // Preparation and draw building share eligibility, with no RHI resources needed for exclusion.
-            const auto Expected = Relevant ? EShaderBuildStatus::Error : EShaderBuildStatus::Canceled;
-            EXPECT_EQ(Preparation.Status, Expected); EXPECT_EQ(Result.Status, Expected);
+            EXPECT_EQ(Result.Status, Relevant ? EShaderBuildStatus::Error : EShaderBuildStatus::Ok);
+            if (Relevant) {
+                EXPECT_EQ(Result.Error, "Mesh bindings require an admitted draw and an outside-pass preparation context.");
+            } else {
+                EXPECT_TRUE(Result.Error.empty());
+                if (GBuffer) {
+                    FMaterialPSOPrecacheParams Params;
+                    Params.Material = Material;
+                    Params.VertexFactoryData.VertexFactoryType = &Factory->GetType();
+                    Params.PrecachePSOParams.Participation = Batch.Participation;
+                    const auto Precache = Processor.PreparePSOResources(Params, {}, false);
+                    ASSERT_TRUE(Precache);
+                    EXPECT_EQ(*Precache, EPSOCollectorPreparation::Skip);
+                }
+            }
             EXPECT_EQ(Initializer.BoundShaders.VertexShader, nullptr); EXPECT_TRUE(Published.GetMeshDrawCommands().empty());
         }
     });

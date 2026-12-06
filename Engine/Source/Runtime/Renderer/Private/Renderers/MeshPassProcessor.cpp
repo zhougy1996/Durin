@@ -515,19 +515,30 @@ namespace Durin::RendererPrivate
 		return IsMeshRelevant(Error.PlanningPassIdentity, {}, bSupportsGBuffer) ? &Error : nullptr;
 	}
 
-	auto FMeshPassProcessor::SelectMeshPass(const FMeshPassProcessorBatch& Batch, FSelection& Out) const -> FShaderCompletion
+	auto FMeshPassProcessor::ShouldDrawBatch(const FMaterialPlanningPassIdentity& Material, const FMeshVertexFactoryImplementation& Factory,
+		const FPrimitiveRenderParticipation& Participation, bool bSupportsGBuffer) const -> bool
+	{
+		return SupportsVertexFactory(Factory) && IsMeshRelevant(Material, Participation,
+			bSupportsGBuffer && Factory.GetShaderType(MaterialMeshPassGBuffer) != nullptr);
+	}
+	auto FMeshPassProcessor::SelectMeshPass(const FMeshPassProcessorBatch& Batch, FSelection& Out, std::string& Error) const -> bool
 	{
 		CheckRenderingThread();
-		const auto& Factory = Batch.Factory;
 		const auto MeshPass = GetVertexFactoryPass();
-		if (!SupportsVertexFactory(Factory) || !Factory.GetShaderType(MeshPass)
-			|| !IsMeshRelevant(Batch.Material, Batch.Participation, Batch.bSupportsGBuffer && Factory.GetShaderType(MaterialMeshPassGBuffer) != nullptr))
-			return FShaderCompletion::Canceled();
+		if (!Batch.Factory.GetShaderType(MeshPass))
+		{
+			Error = "Missing vertex shader for the selected mesh pass.";
+			return false;
+		}
 		const auto Fragment = GetFragmentShader(Batch.Material.ShaderMap.BlendMode);
-		if (!Fragment.Type || !Fragment.Resolve) return FShaderCompletion::Failure("Unsupported mesh pass fragment shader.");
+		if (!Fragment.Type || !Fragment.Resolve)
+		{
+			Error = "Unsupported mesh pass fragment shader.";
+			return false;
+		}
 		Out = {MeshPass, Fragment, DescribeMeshDraw(Batch.PipelineState, Batch.Topology,
 			Batch.Material.ShaderMap.BlendMode, Batch.bReversedZ)};
-		return FShaderCompletion{};
+		return true;
 	}
 	auto FMeshPassProcessor::MatchesBatch(const FMeshPassProcessorBatch& Batch, const FMeshDrawDescription& Draw,
 		const FVertexFactoryInputBinding& Input) const -> bool
@@ -552,20 +563,22 @@ namespace Durin::RendererPrivate
 	auto FMeshPassProcessor::BuildMeshDrawCommands(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,
 		std::shared_ptr<const FMeshDrawCommand> Existing) const -> FShaderCompletion
 	{
+		if (!ShouldDrawBatch(Batch)) return {};
 		if (!DrawListContext) return FShaderCompletion::Failure("Mesh command build requires a local draw-list context.");
 		return PrepareMeshDrawCommand(Batch, Input, DrawListContext->Cache, DrawListContext, Existing.get());
 	}
 	auto FMeshPassProcessor::CheckMeshDrawResources(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,
 		FMeshDrawCommandBindingCache& Cache) const -> FShaderCompletion
 	{
+		if (!ShouldDrawBatch(Batch)) return {};
 		return PrepareMeshDrawCommand(Batch, Input, Cache, nullptr, nullptr);
 	}
 	auto FMeshPassProcessor::PrepareMeshDrawCommand(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,
 		FMeshDrawCommandBindingCache& Cache, FMeshPassDrawListContext* Context, const FMeshDrawCommand* Existing) const -> FShaderCompletion
 	{
 		FSelection Selection;
-		const auto Selected = SelectMeshPass(Batch, Selection);
-		if (!Selected) return Selected;
+		std::string Error;
+		if (!SelectMeshPass(Batch, Selection, Error)) return FShaderCompletion::Failure(std::move(Error));
 		const bool bCached = Context && Context->IsCached();
 		const auto MeshPass = Selection.MeshPass;
 		const auto& Fragment = Selection.Fragment;
@@ -695,19 +708,15 @@ namespace Durin::RendererPrivate
 		return FShaderCompletion{};
 	}
 	auto FMeshPassProcessor::PrepareShaders(const FMeshPassProcessorBatch& Batch,
-		const std::shared_ptr<const FMaterialShaderMap>& Program, const FShaderCompileOptions& Options, FMeshPassShaders& Out,
-		ERenderResourceCreateErrorCategory* FailureCategory) const -> FShaderMapQueryResult
+		const std::shared_ptr<const FMaterialShaderMap>& Program, const FShaderCompileOptions& Options, FMeshPassShaders& Out) const -> FShaderMapQueryResult
 	{
-		if (FailureCategory) *FailureCategory = ERenderResourceCreateErrorCategory::InvalidConfiguration;
 		FSelection Selection;
-		const auto Selected = SelectMeshPass(Batch, Selection);
-		if (!Selected) return {Selected.Status == EShaderBuildStatus::Canceled
-			? ERenderResourceAvailability::Canceled : ERenderResourceAvailability::Failed, Selected.Error};
+		std::string Error;
+		if (!SelectMeshPass(Batch, Selection, Error)) return {ERenderResourceCreateErrorCategory::InvalidConfiguration, std::move(Error)};
 		const auto& Factory = Batch.Factory;
 		const auto MeshPass = Selection.MeshPass;
 		const auto& Fragment = Selection.Fragment;
 		FMeshPassShaders Candidate;
-		if (FailureCategory) *FailureCategory = ERenderResourceCreateErrorCategory::ShaderCompile;
 		auto Result = InitializeMaterialShaderMap(*Factory.GetShaderType(MeshPass), *Fragment.Type,
 			Factory.GetType(), MeshPass, Batch.Material.ShaderMap,
 			Program, Options, Candidate.ShaderMap);
@@ -715,11 +724,15 @@ namespace Durin::RendererPrivate
 
 		Candidate.VertexShader = Factory.Resolve(Candidate.ShaderMap, MeshPass);
 		Candidate.FragmentShader = Fragment.Resolve(Candidate.ShaderMap);
-		if (!Candidate.VertexShader || !Candidate.VertexShader->GetRHIShader(false) || !Candidate.FragmentShader)
-		{
-			if (FailureCategory) *FailureCategory = ERenderResourceCreateErrorCategory::RHIResource;
-			return {ERenderResourceAvailability::Failed, "Mesh pass shader creation failed."};
-		}
+		if (!Candidate.VertexShader)
+			return {ERenderResourceCreateErrorCategory::InvalidConfiguration,
+				std::format("Mesh pass has no vertex binding for '{}'.", Factory.GetShaderType(MeshPass)->GetName())};
+		if (!Candidate.VertexShader->GetRHIShader(false))
+			return {ERenderResourceCreateErrorCategory::RHIResource,
+				std::format("Mesh pass could not resolve the prepared RHI vertex shader '{}'.", Factory.GetShaderType(MeshPass)->GetName())};
+		if (!Candidate.FragmentShader)
+			return {ERenderResourceCreateErrorCategory::RHIResource,
+				std::format("Mesh pass could not resolve the prepared RHI fragment shader '{}'.", Fragment.Type->GetName())};
 		Candidate.FragmentLayout = Fragment.ResolveLayout ? Fragment.ResolveLayout(Candidate.ShaderMap) : nullptr;
 		Candidate.VertexFactoryPass = MeshPass;
 		Candidate.FragmentType = Fragment.Type;
@@ -732,8 +745,8 @@ namespace Durin::RendererPrivate
 		FRHIVertexDeclaration* Declaration, FGraphicsPipelineStateInitializer& Out) const -> FShaderCompletion
 	{
 		FSelection Selection;
-		const auto Selected = SelectMeshPass(Batch, Selection);
-		if (!Selected) return Selected;
+		std::string Error;
+		if (!SelectMeshPass(Batch, Selection, Error)) return FShaderCompletion::Failure(std::move(Error));
 		const auto& Factory = Batch.Factory;
 		const auto MeshPass = Selection.MeshPass;
 		const auto& Fragment = Selection.Fragment;
@@ -962,8 +975,7 @@ namespace Durin::RendererPrivate
 		const auto* Type = Params.VertexFactoryData.VertexFactoryType;
 		const auto Factory = Type ? FindMeshVertexFactory(Type->GetStableKey()) : nullptr;
 		if (!Factory || &Factory->GetType() != Type || !IsEnabled(Params.PreparationConfig)
-			|| !SupportsVertexFactory(*Factory) || !IsMeshRelevant(Params.Material, Params.PrecachePSOParams.Participation,
-				Factory->GetShaderType(MaterialMeshPassGBuffer) != nullptr)) return EPSOCollectorPreparation::Skip;
+			|| !ShouldDrawBatch(Params.Material, *Factory, Params.PrecachePSOParams.Participation, true)) return EPSOCollectorPreparation::Skip;
 		const auto Variants = GetPSOPrecacheVariants(Params.PreparationConfig, Params.PrecachePSOParams);
 		if (Variants.empty() || (bRequired && std::ranges::none_of(Variants, [](const auto& V) { return V.bRequired; })))
 			return EPSOCollectorPreparation::Skip;
@@ -985,8 +997,8 @@ namespace Durin::RendererPrivate
 			.bTwoSided = Properties.bTwoSided, .bIsSky = Properties.bIsSky, .DepthWritePolicy = Properties.DepthWritePolicy};
 		const auto* Type = VertexFactoryData.VertexFactoryType;
 		const auto Factory = Type ? FindMeshVertexFactory(Type->GetStableKey()) : nullptr;
-		if (!Factory || &Factory->GetType() != Type || !IsEnabled(Config) || !SupportsVertexFactory(*Factory)
-			|| !IsMeshRelevant(Identity, Params.Participation, Factory->GetShaderType(MaterialMeshPassGBuffer) != nullptr)) return;
+		if (!Factory || &Factory->GetType() != Type || !IsEnabled(Config)
+			|| !ShouldDrawBatch(Identity, *Factory, Params.Participation, true)) return;
 		for (const auto& Variant : GetPSOPrecacheVariants(Config, Params))
 		{
 			auto PipelineState = MakeMeshPipelineState(Identity, Variant.Raster);

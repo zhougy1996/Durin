@@ -229,20 +229,19 @@ namespace Durin
 				return true;
 			}
 		}
-		if (!Primitive || !IsPreparedMaterialReady(Draw.Command->Material,
-				Pass == EMeshPipelinePass::ShadowDepth ? "StaticMeshShadowMaterialBinding" : "StaticMeshMaterialBinding"))
-			return false;
+		if (!Primitive) return false;
 		std::shared_ptr<const FMeshPassPipeline> Pipeline;
 		if (Pass == EMeshPipelinePass::GBuffer)
 		{
 			// The GBuffer pipeline also needs the attachment layout selected for the view.
-			if (!EnsureMaterialSamplers_RenderThread(Draw.Command->Material)) return false;
+			if (!IsPreparedMaterialReady(Draw.Command->Material, "StaticMeshMaterialBinding")
+				|| !EnsureMaterialSamplers_RenderThread(Draw.Command->Material)) return false;
 		}
 		else
 		{
 			const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass);
 			if (!EnsureSectionResources_RenderThread(*Primitive, Draw, Pipeline, Processor)) return false;
-			Record.Pipelines[{Pass}] = Pipeline;
+			if (Pipeline) Record.Pipelines[{Pass}] = Pipeline;
 		}
 
 		if (bRetained && Generation == Coordinator.GetGeneration_RenderThread() && ReleaseEpoch == State->ReleaseEpoch)
@@ -298,6 +297,9 @@ namespace Durin
 			Item.Command->PipelineKey.Topology, {}, Item.Command->bSupportsGBuffer,
 			Item.Command->PipelineKey.Depth.CompareOp == ERHIDepthCompareOp::GreaterOrEqual};
 
+		if (!Processor.ShouldDrawBatch(Batch)) return true;
+		if (!IsPreparedMaterialReady(Material, bShadowDepth ? "StaticMeshShadowMaterialBinding" : "StaticMeshMaterialBinding")) return false;
+
 		using FShaderMapResult =
 			TRenderResourceCreateResult<FState::FShaderMapPayload>;
 		const FMeshShaderMapKey ShaderMapKey{
@@ -318,8 +320,8 @@ namespace Durin
 				[this, &Material, &Processor, &Batch, bShadowDepth]() -> FShaderMapResult {
 					FState::FShaderMapPayload Candidate;
 					FShaderCompileOptions Options;
-					ERenderResourceCreateErrorCategory FailureCategory;
-					const auto Result = Processor.PrepareShaders(Batch, Material.ShaderMap, Options, Candidate, &FailureCategory);
+
+					const auto Result = Processor.PrepareShaders(Batch, Material.ShaderMap, Options, Candidate);
 					if (Profiling::AreStartupDiagnosticsEnabled() && bShadowDepth && GRenderFrameCounterRenderThread <= 5)
 						DURIN_DEBUG("Shadow shader preparation: frame={} | program={} | status={}",
 							GRenderFrameCounterRenderThread, Material.PlanningPassIdentity.ShaderMap.ProgramIdentity.ToString(),
@@ -327,11 +329,8 @@ namespace Durin
 					if (Result.Status == ERenderResourceAvailability::Pending) return FShaderMapResult::Pending();
 					if (Result.Status == ERenderResourceAvailability::Canceled) return FShaderMapResult::Canceled();
 					if (!Result) return FShaderMapResult::Failure(MakeRendererResourceCreateError(
-						FailureCategory, "StaticMeshShaderMap",
-						GetIdentityText(Material.PlanningPassIdentity.ShaderMap), Result.Error,
-						ERenderResourceGenerationDependency::Shader | ERenderResourceGenerationDependency::Manual
-						| (FailureCategory == ERenderResourceCreateErrorCategory::RHIResource
-							? ERenderResourceGenerationDependency::Device : ERenderResourceGenerationDependency::None)));
+						Result, "StaticMeshShaderMap",
+						GetIdentityText(Material.PlanningPassIdentity.ShaderMap)));
 					return FShaderMapResult::Success(std::move(Candidate));
 				},
 				ReportRendererResourceCreateDiagnostic
@@ -342,8 +341,6 @@ namespace Durin
 		}
 
 		Timings.Next("PreparePipeline");
-		if (!Processor.IsMeshRelevant(Batch.Material, Batch.Participation,
-			Batch.bSupportsGBuffer && Factory->GetShaderType(MaterialMeshPassGBuffer) != nullptr)) return false;
 		auto Pipeline = Processor.ResolvePipeline(Batch, *ShaderMapPayload, VertexFactory.Declaration);
 		if (!Pipeline) return false;
 		Timings.Next("SurfaceMaterial");
@@ -1055,17 +1052,15 @@ namespace Durin
 			Record.Pipelines.erase({EMeshPipelinePass::GBuffer});
 		}
 		const bool bModelData = PreparedView.GBufferLayout == EGBufferLayout::WithModelData;
+		const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
 		bool Ready = true;
 		ForEachShadowBucket(PreparedView, [&](const auto& Bucket) {
 			for (const auto& Item : Bucket)
 			{
-				if (Item.Command->PipelinePass != EMeshPipelinePass::GBuffer)
-				{
-					// An independently requested isolated pass can also capture Forward receivers.
-					if (Item.Command->PipelinePass != EMeshPipelinePass::Forward) continue;
-					const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
-					if (!Processor.IsMeshRelevant(Item.Command->Material.PlanningPassIdentity, {}, Item.Command->bSupportsGBuffer)) continue;
-				}
+				// An independently requested isolated pass can also capture Forward receivers.
+				if (Item.Command->PipelinePass != EMeshPipelinePass::GBuffer && Item.Command->PipelinePass != EMeshPipelinePass::Forward) continue;
+				const auto Factory = FindMeshVertexFactory(Item.Command->PipelineKey.FactoryKey);
+				if (Factory && !Processor.ShouldDrawBatch(Item.Command->Material.PlanningPassIdentity, *Factory, {}, Item.Command->bSupportsGBuffer)) continue;
 				const auto* Primitive = PreparedView.GetPrimitive(Item);
 				if (!Primitive) { ResolvedView.Draws[Item.ResolvedIndex].bReady = false; Ready = false; continue; }
 				auto Pipeline = GetGBufferPipeline(GBuffer, *Primitive, Item, bModelData);

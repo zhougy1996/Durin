@@ -471,9 +471,15 @@ namespace Durin::RendererPrivate
 			bool bSupportsGBuffer) const -> const FMaterialRenderData*;
 		auto CheckMeshDrawResources(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,
 			FMeshDrawCommandBindingCache& Cache) const -> FShaderCompletion;
+		// Filter prospective batches before requesting shader or pipeline resources.
+		RENDERER_API auto ShouldDrawBatch(const FMaterialPlanningPassIdentity& Material, const FMeshVertexFactoryImplementation& Factory,
+			const FPrimitiveRenderParticipation& Participation, bool bSupportsGBuffer) const -> bool;
+		auto ShouldDrawBatch(const FMeshPassProcessorBatch& Batch) const -> bool
+		{
+			return ShouldDrawBatch(Batch.Material, Batch.Factory, Batch.Participation, Batch.bSupportsGBuffer);
+		}
 		RENDERER_API auto PrepareShaders(const FMeshPassProcessorBatch& Batch,
-			const std::shared_ptr<const FMaterialShaderMap>& Program, const FShaderCompileOptions& Options, FMeshPassShaders& Out,
-			ERenderResourceCreateErrorCategory* FailureCategory = nullptr) const -> FShaderMapQueryResult;
+			const std::shared_ptr<const FMaterialShaderMap>& Program, const FShaderCompileOptions& Options, FMeshPassShaders& Out) const -> FShaderMapQueryResult;
 		static auto PrecachePipelineIfRequested(const FGraphicsPipelineStateInitializer& Initializer) -> FShaderCompletion;
 		auto ResolvePipeline(const FMeshPassProcessorBatch& Batch, FCachedMeshPassShaders& Shaders,
 			FRHIVertexDeclaration* Declaration) const -> std::shared_ptr<const FMeshPassPipeline>;
@@ -520,7 +526,7 @@ namespace Durin::RendererPrivate
 			FMeshPassFragmentShader Fragment;
 			FMeshPipelineDescription Description;
 		};
-		auto SelectMeshPass(const FMeshPassProcessorBatch& Batch, FSelection& Out) const -> FShaderCompletion;
+		auto SelectMeshPass(const FMeshPassProcessorBatch& Batch, FSelection& Out, std::string& Error) const -> bool;
 		auto MatchesBatch(const FMeshPassProcessorBatch& Batch, const FMeshDrawDescription& Draw,
 			const FVertexFactoryInputBinding& Input) const -> bool;
 

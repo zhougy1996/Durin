@@ -256,7 +256,7 @@ namespace Durin
 
 	auto FMeshMaterialShaderMap::Assemble(const FMeshMaterialShaderMapCompileInput& Input,
 		const FShaderCompilerOutput& CompilerOutput, std::span<const FMaterialShaderEntryRequest* const> Entries,
-		FMeshMaterialShaderMap& OutMap) -> FShaderOperationResult
+		FMeshMaterialShaderMap& OutMap) -> FShaderMapQueryResult
 	{
 		FShaderOperationResult Result;
 
@@ -283,7 +283,8 @@ namespace Durin
 			{
 				if (Input.VertexFactoryType == nullptr)
 				{
-					return std::unexpected(std::format("Mesh Material shader type '{}' requires a Vertex Factory type.", (std::string(Type->GetName()))));
+					return {ERenderResourceCreateErrorCategory::InvalidConfiguration,
+						std::format("Mesh Material shader type '{}' requires a Vertex Factory type.", Type->GetName())};
 				}
 				FMeshMaterialShaderPermutationIdentity MeshIdentity{
 					.Material = std::move(Permutation),
@@ -304,7 +305,7 @@ namespace Durin
 		}
 		if (MaterialTypeCount == 0)
 		{
-			return std::unexpected(std::string("Material shader map contains no registered Material shader type."));
+			return {ERenderResourceCreateErrorCategory::InvalidConfiguration, "Material shader map contains no registered Material shader type."};
 		}
 		std::ranges::sort(ExactTypes, {}, &std::pair<FXxHash128, std::string>::second);
 		FXxHash128Builder SetHash;
@@ -347,8 +348,8 @@ namespace Durin
 			if (Input.bCreateRHIShaders
 				&& Shader->GetOrCreateRHIShader(false) == nullptr)
 			{
-
-				return std::unexpected(std::format("RHI shader creation returned null for Material type '{}'.", (std::string(Type->GetName()))));
+				return {ERenderResourceCreateErrorCategory::RHIResource,
+					std::format("RHI shader creation returned null for Material type '{}'.", Type->GetName())};
 			}
 		}
 		Candidate->Identity = Input.Identity;
@@ -358,26 +359,25 @@ namespace Durin
 		return {};
 	}
 
-	template<class TResult>
 	auto FMeshMaterialShaderMap::Compile(
 		FMeshMaterialShaderMapCompileInput Input,
 		FMeshMaterialShaderMap& OutMap,
-		TResult (*Initialize)(FShaderMapBase&, std::span<const FShaderType* const>, const FShaderCompileOptions&)) -> TResult
+		bool bSynchronous) -> FShaderMapQueryResult
 	{
 		FShaderOperationResult Result;
 		OutMap = {};
 
 		if (Input.ShaderTypes.empty())
 		{
-			return std::unexpected(std::string("Material shader map requires at least one shader type."));
+			return {ERenderResourceCreateErrorCategory::InvalidConfiguration, "Material shader map requires at least one shader type."};
 		}
 
 		if (!std::isfinite(Input.Identity.OpacityMaskThreshold))
-			return std::unexpected(std::string("Invalid material opacity mask threshold."));
+			return {ERenderResourceCreateErrorCategory::InvalidConfiguration, "Invalid material opacity mask threshold."};
 		const auto* Accepted = Input.AcceptedMap.get();
 		if (Accepted && (Accepted->ShaderMapId != Input.Identity.ProgramIdentity || Accepted->GetUniformExpressionSet().Layout.Identity != Input.Identity.RenderLayout
 			|| Accepted->PassContractVersion != MaterialProgramFormatVersion || Accepted->Target != Input.Target))
-			return std::unexpected(std::string("Accepted material shader map does not match the requested program, layout, pass contract or target."));
+			return {ERenderResourceCreateErrorCategory::InvalidConfiguration, "Accepted material shader map does not match the requested program, layout, pass contract or target."};
 
 		auto Material = Input.Identity;
 		if (Material.BlendMode != EMaterialBlendMode::Masked)
@@ -389,7 +389,7 @@ namespace Durin
 		for (size_t Index = 0; Index < Input.ShaderTypes.size(); ++Index)
 		{
 			const auto* Type = Input.ShaderTypes[Index];
-			if (!Type) return std::unexpected(std::string("Material shader map contains a null shader type."));
+			if (!Type) return {ERenderResourceCreateErrorCategory::InvalidConfiguration, "Material shader map contains a null shader type."};
 			if (!Accepted || (Input.bUseFixedVertexStage && Type->GetFrequency() == EShaderFrequency::Vertex))
 			{
 				FixedTypes.push_back(Type);
@@ -401,7 +401,7 @@ namespace Durin
 					Type->GetName(), Input.LocalPermutationId));
 			const auto& Entry = Accepted->GetCompilationOutput().Entries[*Slot];
 			if (Entry.Shader.Material != Material)
-				return std::unexpected(std::string("Accepted material entry does not match the requested material properties."));
+				return {ERenderResourceCreateErrorCategory::InvalidConfiguration, "Accepted material entry does not match the requested material properties."};
 			Entries[Index] = &Entry;
 			SelectedGenerated[Index] = &Accepted->CompiledShaders[*Slot];
 		}
@@ -436,7 +436,13 @@ namespace Durin
 					return CookedError;
 				if (!(Result = Map->Initialize(Group, Output, Options))) return Result;
 			}
-			else if (auto Completion = Initialize(*Map, Group, Options); !Completion) return Completion;
+			else if (bSynchronous)
+			{
+				auto Completion = InitializeShaderMapFromTypesSync(*Map, Group, Options);
+				if (Completion.Status == EShaderBuildStatus::Canceled) return {ERenderResourceAvailability::Canceled};
+				if (!Completion) return {ERenderResourceAvailability::Failed, std::move(Completion.Error)};
+			}
+			else if (auto Query = InitializeShaderMapFromTypes(*Map, Group, Options); !Query) return Query;
 			FixedMaps.push_back(std::move(Map));
 		}
 
@@ -465,14 +471,16 @@ namespace Durin
 
 	auto FMeshMaterialShaderMap::TryCompile(FMeshMaterialShaderMapCompileInput Input, FMeshMaterialShaderMap& OutMap) -> FShaderMapQueryResult
 	{
-		return Compile(std::move(Input), OutMap, InitializeShaderMapFromTypes);
+		return Compile(std::move(Input), OutMap, false);
 	}
 
 	auto FMeshMaterialShaderMap::TryCompileSync(FMeshMaterialShaderMapCompileInput Input, FMeshMaterialShaderMap& OutMap) -> FShaderCompletion
 	{
 		if (IsInRenderingThread())
 			return FShaderCompletion::Failure("Synchronous shader compilation is forbidden on the rendering thread.");
-		return Compile(std::move(Input), OutMap, InitializeShaderMapFromTypesSync);
+		auto Result = Compile(std::move(Input), OutMap, true);
+		if (Result.Status == ERenderResourceAvailability::Canceled) return FShaderCompletion::Canceled();
+		return Result ? FShaderCompletion{} : FShaderCompletion::Failure(std::move(Result.Error));
 	}
 
 	auto FMeshMaterialShaderMap::GetIdentity() const

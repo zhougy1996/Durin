@@ -242,11 +242,10 @@ namespace Durin
 			-> const FPipelineLayoutDesc&;
 
 	private:
-		template<class TResult>
 		static auto Compile(FMeshMaterialShaderMapCompileInput Input, FMeshMaterialShaderMap& OutMap,
-			TResult (*Initialize)(FShaderMapBase&, std::span<const FShaderType* const>, const FShaderCompileOptions&)) -> TResult;
+			bool bSynchronous) -> FShaderMapQueryResult;
 		static auto Assemble(const FMeshMaterialShaderMapCompileInput& Input, const FShaderCompilerOutput& CompilerOutput,
-			std::span<const FMaterialShaderEntryRequest* const> Entries, FMeshMaterialShaderMap& OutMap) -> FShaderOperationResult;
+			std::span<const FMaterialShaderEntryRequest* const> Entries, FMeshMaterialShaderMap& OutMap) -> FShaderMapQueryResult;
 
 		explicit FMeshMaterialShaderMap(
 			std::shared_ptr<FMeshMaterialShaderMapPayload> InPayload)

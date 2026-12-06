@@ -14,6 +14,7 @@ namespace Durin
 	struct FShaderMapQueryResult
 	{
 		ERenderResourceAvailability Status;
+		ERenderResourceCreateErrorCategory FailureCategory = ERenderResourceCreateErrorCategory::ShaderCompile;
 		std::string Error;
 
 		FShaderMapQueryResult(ERenderResourceAvailability InStatus = ERenderResourceAvailability::Ready, std::string InError = {})
@@ -24,6 +25,9 @@ namespace Durin
 		FShaderMapQueryResult(FShaderOperationResult Result)
 			: FShaderMapQueryResult(Result ? ERenderResourceAvailability::Ready : ERenderResourceAvailability::Failed,
 				Result ? std::string{} : std::move(Result.error())) {}
+		FShaderMapQueryResult(ERenderResourceCreateErrorCategory Category, std::string Cause)
+			: FShaderMapQueryResult(ERenderResourceAvailability::Failed, std::move(Cause))
+		{ FailureCategory = Category; }
 		explicit operator bool() const { return Status == ERenderResourceAvailability::Ready; }
 	};
 

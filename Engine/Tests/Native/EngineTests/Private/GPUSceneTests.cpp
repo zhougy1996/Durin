@@ -1,5 +1,11 @@
 #include "MeshDrawCommandTestSupport.h"
 #include "GPUScene.h"
+#include "Materials/MaterialExpressionBuild.h"
+#include "Materials/MaterialExpressionIO.h"
+#include "Materials/MaterialShaderMap.h"
+#include "Misc/MountPaths.h"
+#include "Renderers/MeshRendererShared.h"
+#include "Renderers/RendererResourceDiagnostics.h"
 #include "../../RDGTestAccess.h"
 #include "SceneInfo.h"
 #include "SceneTestAccess.h"
@@ -172,7 +178,12 @@ namespace
 			auto RHICreateTexture(FRHICommandListBase&, const FRHITextureCreateDesc&) noexcept -> FTextureRHIRef override
 			{ return {}; }
 			auto RHICreateSampler(const FRHISamplerDesc&) noexcept -> TRefCountPtr<FRHISampler> override { return {}; }
-			auto RHICreateShader(const FRHIShaderCreateDesc&) noexcept -> TRefCountPtr<FRHIShader> override { return {}; }
+			bool bAllowShaderCreation = false;
+			auto RHICreateShader(const FRHIShaderCreateDesc& Desc) noexcept -> FShaderRHIRef override
+			{
+				if (bAllowShaderCreation) return MakeRefCount<FRHIShader>(Desc);
+				return {};
+			}
 			auto RHICreateBuffer(FRHICommandListImmediate&, const FRHIBufferCreateDesc& Desc) noexcept -> FBufferRHIRef override
 			{ return MakeRefCount<FSceneBuffer>(Desc); }
 		private:
@@ -277,6 +288,58 @@ namespace
 			return Source;
 		}
 	};
+
+	TEST_F(FGPUSceneTests, MeshPassShaderFailureRetriesOnlyForDeviceDependentErrors)
+	{
+		using namespace RendererPrivate;
+		ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
+		MIR::FGraphBuilder Graph(std::span<DMaterialExpression* const>{});
+		auto Surface = Graph.FinishSurface({});
+		ASSERT_TRUE(Surface);
+		MIR::FCompilerInput Input{.IR = std::move(Surface.IR)};
+		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment, VulkanShaderTarget));
+		const auto Compiled = MIR::Compile(Input);
+		ASSERT_TRUE(Compiled) << (Compiled.Diagnostics.empty() ? "" : Compiled.Diagnostics.front().Message);
+		EnqueueRenderCommand("MeshPassShaderFailureRetry", [&](FRHICommandListImmediate&) {
+			const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
+			ASSERT_TRUE(Factory);
+			const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward);
+			FMaterialPlanningPassIdentity Material;
+			Material.ShaderMap = Compiled.GetShaderMap().CompilationOutput.Entries.front().Shader.Material;
+			const FMeshPassProcessorBatch Batch{Material, *Factory, {}, EGeometryTopology::TriangleList, {}};
+			for (const bool InvalidConfiguration : {false, true})
+			{
+				if (InvalidConfiguration) Material.ShaderMap.OpacityMaskThreshold = std::numeric_limits<float>::quiet_NaN();
+				FRenderResourceGeneration Generation;
+				TRenderResourceCreationSlot<FMeshPassShaders> Slot{ERenderResourceGenerationDependency::Shader};
+				int Attempts = 0;
+				auto Resolve = [&] {
+					return Slot.Resolve(Generation, [&] {
+						++Attempts;
+						using FResult = TRenderResourceCreateResult<FMeshPassShaders>;
+						FMeshPassShaders Shaders;
+						const auto Result = Processor.PrepareShaders(Batch, Compiled.ShaderMap, {}, Shaders);
+						if (Result) return FResult::Success(std::move(Shaders));
+						EXPECT_EQ(Result.Status, ERenderResourceAvailability::Failed);
+						return FResult::Failure(MakeRendererResourceCreateError(Result, "MeshPass", "Forward"));
+					}, [](const FRenderResourceCreateDiagnostic&) {});
+				};
+				EXPECT_EQ(Resolve(), nullptr);
+				ASSERT_TRUE(Slot.GetFailure());
+				EXPECT_EQ(Slot.GetFailure()->Category, InvalidConfiguration ? ERenderResourceCreateErrorCategory::InvalidConfiguration
+					: ERenderResourceCreateErrorCategory::RHIResource);
+				EXPECT_EQ(Slot.GetFailure()->Cause, InvalidConfiguration ? "Invalid material opacity mask threshold."
+					: std::format("RHI shader creation returned null for Material type '{}'.", Factory->GetShaderType(Processor.GetVertexFactoryPass())->GetName()));
+				RHI.bAllowShaderCreation = true;
+				EXPECT_EQ(Resolve(), nullptr);
+				EXPECT_EQ(Attempts, 1);
+				Generation.Advance(ERenderResourceGenerationDependency::Device);
+				EXPECT_EQ(Resolve() != nullptr, !InvalidConfiguration);
+				EXPECT_EQ(Attempts, InvalidConfiguration ? 1 : 2);
+			}
+		});
+		FlushRenderingCommands();
+	}
 
 	TEST_F(FGPUSceneTests, PacksSemanticParametersWithSplitOriginAndTypedIds)
 	{
