@@ -485,7 +485,7 @@ namespace Durin
 	}
 	auto DEngine::OpenLevel(const FSoftObjectPath& Path) -> bool
 	{
-		return OpenLevel(FMapChangeRequest{.Path = Path});
+		return OpenLevel(FMapChangeRequest{.Path = Path, .bStartPlay = GetWorld() && GetWorld()->HasBegunPlay()});
 	}
 	auto DEngine::CancelPendingMapChange() -> void
 	{
@@ -532,7 +532,12 @@ namespace Durin
 		}
 		for (const auto& Viewport : AuxiliarySceneViewports) if (Viewport) Viewport->SetSceneGeneration(Generation);
 		SetWorld(World);
-		if (Previous && Previous.Get() != World) Previous->CleanupWorld();
+		if (Previous && Previous.Get() != World)
+		{
+			Previous->BeginTearingDown();
+			Previous->EndPlay(EEndPlayReason::LevelTransition);
+			Previous->CleanupWorld();
+		}
 	}
 	auto DEngine::SetWorld(DWorld* InWorld) -> void
 	{
@@ -599,7 +604,7 @@ namespace Durin
 
 	static auto GetWorldCamera(const DWorld* World) -> DCameraComponent*
 	{
-		if (World && World->GetCurrentLevel())
+		if (World && World->GetRootLevel())
 		{
 			if (APlayerController* Controller = World->GetLocalPlayerController(); Controller
 																					   && World->ContainsActor(Controller))

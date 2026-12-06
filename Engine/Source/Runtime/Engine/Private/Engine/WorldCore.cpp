@@ -122,14 +122,14 @@ namespace Durin
 	auto DWorld::CanDispatchSubsystems() const -> bool
 	{
 		return !IsPendingKill() && Subsystems.IsInitialized() && !bShutdownRequested
-			&& !bEndPlayRequested && !PendingLevelTransition;
+			&& !PendingEndPlayReason && !PendingLevelTransition;
 	}
 
 	auto DWorld::FlushLifecycleRequests() -> void
 	{
 		if (Operation != EOperation::Idle) return;
 		if (bShutdownRequested) CleanupWorld();
-		else if (std::exchange(bEndPlayRequested, false)) EndPlay();
+		else if (PendingEndPlayReason) EndPlay(*PendingEndPlayReason);
 	}
 
 	auto DWorld::BeginTearingDown() -> void
@@ -144,10 +144,10 @@ namespace Durin
 		requiref(Operation == EOperation::Idle, "CleanupWorld requires an idle World; callbacks must call BeginTearingDown.");
 		BeginTearingDown();
 		FOperationScope OperationScope(*this, EOperation::ShuttingDown);
-		EndPlayInternal();
+		EndPlayInternal(EEndPlayReason::Quit);
 		Timers.Reset();
 		PendingLevelTransition.reset();
-		SetCurrentLevelInternal(nullptr, true);
+		SetRootLevelInternal(nullptr, true);
 		Subsystems.Deinitialize();
 		RenderScene = nullptr;
 		if (auto* Engine = HostEngine.Get()) Engine->DestroyWorldContext(this);
@@ -177,8 +177,7 @@ namespace Durin
 			return Level && std::ranges::any_of(Levels, [Level](const auto& Entry) { return Entry.Get() == Level; })
 				&& IsValid(Level) && Level->GetWorld() == this;
 		};
-		// The attached root is the map's persistent level, or its legacy travel/preview replacement.
-		DLevel* Destination = PersistentLevel && PersistentLevel->GetWorld() == this ? PersistentLevel.Get() : CurrentLevel.Get();
+		DLevel* Destination = GetCurrentLevel();
 		if (AActor* Owner = Parameters.Owner)
 		{
 			if (!IsValid(Owner) || Owner->IsBeingDestroyed()) return nullptr;
@@ -214,7 +213,7 @@ namespace Durin
 
 	auto DWorld::DestroyAllActors() -> void
 	{
-		if (CurrentLevel) CurrentLevel->DestroyAllActors();
+		if (RootLevel) RootLevel->DestroyAllActors();
 	}
 
 	auto DWorld::ContainsActor(const AActor* Actor) const -> bool
@@ -240,23 +239,34 @@ namespace Durin
 		return Result;
 	}
 
-	auto DWorld::SetCurrentLevel(DLevel* Level, bool bDestroyPreviousOwnedLevel) -> bool
+	auto DWorld::SetCurrentLevel(DLevel* Level) -> bool
+	{
+		CheckGameThread();
+		if (WorldType != EWorldType::Editor || Operation != EOperation::Idle || bShutdownRequested
+			|| !IsValid(Level) || Level->GetWorld() != this || Level == GetCurrentLevel()) return false;
+		if (std::ranges::find(Levels, Level, &TObjectPtr<DLevel>::Get) == Levels.end()) return false;
+		EditingLevel = Level == GetRootLevel() ? nullptr : Level;
+		return true;
+	}
+
+	auto DWorld::SetRootLevel(DLevel* Level, bool bDestroyPreviousOwnedLevel) -> bool
 	{
 		if (Operation != EOperation::Idle) return false;
 		FOperationScope OperationScope(*this, EOperation::ChangingLevel);
-		return SetCurrentLevelInternal(Level, bDestroyPreviousOwnedLevel);
+		return SetRootLevelInternal(Level, bDestroyPreviousOwnedLevel);
 	}
 
 	auto DWorld::AddLevelMembership(DLevel* Level) -> void
 	{
 		require(Level && !Level->GetWorld());
-		Level->bStreamingInstance = Level != CurrentLevel.Get();
+		Level->bStreamingInstance = Level != RootLevel.Get();
 		Level->SetOwningWorld(this);
 		Levels.emplace_back(Level);
 	}
 
 	auto DWorld::RemoveLevelMembership(DLevel* Level) -> void
 	{
+		if (EditingLevel.Get() == Level) EditingLevel = nullptr;
 		for (const auto& Active : Levels)
 			for (const auto& Actor : Active->GetActors())
 				if (Actor && (Active.Get() == Level || (Actor->GetOwner() && Actor->GetOwner()->GetLevel() == Level)))
@@ -264,19 +274,19 @@ namespace Durin
 		std::erase_if(Levels, [Level](const auto& Entry) { return Entry.Get() == Level; });
 	}
 
-	auto DWorld::SetCurrentLevelInternal(DLevel* Level, bool bDestroyPreviousOwnedLevel) -> bool
+	auto DWorld::SetRootLevelInternal(DLevel* Level, bool bDestroyPreviousOwnedLevel) -> bool
 	{
 		require(!GIsGameThreadIdInitialized || IsInGameThread());
 		if (Level && !Subsystems.IsInitialized()) return false;
 		if (Level && bShutdownRequested) return false;
-		if (Level == CurrentLevel.Get()) return true;
+		if (Level == RootLevel.Get()) return true;
 		if (PlayState != EWorldPlayState::Stopped) return false;
 		if (Level && Level->IsPendingKill()) return false;
 		if (Level && Level->GetWorld() && Level->GetWorld() != this) return false;
 		if (Level && Cast<DWorld>(Level->GetOuter()) && Level->GetOuter() != this) return false;
 		Timers.Reset();
 		TStrongObjectPtr<DLevel> AttachmentGuard(Level);
-		DLevel* Previous = CurrentLevel.Get();
+		DLevel* Previous = RootLevel.Get();
 		TStrongObjectPtr<DLevel> PreviousGuard(Previous);
 		if (Previous)
 		{
@@ -303,7 +313,7 @@ namespace Durin
 			Previous->TickRegistry.Reset();
 			Previous->SetOwningWorld(nullptr);
 		}
-		CurrentLevel = Level;
+		RootLevel = Level;
 		LevelResidency.reset();
 		PackageWorldResidency.Reset();
 		if (Level)
@@ -313,13 +323,13 @@ namespace Durin
 			const std::vector<TObjectPtr<AActor>> Actors = Level->GetActors();
 			for (const TObjectPtr<AActor>& Actor : Actors)
 			{
-				if (CurrentLevel.Get() != Level || !CanDispatchSubsystems()) break;
+				if (RootLevel.Get() != Level || !CanDispatchSubsystems()) break;
 				if (Actor && !Actor->IsPendingKill() && Actor->GetOuter() == Level
 					&& !Actor->IsBeingDestroyed()) Level->ActivateActor(Actor.Get());
 			}
 			// Registration can enqueue an early capture before every provider exists.
 			// Coalesce a final request after all actors and construction scripts settle.
-			if (CurrentLevel.Get() == Level && CanDispatchSubsystems())
+			if (RootLevel.Get() == Level && CanDispatchSubsystems())
 			{
 				for (const auto& Actor : Level->GetActors())
 				{
@@ -339,7 +349,7 @@ namespace Durin
 	{
 		require(!GIsGameThreadIdInitialized || IsInGameThread());
 		if (bShutdownRequested || !Subsystems.IsInitialized()) return false;
-		if (Operation == EOperation::ChangingLevel && Level == CurrentLevel.Get()
+		if (Operation == EOperation::ChangingLevel && Level == RootLevel.Get()
 			&& (!ActiveLevelTransition || ActiveLevelTransition->Level.Get() == Level)) return true;
 		if (Level && Level->IsPendingKill()) return false;
 		if (Level && Level->GetWorld() && Level->GetWorld() != this) return false;

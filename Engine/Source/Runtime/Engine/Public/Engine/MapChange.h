@@ -45,6 +45,8 @@ namespace Durin
 		std::shared_ptr<FStreamableHandle> Preload;
 		// An engaged null class requests lifecycle-only BeginPlay.
 		std::optional<DClass*> GameMode;
+		// Start with the map or project default when GameMode is unspecified.
+		bool bStartPlay = false;
 		// Delivered once at an ordinary frame boundary, including cancellation.
 		// Host shutdown discards callbacks before retiring their owners.
 		std::function<void(const FMapChangeProgress&)> OnComplete;

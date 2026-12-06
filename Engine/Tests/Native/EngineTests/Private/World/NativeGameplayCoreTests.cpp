@@ -1,3 +1,4 @@
+#include "EndPlayReasonTestSupport.h"
 #include "WorldTestSupport.h"
 #include "KeepSimulationChanges.h"
 #include "Misc/MountPathTestSupport.h"
@@ -686,7 +687,7 @@ TEST(FNativeGameplayPossessionTests, ClearsPairsOnDestructionEndPlayAndLevelRepl
 	Controller->Possess(Pawn);
 	ASSERT_EQ(Controller->GetPawn(), Pawn);
 	Durin::DLevel* ReplacementLevel = Durin::NewObject<Durin::DLevel>(World, "ReplacementLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(ReplacementLevel));
+	ASSERT_TRUE(World->SetRootLevel(ReplacementLevel));
 	EXPECT_EQ(Controller->GetPawn(), nullptr);
 	EXPECT_EQ(Pawn->GetController(), nullptr);
 	Durin::MarkObjectHierarchyAsGarbage(World);
@@ -872,7 +873,7 @@ TEST(FNativeGameplayBootstrapTests, RestartRejectsSynchronousLevelClearFromPawnB
 	bool bClearRejected = false;
 	FIntentPawn::BeginPlayCallback = [World, &bClearRejected](FIntentPawn&)
 	{
-		bClearRejected = !World->SetCurrentLevel(nullptr);
+		bClearRejected = !World->SetRootLevel(nullptr);
 	};
 
 	const Durin::FPlayerRestartResult Restart = World->RestartPlayer();
@@ -1168,7 +1169,7 @@ TEST(FNativeGameplayPIETests, PlayPreservesBothHistoryBranchesUntilAPlayReferenc
 	World->SetWorldType(EWorldType::Editor);
 	World->InitializeSubsystems();
 	auto* Level = World->InitializePersistentLevel();
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	ASSERT_NE(Level->SpawnActor<APlayerStart>("Start"), nullptr);
 	FEditorEngineTestAccess::SetEditorWorld(*Engine, World);
 	const FPlayRequest Request{.SourceLevel = Level};
@@ -1240,7 +1241,7 @@ TEST(FNativeGameplayPIETests, RepeatsNativeLevelStartAndEditorCameraSessionsWith
 	EditorWorld->SetWorldType(Durin::EWorldType::Editor);
 	EXPECT_NO_THROW(EditorWorld->InitializeSubsystems());
 	auto* EditorLevel = EditorWorld->InitializePersistentLevel();
-	ASSERT_TRUE(EditorWorld->SetCurrentLevel(EditorLevel));
+	ASSERT_TRUE(EditorWorld->SetRootLevel(EditorLevel));
 	ASSERT_NE(EditorLevel->SpawnActor<Durin::APlayerStart>("Start"), nullptr);
 	auto* AuthoredCamera = EditorLevel->SpawnActor<Durin::ACameraActor>("AuthoredCamera");
 	ASSERT_NE(AuthoredCamera, nullptr);
@@ -1357,7 +1358,12 @@ TEST(FNativeGameplayPIETests, RepeatsNativeLevelStartAndEditorCameraSessionsWith
 	ASSERT_NE(Controller->GetViewTarget(), nullptr);
 	EXPECT_EQ(Controller->GetViewTarget()->GetFName(), Durin::FName("PIE_EditorCamera"));
 	EXPECT_NE(Controller->GetViewTarget()->FindComponentByClass<Durin::DCameraComponent>(), nullptr);
+	auto* Observer = Engine->GetPlayWorld()->SpawnActor<Durin::FEndPlayTestActor>();
+	ASSERT_NE(Observer, nullptr);
+	const auto EndHistory = Observer->History;
 	Engine->StopPlaySession();
+	EXPECT_EQ(EndHistory->Actor, std::vector{Durin::EEndPlayReason::EndPlayInEditor});
+	EXPECT_EQ(EndHistory->Component, EndHistory->Actor);
 	EXPECT_EQ(Engine->GetWorld(), EditorWorld);
 	EXPECT_EQ(EditorWorld->GetCurrentLevel(), EditorLevel);
 	EXPECT_EQ(EditorLevel->GetActors().size(), 3u);
@@ -1391,7 +1397,7 @@ TEST(FNativeGameplayControlTests, InputStopRequestsWaitForWorldOperationCompleti
 			else World->EndPlay();
 			EXPECT_TRUE(World->HasBegunPlay());
 			EXPECT_EQ(World->GetCurrentLevel(), Level);
-			EXPECT_FALSE(World->SetCurrentLevel(nullptr));
+			EXPECT_FALSE(World->SetRootLevel(nullptr));
 			World->BeginPlay({});
 			Durin::RequestGarbageCollection();
 			EXPECT_TRUE(Durin::IsGarbageCollectionRequested());

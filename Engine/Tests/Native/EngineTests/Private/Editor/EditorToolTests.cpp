@@ -277,7 +277,6 @@ TEST_F(FEditorToolTests, ShutdownStopsProjectInitializationWithoutPresentation)
 
 TEST_F(FEditorToolTests, ProjectBrowserStartupSkipsProjectWorkWithoutPresentation)
 {
-	using namespace EditorStartup;
 	ASSERT_FALSE(HasCurrentProject());
 	auto* Editor = MakeHost();
 	std::vector<std::string> Events;
@@ -299,7 +298,6 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	FWorkspaceProjectTestScope Project;
 	ASSERT_TRUE(IProjectManager::Get().LoadModulesForProject(ELoadingPhase::Providers));
 	ASSERT_TRUE(IProjectManager::Get().LoadModulesForProject(ELoadingPhase::EngineReady));
-	using namespace EditorStartup;
 	auto* Editor = MakeHost();
 	std::string Error;
 	std::vector<std::string> Events;
@@ -347,7 +345,7 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	auto* World = NewObject<DWorld>(Editor, "StartupWorld");
 	World->SetWorldType(EWorldType::Editor);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "StartupLevel")));
+	ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World, "StartupLevel")));
 	FEditorEngineTestAccess::SetEditorWorld(*Editor, World);
 	const auto Receipt = SceneViewport->GetOutputReceipt();
 	FMapChangeTestAccess::SetSceneGeneration(*Editor, 17);
@@ -382,7 +380,6 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 
 TEST_F(FEditorToolTests, ShutdownPreventsStartupCompletion)
 {
-	using namespace EditorStartup;
 	auto* Editor = MakeHost();
 	std::string Error;
 	FEditorEngineTestAccess::SetStartupState(*Editor, EHostStartupState::Ready);

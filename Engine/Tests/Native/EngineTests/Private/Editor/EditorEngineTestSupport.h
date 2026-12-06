@@ -79,12 +79,12 @@ namespace Durin
 
 		static auto StartPlaySession(
 			DEditorEngine& Engine,
-			const FPlayRequest& Request,
+			FPlayRequest Request,
 			DClass* GameModeClass,
 			std::string* OutError = nullptr) -> bool
 		{
-			return Engine.StartPlaySessionInternal(
-				Request, std::optional<DClass*>{GameModeClass}, OutError);
+			Request.GameMode = GameModeClass;
+			return Engine.StartPlaySession(Request, OutError);
 		}
 
 		static auto ConfigureMouseCapture(

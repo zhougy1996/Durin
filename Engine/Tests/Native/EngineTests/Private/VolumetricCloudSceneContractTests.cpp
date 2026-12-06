@@ -401,7 +401,7 @@ TEST(FVolumetricCloudSceneContractTests, ComponentRegistrationPublishesCompleteI
 	Durin::GEngine = &Engine;
 	auto* World = Durin::NewObject<Durin::DWorld>(&Engine, "CloudContractWorld");
 	EXPECT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetCurrentLevel(
+	ASSERT_TRUE(World->SetRootLevel(
 		Durin::NewObject<Durin::DLevel>(World, "CloudContractLevel")
 	));
 	Engine.SetWorld(World);

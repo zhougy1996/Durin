@@ -232,7 +232,7 @@ namespace Durin
 		}
 		std::sort(S.Ready.begin(), S.Ready.end(), [](const auto& A, const auto& B) { return FState::Later(B, A); });
 		// Keep unexecuted entries queued even if an exception unwinds this frame.
-		while (!S.Ready.empty() && S.World.CanContinueTicking(S.World.GetCurrentLevel()))
+		while (!S.Ready.empty() && S.World.CanContinueTicking(S.World.GetRootLevel()))
 		{
 			auto Entry = std::move(S.Ready.front()); S.Ready.pop_front();
 			if (!Entry.IsCurrent()) continue;

@@ -92,7 +92,7 @@ namespace
             ScenePackage = CreatePackage(Path);
             auto* World = NewObject<DWorld>(Host.Get(), "PropertyWorld"); World->SetWorldType(EWorldType::Editor);
             ASSERT_NO_THROW(World->InitializeSubsystems());
-            EditLevel = NewObject<DLevel>(ScenePackage.Get(), "PropertyLevel"); ASSERT_TRUE(World->SetCurrentLevel(EditLevel));
+            EditLevel = NewObject<DLevel>(ScenePackage.Get(), "PropertyLevel"); ASSERT_TRUE(World->SetRootLevel(EditLevel));
             FEditorEngineTestAccess::SetEditorWorld(*Host, World);
             if (WithActor) { EditActor = EditLevel->SpawnActor<AReflectionActor>("Editable"); ASSERT_NE(EditActor, nullptr); }
             Host->GetEditorSubsystem<DReflectionService>()->EditTarget = EditActor;
@@ -1264,7 +1264,7 @@ cleanup = Cleanup()
     {
         auto* World = NewObject<DWorld>(Host.Get(), "ScriptWorld"); World->SetWorldType(EWorldType::Editor);
         ASSERT_NO_THROW(World->InitializeSubsystems());
-        auto* Level = NewObject<DLevel>(World, "ScriptLevel"); ASSERT_TRUE(World->SetCurrentLevel(Level));
+        auto* Level = NewObject<DLevel>(World, "ScriptLevel"); ASSERT_TRUE(World->SetRootLevel(Level));
         FEditorEngineTestAccess::SetEditorWorld(*Host, World);
         FScopedEditorScriptCall Outer({Host.Get(), Tools->GetService()->GetSessionId()});
         EXPECT_EQ(Outer.ResolveEditAccess(*Level), EEditorScriptTargetAccess::Unavailable);

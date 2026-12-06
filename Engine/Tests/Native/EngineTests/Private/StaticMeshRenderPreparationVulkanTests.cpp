@@ -4583,7 +4583,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 		} Cleanup{World.Get(), SceneOwner};
 		ASSERT_NO_THROW(World->InitializeSubsystems());
 		auto* Level = NewObject<DLevel>(World.Get(), NAME_None);
-		ASSERT_TRUE(World->SetCurrentLevel(Level)); World->SetRenderScene(&Scene);
+		ASSERT_TRUE(World->SetRootLevel(Level)); World->SetRenderScene(&Scene);
 		auto* Actor = Level->SpawnActor<AActor>(); ASSERT_NE(Actor, nullptr);
 		auto* Component = Cast<DStaticMeshComponent>(Actor->AddInstanceComponent(DStaticMeshComponent::StaticClass()));
 		ASSERT_NE(Component, nullptr); Component->SetStaticMesh(Mesh);
@@ -5356,7 +5356,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 	auto AddComponent = [&](DWorld& World, FSceneInterface& Scene) -> DStaticMeshComponent* {
 		World.InitializeSubsystems();
 		auto* Level = NewObject<DLevel>(&World, NAME_None);
-		if (!World.SetCurrentLevel(Level)) return nullptr;
+		if (!World.SetRootLevel(Level)) return nullptr;
 		World.SetRenderScene(&Scene);
 		auto* Actor = Level->SpawnActor<AActor>();
 		auto* Component = Cast<DStaticMeshComponent>(Actor->AddInstanceComponent(DStaticMeshComponent::StaticClass()));
@@ -6166,8 +6166,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, DefaultLitSpecularMatchesForwardDe
         FSceneTestOwner Scene;
         TStrongObjectPtr<DWorld> World(NewObject<DWorld>(Durin::GetTransientPackage(),"SpecularWorld"));
         World->InitializeSubsystems(); World->SetRenderScene(&*Scene);
-        struct FWorldCleanup { DWorld* World; ~FWorldCleanup() { World->SetCurrentLevel(nullptr); World->SetRenderScene(nullptr); World->CleanupWorld(); } } WorldCleanup{World.Get()};
-        ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World.Get(),"SpecularLevel")));
+        struct FWorldCleanup { DWorld* World; ~FWorldCleanup() { World->SetRootLevel(nullptr); World->SetRenderScene(nullptr); World->CleanupWorld(); } } WorldCleanup{World.Get()};
+        ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World.Get(),"SpecularLevel")));
         auto* SkyLight=World->SpawnActor<ASkyLightActor>("SpecularSky")->GetSkyLightComponent();
         SkyLight->SetEnabled(false); SkyLight->SetRefreshPolicy(false,60.f);
         TStrongObjectPtr<DTextureCube> Sky(NewObject<DTextureCube>());
@@ -6585,12 +6585,12 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 			DWorld* World;
 			~FWorldCleanup()
 			{
-				World->SetCurrentLevel(nullptr);
+				World->SetRootLevel(nullptr);
 				World->SetRenderScene(nullptr);
 				World->CleanupWorld();
 			}
 		} WorldCleanup{World.Get()};
-		ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World.Get(), "SpecularLevel")));
+		ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World.Get(), "SpecularLevel")));
 		auto* SkyLight = World->SpawnActor<ASkyLightActor>("SpecularSky")->GetSkyLightComponent();
 		SkyLight->SetEnabled(false);
 		SkyLight->SetRefreshPolicy(false, 60.f);
@@ -7487,12 +7487,12 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 		DWorld* World;
 		~FWorldCleanup()
 		{
-			World->SetCurrentLevel(nullptr);
+			World->SetRootLevel(nullptr);
 			World->SetRenderScene(nullptr);
 			World->CleanupWorld();
 		}
 	} WorldCleanup{World};
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	FlushRenderingCommands();
 	FByteBuffer DirectPixels;
 	for (const auto& [Name, GPU, ExpectedVisible] : {std::tuple{"AllVisible", false, 64u},

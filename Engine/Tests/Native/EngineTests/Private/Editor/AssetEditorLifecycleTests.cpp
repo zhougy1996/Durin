@@ -685,12 +685,12 @@ namespace
 		EXPECT_FALSE(Error.empty());
 		World->SetWorldType(EWorldType::Editor);
 		World->InitializeSubsystems(Host.Get());
-		ASSERT_TRUE(World->SetCurrentLevel(Level));
+		ASSERT_TRUE(World->SetRootLevel(Level));
 		FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 		// Loading succeeded; first-frame presentation remains a separate startup gate.
 		EXPECT_EQ(EHostStartupState::Pending, Host->GetStartupCompletion(Error));
 		EXPECT_TRUE(Error.empty());
-		ASSERT_TRUE(World->SetCurrentLevel(nullptr));
+		ASSERT_TRUE(World->SetRootLevel(nullptr));
 		EXPECT_EQ(EHostStartupState::Failed, Host->GetStartupCompletion(Error));
 	}
 

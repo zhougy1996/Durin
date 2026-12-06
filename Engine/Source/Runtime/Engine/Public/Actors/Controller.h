@@ -20,7 +20,7 @@ namespace Durin
 		ENGINE_API explicit AController(const FObjectInitializer& ObjectInitializer);
 		ENGINE_API auto Possess(APawn* Pawn) -> void;
 		ENGINE_API auto UnPossess() -> void;
-		ENGINE_API auto EndPlay() -> void override;
+		ENGINE_API auto EndPlay(EEndPlayReason Reason) -> void override;
 
 		auto GetPawn() const -> APawn* { return Pawn.Get(); }
 

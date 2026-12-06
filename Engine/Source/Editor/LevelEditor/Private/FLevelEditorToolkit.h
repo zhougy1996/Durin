@@ -70,6 +70,7 @@ namespace Durin::LevelEditor
 		// Handled means the workspace owns the request and reports any execution failure.
 		auto RequestOpenLevel(const FSoftObjectPath& Path) -> EAssetCommandResult;
 		LEVELEDITOR_API auto RequestCloseLevel() -> EAssetCommandResult;
+		LEVELEDITOR_API auto SetRootGameMode(DClass* GameMode) -> bool;
 		LEVELEDITOR_API auto RequestSaveAs() -> EAssetCommandResult;
 		// Reports whether the decision advanced, cancelled, or successfully completed the request.
 		LEVELEDITOR_API auto ResolveUnsavedLevel(EUnsavedLevelDialogDecision Decision) -> bool;
@@ -132,7 +133,8 @@ namespace Durin::LevelEditor
 		auto IsAwaiting(ELevelRequestPhase Phase) const -> bool;
 		auto BeginTransition(ELevelOperation Operation, std::string Path = {}) -> void;
 		auto ShowUnsavedLevelPrompt() -> void;
-		auto RefreshOpenLevelConfirmation() -> bool;
+		auto GetOtherDirtyMaps(ELevelOperation Operation) const -> std::vector<TWeakObjectPtr<DPackage>>;
+		auto RefreshMapConfirmation() -> bool;
 		auto CancelStaleRequest() -> void;
 		auto CompletePendingTransition() -> bool;
 		auto SetError(std::string Message) -> void;

@@ -7,6 +7,7 @@
 namespace Durin
 {
 	class DClass;
+	class DWorld;
 	class DGameMapsSettings;
 	struct FProjectInfo;
 
@@ -76,6 +77,8 @@ namespace Durin
 		explicit operator bool() const { return static_cast<bool>(Result); }
 		auto HasNativeGameplay() const -> bool { return GameModeClass != nullptr; }
 	};
+
+	ENGINE_API auto ResolveWorldGameMode(const DWorld& World, std::optional<DClass*> Override = {}) -> FNativeGameModeResolution;
 
 	// Loads the configured logical module and resolves only the exact qualified AGameMode class.
 	ENGINE_API auto ResolveNativeGameMode(const FProjectGameSettings& Settings) -> FNativeGameModeResolution;

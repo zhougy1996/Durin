@@ -389,7 +389,7 @@ namespace
 			World = Durin::NewObject<Durin::DWorld>(&Engine, "MaterialTestWorld");
 			EXPECT_NO_THROW(World->InitializeSubsystems());
 			Durin::AddToRoot(World.Get());
-			World->SetCurrentLevel(Durin::NewObject<Durin::DLevel>(World.Get(), "MaterialTestLevel"));
+			World->SetRootLevel(Durin::NewObject<Durin::DLevel>(World.Get(), "MaterialTestLevel"));
 			Engine.SetWorld(World.Get());
 		}
 

@@ -155,7 +155,7 @@ TEST(FWorldActorTests, StreamedPlayerStartPlacesBootstrapAndRestartInPersistentL
 	using namespace Durin;
 	auto* World = CreateEmptyWorld();
 	auto* Root = World->InitializePersistentLevel();
-	ASSERT_TRUE(World->SetCurrentLevel(Root));
+	ASSERT_TRUE(World->SetRootLevel(Root));
 	auto* Child = NewObject<DLevel>(World, "StartInstance");
 	FWorldLevelTestAccess::Attach(*World, Child);
 	auto* Start = Child->SpawnActor<APlayerStart>("OnlyStart");
@@ -182,12 +182,44 @@ TEST(FWorldActorTests, StreamedPlayerStartPlacesBootstrapAndRestartInPersistentL
 	CollectGarbage(EObjectFlags::Standalone);
 }
 
+TEST(FWorldTests, EditorSelectionPreservesActiveLevelsAndChangesDefaultSpawnTarget)
+{
+	using namespace Durin;
+	auto* World = CreateEmptyWorld(nullptr, EWorldType::Editor);
+	auto* Root = World->InitializePersistentLevel();
+	ASSERT_TRUE(World->SetRootLevel(Root));
+	auto* Camera = World->SpawnActor<ACameraActor>();
+	ASSERT_NE(Camera, nullptr);
+	auto* Child = NewObject<DLevel>(World, "EditingChild");
+	EXPECT_FALSE(World->SetCurrentLevel(Child));
+	FWorldLevelTestAccess::Attach(*World, Child);
+	World->BeginPlay();
+	const auto Timer = World->GetTimerManager().SetTimerForNextTick([] {});
+	ASSERT_TRUE(World->GetTimerManager().IsTimerActive(Timer));
+	EXPECT_TRUE(World->SetCurrentLevel(Child));
+	EXPECT_FALSE(World->SetCurrentLevel(Child));
+	EXPECT_FALSE(World->SetCurrentLevel(nullptr));
+	EXPECT_EQ(World->GetCurrentLevel(), Child);
+	EXPECT_EQ(World->GetRootLevel(), Root);
+	EXPECT_EQ(World->GetLevels().size(), 2u);
+	EXPECT_TRUE(Camera->GetCameraComponent()->IsRegistered());
+	EXPECT_TRUE(World->GetTimerManager().IsTimerActive(Timer));
+	auto* Placed = World->SpawnActor<AActor>();
+	ASSERT_NE(Placed, nullptr);
+	EXPECT_EQ(Placed->GetLevel(), Child);
+	World->EndPlay();
+	FWorldLevelTestAccess::Detach(*World, Child);
+	EXPECT_EQ(World->GetCurrentLevel(), Root);
+	MarkObjectHierarchyAsGarbage(World);
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
 TEST(FWorldTests, SpawnSelectsExplicitThenOwnerThenPersistentLevel)
 {
 	using namespace Durin;
 	auto* Host = CreateEmptyWorld();
 	auto* Root = Host->InitializePersistentLevel();
-	ASSERT_TRUE(Host->SetCurrentLevel(Root));
+	ASSERT_TRUE(Host->SetRootLevel(Root));
 	auto* Child = NewObject<DLevel>(Host, "RoomInstance");
 	FWorldLevelTestAccess::Attach(*Host, Child);
 	ASSERT_EQ(Host->GetLevels().size(), 2u);
@@ -248,7 +280,7 @@ TEST(FWorldTests, SpawnSelectsExplicitThenOwnerThenPersistentLevel)
 	EXPECT_EQ(Child->SpawnActor<AActor>("Retired"), nullptr);
 	EXPECT_EQ(Root->GetActors().size(), 3u);
 	EXPECT_EQ(Child->GetActors().size(), 1u);
-	EXPECT_TRUE(Host->SetCurrentLevel(nullptr, false));
+	EXPECT_TRUE(Host->SetRootLevel(nullptr, false));
 	EXPECT_TRUE(Host->GetLevels().empty());
 	MarkObjectHierarchyAsGarbage(Host);
 	MarkObjectHierarchyAsGarbage(Foreign);
@@ -783,7 +815,7 @@ TEST(FLevelAssetTests, SavesLoadsTransformsAttachmentsCameraAndDefaultComponents
 
 	Durin::TStrongObjectPtr<Durin::DLevel> LoadedOwner(Loaded);
 	Durin::DWorld* World = CreateWorld();
-	ASSERT_TRUE(World->SetCurrentLevel(Loaded));
+	ASSERT_TRUE(World->SetRootLevel(Loaded));
 	EXPECT_EQ(World->GetActors().size(), 2u);
 	EXPECT_EQ(Loaded->GetWorld(), World);
 	Durin::MarkObjectHierarchyAsGarbage(World);

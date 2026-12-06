@@ -43,8 +43,8 @@ rejected before activation.
 
 Gameplay code can call `World->SpawnActor<T>(Params)` with
 `FActorSpawnParameters`. `OverrideLevel` selects the destination first, followed
-by `Owner->GetLevel()`, then the persistent level. Preview hosts and legacy
-root replacements use their attached root. An owner must be a live member of the
+by `Owner->GetLevel()`, then the current level. Game, PIE and preview hosts use their attached root.
+An editor World defaults to its root and may select another attached Level. An owner must be a live member of the
 same host even when an override is supplied. A rejected request returns null
 before adding an actor. `Name` and `NameMode` apply in the chosen level.
 `Actor->GetLevel()` returns its structural Outer. `Actor->GetOwner()` resolves a
@@ -99,8 +99,22 @@ retention and persistence admission; see
 [Actor structure commands](../../Editor/Architecture/LevelEditing/ViewportEditing.md#actor-structure-commands).
 
 The editor activates the authored World. Game travel prepares an independent
-copy before committing it. Each active World forwards actor operations to its
-current level and registers or unregisters components on activation changes.
+copy before committing it. Hosts attach and detach the runtime root through `SetRootLevel`.
+`GetRootLevel` identifies that attachment, including preview and replacement roots.
+In an editor World, `SetCurrentLevel` selects an existing scene member for
+placement and current-level iteration. It returns true only for a change.
+Selection preserves scene membership, component registration, and timers.
+Removing a selected member restores the root as the default editing target.
+
+In the Level Editor, File > Edit Level selects the persistent level or an
+authored direct placement. Selecting a placement mounts its source map's
+persistent level in the editor World. One source can be edited through one
+placement at a time. Actor placement and component edits therefore dirty the
+source package. The placement transform belongs to the parent map and supplies
+a transient parent frame for the child. Saving preserves child-local transforms.
+Save writes dirty source maps even after switching the edit target back to the
+root. Closing or switching maps lists dirty packages for Save, Discard or Cancel.
+Game and PIE streaming continue to create independent instances.
 Inspect the level's Outer for structural ownership before activation.
 `DLevel::GetWorld()` reports the active world and clears on detachment.
 The persistent level survives detachment while the World owns it. Each active
@@ -132,8 +146,7 @@ Static-mesh components persist cross-package references to `DStaticMesh`
 assets. A static-mesh asset serializes canonical imported geometry, an optional
 schema-2 reimport hint, exact imported-data identity, and build settings;
 CPU/GPU render data is restored from DDC or rebuilt from canonical authored
-geometry. Version one intentionally supports a single active level and does not
-include sub-level streaming, PIE cloning, or Save As.
+geometry. Game and PIE support streamed sublevels. PIE and Save As duplicate the map World.
 
 The editor opens the optional `Editor.StartupMap`, and standalone play opens
 `Game.DefaultLevel`. `DGameMapsSettings` exposes both selections while
@@ -244,6 +257,15 @@ playing Actor. Spawn is accepted while stopped, beginning, or playing. A Spawn
 while beginning or playing dispatches Actor BeginPlay exactly once through the
 Spawn path. Spawn is rejected before allocation while the World is ending.
 Repeated or recursive World BeginPlay and EndPlay calls are idempotent.
+
+Actor and component `EndPlay(EEndPlayReason)` callbacks receive the cause
+of the current play interval ending. Overrides forward the reason to their
+base implementation. Explicit destruction sends `Destroyed`. Hiding a
+streamed level sends `RemovedFromWorld`. Showing it again starts another
+play interval on the same objects. Map replacement and root transitions send
+`LevelTransition`, stopping PIE sends `EndPlayInEditor`, and host shutdown
+sends `Quit`. A plain `World->EndPlay()` also defaults to `Quit`. Deferred
+EndPlay requests preserve the first requested reason through callback unwind.
 
 `AController::Possess`, `APlayerController::SetViewTarget`, and
 `DWorld::BeginPlay` are synchronous `void` commands, matching the UE interface
@@ -367,7 +389,7 @@ Level. A callback-driven clear or replacement stops the captured lifecycle
 batch after the Level identity changes. During World EndPlay, Spawn is rejected
 before object allocation.
 
-`SetCurrentLevel` is an immediate stopped-World operation.
+`SetRootLevel` is an immediate stopped-World operation.
 `RequestLevelTransition` retains the requested Level and, when applicable, the
 active native game-mode class. The next World tick ends the old play session,
 activates the requested Level, and resumes play. Only one pending transition is

@@ -61,7 +61,7 @@ namespace
 	auto CreateWorld(Durin::DObject* Outer = nullptr, Durin::EWorldType Type = Durin::EWorldType::Game) -> Durin::DWorld*
 	{
 		Durin::DWorld* World = CreateEmptyWorld(Outer, Type);
-		EXPECT_TRUE(World->SetCurrentLevel(Durin::NewObject<Durin::DLevel>(World, "TestLevel")));
+		EXPECT_TRUE(World->SetRootLevel(Durin::NewObject<Durin::DLevel>(World, "TestLevel")));
 		return World;
 	}
 

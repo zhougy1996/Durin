@@ -96,11 +96,11 @@ namespace Durin::LevelEditor
 		FLevelEditorContext& Context, const std::function<bool()>& FinishEdits, FPlayRequest& Request) const -> bool
 	{
 		if (!Context.GetLevel() || (FinishEdits && !FinishEdits())) return false;
-		Request.SourceLevel = Context.GetLevel();
+		Request.SourceLevel = Context.GetWorld()->GetRootLevel();
 		if (Request.StartLocation != EPlayStartLocation::EditorCamera) return true;
 
 		FLevelViewportCameraState Camera;
-		if (!CaptureCameraState(Request.SourceLevel, Camera))
+		if (!CaptureCameraState(Context.GetLevel(), Camera))
 		{
 			Context.SetError("The editor camera is unavailable.");
 			return false;

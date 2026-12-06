@@ -78,6 +78,7 @@ namespace Durin
 	private:
 		auto SpawnActorInternal(DClass* ActorClass, FName InName, bool bDispatchBeginPlay, ESpawnActorNameMode NameMode, AActor* Owner) -> AActor*;
 		auto FinishActorPublication(AActor* Actor) -> void;
+		auto SetInstanceTransform(std::optional<FTransform> Transform) -> void;
 		auto RefreshInstanceTransform(AActor& Actor) -> void;
 		auto ActivateActor(AActor* Actor) -> void;
 		auto CanEditActorMembership(const AActor* Actor) const -> bool;
@@ -99,6 +100,7 @@ namespace Durin
 
 		friend class AActor;
 		friend class DWorld;
+		friend class DLevelStreaming;
 		friend class FWorldPartitionCook;
 		friend struct FWorldLevelTestAccess;
 		friend class FTickFunction;

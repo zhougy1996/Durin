@@ -68,8 +68,7 @@ namespace Durin::LevelEditor
 	{
 		auto& Request = PendingLevelRequest.emplace(FPendingLevelRequest{
 			.Operation = Operation, .SourceLevel = FObjectKey(GetEditorLevel()), .TargetPath = std::move(Path)});
-		if (Operation == ELevelOperation::OpenLevel)
-			Request.OtherDirtyMaps = EditorOwner.Get()->GetOtherDirtyMapPackagesForLoad();
+		Request.OtherDirtyMaps = GetOtherDirtyMaps(Operation);
 		if (!IsCurrentLevelDirty() && Request.OtherDirtyMaps.empty())
 		{
 			CompletePendingTransition();
@@ -94,13 +93,20 @@ namespace Durin::LevelEditor
 		LevelDialogs.OpenUnsaved(std::move(Message));
 	}
 
-	auto FLevelEditorToolkit::RefreshOpenLevelConfirmation() -> bool
+	auto FLevelEditorToolkit::GetOtherDirtyMaps(ELevelOperation Operation) const -> std::vector<TWeakObjectPtr<DPackage>>
+	{
+		auto* Editor = EditorOwner.Get();
+		if (Operation == ELevelOperation::OpenLevel) return Editor->GetOtherDirtyMapPackagesForLoad();
+		return Editor->GetEditedSublevelPackages(true);
+	}
+
+	auto FLevelEditorToolkit::RefreshMapConfirmation() -> bool
 	{
 		auto& Request = *PendingLevelRequest;
 		const auto* Editor = EditorOwner.Get();
-		if (!Editor || Request.Operation != ELevelOperation::OpenLevel) return false;
+		if (!Editor || Request.Operation == ELevelOperation::SaveAs) return false;
 
-		auto DirtyMaps = Editor->GetOtherDirtyMapPackagesForLoad();
+		auto DirtyMaps = GetOtherDirtyMaps(Request.Operation);
 		const bool bNeedsConfirmation = std::ranges::any_of(DirtyMaps, [&](const auto& Map) {
 			return !std::ranges::contains(Request.OtherDirtyMaps, Map.GetKey(), &TWeakObjectPtr<DPackage>::GetKey);
 		});
@@ -167,7 +173,7 @@ namespace Durin::LevelEditor
 			CancelStaleRequest();
 			return false;
 		}
-		if (RefreshOpenLevelConfirmation()) return false;
+		if (RefreshMapConfirmation()) return false;
 		if (Decision == EUnsavedLevelDialogDecision::Save)
 		{
 			for (const auto& Map : Request.OtherDirtyMaps)
@@ -216,7 +222,7 @@ namespace Durin::LevelEditor
 			LevelDialogs.SetError(Error.empty() ? "The current level could not be saved." : std::move(Error));
 			return false;
 		}
-		if (RefreshOpenLevelConfirmation()) return true;
+		if (RefreshMapConfirmation()) return true;
 		return CompletePendingTransition();
 	}
 
@@ -282,6 +288,14 @@ namespace Durin::LevelEditor
 		const TStrongObjectPtr<DPackage> Package(World->GetPackage());
 		WorkspaceSettings.CaptureViewportState(*Context, *SceneViewportPanel);
 		WorkspaceSettings.Save(SceneViewportPanel);
+		const auto DirtyChildren = EditorOwner.Get()->GetEditedSublevelPackages(true);
+		for (const auto& Child : DirtyChildren)
+			if (auto* ChildPackage = Child.Get(); ChildPackage && !DEditorLoadingAndSavingUtils::SavePackages(std::array{ChildPackage}, true))
+			{
+				SetError("Could not save " + ChildPackage->GetPackagePath());
+				return false;
+			}
+		if (!DirtyChildren.empty() && !Package->IsDirty()) return true;
 		const auto Result = SavePackageDetailed(Package.Get());
 		const bool Saved = Result.Succeeded();
 		if (!Saved)

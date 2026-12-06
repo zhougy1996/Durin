@@ -36,7 +36,7 @@ namespace Durin
 			if (!IsValid(this) || IsBeingDestroyed())
 				throw std::runtime_error("Component was retired by a removal callback.");
 		};
-		if (HasBegunPlay()) { RouteEndPlay(); CheckLive(); }
+		if (HasBegunPlay()) { RouteEndPlay(EEndPlayReason::RemovedFromWorld); CheckLive(); }
 		if (bHasBeenInitialized) { UninitializeComponent(); CheckLive(); }
 		UnregisterComponent();
 		CheckLive();
@@ -160,7 +160,7 @@ namespace Durin
 
 	auto DActorComponent::OnComponentPendingKill() -> void
 	{
-		RouteEndPlay();
+		RouteEndPlay(EEndPlayReason::Destroyed);
 		if (bHasBeenInitialized) UninitializeComponent();
 		ExecuteUnregisterEvents();
 		if (bHasBeenCreated)
@@ -198,29 +198,27 @@ namespace Durin
 			PrimaryComponentTick.NotifyEligibilityChanged();
 		}
 
-		if (bEndPlayRequested)
-		{
-			bEndPlayRequested = false;
-			RouteEndPlay();
-		}
+		if (PendingEndPlayReason) RouteEndPlay(*PendingEndPlayReason);
 
 		if (DestructionState == EComponentDestructionState::Requested) DestroyComponent();
 	}
 
-	auto DActorComponent::RouteEndPlay() -> void
+	auto DActorComponent::RouteEndPlay(EEndPlayReason Reason) -> void
 	{
 		if (PlayState == EComponentPlayState::NotBegun || PlayState == EComponentPlayState::EndingPlay) return;
 		if (PlayState == EComponentPlayState::BeginningPlay)
 		{
-			bEndPlayRequested = true;
+			if (!PendingEndPlayReason) PendingEndPlayReason = Reason;
 			return;
 		}
 
+		Reason = PendingEndPlayReason.value_or(Reason);
+		PendingEndPlayReason.reset();
 		PrimaryComponentTick.CancelPendingTick();
 		PlayState = EComponentPlayState::EndingPlay;
 		if (auto* Level = GetOwner() ? Cast<DLevel>(GetOwner()->GetOuter()) : nullptr; Level && Level->GetWorld())
 			Level->GetWorld()->GetTimerManager().ClearAllTimersForObject(this);
-		try { EndPlay(); }
+		try { EndPlay(Reason); }
 		catch (...) { PlayState = EComponentPlayState::NotBegun; throw; }
 		if (PlayState == EComponentPlayState::EndingPlay) PlayState = EComponentPlayState::NotBegun;
 
@@ -237,7 +235,7 @@ namespace Durin
 		(void)DeltaSeconds;
 	}
 
-	auto DActorComponent::EndPlay() -> void
+	auto DActorComponent::EndPlay(EEndPlayReason Reason) -> void
 	{
 	}
 

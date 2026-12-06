@@ -52,7 +52,7 @@ namespace Durin::RoadNet
 		auto GetDefaultPawnClass() const -> DClass* override;
 	protected:
 		auto BeginPlay() -> void override;
-		auto EndPlay() -> void override;
+		auto EndPlay(EEndPlayReason Reason) -> void override;
 	private:
 		struct FCellListener
 		{

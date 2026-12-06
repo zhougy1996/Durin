@@ -449,7 +449,7 @@ TEST(RoadSceneIntegration, HardReferencesBundleAcrossCellsAndSurviveStreaming)
 	TStrongObjectPtr<DWorld> Host(*Copy);
 	Host->SetWorldType(EWorldType::Game);
 	Host->InitializeSubsystems();
-	ASSERT_TRUE(Host->SetCurrentLevel(Host->GetPersistentLevel()));
+	ASSERT_TRUE(Host->SetRootLevel(Host->GetPersistentLevel()));
 	Host->BeginPlay({.GameModeClass = AGameMode::StaticClass()});
 	ASSERT_TRUE(Host->GetDefaultPawn());
 	ASSERT_EQ(Host->GetStreamingLevels().size(), 1u);

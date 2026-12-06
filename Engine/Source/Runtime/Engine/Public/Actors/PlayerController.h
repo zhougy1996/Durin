@@ -34,7 +34,7 @@ namespace Durin
 		// Derived controllers translate logical actions into source-neutral Pawn intent.
 		ENGINE_API virtual auto BuildControlIntent(const FInputActionSnapshot& Input) const -> FPawnControlIntent;
 		ENGINE_API auto OnPossessedPawnChanged(APawn* PreviousPawn, APawn* NewPawn) -> void override;
-		ENGINE_API auto EndPlay() -> void override;
+		ENGINE_API auto EndPlay(EEndPlayReason Reason) -> void override;
 		ENGINE_API auto OnActorDestroyed() -> void override;
 
 	private:

@@ -124,7 +124,7 @@ captured resume-play request. An admitted generic Tickable batch also completes
 before owner cleanup; explicitly disabling or unregistering a later Tickable still prevents its callback.
 
 World operations, rather than individual subsystem callbacks, define the
-non-reentrant execution boundary. `SetCurrentLevel` rejects operation reentry;
+non-reentrant execution boundary. `SetRootLevel` rejects operation reentry;
 use `RequestLevelTransition`. EndPlay and retirement requests close new work
 admission immediately but execute only after the complete operation, including
 Tick registry cleanup, exits. Input, Actor, Component, and Subsystem extensions

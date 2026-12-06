@@ -2348,7 +2348,7 @@ TEST_F(FContentBrowserModelTests, DeletionRejectsOpenLevelAndAllowsDeletionAfter
 	const std::filesystem::path File = TestPhysicalPath(*(FindPackageExact(Path)));
 	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
 	ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	FAssetDeleteModel DeleteModel(std::span<DObject* const>{});
 	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(DeleteModel);
 	EXPECT_FALSE(Packages.PreparePackages({.AssetPaths = {Path}}));
@@ -2359,7 +2359,7 @@ TEST_F(FContentBrowserModelTests, DeletionRejectsOpenLevelAndAllowsDeletionAfter
 	EXPECT_EQ(World->GetCurrentLevel(), Level);
 	EXPECT_FALSE(Level->IsGarbage());
 	EXPECT_TRUE(std::filesystem::exists(File));
-	ASSERT_TRUE(World->SetCurrentLevel(nullptr));
+	ASSERT_TRUE(World->SetRootLevel(nullptr));
 	World->CleanupWorld();
 	ASSERT_TRUE(Packages.PreparePackages({.AssetPaths = {Path}}));
 	ASSERT_TRUE(Packages.DeletePackages({.Delete = [&](auto& Removed) -> std::expected<void, UnifiedError::FError> {
@@ -2387,18 +2387,18 @@ TEST_F(FContentBrowserModelTests, DeletionRechecksLevelOpenedAfterConfirmationAn
 	FAssetDeleteModel DeleteModel(std::span<DObject* const>{});
 	auto& Packages = AssetToolsPrivate::FAssetDeleteModelAccess::GetImpl(DeleteModel);
 	ASSERT_TRUE(Packages.PreparePackages({.AssetPaths = {Path}}));
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	{ std::optional<UnifiedError::FError> Error; EXPECT_FALSE(Packages.ValidatePackages(&Error)); EXPECT_TRUE(Error && Error->Is(AssetWriteErrors::InUse)); }
 	uint32 Deletes = 0;
 	const auto Delete = [&](auto&) -> std::expected<void, UnifiedError::FError> { ++Deletes; return {}; };
 	EXPECT_FALSE(Packages.DeletePackages({.Delete = Delete}));
 	EXPECT_EQ(Deletes, 0u);
-	ASSERT_TRUE(World->SetCurrentLevel(nullptr));
+	ASSERT_TRUE(World->SetRootLevel(nullptr));
 	EXPECT_TRUE(Packages.ValidatePackages());
 	EXPECT_FALSE(Packages.DeletePackages({
 		.Delete = Delete,
 		.ValidateFiles = [&](FAssetDeletionFileIdentities& Identities, std::optional<UnifiedError::FError>* OutError) -> bool { if (OutError) OutError->reset();
-			if (!World->SetCurrentLevel(Level)) { if (OutError) *OutError = Durin::UnifiedError::FError{AssetWriteErrors::InUse, "Could not open level."}; return false; }
+			if (!World->SetRootLevel(Level)) { if (OutError) *OutError = Durin::UnifiedError::FError{AssetWriteErrors::InUse, "Could not open level."}; return false; }
 			const auto Identity = FFileHelper::HashFileXx128(File);
 			if (!Identity) { if (OutError) *OutError = Durin::UnifiedError::FError{AssetWriteErrors::IoError, Identity.error().GetMessage()}; return false; }
 			Identities.emplace(File.generic_string(), *Identity);
@@ -2409,7 +2409,7 @@ TEST_F(FContentBrowserModelTests, DeletionRechecksLevelOpenedAfterConfirmationAn
 	EXPECT_EQ(World->GetCurrentLevel(), Level);
 	EXPECT_FALSE(Level->IsGarbage());
 	EXPECT_TRUE(std::filesystem::exists(File));
-	ASSERT_TRUE(World->SetCurrentLevel(nullptr));
+	ASSERT_TRUE(World->SetRootLevel(nullptr));
 	World->CleanupWorld();
 }
 

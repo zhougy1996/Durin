@@ -210,7 +210,7 @@ configuration. The Maps page can apply both changes in one atomic update.
 `FProjectGameSettingsStore` reads the Game section for standalone startup, PIE,
 Cook, and the external asset-reference contributor.
 `DefaultLevel` is optional. `NativeModule` and `GameModeClass`
-must either both be absent/empty for lifecycle-only play or both be non-empty
+must either both be absent/empty for no project GameMode default or both be non-empty
 scalars. Updates to the default level preserve the native pair and unrelated
 YAML settings; the obsolete `Editor.DefaultLevel` route is not read as an
 alias. `DefaultLevel` names a package, not an exact object path. The package may

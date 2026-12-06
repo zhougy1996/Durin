@@ -3,6 +3,7 @@
 #include "Engine/Engine.h"
 #include "Engine/AssetManager.h"
 #include "Engine/World.h"
+#include "Engine/ProjectGameSettings.h"
 #include "Engine/StreamableManager.h"
 #include "Engine/Level.h"
 #include "Asset/Redirector.h"
@@ -67,7 +68,15 @@ namespace Durin
 	}
 	auto FMapChangeHandler::RetireCandidate() -> void
 	{
-		if (World) { auto* Retired = World.Get(); Retired->CleanupWorld(); World.Reset(); MarkObjectHierarchyAsGarbage(Retired); }
+		if (World)
+		{
+			auto* Retired = World.Get();
+			Retired->BeginTearingDown();
+			Retired->EndPlay(EEndPlayReason::LevelTransition);
+			Retired->CleanupWorld();
+			World.Reset();
+			MarkObjectHierarchyAsGarbage(Retired);
+		}
 		if (Scene) { Scene->Release(); Scene.reset(); }
 		if (Assets) Assets->CancelHandle();
 		Assets.reset();
@@ -84,7 +93,7 @@ namespace Durin
 		RetireCandidate();
 	}
 	FMapChangeHandler::FMapChangeHandler(DEngine& InHost, FMapChangeRequest Request)
-		: Host(InHost), Path(std::move(Request.Path)), GameMode(Request.GameMode),
+		: Host(InHost), Path(std::move(Request.Path)), GameMode(Request.GameMode), bStartPlay(Request.bStartPlay),
 		  Preload(std::move(Request.Preload)),
 		  OnComplete(std::move(Request.OnComplete))
 	{
@@ -125,11 +134,15 @@ namespace Durin
 	auto FMapChangeHandler::Cancel() -> void
 	{
 		CheckGameThread();
-		if (IsMapChangeComplete(Phase)) return;
+		if (bPublicationStarted || IsMapChangeComplete(Phase)) return;
 		if (bAdvancing)
 		{
 			bCancelRequested = true;
-			if (World) World->BeginTearingDown();
+			if (World)
+			{
+				World->BeginTearingDown();
+				World->EndPlay(EEndPlayReason::LevelTransition);
+			}
 			return;
 		}
 		Error = "Map change canceled.";
@@ -216,11 +229,13 @@ namespace Durin
 			World->InitializeSubsystems(&Host);
 			if (bCancelRequested) return;
 			if (World->IsShutdownRequested()) return Fail("Candidate World retired during initialization.");
-			if (!World->SetCurrentLevel(World->GetPersistentLevel())) return Fail("Level registration was rejected; the previous document remains active.");
+			if (!World->SetRootLevel(World->GetPersistentLevel())) return Fail("Level registration was rejected; the previous document remains active.");
 			if (bCancelRequested) return;
-			if (GameMode.has_value())
+			if (bStartPlay || GameMode.has_value())
 			{
-				World->BeginPlay({.GameModeClass = *GameMode});
+				const auto Mode = ResolveWorldGameMode(*World, GameMode);
+				if (!Mode) return Fail(Mode.Result.Message);
+				World->BeginPlay({.GameModeClass = Mode.GameModeClass});
 				if (World->GetPlayState() != EWorldPlayState::Playing) return Fail("The loaded World could not begin play. See World diagnostics for details.");
 				if (bCancelRequested) return;
 			}
@@ -234,6 +249,8 @@ namespace Durin
 		World->LevelResidency = std::move(Assets);
 		World->PackageWorldResidency = std::move(PackagedWorld);
 		Preload.reset();
+		// Scene adoption can invoke the departing World's EndPlay callbacks.
+		bPublicationStarted = true;
 		Host.AdoptSceneWorld(World.Get(), std::move(Scene), Id);
 		World.Reset();
 		SetPhase(EMapChangePhase::Committed);

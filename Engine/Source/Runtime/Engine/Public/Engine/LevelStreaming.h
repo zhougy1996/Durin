@@ -34,6 +34,8 @@ namespace Durin
 		TSoftObjectPtr<DWorld> WorldAsset;
 		DPROPERTY()
 		FTransform LevelTransform;
+		ENGINE_API auto SetLevelTransform(const FTransform& Transform) -> void;
+		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
 		DPROPERTY()
 		ELevelPlacementTarget InitialTarget = ELevelPlacementTarget::Unloaded;
 

@@ -34,6 +34,11 @@
 #include "Engine/World.h"
 #include "Engine/WorldSubsystem.h"
 #include "Engine/Actor.h"
+#include "Actors/CameraActor.h"
+#include "Actors/GameMode.h"
+#include "Actors/PlayerStart.h"
+#include "Actors/EditorActorSubsystem.h"
+#include "Engine/LevelStreaming.h"
 #include "Components/SceneComponent.h"
 #include "IRendererModule.h"
 #include "Rendering/SceneInterface.h"
@@ -327,7 +332,7 @@ namespace
 
 			World->SetWorldType(EWorldType::Editor);
 			World->InitializeSubsystems(Host.Get());
-			ASSERT_TRUE(World->SetCurrentLevel(Level));
+			ASSERT_TRUE(World->SetRootLevel(Level));
 			ASSERT_TRUE(Component->IsRegistered());
 			FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 			OriginalWorld = World;
@@ -443,6 +448,252 @@ namespace
 		EXPECT_EQ(Prompts, 0);
 		ASSERT_NE(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("SavedActor"), nullptr);
 		EXPECT_EQ(Host->GetEditorWorld()->GetCurrentLevel()->FindActorByName("SavedActor")->GetActorLabel(), "On disk");
+	}
+
+	TEST_F(FLevelMapLifecycleTests, ChildContentAndPlacementSaveToTheirOwningMaps)
+	{
+		FPackagePath ChildPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/Child", ChildPath));
+		DWorld* Source = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(ChildPath, Source));
+		ASSERT_TRUE(SavePackage(Source->GetPackage()));
+		auto* Entry = NewObject<DLevelStreaming>(World, "Room");
+		Entry->WorldAsset = Source;
+		Entry->LevelTransform.Translation.x = 10;
+		ASSERT_TRUE(World->AddStreamingLevel(Entry));
+		auto* Second = NewObject<DLevelStreaming>(World, "SecondRoom");
+		Second->WorldAsset = Source;
+		Second->LevelTransform.Translation.x = 40;
+		ASSERT_TRUE(World->AddStreamingLevel(Second));
+		ASSERT_TRUE(SavePackage(World->GetPackage()));
+
+		std::string Error;
+		ASSERT_TRUE(Host->MakeLevelCurrent(Entry, Error)) << Error;
+		ASSERT_EQ(World->GetCurrentLevel(), Source->GetPersistentLevel());
+		EXPECT_FALSE(World->GetPackage()->IsDirty());
+		EXPECT_FALSE(Source->GetPackage()->IsDirty());
+		auto* ActorEditor = Host->GetEditorSubsystem<DEditorActorSubsystem>();
+		ASSERT_NE(ActorEditor, nullptr);
+		FTransform Location;
+		Location.Translation.x = 12.;
+		auto* Placed = ActorEditor->SpawnActor(*World->GetCurrentLevel(), ACameraActor::StaticClass(), "Placed", Location, {false});
+		ASSERT_NE(Placed, nullptr);
+		EXPECT_EQ(Placed->GetPackage(), Source->GetPackage());
+		EXPECT_TRUE(Source->GetPackage()->IsDirty());
+		EXPECT_FALSE(World->GetPackage()->IsDirty());
+		auto Changes = Toolkit->GetUnsavedChanges();
+		ASSERT_EQ(Changes.size(), 1u);
+		EXPECT_EQ(Changes.front().ResourcePath, ChildPath.ToString());
+		ASSERT_TRUE(Toolkit->SaveCurrent());
+		EXPECT_FALSE(Source->GetPackage()->IsDirty());
+
+		auto Moved = Entry->LevelTransform;
+		Moved.Translation.x = 20;
+		Entry->SetLevelTransform(Moved);
+		EXPECT_EQ(Placed->GetActorTransform().Translation.x, 22.);
+		EXPECT_TRUE(World->GetPackage()->IsDirty());
+		EXPECT_FALSE(Source->GetPackage()->IsDirty());
+		ASSERT_TRUE(Toolkit->SaveCurrent());
+		ASSERT_NE(World->SpawnActor<AActor>("DiscardMe"), nullptr);
+
+		auto& LevelToolkit = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
+		ASSERT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Handled);
+		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(LevelEditor::EUnsavedLevelDialogDecision::Cancel));
+		ASSERT_EQ(World->GetCurrentLevel(), Source->GetPersistentLevel());
+		ASSERT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Handled);
+		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(LevelEditor::EUnsavedLevelDialogDecision::Discard));
+		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString())) << Diagnostic;
+		auto* Reloaded = Host->GetEditorWorld();
+		ASSERT_EQ(Reloaded->GetStreamingLevels().size(), 2u);
+		auto* Placement = Reloaded->GetStreamingLevels().front().Get();
+		EXPECT_EQ(Placement->LevelTransform.Translation.x, 20.);
+		ASSERT_TRUE(Host->MakeLevelCurrent(Placement, Error)) << Error;
+		auto* Child = Reloaded->GetCurrentLevel();
+		EXPECT_EQ(Child->GetPackage()->GetPackagePathIdentity(), ChildPath);
+		auto* Saved = Child->FindActorByName("Placed");
+		ASSERT_NE(Saved, nullptr);
+		EXPECT_EQ(Saved->GetRootComponent()->GetRelativeTransform().Translation.x, 2.);
+		EXPECT_EQ(Saved->GetActorTransform().Translation.x, 22.);
+		EXPECT_EQ(Child->FindActorByName("DiscardMe"), nullptr);
+		EXPECT_EQ(Reloaded->GetRootLevel()->FindActorByName("Placed"), nullptr);
+
+		ASSERT_TRUE(Saved->SetActorLabel("Saved on close"));
+		ASSERT_TRUE(Host->MakeLevelCurrent(Reloaded->GetStreamingLevels()[1].Get(), Error)) << Error;
+		EXPECT_EQ(Reloaded->GetCurrentLevel()->FindActorByName("Placed"), Saved);
+		EXPECT_EQ(Saved->GetActorTransform().Translation.x, 42.);
+		EXPECT_FALSE(Placement->IsLevelVisible());
+		EXPECT_FALSE(Reloaded->GetPackage()->IsDirty());
+		ASSERT_TRUE(Host->MakeLevelCurrent(nullptr, Error));
+		ASSERT_EQ(LevelToolkit.RequestCloseLevel(), EAssetCommandResult::Handled);
+		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(LevelEditor::EUnsavedLevelDialogDecision::Save));
+		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString())) << Diagnostic;
+		Reloaded = Host->GetEditorWorld();
+		ASSERT_TRUE(Host->MakeLevelCurrent(Reloaded->GetStreamingLevels().front().Get(), Error)) << Error;
+		ASSERT_NE(Reloaded->GetCurrentLevel()->FindActorByName("Placed"), nullptr);
+		EXPECT_EQ(Reloaded->GetCurrentLevel()->FindActorByName("Placed")->GetActorLabel(), "Saved on close");
+	}
+
+	TEST_F(FLevelMapLifecycleTests, PlayRestoresTheEditingPlacementAndIsolatesStreamedActors)
+	{
+		FPackagePath ChildPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/PlayChild", ChildPath));
+		DWorld* Child = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(ChildPath, Child));
+		ASSERT_TRUE(SavePackage(Child->GetPackage()));
+		auto* First = NewObject<DLevelStreaming>(World, "First");
+		auto* Second = NewObject<DLevelStreaming>(World, "Second");
+		for (auto* Entry : {First, Second})
+		{
+			Entry->WorldAsset = Child;
+			ASSERT_TRUE(World->AddStreamingLevel(Entry));
+		}
+		Second->LevelTransform.Translation.x = 40;
+		Second->InitialTarget = ELevelPlacementTarget::Visible;
+		FPackagePath OtherPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/PlayNeighbor", OtherPath));
+		DWorld* Neighbor = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(OtherPath, Neighbor));
+		ASSERT_TRUE(SavePackage(Neighbor->GetPackage()));
+		auto* Other = NewObject<DLevelStreaming>(World, "Neighbor");
+		Other->WorldAsset = Neighbor;
+		ASSERT_TRUE(World->AddStreamingLevel(Other));
+		ASSERT_TRUE(SavePackage(World->GetPackage()));
+		std::string Error;
+		ASSERT_TRUE(Host->MakeLevelCurrent(Other, Error)) << Error;
+		ASSERT_TRUE(Host->MakeLevelCurrent(Second, Error)) << Error;
+		auto* EditingLevel = World->GetCurrentLevel();
+		auto* Authored = World->SpawnActor<ACameraActor>("UnsavedCamera");
+		ASSERT_NE(Authored, nullptr);
+		const FPlayRequest Request{.SourceLevel = EditingLevel};
+
+		auto ExpectRestored = [&] {
+			EXPECT_EQ(Host->GetWorld(), World);
+			EXPECT_EQ(World->GetCurrentLevel(), EditingLevel);
+			EXPECT_FALSE(First->IsLevelVisible());
+			EXPECT_TRUE(Other->IsLevelVisible());
+			EXPECT_EQ(Other->GetLoadedLevel(), Neighbor->GetPersistentLevel());
+			EXPECT_EQ(Second->GetLoadedLevel(), EditingLevel);
+			EXPECT_TRUE(Second->IsLevelVisible());
+			EXPECT_EQ(EditingLevel->FindActorByName("UnsavedCamera"), Authored);
+			EXPECT_EQ(Authored->GetActorTransform().Translation.x, 40.);
+			EXPECT_TRUE(Child->GetPackage()->IsDirty());
+			EXPECT_FALSE(World->GetPackage()->IsDirty());
+		};
+		// Invalid gameplay bootstrap fails after the editor root has been detached.
+		ASSERT_FALSE(FEditorEngineTestAccess::StartPlaySession(*Host, Request, AActor::StaticClass(), &Error));
+		ExpectRestored();
+		ASSERT_TRUE(FEditorEngineTestAccess::StartPlaySession(*Host, Request, nullptr, &Error)) << Error;
+		auto* Play = Host->GetPlayWorld();
+		ASSERT_NE(Play, nullptr);
+		ASSERT_EQ(Play->GetStreamingLevels().size(), 3u);
+		auto* Runtime = Play->GetStreamingLevels()[1].Get();
+		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		while (!Runtime->IsLevelVisible() && std::chrono::steady_clock::now() < Deadline)
+		{
+			ProcessAsyncLoading(10, 100);
+			Play->UpdateLevelStreaming();
+			if (Runtime->GetCurrentState() == DLevelStreaming::ECurrentState::FailedToLoad) break;
+			std::this_thread::yield();
+		}
+		ASSERT_TRUE(Runtime->IsLevelVisible()) << Runtime->GetLastError();
+		auto* Instance = Runtime->GetLoadedLevel();
+		ASSERT_NE(Instance, EditingLevel);
+		auto* PlayCamera = Instance->FindActorByName("UnsavedCamera");
+		ASSERT_NE(PlayCamera, nullptr);
+		EXPECT_NE(PlayCamera, Authored);
+		ASSERT_TRUE(PlayCamera->SetActorLabel("PIE only"));
+		ASSERT_NE(Instance->SpawnActor<AActor>("PlayOnly"), nullptr);
+		Host->StopPlaySession();
+		ExpectRestored();
+		EXPECT_EQ(EditingLevel->FindActorByName("PlayOnly"), nullptr);
+		ASSERT_TRUE(Toolkit->SaveCurrent());
+		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString())) << Diagnostic;
+		auto* Reloaded = Host->GetEditorWorld();
+		ASSERT_TRUE(Host->MakeLevelCurrent(Reloaded->GetStreamingLevels()[1].Get(), Error)) << Error;
+		auto* SavedCamera = Reloaded->GetCurrentLevel()->FindActorByName("UnsavedCamera");
+		ASSERT_NE(SavedCamera, nullptr);
+		EXPECT_EQ(SavedCamera->GetActorLabel(), "UnsavedCamera");
+		EXPECT_EQ(Reloaded->GetCurrentLevel()->FindActorByName("PlayOnly"), nullptr);
+	}
+
+	TEST_F(FLevelMapLifecycleTests, GameModePickerEditsOnlyTheRootWhileEditingAChild)
+	{
+		FPackagePath ChildPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/GameModeChild", ChildPath));
+		DWorld* Child = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(ChildPath, Child));
+		ASSERT_TRUE(SavePackage(Child->GetPackage()));
+		auto* Entry = NewObject<DLevelStreaming>(World, "Room");
+		Entry->WorldAsset = Child;
+		ASSERT_TRUE(World->AddStreamingLevel(Entry));
+		ASSERT_TRUE(SavePackage(World->GetPackage()));
+		std::string Error;
+		ASSERT_TRUE(Host->MakeLevelCurrent(Entry, Error)) << Error;
+
+		auto& Editor = static_cast<LevelEditor::FLevelEditorToolkit&>(*Toolkit);
+		EXPECT_FALSE(Editor.SetRootGameMode(AActor::StaticClass()));
+		ASSERT_TRUE(Editor.SetRootGameMode(nullptr));
+		EXPECT_FALSE(World->GetPackage()->IsDirty());
+		const auto Mode = AGameMode::StaticClass()->GetQualifiedName();
+		ASSERT_TRUE(Editor.SetRootGameMode(AGameMode::StaticClass()));
+		EXPECT_EQ(World->DefaultGameMode, Mode);
+		EXPECT_TRUE(World->GetPackage()->IsDirty());
+		EXPECT_FALSE(Child->GetPackage()->IsDirty());
+		EXPECT_TRUE(Child->DefaultGameMode.IsNone());
+		ASSERT_TRUE(Toolkit->Undo());
+		EXPECT_TRUE(World->DefaultGameMode.IsNone());
+		ASSERT_TRUE(Toolkit->Redo());
+		EXPECT_EQ(World->DefaultGameMode, Mode);
+		EXPECT_EQ(World->GetCurrentLevel(), Child->GetPersistentLevel());
+		ASSERT_TRUE(Toolkit->SaveCurrent());
+		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString())) << Diagnostic;
+		EXPECT_EQ(Host->GetEditorWorld()->DefaultGameMode, Mode);
+		ASSERT_TRUE(Editor.SetRootGameMode(nullptr));
+		ASSERT_TRUE(Toolkit->SaveCurrent());
+		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString())) << Diagnostic;
+		EXPECT_TRUE(Host->GetEditorWorld()->DefaultGameMode.IsNone());
+	}
+
+	TEST_F(FLevelMapLifecycleTests, PlaySelectsTheSavedRootMapModeThenTheProjectDefault)
+	{
+		FWorkspaceProjectTestScope Project;
+		const auto SettingsPath = std::filesystem::path(GetCurrentProject()->ProjectDir) / "Configs" / "Project.yaml";
+		auto SetProjectMode = [&](std::string_view ClassName) {
+			std::ofstream Settings(SettingsPath);
+			Settings << "Game:\n  NativeModule: Engine\n  GameModeClass: " << ClassName << "\n";
+			return Settings.good();
+		};
+		ASSERT_TRUE(SetProjectMode("Missing::ProjectMode"));
+		World->DefaultGameMode = AGameMode::StaticClass()->GetQualifiedName();
+		ASSERT_NE(Level->SpawnActor<APlayerStart>("Start"), nullptr);
+		ASSERT_TRUE(SavePackage(World->GetPackage()));
+		FPackagePath InheritedPath;
+		ASSERT_TRUE(FPackagePath::TryCreate("/LevelDiskReload/Inherited", InheritedPath));
+		DWorld* Inherited = nullptr;
+		ASSERT_TRUE(CreatePackageLeafAssetForTesting(InheritedPath, Inherited));
+		ASSERT_NE(Inherited->GetPersistentLevel()->SpawnActor<APlayerStart>("Start"), nullptr);
+		ASSERT_TRUE(SavePackage(Inherited->GetPackage()));
+		const auto OtherMap = Inherited->GetObjectPath();
+		std::string Error;
+		ASSERT_TRUE(FEditorFileUtils::LoadMap(OtherMap)) << Diagnostic;
+		ASSERT_TRUE(FEditorFileUtils::LoadMap(Target.AssetPath.ToString())) << Diagnostic;
+		auto* Root = Host->GetEditorWorld()->GetRootLevel();
+		ASSERT_TRUE(Host->StartPlaySession(Root, &Error)) << Error;
+		ASSERT_NE(Host->GetPlayWorld()->GetGameMode(), nullptr);
+		EXPECT_EQ(Host->GetPlayWorld()->GetGameMode()->GetClass(), AGameMode::StaticClass());
+		Host->StopPlaySession();
+		ASSERT_TRUE(Host->StartPlaySession({.SourceLevel = Root, .GameMode = nullptr}, &Error)) << Error;
+		EXPECT_EQ(Host->GetPlayWorld()->GetGameMode(), nullptr);
+		Host->StopPlaySession();
+		ASSERT_TRUE(FEditorFileUtils::LoadMap(OtherMap)) << Diagnostic;
+		Root = Host->GetEditorWorld()->GetRootLevel();
+		ASSERT_FALSE(Host->StartPlaySession(Root, &Error));
+		EXPECT_NE(Error.find("Missing::ProjectMode"), std::string::npos) << Error;
+		ASSERT_TRUE(SetProjectMode("Durin::AGameMode"));
+		ASSERT_TRUE(Host->StartPlaySession(Root, &Error)) << Error;
+		ASSERT_NE(Host->GetPlayWorld()->GetGameMode(), nullptr);
+		EXPECT_EQ(Host->GetPlayWorld()->GetGameMode()->GetClass(), AGameMode::StaticClass());
+		Host->StopPlaySession();
 	}
 
 	TEST_F(FLevelMapLifecycleTests, SwitchingMapsSavesOrDiscardsAfterConfirmation)
@@ -1278,7 +1529,7 @@ namespace
 			auto* World = NewObject<DWorld>(Host, "LevelEditorWorld");
 			World->SetWorldType(EWorldType::Editor);
 			ASSERT_NO_THROW(World->InitializeSubsystems());
-			ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "Scene")));
+			ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World, "Scene")));
 			FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 			auto* AssetEditorSubsystem = Host->GetEditorSubsystem<DAssetEditorSubsystem>();
 			ASSERT_TRUE(Module.InitializeLevelEditor(*AssetEditorSubsystem, {}, [] {}));

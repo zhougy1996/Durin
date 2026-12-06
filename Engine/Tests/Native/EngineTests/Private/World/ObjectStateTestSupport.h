@@ -68,7 +68,7 @@ namespace Durin::Tests::ObjectState
 		}
 		auto OnUnregister() -> void override { DSceneComponent::OnUnregister(); ++Unregistered; }
 		auto BeginPlay() -> void override { DSceneComponent::BeginPlay(); ++Begun; }
-		auto EndPlay() -> void override { DSceneComponent::EndPlay(); ++Ended; }
+		auto EndPlay(EEndPlayReason Reason) -> void override { DSceneComponent::EndPlay(Reason); ++Ended; }
 		auto InitializeComponent() -> void override { DSceneComponent::InitializeComponent(); ++Initialized; }
 		auto UninitializeComponent() -> void override { DSceneComponent::UninitializeComponent(); ++Uninitialized; }
 		auto GetComponentInstanceData() const -> std::shared_ptr<Durin::FActorComponentInstanceData> override
@@ -139,7 +139,7 @@ namespace Durin::Tests::ObjectState
 			World = Durin::TStrongObjectPtr<Durin::DWorld>(Durin::NewObject<Durin::DWorld>());
 			World->SetWorldType(Type);
 			EXPECT_NO_THROW(World->InitializeSubsystems());
-			EXPECT_TRUE(World->SetCurrentLevel(Durin::NewObject<Durin::DLevel>(World.Get(), "Level")));
+			EXPECT_TRUE(World->SetRootLevel(Durin::NewObject<Durin::DLevel>(World.Get(), "Level")));
 		}
 		Durin::TStrongObjectPtr<Durin::DWorld> World;
 	};

@@ -18,6 +18,7 @@
 namespace Durin
 {
 	class DLevel;
+	class DLevelStreaming;
 }
 
 namespace Durin
@@ -74,6 +75,7 @@ namespace Durin
 		FVector3 CameraLocation{0.0};
 		FVector3 CameraTarget{1.0, 0.0, 0.0};
 		bool bSimulatePhysics = true;
+		std::optional<DClass*> GameMode;
 	};
 }
 
@@ -162,6 +164,8 @@ namespace Durin
 		// Synchronous engine operation with failure recovery and feedback.
 		DURINED_API auto Map_Load(const FSoftObjectPath& Path) -> bool;
 		// Dirty, saveable packages affected by a map load, excluding the current editor map.
+		DURINED_API auto MakeLevelCurrent(DLevelStreaming* Placement, std::string& Error) -> bool;
+		DURINED_API auto GetEditedSublevelPackages(bool bOnlyDirty = false) const -> std::vector<TWeakObjectPtr<DPackage>>;
 		DURINED_API auto GetOtherDirtyMapPackagesForLoad() const -> std::vector<TWeakObjectPtr<DPackage>>;
 		DURINED_API auto NewMap() -> DWorld*;
 		DURINED_API auto CloseMap(std::string& Error) -> bool;
@@ -182,10 +186,6 @@ namespace Durin
 		DURINED_API auto HandleGameInputMouseDown(const std::shared_ptr<FGenericWindow>& Window, EMouseButton Button) -> bool override;
 
 	private:
-		DURINED_API auto StartPlaySessionInternal(
-			const FPlayRequest& Request,
-			std::optional<DClass*> GameModeOverride,
-			std::string* OutError) -> bool;
 		auto AreHostConsumersIdle() -> bool override { return !bLoadingEditorMap && !bApplyingPlayChanges && Super::AreHostConsumersIdle(); }
 		auto EditorDestroyWorld() -> void;
 		auto PrepareEditorWorldTeardown(std::string& Error) -> bool;
@@ -197,6 +197,7 @@ namespace Durin
 		using DEngine::IsPreparingMapChange;
 		bool bLoadingEditorMap = false;
 		auto TeardownPlaySession() -> void;
+		auto RestoreEditorLevelsAfterPlay(DLevel* Root) -> void;
 		auto ReleaseRetiredPlaySessions(bool bReleaseAll = false) -> void;
 		auto SuspendPlayMouseCapture() -> void;
 		DURINED_API auto InitializePlayWindowViewportClient(
@@ -229,6 +230,9 @@ namespace Durin
 		// Authoritative world being edited; retained for the editor engine lifetime.
 		DPROPERTY(Transient)
 		TObjectPtr<DWorld> EditorWorld;
+		// Retain source edits even while PIE temporarily detaches the editor root.
+		DPROPERTY(Transient)
+		std::vector<TObjectPtr<DWorld>> EditedSublevelWorlds;
 
 		// Duplicated runtime world while a play session is active.
 		DPROPERTY(Transient)
@@ -237,6 +241,12 @@ namespace Durin
 		// Level currently loaded in the authoritative editor world.
 		DPROPERTY(Transient)
 		TObjectPtr<DLevel> EditorLevel;
+		struct FEditorPlacementBeforePlay
+		{
+			TWeakObjectPtr<DLevelStreaming> Placement;
+			bool bCurrent;
+		};
+		std::vector<FEditorPlacementBeforePlay> EditorPlacementsBeforePlay;
 
 		// Stopped PIE worlds remain alive until the render thread has consumed their
 		// scene-removal commands. This keeps Stop responsive without weakening proxy lifetime.

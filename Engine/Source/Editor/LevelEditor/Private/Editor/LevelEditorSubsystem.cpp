@@ -44,7 +44,7 @@ namespace Durin
 		if (!Editor->GetEditorWorld())
 		{ DURIN_WARN("Cannot begin PIE: the editor world is unavailable."); return; }
 		std::string Error;
-		if (!Editor->StartPlaySession(Editor->GetEditorWorld()->GetCurrentLevel(), &Error))
+		if (!Editor->StartPlaySession(Editor->GetEditorWorld()->GetRootLevel(), &Error))
 			DURIN_WARN("Cannot begin PIE: {}", Error);
 	}
 

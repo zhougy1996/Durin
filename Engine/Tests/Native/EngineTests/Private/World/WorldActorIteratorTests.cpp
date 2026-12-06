@@ -12,7 +12,7 @@ TEST(FActorIteratorTests, EmptyWorldAndLevelProduceEmptyRanges)
 	EXPECT_EQ(WithoutLevel.begin(), WithoutLevel.end());
 	EXPECT_EQ(WithoutLevel.GetInitialCandidateCount(), 0u);
 
-	ASSERT_TRUE(World->SetCurrentLevel(Durin::NewObject<Durin::DLevel>(World, "Level")));
+	ASSERT_TRUE(World->SetRootLevel(Durin::NewObject<Durin::DLevel>(World, "Level")));
 	Durin::FActorRange EmptyLevel(World);
 	EXPECT_EQ(EmptyLevel.begin(), EmptyLevel.end());
 	EXPECT_EQ(EmptyLevel.GetInitialCandidateCount(), 0u);
@@ -102,7 +102,7 @@ TEST(FActorIteratorTests, LevelReplacementInvalidatesCapturedCandidates)
 	auto It = Actors.begin();
 	ASSERT_NE(It, Actors.end());
 	Durin::DLevel* Replacement = Durin::NewObject<Durin::DLevel>(World, "Replacement");
-	ASSERT_TRUE(World->SetCurrentLevel(Replacement));
+	ASSERT_TRUE(World->SetRootLevel(Replacement));
 
 	EXPECT_EQ(It, Actors.end());
 	Durin::MarkObjectHierarchyAsGarbage(World);

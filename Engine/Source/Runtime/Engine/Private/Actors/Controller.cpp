@@ -67,10 +67,10 @@ namespace Durin
 	{
 	}
 
-	auto AController::EndPlay() -> void
+	auto AController::EndPlay(EEndPlayReason Reason) -> void
 	{
 		UnPossess();
-		Super::EndPlay();
+		Super::EndPlay(Reason);
 	}
 
 	auto AController::OnActorDestroyed() -> void

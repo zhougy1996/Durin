@@ -489,7 +489,7 @@ TEST(FLevelEditorViewportClientTests, SmoothsCombinedFlyNavigationConsistentlyAc
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "SmoothFlyLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	Durin::LevelEditor::FLevelEditorViewportClient SixtyHzClient;
 	Durin::LevelEditor::FLevelEditorViewportClient OneTwentyHzClient;
 
@@ -519,7 +519,7 @@ TEST(FLevelEditorViewportClientTests, CapsFlyMovementAcrossAnAbnormallyLongFrame
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "LongFlyFrameLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
 	const Durin::FVector3 InitialLocation = Client.GetCameraTransform().GetLocation();
 	Durin::LevelEditor::FLevelEditorViewportInput Input;
@@ -628,7 +628,7 @@ TEST(FLevelEditorViewportClientTests, SubmitsVisualizerForActorWithoutStaticMesh
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "VisualizerPickingLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
 	Durin::ACameraActor* Camera = Level->SpawnActor<Durin::ACameraActor>("Camera");
 	ASSERT_NE(Camera, nullptr);
@@ -657,7 +657,7 @@ TEST(FLevelEditorViewportClientTests, SubmitsPlayerStartActorVisualizerWithoutSc
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "PlayerStartVisualizerPickingLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
 	auto* PlayerStart = Level->SpawnActor<Durin::APlayerStart>("PlayerStart");
 	ASSERT_NE(PlayerStart, nullptr);
@@ -684,7 +684,7 @@ TEST(FLevelEditorViewportClientTests, ResetsIndependentViewUnlessSavedStateExist
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "ViewportResetLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	Durin::ACameraActor* Camera = Level->SpawnActor<Durin::ACameraActor>("Camera");
 	ASSERT_NE(Camera, nullptr);
 	Camera->GetCameraComponent()->SetWorldLocation({100.0, 200.0, 300.0});
@@ -720,7 +720,7 @@ TEST(FTransformGizmoTests, BuildsNativeOverlayForSelectedActorModes)
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	ASSERT_EQ(Package->FindTopLevelAsset(World->GetFName()), World);
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "GizmoLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	Durin::ACameraActor* Actor = Level->SpawnActor<Durin::ACameraActor>("Selected");
 	ASSERT_NE(Actor, nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
@@ -897,7 +897,7 @@ TEST(FLevelEditorViewportClientTests, BuildsComponentOrientedSelectionBounds)
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "SelectionBoundsLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle(Level);
 	Durin::AStaticMeshActor* Actor = Level->SpawnActor<Durin::AStaticMeshActor>("SelectedMesh");
 	ASSERT_NE(Actor, nullptr);
@@ -987,7 +987,7 @@ TEST(FViewportSelectionTests, PrefersViewportClientThenControllerTargetThenPrima
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(&Engine, "ViewportTestWorld");
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "ViewportTestLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	Durin::ACameraActor* CameraActor = Level->SpawnActor<Durin::ACameraActor>("Camera");
 	ASSERT_NE(CameraActor, nullptr);
 	CameraActor->GetCameraComponent()->SetWorldLocation({7.0, 8.0, 9.0});
@@ -1047,7 +1047,7 @@ TEST(FViewportSelectionTests, ConstrainedCameraBuildsCenteredContentRect)
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>(&Engine, "ConstrainedViewportWorld");
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "ConstrainedViewportLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	Durin::ACameraActor* CameraActor = Level->SpawnActor<Durin::ACameraActor>("Camera");
 	ASSERT_NE(CameraActor, nullptr);
 	ASSERT_TRUE(Level->SetPrimaryCameraActor(CameraActor));
@@ -1077,7 +1077,7 @@ TEST(FCameraPreviewViewportClientTests, BuildsViewFromAssignedCameraAndRejectsMi
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "CameraPreviewLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	Durin::ACameraActor* CameraActor = Level->SpawnActor<Durin::ACameraActor>("PreviewCamera");
 	ASSERT_NE(CameraActor, nullptr);
 	CameraActor->GetCameraComponent()->SetWorldLocation({3.0, 4.0, 5.0});

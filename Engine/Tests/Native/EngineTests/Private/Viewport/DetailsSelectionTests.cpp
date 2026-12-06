@@ -74,7 +74,7 @@ TEST(FLevelEditorContextSelectionTests, ActorSelectionDefaultsToActorAndClearsEx
 	auto* World = Durin::NewObject<Durin::DWorld>(Durin::GetTransientPackage(), "SharedSelectionWorld");
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = Durin::NewObject<Durin::DLevel>(World, "SharedSelectionLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	auto* Actor = Level->SpawnActor<Durin::AActor>("SelectedActor");
 	ASSERT_NE(Actor, nullptr);
 	auto* RootComponent = Durin::Cast<Durin::DSceneComponent>(
@@ -111,7 +111,7 @@ TEST(FLevelEditorContextSelectionTests, SharesComponentAndRepairsTypedSubElement
 	auto* World = Durin::NewObject<Durin::DWorld>(Durin::GetTransientPackage(), "SharedSelectionWorld");
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = Durin::NewObject<Durin::DLevel>(World, "SharedSelectionLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	auto* Actor = Level->SpawnActor<Durin::AActor>("SelectedActor");
 	ASSERT_NE(Actor, nullptr);
 	auto* Component = Actor->AddInstanceComponent(Durin::DActorComponent::StaticClass(), "SelectedComponent");
@@ -136,7 +136,7 @@ TEST(FWorldOutlinerRangeSelectionTests, RangeUsesLastToggledActorEvenAfterDesele
 	auto* World = Durin::NewObject<Durin::DWorld>(Durin::GetTransientPackage(), "RangeSelectionWorld");
 	World->InitializeSubsystems();
 	auto* Level = Durin::NewObject<Durin::DLevel>(World, "RangeSelectionLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	auto* A = Level->SpawnActor<Durin::AActor>("A");
 	auto* B = Level->SpawnActor<Durin::AActor>("B");
 	auto* C = Level->SpawnActor<Durin::AActor>("C");
@@ -168,7 +168,7 @@ TEST(FLevelEditorContextTests, PlaySwitchesDisplayedWorldAndClearsSelectionInBot
 	Context.EditorHost = Editor.GetEditor();
 	auto* Level = Editor.GetWorld()->InitializePersistentLevel();
 	ASSERT_NE(Level, nullptr);
-	ASSERT_TRUE(Editor.GetWorld()->SetCurrentLevel(Level));
+	ASSERT_TRUE(Editor.GetWorld()->SetRootLevel(Level));
 	Context.SynchronizeActiveWorld();
 	ASSERT_EQ(Context.GetLevel(), Level);
 	EXPECT_FALSE(Context.IsReadOnly());
@@ -203,7 +203,7 @@ TEST(FPlayWorldCommandsTests, SharesStartOptionsAndRoutesSessionControls)
 	auto& EditorHost = *Editor.GetEditor();
 	auto* Level = Editor.GetWorld()->InitializePersistentLevel();
 	ASSERT_NE(Level, nullptr);
-	ASSERT_TRUE(Editor.GetWorld()->SetCurrentLevel(Level));
+	ASSERT_TRUE(Editor.GetWorld()->SetRootLevel(Level));
 
 	bool bAllowStart = false;
 	int PrepareCalls = 0;

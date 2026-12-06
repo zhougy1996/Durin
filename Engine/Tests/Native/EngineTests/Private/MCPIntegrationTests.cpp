@@ -384,7 +384,7 @@ namespace
 		Port = FixedPort; Connect();
 		auto* World = NewObject<DWorld>(Host, "MCPEditorWorld"); World->SetWorldType(EWorldType::Editor);
 		ASSERT_NO_THROW(World->InitializeSubsystems());
-		auto* Level = NewObject<DLevel>(World, "MCPEditorLevel"); ASSERT_TRUE(World->SetCurrentLevel(Level));
+		auto* Level = NewObject<DLevel>(World, "MCPEditorLevel"); ASSERT_TRUE(World->SetRootLevel(Level));
 		FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 		const auto Done = std::filesystem::path(Control) / "done";
 		const auto Resume = std::filesystem::path(Control) / "resume";

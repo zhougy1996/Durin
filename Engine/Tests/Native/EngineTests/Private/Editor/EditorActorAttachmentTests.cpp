@@ -107,7 +107,7 @@ TEST(FEditorActorAttachmentTests, CanceledBatchStillChangesAndDirtiesEachChildWi
 	TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
 	ASSERT_TRUE(Package);
 	auto* Level = NewObject<DLevel>(Package.Get(), "Level");
-	ASSERT_TRUE(Fixture.GetWorld()->SetCurrentLevel(Level));
+	ASSERT_TRUE(Fixture.GetWorld()->SetRootLevel(Level));
 	auto* Parent = Level->SpawnActor<ACameraActor>("Parent");
 	std::array<AActor*, 2> Children{Level->SpawnActor<ACameraActor>("First"), Level->SpawnActor<ACameraActor>("Second")};
 	ASSERT_TRUE(Parent && Children[0] && Children[1]);

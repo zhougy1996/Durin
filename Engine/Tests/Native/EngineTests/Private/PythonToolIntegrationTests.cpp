@@ -238,7 +238,7 @@ print(' imported')
         ASSERT_NO_THROW(World->InitializeSubsystems());
         auto* Level = World->InitializePersistentLevel();
         ASSERT_NE(nullptr, Level);
-        ASSERT_TRUE(World->SetCurrentLevel(Level));
+        ASSERT_TRUE(World->SetRootLevel(Level));
         FEditorEngineTestAccess::SetEditorWorld(*Host, World);
         ASSERT_EQ(Host->GetEditorWorld()->GetCurrentLevel(), World->GetPersistentLevel());
         auto Result = Wait(Submit(R"PY(

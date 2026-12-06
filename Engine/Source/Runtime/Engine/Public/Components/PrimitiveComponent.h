@@ -49,7 +49,7 @@ namespace Durin
 		ENGINE_API auto SetGenerateOverlapEvents(bool bEnabled) -> void;
 		auto GetOverlappingComponents() const -> const std::set<TObjectKey<DPrimitiveComponent>>& { return OverlappingComponents; }
 		ENGINE_API auto BeginPlay() -> void override;
-		ENGINE_API auto EndPlay() -> void override;
+		ENGINE_API auto EndPlay(EEndPlayReason Reason) -> void override;
 		ENGINE_API auto OnRegister() -> void override;
 		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
 		ENGINE_API auto PostLoad() -> void override;

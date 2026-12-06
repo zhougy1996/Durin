@@ -64,11 +64,11 @@ namespace Durin
 		if (APawn* ControlledPawn = GetPawn()) ControlledPawn->ClearPendingControlIntent();
 	}
 
-	auto APlayerController::EndPlay() -> void
+	auto APlayerController::EndPlay(EEndPlayReason Reason) -> void
 	{
 		CancelPlayerInput();
 		ViewTarget = nullptr;
-		Super::EndPlay();
+		Super::EndPlay(Reason);
 	}
 
 	auto APlayerController::OnActorDestroyed() -> void

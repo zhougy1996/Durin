@@ -208,7 +208,7 @@ namespace
 		World->SetWorldType(EWorldType::Editor);
 		World->InitializeSubsystems(Editor.Get());
 		auto* Level = World->GetPersistentLevel();
-		ASSERT_TRUE(World->SetCurrentLevel(Level));
+		ASSERT_TRUE(World->SetRootLevel(Level));
 		FEditorEngineTestAccess::SetEditorWorld(*Editor, World);
 		auto* Road = Cast<ARoadNetActor>(Level->FindActorByName("RoadNetPreview"));
 		ASSERT_TRUE(Road && Road->GetRoadNet());
@@ -270,7 +270,7 @@ namespace
 		World->SetWorldType(EWorldType::Editor);
 		World->InitializeSubsystems(Editor.Get());
 		auto* Level = World->GetPersistentLevel();
-		ASSERT_TRUE(World->SetCurrentLevel(Level));
+		ASSERT_TRUE(World->SetRootLevel(Level));
 		FEditorEngineTestAccess::SetEditorWorld(*Editor, World);
 		std::string Error;
 		ASSERT_TRUE(FEditorEngineTestAccess::StartPlaySession(*Editor, {.SourceLevel = Level},

@@ -225,7 +225,7 @@ TEST_F(FWorldTimerTests, UnregisterPreservesTimersAndActorEndPlayCancelsWithoutP
 	Component->RegisterComponent();
 	EXPECT_TRUE(Timers.IsTimerActive(C));
 	const auto A = Timers.SetTimerForObjectNextTick(Actor, [&](Durin::DObject&) { ++Calls; });
-	Actor->RouteEndPlay();
+	Actor->RouteEndPlay(Durin::EEndPlayReason::RemovedFromWorld);
 	EXPECT_FALSE(Timers.IsTimerActive(C));
 	Actor->DispatchBeginPlay();
 	Tick();
@@ -395,7 +395,7 @@ TEST_F(FWorldTimerTests, EndPlayClosesOwnerAdmissionBeforeReleasingTimerCaptures
 	});
 	Timers.SetTimerForObject(Actor, 100.0, [Capture](Durin::DObject&) {});
 	Capture.reset();
-	Actor->RouteEndPlay();
+	Actor->RouteEndPlay(Durin::EEndPlayReason::RemovedFromWorld);
 	EXPECT_TRUE(bReleased);
 	Actor->DispatchBeginPlay();
 	Tick();

@@ -626,14 +626,14 @@ TEST_F(FWorldSubsystemTests, SurvivesLevelReplacementAndPairsRepeatedPlay)
 		Events.emplace_back(Event);
 		if (Event == "Attach" || Event == "Detach") EXPECT_NE(Object.GetWorld()->GetCurrentLevel(), nullptr);
 	};
-	ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "First")));
+	ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World, "First")));
 	World->BeginPlay({});
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 	World->EndPlay();
 	World->BeginPlay({});
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 	World->EndPlay();
-	ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "Second")));
+	ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World, "Second")));
 	EXPECT_EQ(World->GetSubsystem<FSubsystemProbeA>(), Instance);
 	World->CleanupWorld();
 	EXPECT_EQ(Events, (std::vector<std::string>{"Attach", "Begin", "End", "Begin", "End", "Detach", "Attach", "Detach", "Deinit"}));
@@ -644,7 +644,7 @@ TEST_F(FWorldSubsystemTests, BeginPlayRetirementCompletesBatchBeforeReverseClean
 	FWorldSubsystemRegistration A({.Type = FSubsystemProbeA::StaticClass()});
 	FWorldSubsystemRegistration B({.Type = FSubsystemProbeB::StaticClass()});
 	auto* World = MakeWorld(); ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "Level")));
+	ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World, "Level")));
 	std::vector<std::string> Events;
 	FSubsystemProbeA::Callback = [&](FSubsystemProbeA& Object, std::string_view Event) {
 		Events.emplace_back(std::string(Object.GetClass() == FSubsystemProbeA::StaticClass() ? "A." : "B.") + std::string(Event));
@@ -669,7 +669,7 @@ TEST_F(FWorldSubsystemTests, EndPlayRequestDuringBeginPairsWholeBatchAndAllowsAn
 	FWorldSubsystemRegistration A({.Type = FSubsystemProbeA::StaticClass()});
 	FWorldSubsystemRegistration B({.Type = FSubsystemProbeB::StaticClass()});
 	auto* World = MakeWorld(); ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "Level")));
+	ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World, "Level")));
 	int Begins = 0, Ends = 0;
 	bool bRequestEnd = true;
 	FSubsystemProbeA::Callback = [&](FSubsystemProbeA& Object, std::string_view Event) {
@@ -699,7 +699,7 @@ TEST_F(FWorldSubsystemTests, BootstrapStopDoesNotEnterOrEndSubsystemPlayBatch)
 	FWorldSubsystemRegistration B({.Type = FSubsystemProbeB::StaticClass()});
 	auto* World = MakeWorld(); ASSERT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = NewObject<DLevel>(World, "Level");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	ASSERT_NE(World->SpawnActor<APlayerStart>("Start"), nullptr);
 	int Begins = 0, Ends = 0;
 	FSubsystemProbeA::Callback = [&](auto&, std::string_view Event) {
@@ -736,7 +736,7 @@ TEST_F(FWorldSubsystemTests, AttachmentRetirementCompletesBatchAndPairsEveryDeta
 			World->BeginTearingDown();
 		}
 	};
-	EXPECT_FALSE(World->SetCurrentLevel(Level));
+	EXPECT_FALSE(World->SetRootLevel(Level));
 	EXPECT_EQ(Events, (std::vector<std::string>{"A.Attach", "B.Attach", "B.Detach", "A.Detach", "B.Deinit", "A.Deinit"}));
 	EXPECT_EQ(World->GetCurrentLevel(), nullptr);
 	EXPECT_FALSE(World->AreSubsystemsInitialized());
@@ -784,7 +784,7 @@ TEST_F(FWorldSubsystemTests, PauseOptInSingleStepAndPlayLifetimeAreIndependent)
 		World->Tick({.DeltaSeconds = 0.2f});
 		EXPECT_EQ(Ticks, 2);
 		EXPECT_FLOAT_EQ(Service->LastDelta, 0.1f);
-		ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "Level")));
+		ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World, "Level")));
 		World->BeginPlay({});
 		ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 		World->SetPaused(true);
@@ -811,7 +811,7 @@ TEST_F(FWorldSubsystemTests, TickRunsAfterTimersAndHonorsTheirRetirementRequests
 	FWorldSubsystemRegistration Token({.Type = FSubsystemProbeA::StaticClass()});
 	auto* World = MakeWorld();
 	World->InitializeSubsystems();
-	ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "Level")));
+	ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World, "Level")));
 	World->BeginPlay({});
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 	std::vector<std::string> Events;
@@ -839,11 +839,11 @@ TEST_F(FWorldSubsystemTests, CollisionStateIsIsolatedAndClearedAcrossDetachShutd
 	EXPECT_EQ(Cast<DTickableWorldSubsystem>(Editor->GetSubsystem<DCollisionDebugSubsystem>()), nullptr);
 	Editor->SetCollisionDebugDrawEnabled(true);
 	EXPECT_FALSE(PIE->IsCollisionDebugDrawEnabled()); EXPECT_FALSE(Preview->IsCollisionDebugDrawEnabled());
-	ASSERT_TRUE(Editor->SetCurrentLevel(NewObject<DLevel>(Editor, "Level")));
+	ASSERT_TRUE(Editor->SetRootLevel(NewObject<DLevel>(Editor, "Level")));
 	FHitResult Hit; Hit.bBlockingHit = true;
 	Editor->GetSubsystem<DCollisionDebugSubsystem>()->RecordHit(Hit);
 	EXPECT_TRUE(Editor->CaptureCollisionDebugSnapshot().LastBlockingHit.has_value());
-	ASSERT_TRUE(Editor->SetCurrentLevel(nullptr));
+	ASSERT_TRUE(Editor->SetRootLevel(nullptr));
 	EXPECT_FALSE(Editor->CaptureCollisionDebugSnapshot().LastBlockingHit.has_value());
 	EXPECT_TRUE(Editor->IsCollisionDebugDrawEnabled());
 	std::unordered_map<DObject*, DObject*> Copies;
@@ -934,7 +934,7 @@ TEST_F(FWorldSubsystemTests, TickEndPlayCompletesBatchAndRetainsServicesForAnoth
 	FWorldSubsystemRegistration A({.Type = FSubsystemProbeA::StaticClass()});
 	FWorldSubsystemRegistration B({.Type = FSubsystemProbeB::StaticClass()});
 	auto* World = MakeWorld(); ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "Level")));
+	ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World, "Level")));
 	World->BeginPlay({});
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 	int Ticks = 0;
@@ -963,13 +963,13 @@ TEST_F(FWorldSubsystemTests, AttachmentTransitionCompletesBatchAndAppliesAtNextT
 		if (Event != "Attach") return;
 		++AttachCount;
 		if (Object.GetWorld()->GetCurrentLevel() == First) {
-			EXPECT_FALSE(World->SetCurrentLevel(Second));
+			EXPECT_FALSE(World->SetRootLevel(Second));
 			EXPECT_TRUE(World->RequestLevelTransition(Second));
 			RequestGarbageCollection();
 			EXPECT_TRUE(IsGarbageCollectionRequested());
 		}
 	};
-	ASSERT_TRUE(World->SetCurrentLevel(First));
+	ASSERT_TRUE(World->SetRootLevel(First));
 	EXPECT_EQ(AttachCount, 2);
 	World->Tick({});
 	EXPECT_EQ(World->GetCurrentLevel(), Second);
@@ -981,7 +981,7 @@ TEST_F(FWorldSubsystemTests, ServiceSpawnedActorsBeginOnlyAfterAllServicesAndBoo
 	FWorldSubsystemRegistration A({.Type = FSubsystemProbeA::StaticClass()});
 	FWorldSubsystemRegistration B({.Type = FSubsystemProbeB::StaticClass()});
 	auto* World = MakeWorld(); ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "Level")));
+	ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World, "Level")));
 	int BeginCount = 0;
 	AActor* Spawned = nullptr;
 	FSubsystemProbeA::Callback = [&](FSubsystemProbeA& Object, std::string_view Event) {
@@ -1004,7 +1004,7 @@ TEST_F(FWorldSubsystemTests, LevelSwitchRetainsBothLevelsAcrossCallbackCollectio
 	FWorldSubsystemRegistration A({.Type = FSubsystemProbeA::StaticClass()});
 	auto* World = MakeWorld(); ASSERT_NO_THROW(World->InitializeSubsystems());
 	auto* First = NewObject<DLevel>(World, "First");
-	ASSERT_TRUE(World->SetCurrentLevel(First));
+	ASSERT_TRUE(World->SetRootLevel(First));
 	auto* Second = NewObject<DLevel>(World, "Second");
 	FSubsystemProbeA::Callback = [&](FSubsystemProbeA&, std::string_view Event) {
 		if (Event == "Attach" || Event == "Detach") {
@@ -1014,7 +1014,7 @@ TEST_F(FWorldSubsystemTests, LevelSwitchRetainsBothLevelsAcrossCallbackCollectio
 			EXPECT_FALSE(Second->IsPendingKill());
 		}
 	};
-	ASSERT_TRUE(World->SetCurrentLevel(Second));
+	ASSERT_TRUE(World->SetRootLevel(Second));
 	EXPECT_EQ(World->GetCurrentLevel(), Second);
 	EXPECT_TRUE(First->IsPendingKill());
 }
@@ -1024,7 +1024,7 @@ TEST_F(FWorldSubsystemTests, TransitionOwnsTargetAcrossEndPlayAndPreservesNextRe
 	FWorldSubsystemRegistration A({.Type = FSubsystemProbeA::StaticClass()});
 	auto* World = MakeWorld(); ASSERT_NO_THROW(World->InitializeSubsystems());
 	auto* First = NewObject<DLevel>(World, "First");
-	ASSERT_TRUE(World->SetCurrentLevel(First));
+	ASSERT_TRUE(World->SetRootLevel(First));
 	World->BeginPlay({});
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 	auto* Second = NewObject<DLevel>(World, "Second");
@@ -1037,7 +1037,7 @@ TEST_F(FWorldSubsystemTests, TransitionOwnsTargetAcrossEndPlayAndPreservesNextRe
 		RequestGarbageCollection();
 		EXPECT_TRUE(IsGarbageCollectionRequested());
 		EXPECT_FALSE(Second->IsPendingKill());
-		EXPECT_FALSE(World->SetCurrentLevel(Third));
+		EXPECT_FALSE(World->SetRootLevel(Third));
 		EXPECT_TRUE(World->RequestLevelTransition(Third));
 	};
 	ASSERT_TRUE(World->RequestLevelTransition(Second));
@@ -1054,7 +1054,7 @@ TEST_F(FWorldSubsystemTests, TickRequestsCollectionAndRejectsRecursiveWorldOpera
 {
 	FWorldSubsystemRegistration A({.Type = FSubsystemProbeA::StaticClass()});
 	auto* World = MakeWorld(); ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "Level")));
+	ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World, "Level")));
 	World->BeginPlay({});
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 	TObjectPtr<DObject> Garbage = NewObject<DObject>();
@@ -1088,7 +1088,7 @@ TEST_F(FWorldSubsystemTests, EndPlayCanQueueReturnToOriginalLevelDuringTransitio
 	FWorldSubsystemRegistration A({.Type = FSubsystemProbeA::StaticClass()});
 	auto* World = MakeWorld(); ASSERT_NO_THROW(World->InitializeSubsystems());
 	auto* First = NewObject<DLevel>(World, "First");
-	ASSERT_TRUE(World->SetCurrentLevel(First));
+	ASSERT_TRUE(World->SetRootLevel(First));
 	World->BeginPlay({});
 	ASSERT_EQ(World->GetPlayState(), Durin::EWorldPlayState::Playing);
 	auto* Second = NewObject<DLevel>(World, "Second");
@@ -1170,7 +1170,7 @@ namespace Durin
 	public:
 		explicit FSubsystemEditorHost(const FObjectInitializer& Initializer = FObjectInitializer::Get()) : Super(Initializer) {}
 		auto SetEditorWorld(DWorld* World) -> void { EditorWorld = World; SetWorld(World); }
-		auto StartPlay(DLevel* Level) -> bool { return StartPlaySessionInternal({.SourceLevel = Level}, std::optional<DClass*>{nullptr}, nullptr); }
+		auto StartPlay(DLevel* Level) -> bool { return StartPlaySession({.SourceLevel = Level, .GameMode = nullptr}, nullptr); }
 		auto StartEngine() -> void { return InitializeEngineSubsystems(); }
 		auto StartEditor() -> void { return FEditorEngineTestAccess::StartEditor(*this); }
 		auto Dispatch(const std::function<void()>& Callback) -> void { Callback(); }
@@ -1342,7 +1342,7 @@ TEST_F(FWorldSubsystemTests, PlayInitializationExceptionCleansUnpublishedWorldAn
 	Worlds.emplace_back(World);
 	ASSERT_TRUE(World->SetWorldType(EWorldType::Editor));
 	World->InitializeSubsystems();
-	ASSERT_TRUE(World->SetCurrentLevel(World->InitializePersistentLevel()));
+	ASSERT_TRUE(World->SetRootLevel(World->InitializePersistentLevel()));
 	Host->SetEditorWorld(World);
 	FWorldSubsystemRegistration Throwing({.Type = FSubsystemProbeA::StaticClass()});
 	TWeakObjectPtr<DWorld> Candidate;
@@ -1380,7 +1380,7 @@ TEST_F(FWorldSubsystemTests, OneEditorKeepsServicesAcrossEditorPlayAndPreviewWor
 	Worlds.emplace_back(EditorWorld);
 	EditorWorld->SetWorldType(EWorldType::Editor);
 	ASSERT_NO_THROW(EditorWorld->InitializeSubsystems());
-	ASSERT_TRUE(EditorWorld->SetCurrentLevel(EditorWorld->InitializePersistentLevel()));
+	ASSERT_TRUE(EditorWorld->SetRootLevel(EditorWorld->InitializePersistentLevel()));
 	First->SetEditorWorld(EditorWorld);
 	EXPECT_EQ(First->GetEditorWorldContext().World(), EditorWorld);
 	EXPECT_EQ(First->GetEditorWorldContext().WorldType, EWorldType::Editor);
@@ -1742,7 +1742,7 @@ TEST_F(FWorldSubsystemTests, ActorEditingAdmitsOnlyItsLiveHostAndEditableStopped
 		Worlds.emplace_back(World);
 		World->SetWorldType(EWorldType::Editor);
 		ASSERT_NO_THROW(World->InitializeSubsystems());
-		ASSERT_TRUE(World->SetCurrentLevel(World->InitializePersistentLevel()));
+		ASSERT_TRUE(World->SetRootLevel(World->InitializePersistentLevel()));
 		Host->SetEditorWorld(World);
 	}
 	auto* Level = First->GetEditorWorld()->GetCurrentLevel();
@@ -1754,7 +1754,7 @@ TEST_F(FWorldSubsystemTests, ActorEditingAdmitsOnlyItsLiveHostAndEditableStopped
 	EXPECT_EQ(Service->GetEditor(), First.Get());
 	auto* OtherWorld = NewObject<DWorld>(First.Get(), "OtherDocumentWorld"); Worlds.emplace_back(OtherWorld);
 	OtherWorld->SetWorldType(EWorldType::EditorPreview); ASSERT_NO_THROW(OtherWorld->InitializeSubsystems());
-	ASSERT_TRUE(OtherWorld->SetCurrentLevel(OtherWorld->InitializePersistentLevel()));
+	ASSERT_TRUE(OtherWorld->SetRootLevel(OtherWorld->InitializePersistentLevel()));
 	EXPECT_FALSE(Service->SpawnActor(*OtherWorld->GetCurrentLevel(), AActor::StaticClass(), "ForeignLevel", {}, Context));
 	const auto Pending = First->GetTransactor()->Begin("test", "Grouped host history");
 	ASSERT_GE(Pending, 0);
@@ -1789,7 +1789,7 @@ TEST_F(FWorldSubsystemTests, ActorPreparationCannotPublishAfterItsHostClosesAdmi
 	Worlds.emplace_back(World);
 	World->SetWorldType(EWorldType::Editor);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetCurrentLevel(World->InitializePersistentLevel()));
+	ASSERT_TRUE(World->SetRootLevel(World->InitializePersistentLevel()));
 	Host->SetEditorWorld(World);
 	TStrongObjectPtr<DLevel> Level(World->GetCurrentLevel());
 	auto* Service = Host->GetEditorSubsystem<DEditorActorSubsystem>();
@@ -1815,7 +1815,7 @@ TEST_F(FWorldSubsystemTests, StructuralActorEditingRejectsSubsystemBeginPlayBefo
 	Worlds.emplace_back(World);
 	World->SetWorldType(EWorldType::Editor);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetCurrentLevel(World->InitializePersistentLevel()));
+	ASSERT_TRUE(World->SetRootLevel(World->InitializePersistentLevel()));
 	Host->SetEditorWorld(World);
 	auto* Level = World->GetCurrentLevel();
 	auto* Actor = Level->SpawnActor<ACameraActor>("LifecycleOwner");
@@ -1851,7 +1851,7 @@ TEST_F(FWorldSubsystemTests, StructuralActorEditingRejectsWorldShutdownRequestBe
 	Worlds.emplace_back(World);
 	World->SetWorldType(EWorldType::Editor);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetCurrentLevel(World->InitializePersistentLevel()));
+	ASSERT_TRUE(World->SetRootLevel(World->InitializePersistentLevel()));
 	Host->SetEditorWorld(World);
 	auto* Level = World->GetCurrentLevel();
 	auto* Actor = Level->SpawnActor<ACameraActor>("ClosingOwner");
@@ -1980,7 +1980,7 @@ TEST_F(FWorldSubsystemTests, TickableTransitionRequestCompletesBatchBeforeNextWo
 	World->InitializeSubsystems();
 	auto* First = NewObject<DLevel>(World, "First");
 	auto* Next = NewObject<DLevel>(World, "Next");
-	ASSERT_TRUE(World->SetCurrentLevel(First));
+	ASSERT_TRUE(World->SetRootLevel(First));
 	int Ticks = 0;
 	FSubsystemProbeA::Callback = [&](auto& Object, std::string_view Event) {
 		if (Event != "Tick") return;

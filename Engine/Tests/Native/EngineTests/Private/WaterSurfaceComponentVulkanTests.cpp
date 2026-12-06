@@ -104,7 +104,7 @@ TEST(FWaterSurfaceComponentVulkanTests, RegistrationEditsAndRuntimeRenderingShar
 		auto Settings = Component->GetSettings();
 		Settings.Extent = {1.5, 1.2}; Settings.Elevation = .5f;
 		ASSERT_TRUE(Component->SetSettings(Settings));
-		ASSERT_TRUE(World->SetCurrentLevel(Level));
+		ASSERT_TRUE(World->SetRootLevel(Level));
 		World->SetRenderScene(Scene.Get());
 		ASSERT_TRUE(Component->IsRegistered());
 		EnqueueRenderCommand("CheckWaterStaticElements", [&](FRHICommandListImmediate& Commands) {

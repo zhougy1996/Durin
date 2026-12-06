@@ -23,7 +23,7 @@ namespace Durin::Tests
 			World = NewObject<DWorld>(WorldPackage, "ActorTestWorld");
 			if (!World->SetWorldType(EWorldType::Editor)) throw std::runtime_error("Actor fixture world type is immutable.");
 			World->InitializeSubsystems();
-			if (!World->SetCurrentLevel(NewObject<DLevel>(World.Get(), "ActorTestLevel")))
+			if (!World->SetRootLevel(NewObject<DLevel>(World.Get(), "ActorTestLevel")))
 				throw std::runtime_error("Actor editor fixture world initialization failed.");
 			FEditorEngineTestAccess::SetEditorWorld(*Editor, World.Get());
 			FEditorEngineTestAccess::StartEditor(*Editor);

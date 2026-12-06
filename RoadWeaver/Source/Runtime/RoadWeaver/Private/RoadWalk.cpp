@@ -65,7 +65,7 @@ namespace Durin::RoadNet
 		}
 	}
 
-	auto ARoadWalkGameMode::EndPlay() -> void
+	auto ARoadWalkGameMode::EndPlay(EEndPlayReason Reason) -> void
 	{
 		for (const auto& Listener : CellListeners)
 			if (auto* Cell = Listener.Cell.Get())
@@ -74,6 +74,6 @@ namespace Durin::RoadNet
 				Cell->OnLevelUnloaded.Remove(Listener.Unloaded);
 			}
 		CellListeners.clear();
-		Super::EndPlay();
+		Super::EndPlay(Reason);
 	}
 }

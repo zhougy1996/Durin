@@ -71,7 +71,6 @@ namespace Durin
 	{
 		if (!StartupError.empty()) return std::unexpected(StartupError);
 		FPackagePath DefaultLevel;
-		DClass* GameModeClass = nullptr;
 		if (const FProjectInfo* Project = GetCurrentProject())
 		{
             if (auto Modules=IProjectManager::Get().LoadModulesForProject(ELoadingPhase::Providers, [&] { return bShutdownRequested || IsEngineExitRequested(); }); !Modules)
@@ -79,11 +78,15 @@ namespace Durin
 			FProjectGameSettings Settings;
 			if (const auto Result = FProjectGameSettingsStore::ForProject(*Project).Load(Settings); !Result)
 				return std::unexpected(Result.Message);
-			const auto GameMode = ResolveNativeGameMode(Settings);
-			if (!GameMode) return std::unexpected(GameMode.Result.Message);
-			GameModeClass = GameMode.GameModeClass;
 			if (const auto Validation = DGameMapsSettings::ParseGameDefaultMap(Settings, DefaultLevel); !Validation)
 				return std::unexpected(std::format("Invalid Game.DefaultLevel '{}': {}", Settings.DefaultLevel, ToString(Validation.error())));
+			if (!DefaultLevel.IsValid())
+			{
+				const auto Mode = ResolveNativeGameMode(Settings);
+				if (!Mode) return std::unexpected(Mode.Result.Message);
+			}
+			else if (!Settings.NativeModule.empty() && !FModuleManager::Get().LoadModule(FName(Settings.NativeModule)))
+				return std::unexpected(std::format("Could not load native gameplay module '{}' from {}.", Settings.NativeModule, Settings.SettingsFile));
 		}
 		if (bShutdownRequested || IsEngineExitRequested()) return std::unexpected("Game startup was canceled.");
 		if (!IProjectManager::Get().LoadModulesForProject(ELoadingPhase::EngineReady, [&] { return bShutdownRequested || IsEngineExitRequested(); }))
@@ -92,7 +95,7 @@ namespace Durin
 		if (bShutdownRequested || IsEngineExitRequested()) return std::unexpected("Game startup was canceled.");
 		if (DefaultLevel.IsValid())
 		{
-			if (!OpenLevel({.Path = FSoftObjectPath(DefaultLevel), .GameMode = GameModeClass}))
+			if (!OpenLevel({.Path = FSoftObjectPath(DefaultLevel), .bStartPlay = true}))
 				return std::unexpected("Could not start the default map change.");
 		}
 		return {};

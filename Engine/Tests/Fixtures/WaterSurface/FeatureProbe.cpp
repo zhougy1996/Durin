@@ -63,7 +63,7 @@ namespace
 		struct FShutdown { DEditorEngine& Host; ~FShutdown() { Host.PreExit(); } } Shutdown{*Host};
 		World.SetWorldType(EWorldType::Editor);
 		World.InitializeSubsystems(Host.Get());
-		Require(World.SetCurrentLevel(World.GetPersistentLevel()), "Cannot attach water demo level.");
+		Require(World.SetRootLevel(World.GetPersistentLevel()), "Cannot attach water demo level.");
 		FEditorEngineTestAccess::SetEditorWorld(*Host, &World);
 		auto* Tools = Host->GetEditorSubsystem<DEditorToolSubsystem>();
 		Require(Tools, "Editor tools are unavailable.");

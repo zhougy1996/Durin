@@ -403,7 +403,7 @@ TEST(FEditorVisualizationCollectorTests, UsesTheSameLinesForRenderingAndPicking)
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "VisualizationLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	Durin::ACameraActor* Actor = Level->SpawnActor<Durin::ACameraActor>("Camera");
 	ASSERT_NE(Actor, nullptr);
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
@@ -457,7 +457,7 @@ TEST(FEditorVisualizationCollectorTests, UsesTheSameIconsForRenderingAndDepthInd
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "IconVisualizationLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	Durin::ACameraActor* Actor = Level->SpawnActor<Durin::ACameraActor>("Camera");
 	ASSERT_NE(Actor, nullptr);
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
@@ -487,7 +487,7 @@ TEST(FEditorVisualizationCollectorTests, UsesScreenSizedBoxesForRenderingAndPick
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "BoxVisualizationLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	Durin::ACameraActor* Actor = Level->SpawnActor<Durin::ACameraActor>("Camera");
 	ASSERT_NE(Actor, nullptr);
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
@@ -522,7 +522,7 @@ TEST(FEditorVisualizationCollectorTests, AppliesOptionalHoverColorWithoutRegener
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "HoverColorLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	Durin::ACameraActor* Actor = Level->SpawnActor<Durin::ACameraActor>("Camera");
 	ASSERT_NE(Actor, nullptr);
 	Durin::LevelEditor::FEditorVisualizationCollector Collector;
@@ -561,7 +561,7 @@ TEST(FEditorVisualizationCollectorTests, PreservesExactComponentAndSubElementHit
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "ElementHitLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	Durin::ACameraActor* Actor = Level->SpawnActor<Durin::ACameraActor>("Camera");
 	ASSERT_NE(Actor, nullptr);
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
@@ -608,7 +608,7 @@ TEST(FLevelEditorViewportClientTests, PicksAndHighlightsTheVisualizersSubmittedV
 	auto* World = NewObject<DWorld>();
 	World->InitializeSubsystems();
 	auto* Level = NewObject<DLevel>(World, "ViewportSnapshotLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	auto* Actor = Level->SpawnActor<ACameraActor>("Camera");
 	ASSERT_TRUE(Actor);
 	FLevelEditorViewportClient Client;
@@ -653,7 +653,7 @@ TEST(FCameraComponentVisualizerTests, DrawsOnlyAnIconUntilSelected)
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "CameraVisualizerLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	Durin::ACameraActor* Actor = Level->SpawnActor<Durin::ACameraActor>("Camera");
 	ASSERT_NE(Actor, nullptr);
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
@@ -695,7 +695,7 @@ TEST(FCameraComponentVisualizerTests, UsesTheActualFarPlaneAtExtremeFieldOfView)
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "TruncatedCameraVisualizerLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	Durin::ACameraActor* Actor = Level->SpawnActor<Durin::ACameraActor>("Camera");
 	ASSERT_NE(Actor, nullptr);
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
@@ -726,7 +726,7 @@ TEST(FDirectionalLightComponentVisualizerTests, DrawsSelectableIconAndSelectedDi
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "DirectionalLightVisualizerLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	auto* Actor = Level->SpawnActor<Durin::ADirectionalLightActor>("DirectionalLight");
 	ASSERT_NE(Actor, nullptr);
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
@@ -766,7 +766,7 @@ TEST(FPlayerStartActorVisualizerTests, DrawsSelectableSpawnShapeAndFacingCue)
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "PlayerStartVisualizerLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	auto* PlayerStart = Level->SpawnActor<Durin::APlayerStart>("PlayerStart");
 	ASSERT_NE(PlayerStart, nullptr);
 	Durin::LevelEditor::FLevelEditorViewportClient Client;

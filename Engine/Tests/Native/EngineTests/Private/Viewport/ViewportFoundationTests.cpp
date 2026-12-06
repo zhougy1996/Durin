@@ -884,10 +884,10 @@ TEST(FLevelDocumentResidencyTests, CloseReleasesWorldAndLoadHandleOwnership)
 	ASSERT_TRUE(LoadHandle->IsActive());
 	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
 	ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	TWeakObjectPtr<DPackage> WeakPackage(Package);
 	{
-		ASSERT_TRUE(World->SetCurrentLevel(nullptr));
+		ASSERT_TRUE(World->SetRootLevel(nullptr));
 		LoadHandle->ReleaseHandle();
 		EXPECT_EQ(WeakPackage.Get(), Package);
 		EXPECT_FALSE(Package->HasAnyObjectFlags(EObjectFlags::Standalone));
@@ -913,12 +913,12 @@ TEST(FLevelDocumentResidencyTests, ReactivatedLevelRemainsAliveThroughWorldOwner
 	ASSERT_TRUE(LoadHandle->IsActive());
 	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
 	ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	TWeakObjectPtr<DPackage> WeakPackage(Package);
 	LoadHandle->ReleaseHandle();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(WeakPackage.Get(), Package);
-	ASSERT_TRUE(World->SetCurrentLevel(nullptr));
+	ASSERT_TRUE(World->SetRootLevel(nullptr));
 	World->CleanupWorld();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(WeakPackage.Get(), nullptr);

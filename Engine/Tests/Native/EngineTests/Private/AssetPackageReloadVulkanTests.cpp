@@ -158,7 +158,7 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	auto* World = NewObject<DWorld>(&Engine, "ReloadWorld");
 	TStrongObjectPtr<DWorld> WorldRoot(World);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
-	ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World, "ReloadLevel")));
+	ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World, "ReloadLevel")));
 	Engine.SetWorld(World);
 	ASSERT_NE(World->SpawnActor<ADirectionalLightActor>("Sun"), nullptr);
 	auto* Actor = World->SpawnActor<AVolumetricCloudActor>("Cloud");

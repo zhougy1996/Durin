@@ -1620,7 +1620,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
     AddToRoot(World);
     EXPECT_NO_THROW(World->InitializeSubsystems());
     World->SetRenderScene(&Scene);
-    EXPECT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World,"SkyLevel")));
+    EXPECT_TRUE(World->SetRootLevel(NewObject<DLevel>(World,"SkyLevel")));
     Durin::Testing::FSkyMeshFixture Sky;
     ASSERT_TRUE(Sky.Initialize(*World));
     auto* Light=World->SpawnActor<ASkyLightActor>("Light")->GetSkyLightComponent();
@@ -1629,7 +1629,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
     auto* OtherWorld=NewObject<DWorld>();
     AddToRoot(OtherWorld); EXPECT_NO_THROW(OtherWorld->InitializeSubsystems());
     OtherWorld->SetRenderScene(&OtherScene);
-    EXPECT_TRUE(OtherWorld->SetCurrentLevel(NewObject<DLevel>(OtherWorld,"OtherSkyLevel")));
+    EXPECT_TRUE(OtherWorld->SetRootLevel(NewObject<DLevel>(OtherWorld,"OtherSkyLevel")));
     Testing::FSkyMeshFixture OtherSky;
     ASSERT_TRUE(OtherSky.Initialize(*OtherWorld));
     OtherSky.SetRadianceColors({1,3,5},{1,3,5},{1,3,5},{0,0,0});
@@ -1983,10 +1983,10 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
     EXPECT_FALSE(LastSceneLease.expired());
     // Detach the second world directly after admitting a manual refresh.
     OtherLight->Recapture(); Pump(false);
-    EXPECT_TRUE(OtherWorld->SetCurrentLevel(nullptr)); OtherWorld->SetRenderScene(nullptr);
+    EXPECT_TRUE(OtherWorld->SetRootLevel(nullptr)); OtherWorld->SetRenderScene(nullptr);
     OtherWorld->CleanupWorld(); RemoveFromRoot(OtherWorld); MarkObjectHierarchyAsGarbage(OtherWorld);
     FSceneInterfaceTestAccess::ReleaseScene(OtherSceneOwner);
-    EXPECT_TRUE(World->SetCurrentLevel(nullptr));
+    EXPECT_TRUE(World->SetRootLevel(nullptr));
     World->SetRenderScene(nullptr);
     World->CleanupWorld();
     RemoveFromRoot(World);

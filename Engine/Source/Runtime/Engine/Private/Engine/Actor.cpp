@@ -453,11 +453,7 @@ namespace Durin
 			PrimaryActorTick.NotifyEligibilityChanged();
 		}
 
-		if (bEndPlayRequested)
-		{
-			bEndPlayRequested = false;
-			RouteEndPlay();
-		}
+		if (PendingEndPlayReason) RouteEndPlay(*PendingEndPlayReason);
 
 		if (DestructionState == EActorDestructionState::Requested)
 		{
@@ -467,15 +463,17 @@ namespace Durin
 			RerunConstructionScripts();
 	}
 
-	auto AActor::RouteEndPlay() -> void
+	auto AActor::RouteEndPlay(EEndPlayReason Reason) -> void
 	{
 		if (PlayState == EActorPlayState::NotBegun || PlayState == EActorPlayState::EndingPlay) return;
 		if (PlayState == EActorPlayState::BeginningPlay)
 		{
-			bEndPlayRequested = true;
+			if (!PendingEndPlayReason) PendingEndPlayReason = Reason;
 			return;
 		}
 
+		Reason = PendingEndPlayReason.value_or(Reason);
+		PendingEndPlayReason.reset();
 		PrimaryActorTick.CancelPendingTick();
 		PlayState = EActorPlayState::EndingPlay;
 		if (auto* Level = Cast<DLevel>(GetOuter()); Level && Level->GetWorld())
@@ -485,7 +483,7 @@ namespace Durin
 			for (const auto& Component : GetComponentsSnapshot())
 				if (Component) Timers.ClearAllTimersForObject(Component.Get());
 		}
-		try { EndPlay(); }
+		try { EndPlay(Reason); }
 		catch (...) { PlayState = EActorPlayState::NotBegun; throw; }
 		if (PlayState == EActorPlayState::EndingPlay) PlayState = EActorPlayState::NotBegun;
 
@@ -520,7 +518,7 @@ namespace Durin
 		(void)DeltaSeconds;
 	}
 
-	auto AActor::EndPlay() -> void
+	auto AActor::EndPlay(EEndPlayReason Reason) -> void
 	{
 		const std::vector<TObjectPtr<DActorComponent>> Components = GetComponentsSnapshot();
 		for (auto It = Components.rbegin(); It != Components.rend(); ++It)
@@ -532,7 +530,7 @@ namespace Durin
 				&& !(*It)->IsBeingDestroyed()
 				&& (*It)->HasBegunPlay())
 			{
-				(*It)->RouteEndPlay();
+				(*It)->RouteEndPlay(Reason);
 			}
 		}
 	}
@@ -656,7 +654,7 @@ namespace Durin
 	auto AActor::BeginDestroy() -> void
 	{
 		UnregisterTickFunction();
-		RouteEndPlay();
+		RouteEndPlay(EEndPlayReason::Destroyed);
 		Super::BeginDestroy();
 	}
 

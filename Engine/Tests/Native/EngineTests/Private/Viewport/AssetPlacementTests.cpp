@@ -143,7 +143,7 @@ TEST(FAssetPlacementTests, BatchRequiresInitialRecordingAndFinishesAfterFirstPla
 	ASSERT_TRUE(FPackagePath::TryCreate("/PlacementCancellation/Level", LevelPath));
 	TStrongObjectPtr<DPackage> Package(CreatePackage(LevelPath));
 	auto* Level = NewObject<DLevel>(Package.Get(), "Level");
-	ASSERT_TRUE(Editor.GetWorld()->SetCurrentLevel(Level));
+	ASSERT_TRUE(Editor.GetWorld()->SetRootLevel(Level));
 	std::vector<FAssetPlacementInfo> Infos;
 	for (const char* AssetPath : {"/PlacementCancellation/First", "/PlacementCancellation/Second"})
 	{

@@ -383,7 +383,7 @@ namespace Durin::MainFrame
 		ASSERT_NO_THROW(World->InitializeSubsystems());
 		auto* Level = World->InitializePersistentLevel();
 		ASSERT_NE(Level, nullptr);
-		ASSERT_TRUE(World->SetCurrentLevel(Level));
+		ASSERT_TRUE(World->SetRootLevel(Level));
 		FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 		auto Started = Adapter->Execute("editor.pie/play"); ASSERT_TRUE(Started.bSuccess) << Started.Message;
 		EXPECT_EQ("Play session started.", ResultField(Started, "message")); EXPECT_TRUE(Host->IsPlaying());
@@ -423,7 +423,7 @@ namespace Durin::MainFrame
 		ASSERT_NO_THROW(World->InitializeSubsystems());
 		auto* Level = World->InitializePersistentLevel();
 		ASSERT_NE(Level, nullptr);
-		ASSERT_TRUE(World->SetCurrentLevel(Level));
+		ASSERT_TRUE(World->SetRootLevel(Level));
 		FEditorEngineTestAccess::SetEditorWorld(*Host, World);
 		InvokeRequest("EditorRequestBeginPlay");
 		ASSERT_TRUE(InvokeBool("IsInPlayInEditor"));

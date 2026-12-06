@@ -78,7 +78,7 @@ TEST(FLevelEditorViewportClientTests, FocusesTheSelectedActorFromViewportInput)
 	Durin::DWorld* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "FocusLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	Durin::ACameraActor* Actor = Level->SpawnActor<Durin::ACameraActor>("FocusTarget");
 	ASSERT_NE(Actor, nullptr);
 	Actor->GetRootComponent()->SetWorldLocation({12.0, -4.0, 7.0});

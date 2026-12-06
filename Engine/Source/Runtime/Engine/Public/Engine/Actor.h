@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
+#include "Engine/EndPlayReason.h"
 #include "DObject/ObjectPtr.h"
 #include "DObject/ObjectKey.h"
 #include "DObject/WeakObjectPtr.h"
@@ -91,7 +92,7 @@ namespace Durin
 		ENGINE_API auto DetachFromActor(EDetachmentTransformRule Rule = EDetachmentTransformRule::KeepWorld) -> bool;
 		ENGINE_API auto GetAttachParentActor() const -> AActor*;
 		ENGINE_API auto DispatchBeginPlay() -> void;
-		ENGINE_API auto RouteEndPlay() -> void;
+		ENGINE_API auto RouteEndPlay(EEndPlayReason Reason) -> void;
 		using FActorOverlapEvent = TMulticastDelegate<void(AActor&, TObjectKey<AActor>)>;
 		FActorOverlapEvent OnActorBeginOverlap;
 		FActorOverlapEvent OnActorEndOverlap;
@@ -100,7 +101,7 @@ namespace Durin
 		ENGINE_API auto IsOverlappingActor(const AActor* OtherActor) const -> bool;
 		ENGINE_API virtual auto BeginPlay() -> void;
 		ENGINE_API virtual auto Tick(float DeltaSeconds) -> void;
-		ENGINE_API virtual auto EndPlay() -> void;
+		ENGINE_API virtual auto EndPlay(EEndPlayReason Reason) -> void;
 		ENGINE_API auto BeginDestroy() -> void override;
 		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
 		ENGINE_API auto PostLoad() -> void override;
@@ -264,7 +265,7 @@ namespace Durin
 
 		EActorPlayState PlayState = EActorPlayState::NotBegun;
 		EActorDestructionState DestructionState = EActorDestructionState::Alive;
-		bool bEndPlayRequested = false;
+		std::optional<EEndPlayReason> PendingEndPlayReason;
 		bool bPendingPIEPostLoad = false;
 		uint64 NativeConstructionGeneration = 0;
 		bool bNativeConstructionRunning = false;

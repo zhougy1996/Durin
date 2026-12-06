@@ -402,7 +402,7 @@ TEST_F(FCookedMeshLoadManagerTests, PublicationRefreshesConsumersOnceAfterRender
 		}
 	} Cleanup{World};
 	World->InitializeSubsystems();
-	ASSERT_TRUE(World->SetCurrentLevel(NewObject<DLevel>(World.Get(), "CookedPublicationLevel")));
+	ASSERT_TRUE(World->SetRootLevel(NewObject<DLevel>(World.Get(), "CookedPublicationLevel")));
 	World->SetRenderScene(&Scene);
 	const std::vector<FVector3> Positions{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
 	const std::vector<uint32> Indices{0, 1, 2};

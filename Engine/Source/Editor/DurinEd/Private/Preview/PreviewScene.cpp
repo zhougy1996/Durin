@@ -47,7 +47,7 @@ namespace Durin
 		try { World->InitializeSubsystems(); }
 		catch (...) { ReleaseResources(); throw; }
 		if (World->IsShutdownRequested()) Error = "Preview World retired during initialization.";
-		if (Error.empty() && !World->SetCurrentLevel(Level.Get(), false))
+		if (Error.empty() && !World->SetRootLevel(Level.Get(), false))
 			Error = "The preview level could not be attached to its world.";
 		if (!Error.empty()) World->CleanupWorld();
 	}

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
+#include "Engine/EndPlayReason.h"
 #include "WorldPartition/WorldPartition.h"
 #include "DObject/ObjectPtr.h"
 #include "DObject/StrongObjectPtr.h"
@@ -102,6 +103,9 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		ENGINE_API explicit DWorld(const FObjectInitializer& ObjectInitializer);
+		// Fully qualified native GameMode class for this map. None inherits the project setting.
+		DPROPERTY(Edit)
+		FName DefaultGameMode;
 		~DWorld() override = default;
 		auto GetPrimaryAssetId() const -> FPrimaryAssetId override { return {FPrimaryAssetType(FName("Map")), GetFName()}; }
 		ENGINE_API auto CreateWorldPartition() -> DWorldPartition*;
@@ -149,14 +153,14 @@ namespace Durin
 		ENGINE_API auto FindActorByName(FName Name) const -> AActor*;
 		ENGINE_API auto GetActors() const -> std::vector<TObjectPtr<AActor>>;
 		// Immediately changes the active Level while stopped. Gameplay code must request a deferred transition instead.
-		ENGINE_API auto SetCurrentLevel(DLevel* Level, bool bDestroyPreviousOwnedLevel = true) -> bool;
+		ENGINE_API auto SetRootLevel(DLevel* Level, bool bDestroyPreviousOwnedLevel = true) -> bool;
 		// Queues one Level change for the next World tick so callbacks cannot invalidate their active lifecycle stack.
 		ENGINE_API auto RequestLevelTransition(DLevel* Level, bool bDestroyPreviousOwnedLevel = true) -> bool;
 		// Synchronous lifecycle command. Check GetPlayState() after callbacks for completed startup.
 		ENGINE_API auto BeginPlay(const FWorldPlayRequest& Request = {}) -> void;
 		ENGINE_API auto Tick(const FWorldTickContext& Context) -> void;
 		// During an operation, requests a stop; entered callbacks and the Tick frame finish first.
-		ENGINE_API auto EndPlay() -> void;
+		ENGINE_API auto EndPlay(EEndPlayReason Reason = EEndPlayReason::Quit) -> void;
 		ENGINE_API auto RestartPlayer(const FPlayerRestartRequest& Request = {}) -> FPlayerRestartResult;
 		ENGINE_API auto SetRenderScene(FSceneInterface* InRenderScene) -> void;
 		auto HasBegunPlay() const -> bool { return !bBeginningSubsystemPlay && (PlayState == EWorldPlayState::BeginningPlay || PlayState == EWorldPlayState::Playing); }
@@ -178,7 +182,10 @@ namespace Durin
 		ENGINE_API auto SetWorldType(EWorldType InType) -> bool;
 		auto GetRenderScene() const -> FSceneInterface* { return RenderScene; }
 		// A world is valid without an active level. Editor and runtime callers must handle nullptr.
-		auto GetCurrentLevel() const -> DLevel* { return CurrentLevel.Get(); }
+		auto GetRootLevel() const -> DLevel* { return RootLevel.Get(); }
+		auto GetCurrentLevel() const -> DLevel* { return EditingLevel ? EditingLevel.Get() : GetRootLevel(); }
+		// Select an attached level in an editor world. Returns true when the selection changes.
+		ENGINE_API auto SetCurrentLevel(DLevel* Level) -> bool;
 		ENGINE_API auto GetGameMode() const -> AGameMode*;
 		ENGINE_API auto GetLocalPlayerController() const -> APlayerController*;
 		ENGINE_API auto GetDefaultPawn() const -> APawn*;
@@ -212,6 +219,8 @@ namespace Durin
 
 	private:
 		auto AdvanceStreamingLevel(DLevelStreaming& Entry) -> void;
+		friend class DEditorEngine;
+		ENGINE_API auto MountEditorLevel(DLevelStreaming& Entry, DWorld& Source) -> bool;
 		auto ShowStreamingLevel(DLevelStreaming& Entry) -> void;
 		auto HideStreamingLevel(DLevelStreaming& Entry) -> void;
 		auto UnloadStreamingLevel(DLevelStreaming& Entry) -> void;
@@ -257,7 +266,9 @@ namespace Durin
 		friend class FWorldPartitionCook;
 
 		DPROPERTY(Transient)
-		TObjectPtr<DLevel> CurrentLevel;
+		TObjectPtr<DLevel> RootLevel;
+		DPROPERTY(Transient)
+		TObjectPtr<DLevel> EditingLevel;
 		// Residency follows the active Level, not its completed loading handler.
 		std::shared_ptr<FStreamableHandle> LevelResidency;
 		TStrongObjectPtr<DWorld> PackageWorldResidency;
@@ -296,13 +307,13 @@ namespace Durin
 		EOperation Operation = EOperation::Idle;
 		bool bShutdownRequested = false;
 		bool bShutdownComplete = false;
-		bool bEndPlayRequested = false;
+		std::optional<EEndPlayReason> PendingEndPlayReason;
 		bool bBeginningSubsystemPlay = false;
 		auto CanDispatchSubsystems() const -> bool;
 		auto FlushLifecycleRequests() -> void;
 		auto BeginPlayInternal(const FWorldPlayRequest& Request) -> void;
-		auto EndPlayInternal() -> void;
-		auto SetCurrentLevelInternal(DLevel* Level, bool bDestroyPreviousOwnedLevel) -> bool;
+		auto EndPlayInternal(EEndPlayReason Reason) -> void;
+		auto SetRootLevelInternal(DLevel* Level, bool bDestroyPreviousOwnedLevel) -> bool;
 		friend class FWorldSubsystemCollection;
 		friend class FTimerManager;
 

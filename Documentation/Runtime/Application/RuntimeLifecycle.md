@@ -234,9 +234,12 @@ it loads every enabled project root module before project classes are used.
 Module, settings, content, map and presentation failures all become the same
 explicit Failed host outcome with their original diagnostic. Game readiness is
 derived from its queued-start, awaiting-scene and terminal phases, not from error
-string emptiness. Settings and the optional exact `Game.NativeModule` / fully
-qualified `Game.GameModeClass` pair are validated before content construction.
-A missing pair selects lifecycle-only play. The default map request then owns
+string emptiness. Startup validates the project settings and loads the configured native module before
+content construction. Standalone startup, travel from a playing World, and PIE
+select the explicit play request class first, then the root map's serialized
+`DWorld::DefaultGameMode` (a fully qualified native class name), then
+`Game.GameModeClass`. A selected class must be constructible as an `AGameMode`.
+An explicit null class or an empty map and project selection starts lifecycle-only play. The default map request then owns
 BeginPlay, while simulation/input wait for successful scene presentation. Empty
 default-level configuration completes without a map request. Shutdown and process
 exit stop advancement without reporting readiness or capturing input; an existing
@@ -278,7 +281,17 @@ creates the proxy. Failed required requests keep that component withheld and
 diagnosable without failing or rolling back the map change.
 View-dependent renderer preparation runs through the committed viewport, and
 Game startup and editor automation still wait for its actual presentation receipt.
-Runtime failure or cancellation retires the unpublished candidate.
+When a travel request starts play, candidate Actor `BeginPlay` callbacks resolve
+their own World through `GetLevel()->GetWorld()`. The initialized candidate
+already has an Engine World context. During these callbacks, `Engine->GetWorld()`
+still returns the previously published World. Use the Actor's World for gameplay
+work local to the candidate. On commit, Engine publishes the candidate before
+retiring the previous World. Cancellation closes when scene adoption starts.
+During the departing Actor's EndPlay, its Level still identifies the old World
+and Engine already returns the new one. The committed completion callback sees the same
+World through both the surviving Actor and Engine. Cancellation from candidate
+`BeginPlay` retires the candidate and its context before delivering the canceled
+completion callback. The previous World remains published and retains its play state.
 Editor map opening has a separate editor-owned destructive lifecycle, matching
 UE's `Map_Load`: an admitted owner call validates the map, resets transactions,
 destroys the current editor World and scene, releases document references and

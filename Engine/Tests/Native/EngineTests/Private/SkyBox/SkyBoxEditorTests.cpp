@@ -55,7 +55,7 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsCreatesAssignsAndPersistsAcrossReload)
 	Durin::DLevel* Level = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(LevelPath, Level));
 	Durin::Tests::FActorEditorFixture Editor;
-	ASSERT_TRUE(Editor.GetWorld()->SetCurrentLevel(Level));
+	ASSERT_TRUE(Editor.GetWorld()->SetRootLevel(Level));
 	auto* Transactions = Editor.GetTransactions();
 	Durin::FSoftObjectPath SpherePath;
 	ASSERT_TRUE(Durin::FSoftObjectPath::TryCreate(Durin::PreviewMeshPaths::SphereAssetPath, SpherePath));
@@ -102,7 +102,7 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsCreatesAssignsAndPersistsAcrossReload)
 	ASSERT_TRUE(Actor->SetActorTransform(Transform));
 	ASSERT_TRUE(Durin::SavePackage(Level->GetPackage()));
 	Transactions->Reset();
-	ASSERT_TRUE(Editor.GetWorld()->SetCurrentLevel(nullptr));
+	ASSERT_TRUE(Editor.GetWorld()->SetRootLevel(nullptr));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(LevelPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(MaterialPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(CubePath));
@@ -138,11 +138,11 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsCreatesAssignsAndPersistsAcrossReload)
 	auto* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	World->SetRenderScene(Scene);
-	ASSERT_TRUE(World->SetCurrentLevel(LoadedLevel));
+	ASSERT_TRUE(World->SetRootLevel(LoadedLevel));
 	EXPECT_TRUE(LoadedComponent->IsRegistered());
 
 
-	ASSERT_TRUE(World->SetCurrentLevel(nullptr));
+	ASSERT_TRUE(World->SetRootLevel(nullptr));
 	World->SetRenderScene(nullptr);
 	Durin::FlushRenderingCommands();
 	Durin::MarkObjectHierarchyAsGarbage(World);
@@ -196,7 +196,7 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsPanoramaAssignsSkyAndPersistsSettingsAcr
 	auto* Actor = Level->SpawnActor<Durin::AStaticMeshActor>("PanoramaSky");
 	ASSERT_NE(Actor, nullptr);
 	Durin::Tests::FActorEditorFixture Editor;
-	ASSERT_TRUE(Editor.GetWorld()->SetCurrentLevel(Level));
+	ASSERT_TRUE(Editor.GetWorld()->SetRootLevel(Level));
 	auto* Transactions = Editor.GetTransactions();
 	Durin::FSoftObjectPath SpherePath;
 	ASSERT_TRUE(Durin::FSoftObjectPath::TryCreate(Durin::PreviewMeshPaths::SphereAssetPath, SpherePath));
@@ -227,7 +227,7 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsPanoramaAssignsSkyAndPersistsSettingsAcr
 	ASSERT_TRUE(Durin::SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(Durin::SavePackage(Level->GetPackage()));
 	Transactions->Reset();
-	ASSERT_TRUE(Editor.GetWorld()->SetCurrentLevel(nullptr));
+	ASSERT_TRUE(Editor.GetWorld()->SetRootLevel(nullptr));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(LevelPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(MaterialPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(CubePath));
@@ -258,10 +258,10 @@ TEST(FSkyBoxEditorWorkflowTests, ImportsPanoramaAssignsSkyAndPersistsSettingsAcr
 	auto* World = Durin::NewObject<Durin::DWorld>();
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	World->SetRenderScene(Scene);
-	ASSERT_TRUE(World->SetCurrentLevel(LoadedLevel));
+	ASSERT_TRUE(World->SetRootLevel(LoadedLevel));
 	EXPECT_TRUE(LoadedActor->GetStaticMeshComponent()->IsRegistered());
 
-	ASSERT_TRUE(World->SetCurrentLevel(nullptr));
+	ASSERT_TRUE(World->SetRootLevel(nullptr));
 	World->SetRenderScene(nullptr);
 	Durin::FlushRenderingCommands();
 	Durin::MarkObjectHierarchyAsGarbage(World);

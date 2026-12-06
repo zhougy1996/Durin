@@ -29,7 +29,12 @@ fragments. The play PersistentLevel retains the non-spatial actors. Streaming
 sources activate and evict cell instances through the usual World lifecycle.
 Generated fragments have no editor actor mapping for Keep Simulation Changes.
 
-The editor level is detached from the active scene without being destroyed.
+The editor root and visible sublevel placements detach from the active scene.
+PIE starts from the parent map even when a child is the editing target.
+Stopping PIE or rolling back startup after detachment remounts the previously
+visible editor placements and restores the selected placement. Multiple placements
+of the same source retain their distinct transforms. The editor keeps the source
+objects and their unsaved edits. Gameplay streams independent level instances.
 After duplication, PIE reads the same Engine-owned project `Game` settings as
 standalone startup, loads the optional native module, and resolves only the
 configured fully qualified `AGameMode`. It then starts the duplicate with an

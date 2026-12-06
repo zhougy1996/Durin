@@ -87,7 +87,7 @@ namespace
 			AddToRoot(World);
 			ASSERT_NO_THROW(World->InitializeSubsystems());
 			Level = NewObject<DLevel>(World, "RoadViewportLevel");
-			ASSERT_TRUE(World->SetCurrentLevel(Level));
+			ASSERT_TRUE(World->SetRootLevel(Level));
 			Engine->SetWorld(World);
 			EvidenceRoot = Testing::CreateTestFixtureDirectory(GetParam() ? "Sphere" : "Plane");
 		}

@@ -35,6 +35,20 @@ namespace Durin
 		}
 	}
 
+	auto DLevelStreaming::SetLevelTransform(const FTransform& Transform) -> void
+	{
+		Modify();
+		LevelTransform = Transform;
+		PostEditChange();
+	}
+
+	auto DLevelStreaming::PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void
+	{
+		if (auto* Level = GetLoadedLevel(); Level && Level->GetWorld() && Level->GetWorld()->GetWorldType() == EWorldType::Editor)
+			Level->SetInstanceTransform(LevelTransform);
+		Super::PostEditChangeProperty(Event);
+	}
+
 	auto DLevelStreaming::SetShouldBeLoaded(bool bLoaded) -> void
 	{
 		CheckGameThread();
@@ -76,9 +90,9 @@ namespace Durin
 
 	auto DWorld::UpdateLevelStreaming() -> void
 	{
-		if (StreamingLevels.empty() || !CurrentLevel || !CanDispatchSubsystems() || Operation != EOperation::Idle) return;
+		if (StreamingLevels.empty() || !RootLevel || !CanDispatchSubsystems() || Operation != EOperation::Idle) return;
 		if (WorldType != EWorldType::Game && WorldType != EWorldType::PIE) return;
-		if (PersistentLevel && CurrentLevel != PersistentLevel) return;
+		if (PersistentLevel && RootLevel != PersistentLevel) return;
 		FOperationScope Scope(*this, EOperation::Streaming);
 		const auto Entries = StreamingLevels;
 		std::vector<FWorldPartitionStreamingSource> Sources;
@@ -146,9 +160,7 @@ namespace Durin
 			Entry.LoadedLevel = Entry.InstanceWorld->GetPersistentLevel();
 			auto* Level = Entry.GetLoadedLevel();
 			Level->bStreamingInstance = true;
-			Level->InstanceTransform = Entry.LevelTransform;
-			for (const auto& Actor : Level->GetActors())
-				if (Actor) Level->RefreshInstanceTransform(*Actor);
+			Level->SetInstanceTransform(Entry.LevelTransform);
 			Entry.State = EState::LoadedNotVisible;
 			Notify(Entry.OnLevelLoaded);
 			return;
@@ -159,6 +171,45 @@ namespace Durin
 			return;
 		}
 		if (Entry.State == EState::LoadedNotVisible) ShowStreamingLevel(Entry);
+	}
+
+	auto DWorld::MountEditorLevel(DLevelStreaming& Entry, DWorld& Source) -> bool
+	{
+		auto* Level = Source.GetPersistentLevel();
+		if (WorldType != EWorldType::Editor || Operation != EOperation::Idle || !CanDispatchSubsystems()
+			|| !RootLevel || PlayState != EWorldPlayState::Stopped || !Level || &Source == this
+			|| !Source.GetStreamingLevels().empty() || Entry.WorldAsset.Get() != &Source
+			|| !std::ranges::contains(StreamingLevels, &Entry, &TObjectPtr<DLevelStreaming>::Get)) return false;
+		if (Entry.IsLevelVisible()) return Entry.GetLoadedLevel() == Level;
+		if (Level->GetWorld() && Level->GetWorld() != this) return false;
+
+		FOperationScope Scope(*this, EOperation::Streaming);
+		// One authored level can be edited through one placement at a time.
+		if (Level->GetWorld())
+		{
+			auto Previous = std::ranges::find_if(StreamingLevels, [Level](const auto& Other) {
+				return Other && Other->GetLoadedLevel() == Level;
+			});
+			if (Previous == StreamingLevels.end()) return false;
+			UnloadStreamingLevel(**Previous);
+		}
+		Entry.InstanceWorld = &Source;
+		Entry.LoadedLevel = Level;
+		Entry.State = EState::LoadedNotVisible;
+		try
+		{
+			Level->SetInstanceTransform(Entry.LevelTransform);
+			Notify(Entry.OnLevelLoaded);
+			if (CanDispatchSubsystems()) ShowStreamingLevel(Entry);
+			if (Entry.IsLevelVisible() && CanDispatchSubsystems()) return true;
+		}
+		catch (...)
+		{
+			UnloadStreamingLevel(Entry);
+			throw;
+		}
+		UnloadStreamingLevel(Entry);
+		return false;
 	}
 
 	auto DWorld::ShowStreamingLevel(DLevelStreaming& Entry) -> void
@@ -176,7 +227,7 @@ namespace Durin
 				break;
 			}
 		Subsystems.LevelChanged(*Level, true);
-		auto ShouldMount = [&] { return CanDispatchSubsystems() && Entry.ShouldBeLoaded() && Entry.ShouldBeVisible(); };
+		auto ShouldMount = [&] { return CanDispatchSubsystems() && (WorldType == EWorldType::Editor || (Entry.ShouldBeLoaded() && Entry.ShouldBeVisible())); };
 		const auto Actors = Level->GetActors();
 		for (const auto& Actor : Actors)
 		{
@@ -240,7 +291,7 @@ namespace Durin
 		{
 			auto* Actor = It->Get();
 			if (!Actor || !Level->ContainsActor(Actor)) continue;
-			Cleanup([&] { Actor->RouteEndPlay(); });
+			Cleanup([&] { Actor->RouteEndPlay(EEndPlayReason::RemovedFromWorld); });
 			if (auto* Controller = Cast<AController>(Actor)) Cleanup([&] { Controller->UnPossess(); });
 			Actor->UnregisterTickFunction();
 			Timers.ClearAllTimersForObject(Actor);
@@ -248,7 +299,7 @@ namespace Durin
 				if (Component)
 				{
 					Timers.ClearAllTimersForObject(Component.Get());
-					Cleanup([&] { Component->RouteEndPlay(); });
+					Cleanup([&] { Component->RouteEndPlay(EEndPlayReason::RemovedFromWorld); });
 					if (Component->IsRegistered()) Cleanup([&] { Component->UnregisterComponent(); });
 				}
 		}
@@ -271,6 +322,12 @@ namespace Durin
 		const bool bWasLoaded = Entry.IsLevelLoaded();
 		// The loader can publish the package before the next World tick creates its Level instance.
 		const bool bHadPackage = Entry.Residency && Entry.Residency->GetLoadedPackage();
+		if (WorldType == EWorldType::Editor && Entry.LoadedLevel)
+		{
+			auto* Level = Entry.GetLoadedLevel();
+			Level->bStreamingInstance = false;
+			Level->SetInstanceTransform(std::nullopt);
+		}
 		Entry.LoadedLevel = nullptr;
 		Entry.InstanceWorld = nullptr;
 		if (Entry.Residency) Entry.Residency->CancelHandle();

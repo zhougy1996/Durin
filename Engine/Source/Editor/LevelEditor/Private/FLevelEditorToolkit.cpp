@@ -14,6 +14,10 @@
 #include "Assets/EditorAssetMoveCoordinator.h"
 #include "Engine/Engine.h"
 #include "Engine/Actor.h"
+#include "Actors/GameMode.h"
+#include "DObject/Class.h"
+#include "DObject/DObjectGlobals.h"
+#include "Transactions/Transactor.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "Toolkits/AssetEditorSession.h"
@@ -346,9 +350,16 @@ namespace Durin::LevelEditor
 
 	auto FLevelEditorToolkit::GetUnsavedChanges() const -> std::vector<FAssetEditorUnsavedChange>
 	{
-		if (!IsCurrentLevelDirty()) return {};
-		const auto* Asset = GetCurrentLevelAsset();
-		return {{GetEditorDisplayName(), Asset ? Asset->GetObjectPath() : std::string{}}};
+		std::vector<FAssetEditorUnsavedChange> Changes;
+		if (IsCurrentLevelDirty())
+		{
+			const auto* Asset = GetCurrentLevelAsset();
+			Changes.push_back({GetEditorDisplayName(), Asset ? Asset->GetObjectPath() : std::string{}});
+		}
+		if (EditorOwner.IsValid())
+			for (const auto& Child : EditorOwner.Get()->GetEditedSublevelPackages(true))
+				Changes.push_back({Child.Get()->GetName(), Child.Get()->GetPackagePath()});
+		return Changes;
 	}
 
 	auto FLevelEditorToolkit::RenameCurrentLevel(std::string_view NewName) -> std::string
@@ -387,7 +398,7 @@ namespace Durin::LevelEditor
 		if (!IsEditorOpen() || !Context) return false;
 		bWasActive = bActive;
 		const ImGuiID DockSpaceId = TabLayout::MakeDockSpaceId(Workspace::Type, Workspace::LayoutVersion);
-		const bool bLevelDirty = IsCurrentLevelDirty();
+		const bool bLevelDirty = !GetUnsavedChanges().empty();
 		const FEditorTabWindowState RootWindowState = RootWindow.Begin({
 			.DisplayName = GetEditorDisplayName(),
 			.RootKey = Workspace::RootKey,
@@ -493,12 +504,68 @@ namespace Durin::LevelEditor
 		return CanRedo() && Context->EditorHost->GetTransactor()->Redo();
 	}
 
+	auto FLevelEditorToolkit::SetRootGameMode(DClass* GameMode) -> bool
+	{
+		auto* World = GetCurrentLevelAsset();
+		if (!World || PendingLevelRequest || !CanEditCurrentLevel() || EditorOwner.Get()->IsPlaying()) return false;
+		if (GameMode && !CanConstructObjectOfClass(GameMode, AGameMode::StaticClass())) return false;
+		const FName Name = GameMode ? GameMode->GetQualifiedName() : FName{};
+		if (World->DefaultGameMode == Name) return true;
+		auto* History = EditorOwner.Get()->GetTransactor();
+		if (!History) return false;
+		FScopedTransaction Transaction(*History, "LevelEditor", "Set Root Map Game Mode");
+		if (!Transaction.IsRecording()) return false;
+		World->SetFlags(EObjectFlags::Transactional);
+		if (!World->Modify(false)) return false;
+		World->DefaultGameMode = Name;
+		World->MarkPackageDirty();
+		return true;
+	}
+
 	auto FLevelEditorToolkit::DrawFileMenu() -> void
 	{
 		const bool bPlaying = Context->EditorHost && Context->EditorHost->IsPlaying();
 		if (bPlaying) ImGui::BeginDisabled();
 		if (ImGui::MenuItem("Open Project...") && OpenProjectBrowser)
 			OpenProjectBrowser();
+		auto* Editor = EditorOwner.Get();
+		auto* World = Editor ? Editor->GetEditorWorld() : nullptr;
+		if (World && !World->GetStreamingLevels().empty() && ImGui::BeginMenu("Edit Level", CanEditCurrentLevel() && !PendingLevelRequest))
+		{
+			auto Select = [&](DLevelStreaming* Placement) {
+				std::string Error;
+				if (!RequestDeactivate()) return;
+				if (Editor->MakeLevelCurrent(Placement, Error)) ActivateCurrentLevel();
+				else SetError(std::move(Error));
+			};
+			if (ImGui::MenuItem("Persistent Level", nullptr, World->GetCurrentLevel() == World->GetRootLevel())) Select(nullptr);
+			for (const auto& Entry : World->GetStreamingLevels())
+			{
+				if (!Entry || Cast<DWorldPartitionCell>(Entry.Get())) continue;
+				const auto Label = std::format("{} ({})", Entry->GetName(), Entry->WorldAsset.ToSoftObjectPath().ToString());
+				if (ImGui::MenuItem(Label.c_str(), nullptr, Entry->GetLoadedLevel() == World->GetCurrentLevel())) Select(Entry.Get());
+			}
+			ImGui::EndMenu();
+		}
+		if (GetCurrentLevelAsset() && ImGui::BeginMenu("Root Map Game Mode", CanEditCurrentLevel() && !PendingLevelRequest))
+		{
+			auto Select = [&](DClass* Mode) {
+				if (!SetRootGameMode(Mode)) SetError("Could not change the root map's Game Mode.");
+			};
+			if (ImGui::MenuItem("Inherit Project Default", nullptr, World->DefaultGameMode.IsNone())) Select(nullptr);
+			ImGui::Separator();
+			bool bFound = World->DefaultGameMode.IsNone();
+			for (DClass* Mode : GetDerivedClasses(AGameMode::StaticClass(), true))
+			{
+				if (!CanConstructObjectOfClass(Mode, AGameMode::StaticClass())) continue;
+				const FName Name = Mode->GetQualifiedName();
+				const bool bSelected = World->DefaultGameMode == Name;
+				bFound |= bSelected;
+				if (ImGui::MenuItem(Name.ToString().c_str(), nullptr, bSelected)) Select(Mode);
+			}
+			if (!bFound) ImGui::TextDisabled("Unavailable: %s", World->DefaultGameMode.ToString().c_str());
+			ImGui::EndMenu();
+		}
 		if (ImGui::MenuItem("Save Level As...", nullptr, false, CanEditCurrentLevel() && !PendingLevelRequest))
 			RequestSaveAs();
 		if (ImGui::MenuItem("Close Level", nullptr, false, GetEditorLevel() != nullptr))

@@ -128,7 +128,7 @@ TEST(FSplineDetailsCustomizationTests, EmitsVisiblePropertyTableRows)
 	World->SetWorldType(Durin::EWorldType::Editor);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = Durin::NewObject<Durin::DLevel>(World, "SplineDetailsRowsLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	auto* Actor = Level->SpawnActor<Durin::AActor>("SplineDetailsRowsActor");
 	ASSERT_NE(Actor, nullptr);
 	auto* Spline = Durin::Cast<Durin::DSplineComponent>(Actor->AddInstanceComponent(Durin::DSplineComponent::StaticClass(), "Spline"));
@@ -303,7 +303,7 @@ TEST(FSplineViewportAuthoringTests, OpeningLoopDropsClosingSegmentButKeepsLastPo
 	auto* Level = NewObject<DLevel>(World, "SplineTopologyLevel");
 	auto Guard = RegisterSplineVisualizer();
 	ASSERT_TRUE(Guard.Handle);
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	auto* Actor = Level->SpawnActor<AActor>("SplineActor");
 	ASSERT_NE(Actor, nullptr);
 	auto* Spline = Cast<DSplineComponent>(Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "Spline"));
@@ -341,7 +341,7 @@ TEST(FSplineViewportAuthoringTests, SwitchingComponentsRecordsOrderedElementSele
 	auto* Level = NewObject<DLevel>(World, "ComponentSwitchLevel");
 	auto Guard = RegisterSplineVisualizer();
 	ASSERT_TRUE(Guard.Handle);
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	auto* Actor = Level->SpawnActor<AActor>("SplineActor");
 	ASSERT_NE(Actor, nullptr);
 	auto* Spline = Cast<DSplineComponent>(Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "Spline"));
@@ -379,7 +379,7 @@ TEST(FSplineViewportAuthoringTests, SelectModeRoutesPointClicksDragsAndDeleteToV
 	World->SetWorldType(EWorldType::Editor);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = NewObject<DLevel>(World, "DirectSplineEditing");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	auto* Actor = Level->SpawnActor<AActor>("SplineOwner");
 	auto* Spline = Cast<DSplineComponent>(Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
@@ -533,7 +533,7 @@ TEST(FSplineViewportAuthoringTests, AltTranslationDragsOneNewPointInTheSameTrans
 	World->SetWorldType(EWorldType::Editor);
 	World->InitializeSubsystems();
 	auto* Level = NewObject<DLevel>(World, "AltDragLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	auto* Actor = Level->SpawnActor<AActor>("SplineOwner");
 	auto* Spline = Cast<DSplineComponent>(Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
@@ -653,7 +653,7 @@ TEST(FSplineViewportAuthoringTests, PointEditsRestoreOrderedSelectionOnUndoAndRe
 	World->SetWorldType(Durin::EWorldType::Editor);
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	Durin::DLevel* Level = Durin::NewObject<Durin::DLevel>(World, "SplineEditingLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	auto* Actor = Level->SpawnActor<Durin::AActor>("SplineActor");
 	auto* Spline = Durin::Cast<Durin::DSplineComponent>(Actor->AddInstanceComponent(Durin::DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
@@ -773,7 +773,7 @@ TEST(FSplineViewportAuthoringTests, PointDragRestoresBothComponentsAcrossReorder
 	World->SetWorldType(EWorldType::Editor);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = NewObject<DLevel>(World, "SplineUndoLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	auto* Actor = Level->SpawnActor<AActor>("SplineUndoActor");
 	auto* Spline = Cast<DSplineComponent>(Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
@@ -966,7 +966,7 @@ TEST(FSplineViewportAuthoringTests, TangentEditMakesSavedMapEligibleForSave)
 	World->SetWorldType(EWorldType::Editor);
 	World->InitializeSubsystems();
 	auto* Level = NewObject<DLevel>(World, "PersistentLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	auto* Actor = Level->SpawnActor<AActor>("SplineActor");
 	auto* Spline = Cast<DSplineComponent>(Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
@@ -999,7 +999,7 @@ TEST(FSplineViewportAuthoringTests, AligningTangentsRecordsTheModeAndBothOrigina
 	World->SetWorldType(EWorldType::Editor);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = NewObject<DLevel>(World, "SplineTangentModeLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	auto* Actor = Level->SpawnActor<AActor>("SplineTangentModeActor");
 	auto* Spline = Cast<DSplineComponent>(Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
@@ -1089,7 +1089,7 @@ TEST(FSplineViewportAuthoringTests, VisualizerRotatesAndScalesSelectedPointsArou
 	World->SetWorldType(EWorldType::Editor);
 	World->InitializeSubsystems();
 	auto* Level = NewObject<DLevel>(World, "SplineGroupDragLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	auto* Actor = Level->SpawnActor<AActor>("SplineActor");
 	auto* Spline = Cast<DSplineComponent>(Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
@@ -1139,7 +1139,7 @@ TEST(FSplineViewportAuthoringTests, PointAndTangentDragsRecordOneComponentAndCan
 	World->SetWorldType(EWorldType::Editor);
 	ASSERT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = NewObject<DLevel>(World, "SplineRangeDragLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	auto* Actor = Level->SpawnActor<AActor>("SplineRangeDragActor");
 	auto* Spline = Cast<DSplineComponent>(Actor->AddInstanceComponent(DSplineComponent::StaticClass(), "Spline"));
 	ASSERT_NE(Spline, nullptr);
@@ -1438,7 +1438,7 @@ TEST(FSplineMeshActorViewportTests, PointTargetRecreatesGeneratedSegmentsAndCanc
 	World->SetWorldType(Durin::EWorldType::Editor);
 	EXPECT_NO_THROW(World->InitializeSubsystems());
 	auto* Level = Durin::NewObject<Durin::DLevel>(World, "SplineMeshViewportLevel");
-	ASSERT_TRUE(World->SetCurrentLevel(Level));
+	ASSERT_TRUE(World->SetRootLevel(Level));
 	auto* Actor = Level->SpawnActor<Durin::ASplineMeshActor>("SplineMeshActor");
 	ASSERT_NE(Actor, nullptr);
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();

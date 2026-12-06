@@ -44,7 +44,10 @@ namespace Durin
 		TStrongObjectPtr<DWorld> World;
 		FScenePtr Scene;
 		bool bAdvancing = false, bCancelRequested = false;
+		bool bPublicationStarted = false;
 		std::optional<DClass*> GameMode;
+		// Start with the map or project default when GameMode is unspecified.
+		bool bStartPlay = false;
 		std::function<void(const FMapChangeProgress&)> OnComplete;
 	};
 }

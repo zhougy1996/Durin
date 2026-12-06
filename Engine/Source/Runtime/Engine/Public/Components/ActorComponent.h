@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
+#include "Engine/EndPlayReason.h"
 #include "DObject/Object.h"
 #include "Engine/TickFunction.h"
 
@@ -83,10 +84,10 @@ namespace Durin
 		auto GetPrimaryComponentTick() const -> const FActorComponentTickFunction& { return PrimaryComponentTick; }
 
 		ENGINE_API auto DispatchBeginPlay() -> void;
-		ENGINE_API auto RouteEndPlay() -> void;
+		ENGINE_API auto RouteEndPlay(EEndPlayReason Reason) -> void;
 		ENGINE_API virtual auto BeginPlay() -> void;
 		ENGINE_API virtual auto TickComponent(float DeltaSeconds) -> void;
-		ENGINE_API virtual auto EndPlay() -> void;
+		ENGINE_API virtual auto EndPlay(EEndPlayReason Reason) -> void;
 
 		ENGINE_API virtual auto InitializeComponent() -> void;
 
@@ -130,7 +131,7 @@ namespace Durin
 
 		EComponentPlayState PlayState = EComponentPlayState::NotBegun;
 		EComponentDestructionState DestructionState = EComponentDestructionState::Alive;
-		bool bEndPlayRequested = false;
+		std::optional<EEndPlayReason> PendingEndPlayReason;
 		FActorComponentTickFunction PrimaryComponentTick;
 
 		friend class AActor;

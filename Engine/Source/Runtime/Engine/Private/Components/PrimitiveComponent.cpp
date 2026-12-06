@@ -191,10 +191,10 @@ namespace Durin
 		RefreshOverlaps();
 	}
 
-	auto DPrimitiveComponent::EndPlay() -> void
+	auto DPrimitiveComponent::EndPlay(EEndPlayReason Reason) -> void
 	{
 		RefreshOverlaps();
-		Super::EndPlay();
+		Super::EndPlay(Reason);
 	}
 
 	auto DPrimitiveComponent::SetGenerateOverlapEvents(bool bEnabled) -> void

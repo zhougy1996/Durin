@@ -110,7 +110,7 @@ namespace Durin
 		AActor* Actor = NewObject<AActor>(ActorClass, this, Name, Flags);
 		if (!Actor) return nullptr;
 		Actor->GameplayOwner = Owner;
-		RefreshInstanceTransform(*Actor);
+		if (InstanceTransform) RefreshInstanceTransform(*Actor);
 		Actor->SetInitialActorLabel(MakeUniqueActorLabel(RequestedName.ToString()));
 		Actors.emplace_back(Actor);
 		if (!Actor->RerunConstructionScripts()
@@ -149,7 +149,7 @@ namespace Durin
 		Actor->UnregisterTickFunction();
 		Actor->OnActorDestroyed();
 		if (OwningWorld) OwningWorld->OnActorDestroyed(Actor);
-		Actor->RouteEndPlay();
+		Actor->RouteEndPlay(EEndPlayReason::Destroyed);
 		const bool bWasPrimaryCamera = PrimaryCameraActor.Get() == Actor;
 		const std::vector<TObjectPtr<DActorComponent>> Components = Actor->GetComponentsSnapshot();
 		for (const TObjectPtr<DActorComponent>& Component : Components)
@@ -354,9 +354,16 @@ namespace Durin
 		MarkPackageDirty();
 	}
 
+	auto DLevel::SetInstanceTransform(std::optional<FTransform> Transform) -> void
+	{
+		InstanceTransform = Transform;
+		const auto Members = Actors;
+		for (const auto& Actor : Members)
+			if (IsValid(Actor.Get()) && !Actor->IsBeingDestroyed()) RefreshInstanceTransform(*Actor);
+	}
+
 	auto DLevel::RefreshInstanceTransform(AActor& Actor) -> void
 	{
-		if (!InstanceTransform) return;
 		for (const auto& Component : Actor.GetComponentsSnapshot())
 			if (auto* Scene = Cast<DSceneComponent>(Component.Get()); Scene && !Scene->GetAttachParent())
 				Scene->UpdateComponentToWorld();

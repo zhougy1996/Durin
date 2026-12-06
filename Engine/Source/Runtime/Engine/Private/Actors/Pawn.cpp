@@ -69,7 +69,7 @@ namespace Durin
 		return true;
 	}
 
-	auto APawn::EndPlay() -> void
+	auto APawn::EndPlay(EEndPlayReason Reason) -> void
 	{
 		if (AController* ExistingController = Controller.Get())
 		{
@@ -77,7 +77,7 @@ namespace Durin
 			ExistingController->OnPossessedPawnChanged(this, nullptr);
 		}
 		ClearPendingControlIntent();
-		Super::EndPlay();
+		Super::EndPlay(Reason);
 	}
 
 	auto APawn::OnActorDestroyed() -> void

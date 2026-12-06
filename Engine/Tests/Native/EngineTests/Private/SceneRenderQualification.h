@@ -283,7 +283,7 @@ namespace Durin
 		GEngine = &Engine;
 		auto* World = NewObject<DWorld>(&Engine, "VolumetricCloudSceneWorld");
 		EXPECT_NO_THROW(World->InitializeSubsystems());
-		ASSERT_TRUE(World->SetCurrentLevel(
+		ASSERT_TRUE(World->SetRootLevel(
 			NewObject<DLevel>(World, "VolumetricCloudSceneLevel")
 		));
 		Engine.SetWorld(World);

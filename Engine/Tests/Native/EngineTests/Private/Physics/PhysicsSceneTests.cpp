@@ -65,7 +65,7 @@ namespace
 		RegisterWorldServicesForTests();
 		auto* World = Durin::NewObject<Durin::DWorld>();
 		EXPECT_NO_THROW(World->InitializeSubsystems());
-		EXPECT_TRUE(World->SetCurrentLevel(Durin::NewObject<Durin::DLevel>(World, "PhysicsLevel")));
+		EXPECT_TRUE(World->SetRootLevel(Durin::NewObject<Durin::DLevel>(World, "PhysicsLevel")));
 		return World;
 	}
 

@@ -2,6 +2,7 @@
 #include "Engine/ProjectGameSettings.h"
 
 #include "Actors/GameMode.h"
+#include "Engine/World.h"
 #include "DObject/DObjectGlobals.h"
 #include "Misc/FileHelper.h"
 #include "Project/Project.h"
@@ -171,6 +172,31 @@ namespace Durin
 			return Failure(EProjectGameSettingsError::IoError, std::format("Could not save project game settings: {}", PublicationError.error().GetMessage()));
 		}
 		return {};
+	}
+
+	auto ResolveWorldGameMode(const DWorld& World, std::optional<DClass*> Override) -> FNativeGameModeResolution
+	{
+		if (Override) return {{}, *Override};
+		const FName MapClass = World.DefaultGameMode;
+		DClass* Mode = MapClass.IsNone() ? nullptr : FindClassByQualifiedName(MapClass);
+		if (!Mode)
+		{
+			FProjectGameSettings Settings;
+			if (const auto* Project = GetCurrentProject())
+			{
+				if (auto Result = FProjectGameSettingsStore::ForProject(*Project).Load(Settings); !Result)
+					return {std::move(Result), nullptr};
+			}
+			if (MapClass.IsNone()) return ResolveNativeGameMode(Settings);
+			if (!Settings.NativeModule.empty() && !FModuleManager::Get().LoadModule(FName(Settings.NativeModule)))
+				return {{EProjectGameSettingsError::ModuleLoadFailed,
+					std::format("Could not load module '{}' for map GameMode '{}'.", Settings.NativeModule, MapClass.ToString())}, nullptr};
+			Mode = FindClassByQualifiedName(MapClass);
+		}
+		if (!Mode || !CanConstructObjectOfClass(Mode, AGameMode::StaticClass()))
+			return {{Mode ? EProjectGameSettingsError::InvalidGameModeClass : EProjectGameSettingsError::GameModeClassMissing,
+				std::format("Map GameMode '{}' must name a registered, constructible AGameMode.", MapClass.ToString())}, nullptr};
+		return {{}, Mode};
 	}
 
 	auto ResolveNativeGameMode(const FProjectGameSettings& Settings) -> FNativeGameModeResolution
