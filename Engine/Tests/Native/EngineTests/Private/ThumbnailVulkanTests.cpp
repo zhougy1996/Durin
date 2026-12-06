@@ -425,11 +425,10 @@ TEST_F(FThumbnailVulkanTests, PreparedShadersAreSharedAndCaptureNeverCompiles)
 	auto First = FShaderMapPreparation::Request("DurinEd", {"DurinEd.TextureCubeDisplay"});
 	auto Second = FShaderMapPreparation::Request("DurinEd", {"DurinEd.TextureCubeDisplay"});
 	ASSERT_TRUE(WaitForResourcePublication([&] {
-		auto Ready = First.Poll();
-		return !Ready || *Ready;
+		return First.Poll().Status != ERenderResourceAvailability::Pending;
 	}));
-	ASSERT_TRUE(First.Poll().value_or(false));
-	ASSERT_TRUE(Second.Poll().value_or(false));
+	ASSERT_TRUE(First.Poll().Status == ERenderResourceAvailability::Ready);
+	ASSERT_TRUE(Second.Poll().Status == ERenderResourceAvailability::Ready);
 	const auto Prepared = GetShaderBuildStats();
 	EXPECT_LE(Prepared.DependencyResolutions - Before.DependencyResolutions, 1u);
 	std::ranges::reverse(Types);
@@ -443,11 +442,11 @@ TEST_F(FThumbnailVulkanTests, PreparedShadersAreSharedAndCaptureNeverCompiles)
 	EXPECT_EQ(GetShaderBuildStats().DependencyResolutions, Prepared.DependencyResolutions);
 	EXPECT_EQ(GetShaderBuildStats().Compilations, Prepared.Compilations);
 	InvalidateShaderMapPreparations();
-	ASSERT_TRUE(WaitForResourcePublication([&] { return First.Poll().value_or(false); }));
+	ASSERT_TRUE(WaitForResourcePublication([&] { return First.Poll().Status == ERenderResourceAvailability::Ready; }));
 	EXPECT_EQ(GetShaderBuildStats().Compilations, Prepared.Compilations);
 	ClearShaderMapPreparations();
 	auto Invalid = FShaderMapPreparation::Request("DurinEd", {"Missing.Program"});
-	EXPECT_FALSE(Invalid.Poll().has_value());
+	EXPECT_EQ(Invalid.Poll().Status, ERenderResourceAvailability::Failed);
 }
 
 TEST_F(FThumbnailVulkanTests, SharedImageTargetReturnsIndependentReadbacksWhileNativeObservationIsPending)
@@ -1690,44 +1689,6 @@ TEST_F(FThumbnailVulkanTests, CaptureSucceedsWithComponentPSOPrecachingDisabled)
 	ASSERT_EQ(FinishSceneCapture(Pool, Scene, Pixels, Error), true) << Error;
 	EXPECT_FALSE(Pixels.empty());
 	EXPECT_FALSE(Component->GetPSOPrecacheComponentData().IsPSOPrecacheCalled());
-}
-
-TEST_F(FThumbnailVulkanTests, CaptureDoesNotWaitForUnrelatedOptionalComponentPSOs)
-{
-	Durin::Tests::FScopedComponentPSOPrecacheMode PrecacheMode(Durin::EComponentPSOPrecacheMode::Enabled);
-    using namespace Durin;
-    static const FVertexFactoryType Factory("ThumbnailOptionalPSOFixture",
-        EVertexFactoryFlags::SupportsPSOPrecaching);
-    FVertexDeclarationElementList Elements{};
-    Elements[0] = FVertexElement(0, 0, EVertexElementType::Float3, 0, 12);
-    FMaterialPSOPrecacheParams Params;
-    Params.VertexFactoryData = FPSOPrecacheVertexFactoryData(&Factory, Elements);
-    FMaterialPSORequestManager OptionalWork;
-    auto Request = OptionalWork.PrecachePSOs(Params);
-    OptionalWork.Pump([](const auto&, auto& Out, EPSOPrecacheCollectionPhase) -> std::expected<bool, std::string> {
-        Out.bRequiredPSOsCollected = true;
-        return false;
-    });
-    ASSERT_TRUE(Request.GetProgress().bRequiredReady);
-    ASSERT_EQ(Request.GetProgress().State, EMaterialPSOPrecacheState::Pending);
-
-    FThumbnailPreviewScene Scene(Contract);
-
-    FThumbnailRenderTarget Pool(Contract.Output);
-    ASSERT_TRUE(Pool.IsAvailable()) << Pool.GetDiagnostic();
-    auto* Actor = Scene.GetPreviewActor();
-    ASSERT_NE(Actor, nullptr);
-    auto* Component = Cast<DPrimitiveComponent>(Actor->AddInstanceComponent(DPrimitiveComponent::StaticClass()));
-    ASSERT_NE(Component, nullptr);
-    Component->SetMaterialPSOPrecacheData({Request});
-    ASSERT_TRUE(Component->IsPSOPrecaching());
-
-    FByteBuffer Pixels;
-    std::string Error;
-    EXPECT_EQ(FinishSceneCapture(Pool, Scene, Pixels, Error), true) << Error;
-    EXPECT_FALSE(Pixels.empty());
-    EXPECT_TRUE(Component->IsPSOPrecaching());
-    Component->GetPSOPrecacheComponentData().Reset();
 }
 
 TEST_F(FThumbnailVulkanTests, SubmittedOutputsDoNotRetainTheRendererScene)

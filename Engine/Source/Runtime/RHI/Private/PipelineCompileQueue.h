@@ -39,9 +39,9 @@ namespace Durin
 	private:
 		// Cache keys were validated against the cache's capability snapshot.
 		auto RequestValidated(const FGraphicsPipelineStateInitializer& Initializer,
-			std::string_view DebugName, const FGraphicsPipelineStateKey& Key) -> FPipelineCompilation;
+			std::string_view DebugName, const FGraphicsPipelineStateKey& Key, EPSOPrecachePriority Priority) -> FPipelineCompilation;
 		auto RequestValidated(const FComputePipelineStateInitializer& Initializer,
-			std::string_view DebugName, const FComputePipelineStateKey& Key) -> FPipelineCompilation;
+			std::string_view DebugName, const FComputePipelineStateKey& Key, EPSOPrecachePriority Priority) -> FPipelineCompilation;
 		auto ReserveCacheMetadata(uint64 Bytes) -> std::shared_ptr<void>;
 		friend class FRHIPipelineStateCache;
 		struct FState;

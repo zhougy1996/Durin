@@ -10,23 +10,18 @@
 #include "Shader/ShaderMapPreparation.h"
 #include "Shader/ShaderCompilerCore.h"
 
+namespace Durin
+{
+    struct FMaterialPSOCollectionResources
+    {
+        std::vector<std::unique_ptr<IPSOCollector>> Collectors;
+        FShaderMapPreparation FixedShaders;
+        FRenderResourceGeneration Generation;
+    };
+}
+
 namespace Durin::RendererPrivate
 {
-    namespace
-    {
-        struct FMaterialPSOCollectionSession
-        {
-            struct FCollector
-            {
-                std::unique_ptr<IPSOCollector> Collector;
-                FPSOPrecacheDataArray OptionalDescriptions;
-                bool Collected = false;
-            };
-            std::vector<FCollector> Collectors;
-            FMaterialStaticProperties Properties;
-
-        };
-    }
     static auto MakePSOCollectionProperties(const FMaterialPSOPrecacheParams& Params) -> FMaterialStaticProperties
     {
         FMaterialStaticProperties Properties;
@@ -44,21 +39,20 @@ namespace Durin::RendererPrivate
         std::shared_ptr<const FMaterialShaderMap> Program;
         FPSOPrecacheVertexFactoryData VertexFactoryData;
         FRenderResourceGeneration Generation;
-        FShaderMapPreparation FixedShaders;
         FMeshPassShaders Shaders;
         FVertexDeclarationRHIRef Declaration;
-        bool Requested = false, Ready = false;
+        bool Ready = false;
     };
     FMeshPSOPrecacheResources::FMeshPSOPrecacheResources() = default;
     FMeshPSOPrecacheResources::~FMeshPSOPrecacheResources() { CheckRenderingThread(); }
     auto FMeshPSOPrecacheResources::Prepare(const FMeshPassProcessor& Processor, const FMaterialPSOPrecacheParams& Params,
-        const FRenderResourceGeneration& Generation) -> std::expected<bool, std::string>
+        const FRenderResourceGeneration& Generation) -> FPSOCollectorResult
     {
         CheckRenderingThread();
         const auto& Program = Params.GetGameThreadShaderMap();
         if (!Program
             || Program->GetCompilationOutput().FeatureLevel != Params.FeatureLevel || Params.PreparationConfig.FeatureLevel != Params.FeatureLevel)
-            return std::unexpected(std::string("Mesh PSO preparation requires a matching accepted program."));
+            return {EPSOCollectorPreparation::Failed, "Mesh PSO preparation requires a matching accepted program."};
         if (!State || State->Identity != Params.Material.ShaderMap || State->Program != Program
             || State->VertexFactoryData != Params.VertexFactoryData || State->Generation != Generation) {
             State = std::make_unique<FState>();
@@ -66,89 +60,78 @@ namespace Durin::RendererPrivate
             State->VertexFactoryData = Params.VertexFactoryData; State->Generation = Generation;
         }
         auto& S = *State;
-        if (S.Ready) return true;
-        if (!GDynamicRHI || !IsTaskSchedulerRunning()) return std::unexpected(std::string("Mesh PSO collection requires RHI and the task scheduler."));
+        if (S.Ready) return {EPSOCollectorPreparation::Ready};
+        if (!GDynamicRHI || !IsTaskSchedulerRunning()) return {EPSOCollectorPreparation::Failed, "Mesh PSO collection requires RHI and the task scheduler."};
         const auto Factory = FindMeshVertexFactory(Params.VertexFactoryData.VertexFactoryType->GetStableKey());
-        if (!Factory) return std::unexpected(std::string("No mesh implementation for the prepared Vertex Factory."));
+        if (!Factory) return {EPSOCollectorPreparation::Failed, "No mesh implementation for the prepared Vertex Factory."};
         const auto Fragment = Processor.GetFragmentShader(Params.Material.ShaderMap.BlendMode);
-        const auto MeshPass = Processor.GetVertexFactoryPass();
-        if (!Fragment.Type || !Fragment.Resolve) return std::unexpected(std::string("Unsupported mesh pass fragment shader."));
-        if (!S.Requested) {
-            S.FixedShaders = FShaderMapPreparation::Request("MeshVertexFactory", {});
-            if (!Factory->UsesGeneratedMaterialVertexStage(MeshPass)) S.FixedShaders.Add("MeshVertexFactory", {Factory->GetRuntimeRequestName(MeshPass)});
-            if (Fragment.FixedModule) S.FixedShaders.Add(Fragment.FixedModule, {Fragment.FixedRequest});
-            S.Requested = true;
-        }
-        const auto FixedReady = S.FixedShaders.Poll();
-        if (!FixedReady || !*FixedReady) return FixedReady;
+        if (!Fragment.Type || !Fragment.Resolve) return {EPSOCollectorPreparation::Failed, "Unsupported mesh pass fragment shader."};
         FPreparedShaderMapScope Prepared;
         const auto& P = Params.PrecachePSOParams;
         const FMeshPassProcessorBatch Batch{Params.Material, *Factory, {}, P.Topology, P.Participation};
         const auto Completion = Processor.PrepareShaders(Batch, Program, {}, S.Shaders);
-        if (Completion.Status == ERenderResourceAvailability::Pending) return false;
-        if (!Completion) return std::unexpected(Completion.Error.empty() ? std::string("Mesh shader preparation was canceled.") : std::string(Completion.Error));
+        if (!Completion) return GetPSOShaderPreparationResult(Completion);
         const auto Elements = Params.VertexFactoryData.GetVertexElements();
-        if (!Elements) return std::unexpected(std::string("Invalid precache vertex elements."));
+        if (!Elements) return {EPSOCollectorPreparation::Failed, "Invalid precache vertex elements."};
         S.Declaration = GDynamicRHI->RHICreateVertexDeclaration(*Elements);
-        if (!S.Declaration) return std::unexpected(std::string("Precache vertex declaration creation failed."));
-        S.Ready = true; return true;
+        if (!S.Declaration) return {EPSOCollectorPreparation::Failed, "Precache vertex declaration creation failed."};
+        S.Ready = true; return {EPSOCollectorPreparation::Ready};
     }
     auto FMeshPSOPrecacheResources::GetShaders() const -> const FMeshPassShaders&
     { require(State && State->Ready); return State->Shaders; }
     auto FMeshPSOPrecacheResources::GetDeclaration() const -> FRHIVertexDeclaration*
     { require(State && State->Ready); return State->Declaration; }
-    auto CollectMaterialPSOs(const FMaterialPSOPrecacheParams& Params, FMaterialPSOPrecacheCollection& Collection,
-        const FRenderResourceGeneration& Generation, EPSOPrecacheCollectionPhase Phase) -> std::expected<bool, std::string>
+    auto PrepareMaterialPSOs(const FMaterialPSOPrecacheParams& Params, std::shared_ptr<FMaterialPSOCollectionResources>& Resources,
+        const FRenderResourceGeneration& Generation) -> FPSOCollectorResult
     {
         CheckRenderingThread();
         if (!Params.PreparationConfig.Version || Params.PreparationConfig.FeatureLevel != Params.FeatureLevel
             || !Params.GetGameThreadShaderMap() || Params.GetGameThreadShaderMap()->GetCompilationOutput().FeatureLevel != Params.FeatureLevel)
-            return std::unexpected(std::string("Material PSO collection requires a matching Renderer snapshot and accepted program."));
-        if (!Collection.Resources) {
-            auto Resources = std::make_shared<FMaterialPSOCollectionSession>();
-            Resources->Properties = MakePSOCollectionProperties(Params);
-            // Both existing desktop paths use Deferred, independently of FeatureLevel.
+            return {EPSOCollectorPreparation::Failed, "Material PSO collection requires a matching Renderer snapshot and accepted program."};
+        if (!Resources || Resources->Generation != Generation) {
+            Resources = std::make_shared<FMaterialPSOCollectionResources>();
+            Resources->Generation = Generation;
             const auto Path = EShadingPath::Deferred;
             for (int32 Index = 0; Index < FPSOCollectorCreateManager::GetPSOCollectorCount(Path); ++Index) {
                 const auto Create = FPSOCollectorCreateManager::GetCreateFunction(Path, Index);
                 if (!Create) continue;
                 auto Collector = Create(Params.FeatureLevel);
                 if (!Collector || Collector->PSOCollectorIndex != Index)
-                    return std::unexpected(std::string("Registered PSO factory returned an incompatible collector."));
-                Resources->Collectors.push_back({std::move(Collector)});
-            }
-            Collection.Resources = std::move(Resources);
-        }
-        auto Resources = std::static_pointer_cast<FMaterialPSOCollectionSession>(Collection.Resources);
-        const size_t Group = Phase == EPSOPrecacheCollectionPhase::Required ? 0 : 1;
-        bool Complete = true;
-        for (auto& Entry : Resources->Collectors) {
-            if (!Entry.Collected) {
-                const auto Ready = Entry.Collector->PreparePSOResources(Params, Generation, Group == 0);
-                if (!Ready) return std::unexpected(Ready.error());
-                if (*Ready == EPSOCollectorPreparation::Pending) { Complete = false; continue; }
-                if (*Ready == EPSOCollectorPreparation::Ready) {
-                    FPSOPrecacheDataArray Initializers;
-                    Entry.Collector->CollectPSOInitializers(Params.PreparationConfig, *Params.GetGameThreadShaderMap(), Resources->Properties,
-                        Params.VertexFactoryData, Params.PrecachePSOParams, Initializers);
-                    for (auto& Data : Initializers) {
-                        Data.PSOCollectorIndex = Entry.Collector->PSOCollectorIndex;
-                        if (!Data.VertexFactoryType && Data.GetType() == FPSOPrecacheData::EType::Graphics)
-                            Data.VertexFactoryType = Params.VertexFactoryData.VertexFactoryType;
-                        if (!Data.bRequired) Entry.OptionalDescriptions.push_back(std::move(Data));
-                        else Collection.PSOInitializers.push_back(std::move(Data));
-                    }
-                    Entry.Collected = true;
-                }
-            }
-            if (Group == 1) {
-                for (auto& Data : Entry.OptionalDescriptions) Collection.PSOInitializers.push_back(std::move(Data));
-                Entry.OptionalDescriptions.clear();
+                    return {EPSOCollectorPreparation::Failed, "Registered PSO factory returned an incompatible collector."};
+                if (auto* Mesh = dynamic_cast<FMeshPassProcessor*>(Collector.get()))
+                    Mesh->GatherShaderPrerequisites(Params, Resources->FixedShaders);
+                Resources->Collectors.push_back(std::move(Collector));
             }
         }
-        if (!Complete) return false;
-        if (Group == 0) Collection.bRequiredPSOsCollected = true;
-        return Phase == EPSOPrecacheCollectionPhase::Optional
-            || std::ranges::all_of(Resources->Collectors, [](const auto& Entry) { return Entry.Collected && Entry.OptionalDescriptions.empty(); });
+        const auto Fixed = Resources->FixedShaders.Poll();
+        if (!Fixed) return GetPSOShaderPreparationResult(Fixed);
+        for (auto& Collector : Resources->Collectors) {
+            auto* Mesh = dynamic_cast<FMeshPassProcessor*>(Collector.get());
+            if (!Mesh) continue;
+            const auto Result = Mesh->PreparePSOResources(Params, Generation);
+            if (!Result) Collector.reset();
+            else if (Result->Status != EPSOCollectorPreparation::Ready) return *Result;
+        }
+        return {EPSOCollectorPreparation::Ready};
+    }
+
+    auto CollectMaterialPSOs(const FMaterialPSOPrecacheParams& Params, const std::shared_ptr<FMaterialPSOCollectionResources>& Resources)
+        -> FPSOPrecacheDataArray
+    {
+        CheckRenderingThread();
+        FPSOPrecacheDataArray Initializers;
+        const auto Properties = MakePSOCollectionProperties(Params);
+        for (const auto& Collector : Resources->Collectors) {
+            if (!Collector) continue;
+            const auto Start = Initializers.size();
+            Collector->CollectPSOInitializers(Params.PreparationConfig, *Params.GetGameThreadShaderMap(), Properties,
+                Params.VertexFactoryData, Params.PrecachePSOParams, Initializers);
+            for (auto& Data : std::span(Initializers).subspan(Start)) {
+                Data.PSOCollectorIndex = Collector->PSOCollectorIndex;
+                if (!Data.VertexFactoryType && Data.GetType() == FPSOPrecacheData::EType::Graphics)
+                    Data.VertexFactoryType = Params.VertexFactoryData.VertexFactoryType;
+            }
+        }
+        return Initializers;
     }
 }

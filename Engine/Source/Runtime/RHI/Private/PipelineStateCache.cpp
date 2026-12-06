@@ -70,7 +70,7 @@ namespace Durin
 		}
 
 		template<typename T, typename TKeyFactory>
-		auto Get(const T& Initializer, std::string_view Name, TKeyFactory&& MakeKey)
+		auto Get(const T& Initializer, std::string_view Name, TKeyFactory&& MakeKey, EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium)
 		{
 			constexpr bool Graphics = std::same_as<T, FGraphicsPipelineStateInitializer>;
 			using TPipeline = std::conditional_t<Graphics, FGraphicsPipelineState, FComputePipelineState>;
@@ -88,12 +88,12 @@ namespace Durin
 			try
 			{
 				if constexpr (Graphics)
-					if (auto Hit = Find<TPipeline>(GraphicsEntries, Initializer)) return Hit;
+					if (auto Hit = Find<TPipeline>(GraphicsEntries, Initializer)) { Hit->BoostPriority(Priority); return Hit; }
 				auto Key = MakeKey();
 				if (!Key) return TResult{};
 				if constexpr (!Graphics)
-					if (auto Hit = Find<TPipeline>(ComputeEntries, *Key)) return Hit;
-				auto Observation = Queue.RequestValidated(Initializer, Name, *Key);
+					if (auto Hit = Find<TPipeline>(ComputeEntries, *Key)) { Hit->BoostPriority(Priority); return Hit; }
+				auto Observation = Queue.RequestValidated(Initializer, Name, *Key, Priority);
 				if (!Observation.IsValid()) return TResult{};
 				uint64 Bytes = sizeof(TPipeline) + 256;
 				if constexpr (Graphics)
@@ -133,19 +133,19 @@ namespace Durin
 	FRHIPipelineStateCache::FRHIPipelineStateCache(const FRHICapabilities& Capabilities, FRHIPipelineCompileBackend Backend)
 		: State(std::make_unique<FState>(Capabilities, std::move(Backend))) {}
 	FRHIPipelineStateCache::~FRHIPipelineStateCache() { Shutdown(); }
-	auto FRHIPipelineStateCache::GetGraphics(const FGraphicsPipelineStateInitializer& Initializer, std::string_view Name)
+	auto FRHIPipelineStateCache::GetGraphics(const FGraphicsPipelineStateInitializer& Initializer, std::string_view Name, EPSOPrecachePriority Priority)
 		-> FGraphicsPipelineStateRef
 	{
 		return State->Get(Initializer, Name, [&] {
 			return BuildGraphicsPipelineStateKey(Initializer, &State->Capabilities);
-		});
+		}, Priority);
 	}
-	auto FRHIPipelineStateCache::GetCompute(const FComputePipelineStateInitializer& Initializer, std::string_view Name)
+	auto FRHIPipelineStateCache::GetCompute(const FComputePipelineStateInitializer& Initializer, std::string_view Name, EPSOPrecachePriority Priority)
 		-> FComputePipelineStateRef
 	{
 		return State->Get(Initializer, Name, [&] {
 			return BuildComputePipelineStateKey(Initializer, &State->Capabilities);
-		});
+		}, Priority);
 	}
 	auto FRHIPipelineStateCacheBackend::GetGraphicsValidated(FRHIPipelineStateCache& Cache,
 		const FGraphicsPipelineStateInitializer& Initializer, std::string_view Name, FGraphicsPipelineStateKey Key)
@@ -175,7 +175,7 @@ namespace Durin
 
 	namespace PipelineStateCache
 	{
-		template<typename T> static auto Precache(const T& Initializer, FName Name)
+		template<typename T> static auto Precache(const T& Initializer, FName Name, EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium)
 		{
 			constexpr bool Graphics = std::same_as<T, FGraphicsPipelineStateInitializer>;
 			using TResult = std::conditional_t<Graphics, FGraphicsPipelineStateRef, FComputePipelineStateRef>;
@@ -195,13 +195,13 @@ namespace Durin
 				require(Written);
 				NameView = std::string_view(NameBuffer, Length);
 			}
-			if constexpr (Graphics) return Cache->GetGraphics(Initializer, NameView);
-			else return Cache->GetCompute(Initializer, NameView);
+			if constexpr (Graphics) return Cache->GetGraphics(Initializer, NameView, Priority);
+			else return Cache->GetCompute(Initializer, NameView, Priority);
 		}
-		auto PrecacheGraphicsPipelineState(const FGraphicsPipelineStateInitializer& Initializer, FName Name) -> FGraphicsPipelineStateRef
-		{ return Precache(Initializer, Name); }
-		auto PrecacheComputePipelineState(const FComputePipelineStateInitializer& Initializer, FName Name) -> FComputePipelineStateRef
-		{ return Precache(Initializer, Name); }
+		auto PrecacheGraphicsPipelineState(const FGraphicsPipelineStateInitializer& Initializer, FName Name, EPSOPrecachePriority Priority) -> FGraphicsPipelineStateRef
+		{ return Precache(Initializer, Name, Priority); }
+		auto PrecacheComputePipelineState(const FComputePipelineStateInitializer& Initializer, FName Name, EPSOPrecachePriority Priority) -> FComputePipelineStateRef
+		{ return Precache(Initializer, Name, Priority); }
 		template<typename T> static auto AcquireRequired(const T& Initializer, FName Name)
 		{
 			const char* Kind = std::same_as<T, FGraphicsPipelineStateInitializer> ? "Graphics PSO" : "Compute PSO";

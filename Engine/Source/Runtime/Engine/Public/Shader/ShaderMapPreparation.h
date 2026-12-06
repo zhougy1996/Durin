@@ -47,7 +47,7 @@ namespace Durin
 		ENGINE_API static auto Request(std::string_view Owner,
 			std::initializer_list<std::string_view> Programs,
 			EShaderBuildPriority Priority = EShaderBuildPriority::Normal) -> FShaderMapPreparation;
-		ENGINE_API auto Poll() -> std::expected<bool, std::string>;
+		ENGINE_API auto Poll() -> FShaderMapQueryResult;
 		// Resolve only appended programs; invalidation refreshes the complete list.
 		ENGINE_API auto Add(std::string_view Owner,
 			std::initializer_list<std::string_view> Programs) -> void;

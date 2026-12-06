@@ -62,9 +62,9 @@ namespace Durin
 	public:
 		FRHIPipelineStateCache(const FRHICapabilities& Capabilities, FRHIPipelineCompileBackend Backend);
 		~FRHIPipelineStateCache();
-		auto GetGraphics(const FGraphicsPipelineStateInitializer& Initializer, std::string_view Name)
+		auto GetGraphics(const FGraphicsPipelineStateInitializer& Initializer, std::string_view Name, EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium)
 			-> FGraphicsPipelineStateRef;
-		auto GetCompute(const FComputePipelineStateInitializer& Initializer, std::string_view Name)
+		auto GetCompute(const FComputePipelineStateInitializer& Initializer, std::string_view Name, EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium)
 			-> FComputePipelineStateRef;
 		// Close admission and join compilation. Owners release native PSO references before device teardown.
 		auto Shutdown() -> void;
@@ -89,9 +89,9 @@ namespace Durin
 		// Precache and draw use the same identity. Dropping a precache reference
 		// does not cancel creation retained by another owner or recorded command.
 		RHI_API auto PrecacheGraphicsPipelineState(const FGraphicsPipelineStateInitializer& Initializer,
-			FName Name = {}) -> FGraphicsPipelineStateRef;
+			FName Name = {}, EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium) -> FGraphicsPipelineStateRef;
 		RHI_API auto PrecacheComputePipelineState(const FComputePipelineStateInitializer& Initializer,
-			FName Name = {}) -> FComputePipelineStateRef;
+			FName Name = {}, EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium) -> FComputePipelineStateRef;
 	}
 
 }

@@ -37,7 +37,9 @@ namespace Durin
 	struct FMaterialPSOPrecacheProgress
 	{
 		EMaterialPSOPrecacheState State = EMaterialPSOPrecacheState::Failed;
-		uint32 Pipelines = 0, Pending = 0, RequiredPending = 0, Failed = 0;
+		uint32 Pipelines = 0;
+		uint32 Pending = 0; // Submitted Required PSOs still pending at the last pump.
+		uint32 Failed = 0;
 		bool bRequiredReady = false;
 		auto operator==(const FMaterialPSOPrecacheProgress&) const -> bool = default;
 	};
@@ -84,18 +86,18 @@ namespace Durin
 		struct FState;
 		std::unique_ptr<FState> State;
 	};
-	struct FMaterialPSOPrecacheCollection
+	struct FMaterialPSOCollectionResources;
+	enum class EPSOCollectorPreparation : uint8 { Pending, Ready, Failed, Canceled };
+	struct FPSOCollectorResult
 	{
-		FPSOPrecacheDataArray PSOInitializers;
-		// Once set, later collection pumps may append only optional descriptions.
-		bool bRequiredPSOsCollected = false;
-		std::shared_ptr<void> Resources;
+		EPSOCollectorPreparation Status;
+		std::string Error;
 	};
-	enum class EPSOPrecacheCollectionPhase : uint8 { Required, Optional };
-	// Append complete descriptions; the manager consumes entries after admission.
-	// Return false while Shader/resource collection is pending. Never submit or wait here.
-	using FMaterialPSOCollector = std::function<std::expected<bool, std::string>(
-		const FMaterialPSOPrecacheParams&, FMaterialPSOPrecacheCollection&, EPSOPrecacheCollectionPhase)>;
+	// Resource-thread preparation may span pumps. Once ready, collect a single batch for submission.
+	using FMaterialPSOPrerequisites = std::function<FPSOCollectorResult(
+		const FMaterialPSOPrecacheParams&, std::shared_ptr<FMaterialPSOCollectionResources>&)>;
+	using FMaterialPSOCollector = std::function<FPSOPrecacheDataArray(
+		const FMaterialPSOPrecacheParams&, const std::shared_ptr<FMaterialPSOCollectionResources>&)>;
 
 	using FMaterialPSOSubmitter = std::function<std::shared_ptr<FPipelineState>(const FPSOPrecacheData&)>;
 
@@ -111,7 +113,7 @@ namespace Durin
 		auto operator=(const FMaterialPSORequestManager&) -> FMaterialPSORequestManager& = delete;
 		// Thread-safe admission. Resource collection and release are render-thread owned.
 		ENGINE_API auto PrecachePSOs(FMaterialPSOPrecacheParams Params) -> FMaterialPSOPrecacheRequestID;
-		ENGINE_API auto Pump(const FMaterialPSOCollector& Collector) -> void;
+		ENGINE_API auto Pump(const FMaterialPSOCollector& Collector, const FMaterialPSOPrerequisites& Prepare = {}) -> void;
 		ENGINE_API auto Invalidate() -> void;
 		// Publish currentness on the GameThread; retire resources later on the render thread.
 		ENGINE_API auto SetPreparationConfigVersion(uint64 Version) -> void;
@@ -128,19 +130,13 @@ namespace Durin
 	// Desktop Forward and Hybrid use Deferred; material FeatureLevel is independent.
 	enum class EShadingPath : uint8 { Mobile, Deferred, Num };
 	struct FRenderResourceGeneration;
-	enum class EPSOCollectorPreparation : uint8 { Pending, Ready, Skip };
 	class IPSOCollector
 	{
 	public:
 		explicit IPSOCollector(int32 InPSOCollectorIndex = -1) : PSOCollectorIndex(InPSOCollectorIndex) {}
 		virtual ~IPSOCollector() = default;
 		int32 PSOCollectorIndex;
-		// Durin resolves native shaders asynchronously before the UE append boundary.
-		// Ordinary collectors append once in Required; their optional output is buffered.
-		virtual auto PreparePSOResources(const FMaterialPSOPrecacheParams&, const FRenderResourceGeneration&, bool bRequired)
-			-> std::expected<EPSOCollectorPreparation, std::string>
-		{ return bRequired ? EPSOCollectorPreparation::Ready : EPSOCollectorPreparation::Skip; }
-		// Append boundary: preparation retains the resources used by this call.
+		// Append every applicable initializer; an inapplicable pass contributes no entries.
 		virtual auto CollectPSOInitializers(const FSceneRenderPreparationConfig& SceneConfig,
 			const FMaterialShaderMap& Program, const FMaterialStaticProperties& Properties, const FPSOPrecacheVertexFactoryData& VertexFactoryData,
 			const FPSOPrecacheParams& PrecacheParams, FPSOPrecacheDataArray& PSOInitializers) -> void = 0;

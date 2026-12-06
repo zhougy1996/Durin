@@ -228,9 +228,8 @@ TEST(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrComm
                     Params.Material = Material;
                     Params.VertexFactoryData.VertexFactoryType = &Factory->GetType();
                     Params.PrecachePSOParams.Participation = Batch.Participation;
-                    const auto Precache = Processor.PreparePSOResources(Params, {}, false);
-                    ASSERT_TRUE(Precache);
-                    EXPECT_EQ(*Precache, EPSOCollectorPreparation::Skip);
+                    const auto Precache = Processor.PreparePSOResources(Params, {});
+                    EXPECT_FALSE(Precache.has_value());
                 }
             }
             EXPECT_EQ(Initializer.BoundShaders.VertexShader, nullptr); EXPECT_TRUE(Published.GetMeshDrawCommands().empty());

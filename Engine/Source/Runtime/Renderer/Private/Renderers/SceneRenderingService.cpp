@@ -86,12 +86,12 @@ namespace Durin
         if (GetGlobalShaderMap().ProcessCompilationResults_RenderThread())
             InvalidatePreparationOwners_RenderThread();
         Retirement.Collect();
-		MaterialPSORequests.Pump([this](const auto& Params, auto& Collection, EPSOPrecacheCollectionPhase Phase) {
+		MaterialPSORequests.Pump(RendererPrivate::CollectMaterialPSOs, [this](const auto& Params, auto& Resources) {
 			// Admission can observe a newer GameThread snapshot before its ordered
 			// render command executes. Wait for that version rather than collecting it early.
 			if (Params.PreparationConfig.Version != PreparationConfigRenderThread.Version)
-				return std::expected<bool, std::string>(false);
-			return RendererPrivate::CollectMaterialPSOs(Params, Collection, Coordinator.GetGeneration_RenderThread(), Phase);
+				return FPSOCollectorResult{EPSOCollectorPreparation::Pending};
+			return RendererPrivate::PrepareMaterialPSOs(Params, Resources, Coordinator.GetGeneration_RenderThread());
 		});
         // Updates may requeue themselves while dependencies or GPU work are pending.
         const auto SkyScenes = std::exchange(PendingSkyScenes, {});

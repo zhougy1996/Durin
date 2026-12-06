@@ -182,13 +182,15 @@ namespace Durin
 		auto Caps = Capabilities();
 		auto Key = BuildComputePipelineStateKey(Initializer, &Caps);
 		ASSERT_TRUE(Key);
-		auto First = Cache.GetCompute(Initializer, "precache");
+		auto First = Cache.GetCompute(Initializer, "precache", EPSOPrecachePriority::Low);
+		if (First) EXPECT_EQ(First->GetPriority(), EPSOPrecachePriority::Low);
 		auto Second = FRHIPipelineStateCacheBackend::GetComputeValidated(Cache, Initializer, "draw", *Key);
 		EXPECT_TRUE(First);
 		EXPECT_TRUE(Second);
 		if (First && Second)
 		{
 			EXPECT_EQ(First, Second);
+			EXPECT_EQ(Second->GetPriority(), EPSOPrecachePriority::Medium);
 			EXPECT_EQ(First->GetState(), ERHIPipelineState::Pending);
 			EXPECT_EQ(First->GetPipelineLayout()->PushConstantRanges.size(), 1u);
 			EXPECT_FALSE(First->GetRHIPipeline());

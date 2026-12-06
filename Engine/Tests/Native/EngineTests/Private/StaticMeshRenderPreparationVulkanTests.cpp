@@ -5462,6 +5462,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 	DirectParams.VertexFactoryData = Factories.front();
 	DirectParams.PreparationConfig = InitialConfig;
 	DirectParams.Priority = EPSOPrecachePriority::High;
+	FShaderMapPreparation DirectShaders;
 	FRenderResourceAttemptState DirectCommandRequests;
 	FGraphicsPipelineStateRef ExpectedCommandPipeline;
 	FPSOPrecacheDataArray DirectInitializers;
@@ -5484,11 +5485,17 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 			FGeometryQualificationFrame Frame(Commands);
 			if (!DirectCollector) {
 				DirectCollector = RendererPrivate::FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, RendererPrivate::EMeshPipelinePass::Forward);
+				DirectCollector->GatherShaderPrerequisites(DirectParams, DirectShaders);
 			}
 			const auto Draws = Commands.GetNumRecordedDrawCommands();
-			const auto Result = DirectCollector->PreparePSOResources(DirectParams, Renderer.GetResourceInvalidationSnapshot_RenderThread().Generation, false);
-			if (!Result) { DirectError = Result.error(); return; }
-			DirectReady = *Result == EPSOCollectorPreparation::Ready;
+			const auto Fixed = DirectShaders.Poll();
+			if (Fixed.Status == ERenderResourceAvailability::Pending) return;
+			ASSERT_TRUE(Fixed) << Fixed.Error;
+			const auto Result = DirectCollector->PreparePSOResources(DirectParams, Renderer.GetResourceInvalidationSnapshot_RenderThread().Generation);
+			ASSERT_TRUE(Result.has_value());
+			ASSERT_NE(Result->Status, EPSOCollectorPreparation::Canceled);
+			if (Result->Status == EPSOCollectorPreparation::Failed) { DirectError = Result->Error; return; }
+			DirectReady = Result->Status == EPSOCollectorPreparation::Ready;
 			if (DirectReady) {
 				if (DirectInitializers.size() == 1) DirectCollector->CollectPSOInitializers(InitialConfig, *LowResource.ShaderMap, LowResource.GetStaticProperties(), DirectParams.VertexFactoryData, {}, DirectInitializers);
 

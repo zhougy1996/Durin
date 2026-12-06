@@ -503,8 +503,9 @@ namespace Durin::RendererPrivate
 		virtual auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config,
 			const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> = 0;
 
+		RENDERER_API auto GatherShaderPrerequisites(const FMaterialPSOPrecacheParams& Params, FShaderMapPreparation& Out) const -> void;
 		RENDERER_API auto PreparePSOResources(const FMaterialPSOPrecacheParams& Params,
-			const FRenderResourceGeneration& Generation, bool bRequired) -> std::expected<EPSOCollectorPreparation, std::string> override;
+			const FRenderResourceGeneration& Generation) -> std::optional<FPSOCollectorResult>;
 		RENDERER_API auto CollectPSOInitializers(const FSceneRenderPreparationConfig& SceneConfig,
 			const FMaterialShaderMap& Program, const FMaterialStaticProperties& Properties, const FPSOPrecacheVertexFactoryData& VertexFactoryData,
 			const FPSOPrecacheParams& PrecacheParams, FPSOPrecacheDataArray& PSOInitializers) -> void override;
@@ -519,6 +520,7 @@ namespace Durin::RendererPrivate
 		auto PrepareMeshDrawCommand(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,
 			FMeshDrawCommandBindingCache& Cache, FMeshPassDrawListContext* Context, const FMeshDrawCommand* Existing) const -> FShaderCompletion;
 		FMeshPassDrawListContext* DrawListContext = nullptr;
+		auto GetPSOPrecacheFactory(const FMaterialPSOPrecacheParams& Params) const -> std::shared_ptr<const FMeshVertexFactoryImplementation>;
 		std::unique_ptr<FMeshPSOPrecacheResources> PSOResources;
 		struct FSelection
 		{

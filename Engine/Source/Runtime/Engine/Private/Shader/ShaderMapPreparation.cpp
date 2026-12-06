@@ -159,7 +159,7 @@ namespace Durin
 		}
 	}
 
-	auto FShaderMapPreparation::Poll() -> std::expected<bool, std::string>
+	auto FShaderMapPreparation::Poll() -> FShaderMapQueryResult
 	{
 		if (Generation != GetShaderReloadGeneration() || Epoch != PreparationEpoch.load()) Refresh();
 		if (!Error.empty()) return std::unexpected(Error);
@@ -168,10 +168,11 @@ namespace Durin
 		{
 			std::lock_guard Lock(State->Mutex);
 			if (!State->Output) { Ready = false; continue; }
+			if (State->Output->Status == EShaderBuildStatus::Canceled) return {ERenderResourceAvailability::Canceled};
 			if (!*State->Output) return std::unexpected(State->Output->Errors.empty()
-				? std::string("Shader preparation failed or was canceled.") : FormatShaderCompilerErrors(State->Output->Errors));
+				? std::string("Shader preparation failed.") : FormatShaderCompilerErrors(State->Output->Errors));
 		}
-		return Ready;
+		return {Ready ? ERenderResourceAvailability::Ready : ERenderResourceAvailability::Pending};
 	}
 
 	auto ClearShaderMapPreparations() -> void

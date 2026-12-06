@@ -1790,6 +1790,19 @@ namespace Durin
 		EXPECT_EQ(Backend.Stub->Waits, 0u);
 	}
 
+	TEST_F(FShaderFoundationTests, FixedShaderPreparationReportsCanceledBuild)
+	{
+		ASSERT_TRUE(InitializeGlobalShaderFixture());
+		ClearShaderMapPreparations();
+		FScopedShaderCompletionStub Backend;
+		Backend.Stub->Completion = {.Status = EShaderBuildStatus::Canceled};
+		FShaderProgramRegistration Registration("CanceledPreparation", "Shader", EShaderRequestEligibility::EditorOnly,
+			{&FGlobalFixtureVertexShader::StaticType()});
+		ASSERT_TRUE(Registration.IsValid());
+		auto Preparation = FShaderMapPreparation::Request("CanceledPreparation", {"Shader"});
+		EXPECT_EQ(Preparation.Poll().Status, ERenderResourceAvailability::Canceled);
+	}
+
 	TEST_F(FShaderFoundationTests, CompletedPreparationOutputLivesOnlyWhileAnExplicitOwnerNeedsIt)
 	{
 		ASSERT_TRUE(InitializeGlobalShaderFixture());
@@ -1804,8 +1817,8 @@ namespace Durin
 		ASSERT_TRUE(Registration.IsValid());
 		auto First = FShaderMapPreparation::Request("PreparationLifetime", {"Shader"});
 		auto Second = FShaderMapPreparation::Request("PreparationLifetime", {"Shader"});
-		ASSERT_TRUE(First.Poll().value_or(false));
-		ASSERT_TRUE(Second.Poll().value_or(false));
+		ASSERT_TRUE(First.Poll().Status == ERenderResourceAvailability::Ready);
+		ASSERT_TRUE(Second.Poll().Status == ERenderResourceAvailability::Ready);
 		EXPECT_EQ(Backend.Stub->Compiles, 1u);
 		Backend.Stub->Completion.CompiledShaders.clear();
 		Bytes.reset();
@@ -1899,22 +1912,22 @@ namespace Durin
 		ASSERT_TRUE(First->IsValid());
 		ASSERT_TRUE(Second.IsValid());
 		auto Preparation = FShaderMapPreparation::Request("IncrementalPreparation", {"First"});
-		ASSERT_TRUE(Preparation.Poll().value_or(false));
+		ASSERT_TRUE(Preparation.Poll().Status == ERenderResourceAvailability::Ready);
 		EXPECT_EQ(Backend.Stub->Compiles, 1u);
 		// Removing registration makes any unintended re-resolution observable.
 		First.reset();
 		Preparation.Add("IncrementalPreparation", {"Second"});
-		EXPECT_TRUE(Preparation.Poll().value_or(false));
+		EXPECT_TRUE(Preparation.Poll().Status == ERenderResourceAvailability::Ready);
 		EXPECT_EQ(Backend.Stub->Compiles, 2u);
 		EXPECT_EQ(Backend.Stub->Waits, 0u);
 		InvalidateShaderMapPreparations();
-		EXPECT_FALSE(Preparation.Poll().has_value());
+		EXPECT_EQ(Preparation.Poll().Status, ERenderResourceAvailability::Failed);
 		EXPECT_EQ(Backend.Stub->Compiles, 2u);
 		First = std::make_unique<FShaderProgramRegistration>("IncrementalPreparation", "First",
 			EShaderRequestEligibility::EditorOnly, std::initializer_list<const FShaderType*>{&FGlobalFixtureVertexShader::StaticType()});
 		// A prior resolution error is retried in full, including both old entries.
 		Preparation.Add("IncrementalPreparation", {});
-		EXPECT_TRUE(Preparation.Poll().value_or(false));
+		EXPECT_TRUE(Preparation.Poll().Status == ERenderResourceAvailability::Ready);
 		EXPECT_EQ(Backend.Stub->Compiles, 4u);
 	}
 

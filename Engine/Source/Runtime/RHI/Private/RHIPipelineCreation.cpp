@@ -196,7 +196,7 @@ namespace Durin
 			return {std::move(Owner), Key.get()};
 		}
 		template<typename T, typename TKeyFactory>
-		auto Request(const T& Initializer, std::string_view Name, TKeyFactory&& MakeKey) -> FPipelineCompilation
+		auto Request(const T& Initializer, std::string_view Name, TKeyFactory&& MakeKey, EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium) -> FPipelineCompilation
 		{
 			std::lock_guard Lock(Mutex);
 			if (Closed.load()) return {};
@@ -219,6 +219,7 @@ namespace Durin
 						if (Shared->Outcome->load() == ERHIPipelineState::Pending) ++Statistics.SharedPendingHits;
 						FPipelineCompilation Result;
 						Result.State = std::move(Shared);
+						Result.BoostPriority(Priority);
 						return Result;
 					}
 				// Only cold acquisition scans weak cache entries; duplicate handles do
@@ -233,6 +234,7 @@ namespace Durin
 				Key = RetainIdentity(std::move(Key), IdentityBytes + 256);
 				FPipelineCompilation Result;
 				Result.State = std::make_shared<FCompilation>(Key);
+				Result.State->Priority = Priority;
 				if (bReady)
 				{
 					Result.State->Publish(std::move(Ready), Closed);
@@ -372,14 +374,14 @@ namespace Durin
 		});
 	}
 	auto FPipelineCompileQueue::RequestValidated(const FGraphicsPipelineStateInitializer& Initializer,
-		std::string_view Name, const FGraphicsPipelineStateKey& Key) -> FPipelineCompilation
+		std::string_view Name, const FGraphicsPipelineStateKey& Key, EPSOPrecachePriority Priority) -> FPipelineCompilation
 	{
-		return State->Request(Initializer, Name, [&] { return std::optional{Key}; });
+		return State->Request(Initializer, Name, [&] { return std::optional{Key}; }, Priority);
 	}
 	auto FPipelineCompileQueue::RequestValidated(const FComputePipelineStateInitializer& Initializer,
-		std::string_view Name, const FComputePipelineStateKey& Key) -> FPipelineCompilation
+		std::string_view Name, const FComputePipelineStateKey& Key, EPSOPrecachePriority Priority) -> FPipelineCompilation
 	{
-		return State->Request(Initializer, Name, [&] { return std::optional{Key}; });
+		return State->Request(Initializer, Name, [&] { return std::optional{Key}; }, Priority);
 	}
 	auto FPipelineCompileQueue::GetStatistics() const -> FRHIPipelineCreationStatistics
 	{

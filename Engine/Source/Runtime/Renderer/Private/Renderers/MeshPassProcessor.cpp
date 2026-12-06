@@ -968,21 +968,32 @@ namespace Durin::RendererPrivate
 		return Factory.GetShaderType(GetVertexFactoryPass())
 			&& (GetPass() == EMeshPipelinePass::ShadowDepth || Factory.GetShaderType(MaterialMeshPassForward));
 	}
-	auto FMeshPassProcessor::PreparePSOResources(const FMaterialPSOPrecacheParams& Params,
-		const FRenderResourceGeneration& Generation, bool bRequired) -> std::expected<EPSOCollectorPreparation, std::string>
+	auto FMeshPassProcessor::GetPSOPrecacheFactory(const FMaterialPSOPrecacheParams& Params) const
+		-> std::shared_ptr<const FMeshVertexFactoryImplementation>
 	{
-		CheckRenderingThread();
 		const auto* Type = Params.VertexFactoryData.VertexFactoryType;
 		const auto Factory = Type ? FindMeshVertexFactory(Type->GetStableKey()) : nullptr;
 		if (!Factory || &Factory->GetType() != Type || !IsEnabled(Params.PreparationConfig)
-			|| !ShouldDrawBatch(Params.Material, *Factory, Params.PrecachePSOParams.Participation, true)) return EPSOCollectorPreparation::Skip;
-		const auto Variants = GetPSOPrecacheVariants(Params.PreparationConfig, Params.PrecachePSOParams);
-		if (Variants.empty() || (bRequired && std::ranges::none_of(Variants, [](const auto& V) { return V.bRequired; })))
-			return EPSOCollectorPreparation::Skip;
+			|| !ShouldDrawBatch(Params.Material, *Factory, Params.PrecachePSOParams.Participation, true)
+			|| GetPSOPrecacheVariants(Params.PreparationConfig, Params.PrecachePSOParams).empty()) return {};
+		return Factory;
+	}
+	auto FMeshPassProcessor::GatherShaderPrerequisites(const FMaterialPSOPrecacheParams& Params, FShaderMapPreparation& Out) const -> void
+	{
+		const auto Factory = GetPSOPrecacheFactory(Params);
+		if (!Factory) return;
+		const auto Pass = GetVertexFactoryPass();
+		if (!Factory->UsesGeneratedMaterialVertexStage(Pass)) Out.Add("MeshVertexFactory", {Factory->GetRuntimeRequestName(Pass)});
+		const auto Fragment = GetFragmentShader(Params.Material.ShaderMap.BlendMode);
+		if (Fragment.FixedModule) Out.Add(Fragment.FixedModule, {Fragment.FixedRequest});
+	}
+	auto FMeshPassProcessor::PreparePSOResources(const FMaterialPSOPrecacheParams& Params,
+		const FRenderResourceGeneration& Generation) -> std::optional<FPSOCollectorResult>
+	{
+		CheckRenderingThread();
+		if (!GetPSOPrecacheFactory(Params)) return std::nullopt;
 		if (!PSOResources) PSOResources = std::make_unique<FMeshPSOPrecacheResources>();
-		const auto Ready = PSOResources->Prepare(*this, Params, Generation);
-		if (!Ready) return std::unexpected(Ready.error());
-		return *Ready ? EPSOCollectorPreparation::Ready : EPSOCollectorPreparation::Pending;
+		return PSOResources->Prepare(*this, Params, Generation);
 	}
 	auto FMeshPassProcessor::CollectPSOInitializers(const FSceneRenderPreparationConfig& Config,
 		const FMaterialShaderMap& Program, const FMaterialStaticProperties& Properties, const FPSOPrecacheVertexFactoryData& VertexFactoryData,
