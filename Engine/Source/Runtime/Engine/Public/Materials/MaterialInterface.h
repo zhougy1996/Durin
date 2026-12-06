@@ -98,7 +98,7 @@ namespace Durin
 		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
 		EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
 		ERHIBackend Backend = ERHIBackend::Vulkan;
-		auto operator==(const FMaterialCompilationConfiguration&) const -> bool = default;
+		auto operator<=>(const FMaterialCompilationConfiguration&) const = default;
 	};
 
 	struct FMaterialCompilationInputStamp
@@ -145,8 +145,6 @@ namespace Durin
 		// A resident map may defer resolving its expression locations until queried.
 		std::optional<std::vector<MIR::FSource>> AcceptedExpressionSources{std::in_place};
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
-		FMaterialRenderProxyRef Proxy;
-		bool bProxyInitialized = false;
 		bool bRequested = false;
 		auto ClearAcceptedProgram() -> void
 		{
@@ -175,7 +173,7 @@ namespace Durin
 		uint64 AuthoredRevision = 1;
 		uint64 SubmittedRevision = 1;
 		uint64 NextRequestId = 0;
-		std::shared_ptr<FMaterialResource> SelectedResource;
+		FMaterialCompilationConfiguration SelectedConfiguration;
 		mutable std::vector<std::shared_ptr<FMaterialResource>> Resources;
 		FMaterialStaticProperties LastObservedShaderProperties;
 		std::optional<std::chrono::steady_clock::time_point> EditCompileDeadline;
@@ -251,7 +249,7 @@ namespace Durin
 		auto GetMaterialCompileDiagnostics() const
 			-> std::span<const FMaterialProgramDiagnostic>
 		{
-			const auto& Config = CompilationState.SelectedResource->Configuration;
+			const auto& Config = CompilationState.SelectedConfiguration;
 			return GetMaterialCompileDiagnostics(Config.FeatureLevel, Config.Quality);
 		}
 		ENGINE_API auto GetMaterialCompileStatus() const -> FMaterialCompileStatus;
@@ -344,9 +342,13 @@ namespace Durin
 		auto ReloadResourceShaders(const std::shared_ptr<FMaterialResource>& Resource, EMaterialShaderReloadScope Scope) -> void;
 		friend class FShaderCompilingManager;
 		friend ENGINE_API auto HasPendingMaterialCompilation(const DMaterialInterface&) -> bool;
-		auto GetRenderingCompilationResource() const -> std::shared_ptr<FMaterialResource>;
+		static auto GetRenderingConfiguration() -> FMaterialCompilationConfiguration;
+		auto GetSelectedResource(bool Create = false) const -> std::shared_ptr<FMaterialResource>
+		{ return GetCompilationResource(CompilationState.SelectedConfiguration, Create); }
 		auto CaptureCompilationInputStamp(const FMaterialResource& Resource) const -> FMaterialCompilationInputStamp;
 		auto GetResourceCompileStatus(const std::shared_ptr<FMaterialResource>& Resource) const -> FMaterialCompileStatus;
+		friend struct FMaterialProxyTestAccess;
+		auto GetCompilationResource(const FMaterialCompilationConfiguration& Key, bool Create) const -> std::shared_ptr<FMaterialResource>;
 		auto GetCompilationResource(ERHIFeatureLevel Level, EMaterialQualityLevel Quality, bool Create = false) const -> std::shared_ptr<FMaterialResource>;
 		friend struct FMaterial;
 		auto BroadcastParameterChanges(const TObjectCacheIterator<DMaterialInterface>& Dependents) -> void;
@@ -371,6 +373,13 @@ namespace Durin
 		mutable uint64 ParameterReachabilityProgramRevision = 0;
 		mutable std::vector<FMaterialFunctionOwnerStamp> ParameterReachabilityFunctionOwners;
 		mutable std::weak_ptr<const FMaterialShaderMap> ParameterReachabilityProgram;
+		struct FConfiguredRenderProxy
+		{
+			FMaterialRenderProxyRef Proxy;
+			bool bInitialized = false;
+		};
+		mutable std::map<FMaterialCompilationConfiguration, FConfiguredRenderProxy> ConfiguredRenderProxies;
+		auto HasReferencedRenderProxy(const FMaterialCompilationConfiguration& Key) const -> bool;
 		mutable FMaterialRenderProxyRef MaterialRenderProxy;
 		mutable bool bMaterialProxyPublicationDirty = true;
 		bool bAcceptingMaterialProxyPublications = true;

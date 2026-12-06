@@ -195,7 +195,8 @@ namespace Durin
 		const auto Owners = QueryLoadedMaterialHandles(
 			EMaterialLoadedQueryOperation::Dependents,
 			[&](const DMaterialInterface* Material) {
-				const auto Program = Material->CompilationState.SelectedResource->GetGameThreadShaderMap();
+				const auto Resource = Material->GetSelectedResource();
+				const auto Program = Resource ? Resource->GetGameThreadShaderMap() : nullptr;
 				return Program && std::ranges::contains(Program->GetUniformExpressionSet().CollectionLayouts,
 					Collection.GetCollectionId(),
 					&FMaterialParameterCollectionLayout::CollectionId);
@@ -357,13 +358,12 @@ namespace Durin
 			? FMaterialRenderProxyRef{}
 			: MakeRefCount<FMaterialRenderProxy>())
 	{
-		CompilationState.SelectedResource = GetRenderingCompilationResource();
+		CompilationState.SelectedConfiguration = GetRenderingConfiguration();
 	}
 
 	auto DMaterialInterface::PostInitProperties() -> void
 	{
 		Super::PostInitProperties();
-		CompilationState.SelectedResource->Material = FWeakObjectPtr(this);
 #if DURIN_WITH_EDITORONLY_DATA
 		const auto Purpose = GetConstructionPurpose();
 		if (IsTemplateObject() || IsDynamicInstance() || Purpose == EObjectConstructionPurpose::AssetLoad
@@ -381,8 +381,17 @@ namespace Durin
 		if (IsDynamicInstance()) return false;
 		if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) return false;
 		if (FWeakObjectPtr(this).GetKey().IsNull() && IsMaterialCompilationAcceptingRequests()) return true;
-		const bool SelectResource = !Resource;
-		if (!Resource) Resource = CompilationState.SelectedResource;
+		if (!Resource)
+		{
+			auto& Key = CompilationState.SelectedConfiguration;
+			if (RequestedEnvironment)
+			{
+				Key.FeatureLevel = RequestedEnvironment->FeatureLevel;
+				Key.Quality = RequestedEnvironment->Quality;
+			}
+			Resource = GetCompilationResource(Key.FeatureLevel, Key.Quality, true);
+			Key = Resource->Configuration;
+		}
 		CompilationState.LastObservedShaderProperties = CanonicalizeMaterialShaderProperties(GetStaticProperties());
 		FModuleManager::Get().LoadModule("RenderCore");
 		FMaterialCompilerEnvironment Environment;
@@ -390,16 +399,6 @@ namespace Durin
 			? std::expected<void, std::string>{}
 			: BuildMaterialCompilerEnvironment(Environment, *this, Resource->Configuration, Selection);
 		if (RequestedEnvironment) Environment = std::move(*RequestedEnvironment);
-		if (SelectResource && EnvironmentError)
-		{
-			if (!RequestedEnvironment)
-			{
-				Environment.FeatureLevel = CompilationState.SelectedResource->Configuration.FeatureLevel;
-				Environment.Quality = CompilationState.SelectedResource->Configuration.Quality;
-			}
-			Resource = GetCompilationResource(Environment.FeatureLevel, Environment.Quality, true);
-			CompilationState.SelectedResource = Resource;
-		}
 		Environment.FeatureLevel = Resource->Configuration.FeatureLevel;
 		Environment.Quality = Resource->Configuration.Quality;
 		const bool FailedEnvironment = !EnvironmentError;
@@ -485,14 +484,15 @@ namespace Durin
 
 	auto DMaterialInterface::GetAcceptedExpressionSources() const -> std::span<const MIR::FSource>
 	{
-		const auto Resource = CompilationState.SelectedResource;
+		const auto Resource = GetSelectedResource();
+		if (!Resource) return {};
 		if (Resource->AcceptedExpressionSources) return *Resource->AcceptedExpressionSources;
 		CheckGameThread();
 		const auto Program = Resource->ShaderMap;
 		const auto Revision = Resource->CompiledRevision;
 		if (!Program || Revision != CompilationState.AuthoredRevision) return {};
 		auto Sources = ResolveMaterialExpressionSources(*this, *Program);
-		if (Resource != CompilationState.SelectedResource || Program != Resource->ShaderMap
+		if (Resource != GetSelectedResource() || Program != Resource->ShaderMap
 			|| Revision != CompilationState.AuthoredRevision) return {};
 		Resource->AcceptedExpressionSources = std::move(Sources);
 		return *Resource->AcceptedExpressionSources;
@@ -667,7 +667,7 @@ namespace Durin
 	{
 		const auto* Owner = ResolveShaderResourceOwner();
 		if (!Owner) return {};
-		auto Status = Owner->GetResourceCompileStatus(Owner->CompilationState.SelectedResource);
+		auto Status = Owner->GetResourceCompileStatus(Owner->GetSelectedResource());
 		Status.bHasScheduledEdits = Owner->CompilationState.EditCompileDeadline.has_value();
 		return Status;
 	}
@@ -754,9 +754,11 @@ namespace Durin
 			const auto Error = ResolveMaterialProperties(*Owner, Resolved);
 			if (Error) continue;
 			FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Owner);
-			auto& Status = *Owner->CompilationState.SelectedResource;
-			Status.Outcome = EMaterialCompileState::Failed;
-			Owner->CompilationState.SelectedResource->Diagnostics = {{.Message = Error.error()}};
+			if (const auto Resource = Owner->GetSelectedResource())
+			{
+				Resource->Outcome = EMaterialCompileState::Failed;
+				Resource->Diagnostics = {{.Message = Error.error()}};
+			}
 			Owner->RetireFailedMaterialGeneration(&Context);
 			Notifications.emplace_back(Owner);
 		}
@@ -803,7 +805,7 @@ namespace Durin
 	{
 		CheckMaterialQueryThread();
 		const auto* Owner = ResolveShaderResourceOwner();
-		return Owner ? Owner->CompilationState.SelectedResource.get() : nullptr;
+		return Owner ? Owner->GetSelectedResource().get() : nullptr;
 	}
 	auto DMaterialInterface::GetMaterialRenderParameters() const -> FMaterialInstanceParameterSet
 	{
@@ -821,7 +823,7 @@ namespace Durin
 
 	auto DMaterialInterface::RetireFailedMaterialGeneration(FObjectCacheContext* Context) -> void
 	{
-		CompilationState.SelectedResource->ClearAcceptedProgram();
+		if (const auto Resource = GetSelectedResource()) Resource->ClearAcceptedProgram();
 		MarkRenderDataDirty(EMaterialRenderDirtyFlags::ShaderMap
 			| EMaterialRenderDirtyFlags::PipelineState, false, Context);
 	}

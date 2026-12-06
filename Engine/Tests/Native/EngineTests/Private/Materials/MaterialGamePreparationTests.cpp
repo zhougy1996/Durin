@@ -13,8 +13,16 @@ TEST(FMaterialGamePreparationTests, CookedOnlyPreparationReportsFailureOnTheRequ
 	ASSERT_TRUE(Runtime.RestartCooked(std::filesystem::absolute(Testing::CreateTestFixtureDirectory("MaterialGamePreparation"))));
 
 	auto* Material = NewObject<DMaterial>();
+	ASSERT_FALSE(Material->GetMaterialResource());
+	EXPECT_FALSE(Material->GetGameThreadShaderMap());
+	EXPECT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::NeverRequested);
+	EXPECT_TRUE(Material->GetMaterialCompileDiagnostics().empty());
+	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, 0u);
+	EXPECT_FALSE(Material->GetMaterialResource());
+
 	const auto Level = ERHIFeatureLevel::ES3_1;
 	Material->CacheResourceShadersForRendering(Level, EMaterialShaderPrecompileMode::Synchronous);
+	ASSERT_TRUE(Material->GetMaterialResource(Level));
 	EXPECT_EQ(Material->GetMaterialCompileStatus(Level).State, EMaterialCompileState::Failed);
 	EXPECT_FALSE(Material->GetGameThreadShaderMap(Level));
 	const auto Errors = Material->GetMaterialCompileDiagnostics(Level);

@@ -183,6 +183,11 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	Overrides.bOverrideTwoSided = true;
 	Overrides.Values.bTwoSided = false;
 	ASSERT_TRUE(Instance->SetPropertyOverrides(Overrides));
+	FMaterialPropertyOverrides LeafOverrides;
+	LeafOverrides.bOverrideTwoSided = true;
+	LeafOverrides.Values.bTwoSided = true;
+	ASSERT_TRUE(TextureInstance->SetPropertyOverrides(LeafOverrides));
+	ASSERT_TRUE(SavePackage(TextureInstance->GetPackage()));
 	ASSERT_NO_FATAL_FAILURE(CookInheritedInstance());
 	ASSERT_NO_FATAL_FAILURE(ExportReplay("SingleSided"));
 

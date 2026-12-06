@@ -12,6 +12,7 @@
 #include "MaterialCompileFailureTestSupport.h"
 #include "CacheDispatchPrivate.h"
 #include "MaterialResourceTestSupport.h"
+#include "MaterialProxyTestAccess.h"
 #include "MetalShaderFormat.h"
 #include "Materials/MaterialShaderMap.h"
 #include "ShaderBuildTestSupport.h"
@@ -502,6 +503,34 @@ TEST_F(FMaterialAsyncCompileTests, RetainedRequestTracksShaderAndVertexFactoryRe
 	auto AfterClear = Compile();
 	ASSERT_TRUE(AfterClear);
 	EXPECT_NE(AfterClear, FactoryChange);
+}
+
+TEST_F(FMaterialAsyncCompileTests, ManualEditsAllocateFirstResourceOnExplicitCompile)
+{
+	using namespace Durin;
+	auto* Material = MakeObject<DMaterial>("ManualEdits");
+	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
+	ASSERT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Material), 0u);
+	for (const float Delta : {0.0625f, 0.125f})
+	{
+		const auto PreviousRevision = Material->GetMaterialContentRevision();
+		ASSERT_TRUE(EditRoughnessDefault(*Material, Delta));
+		EXPECT_GT(Material->GetMaterialContentRevision(), PreviousRevision);
+		FAssetCompilingManager::Get().ProcessAsyncTasks();
+		const auto Status = Material->GetMaterialCompileStatus();
+		EXPECT_TRUE(Status.HasUnsubmittedEdits());
+		EXPECT_FALSE(Status.HasScheduledEdits());
+		EXPECT_FALSE(Material->GetGameThreadShaderMap());
+		ASSERT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Material), 0u);
+	}
+	const auto Revision = Material->GetMaterialContentRevision();
+	ASSERT_TRUE(Material->CompileEdits());
+	ASSERT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Material), 1u);
+	ASSERT_TRUE(WaitForMaterialCompile(*Material));
+	ASSERT_TRUE(Material->GetGameThreadShaderMap());
+	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().CompiledRevision, Revision);
+	EXPECT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
+	EXPECT_FALSE(Material->GetMaterialCompileStatus().HasUnsubmittedEdits());
 }
 
 TEST_F(FMaterialAsyncCompileTests, ShaderPrecompileModesFinishAuthoredWorkAndReusePendingRequests)

@@ -235,13 +235,20 @@ Pass selection remains a separate renderer decision. The explicit resource,
 shader-map, and proxy getters select prepared state. Preparation is a separate
 request.
 
+Material construction selects a default configuration without allocating a
+compilation resource. In cooked Game, an inheriting instance keeps its local
+resource list empty through loading, proxy publication, and drawing.
+
 - `FMaterialShaderMap` owns accepted stages, compilation output, and the shared
   `FUniformExpressionSet`. It carries exact stage requirements and bindings.
   Identical stage code can share storage across maps.
 - `FMaterialResource` owns the installed map and the current request association
   for the asset's configuration. It retains effective properties and resolved
   collection bindings. Asset properties can describe a newer authored revision.
-- `FMaterialRenderProxy` evaluates the owner's parameters against the accepted
+- Each material interface owns its render proxies. A configuration-specific proxy
+  can be acquired before shader preparation and receives the resolved owner's
+  map when published. Looking up a proxy allocates no compilation resource.
+- `FMaterialRenderProxy` evaluates the drawing instance's parameters against the accepted
   layout on the game thread and publishes render-safe values. The snapshot
   retains counted texture references, sampler state, and fallback policy.
 - Renderer selects a pass and vertex factory, admits the required shader

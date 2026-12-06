@@ -53,9 +53,7 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UseDetail"}, true));
 	const auto Metallic = AssetForge::Builtins::MaterialParameters::MetallicName();
 	ASSERT_TRUE(Instance->SetScalarParameterValue(Metallic, 0.81f));
-	const auto* Resource = Instance->GetMaterialResource();
-	ASSERT_TRUE(Resource);
-	ASSERT_FALSE(Resource->CachedCompilerInput);
+	ASSERT_FALSE(Instance->GetMaterialResource());
 	int Walks = 0, Encodes = 0, SummaryBuilds = 0, Hits = 0;
 	SetTranslationStepHookForTests([&](ETranslationStep Step) {
 		if (Step == ETranslationStep::ResidentHit) ++Hits;
@@ -64,17 +62,12 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 		if (Step == ETranslationStep::UpdateCachedExpressionData) ++SummaryBuilds;
 	});
 	struct FResetHook { ~FResetHook() { SetTranslationStepHookForTests({}); } } Reset;
-	const auto Id = Resource->BuildShaderMapId();
-	EXPECT_EQ(Id, Installed);
-	EXPECT_FALSE(Resource->CachedCompilerInput);
-	EXPECT_EQ(SummaryBuilds, 0);
-	EXPECT_EQ(Walks, 0);
-	EXPECT_EQ(Encodes, 0);
-	std::cout << "[FreshInstanceId] base=" << Installed.ToString() << " instance=" << Id.ToString()
-		<< " summary_builds=" << SummaryBuilds << " walks=" << Walks << " encodes=" << Encodes << '\n';
 	const auto Before = GetMaterialCompilationStatistics();
 	Instance->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Background);
 	const auto Published = GetMaterialCompilationStatistics();
+	const auto* Resource = Instance->GetMaterialResource();
+	ASSERT_TRUE(Resource);
+	EXPECT_EQ(Resource->BuildShaderMapId(), Installed);
 	EXPECT_EQ(Published.AcceptedRequests, Before.AcceptedRequests);
 	EXPECT_EQ(Published.CompletedRequests, Before.CompletedRequests);
 	EXPECT_EQ(Published.PendingPublicationCount, Before.PendingPublicationCount);

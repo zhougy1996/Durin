@@ -51,7 +51,12 @@ namespace Durin
 	auto DMaterialInterface::GetCompilationResource(ERHIFeatureLevel Level, EMaterialQualityLevel Quality, bool Create) const
 		-> std::shared_ptr<FMaterialResource>
 	{
-		const FMaterialCompilationConfiguration Key{Level, Quality, PreparationBackend()};
+		return GetCompilationResource({Level, Quality, PreparationBackend()}, Create);
+	}
+
+	auto DMaterialInterface::GetCompilationResource(const FMaterialCompilationConfiguration& Key, bool Create) const
+		-> std::shared_ptr<FMaterialResource>
+	{
 		for (const auto& Resource : CompilationState.Resources)
 			if (Resource->Configuration == Key) return Resource;
 		if (!Create) return {};
@@ -61,8 +66,8 @@ namespace Durin
 		return Resource;
 	}
 
-	auto DMaterialInterface::GetRenderingCompilationResource() const -> std::shared_ptr<FMaterialResource>
-	{ return GetCompilationResource(PreparationFeatureLevel(), GetMaterialQualityLevel(), true); }
+	auto DMaterialInterface::GetRenderingConfiguration() -> FMaterialCompilationConfiguration
+	{ return {PreparationFeatureLevel(), GetMaterialQualityLevel(), PreparationBackend()}; }
 
 	auto DMaterialInterface::CaptureCompilationInputStamp(const FMaterialResource& Resource) const -> FMaterialCompilationInputStamp
 	{
@@ -117,9 +122,9 @@ namespace Durin
 
 	auto DMaterialInterface::GetMaterialCompileDebugInfo() const -> FMaterialCompileDebugInfo
 	{
-		const auto* Resource = GetMaterialResource();
-		if (!Resource) return {};
-		const auto& Configuration = Resource->Configuration;
+		const auto* Owner = ResolveShaderResourceOwner();
+		if (!Owner) return {};
+		const auto& Configuration = Owner->CompilationState.SelectedConfiguration;
 		return GetMaterialCompileDebugInfo(Configuration.FeatureLevel, Configuration.Quality);
 	}
 
@@ -152,10 +157,9 @@ namespace Durin
 		if (Mode == EMaterialShaderPrecompileMode::None || IsPendingKill()) return;
 		auto* Owner = ResolveShaderResourceOwner();
 		if (!Owner || Owner->IsPendingKill()) return;
-		auto& Selected = Owner->CompilationState.SelectedResource;
-		const auto& Key = Selected->Configuration;
-		Selected = Owner->GetCompilationResource(Key.FeatureLevel, Key.Quality, true);
-		Selected->BeginCacheShaders(Mode);
+		auto& Key = Owner->CompilationState.SelectedConfiguration;
+		Key.Backend = PreparationBackend();
+		Owner->GetSelectedResource(true)->BeginCacheShaders(Mode);
 	}
 
 	auto DMaterialInterface::CacheResourceShadersForRendering(ERHIFeatureLevel Level, EMaterialShaderPrecompileMode Mode) -> void
@@ -316,21 +320,29 @@ namespace Durin
 		return Resource ? std::span<const FMaterialProgramDiagnostic>(Resource->Diagnostics) : std::span<const FMaterialProgramDiagnostic>{};
 	}
 
+	auto DMaterialInterface::HasReferencedRenderProxy(const FMaterialCompilationConfiguration& Key) const -> bool
+	{
+		const auto It = ConfiguredRenderProxies.find(Key);
+		return It != ConfiguredRenderProxies.end() && It->second.Proxy->GetRefCount() > 1;
+	}
+
 	auto DMaterialInterface::GetRenderProxy(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) const -> FMaterialRenderProxyRef
 	{
 		CheckGameThread();
 		if (IsTemplateObject() || !bAcceptingMaterialProxyPublications
 			|| !IsSupportedMaterialFeatureLevel(Level) || !IsSupportedMaterialQualityLevel(Quality)) return {};
-		const auto Resource = GetCompilationResource(Level, Quality, true);
-		if (!Resource->Proxy) { Resource->Proxy = MakeRefCount<FMaterialRenderProxy>(); Resource->bProxyInitialized = false; }
-		if (!Resource->bProxyInitialized && IsRenderingThreadRunning())
-		{
-			SubmitMaterialProxyUpdates(*Resource->Proxy, GetMaterialResource(Level, Quality), EMaterialRenderDirtyFlags::AllRenderState);
-			Resource->bProxyInitialized = true;
-		}
+		auto& Entry = ConfiguredRenderProxies[{Level, Quality, PreparationBackend()}];
+		if (!Entry.Proxy) Entry.Proxy = MakeRefCount<FMaterialRenderProxy>();
 		if (IsRenderingThreadRunning())
-			Resource->Proxy->SetCompiling_GameThread(GetMaterialCompileStatus(Level, Quality).State == EMaterialCompileState::Running);
-		return Resource->Proxy;
+		{
+			if (!Entry.bInitialized)
+			{
+				SubmitMaterialProxyUpdates(*Entry.Proxy, GetMaterialResource(Level, Quality), EMaterialRenderDirtyFlags::AllRenderState);
+				Entry.bInitialized = true;
+			}
+			Entry.Proxy->SetCompiling_GameThread(GetMaterialCompileStatus(Level, Quality).State == EMaterialCompileState::Running);
+		}
+		return Entry.Proxy;
 	}
 
 	auto DMaterialInterface::PublishCompilationResources(EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters) const -> void
@@ -349,15 +361,18 @@ namespace Durin
 			if (bLocalProgram && Resource->ShaderMap && EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap
 				| EMaterialRenderDirtyFlags::ParentChain | EMaterialRenderDirtyFlags::PipelineState))
 				Resource->AcceptedProperties = ResolveResourceProperties(*Resource);
-			if (Resource->Proxy && Resource->Configuration.Backend == PreparationBackend()
-				&& IsRenderingThreadRunning())
+			if (bLocalProgram && (Resource->bRequested || !Resource->Compilation.expired()))
+				Private::GetMaterialPreparationQueue().Add(FWeakObjectPtr(const_cast<DMaterialInterface*>(this)));
+		}
+		for (auto& [Key, Entry] : ConfiguredRenderProxies)
+		{
+			if (Key.Backend == PreparationBackend() && IsRenderingThreadRunning())
 			{
-				SubmitMaterialProxyUpdates(*Resource->Proxy, GetMaterialResource(Resource->Configuration.FeatureLevel, Resource->Configuration.Quality),
-					Resource->bProxyInitialized ? Flags : EMaterialRenderDirtyFlags::AllRenderState, ChangedParameters);
-				Resource->bProxyInitialized = true;
+				SubmitMaterialProxyUpdates(*Entry.Proxy, GetMaterialResource(Key.FeatureLevel, Key.Quality),
+					Entry.bInitialized ? Flags : EMaterialRenderDirtyFlags::AllRenderState, ChangedParameters);
+				Entry.bInitialized = true;
 			}
-			if (bLocalProgram && (Resource->bRequested || !Resource->Compilation.expired()
-				|| (Resource->Proxy && Resource->Proxy->GetRefCount() > 1)))
+			if (bLocalProgram && Entry.Proxy->GetRefCount() > 1)
 				Private::GetMaterialPreparationQueue().Add(FWeakObjectPtr(const_cast<DMaterialInterface*>(this)));
 		}
 	}
@@ -366,10 +381,10 @@ namespace Durin
 	{
 		CancelResourceCompilation();
 		for (const auto& Resource : CompilationState.Resources)
-		{
 			MaterialReload::Forget(*Resource);
-			ReleaseMaterialRenderProxy_GameThread(std::move(Resource->Proxy));
-		}
+		for (auto& [Key, Entry] : ConfiguredRenderProxies)
+			ReleaseMaterialRenderProxy_GameThread(std::move(Entry.Proxy));
+		ConfiguredRenderProxies.clear();
 	}
 
 	auto DMaterialInterface::ReloadResourceShaders(const std::shared_ptr<FMaterialResource>& Resource, EMaterialShaderReloadScope Scope) -> void
@@ -380,8 +395,8 @@ namespace Durin
 		else
 		{
 			const bool Demanded = Resource->bRequested || !Resource->Compilation.expired()
-				|| (Resource->Proxy && Resource->Proxy->GetRefCount() > 1)
-				|| (Resource == CompilationState.SelectedResource && MaterialRenderProxy && MaterialRenderProxy->GetRefCount() > 1);
+				|| HasReferencedRenderProxy(Resource->Configuration)
+				|| (Resource->Configuration == CompilationState.SelectedConfiguration && MaterialRenderProxy && MaterialRenderProxy->GetRefCount() > 1);
 			if (!Demanded) return;
 			RefreshShaderDependencies(*Resource);
 			if (!Resource->RequestId || Resource->RequestedInput.ShaderRevision == Resource->ShaderDependencyGeneration) return;
@@ -392,13 +407,15 @@ namespace Durin
 	auto DMaterialInterface::PumpResourcePreparations(const FAssetCompileProcessParams& Params) -> bool
 	{
 		if (ResolveShaderResourceOwner() != this) return false;
+		for (const auto& [Key, Entry] : ConfiguredRenderProxies)
+			if (Entry.Proxy->GetRefCount() > 1) GetCompilationResource(Key, true);
 		bool Pending = false;
 		// Capture resources: starting a request may select or allocate another configuration.
 		const auto Resources = CompilationState.Resources;
 		for (const auto& Resource : Resources)
 		{
 			if (Params.Deadline && std::chrono::steady_clock::now() >= *Params.Deadline) return true;
-			const bool Demanded = Resource->bRequested || (Resource->Proxy && Resource->Proxy->GetRefCount() > 1);
+			const bool Demanded = Resource->bRequested || HasReferencedRenderProxy(Resource->Configuration);
 			if (Demanded && Resource->RequestedInput != CaptureCompilationInputStamp(*Resource)
 				&& CompilationState.SubmittedRevision == CompilationState.AuthoredRevision)
 				Resource->BeginCacheShaders(EMaterialShaderPrecompileMode::Background);

@@ -1,9 +1,9 @@
 #include "Asset/Load.h"
 #include "AssetRegistry/Scan.h"
 #include "Materials/Material.h"
+#include "MaterialProxyTestAccess.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialShaderMap.h"
-#include "MaterialResourceTestSupport.h"
 #include "Misc/FileHelper.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
@@ -71,8 +71,36 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 	ASSERT_TRUE(Static);
 	auto* Base = Static->GetParent();
 	ASSERT_TRUE(Base);
+	const auto CheckInheritedResourceCounts = [&] {
+		if (!bOwnsProgram) EXPECT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Static), 0u);
+		if (!bDepthWriteOverride) EXPECT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Leaf), 0u);
+	};
+	CheckInheritedResourceCounts();
 	ASSERT_EQ(Leaf->GetMaterialResource() != Static->GetMaterialResource(), bDepthWriteOverride);
 	ASSERT_EQ(Static->GetMaterialResource() != Base->GetMaterialResource(), bOwnsProgram);
+	// Low quality has no prepared resource yet. Its proxy must survive the owner's later publication.
+	constexpr auto Level = ERHIFeatureLevel::ES3_1;
+	constexpr auto Low = EMaterialQualityLevel::Low;
+	DMaterialInterface* Inheritor = bDepthWriteOverride ? Static : Leaf;
+	auto* ShaderOwner = bOwnsProgram ? Static : Base;
+	ASSERT_FALSE(Inheritor->GetMaterialResource(Level, Low));
+	const auto LowProxy = Inheritor->GetRenderProxy(Level, Low);
+	ASSERT_TRUE(LowProxy);
+	ASSERT_FALSE(Inheritor->GetMaterialResource(Level, Low));
+	ASSERT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Inheritor), 0u);
+	Inheritor->CacheResourceShadersForRendering(Level, Low, EMaterialShaderPrecompileMode::Synchronous);
+	const auto SharedLowMap = ShaderOwner->GetGameThreadShaderMap(Level, Low);
+	ASSERT_TRUE(SharedLowMap);
+	ASSERT_EQ(Inheritor->GetMaterialResource(Level, Low), ShaderOwner->GetMaterialResource(Level, Low));
+	ASSERT_EQ(LowProxy, Inheritor->GetRenderProxy(Level, Low));
+	ASSERT_NE(LowProxy, ShaderOwner->GetRenderProxy(Level, Low));
+	ASSERT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Inheritor), 0u);
+	std::shared_ptr<const FMaterialShaderMap> PublishedLowMap;
+	EnqueueRenderCommand("CaptureInheritedLowMap", [&](FRHICommandListImmediate&) {
+		PublishedLowMap = LowProxy->GetMaterialWithFallback().ShaderMap;
+	});
+	FlushRenderingCommands();
+	ASSERT_EQ(PublishedLowMap, SharedLowMap);
 	size_t Index = 0;
 	for (auto* Material : std::array<DMaterialInterface*, 3>{Base, Static, Leaf})
 	{
@@ -97,10 +125,18 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 			ASSERT_TRUE(Texture->FinishCachePlatformData());
 			FlushRenderingCommands();
 		}
-		Materials[Index] = Testing::CaptureMaterialRenderData(*Material);
+		const auto BeforeProxy = FMaterialProxyTestAccess::LocalResourceCount(*Material);
+		const auto Proxy = Material->GetRenderProxy(Level);
+		ASSERT_TRUE(Proxy);
+		ASSERT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Material), BeforeProxy);
+		if (auto* ParentMaterial = Material->GetParent()) EXPECT_NE(Proxy, ParentMaterial->GetRenderProxy(Level));
+		EnqueueRenderCommand("CaptureConfiguredProxy", [&](FRHICommandListImmediate&) {
+			Materials[Index] = Proxy->GetMaterialWithFallback();
+		});
+		FlushRenderingCommands();
 		ASSERT_FALSE(Materials[Index].IsError());
 		ASSERT_EQ(Materials[Index].ShaderMap, Map);
-		EXPECT_EQ(Materials[Index].PlanningPassIdentity.bTwoSided, Index == Parent || !bSingleSided);
+		EXPECT_EQ(Materials[Index].PlanningPassIdentity.bTwoSided, Index != Middle || !bSingleSided);
 		auto ExpectedBlend = EMaterialBlendMode::Opaque;
 		if (Index != Parent && bMasked) ExpectedBlend = EMaterialBlendMode::Masked;
 		if (Index == TextureOverride && bDepthWriteOverride) ExpectedBlend = EMaterialBlendMode::Translucent;
@@ -173,6 +209,11 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 				EXPECT_TRUE(std::equal(SingleSided, SingleSided + 3, DoubleSided));
 				++VisibleWindings;
 			}
+			ASSERT_NO_FATAL_FAILURE(DrawPair(Middle, TextureOverride, Reverse ? ETestTriangleLayout::ReversedWinding : ETestTriangleLayout::SideBySide, Pixels));
+			const auto* TwoSidedLeaf = Pixels.data() + 4 * (32 * 64 + 46);
+			EXPECT_LT(std::to_integer<int>(TwoSidedLeaf[0]), 20);
+			EXPECT_GT(std::to_integer<int>(TwoSidedLeaf[1]), 100);
+			EXPECT_GT(std::to_integer<int>(TwoSidedLeaf[2]), 100);
 		}
 		EXPECT_EQ(VisibleWindings, 1);
 	}
@@ -200,6 +241,7 @@ static void VerifyCookedInstanceDraws(const char* Snapshot, ECookedInstanceVaria
 			}
 		}
 	}
+	CheckInheritedResourceCounts();
 	EXPECT_FALSE(FModuleManager::Get().IsModuleLoaded("ShaderBuild"));
 }
 

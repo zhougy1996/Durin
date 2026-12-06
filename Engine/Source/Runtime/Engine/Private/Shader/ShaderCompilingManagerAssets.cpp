@@ -3,6 +3,7 @@
 #include "Materials/MaterialShaderReload.h"
 #include "Asset/AssetCompilationNotifications.h"
 #include "Asset/Asset.h"
+#include "Asset/Load.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialPreparationQueue.h"
@@ -129,6 +130,12 @@ namespace Durin
 			for (DObject* Object : Objects)
 				if (auto* Material = Cast<DMaterialInterface>(Object); IsValid(Material))
 				{
+					if (!Material->IsTemplateObject() && Material->ResolveShaderResourceOwner() == Material && !GetAssetRuntimeConfiguration().RequiresCookedPayload())
+					{
+						Material->GetSelectedResource(true);
+						for (const auto& [Key, Entry] : Material->ConfiguredRenderProxies)
+							Material->GetCompilationResource(Key, true);
+					}
 					const auto Resources = Material->CompilationState.Resources;
 					for (auto& Resource : Resources) Material->ReloadResourceShaders(Resource, Scope);
 				}

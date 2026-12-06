@@ -99,7 +99,7 @@ namespace Durin
 			Resource->Outcome = EMaterialCompileState::NeverRequested;
 			Resource->CacheInfo = {};
 			Resource->Diagnostics.clear();
-			if (Resource == Material.CompilationState.SelectedResource)
+			if (Resource->Configuration == Material.CompilationState.SelectedConfiguration)
 			{
 				Material.CompilationState.SubmittedRevision = Material.CompilationState.AuthoredRevision;
 				Material.CompilationState.EditCompileDeadline.reset();
@@ -139,9 +139,11 @@ namespace Durin
 			GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(&Material));
 			Material.CompilationState.LastObservedShaderProperties =
 				CanonicalizeMaterialShaderProperties(Material.GetStaticProperties());
-			auto& Status = *Material.CompilationState.SelectedResource;
-			Status.CacheInfo = {};
-			Material.CompilationState.SelectedResource->Diagnostics.clear();
+			if (const auto Resource = Material.GetSelectedResource())
+			{
+				Resource->CacheInfo = {};
+				Resource->Diagnostics.clear();
+			}
 			Material.CompilationState.EditCompileDeadline.reset();
 			if (Mode == EMaterialEditCompileMode::Automatic)
 				Material.CompilationState.EditCompileDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
@@ -160,7 +162,7 @@ namespace Durin
 			if (!Resource)
 			{
 				Resource = Material.GetCompilationResource(Input.Environment.FeatureLevel, Input.Environment.Quality, true);
-				Material.CompilationState.SelectedResource = Resource;
+				Material.CompilationState.SelectedConfiguration = Resource->Configuration;
 			}
 			return SubmitRequest(Material, std::make_shared<FMaterialCompileRequest>(
 				Resource, std::make_shared<const MIR::FCompilerInput>(std::move(Input))), Context);
@@ -262,9 +264,10 @@ namespace Durin
 			const auto Error = ResolveMaterialProperties(Material, Resolved);
 			if (!Error)
 			{
-				ResetRequest(Material, Material.CompilationState.SelectedResource);
-				Material.CompilationState.SelectedResource->Outcome = EMaterialCompileState::Failed;
-				Material.CompilationState.SelectedResource->Diagnostics = {{
+				const auto Resource = Material.GetSelectedResource(true);
+				ResetRequest(Material, Resource);
+				Resource->Outcome = EMaterialCompileState::Failed;
+				Resource->Diagnostics = {{
 					.Message = Error.error()}};
 				Material.RetireFailedMaterialGeneration(Context);
 				return false;
