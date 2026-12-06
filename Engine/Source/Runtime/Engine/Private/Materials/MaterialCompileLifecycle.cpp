@@ -99,7 +99,7 @@ namespace Durin
 			Resource->Outcome = EMaterialCompileState::NeverRequested;
 			Resource->CacheInfo = {};
 			Resource->Diagnostics.clear();
-			if (Resource->Configuration == Material.CompilationState.SelectedConfiguration)
+			if (Resource->Configuration == Material.GetRenderingConfiguration())
 			{
 				Material.CompilationState.SubmittedRevision = Material.CompilationState.AuthoredRevision;
 				Material.CompilationState.EditCompileDeadline.reset();
@@ -139,7 +139,7 @@ namespace Durin
 			GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(&Material));
 			Material.CompilationState.LastObservedShaderProperties =
 				CanonicalizeMaterialShaderProperties(Material.GetStaticProperties());
-			if (const auto Resource = Material.GetSelectedResource())
+			if (const auto Resource = Material.GetDefaultCompilationResource())
 			{
 				Resource->CacheInfo = {};
 				Resource->Diagnostics.clear();
@@ -162,7 +162,6 @@ namespace Durin
 			if (!Resource)
 			{
 				Resource = Material.GetCompilationResource(Input.Environment.FeatureLevel, Input.Environment.Quality, true);
-				Material.CompilationState.SelectedConfiguration = Resource->Configuration;
 			}
 			return SubmitRequest(Material, std::make_shared<FMaterialCompileRequest>(
 				Resource, std::make_shared<const MIR::FCompilerInput>(std::move(Input))), Context);
@@ -207,7 +206,7 @@ namespace Durin
 			CheckMaterialCompileGameThread();
 			const auto Resource = Result.Request->Resource;
 			if (Resource->Compilation.lock() != Result.Request) return false;
-			Material.RefreshShaderDependencies(*Resource);
+			Resource->RefreshShaderDependencies();
 			Resource->Compilation.reset();
 			if (Resource->RequestedInput != Material.CaptureCompilationInputStamp(*Resource)) return false;
 			Resource->bRequested = false;
@@ -241,7 +240,6 @@ namespace Durin
 		auto FMaterialCompilationLifecycle::MarkCanceled(
 			DMaterialInterface& Material) -> void
 		{
-			FShaderCompilingManager::Get().CancelCompilation(FWeakObjectPtr(&Material));
 			Material.CancelResourceCompilation();
 			GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(&Material));
 			GetMaterialPreparationQueue().Remove(FWeakObjectPtr(&Material));
@@ -264,7 +262,7 @@ namespace Durin
 			const auto Error = ResolveMaterialProperties(Material, Resolved);
 			if (!Error)
 			{
-				const auto Resource = Material.GetSelectedResource(true);
+				const auto Resource = Material.GetDefaultCompilationResource(true);
 				ResetRequest(Material, Resource);
 				Resource->Outcome = EMaterialCompileState::Failed;
 				Resource->Diagnostics = {{

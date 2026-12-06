@@ -107,7 +107,9 @@ namespace Durin
 		};
 		PSOPrecacheComponentData.Reset();
 		PSOPrecacheDiagnostic.clear(); bPSOPrecacheSubmissionPending = false;
-		const auto FeatureLevel = GetRenderScene() ? GetRenderScene()->GetFeatureLevel() : FSceneInterface::GetDefaultFeatureLevel();
+		const auto* Scene = GetRenderScene();
+		const auto Quality = Scene ? Scene->GetMaterialQuality() : GetMaterialQualityLevel();
+		const auto FeatureLevel = Scene ? Scene->GetFeatureLevel() : FSceneInterface::GetDefaultFeatureLevel();
 		FComponentPSOPrecacheParamsList Params;
 		FPSOPrecacheParams PrecacheParams;
 		SetupPrecachePSOParams(PrecacheParams);
@@ -121,15 +123,17 @@ namespace Durin
 		for (const auto& Param : Params)
 		{
 			if (Renderer && GDynamicRHI && GDynamicRHI->RHIGetCapabilities() && Param.MaterialInterface)
-				Param.MaterialInterface->CacheResourceShadersForRendering(FeatureLevel);
+				Param.MaterialInterface->CacheResourceShadersForRendering(FeatureLevel, Quality, EMaterialShaderPrecompileMode::Default);
 			if (!Renderer || !GDynamicRHI || !GDynamicRHI->RHIGetCapabilities()
-				|| !Param.MaterialInterface || !Param.MaterialInterface->GetGameThreadShaderMap(FeatureLevel))
+				|| !Param.MaterialInterface || !Param.MaterialInterface->GetGameThreadShaderMap(FeatureLevel, Quality))
 			{
 				auto* Material = Param.MaterialInterface;
 				if (Renderer && GDynamicRHI && Material)
 				{
-					const auto State = Material->GetMaterialCompileStatus(FeatureLevel).State;
-					const auto Diagnostics = Material->GetMaterialCompileDiagnostics(FeatureLevel);
+					const auto* Resource = Material->GetMaterialResource(FeatureLevel, Quality);
+					const auto State = Resource ? Resource->GetCompileStatus().State : EMaterialCompileState::NeverRequested;
+					const auto Diagnostics = Resource ? std::span<const FMaterialProgramDiagnostic>(Resource->Diagnostics)
+						: Material->GetMaterialCompileDiagnostics(FeatureLevel, Quality);
 					if (State == EMaterialCompileState::Failed || State == EMaterialCompileState::Canceled || !Diagnostics.empty())
 					{
 						PSOPrecacheDiagnostic = std::format("Material '{}' has no accepted program: {}",
@@ -148,7 +152,7 @@ namespace Durin
 		{
 			std::vector<FMaterialPSOPrecacheRequestID> MaterialRequests;
 			const auto Submitted = Param.MaterialInterface->PrecachePSOs(*Renderer, FeatureLevel, Param.VertexFactoryDataList,
-				Param.PSOPrecacheParams, Param.Priority, MaterialRequests);
+				Param.PSOPrecacheParams, Param.Priority, MaterialRequests, Quality);
 			if (!Submitted)
 			{
 				PSOPrecacheDiagnostic = Submitted.error();

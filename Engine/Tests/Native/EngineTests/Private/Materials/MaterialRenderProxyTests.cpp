@@ -1110,6 +1110,10 @@ TEST(FMaterialRenderProxyTests, FailedCompilationPublishesErrorAndRecoveryForEac
 	ASSERT_NE(Root, nullptr);
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Root));
+	Durin::FMaterialPropertyOverrides Masked;
+	Masked.bOverrideBlendMode = true;
+	Masked.Values.BlendMode = Durin::EMaterialBlendMode::Masked;
+	ASSERT_TRUE(Instance->SetPropertyOverrides(Masked));
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	for (Durin::DMaterialInterface* Owner : {static_cast<Durin::DMaterialInterface*>(Instance), static_cast<Durin::DMaterialInterface*>(Root)})
 	{

@@ -1,6 +1,7 @@
 #include "Components/ComponentMaterialOverride.h"
 
 #include "Materials/DefaultMaterialService.h"
+#include "Rendering/SceneInterface.h"
 #include "Materials/MaterialInterface.h"
 
 namespace Durin::ComponentMaterialOverride
@@ -59,23 +60,24 @@ namespace Durin::ComponentMaterialOverride
 		while (!Overrides.empty() && !Overrides.back()) Overrides.pop_back();
 	}
 
-	auto ResolveRenderProxy(DMaterialInterface* Material, std::optional<ERHIFeatureLevel> FeatureLevel) -> FMaterialRenderProxyRef
+	auto ResolveRenderProxy(DMaterialInterface* Material, const FSceneInterface* Scene) -> FMaterialRenderProxyRef
 	{
 		if (!Material)
 		{
 			RecordMaterialFallbackReason(EMaterialFallbackReason::UnassignedDefault);
-			if (FeatureLevel) Material = Durin::GetDefaultMaterial();
+			Material = Durin::GetDefaultMaterial();
 		}
-		if (Material) return FeatureLevel ? Material->GetRenderProxy(*FeatureLevel) : Material->GetRenderProxy();
+		if (Material) return Scene ? Material->GetRenderProxy(Scene->GetFeatureLevel(), Scene->GetMaterialQuality())
+			: Material->GetRenderProxy(FSceneInterface::GetDefaultFeatureLevel());
 		return GetDefaultMaterialRenderProxy();
 	}
 
 	auto BuildRenderProxyBindingUpdate(
 		uint32 SlotIndex,
 		DMaterialInterface* Material,
-		FMaterialRenderProxyBindingUpdate& OutUpdate, std::optional<ERHIFeatureLevel> FeatureLevel) -> void
+		FMaterialRenderProxyBindingUpdate& OutUpdate, const FSceneInterface* Scene) -> void
 	{
 		OutUpdate.SlotIndex = SlotIndex;
-		OutUpdate.MaterialProxy = ResolveRenderProxy(Material, FeatureLevel);
+		OutUpdate.MaterialProxy = ResolveRenderProxy(Material, Scene);
 	}
 }

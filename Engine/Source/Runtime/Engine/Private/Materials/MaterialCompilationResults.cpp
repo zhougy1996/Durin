@@ -216,33 +216,12 @@ namespace Durin
 		++MaterialStatistics.RetainedHits;
 	}
 
-	auto FShaderCompilingManager::CancelCompilation(FWeakObjectPtr Owner) -> bool
-	{ return CancelCompilation(Owner, true); }
-
-	auto FShaderCompilingManager::CancelCompilation(FWeakObjectPtr Owner, bool bCountCancellation) -> bool
-	{
-		CheckMaterialCompileGameThread();
-		std::vector<std::shared_ptr<FMaterialResource>> Resources;
-		bool Canceled = false;
-		std::vector<FMaterialProgramCompileHandle> Requests;
-		{
-			std::scoped_lock Lock(MaterialMutex);
-			for (const auto& [Resource, Association] : MaterialRequests)
-				if (SameOwner(Resource->Material, Owner)) Resources.push_back(Resource);
-			for (const auto& Resource : Resources)
-				Canceled |= DetachMaterialResourceLocked(Resource, Requests, bCountCancellation);
-		}
-		for (const auto& Resource : Resources) MaterialReload::Track(Resource);
-		for (const auto& Request : Requests) CancelCompilation(Request);
-		return Canceled;
-	}
-
-	auto FShaderCompilingManager::CancelCompilation(const std::shared_ptr<FMaterialResource>& Resource) -> void
+	auto FShaderCompilingManager::CancelCompilation(const std::shared_ptr<FMaterialResource>& Resource, bool bCountCancellation) -> void
 	{
 		CheckMaterialCompileGameThread();
 		const bool HadInput = !Resource->Compilation.expired();
 		std::vector<FMaterialProgramCompileHandle> Requests;
-		{ std::scoped_lock Lock(MaterialMutex); DetachMaterialResourceLocked(Resource, Requests, false); }
+		{ std::scoped_lock Lock(MaterialMutex); DetachMaterialResourceLocked(Resource, Requests, bCountCancellation); }
 		Resource->Compilation.reset();
 		if (HadInput) MaterialReload::Track(Resource);
 		for (const auto& Request : Requests) CancelCompilation(Request);

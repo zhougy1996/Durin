@@ -87,9 +87,9 @@ snapshot, using compatible defaults when world values are absent.
 
 | Change | Effect |
 | --- | --- |
-| Selected expression behavior, function dependency, effective static switch, domain, blend, shading model, or masked threshold | Invalidate affected resources and prepare a new shader map through the compile lifecycle |
+| Selected expression behavior, function dependency, effective static switch, domain, blend, shading model, two-sidedness, or masked threshold | Invalidate affected resources and prepare a new shader map through the compile lifecycle |
 | Parameter default, compatible instance override, sampler, or texture value | Refresh values against the accepted layout and publish through the stable proxy |
-| Two-sided state or depth-write policy | Update effective pipeline properties while retaining a compatible shader map |
+| Depth-write policy | Update effective pipeline properties while retaining a compatible shader map |
 | Collection schema or collection values | Recompile for a changed schema, or refresh world bindings for value-only changes |
 | Node positions, labels, or canvas state | Update editor presentation outside the compiler input |
 
@@ -124,7 +124,14 @@ for expansion and invocation.
 Compiler preparation is per `FMaterialResource`, keyed by Backend, FeatureLevel,
 and Quality. A preview selection chooses an existing configuration or requests
 that configuration. It leaves other resource keys and their proxies intact.
-Explicit resource queries select the named prepared configuration.
+Unqualified rendering queries use the active RHI and scalability quality. A
+material preview scene supplies its feature level and quality for mesh bindings,
+post process proxies, and component PSO preparation. Compiling a configuration
+does not select it for another scene.
+An explicit preview returns its local configuration resource. The caller queries,
+finishes, or cancels compilation on that resource. Asset compile queries report
+local requests and authored edit state. Code that needs draw readiness queries
+the resource returned by the render lookup, including inherited resources.
 
 1. The game thread captures effective properties, typed expressions, dependency
    fingerprints, and source locations. Worker input is detached from mutable
@@ -201,8 +208,10 @@ The packed render representation is transient.
 Cook builds a Game shader map for each supported feature level and quality of a
 base material or constant instance with enabled local static switches or base
 property overrides that change the effective shader properties relative to its
-immediate parent. Two-sidedness and depth-write policy apply to each draw and
-share the parent map when they are the only overrides. An instance that inherits
+immediate parent. The effective two-sided value controls culling and back-face
+shading and contributes to shader map identity. A leaf that restores the root
+value owns a resource and can reuse the root map when all shader inputs match.
+An override of depth-write policy alone shares the parent map. An instance that inherits
 its map stores no shader bytecode. Its render proxy resolves parameter values
 and textures along the instance chain. Each map stores its identity, required
 variants, compiled stages and binding layouts in the owning package's bulk data.

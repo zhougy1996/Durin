@@ -22,7 +22,6 @@
 #include "Toolkits/AssetEditor.h"
 #include "PackageTools.h"
 
-#include "Asset/AssetCompilingManager.h"
 #include "Asset/Mutation.h"
 #include "Asset/Asset.h"
 #include "DObject/Package.h"
@@ -449,16 +448,16 @@ namespace Durin::MaterialEditor
 				if (ImGui::Button("Compile") && FinishActivePropertyEdit(false)) Base->CompileEdits();
 			}
 			const FMaterialCompileStatus& Status = Material->GetMaterialCompileStatus();
-			const bool bPending = Material->IsCompiling() || Status.HasScheduledEdits();
+			const bool bPending = Status.State == EMaterialCompileState::Running || Status.HasScheduledEdits();
 			if (bPending)
 			{
 				ImGui::SameLine();
 				if (ImGui::Button("Cancel Compile"))
 				{
 					FObjectCacheContext Context;
-				for (auto* Owner : Context.GetMaterialsAffectedByMaterial(Material))
+					for (auto* Owner : Context.GetMaterialsAffectedByMaterial(Material))
 						if (IsValid(Owner))
-							FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Owner);
+							Owner->CancelEditCompilation();
 				}
 			}
 			if (Status.State == EMaterialCompileState::Running)

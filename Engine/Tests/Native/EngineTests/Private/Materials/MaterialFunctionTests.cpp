@@ -1685,14 +1685,14 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 	auto Graph = CaptureFunctionExpressions(*Leaf);
 	Graph.Signature.Inputs[0].Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.21f;
 	ASSERT_TRUE(Graph.Apply(*Leaf));
-	for (const DMaterialInterface* Caller : {static_cast<DMaterialInterface*>(First), static_cast<DMaterialInterface*>(Second),
-		static_cast<DMaterialInterface*>(Child)})
+	for (const auto* Caller : {First, Second})
 	{
 		EXPECT_TRUE(Caller->GetMaterialCompileStatus().HasUnsubmittedEdits());
 		EXPECT_FALSE(Caller->GetGameThreadShaderMap());
 	}
 
-	EXPECT_FALSE(First->GetGameThreadShaderMap());
+	EXPECT_FALSE(Child->GetMaterialCompileStatus().HasUnsubmittedEdits());
+	EXPECT_FALSE(Child->GetGameThreadShaderMap());
 	EXPECT_TRUE(Testing::CaptureMaterialRenderData(*Dynamic).IsError());
 	ASSERT_TRUE(First->CompileEdits());
 	ASSERT_TRUE(Second->CompileEdits());

@@ -1,7 +1,6 @@
 #include "FMaterialInstanceEditor.h"
 
 #include "Asset/Asset.h"
-#include "Asset/AssetCompilingManager.h"
 #include "Asset/AssetPicker.h"
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
@@ -9,7 +8,6 @@
 #include "DObject/Package.h"
 #include "MaterialEditorUI.h"
 #include "Materials/MaterialInstance.h"
-#include "Materials/ObjectCacheContext.h"
 #include "MonaImGui.h"
 #include "Settings/MaterialEditorProfileSettings.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -381,15 +379,10 @@ namespace Durin::MaterialEditor
 		ImGui::SameLine();
 		if (ImGui::Button("Compile")) RequestMaterialRecompile(Instance);
 		const auto& Status = Instance.GetMaterialCompileStatus();
-		if (Instance.IsCompiling() || Status.HasScheduledEdits())
+		if (Status.State == EMaterialCompileState::Running || Status.HasScheduledEdits())
 		{
 			ImGui::SameLine();
-			if (ImGui::Button("Cancel Compile"))
-			{
-				FObjectCacheContext Context;
-				for (auto* Owner : Context.GetMaterialsAffectedByMaterial(&Instance))
-					if (IsValid(Owner)) FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Owner);
-			}
+			if (ImGui::Button("Cancel Compile")) Instance.CancelEditCompilation();
 		}
 		if (Status.State == EMaterialCompileState::Running)
 		{

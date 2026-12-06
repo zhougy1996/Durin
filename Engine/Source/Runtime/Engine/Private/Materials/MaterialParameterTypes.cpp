@@ -89,7 +89,6 @@ namespace Durin
 			Properties.OpacityMaskThreshold = FMaterialStaticProperties{}.OpacityMaskThreshold;
 		else if (Properties.OpacityMaskThreshold == 0.0f)
 			Properties.OpacityMaskThreshold = 0.0f;
-		Properties.bTwoSided = false;
 		Properties.bIsSky = false;
 		Properties.DepthWritePolicy = EMaterialDepthWritePolicy::Automatic;
 		return Properties;

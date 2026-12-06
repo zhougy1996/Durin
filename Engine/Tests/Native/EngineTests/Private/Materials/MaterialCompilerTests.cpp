@@ -2609,6 +2609,9 @@ TEST(FMaterialProgramNormalizationTests,
 	ShadingChange.StaticProperties.ShadingModel =
 		Durin::EMaterialShadingModel::Unlit;
 	ExpectDifferent(std::move(ShadingChange));
+	auto TwoSidedChange = BaselineInput;
+	TwoSidedChange.StaticProperties.bTwoSided = !BaselineInput.StaticProperties.bTwoSided;
+	ExpectDifferent(std::move(TwoSidedChange));
 	Durin::MIR::FCompilerInput ThresholdChange = BaselineInput;
 	ThresholdChange.StaticProperties.OpacityMaskThreshold = 0.5f;
 	EXPECT_EQ(Durin::PrepareMaterialProgram(ThresholdChange).Identity, Baseline.Identity);
@@ -2622,7 +2625,6 @@ TEST(FMaterialProgramNormalizationTests,
 	EXPECT_EQ(Durin::PrepareMaterialProgram(ThresholdChange).Identity, ZeroIdentity);
 
 	Durin::MIR::FCompilerInput RuntimeOnly = BaselineInput;
-	RuntimeOnly.StaticProperties.bTwoSided = true;
 	RuntimeOnly.StaticProperties.DepthWritePolicy =
 		Durin::EMaterialDepthWritePolicy::Enabled;
 	const auto RuntimeOnlyResult =

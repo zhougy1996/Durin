@@ -1,10 +1,16 @@
 #include "Rendering/SceneInterface.h"
 
 #include "DynamicRHI.h"
+#include "Materials/MaterialTypes.h"
 #include "RHICapabilities.h"
 
 namespace Durin
 {
+	auto FSceneInterface::GetMaterialQuality() const -> EMaterialQualityLevel
+	{
+		return MaterialQualityOverride.value_or(GetMaterialQualityLevel());
+	}
+
 	auto FSceneInterface::GetDefaultFeatureLevel() -> ERHIFeatureLevel
 	{
 		const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;

@@ -398,7 +398,7 @@ namespace Durin
 		for (uint32 SlotIndex = 0; SlotIndex < RenderData->MaterialSlots.size(); ++SlotIndex)
 		{
 			DMaterialInterface* SlotMaterial = GetMaterial(SlotIndex);
-			MaterialProxies.push_back(ComponentMaterialOverride::ResolveRenderProxy(SlotMaterial, GetRenderScene() ? GetRenderScene()->GetFeatureLevel() : FSceneInterface::GetDefaultFeatureLevel()));
+			MaterialProxies.push_back(ComponentMaterialOverride::ResolveRenderProxy(SlotMaterial, GetRenderScene()));
 		}
 		return std::make_unique<FSplineMeshSceneProxy>(RenderData, std::move(MaterialProxies), FSplineMeshRenderDynamicData{
 				.Params = State->Params,

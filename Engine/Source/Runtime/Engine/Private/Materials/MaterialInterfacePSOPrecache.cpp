@@ -10,12 +10,11 @@
 
 namespace Durin
 {
-	auto FMaterialPSOPrecacheParams::FromMaterial(const DMaterialInterface& Owner, ERHIFeatureLevel Level)
+	auto FMaterialPSOPrecacheParams::FromMaterial(const DMaterialInterface& Owner, ERHIFeatureLevel Level, EMaterialQualityLevel Quality)
 		-> std::optional<FMaterialPSOPrecacheParams>
 	{
 		CheckGameThread();
 		FMaterialPSOPrecacheParams Params;
-		const auto Quality = GetMaterialQualityLevel();
 		Params.ShaderMap = Owner.GetGameThreadShaderMap(Level, Quality);
 		if (!Params.ShaderMap) return {};
 		Params.FeatureLevel = Level;
@@ -40,13 +39,14 @@ namespace Durin
 	}
 	auto DMaterialInterface::PrecachePSOs(IRendererModule& Renderer, ERHIFeatureLevel FeatureLevel,
 		std::span<const FPSOPrecacheVertexFactoryData> VertexFactoryDataList, const FPSOPrecacheParams& PrecacheParams,
-		EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequestID>& OutMaterialPSORequestIDs) -> std::expected<void, std::string>
+		EPSOPrecachePriority Priority, std::vector<FMaterialPSOPrecacheRequestID>& OutMaterialPSORequestIDs,
+		EMaterialQualityLevel Quality) -> std::expected<void, std::string>
 	{
 		CheckGameThread();
 		if (IsPendingKill() || VertexFactoryDataList.empty())
 			return std::unexpected(std::string("Material PSO precache requires a live material and a nonempty Vertex Factory list."));
 		if (FeatureLevel > FSceneInterface::GetDefaultFeatureLevel()) return std::unexpected(std::string("Material PSO feature level exceeds RHI capability."));
-		auto Params = FMaterialPSOPrecacheParams::FromMaterial(*this, FeatureLevel);
+		auto Params = FMaterialPSOPrecacheParams::FromMaterial(*this, FeatureLevel, Quality);
 		if (!Params) return std::unexpected(std::string("Material PSO precache requires an accepted material program."));
 		Params->Priority = Priority;
 		Params->PrecachePSOParams = PrecacheParams;

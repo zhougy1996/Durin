@@ -86,7 +86,7 @@ namespace Durin::MaterialBuildPrivate
 			template<class T> auto Collections(T& Items) -> void
 			{ Sequence(Items, MaterialParameterCollectionMaxPerMaterial, [&](auto& V) { Value(V.CollectionId); Value(V.SchemaVersion); Layout(V.UniformLayout); }); }
 			template<class T> auto Properties(T& Properties) -> void
-			{ Value(Properties.GeometryUsage); Value(Properties.PassUsage); Value(Properties.BlendMode); Value(Properties.ShadingModel); Value(Properties.OpacityMaskThreshold); Value(Properties.RefractionMethod); Value(Properties.RefractionDepthBias); }
+			{ Value(Properties.GeometryUsage); Value(Properties.PassUsage); Value(Properties.BlendMode); Value(Properties.ShadingModel); Value(Properties.bTwoSided); Value(Properties.OpacityMaskThreshold); Value(Properties.RefractionMethod); Value(Properties.RefractionDepthBias); }
 			template<class T> auto Limits(T& Limits) -> void
 			{ Value(Limits.SampledImages); Value(Limits.Samplers); Value(Limits.UniformBuffers); Value(Limits.StageResources); Value(Limits.UniformBufferBytes); }
 

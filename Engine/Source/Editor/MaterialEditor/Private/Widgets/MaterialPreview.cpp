@@ -132,7 +132,8 @@ namespace Durin::MaterialEditor
 					.SceneName = FName(std::format("MaterialPreview_{}", PreviewId)),
 					.ContentActorName = FName(std::format("MaterialPreviewActor_{}", PreviewId)),
 					.LightActorName = FName(std::format("MaterialPreviewLightActor_{}", PreviewId)),
-					.LightComponentName = FName(std::format("MaterialPreviewLight_{}", PreviewId))},
+					.LightComponentName = FName(std::format("MaterialPreviewLight_{}", PreviewId)),
+					.MaterialQuality = PreviewQuality},
 				std::move(Client));
 			if (!Host->IsAvailable())
 			{
@@ -241,10 +242,7 @@ namespace Durin::MaterialEditor
 					if (ImGui::Selectable(Candidate == EMaterialQualityLevel::Low ? "Low" : "High",
 						Candidate == PreviewQuality))
 					{
-						PreviewQuality = Candidate;
-						bProxyDirty = true;
-						if (Material) Material->RequestPreviewProgramCompile(
-							PreviewQuality, PreviewFeatureLevel);
+						SetPreviewConfiguration(PreviewFeatureLevel, Candidate);
 					}
 				ImGui::EndCombo();
 			}
@@ -258,17 +256,7 @@ namespace Durin::MaterialEditor
 					if (ImGui::Selectable(FeatureLevelLabel(Candidate),
 						Candidate == PreviewFeatureLevel))
 					{
-						if (Host->SetFeatureLevel(Candidate))
-						{
-							PreviewFeatureLevel = Candidate;
-							PreviewMesh = Cast<DStaticMeshComponent>(Host->GetContentActor()->AddInstanceComponent(
-								DStaticMeshComponent::StaticClass(), "PreviewMesh"));
-							WaterBed = nullptr;
-							CurrentMaterial = nullptr;
-							bProxyDirty = true;
-							if (Material) Material->CacheResourceShadersForRendering(PreviewFeatureLevel);
-						}
-						else Error = Host->GetDiagnostic();
+						SetPreviewConfiguration(Candidate, PreviewQuality);
 					}
 				}
 				ImGui::EndCombo();
@@ -421,6 +409,25 @@ namespace Durin::MaterialEditor
 			return Cast<DStaticMesh>(Shape == EMaterialPreviewShape::Sphere ? SphereAsset.Get() : BoxAsset.Get());
 		}
 
+		auto SetPreviewConfiguration(ERHIFeatureLevel Level, EMaterialQualityLevel Quality) -> void
+		{
+			if (Level == PreviewFeatureLevel && Quality == PreviewQuality) return;
+			if (!Host->SetRenderingConfiguration(Level, Quality))
+			{
+				PreviewMesh = nullptr;
+				WaterBed = nullptr;
+				Error = Host->GetDiagnostic();
+				return;
+			}
+			PreviewFeatureLevel = Level;
+			PreviewQuality = Quality;
+			PreviewMesh = Cast<DStaticMeshComponent>(Host->GetContentActor()->AddInstanceComponent(
+				DStaticMeshComponent::StaticClass(), "PreviewMesh"));
+			WaterBed = nullptr;
+			CurrentMaterial = nullptr;
+			bProxyDirty = true;
+		}
+
 		auto UpdateScene(DMaterialInterface* Material) -> void
 		{
 			if (PreviewMesh == nullptr || Material == nullptr) return;
@@ -436,6 +443,8 @@ namespace Durin::MaterialEditor
 					return;
 				}
 				SceneStatus.clear();
+				if (!Material->GetMaterialCompileStatus().HasUnsubmittedEdits())
+					Material->CacheResourceShadersForRendering(PreviewFeatureLevel, PreviewQuality, EMaterialShaderPrecompileMode::Background);
 				PreviewMesh->SetStaticMesh(Mesh);
 				FTransform PreviewTransform;
 				PreviewTransform.Rotation = bWater ? FQuatConstants::Identity : PreviewRotation;

@@ -22,14 +22,15 @@ namespace Durin
 				? "The material instance has no valid parent."
 				: "The material instance parent chain contains a cycle.");
 		}
-		const FMaterialCompileStatus& CompileStatus =
-			Asset.GetMaterialCompileStatus();
+		const auto* Resource = Asset.GetMaterialResource();
+		const auto* ShaderOwner = Asset.ResolveShaderResourceOwner();
+		const auto CompileStatus = ShaderOwner ? ShaderOwner->GetMaterialCompileStatus() : FMaterialCompileStatus{};
 		if (!CompileStatus.IsCurrent()
 			|| Asset.GetGameThreadShaderMap() == nullptr)
 		{
-			if (Asset.IsCompiling() || CompileStatus.HasScheduledEdits())
+			if (CompileStatus.State == EMaterialCompileState::Running || CompileStatus.HasScheduledEdits())
 				return std::nullopt;
-			const auto Diagnostics = Asset.GetMaterialCompileDiagnostics();
+			const auto Diagnostics = Resource ? std::span<const FMaterialProgramDiagnostic>(Resource->Diagnostics) : std::span<const FMaterialProgramDiagnostic>{};
 			return std::unexpected(!Diagnostics.empty() && !Diagnostics.front().Message.empty()
 				? Diagnostics.front().Message
 				: "The material has no current compiled program.");

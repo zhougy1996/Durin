@@ -10,6 +10,7 @@
 
 namespace Durin
 {
+	enum class EMaterialQualityLevel : uint8;
 	class FMaterialRenderProxy;
 	class DLightComponent;
 	class IRendererModule;
@@ -28,6 +29,9 @@ namespace Durin
 		ENGINE_API FSceneInterface();
 		ENGINE_API explicit FSceneInterface(ERHIFeatureLevel InFeatureLevel);
 		auto GetFeatureLevel() const -> ERHIFeatureLevel { return FeatureLevel; }
+		// Set by preview scenes before registering primitives.
+		auto SetMaterialQualityOverride(std::optional<EMaterialQualityLevel> Quality) -> void { MaterialQualityOverride = Quality; }
+		ENGINE_API auto GetMaterialQuality() const -> EMaterialQualityLevel;
 		ENGINE_API static auto GetDefaultFeatureLevel() -> ERHIFeatureLevel;
 		ENGINE_API virtual ~FSceneInterface() = default;
 		virtual auto GetRendererModule() const -> IRendererModule* { return nullptr; }
@@ -78,5 +82,6 @@ namespace Durin
 		) -> void = 0;
 	private:
 		const ERHIFeatureLevel FeatureLevel;
+		std::optional<EMaterialQualityLevel> MaterialQualityOverride;
 	};
 } // namespace Durin

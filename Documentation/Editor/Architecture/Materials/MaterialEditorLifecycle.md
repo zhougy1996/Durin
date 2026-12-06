@@ -212,7 +212,10 @@ source identity and notifies dependents. Reflected function-expression drags not
 dependencies on release. A working function reaches source callers on Apply.
 Base materials and static permutations follow their compile policy, including
 the automatic 400 ms delay. Parameter-only instances retire obsolete local editor
-requests and refresh their proxies from the nearest parent resource.
+requests and refresh their proxies from the nearest parent resource. An explicit
+preview request on an instance has its own compile status and cancellation.
+Drawing follows the nearest effective static permutation throughout that request,
+including after cancellation and immediately after a static override is cleared.
 Both paths leave the source package
 dirty until Save. Apply clears
 the working package dirty bit only if notification callbacks did not edit the draft

@@ -8,6 +8,7 @@
 namespace Durin
 {
 	class DMaterialInterface;
+	class FSceneInterface;
 
 	namespace ComponentMaterialOverride
 	{
@@ -38,10 +39,10 @@ namespace Durin
 			DMaterialInterface* DefaultMaterial) -> DMaterialInterface*;
 		auto TrimTrailingNulls(
 			std::vector<TObjectPtr<DMaterialInterface>>& Overrides) -> void;
-		auto ResolveRenderProxy(DMaterialInterface* Material, std::optional<ERHIFeatureLevel> FeatureLevel = {}) -> FMaterialRenderProxyRef;
+		auto ResolveRenderProxy(DMaterialInterface* Material, const FSceneInterface* Scene) -> FMaterialRenderProxyRef;
 		auto BuildRenderProxyBindingUpdate(
 			uint32 SlotIndex,
 			DMaterialInterface* Material,
-			FMaterialRenderProxyBindingUpdate& OutUpdate, std::optional<ERHIFeatureLevel> FeatureLevel = {}) -> void;
+			FMaterialRenderProxyBindingUpdate& OutUpdate, const FSceneInterface* Scene) -> void;
 	}
 }

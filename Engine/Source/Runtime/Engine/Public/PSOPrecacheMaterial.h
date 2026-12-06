@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "EngineAPI.h"
 #include "Materials/MaterialRenderTypes.h"
+#include "Materials/MaterialTypes.h"
 #include "PSOPrecache.h"
 #include "RHIFeatureLevel.h"
 #include "PipelineStateCache.h"
@@ -22,7 +23,8 @@ namespace Durin
 		EPSOPrecachePriority Priority = EPSOPrecachePriority::Medium;
 		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
 		FSceneRenderPreparationConfig PreparationConfig;
-		ENGINE_API static auto FromMaterial(const DMaterialInterface& Owner, ERHIFeatureLevel Level)
+		ENGINE_API static auto FromMaterial(const DMaterialInterface& Owner, ERHIFeatureLevel Level,
+			EMaterialQualityLevel Quality = GetMaterialQualityLevel())
 			-> std::optional<FMaterialPSOPrecacheParams>;
 		auto GetGameThreadShaderMap() const -> const std::shared_ptr<const FMaterialShaderMap>& { return ShaderMap; }
 	private:

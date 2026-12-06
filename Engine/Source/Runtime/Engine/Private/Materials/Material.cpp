@@ -106,7 +106,7 @@ namespace Durin
 		FObjectCacheContext Context;
 		bool bAccepted = Private::FMaterialCompilationLifecycle::RequestCurrent(*this, &Context);
 		for (auto* Owner : Context.GetMaterialsAffectedByMaterial(this))
-			if (IsValid(Owner) && Owner != this && Owner->ResolveShaderResourceOwner() == Owner)
+			if (IsValid(Owner) && Owner != this && (Owner->OwnsCookedShaderResource() || Owner->GetMaterialCompileStatus().HasUnsubmittedEdits()))
 				bAccepted = Private::FMaterialCompilationLifecycle::RequestCurrent(*Owner, &Context) && bAccepted;
 		return bAccepted;
 	}

@@ -762,7 +762,8 @@ TEST_F(FMaterialAsyncCompileTests, CollectionBindingFailureRetiresOnlyTheRequest
 	ASSERT_FALSE(Diagnostics.empty());
 	EXPECT_NE(Diagnostics.back().Message.find(Missing.ToString()), std::string::npos);
 	EXPECT_NE(Diagnostics.back().Message.find("live collection is missing"), std::string::npos);
-	EXPECT_EQ(Second->GetGameThreadShaderMap(), Peer);
+	EXPECT_FALSE(Second->GetGameThreadShaderMap());
+	EXPECT_EQ(Second->GetMaterialCompileDebugInfo().CompiledIdentity, Peer->ShaderMapId);
 	EXPECT_TRUE(Second->GetMaterialCompileStatus().IsCurrent());
 }
 
@@ -871,9 +872,9 @@ TEST_F(FMaterialAsyncCompileTests, ReplacingCanceledSharedFlightCompletesItsOthe
 		ASSERT_TRUE(RequestMaterialRecompile(*Second));
 		EXPECT_EQ(GetMaterialCompilationStatistics().SingleFlightConsumers, JoinsBefore + 1);
 		EXPECT_EQ(GetMaterialCompilationStatistics().OutstandingConsumerCount, 2u);
-		OldId = First->GetMaterialResource()->GetGameThreadCompilingShaderMapId();
+		OldId = Durin::FMaterialProxyTestAccess::LocalCompilingShaderMapId(*First);
 		ASSERT_NE(OldId, 0u);
-		EXPECT_EQ(Second->GetMaterialResource()->GetGameThreadCompilingShaderMapId(), OldId);
+		EXPECT_EQ(Durin::FMaterialProxyTestAccess::LocalCompilingShaderMapId(*Second), OldId);
 		const auto WorkingMap = FMaterialShaderMap::FindCompilingShaderMap(OldId);
 		ASSERT_TRUE(WorkingMap);
 		EXPECT_EQ(WorkingMap->GetCompilingId(), OldId);
@@ -881,18 +882,18 @@ TEST_F(FMaterialAsyncCompileTests, ReplacingCanceledSharedFlightCompletesItsOthe
 		FShaderCompilingManager::Get().CancelAllCompilation();
 		EXPECT_FALSE(TimedOut.load()) << "Cancellation waited for blocked workers";
 		ASSERT_TRUE(RequestMaterialRecompile(*First));
-		ReplacementId = First->GetMaterialResource()->GetGameThreadCompilingShaderMapId();
+		ReplacementId = Durin::FMaterialProxyTestAccess::LocalCompilingShaderMapId(*First);
 		ASSERT_NE(ReplacementId, 0u);
 		EXPECT_NE(ReplacementId, OldId);
 		ASSERT_TRUE(RequestMaterialRecompile(*Third));
-		EXPECT_EQ(Third->GetMaterialResource()->GetGameThreadCompilingShaderMapId(), ReplacementId);
+		EXPECT_EQ(Durin::FMaterialProxyTestAccess::LocalCompilingShaderMapId(*Third), ReplacementId);
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Third);
-		EXPECT_EQ(Third->GetMaterialResource()->GetGameThreadCompilingShaderMapId(), 0u);
-		EXPECT_EQ(First->GetMaterialResource()->GetGameThreadCompilingShaderMapId(), ReplacementId);
+		EXPECT_EQ(Durin::FMaterialProxyTestAccess::LocalCompilingShaderMapId(*Third), 0u);
+		EXPECT_EQ(Durin::FMaterialProxyTestAccess::LocalCompilingShaderMapId(*First), ReplacementId);
 	}
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	EXPECT_TRUE(First->GetMaterialCompileStatus().IsCurrent());
-	EXPECT_EQ(First->GetMaterialResource()->GetGameThreadCompilingShaderMapId(), 0u);
+	EXPECT_EQ(Durin::FMaterialProxyTestAccess::LocalCompilingShaderMapId(*First), 0u);
 	EXPECT_EQ(First->GetGameThreadShaderMap()->GetCompilingId(), 0u);
 	EXPECT_FALSE(FMaterialShaderMap::FindCompilingShaderMap(OldId));
 	EXPECT_FALSE(FMaterialShaderMap::FindCompilingShaderMap(ReplacementId));
@@ -946,7 +947,6 @@ TEST_F(FMaterialAsyncCompileTests, InstanceVariantsShareOnlyCompatiblePrograms)
 		if (Index == 4) Properties.BlendMode = Durin::EMaterialBlendMode::Translucent;
 		if (Index == 5)
 		{
-			Properties.bTwoSided = true;
 			Properties.DepthWritePolicy = Durin::EMaterialDepthWritePolicy::Disabled;
 		}
 		if (Index != 0 && Index != 7)
@@ -1221,9 +1221,9 @@ TEST_F(FMaterialAsyncCompileTests, PendingSchemaReplacementUsesFallbackUntilComp
 	EXPECT_FALSE(Root->GetGameThreadShaderMap());
 	ExpectColorNear(GetMaterialBinding(Durin::Testing::CaptureMaterialRenderData(*Root)).BaseColor,
 		GetMaterialBinding(Durin::GetErrorMaterialRenderData()).BaseColor);
-	// Each variant owns its result: the child's successful compilation can still publish.
+	// The child request succeeds while its render resource follows the failed root.
 	ASSERT_TRUE(WaitForMaterialCompile(*Instance));
-	EXPECT_TRUE(Instance->GetGameThreadShaderMap());
+	EXPECT_FALSE(Instance->GetGameThreadShaderMap());
 	ASSERT_TRUE(Durin::RequestMaterialRecompile(*Root));
 	ASSERT_TRUE(WaitForMaterialCompile(*Root));
 	EXPECT_EQ(Root->GetGameThreadShaderMap()->ShaderMapId,
@@ -1299,8 +1299,8 @@ auto QualifyInstanceCompilationStates() -> void
 	EXPECT_NE(Grandchild->GetMaterialCompileDebugInfo().CompiledIdentity, FirstMaskedIdentity);
 	const auto BeforeDynamic = Durin::GetMaterialCompilationStatistics().AcceptedRequests;
 	ASSERT_TRUE(Child->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::MetallicName(), 0.42f));
-	Overrides.bOverrideTwoSided = true;
-	Overrides.Values.bTwoSided = true;
+	Overrides.bOverrideDepthWritePolicy = true;
+	Overrides.Values.DepthWritePolicy = Durin::EMaterialDepthWritePolicy::Disabled;
 	ASSERT_TRUE(Child->SetPropertyOverrides(Overrides));
 	EXPECT_EQ(Durin::GetMaterialCompilationStatistics().AcceptedRequests, BeforeDynamic);
 	const auto ChainRevision = Grandchild->GetMaterialCompileDebugInfo().AuthoredRevision;
@@ -1639,7 +1639,11 @@ TEST_F(FMaterialAsyncCompileTests, FeatureLevelResourcesSelectBranchesWithoutRep
 	const auto UnsupportedTier = Material->GetMaterialCompileDiagnostics(ERHIFeatureLevel::SM6);
 	ASSERT_EQ(UnsupportedTier.size(), 1u);
 	EXPECT_EQ(UnsupportedTier.front().Message, "Material feature level exceeds RHI capability.");
-	EXPECT_EQ(Dynamic->GetMaterialCompileDiagnostics(ERHIFeatureLevel::SM6).data(), UnsupportedTier.data());
+	EXPECT_TRUE(Dynamic->GetMaterialCompileDiagnostics(ERHIFeatureLevel::SM6).empty());
+	const auto* FailedResource = Dynamic->GetMaterialResource(ERHIFeatureLevel::SM6);
+	ASSERT_TRUE(FailedResource);
+	EXPECT_EQ(FailedResource->GetCompileStatus().State, EMaterialCompileState::Failed);
+	EXPECT_EQ(FailedResource->Diagnostics.data(), UnsupportedTier.data());
 	EXPECT_TRUE(Material->GetMaterialCompileDiagnostics(ERHIFeatureLevel::ES3_1).empty());
 	EXPECT_TRUE(Material->GetMaterialCompileDiagnostics().empty());
 	MarkAsGarbage(Dynamic);
@@ -1748,17 +1752,19 @@ TEST_F(FMaterialAsyncCompileTests, PreviewCacheReusesPendingSelectionAndPreserve
 	ASSERT_TRUE(DefaultMap && ES31HighMap);
 	ASSERT_TRUE(Material->RequestPreviewProgramCompile(EMaterialQualityLevel::High, ERHIFeatureLevel::ES3_1));
 	Material->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
-	EXPECT_EQ(Material->GetGameThreadShaderMap(), ES31HighMap);
+	EXPECT_EQ(Material->GetGameThreadShaderMap(), DefaultMap);
 	ASSERT_TRUE(Material->RequestPreviewProgramCompile(EMaterialQualityLevel::Low, ERHIFeatureLevel::ES3_1));
-	const auto Request = Material->GetMaterialCompileDebugInfo().RequestId;
-	EXPECT_FALSE(Material->GetMaterialCompileStatus().IsCurrent());
-	EXPECT_FALSE(Material->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::Low));
-	Material->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, Request);
+	constexpr auto Level = ERHIFeatureLevel::ES3_1;
+	constexpr auto Quality = EMaterialQualityLevel::Low;
+	const auto Request = Material->GetMaterialCompileDebugInfo(Level, Quality).RequestId;
 	EXPECT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
-	const auto Selected = Material->GetGameThreadShaderMap();
+	EXPECT_FALSE(Material->GetGameThreadShaderMap(Level, Quality));
+	Material->CacheResourceShadersForRendering(Level, Quality, EMaterialShaderPrecompileMode::Synchronous);
+	EXPECT_EQ(Material->GetMaterialCompileDebugInfo(Level, Quality).RequestId, Request);
+	EXPECT_TRUE(Material->GetMaterialCompileStatus(Level, Quality).IsCurrent());
+	const auto Selected = Material->GetGameThreadShaderMap(Level, Quality);
 	ASSERT_TRUE(Selected);
-	EXPECT_EQ(Selected, Material->GetGameThreadShaderMap(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::Low));
+	EXPECT_EQ(Material->GetGameThreadShaderMap(), DefaultMap);
 	EXPECT_EQ(Selected->GetCompilationOutput().FeatureLevel, ERHIFeatureLevel::ES3_1);
 	EXPECT_EQ(Selected->GetCompilationOutput().Quality, EMaterialQualityLevel::Low);
 	EXPECT_EQ(Material->GetRenderProxy(ERHIFeatureLevel::SM5, EMaterialQualityLevel::High), DefaultProxy);

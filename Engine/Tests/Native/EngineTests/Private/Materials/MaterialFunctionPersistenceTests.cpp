@@ -246,6 +246,36 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 	const auto Proxy = Inherited->GetRenderProxy();
 	ASSERT_TRUE(Proxy);
 	ASSERT_NE(Proxy, Static->GetRenderProxy());
+	constexpr auto PreviewLevel = ERHIFeatureLevel::ES3_1;
+	const auto CheckInheritedMap = [&] {
+		const auto Map = Static->GetGameThreadShaderMap();
+		ASSERT_TRUE(Map);
+		EXPECT_EQ(Inherited->GetMaterialResource(), Static->GetMaterialResource());
+		EXPECT_EQ(Inherited->GetMaterialResource(PreviewLevel, EMaterialQualityLevel::Low),
+			Static->GetMaterialResource(PreviewLevel, EMaterialQualityLevel::Low));
+		EXPECT_EQ(Inherited->GetGameThreadShaderMap(), Map);
+		EXPECT_EQ(Testing::CaptureMaterialRenderData(*Inherited).ShaderMap, Map);
+	};
+	CheckInheritedMap();
+	const auto ParentRequest = Static->GetMaterialCompileDebugInfo().RequestId;
+	const auto High = Inherited->RequestPreviewProgramCompile(EMaterialQualityLevel::High, PreviewLevel);
+	ASSERT_TRUE(High);
+	const auto Low = Inherited->RequestPreviewProgramCompile(EMaterialQualityLevel::Low, PreviewLevel);
+	ASSERT_TRUE(Low);
+	ASSERT_NE(Low, High);
+	ASSERT_EQ(High->GetCompileStatus().State, EMaterialCompileState::Running);
+	ASSERT_EQ(Low->GetCompileStatus().State, EMaterialCompileState::Running);
+	CheckInheritedMap();
+	Low->CancelCompilation();
+	EXPECT_EQ(Low->GetCompileStatus().State, EMaterialCompileState::Canceled);
+	EXPECT_EQ(High->GetCompileStatus().State, EMaterialCompileState::Running);
+	CheckInheritedMap();
+	High->FinishCompilation();
+	Manager.FinishAllCompilation();
+	EXPECT_TRUE(High->GetCompileStatus().IsCurrent());
+	EXPECT_EQ(Low->GetCompileStatus().State, EMaterialCompileState::Canceled);
+	EXPECT_EQ(Static->GetMaterialCompileDebugInfo().RequestId, ParentRequest);
+	CheckInheritedMap();
 	Base->SetEditCompileMode(EMaterialEditCompileMode::Automatic);
 	for (int Step = 0; Step < 3; ++Step)
 	{
@@ -282,6 +312,7 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 			ASSERT_TRUE(Session.Publish(Error)) << Error;
 		}
 		EXPECT_EQ(Leaf->GetFunctionRevision(), Revision + 1);
+		EXPECT_FALSE(High->GetCompileStatus().IsCurrent());
 		EXPECT_EQ(Base->GetMaterialCompileStatus().HasScheduledEdits(), !Manual);
 		EXPECT_EQ(Static->GetMaterialCompileStatus().HasScheduledEdits(), !Manual);
 		EXPECT_EQ(Base->GetMaterialCompileDebugInfo().RequestId, BaseId);
@@ -301,6 +332,19 @@ TEST_F(FMaterialFunctionDocumentTests, NestedFunctionCommitRefreshesOnlyStaticPe
 		EXPECT_EQ(Testing::CaptureMaterialRenderData(*Inherited).ShaderMap, Replacement);
 		EXPECT_EQ(FMaterialProxyTestAccess::LocalResourceCount(*Inherited), 0u);
 	}
+	FMaterialPropertyOverrides Opaque;
+	Opaque.bOverrideBlendMode = true;
+	Opaque.Values.BlendMode = EMaterialBlendMode::Opaque;
+	ASSERT_TRUE(Inherited->SetPropertyOverrides(Opaque));
+	ASSERT_TRUE(Base->CompileEdits());
+	Manager.FinishAllCompilation();
+	const auto OwnMap = Inherited->GetGameThreadShaderMap();
+	ASSERT_TRUE(OwnMap);
+	EXPECT_NE(Inherited->GetMaterialResource(), Static->GetMaterialResource());
+	EXPECT_NE(OwnMap, Static->GetGameThreadShaderMap());
+	EXPECT_EQ(Testing::CaptureMaterialRenderData(*Inherited).ShaderMap, OwnMap);
+	ASSERT_TRUE(Inherited->SetPropertyOverrides({}));
+	CheckInheritedMap();
 }
 
 TEST_F(FMaterialFunctionDocumentTests, PreviewRequestsRetireOnGraphEditAndDocumentClose)

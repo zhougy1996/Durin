@@ -4,7 +4,7 @@
 
 namespace Durin
 {
-	inline constexpr uint32 MaterialCookedMapSchemaVersion = 1;
+	inline constexpr uint32 MaterialCookedMapSchemaVersion = 2;
 
 	auto EncodeMaterialCookedMaps(std::span<const FMaterialCompilerResult> Results, ECookTargetPlatform Platform,
 		FByteBuffer& Bytes) -> std::expected<void, std::string>;

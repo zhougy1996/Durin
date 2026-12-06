@@ -56,7 +56,14 @@ FResolvedGeneratedSurfaceShading ResolveGeneratedSurfaceShading(
 {
     FResolvedGeneratedSurfaceShading result;
     result.normalFrame = EvaluateMaterialNormalFrame(input.worldNormal,
-        input.worldTangent, surface.tangentNormal, isFrontFace);
+        input.worldTangent, surface.tangentNormal);
+#if DURIN_MATERIAL_TWO_SIDED
+    if (!isFrontFace)
+    {
+        result.normalFrame.shadingNormal = -result.normalFrame.shadingNormal;
+        result.normalFrame.geometricNormal = -result.normalFrame.geometricNormal;
+    }
+#endif
     result.effectiveRoughness = FilterSpecularRoughness(surface.roughness,
         result.normalFrame.shadingNormal, MaterialView.Parameters.w > 0.5);
     return result;

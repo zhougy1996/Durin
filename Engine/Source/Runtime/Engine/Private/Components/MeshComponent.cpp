@@ -142,7 +142,7 @@ namespace Durin
 	{
 		ComponentMaterialOverride::BuildRenderProxyBindingUpdate(
 			PendingMaterialSlotIndex, GetMaterial(PendingMaterialSlotIndex),
-			OutUpdate, GetRenderScene() ? GetRenderScene()->GetFeatureLevel() : FSceneInterface::GetDefaultFeatureLevel());
+			OutUpdate, GetRenderScene());
 		return true;
 	}
 

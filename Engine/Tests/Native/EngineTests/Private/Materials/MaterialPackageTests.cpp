@@ -219,10 +219,16 @@ TEST(FMaterialPackageTests, CancelAfterImmediateResidentHitPreservesInstalledMap
 	const auto Installed = Instance->GetMaterialResource()->GetGameThreadShaderMap();
 	ASSERT_TRUE(Installed);
 	EXPECT_EQ(Installed, BaseProgram);
-	FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Instance);
+	EXPECT_EQ(Instance->GetMaterialCompileStatus().State, EMaterialCompileState::NeverRequested);
+	const auto& Config = Instance->GetMaterialResource()->Configuration;
+	const auto Preview = Instance->RequestPreviewProgramCompile(Config.Quality, Config.FeatureLevel);
+	ASSERT_TRUE(Preview);
+	ASSERT_EQ(Preview->GetCompileStatus().State, EMaterialCompileState::Ready);
+	Preview->CancelCompilation();
 	const auto Canceled = GetMaterialCompilationStatistics();
 	EXPECT_EQ(Canceled.CanceledRequests, Before.CanceledRequests);
-	EXPECT_TRUE(Instance->GetMaterialCompileStatus().IsCurrent());
+	EXPECT_TRUE(Preview->GetCompileStatus().IsCurrent());
+	EXPECT_EQ(Preview->GetGameThreadShaderMap(), Installed);
 	EXPECT_EQ(Instance->GetMaterialResource()->GetGameThreadShaderMap(), Installed);
 
 	Instance->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);

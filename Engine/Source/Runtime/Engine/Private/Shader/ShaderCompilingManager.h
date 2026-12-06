@@ -55,7 +55,6 @@ namespace Durin
 		auto MarkCompilationAsCanceled(std::span<DObject* const> Objects) -> void override;
 		auto FinishAllCompilation() -> void override;
 		auto Shutdown() -> void override;
-		auto CancelCompilation(FWeakObjectPtr Owner) -> bool;
 	private:
 		auto CacheMaterialShaders(std::shared_ptr<FMaterialCompileRequest> Request) -> void;
 		friend class MaterialBuildPrivate::FMaterialCompilation;
@@ -98,8 +97,7 @@ namespace Durin
 			std::optional<std::chrono::steady_clock::time_point> Deadline, std::vector<FWeakObjectPtr>& CompiledAssets,
 			const std::shared_ptr<FMaterialResource>& Resource = {}) -> void;
 		auto CompleteMaterialRequests(const MaterialBuildPrivate::FMaterialProgramCompileHandle& Compilation, MaterialBuildPrivate::FMaterialBuildResult Build) -> void;
-		auto CancelCompilation(FWeakObjectPtr Owner, bool bCountCancellation) -> bool;
-		auto CancelCompilation(const std::shared_ptr<FMaterialResource>& Resource) -> void;
+		auto CancelCompilation(const std::shared_ptr<FMaterialResource>& Resource, bool bCountCancellation = false) -> void;
 		auto RecordResidentHit() -> void;
 		auto FinishResourceCompilation(const std::shared_ptr<FMaterialResource>& Resource) -> void;
 		auto DetachMaterialResourceLocked(const std::shared_ptr<FMaterialResource>& Resource, std::vector<MaterialBuildPrivate::FMaterialProgramCompileHandle>& CanceledRequests, bool bCountCancellation) -> bool;

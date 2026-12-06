@@ -84,8 +84,6 @@ namespace Durin
 		for (auto* Object : Objects)
 			if (auto* Material = Cast<DMaterialInterface>(Object); IsValid(Material))
 			{
-				Material = Material->ResolveShaderResourceOwner();
-				if (!Material) continue;
 				if (Material->GetMaterialCompileStatus().HasScheduledEdits())
 					Private::FMaterialCompilationLifecycle::RequestCurrent(*Material);
 				const auto Resources = Material->CompilationState.Resources;
@@ -133,7 +131,7 @@ namespace Durin
 				{
 					if (!Material->IsTemplateObject() && Material->ResolveShaderResourceOwner() == Material && !GetAssetRuntimeConfiguration().RequiresCookedPayload())
 					{
-						Material->GetSelectedResource(true);
+						Material->GetDefaultCompilationResource(true);
 						for (const auto& [Key, Entry] : Material->ConfiguredRenderProxies)
 							Material->GetCompilationResource(Key, true);
 					}

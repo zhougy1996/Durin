@@ -133,7 +133,6 @@ TEST(FMaterialProgramIdentityTests,
 
 	Durin::FMaterialStaticProperties PipelineOnly =
 		Base->GetStaticProperties();
-	PipelineOnly.bTwoSided = true;
 	PipelineOnly.DepthWritePolicy =
 		Durin::EMaterialDepthWritePolicy::Disabled;
 	ASSERT_TRUE(Base->SetStaticProperties(PipelineOnly));

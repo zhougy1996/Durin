@@ -331,7 +331,8 @@ TEST(FMaterialInstanceTests, DynamicInstancesAreIndependentAndDoNotDirtyTheirOwn
 	EXPECT_FLOAT_EQ(GetMaterialBinding(Durin::Testing::CaptureMaterialRenderData(*Base)).Roughness, Original);
 	EXPECT_EQ(First->GetGameThreadShaderMap(), Program);
 	EXPECT_EQ(Base->GetMaterialCompileDebugInfo().RequestId, ParentGeneration);
-	EXPECT_EQ(First->GetMaterialCompileDebugInfo().RequestId, ParentGeneration);
+	EXPECT_EQ(First->GetMaterialCompileDebugInfo().RequestId, 0u);
+	EXPECT_EQ(First->GetMaterialResource(), Base->GetMaterialResource());
 	EXPECT_EQ(GetMaterialCompilationStatistics().AcceptedRequests, RequestsBeforeDynamicEdit);
 	EXPECT_FALSE(RequestMaterialRecompile(*First));
 	EXPECT_EQ(First->GetParent(), Base);
@@ -403,7 +404,8 @@ TEST(FMaterialInstanceTests, DynamicInstancesFollowAcceptedParentGenerationAndPr
 	EXPECT_NE(Accepted.Material.ShaderMap, Initial.Material.ShaderMap);
 	EXPECT_EQ(Accepted.Material.PlanningPassIdentity.ShaderMap.BlendMode, EMaterialBlendMode::Masked);
 	EXPECT_FLOAT_EQ(GetMaterialBinding(Accepted.Material).Roughness, 0.37f);
-	EXPECT_EQ(Dynamic->GetMaterialCompileDebugInfo().RequestId, Asset->GetMaterialCompileDebugInfo().RequestId);
+	EXPECT_EQ(Dynamic->GetMaterialCompileDebugInfo().RequestId, 0u);
+	EXPECT_EQ(Dynamic->GetMaterialResource(), Asset->GetMaterialResource());
 	// A broken asset chain invalidates the dynamic child rather than retaining stale code.
 	ASSERT_TRUE(Asset->SetParentEditorOnly(nullptr));
 	EXPECT_FALSE(Dynamic->GetGameThreadShaderMap());
@@ -591,7 +593,7 @@ TEST(FMaterialInstanceTests, InstanceStaticOverridesNeverReuseIncompatibleParent
 	Component->RegisterComponent();
 
 	auto PipelineOnly = Durin::Testing::CaptureMaterialTestState(*Base).GetStaticProperties();
-	PipelineOnly.bTwoSided = true;
+	PipelineOnly.DepthWritePolicy = Durin::EMaterialDepthWritePolicy::Disabled;
 	ASSERT_TRUE(Instance->SetPropertyOverrides({true, true, true, true, true, PipelineOnly}));
 	EXPECT_EQ(Instance->GetGameThreadShaderMap(), ParentProgram);
 	EXPECT_FALSE(Durin::Testing::CaptureMaterialRenderData(*Instance).IsError());
@@ -635,6 +637,7 @@ TEST(FMaterialInstanceTests, PerFieldPropertiesPreserveIntentAndResolveSourcesAc
 	std::expected<void, std::string> Error;
 	ASSERT_TRUE((Error = Durin::ResolveMaterialProperties(*Child, Resolved))) << Error.error();
 	EXPECT_TRUE(Resolved.Properties.bTwoSided);
+	EXPECT_TRUE(Resolved.ShaderProperties.bTwoSided);
 	EXPECT_FLOAT_EQ(Resolved.Properties.OpacityMaskThreshold, 0.75f);
 	EXPECT_FLOAT_EQ(Resolved.ShaderProperties.OpacityMaskThreshold, 0.333f);
 	EXPECT_EQ(Durin::ResolveObjectKey(Resolved.Sources[0]), Child);
@@ -645,7 +648,8 @@ TEST(FMaterialInstanceTests, PerFieldPropertiesPreserveIntentAndResolveSourcesAc
 	RootProperties.OpacityMaskThreshold = 0.25f;
 	ASSERT_TRUE(Root->SetStaticProperties(RootProperties));
 	EXPECT_EQ(Root->GetMaterialCompileDebugInfo().RequestId, Generation);
-	EXPECT_EQ(Child->GetGameThreadShaderMap(), Root->GetGameThreadShaderMap());
+	EXPECT_NE(Parent->GetGameThreadShaderMap(), Root->GetGameThreadShaderMap());
+	EXPECT_EQ(Child->GetGameThreadShaderMap(), Parent->GetGameThreadShaderMap());
 	ChildOverrides.Values.BlendMode = Durin::EMaterialBlendMode::Masked;
 	ASSERT_TRUE(Child->SetPropertyOverrides(ChildOverrides));
 	EXPECT_FLOAT_EQ(Child->GetStaticProperties().OpacityMaskThreshold, 0.75f);

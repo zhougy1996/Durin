@@ -65,7 +65,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	DMaterialInstanceConstant* TextureInstance{};
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(TextureInstancePath, TextureInstance));
 	FMaterialStaticProperties Properties;
-	Properties.ShadingModel = EMaterialShadingModel::Unlit;
+	Properties.ShadingModel = EMaterialShadingModel::DefaultLit;
 	Properties.bTwoSided = true;
 	ASSERT_TRUE(Base->SetStaticProperties(Properties));
 	Testing::FTestMaterialExpressionGraph Graph;
@@ -82,7 +82,13 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	Switch->TrueValue.SetConstant({0, 0, 0});
 	auto& Color = Graph.Add(MIR::FInstruction{MIR::FOperator{MIR::EOperator::Add}}, EMaterialProgramValueType::Float3,
 		{{&Sample, 1}, Testing::MakeLink(Branch)}, {}, {});
-	Graph.Outputs.Get(EMaterialProperty::MP_EmissiveColor) = Testing::MakeLink(Color);
+	auto& QualityNode = Graph.Add(MIR::FInstruction{MIR::EAuthoring::QualitySwitch}, EMaterialProgramValueType::Float3, {}, {}, {});
+	auto* Quality = Cast<DMaterialExpressionQualitySwitch>(&QualityNode);
+	Quality->DefaultValue.Connection = Testing::MakeLink(Color);
+	Quality->High = Testing::MakeLink(Color);
+	Quality->Low = {&Sample, 1};
+	Graph.Outputs.Get(EMaterialProperty::MP_BaseColor) = Testing::MakeLink(QualityNode);
+	Graph.Outputs.Get(EMaterialProperty::MP_Normal).SetConstant({0.8f, 0.f, 0.6f});
 	ASSERT_TRUE(Graph.Apply(*Base));
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(TextureInstance->SetParentEditorOnly(Instance));
@@ -147,7 +153,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 			std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
 	};
 
-	const auto CookInheritedInstance = [&] {
+	const auto CookInstances = [&](bool OwnTwoSidedResources) {
 		ASSERT_TRUE(SavePackage(Instance->GetPackage()));
 		ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 		ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
@@ -156,8 +162,8 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 		ASSERT_NE(BasePackage, Result.Packages.end());
 		EXPECT_EQ(BasePackage->Status, ECookPackageStatus::CookHit);
 		ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(BasePath, true));
-		ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(InstancePath, false));
-		ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(TextureInstancePath, false));
+		ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(InstancePath, OwnTwoSidedResources));
+		ASSERT_NO_FATAL_FAILURE(CheckStoredProgram(TextureInstancePath, OwnTwoSidedResources));
 	};
 	FMaterialPropertyOverrides NoDepthWrite;
 	NoDepthWrite.bOverrideDepthWritePolicy = true;
@@ -188,7 +194,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	LeafOverrides.Values.bTwoSided = true;
 	ASSERT_TRUE(TextureInstance->SetPropertyOverrides(LeafOverrides));
 	ASSERT_TRUE(SavePackage(TextureInstance->GetPackage()));
-	ASSERT_NO_FATAL_FAILURE(CookInheritedInstance());
+	ASSERT_NO_FATAL_FAILURE(CookInstances(true));
 	ASSERT_NO_FATAL_FAILURE(ExportReplay("SingleSided"));
 
 	// An explicit equal blend mode and an inactive mask threshold keep the opaque permutation.
@@ -197,7 +203,7 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	Overrides.bOverrideOpacityMaskThreshold = true;
 	Overrides.Values.OpacityMaskThreshold = 0.6f;
 	ASSERT_TRUE(Instance->SetPropertyOverrides(Overrides));
-	ASSERT_NO_FATAL_FAILURE(CookInheritedInstance());
+	ASSERT_NO_FATAL_FAILURE(CookInstances(true));
 
 	Overrides.bOverrideTwoSided = false;
 	Overrides.Values.BlendMode = EMaterialBlendMode::Masked;
@@ -232,11 +238,11 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 	ASSERT_NO_FATAL_FAILURE(ExportReplay("Enabled"));
 
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "SampleTint"}, true, false));
-	ASSERT_NO_FATAL_FAILURE(CookInheritedInstance());
+	ASSERT_NO_FATAL_FAILURE(CookInstances(false));
 	ASSERT_NO_FATAL_FAILURE(ExportReplay("Disabled"));
 
 	ASSERT_TRUE(Instance->ClearStaticBoolOverrideByInfo({.Name = "SampleTint"}));
-	ASSERT_NO_FATAL_FAILURE(CookInheritedInstance());
+	ASSERT_NO_FATAL_FAILURE(CookInstances(false));
 
 	ASSERT_TRUE(FCookCoordinator().Run(Request, Result)) << FormatCookRunError(Result);
 	ASSERT_EQ(Result.Packages.size(), 5u);

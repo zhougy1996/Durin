@@ -26,7 +26,6 @@ TEST(FMaterialProgramPublicationTests,
 		Initial.PlanningPassIdentity.ShaderMap.ProgramIdentity);
 
 	Durin::FMaterialStaticProperties PipelineOnly = Base->GetStaticProperties();
-	PipelineOnly.bTwoSided = true;
 	PipelineOnly.DepthWritePolicy = Durin::EMaterialDepthWritePolicy::Enabled;
 	ASSERT_TRUE(Base->SetStaticProperties(PipelineOnly));
 	const auto PipelineChanged = Durin::Testing::CaptureMaterialRenderData(*Base);

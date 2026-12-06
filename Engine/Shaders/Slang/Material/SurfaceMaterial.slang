@@ -93,13 +93,10 @@ public bool RejectMaterialMask(float opacityMask, float threshold)
 public FMaterialNormalFrame EvaluateMaterialNormalFrame(
     float3 worldNormal,
     float4 worldTangent,
-    float3 tangentNormal,
-    bool isFrontFace)
+    float3 tangentNormal)
 {
     FMaterialNormalFrame result;
     result.geometricNormal = SafeSurfaceNormal(worldNormal);
-    if (!isFrontFace)
-        result.geometricNormal = -result.geometricNormal;
     float3 tangent = worldTangent.xyz - result.geometricNormal
         * dot(result.geometricNormal, worldTangent.xyz);
     float tangentLengthSquared = dot(tangent, tangent);

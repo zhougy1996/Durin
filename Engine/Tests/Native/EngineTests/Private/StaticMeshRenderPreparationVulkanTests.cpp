@@ -4373,7 +4373,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransforms
 					}
 				}
 		// A segment that changes orientation needs both faces in a single draw.
-		// Compare single-sided authoring with an explicitly two-sided baseline.
+		// Raster coverage matches both materials. Only the two-sided shader flips back-face normals.
+		size_t FlippedNormalPixels = 0;
 		for (const auto Interpolation : {ESplineMeshInterpolation::Linear, ESplineMeshInterpolation::SmoothStep})
 			for (const auto EndScale : {FVector2(2.0, 1.0), FVector2(-1.0, -1.0), FVector2(0.0, 1.0)})
 			{
@@ -4410,17 +4411,29 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransforms
 				ASSERT_EQ(A.Pixels.size(), 96u * 96u * 4u);
 				EXPECT_EQ(A.Pixels, B.Pixels);
 				EXPECT_EQ(A.Depth, B.Depth);
-				EXPECT_EQ(A.Normals, B.Normals);
+				ASSERT_EQ(A.Normals.size(), A.Depth.size());
+				ASSERT_EQ(B.Normals.size(), A.Normals.size());
 				ASSERT_EQ(A.Depth.size(), 96u * 96u * sizeof(float));
 				size_t Covered = 0;
 				for (size_t Offset = 0; Offset < A.Depth.size(); Offset += sizeof(float))
 				{
 					float Depth;
 					std::memcpy(&Depth, A.Depth.data() + Offset, sizeof(float));
-					Covered += Depth < 1.0f;
+					if (Depth >= 1.0f) continue;
+					++Covered;
+					if (std::equal(A.Normals.begin() + Offset, A.Normals.begin() + Offset + 4, B.Normals.begin() + Offset)) continue;
+					const auto Decode = [&](const FByteBuffer& Normals, size_t Channel) {
+						return GBufferContract::DecodeOctahedralNormal({
+							std::to_integer<uint8>(Normals[Offset + Channel]) / 255.f,
+							std::to_integer<uint8>(Normals[Offset + Channel + 1]) / 255.f});
+					};
+					for (size_t Channel : {0u, 2u})
+						ASSERT_LT(Math::Dot(Decode(A.Normals, Channel), Decode(B.Normals, Channel)), -0.99f);
+					++FlippedNormalPixels;
 				}
 				EXPECT_GT(Covered, 100u);
 			}
+		EXPECT_GT(FlippedNormalPixels, 0u);
 		Reference.Reset();
 		Spline.Reset();
 		EnqueueRenderCommand("InitializePreparedStaticMeshResources", [&](FRHICommandListImmediate&) { Data->ReleaseResources(); });
@@ -5840,6 +5853,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(InitializeAssetRuntime());
 	ASSERT_TRUE(RefreshAssetRegistry());
+	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 	RHIInit(GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();
@@ -5908,13 +5922,16 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 		FSceneViewInitOptions View; View.UnconstrainedViewRect.Width = 96; View.UnconstrainedViewRect.Height = 96;
 		View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
-		const auto Capture = [&](const std::array<uint8,3>& Expected) {
+		const auto Capture = [&](const std::array<uint8,3>& Expected, DMaterialInterface* PreviewInstance = nullptr) {
 			FlushRenderingCommands();
-			const auto ProxyRef = Instance->GetRenderProxy();
+			const auto ProxyRef = PreviewInstance
+				? PreviewInstance->GetRenderProxy(Scene->GetFeatureLevel(), EMaterialQualityLevel::High)
+				: Instance->GetRenderProxy();
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate&) {
 				auto Proxy = std::make_unique<FProceduralProxy>(); Proxy->Geometry = Geometry;
 				Proxy->Materials = {ProxyRef->GetMaterialWithFallback(),ProxyRef->GetMaterialWithFallback()};
 				ASSERT_FALSE(Proxy->Materials[0].IsError());
+				if (PreviewInstance) EXPECT_EQ(Proxy->Materials[0].ShaderMap, Program);
 				ASSERT_TRUE(Proxy->PublishGeometry());
 				ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(8001), std::move(Proxy), FMatrix(1.0)));
 			});
@@ -5937,6 +5954,17 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 			}
 			EXPECT_EQ(Material->GetGameThreadShaderMap(),Program);
 		};
+		TStrongObjectPtr<DMaterialInstanceConstant> PreviewInstance(NewObject<DMaterialInstanceConstant>());
+		ASSERT_TRUE(PreviewInstance->SetParentEditorOnly(Material.Get()));
+		ASSERT_TRUE(PreviewInstance->SetTextureParameterValue("Cube", Cubes[1].Get()));
+		const auto Low = PreviewInstance->RequestPreviewProgramCompile(EMaterialQualityLevel::Low, Scene->GetFeatureLevel());
+		ASSERT_TRUE(Low);
+		ASSERT_EQ(Low->GetCompileStatus().State, EMaterialCompileState::Running);
+		Low->CancelCompilation();
+		ASSERT_EQ(Low->GetCompileStatus().State, EMaterialCompileState::Canceled);
+		ASSERT_EQ(PreviewInstance->GetMaterialResource(), Material->GetMaterialResource());
+		ASSERT_NO_FATAL_FAILURE(Capture(FaceColors[5], PreviewInstance.Get()));
+
 		for (uint32 Face = 0; Face < 6; ++Face)
 			for (uint32 Level = 0; Level < 2; ++Level)
 			{
