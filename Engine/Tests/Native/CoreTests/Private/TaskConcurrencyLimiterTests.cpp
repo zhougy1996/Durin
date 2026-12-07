@@ -26,11 +26,11 @@ namespace Durin
 		};
 	}
 
-	TEST(FTaskConcurrencyLimiterTests, PipeAndPermitWaitsUseQueuedGaugeBeforeExecutorDispatch)
+	TEST(FTaskConcurrencyLimiterTests, OnlyGraphTasksContributeToPipeAndWorkerGauges)
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .bCollectTaskTimingHistograms = true}));
 		Tasks::FPipe Pipe;
 		Tasks::FTaskConcurrencyLimiter Limiter(1);
 		Tasks::FTaskEvent Nested("Hold pipe head"), Ready("Pipe tail prerequisite");
@@ -41,16 +41,15 @@ namespace Durin
 		EXPECT_TRUE(Started.WaitFor(2));
 		Limiter.Push("Permit waiter", [](uint32) {});
 		auto Tail = Pipe.Launch("Pipe tail", [] {}, Ready);
-		auto CheckCounts = [&](uint64 Waiting, uint64 Queued, uint64 Running, uint64 Completed) {
+		auto CheckCounts = [&](uint64 Pending, uint64 Running, uint64 Completed) {
 			const auto Snapshot = GetTaskSchedulerDiagnostics();
 			const auto Category = std::ranges::find(Snapshot.OwnerCategoryDiagnostics, "Unattributed", &FTaskOwnerCategoryDiagnostics::Category);
 			ASSERT_NE(Category, Snapshot.OwnerCategoryDiagnostics.end());
-			EXPECT_EQ(Waiting, Category->CurrentWaitingCount);
-			EXPECT_EQ(Queued, Category->CurrentQueuedCount);
+			EXPECT_EQ(Pending, Category->CurrentPendingCount);
 			EXPECT_EQ(Running, Category->CurrentRunningCount);
-			EXPECT_EQ(Waiting + Queued + Running, Category->CurrentNonterminalCount);
+			EXPECT_EQ(Pending + Running, Category->CurrentNonterminalCount);
 			EXPECT_EQ(Completed, Category->CompletedCount);
-			EXPECT_EQ(4u, Category->AcceptedCount);
+			EXPECT_EQ(2u, Category->AcceptedCount);
 			uint64 QueueSamples = 0, ExecutionSamples = 0;
 			for (uint64 Count : Category->QueueResidencyHistogram) QueueSamples += Count;
 			for (uint64 Count : Category->ExecutionHistogram) ExecutionSamples += Count;
@@ -60,19 +59,19 @@ namespace Durin
 
 		EXPECT_FALSE(Head.IsCompleted());
 		EXPECT_FALSE(Tail.IsCompleted());
-		CheckCounts(1, 1, 2, 0);
+		CheckCounts(1, 1, 0);
 		const auto Snapshot = GetTaskSchedulerDiagnostics();
 		EXPECT_EQ(0u, Snapshot.QueueDepth);
 
 		Ready.Trigger();
 		EXPECT_FALSE(Tail.IsCompleted());
 		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().QueueDepth);
-		CheckCounts(0, 2, 2, 0);
+		CheckCounts(1, 1, 0);
 		Nested.Trigger();
 		EXPECT_TRUE(Head.IsCompleted());
 		EXPECT_FALSE(Tail.IsCompleted());
 		EXPECT_EQ(1u, GetTaskSchedulerDiagnostics().QueueDepth);
-		CheckCounts(0, 2, 1, 1);
+		CheckCounts(1, 0, 1);
 		Release.Trigger();
 		EXPECT_TRUE(Tail.Wait());
 		EXPECT_TRUE(Limiter.Wait(5));
@@ -81,7 +80,25 @@ namespace Durin
 		{
 			std::this_thread::yield();
 		}
-		CheckCounts(0, 0, 0, 4);
+		CheckCounts(0, 0, 2);
+	}
+
+	TEST(FTaskConcurrencyLimiterTests, DetachedTaskSurvivesPendingPermit)
+	{
+		ShutdownTaskScheduler();
+		FEngineThreadPoolTestGuard Guard;
+		ASSERT_TRUE(InitializeTaskScheduler(2));
+		Tasks::FTaskConcurrencyLimiter Limiter(1);
+		FThreadEvent Release;
+		std::atomic<int> Runs = 0;
+		Limiter.Push("Hold permit", [&](uint32) { EXPECT_TRUE(Release.WaitFor(5)); });
+		// Push drops the waiter's launch handle before the holder returns its slot.
+		Limiter.Push("Detached permit waiter", [&](uint32) { ++Runs; });
+		EXPECT_EQ(0, Runs.load());
+		Release.Trigger();
+		EXPECT_TRUE(Limiter.Wait(5));
+		ShutdownTaskScheduler();
+		EXPECT_EQ(1, Runs.load());
 	}
 
 	TEST(FTaskConcurrencyLimiterTests, ConcurrentProducersRespectLimitAndAllWorkCompletes)
@@ -135,29 +152,29 @@ namespace Durin
 		EXPECT_TRUE(Limiter.Wait(5));
 	}
 
-	TEST(FTaskConcurrencyLimiterTests, BodyCompletionReleasesSlotBeforeNestedCompletion)
+	TEST(FTaskConcurrencyLimiterTests, HelpingAReleasedSlotRunsOutsideTheWaitingGraphTask)
 	{
-		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(2));
-		Tasks::FTaskConcurrencyLimiter Limiter(1);
-		Tasks::FTaskEvent Nested("LimiterNested");
-		FThreadEvent BodyFinished;
-		std::atomic<int> Destroyed = 0, Runs = 0;
-		auto Capture = std::shared_ptr<int>(new int(1), [&](int* Value) { delete Value; ++Destroyed; });
-		Limiter.Push("Parent", [Capture = std::move(Capture), &Nested, &BodyFinished](uint32) {
-			Tasks::AddNested(Nested);
-			BodyFinished.Trigger();
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		std::atomic<int> Runs = 0;
+		FThreadEvent Done;
+		auto Parent = Tasks::Launch("Only worker", [&] {
+			Tasks::FTaskConcurrencyLimiter Limiter(1);
+			for (int Index = 0; Index < 2; ++Index)
+			{
+				Limiter.Push("Low-level slot body", [&](uint32 Slot) {
+					EXPECT_EQ(0u, Slot);
+					EXPECT_EQ(0u, Private::FTaskRuntimeAccess::GetCurrentTaskId());
+					++Runs;
+				});
+			}
+			EXPECT_TRUE(Limiter.Wait());
+			EXPECT_NE(0u, Private::FTaskRuntimeAccess::GetCurrentTaskId());
+			Done.Trigger();
 		});
-		EXPECT_TRUE(BodyFinished.WaitFor(2));
-		Limiter.Push("AfterBody", [&](uint32) { ++Runs; });
-		EXPECT_TRUE(Limiter.Wait(2));
-		EXPECT_EQ(1, Runs.load());
-		EXPECT_FALSE(Nested.IsCompleted());
-		EXPECT_GT(GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount, 0u);
-		Nested.Trigger();
-		ShutdownTaskScheduler();
-		EXPECT_EQ(1, Destroyed.load());
+		EXPECT_TRUE(Done.WaitFor(2));
+		EXPECT_TRUE(Parent.Wait());
+		EXPECT_EQ(2, Runs.load());
 	}
 
 	TEST(FTaskConcurrencyLimiterTests, SlotAndWaitCompleteBeforeCaptureDestruction)
@@ -283,15 +300,15 @@ namespace Durin
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
-		Tasks::FTaskEvent Event("CrossSlotCompletion");
+		std::atomic<int> Runs = 0;
 		FThreadEvent Done;
 		auto Parent = Tasks::Launch("CrossSlotWaiter", [&] {
 			Tasks::FTaskConcurrencyLimiter Limiter(2);
-			Limiter.Push("NestedWaiter", [&](uint32) { Tasks::AddNested(Event); });
+			Limiter.Push("First slot", [&](uint32) { ++Runs; });
 			Limiter.Push("HandOffOtherSlot", [](uint32) {});
-			Limiter.Push("SignalOtherSlot", [&](uint32) { Event.Trigger(); });
+			Limiter.Push("Other slot", [&](uint32) { ++Runs; });
 			EXPECT_TRUE(Limiter.Wait(0.1));
-			Event.Trigger(); // Keep a failing regression bounded and drainable.
+			EXPECT_EQ(2, Runs.load());
 			Done.Trigger();
 		});
 		EXPECT_TRUE(Done.WaitFor(5));
@@ -338,7 +355,7 @@ namespace Durin
 
 		Tasks::FTaskConcurrencyLimiter Limiter(2);
 		std::array<std::atomic<int>, 32> Runs{};
-		FThreadEvent BothHelping;
+		FThreadEvent BothHelping, ReleasePermits;
 		std::atomic<int> Helpers = 0;
 		for (size_t Index = 0; Index < Runs.size(); ++Index)
 		{
@@ -347,14 +364,22 @@ namespace Durin
 				if (Index < 2)
 				{
 					if (++Helpers == 2) BothHelping.Trigger();
-					EXPECT_TRUE(BothHelping.WaitFor(2));
+					EXPECT_TRUE(ReleasePermits.WaitFor(5));
 				}
 			});
 		}
 		std::thread OtherWaiter([&] { EXPECT_TRUE(Limiter.Wait()); });
-		EXPECT_TRUE(Limiter.Wait());
+		std::thread Waiter([&] { EXPECT_TRUE(Limiter.Wait()); });
+		EXPECT_TRUE(BothHelping.WaitFor(2));
+		// Both waiters hold permits. Only their two deliveries may be in the
+		// occupied worker's queue until a body gives its slot back.
+		EXPECT_EQ(GetTaskSchedulerDiagnostics().QueueDepth, 2u);
+		for (size_t Index = 2; Index < Runs.size(); ++Index) EXPECT_EQ(Runs[Index].load(), 0);
+		ReleasePermits.Trigger();
+		Waiter.join();
 		OtherWaiter.join();
 		for (const auto& Run : Runs) EXPECT_EQ(1, Run.load());
+		EXPECT_EQ(GetTaskSchedulerDiagnostics().QueueDepth, Runs.size());
 		ReleaseWorker.Trigger();
 		EXPECT_TRUE(Worker.Wait());
 	}

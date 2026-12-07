@@ -34,6 +34,7 @@ namespace Durin::Private
 		auto ProcessThreadUntilRequestReturn(Tasks::ETaskThread Queue) -> void;
 		auto RequestReturn(Tasks::ETaskThread Queue) -> void;
 		auto TryExecuteTask(FTaskScheduler& Scheduler, const TRefCountPtr<FTaskBase>& Task) -> bool;
+		auto IsProcessing(Tasks::ETaskThread Queue) const -> bool;
 		auto ProcessOne(Tasks::ETaskThread Queue) -> bool;
 		auto ProcessThreadUntilIdle(Tasks::ETaskThread Queue) -> uint64;
 		auto PumpGameQueuesForShutdown() -> bool;
@@ -50,6 +51,8 @@ namespace Durin::Private
 		auto ExchangeWaiter(Tasks::ETaskThread Queue, FEventCount* Next) -> FEventCount*;
 
 	private:
+		friend Durin::FTaskScheduler;
+		friend Durin::FTaskBase;
 		explicit FNamedTaskThread(Tasks::ETaskThread Main);
 		const Tasks::ETaskThread MainThread;
 		auto ProcessEntry(Tasks::ETaskThread Queue, bool bServiceCommands, uint64* ExecutedCallbacks = nullptr) -> bool;

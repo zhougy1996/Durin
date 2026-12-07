@@ -10,6 +10,8 @@ namespace Durin::Private
 	// Links and membership are protected by the owning pool's mutex.
 	struct FQueuedWorkNode
 	{
+		explicit FQueuedWorkNode(uint32 InitialRefs = 0) noexcept : RefCount(InitialRefs) {}
+
 		auto AddRef() noexcept -> void { RefCount.fetch_add(1, std::memory_order_relaxed); }
 		auto Release() noexcept -> void
 		{
@@ -28,6 +30,6 @@ namespace Durin::Private
 		uint64 Sequence = 0;
 		bool bQueued = false;
 	private:
-		std::atomic<uint32> RefCount = 0;
+		std::atomic<uint32> RefCount;
 	};
 }

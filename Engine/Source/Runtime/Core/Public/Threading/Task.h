@@ -3,6 +3,7 @@
 #include "Misc/CoreStd.h"
 #include "Misc/PreprocessorHelper.h"
 #include "Misc/CoreTypes.h"
+#include "Misc/EnumClassFlags.h"
 #include "Misc/CoreMiscDefines.h"
 
 #include "Threading/Private/TaskBase.h"
@@ -15,7 +16,13 @@ namespace Durin::Tasks
 		[[noreturn]] CORE_API auto FailTaskAllocation() -> void;
 	}
 
-	enum class EParallelForFlags : uint8 { None, ForceSingleThread };
+	enum class EParallelForFlags : uint8
+	{
+		None = 0,
+		ForceSingleThread = 1,
+		PumpRenderingThread = 4,
+	};
+	ENUM_CLASS_FLAGS(EParallelForFlags)
 
 	// Synchronously visits [0, Num). A positive minimum batch size overrides automatic batching.
 	CORE_API auto ParallelFor(const char* Name, uint64 Num, FParallelForFunction Body,
@@ -29,15 +36,8 @@ namespace Durin::Tasks
 
 	namespace Detail
 	{
-		template<typename T> concept CTaskDependency = std::convertible_to<const std::remove_cvref_t<T>&, FTask>;
 		template<CTaskDependency T> auto DependencyHandle(const T& Task) -> FTask
 		{ return Task; }
-
-		template<typename R> concept CTaskDependencyCollection = std::ranges::input_range<const R>
-			&& CTaskDependency<std::ranges::range_reference_t<const R>>;
-
-		template<typename T> concept CTaskPrerequisites = CTaskDependency<T>
-			|| (CTaskDependencyCollection<T> && std::ranges::sized_range<const T>);
 
 	}
 
@@ -94,6 +94,24 @@ namespace Durin::Tasks
 			[&](size_t Index) -> FTask { return Detail::DependencyHandle(Inputs[Index]); }, TimeoutSeconds);
 	}
 
+	namespace Detail
+	{
+		CORE_API auto AnyCollection(size_t Count, TFunctionWithContext<FTask()> Next) -> FTask;
+	}
+
+	// Returns a completion handle for the first input to finish. An empty range returns an invalid handle.
+	template<Detail::CTaskDependencyCollection R> requires std::ranges::sized_range<const R>
+	auto Any(const R& Inputs) -> FTask
+	{
+		const auto Count = std::ranges::size(Inputs);
+		auto It = std::ranges::begin(Inputs);
+		return Detail::AnyCollection(Count, [&] {
+			auto Task = Detail::DependencyHandle(*It);
+			++It;
+			return Task;
+		});
+	}
+
 	// Owns dependency handles, retaining their nodes and results. The returned
 	// collection can be retained independently of the task/event facades.
 	template<Detail::CTaskDependency... T>
@@ -108,7 +126,7 @@ namespace Durin::Tasks
 		class TTaskWithResult : public FTaskBase
 		{
 		public:
-			explicit TTaskWithResult(size_t NodeBytes = sizeof(TTaskWithResult)) : FTaskBase(NodeBytes) {}
+			TTaskWithResult() {}
 			~TTaskWithResult() override { if (bConstructed) std::destroy_at(std::addressof(Result)); }
 
 			template<typename F>
@@ -118,6 +136,8 @@ namespace Durin::Tasks
 				bConstructed = true;
 			}
 			auto GetResult() -> T& { return Result; }
+		protected:
+			using FTaskBase::FTaskBase;
 		private:
 			union { T Result; };
 			bool bConstructed = false;
@@ -127,7 +147,7 @@ namespace Durin::Tasks
 		class TTaskWithResult<void> : public FTaskBase
 		{
 		protected:
-			explicit TTaskWithResult(size_t NodeBytes) : FTaskBase(NodeBytes) {}
+			using FTaskBase::FTaskBase;
 		};
 
 		template<typename F, typename T = std::invoke_result_t<F&>>
@@ -135,16 +155,14 @@ namespace Durin::Tasks
 		{
 		public:
 			template<typename U>
-			explicit TExecutableTaskBase(U&& Function)
-				: TTaskWithResult<T>(sizeof(TExecutableTaskBase)), Body(std::in_place, std::forward<U>(Function)) {}
+			TExecutableTaskBase(const char* Name, const FTaskLaunchOptions& Options, U&& Function)
+				: TTaskWithResult<T>(Name, Options), Body(std::in_place, std::forward<U>(Function)) {}
 
 			auto ExecuteBody() -> void override
 			{
 				if constexpr (std::is_void_v<T>) std::invoke(*Body);
 				else this->Construct(*Body);
 
-				// Hand the slot to its next task before retiring user captures.
-				auto LimiterLifetime = this->CompleteConcurrencyWork();
 				Body.reset();
 			}
 		private:
@@ -168,6 +186,7 @@ namespace Durin::Tasks
 		operator FTask() && { return std::move(Handle); }
 		auto IsValid() const -> bool { return Handle.IsValid(); }
 		auto IsCompleted() const -> bool { return Handle.IsCompleted(); }
+		auto IsAwaitable() const -> bool { return Handle.IsAwaitable(); }
 		auto GetDebugName() const -> const char* { return Handle.GetDebugName(); }
 		auto GetTaskId() const -> uint64 { return Handle.GetTaskId(); }
 		auto GetPriority() const -> ETaskPriority { return Handle.GetPriority(); }
@@ -221,22 +240,30 @@ namespace Durin::Tasks
 	{
 		template<typename F, CTaskPrerequisites R, typename T = std::invoke_result_t<std::decay_t<F>&>>
 		requires (!std::is_reference_v<T>)
-		auto LaunchAfter(const char* Name, F&& Function, const R& Inputs, FTaskLaunchOptions Launch)
-			-> TTask<T>
+		auto LaunchInto(FTask& Handle, const char* Name, F&& Function, const R& Inputs, FTaskLaunchOptions Launch)
+			-> void
 		{
 			try
 			{
-				Launch.EstimatedPayloadBytes = sizeof(std::decay_t<F>);
-				auto Node = MakeRefCount<TExecutableTaskBase<std::decay_t<F>, T>>(std::forward<F>(Function));
+				auto Node = std::make_unique<TExecutableTaskBase<std::decay_t<F>, T>>(Name, Launch, std::forward<F>(Function));
 				if constexpr (CTaskDependency<R>)
 				{
-					const FTask& Handle = Inputs;
-					return FTaskAccess::Make<T>(Node->Launch(Name, Launch, std::span(&Handle, 1)));
+					const FTask& Input = Inputs;
+					FTaskBase::Launch(std::move(Node), Handle, Launch.Pipe, std::span(&Input, 1));
 				}
 				else
-					return FTaskAccess::Make<T>(Node->Launch(Name, Launch, Inputs));
+					FTaskBase::Launch(std::move(Node), Handle, Launch.Pipe, Inputs);
 			}
 			catch (const std::bad_alloc&) { FailTaskAllocation(); }
+		}
+
+		template<typename F, CTaskPrerequisites R, typename T = std::invoke_result_t<std::decay_t<F>&>>
+		requires (!std::is_reference_v<T>)
+		auto LaunchAfter(const char* Name, F&& Function, const R& Inputs, FTaskLaunchOptions Launch) -> TTask<T>
+		{
+			FTask Handle;
+			LaunchInto(Handle, Name, std::forward<F>(Function), Inputs, Launch);
+			return FTaskAccess::Make<T>(std::move(Handle));
 		}
 
 		template<typename F>
@@ -244,6 +271,21 @@ namespace Durin::Tasks
 		{
 			return LaunchAfter(Name, std::forward<F>(Function), std::span<const FTask>{}, std::move(Launch));
 		}
+	}
+
+	template<typename F>
+	auto Private::FTaskHandle::Launch(const char* Name, F&& Function, ETaskPriority Schedule,
+		FTaskAttribution Attribution) -> void
+	{
+		Launch(Name, std::forward<F>(Function), std::span<const FTask>{}, Schedule, Attribution);
+	}
+
+	template<typename F, Detail::CTaskPrerequisites R>
+	auto Private::FTaskHandle::Launch(const char* Name, F&& Function, const R& Inputs,
+		ETaskPriority Schedule, FTaskAttribution Attribution) -> void
+	{
+		requiref(!IsValid(), "Member Launch requires an empty task handle.");
+		Detail::LaunchInto(*this, Name, std::forward<F>(Function), Inputs, FTaskLaunchOptions::ForPriority(Schedule, Attribution));
 	}
 
 	template<typename F>

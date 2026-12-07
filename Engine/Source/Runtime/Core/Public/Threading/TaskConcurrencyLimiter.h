@@ -1,10 +1,13 @@
 #pragma once
 
 #include "Threading/Task.h"
+#include "Templates/MoveOnlyFunction.h"
 
 namespace Durin::Tasks
 {
-	// Limits callable bodies, excluding capture destruction and nested completion. Work is
+	namespace Private { struct FTaskConcurrencyLimiterState; }
+
+	// Limits low-level callable bodies, excluding capture destruction. Work is
 	// accepted by the scheduler immediately; no worker blocks on a permit.
 	class CORE_API FTaskConcurrencyLimiter final
 	{
@@ -20,11 +23,7 @@ namespace Durin::Tasks
 		auto Push(const char* Name, F&& Function) -> void
 		try
 		{
-			const FTaskLaunchOptions Options{.ConcurrencyLimiter = State, .Priority = Priority};
-			Detail::LaunchTaskImpl(Name, [Function = std::forward<F>(Function)]() mutable {
-				const uint32 Slot = GetCurrentSlot();
-				std::invoke(Function, Slot);
-			}, Options);
+			PushWork(Name, std::forward<F>(Function));
 		}
 
 		catch (const std::bad_alloc&) { Detail::FailTaskAllocation(); }
@@ -36,7 +35,7 @@ namespace Durin::Tasks
 		auto Wait(double TimeoutSeconds = std::numeric_limits<double>::infinity()) -> bool;
 
 	private:
-		static auto GetCurrentSlot() -> uint32;
+		auto PushWork(const char* Name, TMoveOnlyFunction<void(uint32)> Function) -> void;
 		const EQueuedWorkPriority Priority;
 		std::shared_ptr<Private::FTaskConcurrencyLimiterState> State;
 	};

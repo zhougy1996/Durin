@@ -8,6 +8,88 @@
 
 namespace Durin
 {
+	TEST_F(FTaskCloseTests, WaitClaimsWorkerBodyWhilePublisherReleasesFinalPrerequisite)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		FThreadEvent Started, Resume;
+		auto Blocker = Tasks::Launch("Occupy worker", [&] { Started.Trigger(); EXPECT_TRUE(Resume.WaitFor(10)); });
+		EXPECT_TRUE(Started.WaitFor(2));
+		const auto WaitingThread = FPlatformLTS::GetCurrentThreadId();
+		std::atomic<int> Runs = 0;
+		constexpr int Iterations = 16;
+		for (int Iteration = 0; Iteration < Iterations; ++Iteration)
+		{
+			Tasks::FTaskEvent Gate("Final worker prerequisite");
+			auto Task = Tasks::Launch("Racing worker delivery", [&] {
+				EXPECT_EQ(FPlatformLTS::GetCurrentThreadId(), WaitingThread);
+				++Runs;
+			}, Gate);
+			std::barrier Start(2);
+			std::thread Publisher([&] { Start.arrive_and_wait(); Gate.Trigger(); });
+			Start.arrive_and_wait();
+			EXPECT_TRUE(Task.Wait(2));
+			Publisher.join();
+		}
+		EXPECT_EQ(Runs.load(), Iterations);
+		EXPECT_EQ(GetTaskSchedulerDiagnostics().QueueDepth, Iterations);
+		Resume.Trigger();
+		ShutdownTaskScheduler();
+		EXPECT_EQ(Runs.load(), Iterations);
+	}
+
+	TEST_F(FTaskCloseTests, WaitClaimsDequeuedWorkerBodyWhileDeliveryRemainsAliveUntilDrain)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		struct FDelivery
+		{
+			FThreadEvent Dequeued, Resume, Retired;
+			std::atomic<uint32> Runs = 0;
+			uint32 BodyThread = 0;
+		} Delivery;
+		struct FPausedTask final : FTaskBase
+		{
+			explicit FPausedTask(FDelivery& InDelivery) : FTaskBase("Paused worker delivery", {}), Delivery(InDelivery) {}
+			~FPausedTask() override { Delivery.Retired.Trigger(); }
+			auto Execute() -> void override
+			{
+				Delivery.Dequeued.Trigger();
+				EXPECT_TRUE(Delivery.Resume.WaitFor(10));
+				FTaskBase::Execute();
+			}
+			auto ExecuteBody() -> void override
+			{
+				EXPECT_EQ(GetTaskSchedulerDiagnostics().ActiveWorkerCount, 0u);
+				Delivery.BodyThread = FPlatformLTS::GetCurrentThreadId();
+				++Delivery.Runs;
+			}
+			FDelivery& Delivery;
+		};
+		Tasks::FTask Task;
+		auto Node = std::make_unique<FPausedTask>(Delivery);
+		FTaskBase::Launch(std::move(Node), Task, nullptr, std::array<Tasks::FTask, 0>{});
+		EXPECT_TRUE(Delivery.Dequeued.WaitFor(2));
+		EXPECT_TRUE(Task.Wait(1));
+		EXPECT_EQ(Delivery.Runs.load(), 1u);
+		if (Task.IsCompleted()) EXPECT_EQ(Delivery.BodyThread, FPlatformLTS::GetCurrentThreadId());
+		Task = {};
+		const auto Snapshot = GetTaskSchedulerDiagnostics();
+		EXPECT_EQ(Snapshot.QueueDepth, 0u);
+		EXPECT_EQ(Snapshot.CurrentTrackedTaskCount, 0u);
+		EXPECT_EQ(Snapshot.CompletedTaskCount, 1u);
+		EXPECT_FALSE(Delivery.Retired.IsTriggered());
+
+		FThreadEvent Drained;
+		std::thread Shutdown([&] { ShutdownTaskScheduler(); Drained.Trigger(); });
+		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		while (IsTaskSchedulerRunning() && std::chrono::steady_clock::now() < Deadline)
+			std::this_thread::yield();
+		EXPECT_FALSE(IsTaskSchedulerRunning());
+		EXPECT_FALSE(Drained.IsTriggered());
+		Delivery.Resume.Trigger();
+		Shutdown.join();
+		EXPECT_TRUE(Delivery.Retired.IsTriggered());
+		EXPECT_EQ(Delivery.Runs.load(), 1u);
+	}
 
 	TEST_F(FTaskCloseTests, DeepNestedTasksRetireCapturesBeforeShutdownCompletes)
 	{
@@ -65,19 +147,44 @@ namespace Durin
 		Tasks::FTaskEvent Gate("Last prerequisite");
 		FThreadEvent Ran;
 		std::atomic<int> Calls = 0;
+		std::weak_ptr<int> Capture;
 		{
 			Tasks::FTaskEvent Event("Triggered subsequent");
 			Event.AddPrerequisites(Gate);
-			auto Task = Tasks::Launch("Detached subsequent", [&] { ++Calls; Ran.Trigger(); }, Event);
+			auto Value = std::make_shared<int>(1);
+			Capture = Value;
+			auto Task = Tasks::Launch("Detached subsequent", [&, Value = std::move(Value)] { Calls += *Value; Ran.Trigger(); }, Event);
 			Event.Trigger();
 			// Consume the task's owning prerequisite link before dropping both handles.
 			EXPECT_FALSE(Task.TryRetractAndExecute());
 		}
 		EXPECT_EQ(Calls.load(), 0);
+		EXPECT_FALSE(Capture.expired());
 		Gate.Trigger();
 		EXPECT_TRUE(Ran.WaitFor(2));
 		ShutdownTaskScheduler();
 		EXPECT_EQ(Calls.load(), 1);
+		EXPECT_TRUE(Capture.expired());
+	}
+
+	TEST_F(FTaskCloseTests, DetachedParentRetainsResultUntilLastNestedUnlock)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		Tasks::FTaskEvent Child("Last nested task");
+		std::weak_ptr<int> Result;
+		{
+			auto Parent = Tasks::Launch("Detached parent", [&] {
+				Tasks::AddNested(Child);
+				auto Value = std::make_shared<int>(17);
+				Result = Value;
+				return Value;
+			}, Tasks::ETaskPriority::Inline);
+			EXPECT_FALSE(Parent.IsCompleted());
+		}
+		EXPECT_FALSE(Result.expired());
+		Child.Trigger();
+		EXPECT_TRUE(Result.expired());
+		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount);
 	}
 
 	TEST_F(FTaskCloseTests, VoidTaskCompletesAfterItsPrerequisite)
@@ -88,6 +195,24 @@ namespace Durin
 		EXPECT_FALSE(Task.IsCompleted());
 		Ready.Trigger();
 		EXPECT_TRUE(Task.Wait());
+	}
+
+	TEST_F(FTaskCloseTests, ShutdownPumpsGameWorkWhileAcceptedWorkerWaits)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
+		auto GameTask = Tasks::Launch("Game work at shutdown", [] {
+			EXPECT_FALSE(IsTaskSchedulerRunning());
+		}, Tasks::ETaskPriority::GameThreadNormal);
+		FThreadEvent Entered;
+		auto Producer = Tasks::Launch("Worker waits on Game", [&] {
+			Entered.Trigger();
+			EXPECT_TRUE(GameTask.Wait(5));
+		});
+		Entered.Wait();
+		ShutdownTaskSystem();
+		EXPECT_TRUE(Producer.IsCompleted());
+		EXPECT_TRUE(GameTask.IsCompleted());
 	}
 
 	TEST_F(FTaskCloseTests, ClosedAdmissionDispatchesEventPublicationAndJoinsDroppedProducerCaptures)
@@ -805,6 +930,9 @@ namespace Durin
 				ChildGate.Trigger();
 				ASSERT_TRUE(Child.Wait());
 			}
+			FThreadEvent DeliveryConsumed;
+			auto Fence = Tasks::Launch("After child delivery", [&] { DeliveryConsumed.Trigger(); });
+			ASSERT_TRUE(DeliveryConsumed.WaitFor(2));
 			EXPECT_FALSE(Weak.expired());
 			auto Waiter = Tasks::Launch("MixedDependencyWaiter", [&] {
 				EXPECT_TRUE(Weak.expired());

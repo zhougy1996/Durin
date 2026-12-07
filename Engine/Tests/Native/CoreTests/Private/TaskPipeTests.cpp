@@ -466,9 +466,8 @@ namespace Durin
 			Tasks::FPipe Pipe;
 			Tasks::FTaskEvent Gate("PipeShutdown");
 			Result = Pipe.Launch("SurvivingResult", [] { return std::make_unique<int>(61); }, Gate);
-			std::thread Signaler([&] { Gate.Trigger(); });
+			Gate.Trigger();
 			ShutdownTaskScheduler();
-			Signaler.join();
 			EXPECT_TRUE(Pipe.WaitUntilEmpty(0));
 		}
 		EXPECT_EQ(*Result.GetResult(), 61);

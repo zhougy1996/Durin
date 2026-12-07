@@ -232,7 +232,7 @@ namespace Durin
 		EXPECT_EQ(Order, (std::vector<int>{4, 5, 1, 2, 3}));
 	}
 
-	TEST_F(FRenderResourceLifecycleTests, ExplicitPumpDrainsOnlyTheSelectedQueueOnEachOwner)
+	TEST_F(FRenderResourceLifecycleTests, ExplicitPumpCanEnterTheOtherQueueOnEachOwner)
 	{
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		FRHIThread RHI;
@@ -241,13 +241,12 @@ namespace Durin
 		auto CheckQueues = [](Tasks::ETaskThread Main, Tasks::ETaskThread Local) {
 			auto MainTask = Tasks::Private::LaunchOnQueue("Main task", [] {}, Main);
 			auto LocalTask = Tasks::Private::LaunchOnQueue("Local task", [&] {
-				EXPECT_EQ(ProcessThreadUntilIdle(Main), 0u);
+				EXPECT_EQ(ProcessThreadUntilIdle(Main), 1u);
 			}, Local);
 			EXPECT_EQ(ProcessThreadUntilIdle(Local), 1u);
 			EXPECT_TRUE(LocalTask.IsCompleted());
-			EXPECT_FALSE(MainTask.IsCompleted());
-			EXPECT_EQ(ProcessThreadUntilIdle(Main), 1u);
 			EXPECT_TRUE(MainTask.IsCompleted());
+			EXPECT_EQ(ProcessThreadUntilIdle(Main), 0u);
 		};
 		CheckQueues(Tasks::ETaskThread::GameThread, Tasks::ETaskThread::GameThread_Local);
 		EnqueueRenderCommand("Pump Render queues", [&](FRHICommandListImmediate&) {
@@ -581,6 +580,34 @@ namespace Durin
 		EXPECT_TRUE(GameThreadDone.IsCompleted());
 	}
 
+	TEST_F(FRenderResourceLifecycleTests, DefaultParallelForLeavesUnrelatedRenderLocalWorkQueued)
+	{
+		FThreadEvent WorkerStarted, CallerFinishedChunk, LocalRan;
+		EnqueueRenderCommand("Default parallel loop", [&](FRHICommandListImmediate&) {
+			auto Local = Tasks::Private::LaunchOnQueue("Unrelated render callback", [&] {
+				LocalRan.Trigger();
+			}, Tasks::ETaskThread::RenderThread_Local);
+			Tasks::ParallelFor("Default join", 2, 1, [&](uint64) {
+				if (IsInRenderingThread())
+				{
+					EXPECT_TRUE(WorkerStarted.WaitFor(5));
+					CallerFinishedChunk.Trigger();
+				}
+				else
+				{
+					WorkerStarted.Trigger();
+					EXPECT_TRUE(CallerFinishedChunk.WaitFor(5));
+					// Keep the worker busy while the rendering thread joins it.
+					EXPECT_FALSE(LocalRan.WaitFor(0.1));
+				}
+			});
+			EXPECT_FALSE(Local.IsCompleted());
+			EXPECT_EQ(ProcessThreadUntilIdle(Tasks::ETaskThread::RenderThread_Local), 1u);
+			EXPECT_TRUE(Local.IsCompleted());
+		});
+		FlushRenderingCommands();
+	}
+
 	TEST_F(FRenderResourceLifecycleTests, ParallelForJoinsWorkerBodiesAndKeepsMainCommandsOrdered)
 	{
 		for (bool WithNestedCompletion : {false, true})
@@ -595,10 +622,9 @@ namespace Durin
 					Order.push_back(4);
 					LaterCommandFinished.Trigger();
 				});
-				Tasks::ParallelFor("TwoChunks", 2, 1, [&](uint64 Index) {
-					if (Index == 0)
+				Tasks::ParallelFor("TwoChunks", 2, 1, [&](uint64) {
+					if (IsInRenderingThread())
 					{
-						EXPECT_TRUE(IsInRenderingThread());
 						EXPECT_TRUE(WorkerStarted.WaitFor(5));
 						return;
 					}
@@ -612,7 +638,7 @@ namespace Durin
 					WorkerStarted.Trigger();
 					EXPECT_TRUE(Local.Wait(5));
 					WorkerFinished.Trigger();
-				});
+				}, Tasks::EParallelForFlags::PumpRenderingThread);
 				EXPECT_TRUE(WorkerFinished.IsTriggered());
 				Order.push_back(3);
 				Nested.Trigger();
@@ -644,6 +670,7 @@ namespace Durin
 				EXPECT_TRUE(Unrelated.Wait(5.0));
 				EXPECT_TRUE(Gate.IsCompleted());
 			}, Target);
+			if (Target == Tasks::ETaskThread::GameThread) ProcessThreadUntilIdle(Target);
 			EXPECT_TRUE(Outer.Wait(5.0));
 		}
 	}

@@ -355,16 +355,15 @@ namespace Durin
 		}
 		ShutdownTaskScheduler();
 		FTaskSchedulerQualificationGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .bCollectTaskTimingHistograms = true}));
 		FGameThreadTaskQueueConfig Config;
+		Config.bCollectQueueTimings = true;
 		Config.QueuedEntriesWarningThreshold = 256;
-		Config.QueuedBytesWarningThreshold = 256 * 64;
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor(Config));
 		Tasks::FTask Root = SubmitKernelTask("DeferredMeasurementRoot", []() {});
 		ASSERT_TRUE(Root.Wait());
 
 		constexpr uint32 CallbackCount = 256;
-		constexpr uint64 DeclaredCaptureBytes = 64;
 		std::atomic<uint32> ExecutedCount = 0;
 		std::vector<Tasks::FTask> Handles;
 		Handles.reserve(CallbackCount);
@@ -374,7 +373,6 @@ namespace Durin
 		{
 			FTaskLaunchOptions Options;
 			Options.Target = Tasks::ETaskThread::GameThread;
-			Options.EstimatedPayloadBytes = DeclaredCaptureBytes;
 			Options.Attribution = Attribution;
 			Handles.emplace_back(SubmitKernelTask("DeferredMeasurementCallback", [&]() {
 				ExecutedCount.fetch_add(1, std::memory_order::acq_rel);
@@ -385,7 +383,6 @@ namespace Durin
 
 		const FGameThreadTaskQueueDiagnostics BeforePump = GetGameThreadTaskQueueDiagnostics();
 		ASSERT_EQ(CallbackCount, BeforePump.QueueDepth);
-		ASSERT_GT(BeforePump.QueuedPayloadBytes, CallbackCount * DeclaredCaptureBytes);
 		const uint64 Pump = ProcessThreadUntilIdle();
 		ASSERT_EQ(CallbackCount, Pump);
 		EXPECT_EQ(CallbackCount, ExecutedCount.load(std::memory_order::acquire));
@@ -404,7 +401,6 @@ namespace Durin
 		const uint64 PumpNanoseconds = GetGameThreadTaskQueueDiagnostics().PumpTimeNanoseconds - BeforePump.PumpTimeNanoseconds;
 		EXPECT_LT(PumpNanoseconds, 1'000'000'000u);
 		std::cout << "[ QUALIFICATION ] game_thread_deferred callbacks=" << CallbackCount
-			<< " declared_capture_bytes=" << CallbackCount * DeclaredCaptureBytes
 			<< " admission_ns=" << AdmissionNanoseconds
 			<< " pump_ns=" << PumpNanoseconds
 			<< " residency_histogram_ns=";

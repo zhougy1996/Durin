@@ -313,8 +313,8 @@ format per-task identity text. Use task diagnostics for bounded attribution
 and temporary probes when individual task correlation is needed.
 
 While connected, the engine frame boundary publishes at most ten samples per
-second of four fixed plots per registered pair:
-`QueueDepth`, `Running`, `Completed`, and `PayloadBytes`, under
+second of three fixed plots per registered pair, named
+`QueueDepth`, `Running`, and `Completed` under
 `Tasks.<Owner>.<Category>.<Measurement>`. Plot names are built once from the
 bounded attribution registry. Dynamic task names, asset paths, ids, and request
 values never create plots or source locations. Scope ids likewise never create

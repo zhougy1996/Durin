@@ -10,8 +10,6 @@
 namespace Durin
 {
 	enum class ENamedTaskPriority : uint8 { High, Normal };
-	struct FTaskNodeInit;
-	struct FTaskAccountingSnapshot;
 	class FTaskWaitDeadline;
 	struct FNamedThreadWaitTarget;
 	namespace Private { class FNamedTaskThread; }
@@ -24,7 +22,7 @@ namespace Durin
 		~FTaskSubsequent() = default;
 	};
 
-	// An outstanding unlock keeps its task from closing. Scheduled tasks live in ActiveTasks;
+	// An outstanding unlock keeps its task from closing. Internal references keep accepted tasks alive;
 	// events need a caller before Trigger and hold CompletionLifetime while waiting after it.
 	// Inline publishers have no independent owner.
 	using FSubsequentRef = std::variant<FTaskBase*, std::shared_ptr<FTaskSubsequent>>;
@@ -35,16 +33,21 @@ namespace Durin
 		using ETaskState = ETaskDiagnosticState;
 	public:
 		template<typename R> requires std::ranges::sized_range<const R>
-		auto Launch(const char* Name, const FTaskLaunchOptions& Options, const R& Inputs) -> Tasks::FTask
+		static auto Launch(std::unique_ptr<FTaskBase> Node, Tasks::FTask& Handle, Tasks::FPipe* Pipe,
+			const R& Inputs) -> void
 		{
+			FTaskBase* Task = Node.get();
 			const size_t Count = std::ranges::size(Inputs);
-			return LaunchImpl(Name, Options, Count, [&] {
-				AddPrerequisites(Inputs, Count);
-			});
+			if (Pipe) Task->SetPipe(*Pipe);
+			Task->Admit();
+			Task->AddPrerequisites(Inputs, Count);
+			Handle.State = TRefCountPtr<FTaskBase>(Node.release(), /*bAddRef=*/false);
+			Task->Unlock();
 		}
 
 		CORE_API auto InitEvent(const char* Name) -> Tasks::FTask;
-		CORE_API explicit FTaskBase(size_t NodeBytes = 0);
+		CORE_API FTaskBase();
+		CORE_API FTaskBase(const char* Name, const FTaskLaunchOptions& Options);
 		auto Wait() -> void;
 		auto WaitImpl(const FTaskWaitDeadline& Deadline, FNamedThreadWaitTarget Queue) -> bool;
 		CORE_API ~FTaskBase() override;
@@ -54,30 +57,25 @@ namespace Durin
 
 		auto AddSubsequent(FSubsequentRef Dependent) -> bool;
 
-		CORE_API auto Unlock() -> void override;
+		CORE_API auto Unlock() noexcept -> void override;
 		// The executing thread invokes and retires the callable outside the node mutex.
 		CORE_API virtual auto ExecuteBody() -> void;
 
 		auto EnterPipe() -> bool;
-		auto EnterConcurrencyLimiter() -> bool;
-		auto OnConcurrencyPermit(uint32 Slot) -> void;
-		auto GetConcurrencySlot() const -> uint32;
-		auto GetConcurrencyLimiter() const -> Tasks::Private::FTaskConcurrencyLimiterState*;
-		CORE_API auto CompleteConcurrencyWork() -> std::shared_ptr<Tasks::Private::FTaskConcurrencyLimiterState>;
 		auto GetPipe() const -> Tasks::FPipe*;
-		auto MarkDispatched() -> void;
 
 		CORE_API auto Execute() -> void override;
 		CORE_API auto Discard() -> void override;
 		CORE_API auto GetName() const -> const char* override;
 
-		auto TryMarkRunning() -> bool;
+		auto TryMarkRunning(bool bCollectTiming) -> bool;
 
 		auto PinOwnerQueue() const -> std::shared_ptr<Private::FNamedTaskThread>;
 
 		auto FinishBody() -> void;
 
 		auto IsCompleted() const -> bool;
+		auto IsAwaitable() const -> bool;
 		auto GetDiagnosticState() const -> ETaskState;
 
 
@@ -91,17 +89,14 @@ namespace Durin
 		auto GetLaunchPriority() const -> Tasks::ETaskPriority { return LaunchPriority; }
 		auto SetPriority(EQueuedWorkPriority Value) -> void;
 		auto GetAttribution() const -> FTaskAttribution;
-		auto GetSchedulerStorageBytes() const -> uint64;
 
 	private:
 		friend class FTaskScheduler;
 		auto CheckRetractionAllowed(const FTaskBase* Root) const -> void;
-		// Sampled at admission, after the execution claim, and by the final closer.
-		auto GetAccountingSnapshot() const -> FTaskAccountingSnapshot;
 		friend class Tasks::FTaskEvent;
 		using FPrerequisites = Private::TTaskPrerequisites<FTaskBase>;
 		template<typename R>
-		auto AddPrerequisites(const R& Inputs, size_t Count) -> void
+		auto AddPrerequisites(const R& Inputs, size_t Count) noexcept -> void
 		{
 			if (Count == 0) return;
 			requiref(!Event || !Event->Triggered.load(std::memory_order_relaxed), "Task event prerequisites must be added before Trigger.");
@@ -109,13 +104,12 @@ namespace Durin
 			const uint32 Previous = NumLocks.fetch_add(static_cast<uint32>(Count), std::memory_order_relaxed);
 			require(Previous < ExecutionFlag - Count);
 
-			const auto Owner = Scheduler.lock();
 			uint32 Satisfied = 0;
 			try
 			{
 				FPrerequisites::FWriteBatch Batch(Prerequisites);
-				for (const auto& Input : Inputs)
-					if (!RegisterPrerequisite(Input, Owner.get(), Batch)) ++Satisfied;
+				for (const Tasks::FTask& Input : Inputs)
+					if (!Input.State || !TryAddPrerequisite(Input.State, Batch)) ++Satisfied;
 			}
 			catch (...)
 			{
@@ -125,12 +119,10 @@ namespace Durin
 			AccountSatisfiedPrerequisites(Satisfied);
 		}
 		CORE_API auto AccountSatisfiedPrerequisites(uint32 Satisfied) -> void;
-		CORE_API auto RegisterPrerequisite(const Tasks::FTask& Input, const FTaskScheduler* Owner,
-			FPrerequisites::FWriteBatch& Batch) -> bool;
-		CORE_API auto LaunchImpl(const char* Name, const FTaskLaunchOptions& Options, size_t InputCount,
-			TFunctionWithContext<void()> Register) -> Tasks::FTask;
+		CORE_API auto SetPipe(Tasks::FPipe& InPipe) -> void;
+		CORE_API auto Admit() -> void;
 		// The launch, body or event trigger lock keeps this node open during registration.
-		auto TryAddPrerequisite(const TRefCountPtr<FTaskBase>& Prerequisite, FPrerequisites::FWriteBatch& Batch) -> bool;
+		CORE_API auto TryAddPrerequisite(const TRefCountPtr<FTaskBase>& Prerequisite, FPrerequisites::FWriteBatch& Batch) -> bool;
 		static auto AddCompletionDependency(const TRefCountPtr<FTaskBase>& Parent,
 			const TRefCountPtr<FTaskBase>& Child) -> void;
 		// The low bits count launch/prerequisites before execution,
@@ -148,11 +140,8 @@ namespace Durin
 		Private::FEventCount StateChangeEvent;
 		// A named queue can also wake this event. Only task progress warrants retraction.
 		std::atomic<uint64> TaskProgress = 0;
-		auto Initialize(FTaskNodeInit& Init) -> void;
 		Tasks::FPipe* Pipe = nullptr;
-		std::shared_ptr<Tasks::Private::FTaskConcurrencyLimiterState> ConcurrencyLimiter;
 		bool bPipeCounted = false;
-		uint32 ConcurrencySlot = std::numeric_limits<uint32>::max();
 		struct FEventData
 		{
 			std::atomic<bool> Triggered = false;
@@ -179,13 +168,10 @@ namespace Durin
 		std::atomic<ENamedTaskPriority> NamedPriority = ENamedTaskPriority::Normal;
 		Tasks::ETaskThread Target = Tasks::ETaskThread::Worker;
 		bool bInline = false;
-		uint64 EstimatedPayloadBytes = 0;
 		std::weak_ptr<Private::FNamedTaskThread> OwnerQueue;
-		uint64 SchedulerStorageBytes = 0;
 		FTaskAttribution Attribution;
-		uint64 DispatchTimeNanoseconds = 0;
+		std::atomic<uint64> DispatchTimeNanoseconds = 0;
 		uint64 StartTimeNanoseconds = 0;
-		uint64 FinishTimeNanoseconds = 0;
 	};
 
 }
