@@ -2583,7 +2583,7 @@ namespace Durin
 		EXPECT_EQ(1, Called.load());
 	}
 
-	TEST(FTaskExecutorTests, CpuRootsAndDependentsHonorPriorityWithBoundedOldestService)
+	TEST(FTaskExecutorTests, CpuRootsAndDependentsPreferReadyHighPriorityTasks)
 	{
 		FEngineThreadPoolTestGuard Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
@@ -2614,7 +2614,7 @@ namespace Durin
 		EXPECT_TRUE(Tasks::Wait(Completions));
 		ASSERT_EQ(26u, Order.size());
 		EXPECT_EQ(99, Order.front());
-		EXPECT_LE(std::ranges::find(Order, -1) - Order.begin(), 7);
+		EXPECT_EQ(-1, Order.back());
 		std::erase(Order, -1);
 		for (int Index = 0; Index < 24; ++Index) EXPECT_EQ(Index, Order[Index + 1]);
 	}

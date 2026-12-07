@@ -8,6 +8,8 @@
 #include "HAL/PlatformLTS.h"
 #include "Profiling/Profiling.h"
 #include "Threading/QueuedThreadPool.h"
+#include "Threading/Private/QueuedWorkNode.h"
+#include "LowLevelScheduler.h"
 #include "Threading/Private/NamedTaskThread.h"
 #include "Threading/RunnableThread.h"
 #include "Threading/ThreadEvent.h"
@@ -362,6 +364,9 @@ namespace Durin
 		std::mutex GTaskSchedulerMutex;
 		std::condition_variable GTaskSchedulerCV;
 		std::shared_ptr<FTaskScheduler> GTaskScheduler;
+		// The host joins external submitters before unpublishing. Internal submitters
+		// are covered by the lifetime of their executing task.
+		std::atomic<FTaskScheduler*> GAcceptingScheduler = nullptr;
 		ETaskSchedulerLifetime GTaskSchedulerLifetime = ETaskSchedulerLifetime::Stopped;
 		uint64 GCompletedTaskSchedulerShutdowns = 0;
 		std::mutex GTaskTerminalPublicationTestHookMutex;
@@ -808,19 +813,13 @@ namespace Durin
 	auto FTaskBase::GetPipe() const -> Tasks::FPipe*
 	{ return Pipe; }
 
-	auto FTaskBase::Discard() -> void
-	{ requiref(false, "Executor discarded accepted task {}.", GetDebugName()); std::terminate(); }
-
-	auto FTaskBase::GetName() const -> const char*
-	{ return GetDebugName(); }
-
 	auto FTaskBase::TryMarkRunning(bool bCollectTiming) -> bool
 	{
 		uint32 Expected = 0;
 		if (!NumLocks.compare_exchange_strong(Expected, ExecutionFlag + 1,
 			std::memory_order_acq_rel, std::memory_order_relaxed)) return false;
 		if (Target == Tasks::ETaskThread::Worker && !bInline)
-			AddRef(); // Close may follow the last nested task, after the pool retires the delivery.
+			AddRef(); // Close may follow the last nested task, after the low-level scheduler retires the delivery.
 		if (bCollectTiming) StartTimeNanoseconds = MonotonicNanoseconds();
 		ActiveThreadId.store(FPlatformLTS::GetCurrentThreadId(), std::memory_order_relaxed);
 		Prerequisites.PopAll();
@@ -888,7 +887,7 @@ namespace Durin
 			auto Scheduler = std::shared_ptr<FTaskScheduler>(new FTaskScheduler());
 			if (Config.bCollectTaskTimingHistograms) Scheduler->TimingHistograms = std::make_unique<FTimingHistogramTable>();
 			const uint32 NumThreads = Config.NumWorkerThreads > 0 ? Config.NumWorkerThreads : GetDefaultThreadPoolThreadCount();
-			if (!Scheduler->Pool.Create(NumThreads, "EngineWorker"))
+			if (!Scheduler->Workers.StartWorkers(NumThreads))
 			{
 				return nullptr;
 			}
@@ -931,141 +930,49 @@ namespace Durin
 		auto GetWorkerCount() const -> uint32 { return WorkerCount; }
 		static auto Admit(FTaskBase& Task, const std::shared_ptr<Private::FNamedTaskThread>& OwnerQueue) noexcept -> void
 		{
-			bool bReportOverload;
-			{
-				std::lock_guard Lock(GTaskSchedulerMutex);
-				requiref(GTaskSchedulerLifetime == ETaskSchedulerLifetime::Running,
-					"Cannot launch task '{}': the task scheduler is not running.", Task.GetDebugName());
-				bReportOverload = GTaskScheduler->RecordAdmission(Task, OwnerQueue);
-			}
-			if (bReportOverload)
+			auto* Owner = GAcceptingScheduler.load(std::memory_order_acquire);
+			requiref(Owner, "Cannot launch task '{}': the task scheduler is not running.", Task.GetDebugName());
+			if (Owner->RecordAdmission(Task, OwnerQueue))
 				DURIN_WARN("Task executor {} crossed its storage threshold; valid work remains queued.", static_cast<uint32>(Task.GetTarget()));
 		}
 
-		auto SetPriority(const TRefCountPtr<FTaskBase>& State, EQueuedWorkPriority Value) -> void
+		auto SetBlockingIOPriority(const FTaskBase& State, EQueuedWorkPriority Value) -> void
 		{
-			require(Value <= EQueuedWorkPriority::Low);
-			const auto Target = State->GetTarget();
-			if (!State->bInline &&
-				(Target == Tasks::ETaskThread::Worker || Target == Tasks::ETaskThread::BlockingIO))
-			{
-				auto& ExecutionPool = Target == Tasks::ETaskThread::BlockingIO ? BlockingIOPool : Pool;
-				ExecutionPool.SetPriorityNode(State, Value);
-			}
-			else if (IsOwnedQueueTarget(Target)) State->NamedPriority.store(ToNamedPriority(Value), std::memory_order_relaxed);
+			require(State.BlockingIOEntry && Value <= EQueuedWorkPriority::Low);
+			BlockingIOPool.SetPriorityNode(State.BlockingIOEntry, Value);
 		}
 		static auto AdmitLimiterItem() -> std::shared_ptr<FTaskScheduler>
 		{
-			std::lock_guard GlobalLock(GTaskSchedulerMutex);
-			requiref(GTaskSchedulerLifetime == ETaskSchedulerLifetime::Running, "Limiter push requires a running scheduler.");
-			std::lock_guard Lock(GTaskScheduler->Mutex);
-			++GTaskScheduler->LimiterItems;
-			return GTaskScheduler;
+			auto* Owner = GAcceptingScheduler.load(std::memory_order_acquire);
+			requiref(Owner, "Limiter push requires a running scheduler.");
+			++Owner->LimiterItems;
+			return Owner->shared_from_this();
 		}
 		auto RetireLimiterItem() -> void
 		{
-			std::lock_guard Lock(Mutex);
 			check(LimiterItems > 0);
 			--LimiterItems;
-			QuiescenceCV.notify_all();
+			Quiescence.Notify();
 		}
-		auto DeliverWorker(const TRefCountPtr<Private::FQueuedWorkNode>& Node) -> void
-		{
-			const bool Accepted = Pool.EnqueueNode(Node);
-			require(Accepted);
-		}
-		auto DispatchTask(const TRefCountPtr<FTaskBase>& State) -> void
-		{
-			try
-			{
-				if (TimingHistograms) State->DispatchTimeNanoseconds.store(MonotonicNanoseconds(), std::memory_order_relaxed);
-				using enum Tasks::ETaskThread;
-				const auto Target = State->GetTarget();
-				switch (Target)
-				{
-				case GameThread:
-				case GameThread_Local:
-				case RenderThread:
-				case RenderThread_Local:
-				case RHIThread:
-				case RHIThread_Local:
-				{
-					auto Queue = State->PinOwnerQueue();
-					require(Queue);
-					Queue->Enqueue(State);
-					break;
-				}
-				case Worker:
-					State->NotifyStateChanged();
-					DeliverWorker(State);
-					return;
-				case BlockingIO:
-				{
-					const bool bAccepted = BlockingIOPool.EnqueueNode(State);
-					require(bAccepted);
-					break;
-				}
-				}
-				State->NotifyStateChanged();
-			}
-			catch (const std::bad_alloc&)
-			{
-				requiref(false, "Task dispatch allocation failed.");
-				std::terminate();
-			}
-
-		}
-
-		auto ExecuteTask(
-			const TRefCountPtr<FTaskBase>& State,
-			bool bWorkerExecution) -> bool
-		{
-			if (!State->TryMarkRunning(TimingHistograms != nullptr)) return false;
-			{
-				std::lock_guard Lock(Mutex);
-				auto& Storage = ExecutorStorage[static_cast<size_t>(State->GetTarget())];
-				--Storage.CurrentPendingNodes;
-				++Storage.CurrentRunningBodies;
-				Storage.PeakRunningBodies = std::max(Storage.PeakRunningBodies, Storage.CurrentRunningBodies);
-			}
-			OnTaskStarted(*State);
-			if (bWorkerExecution) OnWorkerStarted();
-			DURIN_PROFILE_CPU_ZONE_NAMED("Task.Execute");
-
-			TGuardValue BlockingIOPoolScope(GExecutingBlockingIOPool,
-				GExecutingBlockingIOPool || State->GetTarget() == Tasks::ETaskThread::BlockingIO);
-			{
-				TGuardValue TaskScope(GCurrentTaskState, State.GetReference());
-				TGuardValue SchedulerScope(GCurrentTaskScheduler, this);
-				FPipeExecutionScope PipeScope(State->GetPipe());
-				InvokeTaskBody(State->GetDebugName(), [&] { State->ExecuteBody(); });
-				std::lock_guard Lock(Mutex);
-				--ExecutorStorage[static_cast<size_t>(State->GetTarget())].CurrentRunningBodies;
-			}
-			State->FinishBody();
-
-			if (bWorkerExecution) OnWorkerFinished();
-			return true;
-		}
+		auto GetWorkerScheduler() -> LowLevelTasks::FScheduler& { return Workers; }
 
 		auto Shutdown() -> void
 		{
+			const FTaskWaitDeadline Warning(LongWaitThresholdSeconds);
+			bool bReported = false;
+			while (GetActiveTaskCount() != 0)
 			{
-				std::unique_lock Lock(Mutex);
-				if (!QuiescenceCV.wait_for(Lock, std::chrono::duration<double>(LongWaitThresholdSeconds), [this]() {
-					return OutstandingWorkLocked() == 0;
-				}))
+				const auto Token = Quiescence.PrepareWait();
+				if (GetActiveTaskCount() == 0) break;
+				Quiescence.WaitFor(Token, bReported ? std::numeric_limits<double>::infinity() : Warning.Remaining());
+				if (!bReported && Warning.IsExpired())
 				{
-					Lock.unlock();
 					ReportShutdownLongWait();
-					Lock.lock();
-					QuiescenceCV.wait(Lock, [this]() {
-						return OutstandingWorkLocked() == 0;
-					});
+					bReported = true;
 				}
 			}
 
-			Pool.Destroy(true);
+			Workers.StopWorkers();
 			BlockingIOPool.Destroy(true);
 		}
 
@@ -1078,21 +985,20 @@ namespace Durin
 			Aggregate.Increment(ETaskAggregateCounter::Completed);
 			if (TimingHistograms) (*TimingHistograms)[Index].Record(ETaskAggregateHistogram::Execution, ExecutionNanoseconds);
 
-			std::lock_guard Lock(Mutex);
 			auto& Storage = ExecutorStorage[static_cast<size_t>(State->GetTarget())];
 			require(Storage.CurrentNodes > 0);
 			--Storage.CurrentNodes;
 			check(CurrentTrackedTaskCount > 0);
 			--CurrentTrackedTaskCount;
 			CompletedTaskCount.fetch_add(1, std::memory_order::acq_rel);
-			QuiescenceCV.notify_all();
+			Quiescence.Notify();
 		}
 
 		auto RetractTaskBody(const TRefCountPtr<FTaskBase>& Task) -> bool
 		{
 			if (Task->bInline) return false;
-			if (Task->GetTarget() == Tasks::ETaskThread::Worker) return ExecuteTask(Task, false);
-			if (Task->GetTarget() == Tasks::ETaskThread::BlockingIO && GExecutingBlockingIOPool) return BlockingIOPool.TryExecuteNode(Task);
+			if (Task->GetTarget() == Tasks::ETaskThread::Worker) return Task->TryExecuteTask(*this, false);
+			if (Task->GetTarget() == Tasks::ETaskThread::BlockingIO && GExecutingBlockingIOPool) return BlockingIOPool.TryExecuteNode(Task->BlockingIOEntry);
 			if (IsOwnedQueueTarget(Task->GetTarget()) && Task->bNamedQueuePublished.load(std::memory_order_acquire))
 				return Private::GCurrentNamedThread->TryExecuteTask(*this, Task);
 			return false;
@@ -1138,27 +1044,21 @@ namespace Durin
 
 		auto GetActiveTaskCount() const -> uint64
 		{
-			std::lock_guard Lock(Mutex);
-			return OutstandingWorkLocked();
+			return CurrentTrackedTaskCount.load() + LimiterItems.load();
 		}
 
 		auto WaitForGraphProgress(double TimeoutSeconds) -> void
 		{
-			std::unique_lock Lock(Mutex);
-			QuiescenceCV.wait_for(Lock, std::chrono::duration<double>(TimeoutSeconds));
+			const auto Token = Quiescence.PrepareWait();
+			if (GetActiveTaskCount()) Quiescence.WaitFor(Token, TimeoutSeconds);
 		}
 
 		auto ReportShutdownLongWait() -> void
 		{
-			decltype(ExecutorStorage) Snapshot;
-			uint64 Limited;
-			{
-				std::lock_guard Lock(Mutex);
-				if (OutstandingWorkLocked() == 0) return;
-				Limited = LimiterItems;
-				Snapshot = ExecutorStorage;
-				LongWaitCount.fetch_add(1, std::memory_order::acq_rel);
-			}
+			if (GetActiveTaskCount() == 0) return;
+			const auto Limited = LimiterItems.load();
+			const auto Snapshot = SnapshotExecutorStorage();
+			LongWaitCount.fetch_add(1, std::memory_order_acq_rel);
 			auto Count = [&](Tasks::ETaskThread Target) { return Snapshot[static_cast<size_t>(Target)].CurrentNodes; };
 			using enum Tasks::ETaskThread;
 			DURIN_WARN("Task scheduler shutdown is waiting for accepted tasks. Remaining by executor: "
@@ -1207,7 +1107,7 @@ namespace Durin
 			Snapshot.WorkerCount = WorkerCount;
 			{
 				std::lock_guard Lock(Mutex);
-				Snapshot.ExecutorStorage = ExecutorStorage;
+				Snapshot.ExecutorStorage = SnapshotExecutorStorage();
 				Snapshot.CurrentTrackedTaskCount = CurrentTrackedTaskCount;
 				Snapshot.PeakTrackedTaskCount = PeakTrackedTaskCount;
 				Snapshot.LastLongWaiterName = LastLongWaiterName;
@@ -1217,7 +1117,7 @@ namespace Durin
 				Snapshot.LastLongWaitElapsedNanoseconds = LastLongWaitElapsedNanoseconds;
 			}
 			Snapshot.TaskWarningThreshold = TaskWarningThreshold;
-			Snapshot.QueueDepth = Pool.GetNumQueuedTasks();
+			Snapshot.QueueDepth = Workers.GetNumQueuedTasks();
 			Snapshot.BlockingIOTrackedTasks = static_cast<uint32>(Snapshot.ExecutorStorage[static_cast<size_t>(Tasks::ETaskThread::BlockingIO)].CurrentNodes);
 			Snapshot.BlockingIOWorkerCount = BlockingIOPool.GetNumThreads();
 			Snapshot.BlockingIOQueueDepth = BlockingIOPool.GetNumQueuedTasks();
@@ -1238,10 +1138,10 @@ namespace Durin
 		}
 
 	private:
+		friend class FTaskBase;
 		auto RecordAdmission(FTaskBase& Task, const std::shared_ptr<Private::FNamedTaskThread>& OwnerQueue) -> bool
 		{
 			const auto Target = Task.GetTarget();
-			std::lock_guard Lock(Mutex);
 			std::unique_lock<std::mutex> OwnerLock;
 			if (IsOwnedQueueTarget(Target))
 			{
@@ -1253,14 +1153,13 @@ namespace Durin
 
 			if (OwnerQueue) ++OwnerQueue->State->UnpublishedTaskCount;
 			Task.Scheduler = weak_from_this();
-			++CurrentTrackedTaskCount;
-			PeakTrackedTaskCount = std::max(PeakTrackedTaskCount, CurrentTrackedTaskCount);
+			UpdatePeak(PeakTrackedTaskCount, ++CurrentTrackedTaskCount);
 			auto& Storage = ExecutorStorage[static_cast<size_t>(Target)];
-			++Storage.CurrentNodes;
+			const auto CurrentNodes = ++Storage.CurrentNodes;
 			++Storage.CurrentPendingNodes;
 			const uint64 Threshold = Target == Tasks::ETaskThread::BlockingIO ? BlockingIOWarningThreshold : TaskWarningThreshold;
 			RecordAcceptedTask(Task.GetAttribution());
-			if (Storage.CurrentNodes == Threshold + 1)
+			if (CurrentNodes == Threshold + 1)
 			{
 				const uint64 Crossings = ++Storage.OverloadCrossings;
 				return (Crossings & (Crossings - 1)) == 0;
@@ -1268,21 +1167,19 @@ namespace Durin
 			return false;
 		}
 
-		FQueuedThreadPool Pool;
+		LowLevelTasks::FScheduler Workers;
 		FQueuedThreadPool BlockingIOPool;
 		uint32 BlockingIOWarningThreshold = 0;
 		mutable std::mutex Mutex;
-		std::condition_variable QuiescenceCV;
+		Private::FEventCount Quiescence;
 		using FTimingHistogramTable = std::array<FTaskTimingHistograms, MaxTaskAttributionPairs>;
 		std::unique_ptr<FTimingHistogramTable> TimingHistograms;
 		std::array<FTaskOwnerCategoryAggregate, MaxTaskAttributionPairs> OwnerCategoryAggregates{};
 		std::atomic<uint32> ActiveWorkerCount = 0;
 		std::atomic<uint64> CompletedTaskCount = 0;
-		uint64 CurrentTrackedTaskCount = 0;
-		uint64 LimiterItems = 0;
-		auto OutstandingWorkLocked() const -> uint64
-		{ return CurrentTrackedTaskCount + LimiterItems; }
-		uint64 PeakTrackedTaskCount = 0;
+		std::atomic<uint64> CurrentTrackedTaskCount = 0;
+		std::atomic<uint64> LimiterItems = 0;
+		std::atomic<uint64> PeakTrackedTaskCount = 0;
 		std::atomic<uint64> LongWaitCount = 0;
 		std::string LastLongWaiterName;
 		std::string LastLongWaitTargetName;
@@ -1290,9 +1187,80 @@ namespace Durin
 		uint64 LastLongWaitElapsedNanoseconds = 0;
 		ETaskState LastLongWaitTargetState = ETaskState::Invalid;
 		uint32 WorkerCount = 0;
-		decltype(FTaskSchedulerDiagnostics::ExecutorStorage) ExecutorStorage;
+		struct FExecutorCounters
+		{
+			std::atomic<uint64> CurrentNodes{}, OverloadCrossings{}, CurrentPendingNodes{}, CurrentRunningBodies{}, PeakRunningBodies{};
+		};
+		std::array<FExecutorCounters, std::tuple_size_v<decltype(FTaskSchedulerDiagnostics::ExecutorStorage)>> ExecutorStorage;
+		static auto UpdatePeak(std::atomic<uint64>& Peak, uint64 Value) -> void
+		{
+			auto Old = Peak.load(std::memory_order_relaxed);
+			while (Old < Value && !Peak.compare_exchange_weak(Old, Value, std::memory_order_relaxed)) {}
+		}
+		auto SnapshotExecutorStorage() const -> decltype(FTaskSchedulerDiagnostics::ExecutorStorage)
+		{
+			decltype(FTaskSchedulerDiagnostics::ExecutorStorage) Result;
+			for (size_t Index = 0; Index < Result.size(); ++Index)
+			{
+				const auto& S = ExecutorStorage[Index];
+				Result[Index] = {S.CurrentNodes.load(), S.OverloadCrossings.load(), S.CurrentPendingNodes.load(),
+					S.CurrentRunningBodies.load(), S.PeakRunningBodies.load()};
+			}
+			return Result;
+		}
 		uint64 TaskWarningThreshold = 0;
 	};
+
+	auto FTaskBase::Schedule(FTaskScheduler& Host, bool& bWakeWorker) -> void
+	{
+		if (Host.TimingHistograms) DispatchTimeNanoseconds.store(MonotonicNanoseconds(), std::memory_order_relaxed);
+		if (Target == Tasks::ETaskThread::Worker)
+		{
+			NotifyStateChanged();
+			const bool Launched = Host.Workers.TryLaunch(LowLevelTask, bWakeWorker);
+			require(Launched);
+			bWakeWorker = true;
+			return; // The delivery may already have destroyed this node.
+		}
+
+		TRefCountPtr<FTaskBase> KeepAlive(this);
+		if (BlockingIOEntry)
+		{
+			const bool Accepted = Host.BlockingIOPool.EnqueueNode(BlockingIOEntry);
+			require(Accepted);
+		}
+		else
+		{
+			auto Queue = PinOwnerQueue();
+			require(Queue);
+			Queue->Enqueue(KeepAlive);
+		}
+		NotifyStateChanged();
+	}
+
+	auto FTaskBase::TryExecuteTask(FTaskScheduler& Host, bool bWorkerExecution) -> bool
+	{
+		if (!TryMarkRunning(Host.TimingHistograms != nullptr)) return false;
+		auto& Storage = Host.ExecutorStorage[static_cast<size_t>(Target)];
+		--Storage.CurrentPendingNodes;
+		FTaskScheduler::UpdatePeak(Storage.PeakRunningBodies, ++Storage.CurrentRunningBodies);
+		Host.OnTaskStarted(*this);
+		if (bWorkerExecution) Host.OnWorkerStarted();
+		DURIN_PROFILE_CPU_ZONE_NAMED("Task.Execute");
+
+		TGuardValue BlockingIOPoolScope(GExecutingBlockingIOPool,
+			GExecutingBlockingIOPool || Target == Tasks::ETaskThread::BlockingIO);
+		{
+			TGuardValue TaskScope(GCurrentTaskState, this);
+			TGuardValue SchedulerScope(GCurrentTaskScheduler, &Host);
+			FPipeExecutionScope PipeScope(GetPipe());
+			InvokeTaskBody(GetDebugName(), [&] { ExecuteBody(); });
+			--Storage.CurrentRunningBodies;
+		}
+		FinishBody();
+		if (bWorkerExecution) Host.OnWorkerFinished();
+		return true;
+	}
 
 	auto Private::FNamedTaskThread::TryExecuteTask(FTaskScheduler& Scheduler, const TRefCountPtr<FTaskBase>& Task) -> bool
 	{
@@ -1301,7 +1269,7 @@ namespace Durin
 		TGuardValue ExecutingGameTask(GExecutingGameTask, bGame);
 		const bool bCollectTiming = bGame && State->Config.bCollectQueueTimings;
 		const auto Start = bCollectTiming ? MonotonicNanoseconds() : 0;
-		if (!Scheduler.ExecuteTask(Task, false)) return false;
+		if (!Task->TryExecuteTask(Scheduler, false)) return false;
 		if (bCollectTiming)
 		{
 			const auto Elapsed = MonotonicNanoseconds() - Start;
@@ -1314,10 +1282,29 @@ namespace Durin
 		return true;
 	}
 
-	auto FTaskBase::Execute() -> void
+	auto FTaskBase::ExecuteDelivery(void* Context) -> void
 	{
-		if (auto Owner = PinScheduler()) Owner->ExecuteTask(this, GetTarget() == Tasks::ETaskThread::Worker);
-		else Discard();
+		auto* Delivery = static_cast<FTaskBase*>(Context);
+		auto Owner = Delivery->PinScheduler();
+		require(Owner);
+		Delivery->TryExecuteTask(*Owner, true);
+	}
+
+	namespace Private
+	{
+		struct FBlockingTaskEntry final : FQueuedWorkNode
+		{
+			explicit FBlockingTaskEntry(FTaskBase& InTask) : Task(InTask) {}
+			auto Execute() -> void override
+			{
+				auto Owner = Task.PinScheduler();
+				require(Owner);
+				Task.TryExecuteTask(*Owner, false);
+			}
+			auto Discard() -> void override { requiref(false, "Accepted BlockingIO work must drain."); }
+			auto GetName() const -> const char* override { return Task.GetDebugName(); }
+			FTaskBase& Task;
+		};
 	}
 
 	auto Private::FNamedTaskThread::ProcessThreadUntilIdle(Tasks::ETaskThread Queue) -> uint64
@@ -1423,12 +1410,12 @@ namespace Durin
 		};
 		thread_local FTaskCloseWork GTaskCloseWork;
 
-		auto UnlockSubsequent(const FSubsequentRef& Entry) -> void
+		auto UnlockSubsequent(const FSubsequentRef& Entry, bool& bWakeWorker) -> void
 		{
 			if (const auto* Task = std::get_if<FTaskBase*>(&Entry))
 			{
 				TRefCountPtr<FTaskBase> Pinned = *Task;
-				Pinned->Unlock();
+				Pinned->Unlock(bWakeWorker);
 			}
 			else std::get<std::shared_ptr<FTaskSubsequent>>(Entry)->Unlock();
 		}
@@ -1479,7 +1466,8 @@ namespace Durin
 		NotifyStateChanged();
 		if (Work.Depth <= MaxTaskCloseDepth)
 		{
-			for (const auto& Entry : SubsequentNodes.View()) UnlockSubsequent(Entry);
+			bool bWakeWorker = IsTaskEvent();
+			for (const auto& Entry : SubsequentNodes.View()) UnlockSubsequent(Entry, bWakeWorker);
 		}
 		else
 		{
@@ -1493,37 +1481,40 @@ namespace Durin
 			while (!Work.Pending.empty())
 			{
 				Batch.swap(Work.Pending);
-				for (const auto& Entry : Batch) UnlockSubsequent(Entry);
+				bool bWakeWorker = true;
+				for (const auto& Entry : Batch) UnlockSubsequent(Entry, bWakeWorker);
 				Batch.clear();
 			}
 			std::vector<FSubsequentRef>().swap(Work.Pending);
 		}
 	}
 
-	auto FTaskBase::SetPriority(EQueuedWorkPriority Value) -> void
-	{ if (auto Owner = Scheduler.lock()) Owner->SetPriority(this, Value); }
-
 	namespace Tasks::Private
 	{
-		struct FLimiterTask final : Durin::Private::FQueuedWorkNode
+		struct FLimiterTask final : Durin::Private::FTaskRefCount
 		{
 			FLimiterTask(const char* InName, TMoveOnlyFunction<void(uint32)> InBody,
 				std::shared_ptr<FTaskConcurrencyLimiterState> InLimiter, EQueuedWorkPriority Priority)
 				: Name(InName ? InName : "Limiter task"), Body(std::move(InBody)), Limiter(std::move(InLimiter)),
-				  Scheduler(FTaskScheduler::AdmitLimiterItem())
-			{ QueuePriority.store(Priority, std::memory_order_relaxed); }
+				  Scheduler(FTaskScheduler::AdmitLimiterItem()), LowLevelTask(this, ExecuteDelivery, Priority) {}
 
 			auto Dispatch() -> void
 			{
-				if (!Claimed.load(std::memory_order_acquire)) Scheduler->DeliverWorker(this);
+				if (Claimed.load(std::memory_order_acquire)) return;
+				AddRef(); // The published slot may already have been claimed by a waiter.
+				const bool Launched = Scheduler->GetWorkerScheduler().TryLaunch(LowLevelTask);
+				require(Launched);
 			}
-			auto GetName() const -> const char* override { return Name.c_str(); }
-			auto Discard() -> void override { requiref(false, "Accepted limiter work must drain."); }
-			auto Execute() -> void override;
+			static auto ExecuteDelivery(void* Context) -> void
+			{
+				static_cast<FLimiterTask*>(Context)->Execute();
+			}
+			auto Execute() -> void;
 			std::string Name;
 			TMoveOnlyFunction<void(uint32)> Body;
 			std::shared_ptr<FTaskConcurrencyLimiterState> Limiter;
 			std::shared_ptr<FTaskScheduler> Scheduler;
+			LowLevelTasks::FTask LowLevelTask;
 			std::atomic<bool> Claimed = false;
 			uint32 Slot = 0;
 		};
@@ -1537,7 +1528,7 @@ namespace Durin
 			std::vector<uint32> FreeSlots;
 			std::vector<TRefCountPtr<FLimiterTask>> Scheduled;
 
-			// Called with Mutex held. Publish the slot before the publisher enters the pool.
+			// Called with Mutex held. Publish the slot before launching the low-level delivery.
 			auto AssignSlot(uint32 Slot) -> TRefCountPtr<FLimiterTask>
 			{
 				auto Task = std::move(Pending.front());
@@ -1581,7 +1572,7 @@ namespace Durin
 			if (Claimed.exchange(true, std::memory_order_acq_rel)) return;
 			TGuardValue TaskScope(GCurrentTaskState, static_cast<FTaskBase*>(nullptr));
 			TGuardValue SchedulerScope(GCurrentTaskScheduler, static_cast<FTaskScheduler*>(nullptr));
-			InvokeTaskBody(GetName(), [&] { Body(Slot); });
+			InvokeTaskBody(Name.c_str(), [&] { Body(Slot); });
 			Limiter->Complete(Slot);
 			Body = nullptr;
 			Limiter.reset();
@@ -1633,6 +1624,12 @@ namespace Durin
 	}
 
 	auto FTaskBase::Unlock() noexcept -> void
+	{
+		bool bWakeWorker = true;
+		Unlock(bWakeWorker);
+	}
+
+	auto FTaskBase::Unlock(bool& bWakeWorker) noexcept -> void
 	try
 	{
 		const bool HasPipe = Pipe != nullptr;
@@ -1659,13 +1656,8 @@ namespace Durin
 			NumLocks.store(0, std::memory_order_release);
 		}
 		if (bInline)
-			Owner->ExecuteTask(this, false);
-		else
-		{
-			// Worker admission already owns the delivery, even if a waiter has closed the task.
-			TRefCountPtr<FTaskBase> Delivery(this, /*bAddRef=*/Target != Tasks::ETaskThread::Worker);
-			Owner->DispatchTask(Delivery);
-		}
+			TryExecuteTask(*Owner, false);
+		else Schedule(*Owner, bWakeWorker);
 	}
 	catch (const std::bad_alloc&) { Tasks::Detail::FailTaskAllocation(); }
 
@@ -1747,6 +1739,7 @@ namespace Durin
 		}
 
 		GTaskSchedulerLifetime = ETaskSchedulerLifetime::Running;
+		GAcceptingScheduler.store(GTaskScheduler.get(), std::memory_order_release);
 		DURIN_DEBUG(
 			"Task scheduler initialized: workers={} | warning threshold={}",
 			Config.NumWorkerThreads > 0 ? Config.NumWorkerThreads : GetDefaultThreadPoolThreadCount(),
@@ -1833,6 +1826,7 @@ namespace Durin
 				DURIN_WARN("Recursive task-system shutdown request was rejected.");
 				return;
 			}
+			GAcceptingScheduler.store(nullptr, std::memory_order_release);
 			GTaskSchedulerLifetime = ETaskSchedulerLifetime::ShuttingDown;
 			SchedulerToDestroy = GTaskScheduler;
 		}
@@ -1898,6 +1892,7 @@ namespace Durin
 				return;
 			}
 
+			GAcceptingScheduler.store(nullptr, std::memory_order_release);
 			GTaskSchedulerLifetime = ETaskSchedulerLifetime::ShuttingDown;
 			SchedulerToDestroy = GTaskScheduler;
 		}
@@ -2017,7 +2012,8 @@ namespace Durin
 	}
 
 	FTaskBase::FTaskBase(const char* Name, const FTaskLaunchOptions& Options)
-		: FQueuedWorkNode(/*initial handle and internal reference=*/2)
+		: FTaskRefCount(/*initial handle and internal reference=*/2)
+		, LowLevelTask(this, ExecuteDelivery, Options.Priority)
 		, TaskId(GNextTaskId.fetch_add(1, std::memory_order_relaxed))
 		, DebugName(Name ? Name : "Task")
 		, LaunchPriority(Options.LaunchPriority)
@@ -2033,9 +2029,13 @@ namespace Durin
 			const auto Lane = LaunchPriority == Unknown ? ToNamedPriority(Options.Priority)
 				: (LaunchPriority == GameThreadHigh || LaunchPriority == RenderThreadHigh || LaunchPriority == RHIThreadHigh)
 					? ENamedTaskPriority::High : ENamedTaskPriority::Normal;
-			NamedPriority.store(Lane, std::memory_order_relaxed);
+			NamedPriority = Lane;
 		}
-		else QueuePriority.store(Options.Priority, std::memory_order_relaxed);
+		else if (Target == Tasks::ETaskThread::BlockingIO)
+		{
+			BlockingIOEntry = new Private::FBlockingTaskEntry(*this);
+			BlockingIOEntry->QueuePriority.store(Options.Priority, std::memory_order_relaxed);
+		}
 		if (Private::FTaskAttributionAccess::IsDefault(Attribution) && GCurrentTaskState && GCurrentTaskScheduler)
 			Attribution = GCurrentTaskState->GetAttribution();
 	}
@@ -2090,8 +2090,11 @@ namespace Durin
 			FTaskBase::AddCompletionDependency(GCurrentTaskState, Child.State);
 		}
 
-		auto FTaskRuntimeAccess::SetPriority(const Tasks::FTask& Task, EQueuedWorkPriority Priority) -> void
-		{ if (Task.State) Task.State->SetPriority(Priority); }
+		auto FTaskRuntimeAccess::SetBlockingIOPriority(const Tasks::FTask& Task, EQueuedWorkPriority Priority) -> void
+		{
+			if (Task.State)
+				if (auto Owner = Task.State->PinScheduler()) Owner->SetBlockingIOPriority(*Task.State, Priority);
+		}
 
 	} // namespace Private
 

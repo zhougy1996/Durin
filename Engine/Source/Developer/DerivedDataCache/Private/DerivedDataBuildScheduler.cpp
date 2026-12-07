@@ -36,10 +36,12 @@ namespace Durin::DerivedData
 		class FTaskWork final : public IBuildScheduledWork
 		{
 		public:
+			explicit FTaskWork(bool bInIO) : bIO(bInIO) {}
+			const bool bIO;
 			Tasks::FTask Task;
 			auto SetPriority(ERequestPriority Priority) -> void override
 			{
-				Durin::Private::FTaskRuntimeAccess::SetPriority(Task, ToQueuedWorkPriority(Priority));
+				if (bIO) Durin::Private::FTaskRuntimeAccess::SetBlockingIOPriority(Task, ToQueuedWorkPriority(Priority));
 			}
 			auto Wait() const -> ERequestWaitResult override
 			{
@@ -56,7 +58,7 @@ namespace Durin::DerivedData
 				-> std::shared_ptr<IBuildScheduledWork> override
 			{
 				if (!IsTaskSchedulerRunning()) { Work(); return std::shared_ptr<IBuildScheduledWork>{}; }
-				auto Scheduled = std::make_shared<FTaskWork>();
+				auto Scheduled = std::make_shared<FTaskWork>(IO);
 
 				const std::string Name(Params.FunctionName.empty() ? (IO ? "DerivedDataCacheIO" : "DerivedDataBuild") : Params.FunctionName);
 				// The DDC owner owns work lifetime; queue pumps must not donate their Core scope.

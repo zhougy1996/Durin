@@ -5,14 +5,15 @@
 #include "Threading/Private/TaskPrerequisites.h"
 #include "Threading/Mutex.h"
 #include "Containers/InlineAllocator.h"
-#include "Threading/Private/QueuedWorkNode.h"
+#include "Threading/Private/TaskRefCount.h"
+#include "Threading/Private/LowLevelTask.h"
 
 namespace Durin
 {
 	enum class ENamedTaskPriority : uint8 { High, Normal };
 	class FTaskWaitDeadline;
 	struct FNamedThreadWaitTarget;
-	namespace Private { class FNamedTaskThread; }
+	namespace Private { class FNamedTaskThread; struct FQueuedWorkNode; }
 
 	// The recipient owns the state needed to consume a prerequisite's completion.
 	struct FTaskSubsequent
@@ -28,7 +29,7 @@ namespace Durin
 	using FSubsequentRef = std::variant<FTaskBase*, std::shared_ptr<FTaskSubsequent>>;
 
 	// Owns one scheduler task node independently of public handles and pool work items.
-	class FTaskBase : public Private::FQueuedWorkNode, public FTaskSubsequent
+	class FTaskBase : public Private::FTaskRefCount, public FTaskSubsequent
 	{
 		using ETaskState = ETaskDiagnosticState;
 	public:
@@ -64,11 +65,9 @@ namespace Durin
 		auto EnterPipe() -> bool;
 		auto GetPipe() const -> Tasks::FPipe*;
 
-		CORE_API auto Execute() -> void override;
-		CORE_API auto Discard() -> void override;
-		CORE_API auto GetName() const -> const char* override;
+		auto Unlock(bool& bWakeWorker) noexcept -> void;
 
-		auto TryMarkRunning(bool bCollectTiming) -> bool;
+		auto TryExecuteTask(FTaskScheduler& Host, bool bWorkerExecution) -> bool;
 
 		auto PinOwnerQueue() const -> std::shared_ptr<Private::FNamedTaskThread>;
 
@@ -85,13 +84,14 @@ namespace Durin
 		auto GetTarget() const -> Tasks::ETaskThread;
 		// Publication follows queue insertion and accounting, before a waiter may claim the body.
 		auto PublishNamedQueueEntry() -> void { bNamedQueuePublished.store(true, std::memory_order_release); }
-		auto GetNamedPriority() const -> ENamedTaskPriority { return NamedPriority.load(std::memory_order_relaxed); }
+		auto GetNamedPriority() const -> ENamedTaskPriority { return NamedPriority; }
 		auto GetLaunchPriority() const -> Tasks::ETaskPriority { return LaunchPriority; }
-		auto SetPriority(EQueuedWorkPriority Value) -> void;
 		auto GetAttribution() const -> FTaskAttribution;
 
 	private:
 		friend class FTaskScheduler;
+		auto TryMarkRunning(bool bCollectTiming) -> bool;
+		auto Schedule(FTaskScheduler& Host, bool& bWakeWorker) -> void;
 		auto CheckRetractionAllowed(const FTaskBase* Root) const -> void;
 		friend class Tasks::FTaskEvent;
 		using FPrerequisites = Private::TTaskPrerequisites<FTaskBase>;
@@ -134,6 +134,9 @@ namespace Durin
 		auto Close() noexcept -> void;
 		friend struct Private::FTaskRuntimeAccess;
 
+		static auto ExecuteDelivery(void* Context) -> void;
+		LowLevelTasks::FTask LowLevelTask{this, ExecuteDelivery, EQueuedWorkPriority::Normal};
+		TRefCountPtr<Private::FQueuedWorkNode> BlockingIOEntry;
 		uint64 TaskId = 0;
 		std::string DebugName;
 		std::weak_ptr<FTaskScheduler> Scheduler;
@@ -165,7 +168,7 @@ namespace Durin
 		FSubsequents Subsequents;
 		Tasks::ETaskPriority LaunchPriority = Tasks::ETaskPriority::Unknown;
 		std::atomic<bool> bNamedQueuePublished{false};
-		std::atomic<ENamedTaskPriority> NamedPriority = ENamedTaskPriority::Normal;
+		ENamedTaskPriority NamedPriority = ENamedTaskPriority::Normal;
 		Tasks::ETaskThread Target = Tasks::ETaskThread::Worker;
 		bool bInline = false;
 		std::weak_ptr<Private::FNamedTaskThread> OwnerQueue;

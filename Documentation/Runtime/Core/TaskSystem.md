@@ -38,7 +38,7 @@ owner with ordered commands. Only RHI submissions advance the submission serial.
 `Inline` executes on the thread releasing the
 final prerequisite, or during launch when already ready. All schedules preserve
 typed results and nested completion. Core resolves the schedule once at launch.
-Task handles return the original public launch choice from `GetPriority()`, including after executor fallback or pool reprioritization. Empty handles, events and launches without a public priority return `ETaskPriority::Unknown`. Launch rejects this value.
+Task handles return the original public launch choice from `GetPriority()`, including after executor fallback. Empty handles, events and launches without a public priority return `ETaskPriority::Unknown`. Launch rejects this value.
 Blocking I/O, concurrency limiters and thread pools
 share `EQueuedWorkPriority` from `Threading/QueuedWorkPriority.h`.
 
@@ -99,8 +99,7 @@ guarantee. The scheduler does not inspect allocations behind containers or
 pointers captured by a callable.
 
 `TaskWarningThreshold` defaults to 16,384 and `BlockingIOWarningThreshold` to 128.
-These are diagnostic thresholds only; neither rejects nor delays tasks. CPU and
-blocking-I/O execution uses the installed thread pools. Explicit limits on a
+These are diagnostic thresholds only; neither rejects nor delays tasks. CPU tasks use the low-level Worker scheduler. Blocking I/O uses a dedicated thread pool. Explicit limits on a
 selected set of Worker tasks belong to `FTaskConcurrencyLimiter` below.
 
 Core does not merge or replace queued tasks by key. Request freshness and request
@@ -114,7 +113,7 @@ Domain payload budgets remain with their resource owners. Game shutdown and
 selected module drain see the entire accepted queue.
 
 `FTaskSchedulerDiagnostics::ExecutorStorage` is indexed by `Tasks::ETaskThread`.
-It reports current node and pending-node counts,
+Its counters are sampled independently while tasks are active. It reports current node and pending-node counts,
 current/peak running bodies, and node-threshold crossings. Pending includes
 admitted tasks awaiting prerequisites or dispatch; events alone do not register
 scheduler work. Running bodies include suspended parents while helping a child. Threshold transitions emit
@@ -540,7 +539,7 @@ Ordinary entries borrow their task node. Executable nodes start with two referen
 the initial handle and the executor. Creation owns the node exclusively through initialization
 so failure destroys its captures before admission. A Worker uses the executor reference for delivery.
 The final prerequisite or pipe unlock exposes the body to waiters and transfers that reference
-to pool dispatch. The thread that claims execution takes a separate reference through Close,
+to the embedded low-level task. The thread that claims execution takes a separate reference through Close,
 including any wait for nested tasks. Other executors retain their initial internal reference through Close.
 An event must have an owner until Trigger, then holds itself while waiting
 for outstanding unlocks. Close pins each recipient for the duration of Unlock.
@@ -644,15 +643,11 @@ may retract their dependencies. A wait may drive unrelated work only on a select
 Render command fences use an explicit infinite timeout to wait for their ordered
 signal while leaving Game main tasks queued.
 Retraction in Wait helps only the waited task and its
-transitive execution and nested dependencies. The task state is the queue execution node; scheduler
-dispatch adds no callback wrapper or separate queue-node allocation. Ordinary
-pool callbacks use an adapter. Once a Worker node releases its final execution
-lock, a waiter can claim its body before pool insertion or after dequeue.
-The worker and waiter compete for
-the same atomic execution flag. The pool retains its reference until it consumes
-the delivery, even if the waiter has finished the body and released its handle.
-Queue depth, pool idle and drain follow physical deliveries. Task completion and
-capture retirement follow execution. A named queue also allows its owner to
+transitive execution and nested dependencies. Each Worker node embeds its one-shot low-level delivery. The last prerequisite
+unlock makes its body claimable, including before queue insertion and after dequeue.
+The worker and waiter compete for the same execution flag. The delivery retains
+its own reference through consumption even when a waiter completes the body.
+Queue depth counts physical deliveries, and shutdown joins the workers after drain. A named queue also allows its owner to
 claim the published body while the queue retains its reference until service.
 BlockingIO retraction detaches the node under its pool lock in constant time.
 Ordinary callbacks release their callable and discard storage
@@ -688,8 +683,7 @@ of its own. Scheduler quiescence notification remains separate for shutdown.
 
 Construction initializes the executable node’s name, identity, target, priority and attribution.
 Launch binds its optional pipe before admission. Admission verifies the selected named owner, if any, commits the node to the running scheduler
-and updates task counts before shutdown can close submission. Prerequisite registration,
-handle publication and the launch unlock run outside the admission locks. Shutdown drains
+and increments the outstanding count. The host quiesces external submission before closing admission. Shutdown drains
 accepted nodes and can pump Game work while an inline launch executes on another thread.
 Allocation failures are fatal. Launch and event registration
 lock the prerequisite list on the first accepted input and append directly until traversal ends.
@@ -703,12 +697,12 @@ captures. Queue-node membership is
 one-shot; an executed or discarded node cannot be admitted again.
 
 The process scheduler owns a distinct blocking-I/O pool, defaulting to two
-threads. It wraps blocking calls and makes no kernel-async I/O claim. Worker
-roots/continuations use three FIFO priority lanes; every eighth dispatch selects
-the oldest lane head across priorities. Worker and blocking-I/O priority changes use the
-pool lock shared by insertion and claim. Enqueue uses the current node priority, a queued
-change moves the item to its new lane, and a change after claim only updates the reported
-priority. Game queue order uses the priority at insertion.
+threads. It wraps blocking calls and makes no kernel-async I/O claim. Ordinary Worker priority is fixed at launch.
+The Worker scheduler uses bounded local priority queues for Workers and Game-thread submissions.
+A full local lane spills to a segmented global FIFO at the same priority. Workers can steal from each other.
+When an executing Worker closes a task, the first ready Worker successor can stay local
+and later ready successors are offered globally. Events wake workers for ready successors.
+DDC CPU work takes its request priority when launched. Blocking-I/O tasks retain queued reprioritization under the I/O pool lock. Game queue order uses the priority at insertion.
 This API retirement does not move existing Worker filesystem workloads to I/O.
 
 The caller and available workers share batches. A positive `MinBatchSize` controls

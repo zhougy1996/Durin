@@ -1855,7 +1855,6 @@ namespace Durin
 			return SubmitKernelTask("DeferredPriorityEntry", [&, Value]() { Order.push_back(Value); }, Options, std::span(&Root, 1));
 		};
 		Tasks::FTask Low = Enqueue(1, EQueuedWorkPriority::Low, Tasks::ETaskThread::GameThread);
-		Private::FTaskRuntimeAccess::SetPriority(Low, EQueuedWorkPriority::Low);
 		Tasks::FTask HighFirst = Enqueue(2, EQueuedWorkPriority::High, Tasks::ETaskThread::GameThread_Local);
 		Tasks::FTask Normal = Enqueue(3, EQueuedWorkPriority::Normal, Tasks::ETaskThread::GameThread_Local);
 		Tasks::FTask HighSecond = Enqueue(4, EQueuedWorkPriority::High, Tasks::ETaskThread::GameThread);
