@@ -2008,7 +2008,7 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 	EXPECT_EQ(Inventory(Source), Before);
 	Testing::FScopedAssetRuntimeForTests Runtime;
 	ASSERT_TRUE(Runtime.RestartCooked(Output));
-	ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+	ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 	Testing::RegisterMountPointForTests("/Game/", (Output / "Game").generic_string(), true, false);
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	for (const auto& Path : Paths)

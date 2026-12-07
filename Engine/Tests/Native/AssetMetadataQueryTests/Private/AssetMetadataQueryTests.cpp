@@ -12,7 +12,7 @@
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
-#include "Threading/TaskRuntime.h"
+#include "Threading/Task.h"
 
 #include <gtest/gtest.h>
 
@@ -525,13 +525,13 @@ namespace
 
 namespace
 {
-	TEST(FAssetMetadataQueryTests, DeferredEventsPublishWithoutPollingAQueryRevision)
+	TEST(FAssetMetadataQueryTests, GameMainWaitPublishesEventsWithoutPollingAQueryRevision)
 	{
 		Testing::InitializeDObjectSystemForTests();
 		const bool OwnScheduler = !IsTaskSchedulerRunning();
 		if (OwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(1));
 		struct FStopScheduler { bool Own; ~FStopScheduler() { if (Own) ShutdownTaskScheduler(); } } Stop{OwnScheduler};
-		if (!GetGameThreadDeferredWorkQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		Testing::FScopedMountRegistryFixture Mounts;
 		Testing::RegisterMountPointForTests("/QueryEvents/", "QueryEvents/");
 		FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/QueryEvents/Asset", Path));
@@ -539,20 +539,28 @@ namespace
 		FQueryEvents Events;
 		TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
 		NewObject<DObject>(Package.Get(), "Asset");
-		PumpGameThreadDeferredWork();
+		Tasks::FTaskEvent Done("Game main serviced");
+		auto Marker = Tasks::Launch("After registry publication", [&] { Done.Trigger(); }, Tasks::ETaskPriority::GameThreadNormal);
+		ASSERT_TRUE(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Done, 2, Tasks::ETaskThread::GameThread));
+		EXPECT_TRUE(Marker.IsCompleted());
 		EXPECT_EQ(1, std::ranges::count_if(Events.Changes.Changes, [&](const auto& Change) { return Change.Kind == EContentChangeKind::Added && Change.NewAssetPath == AssetPath.ToString(); }));
 		Events.Changes = {};
+		auto Unrelated = Tasks::Launch("Unrelated Game task", [] {}, Tasks::ETaskPriority::GameThreadNormal);
 		MarkObjectHierarchyAsGarbage(Package.Get());
-		PumpGameThreadDeferredWork();
+		SetAssetQueryPublicationEnabled(false);
+		EXPECT_FALSE(Unrelated.IsCompleted());
 		EXPECT_EQ(1, std::ranges::count_if(Events.Changes.Changes, [&](const auto& Change) { return Change.Kind == EContentChangeKind::Removed && Change.OldAssetPath == AssetPath.ToString(); }));
 		Events.Changes = {};
 		{
 			Testing::FScopedMountRegistryFixture Replacement;
-			PumpGameThreadDeferredWork();
-			EXPECT_TRUE(Events.Changes.bFullRefresh);
+			ProcessThreadUntilIdle();
+			EXPECT_FALSE(Events.Changes.bFullRefresh);
+			SetAssetQueryPublicationEnabled(true);
+			EXPECT_EQ(ProcessThreadUntilIdle(), 0u);
+			EXPECT_FALSE(Events.Changes.bFullRefresh);
 			Events.Changes = {};
 		}
-		PumpGameThreadDeferredWork();
+		ProcessThreadUntilIdle();
 		EXPECT_TRUE(Events.Changes.bFullRefresh);
 	}
 }

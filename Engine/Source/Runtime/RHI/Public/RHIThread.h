@@ -62,7 +62,7 @@ namespace Durin
 		auto operator=(const FRHIThread&) -> FRHIThread& = delete;
 
 		RHI_API auto Start() -> bool;
-		// Closes admission but drains every accepted entry through execution and capture retirement.
+		// Finish named RHI tasks before closing admission. Accepted replay entries retire on the RHI thread.
 		RHI_API auto BeginDrain() -> void;
 		RHI_API auto Stop() -> void;
 

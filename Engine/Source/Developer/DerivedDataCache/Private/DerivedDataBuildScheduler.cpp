@@ -3,8 +3,28 @@
 
 namespace Durin::DerivedData
 {
+	auto ToTaskPriority(ERequestPriority Priority) -> Tasks::ETaskPriority
+	{
+		switch (Priority)
+		{
+		case ERequestPriority::High: return Tasks::ETaskPriority::PoolHigh;
+		case ERequestPriority::Low: return Tasks::ETaskPriority::PoolLow;
+		default: return Tasks::ETaskPriority::PoolNormal;
+		}
+	}
+
 	namespace
 	{
+		auto ToQueuedWorkPriority(ERequestPriority Priority) -> EQueuedWorkPriority
+		{
+			switch (Priority)
+			{
+			case ERequestPriority::High: return EQueuedWorkPriority::High;
+			case ERequestPriority::Low: return EQueuedWorkPriority::Low;
+			default: return EQueuedWorkPriority::Normal;
+			}
+		}
+
 		class FInlineScheduler final : public IBuildScheduler
 		{
 		public:
@@ -19,7 +39,7 @@ namespace Durin::DerivedData
 			Tasks::FTask Task;
 			auto SetPriority(ERequestPriority Priority) -> void override
 			{
-				Durin::Private::FTaskRuntimeAccess::SetPriority(Task, Priority == ERequestPriority::High ? ETaskPriority::High : Priority == ERequestPriority::Low ? ETaskPriority::Low : ETaskPriority::Normal);
+				Durin::Private::FTaskRuntimeAccess::SetPriority(Task, ToQueuedWorkPriority(Priority));
 			}
 			auto Wait() const -> ERequestWaitResult override
 			{
@@ -40,10 +60,10 @@ namespace Durin::DerivedData
 
 				const std::string Name(Params.FunctionName.empty() ? (IO ? "DerivedDataCacheIO" : "DerivedDataBuild") : Params.FunctionName);
 				// The DDC owner owns work lifetime; queue pumps must not donate their Core scope.
-				const auto Priority = Params.Priority == ERequestPriority::High ? ETaskPriority::High
-					: Params.Priority == ERequestPriority::Low ? ETaskPriority::Low : ETaskPriority::Normal;
-				const auto Thread = IO ? Tasks::ETaskThread::BlockingIO : Tasks::ETaskThread::Worker;
-				Scheduled->Task = Tasks::LaunchTask(Name.c_str(), std::move(Work), Thread, Priority);
+				if (IO)
+					Scheduled->Task = Tasks::LaunchBlockingIO(Name.c_str(), std::move(Work), ToQueuedWorkPriority(Params.Priority));
+				else
+					Scheduled->Task = Tasks::Launch(Name.c_str(), std::move(Work), ToTaskPriority(Params.Priority));
 				return Scheduled;
 			}
 		private:

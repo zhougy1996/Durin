@@ -915,7 +915,7 @@ TEST(FTextureCubeTests, CookIsDeterministicAndRuntimeLoadsWithoutSources)
 		"/Game/", (FirstRoot / "Game").generic_string() + "/");
 	ASSERT_TRUE(AssetRuntime.RestartCooked(FirstRoot));
 	ASSERT_TRUE(Durin::InitializeTaskScheduler(2));
-	ASSERT_TRUE(Durin::InitializeGameThreadDeferredExecutor());
+	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
 	const Durin::FAssetCatalogRefreshResult Refresh =
 		Durin::RefreshAssetRegistry(
 			Durin::EAssetRegistryScanMode::FullValidation);

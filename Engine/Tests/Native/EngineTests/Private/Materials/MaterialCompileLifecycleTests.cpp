@@ -159,7 +159,7 @@ auto QualifyCanceledFlightResubmission() -> void
 				~FReleaseWorkers() { Release.Trigger(); for (const auto& Task : Blockers) Task.Wait(); }
 			} ReleaseWorkers{Release, Blockers};
 			for (uint32 Index = 0; Index < WorkerCount; ++Index)
-				Blockers.push_back(Durin::Tasks::FTask(Tasks::LaunchTask("HoldCanceledMaterialFlight", [&] {
+				Blockers.push_back(Durin::Tasks::FTask(Tasks::Launch("HoldCanceledMaterialFlight", [&] {
 					if (StartedCount.fetch_add(1) + 1 == WorkerCount) Started.Trigger();
 					Release.WaitFor(10.0);
 				})));
@@ -862,7 +862,7 @@ TEST_F(FMaterialAsyncCompileTests, ReplacingCanceledSharedFlightCompletesItsOthe
 			~FReleaseWorkers() { Release.Trigger(); for (const auto& Task : Blockers) Task.Wait(); }
 		} ReleaseWorkers{Release, Blockers};
 		for (uint32 Index = 0; Index < WorkerCount; ++Index)
-			Blockers.push_back(Tasks::FTask(Tasks::LaunchTask("HoldReplacedSharedFlight", [&] {
+			Blockers.push_back(Tasks::FTask(Tasks::Launch("HoldReplacedSharedFlight", [&] {
 				if (StartedCount.fetch_add(1) + 1 == WorkerCount) Started.Trigger();
 				if (!Release.WaitFor(5.0)) TimedOut = true;
 			})));
@@ -1208,7 +1208,7 @@ TEST_F(FMaterialAsyncCompileTests, PendingSchemaReplacementUsesFallbackUntilComp
 	{
 		FReleaseWorkers ReleaseWorkers{Release, Blockers};
 		for (uint32 Index = 0; Index < WorkerCount; ++Index)
-			Blockers.push_back(Durin::Tasks::FTask(Durin::Tasks::LaunchTask("HoldRetainedSchemaCompile", [&] {
+			Blockers.push_back(Durin::Tasks::FTask(Durin::Tasks::Launch("HoldRetainedSchemaCompile", [&] {
 				if (StartedCount.fetch_add(1) + 1 == WorkerCount) Started.Trigger();
 				Release.WaitFor(10.0);
 			})));
@@ -1372,7 +1372,7 @@ auto QualifyMaterialFunctionCompilationAsync() -> void
 		{
 			const auto Count = GetTaskSchedulerDiagnostics().WorkerCount;
 			for (uint32 Index = 0; Index < Count; ++Index)
-				Tasks.push_back(Durin::Tasks::FTask(Durin::Tasks::LaunchTask("HoldFunctionCompile", [this, Count] {
+				Tasks.push_back(Durin::Tasks::FTask(Durin::Tasks::Launch("HoldFunctionCompile", [this, Count] {
 					if (StartedCount.fetch_add(1) + 1 == Count) Started.Trigger();
 					Release.WaitFor(10.0);
 				})));
@@ -1547,7 +1547,7 @@ TEST_F(FMaterialAsyncCompileTests, StoppingAdmissionDrainsAcceptedMaterialWithou
 	} Resume{Release, Blockers};
 	const auto Workers = GetTaskSchedulerDiagnostics().WorkerCount;
 	for (uint32 Index = 0; Index < Workers; ++Index)
-		Blockers.push_back(Tasks::LaunchTask("HoldAcceptedMaterialTranslation", [&] {
+		Blockers.push_back(Tasks::Launch("HoldAcceptedMaterialTranslation", [&] {
 			if (Entered.fetch_add(1) + 1 == Workers) Started.Trigger();
 			Release.WaitFor(10);
 		}));

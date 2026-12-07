@@ -97,7 +97,7 @@ namespace Durin
 			PendingEncodes.pop_front();
 			EncodingKey = Write.Key;
 			EncodingBytes = Write.Bytes.size();
-			EncodeTask = Tasks::LaunchTask("EncodeAssetThumbnailCache", [Write = std::move(Write)]() mutable {
+			EncodeTask = Tasks::Launch("EncodeAssetThumbnailCache", [Write = std::move(Write)]() mutable {
 				FByteBuffer Encoded;
 				(void)Image::EncodeRgba8Png(Write.Bytes, Write.Width, Write.Height, Encoded);
 				Write.Bytes = std::move(Encoded);
@@ -136,11 +136,11 @@ namespace Durin
 			{
 				bMaintenanceTask = true;
 				bNeedsIndexFlush = true;
-				CacheTask = Tasks::LaunchTask("InvalidateAssetThumbnailCache",
+				CacheTask = Tasks::LaunchBlockingIO("InvalidateAssetThumbnailCache",
 					[State = Cache, Keys = std::exchange(Invalidations, {})] {
 						for (const auto& Key : Keys) State->GetStore().Invalidate(Key);
 						return FCacheResult{};
-					}, Tasks::ETaskThread::BlockingIO);
+					});
 				return;
 			}
 			const auto Next = Reads.begin();
@@ -148,7 +148,7 @@ namespace Durin
 			{
 				ActiveRead = &*Next;
 				FCacheRead& Read = *Next;
-				CacheTask = Tasks::LaunchTask("ReadAssetThumbnailCache", [State = Cache, Key = Read.Key, Output = Read.Output] {
+				CacheTask = Tasks::LaunchBlockingIO("ReadAssetThumbnailCache", [State = Cache, Key = Read.Key, Output = Read.Output] {
 					FCacheResult Result;
 					auto& Store = State->GetStore();
 					FByteBuffer Encoded;
@@ -169,7 +169,7 @@ namespace Durin
 					}
 					Result.Evictions = Store.GetStats().Evictions;
 					return Result;
-				}, Tasks::ETaskThread::BlockingIO);
+				});
 				return;
 			}
 			if (Writes.empty())
@@ -178,24 +178,24 @@ namespace Durin
 				{
 					bNeedsIndexFlush = false;
 					bMaintenanceTask = true;
-					CacheTask = Tasks::LaunchTask("FlushAssetThumbnailIndex", [State = Cache] {
+					CacheTask = Tasks::LaunchBlockingIO("FlushAssetThumbnailIndex", [State = Cache] {
 						State->GetStore().Flush();
 						return FCacheResult{};
-					}, Tasks::ETaskThread::BlockingIO);
+					});
 				}
 				return;
 			}
 			FCacheWrite Write = std::move(Writes.front());
 			Writes.pop_front();
 			ActiveWriteBytes = Write.Bytes.size();
-			CacheTask = Tasks::LaunchTask("SaveAssetThumbnailCache", [State = Cache, Write = std::move(Write)] {
+			CacheTask = Tasks::LaunchBlockingIO("SaveAssetThumbnailCache", [State = Cache, Write = std::move(Write)] {
 				FCacheResult Result;
 				const FByteView Bytes = Write.Bytes;
 				auto& Store = State->GetStore();
 				Result.bSucceeded = Store.Store(Write.Key, Bytes);
 				Result.Evictions = Store.GetStats().Evictions;
 				return Result;
-			}, Tasks::ETaskThread::BlockingIO);
+			});
 		}
 
 		auto QueueWrite(std::string Key, FByteView Bytes, uint32 Width, uint32 Height) -> void

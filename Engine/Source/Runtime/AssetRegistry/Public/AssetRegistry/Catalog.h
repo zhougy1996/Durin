@@ -144,6 +144,8 @@ namespace Durin
 	ASSETREGISTRY_API auto CaptureAssetQuerySnapshot(EAssetQuerySource Source = EAssetQuerySource::All) -> FAssetQuerySnapshot;
 	// Capture merged exports and on-disk package data only for the requested package paths.
 	ASSETREGISTRY_API auto CaptureAssetQuerySnapshotForPackages(const std::unordered_set<FPackagePath>& Paths) -> FAssetQuerySnapshot;
+	// Close on the game thread to finish the queued publication.
+	ASSETREGISTRY_API auto SetAssetQueryPublicationEnabled(bool bEnabled) -> void;
 	// Synchronize pending merged-query changes on the game thread without copying the snapshot.
 	// Returns false inside a query broadcast, when some cache listeners may still be pending.
 	ASSETREGISTRY_API auto FlushAssetQueryChanges() -> bool;

@@ -212,7 +212,7 @@ TEST(FAsyncCacheTests, RequestOwnerQueuedCancellationNeedsNoBusyOwnerProgress)
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("NestedCancel"), '7')}};
 	Async->Get(Requests, Busy, [](auto Response) {});
 	FThreadEvent Submitted; std::atomic<uint32> Calls = 0;
-	auto Producer = Tasks::LaunchTask(DURIN_SOURCE_LOCATION, [&] {
+	auto Producer = Tasks::Launch(DURIN_SOURCE_LOCATION, [&] {
 		Async->Get(Requests, Owner, [&](auto Response) {
 			EXPECT_NE(Response.Status, EStatus::Ok); EXPECT_EQ(Response.Status, EStatus::Canceled); ++Calls;
 		});
@@ -236,7 +236,7 @@ TEST(FAsyncCacheTests, RequestOwnerCancellationWaitsForCallback)
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("OperationCancel"), '8')}};
 	Async->Get(Requests, Busy, [](auto Response) {});
 	FThreadEvent Submitted, CallbackEntered, ReleaseCallback, CancelReturned;
-	auto Producer = Tasks::LaunchTask("RequestOwnerProducer", [&] {
+	auto Producer = Tasks::Launch("RequestOwnerProducer", [&] {
 		Async->Get(Requests, *Operation, [&](auto Response) {
 			EXPECT_NE(Response.Status, EStatus::Ok);
 
@@ -245,7 +245,7 @@ TEST(FAsyncCacheTests, RequestOwnerCancellationWaitsForCallback)
 		Submitted.Trigger();
 	});
 	EXPECT_TRUE(Submitted.WaitFor(5.0));
-	auto Cancel = Tasks::LaunchTask("RequestOwnerCancel", [&] { Operation->Cancel(); CancelReturned.Trigger(); });
+	auto Cancel = Tasks::Launch("RequestOwnerCancel", [&] { Operation->Cancel(); CancelReturned.Trigger(); });
 	EXPECT_TRUE(CallbackEntered.WaitFor(5.0));
 	EXPECT_FALSE(CancelReturned.WaitFor(0.01));
 	EXPECT_TRUE(Producer.Wait()); EXPECT_FALSE(Operation->Poll());
@@ -284,7 +284,7 @@ TEST(FAsyncCacheTests, RequestOwnerInlineOwnerPollingDoesNotCloseProducerSubmiss
 	auto Operation = std::make_shared<FRequestOwner>();
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("OperationInline"), '9')}};
 	uint32 Calls = 0;
-	auto Producer = Tasks::LaunchTask("RequestOwnerInline", [&] {
+	auto Producer = Tasks::Launch("RequestOwnerInline", [&] {
 		for (uint32 Index = 0; Index != 2; ++Index)
 		{
 			Async->Get(Requests, *Operation, [&](auto Response) { ++Calls; });
@@ -309,7 +309,7 @@ TEST(FAsyncCacheTests, RequestOwnerExceptionalProducerStillJoinsQueuedRetirement
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("OperationException"), 'b')}};
 	Async->Get(Requests, Busy, [](auto Response) {});
 	FThreadEvent Submitted;
-	auto Producer = Tasks::LaunchTask("OperationExceptionalProducer", [&] {
+	auto Producer = Tasks::Launch("OperationExceptionalProducer", [&] {
 		try
 		{
 			Async->Get(Requests, *Operation, [](auto Response) {});

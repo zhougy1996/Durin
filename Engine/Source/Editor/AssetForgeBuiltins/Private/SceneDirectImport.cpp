@@ -351,7 +351,7 @@ struct FSceneImportState final : IAsyncAssetImportResult, FPreparedSceneImport
 	// The worker has exclusive access to its report and products until the owner observes completion.
 	auto LaunchPreparation(const char* Name, auto Body) -> void
 	{
-		PreparationTask = Tasks::LaunchTask(Name, [Body = std::move(Body)]() -> std::expected<bool, std::exception_ptr> {
+		PreparationTask = Tasks::Launch(Name, [Body = std::move(Body)]() -> std::expected<bool, std::exception_ptr> {
 			try { return Body(); }
 			catch (...) { return std::unexpected(std::current_exception()); }
 		});
@@ -1096,7 +1096,7 @@ auto FSceneImportState::Finish(const FOnComplete& OnComplete) -> void
 
 auto FSceneImportState::Advance(const FOnComplete& OnComplete) -> void
 {
-	PumpGameThreadDeferredWork();
+	ProcessThreadUntilIdle();
 	FAssetCompilingManager::Get().ProcessAsyncTasks(false);
 	try
 	{
@@ -1270,7 +1270,7 @@ auto FSceneImportPreview::Tick() -> void
 			Progress = {EAssetImportPhase::Completed, Result.Message};
 			return;
 		}
-		Impl->Worker = Tasks::LaunchTask("Scene.ImportPreview", [this, Plan = Impl->Plan] {
+		Impl->Worker = Tasks::Launch("Scene.ImportPreview", [this, Plan = Impl->Plan] {
 			FScenePreviewState::FPreparation Preparation;
 			auto& Prepared = Preparation.Report;
 			const std::function<bool()> Canceled = [this] { return IsCanceled(); };

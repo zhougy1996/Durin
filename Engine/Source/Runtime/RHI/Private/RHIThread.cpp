@@ -3,6 +3,8 @@
 
 #include "CoreGlobals.h"
 #include "Profiling/Profiling.h"
+#include "Threading/Private/NamedTaskThread.h"
+#include "Threading/TaskRuntime.h"
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
 
@@ -22,18 +24,12 @@ namespace Durin
 			GetCurrentThreadName());
 	}
 
-	struct FRHIThreadQueueEntry
-	{
-		uint64 Serial = 0;
-		FRHIThreadWork Work;
-	};
-
 	class FRHIThread::FState
 	{
 	public:
 		bool bStoppedPermanently = false;
 		ERHIThreadAdmissionState AdmissionState = ERHIThreadAdmissionState::Stopped;
-		std::deque<FRHIThreadQueueEntry> Queue;
+		std::shared_ptr<Private::FNamedTaskThread> Queue;
 		uint64 LastSubmittedSerial = 0;
 		uint64 CompletedSerial = 0;
 		uint64 OutstandingEntryCount = 0;
@@ -44,8 +40,17 @@ namespace Durin
 		uint64 PeakOutstandingPayloadBytes = 0;
 		bool bConsumerReady = false;
 		mutable std::mutex Mutex;
-		mutable std::condition_variable WorkCV;
 		mutable std::condition_variable CompletionCV;
+
+		auto BeginDrain() -> void
+		{
+			std::lock_guard Lock(Mutex);
+			if (AdmissionState == ERHIThreadAdmissionState::Running)
+			{
+				Queue->CloseAdmission();
+				AdmissionState = ERHIThreadAdmissionState::Draining;
+			}
+		}
 	};
 
 	class FRHIThread::FRunnableOwner final : public FRunnable
@@ -56,52 +61,31 @@ namespace Durin
 		{
 		}
 
-		auto Init() -> bool override
-		{
-			std::lock_guard Lock(State.Mutex);
-			State.bConsumerReady = true;
-			State.CompletionCV.notify_all();
-			return true;
-		}
-
 		auto Run() -> uint32 override
 		{
-			while (true)
 			{
-				FRHIThreadQueueEntry Entry;
-				{
-					std::unique_lock Lock(State.Mutex);
-					while (State.Queue.empty() && State.AdmissionState == ERHIThreadAdmissionState::Running)
-					{
-						DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Consumer.IdleWait");
-						State.WorkCV.wait(Lock);
-					}
-					if (State.Queue.empty())
-					{
-						break;
-					}
-					Entry = std::move(State.Queue.front());
-					State.Queue.pop_front();
-				}
-
-				{
-					DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Consumer.Execute");
-					DURIN_PROFILE_CPU_ZONE_TEXT(std::format("serial={} batches={} payloadBytes={}", Entry.Serial, Entry.Work.BatchCount, Entry.Work.PayloadBytes));
-					Entry.Work.Execute();
-				}
-				const uint32 CompletedBatchCount = Entry.Work.BatchCount;
-				const uint64 CompletedPayloadBytes = Entry.Work.PayloadBytes;
-				{
-					DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Consumer.ReleaseWork");
-					Entry.Work = {};
-				}
-				{
-					std::lock_guard Lock(State.Mutex);
-					RetireWork(CompletedBatchCount, CompletedPayloadBytes);
-					State.CompletedSerial = Entry.Serial;
-				}
+				std::unique_lock Lock(State.Mutex);
+				State.CompletionCV.wait(Lock, [this] { return bool(State.Queue); });
+				State.Queue->AttachToCurrentThread();
+				State.bConsumerReady = true;
 				State.CompletionCV.notify_all();
 			}
+			for (;;)
+			{
+				const auto Observed = State.Queue->PrepareWait();
+				const auto Count = State.Queue->MainWorkCount();
+				for (size_t Index = 0; Index < Count; ++Index)
+					if (!State.Queue->ProcessMainLoopEntry()) break;
+				if (State.Queue->ProcessOne(Tasks::ETaskThread::RHIThread_Local) || Count) continue;
+				{
+					std::lock_guard Lock(State.Mutex);
+					if (State.AdmissionState == ERHIThreadAdmissionState::Draining &&
+						State.Queue->PrepareWait() == Observed && !State.Queue->MainWorkCount()) break;
+				}
+				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Consumer.IdleWait");
+				State.Queue->Wait(Observed);
+			}
+			State.Queue->DetachFromCurrentThread();
 
 			{
 				std::lock_guard Lock(State.Mutex);
@@ -114,26 +98,10 @@ namespace Durin
 
 		auto Stop() -> void override
 		{
-			std::lock_guard Lock(State.Mutex);
-			if (State.AdmissionState == ERHIThreadAdmissionState::Running)
-			{
-				State.AdmissionState = ERHIThreadAdmissionState::Draining;
-			}
-			State.WorkCV.notify_all();
-			State.CompletionCV.notify_all();
+			State.BeginDrain();
 		}
 
 	private:
-		auto RetireWork(uint32 BatchCount, uint64 PayloadBytes) -> void
-		{
-			check(State.OutstandingEntryCount > 0);
-			check(State.OutstandingBatchCount >= BatchCount);
-			check(State.OutstandingPayloadBytes >= PayloadBytes);
-			--State.OutstandingEntryCount;
-			State.OutstandingBatchCount -= BatchCount;
-			State.OutstandingPayloadBytes -= PayloadBytes;
-		}
-
 		FState& State;
 	};
 
@@ -149,23 +117,11 @@ namespace Durin
 
 	auto FRHIThread::Start() -> bool
 	{
+		std::unique_lock Lock(State->Mutex);
+		if (State->AdmissionState != ERHIThreadAdmissionState::Stopped
+			|| State->bStoppedPermanently || Thread || GRHIThread)
 		{
-			std::lock_guard Lock(State->Mutex);
-			if (State->AdmissionState != ERHIThreadAdmissionState::Stopped
-				|| State->bStoppedPermanently || Thread || GRHIThread)
-			{
-				return false;
-			}
-			State->AdmissionState = ERHIThreadAdmissionState::Running;
-			State->LastSubmittedSerial = 0;
-			State->CompletedSerial = 0;
-			State->OutstandingEntryCount = 0;
-			State->OutstandingBatchCount = 0;
-			State->OutstandingPayloadBytes = 0;
-			State->PeakOutstandingEntryCount = 0;
-			State->PeakOutstandingBatchCount = 0;
-			State->PeakOutstandingPayloadBytes = 0;
-			State->bConsumerReady = false;
+			return false;
 		}
 
 		RunnableOwner = std::make_unique<FRunnableOwner>(*State);
@@ -174,15 +130,13 @@ namespace Durin
 			EThreadPriority::Normal, EThreadRole::RHIThread));
 		if (!Thread)
 		{
-			std::lock_guard Lock(State->Mutex);
-			State->AdmissionState = ERHIThreadAdmissionState::Stopped;
 			RunnableOwner.reset();
-			State->CompletionCV.notify_all();
 			return false;
 		}
+		State->AdmissionState = ERHIThreadAdmissionState::Running;
 		GRHIThread = Thread.get();
-
-		std::unique_lock Lock(State->Mutex);
+		State->Queue = Private::FNamedTaskThread::Open(Tasks::ETaskThread::RHIThread);
+		State->CompletionCV.notify_all();
 		State->CompletionCV.wait(Lock, [this]() {
 			return State->bConsumerReady
 				|| State->AdmissionState == ERHIThreadAdmissionState::Stopped;
@@ -192,13 +146,7 @@ namespace Durin
 
 	auto FRHIThread::BeginDrain() -> void
 	{
-		std::lock_guard Lock(State->Mutex);
-		if (State->AdmissionState == ERHIThreadAdmissionState::Running)
-		{
-			State->AdmissionState = ERHIThreadAdmissionState::Draining;
-		}
-		State->WorkCV.notify_all();
-		State->CompletionCV.notify_all();
+		State->BeginDrain();
 	}
 
 	auto FRHIThread::Stop() -> void
@@ -215,6 +163,7 @@ namespace Durin
 			{
 				GRHIThread = nullptr;
 			}
+			State->Queue->Unpublish();
 			Thread.reset();
 		}
 		RunnableOwner.reset();
@@ -245,7 +194,7 @@ namespace Durin
 		require(Work.PayloadBytes <= std::numeric_limits<uint64>::max() - State->OutstandingPayloadBytes);
 		require(Work.BatchCount <= std::numeric_limits<uint64>::max() - State->OutstandingBatchCount);
 		const uint64 Serial = ++State->LastSubmittedSerial;
-		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("serial={} queuedEntries={} batches={} payloadBytes={}", Serial, State->Queue.size(), Work.BatchCount, Work.PayloadBytes));
+		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("serial={} outstandingEntries={} batches={} payloadBytes={}", Serial, State->OutstandingEntryCount, Work.BatchCount, Work.PayloadBytes));
 		++State->OutstandingEntryCount;
 		State->OutstandingBatchCount += Work.BatchCount;
 		State->OutstandingPayloadBytes += Work.PayloadBytes;
@@ -255,11 +204,31 @@ namespace Durin
 			State->PeakOutstandingBatchCount, State->OutstandingBatchCount);
 		State->PeakOutstandingPayloadBytes = std::max(
 			State->PeakOutstandingPayloadBytes, State->OutstandingPayloadBytes);
-		State->Queue.push_back({Serial, std::move(Work)});
+		State->Queue->EnqueueCommand([Owner = State.get(), Serial, Entry = std::move(Work)]() mutable {
+			{
+				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Consumer.Execute");
+				DURIN_PROFILE_CPU_ZONE_TEXT(std::format("serial={} batches={} payloadBytes={}", Serial, Entry.BatchCount, Entry.PayloadBytes));
+				Entry.Execute();
+			}
+			const auto BatchCount = Entry.BatchCount;
+			const auto PayloadBytes = Entry.PayloadBytes;
+			{
+				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Consumer.ReleaseWork");
+				Entry = {};
+			}
+			{
+				std::lock_guard CompletionLock(Owner->Mutex);
+				check(Owner->CompletedSerial + 1 == Serial);
+				--Owner->OutstandingEntryCount;
+				Owner->OutstandingBatchCount -= BatchCount;
+				Owner->OutstandingPayloadBytes -= PayloadBytes;
+				Owner->CompletedSerial = Serial;
+			}
+			Owner->CompletionCV.notify_all();
+		});
 		// std::function's moved-from state is valid but otherwise unspecified.
 		// Make accepted submission ownership explicit on every standard library.
 		Work = {};
-		State->WorkCV.notify_one();
 		return Serial;
 	}
 

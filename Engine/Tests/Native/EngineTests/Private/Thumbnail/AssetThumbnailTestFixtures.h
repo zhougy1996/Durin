@@ -68,7 +68,7 @@ namespace Durin::Tests
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		for (;;)
 		{
-			PumpGameThreadDeferredWork();
+			ProcessThreadUntilIdle();
 			FAssetCompilingManager::Get().ProcessAsyncTasks();
 			BeginThumbnailTestFrame();
 			auto Capture = Pool.PollCapture();

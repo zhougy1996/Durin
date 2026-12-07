@@ -600,7 +600,7 @@ namespace Durin
 			Reads.clear();
 			if (IsCancelled() || Error.Code != ECookedMeshLoadError::None) { Complete(); return; }
 			Phase = EPhase::Working;
-			Task = Tasks::FTask(Tasks::LaunchTask("CookedMeshDecode",
+			Task = Tasks::FTask(Tasks::Launch("CookedMeshDecode",
 				[this, Buffers = std::move(Buffers)] {
 					Decode(Buffers[0].GetBytes(), Buffers.size() > 1 ? Buffers[1].GetBytes() : FByteView{});
 				}, Attribution));

@@ -115,8 +115,7 @@ shutdown protocol.
 
 Worker-scheduler startup creates both the CPU pool and the bounded blocking-I/O
 pool in one lifetime; partial pool startup fails closed. After startup,
-`PreInit()` installs the bounded
-`GameThreadDeferred` executor. Failure to install either executor aborts
+`PreInit()` attaches the Game named-thread executor. Failure to install either executor aborts
 startup; the engine does not expose a partially initialized task system.
 
 `FEngineLoop::Init()` handles common runtime startup, including
@@ -377,16 +376,16 @@ into bounded pawn-control intent. Raw one-frame transitions are cleared only aft
 the World call, so one advancing tick or single-step can observe each edge at
 most once.
 
-Before host startup advancement and `DEngine::Tick()`, the engine pumps low-priority
-`GameThreadDeferred` continuations using the configured item and time budgets.
-It then calls the Engine-owned asset-service completion pump. These precede host
-advancement and admitted simulation; the frame counter advances for loading
-frames as well as running frames. Together these are the normal-frame GameThread
-completion safe point, in this fixed order. Deferred callbacks are not
-frame-critical synchronization, do not run inline at submission, and may be
-carried into a later frame when the budget is exhausted. Asset-service mailboxes
+Before host startup advancement and `DEngine::Tick()`, the engine calls
+`ProcessThreadUntilIdle(GameThread)`. It services ready Game main tasks in
+priority and FIFO order until the queue is temporarily empty. Game local
+requires explicit queue selection. Launch then polls package saves and services
+async loading and asset compilation. During startup and map preparation, these
+latter two services use the time remaining before the host deadline. The frame
+counter advances for loading frames as well as running frames. Eligible named
+waits can also execute ready Game tasks. Asset-service mailboxes
 retain their own admission, payload, frame-budget, explicit-wait, and shutdown
-drain policies rather than storing large results in the deferred executor.
+drain policies rather than storing large results in the Game executor.
 
 Launch keeps the frame render decision visible in `FEngineLoop::Tick()`, while
 its private `EngineFrame` component owns begin/end render-thread callbacks, UI
@@ -418,7 +417,7 @@ graphics-driver delivery jitter. Repeated min/max
 validation during that move also stays on the native fast path instead of
 querying shell app bars. `WM_SIZING` starts a 16 ms continuation timer that
 requests Launch work. Launch accepts that non-owning callback only while the
-ordinary frame is in its platform-event phase, runs the same game, deferred
+ordinary frame is in its platform-event phase, runs the same game, named-task
 work, UI, rendering, garbage-collection, statistics, and profiling body without
 polling native events again, and rejects callbacks during that body or during
 shutdown. Sizing and final continuations drain render and RHI work because

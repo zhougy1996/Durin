@@ -3,6 +3,7 @@
 #include "Misc/CoreStd.h"
 #include "Templates/RefCounting.h"
 #include "Misc/CoreTypes.h"
+#include "Threading/QueuedWorkPriority.h"
 
 #include "Templates/FunctionWithContext.h"
 #include "Templates/MoveOnlyFunction.h"
@@ -51,7 +52,10 @@ namespace Durin
 			GameThread = 1, // May execute in a targeted GameThread wait.
 			BlockingIO = 2,
 			RenderThread_Local = 3, // Serviced by the rendering thread, including during task waits.
-			GameThreadDeferred = 4, // Runs only when the host pumps deferred work.
+			GameThread_Local = 5,
+			RenderThread = 6,
+			RHIThread = 7,
+			RHIThread_Local = 8,
 		};
 
 		// Cooperative cancellation; callers own the token lifetime and capture it explicitly.
@@ -68,6 +72,20 @@ namespace Durin
 		};
 
 		class FPipe;
+		enum class ETaskPriority : uint8
+		{
+			PoolNormal,
+			PoolHigh,
+			PoolLow,
+			GameThreadNormal,
+			GameThreadHigh,
+			Inline,
+			RenderThreadNormal,
+			RenderThreadHigh,
+			RHIThreadNormal,
+			RHIThreadHigh,
+			Unknown, // Query result for handles without a public launch priority.
+		};
 		class FTaskEvent;
 		namespace Private { class FTaskHandle; struct FTaskConcurrencyLimiterState; }
 		// Public generic completion handle for any task or event.
@@ -76,20 +94,12 @@ namespace Durin
 	class FTaskScheduler;
 	class FTaskBase;
 	struct FTaskLaunchOptions;
-	enum class ETaskPriority : uint8
-	{
-		High,
-		Normal,
-		Low,
-	};
 
 	namespace Private
 	{
 		// Native-test seam for pausing after Close is claimed, before result publication.
 		CORE_API auto SetTaskTerminalPublicationTestHook(std::function<void(uint64)>&& Hook) -> void;
 		// Death tests force a queue lifetime violation after accepting a gated task.
-		enum class EGameThreadQueueTestState : uint8 { Closed, Uninstalled };
-		CORE_API auto CloseGameThreadQueueForTests(EGameThreadQueueTestState State) -> void;
 		// Native-test seam for restoring the process-scoped attribution registry after capacity qualification.
 		CORE_API auto ResetTaskAttributionRegistryForTests() -> void;
 	}
@@ -137,7 +147,7 @@ namespace Durin
 	struct FTaskSchedulerDiagnostics
 	{
 		uint32 WorkerCount = 0;
-		std::array<FTaskExecutorStorageDiagnostics, static_cast<size_t>(Tasks::ETaskThread::GameThreadDeferred) + 1> ExecutorStorage;
+		std::array<FTaskExecutorStorageDiagnostics, static_cast<size_t>(Tasks::ETaskThread::RHIThread_Local) + 1> ExecutorStorage;
 		uint64 TaskWarningThreshold = 0;
 		// Registered tasks, including completed nodes still releasing their successors.
 		uint64 CurrentTrackedTaskCount = 0;
@@ -161,35 +171,19 @@ namespace Durin
 		std::vector<FTaskOwnerCategoryDiagnostics> OwnerCategoryDiagnostics;
 	};
 
-	struct FGameThreadDeferredWorkQueueConfig
+	struct FGameThreadTaskQueueConfig
 	{
 		uint32 QueuedEntriesWarningThreshold = 1'024;
 		uint64 QueuedBytesWarningThreshold = 8ull * 1'024ull * 1'024ull;
 		uint64 EntryBytesWarningThreshold = 1ull * 1'024ull * 1'024ull;
-		uint32 FrameMaxCallbacks = 64;
-		double FrameMaxSeconds = 0.001;
 		double LongCallbackSeconds = 0.002;
 	};
 
-	struct FGameThreadDeferredPumpBudget
-	{
-		uint32 MaxCallbacks = 64;
-		double MaxSeconds = 0.001;
-		bool bUnlimited = false;
-	};
-
-	struct FGameThreadDeferredPumpResult
-	{
-		uint32 ExecutedCallbacks = 0;
-		uint32 TerminalEntriesSkipped = 0;
-		uint64 ElapsedNanoseconds = 0;
-	};
-
-	struct FGameThreadDeferredWorkQueueDiagnostics
+	struct FGameThreadTaskQueueDiagnostics
 	{
 		uint32 QueueDepth = 0;
 		uint32 PeakQueueDepth = 0;
-		std::array<uint32, 3> PriorityDepths{};
+		std::array<uint32, 2> PriorityDepths{}; // High, Normal
 		uint64 QueuedPayloadBytes = 0;
 		uint64 PeakQueuedPayloadBytes = 0;
 		uint64 AcceptedCount = 0;
@@ -231,6 +225,7 @@ namespace Durin
 			CORE_API auto GetDebugName() const -> const char*;
 			CORE_API auto GetTaskId() const -> uint64;
 
+			// Returns the original public launch priority, or Unknown.
 			CORE_API auto GetPriority() const -> ETaskPriority;
 			CORE_API auto GetTarget() const -> Tasks::ETaskThread;
 			CORE_API auto Wait() const -> bool;
@@ -262,7 +257,7 @@ namespace Durin
 		{
 			CORE_API static auto CreateTaskEvent(const char* DebugName) -> Tasks::FTask;
 			CORE_API static auto TriggerTaskEvent(const Tasks::FTask& Event) -> void;
-			CORE_API static auto SetPriority(const Tasks::FTask& Task, ETaskPriority Priority) -> void;
+			CORE_API static auto SetPriority(const Tasks::FTask& Task, EQueuedWorkPriority Priority) -> void;
 			// Checked waits report timeout to the caller and diagnose illegal blocking relationships in Core.
 			CORE_API static auto WaitWithNamedThreadSupport(const Tasks::FTask& Task, double TimeoutSeconds, Tasks::ETaskThread QueueThread) -> bool;
 			static auto GetNode(const Tasks::FTask& Task) -> FTaskBase& { return *Task.State.GetReference(); }
@@ -275,12 +270,16 @@ namespace Durin
 	// Immutable launch-time relationships.
 	struct FTaskLaunchOptions
 	{
+		CORE_API static auto ForPriority(Tasks::ETaskPriority Schedule, FTaskAttribution Attribution = {}, Tasks::FPipe* Pipe = nullptr) -> FTaskLaunchOptions;
+
 		// Internal ready-time serialization; owned by the caller until completion.
 		Tasks::FPipe* Pipe = nullptr;
 		std::shared_ptr<Tasks::Private::FTaskConcurrencyLimiterState> ConcurrencyLimiter;
 		FTaskAttribution Attribution;
 		Tasks::ETaskThread Target = Tasks::ETaskThread::Worker;
-		ETaskPriority Priority = ETaskPriority::Normal;
+		EQueuedWorkPriority Priority = EQueuedWorkPriority::Normal;
+		Tasks::ETaskPriority LaunchPriority = Tasks::ETaskPriority::Unknown;
+		bool bInline = false;
 		uint64 EstimatedPayloadBytes = 0;
 	};
 
@@ -297,11 +296,13 @@ namespace Durin
 	CORE_API auto InitializeTaskScheduler(const FTaskSchedulerConfig& Config) -> bool;
 	// Closes admission and drains accepted work before returning.
 	CORE_API auto ShutdownTaskScheduler() -> void;
-	CORE_API auto InitializeGameThreadDeferredExecutor(const FGameThreadDeferredWorkQueueConfig& Config = {}) -> bool;
+	CORE_API auto InitializeGameThreadTaskExecutor(const FGameThreadTaskQueueConfig& Config = {}) -> bool;
+	// Snapshot of the published Game queue admission state.
+	CORE_API auto IsGameThreadAcceptingTasks() -> bool;
 	CORE_API auto IsProcessingGameThreadTasks() -> bool;
-	CORE_API auto PumpGameThreadDeferredWork() -> FGameThreadDeferredPumpResult;
-	CORE_API auto PumpGameThreadDeferredWork(const FGameThreadDeferredPumpBudget& Budget) -> FGameThreadDeferredPumpResult;
-	CORE_API auto GetGameThreadDeferredWorkQueueDiagnostics() -> FGameThreadDeferredWorkQueueDiagnostics;
+	// Run ready tasks on the calling named thread's selected main or local queue. Return the number of entries removed, including previously claimed tasks. Ordered commands belong to the host loop.
+	CORE_API auto ProcessThreadUntilIdle(Tasks::ETaskThread Queue = Tasks::ETaskThread::GameThread) -> uint64;
+	CORE_API auto GetGameThreadTaskQueueDiagnostics() -> FGameThreadTaskQueueDiagnostics;
 	CORE_API auto ShutdownTaskSystem() -> void;
 	CORE_API auto IsTaskSchedulerRunning() -> bool;
 	// Lightweight execution capacity query; zero when the scheduler is closed.

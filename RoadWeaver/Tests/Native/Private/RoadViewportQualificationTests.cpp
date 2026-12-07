@@ -69,7 +69,7 @@ namespace
 		{
 			Testing::InitializeAssetSystemForTests();
 			InitializeTaskScheduler(2);
-			ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+			ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 			if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 			ASSERT_TRUE(FModuleManager::Get().LoadModule("MeshBuilder"));
 			ASSERT_EQ(GDynamicRHI, nullptr);
@@ -200,7 +200,7 @@ namespace
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
 			do
 			{
-				PumpGameThreadDeferredWork();
+				ProcessThreadUntilIdle();
 				FAssetCompilingManager::Get().ProcessAsyncTasks();
 				DPrimitiveComponent::ProcessPSOPrecacheRequests(World);
 				ENQUEUE_RENDER_COMMAND(RenderRoadAcceptance)([&](FRHICommandListImmediate& Commands) {

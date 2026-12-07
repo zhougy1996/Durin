@@ -901,7 +901,7 @@ TEST_F(FWorldSubsystemTests, LateDetachedCompletionCannotPublishAfterWorldRetire
 	auto Cancellation = World->GetSubsystem<FSubsystemProbeA>()->Cancellation;
 	struct FDetachedPayload { std::mutex Mutex; std::condition_variable Condition; bool bReleased = false; int Value = 0; };
 	auto Payload = std::make_shared<FDetachedPayload>();
-	auto Worker = Durin::Tasks::FTask(Tasks::LaunchTask("SubsystemDetachedWork", [Payload] {
+	auto Worker = Durin::Tasks::FTask(Tasks::Launch("SubsystemDetachedWork", [Payload] {
 		std::unique_lock Lock(Payload->Mutex);
 		Payload->Condition.wait(Lock, [&] { return Payload->bReleased; });
 		Payload->Value = 42;

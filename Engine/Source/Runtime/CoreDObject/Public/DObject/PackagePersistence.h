@@ -38,13 +38,13 @@ namespace Durin
 			Tasks::TTask<TResult> Task;
 			auto Admission = SubmitAsyncSaveTask(Bytes, std::move(Write),
 				[&](const Tasks::FTask& Disk, const std::shared_ptr<FAsyncSaveState>& Save) {
-					Task = Tasks::LaunchTask("Package.SavePublication",
+					Task = Tasks::Launch("Package.SavePublication",
 						[Save, Publish = std::forward<F>(Publish)]() mutable -> TResult {
 							BeginAsyncSavePublication(Save);
 							struct FScope { ~FScope() { EndAsyncSavePublication(); } } Scope;
 							auto Invoke = std::move(Publish);
 							return std::invoke(Invoke);
-						}, Disk, Tasks::ETaskThread::GameThread);
+						}, Disk, Tasks::ETaskPriority::GameThreadNormal);
 					return Tasks::FTask(Task);
 				}, {});
 			if (!Admission) return std::unexpected(std::move(Admission.error()));

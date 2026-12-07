@@ -169,17 +169,10 @@ namespace Durin
 		std::deque<FNotice> Notices;
 	};
 
-	struct FAssetCompatibilityAuditModel::FPublicationLifetime
-	{
-		FAssetCompatibilityAuditModel* Model = nullptr;
-	};
-
 	FAssetCompatibilityAuditModel::FAssetCompatibilityAuditModel(FAssetCompatibilityProbe InProbe)
 		: Probe(std::move(InProbe))
 		, Mailbox(std::make_shared<FMailbox>())
-		, PublicationLifetime(std::make_shared<FPublicationLifetime>())
 	{
-		PublicationLifetime->Model = this;
 		if (!Probe)
 		{
 			Probe = [](const FAssetPackageCompatibilityProbeInput& Input,
@@ -193,7 +186,6 @@ namespace Durin
 	FAssetCompatibilityAuditModel::~FAssetCompatibilityAuditModel()
 	{
 		Shutdown();
-		PublicationLifetime.reset();
 	}
 
 	auto FAssetCompatibilityAuditModel::RunCurrentProjectAudit() -> bool
@@ -235,7 +227,7 @@ namespace Durin
 		const uint64 Serial = RequestSerial;
 		const std::shared_ptr<FMailbox> WorkerMailbox = Mailbox;
 		const FAssetCompatibilityProbe WorkerProbe = Probe;
-		auto WorkerTask = Tasks::LaunchTask("AssetCompatibility.Audit",
+		auto WorkerTask = Tasks::Launch("AssetCompatibility.Audit",
 			[Serial, WorkerMailbox, WorkerProbe, Inputs = std::move(Inputs),
 				Catalog = std::move(Catalog), Token = &*Cancellation]() mutable -> FTerminalSummary {
 				auto Queue = [&](FNotice Notice) {
@@ -272,30 +264,25 @@ namespace Durin
 						.Failure = "Asset compatibility audit failed with an unknown exception."};
 				}
 			});
-		Task = WorkerTask;
 
-		const std::weak_ptr<FPublicationLifetime> WeakLifetime = PublicationLifetime;
-		TerminalTask = Tasks::LaunchTask("AssetCompatibility.PublishTerminal",
-			[WeakLifetime, Serial, Outcome = WorkerTask] {
-				const std::shared_ptr<FPublicationLifetime> Lifetime = WeakLifetime.lock();
-				if (!Lifetime || !Lifetime->Model) return;
-				FAssetCompatibilityAuditModel& Model = *Lifetime->Model;
-				if (Model.RequestSerial != Serial || !Model.bAdmissionOpen) return;
-				Model.DrainMailbox();
-				if (Model.Cancellation->IsCanceled())
+		TerminalTask = Tasks::Launch("AssetCompatibility.PublishTerminal",
+			[this, Serial, Outcome = WorkerTask] {
+				if (RequestSerial != Serial || !bAdmissionOpen) return;
+				DrainMailbox();
+				if (Cancellation->IsCanceled())
 				{
-					Model.State = EAssetCompatibilityAuditState::Cancelled;
-					Model.Failure.clear();
+					State = EAssetCompatibilityAuditState::Cancelled;
+					Failure.clear();
 				}
 				else
 				{
 					const auto& Summary = Outcome.GetResult();
 					if (Summary.Serial != Serial) return;
-					Model.State = Summary.State;
-					Model.Failure = Summary.Failure;
+					State = Summary.State;
+					Failure = Summary.Failure;
 				}
-				Model.InvalidatePresentation();
-			}, WorkerTask, Tasks::ETaskThread::GameThreadDeferred, ETaskPriority::Normal,
+				InvalidatePresentation();
+			}, WorkerTask, Tasks::ETaskPriority::GameThreadNormal,
 			Private::FTaskRuntimeAccess::GetAttribution(WorkerTask));
 
 		return true;
@@ -311,11 +298,11 @@ namespace Durin
 
 	auto FAssetCompatibilityAuditModel::CancelAndDrain() -> void
 	{
-		if (State == EAssetCompatibilityAuditState::Running)
+		Cancel();
+		if (TerminalTask.IsValid())
 		{
-			Cancel();
-
-			if (Task.IsValid()) (void)Task.Wait();
+			TerminalTask.Wait(std::numeric_limits<double>::infinity());
+			TerminalTask = {};
 		}
 		DrainMailbox();
 		if (State == EAssetCompatibilityAuditState::Running)
@@ -341,7 +328,6 @@ namespace Durin
 		if (!bAdmissionOpen) return;
 		bAdmissionOpen = false;
 		CancelAndDrain();
-		if (PublicationLifetime) PublicationLifetime->Model = nullptr;
 	}
 
 	auto FAssetCompatibilityAuditModel::Tick() -> void

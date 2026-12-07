@@ -18,7 +18,7 @@ namespace Durin
 		if (!GIsGameThreadIdInitialized) { GGameThreadId = FPlatformLTS::GetCurrentThreadId(); GIsGameThreadIdInitialized = true; }
 		InitializeDObjectSystem();
 		FModuleManager::Get().LoadModule("RenderCore");
-		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		auto* Source = NewObject<DMaterial>();
 		AddToRoot(Source);
 		auto CompileProgram = [](DMaterialInterface& Material, FMaterialStaticProperties& Properties) -> std::shared_ptr<const FMaterialShaderMap> {

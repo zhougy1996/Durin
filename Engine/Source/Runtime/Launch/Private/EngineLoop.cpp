@@ -165,12 +165,11 @@ namespace Durin
 			DURIN_ERROR("Engine pre-initialization failed because the task scheduler could not start.");
 			return false;
 		}
-		if (!InitializeGameThreadDeferredExecutor())
+		if (!InitializeGameThreadTaskExecutor())
 		{
-			DURIN_ERROR("Engine pre-initialization failed because the GameThread deferred executor could not start.");
+			DURIN_ERROR("Engine pre-initialization failed because the GameThread task executor could not start.");
 			return false;
 		}
-		bGameThreadDeferredExecutorStarted = true;
 
 		if (!FModuleManager::Get().LoadModule("RenderCore"))
 		{
@@ -414,7 +413,7 @@ namespace Durin
 		if (GetStartupState() == EHostStartupState::Pending || GEngine->IsPreparingMapChange())
 		{
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
-			PumpGameThreadDeferredWork({.MaxCallbacks = 64, .MaxSeconds = 0.001});
+			ProcessThreadUntilIdle(Tasks::ETaskThread::GameThread);
 			PackageSavePrivate::PollAsyncSaves();
 			const double Remaining = std::chrono::duration<double, std::milli>(Deadline - std::chrono::steady_clock::now()).count();
 			if (Remaining > 0) ProcessAsyncLoadingForFrame(GFrameCounter, Remaining, 1);
@@ -423,7 +422,7 @@ namespace Durin
 		}
 		else
 		{
-			PumpGameThreadDeferredWork();
+			ProcessThreadUntilIdle(Tasks::ETaskThread::GameThread);
 			PackageSavePrivate::PollAsyncSaves();
 			ProcessAsyncLoadingForFrame(GFrameCounter);
 			FAssetCompilingManager::Get().ProcessAsyncTasks(true);
@@ -547,7 +546,6 @@ namespace Durin
 		}
 		// Producers have retired through host, object and module shutdown.
 		ShutdownTaskSystem();
-		bGameThreadDeferredExecutorStarted = false;
 
 		ShutdownApplicationCore();
 #if DURIN_WITH_EDITOR

@@ -103,7 +103,6 @@ namespace Durin
 
 	private:
 		struct FMailbox;
-		struct FPublicationLifetime;
 		auto DrainMailbox() -> void;
 		auto Reconcile(const std::unordered_map<FPackagePath, FPackageData>& Assets) -> void;
 		auto InvalidatePresentation() -> void;
@@ -111,9 +110,7 @@ namespace Durin
 		FAssetCompatibilityProbe Probe;
 		std::shared_ptr<FMailbox> Mailbox;
 		std::optional<Tasks::FCancellationToken> Cancellation;
-		Tasks::FTask Task;
 		Tasks::FTask TerminalTask;
-		std::shared_ptr<FPublicationLifetime> PublicationLifetime;
 		std::unordered_map<FPackagePath, FAssetPackageCompatibilityRecord> Records;
 		mutable std::vector<FAssetPackageCompatibilityRecord> PresentationRecords;
 		mutable uint64 CachedPresentationRevision = std::numeric_limits<uint64>::max();

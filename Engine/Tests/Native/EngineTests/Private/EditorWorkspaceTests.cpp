@@ -473,7 +473,7 @@ TEST(FAssetPickerTests, OpenPopupConsumesItemUpdatesAndReopenQueriesCurrentAsset
 	const bool bOwnScheduler = !IsTaskSchedulerRunning();
 	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(1));
 	struct FStopScheduler { bool Own; ~FStopScheduler() { if (Own) ShutdownTaskScheduler(); } } Stop{bOwnScheduler};
-	if (!GetGameThreadDeferredWorkQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+	if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 	Testing::FScopedMountRegistryFixture MountFixture;
 	Testing::RegisterMountPointForTests("/PickerSameFrame/", Testing::GetTestWorkDirectory().generic_string() + "/");
 	FPackagePath Path;
@@ -514,17 +514,17 @@ TEST(FAssetPickerTests, OpenPopupConsumesItemUpdatesAndReopenQueriesCurrentAsset
 	// The open list changes when the queued item events are published.
 	EXPECT_TRUE(DrawResults().contains("No matching assets."));
 	ImGui::NewFrame();
-	PumpGameThreadDeferredWork();
+	ProcessThreadUntilIdle();
 	EXPECT_TRUE(DrawResults().contains("Showing the first 1 matches."));
 	ImGui::NewFrame();
 	ASSERT_TRUE(First->Rename("Other"));
-	PumpGameThreadDeferredWork();
+	ProcessThreadUntilIdle();
 	const auto AfterRename = DrawResults();
 	EXPECT_FALSE(AfterRename.contains("Showing the first"));
 	EXPECT_FALSE(AfterRename.contains("No matching assets."));
 	ImGui::NewFrame();
 	EXPECT_TRUE(UnloadPackage(Package, EAssetPackageUnloadPolicy::DiscardUnsaved));
-	PumpGameThreadDeferredWork();
+	ProcessThreadUntilIdle();
 	EXPECT_TRUE(DrawResults().contains("No matching assets."));
 
 	// A resident package shadows all on-disk exports. Unloading reveals them again.
@@ -546,11 +546,11 @@ TEST(FAssetPickerTests, OpenPopupConsumesItemUpdatesAndReopenQueriesCurrentAsset
 	EXPECT_TRUE(DrawResults().contains("Showing the first 1 matches."));
 	ImGui::NewFrame();
 	Package = CreatePackage(Path);
-	PumpGameThreadDeferredWork();
+	ProcessThreadUntilIdle();
 	EXPECT_TRUE(DrawResults().contains("No matching assets."));
 	ImGui::NewFrame();
 	EXPECT_TRUE(UnloadPackage(Package, EAssetPackageUnloadPolicy::DiscardUnsaved));
-	PumpGameThreadDeferredWork();
+	ProcessThreadUntilIdle();
 	EXPECT_TRUE(DrawResults().contains("Showing the first 1 matches."));
 	ImGui::DestroyContext(Context);
 	Original.ExpectedRevision = GetAssetCatalogRevision();

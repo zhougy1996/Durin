@@ -476,7 +476,7 @@ namespace Durin
 					for (uint32 Distance = 1; Distance <= PassIndex - FirstPassIndex; ++Distance)
 						if (Runtime.RecordingPrerequisiteMask & (1u << (Distance - 1)))
 							Inputs[Count++] = PendingRecordings.RecordTasks[PassIndex - FirstPassIndex - Distance];
-					PendingRecordings.RecordTasks.push_back(Tasks::LaunchTask("RDG.RecordPass",
+					PendingRecordings.RecordTasks.push_back(Tasks::Launch("RDG.RecordPass",
 						[this, RecordOwnedPassCommands, PassIndex]() noexcept -> FRHICommandList {
 							try { return RecordOwnedPassCommands(PassIndex); }
 							catch (const std::exception& Error) {

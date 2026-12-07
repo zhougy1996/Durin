@@ -1,3 +1,4 @@
+#include "Threading/Private/TaskQueueLaunch.h"
 #include "TaskKernelTestSupport.h"
 #include <gtest/gtest.h>
 
@@ -53,7 +54,7 @@ namespace Durin
 						++Ready;
 						Start.Wait();
 						for (uint32 Index = Producer; Index < Count; Index += Producers)
-							Handles[Index] = Tasks::LaunchTask("SubmissionMeasure", [] {}, Gates[Producer]);
+							Handles[Index] = Tasks::Launch("SubmissionMeasure", [] {}, Gates[Producer]);
 					});
 				while (Ready.load() != Producers) std::this_thread::yield();
 				const auto Begin = std::chrono::steady_clock::now();
@@ -76,10 +77,10 @@ namespace Durin
 				Tasks::FTaskEvent Gate("TraversalGate");
 				Tasks::FTask Tail = Gate;
 				for (uint32 Index = 0; Index < Depth; ++Index)
-					Tail = Tasks::LaunchTask("BlockedChain", [] {}, Tail);
+					Tail = Tasks::Launch("BlockedChain", [] {}, Tail);
 				double Micros = 0;
 				FThreadEvent Finished;
-				auto Observer = Tasks::LaunchTask("TraversalObserver", [&] {
+				auto Observer = Tasks::Launch("TraversalObserver", [&] {
 					// Exercise worker cycle/authority checks plus directed retraction,
 					// without sleep time or task execution obscuring graph-walk cost.
 					const auto Begin = std::chrono::steady_clock::now();
@@ -107,7 +108,7 @@ namespace Durin
 			Handles.reserve(TaskCount);
 			for (uint32 Index = 0; Index < TaskCount; ++Index)
 			{
-				Handles.emplace_back(Durin::Tasks::FTask(Tasks::LaunchTask("SnapshotHistorySoak", []() {})));
+				Handles.emplace_back(Durin::Tasks::FTask(Tasks::Launch("SnapshotHistorySoak", []() {})));
 			}
 			EXPECT_TRUE(Tasks::Wait(Handles));
 
@@ -143,7 +144,7 @@ namespace Durin
 		{
 			FThreadEvent BlockerStarted;
 			FThreadEvent ReleaseBlocker;
-			Tasks::FTask Blocker = Durin::Tasks::FTask(Tasks::LaunchTask("CapacitySoakBlocker", [&]() {
+			Tasks::FTask Blocker = Durin::Tasks::FTask(Tasks::Launch("CapacitySoakBlocker", [&]() {
 				BlockerStarted.Trigger();
 				ReleaseBlocker.Wait();
 			}, Attribution));
@@ -157,27 +158,27 @@ namespace Durin
 			Canceled.reserve(CanceledPerRound);
 			for (uint32 Index = 1; Index < SucceededPerRound; ++Index)
 			{
-				Succeeded.emplace_back(Durin::Tasks::FTask(Tasks::LaunchTask("CapacitySoakSucceeded", []() {}, Blocker, ETaskPriority::Normal, Attribution)));
+				Succeeded.emplace_back(Durin::Tasks::FTask(Tasks::Launch("CapacitySoakSucceeded", []() {}, Blocker, Tasks::ETaskPriority::PoolNormal, Attribution)));
 				ASSERT_TRUE(Succeeded.back().IsValid());
 			}
 			for (uint32 Index = 0; Index < FailedPerRound; ++Index)
 			{
-				Failed.emplace_back(Durin::Tasks::FTask(Tasks::LaunchTask("CapacitySoakFailed", []() {
+				Failed.emplace_back(Durin::Tasks::FTask(Tasks::Launch("CapacitySoakFailed", []() {
 					return false;
-				}, Blocker, ETaskPriority::Normal, Attribution)));
+				}, Blocker, Tasks::ETaskPriority::PoolNormal, Attribution)));
 				ASSERT_TRUE(Failed.back().IsValid());
 			}
 			Tasks::FCancellationToken Cancellation;
 			for (uint32 Index = 0; Index < CanceledPerRound; ++Index)
 			{
-				Canceled.emplace_back(Durin::Tasks::FTask(Tasks::LaunchTask("CapacitySoakCanceled", [&Cancellation]() {
+				Canceled.emplace_back(Durin::Tasks::FTask(Tasks::Launch("CapacitySoakCanceled", [&Cancellation]() {
 					EXPECT_TRUE(Cancellation.IsCanceled());
-				}, Blocker, ETaskPriority::Normal, Attribution)));
+				}, Blocker, Tasks::ETaskPriority::PoolNormal, Attribution)));
 				ASSERT_TRUE(Canceled.back().IsValid());
 			}
 			for (uint32 Index = 0; Index < OverloadedPerRound; ++Index)
 			{
-				Succeeded.emplace_back(Durin::Tasks::FTask(Tasks::LaunchTask("CapacitySoakOverload", []() {}, Attribution)));
+				Succeeded.emplace_back(Durin::Tasks::FTask(Tasks::Launch("CapacitySoakOverload", []() {}, Attribution)));
 			}
 
 			Cancellation.Cancel();
@@ -224,7 +225,7 @@ namespace Durin
 		const uint64 CopyableCallableNanoseconds = MeasureNanoseconds([&]() {
 			std::vector<Tasks::FTask> Handles;
 			for (uint32 Index = 0; Index < CallableCount; ++Index)
-				Handles.emplace_back(Durin::Tasks::FTask(Tasks::LaunchTask("CopyableQualification", [&CallableRuns]() {
+				Handles.emplace_back(Durin::Tasks::FTask(Tasks::Launch("CopyableQualification", [&CallableRuns]() {
 					CallableRuns.fetch_add(1, std::memory_order::acq_rel);
 				})));
 			EXPECT_TRUE(Tasks::Wait(Handles));
@@ -232,7 +233,7 @@ namespace Durin
 		const uint64 MoveOnlyCallableNanoseconds = MeasureNanoseconds([&]() {
 			std::vector<Tasks::FTask> Handles;
 			for (uint32 Index = 0; Index < CallableCount; ++Index)
-				Handles.emplace_back(Durin::Tasks::FTask(Tasks::LaunchTask("MoveOnlyQualification",
+				Handles.emplace_back(Durin::Tasks::FTask(Tasks::Launch("MoveOnlyQualification",
 					[Value = std::make_unique<uint32>(1), &CallableRuns]() {
 						CallableRuns.fetch_add(*Value, std::memory_order::acq_rel);
 					})));
@@ -244,14 +245,14 @@ namespace Durin
 			std::vector<Tasks::FTask> Sinks;
 			for (uint32 Index = 0; Index < ResultCount; ++Index)
 			{
-				auto Producer = Tasks::LaunchTask("SharedTransferQualification", []() {
+				auto Producer = Tasks::Launch("SharedTransferQualification", []() {
 					return Durin::FByteBuffer(ResultBytes, std::byte{1});
 				});
-				Sinks.emplace_back(Durin::Tasks::FTask(Tasks::LaunchTask("SharedTransferSink", [&ResultBytesObserved, Producer]() {
+				Sinks.emplace_back(Durin::Tasks::FTask(Tasks::Launch("SharedTransferSink", [&ResultBytesObserved, Producer]() {
 					const auto& Value = Producer.GetResult();
 					ResultBytesObserved.fetch_add(Value.size(), std::memory_order::acq_rel);
 				}, Producer)));
-				Sinks.emplace_back(Durin::Tasks::FTask(Tasks::LaunchTask("SharedFanoutSink", [&ResultBytesObserved, Producer]() {
+				Sinks.emplace_back(Durin::Tasks::FTask(Tasks::Launch("SharedFanoutSink", [&ResultBytesObserved, Producer]() {
 						const auto& Value = Producer.GetResult();
 						ResultBytesObserved.fetch_add(Value.size(), std::memory_order::acq_rel);
 					}, Producer)));
@@ -320,7 +321,7 @@ namespace Durin
 				FThreadEvent StartedA, StartedB, Release, CpuDone;
 				auto LaunchBlocker = [&](const char* Name, FThreadEvent& Started) {
 					auto Block = [&] { Started.Trigger(); Release.Wait(); };
-					return Tasks::LaunchTask(Name, Block, Target);
+					return Tasks::Private::LaunchOnQueue(Name, Block, Target);
 				};
 				auto A = Durin::Tasks::FTask(LaunchBlocker("MixedBlockA", StartedA));
 				auto B = Durin::Tasks::FTask(LaunchBlocker("MixedBlockB", StartedB));
@@ -328,7 +329,7 @@ namespace Durin
 				ASSERT_TRUE(StartedB.WaitFor(1.0));
 				double Latency = 0;
 				const auto Start = std::chrono::steady_clock::now();
-				auto CPU = Durin::Tasks::FTask(Tasks::LaunchTask("MixedCpu", [&] {
+				auto CPU = Durin::Tasks::FTask(Tasks::Launch("MixedCpu", [&] {
 					Latency = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - Start).count();
 					CpuDone.Trigger();
 				}));
@@ -345,7 +346,7 @@ namespace Durin
 				<< " p95_us=" << Samples[28] << '\n';
 		}
 	}
-	TEST(FGameThreadDeferredQualificationTests, RepresentativeWorkloadMeasuresAdmissionPumpResidencyAndStaleDrops)
+	TEST(FGameThreadTaskQueueQualificationTests, RepresentativeWorkloadMeasuresAdmissionPumpResidencyAndStaleDrops)
 	{
 		if (!GIsGameThreadIdInitialized)
 		{
@@ -355,10 +356,10 @@ namespace Durin
 		ShutdownTaskScheduler();
 		FTaskSchedulerQualificationGuard Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
-		FGameThreadDeferredWorkQueueConfig Config;
+		FGameThreadTaskQueueConfig Config;
 		Config.QueuedEntriesWarningThreshold = 256;
 		Config.QueuedBytesWarningThreshold = 256 * 64;
-		ASSERT_TRUE(InitializeGameThreadDeferredExecutor(Config));
+		ASSERT_TRUE(InitializeGameThreadTaskExecutor(Config));
 		Tasks::FTask Root = SubmitKernelTask("DeferredMeasurementRoot", []() {});
 		ASSERT_TRUE(Root.Wait());
 
@@ -382,11 +383,11 @@ namespace Durin
 		const uint64 AdmissionNanoseconds = static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
 			std::chrono::steady_clock::now() - AdmissionStart).count());
 
-		const FGameThreadDeferredWorkQueueDiagnostics BeforePump = GetGameThreadDeferredWorkQueueDiagnostics();
+		const FGameThreadTaskQueueDiagnostics BeforePump = GetGameThreadTaskQueueDiagnostics();
 		ASSERT_EQ(CallbackCount, BeforePump.QueueDepth);
 		ASSERT_GT(BeforePump.QueuedPayloadBytes, CallbackCount * DeclaredCaptureBytes);
-		const FGameThreadDeferredPumpResult Pump = PumpGameThreadDeferredWork({.bUnlimited = true});
-		ASSERT_EQ(CallbackCount, Pump.ExecutedCallbacks);
+		const uint64 Pump = ProcessThreadUntilIdle();
+		ASSERT_EQ(CallbackCount, Pump);
 		EXPECT_EQ(CallbackCount, ExecutedCount.load(std::memory_order::acquire));
 
 		for (const auto& Handle : Handles) EXPECT_TRUE(Handle.IsCompleted());
@@ -400,11 +401,12 @@ namespace Durin
 		for (uint64 Count : Category->ExecutionHistogram) ExecutionSamples += Count;
 		EXPECT_EQ(CallbackCount, ResidencySamples);
 		EXPECT_EQ(CallbackCount, ExecutionSamples);
-		EXPECT_LT(Pump.ElapsedNanoseconds, 1'000'000'000u);
+		const uint64 PumpNanoseconds = GetGameThreadTaskQueueDiagnostics().PumpTimeNanoseconds - BeforePump.PumpTimeNanoseconds;
+		EXPECT_LT(PumpNanoseconds, 1'000'000'000u);
 		std::cout << "[ QUALIFICATION ] game_thread_deferred callbacks=" << CallbackCount
 			<< " declared_capture_bytes=" << CallbackCount * DeclaredCaptureBytes
 			<< " admission_ns=" << AdmissionNanoseconds
-			<< " pump_ns=" << Pump.ElapsedNanoseconds
+			<< " pump_ns=" << PumpNanoseconds
 			<< " residency_histogram_ns=";
 		// Print each populated bucket's inclusive lower bound and sample count.
 		for (size_t Bucket = 0; Bucket < Category->QueueResidencyHistogram.size(); ++Bucket)

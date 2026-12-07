@@ -20,7 +20,7 @@ namespace Durin
 				: Started(InStarted), bRejectPending(bInRejectPending) {}
 			auto StartupModule() -> void override
 			{
-				Worker = Tasks::LaunchTask("ModuleOwnedWorker", [this]() {
+				Worker = Tasks::Launch("ModuleOwnedWorker", [this]() {
 					Started.Trigger();
 					while (!Cancellation.IsCanceled()) std::this_thread::yield();
 				});

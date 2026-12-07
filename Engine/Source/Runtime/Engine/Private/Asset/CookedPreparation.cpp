@@ -200,7 +200,7 @@ namespace Durin
 			State->Result = std::move(Result);
 		};
 		if (IsTaskSchedulerRunning()) {
-			State->Task = Tasks::LaunchTask("CookDetachedPreparation", std::move(Run));
+			State->Task = Tasks::Launch("CookDetachedPreparation", std::move(Run));
 		} else Run();
 		CancelWork = [State] {
 			State->Cancellation.Cancel();

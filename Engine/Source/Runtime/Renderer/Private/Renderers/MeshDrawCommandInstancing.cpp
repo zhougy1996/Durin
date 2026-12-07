@@ -38,7 +38,7 @@ namespace Durin::RendererPrivate
 		if (Prepare) Prepare(*Commands);
 		auto Worker = MakeRDGParallelRecording(*Commands, std::move(Record));
 		auto& Entry = Recordings.emplace_back(std::move(Commands), Tasks::FTask{});
-		Entry.Completion = Tasks::LaunchTask(TaskName, std::move(Worker), Prerequisites);
+		Entry.Completion = Tasks::Launch(TaskName, std::move(Worker), Prerequisites);
 		return Entry.Completion;
 	}
 

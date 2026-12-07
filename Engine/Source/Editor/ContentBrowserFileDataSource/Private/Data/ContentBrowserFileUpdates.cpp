@@ -165,7 +165,7 @@ namespace Durin
 			for (const auto& Root : ContentStorage::FContentMountPaths::CaptureMounts()) Roots.push_back(Root.PhysicalRoot);
 			State->Cancellation = std::make_shared<Tasks::FCancellationToken>();
 			State->Elapsed = 0.0f;
-			State->Task = Tasks::LaunchTask("ContentBrowser.FileUpdates", [Roots = std::move(Roots), Cancellation = State->Cancellation] { return CaptureFiles(Roots, *Cancellation); });
+			State->Task = Tasks::Launch("ContentBrowser.FileUpdates", [Roots = std::move(Roots), Cancellation = State->Cancellation] { return CaptureFiles(Roots, *Cancellation); });
 		}
 	}
 }

@@ -39,7 +39,7 @@ namespace Durin::RendererPrivate
 			};
 			for (size_t Index = 0; Index < TaskCount; ++Index)
 			{
-				Pending.Handles[Index] = Tasks::LaunchTask(Name, [RunBatch, Index, &Retry] {
+				Pending.Handles[Index] = Tasks::Launch(Name, [RunBatch, Index, &Retry] {
 					try { RunBatch(Index); }
 					catch (...) { Retry[Index] = true; }
 				});

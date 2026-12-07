@@ -237,7 +237,7 @@ namespace
 			ObjectTools::SetDeletePrompt([](auto*, auto, auto) { return true; });
 			OwnScheduler = !IsTaskSchedulerRunning();
 			if (OwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-			if (!GetGameThreadDeferredWorkQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+			if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 			for (auto Name : {"ContentBrowserData", "ContentBrowserAssetDataSource", "ContentBrowserFileDataSource"}) FModuleManager::Get().LoadModuleChecked(Name);
 			Editor = TStrongObjectPtr<DEditorEngine>(NewObject<DEditorEngine>());
 			FEditorEngineTestAccess::StartEditor(*Editor);
@@ -867,7 +867,7 @@ namespace
 			// Native command notifications belong to their data owner. Other services
 			// reconcile the shared disk through their own registry/discovery streams.
 			EXPECT_FALSE(Other.Data->HasPendingItemDataUpdates());
-			(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Data->Tick(0.0f));
+			(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Data->Tick(0.0f));
 			for (auto* Owner : std::array<DContentBrowserDataSource*, 2>{Assets, Files})
 				EXPECT_EQ(1, std::ranges::count_if(PublishedUpdates, [&](const auto& Update) {
 					return Update.GetUpdateType() == EContentBrowserItemUpdateType::Added
@@ -880,7 +880,7 @@ namespace
 		ASSERT_TRUE(Assets->CreateFolder("/ProviderTests/AfterWithdrawal", Pending));
 		FContentBrowserItemData Created;
 		ASSERT_TRUE(Pending.FinalizeItem("AfterWithdrawal", Created));
-		(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Data->Tick(0.0f));
+		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Data->Tick(0.0f));
 		EXPECT_TRUE(std::ranges::all_of(PublishedUpdates, [&](const auto& Update) {
 			return Update.GetItemData().GetOwnerDataSource() == Assets;
 		}));
@@ -894,7 +894,7 @@ namespace
 		ASSERT_TRUE(Assets->CreateFolder("/ProviderTests/EditorOwned", Pending));
 		FContentBrowserItemData Created;
 		ASSERT_TRUE(Pending.FinalizeItem("EditorOwned", Created));
-		(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Data->Tick(0.0f));
+		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Data->Tick(0.0f));
 		EXPECT_EQ(1, std::ranges::count_if(PublishedUpdates, [&](const auto& Update) {
 			return Update.GetUpdateType() == EContentBrowserItemUpdateType::Added
 				&& Update.GetItemData().GetVirtualPath() == "/ProviderTests/EditorOwned"
@@ -933,7 +933,7 @@ namespace
 			ASSERT_TRUE(Creator->CreateFolder(Path, Pending));
 			FContentBrowserItemData Created;
 			ASSERT_TRUE(Pending.FinalizeItem(Name, Created));
-			(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Data->Tick(0.0f));
+			(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Data->Tick(0.0f));
 			EXPECT_EQ(1, std::ranges::count_if(PublishedUpdates, [&](const auto& Update) {
 				return Update.GetUpdateType() == EContentBrowserItemUpdateType::Added
 					&& Update.GetItemData().GetVirtualPath() == Path
@@ -948,7 +948,7 @@ namespace
 		Extras.emplace_back(Other); Other->Initialize();
 		ASSERT_TRUE(Data->ActivateDataSource(FName("LooseFiles")));
 		auto Pump = [&] {
-			for (int I = 0; I < 100; ++I) { (PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Data->Tick(0.5f)); std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
+			for (int I = 0; I < 100; ++I) { (PublishedUpdates.clear(), ProcessThreadUntilIdle(), Data->Tick(0.5f)); std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
 		};
 		Pump();
 		int Events = 0;
@@ -961,7 +961,7 @@ namespace
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 		do
 		{
-			(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Data->Tick(0.5f));
+			(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Data->Tick(0.5f));
 			for (const auto& Update : PublishedUpdates)
 				if (Update.GetUpdateType() == EContentBrowserItemUpdateType::Added
 					&& Update.GetItemData().GetVirtualPath() == "/ProviderTests/after-settle.txt")
@@ -1594,7 +1594,7 @@ namespace
 		auto Flush = [&] {
 			PublishedUpdates.clear();
 			(void)CaptureAssetQuerySnapshot();
-			PumpGameThreadDeferredWork();
+			ProcessThreadUntilIdle();
 			Data->Tick(0.f);
 		};
 		auto Count = [&](EContentBrowserItemUpdateType Kind, std::string_view Path) {
@@ -1648,14 +1648,14 @@ namespace
 		ASSERT_NE(nullptr, Source);
 		const std::array Items{Handle};
 		EXPECT_TRUE(Data->BulkCopyItems(Items, "/ProviderTests/Target/"));
-		(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Data->Tick(0.0f));
+		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Data->Tick(0.0f));
 		EXPECT_TRUE(std::ranges::any_of(PublishedUpdates, [](const auto& Update) {
 			return Update.GetUpdateType() == EContentBrowserItemUpdateType::Added
 				   && Update.GetItemData().GetVirtualPath() == "/ProviderTests/Target/source.txt";
 		}));
 		FContentBrowserItemData Out;
 		EXPECT_TRUE(Source->RenameItem(Handle, "delta.txt", Out));
-		(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Data->Tick(0.0f));
+		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Data->Tick(0.0f));
 		EXPECT_TRUE(std::ranges::any_of(PublishedUpdates, [](const auto& Update) {
 			return Update.GetUpdateType() == EContentBrowserItemUpdateType::Moved
 				   && Update.GetPreviousVirtualPath() == "/ProviderTests/source.txt"
@@ -1663,12 +1663,12 @@ namespace
 		}));
 		// Successful writes restart the independent filesystem baseline. Wait for
 		// that publication before attributing later notifications to a rejected write.
-		for (int I = 0; I < 100; ++I) { (PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Data->Tick(0.5f)); std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
+		for (int I = 0; I < 100; ++I) { (PublishedUpdates.clear(), ProcessThreadUntilIdle(), Data->Tick(0.5f)); std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
 		int Events = 0;
 		const auto Changed = Data->OnItemDataUpdated().AddLambda([&](auto) { ++Events; });
 		FContentBrowserItemData Invalid;
 		EXPECT_FALSE(Source->RenameItem(Out, "", Invalid));
-		(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Data->Tick(0.0f));
+		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Data->Tick(0.0f));
 		EXPECT_EQ(0, Events);
 		Data->OnItemDataUpdated().Remove(Changed);
 		EXPECT_TRUE(PublishedUpdates.empty());
@@ -1721,7 +1721,7 @@ namespace
 		ASSERT_NE(nullptr, Weak.Get());
 		EXPECT_TRUE(Data->ActivateDataSource(FName("Probe")));
 		Source->Shutdown();
-		(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Data->Tick(0.0f));
+		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Data->Tick(0.0f));
 		CollectGarbage(EObjectFlags::Standalone);
 		EXPECT_EQ(nullptr, Weak.Get());
 	}
@@ -1907,7 +1907,7 @@ namespace
 		EXPECT_NE(Batch[0].GetOwnerDataSource(), Batch[1].GetOwnerDataSource());
 		std::ranges::reverse(Batch); // Generic dispatch partitions this mixed batch by source.
 		ASSERT_TRUE(Data->BulkCopyItems(Batch, "/ProviderTests/Target/"));
-		(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Data->Tick(0.0f));
+		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Data->Tick(0.0f));
 		EXPECT_TRUE(std::ranges::any_of(PublishedUpdates, [](const auto& Update) {
 			auto* Owner = Update.GetItemData().GetOwnerDataSource();
 			return (static_cast<uint16>(Update.GetItemData().GetItemFlags()) & static_cast<uint16>(EContentBrowserItemFlags::Category_Asset)) != 0 && Owner && Owner->GetDataSourceName() == FName("Asset");
@@ -2174,7 +2174,7 @@ namespace
 		ASSERT_TRUE(Folder->CanRename("Relocated"));
 		FContentBrowserItem Renamed;
 		ASSERT_TRUE(Folder->Rename("Relocated", Renamed));
-		(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Data->Tick(0));
+		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Data->Tick(0));
 		EXPECT_TRUE(std::ranges::any_of(PublishedUpdates, [](const auto& Update) {
 			const auto* Owner = Update.GetItemData().GetOwnerDataSource();
 			return Owner && Owner->GetDataSourceName() == FName("File") && Update.GetUpdateType() == EContentBrowserItemUpdateType::Added;
@@ -2254,12 +2254,12 @@ namespace
 		ASSERT_EQ(nullptr, Editor->GetWorld());
 		for (int I = 0; I < 3; ++I) { (void)Enumerate(); (void)Enumerate(); }
 		EXPECT_EQ(0, Probe->Ticks);
-		(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Editor->Tick(0.0f, false));
+		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Editor->Tick(0.0f, false));
 		EXPECT_EQ(1, Probe->Ticks);
-		(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Editor->Tick(0.0f, true));
+		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Editor->Tick(0.0f, true));
 		EXPECT_EQ(2, Probe->Ticks);
 		Editor->PreExit();
-		(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Editor->Tick(0.0f, false));
+		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Editor->Tick(0.0f, false));
 		EXPECT_EQ(2, Probe->Ticks);
 	}
 	TEST_F(FContentBrowserDataTests, ProviderBootstrapCanRetireAndRecreateWithoutRetiringDataService)
@@ -2314,7 +2314,7 @@ namespace
 		FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/NoBrowser", Path));
 		auto* Asset = ([&] { Durin::FScopedFeedbackContext Scope(Durin::FFeedbackContext::Get()); const auto& PackagePath = Path; const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((Path).GetPackageName(), Text.substr(0, Text.find_last_of('/')), DObject::StaticClass(), nullptr); }());
 		ASSERT_NE(nullptr, Asset);
-		(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Editor->Tick(0.0f, false));
+		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Editor->Tick(0.0f, false));
 		const auto Count = std::ranges::count_if(PublishedUpdates, [&](const auto& Update) { return Update.GetItemData().GetVirtualPath() == Asset->GetObjectPath() && Update.GetUpdateType() == EContentBrowserItemUpdateType::Added; });
 		EXPECT_EQ(1, Count);
 		const auto Added = std::ranges::find_if(PublishedUpdates, [&](const auto& Update) { return Update.GetItemData().GetVirtualPath() == Asset->GetObjectPath(); });
@@ -2324,7 +2324,7 @@ namespace
 		ASSERT_TRUE(Added->GetItemData().GetItemAttribute(ContentBrowserItemAttributes::Class, Class));
 		ASSERT_NE(Class.GetValue<std::string>(), nullptr);
 		EXPECT_EQ(*Class.GetValue<std::string>(), "Durin::DObject");
-		(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Editor->Tick(0.0f, false));
+		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Editor->Tick(0.0f, false));
 		EXPECT_FALSE(std::ranges::any_of(PublishedUpdates, [&](const auto& Update) { return Update.GetItemData().GetVirtualPath() == Asset->GetObjectPath() && Update.GetUpdateType() == EContentBrowserItemUpdateType::Added; }));
 		const auto Rows = Enumerate();
 		EXPECT_TRUE(std::ranges::any_of(Rows, [&](const auto& Item) { return Item.GetVirtualPath() == Asset->GetObjectPath(); }));
@@ -2332,7 +2332,7 @@ namespace
 		FContentBrowserItem Native = ContentBrowser::Private::FStorageItemFixture{.Kind = EContentBrowserItemKind::Asset, .VirtualPath = Asset->GetObjectPath(), .PackagePath = Path};
 		auto Handle = Source->BindItemData(*Native.GetPrimaryInternalItem());
 		ASSERT_TRUE(Data->BulkSaveItems(std::array{Handle}, EContentBrowserItemSaveFlags::SaveOnlyIfDirty));
-		(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Editor->Tick(0.0f, false));
+		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Editor->Tick(0.0f, false));
 		EXPECT_FALSE(std::ranges::any_of(PublishedUpdates, [&](const auto& Update) { return Update.GetItemData().GetVirtualPath() == Asset->GetObjectPath() && Update.GetUpdateType() == EContentBrowserItemUpdateType::Added; }));
 	}
 	TEST_F(FContentBrowserDataTests, AssetEventsPublishParentFolderContributionsOnlyOnMembershipTransitions)
@@ -2343,7 +2343,7 @@ namespace
 		ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/NewParent/Second", SecondPath));
 		auto* First = IAssetTools::Get().CreateAsset(FirstPath.GetPackageName(), "/ProviderTests/NewParent", DObject::StaticClass(), nullptr);
 		ASSERT_NE(First, nullptr);
-		(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Editor->Tick(0.0f, false));
+		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Editor->Tick(0.0f, false));
 		auto HasFolder = [&](const auto& Update) {
 			return Update.GetItemData().GetItemType() == EContentBrowserItemFlags::Type_Folder
 				&& Update.GetItemData().GetVirtualPath() == "/ProviderTests/NewParent";
@@ -2359,10 +2359,10 @@ namespace
 		EXPECT_TRUE(Source->DoesItemPassFilter(Folder->GetItemData(), Filter));
 		auto* Second = IAssetTools::Get().CreateAsset(SecondPath.GetPackageName(), "/ProviderTests/NewParent", DObject::StaticClass(), nullptr);
 		ASSERT_NE(Second, nullptr);
-		(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Editor->Tick(0.0f, false));
+		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Editor->Tick(0.0f, false));
 		EXPECT_FALSE(std::ranges::any_of(PublishedUpdates, HasFolder));
 		ASSERT_NE(NewObject<DObject>(First->GetPackage(), "Sibling"), nullptr);
-		(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Editor->Tick(0.0f, false));
+		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Editor->Tick(0.0f, false));
 		const auto Sibling = std::ranges::find_if(PublishedUpdates, [](const auto& Update) {
 			return Update.GetItemData().GetVirtualPath() == "/ProviderTests/NewParent/First.Sibling";
 		});
@@ -2374,7 +2374,7 @@ namespace
 		MarkObjectHierarchyAsGarbage(Second->GetPackage());
 		CollectGarbage(EObjectFlags::Standalone);
 		(void)CaptureAssetQuerySnapshot();
-		PumpGameThreadDeferredWork(); Editor->Tick(0.0f, false);
+		ProcessThreadUntilIdle(); Editor->Tick(0.0f, false);
 		const auto Removed = std::ranges::find_if(PublishedUpdates, HasFolder);
 		ASSERT_NE(Removed, PublishedUpdates.end());
 		EXPECT_EQ(Removed->GetUpdateType(), EContentBrowserItemUpdateType::Removed);
@@ -2385,7 +2385,7 @@ namespace
 		FEditorEngineTestAccess::SetStartupState(*Editor, EHostStartupState::Ready);
 		auto PumpUntil = [&](const auto& Predicate) {
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-			do { (PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Editor->Tick(0.5f, false)); if (Predicate()) return true; std::this_thread::sleep_for(std::chrono::milliseconds(2)); } while (std::chrono::steady_clock::now() < Deadline);
+			do { (PublishedUpdates.clear(), ProcessThreadUntilIdle(), Editor->Tick(0.5f, false)); if (Predicate()) return true; std::this_thread::sleep_for(std::chrono::milliseconds(2)); } while (std::chrono::steady_clock::now() < Deadline);
 			return false;
 		};
 		auto* FileSource = Data->GetActiveDataSource(FName("File"));
@@ -2430,13 +2430,13 @@ namespace
 		struct FUnsubscribe { DContentBrowserDataSubsystem* Data; FDelegateHandle Handle; ~FUnsubscribe() { Data->OnItemDataRefreshed().Remove(Handle); } } Subscription{Data, Handle};
 		auto PumpUntilUpdates = [&] {
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-			do { (Refreshed = false, PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Editor->Tick(0.0f, false)); if (Refreshed || !PublishedUpdates.empty()) return true; std::this_thread::sleep_for(std::chrono::milliseconds(2)); } while (std::chrono::steady_clock::now() < Deadline);
+			do { (Refreshed = false, PublishedUpdates.clear(), ProcessThreadUntilIdle(), Editor->Tick(0.0f, false)); if (Refreshed || !PublishedUpdates.empty()) return true; std::this_thread::sleep_for(std::chrono::milliseconds(2)); } while (std::chrono::steady_clock::now() < Deadline);
 			return false;
 		};
 		ASSERT_TRUE(PumpUntilUpdates());
 		auto Old = File();
 		std::ofstream(Root / "old-only.txt") << "old activation";
-		(PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Editor->Tick(0.5f, false)); // Launch, without publishing the worker result.
+		(PublishedUpdates.clear(), ProcessThreadUntilIdle(), Editor->Tick(0.5f, false)); // Launch, without publishing the worker result.
 		Testing::RegisterMountPointForTests("/OtherDiscovery/", (Root / "Sub").generic_string() + "/");
 		ASSERT_TRUE(std::filesystem::remove(Root / "old-only.txt"));
 		ASSERT_TRUE(PumpUntilUpdates());
@@ -2449,7 +2449,7 @@ namespace
 		FPackagePath Path; ASSERT_TRUE(FPackagePath::TryCreate("/ProviderTests/InactiveAsset", Path));
 		auto* Asset = ([&] { Durin::FScopedFeedbackContext Scope(Durin::FFeedbackContext::Get()); const auto& PackagePath = Path; const auto Text = PackagePath.ToString(); return Durin::IAssetTools::Get().CreateAsset((Path).GetPackageName(), Text.substr(0, Text.find_last_of('/')), DObject::StaticClass(), nullptr); }());
 		ASSERT_NE(nullptr, Asset);
-		(void)CaptureAssetQuerySnapshot(); (PublishedUpdates.clear(), PumpGameThreadDeferredWork(), Data->Tick(0.0f));
+		(void)CaptureAssetQuerySnapshot(); (PublishedUpdates.clear(), ProcessThreadUntilIdle(), Data->Tick(0.0f));
 		EXPECT_FALSE(std::ranges::any_of(PublishedUpdates, [&](const auto& Update) { return Update.GetItemData().GetVirtualPath() == Asset->GetObjectPath(); }));
 		ASSERT_TRUE(Data->ActivateDataSource(FName("Asset")));
 		const auto Rows = Enumerate();

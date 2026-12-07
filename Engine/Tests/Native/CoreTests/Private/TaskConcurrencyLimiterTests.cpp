@@ -222,7 +222,7 @@ namespace Durin
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		FThreadEvent Submitted;
 		std::vector<int> Order;
-		Tasks::LaunchTask("Submit from the only worker", [&] {
+		Tasks::Launch("Submit from the only worker", [&] {
 			{
 				Tasks::FTaskConcurrencyLimiter Limiter(1);
 				Limiter.Push("Scheduled", [&](uint32) { Order.push_back(1); });
@@ -241,7 +241,7 @@ namespace Durin
 		FEngineThreadPoolTestGuard Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		FThreadEvent Done;
-		auto Parent = Tasks::LaunchTask("LimiterWaiter", [&] {
+		auto Parent = Tasks::Launch("LimiterWaiter", [&] {
 			Tasks::FTaskConcurrencyLimiter Limiter(1);
 			int Runs = 0;
 			Limiter.Push("First", [&](uint32) { ++Runs; });
@@ -285,7 +285,7 @@ namespace Durin
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskEvent Event("CrossSlotCompletion");
 		FThreadEvent Done;
-		auto Parent = Tasks::LaunchTask("CrossSlotWaiter", [&] {
+		auto Parent = Tasks::Launch("CrossSlotWaiter", [&] {
 			Tasks::FTaskConcurrencyLimiter Limiter(2);
 			Limiter.Push("NestedWaiter", [&](uint32) { Tasks::AddNested(Event); });
 			Limiter.Push("HandOffOtherSlot", [](uint32) {});
@@ -330,7 +330,7 @@ namespace Durin
 		FEngineThreadPoolTestGuard Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		FThreadEvent WorkerStarted, ReleaseWorker;
-		auto Worker = Tasks::LaunchTask("Occupy worker", [&] {
+		auto Worker = Tasks::Launch("Occupy worker", [&] {
 			WorkerStarted.Trigger();
 			EXPECT_TRUE(ReleaseWorker.WaitFor(5));
 		});

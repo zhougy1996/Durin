@@ -3,6 +3,7 @@
 #include "Misc/CoreStd.h"
 #include "Templates/RefCounting.h"
 #include "Misc/CoreTypes.h"
+#include "Threading/QueuedWorkPriority.h"
 
 #include "Templates/MoveOnlyFunction.h"
 
@@ -12,8 +13,6 @@
 
 namespace Durin
 {
-	enum class EQueuedWorkPriority : uint8 { High, Normal, Low };
-
 	using FQueuedWorkFunction = TMoveOnlyFunction<void()>;
 	using FQueuedWorkDiscardFunction = TMoveOnlyFunction<void()>;
 

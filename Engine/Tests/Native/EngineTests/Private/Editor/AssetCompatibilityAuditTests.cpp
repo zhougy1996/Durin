@@ -1,5 +1,6 @@
 #include "AssetCompatibilityAuditTestSupport.h"
 #include "Threading/RunnableThread.h"
+#include "Threading/Task.h"
 
 using FAssetCompatibilityAuditTests = FAssetCompatibilityAuditFixture;
 
@@ -274,22 +275,22 @@ TEST_F(FAssetCompatibilityAuditTests, ProjectChangeIgnoresQueuedTerminalPublicat
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
 
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-	while (Durin::GetGameThreadDeferredWorkQueueDiagnostics().QueueDepth == 0
+	while (Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth == 0
 		&& std::chrono::steady_clock::now() < Deadline)
 	{
 		std::this_thread::yield();
 	}
-	ASSERT_EQ(1u, Durin::GetGameThreadDeferredWorkQueueDiagnostics().QueueDepth);
+	ASSERT_EQ(1u, Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth);
 	const uint64 Serial = Model.GetRequestSerial();
 	Model.ProjectChanged();
-	Durin::PumpGameThreadDeferredWork({.bUnlimited = true});
+	Durin::ProcessThreadUntilIdle();
 
 	EXPECT_GT(Model.GetRequestSerial(), Serial);
 	EXPECT_EQ(Durin::EAssetCompatibilityAuditState::Idle, Model.GetState());
 	EXPECT_TRUE(Model.GetPresentationRecords().empty());
 }
 
-TEST_F(FAssetCompatibilityAuditTests, ShutdownIgnoresQueuedTerminalPublication)
+TEST_F(FAssetCompatibilityAuditTests, ShutdownCompletesTerminalPublicationWithoutRunningUnrelatedGameWork)
 {
 	Durin::FAssetCompatibilityAuditModel Model(
 		[](const auto& Input, const auto&, const auto&) { return MakeCompletedRecord(Input); });
@@ -297,13 +298,18 @@ TEST_F(FAssetCompatibilityAuditTests, ShutdownIgnoresQueuedTerminalPublication)
 	std::unordered_map<Durin::FPackagePath, Durin::FPackageData> Assets{{Data.PackagePath, Data}};
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-	while (Durin::GetGameThreadDeferredWorkQueueDiagnostics().QueueDepth == 0
+	while (Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth == 0
 		&& std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
-	ASSERT_EQ(1u, Durin::GetGameThreadDeferredWorkQueueDiagnostics().QueueDepth);
+	ASSERT_EQ(1u, Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth);
 	const uint64 Serial = Model.GetRequestSerial();
+	auto Unrelated = Durin::Tasks::Launch("Unrelated Game task", [] {}, Durin::Tasks::ETaskPriority::GameThreadNormal);
 	Model.Shutdown();
+	EXPECT_FALSE(Unrelated.IsCompleted());
 	ASSERT_EQ(Durin::EAssetCompatibilityAuditState::Cancelled, Model.GetState());
-	Durin::PumpGameThreadDeferredWork({.bUnlimited = true});
+	const auto Before = Durin::GetGameThreadTaskQueueDiagnostics();
+	Durin::ProcessThreadUntilIdle();
+	EXPECT_EQ(Durin::GetGameThreadTaskQueueDiagnostics().PumpedCallbackCount - Before.PumpedCallbackCount, 1u);
+	EXPECT_TRUE(Unrelated.IsCompleted());
 	EXPECT_EQ(Serial, Model.GetRequestSerial());
 	EXPECT_EQ(Durin::EAssetCompatibilityAuditState::Cancelled, Model.GetState());
 }
@@ -316,11 +322,14 @@ TEST_F(FAssetCompatibilityAuditTests, CancellationAfterWorkerCompletionIsHonored
 	std::unordered_map<Durin::FPackagePath, Durin::FPackageData> Assets{{Data.PackagePath, Data}};
 	ASSERT_TRUE(Model.RunAudit(Assets, {}));
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
-	while (Durin::GetGameThreadDeferredWorkQueueDiagnostics().QueueDepth == 0
+	while (Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth == 0
 		&& std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
-	ASSERT_EQ(1u, Durin::GetGameThreadDeferredWorkQueueDiagnostics().QueueDepth);
+	ASSERT_EQ(1u, Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth);
 	ASSERT_TRUE(Model.Cancel());
-	Durin::PumpGameThreadDeferredWork({.bUnlimited = true});
+	Durin::Tasks::FTaskEvent Done("Game main serviced");
+	auto Marker = Durin::Tasks::Launch("After audit publication", [&] { Done.Trigger(); }, Durin::Tasks::ETaskPriority::GameThreadNormal);
+	ASSERT_TRUE(Durin::Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Done, 2, Durin::Tasks::ETaskThread::GameThread));
+	EXPECT_TRUE(Marker.IsCompleted());
 	EXPECT_EQ(Model.GetState(), Durin::EAssetCompatibilityAuditState::Cancelled);
 }
 

@@ -144,7 +144,7 @@ namespace Durin
 		{
 			Service.BuildingGeneration = Service.Generation;
 			Service.BuildingMaximumPackageInspections = MaximumPackageInspections;
-			Service.BuildTask = Tasks::LaunchTask(
+			Service.BuildTask = Tasks::Launch(
 				"BuildSourceReferenceIndex",
 				[Generation = Service.Generation, MaximumPackageInspections] {
 					return std::make_shared<const SourceReferencePrivate::FSourceReferenceSnapshot>(

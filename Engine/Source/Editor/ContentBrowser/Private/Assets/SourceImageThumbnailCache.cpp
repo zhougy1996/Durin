@@ -232,7 +232,7 @@ namespace Durin::ContentBrowser::Private
 				const std::string PhysicalPath = Request.PhysicalPath;
 				const std::shared_ptr<FAsyncThumbnailState> State = AsyncState;
 				const std::shared_ptr<FSourceImageThumbnailDiskCache> DiskCache = State->DiskCache;
-				auto Task = Tasks::LaunchTask("DecodeSourceImageThumbnail", [State, DiskCache, PhysicalPath, FileSize, LastWriteTime, Serial, BypassDisk = BypassDiskSources.contains(PhysicalPath)]() {
+				auto Task = Tasks::Launch("DecodeSourceImageThumbnail", [State, DiskCache, PhysicalPath, FileSize, LastWriteTime, Serial, BypassDisk = BypassDiskSources.contains(PhysicalPath)]() {
 					FDecodeResult Result;
 					Result.PhysicalPath = PhysicalPath;
 					Result.Serial = Serial;

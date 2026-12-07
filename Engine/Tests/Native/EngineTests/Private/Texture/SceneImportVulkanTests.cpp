@@ -149,7 +149,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	std::optional<Durin::UnifiedError::FError> ReloadMeshResultError;
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	ASSERT_TRUE(Durin::InitializeGameThreadDeferredExecutor());
+	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
 	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	Durin::InitRenderingThread();
@@ -229,7 +229,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 			while (std::chrono::steady_clock::now() < Deadline)
 			{
-				Durin::PumpGameThreadDeferredWork();
+				Durin::ProcessThreadUntilIdle();
 				Durin::FAssetCompilingManager::Get().ProcessAsyncTasks(false);
 				Session.Tick();
 				if (Session.GetProgress().Phase == Phase) return true;
@@ -565,7 +565,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	const auto TextureDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (ReloadedTexture->HasPendingRenderResourceInitialization() && std::chrono::steady_clock::now() < TextureDeadline)
 	{
-		Durin::PumpGameThreadDeferredWork();
+		Durin::ProcessThreadUntilIdle();
 		std::this_thread::yield();
 	}
 	ASSERT_FALSE(ReloadedTexture->HasPendingRenderResourceInitialization());
@@ -655,7 +655,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 				Durin::EnqueueRenderCommand("PrepareSceneImportPreview",
 					[&](Durin::FRHICommandListImmediate& Commands) { Renderer.BeginFrame_RenderThread(Commands); });
 				Durin::FlushRenderingCommands();
-				Durin::PumpGameThreadDeferredWork();
+				Durin::ProcessThreadUntilIdle();
 				Durin::DPrimitiveComponent::ProcessPSOPrecacheRequests(PreviewWorld);
 				if (PreviewComponent->IsPSOPrecacheReadyForProxyCreation()) break;
 				std::this_thread::yield();
@@ -846,7 +846,7 @@ TEST_F(FSceneImportVulkanTests, PendingMeshDestructionDrainsAfterRenderFenceWith
 	using namespace Durin;
 	ASSERT_EQ(GDynamicRHI, nullptr);
 	FModuleManager::Get().LoadModule("RenderCore");
-	ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+	ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 	RHIInit(Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();

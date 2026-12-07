@@ -1,4 +1,5 @@
 #include "DerivedDataRequestOwner.h"
+#include "BuildSchedulerPrivate.h"
 #include "RequestOwnerPrivate.h"
 #include "Threading/Task.h"
 
@@ -167,9 +168,8 @@ namespace Durin::DerivedData
 		Tasks::FTaskEvent Published("LaunchTaskRequest");
 		auto Request = MakeRefCount<FTaskRequest>();
 		const std::string DebugName(Name);
-		const auto Priority = GetPriority();
-		const auto TaskPriority = Priority == ERequestPriority::High ? ETaskPriority::High : Priority == ERequestPriority::Low ? ETaskPriority::Low : ETaskPriority::Normal;
-		Request->Task = Tasks::LaunchTask(DebugName.c_str(),
+		const auto TaskPriority = ToTaskPriority(GetPriority());
+		Request->Task = Tasks::Launch(DebugName.c_str(),
 			[this, Request, Work = std::move(Work)]() mutable { End(Request, Work); },
 			Published, TaskPriority);
 		Begin(Request);

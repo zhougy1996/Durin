@@ -87,7 +87,7 @@ namespace Durin::Testing
 		bool Submitted = false, Canceled = false;
 		while (Host.GetProgress().Phase != EAssetImportPhase::Completed)
 		{
-			PumpGameThreadDeferredWork(); FAssetCompilingManager::Get().ProcessAsyncTasks(false);
+			ProcessThreadUntilIdle(); FAssetCompilingManager::Get().ProcessAsyncTasks(false);
 			if (!Canceled && Cancellation && Cancellation()) { Canceled = true; Host.Cancel(); }
 			Host.Tick();
 			if (!Submitted && Host.GetProgress().Phase == EAssetImportPhase::Ready)

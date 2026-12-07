@@ -220,7 +220,7 @@ expected result.
 
 Texture2D and TextureCube dispatch run on the CPU executor and create a build
 session for each captured request. Interactive/background priority is
-forwarded to both Core dispatch and the build request owner. LaunchTask accepts
+forwarded to both Core dispatch and the build request owner. `Tasks::Launch` accepts
 valid work directly; manager request and memory limits remain separate from
 scheduler queueing. Dispatch returns without waiting for cache I/O or a producer.
 The callback owns its pending CPU candidate; the build callback fills it and publishes

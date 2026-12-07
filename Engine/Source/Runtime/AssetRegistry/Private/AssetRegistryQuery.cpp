@@ -41,6 +41,20 @@ namespace Durin
 			return Event;
 		}
 
+		// The asset runtime can close publication before the first metadata query.
+		struct FQueryPublicationState
+		{
+			std::mutex Mutex;
+			Tasks::FTask QueuedTask;
+			bool bEnabled = true;
+		};
+
+		auto GetPublicationState() -> FQueryPublicationState&
+		{
+			static FQueryPublicationState State;
+			return State;
+		}
+
 		// Value metadata and stable, non-owning identities only. Residency stays in CoreDObject.
 		struct FAssetQueryState
 		{
@@ -53,36 +67,39 @@ namespace Durin
 			};
 			FPendingChanges Pending{.bScanAllPackages = true, .Catalog = {.bFullRefresh = true}};
 			std::atomic_bool Dirty = true;
-			std::mutex PublicationMutex;
-			std::weak_ptr<void> PendingPublication;
 			auto SchedulePublicationLocked() -> void
 			{
 				Dirty = true;
-				if (IsTaskSchedulerRunning() && GetGameThreadDeferredWorkQueueDiagnostics().bAccepting && PendingPublication.expired())
+				auto& Publication = GetPublicationState();
+				if (Publication.bEnabled && IsTaskSchedulerRunning() && IsGameThreadAcceptingTasks() && !Publication.QueuedTask.IsValid())
 				{
-					auto Ticket = std::make_shared<int>(0);
-					PendingPublication = Ticket;
-					(void)Tasks::LaunchTask("AssetRegistry.QueryEvents",
-						[this, Ticket = std::move(Ticket)]() mutable { Ticket.reset(); Synchronize(); }, Tasks::ETaskThread::GameThreadDeferred);
+					Publication.QueuedTask = Tasks::Launch("AssetRegistry.QueryEvents", [this] {
+						{
+							auto& Publication = GetPublicationState();
+							std::lock_guard Lock(Publication.Mutex);
+							Publication.QueuedTask = {};
+						}
+						Synchronize();
+					}, Tasks::ETaskPriority::GameThreadNormal);
 				}
 			}
 			FDelegateHandle PackagesChanged, CatalogChanged, MountsChanged;
 			FAssetQueryState()
 			{
 				MountsChanged = FMountPaths::OnMountPointsChanged().AddLambda([this] {
-					std::lock_guard Lock(PublicationMutex);
+					std::lock_guard Lock(GetPublicationState().Mutex);
 					Pending.Catalog.bFullRefresh = true;
 					Pending.bScanAllPackages = true;
 					SchedulePublicationLocked();
 				});
 				PackagesChanged = OnAssetPackagesChanged().AddLambda([this](const FPackagePath* Path) {
-					std::lock_guard Lock(PublicationMutex);
+					std::lock_guard Lock(GetPublicationState().Mutex);
 					if (Path) Pending.EditedPackages.insert(*Path);
 					else Pending.bScanAllPackages = true;
 					SchedulePublicationLocked();
 				});
 				CatalogChanged = OnAssetCatalogChanged().AddLambda([this](const FContentChangeBatch& Batch) {
-					std::lock_guard Lock(PublicationMutex);
+					std::lock_guard Lock(GetPublicationState().Mutex);
 					if (!Pending.Catalog.ToRevision) Pending.Catalog.FromRevision = Batch.FromRevision;
 					else if (Pending.Catalog.ToRevision != Batch.FromRevision) Pending.bScanAllPackages = true;
 					Pending.Catalog.ToRevision = Batch.ToRevision;
@@ -202,7 +219,7 @@ namespace Durin
 				if (!Dirty.load()) return;
 				FPendingChanges Changes;
 				{
-					std::lock_guard Lock(PublicationMutex);
+					std::lock_guard Lock(GetPublicationState().Mutex);
 					Dirty = false;
 					Changes = std::exchange(Pending, {});
 				}
@@ -321,7 +338,7 @@ namespace Durin
 	{
 		if (Candidate.ReparsedPackages.empty() || !DiskUpdatedDelegate().IsBound()) return;
 		auto& State = GetQueryState();
-		std::lock_guard Lock(State.PublicationMutex);
+		std::lock_guard Lock(GetPublicationState().Mutex);
 		for (const auto& Path : Candidate.ReparsedPackages)
 		{
 			const auto& Assets = Candidate.Assets.at(Path).TopLevelAssets;
@@ -331,6 +348,20 @@ namespace Durin
 	}
 
 	auto OnAssetQueryChanged() -> TMulticastDelegate<void(const FContentChangeBatch&)>& { static TMulticastDelegate<void(const FContentChangeBatch&)> Event; return Event; }
+
+	auto SetAssetQueryPublicationEnabled(bool bEnabled) -> void
+	{
+		if (GIsGameThreadIdInitialized) CheckGameThread();
+		auto& Publication = GetPublicationState();
+		Tasks::FTask Pending;
+		{
+			std::lock_guard Lock(Publication.Mutex);
+			if (Publication.bEnabled == bEnabled) return;
+			Publication.bEnabled = bEnabled;
+			if (!bEnabled) Pending = std::move(Publication.QueuedTask);
+		}
+		if (Pending.IsValid()) Pending.Wait(std::numeric_limits<double>::infinity());
+	}
 
 	auto FlushAssetQueryChanges() -> bool { return !QueryState().Publishing; }
 

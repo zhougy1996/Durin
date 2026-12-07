@@ -38,7 +38,7 @@ Resident exports keep precedence and receive modification events for changed pac
 metadata. Revision gaps or mismatches, renames, cross-package
 replacements and mount changes trigger a full comparison. Catalog publications
 provide committed deltas after unlocking on the publishing thread. Listeners defer owner-thread work. Deferred
-work coalesces publication, and query reads synchronize before returning.
+work coalesces publication, and query reads synchronize before returning. Asset runtime shutdown closes asynchronous query publication and waits for its queued Game task before retiring packages. Reopening enables future submissions. Query reads continue to synchronize dirty metadata on demand.
 Asset pickers enumerate the merged query on opening. While open, they update
 candidates for the asset paths in each batch. A full refresh enumerates the
 query again. Catalog revisions remain native publication/deletion consistency checks. Committed mount events

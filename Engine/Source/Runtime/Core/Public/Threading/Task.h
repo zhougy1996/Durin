@@ -247,41 +247,42 @@ namespace Durin::Tasks
 	}
 
 	template<typename F>
-	auto LaunchTask(const char* Name, F&& Function,
-		ETaskPriority Priority = ETaskPriority::Normal, FTaskAttribution Attribution = {})
+	auto Launch(const char* Name, F&& Function,
+		ETaskPriority Schedule = ETaskPriority::PoolNormal, FTaskAttribution Attribution = {})
 	{
 		return Detail::LaunchTaskImpl(Name, std::forward<F>(Function),
-			{.Attribution = Attribution, .Priority = Priority});
+			FTaskLaunchOptions::ForPriority(Schedule, Attribution));
 	}
 
 	template<typename F>
-	auto LaunchTask(const char* Name, F&& Function, FTaskAttribution Attribution)
-	{
-		return LaunchTask(Name, std::forward<F>(Function), ETaskPriority::Normal, Attribution);
-	}
-
-	template<typename F>
-	auto LaunchTask(const char* Name, F&& Function, ETaskThread Thread,
-		ETaskPriority Priority = ETaskPriority::Normal, FTaskAttribution Attribution = {})
+	auto LaunchBlockingIO(const char* Name, F&& Function,
+		EQueuedWorkPriority Priority = EQueuedWorkPriority::Normal, FTaskAttribution Attribution = {})
 	{
 		return Detail::LaunchTaskImpl(Name, std::forward<F>(Function),
-			{.Attribution = Attribution, .Target = Thread, .Priority = Priority});
+			{.Attribution = Attribution, .Target = ETaskThread::BlockingIO, .Priority = Priority});
+	}
+
+
+	template<typename F, Detail::CTaskPrerequisites R>
+	auto Launch(const char* Name, F&& Function, const R& Inputs,
+		ETaskPriority Schedule = ETaskPriority::PoolNormal, FTaskAttribution Attribution = {})
+	{
+		return Detail::LaunchAfter(Name, std::forward<F>(Function), Inputs,
+			FTaskLaunchOptions::ForPriority(Schedule, Attribution));
 	}
 
 	template<typename F, Detail::CTaskPrerequisites R>
-	auto LaunchTask(const char* Name, F&& Function, const R& Inputs,
-		ETaskPriority Priority = ETaskPriority::Normal, FTaskAttribution Attribution = {})
+	auto LaunchBlockingIO(const char* Name, F&& Function, const R& Inputs,
+		EQueuedWorkPriority Priority = EQueuedWorkPriority::Normal, FTaskAttribution Attribution = {})
 	{
 		return Detail::LaunchAfter(Name, std::forward<F>(Function), Inputs,
-			{.Attribution = Attribution, .Priority = Priority});
+			{.Attribution = Attribution, .Target = ETaskThread::BlockingIO, .Priority = Priority});
 	}
 
-	template<typename F, Detail::CTaskPrerequisites R>
-	auto LaunchTask(const char* Name, F&& Function, const R& Inputs, ETaskThread Thread,
-		ETaskPriority Priority = ETaskPriority::Normal, FTaskAttribution Attribution = {})
+
+	template<typename F>
+	auto Launch(const char* Name, F&& Function, FTaskAttribution Attribution)
 	{
-		return Detail::LaunchAfter(Name, std::forward<F>(Function), Inputs,
-			{.Attribution = Attribution, .Target = Thread, .Priority = Priority});
+		return Launch(Name, std::forward<F>(Function), ETaskPriority::PoolNormal, Attribution);
 	}
-
 }

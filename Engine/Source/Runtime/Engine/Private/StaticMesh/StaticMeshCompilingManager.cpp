@@ -353,8 +353,8 @@ namespace Durin
 		}
 		auto Launch(const std::shared_ptr<FRecord>& Record, bool bDispatch, std::shared_ptr<AssetPrivate::FAssetBuildExecutionSlot> Slot) -> Tasks::FTask
 		{
-			const auto Priority = Record->Priority == EStaticMeshCompilationPriority::Interactive ? ETaskPriority::High : ETaskPriority::Low;
-			auto Task = Durin::Tasks::FTask(Tasks::LaunchTask("StaticMesh.Build", [Slot = std::move(Slot), Work = Record->Work, Hook = PhaseHook, Id = Record->Diagnostic.RequestId, BuilderVersion = Record->Diagnostic.RenderBuilderVersion, bDispatch]() {
+			const auto Priority = Record->Priority == EStaticMeshCompilationPriority::Interactive ? Tasks::ETaskPriority::PoolHigh : Tasks::ETaskPriority::PoolLow;
+			auto Task = Durin::Tasks::FTask(Tasks::Launch("StaticMesh.Build", [Slot = std::move(Slot), Work = Record->Work, Hook = PhaseHook, Id = Record->Diagnostic.RequestId, BuilderVersion = Record->Diagnostic.RenderBuilderVersion, bDispatch]() {
 						const auto& Cancellation = Work->Cancellation;
 						try
 						{

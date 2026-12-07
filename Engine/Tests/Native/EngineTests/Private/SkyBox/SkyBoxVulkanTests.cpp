@@ -87,7 +87,7 @@ namespace
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 		do
 		{
-			PumpGameThreadDeferredWork();
+			ProcessThreadUntilIdle();
 			EnqueueRenderCommand("PrepareSkyValidationView", [&](FRHICommandListImmediate& Commands) {
 				FSkyValidationFrame Frame(Commands);
 				const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
@@ -177,7 +177,7 @@ protected:
 		using namespace Durin;
 		InitializeDObjectSystem();
 		if (!IsTaskSchedulerRunning()) ASSERT_TRUE(InitializeTaskScheduler(2));
-		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		InitializeAssetCompilingManager();
 		FModuleManager::Get().LoadModuleChecked("RenderCore");
 		ASSERT_TRUE(RHIInit(Tests::GetVulkanEngineTestInitializationContext()));
@@ -326,14 +326,14 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 	Durin::FRHITexture* InitialCubeTarget =
 		ObservedCubeTarget->load(std::memory_order_acquire);
 	ASSERT_NE(InitialCubeTarget, nullptr);
-	Durin::PumpGameThreadDeferredWork();
+	Durin::ProcessThreadUntilIdle();
 	ASSERT_FALSE(CubeResult.Asset->HasPendingRenderResourceInitialization());
 
 	CubeResult.Asset->PostEditChange();
 	ASSERT_TRUE(CubeResult.Asset->FinishCachePlatformData());
 	EXPECT_EQ(CubeResult.Asset->GetTextureReferenceRHI(), CubeReference);
 	Durin::FlushRenderingCommands();
-	Durin::PumpGameThreadDeferredWork();
+	Durin::ProcessThreadUntilIdle();
 	ASSERT_NE(CubeResult.Asset->GetResource(), nullptr);
 	EXPECT_TRUE(CubeResult.Asset->GetResource()->GetTextureRHI_GameThread());
 	EXPECT_FALSE(CubeResult.Asset->HasPendingRenderResourceInitialization());

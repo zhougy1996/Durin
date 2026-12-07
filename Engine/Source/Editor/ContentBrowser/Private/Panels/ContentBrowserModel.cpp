@@ -147,7 +147,7 @@ namespace Durin::ContentBrowser::Private
 			if (Lifetime.expired()) return bPublished;
 			if (ItemsRequest != Request || ActiveItemsRequest != Request) return bPublished;
 			if (!Work) { CancelPendingSnapshots(); return false; }
-			ItemsTask = Tasks::LaunchTask("ContentBrowser.Items", CaptureSnapshot(std::move(Work)),
+			ItemsTask = Tasks::Launch("ContentBrowser.Items", CaptureSnapshot(std::move(Work)),
 				RegisterTaskAttribution("ContentBrowser", "Items"));
 
 		}
@@ -184,7 +184,7 @@ namespace Durin::ContentBrowser::Private
 			if (Lifetime.expired()) return bPublished;
 			if (TreeCancellation != Cancellation || Cancellation->IsCanceled()) return bPublished;
 			if (!Work) { CancelPendingSnapshots(); return bPublished; }
-			TreeTask = Tasks::LaunchTask("ContentBrowser.Directory", CaptureSnapshot(std::move(Work)),
+			TreeTask = Tasks::Launch("ContentBrowser.Directory", CaptureSnapshot(std::move(Work)),
 				RegisterTaskAttribution("ContentBrowser", "Directory"));
 
 		}

@@ -9,7 +9,7 @@ namespace Durin::Tasks
 	class CORE_API FTaskConcurrencyLimiter final
 	{
 	public:
-		explicit FTaskConcurrencyLimiter(uint32 MaxConcurrency, ETaskPriority Priority = ETaskPriority::Normal);
+		explicit FTaskConcurrencyLimiter(uint32 MaxConcurrency, EQueuedWorkPriority Priority = EQueuedWorkPriority::Normal);
 		~FTaskConcurrencyLimiter();
 		FTaskConcurrencyLimiter(const FTaskConcurrencyLimiter&) = delete;
 		auto operator=(const FTaskConcurrencyLimiter&) -> FTaskConcurrencyLimiter& = delete;
@@ -37,7 +37,7 @@ namespace Durin::Tasks
 
 	private:
 		static auto GetCurrentSlot() -> uint32;
-		const ETaskPriority Priority;
+		const EQueuedWorkPriority Priority;
 		std::shared_ptr<Private::FTaskConcurrencyLimiterState> State;
 	};
 }

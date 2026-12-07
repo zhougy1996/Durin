@@ -163,7 +163,7 @@ namespace
 		ASSERT_TRUE(WaitUntil([&] { return Cache->Reads.load() >= 2; }, std::chrono::seconds(5)));
 		ASSERT_EQ(2u, Cache->Reads.load());
 		EXPECT_EQ(0u, GetMeshBuildDiagnosticsForTests().AdmittedBuildCount);
-		auto Marker = Tasks::LaunchTask("MeshOwnerReleasedWorkers", [] {});
+		auto Marker = Tasks::Launch("MeshOwnerReleasedWorkers", [] {});
 		ASSERT_TRUE(WaitUntil([&] { return Marker.IsCompleted(); }, std::chrono::seconds(2)));
 		ASSERT_TRUE(Marker.IsCompleted());
 		EXPECT_TRUE(Marker.IsCompleted());
@@ -293,7 +293,7 @@ namespace
 		ASSERT_EQ(2u, Cache->Reads.load());
 		// Two suspended Cube owners retain their slots; the third stays queued.
 		EXPECT_EQ(3u, FAssetCompilingManager::Get().GetNumRemainingAssets());
-		auto Marker = Tasks::LaunchTask("CubeOwnerReleasedWorkers", [] {});
+		auto Marker = Tasks::Launch("CubeOwnerReleasedWorkers", [] {});
 		ASSERT_TRUE(WaitUntil([&] { return Marker.IsCompleted(); }, std::chrono::seconds(2)));
 		ASSERT_TRUE(Marker.IsCompleted());
 		EXPECT_TRUE(Marker.IsCompleted());
@@ -368,12 +368,12 @@ namespace
 		ASSERT_TRUE(Mounts.IsValid());
 		FPilotLifecycle Lifetime;
 		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 2, .TaskWarningThreshold = 8, .NumBlockingIOThreads = 3}));
-		ASSERT_TRUE(InitializeGameThreadDeferredExecutor({.QueuedEntriesWarningThreshold = 1, .QueuedBytesWarningThreshold = 64, .EntryBytesWarningThreshold = 64}));
+		ASSERT_TRUE(InitializeGameThreadTaskExecutor({.QueuedEntriesWarningThreshold = 1, .QueuedBytesWarningThreshold = 64, .EntryBytesWarningThreshold = 64}));
 		InitializeAssetCompilingManager();
 		FModuleManager::Get().LoadModuleChecked("TextureCompressor");
-		auto Root = Durin::Tasks::FTask(Tasks::LaunchTask("TextureSaturationRoot", [] {}));
+		auto Root = Durin::Tasks::FTask(Tasks::Launch("TextureSaturationRoot", [] {}));
 		ASSERT_TRUE(Root.Wait());
-		auto Deferred = Durin::Tasks::FTask(Tasks::LaunchTask(DURIN_SOURCE_LOCATION, [Root](){}, Root, Tasks::ETaskThread::GameThread));
+		auto Deferred = Durin::Tasks::FTask(Tasks::Launch(DURIN_SOURCE_LOCATION, [Root](){}, Root, Tasks::ETaskPriority::GameThreadNormal));
 		ASSERT_TRUE(Deferred.IsValid());
 		Testing::RegisterMountPointForTests("/AsyncPilot/", (Testing::GetTestWorkDirectory() / "LargeContent").generic_string() + "/");
 		ExerciseStaticMeshOwnerBridge();
@@ -413,7 +413,7 @@ namespace
 			ASSERT_TRUE(WaitUntil([&] { return Cache->Reads.load() >= 2; }, std::chrono::seconds(5)));
 			ASSERT_EQ(2u, Cache->Reads.load());
 			// Both owner slots are suspended in I/O; the two Core workers remain usable.
-			auto Marker = Tasks::LaunchTask("TextureOwnerReleasedWorkers", [] { return 42; });
+			auto Marker = Tasks::Launch("TextureOwnerReleasedWorkers", [] { return 42; });
 			ASSERT_TRUE(WaitUntil([&] { return Marker.IsCompleted(); }, std::chrono::seconds(2)));
 			ASSERT_TRUE(Marker.IsCompleted());
 			EXPECT_TRUE(Marker.IsCompleted());
@@ -488,7 +488,7 @@ namespace
 		EXPECT_GT(AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture).Metrics.ResultBytes, 64u);
 		EXPECT_FALSE(Deferred.IsCompleted());
 		EXPECT_EQ(0u, FAssetCompilingManager::Get().GetNumRemainingAssets());
-		PumpGameThreadDeferredWork({.bUnlimited = true});
+		ProcessThreadUntilIdle();
 		Deferred.Wait();
 
 		// Keep an accepted asynchronous build suspended when the owner and Core shut down.
@@ -558,8 +558,8 @@ namespace
 		ASSERT_EQ(1u, ShutdownMeshCache->Reads.load());
 		EXPECT_EQ(3u, GetMeshBuildDiagnosticsForTests().OutstandingRecords);
 
-		Blockers[0] = Durin::Tasks::FTask(Tasks::LaunchTask("HoldTextureWorkerA", [&] { HoldWorker(StartedA); }));
-		Blockers[1] = Durin::Tasks::FTask(Tasks::LaunchTask("HoldTextureWorkerB", [&] { HoldWorker(StartedB); }));
+		Blockers[0] = Durin::Tasks::FTask(Tasks::Launch("HoldTextureWorkerA", [&] { HoldWorker(StartedA); }));
+		Blockers[1] = Durin::Tasks::FTask(Tasks::Launch("HoldTextureWorkerB", [&] { HoldWorker(StartedB); }));
 		ASSERT_TRUE(StartedA.WaitFor(1.0));
 		ASSERT_TRUE(StartedB.WaitFor(1.0));
 		Testing::RegisterMountPointForTests("/AsyncPilot/", (Testing::GetTestWorkDirectory() / "ShutdownContent").generic_string() + "/");
@@ -567,7 +567,7 @@ namespace
 		// Requests accepted below must still receive failure/cancellation delivery.
 		for (uint32 Index = 2; Index < Blockers.size(); ++Index)
 		{
-			Blockers[Index] = Durin::Tasks::FTask(Tasks::LaunchTask("FillTextureScheduler", [] {}));
+			Blockers[Index] = Durin::Tasks::FTask(Tasks::Launch("FillTextureScheduler", [] {}));
 			ASSERT_TRUE(Blockers[Index].IsValid());
 		}
 		auto ImageResult2 = Image::FImage::TryCreate({.Width = 1, .Height = 1,
@@ -612,10 +612,10 @@ namespace
 		// Scheduler thresholds do not reject queued owner work.
 		for (uint32 Index = 2; Index < 6; ++Index)
 		{
-			Blockers[Index] = Durin::Tasks::FTask(Tasks::LaunchTask("FillTextureShutdown", [] {}));
+			Blockers[Index] = Durin::Tasks::FTask(Tasks::Launch("FillTextureShutdown", [] {}));
 			ASSERT_TRUE(Blockers[Index].IsValid());
 		}
-		EXPECT_TRUE(Durin::Tasks::FTask(Tasks::LaunchTask("SaturatedTextureShutdown", [] {})).IsValid());
+		EXPECT_TRUE(Durin::Tasks::FTask(Tasks::Launch("SaturatedTextureShutdown", [] {})).IsValid());
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(PendingTextures);
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*HeldTexture);
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*HeldCube);

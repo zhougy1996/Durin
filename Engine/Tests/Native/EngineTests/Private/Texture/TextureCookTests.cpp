@@ -256,7 +256,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 
 	ASSERT_EQ(Durin::GDynamicRHI, nullptr);
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	ASSERT_TRUE(Durin::InitializeGameThreadDeferredExecutor());
+	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
 	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	// Compile the sampling fixture while authored shaders are available.
@@ -389,7 +389,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	const auto CacheDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 	while (!CookedTexture->IsAsyncCacheComplete() && std::chrono::steady_clock::now() < CacheDeadline)
 	{
-		Durin::PumpGameThreadDeferredWork();
+		Durin::ProcessThreadUntilIdle();
 		std::this_thread::yield();
 	}
 	ASSERT_TRUE(CookedTexture->HasPlatformData()); // PostLoad finishes without MapChange or a blocking getter.
@@ -433,7 +433,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	ASSERT_TRUE(OldRequest.IsReady());
 	ASSERT_FALSE(Invalidated->HasPlatformData());
 	Invalidated->SetPlatformData(nullptr); // CPU-product mutation retires the old preparation.
-	for (uint32 Frame = 0; Frame < 4; ++Frame) Durin::PumpGameThreadDeferredWork();
+	for (uint32 Frame = 0; Frame < 4; ++Frame) Durin::ProcessThreadUntilIdle();
 	EXPECT_FALSE(Invalidated->HasPlatformData());
 	EXPECT_FALSE(Invalidated->HasPendingRenderResourceInitialization());
 	EXPECT_EQ(Invalidated->GetResource(), nullptr);
@@ -444,7 +444,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	// Explicit completion installs only this request, without pumping queued work.
 	Durin::Tasks::FTaskEvent QueuedWork("TestTextureWaitIsolation");
 	bool UnrelatedCallbackRan = false;
-	auto Unrelated = Durin::Tasks::LaunchTask("TestTextureWaitIsolation", [&] { UnrelatedCallbackRan = true; }, QueuedWork, Durin::Tasks::ETaskThread::GameThread);
+	auto Unrelated = Durin::Tasks::Launch("TestTextureWaitIsolation", [&] { UnrelatedCallbackRan = true; }, QueuedWork, Durin::Tasks::ETaskPriority::GameThreadNormal);
 	QueuedWork.Trigger();
 	ASSERT_TRUE(Invalidated->FinishCachePlatformData(10.0));
 	EXPECT_FALSE(UnrelatedCallbackRan);
@@ -453,7 +453,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	const auto InstalledRetry = Invalidated->GetPlatformDataShared();
 	EXPECT_TRUE(Invalidated->FinishCachePlatformData(0.0));
 	EXPECT_EQ(Invalidated->GetPlatformDataShared(), InstalledRetry);
-	Durin::PumpGameThreadDeferredWork();
+	Durin::ProcessThreadUntilIdle();
 	EXPECT_TRUE(UnrelatedCallbackRan);
 	EXPECT_EQ(Invalidated->GetPlatformDataShared(), InstalledRetry); // Late wakeup does not install twice.
 	auto* Retired = Invalidated.Get(); Invalidated.Reset(); Durin::MarkAsGarbage(Retired); Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -753,7 +753,7 @@ namespace
 		ASSERT_NE(Texture->GetResource(), nullptr);
 		ASSERT_TRUE(Texture->GetResource()->GetTextureRHI_GameThread());
 		const auto CompletedAllocation = Texture->GetResource()->GetTextureRHI_GameThread();
-		Durin::PumpGameThreadDeferredWork({.MaxCallbacks = 1});
+		Durin::ProcessThreadUntilIdle();
 		EXPECT_EQ(Texture->GetResource()->GetTextureRHI_GameThread(), CompletedAllocation);
 		EXPECT_EQ(Texture->GetTextureReferenceRHI(), StableReference);
 		EXPECT_NE(Texture->GetResource(), nullptr);
@@ -773,7 +773,7 @@ namespace
 		// without executing unrelated GameThread callbacks.
 		Durin::Tasks::FTaskEvent Gate("TextureResourceJoinIsolation");
 		auto CallbackRan = std::make_shared<std::atomic_bool>(false);
-		auto Unrelated = Durin::Tasks::LaunchTask("TextureResourceJoinIsolation", [CallbackRan] { *CallbackRan = true; }, Gate, Durin::Tasks::ETaskThread::GameThread);
+		auto Unrelated = Durin::Tasks::Launch("TextureResourceJoinIsolation", [CallbackRan] { *CallbackRan = true; }, Gate, Durin::Tasks::ETaskPriority::GameThreadNormal);
 		Gate.Trigger();
 		Durin::FRenderCommandFence ResourceFence;
 		Texture->UpdateResource();
@@ -790,7 +790,7 @@ namespace
 		ResourceFence.Wait();
 		const auto JoinedAllocation = Texture->GetResource()->GetTextureRHI_GameThread();
 		ASSERT_TRUE(JoinedAllocation);
-		Durin::PumpGameThreadDeferredWork();
+		Durin::ProcessThreadUntilIdle();
 		EXPECT_TRUE(*CallbackRan);
 		EXPECT_EQ(Texture->GetResource()->GetTextureRHI_GameThread(), JoinedAllocation); // Deferred callbacks cannot alter the completed allocation.
 		EXPECT_FALSE(Texture->HasPendingRenderResourceInitialization());
@@ -813,7 +813,7 @@ namespace
 		Durin::MarkAsGarbage(Texture);
 		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 		Durin::FlushRenderingCommands();
-		Durin::PumpGameThreadDeferredWork();
+		Durin::ProcessThreadUntilIdle();
 	}
 }
 
@@ -822,7 +822,7 @@ TEST(FTextureResourceLifetimeIntegrationTests, OrderedUpdatesPublishAndRetireAcr
 	InitializeDObjectSystem();
 	ASSERT_TRUE(Durin::InitializeTaskScheduler());
 	Durin::FModuleManager::Get().LoadModule("RenderCore");
-	ASSERT_TRUE(Durin::InitializeGameThreadDeferredExecutor());
+	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
 	Durin::RHIInit(Durin::Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(Durin::GDynamicRHI, nullptr);
 	Durin::InitRenderingThread();
@@ -855,7 +855,7 @@ TEST(FTextureResourceLifetimeIntegrationTests, OrderedUpdatesPublishAndRetireAcr
 	Unblock.join();
 	EXPECT_TRUE(bClosedWithoutRenderProgress);
 	Durin::FlushRenderingCommands();
-	Durin::PumpGameThreadDeferredWork();
+	Durin::ProcessThreadUntilIdle();
 	// GPU updates and retirement remain operational after task admission closes.
 	auto* Draining = Durin::NewObject<Durin::DTexture2D>();
 	Durin::AddToRoot(Draining);
@@ -881,7 +881,7 @@ TEST(FTextureResourceLifetimeIntegrationTests, OrderedUpdatesPublishAndRetireAcr
 	Durin::FlushRenderingCommands();
 
 	ASSERT_TRUE(Durin::InitializeTaskScheduler());
-	ASSERT_TRUE(Durin::InitializeGameThreadDeferredExecutor());
+	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
 	auto* Canceled = Durin::NewObject<Durin::DTexture2D>();
 	Durin::AddToRoot(Canceled);
 	InstallUpdateInput(*Canceled, std::byte{0x66});
@@ -898,7 +898,7 @@ TEST(FTextureResourceLifetimeIntegrationTests, OrderedUpdatesPublishAndRetireAcr
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	Durin::FlushRenderingCommands();
 	ASSERT_TRUE(Durin::InitializeTaskScheduler());
-	ASSERT_TRUE(Durin::InitializeGameThreadDeferredExecutor());
+	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
 	Durin::EnqueueRenderCommand("EndOwnedTextureFrame", [](Durin::FRHICommandListImmediate& Commands) {
 		Durin::GDynamicRHI->RHIEndFrame_RenderThread(Commands);
 	});
@@ -907,7 +907,7 @@ TEST(FTextureResourceLifetimeIntegrationTests, OrderedUpdatesPublishAndRetireAcr
 	auto* Rejected = Durin::NewObject<Durin::DTexture2D>();
 	InstallUpdateInput(*Rejected, std::byte{0x44});
 	Rejected->UpdateResource();
-	Durin::PumpGameThreadDeferredWork();
+	Durin::ProcessThreadUntilIdle();
 	EXPECT_EQ(Rejected->GetResource(), nullptr);
 	EXPECT_FALSE(Rejected->HasPendingRenderResourceInitialization());
 	Durin::MarkAsGarbage(Rejected);

@@ -77,7 +77,7 @@ auto main(int Count, char** Args) -> int
 	GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 	GIsGameThreadIdInitialized = true;
 	FNameInit();
-	if (!InitializeTaskScheduler(2) || !InitializeGameThreadDeferredExecutor())
+	if (!InitializeTaskScheduler(2) || !InitializeGameThreadTaskExecutor())
 		return 1;
 	InitializeAssetCompilingManager();
 	FCompilationCleanup Cleanup;

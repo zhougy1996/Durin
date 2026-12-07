@@ -9,35 +9,53 @@ Last reviewed: 2026-11-28
 ## Construction And Acceptance
 
 `Threading/Task.h` defines the ordinary API in `Durin::Tasks`.
-`LaunchTask(Name, Callable)` returns `TTask<T>` directly,
+`Tasks::Launch(Name, Callable)` returns `TTask<T>` directly,
 including `TTask<void>` for a void callable. `Tasks::FTask` is the public generic
 completion handle, an alias of `Tasks::Private::FTaskHandle`, and can observe any
 task or event without a typed result accessor. Callables accept no arguments.
 Cancellation tokens and input handles are captured explicitly. Dependent bodies capture the input handles
 they need and inspect their states before accessing results.
 Use a descriptive name or `DURIN_SOURCE_LOCATION` (the call site's file and line).
-`LaunchTask` defaults to a Worker task. Tasks participate in the process scheduler
+`Tasks::Launch` defaults to a Worker task. Tasks participate in the process scheduler
 lifetime. Ordinary resource owners keep
 their task handles and completion events, stop their own producer admission,
 then cancel/wait the accepted work before releasing captures or resource state.
 There is no general task-group or group-join facade.
-Pass `ETaskThread::BlockingIO` to `LaunchTask` to run blocking work on the internal I/O pool.
-Pass `ETaskThread::GameThread` to `LaunchTask` for a body that requires GameThread affinity.
-GameThread waits may take a ready task from the queue while helping its dependency graph.
-Use `ETaskThread::GameThreadDeferred` for work that must run at a host pump boundary.
-The frame pump serves both targets by priority and original enqueue order within
-each priority, under one frame budget. Affinity waits select from the GameThread
-entries directly, leaving deferred callbacks for the host pump.
-Use `ETaskThread::RenderThread_Local` in the same position for work that must run
-on the rendering thread and can run while it waits for tasks.
+Ordinary and pipe launches take one `Tasks::ETaskPriority` after the callable
+or prerequisites. `PoolNormal` is the default. `PoolLow` and `PoolHigh`
+select the other worker lanes. `GameThreadNormal` and `GameThreadHigh` select
+the installed Game main queue. `RenderThreadNormal` and `RenderThreadHigh` select
+Render main. If no render owner is installed, admission binds the task to Game
+main at the same priority and requires an installed Game executor. The handle
+reports the bound target, including after a subsequent render-thread restart.
+`RHIThreadNormal` and `RHIThreadHigh` bind to dedicated RHI main, then
+Render main or Game main when the respective owner is absent. A draining
+owner rejects new tasks until it is unpublished. CPU tasks share the physical
+owner with ordered commands. Only RHI submissions advance the submission serial.
+`Inline` executes on the thread releasing the
+final prerequisite, or during launch when already ready. All schedules preserve
+typed results and nested completion. Core resolves the schedule once at launch.
+Task handles return the original public launch choice from `GetPriority()`, including after executor fallback or pool reprioritization. Empty handles, events and launches without a public priority return `ETaskPriority::Unknown`. Launch rejects this value.
+Blocking I/O, concurrency limiters and thread pools
+share `EQueuedWorkPriority` from `Threading/QueuedWorkPriority.h`.
+
+Use `Tasks::LaunchBlockingIO` for blocking disk work. Use `GameThreadNormal`
+for main-thread publication, including AssetRegistry query events and the
+MainFrame audit's worker-dependent terminal update. These callbacks may run
+during a Game main wait or a frame pump. Game, Render and RHI each attach one
+Core `FNamedTaskThread` with independent main/local queues and wait subscriptions.
+Each main and local queue supports High and Normal. Named tasks requested at
+Low use Normal, including priority changes. On Game, Render and RHI, `ProcessThreadUntilIdle` services the selected attached owner's main or local task queue, taking High before Normal and preserving FIFO order within a lane. The returned `uint64` counts entries removed from the selected queue, including tasks previously claimed by a waiter. Game queue diagnostics record the callbacks actually executed and the elapsed pump time. Ordered Render and RHI commands remain under host-loop control. Recursive task pumps return without processing entries. The host installs the Game owner with `InitializeGameThreadTaskExecutor`. Each frame calls `ProcessThreadUntilIdle(GameThread)` (the default queue). It processes ready entries, including work enqueued during callbacks, until a dequeue finds the queue empty. Work that becomes ready later waits for another pump. Select `GameThread_Local` explicitly to service local work. Producers can sample admission with `IsGameThreadAcceptingTasks`. The scheduler rechecks admission when accepting the task.
+Queue owners can address Game, Render and RHI local queues through the private queue
+launch header.
 Domain queues own their admission policy. Accepted producer and publication tasks
 retain their scheduler participation through ordinary terminal publication.
 Asset compilation uses explicit operation completion dependencies as
 defined in [Derived Data Build](../Assets/Build/DerivedDataBuild.md).
-Launching a child with `LaunchTask` does not add a
+Launching a child with `Tasks::Launch` does not add a
 parent completion dependency. Use `AddNested` when parent completion must include
 that child.
-Children use the same `LaunchTask` API as roots. Capture the same cancellation token by reference
+Children use the same `Tasks::Launch` API as roots. Capture the same cancellation token by reference
 when cancellation should be shared; the caller must keep it alive until all captures retire. `AddNested` affects
 completion only and does not forward cancellation. There is no context or
 child-launch facade.
@@ -48,8 +66,8 @@ return admission errors or failed surrogate tasks
 when scheduler thresholds are exceeded. They do not retry, wait for capacity,
 or run a callable inline. Acceptance does not promise execution success.
 
-Launch arguments follow the order name, callable, optional prerequisites, optional thread,
-optional priority, and optional attribution. Priority defaults to Normal and may be omitted
+Launch arguments follow the order name, callable, optional prerequisites, optional schedule,
+and optional attribution. The default schedule may be omitted for a root
 when passing attribution. Ordinary callers do
 not declare scheduler capture/result byte budgets. Actual domain payload limits
 and producer throttling belong to resource owners; see
@@ -70,7 +88,7 @@ The scheduler derives execution progress for aggregate accounting and long-wait 
 ## Storage And Execution Limits
 
 Accepted waiting/ready nodes remain in scheduler lifetime tracking.
-Worker ready queues and the deferred queue own their callable storage until
+Worker ready queues and named queues own their callable storage until
 execution. Cancellation requests do not release
 waiting or ready nodes. There is no untracked overflow queue.
 Pending storage can grow with accepted work; this is not an unlimited-memory
@@ -82,7 +100,6 @@ These are diagnostic thresholds only; neither rejects nor delays tasks. CPU and
 blocking-I/O execution uses the installed thread pools. Explicit limits on a
 selected set of Worker tasks belong to `FTaskConcurrencyLimiter` below.
 
-The deferred executor retains its frame time/item budget, priorities and FIFO.
 Core does not merge or replace queued tasks by key. Request freshness and request
 coalescing belong to the domain owner: use serial checks in publication bodies,
 or retain the latest payload behind one owner-managed publication task when
@@ -92,7 +109,7 @@ automatic generation-expiry outcome. `QueuedEntriesWarningThreshold` (1,024),
 `QueuedBytesWarningThreshold` (8 MiB), and `EntryBytesWarningThreshold` (1 MiB)
 only report overload. Accepted entries remain queued beyond them. Storage is
 estimated consistently for every entry; callers do not declare admission budgets.
-Domain payload budgets remain with their resource owners. Deferred shutdown and
+Domain payload budgets remain with their resource owners. Game shutdown and
 selected module drain see the entire accepted queue.
 
 `FTaskSchedulerDiagnostics::ExecutorStorage` is indexed by `Tasks::ETaskThread`.
@@ -109,13 +126,11 @@ captures and results, and is not process RSS. No separate callable or result byt
 histograms or lifetime byte callbacks are maintained. Shared prerequisite results
 are not charged again as continuation payloads. Existing attribution gauges
 distinguish waiting, queued, running and nonterminal nodes and report payload peaks.
-Deferred diagnostics include current/peak retained queue storage, queue depth
+Game queue diagnostics include current/peak retained queue storage, queue depth
 and crossings of configured count/byte thresholds. GameThread enqueue and dequeue
-update these counters under the queue lock. The host pump checks the selected
-entry for terminal state and releases its byte reservation before running the
-callback. Requesting cancellation keeps a pending callback in its original
+update these counters under the queue lock. The host pump releases the selected entry's byte reservation on dequeue. If a waiter already claimed its body, the pump counts the skipped entry even when nested completion is pending. Requesting cancellation keeps a pending callback in its original
 position so it can observe the request. Reading diagnostics examines only the
-six priority lane heads to determine the oldest entry.
+first task in each of the four priority lanes to determine the oldest entry. Internal return requests are excluded from task counts and ages.
 Terminal publication removes scheduler tracking exactly once; retained
 terminal handles/results have separate lifetimes.
 
@@ -253,10 +268,10 @@ following [UE task composition](https://dev.epicgames.com/documentation/en-us/un
 There are no Tasks Then, ThenCompleted or WhenAll helpers, or private continuation
 submission paths. Standalone Future continuations are described below.
 
-`LaunchTask(Name, Callable, Dependency)` accepts a task, event,
+`Tasks::Launch(Name, Callable, Dependency)` accepts a task, event,
 or generic `FTask` directly, or a vector, array, or span of these types.
 `Prerequisites(A, B, ...)` creates an owning array of `FTask` handles for mixed
-typed tasks, generic handles, and events. `LaunchTask` and `FPipe::Launch`
+typed tasks, generic handles, and events. `Tasks::Launch` and `FPipe::Launch`
 register these dependencies before returning. Results remain available through
 the original handles.
 Task and event handles expose `Wait()`. `Wait(Collection)` accepts the same collections
@@ -304,8 +319,8 @@ from traversal or conversion after admission is a fatal task contract violation.
 their positions during registration. Repeated handles register one unlock per occurrence. An input already
 closed at registration satisfies that position immediately. The dependent becomes
 ready once all positions are satisfied and the launch lock is released.
-A plain Worker launch accepts `LaunchTask(Name, Callable, Attribution)` at normal
-priority. When specifying prerequisites or a thread target, pass the priority
+A plain Worker launch accepts `Tasks::Launch(Name, Callable, Attribution)` at normal
+priority. When specifying prerequisites, pass the schedule
 before any explicit attribution. A dependent can retain its producer's owner/category
 by passing that attribution. Otherwise ordinary launch
 inherits the current executing task's attribution, where available.
@@ -323,7 +338,7 @@ does not register work for scheduler drain. Readiness alone never proves produce
 
 There is no public completion source or detached data-only task constructor.
 Ready data uses MakeReadyFuture; scheduled work that returns a constant is an
-ordinary LaunchTask with normal scheduler lifetime and dependency rules. No
+ordinary Tasks::Launch with normal scheduler lifetime and dependency rules. No
 observation-only MakeReadyTask helper is exposed.
 
 ## Standalone Futures
@@ -400,9 +415,9 @@ task scheduling.
 ## Serial Pipes
 
 `Threading/TaskPipe.h` provides noncopyable, nonmovable `Tasks::FPipe`.
-`Launch(Name, Callable[, Prerequisites][, Priority[, Attribution]])` returns the same
+`Launch(Name, Callable[, Prerequisites][, Schedule[, Attribution]])` returns the same
 typed task and preserves ordinary result and cooperative cancellation
-semantics. Pipes currently dispatch Worker tasks with the existing priority set.
+semantics. Each pipe item chooses its own schedule. Its successor waits for its full completion even when the execution target changes.
 Construction allocates no task or queue; the pipe owns its current tail and tracks the count
 of all outstanding tasks, including tasks still waiting on prerequisites. Each closing
 node clears the tail only if it still owns that position, before decrementing the count.
@@ -574,35 +589,48 @@ interrupted, so a helping wait may exceed its timeout. NaN is treated as zero.
 
 During retraction each unfinished node checks the executing physical thread.
 Core diagnoses the current body or a suspended same-thread task when encountered during the attempt.
-Core also rejects a GameThread wait on an open host-phase callback because only
-a host pump may run it. Other executors and external events can make independent
+A GameThread wait may claim a ready Game dependency on its bound queue. Other executors and external events can make independent
 progress. Callers express cross-thread order with prerequisites and avoid mutual
 synchronous waits.
 
-Launch work that must execute on the rendering thread with
-`Tasks::LaunchTask(Name, Body, Tasks::ETaskThread::RenderThread_Local)`.
-RenderCore services this FIFO during its main loop. Its owning render thread can
+Internal render-local work uses
+`Tasks::Private::LaunchOnQueue(Name, Body, Tasks::ETaskThread::RenderThread_Local)`.
+RenderCore services the high-priority lane first and takes the oldest entry in
+each lane. Render-local submissions default to the normal lane. The owning render thread can
 also claim a ready local task by identity during targeted retraction. Main render
-commands keep their batch order and run exclusively in the main loop.
+commands share the Render main normal FIFO with ready normal tasks. Ready high
+tasks run first. The main loop services a bounded batch and then offers the
+local queue a turn. Only the main loop executes queued commands. A Render main
+wait can claim a named task by identity or service eligible main tasks, including
+when an ordered command is pending. Render local waits service local tasks.
+An ordered render fence covers normal work enqueued before its command. A task
+still waiting on prerequisites enters the FIFO only when ready.
 While a named wait services its queue, eligible arrivals wake its private wait
 signal. A queue arrival alone allows another dequeue. Changes to the observed task
 graph retry targeted execution, and terminal publication ends the wait. Returning
 or timing out detaches the queue subscription before the signal is released.
 The render main loop has its own wake signal for main commands and local arrivals.
-The queue belongs to one render-thread lifetime. Shutdown closes local admission,
-services GameThread prerequisites, and waits for accepted local tasks before joining
-the render thread. Owners must signal external prerequisites during the drain.
+Before stopping Render or beginning RHI drain, producers stop submitting work,
+release external prerequisites and wait for their named main/local tasks. Closing
+admission checks that those tasks have published completion. A pending task is
+reported with its name and ID. Render shutdown fences ordered commands, then
+joins the consumer. RHI drain retires accepted replay entries on the RHI thread.
+Closing either owner leaves unrelated tasks on the caller's queues for their
+normal service points. The global Game shutdown protocol is described below.
 Timed waits, including an explicit infinite timeout,
 and collection waits execute only eligible tasks in the target graph. An untimed
-single-task wait on a task targeting the caller's named thread first helps that
-graph. If the target remains incomplete, the outer wait may service other affinity
-tasks on the owning queue. Host-phase callbacks require an explicit pump.
-Render-side synchronous bridges can select this queue processing for Worker targets.
-Nested named callbacks may retract their dependencies but cannot enter another queue loop.
+single-task wait first attempts targeted retraction. If the target remains
+incomplete, an outer wait services the caller's main queue only when the task
+is bound to that same physical Game, Render or RHI owner (main or local). The target registers a completion subsequent that enqueues a return request in the main queue's Normal lane. After registering the subsequent, the wait pumps only the selected main queue until it executes the return request. If a local target becomes ready after initial retraction, its owner must explicitly service or claim it. An already completed or successfully retracted target returns immediately. Timed task waits use the deadline path and do not enqueue a return request.
+Worker, I/O, event and foreign-owner targets use targeted retraction only. Targeted retraction may still claim a local dependency from its actual
+queue. An explicit local wait services local arrivals. Nested named callbacks
+may retract their dependencies. Only an outer wait may drive unrelated work.
+Render command fences use an explicit infinite timeout to wait for their ordered
+signal while leaving Game main tasks queued.
 Retraction in Wait helps only the waited task and its
 transitive execution and nested dependencies. The task state is the queue execution node; scheduler
 dispatch adds no callback wrapper or separate queue-node allocation. Ordinary
-pool callbacks use an adapter. Retraction pins the task node and detaches it in
+pool callbacks use an adapter. After named queue publication, the owning thread can claim a ready body directly using the same atomic execution flag as dequeue. The queue retains its node reference and associated result until dequeue or drain; other references may extend the lifetime further. Capture retirement follows body execution. Pool retraction pins the task node and detaches it in
 constant time under the owning pool's lock;
 there is no ID lookup or queue scan. The priority lanes use owning forward links
 and non-owning backward links, with iterative teardown. Normal dispatch and
@@ -628,8 +656,7 @@ and nested dependencies on the caller, without sleeping for work owned
 by another thread. It returns whether the target is complete; an empty handle
 returns true. It uses the same eligible Worker execution path as ordinary waits,
 without waiting for progress. The same thread and dependency restrictions apply;
-BlockingIO execution still requires BlockingIO authority and deferred callbacks
-are never pumped. Callables may run arbitrarily long, and unrelated queued tasks
+BlockingIO execution still requires BlockingIO authority. Callables may run arbitrarily long, and unrelated queued tasks
 are not executed. A false return does not cancel or fail the target.
 
 Waiting prepares its signal serial before inspection, rechecks
@@ -660,7 +687,7 @@ roots/continuations use three FIFO priority lanes; every eighth dispatch selects
 the oldest lane head across priorities. Worker and blocking-I/O priority changes use the
 pool lock shared by insertion and claim. Enqueue uses the current node priority, a queued
 change moves the item to its new lane, and a change after claim only updates the reported
-priority. Deferred priority policy is separate.
+priority. Game queue order uses the priority at insertion.
 This API retirement does not move existing Worker filesystem workloads to I/O.
 
 `Tasks::ParallelFor(Name, Num, Body)` uses Auto batching. Ranges below 16,384
@@ -715,17 +742,17 @@ usable across lifetimes. Starting during shutdown
 is rejected and scheduler instances never overlap.
 
 `ShutdownTaskSystem()` closes submission, retains internal dispatch, pumps
-deferred work without the frame budget and drains the entire graph before
-uninstalling the adapter and joining pools. Owners request cancellation through their
+Game main and local separately until idle, repeating as accepted dependencies become ready, and drains the entire graph before
+detaching the Game owner and joining pools. Owners request cancellation through their
 own tokens before shutdown; shutdown cannot cancel captured user tokens. Pending external
-signals must still arrive, queued bodies still execute, and deferred work must
+signals must still arrive, queued bodies still execute, and queued Game work must
 still be pumped on GameThread. A closed executor rejects new work during construction. Accepted work runs before its executor closes. Owners reap producers and publications even when their results report a business error.
-The deferred adapter retains internal dispatch until the accepted graph is
+The Game owner retains internal dispatch until the accepted graph is
 terminal, including completion publications from external producers and capture
-destructors during shutdown. Only then is its queue closed and uninstalled. Deferred queue diagnostics return
+destructors during shutdown. Only then is its queue closed and uninstalled. Game queue diagnostics return
 default values while uninstalled. Reinstalling starts fresh counters and reopens the queue for submissions.
-Worker-only owners may use `ShutdownTaskScheduler()` to drain accepted work. Recursive deferred pump or
-shutdown from a deferred callback is rejected. Queue depth, running bodies and
+Worker-only owners may use `ShutdownTaskScheduler()` to drain accepted work. Recursive Game pumping or
+shutdown from a Game callback is rejected. Queue depth, running bodies and
 tracked task counts are zero at successful shutdown.
 
 Attribution uses process-lifetime low-cardinality owner/category labels with
@@ -761,7 +788,7 @@ See [CPU Profiling](../../Development/Build/Profiling.md).
 - `Engine/Source/Runtime/Launch/Private/EngineLoop.cpp`
 
 CoreConcurrencyTests groups ordinary task API coverage in TaskTests.cpp,
-scheduler/diagnostic/deferred execution in TaskSchedulerTests.cpp, and primitive
+scheduler/diagnostic/Game execution in TaskSchedulerTests.cpp, and primitive
 thread/event/pool behavior in ThreadingTests.cpp. Pipe, concurrency limiter and
 lifecycle/retirement coverage have separate files. Their existing test suite/case
 names are preserved; moving a test does not change its filter or behavioral contract.

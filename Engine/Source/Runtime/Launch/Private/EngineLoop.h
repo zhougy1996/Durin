@@ -52,7 +52,6 @@ namespace Durin
 		EEngineLoopState State = EEngineLoopState::Uninitialized;
 		EInteractiveFrameState FrameState = EInteractiveFrameState::Idle;
 		bool bLoggerStarted = false;
-		bool bGameThreadDeferredExecutorStarted = false;
 		bool bInitializationCancelled = false;
 		std::string ProjectAdmissionError;
 	};

@@ -3857,7 +3857,7 @@ TEST(FAssetBuildSchedulerTests, NestedDependencyRetainsRetirementButReleasesExec
 		~FRelease() { Trigger(); if (Task.IsValid()) (void)Task.Wait(); }
 	} Release{Dependency, Task};
 	Scheduler.Enqueue(false, 100, [&](auto Slot) {
-		Task = Tasks::LaunchTask("AssetBudget.Dispatch", [Slot = std::move(Slot), &Dependency, &BodyExited] {
+		Task = Tasks::Launch("AssetBudget.Dispatch", [Slot = std::move(Slot), &Dependency, &BodyExited] {
 			Tasks::AddNested(Dependency);
 			BodyExited.Trigger();
 		});
@@ -3895,7 +3895,7 @@ TEST(FAssetBuildSchedulerTests, ExplicitCancellationKeepsMemoryUntilCooperativeE
 	Tasks::FCancellationToken Cancellation;
 	bool Entered = false;
 	Scheduler.Enqueue(false, 100, [&](auto Slot) {
-		Task = Tasks::LaunchTask("AssetBudget.Canceled", [Slot = std::move(Slot), &Entered, &Cancellation] {
+		Task = Tasks::Launch("AssetBudget.Canceled", [Slot = std::move(Slot), &Entered, &Cancellation] {
 			EXPECT_TRUE(Cancellation.IsCanceled()); Entered = true;
 		}, Prerequisite);
 		return true;

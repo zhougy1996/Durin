@@ -92,7 +92,7 @@ namespace
 		{
 			Testing::InitializeDObjectSystemForTests();
 			ASSERT_TRUE(InitializeTaskScheduler(2));
-			ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+			ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 			PackageSavePrivate::SetAsyncSaveAdmission(true);
 			Root = Testing::CreateTestFixtureDirectory("PackagePersistence");
 			Testing::RegisterMountPointForTests("/Persistence/", Root.generic_string() + "/");
@@ -318,10 +318,10 @@ TEST_F(FPackagePersistenceTests, RejectedPublicationDoesNotWaitForOccupiedIoWork
 		~FRelease() { Event.Trigger(); for (const auto& Task : Tasks) Task.Wait(); }
 	} Resume{Release, Blockers};
 	for (uint32 Index = 0; Index < WorkerCount; ++Index)
-		Blockers.push_back(Tasks::LaunchTask(DURIN_SOURCE_LOCATION, [&] {
+		Blockers.push_back(Tasks::LaunchBlockingIO(DURIN_SOURCE_LOCATION, [&] {
 			if (Entered.fetch_add(1) + 1 == WorkerCount) Started.Trigger();
 			Release.Wait();
-		}, Tasks::ETaskThread::BlockingIO));
+		}));
 	ASSERT_TRUE(Started.WaitFor(5));
 	PackageSavePrivate::SetAsyncSavePublicationFaultForTests(PackageSavePrivate::EPublicationFault::RejectAdmission);
 	bool ReturnedWithoutIoProgress = false;
@@ -924,9 +924,9 @@ TEST_F(FPackagePersistenceTests, CapturePreservesOutputOnDefaultDeltaFailure)
 TEST_F(FPackagePersistenceTests, DrainTargetsTypedPublicationAndRejectsReentrantSaves)
 {
 	bool UnrelatedRan = false;
-	auto Unrelated = Tasks::LaunchTask(DURIN_SOURCE_LOCATION, [&] {
+	auto Unrelated = Tasks::Launch(DURIN_SOURCE_LOCATION, [&] {
 		UnrelatedRan = true;
-	}, Tasks::ETaskThread::GameThread);
+	}, Tasks::ETaskPriority::GameThreadNormal);
 	uint32 Destroyed = 0, Calls = 0;
 	std::weak_ptr<int> Weak, IoWeak;
 	std::atomic<bool> IoDestroyed = false;
@@ -991,7 +991,7 @@ static_assert(std::same_as<decltype(DPackage::WaitForAsyncFileWrites()), void>);
 TEST_F(FPackagePersistenceTests, EmptyDiskWaitLeavesGameThreadWorkQueued)
 {
 	bool Ran = false;
-	auto Unrelated = Tasks::LaunchTask("Unrelated to package writes", [&] { Ran = true; }, Tasks::ETaskThread::GameThread);
+	auto Unrelated = Tasks::Launch("Unrelated to package writes", [&] { Ran = true; }, Tasks::ETaskPriority::GameThreadNormal);
 	EXPECT_FALSE(DPackage::HasAsyncFileWrites());
 	DPackage::WaitForAsyncFileWrites();
 	EXPECT_FALSE(Ran);
@@ -1037,10 +1037,10 @@ TEST_F(FPackagePersistenceTests, PublicationRetiresOwnerOnGameThread)
 		});
 		auto Admission = PackageSavePrivate::SubmitAsyncSaveTask(1, [Owner] {},
 			[&](const Tasks::FTask& Disk, const std::shared_ptr<PackageSavePrivate::FAsyncSaveState>&) {
-				Publication = Tasks::LaunchTask(DURIN_SOURCE_LOCATION, [&] {
+				Publication = Tasks::Launch(DURIN_SOURCE_LOCATION, [&] {
 					EXPECT_TRUE(IsInGameThread());
 					++Invoked;
-				}, Disk, Tasks::ETaskThread::GameThread);
+				}, Disk, Tasks::ETaskPriority::GameThreadNormal);
 				return Publication;
 			}, [&, Owner] { EXPECT_TRUE(IsInGameThread()); ++Cleaned; });
 		ASSERT_TRUE(Admission);
@@ -1082,11 +1082,11 @@ TEST_F(FPackagePersistenceTests, DrainFromDeferredCallbackReturnsBusyWithoutStea
 {
 	std::optional<UnifiedError::FError> NestedError;
 	bool Nested = true;
-	auto Callback = Tasks::LaunchTask(DURIN_SOURCE_LOCATION, [&] { Nested = DPackage::DrainAsyncSaves(&NestedError); }, Tasks::ETaskThread::GameThread);
+	auto Callback = Tasks::Launch(DURIN_SOURCE_LOCATION, [&] { Nested = DPackage::DrainAsyncSaves(&NestedError); }, Tasks::ETaskPriority::GameThreadNormal);
 	FPackageWriteResult Admission;
 	auto Save = FSavePackageContext{Options}.SaveAsync(Package);
 	ASSERT_TRUE(Admission);
-	PumpGameThreadDeferredWork({.MaxCallbacks = 1});
+	ProcessThreadUntilIdle();
 	EXPECT_TRUE(Callback.IsCompleted());
 	{
 		EXPECT_FALSE(Nested);
@@ -1105,15 +1105,15 @@ TEST_F(FPackagePersistenceTests, BusinessSkippedPublicationCleanupMayPumpOtherAc
 	uint32 Applied = 0, Skipped = 0, Cleaned = 0;
 	auto Admission = PackageSavePrivate::SubmitAsyncSaveTask(1, [] {},
 		[&](const Tasks::FTask& Disk, const std::shared_ptr<PackageSavePrivate::FAsyncSaveState>&) {
-			Publication = Tasks::LaunchTask(DURIN_SOURCE_LOCATION, [&, SubmittedSerial] {
+			Publication = Tasks::Launch(DURIN_SOURCE_LOCATION, [&, SubmittedSerial] {
 				EXPECT_TRUE(IsInGameThread());
 				if (SubmittedSerial != CurrentSerial) { ++Skipped; return; }
 				++Applied;
-			}, Disk, Tasks::ETaskThread::GameThread);
+			}, Disk, Tasks::ETaskPriority::GameThreadNormal);
 			return Publication;
 		}, [&] {
 			EXPECT_TRUE(IsInGameThread());
-			while (!Other.IsCompleted()) PumpGameThreadDeferredWork({.MaxCallbacks = 1});
+			while (!Other.IsCompleted()) ProcessThreadUntilIdle();
 			{
 				const auto Failure = PackageSavePrivate::CheckAsyncAdmission();
 				EXPECT_TRUE(!Failure && Failure.error().Is(PackageSaveErrors::Busy));
@@ -1125,7 +1125,7 @@ TEST_F(FPackagePersistenceTests, BusinessSkippedPublicationCleanupMayPumpOtherAc
 	DPackage::WaitForAsyncFileWrites();
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
 	while (!Publication.IsCompleted() && std::chrono::steady_clock::now() < Deadline)
-		PumpGameThreadDeferredWork({.MaxCallbacks = 1});
+		ProcessThreadUntilIdle();
 	ASSERT_TRUE(Publication.IsCompleted());
 	EXPECT_TRUE(Publication.IsCompleted());
 	EXPECT_EQ(Applied, 0u);

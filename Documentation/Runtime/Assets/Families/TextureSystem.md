@@ -109,7 +109,7 @@ Automatic publication and explicit completion share the same decode, validation
 and installation logic. Synchronous cooked caching with no request reads,
 decodes and installs CPU data without requiring a task scheduler or deferred
 executor. An existing request is reused rather than decoded twice, and can
-finish without a deferred executor.
+finish without a Game named-thread executor.
 Installed data succeeds without another resource update. Zero only queries
 installed data; negative or non-finite timeouts are rejected. A positive timeout
 bounds waiting on an existing request, without canceling it. Synchronous I/O,
@@ -387,7 +387,7 @@ resource initialization and publication on RenderThread. Each admitted update
 executes in command order. There is no candidate/successor operation, cancellation
 state machine, GPU completion task or GameThread ownership handoff. GPU updates
 need an active RHI and open render-command admission, independently of the task
-scheduler and GameThread deferred executor. CPU asynchronous preparation retains
+scheduler and Game named-thread executor. CPU asynchronous preparation retains
 its existing worker scheduling, invalidation and publication rules.
 
 `ReleaseResource()` queues fallback, release and deferred deletion, retaining

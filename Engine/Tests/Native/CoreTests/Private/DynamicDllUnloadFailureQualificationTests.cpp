@@ -187,7 +187,7 @@ namespace Durin::Tests
 	{
 		FTaskSystemGuard TaskGuard;
 		ASSERT_TRUE(InitializeTaskScheduler(2));
-		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		FFailureHost Host;
 
 		auto HostRegistration =

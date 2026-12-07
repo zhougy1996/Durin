@@ -4,6 +4,8 @@
 #include "Threading/TaskRuntime.h"
 namespace Durin::DerivedData
 {
+	auto ToTaskPriority(ERequestPriority Priority) -> Tasks::ETaskPriority;
+
 	// Internal wait restrictions never form a public request result channel.
 	enum class ERequestWaitResult : uint8 { Completed, WouldBlock };
 	struct FBuildScheduleParams

@@ -12,6 +12,7 @@
 #include "AssetObjectLoadTiming.h"
 #include "Asset/StreamableHandle.h"
 #include "AssetLiveLoadGuard.h"
+#include "AssetRegistry/Catalog.h"
 #include "AssetRegistry/Scan.h"
 #include "AssetMutationRegistryInternal.h"
 #include "AssetRegistry/Publication.h"
@@ -929,13 +930,18 @@ namespace Durin
 	{
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		if (!AssetPrivate::FAssetLiveLoadGuard::Check("Shutdown", "")) return;
-		if (State == EState::Uninitialized || State == EState::Stopped) return;
+		if (State == EState::Uninitialized || State == EState::Stopped)
+		{
+			SetAssetQueryPublicationEnabled(false);
+			return;
+		}
 		StopAcceptingRequests();
 		CancelAsyncLoading();
 		PackageSavePrivate::SetAsyncSaveAdmission(false);
 		std::optional<UnifiedError::FError> DrainError;
 		if (!DPackage::DrainAsyncSaves(&DrainError))
 		{ DURIN_ERROR("Asset shutdown could not drain saves: {}", DrainError->ToString()); return; }
+		SetAssetQueryPublicationEnabled(false);
 		FlushAssetRegistryCaches();
 		GetPackageResourceManager().RetireAllPackages();
 		std::vector<DPackage*> Packages = GetResidentAssetPackages();
@@ -983,6 +989,7 @@ namespace Durin
 		RuntimeConfiguration = std::move(Configuration);
 		PackageSavePrivate::SetAsyncSaveAdmission(true);
 		State = EState::Running;
+		SetAssetQueryPublicationEnabled(true);
 		return {};
 	}
 

@@ -948,7 +948,7 @@ namespace
             const auto Before = Parent.GetNumRecordedCommands();
             FParallelCommandListSet Set(FSceneView{}, Parent);
             bool bPrerequisiteRan = false, bVisited = false;
-            Set.Prerequisites.push_back(Tasks::LaunchTask("Test.DrawPrerequisite", [&] { bPrerequisiteRan = true; }));
+            Set.Prerequisites.push_back(Tasks::Launch("Test.DrawPrerequisite", [&] { bPrerequisiteRan = true; }));
             Set.NewParallelCommandList("Test.ParallelDraw", [&](FRHISubCommandList& Child) {
                 EXPECT_TRUE(bPrerequisiteRan); bVisited = true; Child.FinishRecording();
             });

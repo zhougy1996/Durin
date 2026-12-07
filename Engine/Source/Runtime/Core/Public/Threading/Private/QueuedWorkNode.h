@@ -1,7 +1,8 @@
 #pragma once
 
 #include "Misc/CoreStd.h"
-#include "Threading/QueuedThreadPool.h"
+#include "Templates/RefCounting.h"
+#include "Threading/QueuedWorkPriority.h"
 
 namespace Durin::Private
 {

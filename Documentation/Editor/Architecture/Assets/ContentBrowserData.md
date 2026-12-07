@@ -320,7 +320,7 @@ frame-snapshot getter or reader cursor. Scoped item events preserve unrelated
 caches; full refresh invalidates owned caches and pending requests explicitly.
 
 Asset sources subscribe to `OnAssetQueryChanged`. Package/catalog invalidation
-queues coalesced owner-thread publication through the existing deferred executor;
+queues one coalesced Game main task for publication. Game main waits can service this task, and
 directory enumeration flushes pending query changes before reusing its discovery
 catalog. Each compiled filter retains the directory subtrees it enumerates.
 The source updates its package lookup in place and copies shared directory nodes

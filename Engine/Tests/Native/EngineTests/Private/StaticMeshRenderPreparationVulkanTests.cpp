@@ -1762,7 +1762,7 @@ static void CheckMeshPreparationDuringSchedulerShutdown()
 	ASSERT_TRUE(InitializeTaskScheduler(1));
 	FThreadEvent Started;
 	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
-	auto Blocker = Tasks::LaunchTask("Hold worker until scheduler closes admission", [&] {
+	auto Blocker = Tasks::Launch("Hold worker until scheduler closes admission", [&] {
 		Started.Trigger();
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (IsTaskSchedulerRunning() && std::chrono::steady_clock::now() < Deadline)
@@ -2094,7 +2094,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 		EXPECT_EQ(Canceled.error().Code, EStaticMeshPreparationFailure::Canceled);
 
 		FStaticMeshPreparationWork FailedWork;
-		FailedWork.Completion = Tasks::LaunchTask("MeshPreparationFailure",
+		FailedWork.Completion = Tasks::Launch("MeshPreparationFailure",
 			[]() -> std::expected<FPreparedStaticMeshView, FStaticMeshPreparationError> {
 				return std::unexpected(FStaticMeshPreparationError{.Code = EStaticMeshPreparationFailure::MissingChunk});
 			});

@@ -238,7 +238,7 @@ namespace Durin::ContentBrowser::Private
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 
 		const auto BlockingState = std::make_shared<FBlockingTaskState>();
-		const Tasks::FTask Blocker = Durin::Tasks::FTask(Tasks::LaunchTask("BlockThumbnailWorker", [BlockingState] {
+		const Tasks::FTask Blocker = Durin::Tasks::FTask(Tasks::Launch("BlockThumbnailWorker", [BlockingState] {
 			std::unique_lock Lock(BlockingState->Mutex);
 			BlockingState->bEntered = true;
 			BlockingState->Condition.notify_all();

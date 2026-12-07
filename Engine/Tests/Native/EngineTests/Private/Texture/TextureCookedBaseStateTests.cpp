@@ -119,17 +119,17 @@ TEST(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentitie
 	ASSERT_TRUE(AssetRuntime.RestartCooked(Root));
 	struct FRestoreTaskRuntime
 	{
-		bool bDeferred = Durin::GetGameThreadDeferredWorkQueueDiagnostics().bAccepting;
+		bool bGameTasksWereAccepting = Durin::IsGameThreadAcceptingTasks();
 		~FRestoreTaskRuntime()
 		{
 			EXPECT_TRUE(Durin::InitializeTaskScheduler(2));
-			if (bDeferred) EXPECT_TRUE(Durin::InitializeGameThreadDeferredExecutor());
+			if (bGameTasksWereAccepting) EXPECT_TRUE(Durin::InitializeGameThreadTaskExecutor());
 		}
 	} RestoreTasks;
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	Durin::ShutdownTaskSystem();
 	ASSERT_TRUE(Durin::InitializeTaskScheduler(2)); // Package-object loading uses the existing asset IO runtime.
-	ASSERT_FALSE(Durin::GetGameThreadDeferredWorkQueueDiagnostics().bAccepting);
+	ASSERT_FALSE(Durin::IsGameThreadAcceptingTasks());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation));
 
@@ -190,8 +190,8 @@ TEST(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentitie
 	if (Durin::FindResidentPackage(TextureCubePath)) { ASSERT_TRUE(Durin::UnloadPackage(TextureCubePath)); }
 	if (Durin::FindResidentPackage(VolumePath)) { ASSERT_TRUE(Durin::UnloadPackage(VolumePath)); }
 	EXPECT_FALSE(Durin::IsTaskSchedulerRunning());
-	EXPECT_FALSE(Durin::GetGameThreadDeferredWorkQueueDiagnostics().bAccepting);
-	// Background work can also finish without installing a deferred executor.
+	EXPECT_FALSE(Durin::IsGameThreadAcceptingTasks());
+	// Background work can also finish without installing a Game task executor.
 	ASSERT_TRUE(Durin::InitializeTaskScheduler(2));
 	const auto AsyncReload = Durin::LoadObject<Durin::DTexture2D>(Durin::Testing::MakePackageLeafAssetObjectPathForTests(Texture2DPath), Durin::EObjectLoadFlags::NoWarn);
 	ASSERT_TRUE(AsyncReload);
@@ -200,6 +200,6 @@ TEST(FTextureCookedBaseStateTests, CookedFixturesKeepNativePlatformDataIdentitie
 	EXPECT_FALSE(AsyncReload->HasPendingRenderResourceInitialization());
 	ASSERT_TRUE(AsyncReload->FinishCachePlatformData(10.0));
 	EXPECT_TRUE(AsyncReload->HasPlatformData());
-	EXPECT_FALSE(Durin::GetGameThreadDeferredWorkQueueDiagnostics().bAccepting);
+	EXPECT_FALSE(Durin::IsGameThreadAcceptingTasks());
 	ASSERT_TRUE(Durin::UnloadPackage(Texture2DPath));
 }

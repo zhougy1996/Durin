@@ -1190,7 +1190,7 @@ TEST(FTexture2DTests, BlockOnAnyAsyncBuildAppliesSelectedResultWithoutCancelingO
 	InitializeDObjectSystem();
 	InitializeTextureImportMount();
 	ASSERT_TRUE(EnsureTextureCompilingManager());
-	ASSERT_TRUE(Durin::InitializeGameThreadDeferredExecutor());
+	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
 	Durin::FPackagePath Path;
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TextureImportTests/BlockingCompilation", Path));
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>(Durin::CreatePackage(Path), "BlockingCompilation");
@@ -1241,7 +1241,7 @@ TEST(FTexture2DTests, BlockOnAnyAsyncBuildAppliesSelectedResultWithoutCancelingO
 		const auto RequestId = Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture).RequestId;
 		Durin::Tasks::FTaskEvent Gate("TextureBlockingWaitIsolation");
 		auto CallbackRan = std::make_shared<std::atomic_bool>(false);
-		auto Unrelated = Durin::Tasks::LaunchTask("TextureBlockingWaitIsolation", [CallbackRan] { *CallbackRan = true; }, Gate, Durin::Tasks::ETaskThread::GameThread);
+		auto Unrelated = Durin::Tasks::Launch("TextureBlockingWaitIsolation", [CallbackRan] { *CallbackRan = true; }, Gate, Durin::Tasks::ETaskPriority::GameThreadNormal);
 		Gate.Trigger();
 		if (Entry == 0) Texture->BlockOnAnyAsyncBuild();
 		else if (Entry == 1) (void)Texture->Modify(false);
@@ -1264,7 +1264,7 @@ TEST(FTexture2DTests, BlockOnAnyAsyncBuildAppliesSelectedResultWithoutCancelingO
 		EXPECT_EQ(Completions, 1u);
 		EXPECT_EQ(Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture).RequestId, RequestId);
 		EXPECT_FALSE(*CallbackRan);
-		Durin::PumpGameThreadDeferredWork();
+		Durin::ProcessThreadUntilIdle();
 		EXPECT_TRUE(*CallbackRan);
 	}
 }
@@ -1905,7 +1905,7 @@ TEST(FVolumeTextureTests, PackageReloadCookAndFailedReplacementAreTransactional)
 		"/Game/", (CookRoot / "Game").generic_string() + "/");
 	ASSERT_TRUE(AssetRuntime.RestartCooked(CookRoot));
 	ASSERT_TRUE(Durin::InitializeTaskScheduler(2));
-	ASSERT_TRUE(Durin::InitializeGameThreadDeferredExecutor());
+	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry(
 		Durin::EAssetRegistryScanMode::FullValidation));
 	Durin::FPackagePath CookedPath;
@@ -2750,7 +2750,7 @@ TEST(FTexture2DTests, SharedSourceSlicesStayImmutableDuringWorkerBuild)
 	Images[1] = std::move(*ImageResult27);
 	FTexturePlatformData Generated, Supplied;
 	bool Succeeded = false;
-	auto Task = Tasks::LaunchTask("Test.SharedTextureSource", [Images = std::move(Images), &Generated, &Supplied, &Succeeded] {
+	auto Task = Tasks::Launch("Test.SharedTextureSource", [Images = std::move(Images), &Generated, &Supplied, &Succeeded] {
 		auto GeneratedResult = BuildTexture2D({.SourceMips = std::span(Images.data(), 1),
 			.Settings = {.AlphaMipMode = ETextureAlphaMipMode::PreserveCoverage, .bSRGB = false}});
 		auto SuppliedResult = BuildTexture2D({.SourceMips = Images, .Settings = {.bSRGB = false}});

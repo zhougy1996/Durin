@@ -8,7 +8,7 @@
 #include "HAL/PlatformLTS.h"
 #include "Profiling/Profiling.h"
 #include "Threading/QueuedThreadPool.h"
-#include "Threading/Private/RenderThreadLocalQueue.h"
+#include "Threading/Private/NamedTaskThread.h"
 #include "Threading/RunnableThread.h"
 #include "Threading/ThreadEvent.h"
 
@@ -17,7 +17,6 @@ namespace Durin
 {
 	using ETaskState = ETaskDiagnosticState;
 
-	class FGameThreadDeferredWorkQueue;
 
 	namespace Private
 	{
@@ -369,8 +368,6 @@ namespace Durin
 		std::mutex GTaskTerminalPublicationTestHookMutex;
 		std::function<void(uint64)> GTaskTerminalPublicationTestHook;
 		std::atomic<bool> GTaskTerminalPublicationTestHookEnabled = false;
-		std::mutex GGameThreadDeferredQueueMutex;
-		std::shared_ptr<FGameThreadDeferredWorkQueue> GGameThreadDeferredQueue;
 
 		thread_local FTaskBase* GCurrentTaskState = nullptr;
 		class FPipeExecutionScope
@@ -401,6 +398,32 @@ namespace Durin
 		thread_local bool GExecutingBlockingIOPool = false;
 		thread_local uint32 GParallelForDepth = 0;
 		thread_local std::optional<Tasks::ETaskThread> GProcessingNamedQueue;
+
+		constexpr auto IsGameAffinityTarget(Tasks::ETaskThread Target) -> bool
+		{
+			return Target == Tasks::ETaskThread::GameThread || Target == Tasks::ETaskThread::GameThread_Local;
+		}
+
+		constexpr auto IsRenderAffinityTarget(Tasks::ETaskThread Target) -> bool
+		{
+			return Target == Tasks::ETaskThread::RenderThread || Target == Tasks::ETaskThread::RenderThread_Local;
+		}
+
+		constexpr auto IsRHIAffinityTarget(Tasks::ETaskThread Target) -> bool
+		{
+			using enum Tasks::ETaskThread;
+			return Target == RHIThread || Target == RHIThread_Local;
+		}
+
+		constexpr auto IsOwnedQueueTarget(Tasks::ETaskThread Target) -> bool
+		{
+			return IsGameAffinityTarget(Target) || IsRenderAffinityTarget(Target) || IsRHIAffinityTarget(Target);
+		}
+
+		constexpr auto ToNamedPriority(EQueuedWorkPriority Priority) -> ENamedTaskPriority
+		{
+			return Priority == EQueuedWorkPriority::High ? ENamedTaskPriority::High : ENamedTaskPriority::Normal;
+		}
 
 		constexpr double LongWaitThresholdSeconds = 0.1;
 
@@ -468,78 +491,229 @@ namespace Durin
 		Private::FEventCount* Waiter = nullptr;
 	};
 
+
 	namespace Private
 	{
-		static TAtomicSharedPtr<FRenderThreadLocalQueue> GRenderLocalQueue;
-		static thread_local FRenderThreadLocalQueue* GCurrentRenderQueue = nullptr;
-
-		struct FRenderThreadLocalQueue::FWaitState
+		static TAtomicSharedPtr<FNamedTaskThread> GGameQueue, GRenderQueue;
+		static TAtomicSharedPtr<FNamedTaskThread> GRHIQueue;
+		static auto PublishedQueue(Tasks::ETaskThread Target) -> TAtomicSharedPtr<FNamedTaskThread>&
 		{
-			Private::FEventCount MainLoop;
-			FNamedQueueNotifications LocalWait;
+			check(IsOwnedQueueTarget(Target));
+			if (IsGameAffinityTarget(Target)) return GGameQueue;
+			return IsRHIAffinityTarget(Target) ? GRHIQueue : GRenderQueue;
+		}
+		static thread_local FNamedTaskThread* GCurrentNamedThread = nullptr;
+
+		// Queue control for an already accepted wait also works after task admission closes.
+		struct FNamedTaskThread::FReturnTask final : FTaskSubsequent
+		{
+			FReturnTask(std::shared_ptr<FNamedTaskThread> InOwner, Tasks::ETaskThread InQueue)
+				: Owner(std::move(InOwner)), Queue(InQueue) {}
+			auto Unlock() -> void override;
+			std::shared_ptr<FNamedTaskThread> Owner;
+			Tasks::ETaskThread Queue;
 		};
 
-		FRenderThreadLocalQueue::FRenderThreadLocalQueue() : WaitState(std::make_unique<FWaitState>()) {}
-		FRenderThreadLocalQueue::~FRenderThreadLocalQueue() = default;
 
-		auto FRenderThreadLocalQueue::Open() -> std::shared_ptr<FRenderThreadLocalQueue>
+		struct FNamedTaskThread::FState
 		{
-			auto Queue = std::shared_ptr<FRenderThreadLocalQueue>(new FRenderThreadLocalQueue);
-			require(!GRenderLocalQueue.Exchange(Queue));
+			struct FEntry
+			{
+				std::variant<TRefCountPtr<FTaskBase>, TMoveOnlyFunction<void()>, FReturnTask> Work;
+				uint64 EnqueueTime = 0;
+			};
+
+			// The caller holds the host queue lock while inspecting or modifying priority lanes.
+			struct FThreadTaskQueue
+			{
+				using FPriorityQueues = std::array<std::deque<FEntry>, 2>;
+				FPriorityQueues Priorities;
+				FNamedQueueNotifications Waiters;
+				bool bReturnRequested = false; // Accessed only by the owning thread.
+
+				auto Count() const -> size_t
+				{
+					size_t Total = 0;
+					for (const auto& Lane : Priorities) Total += Lane.size();
+					return Total;
+				}
+
+				template<typename Predicate>
+				auto PopFirst(Predicate&& CanExecute, size_t& LaneIndex) -> FEntry
+				{
+					for (LaneIndex = 0; LaneIndex < Priorities.size(); ++LaneIndex)
+					{
+						auto& Lane = Priorities[LaneIndex];
+						auto It = std::ranges::find_if(Lane, CanExecute);
+						if (It == Lane.end()) continue;
+						auto Entry = std::move(*It);
+						Lane.erase(It);
+						return Entry;
+					}
+					return {};
+				}
+			};
+
+			FGameThreadTaskQueueConfig Config;
+			FGameThreadTaskQueueDiagnostics Diagnostics;
+			FThreadTaskQueue Main, Local;
+			std::mutex Mutex;
+			FEventCount MainLoop;
+
+			auto QueueFor(Tasks::ETaskThread Target) -> FThreadTaskQueue&
+			{
+				check(IsOwnedQueueTarget(Target));
+				return Target == Tasks::ETaskThread::GameThread || Target == Tasks::ETaskThread::RenderThread || Target == Tasks::ETaskThread::RHIThread ? Main : Local;
+			}
+		};
+
+		auto FNamedTaskThread::FReturnTask::Unlock() -> void
+		{
+			auto& Destination = Owner->State->QueueFor(Queue);
+			{
+				std::lock_guard Lock(Owner->State->Mutex);
+				Destination.Priorities[static_cast<size_t>(ENamedTaskPriority::Normal)].emplace_back(FState::FEntry{*this});
+			}
+			Destination.Waiters.NotifyArrival();
+		}
+
+		FNamedTaskThread::FNamedTaskThread(Tasks::ETaskThread Main) : MainThread(Main), State(std::make_unique<FState>()) {}
+		FNamedTaskThread::~FNamedTaskThread() = default;
+
+		auto FNamedTaskThread::Open(Tasks::ETaskThread Main, const FGameThreadTaskQueueConfig* Config) -> std::shared_ptr<FNamedTaskThread>
+		{
+			check(Main == Tasks::ETaskThread::RenderThread || Main == Tasks::ETaskThread::RHIThread || (Main == Tasks::ETaskThread::GameThread && Config));
+			auto Queue = std::shared_ptr<FNamedTaskThread>(new FNamedTaskThread(Main));
+			if (Config) Queue->State->Config = *Config;
+			require(!PublishedQueue(Main).Exchange(Queue));
 			return Queue;
 		}
 
-		auto FRenderThreadLocalQueue::AttachToCurrentThread() -> void
+		auto FNamedTaskThread::AttachToCurrentThread() -> void
 		{
-			check(IsInRenderingThread() && !GCurrentRenderQueue);
-			GCurrentRenderQueue = this;
+			check(!GCurrentNamedThread);
+			check(IsGameAffinityTarget(MainThread) ? IsInGameThread() : (IsRHIAffinityTarget(MainThread) ? IsInRHIThread() : IsInRenderingThread()));
+			GCurrentNamedThread = this;
 		}
 
-		auto FRenderThreadLocalQueue::DetachFromCurrentThread() -> void
+		auto FNamedTaskThread::DetachFromCurrentThread() -> void
 		{
-			std::lock_guard Lock(Mutex);
-			require(GCurrentRenderQueue == this && Tasks.empty() && !GRenderLocalQueue.Load());
-			GCurrentRenderQueue = nullptr;
+			std::lock_guard Lock(State->Mutex);
+			require(GCurrentNamedThread == this && !IsAcceptingTasks() && !State->Main.Count() && !State->Local.Count());
+			GCurrentNamedThread = nullptr;
 		}
 
-		auto FRenderThreadLocalQueue::Enqueue(const TRefCountPtr<FQueuedWorkNode>& Task) -> void
+		auto FNamedTaskThread::Unpublish() -> void
 		{
+			require(!IsAcceptingTasks() && PublishedQueue(MainThread).Exchange(nullptr).get() == this);
+		}
+
+		auto FNamedTaskThread::Owns(Tasks::ETaskThread Target) const -> bool
+		{
+			return IsOwnedQueueTarget(Target) && &PublishedQueue(Target) == &PublishedQueue(MainThread);
+		}
+
+		auto FNamedTaskThread::Enqueue(const TRefCountPtr<FTaskBase>& Task) -> void
+		{
+			auto& Queue = State->QueueFor(Task->GetTarget());
+			const auto Priority = static_cast<size_t>(Task->GetNamedPriority());
+			bool bReport = false;
 			{
-				std::lock_guard Lock(Mutex);
-				Tasks.push_back(Task);
+				std::lock_guard Lock(State->Mutex);
+				auto& Entry = Queue.Priorities[Priority].emplace_back(FState::FEntry{Task});
+				if (IsGameAffinityTarget(MainThread))
+				{
+					Entry.EnqueueTime = MonotonicNanoseconds();
+					auto& Diagnostics = State->Diagnostics;
+					const auto& Config = State->Config;
+					const auto Bytes = sizeof(Entry) + Task->GetSchedulerStorageBytes();
+					const auto IsOverloaded = [&] {
+						return Diagnostics.QueueDepth > Config.QueuedEntriesWarningThreshold ||
+							Diagnostics.QueuedPayloadBytes > Config.QueuedBytesWarningThreshold;
+					};
+					const bool WasOverloaded = IsOverloaded();
+					++Diagnostics.QueueDepth;
+					++Diagnostics.PriorityDepths[Priority];
+					++Diagnostics.AcceptedCount;
+					Diagnostics.QueuedPayloadBytes += Bytes;
+					Diagnostics.PeakQueueDepth = std::max(Diagnostics.PeakQueueDepth, Diagnostics.QueueDepth);
+					Diagnostics.PeakQueuedPayloadBytes = std::max(Diagnostics.PeakQueuedPayloadBytes, Diagnostics.QueuedPayloadBytes);
+					if ((!WasOverloaded && IsOverloaded()) || Bytes > Config.EntryBytesWarningThreshold)
+					{
+						const auto Crossings = ++Diagnostics.OverloadCrossings;
+						bReport = (Crossings & (Crossings - 1)) == 0;
+					}
+				}
+				Task->PublishNamedQueueEntry();
 			}
-			WaitState->LocalWait.NotifyArrival();
-			Notify();
+			Queue.Waiters.NotifyArrival();
+			if (!IsGameAffinityTarget(MainThread)) Notify();
+			if (bReport) DURIN_WARN("Game thread task storage crossed a configured threshold; valid work remains queued.");
 		}
 
-		auto FRenderThreadLocalQueue::ProcessOne(const FQueuedWorkNode* Target) -> bool
+		auto FNamedTaskThread::EnqueueCommand(TMoveOnlyFunction<void()>&& Command) -> void
 		{
-			check(GCurrentRenderQueue == this);
-			TRefCountPtr<FQueuedWorkNode> Task;
+			bool bWakeOwner;
 			{
-				std::lock_guard Lock(Mutex);
-				if (Tasks.empty()) return false;
-				auto It = Tasks.begin();
-				if (Target) It = std::ranges::find(Tasks, Target, &TRefCountPtr<FQueuedWorkNode>::GetReference);
-				if (It == Tasks.end()) return false;
-				Task = std::move(*It);
-				Tasks.erase(It);
+				std::lock_guard Lock(State->Mutex);
+				bWakeOwner = State->Main.Count() == 0;
+				State->Main.Priorities[static_cast<size_t>(ENamedTaskPriority::Normal)].emplace_back(FState::FEntry{std::move(Command)});
 			}
-			TGuardValue Processing(GProcessingNamedQueue, std::optional{Tasks::ETaskThread::RenderThread_Local});
-			Task->Execute();
+			if (bWakeOwner) Notify();
+		}
+
+		auto FNamedTaskThread::MainWorkCount() -> size_t
+		{
+			std::lock_guard Lock(State->Mutex);
+			return State->Main.Count();
+		}
+
+		auto FNamedTaskThread::ProcessEntry(Tasks::ETaskThread Queue, bool bServiceCommands, uint64* ExecutedCallbacks) -> bool
+		{
+			check(GCurrentNamedThread == this && Owns(Queue));
+			FState::FEntry Entry;
+			{
+				std::lock_guard Lock(State->Mutex);
+				size_t LaneIndex;
+				Entry = State->QueueFor(Queue).PopFirst([&](const auto& Candidate) {
+					return bServiceCommands || !std::holds_alternative<TMoveOnlyFunction<void()>>(Candidate.Work);
+				}, LaneIndex);
+				if (Entry.EnqueueTime)
+				{
+					const auto& Task = std::get<TRefCountPtr<FTaskBase>>(Entry.Work);
+					auto& Diagnostics = State->Diagnostics;
+					--Diagnostics.QueueDepth;
+					--Diagnostics.PriorityDepths[LaneIndex];
+					Diagnostics.QueuedPayloadBytes -= sizeof(Entry) + Task->GetSchedulerStorageBytes();
+				}
+			}
+			if (auto* Task = std::get_if<TRefCountPtr<FTaskBase>>(&Entry.Work))
+			{
+				if (!*Task) return false;
+				const auto Scheduler = (*Task)->PinScheduler();
+				check(Scheduler || (*Task)->IsCompleted());
+				const bool bExecuted = Scheduler && TryExecuteTask(*Scheduler, *Task);
+				if (bExecuted && ExecutedCallbacks) ++*ExecutedCallbacks;
+			}
+			else if (std::holds_alternative<FReturnTask>(Entry.Work)) RequestReturn(Queue);
+			else std::get<TMoveOnlyFunction<void()>>(Entry.Work)();
 			return true;
 		}
 
-		auto FRenderThreadLocalQueue::ExchangeWaiter(Private::FEventCount* Next) -> Private::FEventCount*
-		{
-			check(GCurrentRenderQueue == this);
-			return WaitState->LocalWait.ExchangeWaiter(Next);
-		}
+		auto FNamedTaskThread::ProcessOne(Tasks::ETaskThread Queue) -> bool
+		{ return ProcessEntry(Queue, false); }
+		auto FNamedTaskThread::ProcessMainLoopEntry() -> bool
+		{ return ProcessEntry(MainThread, true); }
 
-		auto FRenderThreadLocalQueue::PrepareWait() const -> uint64 { return WaitState->MainLoop.PrepareWait(); }
-		auto FRenderThreadLocalQueue::Wait(uint64 Observed) const -> void
-		{ WaitState->MainLoop.WaitFor(Observed, std::numeric_limits<double>::infinity()); }
-		auto FRenderThreadLocalQueue::Notify() const -> void { WaitState->MainLoop.Notify(); }
+		auto FNamedTaskThread::ExchangeWaiter(Tasks::ETaskThread Queue, FEventCount* Next) -> FEventCount*
+		{
+			check(GCurrentNamedThread == this);
+			return State->QueueFor(Queue).Waiters.ExchangeWaiter(Next);
+		}
+		auto FNamedTaskThread::PrepareWait() const -> uint64 { return State->MainLoop.PrepareWait(); }
+		auto FNamedTaskThread::Wait(uint64 Observed) const -> void
+		{ State->MainLoop.WaitFor(Observed, std::numeric_limits<double>::infinity()); }
+		auto FNamedTaskThread::Notify() const -> void { State->MainLoop.Notify(); }
 	}
 
 	struct Tasks::Private::FTaskConcurrencyLimiterState
@@ -563,10 +737,12 @@ namespace Durin
 		const char* DebugName = "Task";
 		std::weak_ptr<FTaskScheduler> Scheduler;
 		size_t PrerequisiteCount = 0;
+		Tasks::ETaskPriority LaunchPriority = Tasks::ETaskPriority::Unknown;
 		Tasks::ETaskThread Target = Tasks::ETaskThread::Worker;
-		ETaskPriority Priority = ETaskPriority::Normal;
+		bool bInline = false;
+		EQueuedWorkPriority Priority = EQueuedWorkPriority::Normal;
 		uint64 EstimatedPayloadBytes = 0;
-		std::shared_ptr<Private::FRenderThreadLocalQueue> RenderQueue;
+		std::shared_ptr<Private::FNamedTaskThread> OwnerQueue;
 		FTaskAttribution Attribution;
 		ETaskNodeKind Kind = ETaskNodeKind::Executable;
 	};
@@ -583,9 +759,19 @@ namespace Durin
 		const uint32 PipeLock = Init.Pipe ? 1u : 0u;
 		NumLocks.store(1 + PipeLock, std::memory_order_relaxed);
 		Target = Init.Target;
-		QueuePriority.store(static_cast<EQueuedWorkPriority>(Init.Priority), std::memory_order_relaxed);
+		bInline = Init.bInline;
+		LaunchPriority = Init.LaunchPriority;
+		if (Init.OwnerQueue)
+		{
+			using enum Tasks::ETaskPriority;
+			const auto Lane = LaunchPriority == Unknown ? ToNamedPriority(Init.Priority)
+				: (LaunchPriority == GameThreadHigh || LaunchPriority == RenderThreadHigh || LaunchPriority == RHIThreadHigh)
+					? ENamedTaskPriority::High : ENamedTaskPriority::Normal;
+			NamedPriority.store(Lane, std::memory_order_relaxed);
+		}
+		else QueuePriority.store(Init.Priority, std::memory_order_relaxed);
 		EstimatedPayloadBytes = Init.EstimatedPayloadBytes;
-		RenderQueue = Init.RenderQueue;
+		OwnerQueue = Init.OwnerQueue;
 		Attribution = Init.Attribution;
 		if (Init.PrerequisiteCount > 1)
 			SchedulerStorageBytes += Init.PrerequisiteCount * sizeof(TRefCountPtr<FTaskBase>);
@@ -744,8 +930,8 @@ namespace Durin
 		return true;
 	}
 
-	auto FTaskBase::PinRenderQueue() const -> std::shared_ptr<Private::FRenderThreadLocalQueue>
-	{ return RenderQueue.lock(); }
+	auto FTaskBase::PinOwnerQueue() const -> std::shared_ptr<Private::FNamedTaskThread>
+	{ return OwnerQueue.lock(); }
 
 	auto FTaskBase::CheckRetractionAllowed(const FTaskBase* Root) const -> void
 	{
@@ -757,9 +943,7 @@ namespace Durin
 			requiref(!DirectWait, "A task cannot wait for itself.");
 			requiref(false, "Task wait would create a dependency cycle.");
 		}
-		// Only an unstarted deferred callback still requires a future game-thread pump.
-		if (Locks < ExecutionFlag && Target == Tasks::ETaskThread::GameThreadDeferred)
-			requiref(!GIsGameThreadIdInitialized || !IsInGameThread(), "Task wait is unsupported on this thread.");
+
 	}
 
 	auto FTaskBase::IsCompleted() const -> bool
@@ -800,17 +984,13 @@ namespace Durin
 	auto FTaskBase::GetTarget() const -> Tasks::ETaskThread
 	{ return Target; }
 
-	auto FTaskBase::GetPriority() const -> ETaskPriority
-	{ return static_cast<ETaskPriority>(QueuePriority.load(std::memory_order_relaxed)); }
-
 	auto FTaskBase::GetAttribution() const -> FTaskAttribution
 	{ return Attribution; }
 
 	auto FTaskBase::GetSchedulerStorageBytes() const -> uint64
 	{ return SchedulerStorageBytes; }
 
-	static auto RetractNamedThreadTask(const TRefCountPtr<FTaskBase>& State) -> bool;
-	static auto DispatchGameThreadDeferredTask(const TRefCountPtr<FTaskBase>& State) -> void;
+	static auto ValidateTaskExecution(Tasks::ETaskThread Target, const FTaskLaunchOptions& Options) -> void;
 	class FTaskScheduler final : public std::enable_shared_from_this<FTaskScheduler>
 	{
 	public:
@@ -894,26 +1074,47 @@ namespace Durin
 			Init.ConcurrencyLimiter = Options.ConcurrencyLimiter;
 			Init.DebugName = Name;
 			Init.Scheduler = weak_from_this();
-			const auto Target = Options.Target;
-			Init.Target = Target;
-			Init.Priority = Options.Priority;
+			auto Target = Options.Target;
+			Init.bInline = Options.bInline;
 			Init.EstimatedPayloadBytes = Options.EstimatedPayloadBytes;
-			if (Target == Tasks::ETaskThread::RenderThread_Local)
+			if (IsRHIAffinityTarget(Target))
 			{
-				Init.RenderQueue = Private::GRenderLocalQueue.Load();
-				requiref(Init.RenderQueue, "Task {} requires an active render-local queue.", Init.DebugName ? Init.DebugName : "Task");
+				Init.OwnerQueue = Private::GRHIQueue.Load();
+				if (!Init.OwnerQueue && Target == Tasks::ETaskThread::RHIThread)
+					Target = Tasks::ETaskThread::RenderThread;
+				else
+					requiref(Init.OwnerQueue, "RHI local task requires an active RHI owner.");
 			}
+			if (IsRenderAffinityTarget(Target))
+			{
+				Init.OwnerQueue = Private::GRenderQueue.Load();
+				if (!Init.OwnerQueue && Target == Tasks::ETaskThread::RenderThread)
+					Target = Tasks::ETaskThread::GameThread;
+				else
+					requiref(Init.OwnerQueue, "Task {} requires an active render queue.", Init.DebugName ? Init.DebugName : "Task");
+			}
+			if (IsGameAffinityTarget(Target))
+			{
+				Init.OwnerQueue = Private::GGameQueue.Load();
+				requiref(Init.OwnerQueue, "Task requires an initialized game-thread executor.");
+			}
+			Init.Target = Target;
+			ValidateTaskExecution(Target, Options);
+			Init.Priority = Options.Priority;
+			Init.LaunchPriority = Options.LaunchPriority;
 			Init.Attribution = Options.Attribution;
 			checkf(!Options.Pipe || !Options.ConcurrencyLimiter, "A task cannot use both a pipe and a concurrency limiter.");
-			checkf((!Options.Pipe && !Options.ConcurrencyLimiter) || Target == Tasks::ETaskThread::Worker,
-				"Piped and concurrency-limited tasks require the worker executor.");
+			checkf(!Options.ConcurrencyLimiter || (Target == Tasks::ETaskThread::Worker && !Options.bInline),
+				"Concurrency-limited tasks require the worker executor.");
+			checkf(!Options.Pipe || Target == Tasks::ETaskThread::Worker || Target == Tasks::ETaskThread::GameThread || Target == Tasks::ETaskThread::RenderThread || Target == Tasks::ETaskThread::RHIThread,
+				"Unsupported pipe executor.");
 			Init.PrerequisiteCount = InputCount;
 			State->Initialize(Init);
 			bool bReportOverload = false;
 			{
 				std::lock_guard Lock(Mutex);
-				requiref(Target != Tasks::ETaskThread::RenderThread_Local || Init.RenderQueue == Private::GRenderLocalQueue.Load(),
-					"Render-local queue changed before admitting task {}.", State->GetTaskId());
+				requiref(!IsOwnedQueueTarget(Target) || (Init.OwnerQueue == Private::PublishedQueue(Target).Load() && Init.OwnerQueue->IsAcceptingTasks()),
+					"Named queue closed or changed before admitting task {}.", State->GetTaskId());
 				requiref(bAcceptingTasks, "The scheduler has stopped accepting tasks (task {}).", State->GetTaskId());
 
 				const bool Inserted = ActiveTasks.try_emplace(State->GetTaskId(), State).second;
@@ -946,41 +1147,43 @@ namespace Durin
 			}();
 		}
 
-		auto SetPriority(const TRefCountPtr<FTaskBase>& State, ETaskPriority Value) -> void
+		auto SetPriority(const TRefCountPtr<FTaskBase>& State, EQueuedWorkPriority Value) -> void
 		{
-			const auto Priority = static_cast<EQueuedWorkPriority>(Value);
-			require(Priority <= EQueuedWorkPriority::Low);
+			require(Value <= EQueuedWorkPriority::Low);
 			const auto Target = State->GetTarget();
-			if (Target == Tasks::ETaskThread::Worker || Target == Tasks::ETaskThread::BlockingIO)
+			if (!State->bInline &&
+				(Target == Tasks::ETaskThread::Worker || Target == Tasks::ETaskThread::BlockingIO))
 			{
 				auto& ExecutionPool = Target == Tasks::ETaskThread::BlockingIO ? BlockingIOPool : Pool;
-				ExecutionPool.SetPriorityNode(State, Priority);
+				ExecutionPool.SetPriorityNode(State, Value);
 			}
-			else State->QueuePriority.store(Priority, std::memory_order_relaxed);
+			else if (IsOwnedQueueTarget(Target)) State->NamedPriority.store(ToNamedPriority(Value), std::memory_order_relaxed);
 		}
 		auto DispatchTask(const TRefCountPtr<FTaskBase>& State) -> void
 		{
 			try
 			{
 				State->MarkDispatched();
-				if (State->GetTarget() == Tasks::ETaskThread::RenderThread_Local)
+				using enum Tasks::ETaskThread;
+				const auto Target = State->GetTarget();
+				switch (Target)
 				{
-					auto Queue = State->PinRenderQueue();
+				case GameThread:
+				case GameThread_Local:
+				case RenderThread:
+				case RenderThread_Local:
+				case RHIThread:
+				case RHIThread_Local:
+				{
+					auto Queue = State->PinOwnerQueue();
 					require(Queue);
 					Queue->Enqueue(State);
-					State->NotifyStateChanged();
-					return;
+					break;
 				}
-				if (State->GetTarget() == Tasks::ETaskThread::GameThread || State->GetTarget() == Tasks::ETaskThread::GameThreadDeferred)
+				case Worker:
+				case BlockingIO:
 				{
-					DispatchGameThreadDeferredTask(State);
-					State->NotifyStateChanged();
-					return;
-				}
-
-				auto& ExecutionPool = State->GetTarget() == Tasks::ETaskThread::BlockingIO ? BlockingIOPool : Pool;
-				bool bAccepted;
-				{
+					auto& ExecutionPool = Target == BlockingIO ? BlockingIOPool : Pool;
 					std::unique_lock<std::mutex> PublicationLock;
 					if (auto* Limiter = State->GetConcurrencyLimiter())
 					{
@@ -988,9 +1191,11 @@ namespace Durin
 						PublicationLock = std::unique_lock(Limiter->Mutex);
 						Limiter->Scheduled[State->GetConcurrencySlot()] = State;
 					}
-					bAccepted = ExecutionPool.EnqueueNode(State);
+					const bool bAccepted = ExecutionPool.EnqueueNode(State);
+					require(bAccepted);
+					break;
 				}
-				require(bAccepted);
+				}
 				State->NotifyStateChanged();
 			}
 			catch (const std::bad_alloc&)
@@ -1003,12 +1208,9 @@ namespace Durin
 
 		auto ExecuteTask(
 			const TRefCountPtr<FTaskBase>& State,
-			bool bWorkerExecution) -> void
+			bool bWorkerExecution) -> bool
 		{
-			if (!State->TryMarkRunning())
-			{
-				return;
-			}
+			if (!State->TryMarkRunning()) return false;
 			{
 				std::lock_guard Lock(Mutex);
 				auto& Storage = ExecutorStorage[static_cast<size_t>(State->GetTarget())];
@@ -1034,6 +1236,7 @@ namespace Durin
 			State->FinishBody();
 
 			if (bWorkerExecution) OnWorkerFinished();
+			return true;
 		}
 
 		auto CloseAdmission() -> void
@@ -1105,10 +1308,11 @@ namespace Durin
 
 		auto RetractTaskBody(const TRefCountPtr<FTaskBase>& Task) -> bool
 		{
+			if (Task->bInline) return false;
 			if (Task->GetTarget() == Tasks::ETaskThread::Worker) return Pool.TryExecuteNode(Task);
 			if (Task->GetTarget() == Tasks::ETaskThread::BlockingIO && GExecutingBlockingIOPool) return BlockingIOPool.TryExecuteNode(Task);
-			if (Task->GetTarget() == Tasks::ETaskThread::RenderThread_Local || Task->GetTarget() == Tasks::ETaskThread::GameThread)
-				return RetractNamedThreadTask(Task);
+			if (IsOwnedQueueTarget(Task->GetTarget()) && Task->bNamedQueuePublished.load(std::memory_order_acquire))
+				return Private::GCurrentNamedThread->TryExecuteTask(*this, Task);
 			return false;
 		}
 
@@ -1118,10 +1322,8 @@ namespace Durin
 			if (Deadline.IsExpired() || Task->IsCompleted()) return;
 			Task->CheckRetractionAllowed(Root);
 			const auto Target = Task->GetTarget();
-			if (Target == Tasks::ETaskThread::GameThreadDeferred ||
-				(Target == Tasks::ETaskThread::GameThread && (!GIsGameThreadIdInitialized || !IsInGameThread())) ||
-				(Target == Tasks::ETaskThread::RenderThread_Local &&
-					(!Private::GCurrentRenderQueue || Task->PinRenderQueue().get() != Private::GCurrentRenderQueue))) return;
+			if (IsOwnedQueueTarget(Target) && (!Private::GCurrentNamedThread ||
+				Task->PinOwnerQueue().get() != Private::GCurrentNamedThread)) return;
 			constexpr uint32 MaxRetractionDepth = 200;
 			if (Depth == MaxRetractionDepth) return;
 
@@ -1147,10 +1349,15 @@ namespace Durin
 			}
 		}
 
-		auto HasRenderLocalTasks() const -> bool
+		auto CheckOwnerTasksCompleted(const Private::FNamedTaskThread& Owner) const -> void
 		{
 			std::lock_guard Lock(Mutex);
-			return ExecutorStorage[static_cast<size_t>(Tasks::ETaskThread::RenderThread_Local)].CurrentNodes != 0;
+			for (const auto& [Id, Task] : ActiveTasks)
+			{
+				// Wait() can observe completion before the node leaves ActiveTasks.
+				requiref(!Owner.Owns(Task->GetTarget()) || Task->IsCompleted(),
+					"Named thread shutdown requires completed owner tasks: {} (id {}).", Task->GetDebugName(), Id);
+			}
 		}
 
 		auto GetCompletedTaskCount() const -> uint64
@@ -1267,10 +1474,31 @@ namespace Durin
 		uint64 LastLongWaitElapsedNanoseconds = 0;
 		ETaskState LastLongWaitTargetState = ETaskState::Invalid;
 		uint32 WorkerCount = 0;
-		std::array<FTaskExecutorStorageDiagnostics, static_cast<size_t>(Tasks::ETaskThread::GameThreadDeferred) + 1> ExecutorStorage;
+		decltype(FTaskSchedulerDiagnostics::ExecutorStorage) ExecutorStorage;
 		uint64 TaskWarningThreshold = 0;
 		bool bAcceptingTasks = false;
 	};
+
+	auto Private::FNamedTaskThread::TryExecuteTask(FTaskScheduler& Scheduler, const TRefCountPtr<FTaskBase>& Task) -> bool
+	{
+		check(GCurrentNamedThread == this && Owns(Task->GetTarget()));
+		TGuardValue Processing(GProcessingNamedQueue, std::optional{Task->GetTarget()});
+		const bool bGame = IsGameAffinityTarget(MainThread);
+		const auto Start = bGame ? MonotonicNanoseconds() : 0;
+		if (!Scheduler.ExecuteTask(Task, false)) return false;
+		if (bGame)
+		{
+			const auto Elapsed = MonotonicNanoseconds() - Start;
+			if (Elapsed >= static_cast<uint64>(State->Config.LongCallbackSeconds * 1e9))
+			{
+				std::lock_guard Lock(State->Mutex);
+				++State->Diagnostics.LongCallbackCount;
+				State->Diagnostics.LastLongCallbackTaskId = Task->GetTaskId();
+				State->Diagnostics.LastLongCallbackNanoseconds = Elapsed;
+			}
+		}
+		return true;
+	}
 
 	auto FTaskBase::Execute() -> void
 	{
@@ -1278,320 +1506,114 @@ namespace Durin
 		else Discard();
 	}
 
-	class FGameThreadDeferredWorkQueue final : public std::enable_shared_from_this<FGameThreadDeferredWorkQueue>
+	auto Private::FNamedTaskThread::ProcessThreadUntilIdle(Tasks::ETaskThread Queue) -> uint64
 	{
-	public:
-		explicit FGameThreadDeferredWorkQueue(FGameThreadDeferredWorkQueueConfig InConfig)
-			: Config(std::move(InConfig))
+		require(GCurrentNamedThread == this && Owns(Queue));
+		if (GProcessingNamedQueue)
 		{
-			Diagnostics.bInstalled = true;
-			Diagnostics.bAccepting = true;
-		}
-
-		auto ValidateLifetime() -> void
-		{
-			std::lock_guard Lock(Mutex);
-			requiref(bAccepting, "The game-thread executor has stopped accepting tasks.");
-		}
-
-		auto Enqueue(const TRefCountPtr<FTaskBase>& State) -> bool
-		{
-			auto Entry = std::make_shared<FEntry>();
-			Entry->State = State;
-			Entry->PayloadBytes = sizeof(FEntry) + State->GetSchedulerStorageBytes();
-			Entry->Priority = State->GetPriority();
-			bool bReportOverload = false;
+			if (IsGameAffinityTarget(MainThread))
 			{
-				std::lock_guard Lock(Mutex);
-				const uint64 PayloadBytes = Entry->PayloadBytes;
-				if (!bAccepting)
-				{
-					++Diagnostics.RejectedCount;
-					return false;
-				}
-
-				const bool bWasOverloaded = ActiveEntryCount > Config.QueuedEntriesWarningThreshold
-					|| QueuedPayloadBytes > Config.QueuedBytesWarningThreshold;
-				const bool bWillOverload = ActiveEntryCount + 1 > Config.QueuedEntriesWarningThreshold
-					|| QueuedPayloadBytes + PayloadBytes > Config.QueuedBytesWarningThreshold;
-				if ((!bWasOverloaded && bWillOverload) || PayloadBytes > Config.EntryBytesWarningThreshold)
-				{
-					const uint64 Crossings = ++Diagnostics.OverloadCrossings;
-					bReportOverload = (Crossings & (Crossings - 1)) == 0;
-				}
-				auto& Queues = State->GetTarget() == Tasks::ETaskThread::GameThread ? AffinityQueues : DeferredQueues;
-				Entry->Sequence = NextSequence++;
-				Entry->EnqueueTimeNanoseconds = MonotonicNanoseconds();
-				Queues[static_cast<size_t>(Entry->Priority)].emplace_back(std::move(Entry));
-				++ActiveEntryCount;
-				QueuedPayloadBytes += PayloadBytes;
-				++Diagnostics.AcceptedCount;
-				RefreshDepthDiagnosticsLocked();
-				Diagnostics.PeakQueueDepth = std::max(Diagnostics.PeakQueueDepth, ActiveEntryCount);
-				Diagnostics.PeakQueuedPayloadBytes = std::max(Diagnostics.PeakQueuedPayloadBytes, QueuedPayloadBytes);
+				std::lock_guard Lock(State->Mutex);
+				++State->Diagnostics.ReentrantPumpCount;
 			}
-
-			if (State->GetTarget() == Tasks::ETaskThread::GameThread) WaitNotifications.NotifyArrival();
-			if (bReportOverload) DURIN_WARN("Deferred task storage crossed a configured threshold; valid work remains queued.");
-			return true;
+			return 0;
 		}
-
-		FNamedQueueNotifications WaitNotifications;
-
-		auto ProcessAffinityTask(const FTaskBase* Target) -> bool
+		TGuardValue Processing(GProcessingNamedQueue, std::optional{Queue});
+		const bool bGame = IsGameAffinityTarget(MainThread);
+		const uint64 Start = bGame ? MonotonicNanoseconds() : 0;
+		uint64 ProcessedEntries = 0;
+		uint64 ExecutedCallbacks = 0;
+		while (ProcessEntry(Queue, false, bGame ? &ExecutedCallbacks : nullptr)) ++ProcessedEntries;
+		if (bGame)
 		{
-			CheckGameThread();
-			std::shared_ptr<FEntry> Entry;
-			bool bShouldExecute = false;
-			{
-				std::lock_guard Lock(Mutex);
-				for (auto& Queue : AffinityQueues)
-				{
-					auto It = Queue.begin();
-					if (Target) It = std::ranges::find_if(Queue, [Target](const auto& Entry) { return Entry->State.GetReference() == Target; });
-					if (It == Queue.end()) continue;
-					Entry = std::move(*It);
-					Queue.erase(It);
-					bShouldExecute = RetireEntryLocked(*Entry);
-					break;
-				}
-			}
-			if (!Entry) return false;
-			if (bShouldExecute) ExecuteEntry(Entry);
-			return true;
+			const uint64 Elapsed = MonotonicNanoseconds() - Start;
+			std::lock_guard Lock(State->Mutex);
+			++State->Diagnostics.PumpCount;
+			State->Diagnostics.PumpedCallbackCount += ExecutedCallbacks;
+			State->Diagnostics.PumpTimeNanoseconds += Elapsed;
 		}
-
-		auto Pump(const FGameThreadDeferredPumpBudget& Budget) -> FGameThreadDeferredPumpResult
-		{
-			CheckGameThread();
-			const auto PumpStart = std::chrono::steady_clock::now();
-			FGameThreadDeferredPumpResult Result;
-			{
-				std::lock_guard Lock(Mutex);
-				if (IsProcessingGameThreadTasks())
-				{
-					++Diagnostics.ReentrantPumpCount;
-					return Result;
-				}
-			}
-			TGuardValue Processing(GProcessingNamedQueue, std::optional{Tasks::ETaskThread::GameThread});
-
-			while (Budget.bUnlimited || Result.ExecutedCallbacks < Budget.MaxCallbacks)
-			{
-				std::shared_ptr<FEntry> Entry;
-				bool bShouldExecute;
-				{
-					std::lock_guard Lock(Mutex);
-					for (size_t Index = 0; Index < AffinityQueues.size(); ++Index)
-					{
-						auto& Affinity = AffinityQueues[Index];
-						auto& Deferred = DeferredQueues[Index];
-						if (Affinity.empty() && Deferred.empty()) continue;
-						auto& Queue = Deferred.empty() || (!Affinity.empty() && Affinity.front()->Sequence < Deferred.front()->Sequence)
-							? Affinity : Deferred;
-						Entry = std::move(Queue.front());
-						Queue.pop_front();
-						break;
-					}
-					if (!Entry) break;
-					bShouldExecute = RetireEntryLocked(*Entry);
-				}
-
-				if (bShouldExecute)
-				{
-					ExecuteEntry(Entry);
-					++Result.ExecutedCallbacks;
-				}
-				else ++Result.TerminalEntriesSkipped;
-
-				if (!Budget.bUnlimited && std::chrono::duration<double>(std::chrono::steady_clock::now() - PumpStart).count() >= Budget.MaxSeconds)
-				{
-					break;
-				}
-			}
-
-			Result.ElapsedNanoseconds = static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-				std::chrono::steady_clock::now() - PumpStart).count());
-			{
-				std::lock_guard Lock(Mutex);
-				++Diagnostics.PumpCount;
-				Diagnostics.PumpedCallbackCount += Result.ExecutedCallbacks;
-				Diagnostics.PumpTimeNanoseconds += Result.ElapsedNanoseconds;
-			}
-			return Result;
-		}
-
-		auto PumpFrame() -> FGameThreadDeferredPumpResult
-		{
-			return Pump({
-				.MaxCallbacks = Config.FrameMaxCallbacks,
-				.MaxSeconds = Config.FrameMaxSeconds,
-			});
-		}
-
-		auto CloseAdmission() -> void
-		{
-			std::lock_guard Lock(Mutex);
-			bAccepting = false;
-			Diagnostics.bAccepting = false;
-		}
-
-		auto GetDiagnostics() -> FGameThreadDeferredWorkQueueDiagnostics
-		{
-			std::lock_guard Lock(Mutex);
-			if (!Diagnostics.bInstalled) return {};
-			uint64 OldestEnqueue = 0;
-			for (const auto* Queues : {&AffinityQueues, &DeferredQueues})
-			{
-				for (const auto& Queue : *Queues)
-				{
-					if (!Queue.empty() && (OldestEnqueue == 0 || Queue.front()->EnqueueTimeNanoseconds < OldestEnqueue))
-						OldestEnqueue = Queue.front()->EnqueueTimeNanoseconds;
-				}
-			}
-			Diagnostics.OldestEntryAgeNanoseconds = OldestEnqueue == 0 ? 0 : MonotonicNanoseconds() - OldestEnqueue;
-			return Diagnostics;
-		}
-
-		auto MarkUninstalled() -> void
-		{
-			std::lock_guard Lock(Mutex);
-			check(ActiveEntryCount == 0);
-			bAccepting = false;
-			Diagnostics.bAccepting = false;
-			Diagnostics.bInstalled = false;
-		}
-
-	private:
-		struct FEntry
-		{
-			TRefCountPtr<FTaskBase> State;
-			uint64 PayloadBytes = 0;
-			uint64 EnqueueTimeNanoseconds = 0;
-			uint64 Sequence = 0;
-			ETaskPriority Priority = ETaskPriority::Normal;
-		};
-
-		auto ExecuteEntry(const std::shared_ptr<FEntry>& Entry) -> void
-		{
-			TGuardValue Processing(GProcessingNamedQueue, std::optional{Tasks::ETaskThread::GameThread});
-			const auto CallbackStart = std::chrono::steady_clock::now();
-			if (std::shared_ptr<FTaskScheduler> Scheduler = Entry->State->PinScheduler())
-			{
-				Scheduler->ExecuteTask(Entry->State, false);
-			}
-			else
-			{
-				Entry->State->Discard();
-			}
-			const uint64 CallbackNanoseconds = static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-				std::chrono::steady_clock::now() - CallbackStart).count());
-			{
-				std::lock_guard Lock(Mutex);
-				if (CallbackNanoseconds >= static_cast<uint64>(Config.LongCallbackSeconds * 1'000'000'000.0))
-				{
-					++Diagnostics.LongCallbackCount;
-					Diagnostics.LastLongCallbackTaskId = Entry->State->GetTaskId();
-					Diagnostics.LastLongCallbackNanoseconds = CallbackNanoseconds;
-				}
-			}
-		}
-
-		// Both the frame pump and targeted claims detach the entry before execution.
-		// Cancellation requests are observed by the body and keep their queue reservation until then.
-		auto RetireEntryLocked(const FEntry& Entry) -> bool
-		{
-			check(ActiveEntryCount > 0);
-			check(QueuedPayloadBytes >= Entry.PayloadBytes);
-			--ActiveEntryCount;
-			QueuedPayloadBytes -= Entry.PayloadBytes;
-			RefreshDepthDiagnosticsLocked();
-			return !Entry.State->IsCompleted();
-		}
-
-		auto RefreshDepthDiagnosticsLocked() -> void
-		{
-			Diagnostics.QueueDepth = ActiveEntryCount;
-			Diagnostics.QueuedPayloadBytes = QueuedPayloadBytes;
-			for (size_t Index = 0; Index < AffinityQueues.size(); ++Index)
-				Diagnostics.PriorityDepths[Index] = static_cast<uint32>(AffinityQueues[Index].size() + DeferredQueues[Index].size());
-		}
-
-		FGameThreadDeferredWorkQueueConfig Config;
-		std::mutex Mutex;
-		using FPriorityQueues = std::array<std::deque<std::shared_ptr<FEntry>>, 3>;
-		FPriorityQueues AffinityQueues;
-		FPriorityQueues DeferredQueues;
-		uint64 NextSequence = 0;
-		FGameThreadDeferredWorkQueueDiagnostics Diagnostics;
-		uint32 ActiveEntryCount = 0;
-		uint64 QueuedPayloadBytes = 0;
-		bool bAccepting = true;
-	};
-
-	static auto ValidateTaskExecution(Tasks::ETaskThread Target, ETaskPriority Priority) -> void
-	{
-		requiref(Priority == ETaskPriority::High || Priority == ETaskPriority::Normal || Priority == ETaskPriority::Low,
-			"Unsupported task priority {}.", static_cast<uint32>(Priority));
-		if (Target == Tasks::ETaskThread::Worker || Target == Tasks::ETaskThread::BlockingIO || Target == Tasks::ETaskThread::RenderThread_Local) return;
-		requiref(Target == Tasks::ETaskThread::GameThread || Target == Tasks::ETaskThread::GameThreadDeferred,
-			"Unsupported task executor {}.", static_cast<uint32>(Target));
-		std::shared_ptr<FGameThreadDeferredWorkQueue> Queue;
-		{
-			std::lock_guard Lock(GGameThreadDeferredQueueMutex);
-			Queue = GGameThreadDeferredQueue;
-		}
-		requiref(Queue, "Task requires an initialized game-thread executor.");
-		Queue->ValidateLifetime();
+		return ProcessedEntries;
 	}
 
-	struct FNamedThreadQueue
+	auto Private::FNamedTaskThread::GetDiagnostics() const -> FGameThreadTaskQueueDiagnostics
+	{
+		std::lock_guard Lock(State->Mutex);
+		auto Result = State->Diagnostics;
+		Result.bInstalled = true;
+		Result.bAccepting = IsAcceptingTasks();
+		uint64 Oldest = 0;
+		for (const auto* Queue : {&State->Main, &State->Local})
+			for (const auto& Lane : Queue->Priorities)
+			{
+				// At most one return control entry can precede the first Game task.
+				auto First = Lane.begin();
+				if (First != Lane.end() && std::holds_alternative<FReturnTask>(First->Work)) ++First;
+				if (First != Lane.end() && (!Oldest || First->EnqueueTime < Oldest)) Oldest = First->EnqueueTime;
+			}
+		if (Oldest) Result.OldestEntryAgeNanoseconds = MonotonicNanoseconds() - Oldest;
+		return Result;
+	}
+
+	auto FTaskLaunchOptions::ForPriority(Tasks::ETaskPriority Schedule, FTaskAttribution Attribution, Tasks::FPipe* Pipe) -> FTaskLaunchOptions
+	{
+		using enum Tasks::ETaskPriority;
+		FTaskLaunchOptions Options{.Pipe = Pipe, .Attribution = Attribution, .LaunchPriority = Schedule};
+		switch (Schedule)
+		{
+		case PoolNormal: break;
+		case PoolHigh: Options.Priority = EQueuedWorkPriority::High; break;
+		case PoolLow: Options.Priority = EQueuedWorkPriority::Low; break;
+		case GameThreadNormal:
+		case GameThreadHigh:
+			Options.Target = Tasks::ETaskThread::GameThread;
+			break;
+		case RHIThreadNormal:
+		case RHIThreadHigh:
+			Options.Target = Tasks::ETaskThread::RHIThread;
+			break;
+		case RenderThreadNormal:
+		case RenderThreadHigh:
+			Options.Target = Tasks::ETaskThread::RenderThread;
+			break;
+		case Inline: Options.bInline = true; break;
+		default: requiref(false, "Unsupported task schedule {}.", static_cast<uint32>(Schedule));
+		}
+		return Options;
+	}
+
+	static auto ValidateTaskExecution(Tasks::ETaskThread Target, const FTaskLaunchOptions& Options) -> void
+	{
+		requiref(Options.Priority == EQueuedWorkPriority::High || Options.Priority == EQueuedWorkPriority::Normal || Options.Priority == EQueuedWorkPriority::Low,
+			"Unsupported task priority {}.", static_cast<uint32>(Options.Priority));
+		requiref(!Options.bInline || Options.Target == Tasks::ETaskThread::Worker, "Inline execution requires an unbound task.");
+		requiref(Target == Tasks::ETaskThread::Worker || Target == Tasks::ETaskThread::BlockingIO || IsOwnedQueueTarget(Target),
+			"Unsupported task executor {}.", static_cast<uint32>(Target));
+	}
+
+	struct FNamedThreadWaitTarget
 	{
 		// Targeted claims may reenter the queue. Only the outer driver may take unrelated work.
-		static auto Current(Tasks::ETaskThread Target) -> FNamedThreadQueue
+		static auto Current(Tasks::ETaskThread Target) -> FNamedThreadWaitTarget
 		{
-			if (Target == Tasks::ETaskThread::RenderThread_Local && Private::GCurrentRenderQueue)
-				return {.Render = Private::GCurrentRenderQueue};
-			if (Target == Tasks::ETaskThread::GameThread && GIsGameThreadIdInitialized && IsInGameThread())
-			{
-				std::lock_guard Lock(GGameThreadDeferredQueueMutex);
-				return {.Game = GGameThreadDeferredQueue};
-			}
+			if (Private::GCurrentNamedThread && Private::GCurrentNamedThread->Owns(Target))
+				return {.Owner = Private::GCurrentNamedThread, .QueueThread = Target};
 			return {};
 		}
 
-		auto ProcessOne(const FTaskBase* Target = nullptr) const -> bool
+		auto ProcessOne() const -> bool
 		{
-			if (Render) return Render->ProcessOne(Target);
-			return Game && Game->ProcessAffinityTask(Target);
+			return Owner && Owner->ProcessOne(QueueThread);
 		}
 
 		auto ExchangeWaiter(Private::FEventCount* Next) const -> Private::FEventCount*
 		{
-			if (Render) return Render->ExchangeWaiter(Next);
-			return Game ? Game->WaitNotifications.ExchangeWaiter(Next) : nullptr;
+			return Owner ? Owner->ExchangeWaiter(QueueThread, Next) : nullptr;
 		}
 
-		Private::FRenderThreadLocalQueue* Render = nullptr;
-		std::shared_ptr<FGameThreadDeferredWorkQueue> Game;
+		Private::FNamedTaskThread* Owner = nullptr;
+		Tasks::ETaskThread QueueThread = Tasks::ETaskThread::GameThread;
 	};
 
-	static auto RetractNamedThreadTask(const TRefCountPtr<FTaskBase>& State) -> bool
-	{
-		return FNamedThreadQueue::Current(State->GetTarget()).ProcessOne(State.GetReference());
-	}
-
-	static auto DispatchGameThreadDeferredTask(const TRefCountPtr<FTaskBase>& State) -> void
-	{
-		std::shared_ptr<FGameThreadDeferredWorkQueue> Queue;
-		{
-			std::lock_guard Lock(GGameThreadDeferredQueueMutex);
-			Queue = GGameThreadDeferredQueue;
-		}
-		requiref(Queue, "Cannot dispatch task '{}': no game-thread queue is installed.", State->GetDebugName());
-		requiref(Queue->Enqueue(State), "Game-thread queue rejected task '{}' after admission closed (rejections: {}).",
-			State->GetDebugName(), Queue->GetDiagnostics().RejectedCount);
-	}
 
 	namespace
 	{
@@ -1672,7 +1694,7 @@ namespace Durin
 		}
 	}
 
-	auto FTaskBase::SetPriority(ETaskPriority Value) -> void
+	auto FTaskBase::SetPriority(EQueuedWorkPriority Value) -> void
 	{ if (auto Owner = Scheduler.lock()) Owner->SetPriority(this, Value); }
 
 	auto FTaskBase::OnConcurrencyPermit(uint32 Slot) -> void
@@ -1706,11 +1728,11 @@ namespace Durin
 		if (Next) Next->OnConcurrencyPermit(Slot);
 	}
 
-	Tasks::FTaskConcurrencyLimiter::FTaskConcurrencyLimiter(uint32 MaxConcurrency, ETaskPriority InPriority)
+	Tasks::FTaskConcurrencyLimiter::FTaskConcurrencyLimiter(uint32 MaxConcurrency, EQueuedWorkPriority InPriority)
 	try : Priority(InPriority), State(std::make_shared<Private::FTaskConcurrencyLimiterState>())
 	{
 		require(MaxConcurrency > 0);
-		require(Priority == ETaskPriority::High || Priority == ETaskPriority::Normal || Priority == ETaskPriority::Low);
+		require(Priority == EQueuedWorkPriority::High || Priority == EQueuedWorkPriority::Normal || Priority == EQueuedWorkPriority::Low);
 		State->Scheduled.resize(MaxConcurrency);
 		State->FreeSlots.reserve(MaxConcurrency);
 		for (uint32 Slot = MaxConcurrency; Slot != 0; --Slot) State->FreeSlots.push_back(Slot - 1);
@@ -1771,7 +1793,9 @@ namespace Durin
 			check(NumLocks.load(std::memory_order_relaxed) == 1);
 			NumLocks.store(0, std::memory_order_release);
 		}
-		if (EnterConcurrencyLimiter()) Owner->DispatchTask(this);
+		if (bInline)
+			Owner->ExecuteTask(this, false);
+		else if (EnterConcurrencyLimiter()) Owner->DispatchTask(this);
 		else NotifyStateChanged();
 	}
 	catch (const std::bad_alloc&) { Tasks::Detail::FailTaskAllocation(); }
@@ -1810,8 +1834,9 @@ namespace Durin
 		return State ? State->GetTaskId() : 0;
 	}
 
+
 	auto Tasks::Private::FTaskHandle::GetPriority() const -> ETaskPriority
-	{ return State ? State->GetPriority() : ETaskPriority::Normal; }
+	{ return State ? State->GetLaunchPriority() : ETaskPriority::Unknown; }
 
 	auto Tasks::Private::FTaskHandle::GetTarget() const -> Tasks::ETaskThread
 	{ return State ? State->GetTarget() : Tasks::ETaskThread::Worker; }
@@ -1855,12 +1880,11 @@ namespace Durin
 		return true;
 	}
 
-	auto InitializeGameThreadDeferredExecutor(const FGameThreadDeferredWorkQueueConfig& Config) -> bool
+	auto InitializeGameThreadTaskExecutor(const FGameThreadTaskQueueConfig& Config) -> bool
 	{
 		CheckGameThread();
 		if (Config.QueuedEntriesWarningThreshold == 0 || Config.QueuedBytesWarningThreshold == 0
-			|| Config.EntryBytesWarningThreshold == 0 || Config.FrameMaxCallbacks == 0
-			|| Config.FrameMaxSeconds <= 0.0 || Config.LongCallbackSeconds <= 0.0)
+			|| Config.EntryBytesWarningThreshold == 0 || Config.LongCallbackSeconds <= 0.0)
 		{
 			return false;
 		}
@@ -1868,58 +1892,47 @@ namespace Durin
 			std::lock_guard Lock(GTaskSchedulerMutex);
 			if (GTaskSchedulerLifetime != ETaskSchedulerLifetime::Running) return false;
 		}
-		std::lock_guard Lock(GGameThreadDeferredQueueMutex);
-		if (GGameThreadDeferredQueue) return true;
-		GGameThreadDeferredQueue = std::make_shared<FGameThreadDeferredWorkQueue>(Config);
+		if (Private::GGameQueue.Load()) return true;
+		Private::FNamedTaskThread::Open(Tasks::ETaskThread::GameThread, &Config)->AttachToCurrentThread();
 		return true;
 	}
 
-	auto IsProcessingGameThreadTasks() -> bool { return GProcessingNamedQueue == Tasks::ETaskThread::GameThread; }
-
-	auto PumpGameThreadDeferredWork() -> FGameThreadDeferredPumpResult
+	auto IsGameThreadAcceptingTasks() -> bool
 	{
-		std::shared_ptr<FGameThreadDeferredWorkQueue> Queue;
-		{
-			std::lock_guard Lock(GGameThreadDeferredQueueMutex);
-			Queue = GGameThreadDeferredQueue;
-		}
-		return Queue ? Queue->PumpFrame() : FGameThreadDeferredPumpResult{};
+		auto Queue = Private::GGameQueue.Load();
+		return Queue && Queue->IsAcceptingTasks();
 	}
 
-	auto PumpGameThreadDeferredWork(const FGameThreadDeferredPumpBudget& Budget) -> FGameThreadDeferredPumpResult
+	auto IsProcessingGameThreadTasks() -> bool { return GProcessingNamedQueue && IsGameAffinityTarget(*GProcessingNamedQueue); }
+
+	auto ProcessThreadUntilIdle(Tasks::ETaskThread QueueThread) -> uint64
 	{
-		std::shared_ptr<FGameThreadDeferredWorkQueue> Queue;
-		{
-			std::lock_guard Lock(GGameThreadDeferredQueueMutex);
-			Queue = GGameThreadDeferredQueue;
-		}
-		return Queue ? Queue->Pump(Budget) : FGameThreadDeferredPumpResult{};
+		require(IsOwnedQueueTarget(QueueThread));
+		auto Queue = Private::PublishedQueue(QueueThread).Load();
+		return Queue ? Queue->ProcessThreadUntilIdle(QueueThread) : 0;
 	}
 
-	auto GetGameThreadDeferredWorkQueueDiagnostics() -> FGameThreadDeferredWorkQueueDiagnostics
+	auto Private::FNamedTaskThread::PumpGameQueuesForShutdown() -> bool
 	{
-		std::shared_ptr<FGameThreadDeferredWorkQueue> Queue;
-		{
-			std::lock_guard Lock(GGameThreadDeferredQueueMutex);
-			Queue = GGameThreadDeferredQueue;
-			if (!Queue) return {};
-		}
-		return Queue->GetDiagnostics();
+		const auto Main = ProcessThreadUntilIdle(Tasks::ETaskThread::GameThread);
+		const auto Local = ProcessThreadUntilIdle(Tasks::ETaskThread::GameThread_Local);
+		return Main || Local;
 	}
 
-	auto Private::FRenderThreadLocalQueue::CloseAdmissionAndDrain() -> void
+	auto GetGameThreadTaskQueueDiagnostics() -> FGameThreadTaskQueueDiagnostics
 	{
-		check(IsInGameThread());
-		const auto Queue = GRenderLocalQueue.Exchange(nullptr);
-		require(Queue);
-		std::shared_ptr<FTaskScheduler> Scheduler;
-		{ std::lock_guard Lock(GTaskSchedulerMutex); Scheduler = GTaskScheduler; }
-		while (Scheduler && Scheduler->HasRenderLocalTasks())
+		auto Queue = Private::GGameQueue.Load();
+		return Queue ? Queue->GetDiagnostics() : FGameThreadTaskQueueDiagnostics{};
+	}
+
+	auto Private::FNamedTaskThread::CloseAdmission() -> void
+	{
+		bAcceptingTasks.store(false, std::memory_order_release);
 		{
-			// A local body can depend on deferred GameThread work.
-			if (!PumpGameThreadDeferredWork({.bUnlimited = true}).ExecutedCallbacks)
-				Scheduler->WaitForGraphProgress(0.001);
+			std::lock_guard Lock(GTaskSchedulerMutex);
+			if (GTaskScheduler) GTaskScheduler->CheckOwnerTasksCompleted(*this);
 		}
+		Notify();
 	}
 
 	auto ShutdownTaskSystem() -> void
@@ -1927,7 +1940,7 @@ namespace Durin
 		CheckGameThread();
 		if (IsProcessingGameThreadTasks())
 		{
-			DURIN_WARN("Task-system shutdown request from a deferred callback was rejected.");
+			DURIN_WARN("Task-system shutdown request while processing Game thread tasks was rejected.");
 			return;
 		}
 		std::shared_ptr<FTaskScheduler> SchedulerToDestroy;
@@ -1945,21 +1958,13 @@ namespace Durin
 		}
 		SchedulerToDestroy->WaitForSubmissions();
 
-		std::shared_ptr<FGameThreadDeferredWorkQueue> Queue;
-		{
-			std::lock_guard Lock(GGameThreadDeferredQueueMutex);
-			Queue = GGameThreadDeferredQueue;
-		}
+		auto Queue = Private::GGameQueue.Load();
 
-		const FGameThreadDeferredPumpBudget ShutdownBudget{.bUnlimited = true};
 		const auto ShutdownWaitStart = std::chrono::steady_clock::now();
 		bool bRecordedLongWait = false;
 		while (SchedulerToDestroy->GetActiveTaskCount() > 0)
 		{
-			const FGameThreadDeferredPumpResult PumpResult = Queue
-				? Queue->Pump(ShutdownBudget)
-				: FGameThreadDeferredPumpResult{};
-			if (PumpResult.ExecutedCallbacks == 0 && PumpResult.TerminalEntriesSkipped == 0)
+			if (!Queue || !Queue->PumpGameQueuesForShutdown())
 			{
 				SchedulerToDestroy->WaitForGraphProgress(0.001);
 			}
@@ -1974,12 +1979,10 @@ namespace Durin
 
 		if (Queue)
 		{
-			std::lock_guard Lock(GGameThreadDeferredQueueMutex);
-			if (GGameThreadDeferredQueue == Queue)
-			{
-				Queue->MarkUninstalled();
-				GGameThreadDeferredQueue.reset();
-			}
+			Queue->CloseAdmission();
+			Queue->PumpGameQueuesForShutdown(); // Release entries whose bodies were already claimed.
+			Queue->DetachFromCurrentThread();
+			Queue->Unpublish();
 		}
 
 		{
@@ -1994,11 +1997,7 @@ namespace Durin
 
 	auto ShutdownTaskScheduler() -> void
 	{
-		bool bUseCoordinator = false;
-		{
-			std::lock_guard Lock(GGameThreadDeferredQueueMutex);
-			bUseCoordinator = GGameThreadDeferredQueue && IsInGameThread();
-		}
+		const bool bUseCoordinator = Private::GGameQueue.Load() && IsInGameThread();
 		if (bUseCoordinator)
 		{
 			ShutdownTaskSystem();
@@ -2118,15 +2117,6 @@ namespace Durin
 			GTaskTerminalPublicationTestHookEnabled.store(static_cast<bool>(GTaskTerminalPublicationTestHook), std::memory_order::release);
 		}
 
-		auto CloseGameThreadQueueForTests(EGameThreadQueueTestState State) -> void
-		{
-			std::lock_guard Lock(GGameThreadDeferredQueueMutex);
-			require(GGameThreadDeferredQueue);
-			GGameThreadDeferredQueue->CloseAdmission();
-			if (State == EGameThreadQueueTestState::Uninstalled)
-				GGameThreadDeferredQueue.reset();
-		}
-
 		// Covers preparation, publication, and rejected callable destruction during shutdown.
 		struct FSubmissionGuard
 		{
@@ -2139,7 +2129,6 @@ namespace Durin
 	auto FTaskBase::LaunchImpl(const char* Name, const FTaskLaunchOptions& Options, size_t InputCount,
 		TFunctionWithContext<void()> Register) -> Tasks::FTask
 	{
-		ValidateTaskExecution(Options.Target, Options.Priority);
 		FTaskLaunchOptions ResolvedOptions = Options;
 		if (Private::FTaskAttributionAccess::IsDefault(ResolvedOptions.Attribution) && GCurrentTaskState && GCurrentTaskScheduler)
 			ResolvedOptions.Attribution = GCurrentTaskState->GetAttribution();
@@ -2195,7 +2184,7 @@ namespace Durin
 			FTaskBase::AddCompletionDependency(GCurrentTaskState, Child.State);
 		}
 
-		auto FTaskRuntimeAccess::SetPriority(const Tasks::FTask& Task, ETaskPriority Priority) -> void
+		auto FTaskRuntimeAccess::SetPriority(const Tasks::FTask& Task, EQueuedWorkPriority Priority) -> void
 		{ if (Task.State) Task.State->SetPriority(Priority); }
 
 	} // namespace Private
@@ -2211,12 +2200,21 @@ namespace Durin
 			return GTaskScheduler;
 		}
 
-		// Only an outer named-thread wait listens to queue arrivals. Ordinary
-		// waits subscribe to state changes on the target.
+		auto RecordWaitDuration(const TRefCountPtr<FTaskBase>& TaskState, std::chrono::steady_clock::time_point Start) -> void
+		{
+			const auto Elapsed = std::chrono::steady_clock::now() - Start;
+			if (Elapsed < std::chrono::duration<double>(LongWaitThresholdSeconds)) return;
+			const char* WaiterName = GCurrentTaskState ? GCurrentTaskState->GetDebugName()
+				: (GetCurrentThread() ? GetCurrentThread()->GetThreadName() : "ExternalThread");
+			if (auto Scheduler = GetWaitDiagnosticsScheduler(TaskState))
+				Scheduler->RecordLongWait(WaiterName, *TaskState, TaskState->GetDiagnosticState(), std::chrono::duration_cast<std::chrono::nanoseconds>(Elapsed).count());
+		}
+
+		// Only an outer named-thread wait listens to arrivals in its selected queue.
 		struct FNamedThreadWait
 		{
-			FNamedThreadWait(FNamedThreadQueue InQueue, Private::FEventCount& InSignal)
-				: Queue(GProcessingNamedQueue ? FNamedThreadQueue{} : std::move(InQueue)), Signal(InSignal)
+			FNamedThreadWait(FNamedThreadWaitTarget InQueue, Private::FEventCount& InSignal)
+				: Queue(GProcessingNamedQueue ? FNamedThreadWaitTarget{} : std::move(InQueue)), Signal(InSignal)
 			{
 				PreviousWaiter = Queue.ExchangeWaiter(&Signal);
 			}
@@ -2234,19 +2232,60 @@ namespace Durin
 				Signal.WaitFor(Observed, Deadline.Remaining());
 			}
 
-			FNamedThreadQueue Queue;
+			FNamedThreadWaitTarget Queue;
 			Private::FEventCount& Signal;
 			Private::FEventCount* PreviousWaiter = nullptr;
 		};
 
 	}
 
-	auto FTaskBase::Wait() -> void
+	auto Private::FNamedTaskThread::RequestReturn(Tasks::ETaskThread Queue) -> void
 	{
-		WaitImpl(FTaskWaitDeadline(std::numeric_limits<double>::infinity()), FNamedThreadQueue::Current(GetTarget()));
+		check(GCurrentNamedThread == this && GProcessingNamedQueue == Queue);
+		State->QueueFor(Queue).bReturnRequested = true;
 	}
 
-	auto FTaskBase::WaitImpl(const FTaskWaitDeadline& Deadline, FNamedThreadQueue Queue) -> bool
+	auto Private::FNamedTaskThread::ProcessThreadUntilRequestReturn(Tasks::ETaskThread Queue) -> void
+	{
+		check(GCurrentNamedThread == this && Owns(Queue) && !GProcessingNamedQueue);
+		FEventCount Arrivals;
+		FNamedThreadWait Wait({this, Queue}, Arrivals);
+		TGuardValue Processing(GProcessingNamedQueue, std::optional{Queue});
+		auto& Selected = State->QueueFor(Queue);
+		Selected.bReturnRequested = false;
+		const FTaskWaitDeadline Never(std::numeric_limits<double>::infinity());
+		while (!Selected.bReturnRequested)
+		{
+			const uint64 Observed = Arrivals.PrepareWait();
+			Wait.WaitForProgress(Observed, Never);
+		}
+	}
+
+	auto FTaskBase::Wait() -> void
+	{
+		if (IsCompleted()) return;
+		const FTaskWaitDeadline Never(std::numeric_limits<double>::infinity());
+		auto Owner = PinOwnerQueue();
+		if (!Owner || GProcessingNamedQueue || Owner.get() != Private::GCurrentNamedThread)
+		{
+			WaitImpl(Never, {});
+			return;
+		}
+		const TRefCountPtr<FTaskBase> Target(this);
+		const auto Start = std::chrono::steady_clock::now();
+		FTaskScheduler::RetractTask(Target, Never, this);
+		if (!IsCompleted())
+		{
+			const auto Queue = Owner->GetMainThread();
+			auto ReturnTask = std::make_shared<Private::FNamedTaskThread::FReturnTask>(Owner, Queue);
+			if (!AddSubsequent(ReturnTask)) ReturnTask->Unlock();
+			Owner->ProcessThreadUntilRequestReturn(Queue);
+			check(IsCompleted());
+		}
+		RecordWaitDuration(Target, Start);
+	}
+
+	auto FTaskBase::WaitImpl(const FTaskWaitDeadline& Deadline, FNamedThreadWaitTarget Queue) -> bool
 	{
 		if (IsCompleted()) return true;
 		// Polling never executes user code or requires authority to block.
@@ -2276,14 +2315,7 @@ namespace Durin
 			Wait.WaitForProgress(Observed, Deadline);
 		}
 
-		const auto Elapsed = std::chrono::steady_clock::now() - WaitStartTime;
-		if (Elapsed >= std::chrono::duration<double>(LongWaitThresholdSeconds))
-		{
-			const char* WaiterName = GCurrentTaskState ? GCurrentTaskState->GetDebugName()
-				: (GetCurrentThread() ? GetCurrentThread()->GetThreadName() : "ExternalThread");
-			if (auto Scheduler = GetWaitDiagnosticsScheduler(TaskState))
-				Scheduler->RecordLongWait(WaiterName, *this, GetDiagnosticState(), std::chrono::duration_cast<std::chrono::nanoseconds>(Elapsed).count());
-		}
+		RecordWaitDuration(TaskState, WaitStartTime);
 		return bCompleted;
 	}
 
@@ -2332,7 +2364,7 @@ namespace Durin
 	auto Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(const Tasks::FTask& Task, double TimeoutSeconds,
 		Tasks::ETaskThread QueueThread) -> bool
 	{
-		return !Task.State || Task.State->WaitImpl(FTaskWaitDeadline(TimeoutSeconds), FNamedThreadQueue::Current(QueueThread));
+		return !Task.State || Task.State->WaitImpl(FTaskWaitDeadline(TimeoutSeconds), FNamedThreadWaitTarget::Current(QueueThread));
 	}
 
 	auto Tasks::Private::FTaskHandle::Wait() const -> bool
@@ -2468,7 +2500,7 @@ namespace Durin
 		for (uint32 ChunkIndex = 1; ChunkIndex < EffectiveChunkCount; ++ChunkIndex)
 		{
 			const auto [ChunkStart, ChunkEnd] = GetChunkRange(ChunkIndex);
-			auto Task = Tasks::LaunchTask(
+			auto Task = Tasks::Launch(
 				DebugName,
 				[ExecuteChunk, ChunkStart, ChunkEnd]() {
 					ExecuteChunk(ChunkStart, ChunkEnd);

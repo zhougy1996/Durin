@@ -173,7 +173,7 @@ namespace Durin::Tests
 	{
 		FTaskSystemGuard TaskGuard;
 		ASSERT_TRUE(InitializeTaskScheduler(2));
-		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 
 		FDynamicUnloadHost Host;
 
@@ -225,12 +225,12 @@ namespace Durin::Tests
 		auto ErasedResult = VisitOnlyUnloadFeature<IDynamicUnloadFixtureFeature>(
 			[&](auto& Fixture) { return Fixture.LaunchErasedResult(Nested); });
 		ASSERT_TRUE(ErasedResult);
-		PumpGameThreadDeferredWork();
+		ProcessThreadUntilIdle();
 		EXPECT_FALSE(ErasedResult->IsCompleted());
 		EXPECT_NE(Host.EventIndex(EDynamicUnloadFixtureEvent::InlineBodyDestroyed, *SecondSerial),
 			std::numeric_limits<size_t>::max());
-		Tasks::FTask HostDependent = Tasks::LaunchTask("Host observes fixture result", [] {},
-			*ErasedResult, Tasks::ETaskThread::GameThread);
+		Tasks::FTask HostDependent = Tasks::Launch("Host observes fixture result", [] {},
+			*ErasedResult, Tasks::ETaskPriority::GameThreadNormal);
 		EXPECT_FALSE(HostDependent.IsCompleted());
 		Nested.Trigger();
 		ASSERT_TRUE(ErasedResult->Wait());
@@ -257,7 +257,7 @@ namespace Durin::Tests
 		ASSERT_TRUE(Detached && !Detached->IsCompleted());
 		Detached.reset();
 		EXPECT_EQ(Host.EventCount(*SecondSerial), BeforeResult + 2);
-		PumpGameThreadDeferredWork();
+		ProcessThreadUntilIdle();
 		EXPECT_EQ(Host.EventCount(*SecondSerial), BeforeResult + 4);
 
 		const auto Started = VisitOnlyUnloadFeature<IDynamicUnloadFixtureFeature>(

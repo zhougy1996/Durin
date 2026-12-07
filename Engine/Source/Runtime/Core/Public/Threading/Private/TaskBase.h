@@ -9,11 +9,12 @@
 
 namespace Durin
 {
+	enum class ENamedTaskPriority : uint8 { High, Normal };
 	struct FTaskNodeInit;
 	struct FTaskAccountingSnapshot;
 	class FTaskWaitDeadline;
-	struct FNamedThreadQueue;
-	namespace Private { class FRenderThreadLocalQueue; }
+	struct FNamedThreadWaitTarget;
+	namespace Private { class FNamedTaskThread; }
 
 	// The recipient owns the state needed to consume a prerequisite's completion.
 	struct FTaskSubsequent
@@ -45,7 +46,7 @@ namespace Durin
 		CORE_API auto InitEvent(const char* Name) -> Tasks::FTask;
 		CORE_API explicit FTaskBase(size_t NodeBytes = 0);
 		auto Wait() -> void;
-		auto WaitImpl(const FTaskWaitDeadline& Deadline, FNamedThreadQueue Queue) -> bool;
+		auto WaitImpl(const FTaskWaitDeadline& Deadline, FNamedThreadWaitTarget Queue) -> bool;
 		CORE_API ~FTaskBase() override;
 
 		auto IsTaskEvent() const -> bool;
@@ -72,7 +73,7 @@ namespace Durin
 
 		auto TryMarkRunning() -> bool;
 
-		auto PinRenderQueue() const -> std::shared_ptr<Private::FRenderThreadLocalQueue>;
+		auto PinOwnerQueue() const -> std::shared_ptr<Private::FNamedTaskThread>;
 
 		auto FinishBody() -> void;
 
@@ -84,8 +85,11 @@ namespace Durin
 		auto GetTaskId() const -> uint64;
 		auto PinScheduler() const -> std::shared_ptr<FTaskScheduler>;
 		auto GetTarget() const -> Tasks::ETaskThread;
-		auto GetPriority() const -> ETaskPriority;
-		auto SetPriority(ETaskPriority Value) -> void;
+		// Publication follows queue insertion and accounting, before a waiter may claim the body.
+		auto PublishNamedQueueEntry() -> void { bNamedQueuePublished.store(true, std::memory_order_release); }
+		auto GetNamedPriority() const -> ENamedTaskPriority { return NamedPriority.load(std::memory_order_relaxed); }
+		auto GetLaunchPriority() const -> Tasks::ETaskPriority { return LaunchPriority; }
+		auto SetPriority(EQueuedWorkPriority Value) -> void;
 		auto GetAttribution() const -> FTaskAttribution;
 		auto GetSchedulerStorageBytes() const -> uint64;
 
@@ -170,9 +174,13 @@ namespace Durin
 			std::atomic<bool> bClosed = false;
 		};
 		FSubsequents Subsequents;
+		Tasks::ETaskPriority LaunchPriority = Tasks::ETaskPriority::Unknown;
+		std::atomic<bool> bNamedQueuePublished{false};
+		std::atomic<ENamedTaskPriority> NamedPriority = ENamedTaskPriority::Normal;
 		Tasks::ETaskThread Target = Tasks::ETaskThread::Worker;
+		bool bInline = false;
 		uint64 EstimatedPayloadBytes = 0;
-		std::weak_ptr<Private::FRenderThreadLocalQueue> RenderQueue;
+		std::weak_ptr<Private::FNamedTaskThread> OwnerQueue;
 		uint64 SchedulerStorageBytes = 0;
 		FTaskAttribution Attribution;
 		uint64 DispatchTimeNanoseconds = 0;

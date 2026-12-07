@@ -127,7 +127,7 @@ remains active until the outermost publication/cleanup returns.
 The shared owner admits at most 64 operations and 256 MiB of detached output
 across asynchronous saves. Slots and byte accounting remain held
 through terminal publication. Admission requires a running scheduler and an
-accepting GameThread deferred executor. Disk work is gated until the completion
+accepting Game named-thread executor. Disk work is gated until the completion
 task has been admitted. An event releases the gate only after an
 explicit admission decision has been written; disk work reads that decision,
 not event success/cancellation. Failed setup also triggers the gate with a
@@ -141,7 +141,7 @@ Domain I/O errors remain in typed save results,
 independently of the worker task state. GameThread can wait directly on a final
 save task and execute its publication once the disk prerequisite retires.
 
-Headless hosts initialize the deferred executor and explicitly call GameThread
+Headless hosts initialize the Game named-thread executor and explicitly call GameThread
 `DPackage::DrainAsyncSaves(OutError)` to finish a submission cutoff through publication.
 It returns `bool` with an optional owning diagnostic; it has no write-effect
 state or recovery-file report.

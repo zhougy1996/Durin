@@ -590,14 +590,14 @@ namespace Durin
 		if (Input.State && std::holds_alternative<AssetPrivate::FPackageResourceRequestState::FSharedResult>(Input.State->Result))
 		{
 			const auto InputTask = std::get<AssetPrivate::FPackageResourceRequestState::FSharedResult>(Input.State->Result);
-			State->Bind(Tasks::LaunchTask("PackageResource.Transform",
+			State->Bind(Tasks::Launch("PackageResource.Transform",
 				[Function = std::move(Function), InputTask]() mutable {
 					return Function(InputTask.GetResult());
-				}, InputTask, ETaskPriority::Normal, PackageResourceAttribution()));
+				}, InputTask, Tasks::ETaskPriority::PoolNormal, PackageResourceAttribution()));
 		}
 		else
 		{
-			State->Bind(Tasks::LaunchTask("PackageResource.Transform",
+			State->Bind(Tasks::Launch("PackageResource.Transform",
 				[Input = std::move(Input), Function = std::move(Function)]() mutable { return Function(Input.GetResult()); }, PackageResourceAttribution()));
 		}
 		return FPackageResourceRequest(std::move(State));
@@ -651,8 +651,7 @@ namespace Durin
 			try { State->Bind(Read()); }
 			catch (...) { State->Bind(Result(EPackageResourceReadStatus::IoError, {.Message = "Package range read failed."})); }
 		}
-		else State->Bind(Tasks::LaunchTask("PackageResource.ReadRange", std::move(Read),
-			Tasks::ETaskThread::BlockingIO, ETaskPriority::Normal, PackageResourceAttribution()));
+		else State->Bind(Tasks::LaunchBlockingIO("PackageResource.ReadRange", std::move(Read), EQueuedWorkPriority::Normal, PackageResourceAttribution()));
 		return FPackageResourceRequest(std::move(State));
 	}
 

@@ -260,7 +260,7 @@ namespace Durin
 					// Serialize retirement as well as execution. Waiting the last drain
 					// then covers every earlier callable that captured this device owner.
 					const std::span Dependencies(&LastDrain, LastDrain.IsValid() ? 1 : 0);
-					LastDrain = Tasks::LaunchTask("RHI.PipelineCreation", [this, Ticket] {
+					LastDrain = Tasks::Launch("RHI.PipelineCreation", [this, Ticket] {
 							Drain();
 							Ticket->Finished = true; }, Dependencies);
 				}
@@ -407,7 +407,8 @@ namespace Durin
 		Abandoned.clear();
 		if (State->LastDrain.IsValid())
 		{
-			const bool bJoined = State->LastDrain.Wait();
+			// CloseMutex is held until retirement. Helping unrelated named tasks could reenter Shutdown.
+			const bool bJoined = State->LastDrain.Wait(std::numeric_limits<double>::infinity());
 			requiref(bJoined, "Pipeline creation work could not join.");
 		}
 		State->WorkJoined = true;

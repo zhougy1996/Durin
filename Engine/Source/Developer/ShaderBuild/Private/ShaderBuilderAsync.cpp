@@ -444,11 +444,12 @@ namespace Durin
 		else {
 			EShaderBuildPriority Priority;
 			{ std::lock_guard Lock(Owner->Mutex); Priority = Options.Priority; }
-			auto Dispatch = Tasks::LaunchTask("ShaderPrepare",
+			auto Dispatch = Tasks::Launch("ShaderPrepare",
 				[Owner, Subscriber]() {
 					try { if (Subscriber->Canceled.load()) Subscriber->Finish(CanceledShader()); else Owner->Prepare(Subscriber); }
 					catch (...) { Subscriber->Finish(FShaderCompilerOutput::Failure("Shader entry-point request is invalid.")); }
-				}, static_cast<ETaskPriority>(Priority));
+				}, Priority == EShaderBuildPriority::High ? Tasks::ETaskPriority::PoolHigh
+					: Priority == EShaderBuildPriority::Low ? Tasks::ETaskPriority::PoolLow : Tasks::ETaskPriority::PoolNormal);
 			{ std::lock_guard Lock(Mutex); Preparation = Dispatch; }
 		}
 		Publish();

@@ -1,3 +1,4 @@
+#include "Threading/Private/TaskQueueLaunch.h"
 #include <gtest/gtest.h>
 #include "Backend/RHICreation.h"
 
@@ -267,7 +268,7 @@ namespace Durin
 		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
 		FComputePipelineStateInitializer Initializer;
 		Initializer.ComputeShader = Shader;
-		auto Parent = Tasks::LaunchTask("cold worker admission", [&] {
+		auto Parent = Tasks::Launch("cold worker admission", [&] {
 			auto Result = Owner.GetCompute(Initializer, "cold PSO");
 			if (Result)
 			{
@@ -298,7 +299,7 @@ namespace Durin
 		Initializer.ComputeShader = Shader;
 		for (auto Thread : {Tasks::ETaskThread::Worker, Tasks::ETaskThread::BlockingIO})
 		{
-			auto Task = Tasks::LaunchTask("direct queue admission", [&] {
+			auto Task = Tasks::Private::LaunchOnQueue("direct queue admission", [&] {
 				return Owner.RequestCompute(Initializer, "task PSO");
 			}, Thread);
 			ASSERT_TRUE(Task.Wait(5));
@@ -326,7 +327,7 @@ namespace Durin
 		using TResult = FComputePipelineStateRef;
 		std::vector<Tasks::TTask<TResult>> Admissions;
 		for (uint32 Index = 0; Index < 8; ++Index)
-			Admissions.push_back(Tasks::LaunchTask("concurrent PSO admission", [&] { return Owner.GetCompute(Initializer, "shared PSO"); }));
+			Admissions.push_back(Tasks::Launch("concurrent PSO admission", [&] { return Owner.GetCompute(Initializer, "shared PSO"); }));
 		std::vector<FComputePipelineStateRef> Pipelines;
 		for (const auto& Task : Admissions)
 		{
@@ -379,7 +380,7 @@ namespace Durin
 		FComputePipelineStateInitializer Initializer;
 		Initializer.ComputeShader = Shader;
 		auto Required = Owner.GetCompute(Initializer, "required before recording");
-		auto Recording = Tasks::LaunchTask("pending identity lookup", [&] {
+		auto Recording = Tasks::Launch("pending identity lookup", [&] {
 			return Owner.GetCompute(Initializer, "recording lookup");
 		});
 		EXPECT_EQ(Recording.GetResult(), Required);
@@ -407,7 +408,7 @@ namespace Durin
 			std::string(1024 * 1024, 'x'), *Key);
 		ASSERT_TRUE(LargeName);
 		EXPECT_EQ(LargeName->Wait(), ERHIPipelineState::Ready);
-		auto Task = Tasks::LaunchTask("validated cache identity lookup", [&] {
+		auto Task = Tasks::Launch("validated cache identity lookup", [&] {
 			return FRHIPipelineStateCacheBackend::GetComputeValidated(Owner, Initializer, "cpu leaf", *Key);
 		});
 		EXPECT_EQ(Task.GetResult(), LargeName);

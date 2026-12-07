@@ -119,7 +119,7 @@ namespace
 		{
 			Durin::Tests::BeginThumbnailTestFrame();
 			Durin::FlushRenderingCommands();
-			Durin::PumpGameThreadDeferredWork();
+			Durin::ProcessThreadUntilIdle();
 			if (IsComplete()) return testing::AssertionSuccess();
 			if (std::chrono::steady_clock::now() >= Deadline)
 				return testing::AssertionFailure() << "Timed out waiting for render resource publication.";
@@ -168,7 +168,7 @@ namespace
 		{
 			InitializeDObjectSystem();
 			ASSERT_TRUE(Durin::InitializeTaskScheduler());
-			ASSERT_TRUE(Durin::InitializeGameThreadDeferredExecutor());
+			ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
 			Durin::InitializeAssetCompilingManager();
 		}
 
@@ -1184,7 +1184,7 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (std::chrono::steady_clock::now() < Deadline)
 		{
-			Durin::PumpGameThreadDeferredWork();
+			Durin::ProcessThreadUntilIdle();
 			Durin::FAssetCompilingManager::Get().ProcessAsyncTasks(true);
 			Durin::ProcessAsyncLoading();
 			Durin::Tests::BeginThumbnailTestFrame();
@@ -1318,7 +1318,7 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 		while (WarmCache.GetStats().TexturesPublished == RevisitedStats.TexturesPublished
 			&& std::chrono::steady_clock::now() < ReplacementDeadline)
 		{
-			Durin::PumpGameThreadDeferredWork();
+			Durin::ProcessThreadUntilIdle();
 			Durin::FAssetCompilingManager::Get().ProcessAsyncTasks();
 			Durin::ProcessAsyncLoading();
 			Durin::Tests::BeginThumbnailTestFrame();
@@ -1388,7 +1388,7 @@ TEST_F(FThumbnailVulkanTests, ColdGenerationReadsBackOnceAndWarmCacheSkipsRender
 	const auto DetachedDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 	while (Detached.GetStats().Generation.Readbacks == 0 && std::chrono::steady_clock::now() < DetachedDeadline)
 	{
-		Durin::PumpGameThreadDeferredWork();
+		Durin::ProcessThreadUntilIdle();
 		Durin::FAssetCompilingManager::Get().ProcessAsyncTasks(true);
 		Durin::ProcessAsyncLoading();
 		Durin::Tests::BeginThumbnailTestFrame();

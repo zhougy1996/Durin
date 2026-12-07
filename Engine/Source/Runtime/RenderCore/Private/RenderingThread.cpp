@@ -3,7 +3,7 @@
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
 #include "Threading/Task.h"
-#include "Threading/Private/RenderThreadLocalQueue.h"
+#include "Threading/Private/NamedTaskThread.h"
 
 #include "RHICommandList.h"
 #include "RHIGlobals.h"
@@ -76,7 +76,7 @@ namespace Durin
 				std::lock_guard Lock(Mutex);
 				require(!GRenderingThread);
 				bStopRequested = false;
-				LocalQueue = Private::FRenderThreadLocalQueue::Open();
+				Queue = Private::FNamedTaskThread::Open(Tasks::ETaskThread::RenderThread);
 				GRenderingThread = FRunnableThread::Create(this, "RenderingThread", 0,
 					EThreadPriority::Normal, EThreadRole::RenderingThread);
 				requiref(GRenderingThread, "Rendering thread creation failed.");
@@ -89,8 +89,8 @@ namespace Durin
 					std::lock_guard Lock(Mutex);
 					require(bRunning && !bStopRequested);
 					bStopRequested = true;
+					Queue->CloseAdmission();
 				}
-				LocalQueue->Notify();
 			}
 
 			auto IsRunning() -> bool
@@ -106,39 +106,40 @@ namespace Durin
 				// Accepted commands can enqueue ordered cleanup until the consumer runs out of work.
 				requiref(bRunning && (!bStopRequested || GetCurrentThread() == GRenderingThread),
 					"Render command '{}' was submitted outside the rendering thread lifetime.", Name);
-				const bool bWasEmpty = PendingCommands.empty();
-				PendingCommands.emplace_back(Name, std::move(Function));
-				if (bWasEmpty) LocalQueue->Notify();
+				Queue->EnqueueCommand([Name, Command = std::move(Function)]() mutable {
+					DURIN_PROFILE_CPU_ZONE_NAMED("RenderCommand.Execute");
+					DURIN_PROFILE_CPU_ZONE_TEXT(std::string_view(Name ? Name : "").substr(0, 128));
+					Command(FRHICommandListImmediate::Get());
+				});
 			}
 
 			auto Run() -> uint32 override
 			{
-				std::vector<FCommand> Commands;
 				std::unique_lock Lock(Mutex);
 				check(IsInRenderingThread());
-				LocalQueue->AttachToCurrentThread();
+				Queue->AttachToCurrentThread();
 				for (;;)
 				{
-					const uint64 Observed = LocalQueue->PrepareWait();
-					if (PendingCommands.empty() && bStopRequested)
+					const uint64 Observed = Queue->PrepareWait();
+					const size_t MainCount = Queue->MainWorkCount();
+					if (MainCount == 0 && bStopRequested)
 					{
-						LocalQueue->DetachFromCurrentThread();
+						Lock.unlock();
+						Queue->ProcessThreadUntilIdle(Tasks::ETaskThread::RenderThread_Local);
+						Lock.lock();
+						if (Queue->MainWorkCount()) continue;
+						Queue->DetachFromCurrentThread();
+						Queue->Unpublish();
 						bRunning = false;
 						break;
 					}
-					Commands.swap(PendingCommands);
 					Lock.unlock();
-					for (FCommand& Command : Commands)
+					for (size_t Index = 0; Index < MainCount; ++Index)
 					{
-						DURIN_PROFILE_CPU_ZONE_NAMED("RenderCommand.Execute");
-						DURIN_PROFILE_CPU_ZONE_TEXT(std::string_view(Command.Name ? Command.Name : "").substr(0, 128));
-						Command.Function(FRHICommandListImmediate::Get());
-						// Release captures before the next command can complete a fence.
-						Command.Function = nullptr;
+						if (!Queue->ProcessMainLoopEntry()) break;
 					}
-					const bool bRanCommands = !Commands.empty();
-					Commands.clear();
-					if (!LocalQueue->ProcessOne() && !bRanCommands) LocalQueue->Wait(Observed);
+					if (!Queue->ProcessOne(Tasks::ETaskThread::RenderThread_Local) && MainCount == 0)
+						Queue->Wait(Observed);
 					Lock.lock();
 				}
 				Lock.unlock();
@@ -147,15 +148,8 @@ namespace Durin
 			}
 
 		private:
-			struct FCommand
-			{
-				const char* Name;
-				TMoveOnlyFunction<void(FRHICommandListImmediate&)> Function;
-			};
-
-			std::vector<FCommand> PendingCommands;
 			std::mutex Mutex;
-			std::shared_ptr<Private::FRenderThreadLocalQueue> LocalQueue;
+			std::shared_ptr<Private::FNamedTaskThread> Queue;
 			bool bRunning = false;
 			bool bStopRequested = false;
 		};
@@ -206,7 +200,8 @@ namespace Durin
 		if (!CompletionTask.IsValid()) return;
 		DURIN_PROFILE_CPU_ZONE_NAMED("RenderCommandFence.Wait");
 		const auto Started = std::chrono::steady_clock::now();
-		CompletionTask.Wait();
+		// A render barrier waits for its ordered signal without dispatching unrelated Game tasks.
+		CompletionTask.Wait(std::numeric_limits<double>::infinity());
 		const auto RenderCompleted = std::chrono::steady_clock::now();
 
 		if (RHIFence) RHIFence->Wait();
@@ -253,7 +248,7 @@ namespace Durin
 	{
 		check(IsInGameThread());
 		require(GRenderingThread);
-		Private::FRenderThreadLocalQueue::CloseAdmissionAndDrain();
+		FlushRenderingCommands();
 		GRenderingThread->Kill(true);
 		delete GRenderingThread;
 		GRenderingThread = nullptr;

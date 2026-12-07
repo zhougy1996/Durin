@@ -266,7 +266,7 @@ namespace
 		auto SetUp() -> void override
 		{
 			InitializeDObjectSystem();
-			if (!GetGameThreadDeferredWorkQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+			if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 			PackageSavePrivate::SetAsyncSaveAdmission(true);
 			if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
 			FModuleManager::Get().LoadModuleChecked("TextureCompressor");
@@ -291,7 +291,7 @@ namespace
 			while (Importer.IsRunning() && std::chrono::steady_clock::now() < Deadline)
 			{
 				FAssetCompilingManager::Get().ProcessAsyncTasks();
-				PumpGameThreadDeferredWork();
+				ProcessThreadUntilIdle();
 				Importer.Tick();
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			}
@@ -648,7 +648,7 @@ TEST_F(FTextureImportQueueTests, BatchContinuesAfterFailureAndPresentsOnce)
 		Second.generic_string(), Source.generic_string()}, Destination));
 	EXPECT_FALSE(Importer.Begin({Source.generic_string()}, Destination));
 	EXPECT_EQ(Importer.GetTotalCount(), 3u);
-	PumpGameThreadDeferredWork();
+	ProcessThreadUntilIdle();
 	Importer.Tick(false);
 	EXPECT_EQ(Importer.GetCompletedCount(), 0u);
 	EXPECT_EQ(Assets + Directories, 0);
@@ -708,7 +708,7 @@ TEST_F(FTextureImportQueueTests, FailedBatchSaveRetainsAssetForRetryWithoutSourc
 	EXPECT_TRUE(Texture->IsAsyncCacheComplete());
 	EXPECT_TRUE(Texture->HasPlatformData());
 	ASSERT_TRUE(std::filesystem::remove(Source));
-	PumpGameThreadDeferredWork();
+	ProcessThreadUntilIdle();
 	Importer.Tick(false);
 	EXPECT_FALSE(Importer.CanRetrySaves());
 	Importer.RetryPendingSaves();
@@ -892,7 +892,7 @@ TEST_F(FTextureImportQueueTests, TeardownDropsTaskObservationWithoutLatePresenta
 	while (!Importer->GetActivity().starts_with("Saving") && std::chrono::steady_clock::now() < Deadline)
 	{
 		FAssetCompilingManager::Get().ProcessAsyncTasks();
-		PumpGameThreadDeferredWork();
+		ProcessThreadUntilIdle();
 		Importer->Tick();
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}

@@ -41,7 +41,7 @@ TEST(FMaterialCompileShutdownTests, ShutdownDrainsFunctionOwnersAndDetachedFanou
 	} ReleaseWorkers{Release, Blockers};
 	const auto WorkerCount = GetTaskSchedulerDiagnostics().WorkerCount;
 	for (uint32 Index = 0; Index < WorkerCount; ++Index)
-		Blockers.push_back(Tasks::LaunchTask("HoldFunctionShutdown", [&] {
+		Blockers.push_back(Tasks::Launch("HoldFunctionShutdown", [&] {
 			if (StartedCount.fetch_add(1) + 1 == WorkerCount) Started.Trigger();
 			Release.WaitFor(10);
 		}));

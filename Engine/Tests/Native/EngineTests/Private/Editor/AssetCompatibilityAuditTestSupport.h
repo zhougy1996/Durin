@@ -58,7 +58,7 @@ namespace
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
 		while (std::chrono::steady_clock::now() < Deadline)
 		{
-			Durin::PumpGameThreadDeferredWork();
+			Durin::ProcessThreadUntilIdle();
 			if (Predicate()) return true;
 			std::this_thread::yield();
 		}
@@ -90,11 +90,11 @@ namespace
 			bRestoreScheduler = Diagnostics.bRunning;
 			PreviousConfig.NumWorkerThreads = Diagnostics.WorkerCount;
 			PreviousConfig.TaskWarningThreshold = Diagnostics.TaskWarningThreshold;
-			bRestoreDeferredExecutor =
-				Durin::GetGameThreadDeferredWorkQueueDiagnostics().bAccepting;
+			bRestoreGameTaskExecutor =
+				Durin::IsGameThreadAcceptingTasks();
 			Durin::ShutdownTaskScheduler();
 			ASSERT_TRUE(Durin::InitializeTaskScheduler(1));
-			ASSERT_TRUE(Durin::InitializeGameThreadDeferredExecutor());
+			ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
 		}
 
 		void TearDown() override
@@ -104,9 +104,9 @@ namespace
 			{
 				ADD_FAILURE() << "Failed to restore the native-test task scheduler.";
 			}
-			if (bRestoreDeferredExecutor && !Durin::InitializeGameThreadDeferredExecutor())
+			if (bRestoreGameTaskExecutor && !Durin::InitializeGameThreadTaskExecutor())
 			{
-				ADD_FAILURE() << "Failed to restore the native-test deferred executor.";
+				ADD_FAILURE() << "Failed to restore the native-test Game task executor.";
 			}
 			Mounts.reset();
 		}
@@ -115,6 +115,6 @@ namespace
 		std::unique_ptr<Durin::Testing::FScopedMountRegistryFixture> Mounts;
 		Durin::FTaskSchedulerConfig PreviousConfig;
 		bool bRestoreScheduler = false;
-		bool bRestoreDeferredExecutor = false;
+		bool bRestoreGameTaskExecutor = false;
 	};
 }

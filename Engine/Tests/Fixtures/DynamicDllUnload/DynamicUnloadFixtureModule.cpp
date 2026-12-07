@@ -150,17 +150,17 @@ namespace Durin
 			};
 			auto Capture = std::make_unique<FAsyncCaptureProbe>(InstanceSerial, WorkerCallbacks.Record,
 				Tests::EDynamicUnloadFixtureEvent::InlineBodyDestroyed);
-			return Tasks::LaunchTask("DynamicUnloadFixture.Result", [Capture = std::move(Capture), Nested = std::move(Nested)] {
+			return Tasks::Launch("DynamicUnloadFixture.Result", [Capture = std::move(Capture), Nested = std::move(Nested)] {
 				if (Nested.IsValid()) Tasks::AddNested(Nested);
 				return FResult(Capture->InstanceSerial, Capture->Record);
-			}, Tasks::ETaskThread::GameThread);
+			}, Tasks::ETaskPriority::GameThreadNormal);
 		}
 
 		auto StartDrainedAsyncChain() -> bool override
 		{
 			if (Worker.IsValid() || Publisher.IsValid()) return false;
 			auto Capture = std::make_shared<FAsyncCaptureProbe>(InstanceSerial, WorkerCallbacks.Record);
-			Worker = Tasks::LaunchTask(
+			Worker = Tasks::Launch(
 				"DynamicUnloadFixture.Worker",
 				[Capture, Callbacks = WorkerCallbacks, Serial = InstanceSerial] {
 					Callbacks.Record({Tests::EDynamicUnloadFixtureEvent::AsyncWorkerCompleted, Serial});
@@ -168,21 +168,21 @@ namespace Durin
 				});
 			if (!Worker.IsValid()) return false;
 
-			Publisher = Durin::Tasks::FTask(Tasks::LaunchTask("DynamicUnloadFixture.Publish",
+			Publisher = Durin::Tasks::FTask(Tasks::Launch("DynamicUnloadFixture.Publish",
 				[Capture, Callbacks = WorkerCallbacks, Serial = InstanceSerial, Outcome = Worker] {
 					if (Outcome.IsValid() && Outcome.IsCompleted()
 						&& Outcome.GetResult() == Serial)
 					{
 						Callbacks.Record({Tests::EDynamicUnloadFixtureEvent::AsyncPublished, Serial});
 					}
-				}, Worker, ETaskPriority::Normal, Private::FTaskRuntimeAccess::GetAttribution(Worker)));
+				}, Worker, Tasks::ETaskPriority::PoolNormal, Private::FTaskRuntimeAccess::GetAttribution(Worker)));
 			return Publisher.IsValid();
 		}
 
 		auto StartRetainedResultForFailure() -> bool override
 		{
 			if (RetainedResult.IsValid()) return false;
-			RetainedResult = Tasks::LaunchTask(
+			RetainedResult = Tasks::Launch(
 				"DynamicUnloadFixture.RetainedResult",
 				[Callbacks = WorkerCallbacks, Serial = InstanceSerial] {
 					Callbacks.Record({Tests::EDynamicUnloadFixtureEvent::RetainedResultReady, Serial});
@@ -195,7 +195,7 @@ namespace Durin
 		auto StartBlockingWorkerForFailure() -> bool override
 		{
 			if (BlockingWorker.IsValid()) return false;
-			BlockingWorker = Durin::Tasks::FTask(Tasks::LaunchTask(
+			BlockingWorker = Durin::Tasks::FTask(Tasks::Launch(
 				"DynamicUnloadFixture.BlockingWorker",
 				[Callbacks = WorkerCallbacks, Serial = InstanceSerial] {
 					Callbacks.Record({Tests::EDynamicUnloadFixtureEvent::BlockingWorkerEntered, Serial});

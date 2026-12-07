@@ -612,7 +612,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		auto Lease = std::make_shared<int>(42); std::weak_ptr<int> Weak = Lease;
 		auto Second = Builder->CompileGenerated(Request, {}, [&, Capture = std::move(Lease)](auto Output) { EXPECT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors); ++SecondCallbacks; });
 		FThreadEvent Unrelated;
-		auto Marker = Tasks::LaunchTask("UnrelatedShaderWork", [&] { Unrelated.Trigger(); });
+		auto Marker = Tasks::Launch("UnrelatedShaderWork", [&] { Unrelated.Trigger(); });
 		ASSERT_TRUE(Unrelated.WaitFor(5.0));
 		EXPECT_TRUE(First.RequestCancel());
 		EXPECT_EQ(First.Wait(), EShaderBuildWaitResult::Completed);
@@ -846,7 +846,7 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		ASSERT_FALSE(IsTaskSchedulerRunning()); ASSERT_TRUE(InitializeTaskScheduler(1));
 		struct FStop { ~FStop() { ShutdownTaskScheduler(); } } Stop;
 		FThreadEvent Entered, Release;
-		auto Blocker = Tasks::LaunchTask("HoldShaderPreparation", [&] { Entered.Trigger(); Release.WaitFor(10); });
+		auto Blocker = Tasks::Launch("HoldShaderPreparation", [&] { Entered.Trigger(); Release.WaitFor(10); });
 		struct FRelease { FThreadEvent& Event; ~FRelease() { Event.Trigger(); } } Cleanup{Release};
 		ASSERT_TRUE(Entered.WaitFor(5)); Builder = std::make_unique<FShaderBuilder>();
 		FGeneratedShaderCompileRequest Request; Request.VirtualPath = "/Generated/Materials/QueuedCancellation";

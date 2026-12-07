@@ -187,6 +187,12 @@ capture that same queue-owned last-accepted serial. Inline mode preserves the
 same serial and completion behavior locally. Empty work without an ordered
 event does not manufacture a serial or backend submission.
 
+Ready normal-priority RHI tasks enter the same main FIFO as replay callbacks.
+High-priority tasks may run ahead of queued submissions. A serial covers
+accepted submissions through that serial. A CPU task waiting on an external
+prerequisite can become ready after a later submission completes. Named waits
+on the owner can claim CPU tasks. Only the outer consumer loop executes replay.
+
 RHI queue admission is independent of frame pacing. Entry count, batch count
 and owned payload bytes are tracked for peak diagnostics. Producers outside
 the game frame loop can accumulate queued work and retained payloads.

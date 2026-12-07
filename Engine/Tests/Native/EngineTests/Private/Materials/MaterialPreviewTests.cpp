@@ -264,7 +264,7 @@ TEST(FMaterialPreviewTests, WaterVulkanPreviewMatchesDirectRuntimeSubmission)
 	do
 	{
 		FAssetCompilingManager::Get().ProcessAsyncTasks();
-		PumpGameThreadDeferredWork();
+		ProcessThreadUntilIdle();
 		Preview.SetVisible(true);
 		World->Tick({.DeltaSeconds = 0.f});
 		EnqueueRenderCommand("CaptureWaterPreview", [&](FRHICommandListImmediate& Commands) {

@@ -1189,7 +1189,7 @@ int main(int ArgC, char** ArgV)
 	} EditorServices;
 #if DURIN_WITH_EDITOR
 	if (!Durin::InitializeTaskScheduler(2)
-		|| !Durin::InitializeGameThreadDeferredExecutor())
+		|| !Durin::InitializeGameThreadTaskExecutor())
 	{
 		std::cerr << "Error: asset inspection could not initialize editor task services.\n";
 		return 1;

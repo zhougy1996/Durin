@@ -231,7 +231,7 @@ TEST(FBuildContinuationTests, SharedTaskDispatcherCompletesAcrossSessionsWithOne
 	auto First = std::make_shared<Durin::DerivedData::FBuildSession>(Service->CreateSession("Fixture", {}, CreateTaskBuildScheduler()));
 	auto Second = std::make_shared<Durin::DerivedData::FBuildSession>(Service->CreateSession("Fixture", {}, CreateTaskBuildScheduler()));
 	std::atomic<uint32> Calls = 0;
-	auto Parent = Tasks::LaunchTask("SharedCacheSingleWorker", [&] {
+	auto Parent = Tasks::Launch("SharedCacheSingleWorker", [&] {
 		FRequestOwner Owner;
 		const auto Complete = [&](auto Result) { EXPECT_EQ(Result.Status, EStatus::Ok); ++Calls; };
 		First->Build(Definition(), {}, {}, Owner, Complete);
@@ -459,7 +459,7 @@ TEST(FBuildContinuationTests, SlowCoreIOLeavesSingleWorkerAvailableAndOwnerWaits
 	FRequestOwner RequestOwner;
 	Session->Build(Definition(), {}, {}, RequestOwner, [&](auto Completion) { EXPECT_EQ(Completion.Status, EStatus::Canceled); ++Callbacks; });
 	const auto StartStatus = Started.wait_for(std::chrono::seconds(5));
-	auto Other = Tasks::LaunchTask("DDCWorkerProgress", [&] { WorkerProgress.set_value(); });
+	auto Other = Tasks::Launch("DDCWorkerProgress", [&] { WorkerProgress.set_value(); });
 	const auto ProgressStatus = Progress.wait_for(std::chrono::seconds(5));
 	std::jthread Canceler([&] { RequestOwner.Cancel(); });
 	while (!RequestOwner.IsCanceled()) std::this_thread::yield();
@@ -829,7 +829,7 @@ TEST(FBuildSessionTests, TaskSchedulerWaitHelpsNestedBuildWithOneWorker)
 	FFixture Fixture;
 	auto Session = std::make_shared<Durin::DerivedData::FBuildSession>(Fixture.Service->CreateSession("Fixture", {}, CreateTaskBuildScheduler()));
 	std::atomic<uint32> Calls = 0;
-	auto Parent = Tasks::LaunchTask("NestedDerivedData", [&] {
+	auto Parent = Tasks::Launch("NestedDerivedData", [&] {
 		FRequestOwner Owner(ERequestPriority::High);
 		Session->Build(Definition(), {}, Options(), Owner, [&](FBuildCompleteParams Result) {
 			EXPECT_EQ(Result.Status, EStatus::Ok); ++Calls; });
@@ -1174,7 +1174,7 @@ TEST(FBuildContinuationTests, CompletionAndPersistenceDrainRemainLiveWithOneWork
 	ASSERT_TRUE(Service->Register(std::make_shared<FFunction>()));
 	auto Session = std::make_shared<Durin::DerivedData::FBuildSession>(Service->CreateSession("Fixture", {}, CreateTaskBuildScheduler()));
 	std::atomic<uint32> Calls = 0;
-	auto Parent = Tasks::LaunchTask("BuildCompletionSingleWorker", [&] {
+	auto Parent = Tasks::Launch("BuildCompletionSingleWorker", [&] {
 		FRequestOwner Owner;
 		std::optional<EStatus> RequestStatus;
 		Session->Build(Definition(), {}, EBuildPolicy::Build | EBuildPolicy::CacheStore, Owner, [&](auto Result) {
@@ -1225,7 +1225,7 @@ TEST(FRequestOwnerTests, PublicLaunchRetiresNestedWorkWithOneWorker)
 		~FShutdown() { ShutdownTaskScheduler(); }
 	} Shutdown;
 	std::atomic_uint32_t Calls = 0;
-	auto Parent = Tasks::LaunchTask("OwnerPublicLaunchParent", [&] {
+	auto Parent = Tasks::Launch("OwnerPublicLaunchParent", [&] {
 		FRequestOwner Owner;
 		Owner.LaunchTask("OwnerPublicLaunchChild", [&] { ++Calls;  });
 		Owner.Wait();
@@ -1400,7 +1400,7 @@ TEST(FRequestOwnerTests, SingleWorkerCancellationHelpsRetiringBuildDispatch)
 	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	FFixture Fixture; auto Session = Fixture.Session();
 	FThreadEvent Finished; std::atomic<uint32> Calls = 0;
-	auto Parent = Tasks::LaunchTask("CancelQueuedBuild", [&] {
+	auto Parent = Tasks::Launch("CancelQueuedBuild", [&] {
 		FRequestOwner Owner;
 		Session->Build(Definition(), {}, Options(), Owner, [&](auto Result) {
 			EXPECT_EQ(Result.Status, EStatus::Canceled); ++Calls;
@@ -1448,7 +1448,7 @@ TEST(FRequestOwnerTests, KeepAliveAllowsQueuedTaskToOutliveFacade)
 	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(1));
 	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	FThreadEvent Entered, Release, FacadeDestroyed, Finished;
-	auto Blocker = Tasks::LaunchTask("KeepAliveBlocker", [&] { Entered.Trigger(); Release.Wait(); });
+	auto Blocker = Tasks::Launch("KeepAliveBlocker", [&] { Entered.Trigger(); Release.Wait(); });
 	Entered.Wait();
 	std::atomic<uint32> Calls = 0;
 	std::jthread Submitter([&] {
@@ -1595,7 +1595,7 @@ TEST(FRequestOwnerTests, CancelJoinsScheduledTaskExecutionAndItsCallback)
 	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(1));
 	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	FThreadEvent Entered, ReleaseWorker, BodyEntered, ReleaseBody, Returned;
-	auto Blocker = Tasks::LaunchTask("BlockWorker", [&] { Entered.Trigger(); ReleaseWorker.Wait(); }); Entered.Wait();
+	auto Blocker = Tasks::Launch("BlockWorker", [&] { Entered.Trigger(); ReleaseWorker.Wait(); }); Entered.Wait();
 	FRequestOwner Owner; std::atomic_uint Calls = 0;
 	Owner.LaunchTask("QueuedOwnerTask", [&] {
 		EXPECT_NE(Durin::Private::FTaskRuntimeAccess::GetCurrentTaskId(), 0u);

@@ -128,11 +128,11 @@ namespace Durin::TexturePrivate
 		Texture.CookedLoad = Pending;
 		Texture.CookedPublication = Publish;
 		std::optional<Tasks::FTaskEvent> Completion;
-		if (GetGameThreadDeferredWorkQueueDiagnostics().bAccepting)
+		if (IsGameThreadAcceptingTasks())
 		{
 			Completion.emplace("CookedTextureDecode");
 			// Register automatic publication before IO, so shutdown needs no new admission.
-			auto Publication = Tasks::LaunchTask("CookedTexturePublication", Publish, *Completion, Tasks::ETaskThread::GameThread);
+			auto Publication = Tasks::Launch("CookedTexturePublication", Publish, *Completion, Tasks::ETaskPriority::GameThreadNormal);
 		}
 		try
 		{

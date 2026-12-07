@@ -68,7 +68,7 @@ namespace
 		{
 			InitializeDObjectSystem();
 			Durin::InitializeAssetCompilingManager();
-			ASSERT_TRUE(Durin::InitializeGameThreadDeferredExecutor());
+			ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
 		}
 		auto TearDown() -> void override
 		{
@@ -172,7 +172,7 @@ namespace
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 		while (std::chrono::steady_clock::now() < Deadline)
 		{
-			Durin::PumpGameThreadDeferredWork();
+			Durin::ProcessThreadUntilIdle();
 			Durin::FAssetCompilingManager::Get().ProcessAsyncTasks(false);
 			Session.Tick();
 			if (Session.GetProgress().Phase == Target) return true;

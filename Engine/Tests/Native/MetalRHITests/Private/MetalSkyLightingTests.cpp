@@ -47,7 +47,7 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
     using namespace Durin;
     InitializeDObjectSystem();
     InitializeAssetCompilingManager();
-    ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+    ASSERT_TRUE(InitializeGameThreadTaskExecutor());
     ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
     ASSERT_TRUE(RefreshAssetRegistry());
     ASSERT_TRUE(FModuleManager::Get().LoadModule("TextureCompressor"));
@@ -81,7 +81,7 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         bool Ready = false;
         uint64 Request = 0;
         const auto Pump = [&]() {
-            PumpGameThreadDeferredWork();
+            ProcessThreadUntilIdle();
             EnqueueRenderCommand("BeginMetalSkyFrame", [](FRHICommandListImmediate& Cmd) {
                 ++GRenderFrameCounterRenderThread;
                 GDynamicRHI->RHIBeginFrame_RenderThread(Cmd);
@@ -209,7 +209,7 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         EXPECT_EQ(Cube->GetPixelFormat(), EPixelFormat::RGBA32_FLOAT);
         Cube->UpdateResource();
         FlushRenderingCommands();
-        PumpGameThreadDeferredWork();
+        ProcessThreadUntilIdle();
         EnqueueRenderCommand("InspectSpecifiedSkySource", [&](FRHICommandListImmediate&) {
             const auto* Texture=Cube->GetTextureReferenceRHI()->GetReferencedTexture_RenderThread();
             EXPECT_NE(Texture,nullptr);

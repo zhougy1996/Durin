@@ -1,3 +1,4 @@
+#include "Threading/Private/TaskQueueLaunch.h"
 #include "Threading/Task.h"
 #include <gtest/gtest.h>
 
@@ -650,7 +651,7 @@ TEST(FPackageResourceTests, BlockingReadsLeaveCpuAvailableAndTransformsShareTerm
 	EXPECT_FALSE(First.IsReady()); // Timeout is caller-local, not request failure/cancellation.
 	EXPECT_FALSE(First.Wait(0.0));
 	FThreadEvent CpuRan;
-	auto Cpu = Durin::Tasks::FTask(Tasks::LaunchTask("PackageIoIsolation", [&] { CpuRan.Trigger(); }));
+	auto Cpu = Durin::Tasks::FTask(Tasks::Launch("PackageIoIsolation", [&] { CpuRan.Trigger(); }));
 	EXPECT_TRUE(CpuRan.WaitFor(0.5));
 	auto Copy = First;
 	auto Transform = FPackageResourceRequest::Transform(First, [](FPackageResourceReadResult Value) { return Value; });
@@ -794,7 +795,7 @@ TEST(FPackageResourceTests, RenderingThreadWaitsForPackageReadsAndTheirTransform
 			EXPECT_FALSE(Request.IsReady());
 
 			// Only the waiting render thread can run this local task and unblock the I/O pool.
-			Tasks::LaunchTask("ReleasePackageRead", [Resource] { Resource->Release.Trigger(); },
+			Tasks::Private::LaunchOnQueue("ReleasePackageRead", [Resource] { Resource->Release.Trigger(); },
 				Tasks::ETaskThread::RenderThread_Local);
 			ASSERT_TRUE(Request.Wait(5.0));
 			const auto Read = Request.GetResult();

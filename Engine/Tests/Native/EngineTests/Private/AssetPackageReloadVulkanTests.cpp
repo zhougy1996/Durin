@@ -145,7 +145,7 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 	Testing::RegisterMountPointForTests("/ReloadScene/", Root.generic_string() + "/");
 	ASSERT_TRUE(RefreshAssetRegistry());
 	FModuleManager::Get().LoadModuleChecked("RenderCore");
-	ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+	ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 	RHIInit(Tests::GetVulkanEngineTestInitializationContext());
 	ASSERT_NE(GDynamicRHI, nullptr);
 	InitRenderingThread();

@@ -3945,8 +3945,8 @@ TEST_F(FAsyncAssetLoadTests, CatalogChangeRejectsStaleReadBeforePublication)
 TEST_F(FAsyncAssetLoadTests, AsyncFailureWithoutSchedulerIdentifiesRequestedObject)
 {
 	using namespace Durin;
-	if (GetGameThreadDeferredWorkQueueDiagnostics().bInstalled)
-		GTEST_SKIP() << "Stopping the scheduler would also stop the host's deferred executor.";
+	if (GetGameThreadTaskQueueDiagnostics().bInstalled)
+		GTEST_SKIP() << "Stopping the scheduler would also stop the host's Game task executor.";
 	const auto Path = SaveAsset("AsyncWithoutScheduler");
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
 	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
@@ -7289,7 +7289,7 @@ TEST(FPackageAssetTests, SaveTaskFailurePreservesLazyBulkSourceForRetry)
 	InitializeAssetTests();
 	const bool bOwnScheduler = !IsTaskSchedulerRunning();
 	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-	if (!GetGameThreadDeferredWorkQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+	if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 	PackageSavePrivate::SetAsyncSaveAdmission(true);
 	struct FScope
 	{
@@ -7348,7 +7348,7 @@ TEST(FPackageAssetTests, AsyncSaveClearsDirtyAfterSnapshotUnlessKeepDirtyIsReque
 	InitializeAssetTests();
 	const bool bOwnScheduler = !IsTaskSchedulerRunning();
 	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-	if (!GetGameThreadDeferredWorkQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+	if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 	PackageSavePrivate::SetAsyncSaveAdmission(true);
 	struct FSchedulerScope
 	{
@@ -7388,7 +7388,7 @@ TEST(FPackageAssetTests, AsyncSaveChecksHardReferenceIdentityButIgnoresDependenc
 	InitializeAssetTests();
 	const bool bOwnScheduler = !IsTaskSchedulerRunning();
 	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-	if (!GetGameThreadDeferredWorkQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+	if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 	PackageSavePrivate::SetAsyncSaveAdmission(true);
 	struct FSchedulerScope { bool bOwn; ~FSchedulerScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(); } } Scheduler{bOwnScheduler};
 	FPackagePath SourcePath, HardPath, SoftPath;
@@ -7437,7 +7437,7 @@ TEST(FPackageAssetTests, AsyncSaveRejectsChangedDestinationAndStagedClosureFiles
 	InitializeAssetTests();
 	const bool bOwnScheduler = !IsTaskSchedulerRunning();
 	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-	if (!GetGameThreadDeferredWorkQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+	if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 	PackageSavePrivate::SetAsyncSaveAdmission(true);
 	struct FSchedulerScope { bool bOwn; ~FSchedulerScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(); } } Scheduler{bOwnScheduler};
 	for (bool bStage : {false, true}) for (bool bBulk : {false, true})
@@ -13691,7 +13691,7 @@ TEST(FPackageAssetTests, CancelledProtectedSaveDoesNotPublishAndAllowsRetry)
 	InitializeAssetTests();
 	const bool bOwnScheduler = !IsTaskSchedulerRunning();
 	if (bOwnScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
-	if (!GetGameThreadDeferredWorkQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+	if (!GetGameThreadTaskQueueDiagnostics().bInstalled) ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 	PackageSavePrivate::SetAsyncSaveAdmission(true);
 	struct FSchedulerScope
 	{

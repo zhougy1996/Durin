@@ -56,7 +56,7 @@ namespace Durin
 		{
 			check(IsInGameThread());
 			if (!bAcceptAsyncSaves || !IsTaskSchedulerRunning()
-				|| !GetGameThreadDeferredWorkQueueDiagnostics().bAccepting)
+				|| !IsGameThreadAcceptingTasks())
 				return std::unexpected(UnifiedError::FError{PackageSaveErrors::ShuttingDown, "Async saves require an accepting GameThread executor."});
 			if (SavePublicationDepth != 0 || bDrainingSaves) return std::unexpected(UnifiedError::FError{PackageSaveErrors::Busy, "Async save submission during publication or drain is unsupported."});
 			uint64 Retained = 0;
@@ -88,11 +88,11 @@ namespace Durin
 			Tasks::FTaskEvent Gate("Package.SaveAdmission");
 			try
 			{
-				Save->Disk = Tasks::LaunchTask("Package.SaveIO", [Save, WriteBody] {
+				Save->Disk = Tasks::LaunchBlockingIO("Package.SaveIO", [Save, WriteBody] {
 						if (!Save->bAdmitted) return;
 						auto Invoke = std::exchange(*WriteBody, {});
 						Invoke();
-					}, Gate, Tasks::ETaskThread::BlockingIO);
+					}, Gate);
 				if (PublicationFault == EPublicationFault::RejectAdmission)
 				{
 					*WriteBody = {}; Save->Cleanup = {};
@@ -139,7 +139,7 @@ namespace Durin
 	auto DPackage::WaitForAsyncFileWrites() -> void
 	{
 		for (const auto& Save : SnapshotSaves())
-			Save->Disk.Wait();
+			Save->Disk.Wait(std::numeric_limits<double>::infinity());
 	}
 	auto DPackage::DrainAsyncSaves(std::optional<UnifiedError::FError>* OutError) -> bool
 	{
@@ -152,7 +152,7 @@ namespace Durin
 		struct FScope { ~FScope() { bDrainingSaves = false; } } Scope;
 		const auto Cutoff = SnapshotSaves();
 		for (const auto& Save : Cutoff)
-			Save->Disk.Wait();
+			Save->Disk.Wait(std::numeric_limits<double>::infinity());
 		for (const auto& Save : Cutoff)
 		{
 			if (IsProcessingGameThreadTasks() && !Save->Publication.IsCompleted())
@@ -196,7 +196,7 @@ namespace Durin
 	FPackageSaveOperation::~FPackageSaveOperation()
 	{
 		check(IsInGameThread());
-		if (State->Worker.IsValid()) State->Worker.Wait();
+		if (State->Worker.IsValid()) State->Worker.Wait(std::numeric_limits<double>::infinity());
 		if (State->bCommitted) (void)RollbackCommit();
 		State->Cleanup();
 	}
@@ -275,7 +275,7 @@ namespace Durin
 		{
 			if (!IsTaskSchedulerRunning())
 			{ if (OutError) *OutError = UnifiedError::FError{PackageSaveErrors::ShuttingDown, "Scheduler stopped during preparation."}; return {}; }
-			Data.Worker = Tasks::LaunchTask("Package.SaveStaging", [&Data] { Data.Stage(); }, Tasks::ETaskThread::BlockingIO);
+			Data.Worker = Tasks::LaunchBlockingIO("Package.SaveStaging", [&Data] { Data.Stage(); });
 		}
 		else if (!bDeferStaging) Data.Stage();
 		return Operation;
@@ -342,7 +342,7 @@ namespace Durin
 	auto FPackageSaveOperation::WaitAndComplete() -> FPackageWriteResult
 	{
 		check(IsInGameThread());
-		if (State->Worker.IsValid()) State->Worker.Wait();
+		if (State->Worker.IsValid()) State->Worker.Wait(std::numeric_limits<double>::infinity());
 		return Complete();
 	}
 	auto FPackageSaveOperation::Cancel() -> FPackageWriteResult
@@ -350,7 +350,7 @@ namespace Durin
 		check(IsInGameThread());
 		if (State->Result) return *State->Result;
 		if (State->bCommitting || State->bCommitted) return Fail(PackageSaveErrors::Busy, "Commit has already started.");
-		if (State->Worker.IsValid()) State->Worker.Wait();
+		if (State->Worker.IsValid()) State->Worker.Wait(std::numeric_limits<double>::infinity());
 		State->Cleanup();
 		State->Result = Fail(PackageSaveErrors::Cancelled, "Save cancelled before publication.");
 		return *State->Result;

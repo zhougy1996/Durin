@@ -270,7 +270,7 @@ namespace Durin
 
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
-		ASSERT_TRUE(InitializeGameThreadDeferredExecutor());
+		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		RHIInit(bPresentation ? FRHIInitializationContext::Presentation({
 			.PlatformTarget = Window->GetPresentationTarget()}) : FRHIInitializationContext::Headless());
 		ASSERT_NE(GDynamicRHI, nullptr);

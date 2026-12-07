@@ -91,10 +91,10 @@ namespace Durin
 				if (Asset.IsRedirector()) Paths.push_back(Asset.RedirectDestination.GetPackagePath());
 			Sources.push_back(*Entry);
 		}
-		Read.Task = Tasks::LaunchTask("Asset.PackageRead",
+		Read.Task = Tasks::LaunchBlockingIO("Asset.PackageRead",
 			[Sources = std::move(Sources), Cancellation = Read.Cancellation]() mutable {
 				return ReadInputs(std::move(Sources), *Cancellation);
-			}, Tasks::ETaskThread::BlockingIO);
+			});
 		return Read;
 	}
 
