@@ -373,7 +373,7 @@ namespace
 		FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 		auto Root = Durin::Tasks::FTask(Tasks::Launch("TextureSaturationRoot", [] {}));
 		ASSERT_TRUE(Root.Wait());
-		auto Deferred = Durin::Tasks::FTask(Tasks::Launch(DURIN_SOURCE_LOCATION, [Root](){}, Root, Tasks::ETaskPriority::GameThreadNormal));
+		auto Deferred = Durin::Tasks::FTask(Tasks::Launch(DURIN_SOURCE_LOCATION, [Root](){}, Root, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri));
 		ASSERT_TRUE(Deferred.IsValid());
 		Testing::RegisterMountPointForTests("/AsyncPilot/", (Testing::GetTestWorkDirectory() / "LargeContent").generic_string() + "/");
 		ExerciseStaticMeshOwnerBridge();

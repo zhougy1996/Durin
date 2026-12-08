@@ -444,7 +444,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	// Explicit completion installs only this request, without pumping queued work.
 	Durin::Tasks::FTaskEvent QueuedWork("TestTextureWaitIsolation");
 	bool UnrelatedCallbackRan = false;
-	auto Unrelated = Durin::Tasks::Launch("TestTextureWaitIsolation", [&] { UnrelatedCallbackRan = true; }, QueuedWork, Durin::Tasks::ETaskPriority::GameThreadNormal);
+	auto Unrelated = Durin::Tasks::Launch("TestTextureWaitIsolation", [&] { UnrelatedCallbackRan = true; }, QueuedWork, Durin::Tasks::ETaskPriority::Default, Durin::Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 	QueuedWork.Trigger();
 	ASSERT_TRUE(Invalidated->FinishCachePlatformData(10.0));
 	EXPECT_FALSE(UnrelatedCallbackRan);
@@ -773,7 +773,7 @@ namespace
 		// without executing unrelated GameThread callbacks.
 		Durin::Tasks::FTaskEvent Gate("TextureResourceJoinIsolation");
 		auto CallbackRan = std::make_shared<std::atomic_bool>(false);
-		auto Unrelated = Durin::Tasks::Launch("TextureResourceJoinIsolation", [CallbackRan] { *CallbackRan = true; }, Gate, Durin::Tasks::ETaskPriority::GameThreadNormal);
+		auto Unrelated = Durin::Tasks::Launch("TextureResourceJoinIsolation", [CallbackRan] { *CallbackRan = true; }, Gate, Durin::Tasks::ETaskPriority::Default, Durin::Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		Gate.Trigger();
 		Durin::FRenderCommandFence ResourceFence;
 		Texture->UpdateResource();

@@ -230,7 +230,7 @@ namespace Durin::Tests
 		EXPECT_NE(Host.EventIndex(EDynamicUnloadFixtureEvent::InlineBodyDestroyed, *SecondSerial),
 			std::numeric_limits<size_t>::max());
 		Tasks::FTask HostDependent = Tasks::Launch("Host observes fixture result", [] {},
-			*ErasedResult, Tasks::ETaskPriority::GameThreadNormal);
+			*ErasedResult, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		EXPECT_FALSE(HostDependent.IsCompleted());
 		Nested.Trigger();
 		ASSERT_TRUE(ErasedResult->Wait());

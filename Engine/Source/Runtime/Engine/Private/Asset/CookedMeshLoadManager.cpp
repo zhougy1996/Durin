@@ -24,7 +24,7 @@ namespace Durin
 		if (bAccepting) return true;
 		if (!IsTaskSchedulerRunning() || Config.MaxConcurrentRequests == 0
 			|| Config.MaxCompletionsPerPump == 0) return false;
-		Attribution = RegisterTaskAttribution("Engine", "CookedMeshLoad");
+
 		bAccepting = true;
 		return true;
 	}
@@ -81,7 +81,7 @@ namespace Durin
 				++Index;
 				continue;
 			}
-			Update->Start(Attribution);
+			Update->Start();
 			Active.push_back(Update);
 			Pending.erase(Pending.begin() + Index);
 			Diagnostics.PeakInFlightCount = std::max<uint32>(

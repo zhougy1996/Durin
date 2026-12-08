@@ -24,35 +24,32 @@ lifetime. Ordinary resource owners keep
 their task handles and completion events, stop their own producer admission,
 then cancel/wait the accepted work before releasing captures or resource state.
 There is no general task-group or group-join facade.
-Ordinary and pipe launches take one `Tasks::ETaskPriority` after the callable
-or prerequisites. Worker lanes in priority order are `High`, `Normal` (the default),
+Ordinary, member and pipe launches take `ETaskPriority` followed by `EExtendedTaskPriority` after the callable or prerequisites. The extended priority defaults to `None`. Worker lanes in priority order are `High`, `Normal` (the default),
 `BackgroundHigh`, `BackgroundNormal` and `BackgroundLow`. `Inherit` resolves at
-construction from the active low-level task, falling back to `Normal` outside one. `GameThreadNormal` and `GameThreadHigh` select
-the installed Game main queue. `RenderThreadNormal` and `RenderThreadHigh` select
+construction from the active low-level task, falling back to `Normal` outside one. `GameThreadNormalPri` and `GameThreadHiPri` select
+the installed Game main queue. `RenderThreadNormalPri` and `RenderThreadHiPri` select
 Render main. If no render owner is installed, task construction selects Game
-main at the same priority and requires an installed Game executor. The handle
-reports the bound target, including after a subsequent render-thread restart.
-`RHIThreadNormal` and `RHIThreadHigh` bind to dedicated RHI main, then
+main at the same priority and requires an installed Game executor. The task stays bound to that queue across a subsequent render-thread restart.
+`RHIThreadNormalPri` and `RHIThreadHiPri` bind to dedicated RHI main, then
 Render main or Game main when the respective owner is absent. A draining
 owner rejects new tasks until it is unpublished. CPU tasks share the physical
 owner with ordered commands. Only RHI submissions advance the submission serial.
 `Inline` executes on the thread releasing the
 final prerequisite, or during launch when already ready. All schedules preserve
 typed results and nested completion. Core resolves the schedule once at launch.
-For explicit named schedules, `GetPriority()` reports the requested public schedule and `GetTarget()` reports the queue bound at construction, including after main-queue fallback. Empty handles, events and launches without a public priority return `ETaskPriority::Unknown`. Launch rejects this value.
+`FTask::GetTarget()` reports the queue bound at construction, including after named-thread fallback.
 Concurrency limiters use the Worker task priorities. The file I/O pool and generic thread pool
 use `EQueuedWorkPriority` from `Threading/QueuedWorkPriority.h`.
 
-Use the [asynchronous file interface](FileIO.md#async-file-reads) for file range reads. File I/O callers can trigger a task event on completion to release dependent tasks. Use `GameThreadNormal`
+Use the [asynchronous file interface](FileIO.md#async-file-reads) for file range reads. File I/O callers can trigger a task event on completion to release dependent tasks. Use `GameThreadNormalPri`
 for main-thread publication, including AssetRegistry query events and the
 MainFrame audit's worker-dependent terminal update. These callbacks may run
 during a Game main wait or a frame pump. Game, Render and RHI each attach one
 Core `FNamedTaskThread` with independent main/local queues and wait subscriptions.
-Each main and local queue supports High and Normal. Named tasks requested at
-Low use Normal, including priority changes. On Game, Render and RHI, `ProcessThreadUntilIdle` services the selected attached owner's main or local task queue, taking High before Normal and preserving FIFO order within a lane. The returned `uint64` counts entries removed from the selected queue, including tasks previously claimed by a waiter. Game queue diagnostics count executed callbacks on every pump. Ordered Render and RHI commands remain under host-loop control. Main and local have independent processing guards. Explicitly pumping a queue already on the current processing stack is a contract violation. The host installs the Game owner with `InitializeGameThreadTaskExecutor`. Each frame calls `ProcessThreadUntilIdle(GameThread)` (the default queue). It processes ready entries, including work enqueued during callbacks, until a dequeue finds the queue empty. Work that becomes ready later waits for another pump. Select `GameThread_Local` explicitly to service local work. Producers can sample admission with `IsGameThreadAcceptingTasks`. The scheduler rechecks admission when accepting the task.
-Ordinary and pipe launches select local queues with `GameThreadNormalLocalQueue`,
-`GameThreadHighLocalQueue`, `RenderThreadNormalLocalQueue`, `RenderThreadHighLocalQueue`,
-`RHIThreadNormalLocalQueue` or `RHIThreadHighLocalQueue`. Each requires its
+Each main and local queue supports High and Normal. On Game, Render and RHI, `ProcessThreadUntilIdle` services the selected attached owner's main or local task queue, taking High before Normal and preserving FIFO order within a lane. The returned `uint64` counts entries removed from the selected queue, including tasks previously claimed by a waiter. Game queue diagnostics count executed callbacks on every pump. Ordered Render and RHI commands remain under host-loop control. Main and local have independent processing guards. Explicitly pumping a queue already on the current processing stack is a contract violation. The host installs the Game owner with `InitializeGameThreadTaskExecutor`. Each frame calls `ProcessThreadUntilIdle(GameThread)` (the default queue). It processes ready entries, including work enqueued during callbacks, until a dequeue finds the queue empty. Work that becomes ready later waits for another pump. Select `GameThread_Local` explicitly to service local work. Producers can sample admission with `IsGameThreadAcceptingTasks`. The scheduler rechecks admission when accepting the task.
+Ordinary and pipe launches select local queues with `GameThreadNormalPriLocalQueue`,
+`GameThreadHiPriLocalQueue`, `RenderThreadNormalPriLocalQueue`, `RenderThreadHiPriLocalQueue`,
+`RHIThreadNormalPriLocalQueue` or `RHIThreadHiPriLocalQueue`. Each requires its
 corresponding owner at construction. A normal frame's Game main pump leaves Game local work pending.
 Domain queues own their admission policy. Accepted producer and publication tasks
 retain their scheduler participation through ordinary terminal publication.
@@ -72,10 +69,7 @@ return admission errors or failed surrogate tasks
 when scheduler thresholds are exceeded. They do not retry, wait for capacity,
 or run a callable inline. Acceptance does not promise execution success.
 
-Launch arguments follow the order name, callable, optional prerequisites, optional schedule,
-and optional attribution. The default schedule may be omitted for a root
-when passing attribution. Ordinary callers do
-not declare scheduler capture/result byte budgets. Actual domain payload limits
+Ordinary callers do not declare scheduler capture/result byte budgets. Actual domain payload limits
 and producer throttling belong to resource owners; see
 [Asset Compilation](../Assets/Build/AssetCompilation.md).
 
@@ -119,8 +113,7 @@ Its counters are sampled independently while tasks are active. It reports curren
 current/peak running bodies, and node-threshold crossings. Pending includes
 admitted tasks awaiting prerequisites or dispatch; events alone do not register
 scheduler work. Running bodies include suspended parents while helping a child. Threshold transitions emit
-power-of-two rate-limited warnings outside internal locks. Existing attribution gauges
-report pending, running and nonterminal nodes. Pending includes all accepted bodies awaiting execution.
+power-of-two rate-limited warnings outside internal locks.
 Game queue diagnostics track current and peak depth across main and local queues,
 current depth per priority, and entry-threshold crossings. Warnings are logged on
 crossings 1, 2, 4, 8 and subsequent powers of two. If a waiter already claimed its body, the pump counts the skipped entry even when nested completion is pending. Requesting cancellation keeps a pending callback in its original
@@ -333,12 +326,6 @@ from traversal or conversion after admission is a fatal task contract violation.
 their positions during registration. Repeated handles register one unlock per occurrence. An input already
 closed at registration satisfies that position immediately. The dependent becomes
 ready once all positions are satisfied and the launch lock is released.
-A plain Worker launch accepts `Tasks::Launch(Name, Callable, Attribution)` at normal
-priority. When specifying prerequisites, pass the schedule
-before any explicit attribution. A dependent can retain its producer's owner/category
-by passing that attribution. Otherwise ordinary launch
-inherits the current executing task's attribution, where available.
-
 Copying a task handle retains the same result and lifetime diagnostics.
 Requesting cancellation through a dependent's token does not suppress its body or signal other tokens; mandatory
 cleanup remains an owner lifecycle responsibility. Completion-edge insertion is
@@ -429,7 +416,7 @@ task scheduling.
 ## Serial Pipes
 
 `Threading/TaskPipe.h` provides noncopyable, nonmovable `Tasks::FPipe`.
-`Launch(Name, Callable[, Prerequisites][, Schedule[, Attribution]])` returns the same
+`Launch(Name, Callable[, Prerequisites][, Priority[, ExtendedPriority]])` returns the same
 typed task and preserves ordinary result and cooperative cancellation
 semantics. Each pipe item chooses its own schedule. Its successor waits for its full completion even when the execution target changes.
 Construction allocates no task or queue; the pipe owns its current tail and tracks the count
@@ -611,7 +598,7 @@ progress. Callers express cross-thread order with prerequisites and avoid mutual
 synchronous waits.
 
 Render-local work selects a lane at launch, for example
-`Tasks::Launch(Name, Body, Tasks::ETaskPriority::RenderThreadNormalLocalQueue)`.
+`Tasks::Launch(Name, Body, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue)`.
 RenderCore services the high-priority lane first and takes the oldest entry in
 each lane. The owning render thread can
 also claim a ready local task by identity during targeted retraction. Main render
@@ -677,7 +664,7 @@ as well as terminal publication. The target observer registers before inspection
 Waiting uses no worker polling slice; the long-wait diagnostic has one deadline
 of its own. Scheduler quiescence notification remains separate for shutdown.
 
-Construction initializes the executable node’s name, identity, target, priority and attribution.
+Construction initializes the executable node’s name, identity, target and priority.
 Launch binds its optional pipe before admission. Admission verifies the selected named owner, if any, commits the node to the running scheduler
 and increments the outstanding count. The host quiesces external submission before closing admission. Shutdown drains
 accepted nodes and can pump Game work while an inline launch executes on another thread.
@@ -720,7 +707,7 @@ how much parallelism is useful. Nested calls can also use workers.
 Parallel workers use `High` for Game, Render and RHI callers and otherwise inherit the active priority.
 `EParallelForFlags::BackgroundPriority` selects `BackgroundNormal`.
 Pass `EParallelForFlags::ForceSingleThread` after the body to execute on the caller
-for either overload. Optional attribution follows the flags. An empty range returns immediately.
+for either overload. An empty range returns immediately.
 
 The body takes a single index. A successful return joins all chunks and visits each
 index once. Callers implementing cooperative cancellation check their own cancellation
@@ -778,19 +765,15 @@ default values while uninstalled. Reinstalling starts fresh counters and reopens
 Worker-only owners may use `ShutdownTaskScheduler()` to drain accepted work. Shutdown from a Game callback is rejected. Queue depth, running bodies and
 tracked task counts are zero at successful shutdown.
 
-Attribution uses process-lifetime low-cardinality owner/category labels with
-256-owner/1,024-pair bounds and overflow counters. Explicit attribution wins;
-otherwise edges inherit the primary input and child roots inherit the executing
-task. Additional dependencies do not merge identity. Snapshots count graph tasks awaiting deregistration. Under the scheduler lock, shutdown
+Snapshots count graph tasks awaiting deregistration. Under the scheduler lock, shutdown
 also checks limiter work awaiting capture retirement. Each named-thread owner counts accepted tasks across its main and local
 lanes until completion publication. Publication and admission closure synchronize on the owner mutex, so a successful
 wait on the last owner task permits immediate closure even while the task is still retiring its subsequents.
-After shutdown, scheduler counters return to their defaults. The process-wide attribution
-labels and registration overflow count remain available across restarts.
+After shutdown, scheduler counters return to their defaults.
 A task remains counted until its terminal accounting runs after completion publication.
 If global shutdown waits at least 100 ms with work outstanding, it logs one snapshot of
 remaining graph tasks by executor and outstanding limiter items.
-Bounded aggregate counters/histograms retain no
+Scheduler counters retain no
 completed-task history. Completed handles keep their nodes and results alive across scheduler shutdown
 until the final reference is released.
 
@@ -801,15 +784,6 @@ operations, exceptions and overload transitions. Ordinary task waits lasting at
 least 100 ms update the long-wait diagnostics when the wait returns, including
 on timeout. The snapshot records the elapsed wait and observed target state.
 
-Diagnostic reads do not emit profiler work. EngineLoop requests fixed
-attribution plots through PublishTaskSchedulerProfilerPlots. Each sample reads the pending count, running count and completed count
-for each registered category. Set `FTaskSchedulerConfig::bCollectTaskTimingHistograms` at scheduler startup to
-collect queue residency and execution time by category. Collection defaults to
-off and both arrays in the diagnostic snapshot then contain zeros. Queue residency
-uses the elapsed time between the dispatch and execution-start samples. Inline tasks and early Worker executions with no preceding dispatch sample contribute zero.
-Execution time runs from that claim to the start of close, including nested completion. Plot collection runs
-only while Tracy is connected and at most ten times per second; disconnected
-and Tracy-disabled execution skip registry copying and aggregate traversal.
 See [CPU Profiling](../../Development/Build/Profiling.md).
 
 ## Related Code

@@ -467,7 +467,6 @@ namespace Durin
 		{
 			Application.WaitForEvents(RemainingWait);
 		}
-		PublishTaskSchedulerProfilerPlots();
 		DURIN_PROFILE_FRAME_MARK();
 	}
 

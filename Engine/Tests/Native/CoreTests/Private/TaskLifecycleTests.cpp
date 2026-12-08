@@ -16,27 +16,28 @@ namespace Durin
 		FThreadEvent Busy, Release, Drained;
 		auto Blocker = Tasks::Launch("Hold background worker", [&] { Busy.Trigger(); Release.WaitFor(5); });
 		EXPECT_TRUE(Busy.WaitFor(2));
-		std::vector<Tasks::ETaskPriority> Order;
+		std::vector<Tasks::ETaskPriority> Order, ChildOrder;
+		std::vector<Tasks::FTaskEvent> ChildGates;
 		const std::array Expected{High, Normal, BackgroundHigh, BackgroundNormal, BackgroundLow};
 		for (auto Priority : Expected | std::views::reverse)
 		{
-			auto Handle = Tasks::Launch("Check lane", [&, Priority] {
+			Tasks::Launch("Check lane", [&, Priority] {
 				EXPECT_TRUE(std::string_view(GetCurrentThreadName()).starts_with("BackgroundWorker-"));
-				Tasks::FTaskEvent Gate("Inheritance");
-				auto Child = Tasks::Launch("Inherit", [] {}, Gate, Inherit);
-				EXPECT_EQ(Child.GetPriority(), Priority);
-				Gate.Trigger();
+				auto& Gate = ChildGates.emplace_back("Inheritance");
+				Tasks::Launch("Inherit", [&, Priority] { ChildOrder.push_back(Priority); }, Gate, Inherit);
 				Order.push_back(Priority);
-				if (Order.size() == Expected.size()) Drained.Trigger();
-			}, Priority);
-			EXPECT_EQ(Handle.GetPriority(), Priority);
+				if (Order.size() == Expected.size())
+				{
+					for (auto& ChildGate : ChildGates) ChildGate.Trigger();
+					Drained.Trigger();
+				}
+			}, Priority == Normal ? Inherit : Priority);
 		}
-		auto External = Tasks::Launch("External inheritance", [] {}, Inherit);
-		EXPECT_EQ(External.GetPriority(), Normal);
 		Release.Trigger();
 		EXPECT_TRUE(Drained.WaitFor(5));
 		ShutdownTaskScheduler();
 		EXPECT_TRUE(std::ranges::equal(Order, Expected));
+		EXPECT_TRUE(std::ranges::equal(ChildOrder, Expected));
 	}
 
 	TEST_F(FTaskCloseTests, ForegroundWorkersLeaveBackgroundWorkForTheBackgroundGroup)
@@ -214,7 +215,8 @@ namespace Durin
 		struct FTrackedTask final : FTaskBase
 		{
 			FTrackedTask(FThreadEvent& InRetired, int& InRuns)
-				: FTaskBase("Tracked delivery", {}), Retired(InRetired), Runs(InRuns) {}
+				: FTaskBase("Tracked delivery", Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::None),
+				  Retired(InRetired), Runs(InRuns) {}
 			~FTrackedTask() override { Retired.Trigger(); }
 			auto ExecuteBody() -> void override { ++Runs; }
 			FThreadEvent& Retired;
@@ -275,7 +277,7 @@ namespace Durin
 		auto Capture = std::make_shared<int>(42);
 		std::weak_ptr<int> WeakCapture = Capture;
 		auto Parent = Tasks::Launch("VoidParent", [Capture = std::move(Capture), Gate] { Tasks::AddNested(Gate); },
-			Tasks::ETaskPriority::GameThreadNormal);
+			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		EXPECT_FALSE(Parent.TryRetractAndExecute());
 		EXPECT_TRUE(WeakCapture.expired());
 		EXPECT_FALSE(Parent.IsCompleted());
@@ -320,7 +322,7 @@ namespace Durin
 				auto Value = std::make_shared<int>(17);
 				Result = Value;
 				return Value;
-			}, Tasks::ETaskPriority::Inline);
+			}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
 			EXPECT_FALSE(Parent.IsCompleted());
 		}
 		EXPECT_FALSE(Result.expired());
@@ -345,7 +347,7 @@ namespace Durin
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		auto GameTask = Tasks::Launch("Game work at shutdown", [] {
 			EXPECT_FALSE(IsTaskSchedulerRunning());
-		}, Tasks::ETaskPriority::GameThreadNormal);
+		}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		FThreadEvent Entered;
 		auto Producer = Tasks::Launch("Worker waits on Game", [&] {
 			Entered.Trigger();
@@ -377,7 +379,7 @@ namespace Durin
 				EXPECT_FALSE(IsTaskSchedulerRunning());
 				EXPECT_FALSE(Retired.load());
 				Release.Trigger();
-			}, Signal, Tasks::ETaskPriority::GameThreadNormal);
+			}, Signal, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		Started.Wait(); Producer = {};
 		ShutdownTaskSystem();
 		EXPECT_TRUE(Retired.load());
@@ -503,7 +505,7 @@ namespace Durin
 			{
 				auto Task = Tasks::Launch("Stored prerequisite", [Index] {
 					return std::make_shared<int>(static_cast<int>(Index));
-				}, Tasks::ETaskPriority::GameThreadNormal);
+				}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 				ASSERT_TRUE(Task.TryRetractAndExecute());
 				Results.emplace_back(Task.GetResult());
 				FList::FWriteBatch Batch(List);
@@ -612,7 +614,6 @@ namespace Durin
 			std::thread Claimer([&] { Start.arrive_and_wait(); EXPECT_TRUE(Task.TryRetractAndExecute()); });
 			Start.arrive_and_wait();
 			EXPECT_TRUE(Claimed.WaitFor(2));
-			EXPECT_EQ(Task.GetPriority(), Tasks::ETaskPriority::Normal);
 			EXPECT_FALSE(Task.TryRetractAndExecute());
 			Finish.Trigger();
 			Claimer.join();
@@ -714,11 +715,11 @@ namespace Durin
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-		const auto Schedule = Tasks::ETaskPriority::GameThreadNormal;
+		const auto Schedule = Tasks::EExtendedTaskPriority::GameThreadNormalPri;
 		int Runs = 0;
-		auto Earlier = Tasks::Launch("Earlier batch", [&] { ++Runs; }, Schedule);
-		auto First = Tasks::Launch("First in batch", [&] { ++Runs; }, Schedule);
-		auto Last = Tasks::Launch("Last in batch", [&] { ++Runs; }, Schedule);
+		auto Earlier = Tasks::Launch("Earlier batch", [&] { ++Runs; }, Tasks::ETaskPriority::Default, Schedule);
+		auto First = Tasks::Launch("First in batch", [&] { ++Runs; }, Tasks::ETaskPriority::Default, Schedule);
+		auto Last = Tasks::Launch("Last in batch", [&] { ++Runs; }, Tasks::ETaskPriority::Default, Schedule);
 		Tasks::FTaskEvent Join("Join");
 		Join.AddPrerequisites(Earlier);
 		std::barrier FirstRegistered(2);
@@ -769,9 +770,9 @@ namespace Durin
 		{
 			Tasks::FTaskEvent Join("Late-bound join");
 			int Runs = 0;
-			auto Child = Tasks::Launch("Game-thread input", [&] { ++Runs; }, Tasks::ETaskPriority::GameThreadNormal);
+			auto Child = Tasks::Launch("Game-thread input", [&] { ++Runs; }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 			auto Tail = Tasks::Launch("After join", [&] { EXPECT_EQ(++Runs, 2); },
-				Join, Tasks::ETaskPriority::GameThreadNormal);
+				Join, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 			std::barrier Start(2);
 			std::thread Binder([&] {
 				Start.arrive_and_wait();
@@ -809,10 +810,10 @@ namespace Durin
 			}
 			auto operator()() const -> int { return 42; }
 		};
-		const auto Schedule = Tasks::ETaskPriority::GameThreadNormal;
-		auto FromRange = Tasks::Launch("Reallocated inputs", FBody(Inputs, Single, Replacement), Inputs, Schedule);
+		const auto Schedule = Tasks::EExtendedTaskPriority::GameThreadNormalPri;
+		auto FromRange = Tasks::Launch("Reallocated inputs", FBody(Inputs, Single, Replacement), Inputs, Tasks::ETaskPriority::Default, Schedule);
 		Single = Original;
-		auto FromHandle = Tasks::Launch("Rebound input", FBody(Inputs, Single, Replacement), Single, Schedule);
+		auto FromHandle = Tasks::Launch("Rebound input", FBody(Inputs, Single, Replacement), Single, Tasks::ETaskPriority::Default, Schedule);
 		Original.Trigger();
 		EXPECT_FALSE(FromRange.TryRetractAndExecute());
 		EXPECT_FALSE(FromHandle.TryRetractAndExecute());
@@ -835,7 +836,7 @@ namespace Durin
 			std::atomic<int> Runs = 0;
 			std::vector<Tasks::FTask> Shared, Inputs;
 			Tasks::FTaskEvent Gate("Last gate");
-			auto Last = Tasks::Launch("Game-thread input", [&] { ++Runs; }, Gate, Tasks::ETaskPriority::GameThreadNormal);
+			auto Last = Tasks::Launch("Game-thread input", [&] { ++Runs; }, Gate, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 			for (int Index = 0; Index < Count; ++Index)
 			{
 				Tasks::FTaskEvent Closed("Closed before launch");
@@ -996,7 +997,7 @@ namespace Durin
 		auto Deferred = Tasks::Launch(DURIN_SOURCE_LOCATION, [&]() {
 			const auto& Token = TestCancellation;
 			EXPECT_TRUE(Token.IsCanceled()); ++Runs;
-		}, Tasks::ETaskPriority::GameThreadNormal);
+		}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		auto Dependent = Tasks::Launch("CooperativeShutdownDependent", [&]() {
 			const auto& Token = TestCancellation;
 			EXPECT_TRUE(Token.IsCanceled()); ++Runs;
@@ -1057,7 +1058,7 @@ namespace Durin
 		EXPECT_TRUE(WorkerBusy.WaitFor(2));
 		int ChildRuns = 0;
 		auto Parent = Tasks::Launch("Retracted parent", [&] {
-			auto Child = Tasks::Launch("Named child", [&] { ++ChildRuns; }, Tasks::ETaskPriority::GameThreadNormal);
+			auto Child = Tasks::Launch("Named child", [&] { ++ChildRuns; }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 			Tasks::AddNested(Child);
 			ChildRegistered.Trigger();
 			EXPECT_TRUE(OtherAttemptFinished.WaitFor(2));
@@ -1079,16 +1080,16 @@ namespace Durin
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-		const auto Schedule = Tasks::ETaskPriority::GameThreadNormal;
+		const auto Schedule = Tasks::EExtendedTaskPriority::GameThreadNormalPri;
 		Tasks::FTaskEvent Gate("Nested completion");
 		std::vector<int> Order;
-		auto Producer = Tasks::Launch("Producer", [&] { Order.push_back(1); }, Schedule);
+		auto Producer = Tasks::Launch("Producer", [&] { Order.push_back(1); }, Tasks::ETaskPriority::Default, Schedule);
 		auto Parent = Tasks::Launch("Parent", [&] {
 			Order.push_back(2);
-			auto Child = Tasks::Launch("Nested child", [&] { Order.push_back(3); }, Schedule);
+			auto Child = Tasks::Launch("Nested child", [&] { Order.push_back(3); }, Tasks::ETaskPriority::Default, Schedule);
 			Tasks::AddNested(Child);
 			Tasks::AddNested(Gate);
-		}, Producer, Schedule);
+		}, Producer, Tasks::ETaskPriority::Default, Schedule);
 		Producer = {};
 		EXPECT_FALSE(Parent.TryRetractAndExecute());
 		EXPECT_EQ(Order, (std::vector<int>{1, 2, 3}));
@@ -1107,7 +1108,7 @@ namespace Durin
 		Tasks::FTask Dependent;
 		{
 			auto Producer = Tasks::Launch("Completed input", [] { return std::make_shared<int>(42); },
-				Tasks::ETaskPriority::GameThreadNormal);
+				Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 			ASSERT_TRUE(Producer.TryRetractAndExecute());
 			Result = Producer.GetResult();
 			Dependent = Tasks::Launch("Blocked dependent", [] {}, Tasks::Prerequisites(Producer, Gate));
@@ -1130,7 +1131,7 @@ namespace Durin
 		{
 			auto Value = std::make_shared<int>(42);
 			Result = Value;
-			auto Producer = Tasks::Launch("Producer", [Value] { return Value; }, Ready, Tasks::ETaskPriority::GameThreadNormal);
+			auto Producer = Tasks::Launch("Producer", [Value] { return Value; }, Ready, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 			Join = Tasks::Launch("Join", [] {}, Tasks::Prerequisites(Producer, Gate));
 			Leaf.AddPrerequisites(Join);
 			Ready.Trigger();
@@ -1191,8 +1192,6 @@ namespace Durin
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-		const auto OuterAttribution = RegisterTaskAttribution("CoreTests", "OuterCloseContext");
-		const auto InnerAttribution = RegisterTaskAttribution("CoreTests", "InnerCloseContext");
 		Tasks::FTask Spawned;
 		struct FLaunchOnDestruction
 		{
@@ -1211,17 +1210,16 @@ namespace Durin
 				Tasks::FTaskEvent StartChild("Run nested result without executor ownership");
 				auto Child = Tasks::Launch("Nested result", [&] {
 					return std::make_unique<FLaunchOnDestruction>(Spawned, OuterId);
-				}, StartChild, Tasks::ETaskPriority::Inline);
+				}, StartChild, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
 				Tasks::AddNested(Child);
 				StartChild.Trigger();
 				EXPECT_TRUE(Child.IsCompleted());
-			}, Tasks::ETaskPriority::GameThreadNormal, InnerAttribution);
+			}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 			EXPECT_TRUE(Inner.TryRetractAndExecute());
 			EXPECT_TRUE(Spawned.IsValid());
-		}, Tasks::ETaskPriority::GameThreadNormal, OuterAttribution);
+		}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		ASSERT_TRUE(Outer.TryRetractAndExecute());
 		ASSERT_TRUE(Spawned.IsValid());
-		EXPECT_EQ(Private::FTaskRuntimeAccess::GetAttribution(Spawned), OuterAttribution);
 		EXPECT_TRUE(Spawned.Wait());
 	}
 
@@ -1231,7 +1229,7 @@ namespace Durin
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		const uint32 BodyThread = FPlatformLTS::GetCurrentThreadId();
 		Tasks::FTaskEvent Child("Close on another thread");
-		auto Parent = Tasks::Launch("Deferred parent", [&] { Tasks::AddNested(Child); }, Tasks::ETaskPriority::GameThreadNormal);
+		auto Parent = Tasks::Launch("Deferred parent", [&] { Tasks::AddNested(Child); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		EXPECT_EQ(ProcessThreadUntilIdle(), 1u);
 		EXPECT_FALSE(Parent.Wait(0.001));
 		FThreadEvent Publishing, Release;

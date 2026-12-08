@@ -540,12 +540,12 @@ namespace
 		TStrongObjectPtr<DPackage> Package(CreatePackage(Path));
 		NewObject<DObject>(Package.Get(), "Asset");
 		Tasks::FTaskEvent Done("Game main serviced");
-		auto Marker = Tasks::Launch("After registry publication", [&] { Done.Trigger(); }, Tasks::ETaskPriority::GameThreadNormal);
+		auto Marker = Tasks::Launch("After registry publication", [&] { Done.Trigger(); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		ASSERT_TRUE(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Done, 2, Tasks::ETaskThread::GameThread));
 		EXPECT_TRUE(Marker.IsCompleted());
 		EXPECT_EQ(1, std::ranges::count_if(Events.Changes.Changes, [&](const auto& Change) { return Change.Kind == EContentChangeKind::Added && Change.NewAssetPath == AssetPath.ToString(); }));
 		Events.Changes = {};
-		auto Unrelated = Tasks::Launch("Unrelated Game task", [] {}, Tasks::ETaskPriority::GameThreadNormal);
+		auto Unrelated = Tasks::Launch("Unrelated Game task", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		MarkObjectHierarchyAsGarbage(Package.Get());
 		SetAssetQueryPublicationEnabled(false);
 		EXPECT_FALSE(Unrelated.IsCompleted());

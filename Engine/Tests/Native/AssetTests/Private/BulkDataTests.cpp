@@ -795,7 +795,7 @@ TEST(FPackageResourceTests, RenderingThreadWaitsForPackageReadsAndTheirTransform
 
 			// Only the waiting render thread can run this local task and unblock the I/O pool.
 			Tasks::Launch("ReleasePackageRead", [Resource] { Resource->Release.Trigger(); },
-				Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
+				Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
 			ASSERT_TRUE(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Ready, 5.0, Tasks::ETaskThread::RenderThread_Local));
 			const auto Read = Request.GetResult();
 			EXPECT_TRUE(Read);

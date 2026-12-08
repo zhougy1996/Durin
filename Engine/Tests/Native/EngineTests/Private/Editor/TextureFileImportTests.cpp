@@ -873,7 +873,7 @@ TEST_F(FTextureImportQueueTests, AsyncSaveCompletesOnGameThread)
 	auto* Texture = MakeSaveTexture(); ASSERT_NE(Texture, nullptr);
 	auto Save = SavePackageAsync(Texture->GetPackage());
 	ASSERT_TRUE(Save.IsValid());
-	EXPECT_EQ(Save.GetTarget(), Tasks::ETaskThread::GameThread);
+
 	EXPECT_FALSE(Save.Wait(0.0));
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
 	EXPECT_TRUE(Save.IsCompleted());

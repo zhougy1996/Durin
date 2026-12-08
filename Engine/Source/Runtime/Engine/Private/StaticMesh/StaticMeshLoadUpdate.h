@@ -23,7 +23,7 @@ namespace Durin
 		auto IsCompleted() const -> bool { return Phase == EPhase::Completed; }
 		auto IsCancelled() const -> bool { return Cancellation.IsCanceled(); }
 		auto IsSuccessfullyFinished() const -> bool { return IsCompleted() && Error.Code == ECookedMeshLoadError::None; }
-		auto Start(FTaskAttribution InAttribution) -> void;
+		auto Start() -> void;
 		auto Reject() -> void;
 
 	private:
@@ -45,7 +45,7 @@ namespace Durin
 		std::vector<FPackageResourceRequest> Reads;
 		Tasks::FCancellationToken Cancellation;
 		Tasks::FTask Task;
-		FTaskAttribution Attribution;
+
 		FStaticMeshCookedProduct Product;
 		FCookedMeshLoadError Error;
 	};

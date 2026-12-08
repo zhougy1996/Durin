@@ -48,7 +48,7 @@ namespace Durin
 
 		CORE_API auto InitEvent(const char* Name) -> Tasks::FTask;
 		CORE_API FTaskBase();
-		CORE_API FTaskBase(const char* Name, const FTaskLaunchOptions& Options);
+		CORE_API FTaskBase(const char* Name, Tasks::ETaskPriority Priority, Tasks::EExtendedTaskPriority ExtendedPriority);
 		auto Wait() -> void;
 		auto WaitImpl(const FTaskWaitDeadline& Deadline, FNamedThreadWaitTarget Queue) -> bool;
 		CORE_API ~FTaskBase() override;
@@ -85,12 +85,10 @@ namespace Durin
 		// Publication follows queue insertion and accounting, before a waiter may claim the body.
 		auto PublishNamedQueueEntry() -> void { bNamedQueuePublished.store(true, std::memory_order_release); }
 		auto GetNamedPriority() const -> ENamedTaskPriority { return NamedPriority; }
-		auto GetLaunchPriority() const -> Tasks::ETaskPriority { return LaunchPriority; }
-		auto GetAttribution() const -> FTaskAttribution;
 
 	private:
 		friend class FTaskScheduler;
-		auto TryMarkRunning(bool bCollectTiming) -> bool;
+		auto TryMarkRunning() -> bool;
 		auto Schedule(FTaskScheduler& Host, bool& bWakeWorker) -> void;
 		auto CheckRetractionAllowed(const FTaskBase* Root) const -> void;
 		friend class Tasks::FTaskEvent;
@@ -165,15 +163,11 @@ namespace Durin
 			std::atomic<bool> bClosed = false;
 		};
 		FSubsequents Subsequents;
-		Tasks::ETaskPriority LaunchPriority = Tasks::ETaskPriority::Unknown;
+		bool bInline = false;
 		std::atomic<bool> bNamedQueuePublished{false};
 		ENamedTaskPriority NamedPriority = ENamedTaskPriority::Normal;
 		Tasks::ETaskThread Target = Tasks::ETaskThread::Worker;
-		bool bInline = false;
 		std::weak_ptr<Private::FNamedTaskThread> OwnerQueue;
-		FTaskAttribution Attribution;
-		std::atomic<uint64> DispatchTimeNanoseconds = 0;
-		uint64 StartTimeNanoseconds = 0;
 	};
 
 }

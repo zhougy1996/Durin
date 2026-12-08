@@ -1271,7 +1271,7 @@ TEST(FTexture2DTests, BlockOnAnyAsyncBuildAppliesSelectedResultWithoutCancelingO
 		const auto RequestId = Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture).RequestId;
 		Durin::Tasks::FTaskEvent Gate("TextureBlockingWaitIsolation");
 		auto CallbackRan = std::make_shared<std::atomic_bool>(false);
-		auto Unrelated = Durin::Tasks::Launch("TextureBlockingWaitIsolation", [CallbackRan] { *CallbackRan = true; }, Gate, Durin::Tasks::ETaskPriority::GameThreadNormal);
+		auto Unrelated = Durin::Tasks::Launch("TextureBlockingWaitIsolation", [CallbackRan] { *CallbackRan = true; }, Gate, Durin::Tasks::ETaskPriority::Default, Durin::Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		Gate.Trigger();
 		if (Entry == 0) Texture->BlockOnAnyAsyncBuild();
 		else if (Entry == 1) (void)Texture->Modify(false);

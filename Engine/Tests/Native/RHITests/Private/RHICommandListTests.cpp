@@ -917,7 +917,7 @@ namespace Durin
 				EXPECT_TRUE(IsInRHIThread());
 				EXPECT_FALSE(IsExecutingRHICommands());
 				LocalRan.Trigger();
-			}, Tasks::ETaskPriority::RHIThreadNormalLocalQueue);
+			}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadNormalPriLocalQueue);
 			EXPECT_TRUE(LocalRan.WaitFor(5));
 			EXPECT_FALSE(SuffixExecuted.load());
 			Thread.BeginDrain();

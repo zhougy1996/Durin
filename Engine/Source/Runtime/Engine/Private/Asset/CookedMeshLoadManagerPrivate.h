@@ -44,7 +44,7 @@ namespace Durin
 		auto RecordCompletion(const FStaticMeshLoadUpdate& Update) -> void;
 		FCookedMeshLoadManagerConfig Config;
 		bool bAccepting = false;
-		FTaskAttribution Attribution;
+
 		std::vector<std::shared_ptr<FStaticMeshLoadUpdate>> Pending;
 		std::vector<std::shared_ptr<FStaticMeshLoadUpdate>> Active;
 		FCookedMeshLoadDiagnostics Diagnostics;

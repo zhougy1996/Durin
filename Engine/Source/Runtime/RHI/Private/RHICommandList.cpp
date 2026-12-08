@@ -1943,7 +1943,7 @@ namespace Durin
 						TGuardValue Executing(GExecutingRHICommands, true);
 						try { DispatchChild(Index); }
 						catch (...) { DispatchFailure = std::current_exception(); }
-					}, Tasks::Prerequisites(DispatchTail, Published), Tasks::ETaskPriority::RHIThreadNormalLocalQueue);
+					}, Tasks::Prerequisites(DispatchTail, Published), Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadNormalPriLocalQueue);
 				}
 				else
 				{

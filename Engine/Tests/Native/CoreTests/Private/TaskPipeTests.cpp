@@ -1,4 +1,5 @@
 #include "TaskLifecycleTestSupport.h"
+#include "Threading/QueuedWorkPriority.h"
 #include "Threading/RunnableThread.h"
 #include "Threading/ThreadEvent.h"
 #include "Threading/TaskPipe.h"
@@ -19,24 +20,19 @@ namespace Durin
 		using FUnsizedInputs = std::ranges::subrange<const Tasks::FTask*, std::unreachable_sentinel_t>;
 		static_assert(!CCanLaunchTask<FUnsizedInputs>);
 		static_assert(!CCanLaunchInPipe<FUnsizedInputs>);
-		static_assert(CCanLaunchTask<FTaskAttribution>);
+		static_assert(CCanLaunchTask<Tasks::ETaskPriority, Tasks::EExtendedTaskPriority>);
 		static_assert(CCanLaunchTask<Tasks::ETaskPriority>);
 		static_assert(CCanLaunchInPipe<Tasks::FTask, Tasks::ETaskPriority>);
 		static_assert(!CCanLaunchTask<EQueuedWorkPriority>);
 		static_assert(!CCanLaunchInPipe<EQueuedWorkPriority>);
 		static_assert(!CCanLaunchTask<Tasks::ETaskThread>);
 		static_assert(!CCanLaunchInPipe<Tasks::ETaskThread>);
-		static_assert(!CCanLaunchTask<Tasks::ETaskThread, FTaskAttribution>);
-		static_assert(!CCanLaunchTask<Tasks::FTask, FTaskAttribution>);
-		static_assert(!CCanLaunchTask<Tasks::FTask, Tasks::ETaskThread, FTaskAttribution>);
-		static_assert(!CCanLaunchInPipe<FTaskAttribution>);
-		static_assert(!CCanLaunchInPipe<Tasks::FTask, FTaskAttribution>);
 	}
 
 #if DO_CHECK
 	TEST_F(FTaskCloseTests, UnknownPriorityCannotLaunchWork)
 	{
-		EXPECT_DEATH(FTaskLaunchOptions::ForPriority(Tasks::ETaskPriority::Unknown), "Unsupported task schedule");
+		EXPECT_DEATH(Tasks::Launch("Invalid priority", [] {}, Tasks::ETaskPriority::Unknown), "Unsupported task priority");
 	}
 
 #endif
@@ -51,44 +47,35 @@ namespace Durin
 			EXPECT_TRUE(IsInGameThread());
 			EXPECT_TRUE(Pipe.IsInContext());
 			Tasks::AddNested(Child);
-		}, Ready, Tasks::ETaskPriority::GameThreadHigh);
+		}, Ready, Tasks::ETaskPriority::BackgroundLow, Tasks::EExtendedTaskPriority::GameThreadHiPriLocalQueue);
 		auto Worker = Pipe.Launch("Ready worker", [] { return 17; }, Tasks::ETaskPriority::BackgroundLow);
-		EXPECT_EQ(Worker.GetPriority(), Tasks::ETaskPriority::BackgroundLow);
-		EXPECT_EQ(Game.GetPriority(), Tasks::ETaskPriority::GameThreadHigh);
 		EXPECT_EQ(Worker.GetResult(), 17);
 		Ready.Trigger();
 		auto Inline = Pipe.Launch("Inline successor", [&] {
 			EXPECT_TRUE(Pipe.IsInContext());
 			return std::this_thread::get_id();
-		}, Tasks::ETaskPriority::Inline);
-		EXPECT_EQ(ProcessThreadUntilIdle(), 1u);
+		}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
+		EXPECT_EQ(ProcessThreadUntilIdle(), 0u);
+		EXPECT_EQ(ProcessThreadUntilIdle(Tasks::ETaskThread::GameThread_Local), 1u);
 		EXPECT_FALSE(Game.IsCompleted());
 		EXPECT_FALSE(Inline.IsCompleted());
 		std::thread Unlock([&] { Child.Trigger(); });
 		const auto Unlocker = Unlock.get_id();
 		Unlock.join();
-		EXPECT_EQ(Inline.GetPriority(), Tasks::ETaskPriority::Inline);
 		EXPECT_EQ(Inline.GetResult(), Unlocker);
 		EXPECT_TRUE(Game.IsCompleted());
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(1));
 	}
 
-	TEST_F(FTaskCloseTests, AttributedLaunchPreservesPriorityTargetAndPrerequisites)
+	TEST_F(FTaskCloseTests, LaunchWaitsForAllPrerequisites)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));
-		const auto Attribution = RegisterTaskAttribution("CoreTests", "Launch");
-		auto Root = Tasks::Launch("Root", [] { return 3; }, Attribution);
+		auto Root = Tasks::Launch("Root", [] { return 3; });
 		Tasks::FTaskEvent Gate("Gate");
 		auto Dependent = Tasks::Launch("Dependent", [Root] { return Root.GetResult() + 1; },
-			Tasks::Prerequisites(Gate, Root), Tasks::ETaskPriority::High, Attribution);
-		EXPECT_EQ(Tasks::FTask{}.GetPriority(), Tasks::ETaskPriority::Unknown);
-		EXPECT_EQ(Gate.GetPriority(), Tasks::ETaskPriority::Unknown);
-		EXPECT_EQ(Dependent.GetPriority(), Tasks::ETaskPriority::High);
-		EXPECT_EQ(Root.GetPriority(), Tasks::ETaskPriority::Normal);
+			Tasks::Prerequisites(Gate, Root), Tasks::ETaskPriority::High);
 		EXPECT_FALSE(Dependent.IsCompleted());
-		EXPECT_EQ(Dependent.GetTarget(), Tasks::ETaskThread::Worker);
-		EXPECT_EQ(Private::FTaskRuntimeAccess::GetAttribution(Root), Attribution);
-		EXPECT_EQ(Private::FTaskRuntimeAccess::GetAttribution(Dependent), Attribution);
+
 		Gate.Trigger();
 		EXPECT_EQ(Dependent.GetResult(), 4);
 	}
@@ -156,14 +143,11 @@ namespace Durin
 		Tasks::FPipe Pipe;
 		Tasks::FTaskEvent Gate("PipePrerequisite");
 		Tasks::FTaskEvent Second("SecondPipePrerequisite");
-		const auto Attribution = RegisterTaskAttribution("CoreTests", "PipePrerequisites");
 		std::atomic<uint32> Sequence = 0;
 		auto Delayed = Pipe.Launch("Delayed", [&] { EXPECT_EQ(Sequence.fetch_add(1), 1u); return 42; },
-			Tasks::Prerequisites(Gate, Second), Tasks::ETaskPriority::High, Attribution);
-		EXPECT_EQ(Private::FTaskRuntimeAccess::GetAttribution(Delayed), Attribution);
+			Tasks::Prerequisites(Gate, Second), Tasks::ETaskPriority::High);
 		auto Ready = Pipe.Launch("Ready", [&] { EXPECT_EQ(Sequence.fetch_add(1), 0u); },
-			Tasks::ETaskPriority::Normal, Attribution);
-		EXPECT_EQ(Private::FTaskRuntimeAccess::GetAttribution(Ready), Attribution);
+			Tasks::ETaskPriority::Normal);
 		EXPECT_TRUE(Ready.Wait(2));
 		EXPECT_FALSE(Delayed.IsCompleted());
 		EXPECT_TRUE(Pipe.HasWork());

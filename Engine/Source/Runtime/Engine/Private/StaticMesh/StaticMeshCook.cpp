@@ -496,11 +496,11 @@ namespace Durin
 		check(!Task.IsValid() || Task.IsCompleted());
 	}
 
-	auto FStaticMeshLoadUpdate::Start(FTaskAttribution InAttribution) -> void
+	auto FStaticMeshLoadUpdate::Start() -> void
 	{
 		CheckGameThread();
 		check(Phase == EPhase::Pending && Error.Code == ECookedMeshLoadError::None);
-		Attribution = InAttribution;
+
 		Reads.push_back(RenderBulk.ReloadAsync());
 		if (CollisionMode != EBodySetupCollisionSourceMode::None)
 			Reads.push_back(CollisionBulk.ReloadAsync());
@@ -603,7 +603,7 @@ namespace Durin
 			Task = Tasks::FTask(Tasks::Launch("CookedMeshDecode",
 				[this, Buffers = std::move(Buffers)] {
 					Decode(Buffers[0].GetBytes(), Buffers.size() > 1 ? Buffers[1].GetBytes() : FByteView{});
-				}, Attribution));
+				}));
 			return;
 		}
 		if (Phase == EPhase::Working && Task.IsCompleted())

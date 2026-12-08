@@ -3,7 +3,6 @@
 #include "Misc/CoreStd.h"
 #include "Templates/RefCounting.h"
 #include "Misc/CoreTypes.h"
-#include "Threading/QueuedWorkPriority.h"
 #include "Threading/TaskPriority.h"
 
 #include "Templates/FunctionWithContext.h"
@@ -17,30 +16,8 @@ namespace Durin
 {
 	namespace Private
 	{
-		struct FTaskAttributionAccess;
 		struct FTaskRuntimeAccess;
 	}
-
-	class FTaskAttribution
-	{
-	public:
-		constexpr FTaskAttribution() = default;
-		auto operator==(const FTaskAttribution&) const -> bool = default;
-
-	private:
-		constexpr FTaskAttribution(uint16 InOwnerId, uint16 InCategoryId)
-			: OwnerId(InOwnerId), CategoryId(InCategoryId)
-		{
-		}
-
-		friend struct Private::FTaskAttributionAccess;
-		friend CORE_API auto RegisterTaskAttribution(std::string_view Owner, std::string_view Category) -> FTaskAttribution;
-
-		uint16 OwnerId = 0;
-		uint16 CategoryId = 0;
-	};
-
-	CORE_API auto RegisterTaskAttribution(std::string_view Owner, std::string_view Category) -> FTaskAttribution;
 
 	using FParallelForFunction = TMoveOnlyFunction<void(uint64)>;
 
@@ -100,7 +77,6 @@ namespace Durin
 	}
 	class FTaskScheduler;
 	class FTaskBase;
-	struct FTaskLaunchOptions;
 
 	namespace Private
 	{
@@ -109,22 +85,6 @@ namespace Durin
 	}
 
 	enum class ETaskDiagnosticState : uint8 { Invalid, Waiting, Queued, Running, Completed };
-
-	struct FTaskOwnerCategoryDiagnostics
-	{
-		uint16 OwnerId = 0;
-		uint16 CategoryId = 0;
-		std::string Owner;
-		std::string Category;
-		uint64 AcceptedCount = 0;
-		uint64 CompletedCount = 0;
-
-		uint64 CurrentPendingCount = 0;
-		uint64 CurrentRunningCount = 0;
-		uint64 CurrentNonterminalCount = 0;
-		std::array<uint64, 32> QueueResidencyHistogram{};
-		std::array<uint64, 32> ExecutionHistogram{};
-	};
 
 	// Scheduler-owned tasks by executor.
 	struct FTaskExecutorStorageDiagnostics
@@ -159,8 +119,6 @@ namespace Durin
 		std::string LastLongWaitTargetName;
 		ETaskDiagnosticState LastLongWaitTargetState = ETaskDiagnosticState::Invalid;
 		bool bRunning = false;
-		uint64 AttributionRegistrationOverflowCount = 0;
-		std::vector<FTaskOwnerCategoryDiagnostics> OwnerCategoryDiagnostics;
 	};
 
 	struct FGameThreadTaskQueueConfig
@@ -195,7 +153,6 @@ namespace Durin
 		template<typename T> concept CTaskPrerequisites = CTaskDependency<T>
 			|| (CTaskDependencyCollection<T> && std::ranges::sized_range<const T>);
 
-		struct FTaskAccess;
 		CORE_API auto WaitCollection(TFunctionWithContext<void(FTaskEvent&)> Register, double TimeoutSeconds) -> bool;
 		CORE_API auto WaitAnyCollection(size_t Count, TFunctionWithContext<FTask(size_t)> At, double TimeoutSeconds) -> int32;
 	}
@@ -213,11 +170,11 @@ namespace Durin
 			CORE_API ~FTaskHandle();
 
 			template<typename F>
-			auto Launch(const char* Name, F&& Function, ETaskPriority Schedule = ETaskPriority::Normal,
-				FTaskAttribution Attribution = {}) -> void;
+			auto Launch(const char* Name, F&& Function, ETaskPriority Priority = ETaskPriority::Default,
+				EExtendedTaskPriority ExtendedPriority = EExtendedTaskPriority::None) -> void;
 			template<typename F, Detail::CTaskPrerequisites R>
-			auto Launch(const char* Name, F&& Function, const R& Inputs, ETaskPriority Schedule = ETaskPriority::Normal,
-				FTaskAttribution Attribution = {}) -> void;
+			auto Launch(const char* Name, F&& Function, const R& Inputs, ETaskPriority Priority = ETaskPriority::Default,
+				EExtendedTaskPriority ExtendedPriority = EExtendedTaskPriority::None) -> void;
 
 			CORE_API auto IsValid() const -> bool;
 			CORE_API auto IsCompleted() const -> bool;
@@ -226,8 +183,6 @@ namespace Durin
 			CORE_API auto GetDebugName() const -> const char*;
 			CORE_API auto GetTaskId() const -> uint64;
 
-			// Returns the original public launch priority, or Unknown.
-			CORE_API auto GetPriority() const -> ETaskPriority;
 			CORE_API auto GetTarget() const -> Tasks::ETaskThread;
 			CORE_API auto Wait() const -> bool;
 			CORE_API auto Wait(double TimeoutSeconds) const -> bool;
@@ -241,7 +196,6 @@ namespace Durin
 			friend class Durin::FTaskBase;
 			friend class Durin::Tasks::FTaskEvent;
 			friend struct Durin::Private::FTaskRuntimeAccess;
-			friend struct Durin::Tasks::Detail::FTaskAccess;
 			friend CORE_API auto Durin::Tasks::Detail::WaitCollection(TFunctionWithContext<void(FTaskEvent&)> Register, double TimeoutSeconds) -> bool;
 			friend CORE_API auto Durin::Tasks::Detail::WaitAnyCollection(size_t Count, TFunctionWithContext<FTaskHandle(size_t)> At, double TimeoutSeconds) -> int32;
 
@@ -259,24 +213,9 @@ namespace Durin
 			CORE_API static auto WaitWithNamedThreadSupport(const Tasks::FTask& Task, double TimeoutSeconds, Tasks::ETaskThread QueueThread) -> bool;
 			static auto GetNode(const Tasks::FTask& Task) -> FTaskBase& { return *Task.State.GetReference(); }
 			CORE_API static auto GetCurrentTaskId() -> uint64;
-			CORE_API static auto GetAttribution(const Tasks::FTask& Task) -> FTaskAttribution;
 			CORE_API static auto AddNested(const Tasks::FTask& Child) -> void;
 		};
 	}
-
-	// Immutable launch-time relationships.
-	struct FTaskLaunchOptions
-	{
-		CORE_API static auto ForPriority(Tasks::ETaskPriority Schedule, FTaskAttribution Attribution = {}, Tasks::FPipe* Pipe = nullptr) -> FTaskLaunchOptions;
-
-		// Internal ready-time serialization; owned by the caller until completion.
-		Tasks::FPipe* Pipe = nullptr;
-		FTaskAttribution Attribution;
-		Tasks::ETaskThread Target = Tasks::ETaskThread::Worker;
-		EQueuedWorkPriority Priority = EQueuedWorkPriority::Normal;
-		Tasks::ETaskPriority LaunchPriority = Tasks::ETaskPriority::Unknown;
-		bool bInline = false;
-	};
 
 	struct FTaskSchedulerConfig
 	{
@@ -284,7 +223,6 @@ namespace Durin
 		uint32 NumBackgroundWorkers = 0;
 		float OversubscriptionRatio = 2.0f;
 		uint64 TaskWarningThreshold = 16'384;
-		bool bCollectTaskTimingHistograms = false;
 	};
 
 	// Starts the process-owned CPU scheduler. Engine lifecycle starts it once during PreInit.
@@ -307,7 +245,5 @@ namespace Durin
 	CORE_API auto GetTaskSchedulerWorkerCount() -> uint32;
 	// Returns the live lifetime snapshot, or the final snapshot after shutdown.
 	CORE_API auto GetTaskSchedulerDiagnostics() -> FTaskSchedulerDiagnostics;
-	// Publishes fixed task aggregates at the engine profiling/frame boundary.
-	CORE_API auto PublishTaskSchedulerProfilerPlots() -> void;
 
 } // namespace Durin

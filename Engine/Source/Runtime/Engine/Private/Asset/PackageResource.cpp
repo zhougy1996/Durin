@@ -312,12 +312,6 @@ namespace Durin
 				EPackageResourceReadStatus::Retired, {.Message = "Package resource is retired."}));
 		}
 
-		auto PackageResourceAttribution() -> FTaskAttribution
-		{
-			static const FTaskAttribution Attribution =
-				RegisterTaskAttribution("Engine", "PackageResource");
-			return Attribution;
-		}
 	}
 
 	auto FPreparedPackageResource::Read(const FPackagePath& LogicalPath,
@@ -627,12 +621,12 @@ namespace Durin
 		};
 		if (Input.State && Input.State->TransformTask.IsValid())
 			State->TransformTask = Tasks::Launch("PackageResource.Transform", std::move(Body),
-				Input.State->TransformTask, Tasks::ETaskPriority::Normal, PackageResourceAttribution());
+				Input.State->TransformTask);
 		else
 		{
 			Tasks::FTaskEvent Ready("PackageResource.InputReady");
 			State->TransformTask = Tasks::Launch("PackageResource.Transform", std::move(Body),
-				Ready, Tasks::ETaskPriority::Normal, PackageResourceAttribution());
+				Ready);
 			Input.OnComplete([Ready](const FPackageResourceReadResult&) mutable { Ready.Trigger(); });
 		}
 		return FPackageResourceRequest(std::move(State));

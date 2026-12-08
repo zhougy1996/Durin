@@ -26,11 +26,11 @@ namespace Durin
 		};
 	}
 
-	TEST(FTaskConcurrencyLimiterTests, OnlyGraphTasksContributeToPipeAndWorkerGauges)
+	TEST(FTaskConcurrencyLimiterTests, OnlyGraphTasksContributeToSchedulerCounts)
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .bCollectTaskTimingHistograms = true}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1}));
 		Tasks::FPipe Pipe;
 		Tasks::FTaskConcurrencyLimiter Limiter(1);
 		Tasks::FTaskEvent Nested("Hold pipe head"), Ready("Pipe tail prerequisite");
@@ -41,37 +41,27 @@ namespace Durin
 		EXPECT_TRUE(Started.WaitFor(2));
 		Limiter.Push("Permit waiter", [](uint32) {});
 		auto Tail = Pipe.Launch("Pipe tail", [] {}, Ready);
-		auto CheckCounts = [&](uint64 Pending, uint64 Running, uint64 Completed) {
+		auto CheckCounts = [&](uint64 Tracked, uint64 Completed) {
 			const auto Snapshot = GetTaskSchedulerDiagnostics();
-			const auto Category = std::ranges::find(Snapshot.OwnerCategoryDiagnostics, "Unattributed", &FTaskOwnerCategoryDiagnostics::Category);
-			ASSERT_NE(Category, Snapshot.OwnerCategoryDiagnostics.end());
-			EXPECT_EQ(Pending, Category->CurrentPendingCount);
-			EXPECT_EQ(Running, Category->CurrentRunningCount);
-			EXPECT_EQ(Pending + Running, Category->CurrentNonterminalCount);
-			EXPECT_EQ(Completed, Category->CompletedCount);
-			EXPECT_EQ(2u, Category->AcceptedCount);
-			uint64 QueueSamples = 0, ExecutionSamples = 0;
-			for (uint64 Count : Category->QueueResidencyHistogram) QueueSamples += Count;
-			for (uint64 Count : Category->ExecutionHistogram) ExecutionSamples += Count;
-			EXPECT_EQ(Running + Completed, QueueSamples);
-			EXPECT_EQ(Completed, ExecutionSamples);
+			EXPECT_EQ(Tracked, Snapshot.CurrentTrackedTaskCount);
+			EXPECT_EQ(Completed, Snapshot.CompletedTaskCount);
 		};
 
 		EXPECT_FALSE(Head.IsCompleted());
 		EXPECT_FALSE(Tail.IsCompleted());
-		CheckCounts(1, 1, 0);
+		CheckCounts(2, 0);
 		const auto Snapshot = GetTaskSchedulerDiagnostics();
 		EXPECT_EQ(0u, Snapshot.QueueDepth);
 
 		Ready.Trigger();
 		EXPECT_FALSE(Tail.IsCompleted());
 		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().QueueDepth);
-		CheckCounts(1, 1, 0);
+		CheckCounts(2, 0);
 		Nested.Trigger();
 		EXPECT_TRUE(Head.IsCompleted());
 		EXPECT_FALSE(Tail.IsCompleted());
 		EXPECT_EQ(1u, GetTaskSchedulerDiagnostics().QueueDepth);
-		CheckCounts(1, 0, 1);
+		CheckCounts(1, 1);
 		Release.Trigger();
 		EXPECT_TRUE(Tail.Wait());
 		EXPECT_TRUE(Limiter.Wait(5));
@@ -80,7 +70,7 @@ namespace Durin
 		{
 			std::this_thread::yield();
 		}
-		CheckCounts(0, 0, 2);
+		CheckCounts(0, 2);
 	}
 
 	TEST(FTaskConcurrencyLimiterTests, DetachedTaskSurvivesPendingPermit)

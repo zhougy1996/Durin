@@ -22,12 +22,6 @@ namespace Durin::ContentBrowser::Private
 		constexpr uint32 MaximumUploadsPerFrame = 2;
 		constexpr uint64 ThumbnailMemoryBudget = 64ull * 1024ull * 1024ull;
 
-		auto GetSourceImageThumbnailDecodeAttribution() -> FTaskAttribution
-		{
-			static const FTaskAttribution Attribution = RegisterTaskAttribution("SourceImageThumbnail", "Decode");
-			return Attribution;
-		}
-
 		// Transfers decoded pixels from a worker to the game-thread cache.
 		struct FDecodeResult
 		{
@@ -244,7 +238,7 @@ namespace Durin::ContentBrowser::Private
 					if (Decoded) Result.Thumbnail = std::move(*Decoded);
 					else Result.Error = std::move(Decoded.error());
 					return Result;
-				}, GetSourceImageThumbnailDecodeAttribution());
+				});
 				++ActiveDecodeCount;
 				Tasks.push_back({PhysicalPath, Serial, std::move(Task)});
 			}

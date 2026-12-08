@@ -27,24 +27,6 @@ namespace Durin
 	using ETaskState = ETaskDiagnosticState;
 
 
-	namespace Private
-	{
-		struct FTaskAttributionAccess
-		{
-			static constexpr auto Make(uint16 OwnerId, uint16 CategoryId) -> FTaskAttribution
-			{
-				return FTaskAttribution(OwnerId, CategoryId);
-			}
-
-			static constexpr auto GetCategoryId(FTaskAttribution Attribution) -> uint16 { return Attribution.CategoryId; }
-			static constexpr auto IsDefault(FTaskAttribution Attribution) -> bool
-			{
-				return Attribution.OwnerId == 0 && Attribution.CategoryId == 0;
-			}
-		};
-
-	}
-
 	namespace
 	{
 		template<typename F>
@@ -82,269 +64,6 @@ namespace Durin
 		std::chrono::steady_clock::time_point Start = std::chrono::steady_clock::now();
 		double TimeoutSeconds;
 	};
-
-	namespace
-	{
-
-		constexpr uint16 UnattributedAttributionId = 0;
-		constexpr uint16 OverflowAttributionId = 1;
-		constexpr uint16 MaxTaskAttributionOwners = 256;
-		constexpr uint16 MaxTaskAttributionPairs = 1'024;
-		constexpr size_t MaxTaskAttributionLabelBytes = 63;
-
-		struct FTaskAttributionLabel
-		{
-			std::array<char, MaxTaskAttributionLabelBytes + 1> Bytes{};
-			uint8 Length = 0;
-
-			auto View() const -> std::string_view { return {Bytes.data(), Length}; }
-		};
-
-		struct FTaskAttributionPair
-		{
-			uint16 OwnerId = 0;
-			FTaskAttributionLabel Category;
-		};
-
-		auto IsValidTaskAttributionLabel(std::string_view Label) -> bool
-		{
-			if (Label.empty() || Label.size() > MaxTaskAttributionLabelBytes || Label.find('\0') != std::string_view::npos)
-			{
-				return false;
-			}
-			for (size_t Index = 0; Index < Label.size();)
-			{
-				const uint8 Lead = static_cast<uint8>(Label[Index]);
-				size_t ContinuationCount = 0;
-				uint32 CodePoint = 0;
-				uint32 MinimumCodePoint = 0;
-				if (Lead <= 0x7f)
-				{
-					++Index;
-					continue;
-				}
-				if ((Lead & 0xe0) == 0xc0) { ContinuationCount = 1; CodePoint = Lead & 0x1f; MinimumCodePoint = 0x80; }
-				else if ((Lead & 0xf0) == 0xe0) { ContinuationCount = 2; CodePoint = Lead & 0x0f; MinimumCodePoint = 0x800; }
-				else if ((Lead & 0xf8) == 0xf0) { ContinuationCount = 3; CodePoint = Lead & 0x07; MinimumCodePoint = 0x10000; }
-				else return false;
-				if (Index + ContinuationCount >= Label.size()) return false;
-				for (size_t Offset = 1; Offset <= ContinuationCount; ++Offset)
-				{
-					const uint8 Continuation = static_cast<uint8>(Label[Index + Offset]);
-					if ((Continuation & 0xc0) != 0x80) return false;
-					CodePoint = (CodePoint << 6) | (Continuation & 0x3f);
-				}
-				if (CodePoint < MinimumCodePoint || CodePoint > 0x10ffff || (CodePoint >= 0xd800 && CodePoint <= 0xdfff)) return false;
-				Index += ContinuationCount + 1;
-			}
-			return true;
-		}
-
-		auto CopyTaskAttributionLabel(std::string_view Label) -> FTaskAttributionLabel
-		{
-			FTaskAttributionLabel Result;
-			Result.Length = static_cast<uint8>(Label.size());
-			std::ranges::copy(Label, Result.Bytes.begin());
-			return Result;
-		}
-
-		class FTaskAttributionRegistry
-		{
-		public:
-			FTaskAttributionRegistry()
-			{
-				InitializeReservedAttributions();
-#if DURIN_WITH_TRACY
-				Profiling::RegisterTaskProfilerAttribution(UnattributedAttributionId, UnattributedAttributionId, "Unattributed", "Unattributed");
-				Profiling::RegisterTaskProfilerAttribution(OverflowAttributionId, OverflowAttributionId, "Overflow", "Overflow");
-#endif
-			}
-
-			auto Register(std::string_view Owner, std::string_view Category) -> FTaskAttribution
-			{
-				if (!IsValidTaskAttributionLabel(Owner) || !IsValidTaskAttributionLabel(Category))
-				{
-					OverflowCount.fetch_add(1, std::memory_order::acq_rel);
-					return Private::FTaskAttributionAccess::Make(OverflowAttributionId, OverflowAttributionId);
-				}
-
-				std::lock_guard Lock(Mutex);
-				for (uint16 CategoryId = 2; CategoryId < PairCount; ++CategoryId)
-				{
-					const FTaskAttributionPair& Pair = Pairs[CategoryId];
-					if (Owners[Pair.OwnerId].View() == Owner && Pair.Category.View() == Category)
-					{
-						return Private::FTaskAttributionAccess::Make(Pair.OwnerId, CategoryId);
-					}
-				}
-
-				uint16 OwnerId = MaxTaskAttributionOwners;
-				for (uint16 CandidateId = 2; CandidateId < OwnerCount; ++CandidateId)
-				{
-					if (Owners[CandidateId].View() == Owner)
-					{
-						OwnerId = CandidateId;
-						break;
-					}
-				}
-				if (PairCount == MaxTaskAttributionPairs || (OwnerId == MaxTaskAttributionOwners && OwnerCount == MaxTaskAttributionOwners))
-				{
-					OverflowCount.fetch_add(1, std::memory_order::acq_rel);
-					return Private::FTaskAttributionAccess::Make(OverflowAttributionId, OverflowAttributionId);
-				}
-				if (OwnerId == MaxTaskAttributionOwners)
-				{
-					OwnerId = OwnerCount++;
-					Owners[OwnerId] = CopyTaskAttributionLabel(Owner);
-				}
-				const uint16 CategoryId = PairCount++;
-				Pairs[CategoryId] = {OwnerId, CopyTaskAttributionLabel(Category)};
-#if DURIN_WITH_TRACY
-				Profiling::RegisterTaskProfilerAttribution(OwnerId, CategoryId, Owner, Category);
-#endif
-				return Private::FTaskAttributionAccess::Make(OwnerId, CategoryId);
-			}
-
-			auto SnapshotIds() const -> std::vector<std::pair<uint16, uint16>>
-			{
-				std::lock_guard Lock(Mutex);
-				std::vector<std::pair<uint16, uint16>> Ids;
-				Ids.reserve(PairCount);
-				for (uint16 CategoryId = 0; CategoryId < PairCount; ++CategoryId)
-					Ids.emplace_back(Pairs[CategoryId].OwnerId, CategoryId);
-				return Ids;
-			}
-
-			auto Snapshot() const -> std::vector<FTaskOwnerCategoryDiagnostics>
-			{
-				std::lock_guard Lock(Mutex);
-				std::vector<FTaskOwnerCategoryDiagnostics> Result;
-				Result.reserve(PairCount);
-				for (uint16 CategoryId = 0; CategoryId < PairCount; ++CategoryId)
-				{
-					const FTaskAttributionPair& Pair = Pairs[CategoryId];
-					FTaskOwnerCategoryDiagnostics& Entry = Result.emplace_back();
-					Entry.OwnerId = Pair.OwnerId;
-					Entry.CategoryId = CategoryId;
-					Entry.Owner = Owners[Pair.OwnerId].View();
-					Entry.Category = Pair.Category.View();
-				}
-				return Result;
-			}
-
-			auto GetOverflowCount() const -> uint64 { return OverflowCount.load(std::memory_order::acquire); }
-
-
-		private:
-			void InitializeReservedAttributions()
-			{
-				Owners[UnattributedAttributionId] = CopyTaskAttributionLabel("Unattributed");
-				Owners[OverflowAttributionId] = CopyTaskAttributionLabel("Overflow");
-				Pairs[UnattributedAttributionId] = {UnattributedAttributionId, CopyTaskAttributionLabel("Unattributed")};
-				Pairs[OverflowAttributionId] = {OverflowAttributionId, CopyTaskAttributionLabel("Overflow")};
-			}
-
-			mutable std::mutex Mutex;
-			std::array<FTaskAttributionLabel, MaxTaskAttributionOwners> Owners{};
-			std::array<FTaskAttributionPair, MaxTaskAttributionPairs> Pairs{};
-			uint16 OwnerCount = 2;
-			uint16 PairCount = 2;
-			std::atomic<uint64> OverflowCount = 0;
-		};
-
-		FTaskAttributionRegistry GTaskAttributionRegistry;
-
-		enum class ETaskAggregateCounter : uint8
-		{
-			Accepted,
-			Completed,
-			Count,
-		};
-
-		enum class ETaskAggregateGauge : uint8
-		{
-			Pending,
-			Running,
-			Nonterminal,
-			Count,
-		};
-
-		enum class ETaskAggregateHistogram : uint8
-		{
-			QueueResidency,
-			Execution,
-			Count,
-		};
-
-		constexpr auto AggregateIndex(auto Value) -> size_t
-		{
-			return static_cast<size_t>(Value);
-		}
-
-		auto TaskHistogramBucket(uint64 Value) -> size_t
-		{
-			if (Value == 0) return 0;
-			return std::min<size_t>(31, 64 - static_cast<size_t>(std::countl_zero(Value)));
-		}
-
-		struct FTaskOwnerCategoryAggregate
-		{
-			auto Increment(ETaskAggregateCounter Counter) -> void
-			{
-				Counters[AggregateIndex(Counter)].fetch_add(1, std::memory_order::acq_rel);
-			}
-
-			auto Increment(ETaskAggregateGauge Gauge) -> void
-			{
-				Current[AggregateIndex(Gauge)].fetch_add(1, std::memory_order_acq_rel);
-			}
-
-			auto Decrement(ETaskAggregateGauge Gauge) -> void
-			{
-				const uint64 Previous = Current[AggregateIndex(Gauge)].fetch_sub(1, std::memory_order_acq_rel);
-				check(Previous > 0);
-			}
-
-			auto Counter(ETaskAggregateCounter Value) const -> uint64
-			{ return Counters[AggregateIndex(Value)].load(std::memory_order_acquire); }
-
-			auto Gauge(ETaskAggregateGauge Value) const -> uint64
-			{ return Current[AggregateIndex(Value)].load(std::memory_order_acquire); }
-
-			auto Snapshot(FTaskOwnerCategoryDiagnostics& Out) const -> void
-			{
-				Out.AcceptedCount = Counter(ETaskAggregateCounter::Accepted);
-				Out.CompletedCount = Counter(ETaskAggregateCounter::Completed);
-				Out.CurrentPendingCount = Gauge(ETaskAggregateGauge::Pending);
-				Out.CurrentRunningCount = Gauge(ETaskAggregateGauge::Running);
-				Out.CurrentNonterminalCount = Gauge(ETaskAggregateGauge::Nonterminal);
-
-			}
-
-			std::array<std::atomic<uint64>, AggregateIndex(ETaskAggregateCounter::Count)> Counters{};
-			std::array<std::atomic<uint64>, AggregateIndex(ETaskAggregateGauge::Count)> Current{};
-		};
-
-		struct FTaskTimingHistograms
-		{
-			auto Record(ETaskAggregateHistogram Histogram, uint64 Value) -> void
-			{
-				Histograms[AggregateIndex(Histogram)][TaskHistogramBucket(Value)].fetch_add(1, std::memory_order::acq_rel);
-			}
-
-			auto Snapshot(FTaskOwnerCategoryDiagnostics& Out) const -> void
-			{
-				for (size_t Bucket = 0; Bucket < 32; ++Bucket)
-				{
-					Out.QueueResidencyHistogram[Bucket] = Histograms[AggregateIndex(ETaskAggregateHistogram::QueueResidency)][Bucket].load(std::memory_order::acquire);
-					Out.ExecutionHistogram[Bucket] = Histograms[AggregateIndex(ETaskAggregateHistogram::Execution)][Bucket].load(std::memory_order::acquire);
-				}
-			}
-
-			std::array<std::array<std::atomic<uint64>, 32>, AggregateIndex(ETaskAggregateHistogram::Count)> Histograms{};
-		};
-
-	}
 
 	namespace
 	{
@@ -418,11 +137,6 @@ namespace Durin
 			return IsGameAffinityTarget(Target) || IsRenderAffinityTarget(Target) || IsRHIAffinityTarget(Target);
 		}
 
-		constexpr auto ToNamedPriority(EQueuedWorkPriority Priority) -> ENamedTaskPriority
-		{
-			return Priority == EQueuedWorkPriority::High ? ENamedTaskPriority::High : ENamedTaskPriority::Normal;
-		}
-
 		constexpr double LongWaitThresholdSeconds = 0.1;
 
 		auto MonotonicNanoseconds() -> uint64
@@ -449,11 +163,6 @@ namespace Durin
 			}
 		}
 	} // namespace
-
-	auto RegisterTaskAttribution(std::string_view Owner, std::string_view Category) -> FTaskAttribution
-	{
-		return GTaskAttributionRegistry.Register(Owner, Category);
-	}
 
 	// Only the queue owner installs waiters. Nested synchronous waits restore
 	// the suspended owner's subscription before it can resume queue processing.
@@ -797,14 +506,13 @@ namespace Durin
 	auto FTaskBase::GetPipe() const -> Tasks::FPipe*
 	{ return Pipe; }
 
-	auto FTaskBase::TryMarkRunning(bool bCollectTiming) -> bool
+	auto FTaskBase::TryMarkRunning() -> bool
 	{
 		uint32 Expected = 0;
 		if (!NumLocks.compare_exchange_strong(Expected, ExecutionFlag + 1,
 			std::memory_order_acq_rel, std::memory_order_relaxed)) return false;
 		if (Target == Tasks::ETaskThread::Worker && !bInline)
 			AddRef(); // Close may follow the last nested task, after the low-level scheduler retires the delivery.
-		if (bCollectTiming) StartTimeNanoseconds = MonotonicNanoseconds();
 		ActiveThreadId.store(FPlatformLTS::GetCurrentThreadId(), std::memory_order_relaxed);
 		Prerequisites.PopAll();
 		return true;
@@ -860,16 +568,12 @@ namespace Durin
 	auto FTaskBase::GetTarget() const -> Tasks::ETaskThread
 	{ return Target; }
 
-	auto FTaskBase::GetAttribution() const -> FTaskAttribution
-	{ return Attribution; }
-
 	class FTaskScheduler final : public std::enable_shared_from_this<FTaskScheduler>
 	{
 	public:
 		static auto Create(const FTaskSchedulerConfig& Config) -> std::shared_ptr<FTaskScheduler>
 		{
 			auto Scheduler = std::shared_ptr<FTaskScheduler>(new FTaskScheduler());
-			if (Config.bCollectTaskTimingHistograms) Scheduler->TimingHistograms = std::make_unique<FTimingHistogramTable>();
 			uint32 Foreground = Config.NumForegroundWorkers, Background = Config.NumBackgroundWorkers;
 			if (!Foreground && !Background)
 			{
@@ -887,34 +591,6 @@ namespace Durin
 			Scheduler->ForegroundWorkerCount = Foreground;
 			Scheduler->TaskWarningThreshold = Config.TaskWarningThreshold;
 			return Scheduler;
-		}
-
-		static auto CategoryIndex(FTaskAttribution Attribution) -> uint16
-		{
-			const uint16 CategoryId = Private::FTaskAttributionAccess::GetCategoryId(Attribution);
-			return CategoryId < MaxTaskAttributionPairs ? CategoryId : OverflowAttributionId;
-		}
-
-		auto RecordAcceptedTask(FTaskAttribution Attribution) -> void
-		{
-			FTaskOwnerCategoryAggregate& Aggregate = OwnerCategoryAggregates[CategoryIndex(Attribution)];
-			Aggregate.Increment(ETaskAggregateCounter::Accepted);
-			Aggregate.Increment(ETaskAggregateGauge::Nonterminal);
-			Aggregate.Increment(ETaskAggregateGauge::Pending);
-		}
-
-		auto OnTaskStarted(const FTaskBase& Task) -> void
-		{
-			const auto Index = CategoryIndex(Task.Attribution);
-			FTaskOwnerCategoryAggregate& Aggregate = OwnerCategoryAggregates[Index];
-			Aggregate.Decrement(ETaskAggregateGauge::Pending);
-			Aggregate.Increment(ETaskAggregateGauge::Running);
-			if (TimingHistograms)
-			{
-				const uint64 Dispatch = Task.DispatchTimeNanoseconds.load(std::memory_order_relaxed);
-				const uint64 Residency = Dispatch && Dispatch < Task.StartTimeNanoseconds ? Task.StartTimeNanoseconds - Dispatch : 0;
-				(*TimingHistograms)[Index].Record(ETaskAggregateHistogram::QueueResidency, Residency);
-			}
 		}
 
 		auto GetWorkerCount() const -> uint32 { return WorkerCount; }
@@ -963,15 +639,8 @@ namespace Durin
 			Workers.StopWorkers();
 		}
 
-		auto OnTaskTerminal(const TRefCountPtr<FTaskBase>& State, uint64 ExecutionNanoseconds) -> void
+		auto OnTaskTerminal(const TRefCountPtr<FTaskBase>& State) -> void
 		{
-			const auto Index = CategoryIndex(State->Attribution);
-			FTaskOwnerCategoryAggregate& Aggregate = OwnerCategoryAggregates[Index];
-			Aggregate.Decrement(ETaskAggregateGauge::Nonterminal);
-			Aggregate.Decrement(ETaskAggregateGauge::Running);
-			Aggregate.Increment(ETaskAggregateCounter::Completed);
-			if (TimingHistograms) (*TimingHistograms)[Index].Record(ETaskAggregateHistogram::Execution, ExecutionNanoseconds);
-
 			auto& Storage = ExecutorStorage[static_cast<size_t>(State->GetTarget())];
 			require(Storage.CurrentNodes > 0);
 			--Storage.CurrentNodes;
@@ -1075,18 +744,6 @@ namespace Durin
 			check(PreviousCount > 0);
 		}
 
-		auto PublishProfilerPlots() -> void
-		{
-			for (const auto& [OwnerId, CategoryId] : GTaskAttributionRegistry.SnapshotIds())
-			{
-				const auto& Aggregate = OwnerCategoryAggregates[CategoryId];
-				Profiling::TaskAggregatePlots(OwnerId, CategoryId,
-					Aggregate.Gauge(ETaskAggregateGauge::Pending),
-					Aggregate.Gauge(ETaskAggregateGauge::Running),
-					Aggregate.Counter(ETaskAggregateCounter::Completed));
-			}
-		}
-
 		auto GetDiagnostics(bool bInRunning) -> FTaskSchedulerDiagnostics
 		{
 			FTaskSchedulerDiagnostics Snapshot;
@@ -1110,13 +767,6 @@ namespace Durin
 			Snapshot.ActiveWorkerCount = ActiveWorkerCount.load(std::memory_order::acquire);
 			Snapshot.CompletedTaskCount = CompletedTaskCount.load(std::memory_order::acquire);
 			Snapshot.LongWaitCount = LongWaitCount.load(std::memory_order::acquire);
-			Snapshot.AttributionRegistrationOverflowCount = GTaskAttributionRegistry.GetOverflowCount();
-			Snapshot.OwnerCategoryDiagnostics = GTaskAttributionRegistry.Snapshot();
-			for (FTaskOwnerCategoryDiagnostics& Entry : Snapshot.OwnerCategoryDiagnostics)
-			{
-				OwnerCategoryAggregates[Entry.CategoryId].Snapshot(Entry);
-				if (TimingHistograms) (*TimingHistograms)[Entry.CategoryId].Snapshot(Entry);
-			}
 			Snapshot.bRunning = bInRunning;
 
 			return Snapshot;
@@ -1147,7 +797,6 @@ namespace Durin
 			auto& Storage = ExecutorStorage[static_cast<size_t>(Target)];
 			const auto CurrentNodes = ++Storage.CurrentNodes;
 			++Storage.CurrentPendingNodes;
-			RecordAcceptedTask(Task.GetAttribution());
 			if (CurrentNodes == TaskWarningThreshold + 1)
 			{
 				const uint64 Crossings = ++Storage.OverloadCrossings;
@@ -1159,9 +808,6 @@ namespace Durin
 		LowLevelTasks::FScheduler Workers;
 		mutable std::mutex Mutex;
 		Private::FEventCount Quiescence;
-		using FTimingHistogramTable = std::array<FTaskTimingHistograms, MaxTaskAttributionPairs>;
-		std::unique_ptr<FTimingHistogramTable> TimingHistograms;
-		std::array<FTaskOwnerCategoryAggregate, MaxTaskAttributionPairs> OwnerCategoryAggregates{};
 		std::atomic<uint32> ActiveWorkerCount = 0;
 		std::atomic<uint64> CompletedTaskCount = 0;
 		std::atomic<uint64> CurrentTrackedTaskCount = 0;
@@ -1202,7 +848,6 @@ namespace Durin
 
 	auto FTaskBase::Schedule(FTaskScheduler& Host, bool& bWakeWorker) -> void
 	{
-		if (Host.TimingHistograms) DispatchTimeNanoseconds.store(MonotonicNanoseconds(), std::memory_order_relaxed);
 		if (Target == Tasks::ETaskThread::Worker)
 		{
 			NotifyStateChanged();
@@ -1221,11 +866,10 @@ namespace Durin
 
 	auto FTaskBase::TryExecuteTask(FTaskScheduler& Host, bool bWorkerExecution) -> bool
 	{
-		if (!TryMarkRunning(Host.TimingHistograms != nullptr)) return false;
+		if (!TryMarkRunning()) return false;
 		auto& Storage = Host.ExecutorStorage[static_cast<size_t>(Target)];
 		--Storage.CurrentPendingNodes;
 		FTaskScheduler::UpdatePeak(Storage.PeakRunningBodies, ++Storage.CurrentRunningBodies);
-		Host.OnTaskStarted(*this);
 		if (bWorkerExecution) Host.OnWorkerStarted();
 		DURIN_PROFILE_CPU_ZONE_NAMED("Task.Execute");
 
@@ -1298,46 +942,6 @@ namespace Durin
 		return Result;
 	}
 
-	auto FTaskLaunchOptions::ForPriority(Tasks::ETaskPriority Schedule, FTaskAttribution Attribution, Tasks::FPipe* Pipe) -> FTaskLaunchOptions
-	{
-		using enum Tasks::ETaskPriority;
-		FTaskLaunchOptions Options{.Pipe = Pipe, .Attribution = Attribution, .LaunchPriority = Schedule};
-		auto SetQueue = [&](Tasks::ETaskThread Queue, EQueuedWorkPriority Lane) {
-			Options.Target = Queue;
-			Options.Priority = Lane;
-		};
-		switch (Schedule)
-		{
-		case High: case Normal: case BackgroundHigh: case BackgroundNormal: case BackgroundLow: case Inherit: break;
-		case GameThreadNormal: SetQueue(Tasks::ETaskThread::GameThread, EQueuedWorkPriority::Normal); break;
-		case GameThreadHigh: SetQueue(Tasks::ETaskThread::GameThread, EQueuedWorkPriority::High); break;
-		case GameThreadNormalLocalQueue: SetQueue(Tasks::ETaskThread::GameThread_Local, EQueuedWorkPriority::Normal); break;
-		case GameThreadHighLocalQueue: SetQueue(Tasks::ETaskThread::GameThread_Local, EQueuedWorkPriority::High); break;
-		case RenderThreadNormal: SetQueue(Tasks::ETaskThread::RenderThread, EQueuedWorkPriority::Normal); break;
-		case RenderThreadHigh: SetQueue(Tasks::ETaskThread::RenderThread, EQueuedWorkPriority::High); break;
-		case RenderThreadNormalLocalQueue: SetQueue(Tasks::ETaskThread::RenderThread_Local, EQueuedWorkPriority::Normal); break;
-		case RenderThreadHighLocalQueue: SetQueue(Tasks::ETaskThread::RenderThread_Local, EQueuedWorkPriority::High); break;
-		case RHIThreadNormal: SetQueue(Tasks::ETaskThread::RHIThread, EQueuedWorkPriority::Normal); break;
-		case RHIThreadHigh: SetQueue(Tasks::ETaskThread::RHIThread, EQueuedWorkPriority::High); break;
-		case RHIThreadNormalLocalQueue: SetQueue(Tasks::ETaskThread::RHIThread_Local, EQueuedWorkPriority::Normal); break;
-		case RHIThreadHighLocalQueue: SetQueue(Tasks::ETaskThread::RHIThread_Local, EQueuedWorkPriority::High); break;
-		case Inline: Options.bInline = true; break;
-		default: requiref(false, "Unsupported task schedule {}.", static_cast<uint32>(Schedule));
-		}
-		return Options;
-	}
-
-	static auto ValidateTaskExecution(Tasks::ETaskThread Target, const FTaskLaunchOptions& Options) -> void
-	{
-		requiref(Options.Priority == EQueuedWorkPriority::High || Options.Priority == EQueuedWorkPriority::Normal || Options.Priority == EQueuedWorkPriority::Low,
-			"Unsupported task priority {}.", static_cast<uint32>(Options.Priority));
-		requiref(!Options.bInline || Options.Target == Tasks::ETaskThread::Worker, "Inline execution requires an unbound task.");
-		requiref(Target == Tasks::ETaskThread::Worker || IsOwnedQueueTarget(Target),
-			"Unsupported task executor {}.", static_cast<uint32>(Target));
-		checkf(!Options.Pipe || Target == Tasks::ETaskThread::Worker || Target == Tasks::ETaskThread::GameThread || Target == Tasks::ETaskThread::RenderThread || Target == Tasks::ETaskThread::RHIThread,
-			"Unsupported pipe executor.");
-	}
-
 	struct FNamedThreadWaitTarget
 	{
 		// Targeted claims may reenter the queue. A queue already on the processing stack cannot dispatch unrelated work.
@@ -1400,7 +1004,6 @@ namespace Durin
 	{
 		check(NumLocks.load(std::memory_order_relaxed) == ExecutionFlag);
 		ActiveThreadId.store(FPlatformLTS::GetCurrentThreadId(), std::memory_order_relaxed);
-		const uint64 ExecutionNanoseconds = StartTimeNanoseconds ? MonotonicNanoseconds() - StartTimeNanoseconds : 0;
 		auto& Work = GTaskCloseWork;
 		++Work.Depth;
 		InvokeTaskTerminalPublicationTestHook(TaskId);
@@ -1437,7 +1040,7 @@ namespace Durin
 		{
 			for (auto& Entry : SubsequentNodes.View()) Work.Pending.emplace_back(std::move(Entry));
 		}
-		if (auto PinnedScheduler = Scheduler.lock()) PinnedScheduler->OnTaskTerminal(Lifetime, ExecutionNanoseconds);
+		if (auto PinnedScheduler = Scheduler.lock()) PinnedScheduler->OnTaskTerminal(Lifetime);
 		if (--Work.Depth == 0 && !Work.Pending.empty())
 		{
 			TGuardValue Draining(Work.Depth, 1u);
@@ -1665,9 +1268,6 @@ namespace Durin
 		return State ? State->GetTaskId() : 0;
 	}
 
-
-	auto Tasks::Private::FTaskHandle::GetPriority() const -> ETaskPriority
-	{ return State ? State->GetLaunchPriority() : ETaskPriority::Unknown; }
 
 	auto Tasks::Private::FTaskHandle::GetTarget() const -> Tasks::ETaskThread
 	{ return State ? State->GetTarget() : Tasks::ETaskThread::Worker; }
@@ -1901,26 +1501,7 @@ namespace Durin
 		{
 			return Scheduler->GetDiagnostics(bRunning);
 		}
-		FTaskSchedulerDiagnostics Snapshot;
-		Snapshot.AttributionRegistrationOverflowCount = GTaskAttributionRegistry.GetOverflowCount();
-		Snapshot.OwnerCategoryDiagnostics = GTaskAttributionRegistry.Snapshot();
-		return Snapshot;
-	}
-
-	auto PublishTaskSchedulerProfilerPlots() -> void
-	{
-		if (!Profiling::GetConnectionState().bConnected) return;
-		std::shared_ptr<FTaskScheduler> Scheduler;
-		{
-			std::lock_guard Lock(GTaskSchedulerMutex);
-			// Bound snapshot collection itself, not just publication of the plots.
-			static auto NextSampleTime = std::chrono::steady_clock::time_point{};
-			const auto Now = std::chrono::steady_clock::now();
-			if (Now < NextSampleTime) return;
-			NextSampleTime = Now + std::chrono::milliseconds(100);
-			Scheduler = GTaskScheduler;
-		}
-		if (Scheduler) Scheduler->PublishProfilerPlots();
+		return {};
 	}
 
 	auto FTaskBase::AddCompletionDependency(const TRefCountPtr<FTaskBase>& Parent,
@@ -1977,34 +1558,33 @@ namespace Durin
 		return {};
 	}
 
-	static auto WorkerPriority(const FTaskLaunchOptions& Options) -> Tasks::ETaskPriority
-	{
-		using enum Tasks::ETaskPriority;
-		if (Options.LaunchPriority <= Inherit) return Options.LaunchPriority;
-		switch (Options.Priority)
-		{
-		case EQueuedWorkPriority::High: return High;
-		case EQueuedWorkPriority::Low: return BackgroundLow;
-		default: return Normal;
-		}
-	}
-
-	FTaskBase::FTaskBase(const char* Name, const FTaskLaunchOptions& Options)
+	FTaskBase::FTaskBase(const char* Name, Tasks::ETaskPriority Priority, Tasks::EExtendedTaskPriority ExtendedPriority)
 		: FTaskRefCount(/*initial handle and internal reference=*/2)
-		, LowLevelTask(this, ExecuteDelivery, WorkerPriority(Options))
+		, LowLevelTask(this, ExecuteDelivery, Priority)
 		, TaskId(GNextTaskId.fetch_add(1, std::memory_order_relaxed))
 		, DebugName(Name ? Name : "Task")
-		, LaunchPriority(Options.LaunchPriority == Tasks::ETaskPriority::Inherit ? LowLevelTask.GetPriority() : Options.LaunchPriority)
-		, Target(Options.Target)
-		, bInline(Options.bInline)
-		, OwnerQueue(ResolveOwnerQueue(Target, Name))
-		, Attribution(Options.Attribution)
+		, bInline(ExtendedPriority == Tasks::EExtendedTaskPriority::Inline)
 	{
-		ValidateTaskExecution(Target, Options);
-		if (IsOwnedQueueTarget(Target))
-			NamedPriority = ToNamedPriority(Options.Priority);
-		if (Private::FTaskAttributionAccess::IsDefault(Attribution) && GCurrentTaskState && GCurrentTaskScheduler)
-			Attribution = GCurrentTaskState->GetAttribution();
+		using enum Tasks::EExtendedTaskPriority;
+		requiref(Priority <= Tasks::ETaskPriority::Inherit, "Unsupported task priority {}.", static_cast<uint32>(Priority));
+		switch (ExtendedPriority)
+		{
+		case None: case Inline: break;
+		case GameThreadNormalPri: Target = Tasks::ETaskThread::GameThread; break;
+		case GameThreadHiPri: Target = Tasks::ETaskThread::GameThread; NamedPriority = ENamedTaskPriority::High; break;
+		case GameThreadNormalPriLocalQueue: Target = Tasks::ETaskThread::GameThread_Local; break;
+		case GameThreadHiPriLocalQueue: Target = Tasks::ETaskThread::GameThread_Local; NamedPriority = ENamedTaskPriority::High; break;
+		case RenderThreadNormalPri: Target = Tasks::ETaskThread::RenderThread; break;
+		case RenderThreadHiPri: Target = Tasks::ETaskThread::RenderThread; NamedPriority = ENamedTaskPriority::High; break;
+		case RenderThreadNormalPriLocalQueue: Target = Tasks::ETaskThread::RenderThread_Local; break;
+		case RenderThreadHiPriLocalQueue: Target = Tasks::ETaskThread::RenderThread_Local; NamedPriority = ENamedTaskPriority::High; break;
+		case RHIThreadNormalPri: Target = Tasks::ETaskThread::RHIThread; break;
+		case RHIThreadHiPri: Target = Tasks::ETaskThread::RHIThread; NamedPriority = ENamedTaskPriority::High; break;
+		case RHIThreadNormalPriLocalQueue: Target = Tasks::ETaskThread::RHIThread_Local; break;
+		case RHIThreadHiPriLocalQueue: Target = Tasks::ETaskThread::RHIThread_Local; NamedPriority = ENamedTaskPriority::High; break;
+		default: requiref(false, "Unsupported task schedule {}.", static_cast<uint32>(ExtendedPriority));
+		}
+		OwnerQueue = ResolveOwnerQueue(Target, Name);
 	}
 
 	auto FTaskBase::SetPipe(Tasks::FPipe& InPipe) -> void
@@ -2030,8 +1610,6 @@ namespace Durin
 
 	namespace Private
 	{
-		auto FTaskRuntimeAccess::GetAttribution(const Tasks::FTask& Task) -> FTaskAttribution { return Task.State ? Task.State->GetAttribution() : FTaskAttribution{}; }
-
 		auto FTaskRuntimeAccess::GetCurrentTaskId() -> uint64 { return GCurrentTaskState ? GCurrentTaskState->GetTaskId() : 0; }
 
 
@@ -2302,7 +1880,7 @@ namespace Durin
 	}
 
 	static auto RunParallelFor(const char* Name, uint64 Num, uint64 MinBatchSize, FParallelForFunction& Body,
-		Tasks::EParallelForFlags Flags, FTaskAttribution Attribution) noexcept -> void
+		Tasks::EParallelForFlags Flags) noexcept -> void
 	{
 		if (Num == 0) return;
 		requiref(MinBatchSize > 0, "ParallelFor requires a positive minimum batch size.");
@@ -2350,7 +1928,7 @@ namespace Durin
 		std::vector<Tasks::FTask> WorkerTasks;
 		WorkerTasks.reserve(Participants - 1);
 		for (uint64 Index = 1; Index < Participants; ++Index)
-			WorkerTasks.emplace_back(Tasks::Launch(DebugName, [&] { RunBatches(); }, Priority, Attribution));
+			WorkerTasks.emplace_back(Tasks::Launch(DebugName, [&] { RunBatches(); }, Priority));
 		InvokeTaskBody(DebugName, RunBatches);
 
 		for (const auto& Task : WorkerTasks)
@@ -2364,15 +1942,15 @@ namespace Durin
 	}
 
 	auto Tasks::ParallelFor(const char* Name, uint64 Num, FParallelForFunction Body,
-		EParallelForFlags Flags, FTaskAttribution Attribution) -> void
+		EParallelForFlags Flags) -> void
 	{
-		RunParallelFor(Name, Num, 1, Body, Flags, Attribution);
+		RunParallelFor(Name, Num, 1, Body, Flags);
 	}
 
 	auto Tasks::ParallelFor(const char* Name, uint64 Num, uint64 MinBatchSize, FParallelForFunction Body,
-		EParallelForFlags Flags, FTaskAttribution Attribution) -> void
+		EParallelForFlags Flags) -> void
 	{
-		RunParallelFor(Name, Num, MinBatchSize, Body, Flags, Attribution);
+		RunParallelFor(Name, Num, MinBatchSize, Body, Flags);
 	}
 
 } // namespace Durin

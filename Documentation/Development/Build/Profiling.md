@@ -305,35 +305,11 @@ build switch. Record the instrumentation used when comparing captures because
 event volume and overhead change with probe granularity. These zones measure
 CPU recording work, not GPU execution time.
 
-### Task Execution And Owner Plots
+### Task Execution
 
-A winning task start opens the stable `Task.Execute` CPU zone. Routine task
-admission and completion do not emit Tracy messages, and execution does not
-format per-task identity text. Use task diagnostics for bounded attribution
-and temporary probes when individual task correlation is needed.
-
-While connected, the engine frame boundary publishes at most ten samples per
-second of three fixed plots per registered pair, named
-`QueueDepth`, `Running`, and `Completed` under
-`Tasks.<Owner>.<Category>.<Measurement>`. Plot names are built once from the
-bounded attribution registry. Dynamic task names, asset paths, ids, and request
-values never create plots or source locations. Scope ids likewise never create
-dynamic zones, plots, source locations, or registry slots.
-
-`FEngineLoop::Tick()` requests those fixed aggregates immediately before its
-CPU frame mark. Connection and interval checks happen before registry copying
-or aggregate traversal. Task and scheduler diagnostic getters never publish
-plots, so observation frequency cannot change profiler output or scheduling
-contention.
-
-The adapter has 1,024 fixed slots matching the task attribution bound. With
-Tracy disabled its entry points are inline no-ops accepting only fixed-width
-values; they perform no label resolution, formatting, allocation, or Tracy
-call. Execution zones run only after winning state transitions and outside
-task-state, scheduler, and executor queue locks. Aggregate plot preparation is
-skipped while disconnected or compiled without Tracy. Attribution registration
-remains available for later connections. Capture connection
-or failure cannot control scheduling.
+A task opens the `Task.Execute` CPU zone after it claims execution and releases
+the scheduler and queue locks. Scheduler diagnostics report worker queue depth,
+active workers, completed tasks, and pending and running work by executor.
 
 ## Runtime Ownership
 

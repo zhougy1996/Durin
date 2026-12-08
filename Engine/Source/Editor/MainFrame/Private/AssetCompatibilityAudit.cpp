@@ -282,8 +282,7 @@ namespace Durin
 					Failure = Summary.Failure;
 				}
 				InvalidatePresentation();
-			}, WorkerTask, Tasks::ETaskPriority::GameThreadNormal,
-			Private::FTaskRuntimeAccess::GetAttribution(WorkerTask));
+			}, WorkerTask, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 
 		return true;
 	}

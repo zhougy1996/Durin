@@ -13,19 +13,26 @@ namespace Durin::Tasks
 		BackgroundNormal,
 		BackgroundLow,
 		Inherit,
-		GameThreadNormal,
-		GameThreadHigh,
-		Inline,
-		RenderThreadNormal,
-		RenderThreadHigh,
-		RHIThreadNormal,
-		RHIThreadHigh,
-		GameThreadNormalLocalQueue,
-		GameThreadHighLocalQueue,
-		RenderThreadNormalLocalQueue,
-		RenderThreadHighLocalQueue,
-		RHIThreadNormalLocalQueue,
-		RHIThreadHighLocalQueue,
 		Unknown
+	};
+
+	enum class EExtendedTaskPriority : uint8
+	{
+		None,
+		Inline,
+		TaskEvent,
+		GameThreadNormalPri,
+		GameThreadHiPri,
+		GameThreadNormalPriLocalQueue,
+		GameThreadHiPriLocalQueue,
+		RenderThreadNormalPri,
+		RenderThreadHiPri,
+		RenderThreadNormalPriLocalQueue,
+		RenderThreadHiPriLocalQueue,
+		RHIThreadNormalPri,
+		RHIThreadHiPri,
+		RHIThreadNormalPriLocalQueue,
+		RHIThreadHiPriLocalQueue,
+		Count
 	};
 }

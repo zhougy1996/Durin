@@ -461,7 +461,7 @@ namespace Durin
 				},
 				[&](const Tasks::FTask& Disk, const auto&) {
 					Task = Tasks::Launch("Package.WriteResult", [Result] { return std::move(*Result); },
-						Disk, Tasks::ETaskPriority::Inline);
+						Disk, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
 					return Tasks::FTask(Task);
 				}, {});
 			if (!Submitted) return Tasks::MakeCompletedTask(FPackageWriteResult{.Error = std::move(Submitted.error())});

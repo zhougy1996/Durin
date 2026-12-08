@@ -80,7 +80,7 @@ namespace Durin
 							Publication.QueuedTask = {};
 						}
 						Synchronize();
-					}, Tasks::ETaskPriority::GameThreadNormal);
+					}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 				}
 			}
 			FDelegateHandle PackagesChanged, CatalogChanged, MountsChanged;

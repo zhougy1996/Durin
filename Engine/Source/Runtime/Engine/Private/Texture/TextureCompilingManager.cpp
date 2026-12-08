@@ -216,7 +216,7 @@ namespace Durin
 					catch (const std::exception& Error) { return Error.what(); }
 					catch (...) { return "Texture build dispatch threw an unknown exception."; }
 					return {};
-				}, Priority, Attribution);
+				}, Priority);
 			std::lock_guard Lock(Mutex);
 			RequestState->Task = std::move(Admission);
 		}
@@ -482,7 +482,7 @@ namespace Durin
 				return {EAssetCompilerStartError::Undrained, PendingRequestCount};
 			}
 			bShutdown = false;
-			Attribution = RegisterTaskAttribution("Engine", "Texture2DCompile");
+
 			bAcceptingRequests = true;
 			ConsecutiveInteractive = 0;
 			return {};
@@ -521,7 +521,7 @@ namespace Durin
 		}
 
 		FTextureCompilingManagerConfig Config;
-		FTaskAttribution Attribution;
+
 		mutable std::mutex Mutex;
 		std::unordered_map<uint64, std::shared_ptr<FRequestState>> Requests;
 		std::deque<std::shared_ptr<FRequestState>> InteractiveQueue;

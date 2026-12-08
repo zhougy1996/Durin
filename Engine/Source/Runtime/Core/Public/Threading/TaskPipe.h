@@ -26,18 +26,16 @@ namespace Durin::Tasks
 
 		template<typename F>
 		auto Launch(const char* Name, F&& Function,
-			ETaskPriority Schedule = ETaskPriority::Normal, FTaskAttribution Attribution = {})
+			ETaskPriority Priority = ETaskPriority::Default, EExtendedTaskPriority ExtendedPriority = EExtendedTaskPriority::None)
 		{
-			return Detail::LaunchTaskImpl(Name, std::forward<F>(Function),
-				FTaskLaunchOptions::ForPriority(Schedule, Attribution, this));
+			return Detail::LaunchAfter(Name, std::forward<F>(Function), std::span<const FTask>{}, Priority, ExtendedPriority, this);
 		}
 
 		template<typename F, Detail::CTaskPrerequisites R>
 		auto Launch(const char* Name, F&& Function, const R& Inputs,
-			ETaskPriority Schedule = ETaskPriority::Normal, FTaskAttribution Attribution = {})
+			ETaskPriority Priority = ETaskPriority::Default, EExtendedTaskPriority ExtendedPriority = EExtendedTaskPriority::None)
 		{
-			return Detail::LaunchAfter(Name, std::forward<F>(Function), Inputs,
-				FTaskLaunchOptions::ForPriority(Schedule, Attribution, this));
+			return Detail::LaunchAfter(Name, std::forward<F>(Function), Inputs, Priority, ExtendedPriority, this);
 		}
 
 	private:

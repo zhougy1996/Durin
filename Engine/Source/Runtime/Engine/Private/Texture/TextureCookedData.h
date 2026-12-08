@@ -132,7 +132,7 @@ namespace Durin::TexturePrivate
 		{
 			Completion.emplace("CookedTextureDecode");
 			// Register automatic publication before IO, so shutdown needs no new admission.
-			auto Publication = Tasks::Launch("CookedTexturePublication", Publish, *Completion, Tasks::ETaskPriority::GameThreadNormal);
+			auto Publication = Tasks::Launch("CookedTexturePublication", Publish, *Completion, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		}
 		try
 		{

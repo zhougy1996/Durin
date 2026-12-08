@@ -302,7 +302,7 @@ TEST_F(FAssetCompatibilityAuditTests, ShutdownCompletesTerminalPublicationWithou
 		&& std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
 	ASSERT_EQ(1u, Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth);
 	const uint64 Serial = Model.GetRequestSerial();
-	auto Unrelated = Durin::Tasks::Launch("Unrelated Game task", [] {}, Durin::Tasks::ETaskPriority::GameThreadNormal);
+	auto Unrelated = Durin::Tasks::Launch("Unrelated Game task", [] {}, Durin::Tasks::ETaskPriority::Default, Durin::Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 	Model.Shutdown();
 	EXPECT_FALSE(Unrelated.IsCompleted());
 	ASSERT_EQ(Durin::EAssetCompatibilityAuditState::Cancelled, Model.GetState());
@@ -327,7 +327,7 @@ TEST_F(FAssetCompatibilityAuditTests, CancellationAfterWorkerCompletionIsHonored
 	ASSERT_EQ(1u, Durin::GetGameThreadTaskQueueDiagnostics().QueueDepth);
 	ASSERT_TRUE(Model.Cancel());
 	Durin::Tasks::FTaskEvent Done("Game main serviced");
-	auto Marker = Durin::Tasks::Launch("After audit publication", [&] { Done.Trigger(); }, Durin::Tasks::ETaskPriority::GameThreadNormal);
+	auto Marker = Durin::Tasks::Launch("After audit publication", [&] { Done.Trigger(); }, Durin::Tasks::ETaskPriority::Default, Durin::Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 	ASSERT_TRUE(Durin::Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Done, 2, Durin::Tasks::ETaskThread::GameThread));
 	EXPECT_TRUE(Marker.IsCompleted());
 	EXPECT_EQ(Model.GetState(), Durin::EAssetCompatibilityAuditState::Cancelled);

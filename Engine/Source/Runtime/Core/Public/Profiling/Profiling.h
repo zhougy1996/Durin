@@ -85,95 +85,6 @@ namespace Durin::Profiling
 
 	#include <tracy/Tracy.hpp>
 
-	namespace Durin::Profiling
-	{
-		namespace Private
-		{
-			constexpr size_t TaskProfilerSlotCount = 1'024;
-			constexpr size_t TaskProfilerLabelBytes = 64;
-			constexpr size_t TaskProfilerPlotNameBytes = 160;
-
-			enum class ETaskProfilerPlot : uint8
-			{
-				QueueDepth,
-				Running,
-				Completed,
-				Count,
-			};
-
-			struct FTaskProfilerSlot
-			{
-				std::array<char, TaskProfilerLabelBytes> Owner{};
-				std::array<char, TaskProfilerLabelBytes> Category{};
-				std::array<std::array<char, TaskProfilerPlotNameBytes>, static_cast<size_t>(ETaskProfilerPlot::Count)> PlotNames{};
-				uint16 OwnerId = 1;
-				bool bRegistered = false;
-			};
-
-			inline std::mutex GTaskProfilerRegistrationMutex;
-			inline std::array<FTaskProfilerSlot, TaskProfilerSlotCount> GTaskProfilerSlots{};
-
-			inline auto CopyTaskProfilerLabel(std::array<char, TaskProfilerLabelBytes>& Out, std::string_view Label) noexcept -> void
-			{
-				const size_t Length = std::min(Label.size(), Out.size() - 1);
-				std::copy_n(Label.data(), Length, Out.data());
-				Out[Length] = '\0';
-			}
-
-			inline auto GetTaskProfilerSlot(uint16 OwnerId, uint16 CategoryId) noexcept -> const FTaskProfilerSlot&
-			{
-				if (CategoryId < GTaskProfilerSlots.size())
-				{
-					const FTaskProfilerSlot& Slot = GTaskProfilerSlots[CategoryId];
-					if (Slot.bRegistered && Slot.OwnerId == OwnerId) return Slot;
-				}
-				return GTaskProfilerSlots[1];
-			}
-		}
-
-		inline auto RegisterTaskProfilerAttribution(
-			uint16 OwnerId,
-			uint16 CategoryId,
-			std::string_view Owner,
-			std::string_view Category) noexcept -> void
-		{
-			if (CategoryId >= Private::GTaskProfilerSlots.size()) return;
-			std::lock_guard Lock(Private::GTaskProfilerRegistrationMutex);
-			Private::FTaskProfilerSlot& Slot = Private::GTaskProfilerSlots[CategoryId];
-			if (Slot.bRegistered) return;
-			Slot.OwnerId = OwnerId;
-			Private::CopyTaskProfilerLabel(Slot.Owner, Owner);
-			Private::CopyTaskProfilerLabel(Slot.Category, Category);
-			constexpr std::array<const char*, static_cast<size_t>(Private::ETaskProfilerPlot::Count)> Suffixes{
-				"QueueDepth", "Running", "Completed"
-			};
-			for (size_t Index = 0; Index < Suffixes.size(); ++Index)
-			{
-				std::snprintf(Slot.PlotNames[Index].data(), Slot.PlotNames[Index].size(),
-					"Tasks.%s.%s.%s", Slot.Owner.data(), Slot.Category.data(), Suffixes[Index]);
-			}
-			Slot.bRegistered = true;
-		}
-
-		inline auto TaskAggregatePlots(
-			uint16 OwnerId,
-			uint16 CategoryId,
-			uint64 QueueDepth,
-			uint64 Running,
-			uint64 Completed) noexcept -> void
-		{
-			if (!TracyIsStarted || !TracyIsConnected) return;
-			const Private::FTaskProfilerSlot& Slot = Private::GetTaskProfilerSlot(OwnerId, CategoryId);
-			const std::array<uint64, static_cast<size_t>(Private::ETaskProfilerPlot::Count)> Values{
-				QueueDepth, Running, Completed
-			};
-			for (size_t Index = 0; Index < Values.size(); ++Index)
-			{
-				TracyPlot(Slot.PlotNames[Index].data(), static_cast<int64>(Values[Index]));
-			}
-		}
-	}
-
 	#define DURIN_PROFILE_CPU_ZONE() ZoneNamed(___tracy_scoped_zone, TracyIsStarted)
 	#define DURIN_PROFILE_CPU_ZONE_NAMED(Name) ZoneNamedN(___tracy_scoped_zone, Name, TracyIsStarted)
 	// Attach bounded detail to the current zone; evaluate only while connected.
@@ -189,11 +100,6 @@ namespace Durin::Profiling
 	#define DURIN_PROFILE_PROGRAM_IDENTITY(RuntimeVariant, ProjectName, ProcessId) \
 		::Durin::Profiling::SetProgramIdentity(RuntimeVariant, ProjectName, ProcessId)
 #else
-	namespace Durin::Profiling
-	{
-		inline auto TaskAggregatePlots(uint16, uint16, uint64, uint64, uint64) noexcept -> void {}
-	}
-
 	#define DURIN_PROFILE_CPU_ZONE() ((void)0)
 	#define DURIN_PROFILE_CPU_ZONE_NAMED(Name) ((void)0)
 	#define DURIN_PROFILE_CPU_ZONE_TEXT(Text) ((void)0)

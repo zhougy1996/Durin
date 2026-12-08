@@ -44,7 +44,7 @@ namespace Durin
 							struct FScope { ~FScope() { EndAsyncSavePublication(); } } Scope;
 							auto Invoke = std::move(Publish);
 							return std::invoke(Invoke);
-						}, Disk, Tasks::ETaskPriority::GameThreadNormal);
+						}, Disk, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 					return Tasks::FTask(Task);
 				}, {});
 			if (!Admission) return std::unexpected(std::move(Admission.error()));

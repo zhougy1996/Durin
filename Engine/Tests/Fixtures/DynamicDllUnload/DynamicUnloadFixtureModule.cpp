@@ -153,7 +153,7 @@ namespace Durin
 			return Tasks::Launch("DynamicUnloadFixture.Result", [Capture = std::move(Capture), Nested = std::move(Nested)] {
 				if (Nested.IsValid()) Tasks::AddNested(Nested);
 				return FResult(Capture->InstanceSerial, Capture->Record);
-			}, Tasks::ETaskPriority::GameThreadNormal);
+			}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		}
 
 		auto StartDrainedAsyncChain() -> bool override
@@ -175,7 +175,7 @@ namespace Durin
 					{
 						Callbacks.Record({Tests::EDynamicUnloadFixtureEvent::AsyncPublished, Serial});
 					}
-				}, Worker, Tasks::ETaskPriority::Normal, Private::FTaskRuntimeAccess::GetAttribution(Worker)));
+				}, Worker));
 			return Publisher.IsValid();
 		}
 

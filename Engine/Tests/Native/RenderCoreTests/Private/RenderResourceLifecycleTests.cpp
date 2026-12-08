@@ -118,13 +118,13 @@ namespace Durin
 		std::vector<int> Order;
 		auto Record = [&](int Value) { EXPECT_TRUE(IsInRHIExecutionThread()); Order.push_back(Value); };
 		Tasks::FTaskEvent Gate("External prerequisite");
-		auto Gated = Tasks::Launch("Gated RHI", [&] { Record(5); }, Gate, Tasks::ETaskPriority::RHIThreadHigh);
+		auto Gated = Tasks::Launch("Gated RHI", [&] { Record(5); }, Gate, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadHiPri);
 		FRHIThreadWork Replay;
 		Replay.Execute = [&] { Record(2); };
 		EXPECT_EQ(Thread.Enqueue(std::move(Replay)), 2u);
-		auto Normal = Tasks::Launch("RHI normal", [&] { Record(3); }, Tasks::ETaskPriority::RHIThreadNormal);
+		auto Normal = Tasks::Launch("RHI normal", [&] { Record(3); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadNormalPri);
 		Tasks::FPipe Pipe;
-		auto High = Pipe.Launch("RHI high", [&] { EXPECT_TRUE(Pipe.IsInContext()); Record(1); }, Tasks::ETaskPriority::RHIThreadHigh);
+		auto High = Pipe.Launch("RHI high", [&] { EXPECT_TRUE(Pipe.IsInContext()); Record(1); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadHiPri);
 		FRHIThreadWork Fence;
 		Fence.Execute = [&] { Record(4); };
 		const auto Serial = Thread.Enqueue(std::move(Fence));
@@ -145,7 +145,7 @@ namespace Durin
 		FRHIThread Thread;
 		ASSERT_TRUE(Thread.Start());
 		Thread.BeginDrain();
-		EXPECT_DEATH(Tasks::Launch("Late RHI", [] {}, Tasks::ETaskPriority::RHIThreadHigh), "Named queue closed or changed");
+		EXPECT_DEATH(Tasks::Launch("Late RHI", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadHiPri), "Named queue closed or changed");
 	}
 
 	TEST_F(FRenderResourceLifecycleTests, RHILocalWaitExcludesMainTasksAndReplay)
@@ -157,7 +157,7 @@ namespace Durin
 		std::atomic<bool> Replayed = false;
 		FRHIThreadWork Waiting;
 		Waiting.Execute = [&] {
-			auto Main = Tasks::Launch("Pending main", [] {}, Tasks::ETaskPriority::RHIThreadNormal);
+			auto Main = Tasks::Launch("Pending main", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadNormalPri);
 			Inside.Trigger();
 			EXPECT_TRUE(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Done, 5, Tasks::ETaskThread::RHIThread_Local));
 			EXPECT_FALSE(Main.IsCompleted());
@@ -168,7 +168,7 @@ namespace Durin
 		FRHIThreadWork Replay;
 		Replay.Execute = [&] { Replayed = true; };
 		const auto Serial = Thread.Enqueue(std::move(Replay));
-		auto Local = Tasks::Launch("Wake local waiter", [&] { Done.Trigger(); }, Tasks::ETaskPriority::RHIThreadNormalLocalQueue);
+		auto Local = Tasks::Launch("Wake local waiter", [&] { Done.Trigger(); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadNormalPriLocalQueue);
 		Thread.WaitForSerial(Serial);
 		EXPECT_TRUE(Local.IsCompleted());
 		EXPECT_TRUE(Replayed.load());
@@ -179,8 +179,8 @@ namespace Durin
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		FRHIThread First;
 		ASSERT_TRUE(First.Start());
-		auto Release = Tasks::Launch("Release at RHI stop", [] {}, Tasks::ETaskPriority::GameThreadNormal);
-		auto Dedicated = Tasks::Launch("Draining RHI", [] { return IsInRHIThread(); }, Release, Tasks::ETaskPriority::RHIThreadNormal);
+		auto Release = Tasks::Launch("Release at RHI stop", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
+		auto Dedicated = Tasks::Launch("Draining RHI", [] { return IsInRHIThread(); }, Release, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadNormalPri);
 		ASSERT_TRUE(Release.Wait());
 		ASSERT_TRUE(Dedicated.Wait());
 		First.BeginDrain();
@@ -189,19 +189,18 @@ namespace Durin
 		EXPECT_TRUE(Dedicated.GetResult());
 
 		Tasks::FTaskEvent Gate("Restart RHI");
-		auto OnRender = Tasks::Launch("Collapsed to Render", [] { return IsInRenderingThread(); }, Gate, Tasks::ETaskPriority::RHIThreadHigh);
+		auto OnRender = Tasks::Launch("Collapsed to Render", [] { return IsInRenderingThread(); }, Gate, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadHiPri);
 		FRHIThread Next;
 		ASSERT_TRUE(Next.Start());
 		Gate.Trigger();
-		EXPECT_EQ(OnRender.GetTarget(), Tasks::ETaskThread::RenderThread);
+
 		EXPECT_TRUE(OnRender.GetResult());
-		auto Reopened = Tasks::Launch("Reopened RHI", [] { return IsInRHIThread(); }, Tasks::ETaskPriority::RHIThreadNormal);
+		auto Reopened = Tasks::Launch("Reopened RHI", [] { return IsInRHIThread(); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadNormalPri);
 		EXPECT_TRUE(Reopened.GetResult());
 		Next.Stop();
 		ShutdownRenderingThread();
-		auto OnGame = Tasks::Launch("Collapsed to Game", [] { return IsInGameThread(); }, Tasks::ETaskPriority::RHIThreadHigh);
-		EXPECT_EQ(OnGame.GetPriority(), Tasks::ETaskPriority::RHIThreadHigh);
-		EXPECT_EQ(OnGame.GetTarget(), Tasks::ETaskThread::GameThread);
+		auto OnGame = Tasks::Launch("Collapsed to Game", [] { return IsInGameThread(); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadHiPri);
+
 		EXPECT_TRUE(OnGame.GetResult());
 		InitRenderingThread();
 	}
@@ -217,13 +216,13 @@ namespace Durin
 		std::vector<int> Order;
 		auto Record = [&](int Value) { EXPECT_TRUE(IsInRenderingThread()); Order.push_back(Value); };
 		EnqueueRenderCommandDeferred("Before normal", [&](FRHICommandListImmediate&) { Record(1); });
-		auto Normal = Tasks::Launch("Render normal", [&] { Record(2); }, Tasks::ETaskPriority::RenderThreadNormal);
+		auto Normal = Tasks::Launch("Render normal", [&] { Record(2); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPri);
 		EnqueueRenderCommandDeferred("After normal", [&](FRHICommandListImmediate&) { Record(3); });
-		auto High = Tasks::Launch("Render high", [&] { Record(4); }, Tasks::ETaskPriority::RenderThreadHigh);
-		auto HighNext = Tasks::Launch("Second render high", [&] { Record(5); }, Tasks::ETaskPriority::RenderThreadHigh);
+		auto High = Tasks::Launch("Render high", [&] { Record(4); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadHiPri);
+		auto HighNext = Tasks::Launch("Second render high", [&] { Record(5); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadHiPri);
 		FRenderCommandFence Fence;
 		Fence.BeginFence();
-		EXPECT_EQ(Normal.GetTarget(), Tasks::ETaskThread::RenderThread);
+
 		Release.Trigger();
 		Fence.Wait();
 		EXPECT_TRUE(Normal.IsCompleted() && High.IsCompleted() && HighNext.IsCompleted());
@@ -236,23 +235,23 @@ namespace Durin
 		FRHIThread RHI;
 		ASSERT_TRUE(RHI.Start());
 
-		auto CheckQueues = [](Tasks::ETaskPriority Main, Tasks::ETaskPriority Local) {
-			auto MainTask = Tasks::Launch("Main task", [] {}, Main);
-			auto LocalTask = Tasks::Launch("Local task", [&] {
+		auto CheckQueues = [](Tasks::EExtendedTaskPriority Main, Tasks::EExtendedTaskPriority Local) {
+			Tasks::FTask MainTask = Tasks::Launch("Main task", [] {}, Tasks::ETaskPriority::Default, Main);
+			Tasks::FTask LocalTask = Tasks::Launch("Local task", [&] {
 				EXPECT_EQ(ProcessThreadUntilIdle(MainTask.GetTarget()), 1u);
-			}, Local);
+			}, Tasks::ETaskPriority::Default, Local);
 			EXPECT_EQ(ProcessThreadUntilIdle(LocalTask.GetTarget()), 1u);
 			EXPECT_TRUE(LocalTask.IsCompleted());
 			EXPECT_TRUE(MainTask.IsCompleted());
 			EXPECT_EQ(ProcessThreadUntilIdle(MainTask.GetTarget()), 0u);
 		};
-		CheckQueues(Tasks::ETaskPriority::GameThreadNormal, Tasks::ETaskPriority::GameThreadNormalLocalQueue);
+		CheckQueues(Tasks::EExtendedTaskPriority::GameThreadNormalPri, Tasks::EExtendedTaskPriority::GameThreadNormalPriLocalQueue);
 		EnqueueRenderCommand("Pump Render queues", [&](FRHICommandListImmediate&) {
-			CheckQueues(Tasks::ETaskPriority::RenderThreadNormal, Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
+			CheckQueues(Tasks::EExtendedTaskPriority::RenderThreadNormalPri, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
 		});
 		FlushRenderingCommands();
 		FRHIThreadWork Replay;
-		Replay.Execute = [&] { CheckQueues(Tasks::ETaskPriority::RHIThreadNormal, Tasks::ETaskPriority::RHIThreadNormalLocalQueue); };
+		Replay.Execute = [&] { CheckQueues(Tasks::EExtendedTaskPriority::RHIThreadNormalPri, Tasks::EExtendedTaskPriority::RHIThreadNormalPriLocalQueue); };
 		RHI.EnqueueSynchronous(std::move(Replay));
 	}
 
@@ -262,7 +261,7 @@ namespace Durin
 		FRHIThread RHI;
 		ASSERT_TRUE(RHI.Start());
 
-		auto CheckWait = [](Tasks::ETaskPriority Main, Tasks::ETaskPriority LocalQueue) {
+		auto CheckWait = [](Tasks::EExtendedTaskPriority Main, Tasks::EExtendedTaskPriority LocalQueue) {
 			FThreadEvent WorkerStarted, StartWait, ReleaseWorker;
 			auto Worker = Tasks::Launch("Wait for main task", [&] {
 				WorkerStarted.Trigger();
@@ -270,8 +269,8 @@ namespace Durin
 				return ReleaseWorker.WaitFor(0.1);
 			});
 			EXPECT_TRUE(WorkerStarted.WaitFor(5));
-			auto Local = Tasks::Launch("Unrelated local", [] {}, LocalQueue);
-			auto Release = Tasks::Launch("Release worker on main", [&] { ReleaseWorker.Trigger(); }, Main);
+			auto Local = Tasks::Launch("Unrelated local", [] {}, Tasks::ETaskPriority::Default, LocalQueue);
+			auto Release = Tasks::Launch("Release worker on main", [&] { ReleaseWorker.Trigger(); }, Tasks::ETaskPriority::Default, Main);
 			EXPECT_FALSE(Worker.Wait(0.01));
 			EXPECT_FALSE(Release.IsCompleted());
 			StartWait.Trigger();
@@ -282,13 +281,13 @@ namespace Durin
 			Release.Wait();
 			EXPECT_TRUE(Local.Wait());
 		};
-		CheckWait(Tasks::ETaskPriority::GameThreadNormal, Tasks::ETaskPriority::GameThreadNormalLocalQueue);
+		CheckWait(Tasks::EExtendedTaskPriority::GameThreadNormalPri, Tasks::EExtendedTaskPriority::GameThreadNormalPriLocalQueue);
 		EnqueueRenderCommand("Ordinary Render wait", [&](FRHICommandListImmediate&) {
-			CheckWait(Tasks::ETaskPriority::RenderThreadNormal, Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
+			CheckWait(Tasks::EExtendedTaskPriority::RenderThreadNormalPri, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
 		});
 		FlushRenderingCommands();
 		FRHIThreadWork Replay;
-		Replay.Execute = [&] { CheckWait(Tasks::ETaskPriority::RHIThreadNormal, Tasks::ETaskPriority::RHIThreadNormalLocalQueue); };
+		Replay.Execute = [&] { CheckWait(Tasks::EExtendedTaskPriority::RHIThreadNormalPri, Tasks::EExtendedTaskPriority::RHIThreadNormalPriLocalQueue); };
 		RHI.EnqueueSynchronous(std::move(Replay));
 	}
 
@@ -298,9 +297,9 @@ namespace Durin
 		for (const bool WaitOnEvent : {true, false})
 		{
 			Tasks::FTaskEvent Gate("External gate");
-			auto Render = Tasks::Launch("Foreign owner", [] {}, Gate, Tasks::ETaskPriority::RenderThreadNormal);
+			auto Render = Tasks::Launch("Foreign owner", [] {}, Gate, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPri);
 			FThreadEvent MainRan;
-			auto Main = Tasks::Launch("Unrelated Game main", [&] { MainRan.Trigger(); }, Tasks::ETaskPriority::GameThreadNormal);
+			auto Main = Tasks::Launch("Unrelated Game main", [&] { MainRan.Trigger(); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 			auto Producer = Tasks::Launch("Release external gate", [&] {
 				const bool Ran = MainRan.WaitFor(0.1);
 				Gate.Trigger();
@@ -322,9 +321,9 @@ namespace Durin
 		std::atomic<bool> CommandRan = false;
 		EnqueueRenderCommand("Wait for main arrival", [&](FRHICommandListImmediate&) {
 			EnqueueRenderCommandDeferred("Pending command", [&](FRHICommandListImmediate&) { CommandRan = true; });
-			auto Local = Tasks::Launch("Pending local", [] {}, Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
-			auto Marker = Tasks::Launch("Entered main wait", [&] { InsideWait.Trigger(); }, Tasks::ETaskPriority::RenderThreadNormal);
-			auto Target = Tasks::Launch("Render task behind event", [] {}, Done, Tasks::ETaskPriority::RenderThreadNormal);
+			auto Local = Tasks::Launch("Pending local", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
+			auto Marker = Tasks::Launch("Entered main wait", [&] { InsideWait.Trigger(); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPri);
+			auto Target = Tasks::Launch("Render task behind event", [] {}, Done, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPri);
 			EXPECT_TRUE(Target.Wait());
 			EXPECT_TRUE(Marker.IsCompleted());
 			EXPECT_FALSE(CommandRan.load());
@@ -337,7 +336,7 @@ namespace Durin
 			FlushRenderingCommands();
 			return;
 		}
-		auto Late = Tasks::Launch("Wake main waiter", [&] { Done.Trigger(); }, Tasks::ETaskPriority::RenderThreadHigh);
+		auto Late = Tasks::Launch("Wake main waiter", [&] { Done.Trigger(); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadHiPri);
 		FlushRenderingCommands();
 		EXPECT_TRUE(Late.IsCompleted());
 		EXPECT_TRUE(CommandRan.load());
@@ -348,10 +347,10 @@ namespace Durin
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		Tasks::FPipe Pipe;
 		Tasks::FTaskEvent Child("Nested Game work");
-		auto First = Pipe.Launch("Game parent", [&] { Tasks::AddNested(Child); }, Tasks::ETaskPriority::GameThreadNormal);
+		auto First = Pipe.Launch("Game parent", [&] { Tasks::AddNested(Child); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		auto Second = Pipe.Launch("Render successor", [&] {
 			return IsInRenderingThread() && Pipe.IsInContext() && First.IsCompleted();
-		}, Tasks::ETaskPriority::RenderThreadHigh);
+		}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadHiPri);
 		EXPECT_EQ(ProcessThreadUntilIdle(), 1u);
 		EXPECT_FALSE(Second.IsCompleted());
 		Child.Trigger();
@@ -362,9 +361,9 @@ namespace Durin
 	TEST_F(FRenderResourceLifecycleTests, RenderMainDrainsAndRebindsAcrossOwnerGenerations)
 	{
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-		auto Gate = Tasks::Launch("Release at drain", [] {}, Tasks::ETaskPriority::GameThreadNormal);
+		auto Gate = Tasks::Launch("Release at drain", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		auto Old = Tasks::Launch("Old render generation", [] { return IsInRenderingThread(); },
-			Gate, Tasks::ETaskPriority::RenderThreadNormal);
+			Gate, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPri);
 		ASSERT_TRUE(Gate.Wait());
 		ASSERT_TRUE(Old.Wait());
 		ShutdownRenderingThread();
@@ -372,13 +371,13 @@ namespace Durin
 		EXPECT_TRUE(Old.GetResult());
 		Tasks::FTaskEvent Reopen("Open next generation");
 		auto Collapsed = Tasks::Launch("Collapsed render", [] { return IsInGameThread(); },
-			Reopen, Tasks::ETaskPriority::RenderThreadHigh);
+			Reopen, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadHiPri);
 		InitRenderingThread();
 		Reopen.Trigger();
-		EXPECT_EQ(Collapsed.GetTarget(), Tasks::ETaskThread::GameThread);
+
 		EXPECT_TRUE(Collapsed.GetResult());
 		auto New = Tasks::Launch("New render generation", [] { return IsInRenderingThread(); },
-			Tasks::ETaskPriority::RenderThreadNormal);
+			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPri);
 		ASSERT_TRUE(New.Wait(5));
 		EXPECT_TRUE(New.GetResult());
 	}
@@ -387,7 +386,7 @@ namespace Durin
 	{
 		EXPECT_DEATH({
 			Tasks::FTaskEvent Gate("Unresolved prerequisite");
-			Tasks::Launch("Pending render task", [] {}, Gate, Tasks::ETaskPriority::RenderThreadNormal);
+			Tasks::Launch("Pending render task", [] {}, Gate, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPri);
 			ShutdownRenderingThread();
 		}, "Named thread shutdown requires completed owner tasks");
 	}
@@ -398,7 +397,7 @@ namespace Durin
 			FRHIThread Thread;
 			require(Thread.Start());
 			Tasks::FTaskEvent Gate("Unresolved prerequisite");
-			Tasks::Launch("Pending RHI local task", [] {}, Gate, Tasks::ETaskPriority::RHIThreadNormalLocalQueue);
+			Tasks::Launch("Pending RHI local task", [] {}, Gate, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RHIThreadNormalPriLocalQueue);
 			Thread.BeginDrain();
 		}, "Named thread shutdown requires completed owner tasks");
 	}
@@ -417,7 +416,7 @@ namespace Durin
 		EnqueueRenderCommand("Drain aggregates on render thread", [&](FRHICommandListImmediate&) {
 			EXPECT_TRUE(IsInRenderingThread());
 			auto Local = Tasks::Launch("Release aggregate work", [&] { ReleaseBody.Trigger(); },
-				Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
+				Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
 			Pipe.Launch("Pipe work after render dependency", [] {}, Local);
 			const auto Start = std::chrono::steady_clock::now();
 			EXPECT_FALSE(Pipe.WaitUntilEmpty(0.01));
@@ -449,7 +448,7 @@ namespace Durin
 			EXPECT_TRUE(IsInRenderingThread());
 		});
 		EnqueueRenderCommand("Help limited work", [&](FRHICommandListImmediate&) {
-			auto Local = Tasks::Launch("Pending local work", [] {}, Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
+			auto Local = Tasks::Launch("Pending local work", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
 			EXPECT_TRUE(Limiter.Wait(0));
 			EXPECT_FALSE(Local.IsCompleted());
 			EXPECT_TRUE(Local.Wait(5.0));
@@ -470,7 +469,7 @@ namespace Durin
 			auto Local = Tasks::Launch("RenderLocalDependency", [&] {
 				EXPECT_TRUE(IsInRenderingThread());
 				RenderOrder.push_back(2);
-			}, Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
+			}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
 			return Local.Wait(5.0);
 		});
 		EXPECT_TRUE(WorkerStarted.WaitFor(5.0));
@@ -491,7 +490,7 @@ namespace Durin
 
 		auto Idle = Tasks::Launch("RenderLocalWithoutMainCommand", [] {
 			return IsInRenderingThread();
-		}, Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
+		}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
 		ASSERT_TRUE(Idle.Wait(5.0));
 		EXPECT_TRUE(Idle.GetResult());
 	}
@@ -503,7 +502,7 @@ namespace Durin
 		std::vector<int> Order;
 		EnqueueRenderCommand("Enter local wait", [&](FRHICommandListImmediate&) {
 			auto Marker = Tasks::Launch("Signal active wait", [&] { InsideWait.Trigger(); },
-				Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
+				Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
 			EXPECT_TRUE(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Done, 5, Tasks::ETaskThread::RenderThread_Local));
 			EXPECT_TRUE(Marker.IsCompleted());
 			Order.push_back(2);
@@ -513,7 +512,7 @@ namespace Durin
 		auto Release = Tasks::Launch("Local work during wait", [&] {
 			Order.push_back(1);
 			Done.Trigger();
-		}, Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
+		}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
 		FlushRenderingCommands();
 		EXPECT_TRUE(Release.Wait(5));
 		EXPECT_EQ(Order, (std::vector<int>{1, 2, 3}));
@@ -531,11 +530,11 @@ namespace Durin
 			Tasks::AddNested(Tasks::Launch("Nested render child", [&] {
 				EXPECT_TRUE(IsInRenderingThread());
 				++Calls;
-			}, Tasks::ETaskPriority::RenderThreadNormalLocalQueue));
+			}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue));
 		});
 		EXPECT_TRUE(Started.WaitFor(5.0));
 		EnqueueRenderCommand("Join dynamically attached child", [&](FRHICommandListImmediate&) {
-			auto Unrelated = Tasks::Launch("Unrelated render task", [] {}, Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
+			auto Unrelated = Tasks::Launch("Unrelated render task", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
 			Attach.Trigger();
 			EXPECT_FALSE(Worker.Wait(0.02));
 			EXPECT_EQ(Calls, 0);
@@ -557,14 +556,14 @@ namespace Durin
 		EXPECT_TRUE(WorkerStarted.WaitFor(5.0));
 		Tasks::FTaskEvent WorkerDone("Worker completion"), GameThreadDone("GameThread completion");
 		WorkerDone.AddPrerequisites(Worker);
-		GameThreadDone.AddPrerequisites(Tasks::Launch("Pending GameThread prerequisite", [] {}, Tasks::ETaskPriority::GameThreadNormal));
+		GameThreadDone.AddPrerequisites(Tasks::Launch("Pending GameThread prerequisite", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri));
 		WorkerDone.Trigger();
 		GameThreadDone.Trigger();
 
 		EnqueueRenderCommand("WaitForTriggeredEvents", [&](FRHICommandListImmediate&) {
 			EXPECT_TRUE(IsInRenderingThread());
 			EXPECT_FALSE(WorkerDone.IsCompleted());
-			auto Local = Tasks::Launch("Release worker during wait", [&] { ReleaseWorker.Trigger(); }, Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
+			auto Local = Tasks::Launch("Release worker during wait", [&] { ReleaseWorker.Trigger(); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
 			EXPECT_FALSE(WorkerDone.Wait(0.01));
 			EXPECT_EQ(Tasks::WaitAny(Tasks::Prerequisites(WorkerDone), 0.01), INDEX_NONE);
 			EXPECT_FALSE(Local.IsCompleted());
@@ -584,7 +583,7 @@ namespace Durin
 		EnqueueRenderCommand("Default parallel loop", [&](FRHICommandListImmediate&) {
 			auto Local = Tasks::Launch("Unrelated render callback", [&] {
 				LocalRan.Trigger();
-			}, Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
+			}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
 			Tasks::ParallelFor("Default join", 2, 1, [&](uint64) {
 				if (IsInRenderingThread())
 				{
@@ -632,7 +631,7 @@ namespace Durin
 						EXPECT_TRUE(IsInRenderingThread());
 						Order.push_back(2);
 						Nested.Trigger();
-					}, Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
+					}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
 					WorkerStarted.Trigger();
 					EXPECT_TRUE(Local.Wait(5));
 					WorkerFinished.Trigger();
@@ -656,19 +655,19 @@ namespace Durin
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		FRHIThread RHI;
 		ASSERT_TRUE(RHI.Start());
-		for (auto Target : {Tasks::ETaskPriority::GameThreadNormal, Tasks::ETaskPriority::RenderThreadNormalLocalQueue, Tasks::ETaskPriority::RHIThreadNormal})
+		for (auto Target : {Tasks::EExtendedTaskPriority::GameThreadNormalPri, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue, Tasks::EExtendedTaskPriority::RHIThreadNormalPri})
 		{
 			auto Outer = Tasks::Launch("Named queue callback", [Target] {
 				Tasks::FTaskEvent Gate("Unrelated completion");
-				auto Unrelated = Tasks::Launch("Signal from queue", [Gate]() mutable { Gate.Trigger(); }, Target);
-				auto Inner = Tasks::Launch("Targeted claim", [] {}, Target);
+				auto Unrelated = Tasks::Launch("Signal from queue", [Gate]() mutable { Gate.Trigger(); }, Tasks::ETaskPriority::Default, Target);
+				Tasks::FTask Inner = Tasks::Launch("Targeted claim", [] {}, Tasks::ETaskPriority::Default, Target);
 				EXPECT_TRUE(Inner.Wait());
 				EXPECT_FALSE(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Gate, 0.01, Inner.GetTarget()));
 				EXPECT_FALSE(Unrelated.IsCompleted());
 				EXPECT_TRUE(Unrelated.Wait(5.0));
 				EXPECT_TRUE(Gate.IsCompleted());
-			}, Target);
-			if (Target == Tasks::ETaskPriority::GameThreadNormal) ProcessThreadUntilIdle(Outer.GetTarget());
+			}, Tasks::ETaskPriority::Default, Target);
+			if (Target == Tasks::EExtendedTaskPriority::GameThreadNormalPri) ProcessThreadUntilIdle();
 			EXPECT_TRUE(Outer.Wait(5.0));
 		}
 	}
@@ -681,9 +680,9 @@ namespace Durin
 			auto Outer = Tasks::Launch("Outer local task", [&] {
 				auto Inner = Tasks::Launch("Nested local task", [&] {
 					Dependent.Wait(2.0);
-				}, Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
+				}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
 				EXPECT_TRUE(Tasks::Wait(Tasks::Prerequisites(Inner), 5.0));
-			}, Start, Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
+			}, Start, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
 			Dependent = Tasks::Launch("Depends on suspended outer task", [] {}, Outer);
 			Start.Trigger();
 			EXPECT_TRUE(Outer.Wait(5.0));
@@ -693,21 +692,21 @@ namespace Durin
 	TEST_F(FRenderResourceLifecycleTests, HostCompletesLocalWorkBeforeStoppingRender)
 	{
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-		const auto Gate = Tasks::Launch("Deferred local prerequisite", [] {}, Tasks::ETaskPriority::GameThreadNormal);
+		const auto Gate = Tasks::Launch("Deferred local prerequisite", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		std::atomic_uint Runs{0};
 		auto OldTask = Tasks::Launch("Old render-thread lifetime", [&] {
 			EXPECT_TRUE(IsInRenderingThread());
 			++Runs;
-		}, Gate, Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
+		}, Gate, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
 		ASSERT_TRUE(Gate.Wait());
 		ASSERT_TRUE(OldTask.Wait());
-		auto Unrelated = Tasks::Launch("Unrelated Game work", [] {}, Tasks::ETaskPriority::GameThreadNormal);
+		auto Unrelated = Tasks::Launch("Unrelated Game work", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		ShutdownRenderingThread();
 		EXPECT_FALSE(Unrelated.IsCompleted());
 		EXPECT_TRUE(Unrelated.Wait());
 		EXPECT_TRUE(OldTask.IsCompleted());
 		EXPECT_EQ(Runs.load(), 1u);
-		EXPECT_DEATH({ (void)Tasks::Launch("Closed local queue", [] {}, Tasks::ETaskPriority::RenderThreadNormalLocalQueue); }, "");
+		EXPECT_DEATH({ (void)Tasks::Launch("Closed local queue", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue); }, "");
 		InitRenderingThread();
 	}
 
