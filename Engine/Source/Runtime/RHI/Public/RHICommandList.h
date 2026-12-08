@@ -33,7 +33,9 @@ namespace Durin
 	struct FRHIRenderPassTranslationProbe
 	{
 		bool bForceSerial = false;
-		void (*Report)(FName Name, size_t Children, size_t NativeChildren, uint64 Draws, double Microseconds);
+		void (*Report)(FName Name, size_t Children, size_t NativeContexts, uint64 Draws, double Microseconds) = nullptr;
+		// Experimental cap on contexts for contiguous, independently recorded child lists. Zero leaves them separate.
+		size_t MaxContexts = 0;
 	};
 	RHI_API auto SetRenderPassTranslationProbe(const FRHIRenderPassTranslationProbe* Probe) -> void;
 

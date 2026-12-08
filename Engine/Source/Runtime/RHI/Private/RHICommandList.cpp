@@ -1868,11 +1868,18 @@ namespace Durin
 			if ((Probe && Probe->bForceSerial) || Children.size() < 2 || GetTaskSchedulerWorkerCount() < 2)
 				return;
 			ParentBegin.emplace("RHI.ParallelPass.ParentBegin");
-			Jobs.resize(Children.size());
-			Results.resize(Children.size());
-			Translates.reserve(Children.size());
-			for (size_t Index = 0; Index < Children.size(); ++Index)
-				Translates.emplace_back(Tasks::Launch("RHI.TranslateRenderPassChild", [this, Index] {
+			const size_t NumJobs = Probe && Probe->MaxContexts ? std::min(Children.size(), Probe->MaxContexts) : Children.size();
+			Jobs.resize(NumJobs);
+			Results.resize(NumJobs);
+			Translates.reserve(NumJobs);
+			const size_t ListsPerJob = Children.size() / NumJobs;
+			const size_t ExtraLists = Children.size() % NumJobs;
+			for (size_t Index = 0, First = 0; Index < NumJobs; ++Index)
+			{
+				const size_t Count = ListsPerJob + (Index < ExtraLists);
+				const auto Lists = std::span(Children).subspan(First, Count);
+				First += Count;
+				Translates.emplace_back(Tasks::Launch("RHI.TranslateRenderPassChildren", [this, Index, Lists] {
 					auto& Job = Jobs[Index];
 					if (!Job.Context) return;
 					TGuardValue Executing(GExecutingRHICommands, true);
@@ -1883,13 +1890,14 @@ namespace Durin
 							Replay.SwitchPipeline(ERHIPipeline::Graphics);
 							FReplayStorageScope Lease{&Replay};
 							Replay.SetStorageOwner(ChildStorage);
-							Children[Index]->Storage->Replay(Replay);
+							for (const auto& Child : Lists) Child->Storage->Replay(Replay);
 						}
 						Results[Index] = GDynamicRHI->RHIFinalizeContext(Job.Context);
 						require(Results[Index]);
 					}
 					catch (...) { Job.Failure = std::current_exception(); }
 				}, Tasks::Prerequisites(*ParentBegin)));
+			}
 		}
 
 		// A native child can retain the enclosing batch. Release every local result on the
@@ -1905,7 +1913,7 @@ namespace Durin
 		{
 			auto& Replay = GetReplayContext(Context);
 			auto& Parent = Replay.GetGraphicsContext("BeginParallelPass");
-			if (Probe) Start = std::chrono::steady_clock::now();
+			if (Probe && Probe->Report) Start = std::chrono::steady_clock::now();
 			require(Tasks::Wait(Recordings));
 			if (!Jobs.empty() && std::ranges::all_of(Children, [](const auto& Child) { return Child->IsFinished() && Child->Storage->bIndependentGraphicsOnly; }))
 			{
@@ -1959,7 +1967,7 @@ namespace Durin
 				Parent.RHIEndParallelRenderPass(*Native, Results);
 			}
 			else Parent.RHIEndRenderPass();
-			if (Probe)
+			if (Probe && Probe->Report)
 			{
 				const auto Elapsed = std::chrono::steady_clock::now() - Start;
 				uint64 Draws = 0;

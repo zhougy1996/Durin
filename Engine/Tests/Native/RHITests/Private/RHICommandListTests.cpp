@@ -822,6 +822,33 @@ namespace Durin
 		}
 	}
 
+	TEST(FRHICommandListTests, GroupedTranslatePreservesUnevenChildRangesWhenSecondContextFinishesFirst)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(2));
+		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } Stop;
+		FParallelTestContext Context;
+		FScopedDynamicRHI ScopedRHI(Context);
+		FRHICommandListExecutor Executor(Context);
+		auto& Parent = Executor.GetImmediateCommandList();
+		Parent.SwitchPipeline(ERHIPipeline::Graphics);
+		auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, "Grouped");
+		FRHICommandList::FChildren Children;
+		for (uint32 Id : {9u, 8u, 7u, 1u, 6u, 5u, 2u})
+		{
+			auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
+			Child.Draw({.VertexCount = Id});
+			Child.FinishRecording();
+		}
+		Parent.InsertParallelRenderPass(std::move(Pass), std::move(Children));
+		const FRHIRenderPassTranslationProbe Probe{.MaxContexts = 2};
+		SetRenderPassTranslationProbe(&Probe);
+		struct FResetProbe { ~FResetProbe() { SetRenderPassTranslationProbe(nullptr); } } Reset;
+		Executor.Submit({}, ERHISubmitFlags::FlushRHIThread);
+		EXPECT_EQ(Context.Finalized, (std::vector<uint32>{2, 1}));
+		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "Draw9", "Draw8", "Draw7",
+			"Draw1", "Draw6", "Draw5", "Draw2", "EndRenderPass"}));
+	}
+
 	TEST(FRHICommandListTests, PendingChildPublishesAfterSubmitAndParentSuffixWaits)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(2));

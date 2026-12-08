@@ -2872,6 +2872,21 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
+	const char* Profile = std::getenv("DURIN_PROFILE_GBUFFER_TRANSLATION");
+	const bool bProfileGrouping = Profile && std::string_view(Profile) == "grouping";
+	struct FScopedScheduler
+	{
+		bool Owned = false;
+		~FScopedScheduler() { if (Owned) ShutdownTaskScheduler(); }
+	} Scheduler;
+	const bool bProfileReplay = Profile && std::string_view(Profile) == "replay";
+	const bool bProfileDefault = bProfileReplay || (Profile && std::string_view(Profile) == "default");
+	if ((bProfileGrouping || bProfileDefault) && !IsTaskSchedulerRunning())
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(bProfileReplay ? 0 : 8));
+		Scheduler.Owned = true;
+	}
+	if ((bProfileGrouping || bProfileDefault) && !bProfileReplay) ASSERT_EQ(GetTaskSchedulerWorkerCount(), 8u);
 	InitializeDObjectSystem();
 	if (!FAssetCompilingManager::Get().IsAcceptingRequests())
 		InitializeAssetCompilingManager();
@@ -3151,14 +3166,17 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 				};
 				std::array<std::vector<double>, 2> Timings;
 				size_t ChildCount = 0;
-				const bool bProfileTranslation = std::getenv("DURIN_PROFILE_GBUFFER_TRANSLATION") != nullptr;
-				const int Rounds = bProfileTranslation ? 22 : 1;
+				const bool bProfileTranslation = Profile && !bProfileDefault;
+				const int Warmups = bProfileGrouping ? 3 : 1;
+				const int Rounds = bProfileTranslation ? Warmups + 21 : 1;
 				for (int Round = 0; Round < Rounds; ++Round)
 				{
 					for (int Order = 0; Order < 2; ++Order)
 					{
-						const int Parallel = (Round + Order) % 2;
-						const FRHIRenderPassTranslationProbe Probe{!Parallel, Report};
+						const int Variant = (Round + Order) % 2;
+						const bool ForceSerial = !bProfileGrouping && Variant == 0;
+						const size_t MaxContexts = bProfileGrouping && Variant == 1 ? 2 : 0;
+						const FRHIRenderPassTranslationProbe Probe{ForceSerial, Report, MaxContexts};
 						FObservation Frame;
 						Sample.reset();
 						{
@@ -3171,18 +3189,20 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 						ASSERT_GE(Sample->Children, 2u);
 						if (!ChildCount) ChildCount = Sample->Children;
 						ASSERT_EQ(Sample->Children, ChildCount);
-						ASSERT_EQ(Sample->NativeChildren, Parallel ? ChildCount : 0u);
+						if (bProfileGrouping) ASSERT_EQ(ChildCount, 8u);
+						ASSERT_EQ(Sample->NativeChildren, ForceSerial ? 0u : MaxContexts ? MaxContexts : ChildCount);
 						EXPECT_EQ(Frame.GBuffer, SerialRecording.GBuffer);
 						EXPECT_EQ(Frame.Pixels, SerialRecording.Pixels);
-						if (Round) Timings[Parallel].push_back(Sample->Microseconds);
+						if (Round >= Warmups) Timings[Variant].push_back(Sample->Microseconds);
 					}
 				}
 				if (bProfileTranslation)
 				{
 					for (auto& Times : Timings) std::ranges::sort(Times);
 					std::printf("GBuffer CPU translation: 64 draws, %zu children, 21 samples, "
-						"serial median %.1f us p95 %.1f us, parallel median %.1f us p95 %.1f us\n",
-						ChildCount, Timings[0][10], Timings[0][19], Timings[1][10], Timings[1][19]);
+						"%s median %.1f us p95 %.1f us, %s median %.1f us p95 %.1f us\n",
+						ChildCount, bProfileGrouping ? "8 contexts" : "serial", Timings[0][10], Timings[0][19],
+						bProfileGrouping ? "2 contexts" : "parallel", Timings[1][10], Timings[1][19]);
 				}
 			}
 			EXPECT_EQ(ParallelRecording.Pixels, SerialRecording.Pixels);
@@ -3248,6 +3268,94 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 					<< " direct_draws=" << Direct.Telemetry.GBuffer.GBufferSuccessfulDraws
 					<< " grouped_indirect_draws=" << Grouped.Telemetry.GBuffer.GPUCullingIndirectDraws
 					<< " fallback_uniform_abi_bytes=" << sizeof(RendererPrivate::FMeshFallbackPrimitiveUniform) << '\n';
+			}
+		}
+		if (bProfileDefault)
+		{
+			FScopedMeshDrawRecordingPolicy Policy("auto");
+			bDynamicInstancing = false;
+			struct FSample { size_t Children, Contexts; uint64 Draws; double Microseconds; };
+			static std::optional<FSample> Sample;
+			auto Report = +[](FName Name, size_t Children, size_t Contexts, uint64 Draws, double Microseconds) {
+				if (Name.ToString().ends_with("Scene.GBuffer")) Sample = {Children, Contexts, Draws, Microseconds};
+			};
+			for (const uint32 Count : {64u, 65u, 128u, 256u, 512u, 1024u})
+			{
+				if (Count == 65 && !bProfileReplay) continue;
+				auto Layout = Instances;
+				while (Layout.size() < Count)
+				{
+					auto Instance = Instances[Layout.size() % Instances.size()];
+					Instance.Id = static_cast<uint32>(Layout.size()) + 1;
+					Layout.push_back(Instance);
+				}
+				Instanced->UpdateStaticMeshRenderInstances(FPrimitiveComponentId(1000),
+					std::make_shared<const std::vector<FStaticMeshRenderInstance>>(std::move(Layout)));
+				FObservation Reference;
+				{
+					FScopedMeshDrawRecordingPolicy Serial("serial");
+					Render(Instanced.Get(), false, ERenderMode::Lit, Reference);
+				}
+				ASSERT_FALSE(Reference.GBuffer[0].empty());
+				ASSERT_FALSE(Reference.Pixels.empty());
+				const size_t Children = std::min({8u, GetTaskSchedulerWorkerCount(), (Count + 63) / 64});
+				std::vector<size_t> Caps{0};
+				if (bProfileReplay && Children > 1) Caps.push_back(0); // Same recording, forced primary replay.
+				if (!bProfileReplay)
+					for (size_t Cap : {2u, 4u}) if (Cap < Children) Caps.push_back(Cap);
+				std::vector<std::vector<uint64>> DescriptorCreations(Caps.size());
+				auto ReadDescriptorCreations = [] {
+					uint64 Total = 0;
+					GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
+						Total = GDynamicRHI->RHIGetPipelineCacheStatistics().DescriptorSnapshots.NativeCreations;
+					});
+					return Total;
+				};
+				std::vector<std::vector<double>> Times(Caps.size());
+				for (size_t Round = 0; Round < (Children == 1 ? 1u : 24u); ++Round)
+				{
+					for (size_t Order = 0; Order < Caps.size(); ++Order)
+					{
+						const size_t Variant = (Round + Order) % Caps.size();
+						const size_t Contexts = Caps[Variant] ? Caps[Variant] : Children;
+						const bool ForcePrimary = bProfileReplay && Variant == 1;
+						const auto Before = bProfileReplay ? ReadDescriptorCreations() : 0;
+						const FRHIRenderPassTranslationProbe Probe{ForcePrimary, Report, Caps[Variant]};
+						FObservation Frame;
+						Sample.reset();
+						{
+							SetRenderPassTranslationProbe(&Probe);
+							struct FResetProbe { ~FResetProbe() { SetRenderPassTranslationProbe(nullptr); } } Reset;
+							Render(Instanced.Get(), false, ERenderMode::Lit, Frame);
+						}
+						ASSERT_EQ(Frame.Telemetry.GBuffer.GBufferSuccessfulDraws, Count);
+						ASSERT_EQ(Frame.GBuffer, Reference.GBuffer);
+						ASSERT_EQ(Frame.Pixels, Reference.Pixels);
+						if (Children == 1) { ASSERT_FALSE(Sample); continue; }
+						ASSERT_TRUE(Sample);
+						ASSERT_EQ(Sample->Draws, Count);
+						ASSERT_EQ(Sample->Children, Children);
+						ASSERT_EQ(Sample->Contexts, ForcePrimary ? 0u : Contexts);
+						if (bProfileReplay && Round >= 3) DescriptorCreations[Variant].push_back(ReadDescriptorCreations() - Before);
+						if (Round >= 3) Times[Variant].push_back(Sample->Microseconds);
+					}
+				}
+				if (Children == 1) std::printf("GBuffer default: draws=%u inline primary\n", Count);
+				for (size_t I = 0; I < Times.size(); ++I)
+				{
+					auto& T = Times[I];
+					if (T.empty()) continue;
+					std::ranges::sort(T);
+					if (bProfileReplay)
+					{
+						auto& Sets = DescriptorCreations[I];
+						std::ranges::sort(Sets);
+						std::printf("GBuffer replay: draws=%u lists=%zu path=%s median_us=%.1f p95_us=%.1f frame_descriptor_creations=%llu\n",
+							Count, Children, I ? "primary" : "secondary", T[10], T[19], static_cast<unsigned long long>(Sets[10]));
+					}
+					else std::printf("GBuffer default: draws=%u lists=%zu contexts=%zu median_us=%.1f p95_us=%.1f\n",
+						Count, Children, Caps[I] ? Caps[I] : Children, T[10], T[19]);
+				}
 			}
 		}
 		// Small groups use CPU IDs with either GPU visibility policy. Growing the
