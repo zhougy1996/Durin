@@ -144,7 +144,7 @@ namespace Durin
 		{
 			EnqueueRenderCommand("PrepareCloudRoutes", [&](FRHICommandListImmediate& Cmd) {
 				++GRenderFrameCounterRenderThread;
-				GDynamicRHI->RHIBeginFrame_RenderThread(Cmd);
+				Cmd.GetExecutor().SubmitBeginFrame();
 				FSceneView View;
 				View.ViewRect.Width=64; View.ViewRect.Height=32;
 				FVolumetricCloudRenderer::FRenderInput Input;
@@ -158,7 +158,7 @@ namespace Durin
 				Prepared &= CloudShadows.PrepareRoute_RenderThread(Cmd, Shadow, true, true).Route == FVolumetricCloudShadowRenderer::ERoute::Compute;
 				Prepared &= Clouds.EnsureTemporalResources_RenderThread(Cmd);
 				Prepared &= Clouds.EnsureCompositeResources_RenderThread(Cmd);
-				GDynamicRHI->RHIEndFrame_RenderThread(Cmd);
+				Cmd.GetExecutor().SubmitEndFrame();
 			});
 			FlushRenderingCommands();
 			if (!Prepared) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -185,7 +185,7 @@ namespace Durin
 					&& FVolumetricCloudRenderer::FSpatial::CalculateTargetBytes(64, 32)
 						== 64ull * 32ull * 8ull;
 
-				GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitBeginFrame();
 				auto MakeVolume = [&CommandList](const char* Name, uint8 Value) {
 					constexpr uint32 Size = 4;
 					std::array<uint8, Size * Size * Size> Bytes{};
@@ -226,7 +226,7 @@ namespace Durin
 				);
 				if (!Base || !Detail || !Depth || !Sampler)
 				{
-					GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitEndFrame();
 					return;
 				}
 				FRHIRenderPassInfo DepthPass{};
@@ -249,7 +249,7 @@ namespace Durin
 						View.ProjectionMatrix
 					))
 				{
-					GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitEndFrame();
 					return;
 				}
 				View.ViewProjectionMatrix = View.ProjectionMatrix * View.ViewMatrix;
@@ -282,8 +282,8 @@ namespace Durin
 								&& Fragment.Counters.Draws == 1
 								&& Fragment.Counters.Copies == 0;
 				Durin::FByteBuffer FragmentPixels;
-				GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
-				GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitEndFrame();
+				CommandList.GetExecutor().SubmitBeginFrame();
 
 				const auto Compute = Clouds.Render_RenderThread(
 					CommandList, &*FragmentTargets, &*ComputeTargets, Input
@@ -399,7 +399,7 @@ namespace Durin
 				);
 				if (!SceneColor)
 				{
-					GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitEndFrame();
 					return;
 				}
 				FRHIRenderPassInfo SceneClear{};
@@ -416,7 +416,7 @@ namespace Durin
 					Tests::FRendererFeatureTargetFixture::CreateCloudComposite(64, 32);
 				if (!CompositeTargets)
 				{
-					GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitEndFrame();
 					return;
 				}
 				FRHITexture* Composite = Clouds.Composite_RenderThread(
@@ -652,7 +652,7 @@ namespace Durin
 				(*Results)[12] = Disabled.Cloud == nullptr
 								 && Disabled.Counters.Route
 										== FVolumetricCloudRenderer::ERoute::Disabled;
-				GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitEndFrame();
 
 				auto Fragment4K = Tests::FRendererFeatureTargetFixture::
 					CreateCloudFragment(3'840, 2'160);
@@ -684,7 +684,7 @@ namespace Durin
 				std::vector<std::shared_ptr<FPipelineState>> Pipelines;
 				EnqueueRenderCommand("PrepareCloudPSOs", [&](FRHICommandListImmediate& Commands) {
 					++GRenderFrameCounterRenderThread;
-					GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+					Commands.GetExecutor().SubmitBeginFrame();
 					FSceneView View;
 					View.ViewRect.Width = 64;
 					View.ViewRect.Height = 32;
@@ -713,7 +713,7 @@ namespace Durin
 						if (Pipeline) Batch.Add(Pipeline);
 					}
 					Batch.CollectRequests(Pipelines);
-					GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+					Commands.GetExecutor().SubmitEndFrame();
 				});
 				FlushRenderingCommands();
 				for (const auto& Pipeline : Pipelines) EXPECT_EQ(Pipeline->Wait(), ERHIPipelineState::Ready);

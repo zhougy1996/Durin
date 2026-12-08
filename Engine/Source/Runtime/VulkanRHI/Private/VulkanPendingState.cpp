@@ -567,6 +567,17 @@ namespace Durin::VulkanRHI
 		}
 	}
 
+	auto FVulkanPendingGraphicsState::ExchangeDescriptorCache(FVulkanPendingGraphicsState& Other) -> void
+	{
+		require(!bSecondary && !Other.bSecondary && &Device == &Other.Device);
+		DescriptorSetCache.swap(Other.DescriptorSetCache);
+		DescriptorSetCacheIndex.swap(Other.DescriptorSetCacheIndex);
+		std::swap(DescriptorPoolGeneration, Other.DescriptorPoolGeneration);
+		std::swap(DescriptorAccessSerial, Other.DescriptorAccessSerial);
+		std::swap(DescriptorEntryOccupancy, Other.DescriptorEntryOccupancy);
+		std::swap(DescriptorValueOccupancy, Other.DescriptorValueOccupancy);
+	}
+
 	auto FVulkanPendingGraphicsState::ClearDescriptorSetCache() -> void
 	{
 		RemoveDescriptorCacheOccupancy(DescriptorEntryOccupancy, DescriptorValueOccupancy);

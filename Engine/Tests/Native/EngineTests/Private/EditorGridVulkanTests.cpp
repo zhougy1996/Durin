@@ -108,9 +108,9 @@ namespace Durin
 			{
 				++GRenderFrameCounterRenderThread;
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
-				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitBeginFrame();
 			}
-			~FValidationFrame() { GDynamicRHI->RHIEndFrame_RenderThread(Commands); }
+			~FValidationFrame() { Commands.GetExecutor().SubmitEndFrame(); }
 		private:
 			FRHICommandListImmediate& Commands;
 		};
@@ -577,8 +577,8 @@ namespace Durin
 			EnqueueRenderCommand("CaptureHDRDisplayContract",
 				[](FRHICommandListImmediate& CommandList) {
 					GRenderFrameCounterRenderThread++;
-					GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
-					GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitBeginFrame();
+					CommandList.GetExecutor().SubmitEndFrame();
 				}
 			);
 			FlushRenderingCommands();
@@ -1423,7 +1423,7 @@ namespace Durin
 					}
 				}
 				else Result = ERenderViewResult::InvalidOutput;
-				Commands.EndDrawingViewport(Viewport, Result == ERenderViewResult::Success, false);
+				Commands.GetExecutor().EndDrawingViewport(Viewport, Result == ERenderViewResult::Success, false);
 				return true;
 			});
 			PreparationTarget = nullptr;

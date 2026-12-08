@@ -149,17 +149,7 @@ namespace Durin::VulkanRHI
 		if (Size > Config.PageSize)
 		{
 			if (Config.MaxCapacity && Size > Config.MaxCapacity - GetCapacity()) return Pressure();
-			try
-			{
-				FPage* Page = CreatePage(Size, true, FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue);
-				auto Range = TryAllocateFromPage(*Page, Size, Alignment, SyncPoint);
-				check(Range);
-				return {.Range = std::move(Range)};
-			}
-			catch (const vk::SystemError& Error)
-			{
-				TerminateVulkanFailure(static_cast<vk::Result>(Error.code().value()), "Vulkan native allocation");
-			}
+			return {.Range = AllocateDedicatedRange(Size, Alignment, SyncPoint)};
 		}
 
 		for (const auto& Page : Pages)
@@ -193,6 +183,34 @@ namespace Durin::VulkanRHI
 		}
 
 		return Pressure();
+	}
+
+	auto FVulkanTransferArena::AcquireSynchronousReadback(uint64 Size, uint64 Alignment,
+		const FRHIGPUSyncPointRef& SyncPoint) -> FVulkanTransferRange
+	{
+		check(Config.AllocationClass == EVulkanAllocationClassCandidate::TransferReadback);
+		auto Result = Acquire(Size, Alignment, SyncPoint);
+		if (Result.Range) return std::move(Result.Range);
+
+		// A synchronous caller can have only one copy outstanding on the replay lane.
+		// Give it a private page rather than waiting for another request to release a range.
+		return AllocateDedicatedRange(Size, Alignment, SyncPoint);
+	}
+
+	auto FVulkanTransferArena::AllocateDedicatedRange(uint64 Size, uint64 Alignment,
+		const FRHIGPUSyncPointRef& SyncPoint) -> FVulkanTransferRange
+	{
+		try
+		{
+			FPage* Page = CreatePage(Size, true, FRHIGPUSyncPointBackend::GetPoint(SyncPoint).Queue);
+			auto Range = TryAllocateFromPage(*Page, Size, Alignment, SyncPoint);
+			check(Range);
+			return Range;
+		}
+		catch (const vk::SystemError& Error)
+		{
+			TerminateVulkanFailure(static_cast<vk::Result>(Error.code().value()), "Vulkan native allocation");
+		}
 	}
 
 	auto FVulkanTransferArena::ReclaimCompleted() -> void

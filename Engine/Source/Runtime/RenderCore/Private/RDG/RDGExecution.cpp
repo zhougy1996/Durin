@@ -464,65 +464,72 @@ namespace Durin
 			PassCommands.FinishRecording();
 			return PassCommands;
 		};
-		struct FPendingRecordings
+		struct FRecordingWave
 		{
-			std::vector<Tasks::TTask<FRHICommandList>> RecordTasks;
-			size_t NextTaskIndex = 0;
-			auto HasPending() const -> bool { return NextTaskIndex < RecordTasks.size(); }
-			~FPendingRecordings()
+			std::array<Tasks::TTask<FRHICommandList>, FCompiledState::MaxParallelRecordingPasses> Recordings;
+			std::array<uint64, FCompiledState::MaxParallelRecordingPasses> DrawCounts{};
+			uint32 First = 0;
+			uint32 End = 0;
+			void Wait() const
 			{
-				for (auto& Task : RecordTasks) if (Task.IsValid()) require(Task.Wait());
+				for (const auto& Task : Recordings) if (Task.IsValid()) require(Task.Wait());
 			}
-		} PendingRecordings;
+			~FRecordingWave() { Wait(); }
+		} Wave;
+		auto RetireWave = [&] {
+			if (Wave.First == Wave.End) return;
+			{
+				DURIN_PROFILE_CPU_ZONE_NAMED("RDG.WaitForRecordingWave");
+				Wave.Wait();
+			}
+			for (uint32 Index = Wave.First; Index < Wave.End; ++Index)
+			{
+				State->Execution.PassDrawCounts[Index] = Wave.DrawCounts[Index - Wave.First];
+				ReleasePass(Index);
+			}
+			Wave.Recordings = {};
+			Wave.First = Wave.End;
+		};
 		struct FCloseRaster final
 		{
 			FRHICommandListImmediate& Commands;
 			bool bOpen = false;
 			~FCloseRaster() { if (bOpen) Commands.EndRenderPass(); }
 		};
-		auto DispatchRecordingWave = [&](uint32 FirstPassIndex) {
-			if (FirstPassIndex == Compiled->RuntimePasses.size()) return;
-			const uint32 EndPassIndex = Compiled->RuntimePasses[FirstPassIndex].ParallelRecordingEnd;
-			if (!EndPassIndex || !IsTaskSchedulerRunning()) return;
+		auto DispatchRecordingWave = [&](uint32 First) {
+			if (First == Compiled->RuntimePasses.size()) return;
+			const uint32 End = Compiled->RuntimePasses[First].ParallelRecordingEnd;
+			if (!End || !IsTaskSchedulerRunning()) return;
 
 			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.DispatchRecordingWave");
-			require(!PendingRecordings.HasPending());
-			PendingRecordings.RecordTasks.clear();
-			PendingRecordings.NextTaskIndex = 0;
-			// Acquire the entire recording wave on the render thread before workers resolve handles.
-			for (uint32 Index = FirstPassIndex; Index < EndPassIndex; ++Index) AcquirePass(Index);
-			PendingRecordings.RecordTasks.reserve(EndPassIndex - FirstPassIndex);
-			for (uint32 PassIndex = FirstPassIndex; PassIndex < EndPassIndex; ++PassIndex)
+			require(Wave.First == Wave.End);
+			Wave.First = First;
+			Wave.End = End;
+			// Prepare every declared resource before workers resolve pass handles.
+			for (uint32 Index = First; Index < End; ++Index) AcquirePass(Index);
+			for (uint32 Index = First; Index < End; ++Index)
 			{
-				const auto& Runtime = Compiled->RuntimePasses[PassIndex];
+				const uint32 Offset = Index - First;
+				const auto Mask = Compiled->RuntimePasses[Index].RecordingPrerequisiteMask;
 				std::array<Tasks::FTask, FCompiledState::MaxParallelRecordingPasses> Inputs;
 				size_t Count = 0;
-				for (uint32 Distance = 1; Distance <= PassIndex - FirstPassIndex; ++Distance)
-					if (Runtime.RecordingPrerequisiteMask & (1u << (Distance - 1)))
-						Inputs[Count++] = PendingRecordings.RecordTasks[PassIndex - FirstPassIndex - Distance];
-				PendingRecordings.RecordTasks.push_back(Tasks::Launch("RDG.RecordPass",
-					[this, RecordOwnedPassCommands, PassIndex]() noexcept -> FRHICommandList {
-						try { return RecordOwnedPassCommands(PassIndex); }
-						catch (const std::exception& Error) {
-							requiref(false, "RDG parallel pass recording failed in {}: {}", Compiled->Passes[PassIndex].Name, Error.what());
+				for (uint32 Distance = 1; Distance <= Offset; ++Distance)
+					if (Mask & (1u << (Distance - 1))) Inputs[Count++] = Wave.Recordings[Offset - Distance];
+				Wave.Recordings[Offset] = Tasks::Launch("RDG.RecordPass",
+					[this, RecordOwnedPassCommands, Index, &DrawCount = Wave.DrawCounts[Offset]]() noexcept -> FRHICommandList {
+						try
+						{
+							auto Commands = RecordOwnedPassCommands(Index);
+							DrawCount = Commands.GetNumRecordedDrawCommands();
+							return Commands;
+						}
+						catch (const std::exception& Error)
+						{
+							requiref(false, "RDG parallel pass recording failed in {}: {}", Compiled->Passes[Index].Name, Error.what());
 							std::terminate();
 						}
-					}, std::span(Inputs).first(Count)));
+					}, std::span(Inputs).first(Count));
 			}
-		};
-		auto TakeRecordedPassCommands = [&](uint32 PassIndex) -> FRHICommandList {
-			if (!PendingRecordings.HasPending())
-				return RecordOwnedPassCommands(PassIndex);
-
-			auto Task = std::move(PendingRecordings.RecordTasks[PendingRecordings.NextTaskIndex++]);
-			if (PendingRecordings.NextTaskIndex == 1)
-			{
-				DURIN_PROFILE_CPU_ZONE_NAMED("RDG.WaitForFirstRecordedPass");
-				require(Task.Wait());
-			}
-			else
-				require(Task.Wait());
-			return std::move(Task.GetResult());
 		};
 		auto FinishPass = [&](uint32 Index) {
 			ReleasePass(Index);
@@ -560,6 +567,7 @@ namespace Durin
 		for (const auto& Batch : Compiled->ExecutionPlan.Batches)
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.RecordBatch");
+			if (Batch.Type != ERDGSubmissionBatchType::Ordinary || Batch.FirstPass >= Wave.End) RetireWave();
 			PrepareHandoffs(Context, &Batch);
 			if (Context.bExplicitSubmissions)
 			{
@@ -619,7 +627,12 @@ namespace Durin
 			case ERDGSubmissionBatchType::Ordinary:
 				for (uint32 Index = Batch.FirstPass; Index < Batch.FirstPass + Batch.NumPasses; ++Index)
 				{
-					if (!PendingRecordings.HasPending()) AcquirePass(Index);
+					if (Index >= Wave.End)
+					{
+						RetireWave();
+						DispatchRecordingWave(Index);
+						if (Index >= Wave.End) AcquirePass(Index);
+					}
 					DURIN_PROFILE_CPU_ZONE_NAMED("RDG.RecordPass");
 					const auto& Pass = Compiled->Passes[Index];
 					DURIN_PROFILE_CPU_ZONE_TEXT(std::string_view(Pass.Name).substr(0, 128));
@@ -651,9 +664,15 @@ namespace Durin
 					{
 						DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PassCallback");
 						DURIN_PROFILE_CPU_ZONE_TEXT(std::string_view(Pass.Name).substr(0, 128));
-						if (bOwned)
+						if (Index < Wave.End)
 						{
-							auto PassCommands = TakeRecordedPassCommands(Index);
+							// Keep a handle for retirement while the executor owns the command list result.
+							auto Recording = Wave.Recordings[Index - Wave.First];
+							CommandList.QueueAsyncCommandList(std::move(Recording));
+						}
+						else if (bOwned)
+						{
+							auto PassCommands = RecordOwnedPassCommands(Index);
 							State->Execution.PassDrawCounts[Index] = PassCommands.GetNumRecordedDrawCommands();
 							CommandList.QueueCommandList(std::move(PassCommands));
 						}
@@ -669,7 +688,7 @@ namespace Durin
 						CommandList.EndRenderPass();
 						Raster.bOpen = false;
 					}
-					FinishPass(Index);
+					if (Index >= Wave.End) FinishPass(Index);
 				}
 				break;
 			}
@@ -678,6 +697,7 @@ namespace Durin
 			CloseSubmission.Close();
 			DispatchCompletedBatch(Batch.Id.Index + 1 == Compiled->ExecutionPlan.Batches.size(), Batch.bDispatchAfter);
 		}
+		RetireWave();
 	}
 
 	auto FRDGBuilder::PublishExtractions(FExecutionContext& Context) -> void

@@ -348,7 +348,9 @@ namespace Durin::VulkanRHI
 			Compute.GetHandle().submit(GateSubmit, {}, GetTestDispatcher());
 			const auto Producer = Submit(Compute, {}, TestPools.GetAllocationOwner(), Timing.GetReference());
 			// A graphics frame can pace independently while compute still owns resources.
-			static_cast<IRHICommandContext*>(Device.GetImmediateContext())->RHIEndFrame();
+			auto& FrameContext = *static_cast<IRHICommandContext*>(Device.GetImmediateContext());
+			FrameContext.RHISubmitCommandLists(FrameContext.RHIFinalizeForEndFrame());
+			FrameContext.RHIEndFrame();
 			Device.GetCurrentFrame().Prepare();
 			Result.bFramePacingIndependent = Producer.GetState() == ERHIGPUSubmissionState::Submitted;
 			// Graphics completion alone must not reset a pool also used by compute.
@@ -555,7 +557,9 @@ namespace Durin::VulkanRHI
 			else
 			{
 				// Submitting a new context recording drains its sealed predecessor too.
-				const auto Last = Device.GetSubmissionCoordinator().SubmitContext(Context);
+				auto& Coordinator = Device.GetSubmissionCoordinator();
+				const auto Last = Coordinator.EnqueueContext(Context);
+				Coordinator.SubmitPendingContexts();
 				bPassed &= FRHIGPUSyncPointBackend::GetPoint(Last).Value > FRHIGPUSyncPointBackend::GetPoint(Queued).Value;
 				bPassed &= Tracker.WaitForSyncPoint(Last, 1'000'000'000) == ERHIGPUWaitResult::Complete;
 				Result.bQueuedStorageRetired = bPassed && Observer.expired()
@@ -736,10 +740,11 @@ namespace Durin::VulkanRHI
 	{
 		CheckRHIExecutionThread();
 		FVulkanDevice* Device = GetTestDevice();
-		const FVulkanCompletionToken Token =
-			FRHIGPUSyncPointBackend::GetPoint(Device->GetSubmissionCoordinator().SubmitContext(*Device->GetImmediateContext())).Value;
+		auto& Coordinator = Device->GetSubmissionCoordinator();
+		const auto Signal = Coordinator.EnqueueContext(*Device->GetImmediateContext());
+		Coordinator.SubmitPendingContexts();
 		Device->GetGlobalDescriptorPool().RetireUsedPools();
-		return Token;
+		return FRHIGPUSyncPointBackend::GetPoint(Signal).Value;
 	}
 
 	auto WaitForAllVulkanSubmissionsForTesting() -> void

@@ -17,9 +17,9 @@ namespace Durin::Tests
 		do
 		{
 			++GRenderFrameCounterRenderThread;
-			GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+			Commands.GetExecutor().SubmitBeginFrame();
 			const auto State = Prepare();
-			GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+			Commands.GetExecutor().SubmitEndFrame();
 			if (State != ERenderResourcePreparationState::Pending)
 				return State == ERenderResourcePreparationState::Ready;
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));

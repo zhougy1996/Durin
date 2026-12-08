@@ -234,8 +234,8 @@ namespace Durin
 					break;
 				}
 				++GRenderFrameCounterRenderThread;
-				GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
-				GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitBeginFrame();
+				CommandList.GetExecutor().SubmitEndFrame();
 				CommandList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			}
@@ -388,7 +388,7 @@ namespace Durin
 					if (!FragmentTargets || !ComputeTargets || !CompositeTargets
 						|| !Depth) continue;
 
-					GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitBeginFrame();
 					FRHIRenderPassInfo DepthPass{};
 					DepthPass.RenderTargetLayout =
 						RenderTargetLayouts::MakeDirectionalShadowDepth();
@@ -400,7 +400,7 @@ namespace Durin
 						DepthPass, "CloudQualificationDepthClear"
 					);
 					CommandList.EndRenderPass();
-					GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitEndFrame();
 
 					FSceneView View;
 					View.ViewLocation = {0.0, 0.0, 2500.0};
@@ -446,12 +446,12 @@ namespace Durin
 							 Frame < WarmupFrames + MeasuredFrames; ++Frame)
 						{
 							++GRenderFrameCounterRenderThread;
-							GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+							CommandList.GetExecutor().SubmitBeginFrame();
 							const auto Result = Clouds.Render_RenderThread(
 								CommandList, &*FragmentTargets, SelectedCompute, Input
 							);
 							Route.Counters = Result.Counters;
-							GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+							CommandList.GetExecutor().SubmitEndFrame();
 						}
 						FVolumetricCloudRenderer::SetTimingQuerySink(nullptr);
 						GCloudTimingQueries = nullptr;
@@ -479,7 +479,7 @@ namespace Durin
 										  <= 2.0f / 1024.0f;
 					}
 
-					GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitBeginFrame();
 					FTextureRHIRef SceneColor = GDynamicRHI->RHICreateTexture(
 						CommandList, FRHITextureCreateDesc::Create2D(
 										 "CloudQualificationScene", Extent.Width, Extent.Height,
@@ -562,7 +562,7 @@ namespace Durin
 							LowFragment && LowCompute
 							&& RunTemporalFrame(1) && RunTemporalFrame(2);
 					}
-					GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitEndFrame();
 					Profile.RetainedBytes = 3ull
 						* FVolumetricCloudRenderer::FSpatial::CalculateTargetBytes(
 							Extent.Width, Extent.Height);
@@ -595,7 +595,7 @@ namespace Durin
 				ReferenceFrames.reserve(6);
 				if (QualificationDepth)
 				{
-					GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitBeginFrame();
 					FRHIRenderPassInfo DepthPass{};
 					DepthPass.RenderTargetLayout =
 						RenderTargetLayouts::MakeDirectionalShadowDepth();
@@ -605,11 +605,11 @@ namespace Durin
 						DepthPass, "CloudTierQualificationDepthClear"
 					);
 					CommandList.EndRenderPass();
-					GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitEndFrame();
 				}
 				if (ShadowDepth)
 				{
-					GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitBeginFrame();
 					FRHIRenderPassInfo DepthPass{};
 					DepthPass.RenderTargetLayout =
 						RenderTargetLayouts::MakeDirectionalShadowDepth();
@@ -619,7 +619,7 @@ namespace Durin
 						DepthPass, "CloudShadowQualificationDepthClear"
 					);
 					CommandList.EndRenderPass();
-					GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitEndFrame();
 				}
 
 				auto BuildQualificationView = [](uint32 Frame) {
@@ -768,13 +768,13 @@ namespace Durin
 						 Frame < TierWarmupFrames + TierMeasuredFrames; ++Frame)
 					{
 						++GRenderFrameCounterRenderThread;
-						GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+						CommandList.GetExecutor().SubmitBeginFrame();
 						FGPUTimingQueryRHIRef Query =
 							GDynamicRHI->RHICreateGPUTimingQuery();
 						if (!Query) Profile.bComplete = false;
 						TierQueries.push_back(Query);
 						(void)RenderFrame(TimingState, BuildQualificationView(0), Frame + 1, false, Query);
-						GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+						CommandList.GetExecutor().SubmitEndFrame();
 					}
 					Profile.Timing = ResolveTiming(CommandList, TierQueries, TierWarmupFrames, TierMeasuredFrames);
 					GCloudShadowTimingQueries = &ShadowQueries;
@@ -786,9 +786,9 @@ namespace Durin
 						 Frame < TierWarmupFrames + TierMeasuredFrames; ++Frame)
 					{
 						++GRenderFrameCounterRenderThread;
-						GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+						CommandList.GetExecutor().SubmitBeginFrame();
 						(void)RenderFrame(ShadowTimingState, BuildQualificationView(0), Frame + 1, false, nullptr);
-						GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+						CommandList.GetExecutor().SubmitEndFrame();
 					}
 					FVolumetricCloudShadowRenderer::SetTimingQuerySink(nullptr);
 					GCloudShadowTimingQueries = nullptr;
@@ -808,7 +808,7 @@ namespace Durin
 					for (uint32 Frame = 0; Frame < 6; ++Frame)
 					{
 						++GRenderFrameCounterRenderThread;
-						GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+						CommandList.GetExecutor().SubmitBeginFrame();
 						auto [Composite, Temporal] = RenderFrame(
 							SequenceState, BuildQualificationView(Frame),
 							Frame + 1, Frame == 5, nullptr
@@ -822,7 +822,7 @@ namespace Durin
 							GDynamicRHI->RHIReadTexture2D(
 								CommandList, Composite, 0, 0, Pixels
 							);
-						GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+						CommandList.GetExecutor().SubmitEndFrame();
 						if (Profile.Tier
 							== FVolumetricCloudRenderer::EQualityTier::Reference)
 						{

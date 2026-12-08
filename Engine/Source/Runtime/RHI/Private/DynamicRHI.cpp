@@ -290,20 +290,6 @@ namespace Durin
 		TextureReference->SetReferencedTexture_RenderThread(NewTexture);
 	}
 
-	auto FDynamicRHI::RHIBeginFrame_RenderThread(
-		FRHICommandListImmediate& RHICmdList) -> void
-	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("RHI.BeginFrame.Dispatch");
-		RHICmdList.ImmediateFlush(
-			EImmediateFlushType::DispatchToRHIThread,
-			ERHISubmitFlags::BeginFrame);
-	}
-
-	auto FDynamicRHI::RHIEndFrame_RenderThread(FRHICommandListImmediate& RHICmdList) -> void
-	{
-		RHICmdList.ImmediateFlush(EImmediateFlushType::DispatchToRHIThread, ERHISubmitFlags::EndFrame | ERHISubmitFlags::DeleteResources);
-	}
-
 	auto FDynamicRHI::RHILockBuffer(
 		FRHICommandListImmediate& RHICmdList,
 		FRHIBuffer* Buffer,

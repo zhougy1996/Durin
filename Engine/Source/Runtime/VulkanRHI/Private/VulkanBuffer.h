@@ -8,6 +8,7 @@
 #include "VulkanPlatform.h"
 
 #include "RHIResources.h"
+#include "RHIContext.h"
 #include "RHICompletion.h"
 #include "VulkanMemory.h"
 #include "VulkanResourceState.h"
@@ -74,7 +75,7 @@ namespace Durin::VulkanRHI
 		VULKANRHI_API auto FlushMappedMemory(uint32 Offset = 0, uint32 Size = 0) -> void;
 		VULKANRHI_API auto InvalidateMappedMemory(uint32 Offset = 0, uint32 Size = 0) -> void;
 
-		auto Write(FVulkanCommandListContext& Context, uint32 Offset, FByteView Data) -> void;
+		auto Write(FVulkanCommandListContext& Context, uint32 Offset, FByteView Data, IRHICommandContext::FSubmitPendingCommands& Submit) -> void;
 		auto InitializeUniformRange(FByteView Data, uint32 Offset = 0) -> void;
 
 		auto GetStateTracker() -> FVulkanBufferStateTracker& { return GetBackingBuffer()->StateTracker; }

@@ -313,7 +313,7 @@ namespace Durin
 			ASSERT_NE(PhysicalDevice, VK_NULL_HANDLE);
 
 			FRHICommandListImmediate& RHICmdList = FRHICommandListImmediate::Get();
-			GDynamicRHI->RHIBeginFrame_RenderThread(RHICmdList);
+			RHICmdList.GetExecutor().SubmitBeginFrame();
 			RHICmdList.SwitchPipeline(ERHIPipeline::Graphics);
 
 			const std::array<std::array<uint8, 4>, TestMipCount> Colors{{
@@ -494,7 +494,7 @@ namespace Durin
 						nullptr);
 				});
 
-			GDynamicRHI->RHIEndFrame_RenderThread(RHICmdList);
+			RHICmdList.GetExecutor().SubmitEndFrame();
 			GDynamicRHI->RHIBlockUntilGPUIdle();
 
 			const auto Results = std::span(static_cast<const FFloat4*>(Readback.MappedData), ResultCount);
@@ -571,14 +571,14 @@ namespace Durin
 			ENQUEUE_RENDER_COMMAND(BeginThreadedVulkanTestFrame)(
 				[](FRHICommandListImmediate& CommandList) {
 					CommandList.SwitchPipeline(ERHIPipeline::Graphics);
-					GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitBeginFrame();
 				});
 			FlushRenderingCommands();
 		};
 		auto EndFrame = []() {
 			ENQUEUE_RENDER_COMMAND(EndThreadedVulkanTestFrame)(
 				[](FRHICommandListImmediate& CommandList) {
-					GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitEndFrame();
 					CommandList.ImmediateFlush(
 						EImmediateFlushType::FlushRHIThread);
 				});
@@ -685,7 +685,7 @@ namespace Durin
 		{
 			ENQUEUE_RENDER_COMMAND(ThreadedVulkanResourceChurn)(
 				[FrameIndex, &bChurnSucceeded](FRHICommandListImmediate& CommandList) {
-					GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitBeginFrame();
 
 					const FRHIBufferCreateDesc ChurnBufferDesc =
 						FRHIBufferCreateDesc::Create(
@@ -732,7 +732,7 @@ namespace Durin
 						bChurnSucceeded = false;
 					}
 
-					GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitEndFrame();
 					ChurnBuffer = nullptr;
 					ChurnTexture = nullptr;
 					CommandList.ImmediateFlush(

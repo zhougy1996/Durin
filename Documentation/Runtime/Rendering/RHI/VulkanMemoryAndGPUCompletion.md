@@ -191,10 +191,11 @@ the CPU range cannot free an interval while a payload still retains it. Reuse
 requires lease expiration, including after unsubmitted payload cancellation;
 failed submissions keep their leases in quarantine. Each page has physical-queue affinity;
 fully free pages may be replaced for another queue within the capacity bound.
-At capacity, CPU retirement order selects a retired range. The coordinator
-uses the range's queue-qualified sync point to locate and submit its producer if
-necessary, then waits the actual payload owners through the coordinator and
-retries. The sync point is a producer locator, not an independent reuse authority.
+At upload capacity, CPU retirement order selects a retired range. If its
+queue-qualified sync point is pending, the upload context locates the producer
+and asks executor replay to seal and submit pending work. The coordinator waits
+for the completion points of payloads retaining that allocation. Once the lease
+expires, allocation retries under the same page limit.
 Normal pressure does not wait for unrelated device work. Arena teardown
 drains submitted queues before destroying native pages.
 

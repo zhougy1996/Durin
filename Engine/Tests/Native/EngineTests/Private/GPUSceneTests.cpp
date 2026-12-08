@@ -70,7 +70,8 @@ namespace
 			std::vector<std::vector<FRHITextureTransition>> TextureBatches;
 			auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIBeginFrame"; }
-			auto RHISubmitCommands() -> void override
+			auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override { return {}; }
+			auto RHISubmitCommandLists(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override
 			{} // The inline executor flushes the default context at submission boundaries.
 			auto RHIEndFrame() -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIEndFrame"; }
@@ -113,15 +114,15 @@ namespace
 			{ ADD_FAILURE() << "Unexpected backend operation: RHICopyTextureToBuffer"; }
 			auto RHICopyTexture(FRHITexture* Source, FRHITexture* Destination, std::span<const FRHITextureCopyRegion> Regions) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHICopyTexture"; }
-			auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data) -> void override
+			auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data, FSubmitPendingCommands&) -> void override
 			{ auto& Bytes = static_cast<FSceneBuffer*>(Buffer)->Bytes; std::ranges::copy(Data, Bytes.begin() + Offset); WrittenBytes += Data.size(); }
 			auto RHIInitializeTexture(FRHITexture* Texture) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIInitializeTexture"; }
-			auto RHIUpdateTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, const FUpdateTextureRegion2D& UpdateRegion, uint32 SourcePitch, FByteView SourceData) -> void override
+			auto RHIUpdateTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, const FUpdateTextureRegion2D& UpdateRegion, uint32 SourcePitch, FByteView SourceData, FSubmitPendingCommands&) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIUpdateTexture2D"; }
-			auto RHIUpdateTexture3D(FRHITexture* Texture, uint32 MipIndex, const FUpdateTextureRegion3D& UpdateRegion, uint32 SourceRowPitch, uint32 SourceDepthPitch, FByteView SourceData) -> void override
+			auto RHIUpdateTexture3D(FRHITexture* Texture, uint32 MipIndex, const FUpdateTextureRegion3D& UpdateRegion, uint32 SourceRowPitch, uint32 SourceDepthPitch, FByteView SourceData, FSubmitPendingCommands&) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIUpdateTexture3D"; }
-			auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, FByteBuffer& OutData) -> bool override
+			auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, FByteBuffer& OutData, FSubmitPendingCommands&) -> bool override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIReadTexture2D"; return {}; }
 
 			auto RHIBlockUntilGPUIdle() -> void override
@@ -135,6 +136,16 @@ namespace
 			auto RHIDrawIndexed(const FRHIDrawIndexedArguments& Arguments) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIDrawIndexed"; }
 		};
+    class FDrawOrderContext final : public FGPUSceneRecordingContext
+    {
+    public:
+        std::vector<uint32> FirstVertices;
+        auto RHISetGraphicsPipelineState(FRHIGraphicsPipelineState&) -> void override {}
+        auto RHISetDepthBias(float, float, float) -> void override {}
+        auto RHISetShaderParameters(FRHIShader*, const std::span<const FRHIShaderParameterResource>&) -> void override {}
+        auto RHIDraw(const FRHIDrawArguments& Args) -> void override { FirstVertices.push_back(Args.FirstVertex); }
+    };
+
 		class FGPUSceneTestRHI final : public FDynamicRHI
 		{
 		public:
@@ -885,13 +896,20 @@ namespace
             FParallelMeshDrawCommandPass Pass;
             FMeshDrawCommandPassTestAccess::SetCommands(Pass, std::move(Visible));
             FSceneView View; View.ViewRect.X = 7; View.ViewRect.Y = 9; View.ViewRect.Width = 64; View.ViewRect.Height = 32;
-            for (const bool Parallel : {true, false}) {
+            FDrawOrderContext Replay;
+            FRHICommandListExecutor DrawExecutor(Replay);
+            enum class ERecording { CompletePass, OpenPass, Serial };
+            for (const auto Mode : {ERecording::CompletePass, ERecording::OpenPass, ERecording::Serial}) {
                 FRHIRenderPassInfo PassInfo;
                 PassInfo.RenderTargetLayout = Description.RenderTargetLayout;
-                FRHICommandList Parent; Parent.SwitchPipeline(ERHIPipeline::Graphics); Parent.BeginRenderPass(PassInfo, "DrawTest");
-                FParallelCommandListSet Set(View, Parent); Set.Width = 4; Set.MinDrawsPerCommandList = 64;
+                FRHICommandList Parent; Parent.SwitchPipeline(ERHIPipeline::Graphics);
+                const auto CompletePass = Mode == ERecording::CompletePass
+                    ? std::make_shared<FRHIParallelRenderPassInfo>(PassInfo, FName("DrawTest")) : nullptr;
+                if (!CompletePass) Parent.BeginRenderPass(PassInfo, "DrawTest");
+                FParallelCommandListSet Set(View, Parent, CompletePass); Set.Width = 4; Set.MinDrawsPerCommandList = 64;
                 FMeshDrawCommandPassStats Statistics;
-                const auto Result = Pass.DispatchDraw(Parallel ? &Set : nullptr, Parent, 3, Count - 7, {}, &Statistics);
+                const auto Result = Pass.DispatchDraw(Mode == ERecording::Serial ? nullptr : &Set, Parent, 3, Count - 7, {}, &Statistics);
+                std::vector<uint32> ExpectedFirstVertices;
                 size_t Attempted = 0, Successful = 0, Native = 0;
                 ASSERT_EQ(Statistics.DrawData.size(), Count - 7);
                 for (uint32 Offset = 0; Offset < Statistics.DrawData.size(); ++Offset) {
@@ -900,13 +918,17 @@ namespace
                     EXPECT_EQ(Data.SourceDrawIndex, Source); EXPECT_EQ(Data.NumSourceDraws, Source % 5 + 1);
                     EXPECT_EQ(Data.bSucceeded, Source % 17 != 0);
                     Attempted += Source % 5 + 1;
-                    if (Data.bSucceeded) { Successful += Source % 5 + 1; ++Native; }
+                    if (Data.bSucceeded) { Successful += Source % 5 + 1; ++Native; ExpectedFirstVertices.push_back(Source * 3); }
                 }
                 EXPECT_EQ(Result.Attempted, Attempted); EXPECT_EQ(Result.Successful, Successful);
                 EXPECT_EQ(Result.Rejected, Attempted - Successful); EXPECT_EQ(Result.NativeSubmissions, Native);
                 EXPECT_EQ(Parent.GetNumRecordedDrawCommands(), Native);
-                EXPECT_TRUE(Parent.IsInsideRenderPass());
-                Parent.EndRenderPass(); Parent.FinishRecording();
+                EXPECT_EQ(Parent.IsInsideRenderPass(), !CompletePass);
+                if (!CompletePass) Parent.EndRenderPass();
+                Parent.FinishRecording();
+                Replay.FirstVertices.clear();
+                DrawExecutor.Submit({&Parent}, ERHISubmitFlags::None);
+                EXPECT_EQ(Replay.FirstVertices, ExpectedFirstVertices);
             }
         });
         FlushRenderingCommands();

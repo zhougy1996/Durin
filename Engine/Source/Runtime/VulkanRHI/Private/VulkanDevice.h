@@ -207,7 +207,8 @@ namespace Durin::VulkanRHI
 
 		auto GetRenderPassManager() const -> FVulkanRenderPassManager&;
 
-		auto GetImmediateContext() const -> FVulkanCommandListContext* { return ImmediateContext; }
+		VULKANRHI_API auto GetImmediateContext() const -> FVulkanCommandListContext*;
+		auto SetPrimaryTranslationContext(FVulkanCommandListContext& Parent, FVulkanCommandListContext* Context) -> void;
 		VULKANRHI_API auto GetQueueContext(FRHIQueueId Id) const -> FVulkanCommandListContext*;
 
 		auto GetPresentQueue() const -> FVulkanQueue* { return PresentQueue; }

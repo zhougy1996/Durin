@@ -220,7 +220,7 @@ namespace Durin::VulkanRHI
 	auto FVulkanBuffer::Write(
 		FVulkanCommandListContext& Context,
 		uint32 Offset,
-		FByteView Data) -> void
+		FByteView Data, IRHICommandContext::FSubmitPendingCommands& Submit) -> void
 	{
 		CheckRHIExecutionThread();
 		check(!Data.empty() && Offset <= Desc.Size && Data.size() <= Desc.Size - Offset);
@@ -231,7 +231,7 @@ namespace Durin::VulkanRHI
 			if (Offset <= Backing->GetMappedSize() && Data.size() <= Backing->GetMappedSize() - Offset)
 			{
 				Context.RetainWriteRange(ActiveWriteRange);
-				Backing->Write(Context, Offset, Data);
+				Backing->Write(Context, Offset, Data, Submit);
 				return;
 			}
 			// A normal patch can extend a prior discard's defined prefix. Materialize
@@ -269,8 +269,7 @@ namespace Durin::VulkanRHI
 
 		const uint64 Alignment = std::max<uint64>(16,
 			Device.GetGpuProperties().limits.nonCoherentAtomSize);
-		FVulkanTransferRange Staging = Context.AcquireTransferRange(
-			EVulkanAllocationClassCandidate::TransferUpload, Data.size(), Alignment);
+		FVulkanTransferRange Staging = Context.AcquireUploadRange(Data.size(), Alignment, Submit);
 		FVulkanBuffer* StagingBuffer = Staging.GetBuffer();
 		GVulkanMemoryBaselineTracker.RecordUpload(Data.size());
 		std::memcpy(Staging.GetMappedPointer(), Data.data(), Data.size());

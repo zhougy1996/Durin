@@ -165,7 +165,8 @@ namespace Durin
 			std::vector<std::vector<FRHITextureTransition>> TextureBatches;
 			auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIBeginFrame"; }
-			auto RHISubmitCommands() -> void override
+			auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override { return {}; }
+			auto RHISubmitCommandLists(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHISubmitCommands"; }
 			auto RHIEndFrame() -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIEndFrame"; }
@@ -208,15 +209,15 @@ namespace Durin
 			{ ADD_FAILURE() << "Unexpected backend operation: RHICopyTextureToBuffer"; }
 			auto RHICopyTexture(FRHITexture* Source, FRHITexture* Destination, std::span<const FRHITextureCopyRegion> Regions) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHICopyTexture"; }
-			auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data) -> void override
+			auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data, FSubmitPendingCommands&) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIWriteBuffer"; }
 			auto RHIInitializeTexture(FRHITexture* Texture) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIInitializeTexture"; }
-			auto RHIUpdateTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, const FUpdateTextureRegion2D& UpdateRegion, uint32 SourcePitch, FByteView SourceData) -> void override
+			auto RHIUpdateTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, const FUpdateTextureRegion2D& UpdateRegion, uint32 SourcePitch, FByteView SourceData, FSubmitPendingCommands&) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIUpdateTexture2D"; }
-			auto RHIUpdateTexture3D(FRHITexture* Texture, uint32 MipIndex, const FUpdateTextureRegion3D& UpdateRegion, uint32 SourceRowPitch, uint32 SourceDepthPitch, FByteView SourceData) -> void override
+			auto RHIUpdateTexture3D(FRHITexture* Texture, uint32 MipIndex, const FUpdateTextureRegion3D& UpdateRegion, uint32 SourceRowPitch, uint32 SourceDepthPitch, FByteView SourceData, FSubmitPendingCommands&) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIUpdateTexture3D"; }
-			auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, FByteBuffer& OutData) -> bool override
+			auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, FByteBuffer& OutData, FSubmitPendingCommands&) -> bool override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIReadTexture2D"; return {}; }
 
 			auto RHIBlockUntilGPUIdle() -> void override
@@ -292,7 +293,7 @@ namespace Durin
 			};
 			std::vector<FUpload> Uploads;
 			auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset,
-				FByteView Data) -> void override
+				FByteView Data, FSubmitPendingCommands&) -> void override
 			{
 				Uploads.push_back({Buffer, Offset,
 					FByteBuffer(Data.begin(), Data.end())});
@@ -309,10 +310,10 @@ namespace Durin
 			};
 			std::vector<FUpload> Uploads;
 			auto RHIUpdateTexture2D(FRHITexture*, uint32 Mip, uint32 Layer,
-				const FUpdateTextureRegion2D&, uint32, FByteView Data) -> void override
+				const FUpdateTextureRegion2D&, uint32, FByteView Data, FSubmitPendingCommands&) -> void override
 			{ Uploads.push_back({Mip, Layer, FByteBuffer(Data.begin(), Data.end())}); }
 			auto RHIUpdateTexture3D(FRHITexture*, uint32 Mip,
-				const FUpdateTextureRegion3D&, uint32, uint32, FByteView Data) -> void override
+				const FUpdateTextureRegion3D&, uint32, uint32, FByteView Data, FSubmitPendingCommands&) -> void override
 			{ Uploads.push_back({Mip, 0, FByteBuffer(Data.begin(), Data.end())}); }
 		};
 
@@ -3305,7 +3306,7 @@ namespace Durin
 		FRHIThread Thread;
 		ASSERT_TRUE(Thread.Start());
 		FRHICommandListExecutor Executor(Backend, Thread);
-		FThreadEvent PrefixReplayed, LaterStarted, ReleaseLater;
+		FThreadEvent ReleaseFirst, PrefixReplayed, LaterStarted, ReleaseLater;
 		std::vector<int> Replay;
 		FRDGBuilder Builder;
 		for (int Index = 0; Index < 2; ++Index)
@@ -3313,7 +3314,8 @@ namespace Durin
 			const auto Pass = Builder.AddPass(std::to_string(Index), ERDGPassType::Copy,
 				Builder.AllocParameters<FFirstLifetimeGraphParameters>(),
 				[&, Index](FRHICommandList& Recorded, const FFirstLifetimeGraphParameters&) {
-					if (Index == 1) { LaterStarted.Trigger(); ReleaseLater.Wait(); }
+					if (Index == 0) ReleaseFirst.Wait();
+					else { LaterStarted.Trigger(); ReleaseLater.Wait(); }
 					Recorded.EnqueueLambda([&, Index] {
 						Replay.push_back(Index);
 						if (Index == 0) PrefixReplayed.Trigger();
@@ -3323,6 +3325,12 @@ namespace Durin
 		}
 		std::thread Observer([&] {
 			EXPECT_TRUE(LaterStarted.WaitFor(5.0));
+			// Dispatch must admit the wave while both command lists are still recording.
+			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			while (!Executor.GetLastSubmittedSerial() && std::chrono::steady_clock::now() < Deadline)
+				std::this_thread::yield();
+			EXPECT_NE(Executor.GetLastSubmittedSerial(), 0u);
+			ReleaseFirst.Trigger();
 			EXPECT_TRUE(PrefixReplayed.WaitFor(5.0));
 			ReleaseLater.Trigger();
 		});
@@ -4380,6 +4388,9 @@ namespace Durin
 
 	TEST_F(FRDGTests, ExecutesComputeWrittenIndirectDrawAndDispatchChains)
 	{
+		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
+		ASSERT_TRUE(InitializeTaskScheduler(2));
+		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } StopScheduler;
 		FIndirectRecordingContext Backend;
 		FRHICommandListExecutor Executor(Backend);
 		FSplitBarrierTestRHI TestRHI;
@@ -4404,7 +4415,7 @@ namespace Durin
 		auto DrawWrite = Builder.AllocParameters<FComputeBufferWriteParameters>();
 		DrawWrite->Output = {DrawArguments, 0, 64};
 		(void)Builder.AddPass("WriteDrawArguments", ERDGPassType::Compute,
-			DrawWrite, [ComputePipeline](FRHICommandListImmediate& Commands,
+			DrawWrite, [ComputePipeline](FRHICommandList& Commands,
 				const FComputeBufferWriteParameters&) {
 				Commands.SwitchPipeline(ERHIPipeline::Compute);
 				Commands.SetComputePipelineState(*ComputePipeline);
@@ -4415,7 +4426,7 @@ namespace Durin
 			sizeof(FRHIDrawIndexedIndirectArguments)};
 		const auto DrawPass = Builder.AddPass("DrawIndexedIndirect",
 			ERDGPassType::Graphics, Draw,
-			[GraphicsPipeline](FRHICommandListImmediate& Commands,
+			[GraphicsPipeline](FRHICommandList& Commands,
 				const FIndirectArgumentParameters& Parameters) {
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				Commands.SetGraphicsPipelineState(*GraphicsPipeline);
@@ -4451,6 +4462,11 @@ namespace Durin
 		Builder.MarkPassRoot(DrawPass, "synthetic indirect draw");
 		Builder.MarkPassRoot(DispatchPass, "synthetic indirect dispatch");
 
+		std::vector<uint32> Releases;
+		Allocator.OnRelease = [&](uint32 Id) {
+			EXPECT_EQ(Builder.GetRecordedDrawCount(1), 1u);
+			Releases.push_back(Id);
+		};
 		Allocator.OnAllocate = [&] {
 			if (Allocator.AllocationCount) return;
 			const auto Capture = Builder.Capture();
@@ -4462,6 +4478,7 @@ namespace Durin
 		Builder.Execute(
 			Executor.GetImmediateCommandList(), &Allocator);
 
+		EXPECT_EQ(Releases, (std::vector<uint32>{0, 1}));
 		const auto Capture = Builder.Capture();
 		ASSERT_EQ(Capture.Resources.size(), 2u);
 		EXPECT_EQ(Capture.Resources.front().AllocationDisposition, "allocated");

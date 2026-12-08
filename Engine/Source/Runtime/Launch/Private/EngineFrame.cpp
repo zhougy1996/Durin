@@ -24,7 +24,7 @@ namespace Durin
 			GFrameCounterRenderThread = LogicFrameCounter;
 			GRenderFrameCounterRenderThread = RenderFrameCounter;
 			CommandList.SwitchPipeline(ERHIPipeline::Graphics);
-			GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+			CommandList.GetExecutor().SubmitBeginFrame();
 		}
 
 		auto EndFrameRenderThread(
@@ -36,7 +36,7 @@ namespace Durin
 			check(IsInRenderingThread());
 			check(GFrameCounterRenderThread == LogicFrameCounter);
 			check(GRenderFrameCounterRenderThread == RenderFrameCounter);
-			GDynamicRHI->RHIEndFrame_RenderThread(RHICmdList);
+			RHICmdList.GetExecutor().SubmitEndFrame();
 		}
 	}
 

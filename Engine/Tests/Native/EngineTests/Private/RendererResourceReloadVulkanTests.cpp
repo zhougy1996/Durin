@@ -315,7 +315,7 @@ float4 FragmentMain() : SV_Target
 		EnqueueRenderCommand("BeginReloadValidationFrame",
 			[](FRHICommandListImmediate& CommandList) {
 				CommandList.SwitchPipeline(ERHIPipeline::Graphics);
-				GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitBeginFrame();
 			});
 
 		FRendererModule Renderer;
@@ -665,7 +665,7 @@ float4 FragmentMain() : SV_Target
 		EnqueueRenderCommand("ReleaseReloadValidationResource",
 			[&Slot](FRHICommandListImmediate& CommandList) {
 				Slot.Reset();
-				GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitEndFrame();
 			});
 		FlushRenderingCommands();
 		InitialPipeline = nullptr;

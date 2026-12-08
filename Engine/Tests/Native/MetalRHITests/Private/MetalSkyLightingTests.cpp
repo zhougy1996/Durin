@@ -84,14 +84,14 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
             ProcessThreadUntilIdle();
             EnqueueRenderCommand("BeginMetalSkyFrame", [](FRHICommandListImmediate& Cmd) {
                 ++GRenderFrameCounterRenderThread;
-                GDynamicRHI->RHIBeginFrame_RenderThread(Cmd);
+                Cmd.GetExecutor().SubmitBeginFrame();
             });
             World->Tick({.DeltaSeconds = 0.02f});
             EnqueueRenderCommand("EndMetalSkyFrame", [&](FRHICommandListImmediate& Cmd) {
                 Renderer.BeginFrame_RenderThread(Cmd);
                 Ready = bool(Scene.SkyLighting->Published);
                 Request = Ready ? Scene.SkyLighting->Published->Request : 0;
-                GDynamicRHI->RHIEndFrame_RenderThread(Cmd);
+                Cmd.GetExecutor().SubmitEndFrame();
             });
             FlushRenderingCommands();
         };

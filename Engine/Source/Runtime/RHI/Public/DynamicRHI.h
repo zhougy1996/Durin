@@ -250,10 +250,7 @@ namespace Durin
 			const FRHIGPUTimingQuery* Query) const -> FRHIGPUTimingResult;
 
 		virtual auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void = 0;
-		RHI_API virtual auto RHIBeginFrame_RenderThread(
-			FRHICommandListImmediate& RHICmdList) -> void;
 		virtual auto RHIEndFrame() -> void = 0;
-		RHI_API virtual auto RHIEndFrame_RenderThread(FRHICommandListImmediate& RHICmdList) -> void;
 
 		// Prepare the platform target on the main thread. Inline creation runs on
 		// the rendering execution thread; coordination layers dispatch as needed.
@@ -274,8 +271,8 @@ namespace Durin
 		// Acquire on the parent thread. Finalize on the job, transferring native work to the ordered result.
 		virtual auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState&)
 			-> std::unique_ptr<IRHICommandContext> { return {}; }
-		virtual auto RHIFinalizeContext(std::unique_ptr<IRHICommandContext>&)
-			-> std::unique_ptr<IRHIPlatformCommandList> { return {}; }
+		virtual auto RHIFinalizeRenderPassChild(std::unique_ptr<IRHICommandContext>&)
+			-> std::unique_ptr<IRHIPlatformRenderPassChild> { return {}; }
 		virtual auto RHIGetViewportBackBuffer(FRHIViewport* InViewportRHI) -> TRefCountPtr<FRHITexture> = 0;
 
 		virtual auto RHICreateVertexDeclaration(const FVertexDeclarationElementList& Elements) noexcept -> TRefCountPtr<FRHIVertexDeclaration> = 0;

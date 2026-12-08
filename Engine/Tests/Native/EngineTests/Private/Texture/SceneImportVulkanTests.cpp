@@ -588,7 +588,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	Durin::EnqueueRenderCommand("BeginSceneImportFrame",
 		[](Durin::FRHICommandListImmediate& CommandList) {
 			CommandList.SwitchPipeline(Durin::ERHIPipeline::Graphics);
-			Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+			CommandList.GetExecutor().SubmitBeginFrame();
 		});
 
 	FSceneImportRenderEngine Engine;
@@ -797,7 +797,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 				ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(Output.AssetPath));
 		Durin::EnqueueRenderCommand("EndSceneImportFrame",
 			[](Durin::FRHICommandListImmediate& CommandList) {
-				Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitEndFrame();
 			});
 		Durin::FlushRenderingCommands();
 	}

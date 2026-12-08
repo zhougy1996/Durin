@@ -57,14 +57,14 @@ namespace Durin::RendererPrivate
 		return Entry.Completion;
 	}
 
-	auto FParallelCommandListSet::InsertRecordingPass(FRHICommandList::EChildTranslation Policy) -> void
+	auto FParallelCommandListSet::InsertRecordingPass() -> void
 	{
 		require(CompletePass && !bDispatched);
 		bDispatched = true;
 		FRHICommandList::FChildren Children;
 		Children.reserve(Recordings.size());
 		for (auto& Recording : Recordings) Children.push_back(std::move(Recording.Commands));
-		Parent.InsertParallelRenderPass(CompletePass, std::move(Children), Policy);
+		Parent.InsertParallelRenderPass(CompletePass, std::move(Children));
 		if (auto* Immediate = dynamic_cast<FRHICommandListImmediate*>(&Parent);
 			Immediate && Immediate->IsRHIThreadEnabled() && Immediate->CanDispatchToRHIThread())
 			Immediate->DispatchToRHIThread();
@@ -148,7 +148,6 @@ namespace Durin::RendererPrivate
 			~FDrainBeforeOutputs() { for (auto& Task : Tasks) require(Task.Wait()); }
 		} Drain;
 		Drain.Tasks.reserve(NumTasks);
-		bool Independent = GDynamicRHI && ParallelCommandListSet->GetCompletePass();
 		for (uint32 TaskIndex = 0, First = 0; First < NumMeshDrawCommands; ++TaskIndex)
 		{
 			const uint32 Count = std::min(DrawsPerTask, NumMeshDrawCommands - First);
@@ -156,13 +155,6 @@ namespace Durin::RendererPrivate
 				const FMeshPipelineIdentity* PreviousPipelineId = nullptr;
 				for (const auto& Visible : std::span(VisibleMeshDrawCommands).subspan(StartIndex + First, Count))
 				{
-					if (!Visible.bSourceReady) Independent = false;
-					if (Independent && Visible.Command && Visible.Pass)
-					{
-						for (const auto* Bindings : {&Visible.Command->VertexBindings, &Visible.Command->FragmentBindings,
-							&Visible.Pass->Vertex, &Visible.Pass->Fragment})
-							if (!FRHISubCommandList::CanTranslateShaderParameters(Bindings->GetResources())) { Independent = false; break; }
-					}
 					const auto* Pipeline = Visible.Command ? Visible.Command->Pipeline : nullptr;
 					if (!Visible.bSourceReady || !Pipeline || Pipeline->GetIdentity().get() == PreviousPipelineId) continue;
 					PreviousPipelineId = Pipeline->GetIdentity().get();
@@ -170,8 +162,6 @@ namespace Durin::RendererPrivate
 						Outputs[TaskIndex].RequiredPipelines.push_back(
 							PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Child, *Initializer));
 				}
-				// A cold PSO records a parent-only pipeline wait during preparation.
-				Independent &= Child.AllowsIndependentTranslation();
 			};
 			auto Task = ParallelCommandListSet->NewParallelCommandList("Renderer.DrawVisibleMeshCommands",
 				[this, First = StartIndex + First, Count, OverrideArgs, Output = &Outputs[TaskIndex], bStats = Statistics != nullptr](FRHISubCommandList& Child) {
@@ -187,8 +177,7 @@ namespace Durin::RendererPrivate
 		bool bSucceeded = true;
 		if (ParallelCommandListSet->GetCompletePass())
 		{
-			ParallelCommandListSet->InsertRecordingPass(Independent ? FRHICommandList::EChildTranslation::IndependentGraphics
-				: FRHICommandList::EChildTranslation::InspectRecordedCommands);
+			ParallelCommandListSet->InsertRecordingPass();
 			for (auto& Task : Drain.Tasks)
 			{
 				if (IsInRenderingThread())

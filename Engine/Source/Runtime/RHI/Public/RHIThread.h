@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "RHIAPI.h"
+#include "Threading/TaskRuntime.h"
 
 namespace Durin
 {
@@ -24,7 +25,13 @@ namespace Durin
 		Draining,
 	};
 
-	struct FRHIThreadWork
+	struct FRHIThreadCommand
+	{
+		Tasks::FTask Recording;
+		std::function<void()> Execute;
+	};
+
+	struct FRHIThreadWork : FRHIThreadCommand
 	{
 		FRHIThreadWork() = default;
 		FRHIThreadWork(FRHIThreadWork&&) noexcept = default;
@@ -33,7 +40,8 @@ namespace Durin
 		auto operator=(const FRHIThreadWork&) -> FRHIThreadWork& = delete;
 
 		// Exceptions escaping work are fatal; the queue does not translate them.
-		std::function<void()> Execute;
+		// Prefix commands and the final Execute share one admission and completion serial.
+		std::vector<FRHIThreadCommand> Prefixes;
 		uint32 BatchCount = 0;
 		uint64 PayloadBytes = 0;
 	};

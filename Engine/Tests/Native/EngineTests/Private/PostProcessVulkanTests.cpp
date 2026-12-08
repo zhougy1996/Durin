@@ -79,7 +79,7 @@ namespace Durin
 				EnqueueRenderCommand("PreparePostProcessDemand", [&](FRHICommandListImmediate& Commands) {
 					++GRenderFrameCounterRenderThread;
 					Commands.SwitchPipeline(ERHIPipeline::Graphics);
-					GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+					Commands.GetExecutor().SubmitBeginFrame();
 					Renderer.BeginFrame_RenderThread(Commands);
 					if (!Output) Output = GDynamicRHI->RHICreateTexture(Commands,
 						FRHITextureCreateDesc::Create2D("PostProcessDemand", 32, 32, Format)
@@ -94,7 +94,7 @@ namespace Durin
 					const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
 					Renderer.PrepareViewFamilyResources(Commands, Durin::FSceneViewFamily(Scene.get(), View), Output, Preparation);
 					EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
-					GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+					Commands.GetExecutor().SubmitEndFrame();
 				});
 				FlushRenderingCommands();
 				if (Preparation.GetProgress().State != ERenderResourcePreparationState::Pending) break;
@@ -106,7 +106,7 @@ namespace Durin
 				EnqueueRenderCommand("DrawPostProcess", [&](FRHICommandListImmediate& Commands) {
 					++GRenderFrameCounterRenderThread;
 					Commands.SwitchPipeline(ERHIPipeline::Graphics);
-					GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+					Commands.GetExecutor().SubmitBeginFrame();
 					Renderer.BeginFrame_RenderThread(Commands);
 					FSceneViewInitOptions View;
 					View.UnconstrainedViewRect.Width = 32;
@@ -122,7 +122,7 @@ namespace Durin
 					EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
 					if (Capture && Outcome.GraphCapture) *Capture = *Outcome.GraphCapture;
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, *Pixels));
-					GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+					Commands.GetExecutor().SubmitEndFrame();
 				});
 				FlushRenderingCommands();
 			}

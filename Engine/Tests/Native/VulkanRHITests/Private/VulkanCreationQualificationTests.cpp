@@ -161,7 +161,7 @@ namespace Durin::VulkanRHI
 				for (uint32 Sample = 0; Sample < Warmup + Samples; ++Sample)
 				{
 					const auto Started = VulkanCreationTimestamp();
-					GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+					Commands.GetExecutor().SubmitBeginFrame();
 					if (!bCompute)
 					{
 						FRHIRenderPassInfo Pass;
@@ -197,7 +197,7 @@ namespace Durin::VulkanRHI
 						SubmitTime += Encoded - Updated;
 					}
 					if (!bCompute) Commands.EndRenderPass();
-					GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+					Commands.GetExecutor().SubmitEndFrame();
 					const auto ReplayStart = VulkanCreationTimestamp();
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 					const auto Finished = VulkanCreationTimestamp();

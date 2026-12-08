@@ -205,10 +205,10 @@ namespace Durin
 					View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 					if (Frame == 0) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Life.Renderer, Cmd, Durin::FSceneViewFamily(Life.Scene->Get(), View), Life.Target));
 					++GRenderFrameCounterRenderThread;
-					GDynamicRHI->RHIBeginFrame_RenderThread(Cmd);
+					Cmd.GetExecutor().SubmitBeginFrame();
 					Life.Renderer.BeginFrame_RenderThread(Cmd);
 					EXPECT_EQ(Life.Renderer.RenderViewFamily_RenderThread(Cmd, Durin::FSceneViewFamily(Life.Scene->Get(), View), Life.Target).Result, ERenderViewResult::Success);
-					GDynamicRHI->RHIEndFrame_RenderThread(Cmd);
+					Cmd.GetExecutor().SubmitEndFrame();
 					RenderTimes[1] = VulkanCreationTimestamp();
 					Cmd.ImmediateFlush(EImmediateFlushType::FlushRHIThread, ERHISubmitFlags::SubmitToGPU);
 					RenderTimes[3] = VulkanCreationTimestamp();

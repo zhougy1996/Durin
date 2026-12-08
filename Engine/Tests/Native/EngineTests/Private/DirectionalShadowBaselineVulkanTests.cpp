@@ -148,7 +148,7 @@ namespace
 			EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate& Commands) {
 				if (FrameNumber) GRenderFrameCounterRenderThread = *FrameNumber;
 				else ++GRenderFrameCounterRenderThread;
-				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitBeginFrame();
 				Renderer.BeginFrame_RenderThread(Commands);
 				Capture(Commands, [&](const FSceneViewFamily& Family, FRHITexture* Target) {
 					const auto& GPUScene = *static_cast<FScene*>(Family.Scene)->GPUScene;
@@ -165,7 +165,7 @@ namespace
 							? ERenderViewResult::RendererResourcesPending : ERenderViewResult::RendererResourcesUnavailable;
 					return Result == ERenderViewResult::Success;
 				});
-				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitEndFrame();
 			});
 			FlushRenderingCommands();
 			if (Result != ERenderViewResult::RendererResourcesPending) break;
@@ -810,9 +810,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 	Durin::EnqueueRenderCommand("ShadowBaselineCapture",
 		[&](Durin::FRHICommandListImmediate& CommandList) {
 			++Durin::GRenderFrameCounterRenderThread;
-			Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+			CommandList.GetExecutor().SubmitBeginFrame();
 			CheckCascadeClearIsolation(CommandList);
-			Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+			CommandList.GetExecutor().SubmitEndFrame();
 			ASSERT_TRUE(Quad->InitResources(CommandList));
 			ASSERT_TRUE(Box->InitResources(CommandList));
 		}
@@ -2231,12 +2231,12 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 					View.Settings.DirectionalShadow.bEnableContactShadows = false;
 					if (Frame == 0) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, View), Target));
 					++Durin::GRenderFrameCounterRenderThread;
-					Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitBeginFrame();
 					Renderer.BeginFrame_RenderThread(CommandList);
 					const auto SubmissionStart = std::chrono::steady_clock::now();
 					ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, View), Target).Result,
 						Durin::ERenderViewResult::Success);
-					Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitEndFrame();
 					if (Frame >= WarmupFrames)
 					{
 						Profile->Submission.push_back(static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - SubmissionStart).count()));
@@ -2261,8 +2261,8 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 			})) break;
 			Durin::EnqueueRenderCommand("ShadowBaselineCapture", [](Durin::FRHICommandListImmediate& Commands) {
 				++Durin::GRenderFrameCounterRenderThread;
-				Durin::GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
-				Durin::GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitBeginFrame();
+				Commands.GetExecutor().SubmitEndFrame();
 			});
 			Durin::FlushRenderingCommands();
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -2418,7 +2418,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 				ASSERT_TRUE(Tests::PrepareQualificationView(Renderer, Commands, Durin::FSceneViewFamily(&Scene, View, Options), Target));
 				auto BeginFrame = [&] {
 					++GRenderFrameCounterRenderThread;
-					GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+					Commands.GetExecutor().SubmitBeginFrame();
 					Renderer.BeginFrame_RenderThread(Commands);
 				};
 				// Pixel readbacks are confined to a separate replay. They would serialize the timing lane.
@@ -2436,7 +2436,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 						ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
 						if (Enabled) EXPECT_TRUE(Pixels == Reference[Frame]) << Frame;
 						else Reference[Frame] = std::move(Pixels);
-						GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+						Commands.GetExecutor().SubmitEndFrame();
 					}
 				}
 				View.bDiscardHistory = false;
@@ -2491,13 +2491,13 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 							Row.Prepared = GLastTelemetry.StaticMesh.PreparedStaticMeshPrimitives;
 							Row.Sections = GLastTelemetry.StaticMesh.PreparedStaticMeshSections;
 						}
-						GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+						Commands.GetExecutor().SubmitEndFrame();
 					}
 					for (int Frame = Count; Frame < Count + 120; ++Frame)
 					{
 						BeginFrame();
 						Poll(Frame);
-						GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+						Commands.GetExecutor().SubmitEndFrame();
 						if (Pending.empty() && Rows.back().Query->GetResult().State == ERHIGPUTimingResultState::Ready) break;
 					}
 					for (int Frame = 0; Frame < Count; ++Frame)

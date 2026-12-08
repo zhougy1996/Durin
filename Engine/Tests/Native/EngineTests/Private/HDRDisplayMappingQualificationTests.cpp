@@ -110,12 +110,12 @@ namespace Durin
 						++Frame)
 					{
 						++GRenderFrameCounterRenderThread;
-						GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+						CommandList.GetExecutor().SubmitBeginFrame();
 						Renderer.BeginFrame_RenderThread(CommandList);
 						EXPECT_EQ(
 							Renderer.RenderViewFamily_RenderThread(CommandList, Family, Target).Result,
 							ERenderViewResult::Success);
-						GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+						CommandList.GetExecutor().SubmitEndFrame();
 					}
 				});
 			FlushRenderingCommands();
@@ -133,8 +133,8 @@ namespace Durin
 				EnqueueRenderCommand("ProfileHDRDisplayMapping",
 					[](FRHICommandListImmediate& CommandList) {
 						++GRenderFrameCounterRenderThread;
-						GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
-						GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+						CommandList.GetExecutor().SubmitBeginFrame();
+						CommandList.GetExecutor().SubmitEndFrame();
 					});
 				FlushRenderingCommands();
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));

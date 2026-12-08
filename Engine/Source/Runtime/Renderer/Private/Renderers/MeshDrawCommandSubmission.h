@@ -31,7 +31,7 @@ namespace Durin::RendererPrivate
 			TMoveOnlyFunction<void(FRHISubCommandList&)> Prepare = {}) -> Tasks::FTask;
 		RENDERER_API auto Dispatch() -> bool;
 		// Mesh recorders guarantee FinishRecording. Attach them before collecting their CPU statistics.
-		auto InsertRecordingPass(FRHICommandList::EChildTranslation Policy) -> void;
+		auto InsertRecordingPass() -> void;
 		auto GetParentCommandList() const -> FRHICommandList& { return Parent; }
 		auto SetViewportAndScissor(FRHICommandList& Commands) const -> void;
 		auto GetCompletePass() const -> const FRHIParallelRenderPassRef& { return CompletePass; }

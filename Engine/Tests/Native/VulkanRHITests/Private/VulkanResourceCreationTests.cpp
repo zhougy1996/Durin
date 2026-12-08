@@ -32,21 +32,27 @@ namespace Durin::VulkanRHI
 		ASSERT_TRUE(Context.GetPresentationTarget());
 		ASSERT_TRUE(RHIInit(Context));
 		if (!IsTaskSchedulerRunning()) ASSERT_TRUE(InitializeTaskScheduler(2));
+		std::atomic<bool> PrefixReplayed = false;
 		struct FRenderingScope
 		{
 			FRenderingScope() { InitRenderingThread(); }
 			~FRenderingScope() { ShutdownRenderingThread(); }
 		} RenderingScope;
 		EXPECT_FALSE(IsInRHIExecutionThread());
+		ENQUEUE_RENDER_COMMAND(RecordViewportPrefix)([&](FRHICommandListImmediate& Commands) {
+			Commands.EnqueueLambda([&] { PrefixReplayed = true; });
+		});
 		auto Viewport = GDynamicRHI->RHICreateViewport({
 			.PresentationTarget = *Context.GetPresentationTarget(),
 			.SizeX = 64, .SizeY = 64,
 			.bAdoptInitializationPresentationCandidate = true});
 		ASSERT_TRUE(Viewport);
+		EXPECT_FALSE(PrefixReplayed.load());
 		GDynamicRHI->RHIResizeViewport(Viewport, 32, 48, false);
 		FIntPoint Extent;
 		ENQUEUE_RENDER_COMMAND(ObserveInlineViewportResize)(
 			[&](FRHICommandListImmediate& Commands) {
+				EXPECT_TRUE(PrefixReplayed.load());
 				CheckRHIExecutionThread();
 				// Force the recorded acquire to outlive the swapchain it was recorded for.
 				Commands.EnqueueLambda([Viewport] {

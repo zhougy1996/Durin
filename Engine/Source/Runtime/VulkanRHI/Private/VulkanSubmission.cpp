@@ -52,9 +52,24 @@ namespace Durin::VulkanRHI
 	auto FVulkanSubmissionCoordinator::SubmitBatch(std::vector<std::unique_ptr<FVulkanPayload>> Payloads) -> void
 	{
 		CheckRHIExecutionThread();
+		SubmitFinalizedBatch(CollectPending(std::move(Payloads)));
+	}
+
+	auto FVulkanSubmissionCoordinator::CollectPending(std::vector<std::unique_ptr<FVulkanPayload>> Payloads)
+		-> std::unique_ptr<FVulkanPlatformCommandBatch>
+	{
 		Payloads.reserve(Payloads.size() + PendingPayloads.size());
 		for (auto& Pending : PendingPayloads) Payloads.push_back(std::move(Pending));
 		PendingPayloads.clear();
+		if (Payloads.empty()) return {};
+		return std::make_unique<FVulkanPlatformCommandBatch>(std::move(Payloads));
+	}
+
+	auto FVulkanSubmissionCoordinator::SubmitFinalizedBatch(std::unique_ptr<FVulkanPlatformCommandBatch> Batch) -> void
+	{
+		CheckRHIExecutionThread();
+		if (!Batch) return;
+		auto& Payloads = Batch->Payloads;
 		std::vector<FVulkanPayload*> Views;
 		for (const auto& Payload : Payloads) Views.push_back(Payload.get());
 		const auto Order = BuildSubmissionOrder(Views);
@@ -190,13 +205,6 @@ namespace Durin::VulkanRHI
 		Device.GetGPUTimingManager().MarkSubmitted(Submitted->TimingQueries);
 	}
 
-	auto FVulkanSubmissionCoordinator::SubmitContext(FVulkanCommandListContext& Context) -> FRHIGPUSyncPointRef
-	{
-		const auto SyncPoint = EnqueueContext(Context);
-		SubmitPendingContexts();
-		return SyncPoint;
-	}
-
 	auto FVulkanSubmissionCoordinator::EnqueueContext(FVulkanCommandListContext& Context) -> FRHIGPUSyncPointRef
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.EnqueueContext");
@@ -215,14 +223,20 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanSubmissionCoordinator::SubmitPendingContexts(FVulkanCommandListContext* CallingContext) -> void
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.SubmitPendingContexts");
+		SubmitFinalizedBatch(FinalizePendingContexts(CallingContext));
+	}
+
+	auto FVulkanSubmissionCoordinator::FinalizePendingContexts(FVulkanCommandListContext* CallingContext)
+		-> std::unique_ptr<FVulkanPlatformCommandBatch>
+	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Submission.FinalizePendingContexts");
 		CheckRHIExecutionThread();
 		std::vector<std::unique_ptr<FVulkanPayload>> Batch;
 		if (CallingContext && CallingContext->HasPendingCommands()) Batch.push_back(CallingContext->Finalize());
 		for (const auto& Queue : Device.GetQueueCapabilities().Queues)
 			if (auto* Context = Device.GetQueueContext(Queue.Id); Context && Context->HasPendingCommands())
 				Batch.push_back(Context->Finalize());
-		SubmitBatch(std::move(Batch));
+		return CollectPending(std::move(Batch));
 	}
 
 	auto FVulkanSubmissionCoordinator::GetAllocationUses(const std::shared_ptr<void>& Owner) const -> FRHIRetirementPrerequisites

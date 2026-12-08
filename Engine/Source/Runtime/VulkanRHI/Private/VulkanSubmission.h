@@ -4,6 +4,7 @@
 #include "VulkanRHIAPI.h"
 
 #include "RHI.h"
+#include "RHIContext.h"
 
 #include "VulkanPlatform.h"
 
@@ -66,6 +67,13 @@ namespace Durin::VulkanRHI
 
 	};
 
+	struct FVulkanPlatformCommandBatch final : IRHIPlatformCommandBatch
+	{
+		explicit FVulkanPlatformCommandBatch(std::vector<std::unique_ptr<FVulkanPayload>>&& InPayloads)
+			: Payloads(std::move(InPayloads)) {}
+		std::vector<std::unique_ptr<FVulkanPayload>> Payloads;
+	};
+
 	// Runs on the RHI thread and owns the native submission boundary.
 	class FVulkanSubmissionCoordinator
 	{
@@ -75,13 +83,15 @@ namespace Durin::VulkanRHI
 		VULKANRHI_API auto DiscardPending() -> void;
 		VULKANRHI_API auto Submit(std::unique_ptr<FVulkanPayload> Payload) -> FRHIGPUSyncPointRef;
 		VULKANRHI_API auto SubmitBatch(std::vector<std::unique_ptr<FVulkanPayload>> Payloads) -> void;
-		VULKANRHI_API auto SubmitContext(FVulkanCommandListContext& Context) -> FRHIGPUSyncPointRef;
+		auto FinalizePendingContexts(FVulkanCommandListContext* CallingContext) -> std::unique_ptr<FVulkanPlatformCommandBatch>;
+		auto SubmitFinalizedBatch(std::unique_ptr<FVulkanPlatformCommandBatch> Batch) -> void;
 		VULKANRHI_API auto SubmitPendingContexts(FVulkanCommandListContext* CallingContext = nullptr) -> void;
 		VULKANRHI_API auto GetAllocationUses(const std::shared_ptr<void>& Owner) const -> FRHIRetirementPrerequisites;
 		VULKANRHI_API auto WaitForAllocation(const std::weak_ptr<void>& Owner) -> void;
 		// Only sealed work is eligible; failure leaves recordings and pending ownership intact.
 		VULKANRHI_API auto TrySubmitPendingAllocation(const std::weak_ptr<void>& Owner, const FRHIGPUSyncPointRef& LatestUse) -> bool;
 	private:
+		auto CollectPending(std::vector<std::unique_ptr<FVulkanPayload>> Payloads) -> std::unique_ptr<FVulkanPlatformCommandBatch>;
 		auto BuildSubmissionOrder(const std::vector<FVulkanPayload*>& Payloads) -> std::vector<size_t>;
 		auto SubmitNative(std::unique_ptr<FVulkanPayload> Payload) -> void;
 		FVulkanDevice& Device;

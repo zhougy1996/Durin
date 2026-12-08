@@ -40,11 +40,11 @@ namespace Durin::Tests::Water
 		explicit FGeometryQualificationFrame(Durin::FRHICommandListImmediate& InCommands) : Commands(InCommands)
 		{
 			++Durin::GRenderFrameCounterRenderThread;
-			Durin::GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+			Commands.GetExecutor().SubmitBeginFrame();
 		}
 		~FGeometryQualificationFrame()
 		{
-			Durin::GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+			Commands.GetExecutor().SubmitEndFrame();
 		}
 	private:
 		Durin::FRHICommandListImmediate& Commands;

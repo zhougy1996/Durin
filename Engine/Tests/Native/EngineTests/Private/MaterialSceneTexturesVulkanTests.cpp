@@ -100,7 +100,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 		{
 			const bool Depth = MaterialMode == 1 || MaterialMode == 5;
 			SCOPED_TRACE(std::format("extent {} mode {} reversed {} clear {}", Extent, MaterialMode, Reversed, Clear));
-			++GRenderFrameCounterRenderThread; GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+			++GRenderFrameCounterRenderThread; Commands.GetExecutor().SubmitBeginFrame();
 			const auto Input0 = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D("MaterialInput0", Extent, Extent, EPixelFormat::RGBA16_FLOAT)
 				.SetFlags(ETextureCreateFlags::ShaderResource | ETextureCreateFlags::DestinationCopy)); ASSERT_TRUE(Input0);
 			std::vector<uint16> Pixels(Extent*Extent*4);
@@ -193,7 +193,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 				EXPECT_NEAR(Channel(0),Depth ? Device : (MaterialMode == 2 ? 4.f : MaterialMode == 3 ? 3.5f : MaterialMode == 4 ? 2.f : float(X+2))/Extent,.002f);
 				EXPECT_NEAR(Channel(1),Depth ? (Clear ? 0.f : 1.1f/(.35f+(Reversed ? -.1f : .1f)*(MaterialMode == 5 ? .25f : (float(X)+.5f)/2.f-1.f))) : (MaterialMode == 2 ? 3.f : MaterialMode == 3 ? 2.5f : MaterialMode == 4 ? 4.f : float(Y+1))/Extent,.01f);
 				EXPECT_NEAR(Channel(2),Depth ? (Clear ? 0.f : 1.f) : .25f,.002f); EXPECT_NEAR(Channel(3),.5f,.002f); }
-			GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+			Commands.GetExecutor().SubmitEndFrame();
 		}
 		Allocator.Release_RenderThread(); Geometry.ReleaseResources_RenderThread();
 	}); FlushRenderingCommands();

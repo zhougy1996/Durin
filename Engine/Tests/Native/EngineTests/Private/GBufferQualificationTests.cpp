@@ -660,12 +660,12 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 					.bEnableGBuffer = true});
 				ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&SpecularAAScene, View), Target));
 				++Durin::GRenderFrameCounterRenderThread;
-				Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitBeginFrame();
 				Renderer.BeginFrame_RenderThread(CommandList);
 				EXPECT_EQ(
 					Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&SpecularAAScene, View), Target).Result,
 					Durin::ERenderViewResult::Success);
-				Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitEndFrame();
 			});
 		Durin::FlushRenderingCommands();
 		Durin::SetGBufferCaptureSink(nullptr);
@@ -742,13 +742,13 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 					View.Settings.PostProcess.bEnableFXAA = bEnableFXAA;
 					ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&SpecularAAScene, View, Durin::FSceneViewRenderOptions{}), Target));
 					++Durin::GRenderFrameCounterRenderThread;
-					Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitBeginFrame();
 					Renderer.BeginFrame_RenderThread(CommandList);
 					EXPECT_EQ(
 						Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&SpecularAAScene, View, Durin::FSceneViewRenderOptions{}), Target).Result,
 						Durin::ERenderViewResult::Success);
 					ReadColorTexture(CommandList, Target, Frames[FrameIndex]);
-					Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitEndFrame();
 				}
 			});
 		Durin::FlushRenderingCommands();
@@ -884,10 +884,10 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			{
 				if (Frame == 0) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, View), Target));
 				++Durin::GRenderFrameCounterRenderThread;
-				Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitBeginFrame();
 				Renderer.BeginFrame_RenderThread(CommandList);
 				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, View), Target).Result, Durin::ERenderViewResult::Success);
-				Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitEndFrame();
 			}
 		}
 	);
@@ -912,8 +912,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		Durin::EnqueueRenderCommand("GBufferQualification",
 			[](Durin::FRHICommandListImmediate& CommandList) {
 				++Durin::GRenderFrameCounterRenderThread;
-				Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
-				Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitBeginFrame();
+				CommandList.GetExecutor().SubmitEndFrame();
 			}
 		);
 		Durin::FlushRenderingCommands();
@@ -1043,10 +1043,10 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			{
 				if (Frame == 0) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, View), Target));
 				++Durin::GRenderFrameCounterRenderThread;
-				Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitBeginFrame();
 				Renderer.BeginFrame_RenderThread(CommandList);
 				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, View), Target).Result, Durin::ERenderViewResult::Success);
-				Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitEndFrame();
 			}
 		}
 	);
@@ -1073,8 +1073,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		Durin::EnqueueRenderCommand("GBufferQualification",
 			[](Durin::FRHICommandListImmediate& CommandList) {
 				++Durin::GRenderFrameCounterRenderThread;
-				Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
-				Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitBeginFrame();
+				CommandList.GetExecutor().SubmitEndFrame();
 			}
 		);
 		Durin::FlushRenderingCommands();
@@ -1206,10 +1206,10 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 					.bEnableGroundTruthAmbientOcclusion = true});
 				ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, View), Target));
 				++Durin::GRenderFrameCounterRenderThread;
-				Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitBeginFrame();
 				Renderer.BeginFrame_RenderThread(CommandList);
 				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, View), Target).Result, Durin::ERenderViewResult::Success);
-				Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitEndFrame();
 			}
 		);
 		Durin::FlushRenderingCommands();
@@ -1407,10 +1407,10 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 						bEnableProductionAsyncCompute;
 					if (Frame == 0) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, View, RenderOptions), Target));
 					++Durin::GRenderFrameCounterRenderThread;
-					Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitBeginFrame();
 					Renderer.BeginFrame_RenderThread(CommandList);
 					EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, View, RenderOptions), Target).Result, Durin::ERenderViewResult::Success);
-					Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitEndFrame();
 				}
 				if (OutputPixels != nullptr)
 					ReadColorTexture(CommandList, Target, *OutputPixels);
@@ -1431,8 +1431,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			Durin::EnqueueRenderCommand("GBufferQualification",
 				[](Durin::FRHICommandListImmediate& CommandList) {
 					++Durin::GRenderFrameCounterRenderThread;
-					Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
-					Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitBeginFrame();
+					CommandList.GetExecutor().SubmitEndFrame();
 				}
 			);
 			Durin::FlushRenderingCommands();
@@ -1962,10 +1962,10 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			{
 				if (Frame == 0) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, View, Options), Target));
 				++Durin::GRenderFrameCounterRenderThread;
-				Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitBeginFrame();
 				Renderer.BeginFrame_RenderThread(CommandList);
 				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, View, Options), Target).Result, Durin::ERenderViewResult::Success);
-				Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitEndFrame();
 			}
 		}
 	);
@@ -2001,10 +2001,10 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			Durin::FSceneViewRenderOptions Options;
 			ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, View, Options), Target));
 			++Durin::GRenderFrameCounterRenderThread;
-			Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+			CommandList.GetExecutor().SubmitBeginFrame();
 			Renderer.BeginFrame_RenderThread(CommandList);
 			EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, View, Options), Target).Result, Durin::ERenderViewResult::Success);
-			Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+			CommandList.GetExecutor().SubmitEndFrame();
 			EXPECT_EQ(
 				GLastTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionAttemptedViews, 0u
 			);
@@ -2023,10 +2023,10 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 				Options.GroundTruthAmbientOcclusionDebugMode = Mode;
 				ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, View, Options), Target));
 				++Durin::GRenderFrameCounterRenderThread;
-				Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitBeginFrame();
 				Renderer.BeginFrame_RenderThread(CommandList);
 				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, View, Options), Target).Result, Durin::ERenderViewResult::Success);
-				Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitEndFrame();
 			}
 		}
 	);
@@ -2068,10 +2068,10 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			Durin::FSceneViewRenderOptions Options;
 			ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, View, Options), Target));
 			++Durin::GRenderFrameCounterRenderThread;
-			Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+			CommandList.GetExecutor().SubmitBeginFrame();
 			Renderer.BeginFrame_RenderThread(CommandList);
 			EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, View, Options), Target).Result, Durin::ERenderViewResult::Success);
-			Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+			CommandList.GetExecutor().SubmitEndFrame();
 		}
 	);
 	Durin::FlushRenderingCommands();
@@ -2124,11 +2124,11 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 				Options.bEnableGPUCulling = bEnableGPUCulling;
 				ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&GPUCullingScene, View, Options), Target));
 				++Durin::GRenderFrameCounterRenderThread;
-				Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitBeginFrame();
 				Renderer.BeginFrame_RenderThread(CommandList);
 				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&GPUCullingScene, View, Options), Target).Result,
 					Durin::ERenderViewResult::Success);
-				Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+				CommandList.GetExecutor().SubmitEndFrame();
 				(bEnableGPUCulling ? IndirectGPUCullingTelemetry
 					: DirectGPUCullingTelemetry) = GLastTelemetry;
 			}
@@ -2277,11 +2277,11 @@ TEST(FGBufferQualificationTests, ProfilesBloomAlongSubpixelCameraTrack)
 				const double Offset = double(Pose) / 4.0 - 2.0;
 				View.ViewMatrix = Math::TranslationMatrix(FVector3{2.0 * Offset / TimingWidth, Offset / TimingHeight, 0.0});
 				++GRenderFrameCounterRenderThread;
-				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitBeginFrame();
 				Renderer.BeginFrame_RenderThread(Commands);
 				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(Scene.Get(), View), Target).Result, ERenderViewResult::Success);
 				if (Pixels) ReadColorTexture(Commands, Target, *Pixels);
-				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitEndFrame();
 			};
 			for (uint32 Frame = 0; Frame < WarmupFrames; ++Frame)
 				RenderFrame(Frame % CaptureFrames, nullptr);

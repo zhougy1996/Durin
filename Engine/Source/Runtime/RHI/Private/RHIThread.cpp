@@ -4,7 +4,7 @@
 #include "CoreGlobals.h"
 #include "Profiling/Profiling.h"
 #include "Threading/Private/NamedTaskThread.h"
-#include "Threading/TaskRuntime.h"
+#include "Threading/Task.h"
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
 
@@ -30,6 +30,7 @@ namespace Durin
 		bool bStoppedPermanently = false;
 		ERHIThreadAdmissionState AdmissionState = ERHIThreadAdmissionState::Stopped;
 		std::shared_ptr<Private::FNamedTaskThread> Queue;
+		Tasks::FTask DispatchTail;
 		uint64 LastSubmittedSerial = 0;
 		uint64 CompletedSerial = 0;
 		uint64 OutstandingEntryCount = 0;
@@ -42,6 +43,26 @@ namespace Durin
 		bool bConsumerReady = false;
 		mutable std::mutex Mutex;
 		mutable std::condition_variable CompletionCV;
+
+		// Called under the serial admission lock. Chain insertion into the native FIFO
+		// so that independent named RHI tasks can run while a recording is unpublished.
+		auto Dispatch(Tasks::FTask Recording, TMoveOnlyFunction<void()> Command) -> void
+		{
+			std::array<Tasks::FTask, 2> Prerequisites;
+			size_t Count = 0;
+			if (DispatchTail.IsValid() && !DispatchTail.IsCompleted()) Prerequisites[Count++] = DispatchTail;
+			if (Recording.IsValid() && !Recording.IsCompleted()) Prerequisites[Count++] = std::move(Recording);
+			if (!Count)
+			{
+				DispatchTail = {};
+				Queue->EnqueueCommand(std::move(Command));
+				return;
+			}
+			DispatchTail = Tasks::Launch("RHI.DispatchPublishedLists",
+				[Queue = Queue, Command = std::move(Command)]() mutable {
+					Queue->EnqueueCommand(std::move(Command));
+				}, std::span(Prerequisites).first(Count), Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
+		}
 
 		auto BeginDrain() -> void
 		{
@@ -83,7 +104,7 @@ namespace Durin
 				{
 					std::lock_guard Lock(State.Mutex);
 					if (State.AdmissionState == ERHIThreadAdmissionState::Draining &&
-						State.Queue->PrepareWait() == Observed && !State.Queue->MainWorkCount()) break;
+						!State.OutstandingEntryCount && State.Queue->PrepareWait() == Observed && !State.Queue->MainWorkCount()) break;
 				}
 				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Consumer.IdleWait");
 				State.Queue->Wait(Observed);
@@ -207,7 +228,11 @@ namespace Durin
 			State->PeakOutstandingBatchCount, State->OutstandingBatchCount);
 		State->PeakOutstandingPayloadBytes = std::max(
 			State->PeakOutstandingPayloadBytes, State->OutstandingPayloadBytes);
-		State->Queue->EnqueueCommand([Owner = State.get(), Serial, Entry = std::move(Work)]() mutable {
+		for (auto& Prefix : Work.Prefixes)
+			State->Dispatch(std::move(Prefix.Recording), std::move(Prefix.Execute));
+		Work.Prefixes.clear();
+		auto FinalRecording = std::move(Work.Recording);
+		auto Command = [Owner = State.get(), Serial, Entry = std::move(Work)]() mutable {
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Consumer.Execute");
 				DURIN_PROFILE_CPU_ZONE_TEXT(std::format("serial={} batches={} payloadBytes={}", Serial, Entry.BatchCount, Entry.PayloadBytes));
@@ -230,7 +255,8 @@ namespace Durin
 					Owner->Queue->CloseAdmission();
 			}
 			Owner->CompletionCV.notify_all();
-		});
+		};
+		State->Dispatch(std::move(FinalRecording), std::move(Command));
 		// std::function's moved-from state is valid but otherwise unspecified.
 		// Make accepted submission ownership explicit on every standard library.
 		Work = {};

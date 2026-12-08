@@ -1596,7 +1596,7 @@ namespace
 		explicit FGeometryQualificationFrame(Durin::FRHICommandListImmediate& InCommands) : Commands(InCommands)
 		{
 			++Durin::GRenderFrameCounterRenderThread;
-			Durin::GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+			Commands.GetExecutor().SubmitBeginFrame();
 		}
 		~FGeometryQualificationFrame()
 		{
@@ -1605,7 +1605,7 @@ namespace
 			Durin::SetHDRSceneColorCaptureSink(nullptr);
 			Durin::SetShadowDepthCaptureSink(nullptr);
 			Durin::SetViewRenderTelemetrySink(nullptr);
-			Durin::GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+			Commands.GetExecutor().SubmitEndFrame();
 		}
 	private:
 		Durin::FRHICommandListImmediate& Commands;
@@ -1715,7 +1715,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, DepthReadbackConsumesHostPreparedS
 	InitRenderingThread();
 	EnqueueRenderCommand("InitializePreparedStaticMeshResources", [](FRHICommandListImmediate& Commands) {
 		++GRenderFrameCounterRenderThread;
-		GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+		Commands.GetExecutor().SubmitBeginFrame();
 		for (bool Array : {false, true})
 		{
 			auto Desc = Array ? FRHITextureCreateDesc::Create2DArray("PreparedShadowInput")
@@ -1747,7 +1747,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, DepthReadbackConsumesHostPreparedS
 				EXPECT_FLOAT_EQ(Value, 0.25f);
 			}
 		}
-		GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+		Commands.GetExecutor().SubmitEndFrame();
 	});
 	FlushRenderingCommands();
 	ShutdownRenderingThread();
@@ -5001,7 +5001,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroundA
 		{
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 				++GRenderFrameCounterRenderThread;
-				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitBeginFrame();
 				LastMap = Renderer.RenderHitProxies(Commands, &Scene, Request);
 				if (bSubmitDuplicate)
 				{
@@ -5011,7 +5011,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, HitProxyIdsRespectDepthBackgroundA
 					SameFrameMap = Renderer.RenderHitProxies(Commands, &Scene, Uncached);
 				}
 
-				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitEndFrame();
 			});
 			FlushRenderingCommands();
 			if (LastMap && (!bSubmitDuplicate || (DuplicateMap && SameFrameMap))) break;

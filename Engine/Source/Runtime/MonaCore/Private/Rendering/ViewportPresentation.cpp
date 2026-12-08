@@ -3,10 +3,10 @@
 
 namespace Durin
 {
-	auto EndDrawingViewportWithReceipts(FRHICommandListBase& Commands,
+	auto EndDrawingViewportWithReceipts(FRHICommandListImmediate& Commands,
 		const FViewportRHIRef& Viewport, bool bPresent, FConsumedViewportOutputs Outputs) -> void
 	{
-		if (!bPresent || Outputs.empty()) return Commands.EndDrawingViewport(Viewport, bPresent, false);
+		if (!bPresent || Outputs.empty()) return Commands.GetExecutor().EndDrawingViewport(Viewport, bPresent, false);
 		struct FObservation
 		{
 			uint64 Before = 0;
@@ -16,7 +16,7 @@ namespace Durin
 		Observation->Outputs = std::move(Outputs);
 		const size_t PayloadBytes = sizeof(FObservation) + Observation->Outputs.capacity() * sizeof(FConsumedViewportOutputs::value_type);
 		Commands.EnqueueLambda([Observation, Viewport] { Observation->Before = Viewport->GetPresentationSerial(); }, PayloadBytes);
-		Commands.EndDrawingViewport(Viewport, true, false);
+		Commands.GetExecutor().EndDrawingViewport(Viewport, true, false);
 		Commands.EnqueueLambda([Observation, Viewport] {
 			if (Viewport->GetPresentationSerial() > Observation->Before)
 				for (const auto& [Receipt, Generation] : Observation->Outputs) Receipt->RecordPresented(Generation, Viewport);

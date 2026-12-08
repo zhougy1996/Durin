@@ -32,7 +32,8 @@ namespace Durin::Testing
 	{
 	public:
 		auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void override {  }
-		auto RHISubmitCommands() -> void override {  }
+		auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override { return {}; }
+		auto RHISubmitCommandLists(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override {  }
 		auto RHIEndFrame() -> void override {  }
 		auto RHIBeginDiagnosticRegion(std::string_view Name) -> void override {  }
 		auto RHIEndDiagnosticRegion() -> void override {  }
@@ -53,11 +54,11 @@ namespace Durin::Testing
 		auto RHICopyBufferToTexture(FRHIBuffer* Source, FRHITexture* Destination, std::span<const FRHIBufferTextureCopyRegion> Regions) -> void override {  }
 		auto RHICopyTextureToBuffer(FRHITexture* Source, FRHIBuffer* Destination, std::span<const FRHIBufferTextureCopyRegion> Regions) -> void override {  }
 		auto RHICopyTexture(FRHITexture* Source, FRHITexture* Destination, std::span<const FRHITextureCopyRegion> Regions) -> void override {  }
-		auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data) -> void override {  }
+		auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data, FSubmitPendingCommands&) -> void override {  }
 		auto RHIInitializeTexture(FRHITexture* Texture) -> void override {  }
-		auto RHIUpdateTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, const FUpdateTextureRegion2D& UpdateRegion, uint32 SourcePitch, FByteView SourceData) -> void override {  }
-		auto RHIUpdateTexture3D(FRHITexture* Texture, uint32 MipIndex, const FUpdateTextureRegion3D& UpdateRegion, uint32 SourceRowPitch, uint32 SourceDepthPitch, FByteView SourceData) -> void override {  }
-		auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, FByteBuffer& OutData) -> bool override { return false; }
+		auto RHIUpdateTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, const FUpdateTextureRegion2D& UpdateRegion, uint32 SourcePitch, FByteView SourceData, FSubmitPendingCommands&) -> void override {  }
+		auto RHIUpdateTexture3D(FRHITexture* Texture, uint32 MipIndex, const FUpdateTextureRegion3D& UpdateRegion, uint32 SourceRowPitch, uint32 SourceDepthPitch, FByteView SourceData, FSubmitPendingCommands&) -> void override {  }
+		auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, FByteBuffer& OutData, FSubmitPendingCommands&) -> bool override { return false; }
 
 		auto RHIBlockUntilGPUIdle() -> void override { ++GPUIdleWaits; }
 		uint32 GPUIdleWaits = 0;
@@ -67,7 +68,7 @@ namespace Durin::Testing
 		{ ShaderResources.assign(Parameters.begin(), Parameters.end()); }
 		auto RHIDraw(const FRHIDrawArguments& Arguments) -> void override {  }
 		auto RHIDrawIndexed(const FRHIDrawIndexedArguments& Arguments) -> void override {  }
-		auto RHIEnqueueBufferReadback(FRHIBuffer*, uint32, uint32, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override
+		auto RHIEnqueueBufferReadback(FRHIBuffer*, uint32, uint32, std::shared_ptr<RHIPrivate::FReadbackState> Request, FSubmitPendingCommands&) -> void override
 		{ Pending = std::move(Request); }
 		std::shared_ptr<RHIPrivate::FReadbackState> Pending;
 	};

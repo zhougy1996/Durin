@@ -151,6 +151,9 @@ namespace Durin::VulkanRHI
 
 		auto ClearDescriptorSetCache() -> void;
 
+		// Transfer only reusable native descriptor snapshots between serial primary encoders.
+		auto ExchangeDescriptorCache(FVulkanPendingGraphicsState& Other) -> void;
+
 		// Removes non-owning state before a graphics PSO can be deleted or its
 		// address reused by a later pipeline.
 		auto NotifyDeletedPipeline(

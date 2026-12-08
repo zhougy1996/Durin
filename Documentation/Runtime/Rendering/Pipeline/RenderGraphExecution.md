@@ -172,8 +172,7 @@ graph or command owner releases them.
 An `AddPass` callback can take the command list alone or also receive the frozen typed parameters.
 To use parameters from a command-list-only callback, capture a const pointer to the submitted allocation by value.
 An `FRHICommandList&` callback receives an owned list. An immediate-only callback records on the immediate list. Resource references resolve through `GetRHI()` in the current pass recording scope. Its callback must close every render pass,
-diagnostic region and timing query; the graph seals and queues the list only after
-the callback returns successfully. The list owns captured command resources after
+diagnostic region and timing query; the recorder seals the list after the callback returns successfully. The list owns captured command resources after
 builder destruction. An exception during recording is fatal.
 Each owned-list callback must support concurrent CPU recording. It may read frozen parameters and resources, but cannot mutate renderer caches, global telemetry
 or graph metadata, launch child tasks, or depend on RHI/owner-thread progress.
@@ -181,14 +180,15 @@ Eligible consecutive callbacks form waves of at most eight. Within a wave, logic
 GPU texture/buffer hazards preserve replay order without serializing recording.
 Deduplicated edges retain CPU authority even when another GPU cause upgrades
 retention. Immediate callbacks and buffer upload batches also cut waves. Single-pass waves and unavailable
-schedulers run inline. The render thread prepares and dispatches a wave at graph
-entry or after the preceding pass or upload batch releases its resources.
-`RDG.DispatchRecordingWave` covers resource preparation and task launch.
-Workers can record while the render thread emits batch commands and pass barriers.
-`RDG.WaitForFirstRecordedPass` measures the wait for the first command list in
-each parallel wave, including the ready case. Worker results are joined and queued
-individually in pass order, so a ready prefix can dispatch while later callbacks
-are still recording.
+schedulers run inline. The render thread prepares and launches each wave before
+assembling its pass commands. `RDG.DispatchRecordingWave` covers resource
+preparation and task launch. Workers can record while the render thread emits
+batch commands and pass barriers. RDG registers each recording task with the RHI
+executor in compiled pass order. Dispatch can admit a wave before its first list
+finishes, and the executor can translate a ready prefix while later workers record.
+At the wave boundary, `RDG.WaitForRecordingWave` measures the wait for its
+recorders. The render thread then publishes draw counts and releases last-use
+resources in compiled order before the next wave, immediate callback, or extraction.
 Queued command payloads retain their owners independently of
 the graph and release them when replay storage retires.
 With a threaded RHI executor and physical queue capabilities, recording dispatches

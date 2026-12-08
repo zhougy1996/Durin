@@ -209,7 +209,7 @@ namespace
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 					ASSERT_TRUE(Target);
 					++GRenderFrameCounterRenderThread;
-					GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+					Commands.GetExecutor().SubmitBeginFrame();
 					Renderer->BeginFrame_RenderThread(Commands);
 					FSceneViewFamily Family(Engine->GetMainScene(), View);
 					Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
@@ -223,7 +223,7 @@ namespace
 					else
 						Result = State == ERenderResourcePreparationState::Pending
 							? ERenderViewResult::RendererResourcesPending : ERenderViewResult::RendererResourcesUnavailable;
-					GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+					Commands.GetExecutor().SubmitEndFrame();
 					if (Result == ERenderViewResult::Success)
 						GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels);
 				});
@@ -291,7 +291,7 @@ namespace
 			// The real editor encloses input-triggered hit-proxy work in its RHI frame.
 			ENQUEUE_RENDER_COMMAND(BeginRoadPickFrame)([](FRHICommandListImmediate& Commands) {
 				++GRenderFrameCounterRenderThread;
-				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitBeginFrame();
 			});
 			FLevelEditorViewportInput Click;
 			Click.bRequestSelection = true;
@@ -299,7 +299,7 @@ namespace
 			Click.MousePosition = Pixel;
 			Modes.Tick(ModeHost, Client, PickingView, Click, nullptr);
 			ENQUEUE_RENDER_COMMAND(EndRoadPickFrame)([](FRHICommandListImmediate& Commands) {
-				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitEndFrame();
 			});
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
 			do

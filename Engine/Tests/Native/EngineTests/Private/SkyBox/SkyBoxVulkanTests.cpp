@@ -63,12 +63,12 @@ namespace
 		{
 			++Durin::GRenderFrameCounterRenderThread;
 			Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
-			Durin::GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+			Commands.GetExecutor().SubmitBeginFrame();
 		}
 		~FSkyValidationFrame()
 		{
 			Durin::SetViewRenderTelemetrySink(nullptr);
-			Durin::GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+			Commands.GetExecutor().SubmitEndFrame();
 		}
 	private:
 		Durin::FRHICommandListImmediate& Commands;
@@ -217,7 +217,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 	auto& Scene = static_cast<Durin::FScene&>(*SceneOwner);
 	Durin::EnqueueRenderCommand("BeginSkyBoxValidationFrame", [](Durin::FRHICommandListImmediate& CommandList) {
 		CommandList.SwitchPipeline(Durin::ERHIPipeline::Graphics);
-		Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+		CommandList.GetExecutor().SubmitBeginFrame();
 	});
 	Durin::FModuleTestHarness RendererLifecycle("SkyBoxRendererTest");
 	RendererLifecycle.Start(Renderer);
@@ -305,7 +305,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 	std::optional<Durin::FViewEnvironmentOverride> Environment = Durin::FViewEnvironmentOverride{.TextureReference = CubeReference};
 
 	Durin::EnqueueRenderCommand("EndSkyBoxValidationSetupFrame", [](Durin::FRHICommandListImmediate& CommandList) {
-		Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+		CommandList.GetExecutor().SubmitEndFrame();
 	});
 	Durin::FlushRenderingCommands();
 	EXPECT_TRUE(BackloggedViewportWeak.expired());
@@ -574,7 +574,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			Single.RenderTarget = Color;
 			ENQUEUE_RENDER_COMMAND(BeginSingleViewTestFrame)([](FRHICommandListImmediate& Commands) {
 				++GRenderFrameCounterRenderThread;
-				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitBeginFrame();
 			});
 			Renderer.BeginRenderingViewFamily(std::move(Single), [&](FSceneViewFamilyResult Outcome) {
 				++Finishes;
@@ -586,7 +586,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 				FByteBuffer Pixels;
 				EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Color, 0, 0, Pixels));
 				EXPECT_EQ(Pixels, Result->PrincipalAxes.front());
-				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitEndFrame();
 			});
 			FlushRenderingCommands();
 			EXPECT_EQ(Finishes, 1u);
@@ -633,7 +633,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			FViewFamilyOutput Output;
 			Output.AcquireOutput = [&](FRHICommandListImmediate& Commands) {
 				++GRenderFrameCounterRenderThread;
-				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitBeginFrame();
 				if (SplitTarget) return SplitTarget;
 				SplitTarget = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D(
 					"SplitScreenValidation", 34, 17, EPixelFormat::SRGBA8_UNORM)
@@ -657,7 +657,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 					AddSceneView(std::move(View));
 				}
 				Output.FinishOutput = [Count](FRHICommandListImmediate& Commands, FRHITexture*, FSceneViewFamilyResult Outcome) {
-					GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+					Commands.GetExecutor().SubmitEndFrame();
 					EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
 					ASSERT_TRUE(Outcome.GraphCapture);
 					EXPECT_EQ(std::ranges::count_if(Outcome.GraphCapture->Passes, [](const auto& Pass) {
@@ -764,7 +764,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 				else ADD_FAILURE() << "Expected one shared family graph capture";
 				if (Outcome.Result == ERenderViewResult::Success)
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, SplitPixels));
-				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitEndFrame();
 			};
 			Renderer.BeginRenderingViewFamily(Family, Output);
 			FlushRenderingCommands();
@@ -801,7 +801,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 					EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
 					FByteBuffer Pixels;
 					const bool bRead = GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels);
-					GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+					Commands.GetExecutor().SubmitEndFrame();
 					ASSERT_TRUE(bRead);
 					ASSERT_EQ(Pixels.size(), 34u * 17u * 4u);
 					const auto& Reference = bGrid ? WithGrid : Plain;
@@ -1054,7 +1054,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 				for (size_t Row = 0; Row < 17; ++Row)
 					EXPECT_TRUE(std::ranges::equal(std::span(AfterFailure).subspan(Row * 34 * 4, 17 * 4),
 						std::span(HealthyLeft).subspan(Row * 17 * 4, 17 * 4))) << Row;
-				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitEndFrame();
 				SplitTarget = {};
 			};
 			Renderer.BeginRenderingViewFamily(std::move(Family), std::move(Output));
@@ -1524,14 +1524,14 @@ TEST_F(FSkyBoxVulkanTests, PreservesSplitViewDepthOcclusionAcrossBufferGrowth)
 		FViewFamilyOutput Output;
 		Output.AcquireOutput = [&](FRHICommandListImmediate& Commands) {
 			++GRenderFrameCounterRenderThread;
-			GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+			Commands.GetExecutor().SubmitBeginFrame();
 			return SplitTarget;
 		};
 		Output.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
 			EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
 			if (Outcome.Result == ERenderViewResult::Success)
 				EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, SplitPixels));
-			GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+			Commands.GetExecutor().SubmitEndFrame();
 		};
 		// The first overlay ends a render pass covering the full shared depth attachment.
 		// Both halves must still reject the part of the point behind the opaque triangle.
@@ -1613,7 +1613,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
         bool Previous = IsRHIGPUTimingSamplingEnabled();
         ~FRestoreSampling() { SetRHIGPUTimingSamplingEnabled(Previous); }
     } RestoreSampling;
-    EnqueueRenderCommand("BeginSkySetup",[](FRHICommandListImmediate& Cmd) { GDynamicRHI->RHIBeginFrame_RenderThread(Cmd); });
+    EnqueueRenderCommand("BeginSkySetup",[](FRHICommandListImmediate& Cmd) { Cmd.GetExecutor().SubmitBeginFrame(); });
     auto SceneOwner=Renderer.CreateScene();
     auto& Scene=static_cast<FScene&>(*SceneOwner);
     auto* World=NewObject<DWorld>();
@@ -1639,14 +1639,14 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
     ASSERT_TRUE(Sky.Material->SetScalarParameterValue("ExposureEV", 4));
     Light->SetSource(ESkyLightSourceMode::CapturedSky,nullptr);
     Light->SetRefreshPolicy(true,60.0f);
-    EnqueueRenderCommand("EndSkySetup",[](FRHICommandListImmediate& Cmd) { GDynamicRHI->RHIEndFrame_RenderThread(Cmd); });
+    EnqueueRenderCommand("EndSkySetup",[](FRHICommandListImmediate& Cmd) { Cmd.GetExecutor().SubmitEndFrame(); });
     FlushRenderingCommands();
     bool Ready=false;
     uint64 Revision=0;
     uint64 PublishedRequest=0;
     FByteBuffer Before,After;
     const auto Pump=[&](bool Read, bool TickWorlds = true) {
-        EnqueueRenderCommand("BeginSkyTick",[](FRHICommandListImmediate& Cmd) { ++GRenderFrameCounterRenderThread; GDynamicRHI->RHIBeginFrame_RenderThread(Cmd); });
+        EnqueueRenderCommand("BeginSkyTick",[](FRHICommandListImmediate& Cmd) { ++GRenderFrameCounterRenderThread; Cmd.GetExecutor().SubmitBeginFrame(); });
         if (TickWorlds)
         {
             World->Tick({.DeltaSeconds=0.02f});
@@ -1665,7 +1665,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
                 EXPECT_EQ(G.Irradiance->GetSizeX(),16u);
                 if (Read && G.Radiance) EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd,G.Radiance,0,4,After));
             }
-            GDynamicRHI->RHIEndFrame_RenderThread(Cmd);
+            Cmd.GetExecutor().SubmitEndFrame();
         });
         FlushRenderingCommands();
     };
@@ -1777,7 +1777,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
         Sky.SetRadianceColors({0,0,0},{0,0,0},{0,0,0},{16,8,4});
         ASSERT_TRUE(WaitForSelectedSkyCapture());
         EnqueueRenderCommand("ValidateSkyHotspot",[&](FRHICommandListImmediate& Cmd) {
-            GDynamicRHI->RHIBeginFrame_RenderThread(Cmd);
+            Cmd.GetExecutor().SubmitBeginFrame();
             const auto& G=*Scene.SkyLighting->Published;
             FByteBuffer Pixels;
             EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd,G.Irradiance,0,4,Pixels));
@@ -1794,7 +1794,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
             EXPECT_GT(Peaks[2],Peaks[4]);
             EXPECT_GT(Peaks[4],Peaks[7]);
             EXPECT_LT(Peaks[7],3.f);
-            GDynamicRHI->RHIEndFrame_RenderThread(Cmd);
+            Cmd.GetExecutor().SubmitEndFrame();
         });
         FlushRenderingCommands();
         // Visible sky uses the same radiance, then display mapping. Prepare on the host
@@ -1847,7 +1847,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
         Sky.SetRadianceColors({2,4,8},{2,4,8},{2,4,8},{0,0,0});
         ASSERT_TRUE(WaitForSelectedSkyCapture());
         EnqueueRenderCommand("ValidateSkyEnergy",[&](FRHICommandListImmediate& Cmd) {
-            GDynamicRHI->RHIBeginFrame_RenderThread(Cmd);
+            Cmd.GetExecutor().SubmitBeginFrame();
             EXPECT_TRUE(OtherScene.SkyLighting->Published);
             if (OtherScene.SkyLighting->Published)
             {
@@ -1870,7 +1870,7 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
                         EXPECT_NEAR(Half(Pixels,Channel),float(2u<<Channel),0.01f);
                 }
             }
-            GDynamicRHI->RHIEndFrame_RenderThread(Cmd);
+            Cmd.GetExecutor().SubmitEndFrame();
         });
         FlushRenderingCommands();
         Sky.SetColor("ToSun", glm::normalize(FVector3f(1, 2, 3)));
@@ -1997,9 +1997,9 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
     {
         EnqueueRenderCommand("RetireWithoutScenes", [&](FRHICommandListImmediate& Cmd) {
             ++GRenderFrameCounterRenderThread;
-            GDynamicRHI->RHIBeginFrame_RenderThread(Cmd);
+            Cmd.GetExecutor().SubmitBeginFrame();
             Renderer.BeginFrame_RenderThread(Cmd);
-            GDynamicRHI->RHIEndFrame_RenderThread(Cmd);
+            Cmd.GetExecutor().SubmitEndFrame();
         });
         FlushRenderingCommands();
         std::this_thread::sleep_for(std::chrono::milliseconds(1));

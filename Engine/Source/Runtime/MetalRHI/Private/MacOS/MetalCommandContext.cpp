@@ -38,6 +38,32 @@ namespace Durin
 
 		using FBoundBufferAllocations = std::vector<std::shared_ptr<FMetalUniformAllocation>>;
 
+		auto CancelSubmissions(FMetalSubmissionState& State, std::span<const FMetalPendingSubmission> Submissions) -> void
+		{
+			std::lock_guard Lock(State.Mutex);
+			for (const auto& Submission : Submissions)
+			{
+				if (Submission.Producer.GetState() != ERHIGPUSubmissionState::Pending) continue;
+				for (const auto& Readback : Submission.Readbacks) Readback.Request->Abandon();
+				for (const auto& Sample : Submission.TimingSamples) Sample.Query->Invalidate();
+				State.Timeline->Cancel(Submission.Producer);
+			}
+		}
+
+		struct FMetalPlatformCommandBatch final : IRHIPlatformCommandBatch
+		{
+			FMetalPlatformCommandBatch(std::shared_ptr<FMetalSubmissionState> InState,
+				std::vector<FMetalPendingSubmission>&& InSubmissions)
+				: State(std::move(InState)), Submissions(std::move(InSubmissions)) {}
+
+			~FMetalPlatformCommandBatch() override
+			{
+				if (!Submissions.empty()) CancelSubmissions(*State, Submissions);
+			}
+			std::shared_ptr<FMetalSubmissionState> State;
+			std::vector<FMetalPendingSubmission> Submissions;
+		};
+
 		class FMetalCommandContextImpl final : public FMetalCommandContext
 		{
 		public:
@@ -105,23 +131,33 @@ namespace Durin
 					"Metal frame begin requires an idle command context.");
 				bFrameOpen = true;
 			}
-			auto RHISubmitCommands() -> void override
+			auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override
 			{
 				CheckRHIExecutionThread();
-				DURIN_PROFILE_CPU_ZONE_NAMED("Metal.SubmitCommands");
+				DURIN_PROFILE_CPU_ZONE_NAMED("Metal.FinalizePendingCommands");
 				const FMetalAutoreleasePool Pool;
 				requiref(State && !Active,
 					"Metal submission requires closed logical GPU recordings.");
-				if (Pending.empty()) return;
+				if (Pending.empty()) return {};
+				return std::make_unique<FMetalPlatformCommandBatch>(State, std::move(Pending));
+			}
+			auto RHISubmitCommandLists(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void override
+			{
+				CheckRHIExecutionThread();
+				DURIN_PROFILE_CPU_ZONE_NAMED("Metal.SubmitCommands");
+				if (!Batch) return;
+				const FMetalAutoreleasePool Pool;
+				auto& Sealed = static_cast<FMetalPlatformCommandBatch&>(*Batch);
+				require(Sealed.State == State);
 				std::vector<FRHIGPUSyncPointRef> Signals;
-				Signals.reserve(Pending.size());
-				for (const auto& Submission : Pending)
+				Signals.reserve(Sealed.Submissions.size());
+				for (const auto& Submission : Sealed.Submissions)
 					Signals.push_back(Submission.Producer);
 				{
 					std::lock_guard Lock(State->Mutex);
 					requiref(State->Timeline->CanSubmitBatch(Signals),
 						"Metal queue submissions must form an ordered pending prefix.");
-					for (auto& Submission : Pending)
+					for (auto& Submission : Sealed.Submissions)
 					{
 						auto SharedState = State;
 						auto Producer = Submission.Producer;
@@ -140,14 +176,19 @@ namespace Durin
 							"Metal queue lost an accepted GPU reservation.");
 					}
 				}
-				Pending.clear();
+				Sealed.Submissions.clear();
+			}
+			auto RHIFinalizeForPresent(FRHIViewport*) -> std::unique_ptr<IRHIPlatformCommandBatch> override
+			{ return RHIFinalizePendingCommands(); }
+			auto RHIFinalizeForEndFrame() -> std::unique_ptr<IRHIPlatformCommandBatch> override
+			{
+				requiref(bFrameOpen && !Active && !RenderEncoder, "Metal frame end requires closed GPU submissions.");
+				return RHIFinalizePendingCommands();
 			}
 			auto RHIEndFrame() -> void override
 			{
 				CheckRHIExecutionThread();
-				requiref(bFrameOpen && !Active && !RenderEncoder,
-					"Metal frame end requires closed GPU submissions.");
-				RHISubmitCommands();
+
 				bFrameOpen = false;
 			}
 			auto RHIBeginGPUTimingQuery(FRHIGPUTimingQuery* Query) -> void override
@@ -355,7 +396,6 @@ namespace Durin
 				requiref(State && MetalViewport && !Active && !RenderEncoder,
 					"Metal viewport presentation requires a closed GPU submission.");
 				if (!bPresent) return;
-				RHISubmitCommands();
 				auto BackBuffer = MetalViewport->SnapshotBackBuffer();
 				if (!BackBuffer) return;
 				auto* Layer = MetalViewport->GetLayer();
@@ -661,7 +701,7 @@ namespace Durin
 				Active->NativeResources.push_back(NS::RetainPtr(DestinationTexture->GetHandle()));
 			}
 			auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset,
-			FByteView Data) -> void override
+			FByteView Data, FSubmitPendingCommands&) -> void override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
@@ -717,7 +757,7 @@ namespace Durin
 			}
 			auto RHIUpdateTexture2D(FRHITexture* Texture, uint32 MipIndex,
 			uint32 ArraySlice, const FUpdateTextureRegion2D& Region,
-			uint32 SourcePitch, FByteView SourceData) -> void override
+			uint32 SourcePitch, FByteView SourceData, FSubmitPendingCommands&) -> void override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
@@ -791,7 +831,7 @@ namespace Durin
 			}
 			auto RHIUpdateTexture3D(FRHITexture* Texture, uint32 MipIndex,
 			const FUpdateTextureRegion3D& Region, uint32 SourceRowPitch,
-			uint32 SourceDepthPitch, FByteView SourceData) -> void override
+			uint32 SourceDepthPitch, FByteView SourceData, FSubmitPendingCommands&) -> void override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
@@ -861,7 +901,7 @@ namespace Durin
 				Command->commit();
 			}
 			auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex,
-			uint32 ArraySlice, FByteBuffer& OutData) -> bool override
+			uint32 ArraySlice, FByteBuffer& OutData, FSubmitPendingCommands&) -> bool override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
@@ -907,7 +947,7 @@ namespace Durin
 				OutData.assign(Bytes, Bytes + ByteCount);
 				return true;
 			}
-			auto RHIEnqueueBufferReadback(FRHIBuffer* Source, uint32 Offset, uint32 NumBytes, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override
+			auto RHIEnqueueBufferReadback(FRHIBuffer* Source, uint32 Offset, uint32 NumBytes, std::shared_ptr<RHIPrivate::FReadbackState> Request, FSubmitPendingCommands&) -> void override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
@@ -944,7 +984,7 @@ namespace Durin
 			}
 
 			auto RHIEnqueueTextureReadback(FRHITexture* Texture, uint32 MipIndex,
-				uint32 ArraySlice, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override
+				uint32 ArraySlice, std::shared_ptr<RHIPrivate::FReadbackState> Request, FSubmitPendingCommands&) -> void override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
@@ -1417,15 +1457,7 @@ namespace Durin
 				PendingAttachmentStates.clear();
 				const FMetalAutoreleasePool Pool;
 				if (!State) return;
-				std::unique_lock Lock(State->Mutex);
-				for (const auto& Submission : Pending)
-				{
-					for (const auto& Readback : Submission.Readbacks)
-						Readback.Request->Abandon();
-					for (const auto& Sample : Submission.TimingSamples) Sample.Query->Invalidate();
-					State->Timeline->Cancel(Submission.Producer);
-				}
-				Lock.unlock();
+				CancelSubmissions(*State, Pending);
 				Pending.clear();
 				if (Active)
 					for (const auto& Readback : Active->Readbacks)

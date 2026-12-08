@@ -165,13 +165,13 @@ TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBa
 					{
 						if (Sample == -30) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, Commands, Durin::FSceneViewFamily(RedWorld.Get(), View), Target));
 						++GRenderFrameCounterRenderThread;
-						GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+						Commands.GetExecutor().SubmitBeginFrame();
 						Renderer.BeginFrame_RenderThread(Commands);
 						const auto Begin = std::chrono::steady_clock::now();
 						const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(RedWorld.Get(), View), Target).Result;
 						const auto Ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - Begin).count();
 						EXPECT_EQ(Result, ERenderViewResult::Success);
-						GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+						Commands.GetExecutor().SubmitEndFrame();
 						if (Sample < 0) continue;
 						Samples.push_back(Ns);
 						Csv += std::format("{},{},{},{},{},{},{}\n", Run, Sample, Ns,

@@ -840,7 +840,7 @@ namespace Durin::MonaImGui
 			}
 			if (BackBuffer == nullptr)
 			{
-				CommandList.EndDrawingViewport(ViewportRHI, false, false);
+				CommandList.GetExecutor().EndDrawingViewport(ViewportRHI, false, false);
 				return;
 			}
 
@@ -894,7 +894,7 @@ namespace Durin::MonaImGui
 	auto ImGuiRHIImpl_PresentViewport(const FViewportRHIRef& InViewport) -> void
 	{
 		ENQUEUE_RENDER_COMMAND(PresentWindow)([ViewportRHI = InViewport](FRHICommandListImmediate& CommandList) {
-			CommandList.EndDrawingViewport(ViewportRHI, true, false);
+			CommandList.GetExecutor().EndDrawingViewport(ViewportRHI, true, false);
 		});
 	}
 

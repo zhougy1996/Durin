@@ -182,13 +182,12 @@ namespace Durin
 		CompletionTask = Event;
 		RHIFence = Fence;
 		EnqueueRenderCommand("FenceCommand",
-			[Event = std::move(Event), Fence = std::move(Fence)](FRHICommandListImmediate&) mutable {
+			[Event = std::move(Event), Fence = std::move(Fence)](FRHICommandListImmediate& Commands) mutable {
 				if (Fence)
 				{
 					// The CPU fence covers native submission when a backend is active.
 					const auto Flags = IsRHIInitialized() ? ERHISubmitFlags::SubmitToGPU : ERHISubmitFlags::None;
-					const uint64 Serial = GCommandListExecutor.Submit({}, Flags);
-					*Fence = GCommandListExecutor.CreateFence(Serial);
+					*Fence = Commands.GetExecutor().SubmitFence(Flags);
 				}
 				Event.Trigger();
 			});

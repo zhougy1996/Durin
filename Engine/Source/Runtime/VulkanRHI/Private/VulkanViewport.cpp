@@ -14,6 +14,7 @@
 #include "VulkanQueue.h"
 #include "VulkanRHIPrivate.h"
 #include "Threading/RunnableThread.h"
+#include "Threading/Task.h"
 #include "RenderingThread.h"
 #include "Profiling/Profiling.h"
 
@@ -188,7 +189,7 @@ namespace Durin::VulkanRHI
 	{
 		check(IsInRenderingThread());
 		const bool bFullscreenChanged = bIsFullScreen != bInIsFullScreen;
-		GCommandListExecutor.ExecuteSynchronousOperation(true,
+		RHICmdList.GetExecutor().ExecuteSynchronousOperation(true,
 			[this, InSizeX, InSizeY, bInIsFullScreen, bFullscreenChanged]() {
 				CheckRHIExecutionThread();
 				bIsFullScreen = bInIsFullScreen;
@@ -324,9 +325,8 @@ namespace Durin::VulkanRHI
 		return BackBuffer;
 	}
 
-	auto FVulkanViewport::Present(FVulkanCommandListContext& InContext, FVulkanCommandBuffer& InCmdBuffer, FVulkanQueue& InPresentQueue, bool bInLockToVsync) -> bool
+	auto FVulkanViewport::PreparePresent(FVulkanCommandListContext& InContext) -> bool
 	{
-		DURIN_PROFILE_CPU_ZONE_NAMED("VulkanViewport.Present");
 		CheckRHIExecutionThread();
 		if (AcquiredBackBufferIndex < 0 || AcquiredBackBufferIndex >= static_cast<int32>(FrameResources.size()))
 		{
@@ -343,10 +343,16 @@ namespace Durin::VulkanRHI
 		FVulkanSemaphore* RenderingDoneSemaphore = FrameResource.RenderingDoneSemaphore;
 		check(RenderingDoneSemaphore != nullptr);
 		InContext.AddSignalSemaphore(RenderingDoneSemaphore);
-		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("VulkanViewport.Present.SubmitContext");
-			Device.GetSubmissionCoordinator().SubmitContext(InContext);
-		}
+		return true;
+	}
+
+	auto FVulkanViewport::Present(FVulkanQueue& InPresentQueue) -> bool
+	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("VulkanViewport.Present");
+		CheckRHIExecutionThread();
+		if (AcquiredBackBufferIndex < 0 || AcquiredBackBufferIndex >= static_cast<int32>(FrameResources.size())) return false;
+		auto& FrameResource = FrameResources[AcquiredBackBufferIndex];
+		auto* RenderingDoneSemaphore = FrameResource.RenderingDoneSemaphore;
 		const bool bTrackPresent = Device.SupportsSwapchainMaintenance1();
 		const FVulkanPresentOutcome PresentOutcome =
 			Swapchain->Present(&InPresentQueue, RenderingDoneSemaphore, bTrackPresent ? FrameResource.PresentFence : VK_NULL_HANDLE);
@@ -786,47 +792,27 @@ namespace Durin::VulkanRHI
 			}
 		}
 		TRefCountPtr<FRHIViewport> Result;
-		if (GRHIThread)
+		auto Create = [this, CreateInfo, PresentationSurface, &Result] {
+			Result = MakeRefCount<FVulkanViewport>(*Device, CreateInfo.PresentationTarget.GetNativeWindowHandle(),
+				CreateInfo.SizeX, CreateInfo.SizeY, CreateInfo.bIsFullscreen, CreateInfo.PreferredPixelFormat,
+				CreateInfo.PresentationPolicy, PresentationSurface);
+		};
+		if (GRHIThread || IsInRHIExecutionThread())
 		{
-			GCommandListExecutor.ExecuteSynchronousOperation(false,
-				[this, CreateInfo,
-					 PresentationSurface, &Result]() {
-					Result = MakeRefCount<FVulkanViewport>(
-						*Device, CreateInfo.PresentationTarget.GetNativeWindowHandle(),
-						CreateInfo.SizeX, CreateInfo.SizeY,
-						CreateInfo.bIsFullscreen,
-						CreateInfo.PreferredPixelFormat,
-						CreateInfo.PresentationPolicy,
-						PresentationSurface);
-				});
+			GCommandListExecutor.ExecuteSynchronousOperation(false, std::move(Create));
 			return Result;
-		}
-		if (IsInRHIExecutionThread())
-		{
-			return MakeRefCount<FVulkanViewport>(*Device,
-				CreateInfo.PresentationTarget.GetNativeWindowHandle(),
-				CreateInfo.SizeX, CreateInfo.SizeY, CreateInfo.bIsFullscreen,
-				CreateInfo.PreferredPixelFormat, CreateInfo.PresentationPolicy,
-				PresentationSurface);
 		}
 		requiref(GRenderingThread,
 			"Inline Vulkan viewport creation requires a running rendering thread.");
+		Tasks::FTaskEvent Completed("CreateInlineVulkanViewport");
 		std::exception_ptr Failure;
 		ENQUEUE_RENDER_COMMAND(CreateInlineVulkanViewport)(
-			[this, CreateInfo, PresentationSurface, &Result, &Failure](FRHICommandListImmediate&) {
-				try
-				{
-					Result = MakeRefCount<FVulkanViewport>(*Device,
-						CreateInfo.PresentationTarget.GetNativeWindowHandle(),
-						CreateInfo.SizeX, CreateInfo.SizeY, CreateInfo.bIsFullscreen,
-						CreateInfo.PreferredPixelFormat, CreateInfo.PresentationPolicy,
-						PresentationSurface);
-				}
+			[Create = std::move(Create), Completed, &Failure](FRHICommandListImmediate& Commands) mutable {
+				try { Commands.GetExecutor().ExecuteSynchronousOperation(false, std::move(Create)); }
 				catch (...) { Failure = std::current_exception(); }
+				Completed.Trigger();
 			});
-		FRenderCommandFence Fence;
-		Fence.BeginFence();
-		Fence.Wait();
+		require(Completed.Wait());
 		if (Failure) std::rethrow_exception(Failure);
 		return Result;
 	}

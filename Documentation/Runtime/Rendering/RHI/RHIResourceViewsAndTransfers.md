@@ -226,9 +226,13 @@ for the required staging copy. Calls record through
 `FRHICommandListBase::UpdateTexture2D/3D`; DynamicRHI has no upload forwarding
 methods. Complete mip/face initialization and ImGui dirty-region batches
 transition to the consumer state after the complete batch.
-Readback restores the exact prior texture state, transitions its range for host read, waits the producing
-submission token, invalidates noncoherent mapped memory, and publishes tightly
-packed CPU bytes before returning the range. These paths do not introduce a
+Vulkan readback records the copy and host transition before asking executor replay
+to seal and submit the producing context. Texture copies restore the prior
+subresource state. Synchronous texture readback waits the range's own GPU
+completion point. When other requests hold all regular pages, the synchronous
+copy uses a temporary page retired after completion. Asynchronous requests
+retain bounded admission and publish bytes during completion polling after
+invalidating mapped memory. These paths do not introduce a
 whole-device idle wait or a second layout tracker. Arena ownership, bounds, and
 reuse are defined by [Vulkan memory and GPU completion](VulkanMemoryAndGPUCompletion.md).
 

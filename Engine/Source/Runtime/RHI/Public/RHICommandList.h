@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "RHIAPI.h"
-#include "Threading/TaskRuntime.h"
+#include "Threading/Task.h"
 #include "PipelineStateCache.h"
 #include "DynamicRHI.h"
 #include "RHIDefinitions.h"
@@ -27,6 +27,7 @@ namespace Durin
 	class FRHIGraphicsPipelineState;
 	class FRHIComputePipelineState;
 	class FRHICommandStorage;
+	class FRHICommandReplayContext;
 	struct FRHIChildRecordingCounts;
 
 	inline constexpr int32 DefaultMaxCommandsPerTranslate = 256;
@@ -114,7 +115,7 @@ namespace Durin
 			const FCommandAllocation Allocation = AllocateCommand(
 				sizeof(FStoredCallable),
 				alignof(FStoredCallable),
-				[](void* Payload, void*) {
+				[](void* Payload, FRHICommandReplayContext&) {
 					std::invoke(*static_cast<FStoredCallable*>(Payload));
 				},
 				[](void* Payload) {
@@ -148,7 +149,6 @@ namespace Durin
 		// Orders all previous backing accesses before a distinct aliased resource's first use.
 		RHI_API auto AliasingBarrier(const FRHITransientAliasingBarrier& Barrier) -> void;
 		RHI_API auto BeginDrawingViewport(FRHIViewport* Viewport, FRHITexture* RenderTargetTexture) -> void;
-		RHI_API auto EndDrawingViewport(FRHIViewport* Viewport, bool bPresent, bool bLockToVsync) -> void;
 		RHI_API auto SetGraphicsPipelineState(FRHIGraphicsPipelineState& State) -> void;
 		RHI_API auto SetComputePipelineState(FRHIComputePipelineState& State) -> void;
 		RHI_API auto SetGraphicsPipelineState(const FGraphicsPipelineStateRef& Pipeline) -> void;
@@ -247,7 +247,7 @@ namespace Durin
 			void* Payload = nullptr;
 		};
 
-		using FCommandFunction = void (*)(void*, void*);
+		using FCommandFunction = void (*)(void*, FRHICommandReplayContext&);
 		using FCommandDestroyFunction = void (*)(void*);
 
 		RHI_API auto AllocateCommand(
@@ -262,7 +262,7 @@ namespace Durin
 			const FCommandAllocation Allocation = AllocateCommand(
 				sizeof(CommandType),
 				alignof(CommandType),
-				[](void* Payload, void* ReplayContext) {
+				[](void* Payload, FRHICommandReplayContext& ReplayContext) {
 					static_cast<CommandType*>(Payload)->Execute(ReplayContext);
 				},
 				[](void* Payload) {
@@ -301,6 +301,8 @@ namespace Durin
 		auto MarkAdmitted() -> void;
 
 		std::unique_ptr<FRHICommandStorage> Storage;
+		std::array<FShaderRHIRef, 2> GraphicsShaders;
+		std::array<FRHIStaticUniformBufferBinding, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> StaticUniformBuffers;
 		ERecordingState RecordingState = ERecordingState::Recording;
 		ERHIPipeline ActivePipeline = ERHIPipeline::None;
 		bool bHasActiveGraphicsPipelineState = false;
@@ -326,6 +328,7 @@ namespace Durin
 
 	// A finite movable recorder. FinishRecording seals it without submitting it.
 	class FRHISubCommandList;
+	class FRHIIndependentSubCommandList;
 	class FRHICommandList : public FRHICommandListBase
 	{
 	public:
@@ -339,14 +342,14 @@ namespace Durin
 
 		RHI_API auto FinishRecording() -> void;
 		RHI_API auto IsFinished() const -> bool;
-		enum class EChildTranslation { InspectRecordedCommands, IndependentGraphics };
 		using FChildren = std::vector<std::unique_ptr<FRHISubCommandList>>;
+		using FIndependentChildren = std::vector<std::unique_ptr<FRHIIndependentSubCommandList>>;
 		// Records one complete graphics pass outside any existing pass. Each child establishes its own
 		// draw bindings and dynamic state. Insertion transfers ownership immediately; recorders must
-		// call FinishRecording as their last access. IndependentGraphics promises every child can replay
-		// on its own graphics context as soon as it finishes. Native results execute in input order.
-		RHI_API auto InsertParallelRenderPass(FRHIParallelRenderPassRef Pass, FChildren&& Children,
-			EChildTranslation Translation = EChildTranslation::InspectRecordedCommands) -> void;
+		// call FinishRecording as their last access. Native results execute in input order.
+		RHI_API auto InsertParallelRenderPass(FRHIParallelRenderPassRef Pass, FChildren&& Children) -> void;
+		// Each restricted child may start translating as soon as it publishes.
+		RHI_API auto InsertIndependentRenderPass(FRHIParallelRenderPassRef Pass, FIndependentChildren&& Children) -> void;
 		// Records an ordered group inside a pass whose begin/end are already owned by the caller.
 		RHI_API auto ExecuteRenderPassChildren(FChildren&& Children) -> void;
 		auto GetActiveRenderPass() const -> FRHIParallelRenderPassRef { return ActiveRenderPass; }
@@ -358,20 +361,45 @@ namespace Durin
 		friend class FRHICommandStorage;
 		friend struct FRHIChildRecordingCounts;
 		struct FParallelPassTranslation;
-		auto RecordRenderPassChildren(const FRHIParallelRenderPassRef& Pass, FChildren&& Children, bool bCompletePass, EChildTranslation Translation) -> void;
+		auto RecordRenderPassChildren(const FRHIParallelRenderPassRef& Pass, FChildren&& Children, bool bCompletePass) -> void;
 	};
 
 	// A graphics recorder for one shared pass identity. It cannot end
 	// that pass or be queued as an independent command list.
-	class FRHISubCommandList final : public FRHICommandList
+	class FRHISubCommandList : public FRHICommandList
 	{
 	public:
 		RHI_API explicit FRHISubCommandList(FRHIParallelRenderPassRef Pass);
 		// Inspect only on the recording owner or after publication.
 		RHI_API auto AllowsIndependentTranslation() const -> bool;
-		RHI_API static auto CanTranslateShaderParameters(std::span<const FRHIShaderParameterResource> Parameters) -> bool;
 		FRHISubCommandList(const FRHISubCommandList&) = delete;
 		auto operator=(const FRHISubCommandList&) -> FRHISubCommandList& = delete;
+	private:
+		friend class FRHIIndependentSubCommandList;
+		RHI_API FRHISubCommandList(FRHIParallelRenderPassRef Pass, bool bRequireIndependent);
+	};
+
+	// A self-contained graphics recorder. The parent retains the same object across insertion.
+	class FRHIIndependentSubCommandList final : private FRHISubCommandList
+	{
+	public:
+		explicit FRHIIndependentSubCommandList(FRHIParallelRenderPassRef Pass)
+			: FRHISubCommandList(std::move(Pass), true) {}
+		using FRHISubCommandList::BindVertexBuffer;
+		using FRHISubCommandList::BindIndexBuffer;
+		using FRHISubCommandList::SetViewport;
+		using FRHISubCommandList::SetScissor;
+		using FRHISubCommandList::SetDepthBias;
+		using FRHISubCommandList::Draw;
+		using FRHISubCommandList::DrawIndexed;
+		using FRHISubCommandList::DrawIndirect;
+		using FRHISubCommandList::DrawIndexedIndirect;
+		using FRHISubCommandList::FinishRecording;
+		auto SetGraphicsPipelineState(FRHIGraphicsPipelineState& State) -> void
+		{ FRHISubCommandList::SetGraphicsPipelineState(State); }
+		RHI_API auto SetPreparedShaderParameters(std::shared_ptr<const FRHIShaderParameterBatch> Batch) -> void;
+	private:
+		friend class FRHICommandList;
 	};
 
 	// Selects how far an immediate command-list flush advances queued RHI work.
@@ -410,6 +438,10 @@ namespace Durin
 		RHI_API static auto Get() -> FRHICommandListImmediate&;
 		RHI_API ~FRHICommandListImmediate() override;
 		RHI_API auto QueueCommandList(FRHICommandList&& CommandList) -> void;
+		// Register the stream position before recording completes. The task publishes a finished
+		// independent list. The executor is the exclusive consumer of the task's result.
+		RHI_API auto QueueAsyncCommandList(Tasks::TTask<FRHICommandList>&& Recording) -> void;
+		auto GetExecutor() const -> FRHICommandListExecutor& { return *Executor; }
 		// Preserve a closed submission boundary for dependency-gated replay.
 		// Hands recorded work to the RHI executor without a completion wait or GPU flush.
 		// This dispatch consumes zero frame slots. Inline mode replays locally.
@@ -483,6 +515,11 @@ namespace Durin
 		RHI_API auto Submit(
 			const std::vector<FRHICommandList*>& AdditionalCmdLists,
 			ERHISubmitFlags SubmitFlags) -> uint64;
+		RHI_API auto EndDrawingViewport(FRHIViewport* Viewport, bool bPresent, bool bLockToVsync) -> void;
+		RHI_API auto SubmitBeginFrame() -> void;
+		RHI_API auto SubmitEndFrame() -> void;
+		// Seal the immediate prefix and return the CPU fence for that exact submission.
+		RHI_API auto SubmitFence(ERHISubmitFlags SubmitFlags) -> FRHICommandListFence;
 		RHI_API auto CreateFence() -> FRHICommandListFence;
 		RHI_API auto GetLastSubmittedSerial() const -> uint64;
 		RHI_API auto GetCompletedSerial() const -> uint64;
@@ -504,6 +541,10 @@ namespace Durin
 	private:
 		class FState;
 
+		auto Dispatch(const std::vector<FRHICommandList*>& AdditionalCmdLists, ERHISubmitFlags SubmitFlags) -> uint64;
+		auto PrepareSynchronousOperation(bool bFlushRecordedCommands) -> void;
+		auto SubmitContextOperation(std::function<void(IRHICommandContext&)> Operation,
+			size_t OwnedPayloadBytes = 0) -> FRHICommandListFence;
 		auto QueueCommandList(FRHICommandList& CommandList) -> void;
 		auto SealImmediateSegment() -> void;
 		RHI_API auto IsSerialComplete(uint64 Serial) const -> bool;
@@ -517,7 +558,6 @@ namespace Durin
 
 		friend class FRHICommandListFence;
 		friend class FRHICommandListImmediate;
-		friend class FRenderCommandFence;
 		friend class FRHIGPUBufferReadback;
 	};
 

@@ -19,7 +19,7 @@ namespace Durin
 		{
 			if (!Target)
 			{
-				Commands.EndDrawingViewport(WindowTarget, false, false);
+				Commands.GetExecutor().EndDrawingViewport(WindowTarget, false, false);
 				return;
 			}
 			if (Outcome == ERenderViewResult::RendererResourcesPending)
@@ -34,7 +34,7 @@ namespace Durin
 				Clear.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
 				Commands.BeginRenderPass(Clear, "PendingSceneWindow");
 				Commands.EndRenderPass();
-				Commands.EndDrawingViewport(WindowTarget, true, false);
+				Commands.GetExecutor().EndDrawingViewport(WindowTarget, true, false);
 				return;
 			}
 			EndDrawingViewportWithReceipts(Commands, WindowTarget, Outcome == ERenderViewResult::Success,

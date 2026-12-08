@@ -371,7 +371,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	Durin::EnqueueRenderCommand("BeginCookedTextureUploadFrame",
 		[](Durin::FRHICommandListImmediate& CommandList) {
 			CommandList.SwitchPipeline(Durin::ERHIPipeline::Graphics);
-			Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+			CommandList.GetExecutor().SubmitBeginFrame();
 		});
 	Durin::DTexture2D* CookedTexture = nullptr;
 	const auto LoadResult =
@@ -488,7 +488,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	Durin::Testing::QueueMaterialTestState(*MaterialProxy, std::move(SampleState));
 	Durin::EnqueueRenderCommand("EndCookedTextureUploadFrame",
 		[](Durin::FRHICommandListImmediate& CommandList) {
-			Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+			CommandList.GetExecutor().SubmitEndFrame();
 		});
 	Durin::FlushRenderingCommands();
 	struct FTextureCookUploadResult
@@ -507,13 +507,13 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 		[&Renderer, &Scene, TextureReference, ExpectedPlatformData, UploadResult, MaterialProxy, SampleProxy, Preparation, &Pending](
 			Durin::FRHICommandListImmediate& CommandList) {
 			++Durin::GRenderFrameCounterRenderThread;
-			Durin::GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+			CommandList.GetExecutor().SubmitBeginFrame();
 			struct FEndFrameGuard
 			{
 				Durin::FRHICommandListImmediate& CommandList;
 				~FEndFrameGuard()
 				{
-					Durin::GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitEndFrame();
 				}
 			} EndFrameGuard{CommandList};
 			Durin::FRHITexture* TextureRHI =
@@ -828,7 +828,7 @@ TEST(FTextureResourceLifetimeIntegrationTests, OrderedUpdatesPublishAndRetireAcr
 	Durin::InitRenderingThread();
 	Durin::EnqueueRenderCommand("BeginOwnedTextureFrame", [](Durin::FRHICommandListImmediate& Commands) {
 		Commands.SwitchPipeline(Durin::ERHIPipeline::Graphics);
-		Durin::GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+		Commands.GetExecutor().SubmitBeginFrame();
 	});
 	CheckTextureFamilyUpdateLifecycle<Durin::DTexture2D>();
 	CheckTextureFamilyUpdateLifecycle<Durin::DTextureCube>();
@@ -900,7 +900,7 @@ TEST(FTextureResourceLifetimeIntegrationTests, OrderedUpdatesPublishAndRetireAcr
 	ASSERT_TRUE(Durin::InitializeTaskScheduler());
 	ASSERT_TRUE(Durin::InitializeGameThreadTaskExecutor());
 	Durin::EnqueueRenderCommand("EndOwnedTextureFrame", [](Durin::FRHICommandListImmediate& Commands) {
-		Durin::GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+		Commands.GetExecutor().SubmitEndFrame();
 	});
 	Durin::FlushRenderingCommands();
 	Durin::ShutdownRenderingThread();

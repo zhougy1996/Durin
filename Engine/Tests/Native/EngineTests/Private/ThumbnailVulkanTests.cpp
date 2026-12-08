@@ -225,7 +225,7 @@ namespace
 			Durin::GEngine = &Engine;
 			Durin::EnqueueRenderCommand("BeginThumbnailFrame", [](Durin::FRHICommandListImmediate& List) {
 				List.SwitchPipeline(Durin::ERHIPipeline::Graphics);
-				Durin::GDynamicRHI->RHIBeginFrame_RenderThread(List);
+				List.GetExecutor().SubmitBeginFrame();
 			});
 			Contract.Output.Width = 64;
 			Contract.Output.Height = 64;
@@ -254,7 +254,7 @@ namespace
 			(void)Durin::UnloadPackage(Studio, Durin::EAssetPackageUnloadPolicy::DiscardUnsaved);
 			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 			Durin::EnqueueRenderCommand("EndThumbnailFrame", [](Durin::FRHICommandListImmediate& List) {
-				Durin::GDynamicRHI->RHIEndFrame_RenderThread(List);
+				List.GetExecutor().SubmitEndFrame();
 			});
 			Durin::FlushRenderingCommands();
 			Durin::GEngine = nullptr;

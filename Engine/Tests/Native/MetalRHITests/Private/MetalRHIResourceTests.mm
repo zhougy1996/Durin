@@ -1255,7 +1255,7 @@ TEST(FMetalRHIViewportTests, FirstPresentUnblocksEditorOnlyAfterDrawableSubmissi
 			auto& Commands = Durin::FRHICommandListImmediate::Get();
 			auto Present = [&](bool bPresent) {
 				Commands.BeginDrawingViewport(Viewport.GetReference(), nullptr);
-				Commands.EndDrawingViewport(Viewport.GetReference(), bPresent, false);
+				Commands.GetExecutor().EndDrawingViewport(Viewport.GetReference(), bPresent, false);
 				Commands.BlockUntilGPUIdle();
 				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread);
 			};
@@ -1318,7 +1318,7 @@ TEST(FMetalRHIViewportTests, PresentationPolicyAppliesAtDrawingBoundariesInBothE
 				EXPECT_EQ(bool(Layer.displaySyncEnabled), bInitialSync);
 				auto& Commands = FRHICommandListImmediate::Get();
 				Commands.BeginDrawingViewport(Viewport.GetReference(), nullptr);
-				Commands.EndDrawingViewport(Viewport.GetReference(), false, bInitialSync);
+				Commands.GetExecutor().EndDrawingViewport(Viewport.GetReference(), false, bInitialSync);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				EXPECT_EQ(bool(Layer.displaySyncEnabled), !bInitialSync);
 				EXPECT_EQ(Layer.maximumDrawableCount, 2u);
@@ -1328,7 +1328,7 @@ TEST(FMetalRHIViewportTests, PresentationPolicyAppliesAtDrawingBoundariesInBothE
 				const NSUInteger SyncChanges = Layer.SyncChangeCount;
 				Viewport->RequestPresentationPolicy(NextPolicy);
 				Commands.BeginDrawingViewport(Viewport.GetReference(), nullptr);
-				Commands.EndDrawingViewport(Viewport.GetReference(), false, bInitialSync);
+				Commands.GetExecutor().EndDrawingViewport(Viewport.GetReference(), false, bInitialSync);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				EXPECT_EQ(Layer.SyncChangeCount, SyncChanges);
 				GDynamicRHI->RHIResizeViewport(Viewport.GetReference(), 12, 10, false);
@@ -1338,7 +1338,7 @@ TEST(FMetalRHIViewportTests, PresentationPolicyAppliesAtDrawingBoundariesInBothE
 				// Present-only commands must apply requests too, without the legacy bool overriding policy.
 				Viewport->RequestPresentationPolicy(InitialPolicy);
 				Layer.FailNextDrawable = YES;
-				Commands.EndDrawingViewport(Viewport.GetReference(), true, !bInitialSync);
+				Commands.GetExecutor().EndDrawingViewport(Viewport.GetReference(), true, !bInitialSync);
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				EXPECT_EQ(bool(Layer.displaySyncEnabled), bInitialSync);
 				EXPECT_EQ(Viewport->GetPresentMode(), InitialMode);
@@ -1408,7 +1408,7 @@ TEST(FMetalRHIViewportTests, LayerViewportClearsAndPresentsInBothExecutionModes)
 				Commands.BeginDrawingViewport(Viewport.GetReference(), nullptr);
 				Commands.BeginRenderPass(Pass, "MetalViewportClear");
 				Commands.EndRenderPass();
-				Commands.EndDrawingViewport(Viewport.GetReference(), true, false);
+				Commands.GetExecutor().EndDrawingViewport(Viewport.GetReference(), true, false);
 				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
 					Durin::ERHISubmitFlags::SubmitToGPU);
 				Durin::FByteBuffer Pixels;
@@ -1438,7 +1438,7 @@ TEST(FMetalRHIViewportTests, LayerViewportClearsAndPresentsInBothExecutionModes)
 				Commands.EndRenderPass();
 				Commands.EndGPUSubmission();
 				Commands.BeginDrawingViewport(Viewport.GetReference(), nullptr);
-				Commands.EndDrawingViewport(Viewport.GetReference(), true, false);
+				Commands.GetExecutor().EndDrawingViewport(Viewport.GetReference(), true, false);
 				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread,
 					Durin::ERHISubmitFlags::SubmitToGPU);
 				ASSERT_EQ(Durin::GDynamicRHI->RHIWaitForCompletion(
@@ -3093,13 +3093,13 @@ TEST(FMetalRHIViewportTests, CppLayerOwnershipAndDrawableFailureRecoverAcrossTea
 				// The platform handle is borrowed; the viewport owns a separate layer reference.
 				auto& Commands = Durin::FRHICommandListImmediate::Get();
 				Commands.BeginDrawingViewport(Viewport.GetReference(), nullptr);
-				Commands.EndDrawingViewport(Viewport.GetReference(), true, false);
+				Commands.GetExecutor().EndDrawingViewport(Viewport.GetReference(), true, false);
 				Commands.BlockUntilGPUIdle();
 				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread);
 				ASSERT_NE(WeakLayer, nil);
 				EXPECT_EQ(WeakLayer.AcquisitionCount, 1u);
 				Commands.BeginDrawingViewport(Viewport.GetReference(), nullptr);
-				Commands.EndDrawingViewport(Viewport.GetReference(), true, true);
+				Commands.GetExecutor().EndDrawingViewport(Viewport.GetReference(), true, true);
 				Commands.BlockUntilGPUIdle();
 				Commands.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread);
 				EXPECT_EQ(WeakLayer.AcquisitionCount, 2u);

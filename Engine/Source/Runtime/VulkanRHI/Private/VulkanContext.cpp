@@ -153,7 +153,7 @@ namespace Durin::VulkanRHI
 		FRHIGPUSyncPointRef Signal;
 	};
 
-	class FVulkanSecondaryContext final : public FVulkanCommandListContext, public IRHIPlatformCommandList
+	class FVulkanSecondaryContext final : public FVulkanCommandListContext, public IRHIPlatformRenderPassChild
 	{
 	public:
 		FVulkanSecondaryContext(FVulkanDynamicRHI* RHI, FVulkanDevice& Device, const FVulkanParallelRenderPassState& Pass)
@@ -202,12 +202,12 @@ namespace Durin::VulkanRHI
 		return std::make_unique<FVulkanSecondaryContext>(this, *Device, static_cast<const FVulkanParallelRenderPassState&>(Pass));
 	}
 
-	auto FVulkanDynamicRHI::RHIFinalizeContext(std::unique_ptr<IRHICommandContext>& Context) -> std::unique_ptr<IRHIPlatformCommandList>
+	auto FVulkanDynamicRHI::RHIFinalizeRenderPassChild(std::unique_ptr<IRHICommandContext>& Context) -> std::unique_ptr<IRHIPlatformRenderPassChild>
 	{
 		auto* Child = static_cast<FVulkanSecondaryContext*>(Context.get());
 		Child->Seal();
 		Context.release();
-		return std::unique_ptr<IRHIPlatformCommandList>(Child);
+		return std::unique_ptr<IRHIPlatformRenderPassChild>(Child);
 	}
 
 	FVulkanCommandListContext::FVulkanCommandListContext(FVulkanDynamicRHI* InRHI, FVulkanDevice& InDevice, FVulkanQueue* InQueue)
@@ -230,6 +230,13 @@ namespace Durin::VulkanRHI
 	FVulkanCommandListContext::~FVulkanCommandListContext()
 	{
 		CheckRHIExecutionThread();
+		if (PrimaryParent)
+		{
+			Device.SetPrimaryTranslationContext(*PrimaryParent, nullptr);
+			PrimaryParent->PendingReadbacks.swap(PendingReadbacks);
+			PendingGfxState->ExchangeDescriptorCache(*PrimaryParent->PendingGfxState);
+			PendingComputeState->ClearDescriptorSetCache();
+		}
 		for (auto& Readback : PendingReadbacks)
 		{
 			Readback.Request->Fail();
@@ -264,15 +271,57 @@ namespace Durin::VulkanRHI
 			return;
 		}
 		ReplayStorageOwner = std::move(Owner);
-		// Teardown replays CPU-only detach commands after admission has closed.
-		// They must not reserve fresh native work on a failed timeline.
-		if (ReplayStorageOwner && !Queue->GetCompletionTracker().HasFailed()) GetPayload();
+		// Attach to an open payload now. GetPayload attaches this owner to later native work.
+		// Installing a CPU storage lease alone must not reserve a queue signal.
+		if (ReplayStorageOwner && HasPendingCommands() && !Queue->GetCompletionTracker().HasFailed()) GetPayload();
+	}
+
+	auto FVulkanCommandListContext::AcquirePrimary(FVulkanCommandListContext* Root) -> std::unique_ptr<FVulkanCommandListContext>
+	{
+		CheckRHIExecutionThread();
+		require(!Secondary && !TranslationRoot);
+		auto Primary = std::make_unique<FVulkanCommandListContext>(RHI, Device, Queue);
+		Primary->DiagnosticRegions = DiagnosticRegions;
+		// Hand off the ordered queue prefix before reserving work on the new primary.
+		if (HasPendingCommands()) Device.GetSubmissionCoordinator().EnqueueContext(*this);
+		Primary->bInsideGPUSubmission = bInsideGPUSubmission;
+		Primary->PendingReadbacks.swap(PendingReadbacks);
+		Primary->PendingGfxState->ExchangeDescriptorCache(*PendingGfxState);
+		Primary->PrimaryParent = this;
+		Primary->TranslationRoot = Root ? Root : Primary.get();
+		Device.SetPrimaryTranslationContext(*this, Primary.get());
+		return Primary;
+	}
+
+	auto FVulkanCommandListContext::RHIAcquirePrimaryContext() -> std::unique_ptr<IRHICommandContext>
+	{
+		return AcquirePrimary(nullptr);
+	}
+
+	auto FVulkanCommandListContext::ResolveTranslationQueue(FRHIQueueId Id) -> FVulkanCommandListContext*
+	{
+		auto* Target = Device.GetQueueContext(Id);
+		require(Target);
+		if (TranslationRoot && !Target->TranslationRoot)
+		{
+			require(!TranslationRoot->OtherPrimary);
+			TranslationRoot->OtherPrimary = Target->AcquirePrimary(TranslationRoot);
+			return TranslationRoot->OtherPrimary.get();
+		}
+		return Target;
+	}
+
+	auto FVulkanCommandListContext::RHIFinishPrimaryTranslation() -> void
+	{
+		require(PrimaryParent);
+		if (OtherPrimary) OtherPrimary->RHIFinishPrimaryTranslation();
+		if (HasPendingCommands()) Device.GetSubmissionCoordinator().EnqueueContext(*this);
 	}
 
 	auto FVulkanCommandListContext::RHIGetQueueContext(FRHIQueueId Id) -> IRHICommandContext*
 	{
 		CheckRHIExecutionThread();
-		auto* Target = Device.GetQueueContext(Id);
+		auto* Target = ResolveTranslationQueue(Id);
 		require(Target);
 		if (Target != this)
 		{
@@ -330,7 +379,7 @@ namespace Durin::VulkanRHI
 	{
 		auto Native = std::dynamic_pointer_cast<FVulkanQueueTransfer>(Transfer);
 		require(Native);
-		auto* Context = Device.GetQueueContext(Native->GetSourceQueue());
+		auto* Context = ResolveTranslationQueue(Native->GetSourceQueue());
 		require(Context);
 		Context->ReleaseQueueOwnership(Native);
 	}
@@ -339,7 +388,7 @@ namespace Durin::VulkanRHI
 	{
 		auto Native = std::dynamic_pointer_cast<FVulkanQueueTransfer>(Transfer);
 		require(Native);
-		auto* Context = Device.GetQueueContext(Native->GetDestinationQueue());
+		auto* Context = ResolveTranslationQueue(Native->GetDestinationQueue());
 		require(Context);
 		Context->AcquireQueueOwnership(Native);
 	}
@@ -392,24 +441,33 @@ namespace Durin::VulkanRHI
 		Device.GetPipelineManager().TrimUnusedPipelineStates();
 	}
 
-	auto FVulkanCommandListContext::RHISubmitCommands() -> void
+	auto FVulkanCommandListContext::RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch>
 	{
 		CheckRHIExecutionThread();
-		Device.GetSubmissionCoordinator().SubmitPendingContexts(this);
+		return Device.GetSubmissionCoordinator().FinalizePendingContexts(this);
+	}
+
+	auto FVulkanCommandListContext::RHISubmitCommandLists(std::unique_ptr<IRHIPlatformCommandBatch> Batch) -> void
+	{
+		Device.GetSubmissionCoordinator().SubmitFinalizedBatch(
+			std::unique_ptr<FVulkanPlatformCommandBatch>(static_cast<FVulkanPlatformCommandBatch*>(Batch.release())));
+	}
+
+	auto FVulkanCommandListContext::RHIFinalizeForEndFrame() -> std::unique_ptr<IRHIPlatformCommandBatch>
+	{
+		CheckRHIExecutionThread();
+		// Only the graphics point paces frame reuse. Resource retirement retains its multi-queue prerequisites.
+		FrameEndSignal = GetPayload().GetSyncPoint();
+		return RHIFinalizePendingCommands();
 	}
 
 	auto FVulkanCommandListContext::RHIEndFrame() -> void
 	{
 		CheckRHIExecutionThread();
-		FVulkanFrame& Frame = Device.GetCurrentFrame();
-		// Frame pacing follows this graphics context, not unrelated work on other queues.
-		// Resources retain their own complete multi-queue retirement prerequisites.
-		const auto FrameEnd = GetPayload().GetSyncPoint();
-		Device.GetSubmissionCoordinator().SubmitPendingContexts(this);
-
 		FRHIRetirementPrerequisites FrameUses;
-		require(FrameUses.Add(FrameEnd));
-		Frame.SetRetirementUses(std::move(FrameUses));
+		require(FrameUses.Add(FrameEndSignal));
+		Device.GetCurrentFrame().SetRetirementUses(std::move(FrameUses));
+		FrameEndSignal = {};
 		Pool->FreeUnusedCommandBuffers();
 	}
 
@@ -519,7 +577,7 @@ namespace Durin::VulkanRHI
 	}
 
 	auto FVulkanCommandListContext::RHIEndParallelRenderPass(FRHIParallelRenderPassState&,
-		std::span<std::unique_ptr<IRHIPlatformCommandList>> Children) -> void
+		std::span<std::unique_ptr<IRHIPlatformRenderPassChild>> Children) -> void
 	{
 		auto& Payload = GetPayload();
 		auto* Primary = GetCommandBuffer();
@@ -532,7 +590,7 @@ namespace Durin::VulkanRHI
 				auto& Child = static_cast<FVulkanSecondaryContext&>(*Result);
 				Handles.push_back(Child.GetHandle());
 				Child.TransferAllocations(Payload);
-				Payload.RetainAllocation(std::shared_ptr<IRHIPlatformCommandList>(std::move(Result)));
+				Payload.RetainAllocation(std::shared_ptr<IRHIPlatformRenderPassChild>(std::move(Result)));
 			}
 		}
 		catch (...)
@@ -712,20 +770,28 @@ namespace Durin::VulkanRHI
 		CommandBuffer->EndDiagnosticRegion();
 	}
 
-	auto FVulkanCommandListContext::RHIBeginDrawingViewport(FRHIViewport* Viewport, FRHITexture* RenderTargetRHI) -> void
-	{
-		CheckRHIExecutionThread();
 #ifdef __APPLE__
+	auto FVulkanCommandListContext::RHIFinalizeBeforeBeginDrawingViewport() -> std::unique_ptr<IRHIPlatformCommandBatch>
+	{
 		// MoltenVK obtains the Metal drawable while encoding the window render
 		// pass at native submission. Submit offscreen work first so drawable
 		// availability cannot delay that work or its GPU completion signals.
-		{
-			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Presentation.SubmitBeforeViewport");
-			Device.GetSubmissionCoordinator().SubmitPendingContexts(this);
-		}
+		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Presentation.SubmitBeforeViewport");
+		return RHIFinalizePendingCommands();
+	}
 #endif
+	auto FVulkanCommandListContext::RHIBeginDrawingViewport(FRHIViewport* Viewport, FRHITexture* RenderTargetRHI) -> void
+	{
+		CheckRHIExecutionThread();
 		auto* VulkanViewport = static_cast<FVulkanViewport*>(Viewport);
 		VulkanViewport->BeginDrawing();
+	}
+
+	auto FVulkanCommandListContext::RHIFinalizeForPresent(FRHIViewport* Viewport) -> std::unique_ptr<IRHIPlatformCommandBatch>
+	{
+		CheckRHIExecutionThread();
+		if (!static_cast<FVulkanViewport*>(Viewport)->PreparePresent(*this)) return {};
+		return RHIFinalizePendingCommands();
 	}
 
 	auto FVulkanCommandListContext::RHIEndDrawingViewport(FRHIViewport* Viewport, bool bPresent, bool bLockToVsync) -> void
@@ -739,7 +805,7 @@ namespace Durin::VulkanRHI
 		auto* VulkanViewport = static_cast<FVulkanViewport*>(Viewport);
 
 		FVulkanQueue* PresentQueue = Device.GetPresentQueue();
-		VulkanViewport->Present(*this, *GetCommandBuffer(), *PresentQueue, bLockToVsync);
+		VulkanViewport->Present(*PresentQueue);
 	}
 
 	auto FVulkanCommandListContext::RHISetGraphicsPipelineState(FRHIGraphicsPipelineState& GraphicsPipelineState) -> void
@@ -1064,11 +1130,11 @@ namespace Durin::VulkanRHI
 	}
 
 	auto FVulkanCommandListContext::RHIWriteBuffer(
-		FRHIBuffer* Buffer, uint32 Offset, FByteView Data) -> void
+		FRHIBuffer* Buffer, uint32 Offset, FByteView Data, FSubmitPendingCommands& Submit) -> void
 	{
 		CheckRHIExecutionThread();
 		check(Buffer);
-		FVulkanBuffer::Cast(Buffer)->Write(*this, Offset, Data);
+		FVulkanBuffer::Cast(Buffer)->Write(*this, Offset, Data, Submit);
 	}
 
 	auto FVulkanCommandListContext::RHIInitializeTexture(
@@ -1084,12 +1150,12 @@ namespace Durin::VulkanRHI
 		uint32 ArraySlice,
 		const FUpdateTextureRegion2D& UpdateRegion,
 		uint32 SourcePitch,
-		FByteView SourceData) -> void
+		FByteView SourceData, FSubmitPendingCommands& Submit) -> void
 	{
 		CheckRHIExecutionThread();
 		RHI->UpdateTexture2D(
 			*this, Texture, MipIndex, ArraySlice,
-			UpdateRegion, SourcePitch, SourceData);
+			UpdateRegion, SourcePitch, SourceData, Submit);
 	}
 
 	auto FVulkanCommandListContext::RHIUpdateTexture3D(
@@ -1098,36 +1164,36 @@ namespace Durin::VulkanRHI
 		const FUpdateTextureRegion3D& UpdateRegion,
 		uint32 SourceRowPitch,
 		uint32 SourceDepthPitch,
-		FByteView SourceData) -> void
+		FByteView SourceData, FSubmitPendingCommands& Submit) -> void
 	{
 		CheckRHIExecutionThread();
 		RHI->UpdateTexture3D(*this, Texture, MipIndex, UpdateRegion,
-			SourceRowPitch, SourceDepthPitch, SourceData);
+			SourceRowPitch, SourceDepthPitch, SourceData, Submit);
 	}
 
 	auto FVulkanCommandListContext::RHIReadTexture2D(
 		FRHITexture* Texture,
 		uint32 MipIndex,
 		uint32 ArraySlice,
-		FByteBuffer& OutData) -> bool
+		FByteBuffer& OutData, FSubmitPendingCommands& Submit) -> bool
 	{
 		CheckRHIExecutionThread();
 		return RHI->ReadTexture2D(
-			*this, Texture, MipIndex, ArraySlice, OutData);
+			*this, Texture, MipIndex, ArraySlice, OutData, Submit);
 	}
 
 	auto FVulkanCommandListContext::RHIEnqueueTextureReadback(FRHITexture* Texture,
-		uint32 MipIndex, uint32 ArraySlice, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void
+		uint32 MipIndex, uint32 ArraySlice, std::shared_ptr<RHIPrivate::FReadbackState> Request, FSubmitPendingCommands& Submit) -> void
 	{
 		CheckRHIExecutionThread();
 		if (Request->GetState() != ERHITextureReadbackState::Pending) { Request->Abandon(); return; }
 		RHIPollReadbacks();
 		FByteBuffer Unused;
 		if (PendingReadbacks.size() >= 8
-			|| !RHI->ReadTexture2D(*this, Texture, MipIndex, ArraySlice, Unused, Request)) Request->Fail();
+			|| !RHI->ReadTexture2D(*this, Texture, MipIndex, ArraySlice, Unused, Submit, Request)) Request->Fail();
 	}
 
-	auto FVulkanCommandListContext::RHIEnqueueBufferReadback(FRHIBuffer* Source, uint32 Offset, uint32 NumBytes, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void
+	auto FVulkanCommandListContext::RHIEnqueueBufferReadback(FRHIBuffer* Source, uint32 Offset, uint32 NumBytes, std::shared_ptr<RHIPrivate::FReadbackState> Request, FSubmitPendingCommands& Submit) -> void
 	{
 		CheckRHIExecutionThread();
 		if (!Request) return;
@@ -1145,7 +1211,7 @@ namespace Durin::VulkanRHI
 		RHITransitionBuffers(After);
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Readback.SubmitBufferCopy");
-			Device.GetSubmissionCoordinator().SubmitContext(*this);
+			Submit(*this);
 		}
 		RetainReadback(std::move(Range), std::move(Request));
 	}
@@ -1527,6 +1593,23 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCommandListContext::RefreshBufferBindings(FRHIBuffer* LogicalBuffer) -> void
 	{
+		// The suspended parent has sealed its command buffer. Update cached backing
+		// references for its next state prologue without opening a new parent payload.
+		if (PrimaryParent)
+		{
+			auto* Buffer = FVulkanBuffer::Cast(LogicalBuffer);
+			for (auto& [Stream, Binding] : PrimaryParent->BoundVertexBuffers)
+				if (Binding.LogicalBuffer.GetReference() == LogicalBuffer)
+				{
+					Binding.Buffer = Buffer->GetBackingBuffer();
+					Binding.WriteRange = Buffer->GetWriteRange();
+				}
+			if (PrimaryParent->BoundLogicalIndexBuffer.GetReference() == LogicalBuffer)
+			{
+				PrimaryParent->BoundIndexBuffer = Buffer->GetBackingBuffer();
+				PrimaryParent->BoundIndexWriteRange = Buffer->GetWriteRange();
+			}
+		}
 		for (auto& [Stream, Binding] : BoundVertexBuffers)
 			if (Binding.LogicalBuffer.GetReference() == LogicalBuffer)
 				RHIBindVertexBuffer(Stream, LogicalBuffer, Binding.Offset);
@@ -1548,17 +1631,19 @@ namespace Durin::VulkanRHI
 		return Result;
 	}
 
-	auto FVulkanCommandListContext::AcquireTransferRange(
-		EVulkanAllocationClassCandidate AllocationClass, uint64 Size,
-		uint64 Alignment) -> FVulkanTransferRange
+	auto FVulkanCommandListContext::AcquireSynchronousReadbackRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange
+	{
+		auto& Payload = GetPayload();
+		auto Range = Device.GetReadbackArena().AcquireSynchronousReadback(Size, Alignment, Payload.GetSyncPoint());
+		Payload.RetainAllocation(Range.GetAllocationOwner());
+		return Range;
+	}
+
+	auto FVulkanCommandListContext::AcquireUploadRange(uint64 Size, uint64 Alignment, FSubmitPendingCommands& Submit) -> FVulkanTransferRange
 	{
 		CheckRHIExecutionThread();
-		check(AllocationClass == EVulkanAllocationClassCandidate::TransferUpload
-			|| AllocationClass
-				== EVulkanAllocationClassCandidate::TransferReadback);
-		FVulkanTransferArena& Arena = AllocationClass
-			== EVulkanAllocationClassCandidate::TransferUpload
-			? Device.GetUploadArena() : Device.GetReadbackArena();
+		constexpr auto AllocationClass = EVulkanAllocationClassCandidate::TransferUpload;
+		auto& Arena = Device.GetUploadArena();
 		for (;;)
 		{
 			auto& Payload = GetPayload();
@@ -1576,7 +1661,7 @@ namespace Durin::VulkanRHI
 			{
 				auto* Producer = Device.GetQueueContext(FRHIGPUSyncPointBackend::GetPoint(Result.WaitSyncPoint).Queue);
 				require(Producer);
-				Device.GetSubmissionCoordinator().SubmitContext(*Producer);
+				Submit(*Producer);
 			}
 			GVulkanMemoryBaselineTracker.RecordArenaWait(AllocationClass);
 			Device.GetSubmissionCoordinator().WaitForAllocation(Result.WaitOwner);

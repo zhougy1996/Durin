@@ -53,7 +53,8 @@ namespace Durin
 			auto Shutdown() -> void override {}
 			auto RHIBeginFrame(const FRHIBeginFrameArgs&) -> void override {}
 			auto RHIEndFrame() -> void override {}
-			auto RHISubmitCommands() -> void override {}
+			auto RHIFinalizePendingCommands() -> std::unique_ptr<IRHIPlatformCommandBatch> override { return {}; }
+			auto RHISubmitCommandLists(std::unique_ptr<IRHIPlatformCommandBatch>) -> void override {}
 			auto RHIGetDefaultContext() -> IRHICommandContext* override { return this; }
 			auto RHICreateViewport(const FRHIViewportCreateInfo&) -> FViewportRHIRef override { return {}; }
 			auto RHIResizeViewport(FRHIViewport*, uint32, uint32, bool) -> void override
@@ -105,13 +106,13 @@ namespace Durin
 			auto RHICopyBufferToTexture(FRHIBuffer*, FRHITexture*, std::span<const FRHIBufferTextureCopyRegion>) -> void override {}
 			auto RHICopyTextureToBuffer(FRHITexture*, FRHIBuffer*, std::span<const FRHIBufferTextureCopyRegion>) -> void override {}
 			auto RHICopyTexture(FRHITexture*, FRHITexture*, std::span<const FRHITextureCopyRegion>) -> void override {}
-			auto RHIWriteBuffer(FRHIBuffer*, uint32, Durin::FByteView) -> void override { ++UploadCount; }
+			auto RHIWriteBuffer(FRHIBuffer*, uint32, Durin::FByteView, FSubmitPendingCommands&) -> void override { ++UploadCount; }
 			auto RHIInitializeTexture(FRHITexture*) -> void override {}
 			auto RHIUpdateTexture2D(FRHITexture*, uint32, uint32, const FUpdateTextureRegion2D&,
-				uint32, Durin::FByteView) -> void override {}
+				uint32, Durin::FByteView, FSubmitPendingCommands&) -> void override {}
 			auto RHIUpdateTexture3D(FRHITexture*, uint32, const FUpdateTextureRegion3D&,
-				uint32, uint32, Durin::FByteView) -> void override {}
-			auto RHIReadTexture2D(FRHITexture*, uint32, uint32, FByteBuffer&) -> bool override { return false; }
+				uint32, uint32, Durin::FByteView, FSubmitPendingCommands&) -> void override {}
+			auto RHIReadTexture2D(FRHITexture*, uint32, uint32, FByteBuffer&, FSubmitPendingCommands&) -> bool override { return false; }
 
 			auto RHIBlockUntilGPUIdle() -> void override { ++GPUIdleCount; }
 			auto RHIPushConstants(EShaderStageFlags, uint32, uint32, const void*) -> void override {}

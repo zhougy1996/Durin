@@ -6,6 +6,7 @@
 
 #include "RHI.h"
 #include "RHIGPUReadback.h"
+#include "RHIContext.h"
 
 #include "VulkanExtensions.h"
 #include "VulkanDiagnostics.h"
@@ -55,7 +56,6 @@ namespace Durin::VulkanRHI
 
 		auto RHIBeginFrame(const FRHIBeginFrameArgs& Args) -> void override;
 		auto RHIEndFrame() -> void override;
-		auto RHIEndFrame_RenderThread(FRHICommandListImmediate& RHICmdList) -> void override;
 
 		auto RHIGetVkDevice() const -> vk::Device override;
 		auto RHIGetVkInstance() const -> vk::Instance override;
@@ -86,7 +86,7 @@ namespace Durin::VulkanRHI
 		auto RHIPrepareParallelUniforms(std::span<const FRHIShaderParameterResource> Uniforms) -> void override;
 		auto RHICanTranslateShaderParameters(std::span<const FRHIShaderParameterResource> Parameters) const -> bool override;
 		auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState& Pass) -> std::unique_ptr<IRHICommandContext> override;
-		auto RHIFinalizeContext(std::unique_ptr<IRHICommandContext>& Child) -> std::unique_ptr<IRHIPlatformCommandList> override;
+		auto RHIFinalizeRenderPassChild(std::unique_ptr<IRHICommandContext>& Child) -> std::unique_ptr<IRHIPlatformRenderPassChild> override;
 		auto RHIGetDefaultContext() -> IRHICommandContext* override;
 		auto RHIGetCommandContext(ERHIPipeline Pipeline) const -> IRHICommandContext*;
 		auto RHIGetViewportBackBuffer(FRHIViewport* ViewportRHI) -> FTextureRHIRef override;
@@ -113,7 +113,7 @@ namespace Durin::VulkanRHI
 			uint32 ArraySlice,
 			const FUpdateTextureRegion2D& UpdateRegion,
 			uint32 SourcePitch,
-			FByteView SourceData) -> void;
+			FByteView SourceData, IRHICommandContext::FSubmitPendingCommands& Submit) -> void;
 		auto UpdateTexture3D(
 			FVulkanCommandListContext& Context,
 			FRHITexture* Texture,
@@ -121,13 +121,14 @@ namespace Durin::VulkanRHI
 			const FUpdateTextureRegion3D& UpdateRegion,
 			uint32 SourceRowPitch,
 			uint32 SourceDepthPitch,
-			FByteView SourceData) -> void;
+			FByteView SourceData, IRHICommandContext::FSubmitPendingCommands& Submit) -> void;
 		auto ReadTexture2D(
 			FVulkanCommandListContext& Context,
 			FRHITexture* Texture,
 			uint32 MipIndex,
 			uint32 ArraySlice,
 			FByteBuffer& OutData,
+			IRHICommandContext::FSubmitPendingCommands& Submit,
 			std::shared_ptr<RHIPrivate::FReadbackState> AsyncRequest = {}
 		) -> bool;
 

@@ -316,11 +316,6 @@ namespace Durin::VulkanRHI
 		Device->GetDeferredDeletionQueue().ReleaseResources();
 	}
 
-	auto FVulkanDynamicRHI::RHIEndFrame_RenderThread(FRHICommandListImmediate& RHICmdList) -> void
-	{
-		FDynamicRHI::RHIEndFrame_RenderThread(RHICmdList);
-	}
-
 	auto FVulkanDynamicRHI::RHIGetMemoryStatistics() const
 		-> FRHIMemoryStatistics
 	{

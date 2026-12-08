@@ -307,12 +307,12 @@ TEST(FStaticMeshRenderPreparationQualificationTests, RecordsDisjointViewCacheChu
 				FScopedRendererQualificationPolicy Qualification({.bMeasurePreparationCacheMemory = bMeasureMemory && bMeasured});
 				const auto RTStart = FSampleClock::now();
 				++GRenderFrameCounterRenderThread;
-				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitBeginFrame();
 				Renderer.BeginFrame_RenderThread(Commands);
 				const auto Start = FSampleClock::now();
 				const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(Scene.Get(), Views[View], Options), Target).Result;
 				Frame.RenderView = SampleNanoseconds(FSampleClock::now() - Start);
-				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitEndFrame();
 				Frame.RTFrame = SampleNanoseconds(FSampleClock::now() - RTStart);
 				ASSERT_EQ(Result, ERenderViewResult::Success);
 				ASSERT_TRUE(Observed.has_value());

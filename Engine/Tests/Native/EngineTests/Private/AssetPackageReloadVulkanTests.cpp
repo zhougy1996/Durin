@@ -203,7 +203,7 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 				if (!Output) { Result = ERenderViewResult::InvalidOutput; return; }
 				++GRenderFrameCounterRenderThread;
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
-				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitBeginFrame();
 				auto View = MakeSceneCloudView(96, 64);
 				const auto Progress = Renderer.PrepareViewFamilyResources(Commands, Durin::FSceneViewFamily(Scene, View), Output, Preparation);
 				if (Progress.State == ERenderResourcePreparationState::Ready)
@@ -215,7 +215,7 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 				}
 				else if (Progress.State != ERenderResourcePreparationState::Pending)
 					Result = ERenderViewResult::RendererResourcesUnavailable;
-				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitEndFrame();
 			});
 			FlushRenderingCommands();
 			if (Result != ERenderViewResult::RendererResourcesPending) break;

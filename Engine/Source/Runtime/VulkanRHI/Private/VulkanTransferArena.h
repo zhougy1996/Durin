@@ -85,6 +85,8 @@ namespace Durin::VulkanRHI
 
 		auto Acquire(uint64 Size, uint64 Alignment,
 			const FRHIGPUSyncPointRef& SyncPoint) -> FVulkanTransferAcquireResult;
+		auto AcquireSynchronousReadback(uint64 Size, uint64 Alignment,
+			const FRHIGPUSyncPointRef& SyncPoint) -> FVulkanTransferRange;
 		auto ReclaimCompleted() -> void;
 		auto MarkUsed(const std::shared_ptr<void>& Owner, const FRHIGPUSyncPointRef& SyncPoint) -> void;
 		auto GetConfig() const -> const FVulkanTransferArenaConfig&
@@ -119,6 +121,8 @@ namespace Durin::VulkanRHI
 			std::vector<FFreeRange> FreeRanges;
 			std::vector<FRetiredRange> RetiredRanges;
 		};
+		auto AllocateDedicatedRange(uint64 Size, uint64 Alignment,
+			const FRHIGPUSyncPointRef& SyncPoint) -> FVulkanTransferRange;
 		auto CreatePage(uint64 Size, bool bOversize, FRHIQueueId Queue) -> FPage*;
 		auto TryAllocateFromPage(FPage& Page, uint64 Size, uint64 Alignment,
 			const FRHIGPUSyncPointRef& SyncPoint) -> FVulkanTransferRange;

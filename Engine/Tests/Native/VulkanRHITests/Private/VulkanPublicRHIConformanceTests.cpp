@@ -359,10 +359,10 @@ namespace Durin::VulkanRHI
 						const bool Reverse = Round == 2;
 						const auto BuffersBefore = GetVulkanMemoryBaselineStatistics();
 						auto Info = std::make_shared<FRHIParallelRenderPassInfo>(Pass, "SecondaryDraws");
-						FRHICommandList::FChildren Children;
+						FRHICommandList::FIndependentChildren Children;
 						for (auto& Material : {Red, Green})
 						{
-							auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Info));
+							auto& Child = *Children.emplace_back(std::make_unique<FRHIIndependentSubCommandList>(Info));
 							Child.SetGraphicsPipelineState(*Pipeline);
 							Child.SetViewport(0, 0, 0, 8, 8, 1);
 							if (Material == Green) Child.SetScissor(4, 0, 4, 8);
@@ -372,7 +372,7 @@ namespace Durin::VulkanRHI
 							Child.FinishRecording();
 						}
 						if (Reverse) std::ranges::reverse(Children);
-						Commands.InsertParallelRenderPass(std::move(Info), std::move(Children));
+						Commands.InsertIndependentRenderPass(std::move(Info), std::move(Children));
 						Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 						const auto BuffersAfter = GetVulkanMemoryBaselineStatistics();
 						GCommandListExecutor.ExecuteSynchronousOperation(false, [&] { Snapshot = GDynamicRHI->RHIGetDiagnosticSnapshot(); });

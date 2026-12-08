@@ -82,15 +82,25 @@ types always use the same typed command representation:
   flush, frame, synchronous-result, and regular-list insertion operations.
 - `FRHICommandList` is a movable finite recorder. `FinishRecording()` validates
   and changes it from recording to finished without executing or submitting
-  anything. A finished list can be admitted exactly once.
+  anything. A finished list can be admitted exactly once. A caller may also
+  reserve its position with `QueueAsyncCommandList` and transfer the task
+  that publishes the finished list. The executor exclusively consumes that result.
 - `FRHISubCommandList` records graphics inside one specific parent render-pass
   invocation. It inherits pass placement, but no pipeline/binding state. It
   cannot begin or end a render pass, change pipeline domain, or be submitted as
   an independent list. `FinishRecording()` seals its locally balanced scopes.
-  `InsertParallelRenderPass()` transfers finished children to their parent in
+  `InsertParallelRenderPass()` transfers ownership of children to their parent in
   array order, including command storage, resource ownership, pipeline creation
   dependencies and draw counts. It preserves the parent's single clear,
   load/store, diagnostic and timing scopes without a flush or GPU submission.
+- `FRHIIndependentSubCommandList` exposes draws, vertex/index buffers, dynamic
+  raster state, a ready native graphics pipeline and prepared graphics shader
+  bindings. Recording checks backend support for the canonical bindings before
+  appending a binding command. `InsertIndependentRenderPass()` takes ownership
+  of these restricted children and can start native translation after the first
+  child publishes. A worker may finish its recorder after insertion and must
+  make `FinishRecording()` its last access. The parent executes native results
+  in insertion order even when later children publish first.
 
 Renderer mesh passes use `FParallelMeshDrawCommandPass::DispatchDraw` with an
 optional `FParallelCommandListSet`. A null set, unavailable scheduler or small
@@ -102,9 +112,14 @@ schedules recording with the group's prerequisites. A child of the executing RDG
 command list receives the pass declarations and static uniform-buffer defaults.
 Each child starts with zero draw offsets. A child of a native parent records outside
 RDG even if created inside a graph callback. The rendering thread can service
-render-local tasks while joining recorders. The set joins
-recording before insertion and merges observations in draw order, so prepared scene data may be
-borrowed until the call returns. Failed recording tasks insert no partial group.
+render-local tasks while joining recorders. For a complete mesh pass the set inserts the children in visible-range order,
+then joins recording and merges observations in that same order. Prepared
+scene data may be borrowed until the call returns. RHI inspects all published
+children before choosing native parallel translation. Actual recorded commands,
+including canonical shader bindings and cold pipeline waits, determine whether
+the whole pass qualifies. Serial replay and native child submission both consume
+the original child order. Inside an already open pass, the set joins all children
+before insertion and discards the group if any child failed to finish.
 GBuffer and opaque/masked forward paths use this mechanism;
 sorted translucency retains serial ordered submission. Native RHI translation
 and submission retain the existing executor policy.
@@ -187,6 +202,22 @@ capture that same queue-owned last-accepted serial. Inline mode preserves the
 same serial and completion behavior locally. Empty work without an ordered
 event does not manufacture a serial or backend submission.
 
+An unfinished finite recording gates dispatch of its translation and the ordered
+suffix. A ready prefix can execute under the same serial. Threaded dispatch
+chains FIFO insertion to publication and the preceding insertion, leaving the
+RHI owner available for independent named tasks. Inline execution waits for each
+publication at the corresponding dispatch boundary. The fence covers the whole
+group, including its trailing frame and submission events.
+
+Vulkan translates each nonempty finite list on an executor-owned primary context
+on the replay thread. It seals earlier work on the target queue, and acquires
+another primary only if the translation touches another physical queue. The
+finite list establishes its draw bindings. Serial primary contexts reuse the
+queue's graphics descriptor snapshots, preserve outstanding readbacks and hand
+sealed payloads to the submission coordinator before returning the context lease.
+The immediate stream resumes with its own binding state. Native submission
+continues to follow explicit submits and backend progress boundaries.
+
 Ready normal-priority RHI tasks enter the same main FIFO as replay callbacks.
 High-priority tasks may run ahead of queued submissions. A serial covers
 accepted submissions through that serial. A CPU task waiting on an external
@@ -222,7 +253,7 @@ Ordered events execute in this sequence:
 5. optionally drain deferred RHI deletion;
 6. publish the completed serial.
 
-An executor fence targets one exact accepted serial. CPU completion means replay
+At the render-thread fence command, the immediate list’s owning executor seals the current prefix with `SubmitFence`. The returned CPU fence targets the serial from that submission, including its ordered trailing actions. An empty submission with no ordered action captures the already admitted prefix. CPU completion means replay
 and the ordered executor events above have finished; it does not imply GPU idle.
 Vulkan submission tokens and their pooled fences represent queue completion.
 
@@ -267,6 +298,18 @@ backend shutdown. Pending recordings return Pending without dispatching replay
 or blocking the backend thread on its own work; submitted signals route through
 the active backend. Observer destruction never cancels executable work.
 
+The immediate list’s executor records viewport end at its position in the command
+stream. A present lets the graphics context seal the native work that produces
+the image. The executor submits that batch before the backend presents, so
+presentation receipts observe the result in replay order. Closing a viewport
+without presenting skips this submission. Multiple windows can present within
+one frame.
+
+`SubmitBeginFrame` and `SubmitEndFrame` dispatch ordered CPU work. At frame end
+the executor submits the frame’s sealed native batch before invoking the backend
+end hook and draining deferred deletion. Vulkan captures the graphics completion
+point before sealing and installs it on the current pacing slot after submission.
+
 The executor `FrameNumber` starts at zero and advances only after a successful
 replayed `RHIEndFrame`; callers do not supply it. Ordered `BeginFrame` passes the
 current number to the backend. Present uses the ordered active-frame state and
@@ -300,7 +343,13 @@ GPU-idle waits, resource creation, viewport resize,
 and backend-dependent allocation—use declared synchronous executor operations.
 They first complete required earlier recorded work and execute backend mutation
 on the RHI thread. The normal `ExecuteSynchronousOperation` surface is terminal:
-a waiter always targets the exact accepted serial.
+a threaded caller waits for its operation’s own queue serial, even if later work
+has already been admitted. Operations that request a prefix flush dispatch the
+pending command lists first. Diagnostics that omit this flush leave recorded
+commands pending. Inline operations finish on the caller without adding a queue
+entry or a CPU wait. Vulkan viewport creation on the game thread in inline mode
+waits for the rendering callback that creates the viewport. Creation leaves the
+immediate prefix pending, while resize dispatches it before swapchain mutation.
 
 `FRHIGPUBufferReadback::Wait` uses the executor that recorded the copy. Ready
 results return immediately. In threaded mode, publication of the copy result

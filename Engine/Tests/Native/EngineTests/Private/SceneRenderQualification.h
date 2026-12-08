@@ -349,7 +349,7 @@ namespace Durin
 					if (!Output) return;
 					CommandList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					++GRenderFrameCounterRenderThread;
-					GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitBeginFrame();
 					FSceneViewInitOptions View = MakeSceneCloudView(Width, Height);
 					View.ViewState = HistoryId;
 					if (bEditorAssistance) View.OverlayPrimitives.push_back({EViewOverlayShape::Arrow});
@@ -388,7 +388,7 @@ namespace Durin
 						{
 							*Result = State == ERenderResourcePreparationState::Pending
 								? ERenderViewResult::RendererResourcesPending : ERenderViewResult::RendererResourcesUnavailable;
-							GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+							CommandList.GetExecutor().SubmitEndFrame();
 							return;
 						}
 						if (!bDeliberatelyPending && ObservePreparedDraw) ObservePreparedDraw(true);
@@ -409,7 +409,7 @@ namespace Durin
 						SetSceneGraphAuthoringTimingSink(nullptr);
 					}
 					if (Prepare && !bDeliberatelyPending && ObservePreparedDraw) ObservePreparedDraw(false);
-					GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+					CommandList.GetExecutor().SubmitEndFrame();
 					CommandList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					if (Policy.bMeasureLocalLights)
 					{
@@ -520,7 +520,7 @@ namespace Durin
 						FRHICommandListImmediate& CommandList
 					) {
 						++GRenderFrameCounterRenderThread;
-						GDynamicRHI->RHIBeginFrame_RenderThread(CommandList);
+						CommandList.GetExecutor().SubmitBeginFrame();
 						CommandList.BeginDrawingViewport(Viewport, nullptr);
 						FTextureRHIRef BackBuffer =
 							GDynamicRHI->RHIGetViewportBackBuffer(Viewport);
@@ -543,8 +543,8 @@ namespace Durin
 							)});
 						// Preparation can span frames. Present each acquired image even while
 						// drawing is Pending, otherwise the test exhausts swapchain acquisition.
-						CommandList.EndDrawingViewport(Viewport, true, false);
-						GDynamicRHI->RHIEndFrame_RenderThread(CommandList);
+						CommandList.GetExecutor().EndDrawingViewport(Viewport, true, false);
+						CommandList.GetExecutor().SubmitEndFrame();
 					}
 				);
 				FlushRenderingCommands();

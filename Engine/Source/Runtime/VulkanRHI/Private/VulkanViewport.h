@@ -15,7 +15,6 @@ namespace Durin::VulkanRHI
 	class FVulkanDevice;
 	class FVulkanSwapchain;
 	class FVulkanCommandListContext;
-	class FVulkanCommandBuffer;
 	class FVulkanQueue;
 	class FVulkanSemaphore;
 	struct FVulkanView;
@@ -126,7 +125,8 @@ namespace Durin::VulkanRHI
 
 		auto GetBackBuffer(FRHICommandListImmediate& InRHICmdList) -> TRefCountPtr<FRHITexture> override;
 
-		auto Present(FVulkanCommandListContext& InContext, FVulkanCommandBuffer& InCmdBuffer, FVulkanQueue& InPresentQueue, bool bInLockToVsync) -> bool;
+		auto PreparePresent(FVulkanCommandListContext& Context) -> bool;
+		auto Present(FVulkanQueue& PresentQueue) -> bool;
 
 		// Get the specified preferred pixel format when creating the viewport.
 		auto GetFormat() const -> EPixelFormat override;

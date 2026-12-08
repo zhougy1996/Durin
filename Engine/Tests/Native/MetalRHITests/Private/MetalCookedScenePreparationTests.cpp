@@ -111,7 +111,7 @@ namespace Durin
 				auto Output = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D("PreparedScene", 96, 64, EPixelFormat::SRGBA8_UNORM)
 					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 				ASSERT_TRUE(Output);
-				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitBeginFrame();
 				auto View = MakeSceneCloudView(96, 64);
 				View.Settings.Mode.RenderMode = ERenderMode::Lit;
 				View.Settings.AmbientOcclusion.bEnabled = true;
@@ -150,14 +150,14 @@ namespace Durin
 				EXPECT_EQ(Drawn.GraphicsPipelinesCreated, Prepared.GraphicsPipelinesCreated);
 				EXPECT_EQ(Drawn.ComputePipelinesCreated, Prepared.ComputePipelinesCreated);
 				EXPECT_EQ(Drawn.SourceCompileAttempts, Initial.SourceCompileAttempts);
-				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitEndFrame();
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				FByteBuffer PreparedPixels, DemandPixels;
 				GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, PreparedPixels);
 				Commands.PollTextureReadbacks(); Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-				GDynamicRHI->RHIBeginFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitBeginFrame();
 				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(Scene.get(), View), Output).Result, ERenderViewResult::Success);
-				GDynamicRHI->RHIEndFrame_RenderThread(Commands);
+				Commands.GetExecutor().SubmitEndFrame();
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, DemandPixels);
 				Commands.PollTextureReadbacks(); Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);

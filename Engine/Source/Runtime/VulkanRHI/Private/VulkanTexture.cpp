@@ -471,7 +471,7 @@ namespace Durin::VulkanRHI
 		uint32 ArraySlice,
 		const FUpdateTextureRegion2D& UpdateRegion,
 		uint32 SourcePitch,
-		FByteView SourceData) -> void
+		FByteView SourceData, IRHICommandContext::FSubmitPendingCommands& Submit) -> void
 	{
 		CheckRHIExecutionThread();
 		checkf(Texture != nullptr, "RHIUpdateTexture2D requires a texture.");
@@ -496,8 +496,7 @@ namespace Durin::VulkanRHI
 		const uint64 Alignment = std::max<uint64>({16, BytesPerBlock,
 			Device->GetGpuProperties().limits.nonCoherentAtomSize,
 			Device->GetGpuProperties().limits.optimalBufferCopyOffsetAlignment});
-		FVulkanTransferRange Staging = Context.AcquireTransferRange(
-			EVulkanAllocationClassCandidate::TransferUpload, DataSize, Alignment);
+		FVulkanTransferRange Staging = Context.AcquireUploadRange(DataSize, Alignment, Submit);
 		FVulkanBuffer* StagingBuffer = Staging.GetBuffer();
 		GVulkanMemoryBaselineTracker.RecordUpload(DataSize);
 		auto* Mapped = Staging.GetMappedPointer();
@@ -539,7 +538,7 @@ namespace Durin::VulkanRHI
 		const FUpdateTextureRegion3D& UpdateRegion,
 		uint32 SourceRowPitch,
 		uint32 SourceDepthPitch,
-		FByteView SourceData) -> void
+		FByteView SourceData, IRHICommandContext::FSubmitPendingCommands& Submit) -> void
 	{
 		CheckRHIExecutionThread();
 		checkf(Texture != nullptr, "RHIUpdateTexture3D requires a texture.");
@@ -561,8 +560,7 @@ namespace Durin::VulkanRHI
 		const uint64 Alignment = std::max<uint64>({16, FormatInfo.BytesPerBlock,
 			Device->GetGpuProperties().limits.nonCoherentAtomSize,
 			Device->GetGpuProperties().limits.optimalBufferCopyOffsetAlignment});
-		FVulkanTransferRange Staging = Context.AcquireTransferRange(
-			EVulkanAllocationClassCandidate::TransferUpload, DataSize, Alignment);
+		FVulkanTransferRange Staging = Context.AcquireUploadRange(DataSize, Alignment, Submit);
 		FVulkanBuffer* StagingBuffer = Staging.GetBuffer();
 		GVulkanMemoryBaselineTracker.RecordUpload(DataSize);
 		auto* Mapped = Staging.GetMappedPointer();
@@ -601,6 +599,7 @@ namespace Durin::VulkanRHI
 		uint32 MipIndex,
 		uint32 ArraySlice,
 		FByteBuffer& OutData,
+		IRHICommandContext::FSubmitPendingCommands& Submit,
 		std::shared_ptr<RHIPrivate::FReadbackState> AsyncRequest
 	) -> bool
 	{
@@ -649,7 +648,7 @@ namespace Durin::VulkanRHI
 			Device->GetGpuProperties().limits.optimalBufferCopyOffsetAlignment});
 		FVulkanTransferRange Readback = AsyncRequest
 			? Context.TryAcquireReadbackRange(Layout.DataSize, Alignment)
-			: Context.AcquireTransferRange(EVulkanAllocationClassCandidate::TransferReadback, Layout.DataSize, Alignment);
+			: Context.AcquireSynchronousReadbackRange(Layout.DataSize, Alignment);
 		if (!Readback) return false;
 		FVulkanBuffer* ReadbackBuffer = Readback.GetBuffer();
 		GVulkanMemoryBaselineTracker.RecordReadback(Layout.DataSize);
@@ -680,8 +679,7 @@ namespace Durin::VulkanRHI
 			ERHIAccess::TransferWrite, ERHIAccess::HostRead}};
 		Context.RHITransitionBuffers(HostTransition);
 
-		const auto ProducingSyncPoint = Device->GetSubmissionCoordinator().SubmitContext(Context);
-		check(FRHIGPUSyncPointBackend::GetPoint(ProducingSyncPoint) == FRHIGPUSyncPointBackend::GetPoint(Readback.GetSyncPoint()));
+		Submit(Context);
 		if (AsyncRequest)
 		{
 			Context.RetainReadback(std::move(Readback), std::move(AsyncRequest));

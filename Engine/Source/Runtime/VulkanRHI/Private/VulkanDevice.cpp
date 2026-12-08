@@ -585,10 +585,32 @@ namespace Durin::VulkanRHI
 			ComputeContext->NotifyDeleted_ComputePipeline(PipelineState);
 	}
 
+	// Only native operations performed by the translation owner see its temporary route.
+	// Device queries on other threads keep the normal queue contexts.
+	static thread_local FVulkanCommandListContext* GGraphicsTranslation = nullptr;
+	static thread_local FVulkanCommandListContext* GComputeTranslation = nullptr;
+
+	auto FVulkanDevice::GetImmediateContext() const -> FVulkanCommandListContext*
+	{
+		return GGraphicsTranslation && GGraphicsTranslation->GetQueue() == GraphicsQueue
+			? GGraphicsTranslation : ImmediateContext;
+	}
+
+	auto FVulkanDevice::SetPrimaryTranslationContext(FVulkanCommandListContext& Parent, FVulkanCommandListContext* Context) -> void
+	{
+		CheckRHIExecutionThread();
+		require(&Parent == ImmediateContext || &Parent == ComputeContext);
+		auto& Active = &Parent == ImmediateContext ? GGraphicsTranslation : GComputeTranslation;
+		require(Context ? !Active : bool(Active));
+		Active = Context;
+	}
+
 	auto FVulkanDevice::GetQueueContext(FRHIQueueId Id) const -> FVulkanCommandListContext*
 	{
-		if (GraphicsQueue && GraphicsQueue->GetId() == Id) return ImmediateContext;
-		if (ComputeQueue && ComputeQueue->GetId() == Id) return ComputeContext;
+		if (GraphicsQueue && GraphicsQueue->GetId() == Id) return GetImmediateContext();
+		if (ComputeQueue && ComputeQueue->GetId() == Id)
+			return GComputeTranslation && GComputeTranslation->GetQueue() == ComputeQueue
+				? GComputeTranslation : ComputeContext;
 		return nullptr;
 	}
 
