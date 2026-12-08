@@ -1646,10 +1646,12 @@ namespace Durin
 			LastDraw.Draw({.VertexCount = 3});
 			LastDraw.FinishRecording();
 			Commands.QueueCommandList(std::move(LastDraw));
-			Executor.EndDrawingViewport(nullptr, true, false);
+			const uint64 SerialBeforePresent = Executor.GetLastSubmittedSerial();
+			Commands.EndDrawingViewport(nullptr, true, false);
+			EXPECT_EQ(Executor.GetLastSubmittedSerial(), SerialBeforePresent);
 			Executor.SubmitFence(ERHISubmitFlags::None).Wait();
 			EXPECT_EQ(Executor.GetFrameNumber(), 0u);
-			Executor.EndDrawingViewport(nullptr, false, false);
+			Commands.EndDrawingViewport(nullptr, false, false);
 			Executor.SubmitEndFrame();
 			Executor.CreateFence().Wait();
 			EXPECT_EQ(Executor.GetFrameNumber(), 1u);
@@ -1669,13 +1671,14 @@ namespace Durin
 	{
 		FRecordingCommandContext InlineContext;
 		FRHICommandListExecutor InlineExecutor(InlineContext);
-		InlineExecutor.GetImmediateCommandList().EnqueueLambda(
+		auto& InlineCommands = InlineExecutor.GetImmediateCommandList();
+		InlineCommands.EnqueueLambda(
 			[&InlineContext]() { InlineContext.Operations.emplace_back("Replay"); });
-		InlineExecutor.GetImmediateCommandList().SwitchPipeline(
+		InlineCommands.SwitchPipeline(
 			ERHIPipeline::Graphics);
-		InlineExecutor.GetImmediateCommandList().BeginDrawingViewport(
+		InlineCommands.BeginDrawingViewport(
 			nullptr, nullptr);
-		InlineExecutor.EndDrawingViewport(
+		InlineCommands.EndDrawingViewport(
 			nullptr, true, true);
 		FRHICommandList InlineAdditional;
 		InlineAdditional.EnqueueLambda(
@@ -1689,13 +1692,14 @@ namespace Durin
 		FRHIThread RHIThread;
 		ASSERT_TRUE(RHIThread.Start());
 		FRHICommandListExecutor ThreadedExecutor(ThreadedContext, RHIThread);
-		ThreadedExecutor.GetImmediateCommandList().EnqueueLambda(
+		auto& ThreadedCommands = ThreadedExecutor.GetImmediateCommandList();
+		ThreadedCommands.EnqueueLambda(
 			[&ThreadedContext]() { ThreadedContext.Operations.emplace_back("Replay"); });
-		ThreadedExecutor.GetImmediateCommandList().SwitchPipeline(
+		ThreadedCommands.SwitchPipeline(
 			ERHIPipeline::Graphics);
-		ThreadedExecutor.GetImmediateCommandList().BeginDrawingViewport(
+		ThreadedCommands.BeginDrawingViewport(
 			nullptr, nullptr);
-		ThreadedExecutor.EndDrawingViewport(
+		ThreadedCommands.EndDrawingViewport(
 			nullptr, true, true);
 		FRHICommandList ThreadedAdditional;
 		ThreadedAdditional.EnqueueLambda(

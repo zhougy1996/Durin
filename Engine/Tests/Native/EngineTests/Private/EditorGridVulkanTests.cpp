@@ -1423,7 +1423,7 @@ namespace Durin
 					}
 				}
 				else Result = ERenderViewResult::InvalidOutput;
-				Commands.GetExecutor().EndDrawingViewport(Viewport, Result == ERenderViewResult::Success, false);
+				Commands.EndDrawingViewport(Viewport, Result == ERenderViewResult::Success, false);
 				return true;
 			});
 			PreparationTarget = nullptr;

@@ -437,6 +437,7 @@ namespace Durin
 
 		RHI_API static auto Get() -> FRHICommandListImmediate&;
 		RHI_API ~FRHICommandListImmediate() override;
+		RHI_API auto EndDrawingViewport(FRHIViewport* Viewport, bool bPresent, bool bLockToVsync) -> void;
 		RHI_API auto QueueCommandList(FRHICommandList&& CommandList) -> void;
 		// Register the stream position before recording completes. The task publishes a finished
 		// independent list. The executor is the exclusive consumer of the task's result.
@@ -515,7 +516,6 @@ namespace Durin
 		RHI_API auto Submit(
 			const std::vector<FRHICommandList*>& AdditionalCmdLists,
 			ERHISubmitFlags SubmitFlags) -> uint64;
-		RHI_API auto EndDrawingViewport(FRHIViewport* Viewport, bool bPresent, bool bLockToVsync) -> void;
 		RHI_API auto SubmitBeginFrame() -> void;
 		RHI_API auto SubmitEndFrame() -> void;
 		// Seal the immediate prefix and return the CPU fence for that exact submission.

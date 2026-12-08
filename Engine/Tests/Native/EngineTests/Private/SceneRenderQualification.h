@@ -543,7 +543,7 @@ namespace Durin
 							)});
 						// Preparation can span frames. Present each acquired image even while
 						// drawing is Pending, otherwise the test exhausts swapchain acquisition.
-						CommandList.GetExecutor().EndDrawingViewport(Viewport, true, false);
+						CommandList.EndDrawingViewport(Viewport, true, false);
 						CommandList.GetExecutor().SubmitEndFrame();
 					}
 				);

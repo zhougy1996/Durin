@@ -2305,11 +2305,11 @@ namespace Durin
 		RecordCommand<FBeginDrawingViewportCommand>(Viewport, RenderTargetTexture);
 	}
 
-	auto FRHICommandListExecutor::EndDrawingViewport(FRHIViewport* Viewport, bool bPresent, bool bLockToVsync) -> void
+	auto FRHICommandListImmediate::EndDrawingViewport(FRHIViewport* Viewport, bool bPresent, bool bLockToVsync) -> void
 	{
-		checkf(CommandListImmediate.ActivePipeline == ERHIPipeline::Graphics,
+		checkf(ActivePipeline == ERHIPipeline::Graphics,
 			"EndDrawingViewport requires an active graphics pipeline while recording.");
-		CommandListImmediate.RecordCommand<FEndDrawingViewportCommand>(Viewport, bPresent, bLockToVsync);
+		RecordCommand<FEndDrawingViewportCommand>(Viewport, bPresent, bLockToVsync);
 	}
 
 	auto FRHICommandListBase::SetGraphicsPipelineState(FRHIGraphicsPipelineState& State) -> void

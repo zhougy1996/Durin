@@ -302,8 +302,8 @@ backend shutdown. Pending recordings return Pending without dispatching replay
 or blocking the backend thread on its own work; submitted signals route through
 the active backend. Observer destruction never cancels executable work.
 
-The immediate list’s executor records viewport end at its position in the command
-stream. A present lets the graphics context seal the native work that produces
+`FRHICommandListImmediate::EndDrawingViewport` records viewport end at the
+current position in the immediate stream. A present lets the graphics context seal the native work that produces
 the image. The executor submits that batch before the backend presents, so
 presentation receipts observe the result in replay order. Closing a viewport
 without presenting skips this submission. Multiple windows can present within
