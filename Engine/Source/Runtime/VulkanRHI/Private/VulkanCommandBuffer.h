@@ -41,6 +41,7 @@ namespace Durin::VulkanRHI
 
 		auto Reset() -> void;
 
+		auto RetireSecondary() -> void;
 		auto SetSubmitted() -> void;
 
 		auto BeginRenderPass(FVulkanRenderPass* InRenderPass, FVulkanFramebuffer* InFramebuffer, std::span<const vk::ClearValue> InClearValues, FName DebugName, vk::SubpassContents Contents) -> void;
@@ -115,7 +116,7 @@ namespace Durin::VulkanRHI
 
 		auto Create() -> FVulkanCommandBuffer*;
 
-		auto FreeUnusedCommandBuffers(FVulkanQueue* Queue) -> void;
+		auto FreeUnusedCommandBuffers() -> void;
 
 	private:
 		vk::CommandBufferLevel Level;

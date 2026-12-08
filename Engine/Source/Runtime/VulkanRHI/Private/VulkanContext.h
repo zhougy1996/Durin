@@ -183,7 +183,7 @@ namespace Durin::VulkanRHI
 
 		FVulkanQueue* Queue = nullptr;
 
-		std::unique_ptr<FVulkanCommandBufferPool> Pool;
+		FVulkanCommandBufferPool* Pool; // Exclusively borrowed from Queue.
 
 		std::unique_ptr<FVulkanPendingGraphicsState> PendingGfxState;
 		std::unique_ptr<FVulkanPendingComputeState> PendingComputeState;

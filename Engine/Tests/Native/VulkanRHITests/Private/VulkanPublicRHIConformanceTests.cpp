@@ -11,6 +11,7 @@
 #include "SlangShaderCompiler.h"
 #include "VulkanDynamicRHI.h"
 #include "VulkanDevice.h"
+#include "VulkanDiagnostics.h"
 #include "VulkanContext.h"
 #include "VulkanSwapchain.h"
 #include "VulkanViewport.h"
@@ -348,10 +349,12 @@ namespace Durin::VulkanRHI
 						EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations, 5u + Index * 3u);
 					}
 					// Child A covers the whole target, B only the right half. Reverse their
-					// input order on the second pass so both geometry and overlap are observable.
-					for (bool Reverse : {false, true})
+					// input order on the last pass so both geometry and overlap are observable.
+					for (int Round = 0; Round < 3; ++Round)
 					{
 						const auto Before = Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations;
+						const bool Reverse = Round == 2;
+						const auto BuffersBefore = GetVulkanMemoryBaselineStatistics();
 						auto Info = std::make_shared<FRHIParallelRenderPassInfo>(Pass, "SecondaryDraws");
 						FRHICommandList::FChildren Children;
 						for (auto& Material : {Red, Green})
@@ -367,6 +370,17 @@ namespace Durin::VulkanRHI
 						}
 						if (Reverse) std::ranges::reverse(Children);
 						Commands.InsertParallelRenderPass(std::move(Info), std::move(Children));
+						Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+						const auto BuffersAfter = GetVulkanMemoryBaselineStatistics();
+						GCommandListExecutor.ExecuteSynchronousOperation(false, [&] { Snapshot = GDynamicRHI->RHIGetDiagnosticSnapshot(); });
+						// Three independently allocated descriptor sets on each secondary. Serial fallback shares them.
+						EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations - Before, 6u);
+						// Leave both secondaries referenced by the open primary, without a GPU submit.
+						if (Round == 0) continue;
+						if (Round == 1)
+							EXPECT_EQ(BuffersAfter.CommandBufferAllocationCount - BuffersBefore.CommandBufferAllocationCount, 2u);
+						else
+							EXPECT_GE(BuffersAfter.CommandBufferReuseCount - BuffersBefore.CommandBufferReuseCount, 2u);
 						ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
 						ASSERT_EQ(Pixels.size(), 256u);
 						const size_t Left = (4 * 8 + 2) * 4, Right = (4 * 8 + 6) * 4;
@@ -374,9 +388,6 @@ namespace Durin::VulkanRHI
 						EXPECT_EQ(Pixels[Left + 1], std::byte{0});
 						EXPECT_EQ(Pixels[Right], Reverse ? std::byte{255} : std::byte{0});
 						EXPECT_EQ(Pixels[Right + 1], Reverse ? std::byte{0} : std::byte{255});
-						GCommandListExecutor.ExecuteSynchronousOperation(false, [&] { Snapshot = GDynamicRHI->RHIGetDiagnosticSnapshot(); });
-						// Three independently allocated descriptor sets on each secondary. Serial fallback shares them.
-						EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations - Before, 6u);
 					}
 
 

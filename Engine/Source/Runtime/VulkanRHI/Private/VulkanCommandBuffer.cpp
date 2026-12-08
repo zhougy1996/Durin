@@ -197,6 +197,13 @@ namespace Durin::VulkanRHI
 		State = EState::ReadyForBegin;
 	}
 
+	auto FVulkanCommandBuffer::RetireSecondary() -> void
+	{
+		CheckRHIExecutionThread();
+		require(Pool->GetLevel() == vk::CommandBufferLevel::eSecondary);
+		State = EState::NeedReset;
+	}
+
 	auto FVulkanCommandBuffer::SetSubmitted() -> void
 	{
 		CheckRHIExecutionThread();
@@ -307,7 +314,7 @@ namespace Durin::VulkanRHI
 		return CmdBuffer;
 	}
 
-	auto FVulkanCommandBufferPool::FreeUnusedCommandBuffers(FVulkanQueue* Queue) -> void
+	auto FVulkanCommandBufferPool::FreeUnusedCommandBuffers() -> void
 	{
 		CheckRHIExecutionThread();
 		auto RangeToFree = std::ranges::partition(CmdBuffers, [](FVulkanCommandBuffer* CmdBuffer) {

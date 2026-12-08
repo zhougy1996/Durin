@@ -37,6 +37,32 @@ namespace Durin::VulkanRHI
 		if (TimelineSemaphore) Device->GetHandle().destroySemaphore(TimelineSemaphore);
 	}
 
+	auto FVulkanQueue::AcquireCommandBufferPool(vk::CommandBufferLevel Level) -> FVulkanCommandBufferPool&
+	{
+		CheckRHIExecutionThread();
+		for (auto& Entry : CommandPools)
+		{
+			if (!Entry.InUse && Entry.Pool->GetLevel() == Level)
+			{
+				Entry.Pool->FreeUnusedCommandBuffers();
+				Entry.InUse = true;
+				return *Entry.Pool;
+			}
+		}
+
+		auto Pool = std::make_unique<FVulkanCommandBufferPool>(*Device, Level);
+		Pool->CreatePool(FamilyIndex);
+		return *CommandPools.emplace_back(std::move(Pool), true).Pool;
+	}
+
+	auto FVulkanQueue::ReleaseCommandBufferPool(FVulkanCommandBufferPool& Pool) -> void
+	{
+		CheckRHIExecutionThread();
+		auto Entry = std::ranges::find_if(CommandPools, [&](const auto& Item) { return Item.Pool.get() == &Pool; });
+		require(Entry != CommandPools.end() && Entry->InUse);
+		Entry->InUse = false;
+	}
+
 	struct FVulkanSubmitInfoStorage
 	{
 		std::vector<vk::CommandBuffer> CmdBuffers;

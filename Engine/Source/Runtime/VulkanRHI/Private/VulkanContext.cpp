@@ -224,8 +224,7 @@ namespace Durin::VulkanRHI
 		, PendingComputeState(std::make_unique<FVulkanPendingComputeState>(InDevice))
 	{
 		CheckRHIExecutionThread();
-		Pool = std::make_unique<FVulkanCommandBufferPool>(Device, Level);
-		Pool->CreatePool(Queue->GetFamilyIndex());
+		Pool = &Queue->AcquireCommandBufferPool(Level);
 	}
 
 	FVulkanCommandListContext::~FVulkanCommandListContext()
@@ -244,6 +243,10 @@ namespace Durin::VulkanRHI
 		if (!PendingTimingQueries.empty()) Device.GetGPUTimingManager().Discard(PendingTimingQueries);
 		PendingGfxState.reset();
 		PendingComputeState.reset();
+		// Executed secondaries are retained by the primary payload through retirement.
+		// Discarded secondaries were never submitted. Both can be reset on the next lease.
+		if (Secondary) Secondary->RetireSecondary();
+		Queue->ReleaseCommandBufferPool(*Pool);
 	}
 
 	auto FVulkanCommandListContext::CheckRecordingThread() const -> void
@@ -407,7 +410,7 @@ namespace Durin::VulkanRHI
 		FRHIRetirementPrerequisites FrameUses;
 		require(FrameUses.Add(FrameEnd));
 		Frame.SetRetirementUses(std::move(FrameUses));
-		Pool->FreeUnusedCommandBuffers(Queue);
+		Pool->FreeUnusedCommandBuffers();
 	}
 
 	auto FVulkanCommandListContext::RHIBeginDiagnosticRegion(
