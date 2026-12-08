@@ -231,7 +231,7 @@ namespace Durin
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIDrawIndexed"; }
 		};
 
-		class FSplitBarrierTestRHI final : public FDynamicRHI
+		class FSplitBarrierTestRHI : public FDynamicRHI
 		{
 		public:
 			explicit FSplitBarrierTestRHI(bool bExplicitSubmissions = false, bool bIndependentCompute = false)
@@ -3167,6 +3167,24 @@ namespace Durin
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		ASSERT_TRUE(InitializeTaskScheduler(2));
 		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } StopScheduler;
+		class FRecordingOrderRHI final : public FSplitBarrierTestRHI
+		{
+		public:
+			FThreadEvent BothRecordersStarted;
+			bool bPreparedTransition = false;
+			auto RHICreateTransition(FRHITransitionDesc Desc) -> std::shared_ptr<FRHITransition> override
+			{
+				// The render thread can prepare the first batch's split while both workers record.
+				EXPECT_TRUE(BothRecordersStarted.WaitFor(5.0));
+				bPreparedTransition = true;
+				return FDynamicRHI::RHICreateTransition(std::move(Desc));
+			}
+		} RHI;
+		struct FRestoreRHI
+		{
+			FDynamicRHI* Previous;
+			~FRestoreRHI() { GDynamicRHI = Previous; }
+		} Restore{std::exchange(GDynamicRHI, &RHI)};
 		FBarrierRecordingContext Backend;
 		FRHICommandListExecutor Executor(Backend);
 		FRDGBuilder Builder;
@@ -3194,7 +3212,7 @@ namespace Durin
 				[&, Index, Declared](FRHICommandList& Commands) {
 					EXPECT_EQ(Declared->Arguments.Buffer->GetRHI(), ArgumentsRHI.GetReference());
 					EXPECT_EQ(Declared->Visibility.Buffer->GetRHI(), VisibilityRHI.GetReference());
-					Entered.fetch_add(1);
+					if (Entered.fetch_add(1) == 1) RHI.BothRecordersStarted.Trigger();
 					const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 					while (Entered.load() != 2 && std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
 					EXPECT_EQ(Entered.load(), 2u);
@@ -3202,6 +3220,7 @@ namespace Durin
 				});
 		}
 		Builder.Execute(Executor.GetImmediateCommandList());
+		EXPECT_TRUE(RHI.bPreparedTransition);
 		ASSERT_EQ(Builder.GetDependencies().size(), 1u);
 		EXPECT_FALSE(Builder.GetDependencies()[0].bRecordingPrerequisite);
 		Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);

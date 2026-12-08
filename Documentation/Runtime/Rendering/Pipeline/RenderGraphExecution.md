@@ -4,16 +4,31 @@ Summary: Define how one declared render graph becomes an ordered, bounded submis
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-05
+Last reviewed: 2026-12-09
 
 ## Compilation and Ordering
 
-Declaration validation collects the per-pass resource grouping once. Compatible
-unmanaged read aliases accumulate access without pairwise range comparisons;
-compilation and diagnostics reuse the collected buffer indices. Original fields
-and exact ranges remain authoritative for capabilities, initialization and
-conflict diagnostics. Debug and Release perform exact overlap checks for writes, managed transitions and
-incompatible texture layouts. Shipping collects tracking indices without overlap checks. Manual test declarations refresh the grouping when a use is added.
+Pass setup collects distinct resource indices, direct-access permissions, texture
+and buffer views, and graph uniform buffers with their static-slot defaults.
+Compile uses the resource indices of retained passes to compute lifetimes and
+plan aliasing. Recorders borrow the same declaration lists for view preparation
+and access checks. A view grants access to its declared range and leaves direct
+parent access subject to a separate declaration.
+
+The original uses retain each field's exact range. Compile partitions buffer
+intervals across passes for dependency and transition tracking. Compatible
+unmanaged reads can share access without pairwise overlap checks. Debug and
+Release check overlaps for writes, managed transitions and incompatible texture
+layouts. Manual test declarations refresh the resource lists when a use is added.
+
+After retention and lifetime collection, `RDG.BuildExecutionPlan` runs three
+synchronous stages in order. `RDG.PrepareBarriers` collects transitions, assigns
+submission batches, and builds raster intervals, barriers, and queue handoffs.
+`RDG.PrepareResourceSchedule` uses those batch boundaries and final barriers to
+plan allocations, aliasing, and resource acquisition and release.
+`RDG.PrepareRecording` computes the CPU recording prerequisites and wave boundaries.
+During execution, `RDG.PreparePassResources` measures acquisition of pass backings
+and preparation of declared views and uniform buffers on the render thread.
 
 The executable sequence is the declaration sequence filtered by retention.
 `AddPassDependency(Producer, Consumer)` is legal only while Building and requires
@@ -166,8 +181,14 @@ Eligible consecutive callbacks form waves of at most eight. Within a wave, logic
 GPU texture/buffer hazards preserve replay order without serializing recording.
 Deduplicated edges retain CPU authority even when another GPU cause upgrades
 retention. Immediate callbacks and buffer upload batches also cut waves. Single-pass waves and unavailable
-schedulers run inline. Worker results are joined and queued individually in pass
-order, so a ready prefix can dispatch while later callbacks are still recording.
+schedulers run inline. The render thread prepares and dispatches a wave at graph
+entry or after the preceding pass or upload batch releases its resources.
+`RDG.DispatchRecordingWave` covers resource preparation and task launch.
+Workers can record while the render thread emits batch commands and pass barriers.
+`RDG.WaitForFirstRecordedPass` measures the wait for the first command list in
+each parallel wave, including the ready case. Worker results are joined and queued
+individually in pass order, so a ready prefix can dispatch while later callbacks
+are still recording.
 Queued command payloads retain their owners independently of
 the graph and release them when replay storage retires.
 With a threaded RHI executor and physical queue capabilities, recording dispatches

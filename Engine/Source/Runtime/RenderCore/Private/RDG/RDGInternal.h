@@ -5,6 +5,12 @@
 #include "RDG/RDG.h"
 #include "RHICommandList.h"
 #include "RHIQueueTransfer.h"
+#include "RHIResources.h"
+
+namespace Durin
+{
+	struct FGraphUniformBuffer;
+}
 
 // Private vocabulary shared by graph authoring, compilation, and execution.
 namespace Durin::RDGPrivate
@@ -95,6 +101,20 @@ namespace Durin::RDGPrivate
 		}
 	};
 
+	struct FPassDeclaredResources
+	{
+		std::vector<uint32> ResourceIndices;
+		std::vector<uint32> DirectResourceIndices;
+		std::vector<const FRDGTextureView*> TextureViews;
+		std::vector<const FRDGBufferView*> BufferViews;
+		std::vector<FGraphUniformBuffer*> UniformBuffers;
+		std::array<FGraphUniformBuffer*, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> StaticUniformBuffers{};
+		uint32 BufferUseCount = 0;
+		uint32 TextureUseCount = 0;
+
+		auto AddUse(const FGraphUse& Use, bool bFirstResourceUse) -> void;
+	};
+
 	struct FGraphPass
 	{
 		std::string Name;
@@ -105,6 +125,7 @@ namespace Durin::RDGPrivate
 		// Indices into Uses, in native color-slot order followed by the optional depth slot.
 		std::vector<uint32> RasterAttachmentIndices;
 		std::vector<FGraphUse> Uses;
+		FPassDeclaredResources DeclaredResources;
 		std::vector<uint32> Prerequisites;
 		FRDGPassExecute ParameterizedExecute;
 		FRDGParallelRasterExecute ParallelExecute;

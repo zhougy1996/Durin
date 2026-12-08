@@ -103,12 +103,7 @@ namespace Durin
 			const FRDGParameterLayout* ParameterLayout = nullptr;
 			const void* Parameters = nullptr;
 			// Borrows immutable declaration storage for the builder execution lifetime.
-			std::vector<uint32> ResourceIndices;
-			std::vector<uint32> DirectResourceIndices;
-			std::vector<const FRDGTextureView*> TextureViews;
-			std::vector<const FRDGBufferView*> BufferViews;
-			std::vector<FGraphUniformBuffer*> UniformBuffers;
-			std::array<FGraphUniformBuffer*, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> StaticUniformBuffers{};
+			const RDGPrivate::FPassDeclaredResources* DeclaredResources = nullptr;
 			// Aliasing barriers follow logical first use even when physical acquisition moves earlier.
 			std::vector<uint32> AliasBarrierResources;
 		};
@@ -127,7 +122,11 @@ namespace Durin
 		FRDGExecutionPlan ExecutionPlan;
 		std::vector<FRDGAllocationRequest> AllocationRequests;
 		std::vector<uint32> AllocationRequestIndices;
-		auto BuildResourceSchedule() -> void;
+		auto PrepareBarriers(RDGPrivate::FGraphPassView Declarations, const RDGPrivate::FTrackingLayout& Cells,
+			std::span<const RDGPrivate::FPassTrackingUses> TrackingUses, std::span<const uint32> DeclarationToPass,
+			const FRDGBuilderOptions& Options) -> std::expected<std::vector<FRDGSubmissionId>, std::string>;
+		auto PrepareResourceSchedule(std::span<const FRDGSubmissionId> PassToSubmission, bool bEnableTransientAliasing) -> void;
+		auto PrepareRecording(RDGPrivate::FGraphPassView Declarations, std::span<const uint32> DeclarationToPass) -> void;
 	};
 
 }

@@ -630,6 +630,20 @@ namespace Durin
 		Pass.Uses = std::move(Declarations.Uses);
 
 		ValidatePassDeclarations(Pass, State->Resources);
+		auto& Declared = Pass.DeclaredResources;
+		std::array<uint32, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> CandidateCounts{};
+		for (const auto& Leaf : Layout->Leaves)
+		{
+			if (Leaf.UniformPath.empty() || !Leaf.UniformPath.back().Member->NestedParameters->bResourceUniformBuffer) continue;
+			const auto* Data = Leaf.GetBase(Parameters, State->Owner);
+			if (!Data) continue;
+			auto* Uniform = &State->UniformBuffers.at(Data);
+			if (std::ranges::contains(Declared.UniformBuffers, Uniform)) continue;
+			Declared.UniformBuffers.push_back(Uniform);
+			if (Uniform->Type.StaticSlot == ERHIUniformBufferStaticSlot::Count) continue;
+			const auto Slot = static_cast<size_t>(Uniform->Type.StaticSlot);
+			Declared.StaticUniformBuffers[Slot] = ++CandidateCounts[Slot] == 1 ? Uniform : nullptr;
+		}
 		const uint32 Index = static_cast<uint32>(State->Passes.size());
 		State->AddPass(std::move(Pass));
 		return {State->Owner, Index};
