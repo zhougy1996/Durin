@@ -317,7 +317,7 @@ TEST_F(FTextureImportQueueTests, AsyncSavePublishesVerifiedBulkOnlyOnCompletion)
 	DPackage::WaitForAsyncFileWrites();
 	EXPECT_FALSE(std::filesystem::exists(Root / "Content/save.dasset"));
 	EXPECT_FALSE(std::filesystem::exists(Root / "Content/save.dbulk"));
-	EXPECT_TRUE(Texture->GetPackage()->IsDirty());
+	EXPECT_FALSE(Texture->GetPackage()->IsDirty());
 	const auto Result = FinishSave(Save);
 	ASSERT_TRUE(Result) << (Result.Error ? Result.Error->ToString() : std::string{});
 	const auto PublishedRevision = GetAssetCatalogRevision();
@@ -493,6 +493,7 @@ TEST_F(FTextureImportQueueTests, AsyncSavePublishesCapturedContentAfterPackageIs
 	Testing::FScopedPackageNotificationCount Saved(OnPackageSaved(), Package);
 	auto Save = SavePackageAsync(Package);
 	ASSERT_TRUE(Save.IsValid());
+	EXPECT_FALSE(Package->IsDirty());
 	DPackage::WaitForAsyncFileWrites();
 	ASSERT_FALSE(Save.IsCompleted());
 	Package->MarkDirty();
@@ -867,19 +868,17 @@ TEST_F(FTextureImportQueueTests, TeardownAfterMutationCancellationRetainsReplace
 	EXPECT_TRUE(UnloadPackage(Package, EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
-TEST_F(FTextureImportQueueTests, AsyncSaveUsesExplicitCancellationForTypedPublication)
+TEST_F(FTextureImportQueueTests, AsyncSaveCompletesOnGameThread)
 {
 	auto* Texture = MakeSaveTexture(); ASSERT_NE(Texture, nullptr);
-		Tasks::FCancellationToken Cancellation;
-	auto Save = SavePackageAsync(Texture->GetPackage(), {}, [&Cancellation] { return Cancellation.IsCanceled(); });
+	auto Save = SavePackageAsync(Texture->GetPackage());
 	ASSERT_TRUE(Save.IsValid());
 	EXPECT_EQ(Save.GetTarget(), Tasks::ETaskThread::GameThread);
 	EXPECT_FALSE(Save.Wait(0.0));
-	Cancellation.Cancel();
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
 	EXPECT_TRUE(Save.IsCompleted());
-	EXPECT_TRUE(Save.GetResult().Error && Save.GetResult().Error->Is(AssetWriteErrors::Cancelled));
-	EXPECT_TRUE(Texture->GetPackage()->IsDirty());
+	EXPECT_TRUE(Save.GetResult());
+	EXPECT_FALSE(Texture->GetPackage()->IsDirty());
 }
 
 TEST_F(FTextureImportQueueTests, TeardownDropsTaskObservationWithoutLatePresentation)

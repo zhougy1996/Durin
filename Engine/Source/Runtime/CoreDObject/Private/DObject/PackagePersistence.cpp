@@ -432,16 +432,6 @@ namespace Durin
 		if (State->Worker) State->Worker->Wait();
 		return Complete();
 	}
-	auto FPackageSaveOperation::Cancel() -> FPackageWriteResult
-	{
-		check(IsInGameThread());
-		if (State->Result) return *State->Result;
-		if (State->bCommitting || State->bCommitted) return Fail(PackageSaveErrors::Busy, "Commit has already started.");
-		if (State->Worker) State->Worker->Wait();
-		State->Cleanup();
-		State->Result = Fail(PackageSaveErrors::Cancelled, "Save cancelled before publication.");
-		return *State->Result;
-	}
 	auto DPackage::Save(const FPackageSaveOptions& Options) -> FPackageWriteResult
 	{
 		std::optional<UnifiedError::FError> Error;
@@ -458,8 +448,6 @@ namespace Durin
 			std::vector<FPackageWriteFile> Files;
 			auto Operation = FPackageSaveOperation::Prepare(Package, *this, &Error, Files, true);
 			if (!Operation) return Tasks::MakeCompletedTask(FPackageWriteResult{.Error = std::move(Error)});
-			if (Options.IsCancellationRequested && Options.IsCancellationRequested())
-				return Tasks::MakeCompletedTask(Fail(PackageSaveErrors::Cancelled, "Save cancelled before submission."));
 			std::vector<std::filesystem::path> Paths;
 			for (const auto& File : Files) Paths.push_back(File.Replacement.Destination);
 			auto Access = FPackageFileAccess::TryAcquire(Paths, true);
@@ -486,9 +474,8 @@ namespace Durin
 		if (!Operation) return Tasks::MakeCompletedTask(FPackageWriteResult{.Error = std::move(Error)});
 		auto Submitted = PackageSavePrivate::SubmitTypedAsyncSave<FPackageWriteResult>(Operation->GetDetachedBytes(),
 			[Operation] { Operation->StageDetached(); },
-			[Operation, IsCancellationRequested = Options.IsCancellationRequested]() mutable {
-				const bool bCancelled = IsCancellationRequested && IsCancellationRequested();
-				auto Result = bCancelled ? Operation->Cancel() : Operation->Complete();
+			[Operation]() mutable {
+				auto Result = Operation->Complete();
 				Operation.reset();
 				return Result;
 			});

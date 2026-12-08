@@ -155,7 +155,7 @@ namespace Durin
 				return std::unexpected(ToError(*InspectionError));
 			AssetPrivate::FAssetPackageEncodedClosure Closure;
 			FAssetPackageSerializationOptions Serialization; Serialization.Mode = Args.Mode;
-			Prepared.bKeepDirty = Args.bKeepDirty;
+			Prepared.bClearDirtyOnCommit = !Args.bKeepDirty;
 			if (auto Result = AssetPrivate::EncodeAssetPackageClosure(Package, Closure, {.Serialization = Serialization, .OutExports = &Prepared.DiskExports}); !Result)
 				return std::unexpected(ObjectPackage::ToError(Result));
 			// The codec validates the closure. Capture its canonical header once;
@@ -198,6 +198,22 @@ namespace Durin
 	public:
 		static auto Begin(DPackage*, std::optional<UnifiedError::FError>*, const FAssetPackageSaveArgs&) -> std::shared_ptr<FProtectedAssetSave>;
 		~FProtectedAssetSave() { check(IsInGameThread()); }
+		auto OnWriteSubmitted() -> void
+		{
+			if (Prepared.bClearDirtyOnCommit)
+			{
+				bRestoreDirtyOnFailure = Prepared.Package->IsDirty();
+				Prepared.Package->ClearDirty();
+				Prepared.bClearDirtyOnCommit = false;
+			}
+		}
+		auto FinishAsync() -> FSavePackageResult
+		{
+			auto Result = Complete();
+			if (bRestoreDirtyOnFailure && !IsPackageSaveCommitted(Result))
+				Prepared.Package->SetDirtyFlag(true);
+			return Result;
+		}
 		auto Stage() -> void;
 		auto Complete() -> FSavePackageResult;
 		auto GetDetachedBytes() const -> uint64;
@@ -209,6 +225,7 @@ namespace Durin
 		std::optional<UnifiedError::FError> StagingError;
 		std::optional<FSavePackageResult> CachedResult;
 		bool bCommitting = false;
+		bool bRestoreDirtyOnFailure = false;
 	};
 
 	auto FProtectedAssetSave::Begin(DPackage* Package, std::optional<UnifiedError::FError>* OutError, const FAssetPackageSaveArgs& Args)
@@ -281,8 +298,7 @@ namespace Durin
 		return *Data.CachedResult;
 	}
 
-	auto SavePackageAsync(DPackage* Package, const FAssetPackageSaveArgs& Args,
-		std::function<bool()> IsCancellationRequested) -> Tasks::TTask<FSavePackageResult>
+	auto SavePackageAsync(DPackage* Package, const FAssetPackageSaveArgs& Args) -> Tasks::TTask<FSavePackageResult>
 	{
 		if (auto Admission = PackageSavePrivate::CheckAsyncAdmission(); !Admission)
 			return Tasks::MakeCompletedTask(FSavePackageResult{.Error = std::move(Admission.error())});
@@ -291,14 +307,13 @@ namespace Durin
 		if (!Operation) return Tasks::MakeCompletedTask(FSavePackageResult{.Error = std::move(Error)});
 		auto Submitted = PackageSavePrivate::SubmitTypedAsyncSave<FSavePackageResult>(Operation->GetDetachedBytes(),
 			[Operation] { Operation->Stage(); },
-			[Operation, IsCancellationRequested = std::move(IsCancellationRequested)]() mutable {
-				const bool bCancelled = IsCancellationRequested && IsCancellationRequested();
-				auto Result = bCancelled ? WriteFailure(AssetWriteErrors::Cancelled, "Save was cancelled before publication.")
-					: Operation->Complete();
+			[Operation]() mutable {
+				auto Result = Operation->FinishAsync();
 				Operation.reset();
 				return Result;
 			});
 		if (!Submitted) return Tasks::MakeCompletedTask(FSavePackageResult{.Error = std::move(Submitted.error())});
+		Operation->OnWriteSubmitted();
 		return std::move(*Submitted);
 	}
 

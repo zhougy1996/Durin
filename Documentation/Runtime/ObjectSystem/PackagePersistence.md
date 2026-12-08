@@ -67,9 +67,9 @@ this API does not add a general object loader.
 
 `FSavePackageContext::SaveAsync(Package)` returns
 `Tasks::TTask<FPackageWriteResult>` for Engine-independent file persistence.
-Engine's `SavePackageAsync(Package, Args, IsCancellationRequested)` returns
+Engine's `SavePackageAsync(Package, Args)` returns
 `Tasks::TTask<FSavePackageResult>` with asset policy and Registry publication.
-There is no implicit file-only fallback. Options and cancellation callbacks are
+There is no implicit file-only fallback. Options are
 copied at submission and must own their state or keep borrowed state alive until
 the task and async-save owner retire. Every ordinary rejection returns a valid,
 completed task containing the original error; no admission output or invalid-task
@@ -105,12 +105,12 @@ Waiting for the result requires no GameThread publication.
 Default authored saves record disk exports, clear Dirty unless `bKeepDirty`,
 and broadcast on GameThread at admission. Later edits stay dirty. A subsequent
 I/O error is reported by the task. Filtered, cooked and overridden snapshots
-preserve authored state. Cancellation is sampled before submission. Dropping
-the handle or cancelling after acceptance lets the write finish.
+preserve authored state. Callers can stop before submitting the next package.
+An accepted save runs to completion even if the caller drops its handle.
 
 Custom writers and Engine's protected asset saves stage detached output on the
 file I/O pool. The staging worker releases its write closure and triggers a
-task event. The dependent GameThread publication checks cancellation, validates
+task event. The dependent GameThread publication validates
 the transaction, commits and finalizes or rolls back. Its typed task includes
 the publication outcome. The publication owns object-affine captures until its
 body finishes. Normal host ticks advance pending publication and retire saves.
@@ -149,15 +149,13 @@ the scheduler. The owner reaps terminal publications and releases retained opera
 host ticks or drain, so object-affine save captures remain owned until GameThread retirement.
 
 `FPackageSaveOperation` remains a lower-level staged coordinator for file-only
-transactions. Its explicit commit/finalize/rollback methods do not describe the
-public task-returning member's completion protocol.
+transactions. Callers finish a staged operation with `Complete()` or
+`WaitAndComplete()`. The operation manages commit, finalization and rollback internally.
 
 ## Commit and Recovery Boundaries
 
-`CommitStaged()` retains backups for a coordinator; `FinalizeCommit()` releases
-those backups and finalizes dirty state; `RollbackCommit()` restores the previous
-closure and leaves dirty state intact. A rolled-back operation terminates with
-`Cancelled`. `FPackageWriteResult::State` distinguishes `NotCommitted`,
+The file writer retains backups after commit. Finalization releases the backups.
+Rollback restores the previous files when the transaction cannot finish. `FPackageWriteResult::State` distinguishes `NotCommitted`,
 `Committed`, and `RecoveryRequired`; an I/O error after content commit must not be
 interpreted as an uncommitted save. Failed restoration retains backup files and reports their paths in `RecoveryFiles`.
 Synchronous saving does not require an initialized task scheduler.
@@ -248,6 +246,6 @@ their complete destination set before publishing any member.
 `PackagePersistenceTests` links only Core and CoreDObject. It covers Delta and
 Complete, internal references, external bulk, byte-equivalent synchronous and
 asynchronous saves, final completion, resolver admission, stale revisions,
-competing destinations, stage corruption, cancellation, dropped handles, bounded admission, host completion, staged
+competing destinations, stage corruption, dropped handles, bounded admission, host completion, staged
 rollback, I/O failure and scheduler draining. Engine package and editor workflow
 tests cover the higher-layer publication contracts.

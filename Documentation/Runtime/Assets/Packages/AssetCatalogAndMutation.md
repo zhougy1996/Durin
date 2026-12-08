@@ -291,9 +291,9 @@ write-effect state; presentation combines the error with those completion facts.
 
 `SavePackage(Package, Args)` performs synchronous saving.
 For asynchronous persistence use
-`SavePackageAsync(Package, Args, IsCancellationRequested)`, which returns
+`SavePackageAsync(Package, Args)`, which returns
 `Tasks::TTask<FSavePackageResult>`. Synchronous and asynchronous saving share
-`FAssetPackageSaveArgs`; the async entry point also accepts cancellation.
+`FAssetPackageSaveArgs`. Accepted saves run to completion.
 Clean resident packages are accepted, with the same revision checks as dirty ones.
 The Engine entry point keeps asset readiness,
 participant validation and Registry publication; the CoreDObject file-only
@@ -303,8 +303,8 @@ wait and shutdown rules are defined by
 
 Protected tasks capture on GameThread, stage detached output on the file I/O pool and trigger a task event.
 The dependent task completes after GameThread validation, commit, Registry publication and finalization
-or rollback. Dropping the task does not cancel publication. Content arguments,
-cancellation and test-fault callbacks are copied at submission.
+or rollback. Dropping the task does not cancel publication. Content arguments
+and test-fault callbacks are copied at submission.
 Ordinary Registry failure keeps valid committed content and reports a fenced
 projection; rollback policy is not selectable through ordinary save arguments.
 Publication and exceptional completion use separate callbacks under the shared
@@ -316,8 +316,8 @@ staging, commit, rollback and destruction protocol.
 
 Scene import applies its validated peer graph to live memory and marks the new
 packages Dirty before optional persistence. It submits ordinary protected tasks
-for asynchronous saves, or ordinary synchronous saves. Save cancellation or
-failure leaves imported objects resident; the import report carries the independent
+for asynchronous saves, or ordinary synchronous saves. Cancellation stops submission before the next package. The current save finishes.
+Cancellation or save failure leaves imported objects resident; the import report carries the independent
 `FAssetBatchSaveResult`. No persistence callback participates in graph application.
 
 Synchronous and asynchronous saves capture the root and hard-dependency catalog participants. Hard

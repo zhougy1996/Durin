@@ -1044,7 +1044,7 @@ auto FSceneImportState::AdvanceSave() -> void
 			Testing::FScopedPackageSaveFault Scope([Captured = SaveFault, Index](Testing::EPackageSaveFaultPoint Phase, size_t) {
 				return Captured && Captured(Phase, Index);
 			});
-			SaveTask = SavePackageAsync(Package, *SaveArgs, IsCancellationRequested);
+			SaveTask = SavePackageAsync(Package, *SaveArgs);
 			return;
 		}
 		Batch.Result = {.Error = UnifiedError::FError{AssetWriteErrors::Cancelled, "Save was cancelled after importing assets."}};

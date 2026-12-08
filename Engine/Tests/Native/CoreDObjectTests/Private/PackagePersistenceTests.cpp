@@ -137,12 +137,19 @@ namespace
 			EXPECT_TRUE((Diagnostic = ObjectPackage::ReadPackage(Main, Bulk, Path, Linker))) << Durin::ObjectPackage::FormatPackageError(Diagnostic);
 			return Linker;
 		}
+		auto BeginFileReplacement() -> std::unique_ptr<IPackageWriteOperation>
+		{
+			FFilePublicationStamp Expected;
+			if (!FFilePublicationStamp::Inspect(Options.Destination, Expected)) return {};
+			return GetFilePackageWriter()->Begin({{
+				{Options.Destination, Root / "Package.stage.tmp", Root / "Package.backup.tmp"},
+				Expected, FByteBuffer{std::byte{1}}}});
+		}
 		std::filesystem::path Root;
 		FPackagePath Path;
 		DPackage* Package = nullptr;
 		DPersistedObject* Asset = nullptr;
 		FPackageSaveOptions Options;
-		Tasks::FCancellationToken Cancellation;
 	};
 }
 
@@ -503,19 +510,27 @@ TEST_F(FPackagePersistenceTests, PublicationFactoryRollbackCompletesDiskTaskWith
 	EXPECT_TRUE(DPackage::DrainAsyncSaves());
 }
 
-TEST_F(FPackagePersistenceTests, DirectWriteHonorsCancellationBeforeAdmission)
+TEST_F(FPackagePersistenceTests, DrainCommitsCustomWriterAfterHandleIsDropped)
 {
-	Options.IsCancellationRequested = [this] { return Cancellation.IsCanceled(); };
-	Cancellation.Cancel();
-	auto Task = FSavePackageContext{Options}.SaveAsync(Package);
-	EXPECT_TRUE(Task.IsCompleted());
+	struct FStagedFileWriter final : IPackageWriter
 	{
-		const auto Failure = FinishSave(Task);
-		EXPECT_TRUE(Failure.Error && Failure.Error->Is(PackageSaveErrors::Cancelled));
-	}
-	EXPECT_TRUE(Package->IsDirty());
+		auto Begin(std::vector<FPackageWriteFile> Files) -> std::unique_ptr<IPackageWriteOperation> override
+		{
+			return GetFilePackageWriter()->Begin(std::move(Files));
+		}
+	};
+	Testing::FScopedPackageNotificationCount Saved(OnPackageSaved(), Package);
+	auto Task = FSavePackageContext{Options, std::make_shared<FStagedFileWriter>()}.SaveAsync(Package);
+	ASSERT_TRUE(Task.IsValid());
+	Task = {};
+	PackageSavePrivate::SetAsyncSaveAdmission(false);
+	DPackage::WaitForAsyncFileWrites();
 	EXPECT_FALSE(std::filesystem::exists(Options.Destination));
-	ShutdownTaskSystem();
+	EXPECT_EQ(Saved.Count, 0);
+	ASSERT_TRUE(DPackage::DrainAsyncSaves());
+	EXPECT_TRUE(std::filesystem::is_regular_file(Options.Destination));
+	EXPECT_FALSE(Package->IsDirty());
+	EXPECT_EQ(Saved.Count, 1);
 }
 
 TEST_F(FPackagePersistenceTests, ExternalBulkRoundTripsAndObsoleteCompanionIsRemoved)
@@ -533,7 +548,7 @@ TEST_F(FPackagePersistenceTests, ExternalBulkRoundTripsAndObsoleteCompanionIsRem
 	ASSERT_TRUE(Package->Save(Options));
 	EXPECT_FALSE(std::filesystem::exists(Root / "Package.dbulk"));
 }
-TEST_F(FPackagePersistenceTests, DirectWritePreservesEditsAfterCaptureAndIgnoresLateCancellation)
+TEST_F(FPackagePersistenceTests, DirectWritePreservesEditsAndFinishesAfterHandleIsDropped)
 {
 	Testing::FScopedPackageNotificationCount Saved(OnPackageSaved(), Package);
 	Asset->Value = 33;
@@ -548,27 +563,12 @@ TEST_F(FPackagePersistenceTests, DirectWritePreservesEditsAfterCaptureAndIgnores
 	ASSERT_FALSE(Linker.Exports.empty());
 	EXPECT_TRUE(std::ranges::any_of(Linker.Exports.front().Properties, [](const auto& Tag) { return Tag.Value.Signed == 33; }));
 	EXPECT_EQ(Asset->Value, 55);
-	Package->MarkDirty();
-	Options.IsCancellationRequested = [this] { return Cancellation.IsCanceled(); };
-	Operation = FSavePackageContext{Options}.SaveAsync(Package);
-	ASSERT_TRUE(Operation.IsValid());
-	Cancellation.Cancel();
-	ASSERT_TRUE(DPackage::DrainAsyncSaves());
-	EXPECT_TRUE(Operation.IsCompleted());
-	{
-		EXPECT_TRUE(Operation.GetResult());
-	}
-	EXPECT_FALSE(Package->IsDirty());
-	EXPECT_EQ(Saved.Count, 2);
-	// A new request gets a new token; cancellation cannot be reset or copied.
-	Tasks::FCancellationToken RetryCancellation;
-	Options.IsCancellationRequested = [&RetryCancellation] { return RetryCancellation.IsCanceled(); };
 	Operation = FSavePackageContext{Options}.SaveAsync(Package);
 	ASSERT_TRUE(Operation.IsValid());
 	Operation = {};
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
 	EXPECT_FALSE(Package->IsDirty());
-	EXPECT_EQ(Saved.Count, 3);
+	EXPECT_EQ(Saved.Count, 2);
 	Linker = Read();
 	ASSERT_FALSE(Linker.Exports.empty());
 	EXPECT_TRUE(std::ranges::any_of(Linker.Exports.front().Properties, [](const auto& Tag) { return Tag.Value.Signed == 55; }));
@@ -584,13 +584,11 @@ TEST_F(FPackagePersistenceTests, CompetingWriterAndStagedRollbackPreservePreviou
 	const auto Failure = Older->Complete();
 	EXPECT_TRUE(Failure.Error && Failure.Error->Is(PackageWriteErrors::StaleData));
 	Asset->Value = 55; Package->MarkDirty();
-	auto Staged = FPackageSaveOperation::Begin(Package, Options, &Admission, false);
-	ASSERT_TRUE(Staged);
-	ASSERT_TRUE(Staged->CommitStaged());
-	{
-		const auto Failure = Staged->RollbackCommit();
-		EXPECT_TRUE(Failure.Error && Failure.Error->Is(PackageSaveErrors::Cancelled));
-	}
+	auto Write = BeginFileReplacement();
+	ASSERT_TRUE(Write);
+	ASSERT_TRUE(Write->Stage());
+	ASSERT_TRUE(Write->Commit());
+	ASSERT_TRUE(Write->Rollback());
 	EXPECT_TRUE(Package->IsDirty());
 	auto Linker = Read();
 	EXPECT_TRUE(std::ranges::any_of(Linker.Exports.front().Properties, [](const auto& Tag) { return Tag.Value.Signed == 33; }));
@@ -790,28 +788,20 @@ TEST_F(FPackagePersistenceTests, IoFailureAndSchedulerDrainRemainObservable)
 TEST_F(FPackagePersistenceTests, FailedRollbackRetainsBackupAndReportsRecoveryRequired)
 {
 	ASSERT_TRUE(Package->Save(Options));
-	Asset->Value = 19; Package->MarkDirty();
-	std::optional<UnifiedError::FError> Admission;
-	auto Operation = FPackageSaveOperation::Begin(Package, Options, &Admission, false);
-	ASSERT_TRUE(Operation);
-	ASSERT_TRUE(Operation->CommitStaged());
+	auto Write = BeginFileReplacement();
+	ASSERT_TRUE(Write);
+	ASSERT_TRUE(Write->Stage());
+	ASSERT_TRUE(Write->Commit());
 	ASSERT_TRUE(std::filesystem::remove(Options.Destination));
 	ASSERT_TRUE(std::filesystem::create_directory(Options.Destination));
 	ASSERT_TRUE(FFileHelper::SaveArrayToFileAtomically(FByteBuffer{std::byte{1}}, Options.Destination / "Blocker"));
-	const auto Result = Operation->RollbackCommit();
+	const auto Result = Write->Rollback();
 	EXPECT_EQ(Result.State, EPackageWriteState::RecoveryRequired);
-	ASSERT_FALSE(Result.RecoveryFiles.empty());
-	EXPECT_TRUE(std::filesystem::exists(Result.RecoveryFiles.front()));
-	EXPECT_EQ(Result.RecoveryFiles.front().extension(), ".tmp");
-	{
-		const auto Failure = Result;
-		EXPECT_TRUE(Failure.Error && Failure.Error->Is(UnifiedError::FErrorId{"File", "IoError"}));
-	}
-	EXPECT_TRUE(Package->IsDirty());
-	bool HasBackup = false;
-	for (const auto& Entry : std::filesystem::directory_iterator(Root))
-		HasBackup |= Entry.path().filename().string().ends_with(".backup.tmp");
-	EXPECT_TRUE(HasBackup);
+	ASSERT_EQ(Result.RecoveryFiles.size(), 1u);
+	EXPECT_EQ(Result.RecoveryFiles.front(), Root / "Package.backup.tmp");
+	EXPECT_TRUE(std::filesystem::is_regular_file(Result.RecoveryFiles.front()));
+	ASSERT_TRUE(Result.Error);
+	EXPECT_TRUE(Result.Error->Is(UnifiedError::FErrorId{"File", "IoError"}));
 }
 TEST_F(FPackagePersistenceTests, KeepDirtyPreservesTheCurrentFlagAndBroadcastsOnSuccess)
 {
@@ -902,27 +892,55 @@ TEST_F(FPackagePersistenceTests, SharedWriterIsolatesOperationsAndRetainsOccupie
 TEST_F(FPackagePersistenceTests, FinalizeFailureRetainsCommittedResultAndRecoveryPath)
 {
 	ASSERT_TRUE(Package->Save(Options));
-	Package->MarkDirty();
-	std::optional<UnifiedError::FError> Admission;
-	auto Save = FPackageSaveOperation::Begin(Package, Options, &Admission, false);
-	ASSERT_FALSE(Admission);
-	ASSERT_TRUE(Save->CommitStaged());
-	std::filesystem::path Backup;
-	for (const auto& Entry : std::filesystem::directory_iterator(Root))
-		if (Entry.path().filename().string().ends_with(".backup.tmp")) Backup = Entry.path();
-	ASSERT_FALSE(Backup.empty());
+	auto Write = BeginFileReplacement();
+	ASSERT_TRUE(Write);
+	ASSERT_TRUE(Write->Stage());
+	ASSERT_TRUE(Write->Commit());
+	const auto Backup = Root / "Package.backup.tmp";
 	// A nonempty directory deterministically makes backup deletion fail.
 	ASSERT_TRUE(std::filesystem::remove(Backup));
 	ASSERT_TRUE(std::filesystem::create_directory(Backup));
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(FByteBuffer(1), Backup / "Blocker"));
-	const auto Result = Save->FinalizeCommit();
+	const auto Result = Write->Finalize();
 	EXPECT_FALSE(Result);
 	EXPECT_EQ(Result.State, EPackageWriteState::Committed);
 	ASSERT_EQ(Result.RecoveryFiles.size(), 1);
 	EXPECT_EQ(Result.RecoveryFiles.front(), Backup);
 	EXPECT_TRUE(std::filesystem::exists(Options.Destination));
+	EXPECT_EQ(Write->Finalize().State, EPackageWriteState::Committed);
+}
+
+TEST_F(FPackagePersistenceTests, CompletePublishesCommittedContentOnceOnFinalizeError)
+{
+	struct FWriter final : IPackageWriter
+	{
+		auto Begin(std::vector<FPackageWriteFile>) -> std::unique_ptr<IPackageWriteOperation> override
+		{
+			struct FWrite final : IPackageWriteOperation
+			{
+				auto Stage() -> std::expected<void, UnifiedError::FError> override { return {}; }
+				auto Commit() -> FPackageWriteResult override { return {.State = EPackageWriteState::Committed}; }
+				auto Finalize() -> FPackageWriteResult override
+				{
+					return {.Error = UnifiedError::FError{PackageWriteErrors::IoError}, .State = EPackageWriteState::Committed};
+				}
+				auto Rollback() -> FPackageWriteResult override { ADD_FAILURE() << "Finalized content rolled back"; return {}; }
+			};
+			return std::make_unique<FWrite>();
+		}
+	};
+	Testing::FScopedPackageNotificationCount Saved(OnPackageSaved(), Package);
+	auto Save = FPackageSaveOperation::Begin(Package, FSavePackageContext{Options, std::make_shared<FWriter>()}, nullptr, false);
+	ASSERT_TRUE(Save);
+	for (int Attempt = 0; Attempt < 2; ++Attempt)
+	{
+		const auto Result = Save->Complete();
+		ASSERT_TRUE(Result.Error);
+		EXPECT_TRUE(Result.Error->Is(PackageWriteErrors::IoError));
+		EXPECT_EQ(Result.State, EPackageWriteState::Committed);
+	}
 	EXPECT_FALSE(Package->IsDirty());
-	EXPECT_EQ(Save->Complete().State, EPackageWriteState::Committed);
+	EXPECT_EQ(Saved.Count, 1);
 }
 
 TEST_F(FPackagePersistenceTests, CaptureValidationPreservesOutputAndOverrideIdentity)

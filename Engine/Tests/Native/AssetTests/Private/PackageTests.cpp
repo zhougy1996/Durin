@@ -7370,7 +7370,7 @@ TEST(FPackageAssetTests, SaveTaskFailurePreservesLazyBulkSourceForRetry)
 	EXPECT_TRUE(std::ranges::equal(SavedPayload->GetBytes(), Payload));
 }
 
-TEST(FPackageAssetTests, AsyncSaveClearsDirtyAfterSnapshotUnlessKeepDirtyIsRequested)
+TEST(FPackageAssetTests, AsyncSaveClearsDirtyOnSubmissionUnlessKeepDirtyIsRequested)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -7392,6 +7392,7 @@ TEST(FPackageAssetTests, AsyncSaveClearsDirtyAfterSnapshotUnlessKeepDirtyIsReque
 	Package->MarkDirty();
 	auto Save = SavePackageAsync(Package, {.bKeepDirty = true});
 	ASSERT_TRUE(Save.IsValid());
+	EXPECT_TRUE(Package->IsDirty());
 	Asset->Label = "Edited";
 	Package->MarkDirty();
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
@@ -7399,11 +7400,13 @@ TEST(FPackageAssetTests, AsyncSaveClearsDirtyAfterSnapshotUnlessKeepDirtyIsReque
 	EXPECT_TRUE(Package->IsDirty());
 	Save = SavePackageAsync(Package);
 	ASSERT_TRUE(Save.IsValid());
+	EXPECT_FALSE(Package->IsDirty());
 	Asset->Label = "Later edit";
 	Package->MarkDirty();
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
 	ASSERT_TRUE(Save.GetResult());
-	EXPECT_FALSE(Package->IsDirty());
+	EXPECT_TRUE(Package->IsDirty());
+	Package->ClearDirty(); // Discard the later edit to inspect the saved snapshot.
 	ASSERT_TRUE(UnloadPackage(Path));
 	Asset = LoadObject<DPackageAssetForTest>(Testing::MakePackageLeafAssetObjectPathForTests(Path));
 	ASSERT_NE(Asset, nullptr);
@@ -13713,7 +13716,7 @@ TEST(FPackageAssetTests, CustomVersionDeclarationsSurviveDefaultOmissionAndRejec
 	EXPECT_EQ(Bytes, Before);
 }
 
-TEST(FPackageAssetTests, CancelledProtectedSaveDoesNotPublishAndAllowsRetry)
+TEST(FPackageAssetTests, ClosingSaveAdmissionStillPublishesSubmittedPackage)
 {
 	using namespace Durin;
 	InitializeAssetTests();
@@ -13727,33 +13730,20 @@ TEST(FPackageAssetTests, CancelledProtectedSaveDoesNotPublishAndAllowsRetry)
 		~FSchedulerScope() { (void)DPackage::DrainAsyncSaves(); if (bOwn) ShutdownTaskSystem(); }
 	} Scheduler{bOwnScheduler};
 	FPackagePath Path;
-	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/CancelledProtectedSave", Path));
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/SubmittedProtectedSave", Path));
 	DObject* Asset = nullptr;
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
 	auto* Package = Asset->GetPackage();
-	ASSERT_TRUE(SavePackage(Package));
+	Package->MarkDirty();
+	auto Save = SavePackageAsync(Package);
+	ASSERT_TRUE(Save.IsValid());
+	PackageSavePrivate::SetAsyncSaveAdmission(false);
+	struct FRestoreAdmission { ~FRestoreAdmission() { PackageSavePrivate::SetAsyncSaveAdmission(true); } } RestoreAdmission;
+	ASSERT_TRUE(DPackage::DrainAsyncSaves());
+	ASSERT_TRUE(Save.IsCompleted());
+	ASSERT_TRUE(Save.GetResult());
+	EXPECT_FALSE(Package->IsDirty());
 	const auto Metadata = FindPackageExact(Path).Data;
 	ASSERT_TRUE(Metadata);
-	FByteBuffer Before, After;
-	auto BeforeRead = FFileHelper::LoadFileToArray(Metadata->PhysicalPath);
-	ASSERT_TRUE(BeforeRead) << BeforeRead.error().GetMessage();
-	Before = std::move(*BeforeRead);
-	Package->MarkDirty();
-	Tasks::FCancellationToken Cancellation;
-		auto Save = SavePackageAsync(Package, {}, [&Cancellation] { return Cancellation.IsCanceled(); });
-	ASSERT_TRUE(Save.IsValid());
-	DPackage::WaitForAsyncFileWrites();
-	Cancellation.Cancel();
-	ASSERT_TRUE(DPackage::DrainAsyncSaves());
-	const auto& Result = Save.GetResult();
-	EXPECT_TRUE(Result.Error && Result.Error->Is(AssetWriteErrors::Cancelled));
-	EXPECT_EQ(Result.Effect, ESavePackageEffect::None);
-	EXPECT_TRUE(Package->IsDirty());
-	EXPECT_EQ(FindPackageExact(Path).Data, Metadata);
-	auto AfterRead = FFileHelper::LoadFileToArray(Metadata->PhysicalPath);
-	ASSERT_TRUE(AfterRead) << AfterRead.error().GetMessage();
-	After = std::move(*AfterRead);
-	EXPECT_EQ(After, Before);
-	EXPECT_TRUE(SavePackage(Package));
-	EXPECT_FALSE(Package->IsDirty());
+	EXPECT_TRUE(std::filesystem::is_regular_file(Metadata->PhysicalPath));
 }

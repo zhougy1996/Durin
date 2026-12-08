@@ -840,12 +840,13 @@ TEST(FSceneImportTests, AsyncSessionReportsImportAndSaveResultsSeparately)
 	EXPECT_TRUE(SavePackages(Packages));
 }
 
-TEST(FSceneImportTests, AsyncSaveCancellationKeepsImportAndAllowsOrdinarySaveRetry)
+TEST(FSceneImportTests, BatchCancellationFinishesSubmittedPackageAndSkipsRemainingPackages)
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
 	const auto Fixture = InitializeFixture("AsyncStagedCancel");
 	std::vector<FPackagePath> Imported;
+	FPackagePath Saved;
 	{
 		FSceneTaskHarness Session(Fixture.Source, Fixture.DestinationDirectory,
 			FStaticMeshImportSettings::MakeDurin(),
@@ -863,15 +864,25 @@ TEST(FSceneImportTests, AsyncSaveCancellationKeepsImportAndAllowsOrdinarySaveRet
 			ASSERT_TRUE(Failure.Error);
 			EXPECT_TRUE(Failure.Error->Is(AssetWriteErrors::Cancelled)) << Failure.Error->ToString();
 		}
-		EXPECT_TRUE(Result.SaveResult->SavedPackages.empty());
+		ASSERT_EQ(Result.SaveResult->SavedPackages.size(), 1u);
+		Saved = Result.SaveResult->SavedPackages.front();
 		Imported = Result.ImportedPackages;
 	}
-	ASSERT_FALSE(Imported.empty());
+	ASSERT_GT(Imported.size(), 1u);
+	ASSERT_EQ(Imported.front(), Saved);
 	std::vector<DPackage*> Packages;
 	for (const auto& Path : Imported)
 	{
 		auto* Package = FindResidentPackage(Path);
 		ASSERT_NE(Package, nullptr);
+		if (Path == Saved)
+		{
+			EXPECT_FALSE(Package->IsDirty());
+			const auto Metadata = FindPackageExact(Path).Data;
+			ASSERT_TRUE(Metadata);
+			EXPECT_TRUE(std::filesystem::is_regular_file(Metadata->PhysicalPath));
+			continue;
+		}
 		EXPECT_TRUE(Package->IsDirty());
 		EXPECT_FALSE(FindPackageExact(Path));
 		Packages.push_back(Package);

@@ -510,10 +510,11 @@ and writer preparation. Synchronous, protected task, and batch saves use the
 same per-package commit path. Batches stop at the first failure and never roll
 back earlier successful packages. Saving validates the complete new
 v12 closure, publishes owned payloads before the main image that binds them,
-verifies the stable closure, clears Dirty, broadcasts the saved package, and publishes
-a revisioned Registry delta. An async save publishes its captured bytes even if
-the package was edited again before completion. Set `bKeepDirty` to preserve the
-current dirty flag at commit. Ordinary editor asset saves complete synchronously.
+verifies the stable closure, broadcasts the saved package, and publishes
+a revisioned Registry delta. Asynchronous saves clear Dirty once the serialized
+bytes are accepted for writing. Publication preserves edits made after submission.
+Synchronous and batch saves clear Dirty on physical commit. Set `bKeepDirty`
+to preserve the current dirty flag. Ordinary editor asset saves complete synchronously.
 Edits made by saved-event
 listeners after dirty clearing remain dirty. Failure before authored commit
 restores the prior closure and leaves the package retryably Dirty. Registry
@@ -525,7 +526,7 @@ The private implementation separates stage inputs and failure ownership:
 | Boundary | Input and owned state | Failure responsibility |
 | --- | --- | --- |
 | `AssetPackageOperations.cpp` | Capture and scheduling; `FPreparedPackageSave` owns the package pin, canonical header, destination and writer. The header is the sole captured package identity; encoded buffers transfer to the writer before preparation returns. | Reject stale async participants; stop batches without undoing completed members. Workers stage only the writer; the operation is released on GameThread. |
-| `AssetPackageSavePublication.cpp` | The staged preparation, publication options and expected Registry revision. | The transaction entrypoint revalidates live-state admission. The physical writer owns file recovery; Engine selects rollback or projection fencing, clears the dirty bit and broadcasts the saved package after physical commit, and finalizes the writer. |
+| `AssetPackageSavePublication.cpp` | The staged preparation, publication options and expected Registry revision. | The transaction entrypoint revalidates live-state admission. The physical writer owns file recovery; Engine selects rollback or projection fencing, broadcasts the saved package after physical commit, and finalizes the writer. |
 | `AssetPackageInspection.cpp` | Immutable package/bulk bytes and mounted identity; inspection outputs. | Inspection remains construct-free and publishes no state. Explicit typed reads delegate value restoration to the load Archive. |
 | `AssetPackageLoadArchive.cpp` | Borrowed linker property tags, structured values and load bindings; separate byte-tool reads. | Own Archive traversal and consumption checks; typed byte-tool restoration may resolve external object references. Graph construction and rollback belong to the caller. |
 | `AssetPackageCook.cpp` | Source/output identities and immutable closures; relocated buffers and reference mappings. | Return canonical output or an encoding/read failure; no file publication. |
@@ -622,7 +623,7 @@ failures crossing the encoding interface retain their original owning error,
 without a cached formatted-message copy.
 
 Asynchronous callers retain `Tasks::TTask<FSavePackageResult>` from
-`SavePackageAsync(Package, Args, IsCancellationRequested)`; its result reports
+`SavePackageAsync(Package, Args)`; its result reports
 final persistence and Registry disposition. Admission rejection returns a valid
 completed task carrying the original error through the same result channel. See
 [asynchronous save contracts](AssetCatalogAndMutation.md#asynchronous-save-staging).

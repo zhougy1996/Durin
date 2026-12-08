@@ -63,7 +63,6 @@ namespace Durin
 		std::filesystem::path Destination;
 		EPackageSaveMode Mode = EPackageSaveMode::Delta;
 		FPackageCaptureOptions Capture;
-		std::function<bool()> IsCancellationRequested;
 		bool bKeepDirty = false;
 	};
 	struct FSavePackageContext
@@ -103,13 +102,11 @@ namespace Durin
 		auto Complete() -> FPackageWriteResult;
 		// Waits only for I/O; never waits on queued GameThread work.
 		auto WaitAndComplete() -> FPackageWriteResult;
-		auto Cancel() -> FPackageWriteResult;
 		auto GetDetachedBytes() const -> uint64;
-		// Transaction coordinator seam: retain rollback state until FinalizeCommit.
+	private:
 		auto CommitStaged() -> FPackageWriteResult;
 		auto RollbackCommit() -> FPackageWriteResult;
 		auto FinalizeCommit() -> FPackageWriteResult;
-	private:
 		friend struct FSavePackageContext;
 		static auto Prepare(DPackage* Package, const FSavePackageContext& Context,
 			std::optional<UnifiedError::FError>* OutError, std::vector<FPackageWriteFile>& Files, bool bDirect)

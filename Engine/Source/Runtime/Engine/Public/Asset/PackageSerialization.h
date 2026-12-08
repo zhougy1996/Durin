@@ -57,8 +57,7 @@ namespace Durin
 	}
 
 	// Every admission outcome is returned through the task, including immediate rejection.
-	ENGINE_API auto SavePackageAsync(DPackage* Package, const FAssetPackageSaveArgs& Args = {},
-		std::function<bool()> IsCancellationRequested = {}) -> Tasks::TTask<FSavePackageResult>;
+	ENGINE_API auto SavePackageAsync(DPackage* Package, const FAssetPackageSaveArgs& Args = {}) -> Tasks::TTask<FSavePackageResult>;
 
 	ENGINE_API auto SerializeAssetPackageBytes(
 		DPackage* Package,

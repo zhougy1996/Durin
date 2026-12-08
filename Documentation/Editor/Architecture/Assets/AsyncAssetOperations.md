@@ -107,7 +107,7 @@ another duplication or graph discard.
 
 ## Typed Adapters and UI
 
-Editor async consumers call `SavePackageAsync(Package, Args, IsCancellationRequested)`
+Editor async consumers call `SavePackageAsync(Package, Args)`
 and retain `Tasks::TTask<FSavePackageResult>` directly. Immediate rejection is a
 completed task containing the original failure, with no separate admission output.
 The Task represents final persistence and Registry disposition. Texture import
