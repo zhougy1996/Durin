@@ -1527,11 +1527,11 @@ TEST(FMaterialCompileLifecycleTests,
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST_F(FMaterialAsyncCompileTests, StoppingAdmissionDrainsAcceptedMaterialWithoutCountingItsStagesTwice)
+TEST_F(FMaterialAsyncCompileTests, ShutdownDrainsAcceptedMaterialWithoutCountingItsStagesTwice)
 {
 	using namespace Durin;
 	auto& Compiler = FShaderCompilingManager::Get();
-	auto* Material = MakeObject<DMaterial>("StopAdmissionMaterial");
+	auto* Material = MakeObject<DMaterial>("ShutdownMaterial");
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FThreadEvent Started, Release;
 	std::atomic_uint32_t Entered = 0;
@@ -1554,9 +1554,8 @@ TEST_F(FMaterialAsyncCompileTests, StoppingAdmissionDrainsAcceptedMaterialWithou
 	ASSERT_TRUE(Started.WaitFor(5));
 	ASSERT_TRUE(RequestMaterialRecompile(*Material));
 	EXPECT_EQ(Compiler.GetNumRemainingAssets(), 1u);
-	Compiler.StopAdmission();
 	Release.Trigger();
-	FAssetCompilingManager::Get().FinishAllCompilation();
+	Compiler.Shutdown();
 	EXPECT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
 	EXPECT_EQ(Compiler.GetNumRemainingAssets(), 0u);
 }
@@ -1572,7 +1571,7 @@ TEST_F(FMaterialAsyncCompileTests, ShaderCompilerRegistersOnceAndStopsBothReques
 	EXPECT_EQ(std::ranges::count_if(Diagnostics.Compilers, [](const auto& Item) { return Item.CompilerName == FName("Durin.Material"); }), 0);
 	auto& Compiler = FShaderCompilingManager::Get();
 	EXPECT_TRUE(IsMaterialCompilationAcceptingRequests());
-	Compiler.StopAdmission();
+	Compiler.Shutdown();
 	EXPECT_FALSE(IsMaterialCompilationAcceptingRequests());
 	uint32 ShaderCalls = 0;
 	auto Shader = Compiler.PrepareJobs("/Closed", {}, {}, [&](auto Output) { EXPECT_EQ(Output.Status, EShaderBuildStatus::Canceled); ++ShaderCalls; });

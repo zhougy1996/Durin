@@ -57,8 +57,8 @@ class. Duplicate compiler names, duplicate submitted classes, and exact-class
 conflicts reject the complete registration without publishing any route.
 
 One compiler may own several root classes without adding another lifecycle
-entry. Independent compilers use canonical-name order; shutdown first closes
-every compiler's admission, then finishes and shuts them down in reverse order. Compiler calls and
+entry. The aggregate calls each compiler's `Shutdown()` in reverse canonical-name
+order. Each compiler closes its own admission and retires its work before returning. Compiler calls and
 post-compile listener dispatch never hold the aggregate registry mutex.
 
 The aggregate calls each compiler once per processing pass and forwards a shared
@@ -123,8 +123,7 @@ they do not wait for a later aggregate pump. Listeners may submit future work.
 
 Built-in and external registration use the same move-only
 `FAssetCompilerRegistrationHandle`. Reset removes the compiler and its routes
-from future snapshots, stops admission, finishes accepted work, invokes compiler
-shutdown, and releases the registered provider. Registration and reset run on
+from future snapshots, calls its `Shutdown()`, and releases the registered provider. Registration and reset run on
 GameThread outside compiler callbacks. Post-compile listeners execute within the
 completing compiler call; handle reset and module unload wait until that call
 returns. Owners release remaining provider and
@@ -360,7 +359,7 @@ state object. Reuse stays at these Engine-owned boundaries:
 
 | Stable boundary | Shared rule |
 | --- | --- |
-| Aggregate/compiler contract | Stop admission, process bounded completions, route object operations, finish accepted work, then shut down. |
+| Aggregate/compiler contract | Process bounded completions, route object operations, and finish work on request. Each compiler handles its own admission and drain in `Shutdown()`. |
 | Object identity | Use `FObjectKey` for identity and weak references for deferred owner access; never use an asset path as live-object identity. |
 | Freshness | Carry an independently named per-object completion epoch. Material uses authored/dependency revisions and generation; Texture2D finishes the previous request before mutation or replacement. |
 | Detached completion | Workers produce family-owned value envelopes; only the GameThread resolves the owner and attempts result application. |

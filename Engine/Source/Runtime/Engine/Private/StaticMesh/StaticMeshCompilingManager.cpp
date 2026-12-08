@@ -105,13 +105,6 @@ namespace Durin
 			bAccepting = true;
 			return {};
 		}
-		auto StopAdmission() -> void override
-		{
-			CheckOwnerThread();
-			bAccepting = false;
-			for (const auto& Record : Records)
-				Terminate(*Record, EStaticMeshCompilationStatus::Cancelled);
-		}
 		auto GetNumRemainingAssets() const -> uint64 override
 		{
 			CheckOwnerThread();

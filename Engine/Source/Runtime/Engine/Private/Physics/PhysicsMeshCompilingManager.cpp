@@ -102,13 +102,6 @@ namespace Durin
 			bAccepting = true;
 			return {};
 		}
-		auto StopAdmission() -> void override
-		{
-			CheckOwnerThread();
-			bAccepting = false;
-			for (const auto& Record : Records)
-				Cancel(*Record);
-		}
 		auto GetNumRemainingAssets() const -> uint64 override
 		{
 			CheckOwnerThread();
@@ -184,9 +177,10 @@ namespace Durin
 		auto Shutdown() -> void override
 		{
 			CheckOwnerThread();
-			StopAdmission();
+			bAccepting = false;
+			for (const auto& Record : Records)
+				Cancel(*Record);
 			FinishAllCompilation();
-
 		}
 		~FPhysicsMeshCompilingManager() override { Shutdown(); }
 		std::function<void()> BeforeBuild, AfterBuild;

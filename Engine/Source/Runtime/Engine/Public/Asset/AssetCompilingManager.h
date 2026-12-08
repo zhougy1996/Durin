@@ -55,7 +55,6 @@ namespace Durin
 	public:
 		virtual ~IAssetCompilingManager() = default;
 		virtual auto Start() -> FAssetCompilerStartResult = 0;
-		virtual auto StopAdmission() -> void = 0;
 		virtual auto GetNumRemainingAssets() const -> uint64 = 0;
 		virtual auto ProcessAsyncTasks(const FAssetCompileProcessParams& Params)
 			-> void = 0;
@@ -64,6 +63,7 @@ namespace Durin
 		virtual auto MarkCompilationAsCanceled(std::span<DObject* const> Objects)
 			-> void = 0;
 		virtual auto FinishAllCompilation() -> void = 0;
+		// Close submission and retire all owned work before returning.
 		virtual auto Shutdown() -> void = 0;
 
 	};
@@ -125,7 +125,7 @@ namespace Durin
 		// restarting after terminal Shutdown violates the process lifecycle contract.
 		ENGINE_API auto Start() -> void;
 		// GameThread only. Reset the handle outside compiler callbacks before module
-		// unload; reset stops admission, finishes compilation, and shuts down the provider.
+		// unload; reset removes the routes and invokes the provider's Shutdown().
 		ENGINE_API auto RegisterCompiler(
 			FAssetCompilingManagerRegistration Registration) -> FAssetCompilerRegistrationResult;
 		ENGINE_API auto ProcessAsyncTasks(const FAssetCompileProcessParams& Params = {})

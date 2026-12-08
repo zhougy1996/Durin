@@ -9,6 +9,8 @@
 #include "Thumbnail/TextureThumbnailRenderer.h"
 #include "Thumbnail/AssetThumbnailPool.h"
 #include "TextureEditorModule.h"
+#include "ContentBrowser/ContentBrowserContracts.h"
+#include "Misc/CoreDelegates.h"
 #include "VolumeTexturePreview.h"
 #include "Toolkits/AssetEditor.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -182,6 +184,30 @@ TEST(FTextureAssetThumbnailTests, ModuleStartupPublishesIndependentRenderersWith
 	Harness.Shutdown();
 	EXPECT_FALSE(ThumbnailManager.Find(Durin::DTexture2D::StaticClass()->GetQualifiedName().ToString()));
 	EXPECT_FALSE(ThumbnailManager.Find(Durin::DTextureCube::StaticClass()->GetQualifiedName().ToString()));
+}
+
+TEST(FTextureEditorPreExitDeathTest, RetiresImportActionsBeforeModuleShutdown)
+{
+	GTEST_FLAG_SET(death_test_style, "threadsafe");
+	EXPECT_EXIT({
+		using namespace Durin;
+		InitializeDObjectSystem();
+		FTextureEditorModule Module;
+		FModuleTestHarness Harness("TextureEditor");
+		Harness.Start(Module);
+		const auto HasAction = [](std::string_view Id) {
+			const auto Actions = ContentBrowser::CaptureExtensions(ContentBrowser::EExtensionCategory::Import);
+			return std::ranges::contains(Actions, Id, &ContentBrowser::FExtensionDescriptor::Id);
+		};
+		EXPECT_TRUE(HasAction("texture.import-texture"));
+		EXPECT_TRUE(HasAction("texture.retry-import-save"));
+		FCoreDelegates::OnPreExit.Broadcast();
+		EXPECT_FALSE(HasAction("texture.import-texture"));
+		EXPECT_FALSE(HasAction("texture.retry-import-save"));
+		EXPECT_TRUE(GetDefaultThumbnailManager().Find(DTexture2D::StaticClass()->GetQualifiedName().ToString()));
+		Harness.Shutdown();
+		std::_Exit(testing::Test::HasFailure() ? 1 : 0);
+	}, testing::ExitedWithCode(0), "");
 }
 
 TEST(FTextureAssetThumbnailTests, VolumePreviewExtractsFrozenR8AxisOrientation)

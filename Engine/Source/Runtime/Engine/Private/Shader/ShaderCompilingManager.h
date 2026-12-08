@@ -48,7 +48,6 @@ namespace Durin
 		auto IsCompiling(const MaterialBuildPrivate::FMaterialProgramCompileHandle& Handle) const -> bool;
 
 		auto Start() -> FAssetCompilerStartResult override;
-		auto StopAdmission() -> void override;
 		auto GetNumRemainingAssets() const -> uint64 override;
 		auto ProcessAsyncTasks(const FAssetCompileProcessParams& Params) -> void override;
 		auto FinishCompilationForObjects(std::span<DObject* const> Objects) -> void override;

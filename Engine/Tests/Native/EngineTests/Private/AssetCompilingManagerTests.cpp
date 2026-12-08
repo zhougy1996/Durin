@@ -41,7 +41,6 @@ namespace
 			Record("start");
 			return State->StartResult;
 		}
-		auto StopAdmission() -> void override { Record("stop"); }
 		auto GetNumRemainingAssets() const -> uint64 override { return State->Remaining; }
 		auto ProcessAsyncTasks(const FAssetCompileProcessParams& Params)
 			-> void override
@@ -222,9 +221,9 @@ TEST(FAssetCompilingManagerTests, RoutesClassesBatchesObjectsAndOwnsCompilerLife
 
 	Derived.Handle.Reset();
 	Base.Handle.Reset();
-	EXPECT_EQ(BaseState->FinishAllCount, 1u);
+	EXPECT_EQ(BaseState->FinishAllCount, 0u);
 	EXPECT_EQ(BaseState->ShutdownCount, 1u);
-	EXPECT_EQ(DerivedState->FinishAllCount, 1u);
+	EXPECT_EQ(DerivedState->FinishAllCount, 0u);
 	EXPECT_EQ(DerivedState->ShutdownCount, 1u);
 
 	auto RetiredState = std::make_shared<FSyntheticState>();
@@ -237,7 +236,7 @@ TEST(FAssetCompilingManagerTests, RoutesClassesBatchesObjectsAndOwnsCompilerLife
 	EXPECT_EQ(RetiredState->ConsumedCompletionCount, 0u);
 	EXPECT_GT(RetiredState->ProcessCount, 0u);
 	Retired.Handle.Reset();
-	EXPECT_EQ(RetiredState->FinishAllCount, 1u);
+	EXPECT_EQ(RetiredState->FinishAllCount, 0u);
 	EXPECT_EQ(RetiredState->ShutdownCount, 1u);
 	// Cross-compiler submissions require another pass, regardless of registry order.
 	auto FirstDependency = std::make_shared<FSyntheticState>();
@@ -270,7 +269,16 @@ TEST(FAssetCompilingManagerTests, RoutesClassesBatchesObjectsAndOwnsCompilerLife
 	InitializeAssetCompilingManager();
 	EXPECT_TRUE(Aggregate.IsAcceptingRequests());
 	EXPECT_GT(Aggregate.GetDiagnostics().CompilerCount, 0u);
+	auto TerminalState = std::make_shared<FSyntheticState>();
+	auto Terminal = Aggregate.RegisterCompiler({
+		.Name = FName("Durin.Tests.Terminal"),
+		.AssetClasses = {DObject::StaticClass()},
+		.Manager = std::make_shared<FSyntheticManager>("terminal", TerminalState)});
+	ASSERT_TRUE(Terminal);
 	ShutdownAssetCompilingManager();
+	Terminal.Handle.Reset();
+	EXPECT_EQ(TerminalState->FinishAllCount, 0u);
+	EXPECT_EQ(TerminalState->ShutdownCount, 1u);
 	EXPECT_EQ(Aggregate.GetDiagnostics().CompilerCount, 0u);
 	EXPECT_FALSE(Aggregate.IsAcceptingRequests());
 }

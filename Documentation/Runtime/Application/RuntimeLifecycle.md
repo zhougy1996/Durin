@@ -510,7 +510,7 @@ shutdown order directly:
 | Step | Boundary |
 | --- | --- |
 | Notify producers and consumers | Broadcast `FCoreDelegates::OnPreExit` to stop new work, then `FCoreDelegates::OnExit` so owners can drain accepted work before service teardown. |
-| Stop asset compilation | Close every compiling manager, finish accepted object publication in reverse canonical-name order, and release provider values before Core task admission closes. |
+| Stop asset compilation | Call each compiler's `Shutdown()` in reverse canonical-name order so it retires its work before Core task admission closes. |
 | Retire host services | After asset compilation retires, prepare the engine host before UI/backend, cooked-mesh and task teardown; see [Subsystems](../Engine/Subsystems.md). |
 | Detach render consumers | Shut down the selected UI backend, then Mona to destroy windows and viewports and detach world, preview, thumbnail, and scene consumers. |
 | Release Engine defaults | After Engine consumer detachment, stop default-material bindings and release the retained asset/proxy before Engine shutdown. |

@@ -45,16 +45,6 @@ namespace Durin
 		if (!IsTaskSchedulerRunning()) return {EAssetCompilerStartError::SchedulerUnavailable};
 		Accepting = true; return {};
 	}
-	auto FShaderCompilingManager::StopAdmission() -> void
-	{
-		{ std::lock_guard Lock(JobMutex); Accepting = false; }
-		auto& EditQueue = Private::GetMaterialEditCompileQueue();
-		EditQueue.Process(EditQueue.Num(), [](FWeakObjectPtr Owner) {
-			if (auto* Material = Cast<DMaterialInterface>(Owner.Get()); IsValid(Material))
-				Material->CompilationState.EditCompileDeadline.reset();
-			return false;
-		});
-	}
 	auto FShaderCompilingManager::GetNumRemainingAssets() const -> uint64
 	{
 		return GetMaterialStatistics().OutstandingConsumerCount
@@ -170,7 +160,14 @@ namespace Durin
 	}
 	auto FShaderCompilingManager::Shutdown() -> void
 	{
-		StopAdmission();
+		{ std::lock_guard Lock(JobMutex); Accepting = false; }
+		auto& EditQueue = Private::GetMaterialEditCompileQueue();
+		EditQueue.Process(EditQueue.Num(), [](FWeakObjectPtr Owner) {
+			if (auto* Material = Cast<DMaterialInterface>(Owner.Get()); IsValid(Material))
+				Material->CompilationState.EditCompileDeadline.reset();
+			return false;
+		});
+		if (GetNumRemainingAssets() != 0) FinishAllCompilation();
 		auto& Resources = Private::GetMaterialPreparationQueue();
 		Resources.Process(Resources.Num(), [](FWeakObjectPtr Owner) {
 			if (auto* Material = Cast<DMaterialInterface>(Owner.Get()); IsValid(Material))

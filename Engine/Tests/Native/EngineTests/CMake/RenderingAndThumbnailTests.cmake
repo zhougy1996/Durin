@@ -151,6 +151,7 @@ durin_add_native_test(TextureThumbnailTests
 	TIMEOUT 600
 	SOURCES Private/TextureAssetThumbnailTests.cpp
 	LIBRARIES
+		ContentBrowser
 		Core
 		CoreDObject
 		Engine

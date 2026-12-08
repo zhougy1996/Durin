@@ -366,12 +366,7 @@ namespace Durin
 				Result.Handle.Generation = Generation;
 			}
 		}
-		if (!Result)
-		{
-			Registration.Manager->StopAdmission();
-			Registration.Manager->Shutdown();
-			return Result;
-		}
+		if (!Result) Registration.Manager->Shutdown();
 		return Result;
 	}
 
@@ -388,8 +383,6 @@ namespace Durin
 			GCompilers.erase(It);
 			RebuildCompilerOrder();
 		}
-		Removed.Manager->StopAdmission();
-		Removed.Manager->FinishAllCompilation();
 		Removed.Manager->Shutdown();
 	}
 
@@ -502,14 +495,8 @@ namespace Durin
 			GRunning = false;
 			GClassRoutes.clear();
 		}
-		auto Entries = MakeSnapshot(true);
-		for (auto& Entry : Entries)
-			Entry.Manager->StopAdmission();
-		for (auto& Entry : Entries)
-		{
-			Entry.Manager->FinishAllCompilation();
+		for (const auto& Entry : MakeSnapshot(true))
 			Entry.Manager->Shutdown();
-		}
 		std::lock_guard Lock(GAssetCompilingMutex);
 		GCompilers.clear();
 		GOrderedCompilers.clear();

@@ -953,6 +953,36 @@ TEST(FTexturePlatformDataTests, ObjectDestroyFlagsStillRouteCancellation)
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
+namespace
+{
+	void CheckTextureCompilerShutdown()
+	{
+		using namespace Durin;
+		InitializeDObjectSystem();
+		ASSERT_TRUE(EnsureTextureCompilingManager());
+		auto Pixels = Image::FImage::TryCreate({.Width = 1, .Height = 1,
+			.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(4));
+		ASSERT_TRUE(Pixels);
+		FTextureSource Source;
+		ASSERT_TRUE(Source.Init2D(Pixels->GetView(), 4));
+		auto* Texture = NewObject<DTexture2D>();
+		uint32 Completions = 0;
+		ASSERT_TRUE(Texture->BeginCachePlatformData({.Build = MakeTexture2DBuildRequest(Source).value()},
+			[&](FTextureOperationResult) { ++Completions; }));
+		ASSERT_EQ(Completions, 0u);
+		ShutdownAssetCompilingManager();
+		EXPECT_EQ(Completions, 1u);
+		EXPECT_TRUE(Texture->IsAsyncCacheComplete());
+	}
+}
+
+TEST(FTextureCompilationDeathTest, ShutdownDeliversAcceptedRequestBeforeReturning)
+{
+	GTEST_FLAG_SET(death_test_style, "threadsafe");
+	EXPECT_EXIT({ CheckTextureCompilerShutdown(); std::_Exit(testing::Test::HasFailure() ? 1 : 0); },
+		testing::ExitedWithCode(0), "");
+}
+
 TEST(FTexture2DBuildModuleTests, KeepsProductsValueOwned)
 {
 	Durin::FModuleManager::Get().LoadModuleChecked("TextureCompressor");

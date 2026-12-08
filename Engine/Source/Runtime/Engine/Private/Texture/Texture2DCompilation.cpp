@@ -113,11 +113,6 @@ namespace Durin
 		return StartWorkAdmission();
 	}
 
-	auto FTextureCompilingManager::StopAdmission() -> void
-	{
-		StopWorkAdmission();
-	}
-
 	auto FTextureCompilingManager::GetNumRemainingAssets() const -> uint64
 	{
 		if (!CompilationState) return 0;
@@ -264,11 +259,6 @@ namespace Durin
 		}
 		PumpCompletions(std::numeric_limits<uint32>::max(), CompiledAssets);
 		AssetPrivate::PublishCompiledAssets(FName("Durin.Texture"), std::move(CompiledAssets));
-	}
-
-	auto FTextureCompilingManager::Shutdown() -> void
-	{
-		ShutdownWorkQueue();
 	}
 
 	auto FTextureCompilingManager::Submit(

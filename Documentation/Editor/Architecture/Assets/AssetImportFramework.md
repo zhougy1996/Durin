@@ -535,6 +535,10 @@ saving. The Task owns final persistence and Registry publication; the queue owns
 batch presentation after observing completion. Failure tests use ordinary package
 save fault injection, so batch execution has one asynchronous save path. Importer
 teardown drops observation without leaving UI callbacks in admitted Engine work.
+On `FCoreDelegates::OnPreExit`, TextureEditor removes the batch import and save
+retry actions and releases its importer. This joins any outstanding decode,
+discards unpublished input, and finishes compilation of the current committed
+texture while its compiler is still available. Launch drains already submitted saves.
 CoreDObject package-only saves do not publish catalog metadata or editor notifications.
 After compilation: preparation and
 final publication run on the GameThread, while package/bulk staging and byte

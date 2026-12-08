@@ -488,12 +488,6 @@ namespace Durin
 			return {};
 		}
 
-		auto StopAdmission() -> void
-		{
-			std::lock_guard Lock(Mutex);
-			bAcceptingRequests = false;
-		}
-
 		auto Shutdown() -> void
 		{
 			std::vector<std::shared_ptr<FRequestState>> Queued;
@@ -610,20 +604,16 @@ namespace Durin
 		return QueueState ? QueueState->Start() : FAssetCompilerStartResult{EAssetCompilerStartError::StateUnavailable};
 	}
 
-	auto FTextureCompilingManager::StopWorkAdmission() -> void
-	{
-		if (QueueState) QueueState->StopAdmission();
-	}
-
 	auto FTextureCompilingManager::WaitForWork(
 		uint64 RequestId, double TimeoutSeconds) -> bool
 	{
 		return QueueState && QueueState->WaitForRequest(RequestId, TimeoutSeconds);
 	}
 
-	auto FTextureCompilingManager::ShutdownWorkQueue() -> void
+	auto FTextureCompilingManager::Shutdown() -> void
 	{
 		if (QueueState) QueueState->Shutdown();
+		if (CompilationState) ProcessAsyncTasks({});
 	}
 
 }

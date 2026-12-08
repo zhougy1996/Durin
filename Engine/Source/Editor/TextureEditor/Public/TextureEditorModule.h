@@ -24,6 +24,7 @@ namespace Durin
 		TEXTUREEDITOR_API auto ShutdownModule() -> void override;
 	private:
 		auto RegisterContributions(DThumbnailManager& ThumbnailManager) -> bool;
+		auto StopFileImport() -> void;
 		auto UnregisterContributions() -> void;
 		FDetailCustomizationHandle DetailCustomizationRegistration;
 		std::unique_ptr<FThumbnailRendererRegistrationHandle> Texture2DThumbnailRegistration;

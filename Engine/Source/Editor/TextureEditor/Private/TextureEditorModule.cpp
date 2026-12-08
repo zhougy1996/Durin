@@ -11,6 +11,7 @@
 #include "Thumbnail/TextureThumbnailRenderer.h"
 #include "Thumbnail/TextureCubeThumbnailRenderer.h"
 #include "Import/TextureFileImport.h"
+#include "Misc/CoreDelegates.h"
 #include "Dialogs/FileDialog.h"
 #include "Project/Project.h"
 #include "MonaImGui.h"
@@ -49,10 +50,12 @@ namespace Durin
 		require(static_cast<bool>(DetailCustomizationRegistration));
 
 		require(RegisterContributions(GetDefaultThumbnailManager()));
+		FCoreDelegates::OnPreExit.AddRaw(this, &FTextureEditorModule::StopFileImport);
 	}
 
 	auto FTextureEditorModule::ShutdownModule() -> void
 	{
+		FCoreDelegates::OnPreExit.RemoveAll(this);
 		UnregisterContributions();
 		FDetailCustomizationRegistry::Get().Unregister(DetailCustomizationRegistration);
 		DetailCustomizationRegistration = {};
@@ -89,7 +92,7 @@ namespace Durin
 			.Order = 100,
 			.Mutation = ContentBrowser::EContentMutation::MutatesContent,
 			.IsApplicable = [this](const auto& Context) {
-				return !Context.VirtualDirectory.empty() && !Integration->FileImport->IsRunning();
+				return !Context.VirtualDirectory.empty() && Integration->FileImport && !Integration->FileImport->IsRunning();
 			},
 			.Invoke = [this](const auto& Invocation) {
 				const auto ImportCallbacks = ContentBrowser::MakeImportDialogCallbacks(Invocation, {});
@@ -196,7 +199,9 @@ namespace Durin
 			.Category = ContentBrowser::EExtensionCategory::Import,
 			.Order = 110,
 			.Mutation = ContentBrowser::EContentMutation::MutatesContent,
-			.IsApplicable = [this](const auto&) { return !Integration->FileImport->IsRunning() && Integration->FileImport->HasPendingSaves(); },
+			.IsApplicable = [this](const auto&) {
+				return Integration->FileImport && !Integration->FileImport->IsRunning() && Integration->FileImport->HasPendingSaves();
+			},
 			.Invoke = [this](const auto& Invocation) {
 				if (!Integration->FileImport->SetCallbacks(ContentBrowser::MakeImportDialogCallbacks(Invocation, {}))) return;
 				Integration->Presentation.Bind(Invocation.Host);
@@ -230,15 +235,21 @@ namespace Durin
 		return true;
 	}
 
-	auto FTextureEditorModule::UnregisterContributions() -> void
+	auto FTextureEditorModule::StopFileImport() -> void
 	{
-		Integration->TypeExtras.clear();
 		Integration->ImportExtension.Reset();
 		Integration->RetrySaveExtension.Reset();
 		if (auto* Owner = Integration->ImportEditor.Get(); Owner && Integration->ImportProgress)
 			Owner->GetNotificationManager().CancelProgress(Integration->ImportProgress, "Texture import stopped.");
 		Integration->ImportProgress = 0;
+		Integration->Presentation.Reset();
 		Integration->FileImport.reset();
+	}
+
+	auto FTextureEditorModule::UnregisterContributions() -> void
+	{
+		StopFileImport();
+		Integration->TypeExtras.clear();
 		TextureCubeThumbnailRegistration.reset();
 		Texture2DThumbnailRegistration.reset();
 	}
