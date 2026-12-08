@@ -1,9 +1,13 @@
 #include "PCH.Core.h"
 
 #include "CoreGlobals.h"
+#include "Misc/CoreDelegates.h"
 
 namespace Durin
 {
+	TMulticastDelegate<void()> FCoreDelegates::OnPreExit;
+	TMulticastDelegate<void()> FCoreDelegates::OnExit;
+
 	ITransaction* GUndo = nullptr;
 	std::atomic_bool GIsTransacting{false};
 	bool GIsEditor = false;

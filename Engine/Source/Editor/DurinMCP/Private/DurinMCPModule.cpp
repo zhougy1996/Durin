@@ -1,6 +1,8 @@
 #include "DurinMCPModule.h"
+#include "CoreGlobals.h"
 #include "DurinPythonModule.h"
 #include "MCPServerSubsystem.h"
+#include "Misc/CoreDelegates.h"
 #include "PythonEditorSubsystem.h"
 #include "Editor/EditorEngine.h"
 #include "DObject/ObjectLifecycle.h"
@@ -24,7 +26,7 @@ namespace Durin
 	}
 	auto FDurinMCPModule::StartForEditor(DEditorEngine& Editor) -> void
 	{
-		if (BoundPort) return;
+		if (BoundPort || IsEngineExitRequested()) return;
 		const auto PortText = Environment("DURIN_MCP_PORT");
 		if (PortText.empty()) return;
 		uint16 Port = 0;
@@ -64,11 +66,15 @@ namespace Durin
 		FModuleManager::Get().LoadModuleChecked("DurinPython");
 		EditorRegistration = std::make_unique<FEditorSubsystemRegistration>(FSubsystemDescriptor{
 			.Type = DMCPServerSubsystem::StaticClass(), .Provider = FModuleStartup::GetModuleName()});
+		FCoreDelegates::OnPreExit.AddRaw(&Server, &FMCPServer::StopAdmission);
+		FCoreDelegates::OnExit.AddRaw(this, &FDurinMCPModule::StopServer);
 	}
 	auto FDurinMCPModule::CanShutdownModule() const -> bool
 	{ return !IsGarbageCollecting() && (!GEditor || (!GEditor->IsShutdownRequested() && !GEditor->AreEditorSubsystemsUpdating())); }
 	auto FDurinMCPModule::ShutdownModule() -> void
 	{
+		FCoreDelegates::OnPreExit.RemoveAll(&Server);
+		FCoreDelegates::OnExit.RemoveAll(this);
 		StopServer();
 		if (GEditor) GEditor->RemoveEditorSubsystems(Provider);
 		EditorRegistration.reset();

@@ -1,4 +1,6 @@
 #include "AssetTools/AssetImportAdapter.h"
+#include "CoreGlobals.h"
+#include "Misc/CoreDelegates.h"
 #include "FactoryImportTestSupport.h"
 #include "AssetImportTask.h"
 #include "Import/AsyncAssetImportResult.h"
@@ -2140,7 +2142,7 @@ namespace
 				OnComplete(FAssetImportReport{.bSucceeded = !Status->IsCanceled()}, {});
 		}
 	};
-	void CheckImportSubmissionDuringShutdown()
+	void CheckImportSubmissionDuringShutdown(bool bProcessExit)
 	{
 		using namespace Durin;
 		InitializeFactoryTestGameThread();
@@ -2156,27 +2158,44 @@ namespace
 		const auto FirstRun = Tools.ImportAssetAsync(*First);
 		ASSERT_TRUE(FirstRun);
 		ASSERT_FALSE((*FirstRun)->IsDone());
-		std::string Rejection;
+		std::shared_ptr<FImportResult> FollowUp;
 		(*FirstRun)->OnDone([&](const FImportResult& Done) {
 			EXPECT_TRUE(Done.IsCanceled());
 			const auto Submission = Tools.ImportAssetAsync(*Next);
-			if (!Submission) Rejection = Submission.error();
+			ASSERT_TRUE(Submission) << Submission.error();
+			FollowUp = *Submission;
 		});
 
-		FModuleManager::Get().ShutdownModule("AssetTools");
-		Adapter.Reset();
+		if (bProcessExit)
+		{
+			RequestEngineExit();
+			FCoreDelegates::OnPreExit.Broadcast();
+		}
+		else
+		{
+			FModuleManager::Get().ShutdownModule("AssetTools");
+		}
 		EXPECT_TRUE((*FirstRun)->IsDone());
-		EXPECT_EQ(Rejection, "The asset import manager is shutting down.");
-		EXPECT_EQ(Created, 1);
+		ASSERT_TRUE(FollowUp);
+		EXPECT_TRUE(FollowUp->IsDone());
+		EXPECT_FALSE(FollowUp->IsCanceled());
+		EXPECT_EQ(Created, 2);
 		EXPECT_TRUE(Next->IsAsyncImportComplete());
-		EXPECT_FALSE(Next->GetImportResult());
+		if (bProcessExit) FModuleManager::Get().ShutdownModule("AssetTools");
 	}
 }
 
-TEST(DAssetImportTaskDeathTest, ShutdownRejectsSubmissionFromCompletionCallback)
+TEST(DAssetImportTaskDeathTest, ModuleShutdownDrainsFollowUpSubmittedByCompletionCallback)
 {
 	GTEST_FLAG_SET(death_test_style, "threadsafe");
-	EXPECT_EXIT({ CheckImportSubmissionDuringShutdown(); std::_Exit(testing::Test::HasFailure() ? 1 : 0); },
+	EXPECT_EXIT({ CheckImportSubmissionDuringShutdown(false); std::_Exit(testing::Test::HasFailure() ? 1 : 0); },
+		testing::ExitedWithCode(0), "");
+}
+
+TEST(DAssetImportTaskDeathTest, PreExitDrainsFollowUpSubmittedByCompletionCallback)
+{
+	GTEST_FLAG_SET(death_test_style, "threadsafe");
+	EXPECT_EXIT({ CheckImportSubmissionDuringShutdown(true); std::_Exit(testing::Test::HasFailure() ? 1 : 0); },
 		testing::ExitedWithCode(0), "");
 }
 

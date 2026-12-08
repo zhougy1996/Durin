@@ -21,6 +21,8 @@ namespace Durin
 		FMCPServer(const FMCPServer&) = delete;
 		auto operator=(const FMCPServer&) -> FMCPServer& = delete;
 		DURINMCP_API auto Start(DEditorEngine& Editor, const FMCPServerOptions& Options) -> std::expected<uint16, std::string>;
+		// Reject new work and cancel sessions while the transport is still available.
+		DURINMCP_API auto StopAdmission() noexcept -> void;
 		DURINMCP_API auto Stop() noexcept -> void;
 	private:
 		struct FImpl;

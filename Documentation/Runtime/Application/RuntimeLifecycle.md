@@ -493,12 +493,13 @@ recording, replay, flush, and completion are defined by
 Callbacks request host retirement through `DEngine::RequestShutdown()` and request
 GC through `RequestGarbageCollection()`. They never execute host cleanup or immediate
 GC. After the complete interactive frame (including native/UI callbacks) returns,
-Launch services host retirement with `PreExit()` and requests process exit. Failed
-Engine initialization also receives explicit `PreExit()` after `Init` returns.
+Launch requests process exit after the host frame returns. The runner enters
+the same ordered exit path after failed initialization.
 Host methods and callback wrappers do not perform cleanup on scope exit.
 
 
-`FEngineLoop::Exit()` is the single process-level ordering owner. Launch first retires asset compilation and calls host PreExit,
+`FEngineLoop::Exit()` is the single process-level ordering owner. Launch broadcasts
+the exit delegates, retires asset compilation, drains package saves and calls host PreExit,
 which closes subsystem work, retires World/editor consumers and deinitializes
 services while base endpoints remain available. It then shuts down the selected UI backend, which unregisters its exact backend instance
 and releases backend state. Mona's module shutdown callback then closes its
@@ -508,6 +509,7 @@ shutdown order directly:
 
 | Step | Boundary |
 | --- | --- |
+| Notify producers and consumers | Broadcast `FCoreDelegates::OnPreExit` to stop new work, then `FCoreDelegates::OnExit` so owners can drain accepted work before service teardown. |
 | Stop asset compilation | Close every compiling manager, finish accepted object publication in reverse canonical-name order, and release provider values before Core task admission closes. |
 | Retire host services | After asset compilation retires, prepare the engine host before UI/backend, cooked-mesh and task teardown; see [Subsystems](../Engine/Subsystems.md). |
 | Detach render consumers | Shut down the selected UI backend, then Mona to destroy windows and viewports and detach world, preview, thumbnail, and scene consumers. |
@@ -520,9 +522,14 @@ shutdown order directly:
 | Stop CPU work | After render/RHI teardown, drain the CPU workers through the process [task system](../Core/TaskSystem.md) in `Drain` mode. |
 | Close the application | Shut down the platform application and publish successful process termination. |
 
-There is no global exit phase or pre-exit callback registry. Each owner closes
-its own admission as part of its ordinary shutdown and releases its own
-references:
+Launch sets the process exit request before either delegate, including on partial
+startup failure. Game-thread producers can check `IsEngineExitRequested()` to
+reject new work as soon as exit is requested. Launch broadcasts both delegates
+synchronously on the game thread once per engine loop. Listeners can use services they successfully
+initialized. Bind and remove listeners on the game thread and remove bindings
+before their owner retires. A listener that needs other producers to have stopped
+waits in `OnExit` after all `OnPreExit` listeners have returned. Each owner
+closes its own admission and releases its own references:
 
 - resource-owning `DObject` instances submit release from `BeginDestroy()` and
   report incomplete local fences through destruction readiness;

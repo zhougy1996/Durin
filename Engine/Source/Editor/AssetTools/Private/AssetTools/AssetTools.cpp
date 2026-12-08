@@ -15,6 +15,7 @@
 #include "AssetImportTask.h"
 #include "AssetTools/AssetImportAdapter.h"
 #include "AssetTools/AssetImportManager.h"
+#include "Misc/CoreDelegates.h"
 #include "TickableEditorObject.h"
 #include "Editor/EditorEngine.h"
 #include "Import/AssetDestinationValidation.h"
@@ -232,11 +233,15 @@ namespace Durin
 	{
 		check(!AssetTools);
 		AssetTools = std::make_unique<FAssetTools>();
+		auto& Imports = FAssetTools::GetImportManager();
+		FCoreDelegates::OnPreExit.AddRaw(&Imports, &AssetToolsPrivate::FAssetImportManager::Shutdown);
 	}
 
 	auto FAssetToolsModule::ShutdownModule() -> void
 	{
-		FAssetTools::GetImportManager().Shutdown();
+		auto& Imports = FAssetTools::GetImportManager();
+		FCoreDelegates::OnPreExit.RemoveAll(&Imports);
+		Imports.Shutdown();
 		AssetTools.reset();
 	}
 

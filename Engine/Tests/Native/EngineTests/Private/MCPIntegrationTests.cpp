@@ -167,6 +167,10 @@ namespace
 		EXPECT_NE(std::string::npos, Occupied.error().find("Could not bind the HTTP port."));
 		EXPECT_FALSE(Other.Start(*Host, {.BearerToken = "short"}));
 		EXPECT_FALSE(Other.Start(*Host, {.BearerToken = std::string(Token), .CallTimeout = std::chrono::milliseconds(0)}));
+		Server.StopAdmission();
+		auto Rejected = Post("initialize", InitializeParams());
+		ASSERT_TRUE(Rejected);
+		EXPECT_EQ(503, Rejected->status);
 		Server.Stop(); Server.Stop();
 		auto Restarted = Server.Start(*Host, {.Port = Port, .BearerToken = std::string(Token)}); ASSERT_TRUE(Restarted);
 		Connect();

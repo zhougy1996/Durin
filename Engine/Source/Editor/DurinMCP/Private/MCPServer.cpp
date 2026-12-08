@@ -240,6 +240,7 @@ namespace Durin
 					|| Text(Find(Info, "version")).empty() || !std::holds_alternative<FObject>(Find(Request->Params, "capabilities").Data))
 				{ Send(Response, Error(Request->Id, -32602, "Invalid initialize parameters."), 400); return; }
 				std::lock_guard Lock(SessionMutex);
+				if (Stopping) { Send(Response, Error(Request->Id, -32603, "Server is stopping."), 503); return; }
 				if (Sessions.size() >= 16) { Send(Response, Error(Request->Id, -32603, "MCP session limit reached."), 503); return; }
 				std::random_device Random;
 				const auto Id = std::format("{:08x}{:08x}{:08x}{:08x}", Random(), Random(), Random(), Random());
@@ -340,10 +341,9 @@ namespace Durin
 		Impl->Maintenance = std::thread([Raw] { Raw->Maintain(); });
 		return *Started;
 	}
-	auto FMCPServer::Stop() noexcept -> void
+	auto FMCPServer::StopAdmission() noexcept -> void
 	{
-		if (!Impl) return;
-		Impl->Stopping = true;
+		if (!Impl || Impl->Stopping.exchange(true)) return;
 		{
 			std::lock_guard Lock(Impl->SessionMutex);
 			for (auto& [Key, Pending] : Impl->PendingCalls) Pending->Cancel();
@@ -351,6 +351,12 @@ namespace Durin
 			while (!Impl->Sessions.empty()) Impl->CloseSessionLocked(Impl->Sessions.begin()->first);
 		}
 		Impl->Wake.notify_all();
+	}
+
+	auto FMCPServer::Stop() noexcept -> void
+	{
+		if (!Impl) return;
+		StopAdmission();
 		Impl->HTTP.Stop();
 		if (Impl->Maintenance.joinable()) Impl->Maintenance.join();
 		Impl.reset();

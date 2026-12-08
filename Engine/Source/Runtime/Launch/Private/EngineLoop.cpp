@@ -27,6 +27,7 @@
 #include "CoreGlobals.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/AppConfig.h"
+#include "Misc/CoreDelegates.h"
 #include "Misc/Paths.h"
 #include "Misc/RuntimePaths.h"
 #include "Misc/MountPaths.h"
@@ -322,7 +323,6 @@ namespace Durin
 		EngineInitContext.ProjectAdmissionError = ProjectAdmissionError;
 		if (!GEngine->Init(EngineInitContext))
 		{
-			GEngine->PreExit();
 			bInitializationCancelled = IsEngineExitRequested();
 			if (bInitializationCancelled)
 				DURIN_INFO("Engine initialization was cancelled.");
@@ -358,7 +358,6 @@ namespace Durin
 		// Native/UI callbacks and the complete host frame have now returned.
 		if (GEngine && GEngine->IsShutdownRequested())
 		{
-			GEngine->PreExit();
 			RequestEngineExit();
 		}
 	}
@@ -494,6 +493,9 @@ namespace Durin
 		GModalLoopFrameOwner = nullptr;
 		FrameState = EInteractiveFrameState::ShuttingDown;
 		State = EEngineLoopState::ShuttingDown;
+		RequestEngineExit();
+		FCoreDelegates::OnPreExit.Broadcast();
+		FCoreDelegates::OnExit.Broadcast();
 		// Stop provider tasks before consumer modules begin teardown.
 		ShutdownAssetCompilingManager();
 

@@ -9,7 +9,6 @@
 #include "Import/AssetImportTaskAccess.h"
 #include "Misc/FeedbackContext.h"
 #include "Misc/StringConvert.h"
-#include "Modules/ModuleManager.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin::AssetToolsPrivate
@@ -55,10 +54,16 @@ namespace Durin::AssetToolsPrivate
 	{
 		const auto Snapshot = ActiveImports;
 		for (const auto& Active : Snapshot)
-			if (auto* Task = Active.Task.Get()) FAssetImportTaskAccess::CancelAndDrain(*Task);
-		checkf(std::ranges::none_of(ActiveImports, [](const auto& Active) { return Active.Task.IsValid(); }),
-			"Asset import shutdown left a valid task in ActiveImports after draining.");
-		ActiveImports.clear();
+			if (auto* Task = Active.Task.Get(); Task && Task->GetImportResult() == Active.Run)
+				FAssetImportTaskAccess::CancelAndDrain(*Task);
+
+		// A completion callback can submit another import. Follow the live queue until it is empty.
+		while (!ActiveImports.empty())
+		{
+			const auto Active = ActiveImports.back();
+			if (Active.Task.IsValid()) Active.Run->WaitUntilDone();
+			else ActiveImports.pop_back();
+		}
 		BrowserSync = {};
 	}
 
@@ -144,8 +149,6 @@ namespace Durin::AssetToolsPrivate
 	auto FAssetImportManager::SubmitTask(const TStrongObjectPtr<DAssetImportTask>& Owner,
 		const FImportWithFactory* FactoryFallback, bool Scene) -> std::expected<std::shared_ptr<FImportResult>, std::string>
 	{
-		if (!FModuleManager::Get().IsModuleLoaded("AssetTools"))
-			return std::unexpected("The asset import manager is shutting down.");
 		auto* Task = Owner.Get();
 		if (!FAssetImportTaskAccess::Begin(*Task)) return std::unexpected("The import task is already running.");
 		struct FCompletion
