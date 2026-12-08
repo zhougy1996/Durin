@@ -106,8 +106,6 @@ namespace Durin
 	{
 		// Native-test seam for pausing after Close is claimed, before result publication.
 		CORE_API auto SetTaskTerminalPublicationTestHook(std::function<void(uint64)>&& Hook) -> void;
-		// Native-test seam for restoring the process-scoped attribution registry after capacity qualification.
-		CORE_API auto ResetTaskAttributionRegistryForTests() -> void;
 	}
 
 	enum class ETaskDiagnosticState : uint8 { Invalid, Waiting, Queued, Running, Completed };
@@ -236,9 +234,6 @@ namespace Durin
 			// Attempts this task and its dependencies without waiting for other threads.
 			// An executed callable can run arbitrarily long; executor restrictions apply.
 			CORE_API auto TryRetractAndExecute() const -> bool;
-
-		protected:
-			auto SetHandle(FTaskHandle InHandle) -> void { *this = std::move(InHandle); }
 
 		private:
 			explicit FTaskHandle(TRefCountPtr<FTaskBase> InState);

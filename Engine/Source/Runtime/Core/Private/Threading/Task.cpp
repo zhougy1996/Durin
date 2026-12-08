@@ -71,8 +71,8 @@ namespace Durin::Tasks
 	}
 
 	FTaskEvent::FTaskEvent(const char* DebugName)
+		: FTaskHandle(Durin::Private::FTaskRuntimeAccess::CreateTaskEvent(DebugName))
 	{
-		SetHandle(Durin::Private::FTaskRuntimeAccess::CreateTaskEvent(DebugName));
 	}
 
 	auto FTaskEvent::Trigger() -> void

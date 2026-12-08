@@ -36,7 +36,6 @@ namespace Durin
 				return FTaskAttribution(OwnerId, CategoryId);
 			}
 
-			static constexpr auto GetOwnerId(FTaskAttribution Attribution) -> uint16 { return Attribution.OwnerId; }
 			static constexpr auto GetCategoryId(FTaskAttribution Attribution) -> uint16 { return Attribution.CategoryId; }
 			static constexpr auto IsDefault(FTaskAttribution Attribution) -> bool
 			{
@@ -235,16 +234,6 @@ namespace Durin
 
 			auto GetOverflowCount() const -> uint64 { return OverflowCount.load(std::memory_order::acquire); }
 
-			void ResetForTests()
-			{
-				std::lock_guard Lock(Mutex);
-				Owners = {};
-				Pairs = {};
-				OwnerCount = 2;
-				PairCount = 2;
-				OverflowCount.store(0, std::memory_order::release);
-				InitializeReservedAttributions();
-			}
 
 		private:
 			void InitializeReservedAttributions()
@@ -465,17 +454,6 @@ namespace Durin
 	{
 		return GTaskAttributionRegistry.Register(Owner, Category);
 	}
-
-	void Private::ResetTaskAttributionRegistryForTests()
-	{
-		{
-			std::lock_guard Lock(GTaskSchedulerMutex);
-			check(GTaskSchedulerLifetime == ETaskSchedulerLifetime::Stopped);
-		}
-		GTaskAttributionRegistry.ResetForTests();
-	}
-
-
 
 	// Only the queue owner installs waiters. Nested synchronous waits restore
 	// the suspended owner's subscription before it can resume queue processing.
