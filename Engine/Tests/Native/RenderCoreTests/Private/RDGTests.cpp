@@ -209,15 +209,15 @@ namespace Durin
 			{ ADD_FAILURE() << "Unexpected backend operation: RHICopyTextureToBuffer"; }
 			auto RHICopyTexture(FRHITexture* Source, FRHITexture* Destination, std::span<const FRHITextureCopyRegion> Regions) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHICopyTexture"; }
-			auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data, FSubmitPendingCommands&) -> void override
+			auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIWriteBuffer"; }
 			auto RHIInitializeTexture(FRHITexture* Texture) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIInitializeTexture"; }
-			auto RHIUpdateTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, const FUpdateTextureRegion2D& UpdateRegion, uint32 SourcePitch, FByteView SourceData, FSubmitPendingCommands&) -> void override
+			auto RHIUpdateTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, const FUpdateTextureRegion2D& UpdateRegion, uint32 SourcePitch, FByteView SourceData) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIUpdateTexture2D"; }
-			auto RHIUpdateTexture3D(FRHITexture* Texture, uint32 MipIndex, const FUpdateTextureRegion3D& UpdateRegion, uint32 SourceRowPitch, uint32 SourceDepthPitch, FByteView SourceData, FSubmitPendingCommands&) -> void override
+			auto RHIUpdateTexture3D(FRHITexture* Texture, uint32 MipIndex, const FUpdateTextureRegion3D& UpdateRegion, uint32 SourceRowPitch, uint32 SourceDepthPitch, FByteView SourceData) -> void override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIUpdateTexture3D"; }
-			auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, FByteBuffer& OutData, FSubmitPendingCommands&) -> bool override
+			auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, FByteBuffer& OutData) -> bool override
 			{ ADD_FAILURE() << "Unexpected backend operation: RHIReadTexture2D"; return {}; }
 
 			auto RHIBlockUntilGPUIdle() -> void override
@@ -293,7 +293,7 @@ namespace Durin
 			};
 			std::vector<FUpload> Uploads;
 			auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset,
-				FByteView Data, FSubmitPendingCommands&) -> void override
+				FByteView Data) -> void override
 			{
 				Uploads.push_back({Buffer, Offset,
 					FByteBuffer(Data.begin(), Data.end())});
@@ -310,10 +310,10 @@ namespace Durin
 			};
 			std::vector<FUpload> Uploads;
 			auto RHIUpdateTexture2D(FRHITexture*, uint32 Mip, uint32 Layer,
-				const FUpdateTextureRegion2D&, uint32, FByteView Data, FSubmitPendingCommands&) -> void override
+				const FUpdateTextureRegion2D&, uint32, FByteView Data) -> void override
 			{ Uploads.push_back({Mip, Layer, FByteBuffer(Data.begin(), Data.end())}); }
 			auto RHIUpdateTexture3D(FRHITexture*, uint32 Mip,
-				const FUpdateTextureRegion3D&, uint32, uint32, FByteView Data, FSubmitPendingCommands&) -> void override
+				const FUpdateTextureRegion3D&, uint32, uint32, FByteView Data) -> void override
 			{ Uploads.push_back({Mip, 0, FByteBuffer(Data.begin(), Data.end())}); }
 		};
 

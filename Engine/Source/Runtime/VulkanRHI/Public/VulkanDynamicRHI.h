@@ -6,7 +6,6 @@
 
 #include "RHI.h"
 #include "RHIGPUReadback.h"
-#include "RHIContext.h"
 
 #include "VulkanExtensions.h"
 #include "VulkanDiagnostics.h"
@@ -113,7 +112,7 @@ namespace Durin::VulkanRHI
 			uint32 ArraySlice,
 			const FUpdateTextureRegion2D& UpdateRegion,
 			uint32 SourcePitch,
-			FByteView SourceData, IRHICommandContext::FSubmitPendingCommands& Submit) -> void;
+			FByteView SourceData) -> void;
 		auto UpdateTexture3D(
 			FVulkanCommandListContext& Context,
 			FRHITexture* Texture,
@@ -121,14 +120,13 @@ namespace Durin::VulkanRHI
 			const FUpdateTextureRegion3D& UpdateRegion,
 			uint32 SourceRowPitch,
 			uint32 SourceDepthPitch,
-			FByteView SourceData, IRHICommandContext::FSubmitPendingCommands& Submit) -> void;
+			FByteView SourceData) -> void;
 		auto ReadTexture2D(
 			FVulkanCommandListContext& Context,
 			FRHITexture* Texture,
 			uint32 MipIndex,
 			uint32 ArraySlice,
 			FByteBuffer& OutData,
-			IRHICommandContext::FSubmitPendingCommands& Submit,
 			std::shared_ptr<RHIPrivate::FReadbackState> AsyncRequest = {}
 		) -> bool;
 

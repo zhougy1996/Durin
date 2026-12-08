@@ -186,12 +186,6 @@ namespace Durin
 	class FRHICommandReplayContext
 	{
 	public:
-		static auto SubmitPendingCommands(IRHICommandContext& Context) -> void
-		{
-			auto Batch = Context.RHIFinalizePendingCommands();
-			Context.RHISubmitCommandLists(std::move(Batch));
-		}
-
 		explicit FRHICommandReplayContext(IRHICommandContext* InGraphicsContext = nullptr)
 			: GraphicsContextOverride(InGraphicsContext)
 		{
@@ -1231,7 +1225,7 @@ namespace Durin
 			{
 				auto& Context = ReplayContext.GetOperationContext("WriteBuffer");
 				if (bDiscard) Buffer->PrepareDiscardWrite(Context);
-				Context.RHIWriteBuffer(Buffer.GetReference(), Offset, Data->GetData(), FRHICommandReplayContext::SubmitPendingCommands);
+				Context.RHIWriteBuffer(Buffer.GetReference(), Offset, Data->GetData());
 			}
 			auto GetOwnedPayloadBytes() const -> size_t { return Data->GetOwnedPayloadBytes(); }
 		};
@@ -1260,7 +1254,7 @@ namespace Durin
 			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
 			{
 				ReplayContext.GetOperationContext("TextureReadback")
-					.RHIEnqueueTextureReadback(Texture.GetReference(), MipIndex, ArraySlice, Request, FRHICommandReplayContext::SubmitPendingCommands);
+					.RHIEnqueueTextureReadback(Texture.GetReference(), MipIndex, ArraySlice, Request);
 				bReplayed = true;
 			}
 		};
@@ -1274,7 +1268,7 @@ namespace Durin
 			auto Execute(FRHICommandReplayContext& ReplayContext) -> void
 			{
 				ReplayContext.GetOperationContext("BufferReadback").RHIEnqueueBufferReadback(
-					Source.GetReference(), Offset, NumBytes, Request, FRHICommandReplayContext::SubmitPendingCommands);
+					Source.GetReference(), Offset, NumBytes, Request);
 				bReplayed = true;
 			}
 		};
@@ -1316,10 +1310,10 @@ namespace Durin
 					Data->IsVolume() ? "UpdateTexture3D" : "UpdateTexture2D");
 				if (Data->IsVolume())
 					Context.RHIUpdateTexture3D(Texture, Data->GetMip(), Data->GetRegion3D(),
-						Data->GetLayout().RowPitch, Data->GetLayout().DepthPitch, Data->GetData(), FRHICommandReplayContext::SubmitPendingCommands);
+						Data->GetLayout().RowPitch, Data->GetLayout().DepthPitch, Data->GetData());
 				else
 					Context.RHIUpdateTexture2D(Texture, Data->GetMip(), Data->GetLayer(),
-						Data->GetRegion2D(), Data->GetLayout().RowPitch, Data->GetData(), FRHICommandReplayContext::SubmitPendingCommands);
+						Data->GetRegion2D(), Data->GetLayout().RowPitch, Data->GetData());
 			}
 			auto GetOwnedPayloadBytes() const -> size_t { return Data->GetData().size(); }
 		};
@@ -2958,7 +2952,7 @@ namespace Durin
 			[Texture, MipIndex, ArraySlice, &OutData, &bSucceeded](
 				IRHICommandContext& Context) {
 				bSucceeded = Context.RHIReadTexture2D(
-					Texture, MipIndex, ArraySlice, OutData, FRHICommandReplayContext::SubmitPendingCommands);
+					Texture, MipIndex, ArraySlice, OutData);
 			});
 		return bSucceeded;
 	}
@@ -3273,7 +3267,7 @@ namespace Durin
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.SubmitCommands");
 				auto& Context = State->ReplayContext.GetOperationContext("SubmitToGPU");
-				FRHICommandReplayContext::SubmitPendingCommands(Context);
+				Context.RHISubmitCommands();
 			}
 			if (EnumHasAnyFlags(Group.GetFlags(), ERHISubmitFlags::EndFrame))
 			{

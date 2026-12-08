@@ -215,8 +215,12 @@ another primary only if the translation touches another physical queue. The
 finite list establishes its draw bindings. Serial primary contexts reuse the
 queue's graphics descriptor snapshots, preserve outstanding readbacks and hand
 sealed payloads to the submission coordinator before returning the context lease.
-The immediate stream resumes with its own binding state. Native submission
-continues to follow explicit submits and backend progress boundaries.
+The immediate stream resumes with its own binding state. The executor schedules
+ordinary lists and handles explicit submits. During replay Vulkan may also
+submit pending native work to make a readback available or reclaim upload
+space. These backend submissions run on the replay owner within the current
+executor serial. Both paths finalize pending contexts and submit the ordered
+batch through the Vulkan submission coordinator.
 
 Ready normal-priority RHI tasks enter the same main FIFO as replay callbacks.
 High-priority tasks may run ahead of queued submissions. A serial covers

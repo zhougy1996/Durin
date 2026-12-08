@@ -34,8 +34,6 @@ namespace Durin
 	{
 	public:
 		virtual ~IRHICommandContext() = default;
-		// Executor replay submits the pending prefix on a transfer boundary or before waiting for staging space.
-		using FSubmitPendingCommands = void(IRHICommandContext&);
 		// Acquire on the replay owner. A backend with a single encoder may return null to
 		// continue serial translation on this context. Finish seals work without GPU submission.
 		virtual auto RHIAcquirePrimaryContext() -> std::unique_ptr<IRHICommandContext> { return {}; }
@@ -107,19 +105,19 @@ namespace Durin
 		virtual auto RHICopyTexture(FRHITexture* Source, FRHITexture* Destination,
 			std::span<const FRHITextureCopyRegion> Regions) -> void = 0;
 		// Leaves the written range in TransferWrite for an explicit caller or graph barrier.
-		virtual auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data, FSubmitPendingCommands&) -> void = 0;
+		virtual auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data) -> void = 0;
 		virtual auto RHIInitializeTexture(FRHITexture* Texture) -> void = 0;
 		// Uploads leave the affected mip/slice in TransferWrite; callers transition to its next use.
-		virtual auto RHIUpdateTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, const FUpdateTextureRegion2D& UpdateRegion, uint32 SourcePitch, FByteView SourceData, FSubmitPendingCommands&) -> void = 0;
+		virtual auto RHIUpdateTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, const FUpdateTextureRegion2D& UpdateRegion, uint32 SourcePitch, FByteView SourceData) -> void = 0;
 		virtual auto RHIUpdateTexture3D(FRHITexture* Texture, uint32 MipIndex,
 			const FUpdateTextureRegion3D& UpdateRegion, uint32 SourceRowPitch,
-			uint32 SourceDepthPitch, FByteView SourceData, FSubmitPendingCommands&) -> void = 0;
-		virtual auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, FByteBuffer& OutData, FSubmitPendingCommands&) -> bool = 0;
+			uint32 SourceDepthPitch, FByteView SourceData) -> void = 0;
+		virtual auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, FByteBuffer& OutData) -> bool = 0;
 		// Never wait for GPU completion. Unsupported backends publish failure.
 		virtual auto RHIEnqueueTextureReadback(FRHITexture* Texture, uint32 MipIndex,
-			uint32 ArraySlice, std::shared_ptr<RHIPrivate::FReadbackState> Request, FSubmitPendingCommands&) -> void { Request->Fail(); }
+			uint32 ArraySlice, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void { Request->Fail(); }
 		virtual auto RHIPollReadbacks() -> void {}
-		virtual auto RHIEnqueueBufferReadback(FRHIBuffer*, uint32, uint32, std::shared_ptr<RHIPrivate::FReadbackState> Request, FSubmitPendingCommands&) -> void { Request->Fail(); }
+		virtual auto RHIEnqueueBufferReadback(FRHIBuffer*, uint32, uint32, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void { Request->Fail(); }
 		virtual auto RHIWaitForBufferReadback(RHIPrivate::FReadbackState&) -> void {}
 		virtual auto RHIBlockUntilGPUIdle() -> void = 0;
 		virtual auto RHIPushConstants(EShaderStageFlags StageFlags, uint32 Offset, uint32 Size, const void* Data) -> void = 0;

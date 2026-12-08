@@ -86,11 +86,9 @@ namespace Durin
 			{ return static_cast<std::byte*>(Range->GetData()) + Offset; }
 			auto Commit(IRHICommandContext& Context, FRHIBuffer* Buffer, uint32 WriteOffset, uint32 Size) -> void override
 			{
-				Context.RHIWriteBuffer(Buffer, WriteOffset, FByteView(static_cast<std::byte*>(GetData()), Size),
-					UnexpectedSubmission);
+				Context.RHIWriteBuffer(Buffer, WriteOffset, FByteView(static_cast<std::byte*>(GetData()), Size));
 			}
 		private:
-			static auto UnexpectedSubmission(IRHICommandContext&) -> void { ADD_FAILURE() << "Mapped test write submitted"; }
 			std::shared_ptr<FRHIDynamicBufferWriteRange> Range;
 			uint32 Offset;
 		};
@@ -250,12 +248,12 @@ namespace Durin
 		public:
 			bool bCaptureTextureReadbacks = false;
 			std::vector<std::shared_ptr<RHIPrivate::FReadbackState>> TextureReadbacks;
-			auto RHIEnqueueTextureReadback(FRHITexture*, uint32, uint32, std::shared_ptr<RHIPrivate::FReadbackState> Request, FSubmitPendingCommands&) -> void override
+			auto RHIEnqueueTextureReadback(FRHITexture*, uint32, uint32, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override
 			{ if (bCaptureTextureReadbacks) TextureReadbacks.push_back(std::move(Request)); else Request->Fail(); }
 			bool bCaptureBufferReadbacks = false;
 			std::vector<std::shared_ptr<RHIPrivate::FReadbackState>> BufferReadbacks;
 			std::function<void(RHIPrivate::FReadbackState&)> OnWaitForBufferReadback;
-			auto RHIEnqueueBufferReadback(FRHIBuffer*, uint32, uint32, std::shared_ptr<RHIPrivate::FReadbackState> Request, FSubmitPendingCommands&) -> void override
+			auto RHIEnqueueBufferReadback(FRHIBuffer*, uint32, uint32, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override
 			{ if (bCaptureBufferReadbacks) BufferReadbacks.push_back(std::move(Request)); else Request->Fail(); }
 			auto RHIWaitForBufferReadback(RHIPrivate::FReadbackState& Request) -> void override
 			{
@@ -433,7 +431,7 @@ namespace Durin
 			auto RHIWriteBuffer(
 				FRHIBuffer* Buffer,
 				uint32 Offset,
-				Durin::FByteView Data, FSubmitPendingCommands&) -> void override
+				Durin::FByteView Data) -> void override
 			{
 				Operations.emplace_back("WriteBuffer");
 				ObservedBufferDataAddress = reinterpret_cast<uintptr_t>(Data.data());
@@ -450,7 +448,7 @@ namespace Durin
 			auto RHIUpdateTexture2D(
 				FRHITexture*, uint32, uint32,
 				const FUpdateTextureRegion2D&, uint32,
-				Durin::FByteView SourceData, FSubmitPendingCommands&) -> void override
+				Durin::FByteView SourceData) -> void override
 			{
 				Operations.emplace_back("UpdateTexture2D");
 				ObservedTextureDataAddress = reinterpret_cast<uintptr_t>(SourceData.data());
@@ -459,7 +457,7 @@ namespace Durin
 			auto RHIUpdateTexture3D(
 				FRHITexture*, uint32,
 				const FUpdateTextureRegion3D&, uint32, uint32,
-				Durin::FByteView SourceData, FSubmitPendingCommands&) -> void override
+				Durin::FByteView SourceData) -> void override
 			{
 				Operations.emplace_back("UpdateTexture3D");
 				ObservedTextureDataAddress = reinterpret_cast<uintptr_t>(SourceData.data());
@@ -467,7 +465,7 @@ namespace Durin
 			}
 			auto RHIReadTexture2D(
 				FRHITexture*, uint32, uint32,
-				Durin::FByteBuffer& OutData, FSubmitPendingCommands&) -> bool override
+				Durin::FByteBuffer& OutData) -> bool override
 			{
 				Operations.emplace_back("ReadTexture2D");
 				OperationThreadRoles.emplace_back(IsInRHIThread());

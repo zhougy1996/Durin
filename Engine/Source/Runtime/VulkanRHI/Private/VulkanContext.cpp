@@ -1130,11 +1130,11 @@ namespace Durin::VulkanRHI
 	}
 
 	auto FVulkanCommandListContext::RHIWriteBuffer(
-		FRHIBuffer* Buffer, uint32 Offset, FByteView Data, FSubmitPendingCommands& Submit) -> void
+		FRHIBuffer* Buffer, uint32 Offset, FByteView Data) -> void
 	{
 		CheckRHIExecutionThread();
 		check(Buffer);
-		FVulkanBuffer::Cast(Buffer)->Write(*this, Offset, Data, Submit);
+		FVulkanBuffer::Cast(Buffer)->Write(*this, Offset, Data);
 	}
 
 	auto FVulkanCommandListContext::RHIInitializeTexture(
@@ -1150,12 +1150,12 @@ namespace Durin::VulkanRHI
 		uint32 ArraySlice,
 		const FUpdateTextureRegion2D& UpdateRegion,
 		uint32 SourcePitch,
-		FByteView SourceData, FSubmitPendingCommands& Submit) -> void
+		FByteView SourceData) -> void
 	{
 		CheckRHIExecutionThread();
 		RHI->UpdateTexture2D(
 			*this, Texture, MipIndex, ArraySlice,
-			UpdateRegion, SourcePitch, SourceData, Submit);
+			UpdateRegion, SourcePitch, SourceData);
 	}
 
 	auto FVulkanCommandListContext::RHIUpdateTexture3D(
@@ -1164,36 +1164,36 @@ namespace Durin::VulkanRHI
 		const FUpdateTextureRegion3D& UpdateRegion,
 		uint32 SourceRowPitch,
 		uint32 SourceDepthPitch,
-		FByteView SourceData, FSubmitPendingCommands& Submit) -> void
+		FByteView SourceData) -> void
 	{
 		CheckRHIExecutionThread();
 		RHI->UpdateTexture3D(*this, Texture, MipIndex, UpdateRegion,
-			SourceRowPitch, SourceDepthPitch, SourceData, Submit);
+			SourceRowPitch, SourceDepthPitch, SourceData);
 	}
 
 	auto FVulkanCommandListContext::RHIReadTexture2D(
 		FRHITexture* Texture,
 		uint32 MipIndex,
 		uint32 ArraySlice,
-		FByteBuffer& OutData, FSubmitPendingCommands& Submit) -> bool
+		FByteBuffer& OutData) -> bool
 	{
 		CheckRHIExecutionThread();
 		return RHI->ReadTexture2D(
-			*this, Texture, MipIndex, ArraySlice, OutData, Submit);
+			*this, Texture, MipIndex, ArraySlice, OutData);
 	}
 
 	auto FVulkanCommandListContext::RHIEnqueueTextureReadback(FRHITexture* Texture,
-		uint32 MipIndex, uint32 ArraySlice, std::shared_ptr<RHIPrivate::FReadbackState> Request, FSubmitPendingCommands& Submit) -> void
+		uint32 MipIndex, uint32 ArraySlice, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void
 	{
 		CheckRHIExecutionThread();
 		if (Request->GetState() != ERHITextureReadbackState::Pending) { Request->Abandon(); return; }
 		RHIPollReadbacks();
 		FByteBuffer Unused;
 		if (PendingReadbacks.size() >= 8
-			|| !RHI->ReadTexture2D(*this, Texture, MipIndex, ArraySlice, Unused, Submit, Request)) Request->Fail();
+			|| !RHI->ReadTexture2D(*this, Texture, MipIndex, ArraySlice, Unused, Request)) Request->Fail();
 	}
 
-	auto FVulkanCommandListContext::RHIEnqueueBufferReadback(FRHIBuffer* Source, uint32 Offset, uint32 NumBytes, std::shared_ptr<RHIPrivate::FReadbackState> Request, FSubmitPendingCommands& Submit) -> void
+	auto FVulkanCommandListContext::RHIEnqueueBufferReadback(FRHIBuffer* Source, uint32 Offset, uint32 NumBytes, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void
 	{
 		CheckRHIExecutionThread();
 		if (!Request) return;
@@ -1211,7 +1211,7 @@ namespace Durin::VulkanRHI
 		RHITransitionBuffers(After);
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Readback.SubmitBufferCopy");
-			Submit(*this);
+			Device.GetSubmissionCoordinator().SubmitPendingContexts(this);
 		}
 		RetainReadback(std::move(Range), std::move(Request));
 	}
@@ -1639,7 +1639,7 @@ namespace Durin::VulkanRHI
 		return Range;
 	}
 
-	auto FVulkanCommandListContext::AcquireUploadRange(uint64 Size, uint64 Alignment, FSubmitPendingCommands& Submit) -> FVulkanTransferRange
+	auto FVulkanCommandListContext::AcquireUploadRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange
 	{
 		CheckRHIExecutionThread();
 		constexpr auto AllocationClass = EVulkanAllocationClassCandidate::TransferUpload;
@@ -1661,7 +1661,7 @@ namespace Durin::VulkanRHI
 			{
 				auto* Producer = Device.GetQueueContext(FRHIGPUSyncPointBackend::GetPoint(Result.WaitSyncPoint).Queue);
 				require(Producer);
-				Submit(*Producer);
+				Device.GetSubmissionCoordinator().SubmitPendingContexts(Producer);
 			}
 			GVulkanMemoryBaselineTracker.RecordArenaWait(AllocationClass);
 			Device.GetSubmissionCoordinator().WaitForAllocation(Result.WaitOwner);

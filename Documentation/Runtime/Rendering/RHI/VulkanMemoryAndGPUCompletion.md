@@ -192,8 +192,8 @@ requires lease expiration, including after unsubmitted payload cancellation;
 failed submissions keep their leases in quarantine. Each page has physical-queue affinity;
 fully free pages may be replaced for another queue within the capacity bound.
 At upload capacity, CPU retirement order selects a retired range. If its
-queue-qualified sync point is pending, the upload context locates the producer
-and asks executor replay to seal and submit pending work. The coordinator waits
+queue-qualified sync point is pending, the upload context passes the producer
+to the Vulkan submission coordinator's `SubmitPendingContexts` entry. The coordinator waits
 for the completion points of payloads retaining that allocation. Once the lease
 expires, allocation retries under the same page limit.
 Normal pressure does not wait for unrelated device work. Arena teardown

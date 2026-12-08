@@ -471,7 +471,7 @@ namespace Durin::VulkanRHI
 		uint32 ArraySlice,
 		const FUpdateTextureRegion2D& UpdateRegion,
 		uint32 SourcePitch,
-		FByteView SourceData, IRHICommandContext::FSubmitPendingCommands& Submit) -> void
+		FByteView SourceData) -> void
 	{
 		CheckRHIExecutionThread();
 		checkf(Texture != nullptr, "RHIUpdateTexture2D requires a texture.");
@@ -496,7 +496,7 @@ namespace Durin::VulkanRHI
 		const uint64 Alignment = std::max<uint64>({16, BytesPerBlock,
 			Device->GetGpuProperties().limits.nonCoherentAtomSize,
 			Device->GetGpuProperties().limits.optimalBufferCopyOffsetAlignment});
-		FVulkanTransferRange Staging = Context.AcquireUploadRange(DataSize, Alignment, Submit);
+		FVulkanTransferRange Staging = Context.AcquireUploadRange(DataSize, Alignment);
 		FVulkanBuffer* StagingBuffer = Staging.GetBuffer();
 		GVulkanMemoryBaselineTracker.RecordUpload(DataSize);
 		auto* Mapped = Staging.GetMappedPointer();
@@ -538,7 +538,7 @@ namespace Durin::VulkanRHI
 		const FUpdateTextureRegion3D& UpdateRegion,
 		uint32 SourceRowPitch,
 		uint32 SourceDepthPitch,
-		FByteView SourceData, IRHICommandContext::FSubmitPendingCommands& Submit) -> void
+		FByteView SourceData) -> void
 	{
 		CheckRHIExecutionThread();
 		checkf(Texture != nullptr, "RHIUpdateTexture3D requires a texture.");
@@ -560,7 +560,7 @@ namespace Durin::VulkanRHI
 		const uint64 Alignment = std::max<uint64>({16, FormatInfo.BytesPerBlock,
 			Device->GetGpuProperties().limits.nonCoherentAtomSize,
 			Device->GetGpuProperties().limits.optimalBufferCopyOffsetAlignment});
-		FVulkanTransferRange Staging = Context.AcquireUploadRange(DataSize, Alignment, Submit);
+		FVulkanTransferRange Staging = Context.AcquireUploadRange(DataSize, Alignment);
 		FVulkanBuffer* StagingBuffer = Staging.GetBuffer();
 		GVulkanMemoryBaselineTracker.RecordUpload(DataSize);
 		auto* Mapped = Staging.GetMappedPointer();
@@ -599,7 +599,6 @@ namespace Durin::VulkanRHI
 		uint32 MipIndex,
 		uint32 ArraySlice,
 		FByteBuffer& OutData,
-		IRHICommandContext::FSubmitPendingCommands& Submit,
 		std::shared_ptr<RHIPrivate::FReadbackState> AsyncRequest
 	) -> bool
 	{
@@ -679,7 +678,7 @@ namespace Durin::VulkanRHI
 			ERHIAccess::TransferWrite, ERHIAccess::HostRead}};
 		Context.RHITransitionBuffers(HostTransition);
 
-		Submit(Context);
+		Device->GetSubmissionCoordinator().SubmitPendingContexts(&Context);
 		if (AsyncRequest)
 		{
 			Context.RetainReadback(std::move(Readback), std::move(AsyncRequest));

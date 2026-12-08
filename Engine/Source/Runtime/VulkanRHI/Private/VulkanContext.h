@@ -104,21 +104,21 @@ namespace Durin::VulkanRHI
 		auto RHICopyTexture(FRHITexture* Source, FRHITexture* Destination,
 			std::span<const FRHITextureCopyRegion> Regions) -> void override;
 
-		auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data, FSubmitPendingCommands&) -> void override;
+		auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset, FByteView Data) -> void override;
 
 		auto RHIInitializeTexture(FRHITexture* Texture) -> void override;
 
-		auto RHIUpdateTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, const FUpdateTextureRegion2D& UpdateRegion, uint32 SourcePitch, FByteView SourceData, FSubmitPendingCommands&) -> void override;
+		auto RHIUpdateTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, const FUpdateTextureRegion2D& UpdateRegion, uint32 SourcePitch, FByteView SourceData) -> void override;
 		auto RHIUpdateTexture3D(FRHITexture* Texture, uint32 MipIndex,
 			const FUpdateTextureRegion3D& UpdateRegion, uint32 SourceRowPitch,
-			uint32 SourceDepthPitch, FByteView SourceData, FSubmitPendingCommands&) -> void override;
+			uint32 SourceDepthPitch, FByteView SourceData) -> void override;
 
-		auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, FByteBuffer& OutData, FSubmitPendingCommands&) -> bool override;
+		auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex, uint32 ArraySlice, FByteBuffer& OutData) -> bool override;
 		auto RHIEnqueueTextureReadback(FRHITexture* Texture, uint32 MipIndex,
-			uint32 ArraySlice, std::shared_ptr<RHIPrivate::FReadbackState> Request, FSubmitPendingCommands&) -> void override;
+			uint32 ArraySlice, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override;
 		auto RHIPollReadbacks() -> void override;
 		auto RHIWaitForBufferReadback(RHIPrivate::FReadbackState& Request) -> void override;
-		auto RHIEnqueueBufferReadback(FRHIBuffer* Source, uint32 Offset, uint32 NumBytes, std::shared_ptr<RHIPrivate::FReadbackState> Request, FSubmitPendingCommands&) -> void override;
+		auto RHIEnqueueBufferReadback(FRHIBuffer* Source, uint32 Offset, uint32 NumBytes, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override;
 		// Refuses arena pressure instead of waiting for an older GPU submission.
 		auto TryAcquireReadbackRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange;
 		auto RetainReadback(FVulkanTransferRange Range,
@@ -169,7 +169,7 @@ namespace Durin::VulkanRHI
 		auto RetainWriteRange(const std::shared_ptr<FRHIDynamicBufferWriteRange>& Range) -> void;
 		auto RefreshBufferBindings(FRHIBuffer* LogicalBuffer) -> void;
 		auto AcquireSynchronousReadbackRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange;
-		auto AcquireUploadRange(uint64 Size, uint64 Alignment, FSubmitPendingCommands& Submit) -> FVulkanTransferRange;
+		auto AcquireUploadRange(uint64 Size, uint64 Alignment) -> FVulkanTransferRange;
 
 	protected:
 		FVulkanCommandListContext(FVulkanDynamicRHI* InRHI, FVulkanDevice& InDevice, FVulkanQueue* InQueue, vk::CommandBufferLevel Level);

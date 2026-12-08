@@ -226,8 +226,9 @@ for the required staging copy. Calls record through
 `FRHICommandListBase::UpdateTexture2D/3D`; DynamicRHI has no upload forwarding
 methods. Complete mip/face initialization and ImGui dirty-region batches
 transition to the consumer state after the complete batch.
-Vulkan readback records the copy and host transition before asking executor replay
-to seal and submit the producing context. Texture copies restore the prior
+Vulkan readback records the copy and host transition, then calls
+`SubmitPendingContexts` on the Vulkan submission coordinator with the producing
+context. Texture copies restore the prior
 subresource state. Synchronous texture readback waits the range's own GPU
 completion point. When other requests hold all regular pages, the synchronous
 copy uses a temporary page retired after completion. Asynchronous requests

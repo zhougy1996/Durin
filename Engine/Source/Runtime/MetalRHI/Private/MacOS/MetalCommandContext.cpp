@@ -701,7 +701,7 @@ namespace Durin
 				Active->NativeResources.push_back(NS::RetainPtr(DestinationTexture->GetHandle()));
 			}
 			auto RHIWriteBuffer(FRHIBuffer* Buffer, uint32 Offset,
-			FByteView Data, FSubmitPendingCommands&) -> void override
+			FByteView Data) -> void override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
@@ -757,7 +757,7 @@ namespace Durin
 			}
 			auto RHIUpdateTexture2D(FRHITexture* Texture, uint32 MipIndex,
 			uint32 ArraySlice, const FUpdateTextureRegion2D& Region,
-			uint32 SourcePitch, FByteView SourceData, FSubmitPendingCommands&) -> void override
+			uint32 SourcePitch, FByteView SourceData) -> void override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
@@ -831,7 +831,7 @@ namespace Durin
 			}
 			auto RHIUpdateTexture3D(FRHITexture* Texture, uint32 MipIndex,
 			const FUpdateTextureRegion3D& Region, uint32 SourceRowPitch,
-			uint32 SourceDepthPitch, FByteView SourceData, FSubmitPendingCommands&) -> void override
+			uint32 SourceDepthPitch, FByteView SourceData) -> void override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
@@ -901,7 +901,7 @@ namespace Durin
 				Command->commit();
 			}
 			auto RHIReadTexture2D(FRHITexture* Texture, uint32 MipIndex,
-			uint32 ArraySlice, FByteBuffer& OutData, FSubmitPendingCommands&) -> bool override
+			uint32 ArraySlice, FByteBuffer& OutData) -> bool override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
@@ -947,7 +947,7 @@ namespace Durin
 				OutData.assign(Bytes, Bytes + ByteCount);
 				return true;
 			}
-			auto RHIEnqueueBufferReadback(FRHIBuffer* Source, uint32 Offset, uint32 NumBytes, std::shared_ptr<RHIPrivate::FReadbackState> Request, FSubmitPendingCommands&) -> void override
+			auto RHIEnqueueBufferReadback(FRHIBuffer* Source, uint32 Offset, uint32 NumBytes, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
@@ -984,7 +984,7 @@ namespace Durin
 			}
 
 			auto RHIEnqueueTextureReadback(FRHITexture* Texture, uint32 MipIndex,
-				uint32 ArraySlice, std::shared_ptr<RHIPrivate::FReadbackState> Request, FSubmitPendingCommands&) -> void override
+				uint32 ArraySlice, std::shared_ptr<RHIPrivate::FReadbackState> Request) -> void override
 			{
 				CheckRHIExecutionThread();
 				const FMetalAutoreleasePool Pool;
