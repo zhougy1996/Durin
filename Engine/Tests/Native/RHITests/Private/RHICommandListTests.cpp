@@ -1,3 +1,4 @@
+#include "Threading/Task.h"
 #include "Backend/RHITextureUpload.h"
 #include "Threading/TaskRuntime.h"
 #include "Backend/RHIDynamicBufferPagePool.h"
@@ -692,7 +693,7 @@ namespace Durin
 		First.FinishRecording();
 		Parent.InsertParallelRenderPass(Pass, std::move(Children));
 		Pass.reset();
-		EXPECT_EQ(Parent.GetNumRecordedCommands(), Before + 4);
+		EXPECT_EQ(Parent.GetNumRecordedCommands(), Before + 5);
 		EXPECT_EQ(Parent.GetNumRecordedDrawCommands(), 1u);
 		EXPECT_FALSE(Parent.IsInsideRenderPass());
 		EXPECT_EQ(Destroyed, 0);
@@ -718,6 +719,7 @@ namespace Durin
 			std::vector<uint32> Finalized;
 			std::mutex FinalizeMutex;
 			bool bFailFirst = false;
+			bool bExpectSecondFinalize = true;
 			uint32 ParallelBegins = 0;
 
 			class FChild final : public FRecordingCommandContext, public IRHIPlatformCommandList
@@ -728,12 +730,16 @@ namespace Durin
 				{
 					EXPECT_TRUE(IsExecutingRHICommands());
 					EXPECT_TRUE(bStorageAttached);
-					require(Args.VertexCount == 1 || Args.VertexCount == 2);
+					if (Args.VertexCount > 2)
+					{
+						FRecordingCommandContext::RHIDraw(Args);
+						return;
+					}
 					Parent.TranslateThreads[Args.VertexCount - 1] = std::this_thread::get_id();
 					if (Args.VertexCount == 1)
 					{
 						Parent.FirstEntered.Trigger();
-						EXPECT_TRUE(Parent.SecondFinalized.WaitFor(5));
+						if (Parent.bExpectSecondFinalize) EXPECT_TRUE(Parent.SecondFinalized.WaitFor(5));
 					}
 					else EXPECT_TRUE(Parent.FirstEntered.WaitFor(5));
 					FRecordingCommandContext::RHIDraw(Args);
@@ -816,6 +822,53 @@ namespace Durin
 		}
 	}
 
+	TEST(FRHICommandListTests, PendingChildPublishesAfterSubmitAndParentSuffixWaits)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(2));
+		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } Stop;
+		for (bool LateSerial : {false, true})
+		{
+			FParallelTestContext Context;
+			FScopedDynamicRHI ScopedRHI(Context);
+			FRHIThread Thread;
+			ASSERT_TRUE(Thread.Start());
+			FRHICommandListExecutor Executor(Context, Thread);
+			auto& Parent = Executor.GetImmediateCommandList();
+			Parent.SwitchPipeline(ERHIPipeline::Graphics);
+			auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, "Pending");
+			Tasks::FTaskEvent AllowRecording("Test.SecondChild");
+			Context.bExpectSecondFinalize = !LateSerial;
+			FRHICommandList::FChildren Children;
+			auto& First = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
+			First.Draw({.VertexCount = 1});
+			First.FinishRecording();
+			auto& Second = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
+			bool SerialCommand = false;
+			auto SecondDone = Tasks::Launch("Test.RecordSecond", [&] {
+				Second.Draw({.VertexCount = 2});
+				if (LateSerial) Second.EnqueueLambda([&] { SerialCommand = true; });
+				Second.FinishRecording();
+			}, Tasks::Prerequisites(AllowRecording));
+			Parent.InsertParallelRenderPass(Pass, std::move(Children));
+			bool Suffix = false;
+			Parent.EnqueueLambda([&] {
+				EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "Draw1", "Draw2", "EndRenderPass"}));
+				Suffix = true;
+			});
+			const auto Serial = Executor.Submit({}, ERHISubmitFlags::None);
+			AllowRecording.Trigger();
+			Executor.CreateFence(Serial).Wait();
+			EXPECT_TRUE(Suffix);
+			EXPECT_EQ(Parent.GetNumRecordedDrawCommands(), 2u);
+			EXPECT_EQ(SerialCommand, LateSerial);
+			const auto Stats = Executor.GetStats();
+			EXPECT_EQ(Stats.PendingPayloadBytes, 0u);
+			EXPECT_EQ(Stats.PeakQueuePayloadBytes, Stats.RecordedPayloadBytes);
+			EXPECT_EQ(Context.ParallelBegins, LateSerial ? 0u : 1u);
+			if (!LateSerial) EXPECT_EQ(Context.Finalized, (std::vector<uint32>{2, 1}));
+		}
+	}
+
 	TEST(FRHICommandListTests, ParallelTranslationFailureDiscardsFinalizedSiblings)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(2));
@@ -885,6 +938,31 @@ namespace Durin
 		EXPECT_FALSE(bExecuted);
 	}
 
+	TEST(FRHICommandListTests, AbandonedPendingPassDrainsItsRecordingBeforeDestroyingChildStorage)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(2));
+		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } Stop;
+		Tasks::FTaskEvent AllowRecording("Test.AllowAbandonedRecording");
+		auto Parent = std::make_unique<FRHICommandList>();
+		Parent->SwitchPipeline(ERHIPipeline::Graphics);
+		auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, "AbandonedPending");
+		FRHICommandList::FChildren Children;
+		auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
+		int Destroyed = 0;
+		auto Done = Tasks::Launch("Test.AbandonedRecording", [&] {
+			Child.EnqueueLambda([Owner = std::unique_ptr<int, FCountedDelete>(new int(1), {&Destroyed})] { ADD_FAILURE(); }, sizeof(int));
+			Child.FinishRecording();
+		}, Tasks::Prerequisites(AllowRecording));
+		Parent->InsertParallelRenderPass(Pass, std::move(Children));
+		FThreadEvent Dropping;
+		std::thread Discard([&] { Dropping.Trigger(); Parent.reset(); });
+		Dropping.Wait();
+		AllowRecording.Trigger();
+		Discard.join();
+		EXPECT_TRUE(Done.IsCompleted());
+		EXPECT_EQ(Destroyed, 1);
+	}
+
 	TEST(FRHICommandListTests, EmptyParallelPassStillExecutesItsAttachmentOperations)
 	{
 		FRecordingCommandContext Context;
@@ -910,7 +988,7 @@ namespace Durin
 		Parent.EndRenderPass();
 	}
 
-	TEST(FRHICommandListTests, SubCommandListsRejectWrongPassUnfinishedRecordingAndNesting)
+	TEST(FRHICommandListTests, SubCommandListsRejectWrongPassAndNesting)
 	{
 		FRHICommandList Parent;
 		Parent.SwitchPipeline(ERHIPipeline::Graphics);
@@ -919,7 +997,6 @@ namespace Durin
 		FRHICommandList::FChildren Children;
 		auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
 		EXPECT_DEATH(Child.EndRenderPass(), "");
-		EXPECT_DEATH(Parent.InsertParallelRenderPass(Pass, std::move(Children)), "");
 		Child.FinishRecording();
 		EXPECT_DEATH(Parent.InsertParallelRenderPass(Other, std::move(Children)), "");
 		Parent.BeginRenderPass({}, "Outer");

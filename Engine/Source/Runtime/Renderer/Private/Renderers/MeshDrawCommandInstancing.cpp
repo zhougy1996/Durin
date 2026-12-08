@@ -57,6 +57,19 @@ namespace Durin::RendererPrivate
 		return Entry.Completion;
 	}
 
+	auto FParallelCommandListSet::InsertRecordingPass() -> void
+	{
+		require(CompletePass && !bDispatched);
+		bDispatched = true;
+		FRHICommandList::FChildren Children;
+		Children.reserve(Recordings.size());
+		for (auto& Recording : Recordings) Children.push_back(std::move(Recording.Commands));
+		Parent.InsertParallelRenderPass(CompletePass, std::move(Children));
+		if (auto* Immediate = dynamic_cast<FRHICommandListImmediate*>(&Parent);
+			Immediate && Immediate->IsRHIThreadEnabled() && Immediate->CanDispatchToRHIThread())
+			Immediate->DispatchToRHIThread();
+	}
+
 	auto FParallelCommandListSet::Dispatch() -> bool
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ParallelDraw.Join");
@@ -161,7 +174,18 @@ namespace Durin::RendererPrivate
 			First += Count;
 		}
 		FMeshDrawCommandPassResult Result;
-		const bool bSucceeded = ParallelCommandListSet->Dispatch();
+		bool bSucceeded = true;
+		if (ParallelCommandListSet->GetCompletePass())
+		{
+			ParallelCommandListSet->InsertRecordingPass();
+			for (auto& Task : Drain.Tasks)
+			{
+				if (IsInRenderingThread())
+					require(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Task, std::numeric_limits<double>::infinity(), Tasks::ETaskThread::RenderThread_Local));
+				else require(Task.Wait());
+			}
+		}
+		else bSucceeded = ParallelCommandListSet->Dispatch();
 		Drain.Tasks.clear(); // Dispatch joined every recorder, including failed ones.
 		if (!bSucceeded)
 		{

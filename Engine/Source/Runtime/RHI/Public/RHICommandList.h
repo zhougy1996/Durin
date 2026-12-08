@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "RHIAPI.h"
+#include "Threading/TaskRuntime.h"
 #include "PipelineStateCache.h"
 #include "DynamicRHI.h"
 #include "RHIDefinitions.h"
@@ -26,6 +27,7 @@ namespace Durin
 	class FRHIGraphicsPipelineState;
 	class FRHIComputePipelineState;
 	class FRHICommandStorage;
+	struct FRHIChildRecordingCounts;
 
 	// Install or remove only with replay drained. Report runs on the parent replay thread after execution is recorded.
 	struct FRHIRenderPassTranslationProbe
@@ -250,7 +252,7 @@ namespace Durin
 			FCommandFunction Execute,
 			FCommandDestroyFunction Destroy, bool bIndependentGraphics = false) -> FCommandAllocation;
 		template<typename CommandType, bool bIndependentGraphics = false, typename... ArgumentTypes>
-		auto RecordCommand(ArgumentTypes&&... Arguments) -> void
+		auto RecordCommand(ArgumentTypes&&... Arguments) -> CommandType*
 		{
 			static_assert(alignof(CommandType) <= alignof(std::max_align_t));
 			const FCommandAllocation Allocation = AllocateCommand(
@@ -275,6 +277,7 @@ namespace Durin
 					Command->GetOwnedPayloadBytes());
 			}
 			CommitCommand(Allocation.Node, OwnedPayloadBytes);
+			return static_cast<CommandType*>(Allocation.Payload);
 		}
 		// Only for commands whose replay reads immutable inputs and writes to its assigned context.
 		template<typename CommandType, typename... ArgumentTypes>
@@ -307,7 +310,8 @@ namespace Durin
 		std::vector<FRHIGPUTimingQuery*> ActiveGPUTimingQueries;
 		std::vector<std::shared_ptr<void>> ActiveGPUTimingReservations;
 		std::vector<std::shared_ptr<FRHITransition>> ActiveTransitions;
-		uint64 NumRecordedDrawCommands = 0;
+		mutable uint64 NumRecordedDrawCommands = 0;
+		mutable std::vector<std::shared_ptr<FRHIChildRecordingCounts>> PendingDrawCounts;
 
 		friend class FRHICommandList;
 		friend class FRHISubCommandList;
@@ -333,14 +337,20 @@ namespace Durin
 		RHI_API auto IsFinished() const -> bool;
 		using FChildren = std::vector<std::unique_ptr<FRHISubCommandList>>;
 		// Records one complete graphics pass outside any existing pass. Each child establishes its own
-		// draw bindings and dynamic state. Native results execute in input order.
+		// draw bindings and dynamic state. Insertion transfers ownership immediately; recorders must
+		// call FinishRecording as their last access. Native results execute in input order.
 		RHI_API auto InsertParallelRenderPass(FRHIParallelRenderPassRef Pass, FChildren&& Children) -> void;
 		// Records an ordered group inside a pass whose begin/end are already owned by the caller.
 		RHI_API auto ExecuteRenderPassChildren(FChildren&& Children) -> void;
 		auto GetActiveRenderPass() const -> FRHIParallelRenderPassRef { return ActiveRenderPass; }
 
 	private:
+		friend class FRHISubCommandList;
+		Tasks::FTask DispatchEvent;
 		struct FRenderPassChildrenCommand;
+		friend class FRHICommandStorage;
+		friend struct FRHIChildRecordingCounts;
+		struct FParallelPassTranslation;
 		auto RecordRenderPassChildren(const FRHIParallelRenderPassRef& Pass, FChildren&& Children, bool bCompletePass) -> void;
 	};
 

@@ -72,6 +72,8 @@ namespace Durin
 		// Returns after execution and capture retirement.
 		RHI_API auto EnqueueSynchronous(FRHIThreadWork&& Work) -> void;
 		// Serial must be zero or an accepted submission from this queue.
+		// Called by the replay owner once previously unfinished command storage has published its size.
+		RHI_API auto AccountPublishedPayload(uint64 Bytes) -> void;
 		RHI_API auto WaitForSerial(uint64 Serial) const -> void;
 		RHI_API auto Flush() const -> void;
 		RHI_API auto CaptureLastSubmittedSerial() const -> uint64;

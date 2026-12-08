@@ -35,6 +35,7 @@ namespace Durin
 		uint64 OutstandingEntryCount = 0;
 		uint64 OutstandingBatchCount = 0;
 		uint64 OutstandingPayloadBytes = 0;
+		uint64 ActivePayloadGrowth = 0;
 		uint64 PeakOutstandingEntryCount = 0;
 		uint64 PeakOutstandingBatchCount = 0;
 		uint64 PeakOutstandingPayloadBytes = 0;
@@ -221,7 +222,7 @@ namespace Durin
 				check(Owner->CompletedSerial + 1 == Serial);
 				--Owner->OutstandingEntryCount;
 				Owner->OutstandingBatchCount -= BatchCount;
-				Owner->OutstandingPayloadBytes -= PayloadBytes;
+				Owner->OutstandingPayloadBytes -= PayloadBytes + std::exchange(Owner->ActivePayloadGrowth, 0);
 				Owner->CompletedSerial = Serial;
 			}
 			Owner->CompletionCV.notify_all();
@@ -235,6 +236,16 @@ namespace Durin
 	auto FRHIThread::EnqueueSynchronous(FRHIThreadWork&& Work) -> void
 	{
 		WaitForSerial(Enqueue(std::move(Work)));
+	}
+
+	auto FRHIThread::AccountPublishedPayload(uint64 Bytes) -> void
+	{
+		CheckRHIThread();
+		std::lock_guard Lock(State->Mutex);
+		require(Bytes <= std::numeric_limits<uint64>::max() - State->OutstandingPayloadBytes);
+		State->OutstandingPayloadBytes += Bytes;
+		State->ActivePayloadGrowth += Bytes;
+		State->PeakOutstandingPayloadBytes = std::max(State->PeakOutstandingPayloadBytes, State->OutstandingPayloadBytes);
 	}
 
 	auto FRHIThread::WaitForSerial(uint64 Serial) const -> void
