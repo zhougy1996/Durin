@@ -559,7 +559,7 @@ TEST_F(FMaterialQualificationTests, LargeGraphLoadBaseline)
 	}
 	ASSERT_TRUE(Graph.Apply(*Material));
 	ASSERT_EQ(Material->GetExpressionCollection().Expressions.size(), ParameterCount);
-	ASSERT_TRUE(SavePackage(Material->GetPackage(), {.Mode = EAssetPackageSaveMode::Complete}));
+	ASSERT_TRUE(SavePackage(Material->GetPackage(), {.Mode = EPackageSaveMode::Complete}));
 	const auto CompleteBytes = std::filesystem::file_size(Root / "Base.dasset");
 	for (int Round = 0; Round < 2; ++Round)
 	{

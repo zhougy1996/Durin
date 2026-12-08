@@ -4,7 +4,7 @@
 
 #include "EngineAPI.h"
 #include "Asset/AssetWriteErrors.h"
-#include "Asset/SavePackageResult.h"
+#include "Misc/SavePackageResult.h"
 #include "DObject/PackageBulkStorage.h"
 #include "DObject/Archive.h"
 #include "DObject/PackageSaveOverrides.h"
@@ -31,8 +31,6 @@ namespace Durin
 		FByteBuffer& OutBytes,
 		FByteBuffer& OutBulkBytes
 	) -> std::expected<void, UnifiedError::FError>;
-	// Complete snapshots retain every selected value; Delta follows paired defaults.
-	enum class EAssetPackageSaveMode : uint8 { Delta, Complete };
 
 	// Encoding rules only. Cook preparation and scheduling belong to Asset/Cook.h.
 	struct FAssetPackageSerializationOptions
@@ -40,20 +38,20 @@ namespace Durin
 		bool bRetainEditorOnlyData = false;
 		std::shared_ptr<const FObjectSaveOverrides> SaveOverrides;
 		std::function<bool(const DObject*, const FProperty*)> PropertyFilter;
-		EAssetPackageSaveMode Mode = EAssetPackageSaveMode::Delta;
+		EPackageSaveMode Mode = EPackageSaveMode::Delta;
 	};
 
 	// Options shared by synchronous, asynchronous and batch saves.
 	struct FAssetPackageSaveArgs
 	{
-		EAssetPackageSaveMode Mode = EAssetPackageSaveMode::Delta;
+		EPackageSaveMode Mode = EPackageSaveMode::Delta;
 		bool bKeepDirty = false;
 	};
 
 	// Applies to one ordinary package save. Catalog publication may still need reconciliation.
 	inline auto IsPackageSaveCommitted(const FSavePackageResult& Result) -> bool
 	{
-		return Result.Succeeded() || Result.Effect == ESavePackageEffect::ContentCommittedProjectionPending;
+		return Result.State == EPackageWriteState::Committed;
 	}
 
 	// Every admission outcome is returned through the task, including immediate rejection.
@@ -72,6 +70,7 @@ namespace Durin
 	) -> ObjectPackage::FPackageWriterResult;
 	struct FAssetBatchSaveResult
 	{
+		// Outcome of the last attempted member, or the batch admission error.
 		FSavePackageResult Result;
 		std::vector<FPackagePath> SavedPackages;
 		FPackagePath FailedPackage;
@@ -79,7 +78,7 @@ namespace Durin
 		explicit operator bool() const { return Succeeded(); }
 	};
 	// Saves in input order. Stops at the first failure;
-	// SavedPackages stay committed. FailedPackage may have Result.Effect on disk.
+	// SavedPackages stay committed. FailedPackage may have its own write and Registry states.
 	ENGINE_API auto SavePackages(
 		std::span<DPackage* const> Packages,
 		const FAssetPackageSaveArgs& Args = {}

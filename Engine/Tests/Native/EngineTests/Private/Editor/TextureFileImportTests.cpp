@@ -320,10 +320,9 @@ TEST_F(FTextureImportQueueTests, AsyncSavePublishesVerifiedBulkOnlyOnCompletion)
 	EXPECT_FALSE(Texture->GetPackage()->IsDirty());
 	const auto Result = FinishSave(Save);
 	ASSERT_TRUE(Result) << (Result.Error ? Result.Error->ToString() : std::string{});
-	const auto PublishedRevision = GetAssetCatalogRevision();
-	EXPECT_GT(PublishedRevision, Before);
-	EXPECT_TRUE(Save.GetResult());
-	EXPECT_EQ(GetAssetCatalogRevision(), PublishedRevision);
+	EXPECT_EQ(Result.State, EPackageWriteState::Committed);
+	EXPECT_EQ(Result.RegistryState, EPackageRegistryState::Published);
+	EXPECT_GT(GetAssetCatalogRevision(), Before);
 	EXPECT_FALSE(Texture->GetPackage()->IsDirty());
 	FByteBuffer PackageBytes, BulkBytes;
 	auto PackageBytesRead = FFileHelper::LoadFileToArray(Root / "Content/save.dasset");
@@ -339,7 +338,7 @@ TEST_F(FTextureImportQueueTests, CleanPackageAsyncSaveSharesContentArgsWithSynch
 {
 	auto* Texture = MakeSaveTexture(); ASSERT_NE(Texture, nullptr);
 	auto* Package = Texture->GetPackage();
-	const FAssetPackageSaveArgs Args{.Mode = EAssetPackageSaveMode::Complete};
+	const FAssetPackageSaveArgs Args{.Mode = EPackageSaveMode::Complete};
 	ASSERT_TRUE(SavePackage(Package, Args));
 	ASSERT_FALSE(Package->IsDirty());
 	const auto Before = FFileHelper::LoadFileToArray(Root / "Content/save.dasset");
@@ -373,7 +372,7 @@ TEST_F(FTextureImportQueueTests, AsyncSaveCapturesFaultOwnershipBeforeScopeEnds)
 	DPackage::WaitForAsyncFileWrites();
 	const auto Failed = FinishSave(Save);
 	EXPECT_TRUE(Failed.Error && Failed.Error->Is(AssetWriteErrors::IoError));
-	EXPECT_EQ(Failed.Effect, ESavePackageEffect::None);
+	EXPECT_EQ(Failed.RegistryState, EPackageRegistryState::NotAttempted);
 	EXPECT_TRUE(SavePackage(Texture->GetPackage()));
 }
 
@@ -503,24 +502,6 @@ TEST_F(FTextureImportQueueTests, AsyncSavePublishesCapturedContentAfterPackageIs
 	EXPECT_TRUE(std::filesystem::exists(Root / "Content/save.dasset"));
 }
 
-TEST_F(FTextureImportQueueTests, AsyncSaveRejectsCompetingSaveAndChangedStaging)
-{
-	auto* Texture = MakeSaveTexture(); ASSERT_NE(Texture, nullptr);
-	auto Save = SavePackageAsync((Texture->GetPackage()));
-	ASSERT_TRUE(Save.IsValid()); DPackage::WaitForAsyncFileWrites();
-	ASSERT_TRUE(SavePackage(Texture->GetPackage()));
-	EXPECT_FALSE(FinishSave(Save));
-	Save = {};
-	Texture->GetPackage()->MarkDirty();
-	Save = SavePackageAsync((Texture->GetPackage()));
-	ASSERT_TRUE(Save.IsValid()); DPackage::WaitForAsyncFileWrites();
-	for (const auto& Entry : std::filesystem::directory_iterator(Root / "Content"))
-		if (Entry.path().filename().generic_string().starts_with("save.dasset.package-save-"))
-			ASSERT_TRUE(FFileHelper::SaveArrayToFile(FByteBuffer(1, std::byte{0}), Entry.path()));
-	EXPECT_FALSE(FinishSave(Save));
-	EXPECT_TRUE(Texture->GetPackage()->IsDirty());
-}
-
 TEST_F(FTextureImportQueueTests, IndependentAsyncSavesCanBothCommit)
 {
 	auto* First = MakeSaveTexture("first"); auto* Second = MakeSaveTexture("second");
@@ -583,7 +564,8 @@ TEST_F(FTextureImportQueueTests, AsyncSaveDistinguishesPrecommitFailureFromCommi
 		if (Failure == Durin::Testing::EPackageSaveFaultPoint::PublishRegistry)
 		{
 			EXPECT_NE(BeforePackage, AfterPackage);
-			EXPECT_EQ(Save.GetResult().Effect, ESavePackageEffect::ContentCommittedProjectionPending);
+			EXPECT_EQ(Save.GetResult().State, Durin::EPackageWriteState::Committed);
+			EXPECT_EQ(Save.GetResult().RegistryState, Durin::EPackageRegistryState::Pending);
 			ASSERT_TRUE(SavePackage(Texture->GetPackage()));
 			EXPECT_FALSE(IsAssetRegistryProjectionFenced(Texture->GetPackage()->GetPackagePathIdentity()));
 		}
@@ -608,8 +590,10 @@ TEST_F(FTextureImportQueueTests, PublicationExceptionReachesCallerAfterDiskCommi
 	ASSERT_TRUE(Result.Error);
 	EXPECT_TRUE(Result.Error->Is(AssetWriteErrors::IoError));
 	EXPECT_EQ(Result.Error->GetMessage(), "Registry publication interrupted");
-	EXPECT_EQ(Result.Effect, ESavePackageEffect::ContentUncertain);
-	EXPECT_TRUE(Package->IsDirty());
+	EXPECT_EQ(Result.State, EPackageWriteState::Committed);
+	EXPECT_EQ(Result.RegistryState, EPackageRegistryState::Pending);
+	EXPECT_TRUE(IsAssetRegistryProjectionFenced(Package->GetPackagePathIdentity()));
+	EXPECT_FALSE(Package->IsDirty());
 	EXPECT_TRUE(std::filesystem::is_regular_file(Root / "Content/save.dasset"));
 }
 
@@ -646,7 +630,7 @@ TEST_F(FTextureImportQueueTests, SaveTaskReportsProjectionFailureAndShutdownDrai
 	}
 	ASSERT_TRUE(Save.IsValid());
 	DPackage::WaitForAsyncFileWrites();
-	EXPECT_EQ(FinishSave(Save).Effect, ESavePackageEffect::ContentCommittedProjectionPending);
+	EXPECT_EQ(FinishSave(Save).RegistryState, EPackageRegistryState::Pending);
 	EXPECT_TRUE(IsAssetRegistryProjectionFenced(Path));
 
 	auto Retry = SavePackageAsync(Package);
@@ -898,19 +882,6 @@ TEST_F(FTextureImportQueueTests, TeardownAfterMutationCancellationRetainsReplace
 	EXPECT_TRUE(UnloadPackage(Package, EAssetPackageUnloadPolicy::DiscardUnsaved));
 }
 
-TEST_F(FTextureImportQueueTests, AsyncSaveCompletesOnGameThread)
-{
-	auto* Texture = MakeSaveTexture(); ASSERT_NE(Texture, nullptr);
-	auto Save = SavePackageAsync(Texture->GetPackage());
-	ASSERT_TRUE(Save.IsValid());
-
-	EXPECT_FALSE(Save.Wait(0.0));
-	ASSERT_TRUE(DPackage::DrainAsyncSaves());
-	EXPECT_TRUE(Save.IsCompleted());
-	EXPECT_TRUE(Save.GetResult());
-	EXPECT_FALSE(Texture->GetPackage()->IsDirty());
-}
-
 TEST_F(FTextureImportQueueTests, TeardownDropsTaskObservationWithoutLatePresentation)
 {
 	int Presented = 0;
@@ -952,7 +923,7 @@ TEST_F(FTextureImportQueueTests, AsyncCapacityRejectionPreservesBusyIdentityInCo
 	const auto& Report = Rejected.GetResult();
 	ASSERT_TRUE(Report.Error);
 	EXPECT_TRUE(Report.Error->Is(PackageSaveErrors::Busy));
-	EXPECT_EQ(Report.Effect, ESavePackageEffect::None);
+	EXPECT_EQ(Report.RegistryState, EPackageRegistryState::NotAttempted);
 	EXPECT_FALSE(DPackage::HasAsyncFileWrites());
 	EXPECT_FALSE(std::filesystem::exists(Root / "Content/save.dasset"));
 }

@@ -117,7 +117,6 @@ namespace Durin::AssetPrivate
 
 	auto CaptureLivePackageLinker(
 		DPackage* Package,
-		EDefaultDeltaMode DeltaMode,
 		const FAssetPackageCaptureOptions& Options,
 		ObjectPackage::FLinkerTables& OutLinker,
 		uint32 FormatVersion = ObjectPackage::DastV12FormatVersion) -> std::expected<void, FPackageCaptureError>;

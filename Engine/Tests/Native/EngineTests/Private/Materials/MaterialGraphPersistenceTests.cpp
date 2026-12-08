@@ -570,7 +570,7 @@ TEST(FMaterialGraphPersistenceTests, LargeParameterGraphSurvivesCompleteAndDelta
 	}
 	ASSERT_TRUE(Graph.Apply(*Material));
 	const auto Expected = CaptureExpressions(*Material);
-	for (const auto Mode : {EAssetPackageSaveMode::Complete, EAssetPackageSaveMode::Delta})
+	for (const auto Mode : {EPackageSaveMode::Complete, EPackageSaveMode::Delta})
 	{
 		ASSERT_TRUE(SavePackage(Material->GetPackage(), {.Mode = Mode}));
 		ASSERT_TRUE(UnloadPackage(Path));

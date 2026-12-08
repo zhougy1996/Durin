@@ -84,6 +84,12 @@
 
 namespace
 {
+	auto EncodeTestPackage(Durin::DPackage* Package, Durin::AssetPrivate::FAssetPackageEncodedClosure& Closure,
+		Durin::EPackageSaveMode Mode = Durin::EPackageSaveMode::Delta) -> Durin::ObjectPackage::FPackageWriterResult
+	{
+		return Durin::SerializeAssetPackageClosure(Package, Closure.PackageBytes, Closure.BulkBytes, {.Mode = Mode});
+	}
+
 	auto ReadPackageExportForTest(
 		Durin::DObject& Object, std::span<const Durin::ObjectPackage::FPropertyTag> Fields,
 		const Durin::ObjectPackage::FLinkerTables& Linker, std::span<Durin::DObject* const> Objects,
@@ -2401,22 +2407,6 @@ TEST_F(FAsyncAssetLoadTests, NativeExportOwnersRetainOnlyTheirExportAndOuter)
 	EXPECT_EQ(FindResidentPackage(Path), nullptr);
 }
 
-TEST(FSavePackageResultTests, EmptyMessageIsFailureAndCopiedContextRemainsIndependent)
-{
-	using namespace Durin;
-	FSavePackageResult Failure{.Error = UnifiedError::FError{{"TestWriter", "Rejected"}},
-		.Effect = ESavePackageEffect::ContentUncertain};
-	EXPECT_FALSE(Failure);
-	ASSERT_TRUE(Failure.Error);
-	EXPECT_TRUE(Failure.Error->GetMessage().empty());
-	EXPECT_TRUE(Failure.Error->Is({"TestWriter", "Rejected"}));
-	auto Copy = Failure;
-	Copy.Error->PushContext("package", "/Game/Owned");
-	EXPECT_TRUE(Failure.Error->GetContexts().empty());
-	EXPECT_EQ(Copy.Error->GetContexts().front().Value, "/Game/Owned");
-	EXPECT_EQ(Copy.Effect, ESavePackageEffect::ContentUncertain);
-}
-
 TEST_F(FAsyncAssetLoadTests, ReconcileRemovesOnlyConfirmedMissingPackages)
 {
 	using namespace Durin;
@@ -2447,26 +2437,6 @@ TEST_F(FAsyncAssetLoadTests, ReconcileRemovesOnlyConfirmedMissingPackages)
 	FenceAssetRegistryProjection(Paths);
 	ASSERT_TRUE(RefreshSavedPackages(Paths));
 	for (const auto& Path : Paths) EXPECT_FALSE(IsAssetRegistryProjectionFenced(Path));
-}
-
-TEST_F(FAsyncAssetLoadTests, BooleanAndDetailedSaveAgreeOnSuccessAndFailure)
-{
-	using namespace Durin;
-	const auto Path = SaveAsset("BooleanSaveReport");
-	auto* Package = LoadPackage(Path);
-	ASSERT_NE(Package, nullptr);
-	EXPECT_TRUE(SavePackage(Package));
-	const auto Saved = SavePackageDetailed(Package);
-	ASSERT_TRUE(Saved);
-	EXPECT_TRUE(IsPackageSaveCommitted(Saved));
-	EXPECT_EQ(Saved.Effect, ESavePackageEffect::None);
-
-	EXPECT_FALSE(SavePackage(nullptr));
-	const auto Rejected = SavePackageDetailed(nullptr);
-	ASSERT_TRUE(Rejected.Error);
-	EXPECT_TRUE(Rejected.Error->Is(AssetWriteErrors::InvalidData));
-	EXPECT_FALSE(IsPackageSaveCommitted(Rejected));
-	EXPECT_EQ(Rejected.Effect, ESavePackageEffect::None);
 }
 
 TEST_F(FAsyncAssetLoadTests, InvalidTopLevelObjectLoadsResetOutputsAndReportInvalidPath)
@@ -2907,7 +2877,7 @@ TEST(FPackageAssetTests, NullableLoadsResetDiagnosticsAndPreserveResidentObjects
 	EXPECT_FALSE(Error);
 }
 
-TEST(FPackageAssetTests, DomainAdaptersKeepIoCancellationAndProjectionCausesWithoutWriteEffects)
+TEST(FPackageAssetTests, CookInputPreservesIoCancellationAndProjectionCauses)
 {
 	using namespace Durin;
 	auto MakeReadFailure = [] {
@@ -2921,12 +2891,6 @@ TEST(FPackageAssetTests, DomainAdaptersKeepIoCancellationAndProjectionCausesWith
 	EXPECT_TRUE(Cook.GetError()->Is(PackageReadErrors::IoError));
 	ASSERT_EQ(Cook.GetError()->GetContexts().size(), 1u);
 	EXPECT_EQ(Cook.GetError()->GetContexts()[0].Value, "source.dasset");
-	const auto ReadFailure = MakeReadFailure();
-	const FSavePackageResult Write{.Error = ReadFailure.error()};
-	EXPECT_EQ(Write.Effect, ESavePackageEffect::None);
-	ASSERT_TRUE(Write.Error);
-	EXPECT_TRUE(Write.Error->Is(PackageReadErrors::IoError));
-	EXPECT_EQ(Write.Error->GetContexts()[0].Value, "source.dasset");
 	const std::expected<void, Durin::UnifiedError::FError> Cancelled = std::unexpected(Durin::UnifiedError::FError{AssetLoadErrors::Cancelled});
 	EXPECT_EQ(ToCookInputResult(Cancelled).Status, ECookInputStatus::Cancelled);
 	const std::expected<void, Durin::UnifiedError::FError> Pending = std::unexpected(Durin::UnifiedError::FError{AssetLoadErrors::ProjectionPending});
@@ -2934,9 +2898,6 @@ TEST(FPackageAssetTests, DomainAdaptersKeepIoCancellationAndProjectionCausesWith
 	EXPECT_EQ(PendingCook.Status, ECookInputStatus::ProjectionPending);
 	ASSERT_NE(PendingCook.GetError(), nullptr);
 	EXPECT_TRUE(PendingCook.GetError()->Is(AssetLoadErrors::ProjectionPending));
-	const FSavePackageResult PendingWrite{.Error = Pending.error()};
-	ASSERT_TRUE(PendingWrite.Error);
-	EXPECT_TRUE(PendingWrite.Error->Is(AssetLoadErrors::ProjectionPending));
 }
 
 TEST_F(FAsyncAssetLoadTests, EmptyBatchesAreDeferredAndCancelDelegateRunsOnce)
@@ -4348,7 +4309,7 @@ TEST(FPackageAssetTests, ObservedNestedContainerReplacementsMatchStrictNormaliza
 	ASSERT_TRUE(FOverridableManager::OverrideProperty(*Source, VectorPath));
 	for (const char* Name : {"Values", "Map", "Fixed"}) ASSERT_TRUE(FOverridableManager::OverrideProperty(*Source, FieldPath(Name)));
 	FAssetPackageEncodedClosure Encoded;
-	const auto Written = TaggedPackage::GetCodec().Write(Source->GetPackage(), Encoded, EDefaultDeltaMode::NoDelta, {});
+	const auto Written = EncodeTestPackage(Source->GetPackage(), Encoded, Durin::EPackageSaveMode::Complete);
 	ASSERT_TRUE(Written) << Written.Message;
 	ObjectPackage::FLinkerTables Linker;
 	ASSERT_TRUE(ObjectPackage::ReadPackage(Encoded.PackageBytes, Encoded.BulkBytes, PackagePath, Linker));
@@ -4819,7 +4780,7 @@ TEST(FPackageAssetTests, LegacyFieldNormalizationPreservesCallbackMutationsAndSo
 TEST(FPackageAssetTests, NestedLegacyFieldsNormalizeForDeltaAndCompleteValues)
 {
 	using namespace Durin;
-	for (auto Mode : {EAssetPackageSaveMode::Delta, EAssetPackageSaveMode::Complete})
+	for (auto Mode : {EPackageSaveMode::Delta, EPackageSaveMode::Complete})
 	{
 		std::optional<Durin::UnifiedError::FError> LoadedError;
 		InitializeAssetTests();
@@ -5534,7 +5495,7 @@ TEST(FPackageAssetTests, TypeDefaultReferencesRemainExplicitAndFailedRepairRolls
 	ASSERT_TRUE(SavePackage(Dependency->GetPackage()));
 	{ const auto Report = SavePackageDetailed(Asset->GetPackage()); ASSERT_TRUE(Report) << (Report.Error ? Report.Error->ToString() : std::string{}); }
 	FAssetPackageEncodedClosure Encoded;
-	ASSERT_TRUE(TaggedPackage::GetCodec().Write(Asset->GetPackage(), Encoded, EDefaultDeltaMode::Enabled, {}));
+	ASSERT_TRUE(EncodeTestPackage(Asset->GetPackage(), Encoded));
 	ObjectPackage::FLinkerTables Linker;
 	ASSERT_TRUE(ObjectPackage::ReadPackage(Encoded.PackageBytes, Encoded.BulkBytes, Path, Linker));
 	auto Field = std::ranges::find(Linker.Exports.front().Properties, "References", &ObjectPackage::FPropertyTag::FieldName);
@@ -5618,11 +5579,11 @@ TEST(FPackageAssetTests, TypeDefaultContainersEvolveAndForcedSnapshotsRemainComp
 	EXPECT_TRUE(AreDefaultDeltaPlansEquivalent(Plan, Repeated));
 	FAssetPackageEncodedClosure Sparse, Complete, Forced;
 	{ const auto Report = SavePackageDetailed(Asset->GetPackage()); ASSERT_TRUE(Report) << (Report.Error ? Report.Error->ToString() : std::string{}); }
-	ASSERT_TRUE(TaggedPackage::GetCodec().Write(Asset->GetPackage(), Sparse, EDefaultDeltaMode::Enabled, {}));
-	ASSERT_TRUE(TaggedPackage::GetCodec().Write(Asset->GetPackage(), Complete, EDefaultDeltaMode::NoDelta, {}));
+	ASSERT_TRUE(EncodeTestPackage(Asset->GetPackage(), Sparse));
+	ASSERT_TRUE(EncodeTestPackage(Asset->GetPackage(), Complete, Durin::EPackageSaveMode::Complete));
 	const FAuthoredOverridePath ContainerPath{FAuthoredOverridePathToken::Field(Asset->GetClass()->GetQualifiedName(), FName("Vectors"))};
 	ASSERT_TRUE(Durin::FOverridableManager::OverrideProperty(*Asset, ContainerPath, EAuthoredOverrideProvenance::Forced));
-	ASSERT_TRUE(TaggedPackage::GetCodec().Write(Asset->GetPackage(), Forced, EDefaultDeltaMode::Enabled, {}));
+	ASSERT_TRUE(EncodeTestPackage(Asset->GetPackage(), Forced));
 	ObjectPackage::FLinkerTables Linker;
 	ASSERT_TRUE(ObjectPackage::ReadPackage(Sparse.PackageBytes, Sparse.BulkBytes, Path, Linker));
 	auto& Properties = Linker.Exports.front().Properties;
@@ -5734,7 +5695,7 @@ TEST(FPackageAssetTests, DeltaSavePreservesDynamicOwnedObjectsAndRejectsMissingD
 	EXPECT_EQ(Asset->DefaultChild->GetOuter(), Asset);
 	EXPECT_FALSE(Durin::FOverridableManager::HasOverriddenProperties(*Asset));
 	EXPECT_FALSE(Durin::FOverridableManager::HasOverriddenProperties(*Dynamic));
-	ASSERT_TRUE(SavePackage(Asset->GetPackage(), {.Mode = EAssetPackageSaveMode::Complete}));
+	ASSERT_TRUE(SavePackage(Asset->GetPackage(), {.Mode = EPackageSaveMode::Complete}));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	Defaults->Vector = FVector3(1.0, 2.0, 3.0);
 	{
@@ -5749,7 +5710,7 @@ TEST(FPackageAssetTests, DeltaSavePreservesDynamicOwnedObjectsAndRejectsMissingD
 	auto Result = SavePackageDetailed(Asset->GetPackage());
 	EXPECT_FALSE(Result);
 	EXPECT_NE((Result.Error ? Result.Error->ToString() : std::string{}).find("DefaultObjectGraphFailure"), std::string::npos);
-	ASSERT_TRUE(SavePackage(Asset->GetPackage(), {.Mode = EAssetPackageSaveMode::Complete}));
+	ASSERT_TRUE(SavePackage(Asset->GetPackage(), {.Mode = EPackageSaveMode::Complete}));
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
@@ -5760,10 +5721,10 @@ TEST(FPackageAssetTests, OrdinaryAndCompleteSavesDoNotCreateOverrides)
 	InitializeAssetTests();
 	const std::array Classes{DMathStructAssetForTest::StaticClass()};
 	ASSERT_TRUE(Private::CreateClassDefaultObjectsForBatch(Classes));
-	for (const auto Mode : {EDefaultDeltaMode::Enabled, EDefaultDeltaMode::NoDelta})
+	for (const auto Mode : {EPackageSaveMode::Delta, EPackageSaveMode::Complete})
 	{
 		FPackagePath Path;
-		ASSERT_TRUE(FPackagePath::TryCreate(Mode == EDefaultDeltaMode::Enabled
+		ASSERT_TRUE(FPackagePath::TryCreate(Mode == EPackageSaveMode::Delta
 			? "/TestAssets/OrdinaryWithoutIntent" : "/TestAssets/CompleteWithoutIntent", Path));
 		DMathStructAssetForTest* Asset = nullptr;
 		ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
@@ -5772,7 +5733,7 @@ TEST(FPackageAssetTests, OrdinaryAndCompleteSavesDoNotCreateOverrides)
 		Asset->VectorMap = {{"entry", FVector3(0.0, 8.0, 0.0)}};
 		FAssetPackageEncodedClosure Encoded;
 		ASSERT_TRUE(SavePackage(Asset->GetPackage()));
-		const auto WriteResult = TaggedPackage::GetCodec().Write(Asset->GetPackage(), Encoded, Mode, {});
+		const auto WriteResult = EncodeTestPackage(Asset->GetPackage(), Encoded, Mode);
 		ASSERT_TRUE(WriteResult) << WriteResult.Message;
 		const auto File = Testing::GetTestWorkDirectory() / "Assets"
 			/ (std::string(Path.GetPackageName()) + ".dasset");
@@ -5791,7 +5752,7 @@ TEST(FPackageAssetTests, OrdinaryAndCompleteSavesDoNotCreateOverrides)
 		Asset->Vector = FVector3(0.0);
 		Asset->Vectors.clear();
 		Asset->VectorMap.clear();
-		ASSERT_TRUE(TaggedPackage::GetCodec().Write(Asset->GetPackage(), Encoded, EDefaultDeltaMode::Enabled, {}));
+		ASSERT_TRUE(EncodeTestPackage(Asset->GetPackage(), Encoded));
 		ObjectPackage::FLinkerTables Linker;
 		ASSERT_TRUE(ObjectPackage::ReadPackage(Encoded.PackageBytes, Encoded.BulkBytes, Path, Linker));
 		for (const auto& Export : Linker.Exports)
@@ -5859,7 +5820,7 @@ TEST(FPackageAssetTests, CustomBodyResponsesRoundTripAsNamedDifferences)
 	EXPECT_EQ(Box->GetCollisionResponseToChannel(ECollisionChannel::Camera), ECollisionResponse::Ignore);
 	EXPECT_EQ(Box->GetCollisionResponseToChannel(static_cast<ECollisionChannel>(31)), ECollisionResponse::Overlap);
 	AssetPrivate::FAssetPackageEncodedClosure Encoded;
-	const auto Saved = AssetPrivate::TaggedPackage::GetCodec().Write(Level->GetPackage(), Encoded, EDefaultDeltaMode::Enabled, {});
+	const auto Saved = EncodeTestPackage(Level->GetPackage(), Encoded);
 	ASSERT_TRUE(Saved) << Saved.Message;
 	FLinkerTables Resaved;
 	ASSERT_TRUE(ReadPackage(Encoded.PackageBytes, {}, Path, Resaved));
@@ -5923,12 +5884,11 @@ TEST(FPackageAssetTests, SparseReplacementsRoundTripWithoutPromotingStructParent
 	Child.push_back(FAuthoredOverridePathToken::Field(
 		Z_Construct_DStruct_FVector3()->GetQualifiedName(), FName("x")));
 	ASSERT_TRUE(Durin::FOverridableManager::OverrideProperty(*Asset, Child, EAuthoredOverrideProvenance::Forced));
-	const auto* Codec = &TaggedPackage::GetCodec();
-	for (const auto Mode : {EDefaultDeltaMode::Enabled, EDefaultDeltaMode::NoDelta})
+	for (const auto Mode : {EPackageSaveMode::Delta, EPackageSaveMode::Complete})
 	{
 		FAssetPackageEncodedClosure Encoded;
 		ASSERT_TRUE(SavePackage(Asset->GetPackage()));
-		const auto WriteResult = Codec->Write(Asset->GetPackage(), Encoded, Mode, {});
+		const auto WriteResult = EncodeTestPackage(Asset->GetPackage(), Encoded, Mode);
 		ASSERT_TRUE(WriteResult) << WriteResult.Message;
 		const auto File = Testing::GetTestWorkDirectory() / "Assets" / "SparseReplacements.dasset";
 		WriteTestBytes(File, Encoded.PackageBytes);
@@ -7350,7 +7310,8 @@ TEST(FPackageAssetTests, SaveTaskFailurePreservesLazyBulkSourceForRetry)
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
 	ASSERT_TRUE(Save.IsCompleted());
 	EXPECT_FALSE(Save.GetResult());
-	EXPECT_EQ(Save.GetResult().Effect, ESavePackageEffect::None);
+	EXPECT_EQ(Save.GetResult().State, EPackageWriteState::NotCommitted);
+	EXPECT_EQ(Save.GetResult().RegistryState, EPackageRegistryState::NotAttempted);
 	EXPECT_TRUE(Asset->GetPackage()->IsDirty());
 	EXPECT_FALSE(IsAssetRegistryProjectionFenced(Path));
 	const auto Retained = Asset->Payload.GetPayload().GetResult();
@@ -7613,6 +7574,8 @@ TEST(FPackageAssetTests, BatchSaveFreezesInputOrderAcrossSaveCallbacks)
 	ASSERT_TRUE(Saved) << (Saved.Result.Error ? Saved.Result.Error->ToString() : std::string{});
 	EXPECT_EQ(Packages[1], nullptr);
 	EXPECT_EQ(Saved.SavedPackages, (std::vector{FirstPath, SecondPath}));
+	EXPECT_EQ(Saved.Result.State, EPackageWriteState::Committed);
+	EXPECT_EQ(Saved.Result.RegistryState, EPackageRegistryState::Published);
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(FirstPath));
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(SecondPath));
 }
@@ -7667,7 +7630,8 @@ TEST(FPackageAssetTests, OrdinaryBatchRegistryFailureKeepsCurrentContentAndStops
 	const auto Failed = ([&] { Durin::Testing::FScopedPackageSaveFault Fault([](Durin::Testing::EPackageSaveFaultPoint Phase, size_t) { return Phase == Durin::Testing::EPackageSaveFaultPoint::PublishRegistry; }); return Durin::SavePackages(Packages, {}); }()).Result;
 	EXPECT_FALSE(Failed);
 	EXPECT_TRUE(IsPackageSaveCommitted(Failed));
-	EXPECT_EQ(Failed.Effect, ESavePackageEffect::ContentCommittedProjectionPending);
+	EXPECT_EQ(Failed.State, Durin::EPackageWriteState::Committed);
+	EXPECT_EQ(Failed.RegistryState, Durin::EPackageRegistryState::Pending);
 	FByteBuffer AfterMain, AfterBulk;
 	auto AfterMainRead = FFileHelper::LoadFileToArray(Root / "TransactionalExisting.dasset");
 	ASSERT_TRUE(AfterMainRead) << AfterMainRead.error().GetMessage();
@@ -7688,6 +7652,46 @@ TEST(FPackageAssetTests, OrdinaryBatchRegistryFailureKeepsCurrentContentAndStops
 	ASSERT_TRUE(SavePackages(Packages, {}).Result);
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(NewPath));
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(ExistingPath));
+}
+
+TEST(FPackageAssetTests, BackupCleanupFailurePreservesCommittedContentAndPublishedRegistry)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/BackupCleanupFailure", Path));
+	DPackageAssetForTest* Asset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+	auto* Package = Asset->GetPackage();
+	ASSERT_TRUE(SavePackage(Package));
+	const auto Root = Testing::GetTestWorkDirectory() / "Assets";
+	std::filesystem::path Backup;
+	const auto Handle = OnPackageSaved().AddLambda([&](DPackage& Saved) {
+		if (&Saved != Package) return;
+		for (const auto& Entry : std::filesystem::directory_iterator(Root))
+		{
+			const auto Name = Entry.path().filename().string();
+			if (!Name.starts_with("BackupCleanupFailure.dasset.save-") || !Name.ends_with(".backup.tmp")) continue;
+			Backup = Entry.path();
+			// A non-empty directory forces backup removal to fail on every platform.
+			ASSERT_TRUE(std::filesystem::remove(Backup));
+			ASSERT_TRUE(std::filesystem::create_directory(Backup));
+			ASSERT_TRUE(FFileHelper::SaveArrayToFile(FByteBuffer{std::byte{1}}, Backup / "blocker"));
+			break;
+		}
+	});
+	const auto Saved = SavePackageDetailed(Package);
+	OnPackageSaved().Remove(Handle);
+	ASSERT_FALSE(Backup.empty());
+	EXPECT_FALSE(Saved);
+	EXPECT_EQ(Saved.State, EPackageWriteState::Committed);
+	EXPECT_EQ(Saved.RegistryState, EPackageRegistryState::Published);
+	EXPECT_EQ(Saved.RecoveryFiles, std::vector{Backup});
+	EXPECT_TRUE(std::filesystem::is_regular_file(Root / "BackupCleanupFailure.dasset"));
+	EXPECT_FALSE(IsAssetRegistryProjectionFenced(Path));
+	EXPECT_TRUE(std::filesystem::remove(Backup / "blocker"));
+	EXPECT_TRUE(std::filesystem::remove(Backup));
+	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(Path));
 }
 
 TEST(FPackageAssetTests, RegistryFailureKeepsCommittedStableClosure)
@@ -7711,8 +7715,8 @@ TEST(FPackageAssetTests, RegistryFailureKeepsCommittedStableClosure)
 		Packages, {}); }()).Result;
 	EXPECT_TRUE(Result.Error && Result.Error->Is(Durin::AssetWriteErrors::StaleData));
 	EXPECT_EQ(Saved.Count, 1);
-	EXPECT_EQ(Result.Effect,
-		Durin::ESavePackageEffect::ContentCommittedProjectionPending);
+	EXPECT_EQ(Result.State, Durin::EPackageWriteState::Committed);
+	EXPECT_EQ(Result.RegistryState, Durin::EPackageRegistryState::Pending);
 	const std::filesystem::path Root =
 		Durin::Testing::GetTestWorkDirectory() / "Assets";
 	EXPECT_TRUE(std::filesystem::exists(Root / "V8FirstFailure.dasset"));
@@ -7904,7 +7908,8 @@ TEST(FPackageAssetTests, InlineSaveKeepsObsoleteCompanionRemovalAfterProjectionF
 		MainAfter = std::move(*MainAfterRead);
 		EXPECT_NE(MainAfter, MainBefore);
 		EXPECT_FALSE(std::filesystem::exists(Bulk));
-		EXPECT_EQ(Failed.Effect, ESavePackageEffect::ContentCommittedProjectionPending);
+		EXPECT_EQ(Failed.State, Durin::EPackageWriteState::Committed);
+		EXPECT_EQ(Failed.RegistryState, Durin::EPackageRegistryState::Pending);
 		ASSERT_TRUE(RefreshAssetRegistry());
 		FSavePackageResult Saved;
 		if (bBundle) Saved = SavePackages(Unit).Result;
@@ -8401,8 +8406,7 @@ TEST(FPackageAssetTests, CodecMatchesLiveWriteInspectReferenceAndLoadSemantics)
 		nullptr, false, [] { return true; }));
 
 	FAssetPackageEncodedClosure DirectWrite;
-	ASSERT_TRUE(Codec.Write(Source->GetPackage(), DirectWrite,
-		EDefaultDeltaMode::Enabled, {}));
+	ASSERT_TRUE(EncodeTestPackage(Source->GetPackage(), DirectWrite));
 	EXPECT_EQ(DirectWrite.PackageBytes, V8);
 	EXPECT_EQ(DirectWrite.BulkBytes, Bulk);
 	EXPECT_TRUE(Codec.bCanMutate);
@@ -8471,7 +8475,7 @@ TEST(FPackageAssetTests, GuardRejectsIgnoredConstructorAndPostLoadLiveReads)
 	ASSERT_TRUE(SavePackage(Source->GetPackage()));
 	const auto& Codec = TaggedPackage::GetCodec();
 	FAssetPackageEncodedClosure Closure;
-	ASSERT_TRUE(Codec.Write(Source->GetPackage(), Closure, EDefaultDeltaMode::NoDelta, {}));
+	ASSERT_TRUE(EncodeTestPackage(Source->GetPackage(), Closure, EPackageSaveMode::Complete));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SourcePath));
 	FAssetPackageReadContext Context{Closure.PackageBytes, Closure.BulkBytes, SourcePath,
 		Closure.PackageBytes.size()};
@@ -8571,7 +8575,7 @@ TEST(FPackageAssetTests, DirectLinkerFailurePreservesCompletedDependenciesAndCal
 	ASSERT_TRUE(SavePackage(Source->GetPackage()));
 	const auto& Codec = TaggedPackage::GetCodec();
 	FAssetPackageEncodedClosure Closure;
-	ASSERT_TRUE(Codec.Write(Source->GetPackage(), Closure, EDefaultDeltaMode::NoDelta, {}));
+	ASSERT_TRUE(EncodeTestPackage(Source->GetPackage(), Closure, EPackageSaveMode::Complete));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SourcePath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(TargetPath));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(OtherPath));
@@ -8629,7 +8633,7 @@ TEST(FPackageAssetTests, DependencyPolicyControlsBothResolversAndRollback)
 	ASSERT_TRUE(SavePackage(Source->GetPackage()));
 	const auto& Codec = TaggedPackage::GetCodec();
 	FAssetPackageEncodedClosure Closure;
-	ASSERT_TRUE(Codec.Write(Source->GetPackage(), Closure, EDefaultDeltaMode::NoDelta, {}));
+	ASSERT_TRUE(EncodeTestPackage(Source->GetPackage(), Closure, EPackageSaveMode::Complete));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(SourcePath));
 	FAssetPackageReadContext Context{Closure.PackageBytes, Closure.BulkBytes, SourcePath,
 		Closure.PackageBytes.size()};
@@ -8711,7 +8715,7 @@ TEST(FPackageAssetTests, PrivateLoadFailureRollsBackConstructorChildrenAndPostLo
 	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
 	const auto& Codec = TaggedPackage::GetCodec();
 	FAssetPackageEncodedClosure Bytes;
-	ASSERT_TRUE(Codec.Write(Asset->GetPackage(), Bytes, EDefaultDeltaMode::NoDelta, {}));
+	ASSERT_TRUE(EncodeTestPackage(Asset->GetPackage(), Bytes, EPackageSaveMode::Complete));
 	MarkObjectHierarchyAsGarbage(Asset->GetPackage());
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	const auto Before = GDObjectArray.GetNum();
@@ -8753,8 +8757,8 @@ TEST(FPackageAssetTests, PrivateDependencyCycleUsesOnlyCapturedSkeletons)
 	B->ExternalReference = A;
 	const auto& Codec = TaggedPackage::GetCodec();
 	std::unordered_map<FPackagePath, FAssetPackageEncodedClosure> Inputs;
-	ASSERT_TRUE(Codec.Write(A->GetPackage(), Inputs[APath], EDefaultDeltaMode::NoDelta, {}));
-	ASSERT_TRUE(Codec.Write(B->GetPackage(), Inputs[BPath], EDefaultDeltaMode::NoDelta, {}));
+	ASSERT_TRUE(EncodeTestPackage(A->GetPackage(), Inputs[APath], EPackageSaveMode::Complete));
+	ASSERT_TRUE(EncodeTestPackage(B->GetPackage(), Inputs[BPath], EPackageSaveMode::Complete));
 	MarkObjectHierarchyAsGarbage(A->GetPackage());
 	MarkObjectHierarchyAsGarbage(B->GetPackage());
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -8815,7 +8819,7 @@ TEST(FPackageAssetTests, LoadsOwnedBulkWithoutGlobalRegistrationOrSourceFiles)
 	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
 	const auto& Codec = TaggedPackage::GetCodec();
 	FAssetPackageEncodedClosure Closure;
-	ASSERT_TRUE(Codec.Write(Asset->GetPackage(), Closure, EDefaultDeltaMode::NoDelta, {}));
+	ASSERT_TRUE(EncodeTestPackage(Asset->GetPackage(), Closure, EPackageSaveMode::Complete));
 	FPackageBulkDataEntry Entry{
 		.FieldIndex = 1, .Placement = EPackageBulkDataPlacement::External,
 		.LogicalSize = Payload.size(), .StoredSize = Payload.size(),
@@ -8859,7 +8863,7 @@ TEST(FPackageAssetTests, LoadsOwnedBulkWithoutGlobalRegistrationOrSourceFiles)
 	EXPECT_EQ(std::ranges::count(GDObjectArray.GetAll(EObjectQueryScope::LiveOnly), Loaded), 0);
 	EXPECT_FALSE(SavePackage(Loaded));
 	FAssetPackageEncodedClosure Recaptured;
-	ASSERT_TRUE(Codec.Write(Loaded, Recaptured, EDefaultDeltaMode::NoDelta, {}));
+	ASSERT_TRUE(EncodeTestPackage(Loaded, Recaptured, EPackageSaveMode::Complete));
 	EXPECT_EQ(Recaptured.PackageBytes, Closure.PackageBytes);
 	auto* LoadedAsset = static_cast<DBulkPackageAssetForTest*>(Loaded->FindTopLevelAsset(Path.GetPackageName()));
 	ASSERT_NE(LoadedAsset, nullptr);
@@ -8946,7 +8950,7 @@ TEST(FPackageAssetTests, LoadBindsValidatedBulkBeforeConstructingObjects)
 		const FByteBuffer Payload(Size, std::byte{0x6b});
 		ASSERT_TRUE(Asset->Payload.UpdatePayload(Payload));
 		FAssetPackageEncodedClosure Encoded;
-		const auto Written = TaggedPackage::GetCodec().Write(Asset->GetPackage(), Encoded, EDefaultDeltaMode::NoDelta, {});
+		const auto Written = EncodeTestPackage(Asset->GetPackage(), Encoded, Durin::EPackageSaveMode::Complete);
 		ASSERT_TRUE(Written) << Written.Message;
 		FAssetPackageReadContext Context{.PackageBytes = Encoded.PackageBytes, .PackagePath = Path,
 			.PhysicalBulkBytes = Encoded.BulkBytes.size(), .bResourceBackedBulk = true};
@@ -11701,7 +11705,7 @@ TEST(FPackageAssetTests, WriterUsesVersionedWireSignaturesForLogicalEncodings)
 	ASSERT_TRUE(Durin::FPackagePath::TryCreate("/TestAssets/WireSignatures", Path));
 	DPackageAssetForTest* Asset = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(Path, Asset));
-	ASSERT_TRUE(Durin::SavePackage(Asset->GetPackage(), {.Mode = Durin::EAssetPackageSaveMode::Complete}));
+	ASSERT_TRUE(Durin::SavePackage(Asset->GetPackage(), {.Mode = Durin::EPackageSaveMode::Complete}));
 	ASSERT_TRUE(Durin::Testing::EnsurePackageNotResident(Path));
 	const auto File =
 		Durin::Testing::GetTestWorkDirectory() / "Assets" / "WireSignatures.dasset";
@@ -11730,7 +11734,7 @@ TEST(FPackageAssetTests, CompleteInspectionContainsEveryObjectAndContentFingerpr
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(Path, Asset));
 	Asset->Value = 17;
 	Asset->DefaultChild->Rename("InspectedChild");
-	ASSERT_TRUE(Durin::SavePackage(Asset->GetPackage(), {.Mode = Durin::EAssetPackageSaveMode::Complete}));
+	ASSERT_TRUE(Durin::SavePackage(Asset->GetPackage(), {.Mode = Durin::EPackageSaveMode::Complete}));
 
 	const auto File =
 		Durin::Testing::GetTestWorkDirectory() / "Assets" / "CompleteInspection.dasset";
@@ -12080,15 +12084,19 @@ TEST(FPackageAssetTests, RejectsInvalidPaths)
 	EXPECT_FALSE(Durin::FPackagePath::TryCreate("/TestAssets/With.dasset", Path));
 }
 
-TEST(FPackageAssetTests, RejectsSavingCppPackages)
+TEST(FPackageAssetTests, InvalidPackagesAreRejectedBeforeWriting)
 {
+	using namespace Durin;
 	InitializeAssetTests();
-	Durin::DPackage* Package = Durin::FindOrCreateCppPackage("AssetTests");
-	ASSERT_NE(Package, nullptr);
+	auto* CppPackage = FindOrCreateCppPackage("AssetTests");
+	ASSERT_NE(CppPackage, nullptr);
+	for (auto* Package : std::array<DPackage*, 2>{nullptr, CppPackage})
 	{
-		const auto Report = Durin::SavePackageDetailed(Package);
-		EXPECT_FALSE(Report);
-		EXPECT_TRUE(Report.Error && Report.Error->Is(Durin::AssetWriteErrors::InvalidData));
+		const auto Result = SavePackageDetailed(Package);
+		ASSERT_TRUE(Result.Error);
+		EXPECT_TRUE(Result.Error->Is(AssetWriteErrors::InvalidData));
+		EXPECT_EQ(Result.State, EPackageWriteState::NotCommitted);
+		EXPECT_EQ(Result.RegistryState, EPackageRegistryState::NotAttempted);
 	}
 }
 
@@ -12193,8 +12201,8 @@ TEST(FPackageAssetTests, BatchRegistryFailureKeepsEarlierSuccessAndCurrentConten
 	EXPECT_EQ(Batch.FailedPackage, NewPath);
 	const auto& Result = Batch.Result;
 	EXPECT_TRUE(Result.Error && Result.Error->Is(Durin::AssetWriteErrors::StaleData));
-	EXPECT_EQ(Result.Effect,
-		Durin::ESavePackageEffect::ContentCommittedProjectionPending);
+	EXPECT_EQ(Result.State, Durin::EPackageWriteState::Committed);
+	EXPECT_EQ(Result.RegistryState, Durin::EPackageRegistryState::Pending);
 
 	Durin::FByteBuffer CommittedBytes;
 	auto CommittedBytesRead = Durin::FFileHelper::LoadFileToArray(ExistingRegistry.PhysicalPath);

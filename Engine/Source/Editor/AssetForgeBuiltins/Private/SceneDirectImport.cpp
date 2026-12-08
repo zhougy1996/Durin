@@ -1052,9 +1052,9 @@ auto FSceneImportState::AdvanceSave() -> void
 	if (!Batch.Result)
 	{
 		Batch.FailedPackage = Package->GetPackagePathIdentity();
-		const std::string_view Disposition = IsPackageSaveCommitted(Batch.Result)
+		const std::string_view Disposition = Batch.Result.RegistryState == EPackageRegistryState::Pending
 			? "Current package content was saved; the asset catalog requires synchronization. "
-			: Batch.Result.Effect == ESavePackageEffect::None ? ""
+			: Batch.Result.State == EPackageWriteState::NotCommitted ? ""
 			: "Current package files may have changed; inspect recovery details. ";
 		Report.Message = std::format("Import complete; saved {} of {} packages; save failed for {}: {}{}",
 			Batch.SavedPackages.size(), Pairs.size(), Batch.FailedPackage.ToString(), Disposition,

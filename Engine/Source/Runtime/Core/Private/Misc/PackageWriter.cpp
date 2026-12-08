@@ -6,7 +6,7 @@ namespace Durin
 {
 	namespace
 	{
-		auto Failure(UnifiedError::FErrorId Id, std::string Message = {}, EPackageWriteState State = EPackageWriteState::NotCommitted) -> FPackageWriteResult
+		auto Failure(UnifiedError::FErrorId Id, std::string Message = {}, EPackageWriteState State = EPackageWriteState::NotCommitted) -> FSavePackageResult
 		{ return {.Error = UnifiedError::FError{Id, std::move(Message)}, .State = State}; }
 		struct FFileAccessCount { uint32 Readers = 0; bool bWriter = false; };
 		std::mutex FileAccessMutex;
@@ -23,7 +23,7 @@ namespace Durin
 			std::vector<FFilePublicationStamp> StagedStamps;
 			std::vector<std::filesystem::path> OwnedStages;
 			bool bStaged = false, bCommitted = false, bTerminal = false;
-			FPackageWriteResult Result;
+			FSavePackageResult Result;
 			std::shared_ptr<FPackageFileAccess> Access;
 			auto Cleanup() -> void
 			{
@@ -31,7 +31,7 @@ namespace Durin
 				for (const auto& Path : OwnedStages) std::filesystem::remove(Path, Ec);
 				OwnedStages.clear();
 			}
-			auto RecoveryFiles(FPackageWriteResult& Out) const -> void
+			auto RecoveryFiles(FSavePackageResult& Out) const -> void
 			{
 				for (const auto& File : Files)
 					if (File.Replacement.bBackedUp) Out.RecoveryFiles.push_back(File.Replacement.Backup);
@@ -44,18 +44,18 @@ namespace Durin
 				if (bCommitted && !bTerminal) (void)Rollback();
 				Cleanup();
 			}
-			auto Stage() -> std::expected<void, UnifiedError::FError> override
+			auto Stage() -> FSavePackageResult override
 			{
 				if (bTerminal || bStaged || bCommitted)
 				{
-					if (Result.Error) return std::unexpected(*Result.Error);
-					return std::unexpected(UnifiedError::FError{PackageWriteErrors::InvalidState, "Writer is no longer available for staging."});
+					if (Result.Error) return Result;
+					return Failure(PackageWriteErrors::InvalidState, "Writer is no longer available for staging.");
 				}
 				auto Reject = [&](UnifiedError::FError Error) {
 					bTerminal = true;
 					Cleanup();
 					Result.Error = std::move(Error);
-					return std::unexpected(*Result.Error);
+					return Result;
 				};
 				std::unordered_set<std::filesystem::path> Paths;
 				for (const auto& File : Files)
@@ -109,7 +109,7 @@ namespace Durin
 				bStaged = true;
 				return {};
 			}
-			auto Commit() -> FPackageWriteResult override
+			auto Commit() -> FSavePackageResult override
 			{
 				if (bTerminal || bCommitted) return Result;
 				if (!bStaged) return Failure(PackageWriteErrors::InvalidState, "Writer has not staged its output.");
@@ -125,13 +125,13 @@ namespace Durin
 					FFilePublicationStamp Current;
 					std::optional<FFileSystemError> InspectionError;
 					if (!FFilePublicationStamp::Inspect(File.Replacement.Destination, Current, &InspectionError))
-					{ Access.reset(); return FPackageWriteResult{.Error = ToError(*InspectionError)}; }
+					{ Access.reset(); return FSavePackageResult{.Error = ToError(*InspectionError)}; }
 					if (Current != File.Expected)
 						return Reject(PackageWriteErrors::StaleData, "Package destination changed while saving.");
 					if (!File.Replacement.Staged.empty())
 					{
 						if (!FFilePublicationStamp::Inspect(File.Replacement.Staged, Current, &InspectionError))
-						{ Access.reset(); return FPackageWriteResult{.Error = ToError(*InspectionError)}; }
+						{ Access.reset(); return FSavePackageResult{.Error = ToError(*InspectionError)}; }
 						if (Current != StagedStamps[Index])
 							return Reject(PackageWriteErrors::CorruptFile, "Staged package metadata changed.");
 					}
@@ -159,7 +159,7 @@ namespace Durin
 				bCommitted = true;
 				return Result = {.State = EPackageWriteState::Committed};
 			}
-			auto Rollback() -> FPackageWriteResult override
+			auto Rollback() -> FSavePackageResult override
 			{
 				if (bTerminal) return Result;
 				Result = {};
@@ -179,7 +179,7 @@ namespace Durin
 				Access.reset();
 				return Result;
 			}
-			auto Finalize() -> FPackageWriteResult override
+			auto Finalize() -> FSavePackageResult override
 			{
 				if (bTerminal) return Result;
 				if (!bCommitted) return Failure(PackageWriteErrors::InvalidState, "No committed output to finalize.");

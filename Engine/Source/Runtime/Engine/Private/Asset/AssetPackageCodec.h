@@ -14,9 +14,9 @@
 #include "Asset/PackageResource.h"
 #include "Asset/PackageEditing.h"
 
-namespace Durin
+namespace Durin::ObjectPackage
 {
-	enum class EDefaultDeltaMode : uint8;
+	class FLinkerTables;
 }
 
 namespace Durin::AssetPrivate
@@ -78,8 +78,7 @@ namespace Durin::AssetPrivate
 			const std::function<std::expected<void, Durin::UnifiedError::FError>(DPackage*)>&,
 			const std::function<void(DPackage*)>&) -> std::expected<void, Durin::UnifiedError::FError> = nullptr;
 		// Encoding callbacks return a validated closure and leave output unchanged on failure.
-		auto (*Write)(DPackage*, FAssetPackageEncodedClosure&, EDefaultDeltaMode,
-			const FAssetPackageCaptureOptions&) -> ObjectPackage::FPackageWriterResult = nullptr;
+		auto (*Write)(const ObjectPackage::FLinkerTables&, FAssetPackageEncodedClosure&) -> ObjectPackage::FPackageWriterResult = nullptr;
 		auto (*RewriteReferences)(
 			const FAssetPackageReadContext&, std::span<const FAssetPackageReferenceMapping>,
 			uint64, FAssetPackageEncodedClosure&) -> ObjectPackage::FPackageWriterResult = nullptr;

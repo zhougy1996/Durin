@@ -58,7 +58,7 @@ namespace Durin
 #endif
 
 		// Persists package files only. Asset publication must use the Engine coordinator.
-		COREDOBJECT_API auto Save(const FPackageSaveOptions& Options = {}) -> FPackageWriteResult;
+		COREDOBJECT_API auto Save(const FPackageSaveOptions& Options = {}) -> FSavePackageResult;
 		COREDOBJECT_API static auto HasAsyncFileWrites() -> bool;
 		// Waits for all disk tasks admitted at entry.
 		COREDOBJECT_API static auto WaitForAsyncFileWrites() -> void;

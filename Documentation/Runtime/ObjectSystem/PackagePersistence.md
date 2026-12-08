@@ -65,7 +65,7 @@ this API does not add a general object loader.
 ## Operation Lifetime and Completion
 
 `FSavePackageContext::SaveAsync(Package)` returns
-`Tasks::TTask<FPackageWriteResult>` for Engine-independent file persistence.
+`Tasks::TTask<FSavePackageResult>` for Engine-independent file persistence.
 Engine's `SavePackageAsync(Package, Args)` returns
 `Tasks::TTask<FSavePackageResult>` with asset policy and Registry publication.
 There is no implicit file-only fallback. Options are
@@ -153,7 +153,7 @@ host ticks or drain, so object-affine save captures remain owned until GameThrea
 ## Commit and Recovery Boundaries
 
 The file writer retains backups after commit. Finalization releases the backups.
-Rollback restores the previous files when the transaction cannot finish. `FPackageWriteResult::State` distinguishes `NotCommitted`,
+Rollback restores the previous files when the transaction cannot finish. `FSavePackageResult::State` distinguishes `NotCommitted`,
 `Committed`, and `RecoveryRequired`; an I/O error after content commit must not be
 interpreted as an uncommitted save. Failed restoration retains backup files and reports their paths in `RecoveryFiles`.
 Synchronous saving does not require an initialized task scheduler.
@@ -163,7 +163,7 @@ instances. The file implementation uses `FFileHelper::SaveArrayToNewFile`,
 `FFilePublicationStamp` and `FFileReplacement` for all package/bulk staging and
 switching. Each input owns its bytes, expected destination stamp and distinct
 staging/backup paths; an empty stage denotes removal. `Stage` returns
-`std::expected<void, UnifiedError::FError>`. It exclusively
+`FSavePackageResult`. It exclusively
 creates each staging file and writes, flushes and closes it without an intermediate
 replacement. Failed creation never grants ownership of an occupied path; failed
 writes clean up only newly created files. After a successful write, `Stage`
@@ -188,7 +188,7 @@ error handling, destination conflict checks and rollback remain required.
 Staged CoreDObject saves commit the companion before its main file and remove obsolete
 companions transactionally. Engine uses the same writer while retaining
 multi-package ordering, transaction-specific sibling paths, catalog snapshots and
-registry-failure rollback. Editor callbacks and notifications remain attached to
+registry projection fencing. Editor callbacks and notifications remain attached to
 final Engine publication.
 
 Two file renames are not crash-atomic. These primitives offer in-process rollback,
@@ -200,10 +200,9 @@ interrupted jobs at startup.
 
 ### Writer Outcome Reports
 
-`FPackageWriteResult` is shared by physical commit/finalize/rollback and
-CoreDObject save completion. Staging retains only its optional diagnostic until
-the completion boundary constructs a report. The report retains one optional
-owning `Error`, the native `State`, and
+`FSavePackageResult` is shared by staging, commit, finalization, rollback, and the CoreDObject and Engine save APIs.
+The report retains an optional owning `Error`, the physical `State`, the independent
+`RegistryState` (NotAttempted, Published or Pending), and
 `RecoveryFiles`/`AffectedFiles`; no second save-result type or state translation
 exists. Success is absence of an error. A successful phase is not necessarily a
 committed save. File and capture failures convert once in their owning domains,

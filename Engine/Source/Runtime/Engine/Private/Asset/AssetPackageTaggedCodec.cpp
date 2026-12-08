@@ -750,22 +750,6 @@ namespace Durin::AssetPrivate::TaggedPackage
 			return {};
 		}
 
-		auto Write(DPackage* Package, FAssetPackageEncodedClosure& OutClosure,
-			EDefaultDeltaMode DeltaMode,
-			const FAssetPackageCaptureOptions& Options) -> ObjectPackage::FPackageWriterResult
-		{
-			ObjectPackage::FLinkerTables Linker;
-			if (auto Result = CaptureLivePackageLinker(Package, DeltaMode,
-				Options, Linker); !Result)
-			{
-				auto Failure = EncodingError(Durin::ToError(Result.error()));
-				if (Result.error().ArchiveCode == EArchiveFailureCode::UnsupportedVersion)
-					Failure.Reason = ObjectPackage::EPackageWriterReason::UnsupportedVersion;
-				return Failure;
-			}
-			return EncodeLinker(Linker, OutClosure);
-		}
-
 		auto WriteLinker(ObjectPackage::FLinkerTables Linker,
 			FAssetPackageEncodedClosure& OutClosure) -> ObjectPackage::FPackageWriterResult
 		{
@@ -961,7 +945,7 @@ namespace Durin::AssetPrivate::TaggedPackage
 			.ExtractReferences = &ExtractReferences,
 			.InspectSchema = &InspectSchema,
 			.Load = &Load,
-			.Write = &Write,
+			.Write = &EncodeLinker,
 			.RewriteReferences = &RewriteReferences,
 			.Relocate = &Relocate};
 		return Codec;

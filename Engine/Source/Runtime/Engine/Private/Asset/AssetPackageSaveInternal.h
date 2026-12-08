@@ -34,16 +34,14 @@ namespace Durin::AssetPrivate
 	auto BuildSavedAssetMetadata(const FAssetPackageHeader& Header,
 		const std::filesystem::path& Destination, uintmax_t FileSize,
 		std::filesystem::file_time_type LastWriteTime) -> FPackageData;
-	auto ToSavePackageResult(FPackageWriteResult Result) -> FSavePackageResult;
 
-	auto ValidatePackageSaveAdmission(const FPackagePath& Path) -> std::expected<void, UnifiedError::FError>;
+	auto ValidatePackageSaveAdmission(const FPackagePath& Path) -> FSavePackageResult;
 
 	auto ValidateAssetCommit(DPackage* Package, const FAssetPackageHeader& Header,
-		const FPackageSaveCommitContext& Context) -> std::optional<UnifiedError::FError>;
+		const FPackageSaveCommitContext& Context) -> FSavePackageResult;
 	auto PublishSavedPackage(DPackage* Package, const FAssetPackageHeader& Header,
 		const std::filesystem::path& Destination, const FPackageSaveCommitContext& Context,
-		const FAssetRegistryPublication& Expected, const FFilePublicationStamp& Stamp) -> FSavePackageResult;
-	auto FinishAssetPublication(FSavePackageResult Registry, FPackageWriteResult Physical) -> FSavePackageResult;
+		const FAssetRegistryPublication& Expected, const FFilePublicationStamp& Stamp, FSavePackageResult& Result) -> void;
 	// Called after staging. Revalidates live-state admission before physical commit,
 	// then owns Registry publication, compensation and finalization.
 	auto CommitPreparedPackageSave(const FPreparedPackageSave& Prepared,

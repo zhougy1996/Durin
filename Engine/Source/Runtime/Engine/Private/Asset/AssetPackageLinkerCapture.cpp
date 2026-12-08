@@ -6,12 +6,12 @@
 
 namespace Durin::AssetPrivate
 {
- auto CaptureLivePackageLinker(DPackage* Package, EDefaultDeltaMode DeltaMode,
+ auto CaptureLivePackageLinker(DPackage* Package,
   const FAssetPackageCaptureOptions& Options, ObjectPackage::FLinkerTables& OutLinker,
   uint32 FormatVersion) -> std::expected<void, FPackageCaptureError>
  {
   FSavePackageContext SaveContext;
-  SaveContext.Options.Mode = DeltaMode == EDefaultDeltaMode::NoDelta ? EPackageSaveMode::Complete : EPackageSaveMode::Delta;
+  SaveContext.Options.Mode = Options.Serialization.Mode;
   auto& Capture = SaveContext.Options.Capture;
   Capture.bCooking = Options.CookTarget.has_value();
   Capture.TargetPlatform = Options.TargetPlatform;
@@ -29,7 +29,6 @@ namespace Durin::AssetPrivate
      return std::unexpected(FPackageCaptureError{.Reason = EPackageCaptureReason::AssetIdentity, .Message = "Redirector destination is invalid."});
     Capture.RedirectDestinations.emplace(Asset, std::move(Path));
    }
-  if (auto Result = SaveContext.Capture(Package, OutLinker, FormatVersion, Options.OutExports); !Result) return Result;
-  return {};
+  return SaveContext.Capture(Package, OutLinker, FormatVersion, Options.OutExports);
  }
 }

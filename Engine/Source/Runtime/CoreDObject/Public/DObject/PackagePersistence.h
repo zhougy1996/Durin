@@ -13,7 +13,6 @@ namespace Durin
 		inline constexpr UnifiedError::FErrorId InvalidPackageType{"PackageSave", "InvalidPackageType"};
 		inline constexpr UnifiedError::FErrorId IoError{"PackageSave", "IoError"};
 		inline constexpr UnifiedError::FErrorId StaleData{"PackageSave", "StaleData"};
-		inline constexpr UnifiedError::FErrorId Cancelled{"PackageSave", "Cancelled"};
 		inline constexpr UnifiedError::FErrorId Busy{"PackageSave", "Busy"};
 		inline constexpr UnifiedError::FErrorId ShuttingDown{"PackageSave", "ShuttingDown"};
 	}
@@ -21,22 +20,21 @@ namespace Durin
 	namespace PackageSavePrivate
 	{
 		// Internal detached-work owner shared by file-only and Engine adapters.
-		COREDOBJECT_API auto CheckAsyncAdmission(uint64 Bytes = 0) -> std::expected<void, UnifiedError::FError>;
+		COREDOBJECT_API auto CheckAsyncAdmission(uint64 Bytes = 0) -> FSavePackageResult;
 		struct FAsyncSaveState;
 		using FAsyncSavePublicationFactory = std::function<Tasks::FTask(const Tasks::FTask&,
 			const std::shared_ptr<FAsyncSaveState>&)>;
 		COREDOBJECT_API auto SubmitAsyncSaveTask(uint64 Bytes, std::function<void()> Write,
-			FAsyncSavePublicationFactory MakePublication, std::function<void()> Cleanup) -> std::expected<void, UnifiedError::FError>;
+			FAsyncSavePublicationFactory MakePublication, std::function<void()> Cleanup) -> FSavePackageResult;
 		COREDOBJECT_API auto BeginAsyncSavePublication(const std::shared_ptr<FAsyncSaveState>& Save) -> void;
 		COREDOBJECT_API auto EndAsyncSavePublication() -> void;
 		// The factory binds synchronously. The accepted publication owns the callback
 		// until it runs on GameThread, where its captures retire inside the publication scope.
 		template<typename TResult, typename F>
-		auto SubmitTypedAsyncSave(uint64 Bytes, std::function<void()> Write, F&& Publish)
-			-> std::expected<Tasks::TTask<TResult>, UnifiedError::FError>
+		auto SubmitTypedAsyncSave(Tasks::TTask<TResult>& Task, uint64 Bytes, std::function<void()> Write, F&& Publish)
+			-> FSavePackageResult
 		{
-			Tasks::TTask<TResult> Task;
-			auto Admission = SubmitAsyncSaveTask(Bytes, std::move(Write),
+			return SubmitAsyncSaveTask(Bytes, std::move(Write),
 				[&](const Tasks::FTask& Disk, const std::shared_ptr<FAsyncSaveState>& Save) {
 					Task = Tasks::Launch("Package.SavePublication",
 						[Save, Publish = std::forward<F>(Publish)]() mutable -> TResult {
@@ -47,8 +45,6 @@ namespace Durin
 						}, Disk, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 					return Tasks::FTask(Task);
 				}, {});
-			if (!Admission) return std::unexpected(std::move(Admission.error()));
-			return Task;
 		}
 		COREDOBJECT_API auto PollAsyncSaves() -> void;
 		COREDOBJECT_API auto SetAsyncSaveAdmission(bool bAccepting) -> void;
@@ -56,6 +52,7 @@ namespace Durin
 		COREDOBJECT_API auto SetAsyncSavePublicationFaultForTests(EPublicationFault Fault) -> void;
 		COREDOBJECT_API auto SetAsyncSaveLimitsForTests(uint32 MaxOperations, uint64 MaxBytes) -> void;
 	}
+	// Complete captures all selected values. Delta uses the paired defaults.
 	enum class EPackageSaveMode : uint8 { Delta, Complete };
 	struct FPackageSaveOptions
 	{
@@ -68,13 +65,13 @@ namespace Durin
 	// GameThread callbacks for a staged save with an application-owned package codec.
 	struct FStagedPackageSavePolicy
 	{
-		std::function<std::optional<UnifiedError::FError>(FByteBuffer&, FByteBuffer&, std::vector<FObjectKey>&)> Encode;
+		std::function<FSavePackageResult(FByteBuffer&, FByteBuffer&, std::vector<FObjectKey>&)> Encode;
 		std::function<void()> OnSubmitted;
-		std::function<std::optional<UnifiedError::FError>()> BeforeCommit;
+		std::function<FSavePackageResult()> BeforeCommit;
 	};
 	struct FStagedPackageSaveResult
 	{
-		FPackageWriteResult Write;
+		FSavePackageResult Write;
 		FFilePublicationStamp Stamp;
 	};
 	namespace PackageSavePrivate
@@ -94,7 +91,7 @@ namespace Durin
 		FPackageSaveOptions Options;
 		std::shared_ptr<IPackageWriter> Writer = GetFilePackageWriter();
 		COREDOBJECT_API auto SaveAsync(DPackage* Package) const
-			-> Tasks::TTask<FPackageWriteResult>;
+			-> Tasks::TTask<FSavePackageResult>;
 		// Accepted saves publish inside the tracked GameThread completion. Rejections publish inline.
 		template<typename F>
 		auto SaveAsync(DPackage* Package, FStagedPackageSavePolicy Policy, F Publish) const
@@ -121,18 +118,17 @@ namespace Durin
 			using TResult = std::invoke_result_t<F&, FStagedPackageSaveResult>;
 			auto OnSubmitted = std::move(Policy.OnSubmitted);
 			PackageSavePrivate::FStagedSaveWork Work;
-			auto Reject = [&](UnifiedError::FError Error) {
-				return Tasks::MakeCompletedTask(Publish({.Write = {.Error = std::move(Error)}}));
-			};
-			if (auto Error = PrepareStagedSave(Package, std::move(Policy), bVerifyFile, Work)) return Reject(std::move(*Error));
-			auto Submitted = PackageSavePrivate::SubmitTypedAsyncSave<TResult>(Work.Bytes, std::move(Work.Stage),
+			auto Prepared = PrepareStagedSave(Package, std::move(Policy), bVerifyFile, Work);
+			if (!Prepared) return Tasks::MakeCompletedTask(Publish({.Write = std::move(Prepared)}));
+			Tasks::TTask<TResult> Task;
+			auto Submitted = PackageSavePrivate::SubmitTypedAsyncSave(Task, Work.Bytes, std::move(Work.Stage),
 				[Complete = std::move(Work.Complete), Publish]() mutable { return Publish(Complete()); });
-			if (!Submitted) return Reject(std::move(Submitted.error()));
+			if (!Submitted) return Tasks::MakeCompletedTask(Publish({.Write = std::move(Submitted)}));
 			if (OnSubmitted) OnSubmitted();
-			return std::move(*Submitted);
+			return Task;
 		}
 		COREDOBJECT_API auto PrepareStagedSave(DPackage* Package, FStagedPackageSavePolicy Policy, bool bVerifyFile,
-			PackageSavePrivate::FStagedSaveWork& Work) const -> std::optional<UnifiedError::FError>;
+			PackageSavePrivate::FStagedSaveWork& Work) const -> FSavePackageResult;
 	};
 	using FPackageDestinationResolver = std::function<std::filesystem::path(const DPackage&)>;
 	COREDOBJECT_API auto SetPackageDestinationResolver(FPackageDestinationResolver Resolver) -> void;

@@ -99,7 +99,7 @@ namespace Durin
 			{
 				Success = false;
 				FFeedbackContext::Get().Error(Path.ToString() + ": " +
-					(Committed ? "Content saved; catalog synchronization pending. " : "") +
+					(Written.RegistryState == EPackageRegistryState::Pending ? "Content saved; catalog synchronization pending. " : "") +
 					(Written.Error ? Written.Error->ToString() : "Package save failed."));
 			}
 		}

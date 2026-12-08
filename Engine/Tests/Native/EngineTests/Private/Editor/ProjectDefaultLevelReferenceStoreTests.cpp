@@ -261,7 +261,7 @@ TEST(FProjectDefaultLevelReferenceStoreTests, RejectsPackageWithoutTopLevelLevel
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(WorldPath, World));
 	ASSERT_NE(World, nullptr);
 	ASSERT_TRUE(Durin::SavePackage(World->GetPackage()));
-	ASSERT_TRUE(Durin::SavePackage(World->GetPackage(), {.Mode = Durin::EAssetPackageSaveMode::Complete}));
+	ASSERT_TRUE(Durin::SavePackage(World->GetPackage(), {.Mode = Durin::EPackageSaveMode::Complete}));
 
 	Durin::FSoftObjectPath LevelPath;
 	const auto Result =

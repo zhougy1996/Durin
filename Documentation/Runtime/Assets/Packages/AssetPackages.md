@@ -386,7 +386,7 @@ main-export id exists at package level.
 ### Defaults And Version Policy
 
 Ordinary `SavePackage(Package)` writes v12 deltas against paired class/default
-subobject values. `SavePackage(Package, {.Mode = EAssetPackageSaveMode::Complete})` and
+subobject values. `SavePackage(Package, {.Mode = EPackageSaveMode::Complete})` and
 `FAssetPackageSerializationOptions::Mode` explicitly select complete snapshots.
 Bundle saving propagates the same selection; cooked saves always emit complete
 values. A failed delta plan reports its reason without silently changing modes.
@@ -520,7 +520,7 @@ Edits made by saved-event
 listeners after dirty clearing remain dirty. Failure before authored commit
 restores the prior closure and leaves the package retryably Dirty. Registry
 failure after authored commit keeps valid bytes, fences the affected path, and
-returns `ContentCommittedProjectionPending` for reconciliation.
+reports `State = Committed` and `RegistryState = Pending` for reconciliation.
 
 The private implementation separates stage inputs and failure ownership:
 
@@ -586,29 +586,23 @@ indexed traversal rather than requiring a sequential formatter cursor.
 
 Synchronous `SavePackage` returns `bool`. Callers that need diagnostics or commit
 effects use `SavePackageDetailed`, which returns `FSavePackageResult` by value.
-Asynchronous saves return the same result. `FAssetBatchSaveResult` also records batch progress. The report
-stores only optional owning `Error` and independent `Effect`. Absence of an error
-means success; an error with an empty message still means failure. There is no
-separate write-error enumeration, cached message, or duplicate cause. Success
-alone does not describe the resulting content:
+Asynchronous saves return the same result. `FAssetBatchSaveResult` also records batch progress. Each result carries an optional owning `Error`, physical write `State`,
+and `RegistryState`. An error with an empty message still reports failure.
 
 | Outcome | Report evidence | Caller interpretation |
 | --- | --- | --- |
-| Complete synchronous save | No error; `Effect == None` | The full save finished; `None` is not a universal assertion that no writes occurred. |
-| Rejection before commit or successful rollback | Error; `Effect == None` | This operation reports no remaining write effect. |
-| Ordinary Registry publication failure after commit | Error; `ContentCommittedProjectionPending` | Valid committed bytes remain, with projection fenced for reconciliation. |
-| Failed restoration or failed committed-writer finalization | Error; `ContentUncertain` | The business adapter conservatively preserves uncertainty and recovery diagnostics. |
-| Later batch member fails | `SavedPackages`, `FailedPackage`, and `Result` | Earlier members stay committed. The failed member can itself have a nonempty `Effect` and need not appear in `SavedPackages`. |
+| Complete synchronous save | No error, `Committed`, `Published` | Both content and catalog are current. |
+| Rejection before commit or successful rollback | Error, `NotCommitted`, `NotAttempted` | The previous content remains in place. |
+| Ordinary Registry publication failure after commit | Error; `Committed + Pending` | Valid committed bytes remain, with projection fenced for reconciliation. |
+| Failed restoration | Error, `RecoveryRequired` | Retained backup paths identify the files to recover. |
+| Failed backup cleanup after commit | Error, `Committed` | Valid content remains committed. The result retains backup paths and reports Registry publication separately. |
+| Later batch member fails | `SavedPackages`, `FailedPackage`, and `Result` | Earlier members stay committed. The failed member can have committed content while its registry publication is pending. |
 
 Physical writer reports retain recovery/affected paths as described in
 [writer outcome reports](../../ObjectSystem/PackagePersistence.md#writer-outcome-reports).
-The Engine effect adapter retains recovery paths and native file-operation facts
-as owning error context, and logs failed affected-file paths. It does not expose
-those vectors as asset fields. A Registry failure combined with finalization
-failure preserves the Registry identity and projection-pending effect; rollback
-and finalization errors contribute their domain, code, message and contexts.
-Read/encoding rejection contributes its original error with no write effect. These reports do not authorize retries or
-promise rollback. Runtime initialization, save-readiness and mutation admission,
+The same result carries those paths through Engine publication. When registry publication
+and backup cleanup both fail, the registry error retains the cleanup diagnostic as context.
+Capture and encoding errors retain their original identities. Runtime initialization, save-readiness and mutation admission,
 byte relocation/reference rewriting and Cook canonicalization return
 `std::expected<void, UnifiedError::FError>` instead of publication reports. Encoding
 failures cross that boundary through `ObjectPackage::ToError`, preserving an

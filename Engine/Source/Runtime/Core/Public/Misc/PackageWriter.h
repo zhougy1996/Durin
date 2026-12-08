@@ -4,7 +4,7 @@
 #include "Misc/CoreTypes.h"
 #include "Containers/ContainersFwd.h"
 #include "Misc/FilePublication.h"
-#include "Misc/UnifiedError.h"
+#include "Misc/SavePackageResult.h"
 
 namespace Durin
 {
@@ -36,16 +36,6 @@ namespace Durin
 		inline constexpr UnifiedError::FErrorId CorruptFile{"PackageWrite", "CorruptFile"};
 		inline constexpr UnifiedError::FErrorId InvalidState{"PackageWrite", "InvalidState"};
 	}
-	enum class EPackageWriteState : uint8 { NotCommitted, Committed, RecoveryRequired, PartiallyWritten };
-	struct FPackageWriteResult
-	{
-		std::optional<UnifiedError::FError> Error;
-		EPackageWriteState State = EPackageWriteState::NotCommitted;
-		std::vector<std::filesystem::path> RecoveryFiles;
-		std::vector<std::filesystem::path> AffectedFiles;
-		auto Succeeded() const -> bool { return !Error; }
-		explicit operator bool() const { return Succeeded(); }
-	};
 	struct FPackageWriteFile
 	{
 		FFileReplacement Replacement;
@@ -59,10 +49,10 @@ namespace Durin
 	public:
 		virtual ~IPackageWriteOperation() = default;
 		// Staging publishes no content.
-		virtual auto Stage() -> std::expected<void, UnifiedError::FError> = 0;
-		virtual auto Commit() -> FPackageWriteResult = 0;
-		virtual auto Finalize() -> FPackageWriteResult = 0;
-		virtual auto Rollback() -> FPackageWriteResult = 0;
+		virtual auto Stage() -> FSavePackageResult = 0;
+		virtual auto Commit() -> FSavePackageResult = 0;
+		virtual auto Finalize() -> FSavePackageResult = 0;
+		virtual auto Rollback() -> FSavePackageResult = 0;
 	};
 	// Reusable configuration; Begin returns isolated operation state. No scheduler,
 	// object, package-format or registry knowledge belongs in this boundary.

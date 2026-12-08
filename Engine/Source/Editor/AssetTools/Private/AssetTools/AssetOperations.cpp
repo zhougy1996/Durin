@@ -89,7 +89,7 @@ namespace Durin
 			Result = SavePackageDetailed(Package);
 		if (!Result)
 		{
-			FFeedbackContext::Get().Error(Package->GetPackagePath() + (IsPackageSaveCommitted(Result) ? " saved; catalog synchronization pending. " : " save failed. ") + (Result.Error ? Result.Error->ToString() : ""));
+			FFeedbackContext::Get().Error(Package->GetPackagePath() + (Result.RegistryState == EPackageRegistryState::Pending ? " saved; catalog synchronization pending. " : " save failed. ") + (Result.Error ? Result.Error->ToString() : ""));
 			if (!IsPackageSaveCommitted(Result)) return false;
 		}
 		bool Success = Result.Succeeded();

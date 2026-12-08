@@ -914,8 +914,10 @@ TEST(DFactoryTests, DuplicateSaveFailureRetainsLiveCopyAndAllowsOrdinarySaveRetr
 			Saved = SavePackageDetailed(Copy->GetPackage());
 		}
 		EXPECT_FALSE(Saved);
-		EXPECT_EQ(Saved.Effect, Phase == Testing::EPackageSaveFaultPoint::PublishRegistry
-			? ESavePackageEffect::ContentCommittedProjectionPending : ESavePackageEffect::None);
+		EXPECT_EQ(Saved.State, Phase == Testing::EPackageSaveFaultPoint::PublishRegistry
+			? EPackageWriteState::Committed : EPackageWriteState::NotCommitted);
+		EXPECT_EQ(Saved.RegistryState, Phase == Testing::EPackageSaveFaultPoint::PublishRegistry
+			? EPackageRegistryState::Pending : EPackageRegistryState::NotAttempted);
 		const auto Path = Copy->GetPackage()->GetPackagePathIdentity();
 		EXPECT_EQ(FindResidentPackage(Path), Copy->GetPackage());
 		EXPECT_EQ(Copy->GetPackage()->IsDirty(), Phase != Testing::EPackageSaveFaultPoint::PublishRegistry);
@@ -1083,7 +1085,8 @@ TEST(DFactoryTests, ReimportProjectionFailureRetainsSaveEffectAndImportSuccess)
 	EXPECT_EQ(Result.Message, "100");
 	ASSERT_TRUE(Result.SaveResult);
 	EXPECT_FALSE(*Result.SaveResult);
-	EXPECT_EQ(Result.SaveResult->Effect, Durin::ESavePackageEffect::ContentCommittedProjectionPending);
+	EXPECT_EQ(Result.SaveResult->State, Durin::EPackageWriteState::Committed);
+	EXPECT_EQ(Result.SaveResult->RegistryState, Durin::EPackageRegistryState::Pending);
 	EXPECT_FALSE(Result.FactoryCause);
 	EXPECT_FALSE(Created->GetPackage()->IsDirty());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());

@@ -185,11 +185,9 @@ the mutation owner tracks attempted/published effects. A callback rejection
 without a diagnostic still rejects the operation and cannot become success.
 Browser capability and execution queries return their operation-specific bools;
 there is no public Valid/Stale/Rejected deletion protocol. Private byte-transform
-ledgers retain affected files and backup roots at their I/O owner; physical save
-details stay with the package writer.
-AssetRegistry owns its native result and its `ToError` conversion. Physical
-writer outcomes cross the Engine boundary once to attach effects and recovery
-context. Errors format through `ToString` only at presentation boundaries.
+ledgers retain affected files and backup roots at their I/O owner; the package writer records
+physical save details in the shared result.
+AssetRegistry owns its native result and its `ToError` conversion. Engine records registry publication alongside the physical writer outcome. Errors format through `ToString` only at presentation boundaries.
 Cook inputs and contributor callbacks use their Cook-owned result types.
 
 ## Reference Projection
@@ -331,9 +329,8 @@ commit-time Registry revision. Ordinary sync and protected saves share their
 commit policy. `SavePackages` commits each package independently in input order,
 with an optional root moved last. It stops at the first failure; earlier packages
 remain committed and clean. `FAssetBatchSaveResult` reports `SavedPackages`,
-`FailedPackage`, and the current failure in `Result`. `Result.Effect` describes
-only the failed package, including projection-pending content; it does not undo
-or reclassify earlier successes. Failure injection uses the zero-based commit
+`FailedPackage`, and the last attempted save in `Result`. Its `State` and `RegistryState`
+describe that package, including committed content awaiting registry reconciliation. Failure injection uses the zero-based commit
 index for every phase, including Registry publication.
 
 Editor consumers directly retain and observe the typed save Task and consume its
@@ -386,7 +383,7 @@ Private file staging retains exact participant fingerprints, pre/post images and
 published-file evidence. Source changes, read-only participants and preparation
 failures reject before authority changes. Partial file/store publication retains
 backups under `.durin-asset-mutation` for inspection. Registry-only lag returns
-ContentCommittedProjectionPending and fences affected paths without rolling back
+Committed + Pending and fences affected paths without rolling back
 valid content. These mechanisms provide no startup replay or multi-file crash
 atomicity. Retried editor identity operations recognize already moved objects;
 private byte repair prepares a new operation from current content.

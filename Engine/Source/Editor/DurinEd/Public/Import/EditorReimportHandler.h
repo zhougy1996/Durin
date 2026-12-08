@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Asset/SavePackageResult.h"
+#include "Misc/SavePackageResult.h"
 
 #include "DurinEdAPI.h"
 
