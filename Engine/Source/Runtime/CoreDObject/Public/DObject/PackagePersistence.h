@@ -86,33 +86,4 @@ namespace Durin
 	using FPackageDestinationResolver = std::function<std::filesystem::path(const DPackage&)>;
 	COREDOBJECT_API auto SetPackageDestinationResolver(FPackageDestinationResolver Resolver) -> void;
 
-	// Package persistence only: no asset admission, catalog publication or recovery policy.
-	// Own and destroy on GameThread before object-system/scheduler shutdown.
-	class COREDOBJECT_API FPackageSaveOperation
-	{
-	public:
-		~FPackageSaveOperation();
-		static auto Begin(DPackage* Package, const FPackageSaveOptions& Options,
-			std::optional<UnifiedError::FError>* OutError = nullptr, bool bAsync = true) -> std::unique_ptr<FPackageSaveOperation>;
-		static auto Begin(DPackage* Package, const FSavePackageContext& Context,
-			std::optional<UnifiedError::FError>* OutError = nullptr, bool bAsync = true, bool bDeferStaging = false) -> std::unique_ptr<FPackageSaveOperation>;
-		auto StageDetached() -> void;
-		auto IsStagingReady() const -> bool;
-		auto IsCompleted() const -> bool;
-		auto Complete() -> FPackageWriteResult;
-		// Waits only for I/O; never waits on queued GameThread work.
-		auto WaitAndComplete() -> FPackageWriteResult;
-		auto GetDetachedBytes() const -> uint64;
-	private:
-		auto CommitStaged() -> FPackageWriteResult;
-		auto RollbackCommit() -> FPackageWriteResult;
-		auto FinalizeCommit() -> FPackageWriteResult;
-		friend struct FSavePackageContext;
-		static auto Prepare(DPackage* Package, const FSavePackageContext& Context,
-			std::optional<UnifiedError::FError>* OutError, std::vector<FPackageWriteFile>& Files, bool bDirect)
-			-> std::unique_ptr<FPackageSaveOperation>;
-		FPackageSaveOperation();
-		struct FState;
-		std::unique_ptr<FState> State;
-	};
 }

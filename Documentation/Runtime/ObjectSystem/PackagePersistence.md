@@ -31,9 +31,8 @@ require the asset runtime. Private prepared graphs are owned by Engine publicati
 and are not admitted by these ordinary save members.
 
 `FSavePackageContext` owns effective `FPackageSaveOptions` and a shared
-`IPackageWriter`. Existing save overloads construct a default file-backed context;
-`FPackageSaveOperation::Begin` also accepts an explicit context. Its owned copy
-keeps settings and writer alive through asynchronous completion. `Capture` maps
+`IPackageWriter`. Synchronous saves use the default file writer. Asynchronous saves
+retain the configured writer and effective options through staged publication. `Capture` maps
 the effective mode and generic archive target once; `BeginWrite` transfers detached
 file descriptors and buffers without recapturing objects.
 
@@ -148,10 +147,6 @@ modules and the task system. Engine and asset-runtime shutdown perform this drai
 the scheduler. The owner reaps terminal publications and releases retained operation captures on
 host ticks or drain, so object-affine save captures remain owned until GameThread retirement.
 
-`FPackageSaveOperation` remains a lower-level staged coordinator for file-only
-transactions. Callers finish a staged operation with `Complete()` or
-`WaitAndComplete()`. The operation manages commit, finalization and rollback internally.
-
 ## Commit and Recovery Boundaries
 
 The file writer retains backups after commit. Finalization releases the backups.
@@ -159,9 +154,6 @@ Rollback restores the previous files when the transaction cannot finish. `FPacka
 `Committed`, and `RecoveryRequired`; an I/O error after content commit must not be
 interpreted as an uncommitted save. Failed restoration retains backup files and reports their paths in `RecoveryFiles`.
 Synchronous saving does not require an initialized task scheduler.
-Operation `Begin` returns a nullable operation with an optional error; preparation
-does not return a write-completion report. No admission-result getter or unused
-commit-reservation protocol exists on the physical writer.
 
 Core's reusable `IPackageWriter` creates isolated `IPackageWriteOperation`
 instances. The file implementation uses `FFileHelper::SaveArrayToNewFile`,

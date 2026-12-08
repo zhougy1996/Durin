@@ -27,6 +27,13 @@ namespace
 		if (!Task.IsValid() || !Task.IsCompleted()) return {.Error = Durin::UnifiedError::FError{PackageSaveErrors::IoError, "Task execution failed."}};
 		return Task.GetResult();
 	}
+	struct FStagedFileWriter final : IPackageWriter
+	{
+		auto Begin(std::vector<FPackageWriteFile> Files) -> std::unique_ptr<IPackageWriteOperation> override
+		{
+			return GetFilePackageWriter()->Begin(std::move(Files));
+		}
+	};
 	class DPersistedObject : public DObject
 	{
 	public:
@@ -512,13 +519,6 @@ TEST_F(FPackagePersistenceTests, PublicationFactoryRollbackCompletesDiskTaskWith
 
 TEST_F(FPackagePersistenceTests, DrainCommitsCustomWriterAfterHandleIsDropped)
 {
-	struct FStagedFileWriter final : IPackageWriter
-	{
-		auto Begin(std::vector<FPackageWriteFile> Files) -> std::unique_ptr<IPackageWriteOperation> override
-		{
-			return GetFilePackageWriter()->Begin(std::move(Files));
-		}
-	};
 	Testing::FScopedPackageNotificationCount Saved(OnPackageSaved(), Package);
 	auto Task = FSavePackageContext{Options, std::make_shared<FStagedFileWriter>()}.SaveAsync(Package);
 	ASSERT_TRUE(Task.IsValid());
@@ -576,12 +576,12 @@ TEST_F(FPackagePersistenceTests, DirectWritePreservesEditsAndFinishesAfterHandle
 TEST_F(FPackagePersistenceTests, CompetingWriterAndStagedRollbackPreservePreviousContent)
 {
 	ASSERT_TRUE(Package->Save(Options));
-	std::optional<UnifiedError::FError> Admission;
-	auto Older = FPackageSaveOperation::Begin(Package, Options, &Admission, false);
-	ASSERT_TRUE(Older);
+	auto Older = FSavePackageContext{Options, std::make_shared<FStagedFileWriter>()}.SaveAsync(Package);
+	ASSERT_TRUE(Older.IsValid());
+	DPackage::WaitForAsyncFileWrites();
 	Asset->Value = 33; Package->MarkDirty();
 	ASSERT_TRUE(Package->Save(Options));
-	const auto Failure = Older->Complete();
+	const auto Failure = FinishSave(Older);
 	EXPECT_TRUE(Failure.Error && Failure.Error->Is(PackageWriteErrors::StaleData));
 	Asset->Value = 55; Package->MarkDirty();
 	auto Write = BeginFileReplacement();
@@ -618,9 +618,10 @@ TEST_F(FPackagePersistenceTests, ResolverAndAdmissionFailureAreExplicit)
 }
 TEST_F(FPackagePersistenceTests, ChangedStageAndDestinationConflictDoNotClearDirty)
 {
-	std::optional<UnifiedError::FError> Admission;
-	auto Staged = FPackageSaveOperation::Begin(Package, Options, &Admission, false);
-	ASSERT_TRUE(Staged) << (Admission ? Admission->ToString() : std::string{});
+	FSavePackageContext Context{Options, std::make_shared<FStagedFileWriter>()};
+	auto Staged = Context.SaveAsync(Package);
+	ASSERT_TRUE(Staged.IsValid());
+	DPackage::WaitForAsyncFileWrites();
 	bool Corrupted = false;
 	for (const auto& Entry : std::filesystem::directory_iterator(Root))
 		if (Entry.path().filename().string().find(".package-save-") != std::string::npos)
@@ -639,15 +640,16 @@ TEST_F(FPackagePersistenceTests, ChangedStageAndDestinationConflictDoNotClearDir
 		}
 	ASSERT_TRUE(Corrupted);
 	{
-		const auto Failure = Staged->Complete();
+		const auto Failure = FinishSave(Staged);
 		EXPECT_TRUE(Failure.Error && Failure.Error->Is(PackageWriteErrors::CorruptFile));
 	}
 	EXPECT_TRUE(Package->IsDirty());
-	Staged = FPackageSaveOperation::Begin(Package, Options, &Admission, false);
-	ASSERT_TRUE(Staged);
+	Staged = Context.SaveAsync(Package);
+	ASSERT_TRUE(Staged.IsValid());
+	DPackage::WaitForAsyncFileWrites();
 	ASSERT_TRUE(FFileHelper::SaveArrayToFileAtomically(FByteBuffer{std::byte{1}}, Options.Destination));
 	{
-		const auto Failure = Staged->Complete();
+		const auto Failure = FinishSave(Staged);
 		EXPECT_TRUE(Failure.Error && Failure.Error->Is(PackageWriteErrors::StaleData));
 	}
 	FByteBuffer Current;
@@ -874,14 +876,12 @@ TEST_F(FPackagePersistenceTests, SharedWriterIsolatesOperationsAndRetainsOccupie
 	ASSERT_TRUE(Write->Commit());
 	EXPECT_TRUE(std::filesystem::exists(Destination));
 	{
-		FSavePackageContext Context{Options, Writer};
-		std::optional<UnifiedError::FError> Admission;
-		auto Save = FPackageSaveOperation::Begin(Package, Context, &Admission);
-		ASSERT_FALSE(Admission);
-		ASSERT_NE(Save, nullptr);
+		FSavePackageContext Context{Options, std::make_shared<FStagedFileWriter>()};
+		auto Save = Context.SaveAsync(Package);
+		ASSERT_TRUE(Save.IsValid());
 		Context.Options.Destination = Root / "NotUsed.dasset";
 		Context.Writer.reset();
-		ASSERT_TRUE(Save->WaitAndComplete());
+		ASSERT_TRUE(FinishSave(Save));
 	}
 	EXPECT_TRUE(std::filesystem::exists(Options.Destination));
 	ASSERT_TRUE(Write->Rollback());
@@ -930,11 +930,13 @@ TEST_F(FPackagePersistenceTests, CompletePublishesCommittedContentOnceOnFinalize
 		}
 	};
 	Testing::FScopedPackageNotificationCount Saved(OnPackageSaved(), Package);
-	auto Save = FPackageSaveOperation::Begin(Package, FSavePackageContext{Options, std::make_shared<FWriter>()}, nullptr, false);
-	ASSERT_TRUE(Save);
+	auto Save = FSavePackageContext{Options, std::make_shared<FWriter>()}.SaveAsync(Package);
+	ASSERT_TRUE(Save.IsValid());
+	ASSERT_TRUE(DPackage::DrainAsyncSaves());
+	ASSERT_TRUE(Save.IsCompleted());
 	for (int Attempt = 0; Attempt < 2; ++Attempt)
 	{
-		const auto Result = Save->Complete();
+		const auto& Result = Save.GetResult();
 		ASSERT_TRUE(Result.Error);
 		EXPECT_TRUE(Result.Error->Is(PackageWriteErrors::IoError));
 		EXPECT_EQ(Result.State, EPackageWriteState::Committed);
