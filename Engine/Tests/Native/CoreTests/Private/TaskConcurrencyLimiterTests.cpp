@@ -154,12 +154,10 @@ namespace Durin
 			{
 				Limiter.Push("Low-level slot body", [&](uint32 Slot) {
 					EXPECT_EQ(0u, Slot);
-					EXPECT_EQ(0u, Private::FTaskRuntimeAccess::GetCurrentTaskId());
 					++Runs;
 				});
 			}
 			EXPECT_TRUE(Limiter.Wait());
-			EXPECT_NE(0u, Private::FTaskRuntimeAccess::GetCurrentTaskId());
 			Done.Trigger();
 		});
 		EXPECT_TRUE(Done.WaitFor(2));

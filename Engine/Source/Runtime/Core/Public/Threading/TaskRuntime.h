@@ -211,7 +211,6 @@ namespace Durin
 			// Checked waits report timeout to the caller and diagnose illegal blocking relationships in Core.
 			CORE_API static auto WaitWithNamedThreadSupport(const Tasks::FTask& Task, double TimeoutSeconds, Tasks::ETaskThread QueueThread) -> bool;
 			static auto GetNode(const Tasks::FTask& Task) -> FTaskBase& { return *Task.State.GetReference(); }
-			CORE_API static auto GetCurrentTaskId() -> uint64;
 			CORE_API static auto AddNested(const Tasks::FTask& Child) -> void;
 		};
 	}

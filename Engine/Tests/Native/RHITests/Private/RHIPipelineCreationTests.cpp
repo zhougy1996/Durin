@@ -256,36 +256,36 @@ namespace Durin
 	{
 		std::promise<void> Release;
 		auto Released = Release.get_future().share();
-		std::atomic<uint64> AdmissionTask = 0;
+		Tasks::FTask Parent;
+		std::atomic<bool> AdmissionOnParent = false;
 		auto Callbacks = Backend([&](const auto&, const auto&) {
 			Released.wait();
 			return MakeRefCount<FRHIComputePipelineState>();
 		});
 		Callbacks.FindCompute = [&](const auto&) -> FComputePipelineStateRHIRef {
-			AdmissionTask = Private::FTaskRuntimeAccess::GetCurrentTaskId();
+			AdmissionOnParent = !Parent.IsAwaitable();
 			return {};
 		};
 		FRHIPipelineStateCache Owner(Capabilities(), std::move(Callbacks));
 		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
 		FComputePipelineStateInitializer Initializer;
 		Initializer.ComputeShader = Shader;
-		auto Parent = Tasks::Launch("cold worker admission", [&] {
-			auto Result = Owner.GetCompute(Initializer, "cold PSO");
+		FComputePipelineStateRef Result;
+		Parent.Launch("cold worker admission", [&] {
+			Result = Owner.GetCompute(Initializer, "cold PSO");
 			if (Result)
 			{
 				EXPECT_EQ(Result->GetState(), ERHIPipelineState::Pending);
 				EXPECT_EQ(Result->Wait(), ERHIPipelineState::Pending);
 			}
-			return Result;
 		});
 		// Poll without retracting the parent onto the calling thread.
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 		while (!Parent.IsCompleted() && std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
 		EXPECT_TRUE(Parent.IsCompleted());
-		EXPECT_EQ(AdmissionTask.load(), Parent.GetTaskId());
+		EXPECT_TRUE(AdmissionOnParent.load());
 		Release.set_value();
 		ASSERT_TRUE(Parent.Wait(5));
-		const auto& Result = Parent.GetResult();
 		ASSERT_TRUE(Result);
 		EXPECT_EQ(Result->Wait(), ERHIPipelineState::Ready);
 	}

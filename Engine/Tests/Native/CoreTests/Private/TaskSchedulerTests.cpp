@@ -106,7 +106,6 @@ namespace Durin
 			EXPECT_TRUE(Self.IsValid());
 			EXPECT_FALSE(Self.IsAwaitable());
 			ObservedId = Self.GetTaskId();
-			EXPECT_EQ(ObservedId, Private::FTaskRuntimeAccess::GetCurrentTaskId());
 		};
 		Self.Launch("Inline self", ObserveSelf, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
 		EXPECT_TRUE(Self.IsCompleted());

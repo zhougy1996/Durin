@@ -1406,7 +1406,6 @@ TEST(FRequestOwnerTests, CancelJoinsScheduledTaskExecutionAndItsCallback)
 	auto Blocker = Tasks::Launch("BlockWorker", [&] { Entered.Trigger(); ReleaseWorker.Wait(); }); Entered.Wait();
 	FRequestOwner Owner; std::atomic_uint Calls = 0;
 	Owner.LaunchTask("QueuedOwnerTask", [&] {
-		EXPECT_NE(Durin::Private::FTaskRuntimeAccess::GetCurrentTaskId(), 0u);
 		EXPECT_TRUE(Owner.IsCanceled()); BodyEntered.Trigger(); ReleaseBody.Wait(); ++Calls;
 	});
 	std::jthread Canceler([&] { Owner.Cancel(); Returned.Trigger(); });

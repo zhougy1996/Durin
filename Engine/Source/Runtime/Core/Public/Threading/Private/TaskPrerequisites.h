@@ -17,10 +17,10 @@ namespace Durin::Private
 		public:
 			explicit FWriteBatch(TTaskPrerequisites& List) : List(List), Guard(List.Mutex, std::defer_lock) {}
 			auto Lock() -> void { if (!Guard.owns_lock()) Guard.lock(); }
-			auto Push(const TRefCountPtr<NodeType>& Task) -> void
+			auto Push(TRefCountPtr<NodeType> Task) -> void
 			{
 				Lock();
-				List.Entries.Push(Task);
+				List.Entries.Push(std::move(Task));
 			}
 		private:
 			TTaskPrerequisites& List;

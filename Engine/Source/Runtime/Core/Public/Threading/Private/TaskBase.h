@@ -31,7 +31,6 @@ namespace Durin
 	// Owns one scheduler task node independently of public handles and pool work items.
 	class FTaskBase : public Private::FTaskRefCount, public FTaskSubsequent
 	{
-		using ETaskState = ETaskDiagnosticState;
 	public:
 		template<typename R> requires std::ranges::sized_range<const R>
 		static auto Launch(std::unique_ptr<FTaskBase> Node, Tasks::FTask& Handle, Tasks::FPipe* Pipe,
@@ -62,9 +61,6 @@ namespace Durin
 		// The executing thread invokes and retires the callable outside the node mutex.
 		CORE_API virtual auto ExecuteBody() -> void;
 
-		auto EnterPipe() -> bool;
-		auto GetPipe() const -> Tasks::FPipe*;
-
 		auto Unlock(bool& bWakeWorker) noexcept -> void;
 
 		auto TryExecuteTask(FTaskScheduler& Host, bool bWorkerExecution) -> bool;
@@ -75,7 +71,7 @@ namespace Durin
 
 		auto IsCompleted() const -> bool;
 		auto IsAwaitable() const -> bool;
-		auto GetDiagnosticState() const -> ETaskState;
+		auto GetDiagnosticState() const -> ETaskDiagnosticState;
 
 
 		auto GetDebugName() const -> const char*;
@@ -141,7 +137,6 @@ namespace Durin
 		// A named queue can also wake this event. Only task progress warrants retraction.
 		std::atomic<uint64> TaskProgress = 0;
 		Tasks::FPipe* Pipe = nullptr;
-		bool bPipeCounted = false;
 		struct FEventData
 		{
 			std::atomic<bool> Triggered = false;

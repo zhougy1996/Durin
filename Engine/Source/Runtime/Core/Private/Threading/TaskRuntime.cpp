@@ -24,7 +24,6 @@ namespace Durin::LowLevelTasks
 
 namespace Durin
 {
-	using ETaskState = ETaskDiagnosticState;
 
 
 	namespace
@@ -89,30 +88,7 @@ namespace Durin
 		std::atomic<bool> GTaskTerminalPublicationTestHookEnabled = false;
 
 		thread_local FTaskBase* GCurrentTaskState = nullptr;
-		class FPipeExecutionScope
-		{
-		public:
-			explicit FPipeExecutionScope(Tasks::FPipe* InOwner) : Owner(InOwner), Previous(Top)
-			{
-				if (Owner) Top = this;
-			}
-			~FPipeExecutionScope() { if (Owner) Top = Previous; }
-			FPipeExecutionScope(const FPipeExecutionScope&) = delete;
-			auto operator=(const FPipeExecutionScope&) -> FPipeExecutionScope& = delete;
-
-			static auto Contains(const Tasks::FPipe* Target) -> bool
-			{
-				for (auto* Frame = Top; Frame; Frame = Frame->Previous)
-					if (Frame->Owner == Target) return true;
-				return false;
-			}
-
-		private:
-			Tasks::FPipe* Owner;
-			const FPipeExecutionScope* Previous;
-			static inline thread_local const FPipeExecutionScope* Top = nullptr;
-		};
-
+		thread_local Tasks::FPipe* GCurrentPipe = nullptr;
 		thread_local FTaskScheduler* GCurrentTaskScheduler = nullptr;
 		thread_local bool GExecutingGameTask = false;
 
@@ -420,11 +396,6 @@ namespace Durin
 
 	FTaskBase::~FTaskBase()
 	{
-		if (bPipeCounted)
-		{
-			std::lock_guard Lock(Pipe->Mutex);
-			Pipe->RemoveTaskLocked(this);
-		}
 		requiref(!Event || Subsequents.IsClosed(),
 			"Task event nodes must be completed before their final reference is released.");
 	}
@@ -488,24 +459,6 @@ namespace Durin
 		requiref(false, "Only executable task nodes may run a task body.");
 	}
 
-	auto FTaskBase::EnterPipe() -> bool
-	{
-		TRefCountPtr<FTaskBase> Previous;
-		{
-			std::lock_guard PipeLock(Pipe->Mutex);
-			Previous = std::exchange(Pipe->LastTask, this);
-		}
-		if (!Previous) return true;
-		// The predecessor may release the pipe lock as soon as we register. Its backlink
-		// must be visible before the body can consume the execution prerequisites.
-		FPrerequisites::FWriteBatch Batch(Prerequisites);
-		Batch.Lock();
-		return !TryAddPrerequisite(Previous, Batch);
-	}
-
-	auto FTaskBase::GetPipe() const -> Tasks::FPipe*
-	{ return Pipe; }
-
 	auto FTaskBase::TryMarkRunning() -> bool
 	{
 		uint32 Expected = 0;
@@ -546,14 +499,14 @@ namespace Durin
 			|| NumLocks.load(std::memory_order_relaxed) == ExecutionFlag;
 	}
 
-	auto FTaskBase::GetDiagnosticState() const -> ETaskState
+	auto FTaskBase::GetDiagnosticState() const -> ETaskDiagnosticState
 	{
-		if (Subsequents.IsClosed()) return ETaskState::Completed;
+		if (Subsequents.IsClosed()) return ETaskDiagnosticState::Completed;
 		const uint32 Locks = NumLocks.load(std::memory_order_relaxed);
-		if (IsTaskEvent() || Locks >= ExecutionFlag) return ETaskState::Running;
+		if (IsTaskEvent() || Locks >= ExecutionFlag) return ETaskDiagnosticState::Running;
 		// Report a task waiting only on its pipe as queued.
-		if (Locks > (Pipe ? 1u : 0u)) return ETaskState::Waiting;
-		return ETaskState::Queued;
+		if (Locks > (Pipe ? 1u : 0u)) return ETaskDiagnosticState::Waiting;
+		return ETaskDiagnosticState::Queued;
 	}
 
 	auto FTaskBase::GetDebugName() const -> const char*
@@ -722,7 +675,7 @@ namespace Durin
 				Count(RenderThread), Count(RenderThread_Local), Count(RHIThread), Count(RHIThread_Local));
 		}
 
-		auto RecordLongWait(const char* WaiterName, const FTaskBase& Target, ETaskState State, uint64 ElapsedNanoseconds) -> void
+		auto RecordLongWait(const char* WaiterName, const FTaskBase& Target, ETaskDiagnosticState State, uint64 ElapsedNanoseconds) -> void
 		{
 			std::lock_guard Lock(Mutex);
 			LastLongWaiterName = WaiterName ? WaiterName : "Unknown";
@@ -818,7 +771,7 @@ namespace Durin
 		std::string LastLongWaitTargetName;
 		uint64 LastLongWaitTargetTaskId = 0;
 		uint64 LastLongWaitElapsedNanoseconds = 0;
-		ETaskState LastLongWaitTargetState = ETaskState::Invalid;
+		ETaskDiagnosticState LastLongWaitTargetState = ETaskDiagnosticState::Invalid;
 		uint32 WorkerCount = 0;
 		uint32 ForegroundWorkerCount = 0;
 		float OversubscriptionRatio = 0;
@@ -876,7 +829,7 @@ namespace Durin
 		{
 			TGuardValue TaskScope(GCurrentTaskState, this);
 			TGuardValue SchedulerScope(GCurrentTaskScheduler, &Host);
-			FPipeExecutionScope PipeScope(GetPipe());
+			TGuardValue PipeScope(GCurrentPipe, Pipe ? Pipe : GCurrentPipe);
 			InvokeTaskBody(GetDebugName(), [&] { ExecuteBody(); });
 			--Storage.CurrentRunningBodies;
 		}
@@ -1010,7 +963,7 @@ namespace Durin
 		TRefCountPtr<FTaskBase> Lifetime = Event ? std::move(Event->CompletionLifetime)
 			: TRefCountPtr<FTaskBase>(this, /*bAddRef=*/false);
 		ActiveThreadId.store(0, std::memory_order_relaxed);
-		auto PublishCompletion = [&] {
+		auto SubsequentNodes = [&] {
 			if (!IsOwnedQueueTarget(Target)) return Subsequents.Close();
 			auto Owner = PinOwnerQueue();
 			require(Owner);
@@ -1019,18 +972,7 @@ namespace Durin
 			check(Owner->State->UnpublishedTaskCount > 0);
 			--Owner->State->UnpublishedTaskCount;
 			return Subsequents.Close();
-		};
-		auto SubsequentNodes = [&] {
-			if (!bPipeCounted) return PublishCompletion();
-			// Publish before a drain can observe an empty pipe. Completed tasks may outlive their pipe.
-			std::lock_guard Lock(Pipe->Mutex);
-			Pipe->RemoveTaskLocked(this);
-			bPipeCounted = false;
-			return PublishCompletion();
 		}();
-		// Completion is visible before nested/result destruction, as in UE Close.
-		Prerequisites.PopAll();
-		NotifyStateChanged();
 		if (Work.Depth <= MaxTaskCloseDepth)
 		{
 			bool bWakeWorker = IsTaskEvent();
@@ -1040,6 +982,9 @@ namespace Durin
 		{
 			for (auto& Entry : SubsequentNodes.View()) Work.Pending.emplace_back(std::move(Entry));
 		}
+		if (Pipe) Pipe->ClearTask(*this);
+		Prerequisites.PopAll();
+		NotifyStateChanged();
 		if (auto PinnedScheduler = Scheduler.lock()) PinnedScheduler->OnTaskTerminal(Lifetime);
 		if (--Work.Depth == 0 && !Work.Pending.empty())
 		{
@@ -1165,30 +1110,46 @@ namespace Durin
 	catch (const std::bad_alloc&) { Tasks::Detail::FailTaskAllocation(); }
 	Tasks::FTaskConcurrencyLimiter::~FTaskConcurrencyLimiter() = default;
 
-	auto Tasks::FPipe::AddTask() -> void
-	{ std::lock_guard Lock(Mutex); ++TaskCount; }
-	auto Tasks::FPipe::RemoveTaskLocked(const FTaskBase* Task) -> void
+	auto Tasks::FPipe::PushIntoPipe(FTaskBase& Task) -> FTaskBase*
 	{
-		check(TaskCount > 0);
-		if (LastTask.GetReference() == Task) LastTask = nullptr;
-		if (--TaskCount == 0) Empty.notify_all();
+		Task.AddRef();
+		auto* Previous = LastTask.exchange(&Task, std::memory_order_acq_rel);
+		requiref(Previous != &Task, "Task {} cannot depend on itself.", Task.GetTaskId());
+		if (!Previous) return nullptr;
+		if (Previous->AddSubsequent(&Task)) return Previous;
+		Previous->Release();
+		return nullptr;
+	}
+
+	auto Tasks::FPipe::ClearTask(FTaskBase& Task) -> void
+	{
+		auto* Expected = &Task;
+		if (LastTask.compare_exchange_strong(Expected, nullptr, std::memory_order_acq_rel))
+			Task.Release();
+
+		// Once the count reaches zero a draining owner may destroy the pipe.
+		const auto Event = EmptyEvent;
+		if (TaskCount.fetch_sub(1, std::memory_order_acq_rel) == 1) Event->Notify();
 	}
 	Tasks::FPipe::~FPipe()
 	{ requiref(!HasWork(), "A pipe must outlive all of its tasks."); }
 	auto Tasks::FPipe::HasWork() const -> bool
-	{ std::lock_guard Lock(Mutex); return TaskCount != 0; }
+	{ return TaskCount.load(std::memory_order_acquire) != 0; }
 	auto Tasks::FPipe::IsInContext() const -> bool
-	{ return GCurrentTaskState && GCurrentTaskState->GetPipe() == this; }
+	{ return GCurrentPipe == this; }
 	auto Tasks::FPipe::WaitUntilEmpty(double TimeoutSeconds) -> bool
 	{
-		std::unique_lock Lock(Mutex);
-		if (TaskCount == 0) return true;
+		if (!HasWork()) return true;
 		if (!(TimeoutSeconds > 0)) return false;
-		requiref(!FPipeExecutionScope::Contains(this),
-			"Cannot wait for pipe '{}' while the current execution stack holds it.", GetDebugName());
+		const FTaskWaitDeadline Deadline(TimeoutSeconds);
 		LowLevelTasks::FOversubscriptionScope Blocking;
-		if (std::isinf(TimeoutSeconds)) { Empty.wait(Lock, [&] { return TaskCount == 0; }); return true; }
-		return Empty.wait_for(Lock, std::chrono::duration<double>(TimeoutSeconds), [&] { return TaskCount == 0; });
+		do
+		{
+			const auto Token = EmptyEvent->PrepareWait();
+			if (!HasWork()) return true;
+			if (!EmptyEvent->WaitFor(Token, Deadline.Remaining())) return false;
+		} while (!Deadline.IsExpired());
+		return !HasWork();
 	}
 
 	auto FTaskBase::Unlock() noexcept -> void
@@ -1219,7 +1180,20 @@ namespace Durin
 		{
 			// The predecessor may dispatch and close this task during registration.
 			TRefCountPtr<FTaskBase> Registration(this);
-			if (!EnterPipe()) { NotifyStateChanged(); return; }
+			TRefCountPtr<FTaskBase> Predecessor(Pipe->PushIntoPipe(*this), /*bAddRef=*/false);
+			if (Predecessor)
+			{
+				{
+					FPrerequisites::FWriteBatch Batch(Prerequisites);
+					Batch.Lock();
+					// A racing predecessor may already have unlocked us. Never append
+					// an execution dependency after TryMarkRunning has consumed the list.
+					if (NumLocks.load(std::memory_order_relaxed) == 1)
+						Batch.Push(std::move(Predecessor));
+				}
+				NotifyStateChanged();
+				return;
+			}
 			check(NumLocks.load(std::memory_order_relaxed) == 1);
 			NumLocks.store(0, std::memory_order_release);
 		}
@@ -1229,7 +1203,8 @@ namespace Durin
 	}
 	catch (const std::bad_alloc&) { Tasks::Detail::FailTaskAllocation(); }
 
-	Tasks::FPipe::FPipe(const char* InDebugName) : DebugName(InDebugName ? InDebugName : "Pipe") {}
+	Tasks::FPipe::FPipe(const char* InDebugName)
+		: DebugName(InDebugName ? InDebugName : "Pipe"), EmptyEvent(std::make_shared<Durin::Private::FEventCount>()) {}
 
 	Tasks::Private::FTaskHandle::~FTaskHandle() = default;
 	Tasks::Private::FTaskHandle::FTaskHandle(const FTaskHandle&) noexcept = default;
@@ -1589,8 +1564,7 @@ namespace Durin
 	{
 		Pipe = &InPipe;
 		NumLocks.fetch_add(1, std::memory_order_relaxed);
-		Pipe->AddTask();
-		bPipeCounted = true;
+		Pipe->TaskCount.fetch_add(1, std::memory_order_acq_rel);
 	}
 
 	auto FTaskBase::Admit() -> void
@@ -1608,9 +1582,6 @@ namespace Durin
 
 	namespace Private
 	{
-		auto FTaskRuntimeAccess::GetCurrentTaskId() -> uint64 { return GCurrentTaskState ? GCurrentTaskState->GetTaskId() : 0; }
-
-
 		auto FTaskRuntimeAccess::CreateTaskEvent(const char* DebugName) -> Tasks::FTask
 		{
 			return MakeRefCount<FTaskBase>()->InitEvent(DebugName);

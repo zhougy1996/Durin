@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Threading/Task.h"
+#include "Threading/Private/EventCount.h"
 
 namespace Durin::Tasks
 {
@@ -20,8 +21,8 @@ namespace Durin::Tasks
 		auto HasWork() const -> bool;
 		auto IsInContext() const -> bool;
 		// Stop producers first and ensure prerequisites can progress independently.
-		// Drains on any thread without helping or pumping. A task in this pipe
-		// cannot drain itself. Use task Wait for dependency helping.
+		// Drains on any thread without helping or pumping. Callers must not block
+		// on a pipe active on their execution stack. Use task Wait for dependency helping.
 		auto WaitUntilEmpty(double TimeoutSeconds = std::numeric_limits<double>::infinity()) -> bool;
 
 		template<typename F>
@@ -40,13 +41,13 @@ namespace Durin::Tasks
 
 	private:
 		friend class Durin::FTaskBase;
-		auto AddTask() -> void;
-		auto RemoveTaskLocked(const FTaskBase* Task) -> void;
+		// Transfers the old tail's reference if it registered Task as a subsequent.
+		[[nodiscard]] auto PushIntoPipe(FTaskBase& Task) -> FTaskBase*;
+		auto ClearTask(FTaskBase& Task) -> void;
 		const char* DebugName;
-		mutable std::mutex Mutex;
-		std::condition_variable Empty;
-		uint64 TaskCount = 0;
-		// Protected by Mutex. Close releases the tail before reporting an empty pipe.
-		TRefCountPtr<FTaskBase> LastTask;
+		// A non-null tail owns one reference, transferred by exchange or released by ClearTask.
+		std::atomic<FTaskBase*> LastTask{nullptr};
+		std::atomic<uint64> TaskCount{0};
+		const std::shared_ptr<Durin::Private::FEventCount> EmptyEvent;
 	};
 }

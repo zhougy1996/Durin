@@ -362,6 +362,7 @@ namespace Durin
 		Child.Trigger();
 		ASSERT_TRUE(Second.Wait(5));
 		EXPECT_TRUE(Second.GetResult());
+		EXPECT_TRUE(Pipe.WaitUntilEmpty(5));
 	}
 
 	TEST_F(FRenderResourceLifecycleTests, RenderMainDrainsAndRebindsAcrossOwnerGenerations)

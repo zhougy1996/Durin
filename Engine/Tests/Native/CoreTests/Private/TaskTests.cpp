@@ -1690,7 +1690,6 @@ namespace Durin
 		std::thread Caller([&] {
 			CallerId = FPlatformLTS::GetCurrentThreadId();
 			Result = Join.Wait(2);
-			EXPECT_EQ(Private::FTaskRuntimeAccess::GetCurrentTaskId(), 0u);
 		});
 		Caller.join();
 		const auto UnrelatedBeforeRelease = UnrelatedRuns.load();

@@ -111,30 +111,20 @@ namespace Durin
 		EXPECT_FALSE(Pipe.IsInContext());
 	}
 
-	TEST_F(FTaskCloseTests, PipeDrainAndCompletionPollAgreeOnTheLastTask)
+	TEST_F(FTaskCloseTests, PipePublishesCompletionAndUnlocksSuccessorsBeforeDraining)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));
-		for (int Iteration = 0; Iteration < 32; ++Iteration)
-		{
-			Tasks::FPipe Pipe;
-			Tasks::FTaskEvent Gate("Hold last piped task");
-			auto Last = Pipe.Launch("Last piped task", [&] { Tasks::AddNested(Gate); });
-			std::thread Publisher([&] { Gate.Trigger(); });
-			if (Iteration % 2)
-			{
-				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-				while (!Last.IsCompleted() && std::chrono::steady_clock::now() < Deadline)
-					std::this_thread::yield();
-				EXPECT_TRUE(Last.IsCompleted());
-				EXPECT_FALSE(Pipe.HasWork());
-			}
-			else
-			{
-				EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
-				EXPECT_TRUE(Last.IsCompleted());
-			}
-			Publisher.join();
-		}
+		Tasks::FPipe Pipe;
+		Tasks::FTaskEvent Gate("Hold last piped task");
+		auto Last = Pipe.Launch("Last piped task", [] {}, Gate,
+			Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
+		auto Observer = Tasks::Launch("Observe pipe during close", [&] {
+			EXPECT_TRUE(Last.IsCompleted());
+			EXPECT_FALSE(Pipe.WaitUntilEmpty(0));
+		}, Last, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
+		Gate.Trigger();
+		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
+		EXPECT_TRUE(Observer.IsCompleted());
 	}
 
 	TEST_F(FTaskCloseTests, PipePrerequisitesDoNotBlockReadyWork)
@@ -224,6 +214,7 @@ namespace Durin
 			EXPECT_FALSE(Pipe.IsInContext());
 		});
 		EXPECT_TRUE(Independent.Wait(2));
+		EXPECT_TRUE(Other.WaitUntilEmpty(2));
 		EXPECT_FALSE(Parent.IsCompleted());
 		EXPECT_FALSE(Next.IsCompleted());
 		EXPECT_FALSE(Pipe.WaitUntilEmpty(0.001));
@@ -247,6 +238,7 @@ namespace Durin
 		Gate.Trigger();
 		ASSERT_TRUE(Tail.Wait(2));
 		EXPECT_EQ(Tail.GetResult(), 42);
+		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
 	}
 
 	TEST_F(FTaskCloseTests, EmptyAndClosedInputsLeaveTheFinalPipeLockOutstanding)
@@ -265,6 +257,7 @@ namespace Durin
 		EXPECT_TRUE(Tail.Wait(2));
 		EXPECT_TRUE(Head.IsCompleted());
 		EXPECT_EQ(Runs.load(), 1);
+		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
 	}
 
 	TEST_F(FTaskCloseTests, PipeRegistrationRacingPredecessorCloseReleasesItsResult)
@@ -318,6 +311,7 @@ namespace Durin
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
 		auto NewHead = Pipe.Launch("New head", [] {});
 		EXPECT_TRUE(NewHead.Wait(2));
+		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
 	}
 
 	TEST_F(FTaskCloseTests, PipeTailWaitRetractsPredecessorsWithOneOccupiedWorker)
@@ -389,26 +383,6 @@ namespace Durin
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
 	}
 
-	TEST_F(FTaskCloseTests, BlockingPipeDrainDiagnosesDirectAndNestedBackWaits)
-	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
-		auto Run = [](bool Nested) {
-			Tasks::FPipe Outer("OuterPipe"), Inner("InnerPipe");
-			FThreadEvent Returned;
-			auto Parent = Outer.Launch("Hold outer pipe", [&] {
-				if (Nested)
-					Inner.Launch("Wait for suspended outer pipe", [&] { Outer.WaitUntilEmpty(2); }).Wait();
-				else Outer.WaitUntilEmpty(2);
-				Returned.Trigger();
-			});
-			// Leave the sole worker to run the parent and retract its child inline.
-			EXPECT_TRUE(Returned.WaitFor(5));
-			Parent.Wait();
-		};
-		EXPECT_DEATH(Run(false), "Cannot wait for pipe 'OuterPipe'");
-		EXPECT_DEATH(Run(true), "Cannot wait for pipe 'OuterPipe'");
-	}
-
 	TEST_F(FTaskCloseTests, HelpedPipePollsAncestorAndDrainsIndependentPipe)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));
@@ -417,6 +391,8 @@ namespace Durin
 		auto Other = Independent.Launch("Independently completed work", [] {}, Gate);
 		FThreadEvent BackWaitReturned;
 		auto Parent = Outer.Launch("Hold outer pipe", [&] {
+			Tasks::Launch("Observe outer pipe", [&] { EXPECT_TRUE(Outer.IsInContext()); },
+				Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
 			auto Child = Inner.Launch("Check ancestor pipe", [&] {
 				EXPECT_TRUE(Inner.IsInContext());
 				EXPECT_FALSE(Outer.IsInContext());
@@ -425,13 +401,14 @@ namespace Durin
 				EXPECT_TRUE(Independent.WaitUntilEmpty(4));
 			});
 			EXPECT_TRUE(Child.Wait(8));
+			EXPECT_TRUE(Outer.IsInContext());
 		});
 		// The only Worker holds Outer and must run Child on the same stack.
 		EXPECT_TRUE(BackWaitReturned.WaitFor(2));
 		Gate.Trigger();
 		EXPECT_TRUE(Other.Wait(4));
 		EXPECT_TRUE(Parent.Wait(8));
-		EXPECT_TRUE(Outer.WaitUntilEmpty(0));
+		EXPECT_TRUE(Outer.WaitUntilEmpty(2));
 	}
 
 	TEST_F(FTaskCloseTests, PipeResultOutlivesDrainedPipeAndShutdownDrainsDelayedWork)

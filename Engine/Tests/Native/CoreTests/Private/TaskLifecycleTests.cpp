@@ -1,4 +1,5 @@
 #include "Threading/Task.h"
+#include "Threading/TaskPipe.h"
 #include "TaskLifecycleTestSupport.h"
 #include "Threading/ThreadEvent.h"
 #include "Threading/RunnableThread.h"
@@ -1195,21 +1196,23 @@ namespace Durin
 		Tasks::FTask Spawned;
 		struct FLaunchOnDestruction
 		{
-			FLaunchOnDestruction(Tasks::FTask& Out, uint64 InOuterId) : OuterId(InOuterId), Spawned(Out) {}
 			~FLaunchOnDestruction()
 			{
-				EXPECT_EQ(Private::FTaskRuntimeAccess::GetCurrentTaskId(), OuterId);
+				EXPECT_FALSE(Outer.IsAwaitable());
+				EXPECT_TRUE(OuterPipe.IsInContext());
 				Spawned = Tasks::Launch("From result destructor", [] {});
 			}
-			uint64 OuterId;
+			const Tasks::FTask& Outer;
+			const Tasks::FPipe& OuterPipe;
 			Tasks::FTask& Spawned;
 		};
-		auto Outer = Tasks::Launch("Outer context", [&] {
-			const uint64 OuterId = Private::FTaskRuntimeAccess::GetCurrentTaskId();
+		Tasks::FPipe OuterPipe("Outer context");
+		Tasks::FTask Outer;
+		Outer = OuterPipe.Launch("Outer context", [&] {
 			auto Inner = Tasks::Launch("Inner context", [&] {
 				Tasks::FTaskEvent StartChild("Run nested result without executor ownership");
 				auto Child = Tasks::Launch("Nested result", [&] {
-					return std::make_unique<FLaunchOnDestruction>(Spawned, OuterId);
+					return std::make_unique<FLaunchOnDestruction>(Outer, OuterPipe, Spawned);
 				}, StartChild, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
 				Tasks::AddNested(Child);
 				StartChild.Trigger();
@@ -1236,7 +1239,6 @@ namespace Durin
 		Private::SetTaskTerminalPublicationTestHook([&](uint64 Id) {
 			if (Id != Parent.GetTaskId()) return;
 			EXPECT_NE(BodyThread, FPlatformLTS::GetCurrentThreadId());
-			EXPECT_EQ(0u, Private::FTaskRuntimeAccess::GetCurrentTaskId());
 			Publishing.Trigger();
 			Release.Wait();
 		});

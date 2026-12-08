@@ -419,8 +419,10 @@ task scheduling.
 typed task and preserves ordinary result and cooperative cancellation
 semantics. Each pipe item chooses its own schedule. Its successor waits for its full completion even when the execution target changes.
 Construction allocates no task or queue; the pipe owns its current tail and tracks the count
-of all outstanding tasks, including tasks still waiting on prerequisites. Each closing
-node clears the tail only if it still owns that position, before decrementing the count.
+of all outstanding tasks, including tasks still waiting on prerequisites. A closing task publishes completion and unlocks its successors (or queues their unlocks
+at the recursion limit), then clears the tail if it still owns it and decrements the count.
+A task handle can report completion while the pipe still has work. After stopping producers,
+use `WaitUntilEmpty()` before destroying the pipe.
 
 As in [UE pipes](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/Core/FPipe),
 prerequisites resolve **before** tasks enter the serial chain. An earlier launch
@@ -433,13 +435,14 @@ tasks and result publication. Pipe edges participate in dependency retraction,
 wait-time dependency checks and thread restrictions. A task must allow its
 pipe successors to progress by completing before they run.
 
-`IsInContext()` identifies the currently executing task's pipe, including during
-wait retraction; `HasWork()` includes all accepted unfinished work.
+`IsInContext()` identifies the innermost pipe executing on the calling thread.
+An ordinary task executed inline inherits the surrounding pipe context.
+`HasWork()` includes all accepted unfinished work.
 `WaitUntilEmpty(TimeoutSeconds)` is a blocking drain without dependency helping
 or executor pumping. Stop producers before draining and ensure prerequisites can
 progress independently. Any thread can drain the pipe. A timeout returns false. A zero-time poll reports whether the pipe is empty.
-A blocking drain raises a contract diagnostic if the current execution stack holds the
-pipe, including an outer callback suspended during targeted execution. If a prerequisite needs
+Callers must not block on a pipe active on their execution stack, including an
+outer pipe suspended during targeted execution. If a prerequisite needs
 the waiting thread's queue, advance that dependency before starting the drain.
 The pipe must outlive every task it launches; destruction checks that it is empty.
 Completed task handles and result aliases may outlive the pipe.
@@ -534,8 +537,9 @@ for outstanding unlocks. Close pins each recipient for the duration of Unlock.
 Registration appends to the open subsequent list under the prerequisite's subsequent list lock.
 After successful registration the dependent retains the prerequisite under its
 prerequisite collection lock. The launch lock, executing body or untriggered event keeps the dependent
-open across those steps. Pipe registration holds the collection lock while linking its predecessor so execution
-can release that reference before the body begins.
+open across those steps. After pipe registration, the task records the predecessor under
+its collection lock only while the pipe lock is still outstanding. A predecessor that
+already unlocked the task needs no execution dependency entry.
 Unfinished prerequisites hold their nodes and results alive after outside handles
 are released. Already-completed inputs do not acquire persistent dependency pins.
 Execution pins are released before the dependent body starts. Nested pins are
@@ -548,11 +552,13 @@ Pins are detached under the collection lock and destroyed outside it, so result
 destructors may reenter scheduler diagnostics without taking a held node lock.
 Retraction consumes each batch of owning prerequisite links once.
 
-Each blocking wait registers a weak observer on its target. Ready insertion,
-new dependency registration on that target and terminal publication wake the
-waiter. Progress deeper in an already-consumed branch relies on its executor.
-Notification does not
-imply completion or bypass callable retirement.
+Each blocking wait registers a weak observer on its target. Ready insertion and
+new dependency registration on that target wake the waiter to retry. On close,
+completion becomes visible first. The task unlocks its successors (or defers
+their unlocks at the recursion limit), clears its pipe entry if present,
+releases its remaining dependency references, then notifies waiters.
+An inline successor must not depend on a blocked waiter returning from a wait
+on its predecessor. Progress deeper in an already-consumed branch relies on its executor.
 
 `Task.Wait()` normally returns true after terminal publication and also returns true for an empty handle. Single-task and collection waits return false when the deadline expires before completion.
 A blocking wait diagnoses a detected self-wait, dependency cycle or host-thread restriction even with a finite deadline.
