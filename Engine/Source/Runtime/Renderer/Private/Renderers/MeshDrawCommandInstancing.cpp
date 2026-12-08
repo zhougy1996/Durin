@@ -11,14 +11,24 @@
 
 namespace Durin::RendererPrivate
 {
-	FParallelCommandListSet::FParallelCommandListSet(const FSceneView& View, FRHICommandList& InParent)
-		: Parent(InParent), ViewRect{float(View.ViewRect.X), float(View.ViewRect.Y), float(View.ViewRect.Width), float(View.ViewRect.Height)}
+	FMeshDrawRecordingPolicy::FMeshDrawRecordingPolicy()
 	{
-		require(Parent.IsInsideRenderPass());
 		const char* Setting = std::getenv("DURIN_MESH_DRAW_RECORDING");
 		const std::string_view Policy = Setting ? Setting : "auto";
 		if (Policy == "serial") Width = 1;
 		else if (Policy == "parallel") MinDrawsPerCommandList = 1;
+	}
+
+	auto FMeshDrawRecordingPolicy::GetTaskCount(uint32 NumDraws) const -> uint32
+	{
+		if (!NumDraws) return 0;
+		return std::min({GetTaskSchedulerWorkerCount(), Width, 1u + (NumDraws - 1) / std::max(1u, MinDrawsPerCommandList)});
+	}
+
+	FParallelCommandListSet::FParallelCommandListSet(const FSceneView& View, FRHICommandList& InParent, FRHIParallelRenderPassRef InPass)
+		: Parent(InParent), CompletePass(std::move(InPass)), ViewRect{float(View.ViewRect.X), float(View.ViewRect.Y), float(View.ViewRect.Width), float(View.ViewRect.Height)}
+	{
+		require(Parent.IsInsideRenderPass() != bool(CompletePass));
 	}
 
 	FParallelCommandListSet::~FParallelCommandListSet()
@@ -28,15 +38,20 @@ namespace Durin::RendererPrivate
 			if (Recording.Completion.IsValid()) require(Recording.Completion.Wait());
 	}
 
+	auto FParallelCommandListSet::SetViewportAndScissor(FRHICommandList& Commands) const -> void
+	{
+		Commands.SetViewport(ViewRect[0], ViewRect[1], MinDepth, ViewRect[0] + ViewRect[2], ViewRect[1] + ViewRect[3], MaxDepth);
+		Commands.SetScissor(ViewRect[0], ViewRect[1], ViewRect[2], ViewRect[3]);
+	}
+
 	auto FParallelCommandListSet::NewParallelCommandList(const char* TaskName, TMoveOnlyFunction<void(FRHISubCommandList&)> Record,
 		TMoveOnlyFunction<void(FRHISubCommandList&)> Prepare) -> Tasks::FTask
 	{
 		require(!bDispatched);
-		auto Commands = std::make_unique<FRHISubCommandList>(Parent);
-		Commands->SetViewport(ViewRect[0], ViewRect[1], MinDepth, ViewRect[0] + ViewRect[2], ViewRect[1] + ViewRect[3], MaxDepth);
-		Commands->SetScissor(ViewRect[0], ViewRect[1], ViewRect[2], ViewRect[3]);
+		auto Commands = std::make_unique<FRHISubCommandList>(CompletePass ? CompletePass : Parent.GetActiveRenderPass());
+		SetViewportAndScissor(*Commands);
 		if (Prepare) Prepare(*Commands);
-		auto Worker = MakeRDGParallelRecording(*Commands, std::move(Record));
+		auto Worker = MakeRDGParallelRecording(Parent, *Commands, std::move(Record));
 		auto& Entry = Recordings.emplace_back(std::move(Commands), Tasks::FTask{});
 		Entry.Completion = Tasks::Launch(TaskName, std::move(Worker), Prerequisites);
 		return Entry.Completion;
@@ -47,7 +62,7 @@ namespace Durin::RendererPrivate
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ParallelDraw.Join");
 		require(!bDispatched);
 		bDispatched = true;
-		std::vector<FRHISubCommandList*> Commands;
+		FRHICommandList::FChildren Commands;
 		Commands.reserve(Recordings.size());
 		bool AllRecorded = true;
 		for (auto& Recording : Recordings)
@@ -61,9 +76,18 @@ namespace Durin::RendererPrivate
 			else Recording.Completion.Wait();
 			Recording.Completion = {};
 			AllRecorded &= Recording.Commands->IsFinished();
-			Commands.push_back(Recording.Commands.get());
+			Commands.push_back(std::move(Recording.Commands));
 		}
-		if (AllRecorded) Parent.InsertParallelRenderPass(Commands);
+		if (AllRecorded)
+		{
+			if (CompletePass) Parent.InsertParallelRenderPass(CompletePass, std::move(Commands));
+			else Parent.ExecuteRenderPassChildren(std::move(Commands));
+		}
+		else if (CompletePass)
+		{
+			// Keep attachment load/store actions even when worker recording rejects the draw group.
+			Parent.InsertParallelRenderPass(CompletePass, {});
+		}
 		return AllRecorded;
 	}
 
@@ -80,14 +104,22 @@ namespace Durin::RendererPrivate
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ParallelDraw.Dispatch");
 		if (StartIndex > VisibleMeshDrawCommands.size() || NumMeshDrawCommands > VisibleMeshDrawCommands.size() - StartIndex)
 			return {.bComplete = false};
-		const uint32 Workers = ParallelCommandListSet ? GetTaskSchedulerWorkerCount() : 0;
-		if (!ParallelCommandListSet || Workers < 2 || ParallelCommandListSet->Width < 2
-			|| NumMeshDrawCommands <= std::max(1u, ParallelCommandListSet->MinDrawsPerCommandList))
+		const uint32 NumTasks = ParallelCommandListSet ? ParallelCommandListSet->GetTaskCount(NumMeshDrawCommands) : 0;
+		if (NumTasks < 2)
+		{
+			if (ParallelCommandListSet && ParallelCommandListSet->GetCompletePass())
+			{
+				const auto& Pass = ParallelCommandListSet->GetCompletePass();
+				Commands.BeginRenderPass(Pass->Info, Pass->Name);
+				ParallelCommandListSet->SetViewportAndScissor(Commands);
+				const auto Result = Draw(Commands, StartIndex, NumMeshDrawCommands, OverrideArgs, nullptr, Statistics);
+				Commands.EndRenderPass();
+				return Result;
+			}
 			return Draw(Commands, StartIndex, NumMeshDrawCommands, OverrideArgs, nullptr, Statistics);
+		}
 		require(&ParallelCommandListSet->GetParentCommandList() == &Commands);
 		require(bFinalized);
-		const uint32 MinDraws = std::max(1u, ParallelCommandListSet->MinDrawsPerCommandList);
-		const uint32 NumTasks = std::min({Workers, ParallelCommandListSet->Width, 1u + (NumMeshDrawCommands - 1) / MinDraws});
 		const uint32 DrawsPerTask = 1u + (NumMeshDrawCommands - 1) / NumTasks;
 		struct FTaskOutput
 		{

@@ -7,6 +7,7 @@
 #include "RHIQueueTransfer.h"
 #include "Experimental/RHITransition.h"
 #include "RHIFwd.h"
+#include "RHIContext.h"
 #include "RHIInitialization.h"
 #include "RHIPresentation.h"
 #include "PixelFormat.h"
@@ -267,6 +268,14 @@ namespace Durin
 		// Pipeline compilation may return null; OOM, device faults and unexpected exceptions are terminal.
 		RHI_API virtual auto RHICreateComputePipelineState(FName DebugName, const FComputePipelineStateInitializer& Initializer) noexcept -> TRefCountPtr<FRHIComputePipelineState>;
 		virtual auto RHIGetDefaultContext() -> IRHICommandContext* = 0;
+		// Recording-thread query. Only inspect immutable resource identity here.
+		virtual auto RHIPrepareParallelUniforms(std::span<const FRHIShaderParameterResource>) -> void {}
+		virtual auto RHICanTranslateShaderParameters(std::span<const FRHIShaderParameterResource>) const -> bool { return true; }
+		// Acquire on the parent thread. Finalize on the job, transferring native work to the ordered result.
+		virtual auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState&)
+			-> std::unique_ptr<IRHICommandContext> { return {}; }
+		virtual auto RHIFinalizeContext(std::unique_ptr<IRHICommandContext>&)
+			-> std::unique_ptr<IRHIPlatformCommandList> { return {}; }
 		virtual auto RHIGetViewportBackBuffer(FRHIViewport* InViewportRHI) -> TRefCountPtr<FRHITexture> = 0;
 
 		virtual auto RHICreateVertexDeclaration(const FVertexDeclarationElementList& Elements) noexcept -> TRefCountPtr<FRHIVertexDeclaration> = 0;

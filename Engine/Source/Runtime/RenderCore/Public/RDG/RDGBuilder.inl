@@ -15,6 +15,22 @@ namespace Durin
 		return Pass;
 	}
 
+	template<typename ParameterStruct, typename ExecuteFunction>
+	auto FRDGBuilder::AddParallelRasterPass(std::string_view Name, const TRDGParametersRef<ParameterStruct>& Parameters,
+		ExecuteFunction&& Execute, FRDGRasterPassOptions Options) -> FRDGPassHandle
+	{
+		RequireBuilding();
+		Parameters.bSubmitted = true;
+		auto Pass = AddParameterizedPass(Name, ERDGPassType::Graphics, Parameters.Layout, Parameters.Data,
+			Parameters.AllocationIndex, Parameters.Lifetime.lock(), {}, {},
+			[Data = Parameters.Data, Callback = std::forward<ExecuteFunction>(Execute)](auto& Commands, auto PassInfo) mutable {
+				Callback(Commands, *Data, std::move(PassInfo));
+			});
+		Options.bAllowMerge = false;
+		SetRasterPass(Pass, Options);
+		return Pass;
+	}
+
 	template<typename ParameterStruct>
 	requires CRDGParameters<ParameterStruct>
 	auto FRDGBuilder::AllocParameters() -> TRDGParametersRef<ParameterStruct>

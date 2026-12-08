@@ -782,10 +782,10 @@ namespace Durin
 		return GExecutingPass ? GExecutingPass->Resources.GetDeclaredUniformBuffer(Owner, Data) : nullptr;
 	}
 
-	auto MakeRDGParallelRecording(FRHISubCommandList& Child,
+	auto MakeRDGParallelRecording(const FRHICommandListBase& RecordingParent, FRHISubCommandList& Child,
 		TMoveOnlyFunction<void(FRHISubCommandList&)> Record) -> TMoveOnlyFunction<void()>
 	{
-		const auto* ScopeToInherit = GExecutingPass && &GExecutingPass->Commands == &Child.GetParentCommandList() ? GExecutingPass : nullptr;
+		const auto* ScopeToInherit = GExecutingPass && &GExecutingPass->Commands == &RecordingParent ? GExecutingPass : nullptr;
 		return [Parent = ScopeToInherit, &Child, Record = std::move(Record)]() mutable {
 			if (Parent)
 			{

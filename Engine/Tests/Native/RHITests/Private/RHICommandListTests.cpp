@@ -677,31 +677,27 @@ namespace Durin
 		auto& Parent = Executor.GetImmediateCommandList();
 		Parent.SwitchPipeline(ERHIPipeline::Graphics);
 		Parent.BeginDiagnosticRegion("ParallelPass");
-		Parent.BeginRenderPass({}, "Parent");
+		auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, "Parent");
 		std::vector<int> Order;
 		int Destroyed = 0;
 		Parent.EnqueueLambda([&] { Order.push_back(0); });
 		const auto Before = Parent.GetNumRecordedCommands();
-		{
-			FRHISubCommandList First(Parent), Second(Parent);
-			// Complete in reverse order; insertion still follows draw order.
-			Second.EnqueueLambda([&] { Order.push_back(2); });
-			Second.Draw(FRHIDrawArguments{.VertexCount = 3});
-			Second.FinishRecording();
-			First.EnqueueLambda([Owned = std::unique_ptr<int, FCountedDelete>(new int(1), FCountedDelete{&Destroyed}), &Order] { Order.push_back(*Owned); }, sizeof(int));
-			First.FinishRecording();
-			std::array Children{&First, &Second};
-			Parent.InsertParallelRenderPass(Children);
-			EXPECT_EQ(Parent.GetNumRecordedCommands(), Before + 3);
-			EXPECT_EQ(Parent.GetNumRecordedDrawCommands(), 1u);
-			EXPECT_TRUE(Parent.IsInsideRenderPass());
-			EXPECT_FALSE(First.IsFinished());
-			EXPECT_FALSE(Second.IsFinished());
-		}
+		FRHICommandList::FChildren Children;
+		auto& First = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
+		auto& Second = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
+		Second.EnqueueLambda([&] { Order.push_back(2); });
+		Second.Draw(FRHIDrawArguments{.VertexCount = 3});
+		Second.FinishRecording();
+		First.EnqueueLambda([Owned = std::unique_ptr<int, FCountedDelete>(new int(1), FCountedDelete{&Destroyed}), &Order] { Order.push_back(*Owned); }, sizeof(int));
+		First.FinishRecording();
+		Parent.InsertParallelRenderPass(Pass, std::move(Children));
+		Pass.reset();
+		EXPECT_EQ(Parent.GetNumRecordedCommands(), Before + 4);
+		EXPECT_EQ(Parent.GetNumRecordedDrawCommands(), 1u);
+		EXPECT_FALSE(Parent.IsInsideRenderPass());
 		EXPECT_EQ(Destroyed, 0);
 		EXPECT_TRUE(Order.empty());
 		Parent.EnqueueLambda([&] { Order.push_back(3); });
-		Parent.EndRenderPass();
 		Parent.EndDiagnosticRegion();
 		Executor.Submit({}, ERHISubmitFlags::None);
 		EXPECT_EQ(Order, (std::vector<int>{0, 1, 2, 3}));
@@ -711,12 +707,201 @@ namespace Durin
 		EXPECT_TRUE(Context.ObservedDrawArguments.has_value());
 	}
 
+	namespace
+	{
+		class FParallelTestContext final : public FRecordingCommandContext, public FIndirectTestRHI
+		{
+		public:
+			FThreadEvent FirstEntered, SecondFinalized;
+			std::array<std::thread::id, 2> TranslateThreads;
+			std::thread::id ParentThread;
+			std::vector<uint32> Finalized;
+			std::mutex FinalizeMutex;
+			bool bFailFirst = false;
+			uint32 ParallelBegins = 0;
+
+			class FChild final : public FRecordingCommandContext, public IRHIPlatformCommandList
+			{
+			public:
+				explicit FChild(FParallelTestContext& InParent) : Parent(InParent) {}
+				auto RHIDraw(const FRHIDrawArguments& Args) -> void override
+				{
+					EXPECT_TRUE(IsExecutingRHICommands());
+					EXPECT_TRUE(bStorageAttached);
+					require(Args.VertexCount == 1 || Args.VertexCount == 2);
+					Parent.TranslateThreads[Args.VertexCount - 1] = std::this_thread::get_id();
+					if (Args.VertexCount == 1)
+					{
+						Parent.FirstEntered.Trigger();
+						EXPECT_TRUE(Parent.SecondFinalized.WaitFor(5));
+					}
+					else EXPECT_TRUE(Parent.FirstEntered.WaitFor(5));
+					FRecordingCommandContext::RHIDraw(Args);
+				}
+				FParallelTestContext& Parent;
+			};
+
+			auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState&) -> std::unique_ptr<IRHICommandContext> override
+			{ return std::make_unique<FChild>(*this); }
+			auto RHIFinalizeContext(std::unique_ptr<IRHICommandContext>& Context) -> std::unique_ptr<IRHIPlatformCommandList> override
+			{
+				auto& Child = static_cast<FChild&>(*Context);
+				require(Child.ObservedDrawArguments);
+				const uint32 Id = Child.ObservedDrawArguments->VertexCount;
+				std::lock_guard Lock(FinalizeMutex);
+				Finalized.push_back(Id);
+				if (Id == 2) SecondFinalized.Trigger();
+				if (Id == 1 && bFailFirst) throw std::runtime_error("failed translation");
+				return std::unique_ptr<IRHIPlatformCommandList>(static_cast<FChild*>(Context.release()));
+			}
+			auto RHIEndParallelRenderPass(FRHIParallelRenderPassState&,
+				std::span<std::unique_ptr<IRHIPlatformCommandList>> Children) -> void override
+			{
+				EXPECT_EQ(std::this_thread::get_id(), ParentThread);
+				for (auto& Result : Children)
+				{
+					auto& Child = static_cast<FChild&>(*Result);
+					EXPECT_FALSE(Child.bStorageAttached);
+					Operations.append_range(Child.Operations);
+				}
+				RHIEndRenderPass();
+			}
+			auto RHIBeginParallelRenderPass(const FRHIRenderPassInfo& Info, FName Name)
+				-> std::unique_ptr<FRHIParallelRenderPassState> override
+			{
+				++ParallelBegins;
+				ParentThread = std::this_thread::get_id();
+				RHIBeginRenderPass(Info, Name);
+				return std::make_unique<FRHIParallelRenderPassState>();
+			}
+		};
+
+		auto RecordTwoChildDraws(FRHICommandList& Parent, bool* LambdaExecuted = nullptr) -> void
+		{
+			Parent.SwitchPipeline(ERHIPipeline::Graphics);
+			auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, "Children");
+			FRHICommandList::FChildren Children;
+			for (uint32 Id : {1u, 2u})
+			{
+				auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
+				Child.Draw({.VertexCount = Id});
+				if (Id == 2 && LambdaExecuted) Child.EnqueueLambda([LambdaExecuted] { *LambdaExecuted = true; });
+				Child.FinishRecording();
+			}
+			Parent.InsertParallelRenderPass(std::move(Pass), std::move(Children));
+		}
+	}
+
+	TEST(FRHICommandListTests, ParallelTranslateJobsFinalizeInReverseAndExecuteInInputOrder)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(2));
+		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } Stop;
+		for (bool bThreaded : {false, true})
+		{
+			FParallelTestContext Context;
+			FScopedDynamicRHI ScopedRHI(Context);
+			FRHIThread Thread;
+			FRHICommandListExecutor Executor(Context);
+			if (bThreaded)
+			{
+				ASSERT_TRUE(Thread.Start());
+				Executor.SetThreadedMode(Thread);
+			}
+			RecordTwoChildDraws(Executor.GetImmediateCommandList());
+			Executor.Submit({}, ERHISubmitFlags::FlushRHIThread);
+			EXPECT_EQ(Context.ParallelBegins, 1u);
+			EXPECT_NE(Context.TranslateThreads[0], Context.TranslateThreads[1]);
+			EXPECT_EQ(Context.Finalized, (std::vector<uint32>{2, 1}));
+			EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "Draw1", "Draw2", "EndRenderPass"}));
+		}
+	}
+
+	TEST(FRHICommandListTests, ParallelTranslationFailureDiscardsFinalizedSiblings)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(2));
+		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } Stop;
+		FParallelTestContext Context;
+		FScopedDynamicRHI ScopedRHI(Context);
+		Context.bFailFirst = true;
+		FRHICommandListExecutor Executor(Context);
+		RecordTwoChildDraws(Executor.GetImmediateCommandList());
+		EXPECT_THROW(Executor.Submit({}, ERHISubmitFlags::None), std::runtime_error);
+		EXPECT_EQ(Context.Finalized, (std::vector<uint32>{2, 1}));
+		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "EndRenderPass"}));
+	}
+
+	TEST(FRHICommandListTests, UnsupportedContextReplaysEligibleChildrenOnParent)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(2));
+		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } Stop;
+		FRecordingCommandContext Context;
+		FRHICommandListExecutor Executor(Context);
+		RecordTwoChildDraws(Executor.GetImmediateCommandList());
+		Executor.Submit({}, ERHISubmitFlags::None);
+		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "Draw1", "Draw2", "EndRenderPass"}));
+	}
+
+	TEST(FRHICommandListTests, ChildLambdaKeepsTheEntirePassOnSerialReplay)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(2));
+		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } Stop;
+		FParallelTestContext Context;
+		FScopedDynamicRHI ScopedRHI(Context);
+		FRHICommandListExecutor Executor(Context);
+		bool bExecuted = false;
+		RecordTwoChildDraws(Executor.GetImmediateCommandList(), &bExecuted);
+		Executor.Submit({}, ERHISubmitFlags::None);
+		EXPECT_TRUE(bExecuted);
+		EXPECT_EQ(Context.ParallelBegins, 0u);
+		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "Draw1", "Draw2", "EndRenderPass"}));
+	}
+
+	TEST(FRHICommandListTests, AbandonedParallelPassReleasesAttachmentsAndChildrenWithoutReplay)
+	{
+		auto Texture = MakeRefCount<FRHITexture>();
+		FRHIRenderPassInfo Info;
+		Info.ColorRenderTargets[0] = Texture.GetReference();
+		std::weak_ptr<const FRHIParallelRenderPassInfo> Lifetime;
+		int Destroyed = 0;
+		bool bExecuted = false;
+		{
+			FRHICommandList Parent;
+			Parent.SwitchPipeline(ERHIPipeline::Graphics);
+			auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(Info, "Abandoned");
+			Lifetime = Pass;
+			FRHICommandList::FChildren Children;
+			auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
+			Child.EnqueueLambda([Owned = std::unique_ptr<int, FCountedDelete>(new int(1), FCountedDelete{&Destroyed}),
+				&bExecuted] { bExecuted = true; }, sizeof(int));
+			Child.FinishRecording();
+			Parent.InsertParallelRenderPass(std::move(Pass), std::move(Children));
+			EXPECT_FALSE(Lifetime.expired());
+			EXPECT_GT(Texture->GetRefCount(), 1u);
+			EXPECT_EQ(Destroyed, 0);
+		}
+		EXPECT_TRUE(Lifetime.expired());
+		EXPECT_EQ(Texture->GetRefCount(), 1u);
+		EXPECT_EQ(Destroyed, 1);
+		EXPECT_FALSE(bExecuted);
+	}
+
+	TEST(FRHICommandListTests, EmptyParallelPassStillExecutesItsAttachmentOperations)
+	{
+		FRecordingCommandContext Context;
+		FRHICommandListExecutor Executor(Context);
+		auto& Parent = Executor.GetImmediateCommandList();
+		Parent.SwitchPipeline(ERHIPipeline::Graphics);
+		Parent.InsertParallelRenderPass(std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, "Empty"), {});
+		Executor.Submit({}, ERHISubmitFlags::None);
+		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "EndRenderPass"}));
+	}
+
 	TEST(FRHICommandListTests, SubCommandListsCannotBeSubmittedIndependently)
 	{
 		FRHICommandList Parent;
 		Parent.SwitchPipeline(ERHIPipeline::Graphics);
 		Parent.BeginRenderPass({}, "Parent");
-		FRHISubCommandList Child(Parent);
+		FRHISubCommandList Child(Parent.GetActiveRenderPass());
 		Child.FinishRecording();
 		FRHICommandListExecutor Executor;
 		EXPECT_DEATH(Executor.GetImmediateCommandList().QueueCommandList(std::move(Child)), "Command list is not finished or is a render-pass child");
@@ -725,20 +910,21 @@ namespace Durin
 		Parent.EndRenderPass();
 	}
 
-	TEST(FRHICommandListTests, SubCommandListsRejectWrongPassDuplicateAndParentClosure)
+	TEST(FRHICommandListTests, SubCommandListsRejectWrongPassUnfinishedRecordingAndNesting)
 	{
 		FRHICommandList Parent;
 		Parent.SwitchPipeline(ERHIPipeline::Graphics);
-		Parent.BeginRenderPass({}, "First");
-		FRHISubCommandList Child(Parent);
+		auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, "First");
+		auto Other = std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, "Other");
+		FRHICommandList::FChildren Children;
+		auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
 		EXPECT_DEATH(Child.EndRenderPass(), "");
+		EXPECT_DEATH(Parent.InsertParallelRenderPass(Pass, std::move(Children)), "");
 		Child.FinishRecording();
-		std::array Duplicate{&Child, &Child};
-		EXPECT_DEATH(Parent.InsertParallelRenderPass(Duplicate), "");
-		Parent.EndRenderPass();
-		Parent.BeginRenderPass({}, "Second");
-		std::array Children{&Child};
-		EXPECT_DEATH(Parent.InsertParallelRenderPass(Children), "");
+		EXPECT_DEATH(Parent.InsertParallelRenderPass(Other, std::move(Children)), "");
+		Parent.BeginRenderPass({}, "Outer");
+		EXPECT_DEATH(Parent.InsertParallelRenderPass(Pass, std::move(Children)), "");
+		EXPECT_DEATH(Parent.ExecuteRenderPassChildren(std::move(Children)), "");
 		Parent.EndRenderPass();
 	}
 
@@ -1747,16 +1933,15 @@ namespace Durin
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
 		FRHIRenderPassInfo Pass;
 		Pass.RenderTargetLayout = Graphics.RenderTargetLayout;
-		Commands.BeginRenderPass(Pass, "PendingChildPipeline");
+		auto ParallelPass = std::make_shared<FRHIParallelRenderPassInfo>(Pass, "PendingChildPipeline");
 		{
-			FRHISubCommandList Child(Commands);
+			FRHICommandList::FChildren Children;
+			auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(ParallelPass));
 			SetGraphicsPipelineState(Child, Graphics, "draw");
 			Child.Draw(FRHIDrawArguments{.VertexCount = 3});
 			Child.FinishRecording();
-			std::array Children{&Child};
-			Commands.InsertParallelRenderPass(Children);
+			Commands.InsertParallelRenderPass(ParallelPass, std::move(Children));
 		}
-		Commands.EndRenderPass();
 		std::weak_ptr<FGraphicsPipelineState> Identity;
 		if (Precached) Identity = Precached;
 		Precached = {};
@@ -3275,7 +3460,9 @@ namespace Durin
 		Commands.Draw({.VertexCount = 3});
 		Commands.SetGraphicsPipelineState(*PipelineA);
 		Draw(Commands, 4);
-		FRHISubCommandList Left(Commands), Right(Commands);
+		FRHICommandList::FChildren Children;
+		auto& Left = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Commands.GetActiveRenderPass()));
+		auto& Right = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Commands.GetActiveRenderPass()));
 		auto Worker = std::async(std::launch::async, [&] {
 			Left.SetGraphicsPipelineState(*PipelineB);
 			Left.SetStaticUniformBuffer(Slot, First);
@@ -3287,8 +3474,7 @@ namespace Durin
 		Draw(Right, 12);
 		Right.FinishRecording();
 		Worker.get();
-		std::array Children{&Left, &Right};
-		Commands.InsertParallelRenderPass(Children);
+		Commands.ExecuteRenderPassChildren(std::move(Children));
 		Commands.SetGraphicsPipelineState(*PipelineB);
 		Commands.Draw({.VertexCount = 3});
 		EXPECT_FALSE(Commands.SetStaticUniformBufferNativeView(Slot, {Buffer, 2, 4}));

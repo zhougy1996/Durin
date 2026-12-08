@@ -309,7 +309,7 @@ namespace Durin
 		}
 	}
 
-	auto FRDGBuilder::BeginRasterPass(FRHICommandList& Commands, uint32 Index) -> void
+	auto FRDGBuilder::ResolveRasterPassInfo(uint32 Index) -> FRHIRenderPassInfo
 	{
 		const auto& Pass = Compiled->Passes[Index];
 		const auto& Declaration = State->Passes[Pass.DeclarationIndex];
@@ -337,8 +337,13 @@ namespace Durin
 				Binding.BindDepthStencil(Info);
 			}
 		}
+		return Info;
+	}
+
+	auto FRDGBuilder::BeginRasterPass(FRHICommandList& Commands, uint32 Index) -> void
+	{
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
-		Commands.BeginRenderPass(Info, FName(Pass.Name));
+		Commands.BeginRenderPass(ResolveRasterPassInfo(Index), FName(Compiled->Passes[Index].Name));
 	}
 
 	auto FRDGBuilder::RecordPasses(FRHICommandListImmediate& CommandList,
@@ -592,6 +597,17 @@ namespace Durin
 					const FRDGRecordingScope Scope(CommandList, Resources, Runtime.ParameterLayout,
 						Runtime.Parameters, Pass.Name, Pass.Type);
 					const bool bOwned = Runtime.RecordingExecute && *Runtime.RecordingExecute;
+					if (Pass.bRasterBegin && State->Passes[Pass.DeclarationIndex].ParallelExecute)
+					{
+						require(Pass.bRasterEnd && !Raster.bOpen);
+						CommandList.SwitchPipeline(ERHIPipeline::Graphics);
+						const auto Before = CommandList.GetNumRecordedDrawCommands();
+						State->Passes[Pass.DeclarationIndex].ParallelExecute(CommandList,
+							std::make_shared<FRHIParallelRenderPassInfo>(ResolveRasterPassInfo(Index), FName(Pass.Name)));
+						State->Execution.PassDrawCounts[Index] = CommandList.GetNumRecordedDrawCommands() - Before;
+						ReleasePass(Index);
+						continue;
+					}
 					if (Pass.bRasterBegin && !bOwned)
 					{
 						BeginRasterPass(CommandList, Index);

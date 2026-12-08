@@ -14,6 +14,7 @@
 
 namespace Durin::VulkanRHI
 {
+	struct FVulkanParallelRenderPassState;
 	class FVulkanDynamicRHI;
 	class FVulkanDevice;
 	class FVulkanQueue;
@@ -65,6 +66,8 @@ namespace Durin::VulkanRHI
 
 		auto RHIBeginRenderPass(const FRHIRenderPassInfo& RenderPassInfo, FName Name) -> void override;
 
+		auto RHIBeginParallelRenderPass(const FRHIRenderPassInfo& Info, FName Name) -> std::unique_ptr<FRHIParallelRenderPassState> override;
+		auto RHIEndParallelRenderPass(FRHIParallelRenderPassState&, std::span<std::unique_ptr<IRHIPlatformCommandList>> Children) -> void override;
 		auto RHIEndRenderPass() -> void override;
 
 		auto RHIBeginDrawingViewport(FRHIViewport* Viewport, FRHITexture* RenderTargetRHI) -> void override;
@@ -161,6 +164,13 @@ namespace Durin::VulkanRHI
 			uint64 Size, uint64 Alignment) -> FVulkanTransferRange;
 
 	protected:
+		FVulkanCommandListContext(FVulkanDynamicRHI* InRHI, FVulkanDevice& InDevice, FVulkanQueue* InQueue, vk::CommandBufferLevel Level);
+		auto BeginRenderPass(const FRHIRenderPassInfo& Info, FName Name, FVulkanParallelRenderPassState* Parallel) -> void;
+		auto RestoreCommandBufferState(FVulkanCommandBuffer& Commands, FVulkanPayload& Payload) -> void;
+		auto CheckRecordingThread() const -> void;
+		FVulkanCommandBuffer* Secondary = nullptr;
+		FRHIGPUSyncPointRef ParentSignal;
+		std::unordered_set<std::shared_ptr<void>> SecondaryAllocations;
 		auto ValidateDrawBindings(uint32 VertexCount, uint32 InstanceCount,
 			uint32 FirstVertex, uint32 FirstInstance, bool bIndexed) const -> void;
 		auto PrepareNewCommandBuffer(FVulkanPayload& InPayload) -> void;
@@ -173,7 +183,7 @@ namespace Durin::VulkanRHI
 
 		FVulkanQueue* Queue = nullptr;
 
-		FVulkanCommandBufferPool* Pool = nullptr;
+		std::unique_ptr<FVulkanCommandBufferPool> Pool;
 
 		std::unique_ptr<FVulkanPendingGraphicsState> PendingGfxState;
 		std::unique_ptr<FVulkanPendingComputeState> PendingComputeState;

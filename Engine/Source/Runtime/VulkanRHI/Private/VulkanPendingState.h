@@ -8,6 +8,7 @@
 
 #include "RHIShaderParameters.h"
 #include "VulkanUniformBufferBindings.h"
+#include "VulkanDescriptorSets.h"
 
 namespace Durin::VulkanRHI
 {
@@ -85,7 +86,7 @@ namespace Durin::VulkanRHI
 		~FVulkanGraphicsPipelineDescriptorState() { Reset(); }
 
 		auto SetShaderParameters(FRHIShader* InShader, const std::span<const FRHIShaderParameterResource>& InResourceParameters, bool bResolvingUniforms = false) -> void;
-		auto ResolveUniformBuffers(FVulkanDevice& Device) -> void;
+		auto ResolveUniformBuffers(bool bPrepared) -> void;
 
 		auto GetOrCreateDescriptorSetsForDraw(FVulkanDevice& Device, FVulkanGraphicsPipelineState& PipelineState) -> FDescriptorSetsForDraw;
 
@@ -129,7 +130,7 @@ namespace Durin::VulkanRHI
 	class FVulkanPendingGraphicsState
 	{
 	public:
-		explicit FVulkanPendingGraphicsState(FVulkanDevice& InDevice);
+		explicit FVulkanPendingGraphicsState(FVulkanDevice& InDevice, bool bInSecondary = false);
 
 		~FVulkanPendingGraphicsState() { Reset(); }
 
@@ -176,6 +177,9 @@ namespace Durin::VulkanRHI
 		auto VerifyDescriptorCacheOccupancy() const -> void;
 
 		FVulkanDevice& Device;
+		bool bSecondary;
+		std::vector<std::unique_ptr<FVulkanDescriptorPool>> ChildDescriptorPools;
+		auto AllocateDescriptorSet(vk::DescriptorSetLayout Layout, const FVulkanDescriptorRequirements& Requirements) -> vk::DescriptorSet;
 		FVulkanDescriptorWriteScratch DescriptorWriteScratch;
 
 		FVulkanGraphicsPipelineState* CurrentPipelineState = nullptr;

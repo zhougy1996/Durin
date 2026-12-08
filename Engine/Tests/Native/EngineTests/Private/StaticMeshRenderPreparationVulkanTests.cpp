@@ -3141,6 +3141,50 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 				FScopedMeshDrawRecordingPolicy Policy("parallel");
 				Render(Instanced.Get(), false, Mode, ParallelRecording);
 			}
+			if (Mode == ERenderMode::Lit)
+			{
+				FScopedMeshDrawRecordingPolicy Policy("parallel");
+				struct FSample { size_t Children, NativeChildren; uint64 Draws; double Microseconds; };
+				static std::optional<FSample> Sample;
+				auto Report = +[](FName Name, size_t Children, size_t NativeChildren, uint64 Draws, double Microseconds) {
+					if (Name.ToString().ends_with("Scene.GBuffer")) Sample = {Children, NativeChildren, Draws, Microseconds};
+				};
+				std::array<std::vector<double>, 2> Timings;
+				size_t ChildCount = 0;
+				const bool bProfileTranslation = std::getenv("DURIN_PROFILE_GBUFFER_TRANSLATION") != nullptr;
+				const int Rounds = bProfileTranslation ? 22 : 1;
+				for (int Round = 0; Round < Rounds; ++Round)
+				{
+					for (int Order = 0; Order < 2; ++Order)
+					{
+						const int Parallel = (Round + Order) % 2;
+						const FRHIRenderPassTranslationProbe Probe{!Parallel, Report};
+						FObservation Frame;
+						Sample.reset();
+						{
+							SetRenderPassTranslationProbe(&Probe);
+							struct FResetProbe { ~FResetProbe() { SetRenderPassTranslationProbe(nullptr); } } Reset;
+							Render(Instanced.Get(), false, Mode, Frame);
+						}
+						ASSERT_TRUE(Sample);
+						ASSERT_EQ(Sample->Draws, 64u);
+						ASSERT_GE(Sample->Children, 2u);
+						if (!ChildCount) ChildCount = Sample->Children;
+						ASSERT_EQ(Sample->Children, ChildCount);
+						ASSERT_EQ(Sample->NativeChildren, Parallel ? ChildCount : 0u);
+						EXPECT_EQ(Frame.GBuffer, SerialRecording.GBuffer);
+						EXPECT_EQ(Frame.Pixels, SerialRecording.Pixels);
+						if (Round) Timings[Parallel].push_back(Sample->Microseconds);
+					}
+				}
+				if (bProfileTranslation)
+				{
+					for (auto& Times : Timings) std::ranges::sort(Times);
+					std::printf("GBuffer CPU translation: 64 draws, %zu children, 21 samples, "
+						"serial median %.1f us p95 %.1f us, parallel median %.1f us p95 %.1f us\n",
+						ChildCount, Timings[0][10], Timings[0][19], Timings[1][10], Timings[1][19]);
+				}
+			}
 			EXPECT_EQ(ParallelRecording.Pixels, SerialRecording.Pixels);
 			EXPECT_EQ(ParallelRecording.GBuffer, SerialRecording.GBuffer);
 			EXPECT_EQ(ParallelRecording.Shadow, SerialRecording.Shadow);

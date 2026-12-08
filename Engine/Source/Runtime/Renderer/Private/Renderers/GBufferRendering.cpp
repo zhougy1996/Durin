@@ -29,6 +29,7 @@ namespace Durin
 			const FSceneViewRenderOptions& Options,
 			uint32 Width,
 			uint32 Height,
+			FRHIParallelRenderPassRef CompletePass,
 			const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs
 		)
 			-> void;
@@ -146,20 +147,25 @@ namespace Durin
 		const auto& Clear = Inputs.View.ClearColor;
 		Raster.ColorClearValues[3] = FClearValueBinding(Clear.r, Clear.g, Clear.b, Clear.a);
 		Raster.DepthStencilClearValue = FClearValueBinding(Inputs.View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.0f : 1.0f, 0u);
-		const auto GBufferPass = Graph.AddRasterPass(GBufferPassName,
-			Parameters,
-			[&StaticMeshes = Inputs.StaticMeshes,
+		auto Record = [&StaticMeshes = Inputs.StaticMeshes,
 				&Resolved = Inputs.Resolved,
 				&Telemetry = Inputs.Telemetry,
 				&View = Inputs.View, &Options,
 				Width, Height](
 				FRHICommandListImmediate& Commands,
-				const FGBufferPassParameters& PassParameters) {
+				const FGBufferPassParameters& PassParameters, FRHIParallelRenderPassRef CompletePass) {
 				const auto OverrideArgs = GetMeshDrawCommandOverrideArgs(PassParameters.InstanceCulling);
 				RecordGBuffer_RenderThread(
 					Commands, View, Resolved, Telemetry,
 					StaticMeshes, PassParameters.RenderTargets[4].Texture != nullptr,
-					Options, Width, Height, OverrideArgs);
+					Options, Width, Height, std::move(CompletePass), OverrideArgs);
+			};
+		const bool bSplit = RendererPrivate::FMeshDrawRecordingPolicy{}.GetTaskCount(
+			static_cast<uint32>(MeshPass.GetMeshDrawCommands().size())) >= 2;
+		const auto GBufferPass = bSplit
+			? Graph.AddParallelRasterPass(GBufferPassName, Parameters, Record, Raster)
+			: Graph.AddRasterPass(GBufferPassName, Parameters, [Record](FRHICommandListImmediate& List, const FGBufferPassParameters& P) {
+				Record(List, P, {});
 			}, Raster);
 		if (bHasGPUCandidates && bObserveVisibility)
 			Inputs.Telemetry.View.GBuffer.GPUCullingVisibility = Inputs.MeshDrawCommandStats.QueueDrawRDGIndirectArgsReadback(
@@ -212,6 +218,7 @@ namespace Durin
 			const FSceneViewRenderOptions& Options,
 			uint32 Width,
 			uint32 Height,
+			FRHIParallelRenderPassRef CompletePass,
 			const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs
 		) -> void
 		{
@@ -220,10 +227,10 @@ namespace Durin
 			TScopedRendererGPUTimingQuery GBufferTiming(
 				CommandList, GBufferTimingSink
 			);
-			RendererPrivate::SetViewportAndScissor(CommandList, RenderView.ViewRect);
+			if (!CompletePass) RendererPrivate::SetViewportAndScissor(CommandList, RenderView.ViewRect);
 			StaticMeshRenderer.ExecuteGBuffer_RenderThread(
 				CommandList, ResolvedSceneResources.Receiver.StaticMeshes,
-				RenderView,
+				RenderView, std::move(CompletePass),
 				OverrideArgs
 			);
 			if (Options.bEnableGPUCulling)

@@ -25,7 +25,8 @@ namespace Durin::VulkanRHI
 
 		VULKANRHI_API ~FVulkanCommandBuffer();
 
-		VULKANRHI_API auto Begin() -> void;
+		VULKANRHI_API auto Begin(const vk::CommandBufferInheritanceInfo* Inheritance = nullptr) -> void;
+		auto InvalidateCachedState() -> void;
 		auto BindPipeline(vk::PipelineBindPoint BindPoint, vk::Pipeline Pipeline) -> void;
 		auto BindVertexBuffer(uint32 Stream, vk::Buffer Buffer, vk::DeviceSize Offset) -> void;
 		auto BindIndexBuffer(vk::Buffer Buffer, vk::DeviceSize Offset, vk::IndexType Type) -> void;
@@ -42,7 +43,7 @@ namespace Durin::VulkanRHI
 
 		auto SetSubmitted() -> void;
 
-		auto BeginRenderPass(FVulkanRenderPass* InRenderPass, FVulkanFramebuffer* InFramebuffer, std::span<const vk::ClearValue> InClearValues, FName DebugName) -> void;
+		auto BeginRenderPass(FVulkanRenderPass* InRenderPass, FVulkanFramebuffer* InFramebuffer, std::span<const vk::ClearValue> InClearValues, FName DebugName, vk::SubpassContents Contents) -> void;
 		auto BeginDiagnosticRegion(std::string_view Name) -> void;
 		auto EndDiagnosticRegion() -> void;
 
@@ -67,6 +68,7 @@ namespace Durin::VulkanRHI
 		};
 
 	private:
+		auto CheckRecordingThread() const -> void;
 		auto AllocMemory() -> void;
 
 		auto FreeMemory() -> void;
@@ -103,9 +105,10 @@ namespace Durin::VulkanRHI
 	class FVulkanCommandBufferPool
 	{
 	public:
-		VULKANRHI_API FVulkanCommandBufferPool(FVulkanDevice& InDevice);
+		VULKANRHI_API FVulkanCommandBufferPool(FVulkanDevice& InDevice, vk::CommandBufferLevel InLevel = vk::CommandBufferLevel::ePrimary);
 		VULKANRHI_API ~FVulkanCommandBufferPool();
 
+		auto GetLevel() const -> vk::CommandBufferLevel { return Level; }
 		auto GetHandle() const -> vk::CommandPool { return Handle; }
 
 		auto CreatePool(uint32 QueueFamilyIndex) -> void;
@@ -115,6 +118,7 @@ namespace Durin::VulkanRHI
 		auto FreeUnusedCommandBuffers(FVulkanQueue* Queue) -> void;
 
 	private:
+		vk::CommandBufferLevel Level;
 		vk::CommandPool Handle;
 
 		FVulkanDevice& Device;

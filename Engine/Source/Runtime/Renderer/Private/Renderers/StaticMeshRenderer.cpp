@@ -1025,16 +1025,17 @@ namespace Durin
 		FRHICommandListImmediate& CommandList,
 		FResolvedStaticMeshView& ResolvedView,
 		const FSceneView& View,
+		FRHIParallelRenderPassRef CompletePass,
 		const FMeshDrawCommandOverrideArgs& OverrideArgs
 	) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ExecuteGBuffer");
-		check(IsInRenderingThread()); check(CommandList.IsInsideRenderPass());
+		check(IsInRenderingThread()); check(CommandList.IsInsideRenderPass() != bool(CompletePass));
 		const auto& Pass = std::as_const(ResolvedView).GetMeshDrawCommandPass({EMeshPipelinePass::GBuffer});
 		auto& O = ResolvedView.Observations;
 		auto* Statistics = ResolvedView.GBufferPassStats;
 		if (Statistics) Statistics->DrawData.clear();
-		FParallelCommandListSet ParallelCommandLists(View, CommandList);
+		FParallelCommandListSet ParallelCommandLists(View, CommandList, std::move(CompletePass));
 		const auto Result = Pass.DispatchDraw(&ParallelCommandLists, CommandList, OverrideArgs, Statistics);
 		if (Statistics) ReduceGBufferMeshDrawCommandStats(*Statistics, O, ResolvedView.GBufferSourceFamilies);
 		O.GBufferAttemptedDraws += Result.Attempted; O.GBufferSuccessfulDraws += Result.Successful; O.GBufferRejectedDraws += Result.Rejected;

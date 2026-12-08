@@ -15,6 +15,14 @@ namespace Durin::VulkanRHI
 		return new FVulkanUniformBuffer(*Device, Layout, Usage, Data, References);
 	}
 
+	auto FVulkanUniformAllocation::PrepareRange(uint32 RelativeOffset, uint32 RangeSize, ERHIAccess Access) const -> void
+	{
+		auto& Tracker = Buffer->GetStateTracker();
+		ERHIAccess Tracked = ERHIAccess::None;
+		if (!Tracker.Validate(Offset + RelativeOffset, RangeSize, Access, Tracked))
+			Tracker.Apply(Offset + RelativeOffset, RangeSize, Access);
+	}
+
 	FVulkanUniformAllocation::~FVulkanUniformAllocation()
 	{
 		if (Size) GVulkanMemoryBaselineTracker.RecordArenaRangeReclaimed(

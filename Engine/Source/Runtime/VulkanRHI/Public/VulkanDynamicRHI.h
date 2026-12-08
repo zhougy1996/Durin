@@ -83,6 +83,10 @@ namespace Durin::VulkanRHI
 		auto RHIResetMemoryStatistics() -> void override;
 		auto RHIGetDiagnosticSnapshot() const -> FRHIDiagnosticSnapshot override;
 		auto RHIResetDiagnosticStatistics() -> void override;
+		auto RHIPrepareParallelUniforms(std::span<const FRHIShaderParameterResource> Uniforms) -> void override;
+		auto RHICanTranslateShaderParameters(std::span<const FRHIShaderParameterResource> Parameters) const -> bool override;
+		auto RHIGetParallelCommandContext(const FRHIParallelRenderPassState& Pass) -> std::unique_ptr<IRHICommandContext> override;
+		auto RHIFinalizeContext(std::unique_ptr<IRHICommandContext>& Child) -> std::unique_ptr<IRHIPlatformCommandList> override;
 		auto RHIGetDefaultContext() -> IRHICommandContext* override;
 		auto RHIGetCommandContext(ERHIPipeline Pipeline) const -> IRHICommandContext*;
 		auto RHIGetViewportBackBuffer(FRHIViewport* ViewportRHI) -> FTextureRHIRef override;

@@ -172,8 +172,11 @@ namespace Durin::VulkanRHI
 		return true;
 	}
 
-	auto FVulkanDescriptorPool::CommitAllocation(const FVulkanDescriptorRequirements& Requirements) -> void
+	auto FVulkanDescriptorPool::AllocateSets(std::span<const vk::DescriptorSetLayout> Layouts,
+		const FVulkanDescriptorRequirements& Requirements) -> std::vector<vk::DescriptorSet>
 	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Descriptors.AllocateNative");
+		auto Sets = Device->GetHandle().allocateDescriptorSets(vk::DescriptorSetAllocateInfo().setDescriptorPool(DescriptorPool).setSetLayouts(Layouts));
 		NumAllocatedDescriptorSets += Requirements.MaxSets;
 		GVulkanMemoryBaselineTracker.RecordDescriptorSetsAllocated(
 			Requirements.MaxSets);
@@ -182,6 +185,7 @@ namespace Durin::VulkanRHI
 		{
 			NumAllocatedDescriptors[Type] += Count;
 		}
+		return Sets;
 	}
 
 	auto FVulkanDescriptorPool::Reset() -> void
@@ -249,18 +253,9 @@ namespace Durin::VulkanRHI
 				continue;
 			}
 
-			vk::DescriptorSetAllocateInfo AllocateInfo;
-			AllocateInfo
-				.setDescriptorPool(Pool->GetHandle())
-				.setSetLayouts(Layouts);
 			try
 			{
-				auto DescriptorSets = [&]() {
-				DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Descriptors.AllocateNative");
-				return Device.GetHandle().allocateDescriptorSets(AllocateInfo);
-			}();
-				Pool->CommitAllocation(Requirements);
-				return DescriptorSets;
+				return Pool->AllocateSets(Layouts, Requirements);
 			}
 			catch (const vk::SystemError& Error)
 			{
@@ -279,16 +274,7 @@ namespace Durin::VulkanRHI
 				Pools.back()->GetMaxSets());
 		}
 		FVulkanDescriptorPool& NewPool = CreatePool(Requirements, TargetMaxSets);
-		vk::DescriptorSetAllocateInfo AllocateInfo;
-		AllocateInfo
-			.setDescriptorPool(NewPool.GetHandle())
-			.setSetLayouts(Layouts);
-		auto DescriptorSets = [&]() {
-			DURIN_PROFILE_CPU_ZONE_NAMED("Vulkan.Descriptors.AllocateNative");
-			return Device.GetHandle().allocateDescriptorSets(AllocateInfo);
-		}();
-		NewPool.CommitAllocation(Requirements);
-		return DescriptorSets;
+		return NewPool.AllocateSets(Layouts, Requirements);
 	}
 
 	auto FVulkanGlobalDescriptorPool::PrepareForUse() -> void

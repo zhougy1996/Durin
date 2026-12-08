@@ -672,9 +672,10 @@ namespace Durin
 	RENDERCORE_API auto MakeRDGNativeAttachmentBinding(const FRDGAttachmentView& Attachment)
 		-> FRDGNativeAttachmentBinding;
 
+	class FRHICommandListBase;
 	class FRHISubCommandList;
 	// The creating group joins this recording before the parent pass returns.
-	RENDERCORE_API auto MakeRDGParallelRecording(FRHISubCommandList& Child,
+	RENDERCORE_API auto MakeRDGParallelRecording(const FRHICommandListBase& RecordingParent, FRHISubCommandList& Child,
 		TMoveOnlyFunction<void(FRHISubCommandList&)> Record) -> TMoveOnlyFunction<void()>;
 
 	namespace RDGPrivate
@@ -688,6 +689,8 @@ namespace Durin
 		return RDGPrivate::GetUniformBufferRHI(Owner, Data);
 	}
 
+	class FRHIParallelRenderPassInfo;
+	using FRDGParallelRasterExecute = std::function<void(FRHICommandListImmediate&, std::shared_ptr<const FRHIParallelRenderPassInfo>)>;
 	using FRDGPassExecute = std::function<void(FRHICommandListImmediate&)>;
 	class FRHICommandList;
 	using FRDGRecordingPassExecute = std::function<void(FRHICommandList&)>;

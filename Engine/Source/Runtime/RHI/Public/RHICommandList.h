@@ -27,6 +27,33 @@ namespace Durin
 	class FRHIComputePipelineState;
 	class FRHICommandStorage;
 
+	// Install or remove only with replay drained. Report runs on the parent replay thread after execution is recorded.
+	struct FRHIRenderPassTranslationProbe
+	{
+		bool bForceSerial = false;
+		void (*Report)(FName Name, size_t Children, size_t NativeChildren, uint64 Draws, double Microseconds);
+	};
+	RHI_API auto SetRenderPassTranslationProbe(const FRHIRenderPassTranslationProbe* Probe) -> void;
+
+	// Immutable pass identity shared by the parent and every child recorder.
+	class FRHIParallelRenderPassInfo final
+	{
+	public:
+		RHI_API FRHIParallelRenderPassInfo(const FRHIRenderPassInfo& InInfo, FName InName);
+		FRHIParallelRenderPassInfo(const FRHIParallelRenderPassInfo&) = delete;
+		auto operator=(const FRHIParallelRenderPassInfo&) -> FRHIParallelRenderPassInfo& = delete;
+		const FRHIRenderPassInfo Info;
+		const FName Name;
+
+	private:
+		std::array<FTextureRHIRef, MaxSimultaneousRenderTargets> ColorRenderTargets, ColorResolveTargets;
+		std::array<FTextureViewRHIRef, MaxSimultaneousRenderTargets> ColorRenderTargetViews, ColorResolveTargetViews;
+		FTextureRHIRef DepthStencilRenderTarget;
+		FTextureViewRHIRef DepthStencilRenderTargetView;
+	};
+
+	using FRHIParallelRenderPassRef = std::shared_ptr<const FRHIParallelRenderPassInfo>;
+
 	struct FRHIStaticUniformBufferBinding
 	{
 		TRefCountPtr<FRHIUniformBuffer> Uniform;
@@ -97,8 +124,8 @@ namespace Durin
 		RHI_API auto GetNumRecordedCommands() const -> size_t;
 		// Returns the monotonic number of non-empty graphics draws recorded by this list.
 		RHI_API auto GetNumRecordedDrawCommands() const -> uint64;
-		auto GetActiveRenderTargetLayout() const -> const FRHIRenderTargetLayout* { return bInsideRenderPass ? &ActiveRenderTargetLayout : nullptr; }
-		auto IsInsideRenderPass() const -> bool { return bInsideRenderPass; }
+		auto GetActiveRenderTargetLayout() const -> const FRHIRenderTargetLayout* { return ActiveRenderPass ? &ActiveRenderPass->Info.RenderTargetLayout : nullptr; }
+		auto IsInsideRenderPass() const -> bool { return bool(ActiveRenderPass); }
 		auto GetDiagnosticRegionDepth() const -> uint32 { return DiagnosticRegionDepth; }
 		RHI_API static auto GetInvalidDiagnosticRegionCount() -> uint64;
 		RHI_API static auto ResetInvalidDiagnosticRegionCount() -> void;
@@ -221,8 +248,8 @@ namespace Durin
 			size_t PayloadSize,
 			size_t PayloadAlignment,
 			FCommandFunction Execute,
-			FCommandDestroyFunction Destroy) -> FCommandAllocation;
-		template<typename CommandType, typename... ArgumentTypes>
+			FCommandDestroyFunction Destroy, bool bIndependentGraphics = false) -> FCommandAllocation;
+		template<typename CommandType, bool bIndependentGraphics = false, typename... ArgumentTypes>
 		auto RecordCommand(ArgumentTypes&&... Arguments) -> void
 		{
 			static_assert(alignof(CommandType) <= alignof(std::max_align_t));
@@ -234,7 +261,7 @@ namespace Durin
 				},
 				[](void* Payload) {
 					std::destroy_at(static_cast<CommandType*>(Payload));
-				});
+				}, bIndependentGraphics);
 			std::construct_at(
 				static_cast<CommandType*>(Allocation.Payload),
 				std::forward<ArgumentTypes>(Arguments)...);
@@ -248,6 +275,12 @@ namespace Durin
 					Command->GetOwnedPayloadBytes());
 			}
 			CommitCommand(Allocation.Node, OwnedPayloadBytes);
+		}
+		// Only for commands whose replay reads immutable inputs and writes to its assigned context.
+		template<typename CommandType, typename... ArgumentTypes>
+		auto RecordIndependentGraphicsCommand(ArgumentTypes&&... Arguments) -> void
+		{
+			RecordCommand<CommandType, true>(std::forward<ArgumentTypes>(Arguments)...);
 		}
 		RHI_API auto CommitCommand(void* Node, size_t OwnedPayloadBytes) -> void;
 		static auto RecordInvalidDiagnosticRegion() -> void;
@@ -267,10 +300,8 @@ namespace Durin
 		FRHIComputePipelineState* ActiveComputePipelineState = nullptr;
 		std::shared_ptr<FPipelineState> ActiveGraphicsPipeline;
 		std::shared_ptr<FPipelineState> ActiveComputePipeline;
-		bool bInsideRenderPass = false;
-		FRHIRenderTargetLayout ActiveRenderTargetLayout;
-		const FRHICommandListBase* RenderPassParent = nullptr;
-		uint64 RenderPassSerial = 0;
+		FRHIParallelRenderPassRef ActiveRenderPass;
+		bool bRenderPassChild = false;
 		std::shared_ptr<void> ActiveGPUSubmissionLease;
 		uint32 DiagnosticRegionDepth = 0;
 		std::vector<FRHIGPUTimingQuery*> ActiveGPUTimingQueries;
@@ -280,6 +311,7 @@ namespace Durin
 
 		friend class FRHICommandList;
 		friend class FRHISubCommandList;
+		friend class FRHICommandReplayContext;
 		friend class FRHICommandListImmediate;
 		friend class FRHICommandListExecutor;
 	};
@@ -299,19 +331,25 @@ namespace Durin
 
 		RHI_API auto FinishRecording() -> void;
 		RHI_API auto IsFinished() const -> bool;
-		// Splices finished children into the current pass in array order. No pass,
-		// submission, diagnostic or timing boundary is introduced. Callers must
-		// reset any draw-state cache before recording further parent draws.
-		RHI_API auto InsertParallelRenderPass(std::span<FRHISubCommandList* const> CommandLists) -> void;
+		using FChildren = std::vector<std::unique_ptr<FRHISubCommandList>>;
+		// Records one complete graphics pass outside any existing pass. Each child establishes its own
+		// draw bindings and dynamic state. Native results execute in input order.
+		RHI_API auto InsertParallelRenderPass(FRHIParallelRenderPassRef Pass, FChildren&& Children) -> void;
+		// Records an ordered group inside a pass whose begin/end are already owned by the caller.
+		RHI_API auto ExecuteRenderPassChildren(FChildren&& Children) -> void;
+		auto GetActiveRenderPass() const -> FRHIParallelRenderPassRef { return ActiveRenderPass; }
+
+	private:
+		struct FRenderPassChildrenCommand;
+		auto RecordRenderPassChildren(const FRHIParallelRenderPassRef& Pass, FChildren&& Children, bool bCompletePass) -> void;
 	};
 
-	// A graphics recorder inside one specific parent render pass. It cannot end
+	// A graphics recorder for one shared pass identity. It cannot end
 	// that pass or be queued as an independent command list.
 	class FRHISubCommandList final : public FRHICommandList
 	{
 	public:
-		RHI_API explicit FRHISubCommandList(const FRHICommandList& Parent);
-		auto GetParentCommandList() const -> const FRHICommandListBase& { return *RenderPassParent; }
+		RHI_API explicit FRHISubCommandList(FRHIParallelRenderPassRef Pass);
 		FRHISubCommandList(const FRHISubCommandList&) = delete;
 		auto operator=(const FRHISubCommandList&) -> FRHISubCommandList& = delete;
 	};

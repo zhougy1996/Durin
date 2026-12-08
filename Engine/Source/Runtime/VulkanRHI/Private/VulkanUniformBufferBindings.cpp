@@ -29,14 +29,15 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	auto FVulkanUniformBufferBindings::Resolve() -> std::vector<FRHIShaderParameterResource>
+	auto FVulkanUniformBufferBindings::Resolve(bool bPrepared) -> std::vector<FRHIShaderParameterResource>
 	{
 		std::vector<FRHIShaderParameterResource> Result;
 		Result.reserve(Bindings.size());
 		for (auto& Binding : Bindings)
 		{
 			if (!Binding.bDirty) continue;
-			Binding.Allocation = static_cast<FVulkanUniformBuffer*>(Binding.Uniform.GetReference())->GetAllocation();
+			auto& Uniform = static_cast<FVulkanUniformBuffer&>(*Binding.Uniform);
+			Binding.Allocation = bPrepared ? Uniform.GetPreparedAllocation() : Uniform.GetAllocation();
 			Binding.bDirty = false;
 			auto Parameter = Binding.Parameter;
 			Parameter.Resource = Binding.Allocation->Buffer.GetReference();
@@ -49,19 +50,15 @@ namespace Durin::VulkanRHI
 	}
 
 	auto FVulkanUniformBufferBindings::PrepareForUse(
-		FVulkanCommandListContext& Context, ERHIPipeline Pipeline) -> void
+		FVulkanCommandListContext& Context, ERHIPipeline Pipeline, bool bPrepared) -> void
 	{
 		for (const auto& Binding : Bindings)
 		{
 			const auto& Allocation = Binding.Allocation;
 			check(Allocation && !Binding.bDirty);
-			auto* Buffer = Allocation->Buffer.GetReference();
-			const uint64 Offset = Allocation->Offset + Binding.Parameter.Offset;
-			const ERHIAccess Expected = Pipeline == ERHIPipeline::Compute
-				? ERHIAccess::ComputeUniformRead : ERHIAccess::GraphicsUniformRead;
-			ERHIAccess Tracked = ERHIAccess::None;
-			if (!Buffer->GetStateTracker().Validate(Offset, Binding.Parameter.Size, Expected, Tracked))
-				Buffer->GetStateTracker().Apply(Offset, Binding.Parameter.Size, Expected);
+			if (!bPrepared)
+				Allocation->PrepareRange(Binding.Parameter.Offset, Binding.Parameter.Size, Pipeline == ERHIPipeline::Compute
+					? ERHIAccess::ComputeUniformRead : ERHIAccess::GraphicsUniformRead);
 			Context.RetainAllocation(Allocation);
 		}
 	}

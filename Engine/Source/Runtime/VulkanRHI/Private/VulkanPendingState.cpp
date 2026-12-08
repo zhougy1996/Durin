@@ -414,8 +414,8 @@ namespace Durin::VulkanRHI
 			ArgumentBuffer, Offset);
 	}
 
-	FVulkanPendingGraphicsState::FVulkanPendingGraphicsState(FVulkanDevice& InDevice)
-		: Device(InDevice)
+	FVulkanPendingGraphicsState::FVulkanPendingGraphicsState(FVulkanDevice& InDevice, bool bInSecondary)
+		: Device(InDevice), bSecondary(bInSecondary)
 	{
 		const char* Validation = std::getenv("DURIN_VULKAN_FULL_DESCRIPTOR_VALIDATION");
 		bFullDescriptorValidation = Validation && std::string_view(Validation) == "on";
@@ -526,24 +526,24 @@ namespace Durin::VulkanRHI
 	}
 
 	auto FVulkanGraphicsPipelineDescriptorState::ResolveUniformBuffers(
-		FVulkanDevice& Device) -> void
+		bool bPrepared) -> void
 	{
-		const auto Resolved = UniformBindings.Resolve();
+		const auto Resolved = UniformBindings.Resolve(bPrepared);
 		if (!Resolved.empty()) SetShaderParameters(nullptr, Resolved, true);
 	}
 
 	auto FVulkanPendingGraphicsState::ResolveUniformBuffers() -> void
 	{
 		check(CurrentDescriptorState);
-		CurrentDescriptorState->ResolveUniformBuffers(Device);
+		CurrentDescriptorState->ResolveUniformBuffers(bSecondary);
 	}
 
 	auto FVulkanPendingGraphicsState::PrepareForDraw(FVulkanCommandListContext& InContext) -> void
 	{
 		check(CurrentPipelineState);
 		check(CurrentDescriptorState);
-		CurrentDescriptorState->UniformBindings.PrepareForUse(InContext, ERHIPipeline::Graphics);
-		const uint64 Generation = Device.GetGlobalDescriptorPool().GetGeneration();
+		CurrentDescriptorState->UniformBindings.PrepareForUse(InContext, ERHIPipeline::Graphics, bSecondary);
+		const uint64 Generation = bSecondary ? 0 : Device.GetGlobalDescriptorPool().GetGeneration();
 		if (DescriptorPoolGeneration != Generation)
 		{
 			ClearDescriptorSetCache();
@@ -557,7 +557,7 @@ namespace Durin::VulkanRHI
 		FVulkanGraphicsPipelineDescriptorState::FDescriptorSetsForDraw DescriptorSetsForDraw = CurrentDescriptorState->GetOrCreateDescriptorSetsForDraw(Device, *CurrentPipelineState);
 		if (DescriptorSetsForDraw.DescriptorSets && !DescriptorSetsForDraw.DescriptorSets->empty())
 		{
-			InContext.RetainAllocation(Device.GetGlobalDescriptorPool().GetAllocationOwner());
+			if (!bSecondary) InContext.RetainAllocation(Device.GetGlobalDescriptorPool().GetAllocationOwner());
 			CmdBuffer->BindDescriptorSets(
 				vk::PipelineBindPoint::eGraphics,
 				CurrentPipelineState->GetPipelineLayout(),
@@ -762,6 +762,19 @@ namespace Durin::VulkanRHI
 		return {&ResolvedDescriptorSets, DynamicOffsets};
 	}
 
+	auto FVulkanPendingGraphicsState::AllocateDescriptorSet(vk::DescriptorSetLayout Layout,
+		const FVulkanDescriptorRequirements& Requirements) -> vk::DescriptorSet
+	{
+		if (!bSecondary)
+			return Device.GetGlobalDescriptorPool().AllocateDescriptorSets(std::span(&Layout, 1), Requirements).front();
+		// Each secondary exclusively owns these pools until the parent payload retires.
+		auto It = std::ranges::find_if(ChildDescriptorPools, [&](const auto& Pool) { return Pool->CanAllocate(Requirements); });
+		auto& Pool = It == ChildDescriptorPools.end()
+			? ChildDescriptorPools.emplace_back(std::make_unique<FVulkanDescriptorPool>(&Device, Requirements.ScaleToSetCapacity(8)))
+			: *It;
+		return Pool->AllocateSets(std::span(&Layout, 1), Requirements).front();
+	}
+
 	auto FVulkanPendingGraphicsState::ResolveDescriptorSet(vk::DescriptorSetLayout Layout,
 		std::span<const FRHIShaderParameterResource> Resources,
 		const FVulkanDescriptorRequirements& Requirements, uint32 SetIndex) -> std::shared_ptr<FDescriptorEntry>
@@ -810,8 +823,7 @@ namespace Durin::VulkanRHI
 			Entry->Resources.assign(Resources.begin(), Resources.end());
 			Entry->ResourceOwners.reserve(Resources.size());
 			for (const auto& Resource : Resources) Entry->ResourceOwners.emplace_back(Resource.Resource);
-			Entry->DescriptorSet = Device.GetGlobalDescriptorPool().AllocateDescriptorSets(
-				std::span<const vk::DescriptorSetLayout>(&Layout, 1), Requirements).front();
+			Entry->DescriptorSet = AllocateDescriptorSet(Layout, Requirements);
 			UpdateDescriptorSets(Device, DescriptorWriteScratch, Resources, std::span<const vk::DescriptorSet>(&Entry->DescriptorSet, 1), SetIndex);
 			++Device.AccessPipelineCacheStatistics().Get().DescriptorSnapshots.NativeCreations;
 			++Device.AccessPipelineCacheStatistics().Get().DescriptorAllocations;

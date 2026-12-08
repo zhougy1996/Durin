@@ -7,7 +7,6 @@
 #include "VulkanDynamicRHI.h"
 #include "VulkanFramebuffer.h"
 #include "VulkanRHIPrivate.h"
-#include "VulkanResourceState.h"
 #include "VulkanTexture.h"
 
 namespace Durin::VulkanRHI
@@ -62,20 +61,8 @@ namespace Durin::VulkanRHI
 			}
 		}
 
-		auto AccessStage(ERHIAccess Access) -> vk::PipelineStageFlags
-		{
-			return MapVulkanResourceState(Access).LegacyStageMask;
-		}
-
-		auto AccessMask(ERHIAccess Access) -> vk::AccessFlags
-		{
-			return MapVulkanResourceState(Access).LegacyAccessMask;
-		}
-
 		auto MakeAttachment(const FRHIAttachmentLayout& Layout, bool bFallback = false) -> vk::AttachmentDescription
 		{
-			// Only the native image layout changes. Pipeline-compatible subpass dependencies
-			// still come from the original attachment access contract.
 			auto ImageLayout = [bFallback](ERHITextureLayout Value) {
 				return bFallback && Value == ERHITextureLayout::Present ? vk::ImageLayout::eGeneral : ToVulkanLayout(Value);
 			};
@@ -90,14 +77,6 @@ namespace Durin::VulkanRHI
 				.setFinalLayout(ImageLayout(Layout.FinalLayout));
 		}
 
-		auto AccumulateAccess(const FRHIAttachmentLayout& Attachment, vk::PipelineStageFlags& InitialStages, vk::AccessFlags& InitialAccess,
-			vk::PipelineStageFlags& FinalStages, vk::AccessFlags& FinalAccess) -> void
-		{
-			InitialStages |= AccessStage(Attachment.InitialAccess);
-			InitialAccess |= AccessMask(Attachment.InitialAccess);
-			FinalStages |= AccessStage(Attachment.FinalAccess);
-			FinalAccess |= AccessMask(Attachment.FinalAccess);
-		}
 	}
 
 	FVulkanRenderPassKey::FVulkanRenderPassKey(const FRHIRenderTargetLayout& InLayout, uint32 InFallbackAttachments)
@@ -131,10 +110,6 @@ namespace Durin::VulkanRHI
 		ColorReferences.reserve(Key.Layout.NumColorRenderTargets);
 		ResolveReferences.reserve(Key.Layout.NumColorRenderTargets);
 
-		vk::PipelineStageFlags InitialStages{};
-		vk::AccessFlags InitialAccess{};
-		vk::PipelineStageFlags FinalStages{};
-		vk::AccessFlags FinalAccess{};
 		vk::PipelineStageFlags SubpassStages{};
 		vk::AccessFlags SubpassAccess{};
 
@@ -143,7 +118,6 @@ namespace Durin::VulkanRHI
 			const auto& Color = Key.Layout.ColorAttachments[Index];
 			ColorReferences.emplace_back(static_cast<uint32>(Attachments.size()), vk::ImageLayout::eColorAttachmentOptimal);
 			Attachments.push_back(MakeAttachment(Color.RenderTarget, (Key.FallbackAttachments & (1u << (2 * Index))) != 0));
-			AccumulateAccess(Color.RenderTarget, InitialStages, InitialAccess, FinalStages, FinalAccess);
 			SubpassStages |= vk::PipelineStageFlagBits::eColorAttachmentOutput;
 			SubpassAccess |= vk::AccessFlagBits::eColorAttachmentRead | vk::AccessFlagBits::eColorAttachmentWrite;
 
@@ -151,7 +125,6 @@ namespace Durin::VulkanRHI
 			{
 				ResolveReferences.emplace_back(static_cast<uint32>(Attachments.size()), vk::ImageLayout::eColorAttachmentOptimal);
 				Attachments.push_back(MakeAttachment(Color.ResolveTarget, (Key.FallbackAttachments & (2u << (2 * Index))) != 0));
-				AccumulateAccess(Color.ResolveTarget, InitialStages, InitialAccess, FinalStages, FinalAccess);
 			}
 			else
 			{
@@ -166,10 +139,8 @@ namespace Durin::VulkanRHI
 			DepthReference = vk::AttachmentReference(static_cast<uint32>(Attachments.size()), bReadOnly
 				? vk::ImageLayout::eDepthStencilReadOnlyOptimal : vk::ImageLayout::eDepthStencilAttachmentOptimal);
 			Attachments.push_back(MakeAttachment(Key.Layout.DepthStencilAttachment));
-			AccumulateAccess(Key.Layout.DepthStencilAttachment, InitialStages, InitialAccess, FinalStages, FinalAccess);
 			SubpassStages |= vk::PipelineStageFlagBits::eEarlyFragmentTests | vk::PipelineStageFlagBits::eLateFragmentTests;
-			SubpassAccess |= vk::AccessFlagBits::eDepthStencilAttachmentRead;
-			if (!bReadOnly) SubpassAccess |= vk::AccessFlagBits::eDepthStencilAttachmentWrite;
+			SubpassAccess |= vk::AccessFlagBits::eDepthStencilAttachmentRead | vk::AccessFlagBits::eDepthStencilAttachmentWrite;
 		}
 
 		AttachmentCount = static_cast<uint32>(Attachments.size());
@@ -184,16 +155,18 @@ namespace Durin::VulkanRHI
 			Subpass.setPDepthStencilAttachment(&DepthReference);
 		}
 
-		if (!InitialStages) InitialStages = vk::PipelineStageFlagBits::eTopOfPipe;
-		if (!FinalStages) FinalStages = vk::PipelineStageFlagBits::eBottomOfPipe;
+		// Dependencies participate in Vulkan render-pass compatibility. A PSO is reused across
+		// load/store and layout variants, including passes whose external producer or consumer differs.
+		const auto ExternalStages = vk::PipelineStageFlagBits::eAllCommands;
+		const auto ExternalAccess = vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite;
 		std::array<vk::SubpassDependency, 2> Dependencies;
 		Dependencies[0].setSrcSubpass(VK_SUBPASS_EXTERNAL).setDstSubpass(0)
-			.setSrcStageMask(InitialStages).setDstStageMask(SubpassStages)
-			.setSrcAccessMask(InitialAccess).setDstAccessMask(SubpassAccess)
+			.setSrcStageMask(ExternalStages).setDstStageMask(SubpassStages)
+			.setSrcAccessMask(ExternalAccess).setDstAccessMask(SubpassAccess)
 			.setDependencyFlags(vk::DependencyFlagBits::eByRegion);
 		Dependencies[1].setSrcSubpass(0).setDstSubpass(VK_SUBPASS_EXTERNAL)
-			.setSrcStageMask(SubpassStages).setDstStageMask(FinalStages)
-			.setSrcAccessMask(SubpassAccess).setDstAccessMask(FinalAccess)
+			.setSrcStageMask(SubpassStages).setDstStageMask(ExternalStages)
+			.setSrcAccessMask(SubpassAccess).setDstAccessMask(ExternalAccess)
 			.setDependencyFlags(vk::DependencyFlagBits::eByRegion);
 
 		vk::RenderPassCreateInfo CreateInfo;
@@ -265,7 +238,7 @@ namespace Durin::VulkanRHI
 	}
 
 	auto FVulkanRenderPassManager::BeginRenderPass(FVulkanCommandListContext&, FVulkanDevice&, FVulkanCommandBuffer* CmdBuffer,
-		const FRHIRenderPassInfo& RPInfo, FVulkanRenderPass* RenderPass, FVulkanFramebuffer* Framebuffer, FName DebugName) -> void
+		const FRHIRenderPassInfo& RPInfo, FVulkanRenderPass* RenderPass, FVulkanFramebuffer* Framebuffer, FName DebugName, vk::SubpassContents Contents) -> void
 	{
 		std::vector<vk::ClearValue> ClearValues(RenderPass->GetAttachmentCount());
 		uint32 AttachmentIndex = 0;
@@ -285,7 +258,7 @@ namespace Durin::VulkanRHI
 			check(Clear.Binding == EClearBinding::DepthStencil);
 			ClearValues[AttachmentIndex].setDepthStencil({Clear.ClearValue.DSValue.Depth, Clear.ClearValue.DSValue.Stencil});
 		}
-		CmdBuffer->BeginRenderPass(RenderPass, Framebuffer, ClearValues, DebugName);
+		CmdBuffer->BeginRenderPass(RenderPass, Framebuffer, ClearValues, DebugName, Contents);
 	}
 
 	auto FVulkanRenderPassManager::EndRenderPass(FVulkanCommandBuffer* InCmdBuffer) -> void

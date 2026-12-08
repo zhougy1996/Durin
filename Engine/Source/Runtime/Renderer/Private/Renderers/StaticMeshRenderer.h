@@ -73,6 +73,7 @@ namespace Durin
 			FRHICommandListImmediate& CommandList,
 			FResolvedStaticMeshView& ResolvedView,
 			const FSceneView& View,
+			FRHIParallelRenderPassRef CompletePass,
 			const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs = {}
 		) -> void;
 		auto ReleaseResources_RenderThread() -> void;

@@ -144,6 +144,11 @@ namespace Durin
 		auto AddRasterPass(std::string_view Name, const TRDGParametersRef<ParameterStruct>& Parameters,
 			ExecuteFunction&& ExecuteCallback, const FRDGRasterPassOptions& Options = {}) -> FRDGPassHandle;
 
+		// The callback owns a complete raster pass and inserts its children on the unopened list.
+		template<typename ParameterStruct, typename ExecuteFunction>
+		auto AddParallelRasterPass(std::string_view Name, const TRDGParametersRef<ParameterStruct>& Parameters,
+			ExecuteFunction&& Execute, FRDGRasterPassOptions Options) -> FRDGPassHandle;
+
 		// Building only: Producer must precede Consumer in this builder. Retaining
 		// Consumer retains Producer. Invalid handles and backward dependencies are fatal here.
 		RENDERCORE_API auto AddPassDependency(FRDGPassHandle Producer,
@@ -255,6 +260,7 @@ namespace Durin
 		struct FExecutionContext;
 		RENDERCORE_API auto RegisterUniformBuffer(const void* Data, const FRDGParametersMetadata& Type) -> void;
 		auto AcquireResource(FExecutionContext& Context, uint32 ResourceId) -> void;
+		auto ResolveRasterPassInfo(uint32 Index) -> FRHIRenderPassInfo;
 		auto BeginRasterPass(FRHICommandList& Commands, uint32 Index) -> void;
 		auto AcquireBacking(FExecutionContext& Context, const FRDGAllocationRequest& Request) -> void;
 		auto ReleaseResource(FExecutionContext& Context, uint32 ResourceId) -> void;
@@ -287,7 +293,7 @@ namespace Durin
 			ERDGPassType Type,
 			const FRDGParameterLayout* Layout, void* Parameters, size_t AllocationIndex,
 			std::shared_ptr<void> Lifetime,
-			FRDGPassExecute ParameterizedExecute, FRDGRecordingPassExecute RecordingExecute = {})
+			FRDGPassExecute ParameterizedExecute, FRDGRecordingPassExecute RecordingExecute = {}, FRDGParallelRasterExecute ParallelExecute = {})
 			-> FRDGPassHandle;
 		// Validates test authority once and appends a complete texture declaration.
 		auto DeclareTextureUse(FRDGPassHandle Pass, FRDGTextureRef Texture,

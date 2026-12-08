@@ -107,6 +107,7 @@ namespace Durin::RDGPrivate
 		std::vector<FGraphUse> Uses;
 		std::vector<uint32> Prerequisites;
 		FRDGPassExecute ParameterizedExecute;
+		FRDGParallelRasterExecute ParallelExecute;
 		FRDGRecordingPassExecute RecordingExecute;
 		// Nonzero only for owned upload helpers; declarations stay independently addressable.
 		uint64 BufferUploadBytes = 0;

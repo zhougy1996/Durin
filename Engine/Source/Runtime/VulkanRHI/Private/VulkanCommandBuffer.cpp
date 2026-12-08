@@ -28,12 +28,26 @@ namespace Durin::VulkanRHI
 		}
 	}
 
-	auto FVulkanCommandBuffer::Begin() -> void
+	auto FVulkanCommandBuffer::CheckRecordingThread() const -> void
+	{
+		if (Pool->GetLevel() == vk::CommandBufferLevel::eSecondary) require(IsExecutingRHICommands());
+		else CheckRHIExecutionThread();
+	}
+
+	auto FVulkanCommandBuffer::Begin(const vk::CommandBufferInheritanceInfo* Inheritance) -> void
 	{
 		CheckRHIExecutionThread();
 		check(State == EState::ReadyForBegin);
 		vk::CommandBufferBeginInfo BeginInfo;
+		if (Inheritance)
+			BeginInfo.setPInheritanceInfo(Inheritance).setFlags(vk::CommandBufferUsageFlagBits::eRenderPassContinue | vk::CommandBufferUsageFlagBits::eOneTimeSubmit);
 		Handle.begin(BeginInfo);
+		State = EState::IsInsideBegin;
+		InvalidateCachedState();
+	}
+
+	auto FVulkanCommandBuffer::InvalidateCachedState() -> void
+	{
 		RecordedPipelines = {};
 		RecordedVertexBuffers.clear();
 		RecordedIndexBuffer.reset();
@@ -46,12 +60,11 @@ namespace Durin::VulkanRHI
 			Binding.Sets.clear();
 			Binding.DynamicOffsets.clear();
 		}
-		State = EState::IsInsideBegin;
 	}
 
 	auto FVulkanCommandBuffer::BindPipeline(vk::PipelineBindPoint BindPoint, vk::Pipeline Pipeline) -> void
 	{
-		CheckRHIExecutionThread();
+		CheckRecordingThread();
 		check(State == EState::IsInsideBegin || State == EState::IsInsideRenderPass);
 		check(BindPoint == vk::PipelineBindPoint::eGraphics || BindPoint == vk::PipelineBindPoint::eCompute);
 		auto& Recorded = RecordedPipelines[BindPoint == vk::PipelineBindPoint::eGraphics ? 0 : 1];
@@ -64,7 +77,7 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCommandBuffer::BindVertexBuffer(uint32 Stream, vk::Buffer Buffer, vk::DeviceSize Offset) -> void
 	{
-		CheckRHIExecutionThread();
+		CheckRecordingThread();
 		check(State == EState::IsInsideBegin || State == EState::IsInsideRenderPass);
 		check(Stream < Device.GetGpuProperties().limits.maxVertexInputBindings);
 		if (RecordedVertexBuffers.size() <= Stream) RecordedVertexBuffers.resize(Stream + 1);
@@ -79,7 +92,7 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCommandBuffer::BindIndexBuffer(vk::Buffer Buffer, vk::DeviceSize Offset, vk::IndexType Type) -> void
 	{
-		CheckRHIExecutionThread();
+		CheckRecordingThread();
 		check(State == EState::IsInsideBegin || State == EState::IsInsideRenderPass);
 		const auto Binding = std::make_tuple(Buffer, Offset, Type);
 		if (RecordedIndexBuffer && *RecordedIndexBuffer == Binding) return;
@@ -93,7 +106,7 @@ namespace Durin::VulkanRHI
 		const vk::Rect2D& Scissor, float DepthBiasConstant, float DepthBiasClamp,
 		float DepthBiasSlope) -> void
 	{
-		CheckRHIExecutionThread();
+		CheckRecordingThread();
 		check(State == EState::IsInsideBegin || State == EState::IsInsideRenderPass);
 		if (!RecordedViewport || *RecordedViewport != Viewport)
 		{
@@ -117,7 +130,7 @@ namespace Durin::VulkanRHI
 		vk::PipelineLayout Layout, std::span<const vk::DescriptorSet> Sets,
 		std::span<const uint32> DynamicOffsets) -> void
 	{
-		CheckRHIExecutionThread();
+		CheckRecordingThread();
 		check(State == EState::IsInsideBegin || State == EState::IsInsideRenderPass);
 		check(BindPoint == vk::PipelineBindPoint::eGraphics || BindPoint == vk::PipelineBindPoint::eCompute);
 		auto& Binding = RecordedDescriptors[BindPoint == vk::PipelineBindPoint::eGraphics ? 0 : 1];
@@ -131,7 +144,7 @@ namespace Durin::VulkanRHI
 
 	auto FVulkanCommandBuffer::End() -> void
 	{
-		CheckRHIExecutionThread();
+		CheckRecordingThread();
 		if (State == EState::HasEnded)
 		{
 			return;
@@ -151,7 +164,7 @@ namespace Durin::VulkanRHI
 		AllocInfo
 			.setCommandPool(Pool->GetHandle())
 			.setCommandBufferCount(1)
-			.setLevel(vk::CommandBufferLevel::ePrimary);
+			.setLevel(Pool->GetLevel());
 
 		Handle = Device.GetHandle().allocateCommandBuffers(AllocInfo)[0];
 		Device.GetRHI().GetDebugUtils().NameObjectLazy(Handle,
@@ -191,7 +204,7 @@ namespace Durin::VulkanRHI
 		State = EState::Submitted;
 	}
 
-	auto FVulkanCommandBuffer::BeginRenderPass(FVulkanRenderPass* InRenderPass, FVulkanFramebuffer* InFramebuffer, std::span<const vk::ClearValue> InClearValues, FName DebugName) -> void
+	auto FVulkanCommandBuffer::BeginRenderPass(FVulkanRenderPass* InRenderPass, FVulkanFramebuffer* InFramebuffer, std::span<const vk::ClearValue> InClearValues, FName DebugName, vk::SubpassContents Contents) -> void
 	{
 		CheckRHIExecutionThread();
 		check(State == EState::IsInsideBegin);
@@ -205,7 +218,7 @@ namespace Durin::VulkanRHI
 			.setClearValues(InClearValues);
 
 		// Begin render pass
-		Handle.beginRenderPass(BeginInfo, vk::SubpassContents::eInline);
+		Handle.beginRenderPass(BeginInfo, Contents);
 		State = EState::IsInsideRenderPass;
 	}
 
@@ -239,8 +252,8 @@ namespace Durin::VulkanRHI
 		return State == EState::Submitted;
 	}
 
-	FVulkanCommandBufferPool::FVulkanCommandBufferPool(FVulkanDevice& InDevice)
-		: Device(InDevice)
+	FVulkanCommandBufferPool::FVulkanCommandBufferPool(FVulkanDevice& InDevice, vk::CommandBufferLevel InLevel)
+		: Level(InLevel), Device(InDevice)
 	{
 	}
 

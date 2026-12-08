@@ -247,7 +247,8 @@ namespace Durin::VulkanRHI
 		auto GetPeakAllocatedSets() const -> uint32 { return PeakAllocatedDescriptorSets; }
 		auto GetDescriptorCapacity(vk::DescriptorType Type) const -> uint32;
 		auto CanAllocate(const FVulkanDescriptorRequirements& Requirements) const -> bool;
-		auto CommitAllocation(const FVulkanDescriptorRequirements& Requirements) -> void;
+		auto AllocateSets(std::span<const vk::DescriptorSetLayout> Layouts,
+			const FVulkanDescriptorRequirements& Requirements) -> std::vector<vk::DescriptorSet>;
 		auto Reset() -> void;
 
 	private:

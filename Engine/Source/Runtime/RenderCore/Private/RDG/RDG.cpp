@@ -612,7 +612,7 @@ namespace Durin
 		ERDGPassType Type,
 		const FRDGParameterLayout* Layout, void* Parameters, size_t AllocationIndex,
 		std::shared_ptr<void> Lifetime,
-		FRDGPassExecute ParameterizedExecute, FRDGRecordingPassExecute RecordingExecute)
+		FRDGPassExecute ParameterizedExecute, FRDGRecordingPassExecute RecordingExecute, FRDGParallelRasterExecute ParallelExecute)
 		-> FRDGPassHandle
 	{
 		RequireBuilding();
@@ -622,6 +622,7 @@ namespace Durin
 			.Name = State->Qualify(Name),
 			.Type = Type,
 			.ParameterizedExecute = std::move(ParameterizedExecute),
+			.ParallelExecute = std::move(ParallelExecute),
 			.RecordingExecute = std::move(RecordingExecute),
 			.ParameterLayout = Layout,
 			.Parameters = Parameters};

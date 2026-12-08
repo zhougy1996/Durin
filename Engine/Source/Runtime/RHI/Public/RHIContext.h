@@ -19,6 +19,10 @@ namespace Durin
 	class FRHIGPUTimingQuery;
 	class FRHIQueueTransfer;
 
+	// Per-execution platform data shared by the begin, child translation and end.
+	struct FRHIParallelRenderPassState { virtual ~FRHIParallelRenderPassState() = default; };
+	struct IRHIPlatformCommandList { virtual ~IRHIPlatformCommandList() = default; };
+
 	// Defines the backend command-recording operations consumed by RHI command lists.
 	class IRHICommandContext
 	{
@@ -112,5 +116,11 @@ namespace Durin
 		}
 		virtual auto RHIDispatchIndirect(FRHIBuffer*, uint64) -> void
 		{ checkf(false, "This RHI context does not support indirect dispatch."); }
+		// A null result leaves the parent untouched so the executor can begin a serial pass.
+		virtual auto RHIBeginParallelRenderPass(const FRHIRenderPassInfo&, FName)
+			-> std::unique_ptr<FRHIParallelRenderPassState> { return {}; }
+		virtual auto RHIEndParallelRenderPass(FRHIParallelRenderPassState&,
+			std::span<std::unique_ptr<IRHIPlatformCommandList>>) -> void { require(false); }
+
 	};
 }

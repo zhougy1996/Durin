@@ -7,6 +7,7 @@
 #include "ApplicationCoreGlobals.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
+#include "Threading/TaskRuntime.h"
 #include "SlangShaderCompiler.h"
 #include "VulkanDynamicRHI.h"
 #include "VulkanDevice.h"
@@ -178,6 +179,10 @@ namespace Durin::VulkanRHI
 
 	TEST_F(FVulkanPublicRHIConformanceTests, DescriptorSetsReuseCommonStateAcrossMaterialAndCompatiblePipelineChanges)
 	{
+		const bool bStartScheduler = !IsTaskSchedulerRunning();
+		if (bStartScheduler) ASSERT_TRUE(InitializeTaskScheduler(2));
+		struct FStopScheduler { bool Own; ~FStopScheduler() { if (Own) ShutdownTaskScheduler(); } } Stop{bStartScheduler};
+		ASSERT_GE(GetTaskSchedulerWorkerCount(), 2u);
 		const auto ShaderPath = std::filesystem::path(DURIN_TEST_DATA_DIR) / "RecoverableResourceFactories.slang";
 		FShaderCompileOptions Options;
 		Options.EntryPoints = {"VertexMain", "FragmentFrequencyMain", "FragmentFrequencyAlternateMain"};
@@ -342,6 +347,38 @@ namespace Durin::VulkanRHI
 						});
 						EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations, 5u + Index * 3u);
 					}
+					// Child A covers the whole target, B only the right half. Reverse their
+					// input order on the second pass so both geometry and overlap are observable.
+					for (bool Reverse : {false, true})
+					{
+						const auto Before = Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations;
+						auto Info = std::make_shared<FRHIParallelRenderPassInfo>(Pass, "SecondaryDraws");
+						FRHICommandList::FChildren Children;
+						for (auto& Material : {Red, Green})
+						{
+							auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Info));
+							Child.SetGraphicsPipelineState(*Pipeline);
+							Child.SetViewport(0, 0, 0, 8, 8, 1);
+							if (Material == Green) Child.SetScissor(4, 0, 4, 8);
+							Child.SetPreparedShaderParameters(Common);
+							Child.SetPreparedShaderParameters(Material);
+							Child.Draw({.VertexCount = 3});
+							Child.FinishRecording();
+						}
+						if (Reverse) std::ranges::reverse(Children);
+						Commands.InsertParallelRenderPass(std::move(Info), std::move(Children));
+						ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
+						ASSERT_EQ(Pixels.size(), 256u);
+						const size_t Left = (4 * 8 + 2) * 4, Right = (4 * 8 + 6) * 4;
+						EXPECT_EQ(Pixels[Left], std::byte{255});
+						EXPECT_EQ(Pixels[Left + 1], std::byte{0});
+						EXPECT_EQ(Pixels[Right], Reverse ? std::byte{255} : std::byte{0});
+						EXPECT_EQ(Pixels[Right + 1], Reverse ? std::byte{0} : std::byte{255});
+						GCommandListExecutor.ExecuteSynchronousOperation(false, [&] { Snapshot = GDynamicRHI->RHIGetDiagnosticSnapshot(); });
+						// Three independently allocated descriptor sets on each secondary. Serial fallback shares them.
+						EXPECT_EQ(Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations - Before, 6u);
+					}
+
 
 				}
 				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThreadFlushResources);

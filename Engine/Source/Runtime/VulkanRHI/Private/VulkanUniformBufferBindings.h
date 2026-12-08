@@ -13,9 +13,9 @@ namespace Durin::VulkanRHI
 	{
 	public:
 		auto Update(std::span<const FRHIShaderParameterResource> Parameters) -> void;
-		auto Resolve()
+		auto Resolve(bool bPrepared = false)
 			-> std::vector<FRHIShaderParameterResource>;
-		auto PrepareForUse(FVulkanCommandListContext& Context, ERHIPipeline Pipeline) -> void;
+		auto PrepareForUse(FVulkanCommandListContext& Context, ERHIPipeline Pipeline, bool bPrepared = false) -> void;
 		auto Clear() -> void { Bindings.clear(); }
 	private:
 		struct FBinding
