@@ -7494,7 +7494,7 @@ TEST(FPackageAssetTests, AsyncSaveRejectsChangedDestinationAndStagedClosureFiles
 		auto Changed = bBulk ? Bulk : Main;
 		if (bStage)
 		{
-			const auto Prefix = Changed.filename().string() + ".save-";
+			const auto Prefix = Changed.filename().string() + ".package-save-";
 			std::filesystem::path Stage;
 			for (const auto& Entry : std::filesystem::directory_iterator(Main.parent_path()))
 				if (Entry.path().filename().string().starts_with(Prefix))

@@ -133,6 +133,25 @@ namespace Durin
 			Files.push_back({{Destination, MainPrefix + ".stage.tmp", MainPrefix + ".backup.tmp"}, MainStamp, std::move(Bytes)});
 			return GetFilePackageWriter()->Begin(std::move(Files));
 		}
+		auto EncodeAssetSave(DPackage* Package, const FPackagePath& Path, const FAssetPackageSaveArgs& Args,
+			const std::filesystem::path& Destination, AssetPrivate::FAssetPackageEncodedClosure& Closure,
+			std::vector<FObjectKey>& DiskExports, FAssetPackageHeader& Header) -> std::optional<UnifiedError::FError>
+		{
+			FAssetPackageSerializationOptions Serialization; Serialization.Mode = Args.Mode;
+			if (auto Result = AssetPrivate::EncodeAssetPackageClosure(Package, Closure, {.Serialization = Serialization, .OutExports = &DiskExports}); !Result)
+				return ObjectPackage::ToError(Result);
+			// The codec validates the closure. Capture its canonical header once;
+			// publication never rebuilds metadata from mutable live objects.
+			const AssetPrivate::FAssetPackageReadContext Context{
+				.PackageBytes = Closure.PackageBytes, .BulkBytes = Closure.BulkBytes,
+				.PackagePath = Path, .PhysicalPackageBytes = Closure.PackageBytes.size()};
+			if (auto Result = AssetPrivate::FindAssetPackageWriter(OrdinaryAssetPackageWriterVersion)
+				->ReadHeader(Context, Header); !Result) return std::move(Result.error());
+			if (Package->GetPackagePathIdentity() != Header.PackagePath
+				|| GetPhysicalPath(Header.PackagePath) != Destination.generic_string())
+				return UnifiedError::FError{AssetLoadErrors::StaleData, "Package or destination changed during capture."};
+			return {};
+		}
 		// Snapshot by value: callers may pass the package's mutable identity member.
 		auto PreparePackageSave(DPackage* Package, const FPackagePath Path,
 			const FAssetPackageSaveArgs& Args, FPreparedPackageSave& Out) -> std::expected<void, UnifiedError::FError>
@@ -154,22 +173,10 @@ namespace Durin
 				|| !FFilePublicationStamp::Inspect(Companion, BulkStamp, &InspectionError))
 				return std::unexpected(ToError(*InspectionError));
 			AssetPrivate::FAssetPackageEncodedClosure Closure;
-			FAssetPackageSerializationOptions Serialization; Serialization.Mode = Args.Mode;
 			Prepared.bClearDirtyOnCommit = !Args.bKeepDirty;
-			if (auto Result = AssetPrivate::EncodeAssetPackageClosure(Package, Closure, {.Serialization = Serialization, .OutExports = &Prepared.DiskExports}); !Result)
-				return std::unexpected(ObjectPackage::ToError(Result));
-			// The codec validates the closure. Capture its canonical header once;
-			// publication never rebuilds metadata from mutable live objects.
-			const AssetPrivate::FAssetPackageReadContext Context{
-				.PackageBytes = Closure.PackageBytes, .BulkBytes = Closure.BulkBytes,
-				.PackagePath = Path, .PhysicalPackageBytes = Closure.PackageBytes.size()};
-			if (auto Result = AssetPrivate::FindAssetPackageWriter(OrdinaryAssetPackageWriterVersion)
-				->ReadHeader(Context, Prepared.Header); !Result) return Result;
-			if (Package->GetPackagePathIdentity() != Prepared.Header.PackagePath
-				|| GetPhysicalPath(Prepared.Header.PackagePath) != Prepared.Destination.generic_string())
-				return Error(AssetLoadErrors::StaleData, "Package or destination changed during capture.");
+			if (auto Error = EncodeAssetSave(Package, Path, Args, Prepared.Destination, Closure, Prepared.DiskExports, Prepared.Header))
+				return std::unexpected(std::move(*Error));
 			Prepared.MainDigest = FXxHash128::HashBuffer(Closure.PackageBytes);
-			Prepared.DetachedBytes = Closure.PackageBytes.size() + Closure.BulkBytes.size();
 			Prepared.Write = BeginAssetWrite(Prepared.Destination, std::move(Closure.PackageBytes), std::move(Closure.BulkBytes),
 				MainStamp, BulkStamp);
 			Out = std::move(Prepared);
@@ -193,128 +200,87 @@ namespace Durin
 		}
 	}
 
-	class FProtectedAssetSave
-	{
-	public:
-		static auto Begin(DPackage*, std::optional<UnifiedError::FError>*, const FAssetPackageSaveArgs&) -> std::shared_ptr<FProtectedAssetSave>;
-		~FProtectedAssetSave() { check(IsInGameThread()); }
-		auto OnWriteSubmitted() -> void
-		{
-			if (Prepared.bClearDirtyOnCommit)
-			{
-				bRestoreDirtyOnFailure = Prepared.Package->IsDirty();
-				Prepared.Package->ClearDirty();
-				Prepared.bClearDirtyOnCommit = false;
-			}
-		}
-		auto FinishAsync() -> FSavePackageResult
-		{
-			auto Result = Complete();
-			if (bRestoreDirtyOnFailure && !IsPackageSaveCommitted(Result))
-				Prepared.Package->SetDirtyFlag(true);
-			return Result;
-		}
-		auto Stage() -> void;
-		auto Complete() -> FSavePackageResult;
-		auto GetDetachedBytes() const -> uint64;
-	private:
-		FProtectedAssetSave() = default;
-		FPreparedPackageSave Prepared;
-		FSaveParticipants Participants;
-		AssetPrivate::FPackageSaveCommitContext CommitContext;
-		std::optional<UnifiedError::FError> StagingError;
-		std::optional<FSavePackageResult> CachedResult;
-		bool bCommitting = false;
-		bool bRestoreDirtyOnFailure = false;
-	};
-
-	auto FProtectedAssetSave::Begin(DPackage* Package, std::optional<UnifiedError::FError>* OutError, const FAssetPackageSaveArgs& Args)
-		-> std::shared_ptr<FProtectedAssetSave>
-	{
-		if (OutError) OutError->reset();
-		check(IsInGameThread());
-		if (!IsTaskSchedulerRunning() || !FAssetRuntimeState::Get().IsAcceptingRequests())
-		{
-			if (OutError) *OutError = UnifiedError::FError{AssetWriteErrors::StaleData, "Asset saves are not accepting asynchronous work."};
-			return {};
-		}
-		if (!Package || !Package->IsAssetPackage() || Package->IsGraphPrivate())
-		{
-			if (OutError) *OutError = UnifiedError::FError{AssetWriteErrors::InvalidData, "Async save requires a loaded asset package."};
-			return {};
-		}
-		if (auto Guard = AssetPrivate::FAssetLiveLoadGuard::Check("save", ""); !Guard)
-		{ if (OutError) *OutError = Guard.error(); return {}; }
-		if (FAssetRuntimeState::Get().GetRuntimeConfiguration().IsCooked())
-		{ if (OutError) *OutError = UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, "Cooked packages cannot be saved."}; return {}; }
-		auto Operation = std::shared_ptr<FProtectedAssetSave>(new FProtectedAssetSave());
-		auto& Data = *Operation;
-		Data.CommitContext.Fault = Testing::CapturePackageSaveFault();
-		FPackagePath Path;
-		if (!FPackagePath::TryCreate(Package->GetPackagePath(), Path))
-		{ if (OutError) *OutError = UnifiedError::FError{AssetWriteErrors::InvalidPath, "Invalid package path."}; return {}; }
-		if (FindResidentPackage(Path) != Package)
-		{ if (OutError) *OutError = UnifiedError::FError{AssetWriteErrors::StaleData, "Package destination is unavailable."}; return {}; }
-		if (auto Prepared = PreparePackageSave(Package, Path, Args, Data.Prepared); !Prepared)
-		{ if (OutError) *OutError = std::move(Prepared.error()); return {}; }
-
-		Data.Participants.emplace(Path, FindPackageExact(Path).Data);
-		for (const auto& Dependency : Data.Prepared.Header.Dependencies)
-			Data.Participants.emplace(Dependency, FindPackageExact(Dependency).Data);
-		return Operation;
-	}
-
-	auto FProtectedAssetSave::Stage() -> void
-	{
-		if (auto Staged = Prepared.Write->Stage(); !Staged)
-			StagingError = std::move(Staged.error());
-	}
-	auto FProtectedAssetSave::GetDetachedBytes() const -> uint64 { return Prepared.DetachedBytes; }
-	auto FProtectedAssetSave::Complete() -> FSavePackageResult
-	{
-		check(IsInGameThread());
-		auto& Data = *this;
-		if (Data.CachedResult) return *Data.CachedResult;
-		if (Data.bCommitting) return WriteFailure(AssetWriteErrors::StaleData, "Save publication is already running.");
-		if (Data.StagingError) return *(Data.CachedResult = FSavePackageResult{.Error = Data.StagingError});
-		const bool ParticipantsChanged = SaveParticipantsChanged(Data.Participants, Data.Prepared.Header.PackagePath);
-		if (FindResidentPackage(Data.Prepared.Header.PackagePath) != Data.Prepared.Package.Get()
-			|| Data.Prepared.Package->GetPackagePath() != Data.Prepared.Header.PackagePath.GetView()
-			|| ParticipantsChanged
-			|| GetPhysicalPath(Data.Prepared.Header.PackagePath) != Data.Prepared.Destination.generic_string())
-			return *(Data.CachedResult = WriteFailure(AssetWriteErrors::StaleData,
-				"Asset or destination changed while saving; retry the current version."));
-		Data.bCommitting = true;
-		try
-		{
-			Data.CachedResult = CommitPreparedPackageSave(Data.Prepared, Data.CommitContext, CaptureAssetRegistryPublication());
-		}
-		catch (const std::exception& Error)
-		{
-			Data.CachedResult = FSavePackageResult{.Error = UnifiedError::FError{AssetWriteErrors::IoError, Error.what()},
-				.Effect = ESavePackageEffect::ContentUncertain};
-		}
-		Data.bCommitting = false;
-		return *Data.CachedResult;
-	}
-
 	auto SavePackageAsync(DPackage* Package, const FAssetPackageSaveArgs& Args) -> Tasks::TTask<FSavePackageResult>
 	{
-		if (auto Admission = PackageSavePrivate::CheckAsyncAdmission(); !Admission)
-			return Tasks::MakeCompletedTask(FSavePackageResult{.Error = std::move(Admission.error())});
-		std::optional<UnifiedError::FError> Error;
-		auto Operation = FProtectedAssetSave::Begin(Package, &Error, Args);
-		if (!Operation) return Tasks::MakeCompletedTask(FSavePackageResult{.Error = std::move(Error)});
-		auto Submitted = PackageSavePrivate::SubmitTypedAsyncSave<FSavePackageResult>(Operation->GetDetachedBytes(),
-			[Operation] { Operation->Stage(); },
-			[Operation]() mutable {
-				auto Result = Operation->FinishAsync();
-				Operation.reset();
-				return Result;
-			});
-		if (!Submitted) return Tasks::MakeCompletedTask(FSavePackageResult{.Error = std::move(Submitted.error())});
-		Operation->OnWriteSubmitted();
-		return std::move(*Submitted);
+		auto Reject = [](UnifiedError::FError Error) {
+			return Tasks::MakeCompletedTask(FSavePackageResult{.Error = std::move(Error)});
+		};
+		if (auto Ready = PackageSavePrivate::CheckAsyncAdmission(); !Ready) return Reject(std::move(Ready.error()));
+		if (!FAssetRuntimeState::Get().IsAcceptingRequests())
+			return Reject(UnifiedError::FError{AssetWriteErrors::StaleData, "Asset saves are not accepting asynchronous work."});
+		if (!Package || !Package->IsAssetPackage() || Package->IsGraphPrivate())
+			return Reject(UnifiedError::FError{AssetWriteErrors::InvalidData, "Async save requires a loaded asset package."});
+		if (auto Guard = AssetPrivate::FAssetLiveLoadGuard::Check("save", ""); !Guard) return Reject(std::move(Guard.error()));
+		if (FAssetRuntimeState::Get().GetRuntimeConfiguration().IsCooked())
+			return Reject(UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, "Cooked packages cannot be saved."});
+		const auto Path = Package->GetPackagePathIdentity();
+		if (FindResidentPackage(Path) != Package)
+			return Reject(UnifiedError::FError{AssetWriteErrors::StaleData, "Package destination is unavailable."});
+		if (auto Ready = AssetPrivate::ValidatePackageSaveAdmission(Path); !Ready) return Reject(std::move(Ready.error()));
+		if (!Package->IsFullyLoaded()) return Reject(UnifiedError::FError{AssetLoadErrors::InUse, "Load the complete package before saving its exports."});
+		struct FAssetPublication
+		{
+			FAssetPackageHeader Header;
+			std::filesystem::path Destination;
+			FSaveParticipants Participants;
+			AssetPrivate::FPackageSaveCommitContext Commit;
+			FAssetRegistryPublication Expected;
+			bool bRestoreDirtyOnFailure = false;
+		};
+		auto State = std::make_shared<FAssetPublication>();
+		State->Destination = GetPhysicalPath(Path);
+		if (State->Destination.empty()) return Reject(UnifiedError::FError{AssetLoadErrors::InvalidPath, "Cannot resolve package destination."});
+		State->Commit.Fault = Testing::CapturePackageSaveFault();
+		FSavePackageContext Context;
+		Context.Options.Destination = State->Destination;
+		Context.Options.bKeepDirty = true; // The asset save acknowledges this snapshot at submission.
+		FStagedPackageSavePolicy Policy;
+		Policy.Encode = [Package, Path, Args, State](FByteBuffer& Bytes, FByteBuffer& Bulk, std::vector<FObjectKey>& Exports)
+			-> std::optional<UnifiedError::FError> {
+			AssetPrivate::FAssetPackageEncodedClosure Closure;
+			if (auto Error = EncodeAssetSave(Package, Path, Args, State->Destination, Closure, Exports, State->Header)) return Error;
+			Bytes = std::move(Closure.PackageBytes);
+			Bulk = std::move(Closure.BulkBytes);
+			State->Participants.emplace(Path, FindPackageExact(Path).Data);
+			for (const auto& Dependency : State->Header.Dependencies)
+				State->Participants.emplace(Dependency, FindPackageExact(Dependency).Data);
+			return {};
+		};
+		if (!Args.bKeepDirty)
+		{
+			Policy.OnSubmitted = [Package, State] {
+				State->bRestoreDirtyOnFailure = Package->IsDirty();
+				Package->ClearDirty();
+			};
+		}
+		Policy.BeforeCommit = [Package, Path, State]() -> std::optional<UnifiedError::FError> {
+			if (FindResidentPackage(Path) != Package || Package->GetPackagePathIdentity() != Path
+				|| SaveParticipantsChanged(State->Participants, Path) || GetPhysicalPath(Path) != State->Destination.generic_string())
+				return UnifiedError::FError{AssetWriteErrors::StaleData, "Asset or destination changed while saving; retry the current version."};
+			State->Expected = CaptureAssetRegistryPublication();
+			return AssetPrivate::ValidateAssetCommit(Package, State->Header, State->Commit);
+		};
+		return Context.SaveAsync(Package, std::move(Policy), [Package, State](FStagedPackageSaveResult Result) {
+			FSavePackageResult Outcome;
+			if (!Result.Stamp.Exists)
+				Outcome = ToSavePackageResult(std::move(Result.Write));
+			else
+			{
+				try
+				{
+					auto Registry = AssetPrivate::PublishSavedPackage(Package, State->Header, State->Destination,
+						State->Commit, State->Expected, Result.Stamp);
+					Outcome = AssetPrivate::FinishAssetPublication(std::move(Registry), std::move(Result.Write));
+				}
+				catch (const std::exception& Error)
+				{
+					Outcome = {.Error = UnifiedError::FError{AssetWriteErrors::IoError, Error.what()},
+						.Effect = ESavePackageEffect::ContentUncertain};
+				}
+			}
+			if (State->bRestoreDirtyOnFailure && !IsPackageSaveCommitted(Outcome)) Package->SetDirtyFlag(true);
+			return Outcome;
+		});
 	}
 
 	auto SavePackages(

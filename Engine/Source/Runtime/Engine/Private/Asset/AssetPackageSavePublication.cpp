@@ -53,7 +53,6 @@ namespace Durin::AssetPrivate
 	namespace
 	{
 		auto Error(Durin::UnifiedError::FErrorId Id, std::string Message) -> std::expected<void, Durin::UnifiedError::FError> { return std::unexpected(Durin::UnifiedError::FError{Id, std::move(Message)}); }
-		auto WriteFailure(UnifiedError::FErrorId Code, std::string Message) -> FSavePackageResult { return {.Error = UnifiedError::FError{Code, std::move(Message)}}; }
 
 		auto ValidatePackageWriteAdmission(const FPackagePath& Path) -> std::expected<void, UnifiedError::FError>
 		{
@@ -83,24 +82,7 @@ namespace Durin::AssetPrivate
 					Existing->FormatVersion,
 					OrdinaryAssetPackageWriterVersion));
 		}
-		auto RollbackAssetWrite(IPackageWriteOperation& Write, FSavePackageResult Failure) -> FSavePackageResult
-		{
-			auto Restored = Write.Rollback();
-			auto Rollback = ToSavePackageResult(Restored);
-			if (Restored.State == EPackageWriteState::RecoveryRequired)
-			{
-				Failure.Effect = Rollback.Effect;
-				if (Rollback.Error)
-				{
-					Failure.Error->PushContext("rollback domain", Rollback.Error->GetDomain())
-						.PushContext("rollback code", Rollback.Error->GetCode())
-						.PushContext("rollback message", Rollback.Error->GetMessage());
-					for (const auto& Context : Rollback.Error->GetContexts())
-						Failure.Error->PushContext("rollback " + Context.Key, Context.Value);
-				}
-			}
-			return Failure;
-		}
+
 	}
 
 	auto ValidatePackageSaveAdmission(const FPackagePath& Path) -> std::expected<void, UnifiedError::FError>
@@ -109,61 +91,60 @@ namespace Durin::AssetPrivate
 		return ValidateSaveVersion(Path);
 	}
 
-	auto CommitPreparedPackageSave(const FPreparedPackageSave& Prepared,
-		const FPackageSaveCommitContext& Context,
-		const FAssetRegistryPublication& Expected) -> FSavePackageResult
+	auto ValidateAssetCommit(DPackage* Package, const FAssetPackageHeader& Header,
+		const FPackageSaveCommitContext& Context) -> std::optional<UnifiedError::FError>
 	{
-		DPackage* Package = Prepared.Package.Get();
-		const auto& Path = Prepared.Header.PackagePath;
-		if (auto Guard = AssetPrivate::FAssetLiveLoadGuard::Check("save", ""); !Guard) return {.Error = Guard.error()};
+		const auto& Path = Header.PackagePath;
+		if (auto Guard = AssetPrivate::FAssetLiveLoadGuard::Check("save", ""); !Guard) return std::move(Guard.error());
 		if (FAssetRuntimeState::Get().GetRuntimeConfiguration().IsCooked())
-			return WriteFailure(AssetWriteErrors::ReadOnlyMode, "Cooked packages cannot be saved.");
-		if (auto Admission = ValidatePackageSaveAdmission(Path); !Admission) return FSavePackageResult{Admission.error()};
+			return UnifiedError::FError{AssetWriteErrors::ReadOnlyMode, "Cooked packages cannot be saved."};
+		if (auto Admission = ValidatePackageSaveAdmission(Path); !Admission) return std::move(Admission.error());
 		if (Package->GetPackagePathIdentity() != Path)
-			return WriteFailure(AssetWriteErrors::StaleData, "Package changed during save preparation.");
+			return UnifiedError::FError{AssetWriteErrors::StaleData, "Package changed during save preparation."};
 		if (Context.Fault)
 			for (auto Phase : {Testing::EPackageSaveFaultPoint::CreateDirectories, Testing::EPackageSaveFaultPoint::PublishCompanion,
 				Testing::EPackageSaveFaultPoint::StagePackage, Testing::EPackageSaveFaultPoint::PublishPackage})
-				if ((Phase != Testing::EPackageSaveFaultPoint::PublishCompanion || Prepared.Header.BulkSegmentExtent)
-					&& Context.Fault(Phase, Context.PackageIndex)) return WriteFailure(AssetWriteErrors::IoError, "Injected save publication failure.");
-		const auto& Header = Prepared.Header;
-		const auto& Destination = Prepared.Destination;
-		auto& Write = *Prepared.Write;
-		// Until physical commit succeeds, the writer owns failed-write cleanup.
-		if (auto Result = ToSavePackageResult(Write.Commit()); !Result) return Result;
-		FFilePublicationStamp Stamp;
-		std::optional<FFileSystemError> InspectionError;
-		if (!FFilePublicationStamp::Inspect(Destination, Stamp, &InspectionError))
-			return RollbackAssetWrite(Write, FSavePackageResult{.Error = ToError(*InspectionError)});
-		if (!Stamp.Exists)
-			return RollbackAssetWrite(Write, FSavePackageResult{.Error = UnifiedError::FError{AssetWriteErrors::StaleData, "Committed package disappeared."}});
-		if (Prepared.bClearDirtyOnCommit) Package->ClearDirty();
-		OnPackageSaved().Broadcast(*Package);
+				if ((Phase != Testing::EPackageSaveFaultPoint::PublishCompanion || Header.BulkSegmentExtent)
+					&& Context.Fault(Phase, Context.PackageIndex)) return UnifiedError::FError{AssetWriteErrors::IoError, "Injected save publication failure."};
+		return {};
+	}
+	auto PublishSavedPackage(DPackage* Package, const FAssetPackageHeader& Header, const std::filesystem::path& Destination,
+		const FPackageSaveCommitContext& Context, const FAssetRegistryPublication& Expected,
+		const FFilePublicationStamp& Stamp) -> FSavePackageResult
+	{
+		const auto& Path = Header.PackagePath;
 		const bool Inject = Context.Fault && Context.Fault(Testing::EPackageSaveFaultPoint::PublishRegistry, Context.PackageIndex);
 		FSavePackageResult RegistryResult;
 		if (Inject) RegistryResult.Error.emplace(AssetWriteErrors::StaleData, "Injected Registry publication failure.");
 		else if (auto Published = AssetsSaved({BuildSavedAssetMetadata(Header, Destination, Stamp.Size, Stamp.Time)}, Expected); !Published)
 			RegistryResult.Error = Durin::ToError(Published);
-		if (FindResidentPackage(Path) == Package)
-		{
-			Package->RecordDiskExports(Prepared.DiskExports, Prepared.MainDigest);
-			Package->MarkAsPublished();
-		}
-		auto Finalized = ToSavePackageResult(Write.Finalize());
+		if (FindResidentPackage(Path) == Package) Package->MarkAsPublished();
 		if (!RegistryResult)
 		{
 			FenceAssetRegistryProjection(std::span(&Path, 1));
 			RegistryResult.Effect = ESavePackageEffect::ContentCommittedProjectionPending;
-			if (Finalized.Error)
-			{
-				RegistryResult.Error->PushContext("finalize domain", Finalized.Error->GetDomain())
-					.PushContext("finalize code", Finalized.Error->GetCode())
-					.PushContext("finalize message", Finalized.Error->GetMessage());
-				for (const auto& Context : Finalized.Error->GetContexts())
-					RegistryResult.Error->PushContext("finalize " + Context.Key, Context.Value);
-			}
-			return RegistryResult;
 		}
-		return Finalized;
+		return RegistryResult;
+	}
+	auto FinishAssetPublication(FSavePackageResult RegistryResult, FPackageWriteResult Physical) -> FSavePackageResult
+	{
+		auto Finalized = ToSavePackageResult(std::move(Physical));
+		if (RegistryResult) return Finalized;
+		if (Finalized.Error) RegistryResult.Error->PushContext("finalize error", Finalized.Error->ToString());
+		return RegistryResult;
+	}
+	auto CommitPreparedPackageSave(const FPreparedPackageSave& Prepared, const FPackageSaveCommitContext& Context,
+		const FAssetRegistryPublication& Expected) -> FSavePackageResult
+	{
+		auto* Package = Prepared.Package.Get();
+		if (auto Error = ValidateAssetCommit(Package, Prepared.Header, Context)) return {.Error = std::move(Error)};
+		auto Verified = PackageSavePrivate::CommitAndInspect(*Prepared.Write, Prepared.Destination);
+		if (!Verified.Write) return ToSavePackageResult(std::move(Verified.Write));
+		if (Prepared.bClearDirtyOnCommit) Package->ClearDirty();
+		OnPackageSaved().Broadcast(*Package);
+		auto Registry = PublishSavedPackage(Package, Prepared.Header, Prepared.Destination, Context, Expected, Verified.Stamp);
+		if (FindResidentPackage(Prepared.Header.PackagePath) == Package)
+			Package->RecordDiskExports(Prepared.DiskExports, Prepared.MainDigest);
+		return FinishAssetPublication(std::move(Registry), Prepared.Write->Finalize());
 	}
 }

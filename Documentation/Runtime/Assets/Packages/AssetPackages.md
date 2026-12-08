@@ -506,8 +506,9 @@ which packages the editor chooses to submit, not save admission.
 
 Synchronous, asynchronous, and batch saves share destination admission,
 version validation, destination stamp capture, closure encoding,
-and writer preparation. Synchronous, protected task, and batch saves use the
-same per-package commit path. Batches stop at the first failure and never roll
+and physical commit verification. Asynchronous asset saves delegate staging,
+commit and finalization to CoreDObject and publish Registry metadata in the
+tracked completion. Batches stop at the first failure and never roll
 back earlier successful packages. Saving validates the complete new
 v12 closure, publishes owned payloads before the main image that binds them,
 verifies the stable closure, broadcasts the saved package, and publishes
@@ -525,8 +526,8 @@ The private implementation separates stage inputs and failure ownership:
 
 | Boundary | Input and owned state | Failure responsibility |
 | --- | --- | --- |
-| `AssetPackageOperations.cpp` | Capture and scheduling; `FPreparedPackageSave` owns the package pin, canonical header, destination and writer. The header is the sole captured package identity; encoded buffers transfer to the writer before preparation returns. | Reject stale async participants; stop batches without undoing completed members. Workers stage only the writer; the operation is released on GameThread. |
-| `AssetPackageSavePublication.cpp` | The staged preparation, publication options and expected Registry revision. | The transaction entrypoint revalidates live-state admission. The physical writer owns file recovery; Engine selects rollback or projection fencing, broadcasts the saved package after physical commit, and finalizes the writer. |
+| `AssetPackageOperations.cpp` | Engine capture and submission. The async publication holds the canonical header, destination and participant snapshot. CoreDObject owns the package pins and detached write. | Reject stale async participants; stop batches without undoing completed members. Workers stage only the writer; the operation is released on GameThread. |
+| `AssetPackageSavePublication.cpp` | The staged preparation, publication options and expected Registry revision. | The transaction entrypoint revalidates live-state admission. The physical writer owns file recovery; CoreDObject verifies the replacement before releasing backups. Engine fences the affected projection when Registry publication fails. |
 | `AssetPackageInspection.cpp` | Immutable package/bulk bytes and mounted identity; inspection outputs. | Inspection remains construct-free and publishes no state. Explicit typed reads delegate value restoration to the load Archive. |
 | `AssetPackageLoadArchive.cpp` | Borrowed linker property tags, structured values and load bindings; separate byte-tool reads. | Own Archive traversal and consumption checks; typed byte-tool restoration may resolve external object references. Graph construction and rollback belong to the caller. |
 | `AssetPackageCook.cpp` | Source/output identities and immutable closures; relocated buffers and reference mappings. | Return canonical output or an encoding/read failure; no file publication. |

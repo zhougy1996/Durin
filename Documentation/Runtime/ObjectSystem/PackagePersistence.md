@@ -107,8 +107,11 @@ I/O error is reported by the task. Filtered, cooked and overridden snapshots
 preserve authored state. Callers can stop before submitting the next package.
 An accepted save runs to completion even if the caller drops its handle.
 
-Custom writers and Engine's protected asset saves stage detached output on the
-file I/O pool. The staging worker releases its write closure and triggers a
+Custom writers and Engine's asset saves stage detached output on the file I/O pool.
+Engine passes its synchronous encoder, precommit validation and final Registry
+publication to `FSavePackageContext::SaveAsync`. The asset path clears Dirty
+at accepted submission and restores it on an uncommitted failure. Its final
+task carries the Engine result, including physical and Registry failures. The staging worker releases its write closure and triggers a
 task event. The dependent GameThread publication validates
 the transaction, commits and finalizes or rolls back. Its typed task includes
 the publication outcome. The publication owns object-affine captures until its
@@ -215,7 +218,7 @@ no cached message or duplicate typed cause in the completion report.
 | Rollback cannot restore a member | `RecoveryRequired`, error and retained `RecoveryFiles` | Manual recovery may be necessary; failure does not imply unchanged files. |
 | Finalize fails to release a backup | `Committed`, error and retained `RecoveryFiles` | Content was committed even though cleanup failed. |
 
-Keep these payloads on both completion branches. Each staging failure carries the writer’s error to completion.
+Keep these payloads on both completion branches. Each staging failure carries the writer鈥檚 error to completion.
 Commit, rollback
 and finalization retain their observed physical state and recovery paths.
 

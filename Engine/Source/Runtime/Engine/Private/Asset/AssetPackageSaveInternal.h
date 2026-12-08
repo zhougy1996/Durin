@@ -26,7 +26,6 @@ namespace Durin::AssetPrivate
 		std::vector<FObjectKey> DiskExports;
 		FXxHash128 MainDigest{};
 		bool bClearDirtyOnCommit = true;
-		uint64 DetachedBytes = 0;
 		FAssetPackageHeader Header;
 		std::filesystem::path Destination;
 		std::unique_ptr<IPackageWriteOperation> Write;
@@ -39,6 +38,12 @@ namespace Durin::AssetPrivate
 
 	auto ValidatePackageSaveAdmission(const FPackagePath& Path) -> std::expected<void, UnifiedError::FError>;
 
+	auto ValidateAssetCommit(DPackage* Package, const FAssetPackageHeader& Header,
+		const FPackageSaveCommitContext& Context) -> std::optional<UnifiedError::FError>;
+	auto PublishSavedPackage(DPackage* Package, const FAssetPackageHeader& Header,
+		const std::filesystem::path& Destination, const FPackageSaveCommitContext& Context,
+		const FAssetRegistryPublication& Expected, const FFilePublicationStamp& Stamp) -> FSavePackageResult;
+	auto FinishAssetPublication(FSavePackageResult Registry, FPackageWriteResult Physical) -> FSavePackageResult;
 	// Called after staging. Revalidates live-state admission before physical commit,
 	// then owns Registry publication, compensation and finalization.
 	auto CommitPreparedPackageSave(const FPreparedPackageSave& Prepared,

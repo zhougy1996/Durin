@@ -65,12 +65,43 @@ namespace Durin
 		FPackageCaptureOptions Capture;
 		bool bKeepDirty = false;
 	};
+	// GameThread callbacks for a staged save with an application-owned package codec.
+	struct FStagedPackageSavePolicy
+	{
+		std::function<std::optional<UnifiedError::FError>(FByteBuffer&, FByteBuffer&, std::vector<FObjectKey>&)> Encode;
+		std::function<void()> OnSubmitted;
+		std::function<std::optional<UnifiedError::FError>()> BeforeCommit;
+	};
+	struct FStagedPackageSaveResult
+	{
+		FPackageWriteResult Write;
+		FFilePublicationStamp Stamp;
+	};
+	namespace PackageSavePrivate
+	{
+		// Commit and verify the destination while rollback is still possible.
+		COREDOBJECT_API auto CommitAndInspect(IPackageWriteOperation& Write, const std::filesystem::path& Destination)
+			-> FStagedPackageSaveResult;
+		struct FStagedSaveWork
+		{
+			uint64 Bytes;
+			std::function<void()> Stage;
+			std::function<FStagedPackageSaveResult()> Complete;
+		};
+	}
 	struct FSavePackageContext
 	{
 		FPackageSaveOptions Options;
 		std::shared_ptr<IPackageWriter> Writer = GetFilePackageWriter();
 		COREDOBJECT_API auto SaveAsync(DPackage* Package) const
 			-> Tasks::TTask<FPackageWriteResult>;
+		// Accepted saves publish inside the tracked GameThread completion. Rejections publish inline.
+		template<typename F>
+		auto SaveAsync(DPackage* Package, FStagedPackageSavePolicy Policy, F Publish) const
+			-> Tasks::TTask<std::invoke_result_t<F&, FStagedPackageSaveResult>>
+		{
+			return SaveStagedAsync(Package, std::move(Policy), true, std::move(Publish));
+		}
 		auto Capture(DPackage* Package, ObjectPackage::FLinkerTables& OutLinker,
 			uint32 FormatVersion = ObjectPackage::DastV12FormatVersion, std::vector<FObjectKey>* OutExports = nullptr) const
 			-> std::expected<void, FPackageCaptureError>
@@ -82,6 +113,26 @@ namespace Durin
 		auto BeginWrite(std::vector<FPackageWriteFile> Files) const
 			-> std::unique_ptr<IPackageWriteOperation>
 		{ return (Writer ? Writer : GetFilePackageWriter())->Begin(std::move(Files)); }
+	private:
+		template<typename F>
+		auto SaveStagedAsync(DPackage* Package, FStagedPackageSavePolicy Policy, bool bVerifyFile, F Publish) const
+			-> Tasks::TTask<std::invoke_result_t<F&, FStagedPackageSaveResult>>
+		{
+			using TResult = std::invoke_result_t<F&, FStagedPackageSaveResult>;
+			auto OnSubmitted = std::move(Policy.OnSubmitted);
+			PackageSavePrivate::FStagedSaveWork Work;
+			auto Reject = [&](UnifiedError::FError Error) {
+				return Tasks::MakeCompletedTask(Publish({.Write = {.Error = std::move(Error)}}));
+			};
+			if (auto Error = PrepareStagedSave(Package, std::move(Policy), bVerifyFile, Work)) return Reject(std::move(*Error));
+			auto Submitted = PackageSavePrivate::SubmitTypedAsyncSave<TResult>(Work.Bytes, std::move(Work.Stage),
+				[Complete = std::move(Work.Complete), Publish]() mutable { return Publish(Complete()); });
+			if (!Submitted) return Reject(std::move(Submitted.error()));
+			if (OnSubmitted) OnSubmitted();
+			return std::move(*Submitted);
+		}
+		COREDOBJECT_API auto PrepareStagedSave(DPackage* Package, FStagedPackageSavePolicy Policy, bool bVerifyFile,
+			PackageSavePrivate::FStagedSaveWork& Work) const -> std::optional<UnifiedError::FError>;
 	};
 	using FPackageDestinationResolver = std::function<std::filesystem::path(const DPackage&)>;
 	COREDOBJECT_API auto SetPackageDestinationResolver(FPackageDestinationResolver Resolver) -> void;

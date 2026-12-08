@@ -295,21 +295,22 @@ For asynchronous persistence use
 `Tasks::TTask<FSavePackageResult>`. Synchronous and asynchronous saving share
 `FAssetPackageSaveArgs`. Accepted saves run to completion.
 Clean resident packages are accepted, with the same revision checks as dirty ones.
-The Engine entry point keeps asset readiness,
-participant validation and Registry publication; the CoreDObject file-only
-context cannot substitute for it in editor workflows. Shared lifetime, capacity,
+Engine validates asset readiness and calls the staged overload of
+`FSavePackageContext::SaveAsync`. Its codec captures the package and its
+Registry header together on GameThread. CoreDObject runs the supplied
+participant validation just before committing the physical files. Shared lifetime, capacity,
 wait and shutdown rules are defined by
 [Package persistence](../../ObjectSystem/PackagePersistence.md#operation-lifetime-and-completion).
 
 Protected tasks capture on GameThread, stage detached output on the file I/O pool and trigger a task event.
-The dependent task completes after GameThread validation, commit, Registry publication and finalization
-or rollback. Dropping the task does not cancel publication. Content arguments
+The tracked GameThread task verifies and finalizes the physical commit, then publishes
+the captured Registry header using the verified file stamp. A verification failure
+rolls back while the writer still owns its backups. Dropping the task does not cancel publication. Content arguments
 and test-fault callbacks are copied at submission.
 Ordinary Registry failure keeps valid committed content and reports a fenced
 projection; rollback policy is not selectable through ordinary save arguments.
-Publication and exceptional completion use separate callbacks under the shared
-save owner. Protected operations abandon uncompleted writer state on GameThread;
-they never retry publication to perform cleanup. The real staging task releases
+Admission rejection returns a completed task with the original error. Callers read capture, write and Registry failures from the same asset result. Registry publication runs inside
+the same completion tracked by shutdown drain, even when the task handle is dropped. The real staging task releases
 its write closure, while publication and abandonment retain object ownership
 until GameThread release before terminal notification. Writers keep their existing
 staging, commit, rollback and destruction protocol.
