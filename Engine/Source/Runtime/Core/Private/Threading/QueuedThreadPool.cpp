@@ -300,18 +300,15 @@ namespace Durin
 		auto SetPriorityNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> void
 		{
 			std::lock_guard Lock(Mutex);
+			if (!Node || Node->Pool.load() != this || Priority > EQueuedWorkPriority::Low || !Node->bQueued) return;
 			if (Node->QueuePriority.load(std::memory_order_relaxed) == Priority) return;
 			// A non-draining shutdown transfers the lanes to its discard loop.
 			if (bStopRequested && !bDrainQueuedWorkOnStop) return;
-			const bool Queued = Node->bQueued;
 			const auto Sequence = Node->Sequence;
-			if (Queued) Queue.Remove(Node);
+			Queue.Remove(Node);
 			Node->QueuePriority.store(Priority, std::memory_order_relaxed);
-			if (Queued)
-			{
-				Queue.Enqueue(Node);
-				Node->Sequence = Sequence;
-			}
+			Queue.Enqueue(Node);
+			Node->Sequence = Sequence;
 		}
 		auto TryExecuteNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node) -> bool
 		{
@@ -510,6 +507,9 @@ namespace Durin
 
 	auto FQueuedThreadPool::EnqueueNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, std::optional<EQueuedWorkPriority> Priority) -> bool
 	{ return Impl->EnqueueNode(Node, Priority); }
+
+	auto FQueuedThreadPool::IsCurrentThread() const -> bool
+	{ return GCurrentQueuedThreadPool == Impl.get(); }
 
 	auto FQueuedThreadPool::SetPriorityNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> void
 	{ Impl->SetPriorityNode(Node, Priority); }

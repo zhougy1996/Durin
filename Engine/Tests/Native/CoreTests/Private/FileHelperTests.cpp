@@ -1,4 +1,6 @@
 #include "HAL/PlatformFile.h"
+#include "Async/AsyncFileHandle.h"
+#include "Threading/QueuedThreadPool.h"
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/FileFingerprintCache.h"
@@ -541,6 +543,70 @@ TEST(FFileHelperTests, HashesFilesIncrementallyAcrossBufferBoundaries)
 	auto Missing = Durin::FFileHelper::HashFileXx128(FilePath.parent_path() / "Missing.bin");
 	ASSERT_FALSE(Missing);
 	EXPECT_EQ(Missing.error().NativeError, std::errc::no_such_file_or_directory);
+}
+
+TEST(FFileHelperTests, AsyncFileRequestsPublishResultsBeforeCallbackAndFinishAfterReturn)
+{
+	using namespace Durin;
+	const auto Path = TestRoot("AsyncRead") / "Value.bin";
+	const FByteBuffer Bytes{std::byte{1}, std::byte{2}, std::byte{3}};
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, Path));
+	auto File = IPlatformFile::GetPlatformPhysical().OpenAsyncRead(Path);
+	ASSERT_TRUE(File);
+	auto Size = (*File)->SizeRequest();
+	ASSERT_TRUE(Size->WaitCompletion(5));
+	EXPECT_EQ(Size->GetSizeResults().value(), 3);
+	auto Invalid = (*File)->ReadRequest(3, 1);
+	ASSERT_TRUE(Invalid->WaitCompletion(5));
+	EXPECT_FALSE(Invalid->GetReadResults());
+	auto Destination = std::make_shared<FByteBuffer>(4, std::byte{0xff});
+	auto IntoBuffer = (*File)->ReadRequest(1, 2, EQueuedWorkPriority::High, {}, Destination);
+	ASSERT_TRUE(IntoBuffer->WaitCompletion(5));
+	auto Slice = IntoBuffer->GetReadResults();
+	ASSERT_TRUE(Slice);
+	EXPECT_EQ(Slice->data(), Destination->data());
+	EXPECT_TRUE(std::ranges::equal(Slice->GetBytes(), std::span(Bytes).subspan(1)));
+	EXPECT_EQ((*Destination)[2], std::byte{0xff});
+	auto Read = (*File)->ReadRequest(1, 2, EQueuedWorkPriority::Normal,
+		[&](bool Cancelled, IAsyncReadRequest* Request) {
+			EXPECT_FALSE(Cancelled);
+			EXPECT_FALSE(Request->PollCompletion());
+			auto Result = Request->GetReadResults();
+			ASSERT_TRUE(Result);
+			EXPECT_TRUE(std::ranges::equal(Result->GetBytes(), std::span(Bytes).subspan(1)));
+		});
+	File->reset();
+	ASSERT_TRUE(Read->WaitCompletion(5));
+	EXPECT_TRUE(Read->PollCompletion());
+	EXPECT_TRUE(Read->GetReadResults());
+}
+
+TEST(FFileHelperTests, CancelledQueuedFileReadCallsBackOnceAndPreservesCallerBuffer)
+{
+	using namespace Durin;
+	const auto Path = TestRoot("CancelAsyncRead") / "Value.bin";
+	ASSERT_TRUE(FFileHelper::SaveArrayToFile(FByteBuffer{std::byte{1}}, Path));
+	auto File = IPlatformFile::GetPlatformPhysical().OpenAsyncRead(Path);
+	ASSERT_TRUE(File);
+	std::promise<void> Release;
+	auto Gate = Release.get_future().share();
+	std::vector<std::shared_ptr<IAsyncReadRequest>> Blockers;
+	for (uint32 Index = 0; Index < GetAsyncFileIOThreadPool().GetNumThreads(); ++Index)
+		Blockers.push_back((*File)->SizeRequest([Gate](bool, IAsyncReadRequest*) { Gate.wait(); }));
+	auto Bytes = std::make_shared<FByteBuffer>(1, std::byte{7});
+	std::atomic<int> Calls = 0;
+	auto Request = (*File)->ReadRequest(0, 1, EQueuedWorkPriority::Low,
+		[&](bool Cancelled, IAsyncReadRequest* Read) {
+			++Calls;
+			EXPECT_TRUE(Cancelled);
+			EXPECT_EQ(Read->GetReadResults().error().NativeError, std::errc::operation_canceled);
+		}, Bytes);
+	Request->Cancel();
+	EXPECT_FALSE(Request->WaitCompletion(0.001));
+	Release.set_value();
+	ASSERT_TRUE(Request->WaitCompletion(5));
+	EXPECT_EQ(Calls.load(), 1);
+	EXPECT_EQ((*Bytes)[0], std::byte{7});
 }
 
 TEST(FFileHelperTests, RandomReadHandleSupportsExactOutOfOrderRanges)

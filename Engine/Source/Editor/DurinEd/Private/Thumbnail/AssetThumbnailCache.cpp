@@ -1,8 +1,12 @@
 #include "Thumbnail/AssetThumbnailCache.h"
 
+#include "Async/AsyncFileHandle.h"
+#include "Threading/QueuedThreadPool.h"
 #include "Image/ImageEncoder.h"
 #include "Image/ImageDecoder.h"
 #include "Threading/Task.h"
+#include "DObject/PackageFormat.h"
+#include "Thumbnail/ThumbnailImage.h"
 
 namespace Durin
 {
@@ -10,8 +14,7 @@ namespace Durin
 	{
 		static constexpr size_t MaximumCacheReads = 8;
 		static constexpr size_t MaximumQueuedSaves = 8;
-		// Only the serial cache task touches the store in background mode, including
-		// its initial index scan. No task retains a renderer, session, or scheduler.
+		// Background store operations are serialized, including the initial index scan.
 		struct FCacheState
 		{
 			FThumbnailObjectStoreSettings Settings;
@@ -35,6 +38,8 @@ namespace Durin
 			FAssetThumbnailOutputSettings Output;
 			std::shared_ptr<TPromise<FThumbnailCacheReadResult>> Promise;
 			uint64 ReservedBytes = 0;
+			std::filesystem::path PackageFile;
+			std::string ObjectName;
 		};
 
 		struct FCacheWrite
@@ -61,6 +66,7 @@ namespace Durin
 		FCacheRead* ActiveRead = nullptr;
 		std::deque<FCacheWrite> Writes;
 		Tasks::TTask<FCacheResult> CacheTask;
+		TFuture<FCacheResult> FileWork;
 		Tasks::TTask<FCacheWrite> EncodeTask;
 		std::deque<FCacheWrite> PendingEncodes;
 		std::string EncodingKey;
@@ -105,16 +111,43 @@ namespace Durin
 			});
 		}
 
+		template<typename F>
+		auto QueueFileWork(const char* Name, F Work) -> void
+		{
+			TPromise<FCacheResult> Completion;
+			FileWork = Completion.GetFuture();
+			// Rejection or discard abandons the promise and releases the observer.
+			GetAsyncFileIOThreadPool().Enqueue(Name, [Work = std::move(Work), Completion = std::move(Completion)]() mutable {
+				Completion.SetValue(Work());
+			});
+		}
+
 		auto PumpCache() -> void
 		{
 			PumpEncoding();
-			if (CacheTask.IsValid())
+			if (CacheTask.IsValid() || FileWork.IsValid())
 			{
-				if (!CacheTask.IsCompleted()) return;
-				auto Result = std::move(CacheTask.GetResult());
-				CacheTask = {};
+				FCacheResult Result;
+				if (FileWork.IsValid())
+				{
+					if (!FileWork.IsReady()) return;
+					if (FileWork.GetState() == EFutureState::Succeeded) Result = FileWork.Consume();
+					else
+					{
+						Result.bInvalid = ActiveRead != nullptr;
+						FileWork.Reset();
+					}
+				}
+				else
+				{
+					if (!CacheTask.IsCompleted()) return;
+					Result = std::move(CacheTask.GetResult());
+					CacheTask = {};
+				}
 				Stats.Evictions = std::max(Stats.Evictions, Result.Evictions);
-				if (ActiveRead)
+				if (ActiveRead && Result.bInvalid && !bMaintenanceTask)
+					Invalidations.insert(ActiveRead->Key);
+				else if (ActiveRead)
 				{
 					(void)ActiveRead->Promise->TrySetValue({std::move(Result.Pixels), Result.bInvalid});
 					RetainedBytes -= ActiveRead->ReservedBytes;
@@ -136,10 +169,10 @@ namespace Durin
 			{
 				bMaintenanceTask = true;
 				bNeedsIndexFlush = true;
-				CacheTask = Tasks::LaunchBlockingIO("InvalidateAssetThumbnailCache",
-					[State = Cache, Keys = std::exchange(Invalidations, {})] {
+				QueueFileWork("InvalidateAssetThumbnailCache",
+					[State = Cache, Keys = std::exchange(Invalidations, {}), bInvalidRead = ActiveRead != nullptr] {
 						for (const auto& Key : Keys) State->GetStore().Invalidate(Key);
-						return FCacheResult{};
+						return FCacheResult{.bInvalid = bInvalidRead};
 					});
 				return;
 			}
@@ -148,27 +181,61 @@ namespace Durin
 			{
 				ActiveRead = &*Next;
 				FCacheRead& Read = *Next;
-				CacheTask = Tasks::LaunchBlockingIO("ReadAssetThumbnailCache", [State = Cache, Key = Read.Key, Output = Read.Output] {
-					FCacheResult Result;
-					auto& Store = State->GetStore();
-					FByteBuffer Encoded;
-					if (Store.Load(Key, Encoded) == EThumbnailObjectLoadResult::Hit)
+				struct FEncodedRead
+				{
+					FSharedByteBuffer Bytes;
+					bool bHit = false;
+					uint32 Width = 0, Height = 0;
+					uint64 Evictions = 0;
+				};
+				auto Encoded = std::make_shared<FEncodedRead>();
+				// Retiring the last producer releases the decoder even if a store operation throws.
+				struct FReadCompletion
+				{
+					Tasks::FTaskEvent Ready{"Thumbnail bytes ready"};
+					~FReadCompletion() { Ready.Trigger(); }
+				};
+				auto Completion = std::make_shared<FReadCompletion>();
+				CacheTask = Tasks::Launch("DecodeAssetThumbnailCache", [Encoded, Output = Read.Output, Budget = CpuBudgetBytes] {
+					FCacheResult Result{.Evictions = Encoded->Evictions};
+					if (!Encoded->bHit) return Result;
+					const bool FromPackage = Encoded->Width != 0;
+					const uint32 Width = FromPackage ? Encoded->Width : Output.Width;
+					const uint32 Height = FromPackage ? Encoded->Height : Output.Height;
+					const uint64 Pixels = uint64(Width) * Height;
+					const bool Resize = Width != Output.Width || Height != Output.Height;
+					const uint64 OutputBytes = Resize ? uint64(Output.Width) * Output.Height * 4 : 0;
+					if (OutputBytes > Budget || Pixels > (Budget - OutputBytes) / 4) return Result;
+					auto Decoded = Image::DecodeImageFromMemory(Encoded->Bytes.GetBytes(),
+						{.MaximumEncodedBytes = Encoded->Bytes.GetSize(), .MaximumDecodedPixels = Pixels});
+					if (Decoded && Decoded->Width == Width && Decoded->Height == Height)
+						Result.Pixels = Resize ? ResizeThumbnailBilinear(*Decoded, Output.Width, Output.Height)
+							: std::move(Decoded->Pixels);
+					else Result.bInvalid = !FromPackage; // Only the independent store can be invalidated here.
+					return Result;
+				}, Completion->Ready);
+				GetAsyncFileIOThreadPool().Enqueue("ReadAssetThumbnailCache", [State = Cache, Key = Read.Key,
+					File = Read.PackageFile, Name = Read.ObjectName, Budget = CpuBudgetBytes, Encoded, Completion]() mutable {
+#if DURIN_WITH_EDITORONLY_DATA
+					FThumbnailMap Images;
+					if (!File.empty() && ObjectPackage::LoadThumbnailsFromPackage(File, std::span{&Name, 1}, Images, Budget))
 					{
-						const uint64 PixelCount = static_cast<uint64>(Output.Width) * Output.Height;
-						if (auto Decoded = Image::DecodeImageFromMemory(Encoded, {.MaximumEncodedBytes = Encoded.size(), .MaximumDecodedPixels = PixelCount}); Decoded
-																																							   && Decoded->Width == Output.Width && Decoded->Height == Output.Height
-																																							   && Decoded->Pixels.size() == PixelCount * 4)
+						if (auto It = Images.find(Name); It != Images.end() && !It->second.CompressedImageData.empty())
 						{
-							Result.Pixels = std::move(Decoded->Pixels);
-						}
-						else
-						{
-							Store.Invalidate(Key);
-							Result.bInvalid = true;
+							Encoded->Bytes = FSharedByteBuffer::Take(std::move(It->second.CompressedImageData));
+							Encoded->Width = It->second.Width;
+							Encoded->Height = It->second.Height;
+							Encoded->bHit = true;
+							return;
 						}
 					}
-					Result.Evictions = Store.GetStats().Evictions;
-					return Result;
+#endif
+					if (Key.empty()) return;
+					State->GetStore().LoadAsync(std::move(Key), [State, Encoded, Completion](EThumbnailObjectLoadResult Status, FSharedByteBuffer Bytes) {
+						Encoded->Bytes = std::move(Bytes);
+						Encoded->bHit = Status == EThumbnailObjectLoadResult::Hit;
+						Encoded->Evictions = State->GetStore().GetStats().Evictions;
+					});
 				});
 				return;
 			}
@@ -178,7 +245,7 @@ namespace Durin
 				{
 					bNeedsIndexFlush = false;
 					bMaintenanceTask = true;
-					CacheTask = Tasks::LaunchBlockingIO("FlushAssetThumbnailIndex", [State = Cache] {
+					QueueFileWork("FlushAssetThumbnailIndex", [State = Cache] {
 						State->GetStore().Flush();
 						return FCacheResult{};
 					});
@@ -188,7 +255,7 @@ namespace Durin
 			FCacheWrite Write = std::move(Writes.front());
 			Writes.pop_front();
 			ActiveWriteBytes = Write.Bytes.size();
-			CacheTask = Tasks::LaunchBlockingIO("SaveAssetThumbnailCache", [State = Cache, Write = std::move(Write)] {
+			QueueFileWork("SaveAssetThumbnailCache", [State = Cache, Write = std::move(Write)] {
 				FCacheResult Result;
 				const FByteView Bytes = Write.Bytes;
 				auto& Store = State->GetStore();
@@ -216,10 +283,11 @@ namespace Durin
 		auto DrainCache() -> void
 		{
 			PumpCache();
-			while (CacheTask.IsValid() || EncodeTask.IsValid())
+			while (CacheTask.IsValid() || FileWork.IsValid() || EncodeTask.IsValid())
 			{
 				if (EncodeTask.IsValid()) (void)EncodeTask.Wait();
 				if (CacheTask.IsValid()) (void)CacheTask.Wait();
+				if (FileWork.IsValid()) FileWork.Wait();
 				PumpCache();
 			}
 		}
@@ -234,7 +302,8 @@ namespace Durin
 	auto FAssetThumbnailCache::WaitForTasksForTesting() -> void { Impl->DrainCache(); }
 	auto FAssetThumbnailCache::GetRetainedBytes() const -> uint64 { return Impl->RetainedBytes; }
 	auto FAssetThumbnailCache::GetStats() const -> FThumbnailCacheStats { return Impl->Stats; }
-	auto FAssetThumbnailCache::Load(std::string Key, FAssetThumbnailOutputSettings Output) -> TFuture<FThumbnailCacheReadResult>
+	auto FAssetThumbnailCache::Load(std::string Key, FAssetThumbnailOutputSettings Output,
+		std::filesystem::path PackageFile, std::string ObjectName) -> TFuture<FThumbnailCacheReadResult>
 	{
 		auto Promise = std::make_shared<TPromise<FThumbnailCacheReadResult>>();
 		auto Future = Promise->GetFuture();
@@ -245,7 +314,7 @@ namespace Durin
 		else
 		{
 			Impl->RetainedBytes += Bytes;
-			Impl->Reads.push_back({std::move(Key), Output, std::move(Promise), Bytes});
+			Impl->Reads.push_back({std::move(Key), Output, std::move(Promise), Bytes, std::move(PackageFile), std::move(ObjectName)});
 			Impl->PumpCache();
 		}
 		return Future;

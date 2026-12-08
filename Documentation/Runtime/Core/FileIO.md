@@ -4,7 +4,7 @@ Summary: Define physical-path validation, directory traversal, byte I/O, and ato
 
 Modules: Core
 
-Last reviewed: 2026-11-18
+Last reviewed: 2026-12-08
 
 This document defines the repository-owned runtime contract for physical file
 paths and atomic byte publication.
@@ -173,6 +173,22 @@ publication keep their stronger flush/close and cleanup rules below.
 
 Complete-buffer loads and bounded-memory hashing use the same platform handles;
 they do not maintain a second native reader or stdio writer implementation.
+
+## Async File Reads
+
+`IPlatformFile::OpenAsyncRead` opens a physical read handle and reports open errors directly.
+`IAsyncReadFileHandle::SizeRequest` and `ReadRequest` return independently owned requests.
+The generic backend serves reads on a dedicated file I/O pool, including when the CPU task scheduler is stopped.
+Read requests share the resulting bytes. Callers can supply a pre-sized shared byte buffer;
+the result is a view of the filled range. The caller must give the read exclusive access to that memory until publication.
+A request keeps the file alive through its callback.
+`Cancel` is advisory until result publication. A callback can retrieve the published result on the I/O thread.
+`PollCompletion` and `WaitCompletion` include callback return; zero seconds in `WaitCompletion` means an indefinite wait.
+Callbacks must return before waiting for their own request.
+
+Package range requests retain their existing zero-time polling convention and shared result ownership.
+Consumers can use `OnComplete` to trigger their own task event or schedule CPU work.
+Render-local queue servicing belongs to the waiting caller. Package transforms explicitly bridge read completion to a CPU task.
 
 ## Physical Path Contract
 

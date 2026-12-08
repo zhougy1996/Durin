@@ -1,4 +1,3 @@
-#include "Threading/Private/TaskQueueLaunch.h"
 #include "Threading/ParkingLot.h"
 #include "TaskKernelTestSupport.h"
 #include <gtest/gtest.h>
@@ -773,26 +772,23 @@ namespace Durin
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .NumBlockingIOThreads = 1}));
-		for (auto Target : {Tasks::ETaskThread::Worker, Tasks::ETaskThread::BlockingIO})
-		{
-			EXPECT_DEATH({
-				FThreadEvent Started;
-				FThreadEvent Bound;
-				Tasks::FTask Outer;
-				Outer = Tasks::Private::LaunchOnQueue("Outer", [&] {
-					Started.Trigger();
-					Bound.Wait();
-					auto Inner = Tasks::Private::LaunchOnQueue("Inner", [&] {
-						Outer.Wait(2);
-					}, Target);
-					EXPECT_TRUE(Inner.Wait(2.0));
-				}, Target);
-				EXPECT_TRUE(Started.WaitFor(2.0));
-				Bound.Trigger();
-				EXPECT_TRUE(Outer.Wait(5.0));
-			}, "Task wait would create a dependency cycle");
-		}
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1}));
+		EXPECT_DEATH({
+			FThreadEvent Started;
+			FThreadEvent Bound;
+			Tasks::FTask Outer;
+			Outer = Tasks::Launch("Outer", [&] {
+				Started.Trigger();
+				Bound.Wait();
+				auto Inner = Tasks::Launch("Inner", [&] {
+					Outer.Wait(2);
+				});
+				EXPECT_TRUE(Inner.Wait(2.0));
+			});
+			EXPECT_TRUE(Started.WaitFor(2.0));
+			Bound.Trigger();
+			EXPECT_TRUE(Outer.Wait(5.0));
+		}, "Task wait would create a dependency cycle");
 	}
 
 	TEST(FTaskTests, NamedWaitDetachesBeforeLatePublicationAndWakesOnConcurrentCompletion)
@@ -824,8 +820,8 @@ namespace Durin
 						EXPECT_TRUE(InsideWait.WaitFor(2.0));
 						Done.Trigger();
 					});
-					auto Local = Tasks::Private::LaunchOnQueue("Release producer inside queue wait", [&] { InsideWait.Trigger(); },
-						Tasks::ETaskThread::RenderThread_Local);
+					auto Local = Tasks::Launch("Release producer inside queue wait", [&] { InsideWait.Trigger(); },
+						Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
 					const uint64 QueuedToken = Queue->PrepareWait();
 					EXPECT_TRUE(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Done, 2.0, Tasks::ETaskThread::RenderThread_Local));
 					Producer.join();
@@ -935,18 +931,18 @@ namespace Durin
 		Tasks::FTaskEvent Signal("CompletedExternalCPUInput");
 		Signal.Trigger();
 		auto Ordinary = Tasks::Launch("CompletedOrdinaryCPUInput", [] { return 17; });
-		constexpr const char* IoName = DURIN_SOURCE_LOCATION;
-		auto Io = Tasks::LaunchBlockingIO(IoName, [] { return 25; });
-		EXPECT_STREQ(Io.GetDebugName(), IoName);
+		constexpr const char* SourceName = DURIN_SOURCE_LOCATION;
+		auto Other = Tasks::Launch(SourceName, [] { return 25; });
+		EXPECT_STREQ(Other.GetDebugName(), SourceName);
 		ASSERT_TRUE(Ordinary.Wait());
-		ASSERT_TRUE(Io.Wait());
+		ASSERT_TRUE(Other.Wait());
 		auto Task = Tasks::Launch("IndependentCompletedInputs", [=] {
 			Tasks::AddNested(Ordinary);
-			Tasks::AddNested(Io);
+			Tasks::AddNested(Other);
 			Tasks::AddNested(Signal);
-			EXPECT_TRUE(Tasks::Wait(Tasks::Prerequisites(Ordinary, Io, Signal)));
-			return Ordinary.GetResult() + Io.GetResult();
-		}, Tasks::Prerequisites(Ordinary, Io, Signal, Tasks::FTask{}));
+			EXPECT_TRUE(Tasks::Wait(Tasks::Prerequisites(Ordinary, Other, Signal)));
+			return Ordinary.GetResult() + Other.GetResult();
+		}, Tasks::Prerequisites(Ordinary, Other, Signal, Tasks::FTask{}));
 		EXPECT_EQ(Task.GetResult(), 42);
 	}
 
@@ -1271,8 +1267,8 @@ namespace Durin
 		auto Owner = Private::FNamedTaskThread::Open(Tasks::ETaskThread::GameThread, &Config);
 		Owner->AttachToCurrentThread();
 		Tasks::FTaskEvent Child("Last nested task");
-		auto Parent = Tasks::Private::LaunchOnQueue("Local parent", [&] { Tasks::AddNested(Child); },
-			Tasks::ETaskThread::GameThread_Local);
+		auto Parent = Tasks::Launch("Local parent", [&] { Tasks::AddNested(Child); },
+			Tasks::ETaskPriority::GameThreadNormalLocalQueue);
 		Owner->ProcessThreadUntilIdle(Tasks::ETaskThread::GameThread_Local);
 		FThreadEvent Published, Release;
 		auto Subsequent = Tasks::Launch("Hold parent in Close", [&] {
@@ -1296,7 +1292,6 @@ namespace Durin
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
 		EXPECT_FALSE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .TaskWarningThreshold = 0}));
-		EXPECT_FALSE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .NumBlockingIOThreads = 0}));
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		EXPECT_EQ(16'384u, GetTaskSchedulerDiagnostics().TaskWarningThreshold);
 		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 2, .NumBackgroundWorkers = 5, .TaskWarningThreshold = 8}));
@@ -1323,7 +1318,7 @@ namespace Durin
 		};
 		FFailingBody Body(std::make_shared<int>(42));
 		std::weak_ptr<int> Lifetime = Body.Capture;
-		const FTaskLaunchOptions Options{.Target = Tasks::ETaskThread::BlockingIO};
+		const FTaskLaunchOptions Options{.Target = Tasks::ETaskThread::Worker};
 		const std::span<const Tasks::FTask> Inputs;
 		Tasks::FTask Handle;
 		using FNode = Tasks::Detail::TExecutableTaskBase<FFailingBody, void>;
@@ -1338,49 +1333,15 @@ namespace Durin
 			EXPECT_EQ(After.OwnerCategoryDiagnostics[Index].AcceptedCount, Before.OwnerCategoryDiagnostics[Index].AcceptedCount);
 		EXPECT_EQ(After.CurrentTrackedTaskCount, Before.CurrentTrackedTaskCount);
 		EXPECT_EQ(After.PeakTrackedTaskCount, Before.PeakTrackedTaskCount);
-		EXPECT_EQ(After.BlockingIOTrackedTasks, Before.BlockingIOTrackedTasks);
-		auto Next = Tasks::LaunchBlockingIO("Next admitted task", [] {}, Gate);
+		auto Next = Tasks::Launch("Next admitted task", [] {}, Gate);
 		const auto Admitted = GetTaskSchedulerDiagnostics();
 		EXPECT_EQ(Admitted.CurrentTrackedTaskCount, 2u);
 		EXPECT_EQ(Admitted.PeakTrackedTaskCount, 2u);
-		EXPECT_EQ(Admitted.BlockingIOTrackedTasks, 1u);
 		Gate.Trigger();
 		EXPECT_TRUE(Existing.Wait(2));
 		EXPECT_TRUE(Next.Wait(2));
 	}
 
-	TEST(FTaskCapacityTests, BlockingIOTrackedNodesIncludeParentsWaitingForNestedCompletion)
-	{
-		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .NumBlockingIOThreads = 1}));
-		constexpr auto IO = Tasks::ETaskThread::BlockingIO;
-		auto ExpectTracked = [](uint32 Expected) {
-			const auto Snapshot = GetTaskSchedulerDiagnostics();
-			EXPECT_EQ(Snapshot.BlockingIOTrackedTasks, Expected);
-			EXPECT_EQ(Snapshot.ExecutorStorage[static_cast<size_t>(IO)].CurrentNodes, Expected);
-		};
-		Tasks::FTaskEvent Start("Start I/O"), BodyEnding("I/O body ending"), Nested("Hold I/O parent open");
-		auto Worker = Tasks::Launch("Non-I/O task", [] {}, Nested);
-		auto Parent = Tasks::LaunchBlockingIO("I/O parent", [&] {
-			Tasks::AddNested(Nested);
-			BodyEnding.Trigger();
-		}, Start);
-		ExpectTracked(1);
-
-		// The only I/O thread can run this probe once the parent body has returned.
-		auto Probe = Tasks::LaunchBlockingIO("Inspect nested I/O parent", [&] {
-			EXPECT_FALSE(Parent.IsCompleted());
-			ExpectTracked(2);
-			Nested.Trigger();
-			EXPECT_TRUE(Parent.IsCompleted());
-			ExpectTracked(1);
-		}, BodyEnding);
-		Start.Trigger();
-		EXPECT_TRUE(Probe.Wait(2));
-		ShutdownTaskScheduler();
-		ExpectTracked(0);
-		EXPECT_TRUE(Worker.IsCompleted());
-	}
 
 	TEST(FTaskCapacityTests, ConcurrentProducersQueueBeyondWarningThreshold)
 	{
@@ -1650,12 +1611,13 @@ namespace Durin
 		std::vector<int> Order;
 		auto Main = Tasks::Launch("Main", [&] { Order.push_back(1); }, Tasks::ETaskPriority::GameThreadHigh);
 		auto Phase = Tasks::Launch("Host phase", [&] { Order.push_back(2); }, Tasks::ETaskPriority::GameThreadNormal);
-		auto Normal = Tasks::Private::LaunchOnQueue("Local normal", [&] { Order.push_back(3); }, Tasks::ETaskThread::GameThread_Local, EQueuedWorkPriority::Normal);
-		auto High = Tasks::Private::LaunchOnQueue("Local high", [&] {
+		auto Normal = Tasks::Launch("Local normal", [&] { Order.push_back(3); }, Tasks::ETaskPriority::GameThreadNormalLocalQueue);
+		auto High = Tasks::Launch("Local high", [&] {
 			EXPECT_TRUE(IsInGameThread());
 			Order.push_back(4);
 			Done.Trigger();
-		}, Tasks::ETaskThread::GameThread_Local, EQueuedWorkPriority::High);
+		}, Tasks::ETaskPriority::GameThreadHighLocalQueue);
+		EXPECT_EQ(High.GetPriority(), Tasks::ETaskPriority::GameThreadHighLocalQueue);
 		EXPECT_EQ(High.GetTarget(), Tasks::ETaskThread::GameThread_Local);
 		EXPECT_TRUE(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Done, 1.0, Tasks::ETaskThread::GameThread_Local));
 		EXPECT_EQ(Order, (std::vector<int>{4}));
@@ -1680,14 +1642,14 @@ namespace Durin
 		auto Main = Tasks::Launch("Wait on local", [&] {
 			EXPECT_TRUE(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Done, 1.0, Local));
 		}, Tasks::ETaskPriority::GameThreadNormal);
-		auto Signal = Tasks::Private::LaunchOnQueue("Signal", [&] { Done.Trigger(); }, Local, EQueuedWorkPriority::Normal);
+		auto Signal = Tasks::Launch("Signal", [&] { Done.Trigger(); }, Tasks::ETaskPriority::GameThreadNormalLocalQueue);
 		EXPECT_EQ(ProcessThreadUntilIdle(), 1u);
 		EXPECT_TRUE(Main.IsCompleted() && Signal.IsCompleted());
 		if (!Done.IsCompleted()) Done.Trigger();
 
 		EXPECT_DEATH({
 			Tasks::Launch("Pump local", [&] { ProcessThreadUntilIdle(Local); }, Tasks::ETaskPriority::GameThreadNormal);
-			Tasks::Private::LaunchOnQueue("Reenter main", [] { ProcessThreadUntilIdle(); }, Local, EQueuedWorkPriority::Normal);
+			Tasks::Launch("Reenter main", [] { ProcessThreadUntilIdle(); }, Tasks::ETaskPriority::GameThreadNormalLocalQueue);
 			ProcessThreadUntilIdle();
 		}, "Cannot reenter a named task queue");
 	}
@@ -1716,10 +1678,10 @@ namespace Durin
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		Tasks::FTaskEvent Gate("Open from main queue");
-		auto Unrelated = Tasks::Private::LaunchOnQueue("Unrelated local", [] {}, Tasks::ETaskThread::GameThread_Local, EQueuedWorkPriority::High);
+		auto Unrelated = Tasks::Launch("Unrelated local", [] {}, Tasks::ETaskPriority::GameThreadHighLocalQueue);
 		auto Main = Tasks::Launch("Release local gate", [&] { Gate.Trigger(); }, Tasks::ETaskPriority::GameThreadNormal);
-		auto Target = Tasks::Private::LaunchOnQueue("Gated local", [] { return IsInGameThread(); },
-			Gate, Tasks::ETaskThread::GameThread_Local, EQueuedWorkPriority::Normal);
+		auto Target = Tasks::Launch("Gated local", [] { return IsInGameThread(); },
+			Gate, Tasks::ETaskPriority::GameThreadNormalLocalQueue);
 		auto Claim = Tasks::Launch("Claim ready local target explicitly", [&] {
 			EXPECT_FALSE(Target.IsCompleted());
 			EXPECT_TRUE(Target.TryRetractAndExecute());
@@ -1775,10 +1737,10 @@ namespace Durin
 			ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 			EXPECT_EQ(GetGameThreadTaskQueueDiagnostics().AcceptedCount, 0u);
 			Tasks::FTaskEvent Gate("Release after closing admission");
-			auto Local = Tasks::Private::LaunchOnQueue("Late local", [Generation] {
+			auto Local = Tasks::Launch("Late local", [Generation] {
 				EXPECT_TRUE(IsInGameThread());
 				return Generation;
-			}, Gate, Tasks::ETaskThread::GameThread_Local, EQueuedWorkPriority::Normal);
+			}, Gate, Tasks::ETaskPriority::GameThreadNormalLocalQueue);
 			auto Main = Tasks::Launch("Main after local", [] {}, Local, Tasks::ETaskPriority::GameThreadNormal);
 			auto Producer = Tasks::Launch("Signal accepted local work", [&] {
 				while (IsTaskSchedulerRunning()) std::this_thread::yield();
@@ -1795,33 +1757,41 @@ namespace Durin
 		}
 	}
 
-	TEST(FTaskSchedulerTests, RenderLocalNamedLanesPreserveFifoAndAllowTargetedClaims)
+	TEST(FTaskSchedulerTests, RenderAndRHILocalNamedLanesPreserveFifoAndAllowTargetedClaims)
 	{
 		EnsureGameThreadForTaskTest();
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
-		class FRenderOwner final : public FRunnable
+		class FQueueOwner final : public FRunnable
 		{
 		public:
 			auto Run() -> uint32 override
 			{
-				auto Queue = Private::FNamedTaskThread::Open(Tasks::ETaskThread::RenderThread);
+				using ETaskPriority = Tasks::ETaskPriority;
+				const bool bRHI = IsInRHIThread();
+				const auto Main = bRHI ? Tasks::ETaskThread::RHIThread : Tasks::ETaskThread::RenderThread;
+				const auto Local = bRHI ? Tasks::ETaskThread::RHIThread_Local : Tasks::ETaskThread::RenderThread_Local;
+				const auto NormalLane = bRHI ? ETaskPriority::RHIThreadNormalLocalQueue : ETaskPriority::RenderThreadNormalLocalQueue;
+				const auto HighLane = bRHI ? ETaskPriority::RHIThreadHighLocalQueue : ETaskPriority::RenderThreadHighLocalQueue;
+				auto Queue = Private::FNamedTaskThread::Open(Main);
 				Queue->AttachToCurrentThread();
 				std::vector<int> Order;
-				auto Launch = [&](int Value, EQueuedWorkPriority Priority) {
-					return Tasks::Private::LaunchOnQueue("Render dispatch", [&, Value] {
-						EXPECT_TRUE(IsInRenderingThread());
+				auto Launch = [&](int Value, Tasks::ETaskPriority Priority) {
+					return Tasks::Launch("Local dispatch", [&, Value] {
+						EXPECT_TRUE(bRHI ? IsInRHIThread() : IsInRenderingThread());
 						Order.push_back(Value);
-					}, Tasks::ETaskThread::RenderThread_Local, Priority);
+					}, Priority);
 				};
-				auto Normal = Launch(1, EQueuedWorkPriority::Normal);
-				auto Target = Launch(2, EQueuedWorkPriority::Normal);
-				auto HighFirst = Launch(3, EQueuedWorkPriority::High);
-				auto HighSecond = Launch(4, EQueuedWorkPriority::High);
-				EXPECT_EQ(Normal.GetTarget(), Tasks::ETaskThread::RenderThread_Local);
+				auto Normal = Launch(1, NormalLane);
+				auto Target = Launch(2, NormalLane);
+				auto HighFirst = Launch(3, HighLane);
+				auto HighSecond = Launch(4, HighLane);
+				EXPECT_EQ(Normal.GetTarget(), Local);
+				EXPECT_EQ(HighFirst.GetPriority(), HighLane);
+				EXPECT_EQ(ProcessThreadUntilIdle(Main), 0u);
 				EXPECT_TRUE(Target.Wait(1.0));
-				while (Queue->ProcessOne(Tasks::ETaskThread::RenderThread_Local)) {}
+				while (Queue->ProcessOne(Local)) {}
 				EXPECT_EQ(Order, (std::vector<int>{2, 3, 4, 1}));
 				EXPECT_TRUE(Normal.IsCompleted() && HighFirst.IsCompleted() && HighSecond.IsCompleted());
 				Queue->CloseAdmission();
@@ -1830,10 +1800,13 @@ namespace Durin
 				return 0;
 			}
 		} Owner;
-		std::unique_ptr<FRunnableThread> Thread(FRunnableThread::Create(&Owner, "RenderDispatch",
-			0, EThreadPriority::Normal, EThreadRole::RenderingThread));
-		ASSERT_NE(Thread, nullptr);
-		Thread->WaitForCompletion();
+		for (auto Role : {EThreadRole::RenderingThread, EThreadRole::RHIThread})
+		{
+			std::unique_ptr<FRunnableThread> Thread(FRunnableThread::Create(&Owner, "LocalDispatch",
+				0, EThreadPriority::Normal, Role));
+			ASSERT_NE(Thread, nullptr);
+			Thread->WaitForCompletion();
+		}
 	}
 
 	TEST(FGameThreadTaskQueueTests, EachQueueProcessesHighThenNormalInFifoOrder)

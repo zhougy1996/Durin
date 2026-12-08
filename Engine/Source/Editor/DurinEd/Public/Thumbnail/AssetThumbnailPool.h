@@ -57,6 +57,7 @@ namespace Durin
 	class FAssetThumbnailPool
 	{
 	public:
+		// An explicit store root also caches rendered misses across pool lifetimes.
 		DURINED_API explicit FAssetThumbnailPool(
 			FAssetThumbnailBudgets Budgets = {},
 			FThumbnailObjectStoreSettings StoreSettings = {});

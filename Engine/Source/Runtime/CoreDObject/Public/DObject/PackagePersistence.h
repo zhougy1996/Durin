@@ -110,6 +110,10 @@ namespace Durin
 		auto RollbackCommit() -> FPackageWriteResult;
 		auto FinalizeCommit() -> FPackageWriteResult;
 	private:
+		friend struct FSavePackageContext;
+		static auto Prepare(DPackage* Package, const FSavePackageContext& Context,
+			std::optional<UnifiedError::FError>* OutError, std::vector<FPackageWriteFile>& Files, bool bDirect)
+			-> std::unique_ptr<FPackageSaveOperation>;
 		FPackageSaveOperation();
 		struct FState;
 		std::unique_ptr<FState> State;

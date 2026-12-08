@@ -6,6 +6,13 @@
 #include "Thumbnail/ThumbnailPreviewScene.h"
 #include "DObject/WeakObjectPtr.h"
 #include "DObject/Package.h"
+#include "DObject/ObjectThumbnail.h"
+#include "Image/ImageEncoder.h"
+#include "Asset/AssetCompilingManager.h"
+#include "Asset/StreamableHandle.h"
+#include "Threading/TaskRuntime.h"
+#include "RHICommandList.h"
+#include "RenderingThread.h"
 
 namespace Durin
 {
@@ -20,6 +27,50 @@ namespace Durin
 		Impl->Object = Object;
 	}
 	FThumbnailDrawContext::~FThumbnailDrawContext() = default;
+	auto FThumbnailDrawContext::GenerateForSave(DThumbnailRenderer& Renderer, DObject& Asset, FObjectThumbnail& Out) -> bool
+	{
+		FThumbnailDrawContext Draw(&Asset);
+		FAssetCompilingManager::Get().FinishCompilationForObject(Asset);
+		// A renderer may also be waiting on its preview mesh, shaders or GPU resources.
+		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		for (;;)
+		{
+			const auto Ready = Renderer.PrepareDraw(&Asset, Draw);
+			if (!Ready) return false;
+			if (*Ready) break;
+			if (std::chrono::steady_clock::now() >= Deadline) return false;
+			ProcessAsyncLoading();
+			FAssetCompilingManager::Get().ProcessAsyncTasks(true);
+			ProcessThreadUntilIdle();
+			FlushRenderingCommands();
+			if (!IsValid(&Asset) || !IsValid(&Renderer)) return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+
+		FThumbnailRenderTarget Output;
+		if (!Output.IsAvailable()) return false;
+		Draw.DrawPrepared(Renderer, &Asset, Output);
+		if (!Draw.Validate()) return false;
+		const auto CaptureDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		do
+		{
+			// A synchronous save holds the editor frame open. Progress its readback explicitly.
+			EnqueueRenderCommand("PollSaveThumbnail", [](FRHICommandListImmediate& Commands) { Commands.PollReadbacks(); });
+			auto Capture = Draw.Result.PollCapture();
+			if (!Capture) return false;
+			if (*Capture)
+			{
+				const auto& Size = Output.GetOutputSettings();
+				Out.Width = Size.Width;
+				Out.Height = Size.Height;
+				return Draw.Validate() && Image::EncodeRgba8Png(**Capture, Size.Width, Size.Height, Out.CompressedImageData);
+			}
+			FlushRenderingCommands();
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		} while (std::chrono::steady_clock::now() < CaptureDeadline);
+		return false;
+	}
+
 	auto FThumbnailDrawContext::DrawPrepared(DThumbnailRenderer& Renderer, DObject* Object, FThumbnailRenderTarget& Output) -> void
 	{
 		Result = {};

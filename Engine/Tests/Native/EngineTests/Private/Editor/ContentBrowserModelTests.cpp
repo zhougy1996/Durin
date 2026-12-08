@@ -477,9 +477,12 @@ TEST_F(FContentBrowserModelTests, RoutesStaticMeshAssetsToThumbnails)
 	FContentBrowserThumbnailReferences References;
 	References.Request(*It, EAssetThumbnailPriority::Visible);
 	EXPECT_EQ(References.GetAssetReferenceCountForTesting(), 1u);
-	// Renderer registration belongs to the request service, not a published Model row.
+	// A visible item can still display its saved image after its renderer is removed.
 	ThumbnailRegistration = {};
 	References.Request(*It, EAssetThumbnailPriority::Visible);
+	EXPECT_EQ(References.GetAssetReferenceCountForTesting(), 1u);
+	References.BeginFrame();
+	References.EndFrame();
 	EXPECT_EQ(References.GetAssetReferenceCountForTesting(), 0u);
 
 	ASSERT_TRUE(Testing::RemoveAssetPackageForTests(AssetPath));

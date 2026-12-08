@@ -1048,7 +1048,34 @@ namespace Durin::ObjectPackage
 			if (!Publish(EDastSection::BulkDirectory, std::move(Writer))) return false;
 
 			Sections.push_back({EDastSection::InlineBulk, std::move(Inline)});
-			return Sections.size() == DastSectionCount;
+			#if DURIN_WITH_EDITORONLY_DATA
+			const auto& Thumbnails = Frozen.Source->Thumbnails;
+			if (!Thumbnails.empty())
+			{
+				FBinaryWriter Directory({DastMaximumHeaderBytes, DastMaximumStringBytes});
+				FBinaryWriter Images({DastMaximumPackageBytes, DastMaximumPackageBytes});
+				Directory.WriteVarUInt(Thumbnails.size());
+				for (const auto& [Name, Image] : Thumbnails)
+				{
+					if (!std::ranges::binary_search(Frozen.Manifest.Exports, Name, BytewiseLess)
+						|| (Image.Width == 0) != Image.CompressedImageData.empty()
+						|| (Image.Height == 0) != Image.CompressedImageData.empty())
+						return Fail(Diagnostic, EPackageWriterFailure::InvalidInput, EPackageWriterReason::RecordLimit, Name);
+					Directory.WriteString(Name);
+					Directory.WriteU32(Image.Width);
+					Directory.WriteU32(Image.Height);
+					Directory.WriteU64(Images.Tell());
+					Directory.WriteU64(Image.CompressedImageData.size());
+					Directory.WriteHash128(FXxHash128::HashBuffer(Image.CompressedImageData));
+					Images.WriteBytes(Image.CompressedImageData);
+				}
+				if (Directory.HasError() || Images.HasError())
+					return Fail(Diagnostic, EPackageWriterFailure::LimitExceeded, EPackageWriterReason::SectionLimit);
+				Sections.push_back({EDastSection::ThumbnailDirectory, Directory.TakeBytes()});
+				Sections.push_back({EDastSection::ThumbnailImages, Images.TakeBytes()});
+			}
+#endif
+			return true;
 		}
 
 		template<std::unsigned_integral T>
@@ -1062,7 +1089,7 @@ namespace Durin::ObjectPackage
 			FPackageWriterResult* Diagnostic, uint32 FormatVersion,
 			bool bRedirect) -> bool
 		{
-			uint64 Cursor = FirstSectionOffset;
+			uint64 Cursor = DirectoryOffset + Sections.size() * DastSectionEntryBytes;
 			for (FSection& Section : Sections)
 			{
 				if (Section.Bytes.size() > DastMaximumPackageBytes - Cursor)
@@ -1079,7 +1106,7 @@ namespace Durin::ObjectPackage
 			FByteBuffer Bytes(static_cast<size_t>(Cursor), std::byte{0});
 			FBinaryEnvelopePreamble Preamble{
 				.FormatId = DastFormatId, .FormatVersion = FormatVersion,
-				.RequiredFeatures = 0, .HeaderBytes = HeaderBytes, .FileBytes = Cursor};
+				.RequiredFeatures = Sections.size() == DastThumbnailSectionCount ? DastThumbnailFeature : 0u, .HeaderBytes = HeaderBytes, .FileBytes = Cursor};
 			std::expected<void, EBinaryEnvelopeError> EnvelopeDiagnostic;
 			if (!(EnvelopeDiagnostic = EncodeBinaryEnvelopePreamble(Preamble, std::span(Bytes).first(BinaryEnvelopePreambleBytes))))
 				return Fail(Diagnostic, EPackageWriterFailure::EnvelopeFailure,
@@ -1087,7 +1114,7 @@ namespace Durin::ObjectPackage
 			WriteLittleEndianAt(Bytes, FormatHeaderOffset, uint32(bRedirect ? 1 : 0));
 			WriteLittleEndianAt(Bytes, FormatHeaderOffset + 4, uint32(0));
 			WriteLittleEndianAt(Bytes, FormatHeaderOffset + 8, uint64(DirectoryOffset));
-			WriteLittleEndianAt(Bytes, FormatHeaderOffset + 16, uint32(DastSectionCount));
+			WriteLittleEndianAt(Bytes, FormatHeaderOffset + 16, uint32(Sections.size()));
 			WriteLittleEndianAt(Bytes, FormatHeaderOffset + 20, uint32(DastSectionEntryBytes));
 			WriteLittleEndianAt(Bytes, FormatHeaderOffset + 24, uint64(0));
 			for (size_t Index = 0; Index < Sections.size(); ++Index)

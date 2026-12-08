@@ -20,6 +20,12 @@ namespace Durin::Tasks
 		RenderThreadHigh,
 		RHIThreadNormal,
 		RHIThreadHigh,
+		GameThreadNormalLocalQueue,
+		GameThreadHighLocalQueue,
+		RenderThreadNormalLocalQueue,
+		RenderThreadHighLocalQueue,
+		RHIThreadNormalLocalQueue,
+		RHIThreadHighLocalQueue,
 		Unknown
 	};
 }

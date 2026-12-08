@@ -3,7 +3,7 @@
 Summary: GameThread request ownership, batch results and completion over the shared asset loader.
 Modules: Engine
 
-Last reviewed: 2026-11-17
+Last reviewed: 2026-12-08
 
 ## Managers and requests
 
@@ -173,7 +173,9 @@ Requests for the same root package share active reads across managers. Higher
 priority pending requests start first. Requests with equal priority keep their
 queue order. The loading service keeps execution paths, expected class and priority
 with each pending or in-flight request. The backend limits detached reads to two
-closures of at most 256 MiB of main-package bytes each. File leases are released
+closures of at most 256 MiB of main-package bytes each. Each closure submits
+one asynchronous file range at a time and retains its shared result until application.
+Cancellation stops further submissions after the current file. File leases are released
 before callback delivery. A changed catalog revision fails with StaleData;
 callers may retry. Main-file dependencies outside the captured closure fail
 rather than falling back to synchronous reads.

@@ -367,7 +367,7 @@ namespace
 		Testing::FScopedMountRegistryFixture Mounts;
 		ASSERT_TRUE(Mounts.IsValid());
 		FPilotLifecycle Lifetime;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 1, .NumBackgroundWorkers = 1, .TaskWarningThreshold = 8, .NumBlockingIOThreads = 3}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 1, .NumBackgroundWorkers = 1, .TaskWarningThreshold = 8}));
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor({.QueuedEntriesWarningThreshold = 1}));
 		InitializeAssetCompilingManager();
 		FModuleManager::Get().LoadModuleChecked("TextureCompressor");
@@ -529,6 +529,19 @@ namespace
 		}));
 		ASSERT_TRUE(WaitUntil([&] { return ShutdownCache->Reads.load() != 0; }, std::chrono::seconds(5)));
 		ASSERT_EQ(1u, ShutdownCache->Reads.load());
+
+		for (uint32 Index = 0; Index < ShutdownMeshes.size(); ++Index)
+		{
+			FPackagePath Path;
+			ASSERT_TRUE(FPackagePath::TryCreate("/AsyncPilot/ShutdownMesh" + std::to_string(Index), Path));
+			ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, ShutdownMeshes[Index]));
+			ASSERT_TRUE(SubmitBridgeMesh(*ShutdownMeshes[Index], MakeBridgeMeshSource()));
+			MeshShutdownRequests[Index] = ShutdownMeshes[Index]->GetCompilationDiagnostic().RequestId;
+		}
+		ASSERT_TRUE(WaitUntil([&] { return ShutdownMeshCache->Reads.load() != 0; }, std::chrono::seconds(5)));
+		ASSERT_EQ(1u, ShutdownMeshCache->Reads.load());
+		EXPECT_EQ(3u, GetMeshBuildDiagnosticsForTests().OutstandingRecords);
+
 		FPackagePath HeldCubePath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/AsyncPilot/HeldShutdownCube", HeldCubePath));
 		DTextureCube* HeldCube = nullptr;
@@ -543,20 +556,8 @@ namespace
 		HeldCube->SetSource(std::move(*HeldCubeSource));
 		HeldCube->SetBuildSettings(ETextureCubeSourceLayout::SixFaces, 0, 0.0f, 4, 4, true);
 		HeldCube->BeginCachePlatformData();
-		ASSERT_TRUE(WaitUntil([&] { return ShutdownCache->Reads.load() >= 2; }, std::chrono::seconds(5)));
-		ASSERT_EQ(2u, ShutdownCache->Reads.load());
-
-		for (uint32 Index = 0; Index < ShutdownMeshes.size(); ++Index)
-		{
-			FPackagePath Path;
-			ASSERT_TRUE(FPackagePath::TryCreate("/AsyncPilot/ShutdownMesh" + std::to_string(Index), Path));
-			ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, ShutdownMeshes[Index]));
-			ASSERT_TRUE(SubmitBridgeMesh(*ShutdownMeshes[Index], MakeBridgeMeshSource()));
-			MeshShutdownRequests[Index] = ShutdownMeshes[Index]->GetCompilationDiagnostic().RequestId;
-		}
-		ASSERT_TRUE(WaitUntil([&] { return ShutdownMeshCache->Reads.load() != 0; }, std::chrono::seconds(5)));
-		ASSERT_EQ(1u, ShutdownMeshCache->Reads.load());
-		EXPECT_EQ(3u, GetMeshBuildDiagnosticsForTests().OutstandingRecords);
+		// Texture and mesh reads occupy both cache workers. The cube read remains queued.
+		EXPECT_EQ(1u, ShutdownCache->Reads.load());
 
 		Blockers[0] = Durin::Tasks::FTask(Tasks::Launch("HoldTextureWorkerA", [&] { HoldWorker(StartedA); }));
 		Blockers[1] = Durin::Tasks::FTask(Tasks::Launch("HoldTextureWorkerB", [&] { HoldWorker(StartedB); }));

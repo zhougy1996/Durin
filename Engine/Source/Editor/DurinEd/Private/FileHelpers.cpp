@@ -1,4 +1,5 @@
 #include "FileHelpers.h"
+#include "Thumbnail/ThumbnailManager.h"
 #include "Editor/EditorEngine.h"
 #include "Engine/World.h"
 #include "Asset/PackageSerialization.h"
@@ -66,6 +67,13 @@ namespace Durin
 		: Previous(std::exchange(SaveObserver, this)), Callback(std::move(OnSaved)) {}
 	FScopedPackageSaveObserver::~FScopedPackageSaveObserver() { SaveObserver = Previous; }
 
+	auto DEditorLoadingAndSavingUtils::SavePackage(DPackage* Package) -> FSavePackageResult
+	{
+		CheckGameThread();
+		if (Package) GetDefaultThumbnailManager().PrepareThumbnailsForSave(*Package);
+		return SavePackageDetailed(Package);
+	}
+
 	auto DEditorLoadingAndSavingUtils::SavePackages(std::span<DPackage* const> Input, bool OnlyDirty) -> bool
 	{
 		check(IsInGameThread());
@@ -83,7 +91,7 @@ namespace Durin
 		for (auto* Package : Packages)
 		{
 			const auto Path = Package->GetPackagePathIdentity();
-			const auto Written = SavePackageDetailed(Package);
+			const auto Written = SavePackage(Package);
 			const bool Saved = Written.Succeeded();
 			const bool Committed = IsPackageSaveCommitted(Written);
 			if (Observer && Observer->Callback && Committed) Observer->Callback(Path);

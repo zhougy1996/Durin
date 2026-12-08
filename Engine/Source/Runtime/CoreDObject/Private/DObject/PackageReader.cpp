@@ -3,6 +3,8 @@
 #include "PackageFormatInternal.h"
 #include "DObject/PackageFormat.h"
 
+#include "HAL/PlatformFile.h"
+#include "Misc/PackageWriter.h"
 #include "Serialization/BinaryEnvelope.h"
 #include "Serialization/BinaryFormat.h"
 
@@ -22,9 +24,33 @@ namespace Durin::ObjectPackage
 		struct FParsedLayout
 		{
 			uint32 FormatVersion = 0;
-			std::array<FDirectoryEntry, DastSectionCount> Entries;
+			std::array<FDirectoryEntry, DastThumbnailSectionCount> Entries;
 			FByteView AvailableBytes;
 		};
+
+		template<typename F>
+		auto VisitThumbnails(FByteView Directory, uint64 ImageBytes, const FPackageReaderLimits& Limits, F&& Visit) -> bool
+		{
+			FBinaryReader Reader(Directory);
+			uint64 Count = 0, NextOffset = 0;
+			if (!Reader.ReadVarUInt(Count) || Count == 0 || Count > Limits.MaximumTableEntries) return false;
+			std::string Previous;
+			for (uint64 Index = 0; Index < Count; ++Index)
+			{
+				std::string Name;
+				uint32 Width = 0, Height = 0;
+				uint64 Offset = 0, Size = 0;
+				FXxHash128 Hash;
+				if (!Reader.ReadString(Name, Limits.MaximumStringBytes) || !BytewiseLess(Previous, Name) || !IsValidUtf8(Name)
+					|| !Reader.ReadU32(Width) || !Reader.ReadU32(Height) || !Reader.ReadU64(Offset)
+					|| !Reader.ReadU64(Size) || !Reader.ReadHash128(Hash) || Offset != NextOffset || Size > ImageBytes - Offset
+					|| (Width == 0) != (Size == 0) || (Height == 0) != (Size == 0)
+					|| !Visit(Name, Width, Height, Offset, Size, Hash)) return false;
+				NextOffset += Size;
+				Previous = std::move(Name);
+			}
+			return Reader.IsAtEnd() && NextOffset == ImageBytes;
+		}
 
 		struct FRawType
 		{
@@ -105,7 +131,7 @@ namespace Durin::ObjectPackage
 				.FormatId = DastFormatId, .DebugName = std::string(DastFormatName),
 				.MinimumFormatVersion = FormatVersion,
 				.MaximumFormatVersion = FormatVersion,
-				.SupportedRequiredFeatures = 0,
+				.SupportedRequiredFeatures = DastThumbnailFeature,
 				.Limits = {Limits.MaximumHeaderBytes, Limits.MaximumPackageBytes}};
 			if (!(EnvelopeDiagnostic = FBinaryFormatRegistry::Create(std::span(&Descriptor, 1), Registry)))
 				return Fail(Diagnostic, EPackageReaderFailure::InvalidEnvelope,
@@ -125,7 +151,7 @@ namespace Durin::ObjectPackage
 				|| !ReadAt(Available, DastFormatHeaderOffset + 24, Reserved)
 				|| PackageKind > 1 || (PackageKind != 0)
 				|| Flags != 0 || Directory != DastDirectoryOffset
-				|| SectionCount != DastSectionCount || EntryBytes != DastSectionEntryBytes
+				|| SectionCount != (Preamble.RequiredFeatures & DastThumbnailFeature ? DastThumbnailSectionCount : DastSectionCount) || EntryBytes != DastSectionEntryBytes
 				|| Reserved != 0)
 				return Fail(Diagnostic, EPackageReaderFailure::InvalidFormatHeader,
 					EPackageReaderReason::FormatHeader);
@@ -133,8 +159,8 @@ namespace Durin::ObjectPackage
 			FParsedLayout Parsed;
 			Parsed.FormatVersion = FormatVersion;
 			Parsed.AvailableBytes = Available;
-			uint64 ExpectedOffset = DastFirstSectionOffset;
-			for (uint32 Index = 0; Index < DastSectionCount; ++Index)
+			uint64 ExpectedOffset = DastDirectoryOffset + uint64(SectionCount) * DastSectionEntryBytes;
+			for (uint32 Index = 0; Index < SectionCount; ++Index)
 			{
 				const uint64 Base = DastDirectoryOffset + uint64(Index) * DastSectionEntryBytes;
 				uint32 Kind = 0, EntryFlags = 0;
@@ -150,8 +176,12 @@ namespace Durin::ObjectPackage
 				if (Offset > PhysicalBytes || Size > PhysicalBytes - Offset)
 					return Fail(Diagnostic, EPackageReaderFailure::ArithmeticOverflow,
 						EPackageReaderReason::SectionOverflow, "Directory[" + std::to_string(Index) + "]");
+				if (Kind == static_cast<uint32>(EDastSection::ThumbnailDirectory) && Size > Limits.MaximumHeaderBytes)
+					return Fail(Diagnostic, EPackageReaderFailure::LimitExceeded, EPackageReaderReason::Directory);
 				Parsed.Entries[Index] = {static_cast<EDastSection>(Kind), Offset, Size, {HashLow, HashHigh}};
 				ExpectedOffset = Offset + Size;
+				if (Index <= 2 && ExpectedOffset > Preamble.HeaderBytes)
+					return Fail(Diagnostic, EPackageReaderFailure::InvalidDirectory, EPackageReaderReason::SectionCoverage);
 				if ((bComplete || Index <= 2)
 					&& FXxHash128::HashBuffer(Available.subspan(static_cast<size_t>(Offset), static_cast<size_t>(Size)))
 						!= Parsed.Entries[Index].Hash)
@@ -1026,6 +1056,20 @@ namespace Durin::ObjectPackage
 					EPackageReaderReason::BulkCoverage,
 					"BulkDirectory");
 
+			if (Layout.Entries.back().Kind == EDastSection::ThumbnailImages)
+			{
+				const auto Images = Section(Layout, EDastSection::ThumbnailImages);
+				if (!VisitThumbnails(Section(Layout, EDastSection::ThumbnailDirectory), Images.size(), Limits,
+					[&](const std::string& Name, uint32 Width, uint32 Height, uint64 Offset, uint64 Size, FXxHash128 Hash) {
+						auto Bytes = Images.subspan(Offset, Size);
+						if (FXxHash128::HashBuffer(Bytes) != Hash) return false;
+#if DURIN_WITH_EDITORONLY_DATA
+						Linker.Thumbnails.emplace(Name, FObjectThumbnail{Width, Height, FByteBuffer(Bytes.begin(), Bytes.end())});
+#endif
+						return true;
+					}))
+					return Fail(OutDiagnostic, EPackageReaderFailure::InvalidDirectory, EPackageReaderReason::Directory, "Thumbnails");
+			}
 			OutLinker = std::move(Linker);
 			return true;
 		}
@@ -1048,6 +1092,66 @@ namespace Durin::ObjectPackage
 		return ReadPackageImpl(PackageBytes, {}, PhysicalBulkBytes, false,
 			PackagePath, OutLinker, OutDiagnostic, Limits);
 	}
+
+#if DURIN_WITH_EDITORONLY_DATA
+	auto LoadThumbnailsFromPackage(const std::filesystem::path& Filename, std::span<const std::string> ObjectNames,
+		FThumbnailMap& Out, uint64 MaximumThumbnailBytes) -> FPackageReaderResult
+	{
+		auto Lease = FPackageFileAccess::TryReadPackage(Filename);
+		if (!Lease) return {EPackageReaderFailure::InvalidEnvelope, Filename.string(), EPackageReaderReason::InputExtent, "Package is being written."};
+		auto File = IPlatformFile::GetPlatformPhysical().OpenRead(Filename, IPlatformFile::EOpenReadFlags::None);
+		if (!File) return {EPackageReaderFailure::InvalidEnvelope, Filename.string(), EPackageReaderReason::InputExtent, File.error().GetMessage()};
+		auto& Handle = **File;
+		const int64 FileSize = Handle.Size();
+		auto Read = [&](uint64 Offset, FByteBuffer& Bytes) {
+			return Bytes.empty() || (Handle.Seek(Offset) && Handle.Read(reinterpret_cast<uint8*>(Bytes.data()), Bytes.size()));
+		};
+		FByteBuffer Header(BinaryEnvelopePreambleBytes);
+		FBinaryEnvelopePreamble Prefix;
+		if (FileSize < 0 || !Read(0, Header) || !ParseBinaryEnvelopePrefix(Header, FileSize,
+			{DastMaximumHeaderBytes, DastMaximumPackageBytes}, Prefix))
+			return {EPackageReaderFailure::InvalidEnvelope, Filename.string(), EPackageReaderReason::InputExtent};
+		Header.resize(Prefix.HeaderBytes);
+		if (!Read(0, Header)) return {EPackageReaderFailure::InvalidEnvelope, Filename.string(), EPackageReaderReason::DeclaredExtent};
+		FParsedLayout Layout;
+		FPackageReaderResult Error;
+		if (!ParseLayout(Header, FileSize, false, {}, Layout, &Error)) return Error;
+		FThumbnailMap Found;
+		const auto& Images = Layout.Entries.back();
+		if (Images.Kind == EDastSection::ThumbnailImages)
+		{
+			const auto& Entry = Layout.Entries[static_cast<size_t>(EDastSection::ThumbnailDirectory) - 1];
+			if (Entry.Size > MaximumThumbnailBytes)
+				return {EPackageReaderFailure::LimitExceeded, "ThumbnailDirectory", EPackageReaderReason::Directory};
+			uint64 Remaining = MaximumThumbnailBytes - Entry.Size;
+			FByteBuffer Directory(Entry.Size);
+			if (!Read(Entry.Offset, Directory) || FXxHash128::HashBuffer(Directory) != Entry.Hash)
+				return {EPackageReaderFailure::HashMismatch, "ThumbnailDirectory", EPackageReaderReason::SectionHash};
+			std::unordered_set<std::string_view> Requested(ObjectNames.begin(), ObjectNames.end());
+			if (!VisitThumbnails(Directory, Images.Size, {},
+				[&](const std::string& Name, uint32 Width, uint32 Height, uint64 Offset, uint64 Size, FXxHash128 Hash) {
+					if (!Requested.contains(Name)) return true;
+					if (Size > Remaining)
+					{
+						Error = {EPackageReaderFailure::LimitExceeded, Name, EPackageReaderReason::Directory};
+						return false;
+					}
+					Remaining -= Size;
+					FByteBuffer Bytes(Size);
+					if (!Read(Images.Offset + Offset, Bytes) || FXxHash128::HashBuffer(Bytes) != Hash)
+					{
+						Error = {EPackageReaderFailure::HashMismatch, Name, EPackageReaderReason::SectionHash};
+						return false;
+					}
+					Found.emplace(Name, FObjectThumbnail{Width, Height, std::move(Bytes)});
+					return true;
+				}))
+				return Error.Succeeded() ? FPackageReaderResult{EPackageReaderFailure::InvalidDirectory, "Thumbnails", EPackageReaderReason::Directory} : Error;
+		}
+		Out = std::move(Found);
+		return {};
+	}
+#endif
 
 	auto ReadPackageRegistry(FByteView FrontMatter,
 		uint64 PhysicalPackageBytes, uint64 PhysicalBulkBytes,

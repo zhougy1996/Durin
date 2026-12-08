@@ -8,6 +8,7 @@ namespace Durin
 {
 	class DPackage;
 	class DWorld;
+	struct FSavePackageResult;
 
 	// Observes this lexical batch's physical saves; nested batches require their own observer.
 	class FScopedPackageSaveObserver
@@ -29,6 +30,7 @@ namespace Durin
 	public:
 		// Synchronous, noninteractive load; nullptr means failure, including blank-map recovery.
 		DURINED_API static auto LoadMap(const std::string& Filename) -> DWorld*;
+		DURINED_API static auto SavePackage(DPackage* Package) -> FSavePackageResult;
 		DURINED_API static auto SavePackages(std::span<DPackage* const> Packages, bool bOnlyDirty) -> bool;
 		DURINED_API static auto SavePackagesWithDialog(std::span<DPackage* const> Packages, bool bOnlyDirty) -> bool;
 		DURINED_API static auto SaveDirtyPackages(bool bSaveMapPackages, bool bSaveContentPackages) -> bool;

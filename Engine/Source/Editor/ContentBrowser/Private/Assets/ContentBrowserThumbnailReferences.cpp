@@ -74,11 +74,7 @@ namespace Durin::ContentBrowser::Private
 		const auto Cached = AssetThumbnails.find(Identity);
 		if (!AssetPath.empty() && Cached != AssetThumbnails.end() && Cached->second.AssetPath == AssetPath)
 		{
-			auto& Thumbnail = *Cached->second.Thumbnail;
-			if (GetDefaultThumbnailManager().Find(Thumbnail.GetAssetData().AssetClassName))
-				Thumbnail.AccessTexture(Priority);
-			else
-				AssetThumbnails.erase(Cached);
+			Cached->second.Thumbnail->AccessTexture(Priority);
 			return;
 		}
 		FTopLevelAssetPath Path;
@@ -88,7 +84,7 @@ namespace Durin::ContentBrowser::Private
 			return;
 		}
 		const auto Asset = FindAssetExact(Path);
-		if (!Asset || !GetDefaultThumbnailManager().Find(Asset->AssetClassName))
+		if (!Asset)
 		{
 			AssetThumbnails.erase(Identity);
 			return;

@@ -7,9 +7,8 @@
 
 #include "HAL/PlatformLTS.h"
 #include "Profiling/Profiling.h"
-#include "Threading/QueuedThreadPool.h"
-#include "Threading/Private/QueuedWorkNode.h"
 #include "LowLevelScheduler.h"
+#include "Threading/QueuedThreadPool.h"
 #include "Threading/Private/NamedTaskThread.h"
 #include "Threading/RunnableThread.h"
 #include "Threading/ThreadEvent.h"
@@ -407,7 +406,6 @@ namespace Durin
 		};
 
 		thread_local FTaskScheduler* GCurrentTaskScheduler = nullptr;
-		thread_local bool GExecutingBlockingIOPool = false;
 		thread_local bool GExecutingGameTask = false;
 
 		constexpr auto IsGameAffinityTarget(Tasks::ETaskThread Target) -> bool
@@ -906,8 +904,6 @@ namespace Durin
 				return nullptr;
 			}
 
-			if (!Scheduler->BlockingIOPool.Create(Config.NumBlockingIOThreads, "EngineBlockingIO")) return nullptr;
-			Scheduler->BlockingIOWarningThreshold = Config.BlockingIOWarningThreshold;
 			Scheduler->OversubscriptionRatio = std::max(1.0f, Config.OversubscriptionRatio);
 			Scheduler->WorkerCount = Foreground + Background;
 			Scheduler->ForegroundWorkerCount = Foreground;
@@ -954,11 +950,6 @@ namespace Durin
 				DURIN_WARN("Task executor {} crossed its storage threshold; valid work remains queued.", static_cast<uint32>(Task.GetTarget()));
 		}
 
-		auto SetBlockingIOPriority(const FTaskBase& State, EQueuedWorkPriority Value) -> void
-		{
-			require(State.BlockingIOEntry && Value <= EQueuedWorkPriority::Low);
-			BlockingIOPool.SetPriorityNode(State.BlockingIOEntry, Value);
-		}
 		static auto AdmitLimiterItem(Tasks::ETaskPriority Priority) -> std::shared_ptr<FTaskScheduler>
 		{
 			auto* Owner = GAcceptingScheduler.load(std::memory_order_acquire);
@@ -992,7 +983,6 @@ namespace Durin
 			}
 
 			Workers.StopWorkers();
-			BlockingIOPool.Destroy(true);
 		}
 
 		auto OnTaskTerminal(const TRefCountPtr<FTaskBase>& State, uint64 ExecutionNanoseconds) -> void
@@ -1017,7 +1007,6 @@ namespace Durin
 		{
 			if (Task->bInline) return false;
 			if (Task->GetTarget() == Tasks::ETaskThread::Worker) return Task->TryExecuteTask(*this, false);
-			if (Task->GetTarget() == Tasks::ETaskThread::BlockingIO && GExecutingBlockingIOPool) return BlockingIOPool.TryExecuteNode(Task->BlockingIOEntry);
 			if (IsOwnedQueueTarget(Task->GetTarget()) && Task->bNamedQueuePublished.load(std::memory_order_acquire))
 				return Private::GCurrentNamedThread->TryExecuteTask(*this, Task);
 			return false;
@@ -1081,8 +1070,8 @@ namespace Durin
 			auto Count = [&](Tasks::ETaskThread Target) { return Snapshot[static_cast<size_t>(Target)].CurrentNodes; };
 			using enum Tasks::ETaskThread;
 			DURIN_WARN("Task scheduler shutdown is waiting for accepted tasks. Remaining by executor: "
-				"Worker={}, limiter items={}, BlockingIO={}, GameThread={}, GameThread_Local={}, RenderThread={}, RenderThread_Local={}, RHIThread={}, RHIThread_Local={}.",
-				Count(Worker), Limited, Count(BlockingIO), Count(GameThread), Count(GameThread_Local),
+				"Worker={}, limiter items={}, GameThread={}, GameThread_Local={}, RenderThread={}, RenderThread_Local={}, RHIThread={}, RHIThread_Local={}.",
+				Count(Worker), Limited, Count(GameThread), Count(GameThread_Local),
 				Count(RenderThread), Count(RenderThread_Local), Count(RHIThread), Count(RHIThread_Local));
 		}
 
@@ -1140,10 +1129,6 @@ namespace Durin
 			}
 			Snapshot.TaskWarningThreshold = TaskWarningThreshold;
 			Snapshot.QueueDepth = Workers.GetNumQueuedTasks();
-			Snapshot.BlockingIOTrackedTasks = static_cast<uint32>(Snapshot.ExecutorStorage[static_cast<size_t>(Tasks::ETaskThread::BlockingIO)].CurrentNodes);
-			Snapshot.BlockingIOWorkerCount = BlockingIOPool.GetNumThreads();
-			Snapshot.BlockingIOQueueDepth = BlockingIOPool.GetNumQueuedTasks();
-			Snapshot.BlockingIOWarningThreshold = BlockingIOWarningThreshold;
 			Snapshot.ActiveWorkerCount = ActiveWorkerCount.load(std::memory_order::acquire);
 			Snapshot.CompletedTaskCount = CompletedTaskCount.load(std::memory_order::acquire);
 			Snapshot.LongWaitCount = LongWaitCount.load(std::memory_order::acquire);
@@ -1184,9 +1169,8 @@ namespace Durin
 			auto& Storage = ExecutorStorage[static_cast<size_t>(Target)];
 			const auto CurrentNodes = ++Storage.CurrentNodes;
 			++Storage.CurrentPendingNodes;
-			const uint64 Threshold = Target == Tasks::ETaskThread::BlockingIO ? BlockingIOWarningThreshold : TaskWarningThreshold;
 			RecordAcceptedTask(Task.GetAttribution());
-			if (CurrentNodes == Threshold + 1)
+			if (CurrentNodes == TaskWarningThreshold + 1)
 			{
 				const uint64 Crossings = ++Storage.OverloadCrossings;
 				return (Crossings & (Crossings - 1)) == 0;
@@ -1195,8 +1179,6 @@ namespace Durin
 		}
 
 		LowLevelTasks::FScheduler Workers;
-		FQueuedThreadPool BlockingIOPool;
-		uint32 BlockingIOWarningThreshold = 0;
 		mutable std::mutex Mutex;
 		Private::FEventCount Quiescence;
 		using FTimingHistogramTable = std::array<FTaskTimingHistograms, MaxTaskAttributionPairs>;
@@ -1253,17 +1235,9 @@ namespace Durin
 		}
 
 		TRefCountPtr<FTaskBase> KeepAlive(this);
-		if (BlockingIOEntry)
-		{
-			const bool Accepted = Host.BlockingIOPool.EnqueueNode(BlockingIOEntry);
-			require(Accepted);
-		}
-		else
-		{
-			auto Queue = PinOwnerQueue();
-			require(Queue);
-			Queue->Enqueue(KeepAlive);
-		}
+		auto Queue = PinOwnerQueue();
+		require(Queue);
+		Queue->Enqueue(KeepAlive);
 		NotifyStateChanged();
 	}
 
@@ -1277,8 +1251,6 @@ namespace Durin
 		if (bWorkerExecution) Host.OnWorkerStarted();
 		DURIN_PROFILE_CPU_ZONE_NAMED("Task.Execute");
 
-		TGuardValue BlockingIOPoolScope(GExecutingBlockingIOPool,
-			GExecutingBlockingIOPool || Target == Tasks::ETaskThread::BlockingIO);
 		{
 			TGuardValue TaskScope(GCurrentTaskState, this);
 			TGuardValue SchedulerScope(GCurrentTaskScheduler, &Host);
@@ -1319,23 +1291,6 @@ namespace Durin
 		Delivery->TryExecuteTask(*Owner, true);
 	}
 
-	namespace Private
-	{
-		struct FBlockingTaskEntry final : FQueuedWorkNode
-		{
-			explicit FBlockingTaskEntry(FTaskBase& InTask) : Task(InTask) {}
-			auto Execute() -> void override
-			{
-				auto Owner = Task.PinScheduler();
-				require(Owner);
-				Task.TryExecuteTask(*Owner, false);
-			}
-			auto Discard() -> void override { requiref(false, "Accepted BlockingIO work must drain."); }
-			auto GetName() const -> const char* override { return Task.GetDebugName(); }
-			FTaskBase& Task;
-		};
-	}
-
 	auto Private::FNamedTaskThread::ProcessThreadUntilIdle(Tasks::ETaskThread Queue) -> uint64
 	{
 		require(GCurrentNamedThread == this && Owns(Queue));
@@ -1369,21 +1324,25 @@ namespace Durin
 	{
 		using enum Tasks::ETaskPriority;
 		FTaskLaunchOptions Options{.Pipe = Pipe, .Attribution = Attribution, .LaunchPriority = Schedule};
+		auto SetQueue = [&](Tasks::ETaskThread Queue, EQueuedWorkPriority Lane) {
+			Options.Target = Queue;
+			Options.Priority = Lane;
+		};
 		switch (Schedule)
 		{
 		case High: case Normal: case BackgroundHigh: case BackgroundNormal: case BackgroundLow: case Inherit: break;
-		case GameThreadNormal:
-		case GameThreadHigh:
-			Options.Target = Tasks::ETaskThread::GameThread;
-			break;
-		case RHIThreadNormal:
-		case RHIThreadHigh:
-			Options.Target = Tasks::ETaskThread::RHIThread;
-			break;
-		case RenderThreadNormal:
-		case RenderThreadHigh:
-			Options.Target = Tasks::ETaskThread::RenderThread;
-			break;
+		case GameThreadNormal: SetQueue(Tasks::ETaskThread::GameThread, EQueuedWorkPriority::Normal); break;
+		case GameThreadHigh: SetQueue(Tasks::ETaskThread::GameThread, EQueuedWorkPriority::High); break;
+		case GameThreadNormalLocalQueue: SetQueue(Tasks::ETaskThread::GameThread_Local, EQueuedWorkPriority::Normal); break;
+		case GameThreadHighLocalQueue: SetQueue(Tasks::ETaskThread::GameThread_Local, EQueuedWorkPriority::High); break;
+		case RenderThreadNormal: SetQueue(Tasks::ETaskThread::RenderThread, EQueuedWorkPriority::Normal); break;
+		case RenderThreadHigh: SetQueue(Tasks::ETaskThread::RenderThread, EQueuedWorkPriority::High); break;
+		case RenderThreadNormalLocalQueue: SetQueue(Tasks::ETaskThread::RenderThread_Local, EQueuedWorkPriority::Normal); break;
+		case RenderThreadHighLocalQueue: SetQueue(Tasks::ETaskThread::RenderThread_Local, EQueuedWorkPriority::High); break;
+		case RHIThreadNormal: SetQueue(Tasks::ETaskThread::RHIThread, EQueuedWorkPriority::Normal); break;
+		case RHIThreadHigh: SetQueue(Tasks::ETaskThread::RHIThread, EQueuedWorkPriority::High); break;
+		case RHIThreadNormalLocalQueue: SetQueue(Tasks::ETaskThread::RHIThread_Local, EQueuedWorkPriority::Normal); break;
+		case RHIThreadHighLocalQueue: SetQueue(Tasks::ETaskThread::RHIThread_Local, EQueuedWorkPriority::High); break;
 		case Inline: Options.bInline = true; break;
 		default: requiref(false, "Unsupported task schedule {}.", static_cast<uint32>(Schedule));
 		}
@@ -1395,7 +1354,7 @@ namespace Durin
 		requiref(Options.Priority == EQueuedWorkPriority::High || Options.Priority == EQueuedWorkPriority::Normal || Options.Priority == EQueuedWorkPriority::Low,
 			"Unsupported task priority {}.", static_cast<uint32>(Options.Priority));
 		requiref(!Options.bInline || Options.Target == Tasks::ETaskThread::Worker, "Inline execution requires an unbound task.");
-		requiref(Target == Tasks::ETaskThread::Worker || Target == Tasks::ETaskThread::BlockingIO || IsOwnedQueueTarget(Target),
+		requiref(Target == Tasks::ETaskThread::Worker || IsOwnedQueueTarget(Target),
 			"Unsupported task executor {}.", static_cast<uint32>(Target));
 		checkf(!Options.Pipe || Target == Tasks::ETaskThread::Worker || Target == Tasks::ETaskThread::GameThread || Target == Tasks::ETaskThread::RenderThread || Target == Tasks::ETaskThread::RHIThread,
 			"Unsupported pipe executor.");
@@ -1754,9 +1713,9 @@ namespace Durin
 			DURIN_ERROR("Task scheduler initialization rejected while shutdown is in progress.");
 			return false;
 		}
-		if (Config.TaskWarningThreshold == 0 || Config.NumBlockingIOThreads == 0 || Config.BlockingIOWarningThreshold == 0)
+		if (Config.TaskWarningThreshold == 0)
 		{
-			DURIN_ERROR("Task scheduler initialization rejected because thread count and warning thresholds must be positive.");
+			DURIN_ERROR("Task scheduler initialization rejected because the task warning threshold must be positive.");
 			return false;
 		}
 
@@ -2065,18 +2024,7 @@ namespace Durin
 	{
 		ValidateTaskExecution(Target, Options);
 		if (IsOwnedQueueTarget(Target))
-		{
-			using enum Tasks::ETaskPriority;
-			const auto Lane = LaunchPriority == Unknown ? ToNamedPriority(Options.Priority)
-				: (LaunchPriority == GameThreadHigh || LaunchPriority == RenderThreadHigh || LaunchPriority == RHIThreadHigh)
-					? ENamedTaskPriority::High : ENamedTaskPriority::Normal;
-			NamedPriority = Lane;
-		}
-		else if (Target == Tasks::ETaskThread::BlockingIO)
-		{
-			BlockingIOEntry = new Private::FBlockingTaskEntry(*this);
-			BlockingIOEntry->QueuePriority.store(Options.Priority, std::memory_order_relaxed);
-		}
+			NamedPriority = ToNamedPriority(Options.Priority);
 		if (Private::FTaskAttributionAccess::IsDefault(Attribution) && GCurrentTaskState && GCurrentTaskScheduler)
 			Attribution = GCurrentTaskState->GetAttribution();
 	}
@@ -2129,12 +2077,6 @@ namespace Durin
 		{
 			requiref(GCurrentTaskState, "AddNested requires a running task body.");
 			FTaskBase::AddCompletionDependency(GCurrentTaskState, Child.State);
-		}
-
-		auto FTaskRuntimeAccess::SetBlockingIOPriority(const Tasks::FTask& Task, EQueuedWorkPriority Priority) -> void
-		{
-			if (Task.State)
-				if (auto Owner = Task.State->PinScheduler()) Owner->SetBlockingIOPriority(*Task.State, Priority);
 		}
 
 	} // namespace Private

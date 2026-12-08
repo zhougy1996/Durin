@@ -29,6 +29,8 @@ namespace Durin
 		DURINED_API auto SubmitImage(FThumbnailImageRenderer Renderer) -> void;
 	private:
 		friend class FAssetThumbnailPool;
+		friend class DThumbnailManager;
+		static auto GenerateForSave(class DThumbnailRenderer& Renderer, DObject& Asset, struct FObjectThumbnail& Out) -> bool;
 		friend class FThumbnailPreviewScene;
 		std::vector<FMaterialPSOPrecacheRequestID> ComponentPSOs;
 		friend struct FThumbnailManagerTestAccess;

@@ -9,6 +9,7 @@
 namespace Durin
 {
 	class FPackagePath;
+	class IAsyncReadRequest;
 
 	struct FPackageResourceReadStats
 	{
@@ -28,6 +29,8 @@ namespace Durin
 		FPackageResourceRequest() = default;
 
 		ENGINE_API auto IsReady() const -> bool;
+		// Runs once on the publishing thread, or immediately if already ready.
+		ENGINE_API auto OnComplete(std::function<void(const FPackageResourceReadResult&)> Callback) const -> void;
 		ENGINE_API auto Cancel() -> void;
 		// Zero polls. A timeout leaves the request available for a later wait.
 		ENGINE_API auto Wait(std::optional<double> TimeoutSeconds = std::nullopt) const -> bool;
@@ -71,12 +74,16 @@ namespace Durin
 			FPackageResourceReadStats InReadStats = {})
 			: SegmentExtent(InSegmentExtent), ReadStats(InReadStats) {}
 
+		using FReadCompletion = std::function<void(FPackageResourceReadResult)>;
 		// Inline reads must only create a bounded view of immutable resident bytes.
 		virtual auto IsMemoryResident() const -> bool { return false; }
 		virtual auto ReadRangeImpl(
 			uint64 Offset,
 			uint64 Size,
 			const std::atomic_bool& bCancelled) -> FPackageResourceReadResult = 0;
+		// Called on a file I/O worker. Implementations may complete asynchronously.
+		ENGINE_API virtual auto StartReadRange(uint64 Offset, uint64 Size,
+			const std::atomic_bool& Cancelled, FReadCompletion Complete) -> std::shared_ptr<IAsyncReadRequest>;
 
 	private:
 		auto BeginReadRange(uint64 Offset, uint64 Size, bool RunOnCaller) -> FPackageResourceRequest;

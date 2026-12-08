@@ -6,6 +6,7 @@
 
 #include "DObject/AssetPath.h"
 #include "Misc/PackageWriter.h"
+#include "Serialization/SharedByteBuffer.h"
 
 namespace Durin
 {
@@ -13,7 +14,7 @@ namespace Durin
 	{
 		std::string PhysicalPath;
 		std::shared_ptr<FPackageFileAccess> Access;
-		FByteBuffer Bytes;
+		FSharedByteBuffer Bytes;
 		uint64 BulkBytes = 0;
 		std::expected<void, Durin::UnifiedError::FError> Result;
 	};

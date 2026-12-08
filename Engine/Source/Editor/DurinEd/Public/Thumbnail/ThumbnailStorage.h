@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "DurinEdAPI.h"
+#include "Serialization/SharedByteBuffer.h"
 
 
 namespace Durin
@@ -45,6 +46,8 @@ namespace Durin
 		FThumbnailObjectStore& operator=(const FThumbnailObjectStore&) = delete;
 
 		auto Load(std::string_view Key, FByteBuffer& OutBytes) -> EThumbnailObjectLoadResult;
+		// Start on a file worker: index lookup and containment checks precede the byte request.
+		auto LoadAsync(std::string Key, std::function<void(EThumbnailObjectLoadResult, FSharedByteBuffer)> Complete) -> void;
 		auto Store(std::string_view Key, FByteView Bytes) -> bool;
 		auto Invalidate(std::string_view Key) -> void;
 		auto Flush() -> void;
@@ -52,7 +55,7 @@ namespace Durin
 
 	private:
 		struct FImpl;
-		std::unique_ptr<FImpl> Impl;
+		std::shared_ptr<FImpl> Impl;
 	};
 
 	// Describes one CPU or GPU thumbnail allocation for a budget pass.

@@ -1,5 +1,5 @@
 #include "BuildSchedulerPrivate.h"
-#include "Threading/Task.h"
+#include "DerivedDataRequestOwner.h"
 
 namespace Durin::DerivedData
 {
@@ -15,67 +15,46 @@ namespace Durin::DerivedData
 
 	namespace
 	{
-		auto ToQueuedWorkPriority(ERequestPriority Priority) -> EQueuedWorkPriority
-		{
-			switch (Priority)
-			{
-			case ERequestPriority::High: return EQueuedWorkPriority::High;
-			case ERequestPriority::Low: return EQueuedWorkPriority::Low;
-			default: return EQueuedWorkPriority::Normal;
-			}
-		}
-
-		class FInlineScheduler final : public IBuildScheduler
+		class FJobSchedule final : public IBuildJobSchedule
 		{
 		public:
-			auto IsInline() const -> bool override { return true; }
-			auto Schedule(const FBuildScheduleParams&, std::function<void()> Work)
-				-> std::shared_ptr<IBuildScheduledWork> override
-			{ Work(); return std::shared_ptr<IBuildScheduledWork>{}; }
-		};
-		class FTaskWork final : public IBuildScheduledWork
-		{
-		public:
-			explicit FTaskWork(bool bInIO) : bIO(bInIO) {}
-			const bool bIO;
-			Tasks::FTask Task;
-			auto SetPriority(ERequestPriority Priority) -> void override
+			FJobSchedule(IBuildJob& InJob, IRequestOwner* InWorkerOwner)
+				: Job(InJob), WorkerOwner(InWorkerOwner) {}
+			auto ScheduleResolveInputMeta() -> void override { Dispatch(); }
+			auto ScheduleResolveKey() -> void override { Dispatch(); }
+			auto ScheduleCacheQuery() -> void override { Job.StepExecution(); }
+			auto ScheduleResolveInputData() -> void override { Dispatch(); }
+			auto ScheduleExecuteLocal() -> void override { Dispatch(); }
+			auto ScheduleCacheStore() -> void override { Job.StepExecution(); }
+			auto EndJob() noexcept -> void override {}
+		private:
+			IBuildJob& Job;
+			IRequestOwner* WorkerOwner;
+			auto Dispatch() -> void
 			{
-				if (bIO) Durin::Private::FTaskRuntimeAccess::SetBlockingIOPriority(Task, ToQueuedWorkPriority(Priority));
-			}
-			auto Wait() const -> ERequestWaitResult override
-			{
-				return Task.Wait()
-					? ERequestWaitResult::Completed : ERequestWaitResult::WouldBlock;
-			}
-		};
-		class FTaskScheduler final : public IBuildScheduler
-		{
-		public:
-			explicit FTaskScheduler(bool IO = false) : IO(IO) {}
-			auto IsInline() const -> bool override { return !IsTaskSchedulerRunning(); }
-			auto Schedule(const FBuildScheduleParams& Params, std::function<void()> Work)
-				-> std::shared_ptr<IBuildScheduledWork> override
-			{
-				if (!IsTaskSchedulerRunning()) { Work(); return std::shared_ptr<IBuildScheduledWork>{}; }
-				auto Scheduled = std::make_shared<FTaskWork>(IO);
-
-				const std::string Name(Params.FunctionName.empty() ? (IO ? "DerivedDataCacheIO" : "DerivedDataBuild") : Params.FunctionName);
-				// The DDC owner owns work lifetime; queue pumps must not donate their Core scope.
-				if (IO)
-					Scheduled->Task = Tasks::LaunchBlockingIO(Name.c_str(), std::move(Work), ToQueuedWorkPriority(Params.Priority));
+				if (WorkerOwner)
+					WorkerOwner->LaunchTask(Job.GetFunction(), [Keep = Job.shared_from_this()] { Keep->StepExecution(); });
 				else
-					Scheduled->Task = Tasks::Launch(Name.c_str(), std::move(Work), ToTaskPriority(Params.Priority));
-				return Scheduled;
+					Job.StepExecution();
+			}
+		};
+
+		class FDefaultBuildScheduler final : public IBuildScheduler
+		{
+		public:
+			explicit FDefaultBuildScheduler(bool Inline) : bInline(Inline) {}
+			auto BeginJob(IBuildJob& Job, IRequestOwner& Owner) -> std::unique_ptr<IBuildJobSchedule> override
+			{
+				return std::make_unique<FJobSchedule>(Job, bInline ? nullptr : &Owner);
 			}
 		private:
-			bool IO;
+			bool bInline;
 		};
 	}
+
 	auto CreateInlineBuildScheduler() -> std::shared_ptr<IBuildScheduler>
-	{ return std::make_shared<FInlineScheduler>(); }
+	{ return std::make_shared<FDefaultBuildScheduler>(true); }
+
 	auto CreateTaskBuildScheduler() -> std::shared_ptr<IBuildScheduler>
-	{ return std::make_shared<FTaskScheduler>(); }
-	auto CreateTaskCacheScheduler() -> std::shared_ptr<IBuildScheduler>
-	{ return std::make_shared<FTaskScheduler>(true); }
+	{ return std::make_shared<FDefaultBuildScheduler>(false); }
 }

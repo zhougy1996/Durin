@@ -297,15 +297,6 @@ namespace Durin::Tasks
 			FTaskLaunchOptions::ForPriority(Schedule, Attribution));
 	}
 
-	template<typename F>
-	auto LaunchBlockingIO(const char* Name, F&& Function,
-		EQueuedWorkPriority Priority = EQueuedWorkPriority::Normal, FTaskAttribution Attribution = {})
-	{
-		return Detail::LaunchTaskImpl(Name, std::forward<F>(Function),
-			{.Attribution = Attribution, .Target = ETaskThread::BlockingIO, .Priority = Priority});
-	}
-
-
 	template<typename F, Detail::CTaskPrerequisites R>
 	auto Launch(const char* Name, F&& Function, const R& Inputs,
 		ETaskPriority Schedule = ETaskPriority::Normal, FTaskAttribution Attribution = {})
@@ -313,15 +304,6 @@ namespace Durin::Tasks
 		return Detail::LaunchAfter(Name, std::forward<F>(Function), Inputs,
 			FTaskLaunchOptions::ForPriority(Schedule, Attribution));
 	}
-
-	template<typename F, Detail::CTaskPrerequisites R>
-	auto LaunchBlockingIO(const char* Name, F&& Function, const R& Inputs,
-		EQueuedWorkPriority Priority = EQueuedWorkPriority::Normal, FTaskAttribution Attribution = {})
-	{
-		return Detail::LaunchAfter(Name, std::forward<F>(Function), Inputs,
-			{.Attribution = Attribution, .Target = ETaskThread::BlockingIO, .Priority = Priority});
-	}
-
 
 	template<typename F>
 	auto Launch(const char* Name, F&& Function, FTaskAttribution Attribution)

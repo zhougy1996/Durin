@@ -32,7 +32,7 @@ namespace Durin::AssetPrivate
 				BuildOverride = TestBuild;
 				if (!BuildOverride)
 				{
-					if (!Cache) Cache = DerivedData::Private::CreateCacheForBackend({}, DerivedData::CreateTaskCacheScheduler(), DispatchLimits);
+					if (!Cache) Cache = DerivedData::Private::CreateCacheForBackend({}, DispatchLimits);
 					SessionCache = Cache;
 				}
 			}

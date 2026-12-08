@@ -296,7 +296,7 @@ namespace Durin::LevelEditor
 				return false;
 			}
 		if (!DirtyChildren.empty() && !Package->IsDirty()) return true;
-		const auto Result = SavePackageDetailed(Package.Get());
+		const auto Result = DEditorLoadingAndSavingUtils::SavePackage(Package.Get());
 		const bool Saved = Result.Succeeded();
 		if (!Saved)
 		{

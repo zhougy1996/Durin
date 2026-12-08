@@ -17,7 +17,7 @@ namespace Durin::ObjectPackage
 	inline constexpr uint32 DastV12FormatVersion = 12;
 	inline constexpr std::array SupportedPackageReaderVersions{DastV12FormatVersion};
 	// Persisted projections use a policy generation so supported-reader sets cannot alias.
-	inline constexpr uint32 PackageReaderPolicyFingerprint = 0x41504310;
+	inline constexpr uint32 PackageReaderPolicyFingerprint = 0x41504311;
 
 	constexpr auto IsSupportedPackageReaderVersion(uint32 Version) -> bool
 	{
@@ -30,6 +30,8 @@ namespace Durin::ObjectPackage
 	inline constexpr uint32 DastFormatHeaderBytes = 32;
 	inline constexpr uint32 DastSectionEntryBytes = 48;
 	inline constexpr uint32 DastSectionCount = 9;
+	inline constexpr uint32 DastThumbnailFeature = 1u << 8;
+	inline constexpr uint32 DastThumbnailSectionCount = DastSectionCount + 2;
 	inline constexpr uint64 DastFormatHeaderOffset = 64;
 	inline constexpr uint64 DastDirectoryOffset = 96;
 	inline constexpr uint64 DastFirstSectionOffset = 528;
@@ -52,6 +54,8 @@ namespace Durin::ObjectPackage
 		Values = 7,
 		BulkDirectory = 8,
 		InlineBulk = 9,
+		ThumbnailDirectory = 10,
+		ThumbnailImages = 11,
 	};
 
 	enum class EPackageWriterFailure : uint8
@@ -335,6 +339,13 @@ namespace Durin::ObjectPackage
 		uint64 ExternalBulkBytes,
 		FXxHash128 ExternalBulkHash,
 		FByteBuffer& OutPackageBytes) -> FPackageWriterResult;
+
+#if DURIN_WITH_EDITORONLY_DATA
+	// Reads only front matter, the thumbnail directory, and named images. Absent names are omitted.
+	COREDOBJECT_API auto LoadThumbnailsFromPackage(const std::filesystem::path& Filename,
+		std::span<const std::string> ObjectNames, FThumbnailMap& Out,
+		uint64 MaximumThumbnailBytes = DastMaximumPackageBytes) -> FPackageReaderResult;
+#endif
 
 	// Validates exactly the declared front matter and publishes package-level Registry data.
 	COREDOBJECT_API auto ReadPackageRegistry(

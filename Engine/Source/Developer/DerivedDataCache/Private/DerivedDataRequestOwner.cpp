@@ -89,45 +89,6 @@ namespace Durin::DerivedData
 	namespace
 	{
 		auto ToSharedOwner(IRequestOwner& Owner) -> Private::FRequestOwnerShared& { return static_cast<Private::FRequestOwnerShared&>(Owner); }
-		class FOwnerTask final : public Private::FRequestCompletion
-		{
-		public:
-			bool Started = false;
-			std::function<void()> Work, OnCanceled;
-			auto Run(bool Canceled = false) -> bool
-			{
-				std::function<void()> Invoke, Discard;
-				{ std::lock_guard Lock(Mutex); if (Started) return false; Started = true; Invoke = Canceled ? std::move(OnCanceled) : std::move(Work); Discard = Canceled ? std::move(Work) : std::move(OnCanceled); }
-				Discard = {};
-				Complete([&] { try { if (Invoke) Invoke(); } catch (...) {} Invoke = {}; });
-				return true;
-			}
-			auto CancelPending() -> bool override { return Run(true); }
-		};
-		struct FTaskDispatch
-		{
-			TRefCountPtr<FOwnerTask> Task;
-			~FTaskDispatch() { Task->CancelPending(); }
-		};
-	}
-	auto Private::FOwnerAccess::LaunchTask(IRequestOwner& Owner, IBuildScheduler& Scheduler, std::string_view Name,
-		std::function<void()> Work, std::function<void()> OnCanceled) -> TRefCountPtr<IRequest>
-	{
-		FRequestBarrier Publication(Owner, ERequestBarrierFlags::Priority);
-		auto Task = MakeRefCount<FOwnerTask>(); Task->Group = &Owner;
-		Task->Work = std::move(Work); Task->OnCanceled = std::move(OnCanceled);
-		Owner.Begin(Task);
-		try {
-			auto Dispatch = std::make_shared<FTaskDispatch>(); Dispatch->Task = Task;
-			auto Scheduled = Scheduler.Schedule({Name, Owner.GetPriority()}, [Dispatch] { Dispatch->Task->Run(); });
-			{ std::lock_guard Lock(Task->Mutex); Task->Scheduled = Scheduled; }
-			Task->Changed.notify_all();
-			if (Scheduled) for (;;) {
-				const auto Priority = Owner.GetPriority(); Scheduled->SetPriority(Priority);
-				if (Priority == Owner.GetPriority()) break;
-			}
-			return TRefCountPtr<IRequest>(Task);
-		} catch (...) { Task->CancelPending(); Task->Wait(); throw; }
 	}
 	static thread_local FRequestBarrier* RequestBarriersByThread = nullptr;
 	FRequestBarrier::FRequestBarrier(IRequestOwner& Owner, ERequestBarrierFlags Flags)

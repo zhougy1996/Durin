@@ -24,7 +24,7 @@ namespace Durin::AssetPrivate
 					.DebugName = std::string(ObjectPackage::DastFormatName),
 					.MinimumFormatVersion = ObjectPackage::DastV12FormatVersion,
 					.MaximumFormatVersion = ObjectPackage::DastV12FormatVersion,
-					.SupportedRequiredFeatures = 0,
+					.SupportedRequiredFeatures = ObjectPackage::DastThumbnailFeature,
 					.Limits = PackageEnvelopeLimits}};
 				FBinaryFormatRegistry Result;
 				const auto bCreated = FBinaryFormatRegistry::Create(Descriptors, Result);

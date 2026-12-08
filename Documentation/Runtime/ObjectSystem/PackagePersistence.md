@@ -4,7 +4,7 @@ Summary: Define Engine-free reflected package capture, synchronous and asynchron
 
 Modules: Core, CoreDObject
 
-Last reviewed: 2026-11-28
+Last reviewed: 2026-12-08
 
 ## Ownership and Entry Points
 
@@ -94,39 +94,31 @@ is not proof of target-policy stripping and retains its existing failure contrac
 Byte-producing capture still requires exports; the Engine Cook entrypoint reports
 omitted packages before invoking it. See [Cooking](../Assets/Build/Cooking.md).
 
-Capture and live-object access run on GameThread. Internally owned BlockingIO
-work stages detached bytes and paths. A registered GameThread publication task
-validates identities, revisions, destination and staged stamps, commits, publishes
-when applicable, and finalizes or rolls back before completing the returned task.
-Normal host ticks advance publication without caller completion calls. Inspect
-both task execution state and the typed save result: a successfully executed task
-can contain a save-domain failure. A successful authored save clears Dirty unless the caller sets
-`bKeepDirty`, including when the package was edited after capture. Filtered, cooked or overridden snapshots preserve authored Dirty. File-only
-saving does not mark an asset as catalog-published.
+Capture and live-object access run on GameThread. With the default file writer,
+accepted `SaveAsync` calls transfer detached buffers and an exclusive lease for
+both destinations to the file I/O pool. The worker writes the bulk companion
+(or removes an obsolete companion), then writes the main file directly. A
+partial write reports the affected paths and has no staged backup. The typed
+task completes with the write result after the handles and lease are released.
+Waiting for the result requires no GameThread publication.
 
-Dropping the handle does not cancel the save. Cancellation is advisory before
-commit and discards stages; a commit already in progress reaches its terminal
-publication/finalization or rollback boundary. A late cancellation does not undo
-committed bytes. `SaveAsync` returns the actual typed GameThread publication task.
-Its body checks the caller token and its own cancellation request, performs the
-domain commit/cancel, releases operation captures and returns the save result.
-A completed task may contain a domain error or cancellation. The publication callback
-uses the staging result and the cancellation request to decide whether to commit.
-An escaping exception is fatal. Rejected admission releases setup captures on GameThread.
-Dropped handles leave admitted work tracked.
-The real I/O task owns and releases its write closure on the I/O thread; owner
-records retain only task handles, accounting and the GameThread cleanup hook.
-The publication callback owns object-affine captures and releases them on GameThread
-inside the publication scope.
-Submission and drain from within publication/cleanup are rejected. A terminal
-observer runs after the publication body and its operation captures have retired;
-new submissions still obey owner capacity and the active drain guard.
-Cleanup may pump other already-admitted publications; the publication guard
-remains active until the outermost publication/cleanup returns.
+Default authored saves record disk exports, clear Dirty unless `bKeepDirty`,
+and broadcast on GameThread at admission. Later edits stay dirty. A subsequent
+I/O error is reported by the task. Filtered, cooked and overridden snapshots
+preserve authored state. Cancellation is sampled before submission. Dropping
+the handle or cancelling after acceptance lets the write finish.
+
+Custom writers and Engine's protected asset saves stage detached output on the
+file I/O pool. The staging worker releases its write closure and triggers a
+task event. The dependent GameThread publication checks cancellation, validates
+the transaction, commits and finalizes or rolls back. Its typed task includes
+the publication outcome. The publication owns object-affine captures until its
+body finishes. Normal host ticks advance pending publication and retire saves.
+Submission and drain from within publication or cleanup are rejected.
 
 The shared owner admits at most 64 operations and 256 MiB of detached output
 across asynchronous saves. Slots and byte accounting remain held
-through terminal publication. Admission requires a running scheduler and an
+until terminal work is reaped. Admission requires a running scheduler and an
 accepting Game named-thread executor. Disk work is gated until the completion
 task has been admitted. An event releases the gate only after an
 explicit admission decision has been written; disk work reads that decision,
@@ -136,7 +128,7 @@ rejected decision and cannot start a destructive write.
 `DPackage::HasAsyncFileWrites()` reports disk work only, including protected
 staging. `WaitForAsyncFileWrites()` snapshots admitted disk tasks and waits that
 cutoff. It returns after those tasks retire and returns immediately for an empty cutoff.
-A write callback that waits for itself triggers the Core task wait contract diagnostic. Publication and later submissions are outside this wait.
+A write callback must not wait for its own write. Publication and later submissions are outside this wait.
 Domain I/O errors remain in typed save results,
 independently of the worker task state. GameThread can wait directly on a final
 save task and execute its publication once the disk prerequisite retires.
@@ -152,8 +144,7 @@ if its cutoff still has a pending publication.
 This drain reports host-drain success, not aggregate save-domain success; inspect
 individual results. It rejects reentrant publication callbacks. Shutdown closes
 admission, drains saves and diagnostics, then tears down resources, objects,
-modules and the task system. Engine shutdown and the CoreDObject module teardown
-boundary perform this drain; standalone owners must drain before shutting down
+modules and the task system. Engine and asset-runtime shutdown perform this drain; standalone owners must drain before shutting down
 the scheduler. The owner reaps terminal publications and releases retained operation captures on
 host ticks or drain, so object-affine save captures remain owned until GameThread retirement.
 
@@ -201,7 +192,7 @@ common accidental changes, not tampering that preserves size and time, or change
 between inspection and rename. Internal staging files are trusted. Atomic write
 error handling, destination conflict checks and rollback remain required.
 
-CoreDObject commits the companion before its main file and removes obsolete
+Staged CoreDObject saves commit the companion before its main file and remove obsolete
 companions transactionally. Engine uses the same writer while retaining
 multi-package ordering, transaction-specific sibling paths, catalog snapshots and
 registry-failure rollback. Editor callbacks and notifications remain attached to

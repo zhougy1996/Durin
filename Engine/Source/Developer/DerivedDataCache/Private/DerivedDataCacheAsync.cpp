@@ -38,7 +38,7 @@ namespace Durin::DerivedData::Private
 		uint64 DispatchTurn = 0;
 		uint64 RetainedBytes = 0, MaximumRetainedBytes = 512ull * 1024 * 1024;
 		std::shared_ptr<ICacheBackend> Backend;
-		std::shared_ptr<IBuildScheduler> Scheduler;
+		std::shared_ptr<IWorkScheduler> Scheduler;
 		std::vector<TRefCountPtr<FCacheOperation>> Pending, All;
 		auto Pump() -> void;
 	};
@@ -175,11 +175,12 @@ namespace Durin::DerivedData::Private
 	public:
 		std::shared_ptr<FAsyncCacheState> State;
 		FCacheResourceLimits ResourceLimits;
-		FCache(std::shared_ptr<ICacheBackend> Cache, std::shared_ptr<IBuildScheduler> Scheduler, FCacheDispatchLimits Limits, FCacheResourceLimits ResourceLimits)
+		FCache(std::shared_ptr<ICacheBackend> Cache, std::shared_ptr<IWorkScheduler> Scheduler, FCacheDispatchLimits Limits, FCacheResourceLimits ResourceLimits)
 			: State(std::make_shared<FAsyncCacheState>()), ResourceLimits(ResourceLimits)
 		{
 			State->Backend = Cache ? std::move(Cache) : std::shared_ptr<ICacheBackend>(&GetCacheBackend(), [](ICacheBackend*) {});
-			State->Scheduler = Scheduler ? std::move(Scheduler) : CreateTaskCacheScheduler();
+			require(Scheduler);
+			State->Scheduler = std::move(Scheduler);
 			State->Concurrency = std::clamp(Limits.Concurrency, 1u, 64u); State->Capacity = std::clamp(Limits.Capacity, 1u, 4096u);
 			State->MaximumRetainedBytes = Limits.MaximumRetainedBytes;
 			State->Pending.reserve(State->Capacity); State->All.reserve(State->Capacity);
@@ -396,10 +397,10 @@ namespace Durin::DerivedData::Private
 		}
 		Submit(Operations, Owner);
 	}
-	auto CreateCacheForBackend(std::shared_ptr<ICacheBackend> Backend, std::shared_ptr<IBuildScheduler> Scheduler,
+	auto CreateCacheWithScheduler(std::shared_ptr<ICacheBackend> Backend, std::shared_ptr<IWorkScheduler> Scheduler,
 		FCacheDispatchLimits Limits, FCacheResourceLimits ResourceLimits) -> std::shared_ptr<ICache>
 	{
-		return std::make_shared<FCache>(std::move(Backend), Scheduler ? std::move(Scheduler) : CreateInlineBuildScheduler(), Limits, ResourceLimits);
+		return std::make_shared<FCache>(std::move(Backend), std::move(Scheduler), Limits, ResourceLimits);
 	}
 }
 namespace Durin::DerivedData
@@ -420,7 +421,7 @@ namespace Durin::DerivedData
 	{ return {.Name = Name, .Record = Record, .Key = Record.GetKey(), .UserData = UserData, .Status = Status}; }
 	auto GetCache() -> ICache&
 	{
-		static const auto Cache = Private::CreateCacheForBackend({}, CreateTaskCacheScheduler());
+		static const auto Cache = Private::CreateCacheForBackend();
 		return *Cache;
 	}
 }

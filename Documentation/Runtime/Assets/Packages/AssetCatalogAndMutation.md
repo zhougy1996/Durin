@@ -301,8 +301,8 @@ context cannot substitute for it in editor workflows. Shared lifetime, capacity,
 wait and shutdown rules are defined by
 [Package persistence](../../ObjectSystem/PackagePersistence.md#operation-lifetime-and-completion).
 
-Protected tasks capture on GameThread, stage detached output on BlockingIO and
-complete after GameThread validation, commit, Registry publication and finalization
+Protected tasks capture on GameThread, stage detached output on the file I/O pool and trigger a task event.
+The dependent task completes after GameThread validation, commit, Registry publication and finalization
 or rollback. Dropping the task does not cancel publication. Content arguments,
 cancellation and test-fault callbacks are copied at submission.
 Ordinary Registry failure keeps valid committed content and reports a fenced

@@ -3957,8 +3957,7 @@ TEST_F(FAsyncAssetLoadTests, AsyncFailureWithoutSchedulerIdentifiesRequestedObje
 		~FRestoreScheduler() { EXPECT_TRUE(InitializeTaskScheduler(Config)); }
 	} RestoreScheduler{{.NumForegroundWorkers = Diagnostics.ForegroundWorkerCount,
 		.NumBackgroundWorkers = Diagnostics.BackgroundWorkerCount, .OversubscriptionRatio = Diagnostics.OversubscriptionRatio,
-		.TaskWarningThreshold = Diagnostics.TaskWarningThreshold, .NumBlockingIOThreads = Diagnostics.BlockingIOWorkerCount,
-		.BlockingIOWarningThreshold = Diagnostics.BlockingIOWarningThreshold}};
+		.TaskWarningThreshold = Diagnostics.TaskWarningThreshold}};
 	ShutdownTaskScheduler();
 	ASSERT_FALSE(IsTaskSchedulerRunning());
 
@@ -7284,6 +7283,33 @@ TEST(FPackageAssetTests, OrdinarySaveSurvivesUnrelatedRegistryScanFailure)
 	std::filesystem::remove(Broken);
 	EXPECT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 }
+
+#if DURIN_WITH_EDITORONLY_DATA
+TEST(FPackageAssetTests, SavedThumbnailCanBeReadWithoutMakingThePackageResident)
+{
+	using namespace Durin;
+	InitializeAssetTests();
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/TestAssets/ThumbnailRoundTrip", Path));
+	DObject* Asset = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Asset));
+	const std::array Names{Asset->GetFName().ToString()};
+	const FThumbnailMap Expected{{Names.front(), {1, 1, {std::byte{37}}}}};
+	Asset->GetPackage()->SetThumbnailMap(std::make_unique<FThumbnailMap>(Expected));
+	ASSERT_TRUE(SavePackage(Asset->GetPackage()));
+	const auto Metadata = FindPackageExact(Path).Data;
+	ASSERT_TRUE(Metadata);
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(Path));
+	FThumbnailMap Found;
+	ASSERT_TRUE(ObjectPackage::LoadThumbnailsFromPackage(Metadata->PhysicalPath, Names, Found));
+	EXPECT_EQ(Found, Expected);
+	EXPECT_EQ(FindPackage(Path.ToString()), nullptr);
+	auto* Reloaded = LoadPackage(Path);
+	ASSERT_NE(Reloaded, nullptr);
+	ASSERT_TRUE(Reloaded->HasThumbnailMap());
+	EXPECT_EQ(Reloaded->GetThumbnailMap(), Expected);
+}
+#endif
 
 TEST(FPackageAssetTests, SaveTaskFailurePreservesLazyBulkSourceForRetry)
 {

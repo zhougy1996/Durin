@@ -7,6 +7,7 @@
 
 namespace Durin
 {
+	class DPackage;
 	class DThumbnailRenderer;
 	class DObject;
 	class DClass;
@@ -75,6 +76,7 @@ namespace Durin
 		// After stopping consumers, cancels pool work and releases renderer preview
 		// scenes without waiting for GC. Safe to repeat during module retirement.
 		DURINED_API auto Shutdown() -> void;
+		DURINED_API auto PrepareThumbnailsForSave(DPackage& Package) -> void;
 		DURINED_API auto IsShuttingDown() const -> bool;
 		DURINED_API auto Num() const -> size_t;
 		// Lazily creates the manager-owned process pool. Tests may still inject a

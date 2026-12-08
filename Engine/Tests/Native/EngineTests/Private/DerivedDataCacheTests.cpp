@@ -1,3 +1,4 @@
+#include "InlineCacheTestScheduler.h"
 #include "BuildServiceBackendPrivate.h"
 #include "CacheRecordStorage.h"
 #include "BuildCacheRecordPrivate.h"
@@ -104,7 +105,7 @@ namespace
 
 namespace
 {
-	class FCacheQueueScheduler final : public IBuildScheduler
+	class FCacheQueueScheduler final : public IWorkScheduler
 	{
 	public:
 		std::deque<std::function<void()>> Work;
@@ -143,7 +144,7 @@ TEST(FAsyncCacheTests, CanceledQueuedOwnerCompletesWithoutOtherOwnerProgress)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
 	auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Scheduler, {.Concurrency = 1});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1});
 	FRequestOwner First, Second;
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("CancelQueue"), '1')}};
 	uint32 Calls = 0;
@@ -163,7 +164,7 @@ TEST(FAsyncCacheTests, CanceledQueuedOwnerCompletesWithoutOtherOwnerProgress)
 TEST(FAsyncCacheTests, AlreadyCanceledOwnerCompletesWithoutTaskDispatch)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
 	FRequestOwner Owner; Owner.Cancel();
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("CancelQueue"), '2')}};
 	uint32 Calls = 0;
@@ -174,7 +175,7 @@ TEST(FAsyncCacheTests, AlreadyCanceledOwnerCompletesWithoutTaskDispatch)
 TEST(FAsyncCacheTests, CancellationIsScopedToRequestOwner)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
 	FRequestOwner Busy, Canceled, Other;
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("ScopeCancel"), '5')}};
 	uint32 CanceledCalls = 0, OtherCalls = 0;
@@ -190,7 +191,7 @@ TEST(FAsyncCacheTests, CancellationIsScopedToRequestOwner)
 TEST(FAsyncCacheTests, OwnerDestructionCancelsQueuedBatchBeforeReturning)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
 	FRequestOwner Busy;
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("CancelQueue"), '3')}};
 	Async->Get(Requests, Busy, [](auto Response) {});
@@ -207,7 +208,7 @@ TEST(FAsyncCacheTests, RequestOwnerQueuedCancellationNeedsNoBusyOwnerProgress)
 	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(1));
 	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-	auto Backend = std::make_shared<FAsyncFixtureCache>(); auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Scheduler, {.Concurrency = 1});
+	auto Backend = std::make_shared<FAsyncFixtureCache>(); auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1});
 	FRequestOwner Busy; auto Operation = std::make_shared<FRequestOwner>(); auto& Owner = *Operation;
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("NestedCancel"), '7')}};
 	Async->Get(Requests, Busy, [](auto Response) {});
@@ -230,7 +231,7 @@ TEST(FAsyncCacheTests, RequestOwnerCancellationWaitsForCallback)
 	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(2));
 	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
 	FRequestOwner Busy;
 	auto Operation = std::make_shared<FRequestOwner>();
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("OperationCancel"), '8')}};
@@ -262,7 +263,7 @@ TEST(FAsyncCacheTests, OwnerDestructionCancelsQueuedRequestWithoutRetainingCache
 	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(1));
 	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
 	FRequestOwner Busy;
 	auto Operation = std::make_shared<FRequestOwner>();
 	std::weak_ptr<FRequestOwner> Weak = Operation;
@@ -280,7 +281,7 @@ TEST(FAsyncCacheTests, RequestOwnerInlineOwnerPollingDoesNotCloseProducerSubmiss
 	EnsureCacheTaskGameThread();
 	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(1));
 	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>(), CreateInlineBuildScheduler(), {.Concurrency = 1});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), TestSupport::CreateInlineWorkScheduler(), {.Concurrency = 1});
 	auto Operation = std::make_shared<FRequestOwner>();
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("OperationInline"), '9')}};
 	uint32 Calls = 0;
@@ -303,7 +304,7 @@ TEST(FAsyncCacheTests, RequestOwnerExceptionalProducerStillJoinsQueuedRetirement
 	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(1));
 	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
 	FRequestOwner Busy;
 	auto Operation = std::make_shared<FRequestOwner>();
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("OperationException"), 'b')}};
@@ -329,7 +330,7 @@ TEST(FAsyncCacheTests, RequestOwnerExceptionalProducerStillJoinsQueuedRetirement
 
 TEST(FAsyncCacheTests, MaximumInlineBatchesKeepDispatchDepthConstant)
 {
-	class FDepthScheduler final : public IBuildScheduler
+	class FDepthScheduler final : public IWorkScheduler
 	{
 	public:
 		uint32 Depth = 0, MaximumDepth = 0;
@@ -342,7 +343,7 @@ TEST(FAsyncCacheTests, MaximumInlineBatchesKeepDispatchDepthConstant)
 		}
 	};
 	auto Scheduler = std::make_shared<FDepthScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Scheduler); FRequestOwner Owner;
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler); FRequestOwner Owner;
 	const auto Key = MakeKey(FCacheBucket::FromString("InlineBatch"), 'a');
 	std::vector<FCacheGetRequest> Gets(4096, FCacheGetRequest{.Key = Key});
 	std::vector<uint32> Calls(Gets.size());
@@ -369,7 +370,7 @@ TEST(FAsyncCacheTests, MaximumInlineBatchesKeepDispatchDepthConstant)
 TEST(FAsyncCacheTests, SameCacheInlineSubmissionCompletesInsideCallback)
 {
 	auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Backend, CreateInlineBuildScheduler());
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, TestSupport::CreateInlineWorkScheduler());
 	FRequestOwner OuterOwner, InnerOwner;
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("InlineNested"), 'b')}};
 	uint32 Calls = 0;
@@ -390,7 +391,7 @@ TEST(FAsyncCacheTests, SameCacheInlineSubmissionCompletesInsideCallback)
 TEST(FAsyncCacheTests, RetainedPayloadCapacityRejectsAtomicallyAndReleasesOnCancellation)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Scheduler, {.Concurrency = 1, .MaximumRetainedBytes = 14000});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1, .MaximumRetainedBytes = 14000});
 	FRequestOwner Busy, Pending, Rejected;
 	const auto Key = MakeKey(FCacheBucket::FromString("RetainedCapacity"), 'c');
 	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(FByteBuffer(8192, std::byte{3}))});
@@ -422,7 +423,7 @@ TEST(FAsyncCacheTests, RetainedPayloadCapacityRejectsAtomicallyAndReleasesOnCanc
 TEST(FAsyncCacheTests, RetainedBytesRemainChargedDuringCallbackAndRecoverAfterward)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Scheduler, {.Concurrency = 1, .MaximumRetainedBytes = 14000});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1, .MaximumRetainedBytes = 14000});
 	FRequestOwner Owner, Other;
 	const auto Key = MakeKey(FCacheBucket::FromString("RetainedCallback"), 'd');
 	const std::array Requests{FCachePutRequest{RecordWith(Key, {FSharedByteBuffer::Take(FByteBuffer(8192, std::byte{5}))})}};
@@ -439,7 +440,7 @@ TEST(FAsyncCacheTests, RetainedBytesRemainChargedDuringCallbackAndRecoverAfterwa
 TEST(FAsyncCacheTests, OldestRequestPreventsStarvationUnderHighPriorityArrivals)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Scheduler, {.Concurrency = 1, .Capacity = 8});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1, .Capacity = 8});
 	FRequestOwner High(ERequestPriority::High), Low(ERequestPriority::Low);
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("FairQueue"), 'e')}};
 	uint32 LowCalls = 0;
@@ -458,7 +459,7 @@ TEST(FAsyncCacheTests, OldestRequestPreventsStarvationUnderHighPriorityArrivals)
 TEST(FAsyncCacheTests, RetainedAdmissionDeduplicatesRecordBackingAndChargesPolicyOverrides)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Scheduler, {.Concurrency = 1, .MaximumRetainedBytes = 14000});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1, .MaximumRetainedBytes = 14000});
 	FRequestOwner Owner;
 	const auto Key = MakeKey(FCacheBucket::FromString("RetainedTables"), 'a');
 	const auto Backing = FSharedByteBuffer::Take(FByteBuffer(8192, std::byte{6}));
@@ -475,7 +476,7 @@ TEST(FAsyncCacheTests, RetainedAdmissionDeduplicatesRecordBackingAndChargesPolic
 TEST(FAsyncCacheTests, MaximumCapacityQueueKeepsOldestProgressUnderPriorityArrivals)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Scheduler, {.Concurrency = 1});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1});
 	FRequestOwner High(ERequestPriority::High), Low(ERequestPriority::Low);
 	const auto Key = MakeKey(FCacheBucket::FromString("FullFairQueue"), 'a');
 	const std::array Requests{FCacheGetRequest{.Key = Key}};
@@ -509,10 +510,10 @@ TEST(FAsyncCacheTests, QueuedDataBudgetCoversMetadataAndReleasesAfterCompletion)
 	const uint64 Bytes = Record.GetMeta().GetBytes().GetRetainedCapacityBytes();
 	const std::array Writes{FCachePutRequest{Record}};
 	FRequestOwner Owner;
-	auto Small = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Scheduler, {.MaximumRetainedBytes = Bytes - 1});
+	auto Small = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.MaximumRetainedBytes = Bytes - 1});
 	Small->Put(Writes, Owner, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); });
 	EXPECT_TRUE(Owner.Poll());
-	auto Exact = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Scheduler, {.MaximumRetainedBytes = Bytes});
+	auto Exact = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.MaximumRetainedBytes = Bytes});
 	Exact->Put(Writes, Owner, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Ok); });
 	Scheduler->Run(); EXPECT_TRUE(Owner.Poll()); EXPECT_EQ(Backend->Puts, 1u);
 }
@@ -520,7 +521,7 @@ TEST(FAsyncCacheTests, QueuedDataBudgetCoversMetadataAndReleasesAfterCompletion)
 TEST(FAsyncCacheTests, CapacityAndBackendFailureCompleteThroughStatusResponses)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Scheduler, {.Concurrency = 1, .Capacity = 1});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1, .Capacity = 1});
 	FRequestOwner Owner, Other;
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("CapacityCode"), 'f')}};
 	Backend->Throw = true;
@@ -530,7 +531,7 @@ TEST(FAsyncCacheTests, CapacityAndBackendFailureCompleteThroughStatusResponses)
 	Async->Get(Requests, Other, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); });
 	EXPECT_TRUE(Other.Poll());
 	Scheduler->Run();
-	auto ZeroBytes = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Scheduler, {.MaximumRetainedBytes = 0});
+	auto ZeroBytes = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.MaximumRetainedBytes = 0});
 	// A uniform-policy Get retains no queued data; fixed overhead uses item admission.
 	ZeroBytes->Get(Requests, Other, [](auto Response) {});
 	Scheduler->Run(); EXPECT_TRUE(Other.Poll());
@@ -542,7 +543,7 @@ TEST(FAsyncCacheTests, CapacityAndBackendFailureCompleteThroughStatusResponses)
 TEST(FAsyncCacheTests, OwnsBatchPoliciesAndBoundsConcurrencyAndAdmission)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Scheduler, {.Concurrency = 1, .Capacity = 3}); FRequestOwner Owner(ERequestPriority::High);
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1, .Capacity = 3}); FRequestOwner Owner(ERequestPriority::High);
 	const auto Key = MakeKey(FCacheBucket::FromString("Async"), 'a');
 	std::vector<FValueId> Ids{FValueId::FromName("Selected")}; const auto Original = Ids;
 	std::array Requests{FCacheGetRequest{.Key = Key, .Policy = SelectValues(Ids)}, FCacheGetRequest{.Key = Key}};
@@ -561,13 +562,13 @@ TEST(FAsyncCacheTests, OwnsBatchPoliciesAndBoundsConcurrencyAndAdmission)
 TEST(FAsyncCacheTests, PrioritizesQueuedOwnersAndSupportsNestedCallbacks)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Scheduler, {.Concurrency = 1, .Capacity = 4}); FRequestOwner Low(ERequestPriority::Low), High(ERequestPriority::High);
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1, .Capacity = 4}); FRequestOwner Low(ERequestPriority::Low), High(ERequestPriority::High);
 	const auto Key = MakeKey(FCacheBucket::FromString("Async"), 'e');
 	const std::array Requests{FCacheGetRequest{Key}, FCacheGetRequest{Key}};
 	Async->Get(Requests, Low, [](auto Response) {}); Async->Get(Requests, High, [](auto Response) {});
 	while (!Scheduler->Work.empty()) Scheduler->Run();
 	EXPECT_EQ(Scheduler->Priorities, (std::vector{ERequestPriority::Low, ERequestPriority::High, ERequestPriority::High, ERequestPriority::Low}));
-	auto Outer = Durin::DerivedData::Private::CreateCacheForBackend(Backend, CreateInlineBuildScheduler()); auto Inner = Durin::DerivedData::Private::CreateCacheForBackend(Backend, CreateInlineBuildScheduler());
+	auto Outer = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, TestSupport::CreateInlineWorkScheduler()); auto Inner = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, TestSupport::CreateInlineWorkScheduler());
 	FRequestOwner OuterOwner, InnerOwner;
 	uint32 Callbacks = 0;
 	const std::array One{FCacheGetRequest{Key}};
@@ -581,7 +582,7 @@ TEST(FAsyncCacheTests, PrioritizesQueuedOwnersAndSupportsNestedCallbacks)
 TEST(FAsyncCacheTests, CancellationDropsExceptionsAndCallbackRetirementCompleteExactlyOnce)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Scheduler, {.Concurrency = 1});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1});
 	const std::array Requests{FCacheGetRequest{MakeKey(FCacheBucket::FromString("Async"), 'b')}};
 	uint32 Callbacks = 0;
 	{
@@ -611,7 +612,7 @@ TEST(FAsyncCacheTests, CancellationDropsExceptionsAndCallbackRetirementCompleteE
 TEST(FAsyncCacheTests, OwnerCancellationRetainsPutPayloadsThroughCompletion)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Scheduler, {.Concurrency = 1}); FRequestOwner Owner;
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1}); FRequestOwner Owner;
 	const auto Key = MakeKey(FCacheBucket::FromString("Async"), 'c');
 	std::array Requests{FCachePutRequest{RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1, 2}))})}};
 	uint32 Callbacks = 0;
@@ -627,7 +628,7 @@ TEST(FAsyncCacheTests, OwnerPriorityChangeReordersQueuedCacheRequests)
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
 	auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Scheduler, {.Concurrency = 1});
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1});
 	FRequestOwner First, Promoted(ERequestPriority::Low), Other;
 	const std::array Reads{FCacheGetRequest{MakeKey(FCacheBucket::FromString("Async"), 'e')}};
 	std::vector<uint32> Order;
@@ -641,7 +642,7 @@ TEST(FAsyncCacheTests, OwnerPriorityChangeReordersQueuedCacheRequests)
 	EXPECT_TRUE(Promoted.Poll());
 }
 
-TEST(FAsyncCacheTests, CoreShutdownDrainsRunningAndPendingAcceptedRequests)
+TEST(FAsyncCacheTests, OwnerCancellationDrainsRequestsAcrossTaskShutdown)
 {
 	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(1));
 	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
@@ -656,7 +657,7 @@ TEST(FAsyncCacheTests, CoreShutdownDrainsRunningAndPendingAcceptedRequests)
 		auto Put(const FCachePutBackendRequest& Request) const -> FCachePutResult override { return Request.Record; }
 	};
 	std::promise<void> Release; auto Cache = std::make_shared<FBlockingCache>(); Cache->Release = Release.get_future().share();
-	auto Entered = Cache->Entered.get_future(); auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Cache, CreateTaskCacheScheduler(), {.Concurrency = 1}); FRequestOwner Owner;
+	auto Entered = Cache->Entered.get_future(); auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Cache, {.Concurrency = 1}); FRequestOwner Owner;
 	const auto Key = MakeKey(FCacheBucket::FromString("Async"), 'd');
 	const std::array Requests{FCacheGetRequest{Key}, FCacheGetRequest{Key}};
 	std::atomic<uint32> Callbacks = 0;
@@ -664,9 +665,10 @@ TEST(FAsyncCacheTests, CoreShutdownDrainsRunningAndPendingAcceptedRequests)
 	const auto Started = Entered.wait_for(std::chrono::seconds(5));
 	std::jthread Canceler([&] { Owner.Cancel(); });
 	while (!Owner.IsCanceled()) std::this_thread::yield();
-	Release.set_value(); Canceler.join(); ShutdownTaskScheduler();
+	ShutdownTaskScheduler();
+	Release.set_value(); Canceler.join();
 	EXPECT_EQ(Started, std::future_status::ready); Owner.Wait();
-	Owner.Wait(); EXPECT_EQ(Callbacks, 2u); EXPECT_EQ(Cache->Gets, 1u);
+	EXPECT_EQ(Callbacks, 2u); EXPECT_EQ(Cache->Gets, 1u);
 }
 
 TEST(FAsyncCacheTests, CoalescesOnlyInflightBlobReadsAndReleasesFailures)
@@ -1588,7 +1590,7 @@ TEST(FCacheDiagnosticsTests, BoundsBucketsAndObservesAdmissionWithoutChangingRes
 	auto Stats = GetCacheDiagnostics(); EXPECT_EQ(Stats.Buckets.size(), FCacheDiagnostics::MaximumBuckets);
 	EXPECT_EQ(Stats.Total.Misses, 70u); EXPECT_EQ(Stats.OtherBuckets.Misses, 6u);
 	auto Queue = std::make_shared<FCacheQueueScheduler>(); auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Async = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Queue, {.Concurrency = 1, .Capacity = 1}); FRequestOwner Owner;
+	auto Async = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Queue, {.Concurrency = 1, .Capacity = 1}); FRequestOwner Owner;
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("Queue"), 'b')}};
 	Async->Get(Requests, Owner, [](auto Response) {});
 	Async->Get(Requests, Owner, [](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); }); Queue->Run();
@@ -1600,7 +1602,7 @@ TEST(FCacheDiagnosticsTests, OversizedPublicBatchesCountOnceAndRetainTerminalRes
 {
 	Durin::DerivedData::Private::ResetCacheDiagnosticsForTests();
 	auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(Backend, {}, {.Capacity = 1});
+	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(Backend, {.Capacity = 1});
 	const auto Key = MakeKey(FCacheBucket::FromString("OversizedBatch"), 'a');
 	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1}))});
 	const auto Id = Record.GetValues().front().Id;
@@ -1797,7 +1799,7 @@ TEST(FPublicCacheTests, BackendResourceLimitsApplyWithoutRequestStorageOptions)
 	const std::array Puts{FCachePutRequest{.Record = Record}};
 	for (const auto& Limits : {Raw, Metadata, Values, Encoded, Workspace})
 	{
-		auto Cache = Durin::DerivedData::Private::CreateCacheForBackend({}, {}, {}, Limits);
+		auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler({}, TestSupport::CreateInlineWorkScheduler(), {}, Limits);
 		FRequestOwner Owner;
 		uint32 Calls = 0;
 		Cache->Get(Gets, Owner, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); ++Calls; });
@@ -1822,7 +1824,7 @@ TEST(FPublicCacheTests, GetChunksSelectsValuesAndReturnsRawRanges)
 	const auto& OtherValue = *Record.FindValue(Unselected);
 	ASSERT_TRUE(std::filesystem::remove(EntryPath(Directory, BlobKey(OtherValue), "values/v1")));
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend({}, Scheduler, {.Concurrency = 8});
+	auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler({}, Scheduler, {.Concurrency = 8});
 	FRequestOwner Owner;
 	std::array<FCacheGetChunkResponse, 6> Responses;
 	size_t Calls = 0;
@@ -1874,7 +1876,7 @@ TEST(FPublicCacheTests, PolicyOutlivesCallerStorageAndSelectsResidentData)
 	ASSERT_TRUE(GetCacheBackend().Put({.Record = Record, .Policy = Durin::DerivedData::ECachePolicy::Store}));
 	const auto Selected = Record.GetValues()[0].Id, Skipped = Record.GetValues()[1].Id;
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend({}, Scheduler);
+	auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler({}, Scheduler);
 	FRequestOwner Owner;
 	uint32 Calls = 0;
 	{
@@ -1935,7 +1937,7 @@ TEST(FPublicCacheTests, RejectedBatchCompletesEveryItemAndQueuedCancellationComp
 {
 	auto Scheduler = std::make_shared<FCacheQueueScheduler>();
 	auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(Backend, Scheduler, {.Concurrency = 1, .Capacity = 1});
+	auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, Scheduler, {.Concurrency = 1, .Capacity = 1});
 	FRequestOwner Pending, Rejected;
 	const auto Key = MakeKey(FCacheBucket::FromString("PublicCache"), 'b');
 	const std::array Requests{FCacheGetRequest{.Key = Key, .UserData = 17}};
@@ -1969,6 +1971,7 @@ TEST(FPublicCacheTests, BackendFailureAndAlreadyCanceledOwnerUseTerminalResponse
 	FRequestOwner Failed, Canceled;
 	uint32 Calls = 0;
 	Cache->Get(Requests, Failed, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Error); ++Calls; });
+	Failed.Wait();
 	Canceled.Cancel();
 	Cache->Get(Requests, Canceled, [&](auto Response) { EXPECT_EQ(Response.Status, EStatus::Canceled); ++Calls; });
 	EXPECT_EQ(Calls, 2u);
@@ -1980,7 +1983,7 @@ TEST(FPublicCacheTests, BackendFailureAndAlreadyCanceledOwnerUseTerminalResponse
 TEST(FPublicCacheTests, AcceptedBatchSharesCallbackStateAndRetainsRequestTags)
 {
 	auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(Backend);
+	auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, TestSupport::CreateInlineWorkScheduler());
 	const auto Key = MakeKey(FCacheBucket::FromString("PublicCache"), 'd');
 	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({3, 4}))});
 	std::vector Gets{FCacheGetRequest{.Key = Key, .Name = "first", .UserData = 1}, FCacheGetRequest{.Key = Key, .Name = "second", .UserData = 2}};
@@ -2009,7 +2012,7 @@ TEST(FPublicCacheTests, AcceptedBatchSharesCallbackStateAndRetainsRequestTags)
 TEST(FPublicCacheTests, RejectedPutBatchRetainsTagsWhenCallbackReleasesRequests)
 {
 	auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(Backend, CreateInlineBuildScheduler(), {.Capacity = 1});
+	auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, TestSupport::CreateInlineWorkScheduler(), {.Capacity = 1});
 	const auto Key = MakeKey(FCacheBucket::FromString("PublicCache"), 'e');
 	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({5}))});
 	std::vector Requests{FCachePutRequest{.Record = Record, .UserData = 1}, FCachePutRequest{.Record = Record, .UserData = 2}};
@@ -2076,7 +2079,7 @@ TEST(FGenericCacheRecordTests, BuilderValidatesGenericValuesAndRetainsMetadataWh
 TEST(FPublicCacheTests, MoveOnlyCompletionStateIsSharedAcrossBatchItems)
 {
 	auto Backend = std::make_shared<FAsyncFixtureCache>();
-	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(Backend);
+	auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler(Backend, TestSupport::CreateInlineWorkScheduler());
 	const auto Key = MakeKey(FCacheBucket::FromString("CompletionState"), 'd');
 	const std::array Reads{FCacheGetRequest{.Key = Key}, FCacheGetRequest{.Key = Key}};
 	FRequestOwner Owner; uint32 GetCalls = 0, PutCalls = 0;
@@ -2121,11 +2124,12 @@ TEST(FPublicCacheTests, ConcurrentDefaultPutsConvergeOnOneRecordAcrossCacheInsta
 	FScopedCacheDirectory Directory("ConcurrentPutPolicy");
 	const auto Key = MakeKey(FCacheBucket::FromString("ConcurrentPut"), 'f');
 	const std::array Records{RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1}))}), RecordWith(Key, {FSharedByteBuffer::Take(Bytes({2}))})};
+	const std::array Caches{Durin::DerivedData::Private::CreateCacheForBackend(), Durin::DerivedData::Private::CreateCacheForBackend()};
 	std::array<FCacheRecord, 2> Responses; FRequestOwner Owner; std::latch Start(1);
 	std::array<std::thread, 2> Workers;
 	for (size_t Index = 0; Index < Workers.size(); ++Index) Workers[Index] = std::thread([&, Index] {
-		auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(); const std::array Requests{FCachePutRequest{.Record = Records[Index]}};
-		Start.wait(); Cache->Put(Requests, Owner, [&, Index](auto Response) { EXPECT_EQ(Response.Status, EStatus::Ok); Responses[Index] = std::move(Response.Record); });
+		const std::array Requests{FCachePutRequest{.Record = Records[Index]}};
+		Start.wait(); Caches[Index]->Put(Requests, Owner, [&, Index](auto Response) { EXPECT_EQ(Response.Status, EStatus::Ok); Responses[Index] = std::move(Response.Record); });
 	});
 	Start.count_down(); for (auto& Worker : Workers) Worker.join();
 	Owner.Wait();
@@ -2135,7 +2139,7 @@ TEST(FPublicCacheTests, ConcurrentDefaultPutsConvergeOnOneRecordAcrossCacheInsta
 
 TEST(FPublicCacheTests, PutValuePolicyOverwritesOnlySelectedValuesAndSkipDataReturnsReferences)
 {
-	FScopedCacheDirectory Directory("PutValuePolicy"); auto Cache = Durin::DerivedData::Private::CreateCacheForBackend();
+	FScopedCacheDirectory Directory("PutValuePolicy"); auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler({}, TestSupport::CreateInlineWorkScheduler());
 	const auto Key = MakeKey(FCacheBucket::FromString("PutValuePolicy"), 'd');
 	const auto First = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1})), FSharedByteBuffer::Take(Bytes({2}))});
 	const auto Second = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({3})), FSharedByteBuffer::Take(Bytes({4}))});
@@ -2215,7 +2219,7 @@ TEST(FCacheStorageTests, SelectivePutCanPublishSharedContentThroughAStoreEnabled
 
 TEST(FPublicCacheTests, StoreReferencesReuseValidatedContentAndRejectMissingContent)
 {
-	FScopedCacheDirectory Directory("PutReferences"); auto Cache = Durin::DerivedData::Private::CreateCacheForBackend();
+	FScopedCacheDirectory Directory("PutReferences"); auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler({}, TestSupport::CreateInlineWorkScheduler());
 	const auto Key = MakeKey(FCacheBucket::FromString("PutReferences"), 'e');
 	const auto Record = RecordWith(Key, {FSharedByteBuffer::Take(Bytes({1, 2, 3}))});
 	FRequestOwner Owner;
@@ -2240,7 +2244,7 @@ TEST(FPublicCacheDeathTests, RejectedResponsesRejectSynchronousOwnerWaitAndCance
 	for (bool Put : {false, true}) for (bool Overflow : {false, true}) {
 		EXPECT_DEATH(([&] {
 			auto Scheduler = std::make_shared<FCacheQueueScheduler>();
-			auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1, .Capacity = 1});
+			auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1, .Capacity = 1});
 			FRequestOwner Busy, Owner;
 			const auto Key = MakeKey(FCacheBucket::FromString("RejectedCallback"), '2');
 			std::vector<FCacheGetRequest> Reads(Overflow ? 2 : 1, FCacheGetRequest{.Key = Key});
@@ -2270,7 +2274,7 @@ TEST(FAsyncCacheTests, DispatchDoesNotReadOwnerAfterItsLastCompletionBarrier)
 		auto GetPriority() const -> ERequestPriority override { return Control.GetPriority(); }
 		auto IsCanceled() const -> bool override { if (Drained) ++LateReads; return Control.IsCanceled(); }
 	};
-	class FScheduler final : public IBuildScheduler
+	class FScheduler final : public IWorkScheduler
 	{
 	public:
 		std::function<void()> First;
@@ -2279,7 +2283,7 @@ TEST(FAsyncCacheTests, DispatchDoesNotReadOwnerAfterItsLastCompletionBarrier)
 		{ if (++Calls == 1) First = std::move(Work); else Work(); return {}; }
 	};
 	auto Scheduler = std::make_shared<FScheduler>();
-	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
+	auto Cache = Durin::DerivedData::Private::CreateCacheWithScheduler(std::make_shared<FAsyncFixtureCache>(), Scheduler, {.Concurrency = 1});
 	FRequestOwner Busy; FOwner Owner; uint32 Calls = 0;
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("Lifetime"), 'a')}};
 	Cache->Get(Requests, Busy, [](auto) {});
@@ -2288,11 +2292,43 @@ TEST(FAsyncCacheTests, DispatchDoesNotReadOwnerAfterItsLastCompletionBarrier)
 	Busy.Wait(); Owner.Control.Wait(); EXPECT_EQ(Calls, 1u); EXPECT_TRUE(Owner.Drained); EXPECT_EQ(Owner.LateReads, 0u); EXPECT_EQ(Owner.Begins, 1u);
 }
 
+TEST(FAsyncCacheTests, CacheIOSchedulerPromotesPendingWorkWithoutTaskRuntime)
+{
+	ShutdownTaskScheduler();
+	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>(), {.Concurrency = 3});
+	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("PromotedWork"), 'a')}};
+	FThreadEvent BusyA, BusyB, ReleaseA, ReleaseB;
+	FRequestOwner A, B;
+	Cache->Get(Requests, A, [&](auto) { BusyA.Trigger(); EXPECT_TRUE(ReleaseA.WaitFor(10)); });
+	const bool StartedA = BusyA.WaitFor(5);
+	Cache->Get(Requests, B, [&](auto) { BusyB.Trigger(); EXPECT_TRUE(ReleaseB.WaitFor(10)); });
+	const bool BothStarted = BusyB.WaitFor(5) && StartedA;
+	std::atomic<int> Sequence = 0;
+	int FirstOrder = 0, SecondOrder = 0, NormalOrder = 0;
+	FRequestOwner First(ERequestPriority::Low), Second(ERequestPriority::Low), Normal;
+	Cache->Get(Requests, First, [&](auto) { FirstOrder = ++Sequence; });
+	Cache->Get(Requests, Second, [&](auto) { SecondOrder = ++Sequence; });
+	Cache->Get(Requests, Normal, [&](auto) { NormalOrder = ++Sequence; });
+	First.SetPriority(ERequestPriority::High);
+	Second.SetPriority(ERequestPriority::High);
+	ReleaseA.Trigger();
+	Normal.Wait();
+	First.Wait();
+	Second.Wait();
+	ReleaseB.Trigger();
+	A.Wait();
+	B.Wait();
+	EXPECT_TRUE(BothStarted);
+	EXPECT_EQ(FirstOrder, 1);
+	EXPECT_EQ(SecondOrder, 2);
+	EXPECT_EQ(NormalOrder, 3);
+}
+
 TEST(FAsyncCacheTests, IOConcurrencyIsReleasedWhileCallbackRemainsActive)
 {
 	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(1));
 	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
-	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>(), CreateTaskCacheScheduler(), {.Concurrency = 1});
+	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>(), {.Concurrency = 1});
 	FRequestOwner First, Second; FThreadEvent CallbackEntered, ReleaseCallback, SecondDone;
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("CallbackCapacity"), 'a')}};
 	Cache->Get(Requests, First, [&](auto) { CallbackEntered.Trigger(); ReleaseCallback.Wait(); });
@@ -2305,14 +2341,24 @@ TEST(FAsyncCacheTests, IOConcurrencyIsReleasedWhileCallbackRemainsActive)
 
 TEST(FAsyncCacheTests, CallbackCanWaitForAnotherOwnerOnTheSameCache)
 {
-	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(1));
-	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
-	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>(), CreateTaskCacheScheduler(), {.Concurrency = 1});
-	FRequestOwner First, Second; std::atomic_uint32_t Calls = 0;
+	ShutdownTaskScheduler();
+	auto Cache = Durin::DerivedData::Private::CreateCacheForBackend(std::make_shared<FAsyncFixtureCache>(), {.Concurrency = 1});
 	const std::array Requests{FCacheGetRequest{.Key = MakeKey(FCacheBucket::FromString("IndependentWait"), 'a')}};
+	FRequestOwner Blocker, First, Second;
+	FThreadEvent Busy, Release;
+	Cache->Get(Requests, Blocker, [&](auto) { Busy.Trigger(); Release.WaitFor(5); });
+	EXPECT_TRUE(Busy.WaitFor(2));
+	std::atomic_uint32_t Calls = 0;
 	Cache->Get(Requests, First, [&](auto) {
-		Cache->Get(Requests, Second, [&](auto) { ++Calls; });
+		const auto WaitingThread = std::this_thread::get_id();
+		Cache->Get(Requests, Second, [&, WaitingThread](auto) {
+			EXPECT_EQ(std::this_thread::get_id(), WaitingThread);
+			++Calls;
+		});
 		Second.Wait(); EXPECT_TRUE(Second.Poll()); ++Calls;
 	});
-	First.Wait(); EXPECT_EQ(Calls.load(), 2u);
+	First.Wait();
+	Release.Trigger();
+	Blocker.Wait();
+	EXPECT_EQ(Calls.load(), 2u);
 }

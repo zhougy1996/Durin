@@ -39,14 +39,6 @@ namespace Durin
 		EXPECT_DEATH(FTaskLaunchOptions::ForPriority(Tasks::ETaskPriority::Unknown), "Unsupported task schedule");
 	}
 
-	TEST_F(FTaskCloseTests, InternalPipeLaunchRejectsBlockingIO)
-	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
-		Tasks::FPipe Pipe;
-		FTaskLaunchOptions Options{.Pipe = &Pipe, .Target = Tasks::ETaskThread::BlockingIO};
-		EXPECT_DEATH(Tasks::Detail::LaunchTaskImpl("Invalid pipe executor", [] {}, Options),
-			"Unsupported pipe executor");
-	}
 #endif
 
 	TEST_F(FTaskCloseTests, PipeScheduleFollowsReadyOrderAndNestedCompletionAcrossTargets)
@@ -87,14 +79,14 @@ namespace Durin
 		const auto Attribution = RegisterTaskAttribution("CoreTests", "Launch");
 		auto Root = Tasks::Launch("Root", [] { return 3; }, Attribution);
 		Tasks::FTaskEvent Gate("Gate");
-		auto Dependent = Tasks::LaunchBlockingIO("Dependent", [Root] { return Root.GetResult() + 1; },
-			Tasks::Prerequisites(Gate, Root), EQueuedWorkPriority::Normal, Attribution);
+		auto Dependent = Tasks::Launch("Dependent", [Root] { return Root.GetResult() + 1; },
+			Tasks::Prerequisites(Gate, Root), Tasks::ETaskPriority::High, Attribution);
 		EXPECT_EQ(Tasks::FTask{}.GetPriority(), Tasks::ETaskPriority::Unknown);
 		EXPECT_EQ(Gate.GetPriority(), Tasks::ETaskPriority::Unknown);
-		EXPECT_EQ(Dependent.GetPriority(), Tasks::ETaskPriority::Unknown);
+		EXPECT_EQ(Dependent.GetPriority(), Tasks::ETaskPriority::High);
 		EXPECT_EQ(Root.GetPriority(), Tasks::ETaskPriority::Normal);
 		EXPECT_FALSE(Dependent.IsCompleted());
-		EXPECT_EQ(Dependent.GetTarget(), Tasks::ETaskThread::BlockingIO);
+		EXPECT_EQ(Dependent.GetTarget(), Tasks::ETaskThread::Worker);
 		EXPECT_EQ(Private::FTaskRuntimeAccess::GetAttribution(Root), Attribution);
 		EXPECT_EQ(Private::FTaskRuntimeAccess::GetAttribution(Dependent), Attribution);
 		Gate.Trigger();

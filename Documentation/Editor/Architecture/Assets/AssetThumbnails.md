@@ -4,7 +4,7 @@ Summary: Define the shared Thumbnail Manager, renderer, asset-thumbnail, pool, p
 
 Modules: DurinEd, ContentBrowser, MainFrame, MaterialEditor, TextureEditor, StaticMeshEditor, LevelEditor
 
-Last reviewed: 2026-11-25
+Last reviewed: 2026-12-08
 
 Asset thumbnails are optional editor-derived data. They never replace authored
 packages or source files, and deleting the thumbnail cache cannot lose project
@@ -395,9 +395,12 @@ capacity can prevent pixel delivery while the rendered texture remains available
 The Vulkan context admits at most eight pending requests and 64 MiB of pending
 readback ranges.
 
-The interactive pool uses a serial `BlockingIO` task lane for cache index
-initialization, object reads, PNG decoding, atomic writes, index updates,
-and disk eviction. PNG encoding runs independently on a worker, so encoding a
+The interactive pool serializes cache store operations. On a warm lookup a file I/O worker
+opens the store and validates the index entry and path. An asynchronous range read
+delivers encoded bytes and its completion event releases a CPU decode task.
+Invalidation, atomic writes and explicit index flushes use the shared file I/O pool.
+A failed decode completes its invalidation before publishing the miss.
+PNG encoding runs independently on a worker, so encoding a
 previous result cannot hold the cache I/O lane. Pending queries take priority
 over queued writes; an already-running I/O operation is not preempted. Frames
 only poll task completion. Up to eight cache queries are retained.

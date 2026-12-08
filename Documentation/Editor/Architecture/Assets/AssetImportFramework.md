@@ -538,7 +538,7 @@ teardown drops observation without leaving UI callbacks in admitted Engine work.
 CoreDObject package-only saves do not publish catalog metadata or editor notifications.
 After compilation: preparation and
 final publication run on the GameThread, while package/bulk staging and byte
-verification run on the scheduler's BlockingIO pool. The presenter reports
+verification run on the shared file I/O pool. The presenter reports
 `Saving` and polls without waiting. Mutation pauses defer final publication;
 teardown drains and abandons the staged save before discarding the candidate.
 Snapshot conflicts retain the dirty asset for retry. Explicit Retry Texture

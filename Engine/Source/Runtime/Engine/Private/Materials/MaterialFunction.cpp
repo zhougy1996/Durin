@@ -1,4 +1,3 @@
-#include "MaterialStateId.h"
 #include "Materials/MaterialObjectValidation.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -43,7 +42,6 @@ namespace Durin
 	auto DMaterialFunction::PostLoad() -> void
 	{
 		Super::PostLoad();
-		if (!IsTemplateObject() && !StateId.IsValid()) StateId = GetLegacyMaterialStateId(*this);
 		bSignatureCached = false;
 #if DURIN_WITH_EDITORONLY_DATA
 		if (GetConstructionPurpose() != EObjectConstructionPurpose::Duplication || !HasAnyObjectFlags(EObjectFlags::Transient))
@@ -146,7 +144,7 @@ namespace Durin
 
 	auto DMaterialFunction::GetStateId() const -> FGuid
 	{
-		return StateId.IsValid() ? StateId : GetLegacyMaterialStateId(*this);
+		return StateId;
 	}
 
 	auto DMaterialFunction::PostInitProperties() -> void

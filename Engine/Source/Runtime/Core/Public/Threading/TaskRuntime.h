@@ -51,7 +51,6 @@ namespace Durin
 		{
 			Worker = 0,
 			GameThread = 1, // May execute in a targeted GameThread wait.
-			BlockingIO = 2,
 			RenderThread_Local = 3, // Serviced by the rendering thread, including during task waits.
 			GameThread_Local = 5,
 			RenderThread = 6,
@@ -152,10 +151,6 @@ namespace Durin
 		uint64 CurrentTrackedTaskCount = 0;
 		uint64 PeakTrackedTaskCount = 0;
 		uint32 QueueDepth = 0;
-		uint32 BlockingIOWorkerCount = 0;
-		uint32 BlockingIOQueueDepth = 0;
-		uint32 BlockingIOTrackedTasks = 0;
-		uint32 BlockingIOWarningThreshold = 0;
 		uint32 ActiveWorkerCount = 0;
 		uint64 CompletedTaskCount = 0;
 
@@ -265,7 +260,6 @@ namespace Durin
 		{
 			CORE_API static auto CreateTaskEvent(const char* DebugName) -> Tasks::FTask;
 			CORE_API static auto TriggerTaskEvent(const Tasks::FTask& Event) -> void;
-			CORE_API static auto SetBlockingIOPriority(const Tasks::FTask& Task, EQueuedWorkPriority Priority) -> void;
 			// Checked waits report timeout to the caller and diagnose illegal blocking relationships in Core.
 			CORE_API static auto WaitWithNamedThreadSupport(const Tasks::FTask& Task, double TimeoutSeconds, Tasks::ETaskThread QueueThread) -> bool;
 			static auto GetNode(const Tasks::FTask& Task) -> FTaskBase& { return *Task.State.GetReference(); }
@@ -295,8 +289,6 @@ namespace Durin
 		uint32 NumBackgroundWorkers = 0;
 		float OversubscriptionRatio = 2.0f;
 		uint64 TaskWarningThreshold = 16'384;
-		uint32 NumBlockingIOThreads = 2;
-		uint32 BlockingIOWarningThreshold = 128;
 		bool bCollectTaskTimingHistograms = false;
 	};
 

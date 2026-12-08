@@ -51,10 +51,11 @@ namespace Durin
 		CORE_API auto GetNumQueuedTasks() const -> uint32;
 		CORE_API auto IsRunning() const -> bool;
 
+		CORE_API auto IsCurrentThread() const -> bool;
+		// Changes the lane of a pending node owned by this pool.
+		CORE_API auto SetPriorityNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> void;
+
 	private:
-		friend class FTaskScheduler;
-		// Used on the pool assigned to the task, including before it is enqueued.
-		auto SetPriorityNode(const TRefCountPtr<Private::FQueuedWorkNode>& Node, EQueuedWorkPriority Priority) -> void;
 		class FImpl;
 
 		std::unique_ptr<FImpl> Impl;

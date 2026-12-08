@@ -4,6 +4,9 @@
 
 #include "Thumbnail/AssetThumbnailPool.h"
 #include "Thumbnail/ThumbnailRenderer.h"
+#include "Thumbnail/ThumbnailDrawContext.h"
+#include "DynamicRHI.h"
+#include "Templates/GuardValue.h"
 #include "DObject/StrongObjectPtr.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Class.h"
@@ -29,19 +32,32 @@ namespace Durin
 				for (auto* Pool : Pools) Pool->InvalidateRenderer(AssetClassName);
 			}
 
+			std::vector<TWeakObjectPtr<DObject>> DirtyThumbnails;
 			FDelegateHandle PropertyChanged;
 			auto OnObjectPropertyChanged(DObject& Object, const FPropertyChangedEvent& Event) -> void
 			{
-				if ((Event.ChangeType & EPropertyChangeType::Interactive) || Pools.empty() || Object.IsTemplateObject()
+				if ((Event.ChangeType & EPropertyChangeType::Interactive) || Object.IsTemplateObject()
 					|| Object.HasAnyObjectFlags(EObjectFlags::Transient)) return;
-				const auto* Package = Cast<DPackage>(Object.GetOuter());
+				auto* Asset = &Object;
+				while (Asset->GetOuter() && !Cast<DPackage>(Asset->GetOuter()))
+					Asset = Asset->GetOuter();
+				const auto* Package = Cast<DPackage>(Asset->GetOuter());
 				if (!Package || !Package->IsAssetPackage() || Package->IsGraphPrivate()
-					|| !std::ranges::contains(Package->GetTopLevelAssets(), &Object)) return;
+					|| !std::ranges::contains(Package->GetTopLevelAssets(), Asset)) return;
+#if DURIN_WITH_EDITORONLY_DATA
+				if (Package->HasThumbnailMap() && Package->GetThumbnailMap().contains(Asset->GetName()))
+				{
+					std::erase_if(DirtyThumbnails, [](const auto& Item) { return !Item.IsValid(); });
+					if (!std::ranges::contains(DirtyThumbnails, Asset, &TWeakObjectPtr<DObject>::Get))
+						DirtyThumbnails.emplace_back(Asset);
+				}
+#endif
 				FTopLevelAssetPath Path;
-				if (FTopLevelAssetPath::TryCreate(Object.GetObjectPath(), Path))
+				if (FTopLevelAssetPath::TryCreate(Asset->GetObjectPath(), Path))
 					for (auto* Pool : Pools) Pool->OnThumbnailDirtied(Path);
 			}
 
+			bool bPreparingForSave = false;
 			bool bShuttingDown = false;
 		};
 	} // namespace ThumbnailPrivate
@@ -245,6 +261,40 @@ namespace Durin
 		if (!SharedPool) return;
 		SharedPool->Clear();
 		SharedPool.reset();
+	}
+
+	auto DThumbnailManager::PrepareThumbnailsForSave(DPackage& Package) -> void
+	{
+#if DURIN_WITH_EDITORONLY_DATA
+		if (!GDynamicRHI || State->bShuttingDown || State->bPreparingForSave || State->Renderers.empty()) return;
+		const TGuardValue Preparing(State->bPreparingForSave, true);
+		// Publishing pending render resources can run game-thread callbacks.
+		std::vector<FStrongObjectPtr> Assets;
+		for (auto* Asset : Package.GetTopLevelAssets()) Assets.emplace_back(Asset);
+		for (const auto& Owner : Assets)
+		{
+			auto* Asset = Owner.Get();
+			if (!IsValid(Asset) || Asset->GetOuter() != &Package) continue;
+			const auto ClassName = Asset->GetClass()->GetQualifiedName().ToString();
+			TStrongObjectPtr<DThumbnailRenderer> Renderer(Find(ClassName));
+			if (!Renderer || !Renderer->CanVisualizeAsset(Asset)) continue;
+			const auto Name = Asset->GetName();
+			if (Package.HasThumbnailMap())
+			{
+				const auto& Map = Package.GetThumbnailMap();
+				const auto It = Map.find(Name);
+				if (It != Map.end() && !It->second.CompressedImageData.empty() &&
+					!std::ranges::contains(State->DirtyThumbnails, Asset, &TWeakObjectPtr<DObject>::Get)) continue;
+			}
+
+			FObjectThumbnail Thumbnail;
+			if (!FThumbnailDrawContext::GenerateForSave(*Renderer.Get(), *Asset, Thumbnail)) continue;
+			if (!IsValid(Asset) || Asset->GetOuter() != &Package || Asset->GetName() != Name || Find(ClassName) != Renderer.Get()) continue;
+			if (!Package.HasThumbnailMap()) Package.SetThumbnailMap(std::make_unique<FThumbnailMap>());
+			Package.AccessThumbnailMap().insert_or_assign(Name, std::move(Thumbnail));
+			std::erase_if(State->DirtyThumbnails, [Asset](const auto& Item) { return Item.Get() == Asset; });
+		}
+#endif
 	}
 
 	auto GetDefaultThumbnailManager()

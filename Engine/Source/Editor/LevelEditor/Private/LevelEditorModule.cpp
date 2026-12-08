@@ -1,3 +1,4 @@
+#include "FileHelpers.h"
 #include "Engine/World.h"
 #include "PackageTools.h"
 #include "Misc/FeedbackContext.h"
@@ -70,7 +71,7 @@ namespace Durin
 				OutError = CreatedError;
 				return false;
 			}
-			const auto Result = SavePackageDetailed(Created->GetPackage());
+			const auto Result = DEditorLoadingAndSavingUtils::SavePackage(Created->GetPackage());
 			if (!Result)
 			{
 				OutError = (Result.Error ? Result.Error->ToString() : std::string{});

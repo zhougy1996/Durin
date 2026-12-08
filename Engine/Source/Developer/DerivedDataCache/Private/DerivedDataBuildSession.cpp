@@ -21,7 +21,7 @@ namespace Durin::DerivedData
 			std::shared_ptr<ICache> Cache;
 			FBuildRequestLimits Limits;
 		};
-		struct FBuildRequestState : std::enable_shared_from_this<FBuildRequestState>
+		struct FBuildRequestState : IBuildJob
 		{
 			FBuildRequestState(IRequestOwner& Owner, std::variant<FBuildDefinition, FBuildAction> InRequest, FBuildInputs InInputs, FBuildPolicy InPolicy)
 				: Group(Owner), Inputs(std::move(InInputs)), Policy(InPolicy)
@@ -29,7 +29,45 @@ namespace Durin::DerivedData
 				if (auto* Value = std::get_if<FBuildDefinition>(&InRequest)) Definition = std::move(*Value);
 				else { Action = std::get<FBuildAction>(std::move(InRequest)); CacheKey = Action->GetKey(); }
 			}
+			auto Pin() -> std::shared_ptr<FBuildRequestState>
+			{ return std::static_pointer_cast<FBuildRequestState>(shared_from_this()); }
+			auto GetFunction() const -> std::string_view override { return FunctionName; }
+			auto SetError(std::string Diagnostic) -> void override { Fail(std::move(Diagnostic)); }
+
+			using FSchedulePhase = void (IBuildJobSchedule::*)();
+			auto Schedule(FSchedulePhase Phase, TMoveOnlyFunction<void()> Next) -> void
+			{
+				std::shared_ptr<IBuildJobSchedule> Active;
+				{
+					std::lock_guard Lock(Mutex);
+					if (!Callback) return;
+					require(!PendingStep);
+					PendingStep = std::move(Next);
+					Active = JobSchedule;
+				}
+				// Inline progression may finish the job before the scheduling call returns.
+				((*Active).*Phase)();
+			}
+			auto StepExecution() -> void override
+			{
+				TMoveOnlyFunction<void()> Step;
+				{
+					std::lock_guard Lock(Mutex);
+					if (!Callback) return;
+					require(PendingStep);
+					Step = std::exchange(PendingStep, {});
+				}
+				try
+				{
+					if (Group.IsCanceled()) Fail("Build canceled.", EStatus::Canceled);
+					else Step();
+				}
+				catch (...) { Fail("Build execution failed."); }
+			}
 			IRequestOwner& Group;
+			std::string FunctionName;
+			std::shared_ptr<IBuildJobSchedule> JobSchedule;
+			TMoveOnlyFunction<void()> PendingStep;
 			std::mutex Mutex;
 			std::shared_ptr<FBuildSessionState> Session;
 			std::optional<FBuildDefinition> Definition;
@@ -43,21 +81,28 @@ namespace Durin::DerivedData
 			auto Finish(FBuildCompleteParams Completion) -> void
 			{
 				FBuildCompletionCallback Notify;
+				std::shared_ptr<IBuildJobSchedule> FinishedSchedule;
 				{
 					std::optional<FBuildDefinition> RetiredDefinition;
 					std::optional<FBuildAction> RetiredAction;
 					FBuildInputs RetiredInputs;
 					std::optional<FBuildCompleteParams> RetiredCompletion;
 					{ std::lock_guard Lock(Mutex); if (!Callback) return;
+						const bool Canceled = Group.IsCanceled() || Completion.Status == EStatus::Canceled;
+						// Cache store is best-effort once local production has succeeded.
+						if (LocalCompletion) Completion = std::move(*LocalCompletion);
 						if (CacheQuerySubmitted) Completion.BuildStatus |= EBuildExecutionFlags::CacheQuery;
-						if (Group.IsCanceled() || Completion.Status == EStatus::Canceled) Completion = FBuildCompleteParams::Canceled(Completion.CacheKey, Completion.BuildStatus, std::move(Completion.Output));
+						if (Canceled) Completion = FBuildCompleteParams::Canceled(Completion.CacheKey, Completion.BuildStatus, std::move(Completion.Output));
 						Notify = std::exchange(Callback, {});
+						FinishedSchedule = std::move(JobSchedule);
+						PendingStep = {};
 						RetiredDefinition = std::exchange(Definition, {});
 						RetiredAction = std::exchange(Action, {});
 						RetiredInputs = std::exchange(Inputs, {});
 						RetiredCompletion = std::exchange(LocalCompletion, {});
 					}
 				}
+				if (FinishedSchedule) FinishedSchedule->EndJob();
 				try { Notify(std::move(Completion)); } catch (...) {}
 			}
 			auto Fail(std::string Diagnostic, EStatus Status = EStatus::Error) -> void
@@ -71,21 +116,23 @@ namespace Durin::DerivedData
 			auto Start() -> void
 			{
 				if (Group.IsCanceled()) { Finish(FBuildCompleteParams::Canceled({}, EBuildExecutionFlags::None)); return; }
-				FBuildInputs Captured;
-				{ std::lock_guard Lock(Mutex); if (!Callback) return; Captured = Inputs; }
-				if (Action) { Prepare({}); return; }
-				if (Captured.IsValid()) {
-					std::vector<FBuildInputReference> Identities;
-					for (const auto& Input : Captured.GetInputs()) Identities.push_back(Input.Identity);
-					Captured = {}; Prepare(std::move(Identities)); return;
-				}
-				if (Definition->GetSources().empty()) { Prepare({}); return; }
+				if (Action || Inputs.IsValid() || Definition->GetSources().empty()) { ScheduleKey({}); return; }
+				Schedule(&IBuildJobSchedule::ScheduleResolveInputMeta, [this] { ResolveMeta(); });
+			}
+			auto ResolveMeta() -> void
+			{
 				if (!Session->Resolver) { Fail("No build input resolver is available."); return; }
-				Session->Resolver->ResolveInputMeta(*Definition, Group, [Self = shared_from_this()](FBuildInputMetaResolvedParams&& Params) {
+				Session->Resolver->ResolveInputMeta(*Definition, Group, [Self = Pin()](FBuildInputMetaResolvedParams&& Params) {
 					try {
 						if (Params.Status != EStatus::Ok) { Self->Fail("Build input metadata resolution failed.", Params.Status); return; }
-						Self->Prepare(std::move(Params.Inputs));
+						Self->ScheduleKey(std::move(Params.Inputs));
 					} catch (...) { Self->Fail("Build input metadata completion failed."); }
+				});
+			}
+			auto ScheduleKey(std::vector<FBuildInputReference> Identities) -> void
+			{
+				Schedule(&IBuildJobSchedule::ScheduleResolveKey, [this, Identities = std::move(Identities)]() mutable {
+					Prepare(std::move(Identities));
 				});
 			}
 			auto Prepare(std::vector<FBuildInputReference> Identities) -> void
@@ -98,14 +145,22 @@ namespace Durin::DerivedData
 					if (Action->GetFunction() != Entry->Descriptor) { Fail("Build action does not match the registered function."); return; }
 				}
 				else {
+					if (Inputs.IsValid())
+					{
+						for (const auto& Input : Inputs.GetInputs()) Identities.push_back(Input.Identity);
+					}
 					auto Prepared = PrepareBuildAction(*Definition, Session->Registry, Identities);
 					if (!Prepared) { Fail(std::move(Prepared.error())); return; }
 					{ std::lock_guard Lock(Mutex); if (!Callback) return; Action = std::move(*Prepared); CacheKey = Action->GetKey(); }
 				}
 				if (!Policy.Has(EBuildPolicy::CacheQuery)) { ResolveData(); return; }
+				Schedule(&IBuildJobSchedule::ScheduleCacheQuery, [this] { QueryCache(); });
+			}
+			auto QueryCache() -> void
+			{
 				const std::array Requests{FCacheGetRequest{.Key = Action->GetKey(), .Name = Action->GetFunction().Name}};
 				{ std::lock_guard Lock(Mutex); CacheQuerySubmitted = true; }
-				Session->Cache->Get(Requests, Group, [Self = shared_from_this()](FCacheGetResponse Response) {
+				Session->Cache->Get(Requests, Group, [Self = Pin()](FCacheGetResponse Response) {
 					try { Self->ReceiveCache(std::move(Response)); } catch (...) { Self->Fail("Cache response failed."); }
 				});
 			}
@@ -130,7 +185,11 @@ namespace Durin::DerivedData
 				if (!Policy.Has(EBuildPolicy::BuildLocal)) { Fail("No usable cache value is available and local build is disabled."); return; }
 				if (HasInputs || Action->GetInputs().empty()) { ScheduleLocal(); return; }
 				if (!Session->Resolver) { Fail("Build input payloads are unavailable."); return; }
-				Session->Resolver->ResolveInputData(*Action, Group, [Self = shared_from_this()](FBuildInputDataResolvedParams&& Params) {
+				Schedule(&IBuildJobSchedule::ScheduleResolveInputData, [this] { ResolvePayloads(); });
+			}
+			auto ResolvePayloads() -> void
+			{
+				Session->Resolver->ResolveInputData(*Action, Group, [Self = Pin()](FBuildInputDataResolvedParams&& Params) {
 					try {
 						if (Params.Status != EStatus::Ok) { Self->Fail("Build input data resolution failed.", Params.Status); return; }
 						auto Resolved = FBuildInputs::FromInputs(std::move(Params.Inputs));
@@ -141,9 +200,7 @@ namespace Durin::DerivedData
 			}
 			auto ScheduleLocal() -> void
 			{
-				std::string Name;
-				{ std::lock_guard Lock(Mutex); if (!Callback) return; Name = Action->GetFunction().Name; }
-				FOwnerAccess::LaunchTask(Group, *Session->Scheduler, Name, [Self = shared_from_this()] { Self->RunLocal(); }, [Self = shared_from_this()] { Self->Fail("Build dispatch was dropped."); });
+				Schedule(&IBuildJobSchedule::ScheduleExecuteLocal, [this] { RunLocal(); });
 			}
 			auto RunLocal() -> void
 			{
@@ -157,10 +214,12 @@ namespace Durin::DerivedData
 					auto Record = MakeBuildCacheRecord(Completion.CacheKey, Completion.Output, Session->Limits.Output);
 					if (!Record) { LocalAction.reset(); Finish(std::move(Completion)); return; }
 					const std::string Name(LocalAction->GetFunction().Name); LocalAction.reset();
-					const std::array Requests{FCachePutRequest{.Record = std::move(*Record), .Policy = ECachePolicy::Store, .Name = Name}};
-					Completion.BuildStatus |= EBuildExecutionFlags::CacheStore;
+					FCachePutRequest Request{.Record = std::move(*Record), .Policy = ECachePolicy::Store, .Name = Name};
 					{ std::lock_guard Lock(Mutex); if (!Callback) return; LocalCompletion = std::move(Completion); Definition.reset(); }
-					Session->Cache->Put(Requests, Group, [Self = shared_from_this()](FCachePutResponse Response) { Self->FinishStore(Response.Status); });
+					Schedule(&IBuildJobSchedule::ScheduleCacheStore, [this, Request = std::move(Request)] {
+						{ std::lock_guard Lock(Mutex); LocalCompletion->BuildStatus |= EBuildExecutionFlags::CacheStore; }
+						Session->Cache->Put(std::span(&Request, 1), Group, [Self = Pin()](FCachePutResponse Response) { Self->FinishStore(Response.Status); });
+					});
 				} catch (...) { Finish(FBuildCompleteParams::Error(Key, EBuildExecutionFlags::None, "Local build execution failed.")); }
 			}
 			auto FinishStore(EStatus Status) -> void
@@ -201,7 +260,6 @@ namespace Durin::DerivedData
 				if (!SessionCache) {
 					std::lock_guard Lock(Mutex);
 					if (!Cache) Cache = Private::CreateCacheForBackend(Backend,
-						CreateTaskCacheScheduler(),
 						Options.CacheDispatchLimits, Options.CacheLimits);
 					SessionCache = Cache;
 				}
@@ -260,14 +318,13 @@ namespace Durin::DerivedData
 		Request->Callback = std::move(Completion);
 		try {
 			Request->Session = Owner;
+			Request->FunctionName = Request->Definition ? Request->Definition->GetFunctionName() : Request->Action->GetFunction().Name;
+			Request->JobSchedule = Owner->Scheduler->BeginJob(*Request, RequestOwner);
+			if (!Request->JobSchedule) { Request->Fail("Build scheduler could not begin the job."); return; }
 			auto Fail = [&](std::string Diagnostic) { Request->Finish(FBuildCompleteParams::Error({}, EBuildExecutionFlags::None, std::move(Diagnostic))); };
 			if ((Policy.GetFlags() & ~EBuildPolicy::Default) != EBuildPolicy::None) { Fail("Unsupported build policy flags."); return; }
 			if (RequestOwner.IsCanceled()) { Request->Finish(FBuildCompleteParams::Canceled({}, EBuildExecutionFlags::None)); return; }
-			auto Scheduler = Owner->Scheduler;
-			const auto& Data = *Request;
-			const std::string FunctionName(Data.Definition ? Data.Definition->GetFunctionName() : Data.Action->GetFunction().Name);
-			Private::FOwnerAccess::LaunchTask(Request->Group, *Scheduler, FunctionName,
-				[Request] { try { Request->Start(); } catch (...) { Request->Fail("Build execution failed."); } }, [Request] { Request->Fail("Build dispatch was dropped."); });
+			Request->Start();
 		}
 		catch (...) { Request->Fail("Build submission failed."); }
 	}

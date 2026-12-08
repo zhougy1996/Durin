@@ -13,7 +13,7 @@ namespace Durin
 	enum class ENamedTaskPriority : uint8 { High, Normal };
 	class FTaskWaitDeadline;
 	struct FNamedThreadWaitTarget;
-	namespace Private { class FNamedTaskThread; struct FQueuedWorkNode; }
+	namespace Private { class FNamedTaskThread; }
 
 	// The recipient owns the state needed to consume a prerequisite's completion.
 	struct FTaskSubsequent
@@ -136,7 +136,6 @@ namespace Durin
 
 		static auto ExecuteDelivery(void* Context) -> void;
 		LowLevelTasks::FTask LowLevelTask{this, ExecuteDelivery, Tasks::ETaskPriority::Normal};
-		TRefCountPtr<Private::FQueuedWorkNode> BlockingIOEntry;
 		uint64 TaskId = 0;
 		std::string DebugName;
 		std::weak_ptr<FTaskScheduler> Scheduler;

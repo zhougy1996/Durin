@@ -7,6 +7,9 @@ namespace Durin::DerivedData::Private
 {
 	// Concrete cache composition. Request consumers depend only on ICache.
 	DERIVEDDATACACHE_API auto CreateCacheForBackend(std::shared_ptr<ICacheBackend> Backend = {},
-		std::shared_ptr<IBuildScheduler> Scheduler = {}, FCacheDispatchLimits Limits = {},
+		FCacheDispatchLimits Limits = {}, FCacheResourceLimits ResourceLimits = {}) -> std::shared_ptr<ICache>;
+
+	DERIVEDDATACACHE_API auto CreateCacheWithScheduler(std::shared_ptr<ICacheBackend> Backend,
+		std::shared_ptr<IWorkScheduler> Scheduler, FCacheDispatchLimits Limits = {},
 		FCacheResourceLimits ResourceLimits = {}) -> std::shared_ptr<ICache>;
 }

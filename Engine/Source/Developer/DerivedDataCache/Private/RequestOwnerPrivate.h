@@ -1,6 +1,7 @@
 #pragma once
 
-#include "RequestOwnerAccess.h"
+#include "BuildSchedulerPrivate.h"
+#include "DerivedDataRequestOwner.h"
 
 namespace Durin::DerivedData::Private
 {

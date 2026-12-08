@@ -1567,6 +1567,19 @@ namespace Durin
 		{
 			return std::unexpected(std::move(LinkerError));
 		}
+#if DURIN_WITH_EDITORONLY_DATA
+		if (Package->HasThumbnailMap() && (!Options.bCooking || Options.bRetainEditorOnlyData))
+		{
+			const auto& Map = Package->GetThumbnailMap();
+			for (uint32 Index = 0; Index < OutLinker.Exports.size(); ++Index)
+			{
+				ObjectPackage::FPackageIndex Export;
+				std::string Name;
+				if (ObjectPackage::FPackageIndex::TryExport(Index, Export) && OutLinker.TryResolvePath(Export, Name))
+					if (auto It = Map.find(Name); It != Map.end()) OutLinker.Thumbnails.insert(*It);
+			}
+		}
+#endif
 		std::ranges::sort(BuildDependencies);
 		BuildDependencies.erase(std::unique(BuildDependencies.begin(), BuildDependencies.end()), BuildDependencies.end());
 		OutLinker.Summary.BuildPackageDependencies = std::move(BuildDependencies);

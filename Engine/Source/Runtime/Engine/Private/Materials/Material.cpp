@@ -1,4 +1,3 @@
-#include "MaterialStateId.h"
 #include "MaterialParameterMutation.h"
 #include "DObject/ObjectDelegates.h"
 #include "MaterialExpressionOwnership.h"
@@ -479,8 +478,6 @@ namespace Durin
 	auto DMaterial::PostLoad() -> void
 	{
 		Super::PostLoad();
-		if (!IsTemplateObject() && !StateId.IsValid())
-			StateId = GetLegacyMaterialStateId(*this);
 		StaticProperties.GeometryUsage &= uint8(~4u);
 #if DURIN_WITH_EDITORONLY_DATA
 		PublishedConfiguration = {Domain, StaticProperties};

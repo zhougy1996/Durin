@@ -903,6 +903,10 @@ namespace Durin::AssetPrivate
 					return {.Status = S::InvalidClosure, .PackagePath = CurrentPath, .Reason = R::PackageConstruction};
 				State->Pins.emplace_back(State->Package);
 				Application.Package = State->Package;
+#if DURIN_WITH_EDITORONLY_DATA
+				if (!Application.Linker.Thumbnails.empty())
+					Application.Package->SetThumbnailMap(std::make_unique<FThumbnailMap>(std::move(Application.Linker.Thumbnails)));
+#endif
 				Application.Objects.resize(Application.Exports.size());
 				CreateLinkerSkeleton(Application, LoadOptions(Index), &State->Pins);
 				if (Application.Load.IsError())
@@ -1184,7 +1188,15 @@ namespace Durin::AssetPrivate
 		auto DiskExports = std::vector<FObjectKey>(Objects.begin(), Objects.end());
 		auto RestoredObjects = Objects;
 		std::erase_if(RestoredObjects, [&](DObject* Object) { return Application.IsExisting(Object); });
-		auto Notify = [Objects = std::move(RestoredObjects), Package, PackagePath, DiskExports = std::move(DiskExports), MainDigest = Options.MainDigest, bRestoring = bool(Options.ExistingPackage)]() mutable {
+		auto Notify = [
+#if DURIN_WITH_EDITORONLY_DATA
+			Thumbnails = std::move(Application.Linker.Thumbnails),
+#endif
+			Objects = std::move(RestoredObjects), Package, PackagePath, DiskExports = std::move(DiskExports), MainDigest = Options.MainDigest, bRestoring = bool(Options.ExistingPackage)]() mutable {
+#if DURIN_WITH_EDITORONLY_DATA
+			if (!bRestoring)
+				Package->SetThumbnailMap(Thumbnails.empty() ? nullptr : std::make_unique<FThumbnailMap>(std::move(Thumbnails)));
+#endif
 			Package->RecordDiskExports(std::move(DiskExports), MainDigest);
 			FScopedObjectLoadPhase Timing(PackagePath, EObjectLoadPhase::PostLoad, Objects.size());
 			if (!bRestoring) Package->ClearDirty();

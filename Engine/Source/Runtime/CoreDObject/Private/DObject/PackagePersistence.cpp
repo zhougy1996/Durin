@@ -1,5 +1,9 @@
 #include "DObject/PackagePersistence.h"
 #include "CoreGlobals.h"
+#include "Async/AsyncFileHandle.h"
+#include "HAL/PlatformFile.h"
+#include "Threading/QueuedThreadPool.h"
+#include "Threading/ThreadEvent.h"
 #include "DObject/Package.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Misc/FilePublication.h"
@@ -13,7 +17,9 @@ namespace Durin
 		struct FAsyncSaveState
 		{
 			uint64 Bytes = 0;
-			Tasks::FTask Disk, Publication;
+			Tasks::FTaskEvent Disk{"Package.WriteComplete"};
+			Tasks::FTask Publication;
+			FThreadEvent Admission;
 			bool bAdmitted = false;
 			std::function<void()> Cleanup;
 		};
@@ -26,11 +32,57 @@ namespace Durin
 		{ if (OutError) *OutError = std::move(Error); return false; }
 		auto Fail(UnifiedError::FErrorId Error, std::string Message) -> FPackageWriteResult
 		{ return {.Error = UnifiedError::FError{Error, std::move(Message)}}; }
+		auto WritePackageFilesDirect(const std::vector<FPackageWriteFile>& Files) -> FPackageWriteResult
+		{
+			FPackageWriteResult Result;
+			for (const auto& File : Files)
+			{
+				const auto& Path = File.Replacement.Destination;
+				std::error_code Ec;
+				if (File.Bytes.empty())
+				{
+					FFilePublicationStamp Stamp;
+					std::optional<FFileSystemError> Error;
+					if (!FFilePublicationStamp::Inspect(Path, Stamp, &Error))
+					{ Result.Error = ToError(*Error); return Result; }
+					if (!Stamp.Exists) continue;
+					std::filesystem::remove(Path, Ec);
+				}
+				else
+				{
+					std::filesystem::create_directories(Path.parent_path(), Ec);
+					if (!Ec)
+					{
+						auto Handle = IPlatformFile::GetPlatformPhysical().OpenWrite(Path, IPlatformFile::EOpenWriteFlags::None);
+						if (!Handle) { Result.Error = ToError(Handle.error()); return Result; }
+						// OpenWrite has already truncated the destination.
+						Result.AffectedFiles.push_back(Path);
+						Result.State = EPackageWriteState::PartiallyWritten;
+						if (!(*Handle)->Write(reinterpret_cast<const uint8*>(File.Bytes.data()), static_cast<int64>(File.Bytes.size()))
+							|| !(*Handle)->Flush())
+							Ec = std::make_error_code(std::errc::io_error);
+					}
+				}
+				if (Ec)
+				{
+					Result.Error = ToError(FFileSystemError{std::format("Cannot write package output: {}.", Path.generic_string()), Ec});
+					return Result;
+				}
+				if (File.Bytes.empty())
+				{
+					Result.AffectedFiles.push_back(Path);
+					Result.State = EPackageWriteState::PartiallyWritten;
+				}
+			}
+			Result.State = EPackageWriteState::Committed;
+			return Result;
+		}
 		std::mutex AsyncSaveMutex;
 		std::vector<std::shared_ptr<PackageSavePrivate::FAsyncSaveState>> AsyncSaves;
 		bool bAcceptAsyncSaves = true;
 		uint32 SavePublicationDepth = 0;
 		bool bDrainingSaves = false;
+		thread_local bool bExecutingSaveWrite = false;
 		PackageSavePrivate::EPublicationFault PublicationFault = PackageSavePrivate::EPublicationFault::None;
 		uint32 AsyncSaveMaxOperations = 64;
 		uint64 AsyncSaveMaxBytes = 256ull * 1024 * 1024;
@@ -78,39 +130,52 @@ namespace Durin
 			FAsyncSavePublicationFactory MakePublication, std::function<void()> Cleanup) -> std::expected<void, UnifiedError::FError>
 		{
 			if (auto Result = CheckAsyncAdmission(Bytes); !Result) return Result;
+			if (PublicationFault == EPublicationFault::RejectAdmission)
+				return std::unexpected(UnifiedError::FError{PackageSaveErrors::ShuttingDown, "Injected save publication admission failure."});
 			// Reserve ownership before creating accepted work; registration below cannot allocate.
 			{ std::lock_guard Lock(AsyncSaveMutex); AsyncSaves.reserve(AsyncSaves.size() + 1); }
-			auto Save = std::make_shared<FAsyncSaveState>();
-			Save->Bytes = Bytes; Save->Cleanup = std::move(Cleanup);
 			// Only submission rollback and the real I/O task share this slot. The
 			// owner retains object cleanup separately, never the write closure.
 			auto WriteBody = std::make_shared<std::function<void()>>(std::move(Write));
-			Tasks::FTaskEvent Gate("Package.SaveAdmission");
+			auto Save = std::make_shared<FAsyncSaveState>();
+			Save->Bytes = Bytes; Save->Cleanup = std::move(Cleanup);
+			// An event with no producer must still terminate on pool rejection or allocation failure.
+			struct FUnqueuedEvent
+			{
+				Tasks::FTaskEvent& Event;
+				bool bQueued = false;
+				~FUnqueuedEvent() { if (!bQueued) Event.Trigger(); }
+			} Producer{Save->Disk};
+			// Writer failures use domain results. An escaping exception is fatal,
+			// as it was for a task body; the pool must never swallow a lost signal.
+			if (!GetAsyncFileIOThreadPool().Enqueue("Package.Write", [Save, WriteBody]() noexcept {
+				Save->Admission.Wait();
+				if (Save->bAdmitted)
+				{
+					bExecutingSaveWrite = true;
+					auto Invoke = std::exchange(*WriteBody, {});
+					Invoke();
+					Invoke = {};
+					bExecutingSaveWrite = false;
+				}
+				Save->Disk.Trigger();
+			}))
+				return std::unexpected(UnifiedError::FError{PackageSaveErrors::ShuttingDown, "File I/O pool is closed."});
+			Producer.bQueued = true;
 			try
 			{
-				Save->Disk = Tasks::LaunchBlockingIO("Package.SaveIO", [Save, WriteBody] {
-						if (!Save->bAdmitted) return;
-						auto Invoke = std::exchange(*WriteBody, {});
-						Invoke();
-					}, Gate);
-				if (PublicationFault == EPublicationFault::RejectAdmission)
-				{
-					*WriteBody = {}; Save->Cleanup = {};
-					Gate.Trigger();
-					return std::unexpected(UnifiedError::FError{PackageSaveErrors::ShuttingDown, "Injected save publication admission failure."});
-				}
 				Save->Publication = MakePublication(Save->Disk, Save);
 				{ std::lock_guard Lock(AsyncSaveMutex); AsyncSaves.push_back(Save); }
 				Save->bAdmitted = true;
-				Gate.Trigger();
-				return {};
 			}
 			catch (...)
 			{
 				*WriteBody = {}; Save->Cleanup = {};
-				Gate.Trigger();
+				Save->Admission.Trigger();
 				throw;
 			}
+			Save->Admission.Trigger();
+			return {};
 		}
 		auto PollAsyncSaves() -> void
 		{
@@ -138,6 +203,7 @@ namespace Durin
 	}
 	auto DPackage::WaitForAsyncFileWrites() -> void
 	{
+		requiref(!bExecutingSaveWrite, "A package write cannot wait for itself.");
 		for (const auto& Save : SnapshotSaves())
 			Save->Disk.Wait(std::numeric_limits<double>::infinity());
 	}
@@ -155,7 +221,7 @@ namespace Durin
 			Save->Disk.Wait(std::numeric_limits<double>::infinity());
 		for (const auto& Save : Cutoff)
 		{
-			if (IsProcessingGameThreadTasks() && !Save->Publication.IsCompleted())
+			if (IsProcessingGameThreadTasks() && Save->Publication.GetTarget() == Tasks::ETaskThread::GameThread && !Save->Publication.IsCompleted())
 				return Reject(OutError, UnifiedError::FError{PackageSaveErrors::Busy, "Cannot drain pending save publications from a GameThread callback."});
 			// The timed overload uses targeted retraction even with an infinite deadline.
 			// A save drain must keep unrelated named-thread work queued.
@@ -179,7 +245,7 @@ namespace Durin
 		uint64 DetachedBytes = 0;
 		FSavePackageContext Context;
 		std::unique_ptr<IPackageWriteOperation> Write;
-		Tasks::FTask Worker;
+		std::optional<FThreadEvent> Worker;
 		std::optional<UnifiedError::FError> StagingError;
 		std::optional<FPackageWriteResult> Result;
 		bool bCommitted = false;
@@ -190,13 +256,22 @@ namespace Durin
 			if (auto Staged = Write->Stage(); !Staged)
 				StagingError = std::move(Staged.error());
 		}
+		auto NotifySaved() -> void
+		{
+			if (bAuthoredSave && Package->GetPackagePathIdentity() == Identity)
+			{
+				Package->RecordDiskExports(std::move(DiskExports), MainDigest);
+				if (!Context.Options.bKeepDirty) Package->ClearDirty();
+				OnPackageSaved().Broadcast(*Package);
+			}
+		}
 		auto Cleanup() -> void { Write.reset(); }
 	};
 	FPackageSaveOperation::FPackageSaveOperation() : State(std::make_unique<FState>()) {}
 	FPackageSaveOperation::~FPackageSaveOperation()
 	{
 		check(IsInGameThread());
-		if (State->Worker.IsValid()) State->Worker.Wait(std::numeric_limits<double>::infinity());
+		if (State->Worker) State->Worker->Wait();
 		if (State->bCommitted) (void)RollbackCommit();
 		State->Cleanup();
 	}
@@ -208,13 +283,36 @@ namespace Durin
 	auto FPackageSaveOperation::Begin(DPackage* Package, const FSavePackageContext& Context,
 		std::optional<UnifiedError::FError>* OutError, bool bAsync, bool bDeferStaging) -> std::unique_ptr<FPackageSaveOperation>
 	{
+		std::vector<FPackageWriteFile> Files;
+		auto Operation = Prepare(Package, Context, OutError, Files, false);
+		if (!Operation) return {};
+		auto& Data = *Operation->State;
+		Data.Write = Data.Context.BeginWrite(std::move(Files));
+		if (bAsync)
+		{
+			Data.Worker.emplace();
+			if (!GetAsyncFileIOThreadPool().Enqueue("Package.SaveStaging", [&Data]() noexcept {
+				Data.Stage();
+				Data.Worker->Trigger();
+			}))
+			{
+				Data.Worker.reset();
+				if (OutError) *OutError = UnifiedError::FError{PackageSaveErrors::ShuttingDown, "File I/O pool is closed."};
+				return {};
+			}
+		}
+		else if (!bDeferStaging) Data.Stage();
+		return Operation;
+	}
+	auto FPackageSaveOperation::Prepare(DPackage* Package, const FSavePackageContext& Context,
+		std::optional<UnifiedError::FError>* OutError, std::vector<FPackageWriteFile>& Files, bool bDirect)
+		-> std::unique_ptr<FPackageSaveOperation>
+	{
 		const auto& Options = Context.Options;
 		check(IsInGameThread());
 		if (OutError) OutError->reset();
 		if (!Package || !Package->IsAssetPackage() || Package->IsGraphPrivate())
 		{ if (OutError) *OutError = UnifiedError::FError{PackageSaveErrors::InvalidPackageType, "A live persistent package is required."}; return {}; }
-		if (bAsync && !IsTaskSchedulerRunning())
-		{ if (OutError) *OutError = UnifiedError::FError{PackageSaveErrors::ShuttingDown, "The task scheduler is not running."}; return {}; }
 		if (!PreparingPackages.insert(Package).second)
 		{ if (OutError) *OutError = UnifiedError::FError{PackageSaveErrors::Busy, "Package preparation is already running."}; return {}; }
 		struct FPreparationGuard
@@ -245,8 +343,8 @@ namespace Durin
 		BulkFile.Destination = MainFile.Destination;
 		BulkFile.Destination.replace_extension(".dbulk");
 		std::optional<FFileSystemError> InspectionError;
-		if (!FFilePublicationStamp::Inspect(MainFile.Destination, MainStamp, &InspectionError)
-			|| !FFilePublicationStamp::Inspect(BulkFile.Destination, BulkStamp, &InspectionError))
+		if (!bDirect && (!FFilePublicationStamp::Inspect(MainFile.Destination, MainStamp, &InspectionError)
+			|| !FFilePublicationStamp::Inspect(BulkFile.Destination, BulkStamp, &InspectionError)))
 		{ if (OutError) *OutError = ToError(*InspectionError); return {}; }
 		ObjectPackage::FLinkerTables Linker;
 		const auto CaptureResult = Data.Context.Capture(Package, Linker, ObjectPackage::DastV12FormatVersion, &Data.DiskExports);
@@ -260,28 +358,22 @@ namespace Durin
 		{ if (OutError) *OutError = ObjectPackage::ToError(Diagnostic); return {}; }
 		if (Package->GetPackagePathIdentity() != Data.Identity)
 		{ if (OutError) *OutError = UnifiedError::FError{PackageSaveErrors::StaleData, "Package changed during capture."}; return {}; }
-		const std::string Suffix = ".package-save-" + FGuid::NewGuid().ToString();
-		MainFile.Staged = MainFile.Destination.string() + Suffix + ".stage.tmp";
-		MainFile.Backup = MainFile.Destination.string() + Suffix + ".backup.tmp";
-		BulkFile.Backup = BulkFile.Destination.string() + Suffix + ".backup.tmp";
-		if (!Bulk.empty()) BulkFile.Staged = BulkFile.Destination.string() + Suffix + ".stage.tmp";
-		std::vector<FPackageWriteFile> Files;
+		if (!bDirect)
+		{
+			const std::string Suffix = ".package-save-" + FGuid::NewGuid().ToString();
+			MainFile.Staged = MainFile.Destination.string() + Suffix + ".stage.tmp";
+			MainFile.Backup = MainFile.Destination.string() + Suffix + ".backup.tmp";
+			BulkFile.Backup = BulkFile.Destination.string() + Suffix + ".backup.tmp";
+			if (!Bulk.empty()) BulkFile.Staged = BulkFile.Destination.string() + Suffix + ".stage.tmp";
+		}
 		Data.MainDigest = FXxHash128::HashBuffer(Bytes);
 		Data.DetachedBytes = Bytes.size() + Bulk.size();
 		Files.push_back({std::move(BulkFile), BulkStamp, std::move(Bulk)});
 		Files.push_back({std::move(MainFile), MainStamp, std::move(Bytes)});
-		Data.Write = Data.Context.BeginWrite(std::move(Files));
-		if (bAsync)
-		{
-			if (!IsTaskSchedulerRunning())
-			{ if (OutError) *OutError = UnifiedError::FError{PackageSaveErrors::ShuttingDown, "Scheduler stopped during preparation."}; return {}; }
-			Data.Worker = Tasks::LaunchBlockingIO("Package.SaveStaging", [&Data] { Data.Stage(); });
-		}
-		else if (!bDeferStaging) Data.Stage();
 		return Operation;
 	}
 	auto FPackageSaveOperation::IsStagingReady() const -> bool
-	{ return !State->Worker.IsValid() || State->Worker.IsCompleted(); }
+	{ return !State->Worker || State->Worker->IsTriggered(); }
 	auto FPackageSaveOperation::StageDetached() -> void { State->Stage(); }
 	auto FPackageSaveOperation::GetDetachedBytes() const -> uint64 { return State->DetachedBytes; }
 	auto FPackageSaveOperation::IsCompleted() const -> bool { return State->Result.has_value(); }
@@ -325,12 +417,7 @@ namespace Durin
 		if (!Data.bCommitted) return Fail(PackageSaveErrors::Busy, "No committed package to finalize.");
 		Data.Result = Data.Write->Finalize();
 		Data.bCommitted = false;
-		if (Data.bAuthoredSave && Data.Package->GetPackagePathIdentity() == Data.Identity)
-		{
-			Data.Package->RecordDiskExports(std::move(Data.DiskExports), Data.MainDigest);
-			if (!Data.Context.Options.bKeepDirty) Data.Package->ClearDirty();
-			OnPackageSaved().Broadcast(*Data.Package);
-		}
+		Data.NotifySaved();
 		Data.Cleanup();
 		return *Data.Result;
 	}
@@ -342,7 +429,7 @@ namespace Durin
 	auto FPackageSaveOperation::WaitAndComplete() -> FPackageWriteResult
 	{
 		check(IsInGameThread());
-		if (State->Worker.IsValid()) State->Worker.Wait(std::numeric_limits<double>::infinity());
+		if (State->Worker) State->Worker->Wait();
 		return Complete();
 	}
 	auto FPackageSaveOperation::Cancel() -> FPackageWriteResult
@@ -350,7 +437,7 @@ namespace Durin
 		check(IsInGameThread());
 		if (State->Result) return *State->Result;
 		if (State->bCommitting || State->bCommitted) return Fail(PackageSaveErrors::Busy, "Commit has already started.");
-		if (State->Worker.IsValid()) State->Worker.Wait(std::numeric_limits<double>::infinity());
+		if (State->Worker) State->Worker->Wait();
 		State->Cleanup();
 		State->Result = Fail(PackageSaveErrors::Cancelled, "Save cancelled before publication.");
 		return *State->Result;
@@ -366,6 +453,35 @@ namespace Durin
 		if (auto Admission = PackageSavePrivate::CheckAsyncAdmission(); !Admission)
 			return Tasks::MakeCompletedTask(FPackageWriteResult{.Error = std::move(Admission.error())});
 		std::optional<UnifiedError::FError> Error;
+		if (!Writer || Writer == GetFilePackageWriter())
+		{
+			std::vector<FPackageWriteFile> Files;
+			auto Operation = FPackageSaveOperation::Prepare(Package, *this, &Error, Files, true);
+			if (!Operation) return Tasks::MakeCompletedTask(FPackageWriteResult{.Error = std::move(Error)});
+			if (Options.IsCancellationRequested && Options.IsCancellationRequested())
+				return Tasks::MakeCompletedTask(Fail(PackageSaveErrors::Cancelled, "Save cancelled before submission."));
+			std::vector<std::filesystem::path> Paths;
+			for (const auto& File : Files) Paths.push_back(File.Replacement.Destination);
+			auto Access = FPackageFileAccess::TryAcquire(Paths, true);
+			if (!Access) return Tasks::MakeCompletedTask(Fail(PackageSaveErrors::Busy, "Package output is in use."));
+
+			auto Result = std::make_shared<FPackageWriteResult>();
+			Tasks::TTask<FPackageWriteResult> Task;
+			auto Submitted = PackageSavePrivate::SubmitAsyncSaveTask(Operation->GetDetachedBytes(),
+				[Files = std::move(Files), Access = std::move(Access), Result] {
+					*Result = WritePackageFilesDirect(Files);
+				},
+				[&](const Tasks::FTask& Disk, const auto&) {
+					Task = Tasks::Launch("Package.WriteResult", [Result] { return std::move(*Result); },
+						Disk, Tasks::ETaskPriority::Inline);
+					return Tasks::FTask(Task);
+				}, {});
+			if (!Submitted) return Tasks::MakeCompletedTask(FPackageWriteResult{.Error = std::move(Submitted.error())});
+			++SavePublicationDepth;
+			struct FScope { ~FScope() { --SavePublicationDepth; } } Scope;
+			Operation->State->NotifySaved();
+			return Task;
+		}
 		std::shared_ptr<FPackageSaveOperation> Operation = FPackageSaveOperation::Begin(Package, *this, &Error, false, true);
 		if (!Operation) return Tasks::MakeCompletedTask(FPackageWriteResult{.Error = std::move(Error)});
 		auto Submitted = PackageSavePrivate::SubmitTypedAsyncSave<FPackageWriteResult>(Operation->GetDetachedBytes(),

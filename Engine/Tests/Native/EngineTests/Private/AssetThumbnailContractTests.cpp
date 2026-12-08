@@ -1004,8 +1004,13 @@ namespace Durin
 			FAssetThumbnailCache Cache({.CacheRoot = Root});
 			Cache.Save(Key, Pixels, 1, 1);
 		}
-		FAssetThumbnailCache Cache({.CacheRoot = Root});
-		EXPECT_EQ(ReadCachedPixels(Cache, Key).Pixels, Pixels);
+		TFuture<FThumbnailCacheReadResult> Read;
+		{
+			FAssetThumbnailCache Cache({.CacheRoot = Root});
+			Read = Cache.Load(Key, {.Width = 1, .Height = 1});
+		}
+		ASSERT_EQ(Read.GetState(), EFutureState::Succeeded);
+		EXPECT_EQ(Read.Consume().Pixels, Pixels);
 	}
 	TEST(FAssetThumbnailContractTests, RefreshRetiresPendingEncodesAndPersistedPixelsForTheSameKey)
 	{

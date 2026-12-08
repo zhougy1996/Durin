@@ -1,4 +1,4 @@
-#include "Threading/Private/TaskQueueLaunch.h"
+#include "Threading/Task.h"
 #include "TaskLifecycleTestSupport.h"
 #include "Threading/ThreadEvent.h"
 #include "Threading/RunnableThread.h"
@@ -596,46 +596,6 @@ namespace Durin
 		}
 	}
 
-	TEST_F(FTaskCloseTests, BlockingIOQueueUsesPriorityChangesAcrossAdmission)
-	{
-		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f, .NumBlockingIOThreads = 1}));
-		constexpr auto Target = Tasks::ETaskThread::BlockingIO;
-		for (int Iteration = 0; Iteration < 12; ++Iteration)
-		{
-			FThreadEvent Busy, Release, Drained;
-			auto Blocker = Tasks::Private::LaunchOnQueue("Occupy pool", [&] { Busy.Trigger(); Release.WaitFor(5); }, Target);
-			EXPECT_TRUE(Busy.WaitFor(2));
-			Tasks::FTaskEvent Gate("Admission gate");
-			std::atomic<int> Next = 0;
-			int PromotedOrder = -1;
-			auto Promoted = Tasks::Private::LaunchOnQueue("Promoted", [&] {
-				PromotedOrder = Next.fetch_add(1);
-				if (PromotedOrder == 1) Drained.Trigger();
-			}, Gate, Target, EQueuedWorkPriority::Low);
-			auto Promote = [&] { Private::FTaskRuntimeAccess::SetBlockingIOPriority(Promoted, EQueuedWorkPriority::High); };
-			switch (Iteration % 3)
-			{
-			case 0: Promote(); Gate.Trigger(); break;
-			case 1: Gate.Trigger(); Promote(); break;
-			default:
-			{
-				std::barrier Start(2);
-				std::thread Setter([&] { Start.arrive_and_wait(); Promote(); });
-				Start.arrive_and_wait();
-				Gate.Trigger();
-				Setter.join();
-				break;
-			}
-			}
-			auto Normal = Tasks::Private::LaunchOnQueue("Normal", [&] { if (++Next == 2) Drained.Trigger(); }, Target);
-			Release.Trigger();
-			EXPECT_TRUE(Drained.WaitFor(2)); // Let the pool select both lanes before helping either task.
-			Blocker.Wait();
-			Normal.Wait();
-			Promoted.Wait();
-			EXPECT_EQ(PromotedOrder, 0);
-		}
-	}
 
 	TEST_F(FTaskCloseTests, WorkerDeliveryAndTargetedClaimExecuteOnce)
 	{

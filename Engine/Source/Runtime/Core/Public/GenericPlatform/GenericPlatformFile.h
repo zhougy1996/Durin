@@ -33,6 +33,7 @@ namespace Durin
 	};
 	using FFileOpenResult = std::expected<std::unique_ptr<IFileHandle>, FFileSystemError>;
 
+	class IAsyncReadFileHandle;
 	class IPlatformFile
 	{
 	public:
@@ -60,6 +61,8 @@ namespace Durin
 		CORE_API virtual auto IterateDirectory(const FFilePath& Directory, FDirectoryVisitorFunc Visitor) -> bool;
 		CORE_API virtual auto IterateDirectoryRecursively(const FFilePath& Directory, FDirectoryVisitor& Visitor) -> bool;
 		CORE_API virtual auto IterateDirectoryRecursively(const FFilePath& Directory, FDirectoryVisitorFunc Visitor) -> bool;
+		CORE_API virtual auto OpenAsyncRead(const FFilePath& Filename, EOpenReadFlags Flags = EOpenReadFlags::None)
+			-> std::expected<std::shared_ptr<IAsyncReadFileHandle>, FFileSystemError>;
 	};
 	constexpr auto operator|(IPlatformFile::EOpenReadFlags A, IPlatformFile::EOpenReadFlags B) -> IPlatformFile::EOpenReadFlags
 	{

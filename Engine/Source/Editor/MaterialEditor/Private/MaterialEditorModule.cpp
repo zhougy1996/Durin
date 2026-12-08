@@ -1,3 +1,4 @@
+#include "FileHelpers.h"
 #include "PackageTools.h"
 #include "Misc/FeedbackContext.h"
 #include "MaterialEditorModule.h"
@@ -55,7 +56,7 @@ namespace Durin
 					return false;
 				}
 			}
-			const auto Result = SavePackageDetailed(Created->GetPackage());
+			const auto Result = DEditorLoadingAndSavingUtils::SavePackage(Created->GetPackage());
 			if (!Result)
 			{
 				OutError = (Result.Error ? Result.Error->ToString() : std::string{});

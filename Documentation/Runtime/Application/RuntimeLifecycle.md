@@ -113,8 +113,7 @@ application shutdown. Typed breadcrumbs distinguish the two shutdown
 collections and their adjacent drain boundaries without changing the direct
 shutdown protocol.
 
-Worker-scheduler startup creates both the CPU pool and the bounded blocking-I/O
-pool in one lifetime; partial pool startup fails closed. After startup,
+Worker-scheduler startup creates the CPU workers. File I/O initializes its shared pool on first use. After startup,
 `PreInit()` attaches the Game named-thread executor. Failure to install either executor aborts
 startup; the engine does not expose a partially initialized task system.
 
@@ -518,7 +517,7 @@ shutdown order directly:
 | Shut down modules | Call module Shutdown in reverse Startup-completion order after object cleanup; keep task executors and render/RHI threads available for module-owned waits. |
 | Stop rendering | After render producers retire, request render-thread exit and join it after accepted commands, derived cleanup and the final resource audit and RHI drain. |
 | Stop RHI | Flush recorded commands, stop and join the RHI thread, then drain deferred resources and shut down the backend inline on the game thread. |
-| Stop CPU work | After render/RHI teardown, shut down both CPU and blocking-I/O pools through the process [task system](../Core/TaskSystem.md) in `Drain` mode. |
+| Stop CPU work | After render/RHI teardown, drain the CPU workers through the process [task system](../Core/TaskSystem.md) in `Drain` mode. |
 | Close the application | Shut down the platform application and publish successful process termination. |
 
 There is no global exit phase or pre-exit callback registry. Each owner closes

@@ -5,6 +5,7 @@
 #include "DerivedDataBuildSession.h"
 
 #include "Serialization/CompactBinary.h"
+#include "Threading/ThreadEvent.h"
 #include <gtest/gtest.h>
 
 namespace
@@ -94,6 +95,99 @@ namespace
 		}
 
 	};
+}
+
+TEST(FBuildExecutionTests, JobSchedulePairsBeginAndEndAndSkipsUnneededStages)
+{
+	class FTraceScheduler final : public IBuildScheduler
+	{
+	public:
+		std::vector<std::string> Trace;
+		bool HoldLocal = false, RejectStore = false;
+		FThreadEvent Entered, Release;
+		auto BeginJob(IBuildJob& Job, IRequestOwner& Owner) -> std::unique_ptr<IBuildJobSchedule> override
+		{
+			class FSchedule final : public IBuildJobSchedule
+			{
+			public:
+				FSchedule(IBuildJob& InJob, IRequestOwner& InOwner, FTraceScheduler& InScheduler)
+					: Job(InJob), Owner(InOwner), Scheduler(InScheduler) {}
+				auto ScheduleResolveInputMeta() -> void override { Step("meta"); }
+				auto ScheduleResolveKey() -> void override { Step("key"); }
+				auto ScheduleCacheQuery() -> void override { Step("query"); }
+				auto ScheduleResolveInputData() -> void override { Step("data"); }
+				auto ScheduleExecuteLocal() -> void override
+				{
+					if (!Scheduler.HoldLocal) { Step("local"); return; }
+					Scheduler.Trace.emplace_back("local");
+					Owner.LaunchTask("DeferredLocal", [Keep = Job.shared_from_this(), &Gate = Scheduler] {
+						Gate.Entered.Trigger();
+						Gate.Release.Wait();
+						Keep->StepExecution();
+					});
+				}
+				auto ScheduleCacheStore() -> void override
+				{
+					if (!Scheduler.RejectStore) { Step("store"); return; }
+					Scheduler.Trace.emplace_back("rejected store");
+					Job.SetError("Cache store unavailable.");
+				}
+				auto EndJob() noexcept -> void override { Scheduler.Trace.emplace_back("end"); }
+			private:
+				auto Step(const char* Phase) -> void { Scheduler.Trace.emplace_back(Phase); Job.StepExecution(); }
+				IBuildJob& Job;
+				IRequestOwner& Owner;
+				FTraceScheduler& Scheduler;
+			};
+			EXPECT_EQ(Job.GetFunction(), "Execution.Fixture");
+			EXPECT_EQ(Owner.GetPriority(), ERequestPriority::Low);
+			Trace.emplace_back("begin");
+			return std::make_unique<FSchedule>(Job, Owner, *this);
+		}
+	};
+	FHarness H;
+	auto Scheduler = std::make_shared<FTraceScheduler>();
+	auto Session = H.Service->CreateSession("Trace", H.Resolver, Scheduler);
+	auto Run = [&](EStatus Expected, std::vector<std::string> Phases, bool Cancel = false) {
+		Scheduler->Trace.clear();
+		FRequestOwner Owner(ERequestPriority::Low);
+		if (Cancel) Owner.Cancel();
+		Session.Build(Definition(), {}, {}, Owner, [&](auto Result) {
+			EXPECT_EQ(Result.Status, Expected);
+			Scheduler->Trace.emplace_back("complete");
+		});
+		Owner.Wait();
+		EXPECT_EQ(Scheduler->Trace, Phases);
+	};
+	Run(EStatus::Ok, {"begin", "meta", "key", "query", "data", "local", "store", "end", "complete"});
+	Run(EStatus::Ok, {"begin", "meta", "key", "query", "end", "complete"});
+	H.Cache->Stored.reset();
+	Scheduler->RejectStore = true;
+	Run(EStatus::Ok, {"begin", "meta", "key", "query", "data", "local", "rejected store", "end", "complete"});
+	EXPECT_EQ(H.Cache->Puts, 1u);
+	H.Resolver->FailDescribe = true;
+	Run(EStatus::Error, {"begin", "meta", "end", "complete"});
+	Run(EStatus::Canceled, {"begin", "end", "complete"}, true);
+
+	ShutdownTaskScheduler();
+	ASSERT_TRUE(InitializeTaskScheduler(1));
+	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
+	H.Resolver->FailDescribe = false;
+	Scheduler->HoldLocal = true;
+	Scheduler->Trace.clear();
+	FRequestOwner Owner(ERequestPriority::Low);
+	Session.Build(Definition(), {}, EBuildPolicy::Build, Owner, [&](auto Result) {
+		EXPECT_EQ(Result.Status, EStatus::Canceled);
+		Scheduler->Trace.emplace_back("complete");
+	});
+	EXPECT_TRUE(Scheduler->Entered.WaitFor(5));
+	EXPECT_FALSE(Owner.Poll());
+	std::jthread Canceler([&] { Owner.Cancel(); });
+	while (!Owner.IsCanceled()) std::this_thread::yield();
+	Scheduler->Release.Trigger();
+	Canceler.join();
+	EXPECT_EQ(Scheduler->Trace, (std::vector<std::string>{"begin", "meta", "key", "data", "local", "end", "complete"}));
+	EXPECT_EQ(H.Function->Builds, 2u);
 }
 
 TEST(FBuildExecutionTests, ColdBuildPersistsAndWarmHitAvoidsResolve)
@@ -297,44 +391,6 @@ TEST(FBuildExecutionTests, ConfiguredResolverIsReleasedAfterOwnerCompletes)
 
 	Owner.Wait();
 	EXPECT_TRUE(Captured.expired());
-}
-
-TEST(FBuildExecutionTests, QueuedProducerUsesOnePreparationAndSkipsProductionOnWarmHit)
-{
-	class FQueuedScheduler final : public IBuildScheduler
-	{
-	public:
-		std::deque<std::function<void()>> Queue;
-		uint32 Submissions = 0;
-		auto Schedule(const FBuildScheduleParams&, std::function<void()> Work)
-			-> std::shared_ptr<IBuildScheduledWork> override
-		{ ++Submissions; Queue.push_back(std::move(Work)); return std::shared_ptr<IBuildScheduledWork>{}; }
-		auto Run() -> void
-		{ while (!Queue.empty()) { auto Work = std::move(Queue.front()); Queue.pop_front(); Work(); } }
-	};
-	FHarness H;
-	auto Producer = std::make_shared<FQueuedScheduler>();
-	auto Session = std::make_shared<Durin::DerivedData::FBuildSession>(H.Service->CreateSession("Fixture", H.Resolver, Producer));
-	FRequestOwner Owner;
-	uint32 Calls = 0;
-	for (uint32 Round = 0; Round < 2; ++Round)
-	{
-		Session->Build(Definition(), {}, {}, Owner, [&](auto Result) {
-			EXPECT_EQ(Result.Status, EStatus::Ok);
-			EXPECT_EQ(HasBuildExecutionFlag(Result.BuildStatus, EBuildExecutionFlags::CacheQueryHit), Round == 1);
-			++Calls;
-		});
-
-		EXPECT_EQ(Calls, Round);
-		Producer->Run();
-		Owner.Wait();
-		Owner.Wait();
-	}
-	EXPECT_EQ(Calls, 2u);
-	EXPECT_EQ(H.Resolver->Describes, 2u);
-	EXPECT_EQ(H.Resolver->Resolves, 1u);
-	EXPECT_EQ(H.Function->Builds, 1u);
-	EXPECT_EQ(H.Cache->Puts, 1u);
 }
 
 TEST(FBuildExecutionTests, ExecutionFailureReturnsOnlyTransientObservationsAndNeverCachesThem)

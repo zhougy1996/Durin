@@ -1,4 +1,5 @@
-#include "Threading/Private/TaskQueueLaunch.h"
+#include "Async/AsyncFileHandle.h"
+#include "Threading/QueuedThreadPool.h"
 #include <gtest/gtest.h>
 #include "Backend/RHICreation.h"
 
@@ -289,7 +290,7 @@ namespace Durin
 		EXPECT_EQ(Result->Wait(), ERHIPipelineState::Ready);
 	}
 
-	TEST_F(FRHIPipelineCreationTests, QueueAdmitsWorkerAndBlockingIOTasks)
+	TEST_F(FRHIPipelineCreationTests, QueueAdmitsTaskAndFileWorkers)
 	{
 		FPipelineCompileQueue Owner(Capabilities(), Backend([](const auto&, const auto&) {
 			return MakeRefCount<FRHIComputePipelineState>();
@@ -297,16 +298,16 @@ namespace Durin
 		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
 		FComputePipelineStateInitializer Initializer;
 		Initializer.ComputeShader = Shader;
-		for (auto Thread : {Tasks::ETaskThread::Worker, Tasks::ETaskThread::BlockingIO})
-		{
-			auto Task = Tasks::Private::LaunchOnQueue("direct queue admission", [&] {
-				return Owner.RequestCompute(Initializer, "task PSO");
-			}, Thread);
-			ASSERT_TRUE(Task.Wait(5));
-			const auto& Request = Task.GetResult();
-			ASSERT_TRUE(Request.IsValid());
-			EXPECT_EQ(Request.Wait(), ERHIPipelineState::Ready);
-		}
+		auto RequestCompute = [&] { return Owner.RequestCompute(Initializer, "task PSO"); };
+		auto Worker = Tasks::Launch("direct queue admission", RequestCompute);
+		ASSERT_TRUE(Worker.Wait(5));
+		EXPECT_EQ(Worker.GetResult().Wait(), ERHIPipelineState::Ready);
+		std::packaged_task<decltype(RequestCompute())()> FileWork(RequestCompute);
+		auto FileResult = FileWork.get_future();
+		ASSERT_TRUE(GetAsyncFileIOThreadPool().Enqueue("direct file worker admission",
+			[Work = std::move(FileWork)]() mutable { Work(); }));
+		ASSERT_EQ(FileResult.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+		EXPECT_EQ(FileResult.get().Wait(), ERHIPipelineState::Ready);
 	}
 
 	TEST_F(FRHIPipelineCreationTests, ConcurrentWorkerAdmissionsShareCompilationAndCacheClose)

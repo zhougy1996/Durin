@@ -1,3 +1,4 @@
+#include "FileHelpers.h"
 #include "Toolkits/AssetEditorSession.h"
 
 #include "Asset/PackageReload.h"
@@ -45,7 +46,7 @@ namespace Durin
 		const std::function<void(std::string)>& ReportError) -> bool
 	{
 		if (!CanSave(Object) || (BeforeSave && !BeforeSave())) return false;
-		const auto Result = SavePackageDetailed(Object->GetPackage());
+		const auto Result = DEditorLoadingAndSavingUtils::SavePackage(Object->GetPackage());
 		if (Result) return true;
 		if (ReportError) ReportError((Result.Error ? Result.Error->ToString() : std::string{}));
 		return false;

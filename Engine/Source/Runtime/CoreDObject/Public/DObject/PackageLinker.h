@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "DObject/AssetBundleData.h"
+#include "DObject/ObjectThumbnail.h"
 
 #include "CoreDObjectAPI.h"
 #include "DObject/AssetPath.h"
@@ -235,6 +236,9 @@ namespace Durin::ObjectPackage
 	public:
 		uint32 FormatVersion = 12;
 		FPackageSummary Summary;
+#if DURIN_WITH_EDITORONLY_DATA
+		FThumbnailMap Thumbnails;
+#endif
 		std::vector<std::string> Names;
 		std::vector<FSerializedType> Types;
 		std::vector<FSerializedSchema> Schemas;

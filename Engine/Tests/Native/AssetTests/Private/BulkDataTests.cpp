@@ -1,4 +1,3 @@
-#include "Threading/Private/TaskQueueLaunch.h"
 #include "Threading/Task.h"
 #include <gtest/gtest.h>
 
@@ -751,13 +750,11 @@ TEST(FPackageResourceTests, ReadAndTransformErrorsKeepTheirOriginalDiagnostics)
 	}
 }
 
-TEST(FPackageResourceTests, SubmissionAfterSchedulerClosureIsALifecycleViolation)
+TEST(FPackageResourceTests, FileReadsRemainAvailableAfterCpuSchedulerClosure)
 {
 	ShutdownTaskScheduler();
-	EXPECT_DEATH({
-		auto Resource = std::make_shared<FTestPackageResource>();
-		(void)Resource->ReadRangeAsync(0, 4);
-	}, "");
+	auto Resource = std::make_shared<FTestPackageResource>();
+	EXPECT_TRUE(Resource->ReadRangeAsync(0, 4).GetResult());
 	EXPECT_DEATH({
 		(void)FPackageResourceRequest::Transform(
 			FPackageResourceRequest::Completed(FSharedByteBuffer{}),
@@ -782,6 +779,8 @@ TEST(FPackageResourceTests, RenderingThreadWaitsForPackageReadsAndTheirTransform
 		if (bTransform)
 			Request = FPackageResourceRequest::Transform(Request, [](FPackageResourceReadResult Read) { return Read; });
 
+		Tasks::FTaskEvent Ready("Package read ready");
+		Request.OnComplete([Ready](const FPackageResourceReadResult&) mutable { Ready.Trigger(); });
 		FThreadEvent LaterCommandFinished;
 		bool bReadFinished = false;
 		EnqueueRenderCommand("WaitForPackageRead", [&](FRHICommandListImmediate&) {
@@ -795,9 +794,9 @@ TEST(FPackageResourceTests, RenderingThreadWaitsForPackageReadsAndTheirTransform
 			EXPECT_FALSE(Request.IsReady());
 
 			// Only the waiting render thread can run this local task and unblock the I/O pool.
-			Tasks::Private::LaunchOnQueue("ReleasePackageRead", [Resource] { Resource->Release.Trigger(); },
-				Tasks::ETaskThread::RenderThread_Local);
-			ASSERT_TRUE(Request.Wait(5.0));
+			Tasks::Launch("ReleasePackageRead", [Resource] { Resource->Release.Trigger(); },
+				Tasks::ETaskPriority::RenderThreadNormalLocalQueue);
+			ASSERT_TRUE(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Ready, 5.0, Tasks::ETaskThread::RenderThread_Local));
 			const auto Read = Request.GetResult();
 			EXPECT_TRUE(Read);
 			if (Read) EXPECT_TRUE(std::ranges::equal(Read->GetBytes(), MakeBytes({0x31, 0x31, 0x31, 0x31})));
@@ -1255,10 +1254,18 @@ TEST(FPackageResourceTests, GenerationFailurePreservesUnownedBackupAndOwnsCause)
 	const auto Read = (*Recovered)->ReadRange(0, Bytes.size());
 	ASSERT_TRUE(Read);
 	EXPECT_TRUE(std::ranges::equal(Read->GetBytes(), Bytes));
+	auto AsyncRead = (*Recovered)->ReadRangeAsync(1, 3);
+	ASSERT_TRUE(AsyncRead.Wait(5.0));
+	const auto Slice = AsyncRead.GetResult();
+	ASSERT_TRUE(Slice);
+	EXPECT_TRUE(std::ranges::equal(Slice->GetBytes(), std::span(Bytes).subspan(1, 3)));
 	EXPECT_TRUE(Failed.error().Message.contains("Actual: 2"));
 	EXPECT_TRUE(Failed.error().Message.contains(SegmentPath.generic_string()));
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(MakeBytes({1}), SegmentPath));
 	const auto Changed = (*Recovered)->ReadRange(0, 4);
+	const auto AsyncChanged = (*Recovered)->ReadRangeAsync(0, 4).GetResult();
+	ASSERT_FALSE(AsyncChanged);
+	EXPECT_EQ(AsyncChanged.error().Status, EPackageResourceReadStatus::TruncatedSegment);
 	EXPECT_EQ(Changed.error().Status, EPackageResourceReadStatus::TruncatedSegment);
 	EXPECT_TRUE(Changed.error().Message.contains(SegmentPath.generic_string()));
 	EXPECT_TRUE(Changed.error().Message.contains("Actual: 1"));

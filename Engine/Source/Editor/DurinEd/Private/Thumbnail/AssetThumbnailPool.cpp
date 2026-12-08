@@ -93,6 +93,7 @@ namespace Durin
 			EAssetThumbnailState State = EAssetThumbnailState::None;
 			bool bBackgroundRequested = false;
 			bool bNeedsRefresh = false;
+			bool bMissingPackageThumbnail = false;
 			// Consume property notifications outside callbacks and retry a full scheduler next tick.
 			bool bRefreshOnTick = false;
 			uint32 ReferencerCount = 0;
@@ -104,6 +105,7 @@ namespace Durin
 		DThumbnailManager& Manager;
 		FAssetThumbnailBudgets Budgets;
 		FAssetThumbnailRequestQueue Scheduler;
+		const bool bUseObjectStore;
 		FAssetThumbnailCache Cache;
 		FAssetThumbnailGenerationStats Stats;
 		uint32 RendersStartedThisFrame = 0;
@@ -138,6 +140,7 @@ namespace Durin
 			: Manager(InService)
 			, Budgets(InBudgets)
 			, Scheduler(Budgets.MaximumQueuedJobs)
+			, bUseObjectStore(!StoreSettings.CacheRoot.empty())
 			, Cache(std::move(StoreSettings), Budgets.CpuPixelBudgetBytes)
 		{
 			CatalogRevision = GetAssetCatalogRevision();
@@ -238,6 +241,14 @@ namespace Durin
 			Entry.Diagnostic.clear();
 		}
 
+		auto CanRequest(const FAssetData& Asset) const -> bool
+		{
+			if (!Asset.AssetPath.IsValid() || Manager.IsShuttingDown()) return false;
+			if (Manager.Find(Asset.AssetClassName)) return true;
+			const auto Record = FindAssetExact(Asset.AssetPath, EAssetQuerySource::OnDisk);
+			return Record && Record->AssetClassName == Asset.AssetClassName && Record.Package && !Record.Package->PhysicalPath.empty();
+		}
+
 		auto QueueThumbnail(const FThumbId& Id, FThumbnailInfo& Entry, EAssetThumbnailPriority Priority) -> bool
 		{
 			if (!Scheduler.Request({.Asset = Entry.AssetData, .Width = Id.Width, .Height = Id.Height, .Priority = Priority}))
@@ -246,7 +257,7 @@ namespace Durin
 			return true;
 		}
 
-		auto RefreshThumbnailFor(const FThumbId& Id) -> void
+		auto RefreshThumbnailFor(const FThumbId& Id, bool bPackagePublished = false) -> void
 		{
 			const auto It = Entries.find(Id);
 			if (It == Entries.end()) return;
@@ -258,9 +269,11 @@ namespace Durin
 				if (!Entry.CacheKey.empty()) Cache.Invalidate(Entry.CacheKey);
 				Entry.bNeedsRefresh = true;
 			}
+			Entry.bMissingPackageThumbnail = false;
+			if (bPackagePublished) Entry.bNeedsRefresh = false;
 			Entry.Diagnostic.clear();
 			Entry.State = EAssetThumbnailState::None;
-			Entry.bRefreshOnTick = !Manager.IsShuttingDown() && Manager.Find(Entry.AssetData.AssetClassName)
+			Entry.bRefreshOnTick = CanRequest(Entry.AssetData)
 				&& !QueueThumbnail(Id, Entry, Entry.bVisible ? EAssetThumbnailPriority::Visible : EAssetThumbnailPriority::Prefetch);
 		}
 
@@ -489,16 +502,19 @@ namespace Durin
 			auto& Entry = Entries.at(Request->GetId());
 			const bool bRefresh = std::exchange(Entry.bNeedsRefresh, false);
 			const TStrongObjectPtr<DThumbnailRenderer> Renderer(Manager.Find(Request->Asset.AssetClassName));
-			if (!Renderer)
-			{
-				Entry.State = EAssetThumbnailState::None;
-				return true;
-			}
-			auto Captured = CaptureThumbnailKeyInput(Request->Asset, Renderer->GetClass());
+			auto Captured = CaptureThumbnailKeyInput(Request->Asset, Renderer ? Renderer->GetClass() : nullptr);
+			const bool bHasCacheKey = bUseObjectStore && Captured.has_value();
 			if (!Captured)
 			{
-				FailThumbnail(Request->GetId(), Captured.error());
-				return true;
+				// Reading a named package image does not require its renderer or its dependencies.
+				auto Record = FindAssetExact(Request->Asset.AssetPath, EAssetQuerySource::OnDisk);
+				if (!Record || Record->AssetClassName != Request->Asset.AssetClassName ||
+					!Record.Package || Record.Package->PhysicalPath.empty())
+				{
+					FailThumbnail(Request->GetId(), Captured.error());
+					return true;
+				}
+				Captured = FAssetThumbnailKeyInput{.Asset = std::move(*Record.Asset), .Packages = {std::move(*Record.Package)}};
 			}
 			auto& Input = *Captured;
 			Input.Output.Width = Request->Width;
@@ -515,16 +531,16 @@ namespace Durin
 				FailThumbnail(Request->GetId(), "Thumbnail dimensions exceed the CPU pixel budget.");
 				return true;
 			}
+			const bool bClean = std::ranges::none_of(Input.Packages, [](const FPackageData& Data) {
+				const auto* Package = FindPackage(Data.PackagePath.GetView());
+				return Package && Package->IsDirty();
+			});
 			FThumbnailRenderRequest Work{
-				.CacheKey = BuildAssetThumbnailCacheKey(Input),
+				.CacheKey = bHasCacheKey ? BuildAssetThumbnailCacheKey(Input) : std::string{},
 				.Asset = Request->Asset,
 				.Output = Input.Output,
-				.bCacheable = std::ranges::none_of(Input.Packages, [](const FPackageData& Data) {
-					const auto* Package = FindPackage(Data.PackagePath.GetView());
-					return Package && Package->IsDirty();
-				})};
-			++Stats.Jobs;
-			if (bRefresh && Entry.CacheKey != Work.CacheKey) Cache.Invalidate(Work.CacheKey);
+				.bCacheable = bHasCacheKey && bClean};
+			if (bRefresh && !Work.CacheKey.empty() && Entry.CacheKey != Work.CacheKey) Cache.Invalidate(Work.CacheKey);
 			Entry.CacheKey = Work.CacheKey;
 			Entry.Dependencies.clear();
 			for (const auto& Package : Input.Packages)
@@ -535,26 +551,40 @@ namespace Durin
 			for (const auto& Job : CacheJobs)
 				Retained += Job.Bytes;
 			TFuture<FThumbnailCacheReadResult> Read;
-			if (Work.bCacheable && !bRefresh && Bytes && Retained <= Budgets.CpuPixelBudgetBytes - Bytes
-				&& Cache.GetRetainedBytes() <= Budgets.CpuPixelBudgetBytes - Bytes - Retained)
-				Read = Cache.Load(Work.CacheKey, Input.Output);
+			const bool CanRead = Bytes && Retained <= Budgets.CpuPixelBudgetBytes - Bytes
+				&& Cache.GetRetainedBytes() <= Budgets.CpuPixelBudgetBytes - Bytes - Retained;
+			if (!CanRead && !Renderer)
+			{
+				// This asset can only be displayed from disk. Defer until its reservation fits.
+				QueueThumbnail(Request->GetId(), Entry, Request->Priority);
+				return false;
+			}
+			if (CanRead && (!Renderer || (bClean && !bRefresh)))
+			{
+				const auto Root = std::ranges::find(Input.Packages, Request->Asset.AssetPath.GetPackagePath(), &FPackageData::PackagePath);
+				check(Root != Input.Packages.end());
+				Read = Cache.Load(Work.CacheKey, Input.Output, Root->PhysicalPath, std::string(Input.Asset.AssetPath.GetAssetName()));
+			}
 			const uint64 ReservedBytes = Read.IsValid() ? Bytes : 0;
+			++Stats.Jobs;
 			CacheJobs.push_back({std::move(Work), std::move(Read), ReservedBytes});
 			return true;
 		}
 
 		auto StartColdRender(FThumbnailRenderRequest ColdWork) -> void
 		{
-			++Stats.Loads;
 			FRenderedJob Job;
 			Job.Work = std::move(ColdWork);
 			auto& Request = Job.Work;
 			Job.Renderer = TStrongObjectPtr<DThumbnailRenderer>(Manager.Find(Request.Asset.AssetClassName));
 			if (!Job.Renderer)
 			{
-				FailThumbnail(Request.GetId(), "The thumbnail renderer was removed.");
+				auto& Entry = Entries.at(Request.GetId());
+				Entry.State = EAssetThumbnailState::None;
+				Entry.bMissingPackageThumbnail = true;
 				return;
 			}
+			++Stats.Loads;
 			Job.LoadedOverride = TStrongObjectPtr<DObject>(Manager.GetLoadedObjectOverride(Request.Asset.AssetClassName));
 			if (!Job.LoadedOverride) Job.Load = GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(Request.Asset.AssetPath));
 			if (!FinishPreparation(Job)) Park(Job);
@@ -720,8 +750,8 @@ namespace Durin
 		{
 			if (Priority == EAssetThumbnailPriority::Visible) Impl->Scheduler.Prioritize(Id);
 		}
-		else if ((Entry.State == EAssetThumbnailState::None || Entry.bNeedsRefresh) && !Impl->Manager.IsShuttingDown()
-			&& Impl->Manager.Find(Asset.AssetClassName))
+		else if ((Entry.State == EAssetThumbnailState::None || Entry.bNeedsRefresh)
+			&& (!Entry.bMissingPackageThumbnail || Impl->Manager.Find(Asset.AssetClassName)) && Impl->CanRequest(Asset))
 		{
 			Impl->QueueThumbnail(Id, Entry, Priority);
 		}
@@ -819,8 +849,9 @@ namespace Durin
 					Impl->UnregisterTexture(Entry);
 					Impl->CancelThumbnail(Id);
 					Entry.bNeedsRefresh = true;
+					Entry.bMissingPackageThumbnail = false;
 				}
-				else Impl->RefreshThumbnailFor(Id);
+				else Impl->RefreshThumbnailFor(Id, AffectsPackage(Id.AssetPath.GetPackagePath()));
 			}
 	}
 

@@ -21,10 +21,10 @@ namespace Durin::DerivedData
 		virtual auto Wait() const -> ERequestWaitResult = 0;
 		virtual auto SetPriority(ERequestPriority) -> void {}
 	};
-	class IBuildScheduler
+	class IWorkScheduler
 	{
 	public:
-		virtual ~IBuildScheduler() = default;
+		virtual ~IWorkScheduler() = default;
 		virtual auto IsInline() const -> bool { return false; }
 		// Executes or retains Work for at-most-once execution.
 		// A null wait handle permits externally driven work; dropped work cancels.

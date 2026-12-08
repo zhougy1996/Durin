@@ -498,7 +498,9 @@ namespace Durin
 		ShutdownAssetCompilingManager();
 
 		PackageSavePrivate::SetAsyncSaveAdmission(false);
-		(void)DPackage::DrainAsyncSaves();
+		std::optional<UnifiedError::FError> SaveDrainError;
+		requiref(DPackage::DrainAsyncSaves(&SaveDrainError),
+			"Cannot tear down the engine with pending package saves: {}", SaveDrainError->ToString());
 		if (GEngine) GEngine->PreExit();
 		CancelAsyncLoading();
 

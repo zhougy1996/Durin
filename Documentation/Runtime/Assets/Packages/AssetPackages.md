@@ -4,7 +4,7 @@ Summary: Define asset identity, canonical DAST packages, runtime residency, load
 
 Modules: Core, AssetRegistry, Engine, CoreDObject, AssetMaintenance, AssetTools
 
-Last reviewed: 2026-11-17
+Last reviewed: 2026-12-08
 
 Durin object assets are stored as versioned `.dasset` packages. A package is a
 residency and persistence container with zero or more independently addressable
@@ -333,7 +333,7 @@ copy.
 ### Envelope And Sections
 
 DAST v12 main images contain the 64-byte DURF v1 preamble, a 32-byte DAST format
-header, and nine canonical 48-byte directory entries. The required contiguous
+header, and a directory of 48-byte entries. The required contiguous
 sections, in order, are:
 
 1. Registry
@@ -350,7 +350,19 @@ Each directory entry declares one section kind, version, absolute offset,
 extent, and XXH3-128 digest. Sections are contiguous, nonoverlapping, and
 completely consume the declared file. Duplicate, missing, reordered, gapped,
 overlapping, overflowing, trailing, or hash-mismatched sections are invalid.
-The first section begins at byte 528. In export table version 2, each record ends
+With the base nine entries the first section begins at byte 528. Packages
+containing editor thumbnails set required feature bit 8 and append the Thumbnail
+Directory and Thumbnail Images entries. Their first section begins at byte 624.
+The thumbnail directory stores the count and sorted package-relative export
+paths, image dimensions, relative byte offsets, lengths and XXH3-128 digests.
+An empty image has zero dimensions and length. Image ranges cover the payload
+contiguously. An editor can read the front matter, directory and selected image
+ranges through `ObjectPackage::LoadThumbnailsFromPackage` without loading a
+package object. Missing names are omitted from a successful result. Capture omits discarded exports and
+omits both sections when cooking with editor-only data filtered. Packages
+without thumbnails retain the original nine-entry encoding.
+
+In export table version 2, each record ends
 with a little-endian 32-bit object flag mask after its Outer index.
 [Asset Residency](AssetResidency.md) defines the loadable flags.
 

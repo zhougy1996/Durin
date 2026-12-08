@@ -10,6 +10,7 @@
 #include "Hash/XxHash.h"
 #include "DObject/ObjectPtr.h"
 #include "DObject/PackagePersistence.h"
+#include "DObject/ObjectThumbnail.h"
 
 #include "Package.gen.h"
 
@@ -48,6 +49,13 @@ namespace Durin
 	public:
 		COREDOBJECT_API explicit DPackage(const FObjectInitializer& ObjectInitializer);
 		COREDOBJECT_API ~DPackage() override;
+
+#if DURIN_WITH_EDITORONLY_DATA
+		auto HasThumbnailMap() const -> bool { return ThumbnailMap != nullptr; }
+		auto GetThumbnailMap() const -> const FThumbnailMap& { check(ThumbnailMap); return *ThumbnailMap; }
+		auto AccessThumbnailMap() -> FThumbnailMap& { check(ThumbnailMap); return *ThumbnailMap; }
+		auto SetThumbnailMap(std::unique_ptr<FThumbnailMap> Map) -> void { ThumbnailMap = std::move(Map); }
+#endif
 
 		// Persists package files only. Asset publication must use the Engine coordinator.
 		COREDOBJECT_API auto Save(const FPackageSaveOptions& Options = {}) -> FPackageWriteResult;
@@ -112,6 +120,9 @@ namespace Durin
 		auto UpdateDirtyState(bool bNewDirty) -> void;
 		auto RenameRoot(FName Name) -> bool;
 		auto CanPublishRootName(const DPackage* Previous) const -> bool;
+#if DURIN_WITH_EDITORONLY_DATA
+		std::unique_ptr<FThumbnailMap> ThumbnailMap;
+#endif
 		FName PreparedPublicName;
 		bool bGraphPrivate = false;
 		bool bPrepared = false;

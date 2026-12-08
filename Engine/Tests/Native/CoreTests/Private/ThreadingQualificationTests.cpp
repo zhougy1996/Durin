@@ -1,4 +1,3 @@
-#include "Threading/Private/TaskQueueLaunch.h"
 #include "TaskKernelTestSupport.h"
 #include <gtest/gtest.h>
 
@@ -312,39 +311,35 @@ namespace Durin
 	{
 		FTaskSchedulerQualificationGuard Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(2));
-		for (auto Target : {Tasks::ETaskThread::Worker, Tasks::ETaskThread::BlockingIO})
+		std::vector<double> Samples;
+		for (int Sample = -3; Sample < 30; ++Sample)
 		{
-
-			std::vector<double> Samples;
-			for (int Sample = -3; Sample < 30; ++Sample)
-			{
-				FThreadEvent StartedA, StartedB, Release, CpuDone;
-				auto LaunchBlocker = [&](const char* Name, FThreadEvent& Started) {
-					auto Block = [&] { Started.Trigger(); Release.Wait(); };
-					return Tasks::Private::LaunchOnQueue(Name, Block, Target);
-				};
-				auto A = Durin::Tasks::FTask(LaunchBlocker("MixedBlockA", StartedA));
-				auto B = Durin::Tasks::FTask(LaunchBlocker("MixedBlockB", StartedB));
-				ASSERT_TRUE(StartedA.WaitFor(1.0));
-				ASSERT_TRUE(StartedB.WaitFor(1.0));
-				double Latency = 0;
-				const auto Start = std::chrono::steady_clock::now();
-				auto CPU = Durin::Tasks::FTask(Tasks::Launch("MixedCpu", [&] {
-					Latency = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - Start).count();
-					CpuDone.Trigger();
-				}));
-				const bool RanWhileBlocked = CpuDone.WaitFor(1.0);
-				Release.Trigger();
-				EXPECT_TRUE(RanWhileBlocked);
-				EXPECT_TRUE(A.Wait());
-				EXPECT_TRUE(B.Wait());
-				EXPECT_TRUE(CPU.Wait());
-				if (Sample >= 0) Samples.push_back(Latency);
-			}
-			std::ranges::sort(Samples);
-			std::cout << "TaskMixed target=" << static_cast<int>(Target) << " warmup=3 samples=30 median_us=" << Samples[15]
-				<< " p95_us=" << Samples[28] << '\n';
+			FThreadEvent StartedA, StartedB, Release, CpuDone;
+			auto LaunchBlocker = [&](const char* Name, FThreadEvent& Started) {
+				auto Block = [&] { Started.Trigger(); Release.Wait(); };
+				return Tasks::Launch(Name, Block);
+			};
+			auto A = Durin::Tasks::FTask(LaunchBlocker("MixedBlockA", StartedA));
+			auto B = Durin::Tasks::FTask(LaunchBlocker("MixedBlockB", StartedB));
+			ASSERT_TRUE(StartedA.WaitFor(1.0));
+			ASSERT_TRUE(StartedB.WaitFor(1.0));
+			double Latency = 0;
+			const auto Start = std::chrono::steady_clock::now();
+			auto CPU = Durin::Tasks::FTask(Tasks::Launch("MixedCpu", [&] {
+				Latency = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - Start).count();
+				CpuDone.Trigger();
+			}));
+			const bool RanWhileBlocked = CpuDone.WaitFor(1.0);
+			Release.Trigger();
+			EXPECT_TRUE(RanWhileBlocked);
+			EXPECT_TRUE(A.Wait());
+			EXPECT_TRUE(B.Wait());
+			EXPECT_TRUE(CPU.Wait());
+			if (Sample >= 0) Samples.push_back(Latency);
 		}
+		std::ranges::sort(Samples);
+		std::cout << "TaskMixed worker warmup=3 samples=30 median_us=" << Samples[15]
+			<< " p95_us=" << Samples[28] << '\n';
 	}
 	TEST(FGameThreadTaskQueueQualificationTests, RepresentativeWorkloadMeasuresAdmissionPumpResidencyAndStaleDrops)
 	{

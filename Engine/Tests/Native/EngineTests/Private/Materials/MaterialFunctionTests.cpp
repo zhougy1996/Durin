@@ -763,6 +763,8 @@ TEST(FMaterialFunctionTests, BaseTypedCallsRoundTripAndSnapshotsDoNotRetainOwner
 	ASSERT_TRUE(Caller->SetFunctionPresentation({.Nodes = {{CallId, 140, 240}}}));
 	EXPECT_EQ(Caller->GetFunctionRevision(), Revision);
 	ASSERT_EQ(Caller->GetFunctionDependencies().size(), 1u);
+	const auto SavedStateId = Caller->GetStateId();
+	ASSERT_TRUE(SavedStateId.IsValid());
 	ASSERT_TRUE(SavePackage(Callee->GetPackage()));
 	ASSERT_TRUE(SavePackage(Caller->GetPackage()));
 	const auto CallerFile = FindPackageExact(CallerPath);
@@ -784,6 +786,7 @@ TEST(FMaterialFunctionTests, BaseTypedCallsRoundTripAndSnapshotsDoNotRetainOwner
 		Caller = LoadedValue;
 		ASSERT_TRUE(LoadedValue);
 	}
+	EXPECT_EQ(Caller->GetStateId(), SavedStateId);
 	const auto After = Capture(*Caller);
 	ASSERT_TRUE(After);
 	EXPECT_EQ(Before.IR, After.IR);

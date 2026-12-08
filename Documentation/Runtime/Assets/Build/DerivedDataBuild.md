@@ -4,7 +4,7 @@ Summary: Define the local build service, immutable request inputs, canonical act
 
 Modules: DerivedDataCache, Engine, ShaderBuild
 
-Last reviewed: 2026-12-03
+Last reviewed: 2026-12-08
 
 ## Ownership
 
@@ -313,11 +313,18 @@ resource limits are fixed by session/service configuration; there is no per-requ
 configuration or separate failure result.
 One request owns that callback through admission, cancellation and completion;
 there is no copied fallback callback or separate submission-result channel.
-Each `IBuild` owns one default producer scheduler shared by its sessions.
-Sessions can supply their own scheduler. `CreateInlineBuildScheduler` executes
-inline, and `CreateTaskBuildScheduler` schedules on Core workers. Its wait handle uses
-Core cooperative waiting, including single-worker nested builds. Scheduler
-handles expose waiting only; cancellation belongs to owner-managed requests. Cache operations use
+Each build service shares its default `IBuildScheduler` across sessions. For each submission,
+`BeginJob(Job, Owner)` creates one `IBuildJobSchedule`. Its hooks govern input metadata,
+action key preparation or validation, cache query, missing input data, local execution and cache store.
+Only required phases are scheduled. A warm hit completes at the query stage.
+The scheduler advances each phase exactly once with `Job.StepExecution()` or reports failure
+with `Job.SetError()`. Deferred work must retain the job and participate in the request owner.
+Every successfully created schedule receives `EndJob()` once, before the user's completion
+callback, including on error and cancellation. Phase methods can complete the build inline.
+The default task scheduler dispatches key preparation, metadata, payload resolution and local
+execution to Core workers. Cache query and store submit directly to the configured cache.
+The inline scheduler advances all phases on the calling thread.
+Cache operations use
 their request owner for cancellation and waiting, without returning batch handles.
 Canceling a queued operation completes its callback. Its stale scheduler thunk may
 subsequently run or drop without retaining producer resources or delaying logical
@@ -333,8 +340,11 @@ producer scheduler; warm hits skip data resolution and local production.
 `CreateSession` accepts a name, input resolver and optional producer scheduler.
 `GetName` exposes the immutable session identity. Cache dispatch is configured by
 the cache implementation. Sessions use the build system's shared default cache
-or an explicitly supplied cache dispatcher. Default and asset-family dispatchers
-use Core BlockingIO while Core is running and inline execution during bootstrap.
+or an explicitly supplied `ICache`. Asset families supply backend and resource limits as needed.
+DDC selects the shared cache I/O pool independently of the session's producer scheduler and the task scheduler lifecycle.
+This two-worker pool is separate from the file backend so a cache miss can synchronously resolve package-backed source data.
+A cache worker waiting for another queued cache operation can execute that operation directly.
+Other callers wait for completion. Request owners drain accepted work through callbacks.
 Injected `ICache` implementations are consumed through their public Get/Put
 contract. Synchronous callers submit through the same build pipeline and wait
 on their request owner.
@@ -372,11 +382,11 @@ barrier; the barrier must be released before an external wait can finish. A barr
 may also span a single-flight subscription. Priority changes propagate to active
 requests and reorder queued native tasks under the queue lock, preserving their age.
 
-Standalone `CreateAsyncCache` without a scheduler uses Core BlockingIO, creates no threads, and admits
+The private `CreateCacheForBackend` factory uses the shared DDC I/O pool. Its default limits admit
 at most 4,096 pending/active items with two active operations.
 `FCacheDispatchLimits` configures concurrency (clamped to 1..64), capacity
-(clamped to 1..4096), and queued data bytes (512 MiB by default). Active slots cover I/O,
-compression/decompression, and completion callbacks. Priority selection has FIFO
+(clamped to 1..4096), and queued data bytes (512 MiB by default). Active slots cover I/O
+and compression/decompression. Completion releases the active slot before invoking the callback. Priority selection has FIFO
 ties; after 32 dispatch turns of waiting, the oldest pending item wins. This
 fairness policy is internal, using admission/dispatch turn differences rather
 than updating every queued item. An admitted pending item is dispatched within
@@ -541,9 +551,8 @@ alive until their DDC requests complete. Internal batch cancellation affects onl
 that batch; explicit DDC cancellation is scoped to the request owner. LaunchTask reads
 current owner priority and uses the process scheduler lifetime.
 Schedulers and DDC callbacks must progress without GameThread pumping. Native
-dispatch handles and the scheduling protocol live in private implementation headers;
-public session configuration uses opaque scheduler factories. Private external
-schedulers retain responsibility for their own dispatch lifetime.
+dispatch handles are private. The per-job scheduling protocol is public;
+public session configuration selects only the producer scheduler. Tests that require inline callbacks or manual queue progress explicitly inject a dispatcher through `CreateCacheWithScheduler`.
 Managers drain DDC before Core scheduler shutdown.
 
 Inline cache dispatch permits callback reentry and does not use the asynchronous
@@ -580,7 +589,7 @@ remain independent of producer execution and never affect action identity. These
 retain their existing execution contract: scheduling continuations back onto an
 already occupied asset worker can nest unrelated asset tasks and violate their
 mailbox/barrier protocol. Task-scheduled build sessions release producer workers
-while cache work runs on BlockingIO. Further family migrations require the same
+while cache work runs on the shared DDC I/O pool. Further family migrations require the same
 asynchronous bridge at their asset-compilation owner boundary.
 Engine family wrappers submit through their holder and deliver failures through
 one completion channel. Texture, mesh, physics, material and shader asynchronous

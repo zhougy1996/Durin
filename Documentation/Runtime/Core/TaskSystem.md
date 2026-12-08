@@ -4,7 +4,7 @@ Summary: Define accepted CPU work, typed ownership, dependencies, cancellation, 
 
 Modules: Core
 
-Last reviewed: 2026-11-28
+Last reviewed: 2026-12-08
 
 ## Construction And Acceptance
 
@@ -39,19 +39,21 @@ owner with ordered commands. Only RHI submissions advance the submission serial.
 `Inline` executes on the thread releasing the
 final prerequisite, or during launch when already ready. All schedules preserve
 typed results and nested completion. Core resolves the schedule once at launch.
-Task handles return the resolved public launch choice from `GetPriority()`, including after executor fallback. Empty handles, events and launches without a public priority return `ETaskPriority::Unknown`. Launch rejects this value.
-Concurrency limiters use the Worker task priorities. Blocking I/O and the generic thread pool
+For explicit named schedules, `GetPriority()` reports the requested public schedule and `GetTarget()` reports the queue bound at construction, including after main-queue fallback. Empty handles, events and launches without a public priority return `ETaskPriority::Unknown`. Launch rejects this value.
+Concurrency limiters use the Worker task priorities. The file I/O pool and generic thread pool
 use `EQueuedWorkPriority` from `Threading/QueuedWorkPriority.h`.
 
-Use `Tasks::LaunchBlockingIO` for blocking disk work. Use `GameThreadNormal`
+Use the [asynchronous file interface](FileIO.md#async-file-reads) for file range reads. File I/O callers can trigger a task event on completion to release dependent tasks. Use `GameThreadNormal`
 for main-thread publication, including AssetRegistry query events and the
 MainFrame audit's worker-dependent terminal update. These callbacks may run
 during a Game main wait or a frame pump. Game, Render and RHI each attach one
 Core `FNamedTaskThread` with independent main/local queues and wait subscriptions.
 Each main and local queue supports High and Normal. Named tasks requested at
 Low use Normal, including priority changes. On Game, Render and RHI, `ProcessThreadUntilIdle` services the selected attached owner's main or local task queue, taking High before Normal and preserving FIFO order within a lane. The returned `uint64` counts entries removed from the selected queue, including tasks previously claimed by a waiter. Game queue diagnostics count executed callbacks on every pump. Ordered Render and RHI commands remain under host-loop control. Main and local have independent processing guards. Explicitly pumping a queue already on the current processing stack is a contract violation. The host installs the Game owner with `InitializeGameThreadTaskExecutor`. Each frame calls `ProcessThreadUntilIdle(GameThread)` (the default queue). It processes ready entries, including work enqueued during callbacks, until a dequeue finds the queue empty. Work that becomes ready later waits for another pump. Select `GameThread_Local` explicitly to service local work. Producers can sample admission with `IsGameThreadAcceptingTasks`. The scheduler rechecks admission when accepting the task.
-Queue owners can address Game, Render and RHI local queues through the private queue
-launch header.
+Ordinary and pipe launches select local queues with `GameThreadNormalLocalQueue`,
+`GameThreadHighLocalQueue`, `RenderThreadNormalLocalQueue`, `RenderThreadHighLocalQueue`,
+`RHIThreadNormalLocalQueue` or `RHIThreadHighLocalQueue`. Each requires its
+corresponding owner at construction. A normal frame's Game main pump leaves Game local work pending.
 Domain queues own their admission policy. Accepted producer and publication tasks
 retain their scheduler participation through ordinary terminal publication.
 Asset compilation uses explicit operation completion dependencies as
@@ -99,8 +101,7 @@ Pending storage can grow with accepted work; this is not an unlimited-memory
 guarantee. The scheduler does not inspect allocations behind containers or
 pointers captured by a callable.
 
-`TaskWarningThreshold` defaults to 16,384 and `BlockingIOWarningThreshold` to 128.
-These are diagnostic thresholds only; neither rejects nor delays tasks. CPU tasks use the low-level Worker scheduler. Blocking I/O uses a dedicated thread pool. Explicit limits on a
+`TaskWarningThreshold` defaults to 16,384. Crossing it records diagnostics while admission continues. CPU tasks use the low-level Worker scheduler. Explicit limits on a
 selected set of Worker tasks belong to `FTaskConcurrencyLimiter` below.
 
 Core does not merge or replace queued tasks by key. Request freshness and request
@@ -609,10 +610,10 @@ A GameThread wait may claim a ready Game dependency on its bound queue. Other ex
 progress. Callers express cross-thread order with prerequisites and avoid mutual
 synchronous waits.
 
-Internal render-local work uses
-`Tasks::Private::LaunchOnQueue(Name, Body, Tasks::ETaskThread::RenderThread_Local)`.
+Render-local work selects a lane at launch, for example
+`Tasks::Launch(Name, Body, Tasks::ETaskPriority::RenderThreadNormalLocalQueue)`.
 RenderCore services the high-priority lane first and takes the oldest entry in
-each lane. Render-local submissions default to the normal lane. The owning render thread can
+each lane. The owning render thread can
 also claim a ready local task by identity during targeted retraction. Main render
 commands share the Render main normal FIFO with ready normal tasks. Ready high
 tasks run first. The main loop services a bounded batch and then offers the
@@ -650,13 +651,8 @@ The worker and waiter compete for the same execution flag. The delivery retains
 its own reference through consumption even when a waiter completes the body.
 Queue depth counts physical deliveries, and shutdown joins the workers after drain. A named queue also allows its owner to
 claim the published body while the queue retains its reference until service.
-BlockingIO retraction detaches the node under its pool lock in constant time.
 Ordinary callbacks release their callable and discard storage
-outside the queue lock. Retraction never runs unrelated queue entries. Recursive retraction stops at depth 200, matching UE 5.8. Kernel Worker
-helping runs CPU work; I/O helping stays within the blocking-I/O authority,
-including a single-thread I/O parent waiting for its child. Ordinary callers can
-execute eligible Worker bodies on their own thread; they do not gain BlockingIO
-authority. Consumers
+outside the queue lock. Retraction never runs unrelated queue entries. Recursive retraction stops at depth 200, matching UE 5.8. Ordinary callers can execute eligible Worker bodies on their own thread. Consumers
 must release locks needed by the target graph before waiting and must not assume
 that Worker bodies always run on a pool thread.
 
@@ -671,8 +667,7 @@ capacity. A deadline stops new attempts, while a started body runs to completion
 and nested dependencies on the caller, without sleeping for work owned
 by another thread. It returns whether the target is complete; an empty handle
 returns true. It uses the same eligible Worker execution path as ordinary waits,
-without waiting for progress. The same thread and dependency restrictions apply;
-BlockingIO execution still requires BlockingIO authority. Callables may run arbitrarily long, and unrelated queued tasks
+without waiting for progress. The same thread and dependency restrictions apply. Callables may run arbitrarily long, and unrelated queued tasks
 are not executed. A false return does not cancel or fail the target.
 
 Waiting prepares its signal serial before inspection, rechecks
@@ -697,8 +692,7 @@ node's result storage beyond execution without retaining retired callback
 captures. Queue-node membership is
 one-shot; an executed or discarded node cannot be admitted again.
 
-The process scheduler owns a distinct blocking-I/O pool, defaulting to two
-threads. It wraps blocking calls and makes no kernel-async I/O claim. Ordinary Worker priority is fixed at launch.
+Ordinary Worker priority is fixed at launch.
 Foreground Workers take the first two lanes. Background Workers can take all five,
 including foreground work when its group is busy. Each group has its own wake
 and standby budget. By default the foreground count is one or two, leaving at
@@ -718,7 +712,7 @@ The Worker scheduler uses bounded local priority queues for Workers and Game-thr
 A full local lane spills to a segmented global FIFO at the same priority. Workers can steal from each other.
 When an executing Worker closes a task, the first ready Worker successor can stay local
 and later ready successors are offered globally. Events wake workers for ready successors.
-DDC CPU work takes its request priority when launched. Blocking-I/O tasks retain queued reprioritization under the I/O pool lock. Game queue order uses the priority at insertion.
+DDC CPU work takes its request priority when launched. Game queue order uses the priority at insertion.
 This API retirement does not move existing Worker filesystem workloads to I/O.
 
 The caller and available workers share batches. A positive `MinBatchSize` controls

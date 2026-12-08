@@ -1,4 +1,6 @@
 #include "HAL/PlatformFile.h"
+#include "Async/AsyncFileHandle.h"
+#include "Threading/QueuedThreadPool.h"
 #include "Misc/PackageWriter.h"
 #include "Asset/PackageResource.h"
 
@@ -7,7 +9,6 @@
 #include "Asset/PackageInspection.h"
 #include "Misc/FileHelper.h"
 #include "Threading/Task.h"
-#include "Threading/TaskRuntime.h"
 
 namespace Durin
 {
@@ -15,30 +16,27 @@ namespace Durin
 	{
 		struct FPackageResourceRequestState
 		{
-			using FSharedResult = Tasks::TTask<FPackageResourceReadResult>;
-			explicit FPackageResourceRequestState(bool bInBinding = false) : bBinding(bInBinding) {}
-			// Synchronizes registration with resource retirement until the immutable
-			// task is bound. Result publication and all later waits belong to Core.
-			mutable std::mutex Mutex;
-			std::condition_variable Bound;
-			bool bBinding = false;
-			std::variant<FPackageResourceReadResult, FSharedResult> Result;
+			using FCallback = std::function<void(const FPackageResourceReadResult&)>;
+			std::mutex Mutex;
+			std::condition_variable Done;
+			std::optional<FPackageResourceReadResult> Result;
+			std::vector<FCallback> Callbacks;
 			std::atomic_bool bCancelled = false;
+			std::weak_ptr<IAsyncReadRequest> FileRequest;
 			std::function<void()> OnCancel;
+			Tasks::FTask TransformTask;
 
-			auto Completion() const -> Durin::Tasks::FTask
+			auto Publish(FPackageResourceReadResult Value) noexcept -> void
 			{
-				if (const auto* Task = std::get_if<FSharedResult>(&Result)) return *Task;
-				return {};
-			}
-			auto Bind(std::variant<FPackageResourceReadResult, FSharedResult> Published) -> void
-			{
+				std::vector<FCallback> Pending;
 				{
 					std::lock_guard Lock(Mutex);
-					Result = std::move(Published);
-					bBinding = false;
+					require(!Result);
+					Result.emplace(std::move(Value));
+					Pending.swap(Callbacks);
 				}
-				Bound.notify_all();
+				Done.notify_all();
+				for (auto& Callback : Pending) Callback(*Result);
 			}
 		};
 	}
@@ -188,50 +186,81 @@ namespace Durin
 				  SegmentPath(std::move(InSegmentPath)) {}
 
 		private:
-			auto ReadRangeImpl(uint64 Offset, uint64 Size, const std::atomic_bool& bCancelled)
-				-> FPackageResourceReadResult override
+			auto ReadRangeImpl(uint64 Offset, uint64 Size, const std::atomic_bool& Cancelled) -> FPackageResourceReadResult override
 			{
-				if (bCancelled.load(std::memory_order_acquire))
-					return Result(EPackageResourceReadStatus::Cancelled, {.Message = "Package range request was cancelled."});
+				FPackageResourceReadResult Value;
+				DispatchRange(Offset, Size, Cancelled, [&](FPackageResourceReadResult Read) { Value = std::move(Read); }, true);
+				return Value;
+			}
+
+			auto StartReadRange(uint64 Offset, uint64 Size, const std::atomic_bool& Cancelled, FReadCompletion Complete)
+				-> std::shared_ptr<IAsyncReadRequest> override
+			{
+				return DispatchRange(Offset, Size, Cancelled, std::move(Complete), false);
+			}
+
+			auto DispatchRange(uint64 Offset, uint64 Size, const std::atomic_bool& Cancelled, FReadCompletion Complete,
+				bool RunOnCaller) -> std::shared_ptr<IAsyncReadRequest>
+			{
 				const std::array Paths{SegmentPath};
 				auto Access = FPackageFileAccess::TryAcquire(Paths, false);
-				if (!Access || IsRetired()) return Result(EPackageResourceReadStatus::Retired, {.Message = "Package output is being written."});
-				auto Reject = [&](EPackageResourceReadStatus Status, std::string_view Message,
-					uint64 Actual = 0, uint64 Expected = 0, std::error_code SystemError = {}, uint32 StreamState = 0) {
-					return Result(Status, {.Message = std::format(
-						"{} Path: {}. Offset: {}. Size: {}. Extent: {}. Actual: {}. Expected: {}. System error: {}. Stream state: {}.",
-						Message, SegmentPath.generic_string(), Offset, Size, GetSegmentExtent(), Actual, Expected, SystemError.message(), StreamState)});
+				if (!Access || IsRetired())
+				{
+					Complete(Result(EPackageResourceReadStatus::Retired, {.Message = "Package output is being written."}));
+					return {};
+				}
+				const auto Extent = GetSegmentExtent();
+				auto CheckExtent = [this, Offset, Size, Extent](bool AfterRead) -> std::optional<FPackageResourceReadError> {
+					std::error_code Error;
+					const auto Actual = std::filesystem::file_size(SegmentPath, Error);
+					if (!Error && Actual == Extent) return {};
+					auto Status = EPackageResourceReadStatus::TruncatedSegment;
+					if (Error && !AfterRead)
+						Status = Error == std::errc::no_such_file_or_directory
+							? EPackageResourceReadStatus::MissingSegment : EPackageResourceReadStatus::IoError;
+					return FPackageResourceReadError{.Status = Status, .Message = std::format(
+						"Package segment extent check failed. Path: {}. Offset: {}. Size: {}. Actual: {}. Expected: {}. System error: {}.",
+						SegmentPath.generic_string(), Offset, Size, Error ? 0 : Actual, Extent, Error.message())};
 				};
-				std::error_code Error;
-				const uint64 BeforeSize = std::filesystem::file_size(SegmentPath, Error);
-				if (Error)
-					return Reject(Error == std::errc::no_such_file_or_directory
-						? EPackageResourceReadStatus::MissingSegment : EPackageResourceReadStatus::IoError,
-						"Package bulk segment cannot be opened.", 0, 0, Error);
-				if (BeforeSize != GetSegmentExtent())
-					return Reject(EPackageResourceReadStatus::TruncatedSegment,
-						"Package bulk segment extent changed after registration.", BeforeSize, GetSegmentExtent());
-				std::ifstream Stream(SegmentPath, std::ios::binary);
-				if (!Stream.is_open())
-					return Reject(EPackageResourceReadStatus::IoError, "Package bulk segment range cannot be opened.",
-						0, 0, {}, static_cast<uint32>(Stream.rdstate()));
-				Stream.seekg(static_cast<std::streamoff>(Offset), std::ios::beg);
-				if (!Stream)
-					return Reject(EPackageResourceReadStatus::IoError, "Package bulk segment range seek failed.",
-						0, 0, {}, static_cast<uint32>(Stream.rdstate()));
-				FByteBuffer Bytes(static_cast<size_t>(Size));
-				if (Size != 0)
-					Stream.read(reinterpret_cast<char*>(Bytes.data()), static_cast<std::streamsize>(Size));
-				if (Stream.gcount() != static_cast<std::streamsize>(Size))
-					return Reject(EPackageResourceReadStatus::TruncatedSegment, "Package bulk segment range is truncated.",
-						static_cast<uint64>(Stream.gcount()), Size, {}, static_cast<uint32>(Stream.rdstate()));
-				if (bCancelled.load(std::memory_order_acquire))
-					return Reject(EPackageResourceReadStatus::Cancelled, "Package range request was cancelled.");
-				const uint64 AfterSize = std::filesystem::file_size(SegmentPath, Error);
-				if (Error || AfterSize != BeforeSize)
-					return Reject(EPackageResourceReadStatus::TruncatedSegment, "Package bulk segment changed during a range read.",
-						Error ? 0 : AfterSize, BeforeSize, Error);
-				return FSharedByteBuffer::Take(std::move(Bytes));
+				if (auto Error = CheckExtent(false))
+				{
+					Access.reset();
+					Complete(std::unexpected(std::move(*Error)));
+					return {};
+				}
+				auto Finish = [Access = std::move(Access), CheckExtent, Complete = std::move(Complete), &Cancelled,
+					this, Offset, Size](FAsyncFileReadResult Bytes) mutable {
+					FPackageResourceReadResult Read;
+					if (Cancelled.load()) Read = Result(EPackageResourceReadStatus::Cancelled, {.Message = "Package range request was cancelled."});
+					else if (auto Error = CheckExtent(true)) Read = std::unexpected(std::move(*Error));
+					else if (!Bytes) Read = Result(EPackageResourceReadStatus::IoError, {.Message = std::format(
+						"Package range read failed. Path: {}. Offset: {}. Size: {}. {}", SegmentPath.generic_string(), Offset, Size, Bytes.error().GetMessage())});
+					else Read = std::move(*Bytes);
+					Access.reset();
+					Complete(std::move(Read));
+				};
+				auto& Platform = IPlatformFile::GetPlatformPhysical();
+				constexpr auto Flags = IPlatformFile::EOpenReadFlags::AllowWrite | IPlatformFile::EOpenReadFlags::AllowDelete;
+				if (RunOnCaller)
+				{
+					auto File = Platform.OpenRead(SegmentPath, Flags);
+					if (!File) Finish(std::unexpected(File.error()));
+					else
+					{
+						FByteBuffer Bytes(static_cast<size_t>(Size));
+						if ((*File)->ReadAt(reinterpret_cast<uint8*>(Bytes.data()), Size, Offset)) Finish(FSharedByteBuffer::Take(std::move(Bytes)));
+						else Finish(std::unexpected(FFileSystemError{"Physical read failed.", std::make_error_code(std::errc::io_error)}));
+					}
+					return {};
+				}
+				auto File = Platform.OpenAsyncRead(SegmentPath, Flags);
+				if (!File)
+				{
+					Finish(std::unexpected(File.error()));
+					return {};
+				}
+				return (*File)->ReadRequest(Offset, Size, EQueuedWorkPriority::Normal,
+					[Finish = std::move(Finish)](bool, IAsyncReadRequest* Request) mutable { Finish(Request->GetReadResults()); });
 			}
 
 			std::filesystem::path SegmentPath;
@@ -522,15 +551,34 @@ namespace Durin
 	{
 		if (!State) return true;
 		std::lock_guard Lock(State->Mutex);
-		if (State->bBinding) return false;
-		const auto Completion = State->Completion();
-		return !Completion.IsValid() || Completion.IsCompleted();
+		return State->Result.has_value();
+	}
+
+	auto FPackageResourceRequest::OnComplete(std::function<void(const FPackageResourceReadResult&)> Callback) const -> void
+	{
+		const auto Original = State;
+		if (!Original) { Callback(GetResult()); return; }
+		{
+			std::lock_guard Lock(Original->Mutex);
+			if (!Original->Result)
+			{
+				Original->Callbacks.push_back(std::move(Callback));
+				return;
+			}
+		}
+		Callback(*Original->Result);
 	}
 
 	auto FPackageResourceRequest::Cancel() -> void
 	{
 		if (!State) return;
 		State->bCancelled.store(true, std::memory_order_release);
+		std::shared_ptr<IAsyncReadRequest> File;
+		{
+			std::lock_guard Lock(State->Mutex);
+			File = State->FileRequest.lock();
+		}
+		if (File) File->Cancel();
 		if (State->OnCancel) State->OnCancel();
 	}
 
@@ -539,22 +587,16 @@ namespace Durin
 	{
 		requiref(!TimeoutSeconds || (std::isfinite(*TimeoutSeconds) && *TimeoutSeconds >= 0.0),
 			"Invalid package request wait timeout.");
-		if (!State || TimeoutSeconds == 0.0) return IsReady();
-		const auto Started = std::chrono::steady_clock::now();
-		Tasks::FTask Task;
-		{
-			std::unique_lock Lock(State->Mutex);
-			if (TimeoutSeconds)
-			{
-				if (!State->Bound.wait_for(Lock, std::chrono::duration<double>(*TimeoutSeconds), [&] { return !State->bBinding; }))
-					return false;
-			}
-			else State->Bound.wait(Lock, [&] { return !State->bBinding; });
-			Task = State->Completion();
-		}
-		const double Remaining = TimeoutSeconds ? std::max(0.0, *TimeoutSeconds
-			- std::chrono::duration<double>(std::chrono::steady_clock::now() - Started).count()) : std::numeric_limits<double>::infinity();
-		return Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Task, Remaining, Tasks::ETaskThread::RenderThread_Local);
+		if (IsReady()) return true;
+		if (TimeoutSeconds == 0.0) return false;
+		const auto Original = State;
+		if (Original->TransformTask.IsValid())
+			return Original->TransformTask.Wait(TimeoutSeconds.value_or(std::numeric_limits<double>::infinity()));
+		std::unique_lock Lock(Original->Mutex);
+		auto Ready = [&] { return Original->Result.has_value(); };
+		if (TimeoutSeconds) return Original->Done.wait_for(Lock, std::chrono::duration<double>(*TimeoutSeconds), Ready);
+		Original->Done.wait(Lock, Ready);
+		return true;
 	}
 
 	auto FPackageResourceRequest::GetResult() const -> FPackageResourceReadResult
@@ -562,16 +604,14 @@ namespace Durin
 		const auto Original = *this;
 		if (!Original.State) return Result(EPackageResourceReadStatus::Retired, {.Message = "Package request is invalid."});
 		Original.Wait();
-		// Binding is complete and Result is immutable from here on.
-		if (const auto* Immediate = std::get_if<FPackageResourceReadResult>(&Original.State->Result)) return *Immediate;
-		return std::get<AssetPrivate::FPackageResourceRequestState::FSharedResult>(Original.State->Result).GetResult();
+		return *Original.State->Result;
 	}
 
 	auto FPackageResourceRequest::Completed(FPackageResourceReadResult InResult)
 		-> FPackageResourceRequest
 	{
 		auto State = std::make_shared<AssetPrivate::FPackageResourceRequestState>();
-		State->Result = std::move(InResult);
+		State->Publish(std::move(InResult));
 		return FPackageResourceRequest(std::move(State));
 	}
 
@@ -580,25 +620,20 @@ namespace Durin
 		std::function<FPackageResourceReadResult(FPackageResourceReadResult)> Function)
 		-> FPackageResourceRequest
 	{
-		auto State = std::make_shared<AssetPrivate::FPackageResourceRequestState>(true);
-		if (Input.State)
-		{
-			std::unique_lock Lock(Input.State->Mutex);
-			Input.State->Bound.wait(Lock, [&Input] { return !Input.State->bBinding; });
-		}
+		auto State = std::make_shared<AssetPrivate::FPackageResourceRequestState>();
 		State->OnCancel = [Input]() mutable { Input.Cancel(); };
-		if (Input.State && std::holds_alternative<AssetPrivate::FPackageResourceRequestState::FSharedResult>(Input.State->Result))
-		{
-			const auto InputTask = std::get<AssetPrivate::FPackageResourceRequestState::FSharedResult>(Input.State->Result);
-			State->Bind(Tasks::Launch("PackageResource.Transform",
-				[Function = std::move(Function), InputTask]() mutable {
-					return Function(InputTask.GetResult());
-				}, InputTask, Tasks::ETaskPriority::Normal, PackageResourceAttribution()));
-		}
+		auto Body = [State, Input, Function = std::move(Function)] {
+			State->Publish(Function(Input.GetResult()));
+		};
+		if (Input.State && Input.State->TransformTask.IsValid())
+			State->TransformTask = Tasks::Launch("PackageResource.Transform", std::move(Body),
+				Input.State->TransformTask, Tasks::ETaskPriority::Normal, PackageResourceAttribution());
 		else
 		{
-			State->Bind(Tasks::Launch("PackageResource.Transform",
-				[Input = std::move(Input), Function = std::move(Function)]() mutable { return Function(Input.GetResult()); }, PackageResourceAttribution()));
+			Tasks::FTaskEvent Ready("PackageResource.InputReady");
+			State->TransformTask = Tasks::Launch("PackageResource.Transform", std::move(Body),
+				Ready, Tasks::ETaskPriority::Normal, PackageResourceAttribution());
+			Input.OnComplete([Ready](const FPackageResourceReadResult&) mutable { Ready.Trigger(); });
 		}
 		return FPackageResourceRequest(std::move(State));
 	}
@@ -636,29 +671,49 @@ namespace Durin
 				const std::atomic_bool Cancelled{false};
 				return FPackageResourceRequest::Completed(ReadRangeImpl(Offset, Size, Cancelled));
 			}
-			State = std::make_shared<AssetPrivate::FPackageResourceRequestState>(true);
+			State = std::make_shared<AssetPrivate::FPackageResourceRequestState>();
 			Requests.push_back(State);
 		}
 		auto Self = shared_from_this();
 
-		auto Read = [Self = std::move(Self), State, Offset, Size]() {
-				if (State->bCancelled.load(std::memory_order_acquire))
-					return Result(EPackageResourceReadStatus::Cancelled, {.Message = "Package range request was cancelled."});
-				return Self->ReadRangeImpl(Offset, Size, State->bCancelled);
-			};
-		if (RunOnCaller)
-		{
-			try { State->Bind(Read()); }
-			catch (...) { State->Bind(Result(EPackageResourceReadStatus::IoError, {.Message = "Package range read failed."})); }
-		}
-		else State->Bind(Tasks::LaunchBlockingIO("PackageResource.ReadRange", std::move(Read), EQueuedWorkPriority::Normal, PackageResourceAttribution()));
+		auto Complete = [Self, State](FPackageResourceReadResult Value) { State->Publish(std::move(Value)); };
+		auto Read = [Self, State, Offset, Size, RunOnCaller, Complete] {
+			try
+			{
+				if (State->bCancelled.load())
+					Complete(Result(EPackageResourceReadStatus::Cancelled, {.Message = "Package range request was cancelled."}));
+				else if (RunOnCaller) Complete(Self->ReadRangeImpl(Offset, Size, State->bCancelled));
+				else if (auto File = Self->StartReadRange(Offset, Size, State->bCancelled, Complete))
+				{
+					std::lock_guard Lock(State->Mutex);
+					State->FileRequest = File;
+					if (State->bCancelled.load()) File->Cancel();
+				}
+			}
+			catch (const std::exception& Error)
+			{
+				Complete(Result(EPackageResourceReadStatus::IoError, {.Message = Error.what()}));
+			}
+			catch (...)
+			{
+				Complete(Result(EPackageResourceReadStatus::IoError, {.Message = "Package range read failed."}));
+			}
+		};
+		if (RunOnCaller) Read();
+		else require(GetAsyncFileIOThreadPool().Enqueue("PackageResource.ReadRange", std::move(Read)));
 		return FPackageResourceRequest(std::move(State));
+	}
+
+	auto FPackageResource::StartReadRange(uint64 Offset, uint64 Size, const std::atomic_bool& Cancelled, FReadCompletion Complete) -> std::shared_ptr<IAsyncReadRequest>
+	{
+		Complete(ReadRangeImpl(Offset, Size, Cancelled));
+		return {};
 	}
 
 	auto FPackageResource::ReadRange(uint64 Offset, uint64 Size)
 		-> FPackageResourceReadResult
 	{
-		return BeginReadRange(Offset, Size, !IsTaskSchedulerRunning()).GetResult();
+		return BeginReadRange(Offset, Size, true).GetResult();
 	}
 
 	auto FPackageResource::Retire() -> void

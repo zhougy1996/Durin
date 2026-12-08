@@ -1,3 +1,4 @@
+#include "FileHelpers.h"
 #include "TickableEditorObject.h"
 #include "Asset/Load.h"
 #include "Asset/PackageCollection.h"
@@ -590,7 +591,7 @@ namespace Durin
 		check(Saved);
 		Saved->ClearFlags(EObjectFlags::Transient);
 		Saved->SetFlags(EObjectFlags::Public | EObjectFlags::Standalone | EObjectFlags::Transactional);
-		const auto Write = SavePackageDetailed(Package.Get());
+		const auto Write = DEditorLoadingAndSavingUtils::SavePackage(Package.Get());
 		if (!Write)
 		{
 			Error = Write.Error ? Write.Error->ToString() : "The new level package could not be saved.";
