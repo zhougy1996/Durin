@@ -782,6 +782,14 @@ namespace Durin
 			}
 		};
 
+		struct FScopedTranslateBudget
+		{
+			FRHIRenderPassTranslationProbe Probe;
+			explicit FScopedTranslateBudget(int32 Budget) : Probe{.MaxCommandsPerTranslate = Budget}
+			{ SetRenderPassTranslationProbe(&Probe); }
+			~FScopedTranslateBudget() { SetRenderPassTranslationProbe(nullptr); }
+		};
+
 		auto RecordTwoChildDraws(FRHICommandList& Parent, bool* LambdaExecuted = nullptr) -> void
 		{
 			Parent.SwitchPipeline(ERHIPipeline::Graphics);
@@ -800,6 +808,7 @@ namespace Durin
 
 	TEST(FRHICommandListTests, ParallelTranslateJobsFinalizeInReverseAndExecuteInInputOrder)
 	{
+		FScopedTranslateBudget Budget(-1);
 		ASSERT_TRUE(InitializeTaskScheduler(2));
 		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } Stop;
 		for (bool bThreaded : {false, true})
@@ -840,17 +849,91 @@ namespace Durin
 			Child.FinishRecording();
 		}
 		Parent.InsertParallelRenderPass(std::move(Pass), std::move(Children));
-		const FRHIRenderPassTranslationProbe Probe{.MaxContexts = 2};
-		SetRenderPassTranslationProbe(&Probe);
-		struct FResetProbe { ~FResetProbe() { SetRenderPassTranslationProbe(nullptr); } } Reset;
+		FScopedTranslateBudget Budget(4);
 		Executor.Submit({}, ERHISubmitFlags::FlushRHIThread);
 		EXPECT_EQ(Context.Finalized, (std::vector<uint32>{2, 1}));
 		EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "Draw9", "Draw8", "Draw7",
 			"Draw1", "Draw6", "Draw5", "Draw2", "EndRenderPass"}));
 	}
 
+	TEST(FRHICommandListTests, DefaultTranslationBudgetKeepsExactFitAndOversizedListsIntact)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(2));
+		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } Stop;
+		FParallelTestContext Context;
+		FScopedDynamicRHI ScopedRHI(Context);
+		FRHICommandListExecutor Executor(Context);
+		auto& Parent = Executor.GetImmediateCommandList();
+		Parent.SwitchPipeline(ERHIPipeline::Graphics);
+		auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, "Budget");
+		FRHICommandList::FChildren Children;
+		uint32 Id = 3;
+		for (const uint32 Commands : {100u, 156u, 257u, 1u})
+		{
+			auto& Child = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
+			for (uint32 Index = 0; Index < Commands; ++Index) Child.Draw({.VertexCount = Id});
+			Child.FinishRecording();
+			ASSERT_EQ(Child.GetNumRecordedCommands(), Commands);
+			++Id;
+		}
+		Parent.InsertParallelRenderPass(Pass, std::move(Children));
+		Executor.Submit({}, ERHISubmitFlags::FlushRHIThread);
+		std::ranges::sort(Context.Finalized);
+		EXPECT_EQ(Context.Finalized, (std::vector<uint32>{4, 5, 6}));
+		EXPECT_EQ(Context.Operations.size(), 516u);
+	}
+
+	TEST(FRHICommandListTests, IndependentChildTranslatesBeforeLaterChildFinishesRecording)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler(2));
+		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } Stop;
+		for (int32 Budget : {256, -1})
+		{
+			FScopedTranslateBudget ScopedBudget(Budget);
+			FParallelTestContext Context;
+			Context.bExpectSecondFinalize = false;
+			FScopedDynamicRHI ScopedRHI(Context);
+			FRHIThread Thread;
+			ASSERT_TRUE(Thread.Start());
+			FRHICommandListExecutor Executor(Context, Thread);
+			auto& Parent = Executor.GetImmediateCommandList();
+			Parent.SwitchPipeline(ERHIPipeline::Graphics);
+			auto Pass = std::make_shared<FRHIParallelRenderPassInfo>(FRHIRenderPassInfo{}, "EarlyTranslation");
+			FRHICommandList::FChildren Children;
+			auto& A = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
+			auto& B = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
+			auto& C = *Children.emplace_back(std::make_unique<FRHISubCommandList>(Pass));
+			A.Draw({.VertexCount = 1});
+			A.FinishRecording();
+			Parent.InsertParallelRenderPass(Pass, std::move(Children), FRHICommandList::EChildTranslation::IndependentGraphics);
+			std::atomic<bool> SuffixExecuted = false;
+			Parent.EnqueueLambda([&] { SuffixExecuted = true; });
+			const auto Serial = Executor.Submit({}, ERHISubmitFlags::None);
+			EXPECT_TRUE(Context.FirstEntered.WaitFor(5));
+			C.Draw({.VertexCount = 3});
+			C.FinishRecording();
+			FThreadEvent LocalRan;
+			auto Local = Tasks::Launch("Test.IndependentRHILocalWork", [&] {
+				EXPECT_TRUE(IsInRHIThread());
+				EXPECT_FALSE(IsExecutingRHICommands());
+				LocalRan.Trigger();
+			}, Tasks::ETaskPriority::RHIThreadNormalLocalQueue);
+			EXPECT_TRUE(LocalRan.WaitFor(5));
+			EXPECT_FALSE(SuffixExecuted.load());
+			Thread.BeginDrain();
+			B.Draw({.VertexCount = 2});
+			B.FinishRecording();
+			Executor.CreateFence(Serial).Wait();
+			EXPECT_TRUE(SuffixExecuted.load());
+			EXPECT_TRUE(Local.Wait());
+			EXPECT_EQ(Context.Finalized.size(), Budget < 0 ? 3u : 1u);
+			EXPECT_EQ(Context.Operations, (std::vector<std::string>{"BeginRenderPass", "Draw1", "Draw2", "Draw3", "EndRenderPass"}));
+		}
+	}
+
 	TEST(FRHICommandListTests, PendingChildPublishesAfterSubmitAndParentSuffixWaits)
 	{
+		FScopedTranslateBudget Budget(-1);
 		ASSERT_TRUE(InitializeTaskScheduler(2));
 		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } Stop;
 		for (bool LateSerial : {false, true})
@@ -898,6 +981,7 @@ namespace Durin
 
 	TEST(FRHICommandListTests, ParallelTranslationFailureDiscardsFinalizedSiblings)
 	{
+		FScopedTranslateBudget Budget(-1);
 		ASSERT_TRUE(InitializeTaskScheduler(2));
 		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } Stop;
 		FParallelTestContext Context;

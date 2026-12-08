@@ -346,7 +346,7 @@ namespace Durin
 		std::array<FShaderRHIRef, 2> GraphicsShaders;
 		std::array<FRHIStaticUniformBufferBinding, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> StaticUniformBuffers;
 		bool bIndependentGraphicsOnly = true;
-		// Binding commands own the references. Parent replay prepares these ranges before workers start.
+		// Binding commands own the references. Parent replay prepares each list before dispatching it.
 		std::vector<FRHIShaderParameterResource> LogicalUniforms;
 		auto TrackChildBindings(std::span<const FRHIShaderParameterResource> Parameters) -> void
 		{
@@ -355,9 +355,6 @@ namespace Durin
 				for (const auto& Parameter : Parameters)
 					if (IsUniformBufferResource(Parameter.Resource)) LogicalUniforms.push_back(Parameter);
 		}
-		// Only complete pass boundaries contribute submission work. Ordinary batches allocate no plan.
-		std::vector<FRHICommandList::FParallelPassTranslation*> ParallelPasses;
-		auto DispatchTranslations() -> void;
 		std::vector<std::shared_ptr<FRHIChildRecordingCounts>> LateCounts;
 		auto GetLateCounts() const -> FRHIChildRecordingCounts::FCounts
 		{
@@ -1410,11 +1407,6 @@ namespace Durin
 
 			auto GetLateCounts() const { return Storage->GetLateCounts(); }
 
-			auto DispatchTranslations() -> void
-			{
-				Storage->DispatchTranslations();
-			}
-
 			auto Replay(FRHICommandReplayContext& ReplayContext) -> void
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RHI.Batch.Replay");
@@ -1457,7 +1449,6 @@ namespace Durin
 				BatchCount = Batches->size();
 				for (FBatch& Batch : *Batches)
 				{
-					Batch.DispatchTranslations();
 					CommandCount = CheckedAddPayloadBytes(
 						CommandCount, Batch.GetCommandCount());
 					PayloadBytes = CheckedAddPayloadBytes(
@@ -1779,6 +1770,25 @@ namespace Durin
 		DispatchEvent = Private::FTaskRuntimeAccess::CreateTaskEvent("RHI.SubCommandList.Recording");
 	}
 
+	auto FRHISubCommandList::AllowsIndependentTranslation() const -> bool
+	{
+		return Storage->bIndependentGraphicsOnly;
+	}
+
+	auto FRHISubCommandList::CanTranslateShaderParameters(std::span<const FRHIShaderParameterResource> Parameters) -> bool
+	{
+		if (!GDynamicRHI) return false;
+		// Resolve table members and texture references just as SetShaderParameters does.
+		if (std::ranges::any_of(Parameters, [](const auto& P) {
+			return P.ResourceIndex != INDEX_NONE_U32 || (P.Resource && P.Resource->GetResourceType() == ERHIResourceType::TextureReference);
+		}))
+		{
+			std::vector<FRHIShaderParameterResource> Canonical;
+			return CanonicalizeShaderParameters(Parameters, Canonical, true) && GDynamicRHI->RHICanTranslateShaderParameters(Canonical);
+		}
+		return GDynamicRHI->RHICanTranslateShaderParameters(Parameters);
+	}
+
 	namespace
 	{
 		std::atomic<const FRHIRenderPassTranslationProbe*> GTranslationProbe = nullptr;
@@ -1812,11 +1822,14 @@ namespace Durin
 		{
 			std::unique_ptr<IRHICommandContext> Context;
 			std::exception_ptr Failure;
+			Tasks::FTask Tail;
 		};
-		std::optional<Tasks::FTaskEvent> ParentBegin;
+		EChildTranslation Policy = EChildTranslation::InspectRecordedCommands;
 		std::vector<FJob> Jobs;
+		size_t CommandsInJob = 0;
+		Tasks::FTask DispatchTail;
+		std::exception_ptr DispatchFailure;
 		std::vector<std::unique_ptr<IRHIPlatformCommandList>> Results;
-		std::vector<Tasks::FTask> Translates;
 		std::unique_ptr<FRHIParallelRenderPassState> Native;
 		FParallelPassTranslation(FRHIParallelRenderPassRef Pass, FChildren&& Inputs, size_t Bytes, std::vector<Tasks::FTask>&& Completions)
 			: Info(std::move(Pass)), ChildStorage(std::make_shared<FChildren>(std::move(Inputs))),
@@ -1840,63 +1853,104 @@ namespace Durin
 			return Result;
 		}
 
-		auto ReleaseJobs() -> void
+		auto WaitForJobs() const -> void
 		{
-			if (ParentBegin)
+			if (!DispatchTail.IsCompleted())
 			{
-				ParentBegin->Trigger();
-				ParentBegin.reset();
+				// Only service local tasks. Later RHI submissions must stay behind this pass.
+				TGuardValue Executing(GExecutingRHICommands, false);
+				require(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(DispatchTail,
+					std::numeric_limits<double>::infinity(), Tasks::ETaskThread::RHIThread_Local));
 			}
-		}
-
-		auto DrainJobs() -> void
-		{
-			ReleaseJobs();
-			require(Tasks::Wait(Translates));
+			for (const auto& Job : Jobs) if (Job.Tail.IsValid()) require(Job.Tail.Wait());
 		}
 
 		~FParallelPassTranslation()
 		{
-			DrainJobs();
+			WaitForJobs();
 			if (Counts) Counts->Get();
 			else require(Tasks::Wait(Recordings));
 		}
 
-		auto Dispatch() -> void
+		auto CloseJob() -> void
 		{
-			Probe = GTranslationProbe.load();
-			if ((Probe && Probe->bForceSerial) || Children.size() < 2 || GetTaskSchedulerWorkerCount() < 2)
-				return;
-			ParentBegin.emplace("RHI.ParallelPass.ParentBegin");
-			const size_t NumJobs = Probe && Probe->MaxContexts ? std::min(Children.size(), Probe->MaxContexts) : Children.size();
-			Jobs.resize(NumJobs);
-			Results.resize(NumJobs);
-			Translates.reserve(NumJobs);
-			const size_t ListsPerJob = Children.size() / NumJobs;
-			const size_t ExtraLists = Children.size() % NumJobs;
-			for (size_t Index = 0, First = 0; Index < NumJobs; ++Index)
+			auto& Job = Jobs.back();
+			auto& Result = Results[Jobs.size() - 1];
+			Job.Tail = Tasks::Launch("RHI.CloseTranslateChain", [&Job, &Result] {
+				if (Job.Failure) return;
+				TGuardValue Executing(GExecutingRHICommands, true);
+				try
+				{
+					Result = GDynamicRHI->RHIFinalizeContext(Job.Context);
+					require(Result);
+				}
+				catch (...) { Job.Failure = std::current_exception(); }
+			}, Tasks::Prerequisites(Job.Tail));
+		}
+
+		auto DispatchChild(size_t Index) -> void
+		{
+			const auto& Child = Children[Index];
+			const int32 Budget = Probe ? Probe->MaxCommandsPerTranslate : DefaultMaxCommandsPerTranslate;
+			requiref(Child->IsFinished() && Child->AllowsIndependentTranslation(),
+				"Independent graphics translation requires a finished list of independently replayable commands.");
+			const size_t Count = Child->GetNumRecordedCommands();
+			if (Jobs.empty() || Budget < 0 || (Budget > 0 && (CommandsInJob > size_t(Budget) || Count > size_t(Budget) - CommandsInJob)))
 			{
-				const size_t Count = ListsPerJob + (Index < ExtraLists);
-				const auto Lists = std::span(Children).subspan(First, Count);
-				First += Count;
-				Translates.emplace_back(Tasks::Launch("RHI.TranslateRenderPassChildren", [this, Index, Lists] {
-					auto& Job = Jobs[Index];
-					if (!Job.Context) return;
-					TGuardValue Executing(GExecutingRHICommands, true);
-					try
-					{
-						{
-							FRHICommandReplayContext Replay(Job.Context.get());
-							Replay.SwitchPipeline(ERHIPipeline::Graphics);
-							FReplayStorageScope Lease{&Replay};
-							Replay.SetStorageOwner(ChildStorage);
-							for (const auto& Child : Lists) Child->Storage->Replay(Replay);
-						}
-						Results[Index] = GDynamicRHI->RHIFinalizeContext(Job.Context);
-						require(Results[Index]);
-					}
-					catch (...) { Job.Failure = std::current_exception(); }
-				}, Tasks::Prerequisites(*ParentBegin)));
+				if (!Jobs.empty()) CloseJob();
+				auto& Job = Jobs.emplace_back();
+				Job.Context = GDynamicRHI->RHIGetParallelCommandContext(*Native);
+				require(Job.Context);
+				CommandsInJob = 0;
+			}
+			CommandsInJob += Count;
+			GDynamicRHI->RHIPrepareParallelUniforms(Child->Storage->LogicalUniforms);
+			auto& Job = Jobs.back();
+			Job.Tail = Tasks::Launch("RHI.TranslateCommandList", [this, &Job, List = Child.get()] {
+				if (Job.Failure) return;
+				TGuardValue Executing(GExecutingRHICommands, true);
+				try
+				{
+					FRHICommandReplayContext Replay(Job.Context.get());
+					Replay.SwitchPipeline(ERHIPipeline::Graphics);
+					FReplayStorageScope Lease{&Replay};
+					Replay.SetStorageOwner(ChildStorage);
+					List->Storage->Replay(Replay);
+				}
+				catch (...) { Job.Failure = std::current_exception(); }
+			}, Tasks::Prerequisites(Job.Tail));
+			if (Index + 1 == Children.size()) CloseJob();
+		}
+
+		auto TranslateChildren() -> void
+		{
+			// Workers retain pointers to their job and ordered result slot.
+			Jobs.reserve(Children.size());
+			Results.resize(Children.size());
+			for (size_t Index = 0; Index < Children.size(); ++Index)
+			{
+				const auto& Published = Children[Index]->DispatchEvent;
+				if (!DispatchTail.IsValid() && Published.IsCompleted())
+				{
+					DispatchChild(Index);
+				}
+				else if (IsInRHIThread())
+				{
+					// Keep context acquisition and uniform preparation on the replay owner.
+					// A later publication cannot overtake an earlier budget decision.
+					DispatchTail = Tasks::Launch("RHI.DispatchRecordedChild", [this, Index] {
+						if (DispatchFailure) return;
+						TGuardValue Executing(GExecutingRHICommands, true);
+						try { DispatchChild(Index); }
+						catch (...) { DispatchFailure = std::current_exception(); }
+					}, Tasks::Prerequisites(DispatchTail, Published), Tasks::ETaskPriority::RHIThreadNormalLocalQueue);
+				}
+				else
+				{
+					// Inline replay has no dedicated RHI queue.
+					require(Published.Wait());
+					DispatchChild(Index);
+				}
 			}
 		}
 
@@ -1913,34 +1967,33 @@ namespace Durin
 		{
 			auto& Replay = GetReplayContext(Context);
 			auto& Parent = Replay.GetGraphicsContext("BeginParallelPass");
+			Probe = GTranslationProbe.load();
 			if (Probe && Probe->Report) Start = std::chrono::steady_clock::now();
-			require(Tasks::Wait(Recordings));
-			if (!Jobs.empty() && std::ranges::all_of(Children, [](const auto& Child) { return Child->IsFinished() && Child->Storage->bIndependentGraphicsOnly; }))
+			bool Eligible = Children.size() >= 2 && GetTaskSchedulerWorkerCount() >= 2 && !(Probe && Probe->bForceSerial);
+			if (Eligible && Policy == EChildTranslation::InspectRecordedCommands)
 			{
-				Native = Parent.RHIBeginParallelRenderPass(Info->Info, Info->Name);
-				if (Native)
-				{
-					try
-					{
-						for (const auto& Child : Children) GDynamicRHI->RHIPrepareParallelUniforms(Child->Storage->LogicalUniforms);
-						for (size_t Index = 0; Index < Jobs.size(); ++Index)
-						{
-							Jobs[Index].Context = GDynamicRHI->RHIGetParallelCommandContext(*Native);
-							require(Jobs[Index].Context);
-						}
-						ReleaseJobs();
-					}
-					catch (...) { DrainJobs(); Parent.RHIEndParallelRenderPass(*Native, {}); DiscardContexts(); throw; }
-					return;
-				}
+				require(Tasks::Wait(Recordings));
+				Eligible = std::ranges::all_of(Children, [](const auto& Child) { return Child->AllowsIndependentTranslation(); });
 			}
-			DrainJobs();
+			if (Eligible) Native = Parent.RHIBeginParallelRenderPass(Info->Info, Info->Name);
+			if (Native)
+			{
+				try { TranslateChildren(); }
+				catch (...)
+				{
+					WaitForJobs();
+					Parent.RHIEndParallelRenderPass(*Native, {});
+					DiscardContexts();
+					throw;
+				}
+				return;
+			}
 			Parent.RHIBeginRenderPass(Info->Info, Info->Name);
 			try
 			{
 				for (auto& Child : Children)
 				{
-					require(Child->IsFinished());
+					require(Child->DispatchEvent.Wait() && Child->IsFinished());
 					Child->Storage->Replay(Replay);
 				}
 			}
@@ -1950,21 +2003,26 @@ namespace Durin
 		auto End(void* Context) -> void
 		{
 			auto& Parent = GetReplayContext(Context).GetGraphicsContext("EndParallelPass");
-			require(Tasks::Wait(Translates));
+			WaitForJobs();
 			struct FCleanup
 			{
 				FParallelPassTranslation& Pass;
-				~FCleanup() { Pass.DiscardContexts(); Pass.Translates.clear(); Pass.Jobs.clear(); }
+				~FCleanup() { Pass.DiscardContexts(); Pass.Jobs.clear(); }
 			} Cleanup{*this};
 			if (Native)
 			{
+				if (DispatchFailure)
+				{
+					Parent.RHIEndParallelRenderPass(*Native, {});
+					std::rethrow_exception(DispatchFailure);
+				}
 				for (const auto& Job : Jobs)
 					if (Job.Failure)
 					{
 						Parent.RHIEndParallelRenderPass(*Native, {});
 						std::rethrow_exception(Job.Failure);
 					}
-				Parent.RHIEndParallelRenderPass(*Native, Results);
+				Parent.RHIEndParallelRenderPass(*Native, std::span(Results).first(Jobs.size()));
 			}
 			else Parent.RHIEndRenderPass();
 			if (Probe && Probe->Report)
@@ -1972,16 +2030,11 @@ namespace Durin
 				const auto Elapsed = std::chrono::steady_clock::now() - Start;
 				uint64 Draws = 0;
 				for (const auto& Child : Children) Draws += Child->GetNumRecordedDrawCommands();
-				Probe->Report(Info->Name, Children.size(), Native ? Results.size() : 0, Draws,
+				Probe->Report(Info->Name, Children.size(), Native ? Jobs.size() : 0, Draws,
 					std::chrono::duration<double, std::micro>(Elapsed).count());
 			}
 		}
 	};
-
-	auto FRHICommandStorage::DispatchTranslations() -> void
-	{
-		for (auto* Pass : ParallelPasses) Pass->Dispatch();
-	}
 
 	auto FRHIChildRecordingCounts::Get() -> const FCounts&
 	{
@@ -1993,20 +2046,20 @@ namespace Durin
 		return Counts;
 	}
 
-	auto FRHICommandList::InsertParallelRenderPass(FRHIParallelRenderPassRef Pass, FChildren&& Children) -> void
+	auto FRHICommandList::InsertParallelRenderPass(FRHIParallelRenderPassRef Pass, FChildren&& Children, EChildTranslation Policy) -> void
 	{
 		requiref(Pass && !ActiveRenderPass && ActivePipeline == ERHIPipeline::Graphics,
 			"Parallel pass insertion requires a graphics list outside a render pass.");
-		RecordRenderPassChildren(Pass, std::move(Children), true);
+		RecordRenderPassChildren(Pass, std::move(Children), true, Policy);
 	}
 
 	auto FRHICommandList::ExecuteRenderPassChildren(FChildren&& Children) -> void
 	{
 		requiref(ActiveRenderPass && !bRenderPassChild, "Child execution requires an open parent pass.");
-		RecordRenderPassChildren(ActiveRenderPass, std::move(Children), false);
+		RecordRenderPassChildren(ActiveRenderPass, std::move(Children), false, EChildTranslation::InspectRecordedCommands);
 	}
 
-	auto FRHICommandList::RecordRenderPassChildren(const FRHIParallelRenderPassRef& Pass, FChildren&& Children, bool bCompletePass) -> void
+	auto FRHICommandList::RecordRenderPassChildren(const FRHIParallelRenderPassRef& Pass, FChildren&& Children, bool bCompletePass, EChildTranslation Policy) -> void
 	{
 		require(IsRecording());
 		std::vector<Tasks::FTask> Recordings;
@@ -2050,7 +2103,7 @@ namespace Durin
 				Storage->LateCounts.push_back(Counts);
 				PendingDrawCounts.push_back(std::move(Counts));
 			}
-			Storage->ParallelPasses.push_back(Translation);
+			Translation->Policy = Policy;
 			struct FEnd
 			{
 				FParallelPassTranslation* Translation;

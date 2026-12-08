@@ -29,13 +29,15 @@ namespace Durin
 	class FRHICommandStorage;
 	struct FRHIChildRecordingCounts;
 
+	inline constexpr int32 DefaultMaxCommandsPerTranslate = 256;
+
 	// Install or remove only with replay drained. Report runs on the parent replay thread after execution is recorded.
 	struct FRHIRenderPassTranslationProbe
 	{
 		bool bForceSerial = false;
 		void (*Report)(FName Name, size_t Children, size_t NativeContexts, uint64 Draws, double Microseconds) = nullptr;
-		// Experimental cap on contexts for contiguous, independently recorded child lists. Zero leaves them separate.
-		size_t MaxContexts = 0;
+		// Target RHI commands per job. Zero combines all compatible lists, negative splits every list.
+		int32 MaxCommandsPerTranslate = DefaultMaxCommandsPerTranslate;
 	};
 	RHI_API auto SetRenderPassTranslationProbe(const FRHIRenderPassTranslationProbe* Probe) -> void;
 
@@ -337,11 +339,14 @@ namespace Durin
 
 		RHI_API auto FinishRecording() -> void;
 		RHI_API auto IsFinished() const -> bool;
+		enum class EChildTranslation { InspectRecordedCommands, IndependentGraphics };
 		using FChildren = std::vector<std::unique_ptr<FRHISubCommandList>>;
 		// Records one complete graphics pass outside any existing pass. Each child establishes its own
 		// draw bindings and dynamic state. Insertion transfers ownership immediately; recorders must
-		// call FinishRecording as their last access. Native results execute in input order.
-		RHI_API auto InsertParallelRenderPass(FRHIParallelRenderPassRef Pass, FChildren&& Children) -> void;
+		// call FinishRecording as their last access. IndependentGraphics promises every child can replay
+		// on its own graphics context as soon as it finishes. Native results execute in input order.
+		RHI_API auto InsertParallelRenderPass(FRHIParallelRenderPassRef Pass, FChildren&& Children,
+			EChildTranslation Translation = EChildTranslation::InspectRecordedCommands) -> void;
 		// Records an ordered group inside a pass whose begin/end are already owned by the caller.
 		RHI_API auto ExecuteRenderPassChildren(FChildren&& Children) -> void;
 		auto GetActiveRenderPass() const -> FRHIParallelRenderPassRef { return ActiveRenderPass; }
@@ -353,7 +358,7 @@ namespace Durin
 		friend class FRHICommandStorage;
 		friend struct FRHIChildRecordingCounts;
 		struct FParallelPassTranslation;
-		auto RecordRenderPassChildren(const FRHIParallelRenderPassRef& Pass, FChildren&& Children, bool bCompletePass) -> void;
+		auto RecordRenderPassChildren(const FRHIParallelRenderPassRef& Pass, FChildren&& Children, bool bCompletePass, EChildTranslation Translation) -> void;
 	};
 
 	// A graphics recorder for one shared pass identity. It cannot end
@@ -362,6 +367,9 @@ namespace Durin
 	{
 	public:
 		RHI_API explicit FRHISubCommandList(FRHIParallelRenderPassRef Pass);
+		// Inspect only on the recording owner or after publication.
+		RHI_API auto AllowsIndependentTranslation() const -> bool;
+		RHI_API static auto CanTranslateShaderParameters(std::span<const FRHIShaderParameterResource> Parameters) -> bool;
 		FRHISubCommandList(const FRHISubCommandList&) = delete;
 		auto operator=(const FRHISubCommandList&) -> FRHISubCommandList& = delete;
 	};

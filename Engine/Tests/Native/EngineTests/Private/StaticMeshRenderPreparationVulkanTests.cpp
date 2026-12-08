@@ -3175,8 +3175,8 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 					{
 						const int Variant = (Round + Order) % 2;
 						const bool ForceSerial = !bProfileGrouping && Variant == 0;
-						const size_t MaxContexts = bProfileGrouping && Variant == 1 ? 2 : 0;
-						const FRHIRenderPassTranslationProbe Probe{ForceSerial, Report, MaxContexts};
+						const int32 Budget = bProfileGrouping && Variant == 0 ? -1 : DefaultMaxCommandsPerTranslate;
+						const FRHIRenderPassTranslationProbe Probe{ForceSerial, Report, Budget};
 						FObservation Frame;
 						Sample.reset();
 						{
@@ -3190,7 +3190,9 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 						if (!ChildCount) ChildCount = Sample->Children;
 						ASSERT_EQ(Sample->Children, ChildCount);
 						if (bProfileGrouping) ASSERT_EQ(ChildCount, 8u);
-						ASSERT_EQ(Sample->NativeChildren, ForceSerial ? 0u : MaxContexts ? MaxContexts : ChildCount);
+						if (ForceSerial) ASSERT_EQ(Sample->NativeChildren, 0u);
+						else if (Budget < 0) ASSERT_EQ(Sample->NativeChildren, ChildCount);
+						else { ASSERT_GE(Sample->NativeChildren, 1u); ASSERT_LE(Sample->NativeChildren, ChildCount); }
 						EXPECT_EQ(Frame.GBuffer, SerialRecording.GBuffer);
 						EXPECT_EQ(Frame.Pixels, SerialRecording.Pixels);
 						if (Round >= Warmups) Timings[Variant].push_back(Sample->Microseconds);
@@ -3201,8 +3203,8 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 					for (auto& Times : Timings) std::ranges::sort(Times);
 					std::printf("GBuffer CPU translation: 64 draws, %zu children, 21 samples, "
 						"%s median %.1f us p95 %.1f us, %s median %.1f us p95 %.1f us\n",
-						ChildCount, bProfileGrouping ? "8 contexts" : "serial", Timings[0][10], Timings[0][19],
-						bProfileGrouping ? "2 contexts" : "parallel", Timings[1][10], Timings[1][19]);
+						ChildCount, bProfileGrouping ? "split each list" : "serial", Timings[0][10], Timings[0][19],
+						bProfileGrouping ? "default budget" : "parallel", Timings[1][10], Timings[1][19]);
 				}
 			}
 			EXPECT_EQ(ParallelRecording.Pixels, SerialRecording.Pixels);
@@ -3299,11 +3301,14 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 				ASSERT_FALSE(Reference.GBuffer[0].empty());
 				ASSERT_FALSE(Reference.Pixels.empty());
 				const size_t Children = std::min({8u, GetTaskSchedulerWorkerCount(), (Count + 63) / 64});
-				std::vector<size_t> Caps{0};
-				if (bProfileReplay && Children > 1) Caps.push_back(0); // Same recording, forced primary replay.
-				if (!bProfileReplay)
-					for (size_t Cap : {2u, 4u}) if (Cap < Children) Caps.push_back(Cap);
-				std::vector<std::vector<uint64>> DescriptorCreations(Caps.size());
+				std::vector<int32> Budgets{DefaultMaxCommandsPerTranslate};
+				if (Children > 1)
+				{
+					if (bProfileReplay) Budgets.push_back(DefaultMaxCommandsPerTranslate); // Force primary with identical inputs.
+					else Budgets.insert(Budgets.end(), {-1, 0}); // One context per list, then one for the entire pass.
+				}
+				std::vector<size_t> NativeContexts(Budgets.size());
+				std::vector<std::vector<uint64>> DescriptorCreations(Budgets.size());
 				auto ReadDescriptorCreations = [] {
 					uint64 Total = 0;
 					GCommandListExecutor.ExecuteSynchronousOperation(false, [&] {
@@ -3311,16 +3316,16 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 					});
 					return Total;
 				};
-				std::vector<std::vector<double>> Times(Caps.size());
+				std::vector<std::vector<double>> Times(Budgets.size());
 				for (size_t Round = 0; Round < (Children == 1 ? 1u : 24u); ++Round)
 				{
-					for (size_t Order = 0; Order < Caps.size(); ++Order)
+					for (size_t Order = 0; Order < Budgets.size(); ++Order)
 					{
-						const size_t Variant = (Round + Order) % Caps.size();
-						const size_t Contexts = Caps[Variant] ? Caps[Variant] : Children;
+						const size_t Variant = (Round + Order) % Budgets.size();
+						const int32 Budget = Budgets[Variant];
 						const bool ForcePrimary = bProfileReplay && Variant == 1;
 						const auto Before = bProfileReplay ? ReadDescriptorCreations() : 0;
-						const FRHIRenderPassTranslationProbe Probe{ForcePrimary, Report, Caps[Variant]};
+						const FRHIRenderPassTranslationProbe Probe{ForcePrimary, Report, Budget};
 						FObservation Frame;
 						Sample.reset();
 						{
@@ -3335,7 +3340,11 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 						ASSERT_TRUE(Sample);
 						ASSERT_EQ(Sample->Draws, Count);
 						ASSERT_EQ(Sample->Children, Children);
-						ASSERT_EQ(Sample->Contexts, ForcePrimary ? 0u : Contexts);
+						NativeContexts[Variant] = Sample->Contexts;
+						if (ForcePrimary) ASSERT_EQ(Sample->Contexts, 0u);
+						else if (Budget < 0) ASSERT_EQ(Sample->Contexts, Children);
+						else if (Budget == 0) ASSERT_EQ(Sample->Contexts, 1u);
+						else { ASSERT_GE(Sample->Contexts, 1u); ASSERT_LE(Sample->Contexts, Children); }
 						if (bProfileReplay && Round >= 3) DescriptorCreations[Variant].push_back(ReadDescriptorCreations() - Before);
 						if (Round >= 3) Times[Variant].push_back(Sample->Microseconds);
 					}
@@ -3353,8 +3362,8 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 						std::printf("GBuffer replay: draws=%u lists=%zu path=%s median_us=%.1f p95_us=%.1f frame_descriptor_creations=%llu\n",
 							Count, Children, I ? "primary" : "secondary", T[10], T[19], static_cast<unsigned long long>(Sets[10]));
 					}
-					else std::printf("GBuffer default: draws=%u lists=%zu contexts=%zu median_us=%.1f p95_us=%.1f\n",
-						Count, Children, Caps[I] ? Caps[I] : Children, T[10], T[19]);
+					else std::printf("GBuffer default: draws=%u lists=%zu budget=%d contexts=%zu median_us=%.1f p95_us=%.1f\n",
+						Count, Children, Budgets[I], NativeContexts[I], T[10], T[19]);
 				}
 			}
 		}

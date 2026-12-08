@@ -350,6 +350,9 @@ namespace Durin::VulkanRHI
 					}
 					// Child A covers the whole target, B only the right half. Reverse their
 					// input order on the last pass so both geometry and overlap are observable.
+					const FRHIRenderPassTranslationProbe SplitEveryList{.MaxCommandsPerTranslate = -1};
+					SetRenderPassTranslationProbe(&SplitEveryList);
+					struct FResetProbe { ~FResetProbe() { SetRenderPassTranslationProbe(nullptr); } } Reset;
 					for (int Round = 0; Round < 3; ++Round)
 					{
 						const auto Before = Snapshot.PipelineCache.DescriptorSnapshots.NativeCreations;

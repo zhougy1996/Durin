@@ -48,8 +48,10 @@ namespace Durin
 			std::lock_guard Lock(Mutex);
 			if (AdmissionState == ERHIThreadAdmissionState::Running)
 			{
-				Queue->CloseAdmission();
 				AdmissionState = ERHIThreadAdmissionState::Draining;
+				// Accepted submissions can still launch local dispatch continuations.
+				if (!OutstandingEntryCount) Queue->CloseAdmission();
+				Queue->Notify();
 			}
 		}
 	};
@@ -224,6 +226,8 @@ namespace Durin
 				Owner->OutstandingBatchCount -= BatchCount;
 				Owner->OutstandingPayloadBytes -= PayloadBytes + std::exchange(Owner->ActivePayloadGrowth, 0);
 				Owner->CompletedSerial = Serial;
+				if (!Owner->OutstandingEntryCount && Owner->AdmissionState == ERHIThreadAdmissionState::Draining)
+					Owner->Queue->CloseAdmission();
 			}
 			Owner->CompletionCV.notify_all();
 		});
