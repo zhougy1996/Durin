@@ -183,7 +183,6 @@ namespace Durin
 			CORE_API auto GetDebugName() const -> const char*;
 			CORE_API auto GetTaskId() const -> uint64;
 
-			CORE_API auto GetTarget() const -> Tasks::ETaskThread;
 			CORE_API auto Wait() const -> bool;
 			CORE_API auto Wait(double TimeoutSeconds) const -> bool;
 			// Attempts this task and its dependencies without waiting for other threads.

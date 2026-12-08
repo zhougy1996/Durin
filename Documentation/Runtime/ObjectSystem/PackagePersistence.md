@@ -139,8 +139,8 @@ It returns `bool` with an optional owning diagnostic; it has no write-effect
 state or recovery-file report.
 Drain waits its cutoff's I/O, waits each publication directly, then reaps owner
 records. Unrelated queued callbacks remain pending. Save admission and recursive
-drain return Busy during drain. A GameThread queue callback also receives Busy
-if its cutoff still has a pending publication.
+drain return Busy during drain. When a GameThread publication may be pending, callers must defer drain until
+after the queue callback returns. A targeted wait can execute the publication on the calling stack.
 This drain reports host-drain success, not aggregate save-domain success; inspect
 individual results. It rejects reentrant publication callbacks. Shutdown closes
 admission, drains saves and diagnostics, then tears down resources, objects,

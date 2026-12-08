@@ -221,8 +221,6 @@ namespace Durin
 			Save->Disk.Wait(std::numeric_limits<double>::infinity());
 		for (const auto& Save : Cutoff)
 		{
-			if (IsProcessingGameThreadTasks() && Save->Publication.GetTarget() == Tasks::ETaskThread::GameThread && !Save->Publication.IsCompleted())
-				return Reject(OutError, UnifiedError::FError{PackageSaveErrors::Busy, "Cannot drain pending save publications from a GameThread callback."});
 			// The timed overload uses targeted retraction even with an infinite deadline.
 			// A save drain must keep unrelated named-thread work queued.
 			Save->Publication.Wait(std::numeric_limits<double>::infinity());

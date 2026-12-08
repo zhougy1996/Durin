@@ -1208,23 +1208,6 @@ TEST_F(FPackagePersistenceTests, TerminalPublicationDoesNotRetireRunningProducer
 	EXPECT_EQ(Cleaned, 1u);
 }
 
-TEST_F(FPackagePersistenceTests, DrainFromDeferredCallbackReturnsBusyWithoutStealingPublication)
-{
-	std::optional<UnifiedError::FError> NestedError;
-	bool Nested = true;
-	auto Callback = Tasks::Launch(DURIN_SOURCE_LOCATION, [&] { Nested = DPackage::DrainAsyncSaves(&NestedError); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
-	auto Save = PackageSavePrivate::SubmitTypedAsyncSave<bool>(1, [] {}, [] { return true; });
-	ASSERT_TRUE(Save);
-	ProcessThreadUntilIdle();
-	EXPECT_TRUE(Callback.IsCompleted());
-	{
-		EXPECT_FALSE(Nested);
-		EXPECT_TRUE(NestedError && NestedError->Is(PackageSaveErrors::Busy));
-	}
-	ASSERT_TRUE(DPackage::DrainAsyncSaves());
-	EXPECT_TRUE(Save->GetResult());
-}
-
 TEST_F(FPackagePersistenceTests, BusinessSkippedPublicationCleanupMayPumpOtherAcceptedPublications)
 {
 	Tasks::FTask Publication;

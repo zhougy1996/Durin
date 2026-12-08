@@ -1269,8 +1269,6 @@ namespace Durin
 	}
 
 
-	auto Tasks::Private::FTaskHandle::GetTarget() const -> Tasks::ETaskThread
-	{ return State ? State->GetTarget() : Tasks::ETaskThread::Worker; }
 	auto InitializeTaskScheduler(uint32 InNumThreads) -> bool
 	{
 		const uint32 Foreground = InNumThreads ? std::min(2u, InNumThreads - 1) : 0;

@@ -62,6 +62,8 @@ namespace Durin
 		COREDOBJECT_API static auto HasAsyncFileWrites() -> bool;
 		// Waits for all disk tasks admitted at entry.
 		COREDOBJECT_API static auto WaitForAsyncFileWrites() -> void;
+		// Call on the GameThread outside queue callbacks when a GameThread publication may be pending.
+		// Reentry during save publication or another drain returns Busy.
 		COREDOBJECT_API static auto DrainAsyncSaves(std::optional<UnifiedError::FError>* OutError = nullptr) -> bool;
 
 		// Temporary string spelling shared with compiled-in packages during migration.

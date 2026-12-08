@@ -235,23 +235,29 @@ namespace Durin
 		FRHIThread RHI;
 		ASSERT_TRUE(RHI.Start());
 
-		auto CheckQueues = [](Tasks::EExtendedTaskPriority Main, Tasks::EExtendedTaskPriority Local) {
-			Tasks::FTask MainTask = Tasks::Launch("Main task", [] {}, Tasks::ETaskPriority::Default, Main);
-			Tasks::FTask LocalTask = Tasks::Launch("Local task", [&] {
-				EXPECT_EQ(ProcessThreadUntilIdle(MainTask.GetTarget()), 1u);
+		auto CheckQueues = [](Tasks::EExtendedTaskPriority Main, Tasks::EExtendedTaskPriority Local,
+			Tasks::ETaskThread MainQueue, Tasks::ETaskThread LocalQueue) {
+			auto MainTask = Tasks::Launch("Main task", [] {}, Tasks::ETaskPriority::Default, Main);
+			auto LocalTask = Tasks::Launch("Local task", [&] {
+				EXPECT_EQ(ProcessThreadUntilIdle(MainQueue), 1u);
 			}, Tasks::ETaskPriority::Default, Local);
-			EXPECT_EQ(ProcessThreadUntilIdle(LocalTask.GetTarget()), 1u);
+			EXPECT_EQ(ProcessThreadUntilIdle(LocalQueue), 1u);
 			EXPECT_TRUE(LocalTask.IsCompleted());
 			EXPECT_TRUE(MainTask.IsCompleted());
-			EXPECT_EQ(ProcessThreadUntilIdle(MainTask.GetTarget()), 0u);
+			EXPECT_EQ(ProcessThreadUntilIdle(MainQueue), 0u);
 		};
-		CheckQueues(Tasks::EExtendedTaskPriority::GameThreadNormalPri, Tasks::EExtendedTaskPriority::GameThreadNormalPriLocalQueue);
+		CheckQueues(Tasks::EExtendedTaskPriority::GameThreadNormalPri, Tasks::EExtendedTaskPriority::GameThreadNormalPriLocalQueue,
+			Tasks::ETaskThread::GameThread, Tasks::ETaskThread::GameThread_Local);
 		EnqueueRenderCommand("Pump Render queues", [&](FRHICommandListImmediate&) {
-			CheckQueues(Tasks::EExtendedTaskPriority::RenderThreadNormalPri, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
+			CheckQueues(Tasks::EExtendedTaskPriority::RenderThreadNormalPri, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue,
+				Tasks::ETaskThread::RenderThread, Tasks::ETaskThread::RenderThread_Local);
 		});
 		FlushRenderingCommands();
 		FRHIThreadWork Replay;
-		Replay.Execute = [&] { CheckQueues(Tasks::EExtendedTaskPriority::RHIThreadNormalPri, Tasks::EExtendedTaskPriority::RHIThreadNormalPriLocalQueue); };
+		Replay.Execute = [&] {
+			CheckQueues(Tasks::EExtendedTaskPriority::RHIThreadNormalPri, Tasks::EExtendedTaskPriority::RHIThreadNormalPriLocalQueue,
+				Tasks::ETaskThread::RHIThread, Tasks::ETaskThread::RHIThread_Local);
+		};
 		RHI.EnqueueSynchronous(std::move(Replay));
 	}
 
@@ -655,19 +661,22 @@ namespace Durin
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		FRHIThread RHI;
 		ASSERT_TRUE(RHI.Start());
-		for (auto Target : {Tasks::EExtendedTaskPriority::GameThreadNormalPri, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue, Tasks::EExtendedTaskPriority::RHIThreadNormalPri})
+		using enum Tasks::EExtendedTaskPriority;
+		for (auto [Target, Queue] : {std::pair{GameThreadNormalPri, Tasks::ETaskThread::GameThread},
+			std::pair{RenderThreadNormalPriLocalQueue, Tasks::ETaskThread::RenderThread_Local},
+			std::pair{RHIThreadNormalPri, Tasks::ETaskThread::RHIThread}})
 		{
-			auto Outer = Tasks::Launch("Named queue callback", [Target] {
+			auto Outer = Tasks::Launch("Named queue callback", [Target, Queue] {
 				Tasks::FTaskEvent Gate("Unrelated completion");
 				auto Unrelated = Tasks::Launch("Signal from queue", [Gate]() mutable { Gate.Trigger(); }, Tasks::ETaskPriority::Default, Target);
-				Tasks::FTask Inner = Tasks::Launch("Targeted claim", [] {}, Tasks::ETaskPriority::Default, Target);
+				auto Inner = Tasks::Launch("Targeted claim", [] {}, Tasks::ETaskPriority::Default, Target);
 				EXPECT_TRUE(Inner.Wait());
-				EXPECT_FALSE(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Gate, 0.01, Inner.GetTarget()));
+				EXPECT_FALSE(Private::FTaskRuntimeAccess::WaitWithNamedThreadSupport(Gate, 0.01, Queue));
 				EXPECT_FALSE(Unrelated.IsCompleted());
 				EXPECT_TRUE(Unrelated.Wait(5.0));
 				EXPECT_TRUE(Gate.IsCompleted());
 			}, Tasks::ETaskPriority::Default, Target);
-			if (Target == Tasks::EExtendedTaskPriority::GameThreadNormalPri) ProcessThreadUntilIdle();
+			if (Queue == Tasks::ETaskThread::GameThread) ProcessThreadUntilIdle(Queue);
 			EXPECT_TRUE(Outer.Wait(5.0));
 		}
 	}

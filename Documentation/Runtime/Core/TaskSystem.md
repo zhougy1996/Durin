@@ -37,7 +37,6 @@ owner with ordered commands. Only RHI submissions advance the submission serial.
 `Inline` executes on the thread releasing the
 final prerequisite, or during launch when already ready. All schedules preserve
 typed results and nested completion. Core resolves the schedule once at launch.
-`FTask::GetTarget()` reports the queue bound at construction, including after named-thread fallback.
 Concurrency limiters use the Worker task priorities. The file I/O pool and generic thread pool
 use `EQueuedWorkPriority` from `Threading/QueuedWorkPriority.h`.
 
