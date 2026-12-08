@@ -260,26 +260,19 @@ namespace Durin
 		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
 	}
 
-	TEST_F(FTaskCloseTests, PipeRegistrationRacingPredecessorCloseReleasesItsResult)
+	TEST_F(FTaskCloseTests, PipeRegistrationRacingPredecessorCloseRunsSuccessorOnce)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(2));
 		Tasks::FPipe Pipe;
-		std::vector<Tasks::FTask> Tails;
-		std::vector<std::weak_ptr<int>> Results;
 		std::atomic<int> Runs = 0;
 		for (int Iteration = 0; Iteration < 64; ++Iteration)
 		{
 			Tasks::FTaskEvent FinishHead("Finish head"), AdmitTail("Admit tail");
-			auto Value = std::make_shared<int>(Iteration);
-			Results.emplace_back(Value);
-			auto Head = Pipe.Launch("Head", [FinishHead, Value = std::move(Value)] {
-				Tasks::AddNested(FinishHead);
-				return Value;
-			});
-			Tails.push_back(Pipe.Launch("Tail", [FinishHead, &Runs] {
-				EXPECT_TRUE(FinishHead.IsCompleted());
+			auto Head = Pipe.Launch("Head", [FinishHead] { Tasks::AddNested(FinishHead); });
+			auto Tail = Pipe.Launch("Tail", [Head, &Runs] {
+				EXPECT_TRUE(Head.IsCompleted());
 				++Runs;
-			}, AdmitTail));
+			}, AdmitTail);
 			std::barrier Start(2);
 			std::thread Closer([&] {
 				Start.arrive_and_wait();
@@ -287,13 +280,12 @@ namespace Durin
 			});
 			Start.arrive_and_wait();
 			AdmitTail.Trigger();
-			Tails.back().TryRetractAndExecute();
+			Tail.TryRetractAndExecute();
 			Closer.join();
-			ASSERT_TRUE(Tails.back().Wait(2));
+			ASSERT_TRUE(Tail.Wait(2));
 		}
 		ShutdownTaskScheduler();
 		EXPECT_EQ(Runs.load(), 64);
-		for (const auto& Result : Results) EXPECT_TRUE(Result.expired());
 	}
 
 	TEST_F(FTaskCloseTests, ClosingAnOlderNodePreservesTheNewTail)

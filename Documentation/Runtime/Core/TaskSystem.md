@@ -520,8 +520,7 @@ Wake operations detach waiters under the bucket lock and signal them after relea
 A timed-out thread whose waiter is already detached waits for that signal before reusing the node. Retraction takes the whole collection and visits it after unlocking.
 The pre-execution pass checks the atomic lock count under the collection lock so it can leave
 nested work to the retractor that executes the body.
-Starting execution releases remaining prerequisites before the body can add nested
-children. Closing releases remaining children. Consuming a reference leaves the
+Execution and close each take the entries currently in the list. Consuming a reference leaves the
 registered subsequent in place to deliver its unlock.
 One subsequent list carries both execution-ready and nested-complete notifications. It shares
 Core’s `TInlineArray<T, 1>` storage with the prerequisite list. Close takes its entries in registration
@@ -537,13 +536,12 @@ for outstanding unlocks. Close pins each recipient for the duration of Unlock.
 Registration appends to the open subsequent list under the prerequisite's subsequent list lock.
 After successful registration the dependent retains the prerequisite under its
 prerequisite collection lock. The launch lock, executing body or untriggered event keeps the dependent
-open across those steps. After pipe registration, the task records the predecessor under
-its collection lock only while the pipe lock is still outstanding. A predecessor that
-already unlocked the task needs no execution dependency entry.
+open across those steps. Pipe registration transfers the predecessor reference to
+the successor's collection. If insertion races execution or close, the reference
+can remain until the successor node is destroyed.
 Unfinished prerequisites hold their nodes and results alive after outside handles
 are released. Already-completed inputs do not acquire persistent dependency pins.
-Execution pins are released before the dependent body starts. Nested pins are
-released when the parent closes; cancellation requests retain dependency pins.
+Nested pins are released when the parent closes; cancellation requests retain dependency pins.
 Closing makes completion visible before retiring those pins, allowing child-result
 destructors to observe their parent's completed state.
 A retraction attempt consumes the corresponding execution/nested pins as its

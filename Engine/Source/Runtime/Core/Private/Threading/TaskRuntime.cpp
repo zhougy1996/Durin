@@ -1183,14 +1183,7 @@ namespace Durin
 			TRefCountPtr<FTaskBase> Predecessor(Pipe->PushIntoPipe(*this), /*bAddRef=*/false);
 			if (Predecessor)
 			{
-				{
-					FPrerequisites::FWriteBatch Batch(Prerequisites);
-					Batch.Lock();
-					// A racing predecessor may already have unlocked us. Never append
-					// an execution dependency after TryMarkRunning has consumed the list.
-					if (NumLocks.load(std::memory_order_relaxed) == 1)
-						Batch.Push(std::move(Predecessor));
-				}
+				Prerequisites.Push(std::move(Predecessor));
 				NotifyStateChanged();
 				return;
 			}

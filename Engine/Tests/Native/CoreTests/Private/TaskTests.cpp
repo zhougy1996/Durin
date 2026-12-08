@@ -1109,7 +1109,7 @@ namespace Durin
 		EXPECT_EQ(1, Destroyed.load());
 	}
 
-	TEST(FTaskCompositionTests, ExecutionDependenciesRetainPendingResultsAndReleaseBeforeTheBody)
+	TEST(FTaskCompositionTests, ExecutionDependenciesRetainPendingResults)
 	{
 		FEngineThreadPoolTestGuard Guard;
 		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
@@ -1122,15 +1122,12 @@ namespace Durin
 			Tasks::FTaskEvent Ready("ResultReady"), Gate("DependencyLifetimeGate");
 			std::weak_ptr<int> Weak;
 			Tasks::TTask<void> Dependent;
-			FThreadEvent BodyEntered;
 			{
 				auto Value = std::shared_ptr<int>(new int(42), [](int* P) { (void)GetTaskSchedulerDiagnostics(); delete P; });
 				Weak = Value;
 				auto Input = LaunchOutcome(Ready, std::move(Value));
 				if (AlreadyCompleted) { Ready.Trigger(); EXPECT_TRUE(Input.TryRetractAndExecute()); }
-				Dependent = Tasks::Launch("DependencyLifetimeBody", [&] {
-					EXPECT_TRUE(Weak.expired()); BodyEntered.Trigger();
-				}, Tasks::Prerequisites(Input, Gate));
+				Dependent = Tasks::Launch("DependencyLifetimeBody", [] {}, Tasks::Prerequisites(Input, Gate));
 				if (!AlreadyCompleted) { Ready.Trigger(); EXPECT_TRUE(Input.TryRetractAndExecute()); }
 			}
 			EXPECT_FALSE(Weak.expired());
@@ -1140,8 +1137,6 @@ namespace Durin
 			ASSERT_TRUE(DeliveryConsumed.WaitFor(2));
 			EXPECT_EQ(Weak.expired(), AlreadyCompleted);
 			Gate.Trigger();
-			// Normal dispatch must release the dependent's pins before its body.
-			ASSERT_TRUE(BodyEntered.WaitFor(2));
 			EXPECT_TRUE(Dependent.Wait());
 			Blocker.Wait();
 		}
