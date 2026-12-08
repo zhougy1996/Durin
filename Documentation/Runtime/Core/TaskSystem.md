@@ -25,8 +25,9 @@ their task handles and completion events, stop their own producer admission,
 then cancel/wait the accepted work before releasing captures or resource state.
 There is no general task-group or group-join facade.
 Ordinary and pipe launches take one `Tasks::ETaskPriority` after the callable
-or prerequisites. `PoolNormal` is the default. `PoolLow` and `PoolHigh`
-select the other worker lanes. `GameThreadNormal` and `GameThreadHigh` select
+or prerequisites. Worker lanes in priority order are `High`, `Normal` (the default),
+`BackgroundHigh`, `BackgroundNormal` and `BackgroundLow`. `Inherit` resolves at
+construction from the active low-level task, falling back to `Normal` outside one. `GameThreadNormal` and `GameThreadHigh` select
 the installed Game main queue. `RenderThreadNormal` and `RenderThreadHigh` select
 Render main. If no render owner is installed, task construction selects Game
 main at the same priority and requires an installed Game executor. The handle
@@ -38,9 +39,9 @@ owner with ordered commands. Only RHI submissions advance the submission serial.
 `Inline` executes on the thread releasing the
 final prerequisite, or during launch when already ready. All schedules preserve
 typed results and nested completion. Core resolves the schedule once at launch.
-Task handles return the original public launch choice from `GetPriority()`, including after executor fallback. Empty handles, events and launches without a public priority return `ETaskPriority::Unknown`. Launch rejects this value.
-Blocking I/O, concurrency limiters and thread pools
-share `EQueuedWorkPriority` from `Threading/QueuedWorkPriority.h`.
+Task handles return the resolved public launch choice from `GetPriority()`, including after executor fallback. Empty handles, events and launches without a public priority return `ETaskPriority::Unknown`. Launch rejects this value.
+Concurrency limiters use the Worker task priorities. Blocking I/O and the generic thread pool
+use `EQueuedWorkPriority` from `Threading/QueuedWorkPriority.h`.
 
 Use `Tasks::LaunchBlockingIO` for blocking disk work. Use `GameThreadNormal`
 for main-thread publication, including AssetRegistry query events and the
@@ -698,6 +699,21 @@ one-shot; an executed or discarded node cannot be admitted again.
 
 The process scheduler owns a distinct blocking-I/O pool, defaulting to two
 threads. It wraps blocking calls and makes no kernel-async I/O claim. Ordinary Worker priority is fixed at launch.
+Foreground Workers take the first two lanes. Background Workers can take all five,
+including foreground work when its group is busy. Each group has its own wake
+and standby budget. By default the foreground count is one or two, leaving at
+least one background Worker. Explicit group counts select the exact base sizes.
+The single-count overload distributes that total and uses one background Worker
+for a total of one so every lane can run. A foreground-only configuration rejects background-priority submissions at admission.
+
+A Worker that parks on an engine event, task, future or pipe can activate a
+standby in its own group. The group capacity is its base count multiplied by
+`OversubscriptionRatio`, rounded up. The default ratio is two. A ratio of one
+keeps capacity fixed. Standbys are created on demand and park again when blocking
+ends. For an external blocking call, `LowLevelTasks::FOversubscriptionScope`
+brackets the blocking region. Mutex contention and scheduler idle waits do not
+request compensation. Polls and already-signaled events return directly.
+
 The Worker scheduler uses bounded local priority queues for Workers and Game-thread submissions.
 A full local lane spills to a segmented global FIFO at the same priority. Workers can steal from each other.
 When an executing Worker closes a task, the first ready Worker successor can stay local
@@ -707,6 +723,8 @@ This API retirement does not move existing Worker filesystem workloads to I/O.
 
 The caller and available workers share batches. A positive `MinBatchSize` controls
 how much parallelism is useful. Nested calls can also use workers.
+Parallel workers use `High` for Game, Render and RHI callers and otherwise inherit the active priority.
+`EParallelForFlags::BackgroundPriority` selects `BackgroundNormal`.
 Pass `EParallelForFlags::ForceSingleThread` after the body to execute on the caller
 for either overload. Optional attribution follows the flags. An empty range returns immediately.
 

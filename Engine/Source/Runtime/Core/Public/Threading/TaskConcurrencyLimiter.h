@@ -12,7 +12,7 @@ namespace Durin::Tasks
 	class CORE_API FTaskConcurrencyLimiter final
 	{
 	public:
-		explicit FTaskConcurrencyLimiter(uint32 MaxConcurrency, EQueuedWorkPriority Priority = EQueuedWorkPriority::Normal);
+		explicit FTaskConcurrencyLimiter(uint32 MaxConcurrency, ETaskPriority Priority = ETaskPriority::Normal);
 		~FTaskConcurrencyLimiter();
 		FTaskConcurrencyLimiter(const FTaskConcurrencyLimiter&) = delete;
 		auto operator=(const FTaskConcurrencyLimiter&) -> FTaskConcurrencyLimiter& = delete;
@@ -36,7 +36,7 @@ namespace Durin::Tasks
 
 	private:
 		auto PushWork(const char* Name, TMoveOnlyFunction<void(uint32)> Function) -> void;
-		const EQueuedWorkPriority Priority;
+		const ETaskPriority Priority;
 		std::shared_ptr<Private::FTaskConcurrencyLimiterState> State;
 	};
 }

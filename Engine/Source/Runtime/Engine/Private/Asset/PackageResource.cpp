@@ -593,7 +593,7 @@ namespace Durin
 			State->Bind(Tasks::Launch("PackageResource.Transform",
 				[Function = std::move(Function), InputTask]() mutable {
 					return Function(InputTask.GetResult());
-				}, InputTask, Tasks::ETaskPriority::PoolNormal, PackageResourceAttribution()));
+				}, InputTask, Tasks::ETaskPriority::Normal, PackageResourceAttribution()));
 		}
 		else
 		{

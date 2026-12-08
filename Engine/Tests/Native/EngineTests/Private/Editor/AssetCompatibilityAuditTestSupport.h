@@ -88,7 +88,9 @@ namespace
 			const Durin::FTaskSchedulerDiagnostics Diagnostics =
 				Durin::GetTaskSchedulerDiagnostics();
 			bRestoreScheduler = Diagnostics.bRunning;
-			PreviousConfig.NumWorkerThreads = Diagnostics.WorkerCount;
+			PreviousConfig.NumForegroundWorkers = Diagnostics.ForegroundWorkerCount;
+			PreviousConfig.NumBackgroundWorkers = Diagnostics.BackgroundWorkerCount;
+			PreviousConfig.OversubscriptionRatio = Diagnostics.OversubscriptionRatio;
 			PreviousConfig.TaskWarningThreshold = Diagnostics.TaskWarningThreshold;
 			bRestoreGameTaskExecutor =
 				Durin::IsGameThreadAcceptingTasks();

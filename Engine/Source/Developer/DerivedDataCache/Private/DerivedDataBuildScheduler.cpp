@@ -7,9 +7,9 @@ namespace Durin::DerivedData
 	{
 		switch (Priority)
 		{
-		case ERequestPriority::High: return Tasks::ETaskPriority::PoolHigh;
-		case ERequestPriority::Low: return Tasks::ETaskPriority::PoolLow;
-		default: return Tasks::ETaskPriority::PoolNormal;
+		case ERequestPriority::High: return Tasks::ETaskPriority::High;
+		case ERequestPriority::Low: return Tasks::ETaskPriority::BackgroundLow;
+		default: return Tasks::ETaskPriority::Normal;
 		}
 	}
 

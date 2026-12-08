@@ -287,7 +287,7 @@ namespace Durin
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		FThreadEvent Started, Release;
 		struct FRelease { FThreadEvent& Event; ~FRelease() { Event.Trigger(); } } Resume{Release};
 		auto Blocker = Tasks::Launch("SnapshotOccupiedWorker", [&] { Started.Trigger(); Release.Wait(); });
@@ -500,7 +500,7 @@ namespace Durin
 	TEST(FTaskCompositionTests, ThrowingInputAtStorageThresholdUsesRegistrationDiagnostic)
 	{
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .TaskWarningThreshold = 1}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .TaskWarningThreshold = 1}));
 		Tasks::FTaskEvent Gate("Hold first accepted task");
 		std::atomic<int> Runs = 0;
 		auto First = Tasks::Launch("First accepted task", [&] { ++Runs; }, Gate);
@@ -795,7 +795,7 @@ namespace Durin
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		FThreadEvent Started, Release;
 		struct FRelease { FThreadEvent& Event; ~FRelease() { Event.Trigger(); } } Resume{Release};
 		auto Blocker = Tasks::Launch("WaitAnyOccupiedWorker", [&] { Started.Trigger(); Release.Wait(); });
@@ -831,7 +831,7 @@ namespace Durin
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		Tasks::FTaskEvent Source("Shared prerequisite"), Pending("Other input");
 		FThreadEvent Started, Release;
 		auto Blocker = Tasks::Launch("Occupy worker during publication", [&] {
@@ -1112,7 +1112,7 @@ namespace Durin
 	TEST(FTaskCompositionTests, ExecutionDependenciesRetainPendingResultsAndReleaseBeforeTheBody)
 	{
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		for (bool AlreadyCompleted : {false, true})
 		{
 			FThreadEvent Started, Release;
@@ -1291,7 +1291,7 @@ namespace Durin
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .NumBlockingIOThreads = 1}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .NumBlockingIOThreads = 1}));
 		FThreadEvent WorkerFreed, ReleaseChild;
 		Tasks::FTask ChildObservation;
 		auto Parent = Tasks::Launch("DirectNestedParent", [&]() {
@@ -1505,7 +1505,7 @@ namespace Durin
 		auto Parent = Tasks::Launch("DirectedWaitParent", [&] {
 			ParentStarted.Trigger();
 			auto Unrelated = Tasks::Launch("UnrelatedHighPriority", [&] { ++UnrelatedRuns; },
-				Tasks::ETaskPriority::PoolHigh);
+				Tasks::ETaskPriority::High);
 			std::vector<Tasks::TTask<int>> Inputs;
 			Inputs.push_back(Tasks::Launch("DirectedPrerequisite", [] { return 3; }));
 			auto Target = Tasks::Launch("DirectedTarget", [] { return 7; }, Inputs);
@@ -1537,7 +1537,7 @@ namespace Durin
 		FThreadEvent ParentStarted;
 		auto Parent = Tasks::Launch("RetractionGraphParent", [&] {
 			ParentStarted.Trigger();
-			auto Unrelated = Tasks::Launch("UnrelatedDuringRetraction", [&] { ++UnrelatedRuns; }, Tasks::ETaskPriority::PoolHigh);
+			auto Unrelated = Tasks::Launch("UnrelatedDuringRetraction", [&] { ++UnrelatedRuns; }, Tasks::ETaskPriority::High);
 			std::vector<Tasks::FTask> Chain;
 			Chain.push_back(Tasks::Launch("DeepRoot", [&] { ++Runs; }));
 			for (uint32 Index = 1; Index < 32; ++Index)
@@ -1571,7 +1571,7 @@ namespace Durin
 	TEST(FTaskCompositionTests, RetractionStopsAtDepthLimitAndLeavesDeepChainForWorker)
 	{
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		FThreadEvent Occupied, Release;
 		auto Blocker = Tasks::Launch("Hold worker", [&] { Occupied.Trigger(); Release.Wait(); });
 		EXPECT_TRUE(Occupied.WaitFor(2));
@@ -1633,13 +1633,13 @@ namespace Durin
 	TEST(FTaskCompositionTests, ExternalRetractionExecutesOnlyTargetGraphWithoutWaiting)
 	{
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		FThreadEvent Started, Release;
 		struct FRelease { FThreadEvent& Event; ~FRelease() { Event.Trigger(); } } Resume{Release};
 		auto Blocker = Tasks::Launch("RetractionBlocker", [&] { Started.Trigger(); Release.Wait(); });
 		ASSERT_TRUE(Started.WaitFor(1));
 		std::atomic<uint32> UnrelatedRuns = 0;
-		auto Unrelated = Tasks::Launch("RetractionUnrelated", [&] { ++UnrelatedRuns; }, Tasks::ETaskPriority::PoolHigh);
+		auto Unrelated = Tasks::Launch("RetractionUnrelated", [&] { ++UnrelatedRuns; }, Tasks::ETaskPriority::High);
 		auto Input = Tasks::Launch("RetractionInput", [] { return 41; });
 		const auto CallerId = FPlatformLTS::GetCurrentThreadId();
 		auto Target = Tasks::Launch(DURIN_SOURCE_LOCATION, [CallerId, Input]() {
@@ -1665,13 +1665,13 @@ namespace Durin
 	TEST(FTaskCompositionTests, OrdinaryThreadWaitRetractsItsGraphAndRestoresTaskContext)
 	{
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		FThreadEvent Started, Release;
 		struct FRelease { FThreadEvent& Event; ~FRelease() { Event.Trigger(); } } Resume{Release};
 		auto Blocker = Tasks::Launch("OrdinaryWaitBlocker", [&] { Started.Trigger(); Release.Wait(); });
 		ASSERT_TRUE(Started.WaitFor(2));
 		std::atomic<uint32> UnrelatedRuns = 0, NestedRuns = 0;
-		auto Unrelated = Tasks::Launch("OrdinaryWaitUnrelated", [&] { ++UnrelatedRuns; }, Tasks::ETaskPriority::PoolHigh);
+		auto Unrelated = Tasks::Launch("OrdinaryWaitUnrelated", [&] { ++UnrelatedRuns; }, Tasks::ETaskPriority::High);
 		auto Input = Tasks::Launch("OrdinaryWaitInput", [] { return 41; });
 		uint32 CallerId = 0;
 		auto Target = Tasks::Launch(DURIN_SOURCE_LOCATION, [&, Input]() {
@@ -1704,7 +1704,7 @@ namespace Durin
 	TEST(FTaskCompositionTests, OrdinaryWaitRetractsCpuPrerequisitesWithoutBlockingIoAuthority)
 	{
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .NumBlockingIOThreads = 1}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f, .NumBlockingIOThreads = 1}));
 		FThreadEvent CpuStarted, IoStarted, Release;
 		struct FRelease { FThreadEvent& Event; ~FRelease() { Event.Trigger(); } } Resume{Release};
 		auto CpuBlocker = Tasks::Launch("ExternalCpuBlocker", [&] { CpuStarted.Trigger(); Release.Wait(); });
@@ -1832,7 +1832,7 @@ namespace Durin
 		FThreadEvent Started, Release;
 		FEngineThreadPoolTestGuard Guard;
 		ShutdownTaskScheduler();
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		auto Blocker = Tasks::Launch("Occupy only worker", [&] { Started.Trigger(); Release.Wait(); });
 		struct FRelease { FThreadEvent& Event; ~FRelease() { Event.Trigger(); } } Resume{Release};
@@ -1860,7 +1860,7 @@ namespace Durin
 	{
 		EnsureGameThreadForTaskTest(); ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .NumBlockingIOThreads = 1}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f, .NumBlockingIOThreads = 1}));
 		FThreadEvent Waiting, AllowNested, NestedRan;
 		std::atomic<uint32> ChildRuns = 0;
 		auto Parent = Tasks::Launch("CrossExecutorWaiter", [&] {
@@ -2109,7 +2109,7 @@ namespace Durin
 	TEST(FTaskCompositionTests, NestedDependenciesPreserveGameThreadWaitPolicy)
 	{
 		EnsureGameThreadForTaskTest(); ShutdownTaskScheduler();
-		FEngineThreadPoolTestGuard Guard; ASSERT_TRUE(InitializeTaskScheduler(1));
+		FEngineThreadPoolTestGuard Guard; ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		FThreadEvent Started, Release;
 		struct FRelease { FThreadEvent& Event; ~FRelease() { Event.Trigger(); } } Resume{Release};
@@ -2266,7 +2266,7 @@ namespace Durin
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		FThreadEvent Started, Release;
 		auto Blocker = Tasks::Launch("EventRetractionBlocker", [&] { Started.Trigger(); Release.Wait(); });
 		const bool Running = Started.WaitFor(2.0);
@@ -2586,7 +2586,7 @@ namespace Durin
 	TEST(FTaskExecutorTests, CpuRootsAndDependentsPreferReadyHighPriorityTasks)
 	{
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		FThreadEvent Started;
 		FThreadEvent Release;
 		auto Blocker = Durin::Tasks::FTask(Tasks::Launch("PriorityBlocker", [&] { Started.Trigger(); Release.Wait(); }));
@@ -2594,11 +2594,11 @@ namespace Durin
 		std::vector<int> Order;
 		FThreadEvent LastHighRan;
 		std::vector<Tasks::TTask<void>> Completions;
-		auto Low = Tasks::Launch(DURIN_SOURCE_LOCATION, [&] { Order.push_back(-1); }, Tasks::ETaskPriority::PoolLow);
+		auto Low = Tasks::Launch(DURIN_SOURCE_LOCATION, [&] { Order.push_back(-1); }, Tasks::ETaskPriority::BackgroundLow);
 		Completions.push_back(std::move(Low));
 		Tasks::FTaskEvent Source("PrioritySignal");
 		const Tasks::FTask Input = Source;
-		auto Edge = Tasks::Launch(DURIN_SOURCE_LOCATION, [&, Input](){ Order.push_back(99); }, Input, Tasks::ETaskPriority::PoolHigh);
+		auto Edge = Tasks::Launch(DURIN_SOURCE_LOCATION, [&, Input](){ Order.push_back(99); }, Input, Tasks::ETaskPriority::High);
 		Completions.push_back(std::move(Edge));
 		Source.Trigger();
 		for (int Index = 0; Index < 24; ++Index)
@@ -2606,7 +2606,7 @@ namespace Durin
 			auto High = Tasks::Launch(DURIN_SOURCE_LOCATION, [&, Index] {
 				Order.push_back(Index);
 				if (Index == 23) LastHighRan.Trigger();
-			}, Tasks::ETaskPriority::PoolHigh);
+			}, Tasks::ETaskPriority::High);
 			Completions.push_back(std::move(High));
 		}
 		Release.Trigger();
@@ -2621,7 +2621,7 @@ namespace Durin
 	TEST(FTaskExecutorTests, BlockingIoChildWaitAndCrossExecutorShutdownDrain)
 	{
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .NumBlockingIOThreads = 1}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .NumBlockingIOThreads = 1}));
 		auto Parent = Tasks::LaunchBlockingIO(DURIN_SOURCE_LOCATION, [] {
 			auto Child = Tasks::LaunchBlockingIO(DURIN_SOURCE_LOCATION, [] { return 11; });
 			Tasks::AddNested(Child);
@@ -2648,7 +2648,7 @@ namespace Durin
 	TEST(FTaskExecutorTests, IoExecutorRetainsHelpingAuthorityInsideCpuWork)
 	{
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .NumBlockingIOThreads = 1}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f, .NumBlockingIOThreads = 1}));
 		FThreadEvent CpuBlocked, ReleaseCpu, Finished;
 		auto Blocker = Durin::Tasks::FTask(Tasks::Launch("HoldCpu", [&] { CpuBlocked.Trigger(); ReleaseCpu.Wait(); }));
 		ASSERT_TRUE(CpuBlocked.WaitFor(1.0));
@@ -2711,7 +2711,7 @@ namespace Durin
 		EnsureGameThreadForTaskTest();
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		FThreadEvent Started, Release;
 		std::atomic<uint32> WorkerCalls = 0, DeferredCalls = 0;
@@ -2755,7 +2755,7 @@ namespace Durin
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .TaskWarningThreshold = 1,
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .TaskWarningThreshold = 1,
 			.NumBlockingIOThreads = 1, .BlockingIOWarningThreshold = 1}));
 		Tasks::FTaskEvent Gate("ThresholdReady");
 		auto Shared = LaunchOutcome(Gate, 10);
@@ -2784,7 +2784,7 @@ namespace Durin
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .TaskWarningThreshold = 1}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f, .TaskWarningThreshold = 1}));
 		Tasks::FCancellationToken GroupCancellation;
 		FThreadEvent Started, Release;
 		auto Blocker = Tasks::Launch(DURIN_SOURCE_LOCATION, [&] { Started.Trigger(); (void)Release.WaitFor(5.0); });
@@ -2862,7 +2862,7 @@ namespace Durin
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 2, .TaskWarningThreshold = 1}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 1, .NumBackgroundWorkers = 1, .TaskWarningThreshold = 1}));
 		std::atomic<int> Visits = 0, Destroyed = 0;
 		struct FCapture { std::atomic<int>& Count; ~FCapture() { ++Count; } };
 		Tasks::ParallelFor("UnboundedChunks", 3, 1,

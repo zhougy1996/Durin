@@ -448,8 +448,8 @@ namespace Durin
 				[Owner, Subscriber]() {
 					try { if (Subscriber->Canceled.load()) Subscriber->Finish(CanceledShader()); else Owner->Prepare(Subscriber); }
 					catch (...) { Subscriber->Finish(FShaderCompilerOutput::Failure("Shader entry-point request is invalid.")); }
-				}, Priority == EShaderBuildPriority::High ? Tasks::ETaskPriority::PoolHigh
-					: Priority == EShaderBuildPriority::Low ? Tasks::ETaskPriority::PoolLow : Tasks::ETaskPriority::PoolNormal);
+				}, Priority == EShaderBuildPriority::High ? Tasks::ETaskPriority::High
+					: Priority == EShaderBuildPriority::Low ? Tasks::ETaskPriority::BackgroundLow : Tasks::ETaskPriority::Normal);
 			{ std::lock_guard Lock(Mutex); Preparation = Dispatch; }
 		}
 		Publish();

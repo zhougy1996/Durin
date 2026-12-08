@@ -375,7 +375,7 @@ namespace Durin
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 
 		FThreadEvent BlockingTaskStarted;
 		FThreadEvent ReleaseBlockingTask;
@@ -773,7 +773,7 @@ namespace Durin
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .NumBlockingIOThreads = 1}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .NumBlockingIOThreads = 1}));
 		for (auto Target : {Tasks::ETaskThread::Worker, Tasks::ETaskThread::BlockingIO})
 		{
 			EXPECT_DEATH({
@@ -850,7 +850,7 @@ namespace Durin
 		EnsureGameThreadForTaskTest();
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		for (const int Outcome : {0, 1, 2})
 		{
 			const bool Fail = Outcome == 1;
@@ -887,7 +887,7 @@ namespace Durin
 		EnsureGameThreadForTaskTest();
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		FThreadEvent Started, Release, Returned;
 		struct FRelease { FThreadEvent& Event; ~FRelease() { Event.Trigger(); } } Resume{Release};
 		auto Blocker = SubmitKernelTask("IndependentGraphOccupiedWorker", [&] { Started.Trigger(); Release.Wait(); });
@@ -1170,7 +1170,7 @@ namespace Durin
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 
 		FThreadEvent BlockerStarted;
 		FThreadEvent ReleaseBlocker;
@@ -1295,11 +1295,11 @@ namespace Durin
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		EXPECT_FALSE(InitializeTaskScheduler({.NumWorkerThreads = 1, .TaskWarningThreshold = 0}));
-		EXPECT_FALSE(InitializeTaskScheduler({.NumWorkerThreads = 1, .NumBlockingIOThreads = 0}));
+		EXPECT_FALSE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .TaskWarningThreshold = 0}));
+		EXPECT_FALSE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .NumBlockingIOThreads = 0}));
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		EXPECT_EQ(16'384u, GetTaskSchedulerDiagnostics().TaskWarningThreshold);
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 7, .TaskWarningThreshold = 8}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 2, .NumBackgroundWorkers = 5, .TaskWarningThreshold = 8}));
 		const FTaskSchedulerDiagnostics Unchanged = GetTaskSchedulerDiagnostics();
 		EXPECT_EQ(1u, Unchanged.WorkerCount);
 		EXPECT_EQ(16'384u, Unchanged.TaskWarningThreshold);
@@ -1352,7 +1352,7 @@ namespace Durin
 	TEST(FTaskCapacityTests, BlockingIOTrackedNodesIncludeParentsWaitingForNestedCompletion)
 	{
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .NumBlockingIOThreads = 1}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .NumBlockingIOThreads = 1}));
 		constexpr auto IO = Tasks::ETaskThread::BlockingIO;
 		auto ExpectTracked = [](uint32 Expected) {
 			const auto Snapshot = GetTaskSchedulerDiagnostics();
@@ -1386,7 +1386,7 @@ namespace Durin
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .TaskWarningThreshold = 8}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f, .TaskWarningThreshold = 8}));
 		FThreadEvent BlockerStarted;
 		FThreadEvent ReleaseBlocker;
 		Tasks::FTask Blocker = SubmitKernelTask("CapacityConcurrentBlocker", [&]() {
@@ -1432,7 +1432,7 @@ namespace Durin
 	{
 		Tasks::FCancellationToken TestCancellation;
 		ShutdownTaskScheduler();
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .TaskWarningThreshold = 8}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .TaskWarningThreshold = 8}));
 		FThreadEvent DrainStarted;
 		FThreadEvent ReleaseDrain;
 		Tasks::FTask DrainRoot = SubmitKernelTask("CapacityDrainRoot", [&]() {
@@ -1452,7 +1452,7 @@ namespace Durin
 		EXPECT_TRUE(DrainRoot.IsCompleted());
 		for (const auto& Task : DrainTasks) EXPECT_TRUE(Task.IsCompleted());
 
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .TaskWarningThreshold = 8}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .TaskWarningThreshold = 8}));
 		FThreadEvent Started;
 		Tasks::FTask Running = SubmitKernelTask("CapacityCancelRunning", [&]() {
 			const auto& Token = TestCancellation;

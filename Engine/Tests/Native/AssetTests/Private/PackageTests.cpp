@@ -3955,8 +3955,10 @@ TEST_F(FAsyncAssetLoadTests, AsyncFailureWithoutSchedulerIdentifiesRequestedObje
 	{
 		FTaskSchedulerConfig Config;
 		~FRestoreScheduler() { EXPECT_TRUE(InitializeTaskScheduler(Config)); }
-	} RestoreScheduler{{Diagnostics.WorkerCount, Diagnostics.TaskWarningThreshold,
-		Diagnostics.BlockingIOWorkerCount, Diagnostics.BlockingIOWarningThreshold}};
+	} RestoreScheduler{{.NumForegroundWorkers = Diagnostics.ForegroundWorkerCount,
+		.NumBackgroundWorkers = Diagnostics.BackgroundWorkerCount, .OversubscriptionRatio = Diagnostics.OversubscriptionRatio,
+		.TaskWarningThreshold = Diagnostics.TaskWarningThreshold, .NumBlockingIOThreads = Diagnostics.BlockingIOWorkerCount,
+		.BlockingIOWarningThreshold = Diagnostics.BlockingIOWarningThreshold}};
 	ShutdownTaskScheduler();
 	ASSERT_FALSE(IsTaskSchedulerRunning());
 

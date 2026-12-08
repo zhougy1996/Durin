@@ -30,7 +30,7 @@ namespace Durin
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .bCollectTaskTimingHistograms = true}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .bCollectTaskTimingHistograms = true}));
 		Tasks::FPipe Pipe;
 		Tasks::FTaskConcurrencyLimiter Limiter(1);
 		Tasks::FTaskEvent Nested("Hold pipe head"), Ready("Pipe tail prerequisite");
@@ -345,7 +345,7 @@ namespace Durin
 	{
 		ShutdownTaskScheduler();
 		FEngineThreadPoolTestGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		FThreadEvent WorkerStarted, ReleaseWorker;
 		auto Worker = Tasks::Launch("Occupy worker", [&] {
 			WorkerStarted.Trigger();

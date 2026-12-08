@@ -60,8 +60,8 @@ namespace Durin
 			EXPECT_TRUE(Pipe.IsInContext());
 			Tasks::AddNested(Child);
 		}, Ready, Tasks::ETaskPriority::GameThreadHigh);
-		auto Worker = Pipe.Launch("Ready worker", [] { return 17; }, Tasks::ETaskPriority::PoolLow);
-		EXPECT_EQ(Worker.GetPriority(), Tasks::ETaskPriority::PoolLow);
+		auto Worker = Pipe.Launch("Ready worker", [] { return 17; }, Tasks::ETaskPriority::BackgroundLow);
+		EXPECT_EQ(Worker.GetPriority(), Tasks::ETaskPriority::BackgroundLow);
 		EXPECT_EQ(Game.GetPriority(), Tasks::ETaskPriority::GameThreadHigh);
 		EXPECT_EQ(Worker.GetResult(), 17);
 		Ready.Trigger();
@@ -92,7 +92,7 @@ namespace Durin
 		EXPECT_EQ(Tasks::FTask{}.GetPriority(), Tasks::ETaskPriority::Unknown);
 		EXPECT_EQ(Gate.GetPriority(), Tasks::ETaskPriority::Unknown);
 		EXPECT_EQ(Dependent.GetPriority(), Tasks::ETaskPriority::Unknown);
-		EXPECT_EQ(Root.GetPriority(), Tasks::ETaskPriority::PoolNormal);
+		EXPECT_EQ(Root.GetPriority(), Tasks::ETaskPriority::Normal);
 		EXPECT_FALSE(Dependent.IsCompleted());
 		EXPECT_EQ(Dependent.GetTarget(), Tasks::ETaskThread::BlockingIO);
 		EXPECT_EQ(Private::FTaskRuntimeAccess::GetAttribution(Root), Attribution);
@@ -121,7 +121,7 @@ namespace Durin
 				EXPECT_EQ(Next.fetch_add(1), Index);
 				std::this_thread::yield();
 				EXPECT_EQ(Active.fetch_sub(1), 1u);
-			}, Index % 2 ? Tasks::ETaskPriority::PoolHigh : Tasks::ETaskPriority::PoolNormal));
+			}, Index % 2 ? Tasks::ETaskPriority::High : Tasks::ETaskPriority::Normal));
 		EXPECT_TRUE(Pipe.HasWork());
 		EXPECT_FALSE(Pipe.WaitUntilEmpty(0.001));
 		Release.Trigger();
@@ -167,10 +167,10 @@ namespace Durin
 		const auto Attribution = RegisterTaskAttribution("CoreTests", "PipePrerequisites");
 		std::atomic<uint32> Sequence = 0;
 		auto Delayed = Pipe.Launch("Delayed", [&] { EXPECT_EQ(Sequence.fetch_add(1), 1u); return 42; },
-			Tasks::Prerequisites(Gate, Second), Tasks::ETaskPriority::PoolHigh, Attribution);
+			Tasks::Prerequisites(Gate, Second), Tasks::ETaskPriority::High, Attribution);
 		EXPECT_EQ(Private::FTaskRuntimeAccess::GetAttribution(Delayed), Attribution);
 		auto Ready = Pipe.Launch("Ready", [&] { EXPECT_EQ(Sequence.fetch_add(1), 0u); },
-			Tasks::ETaskPriority::PoolNormal, Attribution);
+			Tasks::ETaskPriority::Normal, Attribution);
 		EXPECT_EQ(Private::FTaskRuntimeAccess::GetAttribution(Ready), Attribution);
 		EXPECT_TRUE(Ready.Wait(2));
 		EXPECT_FALSE(Delayed.IsCompleted());
@@ -223,7 +223,7 @@ namespace Durin
 						EXPECT_EQ(Active.fetch_sub(1), 1u);
 					};
 					if (Index % 2) Pipe.Launch("ConcurrentReadyPipe", std::move(Body));
-					else Pipe.Launch("ConcurrentDelayedPipe", std::move(Body), Gate, Tasks::ETaskPriority::PoolHigh);
+					else Pipe.Launch("ConcurrentDelayedPipe", std::move(Body), Gate, Tasks::ETaskPriority::High);
 					if (Index == 0) ++Seeded;
 				}
 			});
@@ -346,7 +346,7 @@ namespace Durin
 
 	TEST_F(FTaskCloseTests, PipeTailWaitRetractsPredecessorsWithOneOccupiedWorker)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		FThreadEvent Started, Release;
 		auto Blocker = Tasks::Launch("OccupiedWorker", [&] { Started.Trigger(); Release.Wait(); });
 		const bool bStarted = Started.WaitFor(5);

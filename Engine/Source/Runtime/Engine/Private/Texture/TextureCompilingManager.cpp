@@ -209,7 +209,7 @@ namespace Durin
 			}
 			const std::shared_ptr<FQueueState> Self = shared_from_this();
 			const auto Priority = RequestState->Request.Priority == ETexture2DCompilationPriority::Interactive
-				? Tasks::ETaskPriority::PoolHigh : Tasks::ETaskPriority::PoolLow;
+				? Tasks::ETaskPriority::High : Tasks::ETaskPriority::BackgroundLow;
 			auto Admission = Tasks::Launch("Texture.Build",
 				[Self, RequestState]() -> std::string {
 					try { Self->RunWorker(RequestState); }

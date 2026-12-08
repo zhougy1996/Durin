@@ -103,7 +103,7 @@ namespace Durin
 		FTaskSchedulerQualificationGuard Guard;
 		auto RunCohort = [](uint32 TaskCount) -> uint64 {
 			ShutdownTaskScheduler();
-			EXPECT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 4, .TaskWarningThreshold = 100'000}));
+			EXPECT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 2, .NumBackgroundWorkers = 2, .TaskWarningThreshold = 100'000}));
 			std::vector<Tasks::FTask> Handles;
 			Handles.reserve(TaskCount);
 			for (uint32 Index = 0; Index < TaskCount; ++Index)
@@ -131,7 +131,7 @@ namespace Durin
 	{
 		ShutdownTaskScheduler();
 		FTaskSchedulerQualificationGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .TaskWarningThreshold = 64}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f, .TaskWarningThreshold = 64}));
 
 		constexpr uint32 RoundCount = 32;
 		constexpr uint32 SucceededPerRound = 32;
@@ -158,14 +158,14 @@ namespace Durin
 			Canceled.reserve(CanceledPerRound);
 			for (uint32 Index = 1; Index < SucceededPerRound; ++Index)
 			{
-				Succeeded.emplace_back(Durin::Tasks::FTask(Tasks::Launch("CapacitySoakSucceeded", []() {}, Blocker, Tasks::ETaskPriority::PoolNormal, Attribution)));
+				Succeeded.emplace_back(Durin::Tasks::FTask(Tasks::Launch("CapacitySoakSucceeded", []() {}, Blocker, Tasks::ETaskPriority::Normal, Attribution)));
 				ASSERT_TRUE(Succeeded.back().IsValid());
 			}
 			for (uint32 Index = 0; Index < FailedPerRound; ++Index)
 			{
 				Failed.emplace_back(Durin::Tasks::FTask(Tasks::Launch("CapacitySoakFailed", []() {
 					return false;
-				}, Blocker, Tasks::ETaskPriority::PoolNormal, Attribution)));
+				}, Blocker, Tasks::ETaskPriority::Normal, Attribution)));
 				ASSERT_TRUE(Failed.back().IsValid());
 			}
 			Tasks::FCancellationToken Cancellation;
@@ -173,7 +173,7 @@ namespace Durin
 			{
 				Canceled.emplace_back(Durin::Tasks::FTask(Tasks::Launch("CapacitySoakCanceled", [&Cancellation]() {
 					EXPECT_TRUE(Cancellation.IsCanceled());
-				}, Blocker, Tasks::ETaskPriority::PoolNormal, Attribution)));
+				}, Blocker, Tasks::ETaskPriority::Normal, Attribution)));
 				ASSERT_TRUE(Canceled.back().IsValid());
 			}
 			for (uint32 Index = 0; Index < OverloadedPerRound; ++Index)
@@ -333,9 +333,9 @@ namespace Durin
 					Latency = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - Start).count();
 					CpuDone.Trigger();
 				}));
-				const bool RanWhileBlocked = CpuDone.WaitFor(0.01);
+				const bool RanWhileBlocked = CpuDone.WaitFor(1.0);
 				Release.Trigger();
-				EXPECT_EQ(Target == Tasks::ETaskThread::BlockingIO, RanWhileBlocked);
+				EXPECT_TRUE(RanWhileBlocked);
 				EXPECT_TRUE(A.Wait());
 				EXPECT_TRUE(B.Wait());
 				EXPECT_TRUE(CPU.Wait());
@@ -355,7 +355,7 @@ namespace Durin
 		}
 		ShutdownTaskScheduler();
 		FTaskSchedulerQualificationGuard Guard;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .bCollectTaskTimingHistograms = true}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .bCollectTaskTimingHistograms = true}));
 		FGameThreadTaskQueueConfig Config;
 		Config.bCollectQueueTimings = true;
 		Config.QueuedEntriesWarningThreshold = 256;

@@ -21,6 +21,7 @@ namespace Durin::Tasks
 		None = 0,
 		ForceSingleThread = 1,
 		PumpRenderingThread = 4,
+		BackgroundPriority = 8,
 	};
 	ENUM_CLASS_FLAGS(EParallelForFlags)
 
@@ -290,7 +291,7 @@ namespace Durin::Tasks
 
 	template<typename F>
 	auto Launch(const char* Name, F&& Function,
-		ETaskPriority Schedule = ETaskPriority::PoolNormal, FTaskAttribution Attribution = {})
+		ETaskPriority Schedule = ETaskPriority::Normal, FTaskAttribution Attribution = {})
 	{
 		return Detail::LaunchTaskImpl(Name, std::forward<F>(Function),
 			FTaskLaunchOptions::ForPriority(Schedule, Attribution));
@@ -307,7 +308,7 @@ namespace Durin::Tasks
 
 	template<typename F, Detail::CTaskPrerequisites R>
 	auto Launch(const char* Name, F&& Function, const R& Inputs,
-		ETaskPriority Schedule = ETaskPriority::PoolNormal, FTaskAttribution Attribution = {})
+		ETaskPriority Schedule = ETaskPriority::Normal, FTaskAttribution Attribution = {})
 	{
 		return Detail::LaunchAfter(Name, std::forward<F>(Function), Inputs,
 			FTaskLaunchOptions::ForPriority(Schedule, Attribution));
@@ -325,6 +326,6 @@ namespace Durin::Tasks
 	template<typename F>
 	auto Launch(const char* Name, F&& Function, FTaskAttribution Attribution)
 	{
-		return Launch(Name, std::forward<F>(Function), ETaskPriority::PoolNormal, Attribution);
+		return Launch(Name, std::forward<F>(Function), ETaskPriority::Normal, Attribution);
 	}
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Threading/Oversubscription.h"
 #include "CoreMinimal.h"
 #include "DObject/Package.h"
 #include "../AssetCacheLogTestSupport.h"
@@ -108,6 +109,8 @@ namespace StaticMeshBuildTestSupport
 				std::unique_lock Lock(Mutex);
 				if (bFirstOnly && Entered != 0) return;
 				++Entered; Changed.notify_all();
+				if (bReleased) return;
+				Durin::LowLevelTasks::FOversubscriptionScope Blocking;
 				Changed.wait(Lock, [&] { return bReleased; });
 			};
 			Durin::AssetPrivate::SetStaticMeshCompilationPhaseHookForTests([Wait, Selected](uint64, Durin::EStaticMeshCompilationPhase Phase) { if (Phase == Selected) Wait(); });

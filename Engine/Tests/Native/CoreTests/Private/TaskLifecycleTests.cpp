@@ -1,6 +1,7 @@
 #include "Threading/Private/TaskQueueLaunch.h"
 #include "TaskLifecycleTestSupport.h"
 #include "Threading/ThreadEvent.h"
+#include "Threading/RunnableThread.h"
 #include "Threading/Private/TaskPrerequisites.h"
 #include "Containers/InlineAllocator.h"
 
@@ -8,9 +9,111 @@
 
 namespace Durin
 {
+	TEST_F(FTaskCloseTests, BackgroundGroupHonorsAllFiveLanesAndInheritedPriority)
+	{
+		using enum Tasks::ETaskPriority;
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
+		FThreadEvent Busy, Release, Drained;
+		auto Blocker = Tasks::Launch("Hold background worker", [&] { Busy.Trigger(); Release.WaitFor(5); });
+		EXPECT_TRUE(Busy.WaitFor(2));
+		std::vector<Tasks::ETaskPriority> Order;
+		const std::array Expected{High, Normal, BackgroundHigh, BackgroundNormal, BackgroundLow};
+		for (auto Priority : Expected | std::views::reverse)
+		{
+			auto Handle = Tasks::Launch("Check lane", [&, Priority] {
+				EXPECT_TRUE(std::string_view(GetCurrentThreadName()).starts_with("BackgroundWorker-"));
+				Tasks::FTaskEvent Gate("Inheritance");
+				auto Child = Tasks::Launch("Inherit", [] {}, Gate, Inherit);
+				EXPECT_EQ(Child.GetPriority(), Priority);
+				Gate.Trigger();
+				Order.push_back(Priority);
+				if (Order.size() == Expected.size()) Drained.Trigger();
+			}, Priority);
+			EXPECT_EQ(Handle.GetPriority(), Priority);
+		}
+		auto External = Tasks::Launch("External inheritance", [] {}, Inherit);
+		EXPECT_EQ(External.GetPriority(), Normal);
+		Release.Trigger();
+		EXPECT_TRUE(Drained.WaitFor(5));
+		ShutdownTaskScheduler();
+		EXPECT_TRUE(std::ranges::equal(Order, Expected));
+	}
+
+	TEST_F(FTaskCloseTests, ForegroundWorkersLeaveBackgroundWorkForTheBackgroundGroup)
+	{
+		using enum Tasks::ETaskPriority;
+		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 1, .NumBackgroundWorkers = 1}));
+		FThreadEvent Busy, Release, ForegroundRan, BackgroundRan;
+		auto Blocker = Tasks::Launch("Hold background group", [&] {
+			LowLevelTasks::Private::FOversubscriptionAllowedScope NoCompensation(false);
+			Busy.Trigger();
+			Release.WaitFor(5);
+		}, BackgroundNormal);
+		EXPECT_TRUE(Busy.WaitFor(2));
+		auto Background = Tasks::Launch("Background work", [&] {
+			EXPECT_TRUE(std::string_view(GetCurrentThreadName()).starts_with("BackgroundWorker-"));
+			BackgroundRan.Trigger();
+		}, BackgroundHigh);
+		auto Foreground = Tasks::Launch("Foreground work", [&] {
+			EXPECT_TRUE(std::string_view(GetCurrentThreadName()).starts_with("ForegroundWorker-"));
+			ForegroundRan.Trigger();
+		}, Normal);
+		EXPECT_TRUE(ForegroundRan.WaitFor(2));
+		EXPECT_FALSE(BackgroundRan.IsTriggered());
+		Release.Trigger();
+		EXPECT_TRUE(BackgroundRan.WaitFor(2));
+	}
+
+	TEST_F(FTaskCloseTests, ForegroundOnlyConfigurationRejectsUnserviceableBackgroundWork)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 1}));
+		EXPECT_DEATH(Tasks::Launch("No background workers", [] {}, Tasks::ETaskPriority::BackgroundNormal),
+			"Background priority requires a background Worker group");
+	}
+
+	TEST_F(FTaskCloseTests, BlockingWakesBoundedStandbyInTheSameGroup)
+	{
+		for (bool Background : {false, true})
+		{
+			ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = Background ? 0u : 1u,
+				.NumBackgroundWorkers = Background ? 1u : 0u}));
+			const auto Priority = Background ? Tasks::ETaskPriority::BackgroundLow : Tasks::ETaskPriority::High;
+			Tasks::FTaskEvent Release("Resume regular worker");
+			FThreadEvent Busy, StandbyBusy, ReleaseStandby, ThirdRan, Resumed, Finish, ProbesDone;
+			auto Original = Tasks::Launch("Block regular worker", [&] {
+				Busy.Trigger();
+				EXPECT_TRUE(Release.Wait(5));
+				LowLevelTasks::Private::FOversubscriptionAllowedScope FixedCapacity(false);
+				Resumed.Trigger();
+				Finish.WaitFor(5);
+			}, Priority);
+			EXPECT_TRUE(Busy.WaitFor(2));
+			auto Replacement = Tasks::Launch("Block standby", [&] {
+				EXPECT_TRUE(std::string_view(GetCurrentThreadName()).starts_with(
+					Background ? "BackgroundWorker-Standby-" : "ForegroundWorker-Standby-"));
+				StandbyBusy.Trigger();
+				ReleaseStandby.WaitFor(5);
+			}, Priority);
+			EXPECT_TRUE(StandbyBusy.WaitFor(2));
+			auto Third = Tasks::Launch("Beyond standby cap", [&] { ThirdRan.Trigger(); }, Priority);
+			EXPECT_FALSE(ThirdRan.WaitFor(0.02));
+			ReleaseStandby.Trigger();
+			EXPECT_TRUE(ThirdRan.WaitFor(2));
+			Release.Trigger();
+			EXPECT_TRUE(Resumed.WaitFor(2));
+			std::atomic<uint32> Probes = 0;
+			for (int Index = 0; Index < 2; ++Index)
+				Tasks::Launch("After compensation", [&] { if (++Probes == 2) ProbesDone.Trigger(); }, Priority);
+			EXPECT_FALSE(ProbesDone.WaitFor(0.02));
+			Finish.Trigger();
+			EXPECT_TRUE(ProbesDone.WaitFor(2));
+			ShutdownTaskScheduler();
+		}
+	}
+
 	TEST_F(FTaskCloseTests, WaitClaimsWorkerBodyWhilePublisherReleasesFinalPrerequisite)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		FThreadEvent Started, Resume;
 		auto Blocker = Tasks::Launch("Occupy worker", [&] { Started.Trigger(); EXPECT_TRUE(Resume.WaitFor(10)); });
 		EXPECT_TRUE(Started.WaitFor(2));
@@ -39,7 +142,7 @@ namespace Durin
 
 	TEST_F(FTaskCloseTests, IdleWorkerStealsReadySuccessorFromBusyWorker)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(2));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 2, .OversubscriptionRatio = 1.0f}));
 		FThreadEvent Busy, ReleaseWorker, ReleaseParent, ParentRunning, Stolen, Finished;
 		auto Blocker = Tasks::Launch("Hold second worker", [&] { Busy.Trigger(); ReleaseWorker.WaitFor(5); });
 		ASSERT_TRUE(Busy.WaitFor(2));
@@ -50,13 +153,13 @@ namespace Durin
 		auto Local = Tasks::Launch("First ready successor", [&] {
 			LocalThread = FPlatformLTS::GetCurrentThreadId();
 			Stolen.Trigger();
-		}, Parent, Tasks::ETaskPriority::PoolLow);
+		}, Parent, Tasks::ETaskPriority::BackgroundLow);
 		auto Global = Tasks::Launch("High priority successor", [&] {
 			GlobalThread = FPlatformLTS::GetCurrentThreadId();
 			ReleaseWorker.Trigger();
 			EXPECT_TRUE(Stolen.WaitFor(2));
 			Finished.Trigger();
-		}, Parent, Tasks::ETaskPriority::PoolHigh);
+		}, Parent, Tasks::ETaskPriority::High);
 		ReleaseParent.Trigger();
 		EXPECT_TRUE(Finished.WaitFor(5));
 		Local.Wait();
@@ -87,7 +190,7 @@ namespace Durin
 
 	TEST_F(FTaskCloseTests, GameThreadWorkerSubmissionsDrainBeyondLocalQueueCapacity)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		FThreadEvent Busy, ReleaseWorker;
 		auto Blocker = Tasks::Launch("Hold worker", [&] { Busy.Trigger(); ReleaseWorker.WaitFor(5); });
 		ASSERT_TRUE(Busy.WaitFor(2));
@@ -103,7 +206,7 @@ namespace Durin
 
 	TEST_F(FTaskCloseTests, ClaimedWorkerDeliveryKeepsNodeAliveUntilDrain)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		FThreadEvent Busy, Resume, Retired;
 		auto Blocker = Tasks::Launch("Occupy worker", [&] { Busy.Trigger(); Resume.WaitFor(10); });
 		EXPECT_TRUE(Busy.WaitFor(2));
@@ -495,7 +598,7 @@ namespace Durin
 
 	TEST_F(FTaskCloseTests, BlockingIOQueueUsesPriorityChangesAcrossAdmission)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 1, .NumBlockingIOThreads = 1}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f, .NumBlockingIOThreads = 1}));
 		constexpr auto Target = Tasks::ETaskThread::BlockingIO;
 		for (int Iteration = 0; Iteration < 12; ++Iteration)
 		{
@@ -536,7 +639,7 @@ namespace Durin
 
 	TEST_F(FTaskCloseTests, WorkerDeliveryAndTargetedClaimExecuteOnce)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		FThreadEvent Busy, Release;
 		auto Blocker = Tasks::Launch("Occupy worker", [&] { Busy.Trigger(); Release.WaitFor(5); });
 		EXPECT_TRUE(Busy.WaitFor(2));
@@ -549,7 +652,7 @@ namespace Durin
 			std::thread Claimer([&] { Start.arrive_and_wait(); EXPECT_TRUE(Task.TryRetractAndExecute()); });
 			Start.arrive_and_wait();
 			EXPECT_TRUE(Claimed.WaitFor(2));
-			EXPECT_EQ(Task.GetPriority(), Tasks::ETaskPriority::PoolNormal);
+			EXPECT_EQ(Task.GetPriority(), Tasks::ETaskPriority::Normal);
 			EXPECT_FALSE(Task.TryRetractAndExecute());
 			Finish.Trigger();
 			Claimer.join();
@@ -760,7 +863,7 @@ namespace Durin
 
 	TEST_F(FTaskCloseTests, BatchLaunchPublishesOpenInputsWhileSharedPrerequisitesAreRetracted)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		FThreadEvent Started, Release;
 		auto Blocker = Tasks::Launch("Hold worker", [&] { Started.Trigger(); Release.Wait(); });
@@ -804,7 +907,7 @@ namespace Durin
 
 	TEST_F(FTaskCloseTests, PreparedDependenciesDrainAfterProducersStop)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler({.NumWorkerThreads = 2, .TaskWarningThreshold = 32}));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 1, .NumBackgroundWorkers = 1, .TaskWarningThreshold = 32}));
 		Tasks::FTaskEvent Gate("PreparationCloseGate");
 		FThreadEvent Start;
 		std::atomic<uint32> Ready = 0, Accepted = 0, Runs = 0;
@@ -987,7 +1090,7 @@ namespace Durin
 
 	TEST_F(FTaskCloseTests, ConcurrentRetractionLeavesNestedWorkForTheThreadExecutingTheParent)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		FThreadEvent WorkerBusy, ReleaseWorker, ChildRegistered, OtherAttemptFinished;
 		auto Blocker = Tasks::Launch("Occupy worker", [&] { WorkerBusy.Trigger(); ReleaseWorker.Wait(); });
@@ -1088,7 +1191,7 @@ namespace Durin
 
 	TEST_F(FTaskCloseTests, ConsumedDependenciesNeedExecutorProgress)
 	{
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		for (bool NestedParent : {false, true})
 		{
 			Tasks::FTaskEvent Gate("ReadinessGate");

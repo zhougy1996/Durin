@@ -1,4 +1,5 @@
 #include "Threading/Future.h"
+#include "Threading/Oversubscription.h"
 
 namespace Durin
 {
@@ -8,10 +9,13 @@ namespace Durin
 	{
 		auto FState::GetState() const -> EFutureState { std::lock_guard Lock(Mutex); return State; }
 		auto FState::Wait() const -> void
-		{ std::unique_lock Lock(Mutex); Changed.wait(Lock, [&] { return State != EFutureState::Pending; }); }
+		{ WaitFor(std::chrono::steady_clock::duration::max()); }
 		auto FState::WaitFor(std::chrono::steady_clock::duration Timeout) const -> bool
 		{
 			std::unique_lock Lock(Mutex);
+			if (State != EFutureState::Pending) return true;
+			if (Timeout <= std::chrono::steady_clock::duration::zero()) return false;
+			LowLevelTasks::FOversubscriptionScope Blocking;
 			if (Timeout == std::chrono::steady_clock::duration::max())
 			{ Changed.wait(Lock, [&] { return State != EFutureState::Pending; }); return true; }
 			return Changed.wait_for(Lock, Timeout, [&] { return State != EFutureState::Pending; });

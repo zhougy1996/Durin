@@ -175,7 +175,7 @@ namespace Durin
 					{
 						Callbacks.Record({Tests::EDynamicUnloadFixtureEvent::AsyncPublished, Serial});
 					}
-				}, Worker, Tasks::ETaskPriority::PoolNormal, Private::FTaskRuntimeAccess::GetAttribution(Worker)));
+				}, Worker, Tasks::ETaskPriority::Normal, Private::FTaskRuntimeAccess::GetAttribution(Worker)));
 			return Publisher.IsValid();
 		}
 

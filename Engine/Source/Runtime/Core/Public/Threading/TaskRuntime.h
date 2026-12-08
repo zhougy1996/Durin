@@ -4,6 +4,7 @@
 #include "Templates/RefCounting.h"
 #include "Misc/CoreTypes.h"
 #include "Threading/QueuedWorkPriority.h"
+#include "Threading/TaskPriority.h"
 
 #include "Templates/FunctionWithContext.h"
 #include "Templates/MoveOnlyFunction.h"
@@ -93,20 +94,6 @@ namespace Durin
 		};
 
 		class FPipe;
-		enum class ETaskPriority : uint8
-		{
-			PoolNormal,
-			PoolHigh,
-			PoolLow,
-			GameThreadNormal,
-			GameThreadHigh,
-			Inline,
-			RenderThreadNormal,
-			RenderThreadHigh,
-			RHIThreadNormal,
-			RHIThreadHigh,
-			Unknown, // Query result for handles without a public launch priority.
-		};
 		class FTaskEvent;
 		namespace Private { class FTaskHandle; }
 		// Public generic completion handle for any task or event.
@@ -156,6 +143,9 @@ namespace Durin
 	struct FTaskSchedulerDiagnostics
 	{
 		uint32 WorkerCount = 0;
+		uint32 ForegroundWorkerCount = 0;
+		uint32 BackgroundWorkerCount = 0;
+		float OversubscriptionRatio = 0;
 		std::array<FTaskExecutorStorageDiagnostics, static_cast<size_t>(Tasks::ETaskThread::RHIThread_Local) + 1> ExecutorStorage;
 		uint64 TaskWarningThreshold = 0;
 		// Registered tasks, including completed nodes still releasing their successors.
@@ -230,10 +220,10 @@ namespace Durin
 			CORE_API ~FTaskHandle();
 
 			template<typename F>
-			auto Launch(const char* Name, F&& Function, ETaskPriority Schedule = ETaskPriority::PoolNormal,
+			auto Launch(const char* Name, F&& Function, ETaskPriority Schedule = ETaskPriority::Normal,
 				FTaskAttribution Attribution = {}) -> void;
 			template<typename F, Detail::CTaskPrerequisites R>
-			auto Launch(const char* Name, F&& Function, const R& Inputs, ETaskPriority Schedule = ETaskPriority::PoolNormal,
+			auto Launch(const char* Name, F&& Function, const R& Inputs, ETaskPriority Schedule = ETaskPriority::Normal,
 				FTaskAttribution Attribution = {}) -> void;
 
 			CORE_API auto IsValid() const -> bool;
@@ -301,7 +291,9 @@ namespace Durin
 
 	struct FTaskSchedulerConfig
 	{
-		uint32 NumWorkerThreads = 0;
+		uint32 NumForegroundWorkers = 0;
+		uint32 NumBackgroundWorkers = 0;
+		float OversubscriptionRatio = 2.0f;
 		uint64 TaskWarningThreshold = 16'384;
 		uint32 NumBlockingIOThreads = 2;
 		uint32 BlockingIOWarningThreshold = 128;

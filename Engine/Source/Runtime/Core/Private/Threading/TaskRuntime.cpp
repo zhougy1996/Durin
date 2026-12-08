@@ -15,6 +15,14 @@
 #include "Threading/ThreadEvent.h"
 
 
+namespace Durin::LowLevelTasks
+{
+	Private::FOversubscriptionAllowedScope::FOversubscriptionAllowedScope(bool Value) : Previous(FScheduler::AllowBlocking(Value)) {}
+	Private::FOversubscriptionAllowedScope::~FOversubscriptionAllowedScope() { FScheduler::AllowBlocking(Previous); }
+	FOversubscriptionScope::FOversubscriptionScope(bool Condition) : Active(Condition && FScheduler::BeginBlocking()) {}
+	FOversubscriptionScope::~FOversubscriptionScope() { if (Active) FScheduler::EndBlocking(); }
+}
+
 namespace Durin
 {
 	using ETaskState = ETaskDiagnosticState;
@@ -886,15 +894,23 @@ namespace Durin
 		{
 			auto Scheduler = std::shared_ptr<FTaskScheduler>(new FTaskScheduler());
 			if (Config.bCollectTaskTimingHistograms) Scheduler->TimingHistograms = std::make_unique<FTimingHistogramTable>();
-			const uint32 NumThreads = Config.NumWorkerThreads > 0 ? Config.NumWorkerThreads : GetDefaultThreadPoolThreadCount();
-			if (!Scheduler->Workers.StartWorkers(NumThreads))
+			uint32 Foreground = Config.NumForegroundWorkers, Background = Config.NumBackgroundWorkers;
+			if (!Foreground && !Background)
+			{
+				const auto Total = std::max(2u, GetDefaultThreadPoolThreadCount());
+				Foreground = std::min(2u, Total - 1);
+				Background = Total - Foreground;
+			}
+			if (!Scheduler->Workers.StartWorkers(Foreground, Background, Config.OversubscriptionRatio))
 			{
 				return nullptr;
 			}
 
 			if (!Scheduler->BlockingIOPool.Create(Config.NumBlockingIOThreads, "EngineBlockingIO")) return nullptr;
 			Scheduler->BlockingIOWarningThreshold = Config.BlockingIOWarningThreshold;
-			Scheduler->WorkerCount = NumThreads;
+			Scheduler->OversubscriptionRatio = std::max(1.0f, Config.OversubscriptionRatio);
+			Scheduler->WorkerCount = Foreground + Background;
+			Scheduler->ForegroundWorkerCount = Foreground;
 			Scheduler->TaskWarningThreshold = Config.TaskWarningThreshold;
 			return Scheduler;
 		}
@@ -932,6 +948,8 @@ namespace Durin
 		{
 			auto* Owner = GAcceptingScheduler.load(std::memory_order_acquire);
 			requiref(Owner, "Cannot launch task '{}': the task scheduler is not running.", Task.GetDebugName());
+			if (Task.Target == Tasks::ETaskThread::Worker && !Task.bInline)
+				Owner->CheckWorkerPriority(Task.LowLevelTask.GetPriority());
 			if (Owner->RecordAdmission(Task, OwnerQueue))
 				DURIN_WARN("Task executor {} crossed its storage threshold; valid work remains queued.", static_cast<uint32>(Task.GetTarget()));
 		}
@@ -941,10 +959,11 @@ namespace Durin
 			require(State.BlockingIOEntry && Value <= EQueuedWorkPriority::Low);
 			BlockingIOPool.SetPriorityNode(State.BlockingIOEntry, Value);
 		}
-		static auto AdmitLimiterItem() -> std::shared_ptr<FTaskScheduler>
+		static auto AdmitLimiterItem(Tasks::ETaskPriority Priority) -> std::shared_ptr<FTaskScheduler>
 		{
 			auto* Owner = GAcceptingScheduler.load(std::memory_order_acquire);
 			requiref(Owner, "Limiter push requires a running scheduler.");
+			Owner->CheckWorkerPriority(Priority);
 			++Owner->LimiterItems;
 			return Owner->shared_from_this();
 		}
@@ -1105,6 +1124,9 @@ namespace Durin
 		{
 			FTaskSchedulerDiagnostics Snapshot;
 			Snapshot.WorkerCount = WorkerCount;
+			Snapshot.ForegroundWorkerCount = ForegroundWorkerCount;
+			Snapshot.OversubscriptionRatio = OversubscriptionRatio;
+			Snapshot.BackgroundWorkerCount = WorkerCount - ForegroundWorkerCount;
 			{
 				std::lock_guard Lock(Mutex);
 				Snapshot.ExecutorStorage = SnapshotExecutorStorage();
@@ -1139,6 +1161,11 @@ namespace Durin
 
 	private:
 		friend class FTaskBase;
+		auto CheckWorkerPriority(Tasks::ETaskPriority Priority) const -> void
+		{
+			requiref(Priority < Tasks::ETaskPriority::BackgroundHigh || WorkerCount > ForegroundWorkerCount,
+				"Background priority requires a background Worker group.");
+		}
 		auto RecordAdmission(FTaskBase& Task, const std::shared_ptr<Private::FNamedTaskThread>& OwnerQueue) -> bool
 		{
 			const auto Target = Task.GetTarget();
@@ -1187,6 +1214,8 @@ namespace Durin
 		uint64 LastLongWaitElapsedNanoseconds = 0;
 		ETaskState LastLongWaitTargetState = ETaskState::Invalid;
 		uint32 WorkerCount = 0;
+		uint32 ForegroundWorkerCount = 0;
+		float OversubscriptionRatio = 0;
 		struct FExecutorCounters
 		{
 			std::atomic<uint64> CurrentNodes{}, OverloadCrossings{}, CurrentPendingNodes{}, CurrentRunningBodies{}, PeakRunningBodies{};
@@ -1342,9 +1371,7 @@ namespace Durin
 		FTaskLaunchOptions Options{.Pipe = Pipe, .Attribution = Attribution, .LaunchPriority = Schedule};
 		switch (Schedule)
 		{
-		case PoolNormal: break;
-		case PoolHigh: Options.Priority = EQueuedWorkPriority::High; break;
-		case PoolLow: Options.Priority = EQueuedWorkPriority::Low; break;
+		case High: case Normal: case BackgroundHigh: case BackgroundNormal: case BackgroundLow: case Inherit: break;
 		case GameThreadNormal:
 		case GameThreadHigh:
 			Options.Target = Tasks::ETaskThread::GameThread;
@@ -1494,9 +1521,9 @@ namespace Durin
 		struct FLimiterTask final : Durin::Private::FTaskRefCount
 		{
 			FLimiterTask(const char* InName, TMoveOnlyFunction<void(uint32)> InBody,
-				std::shared_ptr<FTaskConcurrencyLimiterState> InLimiter, EQueuedWorkPriority Priority)
+				std::shared_ptr<FTaskConcurrencyLimiterState> InLimiter, ETaskPriority Priority)
 				: Name(InName ? InName : "Limiter task"), Body(std::move(InBody)), Limiter(std::move(InLimiter)),
-				  Scheduler(FTaskScheduler::AdmitLimiterItem()), LowLevelTask(this, ExecuteDelivery, Priority) {}
+				  LowLevelTask(this, ExecuteDelivery, Priority), Scheduler(FTaskScheduler::AdmitLimiterItem(LowLevelTask.GetPriority())) {}
 
 			auto Dispatch() -> void
 			{
@@ -1513,8 +1540,8 @@ namespace Durin
 			std::string Name;
 			TMoveOnlyFunction<void(uint32)> Body;
 			std::shared_ptr<FTaskConcurrencyLimiterState> Limiter;
-			std::shared_ptr<FTaskScheduler> Scheduler;
 			LowLevelTasks::FTask LowLevelTask;
+			std::shared_ptr<FTaskScheduler> Scheduler;
 			std::atomic<bool> Claimed = false;
 			uint32 Slot = 0;
 		};
@@ -1586,11 +1613,11 @@ namespace Durin
 		State->Push(Item);
 	}
 
-	Tasks::FTaskConcurrencyLimiter::FTaskConcurrencyLimiter(uint32 MaxConcurrency, EQueuedWorkPriority InPriority)
+	Tasks::FTaskConcurrencyLimiter::FTaskConcurrencyLimiter(uint32 MaxConcurrency, ETaskPriority InPriority)
 	try : Priority(InPriority), State(std::make_shared<Private::FTaskConcurrencyLimiterState>())
 	{
 		require(MaxConcurrency > 0);
-		require(Priority == EQueuedWorkPriority::High || Priority == EQueuedWorkPriority::Normal || Priority == EQueuedWorkPriority::Low);
+		require(Priority <= ETaskPriority::Inherit);
 		State->Scheduled.resize(MaxConcurrency);
 		State->FreeSlots.reserve(MaxConcurrency);
 		for (uint32 Slot = MaxConcurrency; Slot != 0; --Slot) State->FreeSlots.push_back(Slot - 1);
@@ -1619,6 +1646,7 @@ namespace Durin
 		if (!(TimeoutSeconds > 0)) return false;
 		requiref(!FPipeExecutionScope::Contains(this),
 			"Cannot wait for pipe '{}' while the current execution stack holds it.", GetDebugName());
+		LowLevelTasks::FOversubscriptionScope Blocking;
 		if (std::isinf(TimeoutSeconds)) { Empty.wait(Lock, [&] { return TaskCount == 0; }); return true; }
 		return Empty.wait_for(Lock, std::chrono::duration<double>(TimeoutSeconds), [&] { return TaskCount == 0; });
 	}
@@ -1708,7 +1736,8 @@ namespace Durin
 	{ return State ? State->GetTarget() : Tasks::ETaskThread::Worker; }
 	auto InitializeTaskScheduler(uint32 InNumThreads) -> bool
 	{
-		return InitializeTaskScheduler(FTaskSchedulerConfig{.NumWorkerThreads = InNumThreads});
+		const uint32 Foreground = InNumThreads ? std::min(2u, InNumThreads - 1) : 0;
+		return InitializeTaskScheduler(FTaskSchedulerConfig{.NumForegroundWorkers = Foreground, .NumBackgroundWorkers = InNumThreads - Foreground});
 	}
 
 
@@ -1742,7 +1771,7 @@ namespace Durin
 		GAcceptingScheduler.store(GTaskScheduler.get(), std::memory_order_release);
 		DURIN_DEBUG(
 			"Task scheduler initialized: workers={} | warning threshold={}",
-			Config.NumWorkerThreads > 0 ? Config.NumWorkerThreads : GetDefaultThreadPoolThreadCount(),
+			GTaskScheduler->GetWorkerCount(),
 			Config.TaskWarningThreshold);
 		return true;
 	}
@@ -2011,12 +2040,24 @@ namespace Durin
 		return {};
 	}
 
+	static auto WorkerPriority(const FTaskLaunchOptions& Options) -> Tasks::ETaskPriority
+	{
+		using enum Tasks::ETaskPriority;
+		if (Options.LaunchPriority <= Inherit) return Options.LaunchPriority;
+		switch (Options.Priority)
+		{
+		case EQueuedWorkPriority::High: return High;
+		case EQueuedWorkPriority::Low: return BackgroundLow;
+		default: return Normal;
+		}
+	}
+
 	FTaskBase::FTaskBase(const char* Name, const FTaskLaunchOptions& Options)
 		: FTaskRefCount(/*initial handle and internal reference=*/2)
-		, LowLevelTask(this, ExecuteDelivery, Options.Priority)
+		, LowLevelTask(this, ExecuteDelivery, WorkerPriority(Options))
 		, TaskId(GNextTaskId.fetch_add(1, std::memory_order_relaxed))
 		, DebugName(Name ? Name : "Task")
-		, LaunchPriority(Options.LaunchPriority)
+		, LaunchPriority(Options.LaunchPriority == Tasks::ETaskPriority::Inherit ? LowLevelTask.GetPriority() : Options.LaunchPriority)
 		, Target(Options.Target)
 		, bInline(Options.bInline)
 		, OwnerQueue(ResolveOwnerQueue(Target, Name))
@@ -2346,7 +2387,7 @@ namespace Durin
 		if (Num == 0) return;
 		requiref(MinBatchSize > 0, "ParallelFor requires a positive minimum batch size.");
 		using enum Tasks::EParallelForFlags;
-		requiref(!EnumHasAnyFlags(Flags, ~(ForceSingleThread | PumpRenderingThread)), "Unknown ParallelFor flags.");
+		requiref(!EnumHasAnyFlags(Flags, ~(ForceSingleThread | PumpRenderingThread | BackgroundPriority)), "Unknown ParallelFor flags.");
 		requiref(Body, "ParallelFor function is empty.");
 		const char* DebugName = Name ? Name : "ParallelFor";
 		auto Visit = [&](uint64 Begin, uint64 End) {
@@ -2382,10 +2423,14 @@ namespace Durin
 			}
 		};
 
+		const auto Role = GetCurrentThreadRole();
+		const bool LatencySensitive = Role == EThreadRole::GameThread || Role == EThreadRole::RenderingThread || Role == EThreadRole::RHIThread;
+		const auto Priority = EnumHasAnyFlags(Flags, BackgroundPriority) ? Tasks::ETaskPriority::BackgroundNormal
+			: LatencySensitive ? Tasks::ETaskPriority::High : Tasks::ETaskPriority::Inherit;
 		std::vector<Tasks::FTask> WorkerTasks;
 		WorkerTasks.reserve(Participants - 1);
 		for (uint64 Index = 1; Index < Participants; ++Index)
-			WorkerTasks.emplace_back(Tasks::Launch(DebugName, [&] { RunBatches(); }, Attribution));
+			WorkerTasks.emplace_back(Tasks::Launch(DebugName, [&] { RunBatches(); }, Priority, Attribution));
 		InvokeTaskBody(DebugName, RunBatches);
 
 		for (const auto& Task : WorkerTasks)

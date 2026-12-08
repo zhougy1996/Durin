@@ -135,7 +135,7 @@ namespace Durin
 		friend struct Private::FTaskRuntimeAccess;
 
 		static auto ExecuteDelivery(void* Context) -> void;
-		LowLevelTasks::FTask LowLevelTask{this, ExecuteDelivery, EQueuedWorkPriority::Normal};
+		LowLevelTasks::FTask LowLevelTask{this, ExecuteDelivery, Tasks::ETaskPriority::Normal};
 		TRefCountPtr<Private::FQueuedWorkNode> BlockingIOEntry;
 		uint64 TaskId = 0;
 		std::string DebugName;

@@ -3,6 +3,7 @@
 #include "Misc/CoreStd.h"
 
 #include "CoreAPI.h"
+#include "Threading/Oversubscription.h"
 
 namespace Durin
 {
@@ -28,6 +29,8 @@ namespace Durin
 		auto Wait() -> void
 		{
 			std::unique_lock Lock(Mutex);
+			if (bIsTriggered) return;
+			LowLevelTasks::FOversubscriptionScope Blocking;
 			CV.wait(Lock, [this]() {
 				return bIsTriggered;
 			});
@@ -36,6 +39,8 @@ namespace Durin
 		auto WaitFor(double TimeoutSeconds) -> bool
 		{
 			std::unique_lock Lock(Mutex);
+			if (bIsTriggered || !(TimeoutSeconds > 0)) return bIsTriggered;
+			LowLevelTasks::FOversubscriptionScope Blocking;
 			return CV.wait_for(Lock, std::chrono::duration<double>(TimeoutSeconds), [this]() {
 				return bIsTriggered;
 			});
@@ -44,6 +49,8 @@ namespace Durin
 		auto WaitUntil(std::chrono::steady_clock::time_point Deadline) -> bool
 		{
 			std::unique_lock Lock(Mutex);
+			if (bIsTriggered || Deadline <= std::chrono::steady_clock::now()) return bIsTriggered;
+			LowLevelTasks::FOversubscriptionScope Blocking;
 			return CV.wait_until(Lock, Deadline, [this] { return bIsTriggered; });
 		}
 

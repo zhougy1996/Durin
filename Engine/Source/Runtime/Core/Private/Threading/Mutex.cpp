@@ -1,5 +1,6 @@
 #include "Threading/Mutex.h"
 #include "Threading/ParkingLot.h"
+#include "Threading/Oversubscription.h"
 
 namespace Durin
 {
@@ -27,6 +28,7 @@ namespace Durin
 					continue;
 			}
 
+			LowLevelTasks::Private::FOversubscriptionAllowedScope NoCompensation(false);
 			ParkingLot::Wait(this, [&] {
 				return State.load(std::memory_order_relaxed) == (Locked | MayHaveWaiters);
 			});
