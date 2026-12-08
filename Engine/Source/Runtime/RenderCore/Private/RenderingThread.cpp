@@ -252,8 +252,6 @@ namespace Durin
 		GRenderingThread->Kill(true);
 		delete GRenderingThread;
 		GRenderingThread = nullptr;
-		WaitForOldFrames(RenderFrameFences, 0);
-		WaitForOldFrames(RHIFrameFences, 0);
 	}
 
 	auto IsRenderingThreadRunning() -> bool

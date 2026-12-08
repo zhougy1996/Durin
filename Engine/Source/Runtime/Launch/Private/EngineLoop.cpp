@@ -525,10 +525,7 @@ namespace Durin
 			ReleaseDStructDefaults();
 			CollectGarbage(EObjectFlags::NoFlags, false);
 
-			if (GRenderingThread)
-			{
-				FlushRenderingCommands();
-			}
+			FlushRenderingCommands();
 			IncrementalPurgeGarbage(false);
 			CollectGarbage(EObjectFlags::NoFlags);
 			CheckNoDeferredDestroyObjects("shutdown object destruction");
