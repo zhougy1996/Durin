@@ -1333,7 +1333,7 @@ namespace Durin
 		return Queue && Queue->IsAcceptingTasks();
 	}
 
-	auto IsProcessingGameThreadTasks() -> bool
+	static auto IsProcessingGameThreadTasks() -> bool
 	{
 		const auto* Owner = Private::GCurrentNamedThread;
 		if (!Owner || Owner->GetMainThread() != Tasks::ETaskThread::GameThread) return false;

@@ -233,7 +233,6 @@ namespace Durin
 	CORE_API auto InitializeGameThreadTaskExecutor(const FGameThreadTaskQueueConfig& Config = {}) -> bool;
 	// Snapshot of the published Game queue admission state.
 	CORE_API auto IsGameThreadAcceptingTasks() -> bool;
-	CORE_API auto IsProcessingGameThreadTasks() -> bool;
 	// Run ready tasks on the calling named thread's selected main or local queue. Return the number of entries removed, including previously claimed tasks. Ordered commands belong to the host loop.
 	CORE_API auto ProcessThreadUntilIdle(Tasks::ETaskThread Queue = Tasks::ETaskThread::GameThread) -> uint64;
 	CORE_API auto GetGameThreadTaskQueueDiagnostics() -> FGameThreadTaskQueueDiagnostics;

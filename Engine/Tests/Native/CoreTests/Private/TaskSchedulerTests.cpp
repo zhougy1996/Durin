@@ -1624,7 +1624,6 @@ namespace Durin
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
 		auto Pending = Tasks::Launch("Queued main task", [] {}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		auto Target = Tasks::Launch("Pump during direct claim", [&] {
-			EXPECT_TRUE(IsProcessingGameThreadTasks());
 			ProcessThreadUntilIdle();
 			EXPECT_TRUE(Pending.IsCompleted());
 		}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
