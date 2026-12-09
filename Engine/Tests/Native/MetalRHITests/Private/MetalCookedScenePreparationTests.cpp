@@ -1,3 +1,4 @@
+#include "Rendering/InstancedStaticMeshSceneProxy.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "SceneRenderQualification.h"
 #include "CoreGlobals.h"
@@ -100,7 +101,7 @@ namespace Durin
 			Instances->push_back({.Id = 1});
 			Instances->push_back({.Id = 2, .LocalToPrimitive = Math::TranslationMatrix(FVector3{0, 20, 0})});
 			ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*static_cast<FScene*>(Scene.get()), FPrimitiveComponentId(40003),
-				std::make_unique<FStaticMeshSceneProxy>(Geometry.get(), std::vector<FMaterialRenderProxyRef>{InstanceMaterial}, Instances),
+				std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(), std::vector<FMaterialRenderProxyRef>{InstanceMaterial}, Instances),
 				Math::TranslationMatrix(FVector3{100, -45, 2510})));
 			ASSERT_TRUE(FSceneInterfaceTestAccess::TryAddLightProxy(*static_cast<FScene*>(Scene.get()),
 				std::make_unique<FDirectionalLightSceneProxy>(FLightComponentId(40004), FDirectionalLightSceneData{.Intensity = 1, .AmbientIntensity = 0.2f})));

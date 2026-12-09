@@ -35,6 +35,7 @@
 #include "RendererModule.h"
 #include "RenderingThread.h"
 #include "Rendering/StaticMeshSceneProxy.h"
+#include "Rendering/InstancedStaticMeshSceneProxy.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "Renderers/SceneRenderPlan.h"
 #include "Renderers/SceneRendererProfiling.h"
@@ -1455,7 +1456,7 @@ namespace Durin
 						Instances->push_back({.Id = Index + 1, .LocalToPrimitive = Math::TranslationMatrix(Position)});
 					}
 					EXPECT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(Group == 0 ? 10001 : 10003),
-						std::make_unique<FStaticMeshSceneProxy>(Geometry.get(), std::vector<FMaterialRenderProxyRef>{
+						std::make_unique<FInstancedStaticMeshSceneProxy>(Geometry.get(), std::vector<FMaterialRenderProxyRef>{
 							(Group == 0 ? LitMaterial : MaskedMaterial)->GetRenderProxy()}, Instances), Math::TranslationMatrix(WorldShift)));
 				}
 				FlushRenderingCommands();

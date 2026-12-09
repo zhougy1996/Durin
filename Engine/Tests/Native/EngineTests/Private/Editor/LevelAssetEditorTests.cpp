@@ -237,7 +237,7 @@ namespace
 		auto UpdatePrimitiveMaterialBinding( FPrimitiveComponentId PrimitiveId, const FMaterialRenderProxyBindingUpdate& Update ) -> void override {}
 		auto UpdateMaterialParameterCollection( std::shared_ptr<const FMaterialParameterCollectionSnapshot> Snapshot) -> void override {}
 		auto UpdatePrimitiveCustomData(FPrimitiveComponentId Id, FPrimitiveCustomData Data) -> void override {}
-		auto UpdateStaticMeshRenderInstances(FPrimitiveComponentId Id, FStaticMeshRenderInstances Instances) -> void override {}
+		auto UpdateInstancedStaticMeshInstances(FPrimitiveComponentId Id, FStaticMeshRenderInstances Instances) -> void override {}
 		auto RemoveMaterialParameterCollection(FGuid CollectionId) -> void override {}
 		auto UpdateSplineMeshDynamicData( FPrimitiveComponentId PrimitiveId, FSplineMeshRenderDynamicData DynamicData ) -> void override {}
 	};

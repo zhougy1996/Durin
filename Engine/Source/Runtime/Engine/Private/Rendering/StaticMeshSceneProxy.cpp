@@ -1,8 +1,6 @@
 #include "Rendering/StaticMeshSceneProxy.h"
 #include "Rendering/StaticMeshBatchCollection.h"
-#include "Rendering/PrimitiveSceneTransform.h"
 #include "Materials/MaterialShaderMap.h"
-#include "InstanceUniformShaderParameters.h"
 
 #include "StaticMesh/StaticMeshResources.h"
 #include "Threading/RunnableThread.h"
@@ -11,51 +9,10 @@ namespace Durin
 {
 	FStaticMeshSceneProxy::FStaticMeshSceneProxy(
 		const FStaticMeshRenderData* InRenderData,
-		std::vector<FMaterialRenderProxyRef> InMaterialProxies, FStaticMeshRenderInstances InInstances)
+		std::vector<FMaterialRenderProxyRef> InMaterialProxies)
 		: RenderData(InRenderData)
 		, Materials(std::move(InMaterialProxies))
 	{
-		requiref(SetRenderInstances(std::move(InInstances)), "StaticMesh proxy requires valid render instances.");
-	}
-
-	auto FStaticMeshSceneProxy::SetRenderInstances(FStaticMeshRenderInstances InInstances) -> bool
-	{
-		if (InInstances && !ValidateStaticMeshRenderInstances(*InInstances)) return false;
-		Instances = std::move(InInstances);
-		InstanceSceneData.reset();
-		InstanceGroups = {};
-		if (Instances)
-		{
-			auto Snapshot = std::make_shared<FInstanceSceneDataBuffers>();
-			Snapshot->Instances.reserve(Instances->size());
-			for (const auto& Instance : *Instances)
-				Snapshot->Instances.push_back({{Instance.Id}, Instance.LocalToPrimitive,
-					RenderData ? RenderData->LocalBounds : FBox{}, Instance.CustomData});
-			InstanceSceneData = std::move(Snapshot);
-
-			std::vector<size_t> Indices;
-			Indices.reserve(Instances->size());
-			for (size_t Index = 0; Index < Instances->size(); ++Index) Indices.push_back(Index);
-			std::ranges::sort(Indices, {}, [&](size_t Index) { return (*Instances)[Index].Id; });
-
-			std::array<FMeshInstanceRuns, 2> Groups;
-			std::optional<bool> PreviousReversed;
-			for (size_t Index : Indices)
-			{
-				const auto& Instance = (*Instances)[Index];
-				if (!FPrimitiveSceneTransform(Instance.LocalToPrimitive).bValid) return true;
-				const bool bReversed = Math::LinearDeterminant(Instance.LocalToPrimitive) < 0.0;
-				auto& Group = Groups[bReversed];
-				if (Group.Runs.empty()) InstanceGroups[bReversed].Representative = Index;
-				if (PreviousReversed != bReversed) Group.Runs.push_back({{Instance.Id}, 0});
-				++Group.Runs.back().NumInstances;
-				++Group.NumInstances;
-				PreviousReversed = bReversed;
-			}
-			for (size_t Index = 0; Index < Groups.size(); ++Index)
-				if (Groups[Index].NumInstances) InstanceGroups[Index].Runs = std::make_shared<const FMeshInstanceRuns>(std::move(Groups[Index]));
-		}
-		return true;
 	}
 
 	auto FStaticMeshSceneProxy::GetRenderData() const -> const FStaticMeshRenderData*
@@ -72,15 +29,7 @@ namespace Durin
 
 	auto FStaticMeshSceneProxy::GetLocalBounds() const -> FBox
 	{
-		if (!RenderData) return {};
-		if (!Instances) return RenderData->LocalBounds;
-		FBox Bounds;
-		for (const auto& Instance : *Instances)
-		{
-			const auto Transformed = TransformPrimitiveBounds(RenderData->LocalBounds, Instance.LocalToPrimitive);
-			if (Transformed.bIsValid) { Bounds.AddPoint(Transformed.Min); Bounds.AddPoint(Transformed.Max); }
-		}
-		return Bounds;
+		return RenderData ? RenderData->LocalBounds : FBox{};
 	}
 
 	auto FStaticMeshSceneProxy::GetMaterialRenderProxy(uint32 SlotIndex) const
@@ -111,8 +60,12 @@ namespace Durin
 	auto FStaticMeshSceneProxy::CanBeOccluded() const -> bool
 	{
 		CheckRenderingThread();
-		if (typeid(*this) != typeid(FStaticMeshSceneProxy) || !RenderData) return false;
-		return RenderData->HasValidLODLayout() && std::ranges::all_of(RenderData->GetReferencedMaterialSlots_RenderThread(), [&](uint32 MaterialSlotIndex) {
+		return typeid(*this) == typeid(FStaticMeshSceneProxy) && HasStableOpaqueDepth_RenderThread();
+	}
+
+	auto FStaticMeshSceneProxy::HasStableOpaqueDepth_RenderThread() const -> bool
+	{
+		return RenderData && RenderData->HasValidLODLayout() && std::ranges::all_of(RenderData->GetReferencedMaterialSlots_RenderThread(), [&](uint32 MaterialSlotIndex) {
 			const auto& MaterialProxy = GetMaterialRenderProxy(MaterialSlotIndex);
 			return MaterialProxy && MaterialProxy->HasStableOpaqueDepth_RenderThread();
 		});
@@ -176,7 +129,7 @@ namespace Durin
 	auto FStaticMeshSceneProxy::DrawStaticElements(FStaticPrimitiveDrawInterface* PDI) const -> void
 	{
 		CheckRenderingThread();
-		if (Instances || !RenderData || !RenderData->HasValidLODLayout()) return;
+		if (!RenderData || !RenderData->HasValidLODLayout()) return;
 		for (uint32 LODIndex = 0; LODIndex < RenderData->LODResources.size(); ++LODIndex)
 		{
 			const auto& LOD = RenderData->LODResources[LODIndex];
@@ -198,43 +151,6 @@ namespace Durin
 	auto FStaticMeshSceneProxy::CollectMeshBatches(const FMeshCollectionContext& Context,
 		FMeshBatchCollector& Collector) const -> void
 	{
-		if (!Instances) return CollectStaticMeshAssetBatches(*this, RenderData, Context, Collector);
-		if (!RenderData) return;
-		if (Context.bAllowInstanceRanges && Context.PreparedLOD && Context.WorldBounds.bIsValid
-			&& Context.PreparedLOD->Selected < RenderData->LODResources.size()
-			&& std::ranges::any_of(InstanceGroups, [](const auto& Group) { return Group.Runs && Group.Runs->NumInstances > 1; }))
-		{
-			const auto& Geometry = RenderData->LODResources[Context.PreparedLOD->Selected].GeometryRecord;
-			if (Geometry && std::ranges::all_of(Geometry->GetElements(), [&](const auto& Section) {
-				const auto Material = QueryMeshMaterial_RenderThread(GetMaterialRenderProxy(Section.MaterialSlotIndex));
-				return Material.PlanningPassIdentity.ShaderMap.BlendMode == EMaterialBlendMode::Opaque
-					&& Material.PlanningPassIdentity.ShaderMap.ShadingModel != EMaterialShadingModel::SingleLayerWater
-					&& Section.Draw.bIndexed && Section.InstanceStreams.empty() && Section.Draw.InstanceCount == 1;
-			}))
-			{
-				for (const auto& Group : InstanceGroups)
-				{
-					if (!Group.Runs) continue;
-					const auto& Instance = (*Instances)[Group.Representative];
-					auto GroupContext = Context;
-					GroupContext.BatchId = Instance.Id;
-					GroupContext.InstanceSceneDataId = {Instance.Id};
-					GroupContext.LocalToWorld = Context.LocalToWorld * Instance.LocalToPrimitive;
-					GroupContext.InstanceRuns = Group.Runs;
-					CollectStaticMeshAssetBatches(*this, RenderData, GroupContext, Collector);
-				}
-				return;
-			}
-		}
-		for (const auto& Instance : *Instances)
-		{
-			auto InstanceContext = Context;
-			InstanceContext.BatchId = Instance.Id;
-			InstanceContext.InstanceSceneDataId = {Instance.Id};
-			InstanceContext.CustomInstanceData = Instance.CustomData;
-			InstanceContext.LocalToWorld = Context.LocalToWorld * Instance.LocalToPrimitive;
-			InstanceContext.WorldBounds = TransformPrimitiveBounds(RenderData->LocalBounds, InstanceContext.LocalToWorld);
-			CollectStaticMeshAssetBatches(*this, RenderData, InstanceContext, Collector);
-		}
+		CollectStaticMeshAssetBatches(*this, RenderData, Context, Collector);
 	}
 }

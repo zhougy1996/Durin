@@ -29,7 +29,7 @@ Component and instance values are transient.
 
 ## Stable StaticMesh instances
 
-`DStaticMeshComponent::SetRenderInstances` copies an immutable snapshot of at most
+`DInstancedStaticMeshComponent::SetRenderInstances` copies an immutable snapshot of at most
 4096 `FStaticMeshRenderInstance` records. Each record has a unique nonzero uint32
 `Id`, an invertible finite affine `LocalToPrimitive` transform, and 32 custom
 float channels. Invalid records reject the whole snapshot. The instance
@@ -37,14 +37,14 @@ transform composes after the component transform in local-to-world evaluation.
 
 `SetInstanceCustomData(Id, First, Values)` and `RemoveRenderInstance(Id)` address
 the stable ID, not the current vector index. Reordering a replacement snapshot
-preserves data association and render-cache identity. A non-null empty snapshot
-emits no geometry. `ClearRenderInstances()` restores the ordinary single-mesh
-behavior; its Instance channels are zero. Instance updates copy the bounded
-snapshot; this is not an incremental GPU-scene upload API.
+preserves data association and render-cache identity. `ClearRenderInstances()`
+publishes an empty snapshot, so the ISM emits zero instances. An ordinary static
+mesh has one implicit instance with zeroed instance channels. Instance updates
+copy the bounded snapshot before publishing it to the scene.
 
-StaticMesh proxies retain the snapshot and expose aggregate transformed local
-bounds. Ordered scene updates refresh those bounds and subsequent collection
-emits one batch per stable ID. Selected asset LOD, geometry records and materials
+An ISM scene proxy retains the snapshot and exposes aggregate transformed local
+bounds. Ordered scene updates refresh those bounds. Batch collection can group
+compatible instances into GPUScene runs. Selected asset LOD, geometry records and materials
 remain shared. LOD selection currently belongs to the aggregate component, not
 to independent per-instance distance selection. Instanced physics bodies,
 asset serialization and an instance-painting editor are outside this API.

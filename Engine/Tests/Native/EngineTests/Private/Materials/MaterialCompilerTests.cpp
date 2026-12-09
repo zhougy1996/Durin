@@ -31,6 +31,7 @@
 #include "Shader/ShaderDiagnostics.h"
 #include "NativeRHIBackendTestSupport.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Shader/IShaderBuildModule.h"
 #include "ShaderBuildTestSupport.h"
 
@@ -360,7 +361,7 @@ TEST(FMaterialCustomDataTests, NumericRangesAndStableInstanceSnapshotsAreAtomic)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	TStrongObjectPtr<DStaticMeshComponent> Component(NewObject<DStaticMeshComponent>());
+	TStrongObjectPtr<DInstancedStaticMeshComponent> Component(NewObject<DInstancedStaticMeshComponent>());
 	const std::array<float, 4> Values{1.f, 2.f, 3.f, 4.f};
 	ASSERT_TRUE(Component->SetCustomPrimitiveData(28, Values));
 	const auto Before = Component->GetCustomPrimitiveData();
@@ -392,7 +393,8 @@ TEST(FMaterialCustomDataTests, NumericRangesAndStableInstanceSnapshotsAreAtomic)
 	ASSERT_TRUE(Component->SetRenderInstances({}));
 	EXPECT_TRUE(Component->GetRenderInstances()->empty());
 	Component->ClearRenderInstances();
-	EXPECT_FALSE(Component->GetRenderInstances());
+	ASSERT_TRUE(Component->GetRenderInstances());
+	EXPECT_TRUE(Component->GetRenderInstances()->empty());
 }
 
 TEST(FMaterialCustomDataTests, TypedCrossSlotReadsCompileWithoutMaterialParameters)

@@ -1,18 +1,54 @@
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Rendering/InstancedStaticMeshSceneProxy.h"
+#include "Rendering/SceneInterface.h"
 #include "Serialization/Archive.h"
 
 namespace Durin
 {
 	DInstancedStaticMeshComponent::DInstancedStaticMeshComponent(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
+		, RenderInstances(std::make_shared<const std::vector<FStaticMeshRenderInstance>>())
 	{
-		Super::SetRenderInstances({});
 	}
+
+	auto DInstancedStaticMeshComponent::CreateStaticMeshSceneProxy(const FStaticMeshRenderData* RenderData,
+		std::vector<FMaterialRenderProxyRef> MaterialProxies) -> std::unique_ptr<FPrimitiveSceneProxy>
+	{
+		return std::make_unique<FInstancedStaticMeshSceneProxy>(RenderData, std::move(MaterialProxies), RenderInstances);
+	}
+
+	auto DInstancedStaticMeshComponent::PublishRenderInstances(std::span<const FStaticMeshRenderInstance> Instances) -> bool
+	{
+		if (!ValidateStaticMeshRenderInstances(Instances)) return false;
+		if (RenderInstances && std::ranges::equal(*RenderInstances, Instances)) return true;
+		RenderInstances = std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Instances.begin(), Instances.end());
+		if (IsRegistered() && GetRenderScene())
+			GetRenderScene()->UpdateInstancedStaticMeshInstances(GetPrimitiveComponentId(), RenderInstances);
+		return true;
+	}
+
+	auto DInstancedStaticMeshComponent::SetInstanceCustomData(uint32 Id, uint32 First, std::span<const float> Values) -> bool
+	{
+		if (!RenderInstances) return false;
+		auto Candidate = *RenderInstances;
+		const auto Found = std::ranges::find(Candidate, Id, &FStaticMeshRenderInstance::Id);
+		if (Found == Candidate.end() || !Found->CustomData.Set(First, Values)) return false;
+		return SetRenderInstances(Candidate);
+	}
+
+	auto DInstancedStaticMeshComponent::RemoveRenderInstance(uint32 Id) -> bool
+	{
+		if (!RenderInstances) return false;
+		auto Candidate = *RenderInstances;
+		if (std::erase_if(Candidate, [Id](const auto& Instance) { return Instance.Id == Id; }) == 0) return false;
+		return SetRenderInstances(Candidate);
+	}
+
 
 	auto DInstancedStaticMeshComponent::SetRenderInstances(std::span<const FStaticMeshRenderInstance> Instances) -> bool
 	{
 		const auto Previous = GetRenderInstances();
-		if (!Super::SetRenderInstances(Instances)) return false;
+		if (!PublishRenderInstances(Instances)) return false;
 		if (GetRenderInstances() == Previous) return true;
 		PerInstanceData.clear();
 		PerInstanceData.reserve(Instances.size());
@@ -62,7 +98,7 @@ namespace Durin
 			}
 			std::ranges::copy(Data.CustomData, Instance.CustomData.Values.begin());
 		}
-		if (!Super::SetRenderInstances(Instances))
+		if (!PublishRenderInstances(Instances))
 			Ar.SetError("Invalid instanced static mesh IDs, transforms or custom data.");
 	}
 }

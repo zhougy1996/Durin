@@ -4,6 +4,7 @@
 #include "SceneInfo.h"
 #include "SceneTestAccess.h"
 #include "Rendering/StaticMeshSceneProxy.h"
+#include "Rendering/InstancedStaticMeshSceneProxy.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Resources/RendererResourceCoordinator.h"
@@ -127,8 +128,17 @@ namespace Durin
 			FStaticMeshRenderData RenderData;
 			RenderData.LocalBounds = FBox(FVector3(-1.0), FVector3(1.0));
 			auto Add = [&](uint64 Id) {
-				FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId{Id},
-					std::make_unique<FStaticMeshSceneProxy>(&RenderData, std::vector<FMaterialRenderProxyRef>{}),
+				std::unique_ptr<FStaticMeshSceneProxy> Proxy;
+				if (Id == 1)
+				{
+					auto Initial = std::make_shared<const std::vector<FStaticMeshRenderInstance>>(
+						std::vector{FStaticMeshRenderInstance{.Id = 10}});
+					Proxy = std::make_unique<FInstancedStaticMeshSceneProxy>(
+						&RenderData, std::vector<FMaterialRenderProxyRef>{}, std::move(Initial));
+				}
+				else
+					Proxy = std::make_unique<FStaticMeshSceneProxy>(&RenderData, std::vector<FMaterialRenderProxyRef>{});
+				FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId{Id}, std::move(Proxy),
 					Math::TranslationMatrix(FVector3(1e12 + Id, 0.0, 0.0)), false);
 			};
 			std::array<FRHIGPUBufferReadback, 3> BufferReadbacks;
@@ -213,7 +223,7 @@ namespace Durin
 			auto Instances = std::make_shared<std::vector<FStaticMeshRenderInstance>>();
 			Instances->push_back({10, Math::TranslationMatrix(FVector3(7.0, 0.0, 0.0)), Custom});
 			Instances->push_back({20, FMatrix(1.0), {}});
-			Scene->UpdateStaticMeshRenderInstances(FPrimitiveComponentId{1}, Instances);
+			Scene->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId{1}, Instances);
 			Run(true); Run(false); Run(true, true); Run(false);
             FGPUSceneDynamicAllocation Dynamic;
             EnqueueRenderCommand("GPUSceneNativeUpload", [&](FRHICommandListImmediate&) {

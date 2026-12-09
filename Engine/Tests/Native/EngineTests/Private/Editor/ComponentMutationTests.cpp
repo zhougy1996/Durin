@@ -119,7 +119,7 @@ namespace
 		auto UpdateMaterialParameterCollection(std::shared_ptr<const FMaterialParameterCollectionSnapshot>) -> void override {}
 		auto RemoveMaterialParameterCollection(FGuid) -> void override {}
 		auto UpdatePrimitiveCustomData(FPrimitiveComponentId, FPrimitiveCustomData) -> void override {}
-		auto UpdateStaticMeshRenderInstances(FPrimitiveComponentId, FStaticMeshRenderInstances) -> void override {}
+		auto UpdateInstancedStaticMeshInstances(FPrimitiveComponentId, FStaticMeshRenderInstances) -> void override {}
 		auto UpdateSplineMeshDynamicData(FPrimitiveComponentId, FSplineMeshRenderDynamicData) -> void override {}
 		std::unordered_set<DPrimitiveComponent*> Primitives;
 		std::unordered_map<DLightComponent*, FVector3> Lights;

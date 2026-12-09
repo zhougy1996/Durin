@@ -9,7 +9,6 @@ namespace Durin
 {
 	struct FStaticMeshRenderData;
 	struct FMeshBatch;
-	struct FMeshInstanceRuns;
 
 	// Couples static-mesh render resources with ordered per-slot material bindings.
 	class FStaticMeshSceneProxy : public FPrimitiveSceneProxy
@@ -17,10 +16,7 @@ namespace Durin
 	public:
 		ENGINE_API explicit FStaticMeshSceneProxy(
 			const FStaticMeshRenderData* InRenderData,
-			std::vector<FMaterialRenderProxyRef> InMaterialProxies,
-			FStaticMeshRenderInstances InInstances = {});
-		ENGINE_API auto SetRenderInstances(FStaticMeshRenderInstances InInstances) -> bool;
-		auto GetInstanceSceneDataBuffers() const -> std::shared_ptr<const FInstanceSceneDataBuffers> override { return InstanceSceneData; }
+			std::vector<FMaterialRenderProxyRef> InMaterialProxies);
 
 		ENGINE_API auto GetRenderData() const -> const FStaticMeshRenderData*;
 		ENGINE_API auto DrawStaticElements(FStaticPrimitiveDrawInterface* PDI) const -> void override;
@@ -38,6 +34,9 @@ namespace Durin
 		ENGINE_API auto CollectMeshBatches(const FMeshCollectionContext& Context,
 			FMeshBatchCollector& Collector) const -> void override;
 
+	protected:
+		ENGINE_API auto HasStableOpaqueDepth_RenderThread() const -> bool;
+
 	private:
 		auto GetMeshElement(uint32 LODIndex, uint32 SectionIndex, FMeshBatch& OutMeshBatch) const -> void;
 		auto GetShadowMeshElement(uint32 LODIndex, FMeshBatch& OutMeshBatch) const -> bool;
@@ -46,14 +45,5 @@ namespace Durin
 		// component removes this proxy before the asset retires the render data.
 		const FStaticMeshRenderData* RenderData = nullptr;
 		std::vector<FMaterialRenderProxyRef> Materials;
-		struct FInstanceGroup
-		{
-			std::shared_ptr<const FMeshInstanceRuns> Runs;
-			size_t Representative = 0;
-		};
-		std::array<FInstanceGroup, 2> InstanceGroups;
-		FStaticMeshRenderInstances Instances;
-		std::shared_ptr<const FInstanceSceneDataBuffers> InstanceSceneData;
-
 	};
 }

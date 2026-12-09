@@ -11,6 +11,7 @@ namespace Durin
 	class DStaticMesh;
 	class DMaterialInterface;
 	class DBodySetup;
+	struct FStaticMeshRenderData;
 
 	// Binds a static mesh and per-slot materials to a render-scene primitive.
 	DCLASS()
@@ -21,11 +22,6 @@ namespace Durin
 		ENGINE_API explicit DStaticMeshComponent(const FObjectInitializer& ObjectInitializer);
 		ENGINE_API virtual auto SetStaticMesh(DStaticMesh* InStaticMesh) -> void;
 		ENGINE_API auto GetStaticMesh() const -> DStaticMesh*;
-		ENGINE_API virtual auto SetRenderInstances(std::span<const FStaticMeshRenderInstance> Instances) -> bool;
-		ENGINE_API auto SetInstanceCustomData(uint32 InstanceId, uint32 First, std::span<const float> Values) -> bool;
-		ENGINE_API auto RemoveRenderInstance(uint32 InstanceId) -> bool;
-		ENGINE_API virtual auto ClearRenderInstances() -> void;
-		auto GetRenderInstances() const -> FStaticMeshRenderInstances { return RenderInstances; }
 		// Refreshes render and physics consumers after transactional reference replacement.
 		ENGINE_API auto RefreshReloadedAssetBindings() -> void;
 		ENGINE_API auto GetBodySetup() const -> DBodySetup*;
@@ -39,6 +35,10 @@ namespace Durin
 		ENGINE_API auto PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError> override;
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
 
+	protected:
+		ENGINE_API virtual auto CreateStaticMeshSceneProxy(const FStaticMeshRenderData* RenderData,
+			std::vector<FMaterialRenderProxyRef> MaterialProxies) -> std::unique_ptr<FPrimitiveSceneProxy>;
+
 	private:
 		friend class FStaticMeshRenderStateRecreateContext;
 
@@ -48,7 +48,6 @@ namespace Durin
 
 		DPROPERTY(Category = "Static Mesh", Edit)
 		TObjectPtr<DStaticMesh> StaticMesh;
-		FStaticMeshRenderInstances RenderInstances;
 
 		friend class DStaticMesh;
 	};

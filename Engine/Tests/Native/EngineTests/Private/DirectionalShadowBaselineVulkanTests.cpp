@@ -20,6 +20,7 @@
 #include "LightSceneTestSupport.h"
 #include "LightSceneTestSupport.h"
 #include "Rendering/StaticMeshSceneProxy.h"
+#include "Rendering/InstancedStaticMeshSceneProxy.h"
 #include "GBufferContract.h"
 #include "HAL/PlatformLTS.h"
 #include "Materials/Material.h"
@@ -1932,11 +1933,11 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			return Instances;
 		};
 		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(1),
-			std::make_unique<FStaticMeshSceneProxy>(Wall.get(), WallBindings(), WallInstances(true)),
+			std::make_unique<FInstancedStaticMeshSceneProxy>(Wall.get(), WallBindings(), WallInstances(true)),
 			MakeTransform({.Translation = {0, 0.45, 0.7}, .Scale = {0.9, 0.40, 1}}));
 		FlushRenderingCommands();
 		CheckInPlaceChange("instance publication removes depth within the same bounds", [&] {
-			Scene->UpdateStaticMeshRenderInstances(FPrimitiveComponentId(1), WallInstances(false));
+			Scene->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1), WallInstances(false));
 			FlushRenderingCommands();
 		});
 		Place(1, {0, 0.45, 0.7}, {0.9, 0.40, 1});
@@ -2069,7 +2070,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 				Instances->push_back({Index + 1, MakeTransform({.Translation = Offset, .Scale = {0.02, 0.02, 1}})});
 			}
 			FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(Id),
-				std::make_unique<FStaticMeshSceneProxy>(Quad.get(), std::vector{Opaque}, Instances), Math::TranslationMatrix(Origin));
+				std::make_unique<FInstancedStaticMeshSceneProxy>(Quad.get(), std::vector{Opaque}, Instances), Math::TranslationMatrix(Origin));
 		};
 		PlaceInstances(2, 2, {0, 0.45, 0.35}, 0.04);
 		PlaceInstances(4, 64, {0, -0.65, 0.5}, 0.06);
@@ -2086,7 +2087,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 					Options.bEnableOcclusionHistory = false;
 					const auto All = Frame();
 					auto ExpectedIds = MainPrimitiveIds;
-					EXPECT_EQ(std::erase(ExpectedIds, 2u), 2u);
+					const bool bUsesInstanceRanges = CPUInstancing && GPUCulling;
+					EXPECT_EQ(std::erase(ExpectedIds, 2u), bUsesInstanceRanges ? 1u : 2u);
 					Options.bEnableOcclusionHistory = true;
 					ASSERT_TRUE(RequireReadyHistory());
 					EXPECT_EQ(Frame(), All);
@@ -2095,7 +2097,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 					const auto& Stats = GLastTelemetry.GBuffer;
 					EXPECT_EQ(Stats.GPUCullingIndirectDraws > 0, GPUCulling && !ForceFallback);
 					EXPECT_EQ(Stats.GPUCullingDispatchFailureViews > 0, ForceFallback);
-					if (!GPUCulling || ForceFallback)
+					if (bUsesInstanceRanges && ForceFallback)
+						EXPECT_EQ(GLastTelemetry.StaticMesh.NativeDrawSubmissions, ExpectedIds.size());
+					else if (!GPUCulling || ForceFallback)
 						EXPECT_EQ(GLastTelemetry.StaticMesh.NativeDrawSubmissions < ExpectedIds.size(), CPUInstancing);
 				}
 		Options.bEnableGPUCulling = false;
@@ -2104,7 +2108,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 			auto Layout = std::make_shared<std::vector<FStaticMeshRenderInstance>>();
 			for (double Y : {0.0, -0.9})
 				Layout->push_back({uint32(Layout->size() + 1), MakeTransform({.Translation = {0, Y, 0}, .Scale = {0.02, 0.02, 1}})});
-			Scene->UpdateStaticMeshRenderInstances(FPrimitiveComponentId(2), Layout);
+			Scene->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(2), Layout);
 			FlushRenderingCommands();
 		});
 		CheckVisiblePlateau();

@@ -18,6 +18,7 @@
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Rendering/StaticMeshBatchBinding.h"
 #include "Rendering/StaticMeshSceneProxy.h"
+#include "Rendering/InstancedStaticMeshSceneProxy.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "Backend/RHICompletionBackend.h"
 #include "DynamicRHI.h"
@@ -1839,7 +1840,7 @@ namespace
 		EXPECT_EQ(Run().UploadBytes, 0u);
 	}
 
-	TEST_F(FGPUSceneTests, StaticProxySnapshotHooksPreserveEmptyAndClearedSemantics)
+	TEST_F(FGPUSceneTests, InstancedProxyUpdatesPreserveTypedAndEmptySnapshots)
 	{
 		auto RenderData = std::make_unique<FStaticMeshRenderData>();
 		RenderData->LocalBounds = FBox(FVector3(-1.0), FVector3(1.0));
@@ -1849,12 +1850,21 @@ namespace
 		auto Instances = std::make_shared<std::vector<FStaticMeshRenderInstance>>();
 		Instances->push_back({20, Math::TranslationMatrix(FVector3(2.0, 0.0, 0.0)), {}});
 		Instances->push_back({10, FMatrix(1.0), {}});
-		(*Scene)->UpdateStaticMeshRenderInstances(FPrimitiveComponentId{1}, Instances);
-		Run(); EXPECT_EQ(Info().NumInstanceSceneDataEntries, 2u);
-		(*Scene)->UpdateStaticMeshRenderInstances(FPrimitiveComponentId{1}, std::make_shared<const std::vector<FStaticMeshRenderInstance>>());
+		(*Scene)->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId{1}, Instances);
+		EXPECT_EQ(Run().UploadBytes, 0u);
+		EXPECT_EQ(Info().NumInstanceSceneDataEntries, 1u);
+
+		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(**Scene, FPrimitiveComponentId{1},
+			std::make_unique<FInstancedStaticMeshSceneProxy>(RenderData.get(), std::vector<FMaterialRenderProxyRef>{}, nullptr), FMatrix(1.0));
 		Run(); EXPECT_EQ(Info().NumInstanceSceneDataEntries, 0u);
-		(*Scene)->UpdateStaticMeshRenderInstances(FPrimitiveComponentId{1}, {});
-		Run(); EXPECT_EQ(Info().NumInstanceSceneDataEntries, 1u);
+		(*Scene)->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId{1}, Instances);
+		Run(); EXPECT_EQ(Info().NumInstanceSceneDataEntries, 2u);
+		(*Scene)->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId{1}, std::make_shared<const std::vector<FStaticMeshRenderInstance>>());
+		Run(); EXPECT_EQ(Info().NumInstanceSceneDataEntries, 0u);
+		(*Scene)->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId{1}, Instances);
+		Run(); EXPECT_EQ(Info().NumInstanceSceneDataEntries, 2u);
+		(*Scene)->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId{1}, {});
+		Run(); EXPECT_EQ(Info().NumInstanceSceneDataEntries, 0u);
 		FSceneInterfaceTestAccess::RemovePrimitiveProxy(**Scene, FPrimitiveComponentId{1});
 		FlushRenderingCommands();
 	}

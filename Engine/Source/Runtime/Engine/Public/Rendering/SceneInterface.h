@@ -6,6 +6,7 @@
 #include "RHIFeatureLevel.h"
 #include "Misc/Guid.h"
 #include "Rendering/PrimitiveComponentId.h"
+#include "Rendering/InstancedStaticMeshRenderData.h"
 #include "Rendering/PrimitiveCustomData.h"
 
 namespace Durin
@@ -73,7 +74,7 @@ namespace Durin
 		virtual auto UpdateMaterialParameterCollection(
 			std::shared_ptr<const FMaterialParameterCollectionSnapshot> Snapshot) -> void = 0;
 		virtual auto UpdatePrimitiveCustomData(FPrimitiveComponentId Id, FPrimitiveCustomData Data) -> void = 0;
-		virtual auto UpdateStaticMeshRenderInstances(FPrimitiveComponentId Id, FStaticMeshRenderInstances Instances) -> void = 0;
+		virtual auto UpdateInstancedStaticMeshInstances(FPrimitiveComponentId Id, FStaticMeshRenderInstances Instances) -> void = 0;
 		virtual auto RemoveMaterialParameterCollection(FGuid CollectionId) -> void = 0;
 		// Immediate GameThread snapshot, ordered with proxy add/remove; not replayable async work.
 		virtual auto UpdateSplineMeshDynamicData(

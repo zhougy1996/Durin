@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/StaticMeshComponent.h"
+#include "Rendering/InstancedStaticMeshRenderData.h"
 #include "InstancedStaticMeshComponent.gen.h"
 
 namespace Durin
@@ -32,9 +33,20 @@ namespace Durin
 	public:
 		ENGINE_API explicit DInstancedStaticMeshComponent(const FObjectInitializer& ObjectInitializer);
 		ENGINE_API auto Serialize(FArchive& Ar) -> void override;
-		ENGINE_API auto SetRenderInstances(std::span<const FStaticMeshRenderInstance> Instances) -> bool override;
-		ENGINE_API auto ClearRenderInstances() -> void override;
+		ENGINE_API auto SetRenderInstances(std::span<const FStaticMeshRenderInstance> Instances) -> bool;
+		ENGINE_API auto SetInstanceCustomData(uint32 InstanceId, uint32 First, std::span<const float> Values) -> bool;
+		ENGINE_API auto RemoveRenderInstance(uint32 InstanceId) -> bool;
+		ENGINE_API auto ClearRenderInstances() -> void;
+		auto GetRenderInstances() const -> FStaticMeshRenderInstances { return RenderInstances; }
+
+	protected:
+		ENGINE_API auto CreateStaticMeshSceneProxy(const FStaticMeshRenderData* RenderData,
+			std::vector<FMaterialRenderProxyRef> MaterialProxies) -> std::unique_ptr<FPrimitiveSceneProxy> override;
+
 	private:
+		auto PublishRenderInstances(std::span<const FStaticMeshRenderInstance> Instances) -> bool;
+
+		FStaticMeshRenderInstances RenderInstances;
 		DPROPERTY()
 		std::vector<FInstancedStaticMeshInstance> PerInstanceData;
 	};

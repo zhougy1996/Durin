@@ -1,4 +1,5 @@
 #include "GPUScene.h"
+#include "Rendering/InstancedStaticMeshRenderData.h"
 #include "Renderers/GPUSceneRendering.h"
 #include "SceneInfo.h"
 #include "Rendering/PrimitiveSceneProxy.h"

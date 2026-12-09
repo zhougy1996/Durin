@@ -9,6 +9,7 @@
 #include "Components/VolumetricCloudComponent.h"
 #include "Engine/Actor.h"
 #include "Rendering/SplineMeshSceneProxy.h"
+#include "Rendering/InstancedStaticMeshSceneProxy.h"
 #include "Rendering/StaticMeshSceneProxy.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "StaticMesh/StaticMeshResources.h"
@@ -662,27 +663,32 @@ namespace Durin
 		});
 	}
 
-	auto FScene::UpdateStaticMeshRenderInstances(FPrimitiveComponentId Id, FStaticMeshRenderInstances Instances) -> void
+	auto FScene::UpdateInstancedStaticMeshInstances(FPrimitiveComponentId Id, FStaticMeshRenderInstances Instances) -> void
 	{
 		require(IsInGameThread());
-		RequireActive("UpdateStaticMeshRenderInstances");
+		RequireActive("UpdateInstancedStaticMeshInstances");
 		if (Instances && !ValidateStaticMeshRenderInstances(*Instances)) return;
-		EnqueueRenderCommand("UpdateStaticMeshRenderInstances", [this, Id, Instances = std::move(Instances)](FRHICommandListImmediate&) {
-			++HitProxyRevision;
-			if (const auto Found = PrimitiveInfosById.find(Id); Found != PrimitiveInfosById.end()
-				&& Found->second->GetKind() == EPrimitiveSceneProxyKind::StaticMesh)
+		EnqueueRenderCommand("UpdateInstancedStaticMeshInstances", [this, Id, Instances = std::move(Instances)](FRHICommandListImmediate&) {
+			const auto Found = PrimitiveInfosById.find(Id);
+			if (Found == PrimitiveInfosById.end()) return;
+			auto& Primitive = *Found->second;
+			auto* Proxy = dynamic_cast<FInstancedStaticMeshSceneProxy*>(&Primitive.GetProxy());
+			if (!Proxy || !Proxy->UpdateInstances_RenderThread(Instances)) return;
+
+			std::vector<uint64> LiveBatches;
+			if (Instances)
 			{
-				std::vector<uint64> LiveBatches;
-				if (Instances) for (const auto& Instance : *Instances) LiveBatches.push_back(Instance.Id);
-				Found->second->RetainPrimitiveUniformBuffers(LiveBatches);
-				static_cast<FStaticMeshSceneProxy&>(Found->second->GetProxy()).SetRenderInstances(Instances);
-				++OcclusionRevision;
-				InvalidateMeshPreparation();
-				Found->second->RefreshBounds();
-				Found->second->AddStaticMeshes();
-				Found->second->RequestStaticMeshUpdate();
-				Found->second->RequestGPUSceneUpdate(EGPUSceneDirtyState::InstanceData);
+				LiveBatches.reserve(Instances->size());
+				for (const auto& Instance : *Instances) LiveBatches.push_back(Instance.Id);
 			}
+			Primitive.RetainPrimitiveUniformBuffers(LiveBatches);
+			++HitProxyRevision;
+			++OcclusionRevision;
+			InvalidateMeshPreparation();
+			Primitive.RefreshBounds();
+			Primitive.AddStaticMeshes();
+			Primitive.RequestStaticMeshUpdate();
+			Primitive.RequestGPUSceneUpdate(EGPUSceneDirtyState::InstanceData);
 		});
 	}
 

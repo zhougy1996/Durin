@@ -360,6 +360,14 @@ groups, candidate/argument buffers or visibility readback. Graph construction
 consumes the frozen decision and never retries resource creation. Pass/context
 setup accepts admitted work only; it does not repeat requested/capability policy.
 
+The ISM component creates an `FInstancedStaticMeshSceneProxy` that inherits
+mesh resources, materials and LOD selection from `FStaticMeshSceneProxy`.
+The ISM proxy owns the instance snapshot, aggregate bounds and winding runs.
+Scene instance updates target that proxy, and GPUScene reads its snapshot
+through the primitive scene proxy interface. An empty ISM snapshot supplies
+zero instances. GPUScene supplies the implicit single instance for an
+ordinary static mesh.
+
 The deferred receiver can collect an opaque indexed ISM LOD as one mesh batch
 per winding when GPU culling and dynamic instancing are enabled. Its sections
 share a draw per compatible material and instance run set. The proxy prepares
