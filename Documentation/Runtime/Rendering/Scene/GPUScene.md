@@ -133,7 +133,7 @@ The consuming owner still reports terminal completion through `RegisterGraphUse`
 Each resolved view retains one scene-buffer/direct-ID domain, validated during
 `SetupMeshDrawCommands`; equivalent wrappers may share it, while conflicting
 attribute or direct-ID buffers reject preparation. Its
-`GetInstanceCullingDrawParams(Graph, DrawParams)` supplies the common `Scene`
+`GetInstanceCullingDrawParams(Graph, SceneUniformBuffer, DrawParams)` supplies the common `Scene`
 parameters plus optional direct/dynamic instance-ID buffers, preserving any
 culling-produced ID/indirect buffers and byte offsets in `DrawParams`.
 `FInstanceCullingDrawParams` is the shared dependency block for direct, instanced
@@ -304,8 +304,10 @@ command list; independent worker shadow recording owns separate lists.
 Views prepared for the same GPUScene snapshot in a family graph share one
 immutable scene uniform buffer through `SceneUniforms.GetBuffer(GraphBuilder)`.
 `FSceneRenderer` owns `SceneUniforms` for the family and registers itself in the
-graph blackboard. Standalone captures supply their own scene uniform owner for
-the capture graph. RDG owns the resulting uniform parameter storage.
+graph blackboard. Family preparation resolves the handle once and passes it to
+mesh pass setup through the resolved view resources. Standalone captures supply
+their own scene uniform handle for the capture graph. RDG owns the resulting
+uniform parameter storage.
 Each consuming pass declares its scene and selected ID streams. RDG enumerates
 the primitive, instance and payload SRVs and creates the resource-only RHI
 uniform buffer on first use. Each table
@@ -358,19 +360,39 @@ groups, candidate/argument buffers or visibility readback. Graph construction
 consumes the frozen decision and never retries resource creation. Pass/context
 setup accepts admitted work only; it does not repeat requested/capability policy.
 
-`FInstanceCullingManager` owns compute readiness and registered view snapshots;
-graphs/passes retain their contexts. Construction requires a resource coordinator
-for the manager and a manager for each context; these borrowed dependencies outlive
-their users. Resetting registered views does not invalidate pending contexts.
+The deferred receiver can collect an opaque indexed ISM LOD as one mesh batch
+per winding when GPU culling and dynamic instancing are enabled. Its sections
+share a draw per compatible material and instance run set. The proxy prepares
+these runs from stable instance IDs when the instance snapshot changes. GPUScene
+resolves the beginning of each run in the current allocation. Draw preparation
+consumes those ranges together with the per-submission ID stream used by direct
+fallback. LODs with other material routes or native instance streams use
+individual batch collection.
+
+The render graph allocates one `FInstanceCullingManager` before `InitViews`.
+The manager borrows the renderer's `SceneUniforms` and the graph's prepared
+compute state. `InitViews` registers eligible views and passes their IDs to
+GBuffer. Resource-only preparation checks shaders and precaches the pipeline
+through the same preparation code without creating a manager. Graph passes
+retain their contexts through recording.
 Setup validates scene IDs and admits complete consecutive runs by effective
 command, scene buffers, bindings and bias. Intervening incompatible
 commands split runs; a context rejects foreign scene-buffer domains.
 
-`BuildRenderingCommands` declares graph-owned candidate, visible-ID and argument
-buffers plus the scene-data compute read. Each candidate is an eight-byte
-Instance-ID/argument-index pair, without copied transforms or bounds. Compute
-decodes the 18-float4 instance ABI and high/low origins. Pass draw parameters
-publish ID and argument ranges; counted frame/graph owners retain their resources.
+GBuffer queues admitted culling contexts during family graph setup.
+`EndDeferredCulling` merges compatible work before the raster passes declare
+their input ranges. A batch uses one instance-data buffer and one queue policy
+and shares its run, workgroup, visible-ID and indirect-argument buffers. Each
+draw consumes its own indirect-argument range and visible-ID offset. Single
+contexts use the same compute shader and buffer layout.
+
+Each eight-byte run records a first GPUScene instance, a view-local candidate
+offset and an argument index. The CPU coalesces adjacent ranges for the same
+argument and records the runs intersecting each 64-lane workgroup. The shader
+finds the run for its lane and derives the instance ID by adding the lane's
+offset within the run. It then decodes the 18-float4 instance ABI and high/low
+origins for culling. Per-view telemetry counts logical candidates separately
+from the run, workgroup and output buffer bytes.
 
 Statistics distinguish policy-disabled, unsupported, resources-unavailable,
 no-eligible-group and dispatch-failure views. GPUCullingDirectDraws counts actual

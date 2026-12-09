@@ -540,7 +540,7 @@ namespace
 			FResolvedStaticMeshView View; View.GPUSceneBuffers = Set; View.DynamicInstancingInstanceIds = Set->InstanceIds;
 			FSceneUniformBuffer SceneUniforms;
 			SceneUniforms.Set(FGPUSceneResourceParameters::Register(Graph, Set->SceneData, 0, 0, 0));
-			FInstanceCullingDrawParams Shared{.Scene = SceneUniforms.GetBuffer(Graph)};
+			const auto Shared = SceneUniforms.GetBuffer(Graph);
 			const auto First = View.GetInstanceCullingDrawParams(Graph, Shared);
 			const auto Again = SceneUniforms.GetBuffer(Graph);
 			ASSERT_TRUE(First.Scene->GPUScenePrimitiveSceneData); ASSERT_TRUE(First.InstanceIds[First.Direct]->GPUSceneInstanceIds->Buffer);
@@ -561,8 +561,8 @@ namespace
 			Conflict.RegisterExternalBuffer(Set->InstanceIds, "ConflictingRead", ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead);
 			FSceneUniformBuffer ConflictUniforms;
 			ConflictUniforms.Set(FGPUSceneResourceParameters::Register(Conflict, Set->SceneData, 0, 0, 0));
-			FInstanceCullingDrawParams ConflictBindings{.Scene = ConflictUniforms.GetBuffer(Conflict)};
-			EXPECT_DEATH((void)View.GetInstanceCullingDrawParams(Conflict, ConflictBindings), "external contract conflict");
+			const auto ConflictBinding = ConflictUniforms.GetBuffer(Conflict);
+			EXPECT_DEATH((void)View.GetInstanceCullingDrawParams(Conflict, ConflictBinding), "external contract conflict");
 		});
 		FlushRenderingCommands();
 	}
@@ -597,8 +597,9 @@ namespace
 				SecondView.GPUSceneBuffers = Second;
 				FSceneUniformBuffer SceneUniforms;
 				SceneUniforms.Set(GPU->GetShaderParameters(Graph));
-				const auto FirstDraw = FirstView.GetInstanceCullingDrawParams(Graph, {.Scene = SceneUniforms.GetBuffer(Graph)});
-				const auto SecondDraw = SecondView.GetInstanceCullingDrawParams(Graph, {.Scene = SceneUniforms.GetBuffer(Graph)});
+				const auto SceneUniformBuffer = SceneUniforms.GetBuffer(Graph);
+				const auto FirstDraw = FirstView.GetInstanceCullingDrawParams(Graph, SceneUniformBuffer);
+				const auto SecondDraw = SecondView.GetInstanceCullingDrawParams(Graph, SceneUniformBuffer);
 				ASSERT_TRUE(FirstDraw.Scene.operator->());
 				EXPECT_TRUE(Graph.ContainsUniformBuffer(FirstDraw.Scene.operator->()));
 				EXPECT_EQ(FirstDraw.Scene.operator->(), SecondDraw.Scene.operator->());
@@ -881,7 +882,9 @@ namespace
             EXPECT_FALSE(Pass.Draw(Executor.GetImmediateCommandList(), 2, 1, {}, nullptr, &SubsetStats).bComplete);
             EXPECT_TRUE(Pass.Draw(Executor.GetImmediateCommandList(), 2, 0).bComplete);
             EXPECT_EQ(SubsetStats.DrawData.size(), 1u);
-            FInstanceCullingManager Manager;
+            FSceneUniformBuffer SceneUniforms;
+            FInstanceCullingResources CullingResources;
+            FInstanceCullingManager Manager(SceneUniforms, CullingResources);
             auto Context = Manager.CreateContext(Manager.RegisterView(FSceneView{}), {});
             FMeshDrawCommandPassStats CullingStats;
             auto CullingCommands = FMeshCommandOneFrameArray(Pass.GetMeshDrawCommands().begin(), Pass.GetMeshDrawCommands().end());
@@ -1558,7 +1561,9 @@ namespace
             const auto& Group = Pass.GetMeshDrawCommands()[1];
             EXPECT_EQ(Group.SourceDrawIndex, 2u); EXPECT_EQ(Group.NumInstances, 4u);
             EXPECT_EQ(Group.NumSourceDraws, 4u);
-			FInstanceCullingManager Manager;
+			FSceneUniformBuffer SceneUniforms;
+			FInstanceCullingResources CullingResources;
+			FInstanceCullingManager Manager(SceneUniforms, CullingResources);
 			auto Culling = Manager.CreateContext(Manager.RegisterView(FSceneView{}), Pipeline.GetPassKey());
 			FInstanceCullingAdmissionDiagnostics Diagnostics;
 			auto CullingCommands = FMeshCommandOneFrameArray(Pass.GetMeshDrawCommands().begin(), Pass.GetMeshDrawCommands().end());
@@ -1727,7 +1732,9 @@ namespace
                 AddTestMeshDrawCommand(*Resolved.DrawCommandStorage, Resolved.GetMeshDrawCommandPass({EMeshPipelinePass::GBuffer}), Command, Index);
             }
             ASSERT_TRUE(SetupMeshDrawCommands(Executor.GetImmediateCommandList(), Prepared, Resolved, false));
-            FInstanceCullingManager Manager;
+            FSceneUniformBuffer SceneUniforms;
+            FInstanceCullingResources CullingResources;
+            FInstanceCullingManager Manager(SceneUniforms, CullingResources);
             FSceneView View;
             const auto FirstView = Manager.RegisterView(View);
             View.ViewLocation = FVector3(1099511627776.0, 0.0, 0.0);
@@ -1743,9 +1750,11 @@ namespace
                 EXPECT_TRUE(Context->SetupDrawCommands(Commands, Sources));
                 Sources.clear(); TemporaryOwner.reset();
                 EXPECT_TRUE(PreparationLife.expired()); // Only submission leases survive Setup, not preparation records.
-                EXPECT_EQ(Context->GetCandidates().size(), 128u);
-                EXPECT_EQ(Context->GetCandidates()[0].InstanceId, 0u);
-                EXPECT_EQ(Context->GetCandidates()[64].InstanceId, 64u);
+                EXPECT_EQ(Context->GetCandidateCount(), 128u);
+                EXPECT_EQ(Context->GetRuns().size(), 2u);
+                EXPECT_EQ(Context->GetRuns()[0].FirstInstance, 0u);
+                EXPECT_EQ(Context->GetRuns()[1].FirstInstance, 64u);
+                EXPECT_EQ(Context->GetRuns()[1].GetFirstCandidate(), 64u);
                 return Context;
             };
             auto First = MakeContext(FirstView), Second = MakeContext(SecondView);
@@ -1753,17 +1762,17 @@ namespace
             // Abandon a built graph. Neither view publishes an executable indirect list.
             {
                 FRDGBuilder Abandoned;
-                First->BuildRenderingCommands(Abandoned, Executor.GetImmediateCommandList(), FirstTelemetry, true, false, EGPUCullingFailure::CommandAdmission);
+                First->BuildRenderingCommands(Abandoned, FirstTelemetry, true, false, EGPUCullingFailure::CommandAdmission);
             }
             EXPECT_FALSE(First->IsCullingDispatched()); EXPECT_FALSE(Second->IsCullingDispatched());
-            EXPECT_EQ(FirstTelemetry.GPUCullingBufferBytes, 128u * 12u + 2u * 20u);
+            EXPECT_EQ(FirstTelemetry.GPUCullingBufferBytes, 128u * sizeof(uint32) + 2u * (sizeof(FInstanceCullingRun) + 16u + sizeof(FRHIDrawIndexedIndirectArguments)));
             EXPECT_GT(FirstTelemetry.GPUCullingSceneCapacityBytes, 0u);
             EXPECT_EQ(FirstTelemetry.GPUCullingStandaloneSceneCapacityBytes, 0u);
             RHI.EnableIndependentComputeForCompilation();
             {
                 FRDGBuilder Rejected; Rejected.Configure({.bEnableAsyncCompute = true});
                 Rejected.BeginCapture();
-                const auto Params = Second->BuildRenderingCommands(Rejected, Executor.GetImmediateCommandList(), SecondTelemetry, true, false, EGPUCullingFailure::CommandAdmission);
+                const auto Params = Second->BuildRenderingCommands(Rejected, SecondTelemetry, true, false, EGPUCullingFailure::CommandAdmission);
                 auto Reads = Rejected.AllocParameters<FInstanceCullingDrawParams>();
                 Reads->InstanceIds = Params.InstanceIds;
                 Reads->DrawIndirectArgsBuffer = Params.DrawIndirectArgsBuffer;
@@ -1788,7 +1797,7 @@ namespace
                 auto CompileRejected = MakeContext(FirstView);
                 FInstanceCullingTelemetry Telemetry;
                 FRDGBuilder Graph;
-                CompileRejected->BuildRenderingCommands(Graph, Executor.GetImmediateCommandList(), Telemetry, false, false, EGPUCullingFailure::CommandAdmission);
+                CompileRejected->BuildRenderingCommands(Graph, Telemetry, false, false, EGPUCullingFailure::CommandAdmission);
                 FRDGBudget Budget; Budget.MaxPasses = 0; Graph.Configure({.Budget = Budget});
                 EXPECT_FALSE(FRDGBuilderTestAccessor::Compile(Graph));
                 EXPECT_FALSE(Graph.GetGPUCompletion()); EXPECT_FALSE(CompileRejected->IsCullingDispatched());
@@ -1797,7 +1806,7 @@ namespace
             FInstanceCullingTelemetry RetryTelemetry;
             {
                 FRDGBuilder Graph;
-                Retry->BuildRenderingCommands(Graph, Executor.GetImmediateCommandList(), RetryTelemetry, false, false, EGPUCullingFailure::CommandAdmission);
+                Retry->BuildRenderingCommands(Graph, RetryTelemetry, false, false, EGPUCullingFailure::CommandAdmission);
                 Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
 
                 Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);

@@ -288,11 +288,12 @@ namespace Durin::RendererPrivate
 			if (!Primitive || !Draw.Command || Draw.ResolvedIndex >= Sources.size()) continue;
 			auto& Source = Sources[Draw.ResolvedIndex];
 			if (Draw.PrimitiveIndex < Resolved.GPUScenePrimitives.size()) Source.SceneData = Resolved.GPUScenePrimitives[Draw.PrimitiveIndex];
-			Source.bSupportsDynamicInstancing = Index < Prepared.Opaque.size() + Prepared.Masked.size()
+			const bool bCanUseInstanceIds = Index < Prepared.Opaque.size() + Prepared.Masked.size()
 				&& Primitive->VertexDomain == EVertexDeformationDomain::Local && Draw.Command->Geometry.InstanceCount == 1
 				&& Primitive->CollectedBinding && std::ranges::none_of(Primitive->CollectedBinding->DeclarationElements,
 					[](const auto& Element) { return Element.InputRate == FRHIVertexElementIdentity::EInputRate::Instance; });
-			Source.bSupportsInstanceCulling = Source.bSupportsDynamicInstancing && Draw.Command->Geometry.bIndexed
+			Source.bSupportsDynamicInstancing = bCanUseInstanceIds && Source.SceneData.RangeInstanceCount == 0;
+			Source.bSupportsInstanceCulling = bCanUseInstanceIds && Draw.Command->Geometry.bIndexed
 				&& (Pass.Pass != EMeshPipelinePass::GBuffer || Draw.Command->bSupportsGBuffer) && Primitive->WorldBounds.bIsValid
 				&& Math::IsFinite(Primitive->WorldBounds.Min) && Math::IsFinite(Primitive->WorldBounds.Max);
 		}
@@ -431,6 +432,7 @@ namespace Durin::RendererPrivate
 					|| (Pass == EMeshPipelinePass::SingleLayerWaterDepth && Qualification->RejectWaterDepthPrimitive == Primitive->PrimitiveId.Value)
 					|| (Pass == EMeshPipelinePass::SingleLayerWater && Qualification->RejectWaterShadingPrimitive == Primitive->PrimitiveId.Value)))
 					Item.bSourceReady = false;
+				Item.NumInstances = Sources[Item.SourceDrawIndex].SceneData.RangeInstanceCount;
 				if (const auto& Owner = Sources[Item.SourceDrawIndex].SceneData.Buffers; Owner
 					&& std::ranges::find(Target.SceneDataOwners, Owner) == Target.SceneDataOwners.end()) Target.SceneDataOwners.push_back(Owner);
 			}

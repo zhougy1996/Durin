@@ -9,6 +9,7 @@ namespace Durin
 {
 	struct FStaticMeshRenderData;
 	struct FMeshBatch;
+	struct FMeshInstanceRuns;
 
 	// Couples static-mesh render resources with ordered per-slot material bindings.
 	class FStaticMeshSceneProxy : public FPrimitiveSceneProxy
@@ -45,6 +46,12 @@ namespace Durin
 		// component removes this proxy before the asset retires the render data.
 		const FStaticMeshRenderData* RenderData = nullptr;
 		std::vector<FMaterialRenderProxyRef> Materials;
+		struct FInstanceGroup
+		{
+			std::shared_ptr<const FMeshInstanceRuns> Runs;
+			size_t Representative = 0;
+		};
+		std::array<FInstanceGroup, 2> InstanceGroups;
 		FStaticMeshRenderInstances Instances;
 		std::shared_ptr<const FInstanceSceneDataBuffers> InstanceSceneData;
 

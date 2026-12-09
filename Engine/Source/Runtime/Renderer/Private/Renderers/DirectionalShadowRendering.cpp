@@ -57,7 +57,8 @@ namespace Durin
 		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 		{
 			auto P = Graph.AllocParameters<FDirectionalShadowPassResources>();
-			P->InstanceCulling = Resolved->StaticMeshes[Cascade].GetInstanceCullingDrawParams(Graph);
+			P->InstanceCulling = Resolved->StaticMeshes[Cascade].GetInstanceCullingDrawParams(
+				Graph, Inputs.Resolved.SceneUniformBuffer);
 			P->RenderTargets.DepthStencil = {Array, {ERHITextureAspect::Depth, 0, 1, Cascade, 1}, ERHIRenderTargetLoadAction::Clear};
 			const auto Name = std::format("Scene.DirectionalShadow.Cascade{}", Cascade);
 			auto Record = [Params = &P.Get(), Resolution = static_cast<float>(Target->GetSizeX()), Counts, Cascade,

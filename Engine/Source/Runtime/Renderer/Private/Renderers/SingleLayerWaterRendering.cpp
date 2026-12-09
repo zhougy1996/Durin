@@ -287,7 +287,7 @@ namespace Durin
 		(void)AddFullscreenPass(Graph, "Water.Snapshot", Snapshot,
 			Geometry, *Resolved.WaterSnapshot, View.ViewRect);
 
-		const auto InstanceCulling = Meshes.GetInstanceCullingDrawParams(Graph);
+		const auto InstanceCulling = Meshes.GetInstanceCullingDrawParams(Graph, Resolved.SceneUniformBuffer);
 		auto Depth = Graph.AllocParameters<FWaterDepthParameters>();
 		Depth->InstanceCulling = InstanceCulling;
 		Depth->RenderTargets.DepthStencil = {Base.Depth, DepthRange};

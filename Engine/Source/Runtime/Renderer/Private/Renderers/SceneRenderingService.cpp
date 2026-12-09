@@ -174,7 +174,6 @@ namespace Durin
 		FUniformBuffer::ReleaseRHIForAllResources();
 		DirectionalShadowRenderer.ReleaseResources_RenderThread();
 		GBufferRenderer.ReleaseResources_RenderThread();
-		InstanceCullingManager.ReleaseResources_RenderThread();
 		GBufferDebugRenderer.ReleaseResources_RenderThread();
 		DeferredDirectionalLightingRenderer.ReleaseResources_RenderThread();
 		GroundTruthAmbientOcclusionRenderer.ReleaseResources_RenderThread();

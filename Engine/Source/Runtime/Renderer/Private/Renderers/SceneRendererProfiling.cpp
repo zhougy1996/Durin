@@ -26,6 +26,7 @@ namespace Durin
 		std::atomic<FSceneRenderGraphCaptureSink> GSceneRenderGraphCaptureSink = nullptr;
 		std::atomic<FSceneGraphStatisticsSink> GSceneGraphStatisticsSink = nullptr;
 		std::atomic<FSceneGraphAuthoringTimingSink> GSceneGraphAuthoringTimingSink = nullptr;
+		std::atomic<FSceneGraphAuthoringTimingSink> GSceneInitViewsTimingSink = nullptr;
 	}
 
 	auto FRendererQualificationPolicy::ApplyPreparationPending(EScenePreparationPending Feature) const -> bool
@@ -186,6 +187,16 @@ namespace Durin
 	auto GetSceneGraphAuthoringTimingSink() -> FSceneGraphAuthoringTimingSink
 	{
 		return GSceneGraphAuthoringTimingSink.load(std::memory_order_acquire);
+	}
+
+	auto SetSceneInitViewsTimingSink(FSceneGraphAuthoringTimingSink Sink) -> void
+	{
+		GSceneInitViewsTimingSink.store(Sink, std::memory_order_release);
+	}
+
+	auto GetSceneInitViewsTimingSink() -> FSceneGraphAuthoringTimingSink
+	{
+		return GSceneInitViewsTimingSink.load(std::memory_order_acquire);
 	}
 
 	auto HasSceneRenderGraphCaptureSink() -> bool

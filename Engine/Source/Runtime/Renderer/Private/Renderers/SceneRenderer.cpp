@@ -106,7 +106,7 @@ namespace Durin
 		});
 	}
 
-	auto FSceneRenderer::Render(FRDGBuilder& Graph, FRHICommandListImmediate& Commands) -> bool
+	auto FSceneRenderer::Render(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FInstanceCullingManager& InstanceCullingManager) -> bool
 	{
 		if (!FamilyPipelineState.SceneColorRoute) return false;
 		const auto AuthoringSink = GetSceneGraphAuthoringTimingSink();
@@ -116,6 +116,7 @@ namespace Durin
 		require(!Context.SceneRenderer);
 		Context.SceneRenderer = this;
 		if (Scene) SceneUniforms.Set(Scene->GPUScene->GetShaderParameters(Graph));
+		const auto SceneUniformBuffer = InstanceCullingManager.SceneUniforms.GetBuffer(Graph);
 		ConfigureGraph(Graph);
 		SceneTextures = CreateSceneTextures(Graph, {Output.GetSizeX(), Output.GetSizeY()});
 		if (FamilyPipelineState.bFamilyOutput && !Service.PostProcessRenderer.AddFamilyClearPass(Graph, Commands, Views, SceneTextures.Color, SceneTextures.Depth))
@@ -127,16 +128,25 @@ namespace Durin
 		FGBufferFamilyLayout GBufferLayout;
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
-			const auto& View = Views[Index];
+			auto& View = Views[Index];
+			View.Resolved.Scene.SceneUniformBuffer = SceneUniformBuffer;
 			check(View.Logical.PreparedView.has_value());
 			if (View.PipelineState.bNeedsGBuffer)
+			{
 				GBufferLayout.AddView(Index, View.Logical.PreparedView->Receiver.StaticMeshes.GBufferLayout);
+				if (View.Logical.Qualification.RasterFailure != ESceneRasterFailure::GBuffer)
+					QueueGBufferInstanceCulling(InstanceCullingManager, View.Logical.PreparedView->Receiver, View.Resolved.Scene,
+						View.Observation.Telemetry.View.GBuffer, Family.Options.bEnableAsyncCompute,
+						View.Observation.MeshDrawCommandStats.CollectGPUVisibilityStats(), View.Logical.Qualification.GPUCullingFailure);
+			}
 		}
 		if (const auto Layout = GBufferLayout.GetLayout())
 		{
 			if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope({});
 			SceneTextures.GBuffer = CreateGBufferTextures(Graph, SceneTextures.Extent, *Layout);
 		}
+
+		InstanceCullingManager.EndDeferredCulling(Graph);
 
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
@@ -171,7 +181,8 @@ namespace Durin
 		return true;
 	}
 
-	auto FSceneRenderer::AddBasePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View, const std::optional<FGBufferViewBindings>& Bindings) -> void
+	auto FSceneRenderer::AddBasePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
+		const std::optional<FGBufferViewBindings>& Bindings) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ComposeBasePass");
 		const auto& Logical = View.Logical;
@@ -198,12 +209,10 @@ namespace Durin
 		View.GBufferOutput = AddGBufferPasses(Graph, Commands, { .View = View,
 			.Receiver = PreparedView.Receiver,
 			.Resolved = Resolved.Scene, .Telemetry = Telemetry,
-			.CullingManager = Service.InstanceCullingManager,
 			.StaticMeshes = Service.StaticMeshRenderer,
 			.MeshDrawCommandStats = View.Observation.MeshDrawCommandStats,
 			.SceneTextures = SceneTextures, .bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,
 			.GBuffer = Bindings, .DebugRenderer = Service.GBufferDebugRenderer, .Options = Options,
-			.Failure = Logical.Qualification.GPUCullingFailure,
 			.bFailDebugUniform = Logical.Qualification.bFailGBufferDebugUniform,
 			.bIsolatedDeferred = Logical.Requirements.bIsolatedDeferred});
 		if (PreparedView.OcclusionFeedback && View.Transaction.ViewState)

@@ -114,6 +114,7 @@ namespace Durin
 	struct FStaticMeshPreparationCache
 	{
 		FMeshDrawDescriptionCache* Commands = nullptr;
+		bool bAllowInstanceRanges = false;
 		struct FStaticBatchSnapshot
 		{
 			FMeshBatch Batch;
@@ -191,6 +192,7 @@ namespace Durin
 		EPrimitiveIdMode PrimitiveIdMode = EPrimitiveIdMode::PrimID_DynamicPrimitiveShaderData;
 		FPersistentPrimitiveIndex PersistentPrimitiveIndex;
 		FPrimitiveInstanceId InstanceSceneDataId;
+		std::shared_ptr<const FMeshInstanceRuns> InstanceRuns;
 		uint32 RequestedLODIndex = 0;
 		uint32 SelectedLODIndex = 0;
 		EVertexDeformationDomain VertexDomain = EVertexDeformationDomain::Local;
@@ -428,7 +430,9 @@ namespace Durin
 		std::array<size_t, 2> GBufferSkippedSources{};
 		std::vector<uint8> GBufferSourceFamilies;
 		RendererPrivate::FMeshDrawCommandPassStats* GBufferPassStats = nullptr;
-		RENDERER_API auto GetInstanceCullingDrawParams(FRDGBuilder& Graph, FInstanceCullingDrawParams Parameters = {}) const -> FInstanceCullingDrawParams;
+		RENDERER_API auto GetInstanceCullingDrawParams(FRDGBuilder& Graph,
+			TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer,
+			FInstanceCullingDrawParams Parameters = {}) const -> FInstanceCullingDrawParams;
 		FGPUScene* GPUScene = nullptr;
 		std::shared_ptr<FGPUSceneDynamicContext> GPUSceneDynamicContext;
 		std::vector<FGPUScenePrimitiveData> GPUScenePrimitives;

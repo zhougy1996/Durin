@@ -27,7 +27,8 @@ namespace Durin
 	{
 		if (!Inputs.bDeferredSceneColor) return;
 		auto Parameters = Graph.AllocParameters<FSceneColorPassResources>();
-		Parameters->InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(Graph);
+		Parameters->InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(
+			Graph, Inputs.Resolved.SceneUniformBuffer);
 		Parameters->LocalLights = GetMeshLocalLightsSRV(Graph, Inputs.Resolved,
 			{RendererPrivate::EMeshPipelinePass::SortedTranslucency});
 		Parameters->RenderTargets[0] = {

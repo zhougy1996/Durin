@@ -12,6 +12,7 @@ namespace Durin
 {
 	class FGPUSceneDynamicContext;
 	class FGPUScenePrimitiveCollector;
+	struct FMeshInstanceRuns;
 	// Owned by the author of a single scene graph, including standalone captures.
 	class FSceneUniformBuffer
 	{
@@ -35,11 +36,18 @@ namespace Durin
 		bool bStandaloneScene = false;
 		RENDERER_API auto GetShaderParameters() const -> FGPUSceneShaderParameters;
 	};
+	struct FGPUSceneInstanceRange
+	{
+		uint32 FirstInstance;
+		uint32 NumInstances;
+	};
 	struct FGPUScenePrimitiveData
 	{
 		std::shared_ptr<const FGPUSceneBufferSet> Buffers;
 		uint32 InstanceId = INDEX_NONE_U32;
 		uint32 InstanceIdOffset = 0;
+		std::vector<FGPUSceneInstanceRange> InstanceRanges;
+		uint32 RangeInstanceCount = 0;
 	};
 	// Immutable logical record identity. Sharing this record explicitly reuses its allocation.
 	struct FGPUSceneDynamicPrimitiveData
@@ -56,7 +64,8 @@ namespace Durin
 		FGPUScenePrimitiveCollector(const FGPUScenePrimitiveCollector&) = delete;
 		auto operator=(const FGPUScenePrimitiveCollector&) -> FGPUScenePrimitiveCollector& = delete;
 		RENDERER_API auto Add(std::shared_ptr<const FGPUSceneDynamicPrimitiveData> MeshBatchData, uint32 NumInstances = 1) -> uint32;
-		RENDERER_API auto Add(FPersistentPrimitiveIndex PrimitiveIndex, FPrimitiveInstanceId InstanceId, uint32 NumInstances = 1) -> uint32;
+		RENDERER_API auto Add(FPersistentPrimitiveIndex PrimitiveIndex, FPrimitiveInstanceId InstanceId, uint32 NumInstances = 1,
+			std::shared_ptr<const FMeshInstanceRuns> Runs = {}) -> uint32;
 		RENDERER_API auto Commit() -> bool;
 		RENDERER_API auto GetPrimitiveData(uint32 PrimitiveIndex) const -> const FGPUScenePrimitiveData&;
 		auto Num() const -> size_t { return Primitives.size(); }
@@ -68,6 +77,7 @@ namespace Durin
 			FPrimitiveSceneInfoRef Source;
 			FPrimitiveInstanceId InstanceId;
 			uint32 NumInstances = 1;
+			std::shared_ptr<const FMeshInstanceRuns> Runs;
 		};
 		std::shared_ptr<FGPUSceneDynamicContext> Context;
 		std::vector<FPrimitiveData> Primitives;

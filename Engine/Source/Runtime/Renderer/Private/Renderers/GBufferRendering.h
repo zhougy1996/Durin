@@ -79,13 +79,16 @@ namespace Durin
 		FRDGTextureRef BasePassDebug = nullptr;
 	};
 
+	auto QueueGBufferInstanceCulling(FInstanceCullingManager& CullingManager, const FPreparedReceiverGeometry& Receiver,
+		FResolvedSceneResources& Resolved, FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute,
+		bool bObserveVisibility, EGPUCullingFailure Failure) -> void;
+
 	struct FGBufferFeatureInputs final
 	{
 		const FSceneView& View;
 		const FPreparedReceiverGeometry& Receiver;
 		FResolvedSceneResources& Resolved;
 		FSceneRenderTelemetry& Telemetry;
-		FInstanceCullingManager& CullingManager;
 		FStaticMeshRenderer& StaticMeshes;
 		RendererPrivate::FMeshDrawCommandStatsManager& MeshDrawCommandStats;
 		const FSceneTextures& SceneTextures;
@@ -93,7 +96,6 @@ namespace Durin
 		const std::optional<FGBufferViewBindings>& GBuffer;
 		FGBufferDebugRenderer& DebugRenderer;
 		const FSceneViewRenderOptions& Options;
-		EGPUCullingFailure Failure = EGPUCullingFailure::None;
 		bool bFailDebugUniform = false;
 		bool bIsolatedDeferred;
 	};

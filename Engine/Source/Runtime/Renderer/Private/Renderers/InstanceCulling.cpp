@@ -23,13 +23,15 @@ namespace Durin
 		public:
 			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FInstanceCullingComputeShader,
 				"FInstanceCullingPassParameters", ERDGPassType::Compute)
-				RDG_SHADER_STORAGE_BUFFER(Candidates, ERDGUse::Read)
+				RDG_SHADER_STORAGE_BUFFER(InstanceRuns, ERDGUse::Read)
 				RDG_SHADER_STORAGE_BUFFER(VisibleInstances, ERDGUse::ReadWrite)
 				RDG_SHADER_STORAGE_BUFFER(IndirectArguments, ERDGUse::ReadWrite)
 				RDG_SHADER_STORAGE_BUFFER(InstanceSceneData, ERDGUse::Read)
-				RDG_SHADER_UNIFORM_BUFFER(Params)
+				RDG_SHADER_STORAGE_BUFFER(CullingViews, ERDGUse::Read)
+				RDG_SHADER_STORAGE_BUFFER(CullingGroups, ERDGUse::Read)
 			END_RDG_SHADER_PARAMETER_STRUCT()
-			DURIN_DECLARE_GLOBAL_SHADER(FInstanceCullingComputeShader, FGlobalShader, "/Engine/InstanceCulling", EShaderFrequency::Compute, "CullMain");
+			DURIN_DECLARE_GLOBAL_SHADER(FInstanceCullingComputeShader, FGlobalShader, "/Engine/InstanceCulling",
+				EShaderFrequency::Compute, "CullMain");
 		};
 		DURIN_IMPLEMENT_GLOBAL_SHADER(FInstanceCullingComputeShader);
 		const FGlobalShaderSetRegistration GInstanceCullingShaderSet(
@@ -43,14 +45,32 @@ namespace Durin
 			FVector4f ViewOriginLow{};
 			uint32 CandidateCount = 0;
 			uint32 PlaneCount = 0;
-			uint32 Padding0 = 0;
-			uint32 Padding = 0;
+			uint32 FirstArgument = 0;
+			uint32 FirstVisibleInstance = 0;
 		};
 		static_assert(sizeof(FInstanceCullingUniform) == 144);
 
-		auto CreateInstanceCullingUniformBuffer(FRHICommandListImmediate& Commands,
-			const FVector3& ViewLocation, const std::optional<FViewFrustum>& Frustum, uint32 CandidateCount)
-			-> FRHIUniformBufferRange
+		constexpr uint32 InstancesPerCullingGroup = 64;
+		static_assert(FInstanceCullingContext::MaximumCandidates <= 1u << 16);
+
+		struct FInstanceCullingGroup
+		{
+			uint32 FirstCandidate;
+			uint32 FirstRun;
+			uint32 EndRun;
+			uint32 ViewIndex;
+		};
+		static_assert(sizeof(FInstanceCullingGroup) == 16);
+
+		auto MeasureCullingBufferBytes(size_t NumRuns, size_t NumInstances, size_t NumArguments) -> size_t
+		{
+			const size_t NumGroups = (NumInstances + InstancesPerCullingGroup - 1) / InstancesPerCullingGroup;
+			return NumRuns * sizeof(FInstanceCullingRun) + NumGroups * sizeof(FInstanceCullingGroup)
+				+ NumInstances * sizeof(uint32) + NumArguments * sizeof(FRHIDrawIndexedIndirectArguments);
+		}
+
+		auto MakeInstanceCullingUniform(const FVector3& ViewLocation, const std::optional<FViewFrustum>& Frustum, uint32 CandidateCount)
+			-> std::optional<FInstanceCullingUniform>
 		{
 			FInstanceCullingUniform Uniform;
 			const FVector3f OriginHigh(ViewLocation);
@@ -68,53 +88,53 @@ namespace Durin
 				}
 			}
 			Uniform.CandidateCount = CandidateCount;
-			return Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
+			return Uniform;
+		}
+
+		auto RegisterInstanceSceneData(FRDGBuilder& Graph, const FBufferRHIRef& Resource) -> FRDGBufferSRVRef
+		{
+			auto Handle = Graph.FindExternalBuffer(Resource);
+			if (!Handle)
+				Handle = Graph.RegisterExternalBuffer(Resource,
+					std::format("GPUScene.Read.{}", reinterpret_cast<uintptr_t>(Resource.GetReference())),
+					ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+			return Graph.CreateSRV(Handle, 0, Resource->GetSize());
 		}
 
 	} // namespace
-	struct FInstanceCullingManager::FState
+	struct FInstanceCullingResources::FState
 	{
-		struct FGPUCullingPayload
-		{
-			TShaderMapRef<FInstanceCullingComputeShader> Shader;
-			FComputePipelineStateInitializer PipelineInitializer;
-		};
-		std::optional<FGPUCullingPayload> GPUCulling;
+		TShaderMapRef<FInstanceCullingComputeShader> Shader;
+		FComputePipelineStateInitializer PipelineInitializer;
 	};
-	FInstanceCullingManager::FInstanceCullingManager()
-		: State(std::make_unique<FState>())
-	{
-	}
-	FInstanceCullingManager::~FInstanceCullingManager() = default;
-	auto FInstanceCullingManager::ResetViews() -> void
-	{
-		Views.clear();
-	}
-	auto FInstanceCullingManager::ReleaseResources_RenderThread() -> void
-	{
-		ResetViews();
-		State->GPUCulling.reset();
-	}
-	auto FInstanceCullingManager::EnsureResources_RenderThread(EGPUCullingFailure Failure, bool bPrecachePipeline) -> bool
+	FInstanceCullingResources::FInstanceCullingResources() = default;
+	FInstanceCullingResources::~FInstanceCullingResources() = default;
+
+	auto FInstanceCullingResources::Prepare_RenderThread(EGPUCullingFailure Failure, bool bPrecachePipeline) -> bool
 	{
 		if (Failure == EGPUCullingFailure::ShaderUnavailable || Failure == EGPUCullingFailure::PipelineUnavailable) return false;
-		using FPayload = FState::FGPUCullingPayload;
-		State->GPUCulling.reset();
-		FPayload Candidate;
-		Candidate.Shader = GetGlobalShaderMap().GetShader<FInstanceCullingComputeShader>();
-		FRHIShader* ComputeRHI = Candidate.Shader.GetRHIShader(false);
-		if (ComputeRHI == nullptr)
-			return false;
-		auto& Initializer = Candidate.PipelineInitializer;
-		Initializer.ComputeShader = ComputeRHI;
-		Initializer.PipelineLayout = Candidate.Shader.GetPipelineLayout();
-		const auto& Payload = State->GPUCulling.emplace(std::move(Candidate));
+		if (!State)
+		{
+			auto Shader = GetGlobalShaderMap().GetShader<FInstanceCullingComputeShader>();
+			auto* ComputeRHI = Shader.GetRHIShader(false);
+			if (!ComputeRHI) return false;
+			FComputePipelineStateInitializer Initializer;
+			Initializer.ComputeShader = ComputeRHI;
+			Initializer.PipelineLayout = Shader.GetPipelineLayout();
+			State = std::make_unique<FState>(FState{std::move(Shader), std::move(Initializer)});
+		}
 		if (!bPrecachePipeline) return true;
-		auto Pipeline = PipelineStateCache::PrecacheComputePipelineState(Payload.PipelineInitializer, "InstanceCullingPipeline");
+		auto Pipeline = PipelineStateCache::PrecacheComputePipelineState(State->PipelineInitializer, "InstanceCullingPipeline");
 		if (!Pipeline) return false;
 		FRenderPipelinePreparationBatch::Add(Pipeline);
 		const auto Status = Pipeline->GetState();
 		return Status != ERHIPipelineState::Failed && Status != ERHIPipelineState::Canceled;
+	}
+
+	FInstanceCullingManager::FInstanceCullingManager(FSceneUniformBuffer& InSceneUniforms, const FInstanceCullingResources& InResources)
+		: SceneUniforms(InSceneUniforms)
+		, Resources(InResources)
+	{
 	}
 
 	FInstanceCullingContext::FInstanceCullingContext(std::shared_ptr<const FInstanceCullingView> InView, RendererPrivate::FMeshPassKey InPass, FInstanceCullingManager& InManager)
@@ -141,7 +161,7 @@ namespace Durin
 		FInstanceCullingAdmissionDiagnostics* OutDiagnostics) -> bool
 	{
 		require(!bBuilt);
-		Candidates.clear(); Arguments.clear(); InstanceSceneData = {}; DynamicContexts.clear();
+		Runs.clear(); CandidateCount = 0; Arguments.clear(); InstanceSceneData = {}; DynamicContexts.clear();
 		MeshDrawCommandInfos.assign(VisibleMeshDrawCommands.size(), {});
 		FallbackCommands.clear(); bDispatched = false;
 		SceneCapacityBytes = StandaloneSceneCapacityBytes = 0;
@@ -149,15 +169,21 @@ namespace Durin
 		FInstanceCullingAdmissionDiagnostics Diagnostics;
 		if (OutDiagnostics) *OutDiagnostics = {};
 
+		const auto GetInstanceCount = [](std::span<const RendererPrivate::FMeshDrawCommandCullingPayload> DrawSources) {
+			size_t Count = 0;
+			for (const auto& Source : DrawSources) Count += std::max(1u, Source.SceneData.RangeInstanceCount);
+			return Count;
+		};
 		std::vector<bool> Admitted(VisibleMeshDrawCommands.size());
 		for (uint32 Index = 0; Index < VisibleMeshDrawCommands.size(); ++Index)
 		{
 			const auto& Visible = VisibleMeshDrawCommands[Index];
-			const size_t NumSourceInstances = Visible.NumSourceDraws;
+			const size_t NumSourceDraws = Visible.NumSourceDraws;
 			const auto* Command = Visible.Command;
-			if (!NumSourceInstances || Visible.SourceDrawIndex > Sources.size() || NumSourceInstances > Sources.size() - Visible.SourceDrawIndex)
-			{ Diagnostics.PreparationUnavailableCandidates += NumSourceInstances; continue; }
-			const auto DrawSources = Sources.subspan(Visible.SourceDrawIndex, NumSourceInstances);
+			if (!NumSourceDraws || Visible.SourceDrawIndex > Sources.size() || NumSourceDraws > Sources.size() - Visible.SourceDrawIndex)
+			{ Diagnostics.PreparationUnavailableCandidates += NumSourceDraws; continue; }
+			const auto DrawSources = Sources.subspan(Visible.SourceDrawIndex, NumSourceDraws);
+			const size_t NumSourceInstances = GetInstanceCount(DrawSources);
 			if (!Command || !Command->IndexBuffer || !std::holds_alternative<FRHIDrawIndexedArguments>(Command->DrawParameters)
 				|| std::ranges::any_of(DrawSources, [](const auto& Source) { return !Source.bSupportsInstanceCulling; }))
 			{ Diagnostics.IncompatibleCandidates += NumSourceInstances; continue; }
@@ -165,7 +191,12 @@ namespace Durin
 				|| std::ranges::any_of(DrawSources, [](const auto& Payload) {
 					const auto& Source = Payload.SceneData;
 					const auto Buffer = Source.Buffers ? Source.Buffers->SceneData[1] : FBufferRHIRef{};
-					return !Buffer || Source.InstanceId >= Buffer->GetSize() / sizeof(FInstanceSceneShaderData);
+					if (!Buffer) return true;
+					const uint64 Capacity = Buffer->GetSize() / sizeof(FInstanceSceneShaderData);
+					if (Source.InstanceId >= Capacity) return true;
+					return std::ranges::any_of(Source.InstanceRanges, [Capacity](const auto& Range) {
+						return uint64(Range.FirstInstance) + Range.NumInstances > Capacity;
+					});
 				}))
 			{ Diagnostics.PreparationUnavailableCandidates += NumSourceInstances; continue; }
 			const auto& Source = DrawSources.front().SceneData;
@@ -184,41 +215,66 @@ namespace Durin
 					&& std::ranges::find(DynamicContexts, Owner) == DynamicContexts.end()) DynamicContexts.push_back(Owner);
 			Admitted[Index] = true;
 		}
-		constexpr size_t PerCandidateBytes = sizeof(FInstanceCullingCandidate) + sizeof(uint32);
-		const auto Runs = RendererPrivate::BuildMeshDrawCommandRuns(VisibleMeshDrawCommands, Sources);
-		for (const auto& Run : Runs)
+		const auto DrawRuns = RendererPrivate::BuildMeshDrawCommandRuns(VisibleMeshDrawCommands, Sources);
+		std::vector<uint32> IndirectInstanceCounts;
+		const auto AppendRange = [&](uint32 FirstInstance, uint32 NumInstances, uint32 ArgumentIndex) {
+			if (Runs.empty() || Runs.back().GetArgumentIndex() != ArgumentIndex
+				|| uint64(Runs.back().FirstInstance) + CandidateCount - Runs.back().GetFirstCandidate() != FirstInstance)
+				Runs.push_back({FirstInstance, (ArgumentIndex << 16) | CandidateCount});
+			CandidateCount += NumInstances;
+		};
+		for (const auto& Run : DrawRuns)
 		{
 			const auto Group = Run.GetDrawIndices();
 			size_t NumInstances = 0;
-			for (uint32 Index : Group) NumInstances += VisibleMeshDrawCommands[Index].NumSourceDraws;
 			if (std::ranges::any_of(Group, [&](uint32 Index) { return !Admitted[Index]; })) continue;
-			if (NumInstances < MinimumGroupCandidates) { Diagnostics.BelowThresholdCandidates += NumInstances; continue; }
-			const size_t RequiredBytes = NumInstances * PerCandidateBytes + sizeof(FRHIDrawIndexedIndirectArguments);
-			const size_t CurrentBytes = Candidates.size() * PerCandidateBytes + Arguments.size() * sizeof(FRHIDrawIndexedIndirectArguments);
-			if (NumInstances > MaximumCandidates - Candidates.size()
-				|| RequiredBytes > std::min(MaximumGeneratedBytes, FInstanceCullingContext::MaximumGeneratedBytes) - CurrentBytes)
-			{ if (OutOverflowCandidates) *OutOverflowCandidates += NumInstances; continue; }
-			const uint32 ArgumentIndex = static_cast<uint32>(Arguments.size());
-			MeshDrawCommandInfos[Run.FirstCommand].ArgumentIndex = ArgumentIndex;
-			const auto Direct = std::get<FRHIDrawIndexedArguments>(VisibleMeshDrawCommands[Group.front()].Command->DrawParameters);
-			Arguments.push_back({.IndexCount = Direct.IndexCount, .InstanceCount = 0, .FirstIndex = Direct.FirstIndex,
-				.VertexOffset = Direct.VertexOffset, .FirstInstance = static_cast<uint32>(Candidates.size())});
-			for (size_t Index = 0; Index < Group.size(); ++Index)
+			for (uint32 Index : Group)
 			{
-				const auto& Item = Group[Index];
+				const auto& Item = VisibleMeshDrawCommands[Index];
+				NumInstances += GetInstanceCount(Sources.subspan(Item.SourceDrawIndex, Item.NumSourceDraws));
+			}
+			if (NumInstances < MinimumGroupCandidates) { Diagnostics.BelowThresholdCandidates += NumInstances; continue; }
+			if (NumInstances > MaximumCandidates - CandidateCount)
+			{ if (OutOverflowCandidates) *OutOverflowCandidates += NumInstances; continue; }
+
+			const uint32 ArgumentIndex = static_cast<uint32>(Arguments.size());
+			const uint32 FirstCandidate = CandidateCount;
+			const size_t FirstRun = Runs.size();
+			for (const auto Item : Group)
+			{
 				const auto& Visible = VisibleMeshDrawCommands[Item];
 				for (const auto& Source : Sources.subspan(Visible.SourceDrawIndex, Visible.NumSourceDraws))
-					Candidates.push_back({Source.SceneData.InstanceId, ArgumentIndex});
+				{
+					const auto& Data = Source.SceneData;
+					if (Data.InstanceRanges.empty()) AppendRange(Data.InstanceId, 1, ArgumentIndex);
+					else
+						for (const auto& Range : Data.InstanceRanges)
+							AppendRange(Range.FirstInstance, Range.NumInstances, ArgumentIndex);
+				}
 			}
+			if (MeasureCullingBufferBytes(Runs.size(), CandidateCount, Arguments.size() + 1)
+				> std::min(MaximumGeneratedBytes, FInstanceCullingContext::MaximumGeneratedBytes))
+			{
+				Runs.resize(FirstRun);
+				CandidateCount = FirstCandidate;
+				if (OutOverflowCandidates) *OutOverflowCandidates += NumInstances;
+				continue;
+			}
+
+			MeshDrawCommandInfos[Run.FirstCommand].ArgumentIndex = ArgumentIndex;
+			IndirectInstanceCounts.push_back(static_cast<uint32>(NumInstances));
+			const auto Direct = std::get<FRHIDrawIndexedArguments>(VisibleMeshDrawCommands[Group.front()].Command->DrawParameters);
+			Arguments.push_back({.IndexCount = Direct.IndexCount, .InstanceCount = 0, .FirstIndex = Direct.FirstIndex,
+				.VertexOffset = Direct.VertexOffset, .FirstInstance = FirstCandidate});
 		}
 		// Compact admitted GPU groups in the visible array. Submission addresses final commands,
 		// never group members. Preserve originals solely for failed-dispatch direct fallback.
 		size_t Output = 0, RunIndex = 0;
 		for (uint32 First = 0; First < VisibleMeshDrawCommands.size();)
 		{
-			while (RunIndex < Runs.size() && Runs[RunIndex].FirstCommand < First) ++RunIndex;
+			while (RunIndex < DrawRuns.size() && DrawRuns[RunIndex].FirstCommand < First) ++RunIndex;
 			const uint32 Count = MeshDrawCommandInfos[First].ArgumentIndex != InvalidArgument
-				? Runs[RunIndex].NumCommands : 1;
+				? DrawRuns[RunIndex].NumCommands : 1;
 			auto Info = MeshDrawCommandInfos[First];
 			auto Leader = VisibleMeshDrawCommands[First];
 			if (Count > 1)
@@ -232,6 +288,8 @@ namespace Durin
 					Leader.bSourceReady &= VisibleMeshDrawCommands[Index].bSourceReady;
 				}
 			}
+			if (Info.ArgumentIndex != InvalidArgument && Count > 1)
+				Leader.NumInstances = IndirectInstanceCounts[Info.ArgumentIndex];
 			VisibleMeshDrawCommands[Output] = Leader;
 			MeshDrawCommandInfos[Output++] = Info;
 			First += Count;
@@ -239,7 +297,7 @@ namespace Durin
 		VisibleMeshDrawCommands.resize(Output); MeshDrawCommandInfos.resize(Output);
 		require(VisibleMeshDrawCommands.size() == MeshDrawCommandInfos.size());
 		if (OutDiagnostics) *OutDiagnostics = Diagnostics;
-		return !Candidates.empty();
+		return CandidateCount != 0;
 	}
 
 	auto FInstanceIdShaderParameters::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
@@ -282,85 +340,211 @@ namespace Durin
 		return Args;
 	}
 
-	auto FInstanceCullingContext::BuildRenderingCommands(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute, bool bObserveVisibility, EGPUCullingFailure Failure) -> FInstanceCullingDrawParams
+	auto FInstanceCullingContext::GetCullingBufferBytes() const -> size_t
+	{
+		return MeasureCullingBufferBytes(Runs.size(), CandidateCount, Arguments.size());
+	}
+
+	auto FInstanceCullingContext::RecordBuild(FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute) -> void
 	{
 		require(!bBuilt);
 		bBuilt = true;
-		FInstanceCullingDrawParams Result;
 		Telemetry.GPUCullingSceneCapacityBytes += SceneCapacityBytes;
 		Telemetry.GPUCullingStandaloneSceneCapacityBytes += StandaloneSceneCapacityBytes;
-		if (Candidates.empty()) return Result;
-		auto GPUCullingPlan = shared_from_this();
-		static constexpr std::array PassNames{"Forward", "SortedTranslucency", "ShadowDepth", "GBuffer", "HitProxy"};
-		const auto PassName = std::format("Scene.{}.GPUCulling", PassNames[static_cast<size_t>(Pass.Pass)]);
-		FRDGBufferRef VisibleInstances = nullptr;
-		FRDGBufferRef IndirectArguments = nullptr;
-		const uint32 CandidateBytes = static_cast<uint32>(
-			GPUCullingPlan->Candidates.size()
-			* sizeof(FInstanceCullingCandidate)
-		);
-		const uint32 VisibleBytes = static_cast<uint32>(
-			GPUCullingPlan->Candidates.size() * sizeof(uint32)
-		);
-		const uint32 ArgumentBytes = static_cast<uint32>(
-			GPUCullingPlan->Arguments.size()
-			* sizeof(FRHIDrawIndexedIndirectArguments)
-		);
-		Telemetry.GPUCullingCandidates +=
-			GPUCullingPlan->Candidates.size();
-		Telemetry.GPUCullingGroups +=
-			GPUCullingPlan->Arguments.size();
-		Telemetry.GPUCullingCommands +=
-			GPUCullingPlan->Arguments.size();
-		Telemetry.GPUCullingBufferBytes +=
-			CandidateBytes + VisibleBytes + ArgumentBytes;
-		Telemetry.GPUCullingAsyncComputeEligibleViews +=
-			bAsyncCompute ? 1u : 0u;
-		const auto CandidateBuffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(CandidateBytes, sizeof(FInstanceCullingCandidate), EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy), .ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GPUCullingCandidates)}, "Scene.GBuffer.GPUCulling.Candidates");
-		VisibleInstances = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(VisibleBytes, sizeof(uint32), EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::DestinationCopy), .ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GPUCullingVisible)}, "Scene.GBuffer.GPUCulling.VisibleInstances");
-		IndirectArguments = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(ArgumentBytes, sizeof(uint32), EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::DrawIndirect | (bObserveVisibility ? EBufferUsageFlags::SourceCopy : EBufferUsageFlags::None) | EBufferUsageFlags::DestinationCopy), .ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GPUCullingArguments)}, "Scene.GBuffer.GPUCulling.Arguments");
-		Graph.QueueBufferUpload(CandidateBuffer, 0, std::as_bytes(std::span(GPUCullingPlan->Candidates)));
-		Graph.QueueBufferUploadOwned(VisibleInstances, 0, FByteBuffer(VisibleBytes));
-		Graph.QueueBufferUpload(IndirectArguments, 0, std::as_bytes(std::span(GPUCullingPlan->Arguments)));
+		if (!CandidateCount) return;
+		Telemetry.GPUCullingCandidates += CandidateCount;
+		Telemetry.GPUCullingGroups += Arguments.size();
+		Telemetry.GPUCullingCommands += Arguments.size();
+		Telemetry.GPUCullingBufferBytes += GetCullingBufferBytes();
+		Telemetry.GPUCullingAsyncComputeEligibleViews += bAsyncCompute ? 1u : 0u;
+	}
+
+	auto FInstanceCullingManager::AddBatch(FInstanceCullingContext& Context, FInstanceCullingTelemetry& Telemetry,
+		FInstanceCullingDrawParams& Output, bool bAsyncCompute, bool bObserveVisibility, EGPUCullingFailure Failure) -> void
+	{
+		require(&Context.Manager == this);
+		DeferredBatches.push_back({&Context, &Telemetry, &Output, bAsyncCompute, bObserveVisibility, Failure});
+	}
+
+	auto FInstanceCullingManager::EndDeferredCulling(FRDGBuilder& Graph) -> void
+	{
+		auto Batches = std::span(DeferredBatches);
+		while (!Batches.empty())
 		{
-			using FCullParameters = FInstanceCullingComputeShader::FParameters;
-			auto CullParameters = Graph.AllocParameters<FCullParameters>();
-			CullParameters->Candidates = Graph.CreateSRV(CandidateBuffer, 0, CandidateBytes);
-			CullParameters->VisibleInstances = Graph.CreateUAV(VisibleInstances, 0, VisibleBytes);
-			CullParameters->IndirectArguments = Graph.CreateUAV(IndirectArguments, 0, ArgumentBytes);
-			auto Import = [&](const FBufferRHIRef& Resource) {
-				auto Handle = Graph.FindExternalBuffer(Resource);
-				if (!Handle) Handle = Graph.RegisterExternalBuffer(Resource, std::format("GPUScene.Read.{}", reinterpret_cast<uintptr_t>(Resource.GetReference())), ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-				return Graph.CreateSRV(Handle, 0, Resource->GetSize());
-			};
-			CullParameters->InstanceSceneData = Import(InstanceSceneData);
-			const auto CandidateCount = static_cast<uint32>(Candidates.size());
-			if (Failure != EGPUCullingFailure::ShaderUnavailable
-				&& Failure != EGPUCullingFailure::PipelineUnavailable && Failure != EGPUCullingFailure::CommandAdmission)
-				CullParameters->Params = CreateInstanceCullingUniformBuffer(Commands, View->Location, View->Frustum, CandidateCount);
+			const auto& First = Batches.front();
+			size_t CandidateCount = First.Context->CandidateCount;
+			size_t Count = 1;
+			if (CandidateCount && First.Failure == EGPUCullingFailure::None)
+			{
+				for (; Count < Batches.size(); ++Count)
+				{
+					const auto& Next = Batches[Count];
+					const auto NextCount = Next.Context->CandidateCount;
+					if (Next.Failure != EGPUCullingFailure::None || !NextCount
+						|| Next.Context->InstanceSceneData != First.Context->InstanceSceneData
+						|| Next.bAsyncCompute != First.bAsyncCompute
+						|| NextCount > FInstanceCullingContext::MaximumCandidates - CandidateCount)
+						break;
+					CandidateCount += NextCount;
+				}
+			}
 
-			Telemetry.GPUCullingPass = Graph.AddPass(PassName, ERDGPassType::Compute, CullParameters,
-				[Plan = GPUCullingPlan, &Telemetry, CandidateCount](FRHICommandListImmediate& PassCommands,
-					const FCullParameters& Parameters) {
-					const auto& Payload = Plan->Manager.State->GPUCulling;
-					if (!Payload || !Parameters.Params.Buffer)
-					{
-						++Telemetry.GPUCullingDispatchFailureViews;
-						return;
-					}
-
-					TScopedRendererGPUTimingQuery GPUCullingTiming(PassCommands, GetGPUCullingTimingQuerySink());
-					RendererPrivate::DispatchComputeShader(PassCommands, Payload->PipelineInitializer, Payload->Shader, Parameters,
-						{(CandidateCount + 63u) / 64u, 1, 1}, "InstanceCullingPipeline");
-					GPUCullingTiming.Commit();
-					Plan->bDispatched = true;
-					++Telemetry.GPUCullingDispatchedViews;
-				});
-			if (bAsyncCompute) Graph.SetPassAsyncComputeEligible(Telemetry.GPUCullingPass);
+			const auto Batch = Batches.first(Count);
+			if (Count == 1 || !BuildDeferredBatch(Graph, Batch))
+				for (const auto& Entry : Batch)
+					*Entry.Output = Entry.Context->BuildRenderingCommands(
+						Graph, *Entry.Telemetry, Entry.bAsyncCompute, Entry.bObserveVisibility, Entry.Failure);
+			Batches = Batches.subspan(Count);
 		}
-		Result.InstanceIds[Result.Visible] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(VisibleInstances, 0, VisibleBytes)});
-		Result.DrawIndirectArgsBuffer = FRDGBufferParameter{IndirectArguments, 0, ArgumentBytes};
-		return Result;
+		DeferredBatches.clear();
+	}
+
+	auto FInstanceCullingManager::BuildDeferredBatch(FRDGBuilder& Graph, std::span<const FDeferredBatch> Batches) -> bool
+	{
+		const auto* ShaderState = Resources.State.get();
+		const bool bShared = Batches.size() > 1;
+		bool bCanDispatch = ShaderState != nullptr;
+		std::vector<FInstanceCullingUniform> ViewParameters;
+		ViewParameters.reserve(Batches.size());
+		uint32 CandidateCount = 0;
+		uint32 ArgumentCount = 0;
+		size_t RunCount = 0;
+		for (const auto& Entry : Batches)
+		{
+			const auto& Context = *Entry.Context;
+			auto Uniform = MakeInstanceCullingUniform(Context.View->Location, Context.View->Frustum, Context.CandidateCount);
+			bCanDispatch &= Uniform.has_value() && Entry.Failure != EGPUCullingFailure::ShaderUnavailable
+				&& Entry.Failure != EGPUCullingFailure::PipelineUnavailable && Entry.Failure != EGPUCullingFailure::CommandAdmission;
+			if (bShared && !bCanDispatch) return false;
+			ViewParameters.push_back(Uniform.value_or(FInstanceCullingUniform{}));
+			ViewParameters.back().FirstArgument = ArgumentCount;
+			ViewParameters.back().FirstVisibleInstance = CandidateCount;
+			CandidateCount += Context.CandidateCount;
+			ArgumentCount += static_cast<uint32>(Context.Arguments.size());
+			RunCount += Context.Runs.size();
+		}
+
+		std::vector<FInstanceCullingRun> Runs;
+		std::vector<FRHIDrawIndexedIndirectArguments> Arguments;
+		std::vector<FInstanceCullingGroup> Groups;
+		Runs.reserve(RunCount);
+		Arguments.reserve(ArgumentCount);
+		for (uint32 ViewIndex = 0; ViewIndex < Batches.size(); ++ViewIndex)
+		{
+			const auto& Context = *Batches[ViewIndex].Context;
+			const uint32 RunBase = static_cast<uint32>(Runs.size());
+			uint32 FirstRun = 0;
+			for (uint32 FirstCandidate = 0; FirstCandidate < Context.CandidateCount; FirstCandidate += InstancesPerCullingGroup)
+			{
+				while (FirstRun + 1 < Context.Runs.size() && Context.Runs[FirstRun + 1].GetFirstCandidate() <= FirstCandidate)
+					++FirstRun;
+				uint32 EndRun = FirstRun + 1;
+				while (EndRun < Context.Runs.size() && Context.Runs[EndRun].GetFirstCandidate() < FirstCandidate + InstancesPerCullingGroup)
+					++EndRun;
+				Groups.push_back({FirstCandidate, RunBase + FirstRun, RunBase + EndRun, ViewIndex});
+			}
+			Runs.insert(Runs.end(), Context.Runs.begin(), Context.Runs.end());
+			Arguments.insert(Arguments.end(), Context.Arguments.begin(), Context.Arguments.end());
+		}
+
+		const auto Upload = [&]<typename T>(const std::vector<T>& Data, const char* Name, uint32 ObservationTag = 0) {
+			const auto Bytes = std::as_bytes(std::span(Data));
+			const auto Buffer = Graph.CreateBuffer({
+				.Buffer = FRHIBufferDesc(static_cast<uint32>(Bytes.size()), sizeof(T),
+					EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy),
+				.ObservationTag = ObservationTag}, Name);
+			Graph.QueueBufferUpload(Buffer, 0, Bytes);
+			return Graph.CreateSRV(Buffer, 0, static_cast<uint32>(Bytes.size()));
+		};
+
+		const uint32 VisibleBytes = CandidateCount * sizeof(uint32);
+		const uint32 ArgumentBytes = ArgumentCount * sizeof(FRHIDrawIndexedIndirectArguments);
+		const bool bObserveVisibility = std::ranges::any_of(Batches, &FDeferredBatch::bObserveVisibility);
+		const auto Visible = Graph.CreateBuffer({
+			.Buffer = FRHIBufferDesc(VisibleBytes, sizeof(uint32),
+				EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::DestinationCopy),
+			.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GPUCullingVisible)}, "Scene.InstanceCulling.VisibleInstances");
+		const auto Indirect = Graph.CreateBuffer({
+			.Buffer = FRHIBufferDesc(ArgumentBytes, sizeof(uint32),
+				EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::DrawIndirect | EBufferUsageFlags::DestinationCopy
+					| (bObserveVisibility ? EBufferUsageFlags::SourceCopy : EBufferUsageFlags::None)),
+			.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GPUCullingArguments)}, "Scene.InstanceCulling.IndirectArguments");
+		Graph.QueueBufferUploadOwned(Visible, 0, FByteBuffer(VisibleBytes));
+		Graph.QueueBufferUpload(Indirect, 0, std::as_bytes(std::span(Arguments)));
+
+		using FParameters = FInstanceCullingComputeShader::FParameters;
+		auto Parameters = Graph.AllocParameters<FParameters>();
+		Parameters->InstanceRuns = Upload(Runs, "Scene.InstanceCulling.Runs",
+			static_cast<uint32>(ERDGAllocationObservation::GPUCullingCandidates));
+		Parameters->VisibleInstances = Graph.CreateUAV(Visible, 0, VisibleBytes);
+		Parameters->IndirectArguments = Graph.CreateUAV(Indirect, 0, ArgumentBytes);
+		Parameters->InstanceSceneData = RegisterInstanceSceneData(Graph, Batches.front().Context->InstanceSceneData);
+		Parameters->CullingViews = Upload(ViewParameters, "Scene.InstanceCulling.Views");
+		Parameters->CullingGroups = Upload(Groups, "Scene.InstanceCulling.Groups");
+
+		struct FDispatchResult
+		{
+			std::shared_ptr<FInstanceCullingContext> Context;
+			FInstanceCullingTelemetry* Telemetry;
+		};
+		std::vector<FDispatchResult> Results;
+		Results.reserve(Batches.size());
+		for (const auto& Entry : Batches)
+			Results.push_back({Entry.Context->shared_from_this(), Entry.Telemetry});
+		const auto GroupCount = static_cast<uint32>(Groups.size());
+		static constexpr std::array PassNames{"Forward", "SortedTranslucency", "ShadowDepth", "GBuffer", "HitProxy"};
+		const std::string PassName = bShared ? "Scene.InstanceCulling.Deferred"
+			: std::format("Scene.{}.GPUCulling", PassNames[static_cast<size_t>(Batches.front().Context->Pass.Pass)]);
+		const auto Pass = Graph.AddPass(PassName, ERDGPassType::Compute, Parameters,
+			[ShaderState, bCanDispatch, GroupCount, Results = std::move(Results)](
+				FRHICommandListImmediate& Commands, const FParameters& P) {
+				if (!bCanDispatch)
+				{
+					for (const auto& Entry : Results) ++Entry.Telemetry->GPUCullingDispatchFailureViews;
+					return;
+				}
+				TScopedRendererGPUTimingQuery Timing(Commands, GetGPUCullingTimingQuerySink());
+				RendererPrivate::DispatchComputeShader(Commands, ShaderState->PipelineInitializer, ShaderState->Shader,
+					P, {GroupCount, 1, 1}, "InstanceCullingPipeline");
+				Timing.Commit();
+				for (const auto& Entry : Results)
+				{
+					Entry.Context->bDispatched = true;
+					++Entry.Telemetry->GPUCullingDispatchedViews;
+				}
+			});
+
+		const bool bAsyncCompute = Batches.front().bAsyncCompute;
+		if (bAsyncCompute) Graph.SetPassAsyncComputeEligible(Pass);
+		const auto VisibleIds = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Visible, 0, VisibleBytes)});
+		for (size_t Index = 0; Index < Batches.size(); ++Index)
+		{
+			const auto& Entry = Batches[Index];
+			const auto& View = ViewParameters[Index];
+			Entry.Context->RecordBuild(*Entry.Telemetry, bAsyncCompute);
+			Entry.Telemetry->GPUCullingPass = Pass;
+			Entry.Output->InstanceIds[FInstanceCullingDrawParams::Visible] = VisibleIds;
+			Entry.Output->InstanceDataByteOffset = View.FirstVisibleInstance * sizeof(uint32);
+			Entry.Output->DrawIndirectArgsBuffer = FRDGBufferParameter{Indirect,
+				static_cast<uint32>(View.FirstArgument * sizeof(FRHIDrawIndexedIndirectArguments)),
+				static_cast<uint32>(Entry.Context->Arguments.size() * sizeof(FRHIDrawIndexedIndirectArguments))};
+		}
+		return true;
+	}
+
+	auto FInstanceCullingContext::BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingTelemetry& Telemetry,
+		bool bAsyncCompute, bool bObserveVisibility, EGPUCullingFailure Failure) -> FInstanceCullingDrawParams
+	{
+		FInstanceCullingDrawParams Output;
+		if (!CandidateCount)
+			RecordBuild(Telemetry, bAsyncCompute);
+		else
+		{
+			const FInstanceCullingManager::FDeferredBatch Batch{this, &Telemetry, &Output, bAsyncCompute, bObserveVisibility, Failure};
+			const bool bBuiltBatch = Manager.BuildDeferredBatch(Graph, std::span(&Batch, 1));
+			require(bBuiltBatch);
+		}
+		return Output;
 	}
 
 	auto FInstanceCullingContext::SubmitDrawCommands(std::span<const RendererPrivate::FVisibleMeshDrawCommand> VisibleMeshDrawCommands,

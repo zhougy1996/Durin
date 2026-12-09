@@ -1,6 +1,5 @@
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Renderers/RenderPreparationTasks.h"
-#include "Renderers/SceneRenderer.h"
 #include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Rendering/PrimitiveSceneProxy.h"
@@ -463,6 +462,7 @@ namespace Durin
 				}
 				Context.bForceLOD0 = View.Settings.Mode.LODMode == EViewLODMode::ForceLOD0;
 				Context.Purpose = Purpose;
+				Context.bAllowInstanceRanges = SharedCache && SharedCache->bAllowInstanceRanges && Mode == ERenderPreparationMode::Full;
 				DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.CollectMeshBatches");
 				SceneInfo->GetProxy().CollectMeshBatches(Context, Collector);
 				for (size_t I = 0; I < Primitive.Outcomes.size(); ++I)
@@ -878,6 +878,7 @@ namespace Durin
 						.PrimitiveIdMode = Batch.PrimitiveIdMode,
 						.PersistentPrimitiveIndex = Primitive.PersistentPrimitiveIndex,
 						.InstanceSceneDataId = Batch.InstanceSceneDataId,
+						.InstanceRuns = Batch.InstanceRuns,
 						.RequestedLODIndex = RequestedLODIndex,
 						.SelectedLODIndex = SelectedLODIndex,
 						.VertexDomain = bSplineMesh ? EVertexDeformationDomain::Spline : EVertexDeformationDomain::Local,
@@ -1013,16 +1014,13 @@ namespace Durin
 		return Result;
 	}
 
-	auto FResolvedStaticMeshView::GetInstanceCullingDrawParams(FRDGBuilder& Graph, FInstanceCullingDrawParams Parameters) const -> FInstanceCullingDrawParams
+	auto FResolvedStaticMeshView::GetInstanceCullingDrawParams(FRDGBuilder& Graph,
+		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer,
+		FInstanceCullingDrawParams Parameters) const -> FInstanceCullingDrawParams
 	{
 		if (!GPUSceneBuffers) return Parameters;
-		if (!Parameters.Scene.operator->())
-		{
-			auto* Renderer = FSceneRenderer::GetSceneRenderer(Graph);
-			require(Renderer);
-			Parameters.Scene = Renderer->GetSceneUniforms().GetBuffer(Graph);
-			require(Parameters.Scene.operator->());
-		}
+		require(SceneUniformBuffer.operator->());
+		Parameters.Scene = SceneUniformBuffer;
 		// Direct and CPU-compacted commands may coexist with indirect draws.
 		// Each fallback command retains its selected ID buffer; the generated stream
 		// in the visible stream overrides it only for admitted indirect draws.
@@ -1059,7 +1057,8 @@ namespace Durin
 				if (!Primitive.PersistentPrimitiveIndex.IsValid()) return {};
 				if (Primitive.SceneInfo.IsSceneBound() && (!Primitive.SceneInfo.Resolve()
 					|| Primitive.SceneInfo.Resolve() != Context->GetGPUScene().GetPrimitiveSceneInfo(Primitive.PersistentPrimitiveIndex))) return {};
-				Indices[Index] = Collector.Add(Primitive.PersistentPrimitiveIndex, Primitive.InstanceSceneDataId, Counts[Index]);
+				Indices[Index] = Collector.Add(Primitive.PersistentPrimitiveIndex, Primitive.InstanceSceneDataId,
+					Primitive.InstanceRuns ? Primitive.InstanceRuns->NumInstances : Counts[Index], Primitive.InstanceRuns);
 			}
 			else
 			{

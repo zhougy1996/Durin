@@ -57,6 +57,7 @@ namespace Durin
 		Batch.BatchId = Context.BatchId;
 		Batch.PrimitiveIdMode = EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo;
 		Batch.InstanceSceneDataId = Context.InstanceSceneDataId;
+		Batch.InstanceRuns = Context.InstanceRuns;
 		Batch.CustomPrimitiveData = Context.CustomPrimitiveData;
 		Batch.CustomInstanceData = Context.CustomInstanceData;
 		Batch.LocalToWorld = Context.LocalToWorld;

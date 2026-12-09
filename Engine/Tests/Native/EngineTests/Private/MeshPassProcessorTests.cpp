@@ -354,7 +354,9 @@ TEST(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments
     SceneData->SceneData[1] = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("CullingSceneInstances",
         64 * sizeof(FInstanceSceneShaderData), 16, EBufferUsageFlags::StructuredBuffer));
     Resolved.GPUScenePrimitives.push_back({SceneData, 0, 0});
-	FInstanceCullingManager Manager;
+	FSceneUniformBuffer SceneUniforms;
+	FInstanceCullingResources CullingResources;
+	FInstanceCullingManager Manager(SceneUniforms, CullingResources);
 	FSceneView View;
 	EXPECT_FALSE(BuildTestInstanceCullingPlan(
 		Manager, Prepared, Resolved, View));
@@ -379,7 +381,7 @@ TEST(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments
         ASSERT_TRUE(Pass.SetupDrawCommands(Manager, ViewId, RendererPrivate::BuildMeshDrawCommandCullingPayloads(Prepared, Ready, Pipeline->GetPassKey()), nullptr,
             FInstanceCullingContext::MaximumGeneratedBytes, nullptr));
         const auto* Context = Pass.GetInstanceCullingContext();
-        ASSERT_TRUE(Context); EXPECT_EQ(Context->GetCandidates().size(), 64u);
+        ASSERT_TRUE(Context); EXPECT_EQ(Context->GetCandidateCount(), 64u);
         ASSERT_EQ(Pass.GetMeshDrawCommands().size(), 1u);
         for (uint32 Source = 0; Source < 64; ++Source)
             EXPECT_EQ(Pass.GetVisibleForSource(Source), &Pass.GetMeshDrawCommands().front());
@@ -388,7 +390,7 @@ TEST(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments
         EXPECT_FALSE(Other.SetupDrawCommands(Manager, ViewId, {}, nullptr,
             FInstanceCullingContext::MaximumGeneratedBytes, nullptr));
         EXPECT_NE(Other.GetInstanceCullingContext(), Context);
-        EXPECT_TRUE(Other.GetInstanceCullingContext()->GetCandidates().empty());
+        EXPECT_TRUE(Other.GetInstanceCullingContext()->GetCandidateCount() == 0);
         EXPECT_EQ(Pass.GetInstanceCullingContext(), Context);
         EXPECT_EQ(Context->GetArgumentIndex(0), FInstanceCullingContext::InvalidArgument);
     }
@@ -396,7 +398,7 @@ TEST(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments
 	const auto Plan = BuildTestInstanceCullingPlan(
 		Manager, Prepared, Resolved, View);
 	ASSERT_TRUE(Plan);
-	ASSERT_EQ(Plan->GetCandidates().size(),
+	ASSERT_EQ(Plan->GetCandidateCount(),
 		FInstanceCullingContext::MinimumGroupCandidates);
 	ASSERT_EQ(Plan->GetArguments().size(), 1u);
 	EXPECT_EQ(Plan->GetArguments()[0].IndexCount, 36u);
@@ -404,9 +406,10 @@ TEST(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments
 	EXPECT_EQ(Plan->GetArguments()[0].FirstIndex, 7u);
 	EXPECT_EQ(Plan->GetArguments()[0].VertexOffset, -2);
 	EXPECT_EQ(Plan->GetArgumentIndex(0), FInstanceCullingContext::InvalidArgument);
-    EXPECT_EQ(Plan->GetCandidates()[0].InstanceId, 0u);
-    EXPECT_EQ(Plan->GetCandidates()[0].ArgumentIndex, 0u);
-    EXPECT_EQ(Plan->GetCandidates().back().InstanceId, 63u);
+    ASSERT_EQ(Plan->GetRuns().size(), 1u);
+    EXPECT_EQ(Plan->GetRuns().front().FirstInstance, 0u);
+    EXPECT_EQ(Plan->GetRuns().front().GetArgumentIndex(), 0u);
+    EXPECT_EQ(Plan->GetRuns().front().GetFirstCandidate(), 0u);
     // Equivalent independent wrappers must group by effective state. Preserve
     // prepared order: an incompatible middle draw splits the run.
     {
@@ -432,9 +435,9 @@ TEST(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments
         EXPECT_TRUE(Context->SetupDrawCommands(Visible, Sources, nullptr, FInstanceCullingContext::MaximumGeneratedBytes, nullptr));
         ASSERT_EQ(Visible.size(), 1u); EXPECT_EQ(Visible[0].NumSourceDraws, 64u);
         Visible = OriginalVisible;
-        EXPECT_EQ(Context->GetArguments().size(), 1u); EXPECT_EQ(Context->GetCandidates().size(), 64u);
+        EXPECT_EQ(Context->GetArguments().size(), 1u); EXPECT_EQ(Context->GetCandidateCount(), 64u);
         Visible[32].DepthBias[0] = 1.f;
-        EXPECT_FALSE(Context->SetupDrawCommands(Visible, Sources)); EXPECT_TRUE(Context->GetCandidates().empty());
+        EXPECT_FALSE(Context->SetupDrawCommands(Visible, Sources)); EXPECT_TRUE(Context->GetCandidateCount() == 0);
         Visible[32].DepthBias[0] = 0.f; Bindings[32].Fragment.Shader = FragmentShader;
         EXPECT_FALSE(Context->SetupDrawCommands(Visible, Sources));
         Bindings[32].Fragment.Shader = nullptr;
@@ -468,8 +471,8 @@ TEST(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments
         EXPECT_EQ(FallbackStats.DrawData.size(), 64u);
         EXPECT_EQ(FallbackStats.DrawData.front().SourceDrawIndex, 64u);
     }
-    constexpr size_t PerCandidateBytes = sizeof(FInstanceCullingCandidate) + sizeof(uint32);
-	const size_t ExactBudget = Plan->GetCandidates().size() * PerCandidateBytes + sizeof(FRHIDrawIndexedIndirectArguments);
+	const size_t ExactBudget = Plan->GetCullingBufferBytes();
+	EXPECT_EQ(ExactBudget, 64u * sizeof(uint32) + sizeof(FInstanceCullingRun) + 16u + sizeof(FRHIDrawIndexedIndirectArguments));
 	size_t Overflow = 0;
 	FInstanceCullingAdmissionDiagnostics Admission;
 	EXPECT_TRUE(BuildTestInstanceCullingPlan(Manager, Prepared, Resolved, View, &Overflow, ExactBudget, &Admission));
@@ -505,7 +508,8 @@ TEST(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments
 		for (size_t Group = 0; Group < MaximumGroups; ++Group)
 		{
 			EXPECT_EQ(ManyPlan->GetArguments()[Group].FirstInstance, Group * 64);
-			EXPECT_EQ(ManyPlan->GetCandidates()[Group * 64].ArgumentIndex, Group);
+			EXPECT_EQ(ManyPlan->GetRuns()[Group].GetArgumentIndex(), Group);
+			EXPECT_EQ(ManyPlan->GetRuns()[Group].GetFirstCandidate(), Group * 64);
 		}
 	}
 	{
@@ -552,10 +556,12 @@ TEST(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments
 	}
 	const auto TranslatedPlan = BuildTestInstanceCullingPlan(Manager, Prepared, Resolved, View);
 	ASSERT_TRUE(TranslatedPlan);
-	ASSERT_EQ(TranslatedPlan->GetCandidates().size(), Plan->GetCandidates().size());
-	for (size_t Index = 0; Index < Plan->GetCandidates().size(); ++Index)
+	ASSERT_EQ(TranslatedPlan->GetCandidateCount(), Plan->GetCandidateCount());
+	ASSERT_EQ(TranslatedPlan->GetRuns().size(), Plan->GetRuns().size());
+	for (size_t Index = 0; Index < Plan->GetRuns().size(); ++Index)
 	{
-		EXPECT_EQ(TranslatedPlan->GetCandidates()[Index].InstanceId, Plan->GetCandidates()[Index].InstanceId);
+		EXPECT_EQ(TranslatedPlan->GetRuns()[Index].FirstInstance, Plan->GetRuns()[Index].FirstInstance);
+		EXPECT_EQ(TranslatedPlan->GetRuns()[Index].PackedOffsets, Plan->GetRuns()[Index].PackedOffsets);
 	}
 
 }

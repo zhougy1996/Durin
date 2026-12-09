@@ -3704,7 +3704,9 @@ namespace Durin
 			Prepared.Logical.PreparedView.emplace();
 			FRDGBuilder Graph;
 			Graph.BeginCapture();
-			ASSERT_TRUE(Submission.Render(Graph, Commands));
+			auto& CullingResources = *Graph.AllocObject<FInstanceCullingResources>();
+			auto& InstanceCullingManager = *Graph.AllocObject<FInstanceCullingManager>(Submission.GetSceneUniforms(), CullingResources);
+			ASSERT_TRUE(Submission.Render(Graph, Commands, InstanceCullingManager));
 			EXPECT_EQ(FSceneRenderer::GetSceneRenderer(Graph), &Submission);
 			ASSERT_EQ(Prepared.SceneResult, ERenderViewResult::Success);
 			EXPECT_FALSE(Graph.HasCompiledPlan());

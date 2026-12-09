@@ -2,8 +2,11 @@
 
 #include "CoreMinimal.h"
 
+#include "GPUScene.h"
+#include "RDG/RDGParameters.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
+#include "Renderers/InstanceCullingDrawParams.h"
 #include "Renderers/PostProcessRenderer.h"
 #include "Renderers/SingleLayerWaterRendering.h"
 #include "Renderers/SceneRenderPlan.h"
@@ -58,7 +61,10 @@ namespace Durin
 
 	struct FResolvedSceneResources
 	{
+		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer;
 		FPreparedPostProcess PostProcess;
+		FInstanceCullingDrawParams GBufferInstanceCulling;
+		std::optional<uint32> InstanceCullingViewId;
 		EInstanceCullingMode GBufferInstanceCullingMode = EInstanceCullingMode::Disabled;
 		std::optional<FAmbientOcclusionPassSettings> AmbientOcclusion;
 		std::optional<FContactShadowVisibilityRenderer::FRouteDecision> ContactShadow;

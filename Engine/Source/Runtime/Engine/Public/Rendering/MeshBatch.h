@@ -39,6 +39,18 @@ namespace Durin
 		uint32 Requested = 0;
 		uint32 Selected = std::numeric_limits<uint32>::max();
 	};
+	struct FMeshInstanceRun
+	{
+		FPrimitiveInstanceId FirstInstance;
+		uint32 NumInstances = 0;
+	};
+
+	struct FMeshInstanceRuns
+	{
+		std::vector<FMeshInstanceRun> Runs;
+		uint32 NumInstances = 0;
+	};
+
 	struct FMeshCollectionContext
 	{
 		uint64 BatchId = 0;
@@ -53,6 +65,8 @@ namespace Durin
 		bool bForceLOD0 = false;
 		EMeshCollectionPurpose Purpose = EMeshCollectionPurpose::Receiver;
 		std::optional<FPreparedMeshLODSelection> PreparedLOD;
+		std::shared_ptr<const FMeshInstanceRuns> InstanceRuns;
+		bool bAllowInstanceRanges = false;
 	};
 
 	// One materialized element with explicit direct draw and stream ranges.
@@ -103,6 +117,7 @@ namespace Durin
 		std::vector<FMeshBatchElement> Elements;
 		// Exactly one material per published element. Dynamic batches use Elements.
 		std::vector<FMaterialRenderData> PublishedMaterials;
+		std::shared_ptr<const FMeshInstanceRuns> InstanceRuns;
 		// Retained static batches share one geometry segment and one captured material across views.
 		std::shared_ptr<const FStaticMeshBatchInputs> StaticInputs;
 		// Optional provider diagnostics; execution never dereferences an asset LOD.

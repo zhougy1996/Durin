@@ -194,7 +194,7 @@ namespace Durin::RendererPrivate
 					.PrimitiveIdOffset = bIndirect ? INDEX_NONE_U32 : PrimitiveIdBufferOffset,
 					.InstanceIdByteOffset = bIndirect ? Override.InstanceIdByteOffset : uint64(FirstInstance) * sizeof(uint32),
 					.IndirectArgsByteOffset = Override.IndirectArgsByteOffset,
-					.NumInstances = bIndirect ? NumSourceDraws : NumInstances,
+					.NumInstances = bIndirect ? std::max(NumInstances, NumSourceDraws) : NumInstances,
 					.Uniforms = Override.PassParameters ? FMeshDrawUniformBuffers{Override.PassParameters->Scene,
 						Override.PassParameters->InstanceIds[bIndirect ? FInstanceCullingDrawParams::Visible : InstanceIdStream]} : FMeshDrawUniformBuffers{}});
 		}

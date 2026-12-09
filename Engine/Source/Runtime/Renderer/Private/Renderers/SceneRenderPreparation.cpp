@@ -76,6 +76,9 @@ namespace Durin
 			ViewInfo.MaterialTimeSeconds = FTime::Seconds() - GStartTime;
 		ViewInfo.Logical.Requirements = BuildSceneViewRequirements(ViewInfo, Options, ViewInfo.Logical.Qualification);
 		FStaticMeshPreparationCache MeshPreparationCache;
+		MeshPreparationCache.bAllowInstanceRanges = FamilyPipelineState.UsesDeferredSceneColor()
+			&& Options.bEnableGPUCulling && Options.bEnableDynamicInstancing
+			&& !ViewInfo.Logical.Qualification.bDisableISMInstanceRanges;
 		auto& Cache = Scene->GetCachedMeshDrawCommands(CommandList, Service.Coordinator.GetGeneration_RenderThread()).MeshPreparation;
 		const auto DirtyStaticMeshes = Scene->UpdateStaticMeshes();
 		FPrimitiveSceneInfo::CacheMeshDrawCommands(Scene, DirtyStaticMeshes, Service);

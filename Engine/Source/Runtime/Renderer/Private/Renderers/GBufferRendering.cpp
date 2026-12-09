@@ -60,6 +60,45 @@ namespace Durin
 		return Textures;
 	}
 
+	auto QueueGBufferInstanceCulling(FInstanceCullingManager& CullingManager, const FPreparedReceiverGeometry& Receiver,
+		FResolvedSceneResources& Resolved, FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute,
+		bool bObserveVisibility, EGPUCullingFailure Failure) -> void
+	{
+		const auto CullingMode = Resolved.GBufferInstanceCullingMode;
+		const bool bUseGPUCulling = CullingMode == EInstanceCullingMode::Enabled;
+		size_t OverflowCandidates = 0;
+		FInstanceCullingAdmissionDiagnostics Admission;
+		auto& MeshPass = Resolved.Receiver.StaticMeshes.GetMeshDrawCommandPass({RendererPrivate::EMeshPipelinePass::GBuffer});
+		bool bHasGPUCandidates = false;
+		if (bUseGPUCulling)
+		{
+			check(Resolved.InstanceCullingViewId);
+			const auto ViewId = *Resolved.InstanceCullingViewId;
+			const auto Sources = RendererPrivate::BuildMeshDrawCommandCullingPayloads(Receiver.StaticMeshes,
+				Resolved.Receiver.StaticMeshes, {RendererPrivate::EMeshPipelinePass::GBuffer});
+			bHasGPUCandidates = MeshPass.SetupDrawCommands(CullingManager, ViewId, Sources,
+				&OverflowCandidates, Failure == EGPUCullingFailure::MetadataBudget ? 0 : FInstanceCullingContext::MaximumGeneratedBytes, &Admission);
+		}
+		Telemetry.GPUCullingPolicyDisabledViews += CullingMode == EInstanceCullingMode::Disabled ? 1u : 0u;
+		Telemetry.GPUCullingBelowThresholdCandidates += Admission.BelowThresholdCandidates;
+		Telemetry.GPUCullingIncompatibleCandidates += Admission.IncompatibleCandidates;
+		Telemetry.GPUCullingPreparationUnavailableCandidates += Admission.PreparationUnavailableCandidates;
+		Telemetry.GPUCullingOverflowCandidates +=
+			OverflowCandidates;
+		if (CullingMode != EInstanceCullingMode::Disabled) ++Telemetry.GPUCullingRequestedViews;
+		switch (CullingMode)
+		{
+		case EInstanceCullingMode::Unsupported: ++Telemetry.GPUCullingUnsupportedViews; break;
+		case EInstanceCullingMode::ResourcesUnavailable: ++Telemetry.GPUCullingResourcesUnavailableViews; break;
+		case EInstanceCullingMode::Enabled:
+			if (!bHasGPUCandidates) ++Telemetry.GPUCullingNoEligibleGroupViews;
+			break;
+		case EInstanceCullingMode::Disabled: break;
+		}
+		if (auto* Context = MeshPass.GetInstanceCullingContext())
+			CullingManager.AddBatch(*Context, Telemetry, Resolved.GBufferInstanceCulling, bAsyncCompute, bObserveVisibility, Failure);
+	}
+
 	auto AddGBufferPasses(
 		FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FGBufferFeatureInputs& Inputs) -> FGBufferGraphOutput
 	{
@@ -92,43 +131,9 @@ namespace Durin
 				++ResolvedMeshes.GBufferSkippedSources[Family];
 		}
 
-		const auto CullingMode = Inputs.Resolved.GBufferInstanceCullingMode;
-		const bool bUseGPUCulling = CullingMode == EInstanceCullingMode::Enabled;
-		size_t OverflowCandidates = 0;
-		FInstanceCullingAdmissionDiagnostics Admission;
-        auto& CullingManager = Inputs.CullingManager;
-        CullingManager.ResetViews();
-		auto& MeshPass = Inputs.Resolved.Receiver.StaticMeshes.GetMeshDrawCommandPass({RendererPrivate::EMeshPipelinePass::GBuffer});
-		bool bHasGPUCandidates = false;
-		if (bUseGPUCulling)
-		{
-			const auto ViewId = CullingManager.RegisterView(Inputs.View, Inputs.Receiver.CullingFrustum);
-			const auto Sources = RendererPrivate::BuildMeshDrawCommandCullingPayloads(Inputs.Receiver.StaticMeshes,
-				Inputs.Resolved.Receiver.StaticMeshes, {RendererPrivate::EMeshPipelinePass::GBuffer});
-			bHasGPUCandidates = MeshPass.SetupDrawCommands(CullingManager, ViewId, Sources,
-				&OverflowCandidates, Inputs.Failure == EGPUCullingFailure::MetadataBudget ? 0 : FInstanceCullingContext::MaximumGeneratedBytes, &Admission);
-		}
+		auto& MeshPass = ResolvedMeshes.GetMeshDrawCommandPass({RendererPrivate::EMeshPipelinePass::GBuffer});
 		auto* GPUCullingPlan = MeshPass.GetInstanceCullingContext();
-		Inputs.Telemetry.View.GBuffer.GPUCullingPolicyDisabledViews += CullingMode == EInstanceCullingMode::Disabled ? 1u : 0u;
-		Inputs.Telemetry.View.GBuffer.GPUCullingBelowThresholdCandidates += Admission.BelowThresholdCandidates;
-		Inputs.Telemetry.View.GBuffer.GPUCullingIncompatibleCandidates += Admission.IncompatibleCandidates;
-		Inputs.Telemetry.View.GBuffer.GPUCullingPreparationUnavailableCandidates += Admission.PreparationUnavailableCandidates;
-		Inputs.Telemetry.View.GBuffer.GPUCullingOverflowCandidates +=
-			OverflowCandidates;
-		if (CullingMode != EInstanceCullingMode::Disabled) ++Inputs.Telemetry.View.GBuffer.GPUCullingRequestedViews;
-		switch (CullingMode)
-		{
-		case EInstanceCullingMode::Unsupported: ++Inputs.Telemetry.View.GBuffer.GPUCullingUnsupportedViews; break;
-		case EInstanceCullingMode::ResourcesUnavailable: ++Inputs.Telemetry.View.GBuffer.GPUCullingResourcesUnavailableViews; break;
-		case EInstanceCullingMode::Enabled:
-			if (!bHasGPUCandidates) ++Inputs.Telemetry.View.GBuffer.GPUCullingNoEligibleGroupViews;
-			break;
-		case EInstanceCullingMode::Disabled: break;
-		}
-        const bool bObserveVisibility = Inputs.MeshDrawCommandStats.CollectGPUVisibilityStats();
-        const auto DrawParams = GPUCullingPlan
-			? GPUCullingPlan->BuildRenderingCommands(Graph, Commands, Inputs.Telemetry.View.GBuffer, Options.bEnableAsyncCompute, bObserveVisibility, Inputs.Failure)
-			: FInstanceCullingDrawParams{};
+		const auto& DrawParams = Inputs.Resolved.GBufferInstanceCulling;
 
 		auto Parameters = Graph.AllocParameters<FGBufferPassParameters>();
 		const auto ColorBinding = [](FRDGTextureRef Texture, bool bLoad) {
@@ -141,7 +146,8 @@ namespace Durin
 		if (GBuffer.ModelData) Parameters->RenderTargets[4] = ColorBinding(GBuffer.ModelData, Bindings.bLoadModelData);
 		Parameters->RenderTargets.DepthStencil = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1},
 			Inputs.bLoadSceneTextures ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear};
-		Parameters->InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(Graph, DrawParams);
+		Parameters->InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(
+			Graph, Inputs.Resolved.SceneUniformBuffer, DrawParams);
 		FRDGRasterPassOptions Raster;
 		Raster.ColorClearValues.fill(FClearValueBinding(0.0f, 0.0f, 0.0f, 0.0f));
 		const auto& Clear = Inputs.View.ClearColor;
@@ -167,10 +173,10 @@ namespace Durin
 			: Graph.AddRasterPass(RDG_EVENT_NAME(GBufferPassName), Parameters, [Record](FRHICommandListImmediate& List, const FGBufferPassParameters& P) {
 				Record(List, P, {});
 			}, Raster);
-		if (bHasGPUCandidates && bObserveVisibility)
+		if (GPUCullingPlan && GPUCullingPlan->GetCandidateCount() != 0 && Inputs.MeshDrawCommandStats.CollectGPUVisibilityStats())
 			Inputs.Telemetry.View.GBuffer.GPUCullingVisibility = Inputs.MeshDrawCommandStats.QueueDrawRDGIndirectArgsReadback(
 				Graph, {RendererPrivate::EMeshPipelinePass::GBuffer}, DrawParams.DrawIndirectArgsBuffer,
-				static_cast<uint32>(GPUCullingPlan->GetCandidates().size()), GPUCullingPlan->GetArguments(), GBufferPass,
+				GPUCullingPlan->GetCandidateCount(), GPUCullingPlan->GetArguments(), GBufferPass,
 				[Plan = MeshPass.GetInstanceCullingContext()->shared_from_this(), &ResolvedMeshes]() {
 					return Plan->IsCullingDispatched() && ResolvedMeshes.CanPublishGBufferFeedback();
 				});

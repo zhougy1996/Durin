@@ -38,6 +38,7 @@ namespace Durin
 	// production submissions cannot request qualification-only execution.
 	struct FRendererQualificationPolicy
 	{
+		bool bDisableISMInstanceRanges = false;
 		std::optional<uint32> LocalLightRecordBudget;
 		bool bMeasureLocalLights = false;
 		bool bMeasurePreparationCacheMemory = false;
@@ -182,6 +183,8 @@ namespace Durin
 	using FSceneGraphAuthoringTimingSink = void (*)(uint64 Nanoseconds);
 	RENDERER_API auto SetSceneGraphAuthoringTimingSink(FSceneGraphAuthoringTimingSink Sink) -> void;
 	auto GetSceneGraphAuthoringTimingSink() -> FSceneGraphAuthoringTimingSink;
+	RENDERER_API auto SetSceneInitViewsTimingSink(FSceneGraphAuthoringTimingSink Sink) -> void;
+	auto GetSceneInitViewsTimingSink() -> FSceneGraphAuthoringTimingSink;
 
 	// Development seam receiving each explicitly requested Scene Color GPU interval.
 	RENDERER_API auto SetSceneColorTimingQuerySink(

@@ -3522,7 +3522,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
             EXPECT_EQ(DualGPU.Pixels, DualDirect.Pixels); EXPECT_EQ(DualGPU.GBuffer, DualDirect.GBuffer); EXPECT_EQ(DualGPU.Shadow, DualDirect.Shadow);
             EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
             EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingDispatchedViews, 1u);
-            EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingBufferBytes, 128u * sizeof(FInstanceCullingCandidate) + 128u * sizeof(uint32) + sizeof(FRHIDrawIndexedIndirectArguments));
+            EXPECT_LE(DualGPU.Telemetry.GBuffer.GPUCullingBufferBytes, 2u * (sizeof(FInstanceCullingRun) + 16u) + 128u * sizeof(uint32) + sizeof(FRHIDrawIndexedIndirectArguments));
             EXPECT_GT(DualGPU.Telemetry.GBuffer.GPUCullingSceneCapacityBytes, 0u);
             EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingStandaloneSceneCapacityBytes, 0u);
             const auto DualCounts = ResolveCounts(DualGPU); ASSERT_TRUE(DualCounts); EXPECT_EQ(DualCounts->Visible, 128u);
@@ -3661,6 +3661,215 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
             bAsyncCompute = false; ViewOrigin = FVector3(0.0); VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
             Instanced->UpdatePrimitiveTransform(FPrimitiveComponentId(1000), FMatrix(1.0));
             Instanced->UpdateStaticMeshRenderInstances(FPrimitiveComponentId(1000), std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Instances));
+        }
+        {
+            const char* SampleFile = std::getenv("DURIN_GPUSCENE_FAMILY_SAMPLE_FILE");
+#if !defined(NDEBUG) || DURIN_WITH_TRACY
+            if (SampleFile) FAIL() << "View-family sampling requires Release with Tracy disabled.";
+#endif
+            constexpr uint32 Warmups = 30;
+            constexpr uint32 Samples = 120;
+            const uint32 TimedIterations = SampleFile ? Warmups + Samples : 0;
+            const bool bSampleLargeISM = SampleFile && std::getenv("DURIN_GPUSCENE_FAMILY_1024");
+            TStrongObjectPtr<DMaterial> Opaque(NewObject<DMaterial>());
+            auto OpaqueProperties = Properties;
+            OpaqueProperties.BlendMode = EMaterialBlendMode::Opaque;
+            ASSERT_TRUE(Opaque->SetStaticProperties(OpaqueProperties));
+            ASSERT_TRUE(Opaque->SetMaterialExpressions(Expressions, Outputs));
+            FAssetCompilingManager::Get().FinishCompilationForObject(*Opaque);
+            ASSERT_EQ(Opaque->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
+            FSceneTestOwner OpaqueISM;
+            auto Layout = Instances;
+            if (bSampleLargeISM)
+            {
+                for (size_t Index = Layout.size(); Index < 1024; ++Index)
+                {
+                    auto Instance = Instances[Index % Instances.size()];
+                    Instance.Id = static_cast<uint32>(Index) + 1;
+                    Layout.push_back(Instance);
+                }
+            }
+            auto OpaqueProxy = std::make_unique<FStaticMeshSceneProxy>(Geometry.get(), std::vector{Opaque->GetRenderProxy()},
+                std::make_shared<const std::vector<FStaticMeshRenderInstance>>(std::move(Layout)));
+            ASSERT_TRUE(OpaqueProxy->SetCustomPrimitiveData(PrimitiveData));
+            FSceneInterfaceTestAccess::AddPrimitiveProxy(*OpaqueISM, FPrimitiveComponentId(1100), std::move(OpaqueProxy), FMatrix(1.0));
+            FDirectionalLightSceneData FamilyLight;
+            FamilyLight.Intensity = 3.f;
+            ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(*OpaqueISM, FLightComponentId(1100), FamilyLight), nullptr);
+            std::string CSV = "sample,submit_ns,init_views_ns,indirect_view_0,indirect_view_1,source_batches_view_0,source_batches_view_1\n";
+            FByteBuffer FamilyPixels;
+            const bool bLegacyRanges = SampleFile && std::getenv("DURIN_GPUSCENE_FAMILY_LEGACY_ISM");
+            EnqueueRenderCommand("SampleGPUSceneViewFamily", [&](FRHICommandListImmediate& Commands) {
+                auto Target = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D(
+                    "GPUScene.FamilySample", 384, 192, EPixelFormat::SRGBA8_UNORM)
+                    .SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
+                ASSERT_TRUE(Target);
+                static std::array<uint64, 2> IndirectDraws;
+                static size_t SeenViews;
+                static std::array<size_t, 2> SourceBatches;
+                static uint64 InitViewsNanoseconds;
+                struct FResetInitViewsSink { ~FResetInitViewsSink() { SetSceneInitViewsTimingSink(nullptr); } } ResetSink;
+                if (SampleFile) SetSceneInitViewsTimingSink(+[](uint64 Value) { InitViewsNanoseconds = Value; });
+                for (uint32 Iteration = 0; Iteration <= TimedIterations; ++Iteration)
+                {
+                    FGeometryQualificationFrame Frame(Commands);
+                    FSceneViewFamily Family;
+                    const bool bVerifyBatch = Iteration == TimedIterations;
+                    Family.Scene = OpaqueISM.Get();
+                    Family.bCaptureGraph = bVerifyBatch;
+                    Family.Options.bEnableGPUCulling = true;
+                    Family.Options.bEnableDynamicInstancing = true;
+                    Family.StatisticsScope = EViewStatisticsScope::AllViews;
+                    for (uint32 Index = 0; Index < 2; ++Index)
+                    {
+                        FSceneViewInitOptions View(Family);
+                        View.UnconstrainedViewRect = {192 * Index, 0, 192, 192};
+                        View.ViewLocation = FVector3(.02 * Index, 0.0, 0.0);
+                        View.ViewMatrix = Math::TranslationMatrix(-View.ViewLocation);
+                        View.Settings.Mode.RenderMode = ERenderMode::Lit;
+                        View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+                        AddSceneView(std::move(View));
+                    }
+                    SeenViews = 0;
+                    SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) {
+                        if (SeenViews < IndirectDraws.size())
+                        {
+                            IndirectDraws[SeenViews] = Value.GBuffer.GPUCullingIndirectDraws;
+                            // This fixture has exactly one section per source batch.
+                            SourceBatches[SeenViews] = Value.StaticMesh.PreparedStaticMeshSections;
+                        }
+                        ++SeenViews;
+                    });
+                    auto Policy = GetRendererQualificationPolicy();
+                    Policy.bDisableISMInstanceRanges = bLegacyRanges;
+                    FScopedRendererQualificationPolicy Qualification(Policy);
+                    const auto Start = std::chrono::steady_clock::now();
+                    const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+                    const auto SubmitNanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now() - Start).count();
+                    ASSERT_EQ(Result.Result, ERenderViewResult::Success);
+                    ASSERT_EQ(Result.PerViewStatistics.size(), 2u);
+                    ASSERT_EQ(SeenViews, 2u);
+                    ASSERT_EQ(IndirectDraws, (std::array<uint64, 2>{1, 1}));
+                    if (bVerifyBatch)
+                    {
+                        const size_t ExpectedSources = bSampleLargeISM ? 1024 : Instances.size();
+                        EXPECT_EQ(SourceBatches, (std::array<size_t, 2>{bLegacyRanges ? ExpectedSources : 1u,
+                            bLegacyRanges ? ExpectedSources : 1u}));
+                        ReadGeometryTexture(Commands, Target, FamilyPixels);
+                        if (!bLegacyRanges)
+                        {
+                            Family.bCaptureGraph = false;
+                            Policy.bDisableISMInstanceRanges = true;
+                            FScopedRendererQualificationPolicy LegacyQualification(Policy);
+                            const auto Reference = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+                            ASSERT_EQ(Reference.Result, ERenderViewResult::Success);
+                            FByteBuffer ReferencePixels;
+                            ReadGeometryTexture(Commands, Target, ReferencePixels);
+                            EXPECT_EQ(FamilyPixels, ReferencePixels);
+                            Policy.bDisableISMInstanceRanges = false;
+                            Policy.GPUCullingFailure = EGPUCullingFailure::CommandAdmission;
+                            FScopedRendererQualificationPolicy ForceDirect(Policy);
+                            SeenViews = 0;
+                            const auto Fallback = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+                            ASSERT_EQ(Fallback.Result, ERenderViewResult::Success);
+                            EXPECT_EQ(SeenViews, 2u);
+                            EXPECT_EQ(IndirectDraws, (std::array<uint64, 2>{0, 0}));
+                            EXPECT_EQ(SourceBatches, (std::array<size_t, 2>{1, 1}));
+                            FByteBuffer FallbackPixels;
+                            ReadGeometryTexture(Commands, Target, FallbackPixels);
+                            EXPECT_EQ(FamilyPixels, FallbackPixels);
+                        }
+                        ASSERT_TRUE(Result.GraphCapture);
+                        const auto& Capture = *Result.GraphCapture;
+                        EXPECT_EQ(std::ranges::count_if(Capture.Passes, [](const auto& Pass) {
+                            return Pass.Name.ends_with("Scene.InstanceCulling.Deferred");
+                        }), 1);
+                        const auto Runs = std::ranges::find(Capture.Resources, "Scene.InstanceCulling.Runs", &FRDGResourceCapture::Name);
+                        ASSERT_NE(Runs, Capture.Resources.end());
+                        EXPECT_EQ(Runs->BufferSize, 2u * sizeof(FInstanceCullingRun));
+                        const auto Groups = std::ranges::find(Capture.Resources, "Scene.InstanceCulling.Groups", &FRDGResourceCapture::Name);
+                        ASSERT_NE(Groups, Capture.Resources.end());
+                        EXPECT_EQ(Groups->BufferSize, 2u * ((ExpectedSources + 63) / 64) * 16u);
+                        const auto Buffer = std::ranges::find(Capture.Resources, "Scene.InstanceCulling.IndirectArguments", &FRDGResourceCapture::Name);
+                        ASSERT_NE(Buffer, Capture.Resources.end());
+                        std::vector<uint64> ArgumentOffsets;
+                        for (const auto& Use : Capture.Uses)
+                        {
+                            if (Use.ResourceId == Buffer->ResourceId && Use.Access == ERHIAccess::IndirectArgumentRead)
+                            {
+                                EXPECT_EQ(Use.BufferSize, sizeof(FRHIDrawIndexedIndirectArguments));
+                                ArgumentOffsets.push_back(Use.BufferOffset);
+                            }
+                        }
+                        std::ranges::sort(ArgumentOffsets);
+                        EXPECT_EQ(ArgumentOffsets, (std::vector<uint64>{0, sizeof(FRHIDrawIndexedIndirectArguments)}));
+                    }
+                    else if (Iteration >= Warmups)
+                        CSV += std::format("{},{},{},{},{},{},{}\n", Iteration - Warmups, SubmitNanoseconds, InitViewsNanoseconds,
+                            IndirectDraws[0], IndirectDraws[1], SourceBatches[0], SourceBatches[1]);
+                }
+            });
+            FlushRenderingCommands();
+            if (!bLegacyRanges)
+            {
+                std::vector<FStaticMeshRenderInstance> Mirrored;
+                for (uint32 Index = 0; Index < 130; ++Index)
+                {
+                    auto Instance = Instances[Index % Instances.size()];
+                    Instance.Id = Index + 10001;
+                    if (Index % 2) Instance.LocalToPrimitive[0][0] *= -1.0;
+                    Mirrored.push_back(Instance);
+                }
+                // Collection must follow stable-ID order in GPUScene even when
+                // the proxy receives the instances out of order.
+                std::ranges::reverse(Mirrored);
+                OpaqueISM->UpdateStaticMeshRenderInstances(FPrimitiveComponentId(1100),
+                    std::make_shared<const std::vector<FStaticMeshRenderInstance>>(std::move(Mirrored)));
+                EnqueueRenderCommand("VerifySparseISMInstanceRuns", [&](FRHICommandListImmediate& Commands) {
+                    FGeometryQualificationFrame Frame(Commands);
+                    auto Target = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D(
+                        "GPUScene.SparseISMRuns", 192, 192, EPixelFormat::SRGBA8_UNORM)
+                        .SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
+                    ASSERT_TRUE(Target);
+                    FSceneViewFamily Family;
+                    Family.Scene = OpaqueISM.Get();
+                    Family.Options.bEnableGPUCulling = true;
+                    FSceneViewInitOptions View(Family);
+                    View.UnconstrainedViewRect = {0, 0, 192, 192};
+                    View.Settings.Mode.RenderMode = ERenderMode::Lit;
+                    View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+                    AddSceneView(std::move(View));
+                    static std::array<size_t, 2> Observed;
+                    SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Telemetry) {
+                        Observed = {Telemetry.StaticMesh.PreparedStaticMeshSections, Telemetry.GBuffer.GPUCullingCandidates};
+                    });
+                    ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result, ERenderViewResult::Success);
+                    EXPECT_EQ(Observed, (std::array<size_t, 2>{2, 130}));
+                    FByteBuffer GroupedPixels;
+                    ReadGeometryTexture(Commands, Target, GroupedPixels);
+                    auto Policy = GetRendererQualificationPolicy();
+                    Policy.bDisableISMInstanceRanges = true;
+                    FScopedRendererQualificationPolicy Legacy(Policy);
+                    ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result, ERenderViewResult::Success);
+                    EXPECT_EQ(Observed, (std::array<size_t, 2>{130, 130}));
+                    FByteBuffer LegacyPixels;
+                    ReadGeometryTexture(Commands, Target, LegacyPixels);
+                    EXPECT_EQ(GroupedPixels, LegacyPixels);
+                });
+                FlushRenderingCommands();
+            }
+            if (SampleFile)
+            {
+                std::ofstream Output(std::filesystem::path(SampleFile), std::ios::binary);
+                Output.write(CSV.data(), CSV.size());
+                Output.flush();
+                ASSERT_TRUE(Output.good());
+                ASSERT_EQ(FamilyPixels.size(), 384u * 192u * 4u);
+                std::ofstream Pixels(std::string(SampleFile) + ".rgba", std::ios::binary);
+                Pixels.write(reinterpret_cast<const char*>(FamilyPixels.data()), FamilyPixels.size());
+                ASSERT_TRUE(Pixels.good());
+            }
         }
         if (const char* SampleFile = std::getenv("DURIN_GPUSCENE_SAMPLE_FILE"))
         {

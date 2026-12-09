@@ -98,7 +98,7 @@ namespace Durin
 	}
 
 	auto FSceneRenderer::ResolveViewForSubmission(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo,
-		FViewResourcePreparation& Demand, bool bPrepareOnly) -> ERenderViewResult
+		FViewResourcePreparation& Demand, FInstanceCullingResources& CullingResources, bool bPrepareOnly) -> ERenderViewResult
 	{
 		RendererPrivate::FRenderStageTimings Timings(bPrepareOnly, "ResolveView");
 		const auto& PreparedView = *ViewInfo.Logical.PreparedView;
@@ -149,7 +149,7 @@ namespace Durin
 			Demand.Retry();
 		}
 		Timings.Next("PrepareFeatureResources");
-		return PrepareFeatureResources_RenderThread(CommandList, ViewInfo, Demand, bPrepareOnly);
+		return PrepareFeatureResources_RenderThread(CommandList, ViewInfo, Demand, CullingResources, bPrepareOnly);
 	}
 
 	auto FSceneRenderer::SetupMeshDrawCommands(FRDGBuilder& Graph, FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo) -> ERenderViewResult
@@ -241,16 +241,17 @@ namespace Durin
 			if (Collected != ERenderViewResult::Success) break;
 			++Count;
 		}
+		FInstanceCullingResources CullingResources;
 		for (auto& View : std::span(Views).first(Count))
 		{
-			const auto Resolved = ResolveViewForSubmission(Commands, View, Demand, true);
+			const auto Resolved = ResolveViewForSubmission(Commands, View, Demand, CullingResources, true);
 			if (Resolved != ERenderViewResult::Success) return Resolved;
 		}
 		return Collected;
 	}
 
 	auto FSceneRenderer::InitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
-		FHistoryCandidates& Histories) -> ERenderViewResult
+		FHistoryCandidates& Histories, FInstanceCullingResources& CullingResources, FInstanceCullingManager& InstanceCullingManager) -> ERenderViewResult
 	{
 		const auto Layout = InitFamilyLayout();
 		if (Layout != ERenderViewResult::Success) return Layout;
@@ -298,7 +299,7 @@ namespace Durin
 			{
 				const auto& Dynamic = View.Resolved.GPUSceneDynamicContext;
 				Outcome = Dynamic && !Dynamic->Upload(Graph) ? ERenderViewResult::RendererResourcesUnavailable
-					: ResolveViewForSubmission(Commands, View, Prep.DrawDemand, false);
+					: ResolveViewForSubmission(Commands, View, Prep.DrawDemand, CullingResources, false);
 			}
 			// A draw publishes its per-view handle before draw-only setup can fail.
 			if (Prep.DrawDemand.Requests)
@@ -309,6 +310,12 @@ namespace Durin
 			if (Outcome != ERenderViewResult::Success) return Outcome;
 			const auto DrawSetup = SetupMeshDrawCommands(Graph, Commands, View);
 			if (DrawSetup != ERenderViewResult::Success) return DrawSetup;
+			auto& ResolvedScene = View.Resolved.Scene;
+			if (ResolvedScene.GBufferInstanceCullingMode == EInstanceCullingMode::Enabled)
+			{
+				ResolvedScene.InstanceCullingViewId = InstanceCullingManager.RegisterView(
+					View, View.Logical.PreparedView->Receiver.CullingFrustum);
+			}
 			Histories.InitializedViews = std::span(Views).first(Index + 1);
 			BeginTemporalState_RenderThread(View);
 		}
@@ -326,12 +333,18 @@ namespace Durin
 		FHistoryCandidates Histories;
 		FRDGBuilder Graph;
 		if (Family.bCaptureGraph || HasSceneRenderGraphCaptureSink()) Graph.BeginCapture();
-		const auto Initialized = InitViews(Graph, Commands, Result, Histories);
+		auto& CullingResources = *Graph.AllocObject<FInstanceCullingResources>();
+		auto& InstanceCullingManager = *Graph.AllocObject<FInstanceCullingManager>(GetSceneUniforms(), CullingResources);
+		const auto InitViewsTimingSink = GetSceneInitViewsTimingSink();
+		const auto InitViewsStart = InitViewsTimingSink ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+		const auto Initialized = InitViews(Graph, Commands, Result, Histories, CullingResources, InstanceCullingManager);
+		if (InitViewsTimingSink)
+			InitViewsTimingSink(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - InitViewsStart).count());
 		Result.Result = Initialized;
 		if (Initialized == ERenderViewResult::Success)
 		{
 			Result.Result = ERenderViewResult::RendererResourcesUnavailable;
-			if (Render(Graph, Commands))
+			if (Render(Graph, Commands, InstanceCullingManager))
 			{
 				auto Capture = Family.bCaptureGraph ? std::make_shared<FRDGCapture>() : nullptr;
 				ExecuteGraph_RenderThread(Graph, Commands, Capture.get());
@@ -441,7 +454,8 @@ namespace Durin
 		}
 	}
 
-	auto FSceneRenderer::PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo, FViewResourcePreparation& Demand, bool bPrepareOnly) -> ERenderViewResult
+	auto FSceneRenderer::PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo,
+		FViewResourcePreparation& Demand, FInstanceCullingResources& CullingResources, bool bPrepareOnly) -> ERenderViewResult
 	{
 		FViewResourcePreparation::FBatch FeatureBatch(Demand);
 		const bool bPrecache = Demand.Requests != nullptr;
@@ -492,7 +506,7 @@ namespace Durin
 				{
 					ResolvedSceneResources.GBufferInstanceCullingMode = !Capabilities || !Capabilities->bSupportsIndirectDraw
 						? EInstanceCullingMode::Unsupported
-						: Service.InstanceCullingManager.EnsureResources_RenderThread(Qualification.GPUCullingFailure, bPrecache)
+						: CullingResources.Prepare_RenderThread(Qualification.GPUCullingFailure, bPrecache)
 							? EInstanceCullingMode::Enabled : EInstanceCullingMode::ResourcesUnavailable;
 				}
 				FeatureBatch.Observe(StaticMeshRenderer.PrepareGBufferPipelines_RenderThread(
