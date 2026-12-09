@@ -384,7 +384,7 @@ Candidate IDs and visible IDs cost 12 bytes per instance; indexed arguments cost
 which is observed once per referenced scene/view. Additional views do not upload
 unchanged attributes. The default-disabled GBuffer policy and 64-candidate floor
 remain unchanged; remaining qualification is tracked in the
-[GPUScene plan](../../../Plans/UEAlignedGPUScene.md).
+[GPUScene plan](../../../Plans/Archive/2026-12/UEAlignedGPUScene.md).
 
 ## Update and memory observations
 

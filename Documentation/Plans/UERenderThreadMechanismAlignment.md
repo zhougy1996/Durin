@@ -26,8 +26,10 @@ Implemented contracts:
 
 ## Dependencies and scope
 
-- [UE-Aligned GPU Scene](UEAlignedGPUScene.md) owns persistent scene data,
-  command identity, grouping, and its qualification gates.
+- [GPUScene storage](../Runtime/Rendering/Scene/GPUScene.md) defines persistent
+  scene data, command identity, and grouping. The
+  [UE-Aligned GPU Scene plan](Archive/2026-12/UEAlignedGPUScene.md) records the earlier implementation
+  and qualification results.
 - [Shadow Preparation Optimization](ShadowPreparationOptimization.md) owns
   receiver/cascade reuse and projection. Use its fixtures and shared results.
 - [RHI Creation Contract Tightening](RHICreationContractTightening.md) owns

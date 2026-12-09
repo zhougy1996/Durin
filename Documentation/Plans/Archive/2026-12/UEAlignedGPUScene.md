@@ -4,16 +4,15 @@ Summary: Track persistent scene storage, shared mesh commands and UE-aligned pas
 
 Last reviewed: 2026-12-10
 
-Status: Active
-Completed:
+Status: Archived
+Completed: 2026-12-10
 
 ## Current Status
 
-Stages 0-4 and 6-32 are implemented. Stage 5 is in correctness acceptance.
-The macOS workspace all build and 14 CPU contract targets pass. Native Metal
-scenario and Cook targets compile and run, with correctness failures still open.
-Independent-queue qualification is assigned to Windows. Performance
-qualification is outside this closeout. See
+Implementation and contract publication are closed. Stages 0-4 and 6-32 are
+implemented. Stage 5 closes with outstanding native Metal and Windows
+independent-queue qualification recorded below. Subsequent rendering
+refactoring falls outside this plan. See
 [correctness acceptance](#correctness-acceptance-2026-11-19) for the receipts.
 
 ## Goal and References
@@ -22,10 +21,10 @@ Use scene-owned incremental Primitive/Instance data and retained mesh commands
 for direct, CPU-instanced and GPU-culled rendering. Main interfaces follow the
 local UE 5.8.2 reference; Durin keeps its explicit RDG resolver and counted owners.
 
-- [GPUScene contract](../Runtime/Rendering/Scene/GPUScene.md): ownership, packing,
+- [GPUScene contract](../../../Runtime/Rendering/Scene/GPUScene.md): ownership, packing,
   updates, submission and retirement. This is the implemented authority.
-- [RHI transfers](../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md#asynchronous-gpu-buffer-readback): asynchronous buffer readback.
-- [Build workflow](../Agents/BuildAndRun.md) and [test workflow](../Agents/Testing.md): bounded validation and result reuse.
+- [RHI transfers](../../../Runtime/Rendering/RHI/RHIResourceViewsAndTransfers.md#asynchronous-gpu-buffer-readback): asynchronous buffer readback.
+- [Build workflow](../../../Agents/BuildAndRun.md) and [test workflow](../../../Agents/Testing.md): bounded validation and result reuse.
 
 ## Implementation Stages
 
@@ -53,9 +52,9 @@ local UE 5.8.2 reference; Durin keeps its explicit RDG resolver and counted owne
 
 - [x] Retire obsolete supported-path uniforms/stages and document capability fallbacks.
 - [x] Publish lasting ownership, update and submission contracts.
-- [ ] Qualify native Metal output parity, growth, teardown/recovery and
+- Outstanding at closure: native Metal output parity, growth, teardown/recovery and
   legacy-factory/cooked-product cases.
-- [ ] Qualify GPU Scene on Windows with an independent Vulkan compute queue.
+- Outstanding at closure: Windows GPU Scene qualification with an independent Vulkan compute queue.
 
 The exclusive Release workload comparison is deferred outside this correctness
 closeout. Earlier samples remain historical evidence.
