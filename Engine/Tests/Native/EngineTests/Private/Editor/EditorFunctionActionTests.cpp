@@ -1,6 +1,7 @@
 #include "PropertyEditor/EditorFunctionAction.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "PropertyEditor/DetailPanel.h"
+#include "PropertyEditor/DetailCustomizationRegistry.h"
 #include "MonaImGui.h"
 #include "DObject/Class.h"
 #include "DObject/Package.h"
@@ -331,7 +332,8 @@ TEST_F(FEditorFunctionTests, DetailsClickExecutesOnlyAfterAllRowsAndRequestsRefr
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
-	FPropertyView View;
+	const auto View = CreateDetailView();
+	View->SetObject(Target.Get());
 	FPropertyViewContext Context{};
 	struct FImGuiScope
 	{
@@ -343,22 +345,36 @@ TEST_F(FEditorFunctionTests, DetailsClickExecutesOnlyAfterAllRowsAndRequestsRefr
 	ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
 	ImGui::GetIO().Fonts->Build();
 	ImVec2 ButtonMin{}, ButtonMax{};
+	class FActionLayout final : public IDetailCustomization
+	{
+	public:
+		auto CustomizeDetails(IDetailLayoutBuilder& Layout) -> void override
+		{
+			Layout.ReplaceDefaultProperties();
+			Layout.AddFunction(*Layout.GetObject()->GetClass()->FindFunctionByName("Run"));
+			Layout.AddCustomRow("after action", AfterAction);
+		}
+		FDetailRowDrawer AfterAction;
+	};
+	const auto Layout = std::make_shared<FActionLayout>();
+	Layout->AfterAction = [&](auto&, const auto&) {
+		ButtonMin = ImGui::GetItemRectMin();
+		ButtonMax = ImGui::GetItemRectMax();
+		EXPECT_EQ(Target->Invocations, 0);
+		return false;
+	};
+	const struct FRegistration
+	{
+		FDetailCustomizationHandle Handle;
+		~FRegistration() { FDetailCustomizationRegistry::Get().Unregister(Handle); }
+	} Registration{FDetailCustomizationRegistry::Get().RegisterDetailCustomization(Target->GetClass(), Layout)};
+	ASSERT_TRUE(Registration.Handle);
 	auto Frame = [&] {
 		ImGui::NewFrame();
 		ImGui::SetNextWindowPos({0.0f, 0.0f});
 		ImGui::SetNextWindowSize({800.0f, 600.0f});
 		ImGui::Begin("Function Action Click Test");
-		const auto Result = DrawDetailPanel(View, Context, Target, {
-			.ExtendLayout = [&](FDetailLayoutBuilder& Layout) {
-				Layout.ReplaceDefaultProperties();
-				Layout.AddFunction(*Target->GetClass()->FindFunctionByName("Run"));
-				Layout.AddCustomRow("after action", [&](auto&, const auto&) {
-					ButtonMin = ImGui::GetItemRectMin();
-					ButtonMax = ImGui::GetItemRectMax();
-					EXPECT_EQ(Target->Invocations, 0);
-					return false;
-				});
-			}});
+		const auto Result = View->Draw(Context);
 		ImGui::End();
 		ImGui::Render();
 		return Result;

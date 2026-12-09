@@ -4,7 +4,6 @@
 #include "DObject/ObjectKey.h"
 #include "Graph/MaterialGraphInteraction.h"
 #include "Graph/MaterialEditorPreviewParameter.h"
-#include "Graph/MaterialFunctionPortDetailsDraft.h"
 
 #include "MaterialGraphOperations.h"
 #include "MaterialGraph.h"
@@ -229,8 +228,8 @@ namespace Durin::MaterialEditor
 		auto ValidateInteraction() -> void;
 		auto GetSelectedDetailsNode() const -> DMaterialGraphNode*;
 		auto DrawFunctionPortDetails(DMaterialGraphNode& Node, DMaterialFunction& Function,
-			DMaterialExpression& Terminal, const FMaterialFunctionPort& Port, bool bOutput) -> void;
-		auto ApplyFunctionPortDraft(DMaterialGraphNode& Node) -> FMaterialGraphCommandResult;
+			const FMaterialFunctionPort& Port, bool bOutput) -> void;
+		auto FinishFunctionPortEdit(bool bCancel) -> bool;
 		auto HandleCreationShortcut(DObject& Owner, DTransactor& Transactions,
 			const ImVec2& Position) -> bool;
 		auto DrawNodeHeading(const FVisualNode& Visual, ImDrawList& DrawList,
@@ -297,13 +296,14 @@ namespace Durin::MaterialEditor
 		std::optional<FNodeLiteralDraft> NodeLiteralDraft;
 		std::unique_ptr<IDetailsView> ExpressionDetails = CreateDetailView();
 		int ExpressionDetailsFrame = -1;
-		struct FFunctionPortDetails
+		struct FFunctionPortControlEdit
 		{
-			FObjectKey Terminal;
+			FGuid NodeId;
 			FMaterialFunctionPort Baseline;
-			TStrongObjectPtr<DMaterialFunctionPortDetailsDraft> Draft;
+			FMaterialFunctionPort Value;
+			int ActiveFrame = -1;
 		};
-		std::optional<FFunctionPortDetails> FunctionPortDetails;
+		std::optional<FFunctionPortControlEdit> FunctionPortControlEdit;
 		using FRootInputControlId = std::pair<EMaterialProperty, ImGuiID>;
 		PropertyEditor::TPropertyControlFrame<FRootInputControlId, uint64, FMaterialInputDefault> RootInputFrame;
 		std::optional<std::pair<EMaterialProperty, FMaterialInputDefault>> RootInputDraft;

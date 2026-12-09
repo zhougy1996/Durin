@@ -52,7 +52,8 @@ namespace Durin::MaterialEditor
 			return true;
 		}
 
-		auto DrawFunctionPortDefault(FMaterialFunctionPort& Port, const FMaterialFunctionSignature& Signature) -> bool
+		auto DrawFunctionPortDefault(FMaterialFunctionPort& Port, const FMaterialFunctionSignature& Signature,
+			bool& bActive) -> bool
 		{
 			using Kind = EMaterialFunctionDefaultKind;
 			using Type = EMaterialProgramValueType;
@@ -63,7 +64,10 @@ namespace Durin::MaterialEditor
 			case Kind::Numeric:
 				if (Port.Type <= Type::Float4)
 					bChanged |= DetailsStyle::EditRow("Default", [&] {
-						return ImGui::InputScalarN("##Value", ImGuiDataType_Float, &Default.Numeric.X, static_cast<int>(Port.Type) + 1);
+						const bool bEdited = ImGui::InputScalarN("##Value", ImGuiDataType_Float, &Default.Numeric.X,
+							static_cast<int>(Port.Type) + 1);
+						bActive |= ImGui::IsItemActive();
+						return bEdited;
 					});
 				break;
 			case Kind::Input:
@@ -104,7 +108,9 @@ namespace Durin::MaterialEditor
 					auto Value = GetMaterialSurfaceOutputDefault(std::as_const(Default.Surface), Definition.Property);
 					const int Components = static_cast<int>(GetMaterialSurfaceOutputType(Definition.Property)) + 1;
 					if (DetailsStyle::EditRow(Definition.Name.data(), [&] {
-						return ImGui::InputScalarN("##Value", ImGuiDataType_Float, &Value.X, Components);
+							const bool bEdited = ImGui::InputScalarN("##Value", ImGuiDataType_Float, &Value.X, Components);
+							bActive |= ImGui::IsItemActive();
+							return bEdited;
 					}))
 					{
 						GetMaterialSurfaceOutputDefault(Default.Surface, Definition.Property) = Value;
@@ -118,11 +124,7 @@ namespace Durin::MaterialEditor
 			}
 			return bChanged;
 		}
-	}
 
-	auto DMaterialFunctionPortDetailsDraft::GetEditTarget() -> FPropertyEditTarget
-	{
-		return FPropertyEditTarget::ForMember(this, StaticClass()->FindPropertyByName("Port"));
 	}
 
 	auto FMaterialGraphCanvas::CommitParameterValue(const FMaterialParameterDefinition& Parameter,
@@ -448,119 +450,98 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialGraphCanvas::FinishDetailsEdit(bool bCancel) -> bool
 	{
-		return ExpressionDetails->FinishActiveEdit({.ReportPropertyError = Services.ReportError}, bCancel);
+		return ExpressionDetails->FinishActiveEdit({.ReportPropertyError = Services.ReportError}, bCancel)
+			&& FinishFunctionPortEdit(bCancel);
 	}
 
 	auto FMaterialGraphCanvas::EndNodeLiteralFrame() -> void
 	{
-		if (ExpressionDetailsFrame != ImGui::GetFrameCount())
+		const int Frame = ImGui::GetFrameCount();
+		const bool bCancel = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+		if (ExpressionDetailsFrame != Frame)
 		{
-			if (FinishDetailsEdit(ImGui::IsKeyPressed(ImGuiKey_Escape, false))) ExpressionDetails->SetObject(nullptr);
+			if (ExpressionDetails->FinishActiveEdit({.ReportPropertyError = Services.ReportError}, bCancel))
+				ExpressionDetails->SetObject(nullptr);
 		}
-		if (FunctionPortDetails)
-		{
-			const auto* Node = GetSelectedDetailsNode();
-			if (!Node || FObjectKey(Node->GetMaterialExpression()) != FunctionPortDetails->Terminal)
-				FunctionPortDetails.reset();
-		}
+		if (FunctionPortControlEdit && (bCancel || FunctionPortControlEdit->ActiveFrame != Frame))
+			FinishFunctionPortEdit(bCancel);
 		if (!NodeLiteralDraft) return;
 		const auto* Owner = EditorGraph->GetMaterialOrFunction();
-		if (!Owner || ImGui::IsKeyPressed(ImGuiKey_Escape, false)
-			|| NodeLiteralDraft->Revision != GetNodeLiteralRevision(Owner))
+		if (!Owner || bCancel || NodeLiteralDraft->Revision != GetNodeLiteralRevision(Owner))
 		{
 			NodeLiteralDraft.reset();
 			return;
 		}
 		// A canvas selection change can remove the input before Details draws its deactivation frame.
-		if (NodeLiteralDraft->ActiveFrame == ImGui::GetFrameCount()) return;
+		if (NodeLiteralDraft->ActiveFrame == Frame) return;
 		const auto Draft = *std::exchange(NodeLiteralDraft, std::nullopt);
 		if (const auto* Pin = Draft.Pin.Resolve(*EditorGraph))
 			CheckCommand(Pin->GetOwningNode()->PinDefaultValueChanged(Pin, Draft.Value));
 	}
 
 	auto FMaterialGraphCanvas::DrawFunctionPortDetails(DMaterialGraphNode& Node, DMaterialFunction& Function,
-		DMaterialExpression& Terminal, const FMaterialFunctionPort& Port, bool bOutput) -> void
+		const FMaterialFunctionPort& Port, bool bOutput) -> void
 	{
-		const FObjectKey Identity(&Terminal);
-		if (!FunctionPortDetails || FunctionPortDetails->Terminal != Identity || FunctionPortDetails->Baseline != Port)
+		if (MonaImGui::PropertyEdit::BeginTable("FunctionPortProperties", DetailsStyle::MakeTableConfig()))
 		{
-			if (!FinishDetailsEdit(true)) return;
-			auto* Draft = NewObject<DMaterialFunctionPortDetailsDraft>(GetTransientPackage(), NAME_None, EObjectFlags::Transient);
-			Draft->Port = Port;
-			FunctionPortDetails = FFunctionPortDetails{Identity, Port, TStrongObjectPtr<DMaterialFunctionPortDetailsDraft>(Draft)};
+			using Type = EMaterialProgramValueType;
+			using Kind = EMaterialFunctionDefaultKind;
+			const FGuid NodeId = Node.GetView().Node.Id;
+			const bool bEditingPort = FunctionPortControlEdit && FunctionPortControlEdit->NodeId == NodeId
+				&& FunctionPortControlEdit->Baseline == Port;
+			auto Value = bEditingPort ? FunctionPortControlEdit->Value : Port;
+			bool bActive = false;
+			std::array<char, MaterialProgramMaxDisplayNameBytes + 1> Name{};
+			std::copy_n(Value.Name.data(), std::min(Value.Name.size(), Name.size() - 1), Name.data());
+			if (DetailsStyle::EditRow("Name", [&] {
+				const bool bChanged = ImGui::InputText("##Value", Name.data(), Name.size());
+				bActive |= ImGui::IsItemActive();
+				return bChanged;
+			})) Value.Name = Name.data();
+			if (DrawFunctionPortChoice("Type", Value.Type, "Float\0Float2\0Float3\0Float4\0Texture2D\0TextureCube\0Material Attributes\0"))
+			{
+				Value.Default = {};
+				if (!bOutput && !Value.bRequired)
+					Value.Default.Kind = Value.Type <= Type::Float4 ? Kind::Numeric
+						: Value.Type <= Type::TextureCube ? Kind::Texture : Kind::MaterialAttributes;
+			}
+			DetailsStyle::EditRow("Order", [&] {
+				const bool bChanged = ImGui::InputScalar("##Value", ImGuiDataType_S32, &Value.DisplayOrder);
+				bActive |= ImGui::IsItemActive();
+				return bChanged;
+			});
+			DetailsStyle::EditRow("Advanced", [&] { return ImGui::Checkbox("##Value", &Value.bAdvanced); });
+			if (!bOutput)
+			{
+				DetailsStyle::EditRow("Required", [&] { return ImGui::Checkbox("##Value", &Value.bRequired); });
+				if (Value.bRequired) Value.Default = {};
+				else DrawFunctionPortDefault(Value, Function.GetFunctionSignature(), bActive);
+			}
+			MonaImGui::PropertyEdit::EndTable();
+
+			if (Value != Port && !ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+				FunctionPortControlEdit = FFunctionPortControlEdit{NodeId, Port, std::move(Value),
+					bActive ? ImGui::GetFrameCount() : -1};
+			else if (bEditingPort) FunctionPortControlEdit.reset();
 		}
 
-		const auto Draft = FunctionPortDetails->Draft;
-		ExpressionDetailsFrame = ImGui::GetFrameCount();
-		ExpressionDetails->SetObject(Draft.Get());
-		ExpressionDetails->Draw({.bShouldTransact = false, .ReportError = Services.ReportError, .ReportPropertyError = Services.ReportError},
-			{.ExtendLayout = [&](FDetailLayoutBuilder& Layout) {
-				Layout.ReplaceDefaultProperties();
-				Layout.AddCustomRow({}, [&](FPropertyView& View, const FPropertyViewContext& Context) {
-					using Type = EMaterialProgramValueType;
-					using Kind = EMaterialFunctionDefaultKind;
-					const auto Target = Draft->GetEditTarget();
-					const auto EditField = [&](const char* Member, const char* Label) {
-						return View.EditProperty(Context, Target.ForStructMember(FMaterialFunctionPort::StaticStruct()->FindPropertyByName(Member)),
-							{.Label = Label});
-					};
-					const auto EditPort = [&](const FMaterialFunctionPort& Value) {
-						return View.SubmitPropertyValueEdit(Context, Target, [&](FProperty* Property, void* Container, uint32 Index) {
-							*Property->ContainerPtrToValuePtr<FMaterialFunctionPort>(Container, Index) = Value;
-						}, false);
-					};
-
-					bool bChanged = EditField("Name", "Name");
-					auto Value = Draft->Port;
-					if (DrawFunctionPortChoice("Type", Value.Type, "Float\0Float2\0Float3\0Float4\0Texture2D\0TextureCube\0Material Attributes\0"))
-					{
-						Value.Default = {};
-						if (!bOutput && !Value.bRequired)
-							Value.Default.Kind = Value.Type <= Type::Float4 ? Kind::Numeric
-								: Value.Type <= Type::TextureCube ? Kind::Texture : Kind::MaterialAttributes;
-						bChanged |= EditPort(Value);
-					}
-					bChanged |= EditField("DisplayOrder", "Order");
-					bChanged |= EditField("bAdvanced", "Advanced");
-					if (bOutput) return bChanged;
-
-					bChanged |= EditField("bRequired", "Required");
-					Value = Draft->Port;
-					if (Value.bRequired)
-					{
-						Value.Default = {};
-						if (Value != Draft->Port) bChanged |= EditPort(Value);
-					}
-					else if (DrawFunctionPortDefault(Value, Function.GetFunctionSignature())) bChanged |= EditPort(Value);
-					return bChanged;
-				});
-			}});
-
-		const bool bApply = ImGui::Button("Apply Port");
-		ImGui::SameLine();
-		const bool bRemove = ImGui::Button("Remove Port");
-		if (bApply && FinishDetailsEdit(false)) CheckCommand(ApplyFunctionPortDraft(Node));
-		else if (bRemove && FinishDetailsEdit(false)) CheckCommand(EditorGraph->RemovePort(bOutput, Draft->Port.Id));
+		if (ImGui::Button("Remove Port"))
+		{
+			FunctionPortControlEdit.reset();
+			CheckCommand(EditorGraph->RemovePort(bOutput, Port.Id));
+		}
 	}
 
-	auto FMaterialGraphCanvas::ApplyFunctionPortDraft(DMaterialGraphNode& Node) -> FMaterialGraphCommandResult
+	auto FMaterialGraphCanvas::FinishFunctionPortEdit(bool bCancel) -> bool
 	{
-		const auto* Terminal = Node.GetMaterialExpression();
-		const auto* Port = GetFunctionPort(Terminal);
-		if (!FunctionPortDetails || !Port || FunctionPortDetails->Terminal != FObjectKey(Terminal) || FunctionPortDetails->Baseline != *Port)
-			return GraphEditInternals::RejectCommand("The function port changed while it was being edited.");
-		const auto Draft = FunctionPortDetails->Draft;
-		auto Value = Draft->Port;
-		if (Cast<DMaterialExpressionFunctionOutput>(Terminal))
-		{
-			Value.bRequired = false;
-			Value.Default = {};
-		}
-		else if (Value.bRequired) Value.Default = {};
-		const auto Result = Node.SetFunctionPort(Value);
-		if (Result && FunctionPortDetails && FunctionPortDetails->Draft.Get() == Draft.Get())
-			FunctionPortDetails->Baseline = std::move(Value);
-		return Result;
+		auto Edit = std::exchange(FunctionPortControlEdit, std::nullopt);
+		if (bCancel || !Edit) return true;
+		auto* Node = EditorGraph->FindNode(Edit->NodeId);
+		const auto* Port = Node ? GetFunctionPort(Node->GetMaterialExpression()) : nullptr;
+		if (!Port || *Port != Edit->Baseline) return true;
+		const auto Result = Node->SetFunctionPort(std::move(Edit->Value));
+		CheckCommand(Result);
+		return static_cast<bool>(Result);
 	}
 
 	auto FMaterialGraphCanvas::DrawSelectionDetails() -> void
@@ -585,7 +566,7 @@ namespace Durin::MaterialEditor
 		if (const auto* Port = GetFunctionPort(Expression.Get()))
 		{
 			if (auto* Function = Cast<DMaterialFunction>(&Owner))
-				DrawFunctionPortDetails(*SelectedNode, *Function, *Expression, *Port,
+				DrawFunctionPortDetails(*SelectedNode, *Function, *Port,
 					Cast<DMaterialExpressionFunctionOutput>(Expression.Get()) != nullptr);
 			ImGui::PopID();
 			return;

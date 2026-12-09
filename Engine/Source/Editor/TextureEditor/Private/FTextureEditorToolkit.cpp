@@ -1,7 +1,6 @@
 #include "FTextureEditorToolkit.h"
 #include "Misc/UnifiedError.h"
 #include "RenderResource.h"
-#include "PropertyEditor/DetailPanel.h"
 
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Asset.h"
@@ -278,7 +277,7 @@ namespace Durin::TextureEditor
 
 	auto FTextureEditorToolkit::OnDrawToolkit(bool bActive) -> bool
 	{
-		if (!bActive && PropertyView.IsEditing()) FinishActivePropertyEdit(true);
+		if (!bActive) FinishActivePropertyEdit(true);
 		const auto RootKey = Mode == ETextureEditorMode::Volume ? VolumeWorkspace::RootKey : Workspace::RootKey;
 		return DrawAssetTabs(RootKey, [this](DObject& Object) {
 			if (auto* Volume = Cast<DVolumeTexture>(&Object)) DrawVolumeTextureView(Volume);
@@ -783,14 +782,14 @@ namespace Durin::TextureEditor
 
 	auto FTextureEditorToolkit::DrawBuildSettings(DTexture2D* Texture) -> void
 	{
-		DrawDetailPanel(PropertyView, MakePropertyViewContext(), Texture, {
+		DetailsView->SetObject(Texture);
+		DetailsView->Draw(MakePropertyViewContext(), {
 			.PropertyTableId = "TextureBuildSettings", .bShowEmptyMessage = false});
 	}
 
 	auto FTextureEditorToolkit::FinishActivePropertyEdit(bool bCancel) -> bool
 	{
-		const FPropertyViewContext Context = MakePropertyViewContext();
-		return PropertyView.FinishActiveEdit(&Context, bCancel);
+		return DetailsView->FinishActiveEdit(MakePropertyViewContext(), bCancel);
 	}
 
 	auto FTextureEditorToolkit::MakePropertyViewContext() -> FPropertyViewContext

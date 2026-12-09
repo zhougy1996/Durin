@@ -133,23 +133,30 @@ TEST(FSharedDetailCustomizationTests, SharedPanelKeepsSearchAndCrossObjectDefaul
 	ImGui::NewFrame();
 	ImGui::SetNextWindowSize({800.0f, 700.0f});
 	ImGui::Begin("Shared Details Panel Test");
-	Durin::FPropertyView View;
-	const auto Baseline = Durin::DrawDetailPanel(View, {}, First,
+	const auto View = Durin::CreateDetailView();
+	View->SetObject(First);
+	const auto Baseline = View->Draw({},
 		{.SearchText = "RelativeLocation", .PropertyTableId = "Baseline"});
 	EXPECT_TRUE(Baseline.bOwnerReady);
 	EXPECT_TRUE(Baseline.bTableDrawn);
 	EXPECT_EQ(Baseline.VisibleRowCount, 1u);
-	const auto Placed = Durin::DrawDetailPanel(View, {}, First, {
-		.SearchText = "RelativeLocation", .PropertyTableId = "Placed",
-		.ExtendLayout = [&](auto& Layout) { Layout.EditCategory("Curated").AddProperty(First, Transform); }});
+	class FTestLayout final : public Durin::IDetailCustomization
+	{
+	public:
+		auto CustomizeDetails(Durin::IDetailLayoutBuilder& Builder) -> void override { DeclareRows(Builder); }
+		std::function<void(Durin::IDetailLayoutBuilder&)> DeclareRows;
+	};
+	const auto Layout = std::make_shared<FTestLayout>();
+	FRegistration Registration{Durin::FDetailCustomizationRegistry::Get().RegisterDetailCustomization(First->GetClass(), Layout)};
+	EXPECT_TRUE(Registration.Handle);
+	Layout->DeclareRows = [&](auto& Builder) { Builder.EditCategory("Curated").AddProperty(First, Transform); };
+	const auto Placed = View->Draw({}, {.SearchText = "RelativeLocation", .PropertyTableId = "Placed"});
 	EXPECT_EQ(Placed.VisibleRowCount, 1u);
-	const auto External = Durin::DrawDetailPanel(View, {}, First, {
-		.SearchText = "RelativeLocation", .PropertyTableId = "External",
-		.ExtendLayout = [&](auto& Layout) { Layout.AddProperty(Second, Transform); }});
+	Layout->DeclareRows = [&](auto& Builder) { Builder.AddProperty(Second, Transform); };
+	const auto External = View->Draw({}, {.SearchText = "RelativeLocation", .PropertyTableId = "External"});
 	EXPECT_EQ(External.VisibleRowCount, 2u);
-	const auto Hidden = Durin::DrawDetailPanel(View, {}, First, {
-		.SearchText = "RelativeLocation", .PropertyTableId = "Hidden",
-		.ExtendLayout = [&](auto& Layout) { Layout.HideProperty(Transform); }});
+	Layout->DeclareRows = [&](auto& Builder) { Builder.HideProperty(Transform); };
+	const auto Hidden = View->Draw({}, {.SearchText = "RelativeLocation", .PropertyTableId = "Hidden"});
 	EXPECT_EQ(Hidden.VisibleRowCount, 0u);
 	ImGui::End();
 	ImGui::Render();

@@ -9,8 +9,8 @@ Last reviewed: 2026-11-22
 ## Shared Details Layout
 
 The [shared Details layout](PropertyDetailsViews.md#object-view-customization)
-uses `DrawDetailPanel` to append effective inherited `CallInEditor` functions after
-customizations, host extensions, and default properties. Buttons share category
+appends effective inherited `CallInEditor` functions in `IDetailsView::Draw()` after
+customizations and default properties. Buttons share category
 ordering, tooltips, search, and visible-row counts. Search includes method name,
 declaring type, display name, category, and tooltip. Widget identity uses object
 and root function identity independently of the display label. Empty states

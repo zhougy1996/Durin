@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "DObject/ObjectPtr.h"
-#include "PropertyEditor/PropertyView.h"
+#include "PropertyEditor/DetailPanel.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Toolkits/AssetEditorSession.h"
 
@@ -44,7 +44,7 @@ namespace Durin::MaterialEditor
 		auto Report(std::string Message) -> void;
 
 		FAssetEditorSession Session;
-		FPropertyView PropertyView;
+		std::unique_ptr<IDetailsView> DetailsView = CreateDetailView();
 		std::string ErrorMessage;
 	};
 }

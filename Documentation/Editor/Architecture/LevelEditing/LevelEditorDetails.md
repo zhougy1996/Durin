@@ -21,6 +21,18 @@ before drawing controls that might use the previous target.
 
 ## Actor And Component Targets
 
+The registered Actor customization aggregates component rows after the
+customizations for the selected Actor's class have declared their targets.
+The host supplies Level Editor services through the layout context.
+
+The Details view reuses the built layout while the inspected target and
+component dependencies remain current. Actor layouts validate the
+root identity and the ordered, non-generated component set, including names
+and classes. Material slot search also validates the slot names and binding
+sources used in its keywords. Search text and material search data refresh only
+the filter. Component membership changes made by Undo or Redo rebuild the layout.
+Matching a component name or class shows the whole component group.
+
 Ordinary Level Editor Actor selection targets the Actor itself, including
 selecting an already-selected Actor again. The Actor page composes the root's
 Transform and categorized editable authored-component properties. A single

@@ -25,9 +25,9 @@ Function documents use the same initial geometry, with Inputs in place of
 Parameters and no separate Diagnostics window. Inputs lists function input ports
 and creates new inputs; selecting an entry selects and frames its graph node.
 Details edits only the selected node, including input/output port properties,
-without a global interface list or port creation form. The selected port's
-reflected fields edit a transient Details draft. Apply Port validates the
-complete draft and records one graph transaction for Undo/Redo. Output ports are created
+without a global interface list or port creation form. Completed port edits
+are validated and recorded as graph transactions on the function's working copy.
+The function's Apply publishes those edits to the source asset. Output ports are created
 from the graph menu. Preview displays compilation diagnostics with node navigation.
 The Window menu reopens Preview, Details and Inputs and resets the layout.
 Function layouts persist across document reopening and use a separate layout version.

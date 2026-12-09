@@ -67,23 +67,22 @@ namespace Durin::LevelEditor
 				if (!Component) return;
 				if (FProperty* Property = Component->GetClass()->FindPropertyByName("OverrideMaterials")) Builder.HideProperty(Property);
 
-				std::string SearchKeywords;
-				if (!Builder.GetSearchText().empty())
-				{
+				auto SearchKeywords = [Component] {
 					const FStaticMeshMaterialSlotDetailsModel Model(Component);
-					SearchKeywords = std::format("Materials Material Slots {} {}", Component->GetName(), Component->GetClass()->GetQualifiedName());
+					auto Keywords = std::format("Materials Material Slots {} {}", Component->GetName(), Component->GetClass()->GetQualifiedName());
 					for (const FStaticMeshMaterialSlotDetailsEntry& Entry : Model.GetCurrentEntries())
 					{
-						SearchKeywords += ' ';
-						SearchKeywords += Entry.SearchKeywords;
+						Keywords += ' ';
+						Keywords += Entry.SearchKeywords;
 					}
-				}
+					return Keywords;
+				};
 				auto Drawer =
 					[Component](FPropertyView& PropertyView, const FPropertyViewContext& ViewContext) {
 						return DrawMaterials(Component, PropertyView, ViewContext);
 					};
-				if (Category.empty()) Builder.AddCustomRow(SearchKeywords, std::move(Drawer));
-				else Builder.EditCategory(Category, "Static Mesh").AddCustomRow(SearchKeywords, std::move(Drawer));
+				if (Category.empty()) Builder.AddCustomRow({}, std::move(Drawer), std::move(SearchKeywords));
+				else Builder.EditCategory(Category, "Static Mesh").AddCustomRow({}, std::move(Drawer), std::move(SearchKeywords));
 			}
 
 		private:

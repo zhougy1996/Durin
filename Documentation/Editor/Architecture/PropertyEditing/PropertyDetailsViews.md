@@ -29,7 +29,7 @@ Unavailable recorded admission rejects the edit rather than silently disabling
 history. CallInEditor actions require recorded mode. Custom spline commands use
 the same admission policy as ordinary property writes.
 
-`DrawDetailPanel()` composes the object-level Details view. Its
+`IDetailsView::Draw()` composes the object-level Details view. Its
 `FDetailLayoutBuilder` applies customizations, enumerates inherited `Edit`
 properties, expands fixed arrays, and applies search to the planned rows.
 The panel reports its visible row count and change state to the host.
@@ -77,7 +77,7 @@ registry resolves every registered class in base-to-derived order, allowing a
 derived object to compose its own rows with inherited customizations.
 
 Each `IDetailCustomization::CustomizeDetails(IDetailLayoutBuilder&)` describes a
-layout for the current frame. `GetObject()` supplies the inspected object and
+layout when the view builds it. `GetObject()` supplies the inspected object and
 optional `GetHostContext()` supplies an `IDetailHostContext` extension. No host
 context is required for ordinary asset layouts. The concrete
 `FDetailLayoutBuilder` binds those before dispatch and does not permit a layout
@@ -103,14 +103,20 @@ names and labels participate in search; matching categories expand during search
 properties in that category. `RegisterDetailCustomization()` and
 `FindDetailCustomizations()` retain base-to-derived composition and scoped
 unregistration. `ApplyRegisteredCustomizations()` binds the inspected object and
-dispatches the shared registry. `DrawDetailPanel()` is the shared host entrypoint:
-it resolves owner context, dispatches registered customizations, applies an
-optional host layout extension, appends filtered default rows to the layout,
-and draws that layout in one property table. `ShouldDrawDefaultProperty()` applies
+dispatches the shared registry. The view resolves owner context, dispatches
+registered customizations, runs their finalizers after all declarations, appends
+filtered default rows, and draws the layout in one property table. `ShouldDrawDefaultProperty()` applies
 replacement, explicit hiding, category hiding, and exact placement rules.
 
 The result reports owner readiness, table drawing, visible rows, and changes;
 search, table identity, host context, and empty-state presentation are options.
+The view owns layout storage. Hosts with stable row declarations may opt into
+layout reuse. The host context is borrowed during layout construction. Cached rows retain their own
+dependencies and may supply a validator that runs before the layout is reused.
+Search filters the completed layout and its child layouts without rerunning customizations.
+Hosts using cached layouts call `InvalidateLayoutCache()` when external changes
+affect the rows or their search keywords, including customization registration
+changes. The next draw rebuilds the layout without ending the active edit.
 
 A host may supply its own `IDetailHostContext` extension or no extension.
 The extension must outlive its layout and row callbacks. Host-specific types
@@ -174,9 +180,10 @@ independently of typed errors.
 
 ## Host Lifecycle
 
-`DrawDetailPanel()` calls `HandleOwnerContext()` before building or drawing custom
-properties. Hosts that draw identity or selection controls first must guard that
-work as well. A failed terminal operation must be reported before abandoning the
+`IDetailsView::Draw()` reconciles the owner before building or drawing custom
+properties. Hosts can call `PrepareToDraw()` before drawing separate object
+headers or controls, and call `EndInteractionFrame()` if the table is clipped.
+A failed terminal operation must be reported before abandoning the
 active edit. The host owns document replacement, save/discard, and workspace
 transitions; closing or hiding a panel does not transfer its edit to another view.
 

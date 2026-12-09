@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "DObject/ObjectPtr.h"
-#include "PropertyEditor/PropertyView.h"
+#include "PropertyEditor/DetailPanel.h"
 #include "Panels/DetailsComponentTree.h"
 #include "Panels/LevelEditorPanel.h"
 
@@ -46,7 +46,7 @@ namespace Durin::LevelEditor
 		ILevelEditor& Editor;
 		FLevelEditorWorkspaceSettings& WorkspaceSettings;
 		FDetailsAssetActions AssetActions;
-		FPropertyView PropertyView;
+		std::unique_ptr<IDetailsView> DetailsView = CreateDetailView();
 		FDetailsComponentTree ComponentTree;
 		float ComponentPaneRatio;
 	};

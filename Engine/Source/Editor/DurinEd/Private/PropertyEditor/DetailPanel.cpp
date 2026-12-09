@@ -1,4 +1,5 @@
 #include "PropertyEditor/DetailPanel.h"
+#include "DObject/Object.h"
 #include "DObject/WeakObjectPtr.h"
 #include "Profiling/Profiling.h"
 #include "MonaImGui.h"
@@ -11,11 +12,27 @@ namespace Durin
 		class FDetailsView final : public IDetailsView
 		{
 		public:
-			auto SetObject(DObject* Object) -> void override { SelectedObject = TWeakObjectPtr<DObject>(Object); }
-
-			auto Draw(const FPropertyViewContext& Context, const FDetailPanelOptions& Options) -> FDetailPanelResult override
+			auto SetObject(DObject* Object) -> void override
 			{
-				return DrawDetailPanel(PropertyView, Context, SelectedObject.Get(), Options);
+				if (SelectedObject.Get() != Object || !Object) CachedLayout.reset();
+				SelectedObject = TWeakObjectPtr<DObject>(Object);
+			}
+
+			auto InvalidateLayoutCache() -> void override
+			{
+				bLayoutCacheInvalidated = true;
+			}
+
+			auto PrepareToDraw(const FPropertyViewContext& Context) -> bool override
+			{
+				return PropertyView.HandleOwnerContext(Context, SelectedObject.Get());
+			}
+
+			auto Draw(const FPropertyViewContext& Context, const FDetailPanelOptions& Options) -> FDetailPanelResult override;
+
+			auto EndInteractionFrame(const FPropertyViewContext& Context) -> void override
+			{
+				PropertyView.EndInteractionFrame(Context);
 			}
 
 			auto FinishActiveEdit(const FPropertyViewContext& Context, bool bCancel) -> bool override
@@ -26,6 +43,9 @@ namespace Durin
 		private:
 			TWeakObjectPtr<DObject> SelectedObject;
 			FPropertyView PropertyView;
+			std::optional<FDetailLayoutBuilder> CachedLayout;
+			const DClass* CachedClass = nullptr;
+			bool bLayoutCacheInvalidated = false;
 		};
 	}
 
@@ -34,36 +54,54 @@ namespace Durin
 		return std::make_unique<FDetailsView>();
 	}
 
-	auto DrawDetailPanel(FPropertyView& View, const FPropertyViewContext& Context,
-		DObject* Object, const FDetailPanelOptions& Options) -> FDetailPanelResult
+	auto FDetailsView::Draw(const FPropertyViewContext& Context, const FDetailPanelOptions& Options) -> FDetailPanelResult
 	{
 		FDetailPanelResult Result;
-		Result.bOwnerReady = View.HandleOwnerContext(Context, Object);
+		Result.bOwnerReady = PrepareToDraw(Context);
 		if (!Result.bOwnerReady) return Result;
-		FDetailLayoutBuilder Layout(Options.SearchText, Options.HostContext);
+
+		DObject* Object = SelectedObject.Get();
+		const bool bCacheLayout = Options.bCacheLayout && Object;
+		if (std::exchange(bLayoutCacheInvalidated, false)) CachedLayout.reset();
+		if (!bCacheLayout) CachedLayout.reset();
+		else
+		{
+			const DClass* Class = Object->GetClass();
+			if (CachedClass != Class || (CachedLayout && !CachedLayout->IsCacheValid()))
+				CachedLayout.reset();
+			CachedClass = Class;
+		}
+
+		std::optional<FDetailLayoutBuilder> FrameLayout;
+		auto& Layout = bCacheLayout ? CachedLayout : FrameLayout;
+		if (!Layout)
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Details.BuildLayout");
-			Layout.ApplyRegisteredCustomizations(Object);
-			if (Options.ExtendLayout) Options.ExtendLayout(Layout);
-			Layout.AddDefaultProperties(Object);
-			Layout.AddDefaultFunctions();
+			Layout.emplace(std::string_view{}, Options.HostContext);
+			Layout->ApplyRegisteredCustomizations(Object);
+			Layout->AddDefaultProperties(Object);
+			Layout->AddDefaultFunctions();
+			if (bCacheLayout) Layout->ClearHostContext();
 		}
 		if (!MonaImGui::PropertyEdit::BeginTable(Options.PropertyTableId))
 		{
-			View.EndInteractionFrame(Context);
+			PropertyView.EndInteractionFrame(Context);
 			return Result;
 		}
 		Result.bTableDrawn = true;
-		const auto Declared = Layout.DrawRows(View, Context);
+		Layout->SetSearchText(Options.SearchText);
+		Layout->RefreshSearchData();
+		const auto Declared = Layout->DrawRows(PropertyView, Context);
 		Result.VisibleRowCount = Declared.VisibleRowCount;
 		Result.bChanged = Declared.bChanged;
 		MonaImGui::PropertyEdit::EndTable();
-		View.EndInteractionFrame(Context, &Result.bChanged);
+		PropertyView.EndInteractionFrame(Context, &Result.bChanged);
 		if (Declared.FunctionRequest)
 		{
-			const auto Action = ExecuteEditorFunction(View, Context, *Declared.FunctionRequest);
+			const auto Action = ExecuteEditorFunction(PropertyView, Context, *Declared.FunctionRequest);
 			Result.bActionInvoked = Action.bInvoked;
 			Result.bRefreshRequested = Action.bInvoked;
+			if (Result.bRefreshRequested) CachedLayout.reset();
 		}
 		if (Options.bShowEmptyMessage && Result.VisibleRowCount == 0)
 			ImGui::TextDisabled(!Options.SearchText.empty() ? "No properties or actions match the current search."

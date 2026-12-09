@@ -9,16 +9,153 @@
 #include "StaticMeshMaterialSlotDetails.h"
 #include "DObject/Class.h"
 #include "DObject/Property.h"
+#include "DObject/WeakObjectPtr.h"
 #include "Engine/Actor.h"
 #include "LevelEditorCustomizations.h"
-#include "Misc/StringHelper.h"
 #include "MonaImGui.h"
+#include "StaticMesh/StaticMesh.h"
 #include "Widgets/MonaImGuiPropertyTable.h"
 
 namespace Durin::LevelEditor
 {
 	namespace
 	{
+		struct FMaterialSlotSearchState
+		{
+			FName Name;
+			bool bOverride;
+			bool bMeshDefault;
+
+			auto operator==(const FMaterialSlotSearchState&) const -> bool = default;
+		};
+
+		auto GetMaterialSlotSearchState(const DStaticMeshComponent& Component,
+			const FMeshMaterialSlotDefinition& Slot, uint32 Index) -> FMaterialSlotSearchState
+		{
+			const bool bOverride = Component.GetMaterialOverride(Index) != nullptr;
+			return {Slot.Name, bOverride, !bOverride && !!Slot.DefaultMaterial};
+		}
+
+		auto GetMaterialSlots(const DStaticMeshComponent* Component) -> std::span<const FMeshMaterialSlotDefinition>
+		{
+			const auto* Mesh = Component ? Component->GetStaticMesh() : nullptr;
+			return Mesh ? Mesh->GetMaterialSlots() : std::span<const FMeshMaterialSlotDefinition>{};
+		}
+
+		struct FMaterialSlotSearchSnapshot
+		{
+			TWeakObjectPtr<DStaticMeshComponent> Component;
+			std::vector<FMaterialSlotSearchState> States;
+
+			auto Update() -> bool
+			{
+				const auto* Current = Component.Get();
+				const auto Slots = GetMaterialSlots(Current);
+				bool bUnchanged = Slots.size() == States.size();
+				States.resize(Slots.size());
+				for (uint32 Index = 0; Index < Slots.size(); ++Index)
+				{
+					const auto State = GetMaterialSlotSearchState(*Current, Slots[Index], Index);
+					bUnchanged &= States[Index] == State;
+					States[Index] = State;
+				}
+				return bUnchanged;
+			}
+		};
+
+		struct FComponentLayoutDependency
+		{
+			explicit FComponentLayoutDependency(DActorComponent* InComponent)
+				: Component(InComponent), Name(InComponent->GetFName()), Class(InComponent->GetClass()) {}
+
+			auto Matches(DActorComponent* Current) const -> bool
+			{
+				return Current && Component.Get() == Current && Name == Current->GetFName()
+					&& Class == Current->GetClass();
+			}
+
+			TWeakObjectPtr<DActorComponent> Component;
+			FName Name;
+			const DClass* Class;
+		};
+
+		auto IsAggregatedComponent(const DActorComponent* Component) -> bool
+		{
+			return Component && Component->GetCreationMethod() != EComponentCreationMethod::Generated;
+		}
+
+		auto TrackActorLayout(FDetailLayoutBuilder& Builder, AActor& Actor) -> void
+		{
+			std::vector<FComponentLayoutDependency> Components;
+			Components.reserve(Actor.GetComponents().size());
+			std::vector<FMaterialSlotSearchSnapshot> Meshes;
+			for (const auto& Entry : Actor.GetComponents())
+			{
+				if (!IsAggregatedComponent(Entry.Get())) continue;
+				Components.emplace_back(Entry.Get());
+				if (auto* Mesh = Cast<DStaticMeshComponent>(Entry.Get())) Meshes.push_back({Mesh, {}});
+			}
+			if (!Meshes.empty())
+				Builder.SetSearchValidator([Meshes = std::move(Meshes)]() mutable {
+					bool bUnchanged = true;
+					for (auto& Mesh : Meshes) bUnchanged &= Mesh.Update();
+					return bUnchanged;
+				});
+			Builder.SetCacheValidator([Actor = TWeakObjectPtr<AActor>(&Actor),
+				Root = TWeakObjectPtr<DSceneComponent>(Actor.GetRootComponent()),
+				Components = std::move(Components)] {
+				const auto* Current = Actor.Get();
+				if (!Current || Root.Get() != Current->GetRootComponent()
+					|| Root.GetKey() != FObjectKey(Current->GetRootComponent())) return false;
+				size_t Index = 0;
+				for (const auto& Entry : Current->GetComponents())
+				{
+					if (!IsAggregatedComponent(Entry.Get())) continue;
+					if (Index == Components.size() || !Components[Index].Matches(Entry.Get())) return false;
+					++Index;
+				}
+				return Index == Components.size();
+			});
+		}
+
+		class FActorDetailsCustomization final : public IDetailCustomization
+		{
+		public:
+			auto CustomizeDetails(IDetailLayoutBuilder&) -> void override {}
+
+			auto FinalizeDetails(FDetailLayoutBuilder& Builder) -> void override
+			{
+				auto* Host = dynamic_cast<FLevelDetailHostContext*>(Builder.GetHostContext());
+				if (!Host) return;
+				auto* Actor = Cast<AActor>(Builder.GetObject());
+				if (!Actor) return;
+				TrackActorLayout(Builder, *Actor);
+				BuildActorComponentDetails(Host->Editor, Actor, Builder);
+			}
+		};
+
+		class FComponentDetailsCustomization final : public IDetailCustomization
+		{
+		public:
+			auto CustomizeDetails(IDetailLayoutBuilder&) -> void override {}
+
+			auto FinalizeDetails(FDetailLayoutBuilder& Builder) -> void override
+			{
+				if (!dynamic_cast<FLevelDetailHostContext*>(Builder.GetHostContext())) return;
+				if (auto* Component = Cast<DActorComponent>(Builder.GetObject()))
+				{
+					Builder.SetCacheValidator([
+						Dependency = FComponentLayoutDependency(Component)] {
+						return Dependency.Matches(Dependency.Component.Get());
+					});
+					if (auto* Mesh = Cast<DStaticMeshComponent>(Component))
+						Builder.SetSearchValidator([Search = FMaterialSlotSearchSnapshot{Mesh, {}}]() mutable {
+							return Search.Update();
+						});
+				}
+			}
+		};
+
 		class FSkyLightDetailsCustomization final : public IDetailCustomization
 		{
 		public:
@@ -26,9 +163,15 @@ namespace Durin::LevelEditor
 			{
 				auto* Component = Cast<DSkyLightComponent>(Builder.GetObject());
 				if (!Component) return;
-				Component->RefreshEligibilityDiagnostic();
-				Builder.EditCategory("Diagnostics").AddProperty(Component,
-					Component->GetClass()->FindPropertyByName("EligibilityStatus"));
+				if (auto* Eligibility = Component->GetClass()->FindPropertyByName("EligibilityStatus"))
+				{
+					Builder.HideProperty(Eligibility);
+					Builder.EditCategory("Diagnostics").AddCustomRow("EligibilityStatus Eligibility Status",
+						[Component, Eligibility](FPropertyView& View, const FPropertyViewContext& Context) {
+							Component->RefreshEligibilityDiagnostic();
+							return View.EditProperty(Context, Component, Eligibility);
+						});
+				}
 				Builder.EditCategory("Capture").AddCustomRow("Recapture Sky Light", [Component](auto&, const auto& Context) {
 					MonaImGui::PropertyEdit::BeginRow("Recapture", Context.bReadOnly);
 					if (ImGui::Button("Recapture Sky Light") && !Context.bReadOnly) Component->Recapture();
@@ -48,7 +191,7 @@ namespace Durin::LevelEditor
 				if (!Actor) return;
 				GetLevelDetailHostContext(Builder).ComponentDetailsTargets = std::vector<DActorComponent*>{};
 				auto* Component = Actor->GetStaticMeshComponent();
-				if (!Component) return;
+				if (!IsAggregatedComponent(Component) || !Actor->OwnsComponent(Component)) return;
 				const std::string Source = std::format("{} {}", Component->GetName(), Component->GetClass()->GetQualifiedName());
 				auto& Mesh = Builder.EditCategory("StaticMesh", "Static Mesh");
 				Mesh.SetSortOrder(-90);
@@ -82,6 +225,16 @@ namespace Durin::LevelEditor
 		};
 	}
 
+	auto CreateActorDetailsCustomization() -> std::shared_ptr<IDetailCustomization>
+	{
+		return std::make_shared<FActorDetailsCustomization>();
+	}
+
+	auto CreateComponentDetailsCustomization() -> std::shared_ptr<IDetailCustomization>
+	{
+		return std::make_shared<FComponentDetailsCustomization>();
+	}
+
 	auto CreateActorComponentDetailsCustomization(std::function<DActorComponent*(AActor*)> ResolveComponent)
 		-> std::shared_ptr<IDetailCustomization>
 	{
@@ -99,7 +252,7 @@ namespace Durin::LevelEditor
 	}
 
 	auto BuildActorComponentDetails(ILevelEditor& Editor, AActor* Actor,
-		FDetailLayoutBuilder& Builder, std::string_view SearchText) -> void
+		FDetailLayoutBuilder& Builder) -> void
 	{
 		if (!Actor) return;
 		DSceneComponent* Root = Actor->GetRootComponent();
@@ -116,7 +269,7 @@ namespace Durin::LevelEditor
 		Components.reserve(Actor->GetComponents().size());
 		std::unordered_set<DActorComponent*> Visited;
 		const auto AddComponent = [&](DActorComponent* Component) {
-			if (Component && Component->GetCreationMethod() != EComponentCreationMethod::Generated
+			if (IsAggregatedComponent(Component)
 				&& Visited.insert(Component).second) Components.push_back(Component);
 		};
 		auto* Host = dynamic_cast<FLevelDetailHostContext*>(Builder.GetHostContext());
@@ -135,34 +288,15 @@ namespace Durin::LevelEditor
 		{
 			const std::string Label = Component->GetName();
 			const std::string TypeName = Component->GetClass()->GetQualifiedName().ToString();
-			const bool bMatchesComponent = !SearchText.empty() && StringUtils::ContainsInsensitive(Label + " " + TypeName, SearchText);
-			auto ComponentBuilder = std::make_shared<FLevelDetailLayoutBuilder>(Editor, bMatchesComponent ? std::string_view{} : SearchText);
+			auto ComponentBuilder = std::make_shared<FLevelDetailLayoutBuilder>(Editor);
 			ComponentBuilder->ApplyRegisteredCustomizations(Component);
 			if (Component == Root)
 				for (const char* Name : {"RelativeLocation", "RelativeRotation", "RelativeScale3D"})
 					ComponentBuilder->HideProperty(Component->GetClass()->FindPropertyByName(Name));
 			ComponentBuilder->AddDefaultProperties(Component, false);
-			if (ComponentBuilder->GetVisibleRowCount() == 0) continue;
-			Builder.AddCustomRow(SearchText, [ComponentBuilder, Component, Label, bShowComponentGroup, bSearching = !SearchText.empty()](
-				FPropertyView& View, const FPropertyViewContext& ViewContext) {
-				ImGui::PushID(Component);
-				if (!bShowComponentGroup)
-				{
-					const bool bChanged = ComponentBuilder->DrawRows(View, ViewContext).bChanged;
-					ImGui::PopID();
-					return bChanged;
-				}
-				if (bSearching) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
-				const bool bOpen = MonaImGui::PropertyEdit::BeginGroup("##ComponentProperties", Label.c_str());
-				bool bChanged = false;
-				if (bOpen)
-				{
-					bChanged = ComponentBuilder->DrawRows(View, ViewContext).bChanged;
-					MonaImGui::PropertyEdit::EndGroup();
-				}
-				ImGui::PopID();
-				return bChanged;
-			});
+			Builder.AddChildLayout(std::move(ComponentBuilder), Label + " " + TypeName,
+				bShowComponentGroup ? std::string_view(Label) : std::string_view{});
 		}
 	}
+
 }

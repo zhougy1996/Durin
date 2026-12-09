@@ -1,3 +1,4 @@
+#include "PropertyEditor/DetailCustomizationRegistry.h"
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "PropertyEditor/DetailPanel.h"
 #include "TextureBuildSettingsDetails.h"
@@ -107,6 +108,20 @@ TEST(FAssetDetailCustomizationTests, PreservesPreviewCancellationAndAssetUndoRed
 
 TEST(FAssetDetailCustomizationTests, DrawsBothLayoutsThroughTheSharedPropertyTable)
 {
+	class FCountingCollectionDetails final : public Durin::IDetailCustomization
+	{
+	public:
+		auto CustomizeDetails(Durin::IDetailLayoutBuilder& Builder) -> void override
+		{
+			++BuildCount;
+			Customization->CustomizeDetails(Builder);
+		}
+
+		uint32 BuildCount = 0;
+		std::shared_ptr<Durin::IDetailCustomization> Customization =
+			Durin::MaterialEditor::CreateMaterialParameterCollectionDetails();
+	};
+
 	InitializeDObjectSystem();
 	auto* Texture = Durin::NewObject<Durin::DTexture2D>();
 	auto* Collection = Durin::NewObject<Durin::DMaterialParameterCollection>();
@@ -121,21 +136,53 @@ TEST(FAssetDetailCustomizationTests, DrawsBothLayoutsThroughTheSharedPropertyTab
 	ImGui::Begin("Asset Layout Rendering Test");
 	const auto View = Durin::CreateDetailView();
 	View->SetObject(Texture);
+	auto& Registry = Durin::FDetailCustomizationRegistry::Get();
+	const auto TextureRegistration = Registry.RegisterDetailCustomization(
+		Texture->GetClass(), Durin::TextureEditor::CreateTextureBuildSettingsDetails());
+	EXPECT_TRUE(TextureRegistration);
 	const auto TextureResult = View->Draw({}, {
-		.PropertyTableId = "TextureAssetDetailsRows",
-		.ExtendLayout = [&](auto& Layout) { Layout.ApplyCustomization(Texture, *Durin::TextureEditor::CreateTextureBuildSettingsDetails()); }});
+		.PropertyTableId = "TextureAssetDetailsRows"});
 	EXPECT_TRUE(TextureResult.bOwnerReady);
 	EXPECT_TRUE(TextureResult.bTableDrawn);
 	EXPECT_EQ(TextureResult.VisibleRowCount, 7u);
-	View->SetObject(Collection);
-	const auto CollectionResult = View->Draw({}, {
-		.PropertyTableId = "CollectionAssetDetailsRows",
-		.ExtendLayout = [&](auto& Layout) { Layout.ApplyCustomization(Collection, *Durin::MaterialEditor::CreateMaterialParameterCollectionDetails()); }});
-	EXPECT_TRUE(CollectionResult.bOwnerReady);
-	EXPECT_TRUE(CollectionResult.bTableDrawn);
-	EXPECT_EQ(CollectionResult.VisibleRowCount, 1u);
 	ImGui::End();
 	ImGui::Render();
+
+	EXPECT_TRUE(Registry.Unregister(TextureRegistration));
+	const auto Customization = std::make_shared<FCountingCollectionDetails>();
+	const auto Registration = Registry.RegisterDetailCustomization(Collection->GetClass(), Customization);
+	EXPECT_TRUE(Registration);
+	const auto DrawCollection = [&](std::string_view Search) {
+		ImGui::NewFrame();
+		ImGui::Begin("Asset Layout Rendering Test");
+		View->SetObject(Collection);
+		const auto Result = View->Draw({}, {
+			.SearchText = Search,
+			.PropertyTableId = "CollectionAssetDetailsRows",
+			.bCacheLayout = true});
+		ImGui::End();
+		ImGui::Render();
+		EXPECT_TRUE(Result.bOwnerReady);
+		EXPECT_TRUE(Result.bTableDrawn);
+		return Result.VisibleRowCount;
+	};
+	EXPECT_EQ(DrawCollection("Parameters"), 1u);
+	EXPECT_EQ(DrawCollection("Parameters"), 1u);
+	EXPECT_EQ(Customization->BuildCount, 1u);
+	View->SetObject(nullptr);
+	EXPECT_EQ(DrawCollection("Parameters"), 1u);
+	EXPECT_EQ(Customization->BuildCount, 2u);
+	EXPECT_EQ(DrawCollection("No matching field"), 0u);
+	EXPECT_EQ(Customization->BuildCount, 2u);
+	EXPECT_EQ(DrawCollection("Parameters"), 1u);
+	EXPECT_EQ(Customization->BuildCount, 2u);
+	EXPECT_TRUE(Registry.Unregister(Registration));
+	EXPECT_EQ(DrawCollection("Parameters"), 1u);
+	View->InvalidateLayoutCache();
+	View->InvalidateLayoutCache();
+	EXPECT_EQ(DrawCollection("Parameters"), 0u);
+	View->SetObject(nullptr);
+
 	ImGui::DestroyContext(ImContext);
 	Durin::MarkObjectHierarchyAsGarbage(Texture);
 	Durin::MarkObjectHierarchyAsGarbage(Collection);

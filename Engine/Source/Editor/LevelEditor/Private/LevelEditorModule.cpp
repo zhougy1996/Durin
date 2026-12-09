@@ -27,6 +27,7 @@
 #include "Settings/LevelEditorWorkspaceSettings.h"
 #include "Settings/ProjectDefaultLevelReferenceStore.h"
 #include "Engine/Level.h"
+#include "Engine/Actor.h"
 #include "Actors/PlayerStart.h"
 #include "Actors/StaticMeshActor.h"
 #include "Actors/CameraActor.h"
@@ -38,6 +39,7 @@
 #include "FLevelEditorToolkit.h"
 #include "Customizations/CameraEditorCustomizations.h"
 #include "Components/CameraComponent.h"
+#include "Components/ActorComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/SplineComponent.h"
@@ -113,6 +115,10 @@ namespace Durin
 			std::make_shared<FProjectDefaultLevelReferenceStore>());
 
 		auto& Registry = FLevelEditorCustomizationRegistry::Get();
+		DetailCustomizationHandles.push_back(FDetailCustomizationRegistry::Get().RegisterDetailCustomization(AActor::StaticClass(),
+			CreateActorDetailsCustomization()));
+		DetailCustomizationHandles.push_back(FDetailCustomizationRegistry::Get().RegisterDetailCustomization(DActorComponent::StaticClass(),
+			CreateComponentDetailsCustomization()));
 		DetailCustomizationHandles.push_back(FDetailCustomizationRegistry::Get().RegisterDetailCustomization(AStaticMeshActor::StaticClass(),
 			CreateStaticMeshActorDetailsCustomization()));
 		DetailCustomizationHandles.push_back(FDetailCustomizationRegistry::Get().RegisterDetailCustomization(ACameraActor::StaticClass(),

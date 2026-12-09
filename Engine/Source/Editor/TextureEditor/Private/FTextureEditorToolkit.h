@@ -6,7 +6,7 @@
 #include "Texture/Texture.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Toolkits/AssetEditorSession.h"
-#include "PropertyEditor/PropertyView.h"
+#include "PropertyEditor/DetailPanel.h"
 #include "Source/SourceReferenceIndex.h"
 #include "TextureEditorAPI.h"
 #include "Preview/TexturePreview.h"
@@ -89,7 +89,7 @@ namespace Durin::TextureEditor
 
 		FAssetEditorSession Session;
 		std::string ErrorMessage;
-		FPropertyView PropertyView;
+		std::unique_ptr<IDetailsView> DetailsView = CreateDetailView();
 		FSourceReferenceIndex SourceReferenceIndex;
 		// Retains the preview selection independently for each open texture.
 		struct FTexturePreviewState

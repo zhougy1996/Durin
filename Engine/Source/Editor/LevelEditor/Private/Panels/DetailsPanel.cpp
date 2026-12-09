@@ -4,9 +4,6 @@
 
 #include "Profiling/Profiling.h"
 #include "Panels/DetailsPanelTargeting.h"
-#include "Customizations/ActorComponentDetails.h"
-#include "PropertyEditor/PropertyView.h"
-#include "PropertyEditor/DetailPanel.h"
 
 #include "DObject/Class.h"
 #include "DObject/DurinPropertyTypes.h"
@@ -80,7 +77,9 @@ namespace Durin::LevelEditor
 
 	FDetailsPanel::~FDetailsPanel()
 	{
-		PropertyView.FinishActiveEdit(nullptr, true);
+		DetailsView->FinishActiveEdit({.ReportPropertyError = [](std::string Error) {
+			DURIN_ERROR("Could not finish the property edit: {}", Error);
+		}}, true);
 	}
 
 	auto FDetailsPanel::Draw(FLevelEditorContext&) -> void
@@ -198,7 +197,8 @@ namespace Durin::LevelEditor
 	auto FDetailsPanel::DrawReflectedProperties(DObject* Object) -> void
 	{
 		const FPropertyViewContext ViewContext = MakePropertyViewContext();
-		if (!PropertyView.HandleOwnerContext(ViewContext, Object))
+		DetailsView->SetObject(Object);
+		if (!DetailsView->PrepareToDraw(ViewContext))
 		{
 			return;
 		}
@@ -213,19 +213,17 @@ namespace Durin::LevelEditor
 		ImGui::InputTextWithHint("##PropertySearch", "Search properties...", PropertySearchText.data(), PropertySearchText.size());
 		if (!ImGui::BeginChild("DetailsPropertyRows", ImVec2(0.0f, 0.0f)))
 		{
-			PropertyView.EndInteractionFrame(ViewContext);
+			DetailsView->EndInteractionFrame(ViewContext);
 			ImGui::EndChild();
 			return;
 		}
 
 		FLevelDetailHostContext Host(Editor);
-		DrawDetailPanel(PropertyView, ViewContext, Object, {
+		DetailsView->Draw(ViewContext, {
 			.SearchText = PropertySearchText.data(),
 			.PropertyTableId = "DetailsPropertyTable",
 			.HostContext = &Host,
-			.ExtendLayout = [&](FDetailLayoutBuilder& Layout) {
-				BuildActorComponentDetails(Editor, Cast<AActor>(Object), Layout, PropertySearchText.data());
-			}});
+			.bCacheLayout = true});
 		ImGui::EndChild();
 	}
 
@@ -243,7 +241,6 @@ namespace Durin::LevelEditor
 
 	auto FDetailsPanel::RequestDeactivate() -> bool
 	{
-		const FPropertyViewContext ViewContext = MakePropertyViewContext();
-		return PropertyView.FinishActiveEdit(&ViewContext, true);
+		return DetailsView->FinishActiveEdit(MakePropertyViewContext(), true);
 	}
 } // namespace Durin::LevelEditor

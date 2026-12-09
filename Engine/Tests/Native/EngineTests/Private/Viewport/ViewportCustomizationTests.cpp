@@ -5,6 +5,7 @@
 #include "IRendererModule.h"
 #include "DObject/Package.h"
 #include "Editor/EditorTransactionTestSupport.h"
+#include "Editor/EditorActorSubsystemTestSupport.h"
 #include "DObject/Class.h"
 #include "Math/Operations.h"
 #include "Actors/VolumetricCloudActor.h"
@@ -14,6 +15,7 @@
 #include "StaticMesh/StaticMesh.h"
 #include "VolumetricCloudDetails.h"
 #include "Customizations/ActorComponentDetails.h"
+#include "PropertyEditor/DetailPanel.h"
 #include "StaticMeshMaterialSlotDetails.h"
 
 namespace
@@ -102,6 +104,13 @@ TEST(FLevelEditorCustomizationRegistryTests, RejectsDuplicatesFindsBaseClassAndU
 TEST(FActorComponentDetailsTests, StaticMeshActorUsesCuratedCategoriesAndKeepsComponentSearch)
 {
 	InitializeDObjectSystem();
+	auto& Registry = Durin::FDetailCustomizationRegistry::Get();
+	FDetailCustomizationGuard ActorGuard{Registry.RegisterDetailCustomization(Durin::AActor::StaticClass(),
+		Durin::LevelEditor::CreateActorDetailsCustomization())};
+	FDetailCustomizationGuard MeshActorGuard{Registry.RegisterDetailCustomization(Durin::AStaticMeshActor::StaticClass(),
+		Durin::LevelEditor::CreateStaticMeshActorDetailsCustomization())};
+	ASSERT_TRUE(ActorGuard.Handle);
+	ASSERT_TRUE(MeshActorGuard.Handle);
 	auto* Actor = Durin::NewObject<Durin::AStaticMeshActor>();
 	ASSERT_NE(Actor->GetStaticMeshComponent(), nullptr);
 	Durin::LevelEditor::FLevelEditorContext Context;
@@ -114,8 +123,7 @@ TEST(FActorComponentDetailsTests, StaticMeshActorUsesCuratedCategoriesAndKeepsCo
 		std::pair{"ComponentToWorld", 0u}})
 	{
 		Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Editor, Search);
-		Builder.ApplyCustomization(Actor, *Durin::LevelEditor::CreateStaticMeshActorDetailsCustomization());
-		Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder, Search);
+		Builder.ApplyRegisteredCustomizations(Actor);
 		EXPECT_EQ(Builder.GetVisibleRowCount(), Expected) << Search;
 		EXPECT_TRUE(Builder.ShouldDrawDefaultProperty(Actor, *Actor->GetStaticMeshComponent()->GetClass()->FindPropertyByName("StaticMesh"), 0));
 		EXPECT_FALSE(Builder.ShouldDrawDefaultProperty(Actor->GetStaticMeshComponent(), *Actor->GetStaticMeshComponent()->GetClass()->FindPropertyByName("StaticMesh"), 0));
@@ -134,7 +142,7 @@ TEST(FActorComponentDetailsTests, CuratedActorTransformAndVisibilityPreserveUndo
 	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
 	Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Editor);
 	Builder.ApplyCustomization(Actor, *Durin::LevelEditor::CreateStaticMeshActorDetailsCustomization());
-	Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder, {});
+	Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder);
 	Durin::Tests::FTestEditorTransactorOwner Transactions;
 	Durin::FPropertyView View;
 	const Durin::FPropertyViewContext ViewContext{};
@@ -185,12 +193,134 @@ TEST(FActorComponentDetailsTests, SearchesNamedComponentsAndKeepsRootTransformSi
 		std::pair{"no-such-property", 0u}})
 	{
 		Durin::FDetailLayoutBuilder Builder(Search);
-		Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder, Search);
+		Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder);
 		EXPECT_EQ(Builder.GetVisibleRowCount(), Expected) << Search;
 		EXPECT_FALSE(Builder.IsReplacingDefaultProperties());
 	}
 	Durin::MarkObjectHierarchyAsGarbage(Actor);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FActorComponentDetailsTests, CachedLayoutTracksComponentDeletionRootAndUndoRedo)
+{
+	using namespace Durin;
+	Tests::FActorEditorFixture Fixture;
+	auto* Actor = Fixture.GetWorld()->SpawnActor<AActor>("DetailsCacheActor");
+	auto* First = static_cast<DSceneComponent*>(Fixture.GetActorEditor()->AddComponent(
+		*Actor, DSceneComponent::StaticClass(), nullptr, {false}));
+	auto* Second = static_cast<DSceneComponent*>(Fixture.GetActorEditor()->AddComponent(
+		*Actor, DSceneComponent::StaticClass(), First, {false}));
+	ASSERT_NE(First, nullptr);
+	ASSERT_NE(Second, nullptr);
+	ASSERT_EQ(Actor->GetRootComponent(), First);
+
+	LevelEditor::FLevelEditorContext Context;
+	Tests::FLevelEditorModeTestHost Editor(Context);
+	const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(
+		ImGui::CreateContext(), ImGui::DestroyContext);
+	ImGui::GetIO().DisplaySize = {800.0f, 600.0f};
+	ImGui::GetIO().IniFilename = nullptr;
+	ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+	ImGui::GetIO().Fonts->Build();
+	const auto View = CreateDetailView();
+	View->SetObject(Actor);
+	auto* Location = First->GetClass()->FindPropertyByName("RelativeLocation");
+	ASSERT_NE(Location, nullptr);
+	class FTrackedActorCustomization final : public IDetailCustomization
+	{
+	public:
+		auto CustomizeDetails(IDetailLayoutBuilder& Builder) -> void override { ActorLayout->CustomizeDetails(Builder); }
+		auto FinalizeDetails(FDetailLayoutBuilder& Builder) -> void override
+		{
+			++Builds;
+			ActorLayout->FinalizeDetails(Builder);
+			PlacedRoot = nullptr;
+			for (auto* Component : Components)
+			{
+				if (Builder.IsDefaultPropertyPlaced(Component, *Location, 0))
+				{
+					PlacedRoot = Component;
+					break;
+				}
+			}
+		}
+
+		std::shared_ptr<IDetailCustomization> ActorLayout = LevelEditor::CreateActorDetailsCustomization();
+		std::array<DSceneComponent*, 2> Components{};
+		FProperty* Location = nullptr;
+		const DSceneComponent* PlacedRoot = nullptr;
+		uint32 Builds = 0;
+	};
+	const auto Customization = std::make_shared<FTrackedActorCustomization>();
+	Customization->Components = {First, Second};
+	Customization->Location = Location;
+	FDetailCustomizationGuard Registration{FDetailCustomizationRegistry::Get().RegisterDetailCustomization(
+		AActor::StaticClass(), Customization)};
+	ASSERT_TRUE(Registration.Handle);
+	class FSearchableComponentDetails final : public IDetailCustomization
+	{
+	public:
+		auto CustomizeDetails(IDetailLayoutBuilder& Builder) -> void override
+		{
+			const auto Draw = [this, Component = Builder.GetObject()](auto&, const auto&) {
+				++DrawnRows[Component];
+				return false;
+			};
+			Builder.AddCustomRow("TestFirstChild", Draw);
+			Builder.AddCustomRow("TestSecondChild", Draw);
+		}
+		std::unordered_map<DObject*, uint32> DrawnRows;
+	};
+	const auto ComponentDetails = std::make_shared<FSearchableComponentDetails>();
+	FDetailCustomizationGuard ComponentRegistration{FDetailCustomizationRegistry::Get().RegisterDetailCustomization(
+		DSceneComponent::StaticClass(), ComponentDetails)};
+	ASSERT_TRUE(ComponentRegistration.Handle);
+	const auto Draw = [&](std::string_view Search = "RelativeLocation") {
+		ComponentDetails->DrawnRows.clear();
+		ImGui::NewFrame();
+		ImGui::SetNextWindowSize({600.0f, 500.0f});
+		ImGui::Begin("Cached Actor Component Details Test");
+		LevelEditor::FLevelDetailHostContext Host(Editor);
+		const auto Result = View->Draw({}, {
+			.SearchText = Search,
+			.HostContext = &Host,
+			.bCacheLayout = true});
+		ImGui::End();
+		ImGui::Render();
+		EXPECT_TRUE(Result.bTableDrawn);
+		return Result.VisibleRowCount;
+	};
+
+	const auto UnfilteredRows = Draw("");
+	EXPECT_GT(UnfilteredRows, 2u);
+	EXPECT_EQ(Draw(), 2u);
+	EXPECT_EQ(Draw("No matching field"), 0u);
+	EXPECT_EQ(Draw(Second->GetName()), 1u);
+	EXPECT_EQ(ComponentDetails->DrawnRows[Second], 2u);
+	EXPECT_EQ(ComponentDetails->DrawnRows[First], 0u);
+	EXPECT_EQ(Draw("TestFirstChild"), 2u);
+	EXPECT_EQ(ComponentDetails->DrawnRows[Second], 1u);
+	EXPECT_EQ(Draw(""), UnfilteredRows);
+	EXPECT_EQ(Customization->Builds, 1u);
+	EXPECT_EQ(Customization->PlacedRoot, First);
+	ASSERT_TRUE(Fixture.GetActorEditor()->DeleteComponent(*Actor, Second, {false}));
+	EXPECT_EQ(Draw(), 1u);
+	EXPECT_EQ(Customization->Builds, 2u);
+	ASSERT_TRUE(Fixture.GetTransactions()->Undo());
+	EXPECT_EQ(Draw(), 2u);
+	EXPECT_EQ(Customization->Builds, 3u);
+	ASSERT_TRUE(Fixture.GetTransactions()->Redo());
+	EXPECT_EQ(Draw(), 1u);
+	EXPECT_EQ(Customization->Builds, 4u);
+	ASSERT_TRUE(Fixture.GetTransactions()->Undo());
+	EXPECT_EQ(Draw(), 2u);
+	EXPECT_EQ(Customization->Builds, 5u);
+	ASSERT_TRUE(Actor->SetRootComponent(Second));
+	EXPECT_EQ(Draw(), 2u);
+	EXPECT_EQ(Customization->Builds, 6u);
+	EXPECT_EQ(Customization->PlacedRoot, Second);
+	EXPECT_EQ(Draw(), 2u);
+	EXPECT_EQ(Customization->Builds, 6u);
 }
 
 TEST(FActorComponentDetailsTests, CombinesReflectedCameraAndCustomizedMeshInActorTable)
@@ -209,7 +339,7 @@ TEST(FActorComponentDetailsTests, CombinesReflectedCameraAndCustomizedMeshInActo
 		std::pair{"ProjectionSettings", 1u}, std::pair{"OverrideMaterials", 0u}})
 	{
 		Durin::FDetailLayoutBuilder Builder(Search);
-		Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder, Search);
+		Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder);
 		EXPECT_EQ(Builder.GetVisibleRowCount(), Expected) << Search;
 	}
 	ImGuiContext* ImContext = ImGui::CreateContext();
@@ -225,7 +355,7 @@ TEST(FActorComponentDetailsTests, CombinesReflectedCameraAndCustomizedMeshInActo
 	if (bTableOpen)
 	{
 		Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Editor);
-		Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder, {});
+		Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder);
 		Durin::FPropertyView View;
 		ASSERT_TRUE(View.HandleOwnerContext({}, Actor));
 		EXPECT_EQ(Builder.DrawRows(View, {}).VisibleRowCount, 5u);
@@ -254,16 +384,16 @@ TEST(FActorComponentDetailsTests, ActorCustomizationSelectsOnlyOwnedPrimaryCompo
 	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
 	Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Editor, "Static Mesh");
 	Builder.ApplyCustomization(Actor, *Durin::LevelEditor::CreateActorComponentDetailsCustomization([Primary](Durin::AActor*) { return Primary; }));
-	Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder, "Static Mesh");
+	Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder);
 	EXPECT_EQ(Builder.GetVisibleRowCount(), 1u);
 	Durin::LevelEditor::FLevelDetailLayoutBuilder FilteredBuilder(Editor, "Static Mesh");
 	const std::array Targets{Primary, Primary, Foreign};
 	FilteredBuilder.SetComponentDetailsTargets(Targets);
-	Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, FilteredBuilder, "Static Mesh");
+	Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, FilteredBuilder);
 	EXPECT_EQ(FilteredBuilder.GetVisibleRowCount(), 1u);
 	Durin::LevelEditor::FLevelDetailLayoutBuilder EmptyBuilder(Editor, "Static Mesh");
 	EmptyBuilder.SetComponentDetailsTargets({});
-	Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, EmptyBuilder, "Static Mesh");
+	Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, EmptyBuilder);
 	EXPECT_EQ(EmptyBuilder.GetVisibleRowCount(), 0u);
 	Durin::MarkObjectHierarchyAsGarbage(Actor);
 	Durin::MarkObjectHierarchyAsGarbage(Other);
@@ -277,7 +407,7 @@ TEST(FActorComponentDetailsTests, KeepsRootlessActorEmptyAndExcludesGeneratedSeg
 	Durin::Tests::FLevelEditorModeTestHost Editor(Context);
 	auto* Actor = Durin::NewObject<Durin::AActor>();
 	Durin::FDetailLayoutBuilder EmptyBuilder;
-	Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, EmptyBuilder, {});
+	Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, EmptyBuilder);
 	EXPECT_EQ(EmptyBuilder.GetVisibleRowCount(), 0u);
 	EXPECT_EQ(Actor->GetRootComponent(), nullptr);
 	auto* Level = Durin::NewObject<Durin::DLevel>();
@@ -288,7 +418,7 @@ TEST(FActorComponentDetailsTests, KeepsRootlessActorEmptyAndExcludesGeneratedSeg
 		Durin::FSplinePoint({0.0, 0.0, 0.0}), Durin::FSplinePoint({100.0, 0.0, 0.0})});
 	ASSERT_FALSE(SplineActor->FindComponentsByClass<Durin::DSplineMeshComponent>().empty());
 	Durin::FDetailLayoutBuilder GeneratedBuilder("SplineMeshComponent");
-	Durin::LevelEditor::BuildActorComponentDetails(Editor, SplineActor, GeneratedBuilder, "SplineMeshComponent");
+	Durin::LevelEditor::BuildActorComponentDetails(Editor, SplineActor, GeneratedBuilder);
 	EXPECT_EQ(GeneratedBuilder.GetVisibleRowCount(), 0u);
 	Durin::MarkObjectHierarchyAsGarbage(Actor);
 	Durin::MarkObjectHierarchyAsGarbage(Level);

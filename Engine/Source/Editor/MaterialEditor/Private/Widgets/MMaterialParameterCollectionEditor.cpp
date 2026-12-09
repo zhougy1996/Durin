@@ -1,6 +1,5 @@
 #include "Widgets/MMaterialParameterCollectionEditor.h"
 #include "Misc/UnifiedError.h"
-#include "PropertyEditor/DetailPanel.h"
 
 #include "Asset/Asset.h"
 #include "DObject/Package.h"
@@ -41,6 +40,7 @@ namespace Durin::MaterialEditor
 	auto MMaterialParameterCollectionEditor::OnClose() -> void
 	{
 		FinishEdit(true);
+		DetailsView->SetObject(nullptr);
 		FBaseAssetToolkit::OnClose();
 	}
 
@@ -58,6 +58,7 @@ namespace Durin::MaterialEditor
 
 	auto MMaterialParameterCollectionEditor::OnPackageReloaded(DPackage*, DPackage*) -> void
 	{
+		DetailsView->SetObject(nullptr);
 		if (auto* Object = GetActiveAsset()) OnActivateAsset(*Object);
 	}
 
@@ -73,15 +74,17 @@ namespace Durin::MaterialEditor
 
 	auto MMaterialParameterCollectionEditor::OnDrawToolkit(bool bActive) -> bool
 	{
-		if (!bActive && PropertyView.IsEditing()) FinishEdit(true);
+		if (!bActive) FinishEdit(true);
 		return DrawAssetTabs(Workspace::CollectionRootKey, [this](DObject& Object) {
 				auto* Collection = Cast<DMaterialParameterCollection>(&Object);
 				if (!Collection) return;
 				ImGui::TextDisabled("Up to %u numeric declarations; names are case-insensitively unique.",
 					MaterialParameterCollectionMaxDeclarationCount);
-				const auto ViewContext = Context();
-				const auto Result = DrawDetailPanel(PropertyView, ViewContext, Collection, {
-					.PropertyTableId = "MaterialParameterCollectionProperties", .bShowEmptyMessage = false});
+				DetailsView->SetObject(Collection);
+				const auto Result = DetailsView->Draw(Context(), {
+					.PropertyTableId = "MaterialParameterCollectionProperties",
+					.bShowEmptyMessage = false,
+					.bCacheLayout = true});
 				if (!Result.bOwnerReady) return;
 				if (Result.bChanged || Result.bRefreshRequested)
 					if (const auto Validation = Collection->Validate(); !Validation)
@@ -101,8 +104,7 @@ namespace Durin::MaterialEditor
 
 	auto MMaterialParameterCollectionEditor::FinishEdit(bool bCancel) -> bool
 	{
-		const auto ViewContext = Context();
-		return PropertyView.FinishActiveEdit(&ViewContext, bCancel);
+		return DetailsView->FinishActiveEdit(Context(), bCancel);
 	}
 
 	auto MMaterialParameterCollectionEditor::Context() -> FPropertyViewContext

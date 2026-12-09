@@ -4,7 +4,6 @@
 #include "Misc/MountPaths.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Toolkits/AssetEditorSession.h"
-#include "PropertyEditor/PropertyView.h"
 #include "PropertyEditor/DetailPanel.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Editor/EditorEngine.h"
@@ -16,7 +15,7 @@ namespace Durin
 	public:
 		auto GetLastOperationError() const -> std::string override { return Error; }
 		auto GetToolkitId() const -> const FAssetEditorToolkitId& override { return Type; }
-		auto RequestDeactivate() -> bool override { const auto Context = ViewContext(); return Properties.FinishActiveEdit(&Context, true); }
+		auto RequestDeactivate() -> bool override { return Properties->FinishActiveEdit(ViewContext(), true); }
 		auto ResetLayout() -> void override { ResetPanels(); }
 		auto GetUndoDescription() const -> std::string override { return Session.GetUndoDescription(); }
 		auto GetRedoDescription() const -> std::string override { return Session.GetRedoDescription(); }
@@ -46,8 +45,7 @@ namespace Durin
 		auto OnSaveAsset(DObject& Object) -> bool override
 		{
 			if (IsOnReadOnlyMount(Object)) return false;
-			const auto Context = ViewContext();
-			return Properties.FinishActiveEdit(&Context, false)
+			return Properties->FinishActiveEdit(ViewContext(), false)
 				&& Session.Save(&Object, {}, [this](std::string Message) { Error = std::move(Message); });
 		}
 		auto OnDiscardAsset(DObject& Object) -> bool override
@@ -78,16 +76,16 @@ namespace Durin
 		{
 			if (auto* Object = GetActiveAsset())
 			{
-				const auto Context = ViewContext();
 				if (bReadOnlyMount)
 					ImGui::TextWrapped("This asset is read-only. To edit it, copy it into your project in the Content Browser.");
-				DrawDetailPanel(Properties, Context, Object);
+				Properties->SetObject(Object);
+				Properties->Draw(ViewContext());
 			}
 			if (!Error.empty()) ImGui::TextWrapped("%s", Error.c_str());
 		}
 		FAssetEditorToolkitId Type{"GenericAssetEditor"};
 		FAssetEditorSession Session;
-		FPropertyView Properties;
+		std::unique_ptr<IDetailsView> Properties = CreateDetailView();
 		bool bReadOnlyMount = false;
 		std::string Error;
 	};
