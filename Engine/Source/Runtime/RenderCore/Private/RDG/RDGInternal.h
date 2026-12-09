@@ -208,8 +208,14 @@ namespace Durin::RDGPrivate
 
 		auto GetArrayAllocator() -> FRDGArrayAllocator { return &Memory; }
 
+		auto TrackObject(void* Object, void (*Destroy)(void*)) -> void
+		{
+			Objects.emplace_back(Object, Destroy);
+		}
+
 	private:
 		std::pmr::monotonic_buffer_resource Memory{16 * 1024};
+		TRDGArray<std::unique_ptr<void, void (*)(void*)>> Objects{&Memory};
 	};
 
 	struct FGraphParameterAllocation final

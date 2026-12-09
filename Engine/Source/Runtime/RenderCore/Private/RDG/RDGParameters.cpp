@@ -381,10 +381,22 @@ namespace Durin
 
 	DEFINE_RDG_PARAMETERS(FRenderTargetBindingSlots)
 
+	auto FRDGParameterLayoutLeaf::ResolveUniformPath(const void* Root, const FRDGBuilder* Graph) const -> const std::byte*
+	{
+		auto* Base = static_cast<const std::byte*>(Root);
+		for (const auto& Step : UniformPath)
+		{
+			Base = static_cast<const std::byte*>(Step.Member->ReadUniform(Base + Step.Offset));
+			if (!Base) return nullptr;
+			requiref(!Graph || Graph->ContainsUniformBuffer(Base), "Foreign RDG uniform buffer");
+		}
+		return Base;
+	}
+
 	auto FRDGParameterStruct::GetAccess(const FRDGParameterLayoutElement& Element, FLoweredParameter& Use) const -> bool
 	{
 		const auto& Leaf = Layout.Leaves[Element.LeafIndex];
-		const auto* Base = Leaf.GetBase(Contents, Owner);
+		const auto* Base = Leaf.GetBase(Contents, &Graph);
 		return Base && LowerParameter({Element, *Leaf.Metadata, Base + Element.Offset}, Use);
 	}
 
@@ -734,9 +746,9 @@ namespace Durin
 		GExecutingPass = this;
 	}
 
-	auto RDGPrivate::GetUniformBufferRHI(uint64 Owner, const void* Data) -> FRHIUniformBuffer*
+	auto RDGPrivate::GetUniformBufferRHI(const void* Data) -> FRHIUniformBuffer*
 	{
-		return GExecutingPass ? GExecutingPass->Resources.GetDeclaredUniformBuffer(Owner, Data) : nullptr;
+		return GExecutingPass ? GExecutingPass->Resources.GetDeclaredUniformBuffer(Data) : nullptr;
 	}
 
 	auto MakeRDGParallelRecording(const FRHICommandListBase& RecordingParent, FRHISubCommandList& Child,

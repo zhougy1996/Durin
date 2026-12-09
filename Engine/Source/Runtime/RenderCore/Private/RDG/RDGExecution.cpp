@@ -743,7 +743,7 @@ namespace Durin
 
 	auto FRDGPassResources::ValidateReadback(const FRDGBufferAccess& Source) const -> void
 	{
-		require(Source.Buffer && Source.Buffer->Owner == Graph.GetGraphId());
+		require(Source.Buffer && Source.Buffer->Owner == Graph.State->Owner);
 		const auto& Pass = Graph.Compiled->RuntimePasses[PassIndex].Declaration;
 		bool bDeclared = false;
 		const auto& Parameters = Pass.GetParameters();
@@ -760,7 +760,7 @@ namespace Durin
 	template<ERDGResourceKind Kind>
 	auto FRDGPassResources::GetDeclaredResource(const TRDGResource<Kind>* Resource) const -> typename TRDGResource<Kind>::FNative*
 	{
-		requiref(Resource && Resource->Owner == Graph.GetGraphId(), "RDG resource belongs to a different graph.");
+		requiref(Resource && Resource->Owner == Graph.State->Owner, "RDG resource belongs to a different graph.");
 		const auto& Pass = Graph.Compiled->Passes[PassIndex];
 		const auto& Declared = Graph.Compiled->RuntimePasses[PassIndex].Declaration.DeclaredResources;
 		const bool bDeclared = [&] {
@@ -791,9 +791,8 @@ namespace Durin
 		return std::ranges::contains(Graph.Compiled->RuntimePasses[PassIndex].Declaration.DeclaredResources.TextureViews, View);
 	}
 
-	auto FRDGPassResources::GetDeclaredUniformBuffer(uint64 Owner, const void* Data) const -> FRHIUniformBuffer*
+	auto FRDGPassResources::GetDeclaredUniformBuffer(const void* Data) const -> FRHIUniformBuffer*
 	{
-		if (Owner != Graph.GetGraphId()) return nullptr;
 		for (const auto* Uniform : Graph.Compiled->RuntimePasses[PassIndex].Declaration.DeclaredResources.UniformBuffers)
 			if (Uniform->Parameters == Data) return Uniform->Native.GetReference();
 		return nullptr;
@@ -803,7 +802,7 @@ namespace Durin
 		ERHIAccess Access, ERHIRenderTargetLoadAction Load, ERHIRenderTargetStoreAction Store) const -> FRDGAttachmentView
 	{
 		const auto& Pass = Graph.Compiled->RuntimePasses[PassIndex].Declaration;
-		require(Texture->Owner == Graph.GetGraphId());
+		require(Texture->Owner == Graph.State->Owner);
 		const auto& Parameters = Pass.GetParameters();
 		bool bDeclared = false;
 		Parameters.EnumerateRenderTargets([&](const FRDGParameter& Parameter) {

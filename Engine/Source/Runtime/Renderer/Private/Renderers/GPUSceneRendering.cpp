@@ -20,7 +20,7 @@ namespace Durin
 	auto FGPUSceneDynamicContext::GetInstanceIdsParameter(FRDGBuilder& Graph, const FBufferRHIRef& Buffer) const -> FRDGBufferParameter
 	{
 		for (const auto& Upload : InstanceIdUploads)
-			if (Upload->Buffer == Buffer && Upload->PendingGraph == Graph.GetGraphId())
+			if (Upload->Buffer == Buffer && FGPUScene::HasPendingInstanceIdUpload(Graph, *Upload))
 				return FRDGBufferParameter{Graph.FindExternalBuffer(Buffer), 0, static_cast<uint32>(Upload->Ids.size() * sizeof(uint32))};
 		return RegisterGPUSceneBuffer(Graph, Buffer);
 	}
@@ -154,19 +154,14 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		if (PendingBufferSets.empty()) return true;
-		std::array<FBufferRHIRef, 3> SceneBuffers;
-		if (!GPUScene->PrepareDrawBuffers(Graph, SceneBuffers, PendingUpdate)) return false;
+		std::array<FBufferRHIRef, 3> SceneData;
+		if (!GPUScene->PrepareDrawBuffers(Graph, SceneData, PendingUpdate)) return false;
 		const auto UploadedIds = InstanceIds.empty() ? FBufferRHIRef{} : UploadInstanceIds(FRHICommandListImmediate::Get(), InstanceIds, &Graph);
 		if (!InstanceIds.empty() && !UploadedIds) return false;
-		const auto SceneUniformBuffer = GPUScene->GetSceneUniformBuffer(Graph);
 		for (const auto& Weak : PendingBufferSets) if (const auto Buffers = Weak.lock())
 		{
-			Buffers->SceneUniformBuffer = SceneUniformBuffer;
-			Buffers->SceneData = SceneBuffers;
+			Buffers->SceneData = SceneData;
 			Buffers->InstanceIds = UploadedIds;
-			Buffers->NumAllocatedPrimitives = SceneUniformBuffer->GPUSceneNumAllocatedPrimitives;
-			Buffers->NumAllocatedInstances = SceneUniformBuffer->GPUSceneNumAllocatedInstances;
-			Buffers->ResourceGeneration = SceneUniformBuffer->GPUSceneResourceGeneration;
 		}
 		PendingBufferSets.clear();
 		InstanceIds.clear();
@@ -212,15 +207,10 @@ namespace Durin
 		return Result;
 	}
 
-	auto FGPUSceneBufferSet::GetShaderParameters(FRDGBuilder& Graph) const -> FGPUSceneResourceParameters
+	auto FSceneUniformBuffer::GetBuffer(FRDGBuilder& GraphBuilder)
+		-> TRDGUniformBufferRef<FGPUSceneResourceParameters>
 	{
-		if (SceneUniformBuffer.GetOwner() == Graph.GetGraphId()) return *SceneUniformBuffer.operator->();
-		return FGPUSceneResourceParameters::Register(Graph, SceneData, NumAllocatedPrimitives, NumAllocatedInstances, ResourceGeneration);
-	}
-
-	auto FGPUSceneBufferSet::GetSceneUniformBuffer(FRDGBuilder& Graph) const -> TRDGUniformBufferRef<FGPUSceneResourceParameters>
-	{
-		if (SceneUniformBuffer.GetOwner() == Graph.GetGraphId()) return SceneUniformBuffer;
-		return Graph.CreateUniformBuffer(GetShaderParameters(Graph));
+		if (!Buffer.operator->() && GPUScene) Buffer = GraphBuilder.CreateUniformBuffer(*GPUScene);
+		return Buffer;
 	}
 }

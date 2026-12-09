@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "RDG/RDGAllocator.h"
+#include "RDG/RDGBlackboard.h"
 #include "RDG/RDGDiagnostics.h"
 #include "RDG/RDGExecution.h"
 #include "RDG/RDGParameters.h"
@@ -48,8 +49,29 @@ namespace Durin
 		// Replaces all graph-wide policies while building. Omitted fields take their defaults.
 		RENDERCORE_API auto Configure(const FRDGBuilderOptions& Options) -> void;
 
-		// The existing handle-owner identity survives address reuse; it grants no resource access.
-		RENDERCORE_API auto GetGraphId() const -> uint64;
+		RENDERCORE_API auto ContainsUniformBuffer(const void* Data) const -> bool;
+
+		// Construct a CPU object in graph storage and destroy it with the builder.
+		template<class T, class... Args>
+		auto AllocObject(Args&&... Values) -> T*
+		{
+			const FStorageConstructionScope Scope(*this);
+			auto* Object = std::construct_at(static_cast<T*>(AllocObjectStorage(sizeof(T), alignof(T))),
+				std::forward<Args>(Values)...);
+			if constexpr (!std::is_trivially_destructible_v<T>)
+			{
+				try
+				{
+					RegisterObjectDestructor(Object, [](void* Value) { std::destroy_at(static_cast<T*>(Value)); });
+				}
+				catch (...)
+				{
+					std::destroy_at(Object);
+					throw;
+				}
+			}
+			return Object;
+		}
 
 		// 1. Declare graph resources, uploads, and outputs. No GPU work runs here.
 		// Qualify subsequent resource and pass declarations for a repeated graph section.
@@ -125,10 +147,8 @@ namespace Durin
 			auto Storage = AllocParameters<T>();
 			Storage.Get() = Values;
 			TRDGUniformBufferRef<T> Ref;
-			Ref.Owner = GetGraphId();
 			Ref.Data = Storage.Data;
-			if (const auto* Type = T::GetRDGParametersMetadata(); Type->bResourceUniformBuffer)
-				RegisterUniformBuffer(Ref.Data, *Type);
+			RegisterUniformBuffer(Ref.Data, *T::GetRDGParametersMetadata());
 			return Ref;
 		}
 
@@ -206,6 +226,7 @@ namespace Durin
 			std::shared_ptr<const FRHIBufferUploadData> Data) -> FRDGPassHandle;
 		friend class FRDGBuilderTestAccessor;
 		friend class FRDGPassResources;
+		friend class FRDGParameterStruct;
 		RENDERCORE_API auto RequireBuilding() const -> void;
 		// Test-only runtime evidence in logical batch order, never a graph-success proof.
 		RENDERCORE_API auto GetSubmissionSyncPoints() const -> std::span<const FRHIGPUSyncPointRef>;
@@ -216,6 +237,8 @@ namespace Durin
 			FRDGAllocator* Allocator) -> void;
 		struct FExecutionContext;
 		RENDERCORE_API auto RegisterUniformBuffer(const void* Data, const FRDGParametersMetadata& Type) -> void;
+		RENDERCORE_API auto AllocObjectStorage(size_t Size, size_t Alignment) -> void*;
+		RENDERCORE_API auto RegisterObjectDestructor(void* Object, void (*Destroy)(void*)) -> void;
 		auto AcquireResource(FExecutionContext& Context, uint32 ResourceId) -> void;
 		auto ResolveRasterPassInfo(uint32 Index) -> FRHIRenderPassInfo;
 		auto BeginRasterPass(FRHICommandList& Commands, uint32 Index) -> void;
@@ -257,6 +280,10 @@ namespace Durin
 		RENDERCORE_API auto MarkParameterStorageConstructed(size_t AllocationIndex) -> void;
 		struct FState;
 		std::unique_ptr<FState> State;
+
+	public:
+		// Destroy entries before releasing the graph storage they may refer to.
+		FRDGBlackboard Blackboard;
 	};
 } // namespace Durin
 

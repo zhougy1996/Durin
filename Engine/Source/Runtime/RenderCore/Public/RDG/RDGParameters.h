@@ -122,11 +122,9 @@ namespace Durin
 		// Returns null outside recording or when the current pass did not declare this reference.
 		auto GetRHI() const -> FRHIUniformBuffer*;
 		auto operator->() const -> const T* { return Data; }
-		auto GetOwner() const -> uint64 { return Owner; }
 	private:
 		friend class FRDGBuilder;
 		const T* Data = nullptr;
-		uint64 Owner = 0;
 	};
 
 	// Describes one parameter field in stable declaration order.
@@ -154,7 +152,7 @@ namespace Durin
 		bool bPassManagedTransition = false;
 		ERHIAccess ResultAccess = ERHIAccess::None;
 		const FRDGParametersMetadata* NestedParameters = nullptr;
-		const void* (*ReadUniform)(const void*, uint64) = nullptr;
+		const void* (*ReadUniform)(const void*) = nullptr;
 		// When enabled, this exact graph member also supplies one reflected
 		// shader resource binding. Reflection still owns descriptor coordinates.
 		bool bShaderBinding = false;
@@ -187,16 +185,13 @@ namespace Durin
 			bool operator==(const FUniformStep&) const = default;
 		};
 		std::vector<FUniformStep> UniformPath;
-		auto GetBase(const void* Root, uint64 Owner = 0) const -> const std::byte*
+		auto GetBase(const void* Root, const FRDGBuilder* Graph = nullptr) const -> const std::byte*
 		{
-			auto* Base = static_cast<const std::byte*>(Root);
-			for (const auto& Step : UniformPath)
-			{
-				Base = static_cast<const std::byte*>(Step.Member->ReadUniform(Base + Step.Offset, Owner));
-				if (!Base) break;
-			}
-			return Base;
+			return UniformPath.empty() ? static_cast<const std::byte*>(Root) : ResolveUniformPath(Root, Graph);
 		}
+
+	private:
+		RENDERCORE_API auto ResolveUniformPath(const void* Root, const FRDGBuilder* Graph) const -> const std::byte*;
 	};
 
 	// Describes one wrapper instance in deterministic metadata order.
@@ -252,11 +247,7 @@ namespace Durin
 	class FRDGParameterStruct final
 	{
 	public:
-		FRDGParameterStruct(const void* InContents, const FRDGParameterLayout& InLayout, uint64 InOwner)
-			: Contents(InContents), Layout(InLayout), Owner(InOwner)
-		{
-			check(Contents && Layout.Metadata);
-		}
+		RENDERCORE_API FRDGParameterStruct(const void* InContents, const FRDGParameterLayout& InLayout, const FRDGBuilder& InGraph);
 
 		auto GetContents() const -> const void* { return Contents; }
 		auto GetLayout() const -> const FRDGParameterLayout& { return Layout; }
@@ -296,7 +287,7 @@ namespace Durin
 		void EnumerateUniformBuffers(F&& Visit) const
 		{
 			for (uint32 Index : Layout.ResourceUniformLeaves)
-				if (const auto* Data = Layout.Leaves[Index].GetBase(Contents, Owner))
+				if (const auto* Data = Layout.Leaves[Index].GetBase(Contents, &Graph))
 					Visit(Data);
 		}
 
@@ -304,7 +295,7 @@ namespace Durin
 		template<typename F>
 		void VisitElement(const FRDGParameterLayoutElement& Element, const FRDGParameterLayoutLeaf& Leaf, F& Visit) const
 		{
-			if (const auto* Base = Leaf.GetBase(Contents, Owner))
+			if (const auto* Base = Leaf.GetBase(Contents, &Graph))
 				Visit(FRDGParameter{Element, *Leaf.Metadata, Base + Element.Offset});
 		}
 
@@ -320,6 +311,7 @@ namespace Durin
 
 		const void* Contents;
 		const FRDGParameterLayout& Layout;
+		const FRDGBuilder& Graph;
 		uint64 Owner;
 	};
 
@@ -621,9 +613,8 @@ namespace Durin
 		using Ref = TRDGUniformBufferRef<T>;
 		return {.Name = Name, .Offset = Offset, .ElementSize = sizeof(Ref), .ArraySize = Count, .ElementAlignment = alignof(Ref),
 			.Kind = ERDGParameterMemberKind::Nested, .NestedParameters = T::GetRDGParametersMetadata(),
-			.ReadUniform = [](const void* Address, uint64 Owner) -> const void* {
+			.ReadUniform = [](const void* Address) -> const void* {
 				const auto& Uniform = *static_cast<const Ref*>(Address);
-				requiref(!Uniform.GetOwner() || !Owner || Uniform.GetOwner() == Owner, "Foreign RDG uniform buffer");
 				return Uniform.operator->();
 			}};
 	}
@@ -766,12 +757,12 @@ namespace Durin
 
 	namespace RDGPrivate
 	{
-		RENDERCORE_API auto GetUniformBufferRHI(uint64 Owner, const void* Data) -> FRHIUniformBuffer*;
+		RENDERCORE_API auto GetUniformBufferRHI(const void* Data) -> FRHIUniformBuffer*;
 	}
 
 	template<class T>
 	auto TRDGUniformBufferRef<T>::GetRHI() const -> FRHIUniformBuffer*
 	{
-		return RDGPrivate::GetUniformBufferRHI(Owner, Data);
+		return RDGPrivate::GetUniformBufferRHI(Data);
 	}
 } // namespace Durin

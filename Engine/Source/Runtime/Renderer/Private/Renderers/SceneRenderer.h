@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Renderers/GBufferRendering.h"
+#include "Renderers/GPUSceneRendering.h"
 #include "Renderers/SceneTextures.h"
 #include "Renderers/SceneRenderGraphTypes.h"
 
@@ -30,6 +31,8 @@ namespace Durin
 		auto ExecuteFamily(FRHICommandListImmediate& Commands) -> FSceneViewFamilyResult;
 		// Authors the staged graph for the prepared views.
 		RENDERER_API auto Render(FRDGBuilder& Graph, FRHICommandListImmediate& Commands) -> bool;
+		RENDERER_API static auto GetSceneRenderer(const FRDGBuilder& GraphBuilder) -> FSceneRenderer*;
+		auto GetSceneUniforms() -> FSceneUniformBuffer& { return SceneUniforms; }
 
 		// Same-builder handle for appended consumers; honor the imported final access.
 		auto GetOutputTexture() const -> FRDGTextureRef
@@ -85,6 +88,7 @@ namespace Durin
 		const FFamilyPipelineState FamilyPipelineState;
 		// Sized before preparation. Pass callbacks retain references to these records.
 		std::vector<FViewInfo> Views;
+		FSceneUniformBuffer SceneUniforms;
 		FSceneTextures SceneTextures;
 		FRDGTextureRef OutputTexture = nullptr;
 	};

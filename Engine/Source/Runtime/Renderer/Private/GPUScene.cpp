@@ -1,4 +1,5 @@
 #include "GPUScene.h"
+#include "Renderers/GPUSceneRendering.h"
 #include "SceneInfo.h"
 #include "Rendering/PrimitiveSceneProxy.h"
 #include "RenderingThread.h"
@@ -9,13 +10,35 @@ namespace Durin
 {
 	struct FGPUSceneUpdate
 	{
-		uint64 GraphId = 0;
+		const FRDGBuilder* Graph = nullptr;
 		FBufferRHIRef Primitive, Instance, Payload;
 		FGPUSceneResourceParameters Parameters;
-		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer;
 		uint64 ResourceGeneration = 0;
 		bool bRebuilt = false;
 		bool bCompleted = false;
+	};
+
+	namespace
+	{
+		struct FGPUSceneUpdateLifetime
+		{
+			std::shared_ptr<FGPUSceneUpdate> Update;
+			~FGPUSceneUpdateLifetime()
+			{
+				Update->bCompleted = true;
+				Update->Graph = nullptr;
+			}
+		};
+	}
+
+	struct FGPUSceneInstanceIdBuffer::FUploadLifetime
+	{
+		std::shared_ptr<FGPUSceneInstanceIdBuffer> Upload;
+		const FRDGBuilder& Graph;
+		~FUploadLifetime()
+		{
+			if (Upload->UploadGraph == &Graph) Upload->UploadGraph = nullptr;
+		}
 	};
 
 	struct FGPUScene::FState
@@ -70,7 +93,6 @@ namespace Durin
 		std::vector<FRetiredRange> FreePrimitives, FreeInstances;
 		FBufferRHIRef PrimitiveBuffer, InstanceBuffer, PayloadBuffer;
 		uint32 CommittedNumPrimitives = 0, CommittedNumInstances = 0;
-		TRDGUniformBufferRef<FGPUSceneResourceParameters> CommittedSceneUniformBuffer;
 		FRHIGPUSyncPointRef LastUse;
 		std::weak_ptr<FGPUSceneUpdate> Pending;
 		uint64 Revision = 0, ResourceGeneration = 1;
@@ -346,7 +368,7 @@ namespace Durin
 	{
 		if (const auto Pending = State->Pending.lock(); Pending && !Pending->bCompleted)
 		{
-			require(Pending->GraphId == Graph.GetGraphId());
+			require(Pending->Graph == &Graph && Pending->ResourceGeneration == State->ResourceGeneration);
 			Buffers = {Pending->Primitive, Pending->Instance, Pending->Payload};
 		}
 		else if (IsDirty())
@@ -362,11 +384,16 @@ namespace Durin
 	auto FGPUScene::RecordUpdate(FRDGBuilder& Graph, bool bForDraw) -> FGPUSceneUpdateResult
 	{
 		State->RequireNoPendingUpdate();
+		if (const auto Previous = State->Pending.lock())
+			requiref(Previous->Graph != &Graph, "GPUScene update requires a fresh graph");
 		UpdateCPUData();
 		if (!IsInitialized()) InitResource(FRHICommandListImmediate::Get());
 
 		auto Transaction = std::make_shared<FGPUSceneUpdate>();
-		Transaction->GraphId = Graph.GetGraphId(); Transaction->ResourceGeneration = State->ResourceGeneration;
+		Transaction->Graph = &Graph;
+		Transaction->ResourceGeneration = State->ResourceGeneration;
+		Graph.AllocObject<FGPUSceneUpdateLifetime>(Transaction);
+		State->Pending = Transaction;
 		FGPUSceneUpdateResult Result;
 		Result.Update = Transaction; Result.Revision = State->Revision;
 		constexpr auto ReadAccess = ERHIAccess::GraphicsShaderRead;
@@ -425,15 +452,13 @@ namespace Durin
 		Transaction->bRebuilt = Result.BufferRebuilds != 0;
 		Result.Parameters.GPUSceneResourceGeneration = State->ResourceGeneration + (Transaction->bRebuilt ? 1u : 0u);
 		Transaction->Parameters = Result.Parameters;
-		State->Pending = Transaction;
 		return Result;
 	}
 
 	auto FGPUScene::GetShaderParameters(FRDGBuilder& Graph) const -> FGPUSceneResourceParameters
 	{
 		CheckRenderingThread();
-		const auto Pending = State->Pending.lock();
-		if (Pending && !Pending->bCompleted && Pending->GraphId == Graph.GetGraphId())
+		if (const auto Pending = State->Pending.lock(); Pending && !Pending->bCompleted && Pending->Graph == &Graph)
 		{
 			require(Pending->ResourceGeneration == State->ResourceGeneration);
 			return Pending->Parameters;
@@ -444,28 +469,11 @@ namespace Durin
 			State->CommittedNumPrimitives, State->CommittedNumInstances, State->ResourceGeneration);
 	}
 
-	auto FGPUScene::GetSceneUniformBuffer(FRDGBuilder& Graph) const -> TRDGUniformBufferRef<FGPUSceneResourceParameters>
-	{
-		CheckRenderingThread();
-		if (const auto Pending = State->Pending.lock(); Pending && !Pending->bCompleted && Pending->GraphId == Graph.GetGraphId())
-		{
-			require(Pending->ResourceGeneration == State->ResourceGeneration);
-			if (Pending->SceneUniformBuffer.GetOwner() != Graph.GetGraphId())
-				Pending->SceneUniformBuffer = Graph.CreateUniformBuffer(Pending->Parameters);
-			return Pending->SceneUniformBuffer;
-		}
-
-		auto& UniformBuffer = State->CommittedSceneUniformBuffer;
-		if (UniformBuffer.GetOwner() != Graph.GetGraphId())
-			UniformBuffer = Graph.CreateUniformBuffer(GetShaderParameters(Graph));
-		return UniformBuffer;
-	}
-
 	auto FGPUScene::CompleteUpdate(const FRDGBuilder& Graph, const FGPUSceneUpdateResult& Result) -> bool
 	{
 		CheckRenderingThread();
 		const auto& Pending = Result.Update;
-		require(Pending && State->Pending.lock() == Pending && Pending->GraphId == Graph.GetGraphId() && !Pending->bCompleted);
+		require(Pending && State->Pending.lock() == Pending && !Pending->bCompleted && Pending->Graph == &Graph);
 		Pending->bCompleted = true;
 		if (Graph.GetState() != ERDGBuilderState::Recorded || Pending->ResourceGeneration != State->ResourceGeneration)
 		{
@@ -473,7 +481,6 @@ namespace Durin
 		}
 		require(Pending->Primitive && Pending->Instance && Pending->Payload);
 		State->PrimitiveBuffer = Pending->Primitive; State->InstanceBuffer = Pending->Instance; State->PayloadBuffer = Pending->Payload;
-		State->CommittedSceneUniformBuffer = {};
 		if (Pending->bRebuilt) ++State->ResourceGeneration;
 		State->CommittedNumPrimitives = Pending->Parameters.GPUSceneNumAllocatedPrimitives;
 		State->CommittedNumInstances = Pending->Parameters.GPUSceneNumAllocatedInstances;
@@ -507,10 +514,10 @@ namespace Durin
 		CheckRenderingThread();
 		if (Ids.empty() || Ids.size() > UINT32_MAX / sizeof(uint32)) return {};
 		if (!IsInitialized()) InitResource(Commands);
-		std::erase_if(State->InstanceIdBuffers, [](const auto& Entry) { return Entry->PendingGraph && Entry.use_count() == 1; });
+		std::erase_if(State->InstanceIdBuffers, [](const auto& Entry) { return Entry->bPendingUpload && Entry.use_count() == 1; });
 		const auto Hash = FXxHash64::HashBuffer(std::as_bytes(Ids));
 		for (const auto& Entry : State->InstanceIdBuffers)
-			if ((!Entry->PendingGraph || (Graph && Entry->PendingGraph == Graph->GetGraphId())) && Entry->Hash == Hash && std::ranges::equal(Entry->Ids, Ids))
+			if ((!Entry->bPendingUpload || (Graph && HasPendingInstanceIdUpload(*Graph, *Entry))) && Entry->Hash == Hash && std::ranges::equal(Entry->Ids, Ids))
 			{ ++State->Statistics.InstanceIdBufferReuses; return Entry; }
 
 		const uint64 RequiredBytes = Ids.size_bytes();
@@ -552,7 +559,9 @@ namespace Durin
 		const auto Buffer = Allocation->Buffer;
 		if (Graph)
 		{
-			Allocation->PendingGraph = Graph->GetGraphId();
+			Graph->AllocObject<FGPUSceneInstanceIdBuffer::FUploadLifetime>(Allocation, *Graph);
+			Allocation->bPendingUpload = true;
+			Allocation->UploadGraph = Graph;
 			const auto Handle = Graph->RegisterExternalBuffer(Buffer, std::format("GPUScene.InstanceIds.{}", reinterpret_cast<uintptr_t>(Buffer.GetReference())),
 				bReusedStorage ? ERHIAccess::GraphicsShaderRead : ERHIAccess::None, ERHIAccess::GraphicsShaderRead);
 			Graph->QueueBufferUpload(Handle, 0, std::as_bytes(Ids));
@@ -568,14 +577,20 @@ namespace Durin
 		return Allocation;
 	}
 
+	auto FGPUScene::HasPendingInstanceIdUpload(const FRDGBuilder& Graph, const FGPUSceneInstanceIdBuffer& Upload) -> bool
+	{
+		return Upload.UploadGraph == &Graph;
+	}
+
 	auto FGPUScene::FinishInstanceIdUpload(const FRDGBuilder& Graph, const std::shared_ptr<FGPUSceneInstanceIdBuffer>& Upload) -> void
 	{
-		if (Upload->PendingGraph == Graph.GetGraphId())
+		if (HasPendingInstanceIdUpload(Graph, *Upload))
 		{
+			Upload->UploadGraph = nullptr;
 			if (Graph.GetState() == ERDGBuilderState::Recorded)
 			{
 				State->Statistics.InstanceIdUploadBytes += Upload->Ids.size() * sizeof(uint32);
-				Upload->PendingGraph = 0;
+				Upload->bPendingUpload = false;
 			}
 			else std::erase(State->InstanceIdBuffers, Upload);
 		}
@@ -587,7 +602,6 @@ namespace Durin
 		State->InstanceIdBuffers.clear();
 		State->PrimitiveBuffer = {}; State->InstanceBuffer = {}; State->PayloadBuffer = {};
 		State->CommittedNumPrimitives = 0; State->CommittedNumInstances = 0;
-		State->CommittedSceneUniformBuffer = {};
 		State->LastUse = {}; ++State->ResourceGeneration;
 		State->PrimitiveDirty.MarkAll();
 		State->InstanceDirty.MarkAll();

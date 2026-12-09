@@ -138,6 +138,10 @@ namespace Durin
             }
 
             if (!Dynamic->UploadImmediate(Commands, Allocator)) return {};
+            FSceneUniformBuffer SceneUniforms;
+            SceneUniforms.Set(Scene.GPUScene->GetShaderParameters(Graph));
+            FInstanceCullingDrawParams SharedBindings;
+            SharedBindings.Scene = SceneUniforms.GetBuffer(Graph);
             FRDGRasterPassOptions Raster;
             Raster.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 1.f);
             for (uint32 Face = 0; Face < Faces.size(); ++Face)
@@ -151,7 +155,7 @@ namespace Durin
                 if (!RendererPrivate::SetupMeshDrawCommands(Commands, Prepared, Resolved, false, &Graph)) return {};
 
                 auto Parameters = Graph.AllocParameters<FSkyMeshCaptureParameters>();
-                Parameters->InstanceCulling = Resolved.GetInstanceCullingDrawParams(Graph);
+                Parameters->InstanceCulling = Resolved.GetInstanceCullingDrawParams(Graph, SharedBindings);
                 Parameters->RenderTargets[0] = {ColorTarget, {ERHITextureAspect::Color, 0, 1, Face, 1}, ERHIRenderTargetLoadAction::Clear};
                 Parameters->RenderTargets.DepthStencil = {DepthTarget, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
                 // Keep an unavailable face view recoverable before the capture is recorded.

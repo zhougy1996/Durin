@@ -29,6 +29,11 @@ namespace Durin
 {
 	namespace
 	{
+		struct FSceneRendererBlackboard
+		{
+			FSceneRenderer* SceneRenderer = nullptr;
+		};
+
 		auto BuildFamilyPipelineState(const FSceneViewFamily& Family, const FRHITexture& Output) -> FFamilyPipelineState
 		{
 			const auto Views = Family.GetViews();
@@ -63,6 +68,12 @@ namespace Durin
 			// Direct render-thread draws and warmups borrow the family. Close only our copy.
 			if (!View.SimpleElements.IsSealed()) FViewPrimitiveDrawInterface(View).Seal();
 		}
+	}
+
+	auto FSceneRenderer::GetSceneRenderer(const FRDGBuilder& GraphBuilder) -> FSceneRenderer*
+	{
+		const auto* Context = GraphBuilder.Blackboard.Get<FSceneRendererBlackboard>();
+		return Context ? Context->SceneRenderer : nullptr;
 	}
 
 	auto FSceneRenderer::ConfigureGraph(FRDGBuilder& Graph) const -> void
@@ -101,6 +112,10 @@ namespace Durin
 		const auto AuthoringSink = GetSceneGraphAuthoringTimingSink();
 		const uint64 AuthoringStarted = AuthoringSink ? FTime::Nanoseconds() : 0;
 		check(!OutputTexture);
+		auto& Context = Graph.Blackboard.GetOrCreate<FSceneRendererBlackboard>();
+		require(!Context.SceneRenderer);
+		Context.SceneRenderer = this;
+		if (Scene) SceneUniforms.Set(Scene->GPUScene->GetShaderParameters(Graph));
 		ConfigureGraph(Graph);
 		SceneTextures = CreateSceneTextures(Graph, {Output.GetSizeX(), Output.GetSizeY()});
 		if (FamilyPipelineState.bFamilyOutput && !Service.PostProcessRenderer.AddFamilyClearPass(Graph, Commands, Views, SceneTextures.Color, SceneTextures.Depth))

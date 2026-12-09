@@ -12,20 +12,28 @@ namespace Durin
 {
 	class FGPUSceneDynamicContext;
 	class FGPUScenePrimitiveCollector;
+	// Owned by the author of a single scene graph, including standalone captures.
+	class FSceneUniformBuffer
+	{
+	public:
+		auto Set(const FGPUSceneResourceParameters& Parameters) -> void
+		{
+			require(!GPUScene);
+			GPUScene = Parameters;
+		}
+		RENDERER_API auto GetBuffer(FRDGBuilder& GraphBuilder) -> TRDGUniformBufferRef<FGPUSceneResourceParameters>;
+	private:
+		std::optional<FGPUSceneResourceParameters> GPUScene;
+		TRDGUniformBufferRef<FGPUSceneResourceParameters> Buffer;
+	};
+
 	struct FGPUSceneBufferSet
 	{
 		std::array<FBufferRHIRef, 3> SceneData;
 		FBufferRHIRef InstanceIds;
 		std::shared_ptr<FGPUSceneDynamicContext> DynamicContext;
 		bool bStandaloneScene = false;
-		uint32 NumAllocatedPrimitives = 0, NumAllocatedInstances = 0;
-		uint64 ResourceGeneration = 0;
 		RENDERER_API auto GetShaderParameters() const -> FGPUSceneShaderParameters;
-		RENDERER_API auto GetShaderParameters(FRDGBuilder& Graph) const -> FGPUSceneResourceParameters;
-		auto GetSceneUniformBuffer(FRDGBuilder& Graph) const -> TRDGUniformBufferRef<FGPUSceneResourceParameters>;
-	private:
-		friend class FGPUSceneDynamicContext;
-		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer;
 	};
 	struct FGPUScenePrimitiveData
 	{

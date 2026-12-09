@@ -22,7 +22,7 @@ namespace Durin
 		{
 		}
 		friend class FRDGRecordingScope;
-		friend auto RDGPrivate::GetUniformBufferRHI(uint64 Owner, const void* Data) -> FRHIUniformBuffer*;
+		friend auto RDGPrivate::GetUniformBufferRHI(const void* Data) -> FRHIUniformBuffer*;
 		template<ERDGResourceKind> friend class TRDGResource;
 		friend struct FRDGColorAttachmentBinding;
 		friend struct FRDGDepthStencilAttachmentBinding;
@@ -35,7 +35,7 @@ namespace Durin
 		auto GetDeclaredBufferView(const FRDGBufferView* View) const -> FRHIBufferView*;
 		auto DeclaresTextureView(const FRDGTextureView* View) const -> bool;
 		auto ApplyStaticUniformBuffers(FRHICommandListBase& Target) const -> void;
-		auto GetDeclaredUniformBuffer(uint64 Owner, const void* Data) const -> FRHIUniformBuffer*;
+		auto GetDeclaredUniformBuffer(const void* Data) const -> FRHIUniformBuffer*;
 		auto GetDeclaredAttachment(FRDGTextureRef Texture, const FRHITextureSubresourceRange& Range,
 			ERHIAccess Access, ERHIRenderTargetLoadAction Load, ERHIRenderTargetStoreAction Store) const -> FRDGAttachmentView;
 
@@ -73,7 +73,7 @@ namespace Durin
 		friend struct FRDGDepthStencilAttachmentBinding;
 		friend class FRDGBufferView;
 		friend class FRDGTextureView;
-		friend auto RDGPrivate::GetUniformBufferRHI(uint64 Owner, const void* Data) -> FRHIUniformBuffer*;
+		friend auto RDGPrivate::GetUniformBufferRHI(const void* Data) -> FRHIUniformBuffer*;
 		explicit FRDGRecordingScope(
 			FRHICommandListBase& InCommands, const FRDGPassResources& InResources,
 			const FRDGParameterStruct& InParameters, std::string_view InPassName,

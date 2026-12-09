@@ -151,6 +151,16 @@ namespace Durin
 
 	FRDGBuilder::~FRDGBuilder() = default;
 
+	auto FRDGBuilder::AllocObjectStorage(size_t Size, size_t Alignment) -> void*
+	{
+		return State->Root.Alloc(Size, Alignment);
+	}
+
+	auto FRDGBuilder::RegisterObjectDestructor(void* Object, void (*Destroy)(void*)) -> void
+	{
+		State->Root.TrackObject(Object, Destroy);
+	}
+
 	auto FRDGBuilder::RequireBuilding() const -> void
 	{
 		requiref(State->Lifecycle == ERDGBuilderState::Building,
@@ -201,7 +211,7 @@ namespace Durin
 		if (!Storage.Lifetime) Storage.Lifetime = std::make_shared<uint8>();
 		auto* Data = State->Root.Alloc(Size, Alignment);
 		auto* Allocation = State->Root.AllocNoDestruct<FGraphParameterAllocation>(
-			FRDGParameterStruct(Data, Layout, State->Owner), Destroy);
+			FRDGParameterStruct(Data, Layout, *this), Destroy);
 		OutLifetime = Storage.Lifetime;
 		OutAllocationIndex = Storage.Allocations.size();
 		Storage.Allocations.push_back(Allocation);
@@ -220,9 +230,15 @@ namespace Durin
 		State->UniformBuffers.emplace(Data, FGraphUniformBuffer{static_cast<const std::byte*>(Data), Type});
 	}
 
-	auto FRDGBuilder::GetGraphId() const -> uint64
+	auto FRDGBuilder::ContainsUniformBuffer(const void* Data) const -> bool
 	{
-		return State->Owner;
+		return State->UniformBuffers.contains(Data);
+	}
+
+	FRDGParameterStruct::FRDGParameterStruct(const void* InContents, const FRDGParameterLayout& InLayout, const FRDGBuilder& InGraph)
+		: Contents(InContents), Layout(InLayout), Graph(InGraph), Owner(InGraph.State->Owner)
+	{
+		check(Contents && Layout.Metadata);
 	}
 
 	auto FRDGBuilder::SetNameScope(std::string_view Scope) -> void

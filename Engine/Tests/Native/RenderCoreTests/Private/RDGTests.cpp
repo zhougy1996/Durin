@@ -3953,7 +3953,7 @@ namespace Durin
 		FRDGBuilder Graph;
 		FGraphParameterLayoutFixture Values{};
 		const auto* Layout = GetRDGParameterLayout<FGraphParameterLayoutFixture>();
-		const FRDGParameterStruct View(&Values, *Layout, Graph.GetGraphId());
+		const FRDGParameterStruct View(&Values, *Layout, Graph);
 		EXPECT_EQ(View.GetContents(), &Values);
 		EXPECT_EQ(View.GetMetadata(), FGraphParameterLayoutFixture::GetRDGParametersMetadata());
 		EXPECT_EQ(View.GetTextureParameterCount(), 2u);
@@ -4014,7 +4014,7 @@ namespace Durin
 		FInputs Inputs{};
 		Inputs.Uniforms[1] = Graph.CreateUniformBuffer(FUniform{});
 		const auto* Layout = GetRDGParameterLayout<FInputs>();
-		const FRDGParameterStruct View(&Inputs, *Layout, Graph.GetGraphId());
+		const FRDGParameterStruct View(&Inputs, *Layout, Graph);
 		EXPECT_EQ(View.GetUniformBufferParameterCount(), 2u);
 		EXPECT_EQ(View.GetTextureParameterCount(), 2u);
 		uint32 Uniforms = 0, Textures = 0, Fields = 0;
@@ -4031,7 +4031,7 @@ namespace Durin
 		EXPECT_EQ(Uniforms, 1u);
 		EXPECT_EQ(Textures, 1u);
 		FRDGBuilder Other;
-		const FRDGParameterStruct Foreign(&Inputs, *Layout, Other.GetGraphId());
+		const FRDGParameterStruct Foreign(&Inputs, *Layout, Other);
 		EXPECT_DEATH(Foreign.Enumerate([](const FRDGParameter&) {}), "Foreign RDG uniform buffer");
 	}
 

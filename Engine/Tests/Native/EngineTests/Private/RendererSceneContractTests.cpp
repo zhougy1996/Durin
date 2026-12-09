@@ -3705,6 +3705,7 @@ namespace Durin
 			FRDGBuilder Graph;
 			Graph.BeginCapture();
 			ASSERT_TRUE(Submission.Render(Graph, Commands));
+			EXPECT_EQ(FSceneRenderer::GetSceneRenderer(Graph), &Submission);
 			ASSERT_EQ(Prepared.SceneResult, ERenderViewResult::Success);
 			EXPECT_FALSE(Graph.HasCompiledPlan());
 			EXPECT_EQ(RHI.Creates, 0u);

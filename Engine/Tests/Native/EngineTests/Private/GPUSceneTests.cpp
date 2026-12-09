@@ -510,18 +510,15 @@ namespace
 			std::optional<FRDGBuilder> Graph;
 			Graph.emplace();
 			const auto* Address = &*Graph;
-			const auto OldId = Graph->GetGraphId();
 			auto Abandoned = GPU.Update(*Graph);
 			Graph.reset();
 			Graph.emplace();
 			ASSERT_EQ(&*Graph, Address);
-			EXPECT_NE(Graph->GetGraphId(), OldId);
 			const auto Read = GPU.GetShaderParameters(*Graph);
 			ASSERT_TRUE(Read.GPUSceneInstanceSceneData);
 			EXPECT_EQ(Read.GPUSceneInstanceSceneData->Buffer, Graph->FindExternalBuffer(GPU.GetResourceBuffers()[1]));
 			EXPECT_EQ(Read.GPUSceneResourceGeneration, Generation);
 			EXPECT_LT(Read.GPUSceneNumAllocatedInstances, Abandoned.Parameters.GPUSceneNumAllocatedInstances);
-			Abandoned = {};
 			EXPECT_TRUE(GPU.IsDirty());
 			const auto Retry = GPU.Update(*Graph);
 			Graph->Execute(Executor.GetImmediateCommandList(), &Allocator);
@@ -541,25 +538,31 @@ namespace
 			Set->InstanceIds = MakeBuffer();
 			FRDGBuilder Graph;
 			FResolvedStaticMeshView View; View.GPUSceneBuffers = Set; View.DynamicInstancingInstanceIds = Set->InstanceIds;
-			const auto First = View.GetInstanceCullingDrawParams(Graph);
-			const auto Again = Set->GetShaderParameters(Graph);
+			FSceneUniformBuffer SceneUniforms;
+			SceneUniforms.Set(FGPUSceneResourceParameters::Register(Graph, Set->SceneData, 0, 0, 0));
+			FInstanceCullingDrawParams Shared{.Scene = SceneUniforms.GetBuffer(Graph)};
+			const auto First = View.GetInstanceCullingDrawParams(Graph, Shared);
+			const auto Again = SceneUniforms.GetBuffer(Graph);
 			ASSERT_TRUE(First.Scene->GPUScenePrimitiveSceneData); ASSERT_TRUE(First.InstanceIds[First.Direct]->GPUSceneInstanceIds->Buffer);
 			ASSERT_TRUE(First.InstanceIds[First.Dynamic]->GPUSceneInstanceIds->Buffer);
 			EXPECT_EQ(First.InstanceIds[First.Dynamic]->GPUSceneInstanceIds->Buffer, First.InstanceIds[First.Direct]->GPUSceneInstanceIds->Buffer);
-			EXPECT_EQ(First.Scene->GPUScenePrimitiveSceneData->Buffer, Again.GPUScenePrimitiveSceneData->Buffer);
+			EXPECT_EQ(First.Scene.operator->(), Again.operator->());
 			EXPECT_EQ(First.InstanceIds[First.Direct]->GPUSceneInstanceIds->Buffer, Graph.FindExternalBuffer(Set->InstanceIds));
 			// Independent pass ID lists do not accumulate into a receiver/cascade-shaped fixed array.
 			for (int Index = 0; Index < 64; ++Index)
 			{
 				const auto Other = MakeBuffer(); View.DynamicInstancingInstanceIds = Other;
-				const auto Parameters = View.GetInstanceCullingDrawParams(Graph);
+				const auto Parameters = View.GetInstanceCullingDrawParams(Graph, Shared);
 				ASSERT_TRUE(Parameters.InstanceIds[Parameters.Dynamic]->GPUSceneInstanceIds->Buffer);
 				EXPECT_EQ(Parameters.Scene->GPUSceneInstanceSceneData->Buffer, First.Scene->GPUSceneInstanceSceneData->Buffer);
 				EXPECT_EQ(Parameters.InstanceIds[Parameters.Dynamic]->GPUSceneInstanceIds->Buffer, Graph.FindExternalBuffer(Other));
 			}
 			FRDGBuilder Conflict;
 			Conflict.RegisterExternalBuffer(Set->InstanceIds, "ConflictingRead", ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead);
-			EXPECT_DEATH((void)View.GetInstanceCullingDrawParams(Conflict), "external contract conflict");
+			FSceneUniformBuffer ConflictUniforms;
+			ConflictUniforms.Set(FGPUSceneResourceParameters::Register(Conflict, Set->SceneData, 0, 0, 0));
+			FInstanceCullingDrawParams ConflictBindings{.Scene = ConflictUniforms.GetBuffer(Conflict)};
+			EXPECT_DEATH((void)View.GetInstanceCullingDrawParams(Conflict, ConflictBindings), "external contract conflict");
 		});
 		FlushRenderingCommands();
 	}
@@ -592,10 +595,12 @@ namespace
 				FResolvedStaticMeshView FirstView, SecondView;
 				FirstView.GPUSceneBuffers = First;
 				SecondView.GPUSceneBuffers = Second;
-				const auto FirstDraw = FirstView.GetInstanceCullingDrawParams(Graph);
-				const auto SecondDraw = SecondView.GetInstanceCullingDrawParams(Graph);
+				FSceneUniformBuffer SceneUniforms;
+				SceneUniforms.Set(GPU->GetShaderParameters(Graph));
+				const auto FirstDraw = FirstView.GetInstanceCullingDrawParams(Graph, {.Scene = SceneUniforms.GetBuffer(Graph)});
+				const auto SecondDraw = SecondView.GetInstanceCullingDrawParams(Graph, {.Scene = SceneUniforms.GetBuffer(Graph)});
 				ASSERT_TRUE(FirstDraw.Scene.operator->());
-				EXPECT_EQ(FirstDraw.Scene.GetOwner(), Graph.GetGraphId());
+				EXPECT_TRUE(Graph.ContainsUniformBuffer(FirstDraw.Scene.operator->()));
 				EXPECT_EQ(FirstDraw.Scene.operator->(), SecondDraw.Scene.operator->());
 				EXPECT_NE(FirstDraw.InstanceIds[FirstDraw.Direct]->GPUSceneInstanceIds->Buffer,
 					SecondDraw.InstanceIds[SecondDraw.Direct]->GPUSceneInstanceIds->Buffer);
@@ -664,16 +669,20 @@ namespace
 			ASSERT_EQ(Data.size(), 1u); ASSERT_TRUE(Data[0].Buffers);
 			EXPECT_EQ(Data[0].Buffers->SceneData, (*Scene)->GPUScene->GetResourceBuffers());
 			EXPECT_EQ(Data[0].InstanceId, Info().InstanceSceneDataOffset);
-			FRDGBuilder ParametersGraph; const auto Parameters = Data[0].Buffers->GetShaderParameters(ParametersGraph);
-			EXPECT_EQ(Parameters.GPUSceneNumAllocatedInstances, (*Scene)->GPUScene->GetInstanceSceneData().size());
-			EXPECT_EQ(Parameters.GPUSceneResourceGeneration, (*Scene)->GPUScene->GetResourceGeneration());
-			FResolvedStaticMeshView CommittedView;
-			CommittedView.GPUSceneBuffers = Data[0].Buffers;
-			const auto FirstBinding = CommittedView.GetInstanceCullingDrawParams(ParametersGraph).Scene;
+			FRDGBuilder ParametersGraph;
+			FSceneUniformBuffer FirstUniforms;
+			FirstUniforms.Set((*Scene)->GPUScene->GetShaderParameters(ParametersGraph));
+			const auto FirstBinding = FirstUniforms.GetBuffer(ParametersGraph);
+			EXPECT_EQ(FirstBinding->GPUSceneNumAllocatedInstances, (*Scene)->GPUScene->GetInstanceSceneData().size());
+			EXPECT_EQ(FirstBinding->GPUSceneResourceGeneration, (*Scene)->GPUScene->GetResourceGeneration());
 			FRDGBuilder OtherGraph;
-			const auto OtherBinding = CommittedView.GetInstanceCullingDrawParams(OtherGraph).Scene;
-			EXPECT_EQ(FirstBinding.GetOwner(), ParametersGraph.GetGraphId());
-			EXPECT_EQ(OtherBinding.GetOwner(), OtherGraph.GetGraphId());
+			FSceneUniformBuffer OtherUniforms;
+			OtherUniforms.Set((*Scene)->GPUScene->GetShaderParameters(OtherGraph));
+			const auto OtherBinding = OtherUniforms.GetBuffer(OtherGraph);
+			EXPECT_TRUE(ParametersGraph.ContainsUniformBuffer(FirstBinding.operator->()));
+			EXPECT_FALSE(OtherGraph.ContainsUniformBuffer(FirstBinding.operator->()));
+			EXPECT_TRUE(OtherGraph.ContainsUniformBuffer(OtherBinding.operator->()));
+			EXPECT_EQ(FirstBinding.operator->(), FirstUniforms.GetBuffer(ParametersGraph).operator->());
 			EXPECT_NE(FirstBinding->GPUSceneInstanceSceneData, OtherBinding->GPUSceneInstanceSceneData);
 			Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			const auto& Ids = static_cast<FSceneBuffer*>(Data[0].Buffers->InstanceIds.GetReference())->Bytes;

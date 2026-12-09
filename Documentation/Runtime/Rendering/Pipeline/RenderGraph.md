@@ -53,6 +53,7 @@ or executing a graph through `FRDGBuilder`; narrower consumers use:
 - `RDG/RDGDefinitions.h` for shared enums, graph resource references, and pass handles.
 - `RDG/RDGParameters.h` for parameter wrappers, metadata/layout construction,
   resolution, typed resource views, and layout validation.
+- `RDG/RDGBlackboard.h` for typed state shared by graph authors.
 - `RDG/RDGAllocator.h` for allocation requests, backing publication and retirement.
 - `RDG/RDGExecution.h` for execution state, budgets, dependencies, barriers, and the logical execution plan.
 - `RDG/RDGDiagnostics.h` for owning captures and observational statistics.
@@ -65,6 +66,15 @@ records, and retained resource references for one graph execution. Texture, buff
 or independently owned executable graph. Frozen resource declarations
 remain in builder storage; compiled records borrow them and keep physical
 backing and allocation observations in a separate execution table.
+Authors can use `GraphBuilder.Blackboard.GetOrCreate<T>()` to share typed
+construction state in one builder. Entries are destroyed before the graph
+storage they may reference. `GraphBuilder.AllocObject<T>()` constructs an object
+in the graph arena and registers non-trivial destruction with the same
+allocator. Graph authors can use it to retain upload state through recording
+or builder abandonment. Uniform buffer references borrow parameter storage.
+The builder validates a uniform reference against its registry when resolving
+pass parameters. During recording, only declarations of the current pass can
+resolve to RHI buffers.
 Compiled passes and the final epilogue own `FRDGBarrierBatch` records. Each
 `FRDGBufferTransition` or `FRDGTextureTransition` carries its graph-local
 resource ID, exact range, access handoff, and discard intent together. There

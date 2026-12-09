@@ -1,5 +1,6 @@
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Renderers/RenderPreparationTasks.h"
+#include "Renderers/SceneRenderer.h"
 #include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Rendering/PrimitiveSceneProxy.h"
@@ -1015,7 +1016,13 @@ namespace Durin
 	auto FResolvedStaticMeshView::GetInstanceCullingDrawParams(FRDGBuilder& Graph, FInstanceCullingDrawParams Parameters) const -> FInstanceCullingDrawParams
 	{
 		if (!GPUSceneBuffers) return Parameters;
-		Parameters.Scene = GPUSceneBuffers->GetSceneUniformBuffer(Graph);
+		if (!Parameters.Scene.operator->())
+		{
+			auto* Renderer = FSceneRenderer::GetSceneRenderer(Graph);
+			require(Renderer);
+			Parameters.Scene = Renderer->GetSceneUniforms().GetBuffer(Graph);
+			require(Parameters.Scene.operator->());
+		}
 		// Direct and CPU-compacted commands may coexist with indirect draws.
 		// Each fallback command retains its selected ID buffer; the generated stream
 		// in the visible stream overrides it only for admitted indirect draws.

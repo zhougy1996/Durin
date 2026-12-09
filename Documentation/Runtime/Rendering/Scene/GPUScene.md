@@ -88,13 +88,13 @@ ranges; adjacent dirty records coalesce. Allocation/growth uploads initialized
 geometric capacity from CPU mirrors, including zero padding. This full upload
 is an explicit exception to dirty-record scaling.
 
-Keep `FGPUSceneUpdateResult` and its scene alive through execution and call
-`CompleteUpdate` after that exact graph. Its extraction destinations belong to
-the result; parameter handles belong to the builder. Source mutation follows
-completion or abandonment of the prepared transaction. Only successful RDG
-execution with matching resource generation acknowledges dirty data. Failure,
-non-execution or dropping an unexecuted transaction with its graph retains
-pending uploads. Submission failure follows the terminal RHI contract.
+Keep the scene alive through execution and use the `FGPUSceneUpdateResult` to
+call `CompleteUpdate` on the builder that prepared it. Graph allocation retains
+the transaction and its extraction destinations. Destroying a graph without
+completion abandons its update even when the caller still holds the result.
+Source mutation follows completion or abandonment. Only successful RDG execution
+with matching resource generation acknowledges dirty data. Submission failure
+follows the terminal RHI contract.
 
 Non-compilation execution failure discards committed native buffers and marks
 all mirrors dirty before retry. A potentially recorded prefix must not retain
@@ -122,11 +122,12 @@ selection uses metadata scope. Instance-ID replacement retains its accepted loca
 `FGPUSceneShaderParameters` borrows native ranges. `FGPUScene::GetShaderParameters(Graph)`
 returns that graph's active update parameters, or registers the last committed
 buffers, counts and generation outside the update. Another graph never receives
-pending handles or uncommitted CPU counts. Transactions match the builder's
-existing handle-owner ID, never its reusable memory address. Retained `FGPUSceneBufferSet` snapshots
-use the same `FGPUSceneResourceParameters::Register` path. Registration is scoped
-to the receiving graph; growth, abandonment and scene release cannot replace a
-retained snapshot's counted buffers. Builder handles never enter cached commands.
+pending handles or uncommitted CPU counts. Graph allocations retain update and
+instance ID upload state, and clear its builder association at destruction.
+Retained `FGPUSceneBufferSet` snapshots hold counted native buffers and per-submission
+instance ID streams. Registration is scoped to the
+receiving graph. Growth, abandonment and scene release cannot replace a retained
+snapshot's buffers. Builder handles never enter cached commands.
 The consuming owner still reports terminal completion through `RegisterGraphUse`.
 
 Each resolved view retains one scene-buffer/direct-ID domain, validated during
@@ -301,11 +302,13 @@ Sorted translucency preserves its prepared order. Draw is serial within the supp
 command list; independent worker shadow recording owns separate lists.
 
 Views prepared for the same GPUScene snapshot in a family graph share one
-graph-owned immutable scene uniform buffer. The collector publishes that handle
-with the prepared buffer set. A reader in another graph imports its snapshot
-into that graph and gets a new handle. Each consuming pass still declares its
-scene and selected ID streams. RDG enumerates the primitive, instance and
-payload SRVs and creates the resource-only RHI uniform buffer on first use. Each table
+immutable scene uniform buffer through `SceneUniforms.GetBuffer(GraphBuilder)`.
+`FSceneRenderer` owns `SceneUniforms` for the family and registers itself in the
+graph blackboard. Standalone captures supply their own scene uniform owner for
+the capture graph. RDG owns the resulting uniform parameter storage.
+Each consuming pass declares its scene and selected ID streams. RDG enumerates
+the primitive, instance and payload SRVs and creates the resource-only RHI
+uniform buffer on first use. Each table
 entry retains a buffer view with its declared byte offset and size. Shader
 reflection maps the table indices to descriptor slots independently for each
 stage. Mesh draws bind the selected Scene as one resource group. Parallel
