@@ -300,9 +300,12 @@ the same retained command. A rejected command does not suppress later commands.
 Sorted translucency preserves its prepared order. Draw is serial within the supplied
 command list; independent worker shadow recording owns separate lists.
 
-The raster pass references a graph-owned immutable GPUScene uniform buffer.
-RDG enumerates the primitive, instance and payload SRVs and creates a
-resource-only RHI uniform buffer before the pass records commands. Each table
+Views prepared for the same GPUScene snapshot in a family graph share one
+graph-owned immutable scene uniform buffer. The collector publishes that handle
+with the prepared buffer set. A reader in another graph imports its snapshot
+into that graph and gets a new handle. Each consuming pass still declares its
+scene and selected ID streams. RDG enumerates the primitive, instance and
+payload SRVs and creates the resource-only RHI uniform buffer on first use. Each table
 entry retains a buffer view with its declared byte offset and size. Shader
 reflection maps the table indices to descriptor slots independently for each
 stage. Mesh draws bind the selected Scene as one resource group. Parallel

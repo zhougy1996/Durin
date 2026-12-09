@@ -1015,7 +1015,7 @@ namespace Durin
 	auto FResolvedStaticMeshView::GetInstanceCullingDrawParams(FRDGBuilder& Graph, FInstanceCullingDrawParams Parameters) const -> FInstanceCullingDrawParams
 	{
 		if (!GPUSceneBuffers) return Parameters;
-		Parameters.Scene = Graph.CreateUniformBuffer(GPUSceneBuffers->GetShaderParameters(Graph));
+		Parameters.Scene = GPUSceneBuffers->GetSceneUniformBuffer(Graph);
 		// Direct and CPU-compacted commands may coexist with indirect draws.
 		// Each fallback command retains its selected ID buffer; the generated stream
 		// in the visible stream overrides it only for admitted indirect draws.

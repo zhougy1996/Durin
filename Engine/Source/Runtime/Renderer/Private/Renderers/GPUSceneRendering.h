@@ -18,11 +18,14 @@ namespace Durin
 		FBufferRHIRef InstanceIds;
 		std::shared_ptr<FGPUSceneDynamicContext> DynamicContext;
 		bool bStandaloneScene = false;
-		uint64 UploadGraphId = 0;
 		uint32 NumAllocatedPrimitives = 0, NumAllocatedInstances = 0;
 		uint64 ResourceGeneration = 0;
 		RENDERER_API auto GetShaderParameters() const -> FGPUSceneShaderParameters;
 		RENDERER_API auto GetShaderParameters(FRDGBuilder& Graph) const -> FGPUSceneResourceParameters;
+		auto GetSceneUniformBuffer(FRDGBuilder& Graph) const -> TRDGUniformBufferRef<FGPUSceneResourceParameters>;
+	private:
+		friend class FGPUSceneDynamicContext;
+		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer;
 	};
 	struct FGPUScenePrimitiveData
 	{

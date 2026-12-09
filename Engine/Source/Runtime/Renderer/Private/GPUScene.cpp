@@ -12,6 +12,7 @@ namespace Durin
 		uint64 GraphId = 0;
 		FBufferRHIRef Primitive, Instance, Payload;
 		FGPUSceneResourceParameters Parameters;
+		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer;
 		uint64 ResourceGeneration = 0;
 		bool bRebuilt = false;
 		bool bCompleted = false;
@@ -69,6 +70,7 @@ namespace Durin
 		std::vector<FRetiredRange> FreePrimitives, FreeInstances;
 		FBufferRHIRef PrimitiveBuffer, InstanceBuffer, PayloadBuffer;
 		uint32 CommittedNumPrimitives = 0, CommittedNumInstances = 0;
+		TRDGUniformBufferRef<FGPUSceneResourceParameters> CommittedSceneUniformBuffer;
 		FRHIGPUSyncPointRef LastUse;
 		std::weak_ptr<FGPUSceneUpdate> Pending;
 		uint64 Revision = 0, ResourceGeneration = 1;
@@ -442,6 +444,23 @@ namespace Durin
 			State->CommittedNumPrimitives, State->CommittedNumInstances, State->ResourceGeneration);
 	}
 
+	auto FGPUScene::GetSceneUniformBuffer(FRDGBuilder& Graph) const -> TRDGUniformBufferRef<FGPUSceneResourceParameters>
+	{
+		CheckRenderingThread();
+		if (const auto Pending = State->Pending.lock(); Pending && !Pending->bCompleted && Pending->GraphId == Graph.GetGraphId())
+		{
+			require(Pending->ResourceGeneration == State->ResourceGeneration);
+			if (Pending->SceneUniformBuffer.GetOwner() != Graph.GetGraphId())
+				Pending->SceneUniformBuffer = Graph.CreateUniformBuffer(Pending->Parameters);
+			return Pending->SceneUniformBuffer;
+		}
+
+		auto& UniformBuffer = State->CommittedSceneUniformBuffer;
+		if (UniformBuffer.GetOwner() != Graph.GetGraphId())
+			UniformBuffer = Graph.CreateUniformBuffer(GetShaderParameters(Graph));
+		return UniformBuffer;
+	}
+
 	auto FGPUScene::CompleteUpdate(const FRDGBuilder& Graph, const FGPUSceneUpdateResult& Result) -> bool
 	{
 		CheckRenderingThread();
@@ -454,6 +473,7 @@ namespace Durin
 		}
 		require(Pending->Primitive && Pending->Instance && Pending->Payload);
 		State->PrimitiveBuffer = Pending->Primitive; State->InstanceBuffer = Pending->Instance; State->PayloadBuffer = Pending->Payload;
+		State->CommittedSceneUniformBuffer = {};
 		if (Pending->bRebuilt) ++State->ResourceGeneration;
 		State->CommittedNumPrimitives = Pending->Parameters.GPUSceneNumAllocatedPrimitives;
 		State->CommittedNumInstances = Pending->Parameters.GPUSceneNumAllocatedInstances;
@@ -567,6 +587,7 @@ namespace Durin
 		State->InstanceIdBuffers.clear();
 		State->PrimitiveBuffer = {}; State->InstanceBuffer = {}; State->PayloadBuffer = {};
 		State->CommittedNumPrimitives = 0; State->CommittedNumInstances = 0;
+		State->CommittedSceneUniformBuffer = {};
 		State->LastUse = {}; ++State->ResourceGeneration;
 		State->PrimitiveDirty.MarkAll();
 		State->InstanceDirty.MarkAll();

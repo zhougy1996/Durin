@@ -2,14 +2,14 @@
 
 Summary: Track persistent scene storage, shared mesh commands and UE-aligned pass submission; lasting contracts live in GPUScene.
 
-Last reviewed: 2026-11-19
+Last reviewed: 2026-12-10
 
 Status: Active
 Completed:
 
 ## Current Status
 
-Stages 0-4 and 6-30 are implemented. Stage 5 is in correctness acceptance.
+Stages 0-4 and 6-31 are implemented. Stage 5 is in correctness acceptance.
 The macOS workspace all build and 14 CPU contract targets pass. Native Metal
 scenario and Cook targets compile and run, with correctness failures still open.
 Independent-queue qualification is assigned to Windows. Performance
@@ -321,10 +321,33 @@ The new test helper is included by two Renderer contract translation units only;
 its project-wide affected selection is broader than these private API changes.
 Use bounded owner/native targets; GPU algorithms and external project APIs are unchanged.
 
+### Stage 31: Share GPUScene bindings within the render graph
+
+Use one immutable scene uniform buffer for views and passes consuming the same
+GPUScene snapshot in a family graph. Keep instance ID streams submission-local
+and preserve the graph-local upload and committed snapshot paths.
+
+- [x] Publish the shared scene binding and reuse it in mesh pass declarations.
+- [x] Verify family sharing, graph isolation, and abandonment with Renderer contracts.
+- [x] Assert the binding allocation budget in the executed two-view fixture.
+
+The family fixture records two consuming mesh passes and checks the identical
+RHI scene binding, distinct direct-ID bindings, and exactly three uniform
+buffers created by RDG. The fixture uses allocation counts for routine
+regression coverage.
+
+Windows Debug passed 188 Renderer contracts and four isolated Vulkan cases
+covering GPUScene uploads, multi-view material and instance grouping, multi-batch
+geometry, and hit proxies. Two PSO precache failures also reproduce at base
+`cfb3cd000`. A combined run aborted on a Vulkan attachment-state assertion.
+The HitProxy case passed in isolation at the base and with the change.
+
 ## Validation Evidence
 
 | Revision / stage | Evidence and scope |
 | --- | --- |
+| Stage 31, allocation regression | `Build/.agent-state/logs/20261210-013017-178105-35980-RendererSceneContractTests.log`: 188 contracts pass, including the executed family allocation budget. |
+| Stage 31, base `cfb3cd000` | `Build/.agent-state/logs/` prefixes `20261210-012005` (Renderer contracts), `20261210-012638` (focused Vulkan), `20261210-012151` (combined Vulkan), and `20261210-012422` (baseline diagnostics). |
 | Stage 30, base `f2324b078` | `Build/Qualification/GPUSceneBatch20/receipt.json`: bounded owner/consumer builds and 215 checks; Renderer 173, native mesh 21 in each RHI mode. |
 | Stage 29, base `2a30ce9d1` | `Build/Qualification/GPUSceneBatch19/receipt.json`: bounded owner/consumer builds and 217 checks; Renderer 175, native mesh 21 in each RHI mode. |
 | Stage 28, base `054af223a` | `Build/Qualification/GPUSceneBatch18/receipt.json`: bounded owner/consumer builds and 216 checks; Renderer 174, native mesh 21 in each RHI mode. |
