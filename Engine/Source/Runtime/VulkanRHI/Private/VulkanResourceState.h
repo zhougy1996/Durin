@@ -11,6 +11,10 @@
 
 namespace Durin::VulkanRHI
 {
+	// Transitions require the complete source mask. A binding can consume a
+	// subset of a merged read-only state on every selected interval or mip.
+	enum class EVulkanAccessCheck : uint8 { Exact, Binding };
+
 	struct FVulkanResourceStateMapping
 	{
 		vk::PipelineStageFlags2 StageMask2{};
@@ -83,7 +87,8 @@ namespace Durin::VulkanRHI
 
 		explicit FVulkanBufferStateTracker(uint64 Size);
 
-		auto Validate(uint64 Offset, uint64 Size, ERHIAccess Expected, ERHIAccess& OutTracked) const -> bool;
+		auto Validate(uint64 Offset, uint64 Size, ERHIAccess Expected, ERHIAccess& OutTracked,
+			EVulkanAccessCheck Mode = EVulkanAccessCheck::Exact) const -> bool;
 		// Combines synchronization scopes across every overlapping tracked interval.
 		auto GetBarrierSource(uint64 Offset, uint64 Size) const -> FVulkanResourceStateMapping;
 		auto Apply(uint64 Offset, uint64 Size, ERHIAccess Access) -> void;
@@ -101,7 +106,8 @@ namespace Durin::VulkanRHI
 		FVulkanTextureStateTracker(uint32 NumMips, uint32 NumLayers);
 
 		auto Validate(const FRHITextureSubresourceRange& Range, ERHIAccess Expected,
-			ERHIAccess& OutTracked) const -> bool;
+			ERHIAccess& OutTracked,
+			EVulkanAccessCheck Mode = EVulkanAccessCheck::Exact) const -> bool;
 		// Discard affects only the old layout; all selected access scopes survive.
 		auto GetBarrierSource(const FRHITextureSubresourceRange& Range,
 			bool bDiscardContents) const -> FVulkanResourceStateMapping;

@@ -1,4 +1,5 @@
 #include "../../RDGTestAccess.h"
+#include "../../RDGTestParameters.h"
 #include "RDG/RDG.h"
 #include "RHICommandList.h"
 #include "RDG/RDGParameterStruct.h"
@@ -273,10 +274,7 @@ namespace Durin
 				std::array<uint64, MeasuredCompiles> Samples{};
 				for (size_t Index = 0; Index < MeasuredCompiles; ++Index)
 				{
-					auto Capture = CompileFixture();
-					if (Run == 0 && Index == 0)
-						FirstCapture = std::move(Capture);
-					Samples[Index] = Capture.Statistics.CompileMicroseconds;
+					Samples[Index] = CompileFixture();
 				}
 				std::ranges::sort(Samples);
 				const uint64 Median = (Samples[59] + Samples[60]) / 2;
@@ -303,14 +301,14 @@ namespace Durin
 	TEST(FRDGQualificationTests, ParameterTraversalStaysWithinFoundationBudget)
 	{
 		FRDGBuilder Builder;
+		Builder.BeginCapture();
 		Builder.Configure({.Budget = {.MaxCompileMicroseconds = 1'000'000}});
 		const auto Started = std::chrono::steady_clock::now();
 		auto Parameters = Builder.AllocParameters<FLargeTokenGraphParameters>();
 		for (uint32 Index = 0; Index < Parameters->Tokens.size(); ++Index)
 			Parameters->Tokens[Index] = {
 				Builder.CreateToken("Token." + std::to_string(Index))};
-		const auto Pass = FRDGBuilderTestAccessor::AddPass(Builder, "LargeParameters",
-			ERDGPassType::Graphics, Parameters);
+		const auto Pass = Builder.AddPass("LargeParameters", ERDGPassType::Graphics, Parameters, RDGTest::Noop);
 		ASSERT_TRUE(Pass.IsValid());
 		const auto DeclarationMicroseconds = std::chrono::duration_cast<
 			std::chrono::microseconds>(std::chrono::steady_clock::now() - Started)
@@ -326,12 +324,14 @@ namespace Durin
 
 	TEST(FRDGQualificationTests, ExecutionPlanIsDeterministicAndSyntheticCompileCostIsBounded)
 	{
-		auto CompileFixture = [] {
+		auto CompileFixture = [](FRDGCapture* Capture = nullptr) {
 			FRDGBuilder Builder;
+			if (Capture) Builder.BeginCapture();
 			PopulateRDGSyntheticCompileGraph(Builder);
 			const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 			EXPECT_TRUE(Result.has_value()) << Result.error();
-			return Builder.Capture();
+			if (Capture) *Capture = Builder.Capture();
+			return Builder.GetStatistics().CompileMicroseconds;
 		};
 		constexpr size_t WarmupCompiles = 30;
 		constexpr size_t MeasuredCompiles = 120;
@@ -342,15 +342,13 @@ namespace Durin
 		std::array<uint64, Runs> Medians{};
 		std::array<uint64, Runs> P95s{};
 		FRDGCapture First;
+		CompileFixture(&First);
 		for (size_t Run = 0; Run < Runs; ++Run)
 		{
 			std::array<uint64, MeasuredCompiles> Samples{};
 			for (size_t Index = 0; Index < MeasuredCompiles; ++Index)
 			{
-				auto Capture = CompileFixture();
-				if (Run == 0 && Index == 0)
-					First = Capture;
-				Samples[Index] = Capture.Statistics.CompileMicroseconds;
+				Samples[Index] = CompileFixture();
 			}
 			std::ranges::sort(Samples);
 			Medians[Run] = (Samples[59] + Samples[60]) / 2;
@@ -366,7 +364,8 @@ namespace Durin
 		RecordProperty("baseline_runs", Runs);
 		RecordProperty("baseline_authority", "diagnostic");
 
-		auto Second = CompileFixture();
+		FRDGCapture Second;
+		CompileFixture(&Second);
 		EXPECT_EQ(First.ExecutionPlan, Second.ExecutionPlan);
 		EXPECT_LT(Second.Statistics.CompileMicroseconds, 250000u);
 		EXPECT_EQ(First.Dependencies.size(), 127u);
@@ -374,16 +373,19 @@ namespace Durin
 
 	TEST(FRDGQualificationTests, ProductionShapeCompileBaseline)
 	{
-		auto CompileFixture = [] {
+		auto CompileFixture = [](FRDGCapture* Capture = nullptr) {
 			FRDGBuilder Builder;
+			if (Capture) Builder.BeginCapture();
 			FTextureRHIRef OutputDestination;
 			PopulateBaselineProductionGraph(Builder, OutputDestination);
 			const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 			EXPECT_TRUE(Result.has_value()) << Result.error();
-			return Builder.Capture();
+			if (Capture) *Capture = Builder.Capture();
+			return Builder.GetStatistics().CompileMicroseconds;
 		};
 
 		FRDGCapture First;
+		CompileFixture(&First);
 		uint64 FirstMedian = 0, FirstP95 = 0, WorstP95 = 0;
 		uint32 FirstRun = 0;
 		MeasureBaselineCompiles(*this, CompileFixture, First, FirstMedian, FirstP95,
@@ -419,7 +421,8 @@ namespace Durin
 
 		// The dump stays byte-identical, so a plan rewrite cannot hide behind
 		// non-deterministic diagnostic text.
-		auto Second = CompileFixture();
+		FRDGCapture Second;
+		CompileFixture(&Second);
 		EXPECT_EQ(First.ExecutionPlan, Second.ExecutionPlan);
 		EXPECT_GT(FirstMedian, 0u);
 		EXPECT_GT(WorstP95, 0u);

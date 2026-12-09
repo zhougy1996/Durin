@@ -1,5 +1,6 @@
 #include "NativeRHIExecutionTestSupport.h"
 #include "../../RDGTestAccess.h"
+#include "../../RDGTestParameters.h"
 
 #include "VulkanTestSupport.h"
 #include "Backend/RHICompletionBackend.h"
@@ -320,6 +321,33 @@ namespace Durin::VulkanRHI
 			vk::ImageLayout::eShaderReadOnlyOptimal);
 	}
 
+	TEST(FVulkanResourceTransitionTests, MergedReadsSatisfyBindingsButTransitionsRequireExactSource)
+	{
+		const auto Graphics = ERHIAccess::GraphicsShaderRead;
+		const auto Compute = ERHIAccess::ComputeShaderRead;
+		const auto Vertex = ERHIAccess::VertexBufferRead;
+		ERHIAccess Tracked = ERHIAccess::None;
+		FVulkanTextureStateTracker Texture(2, 1);
+		const FRHITextureSubresourceRange Both{ERHITextureAspect::Color, 0, 2, 0, 1};
+		const FRHITextureSubresourceRange First{ERHITextureAspect::Color, 0, 1, 0, 1};
+		Texture.Apply(Both, Graphics);
+		Texture.Apply(First, Graphics | Compute);
+		EXPECT_TRUE(ValidateVulkanTextureDescriptorState(Texture, Both, ERHIBindingType::Texture, Tracked));
+		EXPECT_FALSE(ValidateVulkanTextureDescriptorState(Texture, First, ERHIBindingType::StorageImage, Tracked));
+		EXPECT_TRUE(Texture.Validate(First, Compute, Tracked, EVulkanAccessCheck::Binding));
+		EXPECT_FALSE(Texture.Validate(Both, Compute, Tracked, EVulkanAccessCheck::Binding));
+		EXPECT_FALSE(Texture.Validate(First, Graphics, Tracked));
+		EXPECT_TRUE(Texture.Validate(First, Graphics | Compute, Tracked));
+
+		FVulkanBufferStateTracker Buffer(64);
+		Buffer.Apply(0, 32, Vertex | Graphics);
+		Buffer.Apply(32, 32, Vertex);
+		EXPECT_TRUE(Buffer.Validate(0, 64, Vertex, Tracked, EVulkanAccessCheck::Binding));
+		EXPECT_FALSE(Buffer.Validate(0, 64, Graphics, Tracked, EVulkanAccessCheck::Binding));
+		EXPECT_FALSE(Buffer.Validate(0, 32, Vertex, Tracked));
+		EXPECT_TRUE(Buffer.Validate(0, 32, Vertex | Graphics, Tracked));
+	}
+
 	TEST(FVulkanResourceTransitionTests, GraphAttachmentBoundariesReplayExactViewsInlineAndThreaded)
 	{
 		for (const char* Mode : {"inline", "threaded"})
@@ -634,19 +662,14 @@ namespace Durin::VulkanRHI
 				const auto GraphTexture = Builder.CreateTexture(
 					FRDGTextureDesc{.Texture = TextureDesc}, "GraphTexture",
 					ERHIAccess::GraphicsShaderRead);
-				const auto Copy = FRDGBuilderTestAccessor::AddPass(Builder, "Copy", ERDGPassType::Copy);
-				FRDGBuilderTestAccessor::UseBuffer(Builder, Copy, GraphBuffer, 0, 64, ERDGUse::Write,
-					ERHIAccess::TransferWrite, true);
-				FRDGBuilderTestAccessor::UseTexture(Builder, Copy, GraphTexture,
-					{ERHITextureAspect::Color, 1, 1, 0, 1}, ERDGUse::Write,
-					ERHIAccess::TransferWrite, true);
-				const auto Consume = FRDGBuilderTestAccessor::AddPass(Builder,
-					"Consume", ERDGPassType::Graphics);
-				FRDGBuilderTestAccessor::UseBuffer(Builder, Consume, GraphBuffer, 0, 64, ERDGUse::Read,
-					ERHIAccess::VertexBufferRead);
-				FRDGBuilderTestAccessor::UseTexture(Builder, Consume, GraphTexture,
-					{ERHITextureAspect::Color, 1, 1, 0, 1}, ERDGUse::Read,
-					ERHIAccess::GraphicsShaderRead);
+				const auto Copy = RDGTest::AddPass(Builder, "Copy", ERDGPassType::Copy,
+					RDGTest::FBufferTexture{
+						{GraphBuffer, 0, 64, ERDGUse::Write, ERHIAccess::TransferWrite, true},
+						{GraphTexture, {ERHITextureAspect::Color, 1, 1, 0, 1}, ERDGUse::Write, ERHIAccess::TransferWrite, true}});
+				RDGTest::AddPass(Builder, "Consume", ERDGPassType::Graphics,
+					RDGTest::FBufferTexture{
+						{GraphBuffer, 0, 64, ERDGUse::Read, ERHIAccess::VertexBufferRead},
+						{GraphTexture, {ERHITextureAspect::Color, 1, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead}});
 				{
 					FTransitionTestRDGAllocator Allocator(Buffer, Texture);
 
@@ -675,9 +698,8 @@ namespace Durin::VulkanRHI
 				FRDGBuilder Compact;
 				const auto CompactTexture = Compact.RegisterExternalTexture(Texture, "CompactTexture",
 					ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
-				const auto CompactWrite = FRDGBuilderTestAccessor::AddPass(Compact, "CompactWrite", ERDGPassType::Copy);
-				FRDGBuilderTestAccessor::UseTexture(Compact, CompactWrite, CompactTexture,
-					{ERHITextureAspect::Color, 0, 2, 0, 1}, ERDGUse::Write, ERHIAccess::TransferWrite, true);
+				RDGTest::AddPass(Compact, "CompactWrite", ERDGPassType::Copy,
+					RDGTest::FTexture{{CompactTexture, {ERHITextureAspect::Color, 0, 2, 0, 1}, ERDGUse::Write, ERHIAccess::TransferWrite, true}});
 				Compact.Execute(Commands);
 
 				EXPECT_EQ(Compact.GetStatistics().TextureTransitions, 2u);
@@ -690,9 +712,8 @@ namespace Durin::VulkanRHI
 				FRDGBuilder Next;
 				const auto External = Next.RegisterExternalBuffer(Buffer, "ExternalHandoff",
 					ERHIAccess::VertexBufferRead, ERHIAccess::TransferWrite);
-				const auto Rewrite = FRDGBuilderTestAccessor::AddPass(Next, "Rewrite", ERDGPassType::Copy);
-				FRDGBuilderTestAccessor::UseBuffer(Next, Rewrite, External, 0, 64, ERDGUse::Write,
-					ERHIAccess::TransferWrite, true);
+				RDGTest::AddPass(Next, "Rewrite", ERDGPassType::Copy,
+					RDGTest::FBuffer{{External, 0, 64, ERDGUse::Write, ERHIAccess::TransferWrite, true}});
 				Next.Execute(Commands);
 
 				ASSERT_EQ(Next.GetPasses()[0].Barriers.GetBufferTransitions().size(), 1u);

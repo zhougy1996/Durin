@@ -121,6 +121,7 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 			DepthPass.DepthStencilRenderTarget = DepthTexture; DepthPass.DepthStencilClearValue = FClearValueBinding(Device,0u);
 			Commands.BeginRenderPass(DepthPass,"MaterialDepthClear"); Commands.EndRenderPass();
 			FRDGBuilder Graph;
+			Graph.BeginCapture();
 			const auto ColorHandle = Graph.RegisterExternalTexture(Input0,"Scene.Input0",ERHIAccess::GraphicsShaderRead,ERHIAccess::GraphicsShaderRead);
 			const auto DepthHandle = Graph.RegisterExternalTexture(DepthTexture,"Scene.Depth",ERHIAccess::GraphicsShaderRead,ERHIAccess::GraphicsShaderRead);
 			FMaterialSceneTextureInputs Inputs;

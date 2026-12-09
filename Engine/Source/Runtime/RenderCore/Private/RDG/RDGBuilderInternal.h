@@ -6,7 +6,7 @@
 
 #include "RDGInternal.h"
 
-// The builder owns declarations, execution state, immutable compiled records, and lazy diagnostics.
+// The builder owns declarations, execution state, immutable compiled records, and opt-in diagnostics.
 namespace Durin
 {
 	struct FGraphUniformBuffer final
@@ -30,6 +30,9 @@ namespace Durin
 			uint64 Microseconds = 0;
 		};
 
+		// Declared before all borrowers so their destructors run before arena release.
+		RDGPrivate::FRDGAllocator Root;
+		uint32 PassStorageAllocations = 0;
 		FExecutionState Execution;
 		std::unordered_map<const void*, FGraphUniformBuffer> UniformBuffers;
 		std::string NameScope;
@@ -47,8 +50,10 @@ namespace Durin
 		std::vector<std::unique_ptr<FRDGTextureSRV>> TextureSRVs;
 		std::vector<std::unique_ptr<FRDGTextureUAV>> TextureUAVs;
 		std::unordered_map<const void*, uint32> ExternalResources;
-		std::vector<RDGPrivate::FGraphPass> Passes;
+		RDGPrivate::FGraphParameterStorage ParameterStorage{Root};
+		RDGPrivate::TRDGArray<RDGPrivate::FPassPtr> Passes{Root.GetArrayAllocator()};
 
+		auto SetupPassResources(uint32 PassIndex, FRDGPass& Pass) -> void;
 		auto RegisterExternalResource(RDGPrivate::FGraphResource Resource, const void* Identity) -> uint32;
 
 		auto AddResource(RDGPrivate::FGraphResource Resource) -> void
@@ -61,25 +66,15 @@ namespace Durin
 			Resources.push_back(std::move(Resource));
 		}
 
-		auto AddPass(RDGPrivate::FGraphPass Pass) -> void
-		{
-			checkf(!Pass.Name.empty(), "pass name empty");
-			Passes.push_back(std::move(Pass));
-		}
-
 		ERDGBuilderState Lifecycle = ERDGBuilderState::Building;
 		bool bCompiled = false;
 		uint32 PendingConstructions = 0;
-		RDGPrivate::FGraphParameterStorage ParameterStorage;
-	};
-
-	struct FRDGBuilder::FPassParameterDeclarations final
-	{
-		std::vector<RDGPrivate::FGraphUse> Uses;
 	};
 
 	struct FRDGBuilder::FDiagnostics final
 	{
+		FRDGBarrierCounts BeforeAccessMerge;
+		FRDGBarrierCounts AfterAccessMerge;
 		std::vector<FRDGResourceCapture> Resources;
 		std::vector<FRDGParameterCapture> Parameters;
 		std::vector<FRDGUseCapture> Uses;
@@ -94,16 +89,12 @@ namespace Durin
 		// Frozen callback and resource access information for one scheduled pass.
 		struct FCompiledPassRuntime final
 		{
-			const FRDGPassExecute* ParameterizedExecute = nullptr;
-			const FRDGRecordingPassExecute* RecordingExecute = nullptr;
+			// The builder and compiled export outlive recording. Both are frozen before scheduling.
+			const FRDGPass& Declaration;
 			// Exclusive end on the first pass of a parallel recording group, zero elsewhere.
 			uint32 ParallelRecordingEnd = 0;
 			// Bit N refers to the recording task N+1 scheduled passes earlier.
 			uint8 RecordingPrerequisiteMask = 0;
-			const FRDGParameterLayout* ParameterLayout = nullptr;
-			const void* Parameters = nullptr;
-			// Borrows immutable declaration storage for the builder execution lifetime.
-			const RDGPrivate::FPassDeclaredResources* DeclaredResources = nullptr;
 			// Aliasing barriers follow logical first use even when physical acquisition moves earlier.
 			std::vector<uint32> AliasBarrierResources;
 		};
@@ -117,16 +108,16 @@ namespace Durin
 		std::vector<FRDGDependency> Dependencies;
 		std::vector<FRDGResourceLifetime> ResourceLifetimes;
 		std::vector<std::optional<ERDGQueueAssignment>> ScheduledQueues;
-		RDGPrivate::FGraphPass ExportPass;
+		RDGPrivate::FRDGSentinelPass ExportPass;
 		FRDGBarrierBatch FinalBarriers;
 		FRDGExecutionPlan ExecutionPlan;
 		std::vector<FRDGAllocationRequest> AllocationRequests;
 		std::vector<uint32> AllocationRequestIndices;
 		auto PrepareBarriers(RDGPrivate::FGraphPassView Declarations, const RDGPrivate::FTrackingLayout& Cells,
-			std::span<const RDGPrivate::FPassTrackingUses> TrackingUses, std::span<const uint32> DeclarationToPass,
-			const FRDGBuilderOptions& Options) -> std::expected<std::vector<FRDGSubmissionId>, std::string>;
+			std::span<const uint32> DeclarationToPass,
+			const FRDGBuilderOptions& Options, FDiagnostics* Diagnostics) -> std::expected<std::vector<FRDGSubmissionId>, std::string>;
 		auto PrepareResourceSchedule(std::span<const FRDGSubmissionId> PassToSubmission, bool bEnableTransientAliasing) -> void;
-		auto PrepareRecording(RDGPrivate::FGraphPassView Declarations, std::span<const uint32> DeclarationToPass) -> void;
+		auto PrepareRecording(std::span<const uint32> DeclarationToPass) -> void;
 	};
 
 }

@@ -133,6 +133,9 @@ namespace Durin
 	struct FRDGStatistics final
 	{
 		uint32 DeclaredPasses = 0;
+		// Graph arena requests for authored passes, their declaration slices and names.
+		// Excludes parameter payloads, graph tables, validation scratch and the export node.
+		uint32 PassStorageAllocations = 0;
 		uint32 ScheduledPasses = 0;
 		uint32 CulledPasses = 0;
 		uint32 Dependencies = 0;
@@ -175,6 +178,13 @@ namespace Durin
 		bool bRasterEnd = false;
 	};
 
+	// Range-compacted transitions entering raster planning, including final barriers.
+	struct FRDGBarrierCounts
+	{
+		uint64 Buffers = 0;
+		uint64 Textures = 0;
+	};
+
 	// Owns an immutable diagnostic snapshot independent of graph/RHI lifetimes.
 	struct FRDGCapture final
 	{
@@ -182,6 +192,8 @@ namespace Durin
 		bool bCompiled = false;
 		FRDGBudget Budget;
 		FRDGStatistics Statistics;
+		FRDGBarrierCounts BeforeAccessMerge;
+		FRDGBarrierCounts AfterAccessMerge;
 		FRDGAllocationStatistics AllocationStatistics;
 		std::vector<FRDGPassCapture> Passes;
 		std::vector<FRDGResourceCapture> Resources;

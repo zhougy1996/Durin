@@ -76,15 +76,13 @@ namespace Durin
 		friend auto RDGPrivate::GetUniformBufferRHI(uint64 Owner, const void* Data) -> FRHIUniformBuffer*;
 		explicit FRDGRecordingScope(
 			FRHICommandListBase& InCommands, const FRDGPassResources& InResources,
-			const FRDGParameterLayout* InLayout,
-			const void* InParameters, std::string_view InPassName,
+			const FRDGParameterStruct& InParameters, std::string_view InPassName,
 			ERDGPassType InPassType);
 
 		const FRDGRecordingScope* Previous;
 		const FRHICommandListBase& Commands;
 		const FRDGPassResources& Resources;
-		const FRDGParameterLayout* Layout = nullptr;
-		const void* Parameters = nullptr;
+		const FRDGParameterStruct& Parameters;
 		std::string_view PassName;
 		ERDGPassType PassType = ERDGPassType::Graphics;
 	};

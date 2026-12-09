@@ -56,7 +56,7 @@ namespace Durin
 		static __VA_ARGS__ auto GetRDGParametersMetadata() -> const ::Durin::FRDGParametersMetadata*; \
 	private: \
 		friend struct ::Durin::RDGPrivate::FParameterMetadataBuilder; \
-		using FRDGParameterStruct = Struct; \
+		using FRDGDeclaredParameterType = Struct; \
 		static constexpr const char* RDGStructName = #Struct; \
 		static constexpr int RDGFirstFieldLine = __LINE__ + 1; \
 		static void DescribeField(...); \
@@ -68,8 +68,8 @@ namespace Durin
 		static auto DescribeField(::Durin::RDGPrivate::TParameterFieldLine<__LINE__>) \
 			-> ::Durin::FRDGParameterMemberMetadata \
 		{ \
-			return Builder<FRDGParameterStruct, decltype(Name)>( \
-				#Name, offsetof(FRDGParameterStruct, Name) __VA_OPT__(,) __VA_ARGS__); \
+			return Builder<FRDGDeclaredParameterType, decltype(Name)>( \
+				#Name, offsetof(FRDGDeclaredParameterType, Name) __VA_OPT__(,) __VA_ARGS__); \
 		} \
 	public:
 
@@ -77,7 +77,7 @@ namespace Durin
 	private: \
 		static auto DescribeParameters() -> const ::Durin::FRDGParametersMetadata* \
 		{ \
-			return ::Durin::RDGPrivate::FParameterMetadataBuilder::Get<FRDGParameterStruct, RDGFirstFieldLine>( \
+			return ::Durin::RDGPrivate::FParameterMetadataBuilder::Get<FRDGDeclaredParameterType, RDGFirstFieldLine>( \
 				RDGStructName, std::make_integer_sequence<int, __LINE__ - RDGFirstFieldLine>{}); \
 		} \
 	}

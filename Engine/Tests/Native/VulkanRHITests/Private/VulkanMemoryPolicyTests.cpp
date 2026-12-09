@@ -4,6 +4,7 @@
 
 #include "Backend/RHICompletionBackend.h"
 #include "../../RDGTestAccess.h"
+#include "../../RDGTestParameters.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"
 #include "Threading/TaskRuntime.h"
@@ -315,7 +316,7 @@ namespace Durin::VulkanRHI
 			Commands.BeginGPUTimingQuery(Timing);
 			EXPECT_FALSE(Commands.CanDispatchToRHIThread());
 			FRDGBuilder Graph;
-			FRDGBuilderTestAccessor::AddPass(Graph, "TimedPass", ERDGPassType::Copy,
+			RDGTest::AddPass(Graph, "TimedPass", ERDGPassType::Copy, RDGTest::FEmpty{},
 				[](FRHICommandListImmediate&) {});
 			Graph.Execute(Commands);
 			Commands.EndGPUTimingQuery(Timing);
@@ -334,11 +335,11 @@ namespace Durin::VulkanRHI
 			std::atomic<bool> bReplayed = false;
 			bool bOverlapped = false;
 			FRDGBuilder Graph;
-			FRDGBuilderTestAccessor::AddPass(Graph, "Early", ERDGPassType::Copy,
+			RDGTest::AddPass(Graph, "Early", ERDGPassType::Copy, RDGTest::FEmpty{},
 				[&](FRHICommandListImmediate& Commands) {
 					Commands.EnqueueLambda([&] { bReplayed.store(true, std::memory_order_release); });
 				});
-			FRDGBuilderTestAccessor::AddPass(Graph, "Later", ERDGPassType::Copy,
+			RDGTest::AddPass(Graph, "Later", ERDGPassType::Copy, RDGTest::FEmpty{},
 				[&](FRHICommandListImmediate&) {
 					const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 					while (!bReplayed.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < Deadline)

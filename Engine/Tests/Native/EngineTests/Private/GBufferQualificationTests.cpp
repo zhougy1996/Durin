@@ -85,10 +85,10 @@ namespace
 	{
 		if (GGraphAuthoringDurations) GGraphAuthoringDurations->push_back(Nanoseconds);
 	}
-	auto CaptureGraphCPU(const Durin::FRDGCapture& Capture) -> void
+	auto CaptureGraphCPU(const Durin::FRDGStatistics& Statistics, uint32 SubmissionBatches) -> void
 	{
-		if (GGraphCPUStatistics) GGraphCPUStatistics->push_back(Capture.Statistics);
-		if (GGraphBatchCounts) GGraphBatchCounts->push_back(static_cast<uint32>(Capture.ExecutionPlan.Batches.size()));
+		if (GGraphCPUStatistics) GGraphCPUStatistics->push_back(Statistics);
+		if (GGraphBatchCounts) GGraphBatchCounts->push_back(SubmissionBatches);
 	}
 
 	class FGBufferQualificationEnvironment final : public testing::Environment
@@ -1648,11 +1648,11 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	GGraphCPUStatistics = &CPUStatistics;
 	GGraphBatchCounts = &BatchCounts;
 	Durin::SetSceneGraphAuthoringTimingSink(CaptureGraphAuthoring);
-	Durin::SetSceneRenderGraphCaptureSink(CaptureGraphCPU);
+	Durin::SetSceneGraphStatisticsSink(CaptureGraphCPU);
 	bEnableProductionAmbientOcclusion = true;
 	ProductionAmbientOcclusionQuality = Durin::EGroundTruthAmbientOcclusionQuality::HalfResolution;
 	RenderProductionFrames(WarmupFrames + MeasuredFrames);
-	Durin::SetSceneRenderGraphCaptureSink(nullptr);
+	Durin::SetSceneGraphStatisticsSink(nullptr);
 	Durin::SetSceneGraphAuthoringTimingSink(nullptr);
 	GGraphAuthoringDurations = nullptr;
 	GGraphCPUStatistics = nullptr;
@@ -1660,29 +1660,80 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	ASSERT_EQ(AuthoringDurations.size(), WarmupFrames + MeasuredFrames);
 	ASSERT_EQ(CPUStatistics.size(), AuthoringDurations.size());
 	ASSERT_EQ(BatchCounts.size(), AuthoringDurations.size());
-	std::vector<uint64> AuthoringSamples, CompileSamples, RecordSamples;
+	std::vector<uint64> AuthoringSamples, CompileSamples, RecordSamples, PassStorageSamples;
 	for (uint32 Index = WarmupFrames; Index < AuthoringDurations.size(); ++Index)
 	{
 		AuthoringSamples.push_back(AuthoringDurations[Index]);
+		PassStorageSamples.push_back(CPUStatistics[Index].PassStorageAllocations);
+		EXPECT_GT(CPUStatistics[Index].PassStorageAllocations, 0u);
 		CompileSamples.push_back(CPUStatistics[Index].CompileMicroseconds);
 		RecordSamples.push_back(CPUStatistics[Index].Phases.RecordingMicroseconds);
 		EXPECT_EQ(BatchCounts[Index], BatchCounts[WarmupFrames]);
 	}
 	std::ranges::sort(AuthoringSamples);
+	std::ranges::sort(PassStorageSamples);
 	std::ranges::sort(CompileSamples);
 	std::ranges::sort(RecordSamples);
 	std::cout << "RDG_SCENE_CPU_QUALIFICATION authority=observation,resolution=1920x1080,warmup_frames=" << WarmupFrames
 		<< ",measured_frames=" << MeasuredFrames
+		<< ",pass_storage_allocations_median=" << Median(PassStorageSamples)
+		<< ",pass_storage_allocations_p95=" << Percentile95(PassStorageSamples)
 		<< ",author_median_ns=" << Median(AuthoringSamples) << ",author_p95_ns=" << Percentile95(AuthoringSamples)
 		<< ",compile_median_us=" << Median(CompileSamples) << ",compile_p95_us=" << Percentile95(CompileSamples)
 		<< ",record_median_us=" << Median(RecordSamples) << ",record_p95_us=" << Percentile95(RecordSamples)
 		<< ",submission_batches=" << BatchCounts[WarmupFrames] << '\n';
+	RecordProperty("scene_pass_storage_allocations_p95", std::to_string(Percentile95(PassStorageSamples)));
 	RecordProperty("scene_author_median_ns", std::to_string(Median(AuthoringSamples)));
 	RecordProperty("scene_author_p95_ns", std::to_string(Percentile95(AuthoringSamples)));
 	RecordProperty("scene_compile_median_us", std::to_string(Median(CompileSamples)));
 	RecordProperty("scene_compile_p95_us", std::to_string(Percentile95(CompileSamples)));
 	RecordProperty("scene_record_median_us", std::to_string(Median(RecordSamples)));
 	RecordProperty("scene_record_p95_us", std::to_string(Percentile95(RecordSamples)));
+	// Keep the diagnostic replay outside the CPU timing sample. Both counts
+	// use one retained graph and the same subresource range compaction.
+	struct FBarrierSample
+	{
+		Durin::FRDGBarrierCounts Before, After, Executable;
+		uint32 SharedShaderReads = 0;
+		uint32 SharedReadFinals = 0;
+	};
+	static std::optional<FBarrierSample> BarrierSample;
+	for (const bool bContact : {false, true})
+	{
+		BarrierSample.reset();
+		bEnableProductionContactShadows = bContact;
+		Durin::SetSceneRenderGraphCaptureSink([](const Durin::FRDGCapture& Capture) {
+			if (!Capture.bCompiled) return;
+			BarrierSample = FBarrierSample{Capture.BeforeAccessMerge, Capture.AfterAccessMerge,
+				{Capture.Statistics.BufferTransitions, Capture.Statistics.TextureTransitions}};
+			const auto ShaderReads = Durin::ERHIAccess::GraphicsShaderRead | Durin::ERHIAccess::ComputeShaderRead;
+			for (const auto& Event : Capture.Transitions)
+			{
+				if (Event.Kind != Durin::ERDGTransitionKind::RHIBarrier) continue;
+				if (Event.After == ShaderReads) ++BarrierSample->SharedShaderReads;
+				if (Event.bFinal && Event.Before == ShaderReads) ++BarrierSample->SharedReadFinals;
+			}
+		});
+		RenderProductionFrames(1);
+		Durin::SetSceneRenderGraphCaptureSink(nullptr);
+		ASSERT_TRUE(BarrierSample);
+		const auto& [Before, After, Executable, SharedReads, SharedFinals] = *BarrierSample;
+		EXPECT_GT(After.Textures, 0u);
+		EXPECT_GE(After.Textures, Executable.Textures);
+		EXPECT_EQ(After.Buffers, Executable.Buffers);
+		std::cout << "RDG_SCENE_BARRIERS scope=range_compacted_before_raster"
+			<< ",contact_shadows=" << bContact
+			<< ",texture_before=" << Before.Textures << ",texture_after=" << After.Textures
+			<< ",buffer_before=" << Before.Buffers << ",buffer_after=" << After.Buffers
+			<< ",total_before=" << Before.Textures + Before.Buffers
+			<< ",total_after=" << After.Textures + After.Buffers
+			<< ",executable_textures=" << Executable.Textures << ",executable_buffers=" << Executable.Buffers
+			<< ",shared_read_cells=" << SharedReads << ",shared_read_final_cells=" << SharedFinals << '\n';
+		const std::string Prefix = bContact ? "scene_contact_barriers_" : "scene_barriers_";
+		RecordProperty(Prefix + "before_merge", std::to_string(Before.Textures + Before.Buffers));
+		RecordProperty(Prefix + "after_merge", std::to_string(After.Textures + After.Buffers));
+	}
+	bEnableProductionContactShadows = false;
 	std::vector<uint64> ProductionTotalDurations;
 	ASSERT_EQ(
 		ProductionGBufferDurations.size(), MeasuredFrames);

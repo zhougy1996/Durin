@@ -184,6 +184,7 @@ namespace Durin
 		{
 			uint32 Offset;
 			const FRDGParameterMemberMetadata* Member;
+			bool operator==(const FUniformStep&) const = default;
 		};
 		std::vector<FUniformStep> UniformPath;
 		auto GetBase(const void* Root, uint64 Owner = 0) const -> const std::byte*
@@ -231,6 +232,95 @@ namespace Durin
 		std::vector<uint32> TokenElements;
 		std::vector<uint32> AttachmentElements;
 		std::vector<FRDGParameterShaderBinding> ShaderBindings;
+		// One representative leaf per distinct resource uniform path, in declaration order.
+		std::vector<uint32> ResourceUniformLeaves;
+		uint32 TextureViewCount = 0;
+		uint32 BufferViewCount = 0;
+	};
+
+	// One resolved wrapper. An unbound wrapper still has an address, unlike an absent uniform.
+	struct FRDGParameter final
+	{
+		const FRDGParameterLayoutElement& Element;
+		const FRDGParameterMemberMetadata& Member;
+		const void* Data;
+	};
+
+	namespace RDGPrivate { struct FLoweredParameter; }
+
+	// Non-owning view of an immutable layout and one graph's parameter values.
+	class FRDGParameterStruct final
+	{
+	public:
+		FRDGParameterStruct(const void* InContents, const FRDGParameterLayout& InLayout, uint64 InOwner)
+			: Contents(InContents), Layout(InLayout), Owner(InOwner)
+		{
+			check(Contents && Layout.Metadata);
+		}
+
+		auto GetContents() const -> const void* { return Contents; }
+		auto GetLayout() const -> const FRDGParameterLayout& { return Layout; }
+		auto GetMetadata() const -> const FRDGParametersMetadata* { return Layout.Metadata; }
+		auto GetTextureParameterCount() const -> uint32 { return static_cast<uint32>(Layout.TextureElements.size()); }
+		auto GetBufferParameterCount() const -> uint32 { return static_cast<uint32>(Layout.BufferElements.size()); }
+		auto GetUniformBufferParameterCount() const -> uint32 { return static_cast<uint32>(Layout.ResourceUniformLeaves.size()); }
+		auto HasRenderTargets() const -> bool { return !Layout.AttachmentElements.empty(); }
+
+		// Resolve against the submitted parameter block, including nested uniform paths.
+		auto LowerParameter(const FRDGParameter& Input, RDGPrivate::FLoweredParameter& Use) const -> bool;
+		auto GetAccess(const FRDGParameterLayoutElement& Element, RDGPrivate::FLoweredParameter& Use) const -> bool;
+
+		template<typename F>
+		void EnumerateLayout(F&& Visit) const
+		{
+			for (const auto& Element : Layout.Elements)
+				Visit(Element, Layout.Leaves[Element.LeafIndex]);
+		}
+
+		template<typename F>
+		void Enumerate(F&& Visit) const
+		{
+			EnumerateLayout([&](const auto& Element, const auto& Leaf) { VisitElement(Element, Leaf, Visit); });
+		}
+
+		template<typename F>
+		void EnumerateTextures(F&& Visit) const { EnumerateCategory(Layout.TextureElements, Visit); }
+		template<typename F>
+		void EnumerateBuffers(F&& Visit) const { EnumerateCategory(Layout.BufferElements, Visit); }
+		template<typename F>
+		void EnumerateRenderTargets(F&& Visit) const { EnumerateCategory(Layout.AttachmentElements, Visit); }
+		template<typename F>
+		void EnumerateTokens(F&& Visit) const { EnumerateCategory(Layout.TokenElements, Visit); }
+
+		template<typename F>
+		void EnumerateUniformBuffers(F&& Visit) const
+		{
+			for (uint32 Index : Layout.ResourceUniformLeaves)
+				if (const auto* Data = Layout.Leaves[Index].GetBase(Contents, Owner))
+					Visit(Data);
+		}
+
+	private:
+		template<typename F>
+		void VisitElement(const FRDGParameterLayoutElement& Element, const FRDGParameterLayoutLeaf& Leaf, F& Visit) const
+		{
+			if (const auto* Base = Leaf.GetBase(Contents, Owner))
+				Visit(FRDGParameter{Element, *Leaf.Metadata, Base + Element.Offset});
+		}
+
+		template<typename F>
+		void EnumerateCategory(std::span<const uint32> Indices, F& Visit) const
+		{
+			for (uint32 Index : Indices)
+			{
+				const auto& Element = Layout.Elements[Index];
+				VisitElement(Element, Layout.Leaves[Element.LeafIndex], Visit);
+			}
+		}
+
+		const void* Contents;
+		const FRDGParameterLayout& Layout;
+		uint64 Owner;
 	};
 
 	RENDERCORE_API auto BuildRDGParameterLayout(
@@ -568,7 +658,6 @@ namespace Durin
 		TRDGParametersRef(TRDGParametersRef&& Other) noexcept
 			: Data(std::exchange(Other.Data, nullptr)),
 			  Lifetime(std::move(Other.Lifetime)),
-			  Layout(std::exchange(Other.Layout, nullptr)),
 			  AllocationIndex(std::exchange(Other.AllocationIndex, InvalidAllocationIndex)),
 			  bSubmitted(Other.bSubmitted)
 		{
@@ -580,7 +669,6 @@ namespace Durin
 			{
 				Data = std::exchange(Other.Data, nullptr);
 				Lifetime = std::move(Other.Lifetime);
-				Layout = std::exchange(Other.Layout, nullptr);
 				AllocationIndex = std::exchange(Other.AllocationIndex, InvalidAllocationIndex);
 				bSubmitted = Other.bSubmitted;
 			}
@@ -596,7 +684,7 @@ namespace Durin
 		auto Get() -> ParameterStruct&
 		{
 			RequireAvailable();
-			checkf(!bSubmitted, "Submitted render graph parameters are read-only.");
+			requiref(!bSubmitted, "Submitted render graph parameters are read-only.");
 			return *Data;
 		}
 		auto Get() const -> const ParameterStruct& { RequireAvailable(); return *Data; }
@@ -626,16 +714,14 @@ namespace Durin
 			return "parameters";
 		}
 		TRDGParametersRef(ParameterStruct* InData,
-			std::weak_ptr<void> InLifetime, const FRDGParameterLayout* InLayout,
-			size_t InAllocationIndex)
-			: Data(InData), Lifetime(std::move(InLifetime)), Layout(InLayout),
+			std::weak_ptr<void> InLifetime, size_t InAllocationIndex)
+			: Data(InData), Lifetime(std::move(InLifetime)),
 			  AllocationIndex(InAllocationIndex)
 		{
 		}
 
 		ParameterStruct* Data = nullptr;
 		std::weak_ptr<void> Lifetime;
-		const FRDGParameterLayout* Layout = nullptr;
 		static constexpr size_t InvalidAllocationIndex = std::numeric_limits<size_t>::max();
 		// Builder allocations are append-only, so indices survive vector growth.
 		size_t AllocationIndex = InvalidAllocationIndex;
@@ -688,10 +774,4 @@ namespace Durin
 	{
 		return RDGPrivate::GetUniformBufferRHI(Owner, Data);
 	}
-
-	class FRHIParallelRenderPassInfo;
-	using FRDGParallelRasterExecute = std::function<void(FRHICommandListImmediate&, std::shared_ptr<const FRHIParallelRenderPassInfo>)>;
-	using FRDGPassExecute = std::function<void(FRHICommandListImmediate&)>;
-	class FRHICommandList;
-	using FRDGRecordingPassExecute = std::function<void(FRHICommandList&)>;
 } // namespace Durin

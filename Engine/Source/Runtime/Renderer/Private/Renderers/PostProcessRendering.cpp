@@ -54,7 +54,7 @@ namespace Durin
 			Effect->RenderTargets[0] = {Output, ColorRange, ERHIRenderTargetLoadAction::Clear};
 			FRDGRasterPassOptions Raster;
 			Raster.ColorClearValues[0] = FClearValueBinding(View.ClearColor.r, View.ClearColor.g, View.ClearColor.b, View.ClearColor.a);
-			Graph.AddRasterPass("Scene.PostProcessMaterial", Effect,
+			Graph.AddRasterPass(RDG_EVENT_NAME("Scene.PostProcessMaterial"), Effect,
 				[Prepared = std::move(Prepared), Bindings = std::move(*Bindings), &View, &Renderer](FRHICommandListImmediate& Commands,
 					const FMaterialEffectParameters& P) {
 					Renderer.DrawMaterial_RenderThread(Commands, *Prepared, View, Bindings, P.Scene);
@@ -110,7 +110,7 @@ namespace Durin
 			Reads->SceneColor = {SceneColor, ColorRange};
 			Reads->DisplayInput = {InputColor, ColorRange};
 			const auto* Params = &Reads.Get();
-			CapturePass = Graph.AddPass("Scene.CaptureHDRSceneColor", ERDGPassType::Graphics, Reads,
+			CapturePass = Graph.AddPass(RDG_EVENT_NAME("Scene.CaptureHDRSceneColor"), ERDGPassType::Graphics, Reads,
 				[Params, Capture](FRHICommandListImmediate& Cmd) {
 					Capture(Cmd, Params->SceneColor.Texture->GetRHI(), Params->DisplayInput.Texture->GetRHI());
 				});
@@ -123,7 +123,7 @@ namespace Durin
 		Raster.ColorClearValues[0] = Draw.bClearFamilyOutput ? FClearValueBinding(0.f, 0.f, 0.f, 1.f)
 			: FClearValueBinding(Clear.r, Clear.g, Clear.b, Clear.a);
 		const auto* Params = &Parameters.Get();
-		const auto Display = Graph.AddRasterPass(PostProcessPassName, Parameters,
+		const auto Display = Graph.AddRasterPass(RDG_EVENT_NAME(PostProcessPassName), Parameters,
 			[Draw = std::move(Draw), &Renderer = Inputs.Renderer, &Stats = Inputs.Telemetry.View.GBuffer, &View, OutputRect, Params,
 			 bDebugRequested = bBaseDebugRequested || bLateDebugRequested, bDebugAvailable = Debug != nullptr](FRHICommandListImmediate& Cmd) {
 				if (bDebugAvailable) ++Stats.GBufferDebugViews;

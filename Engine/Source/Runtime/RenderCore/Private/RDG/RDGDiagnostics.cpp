@@ -4,35 +4,33 @@ namespace Durin
 {
 	using namespace RDGPrivate;
 
-	auto FRDGBuilder::EnsureDiagnostics() const -> void
+	void FRDGBuilder::BeginCapture()
 	{
-		if (Diagnostics) return;
-		auto Result = std::make_unique<FDiagnostics>();
-		if (!State->bCompiled)
-		{
-			Diagnostics = std::move(Result);
-			return;
-		}
+		RequireBuilding();
+		requiref(State->Passes.empty() && !Diagnostics, "BeginCapture must be called once before the first RDG pass.");
+		Diagnostics = std::make_unique<FDiagnostics>();
+	}
+
+	void FRDGBuilder::CollectDiagnostics(const FTrackingLayout& Cells)
+	{
+		auto* Result = Diagnostics.get();
+		std::vector<size_t> ParameterOffsets;
 		const FGraphPassView Passes{State->Passes,
 			Compiled->ScheduledQueues.size() > State->Passes.size() ? &Compiled->ExportPass : nullptr};
-		const auto ResourceUses = BuildResourceUseTable(Passes,
-			static_cast<uint32>(Compiled->Resources.size()));
 		for (uint32 Index = 0; Index < Compiled->ScheduledQueues.size(); ++Index)
 		{
 			const auto& Pass = Passes[Index];
-			Result->CullingDecisions.push_back({Pass.Name, !Compiled->ScheduledQueues[Index].has_value(),
+			Result->CullingDecisions.push_back({std::string(Pass.Name), !Compiled->ScheduledQueues[Index].has_value(),
 				Compiled->ScheduledQueues[Index].has_value() ? (Pass.bRoot ? Pass.RootReason : "value dependency")
 					: "unreachable from a root"});
-			if (Pass.ParameterLayout == nullptr) continue;
-			size_t UseIndex = 0;
-			for (const auto& Element : Pass.ParameterLayout->Elements)
-			{
-				const auto& Member = *Pass.ParameterLayout->Leaves[Element.LeafIndex].Metadata;
-				// Uses are frozen in layout order. Never reread mutable parameter payloads.
-				const bool bPresent = UseIndex < Pass.Uses.size()
-					&& Pass.Uses[UseIndex].ParameterPath == Element.FieldPath;
-				const FGraphUse Use = bPresent ? Pass.Uses[UseIndex++]
-					: MakeParameterUse(Member, Element.FieldPath);
+			ParameterOffsets.push_back(Result->Parameters.size());
+			if (Pass.IsSentinel()) continue;
+			const auto& Parameters = Pass.GetParameters();
+			Parameters.EnumerateLayout([&](const auto& Element, const auto& Leaf) {
+				const auto& Member = *Leaf.Metadata;
+				FLoweredParameter Use;
+				const bool bPresent = Parameters.GetAccess(Element, Use);
+				if (!bPresent) Use = MakeParameterUse(Member, Element);
 				Result->Parameters.push_back({
 					.PassDeclarationIndex = Index,
 					.FieldPath = Element.FieldPath,
@@ -49,11 +47,11 @@ namespace Durin
 					.bStore = Use.bStore,
 					.bPassManagedTransition = Use.bPassManagedTransition,
 					.ResultAccess = Use.ResultAccess,
-					.ShaderBindingName = std::string(Use.ShaderBindingName),
-					.ShaderBindingType = Use.ShaderBindingType,
+					.ShaderBindingName = Member.bShaderBinding ? Member.ShaderBindingName : "",
+					.ShaderBindingType = Member.bShaderBinding ? std::optional(Member.ShaderBindingType) : std::nullopt,
 					.LoadAction = Use.LoadAction,
 					.StoreAction = Use.bStore ? ERHIRenderTargetStoreAction::Store : ERHIRenderTargetStoreAction::DontCare});
-			}
+			});
 		}
 		for (uint32 Index = 0; Index < Compiled->Resources.size(); ++Index)
 		{
@@ -79,33 +77,41 @@ namespace Durin
 			Capture.AllocationDisposition = Lifetime.bCulled ? "culled"
 				: Resource.bExternal ? "external"
 				: Resource.Kind == ERDGResourceKind::Token ? "none" : "pending";
-			if (!State->Execution.Backings.empty())
-			{
-				const auto& Backing = State->Execution.Backings[Index];
-				if (!Backing.AllocationDisposition.empty())
-					Capture.AllocationDisposition = Backing.AllocationDisposition;
-				Capture.PhysicalAllocationId = Backing.PhysicalAllocationId;
-				Capture.AliasSourceId = Backing.AliasSourceId;
-			}
 		}
 
-		// Reconstruct the same deterministic layout only on explicit inspection.
-		// This does not schedule, allocate, execute, or alter the compiled plan.
-		auto Layout = BuildTrackingLayout(Compiled->Resources, ResourceUses,
-			State->Options.Budget.MaxSubresources);
-		requiref(Layout.has_value(), "compiled RDG diagnostic layout failed: {}", Layout.error());
-		auto Cells = std::move(*Layout);
-		std::vector<uint32> Versions(Cells.Ranges.size(), 0);
-		std::vector<uint32> VersionPasses(Cells.Ranges.size(), std::numeric_limits<uint32>::max());
-		std::vector<FPassTrackingUses> TrackingUses(Passes.size());
-		for (uint32 Index = 0; Index < Compiled->Passes.size(); ++Index)
-		{
-			const auto& Pass = Compiled->Passes[Index];
-			TrackingUses[Pass.DeclarationIndex] = BuildTrackingUses(Passes[Pass.DeclarationIndex], Cells);
-		}
+		// Record per-cell versions before compile releases the tracking layout.
+		std::vector<uint32> Versions(Cells.CellCount, 0);
+		// Project merged cell versions back onto the original parameter records.
+		// Only explicit capture needs field order or overlapping aliases.
+		uint32 ActivePass = UINT32_MAX;
+		const auto FlushUses = [&] {
+			if (ActivePass == UINT32_MAX) return;
+			const auto& Pass = Passes[ActivePass];
+			if (Pass.IsSentinel()) return;
+			const auto Parameters = std::span(Result->Parameters).subspan(ParameterOffsets[ActivePass],
+				Pass.GetParameters().GetLayout().Elements.size());
+			const auto Emit = [&](const FRDGParameterCapture& Parameter, size_t Index) {
+				Result->Uses.push_back({ActivePass, Parameter.ResourceId, Parameter.Use, Parameter.Access,
+					Cells.GetRange(Parameter.ResourceId, Index).TextureRange, Parameter.BufferOffset, Parameter.BufferSize, Versions[Index],
+					Parameter.bDiscard, Parameter.bStore, Parameter.FieldPath,
+					Parameter.ShaderBindingName, Parameter.ShaderBindingType});
+			};
+			for (const auto& Parameter : Parameters)
+			{
+				if (!Parameter.bPresent) continue;
+				const auto Id = Parameter.ResourceId;
+				const auto Begin = Compiled->Resources[Id].FirstCell;
+				if (Parameter.ResourceKind == ERDGResourceKind::Texture)
+					Cells.EnumerateBarrierSubresources(*Compiled->Resources[Id].GraphTexture, Parameter.TextureRange, [&](uint32 Relative, uint32) {
+						Emit(Parameter, Begin + Relative);
+						return true;
+					});
+				else Emit(Parameter, Begin);
+			}
+		};
 		bool bMovedBarriers = false;
 		const bool bTraversed = TraverseExecutionStates(Cells, Compiled->Resources,
-			Passes, TrackingUses, Compiled->Passes, Compiled->ResourceLifetimes, State->Options.bEnableAsyncCompute,
+			Passes, Compiled->Passes, Compiled->ResourceLifetimes, State->Options.bEnableAsyncCompute,
 			[&](const FRDGTransitionCapture& Event, size_t) -> bool
 			{
 				auto Transition = Event;
@@ -117,23 +123,26 @@ namespace Durin
 				}
 				Result->Transitions.push_back(Transition);
 				return true;
-			}, [&](uint32 DeclarationIndex, const FGraphUse& Use, size_t CellIndex, const FRangeCell& Cell, bool bWrites)
+			}, [&](uint32 DeclarationIndex, const FSubresourceState& Use, size_t CellIndex, bool bWrites)
 			{
-				if (bWrites && VersionPasses[CellIndex] != DeclarationIndex)
+				if (ActivePass != DeclarationIndex)
 				{
-					++Versions[CellIndex];
-					VersionPasses[CellIndex] = DeclarationIndex;
+					FlushUses();
+					ActivePass = DeclarationIndex;
 				}
-				Result->Uses.push_back({DeclarationIndex, Use.ResourceIndex,
-					Use.Use, Use.Access, Cell.TextureRange, Use.BufferOffset,
-					Use.BufferSize, Versions[CellIndex], Use.bDiscard, Use.bStore,
-					std::string(Use.ParameterPath), std::string(Use.ShaderBindingName),
-					Use.ShaderBindingType});
+				if (bWrites) ++Versions[CellIndex];
+				if (Passes[DeclarationIndex].IsSentinel())
+				{
+					const auto& Resource = Compiled->Resources[Use.ResourceIndex];
+					Result->Uses.push_back({DeclarationIndex, Use.ResourceIndex, Use.Use, Use.Access, Cells.GetRange(Use.ResourceIndex, CellIndex).TextureRange,
+						0, Resource.GraphBuffer ? Resource.GraphBuffer->Desc.Size : 0, Versions[CellIndex],
+						Use.bDiscard, Use.bStore, Use.Element->FieldPath, {}, std::nullopt});
+				}
 			}, [](uint32) { return true; });
+		FlushUses();
 		requiref(bTraversed, "compiled RDG diagnostic traversal failed");
 		if (bMovedBarriers)
 			std::ranges::stable_sort(Result->Transitions, {}, &FRDGTransitionCapture::PassIndex);
-		Diagnostics = std::move(Result);
 	}
 
 	auto FRDGBuilder::GetPasses() const
@@ -166,7 +175,7 @@ namespace Durin
 	auto FRDGBuilder::GetCullingDecisions() const
 		-> std::span<const FRDGCullingDecision>
 	{
-		EnsureDiagnostics();
+		requiref(Diagnostics, "RDG capture was not enabled. Call BeginCapture before declaring passes.");
 		return Diagnostics->CullingDecisions;
 	}
 	auto FRDGBuilder::GetFinalBarriers() const -> const FRDGBarrierBatch&
@@ -186,6 +195,7 @@ namespace Durin
 	{
 		FRDGStatistics Result;
 		Result.DeclaredPasses = static_cast<uint32>(Compiled->ScheduledQueues.size());
+		Result.PassStorageAllocations = State->PassStorageAllocations;
 		Result.ScheduledPasses = static_cast<uint32>(Compiled->Passes.size());
 		Result.CulledPasses = Result.DeclaredPasses - Result.ScheduledPasses;
 		Result.Dependencies = static_cast<uint32>(Compiled->Dependencies.size());
@@ -225,11 +235,13 @@ namespace Durin
 
 	auto FRDGBuilder::Capture() const -> FRDGCapture
 	{
-		EnsureDiagnostics();
+		requiref(Diagnostics, "RDG capture was not enabled. Call BeginCapture before declaring passes.");
 		FRDGCapture Result;
 		Result.bCompiled = State->bCompiled;
 		Result.Budget = State->Options.Budget;
 		Result.Statistics = GetStatistics();
+		Result.BeforeAccessMerge = Diagnostics->BeforeAccessMerge;
+		Result.AfterAccessMerge = Diagnostics->AfterAccessMerge;
 		Result.AllocationStatistics = State->Execution.AllocationStatistics;
 		Result.Resources = Diagnostics->Resources;
 		Result.Parameters = Diagnostics->Parameters;

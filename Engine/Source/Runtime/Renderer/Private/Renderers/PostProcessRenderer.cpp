@@ -248,7 +248,7 @@ namespace Durin
 		FRDGRasterPassOptions Raster;
 		Raster.ColorClearValues[0] = FClearValueBinding(First.ClearColor.r, First.ClearColor.g, First.ClearColor.b, First.ClearColor.a);
 		Raster.DepthStencilClearValue = FClearValueBinding(First.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.f : 1.f, 0u);
-		(void)Graph.AddRasterPass("Scene.ClearFamily", P, [this, Views, DifferentClear, bDrawRects, Pipeline, Fragment]
+		(void)Graph.AddRasterPass(RDG_EVENT_NAME("Scene.ClearFamily"), P, [this, Views, DifferentClear, bDrawRects, Pipeline, Fragment]
 			(FRHICommandListImmediate& Cmd) {
 			if (!bDrawRects) return;
 			SetGraphicsPipelineState(Cmd, Pipeline);

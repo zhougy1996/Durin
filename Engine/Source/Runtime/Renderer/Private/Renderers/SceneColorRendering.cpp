@@ -44,13 +44,13 @@ namespace Durin
 		if (Query)
 		{
 			// Vulkan resets the timestamp slots at Begin, outside the raster pass.
-			BeginTiming = Graph.AddPass("Scene.Color.BeginTiming", ERDGPassType::Graphics,
+			BeginTiming = Graph.AddPass(RDG_EVENT_NAME("Scene.Color.BeginTiming"), ERDGPassType::Graphics,
 				Graph.AllocParameters<FTranslucencyTimestampParameters>(), [Query](FRHICommandListImmediate& Cmd) {
 					Cmd.BeginGPUTimingQuery(Query);
 				});
 		}
 		const auto* Params = &Parameters.Get();
-		const auto Translucency = Graph.AddRasterPass(SceneColorPassName, Parameters,
+		const auto Translucency = Graph.AddRasterPass(RDG_EVENT_NAME(SceneColorPassName), Parameters,
 			[Params, &View = Inputs.Record.View, &Translucent = Inputs.Record.Receiver.StaticMeshes.Translucent, &StaticMeshRenderer = Inputs.StaticMeshes,
 			 &Meshes = Inputs.Resolved.Receiver.StaticMeshes, &Stats = Inputs.Telemetry.View.Deferred](FRHICommandListImmediate& CommandList) {
 				if (View.Settings.Mode.RenderMode != ERenderMode::Lit
@@ -71,7 +71,7 @@ namespace Durin
 			});
 		if (BeginTiming)
 		{
-			const auto EndTiming = Graph.AddPass("Scene.Color.EndTiming", ERDGPassType::Graphics,
+			const auto EndTiming = Graph.AddPass(RDG_EVENT_NAME("Scene.Color.EndTiming"), ERDGPassType::Graphics,
 				Graph.AllocParameters<FTranslucencyTimestampParameters>(), [Query, TimingSink](FRHICommandListImmediate& Cmd) {
 					Cmd.EndGPUTimingQuery(Query);
 					TimingSink(Query);

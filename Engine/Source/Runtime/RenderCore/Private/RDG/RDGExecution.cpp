@@ -87,7 +87,7 @@ namespace Durin
 	// Physical preparation lives only for this execution. The compiled plan stays logical.
 	struct FRDGBuilder::FExecutionContext final
 	{
-		FRDGAllocator* Allocator = nullptr;
+		Durin::FRDGAllocator* Allocator = nullptr;
 		std::shared_ptr<FRDGAllocationRetirement> Retirement;
 		struct FBarrierMask
 		{
@@ -114,7 +114,7 @@ namespace Durin
 	};
 
 	auto FRDGBuilder::Execute(FRHICommandListImmediate& CommandList,
-		FRDGAllocator* Allocator) noexcept -> void try
+		Durin::FRDGAllocator* Allocator) noexcept -> void try
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Execute");
 		RequireBuilding();
@@ -131,7 +131,7 @@ namespace Durin
 	}
 
 	auto FRDGBuilder::Record(
-		FRHICommandListImmediate& CommandList, FRDGAllocator* Allocator) -> void
+		FRHICommandListImmediate& CommandList, Durin::FRDGAllocator* Allocator) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Record");
 		FScopedMicrosecondTimer ExecuteTimer(State->Execution.Microseconds);
@@ -225,7 +225,7 @@ namespace Durin
 		Backing.BufferViews.clear();
 	}
 
-	auto FRDGBuilder::PrepareExecution(FExecutionContext& Context, FRDGAllocator* Allocator) -> void
+	auto FRDGBuilder::PrepareExecution(FExecutionContext& Context, Durin::FRDGAllocator* Allocator) -> void
 	{
 		Context.Allocator = Allocator;
 		requiref(Compiled->AllocationRequests.empty() || Allocator, "RDG transient resources require an allocator.");
@@ -311,13 +311,12 @@ namespace Durin
 
 	auto FRDGBuilder::ResolveRasterPassInfo(uint32 Index) -> FRHIRenderPassInfo
 	{
-		const auto& Pass = Compiled->Passes[Index];
-		const auto& Declaration = State->Passes[Pass.DeclarationIndex];
+		const auto& Declaration = Compiled->RuntimePasses[Index].Declaration;
 		FRHIRenderPassInfo Info;
 		auto& Layout = Info.RenderTargetLayout;
 		std::ranges::copy(Declaration.Raster->ColorClearValues, Info.ColorClearValues);
 		Info.DepthStencilClearValue = Declaration.Raster->DepthStencilClearValue;
-		for (const auto& Attachment : Declaration.GetRasterAttachments())
+		for (const auto& Attachment : GetRasterAttachments(Declaration))
 		{
 			const auto& Backing = State->Execution.Backings[Attachment.ResourceIndex];
 			const auto Binding = MakeRDGNativeAttachmentBinding({
@@ -382,7 +381,7 @@ namespace Durin
 			}
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PrepareViews");
-				for (const auto* View : Compiled->RuntimePasses[Index].DeclaredResources->TextureViews)
+				for (const auto* View : Compiled->RuntimePasses[Index].Declaration.DeclaredResources.TextureViews)
 				{
 					if (View->bPrepared) continue;
 					const auto& Backing = State->Execution.Backings[View->Texture->Index];
@@ -390,7 +389,7 @@ namespace Durin
 					View->bPrepared = true;
 					++State->Execution.AllocationStatistics.TextureViewsPrepared;
 				}
-				for (const auto* View : Compiled->RuntimePasses[Index].DeclaredResources->BufferViews)
+				for (const auto* View : Compiled->RuntimePasses[Index].Declaration.DeclaredResources.BufferViews)
 				{
 					if (View->Native) continue;
 					auto* Buffer = View->Buffer->Native;
@@ -404,7 +403,7 @@ namespace Durin
 			}
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PrepareUniformBuffers");
-				for (auto* Uniform : Compiled->RuntimePasses[Index].DeclaredResources->UniformBuffers)
+				for (auto* Uniform : Compiled->RuntimePasses[Index].Declaration.DeclaredResources.UniformBuffers)
 				{
 					{
 						DURIN_PROFILE_CPU_ZONE_NAMED("RDG.CheckUniformBufferNative");
@@ -454,12 +453,11 @@ namespace Durin
 		auto RecordOwnedPassCommands = [this](uint32 PassIndex) {
 			FRHICommandList PassCommands;
 			const auto& Pass = Compiled->Passes[PassIndex];
-			const auto& Runtime = Compiled->RuntimePasses[PassIndex];
+			const auto& Body = Compiled->RuntimePasses[PassIndex].Declaration;
 			const FRDGPassResources Resources(*this, PassIndex);
-			const FRDGRecordingScope Scope(PassCommands, Resources, Runtime.ParameterLayout,
-				Runtime.Parameters, Pass.Name, Pass.Type);
+			const FRDGRecordingScope Scope(PassCommands, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
 			if (Pass.bRaster) BeginRasterPass(PassCommands, PassIndex);
-			(*Runtime.RecordingExecute)(PassCommands);
+			Body.Execute(PassCommands);
 			if (Pass.bRaster) PassCommands.EndRenderPass();
 			PassCommands.FinishRecording();
 			return PassCommands;
@@ -605,7 +603,7 @@ namespace Durin
 				const uint32 End = Batch.FirstPass + Batch.NumPasses;
 				for (uint32 UploadIndex = Batch.FirstPass; UploadIndex < End; ++UploadIndex)
 				{
-					const auto& Runtime = Compiled->RuntimePasses[UploadIndex];
+					const auto& Body = Compiled->RuntimePasses[UploadIndex].Declaration;
 					const auto& Pass = Compiled->Passes[UploadIndex];
 					DURIN_PROFILE_CPU_ZONE_NAMED("RDG.RecordPass");
 					DURIN_PROFILE_CPU_ZONE_TEXT(std::string_view(Pass.Name).substr(0, 128));
@@ -614,9 +612,8 @@ namespace Durin
 					RecordAliases(Uploads, UploadIndex);
 					RecordBarriers(Uploads, UploadIndex);
 					const FRDGPassResources Resources(*this, UploadIndex);
-					const FRDGRecordingScope Scope(Uploads, Resources, Runtime.ParameterLayout,
-						Runtime.Parameters, Pass.Name, Pass.Type);
-					(*Runtime.RecordingExecute)(Uploads);
+					const FRDGRecordingScope Scope(Uploads, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
+					Body.Execute(Uploads);
 				}
 				Uploads.FinishRecording();
 				CommandList.QueueCommandList(std::move(Uploads));
@@ -636,31 +633,35 @@ namespace Durin
 					DURIN_PROFILE_CPU_ZONE_NAMED("RDG.RecordPass");
 					const auto& Pass = Compiled->Passes[Index];
 					DURIN_PROFILE_CPU_ZONE_TEXT(std::string_view(Pass.Name).substr(0, 128));
-					const auto& Runtime = Compiled->RuntimePasses[Index];
+					const auto& Declaration = Compiled->RuntimePasses[Index].Declaration;
 					RecordAliases(CommandList, Index);
 					RecordBarriers(CommandList, Index);
-					const FRDGPassResources Resources(*this, Index);
-					const FRDGRecordingScope Scope(CommandList, Resources, Runtime.ParameterLayout,
-						Runtime.Parameters, Pass.Name, Pass.Type);
-					const bool bOwned = Runtime.RecordingExecute && *Runtime.RecordingExecute;
-					if (Pass.bRasterBegin && State->Passes[Pass.DeclarationIndex].ParallelExecute)
+					if (Declaration.IsSentinel())
 					{
-						require(Pass.bRasterEnd && !Raster.bOpen);
+						// The export has no callback, but its barriers and releases are real.
+						FinishPass(Index);
+						continue;
+					}
+					const auto& Body = Declaration;
+					const FRDGPassResources Resources(*this, Index);
+					const FRDGRecordingScope Scope(CommandList, Resources, Body.GetParameters(), Pass.Name, Pass.Type);
+					if (Body.Mode == FRDGPass::EMode::ParallelRaster)
+					{
+						require(Pass.bRasterBegin && Pass.bRasterEnd && !Raster.bOpen);
 						CommandList.SwitchPipeline(ERHIPipeline::Graphics);
 						const auto Before = CommandList.GetNumRecordedDrawCommands();
-						State->Passes[Pass.DeclarationIndex].ParallelExecute(CommandList,
+						Body.Execute(CommandList,
 							std::make_shared<FRHIParallelRenderPassInfo>(ResolveRasterPassInfo(Index), FName(Pass.Name)));
 						State->Execution.PassDrawCounts[Index] = CommandList.GetNumRecordedDrawCommands() - Before;
 						FinishPass(Index);
 						continue;
 					}
-					if (Pass.bRasterBegin && !bOwned)
+					const bool bImmediate = Body.Mode == FRDGPass::EMode::Immediate;
+					if (bImmediate && Pass.bRasterBegin)
 					{
 						BeginRasterPass(CommandList, Index);
 						Raster.bOpen = true;
 					}
-					if ((Runtime.ParameterizedExecute && *Runtime.ParameterizedExecute)
-						|| bOwned)
 					{
 						DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PassCallback");
 						DURIN_PROFILE_CPU_ZONE_TEXT(std::string_view(Pass.Name).substr(0, 128));
@@ -670,20 +671,20 @@ namespace Durin
 							auto Recording = Wave.Recordings[Index - Wave.First];
 							CommandList.QueueAsyncCommandList(std::move(Recording));
 						}
-						else if (bOwned)
+						else if (bImmediate)
+						{
+							const auto Before = CommandList.GetNumRecordedDrawCommands();
+							Body.Execute(CommandList);
+							State->Execution.PassDrawCounts[Index] = CommandList.GetNumRecordedDrawCommands() - Before;
+						}
+						else
 						{
 							auto PassCommands = RecordOwnedPassCommands(Index);
 							State->Execution.PassDrawCounts[Index] = PassCommands.GetNumRecordedDrawCommands();
 							CommandList.QueueCommandList(std::move(PassCommands));
 						}
-						else
-						{
-							const auto DrawCountBeforePass = CommandList.GetNumRecordedDrawCommands();
-							(*Runtime.ParameterizedExecute)(CommandList);
-							State->Execution.PassDrawCounts[Index] = CommandList.GetNumRecordedDrawCommands() - DrawCountBeforePass;
-						}
 					}
-					if (Pass.bRasterEnd && !bOwned)
+					if (bImmediate && Pass.bRasterEnd)
 					{
 						CommandList.EndRenderPass();
 						Raster.bOpen = false;
@@ -707,6 +708,7 @@ namespace Durin
 			require(!State->Execution.SubmissionSyncPoints.empty());
 			Context.Retirement->Completion = State->Execution.SubmissionSyncPoints.back();
 		}
+		if (!Compiled->ExportPass.DeclaredResources.AccessCount) return;
 		struct FPendingPublication
 		{
 			const FGraphExtraction& Extraction;
@@ -714,11 +716,11 @@ namespace Durin
 			FBufferRHIRef Buffer;
 		};
 		std::vector<FPendingPublication> Pending;
-		Pending.reserve(Compiled->ExportPass.Uses.size());
-		for (const auto& Use : Compiled->ExportPass.Uses)
+		Pending.reserve(Compiled->ExportPass.DeclaredResources.AccessCount);
+		for (uint32 Index = 0; Index < Compiled->Resources.size(); ++Index)
 		{
-			const uint32 Index = Use.ResourceIndex;
 			const auto& Resource = Compiled->Resources[Index];
+			if (!Resource.IsExported()) continue;
 			const auto& Backing = State->Execution.Backings[Index];
 			Pending.push_back({*Resource.Extraction, Backing.Texture, Backing.Buffer});
 			if (!Resource.bExternal) ReleaseResource(Context, Index);
@@ -733,7 +735,7 @@ namespace Durin
 
 	auto FRDGPassResources::ApplyStaticUniformBuffers(FRHICommandListBase& Target) const -> void
 	{
-		const auto& Defaults = Graph.Compiled->RuntimePasses[PassIndex].DeclaredResources->StaticUniformBuffers;
+		const auto& Defaults = Graph.Compiled->RuntimePasses[PassIndex].Declaration.DeclaredResources.StaticUniformBuffers;
 		for (size_t Slot = 0; Slot < Defaults.size(); ++Slot)
 			Target.SetStaticUniformBuffer(static_cast<ERHIUniformBufferStaticSlot>(Slot),
 				Defaults[Slot] ? Defaults[Slot]->Native.GetReference() : nullptr);
@@ -742,12 +744,17 @@ namespace Durin
 	auto FRDGPassResources::ValidateReadback(const FRDGBufferAccess& Source) const -> void
 	{
 		require(Source.Buffer && Source.Buffer->Owner == Graph.GetGraphId());
-		const auto& Pass = Graph.State->Passes[Graph.Compiled->Passes[PassIndex].DeclarationIndex];
-		requiref(std::ranges::any_of(Pass.Uses, [&](const FGraphUse& Use) {
-			return Use.ResourceIndex == Source.Buffer->Index && Use.Access == ERHIAccess::TransferRead
+		const auto& Pass = Graph.Compiled->RuntimePasses[PassIndex].Declaration;
+		bool bDeclared = false;
+		const auto& Parameters = Pass.GetParameters();
+		Parameters.EnumerateBuffers([&](const FRDGParameter& Parameter) {
+			FLoweredParameter Use;
+			if (!Parameters.LowerParameter(Parameter, Use)) return;
+			bDeclared |= Use.ResourceIndex == Source.Buffer->Index && Use.Access == ERHIAccess::TransferRead
 				&& Use.Use == ERDGUse::Read && Source.Offset >= Use.BufferOffset && Source.Size <= Use.BufferSize
 				&& Source.Offset - Use.BufferOffset <= Use.BufferSize - Source.Size;
-		}), "RDG pass '{}' readback exceeds its declared transfer read.", Pass.Name);
+		});
+		requiref(bDeclared, "RDG pass '{}' readback exceeds its declared transfer read.", Pass.Name);
 	}
 
 	template<ERDGResourceKind Kind>
@@ -755,7 +762,18 @@ namespace Durin
 	{
 		requiref(Resource && Resource->Owner == Graph.GetGraphId(), "RDG resource belongs to a different graph.");
 		const auto& Pass = Graph.Compiled->Passes[PassIndex];
-		requiref(std::ranges::contains(Graph.Compiled->RuntimePasses[PassIndex].DeclaredResources->DirectResourceIndices, Resource->Index),
+		const auto& Declared = Graph.Compiled->RuntimePasses[PassIndex].Declaration.DeclaredResources;
+		const bool bDeclared = [&] {
+			if constexpr (Kind == ERDGResourceKind::Texture)
+				return std::ranges::any_of(Declared.TextureStates, [&](const auto& State) {
+					return State.Texture == Resource && State.bDirectAccess;
+				});
+			else
+				return std::ranges::any_of(Declared.BufferStates, [&](const auto& State) {
+					return State.Buffer == Resource && State.bDirectAccess;
+				});
+		}();
+		requiref(bDeclared,
 			"Render graph pass '{}' accessed undeclared {} resource '{}'.", Pass.Name,
 			Kind == ERDGResourceKind::Texture ? "texture" : "buffer", Graph.Compiled->Resources[Resource->Index].Name);
 		requiref(Resource->Native, "RDG resource has no backing during pass '{}'.", Pass.Name);
@@ -764,19 +782,19 @@ namespace Durin
 
 	auto FRDGPassResources::GetDeclaredBufferView(const FRDGBufferView* View) const -> FRHIBufferView*
 	{
-		const auto& Views = Graph.Compiled->RuntimePasses[PassIndex].DeclaredResources->BufferViews;
+		const auto& Views = Graph.Compiled->RuntimePasses[PassIndex].Declaration.DeclaredResources.BufferViews;
 		return std::ranges::contains(Views, View) ? View->Native : nullptr;
 	}
 
 	auto FRDGPassResources::DeclaresTextureView(const FRDGTextureView* View) const -> bool
 	{
-		return std::ranges::contains(Graph.Compiled->RuntimePasses[PassIndex].DeclaredResources->TextureViews, View);
+		return std::ranges::contains(Graph.Compiled->RuntimePasses[PassIndex].Declaration.DeclaredResources.TextureViews, View);
 	}
 
 	auto FRDGPassResources::GetDeclaredUniformBuffer(uint64 Owner, const void* Data) const -> FRHIUniformBuffer*
 	{
 		if (Owner != Graph.GetGraphId()) return nullptr;
-		for (const auto* Uniform : Graph.Compiled->RuntimePasses[PassIndex].DeclaredResources->UniformBuffers)
+		for (const auto* Uniform : Graph.Compiled->RuntimePasses[PassIndex].Declaration.DeclaredResources.UniformBuffers)
 			if (Uniform->Parameters == Data) return Uniform->Native.GetReference();
 		return nullptr;
 	}
@@ -784,18 +802,21 @@ namespace Durin
 	auto FRDGPassResources::GetDeclaredAttachment(FRDGTextureRef Texture, const FRHITextureSubresourceRange& Range,
 		ERHIAccess Access, ERHIRenderTargetLoadAction Load, ERHIRenderTargetStoreAction Store) const -> FRDGAttachmentView
 	{
-		const auto& Pass = Graph.State->Passes[Graph.Compiled->Passes[PassIndex].DeclarationIndex];
+		const auto& Pass = Graph.Compiled->RuntimePasses[PassIndex].Declaration;
 		require(Texture->Owner == Graph.GetGraphId());
-		const auto Use = std::ranges::find_if(Pass.Uses, [&](const FGraphUse& Use) {
-			return Use.bGraphAttachment && Use.ResourceIndex == Texture->Index && Use.TextureRange == Range
-				&& Use.Access == Access && Use.LoadAction == Load && Use.bStore == (Store == ERHIRenderTargetStoreAction::Store);
+		const auto& Parameters = Pass.GetParameters();
+		bool bDeclared = false;
+		Parameters.EnumerateRenderTargets([&](const FRDGParameter& Parameter) {
+			FLoweredParameter Use;
+			if (Parameters.LowerParameter(Parameter, Use))
+				bDeclared |= Use.bGraphAttachment && Use.ResourceIndex == Texture->Index && Use.TextureRange == Range
+					&& Use.Access == Access && Use.LoadAction == Load && Use.bStore == (Store == ERHIRenderTargetStoreAction::Store);
 		});
-		requiref(Use != Pass.Uses.end(), "Render graph pass '{}' accessed an undeclared attachment range or action.", Pass.Name);
-		const auto& Backing = Graph.State->Execution.Backings[Use->ResourceIndex];
+		requiref(bDeclared, "Render graph pass '{}' accessed an undeclared attachment range or action.", Pass.Name);
+		const auto& Backing = Graph.State->Execution.Backings[Texture->Index];
 		require(Backing.Texture);
-		return {Backing.Texture.GetReference(), Use->TextureRange, Use->LoadAction,
-			Use->bStore ? ERHIRenderTargetStoreAction::Store : ERHIRenderTargetStoreAction::DontCare,
-			false, ERHIAccess::None, Use->Access, true, Backing.TextureViews.get()};
+		return {Backing.Texture.GetReference(), Range, Load, Store,
+			false, ERHIAccess::None, Access, true, Backing.TextureViews.get()};
 	}
 
 	auto FRDGPassResources::GetTextureViewCache(FRDGTextureRef Handle) const -> FRHITextureViewCache&

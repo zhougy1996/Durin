@@ -1,5 +1,6 @@
 #include "Backend/RHICreation.h"
 #include "../../RDGTestAccess.h"
+#include "../../RDGTestParameters.h"
 #include "Backend/RHICompletionBackend.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"
@@ -248,6 +249,7 @@ TEST(FRendererSceneContractTests, DeferredLightingResolvesDeclaredAliasesAndFail
 		{
 			FRHICommandListExecutor Executor;
 			FRDGBuilder Graph;
+			Graph.BeginCapture();
 			Graph.Configure({.bEnablePassCulling = true});
 			std::vector<FTextureRHIRef> Textures;
 			const auto Import = [&](const char* Name, bool bDepth = false, uint16 Layers = 1) {
@@ -441,6 +443,7 @@ TEST(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecordRa
 	Testing::FVisibilityReadbackContext Context;
 	FRHICommandListExecutor Executor(Context);
 	FRDGBuilder Graph;
+	Graph.BeginCapture();
 	const auto Imported = Graph.RegisterExternalBuffer(Buffer, "Lights", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 	auto Pass = Graph.AllocParameters<FDeferredDirectionalLightingPassResources>();
 	Pass->LocalLighting.LocalLights = Graph.CreateSRV(Imported, Offset, Size);
@@ -783,6 +786,7 @@ TEST(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneRead
 {
 	using namespace Durin;
 	FRDGBuilder Graph;
+	Graph.BeginCapture();
 	std::array<FRDGBufferRef, 6> Buffers{};
 	for (size_t Index = 0; Index < Buffers.size(); ++Index)
 	{
@@ -1662,19 +1666,17 @@ TEST(FRendererSceneContractTests, SceneRenderGraphInspectionPublishesOwningSnaps
 	Durin::SetSceneRenderGraphCaptureSink(ObserveRenderGraphCapture);
 	{
 		Durin::FRDGBuilder Builder;
+		Builder.BeginCapture();
 		Builder.Configure({.bEnablePassCulling = true});
 		const auto Output = Builder.CreateToken("Scene.Output");
 		auto Parameters = Builder.AllocParameters<FInspectionOutputParameters>();
 		Parameters->Output = {Output};
-		const auto Final = Durin::FRDGBuilderTestAccessor::AddPass(Builder,
-			"Scene.FinalOutput", Durin::ERDGPassType::Graphics,
-			Parameters
-		);
+		const auto Final = Builder.AddPass("Scene.FinalOutput", Durin::ERDGPassType::Graphics, Parameters, Durin::RDGTest::Noop);
 		Builder.MarkPassRoot(Final, "offscreen-output");
 		Durin::FRHICommandListExecutor Executor;
 		Builder.Execute(Executor.GetImmediateCommandList());
 
-		Durin::PublishSceneRenderGraphCapture(Builder, &ExplicitCapture);
+		Durin::PublishSceneRenderGraphDiagnostics(Builder, &ExplicitCapture);
 	}
 	Durin::SetSceneRenderGraphCaptureSink(nullptr);
 	GObservedRenderGraphCaptures = nullptr;
@@ -3004,6 +3006,7 @@ namespace Durin::Tests
 		{
 			FRHICommandListExecutor Executor;
 			FRDGBuilder Builder;
+			Builder.BeginCapture();
 			std::vector<FTextureRHIRef> ExportedTextures(Requests.size());
 			std::vector<FBufferRHIRef> ExportedBuffers(Requests.size());
 			uint32 Index = 0;
@@ -3016,10 +3019,8 @@ namespace Durin::Tests
 						FRHITextureCreateDesc::Create2D("BudgetTest", 8192,
 							Request.Megabytes * 32, EPixelFormat::RGBA8_UNORM)
 							.SetFlags(ETextureCreateFlags::RenderTargetable)}, Name);
-					const auto Pass = FRDGBuilderTestAccessor::AddPass(Builder, "Write" + Name, ERDGPassType::Graphics);
-					FRDGBuilderTestAccessor::UseColorAttachment(Builder, Pass, Texture,
-						{ERHITextureAspect::Color, 0, 1, 0, 1},
-						ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store);
+					RDGTest::AddPass(Builder, "Write" + Name, ERDGPassType::Graphics,
+						RDGTest::FClearColor{{Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}}});
 					if (Request.bExtracted)
 						Builder.QueueTextureExtraction(Texture, &ExportedTextures[Index - 1],
 							ERHIAccess::ColorAttachmentReadWrite);
@@ -3028,9 +3029,8 @@ namespace Durin::Tests
 				{
 					const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
 						Request.Megabytes * uint32(MiB), 4, EBufferUsageFlags::UnorderedAccess)}, Name);
-					const auto Pass = FRDGBuilderTestAccessor::AddPass(Builder, "Write" + Name, ERDGPassType::Compute);
-					FRDGBuilderTestAccessor::UseBuffer(Builder, Pass, Buffer, 0, Request.Megabytes * MiB,
-						ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true);
+					RDGTest::AddPass(Builder, "Write" + Name, ERDGPassType::Compute,
+						RDGTest::FBuffer{{Buffer, 0, Request.Megabytes * MiB, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
 					if (Request.bExtracted)
 						Builder.QueueBufferExtraction(Buffer, &ExportedBuffers[Index - 1],
 							ERHIAccess::ComputeShaderReadWrite);
@@ -3063,13 +3063,14 @@ namespace Durin::Tests
 			auto Execute = [&]() {
 				FRHICommandListExecutor Executor;
 				FRDGBuilder Graph;
+				Graph.BeginCapture();
 				Graph.Configure({.bEnableTransientAliasing = true});
 				for (uint32 Index = 0; Index != 3; ++Index)
 				{
 					const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)}, std::format("Buffer{}", Index));
-					const auto Pass = FRDGBuilderTestAccessor::AddPass(Graph, std::format("Write{}", Index), ERDGPassType::Compute,
+					RDGTest::AddPass(Graph, std::format("Write{}", Index), ERDGPassType::Compute,
+						RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}},
 						[&](FRHICommandListImmediate&) { ++Callbacks; });
-					FRDGBuilderTestAccessor::UseBuffer(Graph, Pass, Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true);
 				}
 				Graph.Execute(Executor.GetImmediateCommandList(), &Allocator);
 				{
@@ -3702,13 +3703,13 @@ namespace Durin
 			Prepared.SetViewRectangle(Prepared.UnconstrainedViewRect);
 			Prepared.Logical.PreparedView.emplace();
 			FRDGBuilder Graph;
+			Graph.BeginCapture();
 			ASSERT_TRUE(Submission.Render(Graph, Commands));
 			ASSERT_EQ(Prepared.SceneResult, ERenderViewResult::Success);
 			EXPECT_FALSE(Graph.HasCompiledPlan());
 			EXPECT_EQ(RHI.Creates, 0u);
-			const auto Consumer = FRDGBuilderTestAccessor::AddPass(Graph, "Caller.ReadScene", ERDGPassType::Graphics);
-			FRDGBuilderTestAccessor::UseTexture(Graph, Consumer, Submission.GetOutputTexture(),
-				{ERHITextureAspect::Color, 0, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead);
+			const auto Consumer = RDGTest::AddPass(Graph, "Caller.ReadScene", ERDGPassType::Graphics,
+				RDGTest::FTexture{{Submission.GetOutputTexture(), {ERHITextureAspect::Color, 0, 1, 0, 1}, ERDGUse::Read, ERHIAccess::GraphicsShaderRead}});
 			Graph.MarkPassRoot(Consumer);
 			ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Graph));
 			ASSERT_TRUE(Graph.HasCompiledPlan());

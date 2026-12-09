@@ -1,7 +1,7 @@
 #include "Shader/GlobalShader.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Materials/MaterialResourceTestSupport.h"
-#include "../../RDGTestAccess.h"
+#include "../../RDGTestParameters.h"
 
 #include "RDG/RDG.h"
 #include <gtest/gtest.h>
@@ -760,24 +760,20 @@ namespace Durin
 					}
 					if (Index == 8) Allocator.Release_RenderThread();
 					FRDGBuilder Builder;
+					Builder.BeginCapture();
 					const auto Texture = Builder.CreateTexture(
 						FRDGTextureDesc{.Texture =
 							FRHITextureCreateDesc::Create2D(Names[Index].data(), 32, 16,
 								EPixelFormat::RGBA8_UNORM)
 								.SetFlags(ETextureCreateFlags::RenderTargetable)},
 						Names[Index]);
-					const auto Pass = FRDGBuilderTestAccessor::AddPass(Builder,
-						"Write", ERDGPassType::Graphics);
-					FRDGBuilderTestAccessor::UseColorAttachment(Builder, Pass, Texture,
-						{ERHITextureAspect::Color, 0, 1, 0, 1},
-						ERHIRenderTargetLoadAction::Clear,
-						ERHIRenderTargetStoreAction::Store);
+					RDGTest::AddPass(Builder, "Write", ERDGPassType::Graphics,
+						RDGTest::FClearColor{{Texture, {ERHITextureAspect::Color, 0, 1, 0, 1}}});
 					const auto Buffer = Builder.CreateBuffer(
 						FRDGBufferDesc{.Buffer = FRHIBufferDesc(
 							64, 4, EBufferUsageFlags::UnorderedAccess)}, "Buffer");
-					const auto Compute = FRDGBuilderTestAccessor::AddPass(Builder, "Compute", ERDGPassType::Compute);
-					FRDGBuilderTestAccessor::UseBuffer(Builder, Compute, Buffer, 0, 64, ERDGUse::Write,
-						ERHIAccess::ComputeShaderReadWrite, true);
+					const auto Compute = RDGTest::AddPass(Builder, "Compute", ERDGPassType::Compute,
+						RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
 					if (Index == 1)
 					{
 						Builder.QueueTextureExtraction(Texture, &ExportedTexture,

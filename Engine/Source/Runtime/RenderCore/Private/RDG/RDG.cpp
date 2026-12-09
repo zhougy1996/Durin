@@ -66,15 +66,16 @@ namespace Durin
 	using namespace RDGPrivate;
 	namespace
 	{
-		auto ValidatePassParameterAllocation(const FGraphParameterStorage& Storage, std::string_view Name,
-			const FRDGParameterLayout* Layout, const void* Parameters, size_t AllocationIndex,
-			const void* LifetimeIdentity) -> void
+		auto GetPassParameterAllocation(const FGraphParameterStorage& Storage, std::string_view Name,
+			const void* Parameters, size_t AllocationIndex,
+			const void* LifetimeIdentity) -> const FGraphParameterAllocation&
 		{
 			auto* Allocation = AllocationIndex < Storage.Allocations.size()
-				? Storage.Allocations[AllocationIndex].get() : nullptr;
-			requiref(Parameters && Layout && Allocation && Allocation == LifetimeIdentity
-				&& Allocation->Data == Parameters && Allocation->Layout == Layout && Allocation->bConstructed,
+				? Storage.Allocations[AllocationIndex] : nullptr;
+			requiref(Parameters && Allocation && LifetimeIdentity && Storage.Lifetime.get() == LifetimeIdentity
+				&& Allocation->Parameters.GetContents() == Parameters && Allocation->bConstructed,
 				"parameter allocation invalid: {}", Name);
+			return *Allocation;
 		}
 
 		struct FTextureUploadParameters final
@@ -191,18 +192,19 @@ namespace Durin
 	}
 
 	auto FRDGBuilder::AllocateParameterStorage(size_t Size,
-		size_t Alignment, const FRDGParameterLayout* Layout,
-		void (*Destroy)(void*), std::weak_ptr<void>& OutLifetime,
+		size_t Alignment, const FRDGParameterLayout& Layout,
+		void (*Destroy)(const void*), std::weak_ptr<void>& OutLifetime,
 		size_t& OutAllocationIndex) -> void*
 	{
 		RequireBuilding();
-		auto Allocation = std::make_shared<FGraphParameterAllocation>(
-			Size, Alignment, Destroy);
-		Allocation->Layout = Layout;
-		void* Data = Allocation->Data;
-		OutLifetime = Allocation;
-		OutAllocationIndex = State->ParameterStorage.Allocations.size();
-		State->ParameterStorage.Allocations.push_back(std::move(Allocation));
+		auto& Storage = State->ParameterStorage;
+		if (!Storage.Lifetime) Storage.Lifetime = std::make_shared<uint8>();
+		auto* Data = State->Root.Alloc(Size, Alignment);
+		auto* Allocation = State->Root.AllocNoDestruct<FGraphParameterAllocation>(
+			FRDGParameterStruct(Data, Layout, State->Owner), Destroy);
+		OutLifetime = Storage.Lifetime;
+		OutAllocationIndex = Storage.Allocations.size();
+		Storage.Allocations.push_back(Allocation);
 		return Data;
 	}
 
@@ -497,7 +499,7 @@ namespace Durin
 					static_cast<uint32>(Params.Buffer.Offset), Data);
 			});
 		if (Pass.Owner == State->Owner && Pass.Index < State->Passes.size())
-			State->Passes[Pass.Index].BufferUploadBytes = UploadBytes;
+			State->Passes[Pass.Index]->BufferUploadBytes = UploadBytes;
 		return Pass;
 	}
 
@@ -544,6 +546,23 @@ namespace Durin
 		return {State->Owner, Index};
 	}
 
+	auto RDGPrivate::FGraphResource::GetExtractionUse(uint32 Index) const -> FLoweredParameter
+	{
+		const auto& Layout = *GetRDGParameterLayout<FExtractionParameters>();
+		const auto& Element = Layout.Elements[GraphTexture ? Layout.TextureElements.front() : Layout.BufferElements.front()];
+		auto Use = MakeParameterUse(*Layout.Leaves[Element.LeafIndex].Metadata, Element);
+		Use.ResourceIndex = Index;
+		Use.Use = ERDGUse::Read;
+		Use.Access = GetFinalAccess();
+		if (GraphTexture)
+		{
+			const auto& Desc = GraphTexture->Desc;
+			Use.TextureRange = {GetTextureAspects(Desc.Format), 0, Desc.NumMips, 0, Desc.ArraySize};
+		}
+		else Use.BufferSize = GraphBuffer->Desc.Size;
+		return Use;
+	}
+
 	auto FRDGBuilder::QueueTextureExtraction(
 		FRDGTextureRef Texture, FTextureRHIRef* Destination,
 		ERHIAccess FinalAccess) -> void
@@ -563,11 +582,8 @@ namespace Durin
 		const auto& Desc = Texture->Desc;
 		requiref(Desc.NumMips && Desc.ArraySize && GetTextureAspects(Desc.Format) != ERHITextureAspect::None,
 			"texture range invalid for extraction");
-		const FExtractionParameters Parameters{.Texture = {Texture, {GetTextureAspects(Desc.Format), 0, Desc.NumMips, 0, Desc.ArraySize}, ERDGUse::Read, FinalAccess}};
-		auto Declared = CollectPassParameterDeclarations(*GetRDGParameterLayout<FExtractionParameters>(), &Parameters);
-		require(Declared.Uses.size() == 1);
 		State->Resources[Texture->Index].Extraction = std::make_unique<FGraphExtraction>(
-			FGraphExtraction{.Use = Declared.Uses.front(), .TextureDestination = Destination});
+			FGraphExtraction{.FinalAccess = FinalAccess, .TextureDestination = Destination});
 	}
 
 	auto FRDGBuilder::QueueBufferExtraction(
@@ -587,77 +603,57 @@ namespace Durin
 			return Existing.Extraction && Existing.Extraction->BufferDestination == Destination;
 		}), "buffer extraction destination reused: index={}", Buffer->Index);
 		requiref(Buffer->Desc.Size > 0, "buffer range invalid for extraction");
-		const FExtractionParameters Parameters{.Buffer = {Buffer, 0, Buffer->Desc.Size, ERDGUse::Read, FinalAccess}};
-		auto Declared = CollectPassParameterDeclarations(*GetRDGParameterLayout<FExtractionParameters>(), &Parameters);
-		require(Declared.Uses.size() == 1);
 		State->Resources[Buffer->Index].Extraction = std::make_unique<FGraphExtraction>(
-			FGraphExtraction{.Use = Declared.Uses.front(), .BufferDestination = Destination});
+			FGraphExtraction{.FinalAccess = FinalAccess, .BufferDestination = Destination});
 	}
 
-	auto FRDGBuilder::AddTestPass(std::string_view Name,
-		ERDGPassType Type, FRDGPassExecute Execute)
-		-> FRDGPassHandle
+	FRDGPass::FRDGPass(const FInitializer& Init, EMode InMode)
+		: Name(Init.Name), Type(Init.Type), Mode(InMode),
+		  DeclaredResources(Init.Allocator), Prerequisites(Init.Allocator), Parameters(Init.Parameters)
 	{
-		RequireBuilding();
-		const uint32 Index = static_cast<uint32>(State->Passes.size());
-		FGraphPass Pass;
-		Pass.Name = State->Qualify(Name);
-		Pass.Type = Type;
-		Pass.ParameterizedExecute = std::move(Execute);
-		State->AddPass(std::move(Pass));
-		return {State->Owner, Index};
+		checkf(!Name.empty(), "pass name empty");
+		check(IsSentinel() == (Parameters == nullptr));
 	}
 
-	auto FRDGBuilder::AddParameterizedPass(std::string_view Name,
-		ERDGPassType Type,
-		const FRDGParameterLayout* Layout, void* Parameters, size_t AllocationIndex,
-		std::shared_ptr<void> Lifetime,
-		FRDGPassExecute ParameterizedExecute, FRDGRecordingPassExecute RecordingExecute, FRDGParallelRasterExecute ParallelExecute)
-		-> FRDGPassHandle
+	FRDGPass::~FRDGPass() = default;
+
+	auto FRDGBuilder::PreparePass(FRDGEventName Event, ERDGPassType Type, const void* Parameters,
+		size_t AllocationIndex, const std::shared_ptr<void>& Lifetime,
+		size_t PassSize, size_t PassAlignment) -> FRDGPass::FInitializer
 	{
 		RequireBuilding();
-		ValidatePassParameterAllocation(State->ParameterStorage, Name, Layout, Parameters, AllocationIndex, Lifetime.get());
-
-		FGraphPass Pass{
-			.Name = State->Qualify(Name),
-			.Type = Type,
-			.ParameterizedExecute = std::move(ParameterizedExecute),
-			.ParallelExecute = std::move(ParallelExecute),
-			.RecordingExecute = std::move(RecordingExecute),
-			.ParameterLayout = Layout,
-			.Parameters = Parameters};
-		auto Declarations = CollectPassParameterDeclarations(*Layout, Parameters);
-		Pass.Uses = std::move(Declarations.Uses);
-
-		ValidatePassDeclarations(Pass, State->Resources);
-		auto& Declared = Pass.DeclaredResources;
-		std::array<uint32, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> CandidateCounts{};
-		for (const auto& Leaf : Layout->Leaves)
+		auto Name = Event.GetName();
+		const auto& Allocation = GetPassParameterAllocation(State->ParameterStorage, Name, Parameters, AllocationIndex, Lifetime.get());
+		const auto& Scope = State->NameScope;
+		const bool bCopyName = !Name.empty() && (!Event.IsStatic() || !Scope.empty());
+		const size_t NameSize = bCopyName ? Name.size() + (Scope.empty() ? 0 : Scope.size() + 1) : 0;
+		require(NameSize <= SIZE_MAX - PassSize);
+		// Copy dynamic names immediately after the concrete pass and its inline lambda.
+		auto* Storage = static_cast<std::byte*>(State->Root.Alloc(PassSize + NameSize, PassAlignment));
+		++State->PassStorageAllocations;
+		if (bCopyName)
 		{
-			if (Leaf.UniformPath.empty() || !Leaf.UniformPath.back().Member->NestedParameters->bResourceUniformBuffer) continue;
-			const auto* Data = Leaf.GetBase(Parameters, State->Owner);
-			if (!Data) continue;
-			auto* Uniform = &State->UniformBuffers.at(Data);
-			if (std::ranges::contains(Declared.UniformBuffers, Uniform)) continue;
-			Declared.UniformBuffers.push_back(Uniform);
-			if (Uniform->Type.StaticSlot == ERHIUniformBufferStaticSlot::Count) continue;
-			const auto Slot = static_cast<size_t>(Uniform->Type.StaticSlot);
-			Declared.StaticUniformBuffers[Slot] = ++CandidateCounts[Slot] == 1 ? Uniform : nullptr;
+			auto* Text = reinterpret_cast<char*>(Storage + PassSize);
+			auto* Out = Text;
+			if (!Scope.empty())
+			{
+				Out = std::copy(Scope.begin(), Scope.end(), Out);
+				*Out++ = '/';
+			}
+			std::copy(Name.begin(), Name.end(), Out);
+			Name = {Text, NameSize};
 		}
-		const uint32 Index = static_cast<uint32>(State->Passes.size());
-		State->AddPass(std::move(Pass));
-		return {State->Owner, Index};
+		return {Name, Type, State->Root.GetArrayAllocator(), &Allocation.Parameters, Storage};
 	}
 
-	auto FRDGBuilder::RequireManualPass(FRDGPassHandle Pass) -> void
+	auto FRDGBuilder::AddParameterizedPass(FRDGPass* NewPass) -> FRDGPassHandle
 	{
-		RequireBuilding();
-		requiref(Pass.Owner == State->Owner && Pass.Index < State->Passes.size(),
-			"pass handle invalid: index={}",
-			Pass.Index);
-		checkf(State->Passes[Pass.Index].ParameterLayout == nullptr,
-			"manual use on parameterized pass: name={} index={}",
-			State->Passes[Pass.Index].Name, Pass.Index);
+		FPassPtr Owner(NewPass);
+		auto& Pass = *NewPass;
+		const uint32 Index = static_cast<uint32>(State->Passes.size());
+		State->SetupPassResources(Index, Pass);
+		State->Passes.push_back(std::move(Owner));
+		return {State->Owner, Index};
 	}
 
 	auto FRDGBuilder::MarkPassRoot(FRDGPassHandle Pass,
@@ -667,8 +663,8 @@ namespace Durin
 		requiref(Pass.Owner == State->Owner && Pass.Index < State->Passes.size(),
 			"root handle invalid: index={}",
 			Pass.Index);
-		State->Passes[Pass.Index].bRoot = true;
-		State->Passes[Pass.Index].RootReason = std::string(Reason);
+		State->Passes[Pass.Index]->bRoot = true;
+		State->Passes[Pass.Index]->RootReason = std::string(Reason);
 	}
 
 	auto FRDGBuilder::AddDispatchHint(FRDGPassHandle Pass) -> void
@@ -677,36 +673,39 @@ namespace Durin
 		requiref(Pass.Owner == State->Owner && Pass.Index < State->Passes.size(),
 			"pass handle invalid: index={}",
 			Pass.Index);
-		State->Passes[Pass.Index].bDispatchAfter = true;
+		State->Passes[Pass.Index]->bDispatchAfter = true;
 	}
 
 	auto FRDGBuilder::SetRasterPass(FRDGPassHandle Pass, const FRDGRasterPassOptions& Options) -> void
 	{
 		RequireBuilding();
-		auto& Declaration = State->Passes[Pass.Index];
+		auto& Declaration = *State->Passes[Pass.Index];
 		auto& Slots = Declaration.RasterAttachmentIndices;
-		Slots.clear();
+		auto& Count = Declaration.RasterAttachmentCount;
+		Count = 0;
 		std::optional<uint32> DepthIndex;
-		for (uint32 UseIndex = 0; UseIndex < Declaration.Uses.size(); ++UseIndex)
-		{
-			const auto& Use = Declaration.Uses[UseIndex];
+		const auto& Parameters = Declaration.GetParameters();
+		Parameters.Enumerate([&](const FRDGParameter& Parameter) {
+			FLoweredParameter Use;
+			if (!Parameters.LowerParameter(Parameter, Use)) return;
+			const uint32 UseIndex = static_cast<uint32>(Use.Element - Parameters.GetLayout().Elements.data());
 			requiref(!Use.bPassManagedTransition, "raster binding unsupported: {} use {}", Declaration.Name, UseIndex);
-			if (!Use.bGraphAttachment) continue;
+			if (!Use.bGraphAttachment) return;
 			if (Use.Access == ERHIAccess::ColorAttachmentReadWrite)
 			{
-				const auto Colors = static_cast<uint32>(Slots.size());
-				requiref(Use.ColorSlot == Colors, "Raster pass '{}' requires contiguous color slots starting at zero.", Declaration.Name);
-				Slots.push_back(UseIndex);
+				requiref(Count < MaxSimultaneousRenderTargets, "Too many color attachments: {}", Declaration.Name);
+				requiref(Use.ColorSlot == Count, "Raster pass '{}' requires contiguous color slots starting at zero.", Declaration.Name);
+				Slots[Count++] = UseIndex;
 			}
 			else
 			{
 				requiref(!DepthIndex, "raster binding unsupported: {} has multiple depth attachments", Declaration.Name);
 				DepthIndex = UseIndex;
 			}
-		}
-		requiref(Slots.size() <= MaxSimultaneousRenderTargets && (!Slots.empty() || DepthIndex),
-			"raster binding unsupported: {} has {} color and {} depth attachments", Declaration.Name, Slots.size(), DepthIndex.has_value());
-		if (DepthIndex) Slots.push_back(*DepthIndex);
+		});
+		requiref(Count || DepthIndex,
+			"raster binding unsupported: {} has {} color and {} depth attachments", Declaration.Name, Count, DepthIndex.has_value());
+		if (DepthIndex) Slots[Count++] = *DepthIndex;
 		Declaration.Raster = Options;
 	}
 
@@ -714,10 +713,10 @@ namespace Durin
 	{
 		RequireBuilding();
 		requiref(Pass.Owner == State->Owner && Pass.Index < State->Passes.size()
-			&& (!bEligible || State->Passes[Pass.Index].Type == ERDGPassType::Compute),
+			&& (!bEligible || State->Passes[Pass.Index]->Type == ERDGPassType::Compute),
 			"async pass invalid: index={}",
 			Pass.Index);
-		State->Passes[Pass.Index].bAsyncComputeEligible = bEligible;
+		State->Passes[Pass.Index]->bAsyncComputeEligible = bEligible;
 	}
 
 	auto FRDGBuilder::Configure(const FRDGBuilderOptions& Options) -> void
@@ -735,125 +734,6 @@ namespace Durin
 		requiref(Producer.Owner == State->Owner && Producer.Index < State->Passes.size(),
 			"producer handle invalid: {} -> {}", Producer.Index, Consumer.Index);
 		requiref(Producer.Index < Consumer.Index, "dependency not forward: {} -> {}", Producer.Index, Consumer.Index);
-		State->Passes[Consumer.Index].Prerequisites.push_back(Producer.Index);
+		State->Passes[Consumer.Index]->Prerequisites.push_back(Producer.Index);
 	}
-
-	auto FRDGBuilder::DeclareTextureUse(FRDGPassHandle Pass,
-		FRDGTextureRef Texture, const FRHITextureSubresourceRange& Range,
-		ERDGUse Use, ERHIAccess Access, bool bDiscard, bool bStore,
-		bool bPassManagedTransition, ERHIAccess ResultAccess) -> void
-	{
-		RequireManualPass(Pass);
-		FGraphUse DeclaredUse;
-		DeclaredUse.ResourceIndex = Texture && Texture->Owner == State->Owner ? Texture->Index
-			: std::numeric_limits<uint32>::max();
-		DeclaredUse.Kind = ERDGResourceKind::Texture;
-		DeclaredUse.Use = Use;
-		DeclaredUse.Access = Access;
-		DeclaredUse.bDiscard = bDiscard;
-		DeclaredUse.TextureRange = Range;
-		DeclaredUse.bStore = bStore;
-		DeclaredUse.bPassManagedTransition = bPassManagedTransition;
-		DeclaredUse.ResultAccess = ResultAccess;
-		State->Passes[Pass.Index].Uses.push_back(DeclaredUse);
-		ValidatePassDeclarations(State->Passes[Pass.Index], State->Resources);
-	}
-
-	auto FRDGBuilder::UseTexture(FRDGPassHandle Pass,
-		FRDGTextureRef Texture,
-		const FRHITextureSubresourceRange& Range, ERDGUse Use,
-		ERHIAccess Access, bool bDiscard) -> void
-	{
-		DeclareTextureUse(Pass, Texture, Range, Use, Access, bDiscard);
-	}
-
-	auto FRDGBuilder::UseBuffer(FRDGPassHandle Pass,
-		FRDGBufferRef Buffer, uint64 Offset, uint64 Size,
-		ERDGUse Use, ERHIAccess Access, bool bDiscard) -> void
-	{
-		RequireManualPass(Pass);
-		FGraphUse DeclaredUse;
-		DeclaredUse.ResourceIndex = Buffer && Buffer->Owner == State->Owner ? Buffer->Index
-			: std::numeric_limits<uint32>::max();
-		DeclaredUse.Kind = ERDGResourceKind::Buffer;
-		DeclaredUse.Use = Use;
-		DeclaredUse.Access = Access;
-		DeclaredUse.bDiscard = bDiscard;
-		DeclaredUse.BufferOffset = Offset;
-		DeclaredUse.BufferSize = Size;
-		State->Passes[Pass.Index].Uses.push_back(DeclaredUse);
-		ValidatePassDeclarations(State->Passes[Pass.Index], State->Resources);
-	}
-
-	auto FRDGBuilder::UseColorAttachment(FRDGPassHandle Pass,
-		FRDGTextureRef Texture,
-		const FRHITextureSubresourceRange& Range,
-		ERHIRenderTargetLoadAction LoadAction,
-		ERHIRenderTargetStoreAction StoreAction) -> void
-	{
-		DeclareTextureUse(Pass, Texture, Range, ERDGUse::ReadWrite,
-			ERHIAccess::ColorAttachmentReadWrite,
-			LoadAction != ERHIRenderTargetLoadAction::Load,
-			StoreAction == ERHIRenderTargetStoreAction::Store);
-	}
-
-	auto FRDGBuilder::UseDepthStencilAttachment(
-		FRDGPassHandle Pass, FRDGTextureRef Texture,
-		const FRHITextureSubresourceRange& Range,
-		ERHIRenderTargetLoadAction LoadAction,
-		ERHIRenderTargetStoreAction StoreAction) -> void
-	{
-		DeclareTextureUse(Pass, Texture, Range, ERDGUse::ReadWrite,
-			ERHIAccess::DepthStencilReadWrite,
-			LoadAction != ERHIRenderTargetLoadAction::Load,
-			StoreAction == ERHIRenderTargetStoreAction::Store);
-	}
-
-	auto FRDGBuilder::UseManagedColorAttachment(
-		FRDGPassHandle Pass, FRDGTextureRef Texture,
-		const FRHITextureSubresourceRange& Range,
-		ERHIRenderTargetLoadAction LoadAction,
-		ERHIRenderTargetStoreAction StoreAction, ERHIAccess ResultAccess) -> void
-	{
-		DeclareTextureUse(Pass, Texture, Range, ERDGUse::ReadWrite,
-			ERHIAccess::ColorAttachmentReadWrite,
-			LoadAction != ERHIRenderTargetLoadAction::Load,
-			StoreAction == ERHIRenderTargetStoreAction::Store, true, ResultAccess);
-	}
-
-	auto FRDGBuilder::UseManagedDepthStencilAttachment(
-		FRDGPassHandle Pass, FRDGTextureRef Texture,
-		const FRHITextureSubresourceRange& Range,
-		ERHIRenderTargetLoadAction LoadAction,
-		ERHIRenderTargetStoreAction StoreAction, ERHIAccess ResultAccess) -> void
-	{
-		DeclareTextureUse(Pass, Texture, Range, ERDGUse::ReadWrite,
-			ERHIAccess::DepthStencilReadWrite,
-			LoadAction != ERHIRenderTargetLoadAction::Load,
-			StoreAction == ERHIRenderTargetStoreAction::Store, true, ResultAccess);
-	}
-
-	auto FRDGBuilder::UseManagedTexture(FRDGPassHandle Pass,
-		FRDGTextureRef Texture,
-		const FRHITextureSubresourceRange& Range, ERDGUse Use,
-		ERHIAccess EntryAccess, ERHIAccess ResultAccess, bool bDiscard) -> void
-	{
-		DeclareTextureUse(Pass, Texture, Range, Use, EntryAccess, bDiscard,
-			true, true, ResultAccess);
-	}
-
-	auto FRDGBuilder::UseToken(FRDGPassHandle Pass,
-		FRDGTokenHandle Token, ERDGUse Use) -> void
-	{
-		RequireManualPass(Pass);
-		FGraphUse DeclaredUse;
-		DeclaredUse.ResourceIndex = Token.Owner == State->Owner ? Token.Index
-			: std::numeric_limits<uint32>::max();
-		DeclaredUse.Kind = ERDGResourceKind::Token;
-		DeclaredUse.Use = Use;
-		DeclaredUse.bDiscard = Use != ERDGUse::Read;
-		State->Passes[Pass.Index].Uses.push_back(DeclaredUse);
-		ValidatePassDeclarations(State->Passes[Pass.Index], State->Resources);
-	}
-
 }

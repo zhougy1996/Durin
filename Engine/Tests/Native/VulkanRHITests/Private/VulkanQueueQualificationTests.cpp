@@ -1,5 +1,5 @@
 #include "NativeRHIExecutionTestSupport.h"
-#include "../../RDGTestAccess.h"
+#include "../../RDGTestParameters.h"
 #include "CoreMinimal.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
@@ -235,20 +235,21 @@ namespace Durin::VulkanRHI
 			const auto B = Graph.RegisterExternalBuffer(Buffer, "Buffer", ERHIAccess::TransferRead, ERHIAccess::TransferRead);
 			const auto T = Graph.RegisterExternalTexture(Output, "Output", ERHIAccess::TransferWrite, ERHIAccess::TransferRead);
 			const FByteBuffer Expected(256, std::byte{123});
-			const auto Producer = FRDGBuilderTestAccessor::AddPass(Graph, "Producer", ERDGPassType::Copy,
+			const auto Producer = RDGTest::AddPass(Graph, "Producer", ERDGPassType::Copy,
+				RDGTest::FBuffer{{B, 256, 256, ERDGUse::Write, ERHIAccess::TransferWrite}},
 				[&](FRHICommandListImmediate& C) { C.WriteBuffer(Buffer, 256, Expected); });
-			FRDGBuilderTestAccessor::UseBuffer(Graph, Producer, B, 256, 256, ERDGUse::Write, ERHIAccess::TransferWrite);
 			Graph.MarkPassRoot(Producer, "native split producer");
 			for (uint32 I = 0; I < 7; ++I)
 			{
-				const auto Independent = FRDGBuilderTestAccessor::AddPass(Graph, std::format("Independent{}", I), ERDGPassType::Graphics);
+				const auto Independent = RDGTest::AddPass(Graph, std::format("Independent{}", I), ERDGPassType::Graphics, RDGTest::FEmpty{});
 				Graph.MarkPassRoot(Independent, "bounded native batch boundary");
 			}
-			const auto Consumer = FRDGBuilderTestAccessor::AddPass(Graph, "Consumer", ERDGPassType::Copy,
+			const auto Consumer = RDGTest::AddPass(Graph, "Consumer", ERDGPassType::Copy,
+				RDGTest::FBufferTexture{
+					{B, 256, 256, ERDGUse::Read, ERHIAccess::TransferRead},
+					{T, Whole, ERDGUse::Write, ERHIAccess::TransferWrite}},
 				[&](FRHICommandListImmediate& C) { C.CopyBufferToTexture(Buffer, Output,
 					std::array{FRHIBufferTextureCopyRegion{.BufferOffset = 256, .TextureExtent = {8, 8, 1}}}); });
-			FRDGBuilderTestAccessor::UseBuffer(Graph, Consumer, B, 256, 256, ERDGUse::Read, ERHIAccess::TransferRead);
-			FRDGBuilderTestAccessor::UseTexture(Graph, Consumer, T, Whole, ERDGUse::Write, ERHIAccess::TransferWrite);
 			Graph.MarkPassRoot(Consumer, "native readback");
 			Graph.Execute(Commands);
 

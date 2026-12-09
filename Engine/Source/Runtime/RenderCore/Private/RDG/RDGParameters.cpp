@@ -351,24 +351,17 @@ namespace Durin::RDGPrivate
 	}
 
 	auto MakeParameterUse(const FRDGParameterMemberMetadata& Member,
-		std::string_view FieldPath) -> FGraphUse
+		const FRDGParameterLayoutElement& Element) -> FLoweredParameter
 	{
-		FGraphUse Use;
+		FLoweredParameter Use;
 		Use.Kind = Member.ResourceKind;
 		Use.Use = Member.Use;
 		Use.Access = Member.Access;
 		Use.bDiscard = Member.bDiscard;
 		Use.LoadAction = Member.LoadAction;
-		Use.bInstanceAccess = Member.Kind == ERDGParameterMemberKind::TextureAccess
-			|| Member.Kind == ERDGParameterMemberKind::BufferAccess;
 		Use.bPassManagedTransition = Member.bPassManagedTransition;
 		Use.ResultAccess = Member.ResultAccess;
-		Use.ParameterPath = FieldPath;
-		if (Member.bShaderBinding)
-		{
-			Use.ShaderBindingName = Member.ShaderBindingName;
-			Use.ShaderBindingType = Member.ShaderBindingType;
-		}
+		Use.Element = &Element;
 		if (Member.Kind == ERDGParameterMemberKind::ColorAttachment
 			|| Member.Kind == ERDGParameterMemberKind::ManagedColorAttachment
 			|| Member.Kind == ERDGParameterMemberKind::DepthStencilAttachment
@@ -380,154 +373,6 @@ namespace Durin::RDGPrivate
 		return Use;
 	}
 
-	namespace
-	{
-		struct FLoweredParameterUse final
-		{
-			FGraphUse Use;
-			bool bPresent = false;
-		};
-		auto LowerParameterUse(const FRDGParameterMemberMetadata& Member,
-			const void* ElementData, std::string_view FieldPath, const auto& GetResourceIndex)
-			-> FLoweredParameterUse
-		{
-			FLoweredParameterUse Result;
-			auto& Use = Result.Use;
-			Use = MakeParameterUse(Member, FieldPath);
-
-			auto Visit = [&]<typename Wrapper>(auto&& ReadWrapper) {
-				const auto& Parameter = *static_cast<const Wrapper*>(ElementData);
-				if (!RDGPrivate::HasResource(Parameter)) return false;
-				ReadWrapper(Parameter);
-				return true;
-			};
-
-			auto ReadAttachment = [&](const auto& Value, ERHIAccess Access) {
-				Use.ResourceIndex = GetResourceIndex(Value.Texture);
-				Use.TextureRange = Value.Range;
-				Use.bGraphAttachment = true;
-				Use.LoadAction = Value.LoadAction;
-				if (Member.Kind == ERDGParameterMemberKind::DepthStencilAttachmentBinding
-					&& Access == ERHIAccess::ColorAttachmentReadWrite) return;
-				if (const auto Policy = NormalizeRDGAttachment(Access, Value.LoadAction, Value.StoreAction))
-				{
-					Use.Use = Policy->Use;
-					Use.Access = Policy->Access;
-					Use.bDiscard = Policy->bDiscard;
-					Use.bStore = Policy->bStore;
-				}
-			};
-			auto ReadBufferView = [&](const auto* View) {
-				Use.BufferView = View;
-				Use.ResourceIndex = GetResourceIndex(View->Buffer);
-				Use.BufferOffset = View->Offset;
-				Use.BufferSize = View->Size;
-			};
-			auto ReadTextureView = [&](const auto& Handle) {
-				const auto* View = Handle;
-				Use.ResourceIndex = View ? GetResourceIndex(View->Texture) : UINT32_MAX;
-				Use.TextureView = View;
-				if (View) Use.TextureRange = View->Range;
-			};
-
-			switch (Member.Kind)
-			{
-			case ERDGParameterMemberKind::ColorAttachmentBinding:
-				Result.bPresent = Visit.template operator()<FRDGColorAttachmentBinding>([&](const auto& Value) {
-					ReadAttachment(Value, ERHIAccess::ColorAttachmentReadWrite);
-				});
-				break;
-			case ERDGParameterMemberKind::DepthStencilAttachmentBinding:
-				Result.bPresent = Visit.template operator()<FRDGDepthStencilAttachmentBinding>([&](const auto& Value) {
-					ReadAttachment(Value, Value.Access);
-				});
-				break;
-			case ERDGParameterMemberKind::TextureAccess:
-				Result.bPresent = Visit.template operator()<FRDGTextureAccess>(
-					[&](const auto& Value) {
-						Use.ResourceIndex = GetResourceIndex(Value.Texture);
-						Use.TextureRange = Value.Range;
-						Use.Use = Value.Use;
-						Use.Access = Value.Access;
-						Use.bDiscard = Value.bDiscard;
-					});
-				break;
-			case ERDGParameterMemberKind::BufferAccess:
-				Result.bPresent = Visit.template operator()<FRDGBufferAccess>(
-					[&](const auto& Value) {
-						Use.ResourceIndex = GetResourceIndex(Value.Buffer);
-						Use.BufferOffset = Value.Offset;
-						Use.BufferSize = Value.Size;
-						Use.Use = Value.Use;
-						Use.Access = Value.Access;
-						Use.bDiscard = Value.bDiscard;
-					});
-				break;
-			case ERDGParameterMemberKind::Texture:
-				Result.bPresent = Visit.template operator()<
-					FRDGTextureParameter>([&](const auto& Value) {
-						Use.ResourceIndex = GetResourceIndex(Value.Texture);
-						Use.TextureRange = Value.Range;
-					});
-				break;
-			case ERDGParameterMemberKind::TextureSRV:
-				Result.bPresent = Visit.template operator()<FRDGTextureSRVRef>(ReadTextureView);
-				break;
-			case ERDGParameterMemberKind::TextureUAV:
-				Result.bPresent = Visit.template operator()<FRDGTextureUAVRef>(ReadTextureView);
-				break;
-			case ERDGParameterMemberKind::BufferSRV:
-				Result.bPresent = Visit.template operator()<FRDGBufferSRVRef>(ReadBufferView);
-				break;
-			case ERDGParameterMemberKind::BufferUAV:
-				Result.bPresent = Visit.template operator()<FRDGBufferUAVRef>(ReadBufferView);
-				break;
-			case ERDGParameterMemberKind::Buffer:
-				Result.bPresent = Visit.template operator()<
-					FRDGBufferParameter>([&](const auto& Value) {
-						Use.ResourceIndex = GetResourceIndex(Value.Buffer);
-						Use.BufferOffset = Value.Offset;
-						Use.BufferSize = Value.Size;
-					});
-				break;
-			case ERDGParameterMemberKind::Token:
-			{
-				const auto& Value = *static_cast<const FRDGTokenParameter*>(ElementData);
-				Result.bPresent = true;
-				Use.ResourceIndex = GetResourceIndex(Value.Token);
-				Use.bDiscard = Member.Use != ERDGUse::Read;
-				break;
-			}
-			case ERDGParameterMemberKind::ColorAttachment:
-			case ERDGParameterMemberKind::ManagedColorAttachment:
-				Result.bPresent = Visit.template operator()<
-					FRDGColorAttachmentParameter>([&](const auto& Value) {
-						Use.ResourceIndex = GetResourceIndex(Value.Texture);
-						Use.TextureRange = Value.Range;
-					});
-				break;
-			case ERDGParameterMemberKind::DepthStencilAttachment:
-			case ERDGParameterMemberKind::ManagedDepthStencilAttachment:
-				Result.bPresent = Visit.template operator()<
-					FRDGDepthStencilAttachmentParameter>([&](const auto& Value) {
-						Use.ResourceIndex = GetResourceIndex(Value.Texture);
-						Use.TextureRange = Value.Range;
-					});
-				break;
-			case ERDGParameterMemberKind::ManagedTexture:
-				Result.bPresent = Visit.template operator()<
-					FRDGManagedTextureParameter>([&](const auto& Value) {
-						Use.ResourceIndex = GetResourceIndex(Value.Texture);
-						Use.TextureRange = Value.Range;
-					});
-				break;
-			case ERDGParameterMemberKind::Nested: break;
-			case ERDGParameterMemberKind::Opaque: break;
-			}
-			return Result;
-		}
-	}
-
 }
 
 namespace Durin
@@ -536,37 +381,142 @@ namespace Durin
 
 	DEFINE_RDG_PARAMETERS(FRenderTargetBindingSlots)
 
-	auto FRDGBuilder::CollectPassParameterDeclarations(const FRDGParameterLayout& Layout,
-		const void* Parameters) const -> FPassParameterDeclarations
+	auto FRDGParameterStruct::GetAccess(const FRDGParameterLayoutElement& Element, FLoweredParameter& Use) const -> bool
+	{
+		const auto& Leaf = Layout.Leaves[Element.LeafIndex];
+		const auto* Base = Leaf.GetBase(Contents, Owner);
+		return Base && LowerParameter({Element, *Leaf.Metadata, Base + Element.Offset}, Use);
+	}
+
+	auto FRDGParameterStruct::LowerParameter(const FRDGParameter& Input, FLoweredParameter& Use) const -> bool
 	{
 		const auto GetResourceIndex = [&](const auto& Handle) {
 			if constexpr (std::is_pointer_v<std::remove_cvref_t<decltype(Handle)>>)
-				return Handle && Handle->Owner == State->Owner ? Handle->Index : UINT32_MAX;
+				return Handle && Handle->Owner == Owner ? Handle->Index : UINT32_MAX;
 			else
-				return Handle.Owner == State->Owner ? Handle.Index : UINT32_MAX;
+				return Handle.Owner == Owner ? Handle.Index : UINT32_MAX;
 		};
 
-		FPassParameterDeclarations Result;
-		const auto* Bytes = static_cast<const std::byte*>(Parameters);
-		for (uint32 LayoutElementIndex = 0;
-			LayoutElementIndex < Layout.Elements.size(); ++LayoutElementIndex)
-		{
-			const FRDGParameterLayoutElement& Element =
-				Layout.Elements[LayoutElementIndex];
-			const FRDGParameterMemberMetadata& Member =
-				*Layout.Leaves[Element.LeafIndex].Metadata;
-			const auto* Base = Layout.Leaves[Element.LeafIndex].GetBase(Bytes, State->Owner);
-			if (!Base) continue;
-			const void* ElementData = Base + Element.Offset;
-			auto Lowered = LowerParameterUse(Member, ElementData, Element.FieldPath, GetResourceIndex);
-			if (Lowered.bPresent)
+		const auto& [Element, Member, ElementData] = Input;
+		auto Visit = [&]<typename Wrapper>(auto&& ReadWrapper) {
+			const auto& Parameter = *static_cast<const Wrapper*>(ElementData);
+			if (!RDGPrivate::HasResource(Parameter)) return false;
+			Use = MakeParameterUse(Member, Element);
+			ReadWrapper(Parameter);
+			return true;
+		};
+
+		auto ReadAttachment = [&](const auto& Value, ERHIAccess Access) {
+			Use.ResourceIndex = GetResourceIndex(Value.Texture);
+			Use.TextureRange = Value.Range;
+			Use.bGraphAttachment = true;
+			Use.LoadAction = Value.LoadAction;
+			if (Member.Kind == ERDGParameterMemberKind::DepthStencilAttachmentBinding
+				&& Access == ERHIAccess::ColorAttachmentReadWrite) return;
+			if (const auto Policy = NormalizeRDGAttachment(Access, Value.LoadAction, Value.StoreAction))
 			{
-				if (Member.Kind == ERDGParameterMemberKind::ColorAttachmentBinding)
-					Lowered.Use.ColorSlot = Element.ArrayElementIndex;
-				Result.Uses.push_back(std::move(Lowered.Use));
+				Use.Use = Policy->Use;
+				Use.Access = Policy->Access;
+				Use.bDiscard = Policy->bDiscard;
+				Use.bStore = Policy->bStore;
 			}
+		};
+		auto ReadBufferView = [&](const auto* View) {
+			Use.BufferView = View;
+			Use.ResourceIndex = GetResourceIndex(View->Buffer);
+			Use.BufferOffset = View->Offset;
+			Use.BufferSize = View->Size;
+		};
+		auto ReadTextureView = [&](const auto& Handle) {
+			const auto* View = Handle;
+			Use.ResourceIndex = View ? GetResourceIndex(View->Texture) : UINT32_MAX;
+			Use.TextureView = View;
+			if (View) Use.TextureRange = View->Range;
+		};
+
+		switch (Member.Kind)
+		{
+		case ERDGParameterMemberKind::ColorAttachmentBinding:
+			return Visit.template operator()<FRDGColorAttachmentBinding>([&](const auto& Value) {
+				ReadAttachment(Value, ERHIAccess::ColorAttachmentReadWrite);
+				Use.ColorSlot = Element.ArrayElementIndex;
+			});
+		case ERDGParameterMemberKind::DepthStencilAttachmentBinding:
+			return Visit.template operator()<FRDGDepthStencilAttachmentBinding>([&](const auto& Value) {
+				ReadAttachment(Value, Value.Access);
+			});
+		case ERDGParameterMemberKind::TextureAccess:
+			return Visit.template operator()<FRDGTextureAccess>(
+				[&](const auto& Value) {
+					Use.ResourceIndex = GetResourceIndex(Value.Texture);
+					Use.TextureRange = Value.Range;
+					Use.Use = Value.Use;
+					Use.Access = Value.Access;
+					Use.bDiscard = Value.bDiscard;
+				});
+		case ERDGParameterMemberKind::BufferAccess:
+			return Visit.template operator()<FRDGBufferAccess>(
+				[&](const auto& Value) {
+					Use.ResourceIndex = GetResourceIndex(Value.Buffer);
+					Use.BufferOffset = Value.Offset;
+					Use.BufferSize = Value.Size;
+					Use.Use = Value.Use;
+					Use.Access = Value.Access;
+					Use.bDiscard = Value.bDiscard;
+				});
+		case ERDGParameterMemberKind::Texture:
+			return Visit.template operator()<
+				FRDGTextureParameter>([&](const auto& Value) {
+					Use.ResourceIndex = GetResourceIndex(Value.Texture);
+					Use.TextureRange = Value.Range;
+				});
+		case ERDGParameterMemberKind::TextureSRV:
+			return Visit.template operator()<FRDGTextureSRVRef>(ReadTextureView);
+		case ERDGParameterMemberKind::TextureUAV:
+			return Visit.template operator()<FRDGTextureUAVRef>(ReadTextureView);
+		case ERDGParameterMemberKind::BufferSRV:
+			return Visit.template operator()<FRDGBufferSRVRef>(ReadBufferView);
+		case ERDGParameterMemberKind::BufferUAV:
+			return Visit.template operator()<FRDGBufferUAVRef>(ReadBufferView);
+		case ERDGParameterMemberKind::Buffer:
+			return Visit.template operator()<
+				FRDGBufferParameter>([&](const auto& Value) {
+					Use.ResourceIndex = GetResourceIndex(Value.Buffer);
+					Use.BufferOffset = Value.Offset;
+					Use.BufferSize = Value.Size;
+				});
+		case ERDGParameterMemberKind::Token:
+		{
+			const auto& Value = *static_cast<const FRDGTokenParameter*>(ElementData);
+			Use = MakeParameterUse(Member, Element);
+			Use.ResourceIndex = GetResourceIndex(Value.Token);
+			Use.bDiscard = Member.Use != ERDGUse::Read;
+			return true;
 		}
-		return Result;
+		case ERDGParameterMemberKind::ColorAttachment:
+		case ERDGParameterMemberKind::ManagedColorAttachment:
+			return Visit.template operator()<
+				FRDGColorAttachmentParameter>([&](const auto& Value) {
+					Use.ResourceIndex = GetResourceIndex(Value.Texture);
+					Use.TextureRange = Value.Range;
+				});
+		case ERDGParameterMemberKind::DepthStencilAttachment:
+		case ERDGParameterMemberKind::ManagedDepthStencilAttachment:
+			return Visit.template operator()<
+				FRDGDepthStencilAttachmentParameter>([&](const auto& Value) {
+					Use.ResourceIndex = GetResourceIndex(Value.Texture);
+					Use.TextureRange = Value.Range;
+				});
+		case ERDGParameterMemberKind::ManagedTexture:
+			return Visit.template operator()<
+				FRDGManagedTextureParameter>([&](const auto& Value) {
+					Use.ResourceIndex = GetResourceIndex(Value.Texture);
+					Use.TextureRange = Value.Range;
+				});
+		case ERDGParameterMemberKind::Nested:
+		case ERDGParameterMemberKind::Opaque: break;
+		}
+		return false;
 	}
 
 	auto NormalizeRDGAttachment(ERHIAccess Access,
@@ -682,6 +632,15 @@ namespace Durin
 					static_cast<uint32>(Layout->Elements.size());
 				Layout->Leaves.push_back({&Member, MemberOffset,
 					FirstElementIndex, MemberPath, UniformPath});
+				if (!UniformPath.empty() && UniformPath.back().Member->NestedParameters->bResourceUniformBuffer
+					&& std::ranges::none_of(Layout->ResourceUniformLeaves, [&](uint32 Index) {
+						return Layout->Leaves[Index].UniformPath == UniformPath;
+					}))
+					Layout->ResourceUniformLeaves.push_back(LeafIndex);
+				if (Member.Kind == ERDGParameterMemberKind::TextureSRV || Member.Kind == ERDGParameterMemberKind::TextureUAV)
+					Layout->TextureViewCount += Member.ArraySize;
+				if (Member.Kind == ERDGParameterMemberKind::BufferSRV || Member.Kind == ERDGParameterMemberKind::BufferUAV)
+					Layout->BufferViewCount += Member.ArraySize;
 				for (uint32 ElementIndex = 0;
 					ElementIndex < Member.ArraySize; ++ElementIndex)
 				{
@@ -766,11 +725,9 @@ namespace Durin
 
 	FRDGRecordingScope::FRDGRecordingScope(
 		FRHICommandListBase& InCommands, const FRDGPassResources& InResources,
-		const FRDGParameterLayout* InLayout,
-		const void* InParameters, std::string_view InPassName,
+		const FRDGParameterStruct& InParameters, std::string_view InPassName,
 		ERDGPassType InPassType)
-		: Previous(GExecutingPass), Commands(InCommands), Resources(InResources), Layout(InLayout),
-		  Parameters(InParameters),
+		: Previous(GExecutingPass), Commands(InCommands), Resources(InResources), Parameters(InParameters),
 		  PassName(InPassName), PassType(InPassType)
 	{
 		Resources.ApplyStaticUniformBuffers(InCommands);
@@ -789,8 +746,7 @@ namespace Durin
 		return [Parent = ScopeToInherit, &Child, Record = std::move(Record)]() mutable {
 			if (Parent)
 			{
-				FRDGRecordingScope Scope(Child, Parent->Resources, Parent->Layout,
-					Parent->Parameters, Parent->PassName, Parent->PassType);
+				FRDGRecordingScope Scope(Child, Parent->Resources, Parent->Parameters, Parent->PassName, Parent->PassType);
 				Record(Child);
 			}
 			else
@@ -823,11 +779,10 @@ namespace Durin
 		const void* Data, const FRDGParametersMetadata* InMetadata) const
 		-> const FRDGParameterLayout&
 	{
-		requiref(Data == Parameters && Layout != nullptr
-			&& InMetadata == Layout->Metadata,
+		requiref(Data == Parameters.GetContents() && InMetadata == Parameters.GetMetadata(),
 			"Render graph pass '{}' attempted composed shader submission from a "
 			"copied or foreign parameter object.", PassName);
-		return *Layout;
+		return Parameters.GetLayout();
 	}
 
 	auto FRDGColorAttachmentBinding::GetAttachmentView() const -> FRDGAttachmentView

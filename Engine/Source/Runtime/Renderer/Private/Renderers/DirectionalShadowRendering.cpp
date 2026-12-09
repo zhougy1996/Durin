@@ -47,7 +47,7 @@ namespace Durin
 		const auto Query = TimingSink && ShouldSampleRHIGPUTiming() ? GDynamicRHI->RHICreateGPUTimingQuery() : FGPUTimingQueryRHIRef{};
 		FRDGPassHandle BeginTiming;
 		if (Query)
-			BeginTiming = Graph.AddPass("Scene.DirectionalShadow.BeginTiming", ERDGPassType::Graphics,
+			BeginTiming = Graph.AddPass(RDG_EVENT_NAME("Scene.DirectionalShadow.BeginTiming"), ERDGPassType::Graphics,
 				Graph.AllocParameters<FShadowTimestampParameters>(), [Query](FRHICommandListImmediate& Cmd) {
 					Cmd.BeginGPUTimingQuery(Query);
 				});
@@ -75,7 +75,7 @@ namespace Durin
 		}
 		auto Observation = Graph.AllocParameters<FShadowObservationParameters>();
 		Observation->Shadow = {Array, Layers};
-		const auto Pass = Graph.AddPass("Scene.DirectionalShadow.Observations", ERDGPassType::Graphics, Observation,
+		const auto Pass = Graph.AddPass(RDG_EVENT_NAME("Scene.DirectionalShadow.Observations"), ERDGPassType::Graphics, Observation,
 			[Counts, Count, Resolved, Query, TimingSink, &Telemetry = Inputs.Telemetry.View](FRHICommandListImmediate& Commands,
 				const FShadowObservationParameters& P) {
 				if (Query)

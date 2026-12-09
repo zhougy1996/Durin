@@ -727,7 +727,7 @@ namespace Durin
 		{
 			Parameters->CloudOutput = Graph.CreateUAV(SpatialTexture, {ERHITextureAspect::Color, 0, 1, 0, 1});
 			const std::array GroupCount{Draw.Counters.GroupCountX, Draw.Counters.GroupCountY, 1u};
-			(void)Graph.AddPass(VolumetricCloudSpatialPassName, ERDGPassType::Compute, Parameters,
+			(void)Graph.AddPass(RDG_EVENT_NAME(VolumetricCloudSpatialPassName), ERDGPassType::Compute, Parameters,
 				WithTimingAndStats([Payload = *State->ComputeResources, GroupCount, Bind, Params](FRHICommandListImmediate& Cmd) {
 					auto* Target = Params->CloudOutput->GetRHI()->GetTexture();
 					DispatchSpatial(Cmd, Payload, GroupCount, Bind);
@@ -739,7 +739,7 @@ namespace Durin
 		{
 			Parameters->RenderTargets[0] = {SpatialTexture, {ERHITextureAspect::Color, 0, 1, 0, 1},
 				ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
-			Graph.AddRasterPass(VolumetricCloudSpatialPassName, Parameters,
+			Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudSpatialPassName), Parameters,
 				WithTimingAndStats([Payload = *State->FragmentResources, Viewport = Draw.Viewport, &Geometry = FullscreenGeometry,
 					Bind, Params](FRHICommandListImmediate& Cmd) {
 					auto* Target = Params->RenderTargets[0].Texture->GetRHI();
@@ -917,7 +917,7 @@ namespace Durin
 		Parameters->PreviousCloud = Parameters->CurrentCloud;
 		if (Policy.IsFullResolution() || Policy.HistoryWeight <= 0.0f)
 		{
-			const auto Pass = Graph.AddPass(VolumetricCloudTemporalPassName, ERDGPassType::Graphics, Parameters,
+			const auto Pass = Graph.AddPass(RDG_EVENT_NAME(VolumetricCloudTemporalPassName), ERDGPassType::Graphics, Parameters,
 				[CommitHistory](FRHICommandListImmediate&) { CommitHistory(nullptr, false); });
 			Graph.MarkPassRoot(Pass, "cloud-view-history");
 			return {Spatial, ECloudHistoryStatus::Rejected};
@@ -942,7 +942,7 @@ namespace Durin
 		Parameters->RenderTargets[0] = {Candidate, Range, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
 		const auto* Params = &Parameters.Get();
 		const FSceneViewRect OutputRect{0, 0, Extent.Width, Extent.Height};
-		const auto Pass = Graph.AddRasterPass(VolumetricCloudTemporalPassName, Parameters,
+		const auto Pass = Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudTemporalPassName), Parameters,
 			[Params, Payload = *State->TemporalResources, &Geometry = FullscreenGeometry,
 			 OutputRect, Draw, CommitHistory, bAccepted, TimingSink = Telemetry ? GetVolumetricCloudTimingQuerySink() : nullptr](FRHICommandListImmediate& Commands) {
 				auto* Output = Params->RenderTargets[0].Texture->GetRHI();
@@ -998,7 +998,7 @@ namespace Durin
 
 		const auto* Params = &Parameters.Get();
 		const FSceneViewRect OutputRect{0, 0, static_cast<uint32>(CompositeTexture->Desc.Extent.x), static_cast<uint32>(CompositeTexture->Desc.Extent.y)};
-		Graph.AddRasterPass(VolumetricCloudCompositePassName, Parameters,
+		Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudCompositePassName), Parameters,
 			[Params, Uniform, Draw, &Geometry, OutputRect, RecordStats, TimingSink](
 				FRHICommandListImmediate& Commands) {
 				TScopedRendererGPUTimingQuery Timing(Commands, TimingSink);

@@ -463,7 +463,7 @@ namespace Durin
 			ClearUnusedGraphResources(P, Draw.ComputeShader);
 			const auto* Params = &P.Get();
 			const std::array<uint32, 3> GroupCount{Renderer.CalculateGroupCount(Width), Renderer.CalculateGroupCount(Height), 1};
-			const auto Pass = Graph.AddPass(ContactShadowVisibilityPassName, ERDGPassType::Compute, P,
+			const auto Pass = Graph.AddPass(RDG_EVENT_NAME(ContactShadowVisibilityPassName), ERDGPassType::Compute, P,
 				WithTimingAndStats([Draw, Params, GroupCount](FRHICommandListImmediate& Cmd) {
 					RendererPrivate::DispatchComputeShader(Cmd, Draw.PipelineInitializer, Draw.ComputeShader, *Params, GroupCount);
 				}));
@@ -479,7 +479,7 @@ namespace Durin
 			FRDGRasterPassOptions Options;
 			Options.ColorClearValues[0] = FClearValueBinding(1.0f, 1.0f, 1.0f, 1.0f);
 			const auto* Params = &P.Get();
-			Graph.AddRasterPass(ContactShadowVisibilityPassName, P,
+			Graph.AddRasterPass(RDG_EVENT_NAME(ContactShadowVisibilityPassName), P,
 				WithTimingAndStats([Draw, Params, &Geometry = Renderer.FullscreenGeometry, Rect = Inputs.View.ViewRect](FRHICommandListImmediate& Cmd) {
 					RendererPrivate::DrawScreenPass(Cmd, Geometry, Rect, Draw.PipelineInitializer,
 						[&] { SetShaderParameters(Cmd, Draw.FragmentShader, *Params); });

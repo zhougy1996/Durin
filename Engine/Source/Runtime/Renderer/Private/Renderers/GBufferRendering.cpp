@@ -163,8 +163,8 @@ namespace Durin
 		const bool bSplit = RendererPrivate::FMeshDrawRecordingPolicy{}.GetTaskCount(
 			static_cast<uint32>(MeshPass.GetMeshDrawCommands().size())) >= 2;
 		const auto GBufferPass = bSplit
-			? Graph.AddParallelRasterPass(GBufferPassName, Parameters, Record, Raster)
-			: Graph.AddRasterPass(GBufferPassName, Parameters, [Record](FRHICommandListImmediate& List, const FGBufferPassParameters& P) {
+			? Graph.AddParallelRasterPass(RDG_EVENT_NAME(GBufferPassName), Parameters, Record, Raster)
+			: Graph.AddRasterPass(RDG_EVENT_NAME(GBufferPassName), Parameters, [Record](FRHICommandListImmediate& List, const FGBufferPassParameters& P) {
 				Record(List, P, {});
 			}, Raster);
 		if (bHasGPUCandidates && bObserveVisibility)
@@ -185,7 +185,7 @@ namespace Durin
 			Reads->SceneColor = {Inputs.SceneTextures.Color, ColorRange};
 			Reads->Depth = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
 			if (GBuffer.ModelData) Reads->ModelData = {GBuffer.ModelData, ColorRange};
-			const auto Pass = Graph.AddPass("Scene.CaptureGBuffer", ERDGPassType::Graphics, Reads,
+			const auto Pass = Graph.AddPass(RDG_EVENT_NAME("Scene.CaptureGBuffer"), ERDGPassType::Graphics, Reads,
 				[Capture, CaptureModelData](FRHICommandListImmediate& Commands, const FGBufferCaptureParameters& P) {
 					if (Capture) Capture(Commands, P.Colors[0].Texture->GetRHI(), P.Colors[1].Texture->GetRHI(),
 						P.Colors[2].Texture->GetRHI(), P.SceneColor.Texture->GetRHI(), P.Depth.Texture->GetRHI());

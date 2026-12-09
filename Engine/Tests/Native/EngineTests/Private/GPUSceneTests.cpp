@@ -7,6 +7,7 @@
 #include "Renderers/MeshRendererShared.h"
 #include "Renderers/RendererResourceDiagnostics.h"
 #include "../../RDGTestAccess.h"
+#include "../../RDGTestParameters.h"
 #include "SceneInfo.h"
 #include "SceneTestAccess.h"
 #include "Renderers/GPUSceneRendering.h"
@@ -1027,6 +1028,7 @@ namespace
         ExpectedRasterOperations = {"Begin", "Viewport", "Scissor", "Viewport", "Scissor", "End"};
         EnqueueRenderCommand("SharedGraphUniformBuffers", [&](FRHICommandListImmediate& Commands) {
             FRDGBuilder Graph;
+            Graph.BeginCapture();
             Graph.Configure({.bEnablePassCulling = true});
             auto Buffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("InstanceData", 128, 4, EBufferUsageFlags::StructuredBuffer));
             const auto Resource = Graph.RegisterExternalBuffer(Buffer, "InstanceData", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
@@ -1308,7 +1310,7 @@ namespace
             EXPECT_FALSE(CPUOnly.QueueDrawRDGIndirectArgsReadback(Graph, {}, {}, 64, Expected, {}, [] { return true; }));
             auto Buffer = MakeRefCount<FSceneBuffer>(FRHIBufferCreateDesc::Create("StatsArgs", sizeof(Expected), 4, EBufferUsageFlags::SourceCopy));
             const auto Handle = Graph.RegisterExternalBuffer(Buffer, "StatsArgs", ERHIAccess::TransferRead, ERHIAccess::TransferRead);
-            const auto Producer = FRDGBuilderTestAccessor::AddPass(Graph, "DrawProducer", ERDGPassType::Copy,
+            const auto Producer = RDGTest::AddPass(Graph, "DrawProducer", ERDGPassType::Copy, RDGTest::FEmpty{},
                 [&](FRHICommandListImmediate&) { bDrawRecorded = true; });
             std::shared_ptr<const FGPUCullingVisibilityQuery> Query;
             {
@@ -1711,6 +1713,7 @@ namespace
             RHI.EnableIndependentComputeForCompilation();
             {
                 FRDGBuilder Rejected; Rejected.Configure({.bEnableAsyncCompute = true});
+                Rejected.BeginCapture();
                 const auto Params = Second->BuildRenderingCommands(Rejected, Executor.GetImmediateCommandList(), SecondTelemetry, true, false, EGPUCullingFailure::CommandAdmission);
                 auto Reads = Rejected.AllocParameters<FInstanceCullingDrawParams>();
                 Reads->InstanceIds = Params.InstanceIds;

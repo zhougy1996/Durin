@@ -15,11 +15,28 @@ plan aliasing. Recorders borrow the same declaration lists for view preparation
 and access checks. A view grants access to its declared range and leaves direct
 parent access subject to a separate declaration.
 
-The original uses retain each field's exact range. Compile partitions buffer
-intervals across passes for dependency and transition tracking. Compatible
-unmanaged reads can share access without pairwise overlap checks. Debug and
+The layout defines field order for setup and explicit capture. Dependency
+analysis and barrier planning traverse the same merged texture, buffer and
+token states in first-use order within each category.
+Readback checks enumerate buffer
+parameters only. Raster attachment indices address the immutable layout.
+Export requests retain the final
+access and publication slot until compile constructs the terminal pass.
+
+An authored pass stores its inline callback and any copied name in one graph
+arena allocation. Its resource arrays use the graph allocator and reserve by
+parameter category before validation. Several fields can refer to one state,
+and unbound fields leave capacity unused. The export node reserves its arrays
+separately at compile time from the number of requested textures and buffers.
+
+Pass setup keeps a uniform texture range inline. On the first distinct
+range it expands the inline access into pass-local cells. A texture-relative
+index maps overlapping fields to the same cell. All buffer fields for a
+resource contribute to one access mask, including indirect arguments.
+Dependency and transition traversal visit each buffer once per pass.
+Compatible unmanaged reads can share access without pairwise overlap checks. Debug and
 Release check overlaps for writes, managed transitions and incompatible texture
-layouts. Manual test declarations refresh the resource lists when a use is added.
+layouts.
 
 After retention and lifetime collection, `RDG.BuildExecutionPlan` runs three
 synchronous stages in order. `RDG.PrepareBarriers` collects transitions, assigns
@@ -43,7 +60,7 @@ backward declaration must move the producer before the consumer, with resource
 versions and callback capture lifetimes reviewed. Explicit edges cannot repair
 a resource read declared before its producer.
 
-Each tracked texture subresource or buffer interval carries a produced-value version.
+Each tracked texture subresource or whole buffer carries a produced-value version.
 Value edges connect a producer to readers and read/write consumers; explicit edges also participate
 in reachability. A separate minimal execution frontier preserves required RAW,
 WAR, and WAW order without making overwritten values reachable. A discard
@@ -68,7 +85,7 @@ also points forward;
 compilation performs no reordering. A same-range overwrite chain therefore
 produces linear rather than all-pairs dependencies.
 
-Compilation checks producer coverage and graph-wide limits before recording.
+Compilation checks resource producers and graph-wide limits before recording.
 
 Logical tokens express compatibility-only ordering edges without transitions
 or backend state. Declare GPU-produced data with texture or buffer ranges. When a callback needs a CPU result from another recording task, use `AddPassDependency(Producer, Consumer)` and keep the captured result alive through recording.
@@ -79,9 +96,9 @@ Reading an import alone does not retain the reader. Writes to graph-created
 resources follow the existing value dependencies, including terminal extraction.
 Side effects outside declared resources, such as readback or timestamps, use explicit roots. Compilation retains each root and its complete reverse
 Value/Explicit predecessor closure; Execution edges do not propagate retention.
-Other passes are reported as unreachable. Declaration validation for the active build precedes culling. Resource-use indexing stores one contiguous use-pointer array and a prefix-offset
-table, preserving declaration order within each resource. Explicit inspection
-reuses the same index builder. Predecessor slices use contiguous pass indices
+Other passes are reported as unreachable. Declaration validation for the active
+build precedes culling. Dependency and barrier traversal reuse resolved states
+without lowering fields again. Predecessor slices use contiguous pass indices
 and prefix offsets, built once from finalized edges, including any
 Execution-to-retaining upgrades. Each pass is marked before enqueueing and
 expanded at most once. Ordering costs O(P); retention indexing and traversal
@@ -105,11 +122,50 @@ The rule is local to a pass and does not erase another pass's dependencies.
 
 ## Transition and Execution Contract
 
+Each graph resource owns the first index and count of its tracking cells.
+`FRDGTextureSubresourceLayout` stores mips contiguously within each array
+slice and plane. The local index is
+`MipIndex + NumMips * (ArraySlice + NumArraySlices * PlaneSlice)`.
+Durin's RHI already includes cube faces in the array size. `GetSubresource`
+returns the logical coordinates and `GetSubresourceRange` converts the plane
+back to an RHI aspect. Dependency and access histories use the resource's
+first index plus the local index.
+
+Barrier planning visits layers within each mip so adjacent layers can be
+compacted first, followed by adjacent mips. The same order applies to mixed
+ranges, explicit capture and final transitions. A partial selection uses
+its own mip count for compact pass slots and the texture's full mip count
+for resource indices.
+
+The tracking layout borrows graph resources and assigns one cell per buffer
+or token and one per texture subresource. Compilation checks the subresource
+budget before allocating graph-wide histories. Only mixed texture accesses
+need pass-local cell arrays during declaration.
+
+After culling, the forward scheduling loop merges accesses while collecting
+resource lifetimes. Each tracking cell can share a read mask across passes
+on the same queue, including passes separated by unrelated work. Texture
+shader reads share one layout.
+Buffers can combine shader, uniform, vertex, index and indirect reads. Writes,
+discards, managed transitions, export requests, queue changes and unsupported
+access combinations end the chain for that cell.
+
+The first retained use initializes the graph resource's active merge state.
+A single-cell resource holds one pointer inline. Multi-cell textures use a graph-owned
+array indexed relative to the texture. Tokens and culled resources need no merge storage.
+
+Each pass resource stores one inline `FMergeState` or a compact array in
+selection order. Mixed ranges visit each resolved cell once, even when
+several fields overlap. Compatible readers point directly to the first
+reader's state. Its access mask accumulates the union for barrier planning.
+The first reader transitions to that union when needed. The next write or
+final transition uses the union as its source. Dependency analysis and
+captured field accesses retain the original declarations. Capture replays
+the same merged states as the executable barrier planner.
+
 Each compiled pass owns the buffer and texture transition batches that precede
-its callback. Textures track each aspect, mip and array layer. Buffers normally
-use one tracking cell. A buffer used for indirect arguments is split at the
-start and end of every declared range on that buffer. A
-discard producer
+its callback. Textures track each aspect, mip and array layer. Every buffer
+uses one tracking cell. A full discard producer
 sets `bDiscardContents` and preserves the prior compiled access, including
 after a `DontCare` store. Content validity and value reachability are separate
 from execution dependencies and access state. Only a logical resource's first
@@ -117,9 +173,9 @@ use carries the compatibility `Discard` wildcard so the backend can recover
 the physical allocation's prior accesses on pool reuse. Final transition batches restore each used imported
 or explicitly finalized texture subresource or buffer used by retained passes.
 Unused texture subresources receive no final transition. Partial buffer discards
-preserve surrounding contents. Ordinary buffer barriers cover the allocation.
-Indirect argument barriers and queue handoffs cover their tracked intervals.
-A buffer can therefore be a storage shader output across its full extent and an
+preserve surrounding contents. Buffer barriers and queue handoffs cover the
+entire allocation, including indirect arguments. A buffer can still be a
+storage shader output across its full extent and an
 indirect command input for just one record. The two pass declarations retain
 their own byte ranges, access masks and diagnostic identities.
 
@@ -258,17 +314,17 @@ the attachment is cleared or discarded, and continues state tracking from the
 render pass's declared final access. The render pass still owns its internal
 attachment transitions.
 
-Compilation and lazy diagnostics share one traversal for range-state advancement
+Compilation and explicit capture share the traversal code for range-state advancement
 and transition events, including final boundaries. `FRDGTransitionCapture::Kind`
 distinguishes `RHIBarrier` events from `PassManaged` events owned by the pass body.
 Only actual RHI barriers enter executable batches and transition budgets; a
 same-state read does not gain an artificial entry barrier in Capture. Managed
 exit events retain the declared entry/result pair even when the accesses match.
-Detailed range uses and event arrays are materialized only on explicit inspection;
-compilation reuses its existing layout without retaining diagnostic history.
+Only graphs that called `BeginCapture()` collect detailed range uses and events
+during compilation. The capture traversal reuses the compiler's tracking layout.
 The layout is read-only to both phases. Dependency producer/reader state is
 local to dependency analysis; barrier traversal starts with fresh access state.
-Version counters belong only to lazy diagnostics. Texture uses are reported per
+Version counters belong only to explicit capture. Texture uses are reported per
 subresource; buffer uses retain declared byte ranges with resource-wide versions.
 
 ## Execution Plan and Queue Policy

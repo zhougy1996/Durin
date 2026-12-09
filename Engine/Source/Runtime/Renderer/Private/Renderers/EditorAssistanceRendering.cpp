@@ -17,7 +17,7 @@ namespace Durin
 			.Texture = Inputs.SceneDepth,
 			.Range = {ERHITextureAspect::Depth, 0, 1, 0, 1},
 			.Access = ERHIAccess::DepthStencilRead};
-		Graph.AddRasterPass(EditorAssistancePassName, Parameters,
+		Graph.AddRasterPass(RDG_EVENT_NAME(EditorAssistancePassName), Parameters,
 			[&Renderer = Inputs.Renderer, &View = Inputs.View, &Prepared = Inputs.Prepared](FRHICommandListImmediate& Commands) {
 				Renderer.Draw_RenderThread(Commands, View, Prepared);
 			});

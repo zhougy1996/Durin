@@ -1360,7 +1360,7 @@ namespace Durin::VulkanRHI
 		ERHIAccess Tracked = ERHIAccess::None;
 		checkf(Buffer->GetStateTracker().Validate(Offset,
 			sizeof(FRHIDispatchIndirectArguments),
-			ERHIAccess::IndirectArgumentRead, Tracked),
+			ERHIAccess::IndirectArgumentRead, Tracked, EVulkanAccessCheck::Binding),
 			"Indirect dispatch record is not in IndirectArgumentRead access.");
 		PendingComputeState->DispatchIndirect(*this, Buffer->GetHandle(), Offset);
 	}
@@ -1412,7 +1412,7 @@ namespace Durin::VulkanRHI
 			ERHIAccess Tracked = ERHIAccess::None;
 			checkf(VulkanBuffer->GetStateTracker().Validate(ValidationOffset,
 				ValidationSize,
-				ERHIAccess::VertexBufferRead, Tracked),
+				ERHIAccess::VertexBufferRead, Tracked, EVulkanAccessCheck::Binding),
 				"Draw vertex stream {} range [{}, {}) is not in VertexBufferRead access.",
 				Element.StreamIndex, ValidationOffset,
 				ValidationOffset + ValidationSize);
@@ -1458,7 +1458,7 @@ namespace Durin::VulkanRHI
 			checkf(VulkanIndexBuffer->GetStateTracker().Validate(
 				IndexValidationOffset,
 				IndexValidationSize,
-				ERHIAccess::IndexBufferRead, Tracked),
+				ERHIAccess::IndexBufferRead, Tracked, EVulkanAccessCheck::Binding),
 				"Indexed draw range [{}, {}) is not in IndexBufferRead access.",
 				IndexValidationOffset, IndexValidationOffset + IndexValidationSize);
 		}
@@ -1482,7 +1482,7 @@ namespace Durin::VulkanRHI
 		ERHIAccess Tracked = ERHIAccess::None;
 		checkf(Buffer->GetStateTracker().Validate(Offset,
 			sizeof(FRHIDrawIndirectArguments),
-			ERHIAccess::IndirectArgumentRead, Tracked),
+			ERHIAccess::IndirectArgumentRead, Tracked, EVulkanAccessCheck::Binding),
 			"Indirect draw record is not in IndirectArgumentRead access.");
 		PendingGfxState->PrepareForDraw(*this);
 		{
@@ -1503,7 +1503,7 @@ namespace Durin::VulkanRHI
 		ERHIAccess Tracked = ERHIAccess::None;
 		checkf(Buffer->GetStateTracker().Validate(Offset,
 			sizeof(FRHIDrawIndexedIndirectArguments),
-			ERHIAccess::IndirectArgumentRead, Tracked),
+			ERHIAccess::IndirectArgumentRead, Tracked, EVulkanAccessCheck::Binding),
 			"Indexed indirect draw record is not in IndirectArgumentRead access.");
 		PendingGfxState->PrepareForDraw(*this);
 		{

@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-#include "../../RDGTestAccess.h"
+#include "../../RDGTestParameters.h"
 #include "RDG/RDG.h"
 
 namespace Durin
@@ -15,10 +15,8 @@ namespace Durin
 		const auto Work = Builder.CreateBuffer({.Buffer = Buffer->GetDesc()}, "Fixture");
 		for (uint32 Index = 0; Index < 128; ++Index)
 		{
-			const auto Pass = FRDGBuilderTestAccessor::AddPass(Builder,
-				"Pass" + std::to_string(Index), ERDGPassType::Compute);
-			FRDGBuilderTestAccessor::UseBuffer(Builder, Pass, Work, 0, 512,
-				ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, Index == 0);
+			RDGTest::AddPass(Builder, "Pass" + std::to_string(Index), ERDGPassType::Compute,
+				RDGTest::FBuffer{{Work, 0, 512, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, Index == 0}});
 		}
 	}
 }

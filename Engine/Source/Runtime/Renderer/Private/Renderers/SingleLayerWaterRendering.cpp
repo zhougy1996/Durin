@@ -292,7 +292,7 @@ namespace Durin
 		Depth->InstanceCulling = InstanceCulling;
 		Depth->RenderTargets.DepthStencil = {Base.Depth, DepthRange};
 		Depth->RenderTargets[0] = {Coverage, ColorRange, ERHIRenderTargetLoadAction::Clear};
-		(void)Graph.AddRasterPass("Water.NearestDepth", Depth,
+		(void)Graph.AddRasterPass(RDG_EVENT_NAME("Water.NearestDepth"), Depth,
 			[&View, &DepthDraws](FRHICommandListImmediate& Commands, const FWaterDepthParameters& P) {
 				SetWaterViewRect(Commands, View);
 				FMeshDrawCommandStateCache Cache;
@@ -317,7 +317,7 @@ namespace Durin
 		Shading->RenderTargets[0] = {Base.Color.Texture, ColorRange};
 		Shading->RenderTargets[1] = {NormalRoughness, ColorRange, ERHIRenderTargetLoadAction::Clear};
 		Shading->RenderTargets[2] = {SpecularF0, ColorRange, ERHIRenderTargetLoadAction::Clear};
-		(void)Graph.AddRasterPass("Water.Shading", Shading,
+		(void)Graph.AddRasterPass(RDG_EVENT_NAME("Water.Shading"), Shading,
 			[&View, &Draws, WaterView](FRHICommandListImmediate& Commands, const FWaterShadingParameters& P) {
 				SetWaterViewRect(Commands, View);
 				if (WaterView.Buffer) DrawWaterSurfaces(Commands, Draws, P.WaterScene, WaterView, P.InstanceCulling);

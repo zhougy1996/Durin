@@ -433,7 +433,7 @@ namespace Durin
 			Parameters->CloudVisibilityOutput = Graph.CreateUAV(Output, CloudShadowColorRange);
 			const auto* Params = &Parameters.Get();
 			const std::array<uint32, 3> GroupCount{CalculateGroupCount(Width), CalculateGroupCount(Height), 1};
-			Graph.AddPass(VolumetricCloudShadowPassName, ERDGPassType::Compute, Parameters,
+			Graph.AddPass(RDG_EVENT_NAME(VolumetricCloudShadowPassName), ERDGPassType::Compute, Parameters,
 				WithTimingAndStats([Params, GroupCount, Draw = *State->ComputeResources](FRHICommandListImmediate& Cmd) {
 					auto* Visibility = Params->CloudVisibilityOutput->GetParentRHI();
 					require(Visibility);
@@ -450,7 +450,7 @@ namespace Durin
 			const auto Rect = Inputs.Draw.View->ViewRect;
 			FRDGRasterPassOptions Options;
 			Options.ColorClearValues[0] = FClearValueBinding(1.f, 1.f, 1.f, 1.f);
-			Graph.AddRasterPass(VolumetricCloudShadowPassName, Parameters,
+			Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudShadowPassName), Parameters,
 				WithTimingAndStats([Params, Rect, &Geometry = FullscreenGeometry, Draw = *State->FragmentResources](FRHICommandListImmediate& Cmd) {
 					auto* Visibility = Params->RenderTargets[0].Texture->GetRHI();
 					require(Visibility);

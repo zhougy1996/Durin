@@ -176,6 +176,9 @@ namespace Durin
 		bool bFiltered);
 	using FSceneRenderGraphCaptureSink = void (*)(
 		const FRDGCapture& Capture);
+	// CPU observations must not opt the graph into detailed capture.
+	using FSceneGraphStatisticsSink = void (*)(const FRDGStatistics& Statistics, uint32 SubmissionBatches);
+	RENDERER_API void SetSceneGraphStatisticsSink(FSceneGraphStatisticsSink Sink);
 	using FSceneGraphAuthoringTimingSink = void (*)(uint64 Nanoseconds);
 	RENDERER_API auto SetSceneGraphAuthoringTimingSink(FSceneGraphAuthoringTimingSink Sink) -> void;
 	auto GetSceneGraphAuthoringTimingSink() -> FSceneGraphAuthoringTimingSink;
@@ -249,7 +252,8 @@ namespace Durin
 		-> FDeferredDirectionalCaptureSink;
 	auto GetGroundTruthAmbientOcclusionCaptureSink()
 		-> FGroundTruthAmbientOcclusionCaptureSink;
-	RENDERER_API auto PublishSceneRenderGraphCapture(
+	auto HasSceneRenderGraphCaptureSink() -> bool;
+	RENDERER_API auto PublishSceneRenderGraphDiagnostics(
 		const FRDGBuilder& Graph,
 		FRDGCapture* OutCapture = nullptr) -> void;
 }

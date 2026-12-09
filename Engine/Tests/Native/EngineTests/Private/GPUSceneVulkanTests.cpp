@@ -45,6 +45,7 @@ namespace Durin
 			FRendererResourceCoordinator Coordinator;
 			FRendererRDGAllocator Allocator(Coordinator);
 			FRDGBuilder Graph;
+			Graph.BeginCapture();
 			Graph.Configure({.bEnablePassCulling = true});
 			std::array<uint8, 32> Input{}, Expected;
 			for (uint8 I = 0; I < Input.size(); ++I) Input[I] = I;

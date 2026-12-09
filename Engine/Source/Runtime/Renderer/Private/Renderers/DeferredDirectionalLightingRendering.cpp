@@ -130,7 +130,7 @@ namespace Durin
 		FRDGRasterPassOptions Raster;
 		Raster.ColorClearValues[0] = FClearValueBinding(Clear.r, Clear.g, Clear.b, Clear.a);
 		const auto* Params = &Parameters.Get();
-		const auto IsolatedPass = Graph.AddRasterPass(DeferredDirectionalLightingPassName, Parameters,
+		const auto IsolatedPass = Graph.AddRasterPass(RDG_EVENT_NAME(DeferredDirectionalLightingPassName), Parameters,
 			[Draw = std::move(Draw), &Renderer = Inputs.Renderer, &Telemetry, OutputBytes = FDeferredDirectionalLightingRenderer::CalculateTargetBytes(Width, Height), Params,
 			 bDebug = Options.DeferredDirectionalDebugMode != EDeferredDirectionalDebugMode::Disabled](
 				FRHICommandListImmediate& Cmd) {
@@ -148,7 +148,7 @@ namespace Durin
 			auto Reads = Graph.AllocParameters<FDeferredLightingCaptureParameters>();
 			Reads->Color = {Target, ColorRange};
 			const auto* CaptureParams = &Reads.Get();
-			const auto Pass = Graph.AddPass("Scene.CaptureDeferredDirectionalLighting", ERDGPassType::Graphics, Reads,
+			const auto Pass = Graph.AddPass(RDG_EVENT_NAME("Scene.CaptureDeferredDirectionalLighting"), ERDGPassType::Graphics, Reads,
 				[Capture, CaptureParams](FRHICommandListImmediate& Cmd) { Capture(Cmd, CaptureParams->Color.Texture->GetRHI()); });
 			Graph.MarkPassRoot(Pass, "Isolated lighting capture");
 		}

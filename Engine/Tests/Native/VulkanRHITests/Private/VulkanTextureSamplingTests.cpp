@@ -2269,6 +2269,7 @@ namespace Durin
 					ASSERT_TRUE(ReadView && WriteView);
 					const auto Output = MakeTarget("RasterOutput", true);
 					FRDGBuilder Graph;
+					Graph.BeginCapture();
 					const auto Color = Graph.RegisterExternalTexture(Output, "Output", ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead);
 					const auto Sampled = Graph.RegisterExternalTexture(Input, "Input", bWriteInput ? ERHIAccess::Discard
 						: ERHIAccess::GraphicsShaderReadWrite, ERHIAccess::GraphicsShaderRead);

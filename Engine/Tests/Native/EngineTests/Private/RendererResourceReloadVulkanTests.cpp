@@ -184,6 +184,7 @@ float4 FragmentMain() : SV_Target
 				FRendererRDGAllocator Allocator(Coordinator);
 				auto Record = [&] {
 					FRDGBuilder Graph;
+					Graph.BeginCapture();
 					Graph.Configure({.bEnableAsyncCompute = true});
 					const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(64, 4, EBufferUsageFlags::UnorderedAccess)}, "Pooled");
 					auto Params = Graph.AllocParameters<FPoolWriteParameters>();

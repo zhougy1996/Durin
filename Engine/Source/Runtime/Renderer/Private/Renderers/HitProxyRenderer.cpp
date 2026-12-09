@@ -351,7 +351,7 @@ namespace Durin
 		FRDGRasterPassOptions Raster;
 		Raster.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 0.f);
 		Raster.DepthStencilClearValue = FClearValueBinding(View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.f : 1.f, 0u);
-		Graph.AddRasterPass("HitProxies", Pass,
+		Graph.AddRasterPass(RDG_EVENT_NAME("HitProxies"), Pass,
 			[Params = &Pass.Get(), &View, &Draws, &bReady, &OverlayPipelines, &OverlayOrder,
 			 &Request, &OverlayIds, &OverlayFragment](FRHICommandListImmediate& Cmd) {
 				Cmd.SetViewport(float(View.ViewRect.X), float(View.ViewRect.Y), 0.f, float(View.ViewRect.X + View.ViewRect.Width), float(View.ViewRect.Y + View.ViewRect.Height), 1.f);

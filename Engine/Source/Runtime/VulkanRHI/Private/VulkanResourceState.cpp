@@ -10,6 +10,13 @@ namespace Durin::VulkanRHI
 			| ERHIAccess::TransferRead | ERHIAccess::HostRead
 			| ERHIAccess::IndirectArgumentRead;
 
+		auto MatchesAccess(ERHIAccess Tracked, ERHIAccess Expected, EVulkanAccessCheck Mode, ERHIAccess AllowedReads) -> bool
+		{
+			if (Tracked == Expected) return true;
+			return Mode == EVulkanAccessCheck::Binding && Expected != ERHIAccess::None
+				&& EnumHasAllFlags(AllowedReads, Tracked) && EnumHasAllFlags(Tracked, Expected);
+		}
+
 		auto MergeSource(FVulkanResourceStateMapping& Result, ERHIAccess Access) -> void
 		{
 			const auto Source = MapVulkanResourceState(Access);
@@ -287,7 +294,7 @@ namespace Durin::VulkanRHI
 	}
 
 	auto FVulkanBufferStateTracker::Validate(uint64 Offset, uint64 Size,
-		ERHIAccess Expected, ERHIAccess& OutTracked) const -> bool
+		ERHIAccess Expected, ERHIAccess& OutTracked, EVulkanAccessCheck Mode) const -> bool
 	{
 		if (Ownership.IsReleased(Offset, Size)) return false;
 		bool bFound = false;
@@ -295,7 +302,7 @@ namespace Durin::VulkanRHI
 		{
 			if (Interval.Offset >= Offset + Size || Offset >= Interval.Offset + Interval.Size) continue;
 			if (!bFound) { OutTracked = Interval.Access; bFound = true; }
-			if (Expected != ERHIAccess::Discard && Interval.Access != Expected) return false;
+			if (Expected != ERHIAccess::Discard && !MatchesAccess(Interval.Access, Expected, Mode, ReadMask)) return false;
 		}
 		return bFound;
 	}
@@ -352,7 +359,7 @@ namespace Durin::VulkanRHI
 	}
 
 	auto FVulkanTextureStateTracker::Validate(const FRHITextureSubresourceRange& Range,
-		ERHIAccess Expected, ERHIAccess& OutTracked) const -> bool
+		ERHIAccess Expected, ERHIAccess& OutTracked, EVulkanAccessCheck Mode) const -> bool
 	{
 		bool bFound = false;
 		bool bValid = true;
@@ -363,7 +370,9 @@ namespace Durin::VulkanRHI
 					const ERHIAccess Tracked = Get(Aspect, Mip, Layer);
 					if (Ownership.IsReleased(GetIndex(Aspect, Mip, Layer), 1)) bValid = false;
 					if (!bFound) { OutTracked = Tracked; bFound = true; }
-					if (Expected != ERHIAccess::Discard && Expected != ERHIAccess::Tracked && Tracked != Expected) bValid = false;
+					if (Expected != ERHIAccess::Discard && Expected != ERHIAccess::Tracked
+						&& !MatchesAccess(Tracked, Expected, Mode, ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead))
+						bValid = false;
 				}
 		});
 		return bFound && bValid;
@@ -457,7 +466,7 @@ namespace Durin::VulkanRHI
 		ERHIBindingType BindingType, ERHIAccess& OutTracked) -> bool
 	{
 		if (BindingType == ERHIBindingType::Texture)
-			return Tracker.Validate(Range, ERHIAccess::GraphicsShaderRead, OutTracked);
+			return Tracker.Validate(Range, ERHIAccess::GraphicsShaderRead, OutTracked, EVulkanAccessCheck::Binding);
 		if (BindingType == ERHIBindingType::StorageImage)
 			return Tracker.Validate(Range, ERHIAccess::GraphicsShaderReadWrite, OutTracked);
 		return false;

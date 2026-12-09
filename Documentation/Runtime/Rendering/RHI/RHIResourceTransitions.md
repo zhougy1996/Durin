@@ -135,6 +135,13 @@ texture initialization and upload, readback, render-pass entry and exit, and
 swapchain acquire and presentation all validate or update these same trackers.
 There is no parallel layout-only authority.
 
+Barrier source checks compare the complete tracked mask, subject to the
+documented wildcards. When a binding consumes a merged read-only state,
+each selected buffer interval or texture subresource must include the
+requested read bits. A sampled image can combine graphics and compute
+shader reads. Write bindings still require an exact state, and released
+queue ownership prevents use even if the access mask matches.
+
 The backend maps portable access through one pure mapping to Vulkan stage,
 access, and image-layout values. If the immutable startup capability
 `bSupportsSynchronization2` is true, replay emits synchronization2 barriers;

@@ -24,6 +24,7 @@ namespace Durin
 		std::atomic<FDeferredDirectionalCaptureSink> GDeferredDirectionalCaptureSink = nullptr;
 		std::atomic<FGroundTruthAmbientOcclusionCaptureSink> GGroundTruthAmbientOcclusionCaptureSink = nullptr;
 		std::atomic<FSceneRenderGraphCaptureSink> GSceneRenderGraphCaptureSink = nullptr;
+		std::atomic<FSceneGraphStatisticsSink> GSceneGraphStatisticsSink = nullptr;
 		std::atomic<FSceneGraphAuthoringTimingSink> GSceneGraphAuthoringTimingSink = nullptr;
 	}
 
@@ -173,6 +174,11 @@ namespace Durin
 		GSceneRenderGraphCaptureSink.store(Sink, std::memory_order_release);
 	}
 
+	void SetSceneGraphStatisticsSink(FSceneGraphStatisticsSink Sink)
+	{
+		GSceneGraphStatisticsSink.store(Sink, std::memory_order_release);
+	}
+
 	auto SetSceneGraphAuthoringTimingSink(FSceneGraphAuthoringTimingSink Sink) -> void
 	{
 		GSceneGraphAuthoringTimingSink.store(Sink, std::memory_order_release);
@@ -182,12 +188,19 @@ namespace Durin
 		return GSceneGraphAuthoringTimingSink.load(std::memory_order_acquire);
 	}
 
-	auto PublishSceneRenderGraphCapture(
+	auto HasSceneRenderGraphCaptureSink() -> bool
+	{
+		return GSceneRenderGraphCaptureSink.load(std::memory_order_acquire) != nullptr;
+	}
+
+	auto PublishSceneRenderGraphDiagnostics(
 		const FRDGBuilder& Graph, FRDGCapture* OutCapture) -> void
 	{
+		if (const auto Statistics = GSceneGraphStatisticsSink.load(std::memory_order_acquire))
+			Statistics(Graph.GetStatistics(), static_cast<uint32>(Graph.GetExecutionPlan().Batches.size()));
 		const auto Sink =
 			GSceneRenderGraphCaptureSink.load(std::memory_order_acquire);
-		if (Sink == nullptr && OutCapture == nullptr) return;
+		if (!Graph.IsCaptureEnabled() || (Sink == nullptr && OutCapture == nullptr)) return;
 		FRDGCapture Capture = Graph.Capture();
 		if (Sink != nullptr) Sink(Capture);
 		if (OutCapture != nullptr) *OutCapture = std::move(Capture);

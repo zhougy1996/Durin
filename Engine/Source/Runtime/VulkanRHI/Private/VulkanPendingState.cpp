@@ -335,7 +335,7 @@ namespace Durin::VulkanRHI
 				checkf(Offset <= Buffer->GetSize() && Range.Size <= Buffer->GetSize() - Offset,
 					"Compute buffer descriptor range exceeds its buffer.");
 				checkf(Buffer->GetStateTracker().Validate(Offset,
-					Range.Size, Expected, Tracked),
+					Range.Size, Expected, Tracked, EVulkanAccessCheck::Binding),
 					"Compute buffer descriptor binding state mismatch.");
 				if (Resource.Type == ERHIBindingType::UniformBufferDynamic)
 					DynamicOffsets.push_back(Resource.Offset);
@@ -349,7 +349,7 @@ namespace Durin::VulkanRHI
 					? ERHIAccess::ComputeShaderRead : ERHIAccess::ComputeShaderReadWrite;
 				ERHIAccess Tracked = ERHIAccess::None;
 				checkf(Texture->GetStateTracker().Validate(
-					Image.Desc.Range, Expected, Tracked),
+					Image.Desc.Range, Expected, Tracked, EVulkanAccessCheck::Binding),
 					"Compute image descriptor binding state mismatch.");
 			}
 		}

@@ -325,6 +325,7 @@ namespace Durin
 		const uint64 DrawsBefore = Commands.GetNumRecordedDrawCommands();
 		FHistoryCandidates Histories;
 		FRDGBuilder Graph;
+		if (Family.bCaptureGraph || HasSceneRenderGraphCaptureSink()) Graph.BeginCapture();
 		const auto Initialized = InitViews(Graph, Commands, Result, Histories);
 		Result.Result = Initialized;
 		if (Initialized == ERenderViewResult::Success)
@@ -546,7 +547,7 @@ namespace Durin
 		// Hand its closed prefix to RHI before later view/UI work is recorded.
 		if (CommandList.IsRHIThreadEnabled() && CommandList.CanDispatchToRHIThread())
 			CommandList.DispatchToRHIThread();
-		PublishSceneRenderGraphCapture(
+		PublishSceneRenderGraphDiagnostics(
 			Graph, OutRenderGraphCapture);
 	}
 } // namespace Durin
