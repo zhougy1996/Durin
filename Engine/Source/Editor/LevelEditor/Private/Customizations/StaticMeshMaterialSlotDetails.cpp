@@ -12,6 +12,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Misc/AssertionMacros.h"
 #include "MonaImGui.h"
+#include "PropertyEditor/PropertyHandle.h"
 #include "StaticMesh/StaticMesh.h"
 
 namespace Durin::LevelEditor
@@ -65,7 +66,7 @@ namespace Durin::LevelEditor
 			static auto AddRows(IDetailLayoutBuilder& Builder, DStaticMeshComponent* Component, std::string_view Category) -> void
 			{
 				if (!Component) return;
-				if (FProperty* Property = Component->GetClass()->FindPropertyByName("OverrideMaterials")) Builder.HideProperty(Property);
+				Builder.HideProperty(PropertyEditor::MakePropertyHandle(*Component, "OverrideMaterials"));
 
 				auto SearchKeywords = [Component] {
 					const FStaticMeshMaterialSlotDetailsModel Model(Component);

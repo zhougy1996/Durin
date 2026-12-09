@@ -187,6 +187,57 @@ namespace Durin
 			}
 		}
 
+		auto IsSingleFramedPropertyRow(DurinCodeGen::EPropertyGenFlags Kind) -> bool
+		{
+			using DurinCodeGen::EPropertyGenFlags;
+			switch (Kind)
+			{
+			case EPropertyGenFlags::Bool:
+			case EPropertyGenFlags::String:
+			case EPropertyGenFlags::Name:
+			case EPropertyGenFlags::Guid:
+			case EPropertyGenFlags::Byte:
+			case EPropertyGenFlags::Blob:
+			case EPropertyGenFlags::BulkData:
+			case EPropertyGenFlags::Enum:
+			case EPropertyGenFlags::Object:
+			case EPropertyGenFlags::SoftObject:
+				return true;
+			default:
+				return ImGuiDataTypeForProperty(Kind) != ImGuiDataType_COUNT;
+			}
+		}
+
+		auto TrySkipClippedPropertyRow(const FProperty& Property, std::string_view Label) -> bool
+		{
+			if (Label.empty()) return false;
+			const auto& Gui = *ImGui::GetCurrentContext();
+			const ImGuiTable* Table = Gui.CurrentTable;
+			if (!Table || Table->ColumnsCount != 2 || !Table->IsLayoutLocked || !Table->IsUnfrozenRows || Table->HostSkipItems)
+				return false;
+
+			// Include the current cell's height when looking ahead to the next row.
+			const auto& Window = *Table->InnerWindow;
+			float Top = Table->RowPosY2;
+			if (Table->IsInsideRow && Table->CurrentColumn >= 0 && Table->Columns[Table->CurrentColumn].IsEnabled)
+				Top = std::max(Top, Window.DC.CursorMaxPos.y + Table->RowCellPaddingY);
+			const auto& Style = Gui.Style;
+			const float Padding = Style.CellPadding.y;
+			// Match ItemSize's pixel alignment and the padding added by TableEndCell.
+			const float Bottom = std::max(Top + 2.0f * Padding,
+				ImTrunc(Top + Padding + ImGui::GetFrameHeight() + Style.ItemSpacing.y) - Style.ItemSpacing.y + Padding);
+			if (Bottom >= Table->InnerClipRect.Min.y && Top <= Table->InnerClipRect.Max.y) return false;
+
+			if (Gui.ActiveId || Gui.NavAnyRequest || Gui.LogEnabled || Gui.DragDropActive
+				|| (Gui.NavCursorVisible && Gui.NavWindow == &Window) || !Gui.OpenPopupStack.empty()
+				|| Table->IsInitializing || Table->AutoFitSingleColumn >= 0 || Window.DC.TextWrapPos >= 0.0f
+				|| Label.contains('\n') || !IsSingleFramedPropertyRow(Property.GetKind())) return false;
+			for (const auto& Column : Table->Columns)
+				if (!Column.IsEnabled || Column.AutoFitQueue || Column.CannotSkipItemsQueue) return false;
+			ImGui::TableNextRow(ImGuiTableRowFlags_None, Bottom - Top);
+			return true;
+		}
+
 		auto FormatEnumValue(const DEnum& Enum, uint64 Value) -> std::string
 		{
 			switch (Enum.GetUnderlyingType())
@@ -485,6 +536,7 @@ namespace Durin
 			DURIN_PROFILE_CPU_ZONE_NAMED("Details.Property.Prepare");
 			if (!Object || !Property || ArrayIndex >= Property->GetArrayDim()) return false;
 			if (!IsVisibleArrayIndex(*Property, ArrayIndex)) return false;
+			if (!IsEditing() && TrySkipClippedPropertyRow(*Property, Options.Label)) return false;
 			Label = Options.Label;
 			if (Label.empty()) Label = MakePropertyLabel(*Property, ArrayIndex);
 			bReadOnly = Context.bReadOnly || Property->HasAnyPropertyFlags(EPropertyFlags::ReadOnly)
@@ -701,6 +753,8 @@ namespace Durin
 			for (uint32 FieldArrayIndex = 0; FieldArrayIndex < Field->GetArrayDim(); ++FieldArrayIndex)
 			{
 				if (!IsVisibleArrayIndex(*Field, FieldArrayIndex)) continue;
+				const std::string FieldLabel = MakePropertyLabel(*Field, FieldArrayIndex);
+				if (!IsEditing() && TrySkipClippedPropertyRow(*Field, FieldLabel)) continue;
 				ImGui::PushID(Field);
 				ImGui::PushID(static_cast<int>(FieldArrayIndex));
 				const auto Kind = Field->GetKind();
@@ -708,12 +762,12 @@ namespace Durin
 					&& (Kind != DurinCodeGen::EPropertyGenFlags::Struct || HasInlineStructWidget(static_cast<FStructProperty*>(Field)->GetStruct()));
 				if (bInline)
 					bChanged = DrawAndSubmitPropertyWidget(Context, Object, Field, StructValue, FieldArrayIndex,
-						MakePropertyLabel(*Field, FieldArrayIndex), bReadOnly, &EditTarget, true);
+						FieldLabel, bReadOnly, &EditTarget, true);
 				else
 				{
 					const auto FieldTarget = EditTarget.ForStructMember(Field, FieldArrayIndex);
 					bChanged = EditPropertyValue(Context, Object, Field, StructValue, FieldArrayIndex,
-						MakePropertyLabel(*Field, FieldArrayIndex), bReadOnly, FieldTarget);
+						FieldLabel, bReadOnly, FieldTarget);
 				}
 				ImGui::PopID();
 				ImGui::PopID();

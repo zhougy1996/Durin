@@ -1,6 +1,7 @@
 #include "PropertyEditor/DetailLayoutBuilder.h"
 #include "Profiling/Profiling.h"
 #include "PropertyEditor/DetailCustomizationRegistry.h"
+#include "PropertyEditor/PropertyHandleImpl.h"
 #include "DObject/Class.h"
 
 #include "DObject/Property.h"
@@ -12,6 +13,36 @@
 
 namespace Durin
 {
+	namespace
+	{
+		auto FindCategorySeparator(std::string_view Name) -> size_t
+		{
+			if (Name.starts_with('|') || Name.ends_with('|') || Name.contains("||")) return std::string_view::npos;
+			return Name.rfind('|');
+		}
+
+		auto ResolveLayoutProperty(const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle)
+			-> PropertyEditor::FPropertyHandleBase::FLayoutProperty
+		{
+			const auto* ReflectedHandle = dynamic_cast<const PropertyEditor::FPropertyHandleBase*>(Handle.get());
+			return ReflectedHandle ? ReflectedHandle->GetLayoutProperty() : PropertyEditor::FPropertyHandleBase::FLayoutProperty{};
+		}
+
+		auto ForEachLayoutIndex(const FProperty& Property, std::optional<uint32> ArrayIndex, const auto& Visit) -> void
+		{
+			if (ArrayIndex)
+			{
+				Visit(*ArrayIndex);
+				return;
+			}
+			const auto EnumName = Property.GetMetaData(FName("ArrayIndexEnum"));
+			const DEnum* IndexEnum = Property.GetArrayDim() > 1 && !EnumName.empty()
+				? FindEnumByQualifiedName(FName(EnumName)) : nullptr;
+			for (uint32 Index = 0; Index < Property.GetArrayDim(); ++Index)
+				if (!IndexEnum || IndexEnum->FindValueRecordByValue(Index)) Visit(Index);
+		}
+	}
+
 	FDetailLayoutBuilder::FDetailLayoutBuilder(std::string_view InSearchText, IDetailHostContext* InHostContext)
 		: SearchText(InSearchText), HostContext(InHostContext)
 	{
@@ -33,7 +64,13 @@ namespace Durin
 	{
 		bVisibleRowsDirty = true;
 		for (const auto& Row : Rows)
-			if (Row.ChildLayout) Row.ChildLayout->InvalidateSearch();
+			if (const auto* Child = std::get_if<FChildLayoutRow>(&Row.Content)) Child->Layout->InvalidateSearch();
+	}
+
+	auto FDetailLayoutBuilder::GetProperty(FName Member) const -> std::shared_ptr<PropertyEditor::IPropertyHandle>
+	{
+		if (!IsValid(InspectedObject)) return PropertyEditor::MakePropertyHandle(FPropertyEditTarget{});
+		return std::make_shared<PropertyEditor::FPropertyHandleBase>(*InspectedObject, Member, std::nullopt);
 	}
 
 	auto FDetailLayoutBuilder::GetProperty(FName Member, uint32 ArrayIndex) const -> std::shared_ptr<PropertyEditor::IPropertyHandle>
@@ -66,6 +103,11 @@ namespace Durin
 
 	auto FDetailLayoutBuilder::EditCategory(std::string_view Name, std::string_view DisplayName) -> IDetailCategoryBuilder&
 	{
+		return FindOrAddCategory(Name, DisplayName);
+	}
+
+	auto FDetailLayoutBuilder::FindOrAddCategory(std::string_view Name, std::string_view DisplayName) -> FCategory&
+	{
 		for (const auto& Category : Categories)
 		{
 			if (Category->Name != Name) continue;
@@ -76,7 +118,10 @@ namespace Durin
 			}
 			return *Category;
 		}
-		Categories.push_back(std::make_unique<FCategory>(*this, Name, DisplayName.empty() ? Name : DisplayName));
+		const size_t Separator = FindCategorySeparator(Name);
+		const FCategory* Parent = Separator == std::string_view::npos ? nullptr : &FindOrAddCategory(Name.substr(0, Separator));
+		const auto Leaf = Parent ? Name.substr(Separator + 1) : Name;
+		Categories.push_back(std::make_unique<FCategory>(*this, Name, DisplayName.empty() ? Leaf : DisplayName, Parent));
 		if (Name == "Transform") Categories.back()->SortOrder = -100;
 		if (Name == "Diagnostics")
 		{
@@ -94,61 +139,81 @@ namespace Durin
 
 	auto FDetailLayoutBuilder::IsCategoryHidden(std::string_view Name) const -> bool
 	{
-		return !HiddenCategories.empty() && HiddenCategories.contains(std::string(Name));
+		if (HiddenCategories.empty()) return false;
+		if (HiddenCategories.contains(std::string(Name))) return true;
+		for (size_t Separator = FindCategorySeparator(Name); Separator != std::string_view::npos; Separator = Name.rfind('|'))
+		{
+			Name = Name.substr(0, Separator);
+			if (HiddenCategories.contains(std::string(Name))) return true;
+		}
+		return false;
 	}
 
-	auto FDetailLayoutBuilder::FCategory::AddProperty(DObject* Object, FProperty* Property, uint32 ArrayIndex,
-		const FPropertyViewOptions& Options, std::string_view SearchKeywords) -> void
+	auto FDetailLayoutBuilder::FCategory::AddProperty(const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle,
+		const FPropertyViewOptions& Options, std::string_view SearchKeywords) -> bool
 	{
-		const size_t Before = Owner.Rows.size();
-		Owner.AddProperty(Object, Property, ArrayIndex, Options, SearchKeywords);
-		if (Owner.Rows.size() != Before)
-		{
-			Owner.Rows.back().Category = this;
-		}
+		const auto [Object, Property, ArrayIndex] = ResolveLayoutProperty(Handle);
+		if (!Property) return false;
+		bool bAdded = false;
+		ForEachLayoutIndex(*Property, ArrayIndex, [&](uint32 Index) {
+			bAdded |= Owner.AddProperty(Object, Property, Index, Options, SearchKeywords, this);
+		});
+		return bAdded;
+	}
+
+	auto IDetailCategoryBuilder::AddExternalObjectProperty(DObject& Object, FName Member,
+		const FPropertyViewOptions& Options) -> bool
+	{
+		if (!IsValid(&Object)) return false;
+		const auto Handle = std::make_shared<PropertyEditor::FPropertyHandleBase>(Object, Member, std::nullopt);
+		return AddProperty(Handle, Options, std::format("{} {}", Object.GetName(), Object.GetClass()->GetQualifiedName()));
 	}
 
 	auto FDetailLayoutBuilder::FCategory::AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer,
 		FDetailRowSearchKeywords DynamicKeywords) -> void
 	{
-		const size_t Before = Owner.Rows.size();
-		Owner.AddCustomRow(SearchKeywords, std::move(Drawer), std::move(DynamicKeywords));
-		if (Owner.Rows.size() != Before) Owner.Rows.back().Category = this;
+		Owner.AddCustomRow(SearchKeywords, std::move(Drawer), std::move(DynamicKeywords), this);
 	}
 
 	auto FDetailLayoutBuilder::AddProperty(DObject* Object, FProperty* Property, uint32 ArrayIndex,
 		const FPropertyViewOptions& Options, std::string_view SearchKeywords) -> void
 	{
-		if (!Object || !Property || ArrayIndex >= Property->GetArrayDim()) return;
-		const std::string Label = Options.Label.empty() ? MakePropertyLabel(*Property, ArrayIndex) : Options.Label;
-		auto RowOptions = Options;
-		RowOptions.Label = Label;
-		const std::string SourceName = Property->GetArrayDim() > 1
-			? std::format("{}[{}]", Property->NamePrivate, ArrayIndex) : Property->NamePrivate.ToString();
-		const bool bTransform = Property->GetKind() == DurinCodeGen::EPropertyGenFlags::Struct
-			&& static_cast<const FStructProperty*>(Property)->GetStruct() == Z_Construct_DStruct_FTransform();
-		Rows.push_back({.Object = Object, .Property = Property, .ArrayIndex = ArrayIndex, .Options = std::move(RowOptions),
-			.SearchText = std::format("{} {} {} {} {} {}", SourceName, Label, SearchKeywords,
-				Property->GetTypedMetadata().Category, Property->GetTypedMetadata().ToolTip,
-				bTransform ? "Location Rotation Scale" : "")});
-		PlacedProperties.insert({Object, Property, ArrayIndex});
-		bVisibleRowsDirty = true;
+		AddProperty(Object, Property, ArrayIndex, Options, SearchKeywords, nullptr);
 	}
 
-	auto FDetailLayoutBuilder::AddCustomRow(std::string_view SearchKeywords, FCustomRowDrawer Drawer,
+	auto FDetailLayoutBuilder::AddProperty(DObject* Object, FProperty* Property, uint32 ArrayIndex,
+		const FPropertyViewOptions& Options, std::string_view SearchKeywords, const FCategory* Category) -> bool
+	{
+		if (!Object || !Property || ArrayIndex >= Property->GetArrayDim()) return false;
+		auto RowOptions = Options;
+		if (RowOptions.Label.empty()) RowOptions.Label = MakePropertyLabel(*Property, ArrayIndex);
+		Rows.push_back({.Category = Category, .SearchText = std::string(SearchKeywords),
+			.Content = FPropertyRow{Object, Property, ArrayIndex, std::move(RowOptions)}});
+		SuppressedDefaultRows.insert({Object, Property, ArrayIndex});
+		bVisibleRowsDirty = true;
+		return true;
+	}
+
+	auto FDetailLayoutBuilder::AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer,
 		FDetailRowSearchKeywords DynamicKeywords) -> void
 	{
+		AddCustomRow(SearchKeywords, std::move(Drawer), std::move(DynamicKeywords), nullptr);
+	}
+
+	auto FDetailLayoutBuilder::AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer,
+		FDetailRowSearchKeywords DynamicKeywords, const FCategory* Category) -> void
+	{
 		if (!Drawer) return;
-		Rows.push_back({.SearchText = std::string(SearchKeywords), .Drawer = std::move(Drawer),
-			.DynamicKeywords = std::move(DynamicKeywords)});
+		Rows.push_back({.Category = Category, .SearchText = std::string(SearchKeywords),
+			.Content = FCustomRow{std::move(Drawer), std::move(DynamicKeywords)}});
 		bVisibleRowsDirty = true;
 	}
 
 	auto FDetailLayoutBuilder::AddChildLayout(std::shared_ptr<FDetailLayoutBuilder> Child, std::string_view SearchKeywords,
 		std::string_view GroupLabel) -> void
 	{
-		Rows.push_back({.Object = Child->GetObject(), .SearchText = std::string(SearchKeywords),
-			.ChildLayout = std::move(Child), .GroupLabel = std::string(GroupLabel)});
+		Rows.push_back({.SearchText = std::string(SearchKeywords),
+			.Content = FChildLayoutRow{Child->GetObject(), std::move(Child), std::string(GroupLabel)}});
 		bVisibleRowsDirty = true;
 	}
 
@@ -157,41 +222,86 @@ namespace Durin
 		if (Property) HiddenProperties.insert(Property);
 	}
 
+	auto FDetailLayoutBuilder::HideProperty(const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle) -> void
+	{
+		const auto [Object, Property, ArrayIndex] = ResolveLayoutProperty(Handle);
+		if (!Property) return;
+		const uint32 First = ArrayIndex.value_or(0);
+		const uint32 End = ArrayIndex ? First + 1 : Property->GetArrayDim();
+		for (uint32 Index = First; Index < End; ++Index) SuppressedDefaultRows.insert({Object, Property, Index});
+	}
+
 	auto FDetailLayoutBuilder::FCategory::AddFunction(const DFunction& Function) -> void
 	{
-		const size_t Before = Owner.Rows.size();
-		Owner.AddFunction(Function);
-		if (Owner.Rows.size() != Before) Owner.Rows.back().Category = this;
+		Owner.AddFunction(Function, this);
 	}
 
 	auto FDetailLayoutBuilder::AddFunction(const DFunction& Function) -> void
+	{
+		AddFunction(Function, nullptr);
+	}
+
+	auto FDetailLayoutBuilder::AddFunction(const DFunction& Function, const FCategory* Category) -> void
 	{
 		if (!InspectedObject) return;
 		const auto* Effective = InspectedObject->GetClass()->FindFunctionByName(Function.GetFName());
 		if (!Effective || !Effective->HasAnyFunctionFlags(EFunctionFlags::CallInEditor) || Effective->GetNumParms() != 0
 			|| &Effective->GetRootFunction() != &Function.GetRootFunction()) return;
-		if (!PlacedFunctions.insert(&Effective->GetRootFunction()).second) return;
-		FRow Row;
-		Row.Object = InspectedObject;
-		Row.Function = Effective;
-		Row.SearchText = std::format("{} {} {} {} {}", Effective->GetFName(),
-			Effective->GetOuterDClass()->GetQualifiedName(), Effective->GetDisplayName(),
-			Effective->GetCategory(), Effective->GetToolTip());
-		Rows.push_back(std::move(Row));
+		const DFunction& Root = Effective->GetRootFunction();
+		const FName FunctionName = Effective->GetFName();
+		if (std::ranges::contains(PlacedFunctionNames, FunctionName)) return;
+		PlacedFunctionNames.push_back(FunctionName);
+
+		const auto Existing = std::ranges::find_if(Rows, [Category](const FRow& Row) {
+			return Row.Category == Category && std::holds_alternative<FFunctionGroup>(Row.Content);
+		});
+		auto& Row = Existing != Rows.end() ? *Existing
+			: Rows.emplace_back(FRow{.Category = Category, .Content = FFunctionGroup{}});
+		auto& Group = std::get<FFunctionGroup>(Row.Content);
+		const FEditorFunctionRequest Request{FObjectKey(InspectedObject), FunctionName,
+			Root.GetOuterDClass()->GetQualifiedName()};
+		Group.Buttons.push_back({Request,
+			std::format("{}::{}:{}", Request.RootOwner, Request.FunctionName, Request.Target.GetHash()),
+			Effective->GetDisplayName() + "###FunctionAction", Effective->GetToolTip()});
+		if (!Row.SearchText.empty()) Row.SearchText += '\n';
+		Row.SearchText += std::format("{} {} {} {} {}", FunctionName, Effective->GetOuterDClass()->GetQualifiedName(),
+			Effective->GetDisplayName(), Effective->GetCategory(), Effective->GetToolTip());
 		bVisibleRowsDirty = true;
 	}
 
-	auto FDetailLayoutBuilder::HideFunction(const DFunction& Function) -> void
+	auto FDetailLayoutBuilder::DrawFunctionGroup(const FFunctionGroup& Group, FPropertyView& View,
+		const FPropertyViewContext& Context) -> std::optional<FEditorFunctionRequest>
 	{
-		HiddenFunctions.insert(&Function.GetRootFunction());
-		bVisibleRowsDirty = true;
+		std::optional<FEditorFunctionRequest> Request;
+		ImGui::TableNextRow();
+		ImGui::TableSetColumnIndex(1);
+		const float Right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+		const auto& Style = ImGui::GetStyle();
+		for (const auto& Button : Group.Buttons)
+		{
+			const float Width = ImGui::CalcTextSize(Button.Label.c_str(), nullptr, true).x + Style.FramePadding.x * 2.0f;
+			if (&Button != &Group.Buttons.front() && ImGui::GetItemRectMax().x + Style.ItemSpacing.x + Width <= Right)
+				ImGui::SameLine();
+			auto Error = CanExecuteEditorFunction(Context, Button.Request);
+			if (Error == EEditorFunctionError::BusyTransactor && View.IsEditing()) Error = EEditorFunctionError::None;
+			ImGui::PushID(Button.Id.c_str());
+			ImGui::BeginDisabled(Error != EEditorFunctionError::None);
+			if (ImGui::Button(Button.Label.c_str())) Request = Button.Request;
+			ImGui::EndDisabled();
+			const auto Tooltip = Error == EEditorFunctionError::None
+				? std::string_view(Button.Tooltip) : DescribeEditorFunctionError(Error);
+			if (!Tooltip.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal
+				| ImGuiHoveredFlags_NoSharedDelay | ImGuiHoveredFlags_AllowWhenDisabled))
+				ImGui::SetTooltip("%.*s", static_cast<int>(Tooltip.size()), Tooltip.data());
+			ImGui::PopID();
+		}
+		return Request;
 	}
 
 	auto FDetailLayoutBuilder::AddDefaultFunctions() -> void
 	{
 		if (!InspectedObject) return;
 		InspectedObject->GetClass()->ForEachFunction([&](const DFunction& Function) {
-			if (HiddenFunctions.contains(&Function.GetRootFunction())) return;
 			if (Function.GetCategory().empty()) AddFunction(Function);
 			else EditCategory(Function.GetCategory()).AddFunction(Function);
 		});
@@ -202,32 +312,49 @@ namespace Durin
 		bReplaceDefaultProperties = true;
 	}
 
-
-	auto FDetailLayoutBuilder::IsPropertyHidden(const FProperty& Property) const -> bool
+	auto FDetailLayoutBuilder::IsDefaultPropertySuppressed(const DObject* Object, const FProperty& Property, uint32 ArrayIndex) const -> bool
 	{
-		return HiddenProperties.contains(const_cast<FProperty*>(&Property));
-	}
-
-	auto FDetailLayoutBuilder::IsDefaultPropertyPlaced(const DObject* Object, const FProperty& Property, uint32 ArrayIndex) const -> bool
-	{
-		return PlacedProperties.contains({Object, &Property, ArrayIndex});
+		return HiddenProperties.contains(&Property) || SuppressedDefaultRows.contains({Object, &Property, ArrayIndex});
 	}
 
 	auto FDetailLayoutBuilder::ShouldDrawDefaultProperty(const DObject* Object, const FProperty& Property, uint32 ArrayIndex) const -> bool
 	{
-		return !bReplaceDefaultProperties && !IsPropertyHidden(Property)
+		return !bReplaceDefaultProperties
 			&& !IsCategoryHidden(Property.GetTypedMetadata().Category)
-			&& !IsDefaultPropertyPlaced(Object, Property, ArrayIndex);
-	}
-
-	auto FDetailLayoutBuilder::IsReplacingDefaultProperties() const -> bool
-	{
-		return bReplaceDefaultProperties;
+			&& !IsDefaultPropertySuppressed(Object, Property, ArrayIndex);
 	}
 
 	auto FDetailLayoutBuilder::MatchesSearch(std::string_view Candidate) const -> bool
 	{
 		return SearchText.empty() || StringUtils::ContainsInsensitive(Candidate, SearchText);
+	}
+
+	auto FDetailLayoutBuilder::MatchesPropertySearch(const FPropertyRow& Row, std::string_view Keywords) const -> bool
+	{
+		const auto& Property = *Row.Property;
+		const auto& Metadata = Property.GetTypedMetadata();
+		const bool bTransform = Property.GetKind() == DurinCodeGen::EPropertyGenFlags::Struct
+			&& static_cast<const FStructProperty&>(Property).GetStruct() == Z_Construct_DStruct_FTransform();
+		const std::string_view TransformFields = bTransform ? "Location Rotation Scale" : "";
+		std::string FormattedName;
+		std::string_view Name = Property.NamePrivate.GetPlainNameView();
+		if (Property.GetArrayDim() > 1 || Property.NamePrivate.HasNumber())
+		{
+			FormattedName = Property.GetArrayDim() > 1
+				? std::format("{}[{}]", Property.NamePrivate, Row.ArrayIndex) : Property.NamePrivate.ToString();
+			Name = FormattedName;
+		}
+		const std::array<std::string_view, 6> Fields{
+			Name, Row.Options.Label, Keywords, Metadata.Category, Metadata.ToolTip, TransformFields};
+		if (std::ranges::any_of(Fields, [this](std::string_view Field) { return MatchesSearch(Field); })) return true;
+		if (!SearchText.contains(' ')) return false;
+
+		// Preserve matches across the original space-separated field boundaries without building an owned string.
+		const std::array<std::string_view, 11> SeparatedFields{
+			Name, " ", Row.Options.Label, " ", Keywords, " ", Metadata.Category, " ", Metadata.ToolTip, " ", TransformFields};
+		auto Joined = SeparatedFields | std::views::join;
+		return !std::ranges::search(Joined, SearchText, std::ranges::equal_to{},
+			StringUtils::ToLowerAscii, StringUtils::ToLowerAscii).empty();
 	}
 
 	auto FDetailLayoutBuilder::AddDefaultProperties(DObject* Object, bool bIncludeTransient) -> void
@@ -237,17 +364,11 @@ namespace Durin
 			if (!Property || !Property->HasAnyPropertyFlags(EPropertyFlags::Edit)
 				|| (!bIncludeTransient && Property->HasAnyPropertyFlags(EPropertyFlags::Transient))) return;
 			const auto& Category = Property->GetTypedMetadata().Category;
-			const auto EnumName = Property->GetMetaData(FName("ArrayIndexEnum"));
-			const DEnum* IndexEnum = Property->GetArrayDim() > 1 && !EnumName.empty()
-				? FindEnumByQualifiedName(FName(EnumName)) : nullptr;
-			for (uint32 Index = 0; Index < Property->GetArrayDim(); ++Index)
-			{
-				if (IndexEnum && !IndexEnum->FindValueRecordByValue(Index)) continue;
-				if (!ShouldDrawDefaultProperty(Object, *Property, Index)) continue;
-				if (Category.empty()) AddProperty(Object, Property, Index);
-				else EditCategory(Category).AddProperty(Object, Property, Index,
-					{.bShowTransformHeader = Category != "Transform"});
-			}
+			ForEachLayoutIndex(*Property, std::nullopt, [&](uint32 Index) {
+				if (!ShouldDrawDefaultProperty(Object, *Property, Index)) return;
+				const auto* TargetCategory = Category.empty() ? nullptr : &FindOrAddCategory(Category);
+				AddProperty(Object, Property, Index, {.bShowTransformHeader = Category != "Transform"}, {}, TargetCategory);
+			});
 		});
 	}
 
@@ -259,17 +380,21 @@ namespace Durin
 
 	auto FDetailLayoutBuilder::IsRowVisible(const FRow& Row) const -> bool
 	{
-		if (Row.Function && HiddenFunctions.contains(&Row.Function->GetRootFunction())) return false;
 		const FCategory* Category = Row.Category;
 		if (IsCategoryHidden(Category ? std::string_view(Category->Name) : std::string_view{})) return false;
-		const bool bMatchesRow = MatchesSearch(Row.SearchText)
-			|| (Category && (MatchesSearch(Category->Name) || MatchesSearch(Category->Label)));
-		if (Row.ChildLayout)
+		const auto* PropertyRow = std::get_if<FPropertyRow>(&Row.Content);
+		const bool bMatchesRow = SearchText.empty()
+			|| (Category && (MatchesSearch(Category->Name) || std::ranges::any_of(Category->Path,
+				[this](const FCategory* Ancestor) { return MatchesSearch(Ancestor->Label); })))
+			|| (PropertyRow ? MatchesPropertySearch(*PropertyRow, Row.SearchText) : MatchesSearch(Row.SearchText));
+		if (const auto* Child = std::get_if<FChildLayoutRow>(&Row.Content))
 		{
-			Row.ChildLayout->SetSearchText(bMatchesRow ? std::string_view{} : SearchText);
-			return Row.ChildLayout->GetVisibleRowCount() != 0;
+			Child->Layout->SetSearchText(bMatchesRow ? std::string_view{} : SearchText);
+			return Child->Layout->GetVisibleRowCount() != 0;
 		}
-		return bMatchesRow || (Row.DynamicKeywords && MatchesSearch(Row.DynamicKeywords()));
+		if (bMatchesRow) return true;
+		const auto* Custom = std::get_if<FCustomRow>(&Row.Content);
+		return Custom && Custom->DynamicKeywords && MatchesSearch(Custom->DynamicKeywords());
 	}
 
 	auto FDetailLayoutBuilder::PrepareVisibleRows() const -> void
@@ -280,12 +405,21 @@ namespace Durin
 		VisibleRows.reserve(Rows.size());
 		for (const FRow& Row : Rows) if (IsRowVisible(Row)) VisibleRows.push_back(&Row);
 		std::stable_sort(VisibleRows.begin(), VisibleRows.end(), [](const FRow* Left, const FRow* Right) {
-			const int32 LeftOrder = Left->Category ? Left->Category->SortOrder : 0;
-			const int32 RightOrder = Right->Category ? Right->Category->SortOrder : 0;
-			const std::string_view LeftName = Left->Category ? std::string_view(Left->Category->Name) : std::string_view{};
-			const std::string_view RightName = Right->Category ? std::string_view(Right->Category->Name) : std::string_view{};
-			return LeftOrder != RightOrder ? LeftOrder < RightOrder : LeftName < RightName;
+			const auto LessCategory = [](const FCategory* A, const FCategory* B) {
+				const int32 AOrder = A ? A->SortOrder : 0;
+				const int32 BOrder = B ? B->SortOrder : 0;
+				if (AOrder != BOrder) return AOrder < BOrder;
+				if (!A || !B) return !A && B;
+				return A->Name < B->Name;
+			};
+			if (!Left->Category || !Right->Category)
+				return LessCategory(Left->Category ? Left->Category->Path.front() : nullptr,
+					Right->Category ? Right->Category->Path.front() : nullptr);
+			return std::ranges::lexicographical_compare(Left->Category->Path, Right->Category->Path, LessCategory);
 		});
+		for (size_t Index = 0; Index < VisibleRows.size(); ++Index)
+			if (const auto* Category = VisibleRows[Index]->Category)
+				for (const auto* Ancestor : Category->Path) Ancestor->VisibleRowEnd = Index + 1;
 		bVisibleRowsDirty = false;
 	}
 
@@ -295,74 +429,66 @@ namespace Durin
 		DURIN_PROFILE_CPU_ZONE_NAMED("Details.DrawRows");
 		FDetailLayoutBuilderResult Result;
 		PrepareVisibleRows();
-		const FCategory* CurrentCategory = nullptr;
-		bool bGroupOpen = true;
-		for (const FRow* RowPtr : VisibleRows)
-		{
-			const FRow& Row = *RowPtr;
-			if (Row.Category != CurrentCategory)
+		Result.VisibleRowCount = static_cast<uint32>(VisibleRows.size());
+		const auto DrawRow = [&]<typename T>(const T& Content) {
+			if constexpr (std::same_as<T, FPropertyRow>)
+				Result.bChanged |= PropertyView.EditProperty(ViewContext, Content.Object, Content.Property, Content.ArrayIndex, Content.Options);
+			else if constexpr (std::same_as<T, FCustomRow>)
 			{
-				if (CurrentCategory != nullptr && bGroupOpen) MonaImGui::PropertyEdit::EndGroup();
-				CurrentCategory = Row.Category;
-				bGroupOpen = true;
-				if (CurrentCategory != nullptr)
-				{
-					if (!SearchText.empty()) ImGui::GetStateStorage()->SetInt(ImGui::GetID(CurrentCategory->Name.c_str()), 1);
-					const FCategory* Category = CurrentCategory;
-					bGroupOpen = MonaImGui::PropertyEdit::BeginGroup(CurrentCategory->Name.c_str(), Category->Label.c_str(),
-						Category->bInitiallyCollapsed ? ImGuiTreeNodeFlags_None : ImGuiTreeNodeFlags_DefaultOpen);
-					MonaImGui::PropertyEdit::ShowLabelTooltip(Category->Tooltip.c_str());
-				}
+				DURIN_PROFILE_CPU_ZONE_NAMED("Details.CustomRow");
+				Result.bChanged |= Content.Draw(PropertyView, ViewContext);
 			}
-			++Result.VisibleRowCount;
-			if (!bGroupOpen) continue;
-			if (Row.Property)
-				Result.bChanged |= PropertyView.EditProperty(ViewContext, Row.Object, Row.Property, Row.ArrayIndex, Row.Options);
-			else if (Row.Function)
+			else if constexpr (std::same_as<T, FFunctionGroup>)
 			{
-				const auto& Function = *Row.Function;
-				FEditorFunctionRequest Request{FObjectKey(Row.Object), Function.GetFName(),
-					Function.GetRootFunction().GetOuterDClass()->GetQualifiedName()};
-				auto Error = CanExecuteEditorFunction(ViewContext, Request);
-				if (Error == EEditorFunctionError::BusyTransactor && PropertyView.IsEditing())
-					Error = EEditorFunctionError::None;
-				ImGui::TableNextRow();
-				ImGui::TableSetColumnIndex(1);
-				const auto Id = std::format("{}::{}:{}", Request.RootOwner, Request.FunctionName, Request.Target.GetHash());
-				ImGui::PushID(Id.c_str());
-				ImGui::BeginDisabled(Error != EEditorFunctionError::None);
-				const auto Label = Function.GetDisplayName() + "###FunctionAction";
-				if (ImGui::Button(Label.c_str())) Result.FunctionRequest = Request;
-				ImGui::EndDisabled();
-				const auto Text = Error == EEditorFunctionError::None
-					? std::string_view(Function.GetToolTip()) : DescribeEditorFunctionError(Error);
-				if (!Text.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal
-					| ImGuiHoveredFlags_NoSharedDelay | ImGuiHoveredFlags_AllowWhenDisabled))
-					ImGui::SetTooltip("%.*s", static_cast<int>(Text.size()), Text.data());
-				ImGui::PopID();
-			}
-			else if (Row.ChildLayout)
-			{
-				ImGui::PushID(Row.Object);
-				if (Row.GroupLabel.empty()) Result.bChanged |= Row.ChildLayout->DrawRows(PropertyView, ViewContext).bChanged;
-				else
-				{
-					if (!SearchText.empty()) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
-					if (MonaImGui::PropertyEdit::BeginGroup("##ComponentProperties", Row.GroupLabel.c_str()))
-					{
-						Result.bChanged |= Row.ChildLayout->DrawRows(PropertyView, ViewContext).bChanged;
-						MonaImGui::PropertyEdit::EndGroup();
-					}
-				}
-				ImGui::PopID();
+				if (auto Request = DrawFunctionGroup(Content, PropertyView, ViewContext))
+					Result.FunctionRequest = std::move(Request);
 			}
 			else
 			{
-				DURIN_PROFILE_CPU_ZONE_NAMED("Details.CustomRow");
-				Result.bChanged |= Row.Drawer(PropertyView, ViewContext);
+				static_assert(std::same_as<T, FChildLayoutRow>);
+				ImGui::PushID(Content.Object);
+				const bool bHasGroup = !Content.GroupLabel.empty();
+				if (bHasGroup && !SearchText.empty()) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+				if (!bHasGroup || MonaImGui::PropertyEdit::BeginGroup("##ComponentProperties", Content.GroupLabel.c_str()))
+				{
+					auto Child = Content.Layout->DrawRows(PropertyView, ViewContext);
+					Result.bChanged |= Child.bChanged;
+					if (Child.FunctionRequest) Result.FunctionRequest = std::move(Child.FunctionRequest);
+					if (bHasGroup) MonaImGui::PropertyEdit::EndGroup();
+				}
+				ImGui::PopID();
 			}
-		}
-		if (CurrentCategory != nullptr && bGroupOpen) MonaImGui::PropertyEdit::EndGroup();
+		};
+		const auto DrawCategoryRows = [&](const auto& Draw, size_t Index, size_t End, size_t Depth) -> void {
+			while (Index < End)
+			{
+				const auto& Row = *VisibleRows[Index];
+				if (!Row.Category || Row.Category->Path.size() == Depth)
+				{
+					std::visit(DrawRow, Row.Content);
+					++Index;
+					continue;
+				}
+				const auto& Category = *Row.Category->Path[Depth];
+				const auto Flags = Category.bInitiallyCollapsed ? ImGuiTreeNodeFlags_None : ImGuiTreeNodeFlags_DefaultOpen;
+				const bool bSearching = !SearchText.empty();
+			auto* Storage = bSearching ? ImGui::GetStateStorage() : nullptr;
+			const auto Id = Storage ? ImGui::GetID(Category.Name.c_str()) : 0;
+			const int SavedOpen = Storage ? Storage->GetInt(Id, !Category.bInitiallyCollapsed) : 0;
+			// BeginGroup advances the table row before drawing the tree node.
+			if (Storage) Storage->SetInt(Id, 1);
+				const bool bOpen = MonaImGui::PropertyEdit::BeginGroup(Category.Name.c_str(), Category.Label.c_str(), Flags);
+			if (Storage) Storage->SetInt(Id, SavedOpen);
+				MonaImGui::PropertyEdit::ShowLabelTooltip(Category.Tooltip.c_str());
+				if (bOpen)
+				{
+					Draw(Draw, Index, Category.VisibleRowEnd, Depth + 1);
+					MonaImGui::PropertyEdit::EndGroup();
+				}
+				Index = Category.VisibleRowEnd;
+			}
+		};
+		DrawCategoryRows(DrawCategoryRows, 0, VisibleRows.size(), 0);
 		return Result;
 	}
 

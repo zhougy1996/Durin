@@ -104,7 +104,7 @@ namespace Durin::PropertyEditor
 		return std::make_shared<FPropertyHandleBase>(Object, Member, ArrayIndex);
 	}
 
-	FPropertyHandleBase::FPropertyHandleBase(DObject& InObject, FName InMember, uint32 InArrayIndex)
+	FPropertyHandleBase::FPropertyHandleBase(DObject& InObject, FName InMember, std::optional<uint32> InArrayIndex)
 		: Object(&InObject), Member(InMember), ArrayIndex(InArrayIndex)
 	{}
 
@@ -114,10 +114,10 @@ namespace Durin::PropertyEditor
 
 	auto FPropertyHandleBase::ResolveMember(DObject*& OutOwner) const -> const FProperty*
 	{
-		OutOwner = Object.Get();
-		const auto* Property = OutOwner ? OutOwner->GetClass()->FindPropertyByName(Member) : nullptr;
-		if (!IsSupportedMember(Property) || ArrayIndex >= Property->GetArrayDim()) return nullptr;
-		return Property;
+		const auto Target = GetLayoutProperty();
+		OutOwner = Target.Object;
+		if (!Target.Property || (!ArrayIndex && Target.Property->GetArrayDim() > 1)) return nullptr;
+		return Target.Property;
 	}
 
 	auto FPropertyHandleBase::GetValue(int32& OutValue) const -> FPropertyAccess::Result
@@ -163,7 +163,7 @@ namespace Durin::PropertyEditor
 		{
 			DObject* Owner = nullptr;
 			const auto* Property = ResolveMember(Owner);
-			Resolved = {Property, Owner, ArrayIndex};
+			Resolved = {Property, Owner, ArrayIndex.value_or(0)};
 		}
 		if (!MatchesValueType<TValue>(Resolved.Property)) return false;
 		OutValue = *Resolved.Property->ContainerPtrToValuePtr<TValue>(Resolved.Container, Resolved.ArrayIndex);
@@ -176,7 +176,7 @@ namespace Durin::PropertyEditor
 			return ResolveEditablePath() && IsSupportedMember(PathTarget->LeafProperty);
 		DObject* Owner = nullptr;
 		const auto* Property = ResolveMember(Owner);
-		return Owner && Property && Owner->CanEditChange(Property);
+		return Owner && IsSupportedMember(Property) && Owner->CanEditChange(Property);
 	}
 
 	auto FPropertyHandleBase::ResolveEditablePath() const -> const FPropertyEditTarget*
@@ -196,7 +196,24 @@ namespace Durin::PropertyEditor
 		}
 		DObject* Owner = nullptr;
 		const auto* Property = ResolveMember(Owner);
-		return FPropertyEditTarget::ForMember(Owner, Property, ArrayIndex);
+		return FPropertyEditTarget::ForMember(Owner, IsSupportedMember(Property) ? Property : nullptr, ArrayIndex.value_or(0));
+	}
+
+	auto FPropertyHandleBase::GetLayoutProperty() const -> FLayoutProperty
+	{
+		if (PathTarget)
+		{
+			const auto Target = ResolveTarget();
+			if (Target.Path.size() != 1 || !Target.Validate() || Target.SnapshotContainer != Target.Object
+				|| Target.SnapshotProperty != Target.MemberProperty) return {};
+			auto* Property = Target.Object->GetClass()->FindPropertyByName(Target.MemberProperty->NamePrivate);
+			if (Property != Target.MemberProperty) return {};
+			return {Target.Object, Property, Target.SnapshotArrayIndex};
+		}
+		auto* Owner = Object.Get();
+		auto* Property = Owner ? Owner->GetClass()->FindPropertyByName(Member) : nullptr;
+		if (Property && ArrayIndex.value_or(0) >= Property->GetArrayDim()) Property = nullptr;
+		return {Owner, Property, ArrayIndex};
 	}
 
 	auto FPropertyHandleBase::SetValue(const int32& Value, EPropertyValueSetFlags::Type Flags) -> FPropertyAccess::Result

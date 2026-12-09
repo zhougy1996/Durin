@@ -100,6 +100,27 @@ namespace
 		return Class;
 	}
 
+	class DGroupedFunctionTarget : public DFunctionTarget
+	{
+	public:
+		explicit DGroupedFunctionTarget(const FObjectInitializer& Init) : DFunctionTarget(Init) {}
+		static void __DefaultConstructor(const FObjectInitializer& Init) { new (Init.GetObj()) DGroupedFunctionTarget(Init); }
+		static auto StaticClass() -> DClass*
+		{
+			static auto* Class = [] {
+				auto* Result = MakeActionTestClass<DGroupedFunctionTarget>("Tests::DGroupedFunctionTarget", DFunctionTarget::StaticClass());
+				const auto Flags = EFunctionFlags::Native | EFunctionFlags::CallInEditor;
+				Result->RegisterFunctions({
+					DurinCodeGen::ConstructDFunction(Result, {"Reset", nullptr, Flags, "Actions", "Reset Action", "Restore defaults",
+						[](DObject&, FFunctionFrame&, void*) {}}),
+					DurinCodeGen::ConstructDFunction(Result, {"Inspect", nullptr, Flags, "Diagnostics", "Inspect Action", "Inspect state",
+						[](DObject&, FFunctionFrame&, void*) {}})});
+				return Result;
+			}();
+			return Class;
+		}
+	};
+
 	class DParameterizedFunctionTarget : public DFunctionTarget
 	{
 	public:
@@ -242,7 +263,7 @@ TEST_F(FEditorFunctionTests, OversizedActionRemainsUndoableAndPreservesCheckpoin
 	EXPECT_FALSE(Package->IsDirty());
 }
 
-TEST_F(FEditorFunctionTests, LayoutDeduplicatesHidesAndSearchesInheritedActions)
+TEST_F(FEditorFunctionTests, LayoutDeduplicatesInheritedActionsAndHonorsHiddenCategories)
 {
 	TStrongObjectPtr<DDerivedFunctionTarget> Target(NewObject<DDerivedFunctionTarget>());
 	const auto* Function = Target->GetClass()->FindFunctionByName("Run");
@@ -252,13 +273,32 @@ TEST_F(FEditorFunctionTests, LayoutDeduplicatesHidesAndSearchesInheritedActions)
 	Layout.EditCategory("Tools").AddFunction(*Function);
 	Layout.AddDefaultFunctions();
 	EXPECT_EQ(Layout.GetVisibleRowCount(), 1u);
-	Layout.HideFunction(*Function);
-	EXPECT_EQ(Layout.GetVisibleRowCount(), 0u);
 	FDetailLayoutBuilder Category;
 	Category.ApplyRegisteredCustomizations(Target);
 	Category.AddDefaultFunctions();
 	Category.HideCategory("Actions");
 	EXPECT_EQ(Category.GetVisibleRowCount(), 0u);
+}
+
+TEST_F(FEditorFunctionTests, SearchesGroupedActions)
+{
+	TStrongObjectPtr<DGroupedFunctionTarget> Target(NewObject<DGroupedFunctionTarget>());
+	FDetailLayoutBuilder Layout;
+	Layout.ApplyRegisteredCustomizations(Target);
+	Layout.AddDefaultFunctions();
+	EXPECT_EQ(Layout.GetVisibleRowCount(), 2u);
+	Layout.SetSearchText("Restore defaults");
+	EXPECT_EQ(Layout.GetVisibleRowCount(), 1u);
+	Layout.SetSearchText("No matching action");
+	EXPECT_EQ(Layout.GetVisibleRowCount(), 0u);
+	Layout.SetSearchText("Run Action");
+	EXPECT_EQ(Layout.GetVisibleRowCount(), 1u);
+	Layout.SetSearchText("Actions");
+	EXPECT_EQ(Layout.GetVisibleRowCount(), 1u);
+	Layout.HideCategory("Actions");
+	EXPECT_EQ(Layout.GetVisibleRowCount(), 0u);
+	Layout.SetSearchText("");
+	EXPECT_EQ(Layout.GetVisibleRowCount(), 1u);
 }
 
 TEST_F(FEditorFunctionTests, GeneratedPrivatePointLightActionSupportsUndoAndNoOp)
@@ -328,7 +368,7 @@ TEST_F(FEditorFunctionTests, DisabledAndMissingEditorScopesRemainInert)
 	EXPECT_EQ(Buffer->GetQueueLength(), 0u);
 }
 
-TEST_F(FEditorFunctionTests, DetailsClickExecutesOnlyAfterAllRowsAndRequestsRefresh)
+TEST_F(FEditorFunctionTests, DetailsClickExecutesAfterAllRowsAndInvalidatesCachedLayout)
 {
 	Tests::FTestEditorTransactorOwner Buffer;
 	TStrongObjectPtr<DFunctionTarget> Target(NewObject<DFunctionTarget>());
@@ -350,17 +390,19 @@ TEST_F(FEditorFunctionTests, DetailsClickExecutesOnlyAfterAllRowsAndRequestsRefr
 	public:
 		auto CustomizeDetails(IDetailLayoutBuilder& Layout) -> void override
 		{
+			++BuildCount;
 			Layout.ReplaceDefaultProperties();
 			Layout.AddFunction(*Layout.GetObject()->GetClass()->FindFunctionByName("Run"));
 			Layout.AddCustomRow("after action", AfterAction);
 		}
 		FDetailRowDrawer AfterAction;
+		int BuildCount = 0;
 	};
 	const auto Layout = std::make_shared<FActionLayout>();
 	Layout->AfterAction = [&](auto&, const auto&) {
 		ButtonMin = ImGui::GetItemRectMin();
 		ButtonMax = ImGui::GetItemRectMax();
-		EXPECT_EQ(Target->Invocations, 0);
+		EXPECT_EQ(Target->Invocations, Layout->BuildCount - 1);
 		return false;
 	};
 	const struct FRegistration
@@ -374,7 +416,7 @@ TEST_F(FEditorFunctionTests, DetailsClickExecutesOnlyAfterAllRowsAndRequestsRefr
 		ImGui::SetNextWindowPos({0.0f, 0.0f});
 		ImGui::SetNextWindowSize({800.0f, 600.0f});
 		ImGui::Begin("Function Action Click Test");
-		const auto Result = View->Draw(Context);
+		const auto Result = View->Draw(Context, {.bCacheLayout = true});
 		ImGui::End();
 		ImGui::Render();
 		return Result;
@@ -389,10 +431,12 @@ TEST_F(FEditorFunctionTests, DetailsClickExecutesOnlyAfterAllRowsAndRequestsRefr
 	ImGui::GetIO().AddMouseButtonEvent(0, false);
 	const auto Clicked = Frame();
 	EXPECT_TRUE(Clicked.bActionInvoked);
-	EXPECT_TRUE(Clicked.bRefreshRequested);
 	EXPECT_FALSE(Clicked.bChanged);
 	EXPECT_EQ(Target->Invocations, 1);
 	EXPECT_EQ(Buffer->GetQueueLength(), 1u);
+	EXPECT_EQ(Layout->BuildCount, 1);
+	EXPECT_FALSE(Frame().bActionInvoked);
+	EXPECT_EQ(Layout->BuildCount, 2);
 }
 
 TEST_F(FEditorFunctionTests, ParameterizedFunctionsAreReflectedButExcludedFromEditorActions)

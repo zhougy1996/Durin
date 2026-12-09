@@ -1,6 +1,5 @@
 #include "TextureBuildSettingsDetails.h"
 #include "RenderResource.h"
-#include "DObject/Class.h"
 #include "Misc/StringHelper.h"
 #include "PixelFormat.h"
 #include "Texture/Texture2D.h"
@@ -51,11 +50,10 @@ namespace Durin::TextureEditor
 					std::pair{"AlphaMipMode", "Alpha Mip Mode"},
 					std::pair{"AlphaCoverageThreshold", "Alpha Coverage Threshold"}})
 				{
-					if (auto* Property = Texture->GetClass()->FindPropertyByName(Name))
-						Settings.AddProperty(Texture, Property, 0, {.Label = Label});
-					else Settings.AddCustomRow(Label, [Label](auto&, const auto&) {
-						DrawInfoRow(Label, "Reflection metadata unavailable"); return false;
-					});
+					if (!Settings.AddProperty(Builder.GetProperty(Name), {.Label = Label}))
+						Settings.AddCustomRow(Label, [Label](auto&, const auto&) {
+							DrawInfoRow(Label, "Reflection metadata unavailable"); return false;
+						});
 				}
 				Builder.EditCategory("ResourceStatus", "Resource Status").AddCustomRow(
 					"CPU Status Pixel Format Mip Count Mip Range Platform Bytes Residency GPU Availability Resource Update",

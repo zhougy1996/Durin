@@ -86,7 +86,7 @@ namespace Durin::MaterialEditor
 					.bShowEmptyMessage = false,
 					.bCacheLayout = true});
 				if (!Result.bOwnerReady) return;
-				if (Result.bChanged || Result.bRefreshRequested)
+				if (Result.bChanged || Result.bActionInvoked)
 					if (const auto Validation = Collection->Validate(); !Validation)
 						Report(Validation.error().Message);
 				const auto Layout = Collection->BuildLayout();

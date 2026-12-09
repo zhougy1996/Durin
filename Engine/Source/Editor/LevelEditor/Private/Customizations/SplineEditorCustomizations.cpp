@@ -47,7 +47,7 @@ namespace Durin::LevelEditor
 				auto& Editor = GetLevelDetailHostContext(Builder).Editor;
 				auto* Spline = Cast<DSplineComponent>(Object);
 				if (!Spline) return;
-				if (FProperty* SplineCurve = Spline->GetClass()->FindPropertyByName("SplineCurve")) Builder.HideProperty(SplineCurve);
+				Builder.HideProperty(Builder.GetProperty("SplineCurve"));
 				Builder.EditCategory("Spline").AddCustomRow("Spline Edit Points Segments Length Position Rotation Scale Input Key Loop Key Tangents Interpolation Automatic Clamped Aligned Broken Add Duplicate Delete Loop Reorder",
 					[&Editor, Spline](FPropertyView&, const FPropertyViewContext& ViewContext) {
 					auto* Elements = Editor.GetMutableElementSelection();

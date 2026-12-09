@@ -26,7 +26,6 @@ namespace Durin
 		bool bOwnerReady = false;
 		bool bTableDrawn = false;
 		bool bActionInvoked = false;
-		bool bRefreshRequested = false;
 	};
 
 	class IDetailsView

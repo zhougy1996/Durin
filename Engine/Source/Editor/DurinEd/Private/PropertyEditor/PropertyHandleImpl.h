@@ -11,8 +11,16 @@ namespace Durin::PropertyEditor
 	class FPropertyHandleBase : public IPropertyHandle
 	{
 	public:
-		FPropertyHandleBase(DObject& Object, FName Member, uint32 ArrayIndex = 0);
+		struct FLayoutProperty
+		{
+			DObject* Object = nullptr;
+			FProperty* Property = nullptr;
+			std::optional<uint32> ArrayIndex;
+		};
+
+		FPropertyHandleBase(DObject& Object, FName Member, std::optional<uint32> ArrayIndex);
 		explicit FPropertyHandleBase(FPropertyEditTarget Target);
+		auto GetLayoutProperty() const -> FLayoutProperty;
 		auto SetValueFromSnapshot(const FPropertyValueSnapshot& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags)
 			-> std::expected<bool, EPropertyWriteFailure> override;
 		auto GetLastError() const -> const std::string& override { return LastError; }
@@ -52,7 +60,7 @@ namespace Durin::PropertyEditor
 
 		TWeakObjectPtr<DObject> Object;
 		FName Member;
-		uint32 ArrayIndex = 0;
+		std::optional<uint32> ArrayIndex;
 		std::optional<FPropertyEditTarget> PathTarget;
 	};
 }

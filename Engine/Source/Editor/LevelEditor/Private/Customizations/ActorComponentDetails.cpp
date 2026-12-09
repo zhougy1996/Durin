@@ -165,7 +165,7 @@ namespace Durin::LevelEditor
 				if (!Component) return;
 				if (auto* Eligibility = Component->GetClass()->FindPropertyByName("EligibilityStatus"))
 				{
-					Builder.HideProperty(Eligibility);
+					Builder.HideProperty(Builder.GetProperty("EligibilityStatus"));
 					Builder.EditCategory("Diagnostics").AddCustomRow("EligibilityStatus Eligibility Status",
 						[Component, Eligibility](FPropertyView& View, const FPropertyViewContext& Context) {
 							Component->RefreshEligibilityDiagnostic();
@@ -192,17 +192,16 @@ namespace Durin::LevelEditor
 				GetLevelDetailHostContext(Builder).ComponentDetailsTargets = std::vector<DActorComponent*>{};
 				auto* Component = Actor->GetStaticMeshComponent();
 				if (!IsAggregatedComponent(Component) || !Actor->OwnsComponent(Component)) return;
-				const std::string Source = std::format("{} {}", Component->GetName(), Component->GetClass()->GetQualifiedName());
 				auto& Mesh = Builder.EditCategory("StaticMesh", "Static Mesh");
 				Mesh.SetSortOrder(-90);
-				Mesh.AddProperty(Component, Component->GetClass()->FindPropertyByName("StaticMesh"), 0, {}, Source);
+				Mesh.AddExternalObjectProperty(*Component, "StaticMesh");
 				AddStaticMeshMaterialSlotDetails(Builder, Component, "StaticMesh");
 				auto& Rendering = Builder.EditCategory("Rendering");
 				Rendering.SetSortOrder(-80);
-				Rendering.AddProperty(Component, Component->GetClass()->FindPropertyByName("bVisible"), 0, {}, Source);
+				Rendering.AddExternalObjectProperty(*Component, "bVisible");
 				auto& Collision = Builder.EditCategory("Collision");
 				Collision.SetSortOrder(-70);
-				Collision.AddProperty(Component, Component->GetClass()->FindPropertyByName("BodyInstance"), 0, {}, Source);
+				Collision.AddExternalObjectProperty(*Component, "BodyInstance");
 			}
 		};
 		// Selects the component that supplies a built-in Actor's primary controls.
@@ -260,9 +259,9 @@ namespace Durin::LevelEditor
 		{
 			auto& TransformCategory = Builder.EditCategory("Transform");
 			TransformCategory.SetSortOrder(-100);
-			TransformCategory.AddProperty(Root, Root->GetClass()->FindPropertyByName("RelativeLocation"), 0, {.Label = "Location"});
-			TransformCategory.AddProperty(Root, Root->GetClass()->FindPropertyByName("RelativeRotation"), 0, {.Label = "Rotation"});
-			TransformCategory.AddProperty(Root, Root->GetClass()->FindPropertyByName("RelativeScale3D"), 0, {.Label = "Scale"});
+			TransformCategory.AddExternalObjectProperty(*Root, "RelativeLocation", {.Label = "Location"});
+			TransformCategory.AddExternalObjectProperty(*Root, "RelativeRotation", {.Label = "Rotation"});
+			TransformCategory.AddExternalObjectProperty(*Root, "RelativeScale3D", {.Label = "Scale"});
 		}
 
 		std::vector<DActorComponent*> Components;

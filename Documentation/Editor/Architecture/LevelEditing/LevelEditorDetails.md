@@ -8,55 +8,30 @@ Last reviewed: 2026-11-22
 
 ## Host Ownership
 
-Level Editor owns selection, search state, identity controls, and one shared
-`FPropertyView`. Its `FLevelDetailLayoutBuilder` adapts the
-[shared Details layout](../PropertyEditing/PropertyDetailsViews.md#object-view-customization).
-`FLevelDetailHostContext` supplies scene services and per-layout
-`ComponentDetailsTargets`; these types remain in LevelEditor.
-
-All reflected and custom rows submit edits through the host-owned view and
-transactor. The [property editing pipeline](../PropertyEditing/ReflectedPropertyEditing.md) owns
-validation, snapshots, notifications, and history. Hosts handle owner changes
-before drawing controls that might use the previous target.
+Level Editor owns selection, search, and identity controls. Its shared
+`IDetailsView` owns property interaction state. `FLevelDetailHostContext`
+supplies scene services and per-layout `ComponentDetailsTargets` during
+[layout construction](../PropertyEditing/PropertyDetailsViews.md#object-view-customization).
 
 ## Actor And Component Targets
 
-The registered Actor customization aggregates component rows after the
-customizations for the selected Actor's class have declared their targets.
-The host supplies Level Editor services through the layout context.
+Actor `FinalizeDetails()` aggregates child layouts after customization target
+declarations. `ComponentDetailsTargets` chooses authored components, and an
+empty list disables aggregation. Omit the list to include all authored
+components. Drop foreign, duplicate, and generated targets. Show the root
+transform once and wrap groups in component labels only when there are multiple
+groups. Child layouts preserve component customizations and skip transient default
+rows. Edits target the component through the same view and history.
 
-The Details view reuses the built layout while the inspected target and
-component dependencies remain current. Actor layouts validate the
-root identity and the ordered, non-generated component set, including names
-and classes. Material slot search also validates the slot names and binding
-sources used in its keywords. Search text and material search data refresh only
-the filter. Component membership changes made by Undo or Redo rebuild the layout.
-Matching a component name or class shows the whole component group.
+Validate the root and ordered component identities, names, and classes before
+reusing an Actor layout, including after Undo/Redo. Matching a component name
+or class exposes its whole group. Changes to material slot names or binding
+sources invalidate search results independently of the layout.
 
-Ordinary Level Editor Actor selection targets the Actor itself, including
-selecting an already-selected Actor again. The Actor page composes the root's
-Transform and categorized editable authored-component properties. A single
-component has no redundant name wrapper; multiple components retain named groups.
-Actor details customizations can set the Level Editor host context's
-`ComponentDetailsTargets` to select primary components or suppress aggregation
-with an empty list. Without an explicit selection, Actors aggregate all authored
-components. Foreign and duplicate targets are ignored. Transient default
-diagnostics are omitted from aggregation; explicit custom diagnostics remain
-available.
-Component groups reuse registered component customizations, including material
-slots and camera projection controls; their hidden and replaced properties remain
-respected. Search filters component rows and expands matching groups; a matching
-component name or class exposes the whole group. The root transform appears once.
-Generated components are excluded from aggregation and remain accessible through
-their read-only component pages. Aggregated edits target the actual component
-through the host-owned property view and transaction history.
-The component tree retains separate Actor and component targets. Explicitly
-selecting a component displays that component, and selecting the Actor returns
-to the aggregated page. A rootless Actor remains valid; selection never creates
-a component. If an inspected component stops belonging to the current Actor,
-Details falls back to the Actor. These target transitions continue through
-the property view's owner-context handling so an active preview is committed or
-restored before its owner changes.
+Actor selection displays aggregated Details even without a root. Explicit
+component selection uses a separate page, with generated components read-only.
+Fall back to the Actor when the inspected component is no longer owned and
+reconcile the current edit through owner-context handling.
 
 ## Component Structure History
 

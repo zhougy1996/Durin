@@ -16,6 +16,7 @@
 #include "VolumetricCloudDetails.h"
 #include "Customizations/ActorComponentDetails.h"
 #include "PropertyEditor/DetailPanel.h"
+#include "PropertyEditor/PropertyHandle.h"
 #include "StaticMeshMaterialSlotDetails.h"
 
 namespace
@@ -51,7 +52,7 @@ TEST(FVolumetricCloudDetailsCustomizationTests,
 	Durin::FProperty* Eligibility = Component->GetClass()->FindPropertyByName(
 		"EligibilityStatus");
 	ASSERT_NE(Eligibility, nullptr);
-	EXPECT_TRUE(Builder.IsPropertyHidden(*Eligibility));
+	EXPECT_FALSE(Builder.ShouldDrawDefaultProperty(Component, *Eligibility, 0));
 	EXPECT_EQ(Builder.GetVisibleRowCount(), 1u);
 	EXPECT_EQ(Component->GetClass()->FindPropertyByName("BaseDensityTexture")
 		->GetTypedMetadata().Category, "Density Inputs");
@@ -119,7 +120,7 @@ TEST(FActorComponentDetailsTests, StaticMeshActorUsesCuratedCategoriesAndKeepsCo
 		std::pair{"", 7u}, std::pair{"Transform", 3u}, std::pair{"Location", 1u},
 		std::pair{"Static Mesh", 2u}, std::pair{"Materials", 1u}, std::pair{"Rendering", 1u},
 		std::pair{"Visible", 1u}, std::pair{"Collision", 1u}, std::pair{"Body Instance", 1u},
-		std::pair{"DStaticMeshComponent", 4u}, std::pair{"OverrideMaterials", 0u},
+		std::pair{"DStaticMeshComponent", 7u}, std::pair{"OverrideMaterials", 0u},
 		std::pair{"ComponentToWorld", 0u}})
 	{
 		Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Editor, Search);
@@ -195,7 +196,6 @@ TEST(FActorComponentDetailsTests, SearchesNamedComponentsAndKeepsRootTransformSi
 		Durin::FDetailLayoutBuilder Builder(Search);
 		Durin::LevelEditor::BuildActorComponentDetails(Editor, Actor, Builder);
 		EXPECT_EQ(Builder.GetVisibleRowCount(), Expected) << Search;
-		EXPECT_FALSE(Builder.IsReplacingDefaultProperties());
 	}
 	Durin::MarkObjectHierarchyAsGarbage(Actor);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -237,7 +237,7 @@ TEST(FActorComponentDetailsTests, CachedLayoutTracksComponentDeletionRootAndUndo
 			PlacedRoot = nullptr;
 			for (auto* Component : Components)
 			{
-				if (Builder.IsDefaultPropertyPlaced(Component, *Location, 0))
+				if (Builder.IsDefaultPropertySuppressed(Component, *Location, 0))
 				{
 					PlacedRoot = Component;
 					break;
@@ -426,27 +426,6 @@ TEST(FActorComponentDetailsTests, KeepsRootlessActorEmptyAndExcludesGeneratedSeg
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FDetailLayoutBuilderTests, ComposesPropertiesHidingReplacementAndSearch)
-{
-	InitializeDObjectSystem();
-	auto* RootComponent = Durin::NewObject<Durin::DSceneComponent>();
-	ASSERT_NE(RootComponent, nullptr);
-	Durin::FProperty* TransformProperty = RootComponent->GetClass()->FindPropertyByName("RelativeLocation");
-	ASSERT_NE(TransformProperty, nullptr);
-
-	Durin::FDetailLayoutBuilder Builder("rotation");
-	Builder.AddProperty(RootComponent, TransformProperty, 0, {.Label = "Transform"}, "Location Rotation Scale");
-	Builder.AddCustomRow("Materials Material Slots", [](Durin::FPropertyView&, const Durin::FPropertyViewContext&) { return false; });
-	Builder.HideProperty(TransformProperty);
-	Builder.ReplaceDefaultProperties();
-
-	EXPECT_EQ(Builder.GetVisibleRowCount(), 1u);
-	EXPECT_TRUE(Builder.IsPropertyHidden(*TransformProperty));
-	EXPECT_TRUE(Builder.IsReplacingDefaultProperties());
-	Durin::MarkObjectHierarchyAsGarbage(RootComponent);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
 TEST(FDetailLayoutBuilderTests, SearchesCategoryLabelsAndMovesPropertiesOutOfDefaultRows)
 {
 	InitializeDObjectSystem();
@@ -457,9 +436,8 @@ TEST(FDetailLayoutBuilderTests, SearchesCategoryLabelsAndMovesPropertiesOutOfDef
 	Durin::IDetailLayoutBuilder& Interface = Layout;
 	auto& Category = Interface.EditCategory("Transform", "Spatial Controls");
 	EXPECT_EQ(&Category, &Interface.EditCategory("Transform"));
-	Category.AddProperty(Component, Property);
-	EXPECT_FALSE(Layout.IsPropertyHidden(*Property));
-	EXPECT_TRUE(Layout.IsDefaultPropertyPlaced(Component, *Property, 0));
+	EXPECT_TRUE(Category.AddProperty(Durin::PropertyEditor::MakePropertyHandle(*Component, "RelativeLocation")));
+	EXPECT_TRUE(Layout.IsDefaultPropertySuppressed(Component, *Property, 0));
 	EXPECT_EQ(Layout.GetVisibleRowCount(), 1u);
 	Interface.HideCategory("Transform");
 	EXPECT_TRUE(Layout.IsCategoryHidden("Transform"));

@@ -100,8 +100,7 @@ namespace Durin
 		{
 			const auto Action = ExecuteEditorFunction(PropertyView, Context, *Declared.FunctionRequest);
 			Result.bActionInvoked = Action.bInvoked;
-			Result.bRefreshRequested = Action.bInvoked;
-			if (Result.bRefreshRequested) CachedLayout.reset();
+			if (Result.bActionInvoked) CachedLayout.reset();
 		}
 		if (Options.bShowEmptyMessage && Result.VisibleRowCount == 0)
 			ImGui::TextDisabled(!Options.SearchText.empty() ? "No properties or actions match the current search."

@@ -3,7 +3,7 @@
 #include "VolumetricCloudDetails.h"
 
 #include "Components/VolumetricCloudComponent.h"
-#include "DObject/Class.h"
+#include "DObject/Object.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "LevelEditorCustomizations.h"
@@ -74,8 +74,7 @@ namespace Durin::LevelEditor
 				auto& Editor = GetLevelDetailHostContext(Builder).Editor;
 				auto* Component = Cast<DVolumetricCloudComponent>(Object);
 				if (!Component) return;
-				if (FProperty* Eligibility = Component->GetClass()->FindPropertyByName(
-					"EligibilityStatus")) Builder.HideProperty(Eligibility);
+				Builder.HideProperty(Builder.GetProperty("EligibilityStatus"));
 
 				Builder.EditCategory("Diagnostics").AddCustomRow(
 					"Volumetric Cloud Active Ignored Ineligible Eligibility Status",

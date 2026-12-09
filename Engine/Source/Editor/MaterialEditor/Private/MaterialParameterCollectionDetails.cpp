@@ -1,5 +1,5 @@
 #include "MaterialParameterCollectionDetails.h"
-#include "DObject/Class.h"
+#include "DObject/Object.h"
 #include "Materials/MaterialParameterCollection.h"
 
 namespace Durin::MaterialEditor
@@ -12,10 +12,8 @@ namespace Durin::MaterialEditor
 		public:
 			auto CustomizeDetails(IDetailLayoutBuilder& Builder) -> void override
 			{
-				auto* Collection = Cast<DMaterialParameterCollection>(Builder.GetObject());
-				if (!Collection) return;
-				Builder.EditCategory("Parameters").AddProperty(Collection,
-					Collection->GetClass()->FindPropertyByName("Declarations"));
+				if (!Cast<DMaterialParameterCollection>(Builder.GetObject())) return;
+				Builder.EditCategory("Parameters").AddProperty(Builder.GetProperty("Declarations"));
 			}
 		};
 	}

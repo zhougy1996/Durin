@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DurinEdAPI.h"
 #include "PropertyEditor/PropertyView.h"
 #include "DObject/Function.h"
 
@@ -22,8 +23,12 @@ namespace Durin
 	{
 	public:
 		virtual ~IDetailCategoryBuilder() = default;
-		virtual auto AddProperty(DObject* Object, FProperty* Property, uint32 ArrayIndex = 0,
-			const FPropertyViewOptions& Options = {}, std::string_view SearchKeywords = {}) -> void = 0;
+		// Places a handle to an object member or fixed-array element.
+		virtual auto AddProperty(const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle,
+			const FPropertyViewOptions& Options = {}, std::string_view SearchKeywords = {}) -> bool = 0;
+		// Places a member of another object and includes the object's name and type in search.
+		DURINED_API auto AddExternalObjectProperty(DObject& Object, FName Member,
+			const FPropertyViewOptions& Options = {}) -> bool;
 		virtual auto AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer,
 			FDetailRowSearchKeywords DynamicKeywords = {}) -> void = 0;
 		virtual auto AddFunction(const DFunction& Function) -> void = 0;
@@ -38,18 +43,18 @@ namespace Durin
 	public:
 		virtual ~IDetailLayoutBuilder() = default;
 		virtual auto GetObject() const -> DObject* = 0;
-		virtual auto GetProperty(FName Member, uint32 ArrayIndex = 0) const -> std::shared_ptr<PropertyEditor::IPropertyHandle> = 0;
+		// Without an index, a fixed array is addressed as a whole.
+		virtual auto GetProperty(FName Member) const -> std::shared_ptr<PropertyEditor::IPropertyHandle> = 0;
+		virtual auto GetProperty(FName Member, uint32 ArrayIndex) const -> std::shared_ptr<PropertyEditor::IPropertyHandle> = 0;
 		virtual auto GetHostContext() const -> IDetailHostContext* = 0;
+		// A path such as "Rendering|Shadows" creates a child category under Rendering.
 		virtual auto EditCategory(std::string_view Name, std::string_view DisplayName = {}) -> IDetailCategoryBuilder& = 0;
 		virtual auto HideCategory(std::string_view Name) -> void = 0;
-		virtual auto AddProperty(DObject* Object, FProperty* Property, uint32 ArrayIndex = 0,
-			const FPropertyViewOptions& Options = {}, std::string_view SearchKeywords = {}) -> void = 0;
 		virtual auto AddCustomRow(std::string_view SearchKeywords, FDetailRowDrawer Drawer,
 			FDetailRowSearchKeywords DynamicKeywords = {}) -> void = 0;
-		virtual auto HideProperty(FProperty* Property) -> void = 0;
+		virtual auto HideProperty(const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle) -> void = 0;
 		virtual auto ReplaceDefaultProperties() -> void = 0;
 		virtual auto AddFunction(const DFunction& Function) -> void = 0;
-		virtual auto HideFunction(const DFunction& Function) -> void = 0;
 	};
 
 	// Defines an editor-side layout for one reflected object class.

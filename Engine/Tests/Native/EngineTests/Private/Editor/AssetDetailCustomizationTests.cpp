@@ -25,13 +25,11 @@ TEST(FAssetDetailCustomizationTests, PreservesTextureControlsAndCollectionDeclar
 	Durin::FDetailLayoutBuilder TextureLayout;
 	TextureLayout.ApplyCustomization(Texture, *Durin::TextureEditor::CreateTextureBuildSettingsDetails());
 	EXPECT_EQ(TextureLayout.GetVisibleRowCount(), 7u);
-	EXPECT_TRUE(TextureLayout.IsReplacingDefaultProperties());
 	for (const char* Name : {"Usage", "bSRGB", "MaxResolution", "CompressionQuality", "AlphaMipMode", "AlphaCoverageThreshold"})
 	{
 		auto* Property = Texture->GetClass()->FindPropertyByName(Name);
 		ASSERT_NE(Property, nullptr);
-		EXPECT_FALSE(TextureLayout.IsPropertyHidden(*Property));
-		EXPECT_TRUE(TextureLayout.IsDefaultPropertyPlaced(Texture, *Property, 0));
+		EXPECT_TRUE(TextureLayout.IsDefaultPropertySuppressed(Texture, *Property, 0));
 	}
 	Durin::FDetailLayoutBuilder Search("Alpha Mip Mode");
 	Search.ApplyCustomization(Texture, *Durin::TextureEditor::CreateTextureBuildSettingsDetails());
@@ -39,9 +37,7 @@ TEST(FAssetDetailCustomizationTests, PreservesTextureControlsAndCollectionDeclar
 	Durin::FDetailLayoutBuilder CollectionLayout;
 	CollectionLayout.ApplyCustomization(Collection, *Durin::MaterialEditor::CreateMaterialParameterCollectionDetails());
 	EXPECT_EQ(CollectionLayout.GetVisibleRowCount(), 1u);
-	EXPECT_FALSE(CollectionLayout.IsReplacingDefaultProperties());
-	EXPECT_FALSE(CollectionLayout.IsPropertyHidden(*Collection->GetClass()->FindPropertyByName("Declarations")));
-	EXPECT_TRUE(CollectionLayout.IsDefaultPropertyPlaced(Collection, *Collection->GetClass()->FindPropertyByName("Declarations"), 0));
+	EXPECT_TRUE(CollectionLayout.IsDefaultPropertySuppressed(Collection, *Collection->GetClass()->FindPropertyByName("Declarations"), 0));
 	Durin::MarkObjectHierarchyAsGarbage(Texture);
 	Durin::MarkObjectHierarchyAsGarbage(Collection);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);

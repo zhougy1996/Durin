@@ -113,8 +113,7 @@ TEST(FSplineDetailsCustomizationTests, PreservesComponentPropertiesAndHidesRawCu
 	Durin::LevelEditor::FLevelDetailLayoutBuilder Builder(Editor);
 	Builder.ApplyCustomization(Spline, *Durin::LevelEditor::CreateSplineDetailsCustomization());
 
-	EXPECT_FALSE(Builder.IsReplacingDefaultProperties());
-	EXPECT_TRUE(Builder.IsPropertyHidden(*SplineCurve));
+	EXPECT_TRUE(Builder.IsDefaultPropertySuppressed(Spline, *SplineCurve, 0));
 	EXPECT_EQ(Builder.GetVisibleRowCount(), 1u);
 
 	Durin::MarkObjectHierarchyAsGarbage(Actor);
