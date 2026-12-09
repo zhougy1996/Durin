@@ -631,22 +631,24 @@ namespace Durin
 		ResolvedView.MaterialUniforms.resize(PreparedView.MaterialUniformGroups.size());
 		if (PreparedView.RenderFrame != GRenderFrameCounterRenderThread) return EUniformPreparation::Failed;
 		ResolvedView.Observations.SurfaceMaterialPreparations = 0;
-		std::vector<std::set<ESurfaceMaterialPass>> Requests(PreparedView.MaterialUniformGroups.size());
+		constexpr std::array MaterialPasses{ESurfaceMaterialPass::Forward, ESurfaceMaterialPass::GBuffer, ESurfaceMaterialPass::MaskedShadow};
+		constexpr auto PassBit = [](ESurfaceMaterialPass Pass) { return 1u << static_cast<uint32>(Pass); };
+		std::vector<uint32> Requests(PreparedView.MaterialUniformGroups.size());
 		std::vector<std::vector<FRHIUniformBufferRange>> GroupCollections(PreparedView.MaterialUniformGroups.size());
 		std::map<const FUniformBuffer*, FRHIUniformBufferRange> CollectionUniforms;
-		ForEachBasePassBucket(PreparedView, [&](const auto& Bucket, EMeshBasePass Pass) {
+		ForEachBasePassBucket(PreparedView, [&](const auto& Bucket, EMeshBasePass) {
 			for (const auto& Draw : Bucket)
 			{
 				if (!ResolvedView.IsReady(Draw)) continue;
 				auto& Required = Requests[Draw.MaterialUniformIndex];
 				for (const auto& [Key, Pipeline] : ResolvedView.Draws[Draw.ResolvedIndex].Pipelines)
-					if (Pipeline) Required.insert(FState::MaterialPass(*Pipeline));
+					if (Pipeline) Required |= PassBit(FState::MaterialPass(*Pipeline));
 			}
 		});
 		auto Result = EUniformPreparation::Complete;
 		auto RejectGroup = [&](uint32 Group) {
 			Result = EUniformPreparation::Partial;
-			Requests[Group] = {};
+			Requests[Group] = 0;
 			for (uint32 Index = 0; Index < PreparedView.GetNumSections(); ++Index)
 			{
 				const auto& Draw = PreparedView.GetDraw(Index);
@@ -656,7 +658,7 @@ namespace Durin
 		// Resolve world values and program defaults before selecting cached commands.
 		for (uint32 Group = 0; Group < Requests.size(); ++Group)
 		{
-			if (Requests[Group].empty()) continue;
+			if (!Requests[Group]) continue;
 			const auto& Draw = PreparedView.GetDraw(PreparedView.MaterialUniformGroups[Group].RepresentativeDraw);
 			const auto Program = Draw.Command->Material.ShaderMap;
 			if (!Program) continue;
@@ -669,7 +671,7 @@ namespace Durin
 		std::vector<FRHIUniformBufferRange> GroupUniforms(Requests.size());
 		for (uint32 Group = 0; Group < Requests.size(); ++Group)
 		{
-			if (Requests[Group].empty()) continue;
+			if (!Requests[Group]) continue;
 			const auto& Material = PreparedView.GetDraw(PreparedView.MaterialUniformGroups[Group].RepresentativeDraw).Command->Material;
 			if (Material.Representation.GetUniformPayload().empty()) continue;
 			const auto& Cache = Material.UniformExpressionCache;
@@ -713,7 +715,7 @@ namespace Durin
 				Record.SelectedCachedCommands.emplace(PassKey, Existing);
 				if (PassKey.Pass == EMeshPipelinePass::ShadowDepth) ++ResolvedView.SelectedShadowCommands;
 
-				if (!Material && Requests[Draw.MaterialUniformIndex].contains(Pass))
+				if (!Material && (Requests[Draw.MaterialUniformIndex] & PassBit(Pass)))
 				{
 					Material = std::move(CachedMaterial); Material->CollectionUniforms = GroupCollections[Draw.MaterialUniformIndex];
 					if (GroupUniforms[Draw.MaterialUniformIndex].Buffer) Material->Uniform = GroupUniforms[Draw.MaterialUniformIndex];
@@ -769,27 +771,29 @@ namespace Durin
 			}
 			ResolvedView.FallbackPrimitiveUniforms.emplace(Index, std::move(Range));
 		}
-		for (const auto Pass : {ESurfaceMaterialPass::Forward, ESurfaceMaterialPass::GBuffer, ESurfaceMaterialPass::MaskedShadow})
+		uint32 ViewRequests = 0;
+		for (const auto Required : Requests) ViewRequests |= Required;
+		for (const auto Pass : MaterialPasses)
 		{
-			if (!std::ranges::any_of(Requests, [Pass](const auto& Required) { return Required.contains(Pass); })) continue;
+			if (!(ViewRequests & PassBit(Pass))) continue;
 			ResolvedView.ViewUniforms[Pass] = PrepareMeshViewUniform(CommandList, View,
 				Pass == ESurfaceMaterialPass::GBuffer || (Pass == ESurfaceMaterialPass::Forward && View.Settings.Mode.RenderMode == ERenderMode::Lit));
 			if (!ResolvedView.ViewUniforms[Pass].Buffer) return EUniformPreparation::Failed;
 		}
 		for (uint32 Group = 0; Group < Requests.size(); ++Group)
 		{
+			if (!Requests[Group]) continue;
 			bool bNeedsPreparation = false;
-			for (const auto Pass : {ESurfaceMaterialPass::Forward, ESurfaceMaterialPass::GBuffer, ESurfaceMaterialPass::MaskedShadow})
-				bNeedsPreparation |= Requests[Group].contains(Pass) && !ResolvedView.MaterialUniforms[Group][Pass];
+			for (const auto Pass : MaterialPasses)
+				bNeedsPreparation |= (Requests[Group] & PassBit(Pass)) && !ResolvedView.MaterialUniforms[Group][Pass];
 			if (!bNeedsPreparation) continue;
-			if (Requests[Group].empty()) continue;
 			const auto& Draw = PreparedView.GetDraw(PreparedView.MaterialUniformGroups[Group].RepresentativeDraw);
 			const auto& RequiredCollections = GroupCollections[Group];
 			FRHIUniformBufferRange SharedMaterialUniform = GroupUniforms[Group];
 
-			for (const auto Pass : {ESurfaceMaterialPass::Forward, ESurfaceMaterialPass::GBuffer, ESurfaceMaterialPass::MaskedShadow})
+			for (const auto Pass : MaterialPasses)
 			{
-				if (!Requests[Group].contains(Pass) || ResolvedView.MaterialUniforms[Group][Pass]) continue;
+				if (!(Requests[Group] & PassBit(Pass)) || ResolvedView.MaterialUniforms[Group][Pass]) continue;
 				FPreparedSurfaceMaterial Material;
 				++ResolvedView.Observations.SurfaceMaterialPreparations;
 				if (!SurfaceMaterials.Prepare_RenderThread(CommandList, Draw.Command->Material, Pass, ResolvedView.Environment,

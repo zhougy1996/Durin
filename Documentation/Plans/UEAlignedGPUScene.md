@@ -9,7 +9,7 @@ Completed:
 
 ## Current Status
 
-Stages 0-4 and 6-31 are implemented. Stage 5 is in correctness acceptance.
+Stages 0-4 and 6-32 are implemented. Stage 5 is in correctness acceptance.
 The macOS workspace all build and 14 CPU contract targets pass. Native Metal
 scenario and Cook targets compile and run, with correctness failures still open.
 Independent-queue qualification is assigned to Windows. Performance
@@ -342,10 +342,36 @@ geometry, and hit proxies. Two PSO precache failures also reproduce at base
 `cfb3cd000`. A combined run aborted on a Vulkan attachment-state assertion.
 The HitProxy case passed in isolation at the base and with the change.
 
+### Stage 32: Simplify static mesh material pass requests
+
+Collect fixed material pass requests without per-group tree allocations.
+Preserve request rejection, view uniform setup, and preparation on cache misses.
+
+- [x] Record native Vulkan preparation and recording timings before and after.
+- [x] Validate the request path with Renderer contracts and the sampled Vulkan case.
+
+Windows Release used Tracy and Vulkan validation disabled, threaded RHI, and
+the graphics queue on an RTX 3090. Each side ran three times, with 30 warmups
+and 120 samples per scenario, mode, and view. The diagnostic comparison uses the
+median of the three run percentiles for GPU indirect mode, view zero.
+
+| Scenario | Prepare P50/P95 before → after (ms) | Record P50/P95 before → after (ms) |
+| --- | --- | --- |
+| Static large | 1.333/1.687 → 1.331/1.586 | 1.786/2.269 → 1.740/2.241 |
+| Dynamic large | 1.465/1.806 → 1.423/1.804 | 1.859/2.294 → 1.737/2.164 |
+| Multi-view | 0.425/0.602 → 0.424/0.550 | 0.733/1.110 → 0.717/0.975 |
+| Shadow heavy | 0.577/0.696 → 0.563/0.784 | 0.876/1.066 → 0.861/1.180 |
+
+All six Vulkan runs passed. Draw counts, cache hits and misses, and upload traffic
+matched per sample across all runs. The follow-up Windows Debug run passed 188
+Renderer contracts. The shadow tail increased and the lane was not independently
+verified as exclusive, so these timings remain diagnostic evidence.
+
 ## Validation Evidence
 
 | Revision / stage | Evidence and scope |
 | --- | --- |
+| Stage 32, base `4ed0bda2c` | `Build/Qualification/GPUSceneRelease/pass-mask-release-*.csv` and `Build/.agent-state/logs/20261210-013958-384941-42692-RendererSceneContractTests.log`. |
 | Stage 31, allocation regression | `Build/.agent-state/logs/20261210-013017-178105-35980-RendererSceneContractTests.log`: 188 contracts pass, including the executed family allocation budget. |
 | Stage 31, base `cfb3cd000` | `Build/.agent-state/logs/` prefixes `20261210-012005` (Renderer contracts), `20261210-012638` (focused Vulkan), `20261210-012151` (combined Vulkan), and `20261210-012422` (baseline diagnostics). |
 | Stage 30, base `f2324b078` | `Build/Qualification/GPUSceneBatch20/receipt.json`: bounded owner/consumer builds and 215 checks; Renderer 173, native mesh 21 in each RHI mode. |
