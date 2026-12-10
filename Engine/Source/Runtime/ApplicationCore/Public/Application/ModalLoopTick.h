@@ -6,10 +6,10 @@
 
 namespace Durin
 {
-	using FModalLoopTickCallback = void (*)();
+	using FModalLoopTickCallback = std::function<void()>;
 
-	// Installs the non-owning game-thread callback used by native modal loops.
-	// Passing nullptr closes admission before Launch begins shutdown.
+	// Installs the game-thread callback used by native modal loops. Clear it with
+	// nullptr before destroying any objects it references.
 	APPLICATIONCORE_API auto SetModalLoopTickCallback(FModalLoopTickCallback Callback) -> void;
 
 	// Requests one continuation frame. A missing callback is an intentional no-op.

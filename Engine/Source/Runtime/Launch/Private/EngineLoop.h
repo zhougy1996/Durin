@@ -7,18 +7,6 @@
 
 namespace Durin
 {
-	// Identifies how far process-wide engine ownership has advanced.
-	enum class EEngineLoopState : uint8
-	{
-		Uninitialized,
-		PreInitializing,
-		PreInitialized,
-		Initializing,
-		Running,
-		ShuttingDown,
-		Exited
-	};
-
 	// Drives process-wide engine startup, ticking, and ordered shutdown.
 	class FEngineLoop
 	{
@@ -29,13 +17,13 @@ namespace Durin
 		// Returns false on failure; the process runner owns partial-startup teardown.
 		auto Init() -> bool;
 		auto Tick() -> void;
+		// The process runner calls this once, including after partial startup.
 		auto Exit() -> void;
 		auto HasLoggerStarted() const -> bool { return bLoggerStarted; }
 		auto WasInitializationCancelled() const -> bool
 		{
 			return bInitializationCancelled;
 		}
-		auto GetState() const -> EEngineLoopState { return State; }
 		auto GetStartupState() const -> EHostStartupState;
 		auto GetStartupError() const -> std::string;
 		auto GetStartupCompletion(std::string& OutError) const -> EHostStartupState;
@@ -43,14 +31,13 @@ namespace Durin
 
 	private:
 		auto GetHostFrameState() const -> FHostFrameState;
-		auto TickPostEventFrame(bool bAllowMinimizedWait, bool bAdvanceHost = true) -> void;
+		auto TickPostEventFrame(bool bAdvanceHost) -> void;
 		auto TickModalContinuation() -> void;
 
 		// Previous tick timestamp in the platform clock's seconds domain.
 		double LastTickTime = 0.0;
 		uint64 CompletedRunningTicks = 0;
-		EEngineLoopState State = EEngineLoopState::Uninitialized;
-		EInteractiveFrameState FrameState = EInteractiveFrameState::Idle;
+		bool bAllowModalContinuation = false;
 		bool bLoggerStarted = false;
 		bool bInitializationCancelled = false;
 		std::string ProjectAdmissionError;

@@ -90,84 +90,91 @@ TEST(FEngineFramePhaseTests, InputWakeupsDoNotAdvanceFramesOrPostponeTheirDeadli
 TEST(FEngineFramePhaseTests, PumpsInputBeforeGameAndTicksUIAfterGame)
 {
 	std::vector<std::string> Phases;
-	Durin::EInteractiveFrameState State = Durin::EInteractiveFrameState::Idle;
+	bool bAllowModalContinuation = false;
 	EXPECT_TRUE(Durin::RunInteractiveFramePhases(
-		State,
-		[&Phases]() { Phases.emplace_back("input"); },
+		bAllowModalContinuation,
+		0.0,
+		[&Phases](double WaitTimeout) {
+			EXPECT_EQ(WaitTimeout, 0.0);
+			Phases.emplace_back("input");
+		},
 		[&Phases]() {
 			Phases.emplace_back("game");
 			Phases.emplace_back("ui");
 		},
 		[]() { return false; }));
 	EXPECT_EQ(Phases, (std::vector<std::string>{"input", "game", "ui"}));
-	EXPECT_EQ(State, Durin::EInteractiveFrameState::Idle);
+	EXPECT_FALSE(bAllowModalContinuation);
 }
 
 TEST(FEngineFramePhaseTests, StopsBeforeGameWhenPlatformInputRequestsExit)
 {
 	std::vector<std::string> Phases;
 	bool bExitRequested = false;
-	Durin::EInteractiveFrameState State = Durin::EInteractiveFrameState::Idle;
+	bool bAllowModalContinuation = false;
 	EXPECT_FALSE(Durin::RunInteractiveFramePhases(
-		State,
-		[&]() {
+		bAllowModalContinuation,
+		0.0,
+		[&](double) {
 			Phases.emplace_back("input");
 			bExitRequested = true;
 		},
 		[&Phases]() { Phases.emplace_back("frame"); },
 		[&bExitRequested]() { return bExitRequested; }));
 	EXPECT_EQ(Phases, (std::vector<std::string>{"input"}));
-	EXPECT_EQ(State, Durin::EInteractiveFrameState::Idle);
+	EXPECT_FALSE(bAllowModalContinuation);
 }
 
 TEST(FEngineFramePhaseTests, RunsModalContinuationWithoutRepumpingPlatformEvents)
 {
 	std::vector<std::string> Phases;
-	Durin::EInteractiveFrameState State = Durin::EInteractiveFrameState::PumpingPlatformEvents;
+	bool bAllowModalContinuation = true;
 	EXPECT_TRUE(Durin::TryRunModalContinuationFrame(
-		State,
-		true,
+		bAllowModalContinuation,
+		false,
 		[&]() {
-			EXPECT_EQ(State, Durin::EInteractiveFrameState::RunningModalFrame);
+			EXPECT_FALSE(bAllowModalContinuation);
 			Phases.emplace_back("game");
 			Phases.emplace_back("ui");
 			Phases.emplace_back("render");
 			Phases.emplace_back("maintenance");
 		}));
 	EXPECT_EQ(Phases, (std::vector<std::string>{"game", "ui", "render", "maintenance"}));
-	EXPECT_EQ(State, Durin::EInteractiveFrameState::PumpingPlatformEvents);
+	EXPECT_TRUE(bAllowModalContinuation);
 }
 
-TEST(FEngineFramePhaseTests, RejectsNestedAndClosedModalContinuations)
+TEST(FEngineFramePhaseTests, RejectsNestedModalContinuationsAndExitRequests)
 {
-	Durin::EInteractiveFrameState State = Durin::EInteractiveFrameState::PumpingPlatformEvents;
+	bool bAllowModalContinuation = true;
 	int FrameCount = 0;
-	EXPECT_TRUE(Durin::TryRunModalContinuationFrame(State, true, [&]() {
+	EXPECT_TRUE(Durin::TryRunModalContinuationFrame(bAllowModalContinuation, false, [&]() {
 		++FrameCount;
-		EXPECT_FALSE(Durin::TryRunModalContinuationFrame(State, true, [&]() { ++FrameCount; }));
+		EXPECT_FALSE(Durin::TryRunModalContinuationFrame(bAllowModalContinuation, false, [&]() { ++FrameCount; }));
 	}));
 	EXPECT_EQ(FrameCount, 1);
-	EXPECT_FALSE(Durin::TryRunModalContinuationFrame(State, false, [&]() { ++FrameCount; }));
-	State = Durin::EInteractiveFrameState::ShuttingDown;
-	EXPECT_FALSE(Durin::TryRunModalContinuationFrame(State, true, [&]() { ++FrameCount; }));
+	EXPECT_FALSE(Durin::TryRunModalContinuationFrame(bAllowModalContinuation, true, [&]() { ++FrameCount; }));
 	EXPECT_EQ(FrameCount, 1);
 }
 
 TEST(FEngineFramePhaseTests, OuterFrameCompletesAfterModalContinuation)
 {
 	std::vector<std::string> Phases;
-	Durin::EInteractiveFrameState State = Durin::EInteractiveFrameState::Idle;
+	bool bAllowModalContinuation = false;
 	EXPECT_TRUE(Durin::RunInteractiveFramePhases(
-		State,
-		[&]() {
+		bAllowModalContinuation,
+		0.0,
+		[&](double) {
 			Phases.emplace_back("input-begin");
 			EXPECT_TRUE(Durin::TryRunModalContinuationFrame(
-				State,
-				true,
+				bAllowModalContinuation,
+				false,
 				[&]() { Phases.emplace_back("modal-frame"); }));
 			Phases.emplace_back("input-end");
 		},
-		[&]() { Phases.emplace_back("outer-frame"); },
+		[&]() {
+			EXPECT_FALSE(Durin::TryRunModalContinuationFrame(bAllowModalContinuation, false, [] {}));
+			Phases.emplace_back("outer-frame");
+		},
 		[]() { return false; }));
 	EXPECT_EQ(Phases, (std::vector<std::string>{
 		"input-begin", "modal-frame", "input-end", "outer-frame"}));

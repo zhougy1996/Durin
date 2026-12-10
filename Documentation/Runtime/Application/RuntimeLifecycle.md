@@ -363,8 +363,9 @@ as `Display.FrameRateLimit` (zero means unlimited), applied immediately and
 independently of VSync. Lifecycle throttles still limit startup/error frames to 30 Hz,
 unfocused frames to 10 Hz and minimized service frames to 5 Hz. Game running
 frames retain their presentation policy; Game startup uses 30 Hz and minimized
-frames use 20 Hz. Event waits wake for native input, while the monotonic deadline
-prevents an input storm from bypassing render pacing. Modal continuations do not
+frames use 20 Hz. The platform-event phase polls or waits for native input,
+then the frame rechecks the monotonic deadline so input wakeups respect pacing.
+Modal continuations do not
 wait or advance operations/simulation. Automated tick counts count real running
 ticks, excluding event-only pacing iterations and canceled startup.
 
@@ -419,7 +420,8 @@ graphics-driver delivery jitter. Repeated min/max
 validation during that move also stays on the native fast path instead of
 querying shell app bars. `WM_SIZING` starts a 16 ms continuation timer that
 requests Launch work. Launch accepts that non-owning callback only while the
-ordinary frame is in its platform-event phase, runs the same game, named-task
+ordinary frame is polling or waiting for events in its platform-event phase,
+runs the shared named-task
 work, UI, rendering, garbage-collection, statistics, and profiling body without
 polling native events again, and rejects callbacks during that body or during
 shutdown. Sizing and final continuations drain render and RHI work because

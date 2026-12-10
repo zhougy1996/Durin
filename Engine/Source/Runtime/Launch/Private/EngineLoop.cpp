@@ -60,15 +60,8 @@
 
 namespace Durin
 {
-	namespace
-	{
-		FEngineLoop* GModalLoopFrameOwner = nullptr;
-	}
-
 	auto FEngineLoop::PreInit(const FEngineStartupParams& Params) -> bool
 	{
-		if (State != EEngineLoopState::Uninitialized) return false;
-		State = EEngineLoopState::PreInitializing;
 		DURIN_PROFILE_CPU_ZONE_NAMED("Startup.PreInit");
 		DURIN_PROFILE_THREAD("GameThread");
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
@@ -245,14 +238,11 @@ namespace Durin
         }
 #endif
 		Profiling::RecordStartupMilestone(Profiling::EStartupMilestone::PreInitComplete);
-		State = EEngineLoopState::PreInitialized;
 		return true;
 	}
 
 	auto FEngineLoop::Init() -> bool
 	{
-		if (State != EEngineLoopState::PreInitialized) return false;
-		State = EEngineLoopState::Initializing;
 #if DURIN_WITH_EDITOR
 		GIsEditor = true;
 		GEngine = NewObject<DEditorEngine>();
@@ -338,27 +328,21 @@ namespace Durin
 		LastTickTime = FTime::Seconds();
 
 		DURIN_INFO(STR("Engine initialized"));
-		State = EEngineLoopState::Running;
-		GModalLoopFrameOwner = this;
-		SetModalLoopTickCallback([]() {
-			if (GModalLoopFrameOwner != nullptr)
-			{
-				GModalLoopFrameOwner->TickModalContinuation();
-			}
-		});
+		SetModalLoopTickCallback([this] { TickModalContinuation(); });
 		return true;
 	}
 
 	auto FEngineLoop::Tick() -> void
 	{
-		check(State == EEngineLoopState::Running);
 		DURIN_PROFILE_CPU_ZONE_NAMED("EngineLoop.Tick");
 		auto& Application = Mona::FMonaApplication::Get();
+		const double WaitTimeout = GetHostFrameWaitTimeout(GetHostFrameState(), LastTickTime, FTime::Seconds());
 		RunInteractiveFramePhases(
-			FrameState,
-			[&Application]() {
+			bAllowModalContinuation,
+			WaitTimeout,
+			[&Application](double PlatformWaitTimeout) {
 				DURIN_PROFILE_CPU_ZONE_NAMED("EngineLoop.PlatformInput");
-				Application.PumpPlatformEvents();
+				Application.PumpPlatformEvents(PlatformWaitTimeout);
 			},
 			[this]() { TickPostEventFrame(true); },
 			[]() { return GIsRequestingExit; });
@@ -402,16 +386,12 @@ namespace Durin
 		};
 	}
 
-	auto FEngineLoop::TickPostEventFrame(bool bAllowMinimizedWait, bool bAdvanceHost) -> void
+	auto FEngineLoop::TickPostEventFrame(bool bAdvanceHost) -> void
 	{
 		const double CurrentTime = FTime::Seconds();
 		auto& Application = Mona::FMonaApplication::Get();
-		const double WaitTimeout = GetHostFrameWaitTimeout(GetHostFrameState(), LastTickTime, CurrentTime);
-		if (WaitTimeout > 0.0)
-		{
-			if (bAllowMinimizedWait) Application.WaitForEvents(WaitTimeout);
-			return;
-		}
+		// Input can change the pacing policy or wake earlier than the frame deadline.
+		if (GetHostFrameWaitTimeout(GetHostFrameState(), LastTickTime, CurrentTime) > 0.0) return;
 		const float DeltaSeconds = static_cast<float>(std::clamp(CurrentTime - LastTickTime, 0.0, 0.1));
 		LastTickTime = CurrentTime;
 		// All admitted host work and frame-end GC share one collection identity.
@@ -469,11 +449,6 @@ namespace Durin
 		}
 
 		CalculateFPSTimings();
-		const double RemainingWait = GetHostFrameWaitTimeout(GetHostFrameState(), LastTickTime, FTime::Seconds());
-		if (RemainingWait > 0.0 && bAllowMinimizedWait)
-		{
-			Application.WaitForEvents(RemainingWait);
-		}
 		DURIN_PROFILE_FRAME_MARK();
 	}
 
@@ -481,10 +456,10 @@ namespace Durin
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("EngineLoop.ModalContinuation");
 		TryRunModalContinuationFrame(
-			FrameState,
-			State == EEngineLoopState::Running && !GIsRequestingExit,
+			bAllowModalContinuation,
+			IsEngineExitRequested(),
 			[this]() {
-				TickPostEventFrame(false, false);
+				TickPostEventFrame(false);
 				// Keep resize and draw commands inside the current native callback.
 				// Windows cannot advance the surface extent until this callback returns.
 				FFrameSync::Sync(FFrameSync::EFlushMode::Threads);
@@ -493,12 +468,7 @@ namespace Durin
 
 	auto FEngineLoop::Exit() -> void
 	{
-		if (State == EEngineLoopState::Exited || State == EEngineLoopState::Uninitialized
-			|| State == EEngineLoopState::ShuttingDown) return;
 		SetModalLoopTickCallback(nullptr);
-		GModalLoopFrameOwner = nullptr;
-		FrameState = EInteractiveFrameState::ShuttingDown;
-		State = EEngineLoopState::ShuttingDown;
 		// Close admission and let feature owners drain while services are live.
 		RequestEngineExit();
 		PackageSavePrivate::SetAsyncSaveAdmission(false);
@@ -554,6 +524,5 @@ namespace Durin
 		ReleaseProjectEditOwnership();
 #endif
 		if (bLoggerStarted) DURIN_INFO(STR("Engine exited"));
-		State = EEngineLoopState::Exited;
 	}
 } // namespace Durin

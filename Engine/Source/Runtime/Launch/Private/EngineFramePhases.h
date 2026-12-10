@@ -35,53 +35,38 @@ namespace Durin
 	{
 		return std::clamp(LastFrameTime + GetHostFrameInterval(State) - CurrentTime, 0.0, 0.05);
 	}
-	// Identifies the game-thread frame boundary used to reject recursive continuations.
-	enum class EInteractiveFrameState : uint8
-	{
-		Idle,
-		PumpingPlatformEvents,
-		RunningFrame,
-		RunningModalFrame,
-		ShuttingDown
-	};
 
-	// Runs a continuation only from inside the outer native event pump and restores
-	// that state before the operating-system modal loop resumes dispatch.
+	// Suspend admission while running a continuation to prevent nested frames.
 	template <typename TRunFrame>
 	auto TryRunModalContinuationFrame(
-		EInteractiveFrameState& State,
-		bool bAdmissionOpen,
+		bool& bAllowModalContinuation,
+		bool bExitRequested,
 		TRunFrame&& RunFrame) -> bool
 	{
-		if (!bAdmissionOpen || State != EInteractiveFrameState::PumpingPlatformEvents)
+		if (!bAllowModalContinuation || bExitRequested)
 		{
 			return false;
 		}
-		State = EInteractiveFrameState::RunningModalFrame;
+		bAllowModalContinuation = false;
 		RunFrame();
-		State = EInteractiveFrameState::PumpingPlatformEvents;
+		bAllowModalContinuation = true;
 		return true;
 	}
 
-	// Keeps the outer native event pump ahead of the complete post-event frame.
+	// Polling and timed waiting both dispatch native events before the post-event frame.
 	template <typename TPumpPlatformEvents, typename TRunFrame, typename TIsExitRequested>
 	auto RunInteractiveFramePhases(
-		EInteractiveFrameState& State,
+		bool& bAllowModalContinuation,
+		double PlatformWaitTimeout,
 		TPumpPlatformEvents&& PumpPlatformEvents,
 		TRunFrame&& RunFrame,
 		TIsExitRequested&& IsExitRequested) -> bool
 	{
-		State = EInteractiveFrameState::PumpingPlatformEvents;
-		PumpPlatformEvents();
-		if (IsExitRequested())
-		{
-			State = EInteractiveFrameState::Idle;
-			return false;
-		}
-		State = EInteractiveFrameState::RunningFrame;
+		bAllowModalContinuation = true;
+		PumpPlatformEvents(PlatformWaitTimeout);
+		bAllowModalContinuation = false;
+		if (IsExitRequested()) return false;
 		RunFrame();
-		const bool bContinue = !IsExitRequested();
-		State = EInteractiveFrameState::Idle;
-		return bContinue;
+		return !IsExitRequested();
 	}
 }

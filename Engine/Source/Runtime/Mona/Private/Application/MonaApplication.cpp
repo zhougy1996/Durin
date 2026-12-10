@@ -85,7 +85,20 @@ namespace Durin::Mona
 
 	auto FMonaApplication::PumpPlatformEvents() -> void
 	{
-		PollEvents();
+		PumpPlatformEvents(0.0);
+	}
+
+	auto FMonaApplication::PumpPlatformEvents(double WaitTimeoutSeconds) -> void
+	{
+		if (WaitTimeoutSeconds > 0.0)
+		{
+			WaitForEvents(WaitTimeoutSeconds);
+			FlushPendingWindowDestroys();
+		}
+		else
+		{
+			PollEvents();
+		}
 		ProcessDeferredEvents();
 	}
 

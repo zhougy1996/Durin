@@ -4,17 +4,17 @@ namespace Durin
 {
 	namespace
 	{
-		FModalLoopTickCallback GModalLoopTickCallback = nullptr;
+		FModalLoopTickCallback GModalLoopTickCallback;
 	}
 
 	auto SetModalLoopTickCallback(FModalLoopTickCallback Callback) -> void
 	{
-		GModalLoopTickCallback = Callback;
+		GModalLoopTickCallback = std::move(Callback);
 	}
 
 	auto RequestModalLoopTick() -> void
 	{
-		if (GModalLoopTickCallback != nullptr)
+		if (GModalLoopTickCallback)
 		{
 			GModalLoopTickCallback();
 		}

@@ -2,6 +2,7 @@
 #include "Application/GenericApplication.h"
 #include "ApplicationCoreGlobals.h"
 #include "Runtime/ApplicationCore/Private/Misc/GlfwVulkanInitialization.h"
+#include "Runtime/Launch/Private/EngineFramePhases.h"
 #include "Window/GenericWindow.h"
 
 #include <gtest/gtest.h>
@@ -69,17 +70,22 @@ TEST(FGlfwVulkanInitializationTests, CopiesValidatedExtensionsIntoOwnedStorage)
 namespace
 {
 	constexpr WPARAM ModalLoopTimerIdentity = 0x44555249;
-	int ModalTickCount = 0;
+	constexpr UINT BeginTestResizeMessage = WM_APP + 2;
 	int LaterHookMessageCount = 0;
 	WNDPROC LaterHookPreviousWindowProc = nullptr;
 
-	auto CountModalTick() -> void
-	{
-		++ModalTickCount;
-	}
-
 	auto LaterWindowProc(HWND WindowHandle, UINT Message, WPARAM WParam, LPARAM LParam) -> LRESULT
 	{
+		if (Message == BeginTestResizeMessage)
+		{
+			// Run the sizing messages synchronously inside GLFW's timed event dispatch.
+			RECT ProposedBounds{0, 0, 352, 200};
+			::SendMessageW(WindowHandle, WM_ENTERSIZEMOVE, 0, 0);
+			::SendMessageW(WindowHandle, WM_SIZING, WMSZ_RIGHT, reinterpret_cast<LPARAM>(&ProposedBounds));
+			::SendMessageW(WindowHandle, WM_TIMER, ModalLoopTimerIdentity, 0);
+			::SendMessageW(WindowHandle, WM_EXITSIZEMOVE, 0, 0);
+			return 0;
+		}
 		if (Message == WM_APP + 1)
 		{
 			++LaterHookMessageCount;
@@ -107,6 +113,8 @@ namespace
 	class FNativeWindowModalLoopTests : public testing::Test
 	{
 	protected:
+		int ModalTickCount = 0;
+
 		static auto SetUpTestSuite() -> void
 		{
 			Durin::InitializeApplicationCore();
@@ -120,10 +128,9 @@ namespace
 
 		auto SetUp() -> void override
 		{
-			ModalTickCount = 0;
 			LaterHookMessageCount = 0;
 			LaterHookPreviousWindowProc = nullptr;
-			Durin::SetModalLoopTickCallback(CountModalTick);
+			Durin::SetModalLoopTickCallback([this] { ++ModalTickCount; });
 		}
 
 		auto TearDown() -> void override
@@ -155,6 +162,42 @@ TEST_F(FNativeWindowModalLoopTests, BoundsTimerRequestsToModalLifetimeAndIdentit
 	::SendMessageW(WindowHandle, WM_EXITSIZEMOVE, 0, 0);
 	::SendMessageW(WindowHandle, WM_TIMER, ModalLoopTimerIdentity, 0);
 	EXPECT_EQ(ModalTickCount, 2);
+}
+
+TEST_F(FNativeWindowModalLoopTests, ThrottledEventWaitAdmitsWindowSizingContinuation)
+{
+	using namespace Durin;
+	auto Window = MakeHiddenWindow();
+	const HWND WindowHandle = static_cast<HWND>(Window->GetOSNativeWindowHandle());
+	LaterHookPreviousWindowProc = reinterpret_cast<WNDPROC>(::SetWindowLongPtrW(
+		WindowHandle, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(LaterWindowProc)));
+	ASSERT_NE(LaterHookPreviousWindowProc, nullptr);
+	bool bAllowModalContinuation = false;
+	SetModalLoopTickCallback([this, &bAllowModalContinuation] {
+		EXPECT_TRUE(TryRunModalContinuationFrame(bAllowModalContinuation, false, [this, &bAllowModalContinuation] {
+			EXPECT_FALSE(bAllowModalContinuation);
+			++ModalTickCount;
+		}));
+	});
+	EXPECT_TRUE(::PostMessageW(WindowHandle, BeginTestResizeMessage, 0, 0));
+
+	const double WaitTimeout = GetHostFrameWaitTimeout({.FrameRateLimit = 20}, 10.0, 10.01);
+	EXPECT_TRUE(RunInteractiveFramePhases(
+		bAllowModalContinuation,
+		WaitTimeout,
+		[&](double PlatformWaitTimeout) {
+			EXPECT_GT(PlatformWaitTimeout, 0.0);
+			Window->WaitEventsTimeout(PlatformWaitTimeout);
+			EXPECT_TRUE(bAllowModalContinuation);
+			EXPECT_EQ(ModalTickCount, 2);
+		},
+		[&bAllowModalContinuation] { EXPECT_FALSE(bAllowModalContinuation); },
+		[] { return false; }));
+	EXPECT_FALSE(bAllowModalContinuation);
+	SetModalLoopTickCallback(nullptr);
+
+	::SetWindowLongPtrW(WindowHandle, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(LaterHookPreviousWindowProc));
+	LaterHookPreviousWindowProc = nullptr;
 }
 
 TEST_F(FNativeWindowModalLoopTests, PrioritizesNativeMovementButContinuesSizingFrames)

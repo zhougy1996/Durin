@@ -36,6 +36,8 @@ namespace Durin::Mona
 
 		// Samples platform input before gameplay consumes the current frame.
 		MONA_API auto PumpPlatformEvents() -> void;
+		// A positive timeout waits for input before dispatching native callbacks.
+		MONA_API auto PumpPlatformEvents(double WaitTimeoutSeconds) -> void;
 
 		MONA_API auto GetActiveTopLevelWindow() -> std::shared_ptr<MWindow>;
 
