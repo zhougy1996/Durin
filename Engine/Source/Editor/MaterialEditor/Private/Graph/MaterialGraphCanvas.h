@@ -4,6 +4,7 @@
 #include "DObject/ObjectKey.h"
 #include "Graph/MaterialGraphInteraction.h"
 #include "Graph/MaterialEditorPreviewParameter.h"
+#include "Graph/MaterialGraphSelectionManager.h"
 
 #include "MaterialGraphOperations.h"
 #include "MaterialGraph.h"
@@ -68,9 +69,9 @@ namespace Durin::MaterialEditor
 				Zoom, EMaterialGraphDetailLevel::Editing);
 		}
 		auto GetViewport() const -> std::pair<float, ImVec2> { return {Zoom, Pan}; }
-		auto HasSelection() const -> bool { return !SelectedNodes.empty(); }
-		auto IsNodeSelected(const FGuid& NodeId) const -> bool { return SelectedNodes.contains(SelectionKey(NodeId)); }
-		auto IsMaterialRootSelected() const -> bool { return SelectedNodes.contains(EMaterialGraphEndpoint::MaterialRoot); }
+		auto HasSelection() const -> bool { return !SelectionManager.IsEmpty(); }
+		auto IsNodeSelected(const FGuid& NodeId) const -> bool { return SelectionManager.Contains(SelectionKey(NodeId)); }
+		auto IsMaterialRootSelected() const -> bool { return SelectionManager.Contains(EMaterialGraphEndpoint::MaterialRoot); }
 		auto GetSingleSelectedNode() const -> const DMaterialGraphNode* { return ResolveSingleSelectedNode(); }
 		auto RestoreSelectionFrom(const FMaterialGraphCanvas& PreviousCanvas) -> void;
 		auto GetSelectedSurfaceOutput() const
@@ -209,6 +210,7 @@ namespace Durin::MaterialEditor
 		auto ProjectGraphGeometry(FVisualGraph& Graph, const ImVec2& CanvasMinimum) const -> void;
 		enum class EFrameScope { All, Selection };
 		auto GetSelectedProgramNodes() const -> std::vector<FGuid>;
+		auto ReplaceNodeSelection(std::span<const FGuid> NodeIds) -> void;
 		auto FrameNodes(const ImVec2& CanvasSize, EFrameScope Scope) -> void;
 		auto DrawLinks(const FVisualGraph& VisualGraph,
 			const ImVec2& CanvasMinimum, const ImVec2& CanvasMaximum,
@@ -244,7 +246,7 @@ namespace Durin::MaterialEditor
 			return Id;
 		}
 		EMaterialGraphDetailLevel DetailLevel = EMaterialGraphDetailLevel::Editing;
-		std::unordered_set<FMaterialGraphNodeAddress> SelectedNodes;
+		FGraphSelectionManager SelectionManager;
 		std::optional<FMaterialGraphNodeAddress> PendingFrameTarget;
 		std::optional<FMaterialProgramDiagnostic> SelectedDiagnostic;
 		std::optional<EMaterialProperty> SelectedSurfaceOutput;

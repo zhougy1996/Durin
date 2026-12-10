@@ -118,7 +118,7 @@ namespace Durin::MaterialEditor
 						GraphEditInternals::SetNodeLayout(*Expression,
 							static_cast<int32>(Position.x), static_cast<int32>(Position.y));
 						const auto Result = GraphEditInternals::CommitGraphEdit(Material, true, "Add Texture Sample Parameter", Candidate);
-						if (CheckCommand(Result)) SelectedNodes = {Id};
+						if (CheckCommand(Result)) SelectionManager.SelectOnly(Id);
 					}
 				}
 				else ReportError("Drop a Texture2D asset to create a sample parameter.");

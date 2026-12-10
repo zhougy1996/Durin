@@ -233,10 +233,10 @@ namespace Durin::MaterialEditor
 					return (Node.Flags & (N::Added | N::Removed | N::Interface | N::Inputs | N::Content)) != N::None;
 				});
 			if (Changes.Has(G::Reset))
-				std::erase_if(SelectedNodes, [&](const auto& Address) { return !EditorGraph->ResolveNode(Address); });
+				SelectionManager.RemoveIf([&](const auto& Address) { return !EditorGraph->ResolveNode(Address); });
 			else
 				for (const auto& Change : Changes.Nodes)
-					if ((Change.Flags & N::Removed) != N::None) SelectedNodes.erase(Change.NodeId);
+					if ((Change.Flags & N::Removed) != N::None) SelectionManager.Remove(Change.NodeId);
 			const auto* Material = Cast<DMaterial>(EditorGraph->GetMaterialOrFunction());
 			if (!Material) return;
 			if (Changes.Has(G::Reset | G::RootInputs | G::ParameterDefinitions) ||
@@ -277,8 +277,8 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialGraphCanvas::RestoreSelectionFrom(const FMaterialGraphCanvas& PreviousCanvas) -> void
 	{
-		SelectedNodes = PreviousCanvas.SelectedNodes;
-		std::erase_if(SelectedNodes, [&](const auto& Address) { return !EditorGraph->ResolveNode(Address); });
+		SelectionManager = PreviousCanvas.SelectionManager;
+		SelectionManager.RemoveIf([&](const auto& Address) { return !EditorGraph->ResolveNode(Address); });
 		PendingFrameTarget.reset();
 		SelectedDiagnostic.reset();
 		SelectedSurfaceOutput.reset();
@@ -290,7 +290,7 @@ namespace Durin::MaterialEditor
 		const auto Address = SelectionKey(NodeId);
 		SelectedDiagnostic.reset();
 		SelectedSurfaceOutput.reset();
-		SelectedNodes = {Address};
+		SelectionManager.SelectOnly(Address);
 		PendingFrameTarget = Address;
 		return true;
 	}
@@ -448,10 +448,15 @@ namespace Durin::MaterialEditor
 	auto FMaterialGraphCanvas::GetSelectedProgramNodes() const -> std::vector<FGuid>
 	{
 		std::vector<FGuid> Nodes;
-		for (const FMaterialGraphNodeAddress& Id : SelectedNodes)
+		for (const FMaterialGraphNodeAddress& Id : SelectionManager.GetAddresses())
 			if (const auto* Node = std::get_if<FGuid>(&Id)) Nodes.push_back(*Node);
 			else if (OutputNodeId.IsValid()) Nodes.push_back(OutputNodeId);
 		return Nodes;
+	}
+
+	auto FMaterialGraphCanvas::ReplaceNodeSelection(std::span<const FGuid> NodeIds) -> void
+	{
+		SelectionManager.Replace(NodeIds | std::views::transform([this](const FGuid& Id) { return SelectionKey(Id); }));
 	}
 
 	auto FMaterialGraphCanvas::FrameNodes(
@@ -462,8 +467,7 @@ namespace Durin::MaterialEditor
 		ImVec2 Maximum{};
 		for (const auto& Visual : UpdateGraphGeometry().Nodes)
 		{
-			if (Scope == EFrameScope::Selection
-				&& !SelectedNodes.contains(SelectionKey(Visual.View->Node.Id))) continue;
+			if (Scope == EFrameScope::Selection && !IsNodeSelected(Visual.View->Node.Id)) continue;
 			const auto Position = Visual.GraphPosition;
 			if (!bFound)
 			{
@@ -513,7 +517,7 @@ namespace Durin::MaterialEditor
 				const auto Pin = std::ranges::find(Source.OutputOrdinals, static_cast<size_t>(Output->DisplayIndex));
 				if (Pin == Source.OutputOrdinals.end()) continue;
 				const auto A = Source.OutputPins[Pin - Source.OutputOrdinals.begin()];
-				const bool Focused = SelectedNodes.empty() || SelectedNodes.contains(SelectionKey(Node->GetView().Node.Id)) || SelectedNodes.contains(SelectionKey(SourceId));
+				const bool Focused = !HasSelection() || IsNodeSelected(Node->GetView().Node.Id) || IsNodeSelected(SourceId);
 				const auto Color = InputView.bActive ? TypeColor(Source.View->Outputs[*Pin].Type) : IM_COL32(90, 95, 105, 255);
 				DrawCulledLink(DrawList, A, Destination.InputPins[I], CanvasMinimum, CanvasMaximum,
 					Focused ? Color : WithAlpha(Color, 72), Focused ? 3.0f : 1.5f);
@@ -531,21 +535,21 @@ namespace Durin::MaterialEditor
 		const ImGuiIO& IO = ImGui::GetIO();
 		if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_A))
 		{
-			SelectedNodes.clear();
-			for (const auto& Node : EditorGraph->GetNodes())
-				SelectedNodes.insert(SelectionKey(Node->GetView().Node.Id));
+			SelectionManager.Replace(EditorGraph->GetNodes() | std::views::transform([this](const auto& Node) {
+				return SelectionKey(Node->GetView().Node.Id);
+			}));
 		}
-		if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C) && !SelectedNodes.empty())
+		if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C) && HasSelection())
 		{
 			const std::vector<FGuid> Selection = GetSelectedProgramNodes();
 			CopyNodes(Selection);
 		}
-		if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_X) && !SelectedNodes.empty())
+		if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_X) && HasSelection())
 		{
 			const std::vector<FGuid> Selection = GetSelectedProgramNodes();
 			CutNodes(Selection);
 		}
-		if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D) && !SelectedNodes.empty())
+		if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D) && HasSelection())
 		{
 			const std::vector<FGuid> Selection = GetSelectedProgramNodes();
 			DuplicateNodes(Selection);
@@ -554,14 +558,13 @@ namespace Durin::MaterialEditor
 		{
 			PasteNodes(ScreenToGraph(Mouse, CanvasMinimum));
 		}
-		if (ImGui::IsKeyPressed(ImGuiKey_Delete) && !SelectedNodes.empty())
+		if (ImGui::IsKeyPressed(ImGuiKey_Delete) && HasSelection())
 		{
 			const std::vector<FGuid> Selection = GetSelectedProgramNodes();
 			RemoveNodes(Selection);
 		}
 		if (ImGui::IsKeyPressed(ImGuiKey_F))
-			FrameNodes(CanvasSize, SelectedNodes.empty()
-				? EFrameScope::All : EFrameScope::Selection);
+			FrameNodes(CanvasSize, HasSelection() ? EFrameScope::Selection : EFrameScope::All);
 	}
 
 	auto FMaterialGraphCanvas::CopyNodes(std::span<const FGuid> NodeIds) -> void
@@ -574,7 +577,7 @@ namespace Durin::MaterialEditor
 		auto Payload = EditorGraph->CutSelection(NodeIds);
 		if (!Payload) return;
 		GraphClipboard = std::move(Payload);
-		SelectedNodes.clear();
+		SelectionManager.Clear();
 	}
 
 	auto FMaterialGraphCanvas::DuplicateNodes(std::span<const FGuid> NodeIds) -> void
@@ -582,8 +585,7 @@ namespace Durin::MaterialEditor
 		if (NodeIds.empty()) return;
 		const auto Duplicated = EditorGraph->DuplicateNodes(NodeIds, 40, 40);
 		if (Duplicated.empty()) return;
-		SelectedNodes.clear();
-		for (const auto& Id : Duplicated) SelectedNodes.insert(SelectionKey(Id));
+		ReplaceNodeSelection(Duplicated);
 	}
 
 	auto FMaterialGraphCanvas::PasteNodes(const ImVec2& GraphPosition) -> void
@@ -596,8 +598,7 @@ namespace Durin::MaterialEditor
 		LastPasteAnchor = GraphPosition;
 		RepeatedPasteCount = Offset;
 		SelectedSurfaceOutput.reset();
-		SelectedNodes.clear();
-		for (const auto& Id : Pasted) SelectedNodes.insert(SelectionKey(Id));
+		ReplaceNodeSelection(Pasted);
 	}
 
 	auto FMaterialGraphCanvas::RemoveNodes(std::span<const FGuid> NodeIds) -> void
@@ -605,7 +606,7 @@ namespace Durin::MaterialEditor
 		if (NodeIds.empty()) return;
 		const FMaterialGraphCommandResult Removed =
 			EditorGraph->RemoveNodes(NodeIds);
-		if (CheckCommand(Removed)) SelectedNodes.clear();
+		if (CheckCommand(Removed)) SelectionManager.Clear();
 	}
 
 	auto FMaterialGraphCanvas::HasClipboard() const -> bool
@@ -649,7 +650,7 @@ namespace Durin::MaterialEditor
 		if (ContextNodeView && !ContextSurfaceOutput)
 		{
 			std::vector<FGuid> ContextSelection;
-			if (SelectedNodes.contains(SelectionKey(ContextNodeView->Node.Id)))
+			if (IsNodeSelected(ContextNodeView->Node.Id))
 				ContextSelection = GetSelectedProgramNodes();
 			else ContextSelection = {ContextNodeView->Node.Id};
 			const auto Edited = ContextNodeView->Node;
@@ -788,10 +789,9 @@ namespace Durin::MaterialEditor
 				static_cast<int32>(std::round(Position.x)), static_cast<int32>(std::round(Position.y)), {}, true, &AuxiliaryNodes);
 			if (Created)
 			{
-				SelectedNodes.clear();
 				SelectedSurfaceOutput.reset();
-				SelectedNodes.insert(Created->GetView().Node.Id);
-				for (const auto* Node : AuxiliaryNodes) SelectedNodes.insert(SelectionKey(Node->GetView().Node.Id));
+				SelectionManager.SelectOnly(Created->GetView().Node.Id);
+				for (const auto* Node : AuxiliaryNodes) SelectionManager.Add(SelectionKey(Node->GetView().Node.Id));
 				RememberCreation(MakeCreationAction(*Entry));
 			}
 			return true;
@@ -898,7 +898,7 @@ namespace Durin::MaterialEditor
 					if (Created)
 					{
 						SelectedSurfaceOutput.reset();
-						SelectedNodes = {Created->GetView().Node.Id};
+						SelectionManager.SelectOnly(Created->GetView().Node.Id);
 						RememberCreation(MakeFunctionCreationAction(Path.ToString()));
 						ResetInteraction();
 					}
@@ -974,14 +974,13 @@ namespace Durin::MaterialEditor
 			else if (HoveredNode)
 			{
 				const FGuid Id = HoveredNode->View->Node.Id;
+				const auto Address = SelectionKey(Id);
 				SelectedSurfaceOutput.reset();
 				bool bRemovedFromSelection = false;
 				if (ImGui::GetIO().KeyCtrl)
-				{
-					bRemovedFromSelection = SelectedNodes.erase(SelectionKey(Id)) != 0;
-					if (!bRemovedFromSelection) SelectedNodes.insert(SelectionKey(Id));
-				}
-				else if (!SelectedNodes.contains(SelectionKey(Id))) SelectedNodes = {SelectionKey(Id)};
+					bRemovedFromSelection = !SelectionManager.Toggle(Address);
+				else if (!SelectionManager.Contains(Address))
+					SelectionManager.SelectOnly(Address);
 				if (!bRemovedFromSelection)
 				{
 					if (ResolveEditorTransactor(true).value_or(nullptr) != &Transactions)
@@ -991,7 +990,7 @@ namespace Durin::MaterialEditor
 						FMovingInteraction Moving{.StartMouse = Mouse, .Transactor = FObjectKey(&Transactions),
 							.SemanticRevision = GraphSemanticRevision(Owner)};
 						for (const FVisualNode& Visual : VisualNodes)
-							if (SelectedNodes.contains(SelectionKey(Visual.View->Node.Id)))
+							if (IsNodeSelected(Visual.View->Node.Id))
 								Moving.StartPositions.push_back({SelectionKey(Visual.View->Node.Id), Visual.View->Presentation.X, Visual.View->Presentation.Y});
 						Interaction = std::move(Moving);
 					}
@@ -1001,7 +1000,7 @@ namespace Durin::MaterialEditor
 			{
 				if (!ImGui::GetIO().KeyShift)
 				{
-					SelectedNodes.clear();
+				SelectionManager.Clear();
 					SelectedSurfaceOutput.reset();
 				}
 				Interaction = FMarqueeInteraction{Mouse};
@@ -1057,7 +1056,7 @@ namespace Durin::MaterialEditor
 			{
 				for (const FVisualNode& Visual : VisualNodes)
 					if (Intersects(Minimum, Maximum, Visual.Minimum, Visual.Maximum))
-						SelectedNodes.insert(SelectionKey(Visual.View->Node.Id));
+						SelectionManager.Add(SelectionKey(Visual.View->Node.Id));
 				ResetInteraction();
 			}
 		}
@@ -1247,7 +1246,7 @@ namespace Durin::MaterialEditor
 			{
 				if (!Intersects(Visual.Minimum, Visual.Maximum,
 					CanvasMinimum, CanvasMaximum)) continue;
-				const bool bSelected = SelectedNodes.contains(SelectionKey(Visual.View->Node.Id));
+			const bool bSelected = IsNodeSelected(Visual.View->Node.Id);
 				DrawList->AddRectFilled(Visual.Minimum, Visual.Maximum,
 					bSelected ? IM_COL32(55, 72, 94, GraphSelectedNodeBodyAlpha)
 						: IM_COL32(42, 46, 54, GraphNodeBodyAlpha),
@@ -1398,7 +1397,7 @@ namespace Durin::MaterialEditor
 			if (const auto Target = std::exchange(PendingFrameTarget, std::nullopt);
 				Target && EditorGraph->ResolveNode(*Target))
 			{
-				SelectedNodes = {*Target};
+				SelectionManager.SelectOnly(*Target);
 				FrameNodes(CanvasSize, EFrameScope::Selection);
 			}
 

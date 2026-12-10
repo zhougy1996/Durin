@@ -282,7 +282,7 @@ namespace Durin::MaterialEditor
 		}
 		static auto Select(FMaterialGraphCanvas& Canvas,
 			std::initializer_list<FMaterialGraphNodeAddress> Nodes) -> void
-		{ Canvas.SelectedNodes = Nodes; }
+		{ Canvas.SelectionManager.Replace(Nodes); }
 		static auto Frame(FMaterialGraphCanvas& Canvas,
 			bool bAll) -> void
 		{

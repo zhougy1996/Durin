@@ -425,7 +425,8 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialGraphCanvas::ResolveSingleSelectedNode() const -> DMaterialGraphNode*
 	{
-		return SelectedNodes.size() == 1 ? EditorGraph->ResolveNode(*SelectedNodes.begin()) : nullptr;
+		const auto Address = SelectionManager.GetSingle();
+		return Address ? EditorGraph->ResolveNode(*Address) : nullptr;
 	}
 
 	auto FMaterialGraphCanvas::DrawNodeLiteral(const FMaterialGraphPin* Pin,

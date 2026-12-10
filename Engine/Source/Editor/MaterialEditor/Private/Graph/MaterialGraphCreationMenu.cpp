@@ -277,7 +277,7 @@ namespace Durin::MaterialEditor
 			if (Created)
 			{
 				SelectedSurfaceOutput.reset();
-				SelectedNodes = {Created->GetView().Node.Id};
+				SelectionManager.SelectOnly(Created->GetView().Node.Id);
 				RememberCreation(Action);
 				ResetInteraction();
 				ImGui::CloseCurrentPopup();
