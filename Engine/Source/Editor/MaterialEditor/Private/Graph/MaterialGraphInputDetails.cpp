@@ -230,7 +230,7 @@ namespace Durin::MaterialEditor
 		ImGui::PopID();
 	}
 
-	auto FMaterialGraphCanvas::EndParameterFrame() -> void
+	auto FMaterialGraphCanvas::EndEditFrame() -> void
 	{
 		EndParameterTextFrame();
 		EndNodeLiteralFrame();

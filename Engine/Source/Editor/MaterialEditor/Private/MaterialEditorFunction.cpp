@@ -275,7 +275,7 @@ namespace Durin::MaterialEditor
 			ImGui::End();
 			if (!IsCurrent()) return;
 		}
-		Session.Canvas->EndNodeLiteralFrame();
+		Session.Canvas->EndEditFrame();
 		if (!IsCurrent()) return;
 		if (ProfileSettings->bParametersVisible)
 		{

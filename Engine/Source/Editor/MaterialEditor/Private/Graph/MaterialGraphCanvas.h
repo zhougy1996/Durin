@@ -50,9 +50,8 @@ namespace Durin::MaterialEditor
 			std::string_view Value) -> void;
 		auto ReplaceParameterDefinition(const DMaterialExpressionParameter& Expression,
 			const FMaterialParameterDefinition& Definition) -> FMaterialGraphCommandResult;
-		auto EndParameterFrame() -> void;
-		auto ApplyParameterFrame(std::string& Error) -> bool;
-		auto EndNodeLiteralFrame() -> void;
+		// Once per frame after drawing the graph's property controls.
+		auto EndEditFrame() -> void;
 		auto GetRootInputDraft() const -> const std::optional<std::pair<EMaterialProperty, FMaterialInputDefault>>&
 		{
 			return RootInputDraft;
@@ -83,7 +82,9 @@ namespace Durin::MaterialEditor
 	private:
 		auto CommitParameterValue(const FMaterialParameterDefinition& Parameter, const FMaterialParameterValue& Value) -> std::expected<void, std::string>;
 		auto DrawParameterTexture(const FMaterialParameterDefinition& Parameter) -> bool;
+		auto ApplyParameterFrame(std::string& Error) -> bool;
 		auto EndParameterTextFrame() -> void;
+		auto EndNodeLiteralFrame() -> void;
 		auto EndRootInputFrame() -> void;
 		auto FinishRootInputEdit(bool bCancel) -> bool;
 		auto DrawRootInputValue(const FMaterialGraphPinView& Pin, uint64 Revision,
@@ -208,18 +209,14 @@ namespace Durin::MaterialEditor
 		auto DrawLinks(const FVisualGraph& VisualGraph,
 			const ImVec2& CanvasMinimum, const ImVec2& CanvasMaximum,
 			ImDrawList& DrawList) const -> void;
-		auto HandleKeyboardInput(DObject& Owner,
-			DTransactor& Transactions,
-			const ImVec2& CanvasMinimum, const ImVec2& CanvasSize,
+		auto HandleKeyboardInput(const ImVec2& CanvasMinimum, const ImVec2& CanvasSize,
 			const ImVec2& Mouse, bool bInputAvailable) -> void;
 		auto CopyNodes(std::span<const FGuid> NodeIds) -> void;
 		auto CutNodes(std::span<const FGuid> NodeIds) -> void;
 		auto DuplicateNodes(std::span<const FGuid> NodeIds) -> void;
 		auto PasteNodes(const ImVec2& GraphPosition) -> void;
-		auto RemoveNodes(DObject& Owner, DTransactor& Transactions,
-			std::span<const FGuid> NodeIds) -> void;
-		auto DrawContextMenu(DObject& Owner,
-			DTransactor& Transactions) -> void;
+		auto RemoveNodes(std::span<const FGuid> NodeIds) -> void;
+		auto DrawContextMenu(DObject& Owner) -> void;
 		auto RememberCreation(const FMaterialGraphCreationAction& Node) -> void;
 		auto HasClipboard() const -> bool;
 		auto DrawCreationMenu() -> void;
@@ -230,8 +227,7 @@ namespace Durin::MaterialEditor
 		auto DrawFunctionPortDetails(DMaterialGraphNode& Node, DMaterialFunction& Function,
 			const FMaterialFunctionPort& Port, bool bOutput) -> void;
 		auto FinishFunctionPortEdit(bool bCancel) -> bool;
-		auto HandleCreationShortcut(DObject& Owner, DTransactor& Transactions,
-			const ImVec2& Position) -> bool;
+		auto HandleCreationShortcut(const ImVec2& Position) -> bool;
 		auto DrawNodeHeading(const FVisualNode& Visual, ImDrawList& DrawList,
 			const DMaterial* Material = nullptr) const -> void;
 

@@ -80,7 +80,7 @@ TEST(FMaterialGraphInteractionTests, ParameterValueControlsCommitOnReleaseEscape
 				MonaImGui::PropertyEdit::EndTable();
 			}
 			EXPECT_EQ(Material->FindParameterDefinition(Definition.Id)->Value, BeforeDraw);
-			Canvas.EndParameterFrame();
+			Canvas.EndEditFrame();
 			ImGui::End(); ImGui::Render();
 		};
 		Frame({850, 450}, false); Frame({850, 450}, false);
@@ -183,7 +183,7 @@ TEST(FMaterialGraphInteractionTests, ColorPopupGroupsDragsAndRestoresOriginalOnC
 			Canvas.DrawParameterValue(*Material->FindParameterDefinition(Definition.Id));
 			MonaImGui::PropertyEdit::EndTable();
 		}
-		Canvas.EndParameterFrame();
+		Canvas.EndEditFrame();
 		ImGui::End(); ImGui::Render();
 	};
 	const auto Click = [&](ImVec2 Position) {
@@ -268,7 +268,7 @@ namespace Durin::MaterialEditor
 		static auto BeginParameter(FMaterialGraphCanvas& Canvas, const FGuid& Id) -> void
 		{
 			ObserveParameter(Canvas, Id, 1, MonaImGui::PropertyEdit::EPropertyInteractionEnd::None, .75f);
-			Canvas.EndParameterFrame();
+			Canvas.EndEditFrame();
 			ASSERT_TRUE(Canvas.ParameterControl.IsActive());
 		}
 		static auto ParameterActive(const FMaterialGraphCanvas& Canvas) -> bool { return Canvas.ParameterControl.IsActive(); }
@@ -597,7 +597,7 @@ TEST(FMaterialGraphInteractionTests, ParameterHandoffHasTheSameHistoryInBothDraw
 		else { DrawOutgoing(); DrawIncoming(); }
 		EXPECT_FLOAT_EQ(Read(Outgoing.Id), .25f);
 		EXPECT_FLOAT_EQ(Read(Incoming.Id), .5f);
-		Canvas.EndParameterFrame();
+		Canvas.EndEditFrame();
 		ImGui::EndFrame();
 
 		EXPECT_FLOAT_EQ(Read(Outgoing.Id), 1.f);
@@ -923,7 +923,7 @@ TEST(FMaterialGraphInteractionTests, RootInputDragPreviewsAndCommitsOneUndo)
 			}
 			else ADD_FAILURE() << "Missing Roughness pin";
 		}
-		Canvas.EndParameterFrame();
+		Canvas.EndEditFrame();
 		ImGui::End(); ImGui::Render();
 	};
 	Frame({700, 400}, false); Frame({700, 400}, false);
@@ -1003,7 +1003,7 @@ TEST(FMaterialGraphInteractionTests, FunctionDefaultControlsPreserveInheritedCom
 			const auto TableId = ImGui::GetID("NodeProperties");
 			ImGui::PopID();
 			Canvas.DrawSelectionDetails();
-			Canvas.EndNodeLiteralFrame();
+			Canvas.EndEditFrame();
 			const auto* Table = Context->Tables.GetByKey(TableId);
 			if (Table) Field = {Table->Columns[1].WorkMinX + 15,
 				Table->OuterRect.Min.y + DetailsStyle::MakeTableConfig().CellPadding.y + ImGui::GetFrameHeight() / 2};
@@ -1805,7 +1805,7 @@ TEST(FMaterialGraphInteractionTests, ConstantInputCommitsWhenFocusLeavesOrEscape
 			if (Table) Field = {Table->Columns[1].WorkMinX + 15, Table->OuterRect.Min.y + 1 + ImGui::GetFrameHeight() * 0.5f};
 			else ADD_FAILURE() << "Missing reflected Details table";
 		}
-		Canvas.EndNodeLiteralFrame();
+		Canvas.EndEditFrame();
 		ImGui::End(); ImGui::Render();
 	};
 	Frame();
@@ -1887,7 +1887,7 @@ TEST(FMaterialGraphInteractionTests, ParameterTextCommitsOnFocusLossOrEnterAndCa
 			ImGui::PopID();
 			MonaImGui::PropertyEdit::EndTable();
 		}
-		Canvas.EndParameterFrame();
+		Canvas.EndEditFrame();
 		ImGui::End(); ImGui::Render();
 	};
 	const auto TypeText = [&](EField NewField, std::string Value, const char* Text) {
@@ -2645,7 +2645,7 @@ TEST(FMaterialGraphInteractionTests, FunctionPortDetailsCommitValidEditsAndSuppo
 		ImGui::SetNextWindowSize({600, 400});
 		ImGui::Begin("Function port details");
 		Canvas.DrawSelectionDetails();
-		Canvas.EndNodeLiteralFrame();
+		Canvas.EndEditFrame();
 		ImGui::End();
 		ImGui::Render();
 	};

@@ -514,8 +514,6 @@ namespace Durin::MaterialEditor
 	}
 
 	auto FMaterialGraphCanvas::HandleKeyboardInput(
-		DObject& Owner,
-		DTransactor& Transactions,
 		const ImVec2& CanvasMinimum,
 		const ImVec2& CanvasSize,
 		const ImVec2& Mouse,
@@ -553,7 +551,7 @@ namespace Durin::MaterialEditor
 		if (ImGui::IsKeyPressed(ImGuiKey_Delete) && !SelectedNodes.empty())
 		{
 			const std::vector<FGuid> Selection = GetSelectedProgramNodes();
-			RemoveNodes(Owner, Transactions, Selection);
+			RemoveNodes(Selection);
 		}
 		if (ImGui::IsKeyPressed(ImGuiKey_F))
 			FrameNodes(CanvasSize, SelectedNodes.empty()
@@ -596,10 +594,7 @@ namespace Durin::MaterialEditor
 		for (const auto& Id : Pasted) SelectedNodes.insert(SelectionKey(Id));
 	}
 
-	auto FMaterialGraphCanvas::RemoveNodes(
-		DObject& Owner,
-		DTransactor& Transactions,
-		std::span<const FGuid> NodeIds) -> void
+	auto FMaterialGraphCanvas::RemoveNodes(std::span<const FGuid> NodeIds) -> void
 	{
 		if (NodeIds.empty()) return;
 		const FMaterialGraphCommandResult Removed =
@@ -612,9 +607,7 @@ namespace Durin::MaterialEditor
 		return GraphClipboard.has_value();
 	}
 
-	auto FMaterialGraphCanvas::DrawContextMenu(
-		DObject& Owner,
-		DTransactor& Transactions) -> void
+	auto FMaterialGraphCanvas::DrawContextMenu(DObject& Owner) -> void
 	{
 		auto* SurfaceMaterial = Cast<DMaterial>(&Owner);
 		if (!ImGui::BeginPopup("MaterialGraphContext"))
@@ -686,7 +679,7 @@ namespace Durin::MaterialEditor
 				return Node && !EditorGraph->GetSchema().CanRemove(Node->GetView().Node.bMaterialOutput);
 			});
 			if (ImGui::MenuItem("Delete", nullptr, false, CanRemoveSelection))
-				RemoveNodes(Owner, Transactions, ContextSelection);
+				RemoveNodes(ContextSelection);
 		}
 		else if (SurfaceMaterial && ContextSurfaceOutput && ContextNodeView && ContextNodeView->Node.bMaterialOutput)
 		{
@@ -770,8 +763,7 @@ namespace Durin::MaterialEditor
 		}
 	}
 
-	auto FMaterialGraphCanvas::HandleCreationShortcut(DObject& Owner, DTransactor& Transactions,
-		const ImVec2& Position) -> bool
+	auto FMaterialGraphCanvas::HandleCreationShortcut(const ImVec2& Position) -> bool
 	{
 		const auto& IO = ImGui::GetIO();
 		if (!std::holds_alternative<FIdleInteraction>(Interaction) || IO.WantTextInput
@@ -928,7 +920,7 @@ namespace Durin::MaterialEditor
 			&& !ImGui::IsMouseDown(ImGuiMouseButton_Right)
 			&& ImGui::IsMouseClicked(ImGuiMouseButton_Left))
 		{
-			bCreationShortcutHandled = HandleCreationShortcut(Owner, Transactions,
+			bCreationShortcutHandled = HandleCreationShortcut(
 				Multiply(Subtract(Subtract(Mouse, CanvasMinimum), Pan), 1.0f / Zoom));
 		}
 		if (bVisualGraphTopologyStale) return;
@@ -1131,8 +1123,7 @@ namespace Durin::MaterialEditor
 				ImGui::OpenPopup("MaterialGraphContext");
 			}
 		}
-		HandleKeyboardInput(Owner, Transactions, CanvasMinimum,
-			CanvasSize, Mouse, bCanvasKeyboardInteractionAvailable);
+		HandleKeyboardInput(CanvasMinimum, CanvasSize, Mouse, bCanvasKeyboardInteractionAvailable);
 		if (bCanvasKeyboardInteractionAvailable && std::holds_alternative<FIdleInteraction>(Interaction)
 			&& ImGui::IsKeyPressed(ImGuiKey_Space))
 		{
@@ -1403,7 +1394,7 @@ namespace Durin::MaterialEditor
 
 			DetailLevel = FMaterialGraphGeometry::SelectDetailLevel(Zoom, DetailLevel);
 
-			DrawContextMenu(Owner, Transactions);
+			DrawContextMenu(Owner);
 			DrawCreationMenu();
 
 			DrawList->PopClipRect();

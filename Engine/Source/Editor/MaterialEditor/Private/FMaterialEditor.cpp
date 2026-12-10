@@ -417,7 +417,7 @@ namespace Durin::MaterialEditor
 		DrawDockLayout(Resource, Material);
 		if (!IsEditorOpen() || GetMaterialSession() != Session) return;
 		PropertyView.EndInteractionFrame(MakePropertyViewContext());
-		if (Session && Session->Canvas && GetMaterialSession() == Session) Session->Canvas->EndParameterFrame();
+		if (Session && Session->Canvas && GetMaterialSession() == Session) Session->Canvas->EndEditFrame();
 
 		MonaImGui::ErrorDialog("Material Editor Error", ErrorMessage);
 	}
