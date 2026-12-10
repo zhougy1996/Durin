@@ -30,8 +30,6 @@ namespace Durin
 	{
 		std::atomic<FVolumetricCloudRenderer::FTimingQuerySink>
 			GVolumetricCloudTimingQuerySink = nullptr;
-		std::atomic<FVolumetricCloudRenderer::FCaptureSink>
-			GVolumetricCloudCaptureSink = nullptr;
 
 		class FCloudVertexShader final : public FGlobalShader
 		{
@@ -331,10 +329,6 @@ namespace Durin
 		GVolumetricCloudTimingQuerySink.store(Sink, std::memory_order_release);
 	}
 
-	auto FVolumetricCloudRenderer::SetCaptureSink(FCaptureSink Sink) -> void
-	{
-		GVolumetricCloudCaptureSink.store(Sink, std::memory_order_release);
-	}
 
 	auto FVolumetricCloudRenderer::DescribeFragmentTarget(
 		uint32 Width, uint32 Height) -> FRHITextureCreateDesc
@@ -423,14 +417,12 @@ namespace Durin
 			TimingQuery = GDynamicRHI->RHICreateGPUTimingQuery();
 			if (TimingQuery) CommandList.BeginGPUTimingQuery(TimingQuery);
 		}
-		auto* Cloud = Record();
+		Record();
 		if (TimingQuery)
 		{
 			CommandList.EndGPUTimingQuery(TimingQuery);
 			TimingSink(TimingQuery, Route);
 		}
-		const auto CaptureSink = GVolumetricCloudCaptureSink.load(std::memory_order_acquire);
-		if (CaptureSink != nullptr) CaptureSink(Cloud, Route);
 	}
 
 	static void DispatchSpatial(FRHICommandListImmediate& CommandList, const auto& Payload, const std::array<uint32, 3>& GroupCount,
@@ -525,7 +517,6 @@ namespace Durin
 			NativeInput.Textures.DensitySampler, ImportCloudTexture(Graph, Cloud, "Cloud.Spatial", ERHIAccess::Discard), nullptr);
 		RecordObservedSpatial(CommandList, Route.Route, [&] {
 			Graph.Execute(CommandList);
-			return Cloud;
 		});
 		return {.Cloud = Cloud, .Counters = Draw.Counters};
 	}
@@ -718,7 +709,7 @@ namespace Durin
 			return [Record = std::move(Record), Counters = Draw.Counters, Telemetry](FRHICommandListImmediate& Cmd) {
 				if (!Telemetry) { Record(Cmd); return; }
 				TScopedRendererGPUTimingQuery Timing(Cmd, GetVolumetricCloudTimingQuerySink());
-				RecordObservedSpatial(Cmd, Counters.Route, [&] { return Record(Cmd); });
+				RecordObservedSpatial(Cmd, Counters.Route, [&] { Record(Cmd); });
 				RecordSpatialCounters(*Telemetry, Counters);
 				Timing.Commit();
 			};
@@ -728,11 +719,9 @@ namespace Durin
 			Parameters->CloudOutput = Graph.CreateUAV(SpatialTexture, {ERHITextureAspect::Color, 0, 1, 0, 1});
 			const std::array GroupCount{Draw.Counters.GroupCountX, Draw.Counters.GroupCountY, 1u};
 			(void)Graph.AddPass(RDG_EVENT_NAME(VolumetricCloudSpatialPassName), ERDGPassType::Compute, Parameters,
-				WithTimingAndStats([Payload = *State->ComputeResources, GroupCount, Bind, Params](FRHICommandListImmediate& Cmd) {
-					auto* Target = Params->CloudOutput->GetRHI()->GetTexture();
+				WithTimingAndStats([Payload = *State->ComputeResources, GroupCount, Bind](FRHICommandListImmediate& Cmd) {
 					DispatchSpatial(Cmd, Payload, GroupCount, Bind);
 					Cmd.SwitchPipeline(ERHIPipeline::Graphics);
-					return Target;
 				}));
 		}
 		else
@@ -741,10 +730,8 @@ namespace Durin
 				ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
 			Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudSpatialPassName), Parameters,
 				WithTimingAndStats([Payload = *State->FragmentResources, Viewport = Draw.Viewport, &Geometry = FullscreenGeometry,
-					Bind, Params](FRHICommandListImmediate& Cmd) {
-					auto* Target = Params->RenderTargets[0].Texture->GetRHI();
+					Bind](FRHICommandListImmediate& Cmd) {
 					DrawSpatial(Cmd, Payload, Viewport, Geometry, Bind);
-					return Target;
 				}), CloudRasterOptions());
 		}
 	}

@@ -13,6 +13,7 @@ namespace Durin
 	class FRHICommandListImmediate;
 	class FRHITexture;
 	struct FSceneRenderPlan;
+	struct FAmbientOcclusionReadbacks;
 	// Development-only recording failures exercise outcome propagation and abort.
 	enum class ESceneRasterFailure : uint8
 	{
@@ -51,6 +52,7 @@ namespace Durin
 		bool bEnableDeferredDirectional = false;
 		bool bOmitIsolatedLightingUniform = false;
 		bool bEnableGroundTruthAmbientOcclusion = false;
+		std::shared_ptr<const FAmbientOcclusionReadbacks> AmbientOcclusionReadbacks;
 		bool bForceFragmentContactVisibility = false;
 		bool bForceFragmentVolumetricCloud = false;
 		bool bOmitCloudCompositeUniform = false;
@@ -156,27 +158,6 @@ namespace Durin
 		const FGPUTimingQueryRHIRef& Query);
 	using FGroundTruthAmbientOcclusionFeatureTimingQuerySink = void (*)(
 		const FGPUTimingQueryRHIRef& Query);
-	// Color readback callbacks receive mip 0 / layer 0 in TransferRead and leave it there.
-	// The separate GBuffer depth callback samples in GraphicsShaderRead.
-	using FHDRSceneColorCaptureSink = void (*)(
-		FRHICommandListImmediate& CommandList,
-		FRHITexture* SceneColor,
-		FRHITexture* PostProcessInput);
-	using FGBufferCaptureSink = void (*)(
-		FRHICommandListImmediate& CommandList,
-		FRHITexture* Material,
-		FRHITexture* Normals,
-		FRHITexture* Surface,
-		FRHITexture* BasePassColor);
-	using FGBufferDepthCaptureSink = void (*)(FRHICommandListImmediate&, FRHITexture*);
-	using FGBufferModelDataCaptureSink = void (*)(FRHICommandListImmediate&, FRHITexture*);
-	using FDeferredDirectionalCaptureSink = void (*)(
-		FRHICommandListImmediate& CommandList,
-		FRHITexture* DeferredColor);
-	using FGroundTruthAmbientOcclusionCaptureSink = void (*)(
-		FRHICommandListImmediate& CommandList,
-		FRHITexture* Visibility,
-		bool bFiltered);
 	using FSceneRenderGraphCaptureSink = void (*)(
 		const FRDGCapture& Capture);
 	// CPU observations must not opt the graph into detailed capture.
@@ -214,19 +195,6 @@ namespace Durin
 	RENDERER_API auto SetGroundTruthAmbientOcclusionFeatureTimingQuerySink(
 		FGroundTruthAmbientOcclusionFeatureTimingQuerySink Sink) -> void;
 
-	// Development seam receiving scene-linear color after optional contact
-	// composition and before display mapping.
-	RENDERER_API auto SetHDRSceneColorCaptureSink(
-		FHDRSceneColorCaptureSink Sink) -> void;
-
-	// Development seam receiving the completed qualification geometry buffers.
-	RENDERER_API auto SetGBufferCaptureSink(FGBufferCaptureSink Sink, FGBufferDepthCaptureSink Depth = nullptr) -> void;
-	RENDERER_API auto SetGBufferModelDataCaptureSink(FGBufferModelDataCaptureSink Sink) -> void;
-	auto GetGBufferModelDataCaptureSink() -> FGBufferModelDataCaptureSink;
-	RENDERER_API auto SetDeferredDirectionalCaptureSink(
-		FDeferredDirectionalCaptureSink Sink) -> void;
-	RENDERER_API auto SetGroundTruthAmbientOcclusionCaptureSink(
-		FGroundTruthAmbientOcclusionCaptureSink Sink) -> void;
 	// Observes an owning, pointer-free snapshot after graph execution.
 	RENDERER_API auto SetSceneRenderGraphCaptureSink(
 		FSceneRenderGraphCaptureSink Sink) -> void;
@@ -251,13 +219,6 @@ namespace Durin
 		-> FGroundTruthAmbientOcclusionResolveTimingQuerySink;
 	auto GetGroundTruthAmbientOcclusionFeatureTimingQuerySink()
 		-> FGroundTruthAmbientOcclusionFeatureTimingQuerySink;
-	auto GetHDRSceneColorCaptureSink() -> FHDRSceneColorCaptureSink;
-	auto GetGBufferDepthCaptureSink() -> FGBufferDepthCaptureSink;
-	auto GetGBufferCaptureSink() -> FGBufferCaptureSink;
-	auto GetDeferredDirectionalCaptureSink()
-		-> FDeferredDirectionalCaptureSink;
-	auto GetGroundTruthAmbientOcclusionCaptureSink()
-		-> FGroundTruthAmbientOcclusionCaptureSink;
 	auto HasSceneRenderGraphCaptureSink() -> bool;
 	RENDERER_API auto PublishSceneRenderGraphDiagnostics(
 		const FRDGBuilder& Graph,

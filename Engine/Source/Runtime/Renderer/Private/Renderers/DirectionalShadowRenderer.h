@@ -26,8 +26,6 @@ namespace Durin
 	RENDERER_API auto SetShadowDepthTimingQuerySink(
 		FShadowDepthTimingQuerySink Sink) -> void;
 
-	using FShadowDepthCaptureSink = void (*)(FRHICommandListImmediate&, FRHITexture*, uint32);
-	RENDERER_API auto SetShadowDepthCaptureSink(FShadowDepthCaptureSink Sink) -> void;
 	auto GetShadowDepthTimingQuerySink() -> FShadowDepthTimingQuerySink;
 
 	// Owns the fixed shadow target, exact views/sampler, failure slot, and pass.
@@ -37,8 +35,7 @@ namespace Durin
 		explicit FDirectionalShadowRenderer(
 			FRendererResourceCoordinator& InCoordinator);
 		~FDirectionalShadowRenderer();
-		static auto Complete_RenderThread(FRHICommandListImmediate& Commands,
-			FRHITexture* Target, std::span<const FStaticMeshRenderObservations> Counts,
+		static auto Complete_RenderThread(std::span<const FStaticMeshRenderObservations> Counts,
 			FResolvedDirectionalShadow& ResolvedShadow, FViewRenderTelemetry& Telemetry) -> void;
 
 		// Returns whether all requested caster resources are complete. bEnabled permits drawing ready casters.

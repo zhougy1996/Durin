@@ -48,7 +48,7 @@ namespace Durin
 	struct FDeferredLightingGraphOutput final
 	{
 		FDeferredDirectionalLightingPassResources Inputs;
-		FRDGTextureRef DisplayColor = nullptr;
+		FRDGTextureRef IsolatedLighting = nullptr;
 	};
 
 	struct FDeferredLightingFeatureInputs final

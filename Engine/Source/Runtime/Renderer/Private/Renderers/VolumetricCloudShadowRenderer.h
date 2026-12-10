@@ -77,9 +77,7 @@ namespace Durin
 			bool bComputeExtentSupported = false;
 		};
 		using FTimingQuerySink = void (*)(const FGPUTimingQueryRHIRef&, ERoute);
-		using FCaptureSink = void (*)(FRHITexture*, ERoute);
 		static auto SetTimingQuerySink(FTimingQuerySink Sink) -> void;
-		static auto SetCaptureSink(FCaptureSink Sink) -> void;
 
 		static constexpr uint64 BytesPerPixel = 1;
 		static constexpr uint64 MaximumRetainedBytesPerRoute = 16ull * 1024ull * 1024ull;

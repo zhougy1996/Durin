@@ -8,6 +8,7 @@
 
 namespace Durin
 {
+	class FRHITextureReadback;
 	class FGroundTruthAmbientOcclusionRenderer;
 	class FRendererRDGAllocator;
 	struct FGBufferGraphOutput;
@@ -38,6 +39,12 @@ namespace Durin
 		FRDGTextureSRVRef Selector = nullptr;
 	};
 
+	struct FAmbientOcclusionReadbacks final
+	{
+		std::shared_ptr<FRHITextureReadback> Raw;
+		std::shared_ptr<FRHITextureReadback> Filtered;
+	};
+
 	struct FAmbientOcclusionFeatureInputs final
 	{
 		const FSceneView& View;
@@ -47,6 +54,7 @@ namespace Durin
 		FSceneRenderTelemetry& Telemetry;
 		FSceneTextureExtent Extent;
 		const std::optional<FAmbientOcclusionPassSettings>& Prepared;
+		const FAmbientOcclusionReadbacks* Readbacks = nullptr;
 	};
 
 	inline constexpr std::string_view AmbientOcclusionPassName = "Scene.AmbientOcclusion.Evaluate";

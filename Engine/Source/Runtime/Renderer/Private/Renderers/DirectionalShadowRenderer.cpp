@@ -19,7 +19,6 @@ namespace Durin
 	namespace
 	{
 		std::atomic<FShadowDepthTimingQuerySink> GShadowDepthTimingQuerySink = nullptr;
-		std::atomic<FShadowDepthCaptureSink> GShadowDepthCaptureSink = nullptr;
 	}
 
 	struct FDirectionalShadowRenderer::FState
@@ -43,10 +42,6 @@ namespace Durin
 		GShadowDepthTimingQuerySink.store(Sink, std::memory_order_release);
 	}
 
-	auto SetShadowDepthCaptureSink(FShadowDepthCaptureSink Sink) -> void
-	{
-		GShadowDepthCaptureSink.store(Sink, std::memory_order_release);
-	}
 
 	auto GetShadowDepthTimingQuerySink() -> FShadowDepthTimingQuerySink
 	{
@@ -181,8 +176,7 @@ namespace Durin
 		return bComplete;
 	}
 
-	auto FDirectionalShadowRenderer::Complete_RenderThread(FRHICommandListImmediate& Commands,
-		FRHITexture* Target, std::span<const FStaticMeshRenderObservations> Counts,
+	auto FDirectionalShadowRenderer::Complete_RenderThread(std::span<const FStaticMeshRenderObservations> Counts,
 		FResolvedDirectionalShadow& ResolvedShadow, FViewRenderTelemetry& Telemetry) -> void
 	{
 		check(IsInRenderingThread());
@@ -209,8 +203,6 @@ namespace Durin
 			Telemetry.DirectionalShadow.ShadowAttemptedDraws += CascadeTelemetry.AttemptedDraws;
 			Telemetry.DirectionalShadow.ShadowSuccessfulDraws += CascadeTelemetry.SuccessfulDraws;
 		}
-		if (const auto Capture = GShadowDepthCaptureSink.load(std::memory_order_acquire))
-			Capture(Commands, Target, static_cast<uint32>(Counts.size()));
 		Telemetry.DirectionalShadow.ShadowRejectedDraws =
 			Telemetry.DirectionalShadow.ShadowAttemptedDraws
 				- Telemetry.DirectionalShadow.ShadowSuccessfulDraws;

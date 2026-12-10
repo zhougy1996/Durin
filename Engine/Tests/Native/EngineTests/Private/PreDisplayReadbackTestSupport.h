@@ -1,0 +1,26 @@
+#pragma once
+
+#include "PreDisplayInputs.h"
+#include "RDG/RDGTextureTransfer.h"
+#include "TextureCopyReadbackTestSupport.h"
+
+namespace Durin::Tests
+{
+	inline auto AddPreDisplayReadbackPass(FRDGBuilder& Graph, const FPreDisplayInputs& Inputs,
+		FByteBuffer* SceneColor, FByteBuffer* DisplayInput = nullptr, FByteBuffer* IsolatedLighting = nullptr) -> FRDGPassHandle
+	{
+		const std::array Destinations{SceneColor, DisplayInput, IsolatedLighting};
+		const std::array Textures{Inputs.SceneColor, Inputs.DisplayInput, Inputs.IsolatedLighting};
+		const FRHITextureSubresourceRange Color{ERHITextureAspect::Color, 0, 1, 0, 1};
+		std::array<TRDGTextureAccess<ERHIAccess::TransferRead>, 3> Sources{};
+		for (size_t Index = 0; Index < Sources.size(); ++Index)
+			if (Destinations[Index]) Sources[Index] = {Textures[Index], Color};
+		if (std::ranges::none_of(Sources, [](const auto& Source) { return Source.Texture != nullptr; })) return {};
+		return AddEnqueueCopyPass(Graph, RDG_EVENT_NAME("Test.ReadPreDisplay"), Sources,
+			[Destinations](FRHICommandListImmediate& Commands, const auto& Resolved) {
+				ASSERT_FALSE(Commands.IsInsideRenderPass());
+				for (size_t Index = 0; Index < Resolved.size(); ++Index)
+					if (Resolved[Index].Texture) ReadCopySourcePixels(Commands, Resolved[Index].Texture, *Destinations[Index]);
+			});
+	}
+}

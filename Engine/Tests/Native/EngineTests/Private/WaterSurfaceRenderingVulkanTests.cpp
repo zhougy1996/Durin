@@ -1,3 +1,4 @@
+#include "PreDisplayReadbackTestSupport.h"
 #include "TextureCopyReadbackTestSupport.h"
 #include "Materials/MaterialExpressionSingleLayerWaterOutput.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
@@ -662,18 +663,14 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 		* (180.0 / std::numbers::pi);
 	const auto Evidence = std::filesystem::path(FPaths::RootDir()) / "Build/SingleLayerWater/Stage3";
 	std::filesystem::create_directories(Evidence);
-	static FByteBuffer* Sink = nullptr;
 	const auto CaptureHDR = [&](FByteBuffer& HDR, EWaterVolumeReadback Readback = EWaterVolumeReadback::None) {
 		const auto Target = FRHITextureCreateDesc::Create2D("WaterVolumeHDR", View.UnconstrainedViewRect.Width, View.UnconstrainedViewRect.Height, EPixelFormat::SRGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
-		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, [&] {
-			Sink = &HDR;
-			SetHDRSceneColorCaptureSink(+[](FRHICommandListImmediate& Commands, FRHITexture* Color, FRHITexture*) {
-				Durin::Tests::ReadCopySourcePixels(Commands, Color, *Sink);
-			});
-		}, {}, {}, {.WaterVolumeReadback = Readback});
-		SetHDRSceneColorCaptureSink(nullptr);
-		Sink = nullptr;
+		auto DrawView = View;
+		DrawView.PreDisplay = [&HDR](auto& Graph, const auto& Inputs) {
+			return AddPreDisplayReadbackPass(Graph, Inputs, &HDR);
+		};
+		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, DrawView, Target, {}, {}, {}, {.WaterVolumeReadback = Readback});
 		ASSERT_EQ(Result, ERenderViewResult::Success);
 		ASSERT_EQ(HDR.size(), View.UnconstrainedViewRect.Width * View.UnconstrainedViewRect.Height * 8u);
 	};
@@ -1069,14 +1066,14 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	struct FCapture { FByteBuffer HDR; FRDGCapture Graph; };
 	static FCapture* Sink = nullptr;
 	const auto Render = [&](FRendererQualificationPolicy Policy, FCapture& Out) {
-		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, [&] {
+		auto DrawView = View;
+		DrawView.PreDisplay = [&Out](auto& Graph, const auto& Inputs) {
+			return AddPreDisplayReadbackPass(Graph, Inputs, &Out.HDR);
+		};
+		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, DrawView, Target, [&] {
 			Sink = &Out;
-			SetHDRSceneColorCaptureSink(+[](FRHICommandListImmediate& Commands, FRHITexture* Color, FRHITexture*) {
-				Durin::Tests::ReadCopySourcePixels(Commands, Color, Sink->HDR);
-			});
 			SetSceneRenderGraphCaptureSink(+[](const FRDGCapture& Graph) { Sink->Graph = Graph; });
 		}, {}, {}, Policy);
-		SetHDRSceneColorCaptureSink(nullptr);
 		SetSceneRenderGraphCaptureSink(nullptr);
 		Sink = nullptr;
 		return Result;

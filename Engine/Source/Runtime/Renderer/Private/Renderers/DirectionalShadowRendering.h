@@ -20,6 +20,7 @@ namespace Durin
 
 	struct FDirectionalShadowFeatureInputs final
 	{
+		const FSceneView& View;
 		const FPreparedDirectionalShadow* ShadowRecord;
 		FDirectionalShadowRenderer& Renderer;
 		FResolvedSceneResources& Resolved;

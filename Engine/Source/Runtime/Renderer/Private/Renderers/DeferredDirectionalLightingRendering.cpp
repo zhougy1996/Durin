@@ -1,6 +1,5 @@
 #include "Renderers/DeferredDirectionalLightingRendering.h"
 #include "Renderers/GBufferRendering.h"
-#include "RDG/RDGTextureTransfer.h"
 #include "Renderers/VolumetricCloudRendering.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/DirectionalShadowRenderer.h"
@@ -138,13 +137,7 @@ namespace Durin
 				Timing.Commit();
 			}, Raster);
 		Graph.MarkPassRoot(IsolatedPass, "Requested isolated lighting diagnostic");
-		if (const auto Capture = GetDeferredDirectionalCaptureSink())
-		{
-			AddEnqueueCopyPass(Graph, RDG_EVENT_NAME("Scene.CaptureDeferredDirectionalLighting"), {Target, ColorRange},
-				[Capture](FRHICommandListImmediate& Cmd, FRHITexture* Source, FRHITextureSubresourceRange) { Capture(Cmd, Source); });
-		}
-		if (Options.GroundTruthAmbientOcclusionDebugMode != EGroundTruthAmbientOcclusionDebugMode::Disabled)
-			Output.DisplayColor = Target;
+		Output.IsolatedLighting = Target;
 		return Output;
 	}
 

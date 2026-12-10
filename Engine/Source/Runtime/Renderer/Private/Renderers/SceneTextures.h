@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "RDG/RDGDefinitions.h"
+#include "GBufferGraphOutput.h"
 
 namespace Durin
 {
@@ -12,13 +12,6 @@ namespace Durin
 	};
 
 	enum class EGBufferLayout : uint8 { Default, WithModelData };
-
-	// The three GBuffer color attachments are declared and consumed as one set.
-	struct FGBufferTextures final
-	{
-		std::array<FRDGTextureRef, 3> Colors{};
-		FRDGTextureRef ModelData = nullptr;
-	};
 
 	// Shared allocations for all views in one scene render graph.
 	struct FSceneTextures final

@@ -1,5 +1,5 @@
 #include "Renderers/PostProcessRendering.h"
-#include "RDG/RDGTextureTransfer.h"
+#include "PreDisplayInputs.h"
 #include "Renderers/GBufferRendering.h"
 #include "RDG/RDG.h"
 #include "Renderers/SceneRenderTelemetry.h"
@@ -96,20 +96,12 @@ namespace Durin
 				 .DebugColor = DebugColor, .Depth = Inputs.SceneColor.Depth, .bFailUniform = Inputs.bFailDebugUniform});
 			if (Debug) InputColor = Debug;
 		}
-		else if (Inputs.IsolatedDisplayColor)
-			InputColor = Inputs.IsolatedDisplayColor;
+		else if (Inputs.bDisplayIsolatedLighting && Inputs.IsolatedLighting)
+			InputColor = Inputs.IsolatedLighting;
 		Parameters->SceneColor = Graph.CreateSRV(InputColor, ColorRange);
-		std::optional<FRDGPassHandle> CapturePass;
-		if (const auto Capture = GetHDRSceneColorCaptureSink())
-		{
-			using FCopySource = TRDGTextureAccess<ERHIAccess::TransferRead>;
-			const std::array Sources{FCopySource{SceneColor, ColorRange}, FCopySource{InputColor, ColorRange}};
-			CapturePass = AddEnqueueCopyPass(Graph, RDG_EVENT_NAME("Scene.CaptureHDRSceneColor"), Sources,
-				[Capture](FRHICommandListImmediate& Cmd, const auto& Resolved) {
-					const auto& [Color, DisplayInput] = Resolved;
-					Capture(Cmd, Color.Texture, DisplayInput.Texture);
-				});
-		}
+		FRDGPassHandle BeforeDisplay;
+		if (View.PreDisplay)
+			BeforeDisplay = View.PreDisplay(Graph, {SceneColor, InputColor, Inputs.IsolatedLighting});
 
 		const auto Extent = Inputs.Output->Desc.Extent;
 		const auto OutputRect = View.UnconstrainedViewRect.Width ? View.UnconstrainedViewRect : FSceneViewRect{0, 0, static_cast<uint32>(Extent.x), static_cast<uint32>(Extent.y)};
@@ -127,6 +119,6 @@ namespace Durin
 				Renderer.Draw_RenderThread(Cmd, Params->SceneColor, Draw, OutputRect, View, Params->Bloom);
 				Timing.Commit();
 			}, Raster);
-		if (CapturePass) Graph.AddPassDependency(*CapturePass, Display);
+		if (BeforeDisplay) Graph.AddPassDependency(BeforeDisplay, Display);
 	}
 } // namespace Durin

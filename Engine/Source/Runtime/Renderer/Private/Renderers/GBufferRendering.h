@@ -70,15 +70,6 @@ namespace Durin
 
 	auto CreateGBufferTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent, EGBufferLayout Layout) -> FGBufferTextures;
 
-	struct FGBufferGraphOutput final
-	{
-		bool bHasDrawCommands = false;
-		std::optional<FGBufferTextures> Textures;
-		FRDGTextureRef Depth = nullptr;
-		FRDGTextureRef BasePassColor = nullptr;
-		FRDGTextureRef BasePassDebug = nullptr;
-	};
-
 	auto QueueGBufferInstanceCulling(FInstanceCullingManager& CullingManager, const FPreparedReceiverGeometry& Receiver,
 		FResolvedSceneResources& Resolved, FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute,
 		bool bObserveVisibility, EGPUCullingFailure Failure) -> void;

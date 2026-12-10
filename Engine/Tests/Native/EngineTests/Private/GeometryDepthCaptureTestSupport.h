@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RDG/RDG.h"
+#include "RDG/RDGParameterStruct.h"
 
 #include "Shader/ShaderMapPreparation.h"
 
@@ -139,5 +141,21 @@ float ShadowMain(float4 p : SV_Position) : SV_Target0 {
 			FRHITextureTransition{Source, Whole, ERHIAccess::TransferRead, ERHIAccess::GraphicsShaderRead},
 			FRHITextureTransition{Readback, Whole, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead}});
 		check(GDynamicRHI->RHIReadTexture2D(CommandList, Readback, 0, 0, Pixels));
+	}
+
+	BEGIN_RDG_PARAMETERS(FDepthReadbackParameters)
+		RDG_PARAMETER_FIELD(Depth, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+	END_RDG_PARAMETERS();
+	inline DEFINE_RDG_PARAMETERS(FDepthReadbackParameters)
+
+	inline auto AddDepthReadbackPass(FRDGBuilder& Graph, FRDGTextureRef Depth, FByteBuffer& Pixels, uint32 ArrayLayer = 0) -> void
+	{
+		auto Parameters = Graph.AllocParameters<FDepthReadbackParameters>();
+		Parameters->Depth = {Depth, {ERHITextureAspect::Depth, 0, 1, ArrayLayer, 1}};
+		const auto Pass = Graph.AddPass(RDG_EVENT_NAME("Test.ReadDepth"), ERDGPassType::Graphics, Parameters,
+			[&Pixels](FRHICommandListImmediate& Commands, const FDepthReadbackParameters& Reads) {
+				ReadGeometryTexture(Commands, Reads.Depth.Texture->GetRHI(), Pixels, true, Reads.Depth.Range.FirstArrayLayer);
+			});
+		Graph.MarkPassRoot(Pass, "Depth readback");
 	}
 }

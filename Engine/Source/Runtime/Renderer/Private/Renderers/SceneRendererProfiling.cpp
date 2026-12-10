@@ -18,12 +18,6 @@ namespace Durin
 		std::atomic<FGroundTruthAmbientOcclusionFilterTimingQuerySink> GGroundTruthAmbientOcclusionFilterTimingQuerySink = nullptr;
 		std::atomic<FGroundTruthAmbientOcclusionResolveTimingQuerySink> GGroundTruthAmbientOcclusionResolveTimingQuerySink = nullptr;
 		std::atomic<FGroundTruthAmbientOcclusionFeatureTimingQuerySink> GGroundTruthAmbientOcclusionFeatureTimingQuerySink = nullptr;
-		std::atomic<FHDRSceneColorCaptureSink> GHDRSceneColorCaptureSink = nullptr;
-		std::atomic<FGBufferDepthCaptureSink> GGBufferDepthCaptureSink = nullptr;
-		std::atomic<FGBufferCaptureSink> GGBufferCaptureSink = nullptr;
-		std::atomic<FGBufferModelDataCaptureSink> GGBufferModelDataCaptureSink = nullptr;
-		std::atomic<FDeferredDirectionalCaptureSink> GDeferredDirectionalCaptureSink = nullptr;
-		std::atomic<FGroundTruthAmbientOcclusionCaptureSink> GGroundTruthAmbientOcclusionCaptureSink = nullptr;
 		std::atomic<FSceneRenderGraphCaptureSink> GSceneRenderGraphCaptureSink = nullptr;
 		std::atomic<FSceneGraphStatisticsSink> GSceneGraphStatisticsSink = nullptr;
 		std::atomic<FSceneGraphAuthoringTimingSink> GSceneGraphAuthoringTimingSink = nullptr;
@@ -134,44 +128,6 @@ namespace Durin
 		);
 	}
 
-	auto SetHDRSceneColorCaptureSink(FHDRSceneColorCaptureSink Sink) -> void
-	{
-		GHDRSceneColorCaptureSink.store(Sink, std::memory_order_release);
-	}
-
-	auto SetGBufferCaptureSink(FGBufferCaptureSink Sink, FGBufferDepthCaptureSink Depth) -> void
-	{
-		GGBufferDepthCaptureSink.store(Depth, std::memory_order_release);
-		GGBufferCaptureSink.store(Sink, std::memory_order_release);
-	}
-
-	auto SetGBufferModelDataCaptureSink(FGBufferModelDataCaptureSink Sink) -> void
-	{
-		GGBufferModelDataCaptureSink.store(Sink, std::memory_order_release);
-	}
-	auto GetGBufferModelDataCaptureSink() -> FGBufferModelDataCaptureSink
-	{
-		return GGBufferModelDataCaptureSink.load(std::memory_order_acquire);
-	}
-
-	auto SetDeferredDirectionalCaptureSink(
-		FDeferredDirectionalCaptureSink Sink
-	) -> void
-	{
-		GDeferredDirectionalCaptureSink.store(
-			Sink, std::memory_order_release
-		);
-	}
-
-	auto SetGroundTruthAmbientOcclusionCaptureSink(
-		FGroundTruthAmbientOcclusionCaptureSink Sink
-	) -> void
-	{
-		GGroundTruthAmbientOcclusionCaptureSink.store(
-			Sink, std::memory_order_release
-		);
-	}
-
 	auto SetSceneRenderGraphCaptureSink(FSceneRenderGraphCaptureSink Sink) -> void
 	{
 		GSceneRenderGraphCaptureSink.store(Sink, std::memory_order_release);
@@ -247,16 +203,6 @@ namespace Durin
 	DURIN_DEFINE_SINK_GETTER(GetGroundTruthAmbientOcclusionFeatureTimingQuerySink,
 		FGroundTruthAmbientOcclusionFeatureTimingQuerySink,
 		GGroundTruthAmbientOcclusionFeatureTimingQuerySink)
-	DURIN_DEFINE_SINK_GETTER(GetHDRSceneColorCaptureSink,
-		FHDRSceneColorCaptureSink, GHDRSceneColorCaptureSink)
-	DURIN_DEFINE_SINK_GETTER(GetGBufferDepthCaptureSink, FGBufferDepthCaptureSink, GGBufferDepthCaptureSink)
-	DURIN_DEFINE_SINK_GETTER(GetGBufferCaptureSink,
-		FGBufferCaptureSink, GGBufferCaptureSink)
-	DURIN_DEFINE_SINK_GETTER(GetDeferredDirectionalCaptureSink,
-		FDeferredDirectionalCaptureSink, GDeferredDirectionalCaptureSink)
-	DURIN_DEFINE_SINK_GETTER(GetGroundTruthAmbientOcclusionCaptureSink,
-		FGroundTruthAmbientOcclusionCaptureSink,
-		GGroundTruthAmbientOcclusionCaptureSink)
 #undef DURIN_DEFINE_SINK_GETTER
 
 } // namespace Durin

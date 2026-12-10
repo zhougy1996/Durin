@@ -30,7 +30,9 @@
 #include "Materials/MaterialProgramCompiler.h"
 #include "Math/Operations.h"
 #include "NativeTestSupport.h"
-#include "TextureCopyReadbackTestSupport.h"
+#include "GBufferReadbackTestSupport.h"
+#include "PreDisplayReadbackTestSupport.h"
+#include "RDG/RDGParameterStruct.h"
 #include "RHI.h"
 #include "RHICommandList.h"
 #include "RendererModule.h"
@@ -71,14 +73,6 @@ namespace Durin
 			auto ResetScene() -> void { FSceneInterfaceTestAccess::ReleaseScene(MainScene); }
 		};
 
-		std::unique_ptr<FScopedRendererQualificationPolicy> GRecordingQualificationOverride;
-		auto OverrideQualificationAfterAuthoring(uint64) -> void
-		{
-			GRecordingQualificationOverride = std::make_unique<FScopedRendererQualificationPolicy>(
-				FRendererQualificationPolicy{.GPUCullingFailure = EGPUCullingFailure::CommandAdmission}
-			);
-		}
-
 		FViewRenderTelemetry GSceneCloudTelemetry;
 		// Read after the offscreen submission and its synchronous readback have retired.
 		std::array<FGPUTimingQueryRHIRef, 2> GLocalLightTimingQueries;
@@ -101,18 +95,22 @@ namespace Durin
 		FShaderRHIRef GCullingDepthShader;
 		FComputePipelineStateRHIRef GCullingDepthPipeline;
         std::array<FShaderResourceBinding, 2> GCullingDepthBindings;
-		std::array<std::shared_ptr<FRHITextureReadback>, 5> GCullingAttachments;
-		auto CaptureCullingDepth(FRHICommandListImmediate& Commands, FRHITexture* Source) -> void
+		BEGIN_RDG_PARAMETERS(FCloudHistoryObservationParameters)
+		END_RDG_PARAMETERS();
+		DEFINE_RDG_PARAMETERS(FCloudHistoryObservationParameters)
+
+		BEGIN_RDG_PARAMETERS(FCullingDepthReadParameters)
+			RDG_PARAMETER_FIELD(Depth, (TRDGTextureAccess<ERHIAccess::ComputeShaderRead>), MakeRDGTextureAccessMetadata)
+		END_RDG_PARAMETERS();
+		DEFINE_RDG_PARAMETERS(FCullingDepthReadParameters)
+		auto CaptureCullingDepth(FRHICommandListImmediate& Commands, FRHITexture* Source, std::shared_ptr<FRHITextureReadback>& Readback) -> void
 		{
 			auto Copy = GDynamicRHI->RHICreateTexture(Commands,
 				FRHITextureCreateDesc::Create2D("CullingDepth", Source->GetSizeX(), Source->GetSizeY(), EPixelFormat::RGBA8_UNORM)
 				.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
 			ASSERT_NE(Copy, nullptr);
-			const FRHITextureSubresourceRange DepthRange{ERHITextureAspect::Depth, 0, 1, 0, 1};
 			const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
-			Commands.TransitionTextures(std::array{FRHITextureTransition{Source, DepthRange,
-				ERHIAccess::GraphicsShaderRead, ERHIAccess::ComputeShaderRead},
-				FRHITextureTransition{Copy, ColorRange, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+			Commands.TransitionTextures(std::array{FRHITextureTransition{Copy, ColorRange, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 			const uint32 Bytes = Source->GetSizeX() * Source->GetSizeY() * sizeof(uint32);
 			auto Buffer = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create("CullingDepthBits", Bytes,
 				sizeof(uint32), EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::SourceCopy));
@@ -131,29 +129,35 @@ namespace Durin
 				ERHIAccess::TransferRead}});
 			Commands.CopyBufferToTexture(Buffer, Copy, std::array{FRHIBufferTextureCopyRegion{
 				.TextureExtent = {Source->GetSizeX(), Source->GetSizeY(), 1}}});
-			GCullingAttachments.back() = Commands.EnqueueTextureReadback(Copy);
-			Commands.TransitionTextures(std::array{FRHITextureTransition{Source, DepthRange,
-				ERHIAccess::ComputeShaderRead, ERHIAccess::GraphicsShaderRead}});
+			Readback = Commands.EnqueueTextureReadback(Copy);
 		}
 
-		auto CaptureCullingAttachments(FRHICommandListImmediate& Commands, FRHITexture* Material,
-			FRHITexture* Normals, FRHITexture* Surface, FRHITexture* BasePassColor) -> void
+		auto AddCullingReadbackPasses(FRDGBuilder& Graph, const FGBufferGraphOutput& Output,
+			std::array<std::shared_ptr<FRHITextureReadback>, 5>& Readbacks) -> void
 		{
-			const std::array Textures{Material, Normals, Surface, BasePassColor};
-			const FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 0, 1, 0, 1};
-			for (size_t I = 0; I < Textures.size(); ++I)
-			{
-				auto* Source = Textures[I];
-				auto Copy = GDynamicRHI->RHICreateTexture(Commands,
-					FRHITextureCreateDesc::Create2D("CullingAttachment", Source->GetSizeX(), Source->GetSizeY(), Source->GetFormat())
-					.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
-				ASSERT_NE(Copy, nullptr);
-				Commands.TransitionTextures(std::array{FRHITextureTransition{Copy, Range, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
-				Commands.CopyTexture(Source, Copy, std::array{FRHITextureCopyRegion{
-					.SourceAspect = Range.Aspects, .DestinationAspect = Range.Aspects,
-					.Extent = {Source->GetSizeX(), Source->GetSizeY(), 1}}});
-				GCullingAttachments[I] = Commands.EnqueueTextureReadback(Copy);
-			}
+			AddEnqueueCopyPass(Graph, RDG_EVENT_NAME("Test.ReadCullingAttachments"), Tests::GetGBufferReadbackSources(Output),
+				[&Readbacks](FRHICommandListImmediate& Commands, const auto& Sources) {
+					for (size_t I = 0; I < Sources.size(); ++I)
+					{
+						const auto [Source, Range] = Sources[I];
+						auto Copy = GDynamicRHI->RHICreateTexture(Commands,
+							FRHITextureCreateDesc::Create2D("CullingAttachment", Source->GetSizeX(), Source->GetSizeY(), Source->GetFormat())
+							.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
+						ASSERT_NE(Copy, nullptr);
+						Commands.TransitionTextures(std::array{FRHITextureTransition{Copy, Range, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+						Commands.CopyTexture(Source, Copy, std::array{FRHITextureCopyRegion{
+							.SourceAspect = Range.Aspects, .DestinationAspect = Range.Aspects,
+							.Extent = {Source->GetSizeX(), Source->GetSizeY(), 1}}});
+						Readbacks[I] = Commands.EnqueueTextureReadback(Copy);
+					}
+				});
+			auto Parameters = Graph.AllocParameters<FCullingDepthReadParameters>();
+			Parameters->Depth = {Output.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
+			const auto Pass = Graph.AddPass(RDG_EVENT_NAME("Test.ReadCullingDepth"), ERDGPassType::Compute, Parameters,
+				[&Readbacks](FRHICommandListImmediate& Commands, const FCullingDepthReadParameters& Reads) {
+					CaptureCullingDepth(Commands, Reads.Depth.Texture->GetRHI(), Readbacks.back());
+				});
+			Graph.MarkPassRoot(Pass, "Culling depth readback");
 		}
 
 		auto BuildViewMatrix(const FVector3& Location, const FVector3& Forward)
@@ -317,7 +321,9 @@ namespace Durin
 		FVector3 WorldShift{};
 		uint32 OffscreenOrdinal = 0;
 		FSceneViewStateId HistoryId;
-		auto RenderOffscreen = [&Renderer, Scene, &ExtraPolicy, &ExtraOptions, &bContactShadows, &OffscreenOrdinal, &bDisableFrustumCulling, &WorldShift, &bObserveTelemetry, &bOverrideDuringRecording, &bEditorAssistance, &HistoryId, ObservePreparedDraw](
+		decltype(FSceneViewInitOptions::PostRenderBasePass) PostRenderBasePass;
+		decltype(FSceneViewInitOptions::PreDisplay) PreDisplay;
+		auto RenderOffscreen = [&Renderer, Scene, &PostRenderBasePass, &PreDisplay, &ExtraPolicy, &ExtraOptions, &bContactShadows, &OffscreenOrdinal, &bDisableFrustumCulling, &WorldShift, &bObserveTelemetry, &bOverrideDuringRecording, &bEditorAssistance, &HistoryId, ObservePreparedDraw](
 								   bool bForceFragment, bool bAmbientOcclusion = true,
 			EGroundTruthAmbientOcclusionQuality AOQuality = EGroundTruthAmbientOcclusionQuality::HalfResolution,
 			ERenderMode RenderMode = ERenderMode::Lit,
@@ -335,7 +341,7 @@ namespace Durin
 			{
 			EnqueueRenderCommand("SceneCloudRender",
 				[&Renderer, Scene, Pixels, Result, bForceFragment, bAmbientOcclusion, AOQuality, RenderMode, RasterMode,
-					Failure, Width, Height, Policy = ExtraPolicy, Options = ExtraOptions, bContactShadows, bDisableFrustumCulling, WorldShift, HistoryId, bEditorAssistance, bOverrideDuringRecording, ObservePreparedDraw, Preparation](
+					Failure, Width, Height, Policy = ExtraPolicy, Options = ExtraOptions, PostRenderBasePass, PreDisplay, bContactShadows, bDisableFrustumCulling, WorldShift, HistoryId, bEditorAssistance, bOverrideDuringRecording, ObservePreparedDraw, Preparation](
 					FRHICommandListImmediate& CommandList
 				) {
 					FTextureRHIRef Output = GDynamicRHI->RHICreateTexture(
@@ -350,6 +356,8 @@ namespace Durin
 					++GRenderFrameCounterRenderThread;
 					CommandList.GetExecutor().SubmitBeginFrame();
 					FSceneViewInitOptions View = MakeSceneCloudView(Width, Height);
+					View.PostRenderBasePass = PostRenderBasePass;
+					View.PreDisplay = PreDisplay;
 					View.ViewState = HistoryId;
 					if (bEditorAssistance) View.OverlayPrimitives.push_back({EViewOverlayShape::Arrow});
 					View.ViewLocation += WorldShift;
@@ -392,7 +400,17 @@ namespace Durin
 						}
 						if (!bDeliberatelyPending && ObservePreparedDraw) ObservePreparedDraw(true);
 					}
-					if (bOverrideDuringRecording) SetSceneGraphAuthoringTimingSink(OverrideQualificationAfterAuthoring);
+					std::optional<FScopedRendererQualificationPolicy> RecordingOverride;
+					if (bOverrideDuringRecording)
+					{
+						View.PreDisplay = [&RecordingOverride, PreDisplay](FRDGBuilder& Graph, const FPreDisplayInputs& Inputs) {
+							auto Policy = GetRendererQualificationPolicy();
+							EXPECT_EQ(Policy.GPUCullingFailure, EGPUCullingFailure::None);
+							Policy.GPUCullingFailure = EGPUCullingFailure::CommandAdmission;
+							RecordingOverride.emplace(Policy);
+							return PreDisplay ? PreDisplay(Graph, Inputs) : FRDGPassHandle{};
+						};
+					}
 					std::chrono::steady_clock::time_point FrameStart;
 					if (Policy.bMeasureLocalLights)
 					{
@@ -403,9 +421,9 @@ namespace Durin
 					*Result = Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(Scene, View, Options), Output).Result;
 					if (bOverrideDuringRecording)
 					{
-						EXPECT_NE(GRecordingQualificationOverride, nullptr);
-						GRecordingQualificationOverride.reset();
-						SetSceneGraphAuthoringTimingSink(nullptr);
+						EXPECT_TRUE(RecordingOverride.has_value());
+						EXPECT_EQ(GetRendererQualificationPolicy().GPUCullingFailure, EGPUCullingFailure::CommandAdmission);
+						RecordingOverride.reset();
 					}
 					if (Prepare && !bDeliberatelyPending && ObservePreparedDraw) ObservePreparedDraw(false);
 					CommandList.GetExecutor().SubmitEndFrame();
@@ -853,18 +871,7 @@ namespace Durin
 		}));
 		EXPECT_EQ(GSceneCloudTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionAttemptedViews, 0u);
 
-		static uint32 CaptureCount;
-		CaptureCount = 0;
-		SetGroundTruthAmbientOcclusionCaptureSink(+[](FRHICommandListImmediate& Cmd, FRHITexture* Visibility, bool bFiltered) {
-			EXPECT_FALSE(Cmd.IsInsideRenderPass());
-			EXPECT_EQ(bFiltered, CaptureCount == 1);
-			EXPECT_EQ(Visibility->GetSizeX(), 96u);
-			EXPECT_EQ(Visibility->GetSizeY(), 64u);
-			++CaptureCount;
-		});
 		RenderOffscreen(false, true, EGroundTruthAmbientOcclusionQuality::FullResolution);
-		SetGroundTruthAmbientOcclusionCaptureSink(nullptr);
-		EXPECT_EQ(CaptureCount, 2u);
 		ASSERT_EQ(GSceneCloudGraphCaptures.size(), 8u);
 		const auto& FullResolution = GSceneCloudGraphCaptures.back();
 		CheckAORead(FullResolution, "Scene.AmbientOcclusion.Raw", "Scene.AmbientOcclusion.FilterVertical");
@@ -989,10 +996,9 @@ namespace Durin
 		const auto RenderUnlit = [&] {
 			return RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution, ERenderMode::Unlit);
 		};
-		static FByteBuffer LocalPixels;
-		auto CaptureLocalLighting = +[](FRHICommandListImmediate& Commands, FRHITexture* Target) {
-			ASSERT_FALSE(Commands.IsInsideRenderPass());
-			Tests::ReadCopySourcePixels(Commands, Target, LocalPixels);
+		FByteBuffer LocalPixels;
+		auto CaptureLocalLighting = [&LocalPixels](auto& Graph, const auto& Inputs) {
+			return Tests::AddPreDisplayReadbackPass(Graph, Inputs, nullptr, nullptr, &LocalPixels);
 		};
 		// Save the same view outputs on either side of a lighting ABI change.
 		if (const auto* Directory = std::getenv("DURIN_LOCAL_LIGHT_CAPTURES"))
@@ -1037,9 +1043,9 @@ namespace Durin
 				Save("final", RenderOffscreen(false, false));
 				ExtraOptions.DeferredDirectionalDebugMode = EDeferredDirectionalDebugMode::Local;
 				LocalPixels.clear();
-				SetDeferredDirectionalCaptureSink(CaptureLocalLighting);
+				PreDisplay = CaptureLocalLighting;
 				RenderUnlit();
-				SetDeferredDirectionalCaptureSink(nullptr);
+				PreDisplay = {};
 				Save("local", &LocalPixels);
 				ExtraOptions = {};
 				Save("forward", RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
@@ -1059,9 +1065,9 @@ namespace Durin
 			if (Route == ELightReceiver::LitTranslucent) return *RenderOffscreen(false, false);
 			LocalPixels.clear();
 			ExtraOptions.DeferredDirectionalDebugMode = EDeferredDirectionalDebugMode::Local;
-			SetDeferredDirectionalCaptureSink(CaptureLocalLighting);
+			PreDisplay = CaptureLocalLighting;
 			RenderUnlit();
-			SetDeferredDirectionalCaptureSink(nullptr);
+			PreDisplay = {};
 			ExtraOptions = {};
 			return LocalPixels;
 		};
@@ -1425,7 +1431,11 @@ namespace Durin
 				ASSERT_NE(GCullingDepthPipeline, nullptr);
 			});
 			FlushRenderingCommands();
-			SetGBufferCaptureSink(CaptureCullingAttachments, CaptureCullingDepth);
+			std::array<std::shared_ptr<FRHITextureReadback>, 5> Readbacks;
+			const auto CaptureAttachments = [&Readbacks](auto& Graph, const auto& Output) {
+				AddCullingReadbackPasses(Graph, Output, Readbacks);
+			};
+			PostRenderBasePass = CaptureAttachments;
 			bool bBoundary = false;
 			auto InstallGroups = [&](uint32 VisiblePerGroup, bool TwoGroups) {
 				for (uint32 Group = 0; Group < (TwoGroups ? 2u : 1u); ++Group)
@@ -1448,14 +1458,14 @@ namespace Durin
 				}
 				FlushRenderingCommands();
 			};
-			auto TakeAttachments = [] {
+			auto TakeAttachments = [&Readbacks] {
 				std::array<FByteBuffer, 5> Result;
 				for (size_t I = 0; I < Result.size(); ++I)
 				{
-					EXPECT_NE(GCullingAttachments[I], nullptr);
-					if (!GCullingAttachments[I]) continue;
-					EXPECT_EQ(GCullingAttachments[I]->GetState(), ERHITextureReadbackState::Ready) << I;
-					EXPECT_TRUE(GCullingAttachments[I]->TakePixels(Result[I]));
+					EXPECT_NE(Readbacks[I], nullptr);
+					if (!Readbacks[I]) continue;
+					EXPECT_EQ(Readbacks[I]->GetState(), ERHITextureReadbackState::Ready) << I;
+					EXPECT_TRUE(Readbacks[I]->TakePixels(Result[I]));
 					EXPECT_FALSE(Result[I].empty()) << I;
 				}
 				return Result;
@@ -1531,14 +1541,14 @@ namespace Durin
 			ExtraOptions.bEnableGPUCulling = true;
 			bObserveTelemetry = false;
 			SetViewRenderTelemetrySink(nullptr);
-			SetGBufferCaptureSink(nullptr);
+			PostRenderBasePass = {};
 			EXPECT_EQ(*Reference, *RenderOffscreen(false, false));
 			EXPECT_FALSE(std::ranges::any_of(GSceneCloudGraphCaptures.back().Resources, [](const auto& Resource) {
 				return Resource.Name == "Scene.GBuffer.GPUCulling.Counters";
 			}));
 			bObserveTelemetry = true;
 			SetViewRenderTelemetrySink(CaptureSceneCloudTelemetry);
-			SetGBufferCaptureSink(CaptureCullingAttachments, CaptureCullingDepth);
+			PostRenderBasePass = CaptureAttachments;
 			for (const auto Failure : {EGPUCullingFailure::ShaderUnavailable, EGPUCullingFailure::PipelineUnavailable,
 				EGPUCullingFailure::MetadataBudget, EGPUCullingFailure::CommandAdmission})
 			{
@@ -1567,11 +1577,11 @@ namespace Durin
 					EXPECT_EQ(Query->GetState(), ERHITextureReadbackState::Canceled);
 			}
 			ExtraPolicy = {};
-			// Changing the global scope after authoring must affect neither allocation
-			// nor the recorded GPU dispatch for this already-frozen view.
+			// PreDisplay runs after culling passes are declared. Keep the override active through execution.
 			bOverrideDuringRecording = true;
 			EXPECT_EQ(*Reference, *RenderOffscreen(false, false));
 			EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingDispatchedViews, 1u);
+			EXPECT_GT(GSceneCloudTelemetry.GBuffer.GPUCullingBufferBytes, 0u);
 			bOverrideDuringRecording = false;
 
 			for (const auto Cause : {ERendererResourceInvalidationCause::ShaderChanged,
@@ -1582,8 +1592,7 @@ namespace Durin
 				EXPECT_EQ(*Reference, *RenderOffscreen(false, false));
 				EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingDispatchedViews, 1u);
 			}
-			SetGBufferCaptureSink(nullptr);
-			GCullingAttachments = {};
+			PostRenderBasePass = {};
 			GCullingDepthShader = nullptr;
 			GCullingDepthPipeline = nullptr;
 			ExtraOptions = {};
@@ -1893,22 +1902,25 @@ namespace Durin
 		auto CloudHistoryOwner = Renderer.CreateViewState();
 		HistoryId = CloudHistoryOwner.GetId();
 		// Observe the committed generation while post-processing is recording, before the view returns.
-		static FSceneViewState* ObservedCloudState = nullptr;
-		static uint64 SequenceAtDisplay = 0;
+		FSceneViewState* ObservedCloudState = nullptr;
+		uint64 SequenceAtDisplay = 0;
 		EnqueueRenderCommand("ObserveCloudHistoryAtDisplay", [&](FRHICommandListImmediate&) {
 			ObservedCloudState = FSceneInterfaceTestAccess::FindViewState_RenderThread(*Scene, HistoryId);
 			ASSERT_TRUE(ObservedCloudState);
-			SetHDRSceneColorCaptureSink(+[](FRHICommandListImmediate& Commands, FRHITexture*, FRHITexture*) {
-				ASSERT_FALSE(Commands.IsInsideRenderPass());
-				SequenceAtDisplay = ObservedCloudState->GetVolumetricCloudHistory().GetSuccessfulSequence();
-			});
 		});
 		FlushRenderingCommands();
+		PreDisplay = [ObservedCloudState, &SequenceAtDisplay](FRDGBuilder& Graph, const FPreDisplayInputs&) {
+			return Graph.AddPass(RDG_EVENT_NAME("Test.ObserveCloudHistory"), ERDGPassType::Graphics,
+				Graph.AllocParameters<FCloudHistoryObservationParameters>(), [ObservedCloudState, &SequenceAtDisplay](FRHICommandListImmediate& Commands) {
+					ASSERT_FALSE(Commands.IsInsideRenderPass());
+					SequenceAtDisplay = ObservedCloudState->GetVolumetricCloudHistory().GetSuccessfulSequence();
+				});
+		};
 		const auto RenderCloudFrame = [&](uint64 Sequence, bool bForceFragment = false) {
 			SequenceAtDisplay = std::numeric_limits<uint64>::max();
 			auto Pixels = RenderOffscreen(bForceFragment, false);
 			EXPECT_EQ(SequenceAtDisplay, Sequence);
-			EnqueueRenderCommand("CheckCloudCompositeHistory", [Sequence](FRHICommandListImmediate&) {
+			EnqueueRenderCommand("CheckCloudCompositeHistory", [Sequence, ObservedCloudState](FRHICommandListImmediate&) {
 				const auto& History = ObservedCloudState->GetVolumetricCloudHistory();
 				EXPECT_FALSE(History.IsSubmissionActive());
 				EXPECT_EQ(History.GetSuccessfulSequence(), Sequence);
@@ -2008,15 +2020,14 @@ namespace Durin
 			EXPECT_FALSE(HasPass("Scene.VolumetricCloud"));
 			EXPECT_EQ(std::ranges::count(GSceneCloudGraphCaptures.back().Resources, "Scene.CloudHistoryCandidate", &FRDGResourceCapture::Name), 0);
 			EXPECT_EQ(SequenceAtDisplay, std::numeric_limits<uint64>::max());
-			EnqueueRenderCommand("CheckCloudHistoryAfterBaseFailure", [](FRHICommandListImmediate&) {
+			EnqueueRenderCommand("CheckCloudHistoryAfterBaseFailure", [ObservedCloudState](FRHICommandListImmediate&) {
 				const auto& History = ObservedCloudState->GetVolumetricCloudHistory();
 				EXPECT_EQ(History.GetSuccessfulSequence(), 4u);
 				EXPECT_FALSE(History.IsSubmissionActive());
 			});
 			FlushRenderingCommands();
 		}
-		SetHDRSceneColorCaptureSink(nullptr);
-		ObservedCloudState = nullptr;
+		PreDisplay = {};
 		HistoryId = {};
 		CloudHistoryOwner.Reset();
 		SetSceneRenderGraphCaptureSink(nullptr);

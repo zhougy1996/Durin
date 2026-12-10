@@ -33,7 +33,8 @@ namespace Durin
 		EGBufferDebugMode GBufferDebugMode;
 		const FSceneColorGraphOutput& SceneColor;
 		const FGBufferGraphOutput& GBuffer;
-		FRDGTextureRef IsolatedDisplayColor = nullptr;
+		FRDGTextureRef IsolatedLighting = nullptr;
+		bool bDisplayIsolatedLighting = false;
 		FGBufferDebugRenderer& GBufferDebug;
 		FPostProcessRenderer& Renderer;
 		FSceneRenderTelemetry& Telemetry;

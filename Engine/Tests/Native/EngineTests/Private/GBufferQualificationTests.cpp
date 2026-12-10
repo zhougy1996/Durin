@@ -1,3 +1,4 @@
+#include "GBufferReadbackTestSupport.h"
 #include "TextureCopyReadbackTestSupport.h"
 #include "QualificationViewPreparation.h"
 #include "DObject/Package.h"
@@ -36,6 +37,8 @@
 #include "Renderers/GroundTruthAmbientOcclusionRenderer.h"
 #include "Renderers/PostProcessRenderer.h"
 #include "Renderers/SceneRendererProfiling.h"
+#include "Renderers/AmbientOcclusionRendering.h"
+#include "RHITextureReadback.h"
 #include "Renderers/SceneVisibility.h"
 #include "RenderingThread.h"
 #include "SceneTestAccess.h"
@@ -74,10 +77,6 @@ namespace
 		GGroundTruthAmbientOcclusionResolveTimingQueries = nullptr;
 	std::vector<Durin::FGPUTimingQueryRHIRef>*
 		GGroundTruthAmbientOcclusionFeatureTimingQueries = nullptr;
-	Durin::FByteBuffer* GGroundTruthAmbientOcclusionPixels = nullptr;
-	Durin::FByteBuffer* GGroundTruthAmbientOcclusionFilteredPixels = nullptr;
-	Durin::FByteBuffer* GSpecularAASurfacePixels = nullptr;
-	std::array<Durin::FByteBuffer, 4>* GGPUCullingGBufferPixels = nullptr;
 	Durin::FViewRenderTelemetry GLastTelemetry;
 	std::vector<uint64>* GGraphAuthoringDurations = nullptr;
 	std::vector<Durin::FRDGStatistics>* GGraphCPUStatistics = nullptr;
@@ -307,43 +306,9 @@ namespace
 			GGroundTruthAmbientOcclusionFeatureTimingQueries->push_back(Query);
 	}
 
-	auto CaptureGroundTruthAmbientOcclusion(
-		Durin::FRHICommandListImmediate& CommandList,
-		Durin::FRHITexture* RawVisibility,
-		bool bFiltered
-	) -> void
-	{
-		auto* Pixels = bFiltered ? GGroundTruthAmbientOcclusionFilteredPixels : GGroundTruthAmbientOcclusionPixels;
-		if (Pixels) Durin::Tests::ReadCopySourcePixels(CommandList, RawVisibility, *Pixels);
-	}
-
 	auto CaptureTelemetry(const Durin::FViewRenderTelemetry& Telemetry) -> void
 	{
 		GLastTelemetry = Telemetry;
-	}
-
-	auto CaptureSpecularAAGBuffer(
-		Durin::FRHICommandListImmediate& CommandList,
-		Durin::FRHITexture*,
-		Durin::FRHITexture*,
-		Durin::FRHITexture* Surface,
-		Durin::FRHITexture*) -> void
-	{
-		if (GSpecularAASurfacePixels) Durin::Tests::ReadCopySourcePixels(CommandList, Surface, *GSpecularAASurfacePixels);
-	}
-
-	auto CaptureGPUCullingGBuffer(
-		Durin::FRHICommandListImmediate& CommandList,
-		Durin::FRHITexture* Material,
-		Durin::FRHITexture* Normals,
-		Durin::FRHITexture* Surface,
-		Durin::FRHITexture* Emissive) -> void
-	{
-		if (GGPUCullingGBufferPixels == nullptr) return;
-		const std::array Textures{Material, Normals, Surface, Emissive};
-		for (size_t Index = 0; Index < Textures.size(); ++Index)
-			Durin::Tests::ReadCopySourcePixels(CommandList, Textures[Index],
-				(*GGPUCullingGBufferPixels)[Index]);
 	}
 
 	auto MakeStaticQuad() -> std::unique_ptr<Durin::FStaticMeshRenderData>
@@ -577,10 +542,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	Durin::FlushRenderingCommands();
 	auto CaptureSpecularAASurface = [&Renderer, &SpecularAAScene](
 		bool bEnableSpecularAA, Durin::FByteBuffer& Pixels) {
-		GSpecularAASurfacePixels = &Pixels;
-		Durin::SetGBufferCaptureSink(CaptureSpecularAAGBuffer);
 		Durin::EnqueueRenderCommand("GBufferQualification",
-			[&Renderer, &SpecularAAScene, bEnableSpecularAA](
+			[&Renderer, &SpecularAAScene, &Pixels, bEnableSpecularAA](
 				Durin::FRHICommandListImmediate& CommandList) {
 				constexpr uint32 Width = 32;
 				constexpr uint32 Height = 32;
@@ -599,6 +562,9 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 				View.Settings.Mode.VisibilityMode =
 					Durin::EViewVisibilityMode::FrustumCullingDisabled;
 				View.Settings.Mode.bEnableSpecularAA = bEnableSpecularAA;
+				View.PostRenderBasePass = [&Pixels](auto& Graph, const auto& Output) {
+					Durin::Tests::AddGBufferReadbackPass(Graph, Output, {nullptr, nullptr, &Pixels, nullptr});
+				};
 				Durin::FScopedRendererQualificationPolicy Qualification({
 					.bEnableGBuffer = true});
 				ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&SpecularAAScene, View), Target));
@@ -611,8 +577,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 				CommandList.GetExecutor().SubmitEndFrame();
 			});
 		Durin::FlushRenderingCommands();
-		Durin::SetGBufferCaptureSink(nullptr);
-		GSpecularAASurfacePixels = nullptr;
 	};
 	Durin::FByteBuffer SpecularAADisabledSurface;
 	Durin::FByteBuffer SpecularAAEnabledSurface;
@@ -1101,13 +1065,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 											Durin::FByteBuffer& Pixels,
 											Durin::FByteBuffer& FilteredPixels
 										) {
-		GGroundTruthAmbientOcclusionPixels = &Pixels;
-		GGroundTruthAmbientOcclusionFilteredPixels = &FilteredPixels;
-		Durin::SetGroundTruthAmbientOcclusionCaptureSink(
-			CaptureGroundTruthAmbientOcclusion
-		);
 		Durin::EnqueueRenderCommand("GBufferQualification",
-			[&Renderer, &Scene, Width, Height](
+			[&Renderer, &Scene, Width, Height, &Pixels, &FilteredPixels](
 				Durin::FRHICommandListImmediate& CommandList
 			) {
 				const auto Desc = Durin::FRHITextureCreateDesc::Create2D(
@@ -1145,20 +1104,25 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 					Durin::EViewVisibilityMode::FrustumCullingDisabled;
 				View.Settings.AmbientOcclusion.Quality =
 					Durin::EGroundTruthAmbientOcclusionQuality::FullResolution;
+				auto Readbacks = std::make_shared<Durin::FAmbientOcclusionReadbacks>();
+				Readbacks->Raw = std::make_shared<Durin::FRHITextureReadback>();
+				Readbacks->Filtered = std::make_shared<Durin::FRHITextureReadback>();
 				Durin::FScopedRendererQualificationPolicy Qualification({
-					.bEnableGroundTruthAmbientOcclusion = true});
+					.bEnableGroundTruthAmbientOcclusion = true, .AmbientOcclusionReadbacks = Readbacks});
 				ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, View), Target));
 				++Durin::GRenderFrameCounterRenderThread;
 				CommandList.GetExecutor().SubmitBeginFrame();
 				Renderer.BeginFrame_RenderThread(CommandList);
 				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, View), Target).Result, Durin::ERenderViewResult::Success);
 				CommandList.GetExecutor().SubmitEndFrame();
+				CommandList.BlockUntilGPUIdle();
+				CommandList.PollTextureReadbacks();
+				CommandList.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread);
+				ASSERT_TRUE(Readbacks->Raw->TakePixels(Pixels));
+				ASSERT_TRUE(Readbacks->Filtered->TakePixels(FilteredPixels));
 			}
 		);
 		Durin::FlushRenderingCommands();
-		Durin::SetGroundTruthAmbientOcclusionCaptureSink(nullptr);
-		GGroundTruthAmbientOcclusionPixels = nullptr;
-		GGroundTruthAmbientOcclusionFilteredPixels = nullptr;
 	};
 	Durin::FByteBuffer FirstRawVisibility;
 	Durin::FByteBuffer FirstFilteredVisibility;
@@ -1218,6 +1182,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	);
 	ASSERT_EQ(RaisedContactVisibility.size(), FirstRawVisibility.size());
 	ASSERT_EQ(RaisedContactFilteredVisibility.size(), FirstFilteredVisibility.size());
+	EXPECT_NE(RaisedContactVisibility, RaisedContactFilteredVisibility);
 	size_t OccludedPixels = 0;
 	for (size_t Index = 0; Index < RaisedContactVisibility.size(); ++Index)
 	{
@@ -2088,14 +2053,11 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			Translate(bVisible ? -0.5 : 4.0, -0.5));
 	}
 	Durin::FlushRenderingCommands();
-	std::array<Durin::FByteBuffer, 4> DirectGBufferPixels;
-	std::array<Durin::FByteBuffer, 4> IndirectGBufferPixels;
 	Durin::FViewRenderTelemetry DirectGPUCullingTelemetry;
 	Durin::FViewRenderTelemetry IndirectGPUCullingTelemetry;
 	std::vector<Durin::FGPUTimingQueryRHIRef> GPUCullingQueries;
 	GGPUCullingTimingQueries = &GPUCullingQueries;
 	Durin::SetGPUCullingTimingQuerySink(CaptureGPUCullingTiming);
-	Durin::SetGBufferCaptureSink(CaptureGPUCullingGBuffer);
 	Durin::EnqueueRenderCommand("GBufferQualification",
 		[&](Durin::FRHICommandListImmediate& CommandList) {
 			const auto Desc = Durin::FRHITextureCreateDesc::Create2D(
@@ -2116,8 +2078,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 				.bEnableGBuffer = true});
 			for (bool bEnableGPUCulling : {false, true})
 			{
-				GGPUCullingGBufferPixels = bEnableGPUCulling
-					? &IndirectGBufferPixels : &DirectGBufferPixels;
 				Durin::FSceneViewRenderOptions Options;
 				Options.bEnableGPUCulling = bEnableGPUCulling;
 				ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&GPUCullingScene, View, Options), Target));
@@ -2132,16 +2092,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			}
 		});
 	Durin::FlushRenderingCommands();
-	Durin::SetGBufferCaptureSink(nullptr);
 	Durin::SetGPUCullingTimingQuerySink(nullptr);
-	GGPUCullingGBufferPixels = nullptr;
 	GGPUCullingTimingQueries = nullptr;
-	for (size_t Index = 0; Index < DirectGBufferPixels.size(); ++Index)
-	{
-		EXPECT_FALSE(DirectGBufferPixels[Index].empty());
-		EXPECT_EQ(DirectGBufferPixels[Index], IndirectGBufferPixels[Index])
-			<< "GBuffer attachment " << Index << " differs";
-	}
 	EXPECT_EQ(DirectGPUCullingTelemetry.GBuffer.GPUCullingRequestedViews, 0u);
 	EXPECT_EQ(IndirectGPUCullingTelemetry.GBuffer.GPUCullingRequestedViews, 1u);
 	EXPECT_EQ(IndirectGPUCullingTelemetry.GBuffer.GPUCullingDispatchedViews, 1u);

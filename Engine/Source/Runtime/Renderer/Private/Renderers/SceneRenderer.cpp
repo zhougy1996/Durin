@@ -215,6 +215,8 @@ namespace Durin
 			.GBuffer = Bindings, .DebugRenderer = Service.GBufferDebugRenderer, .Options = Options,
 			.bFailDebugUniform = Logical.Qualification.bFailGBufferDebugUniform,
 			.bIsolatedDeferred = Logical.Requirements.bIsolatedDeferred});
+		if (View.PostRenderBasePass && View.GBufferOutput.Textures)
+			View.PostRenderBasePass(Graph, View.GBufferOutput);
 		if (PreparedView.OcclusionFeedback && View.Transaction.ViewState)
 			View.Transaction.ViewState->HZBOcclusionTester.Submit(Graph, View.GBufferOutput, Resolved.Scene.Receiver.StaticMeshes, PreparedView.OcclusionFeedback);
 	}
@@ -238,7 +240,7 @@ namespace Durin
 		const FPreparedEnvironment* Environment =
 			PreparedView.Environment ? &*PreparedView.Environment : nullptr;
 		const auto DirectionalShadowOutput =
-			AddDirectionalShadowPasses(Graph, { .ShadowRecord = DirectionalShadow,
+			AddDirectionalShadowPasses(Graph, { .View = View, .ShadowRecord = DirectionalShadow,
 				.Renderer = Service.DirectionalShadowRenderer,
 				.Resolved = Resolved.Scene, .Telemetry = Telemetry,
 				.bFailLastCascade = Logical.Qualification.RasterFailure == ESceneRasterFailure::DirectionalShadow});
@@ -249,7 +251,7 @@ namespace Durin
 				.Renderer = Service.GroundTruthAmbientOcclusionRenderer,
 				.Telemetry = Telemetry,
 				.Extent = SceneTextures.Extent,
-				.Prepared = Resolved.Scene.AmbientOcclusion});
+				.Prepared = Resolved.Scene.AmbientOcclusion, .Readbacks = Logical.Qualification.AmbientOcclusionReadbacks.get()});
 		const auto ContactShadowOutput =
 			AddContactShadowVisibilityPasses(Graph, Commands, { .View = View,
 				.Shadow = DirectionalShadow,
@@ -328,7 +330,8 @@ namespace Durin
 	{
 		const auto& Logical = View.Logical;
 		AddPostProcessPasses(Graph, Commands, { .View = View, .GBufferDebugMode = Family.Options.GBufferDebugMode, .SceneColor = View.SceneColorOutput,
-			.GBuffer = View.GBufferOutput, .IsolatedDisplayColor = View.DeferredOutput.DisplayColor,
+			.GBuffer = View.GBufferOutput, .IsolatedLighting = View.DeferredOutput.IsolatedLighting,
+			.bDisplayIsolatedLighting = Family.Options.GroundTruthAmbientOcclusionDebugMode != EGroundTruthAmbientOcclusionDebugMode::Disabled,
 			.GBufferDebug = Service.GBufferDebugRenderer,
 			.Renderer = Service.PostProcessRenderer, .Telemetry = View.Observation.Telemetry,
 			.Output = GetOutputTexture(),

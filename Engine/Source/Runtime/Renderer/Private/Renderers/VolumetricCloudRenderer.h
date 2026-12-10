@@ -48,9 +48,7 @@ namespace Durin
 		using EQualityTier = FSpatial::EQualityTier;
 
 		using FTimingQuerySink = void (*)(const FGPUTimingQueryRHIRef&, ERoute);
-		using FCaptureSink = void (*)(FRHITexture*, ERoute);
 		static auto SetTimingQuerySink(FTimingQuerySink Sink) -> void;
-		static auto SetCaptureSink(FCaptureSink Sink) -> void;
 
 		struct FTargets
 		{

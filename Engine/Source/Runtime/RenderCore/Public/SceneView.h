@@ -13,6 +13,11 @@
 namespace Durin
 {
 	class FMaterialRenderProxy;
+	class FRDGBuilder;
+	struct FGBufferGraphOutput;
+	struct FRDGTextureParameter;
+	class FRDGPassHandle;
+	struct FPreDisplayInputs;
 
 	// Selects whether one scene view evaluates material lighting.
 	enum class ERenderMode : uint8
@@ -339,6 +344,12 @@ namespace Durin
 		FVector4f ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
 		// Zero means fill the output target; positive values are fitted and centered by the renderer.
 		float AspectRatioConstraint = 0.0f;
+		// Called during graph setup for this view when it produces GBuffer attachments.
+		std::function<void(FRDGBuilder&, const FGBufferGraphOutput&)> PostRenderBasePass;
+		// During graph setup, exposes the depth layers written by this view's directional shadow cascades.
+		std::function<void(FRDGBuilder&, const FRDGTextureParameter&)> PostRenderDirectionalShadow;
+		// Called during graph setup after display input selection. Return a pass that must precede display, or {}.
+		std::function<FRDGPassHandle(FRDGBuilder&, const FPreDisplayInputs&)> PreDisplay;
 		FSceneViewSettings Settings;
 		FViewEditorGrid EditorGrid;
 		std::vector<FViewOverlayPrimitive> OverlayPrimitives;

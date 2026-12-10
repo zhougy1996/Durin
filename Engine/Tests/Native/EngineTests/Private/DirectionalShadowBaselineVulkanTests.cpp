@@ -1,3 +1,5 @@
+#include "PreDisplayReadbackTestSupport.h"
+#include "GBufferReadbackTestSupport.h"
 #include "TextureCopyReadbackTestSupport.h"
 #include "Materials/MaterialExpressionTextureCoordinates.h"
 #include "Materials/MaterialExpressionVector.h"
@@ -244,18 +246,8 @@ namespace
 	};
 
 	Durin::FViewRenderTelemetry GLastTelemetry;
-	uint32 GExpectedShadowResolution = Durin::FSceneViewDirectionalShadowSettings::DefaultResolution;
-	std::array<Durin::FByteBuffer, Durin::DirectionalShadowCascadeCount>* GDepthLayerCapture = nullptr;
 	Durin::FRDGCapture GLastSceneRenderGraphCapture;
 	bool GReceivedSceneRenderGraphCapture = false;
-	Durin::FByteBuffer* GHDRSceneColorPixels = nullptr;
-	Durin::FByteBuffer* GHDRPostProcessInputPixels = nullptr;
-	Durin::FByteBuffer* GGBufferDepthPixels = nullptr;
-	Durin::FByteBuffer* GGBufferMaterialPixels = nullptr;
-	Durin::FByteBuffer* GGBufferNormalsPixels = nullptr;
-	Durin::FByteBuffer* GGBufferSurfacePixels = nullptr;
-	Durin::FByteBuffer* GGBufferEmissivePixels = nullptr;
-	Durin::FByteBuffer* GDeferredDirectionalPixels = nullptr;
 
 	auto CaptureTelemetry(const Durin::FViewRenderTelemetry& Telemetry) -> void
 	{
@@ -300,38 +292,6 @@ namespace
 	{
 		GLastSceneRenderGraphCapture = Capture;
 		GReceivedSceneRenderGraphCapture = true;
-	}
-
-	auto CaptureHDRSceneColor(
-		Durin::FRHICommandListImmediate& CommandList,
-		Durin::FRHITexture* SceneColor,
-		Durin::FRHITexture* PostProcessInput
-	) -> void
-	{
-		if (GHDRSceneColorPixels) Durin::Tests::ReadCopySourcePixels(CommandList, SceneColor, *GHDRSceneColorPixels);
-		if (GHDRPostProcessInputPixels) Durin::Tests::ReadCopySourcePixels(CommandList, PostProcessInput, *GHDRPostProcessInputPixels);
-	}
-
-	auto CaptureGBuffer(
-		Durin::FRHICommandListImmediate& CommandList,
-		Durin::FRHITexture* Material,
-		Durin::FRHITexture* Normals,
-		Durin::FRHITexture* Surface,
-		Durin::FRHITexture* Emissive
-	) -> void
-	{
-		if (GGBufferMaterialPixels) Durin::Tests::ReadCopySourcePixels(CommandList, Material, *GGBufferMaterialPixels);
-		if (GGBufferNormalsPixels) Durin::Tests::ReadCopySourcePixels(CommandList, Normals, *GGBufferNormalsPixels);
-		if (GGBufferSurfacePixels) Durin::Tests::ReadCopySourcePixels(CommandList, Surface, *GGBufferSurfacePixels);
-		if (GGBufferEmissivePixels) Durin::Tests::ReadCopySourcePixels(CommandList, Emissive, *GGBufferEmissivePixels);
-	}
-
-	auto CaptureDeferredDirectional(
-		Durin::FRHICommandListImmediate& CommandList,
-		Durin::FRHITexture* DeferredColor
-	) -> void
-	{
-		if (GDeferredDirectionalPixels) Durin::Tests::ReadCopySourcePixels(CommandList, DeferredColor, *GDeferredDirectionalPixels);
 	}
 
 	auto MakeQuadRenderData() -> std::unique_ptr<Durin::FStaticMeshRenderData>
@@ -1037,19 +997,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 
 		auto Pixels = std::make_shared<Durin::FByteBuffer>();
 		std::array<Durin::FByteBuffer, Durin::DirectionalShadowCascadeCount> DepthLayers;
-		GDepthLayerCapture = std::string_view(Fixture.RecordingPolicy) == "auto" ? nullptr : &DepthLayers;
-		GExpectedShadowResolution = Fixture.ShadowResolution;
-		Durin::SetShadowDepthCaptureSink(+[](Durin::FRHICommandListImmediate& Commands, Durin::FRHITexture* Depth, uint32 Count) {
-				ASSERT_EQ(Depth->GetSizeX(), GExpectedShadowResolution);
-				ASSERT_EQ(Depth->GetSizeY(), GExpectedShadowResolution);
-				ASSERT_EQ(Depth->GetArraySize(), Durin::DirectionalShadowCascadeCount);
-				if (!GDepthLayerCapture) return;
-				ASSERT_EQ(Count, Durin::DirectionalShadowCascadeCount);
-				for (uint32 Layer = 0; Layer < Count; ++Layer)
-					Durin::Tests::ReadGeometryTexture(Commands, Depth, (*GDepthLayerCapture)[Layer], true, Layer);
-			});
 		CaptureReadyShadowFrame(Renderer,
-			[&Renderer, &Scene, &Fixture, Pixels](
+			[&Renderer, &Scene, &Fixture, Pixels, &DepthLayers](
 				Durin::FRHICommandListImmediate& CommandList, const auto& RenderReadyView
 			) {
 				const auto Desc = Durin::FRHITextureCreateDesc::Create2D(
@@ -1061,6 +1010,16 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 					Durin::GDynamicRHI->RHICreateTexture(CommandList, Desc);
 				ASSERT_NE(Target, nullptr);
 				Durin::FSceneViewInitOptions View;
+				View.PostRenderDirectionalShadow = [&Fixture, &DepthLayers](Durin::FRDGBuilder& Graph, const Durin::FRDGTextureParameter& Depth) {
+					ASSERT_EQ(Depth.Texture->Desc.Extent.x, Fixture.ShadowResolution);
+					ASSERT_EQ(Depth.Texture->Desc.Extent.y, Fixture.ShadowResolution);
+					ASSERT_EQ(Depth.Texture->Desc.ArraySize, Durin::DirectionalShadowCascadeCount);
+					if (std::string_view(Fixture.RecordingPolicy) == "auto") return;
+					ASSERT_EQ(Depth.Range.FirstArrayLayer, 0u);
+					ASSERT_EQ(Depth.Range.NumArrayLayers, DepthLayers.size());
+					for (uint32 Layer = 0; Layer < Depth.Range.NumArrayLayers; ++Layer)
+						Durin::Tests::AddDepthReadbackPass(Graph, Depth.Texture, DepthLayers[Layer], Layer);
+				};
 				View.ViewLocation = {Fixture.CameraTranslationX, 0.0, 0.0};
 				View.ViewMatrix = Durin::Math::TranslationMatrix(
 					Durin::FVector3(-Fixture.CameraTranslationX, 0.0, 0.0));
@@ -1121,8 +1080,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 			}
 		);
 		ASSERT_EQ(Pixels->size(), static_cast<size_t>(CaptureWidth) * CaptureHeight * 4u);
-		Durin::SetShadowDepthCaptureSink(nullptr);
-		GDepthLayerCapture = nullptr;
 		if (std::string_view(Fixture.RecordingPolicy) != "auto") DepthCaptures.push_back(std::move(DepthLayers));
 		const auto CheckDeferredShadowSlot = [&](std::string_view Name, uint32 Layers) {
 			const auto& Capture = GLastSceneRenderGraphCapture;
@@ -1198,6 +1155,23 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				ASSERT_NE(Array, Capture.Resources.end());
 				const auto Receiver = std::ranges::find(Capture.Passes, "Scene.ProductionDeferred", &Durin::FRDGPassCapture::Name);
 				ASSERT_NE(Receiver, Capture.Passes.end());
+				uint32 ReadLayers = 0;
+				for (const auto& Readback : Capture.Passes)
+				{
+					if (Readback.Name != "Test.ReadDepth") continue;
+					const auto Read = std::ranges::find_if(Capture.Parameters, [&](const auto& Use) {
+						return Use.PassDeclarationIndex == Readback.DeclarationIndex && Use.ResourceId == Array->ResourceId;
+					});
+					ASSERT_NE(Read, Capture.Parameters.end());
+					EXPECT_EQ(Read->Access, Durin::ERHIAccess::GraphicsShaderRead);
+					EXPECT_EQ(Read->TextureRange.Aspects, Durin::ERHITextureAspect::Depth);
+					EXPECT_EQ(Read->TextureRange.NumArrayLayers, 1u);
+					ASSERT_LT(Read->TextureRange.FirstArrayLayer, CascadePasses);
+					const uint32 LayerBit = 1u << Read->TextureRange.FirstArrayLayer;
+					EXPECT_EQ(ReadLayers & LayerBit, 0u);
+					ReadLayers |= LayerBit;
+				}
+				EXPECT_EQ(ReadLayers, CoveredLayers);
 				for (uint32 Cascade = 0; Cascade < CascadePasses; ++Cascade)
 				{
 					const auto Producer = std::ranges::find(Capture.Passes,
@@ -2516,6 +2490,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 		Scene, Durin::FLightComponentId(100), Directional);
 	Durin::FlushRenderingCommands();
 
+	Durin::FByteBuffer* DepthPixels = nullptr;
 	auto RenderCapture = [&](bool bEnableContactShadows,
 							 bool bShowContactShadowDebug,
 							 Durin::FByteBuffer& OutPixels,
@@ -2546,27 +2521,15 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 							 bool bReversedZ = false)
 		-> Durin::FViewRenderTelemetry {
 		auto Pixels = std::make_shared<Durin::FByteBuffer>();
-		GHDRSceneColorPixels = HDRSceneColorPixels;
-		GHDRPostProcessInputPixels = HDRPostProcessInputPixels;
-		Durin::SetHDRSceneColorCaptureSink(CaptureHDRSceneColor);
-		GGBufferMaterialPixels = GBufferMaterialPixels;
-		GGBufferNormalsPixels = GBufferNormalsPixels;
-		GGBufferSurfacePixels = GBufferSurfacePixels;
-		GGBufferEmissivePixels = GBufferEmissivePixels;
-		Durin::SetGBufferCaptureSink(CaptureGBuffer, [](Durin::FRHICommandListImmediate& Commands, Durin::FRHITexture* Depth) {
-			if (GGBufferDepthPixels) Durin::Tests::ReadGeometryTexture(Commands, Depth, *GGBufferDepthPixels, true);
-		});
-		GDeferredDirectionalPixels = DeferredDirectionalPixels;
-		Durin::SetDeferredDirectionalCaptureSink(
-			CaptureDeferredDirectional
-		);
+		const std::array GBufferColors{GBufferMaterialPixels, GBufferNormalsPixels, GBufferSurfacePixels, GBufferEmissivePixels};
 		CaptureReadyShadowFrame(Renderer,
 			[&Renderer, &Scene, bEnableContactShadows,
 			 bShowContactShadowDebug, bPerspective,
 			 bEnableGBufferQualification, GBufferDebugMode, RenderMode,
 			 bEnableDeferredDirectional, DeferredDebugMode, ShadowCandidate,
 			 ShadowFilter, ShadowDiagnostic, AspectRatioConstraint,
-			 bForceFragmentContactVisibility, CameraTranslationX, bReversedZ, Pixels](
+			 bForceFragmentContactVisibility, CameraTranslationX, bReversedZ, Pixels, GBufferColors, DepthPixels,
+			 HDRSceneColorPixels, HDRPostProcessInputPixels, DeferredDirectionalPixels](
 				Durin::FRHICommandListImmediate& CommandList, const auto& RenderReadyView
 			) {
 				const auto Desc = Durin::FRHITextureCreateDesc::Create2D(
@@ -2578,6 +2541,20 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 					Durin::GDynamicRHI->RHICreateTexture(CommandList, Desc);
 				ASSERT_NE(Target, nullptr);
 				Durin::FSceneViewInitOptions View;
+				if (HDRSceneColorPixels || HDRPostProcessInputPixels || DeferredDirectionalPixels)
+				{
+					View.PreDisplay = [HDRSceneColorPixels, HDRPostProcessInputPixels, DeferredDirectionalPixels](auto& Graph, const auto& Inputs) {
+						return Durin::Tests::AddPreDisplayReadbackPass(Graph, Inputs,
+							HDRSceneColorPixels, HDRPostProcessInputPixels, DeferredDirectionalPixels);
+					};
+				}
+				if (DepthPixels || std::ranges::any_of(GBufferColors, [](auto* Buffer) { return Buffer != nullptr; }))
+				{
+					View.PostRenderBasePass = [GBufferColors, DepthPixels](auto& Graph, const auto& Output) {
+						Durin::Tests::AddGBufferReadbackPass(Graph, Output, GBufferColors);
+						if (DepthPixels) Durin::Tests::AddDepthReadbackPass(Graph, Output.Depth, *DepthPixels);
+					};
+				}
 				if (bPerspective)
 				{
 					// Look down world -Z while preserving world X/Y as screen X/Y.
@@ -2646,16 +2623,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 				));
 			}
 		);
-		Durin::SetHDRSceneColorCaptureSink(nullptr);
-		Durin::SetGBufferCaptureSink(nullptr);
-		Durin::SetDeferredDirectionalCaptureSink(nullptr);
-		GHDRSceneColorPixels = nullptr;
-		GHDRPostProcessInputPixels = nullptr;
-		GGBufferMaterialPixels = nullptr;
-		GGBufferNormalsPixels = nullptr;
-		GGBufferSurfacePixels = nullptr;
-		GGBufferEmissivePixels = nullptr;
-		GDeferredDirectionalPixels = nullptr;
 		EXPECT_EQ(Pixels->size(), static_cast<size_t>(CaptureWidth) * CaptureHeight * 4u);
 		OutPixels = std::move(*Pixels);
 		return GLastTelemetry;
@@ -2859,9 +2826,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 				MakeTransform({.Translation = {0, 0, bInFront ? -0.25 : -0.75}, .Scale = {0.5, 0.5, 1}}));
 			FlushRenderingCommands();
 			FByteBuffer Color, HDR, Surface, Depth;
-			GGBufferDepthPixels = &Depth;
+			DepthPixels = &Depth;
 			const auto Stats = RenderCapture(false, false, Color, false, &HDR, nullptr, true, nullptr, &Surface);
-			GGBufferDepthPixels = nullptr;
+			DepthPixels = nullptr;
 			ASSERT_EQ(Stats.GBuffer.GBufferSuccessfulDraws, 2u);
 			ASSERT_EQ(Depth.size(), CaptureWidth * CaptureHeight * sizeof(float));
 			ASSERT_EQ(Surface.size(), CaptureWidth * CaptureHeight * 4u);

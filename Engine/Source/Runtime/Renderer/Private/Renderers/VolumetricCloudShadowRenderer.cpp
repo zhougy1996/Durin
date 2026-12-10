@@ -28,8 +28,6 @@ namespace Durin
 	{
 		std::atomic<FVolumetricCloudShadowRenderer::FTimingQuerySink>
 			GVolumetricCloudShadowTimingQuerySink = nullptr;
-		std::atomic<FVolumetricCloudShadowRenderer::FCaptureSink>
-			GVolumetricCloudShadowCaptureSink = nullptr;
 		auto GetRetainedShadowBytes(FRendererRDGAllocator& Allocator) -> uint64
 		{
 			return Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudShadowFragment)
@@ -174,10 +172,6 @@ namespace Durin
 	auto FVolumetricCloudShadowRenderer::SetTimingQuerySink(FTimingQuerySink Sink) -> void
 	{
 		GVolumetricCloudShadowTimingQuerySink.store(Sink, std::memory_order_release);
-	}
-	auto FVolumetricCloudShadowRenderer::SetCaptureSink(FCaptureSink Sink) -> void
-	{
-		GVolumetricCloudShadowCaptureSink.store(Sink, std::memory_order_release);
 	}
 
 	auto FVolumetricCloudShadowRenderer::DescribeFragmentTarget(
@@ -400,8 +394,6 @@ namespace Durin
 					Cmd.EndGPUTimingQuery(Query);
 					TimingSink(Query, Decision.Route);
 				}
-				if (const auto Capture = GVolumetricCloudShadowCaptureSink.load(std::memory_order_acquire))
-					Capture(Visibility, Decision.Route);
 				if (ImmediateResult)
 					*ImmediateResult = {.Visibility = Visibility, .Route = Decision.Route, .Reason = Decision.Reason,
 						.SampleCount = SampleCount, .TargetBytes = TargetBytes};
