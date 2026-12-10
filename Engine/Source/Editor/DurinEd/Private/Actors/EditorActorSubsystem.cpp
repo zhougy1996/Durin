@@ -87,6 +87,18 @@ namespace Durin
 			return Parent.GetRootComponent()->IsAttachedTo(Child.GetRootComponent());
 		}
 
+		auto HasSelectedAttachmentAncestor(const DLevel& Level, const AActor& Actor,
+			const std::unordered_set<AActor*>& Selected) -> bool
+		{
+			size_t Remaining = Level.GetActors().size();
+			for (auto* Parent = Actor.GetAttachParentActor(); Parent && Parent->GetOuter() == &Level && Remaining > 0;
+				Parent = Parent->GetAttachParentActor(), --Remaining)
+			{
+				if (Selected.contains(Parent)) return true;
+			}
+			return false;
+		}
+
 		auto HasFolder(const DLevel& Level, FGuid Id) -> bool
 		{
 			return !Id.IsValid() || std::ranges::contains(Level.GetActorFolders(), Id, &FActorFolder::Id);
@@ -143,50 +155,74 @@ namespace Durin
 	auto DEditorActorSubsystem::AttachActors(DLevel& Level, std::span<AActor* const> Actors, AActor* Parent,
 		EAttachmentTransformRule Rule, const FActorEditContext& Context) -> bool
 	{
-		return RunActorEdit(Context, &Level, nullptr, [&]() -> bool
-		{
-			FScopedTransaction Scope("ActorAttachment", "Attach actors", nullptr);
-			if (!Scope.IsOutstanding() || !CanEditActorLevel(&Level)) return false;
-			if (!ValidateActors(Level, Actors) || !IsValid(Parent) || !ValidateActors(Level, {&Parent, 1}))
-				return false;
-			for (auto* Actor : Actors)
-				if (WouldCreateCycle(*Actor, *Parent)) return false;
+		return RunActorEdit(Context, &Level, nullptr, [&] { return AttachActorsInternal(Level, Actors, Parent, Rule); });
+	}
 
-			TObjectPtr<AActor> Destination(Parent);
-			std::vector<AActor*> Attached;
-			const bool bChanged = SubmitAttachment(Level, Actors, [&](DSceneComponent& Root) {
-				auto* Target = Destination.Get();
-				if (!IsValid(Target) || Target->IsBeingDestroyed() || !Level.ContainsActor(Target)) return false;
-				auto* ParentRoot = Target->GetRootComponent();
-				if (!IsValid(ParentRoot) || WouldCreateCycle(*Root.GetOwner(), *Target)) return false;
-				if (Root.GetAttachParent() == ParentRoot)
-				{
-					if (Rule != EAttachmentTransformRule::SnapToTarget) return false;
-					const auto& Relative = Root.GetRelativeTransform();
-					const FTransform Identity;
-					if (Relative.Rotation == Identity.Rotation && Relative.Translation == Identity.Translation
-						&& Relative.Scale3D == Identity.Scale3D) return false;
-				}
-				Root.SetFlags(EObjectFlags::Transactional);
-				(void)Root.Modify(false);
-				if (!Root.AttachToComponent(ParentRoot, Rule)) return false;
-				Attached.push_back(Root.GetOwner());
-				return true;
-			});
-			if (bChanged && !Level.GetActorFolders().empty() && Destination && Level.ContainsActor(Destination.Get()))
-			{
-				const AActor* Top = Destination.Get();
-				while (const AActor* Ancestor = Top->GetAttachParentActor())
-				{
-					if (Ancestor->GetOuter() != &Level) break;
-					Top = Ancestor;
-				}
-				const FGuid FolderId = Top->GetFolderId();
-				if (ApplyActorFolderMove(Level, Attached, HasFolder(Level, FolderId) ? FolderId : FGuid{}, std::nullopt))
-					NotifyFolderEdit(Level);
-			}
-			return bChanged;
+	auto DEditorActorSubsystem::AttachActorSelection(DLevel& Level, std::span<AActor* const> Actors, AActor* Parent,
+		EAttachmentTransformRule Rule, const FActorEditContext& Context) -> bool
+	{
+		return RunActorEdit(Context, &Level, nullptr, [&]() -> bool {
+			if (!ValidateActors(Level, Actors, false) || !ValidateActors(Level, {&Parent, 1}, false)) return false;
+
+			// A drop on an actor skips the destination and its ancestors. Independent roots can still move.
+			std::unordered_set<AActor*> Blocked;
+			for (auto* Ancestor = Parent; Ancestor && Ancestor->GetOuter() == &Level; Ancestor = Ancestor->GetAttachParentActor())
+				if (!Blocked.insert(Ancestor).second) return false;
+
+			const std::unordered_set<AActor*> Selected(Actors.begin(), Actors.end());
+			std::vector<AActor*> Roots;
+			Roots.reserve(Actors.size());
+			for (auto* Actor : Actors)
+				if (!Blocked.contains(Actor) && !HasSelectedAttachmentAncestor(Level, *Actor, Selected))
+					Roots.push_back(Actor);
+
+			return Roots.empty() || AttachActorsInternal(Level, Roots, Parent, Rule);
 		});
+	}
+
+	auto DEditorActorSubsystem::AttachActorsInternal(DLevel& Level, std::span<AActor* const> Actors, AActor* Parent,
+		EAttachmentTransformRule Rule) -> bool
+	{
+		FScopedTransaction Scope("ActorAttachment", "Attach actors", nullptr);
+		if (!Scope.IsOutstanding() || !CanEditActorLevel(&Level)) return false;
+		if (!ValidateActors(Level, Actors) || !ValidateActors(Level, {&Parent, 1})) return false;
+		for (auto* Actor : Actors)
+			if (WouldCreateCycle(*Actor, *Parent)) return false;
+
+		TObjectPtr<AActor> Destination(Parent);
+		std::vector<AActor*> Attached;
+		const bool bChanged = SubmitAttachment(Level, Actors, [&](DSceneComponent& Root) {
+			auto* Target = Destination.Get();
+			if (!IsValid(Target) || Target->IsBeingDestroyed() || !Level.ContainsActor(Target)) return false;
+			auto* ParentRoot = Target->GetRootComponent();
+			if (!IsValid(ParentRoot) || WouldCreateCycle(*Root.GetOwner(), *Target)) return false;
+			if (Root.GetAttachParent() == ParentRoot)
+			{
+				if (Rule != EAttachmentTransformRule::SnapToTarget) return false;
+				const auto& Relative = Root.GetRelativeTransform();
+				const FTransform Identity;
+				if (Relative.Rotation == Identity.Rotation && Relative.Translation == Identity.Translation
+					&& Relative.Scale3D == Identity.Scale3D) return false;
+			}
+			Root.SetFlags(EObjectFlags::Transactional);
+			(void)Root.Modify(false);
+			if (!Root.AttachToComponent(ParentRoot, Rule)) return false;
+			Attached.push_back(Root.GetOwner());
+			return true;
+		});
+		if (bChanged && !Level.GetActorFolders().empty() && Destination && Level.ContainsActor(Destination.Get()))
+		{
+			const AActor* Top = Destination.Get();
+			while (const AActor* Ancestor = Top->GetAttachParentActor())
+			{
+				if (Ancestor->GetOuter() != &Level) break;
+				Top = Ancestor;
+			}
+			const FGuid FolderId = Top->GetFolderId();
+			if (ApplyActorFolderMove(Level, Attached, HasFolder(Level, FolderId) ? FolderId : FGuid{}, std::nullopt))
+				NotifyFolderEdit(Level);
+		}
+		return bChanged;
 	}
 	auto DEditorActorSubsystem::DetachActors(DLevel& Level, std::span<AActor* const> Actors,
 		EDetachmentTransformRule Rule, const FActorEditContext& Context) -> bool
@@ -223,15 +259,7 @@ namespace Durin
 		{
 			auto* Actor = Entry.Get();
 			if (!Actor) continue;
-			bool bSelectedAncestor = false;
-			for (auto* Parent = Actor->GetAttachParentActor(); Parent && Parent->GetOuter() == &Level; Parent = Parent->GetAttachParentActor())
-			{
-				if (Selected.contains(Parent))
-				{
-					bSelectedAncestor = true;
-					break;
-				}
-			}
+			const bool bSelectedAncestor = HasSelectedAttachmentAncestor(Level, *Actor, Selected);
 			const bool bSelected = Selected.contains(Actor);
 			if (bSelectedAncestor || bSelected) bChanged |= SetActorFolderId(*Actor, FolderId);
 			if (DetachmentRule && !bSelectedAncestor && bSelected && Actor->GetAttachParentActor())

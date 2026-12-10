@@ -100,6 +100,61 @@ TEST(FEditorActorAttachmentTests, MultiActorReparentAndDetachRoundTripAsTransact
 	EXPECT_EQ(Second->GetAttachParentActor(), nullptr);
 }
 
+TEST(FEditorActorAttachmentTests, SelectionDropAttachesRootsAndPreservesNestedAttachments)
+{
+	FAttachmentFixture Fixture;
+	auto& Level = *Fixture.Level;
+	auto* Editor = Fixture.Editor.GetActorEditor();
+	auto* Destination = Level.SpawnActor<ACameraActor>("Destination");
+	auto* Root = Level.SpawnActor<ACameraActor>("SelectedRoot");
+	auto* Middle = Level.SpawnActor<ACameraActor>("UnselectedChild");
+	auto* Leaf = Level.SpawnActor<ACameraActor>("SelectedGrandchild");
+	ASSERT_TRUE(Destination && Root && Middle && Leaf);
+	ASSERT_TRUE(Middle->AttachToActor(Root));
+	ASSERT_TRUE(Leaf->AttachToActor(Middle));
+	FTransform Transform;
+	Transform.Translation = {8.0, 3.0, 2.0};
+	ASSERT_TRUE(Destination->SetActorTransform(Transform));
+
+	const std::array<AActor*, 2> Actors{Leaf, Root};
+	ASSERT_TRUE(Editor->AttachActorSelection(Level, Actors, Destination, EAttachmentTransformRule::SnapToTarget, {false}));
+	EXPECT_EQ(Root->GetAttachParentActor(), Destination);
+	EXPECT_EQ(Middle->GetAttachParentActor(), Root);
+	EXPECT_EQ(Leaf->GetAttachParentActor(), Middle);
+	ExpectTransformNear(Root->GetActorTransform(), Transform);
+
+	ASSERT_TRUE(Fixture.Editor.GetTransactions()->Undo());
+	EXPECT_EQ(Root->GetAttachParentActor(), nullptr);
+	EXPECT_EQ(Middle->GetAttachParentActor(), Root);
+	EXPECT_EQ(Leaf->GetAttachParentActor(), Middle);
+}
+
+TEST(FEditorActorAttachmentTests, SelectionDropSkipsTheTargetBranchAndMovesIndependentRoots)
+{
+	FAttachmentFixture Fixture;
+	auto& Level = *Fixture.Level;
+	auto* Editor = Fixture.Editor.GetActorEditor();
+	auto* Ancestor = Level.SpawnActor<ACameraActor>("Ancestor");
+	auto* Destination = Level.SpawnActor<ACameraActor>("Destination");
+	auto* Child = Level.SpawnActor<ACameraActor>("Child");
+	auto* Independent = Level.SpawnActor<ACameraActor>("Independent");
+	ASSERT_TRUE(Ancestor && Destination && Child && Independent);
+	ASSERT_TRUE(Destination->AttachToActor(Ancestor));
+	ASSERT_TRUE(Child->AttachToActor(Destination));
+
+	const std::array<AActor*, 3> Blocked{Ancestor, Destination, Child};
+	ASSERT_TRUE(Editor->AttachActorSelection(Level, Blocked, Destination, EAttachmentTransformRule::KeepWorld, {false}));
+	EXPECT_FALSE(Fixture.Editor.GetTransactions()->CanUndo());
+	const std::array<AActor*, 4> Actors{Child, Independent, Ancestor, Destination};
+	EXPECT_FALSE(Editor->AttachActors(Level, Actors, Destination, EAttachmentTransformRule::KeepWorld, {false}));
+	EXPECT_EQ(Independent->GetAttachParentActor(), nullptr);
+	ASSERT_TRUE(Editor->AttachActorSelection(Level, Actors, Destination, EAttachmentTransformRule::KeepWorld, {false}));
+	EXPECT_EQ(Ancestor->GetAttachParentActor(), nullptr);
+	EXPECT_EQ(Destination->GetAttachParentActor(), Ancestor);
+	EXPECT_EQ(Child->GetAttachParentActor(), Destination);
+	EXPECT_EQ(Independent->GetAttachParentActor(), Destination);
+}
+
 TEST(FEditorActorFolderTests, MovesAttachmentSubtreesAndDetachesOnlySelectedRoots)
 {
 	FAttachmentFixture Fixture;

@@ -13,7 +13,10 @@ namespace Durin::LevelEditor
 		explicit FWorldOutlinerRangeSelection(FLevelEditorSelectionSet& InSelection)
 			: Selection(InSelection), Anchor(Selection.GetPrimarySelectedActor())
 		{
-			SelectionHandle = Selection.OnActorSelectionApplied.AddLambda([this](AActor* Actor) { Anchor = Actor; });
+			SelectionHandle = Selection.OnActorSelectionApplied.AddLambda([this](AActor* Actor) {
+				Anchor = Actor;
+				PendingTarget = nullptr;
+			});
 		}
 
 		~FWorldOutlinerRangeSelection() { Selection.OnActorSelectionApplied.Remove(SelectionHandle); }
@@ -25,8 +28,11 @@ namespace Durin::LevelEditor
 			if (Anchor && !Selection.CanSelectActor(Anchor.Get())) Anchor = nullptr;
 		}
 
-		auto SelectRange(AActor* Actor, const std::vector<AActor*>& VisibleActors) -> void
+		auto RequestRange(AActor* Actor) -> void { PendingTarget = Actor; }
+
+		auto ApplyPendingRange(const std::vector<AActor*>& VisibleActors) -> void
 		{
+			auto* Actor = std::exchange(PendingTarget, nullptr).Get();
 			if (!Selection.CanSelectActor(Actor)) return;
 			PruneAnchor();
 			auto First = std::ranges::find(VisibleActors, Anchor.Get());
@@ -43,6 +49,7 @@ namespace Durin::LevelEditor
 	private:
 		FLevelEditorSelectionSet& Selection;
 		TObjectPtr<AActor> Anchor;
+		TObjectPtr<AActor> PendingTarget;
 		FDelegateHandle SelectionHandle;
 	};
 }

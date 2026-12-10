@@ -34,6 +34,22 @@ namespace Durin::LevelEditor
 		constexpr auto ActorPayloadType = "DURIN_OUTLINER_ACTOR";
 		constexpr auto FolderPayloadType = "DURIN_OUTLINER_FOLDER";
 
+		auto ReadDroppedActorSelection(const FLevelEditorContext& Context) -> std::vector<AActor*>
+		{
+			const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(ActorPayloadType);
+			if (!Payload || Payload->DataSize != sizeof(AActor*)) return {};
+
+			AActor* Dragged = nullptr;
+			std::memcpy(&Dragged, Payload->Data, sizeof(Dragged));
+			if (!Context.GetLevel()->ContainsActor(Dragged) || !Context.IsActorSelected(Dragged)) return {};
+
+			std::vector<AActor*> Actors;
+			Actors.reserve(Context.GetSelectedActors().size());
+			for (const auto& Selected : Context.GetSelectedActors())
+				if (Selected) Actors.push_back(Selected.Get());
+			return Actors;
+		}
+
 		auto AttachmentRuleName(EAttachmentTransformRule Rule) -> const char*
 		{
 			switch (Rule)
@@ -117,13 +133,10 @@ namespace Durin::LevelEditor
 	{
 		HierarchyModel.Reset();
 		VisibleActors.clear();
-		LastVisibleActors.clear();
 	}
 
 	auto FWorldOutlinerPanel::RebuildHierarchyCache(DLevel* Level) -> void
 	{
-		VisibleActors.clear();
-		LastVisibleActors.clear();
 		if (!Level)
 		{
 			HierarchyModel.Reset();
@@ -165,11 +178,6 @@ namespace Durin::LevelEditor
 		return HierarchyModel.IsNodeVisible(NodeIndex);
 	}
 
-	auto FWorldOutlinerPanel::IsDescendantOf(const AActor* Actor, const AActor* CandidateAncestor) const -> bool
-	{
-		return HierarchyModel.IsDescendantOf(Actor, CandidateAncestor);
-	}
-
 	auto FWorldOutlinerPanel::DuplicateSelectedActors(FLevelEditorContext& Context) -> void
 	{
 		std::vector<AActor*> Actors;
@@ -200,13 +208,6 @@ namespace Durin::LevelEditor
 	auto FWorldOutlinerPanel::AreAllActorsHidden(const std::vector<TObjectPtr<AActor>>& Actors) const -> bool
 	{
 		return std::ranges::all_of(Actors, [](const TObjectPtr<AActor>& Actor) { return Actor && Actor->IsHidden(); });
-	}
-
-	auto FWorldOutlinerPanel::HasSelectedAncestor(const std::vector<TObjectPtr<AActor>>& Actors, AActor* Candidate) const -> bool
-	{
-		return std::ranges::any_of(Actors, [this, Candidate](const TObjectPtr<AActor>& Other) {
-			return Other.Get() != Candidate && IsDescendantOf(Candidate, Other.Get());
-		});
 	}
 
 	auto FWorldOutlinerPanel::BeginActorRename(AActor* Actor) -> void
@@ -312,7 +313,8 @@ namespace Durin::LevelEditor
 
 	auto FWorldOutlinerPanel::DrawActorDragDrop(FLevelEditorContext& Context, AActor* Actor) -> void
 	{
-		if (!Context.IsReadOnly() && ImGui::BeginDragDropSource())
+		if (Context.IsReadOnly()) return;
+		if (ImGui::BeginDragDropSource())
 		{
 			if (!Context.IsActorSelected(Actor)) Context.GetMutableSelectionSet().SelectActor(Actor);
 			AActor* PayloadActor = Actor;
@@ -320,25 +322,13 @@ namespace Durin::LevelEditor
 			ImGui::Text("Move %zu actor(s)", Context.GetSelectedActors().size());
 			ImGui::EndDragDropSource();
 		}
-		if (!Context.IsReadOnly() && ImGui::BeginDragDropTarget())
+		if (ImGui::BeginDragDropTarget())
 		{
-			if (ImGui::AcceptDragDropPayload(ActorPayloadType))
+			if (const auto Actors = ReadDroppedActorSelection(Context); !Actors.empty())
 			{
-				std::vector<AActor*> MoveActors;
-				for (const TObjectPtr<AActor>& Selected : Context.GetSelectedActors())
-				{
-					AActor* Candidate = Selected.Get();
-					if (!Candidate || Candidate == Actor || IsDescendantOf(Actor, Candidate)) continue;
-					if (HasSelectedAncestor(Context.GetSelectedActors(), Candidate)) continue;
-					MoveActors.push_back(Candidate);
-				}
-				if (!MoveActors.empty())
-				{
-					const auto Result = Context.GetActorEditor()
-						? Context.GetActorEditor()->AttachActors(*Context.GetLevel(), MoveActors, Actor, AttachmentRule, {Context.IsReadOnly()})
-						: false;
-					if (!Result) Context.SetError("Actor or component edit failed.");
-				}
+				auto* Editor = Context.GetActorEditor();
+				if (!Editor || !Editor->AttachActorSelection(*Context.GetLevel(), Actors, Actor, AttachmentRule, {Context.IsReadOnly()}))
+					Context.SetError("Actor or component edit failed.");
 			}
 			ImGui::EndDragDropTarget();
 		}
@@ -381,7 +371,7 @@ namespace Durin::LevelEditor
 		{
 			const ImGuiIO& IO = ImGui::GetIO();
 			if (IO.KeyShift)
-				RangeSelection.SelectRange(Actor, LastVisibleActors.empty() ? VisibleActors : LastVisibleActors);
+				RangeSelection.RequestRange(Actor);
 			else if (IO.KeyCtrl)
 				Context.GetMutableSelectionSet().ToggleActorSelection(Actor);
 			else if (!Context.IsActorSelected(Actor) || Context.GetSelectedActors().size() == 1)
@@ -447,21 +437,12 @@ namespace Durin::LevelEditor
 		if (Context.IsReadOnly() || !ImGui::BeginDragDropTarget()) return;
 		auto* Editor = Context.GetActorEditor();
 		auto& Level = *Context.GetLevel();
-		if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(ActorPayloadType);
-			Payload && Payload->DataSize == sizeof(AActor*))
+		if (const auto Actors = ReadDroppedActorSelection(Context); !Actors.empty())
 		{
-			AActor* Dragged = nullptr;
-			std::memcpy(&Dragged, Payload->Data, sizeof(Dragged));
-			if (Level.ContainsActor(Dragged) && Context.IsActorSelected(Dragged))
-			{
-				std::vector<AActor*> Actors;
-				for (const auto& Selected : Context.GetSelectedActors())
-					if (Selected) Actors.push_back(Selected.Get());
-				const auto Rule = FolderId.IsValid() ? EDetachmentTransformRule::KeepWorld : DetachmentRule;
-				if (!Editor || !Editor->MoveActorsToFolder(Level, Actors, FolderId, Rule, {Context.IsReadOnly()}))
-					Context.SetError("Could not move the selected actors to the folder.");
-				else if (FolderId.IsValid()) HierarchyModel.SetExpanded(FolderId, true);
-			}
+			const auto Rule = FolderId.IsValid() ? EDetachmentTransformRule::KeepWorld : DetachmentRule;
+			if (!Editor || !Editor->MoveActorsToFolder(Level, Actors, FolderId, Rule, {Context.IsReadOnly()}))
+				Context.SetError("Could not move the selected actors to the folder.");
+			else if (FolderId.IsValid()) HierarchyModel.SetExpanded(FolderId, true);
 		}
 		if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(FolderPayloadType);
 			Payload && Payload->DataSize == sizeof(FGuid))
@@ -741,6 +722,7 @@ namespace Durin::LevelEditor
 		}
 		ImGui::EndChild();
 
+		RangeSelection.ApplyPendingRange(VisibleActors);
 		DrawShortcuts(Context, LevelName, bRequestDelete);
 		DrawRenameDialog(Context, LevelName);
 		if (bRequestDelete)
@@ -751,7 +733,6 @@ namespace Durin::LevelEditor
 		DrawDeletePopup(Context);
 
 		if (bHierarchyBlankClicked) RowSelection.Select({});
-		LastVisibleActors.swap(VisibleActors);
 		ImGui::End();
 	}
 } // namespace Durin::LevelEditor

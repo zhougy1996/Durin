@@ -74,16 +74,6 @@ namespace Durin::LevelEditor
 				Nodes[ParentIndex].Children.push_back(NodeIndex);
 		}
 
-		uint32 TraversalPosition = 0;
-		auto CacheTraversal = [&](auto&& Self, uint32 NodeIndex, uint32 Depth) -> void {
-			FNode& Node = Nodes[NodeIndex];
-			Node.Depth = Depth;
-			Node.TraversalBegin = TraversalPosition++;
-			for (uint32 ChildIndex : Node.Children) Self(Self, ChildIndex, Depth + 1);
-			Node.TraversalEnd = TraversalPosition;
-		};
-		for (uint32 RootIndex : RootNodeIndices) CacheTraversal(CacheTraversal, RootIndex, 0);
-
 		std::erase_if(RowExpansion, [this](const auto& Entry) { return Entry.first != LevelRootKey && !Contains(Entry.first); });
 		SetFilter({});
 	}
@@ -131,29 +121,6 @@ namespace Durin::LevelEditor
 
 	auto FWorldOutlinerHierarchyModel::Contains(const FKey& Key) const -> bool
 	{
-		return FindNode(Key) != InvalidNodeIndex;
-	}
-
-	auto FWorldOutlinerHierarchyModel::IsDescendantOf(const void* Key, const void* CandidateAncestor) const -> bool
-	{
-		if (!Key || !CandidateAncestor || Key == CandidateAncestor) return false;
-		const uint32 NodeIndex = FindNode(Key);
-		const uint32 AncestorIndex = FindNode(CandidateAncestor);
-		if (NodeIndex == InvalidNodeIndex || AncestorIndex == InvalidNodeIndex) return false;
-		const FNode& Node = Nodes[NodeIndex];
-		const FNode& Ancestor = Nodes[AncestorIndex];
-		return Ancestor.TraversalBegin <= Node.TraversalBegin && Node.TraversalEnd <= Ancestor.TraversalEnd;
-	}
-
-	auto FWorldOutlinerHierarchyModel::GetDepth(const void* Key) const -> uint32
-	{
-		const uint32 NodeIndex = FindNode(Key);
-		return NodeIndex != InvalidNodeIndex ? Nodes[NodeIndex].Depth : 0;
-	}
-
-	auto FWorldOutlinerHierarchyModel::FindNode(const FKey& Key) const -> uint32
-	{
-		const auto It = KeyToNode.find(Key);
-		return It != KeyToNode.end() ? It->second : InvalidNodeIndex;
+		return KeyToNode.contains(Key);
 	}
 } // namespace Durin::LevelEditor

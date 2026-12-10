@@ -287,7 +287,12 @@ TEST(FViewportPickingContractTests, ViewportClickSeedsReverseOutlinerRange)
 	Input.MousePosition = {400.0f, 300.0f};
 	ASSERT_TRUE(Manager.Tick(ModeHost, Fixture.Client, Fixture.View, Input, nullptr));
 	ASSERT_EQ(Context.GetPrimarySelectedActor(), Fixture.Actor);
-	Outliner.SelectRange(First, {First, Middle, Fixture.Actor});
+	std::vector<Durin::AActor*> VisibleActors{First};
+	Outliner.RequestRange(First);
+	EXPECT_EQ(Context.GetPrimarySelectedActor(), Fixture.Actor);
+	VisibleActors.push_back(Middle);
+	VisibleActors.push_back(Fixture.Actor);
+	Outliner.ApplyPendingRange(VisibleActors);
 	ASSERT_EQ(Context.GetSelectedActors().size(), 3u);
 	EXPECT_EQ(Context.GetSelectedActors()[0].Get(), First);
 	EXPECT_EQ(Context.GetSelectedActors()[1].Get(), Middle);

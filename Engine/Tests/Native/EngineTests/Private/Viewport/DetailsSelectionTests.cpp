@@ -150,11 +150,19 @@ TEST(FWorldOutlinerRangeSelectionTests, RangeUsesLastToggledActorEvenAfterDesele
 	Context.GetMutableSelectionSet().ToggleActorSelection(B);
 	Context.GetMutableSelectionSet().ToggleActorSelection(B);
 	ASSERT_EQ(Selection.GetPrimarySelectedActor(), A);
-	Outliner.SelectRange(C, {A, B, C});
+	Outliner.RequestRange(C);
+	Outliner.ApplyPendingRange({A, B, C});
 	ASSERT_EQ(Selection.GetSelectedActors().size(), 2u);
 	EXPECT_EQ(Selection.GetSelectedActors()[0].Get(), B);
 	EXPECT_EQ(Selection.GetSelectedActors()[1].Get(), C);
 	EXPECT_EQ(Selection.GetPrimarySelectedActor(), C);
+
+	Outliner.RequestRange(A);
+	Context.GetMutableSelectionSet().SelectActor(B);
+	Outliner.ApplyPendingRange({A, B, C});
+	EXPECT_EQ(Selection.GetSelectedActors().size(), 1u);
+	EXPECT_EQ(Selection.GetPrimarySelectedActor(), B);
+
 	Context.SynchronizeWorld(nullptr);
 	EXPECT_TRUE(Selection.GetSelectedActors().empty());
 	EXPECT_EQ(Selection.GetPrimarySelectedActor(), nullptr);

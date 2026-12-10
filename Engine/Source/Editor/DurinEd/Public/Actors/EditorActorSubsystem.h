@@ -85,6 +85,9 @@ namespace Durin
 			const FActorEditContext& Context, bool bMakeUnique = true) -> bool;
 		DURINED_API auto AttachActors(DLevel& Level, std::span<AActor* const> Actors, AActor* Parent,
 			EAttachmentTransformRule Rule, const FActorEditContext& Context) -> bool;
+		// Drag an actor selection as intact attachment subtrees. An empty set of eligible roots is a successful no-op.
+		DURINED_API auto AttachActorSelection(DLevel& Level, std::span<AActor* const> Actors, AActor* Parent,
+			EAttachmentTransformRule Rule, const FActorEditContext& Context) -> bool;
 		DURINED_API auto DetachActors(DLevel& Level, std::span<AActor* const> Actors,
 			EDetachmentTransformRule Rule, const FActorEditContext& Context) -> bool;
 		DURINED_API auto CreateActorFolder(DLevel& Level, FGuid ParentId, std::span<AActor* const> Actors,
@@ -106,6 +109,7 @@ namespace Durin
 			const std::string& Label, std::string* OutError) -> AActor*;
 		auto ScriptEditContext(DLevel* Level) const -> std::optional<FActorEditContext>;
 		auto ValidateEditTarget(const FActorEditContext& Context, DLevel* Level, AActor* Owner, std::string* OutError = nullptr) const -> bool;
+		auto AttachActorsInternal(DLevel& Level, std::span<AActor* const> Actors, AActor* Parent, EAttachmentTransformRule Rule) -> bool;
 		auto ApplyActorFolderMove(DLevel& Level, std::span<AActor* const> Actors, FGuid FolderId,
 			std::optional<EDetachmentTransformRule> DetachmentRule) -> bool;
 		static auto SetActorFolderId(AActor& Actor, FGuid FolderId) -> bool;

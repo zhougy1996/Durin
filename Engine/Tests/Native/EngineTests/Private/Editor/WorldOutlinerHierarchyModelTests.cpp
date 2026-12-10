@@ -21,15 +21,15 @@ namespace
 			.TypeLabel = std::move(Type)};
 	}
 
-	auto FindNode(const FWorldOutlinerHierarchyModel& Model, const void* Key) -> const FWorldOutlinerHierarchyModel::FNode*
+	auto FindNode(const FWorldOutlinerHierarchyModel& Model, const FWorldOutlinerHierarchyModel::FKey& Key) -> const FWorldOutlinerHierarchyModel::FNode*
 	{
 		for (const auto& Node : Model.GetNodes())
-			if (Node.Key == FWorldOutlinerHierarchyModel::FKey(Key)) return &Node;
+			if (Node.Key == Key) return &Node;
 		return nullptr;
 	}
 } // namespace
 
-TEST(WorldOutlinerHierarchyModelTests, BuildsSortedRootsAndNestedTraversal)
+TEST(WorldOutlinerHierarchyModelTests, BuildsSortedRootsAndNestedRows)
 {
 	FNodeKey Root{1};
 	FNodeKey Child{2};
@@ -48,15 +48,10 @@ TEST(WorldOutlinerHierarchyModelTests, BuildsSortedRootsAndNestedTraversal)
 	ASSERT_NE(RootNode, nullptr);
 	ASSERT_NE(ChildNode, nullptr);
 	ASSERT_NE(OtherRootNode, nullptr);
-	EXPECT_EQ(RootNode->Children.size(), 1);
+	ASSERT_EQ(RootNode->Children.size(), 1);
 	EXPECT_EQ(RootNode->Children.front(), static_cast<uint32>(ChildNode - Model.GetNodes().data()));
-	EXPECT_EQ(RootNode->Depth, 0);
-	EXPECT_EQ(ChildNode->Depth, 1);
-	EXPECT_EQ(OtherRootNode->Depth, 0);
-	EXPECT_TRUE(Model.IsDescendantOf(&Child, &Root));
-	EXPECT_FALSE(Model.IsDescendantOf(&Root, &Root));
-	EXPECT_FALSE(Model.IsDescendantOf(&Root, &OtherRoot));
-	EXPECT_EQ(Model.GetDepth(&Child), 1);
+	EXPECT_EQ(Model.GetRootNodeIndices()[0], static_cast<uint32>(OtherRootNode - Model.GetNodes().data()));
+	EXPECT_EQ(Model.GetRootNodeIndices()[1], static_cast<uint32>(RootNode - Model.GetNodes().data()));
 }
 
 TEST(WorldOutlinerHierarchyModelTests, BreaksCyclesAndKeepsEveryNodeReachable)
@@ -72,11 +67,12 @@ TEST(WorldOutlinerHierarchyModelTests, BreaksCyclesAndKeepsEveryNodeReachable)
 	Model.Rebuild(Inputs);
 
 	ASSERT_EQ(Model.GetRootNodeIndices().size(), 1);
-	EXPECT_EQ(Model.GetNodes().size(), 3);
-	EXPECT_EQ(Model.GetRootNodeIndices().front(), static_cast<uint32>(1));
-	EXPECT_TRUE(Model.IsDescendantOf(&A, &B));
-	EXPECT_TRUE(Model.IsDescendantOf(&C, &B));
-	EXPECT_FALSE(Model.IsDescendantOf(&A, &A));
+	const auto Nodes = Model.GetNodes();
+	ASSERT_EQ(Nodes.size(), 3);
+	EXPECT_EQ(Model.GetRootNodeIndices().front(), 1u);
+	EXPECT_EQ(Nodes[1].Parent, FWorldOutlinerHierarchyModel::InvalidNodeIndex);
+	EXPECT_EQ(Nodes[2].Parent, 1u);
+	EXPECT_EQ(Nodes[0].Parent, 2u);
 }
 
 TEST(WorldOutlinerHierarchyModelTests, KeepsFilterAncestorsVisible)
@@ -120,7 +116,6 @@ TEST(WorldOutlinerHierarchyModelTests, DropsDeletedNodesOnRebuild)
 	const std::array ReducedInputs{MakeInput(Root, nullptr, "Root")};
 	Model.Rebuild(ReducedInputs);
 	EXPECT_FALSE(Model.Contains(&Deleted));
-	EXPECT_EQ(Model.GetDepth(&Deleted), 0);
 }
 
 TEST(WorldOutlinerHierarchyModelTests, ProjectsNestedFoldersAndKeepsSearchAncestorsVisible)
@@ -141,8 +136,15 @@ TEST(WorldOutlinerHierarchyModelTests, ProjectsNestedFoldersAndKeepsSearchAncest
 
 	ASSERT_EQ(Model.GetRootNodeIndices().size(), 2u);
 	EXPECT_TRUE(Model.Contains(Empty));
-	EXPECT_EQ(Model.GetDepth(&Actor), 2u);
-	EXPECT_EQ(Model.GetDepth(&Child), 3u);
+	const auto* FolderNode = FindNode(Model, Folder);
+	const auto* NestedNode = FindNode(Model, Nested);
+	const auto* ActorNode = FindNode(Model, &Actor);
+	const auto* ChildNode = FindNode(Model, &Child);
+	ASSERT_TRUE(FolderNode && NestedNode && ActorNode && ChildNode);
+	const auto* Nodes = Model.GetNodes().data();
+	EXPECT_EQ(NestedNode->Parent, static_cast<uint32>(FolderNode - Nodes));
+	EXPECT_EQ(ActorNode->Parent, static_cast<uint32>(NestedNode - Nodes));
+	EXPECT_EQ(ChildNode->Parent, static_cast<uint32>(ActorNode - Nodes));
 	Model.SetFilter("socket");
 	for (const uint32 RootIndex : Model.GetRootNodeIndices())
 		EXPECT_EQ(Model.IsNodeVisible(RootIndex), Model.GetNodes()[RootIndex].Key == FWorldOutlinerHierarchyModel::FKey(Folder));

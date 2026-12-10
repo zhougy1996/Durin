@@ -30,9 +30,6 @@ namespace Durin::LevelEditor
 			std::string TypeLabel;
 			std::vector<uint32> Children;
 			uint32 Parent = InvalidNodeIndex;
-			uint32 Depth = 0;
-			uint32 TraversalBegin = 0;
-			uint32 TraversalEnd = 0;
 		};
 
 		auto Reset() -> void;
@@ -47,12 +44,8 @@ namespace Durin::LevelEditor
 		auto GetFilter() const -> const std::string& { return CachedFilter; }
 		auto Contains(const FKey& Key) const -> bool;
 		auto IsNodeVisible(uint32 NodeIndex) const -> bool;
-		auto IsDescendantOf(const void* Key, const void* CandidateAncestor) const -> bool;
-		auto GetDepth(const void* Key) const -> uint32;
 
 	private:
-		auto FindNode(const FKey& Key) const -> uint32;
-
 		std::vector<FNode> Nodes;
 		std::vector<uint32> RootNodeIndices;
 		std::unordered_map<FKey, uint32> KeyToNode;

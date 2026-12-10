@@ -36,12 +36,10 @@ namespace Durin::LevelEditor
 		auto RebuildHierarchyCache(DLevel* Level) -> void;
 		auto RebuildFilterCache(std::string_view Filter) -> void;
 		auto IsNodeVisible(uint32 NodeIndex) const -> bool;
-		auto IsDescendantOf(const AActor* Actor, const AActor* CandidateAncestor) const -> bool;
 		auto DuplicateSelectedActors(FLevelEditorContext& Context) -> void;
 		auto SetActorVisibility(FLevelEditorContext& Context, const std::vector<TObjectPtr<AActor>>& TargetActors, bool bHidden) -> void;
 		auto ShowAllActors(FLevelEditorContext& Context) -> void;
 		auto AreAllActorsHidden(const std::vector<TObjectPtr<AActor>>& Actors) const -> bool;
-		auto HasSelectedAncestor(const std::vector<TObjectPtr<AActor>>& Actors, AActor* Candidate) const -> bool;
 		auto BeginActorRename(AActor* Actor) -> void;
 		auto BeginLevelRename(std::string_view LevelName) -> void;
 		auto RecordExpansionToggle(const FWorldOutlinerHierarchyModel::FKey& Key, bool bExpanded) -> void;
@@ -67,7 +65,6 @@ namespace Durin::LevelEditor
 		TObjectPtr<DLevel> DisplayedLevel;
 		std::vector<TObjectPtr<AActor>> PendingDeleteActors;
 		std::vector<AActor*> VisibleActors;
-		std::vector<AActor*> LastVisibleActors;
 		FGuid RenamingFolder;
 		FWorldOutlinerHierarchyModel HierarchyModel;
 		FWorldOutlinerRangeSelection RangeSelection;
