@@ -31,6 +31,56 @@ namespace Durin
 				Error.Option.c_str(), Error.Message.c_str());
 		}
 
+		auto RunEngineFrames(FEngineLoop& EngineLoop, const FLaunchAutomationRequest& Automation) -> int
+		{
+			int ProcessResult = 0;
+			std::optional<uint64> RunningTickBaseline;
+			const bool bAutomated = Automation.ExitAfterTicks || Automation.StartupCommand.Name;
+			while (!IsEngineExitRequested())
+			{
+				const auto BeforeTick = EngineLoop.GetCompletedRunningTicks();
+				EngineLoop.Tick();
+				std::string StartupError;
+				const auto StartupState = bAutomated && !RunningTickBaseline
+					? EngineLoop.GetStartupCompletion(StartupError) : EngineLoop.GetStartupState();
+				if (!IsEngineExitRequested() && StartupState == EHostStartupState::Failed
+					&& (!DURIN_WITH_EDITOR || bAutomated))
+				{
+					DURIN_ERROR("Requested host startup failed: {}",
+						StartupError.empty() ? EngineLoop.GetStartupError() : StartupError);
+					ProcessResult = 1;
+					RequestEngineExit();
+				}
+				if (IsEngineExitRequested() || StartupState != EHostStartupState::Ready
+					|| EngineLoop.GetCompletedRunningTicks() == BeforeTick) continue;
+				if (!RunningTickBaseline) RunningTickBaseline = BeforeTick;
+				const uint64 CompletedTicks = EngineLoop.GetCompletedRunningTicks() - *RunningTickBaseline;
+				if (HasPendingStartupCommand())
+				{
+					const auto Result = DispatchStartupCommand(true);
+					if (!Result)
+					{
+						ProcessResult = 2;
+						DURIN_ERROR("{}", Result.error().ToString());
+						RequestEngineExit();
+					}
+					else if (Result->has_value())
+					{
+						ProcessResult = **Result;
+						RequestEngineExit();
+					}
+				}
+				if (!IsEngineExitRequested() && Automation.ExitAfterTicks
+					&& CompletedTicks >= *Automation.ExitAfterTicks)
+				{
+					DURIN_INFO("Engine exit requested: automated | completed ticks={}", CompletedTicks);
+					RequestEngineExit();
+				}
+			}
+
+			if (bAutomated && !RunningTickBaseline && ProcessResult == 0) return 1;
+			return ProcessResult;
+		}
 	}
 
 	auto RunApplicationProcess(int ArgumentCount, char** Arguments) -> int
@@ -140,65 +190,17 @@ namespace Durin
 
 		FEngineLoop EngineLoop;
 		Request.Host.bRecordInteractiveHistory = !Request.Automation.ExitAfterTicks && !StartupCommand.Name;
-		if (!EngineLoop.PreInit(Request.Host) || !EngineLoop.Init())
-		{
-			const int InitResult = EngineLoop.WasInitializationCancelled() ? 0 : 1;
-			EngineLoop.Exit();
-			if (EngineLoop.HasLoggerStarted()) LoggerShutdown();
-			return InitResult;
-		}
-
-		int ProcessResult = 0;
-		std::optional<uint64> RunningTickBaseline;
-		const bool bAutomated = Request.Automation.ExitAfterTicks || StartupCommand.Name;
-		while (!IsEngineExitRequested())
-		{
-			const auto BeforeTick = EngineLoop.GetCompletedRunningTicks();
-			EngineLoop.Tick();
-			std::string StartupError;
-			const auto StartupState = bAutomated && !RunningTickBaseline
-				? EngineLoop.GetStartupCompletion(StartupError) : EngineLoop.GetStartupState();
-			if (!IsEngineExitRequested() && StartupState == EHostStartupState::Failed
-				&& (!DURIN_WITH_EDITOR || bAutomated))
-			{
-				DURIN_ERROR("Requested host startup failed: {}",
-					StartupError.empty() ? EngineLoop.GetStartupError() : StartupError);
-				ProcessResult = 1;
-				RequestEngineExit();
-			}
-			if (IsEngineExitRequested() || StartupState != EHostStartupState::Ready
-				|| EngineLoop.GetCompletedRunningTicks() == BeforeTick) continue;
-			if (!RunningTickBaseline) RunningTickBaseline = BeforeTick;
-			const uint64 CompletedTicks = EngineLoop.GetCompletedRunningTicks() - *RunningTickBaseline;
-			if (HasPendingStartupCommand())
-			{
-				const auto Result = DispatchStartupCommand(true);
-				if (!Result)
-				{
-					ProcessResult = 2;
-					DURIN_ERROR("{}", Result.error().ToString());
-					RequestEngineExit();
-				}
-				else if (Result->has_value())
-				{
-					ProcessResult = **Result;
-					RequestEngineExit();
-				}
-			}
-			if (!IsEngineExitRequested() && Request.Automation.ExitAfterTicks
-				&& CompletedTicks >= *Request.Automation.ExitAfterTicks)
-			{
-				DURIN_INFO("Engine exit requested: automated | completed ticks={}", CompletedTicks);
-				RequestEngineExit();
-			}
-		}
-
-		if (bAutomated && !RunningTickBaseline && ProcessResult == 0) ProcessResult = 1;
+		const bool bInitialized = EngineLoop.PreInit(Request.Host) && EngineLoop.Init();
+		int ProcessResult = bInitialized ? RunEngineFrames(EngineLoop, Request.Automation)
+			: (EngineLoop.WasInitializationCancelled() ? 0 : 1);
 		EngineLoop.Exit();
-		if (const auto Relaunch = LaunchPendingEditorRelaunch(Request.ProcessCoordination.RelaunchRequestFile); !Relaunch)
+		if (bInitialized)
 		{
-			DURIN_ERROR("Failed to relaunch editor: {}", Relaunch.error().ToString());
-			ProcessResult = 1;
+			if (const auto Relaunch = LaunchPendingEditorRelaunch(Request.ProcessCoordination.RelaunchRequestFile); !Relaunch)
+			{
+				DURIN_ERROR("Failed to relaunch editor: {}", Relaunch.error().ToString());
+				ProcessResult = 1;
+			}
 		}
 		if (EngineLoop.HasLoggerStarted()) LoggerShutdown();
 		return ProcessResult;
