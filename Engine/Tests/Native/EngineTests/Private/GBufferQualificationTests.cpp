@@ -759,10 +759,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	std::vector<Durin::FGPUTimingQueryRHIRef> DeferredQueries;
 	GGBufferTimingQueries = &GBufferQueries;
 	GDeferredTimingQueries = &DeferredQueries;
-	auto GBufferSampling = Durin::RendererSamples::GBuffer.Observe(CaptureGBufferTiming);
-	auto DeferredDirectionalSampling = Durin::RendererSamples::DeferredDirectional.Observe(CaptureDeferredTiming);
 	Durin::EnqueueRenderCommand("GBufferQualification",
-		[&Renderer, &Scene](Durin::FRHICommandListImmediate& CommandList) {
+		[&Renderer, &Scene, &GBufferQueries](Durin::FRHICommandListImmediate& CommandList) {
 			const auto Desc = Durin::FRHITextureCreateDesc::Create2D(
 								  "GBufferQualificationColor", TimingWidth, TimingHeight,
 								  Durin::EPixelFormat::SRGBA8_UNORM
@@ -783,6 +781,65 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 				Durin::EDirectionalShadowCandidate::SingleMap;
 			View.Settings.DirectionalShadow.FilterQuality =
 				Durin::EDirectionalShadowFilterQuality::Medium;
+			// Skip the forward pass that would otherwise reuse scene color and depth.
+			// The captured graph still executes, with extraction as the sole consumer of GBuffer.
+			{
+				Durin::FScopedRendererQualificationPolicy DeclareGBuffer({
+					.bEnableGBuffer = true, .RasterFailure = Durin::ESceneRasterFailure::Forward});
+				ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, View), Target));
+				const auto RenderProbe = [&](const Durin::FSceneViewFamily& Family) {
+					++Durin::GRenderFrameCounterRenderThread;
+					CommandList.GetExecutor().SubmitBeginFrame();
+					Renderer.BeginFrame_RenderThread(CommandList);
+					const auto Result = Renderer.RenderViewFamily_RenderThread(CommandList, Family, Target);
+					CommandList.GetExecutor().SubmitEndFrame();
+					return Result;
+				};
+				// Drain first-submission scene uploads before comparing complete graphs.
+				ASSERT_EQ(RenderProbe(Durin::FSceneViewFamily(&Scene, View)).Result, Durin::ERenderViewResult::RequiredEnvironmentUnavailable);
+				for (const bool bConsume : {false, true})
+				{
+					std::vector<Durin::FRDGCullingDecision> Reference;
+					for (const bool bTime : {false, true})
+					{
+						SCOPED_TRACE(::testing::Message() << "consume=" << bConsume << " time=" << bTime);
+						Durin::FTextureRHIRef Normals;
+						auto ProbeView = View;
+						if (bConsume)
+							ProbeView.PostRenderBasePass = [&Normals](auto& Graph, const auto& Output) {
+								Graph.QueueTextureExtraction(Output.Textures->Colors[1], &Normals, Durin::ERHIAccess::GraphicsShaderRead);
+							};
+						Durin::FSceneViewFamily Family(&Scene, ProbeView);
+						Family.bCaptureGraph = true;
+						auto Sampling = Durin::RendererSamples::GBuffer.Observe(bTime ? CaptureGBufferTiming : nullptr);
+						const auto Before = GBufferQueries.size();
+						const auto Result = RenderProbe(Family);
+						ASSERT_EQ(Result.Result, Durin::ERenderViewResult::RequiredEnvironmentUnavailable);
+						ASSERT_TRUE(Result.GraphCapture);
+						const auto& Decisions = Result.GraphCapture->CullingDecisions;
+						const auto Pass = std::ranges::find(Decisions, "Scene.GBuffer", &Durin::FRDGCullingDecision::Name);
+						ASSERT_NE(Pass, Decisions.end());
+						EXPECT_EQ(Pass->bCulled, !bConsume);
+						EXPECT_EQ(bool(Normals), bConsume);
+						EXPECT_EQ(GBufferQueries.size() - Before, bTime && bConsume ? 1u : 0u);
+						if (!bTime)
+							Reference = Decisions;
+						else
+						{
+							ASSERT_EQ(Decisions.size(), Reference.size());
+							for (size_t Index = 0; Index < Decisions.size(); ++Index)
+							{
+								EXPECT_EQ(Decisions[Index].Name, Reference[Index].Name);
+								EXPECT_EQ(Decisions[Index].bCulled, Reference[Index].bCulled) << Reference[Index].Name;
+							}
+						}
+					}
+				}
+			}
+			GBufferQueries.clear();
+			auto GBufferSampling = Durin::RendererSamples::GBuffer.Observe(CaptureGBufferTiming);
+			auto DeferredSampling = Durin::RendererSamples::DeferredDirectional.Observe(CaptureDeferredTiming);
+			// Isolated deferred lighting reads the GBuffer attachments on every measured frame.
 			Durin::FScopedRendererQualificationPolicy Qualification({
 				.bEnableGBuffer = true,
 				.bEnableDeferredDirectional = true});
@@ -799,8 +856,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		}
 	);
 	Durin::FlushRenderingCommands();
-	GBufferSampling.Stop();
-	DeferredDirectionalSampling.Stop();
 	GGBufferTimingQueries = nullptr;
 	GDeferredTimingQueries = nullptr;
 	for (uint32 Attempt = 0; Attempt < 100; ++Attempt)
