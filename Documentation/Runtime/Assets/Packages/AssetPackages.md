@@ -15,7 +15,7 @@ containment and object paths, but is not by itself a GC strong reference.
 ## Runtime Bootstrap
 
 The host calls `InitializeAssetRuntime` with the final Authored or Cooked
-configuration before `DObjectInit` registers reflected types and constructs CDOs.
+configuration before `InitializeDObjectClasses()` registers reflected types and constructs CDOs.
 The singleton starts with requests closed; its construction does not initialize
 the runtime. First initialization installs configuration without accessing
 reflected classes or loading default assets. In the Cooked domain it first

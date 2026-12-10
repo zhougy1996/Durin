@@ -1,4 +1,5 @@
 #include "AssetTools/AssetImportManager.h"
+#include "CoreGlobals.h"
 #include "DObject/AssetPath.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectGlobals.h"
@@ -57,7 +58,7 @@ namespace Durin::AssetToolsPrivate
 			if (auto* Task = Active.Task.Get(); Task && Task->GetImportResult() == Active.Run)
 				FAssetImportTaskAccess::CancelAndDrain(*Task);
 
-		// A completion callback can submit another import. Follow the live queue until it is empty.
+		// Standalone module shutdown can still accept follow-up work from a completion callback.
 		while (!ActiveImports.empty())
 		{
 			const auto Active = ActiveImports.back();
@@ -98,6 +99,7 @@ namespace Durin::AssetToolsPrivate
 		bool Sync, std::vector<std::pair<std::string, std::string>>* Mappings, bool Async, bool Scene, const FImportWithFactory& ImportWithFactory) -> std::vector<DObject*>
 	{
 		check(IsInGameThread());
+		if (IsEngineExitRequested()) return {};
 		const std::vector<std::string> Filenames(Files.begin(), Files.end());
 		const auto Destinations = Mappings ? *Mappings : std::vector<std::pair<std::string, std::string>>{};
 		TStrongObjectPtr<DFactory> FactoryOwner(Factory);
@@ -149,6 +151,7 @@ namespace Durin::AssetToolsPrivate
 	auto FAssetImportManager::SubmitTask(const TStrongObjectPtr<DAssetImportTask>& Owner,
 		const FImportWithFactory* FactoryFallback, bool Scene) -> std::expected<std::shared_ptr<FImportResult>, std::string>
 	{
+		if (IsEngineExitRequested()) return std::unexpected("Asset import admission closed for engine shutdown.");
 		auto* Task = Owner.Get();
 		if (!FAssetImportTaskAccess::Begin(*Task)) return std::unexpected("The import task is already running.");
 		struct FCompletion

@@ -41,7 +41,8 @@ int main(int Argc, char** Argv)
 	bool MountsChanged = false;
 	const auto MountHandle = Durin::FMountPaths::OnMountPointsChanged().AddLambda([&] { MountsChanged = true; });
 	struct FMountSubscription { Durin::FDelegateHandle Handle; ~FMountSubscription() { Durin::FMountPaths::OnMountPointsChanged().Remove(Handle); } } MountSubscription{MountHandle};
-	DObjectInit();
+	InitDObject();
+	InitializeDObjectClasses();
 	const auto Load = [&](ELoadingPhase Phase) {
 		if (Projects.LoadModulesForProject(Phase)) return true;
 		std::cerr << Projects.GetLastError() << "\n";

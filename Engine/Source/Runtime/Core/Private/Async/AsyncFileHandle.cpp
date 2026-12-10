@@ -4,25 +4,30 @@
 
 namespace Durin
 {
-	auto GetAsyncFileIOThreadPool() -> FQueuedThreadPool&
+	namespace
 	{
 		struct FFilePool
 		{
+			std::mutex Mutex;
 			FQueuedThreadPool Pool;
-			FFilePool() { requiref(Pool.Create(2, "FileIO"), "Cannot create file I/O workers."); }
+			bool bStarted = false;
+			bool bStopped = false;
 			~FFilePool() { Pool.WaitForIdle(); Pool.Destroy(true); }
 		};
-		static FFilePool FileIO;
-		return FileIO.Pool;
-	}
 
-	namespace
-	{
+		auto GetFilePool() -> FFilePool&
+		{
+			static FFilePool FileIO;
+			return FileIO;
+		}
+
 		using FResult = std::variant<int64, FSharedByteBuffer, FFileSystemError>;
 
 		class FReadRequest final : public IAsyncReadRequest
 		{
 		public:
+			explicit FReadRequest(FAsyncFileCallBack InCallback) : Callback(std::move(InCallback)) {}
+
 			auto PollCompletion() const -> bool override
 			{
 				std::lock_guard Lock(Mutex);
@@ -49,7 +54,7 @@ namespace Durin
 				std::lock_guard Lock(Mutex);
 				return bCancelled;
 			}
-			auto Finish(FResult Value, FAsyncFileCallBack& Callback) -> void
+			auto Finish(FResult Value) -> void
 			{
 				bool Cancelled;
 				{
@@ -58,7 +63,8 @@ namespace Durin
 					if (Cancelled) Value = FFileSystemError{"File request cancelled.", std::make_error_code(std::errc::operation_canceled)};
 					Result.emplace(std::move(Value));
 				}
-				try { if (Callback) Callback(Cancelled, this); }
+				auto Completion = std::move(Callback);
+				try { if (Completion) Completion(Cancelled, this); }
 				catch (...) { MarkComplete(); throw; }
 				MarkComplete();
 			}
@@ -84,6 +90,7 @@ namespace Durin
 			mutable std::mutex Mutex;
 			mutable std::condition_variable Done;
 			std::optional<FResult> Result;
+			FAsyncFileCallBack Callback;
 			bool bCancelled = false;
 			bool bComplete = false;
 		};
@@ -124,8 +131,8 @@ namespace Durin
 			template<typename F>
 			auto Submit(EQueuedWorkPriority Priority, FAsyncFileCallBack Callback, F Read) -> std::shared_ptr<IAsyncReadRequest>
 			{
-				auto Request = std::make_shared<FReadRequest>();
-				auto Work = [Self = shared_from_this(), Request, Read, Callback = std::move(Callback)]() mutable {
+				auto Request = std::make_shared<FReadRequest>(std::move(Callback));
+				auto Work = [Self = shared_from_this(), Request, Read] {
 					FResult Result;
 					try
 					{
@@ -141,14 +148,42 @@ namespace Durin
 					{
 						Result = FFileSystemError{"File backend failed.", std::make_error_code(std::errc::io_error)};
 					}
-					Request->Finish(std::move(Result), Callback);
+					Request->Finish(std::move(Result));
 				};
-				require(GetAsyncFileIOThreadPool().Enqueue("File.ReadRequest", std::move(Work), {}, Priority));
+				if (!GetAsyncFileIOThreadPool().Enqueue("File.ReadRequest", std::move(Work), {}, Priority))
+				{
+					Request->Cancel();
+					Request->Finish({});
+				}
 				return Request;
 			}
 			std::unique_ptr<IFileHandle> File;
 			std::mutex FileMutex;
 		};
+	}
+
+	auto GetAsyncFileIOThreadPool() -> FQueuedThreadPool&
+	{
+		auto& FileIO = GetFilePool();
+		std::lock_guard Lock(FileIO.Mutex);
+		if (!FileIO.bStarted && !FileIO.bStopped)
+		{
+			requiref(FileIO.Pool.Create(2, "FileIO"), "Cannot create file I/O workers.");
+			FileIO.bStarted = true;
+		}
+		return FileIO.Pool;
+	}
+
+	auto ShutdownAsyncFileIOThreadPool() -> void
+	{
+		auto& FileIO = GetFilePool();
+		{
+			std::lock_guard Lock(FileIO.Mutex);
+			if (FileIO.bStopped) return;
+			FileIO.bStopped = true;
+		}
+		FileIO.Pool.WaitForIdle();
+		FileIO.Pool.Destroy(true);
 	}
 
 	auto IPlatformFile::OpenAsyncRead(const FFilePath& Filename, EOpenReadFlags Flags)

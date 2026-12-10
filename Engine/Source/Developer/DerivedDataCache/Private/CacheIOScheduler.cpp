@@ -21,14 +21,8 @@ namespace Durin::DerivedData::Private
 		// A cache miss may synchronously resolve source data from the file I/O pool.
 		auto GetCacheIOPool() -> FQueuedThreadPool&
 		{
-			struct FCacheIOPool
-			{
-				FQueuedThreadPool Pool;
-				FCacheIOPool() { require(Pool.Create(2, "DerivedDataCacheIO")); }
-				~FCacheIOPool() { Pool.WaitForIdle(); Pool.Destroy(true); }
-			};
-			static FCacheIOPool CacheIO;
-			return CacheIO.Pool;
+			static FQueuedThreadPool Pool;
+			return Pool;
 		}
 
 		class FCacheWorkNode final : public Durin::Private::FQueuedWorkNode
@@ -102,6 +96,20 @@ namespace Durin::DerivedData::Private
 				return Handle;
 			}
 		};
+	}
+
+	auto StartCacheIOPool() -> void
+	{
+		if (!GetCacheIOPool().Create(2, "DerivedDataCacheIO"))
+			throw std::runtime_error("Cannot create derived data cache I/O workers.");
+	}
+
+	auto ShutdownCacheIOPool() -> void
+	{
+		auto& Pool = GetCacheIOPool();
+		// Cache dispatch can promote pending requests as active work completes.
+		Pool.WaitForIdle();
+		Pool.Destroy(true);
 	}
 
 	auto CreateCacheForBackend(std::shared_ptr<ICacheBackend> Backend, FCacheDispatchLimits Limits,

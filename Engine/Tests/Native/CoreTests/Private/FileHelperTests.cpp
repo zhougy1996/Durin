@@ -609,6 +609,34 @@ TEST(FFileHelperTests, CancelledQueuedFileReadCallsBackOnceAndPreservesCallerBuf
 	EXPECT_EQ((*Bytes)[0], std::byte{7});
 }
 
+TEST(FFileHelperDeathTests, AsyncFileShutdownDrainsAndRejectsLateRequests)
+{
+	using namespace Durin;
+	// Process shutdown is permanent, so keep the shared file pool untouched in the parent.
+	GTEST_FLAG_SET(death_test_style, "threadsafe");
+	EXPECT_EXIT({
+		const auto Path = TestRoot("AsyncFileShutdown") / "Value.bin";
+		if (!FFileHelper::SaveArrayToFile(FByteBuffer{std::byte{1}}, Path)) std::_Exit(1);
+		const auto File = IPlatformFile::GetPlatformPhysical().OpenAsyncRead(Path);
+		if (!File) std::_Exit(2);
+
+		const auto Accepted = (*File)->SizeRequest();
+		ShutdownAsyncFileIOThreadPool();
+		if (!Accepted->PollCompletion() || Accepted->GetSizeResults().value_or(-1) != 1) std::_Exit(3);
+
+		int CancelledCallbacks = 0;
+		const auto Rejected = (*File)->SizeRequest([&](bool bCancelled, IAsyncReadRequest*) {
+			if (bCancelled) ++CancelledCallbacks;
+		});
+		if (!Rejected->PollCompletion() || CancelledCallbacks != 1) std::_Exit(4);
+		const auto Result = Rejected->GetSizeResults();
+		if (Result || Result.error().NativeError != std::errc::operation_canceled) std::_Exit(5);
+		if (GetAsyncFileIOThreadPool().GetNumThreads() != 0) std::_Exit(6);
+		ShutdownAsyncFileIOThreadPool();
+		std::_Exit(0);
+	}, testing::ExitedWithCode(0), "");
+}
+
 TEST(FFileHelperTests, RandomReadHandleSupportsExactOutOfOrderRanges)
 {
 	const std::filesystem::path FilePath = TestRoot("RandomRead") / "Value.bin";

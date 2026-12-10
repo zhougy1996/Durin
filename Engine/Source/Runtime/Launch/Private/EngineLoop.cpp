@@ -6,6 +6,7 @@
 #include "Texture/Texture.h"
 #include "EngineLoop.h"
 
+#include "Async/AsyncFileHandle.h"
 #include "Threading/TaskRuntime.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
@@ -177,7 +178,13 @@ namespace Durin
 			DURIN_ERROR("Engine pre-initialization failed because RenderCore could not start.");
 			return false;
 		}
+		InitDObject();
 #if DURIN_WITH_EDITOR
+		if (!FModuleManager::Get().LoadModule("DerivedDataCache"))
+		{
+			DURIN_ERROR("Engine pre-initialization failed because DerivedDataCache could not start.");
+			return false;
+		}
 		if (!FModuleManager::Get().LoadModule("TextureCompressor")
 			|| !FModuleManager::Get().LoadModule("MeshBuilder"))
 		{
@@ -227,7 +234,7 @@ namespace Durin
 			DURIN_ERROR("Asset initialization failed: {}", (AssetResult ? std::string{} : AssetResult.error().ToString()));
 			return false;
 		}
-		DObjectInit();
+		InitializeDObjectClasses();
 #if !DURIN_WITH_EDITOR
         // Native plugin Shader declarations must exist before Mona/Renderer first
         // opens and freezes the cooked runtime inventory. EngineReady stays later.
@@ -492,16 +499,18 @@ namespace Durin
 		GModalLoopFrameOwner = nullptr;
 		FrameState = EInteractiveFrameState::ShuttingDown;
 		State = EEngineLoopState::ShuttingDown;
+		// Close admission and let feature owners drain while services are live.
 		RequestEngineExit();
-		FCoreDelegates::OnPreExit.Broadcast();
-		FCoreDelegates::OnExit.Broadcast();
-		// Stop provider tasks before consumer modules begin teardown.
-		ShutdownAssetCompilingManager();
-
 		PackageSavePrivate::SetAsyncSaveAdmission(false);
+		FCoreDelegates::OnPreExit.Broadcast();
+
+		// Feature shutdown can still need the asset compilers and save publication.
+		ShutdownAssetCompilingManager();
 		std::optional<UnifiedError::FError> SaveDrainError;
 		requiref(DPackage::DrainAsyncSaves(&SaveDrainError),
 			"Cannot tear down the engine with pending package saves: {}", SaveDrainError->ToString());
+
+		// Retire the host and asset services before terminating DObject.
 		if (GEngine) GEngine->PreExit();
 		CancelAsyncLoading();
 
@@ -519,19 +528,11 @@ namespace Durin
 			MarkObjectHierarchyAsGarbage(GEngine);
 			GEngine = nullptr;
 		}
-		if (IsDObjectInitialized())
-		{
-			ShutdownAssetRuntime();
-			ReleaseClassDefaultObjects();
-			ReleaseDStructDefaults();
-			CollectGarbage(EObjectFlags::NoFlags, false);
+		ShutdownAssetRuntime();
+		FCoreDelegates::OnExit.Broadcast();
 
-			FlushRenderingCommands();
-			IncrementalPurgeGarbage(false);
-			CollectGarbage(EObjectFlags::NoFlags);
-			CheckNoDeferredDestroyObjects("shutdown object destruction");
-			FModuleManager::Get().ShutdownModulesAtExit();
-		}
+		// Modules and executors outlive object destruction.
+		FModuleManager::Get().ShutdownModulesAtExit();
 #if DURIN_WITH_EDITOR
 		DerivedData::LogCacheDiagnostics();
 #endif
@@ -545,6 +546,7 @@ namespace Durin
 			RHIExit();
 		}
 		// Producers have retired through host, object and module shutdown.
+		ShutdownAsyncFileIOThreadPool();
 		ShutdownTaskSystem();
 
 		ShutdownApplicationCore();

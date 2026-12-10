@@ -4,6 +4,7 @@
 #include "CoreMinimal.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/Guid.h"
+#include "Modules/ModuleManager.h"
 #include "Profiling/Profiling.h"
 #include "Threading/TaskRuntime.h"
 
@@ -377,7 +378,8 @@ namespace Durin::Testing
 	auto RunNativeTests(
 		int ArgumentCount,
 		char** Arguments,
-		const std::filesystem::path& WorkRoot) -> int
+		const std::filesystem::path& WorkRoot,
+		bool bUsesDerivedDataCache) -> int
 	{
 		Profiling::FProcessSession ProfilingSession;
 		// Flag parsing compacts argv. Keep the process's original array intact:
@@ -447,6 +449,9 @@ namespace Durin::Testing
 		}
 
 		::testing::InitGoogleTest(&ArgumentCount, Arguments);
+		const bool bStartDerivedDataCache = bUsesDerivedDataCache && !GTEST_FLAG_GET(list_tests);
+		if (bStartDerivedDataCache && !FModuleManager::Get().LoadModule("DerivedDataCache"))
+			throw std::runtime_error("Could not start the DerivedDataCache test dependency.");
 		bool ProgramListenerRan = false;
 		::testing::UnitTest::GetInstance()->listeners().Append(
 			new FNativeTestSandboxListener(
@@ -454,6 +459,8 @@ namespace Durin::Testing
 				KeepWork,
 				ProgramListenerRan));
 		const int Result = RUN_ALL_TESTS();
+		if (bStartDerivedDataCache && FModuleManager::Get().IsModuleLoaded("DerivedDataCache"))
+			FModuleManager::Get().ShutdownModule("DerivedDataCache");
 
 		// Tests may initialize the process-global scheduler through shared test
 		// support. Stop and join its workers while logging is still alive instead

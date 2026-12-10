@@ -2162,9 +2162,16 @@ namespace
 		ASSERT_TRUE(FirstRun);
 		ASSERT_FALSE((*FirstRun)->IsDone());
 		std::shared_ptr<FImportResult> FollowUp;
+		bool bFollowUpAttempted = false;
 		(*FirstRun)->OnDone([&](const FImportResult& Done) {
 			EXPECT_TRUE(Done.IsCanceled());
+			bFollowUpAttempted = true;
 			const auto Submission = Tools.ImportAssetAsync(*Next);
+			if (bProcessExit)
+			{
+				EXPECT_FALSE(Submission);
+				return;
+			}
 			ASSERT_TRUE(Submission) << Submission.error();
 			FollowUp = *Submission;
 		});
@@ -2179,12 +2186,19 @@ namespace
 			FModuleManager::Get().ShutdownModule("AssetTools");
 		}
 		EXPECT_TRUE((*FirstRun)->IsDone());
+		EXPECT_TRUE(bFollowUpAttempted);
+		if (bProcessExit)
+		{
+			EXPECT_EQ(Created, 1);
+			EXPECT_FALSE(Next->GetImportResult());
+			FModuleManager::Get().ShutdownModule("AssetTools");
+			return;
+		}
 		ASSERT_TRUE(FollowUp);
 		EXPECT_TRUE(FollowUp->IsDone());
 		EXPECT_FALSE(FollowUp->IsCanceled());
 		EXPECT_EQ(Created, 2);
 		EXPECT_TRUE(Next->IsAsyncImportComplete());
-		if (bProcessExit) FModuleManager::Get().ShutdownModule("AssetTools");
 	}
 }
 
@@ -2195,7 +2209,7 @@ TEST(DAssetImportTaskDeathTest, ModuleShutdownDrainsFollowUpSubmittedByCompletio
 		testing::ExitedWithCode(0), "");
 }
 
-TEST(DAssetImportTaskDeathTest, PreExitDrainsFollowUpSubmittedByCompletionCallback)
+TEST(DAssetImportTaskDeathTest, PreExitDrainsAcceptedImportAndRejectsFollowUp)
 {
 	GTEST_FLAG_SET(death_test_style, "threadsafe");
 	EXPECT_EXIT({ CheckImportSubmissionDuringShutdown(true); std::_Exit(testing::Test::HasFailure() ? 1 : 0); },

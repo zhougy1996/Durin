@@ -372,9 +372,10 @@ normally advances the pending purge instead of starting another scan. A full-pur
 request instead drains the previous cycle and runs a full collection at that same
 safe point. Full drains
 require readiness to progress independently of the blocked caller. A caller-owned
-fence must be released before entering a full drain. Shutdown therefore begins
-with partial collection, flushes render work, drains pending destruction, then
-collects any newly retired objects. Module-default release remains a nonblocking
+fence must be released before entering a full drain. During process exit the
+render and RHI executors stay alive for object-owned fences. A full collection
+drains object destruction, then a second scan collects newly retired objects.
+Module-default release remains a nonblocking
 readiness operation that can return false for a later retry.
 
 The collector remains single-entry and game-thread-only. There is no incremental

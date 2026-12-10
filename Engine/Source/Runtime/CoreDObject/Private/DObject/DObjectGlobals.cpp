@@ -5,6 +5,7 @@
 #include "DObject/PropertyKindTraits.h"
 #include "DObject/PropertyValidation.h"
 #include "QualifiedTypeRegistry.h"
+#include "Misc/CoreDelegates.h"
 #include "Misc/Name.h"
 
 #include "Modules/ModuleManager.h"
@@ -20,7 +21,9 @@ namespace Durin
 {
 	namespace
 	{
+		bool GDObjectRuntimePrepared = false;
 		std::atomic_bool GDObjectInitialized = false;
+		FDelegateHandle GDObjectExitHandle;
 
 		auto GetGeneratedPropertyOwnerName(const FFieldVariant& Owner) -> std::string
 		{
@@ -781,17 +784,39 @@ namespace Durin
 		return Instance;
 	}
 
-	auto DObjectInit() -> void
+	static auto ShutdownDObject() -> void
 	{
-		check(IsFNameInitialized() && "FNameInit must run before reflected type initialization.");
+		FCoreDelegates::OnExit.Remove(std::exchange(GDObjectExitHandle, {}));
+		FModuleManager::Get().SetProcessLoadedObjectsCallback({});
+		if (IsDObjectInitialized())
+		{
+			ReleaseClassDefaultObjects();
+			ReleaseDStructDefaults();
+		}
+		CollectGarbage(EObjectFlags::NoFlags);
+		// Collect objects that lost their last reference during the first purge.
+		CollectGarbage(EObjectFlags::NoFlags);
+		CheckNoDeferredDestroyObjects("shutdown object destruction");
+		GDObjectInitialized.store(false, std::memory_order_release);
+	}
+
+	auto InitDObject() -> void
+	{
+		requiref(IsFNameInitialized() && !GDObjectRuntimePrepared,
+			"InitDObject must run once after FNameInit.");
+		GetTransientPackage();
+		FModuleManager::Get().SetProcessLoadedObjectsCallback(ProcessNewlyLoadedDObjects);
+		GDObjectExitHandle = FCoreDelegates::OnExit.AddStatic(ShutdownDObject);
+		GDObjectRuntimePrepared = true;
+	}
+
+	auto InitializeDObjectClasses() -> void
+	{
+		requiref(GDObjectExitHandle.IsValid() && !IsDObjectInitialized(),
+			"InitializeDObjectClasses must run once after InitDObject.");
 		ProcessNewlyLoadedDObjects();
 		DObjectProcessRegistrants();
-
-		FModuleManager::Get().SetProcessLoadedObjectsCallback(ProcessNewlyLoadedDObjects);
 		FModuleManager::Get().StartProcessingNewlyLoadedObjects();
-
-		auto& array = GDObjectArray;
-
 		GDObjectInitialized.store(true, std::memory_order_release);
 	}
 

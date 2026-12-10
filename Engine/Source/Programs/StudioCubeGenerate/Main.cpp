@@ -1,4 +1,5 @@
 #include "CoreMinimal.h"
+#include "Async/AsyncFileHandle.h"
 #include "Asset/Asset.h"
 #include "Asset/Load.h"
 #include "Asset/AssetCompilingManager.h"
@@ -60,6 +61,9 @@ namespace
 		{
 			ShutdownAssetCompilingManager();
 			ShutdownAssetRuntime();
+			if (FModuleManager::Get().IsModuleLoaded("DerivedDataCache"))
+				FModuleManager::Get().ShutdownModule("DerivedDataCache");
+			ShutdownAsyncFileIOThreadPool();
 			ShutdownTaskSystem();
 		}
 	};
@@ -91,8 +95,10 @@ auto main(int Count, char** Args) -> int
 		std::cerr << Error;
 		return 1;
 	}
+	InitDObject();
+	FModuleManager::Get().LoadModuleChecked("DerivedDataCache");
 	if (!InitializeAssetRuntime()) return 1;
-	DObjectInit();
+	InitializeDObjectClasses();
 	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	if (!RefreshAssetRegistry()) return 1;

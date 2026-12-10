@@ -1,4 +1,5 @@
 #include "PackageTools.h"
+#include "Async/AsyncFileHandle.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -1181,6 +1182,7 @@ int main(int ArgC, char** ArgV)
 			Durin::ShutdownAssetRuntime();
 			Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
             Durin::FModuleManager::Get().ShutdownModulesAtExit();
+			Durin::ShutdownAsyncFileIOThreadPool();
 			Durin::ShutdownTaskSystem();
 #if DURIN_WITH_EDITOR
 			Durin::DerivedData::LogCacheDiagnostics();
@@ -1197,13 +1199,17 @@ int main(int ArgC, char** ArgV)
 	Durin::InitializeAssetCompilingManager();
 	EditorServices.bStarted = true;
 #endif
+	Durin::InitDObject();
+#if DURIN_WITH_EDITOR
+	Durin::FModuleManager::Get().LoadModuleChecked("DerivedDataCache");
+#endif
 	if (const auto Result = Durin::InitializeAssetRuntime(); !Result)
 	{
 		std::cerr << "Error: asset runtime initialization failed: " << (Result ? std::string{} : Result.error().ToString()) << '\n';
 		return 1;
 	}
 	EditorServices.bStarted = true;
-	Durin::DObjectInit();
+	Durin::InitializeDObjectClasses();
 #if DURIN_WITH_EDITOR
 	{
 		Durin::FModuleManager::Get().LoadModuleChecked("MeshBuilder");

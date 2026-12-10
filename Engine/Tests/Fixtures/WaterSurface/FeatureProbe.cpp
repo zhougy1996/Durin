@@ -435,6 +435,10 @@ int main(int Argc, char** Argv)
 		Require(FMountPaths::InitDefaultMountPoints(&Error), Error);
 		const std::string Mode = Argv[2];
 		const bool Cooked = Mode == "load-cooked";
+		InitDObject();
+#if DURIN_WITH_EDITOR
+		if (!Cooked) Modules.LoadModuleChecked("DerivedDataCache");
+#endif
 		auto Configuration = FAssetRuntimeConfiguration::Authored();
 		if (Cooked)
 		{
@@ -443,7 +447,7 @@ int main(int Argc, char** Argv)
 			Require(bool(InitializeShaderData(FShaderDataConfiguration::Cooked(Argv[3]))), "Cooked Shader library initialization failed.");
 		}
 		Require(bool(InitializeAssetRuntime(std::move(Configuration))), "Asset runtime initialization failed.");
-		DObjectInit();
+		InitializeDObjectClasses();
 		const bool NeedsAssetCompilers = Cooked || Mode == "author-demo-level";
 		if (NeedsAssetCompilers) InitializeAssetCompilingManager();
 		Require(Projects.LoadModulesForProject(ELoadingPhase::Providers), Projects.GetLastError());

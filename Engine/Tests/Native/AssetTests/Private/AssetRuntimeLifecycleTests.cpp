@@ -19,6 +19,7 @@
 #include "DObject/SoftObjectPtr.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeTestSupport.h"
+#include "Misc/CoreDelegates.h"
 #include "Misc/FileHelper.h"
 #include "Misc/MountPathTestSupport.h"
 
@@ -38,7 +39,7 @@ namespace
 		inline static bool bLoadSucceeded = false;
 		inline static std::string LoadMessage;
 		inline static bool bSawCookedDomain = false;
-		inline static bool bConstructedBeforeObjectInit = false;
+		inline static bool bConstructedBeforeClassesReady = false;
 		static constexpr const char* Name = Index == 0 ? "DBootAssetDefaultOwner" : "DLateAssetDefaultOwner";
 
 		explicit TAssetDefaultOwner(const FObjectInitializer& Initializer) : DObject(Initializer)
@@ -46,7 +47,7 @@ namespace
 			std::optional<Durin::UnifiedError::FError> ResultError;
 			if (!IsClassDefaultObject()) return;
 			bSawCookedDomain = GetAssetRuntimeConfiguration().IsCooked();
-			bConstructedBeforeObjectInit = !IsDObjectInitialized();
+			bConstructedBeforeClassesReady = !IsDObjectInitialized();
 			const auto Result = LoadObject(DefaultAssetPath, DObject::StaticClass(), nullptr, &ResultError);
 			bLoadSucceeded = (Result != nullptr);
 			LoadMessage = ResultError ? ResultError->ToString() : "";
@@ -138,17 +139,23 @@ TEST(FAssetRuntimeLifecycleTests, ColdCookedBootAndReflectedDefaultsPreserveFina
 		.Entries = {{ECookManifestEntryKind::CookedPackage, CookManifestEntryPresent, "Boot/Default.dasset", Bytes.size(), Hash.HashLow, Hash.HashHigh}}};
 	ASSERT_TRUE(EncodeCookManifest(Manifest, Bytes));
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(Bytes, Root / "CookManifest.bin"));
+	TAssetDefaultOwner<0>::Register();
+	InitDObject();
+	EXPECT_FALSE(IsDObjectInitialized());
+	EXPECT_EQ(TAssetDefaultOwner<0>::Registration.InnerSingleton, nullptr);
+	EXPECT_NE(GDObjectArray.FindObjectWithOuter(nullptr, FName("/Engine/Transient")), nullptr);
+	const auto PreparedObjectCount = GDObjectArray.GetAll(EObjectQueryScope::IncludeTemplates).size();
 	FAssetRuntimeConfiguration Configuration = FAssetRuntimeConfiguration::Authored();
 	ASSERT_TRUE(FAssetRuntimeConfiguration::Cooked(Root, Configuration));
 	ASSERT_TRUE(InitializeAssetRuntime(Configuration));
 	EXPECT_FALSE(IsDObjectInitialized());
-	EXPECT_EQ(GDObjectArray.GetAll(EObjectQueryScope::IncludeTemplates).size(), InitialObjectCount);
+	EXPECT_EQ(GDObjectArray.GetAll(EObjectQueryScope::IncludeTemplates).size(), PreparedObjectCount);
 	EXPECT_TRUE(InitializeAssetRuntime(Configuration));
 	EXPECT_FALSE(InitializeAssetRuntime());
-	TAssetDefaultOwner<0>::Register();
-	DObjectInit();
+	InitializeDObjectClasses();
+	EXPECT_TRUE(IsDObjectInitialized());
 	EXPECT_TRUE(TAssetDefaultOwner<0>::bSawCookedDomain);
-	EXPECT_TRUE(TAssetDefaultOwner<0>::bConstructedBeforeObjectInit);
+	EXPECT_TRUE(TAssetDefaultOwner<0>::bConstructedBeforeClassesReady);
 	EXPECT_TRUE(TAssetDefaultOwner<0>::bLoadSucceeded) << TAssetDefaultOwner<0>::LoadMessage;
 	ASSERT_NE(TAssetDefaultOwner<0>::StaticClass()->GetDefaultObject(), nullptr);
 
@@ -183,4 +190,35 @@ TEST(FAssetRuntimeLifecycleTests, ColdCookedBootAndReflectedDefaultsPreserveFina
 	EXPECT_TRUE(GetAssetRuntimeConfiguration().IsAuthored());
 	ShutdownAssetRuntime();
 	ShutdownAssetRuntime();
+	const auto SerialBeforeExit = GetLastGarbageCollectionStats().CollectionSerial;
+	FCoreDelegates::OnPreExit.Broadcast();
+	EXPECT_TRUE(IsDObjectInitialized());
+	EXPECT_EQ(GetLastGarbageCollectionStats().CollectionSerial, SerialBeforeExit);
+	FCoreDelegates::OnExit.Broadcast();
+	EXPECT_FALSE(IsDObjectInitialized());
+	EXPECT_FALSE(IsIncrementalPurgePending());
+	const auto SerialAfterExit = GetLastGarbageCollectionStats().CollectionSerial;
+	EXPECT_GT(SerialAfterExit, SerialBeforeExit);
+	FCoreDelegates::OnExit.Broadcast();
+	EXPECT_EQ(GetLastGarbageCollectionStats().CollectionSerial, SerialAfterExit);
+}
+
+TEST(FAssetRuntimeLifecycleDeathTests, ExitBeforeInitialClassesDrainsPreparedObjectRuntime)
+{
+	GTEST_FLAG_SET(death_test_style, "threadsafe");
+	EXPECT_EXIT({
+		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
+		GIsGameThreadIdInitialized = true;
+		FNameInit();
+		InitDObject();
+		const auto SerialBeforeExit = GetLastGarbageCollectionStats().CollectionSerial;
+		FCoreDelegates::OnExit.Broadcast();
+		const auto SerialAfterExit = GetLastGarbageCollectionStats().CollectionSerial;
+		FCoreDelegates::OnExit.Broadcast();
+		EXPECT_GT(SerialAfterExit, SerialBeforeExit);
+		EXPECT_EQ(GetLastGarbageCollectionStats().CollectionSerial, SerialAfterExit);
+		EXPECT_FALSE(IsDObjectInitialized());
+		EXPECT_FALSE(IsIncrementalPurgePending());
+		std::_Exit(testing::Test::HasFailure() ? 1 : 0);
+	}, testing::ExitedWithCode(0), "");
 }

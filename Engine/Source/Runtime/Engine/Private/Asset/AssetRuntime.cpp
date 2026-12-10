@@ -979,7 +979,7 @@ namespace Durin
 		}
 		if (State == EState::Stopping)
 			return Error(AssetLoadErrors::InUse, "Asset shutdown must complete before initialization.");
-		// First initialization must not touch reflected types before DObjectInit.
+		// First initialization must not touch reflected types before InitializeDObjectClasses.
 		if (!Loader.IsIdle() || (State == EState::Stopped && !GetResidentAssetPackages().empty()))
 			return Error(AssetLoadErrors::InUse, "Asset loading or resident package cleanup is incomplete.");
 		std::shared_ptr<const AssetPrivate::FCookedPackageDigests> Digests;

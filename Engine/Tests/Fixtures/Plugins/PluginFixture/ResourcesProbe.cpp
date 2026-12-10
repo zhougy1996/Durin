@@ -34,7 +34,8 @@ int main(int Argc, char** Argv)
     std::string Error;
     if (!FMountPaths::InitDefaultMountPoints(&Error)) { std::cerr << Error; return 5; }
     if (!InitializeAssetRuntime()) return 6;
-    DObjectInit();
+    InitDObject();
+    InitializeDObjectClasses();
     if (!Manager.LoadModulesForProject() || !Manager.LoadModulesForProject(ELoadingPhase::EngineReady))
     { std::cerr << Manager.GetLastError(); return 7; }
     if (Mode=="seed-editor" && !Manager.LoadModulesForProject(ELoadingPhase::EditorReady))

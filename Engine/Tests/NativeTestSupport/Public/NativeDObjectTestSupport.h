@@ -45,7 +45,8 @@ namespace Durin::Testing
 		GIsGameThreadIdInitialized = true;
 		static const bool bInitialized = [] {
 			if (!IsFNameInitialized()) FNameInit();
-			DObjectInit();
+			InitDObject();
+			InitializeDObjectClasses();
 			return true;
 		}();
 		(void)bInitialized;

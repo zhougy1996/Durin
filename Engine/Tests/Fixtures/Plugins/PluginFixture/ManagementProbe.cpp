@@ -97,7 +97,8 @@ int main(int Argc, char** Argv)
         const auto Consumer = std::ranges::find(Session.GetRows(),"PluginFixtureConsumer",[](const auto& Row){return Row.Info.Id;});
         if (Consumer==Session.GetRows().end() || !Consumer->bRequested || Consumer->bNextStart || Session.IsDirty()) return 24;
     }
-    DObjectInit();
+    InitDObject();
+    InitializeDObjectClasses();
     for (const auto Phase : {ELoadingPhase::Providers,ELoadingPhase::EngineReady,ELoadingPhase::EditorReady})
         if (!Projects.LoadModulesForProject(Phase)) { std::cerr << Projects.GetLastError(); return 17; }
     if (Modules.IsModuleLoaded("PluginFixtureConsumer")!=bConsumer) return 18;

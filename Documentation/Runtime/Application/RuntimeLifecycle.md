@@ -76,11 +76,12 @@ See the [safe-point and lifetime contract](../ObjectSystem/GarbageCollection.md#
 
 ## Startup Responsibilities
 
-`FEngineLoop::PreInit()` handles early engine setup, DLL search paths, config
-loading, path mount points, `RenderCore` loading, and reflected object
-initialization. It explicitly initializes the final Authored (Editor) or Cooked
-(Game) asset domain before `DObjectInit` constructs CDOs, without an intervening
-asset shutdown. The [asset bootstrap contract](../Assets/Packages/AssetPackages.md#runtime-bootstrap)
+`FEngineLoop::PreInit()` sets up DLL search paths, configuration, and mounts,
+then loads `RenderCore`. `InitDObject()` prepares the transient package and installs
+the module reflection callback. The editor then starts `DerivedDataCache` and
+`ShaderBuild`. Launch initializes the final Authored (Editor) or Cooked (Game)
+asset domain before `InitializeDObjectClasses()` constructs CDOs. The
+[asset bootstrap contract](../Assets/Packages/AssetPackages.md#runtime-bootstrap)
 defines constructor-time access and lifetime admission.
 Before mount publication or renderer initialization, Projects freezes the source
 project's plugin selection and validates it against the project's build
@@ -113,7 +114,9 @@ application shutdown. Typed breadcrumbs distinguish the two shutdown
 collections and their adjacent drain boundaries without changing the direct
 shutdown protocol.
 
-Worker-scheduler startup creates the CPU workers. File I/O initializes its shared pool on first use. After startup,
+Worker-scheduler startup creates the CPU workers. In the editor, `DerivedDataCache`
+starts its I/O workers during module startup, before asset producers start.
+File I/O initializes its shared pool on first use. After startup,
 `PreInit()` attaches the Game named-thread executor. Failure to install either executor aborts
 startup; the engine does not expose a partially initialized task system.
 
@@ -498,38 +501,35 @@ the same ordered exit path after failed initialization.
 Host methods and callback wrappers do not perform cleanup on scope exit.
 
 
-`FEngineLoop::Exit()` is the single process-level ordering owner. Launch broadcasts
-the exit delegates, retires asset compilation, drains package saves and calls host PreExit,
-which closes subsystem work, retires World/editor consumers and deinitializes
-services while base endpoints remain available. It then shuts down the selected UI backend, which unregisters its exact backend instance
-and releases backend state. Mona's module shutdown callback then closes its
-windows and renderer, while the stopped Mona module instance remains loaded
-through process exit. The ordinary post-object-drain module pass skips it. The function expresses the
-shutdown order directly:
+`FEngineLoop::Exit()` orders process shutdown in four stages. It requests exit
+and closes save admission, drains producers and saves, retires the host and
+terminates DObject, then shuts down modules and executors. The selected UI backend
+unregisters its instance before Mona closes its windows and renderer. The stopped
+Mona module remains loaded through process exit.
 
 | Step | Boundary |
 | --- | --- |
-| Notify producers and consumers | Broadcast `FCoreDelegates::OnPreExit` to stop new work, then `FCoreDelegates::OnExit` so owners can drain accepted work before service teardown. |
-| Stop asset compilation | Call each compiler's `Shutdown()` in reverse canonical-name order so it retires its work before Core task admission closes. |
+| Close admission and retire feature work | Set the process exit request and close asynchronous save admission, then broadcast `FCoreDelegates::OnPreExit`. Feature owners can stop admission and drain their own work while host and asset services are live. |
+| Drain asset compilation and saves | After `OnPreExit` returns, call each compiler's `Shutdown()` in reverse canonical-name order. Wait for accepted package writes and their publication before retiring the host. |
 | Retire host services | After asset compilation retires, prepare the engine host before UI/backend, cooked-mesh and task teardown; see [Subsystems](../Engine/Subsystems.md). |
 | Detach render consumers | Shut down the selected UI backend, then Mona to destroy windows and viewports and detach world, preview, thumbnail, and scene consumers. |
 | Release Engine defaults | After Engine consumer detachment, stop default-material bindings and release the retained asset/proxy before Engine shutdown. |
-| Release class defaults | Clear `DClass` ownership derived-first before the first GC; reflection cleanup is owned by this explicit exit stage. |
-| Drain objects | Release roots, run `partial GC -> render flush -> full purge -> final GC`, and require zero deferred object destruction. |
+| Terminate DObject | Shut down asset services and broadcast `FCoreDelegates::OnExit`. The CoreDObject listener releases class and struct defaults, drains object destruction, and clears class readiness. |
 | Shut down modules | Call module Shutdown in reverse Startup-completion order after object cleanup; keep task executors and render/RHI threads available for module-owned waits. |
 | Stop rendering | After render producers retire, request render-thread exit and join it after accepted commands, derived cleanup and the final resource audit and RHI drain. |
 | Stop RHI | Flush recorded commands, stop and join the RHI thread, then drain deferred resources and shut down the backend inline on the game thread. |
+| Stop file I/O | Drain and join shared file I/O workers after module shutdown. The DerivedDataCache module drains its own I/O workers during module shutdown while file I/O is still available. |
 | Stop CPU work | After render/RHI teardown, drain the CPU workers through the process [task system](../Core/TaskSystem.md) in `Drain` mode. |
 | Close the application | Shut down the platform application and publish successful process termination. |
 
-Launch sets the process exit request before either delegate, including on partial
-startup failure. Game-thread producers can check `IsEngineExitRequested()` to
-reject new work as soon as exit is requested. Launch broadcasts both delegates
-synchronously on the game thread once per engine loop. Listeners can use services they successfully
-initialized. Bind and remove listeners on the game thread and remove bindings
-before their owner retires. A listener that needs other producers to have stopped
-waits in `OnExit` after all `OnPreExit` listeners have returned. Each owner
-closes its own admission and releases its own references:
+Launch sets the process exit request even on partial startup failure. Game-thread
+producers can check `IsEngineExitRequested()` before accepting new work. Launch
+broadcasts both delegates synchronously on the game thread once per engine loop.
+Bind and remove listeners on that thread and remove bindings before their owner
+retires. `OnPreExit` listeners may use live services and must drain independently
+of callback order. By `OnExit`, the host and asset runtime have retired, and
+listeners must not depend on live objects or callback order. Each owner releases
+its own references:
 
 - resource-owning `DObject` instances submit release from `BeginDestroy()` and
   report incomplete local fences through destruction readiness;
@@ -549,9 +549,11 @@ for their manager mailboxes, providers, caches, objects, render and RHI work. Th
 pumping, waits and diagnostics; this document defines where that process-level
 boundary occurs.
 
-The shutdown object drain starts with partial collection to begin object-owned
-release, then flushes accepted render work before fully draining pending destruction.
-A final full collection handles objects retired by release callbacks. These full
+`InitDObject()` registers the object termination callback on `OnExit`. The
+first full collection starts and drains object destruction while the render and
+RHI executors are live. Objects report readiness through their own fences or
+transfer resource ownership to deferred render cleanup. A second full collection
+handles objects retired by release callbacks. These full
 drains require readiness to progress independently of the blocked Game Thread;
 caller-owned fences and admissions must already be released. The collector does
 not hide incomplete destruction behind a successful full-purge return. The final
@@ -566,8 +568,10 @@ admission remains open until every module callback returns. The final RenderCore
 command then validates the registry and deferred cleanup queue; it never sweeps
 unknown resources to make shutdown pass.
 
-CoreDObject installs the newly-loaded-object callback during `DObjectInit` so
-reflected registration and CDO creation precede `StartupModule()`. It does not
+`InitializeDObjectClasses()` processes initial reflected types and enables the
+module callback so subsequent reflected registration and CDO creation precede
+`StartupModule()`. The exit module pass runs even if class initialization was
+never reached. CoreDObject does not
 install a module pre-shutdown drain. Process exit explicitly releases all class
 and struct defaults before shutdown GC. Runtime DLL unload is disabled by default;
 a reflected module must implement a complete object/type teardown protocol before

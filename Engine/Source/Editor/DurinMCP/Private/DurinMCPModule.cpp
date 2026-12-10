@@ -66,15 +66,13 @@ namespace Durin
 		FModuleManager::Get().LoadModuleChecked("DurinPython");
 		EditorRegistration = std::make_unique<FEditorSubsystemRegistration>(FSubsystemDescriptor{
 			.Type = DMCPServerSubsystem::StaticClass(), .Provider = FModuleStartup::GetModuleName()});
-		FCoreDelegates::OnPreExit.AddRaw(&Server, &FMCPServer::StopAdmission);
-		FCoreDelegates::OnExit.AddRaw(this, &FDurinMCPModule::StopServer);
+	FCoreDelegates::OnPreExit.AddRaw(this, &FDurinMCPModule::StopServer);
 	}
 	auto FDurinMCPModule::CanShutdownModule() const -> bool
 	{ return !IsGarbageCollecting() && (!GEditor || (!GEditor->IsShutdownRequested() && !GEditor->AreEditorSubsystemsUpdating())); }
 	auto FDurinMCPModule::ShutdownModule() -> void
 	{
-		FCoreDelegates::OnPreExit.RemoveAll(&Server);
-		FCoreDelegates::OnExit.RemoveAll(this);
+	FCoreDelegates::OnPreExit.RemoveAll(this);
 		StopServer();
 		if (GEditor) GEditor->RemoveEditorSubsystems(Provider);
 		EditorRegistration.reset();

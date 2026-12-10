@@ -37,4 +37,6 @@ namespace Durin
 
 	// Shared by the generic file backend and synchronous file-provider adapters.
 	CORE_API auto GetAsyncFileIOThreadPool() -> FQueuedThreadPool&;
+	// Process shutdown, after file I/O producers have retired.
+	CORE_API auto ShutdownAsyncFileIOThreadPool() -> void;
 }

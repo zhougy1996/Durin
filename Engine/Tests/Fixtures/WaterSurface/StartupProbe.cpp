@@ -31,7 +31,8 @@ int main(int Argc, char** Argv)
 		std::cerr << MountError << '\n';
 		return 8;
 	}
-	DObjectInit();
+	InitDObject();
+	InitializeDObjectClasses();
 	if (!Projects.LoadModulesForProject(ELoadingPhase::Providers))
 	{
 		std::cerr << Projects.GetLastError() << '\n';

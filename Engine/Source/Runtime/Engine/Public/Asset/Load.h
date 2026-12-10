@@ -103,7 +103,7 @@ namespace Durin
 	ENGINE_API auto FindResidentPackage(const FPackagePath& Path) -> DPackage*;
 	// Close requests and retire the current package lifetime; safe before initialization.
 	ENGINE_API auto ShutdownAssetRuntime() -> void;
-	// Host bootstrap: select the final domain before DObjectInit constructs CDOs.
+	// Host bootstrap: select the final domain before InitializeDObjectClasses constructs CDOs.
 	// Running initialization is idempotent only for the same configuration.
 	ENGINE_API auto InitializeAssetRuntime(
 		FAssetRuntimeConfiguration Configuration = FAssetRuntimeConfiguration::Authored()

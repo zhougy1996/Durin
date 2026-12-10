@@ -19,5 +19,6 @@ namespace Durin::Testing
 	auto RunNativeTests(
 		int ArgumentCount,
 		char** Arguments,
-		const std::filesystem::path& WorkRoot) -> int;
+		const std::filesystem::path& WorkRoot,
+		bool bUsesDerivedDataCache) -> int;
 }

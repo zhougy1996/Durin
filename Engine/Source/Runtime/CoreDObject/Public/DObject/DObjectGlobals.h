@@ -81,8 +81,11 @@ namespace Durin
 		EObjectConstructionPurpose Purpose = EObjectConstructionPurpose::RuntimeObject;
 	};
 
-	COREDOBJECT_API auto DObjectInit() -> void;
-	// Returns whether process-wide DObject initialization has completed.
+	// Prepare the object runtime before registering the initial reflected classes.
+	COREDOBJECT_API auto InitDObject() -> void;
+	// Register the initial types and defaults, then enable registration on module load.
+	COREDOBJECT_API auto InitializeDObjectClasses() -> void;
+	// Returns whether initial reflected class and default initialization has completed.
 	COREDOBJECT_API auto IsDObjectInitialized() -> bool;
 
 	COREDOBJECT_API auto DObjectForceRegistration(DObject* Object) -> void;

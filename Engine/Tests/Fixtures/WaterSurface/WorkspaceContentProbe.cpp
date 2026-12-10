@@ -35,7 +35,7 @@ int main(int Argc, char** Argv)
 		Require(bool(FAssetRuntimeConfiguration::Cooked(Argv[2], Configuration)), "Invalid Cook directory.");
 		Require(bool(InitializeShaderData(FShaderDataConfiguration::Cooked(Argv[2]))), "Invalid cooked Shader library.");
 		Require(bool(InitializeAssetRuntime(std::move(Configuration))), "Asset runtime initialization failed.");
-		DObjectInit(); InitializeAssetCompilingManager();
+		InitDObject(); InitializeDObjectClasses(); InitializeAssetCompilingManager();
 		Require(Projects.LoadModulesForProject(ELoadingPhase::Providers), Projects.GetLastError());
 		for (int I = 3; I < Argc; ++I)
 		{
