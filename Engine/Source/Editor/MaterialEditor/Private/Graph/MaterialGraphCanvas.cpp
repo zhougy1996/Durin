@@ -1155,8 +1155,7 @@ namespace Durin::MaterialEditor
 				| ImGuiWindowFlags_NoScrollWithMouse))
 		{
 			const bool bFrameAllRequested = ImGui::Button("Frame All");
-			ImGui::SameLine();
-			const bool bFrameSelectionRequested = ImGui::Button("Frame Selection");
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("Press F on the canvas to frame the selection, or the whole graph when nothing is selected.");
 			ImGui::SameLine();
 			if (ImGui::Button("Auto Layout"))
 			{
@@ -1393,8 +1392,6 @@ namespace Durin::MaterialEditor
 				OpenFunction(HoveredNode->View->FunctionPath);
 			if (!bVisualGraphTopologyStale) HandlePointerInput(Owner, Transactions, VisualGraph, CanvasMinimum,
 				CanvasMaximum, CanvasSize, Mouse, bHovered);
-			if (bFrameSelectionRequested)
-				FrameNodes(CanvasSize, EFrameScope::Selection);
 			if (bFrameAllRequested)
 				FrameNodes(CanvasSize, EFrameScope::All);
 			if (PendingFrameNode.IsValid())
@@ -1407,7 +1404,7 @@ namespace Durin::MaterialEditor
 			DetailLevel = FMaterialGraphGeometry::SelectDetailLevel(Zoom, DetailLevel);
 
 			DrawContextMenu(Owner, Transactions);
-			DrawCreationMenu(Owner);
+			DrawCreationMenu();
 
 			DrawList->PopClipRect();
 		}

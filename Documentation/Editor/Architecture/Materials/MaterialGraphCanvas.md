@@ -25,7 +25,8 @@ Function documents use the same initial geometry, with Inputs in place of
 Parameters and no separate Diagnostics window. Inputs lists function input ports
 and creates new inputs; selecting an entry selects and frames its graph node.
 Details edits only the selected node, including input/output port properties,
-without a global interface list or port creation form. Completed port edits
+without a global interface list or port creation form. The Advanced setting
+appears only for input ports. Completed port edits
 are validated and recorded as graph transactions on the function's working copy.
 The function's Apply publishes those edits to the source asset. Output ports are created
 from the graph menu. Preview displays compilation diagnostics with node navigation.
@@ -118,8 +119,9 @@ viewport. Changing tabs keeps each canvas bound to its document.
 Error reporting and function-asset navigation are editor services supplied once
 when constructing the canvas, not arguments to each draw or Details call. Both
 material and function editors provide function navigation for double-clicks.
-Both show the same grid, selection styling, pin compatibility hints,
-Frame All / Frame Selection controls, and detail-level indicator. Function interface
+Both show the same grid, selection styling, pin compatibility hints, Frame All
+and Auto Layout buttons, and detail-level indicator. With the canvas focused,
+`F` frames the selection or the whole graph when nothing is selected. Function interface
 ports and output preview selection remain function-specific. Both editors persist
 per-asset zoom and pan using the shared session-settings implementation, with separate
 settings files to avoid overwriting each other.
@@ -244,8 +246,8 @@ when no search is active, ordered from most recently used. These are additional
 shortcuts: each entry also remains in its original category. Active searches show
 each match once, and link compatibility filtering applies to both lists. Rows display shortcuts instead of favorite buttons. Descriptions and input
 signatures appear in hover tooltips. An active search preserves global match
-relevance instead of regrouping by category. Paste and Auto Layout
-remain available below the creation list when no source link is active.
+relevance instead of regrouping by category. Paste appears below the creation
+list when the clipboard has nodes and no source link is active.
 Holding a key and left-clicking empty canvas creates a node at the pointer:
 `1`/`2`/`3`/`4` create Float through Float4 constants, `A` Add, `M` Multiply,
 `L` Lerp, `U` Texture Coordinates, `S` Scalar Parameter, `V` Vector4 Parameter,

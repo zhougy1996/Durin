@@ -222,7 +222,7 @@ namespace Durin::MaterialEditor
 			DTransactor& Transactions) -> void;
 		auto RememberCreation(const FMaterialGraphCreationAction& Node) -> void;
 		auto HasClipboard() const -> bool;
-		auto DrawCreationMenu(DObject& Owner) -> void;
+		auto DrawCreationMenu() -> void;
 		auto ResetInteraction() -> void;
 		auto ToggleNodePins(const FGuid& NodeId) -> void;
 		auto ValidateInteraction() -> void;

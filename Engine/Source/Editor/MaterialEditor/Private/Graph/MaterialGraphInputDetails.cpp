@@ -510,9 +510,9 @@ namespace Durin::MaterialEditor
 				bActive |= ImGui::IsItemActive();
 				return bChanged;
 			});
-			DetailsStyle::EditRow("Advanced", [&] { return ImGui::Checkbox("##Value", &Value.bAdvanced); });
 			if (!bOutput)
 			{
+				DetailsStyle::EditRow("Advanced", [&] { return ImGui::Checkbox("##Value", &Value.bAdvanced); });
 				DetailsStyle::EditRow("Required", [&] { return ImGui::Checkbox("##Value", &Value.bRequired); });
 				if (Value.bRequired) Value.Default = {};
 				else DrawFunctionPortDefault(Value, Function.GetFunctionSignature(), bActive);

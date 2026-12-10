@@ -95,7 +95,7 @@ namespace Durin::MaterialEditor
 		bCreationMenuResultsDirty = true;
 	}
 
-	auto FMaterialGraphCanvas::DrawCreationMenu(DObject& Owner) -> void
+	auto FMaterialGraphCanvas::DrawCreationMenu() -> void
 	{
 		auto* CreationMenu = std::get_if<FNodeCreationMenuInteraction>(&Interaction);
 		if (CreationMenu && CreationMenu->bOpenRequested)
@@ -260,27 +260,14 @@ namespace Durin::MaterialEditor
 		}
 		ImGui::EndChild();
 
-		if (!SourceType)
+		if (!SourceType && HasClipboard() && ImGui::Button("Paste"))
 		{
-			if (HasClipboard() && ImGui::Button("Paste"))
-			{
-				const ImVec2 Position = CreationMenu->GraphPosition;
-				PasteNodes(Position);
-				ResetInteraction();
-				ImGui::CloseCurrentPopup();
-				ImGui::EndPopup();
-				return;
-			}
-			if (HasClipboard()) ImGui::SameLine();
-			if (auto* Base = Cast<DMaterial>(&Owner); Base && ImGui::Button("Auto Layout"))
-			{
-				std::string Error;
-				if (!EditorGraph->Layout({}, true, &Error)) ReportError(std::move(Error));
-				ResetInteraction();
-				ImGui::CloseCurrentPopup();
-				ImGui::EndPopup();
-				return;
-			}
+			const ImVec2 Position = CreationMenu->GraphPosition;
+			PasteNodes(Position);
+			ResetInteraction();
+			ImGui::CloseCurrentPopup();
+			ImGui::EndPopup();
+			return;
 		}
 		if (bActivateSelection && !Results.empty())
 		{

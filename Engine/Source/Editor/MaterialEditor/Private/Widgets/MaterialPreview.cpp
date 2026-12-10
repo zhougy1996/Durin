@@ -12,6 +12,7 @@
 #include "Asset/AssetRetention.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Actor.h"
+#include "Icons/FontAwesomeIcons.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/Material.h"
@@ -24,6 +25,7 @@
 #include "SceneViewProjection.h"
 #include "StaticMesh/StaticMesh.h"
 #include "DynamicRHI.h"
+#include "Widgets/MonaImGuiWidgets.h"
 
 namespace Durin::MaterialEditor
 {
@@ -74,7 +76,8 @@ namespace Durin::MaterialEditor
 					PreviewMinZoom, PreviewMaxZoom);
 			}
 
-			auto Fit() -> void { ZoomScale = 1.0; }
+		auto CanResetZoom() const -> bool { return ZoomScale != 1.0; }
+		auto ResetZoom() -> void { ZoomScale = 1.0; }
 			auto SetRadius(double InRadius) -> void { Radius = std::max(InRadius, 0.01); }
 
 			auto CalcSceneViewInitOptions(uint32 Width, uint32 Height, FSceneViewInitOptions& OutView) const -> bool override
@@ -209,8 +212,11 @@ namespace Durin::MaterialEditor
 			if (!IsWaterMaterial(Material))
 			{
 				const char* ShapeLabel = Shape == EMaterialPreviewShape::Sphere ? "Sphere" : "Box";
-				ImGui::SetNextItemWidth(MonaImGui::ScaleUI(120.0f));
-				if (ImGui::BeginCombo(IsPostProcessMaterial(Material) ? "Input Mesh" : "Preview Mesh", ShapeLabel))
+				const float MeshWidth = ImGui::GetContentRegionAvail().x
+					- ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x;
+				ImGui::SetNextItemWidth(std::clamp(MeshWidth, 1.0f, MonaImGui::ScaleUI(90.0f)));
+				const bool bChooseShape = ImGui::BeginCombo("##PreviewMesh", ShapeLabel);
+				if (bChooseShape)
 				{
 					for (const EMaterialPreviewShape Candidate : {EMaterialPreviewShape::Sphere, EMaterialPreviewShape::Box})
 					{
@@ -219,68 +225,20 @@ namespace Durin::MaterialEditor
 						{
 							Shape = Candidate;
 							bProxyDirty = true;
-							ViewportClient->Fit();
+							ViewportClient->ResetZoom();
 						}
 					}
 					ImGui::EndCombo();
 				}
+				if (!bChooseShape && ImGui::IsItemHovered())
+					ImGui::SetTooltip("%s", IsPostProcessMaterial(Material)
+						? "Input mesh for the studio scene before tone mapping"
+						: "Preview mesh");
 				ImGui::SameLine();
 			}
+			DrawPreviewSettings();
 
-			if (ImGui::Button("Fit")) ViewportClient->Fit();
-			const ERHIFeatureLevel Capability = GDynamicRHI
-				&& GDynamicRHI->RHIGetCapabilities()
-				? GDynamicRHI->RHIGetCapabilities()->FeatureLevel
-				: ERHIFeatureLevel::SM5;
-			if (PreviewFeatureLevel > Capability) PreviewFeatureLevel = Capability;
-			ImGui::SameLine();
-			ImGui::SetNextItemWidth(MonaImGui::ScaleUI(90.0f));
-			if (ImGui::BeginCombo("Quality", PreviewQuality == EMaterialQualityLevel::Low
-				? "Low" : "High"))
-			{
-				for (const auto Candidate : SupportedMaterialQualityLevels)
-					if (ImGui::Selectable(Candidate == EMaterialQualityLevel::Low ? "Low" : "High",
-						Candidate == PreviewQuality))
-					{
-						SetPreviewConfiguration(PreviewFeatureLevel, Candidate);
-					}
-				ImGui::EndCombo();
-			}
-			ImGui::SameLine();
-			ImGui::SetNextItemWidth(MonaImGui::ScaleUI(90.0f));
-			if (ImGui::BeginCombo("Feature", FeatureLevelLabel(PreviewFeatureLevel)))
-			{
-				for (const auto Candidate : SupportedMaterialFeatureLevels)
-				{
-					if (Candidate > Capability) continue;
-					if (ImGui::Selectable(FeatureLevelLabel(Candidate),
-						Candidate == PreviewFeatureLevel))
-					{
-						SetPreviewConfiguration(Candidate, PreviewQuality);
-					}
-				}
-				ImGui::EndCombo();
-			}
-			bool bEnableBloom = ViewportClient->GetViewSettings().PostProcess.bEnableBloom;
-			if (ImGui::Checkbox("Bloom", &bEnableBloom))
-			{
-				auto Settings = ViewportClient->GetViewSettings();
-				Settings.PostProcess.bEnableBloom = bEnableBloom;
-				ViewportClient->SetViewSettings(Settings);
-			}
-			if (bEnableBloom)
-			{
-				auto Settings = ViewportClient->GetViewSettings();
-				int Resolution = Settings.PostProcess.BloomResolution == EBloomResolution::Quarter ? 1 : 0;
-				const char* const Options[] = {"Half Resolution", "Quarter Resolution"};
-				if (ImGui::Combo("Bloom Resolution", &Resolution, Options, IM_ARRAYSIZE(Options)))
-				{
-					Settings.PostProcess.BloomResolution = Resolution == 1 ? EBloomResolution::Quarter : EBloomResolution::Half;
-					ViewportClient->SetViewSettings(Settings);
-				}
-			}
 			UpdateScene(Material);
-			if (IsPostProcessMaterial(Material)) ImGui::TextUnformatted("PostProcess: studio scene before tone mapping");
 			if (!SceneStatus.empty())
 			{
 				SetVisible(false);
@@ -304,6 +262,71 @@ namespace Durin::MaterialEditor
 		}
 
 	private:
+		auto DrawPreviewSettings() -> void
+		{
+			const ERHIFeatureLevel Capability = GDynamicRHI
+				&& GDynamicRHI->RHIGetCapabilities()
+				? GDynamicRHI->RHIGetCapabilities()->FeatureLevel
+				: ERHIFeatureLevel::SM5;
+			if (PreviewFeatureLevel > Capability) PreviewFeatureLevel = Capability;
+
+			if (MonaImGui::ToolbarIconButton(Icons::Gear, "MaterialPreviewSettings", "Preview settings"))
+				ImGui::OpenPopup("PreviewSettings");
+			if (!ImGui::BeginPopup("PreviewSettings")) return;
+
+			if (ImGui::MenuItem("Reset Zoom", nullptr, false, ViewportClient->CanResetZoom()))
+				ViewportClient->ResetZoom();
+			ImGui::Separator();
+
+			ImGui::SetNextItemWidth(MonaImGui::ScaleUI(90.0f));
+			if (ImGui::BeginCombo("Quality", PreviewQuality == EMaterialQualityLevel::Low
+				? "Low" : "High"))
+			{
+				for (const auto Candidate : SupportedMaterialQualityLevels)
+					if (ImGui::Selectable(Candidate == EMaterialQualityLevel::Low ? "Low" : "High",
+						Candidate == PreviewQuality))
+					{
+						SetPreviewConfiguration(PreviewFeatureLevel, Candidate);
+					}
+				ImGui::EndCombo();
+			}
+			ImGui::SetNextItemWidth(MonaImGui::ScaleUI(90.0f));
+			if (ImGui::BeginCombo("Feature", FeatureLevelLabel(PreviewFeatureLevel)))
+			{
+				for (const auto Candidate : SupportedMaterialFeatureLevels)
+				{
+					if (Candidate > Capability) continue;
+					if (ImGui::Selectable(FeatureLevelLabel(Candidate),
+						Candidate == PreviewFeatureLevel))
+					{
+						SetPreviewConfiguration(Candidate, PreviewQuality);
+					}
+				}
+				ImGui::EndCombo();
+			}
+			ImGui::Separator();
+			bool bEnableBloom = ViewportClient->GetViewSettings().PostProcess.bEnableBloom;
+			if (ImGui::Checkbox("Bloom", &bEnableBloom))
+			{
+				auto Settings = ViewportClient->GetViewSettings();
+				Settings.PostProcess.bEnableBloom = bEnableBloom;
+				ViewportClient->SetViewSettings(Settings);
+			}
+			if (bEnableBloom)
+			{
+				auto Settings = ViewportClient->GetViewSettings();
+				int Resolution = Settings.PostProcess.BloomResolution == EBloomResolution::Quarter ? 1 : 0;
+				const char* const Options[] = {"Half", "Quarter"};
+				ImGui::SetNextItemWidth(MonaImGui::ScaleUI(90.0f));
+				if (ImGui::Combo("Bloom Resolution", &Resolution, Options, IM_ARRAYSIZE(Options)))
+				{
+					Settings.PostProcess.BloomResolution = Resolution == 1 ? EBloomResolution::Quarter : EBloomResolution::Half;
+					ViewportClient->SetViewSettings(Settings);
+				}
+			}
+			ImGui::EndPopup();
+		}
+
 		auto ResetRootInputPreview() -> void
 		{
 			if (RootInputPreview) FAssetCompilingManager::Get().MarkCompilationAsCanceled(*RootInputPreview);

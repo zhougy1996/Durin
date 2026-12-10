@@ -37,7 +37,9 @@ document does not evict them. Startup preparation and retirement follow the
 
 Preview framing fits the selected mesh to both viewport axes with a margin and
 adapts to panel aspect-ratio changes. Mouse-wheel zoom is relative to that framing;
-Fit and mesh changes restore the fitted view.
+Reset Zoom and mesh changes restore the fitted view. The preview toolbar shows
+the current mesh and a settings gear. The gear opens Reset Zoom, the quality and
+feature selectors, and Bloom settings. Bloom Resolution appears when Bloom is enabled.
 
 Preview rendering follows [Material System](../../../Runtime/Rendering/Materials/MaterialSystem.md).
 Each preview document owns explicit Low/High quality and ES3_1/SM5/SM6 feature
