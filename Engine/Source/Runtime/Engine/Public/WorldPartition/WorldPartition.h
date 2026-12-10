@@ -18,8 +18,6 @@ namespace Durin
 		GENERATED_BODY()
 
 		DPROPERTY()
-		FGuid ActorId;
-		DPROPERTY()
 		TObjectPtr<AActor> Actor;
 		DPROPERTY(Edit)
 		FVector2 LocalMin{0.};

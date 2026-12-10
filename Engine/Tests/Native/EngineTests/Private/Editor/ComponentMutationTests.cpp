@@ -342,6 +342,10 @@ TEST(FActorMutationTests, DuplicationRemapsSelectedHierarchyOwnedComponentsAndSp
 	ASSERT_EQ(Result.size(), 2u);
 	auto* ParentCopy = Result[0].Get();
 	auto* Copy = static_cast<ASplineMeshActor*>(Result[1].Get());
+	const FGuid CopyGuid = Copy->GetActorGuid();
+	EXPECT_TRUE(CopyGuid.IsValid());
+	EXPECT_NE(CopyGuid, Source->GetActorGuid());
+	EXPECT_NE(ParentCopy->GetActorGuid(), F.Actor->GetActorGuid());
 	EXPECT_NE(Copy->GetSplineComponent(), Source->GetSplineComponent());
 	EXPECT_EQ(Copy->GetAttachParentActor(), ParentCopy);
 	EXPECT_EQ(Copy->GetActorTransform().Translation, Source->GetActorTransform().Translation);
@@ -355,6 +359,7 @@ TEST(FActorMutationTests, DuplicationRemapsSelectedHierarchyOwnedComponentsAndSp
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 	ASSERT_TRUE(F.Transactions->Redo());
 	EXPECT_EQ(Level->FindActorByName(Copy->GetFName()), Copy);
+	EXPECT_EQ(Copy->GetActorGuid(), CopyGuid);
 	EXPECT_EQ(Copy->GetAttachParentActor(), ParentCopy);
 	EXPECT_TRUE(F.Scene.Lights.contains(LightCopy));
 }

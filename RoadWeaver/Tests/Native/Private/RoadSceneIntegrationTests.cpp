@@ -325,7 +325,7 @@ TEST(RoadSceneIntegration, CheckedInRoadLevelLoadsAndSurvivesGC)
 			ASSERT_NE(Partition, nullptr);
 			ASSERT_EQ(Partition->ActorDescs.size(), 1u);
 			EXPECT_EQ(Partition->ActorDescs.front().Actor.Get(), Actor);
-			EXPECT_TRUE(Partition->ActorDescs.front().ActorId.IsValid());
+			EXPECT_TRUE(Actor->GetActorGuid().IsValid());
 			EXPECT_TRUE(ValidateDefinition(Actor->GetRoadNet()->GetDefinition())) << Error;
 		}
 	EXPECT_NE(Cast<APlayerStart>(Level->FindActorByName("PlayerStart")), nullptr);
@@ -358,13 +358,12 @@ TEST(RoadSceneIntegration, WholeSpatialActorsShareHomeCellAndPreserveNegativeCoo
 	auto* Partition = Map->CreateWorldPartition();
 	auto* Level = Map->GetPersistentLevel();
 	ASSERT_TRUE(Level->SpawnActor<APlayerStart>("PersistentMarker"));
-	int Id = 0;
 	for (const auto& [Name, X] : std::initializer_list<std::pair<const char*, double>>{
 		{"Negative", -3.}, {"First", 3.}, {"Second", 8.}})
 	{
 		auto* Marker = Level->SpawnActor<APlayerStart>(Name);
 		ASSERT_TRUE(Marker->SetActorLocation({X, 0, 0}));
-		Partition->ActorDescs.push_back({.ActorId = FGuid(1,2,3,++Id), .Actor = Marker,
+		Partition->ActorDescs.push_back({.Actor = Marker,
 			.LocalMin = {-1.,-1.}, .LocalMax = {1.,1.}});
 	}
 	FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);
@@ -404,15 +403,15 @@ TEST(RoadSceneIntegration, HardReferencesBundleAcrossCellsAndSurviveStreaming)
 	auto* Level = Map->GetPersistentLevel();
 	ASSERT_TRUE(Level->SpawnActor<APlayerStart>("PlayerStart"));
 	auto* Partition = Map->CreateWorldPartition();
-	auto Spatial = [&](const char* Name, int Id, double X) {
+	auto Spatial = [&](const char* Name, double X) {
 		auto* Actor = Level->SpawnActor<ALinkedMarker>(Name);
 		EXPECT_TRUE(Actor->SetActorLocation({X,0,0}));
-		Partition->ActorDescs.push_back({.ActorId = FGuid(1,2,3,Id), .Actor = Actor});
+		Partition->ActorDescs.push_back({.Actor = Actor});
 		return Actor;
 	};
-	auto* A = Spatial("West", 1, 5);
-	auto* B = Spatial("East", 2, 95);
-	auto* C = Spatial("Middle", 3, 55);
+	auto* A = Spatial("West", 5);
+	auto* B = Spatial("East", 95);
+	auto* C = Spatial("Middle", 55);
 	const auto Cook = Root / "Cook";
 	auto Capture = [&](std::vector<std::string> Expected, bool Publish) {
 		FCookContext Context(ECookTargetPlatform::Win64, ECookTargetProfile::Game);

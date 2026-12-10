@@ -137,6 +137,9 @@ TEST(FWorldActorTests, PIELevelReusesStaticActorConstructionAndRebuildsSplineOnc
 	auto* PlayChild = Cast<ACameraActor>(Copies.at(Child));
 	auto* PlaySpline = Cast<ASplineMeshActor>(Copies.at(Spline));
 	ASSERT_TRUE(PlayParent && PlayChild && PlaySpline);
+	EXPECT_TRUE(Parent->GetActorGuid().IsValid());
+	EXPECT_EQ(PlayParent->GetActorGuid(), Parent->GetActorGuid());
+	EXPECT_EQ(PlayChild->GetActorGuid(), Child->GetActorGuid());
 	EXPECT_EQ(PlayParent->GetConstructionGeneration(), 0u);
 	EXPECT_EQ(PlayChild->GetConstructionGeneration(), 0u);
 	EXPECT_EQ(PlaySpline->GetConstructionGeneration(), 1u);
@@ -731,6 +734,68 @@ TEST(FWorldTests, MaintainsPrimaryCameraWhenRuntimeActorsChange)
 	EXPECT_EQ(World->GetCurrentLevel()->GetPrimaryCameraActor(), nullptr);
 	Durin::MarkObjectHierarchyAsGarbage(World);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FLevelAssetTests, RestoresMissingActorGuidsAndPersistsPartitionIdentity)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	Testing::FScopedMountRegistryFixture Mounts;
+	const auto Root = Testing::GetTestWorkDirectory() / "ActorGuids";
+	Testing::RegisterMountPointForTests("/ActorGuids/", Root.generic_string() + "/");
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/ActorGuids/Legacy", Path));
+	DWorld* World = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, World));
+	auto* Level = World->GetPersistentLevel();
+	auto* Spatial = Level->SpawnActor<AActor>("Spatial");
+	auto* Unpartitioned = Level->SpawnActor<AActor>("Unpartitioned");
+	ASSERT_TRUE(Spatial && Unpartitioned);
+	ASSERT_TRUE(Spatial->GetActorGuid().IsValid());
+	ASSERT_TRUE(Unpartitioned->GetActorGuid().IsValid());
+	EXPECT_NE(Spatial->GetActorGuid(), Unpartitioned->GetActorGuid());
+
+	const FGuid SpatialId = Spatial->GetActorGuid();
+	World->CreateWorldPartition()->ActorDescs.push_back({.Actor = Spatial});
+	const auto* GuidProperty = AActor::StaticClass()->FindPropertyByName("ActorGuid");
+	ASSERT_NE(GuidProperty, nullptr);
+	// Older packages omitted the field. Its default value is an invalid GUID.
+	*static_cast<FGuid*>(GuidProperty->GetValuePtr(Unpartitioned)) = {};
+	ASSERT_TRUE(SavePackage(World->GetPackage()));
+	ASSERT_TRUE(UnloadPackage(Path));
+
+	const auto ObjectPath = Testing::MakePackageLeafAssetObjectPathForTests(Path);
+	World = LoadObject<DWorld>(ObjectPath);
+	ASSERT_NE(World, nullptr);
+	Level = World->GetPersistentLevel();
+	Spatial = Level->FindActorByName("Spatial");
+	Unpartitioned = Level->FindActorByName("Unpartitioned");
+	ASSERT_TRUE(Spatial && Unpartitioned);
+	EXPECT_EQ(Spatial->GetActorGuid(), SpatialId);
+	const FGuid UnpartitionedId = Unpartitioned->GetActorGuid();
+	ASSERT_TRUE(UnpartitionedId.IsValid());
+	EXPECT_NE(UnpartitionedId, SpatialId);
+	ASSERT_TRUE(Level->RenameActor(Unpartitioned, "Renamed"));
+
+	const auto Copy = DuplicateObject(World, GetTransientPackage(), "ActorGuidMapCopy");
+	ASSERT_TRUE(Copy.has_value());
+	const auto& CopiedDesc = (*Copy)->GetWorldPartition()->ActorDescs.front();
+	ASSERT_TRUE(CopiedDesc.Actor);
+	EXPECT_TRUE(CopiedDesc.Actor->GetActorGuid().IsValid());
+	EXPECT_NE(CopiedDesc.Actor->GetActorGuid(), SpatialId);
+	MarkObjectHierarchyAsGarbage(*Copy);
+
+	ASSERT_TRUE(SavePackage(World->GetPackage()));
+	ASSERT_TRUE(UnloadPackage(Path));
+	World = LoadObject<DWorld>(ObjectPath);
+	ASSERT_NE(World, nullptr);
+	const auto& Desc = World->GetWorldPartition()->ActorDescs.front();
+	ASSERT_TRUE(Desc.Actor);
+	EXPECT_EQ(Desc.Actor->GetActorGuid(), SpatialId);
+	const auto* Renamed = World->GetPersistentLevel()->FindActorByName("Renamed");
+	ASSERT_NE(Renamed, nullptr);
+	EXPECT_EQ(Renamed->GetActorGuid(), UnpartitionedId);
+	EXPECT_TRUE(UnloadPackage(Path));
 }
 
 TEST(FLevelAssetTests, SavesLoadsTransformsAttachmentsCameraAndDefaultComponents)

@@ -100,6 +100,11 @@ namespace Durin
 		auto ActivateActor(AActor* Actor) -> void;
 		auto CanEditActorMembership(const AActor* Actor) const -> bool;
 		auto SetOwningWorld(DWorld* World) -> void { OwningWorld = World; ++WorldBindingSerial; }
+#if DURIN_WITH_EDITORONLY_DATA
+		auto FillMissingActorGuids() -> void;
+		auto AssignGeneratedActorGuids(size_t Count) -> void;
+		bool bFillMissingActorGuidsOnLoad = false;
+#endif
 
 		DPROPERTY()
 		std::vector<TObjectPtr<AActor>> Actors;

@@ -23,6 +23,9 @@ namespace Durin
 {
 	AActor::AActor(const FObjectInitializer& ObjectInitializer)
 		: Super(ObjectInitializer)
+#if DURIN_WITH_EDITORONLY_DATA
+		, ActorGuid(ObjectInitializer.Purpose == EObjectConstructionPurpose::RuntimeObject ? FGuid::NewGuid() : FGuid{})
+#endif
 	{
 		PrimaryActorTick.SetTarget(this);
 		InitializeDefaults();
@@ -631,7 +634,12 @@ namespace Durin
 	{
 		Super::Serialize(Ar);
 		if (Ar.IsLoading() && Ar.GetPurpose() == EArchivePurpose::Duplicate)
+		{
 			bPendingPIEPostLoad = Ar.GetDuplicateMode() == EDuplicateMode::PIE;
+#if DURIN_WITH_EDITORONLY_DATA
+			if (Ar.GetDuplicateMode() == EDuplicateMode::Normal && !IsTemplateObject()) ActorGuid = FGuid::NewGuid();
+#endif
+		}
 	}
 
 	auto AActor::PostLoad() -> void

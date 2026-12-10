@@ -83,7 +83,7 @@ namespace Durin::RoadNet
 			const double End = Intersection.Max.x - Placement.Translation.x;
 			auto CutId = [&](double Station) {
 				FBinaryWriter Bytes;
-				Bytes.WriteGuid(Desc.ActorId);
+				Bytes.WriteGuid(Host.GetActorGuid());
 				Bytes.WriteDouble(Station);
 				const auto Hash = FXxHash128::HashBuffer(Bytes.GetBytes());
 				return FGuid(uint32(Hash.HashHigh >> 32), uint32(Hash.HashHigh), uint32(Hash.HashLow >> 32), uint32(Hash.HashLow));

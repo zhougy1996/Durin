@@ -23,6 +23,14 @@ namespace Durin
 {
 	namespace
 	{
+#if DURIN_WITH_EDITORONLY_DATA
+		auto MakeActorGuidFromPath(const AActor& Actor, uint32 Salt = 0) -> FGuid
+		{
+			const auto Hash = FXxHash128::HashBuffer(std::format("actor-guid/1/{}:{}", Salt, Actor.GetObjectPath()));
+			return {uint32(Hash.HashHigh >> 32), uint32(Hash.HashHigh), uint32(Hash.HashLow >> 32), uint32(Hash.HashLow)};
+		}
+#endif
+
 		auto MakeLevelPackageResolutionError(
 			const FPackagePath& PackagePath,
 			EAssetPathResolveState State) -> std::expected<void, Durin::UnifiedError::FError>
@@ -418,9 +426,37 @@ namespace Durin
 	auto DLevel::Serialize(FArchive& Ar) -> void
 	{
 		Super::Serialize(Ar);
-		if (Ar.IsLoading() && Ar.GetPurpose() == EArchivePurpose::Duplicate)
-			bPendingPIEPostLoad = Ar.GetDuplicateMode() == EDuplicateMode::PIE;
+		if (!Ar.IsLoading()) return;
+		if (Ar.GetPurpose() == EArchivePurpose::Duplicate) bPendingPIEPostLoad = Ar.GetDuplicateMode() == EDuplicateMode::PIE;
+#if DURIN_WITH_EDITORONLY_DATA
+		bFillMissingActorGuidsOnLoad = Ar.GetPurpose() == EArchivePurpose::AuthoredPackage;
+#endif
 	}
+
+#if DURIN_WITH_EDITORONLY_DATA
+	auto DLevel::FillMissingActorGuids() -> void
+	{
+		std::unordered_set<FGuid> Reserved;
+		for (const auto& Actor : Actors)
+			if (Actor->ActorGuid.IsValid()) Reserved.insert(Actor->ActorGuid);
+		for (const auto& Actor : Actors)
+		{
+			if (Actor->ActorGuid.IsValid()) continue;
+			uint32 Salt = 0;
+			do
+			{
+				Actor->ActorGuid = MakeActorGuidFromPath(*Actor, Salt++);
+			}
+			while (!Actor->ActorGuid.IsValid() || !Reserved.insert(Actor->ActorGuid).second);
+		}
+	}
+
+	auto DLevel::AssignGeneratedActorGuids(size_t Count) -> void
+	{
+		// Generated fragments can be recreated on each cook. Their IDs must not perturb the cell reuse key.
+		for (const auto& Actor : std::span(Actors).first(Count)) Actor->ActorGuid = MakeActorGuidFromPath(*Actor);
+	}
+#endif
 
 	auto DLevel::PostLoad() -> void
 	{
@@ -430,6 +466,9 @@ namespace Durin
 			DURIN_ERROR("PostLoad '{}': removing an actor outside its object graph.", GetObjectPath());
 			return true;
 		});
+#if DURIN_WITH_EDITORONLY_DATA
+		if (std::exchange(bFillMissingActorGuidsOnLoad, false)) FillMissingActorGuids();
+#endif
 		std::vector<DSceneComponent*> SceneComponents;
 		for (const TObjectPtr<AActor>& ActorPtr : Actors)
 		{

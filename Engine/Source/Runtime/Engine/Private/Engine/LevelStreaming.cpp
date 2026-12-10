@@ -154,7 +154,7 @@ namespace Durin
 			static uint64 InstanceSerial = 0;
 			auto Copy = StaticDuplicateObjectEx({.SourceObject = Source, .DestOuter = &Entry,
 				.DestName = FName(std::format("StreamingWorld_{}", ++InstanceSerial)), .ApplyFlags = EObjectFlags::Transient,
-				.DuplicateMode = WorldType == EWorldType::PIE ? EDuplicateMode::PIE : EDuplicateMode::Normal});
+				.DuplicateMode = WorldType == EWorldType::PIE ? EDuplicateMode::PIE : EDuplicateMode::Instancing});
 			if (!Copy) throw std::runtime_error(ToString(Copy.error()));
 			Entry.InstanceWorld = Cast<DWorld>(*Copy);
 			Entry.LoadedLevel = Entry.InstanceWorld->GetPersistentLevel();

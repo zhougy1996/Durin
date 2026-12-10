@@ -20,7 +20,8 @@ namespace Durin
 	// Selects the direction of a bidirectional serialization operation.
 	enum class EArchiveDirection : uint8 { Load, Save };
 
-	enum class EDuplicateMode : uint8 { Normal, PIE };
+	// Instancing materializes authored data without creating a new authored identity.
+	enum class EDuplicateMode : uint8 { Normal, PIE, Instancing };
 
 	// Identifies the semantic byte boundary without coupling Core to an asset family.
 	enum class EArchivePurpose : uint8

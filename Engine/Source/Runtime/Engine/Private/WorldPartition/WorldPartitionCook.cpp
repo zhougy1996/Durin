@@ -93,8 +93,9 @@ namespace Durin
 			for (const auto& Desc : Partition.ActorDescs)
 			{
 				auto* Actor = Desc.Actor.Get();
+				const FGuid ActorId = Actor ? Actor->GetActorGuid() : FGuid{};
 				if (!Actor || !Level.ContainsActor(Actor) || !Actors.emplace(Actor, Groups.size()).second
-					|| !Desc.ActorId.IsValid() || !Ids.insert(Desc.ActorId).second || Level.GetPrimaryCameraActor() == Actor)
+					|| !ActorId.IsValid() || !Ids.insert(ActorId).second || Level.GetPrimaryCameraActor() == Actor)
 					throw std::runtime_error("Invalid or duplicate World Partition actor descriptor.");
 				const IWorldPartitionFragmentProvider* Provider = nullptr;
 				ForEachModularFeature<IWorldPartitionFragmentProvider>([&](auto& Candidate) {
@@ -186,7 +187,7 @@ namespace Durin
 							if (!Fragment.Populate) continue;
 						}
 						Index[{static_cast<int32>(X), static_cast<int32>(Y)}].push_back(
-							{Desc.ActorId, Intersection, std::move(Fragment), Provider ? nullptr : Actor});
+							{Actor->GetActorGuid(), Intersection, std::move(Fragment), Provider ? nullptr : Actor});
 					}
 			}
 			return Index;
@@ -211,10 +212,11 @@ namespace Durin
 			}
 		}
 
-		void PopulateCell(DLevel& Destination, const std::vector<FContribution>& Items, const std::vector<DObject*>& Roots, EDuplicateMode Mode)
+		auto PopulateCell(DLevel& Destination, const std::vector<FContribution>& Items, const std::vector<DObject*>& Roots, EDuplicateMode Mode) -> size_t
 		{
 			for (const auto& Item : Items)
 				if (!Item.WholeActor) Item.Fragment.Populate(Destination);
+			const size_t GeneratedCount = Destination.GetActors().size();
 			if (!Roots.empty())
 			{
 				std::unordered_map<DObject*, DObject*> Copies;
@@ -223,6 +225,7 @@ namespace Durin
 				for (auto* Actor : Roots)
 					if (!Destination.AddActor(Cast<AActor>(Copies.at(Actor)))) throw std::runtime_error("Cannot publish partition actor.");
 			}
+			return GeneratedCount;
 		}
 
 	}
@@ -330,7 +333,11 @@ namespace Durin
 				}
 			} Release{Package};
 			auto* Cell = NewObject<DWorld>(Package, FName(Leaf), EObjectFlags::Public);
-			PopulateCell(*Cell->GetPersistentLevel(), Items, Roots, EDuplicateMode::Normal);
+			auto& CellLevel = *Cell->GetPersistentLevel();
+			[[maybe_unused]] const size_t GeneratedCount = PopulateCell(CellLevel, Items, Roots, EDuplicateMode::Instancing);
+#if DURIN_WITH_EDITORONLY_DATA
+			CellLevel.AssignGeneratedActorGuids(GeneratedCount);
+#endif
 			if (!Roots.empty())
 			{
 				// Whole actors can have arbitrary reflected and native state. Key the complete

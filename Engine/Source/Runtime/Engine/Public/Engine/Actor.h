@@ -92,6 +92,7 @@ namespace Durin
 		ENGINE_API auto AttachToActor(AActor* ParentActor, EAttachmentTransformRule Rule = EAttachmentTransformRule::KeepWorld) -> bool;
 		ENGINE_API auto DetachFromActor(EDetachmentTransformRule Rule = EDetachmentTransformRule::KeepWorld) -> bool;
 		ENGINE_API auto GetAttachParentActor() const -> AActor*;
+		auto GetActorGuid() const -> FGuid { return ActorGuid; }
 		auto GetFolderId() const -> FGuid { return FolderId; }
 		ENGINE_API auto DispatchBeginPlay() -> void;
 		ENGINE_API auto RouteEndPlay(EEndPlayReason Reason) -> void;
@@ -222,6 +223,9 @@ namespace Durin
 	protected:
 		DPROPERTY()
 		std::string ActorLabel;
+
+		DPROPERTY(EditorOnly)
+		FGuid ActorGuid;
 
 		DPROPERTY(EditorOnly)
 		FGuid FolderId;
