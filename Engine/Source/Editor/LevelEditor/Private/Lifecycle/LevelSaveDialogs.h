@@ -15,22 +15,20 @@ namespace Durin::LevelEditor
 		Cancel
 	};
 
-	// Owns the presentation state of the level dialogs. The toolkit owns the request.
-	class FLevelDialogPresenter
+	// Owns the presentation state of the level save dialogs. The toolkit owns the request.
+	class FLevelSaveDialogs
 	{
 	public:
 		using FResolve = std::function<bool(EUnsavedLevelDialogDecision)>;
 		using FSubmitPath = std::function<bool(const FPackagePath&)>;
 
-		auto OpenUnsaved(std::string InMessage) -> void;
-		auto OpenSaveAs() -> void;
+		auto PrepareUnsavedPrompt(std::string InMessage) -> void;
+		auto ResetSaveAsForm() -> void;
 		auto SetError(std::string InError) -> void { Error = std::move(InError); }
 		auto DrawUnsaved(bool bActive, const FResolve& Resolve) -> void;
 		auto DrawSaveAs(bool bActive, const FSubmitPath& Submit, const std::function<void()>& Cancel) -> void;
 
 	private:
-		bool bOpenUnsaved = false;
-		bool bOpenSaveAs = false;
 		std::string Message;
 		std::string Error;
 		std::array<char, 512> PathInput{};

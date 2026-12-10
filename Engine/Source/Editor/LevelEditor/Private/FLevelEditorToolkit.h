@@ -12,7 +12,7 @@
 #include "LevelEditorContentBrowserCallbacks.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Framework/TabManager.h"
-#include "Lifecycle/LevelDialogPresenter.h"
+#include "Lifecycle/LevelSaveDialogs.h"
 #include "Settings/EditorSettings.h"
 
 namespace Durin
@@ -99,14 +99,14 @@ namespace Durin::LevelEditor
 		friend class ::Durin::FLevelEditorModule;
 
 		enum class ELevelOperation { OpenLevel, CloseLevel, OpenProject, SaveAs };
-		enum class ELevelRequestPhase { ConfirmUnsaved, EnterSavePath };
+		enum class ELevelRequestPhase { Preparing, ConfirmUnsaved, EnterSavePath };
 		struct FPendingLevelRequest
 		{
 			ELevelOperation Operation;
 			FObjectKey SourceLevel;
 			std::string TargetPath;
 			std::vector<TWeakObjectPtr<DPackage>> OtherDirtyMaps;
-			ELevelRequestPhase Phase = ELevelRequestPhase::ConfirmUnsaved;
+			ELevelRequestPhase Phase = ELevelRequestPhase::Preparing;
 		};
 
 		auto InitializeContext() -> void;
@@ -129,10 +129,11 @@ namespace Durin::LevelEditor
 		auto CanEditCurrentLevel() const -> bool;
 		auto SaveCurrentLevel() -> bool;
 		auto CloseCurrentLevel() -> bool;
-		auto DrawLevelDialogs() -> void;
+		auto DrawSaveDialogs() -> void;
 		auto IsAwaiting(ELevelRequestPhase Phase) const -> bool;
 		auto BeginTransition(ELevelOperation Operation, std::string Path = {}) -> void;
-		auto ShowUnsavedLevelPrompt() -> void;
+		auto EnterUnsavedConfirmation() -> void;
+		auto EnterSaveAs() -> void;
 		auto GetOtherDirtyMaps(ELevelOperation Operation) const -> std::vector<TWeakObjectPtr<DPackage>>;
 		auto RefreshMapConfirmation() -> bool;
 		auto CancelStaleRequest() -> void;
@@ -150,7 +151,7 @@ namespace Durin::LevelEditor
 		FContentBrowserCallbacks ContentBrowserCallbacks;
 		std::function<void()> OpenProjectBrowser;
 		std::optional<FPendingLevelRequest> PendingLevelRequest;
-		FLevelDialogPresenter LevelDialogs;
+		FLevelSaveDialogs SaveDialogs;
 		std::unique_ptr<FEditorAssetMoveCoordinator> AssetMoveCoordinator;
 		std::unique_ptr<FSceneImportDialog> SceneImportDialog;
 		std::vector<std::unique_ptr<ILevelEditorPanel>> Panels;

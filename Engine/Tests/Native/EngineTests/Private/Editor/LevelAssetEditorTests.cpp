@@ -25,7 +25,7 @@
 #include "Toolkits/AssetEditorToolkit.h"
 #include "Toolkits/ToolkitManager.h"
 #include "FLevelEditorToolkit.h"
-#include "Lifecycle/LevelDialogPresenter.h"
+#include "Lifecycle/LevelSaveDialogs.h"
 #include "AssetDefinition/AssetDefinitionRegistry.h"
 #include "AssetDefinition/AssetDefinition.h"
 #include "NativeDObjectTestSupport.h"
@@ -716,7 +716,9 @@ namespace
 		using Decision = LevelEditor::EUnsavedLevelDialogDecision;
 		ASSERT_TRUE(Editors->OpenAssets({.AssetEditors = Editors, .Assets = OtherTargets}));
 		ASSERT_EQ(Host->GetEditorWorld(), World);
+		EXPECT_FALSE(Toolkit->PrepareForExit());
 		ASSERT_TRUE(LevelToolkit.ResolveUnsavedLevel(Decision::Cancel));
+		EXPECT_TRUE(Toolkit->PrepareForExit());
 		ASSERT_EQ(Host->GetEditorWorld(), World);
 		const auto PreviousGeneration = Host->GetSceneGeneration();
 		ASSERT_TRUE(Host->GetMainSceneViewport());

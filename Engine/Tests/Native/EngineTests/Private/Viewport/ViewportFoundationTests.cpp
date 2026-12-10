@@ -10,7 +10,7 @@
 #include "Asset/Load.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/StrongObjectPtr.h"
-#include "Lifecycle/LevelDialogPresenter.h"
+#include "Lifecycle/LevelSaveDialogs.h"
 #include "Math/Operations.h"
 #include "MonaImGui.h"
 #include "ThirdParty/ImGui/imgui_internal.h"
@@ -26,7 +26,7 @@
 #undef IsMinimized
 #endif
 
-TEST(FLevelDialogPresenterTests, FollowsTheRequestPhaseAcrossFrames)
+TEST(FLevelSaveDialogsTests, FollowsTheRequestPhaseAcrossFrames)
 {
 	using namespace Durin::LevelEditor;
 	const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(ImGui::CreateContext(), ImGui::DestroyContext);
@@ -36,24 +36,41 @@ TEST(FLevelDialogPresenterTests, FollowsTheRequestPhaseAcrossFrames)
 	IO.IniFilename = nullptr;
 	IO.Fonts->Build();
 
-	FLevelDialogPresenter Dialogs;
-	auto DrawFrame = [&](bool bAwaitingDecision, bool bAwaitingPath)
+	FLevelSaveDialogs Dialogs;
+	auto DrawFrame = [&](bool bAwaitingDecision, bool bAwaitingPath, bool bInterrupt = false, bool bFocusRoot = false)
 	{
 		ImGui::NewFrame();
 		ImGui::Begin("Level Editor");
+		if (bInterrupt) ImGui::OpenPopup("Exit Editor");
 		Dialogs.DrawUnsaved(bAwaitingDecision, [](EUnsavedLevelDialogDecision) { return false; });
 		Dialogs.DrawSaveAs(bAwaitingPath, [](const Durin::FPackagePath&) { return false; }, [] {});
-		EXPECT_EQ(ImGui::IsPopupOpen("Unsaved Level"), bAwaitingDecision);
-		EXPECT_EQ(ImGui::IsPopupOpen("Save Level As"), bAwaitingPath);
+		EXPECT_EQ(ImGui::IsPopupOpen("Unsaved Level"), bAwaitingDecision && !bInterrupt);
+		EXPECT_EQ(ImGui::IsPopupOpen("Save Level As"), bAwaitingPath && !bInterrupt);
+		if (ImGui::BeginPopupModal("Exit Editor"))
+		{
+			ImGui::CloseCurrentPopup();
+			ImGui::EndPopup();
+		}
 		ImGui::End();
+		if (bFocusRoot)
+		{
+			// Opening a level through the asset browser queues focus for its workspace root.
+			ImGui::SetNextWindowFocus();
+			ImGui::Begin("Workspace Root");
+			ImGui::End();
+			EXPECT_FALSE(ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId));
+		}
 		ImGui::EndFrame();
 	};
 
-	Dialogs.OpenUnsaved("Save changes before closing the current level?");
+	Dialogs.PrepareUnsavedPrompt("Save changes before closing the current level?");
+	DrawFrame(true, false, false, true);
 	DrawFrame(true, false);
+	DrawFrame(true, false, true);
 	DrawFrame(true, false);
-	Dialogs.OpenSaveAs();
+	Dialogs.ResetSaveAsForm();
 	DrawFrame(false, true);
+	DrawFrame(false, true, true);
 	DrawFrame(false, true);
 	DrawFrame(false, false);
 }

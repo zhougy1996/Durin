@@ -1,29 +1,26 @@
-#include "Lifecycle/LevelDialogPresenter.h"
+#include "Lifecycle/LevelSaveDialogs.h"
 
 #include "DObject/AssetPath.h"
 #include "MonaImGui.h"
 
 namespace Durin::LevelEditor
 {
-	auto FLevelDialogPresenter::OpenUnsaved(std::string InMessage) -> void
+	auto FLevelSaveDialogs::PrepareUnsavedPrompt(std::string InMessage) -> void
 	{
-		bOpenUnsaved = true;
-		bOpenSaveAs = false;
 		Message = std::move(InMessage);
 		Error.clear();
 	}
 
-	auto FLevelDialogPresenter::OpenSaveAs() -> void
+	auto FLevelSaveDialogs::ResetSaveAsForm() -> void
 	{
-		bOpenUnsaved = false;
-		bOpenSaveAs = true;
 		Error.clear();
 		PathInput.fill('\0');
 	}
 
-	auto FLevelDialogPresenter::DrawUnsaved(bool bActive, const FResolve& Resolve) -> void
+	auto FLevelSaveDialogs::DrawUnsaved(bool bActive, const FResolve& Resolve) -> void
 	{
-		if (std::exchange(bOpenUnsaved, false) && bActive) ImGui::OpenPopup("Unsaved Level");
+		if (bActive && !ImGui::IsPopupOpen("Unsaved Level"))
+			ImGui::OpenPopup("Unsaved Level", ImGuiPopupFlags_NoOpenOverExistingPopup);
 
 		if (!ImGui::BeginPopupModal(
 			"Unsaved Level",
@@ -50,9 +47,10 @@ namespace Durin::LevelEditor
 		ImGui::EndPopup();
 	}
 
-	auto FLevelDialogPresenter::DrawSaveAs(bool bActive, const FSubmitPath& Submit, const std::function<void()>& Cancel) -> void
+	auto FLevelSaveDialogs::DrawSaveAs(bool bActive, const FSubmitPath& Submit, const std::function<void()>& Cancel) -> void
 	{
-		if (std::exchange(bOpenSaveAs, false) && bActive) ImGui::OpenPopup("Save Level As");
+		if (bActive && !ImGui::IsPopupOpen("Save Level As"))
+			ImGui::OpenPopup("Save Level As", ImGuiPopupFlags_NoOpenOverExistingPopup);
 		if (!ImGui::BeginPopupModal("Save Level As", nullptr,
 			ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) return;
 		if (!bActive)

@@ -74,12 +74,12 @@ namespace Durin::LevelEditor
 			CompletePendingTransition();
 			return;
 		}
-		ShowUnsavedLevelPrompt();
+		EnterUnsavedConfirmation();
 	}
 
-	auto FLevelEditorToolkit::ShowUnsavedLevelPrompt() -> void
+	auto FLevelEditorToolkit::EnterUnsavedConfirmation() -> void
 	{
-		const auto& Request = *PendingLevelRequest;
+		auto& Request = *PendingLevelRequest;
 		std::string Message;
 		if (Request.Operation == ELevelOperation::OpenLevel) Message = "Save changes before opening " + Request.TargetPath + "?";
 		else if (Request.Operation == ELevelOperation::CloseLevel) Message = "Save changes before closing the current level?";
@@ -90,7 +90,14 @@ namespace Durin::LevelEditor
 			Message += Current ? "\n" + Current->GetPackage()->GetPackagePath() : "\nUntitled";
 		}
 		for (const auto& Map : Request.OtherDirtyMaps) Message += "\n" + Map.Get()->GetPackagePath();
-		LevelDialogs.OpenUnsaved(std::move(Message));
+		SaveDialogs.PrepareUnsavedPrompt(std::move(Message));
+		Request.Phase = ELevelRequestPhase::ConfirmUnsaved;
+	}
+
+	auto FLevelEditorToolkit::EnterSaveAs() -> void
+	{
+		SaveDialogs.ResetSaveAsForm();
+		PendingLevelRequest->Phase = ELevelRequestPhase::EnterSavePath;
 	}
 
 	auto FLevelEditorToolkit::GetOtherDirtyMaps(ELevelOperation Operation) const -> std::vector<TWeakObjectPtr<DPackage>>
@@ -114,8 +121,7 @@ namespace Durin::LevelEditor
 		if (bNeedsConfirmation)
 		{
 			Request.SourceLevel = FObjectKey(GetEditorLevel());
-			Request.Phase = ELevelRequestPhase::ConfirmUnsaved;
-			ShowUnsavedLevelPrompt();
+			EnterUnsavedConfirmation();
 		}
 		return bNeedsConfirmation;
 	}
@@ -138,20 +144,20 @@ namespace Durin::LevelEditor
 	{
 		if (!IsEditorOpen() || PendingLevelRequest || !CanEditCurrentLevel()) return EAssetCommandResult::Unhandled;
 		PendingLevelRequest = FPendingLevelRequest{.Operation = ELevelOperation::SaveAs,
-			.SourceLevel = FObjectKey(GetEditorLevel()), .Phase = ELevelRequestPhase::EnterSavePath};
-		LevelDialogs.OpenSaveAs();
+			.SourceLevel = FObjectKey(GetEditorLevel())};
+		EnterSaveAs();
 		return EAssetCommandResult::Handled;
 	}
 
-	auto FLevelEditorToolkit::DrawLevelDialogs() -> void
+	auto FLevelEditorToolkit::DrawSaveDialogs() -> void
 	{
-		LevelDialogs.DrawUnsaved(IsAwaiting(ELevelRequestPhase::ConfirmUnsaved),
+		SaveDialogs.DrawUnsaved(IsAwaiting(ELevelRequestPhase::ConfirmUnsaved),
 			[this](EUnsavedLevelDialogDecision Decision) {
 				ResolveUnsavedLevel(Decision);
 				return !IsAwaiting(ELevelRequestPhase::ConfirmUnsaved);
 			});
 
-		LevelDialogs.DrawSaveAs(IsAwaiting(ELevelRequestPhase::EnterSavePath),
+		SaveDialogs.DrawSaveAs(IsAwaiting(ELevelRequestPhase::EnterSavePath),
 			[this](const FPackagePath& Path) {
 				SubmitSavePath(Path);
 				return !IsAwaiting(ELevelRequestPhase::EnterSavePath);
@@ -181,7 +187,7 @@ namespace Durin::LevelEditor
 				auto* Package = Map.Get();
 				if (Package && !DEditorLoadingAndSavingUtils::SavePackages(std::array{Package}, true))
 				{
-					LevelDialogs.SetError("Could not save " + Package->GetPackagePath() + ". Retry or cancel.");
+					SaveDialogs.SetError("Could not save " + Package->GetPackagePath() + ". Retry or cancel.");
 					return false;
 				}
 			}
@@ -189,13 +195,12 @@ namespace Durin::LevelEditor
 			{
 				if (!GetCurrentLevelAsset())
 				{
-					Request.Phase = ELevelRequestPhase::EnterSavePath;
-					LevelDialogs.OpenSaveAs();
+					EnterSaveAs();
 					return true;
 				}
 				if (!SaveCurrentLevel())
 				{
-					LevelDialogs.SetError("The current level could not be saved. Retry or cancel.");
+					SaveDialogs.SetError("The current level could not be saved. Retry or cancel.");
 					return false;
 				}
 			}
@@ -213,13 +218,13 @@ namespace Durin::LevelEditor
 		}
 		if (!CanEditCurrentLevel())
 		{
-			LevelDialogs.SetError("Saving the level requires an idle editor with no unfinished edit or recovery.");
+			SaveDialogs.SetError("Saving the level requires an idle editor with no unfinished edit or recovery.");
 			return false;
 		}
 		std::string Error;
 		if (!EditorOwner.Get()->SaveMapAs(Path, Error))
 		{
-			LevelDialogs.SetError(Error.empty() ? "The current level could not be saved." : std::move(Error));
+			SaveDialogs.SetError(Error.empty() ? "The current level could not be saved." : std::move(Error));
 			return false;
 		}
 		if (RefreshMapConfirmation()) return true;

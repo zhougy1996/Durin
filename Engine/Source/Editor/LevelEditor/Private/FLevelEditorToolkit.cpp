@@ -393,8 +393,6 @@ namespace Durin::LevelEditor
 	auto FLevelEditorToolkit::OnDrawToolkit(bool bActive) -> bool
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("LevelEditor.DrawToolkit");
-		if (!Context) return false;
-		DrawLevelDialogs();
 		if (!IsEditorOpen() || !Context) return false;
 		bWasActive = bActive;
 		const ImGuiID DockSpaceId = TabLayout::MakeDockSpaceId(Workspace::Type, Workspace::LayoutVersion);
@@ -413,6 +411,8 @@ namespace Durin::LevelEditor
 		if (!RootWindowState.bVisible)
 		{
 			RootWindow.End();
+			DrawSaveDialogs();
+			if (!IsEditorOpen() || !Context) return false;
 			if (RootWindowState.bCloseRequested)
 				RequestCloseWindow(EAssetEditorCloseReason::AssetEditorHostClosed);
 			return RootWindowState.bActivated;
@@ -459,6 +459,8 @@ namespace Durin::LevelEditor
 			Panel->Draw(*Context);
 		}
 		if (SceneViewportPanel) SceneViewportPanel->FinalizeViewportFrame(*Context);
+		// Apply queued workspace and viewport focus before presenting a transition modal.
+		DrawSaveDialogs();
 		return RootWindowState.bFocused || RootWindowState.bActivated;
 	}
 
