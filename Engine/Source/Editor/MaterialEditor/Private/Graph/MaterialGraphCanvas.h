@@ -99,11 +99,12 @@ namespace Durin::MaterialEditor
 		struct FVisualNode
 		{
 			const FMaterialGraphNodeView* View = nullptr;
-			ImVec2 Position{};
-			ImVec2 Size{};
+			ImVec2 GraphPosition{};
+			ImVec2 GraphSize{};
 			bool bCanExpand = false;
 			std::vector<size_t> InputOrdinals;
 			std::vector<size_t> OutputOrdinals;
+			// Screen geometry is projected from the graph geometry for drawing and hit testing.
 			ImVec2 Minimum{};
 			ImVec2 Maximum{};
 			ImVec2 OutputPin{};
@@ -137,11 +138,13 @@ namespace Durin::MaterialEditor
 			bool bPinExpansion = false;
 		};
 
-		auto HandleViewportInput(const ImVec2& Minimum, const ImVec2& Mouse, bool bHovered) -> void;
+		auto GraphToScreen(const ImVec2& GraphPosition, const ImVec2& CanvasMinimum) const -> ImVec2;
+		auto ScreenToGraph(const ImVec2& ScreenPosition, const ImVec2& CanvasMinimum) const -> ImVec2;
+		auto HandleViewportInput(const ImVec2& CanvasMinimum, const ImVec2& Mouse, bool bHovered) -> void;
 		auto HitTest(const FVisualGraph& VisualGraph, const ImVec2& Minimum,
 			const ImVec2& Maximum, const ImVec2& Mouse) const -> FPointerHit;
 		auto HandlePointerInput(DObject& Owner, DTransactor& Transactions,
-			const FVisualGraph& VisualGraph,
+			const FVisualGraph& VisualGraph, const FPointerHit& Hit,
 			const ImVec2& Minimum, const ImVec2& Maximum, const ImVec2& Size,
 			const ImVec2& Mouse, bool bPointerAvailable) -> void;
 		struct FTexturePreviewState;
@@ -202,7 +205,8 @@ namespace Durin::MaterialEditor
 			FNodeCreationMenuInteraction,
 			FContextMenuInteraction>;
 
-		auto PrepareVisualGraph(const ImVec2& CanvasMinimum) -> const FVisualGraph&;
+		auto UpdateGraphGeometry() -> FVisualGraph&;
+		auto ProjectGraphGeometry(FVisualGraph& Graph, const ImVec2& CanvasMinimum) const -> void;
 		enum class EFrameScope { All, Selection };
 		auto GetSelectedProgramNodes() const -> std::vector<FGuid>;
 		auto FrameNodes(const ImVec2& CanvasSize, EFrameScope Scope) -> void;

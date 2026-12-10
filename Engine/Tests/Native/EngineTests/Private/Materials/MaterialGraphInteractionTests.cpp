@@ -296,7 +296,16 @@ namespace Durin::MaterialEditor
 		{ Canvas.ToggleNodePins(NodeId); }
 		static auto Visuals(FMaterialGraphCanvas& Canvas) -> const FMaterialGraphCanvas::FVisualGraph&
 		{
-			return Canvas.PrepareVisualGraph({});
+			return Canvas.UpdateGraphGeometry();
+		}
+		static auto ProjectVisuals(FMaterialGraphCanvas& Canvas, const ImVec2& CanvasMinimum) -> void
+		{
+			Canvas.ProjectGraphGeometry(Canvas.UpdateGraphGeometry(), CanvasMinimum);
+		}
+		static auto ScreenToGraph(const FMaterialGraphCanvas& Canvas,
+			const ImVec2& ScreenPosition, const ImVec2& CanvasMinimum) -> ImVec2
+		{
+			return Canvas.ScreenToGraph(ScreenPosition, CanvasMinimum);
 		}
 		static auto CanTogglePins(FMaterialGraphCanvas& Canvas, const FGuid& NodeId) -> bool
 		{
@@ -309,8 +318,8 @@ namespace Durin::MaterialEditor
 			for (const auto& Visual : Visuals(Canvas).Nodes)
 			{
 				auto& Node = Snapshot.Nodes.emplace_back(*Visual.View);
-				Node.Presentation.X = static_cast<int32>(Visual.Position.x);
-				Node.Presentation.Y = static_cast<int32>(Visual.Position.y);
+				Node.Presentation.X = static_cast<int32>(Visual.GraphPosition.x);
+				Node.Presentation.Y = static_cast<int32>(Visual.GraphPosition.y);
 				Node.Inputs.clear();
 				Node.Outputs.clear();
 				for (auto I : Visual.InputOrdinals) Node.Inputs.push_back(Visual.View->Inputs[I]);
@@ -1204,14 +1213,25 @@ TEST(FMaterialGraphInteractionTests, CanvasFramesExplicitScopeWithMaterialOutput
 	FMaterialGraphCanvas Canvas{*Graph};
 	const auto& Node = Graph->FindNode(*Created)->GetView();
 	const auto& Output = Graph->GetRootNode()->GetView();
+	const ImVec2 CanvasMinimum{120.0f, 64.0f};
+	const auto& Visuals = FMaterialGraphCanvasTestAccess::Visuals(Canvas);
+	const auto& VisualOutput = Visuals.Nodes[Visuals.Indices.at(Output.Node.Id)];
+	FMaterialGraphCanvasTestAccess::ProjectVisuals(Canvas, CanvasMinimum);
+	const auto BeforeFrame = VisualOutput.Minimum;
 	const auto ExpectCenter = [&](float X, float Y) {
-		const auto [Zoom, Pan] = Canvas.GetViewport();
-		EXPECT_NEAR((500.f - Pan.x) / Zoom, X, .001f);
-		EXPECT_NEAR((300.f - Pan.y) / Zoom, Y, .001f);
+		const ImVec2 ScreenCenter{CanvasMinimum.x + 500.0f, CanvasMinimum.y + 300.0f};
+		const auto Center = FMaterialGraphCanvasTestAccess::ScreenToGraph(Canvas, ScreenCenter, CanvasMinimum);
+		EXPECT_NEAR(Center.x, X, .001f);
+		EXPECT_NEAR(Center.y, Y, .001f);
 	};
 	FMaterialGraphCanvasTestAccess::Select(Canvas, {EMaterialGraphEndpoint::MaterialRoot});
 	FMaterialGraphCanvasTestAccess::Frame(Canvas, false);
 	ExpectCenter(800.f + GraphNodeWidth(Output) * .5f, 100.f + GraphNodeHeight(Output) * .5f);
+	EXPECT_FLOAT_EQ(VisualOutput.Minimum.x, BeforeFrame.x);
+	EXPECT_FLOAT_EQ(VisualOutput.Minimum.y, BeforeFrame.y);
+	FMaterialGraphCanvasTestAccess::ProjectVisuals(Canvas, CanvasMinimum);
+	EXPECT_NEAR((VisualOutput.Minimum.x + VisualOutput.Maximum.x) * .5f, CanvasMinimum.x + 500.0f, .001f);
+	EXPECT_NEAR((VisualOutput.Minimum.y + VisualOutput.Maximum.y) * .5f, CanvasMinimum.y + 300.0f, .001f);
 	EXPECT_EQ(FMaterialGraphCanvasTestAccess::ProgramSelection(Canvas), std::vector<FGuid>{Output.Node.Id});
 	const auto Selection = Canvas.GetSelection();
 	FMaterialGraphCanvasTestAccess::Frame(Canvas, true);
@@ -1313,8 +1333,8 @@ TEST(FMaterialGraphInteractionTests, CanvasPositionRefreshPreservesTopologyStora
 		EXPECT_FALSE(FMaterialGraphCanvasTestAccess::TopologyStale(Canvas));
 		FMaterialGraphCanvasTestAccess::PrepareVisuals(Canvas);
 		EXPECT_EQ(Visuals.Nodes.data(), Nodes);
-		EXPECT_EQ(Visuals.Nodes[Visuals.Indices.at(Presentation.Nodes.front().NodeId)].Position.x, Presentation.Nodes.front().X);
-		EXPECT_EQ(Visuals.Nodes[Visuals.Indices.at(EditorGraph->GetRootNode()->GetView().Node.Id)].Position.y, Material->GetRootPosition().second);
+		EXPECT_EQ(Visuals.Nodes[Visuals.Indices.at(Presentation.Nodes.front().NodeId)].GraphPosition.x, Presentation.Nodes.front().X);
+		EXPECT_EQ(Visuals.Nodes[Visuals.Indices.at(EditorGraph->GetRootNode()->GetView().Node.Id)].GraphPosition.y, Material->GetRootPosition().second);
 		EXPECT_EQ(ParameterView->Outputs.data(), Pins);
 	}
 	ASSERT_TRUE(MaterialEditing::RenameParameter(*Material, Definition.Id, FName("RenamedCanvasParameter"), false));

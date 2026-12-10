@@ -373,7 +373,7 @@ namespace Durin::MaterialEditor
 			&& Node.GetOutputPin(static_cast<int32>(Ordinal))->LinkedTo.empty();
 	}
 
-	auto FMaterialGraphCanvas::PrepareVisualGraph(const ImVec2& CanvasMinimum) -> const FVisualGraph&
+	auto FMaterialGraphCanvas::UpdateGraphGeometry() -> FVisualGraph&
 	{
 		if (const auto* Moving = std::get_if<FMovingInteraction>(&Interaction);
 			Moving && Moving->SemanticRevision != GraphSemanticRevision(*EditorGraph->GetMaterialOrFunction())) ResetInteraction();
@@ -405,7 +405,7 @@ namespace Durin::MaterialEditor
 				}
 				Visual.InputPins.resize(Visual.InputOrdinals.size());
 				Visual.OutputPins.resize(Visual.OutputOrdinals.size());
-				Visual.Size = {GraphNodeWidth(Node), GraphNodeHeight(Node, Visual.InputPins.size(), Visual.OutputPins.size())
+				Visual.GraphSize = {GraphNodeWidth(Node), GraphNodeHeight(Node, Visual.InputPins.size(), Visual.OutputPins.size())
 					+ (Visual.bCanExpand ? PinExpansionHeight : 0.f)};
 				Result.Indices.emplace(Node.Node.Id, Result.Nodes.size());
 				Result.Nodes.push_back(std::move(Visual));
@@ -413,16 +413,21 @@ namespace Durin::MaterialEditor
 			bVisualGraphTopologyStale = false;
 		}
 		for (auto& Visual : Result.Nodes)
-			Visual.Position = {static_cast<float>(Visual.View->Presentation.X), static_cast<float>(Visual.View->Presentation.Y)};
+			Visual.GraphPosition = {static_cast<float>(Visual.View->Presentation.X), static_cast<float>(Visual.View->Presentation.Y)};
 		if (const auto* Moving = std::get_if<FMovingInteraction>(&Interaction))
 			for (const auto& Position : Moving->Draft)
 				if (const auto* Node = EditorGraph->ResolveNode(Position.Node))
-					Result.Nodes[Result.Indices.at(Node->GetView().Node.Id)].Position = {static_cast<float>(Position.X), static_cast<float>(Position.Y)};
-		for (auto& Visual : Result.Nodes)
+					Result.Nodes[Result.Indices.at(Node->GetView().Node.Id)].GraphPosition = {static_cast<float>(Position.X), static_cast<float>(Position.Y)};
+		return Result;
+	}
+
+	auto FMaterialGraphCanvas::ProjectGraphGeometry(FVisualGraph& Graph, const ImVec2& CanvasMinimum) const -> void
+	{
+		for (auto& Visual : Graph.Nodes)
 		{
 			const auto& Node = *Visual.View;
-			Visual.Minimum = Add(CanvasMinimum, Add(Pan, Multiply(Visual.Position, Zoom)));
-			Visual.Maximum = Add(Visual.Minimum, Multiply(Visual.Size, Zoom));
+			Visual.Minimum = GraphToScreen(Visual.GraphPosition, CanvasMinimum);
+			Visual.Maximum = Add(Visual.Minimum, Multiply(Visual.GraphSize, Zoom));
 			Visual.OutputPin = {
 				Visual.Maximum.x,
 				Visual.Minimum.y + GraphNodePinOffset(Node) * Zoom};
@@ -434,7 +439,6 @@ namespace Durin::MaterialEditor
 					Visual.Minimum.x,
 					Visual.OutputPin.y + PinSpacing * Index};
 		}
-		return Result;
 	}
 
 	auto FMaterialGraphCanvas::GetSelectedProgramNodes() const -> std::vector<FGuid>
@@ -452,23 +456,23 @@ namespace Durin::MaterialEditor
 		bool bFound = false;
 		ImVec2 Minimum{};
 		ImVec2 Maximum{};
-		for (const auto& Visual : PrepareVisualGraph({}).Nodes)
+		for (const auto& Visual : UpdateGraphGeometry().Nodes)
 		{
 			if (Scope == EFrameScope::Selection
 				&& !SelectedNodes.contains(SelectionKey(Visual.View->Node.Id))) continue;
-			const auto Position = Visual.Position;
+			const auto Position = Visual.GraphPosition;
 			if (!bFound)
 			{
 				Minimum = Position;
-				Maximum = Add(Position, Visual.Size);
+				Maximum = Add(Position, Visual.GraphSize);
 				bFound = true;
 			}
 			else
 			{
 				Minimum.x = std::min(Minimum.x, Position.x);
 				Minimum.y = std::min(Minimum.y, Position.y);
-				Maximum.x = std::max(Maximum.x, Position.x + Visual.Size.x);
-				Maximum.y = std::max(Maximum.y, Position.y + Visual.Size.y);
+				Maximum.x = std::max(Maximum.x, Position.x + Visual.GraphSize.x);
+				Maximum.y = std::max(Maximum.y, Position.y + Visual.GraphSize.y);
 			}
 		}
 		if (!bFound) return;
@@ -544,9 +548,7 @@ namespace Durin::MaterialEditor
 		}
 		if (IO.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V) && GraphClipboard)
 		{
-			const ImVec2 GraphPosition = Multiply(
-				Subtract(Subtract(Mouse, CanvasMinimum), Pan), 1.0f / Zoom);
-			PasteNodes(GraphPosition);
+			PasteNodes(ScreenToGraph(Mouse, CanvasMinimum));
 		}
 		if (ImGui::IsKeyPressed(ImGuiKey_Delete) && !SelectedNodes.empty())
 		{
@@ -839,14 +841,25 @@ namespace Durin::MaterialEditor
 		return {};
 	}
 
-	auto FMaterialGraphCanvas::HandleViewportInput(const ImVec2& Minimum,
+	auto FMaterialGraphCanvas::GraphToScreen(const ImVec2& GraphPosition, const ImVec2& CanvasMinimum) const -> ImVec2
+	{
+		return Add(CanvasMinimum, Add(Pan, Multiply(GraphPosition, Zoom)));
+	}
+
+	auto FMaterialGraphCanvas::ScreenToGraph(const ImVec2& ScreenPosition, const ImVec2& CanvasMinimum) const -> ImVec2
+	{
+		const auto Offset = Subtract(Subtract(ScreenPosition, CanvasMinimum), Pan);
+		return {Offset.x / Zoom, Offset.y / Zoom};
+	}
+
+	auto FMaterialGraphCanvas::HandleViewportInput(const ImVec2& CanvasMinimum,
 		const ImVec2& Mouse, bool bHovered) -> void
 	{
 		if (bHovered && !ImGui::IsAnyItemActive() && ImGui::GetIO().MouseWheel != 0.0f)
 		{
-			const auto Anchor = Multiply(Subtract(Subtract(Mouse, Minimum), Pan), 1.0f / Zoom);
+			const auto Anchor = ScreenToGraph(Mouse, CanvasMinimum);
 			Zoom = std::clamp(Zoom * (ImGui::GetIO().MouseWheel > 0 ? 1.12f : 0.89f), 0.25f, 2.0f);
-			Pan = Subtract(Subtract(Mouse, Minimum), Multiply(Anchor, Zoom));
+			Pan = Subtract(Subtract(Mouse, CanvasMinimum), Multiply(Anchor, Zoom));
 		}
 		if (bHovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle))
 			Pan = Add(Pan, ImGui::GetIO().MouseDelta);
@@ -854,11 +867,10 @@ namespace Durin::MaterialEditor
 	}
 
 	auto FMaterialGraphCanvas::HandlePointerInput(DObject& Owner, DTransactor& Transactions,
-		const FVisualGraph& VisualGraph,
+		const FVisualGraph& VisualGraph, const FPointerHit& Hit,
 		const ImVec2& CanvasMinimum, const ImVec2& CanvasMaximum, const ImVec2& CanvasSize,
 		const ImVec2& Mouse, bool bPointerAvailable) -> void
 	{
-		const auto Hit = HitTest(VisualGraph, CanvasMinimum, CanvasMaximum, Mouse);
 		if (Hit.bPinExpansion && bPointerAvailable
 			&& std::holds_alternative<FIdleInteraction>(Interaction)
 			&& ImGui::IsMouseClicked(ImGuiMouseButton_Left))
@@ -876,7 +888,7 @@ namespace Durin::MaterialEditor
 				if (std::ranges::contains(Data.AssetPath, '\0')
 					&& FTopLevelAssetPath::TryCreate(Data.AssetPath.data(), Path))
 				{
-					const auto Position = Multiply(Subtract(Subtract(Mouse, CanvasMinimum), Pan), 1.0f / Zoom);
+					const auto Position = ScreenToGraph(Mouse, CanvasMinimum);
 					const auto Created = MakeFunctionCreationAction(Path.ToString()).PerformAction(*EditorGraph,
 						static_cast<int32>(std::round(Position.x)), static_cast<int32>(std::round(Position.y)));
 					if (Created)
@@ -920,8 +932,7 @@ namespace Durin::MaterialEditor
 			&& !ImGui::IsMouseDown(ImGuiMouseButton_Right)
 			&& ImGui::IsMouseClicked(ImGuiMouseButton_Left))
 		{
-			bCreationShortcutHandled = HandleCreationShortcut(
-				Multiply(Subtract(Subtract(Mouse, CanvasMinimum), Pan), 1.0f / Zoom));
+			bCreationShortcutHandled = HandleCreationShortcut(ScreenToGraph(Mouse, CanvasMinimum));
 		}
 		if (bVisualGraphTopologyStale) return;
 		const bool bOpenCreationMenuByDoubleClick = bCanvasPointerInteractionAvailable
@@ -931,9 +942,7 @@ namespace Durin::MaterialEditor
 			&& !HoveredNode && !HoveredOutput && !HoveredInputNode;
 		if (bOpenCreationMenuByDoubleClick)
 		{
-			Interaction = FNodeCreationMenuInteraction{
-				.GraphPosition = Multiply(
-					Subtract(Subtract(Mouse, CanvasMinimum), Pan), 1.0f / Zoom)};
+			Interaction = FNodeCreationMenuInteraction{.GraphPosition = ScreenToGraph(Mouse, CanvasMinimum)};
 		}
 		if (bCanvasKeyboardInteractionAvailable && ImGui::IsKeyPressed(ImGuiKey_Escape))
 		{
@@ -1072,7 +1081,7 @@ namespace Durin::MaterialEditor
 						EditorGraph->GetSchema().TryCreateConnection(HoveredInputPin, Source, ImGui::GetIO().KeyShift);
 					else if (bCanvasPointerInteractionAvailable && !HoveredNode && !HoveredOutput)
 						Interaction = FNodeCreationMenuInteraction{.Source = Handle,
-							.GraphPosition = Multiply(Subtract(Subtract(Mouse, CanvasMinimum), Pan), 1.0f / Zoom)};
+							.GraphPosition = ScreenToGraph(Mouse, CanvasMinimum)};
 				}
 			}
 		}
@@ -1109,9 +1118,7 @@ namespace Durin::MaterialEditor
 		{
 			if (!HoveredNode && !HoveredInputNode)
 			{
-				Interaction = FNodeCreationMenuInteraction{
-					.GraphPosition = Multiply(
-						Subtract(Subtract(Mouse, CanvasMinimum), Pan), 1.0f / Zoom)};
+				Interaction = FNodeCreationMenuInteraction{.GraphPosition = ScreenToGraph(Mouse, CanvasMinimum)};
 			}
 			else
 			{
@@ -1127,9 +1134,7 @@ namespace Durin::MaterialEditor
 		if (bCanvasKeyboardInteractionAvailable && std::holds_alternative<FIdleInteraction>(Interaction)
 			&& ImGui::IsKeyPressed(ImGuiKey_Space))
 		{
-			Interaction = FNodeCreationMenuInteraction{
-				.GraphPosition = Multiply(
-					Subtract(Subtract(Mouse, CanvasMinimum), Pan), 1.0f / Zoom)};
+			Interaction = FNodeCreationMenuInteraction{.GraphPosition = ScreenToGraph(Mouse, CanvasMinimum)};
 		}
 	}
 
@@ -1199,7 +1204,8 @@ namespace Durin::MaterialEditor
 						Add(CanvasMinimum, {CanvasSize.x, Y}), IM_COL32(48, 52, 60, 45));
 			}
 
-			const FVisualGraph& VisualGraph = PrepareVisualGraph(CanvasMinimum);
+			auto& VisualGraph = UpdateGraphGeometry();
+			ProjectGraphGeometry(VisualGraph, CanvasMinimum);
 			const std::vector<FVisualNode>& VisualNodes = VisualGraph.Nodes;
 			const std::unordered_map<FGuid, size_t>& VisualIndices =
 				VisualGraph.Indices;
@@ -1381,7 +1387,7 @@ namespace Durin::MaterialEditor
 				&& ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)
 				&& !HoveredNode->View->FunctionPath.empty())
 				OpenFunction(HoveredNode->View->FunctionPath);
-			if (!bVisualGraphTopologyStale) HandlePointerInput(Owner, Transactions, VisualGraph, CanvasMinimum,
+			if (!bVisualGraphTopologyStale) HandlePointerInput(Owner, Transactions, VisualGraph, Hit, CanvasMinimum,
 				CanvasMaximum, CanvasSize, Mouse, bHovered);
 			if (bFrameAllRequested)
 				FrameNodes(CanvasSize, EFrameScope::All);

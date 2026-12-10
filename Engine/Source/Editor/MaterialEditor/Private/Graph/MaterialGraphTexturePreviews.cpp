@@ -114,9 +114,9 @@ namespace Durin::MaterialEditor
 							Expression->DefaultValue.TextureFallback = EMaterialTextureFallback::FlatRGNormal;
 						const auto Id = Expression->Id;
 						Candidate.Expressions.emplace_back(Expression.Get());
-						const auto Mouse = ImGui::GetMousePos();
-						GraphEditInternals::SetNodeLayout(*Expression, static_cast<int32>((Mouse.x - CanvasMinimum.x - Pan.x) / Zoom),
-							static_cast<int32>((Mouse.y - CanvasMinimum.y - Pan.y) / Zoom));
+						const auto Position = ScreenToGraph(ImGui::GetMousePos(), CanvasMinimum);
+						GraphEditInternals::SetNodeLayout(*Expression,
+							static_cast<int32>(Position.x), static_cast<int32>(Position.y));
 						const auto Result = GraphEditInternals::CommitGraphEdit(Material, true, "Add Texture Sample Parameter", Candidate);
 						if (CheckCommand(Result)) SelectedNodes = {Id};
 					}
