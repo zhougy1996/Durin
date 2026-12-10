@@ -8,6 +8,7 @@
 #include "Panels/LevelEditorPanel.h"
 #include "Panels/WorldOutlinerHierarchyModel.h"
 #include "Panels/WorldOutlinerRangeSelection.h"
+#include "Panels/WorldOutlinerRowSelection.h"
 #include "Widgets/EditorRenameDialog.h"
 
 namespace Durin
@@ -43,11 +44,17 @@ namespace Durin::LevelEditor
 		auto HasSelectedAncestor(const std::vector<TObjectPtr<AActor>>& Actors, AActor* Candidate) const -> bool;
 		auto BeginActorRename(AActor* Actor) -> void;
 		auto BeginLevelRename(std::string_view LevelName) -> void;
-		auto DrawActorNode(FLevelEditorContext& Context, uint32 NodeIndex, std::string_view Filter, bool bRestoreExpansion, bool& bRequestDelete) -> void;
+		auto RecordExpansionToggle(const FWorldOutlinerHierarchyModel::FKey& Key, bool bExpanded) -> void;
+		auto DrawHierarchyNode(FLevelEditorContext& Context, uint32 NodeIndex, bool& bRequestDelete) -> void;
+		auto DrawFolderNode(FLevelEditorContext& Context, const FWorldOutlinerHierarchyModel::FNode& Node,
+			FGuid FolderId, bool& bRequestDelete) -> void;
+		auto CreateFolder(FLevelEditorContext& Context, FGuid ParentId, bool bMoveSelection) -> void;
+		auto DeleteFolder(FLevelEditorContext& Context, FGuid FolderId) -> void;
+		auto BeginFolderRename(FGuid FolderId, std::string_view Name) -> void;
 		auto DrawActorContextMenu(FLevelEditorContext& Context, AActor* Actor, bool bPrimaryCamera, bool& bRequestDelete) -> void;
 		auto DrawActorDragDrop(FLevelEditorContext& Context, AActor* Actor) -> void;
-		auto DrawLevelNode(FLevelEditorContext& Context, std::string_view LevelName, std::string_view Filter, bool bRestoreExpansion, bool& bRequestDelete) -> void;
-		auto DrawLevelDragDrop(FLevelEditorContext& Context) -> void;
+		auto DrawLevelNode(FLevelEditorContext& Context, std::string_view LevelName, bool& bRequestDelete) -> void;
+		auto DrawFolderDropTarget(FLevelEditorContext& Context, FGuid FolderId) -> void;
 		auto DrawShortcuts(FLevelEditorContext& Context, std::string_view LevelName, bool& bRequestDelete) -> void;
 		auto DrawRenameDialog(FLevelEditorContext& Context, std::string_view LevelName) -> void;
 		auto DrawDeletePopup(FLevelEditorContext& Context) -> void;
@@ -61,18 +68,15 @@ namespace Durin::LevelEditor
 		std::vector<TObjectPtr<AActor>> PendingDeleteActors;
 		std::vector<AActor*> VisibleActors;
 		std::vector<AActor*> LastVisibleActors;
-		std::unordered_map<AActor*, bool> ExpandedActors;
+		FGuid RenamingFolder;
 		FWorldOutlinerHierarchyModel HierarchyModel;
 		FWorldOutlinerRangeSelection RangeSelection;
+		FWorldOutlinerRowSelection RowSelection;
 		std::function<std::string(std::string_view)> RenameLevel;
 		std::function<void(const AActor*)> FocusActor;
 		FDelegateHandle HierarchyChangedHandle;
 		bool bHierarchyDirty = true;
-		bool bWasSearching = false;
-		bool bLevelSelected = false;
-		bool bRenamingLevel = false;
 		EAttachmentTransformRule AttachmentRule = EAttachmentTransformRule::KeepWorld;
 		EDetachmentTransformRule DetachmentRule = EDetachmentTransformRule::KeepWorld;
-		int ExpandRequest = 0;
 	};
 } // namespace Durin::LevelEditor

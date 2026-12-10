@@ -87,6 +87,13 @@ namespace Durin
 			EAttachmentTransformRule Rule, const FActorEditContext& Context) -> bool;
 		DURINED_API auto DetachActors(DLevel& Level, std::span<AActor* const> Actors,
 			EDetachmentTransformRule Rule, const FActorEditContext& Context) -> bool;
+		DURINED_API auto CreateActorFolder(DLevel& Level, FGuid ParentId, std::span<AActor* const> Actors,
+			const FActorEditContext& Context) -> FGuid;
+		DURINED_API auto RenameActorFolder(DLevel& Level, FGuid FolderId, std::string_view Name, const FActorEditContext& Context) -> bool;
+		DURINED_API auto MoveActorFolder(DLevel& Level, FGuid FolderId, FGuid ParentId, const FActorEditContext& Context) -> bool;
+		DURINED_API auto DeleteActorFolder(DLevel& Level, FGuid FolderId, const FActorEditContext& Context) -> bool;
+		DURINED_API auto MoveActorsToFolder(DLevel& Level, std::span<AActor* const> Actors, FGuid FolderId,
+			EDetachmentTransformRule Rule, const FActorEditContext& Context) -> bool;
 		DURINED_API auto AddComponent(AActor& Owner, DClass* Class, DSceneComponent* Parent, const FActorEditContext& Context) -> DActorComponent*;
 		DURINED_API auto DuplicateComponent(AActor& Owner, DActorComponent* Source, const FActorEditContext& Context) -> DActorComponent*;
 		DURINED_API auto DeleteComponent(AActor& Owner, DActorComponent* Component, const FActorEditContext& Context) -> bool;
@@ -99,6 +106,9 @@ namespace Durin
 			const std::string& Label, std::string* OutError) -> AActor*;
 		auto ScriptEditContext(DLevel* Level) const -> std::optional<FActorEditContext>;
 		auto ValidateEditTarget(const FActorEditContext& Context, DLevel* Level, AActor* Owner, std::string* OutError = nullptr) const -> bool;
+		auto ApplyActorFolderMove(DLevel& Level, std::span<AActor* const> Actors, FGuid FolderId,
+			std::optional<EDetachmentTransformRule> DetachmentRule) -> bool;
+		static auto SetActorFolderId(AActor& Actor, FGuid FolderId) -> bool;
 		template<typename F>
 		auto RunActorEdit(const FActorEditContext& Context, DLevel* Level, AActor* Owner, F Operation,
 			std::string* OutError = nullptr) -> std::invoke_result_t<F>;

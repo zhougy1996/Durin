@@ -24,7 +24,7 @@ namespace
 	auto FindNode(const FWorldOutlinerHierarchyModel& Model, const void* Key) -> const FWorldOutlinerHierarchyModel::FNode*
 	{
 		for (const auto& Node : Model.GetNodes())
-			if (Node.Key == Key) return &Node;
+			if (Node.Key == FWorldOutlinerHierarchyModel::FKey(Key)) return &Node;
 		return nullptr;
 	}
 } // namespace
@@ -121,4 +121,87 @@ TEST(WorldOutlinerHierarchyModelTests, DropsDeletedNodesOnRebuild)
 	Model.Rebuild(ReducedInputs);
 	EXPECT_FALSE(Model.Contains(&Deleted));
 	EXPECT_EQ(Model.GetDepth(&Deleted), 0);
+}
+
+TEST(WorldOutlinerHierarchyModelTests, ProjectsNestedFoldersAndKeepsSearchAncestorsVisible)
+{
+	const FGuid Folder{1, 0, 0, 0};
+	const FGuid Nested{2, 0, 0, 0};
+	const FGuid Empty{3, 0, 0, 0};
+	FNodeKey Actor;
+	FNodeKey Child;
+	FWorldOutlinerHierarchyModel Model;
+	const std::array<FWorldOutlinerHierarchyModel::FInput, 5> Inputs{{
+		{.Key = Folder, .Name = "Lighting", .TypeLabel = "Folder"},
+		{.Key = Nested, .ParentKey = Folder, .Name = "Exterior", .TypeLabel = "Folder"},
+		{.Key = Empty, .Name = "Empty", .TypeLabel = "Folder"},
+		{.Key = &Actor, .ParentKey = Nested, .Name = "Lamp"},
+		MakeInput(Child, &Actor, "Socket")}};
+	Model.Rebuild(Inputs);
+
+	ASSERT_EQ(Model.GetRootNodeIndices().size(), 2u);
+	EXPECT_TRUE(Model.Contains(Empty));
+	EXPECT_EQ(Model.GetDepth(&Actor), 2u);
+	EXPECT_EQ(Model.GetDepth(&Child), 3u);
+	Model.SetFilter("socket");
+	for (const uint32 RootIndex : Model.GetRootNodeIndices())
+		EXPECT_EQ(Model.IsNodeVisible(RootIndex), Model.GetNodes()[RootIndex].Key == FWorldOutlinerHierarchyModel::FKey(Folder));
+}
+
+TEST(WorldOutlinerHierarchyModelTests, ReopeningLevelAfterCollapseAllKeepsDescendantsCollapsed)
+{
+	const FGuid Folder{1, 0, 0, 0};
+	FNodeKey Actor;
+	FNodeKey Child;
+	FWorldOutlinerHierarchyModel Model;
+	const auto& LevelRoot = FWorldOutlinerHierarchyModel::LevelRootKey;
+	const std::array<FWorldOutlinerHierarchyModel::FInput, 3> Inputs{{
+		{.Key = Folder, .Name = "Lighting", .TypeLabel = "Folder"},
+		{.Key = &Actor, .ParentKey = Folder, .Name = "Lamp"},
+		MakeInput(Child, &Actor, "Socket")}};
+	Model.Rebuild(Inputs);
+	EXPECT_TRUE(Model.IsExpanded(LevelRoot));
+	EXPECT_TRUE(Model.IsExpanded(Folder));
+	EXPECT_FALSE(Model.IsExpanded(&Actor));
+
+	Model.SetAllExpanded(true);
+	EXPECT_TRUE(Model.IsExpanded(&Actor));
+	Model.SetAllExpanded(false);
+	EXPECT_FALSE(Model.IsExpanded(LevelRoot));
+	Model.SetExpanded(LevelRoot, true);
+	EXPECT_FALSE(Model.IsExpanded(Folder));
+	Model.SetExpanded(Folder, true);
+	EXPECT_FALSE(Model.IsExpanded(&Actor));
+}
+
+TEST(WorldOutlinerHierarchyModelTests, ClearingSearchRestoresExpansionEvenAfterRebuild)
+{
+	const FGuid Folder{1, 0, 0, 0};
+	FNodeKey Actor;
+	FWorldOutlinerHierarchyModel Model;
+	const auto& LevelRoot = FWorldOutlinerHierarchyModel::LevelRootKey;
+	const std::array<FWorldOutlinerHierarchyModel::FInput, 2> Inputs{{
+		{.Key = Folder, .Name = "Lighting", .TypeLabel = "Folder"},
+		{.Key = &Actor, .ParentKey = Folder, .Name = "Lamp"}}};
+	Model.Rebuild(Inputs);
+	Model.SetExpanded(LevelRoot, false);
+	Model.SetExpanded(Folder, false);
+	Model.SetExpanded(&Actor, true);
+
+	Model.SetFilter("lamp");
+	EXPECT_TRUE(Model.IsExpanded(LevelRoot));
+	EXPECT_TRUE(Model.IsExpanded(Folder));
+	Model.Rebuild(Inputs);
+	Model.SetFilter("lamp");
+	EXPECT_TRUE(Model.IsExpanded(LevelRoot));
+	EXPECT_TRUE(Model.IsExpanded(Folder));
+
+	Model.SetFilter({});
+	EXPECT_FALSE(Model.IsExpanded(LevelRoot));
+	EXPECT_FALSE(Model.IsExpanded(Folder));
+	EXPECT_TRUE(Model.IsExpanded(&Actor));
+	Model.Reset();
+	EXPECT_TRUE(Model.IsExpanded(LevelRoot));
+	EXPECT_TRUE(Model.IsExpanded(Folder));
+	EXPECT_FALSE(Model.IsExpanded(&Actor));
 }

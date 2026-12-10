@@ -2,6 +2,7 @@
 #include "Editor/EditorActorSubsystemTestSupport.h"
 #include "Editor/PlayWorldCommands.h"
 #include "Panels/WorldOutlinerRangeSelection.h"
+#include "Panels/WorldOutlinerRowSelection.h"
 #include "DObject/Package.h"
 
 #include "Components/ActorComponent.h"
@@ -157,6 +158,49 @@ TEST(FWorldOutlinerRangeSelectionTests, RangeUsesLastToggledActorEvenAfterDesele
 	Context.SynchronizeWorld(nullptr);
 	EXPECT_TRUE(Selection.GetSelectedActors().empty());
 	EXPECT_EQ(Selection.GetPrimarySelectedActor(), nullptr);
+}
+
+TEST(FWorldOutlinerRowSelectionTests, ReplacesLocalRowsAndClearsThemWhenSharedSelectionChanges)
+{
+	using namespace Durin;
+	using namespace Durin::LevelEditor;
+	Tests::FActorEditorFixture Editor;
+	FLevelEditorContext Context;
+	Context.SynchronizeWorld(Editor.GetWorld());
+	auto* Actor = Context.GetLevel()->SpawnActor<AActor>("OutlinerSelectionActor");
+	ASSERT_NE(Actor, nullptr);
+	auto& Actors = Context.GetMutableSelectionSet();
+	FWorldOutlinerRowSelection Rows(Actors);
+	const FGuid Folder{1, 0, 0, 0};
+
+	Rows.Select(Folder);
+	EXPECT_EQ(Rows.GetSelectedFolder(), Folder);
+	EXPECT_FALSE(Rows.IsLevelSelected());
+	Rows.Select(FWorldOutlinerRowSelection::FLevelRoot{});
+	EXPECT_TRUE(Rows.IsLevelSelected());
+	EXPECT_FALSE(Rows.GetSelectedFolder().IsValid());
+
+	Actors.SelectActor(Actor);
+	EXPECT_FALSE(Rows.IsLevelSelected());
+	EXPECT_FALSE(Rows.GetSelectedFolder().IsValid());
+	EXPECT_EQ(Actors.GetPrimarySelectedActor(), Actor);
+
+	Rows.Select(Folder);
+	EXPECT_EQ(Rows.GetSelectedFolder(), Folder);
+	EXPECT_TRUE(Actors.GetSelectedActors().empty());
+	Actors.ToggleActorSelection(Actor);
+	EXPECT_FALSE(Rows.GetSelectedFolder().IsValid());
+	EXPECT_EQ(Actors.GetPrimarySelectedActor(), Actor);
+
+	Rows.Select(Folder);
+	Actors.SetSelectedActors({Actor});
+	EXPECT_FALSE(Rows.GetSelectedFolder().IsValid());
+	EXPECT_EQ(Actors.GetPrimarySelectedActor(), Actor);
+
+	Rows.Select(FWorldOutlinerRowSelection::FLevelRoot{});
+	Context.SynchronizeWorld(nullptr);
+	EXPECT_FALSE(Rows.IsLevelSelected());
+	EXPECT_TRUE(Actors.GetSelectedActors().empty());
 }
 
 TEST(FLevelEditorContextTests, PlaySwitchesDisplayedWorldAndClearsSelectionInBothDirections)

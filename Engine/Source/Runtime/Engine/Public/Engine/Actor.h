@@ -11,6 +11,7 @@
 #include "Components/SceneComponent.h"
 #include "Engine/TickFunction.h"
 #include "Engine/ActorConstruction.h"
+#include "Misc/Guid.h"
 
 #include "Actor.gen.h"
 
@@ -91,6 +92,7 @@ namespace Durin
 		ENGINE_API auto AttachToActor(AActor* ParentActor, EAttachmentTransformRule Rule = EAttachmentTransformRule::KeepWorld) -> bool;
 		ENGINE_API auto DetachFromActor(EDetachmentTransformRule Rule = EDetachmentTransformRule::KeepWorld) -> bool;
 		ENGINE_API auto GetAttachParentActor() const -> AActor*;
+		auto GetFolderId() const -> FGuid { return FolderId; }
 		ENGINE_API auto DispatchBeginPlay() -> void;
 		ENGINE_API auto RouteEndPlay(EEndPlayReason Reason) -> void;
 		using FActorOverlapEvent = TMulticastDelegate<void(AActor&, TObjectKey<AActor>)>;
@@ -221,6 +223,9 @@ namespace Durin
 		DPROPERTY()
 		std::string ActorLabel;
 
+		DPROPERTY(EditorOnly)
+		FGuid FolderId;
+
 		// Persistent script/application markers, independent of mutable display labels.
 		DPROPERTY(Edit, Category = "Actor")
 		std::vector<FName> Tags;
@@ -279,6 +284,7 @@ namespace Durin
 
 		friend class DWorld;
 		friend class DLevel;
+		friend class DEditorActorSubsystem;
 		friend class FScopedSuspendRerunConstructionScripts;
 	};
 } // namespace Durin

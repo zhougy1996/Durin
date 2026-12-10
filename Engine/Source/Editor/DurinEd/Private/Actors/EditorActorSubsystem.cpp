@@ -8,6 +8,8 @@
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "DObject/ObjectLifecycle.h"
+#include "EditorSupportDelegates.h"
+#include "Misc/StringHelper.h"
 #include "Tools/EditorScriptCall.h"
 
 namespace Durin
@@ -68,13 +70,13 @@ namespace Durin
 
 	namespace
 	{
-		auto ValidateActors(DLevel& Level, std::span<AActor* const> Actors) -> bool
+		auto ValidateActors(DLevel& Level, std::span<AActor* const> Actors, bool bRequireRoot = true) -> bool
 		{
 			std::unordered_set<AActor*> Unique;
 			if (Actors.empty()) return false;
 			for (auto* Actor : Actors)
 				if (!IsValid(Actor) || Actor->IsTemplateObject() || Actor->IsBeingDestroyed() || Actor->HasBegunPlay()
-					|| Actor->GetOuter() != &Level || !Level.ContainsActor(Actor) || !Actor->GetRootComponent()
+					|| Actor->GetOuter() != &Level || !Level.ContainsActor(Actor) || (bRequireRoot && !Actor->GetRootComponent())
 					|| !Unique.insert(Actor).second) return false;
 			return true;
 		}
@@ -83,6 +85,39 @@ namespace Durin
 			for (auto* Ancestor = &Parent; Ancestor; Ancestor = Ancestor->GetAttachParentActor())
 				if (Ancestor == &Child) return true;
 			return Parent.GetRootComponent()->IsAttachedTo(Child.GetRootComponent());
+		}
+
+		auto HasFolder(const DLevel& Level, FGuid Id) -> bool
+		{
+			return !Id.IsValid() || std::ranges::contains(Level.GetActorFolders(), Id, &FActorFolder::Id);
+		}
+
+		auto HasSiblingFolder(const DLevel& Level, FGuid ParentId, std::string_view Name, FGuid IgnoredId = {}) -> bool
+		{
+			const std::string Folded = StringUtils::FoldAscii(Name);
+			return std::ranges::any_of(Level.GetActorFolders(), [&](const FActorFolder& Folder) {
+				return Folder.ParentId == ParentId && Folder.Id != IgnoredId && StringUtils::FoldAscii(Folder.Name) == Folded;
+			});
+		}
+
+		auto UniqueFolderName(const DLevel& Level, FGuid ParentId, std::string_view Base, FGuid IgnoredId = {}) -> std::string
+		{
+			std::string Name(Base);
+			for (size_t Suffix = 1; HasSiblingFolder(Level, ParentId, Name, IgnoredId); ++Suffix)
+				Name = std::format("{} {}", Base, Suffix);
+			return Name;
+		}
+
+		auto RecordFolderEdit(DObject& Object) -> void
+		{
+			Object.SetFlags(EObjectFlags::Transactional);
+			(void)Object.Modify(false);
+		}
+
+		auto NotifyFolderEdit(DLevel& Level) -> void
+		{
+			Level.MarkPackageDirty();
+			FEditorSupportDelegates::ActorHierarchyChanged.Broadcast(Level);
 		}
 
 		template<class Edit>
@@ -118,7 +153,8 @@ namespace Durin
 				if (WouldCreateCycle(*Actor, *Parent)) return false;
 
 			TObjectPtr<AActor> Destination(Parent);
-			return SubmitAttachment(Level, Actors, [&](DSceneComponent& Root) {
+			std::vector<AActor*> Attached;
+			const bool bChanged = SubmitAttachment(Level, Actors, [&](DSceneComponent& Root) {
 				auto* Target = Destination.Get();
 				if (!IsValid(Target) || Target->IsBeingDestroyed() || !Level.ContainsActor(Target)) return false;
 				auto* ParentRoot = Target->GetRootComponent();
@@ -133,8 +169,23 @@ namespace Durin
 				}
 				Root.SetFlags(EObjectFlags::Transactional);
 				(void)Root.Modify(false);
-				return Root.AttachToComponent(ParentRoot, Rule);
+				if (!Root.AttachToComponent(ParentRoot, Rule)) return false;
+				Attached.push_back(Root.GetOwner());
+				return true;
 			});
+			if (bChanged && !Level.GetActorFolders().empty() && Destination && Level.ContainsActor(Destination.Get()))
+			{
+				const AActor* Top = Destination.Get();
+				while (const AActor* Ancestor = Top->GetAttachParentActor())
+				{
+					if (Ancestor->GetOuter() != &Level) break;
+					Top = Ancestor;
+				}
+				const FGuid FolderId = Top->GetFolderId();
+				if (ApplyActorFolderMove(Level, Attached, HasFolder(Level, FolderId) ? FolderId : FGuid{}, std::nullopt))
+					NotifyFolderEdit(Level);
+			}
+			return bChanged;
 		});
 	}
 	auto DEditorActorSubsystem::DetachActors(DLevel& Level, std::span<AActor* const> Actors,
@@ -151,6 +202,144 @@ namespace Durin
 				(void)Root.Modify(false);
 				return Root.DetachFromComponent(Rule);
 			});
+		});
+	}
+
+	auto DEditorActorSubsystem::SetActorFolderId(AActor& Actor, FGuid FolderId) -> bool
+	{
+		if (Actor.FolderId == FolderId) return false;
+		RecordFolderEdit(Actor);
+		Actor.FolderId = FolderId;
+		return true;
+	}
+
+	auto DEditorActorSubsystem::ApplyActorFolderMove(DLevel& Level, std::span<AActor* const> Actors,
+		FGuid FolderId, std::optional<EDetachmentTransformRule> DetachmentRule) -> bool
+	{
+		const std::unordered_set<AActor*> Selected(Actors.begin(), Actors.end());
+		std::vector<TObjectPtr<AActor>> DetachRoots;
+		bool bChanged = false;
+		for (const auto& Entry : Level.GetActors())
+		{
+			auto* Actor = Entry.Get();
+			if (!Actor) continue;
+			bool bSelectedAncestor = false;
+			for (auto* Parent = Actor->GetAttachParentActor(); Parent && Parent->GetOuter() == &Level; Parent = Parent->GetAttachParentActor())
+			{
+				if (Selected.contains(Parent))
+				{
+					bSelectedAncestor = true;
+					break;
+				}
+			}
+			const bool bSelected = Selected.contains(Actor);
+			if (bSelectedAncestor || bSelected) bChanged |= SetActorFolderId(*Actor, FolderId);
+			if (DetachmentRule && !bSelectedAncestor && bSelected && Actor->GetAttachParentActor())
+				DetachRoots.push_back(Entry);
+		}
+		for (const auto& Entry : DetachRoots)
+		{
+			if (!Entry || Entry->IsBeingDestroyed() || !Level.ContainsActor(Entry.Get())) continue;
+			if (auto* Root = Entry->GetRootComponent(); Root && Root->GetAttachParent())
+			{
+				RecordFolderEdit(*Root);
+				bChanged |= Root->DetachFromComponent(*DetachmentRule);
+			}
+		}
+		return bChanged;
+	}
+
+	auto DEditorActorSubsystem::CreateActorFolder(DLevel& Level, FGuid ParentId, std::span<AActor* const> Actors,
+		const FActorEditContext& Context) -> FGuid
+	{
+		return RunActorEdit(Context, &Level, nullptr, [&]() -> FGuid {
+			if (!HasFolder(Level, ParentId) || (!Actors.empty() && !ValidateActors(Level, Actors, false))) return {};
+			FScopedTransaction Scope("ActorFolders", "Create actor folder", &Level);
+			if (!Scope.IsOutstanding()) return {};
+			const FGuid Id = FGuid::NewGuid();
+			RecordFolderEdit(Level);
+			Level.ActorFolders.push_back({Id, ParentId, UniqueFolderName(Level, ParentId, "New Folder")});
+			if (!Actors.empty()) ApplyActorFolderMove(Level, Actors, Id, std::nullopt);
+			NotifyFolderEdit(Level);
+			return Id;
+		});
+	}
+
+	auto DEditorActorSubsystem::RenameActorFolder(DLevel& Level, FGuid FolderId, std::string_view Name,
+		const FActorEditContext& Context) -> bool
+	{
+		return RunActorEdit(Context, &Level, nullptr, [&]() -> bool {
+			const auto Folder = std::ranges::find(Level.ActorFolders, FolderId, &FActorFolder::Id);
+			if (Folder == Level.ActorFolders.end() || Name.find_first_not_of(" \t") == std::string_view::npos
+				|| Name.find_first_of("/\\\r\n") != std::string_view::npos || Name.find('\0') != std::string_view::npos
+				|| HasSiblingFolder(Level, Folder->ParentId, Name, FolderId)) return false;
+			if (Folder->Name == Name) return true;
+			FScopedTransaction Scope("ActorFolders", "Rename actor folder", &Level);
+			if (!Scope.IsOutstanding()) return false;
+			RecordFolderEdit(Level);
+			Folder->Name = Name;
+			NotifyFolderEdit(Level);
+			return true;
+		});
+	}
+
+	auto DEditorActorSubsystem::MoveActorFolder(DLevel& Level, FGuid FolderId, FGuid ParentId,
+		const FActorEditContext& Context) -> bool
+	{
+		return RunActorEdit(Context, &Level, nullptr, [&]() -> bool {
+			const auto Folder = std::ranges::find(Level.ActorFolders, FolderId, &FActorFolder::Id);
+			if (Folder == Level.ActorFolders.end()) return false;
+			size_t Depth = 0;
+			for (FGuid Ancestor = ParentId; Ancestor.IsValid();)
+			{
+				if (Ancestor == FolderId || Depth++ == Level.ActorFolders.size()) return false;
+				const auto Entry = std::ranges::find(Level.ActorFolders, Ancestor, &FActorFolder::Id);
+				if (Entry == Level.ActorFolders.end()) return false;
+				Ancestor = Entry->ParentId;
+			}
+			if (Folder->ParentId == ParentId) return true;
+			if (HasSiblingFolder(Level, ParentId, Folder->Name, FolderId)) return false;
+			FScopedTransaction Scope("ActorFolders", "Move actor folder", &Level);
+			if (!Scope.IsOutstanding()) return false;
+			RecordFolderEdit(Level);
+			Folder->ParentId = ParentId;
+			NotifyFolderEdit(Level);
+			return true;
+		});
+	}
+
+	auto DEditorActorSubsystem::DeleteActorFolder(DLevel& Level, FGuid FolderId, const FActorEditContext& Context) -> bool
+	{
+		return RunActorEdit(Context, &Level, nullptr, [&]() -> bool {
+			const auto Folder = std::ranges::find(Level.ActorFolders, FolderId, &FActorFolder::Id);
+			if (Folder == Level.ActorFolders.end()) return false;
+			const FGuid ParentId = Folder->ParentId;
+			FScopedTransaction Scope("ActorFolders", "Delete actor folder", &Level);
+			if (!Scope.IsOutstanding()) return false;
+			RecordFolderEdit(Level);
+			Level.ActorFolders.erase(Folder);
+			for (FActorFolder& Child : Level.ActorFolders)
+			{
+				if (Child.ParentId != FolderId) continue;
+				Child.Name = UniqueFolderName(Level, ParentId, Child.Name, Child.Id);
+				Child.ParentId = ParentId;
+			}
+			for (const auto& Actor : Level.GetActors())
+				if (Actor && Actor->GetFolderId() == FolderId) SetActorFolderId(*Actor, ParentId);
+			NotifyFolderEdit(Level);
+			return true;
+		});
+	}
+
+	auto DEditorActorSubsystem::MoveActorsToFolder(DLevel& Level, std::span<AActor* const> Actors, FGuid FolderId,
+		EDetachmentTransformRule Rule, const FActorEditContext& Context) -> bool
+	{
+		return RunActorEdit(Context, &Level, nullptr, [&]() -> bool {
+			if (!HasFolder(Level, FolderId) || !ValidateActors(Level, Actors, false)) return false;
+			FScopedTransaction Scope("ActorFolders", "Move actors to folder", &Level);
+			if (!Scope.IsOutstanding()) return false;
+			if (ApplyActorFolderMove(Level, Actors, FolderId, Rule)) NotifyFolderEdit(Level);
+			return true;
 		});
 	}
 }

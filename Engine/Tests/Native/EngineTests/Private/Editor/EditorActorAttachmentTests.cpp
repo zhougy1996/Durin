@@ -2,6 +2,8 @@
 #include "Editor/EditorTransactionTestSupport.h"
 
 #include "Actors/CameraActor.h"
+#include "Asset/Load.h"
+#include "Asset/PackageSerialization.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
@@ -10,6 +12,7 @@
 #include "EditorSupportDelegates.h"
 #include "Editor/EditorActorSubsystemTestSupport.h"
 #include "NativeDObjectTestSupport.h"
+#include "NativePackageUnloadTestSupport.h"
 #include "NativeTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
 
@@ -95,6 +98,128 @@ TEST(FEditorActorAttachmentTests, MultiActorReparentAndDetachRoundTripAsTransact
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(First->GetAttachParentActor(), nullptr);
 	EXPECT_EQ(Second->GetAttachParentActor(), nullptr);
+}
+
+TEST(FEditorActorFolderTests, MovesAttachmentSubtreesAndDetachesOnlySelectedRoots)
+{
+	FAttachmentFixture Fixture;
+	auto& Level = *Fixture.Level;
+	auto* Editor = Fixture.Editor.GetActorEditor();
+	auto* Transactions = Fixture.Editor.GetTransactions();
+	auto* Parent = Level.SpawnActor<ACameraActor>("FolderParent");
+	auto* Child = Level.SpawnActor<ACameraActor>("FolderChild");
+	auto* Grandchild = Level.SpawnActor<ACameraActor>("FolderGrandchild");
+	ASSERT_TRUE(Parent && Child && Grandchild);
+	ASSERT_TRUE(Child->AttachToActor(Parent));
+	ASSERT_TRUE(Grandchild->AttachToActor(Child));
+	FTransform ChildTransform;
+	ChildTransform.Translation = {4.0, 5.0, 6.0};
+	ASSERT_TRUE(Child->SetActorTransform(ChildTransform));
+	const auto GrandchildTransform = Grandchild->GetActorTransform();
+
+	const FGuid Folder = Editor->CreateActorFolder(Level, {}, {}, {false});
+	ASSERT_TRUE(Folder.IsValid());
+	const std::array<AActor*, 2> ParentAndChild{Parent, Child};
+	ASSERT_TRUE(Editor->MoveActorsToFolder(Level, ParentAndChild, Folder, EDetachmentTransformRule::KeepWorld, {false}));
+	EXPECT_EQ(Child->GetAttachParentActor(), Parent);
+	EXPECT_EQ(Grandchild->GetAttachParentActor(), Child);
+	EXPECT_EQ(Parent->GetFolderId(), Folder);
+	EXPECT_EQ(Child->GetFolderId(), Folder);
+	EXPECT_EQ(Grandchild->GetFolderId(), Folder);
+
+	const std::array<AActor*, 1> ChildOnly{Child};
+	ASSERT_TRUE(Editor->MoveActorsToFolder(Level, ChildOnly, {}, EDetachmentTransformRule::KeepWorld, {false}));
+	EXPECT_EQ(Child->GetAttachParentActor(), nullptr);
+	EXPECT_EQ(Grandchild->GetAttachParentActor(), Child);
+	EXPECT_FALSE(Child->GetFolderId().IsValid());
+	EXPECT_FALSE(Grandchild->GetFolderId().IsValid());
+	ExpectTransformNear(Child->GetActorTransform(), ChildTransform);
+	ExpectTransformNear(Grandchild->GetActorTransform(), GrandchildTransform);
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_EQ(Child->GetAttachParentActor(), Parent);
+	EXPECT_EQ(Child->GetFolderId(), Folder);
+	EXPECT_EQ(Grandchild->GetFolderId(), Folder);
+	ASSERT_TRUE(Transactions->Redo());
+	EXPECT_EQ(Child->GetAttachParentActor(), nullptr);
+	EXPECT_EQ(Grandchild->GetAttachParentActor(), Child);
+	EXPECT_FALSE(Child->GetFolderId().IsValid());
+	ExpectTransformNear(Child->GetActorTransform(), ChildTransform);
+
+	ASSERT_TRUE(Editor->AttachActors(Level, ChildOnly, Parent, EAttachmentTransformRule::KeepWorld, {false}));
+	EXPECT_EQ(Child->GetFolderId(), Folder);
+	EXPECT_EQ(Grandchild->GetFolderId(), Folder);
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_EQ(Child->GetAttachParentActor(), nullptr);
+	EXPECT_FALSE(Grandchild->GetFolderId().IsValid());
+}
+
+TEST(FEditorActorFolderTests, ValidatesFolderMovesAndPromotesContentsOnDelete)
+{
+	FAttachmentFixture Fixture;
+	auto& Level = *Fixture.Level;
+	auto* Editor = Fixture.Editor.GetActorEditor();
+	auto* Transactions = Fixture.Editor.GetTransactions();
+	auto* Actor = Level.SpawnActor<ACameraActor>("FolderMember");
+	ASSERT_NE(Actor, nullptr);
+	const std::array<AActor*, 1> Selection{Actor};
+	const FGuid Folder = Editor->CreateActorFolder(Level, {}, Selection, {false});
+	const FGuid Nested = Editor->CreateActorFolder(Level, Folder, {}, {false});
+	const FGuid Other = Editor->CreateActorFolder(Level, {}, {}, {false});
+	ASSERT_TRUE(Folder.IsValid() && Nested.IsValid() && Other.IsValid());
+	EXPECT_FALSE(Editor->CreateActorFolder(Level, {}, {}, {true}).IsValid());
+	EXPECT_FALSE(Editor->MoveActorFolder(Level, Folder, Nested, {false}));
+	ASSERT_TRUE(Editor->RenameActorFolder(Level, Folder, "Lighting", {false}));
+	EXPECT_FALSE(Editor->RenameActorFolder(Level, Other, "lighting", {false}));
+	ASSERT_TRUE(Editor->MoveActorFolder(Level, Folder, Other, {false}));
+	EXPECT_EQ(Actor->GetFolderId(), Folder);
+	ASSERT_TRUE(Editor->DeleteActorFolder(Level, Folder, {false}));
+	EXPECT_EQ(Actor->GetFolderId(), Other);
+	auto Folders = Level.GetActorFolders();
+	ASSERT_EQ(Folders.size(), 2u);
+	EXPECT_EQ(Folders.front().Id, Nested);
+	EXPECT_EQ(Folders.front().ParentId, Other);
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_EQ(Actor->GetFolderId(), Folder);
+	ASSERT_EQ(Level.GetActorFolders().size(), 3u);
+	EXPECT_EQ(Level.GetActorFolders()[1].ParentId, Folder);
+}
+
+TEST(FEditorActorFolderTests, SavesAndReloadsFoldersAndTheirMembers)
+{
+	FAttachmentFixture Fixture;
+	Testing::FScopedMountRegistryFixture Mounts;
+	const auto Root = Testing::GetTestWorkDirectory() / "ActorFolders";
+	Testing::RegisterMountPointForTests("/ActorFolders/", Root.generic_string() + "/");
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/ActorFolders/FolderRoundTrip", Path));
+	DLevel* Level = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Level));
+	ASSERT_TRUE(Fixture.Editor.GetWorld()->SetRootLevel(Level, false));
+	auto* Actor = Level->SpawnActor<ACameraActor>("FolderMember");
+	ASSERT_NE(Actor, nullptr);
+	auto* Editor = Fixture.Editor.GetActorEditor();
+	const std::array<AActor*, 1> Selection{Actor};
+	const FGuid Folder = Editor->CreateActorFolder(*Level, {}, Selection, {false});
+	const FGuid Empty = Editor->CreateActorFolder(*Level, Folder, {}, {false});
+	ASSERT_TRUE(Folder.IsValid() && Empty.IsValid());
+	ASSERT_TRUE(Editor->RenameActorFolder(*Level, Folder, "Lighting", {false}));
+	ASSERT_TRUE(SavePackage(Level->GetPackage()));
+	Fixture.Editor.GetTransactions()->Reset();
+	ASSERT_TRUE(Fixture.Editor.GetWorld()->SetRootLevel(Fixture.Level, false));
+	ASSERT_TRUE(UnloadPackage(Path));
+
+	DLevel* Loaded = LoadObject<DLevel>(Testing::MakePackageLeafAssetObjectPathForTests(Path), EObjectLoadFlags::NoWarn);
+	ASSERT_NE(Loaded, nullptr);
+	const auto Folders = Loaded->GetActorFolders();
+	ASSERT_EQ(Folders.size(), 2u);
+	EXPECT_EQ(Folders[0].Id, Folder);
+	EXPECT_EQ(Folders[0].Name, "Lighting");
+	EXPECT_EQ(Folders[1].Id, Empty);
+	EXPECT_EQ(Folders[1].ParentId, Folder);
+	const auto* LoadedActor = Loaded->FindActorByName("FolderMember");
+	ASSERT_NE(LoadedActor, nullptr);
+	EXPECT_EQ(LoadedActor->GetFolderId(), Folder);
+	EXPECT_TRUE(UnloadPackage(Path));
 }
 
 TEST(FEditorActorAttachmentTests, CanceledBatchStillChangesAndDirtiesEachChildWithoutUndoHistory)

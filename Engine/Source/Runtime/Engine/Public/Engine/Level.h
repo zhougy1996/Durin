@@ -11,6 +11,7 @@
 #include "EngineAPI.h"
 #include "Math/Transform.h"
 #include "Engine/TickFunction.h"
+#include "Misc/Guid.h"
 
 #include "Level.gen.h"
 
@@ -18,7 +19,22 @@ namespace Durin
 {
 	class AActor;
 	class ACameraActor;
+	class DEditorActorSubsystem;
 	class DWorld;
+
+	// Authored organization for the editor Outliner. An invalid parent denotes the level root.
+	DSTRUCT()
+	struct FActorFolder
+	{
+		GENERATED_BODY()
+
+		DPROPERTY()
+		FGuid Id;
+		DPROPERTY()
+		FGuid ParentId;
+		DPROPERTY()
+		std::string Name;
+	};
 
 	// Requested names may be uniquified; required names reject collisions before construction.
 	DENUM(ScriptType)
@@ -66,6 +82,7 @@ namespace Durin
 		ENGINE_API auto MakeUniqueActorLabel(const std::string& RequestedLabel, const AActor* IgnoredActor = nullptr,
 			std::span<const std::string> ReservedLabels = {}) const -> std::string;
 		auto GetActors() const -> const std::vector<TObjectPtr<AActor>>& { return Actors; }
+		auto GetActorFolders() const -> std::span<const FActorFolder> { return ActorFolders; }
 
 		ENGINE_API auto SetPrimaryCameraActor(ACameraActor* Actor) -> bool;
 		auto GetPrimaryCameraActor() const -> ACameraActor* { return PrimaryCameraActor.Get(); }
@@ -90,6 +107,9 @@ namespace Durin
 		DPROPERTY()
 		TObjectPtr<ACameraActor> PrimaryCameraActor;
 
+		DPROPERTY(EditorOnly)
+		std::vector<FActorFolder> ActorFolders;
+
 		DWorld* OwningWorld = nullptr;
 		uint64 WorldBindingSerial = 0;
 		std::optional<FTransform> InstanceTransform;
@@ -99,6 +119,7 @@ namespace Durin
 		FTickRegistry TickRegistry;
 
 		friend class AActor;
+		friend class DEditorActorSubsystem;
 		friend class DWorld;
 		friend class DLevelStreaming;
 		friend class FWorldPartitionCook;
