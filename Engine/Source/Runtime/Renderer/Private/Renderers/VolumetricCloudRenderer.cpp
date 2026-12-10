@@ -28,8 +28,6 @@ namespace Durin
 {
 	namespace
 	{
-		std::atomic<FVolumetricCloudRenderer::FTimingQuerySink>
-			GVolumetricCloudTimingQuerySink = nullptr;
 
 		class FCloudVertexShader final : public FGlobalShader
 		{
@@ -324,10 +322,7 @@ namespace Durin
 		return Payload != nullptr ? Payload->Sampler.GetReference() : nullptr;
 	}
 
-	auto FVolumetricCloudRenderer::SetTimingQuerySink(FTimingQuerySink Sink) -> void
-	{
-		GVolumetricCloudTimingQuerySink.store(Sink, std::memory_order_release);
-	}
+	TRendererSampleChannel<FVolumetricCloudRenderer::FTimingQuerySink> FVolumetricCloudRenderer::TimingSamples;
 
 
 	auto FVolumetricCloudRenderer::DescribeFragmentTarget(
@@ -411,7 +406,7 @@ namespace Durin
 	static void RecordObservedSpatial(FRHICommandListImmediate& CommandList, FVolumetricCloudRenderer::ERoute Route, auto&& Record)
 	{
 		FGPUTimingQueryRHIRef TimingQuery;
-		const auto TimingSink = GVolumetricCloudTimingQuerySink.load(std::memory_order_acquire);
+		const auto TimingSink = FVolumetricCloudRenderer::TimingSamples.Get();
 		if (TimingSink != nullptr && ShouldSampleRHIGPUTiming())
 		{
 			TimingQuery = GDynamicRHI->RHICreateGPUTimingQuery();
@@ -631,11 +626,7 @@ namespace Durin
 		Cloud.VolumetricCloudOutputWidth = Counters.OutputWidth;
 		Cloud.VolumetricCloudOutputHeight = Counters.OutputHeight;
 		Cloud.VolumetricCloudActiveBytes = Counters.TargetBytes;
-		if (Counters.Route == FVolumetricCloudRenderer::ERoute::Compute)
-			++Cloud.VolumetricCloudComputeViews;
-		else if (Counters.Route == FVolumetricCloudRenderer::ERoute::Fragment)
-			++Cloud.VolumetricCloudFragmentViews;
-		else
+		if (Counters.Route == FVolumetricCloudRenderer::ERoute::Disabled)
 			++Cloud.VolumetricCloudDisabledViews;
 	}
 
@@ -708,7 +699,7 @@ namespace Durin
 		auto WithTimingAndStats = [&](auto Record) {
 			return [Record = std::move(Record), Counters = Draw.Counters, Telemetry](FRHICommandListImmediate& Cmd) {
 				if (!Telemetry) { Record(Cmd); return; }
-				TScopedRendererGPUTimingQuery Timing(Cmd, GetVolumetricCloudTimingQuerySink());
+				TScopedRendererGPUTimingQuery Timing(Cmd, RendererSamples::VolumetricCloud.Get());
 				RecordObservedSpatial(Cmd, Counters.Route, [&] { Record(Cmd); });
 				RecordSpatialCounters(*Telemetry, Counters);
 				Timing.Commit();
@@ -931,7 +922,7 @@ namespace Durin
 		const FSceneViewRect OutputRect{0, 0, Extent.Width, Extent.Height};
 		const auto Pass = Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudTemporalPassName), Parameters,
 			[Params, Payload = *State->TemporalResources, &Geometry = FullscreenGeometry,
-			 OutputRect, Draw, CommitHistory, bAccepted, TimingSink = Telemetry ? GetVolumetricCloudTimingQuerySink() : nullptr](FRHICommandListImmediate& Commands) {
+			 OutputRect, Draw, CommitHistory, bAccepted, TimingSink = Telemetry ? RendererSamples::VolumetricCloud.Get() : nullptr](FRHICommandListImmediate& Commands) {
 				auto* Output = Params->RenderTargets[0].Texture->GetRHI();
 				TScopedRendererGPUTimingQuery Timing(Commands, TimingSink);
 				RendererPrivate::DrawScreenPass(Commands, Geometry, OutputRect, Payload.PipelineInitializer, [&] {
@@ -973,7 +964,7 @@ namespace Durin
 
 	static void AddCloudCompositeDraw(FRDGBuilder& Graph, const auto& Draw, const FFullscreenGeometryResources& Geometry,
 		FRDGTextureRef CompositeTexture, FRDGTextureRef SceneColor, FRDGTextureRef Cloud, FRDGTextureRef Depth, FRDGTextureRef Visibility,
-		FRHIUniformBufferRange Uniform, auto RecordStats, FVolumetricCloudTimingQuerySink TimingSink)
+		FRHIUniformBufferRange Uniform, auto RecordStats, FGPUQuerySample TimingSink)
 	{
 		auto Parameters = Graph.AllocParameters<FVolumetricCloudCompositePassParameters>();
 		const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
@@ -1012,7 +1003,6 @@ namespace Durin
 			.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::VolumetricCloudComposite)},
 			"Scene.VolumetricCloud.Composite");
 		const auto RecordStats = [&Stats = Inputs.Telemetry.View.VolumetricCloud, &Allocator = Inputs.Allocator] {
-			++Stats.VolumetricCloudEnabledViews;
 			++Stats.VolumetricCloudCompositeDraws;
 			Stats.VolumetricCloudRetainedBytes =
 				Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudFragment)
@@ -1020,7 +1010,7 @@ namespace Durin
 				+ Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudComposite);
 		};
 		AddCloudCompositeDraw(Graph, *State->CompositeResources, FullscreenGeometry, CompositeTexture, SceneColor,
-			Temporal.Cloud, Inputs.BaseScene.Depth, Inputs.CloudShadow.Visibility, Uniform, RecordStats, GetVolumetricCloudTimingQuerySink());
+			Temporal.Cloud, Inputs.BaseScene.Depth, Inputs.CloudShadow.Visibility, Uniform, RecordStats, RendererSamples::VolumetricCloud.Get());
 		auto Output = Inputs.BaseScene;
 		Output.Color.Texture = CompositeTexture;
 		return Output;

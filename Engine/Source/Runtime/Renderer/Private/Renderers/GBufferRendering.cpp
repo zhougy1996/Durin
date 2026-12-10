@@ -172,7 +172,7 @@ namespace Durin
 				[Plan = MeshPass.GetInstanceCullingContext()->shared_from_this(), &ResolvedMeshes]() {
 					return Plan->IsCullingDispatched() && ResolvedMeshes.CanPublishGBufferFeedback();
 				});
-		if (GetGBufferTimingQuerySink())
+		if (RendererSamples::GBuffer.Get())
 			Graph.MarkPassRoot(GBufferPass, "GBuffer qualification observation");
 		FGBufferGraphOutput Output{.bHasDrawCommands = !MeshPass.GetMeshDrawCommands().empty(), .Textures = GBuffer, .Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
 		if (FGBufferDebugRenderer::UsesBasePassColor(Options.GBufferDebugMode))
@@ -201,8 +201,8 @@ namespace Durin
 			const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs
 		) -> void
 		{
-			const FGBufferTimingQuerySink GBufferTimingSink =
-				GetGBufferTimingQuerySink();
+			const FGPUQuerySample GBufferTimingSink =
+				RendererSamples::GBuffer.Get();
 			TScopedRendererGPUTimingQuery GBufferTiming(
 				CommandList, GBufferTimingSink
 			);

@@ -1614,6 +1614,28 @@ namespace
 		Durin::FRHICommandListImmediate& Commands;
 	};
 
+	auto ReadVisibilityCounts(const Durin::FInstanceCullingCapture& Capture)
+		-> std::optional<Durin::FGPUCullingVisibilityCounts>
+	{
+		using namespace Durin;
+		if (!Capture.PollVisibility) return {};
+		FGPUCullingVisibilityCounts Counts;
+		auto State = Capture.PollVisibility(Counts);
+		for (uint32 Poll = 0; State == ERHIGPUReadbackState::Pending && Poll < 128; ++Poll)
+		{
+			EnqueueRenderCommand("PollInstanceCullingVisibility", [](FRHICommandListImmediate& Commands) {
+				FGeometryQualificationFrame Frame(Commands);
+				Commands.PollTextureReadbacks();
+				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+			});
+			FlushRenderingCommands();
+			State = Capture.PollVisibility(Counts);
+		}
+		EXPECT_EQ(State, ERHIGPUReadbackState::Ready);
+		if (State == ERHIGPUReadbackState::Ready) return Counts;
+		return {};
+	}
+
 	class FGeometryRendererCleanup final
 	{
 	public:
@@ -1644,7 +1666,7 @@ namespace
 		const Durin::FSceneViewRenderOptions& Options = {},
 		std::optional<Durin::EGPUCullingFailure> CullingFailure = {},
 		uint64* PreparationNanoseconds = nullptr, uint64* RecordingNanoseconds = nullptr, Durin::FSceneViewStatistics* Statistics = nullptr, const Durin::FRendererQualificationPolicy* DrawPolicy = nullptr,
-		Durin::FInstanceCullingCapture* CullingCapture = nullptr) -> Durin::ERenderViewResult
+		Durin::FInstanceCullingCapture* CullingCapture = nullptr, Durin::FRDGCapture* OutGraph = nullptr) -> Durin::ERenderViewResult
 	{
 		using namespace Durin;
 		if (PreparationNanoseconds) *PreparationNanoseconds = 0;
@@ -1665,7 +1687,6 @@ namespace
 				const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
                 const auto PreparationStart = std::chrono::steady_clock::now();
 				FSceneViewFamily Family(&Scene, View, Options);
-				Family.bCaptureGraph = CullingCapture != nullptr;
 				Family.StatisticsScope = Statistics ? EViewStatisticsScope::PrimaryView : EViewStatisticsScope::None;
 				Renderer.PrepareViewFamilyResources(Commands, Family, Target, Preparation);
                 if (PreparationNanoseconds) *PreparationNanoseconds += static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -1678,11 +1699,21 @@ namespace
 				if (BeforeDraw) BeforeDraw(Progress);
 				if (testing::Test::HasFatalFailure())
 				{ Result = ERenderViewResult::RendererResourcesUnavailable; return; }
+				Family.bCaptureGraph = CullingCapture || OutGraph;
 				const auto RecordingStart = std::chrono::steady_clock::now();
 				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
 				Result = Outcome.Result;
+				if (OutGraph && Result == ERenderViewResult::Success)
+				{
+					ASSERT_TRUE(Outcome.GraphCapture);
+					*OutGraph = *Outcome.GraphCapture;
+				}
 				if (CullingCapture) *CullingCapture = Outcome.InstanceCulling;
-				if (Statistics) *Statistics = Outcome.PerViewStatistics.empty() ? FSceneViewStatistics{} : Outcome.PerViewStatistics.front();
+				if (Statistics && Result == ERenderViewResult::Success)
+				{
+					ASSERT_EQ(Outcome.PerViewStatistics.size(), 1u);
+					*Statistics = Outcome.PerViewStatistics.front();
+				}
 				if (RecordingNanoseconds) *RecordingNanoseconds += static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
 					std::chrono::steady_clock::now() - RecordingStart).count());
 				ASSERT_NE(Result, ERenderViewResult::RendererResourcesPending)
@@ -2337,18 +2368,13 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 		View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
 		static FViewRenderTelemetry Telemetry;
 		Telemetry = {};
-		static std::optional<bool> HasRetainedPass;
-		HasRetainedPass.reset();
+		FRDGCapture Graph;
 		const auto TargetDesc = FRHITextureCreateDesc::Create2D("ForwardOnlyGeometry", 192, 108, EPixelFormat::SRGBA8_UNORM)
 				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
 		const auto Result = RenderPreparedGeometryView(Renderer, *ForwardOwner, View, TargetDesc,
 			[](const auto&) {
 				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { Telemetry = Value; });
-				SetSceneRenderGraphCaptureSink(+[](const FRDGCapture& Graph) {
-					HasRetainedPass = std::ranges::find(Graph.Passes, "Scene.RetainedForward", &FRDGPassCapture::Name) != Graph.Passes.end();
-				});
-			});
-		SetSceneRenderGraphCaptureSink(nullptr);
+			}, {}, {}, {}, nullptr, nullptr, nullptr, nullptr, nullptr, FailedPurpose ? nullptr : &Graph);
 		ASSERT_EQ(Result, FailedPurpose ? ERenderViewResult::RendererResourcesUnavailable : ERenderViewResult::Success);
 		if (FailedPurpose)
 		{
@@ -2372,8 +2398,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 			FSceneInterfaceTestAccess::RemovePrimitiveProxy(*ForwardOwner, FPrimitiveComponentId(301));
 			continue;
 		}
-		ASSERT_TRUE(HasRetainedPass.has_value());
-		EXPECT_FALSE(*HasRetainedPass);
+		EXPECT_EQ(std::ranges::find(Graph.Passes, "Scene.RetainedForward", &FRDGPassCapture::Name), Graph.Passes.end());
 		EXPECT_EQ(Telemetry.GBuffer.GBufferSuccessfulDraws, LocalFactory ? 1u : 0u);
 		EXPECT_EQ(Telemetry.CombinedTranslucentGeometryDraws, 1u);
 		EXPECT_EQ(Telemetry.StaticMesh.NativeDrawSubmissions, LocalFactory ? 2u : 1u);
@@ -2966,7 +2991,8 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 		bool bObserveDrawStats = true;
 		FSceneViewStatistics* RequestedStatistics = nullptr;
         auto ShadowCandidate = EDirectionalShadowCandidate::SingleMap;
-		auto Render = [&](FScene* Scene, bool GPU, ERenderMode Mode, FObservation& Result, bool bReadShadow = true) {
+		auto Render = [&](FScene* Scene, bool GPU, ERenderMode Mode, FObservation& Result, bool bReadShadow = true,
+			FInstanceCullingCapture* OutCulling = nullptr) {
 			static FObservation* Sink = nullptr;
 			FSceneViewInitOptions View; View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 192;
 			View.ViewLocation = ViewOrigin; View.ViewMatrix = Math::TranslationMatrix(-ViewOrigin);
@@ -3011,40 +3037,21 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 					AddDepthReadbackPass(Graph, Output.Depth, Pixels[4]);
 				};
 			}
+			Sink = &Result;
+			auto GBufferSampling = RendererSamples::GBuffer.Observe(bTimePasses ? +[](const FGPUTimingQueryRHIRef& Q) { Sink->RasterTime = Q; } : nullptr);
+			auto GPUCullingSampling = RendererSamples::GPUCulling.Observe(bTimePasses ? +[](const FGPUTimingQueryRHIRef& Q) { Sink->CullTime = Q; } : nullptr);
+			auto ShadowDepthSampling = RendererSamples::ShadowDepth.Observe(bTimePasses ? +[](const FGPUTimingQueryRHIRef& Q) { Sink->ShadowTime = Q; } : nullptr);
 			const auto Outcome = RenderPreparedGeometryView(Renderer, *Scene, View,
 				FRHITextureCreateDesc::Create2D("CustomNumericData", 192, 192, EPixelFormat::SRGBA8_UNORM)
 					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy),
 				[&](const auto&) {
-					Sink = &Result;
-					if (bTimePasses)
-					{
-						SetGBufferTimingQuerySink(+[](const FGPUTimingQueryRHIRef& Q) { Sink->RasterTime = Q; });
-						SetGPUCullingTimingQuerySink(+[](const FGPUTimingQueryRHIRef& Q) { Sink->CullTime = Q; });
-                        SetShadowDepthTimingQuerySink(+[](const FGPUTimingQueryRHIRef& Q) { Sink->ShadowTime = Q; });
-					}
 					if (bObserveDrawStats) SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { Sink->Telemetry = Value; });
 					else SetViewRenderTelemetrySink(nullptr);
 				},
-				[&](FRHICommandListImmediate& Commands, FRHITexture* Target) { if (bCaptureOutputs) ReadGeometryTexture(Commands, Target, Result.Pixels); }, Options, CullingFailure, &Result.PreparationNanoseconds, &Result.RecordingNanoseconds, RequestedStatistics);
-			SetGBufferTimingQuerySink(nullptr);
-			SetGPUCullingTimingQuerySink(nullptr);
-            SetShadowDepthTimingQuerySink(nullptr);
+				[&](FRHICommandListImmediate& Commands, FRHITexture* Target) { if (bCaptureOutputs) ReadGeometryTexture(Commands, Target, Result.Pixels); }, Options, CullingFailure, &Result.PreparationNanoseconds, &Result.RecordingNanoseconds, RequestedStatistics, nullptr, OutCulling);
 			Sink = nullptr;
 			EXPECT_EQ(Outcome, ERenderViewResult::Success);
 		};
-        auto ResolveCounts = [&](const FObservation& Observation) -> std::optional<FGPUCullingVisibilityCounts> {
-            const auto Query = Observation.Telemetry.GBuffer.GPUCullingVisibility;
-            if (!Query) return {};
-            for (uint32 Poll = 0; Poll < 128 && !Query->GetCounts(); ++Poll)
-            {
-                EnqueueRenderCommand("CapturePreparedStaticMeshView", [](FRHICommandListImmediate& Commands) {
-                    FGeometryQualificationFrame Frame(Commands); Commands.PollTextureReadbacks();
-                    Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-                });
-                FlushRenderingCommands();
-            }
-            return Query->GetCounts();
-        };
 		const auto CheckIndirectDraw = [&](const FObservation& Frame, uint32 Visible) {
 			ASSERT_TRUE(Frame.Telemetry.GBuffer.GPUCullingVisibility);
 			const auto Args = FGPUCullingVisibilityQueryTestAccess::ReadSingleDraw(*Frame.Telemetry.GBuffer.GPUCullingVisibility);
@@ -3067,7 +3074,10 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 		for (const auto Mode : {ERenderMode::Unlit, ERenderMode::Lit})
 		{
 			bDynamicInstancing = false;
+			FSceneViewStatistics DirectStats;
+			RequestedStatistics = &DirectStats;
 			Render(Instanced.Get(), false, Mode, Direct);
+			RequestedStatistics = nullptr;
 			if (Mode == ERenderMode::Unlit)
 			{
 				EnqueueRenderCommand("SplitViewGPUSceneUpload", [&](FRHICommandListImmediate& Commands) {
@@ -3171,31 +3181,27 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 			EXPECT_EQ(ParallelRecording.Telemetry.GBuffer.GBufferSuccessfulDraws, SerialRecording.Telemetry.GBuffer.GBufferSuccessfulDraws);
 			Render(Dynamic.Get(), true, Mode, Baseline);
 			bDynamicInstancing = true;
+			FSceneViewStatistics Exported;
+			RequestedStatistics = &Exported;
+			bObserveDrawStats = false;
 			FObservation CPUMerged; Render(Instanced.Get(), false, Mode, CPUMerged);
 			EXPECT_EQ(CPUMerged.Pixels, Direct.Pixels); EXPECT_EQ(CPUMerged.GBuffer, Direct.GBuffer); EXPECT_EQ(CPUMerged.Shadow, Direct.Shadow);
-			EXPECT_EQ(Direct.Telemetry.StaticMesh.NativeDrawSubmissions, 64u);
-			EXPECT_EQ(CPUMerged.Telemetry.StaticMesh.NativeDrawSubmissions, 1u);
-            EXPECT_EQ(BuildSceneViewStatistics(Direct.Telemetry).StaticMesh.DrawCalls, 64u);
-            EXPECT_EQ(BuildSceneViewStatistics(CPUMerged.Telemetry).StaticMesh.DrawCalls, 1u);
-            bObserveDrawStats = false;
+			EXPECT_EQ(DirectStats.StaticMesh.DrawCalls, 64u);
+			EXPECT_EQ(Exported.StaticMesh.DrawCalls, 1u);
+			RequestedStatistics = nullptr;
             FObservation Unobserved; Render(Instanced.Get(), false, Mode, Unobserved);
             EXPECT_EQ(Unobserved.Pixels, CPUMerged.Pixels); EXPECT_EQ(Unobserved.GBuffer, CPUMerged.GBuffer);
             EXPECT_EQ(Unobserved.Shadow, CPUMerged.Shadow);
             FObservation UnobservedGPU; Render(Instanced.Get(), true, Mode, UnobservedGPU);
             EXPECT_EQ(UnobservedGPU.Pixels, CPUMerged.Pixels); EXPECT_EQ(UnobservedGPU.GBuffer, CPUMerged.GBuffer);
             EXPECT_EQ(UnobservedGPU.Shadow, CPUMerged.Shadow);
-            FSceneViewStatistics Exported;
-            RequestedStatistics = &Exported;
-            FObservation Requested; Render(Instanced.Get(), false, Mode, Requested);
-            EXPECT_EQ(Exported.StaticMesh.DrawCalls, 1u); EXPECT_EQ(Requested.Pixels, CPUMerged.Pixels);
-            RequestedStatistics = nullptr; bObserveDrawStats = true;
+			bObserveDrawStats = true;
 
 			if (Mode == ERenderMode::Lit)
 			{
 				EXPECT_TRUE(Direct.Telemetry.GBuffer.bDetailedDrawStats);
 				EXPECT_EQ(Exported.Shadow.DrawCalls, 1u);
-				EXPECT_EQ(Direct.Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions, 64u);
-				EXPECT_EQ(CPUMerged.Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions, 1u);
+				EXPECT_EQ(DirectStats.Shadow.DrawCalls, 64u);
 			}
 			Render(Instanced.Get(), true, Mode, Grouped);
 			EXPECT_EQ(Direct.Pixels, Baseline.Pixels);
@@ -3439,7 +3445,8 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 			for (const auto Failure : {EGPUCullingFailure::ShaderUnavailable, EGPUCullingFailure::PipelineUnavailable, EGPUCullingFailure::MetadataBudget, EGPUCullingFailure::CommandAdmission})
 			{
 				CullingFailure = Failure;
-				FObservation Fallback; Render(Instanced.Get(), true, ERenderMode::Lit, Fallback);
+				FInstanceCullingCapture FallbackCulling;
+				FObservation Fallback; Render(Instanced.Get(), true, ERenderMode::Lit, Fallback, true, &FallbackCulling);
 				EXPECT_EQ(Fallback.Pixels, D.Pixels); EXPECT_EQ(Fallback.GBuffer, D.GBuffer); EXPECT_EQ(Fallback.Shadow, D.Shadow);
 				EXPECT_EQ(Fallback.Telemetry.GBuffer.GPUCullingIndirectDraws, 0u);
 				EXPECT_EQ(Fallback.Telemetry.StaticMesh.NativeDrawSubmissions, 1u);
@@ -3476,14 +3483,15 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
             FSceneInterfaceTestAccess::AddPrimitiveProxy(*Instanced, FPrimitiveComponentId(1002), std::move(DynamicProxy), FMatrix(1.0));
             FObservation DualDirect, DualGPU;
             bDynamicInstancing = false; Render(Instanced.Get(), false, ERenderMode::Lit, DualDirect);
-            bDynamicInstancing = true; bAsyncCompute = true; Render(Instanced.Get(), true, ERenderMode::Lit, DualGPU);
+            FInstanceCullingCapture Capture;
+            bDynamicInstancing = true; bAsyncCompute = true; Render(Instanced.Get(), true, ERenderMode::Lit, DualGPU, true, &Capture);
             EXPECT_EQ(DualGPU.Pixels, DualDirect.Pixels); EXPECT_EQ(DualGPU.GBuffer, DualDirect.GBuffer); EXPECT_EQ(DualGPU.Shadow, DualDirect.Shadow);
             EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
             EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingDispatchedViews, 1u);
             EXPECT_LE(DualGPU.Telemetry.GBuffer.GPUCullingBufferBytes, 2u * (sizeof(FInstanceCullingRun) + 16u) + 128u * sizeof(uint32) + sizeof(FRHIDrawIndexedIndirectArguments));
             EXPECT_GT(DualGPU.Telemetry.GBuffer.GPUCullingSceneCapacityBytes, 0u);
             EXPECT_EQ(DualGPU.Telemetry.GBuffer.GPUCullingStandaloneSceneCapacityBytes, 0u);
-            const auto DualCounts = ResolveCounts(DualGPU); ASSERT_TRUE(DualCounts); EXPECT_EQ(DualCounts->Visible, 128u);
+            const auto DualCounts = ReadVisibilityCounts(Capture); ASSERT_TRUE(DualCounts); EXPECT_EQ(DualCounts->Visible, 128u);
             bAsyncCompute = false;
             FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Instanced, FPrimitiveComponentId(1002));
 
@@ -3521,21 +3529,22 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 				for (int Pair = 0; Pair < Pairs; ++Pair)
 				{
 					FObservation D, G;
+					FInstanceCullingCapture Culling;
 					for (bool Indirect : {Pair % 2 == 0, Pair % 2 != 0})
-						Render(Instanced.Get(), Indirect, ERenderMode::Lit, Indirect ? G : D);
+						Render(Instanced.Get(), Indirect, ERenderMode::Lit, Indirect ? G : D, true, Indirect ? &Culling : nullptr);
 					EXPECT_EQ(D.Pixels, G.Pixels);
 					EXPECT_EQ(D.GBuffer, G.GBuffer);
 					EXPECT_EQ(D.Telemetry.GBuffer.GBufferSuccessfulDraws, 64u);
 					EXPECT_EQ(G.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
 					EXPECT_EQ(G.Telemetry.GBuffer.GPUCullingDirectDraws, 0u);
-					const auto& Query = G.Telemetry.GBuffer.GPUCullingVisibility;
-					ASSERT_TRUE(Query);
+					const auto Counts = ReadVisibilityCounts(Culling);
+					ASSERT_TRUE(Counts);
 					for (int Poll = 0; Poll < 60; ++Poll)
 					{
 						const auto Ready = [](const FGPUTimingQueryRHIRef& Q) {
 							return Q && Q->GetResult().State == ERHIGPUTimingResultState::Ready;
 						};
-						if (Query->GetCounts() && (!bTimePasses || (Ready(D.RasterTime) && Ready(G.RasterTime) && Ready(G.CullTime)))) break;
+						if (!bTimePasses || (Ready(D.RasterTime) && Ready(G.RasterTime) && Ready(G.CullTime))) break;
 						EnqueueRenderCommand("CapturePreparedStaticMeshView", [](FRHICommandListImmediate& Commands) {
 							FGeometryQualificationFrame Frame(Commands);
 							Commands.PollTextureReadbacks();
@@ -3543,8 +3552,6 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 						});
 						FlushRenderingCommands();
 					}
-					const auto Counts = Query->GetCounts();
-					ASSERT_TRUE(Counts);
 					EXPECT_EQ(Counts->Candidates, 64u);
 					EXPECT_EQ(Counts->Culled, Enabled ? Outside : 0u);
 					EXPECT_EQ(Counts->Visible, 64u - (Enabled ? Outside : 0u));
@@ -3588,10 +3595,11 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
             VisibilityMode = EViewVisibilityMode::Normal;
             FObservation D, G;
             bDynamicInstancing = false; Render(Zero.Get(), false, ERenderMode::Lit, D);
-            bDynamicInstancing = true; Render(Zero.Get(), true, ERenderMode::Lit, G);
+            FInstanceCullingCapture Capture;
+            bDynamicInstancing = true; Render(Zero.Get(), true, ERenderMode::Lit, G, true, &Capture);
             EXPECT_EQ(G.Pixels, D.Pixels); EXPECT_EQ(G.GBuffer, D.GBuffer);
             EXPECT_EQ(G.Telemetry.GBuffer.GPUCullingCandidates, 64u);
-            const auto Counts = ResolveCounts(G); ASSERT_TRUE(Counts);
+            const auto Counts = ReadVisibilityCounts(Capture); ASSERT_TRUE(Counts);
             EXPECT_EQ(Counts->Visible, 0u); EXPECT_EQ(Counts->Culled, 64u);
             CheckIndirectDraw(G, 0);
             Zero.Reset(); FlushRenderingCommands();
@@ -3610,9 +3618,10 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
                 bAsyncCompute = Async;
                 FObservation D, G;
                 bDynamicInstancing = false; Render(Instanced.Get(), false, ERenderMode::Lit, D);
-                bDynamicInstancing = true; Render(Instanced.Get(), true, ERenderMode::Lit, G);
+                FInstanceCullingCapture Capture;
+                bDynamicInstancing = true; Render(Instanced.Get(), true, ERenderMode::Lit, G, true, &Capture);
                 EXPECT_EQ(G.Pixels, D.Pixels); EXPECT_EQ(G.GBuffer, D.GBuffer);
-                const auto Counts = ResolveCounts(G); ASSERT_TRUE(Counts);
+                const auto Counts = ReadVisibilityCounts(Capture); ASSERT_TRUE(Counts);
                 EXPECT_EQ(Counts->Visible, 32u); EXPECT_EQ(Counts->Culled, 32u);
                 EXPECT_EQ(G.Telemetry.GBuffer.GPUCullingAsyncComputeEligibleViews, Async ? 1u : 0u);
             }
@@ -3666,8 +3675,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
                 static size_t SeenViews;
                 static std::array<size_t, 2> SourceBatches;
                 static uint64 InitViewsNanoseconds;
-                struct FResetInitViewsSink { ~FResetInitViewsSink() { SetSceneInitViewsTimingSink(nullptr); } } ResetSink;
-                if (SampleFile) SetSceneInitViewsTimingSink(+[](uint64 Value) { InitViewsNanoseconds = Value; });
+                auto InitViewsSampling = RendererSamples::SceneInitViews.Observe(SampleFile ? +[](uint64 Value) { InitViewsNanoseconds = Value; } : nullptr);
                 for (uint32 Iteration = 0; Iteration <= TimedIterations; ++Iteration)
                 {
                     FGeometryQualificationFrame Frame(Commands);
@@ -4160,8 +4168,7 @@ TEST(FMaterialParameterCollectionVulkanTests,
 		// Exercise command reuse across equal-version
 		// world snapshots, changed bindings, incompatible schemas and default fallback.
 		std::unordered_set<FScene*> PreparedCollectionScenes;
-		auto RenderCollection = [&](FScene* Scene, FByteBuffer& Pixels, bool bExpectedSuccess = true) {
-			FViewRenderTelemetry Observation;
+		auto RenderCollection = [&](FScene* Scene, FByteBuffer& Pixels, FStaticMeshRenderTelemetry* OutMesh = nullptr) {
 			FSceneViewInitOptions View;
 			View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 108;
 			View.Settings.Mode.RenderMode = ERenderMode::Unlit;
@@ -4173,24 +4180,35 @@ TEST(FMaterialParameterCollectionVulkanTests,
 					FRHITextureCreateDesc::Create2D("CollectionCachePreparation", 192, 108, EPixelFormat::SRGBA8_UNORM)
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
 				EXPECT_EQ(Outcome, ERenderViewResult::Success);
-				if (Outcome != ERenderViewResult::Success) return Observation.StaticMesh;
+				if (Outcome != ERenderViewResult::Success) return;
 			}
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 				const auto Target = GDynamicRHI->RHICreateTexture(Commands,
 					FRHITextureCreateDesc::Create2D("CollectionCacheCorrectness", 192, 108, EPixelFormat::SRGBA8_UNORM)
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
 				ASSERT_TRUE(Target);
-				static FViewRenderTelemetry* Sink = nullptr;
-				Sink = &Observation;
-				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { *Sink = Value; });
+				static FStaticMeshRenderTelemetry* Sink = nullptr;
+				if (OutMesh)
+				{
+					Sink = OutMesh;
+					SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { *Sink = Value.StaticMesh; });
+				}
 				FGeometryQualificationFrame FrameScope(Commands);
 				const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(Scene, View), Target).Result;
-				SetViewRenderTelemetrySink(nullptr); Sink = nullptr;
-				EXPECT_EQ(Result == ERenderViewResult::Success, bExpectedSuccess);
+				if (OutMesh)
+				{
+					SetViewRenderTelemetrySink(nullptr);
+					Sink = nullptr;
+				}
+				EXPECT_EQ(Result, ERenderViewResult::Success);
 				if (Result == ERenderViewResult::Success) ReadGeometryTexture(Commands, Target, Pixels);
 			});
 			FlushRenderingCommands();
-			return Observation.StaticMesh;
+		};
+		const auto MeasureCollection = [&](FScene* Scene, FByteBuffer& Pixels) {
+			FStaticMeshRenderTelemetry Mesh;
+			RenderCollection(Scene, Pixels, &Mesh);
+			return Mesh;
 		};
 		FByteBuffer Red, Green, Repeated, Blue;
 		RenderCollection(RedWorld.Get(), Red);
@@ -4198,7 +4216,7 @@ TEST(FMaterialParameterCollectionVulkanTests,
 		EXPECT_NE(Red, Green);
 		for (auto* Scene : {RedWorld.Get(), GreenWorld.Get()})
 		{
-			const auto Stats = RenderCollection(Scene, Repeated);
+			const auto Stats = MeasureCollection(Scene, Repeated);
 			EXPECT_EQ(Stats.PersistentCommandHits, 2u);
 			EXPECT_EQ(Stats.PersistentCommandMisses, 0u);
 			EXPECT_EQ(Stats.SurfaceMaterialPreparations, 0u);
@@ -4206,13 +4224,13 @@ TEST(FMaterialParameterCollectionVulkanTests,
 			EXPECT_EQ(Repeated, Scene == RedWorld.Get() ? Red : Green);
 		}
 		GreenWorld->UpdateMaterialParameterCollection(MakeSnapshot(FVector4(0,0,1,0), 1.0f, 2));
-		const auto Updated = RenderCollection(GreenWorld.Get(), Blue);
+		const auto Updated = MeasureCollection(GreenWorld.Get(), Blue);
 		EXPECT_EQ(Updated.PersistentCommandHits, 2u);
 		EXPECT_EQ(Updated.PersistentCommandMisses, 0u);
 		EXPECT_EQ(Updated.SurfaceMaterialPreparations, 0u);
 		EXPECT_EQ(Updated.PreparedSurfaceBindingBatches, 0u);
 		EXPECT_NE(Blue, Green);
-		const auto Stable = RenderCollection(GreenWorld.Get(), Repeated);
+		const auto Stable = MeasureCollection(GreenWorld.Get(), Repeated);
 		EXPECT_EQ(Stable.PreparedSurfaceBindingBatches, 0u);
 		EXPECT_EQ(Repeated, Blue);
 		RenderCollection(RedWorld.Get(), Repeated);
@@ -4220,7 +4238,7 @@ TEST(FMaterialParameterCollectionVulkanTests,
 		auto Incompatible = MakeSnapshot(FVector4(0,1,0,0), 1.0f, 3);
 		++Incompatible->Layout.SchemaVersion;
 		GreenWorld->UpdateMaterialParameterCollection(Incompatible);
-		const auto Rejected = RenderCollection(GreenWorld.Get(), Repeated);
+		const auto Rejected = MeasureCollection(GreenWorld.Get(), Repeated);
 		EXPECT_EQ(Rejected.StaticMeshSuccessfulDraws, 0u);
 		GreenWorld->RemoveMaterialParameterCollection(Layout->CollectionId);
 		RenderCollection(GreenWorld.Get(), Repeated);
@@ -4274,14 +4292,9 @@ TEST(FMaterialParameterCollectionVulkanTests,
 
 				std::array<FByteBuffer, 2> GBufferMaterial;
 				std::array<FByteBuffer, 2> ShadowDepth;
-				static FViewRenderTelemetry Telemetry;
 				View.Settings.Mode.RenderMode = ERenderMode::Lit;
 				for (size_t I = 0; I < 2; ++I)
 				{
-					Telemetry = {};
-					SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) {
-						Telemetry = Value;
-					});
 					const auto Target = GDynamicRHI->RHICreateTexture(Commands,
 						FRHITextureCreateDesc::Create2D("CollectionDeferred", 192, 108,
 							EPixelFormat::SRGBA8_UNORM).SetFlags(
@@ -4299,9 +4312,12 @@ TEST(FMaterialParameterCollectionVulkanTests,
 						AddDepthReadbackPass(Graph, Depth.Texture, Pixels);
 					};
 					FGeometryQualificationFrame FrameScope(Commands);
-					ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(I == 0 ? RedWorld.Get() : GreenWorld.Get(), View), Target).Result, ERenderViewResult::Success);
-					SetViewRenderTelemetrySink(nullptr);
-					EXPECT_GT(Telemetry.DirectionalShadow.ShadowSuccessfulDraws, 0u);
+					FSceneViewFamily Family(I == 0 ? RedWorld.Get() : GreenWorld.Get(), View);
+					Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
+					const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+					ASSERT_EQ(Result.Result, ERenderViewResult::Success);
+					ASSERT_EQ(Result.PerViewStatistics.size(), 1u);
+					EXPECT_GT(Result.PerViewStatistics.front().Shadow.DrawCalls, 0u);
 				}
 				for (const auto& Pixels : GBufferMaterial)
 					ASSERT_EQ(Pixels.size(), 192u * 108u * 4u);
@@ -4394,7 +4410,7 @@ TEST(FMaterialParameterCollectionVulkanTests,
 		auto Broken = MakeSnapshot(FVector4(0,1,0,0), 1.0f, 4);
 		++Broken->Layout.SchemaVersion;
 		MixedWorld->UpdateMaterialParameterCollection(Broken);
-		const auto Partial = RenderCollection(MixedWorld.Get(), Repeated);
+		const auto Partial = MeasureCollection(MixedWorld.Get(), Repeated);
 		EXPECT_EQ(Partial.StaticMeshSuccessfulDraws, 1u);
 		EXPECT_EQ(CountDominant(Repeated, 0), 0u);
 		EXPECT_GT(CountDominant(Repeated, 2), 100u);
@@ -4412,18 +4428,18 @@ TEST(FMaterialParameterCollectionVulkanTests,
 		});
 		RenderCollection(PartialWorld.Get(), Repeated);
 		PartialWorld->UpdateMaterialParameterCollection(Broken);
-		const auto OtherComponent = RenderCollection(PartialWorld.Get(), Repeated);
+		const auto OtherComponent = MeasureCollection(PartialWorld.Get(), Repeated);
 		EXPECT_EQ(OtherComponent.StaticMeshSuccessfulDraws, 2u);
 		MixedWorld->RemoveMaterialParameterCollection(Layout->CollectionId);
 		RenderCollection(MixedWorld.Get(), Repeated);
-		const auto MixedStable = RenderCollection(MixedWorld.Get(), Repeated);
+		const auto MixedStable = MeasureCollection(MixedWorld.Get(), Repeated);
 		EXPECT_EQ(MixedStable.PersistentCommandHits, 2u);
 		EXPECT_EQ(MixedStable.PreparedSurfaceBindingBatches, 0u);
 		EXPECT_EQ(Repeated, MixedPixels);
 		auto OtherSnapshot = MakeSnapshot(FVector4(0,1,0,0), 1.0f, 1);
 		OtherSnapshot->Layout = *OtherLayout;
 		MixedWorld->UpdateMaterialParameterCollection(OtherSnapshot);
-		const auto MixedChanged = RenderCollection(MixedWorld.Get(), Repeated);
+		const auto MixedChanged = MeasureCollection(MixedWorld.Get(), Repeated);
 		// Collection source changes update material Uniform members, preserving commands.
 		EXPECT_EQ(MixedChanged.PersistentCommandHits, 2u);
 		EXPECT_EQ(MixedChanged.SurfaceMaterialPreparations, 0u);
@@ -4451,7 +4467,7 @@ TEST(FMaterialParameterCollectionVulkanTests,
 		RenderCollection(DefaultsWorld.Get(), MixedPixels);
 		EXPECT_GT(CountDominant(MixedPixels, 0), 100u);
 		EXPECT_GT(CountDominant(MixedPixels, 2), 100u);
-		const auto DefaultsStable = RenderCollection(DefaultsWorld.Get(), Repeated);
+		const auto DefaultsStable = MeasureCollection(DefaultsWorld.Get(), Repeated);
 		EXPECT_EQ(DefaultsStable.PersistentCommandHits, 2u);
 		EXPECT_EQ(DefaultsStable.PreparedSurfaceBindingBatches, 0u);
 		EXPECT_EQ(Repeated, MixedPixels);
@@ -6262,14 +6278,14 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 			});
 			FlushRenderingCommands();
 			FByteBuffer Pixels;
-			static FViewRenderTelemetry Telemetry;
-			Telemetry = {};
+			FSceneViewStatistics Statistics;
 			const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View,
 				FRHITextureCreateDesc::Create2D("CubeMaterialPixel",96,96,EPixelFormat::SRGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable|ETextureCreateFlags::ShaderResource|ETextureCreateFlags::SourceCopy),
-				[](const auto&) { SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& V) { Telemetry = V; }); },
-				[&](FRHICommandListImmediate& Commands, FRHITexture* Target) { ReadGeometryTexture(Commands,Target,Pixels); });
+				{},
+				[&](FRHICommandListImmediate& Commands, FRHITexture* Target) { ReadGeometryTexture(Commands,Target,Pixels); },
+				{}, {}, nullptr, nullptr, &Statistics);
 			ASSERT_EQ(Result, ERenderViewResult::Success);
-			EXPECT_EQ(Telemetry.StaticMesh.StaticMeshSuccessfulDraws, 2u);
+			EXPECT_EQ(Statistics.StaticMesh.DrawCalls, 2u);
 			ASSERT_EQ(Pixels.size(),96u*96u*4u);
 			const uint32 Pixel = (48*96+26)*4;
 			for (uint32 C = 0; C < 3; ++C)
@@ -6774,9 +6790,9 @@ TEST(FStaticMeshRenderPreparationVulkanTests, EmissiveSeedsSceneColorOnceAcrossL
 			};
 			const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, FRHITextureCreateDesc::Create2D("EmissiveSceneColor", Extent, Extent, EPixelFormat::SRGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy), [&](const auto&) {
                     Sink=&Out;
-                    SetSceneRenderGraphCaptureSink(+[](const FRDGCapture& G) { Sink->Graph=G; }); SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& T) { Sink->Telemetry=T; }); }, {}, Options);
+				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& T) { Sink->Telemetry=T; });
+			}, {}, Options, {}, nullptr, nullptr, nullptr, nullptr, nullptr, &Out.Graph);
 			Sink = nullptr;
-			SetSceneRenderGraphCaptureSink(nullptr);
 			EXPECT_EQ(Result, ERenderViewResult::Success);
 			ASSERT_EQ(Out.HDR.size(), size_t(Extent) * Extent * 8);
 			EXPECT_EQ(std::ranges::find(Out.Graph.Resources, "Scene.GBuffer.Emissive", &FRDGResourceCapture::Name), Out.Graph.Resources.end());
@@ -7040,11 +7056,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 			};
 			const auto Result = RenderPreparedGeometryView(Renderer, *Scene, DrawView, FRHITextureCreateDesc::Create2D("SpecularOutput", 96, 96, EPixelFormat::SRGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy), [&](const auto&) {
 				Sink = &Observation;
-				if (bModelDataOnly)
-					SetSceneRenderGraphCaptureSink(+[](const FRDGCapture& Graph) { Sink->ModelDataOnlyGraph = Graph; });
 				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& T) { Sink->Telemetry = T; });
-			}, {}, Options);
-			if (bModelDataOnly) SetSceneRenderGraphCaptureSink(nullptr);
+			}, {}, Options, {}, nullptr, nullptr, nullptr, nullptr, nullptr, bModelDataOnly ? &Observation.ModelDataOnlyGraph.emplace() : nullptr);
 			Sink = nullptr;
 			EXPECT_EQ(Result, ERenderViewResult::Success);
 			ASSERT_EQ(Observation.HDR.size(), 96u * 96u * 8u);
@@ -7547,8 +7560,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 			Slot->SetShaderMap_GameThread(std::move(Program)); Slot->SetCompiling_GameThread(Pending); FlushRenderingCommands();
 		};
 		struct FCapture { FByteBuffer HDR,Input,Final; FRDGCapture Graph; };
-		static FCapture* Sink=nullptr;
-		const auto Render=[&](uint32 Extent,float EV,bool FXAA,bool Reverse,FCapture& Out,
+		const auto Render=[&](uint32 Extent,float EV,bool FXAA,bool Reverse,FCapture& Out, bool bCaptureGraph,
 			bool Debug=false, uint32 Failure=0, bool Bloom=false, FRendererQualificationPolicy Policy={}) {
 			FSceneViewInitOptions View; View.UnconstrainedViewRect.Width=Extent; View.UnconstrainedViewRect.Height=Extent; View.AspectRatioConstraint=2;
 			View.ClearColor={.07f,.11f,.13f,.3f}; View.Settings.AmbientOcclusion.bEnabled=false;
@@ -7566,11 +7578,10 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 			};
 			const auto Result=RenderPreparedGeometryView(Renderer,*Scene,View,
 				FRHITextureCreateDesc::Create2D("PostProcessMaterialTest",Extent,Extent,EPixelFormat::SRGBA8_UNORM)
-					.SetFlags(ETextureCreateFlags::RenderTargetable|ETextureCreateFlags::ShaderResource|ETextureCreateFlags::SourceCopy),[&](const auto&) {
-					Sink=&Out;
-					SetSceneRenderGraphCaptureSink(+[](const FRDGCapture& G) { Sink->Graph=G; });
-				},[&](FRHICommandListImmediate& C,FRHITexture* Target) { ReadGeometryTexture(C,Target,Out.Final); },Options, {}, nullptr, nullptr, nullptr, &Policy);
-			SetSceneRenderGraphCaptureSink(nullptr); Sink=nullptr; EXPECT_EQ(Result,ERenderViewResult::Success);
+					.SetFlags(ETextureCreateFlags::RenderTargetable|ETextureCreateFlags::ShaderResource|ETextureCreateFlags::SourceCopy), {},
+				[&](FRHICommandListImmediate& C,FRHITexture* Target) { ReadGeometryTexture(C,Target,Out.Final); },
+				Options, {}, nullptr, nullptr, nullptr, &Policy, nullptr, bCaptureGraph ? &Out.Graph : nullptr);
+			EXPECT_EQ(Result,ERenderViewResult::Success);
 		};
 		const auto Half=[](const FByteBuffer& B,size_t I) { uint16 H; std::memcpy(&H,B.data()+I*2,2); return glm::unpackHalf2x16(H).x; };
 		const auto EffectPass=[](const FCapture& C) { return std::ranges::find(C.Graph.Passes,"Scene.PostProcessMaterial",&FRDGPassCapture::Name)!=C.Graph.Passes.end(); };
@@ -7583,12 +7594,12 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 		for (const bool FXAA : {false,true}) for (const bool Reverse : {false,true})
 		{
 			SCOPED_TRACE(std::format("extent {} EV {} FXAA {} reverse {}",Extent,EV,FXAA,Reverse));
-			Slot.reset(); FCapture Baseline; Render(Extent,EV,FXAA,Reverse,Baseline);
+			Slot.reset(); FCapture Baseline; Render(Extent,EV,FXAA,Reverse,Baseline, true);
 			ASSERT_EQ(Baseline.HDR.size(),Extent*Extent*8u); ASSERT_EQ(Baseline.Final.size(),Extent*Extent*4u); EXPECT_FALSE(EffectPass(Baseline));
 			EXPECT_EQ(std::ranges::count(Baseline.Graph.Resources,"Material.PostProcessOutput",&FRDGResourceCapture::Name),0);
 			for (uint32 Mode=0;Mode<3;++Mode)
 			{
-				Publish(Programs[Mode]); FCapture Out; Render(Extent,EV,FXAA,Reverse,Out); EXPECT_TRUE(EffectPass(Out));
+				Publish(Programs[Mode]); FCapture Out; Render(Extent,EV,FXAA,Reverse,Out, true); EXPECT_TRUE(EffectPass(Out));
 				const auto Effect=std::ranges::find(Out.Graph.Passes,"Scene.PostProcessMaterial",&FRDGPassCapture::Name);
 				const auto Display=std::ranges::find(Out.Graph.Passes,"Scene.PostProcess",&FRDGPassCapture::Name);
 				EXPECT_LT(Effect,Display);
@@ -7617,15 +7628,15 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 					ASSERT_TRUE(FFileHelper::SaveArrayToFile(Out.Input,std::filesystem::path(Directory)/(Name+".rgba16f")));
 					ASSERT_TRUE(FFileHelper::SaveArrayToFile(Out.Final,std::filesystem::path(Directory)/(Name+".rgba8"))); }
 			}
-			Publish(Programs[1]); FCapture Accepted; Render(Extent,EV,FXAA,Reverse,Accepted);
-			Slot->SetCompiling_GameThread(true); FlushRenderingCommands(); FCapture Pending; Render(Extent,EV,FXAA,Reverse,Pending); EXPECT_TRUE(EffectPass(Pending)); EXPECT_EQ(Pending.Final,Accepted.Final);
-			Publish(nullptr); FCapture Failed; Render(Extent,EV,FXAA,Reverse,Failed); EXPECT_FALSE(EffectPass(Failed)); EXPECT_EQ(Failed.Final,Baseline.Final);
-			Publish(Programs[1]); FCapture Recovered; Render(Extent,EV,FXAA,Reverse,Recovered); EXPECT_TRUE(EffectPass(Recovered));
-			FCapture Debug; Render(Extent,EV,FXAA,Reverse,Debug,true); EXPECT_FALSE(EffectPass(Debug));
+			Publish(Programs[1]); FCapture Accepted; Render(Extent,EV,FXAA,Reverse,Accepted, false);
+			Slot->SetCompiling_GameThread(true); FlushRenderingCommands(); FCapture Pending; Render(Extent,EV,FXAA,Reverse,Pending, true); EXPECT_TRUE(EffectPass(Pending)); EXPECT_EQ(Pending.Final,Accepted.Final);
+			Publish(nullptr); FCapture Failed; Render(Extent,EV,FXAA,Reverse,Failed, true); EXPECT_FALSE(EffectPass(Failed)); EXPECT_EQ(Failed.Final,Baseline.Final);
+			Publish(Programs[1]); FCapture Recovered; Render(Extent,EV,FXAA,Reverse,Recovered, true); EXPECT_TRUE(EffectPass(Recovered));
+			FCapture Debug; Render(Extent,EV,FXAA,Reverse,Debug, true, true); EXPECT_FALSE(EffectPass(Debug));
 			for (uint32 Failure = 1; Failure <= 2; ++Failure)
 			{
 				FCapture Rejected;
-				Render(Extent, EV, FXAA, Reverse, Rejected, false, Failure);
+				Render(Extent, EV, FXAA, Reverse, Rejected, true, false, Failure);
 				EXPECT_FALSE(EffectPass(Rejected));
 				EXPECT_EQ(std::ranges::count(Rejected.Graph.Resources, "Material.PostProcessOutput", &FRDGResourceCapture::Name), 0);
 				EXPECT_EQ(Rejected.Input, Baseline.HDR);
@@ -7737,8 +7748,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 		});
 		FlushRenderingCommands();
 		FCapture WithoutBloom, WithBloom, DebugWithoutBloom, DebugWithBloom;
-		Render(64, 2, false, false, WithoutBloom);
-		Render(64, 2, false, false, WithBloom, false, 0, true);
+		Render(64, 2, false, false, WithoutBloom, true);
+		Render(64, 2, false, false, WithBloom, true, false, 0, true);
 		const auto& Passes = WithBloom.Graph.Passes;
 		const auto MaterialPass = std::ranges::find(Passes, "Scene.PostProcessMaterial", &FRDGPassCapture::Name);
 		const auto ExtractPass = std::ranges::find(Passes, "Scene.Bloom.Extract", &FRDGPassCapture::Name);
@@ -7768,16 +7779,16 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 		ASSERT_EQ(WithoutBloom.Final.size(), WithBloom.Final.size());
 		EXPECT_NE(WithBloom.Final, WithoutBloom.Final);
 		EXPECT_TRUE(std::equal(WithBloom.Final.begin(), WithBloom.Final.begin() + 64 * 4, WithoutBloom.Final.begin()));
-		Render(64, 2, false, false, DebugWithoutBloom, true);
-		Render(64, 2, false, false, DebugWithBloom, true, 0, true);
+		Render(64, 2, false, false, DebugWithoutBloom, false, true);
+		Render(64, 2, false, false, DebugWithBloom, true, true, 0, true);
 		EXPECT_EQ(DebugWithBloom.Final, DebugWithoutBloom.Final);
 		EXPECT_EQ(std::ranges::find(DebugWithBloom.Graph.Passes, "Scene.Bloom.Extract", &FRDGPassCapture::Name),
 			DebugWithBloom.Graph.Passes.end());
 		FCapture RejectedBloom, LateFailureBloom, BaselineBloom;
-		Render(64, 2, false, false, LateFailureBloom, false, 3, true);
-		Render(64, 2, false, false, RejectedBloom, false, 2, true);
+		Render(64, 2, false, false, LateFailureBloom, true, false, 3, true);
+		Render(64, 2, false, false, RejectedBloom, true, false, 2, true);
 		Slot.reset();
-		Render(64, 2, false, false, BaselineBloom, false, 0, true);
+		Render(64, 2, false, false, BaselineBloom, true, false, 0, true);
 		const auto CopyCount = [](const FCapture& Capture) {
 			return std::ranges::count(Capture.Graph.Passes, "Scene.PostProcessMaterial.CopyInput", &FRDGPassCapture::Name);
 		};
@@ -7797,12 +7808,12 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 		FlushRenderingCommands();
 		Publish(Programs[1]);
 		FCapture RejectOverlay, WithoutOverlay;
-		Render(64, 2, false, false, RejectOverlay, false, 0, true, {.RejectTranslucentPrimitive = 8041});
+		Render(64, 2, false, false, RejectOverlay, true, false, 0, true, {.RejectTranslucentPrimitive = 8041});
 		EnqueueRenderCommand("RemovePostProcessOverlay", [&](FRHICommandListImmediate&) {
 			FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(8041));
 		});
 		FlushRenderingCommands();
-		Render(64, 2, false, false, WithoutOverlay, false, 0, true);
+		Render(64, 2, false, false, WithoutOverlay, false, false, 0, true);
 		EXPECT_TRUE(EffectPass(RejectOverlay));
 		EXPECT_EQ(std::ranges::count(RejectOverlay.Graph.Passes, "Scene.Bloom.Extract", &FRDGPassCapture::Name), 1);
 		EXPECT_NE(RejectOverlay.HDR, WithBloom.HDR);
@@ -7938,20 +7949,10 @@ TEST(FInstancedLevelTests, ReopensSandboxInstancesAndDrawsFromAuthoredCameras)
 		}
 		if (ExpectedVisible) EXPECT_EQ(Pixels, DirectPixels);
 		else EXPECT_NE(Pixels, DirectPixels);
-		ASSERT_TRUE(Capture.PollVisibility);
-		FGPUCullingVisibilityCounts Counts;
-		for (uint32 Poll = 0; Poll < 128 && Capture.PollVisibility(Counts) == ERHIGPUReadbackState::Pending; ++Poll)
-		{
-			EnqueueRenderCommand("PollInstancedLevelVisibility", [](FRHICommandListImmediate& Commands) {
-				FGeometryQualificationFrame Frame(Commands);
-				Commands.PollTextureReadbacks();
-				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-			});
-			FlushRenderingCommands();
-		}
-		ASSERT_EQ(Capture.PollVisibility(Counts), ERHIGPUReadbackState::Ready);
-		EXPECT_EQ(Counts.Candidates, 64u);
-		EXPECT_EQ(Counts.Visible, ExpectedVisible);
-		EXPECT_EQ(Counts.Culled, 64u - ExpectedVisible);
+		const auto Counts = ReadVisibilityCounts(Capture);
+		ASSERT_TRUE(Counts);
+		EXPECT_EQ(Counts->Candidates, 64u);
+		EXPECT_EQ(Counts->Visible, ExpectedVisible);
+		EXPECT_EQ(Counts->Culled, 64u - ExpectedVisible);
 	}
 }

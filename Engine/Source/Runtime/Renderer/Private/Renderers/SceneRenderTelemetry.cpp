@@ -63,11 +63,11 @@ namespace Durin
 		));
 		Result.Shadow.bEnabled = Telemetry.DirectionalShadow.ShadowValidReceiverViews != 0
 								 && Telemetry.DirectionalShadow.ShadowCascadeCount != 0;
-		Result.Shadow.bContactEnabled = Telemetry.ContactShadow.ContactShadowEnabledViews != 0;
-		if (Telemetry.ContactShadow.ContactShadowComputeViews != 0)
+		if (Telemetry.ContactShadow.ContactShadowDispatches != 0)
 			Result.Shadow.ContactRoute = EContactShadowExecutionRoute::Compute;
-		else if (Telemetry.ContactShadow.ContactShadowFragmentViews != 0)
+		else if (Telemetry.ContactShadow.ContactShadowDraws != 0)
 			Result.Shadow.ContactRoute = EContactShadowExecutionRoute::Fragment;
+		Result.Shadow.bContactEnabled = Result.Shadow.ContactRoute != EContactShadowExecutionRoute::None;
 		auto& Cloud = Result.VolumetricCloud;
 		Cloud.Quality = Telemetry.VolumetricCloud.VolumetricCloudQuality;
 		Cloud.DebugMode = Telemetry.VolumetricCloud.VolumetricCloudDebugMode;
@@ -83,16 +83,16 @@ namespace Durin
 		Cloud.HistoryBytes = Telemetry.VolumetricCloud.VolumetricCloudHistoryBytes;
 		Cloud.ShadowActiveBytes = Telemetry.VolumetricCloud.VolumetricCloudShadowActiveBytes;
 		Cloud.ShadowRetainedBytes = Telemetry.VolumetricCloud.VolumetricCloudShadowRetainedBytes;
-		Cloud.bEnabled = Telemetry.VolumetricCloud.VolumetricCloudEnabledViews != 0;
+		Cloud.bEnabled = Telemetry.VolumetricCloud.VolumetricCloudCompositeDraws != 0;
 		Cloud.bHistoryAvailable = Telemetry.VolumetricCloud.VolumetricCloudTemporalDraws != 0;
 		Cloud.bHistoryAccepted = Telemetry.VolumetricCloud.VolumetricCloudHistoryAccepted != 0;
-		if (Telemetry.VolumetricCloud.VolumetricCloudComputeViews != 0)
+		if (Telemetry.VolumetricCloud.VolumetricCloudDispatches != 0)
 			Cloud.Route = EVolumetricCloudExecutionRoute::Compute;
-		else if (Telemetry.VolumetricCloud.VolumetricCloudFragmentViews != 0)
+		else if (Telemetry.VolumetricCloud.VolumetricCloudDraws != 0)
 			Cloud.Route = EVolumetricCloudExecutionRoute::Fragment;
-		if (Telemetry.VolumetricCloud.VolumetricCloudShadowComputeViews != 0)
+		if (Telemetry.VolumetricCloud.VolumetricCloudShadowDispatches != 0)
 			Cloud.ShadowRoute = EVolumetricCloudExecutionRoute::Compute;
-		else if (Telemetry.VolumetricCloud.VolumetricCloudShadowFragmentViews != 0)
+		else if (Telemetry.VolumetricCloud.VolumetricCloudShadowDraws != 0)
 			Cloud.ShadowRoute = EVolumetricCloudExecutionRoute::Fragment;
 		for (size_t Index = 0; Index < Telemetry.VolumetricCloud.VolumetricCloudRouteReasons.size(); ++Index)
 		{

@@ -236,7 +236,7 @@ namespace Durin
 		constexpr FRHITextureSubresourceRange GTAOColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
 		constexpr FRHITextureSubresourceRange GTAODepthRange{ERHITextureAspect::Depth, 0, 1, 0, 1};
 
-		using FGTAOQuery = TScopedRendererGPUTimingQuery<FGroundTruthAmbientOcclusionTimingQuerySink>;
+		using FGTAOQuery = TScopedRendererGPUTimingQuery<FGPUQuerySample>;
 
 		// All GTAO stages record on the graphics command list. The raw, filter,
 		// and feature samples each span more than one pass on the half route.
@@ -252,15 +252,15 @@ namespace Durin
 				case EGTAOStage::Raw:
 					if (!Raw)
 					{
-						Feature.emplace(Commands, GetGroundTruthAmbientOcclusionFeatureTimingQuerySink());
-						Raw.emplace(Commands, GetGroundTruthAmbientOcclusionTimingQuerySink());
+						Feature.emplace(Commands, RendererSamples::GroundTruthAmbientOcclusionFeature.Get());
+						Raw.emplace(Commands, RendererSamples::GroundTruthAmbientOcclusion.Get());
 					}
 					break;
 				case EGTAOStage::Horizontal:
-					Filter.emplace(Commands, GetGroundTruthAmbientOcclusionFilterTimingQuerySink());
+					Filter.emplace(Commands, RendererSamples::GroundTruthAmbientOcclusionFilter.Get());
 					break;
 				case EGTAOStage::Resolve:
-					Resolve.emplace(Commands, GetGroundTruthAmbientOcclusionResolveTimingQuerySink());
+					Resolve.emplace(Commands, RendererSamples::GroundTruthAmbientOcclusionResolve.Get());
 					break;
 				default: break;
 				}
@@ -278,7 +278,7 @@ namespace Durin
 					if (!bHalf)
 					{
 						// Keep the zero-work resolve timing sample for the full route.
-						Resolve.emplace(Commands, GetGroundTruthAmbientOcclusionResolveTimingQuerySink());
+						Resolve.emplace(Commands, RendererSamples::GroundTruthAmbientOcclusionResolve.Get());
 						Resolve->Commit();
 						Feature->Commit();
 					}

@@ -1,3 +1,4 @@
+#include "RenderGraphAssertionTestSupport.h"
 #include "PreDisplayReadbackTestSupport.h"
 #include "GBufferReadbackTestSupport.h"
 #include "TextureCopyReadbackTestSupport.h"
@@ -154,7 +155,7 @@ namespace
 				else ++GRenderFrameCounterRenderThread;
 				Commands.GetExecutor().SubmitBeginFrame();
 				Renderer.BeginFrame_RenderThread(Commands);
-				Capture(Commands, [&](const FSceneViewFamily& Family, FRHITexture* Target) {
+				Capture(Commands, [&](FSceneViewFamily Family, FRHITexture* Target, std::shared_ptr<const FRDGCapture>* OutGraph = nullptr) {
 					const auto& GPUScene = *static_cast<FScene*>(Family.Scene)->GPUScene;
 					const auto Before = GPUScene.GetStatistics();
 					const auto State = Renderer.PrepareViewFamilyResources(Commands, Family, Target, Preparation).State;
@@ -163,7 +164,12 @@ namespace
 					EXPECT_EQ(After.InstanceIdUploadBytes, Before.InstanceIdUploadBytes);
 					EXPECT_EQ(After.InstanceIdBufferReuses, Before.InstanceIdBufferReuses);
 					if (State == ERenderResourcePreparationState::Ready)
-						Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result;
+					{
+						Family.bCaptureGraph = OutGraph != nullptr;
+						const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+						Result = Outcome.Result;
+						if (OutGraph) *OutGraph = Outcome.GraphCapture;
+					}
 					else
 						Result = State == ERenderResourcePreparationState::Pending
 							? ERenderViewResult::RendererResourcesPending : ERenderViewResult::RendererResourcesUnavailable;
@@ -246,8 +252,6 @@ namespace
 	};
 
 	Durin::FViewRenderTelemetry GLastTelemetry;
-	Durin::FRDGCapture GLastSceneRenderGraphCapture;
-	bool GReceivedSceneRenderGraphCapture = false;
 
 	auto CaptureTelemetry(const Durin::FViewRenderTelemetry& Telemetry) -> void
 	{
@@ -288,11 +292,6 @@ namespace
 		}
 	}
 
-	auto CaptureSceneRenderGraph(const Durin::FRDGCapture& Capture) -> void
-	{
-		GLastSceneRenderGraphCapture = Capture;
-		GReceivedSceneRenderGraphCapture = true;
-	}
 
 	auto MakeQuadRenderData() -> std::unique_ptr<Durin::FStaticMeshRenderData>
 	{
@@ -684,8 +683,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 	Durin::FModuleTestHarness RendererLifecycle("DirectionalShadowRendererTest");
 	RendererLifecycle.Start(Renderer);
 	Durin::SetViewRenderTelemetrySink(CaptureTelemetry);
-	GReceivedSceneRenderGraphCapture = false;
-	Durin::SetSceneRenderGraphCaptureSink(CaptureSceneRenderGraph);
 
 	auto Quad = MakeQuadRenderData();
 	auto Box = MakeBoxRenderData();
@@ -997,8 +994,11 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 
 		auto Pixels = std::make_shared<Durin::FByteBuffer>();
 		std::array<Durin::FByteBuffer, Durin::DirectionalShadowCascadeCount> DepthLayers;
+		std::shared_ptr<const Durin::FRDGCapture> GraphCapture;
+		const bool InspectGraph = (Fixture.RenderMode == Durin::ERenderMode::Lit || Fixture.bCastShadows || Fixture.bFailLastCascade)
+			&& !(Fixture.RenderMode == Durin::ERenderMode::Unlit && Fixture.DiagnosticMode == Durin::EDirectionalShadowDiagnosticMode::Lit);
 		CaptureReadyShadowFrame(Renderer,
-			[&Renderer, &Scene, &Fixture, Pixels, &DepthLayers](
+			[&Renderer, &Scene, &Fixture, Pixels, &DepthLayers, &GraphCapture, InspectGraph](
 				Durin::FRHICommandListImmediate& CommandList, const auto& RenderReadyView
 			) {
 				const auto Desc = Durin::FRHITextureCreateDesc::Create2D(
@@ -1073,7 +1073,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 						EXPECT_EQ(FoundCaster, Fixture.Primitives.size() == 2);
 					};
 				Durin::FScopedRendererQualificationPolicy Observe(Policy);
-				if (!RenderReadyView(Durin::FSceneViewFamily(&Scene, View), Target)) return;
+				if (!RenderReadyView(Durin::FSceneViewFamily(&Scene, View), Target, InspectGraph ? &GraphCapture : nullptr)) return;
 				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
 					CommandList, Target, 0, 0, *Pixels
 				));
@@ -1081,8 +1081,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		);
 		ASSERT_EQ(Pixels->size(), static_cast<size_t>(CaptureWidth) * CaptureHeight * 4u);
 		if (std::string_view(Fixture.RecordingPolicy) != "auto") DepthCaptures.push_back(std::move(DepthLayers));
+		if (InspectGraph) ASSERT_TRUE(GraphCapture);
 		const auto CheckDeferredShadowSlot = [&](std::string_view Name, uint32 Layers) {
-			const auto& Capture = GLastSceneRenderGraphCapture;
+			const auto& Capture = *GraphCapture;
 			const auto Texture = std::ranges::find(Capture.Resources, Name, &Durin::FRDGResourceCapture::Name);
 			const auto Lighting = std::ranges::find(Capture.Passes, "Scene.ProductionDeferred", &Durin::FRDGPassCapture::Name);
 			ASSERT_NE(Texture, Capture.Resources.end()) << Name;
@@ -1106,20 +1107,19 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		else if (Fixture.bFailLastCascade)
 		{
 			EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSuccessfulDraws, 0u);
-			EXPECT_EQ(std::ranges::find(GLastSceneRenderGraphCapture.Resources, "Scene.DirectionalShadow",
-				&Durin::FRDGResourceCapture::Name), GLastSceneRenderGraphCapture.Resources.end());
+			EXPECT_EQ(std::ranges::find(GraphCapture->Resources, "Scene.DirectionalShadow",
+				&Durin::FRDGResourceCapture::Name), GraphCapture->Resources.end());
 			CheckDeferredShadowSlot("Scene.Default.ShadowArray", 3);
 		}
 		else if (Fixture.bCastShadows)
 		{
-			ASSERT_TRUE(GReceivedSceneRenderGraphCapture);
 			if (Fixture.RenderMode == Durin::ERenderMode::Lit)
 				CheckDeferredShadowSlot("Scene.DirectionalShadow", Durin::DirectionalShadowCascadeCount);
 			uint32 CoveredLayers = 0;
-			for (const auto& Parameter : GLastSceneRenderGraphCapture.Parameters)
+			for (const auto& Parameter : GraphCapture->Parameters)
 			{
 				if (!Parameter.FieldPath.ends_with(".RenderTargets.DepthStencil")) continue;
-				const auto& Passes = GLastSceneRenderGraphCapture.Passes;
+				const auto& Passes = GraphCapture->Passes;
 				const auto Raster = std::ranges::find(Passes, Parameter.PassDeclarationIndex, &Durin::FRDGPassCapture::DeclarationIndex);
 				ASSERT_NE(Raster, Passes.end());
 				if (!Raster->Name.starts_with("Scene.DirectionalShadow.Cascade")) continue;
@@ -1147,10 +1147,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 			{
 				// Parallel recording may execute inline. Check the cascade passes
 				// here and compare their depth layers and final color below.
-				const auto CascadePasses = std::ranges::count_if(GLastSceneRenderGraphCapture.Passes,
+				const auto CascadePasses = std::ranges::count_if(GraphCapture->Passes,
 					[](const auto& Pass) { return Pass.Name.starts_with("Scene.DirectionalShadow.Cascade"); });
 				EXPECT_EQ(CascadePasses, GLastTelemetry.DirectionalShadow.ShadowCascadeCount);
-				const auto& Capture = GLastSceneRenderGraphCapture;
+				const auto& Capture = *GraphCapture;
 				const auto Array = std::ranges::find(Capture.Resources, "Scene.DirectionalShadow", &Durin::FRDGResourceCapture::Name);
 				ASSERT_NE(Array, Capture.Resources.end());
 				const auto Receiver = std::ranges::find(Capture.Passes, "Scene.ProductionDeferred", &Durin::FRDGPassCapture::Name);
@@ -1411,7 +1411,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 			  << Q1EntryMotionChangedPixels[0] << ", "
 			  << Q1EntryMotionChangedPixels[1] << '\n';
 
-	Durin::SetSceneRenderGraphCaptureSink(nullptr);
 	Durin::SetViewRenderTelemetrySink(nullptr);
 	RendererLifecycle.Shutdown();
 	Durin::EnqueueRenderCommand("ShadowBaselineCapture",
@@ -2093,7 +2092,7 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 	auto ProfileCandidate = [&](Durin::EDirectionalShadowCandidate Candidate) {
 		auto Profile = std::make_shared<FProfile>();
 		GPreparationTimingQueries = &Profile->Queries;
-		Durin::SetShadowDepthTimingQuerySink(CapturePreparationTiming);
+		auto ShadowDepthSampling = Durin::RendererSamples::ShadowDepth.Observe(CapturePreparationTiming);
 		Durin::EnqueueRenderCommand("ShadowBaselineCapture",
 			[&Renderer, &Scene, Candidate, Profile](
 				Durin::FRHICommandListImmediate& CommandList) {
@@ -2152,7 +2151,7 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 				Profile->LastTelemetry = GLastTelemetry;
 			});
 		Durin::FlushRenderingCommands();
-		Durin::SetShadowDepthTimingQuerySink(nullptr);
+		ShadowDepthSampling.Stop();
 		GPreparationTimingQueries = nullptr;
 		for (uint32 Attempt = 0; Attempt < 100; ++Attempt)
 		{
@@ -2451,7 +2450,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 		"DirectionalContactShadowRendererTest"
 	);
 	RendererLifecycle.Start(Renderer);
-	Durin::SetViewRenderTelemetrySink(CaptureTelemetry);
 
 	auto Quad = MakeQuadRenderData();
 	Durin::EnqueueRenderCommand("ShadowBaselineCapture",
@@ -2491,7 +2489,13 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FlushRenderingCommands();
 
 	Durin::FByteBuffer* DepthPixels = nullptr;
-	auto RenderCapture = [&](bool bEnableContactShadows,
+	struct FFrameChecks
+	{
+		const char* ExpectedPass = nullptr;
+		std::optional<Durin::ERDGPassType> ContactRoute;
+		bool bDetailedTelemetry = false;
+	};
+	auto RenderFrame = [&](FFrameChecks Checks, bool bEnableContactShadows,
 							 bool bShowContactShadowDebug,
 							 Durin::FByteBuffer& OutPixels,
 							 bool bPerspective = false,
@@ -2519,11 +2523,12 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 								 bool bForceFragmentContactVisibility = false,
 							 float CameraTranslationX = 0.0f,
 							 bool bReversedZ = false)
-		-> Durin::FViewRenderTelemetry {
+		-> void {
+		std::shared_ptr<const Durin::FRDGCapture> Graph;
 		auto Pixels = std::make_shared<Durin::FByteBuffer>();
 		const std::array GBufferColors{GBufferMaterialPixels, GBufferNormalsPixels, GBufferSurfacePixels, GBufferEmissivePixels};
 		CaptureReadyShadowFrame(Renderer,
-			[&Renderer, &Scene, bEnableContactShadows,
+			[&Graph, Checks, &Renderer, &Scene, bEnableContactShadows,
 			 bShowContactShadowDebug, bPerspective,
 			 bEnableGBufferQualification, GBufferDebugMode, RenderMode,
 			 bEnableDeferredDirectional, DeferredDebugMode, ShadowCandidate,
@@ -2617,7 +2622,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 					.bEnableDeferredDirectional = bEnableDeferredDirectional,
 					.bForceFragmentContactVisibility =
 						bForceFragmentContactVisibility});
-				if (!RenderReadyView(Durin::FSceneViewFamily(&Scene, View, RenderOptions), Target)) return;
+				Durin::SetViewRenderTelemetrySink(Checks.bDetailedTelemetry ? CaptureTelemetry : nullptr);
+				if (!RenderReadyView(Durin::FSceneViewFamily(&Scene, View, RenderOptions), Target, (Checks.ExpectedPass || Checks.ContactRoute) ? &Graph : nullptr)) return;
 				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
 					CommandList, Target, 0, 0, *Pixels
 				));
@@ -2625,6 +2631,15 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 		);
 		EXPECT_EQ(Pixels->size(), static_cast<size_t>(CaptureWidth) * CaptureHeight * 4u);
 		OutPixels = std::move(*Pixels);
+		if (Checks.ExpectedPass || Checks.ContactRoute)
+		{
+			ASSERT_TRUE(Graph);
+			if (Checks.ExpectedPass) Durin::Tests::ExpectLivePass(*Graph, Checks.ExpectedPass);
+			if (Checks.ContactRoute) Durin::Tests::ExpectPassRoute(*Graph, "Scene.ContactShadowVisibility", *Checks.ContactRoute);
+		}
+	};
+	const auto RenderCapture = [&](auto&&... Args) {
+		RenderFrame({.bDetailedTelemetry = true}, Args...);
 		return GLastTelemetry;
 	};
 
@@ -2636,8 +2651,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FByteBuffer PixelsOn;
 	Durin::FByteBuffer HDRSceneOn;
 	Durin::FByteBuffer HDRInputOn;
-	const Durin::FViewRenderTelemetry TelemetryOn =
-		RenderCapture(true, false, PixelsOn, false, &HDRSceneOn, &HDRInputOn);
+	RenderFrame({.ContactRoute = Durin::ERDGPassType::Compute, .bDetailedTelemetry = true},
+		true, false, PixelsOn, false, &HDRSceneOn, &HDRInputOn);
+	const auto TelemetryOn = GLastTelemetry;
 	Durin::FByteBuffer GBufferPixels;
 	Durin::FByteBuffer GBufferMaterialPixels;
 	Durin::FByteBuffer GBufferNormalsPixels;
@@ -2656,7 +2672,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FlushRenderingCommands();
 	Durin::FByteBuffer ForwardOnlyOutput;
 	Durin::FByteBuffer ForwardOnlyHDR;
-	RenderCapture(false, false, ForwardOnlyOutput, false, &ForwardOnlyHDR);
+	RenderFrame({}, false, false, ForwardOnlyOutput, false, &ForwardOnlyHDR);
 	Durin::FByteBuffer DeferredOutput;
 	Durin::FByteBuffer DeferredForwardHDR;
 	Durin::FByteBuffer DeferredHDR;
@@ -2754,7 +2770,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	ExpectDeferredParity(ForwardOnlyHDR, DeferredHDR, GBufferSurfacePixels);
 	Durin::FByteBuffer HybridOutput;
 	Durin::FByteBuffer HybridHDR;
-	const Durin::FViewRenderTelemetry HybridTelemetry = RenderCapture(
+	RenderFrame({.ExpectedPass = "Scene.ProductionDeferred"},
 		false, false, HybridOutput, false, &HybridHDR, nullptr,
 		false, nullptr, nullptr, Durin::EGBufferDebugMode::Disabled,
 		nullptr, nullptr, Durin::ERenderMode::Lit, false,
@@ -2764,7 +2780,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 		Durin::EDirectionalShadowDiagnosticMode::Lit, 0.0f
 	);
 	ExpectDeferredParity(ForwardOnlyHDR, HybridHDR, GBufferSurfacePixels);
-	EXPECT_EQ(HybridTelemetry.Deferred.HybridDeferredEnabledViews, 1u);
+
 
 	auto Translucent = MakeMaterial(Durin::EMaterialBlendMode::Translucent, {0.1, 0.8, 0.25}, Durin::EMaterialShadingModel::DefaultLit, Durin::FVector3(0.0), 0.45);
 	auto MixedUnlit = MakeMaterial(Durin::EMaterialBlendMode::Opaque, {0.12, 0.18, 0.75}, Durin::EMaterialShadingModel::Unlit, {2.0, 0.25, 0.1});
@@ -2773,7 +2789,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FlushRenderingCommands();
 	Durin::FByteBuffer MixedForwardOutput;
 	Durin::FByteBuffer MixedForwardHDR;
-	RenderCapture(false, false, MixedForwardOutput, false, &MixedForwardHDR);
+	RenderFrame({}, false, false, MixedForwardOutput, false, &MixedForwardHDR);
 	Durin::FByteBuffer MixedHybridOutput;
 	Durin::FByteBuffer MixedHybridHDR;
 	Durin::FByteBuffer MixedSurface;
@@ -3139,16 +3155,18 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FlushRenderingCommands();
 	Durin::FByteBuffer ContactForwardOutput;
 	Durin::FByteBuffer ContactForwardHDR;
-	RenderCapture(true, false, ContactForwardOutput, false, &ContactForwardHDR);
+	RenderFrame({}, true, false, ContactForwardOutput, false, &ContactForwardHDR);
 	auto CaptureContactRoute = [&](bool bForceFragment, Durin::FByteBuffer& Output,
 		Durin::FByteBuffer& HDR, Durin::FByteBuffer* Surface = nullptr) {
-		return RenderCapture(true, false, Output, false, &HDR, nullptr,
+		RenderFrame({.ContactRoute = bForceFragment ? Durin::ERDGPassType::Graphics : Durin::ERDGPassType::Compute,
+			.bDetailedTelemetry = true}, true, false, Output, false, &HDR, nullptr,
 			false, nullptr, Surface, Durin::EGBufferDebugMode::Disabled,
 			nullptr, nullptr, Durin::ERenderMode::Lit, false,
 			Durin::EDeferredDirectionalDebugMode::Disabled, nullptr,
 			Durin::EDirectionalShadowCandidate::SingleMap,
 			Durin::EDirectionalShadowFilterQuality::Low,
 			Durin::EDirectionalShadowDiagnosticMode::Lit, 0.0f, bForceFragment);
+		return GLastTelemetry;
 	};
 	Durin::FByteBuffer ContactHybridOutput;
 	Durin::FByteBuffer ContactHybridHDR;
@@ -3162,10 +3180,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	EXPECT_EQ(ContactFragmentHDR, ContactHybridHDR);
 	ExpectDeferredParity(ContactForwardHDR, ContactHybridHDR, ContactHybridSurface, "production-contact-shadow");
 	EXPECT_EQ(ContactHybridTelemetry.Deferred.HybridDeferredEnabledViews, 1u);
-	EXPECT_EQ(ContactHybridTelemetry.ContactShadow.ContactShadowEnabledViews, 1u);
 	EXPECT_EQ(ContactHybridTelemetry.ContactShadow.ContactShadowPassFailures, 0u);
-	EXPECT_EQ(ContactHybridTelemetry.ContactShadow.ContactShadowComputeViews, 1u);
-	EXPECT_EQ(ContactHybridTelemetry.ContactShadow.ContactShadowFragmentViews, 0u);
+
+
 	EXPECT_EQ(ContactHybridTelemetry.ContactShadow.ContactShadowDispatches, 1u);
 	EXPECT_EQ(ContactHybridTelemetry.ContactShadow.ContactShadowDraws, 0u);
 	EXPECT_EQ(ContactHybridTelemetry.ContactShadow.ContactShadowActiveBytes,
@@ -3174,8 +3191,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	EXPECT_EQ(ContactHybridTelemetry.ContactShadow.ContactShadowRetainedBytes,
 		Durin::FContactShadowVisibilityRenderer::CalculateTargetBytes(
 			CaptureWidth, CaptureHeight));
-	EXPECT_EQ(ContactFragmentTelemetry.ContactShadow.ContactShadowComputeViews, 0u);
-	EXPECT_EQ(ContactFragmentTelemetry.ContactShadow.ContactShadowFragmentViews, 1u);
+
+
 	EXPECT_EQ(ContactFragmentTelemetry.ContactShadow.ContactShadowDispatches, 0u);
 	EXPECT_EQ(ContactFragmentTelemetry.ContactShadow.ContactShadowDraws, 1u);
 
@@ -3183,7 +3200,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	auto ExpectContactRecovery = [&](bool bForceFragment) {
 		Durin::FByteBuffer Output, HDR;
 		const auto Telemetry = CaptureContactRoute(bForceFragment, Output, HDR);
-		EXPECT_EQ(Telemetry.ContactShadow.ContactShadowEnabledViews, 1u);
 		EXPECT_EQ(Telemetry.ContactShadow.ContactShadowDispatches, bForceFragment ? 0u : 1u);
 		EXPECT_EQ(Telemetry.ContactShadow.ContactShadowDraws, bForceFragment ? 1u : 0u);
 		EXPECT_EQ(Telemetry.ContactShadow.ContactShadowPassFailures, 0u);
@@ -3200,12 +3216,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 
 	// The pass must run exactly once when enabled, zero when disabled, and
 	// never report a resource/input failure.
-	EXPECT_EQ(TelemetryOff.ContactShadow.ContactShadowEnabledViews, 0u);
 	EXPECT_EQ(TelemetryOff.ContactShadow.ContactShadowDispatches, 0u);
 	EXPECT_EQ(TelemetryOff.ContactShadow.ContactShadowDraws, 0u);
-	EXPECT_EQ(TelemetryOn.ContactShadow.ContactShadowEnabledViews, 1u);
 	EXPECT_EQ(TelemetryOn.ContactShadow.ContactShadowPassFailures, 0u);
-	EXPECT_EQ(TelemetryOn.ContactShadow.ContactShadowComputeViews, 1u);
+
 	EXPECT_EQ(TelemetryOn.ContactShadow.ContactShadowDispatches, 1u);
 	EXPECT_EQ(TelemetryOn.ContactShadow.ContactShadowDraws, 0u);
 	EXPECT_EQ(GBufferTelemetry.GBuffer.GBufferEnabledViews, 1u);
@@ -3332,15 +3346,15 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	}
 	EXPECT_GT(WithinTolerancePixels, 0u);
 	Durin::FByteBuffer ForwardMaterialInputs;
-	RenderCapture(false, false, ForwardMaterialInputs, false, nullptr, nullptr, false, nullptr, nullptr, Durin::EGBufferDebugMode::Disabled, nullptr, nullptr, Durin::ERenderMode::Unlit);
+	RenderFrame({}, false, false, ForwardMaterialInputs, false, nullptr, nullptr, false, nullptr, nullptr, Durin::EGBufferDebugMode::Disabled, nullptr, nullptr, Durin::ERenderMode::Unlit);
 	Durin::FByteBuffer DecodedMaterialInputs;
-	const Durin::FViewRenderTelemetry MaterialABTelemetry = RenderCapture(
+	RenderFrame({.ExpectedPass = "Scene.BasePassDebug"},
 		false, false, DecodedMaterialInputs, false,
 		nullptr, nullptr, false, nullptr, nullptr,
 		Durin::EGBufferDebugMode::MaterialInputs, nullptr, nullptr,
 		Durin::ERenderMode::Lit
 	);
-	EXPECT_EQ(MaterialABTelemetry.GBuffer.GBufferDebugViews, 1u);
+
 	ASSERT_EQ(DecodedMaterialInputs.size(), ForwardMaterialInputs.size());
 	WritePpm(GBufferDirectory / "gbuffer-material-inputs.ppm", DecodedMaterialInputs);
 	WritePpm(GBufferDirectory / "forward-material-inputs.ppm", ForwardMaterialInputs);
@@ -3387,7 +3401,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	const Durin::FViewRenderTelemetry DebugTelemetry =
 		RenderCapture(true, true, DebugPixels);
 	Durin::FByteBuffer FragmentDebugPixels;
-	RenderCapture(true, true, FragmentDebugPixels, false, nullptr, nullptr,
+	RenderFrame({}, true, true, FragmentDebugPixels, false, nullptr, nullptr,
 		false, nullptr, nullptr, Durin::EGBufferDebugMode::Disabled,
 		nullptr, nullptr, Durin::ERenderMode::Lit, false,
 		Durin::EDeferredDirectionalDebugMode::Disabled, nullptr,
@@ -3395,7 +3409,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 		Durin::EDirectionalShadowFilterQuality::Low,
 		Durin::EDirectionalShadowDiagnosticMode::Lit, 0.0f, true);
 	EXPECT_EQ(FragmentDebugPixels, DebugPixels);
-	EXPECT_EQ(DebugTelemetry.ContactShadow.ContactShadowEnabledViews, 1u);
+	EXPECT_EQ(DebugTelemetry.ContactShadow.ContactShadowDispatches + DebugTelemetry.ContactShadow.ContactShadowDraws, 1u);
 	EXPECT_EQ(DebugTelemetry.ContactShadow.ContactShadowPassFailures, 0u);
 	size_t DebugContributionPixels = 0;
 	for (size_t Pixel = 0; Pixel + 3 < DebugPixels.size(); Pixel += 4)
@@ -3415,10 +3429,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	// does not claim view-independent coverage for this screen-space effect.
 	Durin::FByteBuffer PerspectiveOff;
 	Durin::FByteBuffer PerspectiveOn;
-	RenderCapture(false, false, PerspectiveOff, true);
+	RenderFrame({}, false, false, PerspectiveOff, true);
 	const Durin::FViewRenderTelemetry PerspectiveTelemetry =
 		RenderCapture(true, false, PerspectiveOn, true);
-	EXPECT_EQ(PerspectiveTelemetry.ContactShadow.ContactShadowEnabledViews, 1u);
+	EXPECT_EQ(PerspectiveTelemetry.ContactShadow.ContactShadowDispatches + PerspectiveTelemetry.ContactShadow.ContactShadowDraws, 1u);
 	EXPECT_EQ(PerspectiveTelemetry.ContactShadow.ContactShadowPassFailures, 0u);
 	const size_t PerspectiveChangedPixels =
 		CountChangedPixels(PerspectiveOn, PerspectiveOff, 2);
@@ -3445,7 +3459,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 		Scene, Durin::FLightComponentId(100), Directional);
 	Durin::FlushRenderingCommands();
 	Durin::FByteBuffer CloseContactDebug;
-	RenderCapture(true, true, CloseContactDebug);
+	RenderFrame({}, true, true, CloseContactDebug);
 	size_t CloseContactContributionPixels = 0;
 	for (size_t Pixel = 0; Pixel + 3 < CloseContactDebug.size(); Pixel += 4)
 		if (ByteValue(CloseContactDebug[Pixel]) > 2u)
@@ -3485,7 +3499,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	);
 	Durin::FlushRenderingCommands();
 	Durin::FByteBuffer ShallowContactDebug;
-	RenderCapture(true, true, ShallowContactDebug);
+	RenderFrame({}, true, true, ShallowContactDebug);
 	uint8 ShallowContactPeak = 0u;
 	for (size_t Pixel = 0; Pixel + 3 < ShallowContactDebug.size(); Pixel += 4)
 		ShallowContactPeak = std::max(
@@ -3496,10 +3510,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FlushRenderingCommands();
 	Durin::FByteBuffer CoplanarOff;
 	Durin::FByteBuffer CoplanarOn;
-	RenderCapture(false, false, CoplanarOff);
+	RenderFrame({}, false, false, CoplanarOff);
 	const Durin::FViewRenderTelemetry CoplanarTelemetry =
 		RenderCapture(true, false, CoplanarOn);
-	EXPECT_EQ(CoplanarTelemetry.ContactShadow.ContactShadowEnabledViews, 1u);
+	EXPECT_EQ(CoplanarTelemetry.ContactShadow.ContactShadowDispatches + CoplanarTelemetry.ContactShadow.ContactShadowDraws, 1u);
 	EXPECT_EQ(CoplanarTelemetry.ContactShadow.ContactShadowPassFailures, 0u);
 	EXPECT_EQ(CoplanarOn, CoplanarOff);
 
@@ -3542,7 +3556,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FlushRenderingCommands();
 	auto CaptureThinWall = [&](bool bPerspective, bool bFragment, float CameraX,
 		bool bReversedZ, Durin::FByteBuffer& Pixels) {
-		return RenderCapture(true, true, Pixels, bPerspective,
+		RenderFrame({.ContactRoute = bFragment ? Durin::ERDGPassType::Graphics : Durin::ERDGPassType::Compute,
+			.bDetailedTelemetry = !bFragment}, true, true, Pixels, bPerspective,
 			nullptr, nullptr, false, nullptr, nullptr,
 			Durin::EGBufferDebugMode::Disabled, nullptr, nullptr,
 			Durin::ERenderMode::Lit, false,
@@ -3551,6 +3566,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 			Durin::EDirectionalShadowFilterQuality::Low,
 			Durin::EDirectionalShadowDiagnosticMode::Lit, 0.0f,
 			bFragment, CameraX, bReversedZ);
+		if (!bFragment) EXPECT_EQ(GLastTelemetry.ContactShadow.ContactShadowPassFailures, 0u);
 	};
 	for (bool bPerspective : {false, true})
 	{
@@ -3563,13 +3579,12 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 					bPerspective, bReversedZ, CameraX));
 				Durin::FByteBuffer ComputePixels;
 				Durin::FByteBuffer FragmentPixels;
-				const auto ComputeTelemetry = CaptureThinWall(
+				CaptureThinWall(
 					bPerspective, false, CameraX, bReversedZ, ComputePixels);
-				const auto FragmentTelemetry = CaptureThinWall(
+				CaptureThinWall(
 					bPerspective, true, CameraX, bReversedZ, FragmentPixels);
-				EXPECT_EQ(ComputeTelemetry.ContactShadow.ContactShadowPassFailures, 0u);
-				EXPECT_EQ(ComputeTelemetry.ContactShadow.ContactShadowComputeViews, 1u);
-				EXPECT_EQ(FragmentTelemetry.ContactShadow.ContactShadowFragmentViews, 1u);
+
+
 				EXPECT_EQ(ComputePixels, FragmentPixels);
 				ASSERT_EQ(ComputePixels.size(), CaptureWidth * CaptureHeight * 4u);
 				// These columns project well inside the analytic wall shadow for
@@ -3604,7 +3619,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FByteBuffer EmissiveOutput;
 	Durin::FByteBuffer EmissiveHDRScene;
 	Durin::FByteBuffer EmissiveHDRInput;
-	RenderCapture(false, false, EmissiveOutput, false, &EmissiveHDRScene, &EmissiveHDRInput);
+	RenderFrame({}, false, false, EmissiveOutput, false, &EmissiveHDRScene, &EmissiveHDRInput);
 	EXPECT_TRUE(ContainsHalfAboveOne(EmissiveHDRScene));
 	EXPECT_EQ(EmissiveHDRInput, EmissiveHDRScene);
 
@@ -3623,10 +3638,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FByteBuffer UnlitOff;
 	Durin::FByteBuffer UnlitOn;
 	Durin::FByteBuffer UnlitDeferredHDR;
-	RenderCapture(false, false, UnlitOff);
+	RenderFrame({}, false, false, UnlitOff);
 	const Durin::FViewRenderTelemetry UnlitTelemetry =
 		RenderCapture(true, false, UnlitOn, false, nullptr, nullptr, false, nullptr, nullptr, Durin::EGBufferDebugMode::Disabled, nullptr, nullptr, Durin::ERenderMode::Lit, true, Durin::EDeferredDirectionalDebugMode::Final, &UnlitDeferredHDR);
-	EXPECT_EQ(UnlitTelemetry.ContactShadow.ContactShadowEnabledViews, 1u);
+	EXPECT_EQ(UnlitTelemetry.ContactShadow.ContactShadowDispatches + UnlitTelemetry.ContactShadow.ContactShadowDraws, 1u);
 	EXPECT_EQ(UnlitTelemetry.ContactShadow.ContactShadowPassFailures, 0u);
 	EXPECT_EQ(UnlitTelemetry.GBuffer.GBufferSuccessfulDraws, 3u);
 	EXPECT_EQ(UnlitTelemetry.Deferred.DeferredDirectionalEnabledViews, 1u);
@@ -3655,7 +3670,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	SkyLight->SetSource(Durin::ESkyLightSourceMode::CapturedSky,nullptr);
 	Durin::FByteBuffer SkyOutput, SkyForward, SkyDeferred, SkySurface;
 	const auto CaptureSkyParity = [&]() {
-		RenderCapture(false,false,SkyOutput,false,&SkyForward,nullptr,false,nullptr,&SkySurface,
+		RenderFrame({}, false,false,SkyOutput,false,&SkyForward,nullptr,false,nullptr,&SkySurface,
 			Durin::EGBufferDebugMode::Disabled,nullptr,nullptr,Durin::ERenderMode::Lit,true,
 			Durin::EDeferredDirectionalDebugMode::Final,&SkyDeferred);
 	};

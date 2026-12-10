@@ -503,7 +503,7 @@ namespace Durin
 					for (const auto& Entry : Results) ++Entry.Telemetry->GPUCullingDispatchFailureViews;
 					return;
 				}
-				TScopedRendererGPUTimingQuery Timing(Commands, GetGPUCullingTimingQuerySink());
+				TScopedRendererGPUTimingQuery Timing(Commands, RendererSamples::GPUCulling.Get());
 				RendererPrivate::DispatchComputeShader(Commands, ShaderState->PipelineInitializer, ShaderState->Shader,
 					P, {GroupCount, 1, 1}, "InstanceCullingPipeline");
 				Timing.Commit();

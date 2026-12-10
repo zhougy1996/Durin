@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Renderers/RendererProfilingSamples.h"
+
 #include "CoreMinimal.h"
 #include "Shader/Shader.h"
 
@@ -48,7 +50,7 @@ namespace Durin
 		using EQualityTier = FSpatial::EQualityTier;
 
 		using FTimingQuerySink = void (*)(const FGPUTimingQueryRHIRef&, ERoute);
-		static auto SetTimingQuerySink(FTimingQuerySink Sink) -> void;
+		static TRendererSampleChannel<FTimingQuerySink> TimingSamples;
 
 		struct FTargets
 		{

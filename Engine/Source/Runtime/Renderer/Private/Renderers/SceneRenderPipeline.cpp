@@ -64,7 +64,7 @@ namespace Durin
 		const bool bCapturePrimary = Family.bCaptureGraph && !bPrepareOnly && &ViewInfo == &Views.front();
 		ViewInfo.Observation.MeshDrawCommandStats = RendererPrivate::FMeshDrawCommandStatsManager({
 			.bDrawStats = OutStatistics || bObserveViewTelemetry || bCapturePrimary,
-			.bGPUVisibility = bObserveViewTelemetry || bCapturePrimary});
+			.bGPUVisibility = bCapturePrimary});
 		ViewInfo.Logical.Qualification = GetRendererQualificationPolicy();
 		Telemetry.View.VolumetricCloud.VolumetricCloudQuality =
 			CanonicalizeVolumetricCloudQuality(ViewInfo.Settings.VolumetricCloud.Quality);
@@ -332,10 +332,10 @@ namespace Durin
 		const uint64 DrawsBefore = Commands.GetNumRecordedDrawCommands();
 		FHistoryCandidates Histories;
 		FRDGBuilder Graph;
-		if (Family.bCaptureGraph || HasSceneRenderGraphCaptureSink()) Graph.BeginCapture();
+		if (Family.bCaptureGraph) Graph.BeginCapture();
 		auto& CullingResources = *Graph.AllocObject<FInstanceCullingResources>();
 		auto& InstanceCullingManager = *Graph.AllocObject<FInstanceCullingManager>(GetSceneUniforms(), CullingResources);
-		const auto InitViewsTimingSink = GetSceneInitViewsTimingSink();
+		const auto InitViewsTimingSink = RendererSamples::SceneInitViews.Get();
 		const auto InitViewsStart = InitViewsTimingSink ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 		const auto Initialized = InitViews(Graph, Commands, Result, Histories, CullingResources, InstanceCullingManager);
 		if (InitViewsTimingSink)

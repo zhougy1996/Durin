@@ -116,20 +116,14 @@ TEST(FWaterSurfaceComponentVulkanTests, RegistrationEditsAndRuntimeRenderingShar
 		FlushRenderingCommands();
 		FDirectionalLightSceneData Light; Light.Intensity = 3;
 		ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(*Scene, FLightComponentId(840), Light), nullptr);
-		static FRDGCapture* GraphSink = nullptr;
 		auto Capture = [&](double Time, FByteBuffer& Pixels, FRDGCapture* Graph = nullptr) {
 			FSceneViewInitOptions View;
 			View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 108; View.MaterialTimeSeconds = Time;
 			View.Settings.Mode.RenderMode = ERenderMode::Lit;
 			const auto Target = FRHITextureCreateDesc::Create2D("WaterComponent", 192, 108, EPixelFormat::SRGBA8_UNORM)
 				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
-			const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, [Graph] {
-				GraphSink = Graph;
-				if (GraphSink) SetSceneRenderGraphCaptureSink(+[](const FRDGCapture& Capture) { *GraphSink = Capture; });
-			},
-				[&](FRHICommandListImmediate& C, FRHITexture* T) { ReadWaterPixels(C, T, Pixels); });
-			SetSceneRenderGraphCaptureSink(nullptr);
-			GraphSink = nullptr;
+			const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {},
+				[&](FRHICommandListImmediate& C, FRHITexture* T) { ReadWaterPixels(C, T, Pixels); }, {}, {}, Graph);
 			return Result;
 		};
 		std::array<FByteBuffer, 6> Pixels;

@@ -39,7 +39,7 @@ namespace Durin
 			.Texture = Inputs.BaseScene.Depth,
 			.Range = {ERHITextureAspect::Depth, 0, 1, 0, 1}
 		};
-		const auto TimingSink = GetSortedTranslucencyTimingQuerySink();
+		const auto TimingSink = RendererSamples::SortedTranslucency.Get();
 		const auto Query = TimingSink && ShouldSampleRHIGPUTiming() ? GDynamicRHI->RHICreateGPUTimingQuery() : FGPUTimingQueryRHIRef{};
 		std::optional<FRDGPassHandle> BeginTiming;
 		if (Query)

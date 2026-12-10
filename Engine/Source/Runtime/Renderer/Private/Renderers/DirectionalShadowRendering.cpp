@@ -38,7 +38,7 @@ namespace Durin
 		const FRHITextureSubresourceRange Layers{ERHITextureAspect::Depth, 0, 1, 0, Count};
 		const char* Setting = std::getenv("DURIN_SHADOW_RECORDING");
 		const std::string_view Policy = Setting ? Setting : "auto";
-		const auto TimingSink = GetShadowDepthTimingQuerySink();
+		const auto TimingSink = RendererSamples::ShadowDepth.Get();
 		const auto Query = TimingSink && ShouldSampleRHIGPUTiming() ? GDynamicRHI->RHICreateGPUTimingQuery() : FGPUTimingQueryRHIRef{};
 		FRDGPassHandle BeginTiming;
 		if (Query)

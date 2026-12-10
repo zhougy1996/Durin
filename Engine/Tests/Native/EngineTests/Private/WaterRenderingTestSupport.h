@@ -70,7 +70,8 @@ namespace Durin::Tests::Water
 		const Durin::FSceneViewInitOptions& View, const Durin::FRHITextureCreateDesc& TargetDesc,
 		const std::function<void()>& BeforeDraw = {},
 		const std::function<void(Durin::FRHICommandListImmediate&, Durin::FRHITexture*)>& AfterDraw = {},
-		const Durin::FSceneViewRenderOptions& Options = {}, const Durin::FRendererQualificationPolicy& Policy = {}) -> Durin::ERenderViewResult
+		const Durin::FSceneViewRenderOptions& Options = {}, const Durin::FRendererQualificationPolicy& Policy = {},
+		Durin::FRDGCapture* OutGraph = nullptr) -> Durin::ERenderViewResult
 	{
 		using namespace Durin;
 		const auto Preparation = FRenderResourcePreparation::Create();
@@ -97,8 +98,15 @@ namespace Durin::Tests::Water
 				if (testing::Test::HasFatalFailure())
 				{ Result = ERenderViewResult::RendererResourcesUnavailable; return; }
 				FScopedRendererQualificationPolicy Qualification(Policy);
-				Result = Renderer.RenderViewFamily_RenderThread(Commands,
-					Durin::FSceneViewFamily(&Scene, View, Options), Target).Result;
+				FSceneViewFamily Family(&Scene, View, Options);
+				Family.bCaptureGraph = OutGraph != nullptr;
+				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+				Result = Outcome.Result;
+				if (OutGraph && Result == ERenderViewResult::Success)
+				{
+					ASSERT_TRUE(Outcome.GraphCapture);
+					*OutGraph = *Outcome.GraphCapture;
+				}
 				ASSERT_NE(Result, ERenderViewResult::RendererResourcesPending)
 					<< "A ready view must finish recording even when capture exceeds the preparation time budget.";
 				if (Result == ERenderViewResult::Success)

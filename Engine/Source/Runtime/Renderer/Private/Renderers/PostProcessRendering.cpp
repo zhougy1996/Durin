@@ -115,7 +115,7 @@ namespace Durin
 			 bDebugRequested = bBaseDebugRequested || bLateDebugRequested, bDebugAvailable = Debug != nullptr](FRHICommandListImmediate& Cmd) {
 				if (bDebugAvailable) ++Stats.GBufferDebugViews;
 				else if (bDebugRequested) ++Stats.GBufferDebugFailures;
-				TScopedRendererGPUTimingQuery Timing(Cmd, GetPostProcessTimingQuerySink());
+				TScopedRendererGPUTimingQuery Timing(Cmd, RendererSamples::PostProcess.Get());
 				Renderer.Draw_RenderThread(Cmd, Params->SceneColor, Draw, OutputRect, View, Params->Bloom);
 				Timing.Commit();
 			}, Raster);

@@ -203,10 +203,7 @@ namespace Durin
 
 	struct FContactShadowRenderTelemetry
 	{
-		size_t ContactShadowEnabledViews = 0;
 		size_t ContactShadowPassFailures = 0;
-		size_t ContactShadowComputeViews = 0;
-		size_t ContactShadowFragmentViews = 0;
 		size_t ContactShadowFactorOneViews = 0;
 		size_t ContactShadowDispatches = 0;
 		size_t ContactShadowDraws = 0;
@@ -299,9 +296,6 @@ namespace Durin
 
 	struct FVolumetricCloudRenderTelemetry
 	{
-		size_t VolumetricCloudEnabledViews = 0;
-		size_t VolumetricCloudComputeViews = 0;
-		size_t VolumetricCloudFragmentViews = 0;
 		size_t VolumetricCloudDisabledViews = 0;
 		size_t VolumetricCloudDispatches = 0;
 		size_t VolumetricCloudDraws = 0;
@@ -322,9 +316,6 @@ namespace Durin
 		uint64 VolumetricCloudShadowActiveBytes = 0;
 		uint64 VolumetricCloudShadowRetainedBytes = 0;
 		uint64 VolumetricCloudShadowSamples = 0;
-		size_t VolumetricCloudShadowEnabledViews = 0;
-		size_t VolumetricCloudShadowComputeViews = 0;
-		size_t VolumetricCloudShadowFragmentViews = 0;
 		size_t VolumetricCloudShadowDispatches = 0;
 		size_t VolumetricCloudShadowDraws = 0;
 		size_t VolumetricCloudShadowFactorOneViews = 0;

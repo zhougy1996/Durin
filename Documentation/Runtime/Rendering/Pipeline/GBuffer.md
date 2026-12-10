@@ -253,10 +253,12 @@ standalone scene capacity, actual indirect and remaining
 local-domain direct draws. Submission counters advance when the draw command
 succeeds. Grouped members still count toward logical GBuffer successes.
 Compiled logical queue roles and physical graphics/compute queue
-counts are separate. A dedicated timestamp sink exposes the compute interval.
+counts are separate. A scoped subscription to the GPU culling timing channel
+samples the compute interval across frames independently of graph capture.
 
-Registering the view telemetry observer explicitly requests an asynchronous
-visibility query. A rooted RDG copy pass declares the indirect argument byte range
+Setting `FSceneViewFamily::bCaptureGraph` requests an asynchronous visibility
+query for the primary view when the GBuffer uses GPU instance culling. Read it
+through `Result.InstanceCulling.PollVisibility`. A rooted RDG copy pass declares the indirect argument byte range
 and enqueues a buffer readback. Its explicit prerequisite orders the observation
 after the GBuffer draw. A skipped culling dispatch or incomplete draw batch cancels the query.
 The graph adds the readback only when requested. Rendering never waits

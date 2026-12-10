@@ -359,8 +359,7 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 		bool bForward = false;
 		std::optional<uint64> RejectOverlay;
 	};
-	static FRDGCapture* Sink = nullptr;
-	const auto Render = [&](bool bReversed, FVariant Variant, FCapture& Out,
+	const auto Render = [&](bool bReversed, FVariant Variant, FCapture& Out, bool bCaptureGraph = false,
 		const FMaterialRenderProxyRef& FrontWater = {}, FStaticMeshRenderData* FrontGrid = nullptr) {
 		SCOPED_TRACE(std::format("overlay={} front={} back={} hole={} swap={} post={}", Variant.bOverlay,
 			Variant.bFront, Variant.bBack, Variant.bHole, Variant.bSwap, Variant.bPost));
@@ -397,13 +396,9 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 		}
 		const auto Target = FRHITextureCreateDesc::Create2D("SingleLayerWaterFixture", 86, 64, EPixelFormat::SRGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
-		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, [&] {
-			Sink = &Out.Graph;
-			SetSceneRenderGraphCaptureSink(+[](const FRDGCapture& Graph) { *Sink = Graph; });
-		}, [&](FRHICommandListImmediate& Commands, FRHITexture* Texture) { ReadWaterPixels(Commands, Texture, Out.Pixels); },
-			{}, {.RejectTranslucentPrimitive = Variant.RejectOverlay});
-		SetSceneRenderGraphCaptureSink(nullptr);
-		Sink = nullptr;
+		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {},
+			[&](FRHICommandListImmediate& Commands, FRHITexture* Texture) { ReadWaterPixels(Commands, Texture, Out.Pixels); },
+			{}, {.RejectTranslucentPrimitive = Variant.RejectOverlay}, bCaptureGraph ? &Out.Graph : nullptr);
 		EXPECT_EQ(Result, ERenderViewResult::Success);
 	};
 	for (bool bForward : {false, true})
@@ -412,9 +407,9 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 		FCapture First, Second, Both, RejectFirst, RejectSecond;
 		Render(false, {.bOverlay = true, .bForward = bForward}, First);
 		Render(false, {.bSecondOverlay = true, .bForward = bForward}, Second);
-		Render(false, {.bOverlay = true, .bSecondOverlay = true, .bForward = bForward}, Both);
-		Render(false, {.bOverlay = true, .bSecondOverlay = true, .bForward = bForward, .RejectOverlay = 701}, RejectFirst);
-		Render(false, {.bOverlay = true, .bSecondOverlay = true, .bForward = bForward, .RejectOverlay = 705}, RejectSecond);
+		Render(false, {.bOverlay = true, .bSecondOverlay = true, .bForward = bForward}, Both, !bForward);
+		Render(false, {.bOverlay = true, .bSecondOverlay = true, .bForward = bForward, .RejectOverlay = 701}, RejectFirst, true);
+		Render(false, {.bOverlay = true, .bSecondOverlay = true, .bForward = bForward, .RejectOverlay = 705}, RejectSecond, true);
 		ASSERT_NE(Both.Pixels, First.Pixels);
 		ASSERT_NE(Both.Pixels, Second.Pixels);
 		EXPECT_EQ(RejectFirst.Pixels, Second.Pixels);
@@ -424,16 +419,16 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 		if (!bForward)
 		{
 			FCapture Empty, RejectedOnly, Measured;
-			Render(false, {}, Empty);
-			Render(false, {.bOverlay = true, .RejectOverlay = 701}, RejectedOnly);
+			Render(false, {}, Empty, true);
+			Render(false, {.bOverlay = true, .RejectOverlay = 701}, RejectedOnly, true);
 			ASSERT_FALSE(Empty.Pixels.empty());
 			EXPECT_EQ(RejectedOnly.Pixels, Empty.Pixels);
 			EXPECT_NE(First.Pixels, Empty.Pixels);
 
 			static FGPUTimingQueryRHIRef Query;
-			SetSortedTranslucencyTimingQuerySink(+[](const FGPUTimingQueryRHIRef& Sample) { Query = Sample; });
-			Render(false, {.bOverlay = true, .bSecondOverlay = true}, Measured);
-			SetSortedTranslucencyTimingQuerySink(nullptr);
+			auto SortedTranslucencySampling = RendererSamples::SortedTranslucency.Observe(+[](const FGPUTimingQueryRHIRef& Sample) { Query = Sample; });
+			Render(false, {.bOverlay = true, .bSecondOverlay = true}, Measured, true);
+			SortedTranslucencySampling.Stop();
 			EXPECT_EQ(Measured.Pixels, Both.Pixels);
 			if (ShouldSampleRHIGPUTiming())
 			{
@@ -467,8 +462,8 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 		EXPECT_NE(SkyOnly.Pixels, SkyWithOverlay.Pixels);
 		EXPECT_EQ(SkyThroughWater.Pixels, SkyOnly.Pixels);
 		Render(bReversed, {}, BedOnly);
-		Render(bReversed, {.bOverlay = true}, NoWater);
-		Render(bReversed, {.bOverlay = true, .bFront = true, .bBack = true}, Front);
+		Render(bReversed, {.bOverlay = true}, NoWater, true);
+		Render(bReversed, {.bOverlay = true, .bFront = true, .bBack = true}, Front, true);
 		Render(bReversed, {.bOverlay = true, .bBack = true}, Back);
 		Render(bReversed, {.bOverlay = true, .bFront = true, .bBack = true, .bHole = true}, HoleAtFront);
 		Render(bReversed, {.bOverlay = true, .bFront = true, .bBack = true, .bSwap = true}, Swapped);
@@ -557,8 +552,8 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 		const FVariant Mixed{.bOverlay = true, .bFront = true, .bPost = true, .bMixedDepth = true};
 		FCapture Flat, GPUDisplaced, CPUDisplaced;
 		Render(bReversed, Mixed, Flat);
-		Render(bReversed, Mixed, GPUDisplaced, Animated);
-		Render(bReversed, Mixed, CPUDisplaced, Water, DisplacedGrid.get());
+		Render(bReversed, Mixed, GPUDisplaced, false, Animated);
+		Render(bReversed, Mixed, CPUDisplaced, false, Water, DisplacedGrid.get());
 		ASSERT_FALSE(HasFailure());
 		ASSERT_EQ(GPUDisplaced.Pixels.size(), CPUDisplaced.Pixels.size());
 		uint32 Different = 0;
@@ -1064,22 +1059,15 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	const auto Target = FRHITextureCreateDesc::Create2D("WaterReflectionHDR", 96, 96, EPixelFormat::SRGBA8_UNORM)
 		.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
 	struct FCapture { FByteBuffer HDR; FRDGCapture Graph; };
-	static FCapture* Sink = nullptr;
-	const auto Render = [&](FRendererQualificationPolicy Policy, FCapture& Out) {
+	const auto Render = [&](FRendererQualificationPolicy Policy, FCapture& Out, bool bCaptureGraph) {
 		auto DrawView = View;
 		DrawView.PreDisplay = [&Out](auto& Graph, const auto& Inputs) {
 			return AddPreDisplayReadbackPass(Graph, Inputs, &Out.HDR);
 		};
-		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, DrawView, Target, [&] {
-			Sink = &Out;
-			SetSceneRenderGraphCaptureSink(+[](const FRDGCapture& Graph) { Sink->Graph = Graph; });
-		}, {}, {}, Policy);
-		SetSceneRenderGraphCaptureSink(nullptr);
-		Sink = nullptr;
-		return Result;
+		return RenderPreparedGeometryView(Renderer, *Scene, DrawView, Target, {}, {}, {}, Policy, bCaptureGraph ? &Out.Graph : nullptr);
 	};
-	const auto Capture = [&](bool bDisable, FCapture& Out) {
-		ASSERT_EQ(Render({.bDisableWaterReflections = bDisable}, Out), ERenderViewResult::Success);
+	const auto Capture = [&](bool bDisable, FCapture& Out, bool bCaptureGraph = false) {
+		ASSERT_EQ(Render({.bDisableWaterReflections = bDisable}, Out, bCaptureGraph), ERenderViewResult::Success);
 		ASSERT_EQ(Out.HDR.size(), 96u * 96u * 8u);
 	};
 	const auto ReflectionPasses = [](const FCapture& Capture) {
@@ -1089,7 +1077,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 	do
 	{
-		Capture(false, Normal);
+		Capture(false, Normal, true);
 		ASSERT_FALSE(HasFailure());
 		if (ReflectionPasses(Normal) != 0) break;
 		std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -1146,9 +1134,9 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	}
 	View.ProjectionMatrix = Perspective;
 	Aim({0, 0, 3});
-	Capture(true, Disabled);
+	Capture(true, Disabled, true);
 	FCapture UniformFailure;
-	ASSERT_EQ(Render({.bFailWaterReflectionUniform = true}, UniformFailure), ERenderViewResult::Success);
+	ASSERT_EQ(Render({.bFailWaterReflectionUniform = true}, UniformFailure, true), ERenderViewResult::Success);
 	EXPECT_EQ(ReflectionPasses(UniformFailure), 0);
 	EXPECT_EQ(std::ranges::count(UniformFailure.Graph.Passes, "Water.Shading", &FRDGPassCapture::Name), 1);
 	EXPECT_EQ(UniformFailure.HDR, Disabled.HDR);
@@ -1205,10 +1193,10 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	Capture(false, Left);
 	Surface(724, 0.0, .85, .8);
 	Capture(false, Both);
-	ASSERT_EQ(Render({.RejectWaterShadingPrimitive = 723}, RejectLeft), ERenderViewResult::Success);
-	ASSERT_EQ(Render({.RejectWaterShadingPrimitive = 724}, RejectRight), ERenderViewResult::Success);
-	ASSERT_EQ(Render({.RejectWaterDepthPrimitive = 723}, RejectLeftDepth), ERenderViewResult::Success);
-	ASSERT_EQ(Render({.RejectWaterDepthPrimitive = 724}, RejectRightDepth), ERenderViewResult::Success);
+	ASSERT_EQ(Render({.RejectWaterShadingPrimitive = 723}, RejectLeft, true), ERenderViewResult::Success);
+	ASSERT_EQ(Render({.RejectWaterShadingPrimitive = 724}, RejectRight, true), ERenderViewResult::Success);
+	ASSERT_EQ(Render({.RejectWaterDepthPrimitive = 723}, RejectLeftDepth, true), ERenderViewResult::Success);
+	ASSERT_EQ(Render({.RejectWaterDepthPrimitive = 724}, RejectRightDepth, true), ERenderViewResult::Success);
 	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(723));
 	Capture(false, Right);
 	ASSERT_FALSE(HasFailure());

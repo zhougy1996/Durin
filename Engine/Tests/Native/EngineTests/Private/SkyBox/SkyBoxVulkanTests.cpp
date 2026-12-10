@@ -38,15 +38,6 @@
 
 namespace
 {
-	Durin::FViewRenderTelemetry GHybridSkyTelemetry;
-
-	auto CaptureHybridSkyTelemetry(
-		const Durin::FViewRenderTelemetry& Telemetry
-	) -> void
-	{
-		GHybridSkyTelemetry = Telemetry;
-	}
-
 	// A visible dynamic proxy sees each main-view collection, including preparation retries.
 	struct FCollectionProbe final : Durin::FPrimitiveSceneProxy
 	{
@@ -67,7 +58,6 @@ namespace
 		}
 		~FSkyValidationFrame()
 		{
-			Durin::SetViewRenderTelemetrySink(nullptr);
 			Commands.GetExecutor().SubmitEndFrame();
 		}
 	private:
@@ -79,7 +69,7 @@ namespace
 		const Durin::FSceneViewInitOptions& View, const Durin::FTextureRHIRef& Color,
 		const Durin::FSceneViewRenderOptions& Options, Durin::FSceneViewStatistics* Statistics,
 		const std::function<void(Durin::FRHICommandListImmediate&)>& AfterDraw,
-		bool bCaptureTelemetry = false) -> Durin::ERenderViewResult
+		std::shared_ptr<const Durin::FRDGCapture>* OutGraph = nullptr) -> Durin::ERenderViewResult
 	{
 		using namespace Durin;
 		const auto Preparation = FRenderResourcePreparation::Create();
@@ -99,9 +89,10 @@ namespace
 				if (State == ERenderResourcePreparationState::Pending) return;
 				if (State != ERenderResourcePreparationState::Ready)
 				{ Result = ERenderViewResult::RendererResourcesUnavailable; return; }
-				if (bCaptureTelemetry) SetViewRenderTelemetrySink(CaptureHybridSkyTelemetry);
+				Family.bCaptureGraph = OutGraph != nullptr;
 				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Color);
 				Result = Outcome.Result;
+				if (OutGraph) *OutGraph = Outcome.GraphCapture;
 				if (Statistics) *Statistics = Outcome.PerViewStatistics.empty() ? FSceneViewStatistics{} : Outcome.PerViewStatistics.front();
 				if (Result == ERenderViewResult::Success) AfterDraw(Commands);
 			});
@@ -375,7 +366,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 		Durin::FByteBuffer Occluded;
 		Durin::FByteBuffer ForwardLitSky;
 		Durin::FByteBuffer HybridLitSky;
-		Durin::FViewRenderTelemetry HybridSkyTelemetry;
+		std::shared_ptr<const Durin::FRDGCapture> HybridSkyGraph;
 		Durin::ERenderViewResult InvalidOutputResult =
 			Durin::ERenderViewResult::Success;
 		Durin::ERenderViewResult MissingEnvironmentResult =
@@ -489,7 +480,8 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 		};
 		auto RenderWithOptions = [&](const Durin::FSceneViewInitOptions& View, Durin::FByteBuffer& OutPixels,
 			const Durin::FSceneViewRenderOptions& Options,
-			Durin::ERenderMode RenderMode = Durin::ERenderMode::Unlit, bool bCaptureTelemetry = false, Durin::FSceneViewStatistics* OutStatistics = nullptr) {
+			Durin::ERenderMode RenderMode = Durin::ERenderMode::Unlit, Durin::FSceneViewStatistics* OutStatistics = nullptr,
+			std::shared_ptr<const Durin::FRDGCapture>* OutGraph = nullptr) {
 			Durin::FSceneViewInitOptions RenderView = View;
 			// Standalone reference images use the entire validation texture.
 			RenderView.UnconstrainedViewRect = {};
@@ -508,9 +500,8 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			}
 			const auto Outcome = RenderPreparedSkyView(Renderer, Scene, RenderView, Color, ViewOptions, &Statistics,
 				[&](Durin::FRHICommandListImmediate& Commands) {
-					if (bCaptureTelemetry) Result->HybridSkyTelemetry = GHybridSkyTelemetry;
 					bReadback = Durin::GDynamicRHI->RHIReadTexture2D(Commands, Color, 0, 0, OutPixels);
-				}, bCaptureTelemetry);
+				}, OutGraph);
 			if (Outcome != Durin::ERenderViewResult::Success || !bReadback)
 			{
 				Result->bSucceeded = false;
@@ -941,7 +932,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 				Camera.Settings.Mode.RenderMode = ERenderMode::Lit;
 				Family.GetViews()[Eye] = FSceneView(Camera);
 				FSceneViewStatistics Stats;
-				ASSERT_TRUE(RenderWithOptions(Camera, References[Eye], Family.Options, ERenderMode::Lit, false, &Stats));
+				ASSERT_TRUE(RenderWithOptions(Camera, References[Eye], Family.Options, ERenderMode::Lit, &Stats));
 				EXPECT_GT(Stats.StaticMesh.DrawCalls, 0u);
 			}
 			EnqueueRenderCommand("CheckSkyUpdateAfterDraw", [&](FRHICommandListImmediate&) {
@@ -1154,7 +1145,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			// Time the same forward base pass with and without its per-view background.
 			// The synchronous pixel readback occurs after the timed interval.
 			static FGPUTimingQueryRHIRef Query;
-			SetSceneColorTimingQuerySink(+[](const FGPUTimingQueryRHIRef& Value) { Query = Value; });
+			auto SceneColorSampling = RendererSamples::SceneColor.Observe(+[](const FGPUTimingQueryRHIRef& Value) { Query = Value; });
 			std::string Samples = "round,empty_ns,cube_ns\n";
 			for (int Round = -4; Round < 32; ++Round)
 			{
@@ -1179,7 +1170,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 				if (!Result->bSucceeded) break;
 				if (Round >= 0) Samples += std::format("{},{},{}\n", Round, Durations[0], Durations[1]);
 			}
-			SetSceneColorTimingQuerySink(nullptr);
+			SceneColorSampling.Stop();
 			EXPECT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Samples)), CaptureDirectory / "draw.csv"));
 		}
 		Environment = RotatedSky;
@@ -1202,7 +1193,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 				StatefulHybridSkyView, Result->StatefulLitNoConsumer,
 				{}, Durin::ERenderMode::Lit)) return;
 		Durin::FSceneViewRenderOptions HybridSkyOptions;
-		const bool bRenderedHybridSky = RenderWithOptions(HybridSkyView, Result->HybridLitSky, HybridSkyOptions, Durin::ERenderMode::Lit, true);
+		const bool bRenderedHybridSky = RenderWithOptions(HybridSkyView, Result->HybridLitSky, HybridSkyOptions, Durin::ERenderMode::Lit, nullptr, &Result->HybridSkyGraph);
 		if (!bRenderedHybridSky) return;
 		// Exercise ordinary component geometry with an authored sky material.
 		auto PrototypeDome = [&]() {
@@ -1234,7 +1225,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			{
 				FByteBuffer Pixels;
 				FSceneViewStatistics Statistics;
-				ASSERT_TRUE(RenderWithOptions(HybridSkyView, Pixels, {}, Mode, false, &Statistics));
+				ASSERT_TRUE(RenderWithOptions(HybridSkyView, Pixels, {}, Mode, &Statistics));
 				EXPECT_EQ(Statistics.StaticMesh.DrawCalls, 1u);
 				EXPECT_GT(int(Pixels[(8 * 17 + 8) * 4 + 1]), 200);
 				EXPECT_LT(int(Pixels[1]), 8);
@@ -1367,7 +1358,11 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			Result->StatefulLetterboxedNoConsumer,
 			Result->Letterboxed);
 		EXPECT_EQ(Result->HybridLitSky, Result->ForwardLitSky);
-		EXPECT_EQ(Result->HybridSkyTelemetry.Deferred.HybridDeferredEnabledViews, 1u);
+		ASSERT_TRUE(Result->HybridSkyGraph);
+		const auto& Decisions = Result->HybridSkyGraph->CullingDecisions;
+		const auto Deferred = std::ranges::find(Decisions, "Scene.ProductionDeferred", &Durin::FRDGCullingDecision::Name);
+		ASSERT_NE(Deferred, Decisions.end()) << "Missing Scene.ProductionDeferred";
+		EXPECT_FALSE(Deferred->bCulled) << Deferred->Reason;
 		for (size_t FaceIndex = 0; FaceIndex < Durin::TextureCubeFaceCount; ++FaceIndex)
 		{
 			SCOPED_TRACE(std::format("principal face {}", FaceIndex));

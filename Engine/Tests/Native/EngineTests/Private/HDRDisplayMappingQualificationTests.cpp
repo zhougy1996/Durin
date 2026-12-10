@@ -84,7 +84,7 @@ namespace Durin
 		auto ProfileRoute = [&Renderer, &Scene](const char* TargetName, bool bEnableFXAA) {
 			std::vector<FGPUTimingQueryRHIRef> Queries;
 			GDisplayTimingQueries = &Queries;
-			SetPostProcessTimingQuerySink(CaptureDisplayTiming);
+			auto PostProcessSampling = RendererSamples::PostProcess.Observe(CaptureDisplayTiming);
 			EnqueueRenderCommand("ProfileHDRDisplayMapping",
 				[&Renderer, &Scene, TargetName, bEnableFXAA](
 					FRHICommandListImmediate& CommandList) {
@@ -119,7 +119,7 @@ namespace Durin
 					}
 				});
 			FlushRenderingCommands();
-			SetPostProcessTimingQuerySink(nullptr);
+			PostProcessSampling.Stop();
 			GDisplayTimingQueries = nullptr;
 
 			for (uint32 Attempt = 0; Attempt < 100; ++Attempt)

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Renderers/RendererProfilingSamples.h"
+
 #include "CoreMinimal.h"
 
 #include "Math/MathFwd.h"
@@ -41,7 +43,7 @@ namespace Durin
 		};
 		using FTimingQuerySink = void (*)(
 			const FGPUTimingQueryRHIRef& Query, ERoute Route);
-		static auto SetTimingQuerySink(FTimingQuerySink Sink) -> void;
+		static TRendererSampleChannel<FTimingQuerySink> TimingSamples;
 
 		// Carries only backend-neutral facts consumed by the pure route decision.
 		struct FRouteInputs

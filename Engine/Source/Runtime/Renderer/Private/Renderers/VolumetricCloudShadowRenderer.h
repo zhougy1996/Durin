@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Renderers/RendererProfilingSamples.h"
+
 #include "CoreMinimal.h"
 
 #include "RDG/RDGDefinitions.h"
@@ -77,7 +79,7 @@ namespace Durin
 			bool bComputeExtentSupported = false;
 		};
 		using FTimingQuerySink = void (*)(const FGPUTimingQueryRHIRef&, ERoute);
-		static auto SetTimingQuerySink(FTimingQuerySink Sink) -> void;
+		static TRendererSampleChannel<FTimingQuerySink> TimingSamples;
 
 		static constexpr uint64 BytesPerPixel = 1;
 		static constexpr uint64 MaximumRetainedBytesPerRoute = 16ull * 1024ull * 1024ull;

@@ -107,7 +107,7 @@ namespace Durin
 			SetGeometryParameters(Parameters.Get(), !Inputs.bLoadSceneTextures);
 			(void)Graph.AddRasterPass(RDG_EVENT_NAME(BaseScenePassName), Parameters, [Recorder, RecordInputs](FRHICommandListImmediate& Commands,
 				const FBaseScenePassResources& Pass) mutable {
-				TScopedRendererGPUTimingQuery Timing(Commands, GetSceneColorTimingQuerySink());
+				TScopedRendererGPUTimingQuery Timing(Commands, RendererSamples::SceneColor.Get());
 				auto Record = RecordInputs;
 				Record.MeshPassParameters = &Pass.InstanceCulling;
 				Recorder.RenderForwardScene_RenderThread(Commands, Record);
@@ -129,7 +129,7 @@ namespace Durin
 				return std::unexpected(bMissingEnvironment ? ERenderViewResult::RequiredEnvironmentUnavailable
 					: ERenderViewResult::RendererResourcesUnavailable);
 			}
-			const auto TimingSink = GetSceneColorTimingQuerySink();
+			const auto TimingSink = RendererSamples::SceneColor.Get();
 			const auto Query = TimingSink && ShouldSampleRHIGPUTiming() ? GDynamicRHI->RHICreateGPUTimingQuery() : FGPUTimingQueryRHIRef{};
 			auto Bootstrap = Graph.AllocParameters<FBaseScenePassResources>();
 			SetGeometryParameters(Bootstrap.Get(), false);
@@ -148,7 +148,7 @@ namespace Durin
 			const auto* Params = &Lighting.Get();
 			Graph.AddRasterPass(RDG_EVENT_NAME(ProductionDeferredPassName), Lighting,
 				[&Renderer = Inputs.DeferredRenderer, Draw = std::move(Draw), Query, TimingSink, Params](FRHICommandListImmediate& Cmd) {
-					TScopedRendererGPUTimingQuery LightingTiming(Cmd, GetDeferredDirectionalTimingQuerySink());
+					TScopedRendererGPUTimingQuery LightingTiming(Cmd, RendererSamples::DeferredDirectional.Get());
 					Renderer.DrawProduction_RenderThread(Cmd, *Params, *Draw);
 					LightingTiming.Commit();
 					if (Query)

@@ -109,7 +109,7 @@ namespace Durin
 	auto FSceneRenderer::Render(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FInstanceCullingManager& InstanceCullingManager) -> bool
 	{
 		if (!FamilyPipelineState.SceneColorRoute) return false;
-		const auto AuthoringSink = GetSceneGraphAuthoringTimingSink();
+		const auto AuthoringSink = RendererSamples::SceneGraphAuthoring.Get();
 		const uint64 AuthoringStarted = AuthoringSink ? FTime::Nanoseconds() : 0;
 		check(!OutputTexture);
 		auto& Context = Graph.Blackboard.GetOrCreate<FSceneRendererBlackboard>();

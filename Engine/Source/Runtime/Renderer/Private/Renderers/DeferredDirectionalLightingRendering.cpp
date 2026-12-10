@@ -128,7 +128,7 @@ namespace Durin
 			[Draw = std::move(Draw), &Renderer = Inputs.Renderer, &Telemetry, OutputBytes = FDeferredDirectionalLightingRenderer::CalculateTargetBytes(Width, Height), Params,
 			 bDebug = Options.DeferredDirectionalDebugMode != EDeferredDirectionalDebugMode::Disabled](
 				FRHICommandListImmediate& Cmd) {
-				TScopedRendererGPUTimingQuery Timing(Cmd, GetDeferredDirectionalTimingQuerySink());
+				TScopedRendererGPUTimingQuery Timing(Cmd, RendererSamples::DeferredDirectional.Get());
 				Renderer.DrawIsolated_RenderThread(Cmd, *Params, *Draw);
 				Timing.End();
 				++Telemetry.DeferredDirectionalEnabledViews;

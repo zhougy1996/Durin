@@ -7,21 +7,6 @@ namespace Durin
 	namespace
 	{
 		thread_local FRendererQualificationPolicy GRendererQualificationPolicy;
-		std::atomic<FSceneColorTimingQuerySink> GSceneColorTimingQuerySink = nullptr;
-		std::atomic<FPostProcessTimingQuerySink> GPostProcessTimingQuerySink = nullptr;
-		std::atomic<FGBufferTimingQuerySink> GGBufferTimingQuerySink = nullptr;
-		std::atomic<FGPUCullingTimingQuerySink> GGPUCullingTimingQuerySink = nullptr;
-		std::atomic<FDeferredDirectionalTimingQuerySink> GDeferredDirectionalTimingQuerySink = nullptr;
-		std::atomic<FVolumetricCloudTimingQuerySink> GVolumetricCloudTimingQuerySink = nullptr;
-		std::atomic<FSortedTranslucencyTimingQuerySink> GSortedTranslucencyTimingQuerySink = nullptr;
-		std::atomic<FGroundTruthAmbientOcclusionTimingQuerySink> GGroundTruthAmbientOcclusionTimingQuerySink = nullptr;
-		std::atomic<FGroundTruthAmbientOcclusionFilterTimingQuerySink> GGroundTruthAmbientOcclusionFilterTimingQuerySink = nullptr;
-		std::atomic<FGroundTruthAmbientOcclusionResolveTimingQuerySink> GGroundTruthAmbientOcclusionResolveTimingQuerySink = nullptr;
-		std::atomic<FGroundTruthAmbientOcclusionFeatureTimingQuerySink> GGroundTruthAmbientOcclusionFeatureTimingQuerySink = nullptr;
-		std::atomic<FSceneRenderGraphCaptureSink> GSceneRenderGraphCaptureSink = nullptr;
-		std::atomic<FSceneGraphStatisticsSink> GSceneGraphStatisticsSink = nullptr;
-		std::atomic<FSceneGraphAuthoringTimingSink> GSceneGraphAuthoringTimingSink = nullptr;
-		std::atomic<FSceneGraphAuthoringTimingSink> GSceneInitViewsTimingSink = nullptr;
 	}
 
 	auto FRendererQualificationPolicy::ApplyPreparationPending(EScenePreparationPending Feature) const -> bool
@@ -47,162 +32,32 @@ namespace Durin
 	{
 		return GRendererQualificationPolicy;
 	}
-	auto SetSceneColorTimingQuerySink(FSceneColorTimingQuerySink Sink) -> void
-	{
-		GSceneColorTimingQuerySink.store(Sink, std::memory_order_release);
-	}
 
-	auto SetPostProcessTimingQuerySink(FPostProcessTimingQuerySink Sink) -> void
+	namespace RendererSamples
 	{
-		GPostProcessTimingQuerySink.store(Sink, std::memory_order_release);
-	}
-
-	auto SetGBufferTimingQuerySink(FGBufferTimingQuerySink Sink) -> void
-	{
-		GGBufferTimingQuerySink.store(Sink, std::memory_order_release);
-	}
-
-	auto SetGPUCullingTimingQuerySink(FGPUCullingTimingQuerySink Sink) -> void
-	{
-		GGPUCullingTimingQuerySink.store(Sink, std::memory_order_release);
-	}
-
-	auto SetDeferredDirectionalTimingQuerySink(
-		FDeferredDirectionalTimingQuerySink Sink
-	) -> void
-	{
-		GDeferredDirectionalTimingQuerySink.store(
-			Sink, std::memory_order_release
-		);
-	}
-
-	auto SetVolumetricCloudTimingQuerySink(
-		FVolumetricCloudTimingQuerySink Sink
-	) -> void
-	{
-		GVolumetricCloudTimingQuerySink.store(Sink, std::memory_order_release);
-	}
-
-	auto SetSortedTranslucencyTimingQuerySink(
-		FSortedTranslucencyTimingQuerySink Sink
-	) -> void
-	{
-		GSortedTranslucencyTimingQuerySink.store(
-			Sink, std::memory_order_release
-		);
-	}
-
-	auto SetGroundTruthAmbientOcclusionTimingQuerySink(
-		FGroundTruthAmbientOcclusionTimingQuerySink Sink
-	) -> void
-	{
-		GGroundTruthAmbientOcclusionTimingQuerySink.store(
-			Sink, std::memory_order_release
-		);
-	}
-
-	auto SetGroundTruthAmbientOcclusionFilterTimingQuerySink(
-		FGroundTruthAmbientOcclusionFilterTimingQuerySink Sink
-	) -> void
-	{
-		GGroundTruthAmbientOcclusionFilterTimingQuerySink.store(
-			Sink, std::memory_order_release
-		);
-	}
-
-	auto SetGroundTruthAmbientOcclusionResolveTimingQuerySink(
-		FGroundTruthAmbientOcclusionResolveTimingQuerySink Sink
-	) -> void
-	{
-		GGroundTruthAmbientOcclusionResolveTimingQuerySink.store(
-			Sink, std::memory_order_release
-		);
-	}
-
-	auto SetGroundTruthAmbientOcclusionFeatureTimingQuerySink(
-		FGroundTruthAmbientOcclusionFeatureTimingQuerySink Sink
-	) -> void
-	{
-		GGroundTruthAmbientOcclusionFeatureTimingQuerySink.store(
-			Sink, std::memory_order_release
-		);
-	}
-
-	auto SetSceneRenderGraphCaptureSink(FSceneRenderGraphCaptureSink Sink) -> void
-	{
-		GSceneRenderGraphCaptureSink.store(Sink, std::memory_order_release);
-	}
-
-	void SetSceneGraphStatisticsSink(FSceneGraphStatisticsSink Sink)
-	{
-		GSceneGraphStatisticsSink.store(Sink, std::memory_order_release);
-	}
-
-	auto SetSceneGraphAuthoringTimingSink(FSceneGraphAuthoringTimingSink Sink) -> void
-	{
-		GSceneGraphAuthoringTimingSink.store(Sink, std::memory_order_release);
-	}
-	auto GetSceneGraphAuthoringTimingSink() -> FSceneGraphAuthoringTimingSink
-	{
-		return GSceneGraphAuthoringTimingSink.load(std::memory_order_acquire);
-	}
-
-	auto SetSceneInitViewsTimingSink(FSceneGraphAuthoringTimingSink Sink) -> void
-	{
-		GSceneInitViewsTimingSink.store(Sink, std::memory_order_release);
-	}
-
-	auto GetSceneInitViewsTimingSink() -> FSceneGraphAuthoringTimingSink
-	{
-		return GSceneInitViewsTimingSink.load(std::memory_order_acquire);
-	}
-
-	auto HasSceneRenderGraphCaptureSink() -> bool
-	{
-		return GSceneRenderGraphCaptureSink.load(std::memory_order_acquire) != nullptr;
+		TRendererSampleChannel<FGPUQuerySample> SceneColor;
+		TRendererSampleChannel<FGPUQuerySample> PostProcess;
+		TRendererSampleChannel<FGPUQuerySample> GBuffer;
+		TRendererSampleChannel<FGPUQuerySample> GPUCulling;
+		TRendererSampleChannel<FGPUQuerySample> DeferredDirectional;
+		TRendererSampleChannel<FGPUQuerySample> VolumetricCloud;
+		TRendererSampleChannel<FGPUQuerySample> SortedTranslucency;
+		TRendererSampleChannel<FGPUQuerySample> GroundTruthAmbientOcclusion;
+		TRendererSampleChannel<FGPUQuerySample> GroundTruthAmbientOcclusionFilter;
+		TRendererSampleChannel<FGPUQuerySample> GroundTruthAmbientOcclusionResolve;
+		TRendererSampleChannel<FGPUQuerySample> GroundTruthAmbientOcclusionFeature;
+		TRendererSampleChannel<FGPUQuerySample> ShadowDepth;
+		TRendererSampleChannel<FCPUTimingSample> SceneGraphAuthoring;
+		TRendererSampleChannel<FCPUTimingSample> SceneInitViews;
+		TRendererSampleChannel<FGraphStatisticsSample> SceneGraphStatistics;
 	}
 
 	auto PublishSceneRenderGraphDiagnostics(
 		const FRDGBuilder& Graph, FRDGCapture* OutCapture) -> void
 	{
-		if (const auto Statistics = GSceneGraphStatisticsSink.load(std::memory_order_acquire))
+		if (const auto Statistics = RendererSamples::SceneGraphStatistics.Get())
 			Statistics(Graph.GetStatistics(), static_cast<uint32>(Graph.GetExecutionPlan().Batches.size()));
-		const auto Sink =
-			GSceneRenderGraphCaptureSink.load(std::memory_order_acquire);
-		if (!Graph.IsCaptureEnabled() || (Sink == nullptr && OutCapture == nullptr)) return;
-		FRDGCapture Capture = Graph.Capture();
-		if (Sink != nullptr) Sink(Capture);
-		if (OutCapture != nullptr) *OutCapture = std::move(Capture);
+		if (OutCapture) *OutCapture = Graph.Capture();
 	}
-
-#define DURIN_DEFINE_SINK_GETTER(Name, Type, Storage) \
-	auto Name() -> Type { return Storage.load(std::memory_order_acquire); }
-	DURIN_DEFINE_SINK_GETTER(GetSceneColorTimingQuerySink,
-		FSceneColorTimingQuerySink, GSceneColorTimingQuerySink)
-	DURIN_DEFINE_SINK_GETTER(GetPostProcessTimingQuerySink,
-		FPostProcessTimingQuerySink, GPostProcessTimingQuerySink)
-	DURIN_DEFINE_SINK_GETTER(GetGBufferTimingQuerySink,
-		FGBufferTimingQuerySink, GGBufferTimingQuerySink)
-	DURIN_DEFINE_SINK_GETTER(GetGPUCullingTimingQuerySink,
-		FGPUCullingTimingQuerySink, GGPUCullingTimingQuerySink)
-	DURIN_DEFINE_SINK_GETTER(GetDeferredDirectionalTimingQuerySink,
-		FDeferredDirectionalTimingQuerySink, GDeferredDirectionalTimingQuerySink)
-	DURIN_DEFINE_SINK_GETTER(GetVolumetricCloudTimingQuerySink,
-		FVolumetricCloudTimingQuerySink, GVolumetricCloudTimingQuerySink)
-	DURIN_DEFINE_SINK_GETTER(GetSortedTranslucencyTimingQuerySink,
-		FSortedTranslucencyTimingQuerySink, GSortedTranslucencyTimingQuerySink)
-	DURIN_DEFINE_SINK_GETTER(GetGroundTruthAmbientOcclusionTimingQuerySink,
-		FGroundTruthAmbientOcclusionTimingQuerySink,
-		GGroundTruthAmbientOcclusionTimingQuerySink)
-	DURIN_DEFINE_SINK_GETTER(GetGroundTruthAmbientOcclusionFilterTimingQuerySink,
-		FGroundTruthAmbientOcclusionFilterTimingQuerySink,
-		GGroundTruthAmbientOcclusionFilterTimingQuerySink)
-	DURIN_DEFINE_SINK_GETTER(GetGroundTruthAmbientOcclusionResolveTimingQuerySink,
-		FGroundTruthAmbientOcclusionResolveTimingQuerySink,
-		GGroundTruthAmbientOcclusionResolveTimingQuerySink)
-	DURIN_DEFINE_SINK_GETTER(GetGroundTruthAmbientOcclusionFeatureTimingQuerySink,
-		FGroundTruthAmbientOcclusionFeatureTimingQuerySink,
-		GGroundTruthAmbientOcclusionFeatureTimingQuerySink)
-#undef DURIN_DEFINE_SINK_GETTER
 
 } // namespace Durin

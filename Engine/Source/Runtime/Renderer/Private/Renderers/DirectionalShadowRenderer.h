@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Renderers/RendererProfilingSamples.h"
+
 #include "CoreMinimal.h"
 
 #include "RendererAPI.h"
@@ -20,13 +22,6 @@ namespace Durin
 	struct FPreparedDirectionalShadow;
 	struct FResolvedDirectionalShadow;
 	struct FViewRenderTelemetry;
-
-	using FShadowDepthTimingQuerySink = void (*)(
-		const FGPUTimingQueryRHIRef& Query);
-	RENDERER_API auto SetShadowDepthTimingQuerySink(
-		FShadowDepthTimingQuerySink Sink) -> void;
-
-	auto GetShadowDepthTimingQuerySink() -> FShadowDepthTimingQuerySink;
 
 	// Owns the fixed shadow target, exact views/sampler, failure slot, and pass.
 	class FDirectionalShadowRenderer final

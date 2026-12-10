@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Renderers/RendererProfilingSamples.h"
+
 #include "CoreMinimal.h"
 
 #include "RendererAPI.h"
@@ -136,90 +138,7 @@ namespace Durin
 		bool bCommitted = false;
 	};
 
-	using FSceneColorTimingQuerySink = void (*)(
-		const FGPUTimingQueryRHIRef& Query);
-	using FPostProcessTimingQuerySink = void (*)(
-		const FGPUTimingQueryRHIRef& Query);
-	using FGBufferTimingQuerySink = void (*)(
-		const FGPUTimingQueryRHIRef& Query);
-	using FGPUCullingTimingQuerySink = void (*)(
-		const FGPUTimingQueryRHIRef& Query);
-	using FDeferredDirectionalTimingQuerySink = void (*)(
-		const FGPUTimingQueryRHIRef& Query);
-	using FVolumetricCloudTimingQuerySink = void (*)(
-		const FGPUTimingQueryRHIRef& Query);
-	using FSortedTranslucencyTimingQuerySink = void (*)(
-		const FGPUTimingQueryRHIRef& Query);
-	using FGroundTruthAmbientOcclusionTimingQuerySink = void (*)(
-		const FGPUTimingQueryRHIRef& Query);
-	using FGroundTruthAmbientOcclusionFilterTimingQuerySink = void (*)(
-		const FGPUTimingQueryRHIRef& Query);
-	using FGroundTruthAmbientOcclusionResolveTimingQuerySink = void (*)(
-		const FGPUTimingQueryRHIRef& Query);
-	using FGroundTruthAmbientOcclusionFeatureTimingQuerySink = void (*)(
-		const FGPUTimingQueryRHIRef& Query);
-	using FSceneRenderGraphCaptureSink = void (*)(
-		const FRDGCapture& Capture);
-	// CPU observations must not opt the graph into detailed capture.
-	using FSceneGraphStatisticsSink = void (*)(const FRDGStatistics& Statistics, uint32 SubmissionBatches);
-	RENDERER_API void SetSceneGraphStatisticsSink(FSceneGraphStatisticsSink Sink);
-	using FSceneGraphAuthoringTimingSink = void (*)(uint64 Nanoseconds);
-	RENDERER_API auto SetSceneGraphAuthoringTimingSink(FSceneGraphAuthoringTimingSink Sink) -> void;
-	auto GetSceneGraphAuthoringTimingSink() -> FSceneGraphAuthoringTimingSink;
-	RENDERER_API auto SetSceneInitViewsTimingSink(FSceneGraphAuthoringTimingSink Sink) -> void;
-	auto GetSceneInitViewsTimingSink() -> FSceneGraphAuthoringTimingSink;
-
-	// Development seam receiving each explicitly requested Scene Color GPU interval.
-	RENDERER_API auto SetSceneColorTimingQuerySink(
-		FSceneColorTimingQuerySink Sink) -> void;
-
-	// Development seam receiving the copy or FXAA display-output GPU interval.
-	RENDERER_API auto SetPostProcessTimingQuerySink(
-		FPostProcessTimingQuerySink Sink) -> void;
-	RENDERER_API auto SetGBufferTimingQuerySink(
-		FGBufferTimingQuerySink Sink) -> void;
-	RENDERER_API auto SetGPUCullingTimingQuerySink(
-		FGPUCullingTimingQuerySink Sink) -> void;
-	RENDERER_API auto SetDeferredDirectionalTimingQuerySink(
-		FDeferredDirectionalTimingQuerySink Sink) -> void;
-	RENDERER_API auto SetVolumetricCloudTimingQuerySink(
-		FVolumetricCloudTimingQuerySink Sink) -> void;
-	RENDERER_API auto SetSortedTranslucencyTimingQuerySink(
-		FSortedTranslucencyTimingQuerySink Sink) -> void;
-	RENDERER_API auto SetGroundTruthAmbientOcclusionTimingQuerySink(
-		FGroundTruthAmbientOcclusionTimingQuerySink Sink) -> void;
-	RENDERER_API auto SetGroundTruthAmbientOcclusionFilterTimingQuerySink(
-		FGroundTruthAmbientOcclusionFilterTimingQuerySink Sink) -> void;
-	RENDERER_API auto SetGroundTruthAmbientOcclusionResolveTimingQuerySink(
-		FGroundTruthAmbientOcclusionResolveTimingQuerySink Sink) -> void;
-	RENDERER_API auto SetGroundTruthAmbientOcclusionFeatureTimingQuerySink(
-		FGroundTruthAmbientOcclusionFeatureTimingQuerySink Sink) -> void;
-
-	// Observes an owning, pointer-free snapshot after graph execution.
-	RENDERER_API auto SetSceneRenderGraphCaptureSink(
-		FSceneRenderGraphCaptureSink Sink) -> void;
-
-	// Renderer-private immutable snapshots of the current observer registrations.
-	RENDERER_API auto GetRendererQualificationPolicy()
-		-> FRendererQualificationPolicy;
-	auto GetSceneColorTimingQuerySink() -> FSceneColorTimingQuerySink;
-	auto GetPostProcessTimingQuerySink() -> FPostProcessTimingQuerySink;
-	auto GetGBufferTimingQuerySink() -> FGBufferTimingQuerySink;
-	auto GetGPUCullingTimingQuerySink() -> FGPUCullingTimingQuerySink;
-	auto GetDeferredDirectionalTimingQuerySink()
-		-> FDeferredDirectionalTimingQuerySink;
-	auto GetVolumetricCloudTimingQuerySink() -> FVolumetricCloudTimingQuerySink;
-	auto GetSortedTranslucencyTimingQuerySink()
-		-> FSortedTranslucencyTimingQuerySink;
-	auto GetGroundTruthAmbientOcclusionTimingQuerySink()
-		-> FGroundTruthAmbientOcclusionTimingQuerySink;
-	auto GetGroundTruthAmbientOcclusionFilterTimingQuerySink()
-		-> FGroundTruthAmbientOcclusionFilterTimingQuerySink;
-	auto GetGroundTruthAmbientOcclusionResolveTimingQuerySink()
-		-> FGroundTruthAmbientOcclusionResolveTimingQuerySink;
-	auto GetGroundTruthAmbientOcclusionFeatureTimingQuerySink()
-		-> FGroundTruthAmbientOcclusionFeatureTimingQuerySink;
-	auto HasSceneRenderGraphCaptureSink() -> bool;
+	RENDERER_API auto GetRendererQualificationPolicy() -> FRendererQualificationPolicy;
 	RENDERER_API auto PublishSceneRenderGraphDiagnostics(
 		const FRDGBuilder& Graph,
 		FRDGCapture* OutCapture = nullptr) -> void;

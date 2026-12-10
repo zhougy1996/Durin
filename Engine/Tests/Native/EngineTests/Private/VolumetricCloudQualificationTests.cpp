@@ -441,7 +441,7 @@ namespace Durin
 					auto RunRoute = [&](FRouteProfile& Route,
 										FVolumetricCloudRenderer::FComputeTargets* SelectedCompute) {
 						GCloudTimingQueries = &Route.Queries;
-						FVolumetricCloudRenderer::SetTimingQuerySink(CaptureCloudTiming);
+						auto VolumetricCloudSampling = FVolumetricCloudRenderer::TimingSamples.Observe(CaptureCloudTiming);
 						for (uint32 Frame = 0;
 							 Frame < WarmupFrames + MeasuredFrames; ++Frame)
 						{
@@ -453,7 +453,7 @@ namespace Durin
 							Route.Counters = Result.Counters;
 							CommandList.GetExecutor().SubmitEndFrame();
 						}
-						FVolumetricCloudRenderer::SetTimingQuerySink(nullptr);
+						VolumetricCloudSampling.Stop();
 						GCloudTimingQueries = nullptr;
 						Route.Timing = ResolveTiming(CommandList, Route.Queries);
 						Route.Queries.clear();
@@ -778,7 +778,7 @@ namespace Durin
 					}
 					Profile.Timing = ResolveTiming(CommandList, TierQueries, TierWarmupFrames, TierMeasuredFrames);
 					GCloudShadowTimingQueries = &ShadowQueries;
-					FVolumetricCloudShadowRenderer::SetTimingQuerySink(
+					auto VolumetricCloudShadowSampling = FVolumetricCloudShadowRenderer::TimingSamples.Observe(
 						CaptureCloudShadowTiming
 					);
 					FSceneViewState ShadowTimingState;
@@ -790,7 +790,7 @@ namespace Durin
 						(void)RenderFrame(ShadowTimingState, BuildQualificationView(0), Frame + 1, false, nullptr);
 						CommandList.GetExecutor().SubmitEndFrame();
 					}
-					FVolumetricCloudShadowRenderer::SetTimingQuerySink(nullptr);
+					VolumetricCloudShadowSampling.Stop();
 					GCloudShadowTimingQueries = nullptr;
 					Profile.ShadowTiming = ResolveTiming(CommandList, ShadowQueries, TierWarmupFrames, TierMeasuredFrames);
 

@@ -26,8 +26,6 @@ namespace Durin
 {
 	namespace
 	{
-		std::atomic<FVolumetricCloudShadowRenderer::FTimingQuerySink>
-			GVolumetricCloudShadowTimingQuerySink = nullptr;
 		auto GetRetainedShadowBytes(FRendererRDGAllocator& Allocator) -> uint64
 		{
 			return Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::VolumetricCloudShadowFragment)
@@ -169,10 +167,7 @@ namespace Durin
 		: FullscreenGeometry(InFullscreenGeometry),
 		  State(std::make_unique<FState>()) {}
 	FVolumetricCloudShadowRenderer::~FVolumetricCloudShadowRenderer() = default;
-	auto FVolumetricCloudShadowRenderer::SetTimingQuerySink(FTimingQuerySink Sink) -> void
-	{
-		GVolumetricCloudShadowTimingQuerySink.store(Sink, std::memory_order_release);
-	}
+	TRendererSampleChannel<FVolumetricCloudShadowRenderer::FTimingQuerySink> FVolumetricCloudShadowRenderer::TimingSamples;
 
 	auto FVolumetricCloudShadowRenderer::DescribeFragmentTarget(
 		uint32 Width, uint32 Height) -> FRHITextureCreateDesc
@@ -381,7 +376,7 @@ namespace Durin
 			return [RecordDraw = std::move(RecordDraw), Decision, SampleCount, TargetBytes = CalculateTargetBytes(Width, Height),
 			 Samples = static_cast<uint64>(Width) * Height * SampleCount, Allocator = Inputs.Allocator,
 			 Telemetry = Inputs.Telemetry, ImmediateResult = Inputs.ImmediateResult](FRHICommandListImmediate& Cmd) {
-				const auto TimingSink = GVolumetricCloudShadowTimingQuerySink.load(std::memory_order_acquire);
+				const auto TimingSink = FVolumetricCloudShadowRenderer::TimingSamples.Get();
 				FGPUTimingQueryRHIRef Query;
 				if (TimingSink && ShouldSampleRHIGPUTiming())
 				{
@@ -404,15 +399,13 @@ namespace Durin
 				Stats.VolumetricCloudShadowRetainedBytes = GetRetainedShadowBytes(*Allocator);
 				Stats.VolumetricCloudShadowActiveBytes = TargetBytes;
 				Stats.VolumetricCloudShadowSamples = Samples;
-				++Stats.VolumetricCloudShadowEnabledViews;
+
 				if (Decision.Route == ERoute::Compute)
 				{
-					++Stats.VolumetricCloudShadowComputeViews;
 					++Stats.VolumetricCloudShadowDispatches;
 				}
 				else
 				{
-					++Stats.VolumetricCloudShadowFragmentViews;
 					++Stats.VolumetricCloudShadowDraws;
 				}
 			};

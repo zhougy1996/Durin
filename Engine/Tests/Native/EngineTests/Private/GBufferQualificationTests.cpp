@@ -759,8 +759,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	std::vector<Durin::FGPUTimingQueryRHIRef> DeferredQueries;
 	GGBufferTimingQueries = &GBufferQueries;
 	GDeferredTimingQueries = &DeferredQueries;
-	Durin::SetGBufferTimingQuerySink(CaptureGBufferTiming);
-	Durin::SetDeferredDirectionalTimingQuerySink(CaptureDeferredTiming);
+	auto GBufferSampling = Durin::RendererSamples::GBuffer.Observe(CaptureGBufferTiming);
+	auto DeferredDirectionalSampling = Durin::RendererSamples::DeferredDirectional.Observe(CaptureDeferredTiming);
 	Durin::EnqueueRenderCommand("GBufferQualification",
 		[&Renderer, &Scene](Durin::FRHICommandListImmediate& CommandList) {
 			const auto Desc = Durin::FRHITextureCreateDesc::Create2D(
@@ -799,8 +799,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		}
 	);
 	Durin::FlushRenderingCommands();
-	Durin::SetGBufferTimingQuerySink(nullptr);
-	Durin::SetDeferredDirectionalTimingQuerySink(nullptr);
+	GBufferSampling.Stop();
+	DeferredDirectionalSampling.Stop();
 	GGBufferTimingQueries = nullptr;
 	GDeferredTimingQueries = nullptr;
 	for (uint32 Attempt = 0; Attempt < 100; ++Attempt)
@@ -919,10 +919,10 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	GGroundTruthAmbientOcclusionTimingQueries = &AmbientOcclusionQueries;
 	GGroundTruthAmbientOcclusionFilterTimingQueries =
 		&AmbientOcclusionFilterQueries;
-	Durin::SetGroundTruthAmbientOcclusionTimingQuerySink(
+	auto GroundTruthAmbientOcclusionSampling = Durin::RendererSamples::GroundTruthAmbientOcclusion.Observe(
 		CaptureGroundTruthAmbientOcclusionTiming
 	);
-	Durin::SetGroundTruthAmbientOcclusionFilterTimingQuerySink(
+	auto GroundTruthAmbientOcclusionFilterSampling = Durin::RendererSamples::GroundTruthAmbientOcclusionFilter.Observe(
 		CaptureGroundTruthAmbientOcclusionFilterTiming
 	);
 	Durin::EnqueueRenderCommand("GBufferQualification",
@@ -958,8 +958,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		}
 	);
 	Durin::FlushRenderingCommands();
-	Durin::SetGroundTruthAmbientOcclusionTimingQuerySink(nullptr);
-	Durin::SetGroundTruthAmbientOcclusionFilterTimingQuerySink(nullptr);
+	GroundTruthAmbientOcclusionSampling.Stop();
+	GroundTruthAmbientOcclusionFilterSampling.Stop();
 	GGroundTruthAmbientOcclusionTimingQueries = nullptr;
 	GGroundTruthAmbientOcclusionFilterTimingQueries = nullptr;
 	for (uint32 Attempt = 0; Attempt < 100; ++Attempt)
@@ -1265,7 +1265,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 								   &ProductionViewportWidth,
 								   &ProductionViewportHeight,
 								   &ProductionAmbientOcclusionQuality](
-			uint32 FrameCount, Durin::FByteBuffer* OutputPixels = nullptr) {
+			uint32 FrameCount, Durin::FByteBuffer* OutputPixels = nullptr,
+			std::shared_ptr<const Durin::FRDGCapture>* OutGraph = nullptr) {
 		Durin::EnqueueRenderCommand("GBufferQualification",
 			[&Renderer, &Scene, bEnableProductionAmbientOcclusion,
 			 bEnableProductionContactShadows, bForceProductionFragmentContact,
@@ -1273,7 +1274,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			 ProductionWidth, ProductionHeight, ProductionViewportX,
 				 ProductionViewportY, ProductionViewportWidth,
 				 ProductionViewportHeight,
-				 ProductionAmbientOcclusionQuality, FrameCount, OutputPixels](
+				 ProductionAmbientOcclusionQuality, FrameCount, OutputPixels, OutGraph](
 				Durin::FRHICommandListImmediate& CommandList
 			) {
 				const auto Desc = Durin::FRHITextureCreateDesc::Create2D(
@@ -1317,7 +1318,11 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 					++Durin::GRenderFrameCounterRenderThread;
 					CommandList.GetExecutor().SubmitBeginFrame();
 					Renderer.BeginFrame_RenderThread(CommandList);
-					EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, View, RenderOptions), Target).Result, Durin::ERenderViewResult::Success);
+					Durin::FSceneViewFamily Family(&Scene, View, RenderOptions);
+					Family.bCaptureGraph = OutGraph && Frame + 1 == FrameCount;
+					const auto Result = Renderer.RenderViewFamily_RenderThread(CommandList, Family, Target);
+					EXPECT_EQ(Result.Result, Durin::ERenderViewResult::Success);
+					if (Family.bCaptureGraph) *OutGraph = Result.GraphCapture;
 					CommandList.GetExecutor().SubmitEndFrame();
 				}
 				if (OutputPixels != nullptr)
@@ -1368,11 +1373,11 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	auto ProfileProductionInterval = [&RenderProductionFrames,
 									  &CollectProductionDurations](
 			auto& Queries, auto& Durations, auto& QuerySlot,
-			auto SetSink, auto CaptureSink) {
+			auto& Channel, auto CaptureSink) {
 		QuerySlot = &Queries;
-		SetSink(CaptureSink);
+		auto Sampling = Channel.Observe(CaptureSink);
 		RenderProductionFrames(WarmupFrames + MeasuredFrames);
-		SetSink(nullptr);
+		Sampling.Stop();
 		QuerySlot = nullptr;
 		CollectProductionDurations(
 			Queries, Durations, WarmupFrames, MeasuredFrames);
@@ -1400,22 +1405,17 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			&ProductionSortedTranslucencyQueries;
 		GPostProcessTimingQueries = &ProductionPostProcessQueries;
 		GShadowTimingQueries = &ProductionShadowQueries;
-		Durin::SetGBufferTimingQuerySink(CaptureGBufferTiming);
-		Durin::SetSceneColorTimingQuerySink(CaptureSceneTiming);
-		Durin::SetDeferredDirectionalTimingQuerySink(CaptureDeferredTiming);
-		Durin::SetVolumetricCloudTimingQuerySink(CaptureVolumetricCloudTiming);
-		Durin::SetSortedTranslucencyTimingQuerySink(
-			CaptureSortedTranslucencyTiming);
-		Durin::SetPostProcessTimingQuerySink(CapturePostProcessTiming);
-		Durin::SetShadowDepthTimingQuerySink(CaptureShadowTiming);
-		RenderProductionFrames(WarmupFrames + MeasuredFrames);
-		Durin::SetShadowDepthTimingQuerySink(nullptr);
-		Durin::SetPostProcessTimingQuerySink(nullptr);
-		Durin::SetSortedTranslucencyTimingQuerySink(nullptr);
-		Durin::SetVolumetricCloudTimingQuerySink(nullptr);
-		Durin::SetDeferredDirectionalTimingQuerySink(nullptr);
-		Durin::SetSceneColorTimingQuerySink(nullptr);
-		Durin::SetGBufferTimingQuerySink(nullptr);
+		{
+			auto GBufferSampling = Durin::RendererSamples::GBuffer.Observe(CaptureGBufferTiming);
+			auto SceneColorSampling = Durin::RendererSamples::SceneColor.Observe(CaptureSceneTiming);
+			auto DeferredDirectionalSampling = Durin::RendererSamples::DeferredDirectional.Observe(CaptureDeferredTiming);
+			auto VolumetricCloudSampling = Durin::RendererSamples::VolumetricCloud.Observe(CaptureVolumetricCloudTiming);
+			auto SortedTranslucencySampling = Durin::RendererSamples::SortedTranslucency.Observe(
+				CaptureSortedTranslucencyTiming);
+			auto PostProcessSampling = Durin::RendererSamples::PostProcess.Observe(CapturePostProcessTiming);
+			auto ShadowDepthSampling = Durin::RendererSamples::ShadowDepth.Observe(CaptureShadowTiming);
+			RenderProductionFrames(WarmupFrames + MeasuredFrames);
+		}
 		GShadowTimingQueries = nullptr;
 		GPostProcessTimingQueries = nullptr;
 		GSortedTranslucencyTimingQueries = nullptr;
@@ -1454,7 +1454,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	ProfileProductionInterval(
 		ProductionDeferredQueries, ProductionDeferredWithoutAODurations,
 		GDeferredTimingQueries,
-		Durin::SetDeferredDirectionalTimingQuerySink,
+		Durin::RendererSamples::DeferredDirectional,
 		CaptureDeferredTiming);
 	bEnableProductionAmbientOcclusion = true;
 	std::vector<Durin::FGPUTimingQueryRHIRef> GTAOFeatureQueries;
@@ -1466,19 +1466,19 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		Durin::EGroundTruthAmbientOcclusionQuality::FullResolution;
 	ProfileProductionInterval(GTAOFeatureQueries, FullGTAOFeatureDurations,
 		GGroundTruthAmbientOcclusionFeatureTimingQueries,
-		Durin::SetGroundTruthAmbientOcclusionFeatureTimingQuerySink,
+		Durin::RendererSamples::GroundTruthAmbientOcclusionFeature,
 		CaptureGroundTruthAmbientOcclusionFeatureTiming);
 	ProductionAmbientOcclusionQuality =
 		Durin::EGroundTruthAmbientOcclusionQuality::HalfResolution;
 	GGroundTruthAmbientOcclusionFeatureTimingQueries = &GTAOFeatureQueries;
 	GGroundTruthAmbientOcclusionResolveTimingQueries = &GTAOResolveQueries;
-	Durin::SetGroundTruthAmbientOcclusionFeatureTimingQuerySink(
+	auto GroundTruthAmbientOcclusionFeatureSampling = Durin::RendererSamples::GroundTruthAmbientOcclusionFeature.Observe(
 		CaptureGroundTruthAmbientOcclusionFeatureTiming);
-	Durin::SetGroundTruthAmbientOcclusionResolveTimingQuerySink(
+	auto GroundTruthAmbientOcclusionResolveSampling = Durin::RendererSamples::GroundTruthAmbientOcclusionResolve.Observe(
 		CaptureGroundTruthAmbientOcclusionResolveTiming);
 	RenderProductionFrames(WarmupFrames + MeasuredFrames);
-	Durin::SetGroundTruthAmbientOcclusionResolveTimingQuerySink(nullptr);
-	Durin::SetGroundTruthAmbientOcclusionFeatureTimingQuerySink(nullptr);
+	GroundTruthAmbientOcclusionResolveSampling.Stop();
+	GroundTruthAmbientOcclusionFeatureSampling.Stop();
 	GGroundTruthAmbientOcclusionResolveTimingQueries = nullptr;
 	GGroundTruthAmbientOcclusionFeatureTimingQueries = nullptr;
 	CollectProductionDurations(GTAOFeatureQueries,
@@ -1498,7 +1498,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		Durin::FContactShadowVisibilityRenderer::ERoute::Compute;
 	ProfileProductionInterval(ProductionContactQueries,
 		ProductionComputeContactDurations, GContactTimingQueries,
-		Durin::FContactShadowVisibilityRenderer::SetTimingQuerySink,
+		Durin::FContactShadowVisibilityRenderer::TimingSamples,
 		CaptureContactTiming);
 	const Durin::FViewRenderTelemetry ProductionComputeContactTelemetry =
 		GLastTelemetry;
@@ -1508,7 +1508,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		Durin::FContactShadowVisibilityRenderer::ERoute::Fragment;
 	ProfileProductionInterval(ProductionContactQueries,
 		ProductionFragmentContactDurations, GContactTimingQueries,
-		Durin::FContactShadowVisibilityRenderer::SetTimingQuerySink,
+		Durin::FContactShadowVisibilityRenderer::TimingSamples,
 		CaptureContactTiming);
 	const Durin::FViewRenderTelemetry ProductionFragmentContactTelemetry =
 		GLastTelemetry;
@@ -1524,7 +1524,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		Durin::FContactShadowVisibilityRenderer::ERoute::Compute;
 	ProfileProductionInterval(ProductionContactQueries,
 		ConstrainedComputeContactDurations, GContactTimingQueries,
-		Durin::FContactShadowVisibilityRenderer::SetTimingQuerySink,
+		Durin::FContactShadowVisibilityRenderer::TimingSamples,
 		CaptureContactTiming);
 	const Durin::FViewRenderTelemetry ConstrainedComputeContactTelemetry =
 		GLastTelemetry;
@@ -1534,7 +1534,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		Durin::FContactShadowVisibilityRenderer::ERoute::Fragment;
 	ProfileProductionInterval(ProductionContactQueries,
 		ConstrainedFragmentContactDurations, GContactTimingQueries,
-		Durin::FContactShadowVisibilityRenderer::SetTimingQuerySink,
+		Durin::FContactShadowVisibilityRenderer::TimingSamples,
 		CaptureContactTiming);
 	const Durin::FViewRenderTelemetry ConstrainedFragmentContactTelemetry =
 		GLastTelemetry;
@@ -1555,13 +1555,13 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	GGraphAuthoringDurations = &AuthoringDurations;
 	GGraphCPUStatistics = &CPUStatistics;
 	GGraphBatchCounts = &BatchCounts;
-	Durin::SetSceneGraphAuthoringTimingSink(CaptureGraphAuthoring);
-	Durin::SetSceneGraphStatisticsSink(CaptureGraphCPU);
+	auto SceneGraphAuthoringSampling = Durin::RendererSamples::SceneGraphAuthoring.Observe(CaptureGraphAuthoring);
+	auto SceneGraphStatisticsSampling = Durin::RendererSamples::SceneGraphStatistics.Observe(CaptureGraphCPU);
 	bEnableProductionAmbientOcclusion = true;
 	ProductionAmbientOcclusionQuality = Durin::EGroundTruthAmbientOcclusionQuality::HalfResolution;
 	RenderProductionFrames(WarmupFrames + MeasuredFrames);
-	Durin::SetSceneGraphStatisticsSink(nullptr);
-	Durin::SetSceneGraphAuthoringTimingSink(nullptr);
+	SceneGraphStatisticsSampling.Stop();
+	SceneGraphAuthoringSampling.Stop();
 	GGraphAuthoringDurations = nullptr;
 	GGraphCPUStatistics = nullptr;
 	GGraphBatchCounts = nullptr;
@@ -1606,12 +1606,12 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	BatchCounts.clear();
 	GGraphCPUStatistics = &CPUStatistics;
 	GGraphBatchCounts = &BatchCounts;
-	Durin::SetSceneGraphStatisticsSink(CaptureGraphCPU);
+	auto GraphCPUSampling = Durin::RendererSamples::SceneGraphStatistics.Observe(CaptureGraphCPU);
 	bEnableProductionContactShadows = true;
 	bEnableProductionAsyncCompute = true;
 	RenderProductionFrames(WarmupFrames + MeasuredFrames);
 	bEnableProductionAsyncCompute = false;
-	Durin::SetSceneGraphStatisticsSink(nullptr);
+	GraphCPUSampling.Stop();
 	GGraphCPUStatistics = nullptr;
 	GGraphBatchCounts = nullptr;
 	ASSERT_EQ(CPUStatistics.size(), WarmupFrames + MeasuredFrames);
@@ -1626,24 +1626,20 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	std::cout << "RDG_ASYNC_CONTACT_CPU_QUALIFICATION compile_p95_us=" << Percentile95(CompileSamples)
 		<< ",submission_batches=" << BatchCounts[WarmupFrames] << '\n';
 	// Inspect the executable snapshot outside the CPU timing sample.
-	static std::optional<Durin::FRDGStatistics> BarrierSample;
 	for (const bool bContact : {false, true})
 	{
-		BarrierSample.reset();
 		bEnableProductionContactShadows = bContact;
-		Durin::SetSceneRenderGraphCaptureSink([](const Durin::FRDGCapture& Capture) {
-			if (!Capture.bCompiled) return;
-			BarrierSample = Capture.Statistics;
-			EXPECT_EQ(Capture.Transitions.size(), Capture.Statistics.TextureTransitions + Capture.Statistics.BufferTransitions);
-		});
-		RenderProductionFrames(1);
-		Durin::SetSceneRenderGraphCaptureSink(nullptr);
-		ASSERT_TRUE(BarrierSample);
-		EXPECT_GT(BarrierSample->TextureTransitions, 0u);
+		std::shared_ptr<const Durin::FRDGCapture> Capture;
+		RenderProductionFrames(1, nullptr, &Capture);
+		ASSERT_TRUE(Capture);
+		ASSERT_TRUE(Capture->bCompiled);
+		const auto& BarrierSample = Capture->Statistics;
+		EXPECT_EQ(Capture->Transitions.size(), BarrierSample.TextureTransitions + BarrierSample.BufferTransitions);
+		EXPECT_GT(BarrierSample.TextureTransitions, 0u);
 		std::cout << "RDG_SCENE_BARRIERS scope=executable,contact_shadows=" << bContact
-			<< ",textures=" << BarrierSample->TextureTransitions << ",buffers=" << BarrierSample->BufferTransitions << '\n';
+			<< ",textures=" << BarrierSample.TextureTransitions << ",buffers=" << BarrierSample.BufferTransitions << '\n';
 		RecordProperty(bContact ? "scene_contact_barriers" : "scene_barriers",
-			std::to_string(BarrierSample->TextureTransitions + BarrierSample->BufferTransitions));
+			std::to_string(BarrierSample.TextureTransitions + BarrierSample.BufferTransitions));
 	}
 	bEnableProductionContactShadows = false;
 	std::vector<uint64> ProductionTotalDurations;
@@ -1838,7 +1834,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	EXPECT_LE(
 		ProductionRouteTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionRetainedBytes,
 		Durin::FGroundTruthAmbientOcclusionRenderer::MaximumRetainedBytes);
-	EXPECT_EQ(ProductionRouteTelemetry.VolumetricCloud.VolumetricCloudEnabledViews, 0u);
+	EXPECT_EQ(ProductionRouteTelemetry.VolumetricCloud.VolumetricCloudCompositeDraws, 0u);
 	EXPECT_EQ(ProductionRouteTelemetry.VolumetricCloud.VolumetricCloudDisabledViews, 1u);
 	std::cout << "HYBRID_PRODUCTION_QUALIFICATION status="
 			  << (bNamedAdapter ? "named_gate" : "observation")
@@ -1861,7 +1857,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			  << ",ao_composition_increment_median_ns="
 			  << ProductionAmbientOcclusionCompositionIncrement
 			  << ",volumetric_cloud_enabled_views="
-			  << ProductionRouteTelemetry.VolumetricCloud.VolumetricCloudEnabledViews
+			  << ProductionRouteTelemetry.VolumetricCloud.VolumetricCloudCompositeDraws
 			  << ",sorted_translucency_median_ns="
 			  << ProductionSortedTranslucencyMedian
 			  << ",sorted_translucency_p95_ns="
@@ -2057,7 +2053,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	Durin::FViewRenderTelemetry IndirectGPUCullingTelemetry;
 	std::vector<Durin::FGPUTimingQueryRHIRef> GPUCullingQueries;
 	GGPUCullingTimingQueries = &GPUCullingQueries;
-	Durin::SetGPUCullingTimingQuerySink(CaptureGPUCullingTiming);
+	auto GPUCullingSampling = Durin::RendererSamples::GPUCulling.Observe(CaptureGPUCullingTiming);
 	Durin::EnqueueRenderCommand("GBufferQualification",
 		[&](Durin::FRHICommandListImmediate& CommandList) {
 			const auto Desc = Durin::FRHITextureCreateDesc::Create2D(
@@ -2092,7 +2088,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			}
 		});
 	Durin::FlushRenderingCommands();
-	Durin::SetGPUCullingTimingQuerySink(nullptr);
+	GPUCullingSampling.Stop();
 	GGPUCullingTimingQueries = nullptr;
 	EXPECT_EQ(DirectGPUCullingTelemetry.GBuffer.GPUCullingRequestedViews, 0u);
 	EXPECT_EQ(IndirectGPUCullingTelemetry.GBuffer.GPUCullingRequestedViews, 1u);
@@ -2239,10 +2235,10 @@ TEST(FGBufferQualificationTests, ProfilesBloomAlongSubpixelCameraTrack)
 				ViewQueries.push_back(std::move(Query));
 			});
 			GPostProcessTimingQueries = &DisplayQueries;
-			SetPostProcessTimingQuerySink(CapturePostProcessTiming);
+			auto PostProcessSampling = RendererSamples::PostProcess.Observe(CapturePostProcessTiming);
 			for (uint32 Frame = 0; Frame < MeasuredFrames; ++Frame)
 				RenderFrame(Frame % CaptureFrames, nullptr);
-			SetPostProcessTimingQuerySink(nullptr);
+			PostProcessSampling.Stop();
 			GPostProcessTimingQueries = nullptr;
 			Renderer.SetViewGPUTimingSink_RenderThread({});
 			for (uint32 Frame = 0; Frame < CaptureFrames; ++Frame)

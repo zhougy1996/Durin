@@ -316,10 +316,10 @@ budgets. Pass, dependency, and transition counts are available in captures.
 In Rendering Diagnostics, use **Capture next frame** and open **Render Graph**
 to inspect individual passes. See [graph diagnostics](RenderGraphDiagnostics.md#render-graph-diagnostics).
 
-`SetSceneRenderGraphCaptureSink` and explicit viewport capture requests share one
-owning snapshot when both observe an execution. No consumer means no capture.
-Publish only after compilation succeeds; observers cannot mutate scheduling,
-resources or commit state. See [viewport statistics](ViewportRendering.md#viewport-rendering-statistics).
+Set `FSceneViewFamily::bCaptureGraph` on the submission to inspect.
+After graph execution, `FSceneViewFamilyResult::GraphCapture` owns the read-only
+snapshot and can outlive the graph builder. Other submissions leave capture
+disabled by default. See [viewport statistics](ViewportRendering.md#viewport-rendering-statistics).
 
 ## Related Documentation
 

@@ -910,7 +910,6 @@ namespace
 	};
 
 	std::vector<Durin::FViewRenderTelemetry>* GObservedViewTelemetrySnapshots = nullptr;
-	std::vector<Durin::FRDGCapture>* GObservedRenderGraphCaptures = nullptr;
 
 	auto ObserveViewTelemetrySnapshot(
 		const Durin::FViewRenderTelemetry& Telemetry
@@ -920,12 +919,6 @@ namespace
 		{
 			GObservedViewTelemetrySnapshots->push_back(Telemetry);
 		}
-	}
-
-	auto ObserveRenderGraphCapture(const Durin::FRDGCapture& Capture) -> void
-	{
-		if (GObservedRenderGraphCaptures != nullptr)
-			GObservedRenderGraphCaptures->push_back(Capture);
 	}
 
 	struct FObservedLight
@@ -1661,10 +1654,7 @@ TEST(FRendererSceneContractTests, TelemetrySnapshotSeamDeliversOneImmutableValue
 
 TEST(FRendererSceneContractTests, SceneRenderGraphInspectionPublishesOwningSnapshot)
 {
-	std::vector<Durin::FRDGCapture> Captures;
-	Durin::FRDGCapture ExplicitCapture;
-	GObservedRenderGraphCaptures = &Captures;
-	Durin::SetSceneRenderGraphCaptureSink(ObserveRenderGraphCapture);
+	Durin::FRDGCapture Snapshot;
 	{
 		Durin::FRDGBuilder Builder;
 		Builder.BeginCapture();
@@ -1680,18 +1670,15 @@ TEST(FRendererSceneContractTests, SceneRenderGraphInspectionPublishesOwningSnaps
 		Durin::FRHICommandListExecutor Executor;
 		Builder.Execute(Executor.GetImmediateCommandList());
 
-		Durin::PublishSceneRenderGraphDiagnostics(Builder, &ExplicitCapture);
+		Durin::PublishSceneRenderGraphDiagnostics(Builder, &Snapshot);
 	}
-	Durin::SetSceneRenderGraphCaptureSink(nullptr);
-	GObservedRenderGraphCaptures = nullptr;
-	ASSERT_EQ(Captures.size(), 1u);
-	EXPECT_EQ(ExplicitCapture.ExecutionPlan, Captures[0].ExecutionPlan);
-	ASSERT_EQ(Captures[0].Passes.size(), 1u);
-	EXPECT_EQ(Captures[0].Passes[0].Name, "Scene.FinalOutput");
-	EXPECT_EQ(Captures[0].Passes[0].ParameterStructName, "FInspectionOutputParameters");
-	ASSERT_EQ(Captures[0].Parameters.size(), 1u);
-	EXPECT_EQ(Captures[0].Parameters[0].FieldPath, "FInspectionOutputParameters.Output");
-	EXPECT_EQ(Captures[0].CullingDecisions[0].Reason, "offscreen-output");
+	ASSERT_EQ(Snapshot.Passes.size(), 1u);
+	EXPECT_EQ(Snapshot.Passes[0].Name, "Scene.FinalOutput");
+	EXPECT_EQ(Snapshot.Passes[0].ParameterStructName, "FInspectionOutputParameters");
+	ASSERT_EQ(Snapshot.Parameters.size(), 1u);
+	EXPECT_EQ(Snapshot.Parameters[0].FieldPath, "FInspectionOutputParameters.Output");
+	ASSERT_EQ(Snapshot.CullingDecisions.size(), 1u);
+	EXPECT_EQ(Snapshot.CullingDecisions[0].Reason, "offscreen-output");
 }
 
 
@@ -1779,12 +1766,12 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	Telemetry.Lighting.SelectedSpotLights = 2;
 	Telemetry.DirectionalShadow.ShadowValidReceiverViews = 1;
 	Telemetry.DirectionalShadow.ShadowCascadeCount = 3;
-	Telemetry.ContactShadow.ContactShadowEnabledViews = 1;
-	Telemetry.ContactShadow.ContactShadowComputeViews = 1;
+	Telemetry.ContactShadow.ContactShadowDispatches = 1;
 	Telemetry.VolumetricCloud.VolumetricCloudQuality = Durin::EVolumetricCloudQuality::Epic;
 	Telemetry.VolumetricCloud.VolumetricCloudDebugMode = Durin::EVolumetricCloudDebugMode::Transmittance;
-	Telemetry.VolumetricCloud.VolumetricCloudComputeViews = 1;
-	Telemetry.VolumetricCloud.VolumetricCloudEnabledViews = 1;
+	Telemetry.VolumetricCloud.VolumetricCloudDispatches = 1;
+	Telemetry.VolumetricCloud.VolumetricCloudCompositeDraws = 1;
+	Telemetry.VolumetricCloud.VolumetricCloudShadowDraws = 1;
 	Telemetry.VolumetricCloud.VolumetricCloudTargetWidth = 960;
 	Telemetry.VolumetricCloud.VolumetricCloudTargetHeight = 540;
 	Telemetry.VolumetricCloud.VolumetricCloudOutputWidth = 1920;
@@ -1819,6 +1806,8 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	EXPECT_EQ(Statistics.VolumetricCloud.DebugMode, Durin::EVolumetricCloudDebugMode::Transmittance);
 	EXPECT_EQ(Statistics.VolumetricCloud.Route, Durin::EVolumetricCloudExecutionRoute::Compute);
 	EXPECT_EQ(Statistics.VolumetricCloud.Reason, Durin::EVolumetricCloudRouteReason::Compute);
+	EXPECT_EQ(Statistics.VolumetricCloud.ShadowRoute, Durin::EVolumetricCloudExecutionRoute::Fragment);
+	EXPECT_TRUE(Statistics.VolumetricCloud.bEnabled);
 	EXPECT_EQ(Statistics.VolumetricCloud.TargetWidth, 960u);
 	EXPECT_EQ(Statistics.VolumetricCloud.PrimarySamples, 1000u);
 	EXPECT_EQ(Statistics.VolumetricCloud.RetainedBytes, 4096u);
@@ -1826,8 +1815,8 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	EXPECT_TRUE(Statistics.VolumetricCloud.bHistoryAccepted);
 	EXPECT_FALSE(Statistics.VolumetricCloud.bGPUTimingAvailable);
 
-	Telemetry.ContactShadow.ContactShadowComputeViews = 0;
-	Telemetry.ContactShadow.ContactShadowFragmentViews = 1;
+	Telemetry.ContactShadow.ContactShadowDispatches = 0;
+	Telemetry.ContactShadow.ContactShadowDraws = 1;
 	const Durin::FSceneViewStatistics FragmentStatistics =
 		Durin::BuildSceneViewStatistics(Telemetry);
 	EXPECT_EQ(FragmentStatistics.Shadow.ContactRoute, Durin::EContactShadowExecutionRoute::Fragment);

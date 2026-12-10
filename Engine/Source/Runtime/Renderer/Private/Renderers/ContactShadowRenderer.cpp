@@ -27,8 +27,6 @@ namespace Durin
 {
 	namespace
 	{
-		std::atomic<FContactShadowVisibilityRenderer::FTimingQuerySink>
-			GContactVisibilityTimingQuerySink = nullptr;
 		struct alignas(16) FContactVisibilityUniform
 		{
 			float InverseViewProjection[16]{};
@@ -164,11 +162,7 @@ namespace Durin
 
 	FContactShadowVisibilityRenderer::~FContactShadowVisibilityRenderer() = default;
 
-	auto FContactShadowVisibilityRenderer::SetTimingQuerySink(FTimingQuerySink Sink)
-		-> void
-	{
-		GContactVisibilityTimingQuerySink.store(Sink, std::memory_order_release);
-	}
+	TRendererSampleChannel<FContactShadowVisibilityRenderer::FTimingQuerySink> FContactShadowVisibilityRenderer::TimingSamples;
 
 	auto FContactShadowVisibilityRenderer::SelectRoute(const FRouteInputs& Inputs)
 		-> FRouteDecision
@@ -424,7 +418,7 @@ namespace Durin
 			return [Record = std::move(Record), &Stats, PreparedContactRoute, GetRetainedBytes,
 				TargetBytes = FContactShadowVisibilityRenderer::CalculateTargetBytes(Width, Height)](FRHICommandListImmediate& Cmd) {
 				Stats.ContactShadowRetainedBytes = GetRetainedBytes();
-				const auto TimingSink = GContactVisibilityTimingQuerySink.load(std::memory_order_acquire);
+				const auto TimingSink = FContactShadowVisibilityRenderer::TimingSamples.Get();
 				FGPUTimingQueryRHIRef Query;
 				if (TimingSink && ShouldSampleRHIGPUTiming())
 				{
@@ -435,12 +429,10 @@ namespace Durin
 				Record(Cmd);
 				if (PreparedContactRoute.Route == ERoute::Compute)
 				{
-					++Stats.ContactShadowComputeViews;
 					++Stats.ContactShadowDispatches;
 				}
 				else
 				{
-					++Stats.ContactShadowFragmentViews;
 					++Stats.ContactShadowDraws;
 				}
 				if (Query)
@@ -450,7 +442,6 @@ namespace Durin
 				}
 				Stats.ContactShadowActiveBytes = TargetBytes;
 				++Stats.ContactShadowRouteReasons[static_cast<size_t>(PreparedContactRoute.Reason)];
-				++Stats.ContactShadowEnabledViews;
 			};
 		};
 

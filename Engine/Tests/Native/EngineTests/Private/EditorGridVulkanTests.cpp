@@ -1,3 +1,4 @@
+#include "RenderGraphAssertionTestSupport.h"
 #include "Shader/GlobalShader.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Materials/MaterialResourceTestSupport.h"
@@ -150,9 +151,9 @@ namespace Durin
 			return Preparation.GetProgress().State;
 		}
 
-		auto RenderPreparedView(FRendererModule& Renderer, const FSceneViewFamily& Family, FRHITexture* Target,
+		auto RenderPreparedView(FRendererModule& Renderer, FSceneViewFamily Family, FRHITexture* Target,
 			const std::function<void(FRHICommandListImmediate&)>& AfterDraw,
-			const FRendererQualificationPolicy& Policy = {}, uint64* RecordedDraws = nullptr) -> ERenderViewResult
+			const FRendererQualificationPolicy& Policy = {}, uint64* RecordedDraws = nullptr, const char* ExpectedPass = nullptr) -> ERenderViewResult
 		{
 			const auto Preparation = FRenderResourcePreparation::Create();
 			auto Result = ERenderViewResult::RendererResourcesPending;
@@ -167,7 +168,14 @@ namespace Durin
 					return true;
 				}
 				const uint64 Before = Commands.GetNumRecordedDrawCommands();
-				Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result;
+				Family.bCaptureGraph = ExpectedPass != nullptr;
+				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+				Result = Outcome.Result;
+				if (ExpectedPass)
+				{
+					EXPECT_TRUE(Outcome.GraphCapture);
+					if (Outcome.GraphCapture) Tests::ExpectLivePass(*Outcome.GraphCapture, ExpectedPass);
+				}
 				if (RecordedDraws) *RecordedDraws = Commands.GetNumRecordedDrawCommands() - Before;
 				if (Result == ERenderViewResult::Success) AfterDraw(Commands);
 				return true;
@@ -512,7 +520,7 @@ namespace Durin
 		auto LowExposurePixels = std::make_shared<Durin::FByteBuffer>();
 		std::vector<FGPUTimingQueryRHIRef> PostProcessTimingQueries;
 		GPostProcessTimingQueries = &PostProcessTimingQueries;
-		SetPostProcessTimingQuerySink(CapturePostProcessTiming);
+		auto PostProcessSampling = RendererSamples::PostProcess.Observe(CapturePostProcessTiming);
 		EnqueueRenderCommand("CaptureHDRDisplayContract",
 			[HDRPixels](
 				FRHICommandListImmediate& CommandList
@@ -561,7 +569,7 @@ namespace Durin
 		};
 		CaptureDisplay("DefaultExposureValidation", 0.0f, *DefaultExposurePixels);
 		CaptureDisplay("LowExposureValidation", -2.0f, *LowExposurePixels);
-		SetPostProcessTimingQuerySink(nullptr);
+		PostProcessSampling.Stop();
 		GPostProcessTimingQueries = nullptr;
 		for (uint32 Attempt = 0; Attempt < 100; ++Attempt)
 		{
@@ -622,7 +630,7 @@ namespace Durin
 			FViewRouteCase{"CameraPreview", 80, 45, 1.0f, false},
 			FViewRouteCase{"AssetThumbnail", 96, 96, 0.0f, true}
 		};
-		auto CaptureViewRoute = [&Renderer, &Scene](const FViewRouteCase& Route, EGBufferDebugMode Mode = EGBufferDebugMode::Disabled) {
+		auto CaptureViewRoute = [&Renderer, &Scene](const FViewRouteCase& Route, EGBufferDebugMode Mode = EGBufferDebugMode::Disabled, const char* ExpectedPass = nullptr) {
 			FTextureRHIRef Output;
 			FByteBuffer Pixels;
 			EnqueueRenderCommand("CreateViewRouteOutput", [&](FRHICommandListImmediate& Cmd) {
@@ -643,18 +651,16 @@ namespace Durin
 			EXPECT_EQ(RenderPreparedView(Renderer, Durin::FSceneViewFamily(Scene.get(), View, Options), Output,
 				[&](FRHICommandListImmediate& Cmd) {
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Output, 0, 0, Pixels));
-				}, {.bEnableDeferredDirectional = Mode != EGBufferDebugMode::Disabled}), ERenderViewResult::Success);
+				}, {.bEnableDeferredDirectional = Mode != EGBufferDebugMode::Disabled}, nullptr, ExpectedPass), ERenderViewResult::Success);
 			return Pixels;
 		};
-		SetViewRenderTelemetrySink(CaptureViewTelemetry);
 		std::array<Durin::FByteBuffer, 4> RoutePixels;
 		for (size_t Index = 0; Index < ViewRouteCases.size(); ++Index)
 		{
-			RoutePixels[Index] = CaptureViewRoute(ViewRouteCases[Index]);
+			RoutePixels[Index] = CaptureViewRoute(ViewRouteCases[Index], EGBufferDebugMode::Disabled, "Scene.ProductionDeferred");
 			EXPECT_EQ(RoutePixels[Index].size(), static_cast<size_t>(ViewRouteCases[Index].Width) * ViewRouteCases[Index].Height * 4u);
 			ASSERT_GE(RoutePixels[Index].size(), 4u);
 			EXPECT_NEAR(std::to_integer<uint8>(RoutePixels[Index][3]), 128u, 1u);
-			EXPECT_EQ(GLastViewTelemetry.Deferred.HybridDeferredEnabledViews, 1u);
 		}
 		EXPECT_LT(RoutePixels[1][0], RoutePixels[0][0]);
 		EXPECT_GT(RoutePixels[2][2], RoutePixels[0][2]);
@@ -664,6 +670,7 @@ namespace Durin
 		const Durin::FByteBuffer MainAfterOtherViews =
 			CaptureViewRoute(ViewRouteCases.front());
 		EXPECT_EQ(MainAfterOtherViews, RoutePixels.front());
+		SetViewRenderTelemetrySink(CaptureViewTelemetry);
 		const std::array<size_t, 5> GBufferRouteOrder{3u, 1u, 2u, 0u, 3u};
 		Durin::FByteBuffer FirstThumbnailDebug;
 		for (size_t OrderIndex = 0;
@@ -1365,7 +1372,7 @@ namespace Durin
 								 bool bEnableFXAA,
 								 bool bEnableContactShadows,
 								 bool bEditorAssistance,
-								 bool bGBufferDebug = false
+								 bool bGBufferDebug = false, const char* ExpectedPass = nullptr
 							 ) {
 			const auto Preparation = FRenderResourcePreparation::Create();
 			FTextureRHIRef PreparationTarget;
@@ -1410,6 +1417,7 @@ namespace Durin
 					EXPECT_TRUE(Outcome.GraphCapture);
 					if (Outcome.GraphCapture)
 					{
+						if (ExpectedPass) Tests::ExpectLivePass(*Outcome.GraphCapture, ExpectedPass);
 						const auto& Passes = Outcome.GraphCapture->Passes;
 						const auto Overlay = std::ranges::find_if(Passes, [](const auto& Pass) {
 							return Pass.Name.ends_with("Scene.EditorAssistance");
@@ -1437,11 +1445,10 @@ namespace Durin
 		ResizeViewport(96, 64);
 		EXPECT_EQ(RenderPresent(96, 64, 1.0f, false, false, false), ERenderViewResult::Success);
 		ResizeViewport(129, 129);
-		SetViewRenderTelemetrySink(CaptureViewTelemetry);
-		EXPECT_EQ(RenderPresent(129, 129, 0.0f, true, false, false), ERenderViewResult::Success);
-		EXPECT_EQ(GLastViewTelemetry.Deferred.HybridDeferredEnabledViews, 1u);
+		EXPECT_EQ(RenderPresent(129, 129, 0.0f, true, false, false, false, "Scene.ProductionDeferred"), ERenderViewResult::Success);
 		EXPECT_EQ(RenderPresent(129, 129, 0.0f, true, false, false, true), ERenderViewResult::Success);
 		const auto WithoutGrid = RecordedDraws;
+		SetViewRenderTelemetrySink(CaptureViewTelemetry);
 		EXPECT_EQ(RenderPresent(129, 129, 0.0f, true, false, true, true), ERenderViewResult::Success);
 		EXPECT_EQ(RecordedDraws, WithoutGrid + 1);
 		EXPECT_EQ(GLastViewTelemetry.Deferred.DeferredDirectionalEnabledViews, 1u);

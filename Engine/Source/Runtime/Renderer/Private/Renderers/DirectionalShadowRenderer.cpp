@@ -16,11 +16,6 @@
 
 namespace Durin
 {
-	namespace
-	{
-		std::atomic<FShadowDepthTimingQuerySink> GShadowDepthTimingQuerySink = nullptr;
-	}
-
 	struct FDirectionalShadowRenderer::FState
 	{
 		struct FResources
@@ -36,17 +31,6 @@ namespace Durin
 				| ERenderResourceGenerationDependency::Manual};
 		uint32 Resolution = 0;
 	};
-
-	auto SetShadowDepthTimingQuerySink(FShadowDepthTimingQuerySink Sink) -> void
-	{
-		GShadowDepthTimingQuerySink.store(Sink, std::memory_order_release);
-	}
-
-
-	auto GetShadowDepthTimingQuerySink() -> FShadowDepthTimingQuerySink
-	{
-		return GShadowDepthTimingQuerySink.load(std::memory_order_acquire);
-	}
 
 	FDirectionalShadowRenderer::FDirectionalShadowRenderer(
 		FRendererResourceCoordinator& InCoordinator)
