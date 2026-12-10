@@ -1784,7 +1784,7 @@ namespace
                 EXPECT_FALSE(Rejected.GetGPUCompletion()); EXPECT_FALSE(Second->IsCullingDispatched());
                 EXPECT_TRUE(std::ranges::any_of(Rejected.GetExecutionPlan().Batches, [](const auto& Batch) { return Batch.Queue == ERDGQueueAssignment::AsyncCompute; }));
                 const auto Capture = Rejected.Capture();
-                EXPECT_EQ(std::ranges::count_if(Capture.Uses, [](const auto& Use) {
+                EXPECT_EQ(std::ranges::count_if(Capture.Parameters, [](const auto& Use) {
                     return Use.ShaderBindingName == "InstanceSceneData" && Use.Access == ERHIAccess::ComputeShaderRead;
                 }), 1);
                 const auto Passes = Rejected.GetPasses();

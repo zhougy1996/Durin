@@ -599,14 +599,14 @@ namespace Durin
 			EXPECT_EQ(Slot->Kind, ERDGParameterMemberKind::TextureSRV);
 			EXPECT_EQ(Slot->ResourceId, Texture->ResourceId);
 			EXPECT_EQ(Slot->TextureRange, (FRHITextureSubresourceRange{ERHITextureAspect::Color, 0, 1, 0, 1}));
-			const auto Write = std::ranges::find_if(Capture.Uses, [&](const auto& Use) {
+			const auto Write = std::ranges::find_if(Capture.Parameters, [&](const auto& Use) {
 				return Use.ResourceId == Texture->ResourceId && Use.PassDeclarationIndex == Writer->DeclarationIndex
 					&& Use.Use == ERDGUse::Write && Use.Access == ERHIAccess::ColorAttachmentReadWrite && Use.bStore;
 			});
-			ASSERT_NE(Write, Capture.Uses.end());
-			EXPECT_TRUE(std::ranges::any_of(Capture.Uses, [&](const auto& Use) {
+			ASSERT_NE(Write, Capture.Parameters.end());
+			EXPECT_TRUE(std::ranges::any_of(Capture.Parameters, [&](const auto& Use) {
 				return Use.ResourceId == Texture->ResourceId && Use.PassDeclarationIndex == Lighting->DeclarationIndex
-					&& Use.Use == ERDGUse::Read && Use.Access == ERHIAccess::GraphicsShaderRead && Use.Version == Write->Version;
+					&& Use.Use == ERDGUse::Read && Use.Access == ERHIAccess::GraphicsShaderRead;
 			}));
 			EXPECT_FALSE(std::ranges::any_of(Capture.Resources, [](const auto& Resource) {
 				return Resource.Name.starts_with("Scene.AmbientOcclusion") && Resource.Kind != ERDGResourceKind::Texture;
@@ -624,7 +624,7 @@ namespace Durin
 					&& Parameter.LoadAction == ERHIRenderTargetLoadAction::Clear && Parameter.StoreAction == ERHIRenderTargetStoreAction::Store;
 			}), 1) << TargetName;
 			EXPECT_TRUE(std::ranges::any_of(Capture.Transitions, [&](const auto& Transition) {
-				return Transition.ResourceId == Target->ResourceId && Transition.Kind == ERDGTransitionKind::RHIBarrier
+				return Transition.ResourceId == Target->ResourceId
 					&& Transition.Before == ERHIAccess::ColorAttachmentReadWrite && Transition.After == ERHIAccess::GraphicsShaderRead;
 			})) << TargetName;
 		};
@@ -663,22 +663,22 @@ namespace Durin
 			const auto Bootstrap = std::ranges::find(Capture.Passes, "Scene.HybridBootstrap", &FRDGPassCapture::Name);
 			EXPECT_TRUE(std::ranges::any_of(Capture.Dependencies, [&](const auto& Edge) {
 				return Edge.BeforePass == Bootstrap->DeclarationIndex && Edge.AfterPass == Lighting->DeclarationIndex
-					&& !Edge.bRecordingPrerequisite;
+					&& Edge.Kind != ERDGDependencyKind::Explicit;
 			}));
             const auto Color = std::ranges::find(Capture.Resources,"Scene.Color",&FRDGResourceCapture::Name);
             ASSERT_NE(Color,Capture.Resources.end());
-            EXPECT_FALSE(std::ranges::any_of(Capture.Uses,[&](const auto& U) { return U.PassDeclarationIndex==Lighting->DeclarationIndex && U.ResourceId==Color->ResourceId && U.Access==ERHIAccess::GraphicsShaderRead; }));
+            EXPECT_FALSE(std::ranges::any_of(Capture.Parameters,[&](const auto& U) { return U.PassDeclarationIndex==Lighting->DeclarationIndex && U.ResourceId==Color->ResourceId && U.Access==ERHIAccess::GraphicsShaderRead; }));
 			for (const auto Name : {"Scene.GBuffer.Material", "Scene.GBuffer.Normals", "Scene.GBuffer.Surface", "Scene.Depth"})
 			{
 				const auto Resource = std::ranges::find(Capture.Resources, Name, &FRDGResourceCapture::Name);
 				ASSERT_NE(Resource, Capture.Resources.end());
-				EXPECT_TRUE(std::ranges::any_of(Capture.Uses, [&](const auto& Use) {
+				EXPECT_TRUE(std::ranges::any_of(Capture.Parameters, [&](const auto& Use) {
 					return Use.PassDeclarationIndex == Lighting->DeclarationIndex && Use.ResourceId == Resource->ResourceId
 						&& Use.Use == ERDGUse::Read && Use.Access == ERHIAccess::GraphicsShaderRead;
 				})) << Name;
 				const auto AttachmentAccess = Resource->Name == "Scene.Depth" ? ERHIAccess::DepthStencilReadWrite : ERHIAccess::ColorAttachmentReadWrite;
 				EXPECT_TRUE(std::ranges::any_of(Capture.Transitions, [&](const auto& Transition) {
-					return Transition.ResourceId == Resource->ResourceId && Transition.Kind == ERDGTransitionKind::RHIBarrier
+					return Transition.ResourceId == Resource->ResourceId
 						&& Transition.Before == AttachmentAccess && Transition.After == ERHIAccess::GraphicsShaderRead;
 				})) << Name;
 			}
@@ -688,14 +688,12 @@ namespace Durin
 			{
 				EXPECT_EQ(std::ranges::count_if(Capture.Transitions, [&](const auto& Transition) {
 					return Transition.ResourceId == Shadow->ResourceId
-						&& Transition.Kind == ERDGTransitionKind::RHIBarrier
 						&& Transition.bDiscardContents && !Transition.bFinal
 						&& Transition.TextureRange.FirstArrayLayer == Layer
 						&& Transition.TextureRange.NumArrayLayers == 1;
 				}), 1) << "shadow layer=" << Layer << " capture=" << Index;
 				EXPECT_EQ(std::ranges::count_if(Capture.Transitions, [&](const auto& Transition) {
 					return Transition.ResourceId == Shadow->ResourceId
-						&& Transition.Kind == ERDGTransitionKind::RHIBarrier
 						&& Transition.Before == ERHIAccess::DepthStencilReadWrite && Transition.After == ERHIAccess::GraphicsShaderRead
 						&& Transition.TextureRange.FirstArrayLayer == Layer && Transition.TextureRange.NumArrayLayers == 1;
 				}), 1) << "shadow read layer=" << Layer << " capture=" << Index;
@@ -784,7 +782,7 @@ namespace Durin
 				{
 					const auto Pass = std::ranges::find(Capture.Passes, Consumer, &FRDGPassCapture::Name);
 					ASSERT_NE(Pass, Capture.Passes.end());
-					EXPECT_EQ(std::ranges::count_if(Capture.Uses, [&](const auto& Use) {
+					EXPECT_EQ(std::ranges::count_if(Capture.Parameters, [&](const auto& Use) {
 						return Use.PassDeclarationIndex == Pass->DeclarationIndex && Use.ResourceId == Visibility->ResourceId
 							&& Use.Access == ERHIAccess::GraphicsShaderRead && Use.Use == ERDGUse::Read;
 					}), 1) << Consumer;
@@ -982,7 +980,7 @@ namespace Durin
 			const auto Pass = std::ranges::find(Capture.Passes, PassName, &FRDGPassCapture::Name);
 			const auto Resource = std::ranges::find_if(Capture.Resources, [&](const auto& R) { return R.Name == ResourceName; });
 			return Pass != Capture.Passes.end() && Resource != Capture.Resources.end() &&
-				std::ranges::any_of(Capture.Uses, [&](const auto& Use) {
+				std::ranges::any_of(Capture.Parameters, [&](const auto& Use) {
 					return Use.PassDeclarationIndex == Pass->DeclarationIndex && Use.ResourceId == Resource->ResourceId && Use.Use == ExpectedUse;
 				});
 		};
@@ -1285,7 +1283,7 @@ namespace Durin
 		ASSERT_NE(Buffer, Graph.Resources.end());
 		uint32 Writes = 0;
 		std::vector<std::string> Readers;
-		for (const auto& Use : Graph.Uses)
+		for (const auto& Use : Graph.Parameters)
 		{
 			if (Use.ResourceId != Buffer->ResourceId) continue;
 			EXPECT_EQ(Use.BufferSize, 128u);
@@ -1357,7 +1355,7 @@ namespace Durin
 			EXPECT_FALSE(std::ranges::any_of(Capture.Parameters, [&](const auto& Field) {
 				return Field.PassDeclarationIndex == Production->DeclarationIndex && Field.ShaderBindingName == "BasePassColor";
 			}));
-			EXPECT_FALSE(std::ranges::any_of(Capture.Uses, [&](const auto& Use) {
+			EXPECT_FALSE(std::ranges::any_of(Capture.Parameters, [&](const auto& Use) {
 				return Use.PassDeclarationIndex == Production->DeclarationIndex && Use.ResourceId == Color->ResourceId
 					&& Use.Access == ERHIAccess::GraphicsShaderRead;
 			}));
@@ -1380,7 +1378,7 @@ namespace Durin
 			ASSERT_NE(Texture, Capture.Resources.end());
 			CheckDeferredTextureSlot(Capture, "ContactVisibility", Texture->ResourceId);
 			ASSERT_NE(Lighting, Capture.Passes.end());
-			EXPECT_EQ(std::ranges::count_if(Capture.Uses, [&](const auto& Use) {
+			EXPECT_EQ(std::ranges::count_if(Capture.Parameters, [&](const auto& Use) {
 				return Use.ResourceId == Texture->ResourceId && Use.PassDeclarationIndex == Lighting->DeclarationIndex
 					&& Use.Access == ERHIAccess::GraphicsShaderRead && Use.Use == ERDGUse::Read;
 			}), 1);
@@ -1846,7 +1844,7 @@ namespace Durin
 			const auto Consumer = std::ranges::find(Capture.Passes, "Scene.PostProcess", &FRDGPassCapture::Name);
 			ASSERT_NE(Resource, Capture.Resources.end());
 			ASSERT_NE(Consumer, Capture.Passes.end());
-			EXPECT_TRUE(std::ranges::any_of(Capture.Uses, [&](const auto& Use) {
+			EXPECT_TRUE(std::ranges::any_of(Capture.Parameters, [&](const auto& Use) {
 				return Use.ResourceId == Resource->ResourceId && Use.PassDeclarationIndex == Consumer->DeclarationIndex
 					&& Use.Use == ERDGUse::Read && Use.Access == ERHIAccess::GraphicsShaderRead;
 			}));
@@ -1882,7 +1880,7 @@ namespace Durin
 			const auto Display = std::ranges::find(Graph.Passes, "Scene.PostProcess", &FRDGPassCapture::Name);
 			ASSERT_NE(Target, Graph.Resources.end());
 			ASSERT_NE(Display, Graph.Passes.end());
-			EXPECT_EQ(std::ranges::any_of(Graph.Uses, [&](const auto& Use) {
+			EXPECT_EQ(std::ranges::any_of(Graph.Parameters, [&](const auto& Use) {
 				return Use.PassDeclarationIndex == Display->DeclarationIndex && Use.ResourceId == Target->ResourceId
 					&& Use.Access == ERHIAccess::GraphicsShaderRead;
 			}), bExpected);

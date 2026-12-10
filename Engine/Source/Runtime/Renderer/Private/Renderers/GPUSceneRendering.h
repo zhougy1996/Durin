@@ -100,7 +100,7 @@ namespace Durin
 		auto GetGPUScene() const -> FGPUScene& { return *GPUScene; }
 		auto IsUsingPersistentGPUScene() const -> bool { return !bStandaloneScene; }
 		RENDERER_API auto Upload(FRDGBuilder& Graph) -> bool;
-		RENDERER_API auto UploadImmediate(FRHICommandListImmediate& Commands, FRDGAllocator& Allocator) -> bool;
+		RENDERER_API auto UploadImmediate(FRHICommandListImmediate& Commands, FRDGResourceAllocator& Allocator) -> bool;
 
 	private:
 		friend class FGPUScenePrimitiveCollector;

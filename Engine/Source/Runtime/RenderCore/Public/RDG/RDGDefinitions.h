@@ -10,7 +10,7 @@ namespace Durin
 	class FRHICommandListImmediate;
 	class FRDGBuilder;
 	class FRDGBuilderTestAccessor;
-	namespace RDGPrivate { struct FPassDeclaredResources; }
+	class FRDGPass;
 
 	// Selects the command domain used by a declared graph pass.
 	enum class ERDGPassType : uint8
@@ -44,7 +44,6 @@ namespace Durin
 	{
 		Texture,
 		Buffer,
-		Token,
 	};
 
 	// Selects how one graph-parameter member is lowered into a canonical use.
@@ -56,7 +55,6 @@ namespace Durin
 		BufferAccess,
 		ColorAttachmentBinding,
 		DepthStencilAttachmentBinding,
-		Token,
 		ColorAttachment,
 		DepthStencilAttachment,
 		ManagedColorAttachment,
@@ -162,6 +160,70 @@ namespace Durin
 		auto operator==(const FRDGTextureSubresourceLayout&) const -> bool = default;
 	};
 
+	// Access history for one logical pipeline, in declaration order.
+	struct FRDGProducerState
+	{
+		uint32 Pass = UINT32_MAX;
+		uint32 PassIfReadAccess = UINT32_MAX;
+	};
+
+	namespace RDGPrivate
+	{
+		struct FGraphResource;
+		struct FMergeState;
+
+		struct FDependencyState final
+		{
+			std::array<FRDGProducerState, 2> LastProducers{};
+			ERDGQueueAssignment LastWritePipeline = ERDGQueueAssignment::Graphics;
+			bool bProduced = false;
+
+			// Imported contents can be readable before either pipeline has written them.
+			auto GetValueProducer() const -> uint32
+			{
+				return bProduced ? LastProducers[static_cast<size_t>(LastWritePipeline)].Pass : UINT32_MAX;
+			}
+		};
+
+		// Fresh access history for each traversal of retained passes.
+		struct FBarrierState final
+		{
+			ERHIAccess Access = ERHIAccess::Discard;
+			ERDGQueueAssignment Queue = ERDGQueueAssignment::Graphics;
+			bool bUsed = false;
+			std::array<uint32, 2> LastUsers{UINT32_MAX, UINT32_MAX};
+		};
+
+		struct FSubresourceTrackingState
+		{
+			// Dependency analysis finishes before barrier traversal starts.
+			union
+			{
+				FDependencyState Dependency;
+				FBarrierState Barrier;
+			};
+			FMergeState* ActiveMerge = nullptr;
+			FSubresourceTrackingState() : Dependency{} {}
+		};
+
+		// Only multi-subresource textures need an array from the graph arena.
+		struct FTextureTrackingStates
+		{
+			union
+			{
+				FSubresourceTrackingState Single;
+				FSubresourceTrackingState* Multiple;
+			};
+			uint32 Count = 1;
+
+			FTextureTrackingStates() : Single{} {}
+			auto AsSpan() -> std::span<FSubresourceTrackingState>
+			{
+				return {Count == 1 ? &Single : Multiple, Count};
+			}
+		};
+	}
+
 	// Logical resources live at stable addresses until their graph is destroyed.
 	template<ERDGResourceKind Kind>
 	class TRDGResource final
@@ -201,11 +263,11 @@ namespace Durin
 
 		auto GetSubresourceRange(uint32 Index) const -> FRHITextureSubresourceRange requires (Kind == ERDGResourceKind::Texture)
 		{
-			const auto Cell = GetSubresource(Index);
+			const auto Subresource = GetSubresource(Index);
 			auto Planes = static_cast<uint32>(Aspects);
-			for (uint32 I = 0; I < Cell.PlaneSlice; ++I) Planes &= Planes - 1;
+			for (uint32 I = 0; I < Subresource.PlaneSlice; ++I) Planes &= Planes - 1;
 			const auto Aspect = static_cast<ERHITextureAspect>(1u << std::countr_zero(Planes));
-			return {Aspect, Cell.MipIndex, 1, Cell.ArraySlice, 1};
+			return {Aspect, Subresource.MipIndex, 1, Subresource.ArraySlice, 1};
 		}
 
 		template<typename F>
@@ -234,8 +296,14 @@ namespace Durin
 		friend class FRDGBuilder;
 		friend class FRDGParameterStruct;
 		friend class FRDGPassResources;
-		friend struct RDGPrivate::FPassDeclaredResources;
+		friend class FRDGPass;
+		friend struct RDGPrivate::FGraphResource;
 		friend class FRDGTextureView;
+		// PassStateIndex addresses the current declaration pass's texture or buffer states.
+		uint32 LastDeclaredPass = UINT32_MAX;
+		uint32 PassStateIndex = 0;
+		std::conditional_t<Kind == ERDGResourceKind::Texture,
+			RDGPrivate::FTextureTrackingStates, RDGPrivate::FSubresourceTrackingState> TrackingStates;
 		FNative* Native = nullptr;
 		TRDGResource(uint64 InOwner, uint32 InIndex, const FDesc& InDesc) : Desc(InDesc), Owner(InOwner), Index(InIndex)
 		{
@@ -267,7 +335,7 @@ namespace Durin
 		FRDGTextureView(FRDGTextureRef InTexture, const FRHITextureSubresourceRange& InRange, ERHITextureViewUsage InUsage)
 			: Texture(InTexture), Range(InRange), Usage(InUsage) {}
 		const ERHITextureViewUsage Usage;
-		friend struct RDGPrivate::FPassDeclaredResources;
+		friend class FRDGPass;
 		mutable uint32 LastPass = UINT32_MAX;
 		// Owned by the backing's cache throughout all recording uses.
 		mutable FRHITextureView* Native = nullptr;
@@ -303,7 +371,7 @@ namespace Durin
 		template<ERDGParameterMemberKind> friend struct TRDGBufferView;
 		friend class FRDGPassResources;
 		mutable FRHIBufferView* Native = nullptr;
-		friend struct RDGPrivate::FPassDeclaredResources;
+		friend class FRDGPass;
 		mutable uint32 LastPass = UINT32_MAX;
 		FRDGBufferView(FRDGBufferRef InBuffer, uint32 InOffset, uint32 InSize);
 		auto GetNativeDesc() const -> FRHIBufferViewDesc;
@@ -334,24 +402,6 @@ namespace Durin
 	private:
 		friend class FRDGBuilder;
 		FRDGPassHandle(uint64 InOwner, uint32 InIndex)
-			: Owner(InOwner), Index(InIndex) {}
-		uint64 Owner = 0;
-		uint32 Index = 0;
-	};
-
-	// Identifies one logical scheduling value with no physical RHI ownership.
-	class FRDGTokenHandle final
-	{
-	public:
-		FRDGTokenHandle() = default;
-		auto IsValid() const -> bool { return Owner != 0; }
-		explicit operator bool() const { return IsValid(); }
-		auto operator==(const FRDGTokenHandle&) const -> bool = default;
-
-	private:
-		friend class FRDGBuilder;
-		friend class FRDGParameterStruct;
-		FRDGTokenHandle(uint64 InOwner, uint32 InIndex)
 			: Owner(InOwner), Index(InIndex) {}
 		uint64 Owner = 0;
 		uint32 Index = 0;

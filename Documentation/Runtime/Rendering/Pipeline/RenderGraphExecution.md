@@ -16,8 +16,8 @@ and access checks. A view grants access to its declared range and leaves direct
 parent access subject to a separate declaration.
 
 The layout defines field order for setup and explicit capture. Dependency
-analysis and barrier planning traverse the same merged texture, buffer and
-token states in first-use order within each category.
+analysis and barrier planning traverse the same merged texture and buffer
+states in first-use order within each category.
 Readback checks enumerate buffer
 parameters only. Raster attachment indices address the immutable layout.
 Export requests retain the final
@@ -30,8 +30,8 @@ and unbound fields leave capacity unused. The export node reserves its arrays
 separately at compile time from the number of requested textures and buffers.
 
 Pass setup keeps a uniform texture range inline. On the first distinct
-range it expands the inline access into pass-local cells. A texture-relative
-index maps overlapping fields to the same cell. All buffer fields for a
+range it expands the inline access into pass-local subresource entries. The
+texture subresource index maps to a compact pass slot shared by overlapping fields. All buffer fields for a
 resource contribute to one access mask, including indirect arguments.
 Dependency and transition traversal visit each buffer once per pass.
 Compatible unmanaged reads can share access without pairwise overlap checks. Debug and
@@ -69,8 +69,11 @@ producer for partial updates, including disjoint and partial discard writes.
 A single full-buffer discard declaration can sever that value dependency,
 while preserving required execution ordering for retained passes.
 
-Per subresource the compiler tracks one value producer and the newest reader on
-each logical queue. A read takes a value edge from the producer and becomes that
+Each subresource holds one `FRDGProducerState` per logical pipeline. It records
+that pipeline's last writer and the newest reader since the last write on either
+pipeline. Only the most recent writer across pipelines supplies the current
+value, and only if it stored its result. Imported contents can be readable
+without a writer in the graph. A read takes a value edge from the producer and becomes that
 queue's newest reader. A write takes the producer edge — value when contents
 survive the write, execution when they are discarded — and a write-after-read
 edge only from the *other* queue's newest reader: readers on the write's own
@@ -80,15 +83,14 @@ render graph, which keeps one reader per pipeline and consults it only across
 pipelines.
 
 Same-pass buffer declarations combine
-compatible access masks for tracking and advance each written cell once per pass. Every generated dependency
+compatible access masks for tracking and advance each written subresource once per pass. Every generated dependency
 also points forward;
 compilation performs no reordering. A same-range overwrite chain therefore
 produces linear rather than all-pairs dependencies.
 
 Compilation checks resource producers and graph-wide limits before recording.
 
-Logical tokens express compatibility-only ordering edges without transitions
-or backend state. Declare GPU-produced data with texture or buffer ranges. When a callback needs a CPU result from another recording task, use `AddPassDependency(Producer, Consumer)` and keep the captured result alive through recording.
+Declare GPU-produced data with texture or buffer ranges. When a callback needs a CPU result from another recording task, use `AddPassDependency(Producer, Consumer)` and keep the captured result alive through recording.
 
 Pass culling is opt-in. Each pass declaring a write or read-write to an imported
 texture or buffer is a root, even when a later pass overwrites the same range.
@@ -122,14 +124,13 @@ The rule is local to a pass and does not erase another pass's dependencies.
 
 ## Transition and Execution Contract
 
-Each graph resource owns the first index and count of its tracking cells.
+The graph buffer owns one inline tracking state. The graph texture holds a single subresource inline or indexes a graph-arena array when it has multiple subresources.
 `FRDGTextureSubresourceLayout` stores mips contiguously within each array
 slice and plane. The local index is
 `MipIndex + NumMips * (ArraySlice + NumArraySlices * PlaneSlice)`.
 Durin's RHI already includes cube faces in the array size. `GetSubresource`
 returns the logical coordinates and `GetSubresourceRange` converts the plane
-back to an RHI aspect. Dependency and access histories use the resource's
-first index plus the local index.
+back to an RHI aspect. Dependency and barrier histories use this local index directly.
 
 Barrier planning visits layers within each mip so adjacent layers can be
 compacted first, followed by adjacent mips. The same order applies to mixed
@@ -137,35 +138,32 @@ ranges, explicit capture and final transitions. A partial selection uses
 its own mip count for compact pass slots and the texture's full mip count
 for resource indices.
 
-The tracking layout borrows graph resources and assigns one cell per buffer
-or token and one per texture subresource. Compilation checks the subresource
-budget before allocating graph-wide histories. Only mixed texture accesses
-need pass-local cell arrays during declaration.
+Compilation checks the total subresource budget before allocating any texture
+histories. Each local state holds per-pipeline access histories during
+dependency analysis. Barrier traversal then reuses that storage for access,
+queue ownership and the most recent user on each queue.
 
 After culling, the forward scheduling loop merges accesses while collecting
-resource lifetimes. Each tracking cell can share a read mask across passes
+resource lifetimes. Each subresource can share a read mask across passes
 on the same queue, including passes separated by unrelated work. Texture
 shader reads share one layout.
 Buffers can combine shader, uniform, vertex, index and indirect reads. Writes,
 discards, managed transitions, export requests, queue changes and unsupported
-access combinations end the chain for that cell.
+access combinations end the chain for that subresource.
 
-The first retained use initializes the graph resource's active merge state.
-A single-cell resource holds one pointer inline. Multi-cell textures use a graph-owned
-array indexed relative to the texture. Tokens and culled resources need no merge storage.
+Each local state carries the active merge pointer used during scheduling.
 
 Each pass resource stores one inline `FMergeState` or a compact array in
-selection order. Mixed ranges visit each resolved cell once, even when
+selection order. Mixed ranges visit each resolved subresource once, even when
 several fields overlap. Compatible readers point directly to the first
 reader's state. Its access mask accumulates the union for barrier planning.
 The first reader transitions to that union when needed. The next write or
 final transition uses the union as its source. Dependency analysis and
-captured field accesses retain the original declarations. Capture replays
-the same merged states as the executable barrier planner.
+captured field accesses retain the original declarations. Capture reads the final executable barriers.
 
 Each compiled pass owns the buffer and texture transition batches that precede
 its callback. Textures track each aspect, mip and array layer. Every buffer
-uses one tracking cell. A full discard producer
+uses one inline tracking state. A full discard producer
 sets `bDiscardContents` and preserves the prior compiled access, including
 after a `DontCare` store. Content validity and value reachability are separate
 from execution dependencies and access state. Only a logical resource's first
@@ -232,7 +230,7 @@ diagnostic region and timing query; the recorder seals the list after the callba
 builder destruction. An exception during recording is fatal.
 Each owned-list callback must support concurrent CPU recording. It may read frozen parameters and resources, but cannot mutate renderer caches, global telemetry
 or graph metadata, launch child tasks, or depend on RHI/owner-thread progress.
-Eligible consecutive callbacks form waves of at most eight. Within a wave, logical tokens and explicit dependencies become task prerequisites on the consuming recorder. Earlier waves have finished recording when the next wave starts.
+Eligible consecutive callbacks form waves of at most eight. Within a wave, explicit dependencies become task prerequisites on the consuming recorder. Earlier waves have finished recording when the next wave starts.
 GPU texture/buffer hazards preserve replay order without serializing recording.
 Deduplicated edges retain CPU authority even when another GPU cause upgrades
 retention. Immediate callbacks and buffer upload batches also cut waves. Single-pass waves and unavailable
@@ -314,18 +312,10 @@ the attachment is cleared or discarded, and continues state tracking from the
 render pass's declared final access. The render pass still owns its internal
 attachment transitions.
 
-Compilation and explicit capture share the traversal code for range-state advancement
-and transition events, including final boundaries. `FRDGTransitionCapture::Kind`
-distinguishes `RHIBarrier` events from `PassManaged` events owned by the pass body.
-Only actual RHI barriers enter executable batches and transition budgets; a
-same-state read does not gain an artificial entry barrier in Capture. Managed
-exit events retain the declared entry/result pair even when the accesses match.
-Only graphs that called `BeginCapture()` collect detailed range uses and events
-during compilation. The capture traversal reuses the compiler's tracking layout.
-The layout is read-only to both phases. Dependency producer/reader state is
-local to dependency analysis; barrier traversal starts with fresh access state.
-Version counters belong only to explicit capture. Texture uses are reported per
-subresource; buffer uses retain declared byte ranges with resource-wide versions.
+Compilation traverses resource states once to plan barriers. Explicit snapshots
+read final executable transitions from the compiled pass and epilogue batches.
+Declared managed transitions remain visible through each parameter's entry
+and result access. Queue handoffs identify the consumer and transition index.
 
 ## Execution Plan and Queue Policy
 
@@ -377,7 +367,7 @@ that tracked range on each logical queue, omitting the consumer submission
 itself after grouping. Queue FIFO makes each recorded use cover earlier uses on the
 same queue; it never replaces a use on another queue. Cross-queue producers add
 execution dependencies to the handoff consumer. Initial transitions have no
-graph producer. Texture ranges use exact aspect/mip/layer cells; buffers retain
+graph producer. Texture ranges use exact aspect/mip/layer subresources; buffers retain
 the compiler's conservative whole-resource tracking. Captures retain
 these producer endpoints separately from runtime completion sync points.
 Range ownership starts on the logical graphics queue. A queue change emits a

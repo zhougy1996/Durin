@@ -78,7 +78,7 @@ namespace
 
 	struct FInspectionOutputParameters final
 	{
-		Durin::FRDGTokenParameter Output;
+		Durin::FRDGBufferParameter Output;
 
 		static auto GetRDGParametersMetadata()
 			-> const Durin::FRDGParametersMetadata*
@@ -86,7 +86,7 @@ namespace
 			static const std::array Members{
 				Durin::MakeRDGResourceParameterMemberMetadata<
 					FInspectionOutputParameters, decltype(Output),
-					Durin::FRDGTokenParameter>("Output", offsetof(FInspectionOutputParameters, Output), Durin::ERDGParameterMemberKind::Token, Durin::ERDGResourceKind::Token, Durin::ERDGParameterRangeKind::None, Durin::ERDGUse::Write, Durin::ERHIAccess::None, true),
+					Durin::FRDGBufferParameter>("Output", offsetof(FInspectionOutputParameters, Output), Durin::ERDGParameterMemberKind::Buffer, Durin::ERDGResourceKind::Buffer, Durin::ERDGParameterRangeKind::BufferBytes, Durin::ERDGUse::Read, Durin::ERHIAccess::GraphicsShaderRead, false),
 			};
 			static const auto Metadata =
 				Durin::MakeInlineRDGParametersMetadata<
@@ -657,7 +657,7 @@ TEST(FRendererSceneContractTests, ContactShadowUnavailableRoutesLeaveLightingOnW
 	FPreparedDirectionalShadow Shadow;
 	Shadow.View.LightDirection = {0.0, -1.0, 0.0};
 	FResolvedSceneResources Resolved;
-	class FTargetAllocator final : public FRDGAllocator
+	class FTargetAllocator final : public FRDGResourceAllocator
 	{
 	public:
 		void Acquire(const FRDGAllocationRequest& Request, const FRDGResourceBacking*,
@@ -825,8 +825,9 @@ TEST(FRendererSceneContractTests, DirectionalShadowPassAcceptsSharedGPUSceneRead
 	const auto Compiled = FRDGBuilderTestAccessor::Compile(Graph);
 	ASSERT_TRUE(Compiled) << Compiled.error();
 	const auto Capture = Graph.Capture();
-	ASSERT_EQ(Capture.Uses.size(), 15u);
-	for (const auto& Use : Capture.Uses)
+	auto Fields = Capture.Parameters | std::views::filter(&FRDGParameterCapture::bPresent);
+	ASSERT_EQ(std::ranges::distance(Fields), 15);
+	for (const auto& Use : Fields)
 	{
 		EXPECT_EQ(Use.Use, ERDGUse::Read);
 		EXPECT_EQ(Use.Access, ERHIAccess::GraphicsShaderRead);
@@ -1668,9 +1669,12 @@ TEST(FRendererSceneContractTests, SceneRenderGraphInspectionPublishesOwningSnaps
 		Durin::FRDGBuilder Builder;
 		Builder.BeginCapture();
 		Builder.Configure({.bEnablePassCulling = true});
-		const auto Output = Builder.CreateToken("Scene.Output");
+		const auto Backing = MakeRefCount<Durin::FRHIBuffer>(Durin::FRHIBufferCreateDesc::Create(
+			"Scene.Output", 4, 4, Durin::EBufferUsageFlags::ShaderResource));
+		const auto Output = Builder.RegisterExternalBuffer(Backing, "Scene.Output",
+			Durin::ERHIAccess::GraphicsShaderRead, Durin::ERHIAccess::GraphicsShaderRead);
 		auto Parameters = Builder.AllocParameters<FInspectionOutputParameters>();
-		Parameters->Output = {Output};
+		Parameters->Output = {Output, 0, 4};
 		const auto Final = Builder.AddPass("Scene.FinalOutput", Durin::ERDGPassType::Graphics, Parameters, Durin::RDGTest::Noop);
 		Builder.MarkPassRoot(Final, "offscreen-output");
 		Durin::FRHICommandListExecutor Executor;
@@ -2963,7 +2967,7 @@ namespace Durin::Tests
 			FDynamicRHI* Previous;
 		};
 
-		class FUnpublishedAllocator final : public FRDGAllocator
+		class FUnpublishedAllocator final : public FRDGResourceAllocator
 		{
 		public:
 			explicit FUnpublishedAllocator(FRendererRDGAllocator& InPool) : Pool(InPool) {}
@@ -2977,7 +2981,7 @@ namespace Durin::Tests
 			FRendererRDGAllocator& Pool;
 		};
 
-		class FInjectedRetirementAllocator final : public FRDGAllocator
+		class FInjectedRetirementAllocator final : public FRDGResourceAllocator
 		{
 		public:
 			FInjectedRetirementAllocator(FRendererRDGAllocator& InPool,
@@ -3001,7 +3005,7 @@ namespace Durin::Tests
 			bool bExtracted = false;
 		};
 
-		auto ExecuteAllocationBatch(FRDGAllocator& Allocator,
+		auto ExecuteAllocationBatch(FRDGResourceAllocator& Allocator,
 			std::span<const FRDGTestRequest> Requests) -> FRDGCapture
 		{
 			FRHICommandListExecutor Executor;
@@ -3041,7 +3045,7 @@ namespace Durin::Tests
 			return Builder.Capture();
 		}
 
-		auto ExecuteAllocationBatch(FRDGAllocator& Allocator,
+		auto ExecuteAllocationBatch(FRDGResourceAllocator& Allocator,
 			std::initializer_list<FRDGTestRequest> Requests) -> FRDGCapture
 		{
 			return ExecuteAllocationBatch(Allocator,

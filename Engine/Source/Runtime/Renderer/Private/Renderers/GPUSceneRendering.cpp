@@ -165,7 +165,7 @@ namespace Durin
 		Collector.Results = std::move(Results);
 		return true;
 	}
-	auto FGPUSceneDynamicContext::UploadImmediate(FRHICommandListImmediate& Commands, FRDGAllocator& Allocator) -> bool
+	auto FGPUSceneDynamicContext::UploadImmediate(FRHICommandListImmediate& Commands, FRDGResourceAllocator& Allocator) -> bool
 	{
 		if (PendingBufferSets.empty()) return true;
 		FRDGBuilder Graph;

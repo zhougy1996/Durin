@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "RendererAPI.h"
-#include "RDG/RDGAllocator.h"
+#include "RDG/RDGResourceAllocator.h"
 
 namespace Durin
 {
@@ -30,7 +30,7 @@ namespace Durin
 		Count,
 	};
 
-	class RENDERER_API FRendererRDGAllocator final : public FRDGAllocator
+	class RENDERER_API FRendererRDGAllocator final : public FRDGResourceAllocator
 	{
 	public:
 		explicit FRendererRDGAllocator(

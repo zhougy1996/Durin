@@ -42,7 +42,6 @@ namespace Durin::LevelEditor
 
 		auto DescribeUse(const auto& Use, const FRDGResourceCapture& Resource) -> std::string
 		{
-			if (Resource.Kind == ERDGResourceKind::Token) return "Logical dependency";
 			std::string Role;
 			if (Use.ShaderBindingType)
 			{
@@ -502,17 +501,9 @@ namespace Durin::LevelEditor
 					ImGui::TextWrapped("%s", DescribeUse(Use, Resource).c_str());
 					if (!Path.empty()) ImGui::TextWrapped("%s", Path.c_str());
 				};
-				if (Pass.ParameterStructName.empty())
-				{
-					for (const auto& Use : Capture->Uses)
-						if (Use.PassDeclarationIndex == Pass.DeclarationIndex) DrawUse(Use, Use.ParameterPath);
-				}
-				else
-				{
-					for (const auto& Field : Capture->Parameters)
-						if (Field.PassDeclarationIndex == Pass.DeclarationIndex && Field.bPresent)
-							DrawUse(Field, Field.FieldPath);
-				}
+				for (const auto& Field : Capture->Parameters)
+					if (Field.PassDeclarationIndex == Pass.DeclarationIndex && Field.bPresent)
+						DrawUse(Field, Field.FieldPath);
 			}
 		}
 		ImGui::EndChild();
@@ -770,8 +761,7 @@ namespace Durin::LevelEditor
 					ImGui::TableNextColumn(); ImGui::TextUnformatted(Resource.Name.c_str());
 					ImGui::TableNextColumn();
 					ImGui::TextUnformatted(Resource.Kind == ERDGResourceKind::Texture
-						? "Texture" : Resource.Kind == ERDGResourceKind::Buffer
-							? "Buffer" : "Token");
+						? "Texture" : "Buffer");
 					ImGui::TableNextColumn();
 					if (Index < Capture->ResourceLifetimes.size())
 						ImGui::Text("%u - %u", Capture->ResourceLifetimes[Index].FirstPass,

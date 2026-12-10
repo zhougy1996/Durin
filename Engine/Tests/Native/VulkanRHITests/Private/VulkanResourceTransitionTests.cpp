@@ -41,7 +41,7 @@ namespace Durin::VulkanRHI
 
 		// Publishes test-owned counted Vulkan resources through the production RDG
 		// allocation contract without introducing a second ownership path.
-		class FTransitionTestRDGAllocator final : public FRDGAllocator
+		class FTransitionTestRDGAllocator final : public FRDGResourceAllocator
 		{
 		public:
 			FTransitionTestRDGAllocator(FBufferRHIRef InBuffer,
@@ -557,7 +557,7 @@ namespace Durin::VulkanRHI
 
 	TEST(FVulkanResourceTransitionTests, TransientImageAliasingPreservesPixelsAcrossGraphs)
 	{
-		class FAllocator final : public FRDGAllocator
+		class FAllocator final : public FRDGResourceAllocator
 		{
 		public:
 			FTextureRHIRef Root;

@@ -2299,7 +2299,7 @@ namespace Durin
 					ASSERT_NE(Resource, Capture.Resources.end());
 					const uint32 Prologue = bWriteInput ? 1u : 0u;
 					EXPECT_EQ(std::ranges::count_if(Capture.Transitions, [&](const auto& Event) {
-						return Event.ResourceId == Resource->ResourceId && Event.Kind == ERDGTransitionKind::RHIBarrier
+						return Event.ResourceId == Resource->ResourceId
 							&& Event.PassIndex == Prologue && Event.After == ERHIAccess::GraphicsShaderRead;
 					}), 1);
 					ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, Pixels));

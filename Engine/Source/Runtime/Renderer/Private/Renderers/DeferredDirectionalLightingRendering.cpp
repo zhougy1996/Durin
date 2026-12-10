@@ -1,6 +1,6 @@
 #include "Renderers/DeferredDirectionalLightingRendering.h"
 #include "Renderers/GBufferRendering.h"
-#include "RDG/RDG.h"
+#include "RDG/RDGTextureTransfer.h"
 #include "Renderers/VolumetricCloudRendering.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/DirectionalShadowRenderer.h"
@@ -19,11 +19,6 @@ namespace Durin
 	DEFINE_RDG_PARAMETERS(FDeferredAOParameters)
 	DEFINE_RDG_PARAMETERS(FDeferredDirectionalLightingPassResources)
 	DEFINE_RDG_PARAMETERS(FDeferredDirectionalLightingPassParameters)
-
-	BEGIN_RDG_PARAMETERS(FDeferredLightingCaptureParameters)
-		RDG_PARAMETER_FIELD(Color, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
-	END_RDG_PARAMETERS();
-	DEFINE_RDG_PARAMETERS(FDeferredLightingCaptureParameters)
 
 	auto CreateDeferredEnvironmentParameters(FRDGBuilder& Graph, const FSceneEnvironmentInputs& Inputs) -> FDeferredEnvironmentParameters
 	{
@@ -145,12 +140,8 @@ namespace Durin
 		Graph.MarkPassRoot(IsolatedPass, "Requested isolated lighting diagnostic");
 		if (const auto Capture = GetDeferredDirectionalCaptureSink())
 		{
-			auto Reads = Graph.AllocParameters<FDeferredLightingCaptureParameters>();
-			Reads->Color = {Target, ColorRange};
-			const auto* CaptureParams = &Reads.Get();
-			const auto Pass = Graph.AddPass(RDG_EVENT_NAME("Scene.CaptureDeferredDirectionalLighting"), ERDGPassType::Graphics, Reads,
-				[Capture, CaptureParams](FRHICommandListImmediate& Cmd) { Capture(Cmd, CaptureParams->Color.Texture->GetRHI()); });
-			Graph.MarkPassRoot(Pass, "Isolated lighting capture");
+			AddEnqueueCopyPass(Graph, RDG_EVENT_NAME("Scene.CaptureDeferredDirectionalLighting"), {Target, ColorRange},
+				[Capture](FRHICommandListImmediate& Cmd, FRHITexture* Source, FRHITextureSubresourceRange) { Capture(Cmd, Source); });
 		}
 		if (Options.GroundTruthAmbientOcclusionDebugMode != EGroundTruthAmbientOcclusionDebugMode::Disabled)
 			Output.DisplayColor = Target;

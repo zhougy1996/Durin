@@ -40,101 +40,19 @@ namespace Durin
 namespace Durin::RDGPrivate
 {
 	struct FLoweredParameter;
-	struct FGraphResource;
 	using FRDGArrayAllocator = std::pmr::polymorphic_allocator<>;
 
 	template<typename T>
 	using TRDGArray = std::pmr::vector<T>;
 
-	struct FPassDeclaredResources
+	// Compilation links compatible readers directly to the first reader.
+	// The declared access stays intact for validation and explicit capture.
+	struct FMergeState
 	{
-		// Compilation links compatible readers directly to the first reader.
-		// The declared access stays intact for validation and explicit capture.
-		struct FMergeState
-		{
-			FMergeState* Shared = nullptr;
-			ERHIAccess Access = ERHIAccess::None;
-			bool bAsync = false;
-		};
-
-		// One resolved access per tracked subresource. A uniform texture range
-		// shares a single state until distinct ranges require independent cells.
-		struct FSubresourceState
-		{
-			const FRDGParameterLayoutElement* Element = nullptr;
-			uint32 ResourceIndex = 0;
-			ERHIAccess Access = ERHIAccess::None;
-			ERHIAccess ResultAccess = ERHIAccess::None;
-			ERDGResourceKind Kind = ERDGResourceKind::Texture;
-			ERDGUse Use = ERDGUse::Read;
-			bool bDiscard = false;
-			bool bStore = true;
-			bool bPassManagedTransition = false;
-
-			void Merge(const FLoweredParameter& Declaration);
-			void Merge(const FSubresourceState& Other);
-		};
-
-		struct FTextureCell
-		{
-			FSubresourceState State;
-			uint32 Index;
-			bool bFirst;
-		};
-
-		struct FTextureState
-		{
-			FTextureState(FRDGTextureRef Handle, FRDGArrayAllocator Allocator)
-				: Texture(Handle), Cells(Allocator) {}
-
-			void AddAccess(const FLoweredParameter& Use, uint32& Allocations);
-
-			FRDGTextureRef Texture;
-			FSubresourceState State;
-			FRHITextureSubresourceRange Range{};
-			TRDGArray<FTextureCell> Cells;
-			uint32* CellSlots = nullptr;
-			mutable FMergeState MergeState;
-			mutable FMergeState* SubresourceMerges = nullptr;
-			uint32 ReferenceCount = 0;
-			bool bDirectAccess = false;
-		};
-
-		struct FBufferState
-		{
-			FRDGBufferRef Buffer;
-			FSubresourceState State;
-			mutable FMergeState MergeState;
-			uint32 ReferenceCount = 0;
-			bool bDirectAccess = false;
-		};
-
-		explicit FPassDeclaredResources(FRDGArrayAllocator Allocator);
-
-		uint32 AccessCount = 0;
-
-		TRDGArray<FTextureState> TextureStates;
-		TRDGArray<FBufferState> BufferStates;
-		TRDGArray<FSubresourceState> Tokens;
-		TRDGArray<const FRDGTextureView*> TextureViews;
-		TRDGArray<const FRDGBufferView*> BufferViews;
-		TRDGArray<FGraphUniformBuffer*> UniformBuffers;
-		std::array<FGraphUniformBuffer*, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> StaticUniformBuffers{};
-
-		template<typename F>
-		void EnumerateResources(F&& Visit) const
-		{
-			for (const auto& State : TextureStates)
-				Visit(State.Texture->Index, ERDGResourceKind::Texture, State.ReferenceCount);
-			for (const auto& State : BufferStates)
-				Visit(State.Buffer->Index, ERDGResourceKind::Buffer, State.ReferenceCount);
-			for (const auto& Token : Tokens)
-				Visit(Token.ResourceIndex, ERDGResourceKind::Token, 0u);
-		}
-
-		auto AddAccess(uint32 PassIndex, const FLoweredParameter& Use, FGraphResource& Resource, uint32& Allocations) -> uint32;
+		FMergeState* Shared = nullptr;
+		ERHIAccess Access = ERHIAccess::None;
+		bool bAsync = false;
 	};
-
 }
 
 namespace Durin
@@ -152,6 +70,58 @@ namespace Durin
 			std::byte* Storage = nullptr;
 		};
 
+		// One resolved access per tracked subresource. A uniform texture range
+		// shares a single state until distinct ranges require separate subresource states.
+		struct FSubresourceState
+		{
+			const FRDGParameterLayoutElement* Element = nullptr;
+			uint32 ResourceIndex = 0;
+			ERHIAccess Access = ERHIAccess::None;
+			ERHIAccess ResultAccess = ERHIAccess::None;
+			ERDGResourceKind Kind = ERDGResourceKind::Texture;
+			ERDGUse Use = ERDGUse::Read;
+			bool bDiscard = false;
+			bool bStore = true;
+			bool bPassManagedTransition = false;
+
+			void Merge(const RDGPrivate::FLoweredParameter& Declaration);
+			void Merge(const FSubresourceState& Other);
+		};
+
+		struct FPassTextureSubresource
+		{
+			FSubresourceState State;
+			uint32 SubresourceIndex;
+			bool bFirstInRange;
+		};
+
+		struct FTextureState
+		{
+			FTextureState(FRDGTextureRef Handle, RDGPrivate::FRDGArrayAllocator Allocator)
+				: Texture(Handle), PassSubresources(Allocator) {}
+
+			void AddAccess(const RDGPrivate::FLoweredParameter& Use, uint32& Allocations);
+
+			FRDGTextureRef Texture;
+			FSubresourceState State;
+			FRHITextureSubresourceRange Range{};
+			RDGPrivate::TRDGArray<FPassTextureSubresource> PassSubresources;
+			uint32* PassSlotBySubresource = nullptr;
+			mutable RDGPrivate::FMergeState MergeState;
+			mutable RDGPrivate::FMergeState* SubresourceMerges = nullptr;
+			uint32 ReferenceCount = 0;
+			bool bDirectAccess = false;
+		};
+
+		struct FBufferState
+		{
+			FRDGBufferRef Buffer;
+			FSubresourceState State;
+			mutable RDGPrivate::FMergeState MergeState;
+			uint32 ReferenceCount = 0;
+			bool bDirectAccess = false;
+		};
+
 		RENDERCORE_API virtual ~FRDGPass();
 		FRDGPass(const FRDGPass&) = delete;
 		auto operator=(const FRDGPass&) -> FRDGPass& = delete;
@@ -165,19 +135,33 @@ namespace Durin
 			return *Parameters;
 		}
 
+		template<typename F>
+		void EnumerateResources(F&& Visit) const
+		{
+			for (const auto& State : TextureStates)
+				Visit(State.Texture->Index, ERDGResourceKind::Texture, State.ReferenceCount);
+			for (const auto& State : BufferStates)
+				Visit(State.Buffer->Index, ERDGResourceKind::Buffer, State.ReferenceCount);
+		}
+
 		const std::string_view Name;
 		const ERDGPassType Type;
 		const EMode Mode;
-#if DO_CHECK
-		size_t ParameterHash = 0;
-#endif
 		bool bAsyncComputeEligible = false;
 		std::optional<FRDGRasterPassOptions> Raster;
 		bool bRenderPassOnlyWrites = true;
 		// Indices into the immutable parameter layout, in native color-slot order followed by the optional depth slot.
 		std::array<uint32, MaxSimultaneousRenderTargets + 1> RasterAttachmentIndices{};
 		uint32 RasterAttachmentCount = 0;
-		RDGPrivate::FPassDeclaredResources DeclaredResources;
+		uint32 AccessCount = 0;
+
+		RDGPrivate::TRDGArray<FTextureState> TextureStates;
+		RDGPrivate::TRDGArray<FBufferState> BufferStates;
+		RDGPrivate::TRDGArray<const FRDGTextureView*> TextureViews;
+		RDGPrivate::TRDGArray<const FRDGBufferView*> BufferViews;
+		RDGPrivate::TRDGArray<FGraphUniformBuffer*> UniformBuffers;
+		std::array<FGraphUniformBuffer*, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> StaticUniformBuffers{};
+
 		RDGPrivate::TRDGArray<uint32> Prerequisites;
 		// Nonzero only for owned upload helpers; declarations stay independently addressable.
 		uint64 BufferUploadBytes = 0;
@@ -190,6 +174,7 @@ namespace Durin
 
 	private:
 		friend class FRDGBuilder;
+		auto AddAccess(uint32 PassIndex, const RDGPrivate::FLoweredParameter& Use, RDGPrivate::FGraphResource& Resource, uint32& Allocations) -> uint32;
 		const FRDGParameterStruct* const Parameters;
 		virtual void Execute(FRHICommandList& Commands,
 			std::shared_ptr<const FRHIParallelRenderPassInfo> Info = {}) const = 0;

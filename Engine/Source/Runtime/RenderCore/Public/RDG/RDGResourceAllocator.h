@@ -69,10 +69,10 @@ namespace Durin
 
 	// Reuse requires ordered GPU uses on the same RHI timeline, or explicit GPU
 	// completion/synchronization across timelines. CPU return is not GPU completion.
-	class RENDERCORE_API FRDGAllocator
+	class RENDERCORE_API FRDGResourceAllocator
 	{
 	public:
-		virtual ~FRDGAllocator() = default;
+		virtual ~FRDGResourceAllocator() = default;
 		// Opt in only when reuse accounts for all prior GPU queue uses.
 		virtual auto SupportsAsyncCompute() const -> bool { return false; }
 		// Async executions share one retirement proof across all pool borrows.

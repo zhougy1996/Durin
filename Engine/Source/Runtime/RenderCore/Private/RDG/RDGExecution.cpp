@@ -87,7 +87,7 @@ namespace Durin
 	// Physical preparation lives only for this execution. The compiled plan stays logical.
 	struct FRDGBuilder::FExecutionContext final
 	{
-		Durin::FRDGAllocator* Allocator = nullptr;
+		Durin::FRDGResourceAllocator* Allocator = nullptr;
 		std::shared_ptr<FRDGAllocationRetirement> Retirement;
 		struct FBarrierMask
 		{
@@ -114,7 +114,7 @@ namespace Durin
 	};
 
 	auto FRDGBuilder::Execute(FRHICommandListImmediate& CommandList,
-		Durin::FRDGAllocator* Allocator) noexcept -> void try
+		Durin::FRDGResourceAllocator* Allocator) noexcept -> void try
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Execute");
 		RequireBuilding();
@@ -131,7 +131,7 @@ namespace Durin
 	}
 
 	auto FRDGBuilder::Record(
-		FRHICommandListImmediate& CommandList, Durin::FRDGAllocator* Allocator) -> void
+		FRHICommandListImmediate& CommandList, Durin::FRDGResourceAllocator* Allocator) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Record");
 		FScopedMicrosecondTimer ExecuteTimer(State->Execution.Microseconds);
@@ -225,7 +225,7 @@ namespace Durin
 		Backing.BufferViews.clear();
 	}
 
-	auto FRDGBuilder::PrepareExecution(FExecutionContext& Context, Durin::FRDGAllocator* Allocator) -> void
+	auto FRDGBuilder::PrepareExecution(FExecutionContext& Context, Durin::FRDGResourceAllocator* Allocator) -> void
 	{
 		Context.Allocator = Allocator;
 		requiref(Compiled->AllocationRequests.empty() || Allocator, "RDG transient resources require an allocator.");
@@ -381,7 +381,7 @@ namespace Durin
 			}
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PrepareViews");
-				for (const auto* View : Compiled->RuntimePasses[Index].Declaration.DeclaredResources.TextureViews)
+				for (const auto* View : Compiled->RuntimePasses[Index].Declaration.TextureViews)
 				{
 					if (View->bPrepared) continue;
 					const auto& Backing = State->Execution.Backings[View->Texture->Index];
@@ -389,7 +389,7 @@ namespace Durin
 					View->bPrepared = true;
 					++State->Execution.AllocationStatistics.TextureViewsPrepared;
 				}
-				for (const auto* View : Compiled->RuntimePasses[Index].Declaration.DeclaredResources.BufferViews)
+				for (const auto* View : Compiled->RuntimePasses[Index].Declaration.BufferViews)
 				{
 					if (View->Native) continue;
 					auto* Buffer = View->Buffer->Native;
@@ -403,7 +403,7 @@ namespace Durin
 			}
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PrepareUniformBuffers");
-				for (auto* Uniform : Compiled->RuntimePasses[Index].Declaration.DeclaredResources.UniformBuffers)
+				for (auto* Uniform : Compiled->RuntimePasses[Index].Declaration.UniformBuffers)
 				{
 					{
 						DURIN_PROFILE_CPU_ZONE_NAMED("RDG.CheckUniformBufferNative");
@@ -708,7 +708,7 @@ namespace Durin
 			require(!State->Execution.SubmissionSyncPoints.empty());
 			Context.Retirement->Completion = State->Execution.SubmissionSyncPoints.back();
 		}
-		if (!Compiled->ExportPass.DeclaredResources.AccessCount) return;
+		if (!Compiled->ExportPass.AccessCount) return;
 		struct FPendingPublication
 		{
 			const FGraphExtraction& Extraction;
@@ -716,7 +716,7 @@ namespace Durin
 			FBufferRHIRef Buffer;
 		};
 		std::vector<FPendingPublication> Pending;
-		Pending.reserve(Compiled->ExportPass.DeclaredResources.AccessCount);
+		Pending.reserve(Compiled->ExportPass.AccessCount);
 		for (uint32 Index = 0; Index < Compiled->Resources.size(); ++Index)
 		{
 			const auto& Resource = Compiled->Resources[Index];
@@ -735,7 +735,7 @@ namespace Durin
 
 	auto FRDGPassResources::ApplyStaticUniformBuffers(FRHICommandListBase& Target) const -> void
 	{
-		const auto& Defaults = Graph.Compiled->RuntimePasses[PassIndex].Declaration.DeclaredResources.StaticUniformBuffers;
+		const auto& Defaults = Graph.Compiled->RuntimePasses[PassIndex].Declaration.StaticUniformBuffers;
 		for (size_t Slot = 0; Slot < Defaults.size(); ++Slot)
 			Target.SetStaticUniformBuffer(static_cast<ERHIUniformBufferStaticSlot>(Slot),
 				Defaults[Slot] ? Defaults[Slot]->Native.GetReference() : nullptr);
@@ -762,14 +762,14 @@ namespace Durin
 	{
 		requiref(Resource && Resource->Owner == Graph.State->Owner, "RDG resource belongs to a different graph.");
 		const auto& Pass = Graph.Compiled->Passes[PassIndex];
-		const auto& Declared = Graph.Compiled->RuntimePasses[PassIndex].Declaration.DeclaredResources;
+		const auto& Declaration = Graph.Compiled->RuntimePasses[PassIndex].Declaration;
 		const bool bDeclared = [&] {
 			if constexpr (Kind == ERDGResourceKind::Texture)
-				return std::ranges::any_of(Declared.TextureStates, [&](const auto& State) {
+				return std::ranges::any_of(Declaration.TextureStates, [&](const auto& State) {
 					return State.Texture == Resource && State.bDirectAccess;
 				});
 			else
-				return std::ranges::any_of(Declared.BufferStates, [&](const auto& State) {
+				return std::ranges::any_of(Declaration.BufferStates, [&](const auto& State) {
 					return State.Buffer == Resource && State.bDirectAccess;
 				});
 		}();
@@ -782,18 +782,18 @@ namespace Durin
 
 	auto FRDGPassResources::GetDeclaredBufferView(const FRDGBufferView* View) const -> FRHIBufferView*
 	{
-		const auto& Views = Graph.Compiled->RuntimePasses[PassIndex].Declaration.DeclaredResources.BufferViews;
+		const auto& Views = Graph.Compiled->RuntimePasses[PassIndex].Declaration.BufferViews;
 		return std::ranges::contains(Views, View) ? View->Native : nullptr;
 	}
 
 	auto FRDGPassResources::DeclaresTextureView(const FRDGTextureView* View) const -> bool
 	{
-		return std::ranges::contains(Graph.Compiled->RuntimePasses[PassIndex].Declaration.DeclaredResources.TextureViews, View);
+		return std::ranges::contains(Graph.Compiled->RuntimePasses[PassIndex].Declaration.TextureViews, View);
 	}
 
 	auto FRDGPassResources::GetDeclaredUniformBuffer(const void* Data) const -> FRHIUniformBuffer*
 	{
-		for (const auto* Uniform : Graph.Compiled->RuntimePasses[PassIndex].Declaration.DeclaredResources.UniformBuffers)
+		for (const auto* Uniform : Graph.Compiled->RuntimePasses[PassIndex].Declaration.UniformBuffers)
 			if (Uniform->Parameters == Data) return Uniform->Native.GetReference();
 		return nullptr;
 	}

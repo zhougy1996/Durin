@@ -1,5 +1,6 @@
 #include "RDGBuilderInternal.h"
 #include "RDG/RDGBufferTransfer.h"
+#include "RDG/RDGTextureTransfer.h"
 #include "RDG/RDGParameterStruct.h"
 #include "RHIGPUReadback.h"
 #include "Misc/Time.h"
@@ -18,9 +19,7 @@ namespace Durin::RDGPrivate
 				return false;
 			if (Left.Kind == ERDGResourceKind::Texture)
 				return TextureDescriptionsEqual(Left.GraphTexture->Desc, Right.GraphTexture->Desc);
-			if (Left.Kind == ERDGResourceKind::Buffer)
-				return BufferDescriptionsEqual(Left.GraphBuffer->Desc, Right.GraphBuffer->Desc);
-			return false;
+			return BufferDescriptionsEqual(Left.GraphBuffer->Desc, Right.GraphBuffer->Desc);
 		}
 
 	}
@@ -113,6 +112,18 @@ namespace Durin
 			RDG_PARAMETER_FIELD(Destination, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FBufferCopyParameters)
+
+	}
+
+	auto AddEnqueueCopyPass(FRDGBuilder& Graph, FRDGEventName Name, TRDGTextureAccess<ERHIAccess::TransferRead> Source,
+		TMoveOnlyFunction<void(FRHICommandListImmediate&, FRHITexture*, FRHITextureSubresourceRange)> EnqueueCopy)
+		-> FRDGPassHandle
+	{
+		require(Source.Texture && EnqueueCopy);
+		return AddEnqueueCopyPass(Graph, Name, std::array{Source},
+			[Copy = std::move(EnqueueCopy)](FRHICommandListImmediate& Commands, const auto& Sources) mutable {
+				Copy(Commands, Sources[0].Texture, Sources[0].Range);
+			});
 	}
 
 	auto AddCopyBufferPass(FRDGBuilder& Graph, std::string_view Name, FRDGBufferParameter Source,
@@ -337,16 +348,14 @@ namespace Durin
 		const FRHITextureSubresourceRange& Range) -> FRDGTextureSRVRef
 	{
 		ValidateTextureView(Texture, Range, ETextureCreateFlags::ShaderResource);
-		auto View = std::unique_ptr<FRDGTextureSRV>(new FRDGTextureSRV(Texture, Range));
-		return State->TextureSRVs.emplace_back(std::move(View)).get();
+		return State->AllocView<FRDGTextureSRV>(Texture, Range);
 	}
 
 	auto FRDGBuilder::CreateUAV(FRDGTextureRef Texture,
 		const FRHITextureSubresourceRange& Range) -> FRDGTextureUAVRef
 	{
 		ValidateTextureView(Texture, Range, ETextureCreateFlags::Storage);
-		auto View = std::unique_ptr<FRDGTextureUAV>(new FRDGTextureUAV(Texture, Range));
-		return State->TextureUAVs.emplace_back(std::move(View)).get();
+		return State->AllocView<FRDGTextureUAV>(Texture, Range);
 	}
 
 	auto FRDGBufferView::GetNativeDesc() const -> FRHIBufferViewDesc
@@ -375,15 +384,13 @@ namespace Durin
 	{
 		ValidateBufferView(Buffer, Offset, Size, EBufferUsageFlags::ShaderResource | EBufferUsageFlags::StructuredBuffer
 			| EBufferUsageFlags::ByteAddressBuffer | EBufferUsageFlags::UnorderedAccess);
-		auto View = std::unique_ptr<FRDGBufferSRV>(new FRDGBufferSRV(Buffer, Offset, Size));
-		return State->BufferSRVs.emplace_back(std::move(View)).get();
+		return State->AllocView<FRDGBufferSRV>(Buffer, Offset, Size);
 	}
 
 	auto FRDGBuilder::CreateUAV(FRDGBufferRef Buffer, uint32 Offset, uint32 Size) -> FRDGBufferUAVRef
 	{
 		ValidateBufferView(Buffer, Offset, Size, EBufferUsageFlags::UnorderedAccess);
-		auto View = std::unique_ptr<FRDGBufferUAV>(new FRDGBufferUAV(Buffer, Offset, Size));
-		return State->BufferUAVs.emplace_back(std::move(View)).get();
+		return State->AllocView<FRDGBufferUAV>(Buffer, Offset, Size);
 	}
 
 	auto FRDGBuilder::FindExternalBuffer(FRHIBuffer* Buffer) const -> FRDGBufferRef
@@ -550,18 +557,6 @@ namespace Durin
 		return Buffer;
 	}
 
-	auto FRDGBuilder::CreateToken(std::string_view Name)
-		-> FRDGTokenHandle
-	{
-		RequireBuilding();
-		const uint32 Index = static_cast<uint32>(State->Resources.size());
-		FGraphResource Resource;
-		Resource.Name = State->Qualify(Name);
-		Resource.Kind = ERDGResourceKind::Token;
-		State->AddResource(std::move(Resource));
-		return {State->Owner, Index};
-	}
-
 	auto RDGPrivate::FGraphResource::GetExtractionUse(uint32 Index) const -> FLoweredParameter
 	{
 		const auto& Layout = *GetRDGParameterLayout<FExtractionParameters>();
@@ -625,7 +620,8 @@ namespace Durin
 
 	FRDGPass::FRDGPass(const FInitializer& Init, EMode InMode)
 		: Name(Init.Name), Type(Init.Type), Mode(InMode),
-		  DeclaredResources(Init.Allocator), Prerequisites(Init.Allocator), Parameters(Init.Parameters)
+		  TextureStates(Init.Allocator), BufferStates(Init.Allocator), TextureViews(Init.Allocator),
+		  BufferViews(Init.Allocator), UniformBuffers(Init.Allocator), Prerequisites(Init.Allocator), Parameters(Init.Parameters)
 	{
 		checkf(!Name.empty(), "pass name empty");
 		check(IsSentinel() == (Parameters == nullptr));

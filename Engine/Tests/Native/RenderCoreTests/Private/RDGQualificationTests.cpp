@@ -304,10 +304,10 @@ namespace Durin
 		Builder.BeginCapture();
 		Builder.Configure({.Budget = {.MaxCompileMicroseconds = 1'000'000}});
 		const auto Started = std::chrono::steady_clock::now();
-		auto Parameters = Builder.AllocParameters<FLargeTokenGraphParameters>();
-		for (uint32 Index = 0; Index < Parameters->Tokens.size(); ++Index)
-			Parameters->Tokens[Index] = {
-				Builder.CreateToken("Token." + std::to_string(Index))};
+		auto Parameters = Builder.AllocParameters<FLargeBufferGraphParameters>();
+		for (uint32 Index = 0; Index < Parameters->Buffers.size(); ++Index)
+			Parameters->Buffers[Index] = {
+				CreateTestWordBuffer(Builder, "Buffer." + std::to_string(Index)), 0, 4};
 		const auto Pass = Builder.AddPass("LargeParameters", ERDGPassType::Graphics, Parameters, RDGTest::Noop);
 		ASSERT_TRUE(Pass.IsValid());
 		const auto DeclarationMicroseconds = std::chrono::duration_cast<
@@ -316,10 +316,10 @@ namespace Durin
 		EXPECT_LT(DeclarationMicroseconds, 1'000'000);
 		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 		ASSERT_TRUE(Result.has_value()) << Result.error();
-		EXPECT_EQ(Builder.Capture().Uses.size(), 128u);
+		EXPECT_EQ(Builder.Capture().Parameters.size(), 128u);
 		EXPECT_FALSE(Builder.GetStatistics().bCompileBudgetExceeded);
-		EXPECT_EQ(Builder.Capture().Uses.back().ParameterPath,
-			"FLargeTokenGraphParameters.Tokens[127]");
+		EXPECT_EQ(Builder.Capture().Parameters.back().FieldPath,
+			"FLargeBufferGraphParameters.Buffers[127]");
 	}
 
 	TEST(FRDGQualificationTests, ExecutionPlanIsDeterministicAndSyntheticCompileCostIsBounded)

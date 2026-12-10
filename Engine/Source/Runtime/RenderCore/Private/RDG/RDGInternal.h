@@ -24,13 +24,12 @@ namespace Durin::RDGPrivate
 		uint32 First;
 		uint32 Last;
 
-		auto PlaceBarrier(FRDGTransitionCapture& Event, bool bTexture) const -> void
+		auto PlaceBarrier(FRDGTransition& Event, bool bTexture) const -> bool
 		{
-			if (First == Event.PassIndex || Event.Kind != ERDGTransitionKind::RHIBarrier) return;
-			if (bTexture && Event.After != ERHIAccess::GraphicsShaderRead)
-				Event.Kind = ERDGTransitionKind::RasterOrdered;
-			else
-				Event.PassIndex = First;
+			if (First == Event.PassIndex) return true;
+			if (bTexture && Event.After != ERHIAccess::GraphicsShaderRead) return false;
+			Event.PassIndex = First;
+			return true;
 		}
 	};
 
@@ -60,18 +59,6 @@ namespace Durin::RDGPrivate
 		ERHIRenderTargetLoadAction LoadAction = ERHIRenderTargetLoadAction::Load;
 	};
 
-	inline FPassDeclaredResources::FPassDeclaredResources(FRDGArrayAllocator Allocator)
-		: TextureStates(Allocator), BufferStates(Allocator), Tokens(Allocator),
-		  TextureViews(Allocator), BufferViews(Allocator), UniformBuffers(Allocator) {}
-
-#if DO_CHECK
-	inline auto HashParameters(const FRDGParameterStruct& Parameters) -> size_t
-	{
-		return std::hash<std::string_view>{}({static_cast<const char*>(Parameters.GetContents()),
-			Parameters.GetMetadata()->StructSize});
-	}
-#endif
-
 	struct FGraphExtraction
 	{
 		ERHIAccess FinalAccess;
@@ -79,8 +66,15 @@ namespace Durin::RDGPrivate
 		FBufferRHIRef* BufferDestination = nullptr;
 	};
 
-	using FMergeState = FPassDeclaredResources::FMergeState;
 	class FRDGAllocator;
+
+	// Reconstructed only for transitions and explicit diagnostics.
+	struct FResourceRange final
+	{
+		FRHITextureSubresourceRange TextureRange{};
+		uint64 BufferOffset = 0;
+		uint64 BufferSize = 0;
+	};
 
 	struct FGraphResource
 	{
@@ -92,25 +86,32 @@ namespace Durin::RDGPrivate
 		std::shared_ptr<FRHITextureViewCache> ExternalViewCache;
 		FBufferRHIRef Buffer;
 		uint32 ObservationTag = 0;
-		// Declaration order only. Scheduled lifetimes are tracked separately.
-		uint32 LastPass = UINT32_MAX;
-		uint32 PassStateIndex = 0;
-		// Current read union per resource-local cell. Single-cell resources
-		// need no arena storage. Tokens never participate in access merging.
-		union
+		auto GetTrackingStates() const -> std::span<FSubresourceTrackingState>
 		{
-			FMergeState* MergeState = nullptr;
-			FMergeState** SubresourceMerges;
-		};
-		void InitMergeStates(FRDGAllocator& Arena);
-		auto GetMergeState(size_t Index) -> FMergeState*&
-		{
-			check(Index < CellCount);
-			return CellCount == 1 ? MergeState : SubresourceMerges[Index];
+			if (GraphTexture) return GraphTexture->TrackingStates.AsSpan();
+			check(GraphBuffer);
+			return {&GraphBuffer->TrackingStates, 1};
 		}
-		// The range of global state indices is assigned after all declarations.
-		uint32 FirstCell = 0;
-		uint32 CellCount = 0;
+		auto GetTrackingState(size_t SubresourceIndex) const -> FSubresourceTrackingState&
+		{
+			const auto States = GetTrackingStates();
+			check(SubresourceIndex < States.size());
+			return States[SubresourceIndex];
+		}
+		void InitTrackingStates(FRDGAllocator& Arena, uint32 Count);
+		auto GetDeclaredSubresourceCount() const -> uint32
+		{
+			if (GraphTexture)
+				return GraphTexture->LastDeclaredPass != UINT32_MAX ? GraphTexture->GetSubresourceCount() : 0;
+			return GraphBuffer && GraphBuffer->LastDeclaredPass != UINT32_MAX ? 1u : 0u;
+		}
+		auto GetRange(size_t Index) const -> FResourceRange
+		{
+			check(Index < GetTrackingStates().size());
+			if (GraphTexture) return {GraphTexture->GetSubresourceRange(static_cast<uint32>(Index))};
+			check(GraphBuffer);
+			return {{}, 0, GraphBuffer->Desc.Size};
+		}
 		ERHIAccess InitialAccess = ERHIAccess::Discard;
 		ERHIAccess DeclaredFinalAccess = ERHIAccess::None;
 		bool bExternal = false;
@@ -181,7 +182,7 @@ namespace Durin::RDGPrivate
 		{ return Index < Declarations.size() ? *Declarations[Index] : *Export; }
 	};
 
-	// Graph-local CPU storage. The public Durin::FRDGAllocator manages physical GPU resources.
+	// Graph-local CPU storage. The public Durin::FRDGResourceAllocator manages physical GPU resources.
 	class FRDGAllocator final
 	{
 	public:
@@ -245,28 +246,12 @@ namespace Durin::RDGPrivate
 		TRDGArray<FGraphParameterAllocation*> Allocations;
 	};
 
-	// Reconstructed only for transitions and explicit diagnostics.
-	struct FRangeCell final
-	{
-		FRHITextureSubresourceRange TextureRange{};
-		uint64 BufferOffset = 0;
-		uint64 BufferSize = 0;
-	};
-
-	// Fresh access history for each traversal of retained passes.
-	struct FBarrierCellState final
-	{
-		ERHIAccess Access = ERHIAccess::Discard;
-		ERDGQueueAssignment Queue = ERDGQueueAssignment::Graphics;
-		bool bUsed = false;
-	};
-
 	auto MakeParameterUse(const FRDGParameterMemberMetadata& Member,
 		const FRDGParameterLayoutElement& Element) -> FLoweredParameter;
 
 	auto IsWriteUse(ERDGUse Use) -> bool;
 
-	auto NeedsRangeBarrier(const FBarrierCellState& Cell, ERHIAccess Access, bool bDiscard) -> bool;
+	auto NeedsRangeBarrier(const FBarrierState& History, ERHIAccess Access, bool bDiscard) -> bool;
 
 	auto DescribeTexture(const FRHITexture& Texture) -> FRHITextureDesc;
 
@@ -283,173 +268,145 @@ namespace Durin::RDGPrivate
 
 	auto SafetyLimit(std::string_view Dimension, size_t Actual, size_t Limit) -> std::string;
 
-	using FSubresourceState = FPassDeclaredResources::FSubresourceState;
+	using FSubresourceState = FRDGPass::FSubresourceState;
 
-	struct FTrackingLayout final
+	// Coalesce layers before mips. Both the resource index and the compact
+	// pass slot remain mip-contiguous, even for a partial selection.
+	template<typename F>
+	bool EnumerateBarrierSubresources(const FRDGTexture& Texture,
+		const FRHITextureSubresourceRange& Range, F&& Visit)
 	{
-		std::span<const FGraphResource> GraphResources;
-		size_t CellCount = 0;
-
-		auto GetRange(uint32 Id, size_t Cell) const -> FRangeCell
+		const auto Layout = Texture.GetSubresourceLayout();
+		uint32 PlaneBase = 0;
+		for (auto Bits = static_cast<uint32>(Range.Aspects); Bits; Bits &= Bits - 1)
 		{
-			const auto& Resource = GraphResources[Id];
-			const auto Relative = Cell - Resource.FirstCell;
-			check(Relative < Resource.CellCount);
-			if (Resource.GraphTexture)
-				return {Resource.GraphTexture->GetSubresourceRange(static_cast<uint32>(Relative))};
-			if (Resource.GraphBuffer) return {{}, 0, Resource.GraphBuffer->Desc.Size};
-			return {};
+			const auto Aspect = static_cast<ERHITextureAspect>(1u << std::countr_zero(Bits));
+			const uint32 First = Texture.GetSubresourceIndex(Aspect, Range.FirstMip, Range.FirstArrayLayer);
+			for (uint32 Mip = 0; Mip < Range.NumMips; ++Mip)
+				for (uint32 Layer = 0; Layer < Range.NumArrayLayers; ++Layer)
+					if (!Visit(First + Mip + Layer * Layout.NumMips,
+						PlaneBase + Mip + Layer * Range.NumMips)) return false;
+			PlaneBase += Range.NumMips * Range.NumArrayLayers;
 		}
+		return true;
+	}
 
-		// Coalesce layers before mips. Both the graph index and the compact
-		// pass slot remain mip-contiguous, even for a partial selection.
-		template<typename F>
-		static bool EnumerateBarrierSubresources(const FRDGTexture& Texture,
-			const FRHITextureSubresourceRange& Range, F&& Visit)
+	// Enumerate (pass slot, resource-local subresource) independently of merge-state storage.
+	template<typename FBegin>
+	bool EnumeratePassSubresources(const FRDGPass::FTextureState& Entry, FBegin&& Begin)
+	{
+		const auto& State = Entry.State;
+		if (Entry.Texture->GetSubresourceCount() == 1)
 		{
-			const auto Layout = Texture.GetSubresourceLayout();
-			uint32 PlaneBase = 0;
-			for (auto Bits = static_cast<uint32>(Range.Aspects); Bits; Bits &= Bits - 1)
-			{
-				const auto Aspect = static_cast<ERHITextureAspect>(1u << std::countr_zero(Bits));
-				const uint32 First = Texture.GetSubresourceIndex(Aspect, Range.FirstMip, Range.FirstArrayLayer);
-				for (uint32 Mip = 0; Mip < Range.NumMips; ++Mip)
-					for (uint32 Layer = 0; Layer < Range.NumArrayLayers; ++Layer)
-						if (!Visit(First + Mip + Layer * Layout.NumMips,
-							PlaneBase + Mip + Layer * Range.NumMips)) return false;
-				PlaneBase += Range.NumMips * Range.NumArrayLayers;
-			}
+			auto Visit = Begin(Entry, 1);
+			return Visit(0, 0, State, State.bDiscard, true);
+		}
+		if (!Entry.PassSubresources.empty())
+		{
+			auto Visit = Begin(Entry, Entry.PassSubresources.size());
+			size_t PassSlot = 0;
+			for (const auto& Subresource : Entry.PassSubresources)
+				if (!Visit(PassSlot++, Subresource.SubresourceIndex, Subresource.State, Subresource.State.bDiscard, Subresource.bFirstInRange)) return false;
 			return true;
 		}
+		const auto& Range = Entry.Range;
+		const size_t Count = size_t(Range.NumMips) * Range.NumArrayLayers
+			* std::popcount(static_cast<uint32>(Range.Aspects));
+		auto Visit = Begin(Entry, Count);
+		return EnumerateBarrierSubresources(*Entry.Texture, Range, [&](uint32 SubresourceIndex, uint32 PassSlot) {
+			return Visit(PassSlot, SubresourceIndex, State, State.bDiscard, PassSlot == 0);
+		});
+	}
 
-		// Enumerate (pass slot, graph cell) independently of merge-state storage.
-		template<typename FBegin>
-		bool EnumeratePassCells(const FPassDeclaredResources::FTextureState& Entry, FBegin&& Begin) const
-		{
-			const auto& State = Entry.State;
-			const auto& Resource = GraphResources[State.ResourceIndex];
-			if (Resource.CellCount == 1)
+	template<typename F, typename FResource = std::nullptr_t>
+	bool VisitPass(const FRDGPass& Pass, F&& Visit, FResource OnResource = nullptr)
+	{
+		auto Begin = [&](const auto& Entry, size_t Count) {
+			if constexpr (!std::is_same_v<FResource, std::nullptr_t>)
 			{
-				auto Visit = Begin(Entry, 1);
-				return Visit(0, Resource.FirstCell, State, State.bDiscard, true);
+				Entry.SubresourceMerges = OnResource(Entry.State, Entry.ReferenceCount, Count);
 			}
-			if (!Entry.Cells.empty())
-			{
-				auto Visit = Begin(Entry, Entry.Cells.size());
-				size_t Slot = 0;
-				for (const auto& Cell : Entry.Cells)
-					if (!Visit(Slot++, Resource.FirstCell + Cell.Index, Cell.State, Cell.State.bDiscard, Cell.bFirst)) return false;
-				return true;
-			}
-			const auto& Range = Entry.Range;
-			const size_t Count = size_t(Range.NumMips) * Range.NumArrayLayers
-				* std::popcount(static_cast<uint32>(Range.Aspects));
-			auto Visit = Begin(Entry, Count);
-			return EnumerateBarrierSubresources(*Entry.Texture, Range, [&](uint32 Index, uint32 I) {
-				return Visit(I, Resource.FirstCell + Index, State, State.bDiscard, I == 0);
-			});
-		}
-
-		template<typename F, typename FResource = std::nullptr_t>
-		bool VisitPass(const FRDGPass& Pass, F&& Visit, FResource OnResource = nullptr) const
-		{
-			const auto& Declared = Pass.DeclaredResources;
-			auto Begin = [&](const auto& Entry, size_t Count) {
-				if constexpr (!std::is_same_v<FResource, std::nullptr_t>)
-				{
-					Entry.SubresourceMerges = OnResource(Entry.State, Entry.ReferenceCount, Count);
-				}
-				auto* Slots = Count == 1 ? &Entry.MergeState : Entry.SubresourceMerges;
-				return [Slots, Count, &Visit](size_t Slot, size_t Cell, const FSubresourceState& State,
-					bool bDiscard, bool bFirst) {
-					check(Slot < Count);
-					return Visit(State, Cell, bDiscard, bFirst, Slots ? Slots + Slot : nullptr);
-				};
+			auto* Slots = Count == 1 ? &Entry.MergeState : Entry.SubresourceMerges;
+			return [Slots, Count, &Visit](size_t PassSlot, size_t SubresourceIndex, const FSubresourceState& State,
+				bool bDiscard, bool bFirst) {
+				check(PassSlot < Count);
+				return Visit(State, SubresourceIndex, bDiscard, bFirst, Slots ? Slots + PassSlot : nullptr);
 			};
-			for (const auto& Texture : Declared.TextureStates)
-				if (!EnumeratePassCells(Texture, Begin)) return false;
-			for (const auto& Buffer : Declared.BufferStates)
-			{
-				const auto& State = Buffer.State;
-				if constexpr (!std::is_same_v<FResource, std::nullptr_t>) OnResource(State, Buffer.ReferenceCount, 1);
-				if (!Visit(State, GraphResources[State.ResourceIndex].FirstCell, State.bDiscard, true, &Buffer.MergeState)) return false;
-			}
-			for (const auto& Token : Declared.Tokens)
-			{
-				if constexpr (!std::is_same_v<FResource, std::nullptr_t>) OnResource(Token, 0u, 0);
-				if (!Visit(Token, GraphResources[Token.ResourceIndex].FirstCell, Token.bDiscard, true, nullptr)) return false;
-			}
-			return true;
+		};
+		for (const auto& Texture : Pass.TextureStates)
+			if (!EnumeratePassSubresources(Texture, Begin)) return false;
+		for (const auto& Buffer : Pass.BufferStates)
+		{
+			const auto& State = Buffer.State;
+			if constexpr (!std::is_same_v<FResource, std::nullptr_t>) OnResource(State, Buffer.ReferenceCount, 1);
+			if (!Visit(State, 0, State.bDiscard, true, &Buffer.MergeState)) return false;
 		}
-	};
+		return true;
+	}
 
-	template <bool bMerged = true, typename FTransitionVisitor, typename FUseVisitor, typename FUseBeginVisitor>
-	auto TraverseExecutionStates(const FTrackingLayout& Cells,
-		std::span<const FGraphResource> Resources, const FGraphPassView& Passes,
+	template <typename FTransitionVisitor, typename FUseBeginVisitor>
+	auto TraverseExecutionStates(std::span<FGraphResource> Resources, const FGraphPassView& Passes,
 		std::span<const FRDGCompiledPass> ScheduledPasses,
 		std::span<const FRDGResourceLifetime> Lifetimes, bool bAsyncEnabled,
-		FTransitionVisitor&& OnTransition, FUseVisitor&& OnUse,
+		FTransitionVisitor&& OnTransition,
 		FUseBeginVisitor&& OnUseBegin) -> bool
 	{
-		std::vector<FBarrierCellState> States(Cells.CellCount);
-		for (const auto& Resource : Resources)
-			for (size_t I = 0; I < Resource.CellCount; ++I)
-				States[Resource.FirstCell + I].Access = Resource.InitialAccess;
+		for (uint32 Id = 0; Id < Resources.size(); ++Id)
+		{
+			if (Lifetimes[Id].bCulled) continue;
+			auto& Resource = Resources[Id];
+			for (auto& State : Resource.GetTrackingStates())
+				std::construct_at(&State.Barrier, FBarrierState{.Access = Resource.InitialAccess});
+		}
 
 		for (uint32 PassIndex = 0; PassIndex < ScheduledPasses.size(); ++PassIndex)
 		{
 			const uint32 DeclarationIndex = ScheduledPasses[PassIndex].DeclarationIndex;
 			const auto Queue = bAsyncEnabled && Passes[DeclarationIndex].bAsyncComputeEligible
 				? ERDGQueueAssignment::AsyncCompute : ERDGQueueAssignment::Graphics;
-			if (!Cells.VisitPass(Passes[DeclarationIndex], [&](const FSubresourceState& Use, size_t CellIndex,
-				bool bDiscard, bool bFirstCell, const FMergeState* MergeState) {
-					auto& Cell = States[CellIndex];
-					check(MergeState || Use.Kind == ERDGResourceKind::Token);
-					const auto Access = bMerged && MergeState && MergeState->Shared ? MergeState->Shared->Access : Use.Access;
+			if (!VisitPass(Passes[DeclarationIndex], [&](const FSubresourceState& Use, size_t SubresourceIndex,
+				bool bDiscard, bool bFirstSubresource, const FMergeState* MergeState) {
+					auto& Resource = Resources[Use.ResourceIndex];
+					auto& History = Resource.GetTrackingState(SubresourceIndex).Barrier;
+					check(MergeState);
+					const auto Access = MergeState->Shared ? MergeState->Shared->Access : Use.Access;
 					check(EnumHasAllFlags(Access, Use.Access));
-					if (bFirstCell && !OnUseBegin(DeclarationIndex)) return false;
-					auto Emit = [&](ERHIAccess Before, ERHIAccess After,
-						ERDGTransitionKind Kind, bool bDiscardBefore) -> bool {
-						const auto Range = Cells.GetRange(Use.ResourceIndex, CellIndex);
-						return OnTransition(FRDGTransitionCapture{Use.ResourceIndex,
-							PassIndex, Before, After, Range.TextureRange,
-							Range.BufferOffset, Range.BufferSize, false, bDiscardBefore, Kind,
-							Kind == ERDGTransitionKind::RHIBarrier ? Cell.Queue : Queue, Queue}, CellIndex);
-					};
-					if (Use.Kind != ERDGResourceKind::Token && (NeedsRangeBarrier(Cell, Access, bDiscard) || Cell.Queue != Queue))
+					if (bFirstSubresource && !OnUseBegin(DeclarationIndex)) return false;
+					if (NeedsRangeBarrier(History, Access, bDiscard) || History.Queue != Queue)
+					{
+						const auto Range = Resource.GetRange(SubresourceIndex);
 						// A tracked import keeps its contents until the pass records its clear.
-						if (!Emit(Cell.Access, Access, ERDGTransitionKind::RHIBarrier,
-							bDiscard && Cell.Access != ERHIAccess::Tracked)) return false;
-					if (Use.bPassManagedTransition && !Emit(Access, Use.ResultAccess, ERDGTransitionKind::PassManaged, false))
-						return false;
-					Cell.Access = Use.bPassManagedTransition ? Use.ResultAccess : Access;
-					Cell.Queue = Queue;
-					Cell.bUsed = true;
-					OnUse(DeclarationIndex, Use, CellIndex, IsWriteUse(Use.Use));
+						if (!OnTransition(FRDGTransition{Use.ResourceIndex, PassIndex, History.Access, Access,
+							Range.TextureRange, Range.BufferOffset, Range.BufferSize, false,
+							bDiscard && History.Access != ERHIAccess::Tracked, History.Queue, Queue}, History.LastUsers)) return false;
+					}
+					History.Access = Use.bPassManagedTransition ? Use.ResultAccess : Access;
+					History.Queue = Queue;
+					History.bUsed = true;
+					History.LastUsers[Queue == ERDGQueueAssignment::AsyncCompute ? 1 : 0] = PassIndex;
 					return true;
 				})) return false;
 		}
 		for (uint32 Id = 0; Id < Resources.size(); ++Id)
 		{
-			const auto& Resource = Resources[Id];
-			if (Resource.Kind == ERDGResourceKind::Token || Lifetimes[Id].bCulled) continue;
+			auto& Resource = Resources[Id];
+			if (Lifetimes[Id].bCulled) continue;
 			const auto FinalAccess = Resource.GetFinalAccess();
 			const auto EmitFinal = [&](size_t I) {
-				const size_t CellIndex = Resource.FirstCell + I;
-				const auto& Cell = States[CellIndex];
-				if (!Cell.bUsed
-					|| ((FinalAccess == ERHIAccess::None || FinalAccess == Cell.Access)
-						&& Cell.Queue == ERDGQueueAssignment::Graphics)) return true;
-				const auto Range = Cells.GetRange(Id, CellIndex);
-				return OnTransition(FRDGTransitionCapture{Id, UINT32_MAX, Cell.Access,
-					FinalAccess == ERHIAccess::None ? Cell.Access : FinalAccess,
+				const auto& History = Resource.GetTrackingState(I).Barrier;
+				if (!History.bUsed
+					|| ((FinalAccess == ERHIAccess::None || FinalAccess == History.Access)
+						&& History.Queue == ERDGQueueAssignment::Graphics)) return true;
+				const auto Range = Resource.GetRange(I);
+				return OnTransition(FRDGTransition{Id, UINT32_MAX, History.Access,
+					FinalAccess == ERHIAccess::None ? History.Access : FinalAccess,
 					Range.TextureRange, Range.BufferOffset, Range.BufferSize, true, false,
-					ERDGTransitionKind::RHIBarrier, Cell.Queue, ERDGQueueAssignment::Graphics}, CellIndex);
+					History.Queue, ERDGQueueAssignment::Graphics}, History.LastUsers);
 			};
-			if (Resource.GraphTexture && Resource.CellCount > 1)
+			if (Resource.GraphTexture && Resource.GetTrackingStates().size() > 1)
 			{
 				const auto& Texture = *Resource.GraphTexture;
-				if (!Cells.EnumerateBarrierSubresources(Texture, Texture.GetSubresourceRange(),
+				if (!EnumerateBarrierSubresources(Texture, Texture.GetSubresourceRange(),
 					[&](uint32 Index, uint32) { return EmitFinal(Index); })) return false;
 			}
 			else if (!EmitFinal(0)) return false;
@@ -457,7 +414,5 @@ namespace Durin::RDGPrivate
 		return true;
 	}
 
-	auto BuildTrackingLayout(std::span<FGraphResource> Resources, uint32 MaxSubresources)
-		-> std::expected<FTrackingLayout, std::string>;
 
 }

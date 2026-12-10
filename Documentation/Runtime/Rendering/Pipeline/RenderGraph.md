@@ -54,7 +54,7 @@ or executing a graph through `FRDGBuilder`; narrower consumers use:
 - `RDG/RDGParameters.h` for parameter wrappers, metadata/layout construction,
   resolution, typed resource views, and layout validation.
 - `RDG/RDGBlackboard.h` for typed state shared by graph authors.
-- `RDG/RDGAllocator.h` for allocation requests, backing publication and retirement.
+- `RDG/RDGResourceAllocator.h` for allocation requests, backing publication and retirement.
 - `RDG/RDGExecution.h` for execution state, budgets, dependencies, barriers, and the logical execution plan.
 - `RDG/RDGDiagnostics.h` for owning captures and observational statistics.
 
@@ -87,7 +87,7 @@ payloads without modifying the compiled plan.
 Graph-created textures and buffers use description-first `CreateTexture`/`CreateBuffer` declarations. `GetTextureDesc` returns an owned description snapshot for a texture in this builder; null or foreign graph references return absence, without exporting backing pointers or borrowing declaration storage.
 
 Non-const `Execute(CommandList, Allocator)` compiles the graph, records passes, and publishes extraction outputs. The optional
-`FRDGAllocator*` supplies resource allocation; omitting it is valid only when no
+`FRDGResourceAllocator*` supplies resource allocation; omitting it is valid only when no
 retained logical RHI resource requires allocation. The allocator acquires each retained resource into its graph-local backing at first use.
 The builder returns ordinary resources after their last recorded use. A merged raster
 pass or parallel recording group acquires its inputs before recording begins. Queue
@@ -100,7 +100,7 @@ release-enabled contract violation. An exception from user recording code
 terminates the process.
 
 All declaration and mutation methods require Building through release-enabled
-`requiref`, including parameter submission and allocation, resource/token
+`requiref`, including parameter submission and allocation, resource
 creation, extraction, uses, dependencies, roots, culling, and budget edits.
 Callbacks and allocators cannot reopen authoring. The state gate does not make
 concurrent calls thread-safe. External initial access must match the actual ordered entrance
@@ -162,7 +162,7 @@ the caller has already populated the pass parameters. Register or extract physic
 - `QueueTextureExtraction` and `QueueBufferExtraction` make a resource an
   explicit terminal consumer (`RDG.Export`) of its complete byte or
   aspect/mip/layer range. This node requires valid stored texture contents in every
-  cell, retains the final producers through ordinary value dependencies,
+  subresource, retains the final producers through ordinary value dependencies,
   extends allocation lifetimes through export, and applies the requested final
   access. It appears in scheduled passes, captures, and structural budgets;
   an output-free graph has no export node. External resources with discarded
@@ -212,7 +212,7 @@ Captures distinguish planned handoffs from actual `AliasSourceId` publication.
 `AllocParameters<T>()` constructs one registered standard-layout parameter
 object in builder-owned aligned storage. The metadata for `T` owns its stable
 structure name, size, alignment, and ordered member descriptions. Supported
-members are texture, buffer, token, color attachment,
+members are texture, buffer, color attachment,
 depth/stencil attachment, and managed-texture wrappers. Members may also be
 fixed arrays or nested registered parameter structures. A default-constructed
 texture, buffer, view, or attachment reference omits that resource use. A CPU-only
@@ -247,7 +247,7 @@ state. Fixed arrays follow the same traversal as static wrappers.
 `IndirectArgumentRead`. It is legal in graphics and compute passes, cannot be
 decorated as a reflected shader binding, and preserves its exact record range
 for command validation and capture. Dependencies, barriers, extraction and
-queue handoffs use the whole buffer. It consumes one tracking cell.
+queue handoffs use the whole buffer. It uses one inline tracking state.
 
 The first typed use in each module compiles that constexpr-friendly metadata
 into one function-local immutable `FRDGParameterLayout`. The layout owns
@@ -278,7 +278,7 @@ reuse the same object. Shader helpers that clear unused fields require a fresh
 mutable block. `FRDGPass::GetParameters()` returns a borrowed `FRDGParameterStruct`
 for an authored pass. Its layout, data address and graph identity remain bound
 together during declaration and recording. `Enumerate` walks the flattened
-layout in declaration order. The texture, buffer, render target and token
+layout in declaration order. The texture, buffer and render target
 enumerators use precomputed indices and preserve order within each category.
 Counts describe layout slots. Value traversal skips absent uniform references
 and visits unbound wrappers whose storage exists. `EnumerateUniformBuffers`
@@ -286,13 +286,14 @@ visits bound resource uniform paths. Explicit capture enumerates the layout
 and resolves each element against the same immutable block during compilation.
 
 `SetupPassResources` lowers each present field in declaration order and
-updates the matching texture, buffer or token state during the same traversal.
+updates the matching entry in `FRDGPass::TextureStates` or `FRDGPass::BufferStates`.
+The pass also holds its texture views, buffer views and resource uniform buffers.
 Each texture and buffer state counts references and tracks direct access
 separately from access through declared views. A resource's `PassStateIndex`
-is local to its category and valid only when `LastPass` matches the current
+is local to its category and valid only when `LastDeclaredPass` matches the current
 declaration. Lifetime and alias analysis visit each distinct resource once.
 A pass stores a uniform texture range inline and expands distinct ranges
-into pass-local texture cells. Each buffer stores one combined access mask.
+into pass-local subresource entries. Each buffer stores one combined access mask.
 Explicit capture reads the immutable parameter block for field paths and ranges.
 Submission validates handles and ranges before publishing the pass.
 Debug and Release additionally diagnose incompatible access and overlapping fields. Production and test passes submit
@@ -380,8 +381,7 @@ A read-only buffer barrier can move to the group prologue when its tracked range
 no earlier user in the group. For ordinary buffers, a write followed by a read of the
 same buffer keeps the pass boundary even when the declared byte ranges are disjoint.
 A raster pass that writes any non-attachment texture or buffer forms its own group,
-even when later passes never read that resource. Read-only inputs and logical tokens
-do not count as GPU writes. Managed transitions and queue/submission frontiers still prevent merging. The first load/clear
+even when later passes never read that resource. Managed transitions and queue/submission frontiers still prevent merging. The first load/clear
 and final store remain native operations; internal attachment ordering is captured
 as `RasterOrdered`, excluded from executable barrier counts.
 
@@ -448,7 +448,7 @@ missing resources rejected before RHI recording.
 Missing graph authority, copied or foreign owner objects, duplicate aliases,
 wrong binding type, wrong pass domain, missing backing, or an incomplete array
 also fail before an affected parameter command, draw, or dispatch. Attachments,
-tokens, managed-transition wrappers, dynamic arrays, null descriptors, and
+managed-transition wrappers, dynamic arrays, null descriptors, and
 partially bound arrays cannot be shader-composed.
 
 When a draw chooses its input during recording, declare each candidate during

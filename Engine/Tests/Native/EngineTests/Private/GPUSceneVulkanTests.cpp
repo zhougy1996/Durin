@@ -97,7 +97,7 @@ namespace Durin
 				SCOPED_TRACE(Name);
 				const auto Pass = std::ranges::find(Capture.Passes, Name, &FRDGPassCapture::Name);
 				ASSERT_NE(Pass, Capture.Passes.end());
-				EXPECT_TRUE(std::ranges::any_of(Capture.Uses, [&](const FRDGUseCapture& Use) {
+				EXPECT_TRUE(std::ranges::any_of(Capture.Parameters, [&](const FRDGParameterCapture& Use) {
 					return Use.PassDeclarationIndex == Pass->DeclarationIndex && Use.Access == Access
 						&& Use.BufferOffset == Offset && Use.BufferSize == Size;
 				}));

@@ -26,13 +26,36 @@ namespace Durin
 
 	// Instance access is normalized when the pass is submitted, never cached in
 	// the shared parameter layout. Ranges are exact and discard is independent.
-	struct FRDGTextureAccess final
+	struct FRDGTextureAccess
 	{
 		FRDGTextureRef Texture = nullptr;
 		FRHITextureSubresourceRange Range{};
 		ERDGUse Use = ERDGUse::Read;
 		ERHIAccess Access = ERHIAccess::None;
 		bool bDiscard = false;
+	};
+
+	template<ERHIAccess InAccess>
+	struct TRDGTextureAccess final : FRDGTextureAccess
+	{
+	private:
+		static constexpr auto ShaderReads = ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead;
+		static constexpr auto ReadWrite = ERHIAccess::GraphicsShaderReadWrite | ERHIAccess::ComputeShaderReadWrite
+			| ERHIAccess::ColorAttachmentReadWrite | ERHIAccess::DepthStencilReadWrite;
+		static_assert(InAccess != ERHIAccess::None && (EnumHasAllFlags(ShaderReads, InAccess)
+			|| InAccess == ERHIAccess::DepthStencilRead || InAccess == ERHIAccess::TransferRead
+			|| InAccess == ERHIAccess::TransferWrite
+			|| (std::has_single_bit(static_cast<uint32>(InAccess)) && EnumHasAllFlags(ReadWrite, InAccess))),
+			"Invalid RDG texture pass access");
+
+	public:
+		static constexpr ERHIAccess Access = InAccess;
+		static constexpr ERDGUse Use = InAccess == ERHIAccess::TransferWrite ? ERDGUse::Write
+			: EnumHasAnyFlags(ReadWrite, InAccess) ? ERDGUse::ReadWrite : ERDGUse::Read;
+
+		constexpr TRDGTextureAccess() : FRDGTextureAccess{nullptr, {}, Use, Access} {}
+		constexpr TRDGTextureAccess(FRDGTextureRef InTexture, FRHITextureSubresourceRange InRange)
+			: FRDGTextureAccess{InTexture, InRange, Use, Access} {}
 	};
 
 	struct FRDGBufferAccess final
@@ -43,12 +66,6 @@ namespace Durin
 		ERDGUse Use = ERDGUse::Read;
 		ERHIAccess Access = ERHIAccess::None;
 		bool bDiscard = false;
-	};
-
-	// Carries one graph-local logical scheduling value.
-	struct FRDGTokenParameter final
-	{
-		FRDGTokenHandle Token;
 	};
 
 	// Carries a graph-local color attachment and its exact runtime range.
@@ -224,7 +241,6 @@ namespace Durin
 		std::vector<FRDGParameterLayoutElement> Elements;
 		std::vector<uint32> TextureElements;
 		std::vector<uint32> BufferElements;
-		std::vector<uint32> TokenElements;
 		std::vector<uint32> AttachmentElements;
 		std::vector<FRDGParameterShaderBinding> ShaderBindings;
 		// One representative leaf per distinct resource uniform path, in declaration order.
@@ -280,8 +296,6 @@ namespace Durin
 		void EnumerateBuffers(F&& Visit) const { EnumerateCategory(Layout.BufferElements, Visit); }
 		template<typename F>
 		void EnumerateRenderTargets(F&& Visit) const { EnumerateCategory(Layout.AttachmentElements, Visit); }
-		template<typename F>
-		void EnumerateTokens(F&& Visit) const { EnumerateCategory(Layout.TokenElements, Visit); }
 
 		template<typename F>
 		void EnumerateUniformBuffers(F&& Visit) const
@@ -361,6 +375,14 @@ namespace Durin
 		static constexpr uint32 ElementSize = sizeof(MemberType);
 	};
 
+	// Fixed access uses the same layout and lowering as dynamic access, including in arrays.
+	template<ERHIAccess Access>
+	struct TRDGParameterMemberTraits<TRDGTextureAccess<Access>> : TRDGParameterMemberTraits<FRDGTextureAccess>
+	{
+		static_assert(std::is_standard_layout_v<TRDGTextureAccess<Access>>);
+		static_assert(sizeof(TRDGTextureAccess<Access>) == sizeof(FRDGTextureAccess));
+	};
+
 	template<typename Value>
 	struct TRDGParameterMemberTraits<std::optional<Value>>
 		: TRDGParameterMemberTraits<Value>
@@ -406,7 +428,6 @@ namespace Durin
 			|| std::same_as<ExpectedType, FRDGBufferAccess>
 			|| std::same_as<ExpectedType, FRDGColorAttachmentBinding>
 			|| std::same_as<ExpectedType, FRDGDepthStencilAttachmentBinding>
-			|| std::same_as<ExpectedType, FRDGTokenParameter>
 			|| std::same_as<ExpectedType, FRDGColorAttachmentParameter>
 			|| std::same_as<ExpectedType,
 				FRDGDepthStencilAttachmentParameter>

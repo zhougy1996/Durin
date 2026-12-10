@@ -123,9 +123,6 @@ namespace Durin::RDGPrivate
 				case ERDGParameterMemberKind::Buffer:
 					ExpectedElementSize = sizeof(FRDGBufferParameter);
 					break;
-				case ERDGParameterMemberKind::Token:
-					ExpectedElementSize = sizeof(FRDGTokenParameter);
-					break;
 				case ERDGParameterMemberKind::ColorAttachment:
 				case ERDGParameterMemberKind::ManagedColorAttachment:
 					ExpectedElementSize = sizeof(FRDGColorAttachmentParameter);
@@ -145,8 +142,6 @@ namespace Durin::RDGPrivate
 					== ERDGResourceKind::Texture;
 				const bool bBufferKind = Member.ResourceKind
 					== ERDGResourceKind::Buffer;
-				const bool bTokenKind = Member.ResourceKind
-					== ERDGResourceKind::Token;
 				bool bShapeValid = false;
 				switch (Member.Kind)
 				{
@@ -198,13 +193,6 @@ namespace Durin::RDGPrivate
 				case ERDGParameterMemberKind::Buffer:
 					bShapeValid = bBufferKind
 						&& Member.RangeKind == ERDGParameterRangeKind::BufferBytes
-						&& !Member.bPassManagedTransition
-						&& Member.ResultAccess == ERHIAccess::None;
-					break;
-				case ERDGParameterMemberKind::Token:
-					bShapeValid = bTokenKind
-						&& Member.RangeKind == ERDGParameterRangeKind::None
-						&& Member.Access == ERHIAccess::None
 						&& !Member.bPassManagedTransition
 						&& Member.ResultAccess == ERHIAccess::None;
 					break;
@@ -403,10 +391,7 @@ namespace Durin
 	auto FRDGParameterStruct::LowerParameter(const FRDGParameter& Input, FLoweredParameter& Use) const -> bool
 	{
 		const auto GetResourceIndex = [&](const auto& Handle) {
-			if constexpr (std::is_pointer_v<std::remove_cvref_t<decltype(Handle)>>)
-				return Handle && Handle->Owner == Owner ? Handle->Index : UINT32_MAX;
-			else
-				return Handle.Owner == Owner ? Handle.Index : UINT32_MAX;
+			return Handle && Handle->Owner == Owner ? Handle->Index : UINT32_MAX;
 		};
 
 		const auto& [Element, Member, ElementData] = Input;
@@ -497,14 +482,6 @@ namespace Durin
 					Use.BufferOffset = Value.Offset;
 					Use.BufferSize = Value.Size;
 				});
-		case ERDGParameterMemberKind::Token:
-		{
-			const auto& Value = *static_cast<const FRDGTokenParameter*>(ElementData);
-			Use = MakeParameterUse(Member, Element);
-			Use.ResourceIndex = GetResourceIndex(Value.Token);
-			Use.bDiscard = Member.Use != ERDGUse::Read;
-			return true;
-		}
 		case ERDGParameterMemberKind::ColorAttachment:
 		case ERDGParameterMemberKind::ManagedColorAttachment:
 			return Visit.template operator()<
@@ -684,8 +661,6 @@ namespace Durin
 					case ERDGParameterMemberKind::BufferSRV:
 					case ERDGParameterMemberKind::BufferUAV:
 						AddCategory(Layout->BufferElements); break;
-					case ERDGParameterMemberKind::Token:
-						AddCategory(Layout->TokenElements); break;
 					case ERDGParameterMemberKind::ColorAttachment:
 					case ERDGParameterMemberKind::ColorAttachmentBinding:
 					case ERDGParameterMemberKind::DepthStencilAttachmentBinding:

@@ -156,6 +156,8 @@ namespace Durin
 		const FGPUTimingQueryRHIRef& Query);
 	using FGroundTruthAmbientOcclusionFeatureTimingQuerySink = void (*)(
 		const FGPUTimingQueryRHIRef& Query);
+	// Color readback callbacks receive mip 0 / layer 0 in TransferRead and leave it there.
+	// The separate GBuffer depth callback samples in GraphicsShaderRead.
 	using FHDRSceneColorCaptureSink = void (*)(
 		FRHICommandListImmediate& CommandList,
 		FRHITexture* SceneColor,
@@ -165,8 +167,8 @@ namespace Durin
 		FRHITexture* Material,
 		FRHITexture* Normals,
 		FRHITexture* Surface,
-		FRHITexture* BasePassColor,
-		FRHITexture* Depth);
+		FRHITexture* BasePassColor);
+	using FGBufferDepthCaptureSink = void (*)(FRHICommandListImmediate&, FRHITexture*);
 	using FGBufferModelDataCaptureSink = void (*)(FRHICommandListImmediate&, FRHITexture*);
 	using FDeferredDirectionalCaptureSink = void (*)(
 		FRHICommandListImmediate& CommandList,
@@ -218,7 +220,7 @@ namespace Durin
 		FHDRSceneColorCaptureSink Sink) -> void;
 
 	// Development seam receiving the completed qualification geometry buffers.
-	RENDERER_API auto SetGBufferCaptureSink(FGBufferCaptureSink Sink) -> void;
+	RENDERER_API auto SetGBufferCaptureSink(FGBufferCaptureSink Sink, FGBufferDepthCaptureSink Depth = nullptr) -> void;
 	RENDERER_API auto SetGBufferModelDataCaptureSink(FGBufferModelDataCaptureSink Sink) -> void;
 	auto GetGBufferModelDataCaptureSink() -> FGBufferModelDataCaptureSink;
 	RENDERER_API auto SetDeferredDirectionalCaptureSink(
@@ -250,6 +252,7 @@ namespace Durin
 	auto GetGroundTruthAmbientOcclusionFeatureTimingQuerySink()
 		-> FGroundTruthAmbientOcclusionFeatureTimingQuerySink;
 	auto GetHDRSceneColorCaptureSink() -> FHDRSceneColorCaptureSink;
+	auto GetGBufferDepthCaptureSink() -> FGBufferDepthCaptureSink;
 	auto GetGBufferCaptureSink() -> FGBufferCaptureSink;
 	auto GetDeferredDirectionalCaptureSink()
 		-> FDeferredDirectionalCaptureSink;

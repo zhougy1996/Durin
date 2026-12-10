@@ -696,7 +696,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 						ASSERT_NE(Pass, Capture.Passes.end()) << PassName;
 						ASSERT_NE(Texture, Capture.Resources.end()) << TextureName;
 						EXPECT_EQ(Texture->TextureExtent, FIntPoint(34, 17));
-						EXPECT_TRUE(std::ranges::any_of(Capture.Uses, [&](const FRDGUseCapture& Use) {
+						EXPECT_TRUE(std::ranges::any_of(Capture.Parameters, [&](const FRDGParameterCapture& Use) {
 							return Use.PassDeclarationIndex == Pass->DeclarationIndex && Use.ResourceId == Texture->ResourceId && Use.Access == Access
 								&& (!Discard || Use.bDiscard == *Discard);
 						})) << PassName << " / " << TextureName;

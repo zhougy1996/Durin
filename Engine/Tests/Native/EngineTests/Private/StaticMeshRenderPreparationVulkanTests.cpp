@@ -1,3 +1,4 @@
+#include "TextureCopyReadbackTestSupport.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "DObject/Package.h"
 #include "Hash/XxHash.h"
@@ -2275,9 +2276,11 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 					EXPECT_EQ(Cascades, 1u); ReadGeometryTexture(Commands, Depth, *ShadowCapture, true);
 				});
 				if (Mode == ERenderMode::Lit) SetGBufferCaptureSink(+[](FRHICommandListImmediate& Commands,
-					FRHITexture* Material, FRHITexture* Normals, FRHITexture* Surface, FRHITexture* Emissive, FRHITexture* Depth) {
-					const std::array Textures{Material, Normals, Surface, Emissive, Depth};
-					for (size_t A = 0; A < Textures.size(); ++A) ReadGeometryTexture(Commands, Textures[A], (*Capture)[A], A == 4);
+					FRHITexture* Material, FRHITexture* Normals, FRHITexture* Surface, FRHITexture* Emissive) {
+					const std::array Textures{Material, Normals, Surface, Emissive};
+					for (size_t A = 0; A < Textures.size(); ++A) Durin::Tests::ReadCopySourcePixels(Commands, Textures[A], (*Capture)[A]);
+				}, +[](FRHICommandListImmediate& Commands, FRHITexture* Depth) {
+					ReadGeometryTexture(Commands, Depth, (*Capture)[4], true);
 				});
 			}, [&](FRHICommandListImmediate& Commands, FRHITexture* Target) {
 				ReadGeometryTexture(Commands, Target, Pixels[I]);
@@ -3063,9 +3066,11 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 					}
 					if (bObserveDrawStats) SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Value) { Sink->Telemetry = Value; });
 					else SetViewRenderTelemetrySink(nullptr);
-					if (bCaptureOutputs) SetGBufferCaptureSink(+[](FRHICommandListImmediate& C, FRHITexture* A, FRHITexture* B, FRHITexture* D, FRHITexture* E, FRHITexture* Z) {
-						const std::array Textures{A, B, D, E, Z};
-						for (size_t I = 0; I < Textures.size(); ++I) ReadGeometryTexture(C, Textures[I], Sink->GBuffer[I], I == 4);
+					if (bCaptureOutputs) SetGBufferCaptureSink(+[](FRHICommandListImmediate& C, FRHITexture* A, FRHITexture* B, FRHITexture* D, FRHITexture* E) {
+						const std::array Textures{A, B, D, E};
+						for (size_t I = 0; I < Textures.size(); ++I) Durin::Tests::ReadCopySourcePixels(C, Textures[I], Sink->GBuffer[I]);
+					}, +[](FRHICommandListImmediate& C, FRHITexture* Depth) {
+						ReadGeometryTexture(C, Depth, Sink->GBuffer[4], true);
 					});
 					if (bCaptureOutputs) SetShadowDepthCaptureSink(+[](FRHICommandListImmediate& C, FRHITexture* Texture, uint32) { ReadGeometryTexture(C, Texture, Sink->Shadow, true); });
 				},
@@ -3796,7 +3801,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
                         const auto Buffer = std::ranges::find(Capture.Resources, "Scene.InstanceCulling.IndirectArguments", &FRDGResourceCapture::Name);
                         ASSERT_NE(Buffer, Capture.Resources.end());
                         std::vector<uint64> ArgumentOffsets;
-                        for (const auto& Use : Capture.Uses)
+                        for (const auto& Use : Capture.Parameters)
                         {
                             if (Use.ResourceId == Buffer->ResourceId && Use.Access == ERHIAccess::IndirectArgumentRead)
                             {
@@ -4338,8 +4343,8 @@ TEST(FMaterialParameterCollectionVulkanTests,
 					ShadowCapture = &ShadowDepth[I];
 					SetGBufferCaptureSink(+[](FRHICommandListImmediate& LocalCommands,
 						FRHITexture* MaterialTexture, FRHITexture*, FRHITexture*,
-						FRHITexture*, FRHITexture*) {
-						ReadGeometryTexture(LocalCommands, MaterialTexture,
+						FRHITexture*) {
+						Durin::Tests::ReadCopySourcePixels(LocalCommands, MaterialTexture,
 							*GBufferCapture);
 					});
 					SetShadowDepthCaptureSink(+[](FRHICommandListImmediate& LocalCommands,
@@ -4659,8 +4664,9 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransforms
 					Capture = &Observation;
 					if (Mode == ERenderMode::Lit)
 						SetGBufferCaptureSink(+[](FRHICommandListImmediate& C, FRHITexture*, FRHITexture* Normals,
-							FRHITexture*, FRHITexture*, FRHITexture* Depth) {
-							ReadGeometryTexture(C, Normals, Capture->Normals);
+							FRHITexture*, FRHITexture*) {
+							Durin::Tests::ReadCopySourcePixels(C, Normals, Capture->Normals);
+						}, +[](FRHICommandListImmediate& C, FRHITexture* Depth) {
 							ReadGeometryTexture(C, Depth, Capture->Depth, true);
 						});
 				},
@@ -6504,7 +6510,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ExplicitTextureLODVertexDisplaceme
 						.SetFlags(ETextureCreateFlags::RenderTargetable|ETextureCreateFlags::ShaderResource|ETextureCreateFlags::SourceCopy),
 					[&](const auto&) {
 						Capture = &Depth;
-						SetGBufferCaptureSink(+[](FRHICommandListImmediate& Commands,FRHITexture*,FRHITexture*,FRHITexture*,FRHITexture*,FRHITexture* Z) {
+						SetGBufferCaptureSink(nullptr, +[](FRHICommandListImmediate& Commands, FRHITexture* Z) {
 							ReadGeometryTexture(Commands,Z,*Capture,true);
 						});
 					}, [](FRHICommandListImmediate&,FRHITexture*) {});
@@ -6608,8 +6614,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, DefaultLitSpecularMatchesForwardDe
                 FRHITextureCreateDesc::Create2D("SpecularOutput",96,96,EPixelFormat::SRGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable|ETextureCreateFlags::ShaderResource|ETextureCreateFlags::SourceCopy),
                 [&](const auto&) {
                     Sink=&Observation;
-                    SetHDRSceneColorCaptureSink(+[](FRHICommandListImmediate& C,FRHITexture* HDR,FRHITexture*) { ReadGeometryTexture(C,HDR,Sink->HDR); });
-                    SetGBufferCaptureSink(+[](FRHICommandListImmediate& C,FRHITexture*,FRHITexture*,FRHITexture* Surface,FRHITexture*,FRHITexture*) { ReadGeometryTexture(C,Surface,Sink->Surface); });
+                    SetHDRSceneColorCaptureSink(+[](FRHICommandListImmediate& C,FRHITexture* HDR,FRHITexture*) { Durin::Tests::ReadCopySourcePixels(C,HDR,Sink->HDR); });
+                    SetGBufferCaptureSink(+[](FRHICommandListImmediate& C,FRHITexture*,FRHITexture*,FRHITexture* Surface,FRHITexture*) { Durin::Tests::ReadCopySourcePixels(C,Surface,Sink->Surface); });
                     SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& T) { Sink->Telemetry=T; });
                 });
             Sink=nullptr; EXPECT_EQ(Result,ERenderViewResult::Success);
@@ -6813,8 +6819,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, EmissiveSeedsSceneColorOnceAcrossL
 			static FCapture* Sink = nullptr;
 			const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, FRHITextureCreateDesc::Create2D("EmissiveSceneColor", Extent, Extent, EPixelFormat::SRGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy), [&](const auto&) {
                     Sink=&Out;
-                    SetHDRSceneColorCaptureSink(+[](FRHICommandListImmediate& C,FRHITexture* HDR,FRHITexture* Input) { ReadGeometryTexture(C,HDR,Sink->HDR); ReadGeometryTexture(C,Input,Sink->Input); });
-                    SetGBufferCaptureSink(+[](FRHICommandListImmediate& C,FRHITexture*,FRHITexture*,FRHITexture*,FRHITexture* Seed,FRHITexture*) { EXPECT_EQ(Seed->GetFormat(),EPixelFormat::RGBA16_FLOAT); ReadGeometryTexture(C,Seed,Sink->Seed); });
+                    SetHDRSceneColorCaptureSink(+[](FRHICommandListImmediate& C,FRHITexture* HDR,FRHITexture* Input) { Durin::Tests::ReadCopySourcePixels(C,HDR,Sink->HDR); Durin::Tests::ReadCopySourcePixels(C,Input,Sink->Input); });
+                    SetGBufferCaptureSink(+[](FRHICommandListImmediate& C,FRHITexture*,FRHITexture*,FRHITexture*,FRHITexture* Seed) { EXPECT_EQ(Seed->GetFormat(),EPixelFormat::RGBA16_FLOAT); Durin::Tests::ReadCopySourcePixels(C,Seed,Sink->Seed); });
                     SetSceneRenderGraphCaptureSink(+[](const FRDGCapture& G) { Sink->Graph=G; }); SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& T) { Sink->Telemetry=T; }); }, {}, Options);
 			Sink = nullptr;
 			SetSceneRenderGraphCaptureSink(nullptr);
@@ -7039,8 +7045,9 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 		{
 			FByteBuffer HDR, Surface, Normals, ModelData, DebugInput;
 			FViewRenderTelemetry Telemetry;
+			std::optional<FRDGCapture> ModelDataOnlyGraph;
 		};
-		const auto Render = [&](FMaterialRenderProxyRef Left, FMaterialRenderProxyRef Right, FObservation& Observation, bool bForward = false, EGBufferDebugMode DebugMode = EGBufferDebugMode::Disabled) {
+		const auto Render = [&](FMaterialRenderProxyRef Left, FMaterialRenderProxyRef Right, FObservation& Observation, bool bForward = false, EGBufferDebugMode DebugMode = EGBufferDebugMode::Disabled, bool bModelDataOnly = false) {
 			FlushRenderingCommands();
 			EnqueueRenderCommand("SpecularProxy", [&](FRHICommandListImmediate&) {
 				auto Proxy = std::make_unique<FProceduralProxy>();
@@ -7058,13 +7065,17 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 			const auto Result = RenderPreparedGeometryView(Renderer, *Scene, DrawView, FRHITextureCreateDesc::Create2D("SpecularOutput", 96, 96, EPixelFormat::SRGBA8_UNORM).SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy), [&](const auto&) {
 				Sink = &Observation;
 				SetHDRSceneColorCaptureSink(+[](FRHICommandListImmediate& C, FRHITexture* HDR, FRHITexture* Input) {
-					ReadGeometryTexture(C, HDR, Sink->HDR);
-					if (Input != HDR) ReadGeometryTexture(C, Input, Sink->DebugInput);
+					Durin::Tests::ReadCopySourcePixels(C, HDR, Sink->HDR);
+					if (Input != HDR) Durin::Tests::ReadCopySourcePixels(C, Input, Sink->DebugInput);
 				});
-				SetGBufferCaptureSink(+[](FRHICommandListImmediate& C, FRHITexture*, FRHITexture* Normals, FRHITexture* Surface, FRHITexture*, FRHITexture*) { ReadGeometryTexture(C,Surface,Sink->Surface); ReadGeometryTexture(C,Normals,Sink->Normals); });
-				SetGBufferModelDataCaptureSink(+[](FRHICommandListImmediate& C, FRHITexture* Texture) { if(Texture) ReadGeometryTexture(C,Texture,Sink->ModelData); });
+				if (bModelDataOnly)
+					SetSceneRenderGraphCaptureSink(+[](const FRDGCapture& Graph) { Sink->ModelDataOnlyGraph = Graph; });
+				else
+					SetGBufferCaptureSink(+[](FRHICommandListImmediate& C, FRHITexture*, FRHITexture* Normals, FRHITexture* Surface, FRHITexture*) { Durin::Tests::ReadCopySourcePixels(C,Surface,Sink->Surface); Durin::Tests::ReadCopySourcePixels(C,Normals,Sink->Normals); });
+				SetGBufferModelDataCaptureSink(+[](FRHICommandListImmediate& C, FRHITexture* Texture) { if(Texture) Durin::Tests::ReadCopySourcePixels(C,Texture,Sink->ModelData); });
 				SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& T) { Sink->Telemetry = T; });
 			}, {}, Options);
+			if (bModelDataOnly) SetSceneRenderGraphCaptureSink(nullptr);
 			Sink = nullptr;
 			EXPECT_EQ(Result, ERenderViewResult::Success);
 			ASSERT_EQ(Observation.HDR.size(), 96u * 96u * 8u);
@@ -7166,15 +7177,15 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 						"Scene.GBuffer.Surface", "Scene.Color", "Scene.GBuffer.ModelData"};
 					uint32 ColorCount = 0;
 					bool bBoundModelData = false;
-					for (const auto& Use : Graph.Uses)
+					for (const auto& Use : Graph.Parameters)
 					{
-						if (Use.PassDeclarationIndex != Pass->DeclarationIndex || Use.Access != ERHIAccess::ColorAttachmentReadWrite) continue;
+						if (!Use.bPresent || Use.PassDeclarationIndex != Pass->DeclarationIndex || Use.Access != ERHIAccess::ColorAttachmentReadWrite) continue;
 						++ColorCount;
 						const auto Resource = std::ranges::find(Graph.Resources, Use.ResourceId, &FRDGResourceCapture::ResourceId);
 						ASSERT_NE(Resource, Graph.Resources.end());
 						const auto Slot = std::ranges::find_if(ShaderOutputs, [&](const char* Output) { return Resource->Name.ends_with(Output); });
 						ASSERT_NE(Slot, ShaderOutputs.end());
-						EXPECT_TRUE(Use.ParameterPath.ends_with(std::format(".RenderTargets.Output[{}]", Slot - ShaderOutputs.begin())));
+						EXPECT_TRUE(Use.FieldPath.ends_with(std::format(".RenderTargets.Output[{}]", Slot - ShaderOutputs.begin())));
 						if (Resource->Name.ends_with("Scene.GBuffer.ModelData"))
 						{
 							bBoundModelData = true;
@@ -7200,7 +7211,26 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 		Render(Materials[2]->GetRenderProxy(), Materials[2]->GetRenderProxy(), DefaultForward, true);
 		constexpr size_t DebugPixel = (48 * 96 + 26) * 4;
 		FObservation CoatDebug;
-		Render(CoatProxy, CoatProxy, CoatDebug, false, EGBufferDebugMode::ModelData);
+		Render(CoatProxy, CoatProxy, CoatDebug, false, EGBufferDebugMode::ModelData, true);
+		ASSERT_TRUE(CoatDebug.ModelDataOnlyGraph);
+		const auto& CaptureGraph = *CoatDebug.ModelDataOnlyGraph;
+		const auto CapturePass = std::ranges::find(CaptureGraph.Passes, "Scene.CaptureGBuffer", &FRDGPassCapture::Name);
+		ASSERT_NE(CapturePass, CaptureGraph.Passes.end());
+		const auto ModelData = std::ranges::find(CaptureGraph.Resources, "Scene.GBuffer.ModelData", &FRDGResourceCapture::Name);
+		ASSERT_NE(ModelData, CaptureGraph.Resources.end());
+		uint32 PresentFields = 0;
+		for (const auto& Field : CaptureGraph.Parameters)
+		{
+			if (!Field.bPresent || Field.PassDeclarationIndex != CapturePass->DeclarationIndex) continue;
+			EXPECT_EQ(Field.ResourceId, ModelData->ResourceId);
+			EXPECT_EQ(Field.Access, ERHIAccess::TransferRead);
+			++PresentFields;
+		}
+		EXPECT_EQ(PresentFields, 1u);
+		const auto PassIndex = static_cast<uint32>(CapturePass - CaptureGraph.Passes.begin());
+		for (const auto& Barrier : CaptureGraph.Transitions)
+			if (Barrier.PassIndex == PassIndex && Barrier.After == ERHIAccess::TransferRead)
+				EXPECT_EQ(Barrier.ResourceId, ModelData->ResourceId);
 		ASSERT_EQ(CoatDebug.DebugInput.size(), 96u * 96u * 8u);
 		ASSERT_EQ(CoatDebug.ModelData.size(), 96u * 96u * 4u);
 		EXPECT_NE(CoatDebug.ModelData[DebugPixel + 1], std::byte{0});
@@ -7565,7 +7595,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 			const auto Result=RenderPreparedGeometryView(Renderer,*Scene,View,
 				FRHITextureCreateDesc::Create2D("PostProcessMaterialTest",Extent,Extent,EPixelFormat::SRGBA8_UNORM)
 					.SetFlags(ETextureCreateFlags::RenderTargetable|ETextureCreateFlags::ShaderResource|ETextureCreateFlags::SourceCopy),[&](const auto&) {
-					Sink=&Out; SetHDRSceneColorCaptureSink(+[](FRHICommandListImmediate& C,FRHITexture* HDR,FRHITexture* Input) { ReadGeometryTexture(C,HDR,Sink->HDR); ReadGeometryTexture(C,Input,Sink->Input); });
+					Sink=&Out; SetHDRSceneColorCaptureSink(+[](FRHICommandListImmediate& C,FRHITexture* HDR,FRHITexture* Input) { Durin::Tests::ReadCopySourcePixels(C,HDR,Sink->HDR); Durin::Tests::ReadCopySourcePixels(C,Input,Sink->Input); });
 					SetSceneRenderGraphCaptureSink(+[](const FRDGCapture& G) { Sink->Graph=G; });
 				},[&](FRHICommandListImmediate& C,FRHITexture* Target) { ReadGeometryTexture(C,Target,Out.Final); },Options, {}, nullptr, nullptr, nullptr, &Policy);
 			SetSceneRenderGraphCaptureSink(nullptr); Sink=nullptr; EXPECT_EQ(Result,ERenderViewResult::Success);

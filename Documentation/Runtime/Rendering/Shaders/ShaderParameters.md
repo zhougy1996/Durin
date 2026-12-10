@@ -114,8 +114,8 @@ resource/view storage preserves exact-view lifetime and atomic publication; the
 existing immutable RHI batch is a replay owner, not reusable resolution scratch.
 Buffer-only submissions allocate no exact-view staging.
 
-Shader submission checks the command list and frozen pass parameters against the current recording scope. Captures expose authoring fields, normalized uses and
-parameter paths; descriptor coordinates stay in shader reflection. Graph
+Shader submission checks the command list and frozen pass parameters against the current recording scope. Captures expose the declared fields and their
+parameter paths. Shader reflection supplies descriptor coordinates. Graph
 capabilities and nullable resource handling belong to
 [Render Graph](../Pipeline/RenderGraph.md#reflected-shader-composition).
 

@@ -25,26 +25,6 @@ namespace Durin
 		uint32 BufferStride = 0;
 	};
 
-	// Records a pointer-free use: texture subresource or declared buffer byte range.
-	// Versions advance once per written tracking cell and pass. Buffer uses keep their declared byte range.
-	struct FRDGUseCapture final
-	{
-		uint32 PassDeclarationIndex = 0;
-		uint32 ResourceId = 0;
-		ERDGUse Use = ERDGUse::Read;
-		ERHIAccess Access = ERHIAccess::None;
-		FRHITextureSubresourceRange TextureRange{};
-		uint64 BufferOffset = 0;
-		uint64 BufferSize = 0;
-		uint32 Version = 0;
-		bool bDiscard = false;
-		bool bStore = true;
-		std::string ParameterPath;
-		std::string ShaderBindingName;
-		// Populated only for statically annotated shader fields.
-		std::optional<ERHIBindingType> ShaderBindingType;
-	};
-
 	// Records one submitted leaf parameter capability, including optional absence.
 	struct FRDGParameterCapture final
 	{
@@ -71,31 +51,6 @@ namespace Durin
 		std::optional<ERHIBindingType> ShaderBindingType;
 		ERHIRenderTargetLoadAction LoadAction = ERHIRenderTargetLoadAction::Load;
 		ERHIRenderTargetStoreAction StoreAction = ERHIRenderTargetStoreAction::Store;
-	};
-
-	// Separates command-list barriers from transitions owned by a pass body.
-	enum class ERDGTransitionKind : uint8
-	{
-		RHIBarrier,
-		PassManaged,
-		RasterOrdered
-	};
-
-	// Records one exact pointer-free transition at a pass or graph boundary.
-	struct FRDGTransitionCapture final
-	{
-		uint32 ResourceId = 0;
-		uint32 PassIndex = std::numeric_limits<uint32>::max();
-		ERHIAccess Before = ERHIAccess::None;
-		ERHIAccess After = ERHIAccess::None;
-		FRHITextureSubresourceRange TextureRange{};
-		uint64 BufferOffset = 0;
-		uint64 BufferSize = 0;
-		bool bFinal = false;
-		bool bDiscardContents = false;
-		ERDGTransitionKind Kind = ERDGTransitionKind::RHIBarrier;
-		ERDGQueueAssignment SourceQueue = ERDGQueueAssignment::Graphics;
-		ERDGQueueAssignment DestinationQueue = ERDGQueueAssignment::Graphics;
 	};
 
 	// Reports the retained scheduled interval of one declared resource.
@@ -136,6 +91,7 @@ namespace Durin
 		// Graph arena requests for authored passes, their declaration slices and names.
 		// Excludes parameter payloads, graph tables, validation scratch and the export node.
 		uint32 PassStorageAllocations = 0;
+		uint32 CreatedViews = 0;
 		uint32 ScheduledPasses = 0;
 		uint32 CulledPasses = 0;
 		uint32 Dependencies = 0;
@@ -178,13 +134,6 @@ namespace Durin
 		bool bRasterEnd = false;
 	};
 
-	// Range-compacted transitions entering raster planning, including final barriers.
-	struct FRDGBarrierCounts
-	{
-		uint64 Buffers = 0;
-		uint64 Textures = 0;
-	};
-
 	// Owns an immutable diagnostic snapshot independent of graph/RHI lifetimes.
 	struct FRDGCapture final
 	{
@@ -192,14 +141,11 @@ namespace Durin
 		bool bCompiled = false;
 		FRDGBudget Budget;
 		FRDGStatistics Statistics;
-		FRDGBarrierCounts BeforeAccessMerge;
-		FRDGBarrierCounts AfterAccessMerge;
 		FRDGAllocationStatistics AllocationStatistics;
 		std::vector<FRDGPassCapture> Passes;
 		std::vector<FRDGResourceCapture> Resources;
 		std::vector<FRDGParameterCapture> Parameters;
-		std::vector<FRDGUseCapture> Uses;
-		std::vector<FRDGTransitionCapture> Transitions;
+		std::vector<FRDGTransition> Transitions;
 		std::vector<FRDGDependency> Dependencies;
 		std::vector<FRDGResourceLifetime> ResourceLifetimes;
 		std::vector<FRDGCullingDecision> CullingDecisions;

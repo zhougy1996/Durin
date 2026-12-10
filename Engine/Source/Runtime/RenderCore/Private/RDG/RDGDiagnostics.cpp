@@ -11,10 +11,9 @@ namespace Durin
 		Diagnostics = std::make_unique<FDiagnostics>();
 	}
 
-	void FRDGBuilder::CollectDiagnostics(const FTrackingLayout& Cells)
+	void FRDGBuilder::CollectDiagnostics()
 	{
 		auto* Result = Diagnostics.get();
-		std::vector<size_t> ParameterOffsets;
 		const FGraphPassView Passes{State->Passes,
 			Compiled->ScheduledQueues.size() > State->Passes.size() ? &Compiled->ExportPass : nullptr};
 		for (uint32 Index = 0; Index < Compiled->ScheduledQueues.size(); ++Index)
@@ -23,7 +22,6 @@ namespace Durin
 			Result->CullingDecisions.push_back({std::string(Pass.Name), !Compiled->ScheduledQueues[Index].has_value(),
 				Compiled->ScheduledQueues[Index].has_value() ? (Pass.bRoot ? Pass.RootReason : "value dependency")
 					: "unreachable from a root"});
-			ParameterOffsets.push_back(Result->Parameters.size());
 			if (Pass.IsSentinel()) continue;
 			const auto& Parameters = Pass.GetParameters();
 			Parameters.EnumerateLayout([&](const auto& Element, const auto& Leaf) {
@@ -73,76 +71,12 @@ namespace Durin
 			}
 			Capture.Preparation = Lifetime.bCulled ? "culled"
 				: Resource.bExternal ? "external"
-				: Resource.Kind == ERDGResourceKind::Token ? "logical" : "requested";
+				: "requested";
 			Capture.AllocationDisposition = Lifetime.bCulled ? "culled"
 				: Resource.bExternal ? "external"
-				: Resource.Kind == ERDGResourceKind::Token ? "none" : "pending";
+				: "pending";
 		}
 
-		// Record per-cell versions before compile releases the tracking layout.
-		std::vector<uint32> Versions(Cells.CellCount, 0);
-		// Project merged cell versions back onto the original parameter records.
-		// Only explicit capture needs field order or overlapping aliases.
-		uint32 ActivePass = UINT32_MAX;
-		const auto FlushUses = [&] {
-			if (ActivePass == UINT32_MAX) return;
-			const auto& Pass = Passes[ActivePass];
-			if (Pass.IsSentinel()) return;
-			const auto Parameters = std::span(Result->Parameters).subspan(ParameterOffsets[ActivePass],
-				Pass.GetParameters().GetLayout().Elements.size());
-			const auto Emit = [&](const FRDGParameterCapture& Parameter, size_t Index) {
-				Result->Uses.push_back({ActivePass, Parameter.ResourceId, Parameter.Use, Parameter.Access,
-					Cells.GetRange(Parameter.ResourceId, Index).TextureRange, Parameter.BufferOffset, Parameter.BufferSize, Versions[Index],
-					Parameter.bDiscard, Parameter.bStore, Parameter.FieldPath,
-					Parameter.ShaderBindingName, Parameter.ShaderBindingType});
-			};
-			for (const auto& Parameter : Parameters)
-			{
-				if (!Parameter.bPresent) continue;
-				const auto Id = Parameter.ResourceId;
-				const auto Begin = Compiled->Resources[Id].FirstCell;
-				if (Parameter.ResourceKind == ERDGResourceKind::Texture)
-					Cells.EnumerateBarrierSubresources(*Compiled->Resources[Id].GraphTexture, Parameter.TextureRange, [&](uint32 Relative, uint32) {
-						Emit(Parameter, Begin + Relative);
-						return true;
-					});
-				else Emit(Parameter, Begin);
-			}
-		};
-		bool bMovedBarriers = false;
-		const bool bTraversed = TraverseExecutionStates(Cells, Compiled->Resources,
-			Passes, Compiled->Passes, Compiled->ResourceLifetimes, State->Options.bEnableAsyncCompute,
-			[&](const FRDGTransitionCapture& Event, size_t) -> bool
-			{
-				auto Transition = Event;
-				if (!Event.bFinal)
-				{
-					Compiled->RasterIntervals[Event.PassIndex].PlaceBarrier(Transition,
-						Compiled->Resources[Event.ResourceId].Kind == ERDGResourceKind::Texture);
-					bMovedBarriers |= Transition.PassIndex != Event.PassIndex;
-				}
-				Result->Transitions.push_back(Transition);
-				return true;
-			}, [&](uint32 DeclarationIndex, const FSubresourceState& Use, size_t CellIndex, bool bWrites)
-			{
-				if (ActivePass != DeclarationIndex)
-				{
-					FlushUses();
-					ActivePass = DeclarationIndex;
-				}
-				if (bWrites) ++Versions[CellIndex];
-				if (Passes[DeclarationIndex].IsSentinel())
-				{
-					const auto& Resource = Compiled->Resources[Use.ResourceIndex];
-					Result->Uses.push_back({DeclarationIndex, Use.ResourceIndex, Use.Use, Use.Access, Cells.GetRange(Use.ResourceIndex, CellIndex).TextureRange,
-						0, Resource.GraphBuffer ? Resource.GraphBuffer->Desc.Size : 0, Versions[CellIndex],
-						Use.bDiscard, Use.bStore, Use.Element->FieldPath, {}, std::nullopt});
-				}
-			}, [](uint32) { return true; });
-		FlushUses();
-		requiref(bTraversed, "compiled RDG diagnostic traversal failed");
-		if (bMovedBarriers)
-			std::ranges::stable_sort(Result->Transitions, {}, &FRDGTransitionCapture::PassIndex);
 	}
 
 	auto FRDGBuilder::GetPasses() const
@@ -196,6 +130,7 @@ namespace Durin
 		FRDGStatistics Result;
 		Result.DeclaredPasses = static_cast<uint32>(Compiled->ScheduledQueues.size());
 		Result.PassStorageAllocations = State->PassStorageAllocations;
+		Result.CreatedViews = State->CreatedViews;
 		Result.ScheduledPasses = static_cast<uint32>(Compiled->Passes.size());
 		Result.CulledPasses = Result.DeclaredPasses - Result.ScheduledPasses;
 		Result.Dependencies = static_cast<uint32>(Compiled->Dependencies.size());
@@ -240,13 +175,38 @@ namespace Durin
 		Result.bCompiled = State->bCompiled;
 		Result.Budget = State->Options.Budget;
 		Result.Statistics = GetStatistics();
-		Result.BeforeAccessMerge = Diagnostics->BeforeAccessMerge;
-		Result.AfterAccessMerge = Diagnostics->AfterAccessMerge;
 		Result.AllocationStatistics = State->Execution.AllocationStatistics;
 		Result.Resources = Diagnostics->Resources;
 		Result.Parameters = Diagnostics->Parameters;
-		Result.Uses = Diagnostics->Uses;
-		Result.Transitions = Diagnostics->Transitions;
+		// Each handoff indexes the final executable batch after raster placement.
+		for (const auto& Handoff : Compiled->ExecutionPlan.Handoffs)
+		{
+			const bool bFinal = Handoff.ConsumerPass == Compiled->Passes.size();
+			const auto& Batch = bFinal ? Compiled->FinalBarriers : Compiled->Passes[Handoff.ConsumerPass].Barriers;
+			FRDGTransition Event{.ResourceId = Handoff.ResourceId,
+				.PassIndex = bFinal ? UINT32_MAX : Handoff.ConsumerPass, .bFinal = bFinal,
+				.SourceQueue = Handoff.SourceQueue,
+				.DestinationQueue = Compiled->ExecutionPlan.Batches[Handoff.Consumer.Index].Queue};
+			if (Handoff.bTexture)
+			{
+				const auto& Barrier = Batch.GetTextureTransitions()[Handoff.TransitionIndex];
+				Event.TextureRange = Barrier.Range;
+				Event.Before = Barrier.ExpectedBefore;
+				Event.After = Barrier.RequiredAfter;
+				Event.bDiscardContents = Barrier.bDiscardContents;
+			}
+			else
+			{
+				const auto& Barrier = Batch.GetBufferTransitions()[Handoff.TransitionIndex];
+				Event.BufferOffset = Barrier.Offset;
+				Event.BufferSize = Barrier.Size;
+				Event.Before = Barrier.ExpectedBefore;
+				Event.After = Barrier.RequiredAfter;
+				Event.bDiscardContents = Barrier.bDiscardContents;
+			}
+			Result.Transitions.push_back(Event);
+		}
+		std::ranges::stable_sort(Result.Transitions, {}, &FRDGTransition::PassIndex);
 		Result.Dependencies = Compiled->Dependencies;
 		Result.ResourceLifetimes = Compiled->ResourceLifetimes;
 		Result.CullingDecisions = Diagnostics->CullingDecisions;

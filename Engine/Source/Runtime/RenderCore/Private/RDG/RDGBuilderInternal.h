@@ -45,15 +45,21 @@ namespace Durin
 		FRDGPhaseTimings Phases;
 		uint64 Owner = 0;
 		std::vector<RDGPrivate::FGraphResource> Resources;
-		std::vector<std::unique_ptr<FRDGBufferSRV>> BufferSRVs;
-		std::vector<std::unique_ptr<FRDGBufferUAV>> BufferUAVs;
-		std::vector<std::unique_ptr<FRDGTextureSRV>> TextureSRVs;
-		std::vector<std::unique_ptr<FRDGTextureUAV>> TextureUAVs;
+		uint32 CreatedViews = 0;
 		std::unordered_map<const void*, uint32> ExternalResources;
 		RDGPrivate::FGraphParameterStorage ParameterStorage{Root};
 		RDGPrivate::TRDGArray<RDGPrivate::FPassPtr> Passes{Root.GetArrayAllocator()};
 
 		auto SetupPassResources(uint32 PassIndex, FRDGPass& Pass) -> void;
+		template<typename T, typename... Args>
+		auto AllocView(Args&&... Values) -> T*
+		{
+			static_assert(std::is_trivially_destructible_v<T>);
+			auto* View = ::new (Root.Alloc(sizeof(T), alignof(T))) T(std::forward<Args>(Values)...);
+			++CreatedViews;
+			return View;
+		}
+
 		auto RegisterExternalResource(RDGPrivate::FGraphResource Resource, const void* Identity) -> uint32;
 
 		auto AddResource(RDGPrivate::FGraphResource Resource) -> void
@@ -73,12 +79,8 @@ namespace Durin
 
 	struct FRDGBuilder::FDiagnostics final
 	{
-		FRDGBarrierCounts BeforeAccessMerge;
-		FRDGBarrierCounts AfterAccessMerge;
 		std::vector<FRDGResourceCapture> Resources;
 		std::vector<FRDGParameterCapture> Parameters;
-		std::vector<FRDGUseCapture> Uses;
-		std::vector<FRDGTransitionCapture> Transitions;
 		std::vector<FRDGCullingDecision> CullingDecisions;
 	};
 
@@ -101,7 +103,7 @@ namespace Durin
 
 		uint64 Owner = 0;
 		// Borrows declarations owned by this single-use builder.
-		std::span<const RDGPrivate::FGraphResource> Resources;
+		std::span<RDGPrivate::FGraphResource> Resources;
 		std::vector<FRDGCompiledPass> Passes;
 		std::vector<FCompiledPassRuntime> RuntimePasses;
 		std::vector<RDGPrivate::FRasterPassInterval> RasterIntervals;
@@ -113,9 +115,9 @@ namespace Durin
 		FRDGExecutionPlan ExecutionPlan;
 		std::vector<FRDGAllocationRequest> AllocationRequests;
 		std::vector<uint32> AllocationRequestIndices;
-		auto PrepareBarriers(RDGPrivate::FGraphPassView Declarations, const RDGPrivate::FTrackingLayout& Cells,
+		auto PrepareBarriers(RDGPrivate::FGraphPassView Declarations,
 			std::span<const uint32> DeclarationToPass,
-			const FRDGBuilderOptions& Options, FDiagnostics* Diagnostics) -> std::expected<std::vector<FRDGSubmissionId>, std::string>;
+			const FRDGBuilderOptions& Options) -> std::expected<std::vector<FRDGSubmissionId>, std::string>;
 		auto PrepareResourceSchedule(std::span<const FRDGSubmissionId> PassToSubmission, bool bEnableTransientAliasing) -> void;
 		auto PrepareRecording(std::span<const uint32> DeclarationToPass) -> void;
 	};

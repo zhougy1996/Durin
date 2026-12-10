@@ -1,4 +1,5 @@
 #include "Renderers/PostProcessRendering.h"
+#include "RDG/RDGTextureTransfer.h"
 #include "Renderers/GBufferRendering.h"
 #include "RDG/RDG.h"
 #include "Renderers/SceneRenderTelemetry.h"
@@ -62,11 +63,6 @@ namespace Durin
 			return {Output, SceneColor.Color.ViewMin, SceneColor.Color.ViewSize};
 		}
 
-		BEGIN_RDG_PARAMETERS(FHDRSceneColorCaptureParameters)
-			RDG_PARAMETER_FIELD(SceneColor, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
-			RDG_PARAMETER_FIELD(DisplayInput, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
-		END_RDG_PARAMETERS();
-		DEFINE_RDG_PARAMETERS(FHDRSceneColorCaptureParameters)
 
 	} // namespace
 
@@ -106,13 +102,12 @@ namespace Durin
 		std::optional<FRDGPassHandle> CapturePass;
 		if (const auto Capture = GetHDRSceneColorCaptureSink())
 		{
-			auto Reads = Graph.AllocParameters<FHDRSceneColorCaptureParameters>();
-			Reads->SceneColor = {SceneColor, ColorRange};
-			Reads->DisplayInput = {InputColor, ColorRange};
-			const auto* Params = &Reads.Get();
-			CapturePass = Graph.AddPass(RDG_EVENT_NAME("Scene.CaptureHDRSceneColor"), ERDGPassType::Graphics, Reads,
-				[Params, Capture](FRHICommandListImmediate& Cmd) {
-					Capture(Cmd, Params->SceneColor.Texture->GetRHI(), Params->DisplayInput.Texture->GetRHI());
+			using FCopySource = TRDGTextureAccess<ERHIAccess::TransferRead>;
+			const std::array Sources{FCopySource{SceneColor, ColorRange}, FCopySource{InputColor, ColorRange}};
+			CapturePass = AddEnqueueCopyPass(Graph, RDG_EVENT_NAME("Scene.CaptureHDRSceneColor"), Sources,
+				[Capture](FRHICommandListImmediate& Cmd, const auto& Resolved) {
+					const auto& [Color, DisplayInput] = Resolved;
+					Capture(Cmd, Color.Texture, DisplayInput.Texture);
 				});
 		}
 

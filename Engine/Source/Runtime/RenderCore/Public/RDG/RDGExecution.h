@@ -2,12 +2,28 @@
 
 #include "CoreMinimal.h"
 
-#include "RDG/RDGAllocator.h"
+#include "RDG/RDGResourceAllocator.h"
 #include "RDG/RDGParameters.h"
 #include "RHICompletion.h"
 
 namespace Durin
 {
+
+	// Records one exact pointer-free transition at a pass or graph boundary.
+	struct FRDGTransition final
+	{
+		uint32 ResourceId = 0;
+		uint32 PassIndex = std::numeric_limits<uint32>::max();
+		ERHIAccess Before = ERHIAccess::None;
+		ERHIAccess After = ERHIAccess::None;
+		FRHITextureSubresourceRange TextureRange{};
+		uint64 BufferOffset = 0;
+		uint64 BufferSize = 0;
+		bool bFinal = false;
+		bool bDiscardContents = false;
+		ERDGQueueAssignment SourceQueue = ERDGQueueAssignment::Graphics;
+		ERDGQueueAssignment DestinationQueue = ERDGQueueAssignment::Graphics;
+	};
 
 	struct FRDGPassQueueInfo final
 	{
@@ -24,8 +40,6 @@ namespace Durin
 		uint32 AfterPass = 0;
 		std::string Cause;
 		ERDGDependencyKind Kind = ERDGDependencyKind::Execution;
-		// CPU payload/order dependencies constrain callback recording; GPU hazards do not.
-		bool bRecordingPrerequisite = false;
 
 		auto operator==(const FRDGDependency&) const -> bool = default;
 	};

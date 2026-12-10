@@ -7,7 +7,7 @@
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/ScreenPass.h"
 #include "Math/Operations.h"
-#include "RDG/RDG.h"
+#include "RDG/RDGTextureTransfer.h"
 #include "RDG/RDGShaderParameterStruct.h"
 
 #include "Resources/FullscreenGeometryResources.h"
@@ -20,11 +20,6 @@
 
 namespace Durin
 {
-	BEGIN_RDG_PARAMETERS(FGTAOCaptureParameters)
-		RDG_PARAMETER_FIELD(Visibility, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
-	END_RDG_PARAMETERS();
-	DEFINE_RDG_PARAMETERS(FGTAOCaptureParameters)
-
 	namespace
 	{
 		class FGTAOVertexShader final : public FGlobalShader
@@ -449,14 +444,12 @@ namespace Durin
 			const auto Capture = GetGroundTruthAmbientOcclusionCaptureSink();
 			if (Capture && (Stage == EGTAOStage::Raw || bFiltered))
 			{
-				auto Reads = Graph.AllocParameters<FGTAOCaptureParameters>();
-				Reads->Visibility = {Output, GTAOColorRange};
-				const auto* CaptureParams = &Reads.Get();
-				const auto Pass = Graph.AddPass(bFiltered ? "Scene.AmbientOcclusion.CaptureFiltered" : "Scene.AmbientOcclusion.CaptureRaw",
-					ERDGPassType::Graphics, Reads, [Capture, CaptureParams, bFiltered](FRHICommandListImmediate& Cmd) {
-						Capture(Cmd, CaptureParams->Visibility.Texture->GetRHI(), bFiltered);
+				const auto CaptureName = bFiltered ? RDG_EVENT_NAME("Scene.AmbientOcclusion.CaptureFiltered")
+					: RDG_EVENT_NAME("Scene.AmbientOcclusion.CaptureRaw");
+				AddEnqueueCopyPass(Graph, CaptureName, {Output, GTAOColorRange},
+					[Capture, bFiltered](FRHICommandListImmediate& Cmd, FRHITexture* Source, FRHITextureSubresourceRange) {
+						Capture(Cmd, Source, bFiltered);
 					});
-				Graph.MarkPassRoot(Pass, "GTAO qualification capture");
 			}
 		};
 

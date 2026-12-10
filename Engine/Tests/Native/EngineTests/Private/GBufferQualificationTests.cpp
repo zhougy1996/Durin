@@ -1,3 +1,4 @@
+#include "TextureCopyReadbackTestSupport.h"
 #include "QualificationViewPreparation.h"
 #include "DObject/Package.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
@@ -313,32 +314,7 @@ namespace
 	) -> void
 	{
 		auto* Pixels = bFiltered ? GGroundTruthAmbientOcclusionFilteredPixels : GGroundTruthAmbientOcclusionPixels;
-		if (Pixels == nullptr) return;
-		const auto Desc = Durin::FRHITextureCreateDesc::Create2D(
-							  "GroundTruthAmbientOcclusionReadback",
-							  RawVisibility->GetSizeX(), RawVisibility->GetSizeY(),
-							  RawVisibility->GetFormat()
-		)
-							  .SetFlags(Durin::ETextureCreateFlags::DestinationCopy | Durin::ETextureCreateFlags::CPUReadback | Durin::ETextureCreateFlags::ShaderResource);
-		Durin::FTextureRHIRef Readback =
-			Durin::GDynamicRHI->RHICreateTexture(CommandList, Desc);
-		ASSERT_NE(Readback, nullptr);
-		const Durin::FRHITextureSubresourceRange Whole{
-			Durin::ERHITextureAspect::Color, 0, 1, 0, 1
-		};
-		CommandList.TransitionTextures(std::array{
-			Durin::FRHITextureTransition{RawVisibility, Whole, Durin::ERHIAccess::GraphicsShaderRead, Durin::ERHIAccess::TransferRead},
-			Durin::FRHITextureTransition{Readback, Whole, Durin::ERHIAccess::Discard, Durin::ERHIAccess::TransferWrite}
-		});
-		CommandList.CopyTexture(RawVisibility, Readback, std::array{Durin::FRHITextureCopyRegion{.Extent = {RawVisibility->GetSizeX(), RawVisibility->GetSizeY(), 1}}});
-		CommandList.TransitionTextures(std::array{
-			Durin::FRHITextureTransition{RawVisibility, Whole, Durin::ERHIAccess::TransferRead, Durin::ERHIAccess::GraphicsShaderRead},
-			Durin::FRHITextureTransition{Readback, Whole, Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}
-		});
-		ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
-			CommandList, Readback, 0, 0,
-			*Pixels
-		));
+		if (Pixels) Durin::Tests::ReadCopySourcePixels(CommandList, RawVisibility, *Pixels);
 	}
 
 	auto CaptureTelemetry(const Durin::FViewRenderTelemetry& Telemetry) -> void
@@ -351,41 +327,9 @@ namespace
 		Durin::FRHITexture*,
 		Durin::FRHITexture*,
 		Durin::FRHITexture* Surface,
-		Durin::FRHITexture*,
 		Durin::FRHITexture*) -> void
 	{
-		if (GSpecularAASurfacePixels == nullptr) return;
-		const auto Desc = Durin::FRHITextureCreateDesc::Create2D(
-			"SpecularAASurfaceReadback", Surface->GetSizeX(), Surface->GetSizeY(),
-			Surface->GetFormat())
-			.SetFlags(Durin::ETextureCreateFlags::DestinationCopy
-				| Durin::ETextureCreateFlags::CPUReadback
-				| Durin::ETextureCreateFlags::ShaderResource);
-		Durin::FTextureRHIRef Readback =
-			Durin::GDynamicRHI->RHICreateTexture(CommandList, Desc);
-		ASSERT_NE(Readback, nullptr);
-		const Durin::FRHITextureSubresourceRange Whole{
-			Durin::ERHITextureAspect::Color, 0, 1, 0, 1};
-		CommandList.TransitionTextures(std::array{
-			Durin::FRHITextureTransition{Surface, Whole,
-				Durin::ERHIAccess::GraphicsShaderRead,
-				Durin::ERHIAccess::TransferRead},
-			Durin::FRHITextureTransition{Readback, Whole,
-				Durin::ERHIAccess::Discard,
-				Durin::ERHIAccess::TransferWrite}});
-		CommandList.CopyTexture(
-			Surface, Readback,
-			std::array{Durin::FRHITextureCopyRegion{
-				.Extent = {Surface->GetSizeX(), Surface->GetSizeY(), 1}}});
-		CommandList.TransitionTextures(std::array{
-			Durin::FRHITextureTransition{Surface, Whole,
-				Durin::ERHIAccess::TransferRead,
-				Durin::ERHIAccess::GraphicsShaderRead},
-			Durin::FRHITextureTransition{Readback, Whole,
-				Durin::ERHIAccess::TransferWrite,
-				Durin::ERHIAccess::GraphicsShaderRead}});
-		ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
-			CommandList, Readback, 0, 0, *GSpecularAASurfacePixels));
+		if (GSpecularAASurfacePixels) Durin::Tests::ReadCopySourcePixels(CommandList, Surface, *GSpecularAASurfacePixels);
 	}
 
 	auto CaptureGPUCullingGBuffer(
@@ -393,13 +337,12 @@ namespace
 		Durin::FRHITexture* Material,
 		Durin::FRHITexture* Normals,
 		Durin::FRHITexture* Surface,
-		Durin::FRHITexture* Emissive,
-		Durin::FRHITexture*) -> void
+		Durin::FRHITexture* Emissive) -> void
 	{
 		if (GGPUCullingGBufferPixels == nullptr) return;
 		const std::array Textures{Material, Normals, Surface, Emissive};
 		for (size_t Index = 0; Index < Textures.size(); ++Index)
-			ReadColorTexture(CommandList, Textures[Index],
+			Durin::Tests::ReadCopySourcePixels(CommandList, Textures[Index],
 				(*GGPUCullingGBufferPixels)[Index]);
 	}
 
@@ -1669,6 +1612,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		CompileSamples.push_back(CPUStatistics[Index].CompileMicroseconds);
 		RecordSamples.push_back(CPUStatistics[Index].Phases.RecordingMicroseconds);
 		EXPECT_EQ(BatchCounts[Index], BatchCounts[WarmupFrames]);
+		EXPECT_EQ(CPUStatistics[Index].CreatedViews, CPUStatistics[WarmupFrames].CreatedViews);
 	}
 	std::ranges::sort(AuthoringSamples);
 	std::ranges::sort(PassStorageSamples);
@@ -1677,6 +1621,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	std::cout << "RDG_SCENE_CPU_QUALIFICATION authority=observation,resolution=1920x1080,warmup_frames=" << WarmupFrames
 		<< ",measured_frames=" << MeasuredFrames
 		<< ",pass_storage_allocations_median=" << Median(PassStorageSamples)
+		<< ",views_per_graph=" << CPUStatistics[WarmupFrames].CreatedViews
 		<< ",pass_storage_allocations_p95=" << Percentile95(PassStorageSamples)
 		<< ",author_median_ns=" << Median(AuthoringSamples) << ",author_p95_ns=" << Percentile95(AuthoringSamples)
 		<< ",compile_median_us=" << Median(CompileSamples) << ",compile_p95_us=" << Percentile95(CompileSamples)
@@ -1689,49 +1634,25 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	RecordProperty("scene_compile_p95_us", std::to_string(Percentile95(CompileSamples)));
 	RecordProperty("scene_record_median_us", std::to_string(Median(RecordSamples)));
 	RecordProperty("scene_record_p95_us", std::to_string(Percentile95(RecordSamples)));
-	// Keep the diagnostic replay outside the CPU timing sample. Both counts
-	// use one retained graph and the same subresource range compaction.
-	struct FBarrierSample
-	{
-		Durin::FRDGBarrierCounts Before, After, Executable;
-		uint32 SharedShaderReads = 0;
-		uint32 SharedReadFinals = 0;
-	};
-	static std::optional<FBarrierSample> BarrierSample;
+	// Inspect the executable snapshot outside the CPU timing sample.
+	static std::optional<Durin::FRDGStatistics> BarrierSample;
 	for (const bool bContact : {false, true})
 	{
 		BarrierSample.reset();
 		bEnableProductionContactShadows = bContact;
 		Durin::SetSceneRenderGraphCaptureSink([](const Durin::FRDGCapture& Capture) {
 			if (!Capture.bCompiled) return;
-			BarrierSample = FBarrierSample{Capture.BeforeAccessMerge, Capture.AfterAccessMerge,
-				{Capture.Statistics.BufferTransitions, Capture.Statistics.TextureTransitions}};
-			const auto ShaderReads = Durin::ERHIAccess::GraphicsShaderRead | Durin::ERHIAccess::ComputeShaderRead;
-			for (const auto& Event : Capture.Transitions)
-			{
-				if (Event.Kind != Durin::ERDGTransitionKind::RHIBarrier) continue;
-				if (Event.After == ShaderReads) ++BarrierSample->SharedShaderReads;
-				if (Event.bFinal && Event.Before == ShaderReads) ++BarrierSample->SharedReadFinals;
-			}
+			BarrierSample = Capture.Statistics;
+			EXPECT_EQ(Capture.Transitions.size(), Capture.Statistics.TextureTransitions + Capture.Statistics.BufferTransitions);
 		});
 		RenderProductionFrames(1);
 		Durin::SetSceneRenderGraphCaptureSink(nullptr);
 		ASSERT_TRUE(BarrierSample);
-		const auto& [Before, After, Executable, SharedReads, SharedFinals] = *BarrierSample;
-		EXPECT_GT(After.Textures, 0u);
-		EXPECT_GE(After.Textures, Executable.Textures);
-		EXPECT_EQ(After.Buffers, Executable.Buffers);
-		std::cout << "RDG_SCENE_BARRIERS scope=range_compacted_before_raster"
-			<< ",contact_shadows=" << bContact
-			<< ",texture_before=" << Before.Textures << ",texture_after=" << After.Textures
-			<< ",buffer_before=" << Before.Buffers << ",buffer_after=" << After.Buffers
-			<< ",total_before=" << Before.Textures + Before.Buffers
-			<< ",total_after=" << After.Textures + After.Buffers
-			<< ",executable_textures=" << Executable.Textures << ",executable_buffers=" << Executable.Buffers
-			<< ",shared_read_cells=" << SharedReads << ",shared_read_final_cells=" << SharedFinals << '\n';
-		const std::string Prefix = bContact ? "scene_contact_barriers_" : "scene_barriers_";
-		RecordProperty(Prefix + "before_merge", std::to_string(Before.Textures + Before.Buffers));
-		RecordProperty(Prefix + "after_merge", std::to_string(After.Textures + After.Buffers));
+		EXPECT_GT(BarrierSample->TextureTransitions, 0u);
+		std::cout << "RDG_SCENE_BARRIERS scope=executable,contact_shadows=" << bContact
+			<< ",textures=" << BarrierSample->TextureTransitions << ",buffers=" << BarrierSample->BufferTransitions << '\n';
+		RecordProperty(bContact ? "scene_contact_barriers" : "scene_barriers",
+			std::to_string(BarrierSample->TextureTransitions + BarrierSample->BufferTransitions));
 	}
 	bEnableProductionContactShadows = false;
 	std::vector<uint64> ProductionTotalDurations;

@@ -8,7 +8,7 @@ Last reviewed: 2026-12-05
 
 ## Validation and Capture
 
-`FRDGBuilder::Execute` and `FRDGAllocator::Allocate` return void. A graph must
+`FRDGBuilder::Execute` and `FRDGResourceAllocator::Acquire` return void. A graph must
 compile and its selected resources must have compatible backing before pass
 recording begins. Every build checks execution state, handle bounds and physical
 backing. Build-specific declaration checks follow the [authoring contract](RenderGraph.md#failure-channels).
@@ -18,13 +18,13 @@ extractions. Resource retirement follows the GPU completion signal.
 Call `BeginCapture()` once before the first pass to enable detailed collection.
 Both `Capture()` and `GetCullingDecisions()` require this opt-in. Statistics,
 dependencies and resource lifetimes remain available without capture.
-`Capture()` copies pointer-free pass, resource, parameter, use and transition
+`Capture()` copies pointer-free pass, resource, parameter and executable transition
 records, dependencies, lifetimes, culling decisions, allocation observations
 and CPU timings. The editor can inspect this snapshot after builder destruction.
-Compilation records detailed evidence while the tracking layout is available.
+Compilation records authored parameter fields when capture is enabled.
 Allocation updates physical resource observations. Snapshots identify textures and buffers by graph-local compiler indices.
 
-`ShaderBindingType` is optional in both parameter and use records. A static shader
+`ShaderBindingType` is optional in parameter records. A static shader
 field carries its reflection name and descriptor type, even when an optional
 field is absent. Check `bPresent` before looking up its resource. An explicit
 access carries an empty binding name and no descriptor type. For example, a
@@ -32,8 +32,7 @@ compute output can name a storage-buffer binding over bytes [0, 64), followed by
 an unnamed `IndirectArgumentRead` over [16, 36) on the same buffer.
 
 The Level Editor's selected pass shows one row per present declaration, including
-its field path and byte or texture range. The internal export node uses
-normalized resource uses. Authored passes with empty parameters retain their
+its field path and byte or texture range. The internal export node has no authored parameter fields. Authored passes with empty parameters retain their
 parameter structure name. Logical dependencies have no GPU range.
 Treat these rows as graph declarations. A callback can skip a draw or choose a
 shader slot at recording time, and capture does not trace submitted descriptors.
@@ -82,37 +81,16 @@ disengaged optional. The pass declaration index and full field path form its
 stable identity. A present field names the canonical resource ID and preserves
 its declared member kind, use/access, exact range, discard/store intent,
 managed-transition result, and optional shader binding. An absent field sets
-`bPresent` false and uses no synthetic resource ID. `Uses` remains the
-compiler-normalized evidence and may contain multiple exact cells for one
-field. Each present buffer field contributes one use in
-declaration order with its exact byte range and the shared buffer version.
-Correlate uses with `Parameters` by pass
-declaration index and field path.
+`bPresent` false and uses no synthetic resource ID.
 
 Capture resolves the submitted parameter block in layout order, preserving gaps
 from absent optionals and uniform buffers. Field paths and shader bindings come
 from the layout. The snapshot owns its strings.
 
-`BeforeAccessMerge` and `AfterAccessMerge` count buffer and texture barriers
-for the same retained passes, including final transitions. Both counts use
-identical range compaction before raster planning. Explicit capture replays
-the original access masks for counting only. This replay creates no executable
-batches and consumes no transition budget. `Statistics` reports the emitted
-entries after raster planning, which can remove attachment barriers.
-
-Capture walks the same merged states as barrier planning and projects cell
-versions back onto the original parameter records. Overlapping texture reads
-retain separate field paths even when they share a single transition.
-Buffer writes advance the resource version once per pass. Capture reads
-each original binding directly and retains its own access mask and byte range.
-`Dependencies` and `Transitions` remain compiler output and are never inferred
-again by inspection tooling.
-
-For an authoring investigation, first select the pass record and its parameter
-structure, then inspect all matching field records, correlate present fields
-with resources and normalized uses, and finally follow dependency causes and
-transitions. This order makes a route-selected absent fallback distinguishable
-from a missing compiler use and preserves the declaration/compiler boundary.
+`Transitions` contains the executable barriers after range compaction and
+raster placement. Each handoff indexes its buffer or texture transition in
+the compiled pass or epilogue batch. For managed transitions, inspect
+`bPassManagedTransition` and `ResultAccess` on the declared parameter.
 
 `FRDGBudget` separates structural safety limits from regression budgets.
 `TextureTransitions` counts executable entries after per-use coalescing;
@@ -120,8 +98,7 @@ from a missing compiler use and preserves the declaration/compiler boundary.
 them, including repeated transitions. Coalescing runs where a transition is
 generated: consecutive layers first, then whole-mip ranges, only for the same
 resource, aspect, access, discard intent, source queue and producer submissions.
-Detailed capture events remain per-subresource, so a capture always shows the
-subresource work that produced a coalesced entry. `RegressionMaxTextureTransitions`
+`RegressionMaxTextureTransitions`
 applies to coalesced entries; `MaxTextureTransitions` bounds the same entries
 because generation is already coalesced.
 `MaxSubresources` bounds one tracked state per subresource, including unused

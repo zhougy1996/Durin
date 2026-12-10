@@ -1,3 +1,4 @@
+#include "TextureCopyReadbackTestSupport.h"
 #include "Materials/MaterialExpressionTextureCoordinates.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "QualificationViewPreparation.h"
@@ -307,40 +308,8 @@ namespace
 		Durin::FRHITexture* PostProcessInput
 	) -> void
 	{
-		auto Capture = [&CommandList](
-						   const char* Name,
-						   Durin::FRHITexture* Source,
-						   Durin::FByteBuffer* Pixels
-					   ) {
-			if (Pixels == nullptr) return;
-			const auto Desc = Durin::FRHITextureCreateDesc::Create2D(
-								  Name,
-								  Source->GetSizeX(),
-								  Source->GetSizeY(),
-								  Source->GetFormat()
-			)
-								  .SetFlags(Durin::ETextureCreateFlags::DestinationCopy | Durin::ETextureCreateFlags::CPUReadback | Durin::ETextureCreateFlags::ShaderResource);
-			Durin::FTextureRHIRef Readback =
-				Durin::GDynamicRHI->RHICreateTexture(CommandList, Desc);
-			ASSERT_NE(Readback, nullptr);
-			const Durin::FRHITextureSubresourceRange WholeColor{
-				Durin::ERHITextureAspect::Color, 0, 1, 0, 1
-			};
-			CommandList.TransitionTextures(std::array{
-				Durin::FRHITextureTransition{Source, WholeColor, Durin::ERHIAccess::GraphicsShaderRead, Durin::ERHIAccess::TransferRead},
-				Durin::FRHITextureTransition{Readback, WholeColor, Durin::ERHIAccess::Discard, Durin::ERHIAccess::TransferWrite}
-			});
-			CommandList.CopyTexture(Source, Readback, std::array{Durin::FRHITextureCopyRegion{.Extent = {Source->GetSizeX(), Source->GetSizeY(), 1}}});
-			CommandList.TransitionTextures(std::array{
-				Durin::FRHITextureTransition{Source, WholeColor, Durin::ERHIAccess::TransferRead, Durin::ERHIAccess::GraphicsShaderRead},
-				Durin::FRHITextureTransition{Readback, WholeColor, Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}
-			});
-			EXPECT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
-				CommandList, Readback, 0, 0, *Pixels
-			));
-		};
-		Capture("HDRSceneColorReadback", SceneColor, GHDRSceneColorPixels);
-		Capture("HDRPostProcessInputReadback", PostProcessInput, GHDRPostProcessInputPixels);
+		if (GHDRSceneColorPixels) Durin::Tests::ReadCopySourcePixels(CommandList, SceneColor, *GHDRSceneColorPixels);
+		if (GHDRPostProcessInputPixels) Durin::Tests::ReadCopySourcePixels(CommandList, PostProcessInput, *GHDRPostProcessInputPixels);
 	}
 
 	auto CaptureGBuffer(
@@ -348,46 +317,13 @@ namespace
 		Durin::FRHITexture* Material,
 		Durin::FRHITexture* Normals,
 		Durin::FRHITexture* Surface,
-		Durin::FRHITexture* Emissive,
-		Durin::FRHITexture* Depth
+		Durin::FRHITexture* Emissive
 	) -> void
 	{
-		auto Capture = [&CommandList](
-						   const char* Name,
-						   Durin::FRHITexture* Source,
-						   Durin::FByteBuffer* Pixels,
-						   Durin::ERHITextureAspect Aspect =
-							   Durin::ERHITextureAspect::Color
-					   ) {
-			if (Pixels == nullptr) return;
-			const auto Desc = Durin::FRHITextureCreateDesc::Create2D(
-								  Name, Source->GetSizeX(), Source->GetSizeY(), Source->GetFormat()
-			)
-								  .SetFlags(Durin::ETextureCreateFlags::DestinationCopy | Durin::ETextureCreateFlags::CPUReadback | Durin::ETextureCreateFlags::ShaderResource);
-			Durin::FTextureRHIRef Readback =
-				Durin::GDynamicRHI->RHICreateTexture(CommandList, Desc);
-			ASSERT_NE(Readback, nullptr);
-			const Durin::FRHITextureSubresourceRange Whole{
-				Aspect, 0, 1, 0, 1
-			};
-			CommandList.TransitionTextures(std::array{
-				Durin::FRHITextureTransition{Source, Whole, Durin::ERHIAccess::GraphicsShaderRead, Durin::ERHIAccess::TransferRead},
-				Durin::FRHITextureTransition{Readback, Whole, Durin::ERHIAccess::Discard, Durin::ERHIAccess::TransferWrite}
-			});
-			CommandList.CopyTexture(Source, Readback, std::array{Durin::FRHITextureCopyRegion{.SourceAspect = Aspect, .DestinationAspect = Aspect, .Extent = {Source->GetSizeX(), Source->GetSizeY(), 1}}});
-			CommandList.TransitionTextures(std::array{
-				Durin::FRHITextureTransition{Readback, Whole, Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead},
-				Durin::FRHITextureTransition{Source, Whole, Durin::ERHIAccess::TransferRead, Durin::ERHIAccess::GraphicsShaderRead}
-			});
-			ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
-				CommandList, Readback, 0, 0, *Pixels
-			));
-		};
-		if (GGBufferDepthPixels) Durin::Tests::ReadGeometryTexture(CommandList, Depth, *GGBufferDepthPixels, true);
-		Capture("GBufferMaterialReadback", Material, GGBufferMaterialPixels);
-		Capture("GBufferNormalsReadback", Normals, GGBufferNormalsPixels);
-		Capture("GBufferSurfaceReadback", Surface, GGBufferSurfacePixels);
-		Capture("GBufferEmissiveReadback", Emissive, GGBufferEmissivePixels);
+		if (GGBufferMaterialPixels) Durin::Tests::ReadCopySourcePixels(CommandList, Material, *GGBufferMaterialPixels);
+		if (GGBufferNormalsPixels) Durin::Tests::ReadCopySourcePixels(CommandList, Normals, *GGBufferNormalsPixels);
+		if (GGBufferSurfacePixels) Durin::Tests::ReadCopySourcePixels(CommandList, Surface, *GGBufferSurfacePixels);
+		if (GGBufferEmissivePixels) Durin::Tests::ReadCopySourcePixels(CommandList, Emissive, *GGBufferEmissivePixels);
 	}
 
 	auto CaptureDeferredDirectional(
@@ -395,31 +331,7 @@ namespace
 		Durin::FRHITexture* DeferredColor
 	) -> void
 	{
-		if (GDeferredDirectionalPixels == nullptr) return;
-		const auto Desc = Durin::FRHITextureCreateDesc::Create2D(
-							  "DeferredDirectionalReadback",
-							  DeferredColor->GetSizeX(), DeferredColor->GetSizeY(),
-							  DeferredColor->GetFormat()
-		)
-							  .SetFlags(Durin::ETextureCreateFlags::DestinationCopy | Durin::ETextureCreateFlags::CPUReadback | Durin::ETextureCreateFlags::ShaderResource);
-		Durin::FTextureRHIRef Readback =
-			Durin::GDynamicRHI->RHICreateTexture(CommandList, Desc);
-		ASSERT_NE(Readback, nullptr);
-		const Durin::FRHITextureSubresourceRange Whole{
-			Durin::ERHITextureAspect::Color, 0, 1, 0, 1
-		};
-		CommandList.TransitionTextures(std::array{
-			Durin::FRHITextureTransition{DeferredColor, Whole, Durin::ERHIAccess::GraphicsShaderRead, Durin::ERHIAccess::TransferRead},
-			Durin::FRHITextureTransition{Readback, Whole, Durin::ERHIAccess::Discard, Durin::ERHIAccess::TransferWrite}
-		});
-		CommandList.CopyTexture(DeferredColor, Readback, std::array{Durin::FRHITextureCopyRegion{.Extent = {DeferredColor->GetSizeX(), DeferredColor->GetSizeY(), 1}}});
-		CommandList.TransitionTextures(std::array{
-			Durin::FRHITextureTransition{Readback, Whole, Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead},
-			Durin::FRHITextureTransition{DeferredColor, Whole, Durin::ERHIAccess::TransferRead, Durin::ERHIAccess::GraphicsShaderRead}
-		});
-		ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(
-			CommandList, Readback, 0, 0, *GDeferredDirectionalPixels
-		));
+		if (GDeferredDirectionalPixels) Durin::Tests::ReadCopySourcePixels(CommandList, DeferredColor, *GDeferredDirectionalPixels);
 	}
 
 	auto MakeQuadRenderData() -> std::unique_ptr<Durin::FStaticMeshRenderData>
@@ -500,6 +412,11 @@ namespace
 				ADD_FAILURE() << "Failed to create the shared variant graph.";
 				return {};
 			}
+			// Instances with the root's static properties use its shader map.
+			EXPECT_TRUE(Durin::RequestMaterialRecompile(*Root));
+			Durin::DObject* RootObject = Root;
+			Durin::FAssetCompilingManager::Get().FinishCompilationForObjects(
+				std::span<Durin::DObject* const>(&RootObject, 1));
 			RootHandle = Durin::FObjectKey(Root);
 		}
 		auto* Material = Durin::NewObject<Durin::DMaterialInstanceConstant>(Durin::GetTransientPackage(), std::format("DirectionalShadowMaterial{}", MaterialIndex));
@@ -527,8 +444,7 @@ namespace
 		if (BlendMode == Durin::EMaterialBlendMode::Masked)
 			EXPECT_TRUE(Material->SetScalarParameterValue(
 				Durin::AssetForge::Builtins::MaterialParameters::OpacityMaskName(), 1.0f));
-		if (Material->GetMaterialCompileStatus().State
-			== Durin::EMaterialCompileState::NeverRequested)
+		if (Material->GetMaterialCompileStatus().State == Durin::EMaterialCompileState::NeverRequested)
 			EXPECT_TRUE(Durin::RequestMaterialRecompile(*Material));
 		Durin::DObject* Object = Material;
 		Durin::FAssetCompilingManager::Get().FinishCompilationForObjects(
@@ -536,7 +452,12 @@ namespace
 		if (!Material->GetMaterialCompileStatus().IsCurrent()
 			|| !Material->GetGameThreadShaderMap())
 		{
-			ADD_FAILURE() << "Directional-shadow test material compilation failed.";
+			std::string Errors;
+			for (const auto& Diagnostic : Material->GetMaterialCompileDiagnostics())
+				Errors += Diagnostic.Message + "\n";
+			ADD_FAILURE() << "Directional-shadow test material " << MaterialIndex
+				<< " failed (blend=" << static_cast<int>(BlendMode)
+				<< ", state=" << static_cast<int>(Material->GetMaterialCompileStatus().State) << "). " << Errors;
 			return {};
 		}
 		return Material->GetRenderProxy();
@@ -1282,14 +1203,15 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 					const auto Producer = std::ranges::find(Capture.Passes,
 						std::format("Scene.DirectionalShadow.Cascade{}", Cascade), &Durin::FRDGPassCapture::Name);
 					ASSERT_NE(Producer, Capture.Passes.end());
-					const auto Write = std::ranges::find_if(Capture.Uses, [&](const auto& Use) {
+					const auto Write = std::ranges::find_if(Capture.Parameters, [&](const auto& Use) {
 						return Use.ResourceId == Array->ResourceId && Use.PassDeclarationIndex == Producer->DeclarationIndex
 							&& Use.TextureRange.FirstArrayLayer == Cascade && Use.Access == Durin::ERHIAccess::DepthStencilReadWrite;
 					});
-					ASSERT_NE(Write, Capture.Uses.end());
-					EXPECT_TRUE(std::ranges::any_of(Capture.Uses, [&](const auto& Use) {
+					ASSERT_NE(Write, Capture.Parameters.end());
+					EXPECT_TRUE(std::ranges::any_of(Capture.Parameters, [&](const auto& Use) {
 						return Use.ResourceId == Array->ResourceId && Use.PassDeclarationIndex == Receiver->DeclarationIndex
-							&& Use.TextureRange.FirstArrayLayer == Cascade && Use.Version == Write->Version
+							&& Use.TextureRange.FirstArrayLayer <= Cascade
+							&& Cascade - Use.TextureRange.FirstArrayLayer < Use.TextureRange.NumArrayLayers
 							&& Use.Access == Durin::ERHIAccess::GraphicsShaderRead;
 					})) << Cascade;
 				}
@@ -2631,7 +2553,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 		GGBufferNormalsPixels = GBufferNormalsPixels;
 		GGBufferSurfacePixels = GBufferSurfacePixels;
 		GGBufferEmissivePixels = GBufferEmissivePixels;
-		Durin::SetGBufferCaptureSink(CaptureGBuffer);
+		Durin::SetGBufferCaptureSink(CaptureGBuffer, [](Durin::FRHICommandListImmediate& Commands, Durin::FRHITexture* Depth) {
+			if (GGBufferDepthPixels) Durin::Tests::ReadGeometryTexture(Commands, Depth, *GGBufferDepthPixels, true);
+		});
 		GDeferredDirectionalPixels = DeferredDirectionalPixels;
 		Durin::SetDeferredDirectionalCaptureSink(
 			CaptureDeferredDirectional

@@ -67,7 +67,7 @@ namespace Durin::VulkanRHI
 			std::unique_ptr<FEnvironment> Backend, Execution, Split;
 			FScopedVulkanValidationTestConfig ValidationConfig;
 		};
-		class FVulkanAliasImageAllocator final : public FRDGAllocator
+		class FVulkanAliasImageAllocator final : public FRDGResourceAllocator
 		{
 		public:
 			FTextureRHIRef Root;

@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-#include "RDG/RDGParameters.h"
+#include "RDG/RDG.h"
 
 namespace Durin
 {
@@ -58,26 +58,32 @@ namespace Durin
 		}
 	};
 
-	struct FLargeTokenGraphParameters final
+	inline auto CreateTestWordBuffer(FRDGBuilder& Graph, std::string_view Name) -> FRDGBufferRef
 	{
-		std::array<FRDGTokenParameter, 128> Tokens;
+		return Graph.CreateBuffer({.Buffer = FRHIBufferDesc(4, 4,
+			EBufferUsageFlags::ShaderResource | EBufferUsageFlags::UnorderedAccess)}, Name);
+	}
+
+	struct FLargeBufferGraphParameters final
+	{
+		std::array<FRDGBufferParameter, 128> Buffers;
 
 		static auto GetRDGParametersMetadata()
 			-> const FRDGParametersMetadata*
 		{
 			static const std::array Members{
 				MakeRDGResourceParameterMemberMetadata<
-					FLargeTokenGraphParameters, decltype(Tokens),
-					FRDGTokenParameter>("Tokens",
-						offsetof(FLargeTokenGraphParameters, Tokens),
-						ERDGParameterMemberKind::Token,
-						ERDGResourceKind::Token,
-						ERDGParameterRangeKind::None,
-						ERDGUse::Write, ERHIAccess::None, true),
+					FLargeBufferGraphParameters, decltype(Buffers),
+					FRDGBufferParameter>("Buffers",
+						offsetof(FLargeBufferGraphParameters, Buffers),
+						ERDGParameterMemberKind::Buffer,
+						ERDGResourceKind::Buffer,
+						ERDGParameterRangeKind::BufferBytes,
+						ERDGUse::Write, ERHIAccess::GraphicsShaderReadWrite, true),
 			};
 			static const auto Metadata =
-				MakeInlineRDGParametersMetadata<FLargeTokenGraphParameters>(
-					"FLargeTokenGraphParameters", Members);
+				MakeInlineRDGParametersMetadata<FLargeBufferGraphParameters>(
+					"FLargeBufferGraphParameters", Members);
 			return &Metadata;
 		}
 	};

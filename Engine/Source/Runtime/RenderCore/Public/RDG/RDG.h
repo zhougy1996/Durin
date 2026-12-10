@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-#include "RDG/RDGAllocator.h"
+#include "RDG/RDGResourceAllocator.h"
 #include "RDG/RDGBlackboard.h"
 #include "RDG/RDGDiagnostics.h"
 #include "RDG/RDGExecution.h"
@@ -25,7 +25,6 @@ namespace Durin
 
 	namespace RDGPrivate
 	{
-		struct FTrackingLayout;
 		template<class Function, class... Args>
 		concept CPassRecorder = std::invocable<Function&, FRHICommandList&, Args...>
 			|| std::invocable<Function&, FRHICommandListImmediate&, Args...>;
@@ -126,7 +125,6 @@ namespace Durin
 			uint32 Stride, FByteBuffer Data,
 			EBufferUsageFlags AdditionalUsage = EBufferUsageFlags::None)
 			-> FRDGBufferRef;
-		RENDERCORE_API auto CreateToken(std::string_view Name) -> FRDGTokenHandle;
 		// Exports the complete resource through a terminal consumer. Every subresource
 		// must have valid stored contents; Destination is published only after success.
 		RENDERCORE_API auto QueueTextureExtraction(FRDGTextureRef Texture,
@@ -187,7 +185,7 @@ namespace Durin
 
 		// 3. Compile, prepare, record, and publish outputs in one execution.
 		RENDERCORE_API auto Execute(FRHICommandListImmediate& CommandList,
-			FRDGAllocator* Allocator = nullptr) noexcept -> void;
+			FRDGResourceAllocator* Allocator = nullptr) noexcept -> void;
 		// 4. Inspect lifecycle and diagnostics.
 		RENDERCORE_API auto GetState() const -> ERDGBuilderState;
 		// Successful terminal join of every using queue; absent before success.
@@ -231,10 +229,10 @@ namespace Durin
 		// Test-only runtime evidence in logical batch order, never a graph-success proof.
 		RENDERCORE_API auto GetSubmissionSyncPoints() const -> std::span<const FRHIGPUSyncPointRef>;
 		auto Compile() -> std::expected<void, std::string>;
-		void CollectDiagnostics(const RDGPrivate::FTrackingLayout& Cells);
+		void CollectDiagnostics();
 		RENDERCORE_API auto CompileForTesting() -> std::expected<void, std::string>;
 		auto Record(FRHICommandListImmediate& CommandList,
-			FRDGAllocator* Allocator) -> void;
+			FRDGResourceAllocator* Allocator) -> void;
 		struct FExecutionContext;
 		RENDERCORE_API auto RegisterUniformBuffer(const void* Data, const FRDGParametersMetadata& Type) -> void;
 		RENDERCORE_API auto AllocObjectStorage(size_t Size, size_t Alignment) -> void*;
@@ -246,7 +244,7 @@ namespace Durin
 		auto ReleaseResource(FExecutionContext& Context, uint32 ResourceId) -> void;
 		auto PrepareHandoffs(FExecutionContext& Context, const FRDGSubmissionBatch* Producer) -> void;
 		auto PrepareExecution(FExecutionContext& Context,
-			FRDGAllocator* Allocator) -> void;
+			FRDGResourceAllocator* Allocator) -> void;
 		auto RecordPasses(FRHICommandListImmediate& CommandList,
 			FExecutionContext& Context) -> void;
 		auto PublishExtractions(FExecutionContext& Context) -> void;

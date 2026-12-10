@@ -1,4 +1,5 @@
 #include "Renderers/GBufferRendering.h"
+#include "RDG/RDGTextureTransfer.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/GBufferDebugRenderer.h"
@@ -37,13 +38,11 @@ namespace Durin
 
 	DEFINE_RDG_PARAMETERS(FGBufferPassParameters)
 
-	BEGIN_RDG_PARAMETERS(FGBufferCaptureParameters)
-		RDG_PARAMETER_FIELD(Colors, (std::array<FRDGTextureParameter, 3>), MakeRDGTextureReadMetadata)
-		RDG_PARAMETER_FIELD(SceneColor, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+	BEGIN_RDG_PARAMETERS(FGBufferDepthCaptureParameters)
 		RDG_PARAMETER_FIELD(Depth, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
-		RDG_PARAMETER_FIELD(ModelData, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
 	END_RDG_PARAMETERS();
-	DEFINE_RDG_PARAMETERS(FGBufferCaptureParameters)
+	DEFINE_RDG_PARAMETERS(FGBufferDepthCaptureParameters)
+
 
 	auto CreateGBufferTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent, EGBufferLayout Layout) -> FGBufferTextures
 	{
@@ -184,20 +183,32 @@ namespace Durin
 		const auto CaptureModelData = GetGBufferModelDataCaptureSink();
 		if (Capture || CaptureModelData)
 		{
-			auto Reads = Graph.AllocParameters<FGBufferCaptureParameters>();
+			std::array<TRDGTextureAccess<ERHIAccess::TransferRead>, 5> Sources{};
 			const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
-			for (size_t Index = 0; Index < GBuffer.Colors.size(); ++Index)
-				Reads->Colors[Index] = {GBuffer.Colors[Index], ColorRange};
-			Reads->SceneColor = {Inputs.SceneTextures.Color, ColorRange};
-			Reads->Depth = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
-			if (GBuffer.ModelData) Reads->ModelData = {GBuffer.ModelData, ColorRange};
-			const auto Pass = Graph.AddPass(RDG_EVENT_NAME("Scene.CaptureGBuffer"), ERDGPassType::Graphics, Reads,
-				[Capture, CaptureModelData](FRHICommandListImmediate& Commands, const FGBufferCaptureParameters& P) {
-					if (Capture) Capture(Commands, P.Colors[0].Texture->GetRHI(), P.Colors[1].Texture->GetRHI(),
-						P.Colors[2].Texture->GetRHI(), P.SceneColor.Texture->GetRHI(), P.Depth.Texture->GetRHI());
-					if (CaptureModelData) CaptureModelData(Commands, P.ModelData.Texture ? P.ModelData.Texture->GetRHI() : nullptr);
+			if (Capture)
+			{
+				for (size_t Index = 0; Index < GBuffer.Colors.size(); ++Index)
+					Sources[Index] = {GBuffer.Colors[Index], ColorRange};
+				Sources[3] = {Inputs.SceneTextures.Color, ColorRange};
+			}
+			if (CaptureModelData && GBuffer.ModelData)
+				Sources[4] = {GBuffer.ModelData, ColorRange};
+			AddEnqueueCopyPass(Graph, RDG_EVENT_NAME("Scene.CaptureGBuffer"), Sources,
+				[Capture, CaptureModelData](FRHICommandListImmediate& Commands, const auto& Resolved) {
+					const auto& [Material, Normals, Surface, Color, ModelData] = Resolved;
+					if (Capture) Capture(Commands, Material.Texture, Normals.Texture, Surface.Texture, Color.Texture);
+					if (CaptureModelData) CaptureModelData(Commands, ModelData.Texture);
 				});
-			Graph.MarkPassRoot(Pass, "GBuffer capture");
+		}
+		if (const auto CaptureDepth = GetGBufferDepthCaptureSink())
+		{
+			auto Reads = Graph.AllocParameters<FGBufferDepthCaptureParameters>();
+			Reads->Depth = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}};
+			const auto Pass = Graph.AddPass(RDG_EVENT_NAME("Scene.CaptureGBufferDepth"), ERDGPassType::Graphics, Reads,
+				[CaptureDepth](FRHICommandListImmediate& Commands, const FGBufferDepthCaptureParameters& P) {
+					CaptureDepth(Commands, P.Depth.Texture->GetRHI());
+				});
+			Graph.MarkPassRoot(Pass, "GBuffer depth capture");
 		}
 		if (GetGBufferTimingQuerySink())
 			Graph.MarkPassRoot(GBufferPass, "GBuffer qualification observation");

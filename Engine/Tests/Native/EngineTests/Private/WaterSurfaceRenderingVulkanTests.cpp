@@ -1,3 +1,4 @@
+#include "TextureCopyReadbackTestSupport.h"
 #include "Materials/MaterialExpressionSingleLayerWaterOutput.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "WaterRenderingTestSupport.h"
@@ -492,7 +493,7 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 			std::pair{"WaterSnapshotDepth", ERHITextureAspect::Depth}};
 		for (const auto& [Name, Aspect] : SnapshotInputs)
 		{
-			EXPECT_EQ(std::ranges::count_if(Front.Graph.Uses, [&](const auto& Use) {
+			EXPECT_EQ(std::ranges::count_if(Front.Graph.Parameters, [&](const auto& Use) {
 				return Use.PassDeclarationIndex == Snapshot->DeclarationIndex
 					&& Use.ShaderBindingName == Name && Use.ShaderBindingType == ERHIBindingType::Texture
 					&& Use.Use == ERDGUse::Read && Use.Access == ERHIAccess::GraphicsShaderRead
@@ -511,10 +512,10 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 			const auto Resource = std::ranges::find(Front.Graph.Resources, ResourceName, &FRDGResourceCapture::Name);
 			ASSERT_NE(Resource, Front.Graph.Resources.end()) << ResourceName;
 			const auto Declaration = Pass(PassName)->DeclarationIndex;
-			const auto Use = std::ranges::find_if(Front.Graph.Uses, [&](const auto& Entry) {
-				return Entry.PassDeclarationIndex == Declaration && Entry.ParameterPath.ends_with(Slot);
+			const auto Use = std::ranges::find_if(Front.Graph.Parameters, [&](const auto& Entry) {
+				return Entry.PassDeclarationIndex == Declaration && Entry.FieldPath.ends_with(Slot);
 			});
-			ASSERT_NE(Use, Front.Graph.Uses.end()) << PassName << " " << Slot;
+			ASSERT_NE(Use, Front.Graph.Parameters.end()) << PassName << " " << Slot;
 			EXPECT_EQ(Use->ResourceId, Resource->ResourceId) << Slot;
 			EXPECT_EQ(Use->Access, Access);
 			EXPECT_EQ(Use->bDiscard, bDiscard);
@@ -536,7 +537,7 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 		{
 			const auto Texture = std::ranges::find(Front.Graph.Resources, Name, &FRDGResourceCapture::Name);
 			ASSERT_NE(Texture, Front.Graph.Resources.end());
-			auto Uses = Front.Graph.Uses | std::views::filter([&](const auto& Use) {
+			auto Uses = Front.Graph.Parameters | std::views::filter([&](const auto& Use) {
 				return Use.PassDeclarationIndex == Pass("Water.Shading")->DeclarationIndex && Use.ResourceId == Texture->ResourceId;
 			});
 			ASSERT_EQ(std::ranges::distance(Uses), 1) << Name;
@@ -668,7 +669,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, [&] {
 			Sink = &HDR;
 			SetHDRSceneColorCaptureSink(+[](FRHICommandListImmediate& Commands, FRHITexture* Color, FRHITexture*) {
-				ReadWaterPixels(Commands, Color, *Sink);
+				Durin::Tests::ReadCopySourcePixels(Commands, Color, *Sink);
 			});
 		}, {}, {}, {.WaterVolumeReadback = Readback});
 		SetHDRSceneColorCaptureSink(nullptr);
@@ -1071,7 +1072,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, [&] {
 			Sink = &Out;
 			SetHDRSceneColorCaptureSink(+[](FRHICommandListImmediate& Commands, FRHITexture* Color, FRHITexture*) {
-				ReadWaterPixels(Commands, Color, Sink->HDR);
+				Durin::Tests::ReadCopySourcePixels(Commands, Color, Sink->HDR);
 			});
 			SetSceneRenderGraphCaptureSink(+[](const FRDGCapture& Graph) { Sink->Graph = Graph; });
 		}, {}, {}, Policy);
@@ -1100,9 +1101,9 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	const auto Reflection = std::ranges::find(Normal.Graph.Passes, "Water.SkyReflection", &FRDGPassCapture::Name);
 	const auto SceneColor = std::ranges::find(Normal.Graph.Resources, "Scene.Color", &FRDGResourceCapture::Name);
 	ASSERT_NE(SceneColor, Normal.Graph.Resources.end());
-	EXPECT_EQ(std::ranges::count_if(Normal.Graph.Uses, [&](const auto& Use) {
+	EXPECT_EQ(std::ranges::count_if(Normal.Graph.Parameters, [&](const auto& Use) {
 		return Use.PassDeclarationIndex == Reflection->DeclarationIndex && Use.ResourceId == SceneColor->ResourceId
-			&& Use.ParameterPath.ends_with(".RenderTargets.Output[0]") && Use.Access == ERHIAccess::ColorAttachmentReadWrite
+			&& Use.FieldPath.ends_with(".RenderTargets.Output[0]") && Use.Access == ERHIAccess::ColorAttachmentReadWrite
 			&& Use.Use == ERDGUse::ReadWrite && !Use.bDiscard && Use.bStore;
 	}), 1);
 	const auto ExpectEnvironmentRead = [&](std::string_view PassName, std::string_view TextureName) {
