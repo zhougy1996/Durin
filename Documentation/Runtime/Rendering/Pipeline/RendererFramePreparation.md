@@ -195,7 +195,7 @@ observations on regular command lists. Each cascade owns its complete render pas
 and exact array layer; ordered list assembly precedes telemetry/depth capture.
 Workers neither access renderer caches nor publish global telemetry. The graph
 joins tasks before submission records expire. Independent cascades can record concurrently when the scheduler is running.
-The serial comparison adds explicit dependencies between consecutive cascades;
+The serial comparison records each cascade's owned command list outside parallel recording waves.
 `DURIN_SHADOW_RECORDING=immediate|serial|parallel` selects comparison paths. A shadow
 GPU timing observer uses the immediate path to span all cascades.
 

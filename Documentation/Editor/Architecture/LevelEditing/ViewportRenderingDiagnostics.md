@@ -98,8 +98,8 @@ pass filtering, pass/resource inspection, dependency visualization, resource
 lifetimes, and transition counts. Pass filtering compacts the graph to matches
 plus their direct dependency context. Hovering or selecting a pass focuses its
 incoming and outgoing edges by default, with an opt-out for whole-graph
-inspection; dependency tooltips identify value, execution, and explicit edges
-and their captured resource cause. The panel is optional in the workspace and
+inspection. Dependency tooltips show the originating resource name or identify
+an explicit pass dependency. The panel is optional in the workspace and
 is also available from the Level Editor Panels menu.
 
 Opening the panel without a capture requests the next frame once. Later captures

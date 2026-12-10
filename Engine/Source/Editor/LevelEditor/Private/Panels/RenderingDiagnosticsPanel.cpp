@@ -73,17 +73,6 @@ namespace Durin::LevelEditor
 				Range.FirstArrayLayer, Range.FirstArrayLayer + Range.NumArrayLayers);
 		}
 
-		auto DependencyKindLabel(ERDGDependencyKind Kind) -> const char*
-		{
-			switch (Kind)
-			{
-			case ERDGDependencyKind::Value: return "Value";
-			case ERDGDependencyKind::Execution: return "Execution";
-			case ERDGDependencyKind::Explicit: return "Explicit";
-			}
-			return "Unknown";
-		}
-
 		auto DrawValueRow(const char* Label, std::string_view Value,
 			const char* Tooltip = nullptr) -> void
 		{
@@ -646,9 +635,7 @@ namespace Durin::LevelEditor
 					ControlB = ImVec2(MiddleX, End.y);
 				}
 				ImVec4 Color = ImGui::GetStyleColorVec4(
-					Dependency.Kind == ERDGDependencyKind::Explicit
-						? ImGuiCol_CheckMark : Dependency.Kind == ERDGDependencyKind::Value
-							? ImGuiCol_TextDisabled : ImGuiCol_Border);
+					Dependency.ResourceName ? ImGuiCol_TextDisabled : ImGuiCol_CheckMark);
 				if (!bHighlighted) Color.w *= 0.38f;
 				DrawList->AddBezierCubic(Start, ControlA, ControlB, End,
 					ImGui::GetColorU32(Color), bHighlighted ? 2.5f : 1.0f);
@@ -712,19 +699,17 @@ namespace Durin::LevelEditor
 						if (Before == Index && After < Capture->Passes.size())
 						{
 							if (DependencyCount < MaximumTooltipDependencies)
-								ImGui::BulletText("%s -> %s (%s)",
-									DependencyKindLabel(Dependency.Kind),
+								ImGui::BulletText("-> %s (%s)",
 									Capture->Passes[After].Name.c_str(),
-									Dependency.Cause.c_str());
+									Dependency.ResourceName ? Dependency.ResourceName->c_str() : "Explicit dependency");
 							++DependencyCount;
 						}
 						else if (After == Index && Before < Capture->Passes.size())
 						{
 							if (DependencyCount < MaximumTooltipDependencies)
-								ImGui::BulletText("%s <- %s (%s)",
-									DependencyKindLabel(Dependency.Kind),
+								ImGui::BulletText("<- %s (%s)",
 									Capture->Passes[Before].Name.c_str(),
-									Dependency.Cause.c_str());
+									Dependency.ResourceName ? Dependency.ResourceName->c_str() : "Explicit dependency");
 							++DependencyCount;
 						}
 					}

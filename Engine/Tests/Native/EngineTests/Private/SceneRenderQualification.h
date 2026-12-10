@@ -30,6 +30,7 @@
 #include "Materials/MaterialProgramCompiler.h"
 #include "Math/Operations.h"
 #include "NativeTestSupport.h"
+#include "TextureCopyReadbackTestSupport.h"
 #include "RHI.h"
 #include "RHICommandList.h"
 #include "RendererModule.h"
@@ -101,60 +102,57 @@ namespace Durin
 		FComputePipelineStateRHIRef GCullingDepthPipeline;
         std::array<FShaderResourceBinding, 2> GCullingDepthBindings;
 		std::array<std::shared_ptr<FRHITextureReadback>, 5> GCullingAttachments;
-		auto CaptureCullingAttachments(FRHICommandListImmediate& Commands, FRHITexture* Material,
-			FRHITexture* Normals, FRHITexture* Surface, FRHITexture* Emissive, FRHITexture* Depth) -> void
+		auto CaptureCullingDepth(FRHICommandListImmediate& Commands, FRHITexture* Source) -> void
 		{
-			const std::array Textures{Material, Normals, Surface, Emissive, Depth};
+			auto Copy = GDynamicRHI->RHICreateTexture(Commands,
+				FRHITextureCreateDesc::Create2D("CullingDepth", Source->GetSizeX(), Source->GetSizeY(), EPixelFormat::RGBA8_UNORM)
+				.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
+			ASSERT_NE(Copy, nullptr);
+			const FRHITextureSubresourceRange DepthRange{ERHITextureAspect::Depth, 0, 1, 0, 1};
+			const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
+			Commands.TransitionTextures(std::array{FRHITextureTransition{Source, DepthRange,
+				ERHIAccess::GraphicsShaderRead, ERHIAccess::ComputeShaderRead},
+				FRHITextureTransition{Copy, ColorRange, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+			const uint32 Bytes = Source->GetSizeX() * Source->GetSizeY() * sizeof(uint32);
+			auto Buffer = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create("CullingDepthBits", Bytes,
+				sizeof(uint32), EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::SourceCopy));
+			ASSERT_NE(Buffer, nullptr);
+			Commands.TransitionBuffers(std::array{FRHIBufferTransition{Buffer, 0, Bytes, ERHIAccess::None, ERHIAccess::ComputeShaderReadWrite}});
+			auto BufferView = GDynamicRHI->RHICreateBufferView(Buffer, {.Offset = 0, .Size = Bytes, .Type = ERHIBufferViewType::StructuredStorage});
+			ASSERT_NE(BufferView, nullptr);
+			Commands.SwitchPipeline(ERHIPipeline::Compute);
+			Commands.SetComputePipelineState(*GCullingDepthPipeline);
+			const std::array Parameters{FRHIShaderParameterResource{.Resource = Source, .SetIndex = GCullingDepthBindings[0].SetIndex, .BindingIndex = GCullingDepthBindings[0].BindingIndex, .Type = ERHIBindingType::Texture},
+				FRHIShaderParameterResource{.Resource = BufferView.GetReference(), .SetIndex = GCullingDepthBindings[1].SetIndex, .BindingIndex = GCullingDepthBindings[1].BindingIndex, .Type = ERHIBindingType::StorageBuffer}};
+			Commands.SetShaderParameters(GCullingDepthShader, Parameters);
+			Commands.Dispatch((Source->GetSizeX() + 7) / 8, (Source->GetSizeY() + 7) / 8, 1);
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			Commands.TransitionBuffers(std::array{FRHIBufferTransition{Buffer, 0, Bytes, ERHIAccess::ComputeShaderReadWrite,
+				ERHIAccess::TransferRead}});
+			Commands.CopyBufferToTexture(Buffer, Copy, std::array{FRHIBufferTextureCopyRegion{
+				.TextureExtent = {Source->GetSizeX(), Source->GetSizeY(), 1}}});
+			GCullingAttachments.back() = Commands.EnqueueTextureReadback(Copy);
+			Commands.TransitionTextures(std::array{FRHITextureTransition{Source, DepthRange,
+				ERHIAccess::ComputeShaderRead, ERHIAccess::GraphicsShaderRead}});
+		}
+
+		auto CaptureCullingAttachments(FRHICommandListImmediate& Commands, FRHITexture* Material,
+			FRHITexture* Normals, FRHITexture* Surface, FRHITexture* BasePassColor) -> void
+		{
+			const std::array Textures{Material, Normals, Surface, BasePassColor};
+			const FRHITextureSubresourceRange Range{ERHITextureAspect::Color, 0, 1, 0, 1};
 			for (size_t I = 0; I < Textures.size(); ++I)
 			{
 				auto* Source = Textures[I];
-				if (I == 4)
-				{
-					auto Copy = GDynamicRHI->RHICreateTexture(Commands,
-						FRHITextureCreateDesc::Create2D("CullingDepth", Source->GetSizeX(), Source->GetSizeY(), EPixelFormat::RGBA8_UNORM)
-						.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
-					ASSERT_NE(Copy, nullptr);
-					const FRHITextureSubresourceRange DepthRange{ERHITextureAspect::Depth, 0, 1, 0, 1};
-					const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
-					Commands.TransitionTextures(std::array{FRHITextureTransition{Source, DepthRange,
-						ERHIAccess::GraphicsShaderRead, ERHIAccess::ComputeShaderRead},
-						FRHITextureTransition{Copy, ColorRange, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
-					const uint32 Bytes = Source->GetSizeX() * Source->GetSizeY() * sizeof(uint32);
-					auto Buffer = GDynamicRHI->RHICreateBuffer(Commands, FRHIBufferCreateDesc::Create("CullingDepthBits", Bytes,
-						sizeof(uint32), EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::UnorderedAccess | EBufferUsageFlags::SourceCopy));
-					ASSERT_NE(Buffer, nullptr);
-					Commands.TransitionBuffers(std::array{FRHIBufferTransition{Buffer, 0, Bytes, ERHIAccess::None, ERHIAccess::ComputeShaderReadWrite}});
-					auto BufferView = GDynamicRHI->RHICreateBufferView(Buffer, {.Offset = 0, .Size = Bytes, .Type = ERHIBufferViewType::StructuredStorage});
-					ASSERT_NE(BufferView, nullptr);
-					Commands.SwitchPipeline(ERHIPipeline::Compute);
-					Commands.SetComputePipelineState(*GCullingDepthPipeline);
-					const std::array Parameters{FRHIShaderParameterResource{.Resource = Source, .SetIndex = GCullingDepthBindings[0].SetIndex, .BindingIndex = GCullingDepthBindings[0].BindingIndex, .Type = ERHIBindingType::Texture},
-						FRHIShaderParameterResource{.Resource = BufferView.GetReference(), .SetIndex = GCullingDepthBindings[1].SetIndex, .BindingIndex = GCullingDepthBindings[1].BindingIndex, .Type = ERHIBindingType::StorageBuffer}};
-					Commands.SetShaderParameters(GCullingDepthShader, Parameters);
-					Commands.Dispatch((Source->GetSizeX() + 7) / 8, (Source->GetSizeY() + 7) / 8, 1);
-					Commands.SwitchPipeline(ERHIPipeline::Graphics);
-					Commands.TransitionBuffers(std::array{FRHIBufferTransition{Buffer, 0, Bytes, ERHIAccess::ComputeShaderReadWrite,
-						ERHIAccess::TransferRead}});
-					Commands.CopyBufferToTexture(Buffer, Copy, std::array{FRHIBufferTextureCopyRegion{
-						.TextureExtent = {Source->GetSizeX(), Source->GetSizeY(), 1}}});
-					GCullingAttachments[I] = Commands.EnqueueTextureReadback(Copy);
-					Commands.TransitionTextures(std::array{FRHITextureTransition{Source, DepthRange,
-						ERHIAccess::ComputeShaderRead, ERHIAccess::GraphicsShaderRead}});
-					continue;
-				}
-				const auto Range = FRHITextureSubresourceRange{I == 4 ? ERHITextureAspect::Depth : ERHITextureAspect::Color, 0, 1, 0, 1};
-				const auto Access = ERHIAccess::GraphicsShaderRead;
 				auto Copy = GDynamicRHI->RHICreateTexture(Commands,
 					FRHITextureCreateDesc::Create2D("CullingAttachment", Source->GetSizeX(), Source->GetSizeY(), Source->GetFormat())
 					.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
 				ASSERT_NE(Copy, nullptr);
-				Commands.TransitionTextures(std::array{FRHITextureTransition{Source, Range, Access, ERHIAccess::TransferRead},
-					FRHITextureTransition{Copy, Range, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
+				Commands.TransitionTextures(std::array{FRHITextureTransition{Copy, Range, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
 				Commands.CopyTexture(Source, Copy, std::array{FRHITextureCopyRegion{
 					.SourceAspect = Range.Aspects, .DestinationAspect = Range.Aspects,
 					.Extent = {Source->GetSizeX(), Source->GetSizeY(), 1}}});
 				GCullingAttachments[I] = Commands.EnqueueTextureReadback(Copy);
-				Commands.TransitionTextures(std::array{FRHITextureTransition{Source, Range, ERHIAccess::TransferRead, Access}});
 			}
 		}
 
@@ -632,7 +630,7 @@ namespace Durin
 		// Cloud-enabled captures add a submission batch for the cloud work.
 		const std::array<uint32, 6> ExpectedPasses{14, 14, 17, 17, 17, 17};
 		const std::array<uint32, 6> ExpectedDependencies{31, 31, 38, 38, 38, 38};
-		const std::array<uint32, 6> ExpectedTextureTransitions{34, 34, 51, 40, 51, 40};
+		const std::array<uint32, 6> ExpectedTextureTransitions{34, 34, 46, 40, 46, 40};
 		const std::array<uint32, 6> MaximumBatches{4, 4, 5, 5, 5, 5};
 		for (size_t Index = 0; Index < GSceneCloudGraphCaptures.size(); ++Index)
 		{
@@ -663,7 +661,7 @@ namespace Durin
 			const auto Bootstrap = std::ranges::find(Capture.Passes, "Scene.HybridBootstrap", &FRDGPassCapture::Name);
 			EXPECT_TRUE(std::ranges::any_of(Capture.Dependencies, [&](const auto& Edge) {
 				return Edge.BeforePass == Bootstrap->DeclarationIndex && Edge.AfterPass == Lighting->DeclarationIndex
-					&& Edge.Kind != ERDGDependencyKind::Explicit;
+					&& Edge.ResourceName.has_value();
 			}));
             const auto Color = std::ranges::find(Capture.Resources,"Scene.Color",&FRDGResourceCapture::Name);
             ASSERT_NE(Color,Capture.Resources.end());
@@ -679,7 +677,7 @@ namespace Durin
 				const auto AttachmentAccess = Resource->Name == "Scene.Depth" ? ERHIAccess::DepthStencilReadWrite : ERHIAccess::ColorAttachmentReadWrite;
 				EXPECT_TRUE(std::ranges::any_of(Capture.Transitions, [&](const auto& Transition) {
 					return Transition.ResourceId == Resource->ResourceId
-						&& Transition.Before == AttachmentAccess && Transition.After == ERHIAccess::GraphicsShaderRead;
+						&& Transition.Before == AttachmentAccess && EnumHasAllFlags(Transition.After, ERHIAccess::GraphicsShaderRead);
 				})) << Name;
 			}
 			const auto Shadow = std::ranges::find(Capture.Resources, "Scene.DirectionalShadow", &FRDGResourceCapture::Name);
@@ -994,16 +992,7 @@ namespace Durin
 		static FByteBuffer LocalPixels;
 		auto CaptureLocalLighting = +[](FRHICommandListImmediate& Commands, FRHITexture* Target) {
 			ASSERT_FALSE(Commands.IsInsideRenderPass());
-			const auto Texture = GDynamicRHI->RHICreateTexture(Commands,
-				FRHITextureCreateDesc::Create2D("LocalLightingReadback", Target->GetSizeX(), Target->GetSizeY(), Target->GetFormat())
-				.SetFlags(ETextureCreateFlags::DestinationCopy | ETextureCreateFlags::CPUReadback));
-			ASSERT_TRUE(Texture);
-			const FRHITextureSubresourceRange Whole{ERHITextureAspect::Color, 0, 1, 0, 1};
-			Commands.TransitionTextures(std::array{FRHITextureTransition{Target, Whole, ERHIAccess::GraphicsShaderRead, ERHIAccess::TransferRead},
-				FRHITextureTransition{Texture, Whole, ERHIAccess::Discard, ERHIAccess::TransferWrite}});
-			Commands.CopyTexture(Target, Texture, std::array{FRHITextureCopyRegion{.Extent = {Target->GetSizeX(), Target->GetSizeY(), 1}}});
-			Commands.TransitionTextures(std::array{FRHITextureTransition{Target, Whole, ERHIAccess::TransferRead, ERHIAccess::GraphicsShaderRead}});
-			ASSERT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Texture, 0, 0, LocalPixels));
+			Tests::ReadCopySourcePixels(Commands, Target, LocalPixels);
 		};
 		// Save the same view outputs on either side of a lighting ABI change.
 		if (const auto* Directory = std::getenv("DURIN_LOCAL_LIGHT_CAPTURES"))
@@ -1436,7 +1425,7 @@ namespace Durin
 				ASSERT_NE(GCullingDepthPipeline, nullptr);
 			});
 			FlushRenderingCommands();
-			SetGBufferCaptureSink(CaptureCullingAttachments);
+			SetGBufferCaptureSink(CaptureCullingAttachments, CaptureCullingDepth);
 			bool bBoundary = false;
 			auto InstallGroups = [&](uint32 VisiblePerGroup, bool TwoGroups) {
 				for (uint32 Group = 0; Group < (TwoGroups ? 2u : 1u); ++Group)
@@ -1549,7 +1538,7 @@ namespace Durin
 			}));
 			bObserveTelemetry = true;
 			SetViewRenderTelemetrySink(CaptureSceneCloudTelemetry);
-			SetGBufferCaptureSink(CaptureCullingAttachments);
+			SetGBufferCaptureSink(CaptureCullingAttachments, CaptureCullingDepth);
 			for (const auto Failure : {EGPUCullingFailure::ShaderUnavailable, EGPUCullingFailure::PipelineUnavailable,
 				EGPUCullingFailure::MetadataBudget, EGPUCullingFailure::CommandAdmission})
 			{

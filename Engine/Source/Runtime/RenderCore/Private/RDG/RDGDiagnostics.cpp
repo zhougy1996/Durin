@@ -14,13 +14,11 @@ namespace Durin
 	void FRDGBuilder::CollectDiagnostics()
 	{
 		auto* Result = Diagnostics.get();
-		const FGraphPassView Passes{State->Passes,
-			Compiled->ScheduledQueues.size() > State->Passes.size() ? &Compiled->ExportPass : nullptr};
 		for (uint32 Index = 0; Index < Compiled->ScheduledQueues.size(); ++Index)
 		{
-			const auto& Pass = Passes[Index];
+			const FRDGPass& Pass = *(Index < State->Passes.size() ? State->Passes[Index].get() : &Compiled->ExportPass);
 			Result->CullingDecisions.push_back({std::string(Pass.Name), !Compiled->ScheduledQueues[Index].has_value(),
-				Compiled->ScheduledQueues[Index].has_value() ? (Pass.bRoot ? Pass.RootReason : "value dependency")
+				Compiled->ScheduledQueues[Index].has_value() ? (Pass.bRoot ? Pass.RootReason : "producer dependency")
 					: "unreachable from a root"});
 			if (Pass.IsSentinel()) continue;
 			const auto& Parameters = Pass.GetParameters();

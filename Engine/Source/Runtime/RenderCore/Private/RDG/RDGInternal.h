@@ -173,12 +173,12 @@ namespace Durin::RDGPrivate
 	struct FGraphPassView final
 	{
 		std::span<const FPassPtr> Declarations;
-		const FRDGPass* Export = nullptr;
+		FRDGPass* Export = nullptr;
 
 		auto size() const -> size_t
 		{ return Declarations.size() + (Export != nullptr ? 1 : 0); }
 
-		auto operator[](size_t Index) const -> const FRDGPass&
+		auto operator[](size_t Index) const -> FRDGPass&
 		{ return Index < Declarations.size() ? *Declarations[Index] : *Export; }
 	};
 

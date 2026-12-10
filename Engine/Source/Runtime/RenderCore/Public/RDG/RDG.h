@@ -172,7 +172,7 @@ namespace Durin
 			ExecuteFunction&& Execute, FRDGRasterPassOptions Options) -> FRDGPassHandle;
 
 		// Building only: Producer must precede Consumer in this builder. Retaining
-		// Consumer retains Producer. Invalid handles and backward dependencies are fatal here.
+		// Consumer retains Producer. Independent CPU recording callbacks may overlap.
 		RENDERCORE_API auto AddPassDependency(FRDGPassHandle Producer,
 			FRDGPassHandle Consumer) -> void;
 		RENDERCORE_API auto MarkPassRoot(FRDGPassHandle Pass,

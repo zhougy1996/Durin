@@ -7,12 +7,10 @@ namespace Durin::RDGPrivate
 {
 	namespace
 	{
-		// Owns canonical typed edges and endpoint deduplication during analysis.
-		struct FDependencyGraph final
+		struct FDependencyBudget
 		{
-			std::vector<FRDGDependency> Dependencies;
-			std::unordered_map<uint64, size_t> EdgeIndices;
-			uint32 MaxDependencies = 0;
+			size_t Count;
+			uint32 Limit;
 		};
 		// Keep subresource analysis exact; barriers are coalesced where they are
 		// generated, so no compiled batch is rewritten after publication.
@@ -84,53 +82,21 @@ namespace Durin::RDGPrivate
 				OtherUseIndex, Use.BufferOffset, Use.BufferSize);
 		}
 
-		auto AddDependencyEdge(FDependencyGraph& Graph, uint32 Before,
-			uint32 After, const std::string& Cause, ERDGDependencyKind Kind)
-			-> std::expected<void, std::string>
+		auto AddProducer(FRDGPass& Consumer, uint32 Before, uint32 ResourceIndex,
+			FDependencyBudget& Budget) -> FRDGCompileResult
 		{
-			if (Before >= After)
-			{
-				return std::unexpected(std::format("dependency not forward: {} -> {}", Before, After));
-			}
-			const uint64 Key = (static_cast<uint64>(Before) << 32) | After;
-			const auto Found = Graph.EdgeIndices.find(Key);
-			if (Found != Graph.EdgeIndices.end())
-			{
-				auto& Existing = Graph.Dependencies[Found->second];
-				if (Existing.Kind == ERDGDependencyKind::Execution
-					&& Kind != ERDGDependencyKind::Execution)
-				{
-					Existing.Kind = Kind;
-					Existing.Cause = Cause;
-				}
-				return {};
-			}
-			if (Graph.Dependencies.size() >= Graph.MaxDependencies)
-			{
-				return std::unexpected(SafetyLimit("dependencies", Graph.Dependencies.size() + 1, Graph.MaxDependencies));
-			}
-			Graph.EdgeIndices.emplace(Key, Graph.Dependencies.size());
-			Graph.Dependencies.push_back({Before, After, Cause, Kind});
+			auto& Producers = Consumer.Producers;
+			if (std::ranges::contains(Producers, Before, &FRDGPass::FProducer::PassIndex)) return {};
+			if (Budget.Count >= Budget.Limit)
+				return std::unexpected(SafetyLimit("dependencies", Budget.Count + 1, Budget.Limit));
+			Producers.push_back({Before, ResourceIndex});
+			++Budget.Count;
 			return {};
 		}
 
-		auto AddExplicitDependencies(FGraphPassView Passes, FDependencyGraph& Graph) -> FRDGCompileResult
-		{
-			for (uint32 PassIndex = 0; PassIndex < Passes.size(); ++PassIndex)
-			{
-				const auto& Pass = Passes[PassIndex];
-				for (uint32 Prerequisite : Pass.Prerequisites)
-				{
-					if (auto Error = AddDependencyEdge(Graph, Prerequisite, PassIndex, "explicit",
-						ERDGDependencyKind::Explicit); !Error.has_value()) return Error;
-				}
-			}
-			return {};
-		}
-
-		auto AddAccessDependencies(FDependencyGraph& Graph, FGraphResource& Resource,
+		auto AddAccessDependencies(FDependencyBudget& Budget, FGraphResource& Resource,
 			size_t SubresourceIndex, const FSubresourceState& Use, bool bDiscard,
-			const FRDGPass& Pass, uint32 PassIndex, ERDGQueueAssignment Pipeline) -> FRDGCompileResult
+			FRDGPass& Pass, uint32 PassIndex, ERDGQueueAssignment Pipeline) -> FRDGCompileResult
 		{
 			auto& History = Resource.GetTrackingState(SubresourceIndex).Dependency;
 			if (Use.Use != ERDGUse::Write && !bDiscard && !History.bProduced)
@@ -141,11 +107,7 @@ namespace Durin::RDGPrivate
 			const uint32 Producer = History.GetValueProducer();
 			if (Producer != UINT32_MAX)
 			{
-				// Partial buffer writes also consume the contents outside the written range.
-				const bool bConsumesValue = bRead || (!bDiscard &&
-					(Use.Use == ERDGUse::ReadWrite || Use.Kind == ERDGResourceKind::Buffer));
-				const auto Kind = bConsumesValue ? ERDGDependencyKind::Value : ERDGDependencyKind::Execution;
-				if (auto Result = AddDependencyEdge(Graph, Producer, PassIndex, Resource.Name, Kind); !Result)
+				if (auto Result = AddProducer(Pass, Producer, Use.ResourceIndex, Budget); !Result)
 					return Result;
 			}
 
@@ -161,8 +123,7 @@ namespace Durin::RDGPrivate
 			auto& Other = History.LastProducers[1 - PipelineIndex];
 			if (Other.PassIfReadAccess != UINT32_MAX)
 			{
-				if (auto Result = AddDependencyEdge(Graph, Other.PassIfReadAccess, PassIndex, Resource.Name,
-					ERDGDependencyKind::Execution); !Result) return Result;
+				if (auto Result = AddProducer(Pass, Other.PassIfReadAccess, Use.ResourceIndex, Budget); !Result) return Result;
 			}
 			Current = FRDGProducerState{.Pass = PassIndex};
 			Other.PassIfReadAccess = UINT32_MAX;
@@ -172,19 +133,19 @@ namespace Durin::RDGPrivate
 		}
 
 		auto BuildHazardDependencies(FGraphPassView Passes,
-			std::span<FGraphResource> Resources, FDependencyGraph& Graph, bool bAsyncEnabled)
+			std::span<FGraphResource> Resources, FDependencyBudget& Budget, bool bAsyncEnabled)
 			-> FRDGCompileResult
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.BuildHazardDependencies");
 			for (uint32 PassIndex = 0; PassIndex < Passes.size(); ++PassIndex)
 			{
-				const auto& Pass = Passes[PassIndex];
+				auto& Pass = Passes[PassIndex];
 				const auto Pipeline = bAsyncEnabled && Pass.bAsyncComputeEligible
 					? ERDGQueueAssignment::AsyncCompute : ERDGQueueAssignment::Graphics;
 				FRDGCompileResult Result;
 				VisitPass(Pass, [&](const FSubresourceState& Use, size_t SubresourceIndex,
 					bool bDiscard, bool, const auto&) {
-					Result = AddAccessDependencies(Graph, Resources[Use.ResourceIndex], SubresourceIndex,
+					Result = AddAccessDependencies(Budget, Resources[Use.ResourceIndex], SubresourceIndex,
 						Use, bDiscard, Pass, PassIndex, Pipeline);
 					return Result.has_value();
 				});
@@ -193,27 +154,12 @@ namespace Durin::RDGPrivate
 			return {};
 		}
 
-		auto FindRetainedPasses(FGraphPassView Passes,
-			std::span<const FRDGDependency> Dependencies, bool bEnableCulling)
+		auto FindRetainedPasses(FGraphPassView Passes, bool bEnableCulling)
 			-> std::vector<bool>
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.FindRetainedPasses");
 			std::vector<bool> Retained(Passes.size(), !bEnableCulling);
 			if (!bEnableCulling) return Retained;
-
-			// Index finalized kinds so Execution-to-Value upgrades propagate retention.
-			std::vector<size_t> Offsets(Passes.size() + 1, 0);
-			for (const auto& Edge : Dependencies)
-				if (Edge.Kind != ERDGDependencyKind::Execution)
-					++Offsets[Edge.AfterPass + 1];
-			std::partial_sum(Offsets.begin(), Offsets.end(), Offsets.begin());
-			std::vector<uint32> Predecessors(Offsets.back());
-			{
-				auto WriteOffsets = Offsets;
-				for (const auto& Edge : Dependencies)
-					if (Edge.Kind != ERDGDependencyKind::Execution)
-						Predecessors[WriteOffsets[Edge.AfterPass]++] = Edge.BeforePass;
-			}
 
 			std::vector<uint32> Pending;
 			Pending.reserve(Passes.size());
@@ -227,12 +173,11 @@ namespace Durin::RDGPrivate
 			{
 				const uint32 After = Pending.back();
 				Pending.pop_back();
-				for (uint32 Before : std::span(Predecessors).subspan(
-					Offsets[After], Offsets[After + 1] - Offsets[After]))
-					if (!Retained[Before])
+				for (const auto& Producer : Passes[After].Producers)
+					if (!Retained[Producer.PassIndex])
 					{
-						Retained[Before] = true;
-						Pending.push_back(Before);
+						Retained[Producer.PassIndex] = true;
+						Pending.push_back(Producer.PassIndex);
 					}
 			}
 			return Retained;
@@ -741,11 +686,12 @@ namespace Durin
 		}
 
 		auto BuildSubmissionBatches(FGraphPassView Passes, std::span<const FRDGCompiledPass> ScheduledPasses,
-			std::span<const FRDGDependency> Dependencies, std::span<const uint32> DeclarationToPass,
+			std::span<const uint32> DeclarationToPass,
 			std::span<const FPassTransition> Transitions,
 			bool bAsyncEnabled, std::span<std::optional<ERDGQueueAssignment>> ScheduledQueues,
-			std::vector<FRDGSubmissionBatch>& Batches) -> std::vector<FRDGSubmissionId>
+			FRDGExecutionPlan& Execution) -> std::vector<FRDGSubmissionId>
 		{
+			auto& Batches = Execution.Batches;
 			const auto ScheduledCount = static_cast<uint32>(ScheduledPasses.size());
 			const auto QueueForPass = [&](uint32 Index) {
 				if (Index == ScheduledCount) return ERDGQueueAssignment::Graphics;
@@ -755,21 +701,18 @@ namespace Durin
 			};
 			// Keep cross-queue fork/join points at submission boundaries: moving a
 			// wait earlier or a signal later would serialize independent work.
-			std::vector<bool> CrossQueueIncoming(ScheduledCount, false);
-			std::vector<bool> CrossQueueOutgoing(ScheduledCount, false);
+			std::vector<bool> SplitBefore(ScheduledCount + 1, false);
 			const auto PreserveQueueBoundary = [&](uint32 Before, uint32 After) {
 				if (QueueForPass(Before) == QueueForPass(After)) return;
-				CrossQueueOutgoing[Before] = true;
-				if (After < ScheduledCount) CrossQueueIncoming[After] = true;
+				SplitBefore[Before + 1] = true;
+				SplitBefore[After] = true;
 			};
-			for (const auto& Edge : Dependencies)
-				PreserveQueueBoundary(DeclarationToPass[Edge.BeforePass], DeclarationToPass[Edge.AfterPass]);
 			for (const auto& Transition : Transitions)
 			{
 				const auto& Event = Transition.Event;
 				const uint32 Consumer = Event.bFinal ? ScheduledCount : Event.PassIndex;
 				if (!Event.bFinal && Event.SourceQueue != QueueForPass(Consumer))
-					CrossQueueIncoming[Consumer] = true;
+					SplitBefore[Consumer] = true;
 				for (const uint32 Producer : Transition.Producers)
 					if (Producer != UINT32_MAX) PreserveQueueBoundary(Producer, Consumer);
 			}
@@ -779,22 +722,29 @@ namespace Durin
 			uint64 UploadBatchBytes = 0;
 			for (uint32 Index = 0; Index < ScheduledCount; ++Index)
 			{
+				const uint32 Declaration = ScheduledPasses[Index].DeclarationIndex;
+				const auto& Pass = Passes[Declaration];
+				// Queue FIFO carries the latest producer's signal to every subsequent consumer.
+				const uint32 Producer = Pass.CrossPipelineProducer;
+				const bool bWait = Producer != UINT32_MAX && Passes[Producer].CrossPipelineConsumers.front() == Declaration;
+				if (!Pass.CrossPipelineConsumers.empty()
+					&& Passes[Pass.CrossPipelineConsumers.front()].CrossPipelineProducer == Declaration)
+					SplitBefore[Index + 1] = true;
 				const auto Queue = QueueForPass(Index);
-				ScheduledQueues[ScheduledPasses[Index].DeclarationIndex] = Queue;
-				const uint64 UploadBytes = Passes[ScheduledPasses[Index].DeclarationIndex].BufferUploadBytes;
-				const bool bPreviousDispatch = Index != 0 && Batches.back().bDispatchAfter;
-				const bool bJoinUploads = !bPreviousDispatch && UploadBytes != 0 && UploadBatchBytes != 0
+				ScheduledQueues[Declaration] = Queue;
+				const uint64 UploadBytes = Pass.BufferUploadBytes;
+				const bool bCanJoin = Index != 0 && !Batches.back().bDispatchAfter && !bWait;
+				const bool bJoinUploads = bCanJoin && UploadBytes != 0 && UploadBatchBytes != 0
 					&& Batches.back().Queue == Queue
 					&& Batches.back().NumPasses < MaxUploadBatchCount
 					&& UploadBatchBytes <= MaxUploadBatchBytes
 					&& UploadBytes <= MaxUploadBatchBytes - UploadBatchBytes;
-				const bool bJoinPasses = Index != 0 && !bPreviousDispatch && UploadBytes == 0 && UploadBatchBytes == 0
+				const bool bJoinPasses = bCanJoin && !SplitBefore[Index] && UploadBytes == 0 && UploadBatchBytes == 0
 					// Preserve prompt dispatch of the first ordinary pass to the RHI thread.
 					&& (Batches.size() > 1
 						|| (ScheduledPasses[Index - 1].bRaster && ScheduledPasses[Index].bRaster))
 					&& Batches.back().Queue == Queue
-					&& Batches.back().NumPasses < MaxPassesPerSubmission
-					&& !CrossQueueIncoming[Index] && !CrossQueueOutgoing[Index - 1];
+					&& Batches.back().NumPasses < MaxPassesPerSubmission;
 				if (bJoinUploads || bJoinPasses)
 				{
 					++Batches.back().NumPasses;
@@ -807,9 +757,15 @@ namespace Durin
 						.Type = UploadBytes ? ERDGSubmissionBatchType::Upload : ERDGSubmissionBatchType::Ordinary});
 					UploadBatchBytes = UploadBytes;
 				}
-				Batches.back().bDispatchAfter =
-					Passes[ScheduledPasses[Index].DeclarationIndex].bDispatchAfter;
+				Batches.back().bDispatchAfter = Pass.bDispatchAfter;
 				PassToSubmission[Index] = Batches.back().Id;
+				if (bWait)
+				{
+					const uint32 Before = DeclarationToPass[Producer];
+					check(Before < Index && QueueForPass(Before) != Queue);
+					Execution.Dependencies.push_back({PassToSubmission[Before], Batches.back().Id,
+						"cross-pipeline"});
+				}
 			}
 			if (ScheduledCount != 0 || !Transitions.empty())
 			{
@@ -915,19 +871,9 @@ namespace Durin
 			}
 		}
 
-		auto BuildSubmissionDependencies(std::span<const FRDGDependency> Dependencies,
-			std::span<const uint32> DeclarationToPass, std::span<const FRDGSubmissionId> PassToSubmission,
-			FRDGExecutionPlan& Execution) -> void
+		auto BuildSubmissionDependencies(FRDGExecutionPlan& Execution) -> void
 		{
-			Execution.Dependencies.reserve(Dependencies.size() + PassToSubmission.size() - 1);
-			for (const auto& Edge : Dependencies)
-			{
-				const auto Before = PassToSubmission[DeclarationToPass[Edge.BeforePass]];
-				const auto After = PassToSubmission[DeclarationToPass[Edge.AfterPass]];
-				require(Before.Index != UINT32_MAX && After.Index != UINT32_MAX && Before.Index <= After.Index);
-				if (Before != After)
-					Execution.Dependencies.push_back({Before, After, Edge.Kind, Edge.Cause});
-			}
+			Execution.Dependencies.reserve(Execution.Dependencies.size() + Execution.Batches.size());
 			// Preserve FIFO within each logical queue without serializing independent
 			// branches. Publication joins both terminal queue prefixes.
 			std::array<uint32, 2> QueueTails{UINT32_MAX, UINT32_MAX};
@@ -935,9 +881,9 @@ namespace Durin
 			{
 				auto& Tail = QueueTails[static_cast<size_t>(Batch.Queue)];
 				if (Tail != UINT32_MAX)
-					Execution.Dependencies.push_back({{Tail}, Batch.Id, ERDGDependencyKind::Execution, "queue-order"});
+					Execution.Dependencies.push_back({{Tail}, Batch.Id, "queue-order"});
 				if (Batch.Type == ERDGSubmissionBatchType::Epilogue && QueueTails[1] != UINT32_MAX)
-					Execution.Dependencies.push_back({{QueueTails[1]}, Batch.Id, ERDGDependencyKind::Execution, "queue-join"});
+					Execution.Dependencies.push_back({{QueueTails[1]}, Batch.Id, "queue-join"});
 				Tail = Batch.Id.Index;
 			}
 			for (uint32 Index = 0; Index < Execution.Handoffs.size(); ++Index)
@@ -951,7 +897,7 @@ namespace Durin
 					if (Batch.Queue == Handoff.SourceQueue) Source = &Batch;
 					if (Batch.Queue != Consumer.Queue)
 						Execution.Dependencies.push_back({Producer, Handoff.Consumer,
-							ERDGDependencyKind::Execution, "resource-handoff"});
+							"resource-handoff"});
 				}
 				if (Handoff.SourceQueue != Consumer.Queue)
 				{
@@ -1108,23 +1054,15 @@ namespace Durin
 
 	}
 
-	auto FRDGBuilder::FCompiledState::PrepareRecording(std::span<const uint32> DeclarationToPass) -> void
+	auto FRDGBuilder::FCompiledState::PrepareRecording() -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.PrepareRecording");
 		const auto ScheduledCount = static_cast<uint32>(Passes.size());
-		for (const auto& Edge : Dependencies)
-		{
-			const uint32 Before = DeclarationToPass[Edge.BeforePass];
-			const uint32 After = DeclarationToPass[Edge.AfterPass];
-			require(Before != UINT32_MAX && After != UINT32_MAX && Before < After);
-			const uint32 Distance = After - Before;
-			if (Edge.Kind == ERDGDependencyKind::Explicit && Distance < MaxParallelRecordingPasses)
-				RuntimePasses[After].RecordingPrerequisiteMask |= uint8(1u << (Distance - 1));
-		}
 		auto CanRecordInParallel = [&](uint32 Index) {
 			const auto& Pass = RuntimePasses[Index].Declaration;
 			// Buffer uploads record together on the upload batch command list.
-			return Pass.RecordsOwnedList() && Pass.BufferUploadBytes == 0;
+			return Pass.RecordsOwnedList() && Pass.BufferUploadBytes == 0
+				&& (!Pass.Raster || Pass.Raster->bAllowParallelRecording);
 		};
 		for (uint32 First = 0; First < ScheduledCount;)
 		{
@@ -1152,15 +1090,15 @@ namespace Durin
 			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.BuildBatchAndRasterIntervals");
 			ScheduledQueues.resize(Declarations.size());
 			PassToSubmission = BuildSubmissionBatches(Declarations, Passes,
-				Dependencies, DeclarationToPass, *Transitions,
-				Options.bEnableAsyncCompute, ScheduledQueues, ExecutionPlan.Batches);
+				DeclarationToPass, *Transitions,
+				Options.bEnableAsyncCompute, ScheduledQueues, ExecutionPlan);
 			RasterIntervals = BuildRasterIntervals(Declarations, Passes, PassToSubmission, *Transitions);
 		}
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.EmitBarriersAndHandoffs");
 			EmitBarriersAndHandoffs(*Transitions, RasterIntervals, Passes,
 				PassToSubmission, FinalBarriers, ExecutionPlan);
-			BuildSubmissionDependencies(Dependencies, DeclarationToPass, PassToSubmission, ExecutionPlan);
+			BuildSubmissionDependencies(ExecutionPlan);
 		}
 		return PassToSubmission;
 	}
@@ -1236,7 +1174,11 @@ namespace Durin
 		for (const auto& Pass : State->Passes)
 		{
 			TotalUses += Pass->AccessCount;
-			ExplicitDependencyCount += Pass->Prerequisites.size();
+			// Rebuild inferred producers if compilation is retried.
+			std::erase_if(Pass->Producers, [](const auto& Producer) { return !Producer.IsExplicit(); });
+			Pass->CrossPipelineProducer = UINT32_MAX;
+			Pass->CrossPipelineConsumers.clear();
+			ExplicitDependencyCount += Pass->Producers.size();
 			if (TotalUses > State->Options.Budget.MaxUses)
 				return std::unexpected(SafetyLimit("uses", TotalUses, State->Options.Budget.MaxUses));
 		}
@@ -1268,14 +1210,9 @@ namespace Durin
 		const FGraphPassView Passes{State->Passes, bHasExport ? &Export : nullptr};
 		const uint32 PassCount = static_cast<uint32>(Passes.size());
 		const uint32 ResourceCount = static_cast<uint32>(State->Resources.size());
-		FDependencyGraph DependencyGraph{
-			.MaxDependencies = State->Options.Budget.MaxDependencies,
-		};
-		DependencyGraph.Dependencies.reserve(
-			std::min<size_t>(ExplicitDependencyCount + TotalUses,
-				State->Options.Budget.MaxDependencies));
-		if (auto Error = AddExplicitDependencies(Passes, DependencyGraph); !Error.has_value())
-			return Error;
+		FDependencyBudget Budget{ExplicitDependencyCount, State->Options.Budget.MaxDependencies};
+		if (Budget.Count > Budget.Limit)
+			return std::unexpected(SafetyLimit("dependencies", size_t(Budget.Limit) + 1, Budget.Limit));
 
 		ValidationTimer.Stop();
 		FScopedMicrosecondTimer RangeTimer(State->Phases.RangeMicroseconds);
@@ -1285,14 +1222,13 @@ namespace Durin
 		RangeTimer.Stop();
 		FScopedMicrosecondTimer DependencyTimer(State->Phases.DependencyMicroseconds);
 		if (auto Error = BuildHazardDependencies(Passes,
-			State->Resources, DependencyGraph,
+			State->Resources, Budget,
 			State->Options.bEnableAsyncCompute); !Error.has_value())
 			return Error;
 
 		DependencyTimer.Stop();
 		FScopedMicrosecondTimer CullingTimer(State->Phases.CullingMicroseconds);
 		const std::vector<bool> Retained = FindRetainedPasses(Passes,
-			DependencyGraph.Dependencies,
 			State->Options.bEnablePassCulling);
 
 		CullingTimer.Stop();
@@ -1303,12 +1239,8 @@ namespace Durin
 			CompiledState->Resources = State->Resources;
 			CompiledState->Passes.reserve(PassCount);
 			CompiledState->RuntimePasses.reserve(PassCount);
-			CompiledState->Dependencies.reserve(
-				DependencyGraph.Dependencies.size());
+			CompiledState->Dependencies.reserve(Budget.Count);
 			CompiledState->ResourceLifetimes.reserve(ResourceCount);
-			for (const auto& Edge : DependencyGraph.Dependencies)
-				if (Retained[Edge.BeforePass] && Retained[Edge.AfterPass])
-					CompiledState->Dependencies.push_back(Edge);
 			for (uint32 ResourceIndex = 0; ResourceIndex < State->Resources.size(); ++ResourceIndex)
 			{
 				const auto& Resource = State->Resources[ResourceIndex];
@@ -1318,7 +1250,22 @@ namespace Durin
 			for (uint32 ScheduledIndex = 0; ScheduledIndex < PassCount; ++ScheduledIndex)
 			{
 				if (!Retained[ScheduledIndex]) continue;
-				const auto& Pass = Passes[ScheduledIndex];
+				auto& Pass = Passes[ScheduledIndex];
+				for (const auto& Producer : Pass.Producers)
+				{
+					check(Retained[Producer.PassIndex]);
+					auto& Before = Passes[Producer.PassIndex];
+					if (State->Options.bEnableAsyncCompute && Before.bAsyncComputeEligible != Pass.bAsyncComputeEligible)
+					{
+						check(Producer.PassIndex < ScheduledIndex);
+						check(Before.CrossPipelineConsumers.empty() || Before.CrossPipelineConsumers.back() < ScheduledIndex);
+						Before.CrossPipelineConsumers.push_back(ScheduledIndex);
+						if (Pass.CrossPipelineProducer == UINT32_MAX || Producer.PassIndex > Pass.CrossPipelineProducer)
+							Pass.CrossPipelineProducer = Producer.PassIndex;
+					}
+					CompiledState->Dependencies.push_back({Producer.PassIndex, ScheduledIndex,
+						Producer.IsExplicit() ? std::nullopt : std::optional{State->Resources[Producer.ResourceIndex].Name}});
+				}
 				const uint32 CompiledPassIndex = static_cast<uint32>(CompiledState->Passes.size());
 				FRDGCompiledPass CompiledPass{.Name = std::string(Pass.Name), .Type = Pass.Type,
 					.DeclarationIndex = ScheduledIndex,
@@ -1357,12 +1304,12 @@ namespace Durin
 			auto PassToSubmission = CompiledState->PrepareBarriers(Passes, DeclarationToPass, State->Options);
 			if (!PassToSubmission) return std::unexpected(PassToSubmission.error());
 			CompiledState->PrepareResourceSchedule(*PassToSubmission, State->Options.bEnableTransientAliasing);
-			CompiledState->PrepareRecording(DeclarationToPass);
+			CompiledState->PrepareRecording();
 
 			std::ranges::sort(CompiledState->Dependencies,
 				[](const auto& A, const auto& B) {
-					return std::tie(A.BeforePass, A.AfterPass, A.Cause)
-						< std::tie(B.BeforePass, B.AfterPass, B.Cause);
+					return std::tie(A.BeforePass, A.AfterPass)
+						< std::tie(B.BeforePass, B.AfterPass);
 				});
 			Compiled = std::move(CompiledState);
 			State->bCompiled = true;

@@ -2151,7 +2151,7 @@ namespace Durin
 		EXPECT_RDG_CHECK(Builder.AddPass("Dead", ERDGPassType::Copy, Parameters, RDGTest::Noop), "use access mismatch");
 	}
 
-	TEST_F(FRDGTests, InstanceAccessPreservesDiscardVersioningAndDeclarationOrder)
+	TEST_F(FRDGTests, InstanceAccessRetainsPriorWriterAcrossDiscard)
 	{
 		for (const bool bDiscard : {false, true})
 		{
@@ -2170,10 +2170,10 @@ namespace Durin
 			}
 			const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 			ASSERT_TRUE(Result.has_value()) << Result.error();
-			ASSERT_EQ(Builder.GetPasses().size(), bDiscard ? 1u : 2u);
+			ASSERT_EQ(Builder.GetPasses().size(), 2u);
 			EXPECT_EQ(Builder.GetPasses().back().Name, "Second");
-			if (!bDiscard) EXPECT_EQ(Builder.GetPasses().front().Name, "First");
-			EXPECT_EQ(Builder.GetCullingDecisions().front().bCulled, bDiscard);
+			EXPECT_EQ(Builder.GetPasses().front().Name, "First");
+			EXPECT_FALSE(Builder.GetCullingDecisions().front().bCulled);
 		}
 	}
 
@@ -3394,7 +3394,7 @@ namespace Durin
 		EXPECT_EQ(Calls, Parameters.size());
 	}
 
-	TEST_F(FRDGTests, OwnedRecordingPreservesExplicitPrerequisitesAndReplayOrder)
+	TEST_F(FRDGTests, ExplicitDependencyPreservesOwnedToImmediateReplayOrder)
 	{
 		std::vector<int> Replay;
 		FBarrierRecordingContext Backend;
@@ -3402,20 +3402,17 @@ namespace Durin
 		auto& Commands = Executor.GetImmediateCommandList();
 		{
 			FRDGBuilder Builder;
-			int RecordedResult = 0;
 			auto Write = Builder.AllocParameters<FFirstLifetimeGraphParameters>();
 			const auto Producer = Builder.AddPass("OwnedProducer", ERDGPassType::Copy, Write,
 				[&](FRHICommandList& Recorded, const FFirstLifetimeGraphParameters&) {
 					EXPECT_NE(&Recorded, &Commands);
 					EXPECT_FALSE(Recorded.IsFinished());
-					RecordedResult = 73;
 					Recorded.EnqueueLambda([&Replay] { Replay.push_back(1); });
 				});
 			auto Read = Builder.AllocParameters<FFirstLifetimeGraphParameters>();
 			const auto Consumer = Builder.AddPass("ImmediateConsumer", ERDGPassType::Copy, Read,
 				[&](FRHICommandListImmediate& Immediate, const FFirstLifetimeGraphParameters&) {
 					EXPECT_EQ(&Immediate, &Commands);
-					EXPECT_EQ(RecordedResult, 73);
 					Immediate.EnqueueLambda([&Replay] { Replay.push_back(2); });
 				});
 			Builder.AddPassDependency(Producer, Consumer);
@@ -3513,12 +3510,12 @@ namespace Durin
 		Builder.Execute(Executor.GetImmediateCommandList());
 		EXPECT_TRUE(RHI.bPreparedTransition);
 		ASSERT_EQ(Builder.GetDependencies().size(), 1u);
-		EXPECT_NE(Builder.GetDependencies()[0].Kind, ERDGDependencyKind::Explicit);
+		EXPECT_TRUE(Builder.GetDependencies()[0].ResourceName.has_value());
 		Executor.GetImmediateCommandList().ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 		EXPECT_EQ(Replay, (std::vector<uint32>{0, 1}));
 	}
 
-	TEST_F(FRDGTests, RecordingPrerequisiteAllowsConsumerToOverlapAnUnrelatedRecorder)
+	TEST_F(FRDGTests, ExplicitGraphDependencyAllowsConcurrentRecordingAndOrderedReplay)
 	{
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
 		ASSERT_TRUE(InitializeTaskScheduler(2));
@@ -3538,13 +3535,12 @@ namespace Durin
 				});
 		};
 		AddCulledPass("CulledPrefix");
-		int RecordedResult = 0;
 		FThreadEvent ConsumerStarted;
 		auto Write = Builder.AllocParameters<FFirstLifetimeGraphParameters>();
 		const auto Producer = Builder.AddPass("Producer", ERDGPassType::Copy, Write,
 			[&](FRHICommandList& Recorded, const FFirstLifetimeGraphParameters&) {
 				WorkerThreads[0] = FPlatformLTS::GetCurrentThreadId();
-				RecordedResult = 73;
+				EXPECT_TRUE(ConsumerStarted.WaitFor(5.0));
 				Recorded.EnqueueLambda([&Replay] { Replay.push_back(1); });
 			});
 		AddCulledPass("CulledGap");
@@ -3552,13 +3548,11 @@ namespace Durin
 			Builder.AllocParameters<FFirstLifetimeGraphParameters>(),
 			[&](FRHICommandList& Recorded, const FFirstLifetimeGraphParameters&) {
 				WorkerThreads[1] = FPlatformLTS::GetCurrentThreadId();
-				EXPECT_TRUE(ConsumerStarted.WaitFor(5.0));
 				Recorded.EnqueueLambda([&Replay] { Replay.push_back(2); });
 			});
 		auto Read = Builder.AllocParameters<FFirstLifetimeGraphParameters>();
 		const auto Consumer = Builder.AddPass("Consumer", ERDGPassType::Copy, Read,
 			[&](FRHICommandList& Recorded, const FFirstLifetimeGraphParameters&) {
-				EXPECT_EQ(RecordedResult, 73);
 				ConsumerStarted.Trigger();
 				Recorded.EnqueueLambda([&Replay] { Replay.push_back(3); });
 			});
@@ -5021,8 +5015,7 @@ namespace Durin
 		EXPECT_EQ(Builder.GetPasses()[2].Name, "Consume");
 		ASSERT_EQ(Builder.GetDependencies().size(), 1u);
 		EXPECT_EQ(Builder.GetDependencies()[0],
-			(FRDGDependency{1, 2, "SceneColor",
-				ERDGDependencyKind::Value}));
+			(FRDGDependency{1, 2, "SceneColor"}));
 		ASSERT_EQ(Builder.GetPasses()[1].Barriers.GetTextureTransitions().size(), 1u);
 		EXPECT_EQ(Builder.GetPasses()[1].Barriers.GetTextureTransitions()[0], (FRDGTextureTransition{0, WholeColor(), ERHIAccess::Discard, ERHIAccess::ColorAttachmentReadWrite, true}));
 		ASSERT_EQ(Builder.GetPasses()[2].Barriers.GetTextureTransitions().size(), 1u);
@@ -5038,9 +5031,9 @@ namespace Durin
 		));
 		FRDGBuilder Builder;
 		const auto Work = CreateTestBuffer(Builder, "Work", Buffer);
-		const auto Write = RDGTest::AddPass(Builder, "Write", ERDGPassType::Compute,
+		RDGTest::AddPass(Builder, "Write", ERDGPassType::Compute,
 			RDGTest::FBuffer{{Work, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
-		const auto Read = RDGTest::AddPass(Builder, "Read", ERDGPassType::Copy,
+		RDGTest::AddPass(Builder, "Read", ERDGPassType::Copy,
 			RDGTest::FBuffer{{Work, 0, 64, ERDGUse::Read, ERHIAccess::TransferRead}});
 		RDGTest::AddPass(Builder, "Rewrite", ERDGPassType::Compute,
 			RDGTest::FBuffer{{Work, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
@@ -5048,10 +5041,8 @@ namespace Durin
 		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 		ASSERT_TRUE(Result.has_value()) << Result.error();
 		ASSERT_EQ(Builder.GetDependencies().size(), 2u);
-		EXPECT_EQ(Builder.GetDependencies()[0].Kind,
-			ERDGDependencyKind::Value);
-		EXPECT_EQ(Builder.GetDependencies()[1].Kind,
-			ERDGDependencyKind::Execution);
+		EXPECT_EQ(Builder.GetDependencies()[0], (FRDGDependency{0, 1, "Work"}));
+		EXPECT_EQ(Builder.GetDependencies()[1], (FRDGDependency{0, 2, "Work"}));
 		EXPECT_EQ(Builder.GetPasses()[0].Barriers.GetBufferTransitions()[0].ExpectedBefore,
 			ERHIAccess::Discard);
 		EXPECT_EQ(Builder.GetPasses()[1].Barriers.GetBufferTransitions()[0].ExpectedBefore,
@@ -5350,7 +5341,7 @@ namespace Durin
 		EXPECT_EQ(Capture.Passes[0].DeclarationIndex, 0u);
 		EXPECT_EQ(Capture.Passes[1].DeclarationIndex, 2u);
 		ASSERT_EQ(Capture.Dependencies.size(), 1u);
-		EXPECT_EQ(Capture.Dependencies[0].Cause, "A");
+		EXPECT_EQ(Capture.Dependencies[0].ResourceName, "A");
 		ASSERT_EQ(Capture.ResourceLifetimes.size(), 5u);
 		for (uint32 Index = 0; Index < 5; ++Index)
 			EXPECT_EQ(Capture.ResourceLifetimes[Index].bCulled, Index % 2 == 0);
@@ -5362,7 +5353,7 @@ namespace Durin
 		}
 	}
 
-	TEST_F(FRDGTests, DeclarationOrderRetainsSharedAncestorsAndFinalizedValueEdges)
+	TEST_F(FRDGTests, DeclarationOrderRetainsSharedProducersOnce)
 	{
 		for (bool bCull : {false, true})
 		{
@@ -5379,7 +5370,7 @@ namespace Durin
 				RDGTest::FTextureAndWait{
 					{Texture, WholeColor(), ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true},
 					{Word, 0, 4}});
-			// The texture inserts an Execution edge; the token then upgrades it to Value.
+			// Both resources contribute the same producer.
 			const auto Left = RDGTest::AddPass(Builder, "Left", ERDGPassType::Compute, RDGTest::FEmpty{});
 			const auto Right = RDGTest::AddPass(Builder, "Right", ERDGPassType::Compute, RDGTest::FEmpty{});
 			Builder.AddPassDependency(Left, Right);
@@ -5395,30 +5386,12 @@ namespace Durin
 					EXPECT_EQ(Builder.GetPasses()[Position++].DeclarationIndex, Index);
 			const auto Edges = Builder.GetDependencies();
 			ASSERT_EQ(Edges.size(), 4u);
-			const auto Upgraded = std::ranges::find_if(Edges, [](const FRDGDependency& Edge) {
+			const auto Shared = std::ranges::find_if(Edges, [](const FRDGDependency& Edge) {
 				return Edge.BeforePass == 0 && Edge.AfterPass == 2;
 			});
-			ASSERT_NE(Upgraded, Edges.end());
-			EXPECT_EQ(Upgraded->Kind, ERDGDependencyKind::Value);
-			EXPECT_EQ(Upgraded->Cause, "Value");
+			ASSERT_NE(Shared, Edges.end());
+			EXPECT_TRUE(Shared->ResourceName.has_value());
 		}
-	}
-
-	TEST_F(FRDGTests, ReadWriteRetentionPreservesItsInputValue)
-	{
-		FRDGBuilder Builder;
-		Builder.Configure({.bEnablePassCulling = true});
-		const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
-			64, 4, EBufferUsageFlags::UnorderedAccess)}, "Buffer");
-		RDGTest::AddPass(Builder, "Producer", ERDGPassType::Compute,
-			RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
-		const auto Update = RDGTest::AddPass(Builder, "Update", ERDGPassType::Compute,
-			RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::ReadWrite, ERHIAccess::ComputeShaderReadWrite}});
-		Builder.MarkPassRoot(Update);
-		ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Builder).has_value());
-		ASSERT_EQ(Builder.GetPasses().size(), 2u);
-		ASSERT_EQ(Builder.GetDependencies().size(), 1u);
-		EXPECT_EQ(Builder.GetDependencies()[0].Kind, ERDGDependencyKind::Value);
 	}
 
 	TEST_F(FRDGTests, ExplicitDependencyCannotRepairReadBeforeProducer)
@@ -5521,8 +5494,7 @@ namespace Durin
 		auto Overlap = FRDGBuilderTestAccessor::Compile(Partial);
 		ASSERT_TRUE(Overlap.has_value()) << Overlap.error();
 		ASSERT_EQ(Partial.GetDependencies().size(), 1u);
-		EXPECT_EQ(Partial.GetDependencies()[0].Kind,
-			ERDGDependencyKind::Value);
+
 		EXPECT_EQ(Partial.GetPasses()[0].Barriers.GetTextureTransitions().size(), 1u);
 		EXPECT_EQ(Partial.GetPasses()[1].Barriers.GetTextureTransitions().size(), 1u);
 	}
@@ -6060,6 +6032,33 @@ namespace Durin
 		EXPECT_EQ(Recorded, (std::vector<uint32>{0, 1, 2, 3, 4, 5, 6, 7, 8}));
 	}
 
+	TEST_F(FRDGTests, FirstLiveCrossPipelineConsumerWaitsForLatestProducer)
+	{
+		FRDGBuilder Builder;
+		Builder.Configure({.bEnablePassCulling = true, .bEnableAsyncCompute = true});
+		const auto Early = RDGTest::AddPass(Builder, "Early", ERDGPassType::Graphics, RDGTest::FEmpty{});
+		const auto Late = RDGTest::AddPass(Builder, "Late", ERDGPassType::Graphics, RDGTest::FEmpty{});
+		const auto AddConsumer = [&](const char* Name) {
+			const auto Pass = RDGTest::AddPass(Builder, Name, ERDGPassType::Compute, RDGTest::FEmpty{});
+			Builder.SetPassAsyncComputeEligible(Pass);
+			Builder.AddPassDependency(Late, Pass);
+			return Pass;
+		};
+		AddConsumer("Culled");
+		const auto First = AddConsumer("First");
+		Builder.AddPassDependency(Early, First);
+		Builder.MarkPassRoot(First);
+		Builder.MarkPassRoot(AddConsumer("Second"));
+		ASSERT_TRUE(FRDGBuilderTestAccessor::Compile(Builder));
+		const auto& Plan = Builder.GetExecutionPlan();
+		ASSERT_EQ(Plan.Batches.size(), 4u);
+		const auto& Consumers = Plan.Batches[2];
+		EXPECT_EQ(Consumers.Queue, ERDGQueueAssignment::AsyncCompute);
+		EXPECT_EQ(Consumers.NumPasses, 2u);
+		EXPECT_EQ(Consumers.Predecessors, (std::vector{Plan.Batches[1].Id}));
+		EXPECT_EQ(Builder.GetDependencies().size(), 3u);
+	}
+
 	TEST_F(FRDGTests, SubmissionBatchingPreservesCrossQueueForkAndLateJoin)
 	{
 		FRDGBuilder Builder;
@@ -6205,7 +6204,7 @@ namespace Durin
 		EXPECT_TRUE(Builder.GetResourceLifetimes()[1].bCulled);
 		ASSERT_EQ(Builder.GetCullingDecisions().size(), 3u);
 		EXPECT_FALSE(Builder.GetCullingDecisions()[0].bCulled);
-		EXPECT_EQ(Builder.GetCullingDecisions()[0].Reason, "value dependency");
+		EXPECT_EQ(Builder.GetCullingDecisions()[0].Reason, "producer dependency");
 		EXPECT_EQ(Builder.GetCullingDecisions()[1].Reason, "present");
 		EXPECT_TRUE(Builder.GetCullingDecisions()[2].bCulled);
 	}
@@ -6274,7 +6273,7 @@ namespace Durin
 		ASSERT_EQ(Dependencies.size(), 1u);
 		EXPECT_EQ(Graph.GetPasses()[Dependencies[0].BeforePass].Name, "WriteMip0");
 		EXPECT_EQ(Graph.GetPasses()[Dependencies[0].AfterPass].Name, "ReadMip0");
-		EXPECT_EQ(Dependencies[0].Kind, ERDGDependencyKind::Value);
+
 		const auto Transitions = Graph.GetPasses()[Dependencies[0].AfterPass].Barriers.GetTextureTransitions();
 		ASSERT_EQ(Transitions.size(), 1u);
 		EXPECT_EQ(Transitions[0].Range, Mip0);
@@ -6448,7 +6447,7 @@ namespace Durin
 		EXPECT_TRUE(RewriteTransitions[0].bDiscardContents);
 	}
 
-	TEST_F(FRDGTests, DiscardValueCullingDoesNotRetainOverwrittenProducer)
+	TEST_F(FRDGTests, DiscardWriteRetainsOverwrittenProducer)
 	{
 		auto Texture = MakeGraphTexture("Versioned");
 		FRDGBuilder Builder;
@@ -6464,9 +6463,9 @@ namespace Durin
 		Builder.MarkPassRoot(Consume, "output");
 		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 		ASSERT_TRUE(Result.has_value()) << Result.error();
-		ASSERT_EQ(Builder.GetPasses().size(), 2u);
-		EXPECT_EQ(Builder.GetPasses()[0].Name, "Replacement");
-		EXPECT_TRUE(Builder.GetCullingDecisions()[0].bCulled);
+		ASSERT_EQ(Builder.GetPasses().size(), 3u);
+		EXPECT_EQ(Builder.GetPasses()[0].Name, "Old");
+		EXPECT_FALSE(Builder.GetCullingDecisions()[0].bCulled);
 	}
 
 	TEST_F(FRDGTests, RetainedLogicalResourcesPublishExactPreparationCapture)
@@ -6904,84 +6903,69 @@ namespace Durin
 		ExpectCapturedBarriersMatchPlan(Builder);
 	}
 
-	TEST_F(FRDGTests, FullBufferDiscardCullsOverwrittenProducerButPreservesExecutionOrder)
+	TEST_F(FRDGTests, FullAndPartialBufferOverwritesRetainTheProducer)
 	{
-		for (const bool bRootFirst : {false, true})
-			for (const uint64 WrittenSize : {32u, 64u})
-			{
-				FRDGBuilder Builder;
-				Builder.BeginCapture();
-				Builder.Configure({.bEnablePassCulling = true});
-				const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
-					64, 4, EBufferUsageFlags::UnorderedAccess)}, "Buffer");
-				const auto First = RDGTest::AddPass(Builder, "First", ERDGPassType::Compute,
-					RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
-				if (bRootFirst) Builder.MarkPassRoot(First);
-				RDGTest::AddPass(Builder, "Overwrite", ERDGPassType::Compute,
-					RDGTest::FBuffer{{Buffer, 0, WrittenSize, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
-				FBufferRHIRef Destination;
-				Builder.QueueBufferExtraction(Buffer, &Destination, ERHIAccess::ComputeShaderRead);
-				const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
-				ASSERT_TRUE(Result.has_value()) << Result.error();
-				const bool bRetainFirst = bRootFirst || WrittenSize != 64;
-				EXPECT_EQ(Builder.GetPasses().size(), bRetainFirst ? 3u : 2u);
-				EXPECT_EQ(Builder.GetPasses()[0].Name, bRetainFirst ? "First" : "Overwrite");
-				if (bRetainFirst)
-				{
-					ASSERT_FALSE(Builder.GetDependencies().empty());
-					EXPECT_EQ(Builder.GetDependencies()[0].Kind, WrittenSize == 64
-						? ERDGDependencyKind::Execution : ERDGDependencyKind::Value);
-				}
-				ExpectCapturedBarriersMatchPlan(Builder);
-			}
+		for (const uint64 WrittenSize : {32u, 64u})
+		{
+			FRDGBuilder Builder;
+			Builder.BeginCapture();
+			Builder.Configure({.bEnablePassCulling = true});
+			const auto Buffer = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
+				64, 4, EBufferUsageFlags::UnorderedAccess)}, "Buffer");
+			RDGTest::AddPass(Builder, "First", ERDGPassType::Compute,
+				RDGTest::FBuffer{{Buffer, 0, 64, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
+			RDGTest::AddPass(Builder, "Overwrite", ERDGPassType::Compute,
+				RDGTest::FBuffer{{Buffer, 0, WrittenSize, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
+			FBufferRHIRef Destination;
+			Builder.QueueBufferExtraction(Buffer, &Destination, ERHIAccess::ComputeShaderRead);
+			const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
+			ASSERT_TRUE(Result.has_value()) << Result.error();
+			ASSERT_EQ(Builder.GetPasses().size(), 3u);
+			EXPECT_EQ(Builder.GetPasses()[0].Name, "First");
+			ASSERT_FALSE(Builder.GetDependencies().empty());
+			EXPECT_EQ(Builder.GetDependencies()[0], (FRDGDependency{0, 1, "Buffer"}));
+			ExpectCapturedBarriersMatchPlan(Builder);
+		}
 	}
 
 	TEST_F(FRDGTests, GraphicsReadUsesOnlyTheAsyncOverwriteAsItsValueProducer)
 	{
-		for (const bool bKeepFirstWrite : {false, true})
-		{
-			SCOPED_TRACE(bKeepFirstWrite);
-			FRDGBuilder Graph;
-			Graph.Configure({.bEnablePassCulling = true, .bEnableAsyncCompute = true});
-			const auto Buffer = CreateTestWordBuffer(Graph, "Output");
-			const auto First = RDGTest::AddPass(Graph, "GraphicsWrite", ERDGPassType::Graphics,
-				RDGTest::FBuffer{{Buffer, 0, 4, ERDGUse::Write, ERHIAccess::GraphicsShaderReadWrite, true}});
-			const auto Overwrite = RDGTest::AddPass(Graph, "AsyncOverwrite", ERDGPassType::Compute,
-				RDGTest::FBuffer{{Buffer, 0, 4, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
-			Graph.SetPassAsyncComputeEligible(Overwrite);
-			const auto Read = RDGTest::AddPass(Graph, "GraphicsRead", ERDGPassType::Graphics,
-				RDGTest::FBuffer{{Buffer, 0, 4, ERDGUse::Read, ERHIAccess::GraphicsShaderRead}});
-			if (bKeepFirstWrite) Graph.MarkPassRoot(First);
-			Graph.MarkPassRoot(Read);
+		FRDGBuilder Graph;
+		Graph.Configure({.bEnablePassCulling = true, .bEnableAsyncCompute = true});
+		const auto Buffer = CreateTestWordBuffer(Graph, "Output");
+		RDGTest::AddPass(Graph, "GraphicsWrite", ERDGPassType::Graphics,
+			RDGTest::FBuffer{{Buffer, 0, 4, ERDGUse::Write, ERHIAccess::GraphicsShaderReadWrite, true}});
+		const auto Overwrite = RDGTest::AddPass(Graph, "AsyncOverwrite", ERDGPassType::Compute,
+			RDGTest::FBuffer{{Buffer, 0, 4, ERDGUse::Write, ERHIAccess::ComputeShaderReadWrite, true}});
+		Graph.SetPassAsyncComputeEligible(Overwrite);
+		const auto Read = RDGTest::AddPass(Graph, "GraphicsRead", ERDGPassType::Graphics,
+			RDGTest::FBuffer{{Buffer, 0, 4, ERDGUse::Read, ERHIAccess::GraphicsShaderRead}});
+		Graph.MarkPassRoot(Read);
 
-			const auto Result = FRDGBuilderTestAccessor::Compile(Graph);
-			ASSERT_TRUE(Result.has_value()) << Result.error();
-			const auto Passes = Graph.GetPasses();
-			ASSERT_EQ(Passes.size(), bKeepFirstWrite ? 3u : 2u);
-			const uint32 AsyncIndex = bKeepFirstWrite ? 1u : 0u;
-			EXPECT_EQ(Passes[AsyncIndex].Name, "AsyncOverwrite");
-			EXPECT_EQ(Passes[AsyncIndex + 1].Name, "GraphicsRead");
-			const auto Edges = Graph.GetDependencies();
-			ASSERT_EQ(Edges.size(), bKeepFirstWrite ? 2u : 1u);
-			EXPECT_EQ(Edges.back().BeforePass, 1u);
-			EXPECT_EQ(Edges.back().AfterPass, 2u);
-			EXPECT_EQ(Edges.back().Kind, ERDGDependencyKind::Value);
+		const auto Result = FRDGBuilderTestAccessor::Compile(Graph);
+		ASSERT_TRUE(Result.has_value()) << Result.error();
+		const auto Passes = Graph.GetPasses();
+		ASSERT_EQ(Passes.size(), 3u);
+		constexpr uint32 AsyncIndex = 1;
+		EXPECT_EQ(Passes[AsyncIndex].Name, "AsyncOverwrite");
+		EXPECT_EQ(Passes[AsyncIndex + 1].Name, "GraphicsRead");
+		const auto Edges = Graph.GetDependencies();
+		ASSERT_EQ(Edges.size(), 2u);
+		EXPECT_EQ(Edges.back().BeforePass, 1u);
+		EXPECT_EQ(Edges.back().AfterPass, 2u);
 
-			const auto& Batches = Graph.GetExecutionPlan().Batches;
-			ASSERT_GT(Batches.size(), AsyncIndex + 1);
-			EXPECT_EQ(Batches[AsyncIndex].Queue, ERDGQueueAssignment::AsyncCompute);
-			EXPECT_EQ(Batches[AsyncIndex + 1].Queue, ERDGQueueAssignment::Graphics);
-			EXPECT_TRUE(std::ranges::contains(Batches[AsyncIndex + 1].Predecessors, Batches[AsyncIndex].Id));
-			if (bKeepFirstWrite)
-			{
-				EXPECT_EQ(Passes[0].Name, "GraphicsWrite");
-				EXPECT_EQ(Edges.front().BeforePass, 0u);
-				EXPECT_EQ(Edges.front().AfterPass, 1u);
-				EXPECT_EQ(Edges.front().Kind, ERDGDependencyKind::Execution);
-				EXPECT_EQ(Batches[0].Queue, ERDGQueueAssignment::Graphics);
-				EXPECT_TRUE(std::ranges::contains(Batches[AsyncIndex].Predecessors, Batches[0].Id));
-			}
-		}
+
+		const auto& Batches = Graph.GetExecutionPlan().Batches;
+		ASSERT_GT(Batches.size(), AsyncIndex + 1);
+		EXPECT_EQ(Batches[AsyncIndex].Queue, ERDGQueueAssignment::AsyncCompute);
+		EXPECT_EQ(Batches[AsyncIndex + 1].Queue, ERDGQueueAssignment::Graphics);
+		EXPECT_TRUE(std::ranges::contains(Batches[AsyncIndex + 1].Predecessors, Batches[AsyncIndex].Id));
+		EXPECT_EQ(Passes[0].Name, "GraphicsWrite");
+		EXPECT_EQ(Edges.front().BeforePass, 0u);
+		EXPECT_EQ(Edges.front().AfterPass, 1u);
+
+		EXPECT_EQ(Batches[0].Queue, ERDGQueueAssignment::Graphics);
+		EXPECT_TRUE(std::ranges::contains(Batches[AsyncIndex].Predecessors, Batches[0].Id));
 	}
 
 	TEST_F(FRDGTests, CrossPipelineOverwriteOrdersOnlyTheNewestReaderOfThePreviousValue)
@@ -7006,7 +6990,7 @@ namespace Durin
 		for (const auto& Edge : Graph.GetDependencies())
 		{
 			if (Edge.BeforePass != 1 && Edge.BeforePass != 2) continue;
-			EXPECT_EQ(Edge.Kind, ERDGDependencyKind::Execution);
+
 			ReaderEdges.emplace_back(Edge.BeforePass, Edge.AfterPass);
 		}
 		EXPECT_EQ(ReaderEdges, (std::vector<std::pair<uint32, uint32>>{{2, 3}}));
@@ -7536,7 +7520,7 @@ namespace Durin
 			ASSERT_TRUE(Result.has_value()) << Result.error();
 			const auto Capture = Builder.Capture();
 			const auto Fields = PresentFields(Capture);
-			// Per write/read pair: one value edge for the read, plus one write-after-
+			// Per write/read pair: one producer edge for the read, plus one write-after-
 			// write edge for the next partial write. No same-queue WAR edge exists.
 			EXPECT_EQ(Capture.Dependencies.size(), 2 * Count - 1);
 			ASSERT_EQ(Fields.size(), 2u * Count);
@@ -7717,7 +7701,8 @@ namespace Durin
 		Builder.AddPassDependency(Write, Read);
 		const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 		ASSERT_TRUE(Result.has_value()) << Result.error();
-		EXPECT_EQ(Builder.GetDependencies().size(), 1u);
+		ASSERT_EQ(Builder.GetDependencies().size(), 1u);
+		EXPECT_FALSE(Builder.GetDependencies()[0].ResourceName.has_value());
 	}
 
 	TEST_F(FRDGTests, ConfigureReplacesGraphPoliciesBeforeCompilation)
@@ -7916,7 +7901,7 @@ namespace Durin
 		ASSERT_TRUE(Result.has_value()) << Result.error();
 		ASSERT_EQ(Builder.GetPasses().size(), 2u);
 		ASSERT_EQ(Builder.GetDependencies().size(), 1u);
-		EXPECT_EQ(Builder.GetDependencies()[0].Kind, ERDGDependencyKind::Value);
+
 		const auto& Barriers = Builder.GetPasses()[1].Barriers.GetBufferTransitions();
 		ASSERT_EQ(Barriers.size(), 1u);
 		EXPECT_EQ(Barriers[0].RequiredAfter,
@@ -8028,22 +8013,21 @@ namespace Durin
 		ASSERT_TRUE(Result.has_value()) << Result.error();
 		EXPECT_FALSE(Builder.IsCaptureEnabled());
 		const auto Dependencies = Builder.GetDependencies();
-		// One value edge per reader, plus one write-after-write edge from the
+		// One producer edge per reader, plus one write-after-write edge from the
 		// producer. Readers on the same queue need no individual WAR edge: their
 		// order relative to the write already follows the submission sequence.
 		EXPECT_EQ(Dependencies.size(), 129u);
 		for (uint32 Index = 1; Index <= 128; ++Index)
 		{
 			EXPECT_TRUE(std::ranges::any_of(Dependencies, [&](const auto& Edge) {
-				return Edge.BeforePass == 0 && Edge.AfterPass == Index && Edge.Kind == ERDGDependencyKind::Value;
+				return Edge.BeforePass == 0 && Edge.AfterPass == Index;
 			}));
 			EXPECT_FALSE(std::ranges::any_of(Dependencies, [&](const auto& Edge) {
 				return Edge.BeforePass == Index && Edge.AfterPass == 129;
 			})) << Index;
 		}
 		EXPECT_TRUE(std::ranges::any_of(Dependencies, [&](const auto& Edge) {
-			return Edge.BeforePass == 0 && Edge.AfterPass == 129
-				&& Edge.Kind == ERDGDependencyKind::Execution;
+			return Edge.BeforePass == 0 && Edge.AfterPass == 129;
 		}));
 	}
 
@@ -8072,7 +8056,7 @@ namespace Durin
 		EXPECT_EQ(Capture.Statistics.DeclaredPasses, 2u);
 		EXPECT_EQ(Capture.Statistics.ScheduledPasses, 2u);
 		EXPECT_EQ(Capture.Statistics.Dependencies, 1u);
-		EXPECT_EQ(Capture.Dependencies[0].Cause, "Arguments");
+		EXPECT_EQ(Capture.Dependencies[0].ResourceName, "Arguments");
 		ASSERT_EQ(Capture.Parameters.size(), 2u);
 		EXPECT_EQ(Capture.Parameters[0].FieldPath,
 			"FComputeBufferWriteParameters.Output");

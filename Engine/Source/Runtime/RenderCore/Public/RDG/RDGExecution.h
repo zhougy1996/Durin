@@ -38,8 +38,8 @@ namespace Durin
 	{
 		uint32 BeforePass = 0;
 		uint32 AfterPass = 0;
-		std::string Cause;
-		ERDGDependencyKind Kind = ERDGDependencyKind::Execution;
+		// Explicit pass dependencies have no originating resource.
+		std::optional<std::string> ResourceName;
 
 		auto operator==(const FRDGDependency&) const -> bool = default;
 	};
@@ -105,7 +105,6 @@ namespace Durin
 	{
 		FRDGSubmissionId Before;
 		FRDGSubmissionId After;
-		ERDGDependencyKind Kind = ERDGDependencyKind::Execution;
 		std::string Cause;
 		auto operator==(const FRDGSubmissionDependency&) const -> bool = default;
 	};

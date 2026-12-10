@@ -53,7 +53,6 @@ namespace Durin
 				});
 
 		auto Counts = std::make_shared<std::array<FStaticMeshRenderObservations, DirectionalShadowCascadeCount>>();
-		FRDGPassHandle PreviousCascade;
 		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 		{
 			auto P = Graph.AllocParameters<FDirectionalShadowPassResources>();
@@ -69,10 +68,8 @@ namespace Durin
 			};
 			const auto Pass = Policy == "immediate" || TimingSink
 				? Graph.AddRasterPass(Name, P, [Record](FRHICommandListImmediate& Cmd) { Record(Cmd); })
-				: Graph.AddRasterPass(Name, P, Record);
+				: Graph.AddRasterPass(Name, P, Record, {.bAllowParallelRecording = Policy != "serial"});
 			if (BeginTiming.IsValid()) Graph.AddPassDependency(BeginTiming, Pass);
-			if (Policy == "serial" && PreviousCascade.IsValid()) Graph.AddPassDependency(PreviousCascade, Pass);
-			PreviousCascade = Pass;
 		}
 		auto Observation = Graph.AllocParameters<FShadowObservationParameters>();
 		Observation->Shadow = {Array, Layers};

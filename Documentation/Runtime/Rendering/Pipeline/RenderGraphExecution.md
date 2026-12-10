@@ -43,7 +43,7 @@ synchronous stages in order. `RDG.PrepareBarriers` collects transitions, assigns
 submission batches, and builds raster intervals, barriers, and queue handoffs.
 `RDG.PrepareResourceSchedule` uses those batch boundaries and final barriers to
 plan allocations, aliasing, and resource acquisition and release.
-`RDG.PrepareRecording` computes the CPU recording prerequisites and wave boundaries.
+`RDG.PrepareRecording` groups eligible passes into CPU recording waves.
 During execution, `RDG.PreparePassResources` measures acquisition of pass backings
 and preparation of declared views and uniform buffers on the render thread.
 
@@ -60,22 +60,19 @@ backward declaration must move the producer before the consumer, with resource
 versions and callback capture lifetimes reviewed. Explicit edges cannot repair
 a resource read declared before its producer.
 
-Each tracked texture subresource or whole buffer carries a produced-value version.
-Value edges connect a producer to readers and read/write consumers; explicit edges also participate
-in reachability. A separate minimal execution frontier preserves required RAW,
-WAR, and WAW order without making overwritten values reachable. A discard
-write starts a new version. Buffer writes conservatively retain the previous
-producer for partial updates, including disjoint and partial discard writes.
-A single full-buffer discard declaration can sever that value dependency,
-while preserving required execution ordering for retained passes.
+Each pass stores its unique producers. Culling walks every producer of a retained
+consumer, including earlier writers whose values are later discarded and readers
+that must finish on another queue before a write. Diagnostics show the first
+resource that established each inferred dependency. Explicit pass dependencies
+take precedence when the same pair also shares resources.
 
 Each subresource holds one `FRDGProducerState` per logical pipeline. It records
 that pipeline's last writer and the newest reader since the last write on either
 pipeline. Only the most recent writer across pipelines supplies the current
 value, and only if it stored its result. Imported contents can be readable
-without a writer in the graph. A read takes a value edge from the producer and becomes that
-queue's newest reader. A write takes the producer edge — value when contents
-survive the write, execution when they are discarded — and a write-after-read
+without a writer in the graph. A read depends on the producer and becomes that
+queue's newest reader. A write depends on the producer even when it discards
+previous contents. It also takes a write-after-read
 edge only from the *other* queue's newest reader: readers on the write's own
 queue already precede it through the submission sequence, so an individual WAR
 edge per reader would add edges without adding order. This matches the reference
@@ -90,22 +87,17 @@ produces linear rather than all-pairs dependencies.
 
 Compilation checks resource producers and graph-wide limits before recording.
 
-Declare GPU-produced data with texture or buffer ranges. When a callback needs a CPU result from another recording task, use `AddPassDependency(Producer, Consumer)` and keep the captured result alive through recording.
+Declare GPU-produced data with texture or buffer ranges. Prepare CPU inputs before recording callbacks that consume them.
 
 Pass culling is opt-in. Each pass declaring a write or read-write to an imported
 texture or buffer is a root, even when a later pass overwrites the same range.
-Reading an import alone does not retain the reader. Writes to graph-created
-resources follow the existing value dependencies, including terminal extraction.
-Side effects outside declared resources, such as readback or timestamps, use explicit roots. Compilation retains each root and its complete reverse
-Value/Explicit predecessor closure; Execution edges do not propagate retention.
-Other passes are reported as unreachable. Declaration validation for the active
-build precedes culling. Dependency and barrier traversal reuse resolved states
-without lowering fields again. Predecessor slices use contiguous pass indices
-and prefix offsets, built once from finalized edges, including any
-Execution-to-retaining upgrades. Each pass is marked before enqueueing and
-expanded at most once. Ordering costs O(P); retention indexing and traversal
-cost O(P + E) after edge generation. With culling disabled all passes are retained
-and predecessor lists are not allocated. These bounds do not describe the entire
+Reading an import alone does not retain the reader. Extraction retains producers of graph-created resources.
+Side effects outside declared resources, such as readback or timestamps, use explicit roots.
+Compilation marks roots and walks their pass-local producer lists in O(P + E).
+Each pass enters the worklist at most once. Unreachable passes are culled.
+With culling disabled all passes are retained. Declaration validation precedes
+culling. Dependency and barrier traversal reuse resolved states.
+These bounds do not describe the entire
 compiler, range analysis, transitions, or capture generation.
 
 Every resource reports its first/last retained scheduled pass. A resource used
@@ -230,10 +222,8 @@ diagnostic region and timing query; the recorder seals the list after the callba
 builder destruction. An exception during recording is fatal.
 Each owned-list callback must support concurrent CPU recording. It may read frozen parameters and resources, but cannot mutate renderer caches, global telemetry
 or graph metadata, launch child tasks, or depend on RHI/owner-thread progress.
-Eligible consecutive callbacks form waves of at most eight. Within a wave, explicit dependencies become task prerequisites on the consuming recorder. Earlier waves have finished recording when the next wave starts.
-GPU texture/buffer hazards preserve replay order without serializing recording.
-Deduplicated edges retain CPU authority even when another GPU cause upgrades
-retention. Immediate callbacks and buffer upload batches also cut waves. Single-pass waves and unavailable
+Eligible consecutive callbacks form waves of at most eight. Callbacks record independently within each wave. Graph dependencies determine retention and GPU execution order. Earlier waves finish recording before the next wave starts.
+Immediate callbacks and buffer upload batches also cut waves. Single-pass waves and unavailable
 schedulers run inline. The render thread prepares and launches each wave before
 assembling its pass commands. `RDG.DispatchRecordingWave` covers resource
 preparation and task launch. Workers can record while the render thread emits
@@ -326,8 +316,12 @@ bounded group contains at most eight consecutive ordinary passes on one logical
 queue. The first ordinary batch stays single-pass for prompt RHI replay, except
 when consecutive graph-owned raster passes share its batching opportunity. Upload
 helpers retain their separate byte/count-bounded grouping and
-never mix with ordinary passes. A cross-queue producer ends its ordinary batch;
-a consumer with an external queue dependency or ownership acquire starts one.
+never mix with ordinary passes. After culling, each retained pass stores its
+latest producer on the opposite logical queue and its live cross-queue consumers
+in declaration order. The first live consumer waits on its latest producer.
+Queue FIFO covers earlier producers and carries the wait to later consumers.
+Ordinary batches end at the signal and begin at the wait. Ownership handoffs
+keep their exact pass locations, including within a group of uploads.
 This preserves fork/join frontiers instead of moving waits earlier or signals
 later across independent work. Pass callbacks stay distinct and ordered inside the batch; compatible raster
 boundaries and their redundant attachment barriers may merge as described above. An epilogue batch follows

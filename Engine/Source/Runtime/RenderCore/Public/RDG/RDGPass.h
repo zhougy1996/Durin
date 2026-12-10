@@ -162,7 +162,16 @@ namespace Durin
 		RDGPrivate::TRDGArray<FGraphUniformBuffer*> UniformBuffers;
 		std::array<FGraphUniformBuffer*, static_cast<size_t>(ERHIUniformBufferStaticSlot::Count)> StaticUniformBuffers{};
 
-		RDGPrivate::TRDGArray<uint32> Prerequisites;
+		struct FProducer
+		{
+			uint32 PassIndex;
+			uint32 ResourceIndex = UINT32_MAX;
+			auto IsExplicit() const -> bool { return ResourceIndex == UINT32_MAX; }
+		};
+		RDGPrivate::TRDGArray<FProducer> Producers;
+		// Declaration indices of live passes on the other logical queue, in graph order.
+		uint32 CrossPipelineProducer = UINT32_MAX;
+		RDGPrivate::TRDGArray<uint32> CrossPipelineConsumers;
 		// Nonzero only for owned upload helpers; declarations stay independently addressable.
 		uint64 BufferUploadBytes = 0;
 		bool bRoot = false;

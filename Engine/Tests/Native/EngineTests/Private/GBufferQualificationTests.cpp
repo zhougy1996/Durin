@@ -1622,6 +1622,9 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		<< ",measured_frames=" << MeasuredFrames
 		<< ",pass_storage_allocations_median=" << Median(PassStorageSamples)
 		<< ",views_per_graph=" << CPUStatistics[WarmupFrames].CreatedViews
+		<< ",declared_passes=" << CPUStatistics[WarmupFrames].DeclaredPasses
+		<< ",scheduled_passes=" << CPUStatistics[WarmupFrames].ScheduledPasses
+		<< ",culled_passes=" << CPUStatistics[WarmupFrames].CulledPasses
 		<< ",pass_storage_allocations_p95=" << Percentile95(PassStorageSamples)
 		<< ",author_median_ns=" << Median(AuthoringSamples) << ",author_p95_ns=" << Percentile95(AuthoringSamples)
 		<< ",compile_median_us=" << Median(CompileSamples) << ",compile_p95_us=" << Percentile95(CompileSamples)
@@ -1634,6 +1637,29 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	RecordProperty("scene_compile_p95_us", std::to_string(Percentile95(CompileSamples)));
 	RecordProperty("scene_record_median_us", std::to_string(Median(RecordSamples)));
 	RecordProperty("scene_record_p95_us", std::to_string(Percentile95(RecordSamples)));
+	CPUStatistics.clear();
+	BatchCounts.clear();
+	GGraphCPUStatistics = &CPUStatistics;
+	GGraphBatchCounts = &BatchCounts;
+	Durin::SetSceneGraphStatisticsSink(CaptureGraphCPU);
+	bEnableProductionContactShadows = true;
+	bEnableProductionAsyncCompute = true;
+	RenderProductionFrames(WarmupFrames + MeasuredFrames);
+	bEnableProductionAsyncCompute = false;
+	Durin::SetSceneGraphStatisticsSink(nullptr);
+	GGraphCPUStatistics = nullptr;
+	GGraphBatchCounts = nullptr;
+	ASSERT_EQ(CPUStatistics.size(), WarmupFrames + MeasuredFrames);
+	ASSERT_EQ(BatchCounts.size(), CPUStatistics.size());
+	CompileSamples.clear();
+	for (uint32 Index = WarmupFrames; Index < CPUStatistics.size(); ++Index)
+	{
+		CompileSamples.push_back(CPUStatistics[Index].CompileMicroseconds);
+		EXPECT_EQ(BatchCounts[Index], BatchCounts[WarmupFrames]);
+	}
+	std::ranges::sort(CompileSamples);
+	std::cout << "RDG_ASYNC_CONTACT_CPU_QUALIFICATION compile_p95_us=" << Percentile95(CompileSamples)
+		<< ",submission_batches=" << BatchCounts[WarmupFrames] << '\n';
 	// Inspect the executable snapshot outside the CPU timing sample.
 	static std::optional<Durin::FRDGStatistics> BarrierSample;
 	for (const bool bContact : {false, true})

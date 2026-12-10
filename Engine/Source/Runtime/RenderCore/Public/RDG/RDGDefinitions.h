@@ -29,6 +29,7 @@ namespace Durin
 		std::array<FClearValueBinding, MaxSimultaneousRenderTargets> ColorClearValues{};
 		FClearValueBinding DepthStencilClearValue{1.0f, 0u};
 		bool bAllowMerge = true;
+		bool bAllowParallelRecording = true;
 	};
 
 	// Describes whether a pass observes or replaces one declared resource range.
@@ -76,14 +77,6 @@ namespace Durin
 		None,
 		TextureSubresource,
 		BufferBytes,
-	};
-
-	// Distinguishes semantic value reachability from execution-only ordering.
-	enum class ERDGDependencyKind : uint8
-	{
-		Value,
-		Execution,
-		Explicit,
 	};
 
 	// Describes a graph-created texture without requiring physical backing.

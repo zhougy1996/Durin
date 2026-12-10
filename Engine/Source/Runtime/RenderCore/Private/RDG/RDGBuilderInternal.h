@@ -86,7 +86,7 @@ namespace Durin
 
 	struct FRDGBuilder::FCompiledState
 	{
-		static constexpr uint32 MaxParallelRecordingPasses = std::numeric_limits<uint8>::digits;
+		static constexpr uint32 MaxParallelRecordingPasses = 8;
 
 		// Frozen callback and resource access information for one scheduled pass.
 		struct FCompiledPassRuntime final
@@ -95,8 +95,6 @@ namespace Durin
 			const FRDGPass& Declaration;
 			// Exclusive end on the first pass of a parallel recording group, zero elsewhere.
 			uint32 ParallelRecordingEnd = 0;
-			// Bit N refers to the recording task N+1 scheduled passes earlier.
-			uint8 RecordingPrerequisiteMask = 0;
 			// Aliasing barriers follow logical first use even when physical acquisition moves earlier.
 			std::vector<uint32> AliasBarrierResources;
 		};
@@ -119,7 +117,7 @@ namespace Durin
 			std::span<const uint32> DeclarationToPass,
 			const FRDGBuilderOptions& Options) -> std::expected<std::vector<FRDGSubmissionId>, std::string>;
 		auto PrepareResourceSchedule(std::span<const FRDGSubmissionId> PassToSubmission, bool bEnableTransientAliasing) -> void;
-		auto PrepareRecording(std::span<const uint32> DeclarationToPass) -> void;
+		auto PrepareRecording() -> void;
 	};
 
 }

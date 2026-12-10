@@ -508,11 +508,6 @@ namespace Durin
 			for (uint32 Index = First; Index < End; ++Index)
 			{
 				const uint32 Offset = Index - First;
-				const auto Mask = Compiled->RuntimePasses[Index].RecordingPrerequisiteMask;
-				std::array<Tasks::FTask, FCompiledState::MaxParallelRecordingPasses> Inputs;
-				size_t Count = 0;
-				for (uint32 Distance = 1; Distance <= Offset; ++Distance)
-					if (Mask & (1u << (Distance - 1))) Inputs[Count++] = Wave.Recordings[Offset - Distance];
 				Wave.Recordings[Offset] = Tasks::Launch("RDG.RecordPass",
 					[this, RecordOwnedPassCommands, Index, &DrawCount = Wave.DrawCounts[Offset]]() noexcept -> FRHICommandList {
 						try
@@ -526,7 +521,7 @@ namespace Durin
 							requiref(false, "RDG parallel pass recording failed in {}: {}", Compiled->Passes[Index].Name, Error.what());
 							std::terminate();
 						}
-					}, std::span(Inputs).first(Count));
+					});
 			}
 		};
 		auto FinishPass = [&](uint32 Index) {

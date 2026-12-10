@@ -621,7 +621,8 @@ namespace Durin
 	FRDGPass::FRDGPass(const FInitializer& Init, EMode InMode)
 		: Name(Init.Name), Type(Init.Type), Mode(InMode),
 		  TextureStates(Init.Allocator), BufferStates(Init.Allocator), TextureViews(Init.Allocator),
-		  BufferViews(Init.Allocator), UniformBuffers(Init.Allocator), Prerequisites(Init.Allocator), Parameters(Init.Parameters)
+		  BufferViews(Init.Allocator), UniformBuffers(Init.Allocator), Producers(Init.Allocator),
+		  CrossPipelineConsumers(Init.Allocator), Parameters(Init.Parameters)
 	{
 		checkf(!Name.empty(), "pass name empty");
 		check(IsSentinel() == (Parameters == nullptr));
@@ -746,6 +747,10 @@ namespace Durin
 		requiref(Producer.Owner == State->Owner && Producer.Index < State->Passes.size(),
 			"producer handle invalid: {} -> {}", Producer.Index, Consumer.Index);
 		requiref(Producer.Index < Consumer.Index, "dependency not forward: {} -> {}", Producer.Index, Consumer.Index);
-		State->Passes[Consumer.Index]->Prerequisites.push_back(Producer.Index);
+		auto& Producers = State->Passes[Consumer.Index]->Producers;
+		const FRDGPass::FProducer Explicit{Producer.Index};
+		auto Existing = std::ranges::find(Producers, Producer.Index, &FRDGPass::FProducer::PassIndex);
+		if (Existing == Producers.end()) Producers.push_back(Explicit);
+		else *Existing = Explicit;
 	}
 }
