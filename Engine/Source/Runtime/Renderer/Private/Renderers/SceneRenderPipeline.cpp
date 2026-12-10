@@ -191,9 +191,8 @@ namespace Durin
 				else ++GBuffer.GPUCullingScheduledGraphicsQueueViews;
 			}
 		}
-		ReduceStaticMeshTelemetry(ViewInfo.Logical.PreparedView->Receiver.StaticMeshes,
-			ViewInfo.Resolved.Scene.Receiver.StaticMeshes, Telemetry.View);
-		FSceneTelemetryPublication(Telemetry, OutStatistics).Commit();
+		FSceneTelemetryPublication(Telemetry, OutStatistics).Commit(
+			ViewInfo.Logical.PreparedView->Receiver.StaticMeshes, ViewInfo.Resolved.Scene.Receiver.StaticMeshes);
 		if (OutStatistics && !Scope.empty())
 		{
 			const auto Passes = Graph.GetPasses();

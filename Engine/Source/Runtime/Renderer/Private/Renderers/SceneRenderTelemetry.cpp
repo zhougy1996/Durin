@@ -25,16 +25,6 @@ namespace Durin
 		return GViewRenderTelemetrySink.load(std::memory_order_acquire) != nullptr;
 	}
 
-	auto EmitViewRenderTelemetrySnapshot(
-		const FViewRenderTelemetry& Telemetry) -> void
-	{
-		if (const FViewRenderTelemetrySink Sink =
-			GViewRenderTelemetrySink.load(std::memory_order_acquire))
-		{
-			Sink(Telemetry);
-		}
-	}
-
 	auto BuildSceneViewStatistics(const FViewRenderTelemetry& Telemetry)
 		-> FSceneViewStatistics
 	{
@@ -106,16 +96,7 @@ namespace Durin
 		return Result;
 	}
 
-	auto FSceneTelemetryPublication::Commit() -> void
-	{
-		if (bCommitted) return;
-		EmitViewRenderTelemetrySnapshot(Telemetry.View);
-		if (OutStatistics != nullptr)
-			*OutStatistics = BuildSceneViewStatistics(Telemetry.View);
-		bCommitted = true;
-	}
-
-	auto ReduceStaticMeshTelemetry(
+	static auto ReduceDetailedStaticMeshTelemetry(
 		const FPreparedStaticMeshView& StaticMeshes,
 		const FResolvedStaticMeshView& Resolved,
 		FViewRenderTelemetry& Telemetry
@@ -124,18 +105,14 @@ namespace Durin
 		Telemetry.StaticMesh.VisibleStaticMeshCandidates = StaticMeshes.VisibleLocalCandidates;
 		Telemetry.StaticMesh.DrawDescriptionReuses = StaticMeshes.DrawDescriptionReuses;
 		Telemetry.StaticMesh.DrawDescriptionBuilds = StaticMeshes.DrawDescriptionBuilds;
-		Telemetry.StaticMesh.PreparedStaticMeshPrimitives = StaticMeshes.PreparedLocalPrimitives;
 		Telemetry.StaticMesh.RejectedStaticMeshPrimitives = StaticMeshes.RejectedPrimitives
 												- std::min(StaticMeshes.RejectedPrimitives, StaticMeshes.RejectedSplinePrimitives);
 		Telemetry.SplineMesh.VisibleSplineMeshCandidates = StaticMeshes.VisibleSplineCandidates;
-		Telemetry.SplineMesh.PreparedSplineMeshPrimitives = StaticMeshes.PreparedSplinePrimitives;
 		Telemetry.SplineMesh.RejectedSplineMeshPrimitives = StaticMeshes.RejectedSplinePrimitives;
 		Telemetry.SplineMesh.PreparedSplineMeshSections = StaticMeshes.PreparedSplineSections;
-		Telemetry.SplineMesh.PreparedSplineMeshTriangles = StaticMeshes.PreparedSplineTriangles;
 		Telemetry.SplineMesh.RetainedSplineMeshDeformationBytes = StaticMeshes.RetainedSplineDeformationBytes;
 		Telemetry.SplineMesh.AcceptedSplineMeshDynamicUpdates = StaticMeshes.AcceptedSplineDynamicUpdates;
 		Telemetry.StaticMesh.PreparedStaticMeshSections = StaticMeshes.SelectedSections;
-		Telemetry.StaticMesh.PreparedStaticMeshTriangles = StaticMeshes.SelectedTriangles;
 		Telemetry.StaticMesh.StaticMeshProjectedSizeFallbacks =
 			StaticMeshes.ProjectedSizeFallbacks;
 		Telemetry.StaticMesh.StaticMeshResourceFallbacks = StaticMeshes.ResourceFallbacks;
@@ -173,7 +150,6 @@ namespace Durin
 			Resolved.Observations.ResourcePreparationRejectedDraws;
 		Telemetry.StaticMesh.StaticMeshAttemptedDraws = Resolved.Observations.AttemptedDraws;
 		Telemetry.StaticMesh.StaticMeshSuccessfulDraws = Resolved.Observations.SuccessfulDraws;
-		Telemetry.StaticMesh.NativeDrawSubmissions = Resolved.Observations.NativeDrawSubmissions;
 		Telemetry.StaticMesh.StaticMeshRejectedDraws = Resolved.Observations.RejectedDraws;
 		Telemetry.StaticMesh.PersistentCommandHits = Resolved.Observations.PersistentCommandHits;
 		Telemetry.StaticMesh.PersistentCommandMisses = Resolved.Observations.PersistentCommandMisses;
@@ -182,5 +158,25 @@ namespace Durin
 		Telemetry.StaticMesh.PreparedSurfaceBindingBatches = Resolved.Observations.PreparedSurfaceBindingBatches;
 	}
 
+	auto FSceneTelemetryPublication::Commit(const FPreparedStaticMeshView& StaticMeshes, const FResolvedStaticMeshView& Resolved) -> void
+	{
+		if (bCommitted) return;
+		bCommitted = true;
+		const auto Sink = GViewRenderTelemetrySink.load(std::memory_order_acquire);
+		if (!OutStatistics && !Sink) return;
 
+		auto& View = Telemetry.View;
+		View.StaticMesh.PreparedStaticMeshPrimitives = StaticMeshes.PreparedLocalPrimitives;
+		View.SplineMesh.PreparedSplineMeshPrimitives = StaticMeshes.PreparedSplinePrimitives;
+		View.StaticMesh.PreparedStaticMeshTriangles = StaticMeshes.SelectedTriangles;
+		View.SplineMesh.PreparedSplineMeshTriangles = StaticMeshes.PreparedSplineTriangles;
+		View.StaticMesh.NativeDrawSubmissions = Resolved.Observations.NativeDrawSubmissions;
+		if (Sink)
+		{
+			ReduceDetailedStaticMeshTelemetry(StaticMeshes, Resolved, View);
+			Sink(View);
+		}
+		if (OutStatistics)
+			*OutStatistics = BuildSceneViewStatistics(View);
+	}
 } // namespace Durin

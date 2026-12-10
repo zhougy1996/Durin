@@ -349,9 +349,6 @@ namespace Durin
 	// per successful RenderView invocation and is never retained by Renderer.
 	RENDERER_API auto SetViewRenderTelemetrySink(FViewRenderTelemetrySink Sink) -> void;
 	RENDERER_API auto IsViewRenderTelemetryObserved() -> bool;
-	RENDERER_API auto EmitViewRenderTelemetrySnapshot(
-		const FViewRenderTelemetry& Telemetry
-	) -> void;
 	// Reduces Renderer-private telemetry to the stable editor-facing summary.
 	RENDERER_API auto BuildSceneViewStatistics(
 		const FViewRenderTelemetry& Telemetry

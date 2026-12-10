@@ -21,22 +21,18 @@ namespace Durin
 	{
 	public:
 		FSceneTelemetryPublication(
-			const FSceneRenderTelemetry& InTelemetry,
+			FSceneRenderTelemetry& InTelemetry,
 			FSceneViewStatistics* InOutStatistics)
 			: Telemetry(InTelemetry), OutStatistics(InOutStatistics)
 		{
 		}
 
-		auto Commit() -> void;
+		auto Commit(const FPreparedStaticMeshView& Prepared, const FResolvedStaticMeshView& Resolved) -> void;
 
 	private:
-		const FSceneRenderTelemetry& Telemetry;
+		FSceneRenderTelemetry& Telemetry;
 		FSceneViewStatistics* OutStatistics = nullptr;
 		bool bCommitted = false;
 	};
 
-	auto ReduceStaticMeshTelemetry(
-		const FPreparedStaticMeshView& Prepared,
-		const FResolvedStaticMeshView& Resolved,
-		FViewRenderTelemetry& Telemetry) -> void;
 } // namespace Durin

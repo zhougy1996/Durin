@@ -1635,21 +1635,52 @@ TEST(FRendererSceneContractTests, GPUVisibilityQueryRejectsMalformedCapacityAndI
 	EXPECT_FALSE(Failed.GetCounts());
 }
 
-TEST(FRendererSceneContractTests, TelemetrySnapshotSeamDeliversOneImmutableValue)
+TEST(FRendererSceneContractTests, StaticMeshTelemetryFollowsRequestedOutputs)
 {
-	std::vector<Durin::FViewRenderTelemetry> Snapshots;
-	GObservedViewTelemetrySnapshots = &Snapshots;
-	Durin::SetViewRenderTelemetrySink(ObserveViewTelemetrySnapshot);
-	Durin::FViewRenderTelemetry Telemetry;
-	Telemetry.Visibility.SubmittedPrimitives = 3;
-	Telemetry.StaticMesh.StaticMeshAttemptedDraws = 2;
-	Durin::EmitViewRenderTelemetrySnapshot(Telemetry);
-	Telemetry.Visibility.SubmittedPrimitives = 9;
-	Durin::SetViewRenderTelemetrySink(nullptr);
-	GObservedViewTelemetrySnapshots = nullptr;
-	ASSERT_EQ(Snapshots.size(), 1u);
-	EXPECT_EQ(Snapshots.front().Visibility.SubmittedPrimitives, 3u);
-	EXPECT_EQ(Snapshots.front().StaticMesh.StaticMeshAttemptedDraws, 2u);
+	using namespace Durin;
+	FPreparedStaticMeshView Prepared;
+	Prepared.PreparedLocalPrimitives = 3;
+	Prepared.PreparedSplinePrimitives = 1;
+	Prepared.SelectedTriangles = 17;
+	Prepared.PreparedSplineTriangles = 5;
+	Prepared.SelectedLODHistogram = {2, 1};
+	FResolvedStaticMeshView Resolved;
+	Resolved.Observations.NativeDrawSubmissions = 4;
+	Resolved.Observations.RejectedDraws = 2;
+
+	for (const bool bStatistics : {false, true})
+		for (const bool bDetailed : {false, true})
+		{
+			SCOPED_TRACE(::testing::Message() << "statistics=" << bStatistics << " detailed=" << bDetailed);
+			FSceneRenderTelemetry Telemetry;
+			FSceneViewStatistics Statistics;
+			std::vector<FViewRenderTelemetry> Snapshots;
+			GObservedViewTelemetrySnapshots = &Snapshots;
+			SetViewRenderTelemetrySink(bDetailed ? ObserveViewTelemetrySnapshot : nullptr);
+			FSceneTelemetryPublication(Telemetry, bStatistics ? &Statistics : nullptr).Commit(Prepared, Resolved);
+			SetViewRenderTelemetrySink(nullptr);
+			GObservedViewTelemetrySnapshots = nullptr;
+
+			EXPECT_EQ(Telemetry.View.StaticMesh.NativeDrawSubmissions, bStatistics || bDetailed ? 4u : 0u);
+			EXPECT_EQ(Telemetry.View.StaticMesh.SelectedStaticMeshLODHistogram.empty(), !bDetailed);
+			EXPECT_EQ(Telemetry.View.StaticMesh.StaticMeshRejectedDraws, bDetailed ? 2u : 0u);
+			ASSERT_EQ(Snapshots.size(), bDetailed ? 1u : 0u);
+			if (bDetailed)
+			{
+				Telemetry.View.StaticMesh.SelectedStaticMeshLODHistogram.clear();
+				EXPECT_EQ(Snapshots.front().StaticMesh.SelectedStaticMeshLODHistogram, Prepared.SelectedLODHistogram);
+				EXPECT_EQ(Snapshots.front().StaticMesh.NativeDrawSubmissions, 4u);
+			}
+			if (bStatistics)
+			{
+				EXPECT_EQ(Statistics.StaticMesh.Primitives, 3u);
+				EXPECT_EQ(Statistics.SplineMesh.Primitives, 1u);
+				EXPECT_EQ(Statistics.StaticMesh.Triangles, 12u);
+				EXPECT_EQ(Statistics.SplineMesh.Triangles, 5u);
+				EXPECT_EQ(Statistics.Summary.Triangles, 17u);
+				EXPECT_EQ(Statistics.StaticMesh.DrawCalls, 4u);
+			}
+		}
 }
 
 TEST(FRendererSceneContractTests, SceneRenderGraphInspectionPublishesOwningSnapshot)
@@ -1697,8 +1728,10 @@ TEST(FRendererSceneContractTests, TelemetryPublishesOnlyAfterSuccessfulCommit)
 	EXPECT_TRUE(Snapshots.empty());
 	EXPECT_EQ(Statistics.Visibility.SubmittedPrimitives, 0u);
 	Durin::FSceneTelemetryPublication Completed(Telemetry, &Statistics);
-	Completed.Commit();
-	Completed.Commit();
+	Durin::FPreparedStaticMeshView Prepared;
+	Durin::FResolvedStaticMeshView Resolved;
+	Completed.Commit(Prepared, Resolved);
+	Completed.Commit(Prepared, Resolved);
 	Durin::SetViewRenderTelemetrySink(nullptr);
 	GObservedViewTelemetrySnapshots = nullptr;
 	ASSERT_EQ(Snapshots.size(), 1u);
