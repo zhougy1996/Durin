@@ -172,7 +172,7 @@ namespace Durin::MaterialEditor
 			for (const auto& Expression : Function.GetExpressionCollection().Expressions)
 				if (const auto* Input = Cast<DMaterialExpressionFunctionInput>(Expression.Get()); Input && Input->Port.Id == Port.Id)
 				{
-					if (ImGui::Selectable(Label.c_str(), Session.Canvas->GetSelection().contains(Input->Id)))
+					if (ImGui::Selectable(Label.c_str(), Session.Canvas->IsNodeSelected(Input->Id)))
 						Session.Canvas->SelectAndFrame(Input->Id);
 					if (ImGui::IsItemHovered())
 						ImGui::SetTooltip("%s", Port.bRequired ? "Required input" : DescribeFunctionDefault(Port.Default).c_str());
@@ -183,15 +183,13 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialEditor::DrawFunctionCallDetails(FMaterialFunctionEditingSession& Session) -> void
 	{
-		if (Session.Canvas->GetSelection().size() != 1) return;
-		const auto* Id = std::get_if<FGuid>(&*Session.Canvas->GetSelection().begin());
-		if (!Id) return;
-		const auto* Node = Session.Graph->FindNode(*Id);
+		const auto* Node = Session.Canvas->GetSingleSelectedNode();
 		const auto* Call = Node ? Cast<DMaterialExpressionFunctionCall>(Node->GetMaterialExpression()) : nullptr;
 		if (!Call || !Call->Function.IsValid()) return;
+		const FGuid CallId = Node->GetView().Node.Id;
 		if (ImGui::Button("Open Function")) OpenReferencedMaterialAsset(*this, Call->Function->GetObjectPath(),
 			Call->Function->GetClass()->GetQualifiedName().ToString());
-		DrawMaterialFunctionCallInputs(*Session.Graph, *Id);
+		DrawMaterialFunctionCallInputs(*Session.Graph, CallId);
 	}
 
 	auto FMaterialEditor::DrawMaterialFunctionView(std::string_view Resource, FMaterialFunctionEditingSession& Session) -> void

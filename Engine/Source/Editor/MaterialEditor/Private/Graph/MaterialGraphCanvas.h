@@ -68,11 +68,11 @@ namespace Durin::MaterialEditor
 				Zoom, EMaterialGraphDetailLevel::Editing);
 		}
 		auto GetViewport() const -> std::pair<float, ImVec2> { return {Zoom, Pan}; }
-		auto GetSelection() const -> const std::unordered_set<FMaterialGraphNodeAddress>&
-		{
-			return SelectedNodes;
-		}
-		void RestoreSelection(const std::unordered_set<FMaterialGraphNodeAddress>& Selection);
+		auto HasSelection() const -> bool { return !SelectedNodes.empty(); }
+		auto IsNodeSelected(const FGuid& NodeId) const -> bool { return SelectedNodes.contains(SelectionKey(NodeId)); }
+		auto IsMaterialRootSelected() const -> bool { return SelectedNodes.contains(EMaterialGraphEndpoint::MaterialRoot); }
+		auto GetSingleSelectedNode() const -> const DMaterialGraphNode* { return ResolveSingleSelectedNode(); }
+		auto RestoreSelectionFrom(const FMaterialGraphCanvas& PreviousCanvas) -> void;
 		auto GetSelectedSurfaceOutput() const
 			-> std::optional<EMaterialProperty>
 		{
@@ -227,7 +227,7 @@ namespace Durin::MaterialEditor
 		auto ResetInteraction() -> void;
 		auto ToggleNodePins(const FGuid& NodeId) -> void;
 		auto ValidateInteraction() -> void;
-		auto GetSelectedDetailsNode() const -> DMaterialGraphNode*;
+		auto ResolveSingleSelectedNode() const -> DMaterialGraphNode*;
 		auto DrawFunctionPortDetails(DMaterialGraphNode& Node, DMaterialFunction& Function,
 			const FMaterialFunctionPort& Port, bool bOutput) -> void;
 		auto FinishFunctionPortEdit(bool bCancel) -> bool;
@@ -245,7 +245,7 @@ namespace Durin::MaterialEditor
 		}
 		EMaterialGraphDetailLevel DetailLevel = EMaterialGraphDetailLevel::Editing;
 		std::unordered_set<FMaterialGraphNodeAddress> SelectedNodes;
-		FGuid PendingFrameNode;
+		std::optional<FMaterialGraphNodeAddress> PendingFrameTarget;
 		std::optional<FMaterialProgramDiagnostic> SelectedDiagnostic;
 		std::optional<EMaterialProperty> SelectedSurfaceOutput;
 		std::vector<std::string> RecentCreationMenuEntries;

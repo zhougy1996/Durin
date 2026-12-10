@@ -329,7 +329,7 @@ namespace Durin::MaterialEditor
 		}
 		static auto Details(const FMaterialGraphCanvas& Canvas) -> const FMaterialGraphNodeView*
 		{
-			const auto* Node = Canvas.GetSelectedDetailsNode();
+			const auto* Node = Canvas.GetSingleSelectedNode();
 			return Node ? &Node->GetView() : nullptr;
 		}
 		static auto HoldPin(const FMaterialGraphPin& Pin) { return FMaterialGraphCanvas::FPinHandle(Pin); }
@@ -527,18 +527,21 @@ TEST(FMaterialGraphInteractionTests, ReplacementCanvasRestoresRootAndSurvivingEx
 	ASSERT_TRUE(Expression);
 	FMaterialGraphCanvas Original(*Graph);
 	FMaterialGraphCanvasTestAccess::Prepare(Original, *Material);
-	Original.RestoreSelection({EMaterialGraphEndpoint::MaterialRoot, *Expression});
+	FMaterialGraphCanvasTestAccess::Select(Original, {EMaterialGraphEndpoint::MaterialRoot, *Expression});
 	const auto Copy = DuplicateObject(Material.Get(), Durin::GetTransientPackage(), NAME_None);
 	ASSERT_TRUE(Copy);
 	TStrongObjectPtr<DMaterialGraph> Replacement(DMaterialGraph::Create(**Copy));
 	FMaterialGraphCanvas Canvas(*Replacement);
-	Canvas.RestoreSelection(Original.GetSelection());
-	FMaterialGraphCanvasTestAccess::Prepare(Canvas, **Copy);
-	EXPECT_EQ(Canvas.GetSelection(), Original.GetSelection());
+	Canvas.RestoreSelectionFrom(Original);
+	EXPECT_TRUE(Canvas.IsMaterialRootSelected());
+	EXPECT_TRUE(Canvas.IsNodeSelected(Replacement->GetRootNode()->GetView().Node.Id));
+	EXPECT_TRUE(Canvas.IsNodeSelected(*Expression));
+	EXPECT_EQ(Canvas.GetSingleSelectedNode(), nullptr);
 	ASSERT_TRUE(Replacement->RemoveNodes(std::array{*Expression}, false));
-	FMaterialGraphCanvasTestAccess::Prepare(Canvas, **Copy);
-	ASSERT_EQ(Canvas.GetSelection().size(), 1u);
-	EXPECT_TRUE(Canvas.GetSelection().contains(EMaterialGraphEndpoint::MaterialRoot));
+	EXPECT_FALSE(Canvas.IsNodeSelected(*Expression));
+	EXPECT_EQ(Canvas.GetSingleSelectedNode(), Replacement->GetRootNode());
+	Canvas.RestoreSelectionFrom(Original);
+	EXPECT_EQ(Canvas.GetSingleSelectedNode(), Replacement->GetRootNode());
 }
 
 TEST(FMaterialGraphInteractionTests, RemovedDragEndpointClearsGestureAndKeepsSurvivingSelection)
@@ -1146,7 +1149,7 @@ TEST(FMaterialGraphInteractionTests, NodePinChevronExpandsOnlyClickedNodeWithout
 	EXPECT_EQ(Material->GetMaterialGraphPresentation(), Presentation);
 	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, Generation);
 	EXPECT_EQ((Transactions->GetQueueLength() - Transactions->GetUndoCount()), 0u);
-	EXPECT_TRUE(Canvas.GetSelection().empty());
+	EXPECT_FALSE(Canvas.HasSelection());
 	Canvas.CancelInteraction();
 	ImGui::DestroyContext(Context);
 }
@@ -1233,9 +1236,8 @@ TEST(FMaterialGraphInteractionTests, CanvasFramesExplicitScopeWithMaterialOutput
 	EXPECT_NEAR((VisualOutput.Minimum.x + VisualOutput.Maximum.x) * .5f, CanvasMinimum.x + 500.0f, .001f);
 	EXPECT_NEAR((VisualOutput.Minimum.y + VisualOutput.Maximum.y) * .5f, CanvasMinimum.y + 300.0f, .001f);
 	EXPECT_EQ(FMaterialGraphCanvasTestAccess::ProgramSelection(Canvas), std::vector<FGuid>{Output.Node.Id});
-	const auto Selection = Canvas.GetSelection();
 	FMaterialGraphCanvasTestAccess::Frame(Canvas, true);
-	EXPECT_EQ(Canvas.GetSelection(), Selection);
+	EXPECT_EQ(Canvas.GetSingleSelectedNode(), Graph->GetRootNode());
 	const auto AllViewport = Canvas.GetViewport();
 	FMaterialGraphCanvasTestAccess::Select(Canvas, {Node.Node.Id, EMaterialGraphEndpoint::MaterialRoot});
 	FMaterialGraphCanvasTestAccess::Frame(Canvas, false);
@@ -1256,47 +1258,78 @@ TEST(FMaterialGraphInteractionTests, CanvasFramesExplicitScopeWithMaterialOutput
 
 TEST(FMaterialGraphInteractionTests, DiagnosticNavigationIsLocatedAndDocumentLocal)
 {
-	const FGuid FirstNode = FGuid::NewGuid();
-	const FGuid SecondNode = FGuid::NewGuid();
 	InitializeDObjectSystem();
 	TStrongObjectPtr<DMaterial> FirstMaterial(NewObject<DMaterial>());
 	TStrongObjectPtr<DMaterial> SecondMaterial(NewObject<DMaterial>());
-	FMaterialGraphCanvas FirstCanvas{*DMaterialGraph::Create(*FirstMaterial)};
-	FMaterialGraphCanvas SecondCanvas{*DMaterialGraph::Create(*SecondMaterial)};
+	TStrongObjectPtr<DMaterialGraph> FirstGraph(DMaterialGraph::Create(*FirstMaterial));
+	TStrongObjectPtr<DMaterialGraph> SecondGraph(DMaterialGraph::Create(*SecondMaterial));
+	const auto FirstNode = Testing::CreateGraphConstant(*FirstGraph);
+	const auto SecondNode = Testing::CreateGraphConstant(*SecondGraph);
+	const auto RemovedNode = Testing::CreateGraphConstant(*FirstGraph);
+	ASSERT_TRUE(FirstNode && SecondNode && RemovedNode);
+	FMaterialGraphCanvas FirstCanvas{*FirstGraph};
+	FMaterialGraphCanvas SecondCanvas{*SecondGraph};
 	EXPECT_TRUE(FirstCanvas.SelectAndFrameDiagnostic({
 		.LocationKind = EMaterialProgramDiagnosticLocationKind::Input,
-		.NodeId = FirstNode,
+		.NodeId = *FirstNode,
 		.LocationIndex = 1,
 	}));
-	EXPECT_TRUE(FirstCanvas.GetSelection().contains(FirstNode));
-	EXPECT_TRUE(SecondCanvas.GetSelection().empty());
-	EXPECT_TRUE(SecondCanvas.SelectAndFrame(SecondNode));
-	EXPECT_TRUE(SecondCanvas.GetSelection().contains(SecondNode));
-	EXPECT_FALSE(FirstCanvas.GetSelection().contains(SecondNode));
+	EXPECT_TRUE(FirstCanvas.IsNodeSelected(*FirstNode));
+	EXPECT_FALSE(SecondCanvas.HasSelection());
+	EXPECT_TRUE(SecondCanvas.SelectAndFrame(*SecondNode));
+	EXPECT_FALSE(SecondCanvas.SelectAndFrameDiagnostic({
+		.LocationKind = EMaterialProgramDiagnosticLocationKind::Node,
+		.NodeId = *FirstNode,
+	}));
+	EXPECT_TRUE(SecondCanvas.IsNodeSelected(*SecondNode));
+	EXPECT_FALSE(FirstCanvas.SelectAndFrame(*SecondNode));
+	EXPECT_TRUE(FirstCanvas.IsNodeSelected(*FirstNode));
 
 	EXPECT_TRUE(FirstCanvas.SelectAndFrameDiagnostic({
 		.LocationKind = EMaterialProgramDiagnosticLocationKind::SurfaceOutput,
-		.NodeId = FirstNode,
 		.LocationIndex = static_cast<uint32>(EMaterialProperty::MP_Roughness),
 	}));
-	EXPECT_TRUE(FirstCanvas.GetSelection().contains(FirstNode));
-	EXPECT_EQ(FirstCanvas.GetSelectedSurfaceOutput(),
-		EMaterialProperty::MP_Roughness);
-	EXPECT_TRUE(FirstCanvas.SelectAndFrame(FirstNode));
-	EXPECT_FALSE(FirstCanvas.GetSelectedSurfaceOutput().has_value());
+	EXPECT_TRUE(FirstCanvas.IsMaterialRootSelected());
+	EXPECT_EQ(FirstCanvas.GetSelectedSurfaceOutput(), EMaterialProperty::MP_Roughness);
+	EXPECT_FALSE(FirstCanvas.SelectAndFrameDiagnostic({
+		.LocationKind = EMaterialProgramDiagnosticLocationKind::SurfaceOutput,
+		.NodeId = *SecondNode,
+		.LocationIndex = static_cast<uint32>(EMaterialProperty::MP_Metallic),
+	}));
 	EXPECT_FALSE(FirstCanvas.SelectAndFrameDiagnostic({
 		.LocationKind = EMaterialProgramDiagnosticLocationKind::Program,
 	}));
 	EXPECT_FALSE(FirstCanvas.SelectAndFrameDiagnostic({
 		.LocationKind = EMaterialProgramDiagnosticLocationKind::SurfaceOutput,
-		.NodeId = FirstNode,
 		.LocationIndex = 255,
 	}));
 	EXPECT_FALSE(FirstCanvas.SelectAndFrameDiagnostic({
 		.LocationKind = EMaterialProgramDiagnosticLocationKind::SurfaceOutput,
-		.NodeId = FirstNode,
 		.LocationIndex = 99,
 	}));
+	EXPECT_TRUE(FirstCanvas.IsMaterialRootSelected());
+	EXPECT_EQ(FirstCanvas.GetSelectedSurfaceOutput(), EMaterialProperty::MP_Roughness);
+	EXPECT_TRUE(FirstCanvas.SelectAndFrame(*RemovedNode));
+	EXPECT_FALSE(FirstCanvas.GetSelectedSurfaceOutput().has_value());
+	ASSERT_TRUE(FirstGraph->RemoveNodes(std::array{*RemovedNode}, false));
+	EXPECT_FALSE(FirstCanvas.HasSelection());
+	EXPECT_FALSE(FirstCanvas.SelectAndFrame(*RemovedNode));
+	FMaterialGraphCanvasTestAccess::Select(FirstCanvas, {*FirstNode});
+	const auto Before = FirstCanvas.GetViewport();
+	Durin::Tests::FTestEditorTransactorOwner Transactions;
+	const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Context(ImGui::CreateContext(), ImGui::DestroyContext);
+	auto& IO = ImGui::GetIO();
+	IO.DisplaySize = {900, 600}; IO.DeltaTime = 1.0f / 60.0f; IO.IniFilename = nullptr;
+	IO.Fonts->AddFontDefault(); IO.Fonts->Build();
+	ImGui::NewFrame();
+	ImGui::Begin("Diagnostic Navigation");
+	FirstCanvas.Draw(*Transactions.Get(), 450.0f);
+	ImGui::End();
+	ImGui::Render();
+	EXPECT_EQ(FirstCanvas.GetSingleSelectedNode(), FirstGraph->FindNode(*FirstNode));
+	EXPECT_FLOAT_EQ(FirstCanvas.GetViewport().first, Before.first);
+	EXPECT_FLOAT_EQ(FirstCanvas.GetViewport().second.x, Before.second.x);
+	EXPECT_FLOAT_EQ(FirstCanvas.GetViewport().second.y, Before.second.y);
 }
 
 TEST(FMaterialGraphInteractionTests, CanvasPositionRefreshPreservesTopologyStorage)
@@ -1459,7 +1492,7 @@ TEST(FMaterialGraphInteractionTests, FunctionCanvasConnectsAndMovesNodesWithUndo
 	const ImVec2 Empty{900, 750};
 	IO.AddKeyEvent(ImGuiKey_3, true);
 	Frame(Empty, false); Frame(Empty, true);
-	ASSERT_EQ(Canvas.GetSelection().size(), 1u);
+	ASSERT_NE(Canvas.GetSingleSelectedNode(), nullptr);
 	const auto CreatedId = FMaterialGraphCanvasTestAccess::ProgramSelection(Canvas).front();
 	const auto CreatedView = Testing::CaptureGraphView(*AuthoringGraph);
 	const auto* Created = FindViewNode(CreatedView, CreatedId);
@@ -2044,7 +2077,7 @@ TEST(FMaterialGraphInteractionTests, CanvasCreationShortcutsRespectGesturesAndUn
 		EXPECT_EQ(CreatedNode.Node.ResultType, Case.Type);
 		EXPECT_EQ(CreatedNode.Presentation.X, static_cast<int32>(std::round((Point.x - Origin.x) / 0.75f)));
 		EXPECT_EQ(CreatedNode.Presentation.Y, static_cast<int32>(std::round((Point.y - Origin.y) / 0.75f)));
-		EXPECT_TRUE(Canvas.GetSelection().contains(CreatedNode.Node.Id));
+		EXPECT_TRUE(Canvas.IsNodeSelected(CreatedNode.Node.Id));
 		EXPECT_TRUE(FMaterialGraphCanvasTestAccess::Idle(Canvas));
 		Frame(Point, true); // Holding the mouse must not repeat creation.
 		EXPECT_EQ(Material->GetExpressionCollection().Expressions.size(), 1u);
@@ -2403,26 +2436,26 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 	Frame({1100, 600}, false); Frame({1100, 600}, false);
 	const ImVec2 Header{Origin.x + 80, Origin.y + 12};
 	Click(Header);
-	EXPECT_TRUE(Canvas.GetSelection().contains(SourceId));
+	EXPECT_TRUE(Canvas.IsNodeSelected(SourceId));
 	IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, true); Frame(Header, false); Click(Header);
-	EXPECT_FALSE(Canvas.GetSelection().contains(SourceId));
+	EXPECT_FALSE(Canvas.IsNodeSelected(SourceId));
 	EXPECT_TRUE(FMaterialGraphCanvasTestAccess::Idle(Canvas));
 	Click(Header);
-	EXPECT_TRUE(Canvas.GetSelection().contains(SourceId));
+	EXPECT_TRUE(Canvas.IsNodeSelected(SourceId));
 	IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, false); Frame(Header, false);
 
 	// Empty-space marquee replaces selection; Shift adds another region.
 	Frame({Origin.x + 330, Origin.y - 10}, true);
 	Frame({Origin.x + 590, Origin.y + 150}, true);
 	Frame({Origin.x + 590, Origin.y + 150}, false);
-	EXPECT_TRUE(Canvas.GetSelection().contains(ConsumerId));
-	EXPECT_FALSE(Canvas.GetSelection().contains(SourceId));
+	EXPECT_TRUE(Canvas.IsNodeSelected(ConsumerId));
+	EXPECT_FALSE(Canvas.IsNodeSelected(SourceId));
 	IO.AddKeyEvent(ImGuiMod_Shift, true); Frame({Origin.x - 10, Origin.y - 10}, false);
 	Frame({Origin.x - 10, Origin.y - 10}, true);
 	Frame({Origin.x + 245, Origin.y + 150}, true);
 	Frame({Origin.x + 245, Origin.y + 150}, false);
-	EXPECT_TRUE(Canvas.GetSelection().contains(SourceId));
-	EXPECT_TRUE(Canvas.GetSelection().contains(ConsumerId));
+	EXPECT_TRUE(Canvas.IsNodeSelected(SourceId));
+	EXPECT_TRUE(Canvas.IsNodeSelected(ConsumerId));
 	IO.AddKeyEvent(ImGuiMod_Shift, false); Frame({1050, 580}, false);
 
 	// A group drag is one undo step, and Escape discards the entire draft.
@@ -2495,7 +2528,7 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 	IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, true); Frame({1050, 580}, false);
 	Key(ImGuiKey_D);
 	EXPECT_EQ(Testing::CaptureGraphView(*DocumentCommandGraph).Nodes.size(), BeforeDuplicate + 1);
-	ASSERT_EQ(Canvas.GetSelection().size(), 1u);
+	ASSERT_NE(Canvas.GetSingleSelectedNode(), nullptr);
 	const auto DuplicateId = FMaterialGraphCanvasTestAccess::ProgramSelection(Canvas).front();
 	EXPECT_NE(DuplicateId, SourceId);
 	ASSERT_TRUE(Transactions->Undo());
@@ -2505,19 +2538,20 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 	FMaterialGraphCanvasTestAccess::Select(Canvas, {DuplicateId});
 	Key(ImGuiKey_X);
 	EXPECT_EQ(Testing::CaptureGraphView(*DocumentCommandGraph).Nodes.size(), BeforeDuplicate);
-	EXPECT_TRUE(Canvas.GetSelection().empty());
+	EXPECT_FALSE(Canvas.HasSelection());
 	if (!bFunction)
 	{
 		FMaterialGraphCanvasTestAccess::Select(Canvas, {EMaterialGraphEndpoint::MaterialRoot, ConsumerId});
-		const auto SelectionBefore = Canvas.GetSelection();
 		const auto HistoryBefore = Transactions->GetQueueLength();
 		Key(ImGuiKey_X);
-		EXPECT_EQ(Canvas.GetSelection(), SelectionBefore);
+		EXPECT_TRUE(Canvas.IsMaterialRootSelected());
+		EXPECT_TRUE(Canvas.IsNodeSelected(ConsumerId));
+		EXPECT_EQ(FMaterialGraphCanvasTestAccess::ProgramSelection(Canvas).size(), 2u);
 		EXPECT_TRUE(DocumentCommandGraph->FindNode(ConsumerId));
 		EXPECT_EQ(Transactions->GetQueueLength(), HistoryBefore);
 	}
 	Key(ImGuiKey_V);
-	ASSERT_EQ(Canvas.GetSelection().size(), 1u);
+	ASSERT_NE(Canvas.GetSingleSelectedNode(), nullptr);
 	const auto PastedId = FMaterialGraphCanvasTestAccess::ProgramSelection(Canvas).front();
 	EXPECT_NE(PastedId, DuplicateId);
 	ASSERT_TRUE(DocumentCommandGraph->FindNode(PastedId));
@@ -2528,7 +2562,8 @@ TEST_P(FMaterialGraphCanvasInteractionTests, SelectionReconnectionCreationAndKey
 	EXPECT_TRUE(DocumentCommandGraph->FindNode(PastedId));
 	EXPECT_EQ(Testing::CaptureGraphView(*DocumentCommandGraph).Nodes.size(), BeforeDuplicate + 1);
 	Key(ImGuiKey_A);
-	EXPECT_EQ(Canvas.GetSelection().size(), Testing::CaptureGraphView(*DocumentCommandGraph).Nodes.size());
+	EXPECT_EQ(FMaterialGraphCanvasTestAccess::ProgramSelection(Canvas).size(),
+		Testing::CaptureGraphView(*DocumentCommandGraph).Nodes.size());
 	IO.AddKeyEvent(IO.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, false); Frame({1050, 580}, false);
 
 	// Blank double click opens creation instead of starting a second marquee.

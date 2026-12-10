@@ -316,7 +316,7 @@ namespace Durin::MaterialEditor
 		if (IsClosed() || GetMaterialSession()) return false;
 		std::get<FMaterialSessionPtr>(ActiveSession) = std::move(Session);
 		if (Previous && Previous->Canvas && Previous->GetSource() == &Source)
-			GetOrCreateCanvas().RestoreSelection(Previous->Canvas->GetSelection());
+			GetOrCreateCanvas().RestoreSelectionFrom(*Previous->Canvas);
 		return true;
 	}
 
@@ -601,7 +601,7 @@ namespace Durin::MaterialEditor
 		// A close callback may release the toolkit's preview while this draw unwinds.
 		const auto DrawingPreview = Preview;
 		const auto* Canvas = GetMaterialSession()->Canvas.get();
-		if (Canvas && Canvas->GetSelection().contains(EMaterialGraphEndpoint::MaterialRoot))
+		if (Canvas && Canvas->IsMaterialRootSelected())
 			DrawingPreview->DrawRootInputs(Material, Height, Canvas->GetRootInputDraft());
 		else
 			DrawingPreview->Draw(Material, Height);
@@ -620,20 +620,18 @@ namespace Durin::MaterialEditor
 		ProfileSettings->SetViewport(Resource, {.Zoom = Zoom, .Pan = Pan});
 	}
 
-	auto FMaterialEditor::DrawSelectedFunction(std::string_view Resource, DMaterial* Base) -> void
+	auto FMaterialEditor::DrawSelectedFunction(const FMaterialGraphCanvas& Canvas, DMaterial& Base) -> void
 	{
-		auto& Canvas = GetOrCreateCanvas();
-		for (const auto& Selected : Canvas.GetSelection())
-			if (const auto* Id = std::get_if<FGuid>(&Selected))
-				for (const auto& Expression : Base->GetExpressionCollection().Expressions)
-					if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get());
-						Call && Call->Id == *Id && Call->Function.IsValid())
-					{
-						ImGui::PushID(Id->ToString().c_str());
-						if (ImGui::Button("Open Function")) OpenReferencedMaterialAsset(*this, Call->Function->GetObjectPath(),
-							Call->Function->GetClass()->GetQualifiedName().ToString());
-						ImGui::PopID();
-					}
+		if (!Canvas.HasSelection()) return;
+		for (const auto& Expression : Base.GetExpressionCollection().Expressions)
+			if (const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get());
+				Call && Canvas.IsNodeSelected(Call->Id) && Call->Function.IsValid())
+			{
+				ImGui::PushID(Call->Id.ToString().c_str());
+				if (ImGui::Button("Open Function")) OpenReferencedMaterialAsset(*this, Call->Function->GetObjectPath(),
+					Call->Function->GetClass()->GetQualifiedName().ToString());
+				ImGui::PopID();
+			}
 	}
 
 	auto FMaterialEditor::DrawParametersPanel(
@@ -681,7 +679,7 @@ namespace Durin::MaterialEditor
 			if (NodeIds.empty()) return;
 			ImGui::PushID(Parameter.Id.ToString().c_str());
 			const bool bSelected = std::ranges::any_of(NodeIds,
-				[&](const FGuid& Id) { return Canvas.GetSelection().contains(Id); });
+				[&](const FGuid& Id) { return Canvas.IsNodeSelected(Id); });
 			const auto Flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow
 				| (bSelected ? ImGuiTreeNodeFlags_Selected : ImGuiTreeNodeFlags_None);
 			const bool bOpen = ImGui::TreeNodeEx("Parameter", Flags, "%s", Parameter.Name.ToString().c_str());
@@ -784,8 +782,7 @@ namespace Durin::MaterialEditor
 		auto* BaseMaterial = Cast<DMaterial>(Material);
 		if (!BaseMaterial) return;
 		auto& Canvas = GetOrCreateCanvas();
-		const auto& Selection = Canvas.GetSelection();
-		const bool bShowMaterialDetails = Selection.empty() || Selection.contains(EMaterialGraphEndpoint::MaterialRoot);
+		const bool bShowMaterialDetails = !Canvas.HasSelection() || Canvas.IsMaterialRootSelected();
 		if (bShowMaterialDetails)
 		{
 			ImGui::PushTextWrapPos(0.0f);
@@ -864,7 +861,7 @@ namespace Durin::MaterialEditor
 		}
 		if (EditorSession.GetEditor() && EditorSession.GetEditor()->GetTransactor())
 		{
-			DrawSelectedFunction(Resource, BaseMaterial);
+			DrawSelectedFunction(Canvas, *BaseMaterial);
 			if (GetActiveMaterial() == Material && IsEditorOpen())
 				Canvas.DrawSelectionDetails();
 		}

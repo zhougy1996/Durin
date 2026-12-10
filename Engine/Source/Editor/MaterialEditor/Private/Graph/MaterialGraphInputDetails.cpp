@@ -423,7 +423,7 @@ namespace Durin::MaterialEditor
 	}
 
 
-	auto FMaterialGraphCanvas::GetSelectedDetailsNode() const -> DMaterialGraphNode*
+	auto FMaterialGraphCanvas::ResolveSingleSelectedNode() const -> DMaterialGraphNode*
 	{
 		return SelectedNodes.size() == 1 ? EditorGraph->ResolveNode(*SelectedNodes.begin()) : nullptr;
 	}
@@ -548,7 +548,7 @@ namespace Durin::MaterialEditor
 	{
 		if (!EditorGraph->GetMaterialOrFunction()) { CancelInteraction(); return; }
 		auto& Owner = *EditorGraph->GetMaterialOrFunction();
-		auto* SelectedNode = GetSelectedDetailsNode();
+		auto* SelectedNode = ResolveSingleSelectedNode();
 		if (!SelectedNode) return;
 		const TStrongObjectPtr<DMaterialExpression> Expression(SelectedNode->GetMaterialExpression());
 		if (!Expression && !SelectedNode->GetView().Node.bMaterialOutput) return;

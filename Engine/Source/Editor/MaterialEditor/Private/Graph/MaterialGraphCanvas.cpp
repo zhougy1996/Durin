@@ -224,6 +224,7 @@ namespace Durin::MaterialEditor
 	FMaterialGraphCanvas::FMaterialGraphCanvas(DMaterialGraph& Graph, FMaterialGraphEditorServices InServices)
 		: EditorGraph(&Graph), Services(std::move(InServices)), Catalog(EnumerateCatalog()), PreviewParameters(Cast<DMaterial>(Graph.GetMaterialOrFunction()))
 	{
+		if (const auto* Root = Graph.GetRootNode()) OutputNodeId = Root->GetView().Node.Id;
 		GraphSynchronizedHandle = Graph.Synchronized.AddLambda([this](const FMaterialGraphChangeSet& Changes) {
 			using N = EMaterialGraphNodeChange;
 			using G = EMaterialGraphChange;
@@ -231,6 +232,11 @@ namespace Durin::MaterialEditor
 				|| std::ranges::any_of(Changes.Nodes, [](const auto& Node) {
 					return (Node.Flags & (N::Added | N::Removed | N::Interface | N::Inputs | N::Content)) != N::None;
 				});
+			if (Changes.Has(G::Reset))
+				std::erase_if(SelectedNodes, [&](const auto& Address) { return !EditorGraph->ResolveNode(Address); });
+			else
+				for (const auto& Change : Changes.Nodes)
+					if ((Change.Flags & N::Removed) != N::None) SelectedNodes.erase(Change.NodeId);
 			const auto* Material = Cast<DMaterial>(EditorGraph->GetMaterialOrFunction());
 			if (!Material) return;
 			if (Changes.Has(G::Reset | G::RootInputs | G::ParameterDefinitions) ||
@@ -269,52 +275,54 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialGraphCanvas::ClearSharedClipboard() -> void { GraphClipboard.reset(); }
 
-	void FMaterialGraphCanvas::RestoreSelection(const std::unordered_set<FMaterialGraphNodeAddress>& Selection)
+	auto FMaterialGraphCanvas::RestoreSelectionFrom(const FMaterialGraphCanvas& PreviousCanvas) -> void
 	{
-		SelectedNodes.clear();
-		for (const auto& Key : Selection)
-		{
-			if (EditorGraph->ResolveNode(Key))
-				SelectedNodes.insert(Key);
-		}
+		SelectedNodes = PreviousCanvas.SelectedNodes;
+		std::erase_if(SelectedNodes, [&](const auto& Address) { return !EditorGraph->ResolveNode(Address); });
+		PendingFrameTarget.reset();
+		SelectedDiagnostic.reset();
+		SelectedSurfaceOutput.reset();
 	}
 
 	auto FMaterialGraphCanvas::SelectAndFrame(const FGuid& NodeId) -> bool
 	{
-		if (!NodeId.IsValid()) return false;
+		if (!EditorGraph->FindNode(NodeId)) return false;
+		const auto Address = SelectionKey(NodeId);
+		SelectedDiagnostic.reset();
 		SelectedSurfaceOutput.reset();
-		SelectedNodes = {SelectionKey(NodeId)};
-		PendingFrameNode = NodeId;
+		SelectedNodes = {Address};
+		PendingFrameTarget = Address;
 		return true;
 	}
 
 	auto FMaterialGraphCanvas::SelectAndFrameDiagnostic(
 		const FMaterialProgramDiagnostic& Diagnostic) -> bool
 	{
-		SelectedDiagnostic = Diagnostic;
+		FGuid TargetId = Diagnostic.NodeId;
+		std::optional<EMaterialProperty> SurfaceOutput;
 		switch (Diagnostic.LocationKind)
 		{
 		case EMaterialProgramDiagnosticLocationKind::Node:
 		case EMaterialProgramDiagnosticLocationKind::Input:
-			SelectedSurfaceOutput.reset();
-			return SelectAndFrame(Diagnostic.NodeId);
+			break;
 		case EMaterialProgramDiagnosticLocationKind::SurfaceOutput:
 		{
 			if (Diagnostic.LocationIndex >= FMaterialAttributeDefinitionMap::GetDefinitions().size()
 				|| !FMaterialAttributeDefinitionMap::Find(static_cast<EMaterialProperty>(Diagnostic.LocationIndex))) return false;
 			const auto* Root = EditorGraph->GetRootNode();
-			if (!Diagnostic.NodeId.IsValid() && !Root) return false;
-			if (Root) OutputNodeId = Root->GetView().Node.Id;
-			SelectedNodes = {Diagnostic.NodeId.IsValid() ? SelectionKey(Diagnostic.NodeId) : FMaterialGraphNodeAddress{EMaterialGraphEndpoint::MaterialRoot}};
-			PendingFrameNode = Diagnostic.NodeId.IsValid() ? Diagnostic.NodeId : OutputNodeId;
-			SelectedSurfaceOutput =
-				static_cast<EMaterialProperty>(Diagnostic.LocationIndex);
-			return true;
+			if (!Root) return false;
+			if (!TargetId.IsValid()) TargetId = Root->GetView().Node.Id;
+			SurfaceOutput = static_cast<EMaterialProperty>(Diagnostic.LocationIndex);
+			break;
 		}
 		case EMaterialProgramDiagnosticLocationKind::Program:
+		default:
 			return false;
 		}
-		return false;
+		if (!SelectAndFrame(TargetId)) return false;
+		SelectedDiagnostic = Diagnostic;
+		SelectedSurfaceOutput = SurfaceOutput;
+		return true;
 	}
 
 	auto FMaterialGraphCanvas::CancelInteraction() -> bool
@@ -345,11 +353,7 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialGraphCanvas::ValidateInteraction() -> void
 	{
-		const auto* Root = EditorGraph->GetRootNode();
-		OutputNodeId = Root ? Root->GetView().Node.Id : FGuid{};
-		std::erase_if(SelectedNodes, [&](const auto& Id) { return !EditorGraph->ResolveNode(Id); });
 		std::erase_if(ExpandedPinNodes, [&](const auto& Id) { return !EditorGraph->FindNode(Id); });
-		if (PendingFrameNode.IsValid() && !EditorGraph->FindNode(PendingFrameNode)) PendingFrameNode = {};
 		if (const auto* Context = std::get_if<FContextMenuInteraction>(&Interaction);
 			Context && (!EditorGraph->FindNode(Context->ContextNode) || (Context->InputPin && !Context->InputPin->Resolve(*EditorGraph)))) ResetInteraction();
 		if (const auto* Link = std::get_if<FLinkingInteraction>(&Interaction);
@@ -1391,11 +1395,11 @@ namespace Durin::MaterialEditor
 				CanvasMaximum, CanvasSize, Mouse, bHovered);
 			if (bFrameAllRequested)
 				FrameNodes(CanvasSize, EFrameScope::All);
-			if (PendingFrameNode.IsValid())
+			if (const auto Target = std::exchange(PendingFrameTarget, std::nullopt);
+				Target && EditorGraph->ResolveNode(*Target))
 			{
-				SelectedNodes = {SelectionKey(PendingFrameNode)};
+				SelectedNodes = {*Target};
 				FrameNodes(CanvasSize, EFrameScope::Selection);
-				PendingFrameNode = {};
 			}
 
 			DetailLevel = FMaterialGraphGeometry::SelectDetailLevel(Zoom, DetailLevel);

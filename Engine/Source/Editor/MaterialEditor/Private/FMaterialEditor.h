@@ -96,7 +96,7 @@ namespace Durin::MaterialEditor
 		auto DrawGraphPanel(std::string_view Resource, float Height) -> void;
 		auto DrawDetailsPanel(std::string_view Resource, DMaterialInterface* Material) -> void;
 		auto DrawParametersPanel(std::string_view Resource, DMaterialInterface* Material) -> void;
-		auto DrawSelectedFunction(std::string_view Resource, DMaterial* Base) -> void;
+		auto DrawSelectedFunction(const FMaterialGraphCanvas& Canvas, DMaterial& Base) -> void;
 		auto FinishActivePropertyEdit(bool bCancel) -> bool;
 		auto MakePropertyViewContext() -> FPropertyViewContext;
 		auto SetError(std::string Message) -> void;
