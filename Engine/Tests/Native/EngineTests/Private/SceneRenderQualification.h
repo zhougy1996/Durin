@@ -1104,7 +1104,7 @@ namespace Durin
 				return Tests::AddPreDisplayReadbackPass(Graph, Inputs, &HDR);
 			};
 			const auto CaptureHDR = [&](bool Clustered) {
-				ExtraPolicy.bForceClusteredPointLights = Clustered;
+				ExtraPolicy.bForceClusteredLocalLights = Clustered;
 				HDR.clear();
 				CaptureOffscreen(false, false);
 				return HDR;
@@ -1129,7 +1129,7 @@ namespace Durin
 				EXPECT_GT(LitPixels, 0u);
 				EXPECT_EQ(AlphaMismatches, 0u);
 				EXPECT_LE(MaxRGBError, Tolerance);
-				std::cout << "Deferred point HDR " << Name << " lit_pixels=" << LitPixels
+				std::cout << "Deferred local HDR " << Name << " lit_pixels=" << LitPixels
 					<< " max_rgb_half_ulp=" << MaxRGBError << " alpha_mismatches=" << AlphaMismatches << '\n';
 			};
 			const FVector3 Center{135, 0, 2513.5};
@@ -1152,14 +1152,31 @@ namespace Durin
 				const auto Volume = CaptureHDR(false);
 				EXPECT_FALSE(HasPass("Scene.LightGridInjection"));
 				CompareHDR(Name, Reference, Volume, 2);
-				ExtraPolicy.bDisablePointDepthTest = true;
+				ExtraPolicy.bDisableLightVolumeDepthTest = true;
 				const auto NoDepthTest = CaptureHDR(false);
 				EXPECT_EQ(NoDepthTest, Volume);
-				ExtraPolicy.bDisablePointDepthTest = false;
+				ExtraPolicy.bDisableLightVolumeDepthTest = false;
 				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Point);
 				FlushRenderingCommands();
 			}
-			// Spot lights keep the grid live. The fullscreen draw must skip both point records.
+			const auto Axis = -glm::normalize(ToCenter);
+			for (const auto& [Name, Range] : std::array<std::pair<const char*, float>, 3>{{
+				{"spot outside", 65.f}, {"spot inside", 165.f}, {"spot near-plane", CrossingRadius}}})
+			{
+				SCOPED_TRACE(Name);
+				auto* Spot = PublishLightForTest<FSpotLightSceneProxy>(*Scene, FLightComponentId(25004),
+					FSpotLightSceneData{.Position = Center, .Direction = Axis, .Intensity = 8000, .Range = Range,
+						.InnerConeAngle = 15, .OuterConeAngle = 40});
+				ASSERT_TRUE(Spot);
+				const auto Clustered = CaptureHDR(true);
+				EXPECT_TRUE(HasPass("Scene.LightGridInjection"));
+				const auto Volume = CaptureHDR(false);
+				EXPECT_FALSE(HasPass("Scene.LightGridInjection"));
+				CompareHDR(Name, Clustered, Volume, 2);
+				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Spot);
+				FlushRenderingCommands();
+			}
+			// All three local lights now accumulate directly into HDR.
 			auto* Red = PublishLightForTest<FPointLightSceneProxy>(*Scene, FLightComponentId(25001),
 				FPointLightSceneData{.Position = Center, .Color = {1, 0, 0}, .Intensity = 8000, .Range = 65});
 			auto* Green = PublishLightForTest<FPointLightSceneProxy>(*Scene, FLightComponentId(25002),
@@ -1169,7 +1186,7 @@ namespace Durin
 			ASSERT_TRUE(Red && Green && Blue);
 			const auto MixedReference = CaptureHDR(true);
 			const auto MixedVolume = CaptureHDR(false);
-			EXPECT_TRUE(HasPass("Scene.LightGridInjection"));
+			EXPECT_FALSE(HasPass("Scene.LightGridInjection"));
 			CompareHDR("two points and one spot", MixedReference, MixedVolume, 2);
 			for (auto* Light : std::array<FLightSceneProxy*, 3>{Red, Green, Blue})
 				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Light);
@@ -1202,7 +1219,7 @@ namespace Durin
 				for (int Trial = 0; Trial < 2; ++Trial)
 				{
 					const bool DepthTest = ((Block + Trial) % 2) != 0;
-					ExtraPolicy.bDisablePointDepthTest = !DepthTest;
+					ExtraPolicy.bDisableLightVolumeDepthTest = !DepthTest;
 					RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
 						ERenderMode::Lit, ESceneRasterFailure::None, 960, 540);
 					ASSERT_EQ(GSceneCloudTelemetry.Lighting.SelectedPointLights, 64u);
@@ -1212,7 +1229,7 @@ namespace Durin
 					if (Block >= 8) Samples << Block - 8 << ',' << DepthTest << ',' << Result.DurationNanoseconds << '\n';
 				}
 			ExtraPolicy.bMeasureLocalLights = false;
-			ExtraPolicy.bDisablePointDepthTest = false;
+			ExtraPolicy.bDisableLightVolumeDepthTest = false;
 			GLocalLightTimingQueries = {};
 			for (auto* Point : Points) FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Point);
 			FlushRenderingCommands();

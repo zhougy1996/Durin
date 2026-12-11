@@ -1,16 +1,15 @@
-module DeferredPointLight;
+module DeferredLocalLight;
 import Lighting.DeferredView;
 import Lighting.ViewLightingUniform;
 import Lighting.SurfaceLighting;
 import Material.GBufferDecode;
 
-struct FPointVolume
+struct FLightVolume
 {
     float4 ClipRows[4];
-    float4 PositionInverseRange;
-    float4 ColorIntensity;
+    FForwardLocalLightUniform Light;
 };
-ConstantBuffer<FPointVolume> Point;
+ConstantBuffer<FLightVolume> Volume;
 ConstantBuffer<FDeferredDirectionalViewUniform> View;
 Texture2D<float4> GBufferMaterial;
 Texture2D<float4> GBufferNormals;
@@ -19,17 +18,27 @@ Texture2D<float4> GBufferModelData;
 Texture2D<float> SceneDepth;
 
 [shader("vertex")]
-float4 SphereVS(float3 unitPosition : POSITION) : SV_Position
+float4 VolumeVS(float4 vertex : POSITION) : SV_Position
 {
-    float4 p = float4(unitPosition, 1);
-    float4 clip = float4(dot(Point.ClipRows[0], p), dot(Point.ClipRows[1], p),
-        dot(Point.ClipRows[2], p), dot(Point.ClipRows[3], p));
+    float3 local = vertex.xyz;
+    if (Volume.Light.DirectionType.w > 0.5)
+    {
+        // Rings run from the cap pole through the outer-cone rim to the apex.
+        float angle = min(vertex.w, 1.0) * acos(clamp(Volume.Light.SpotCone.y, -1.0, 1.0));
+        float radial, axial;
+        sincos(angle, radial, axial);
+        float2 azimuth = vertex.xy / max(length(vertex.xy), 1e-8);
+        local = float3(azimuth * radial, axial) * min(2.0 - vertex.w, 1.0);
+    }
+    float4 p = float4(local, 1);
+    float4 clip = float4(dot(Volume.ClipRows[0], p), dot(Volume.ClipRows[1], p),
+        dot(Volume.ClipRows[2], p), dot(Volume.ClipRows[3], p));
     return clip;
 }
 
 [shader("fragment")]
 [earlydepthstencil]
-float4 PointPS(float4 pos : SV_Position) : SV_Target0
+float4 VolumePS(float4 pos : SV_Position) : SV_Target0
 {
     int3 pixel = int3(pos.xy, 0);
     FGBufferRecord r = DecodeGBuffer(GBufferMaterial.Load(pixel), GBufferNormals.Load(pixel),
@@ -42,11 +51,8 @@ float4 PointPS(float4 pos : SV_Position) : SV_Target0
     float4 h = mul(View.ViewToWorld, float4(v, 1));
     if (!all(isfinite(h)) || abs(h.w) <= 1e-8) discard;
     float3 world = h.xyz / h.w;
-    float3 d = (world - Point.PositionInverseRange.xyz) * Point.PositionInverseRange.w;
+    float3 d = (world - Volume.Light.PositionInverseRange.xyz) * Volume.Light.PositionInverseRange.w;
     if (dot(d, d) >= 1) discard;
-    FForwardLocalLightUniform light = {};
-    light.PositionInverseRange = Point.PositionInverseRange;
-    light.ColorIntensity = Point.ColorIntensity;
     return float4(EvaluateSurfaceLocalLighting(r.baseColor, r.metallic, r.specular, r.roughness, world,
-        BuildSurfaceLightingFrame(world, r.shadingNormal, float3(0)), light, r.clearCoat, r.clearCoatRoughness), 0);
+        BuildSurfaceLightingFrame(world, r.shadingNormal, float3(0)), Volume.Light, r.clearCoat, r.clearCoatRoughness), 0);
 }

@@ -301,7 +301,7 @@ namespace Durin
 			.DefaultShadowArray = GraphResources.DefaultShadowArray,
 			.Environment = GraphResources.Environment,
 			.bDeferredSceneColor = bDeferredSceneColor,
-			.bDisablePointDepthTest = Logical.Qualification.bDisablePointDepthTest,
+			.bDisableLightVolumeDepthTest = Logical.Qualification.bDisableLightVolumeDepthTest,
 			.Failure = Logical.Qualification.RasterFailure});
 		if (!BaseSceneOutput)
 		{

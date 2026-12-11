@@ -17,7 +17,7 @@ public struct FDeferredDirectionalViewUniform
     // w = cloud visibility enabled.
     public float4 ContactParams;
     public float DirectionalShadowEnabled;
-    public uint FirstClusteredLight;
+    public uint bUseLightVolumes;
     public float2 ViewOrigin;
 };
 

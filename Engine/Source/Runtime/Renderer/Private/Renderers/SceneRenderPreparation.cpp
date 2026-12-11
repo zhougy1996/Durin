@@ -474,11 +474,10 @@ namespace Durin
 		if (MeasureLights) Telemetry.View.Lighting.PackNanoseconds = FTime::Nanoseconds() - PackStart;
 		const auto& Records = Resources.PackedLocalLights.Records;
 		const auto Receivers = Records.empty() ? FLocalLightReceivers{} : FindLocalLightReceivers(ViewInfo, ReceiverMeshes);
-		if (Receivers.bDeferred && FamilyPipelineState.UsesDeferredSceneColor() && !ViewInfo.Logical.Qualification.bForceClusteredPointLights
-			&& View.Settings.DirectionalShadow.DiagnosticMode == EDirectionalShadowDiagnosticMode::Lit && !View.Settings.DirectionalShadow.bShowContactDebug)
-			Resources.NumDeferredPointLights = uint32(Resources.PackedLocalLights.NumPointLights);
+		Resources.bDrawLocalLightVolumes = Receivers.bDeferred && FamilyPipelineState.UsesDeferredSceneColor() && !ViewInfo.Logical.Qualification.bForceClusteredLocalLights
+			&& View.Settings.DirectionalShadow.DiagnosticMode == EDirectionalShadowDiagnosticMode::Lit && !View.Settings.DirectionalShadow.bShowContactDebug;
 		const bool bBuildGrid = Receivers.bForward || (Receivers.bDeferred &&
-			(Requirements.bIsolatedDeferred || Records.size() > Resources.NumDeferredPointLights));
+			(Requirements.bIsolatedDeferred || !Resources.bDrawLocalLightVolumes));
 		if (bBuildGrid)
 		{
 			Resources.LocalLightGrid = BuildLocalLightGrid(View, Records, Capabilities->MaxStorageBufferRange);

@@ -139,7 +139,7 @@ namespace Durin
 			FVector4f Params{0.0f};
 			FVector4f ContactParams{0.0f};
 			float DirectionalShadowEnabled = 0.0f;
-			uint32 FirstClusteredLight = 0;
+			uint32 bUseLightVolumes = 0;
 			FVector2f ViewOrigin{};
 		};
 
@@ -160,7 +160,7 @@ namespace Durin
 			FDeferredEnvironmentParameters Environment{};
 			FDeferredShadowParameters Shadow{};
 			bool bContactVisibilityDebug = false;
-			bool bDisablePointDepthTest = false;
+			bool bDisableLightVolumeDepthTest = false;
 		};
 
 		FDeferredDirectionalLightingRenderer(
@@ -177,7 +177,7 @@ namespace Durin
 		// Returns readiness of the selected routes. The preparation batch owns precache coverage.
 		auto EnsureResources_RenderThread(
 			FRHICommandListImmediate& CommandList, FViewResourcePreparation::FBatch& Preparation,
-			bool bProduction = true, bool bIsolated = true, bool bPointVolumes = false
+			bool bProduction = true, bool bIsolated = true, bool bLightVolumes = false
 		) -> bool;
 		auto GetFallbackShadowSampler_RenderThread() const -> FRHISampler*;
 		static auto DescribeTarget(uint32 Width, uint32 Height)
@@ -188,7 +188,7 @@ namespace Durin
 		auto DrawIsolated_RenderThread(FRHICommandListImmediate& Commands,
 			const FDeferredDirectionalLightingPassParameters& PassParameters, const FPreparedDraw& Draw) -> void;
 		auto PrepareProduction_RenderThread(FRHICommandListImmediate& Commands, const FRenderParameters& Parameters,
-			std::span<const FForwardLocalLightUniform> Points)
+			std::span<const FForwardLocalLightUniform> Lights)
 			-> std::shared_ptr<const FPreparedDraw>;
 		void DrawProduction_RenderThread(FRHICommandListImmediate& Commands,
 			const FProductionDeferredPassParameters& Parameters, const FPreparedDraw& Draw);
@@ -197,7 +197,7 @@ namespace Durin
 	private:
 		auto EnsureCommonResources_RenderThread(FRHICommandListImmediate& CommandList) -> bool;
 		auto PrepareDraw(FRHICommandListImmediate& Commands, const FRenderParameters& Parameters,
-			bool bProduction, FPreparedDraw& Draw, std::span<const FForwardLocalLightUniform> Points) -> bool;
+			bool bProduction, FPreparedDraw& Draw, std::span<const FForwardLocalLightUniform> Lights) -> bool;
 		template<typename PassType>
 		auto RecordDraw(FRHICommandListImmediate& Commands, const FPreparedDraw& Draw,
 			const PassType& PassParameters) -> void;

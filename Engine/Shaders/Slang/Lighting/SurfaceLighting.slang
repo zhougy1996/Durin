@@ -86,9 +86,9 @@ public float3 EvaluateSurfaceLocalLighting(
 }
 
 public float3 AccumulateViewLocalLights(float3 result, float3 baseColor, float metallic, float specular, float roughness,
-    float3 worldPosition, FSurfaceLightingFrame frame, ByteAddressBuffer records, uint count, uint2 pixel, float clearCoat = 0.0, float clearCoatRoughness = 0.1, uint firstLight = 0)
+    float3 worldPosition, FSurfaceLightingFrame frame, ByteAddressBuffer records, uint count, uint2 pixel, float clearCoat = 0.0, float clearCoatRoughness = 0.1)
 {
-    if (count <= firstLight) return result;
+    if (count == 0) return result;
     uint4 grid = records.Load4(0);
     uint4 layout = records.Load4(16);
     float3 zParams = asfloat(records.Load3(32));
@@ -100,7 +100,6 @@ public float3 AccumulateViewLocalLights(float3 result, float3 baseColor, float m
     for (uint i = 0; i < list.y; ++i)
     {
         uint index = records.Load(layout.w + (list.x + i) * 4);
-        if (index < firstLight) continue;
         uint offset = 80 + index * 64;
         FForwardLocalLightUniform light;
         light.PositionInverseRange = asfloat(records.Load4(offset));

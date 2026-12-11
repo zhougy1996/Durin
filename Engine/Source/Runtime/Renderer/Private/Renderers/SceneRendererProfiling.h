@@ -44,8 +44,8 @@ namespace Durin
 		bool bDisableISMInstanceRanges = false;
 		bool bMeasureLocalLights = false;
 		bool bMeasurePreparationCacheMemory = false;
-		bool bDisablePointDepthTest = false;
-		bool bForceClusteredPointLights = false;
+		bool bDisableLightVolumeDepthTest = false;
+		bool bForceClusteredLocalLights = false;
 		bool bFailLocalLightAllocation = false;
 		bool bFailPostProcessMaterialPreparation = false;
 		bool bFailPostProcessMaterialBindings = false;

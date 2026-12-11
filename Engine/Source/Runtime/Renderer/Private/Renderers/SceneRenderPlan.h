@@ -39,7 +39,7 @@ namespace Durin
 		FPackedLocalLights PackedLocalLights;
 		FLocalLightGrid LocalLightGrid;
 		FComputePipelineStateRef GridPipeline;
-		uint32 NumDeferredPointLights = 0;
+		bool bDrawLocalLightVolumes = false;
 		uint32 NumDirectionalLights = 0;
 		FRDGBufferSRVRef LocalLights = nullptr;
 

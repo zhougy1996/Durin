@@ -122,10 +122,10 @@ namespace Durin
 			const auto LightingUniform = Failure == ESceneRasterFailure::ProductionDeferred
 				? FRHIUniformBufferRange{} : Inputs.Resolved.Lighting.UniformBuffer;
 			auto Selected = SelectDeferredLightingResources(Resources, View, LightingUniform);
-			if (Selected) Selected->bDisablePointDepthTest = Inputs.bDisablePointDepthTest;
+			if (Selected) Selected->bDisableLightVolumeDepthTest = Inputs.bDisableLightVolumeDepthTest;
 			auto Draw = !bMissingEnvironment && Resources.LocalLighting.LocalLights && Inputs.SceneTextures.Color && Selected
 				? Inputs.DeferredRenderer.PrepareProduction_RenderThread(Commands, *Selected,
-					std::span(Inputs.Resolved.Lighting.PackedLocalLights.Records).first(Inputs.Resolved.Lighting.NumDeferredPointLights)) : nullptr;
+					Inputs.Resolved.Lighting.bDrawLocalLightVolumes ? std::span(Inputs.Resolved.Lighting.PackedLocalLights.Records) : std::span<const FForwardLocalLightUniform>{}) : nullptr;
 			if (!Draw)
 			{
 				return std::unexpected(bMissingEnvironment ? ERenderViewResult::RequiredEnvironmentUnavailable
@@ -145,7 +145,7 @@ namespace Durin
 
 			auto Lighting = Graph.AllocParameters<FProductionDeferredPassParameters>();
 			Lighting->Inputs = Resources;
-			if (Inputs.Resolved.Lighting.NumDeferredPointLights)
+			if (Inputs.Resolved.Lighting.bDrawLocalLightVolumes)
 				Lighting->RenderTargets.DepthStencil = {.Texture = Inputs.SceneTextures.Depth,
 					.Range = {ERHITextureAspect::Depth, 0, 1, 0, 1}, .LoadAction = ERHIRenderTargetLoadAction::Load,
 					.Access = SampledDepthRead};

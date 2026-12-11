@@ -108,15 +108,14 @@ contact factor to one and disables contact debug output.
 `Lighting/SurfaceLighting.slang` owns the surface frame, directional and local
 BRDF calls, point/spot inverse-square and range/cone attenuation, split-sum
 environment evaluation, and final direct + environment + emissive composition.
-Production renders each selected unshadowed point light with an indexed sphere draw
-in the existing HDR raster pass. The shared mesh conservatively encloses the attenuation
-radius. Perspective views outside the padded sphere render entry faces with a read-only
+Production adds each selected unshadowed local light to HDR with an indexed draw.
+Point lights use a sphere. Spot lights use an oriented cone with a spherical cap.
+Both meshes conservatively enclose the physical attenuation volume. Perspective views outside the padded sphere render entry faces with a read-only
 hardware depth test (near-or-equal under the view's depth convention). Near-plane
 intersections, inside views and orthographic projections use exit faces with depth
 testing disabled. The fragment shader reconstructs the receiver from SceneDepth and the view
 rectangle, tests the physical radius, and adds RGB while preserving destination alpha.
-The pass samples SceneDepth while binding the same D32 subresource as its read-only depth attachment. Production's fullscreen evaluator skips
-the point record prefix and evaluates remaining spot lights from the cluster.
+The pass samples SceneDepth while binding the same D32 subresource as its read-only depth attachment. Production's fullscreen evaluator skips clustered local lighting when volume draws are active.
 Forward surfaces, isolated lighting and the clustered reference use the complete list. Forward and deferred both use
 `Lighting/DirectionalShadow.slang` for shadow reception. The GBuffer changes
 transport precision while preserving the material and lighting model.
