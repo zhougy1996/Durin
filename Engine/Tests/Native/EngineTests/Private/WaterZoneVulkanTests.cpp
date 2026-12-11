@@ -1,0 +1,200 @@
+#include "CoreMinimal.h"
+#include "Asset/Load.h"
+#include "AssetRegistry/Scan.h"
+#include "DObject/StrongObjectPtr.h"
+#include "Engine/Level.h"
+#include "Engine/World.h"
+#include "EngineTestSupport.h"
+#include "GBufferGraphOutput.h"
+#include "GeometryDepthCaptureTestSupport.h"
+#include "LightSceneTestSupport.h"
+#include "Materials/MaterialInterface.h"
+#include "Misc/MountPathTestSupport.h"
+#include "Misc/Paths.h"
+#include "Renderers/StaticMeshRenderPreparation.h"
+#include "Shader/ShaderCompilingManager.h"
+#include "VulkanEngineTestSupport.h"
+#include "WaterBodyActor.h"
+#include "WaterRenderingTestSupport.h"
+#include "WaterSubsystem.h"
+#include "WaterZone.h"
+
+namespace Durin::Tests
+{
+	DURIN_IMPLEMENT_GLOBAL_SHADER(FDepthCaptureVertexShader);
+	DURIN_IMPLEMENT_GLOBAL_SHADER(FDepthCaptureFragmentShader);
+	DURIN_IMPLEMENT_GLOBAL_SHADER(FShadowCaptureFragmentShader);
+}
+
+TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
+{
+	using namespace Durin;
+	using namespace Durin::Tests;
+	using namespace Durin::Tests::Water;
+	const auto GameContent = Testing::GetTestWorkDirectory() / "GameContent";
+	std::filesystem::create_directories(GameContent);
+	const std::array Definitions{FMountPoint{
+		.VirtualRoot = "/Plugins/Water/", .Owner = EMountOwner::Extension,
+		.Root = std::filesystem::path(FPaths::RootDir()) / "Engine/Plugins/Water/Content", .bAutoScan = true},
+		FMountPoint{.VirtualRoot = "/Engine/", .Owner = EMountOwner::Engine, .Root = FPaths::EngineContentDir()},
+		FMountPoint{.VirtualRoot = "/Game/", .Owner = EMountOwner::ActiveProject, .Root = GameContent}};
+	Testing::FScopedMountRegistryFixture Mounts(Definitions);
+	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
+	InitializeDObjectSystem();
+	InitializeAssetCompilingManager();
+	const std::shared_ptr<void> AssetCleanup(nullptr, [](void*) { ShutdownAssetCompilingManager(); });
+	ASSERT_TRUE(RefreshAssetRegistry());
+	FModuleManager::Get().LoadModuleChecked("Water");
+	GeometryDepthCaptureOutputs[0] = FShaderCompilingManager::Get().CompileGeneratedSync({
+		.Target = VulkanShaderTarget, .VirtualPath = "/Generated/Qualification/WaterDepthCapture",
+		.Source = std::string(DepthCaptureSource), .EntryPoints = {"VertexMain", "FragmentMain"},
+		.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment}});
+	ASSERT_TRUE(GeometryDepthCaptureOutputs[0]) << FormatShaderCompilerErrors(GeometryDepthCaptureOutputs[0].Errors);
+	FModuleManager::Get().LoadModuleChecked("RenderCore");
+	RHIInit(GetVulkanEngineTestInitializationContext());
+	ASSERT_NE(GDynamicRHI, nullptr);
+	InitRenderingThread();
+	FRendererModule Renderer;
+	FModuleTestHarness Lifecycle("WaterZone");
+	Lifecycle.Start(Renderer);
+	FGeometryRendererCleanup RenderCleanup(Lifecycle);
+	FSoftObjectPath MaterialPath;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/Plugins/Water/Materials/WaterZoneSurface.WaterZoneSurface", MaterialPath));
+	TStrongObjectPtr<DMaterialInterface> Material(LoadObject<DMaterialInterface>(MaterialPath));
+	ASSERT_TRUE(Material);
+	const auto Feature = FSceneInterface::GetDefaultFeatureLevel();
+	Material->CacheResourceShadersForRendering(Feature, EMaterialShaderPrecompileMode::Synchronous);
+	ASSERT_TRUE(Material->GetGameThreadShaderMap(Feature)) << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics(Feature));
+
+	FSceneTestOwner Scene;
+	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
+	const std::shared_ptr<void> WorldCleanup(nullptr, [&](void*) {
+		World->CleanupWorld(); World->SetRenderScene(nullptr); Scene.Reset(); FlushRenderingCommands();
+	});
+	World->InitializeSubsystems();
+	auto* Level = NewObject<DLevel>(World.Get());
+	ASSERT_TRUE(World->SetRootLevel(Level));
+	World->SetRenderScene(Scene.Get());
+	const auto* Water = World->GetSubsystem<DWaterSubsystem>();
+	ASSERT_NE(Water, nullptr);
+	constexpr double Time = .75;
+	const FVector2 Center(100000., -200000.);
+	auto* Ocean = Level->SpawnActor<AOceanActor>();
+	auto* Lake = Level->SpawnActor<ALakeActor>();
+	auto* River = Level->SpawnActor<ARiverActor>();
+	auto* Actor = Level->SpawnActor<AWaterZoneActor>();
+	ASSERT_TRUE(Ocean && Lake && River && Actor);
+	ASSERT_TRUE(Ocean->SetActorLocation(FVector3(Center, .4)));
+	ASSERT_TRUE(Ocean->GetWaterBody()->SetCoverage({3, 3}));
+	Ocean->GetWaterBody()->SetWaveAsset(NewObject<DWaterWaves>());
+	ASSERT_TRUE(Lake->SetActorLocation(FVector3(Center, .68)));
+	ASSERT_TRUE(Lake->GetWaterBody()->SetBoundary({.Vertices = {{-1.25, -.8}, {-.6, -.8}, {-.6, .8}, {-1.25, .8}}}));
+	Lake->GetWaterBody()->SetPriority(1);
+	ASSERT_TRUE(River->SetActorLocation(FVector3(Center, 0)));
+	ASSERT_TRUE(River->GetWaterBody()->SetPoints({
+		{.Position = {-.8, 0, .74}, .Width = .3}, {.Position = {.55, 0, .62}, .Width = .3}}));
+	River->GetWaterBody()->SetPriority(2);
+	ASSERT_TRUE(Actor->SetActorLocation(FVector3(Center, 0)));
+	auto* Zone = Actor->GetZone();
+	ASSERT_TRUE(Zone->SetSettings({.TilesPerAxis = 2, .TileSize = 1.5, .CellsPerTile = 16}));
+	World->Tick({});
+	ASSERT_TRUE(Zone->GetDiagnostic().empty()) << Zone->GetDiagnostic();
+	ASSERT_GT(Zone->GetTileSectionCount(), 4u);
+	const auto Counts = Zone->GetTriangleCounts();
+	EXPECT_GT(Counts[0], Counts[1]);
+
+	constexpr uint32 Width = 129;
+	const auto Capture = [&](double HalfWidth, EViewLODMode Mode, FByteBuffer& DepthPixels, std::array<uint32, 2>& LodDraws) {
+		FSceneViewInitOptions View;
+		View.UnconstrainedViewRect.Width = Width;
+		View.UnconstrainedViewRect.Height = Width;
+		View.MaterialTimeSeconds = Time;
+		View.Settings.Mode.LODMode = Mode;
+		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+		View.ViewLocation = FVector3(Center, 0);
+		View.ViewMatrix[3] = FVector4(-Center, 0, 1);
+		View.ProjectionMatrix[0][0] = 1. / HalfWidth;
+		View.ProjectionMatrix[1][1] = 1. / HalfWidth;
+		FRDGTextureRef Depth;
+		View.PostRenderBasePass = [&](FRDGBuilder&, const FGBufferGraphOutput& Output) { Depth = Output.Depth; };
+		View.PreDisplay = [&](FRDGBuilder& Graph, const FPreDisplayInputs&) -> FRDGPassHandle {
+			if (Depth) AddDepthReadbackPass(Graph, Depth, DepthPixels);
+			return {};
+		};
+		const auto Target = FRHITextureCreateDesc::Create2D("WaterZone", Width, Width, EPixelFormat::SRGBA8_UNORM)
+			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
+		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target);
+		ASSERT_EQ(Result, ERenderViewResult::Success);
+		ASSERT_EQ(DepthPixels.size(), Width * Width * sizeof(float));
+		EnqueueRenderCommand("InspectWaterTileLOD", [&](FRHICommandListImmediate& Commands) {
+			FSceneView LODView(View);
+			LODView.SetViewRectangle(View.UnconstrainedViewRect);
+			const auto Meshes = PrepareStaticMeshView_RenderThread(Commands, Scene->GetPrimitiveSceneInfos(),
+				LODView, ERasterMode::Solid, ERenderPreparationMode::Full);
+			for (const auto& Mesh : Meshes.Primitives)
+				if (Mesh.StaticMeshes && Mesh.SelectedLODIndex < LodDraws.size()) ++LodDraws[Mesh.SelectedLODIndex];
+		});
+		FlushRenderingCommands();
+	};
+	double MaxHeightError = 0;
+	const auto CheckPoint = [&](const FByteBuffer& Pixels, double HalfWidth, double RequestedX,
+		const DWaterBodyComponent* ExpectedBody) {
+		const auto PixelX = uint32((RequestedX / HalfWidth + 1.) * .5 * Width);
+		ASSERT_LT(PixelX, Width);
+		const double X = (2. * (PixelX + .5) / Width - 1.) * HalfWidth;
+		const auto Sample = Water->QueryWater(FVector3(Center + FVector2(X, 0), 0), Time);
+		ASSERT_TRUE(Sample);
+		if (ExpectedBody) EXPECT_EQ(Sample->Body, ExpectedBody);
+		float DeviceZ = 0;
+		std::memcpy(&DeviceZ, Pixels.data() + (Width / 2 * Width + PixelX) * sizeof(float), sizeof(float));
+		MaxHeightError = std::max(MaxHeightError, std::abs(DeviceZ - Sample->SurfacePosition.z));
+		EXPECT_NEAR(DeviceZ, Sample->SurfacePosition.z, .001) << "world offset x=" << X;
+	};
+	FByteBuffer Fine, Coarse;
+	std::array<uint32, 2> NearDraws{}, FarDraws{};
+	ASSERT_NO_FATAL_FAILURE(Capture(1.5, EViewLODMode::ForceLOD0, Fine, NearDraws));
+	EXPECT_GT(NearDraws[0], 0u);
+	EXPECT_EQ(NearDraws[1], 0u);
+	CheckPoint(Fine, 1.5, -1.0, Lake->GetWaterBody());
+	CheckPoint(Fine, 1.5, -.7, River->GetWaterBody());
+	CheckPoint(Fine, 1.5, .53, River->GetWaterBody());
+	CheckPoint(Fine, 1.5, .58, Ocean->GetWaterBody());
+	CheckPoint(Fine, 1.5, 0., River->GetWaterBody());
+	ASSERT_NO_FATAL_FAILURE(Capture(4., EViewLODMode::Automatic, Coarse, FarDraws));
+	EXPECT_GT(FarDraws[1], 0u);
+	CheckPoint(Coarse, 4., .8, Ocean->GetWaterBody());
+	CheckPoint(Coarse, 4., 0., River->GetWaterBody());
+	Ocean->GetWaterBody()->ReregisterComponent();
+	// Leave a narrow strip of ocean in one tile opposite a full-width ocean tile.
+	// The same wave field then meets at a mixed-detail edge in the automatic capture.
+	auto* EdgeLake = Level->SpawnActor<ALakeActor>();
+	ASSERT_NE(EdgeLake, nullptr);
+	ASSERT_TRUE(EdgeLake->SetActorLocation(FVector3(Center, .68)));
+	ASSERT_TRUE(EdgeLake->GetWaterBody()->SetBoundary({.Vertices = {
+		{0, 0}, {.7, 0}, {.7, .3}, {.95, .3}, {.95, 0}, {1.5, 0}, {1.5, 1.5}, {0, 1.5}}}));
+	EdgeLake->GetWaterBody()->SetPriority(1);
+	World->Tick({});
+	FByteBuffer Mixed;
+	std::array<uint32, 2> MixedDraws{};
+	ASSERT_NO_FATAL_FAILURE(Capture(2.5, EViewLODMode::Automatic, Mixed, MixedDraws));
+	EXPECT_GT(MixedDraws[0], 0u);
+	EXPECT_GT(MixedDraws[1], 0u);
+	CheckPoint(Mixed, 2.5, -.7, River->GetWaterBody());
+	CheckPoint(Mixed, 2.5, 0., River->GetWaterBody());
+	CheckPoint(Mixed, 2.5, .85, Ocean->GetWaterBody());
+	std::cout << std::format("Water Zone heights within {:.3f} mm, initial fine/coarse triangles {}/{}, automatic mixed draws {}/{}\n",
+		MaxHeightError * 1000, Counts[0], Counts[1], MixedDraws[0], MixedDraws[1]);
+	FWaterBoundary CrowdedBoundary;
+	for (uint32 I = 0; I < 140; ++I)
+	{
+		const double Angle = double(I) / 140. * 6.283185307179586;
+		CrowdedBoundary.Vertices.emplace_back(.7 * std::cos(Angle), .7 * std::sin(Angle));
+	}
+	ASSERT_TRUE(Lake->GetWaterBody()->SetBoundary(std::move(CrowdedBoundary)));
+	World->Tick({});
+	EXPECT_FALSE(Zone->GetDiagnostic().empty());
+	EXPECT_EQ(Zone->GetTileSectionCount(), 0u);
+	EXPECT_TRUE(Water->QueryWater(FVector3(Center, 0), Time));
+	ASSERT_TRUE(Level->DestroyActor(Actor));
+	EXPECT_TRUE(Water->QueryWater(FVector3(Center, 0), Time));
+}

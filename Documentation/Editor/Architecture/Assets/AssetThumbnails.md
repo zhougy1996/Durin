@@ -303,7 +303,7 @@ contains no concrete asset casts, readiness rules, framing rules, or feature dia
 
 TextureCube samples its retained allocation into a linear HDR image using the
 wide 100-degree perspective, then runs the standard display transform and FXAA. The water preview regression captures
-DefaultWater on the ordinary sphere over an opaque studio clear and compares
+`WaterZoneSurface` on the ordinary sphere over an opaque studio clear and compares
 its center and corners against a capture without the sphere. The regular
 material thumbnail continues to request a transparent clear. Choosing a
 different default backdrop for water is a separate editor decision.

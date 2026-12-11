@@ -3,5 +3,5 @@
   "LinkType": "Shared",
   "PCH": "SharedPCH_DObject",
   "PublicDependencies": ["Engine"],
-  "ReflectHeaders": ["Public/MaterialExpressionGerstnerWaves.h", "Public/WaterSurfaceTypes.h", "Public/WaterWaves.h", "Public/WaterSurfaceComponent.h", "Public/WaterSurfaceActor.h"]
+  "ReflectHeaders": ["Public/MaterialExpressionGerstnerWaves.h", "Public/WaterWaveTypes.h", "Public/WaterWaves.h", "Public/WaterBodyComponent.h", "Public/WaterBodyActor.h", "Public/WaterSubsystem.h", "Public/WaterZone.h"]
 }

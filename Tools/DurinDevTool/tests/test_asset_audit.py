@@ -216,7 +216,7 @@ def test_selected_asset_command_grammar_is_frozen() -> None:
 
 @pytest.mark.parametrize("command,selection", [
     ("resave", ["/Game/Example"]),
-    ("resave", ["/Plugins/Water/Materials/DefaultWater", "--plugin-content", "Water"]),
+    ("resave", ["/Plugins/Water/Materials/WaterZoneSurface", "--plugin-content", "Water"]),
     ("material-template", ["/Game/Materials/Example"]),
     ("material-functions", []),
 ])

@@ -339,7 +339,7 @@ namespace
 } // namespace
 
 #if DURIN_THUMBNAIL_WATER_TESTS
-TEST_F(FThumbnailVulkanTests, DefaultWaterCaptureCompletesOnPreviewSphere)
+TEST_F(FThumbnailVulkanTests, WaterZoneSurfaceCaptureCompletesOnPreviewSphere)
 {
 	using namespace Durin;
 	const auto RegisteredMounts = FMountPaths::GetRegisteredMountPoints();
@@ -354,7 +354,7 @@ TEST_F(FThumbnailVulkanTests, DefaultWaterCaptureCompletesOnPreviewSphere)
 	ASSERT_NE(FModuleManager::Get().LoadModule("Water"), nullptr);
 	ASSERT_TRUE(RefreshAssetRegistry());
 	FPackagePath MaterialPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/Plugins/Water/Materials/DefaultWater", MaterialPath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/Plugins/Water/Materials/WaterZoneSurface", MaterialPath));
 	const auto Catalog = FindPackageExact(MaterialPath);
 	ASSERT_TRUE(Catalog);
 	ASSERT_EQ(Catalog->TopLevelAssets.size(), 1u);
@@ -367,7 +367,7 @@ TEST_F(FThumbnailVulkanTests, DefaultWaterCaptureCompletesOnPreviewSphere)
 	Tests::FThumbnailTestUIBackend Backend;
 	Tests::FScopedActiveUIBackend BackendScope(Backend);
 	FAssetThumbnailPool Pool(Manager, {.MaximumResourceWaitFrames = 0},
-		{.CacheRoot = Testing::GetTestWorkDirectory() / "DefaultWaterThumbnail"});
+		{.CacheRoot = Testing::GetTestWorkDirectory() / "WaterZoneSurfaceThumbnail"});
 	ASSERT_TRUE(WaitForResourcePublication([&] {
 		ProcessAsyncLoading();
 		FAssetCompilingManager::Get().ProcessAsyncTasks();

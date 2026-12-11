@@ -29,6 +29,11 @@
 #include "Rendering/LightSceneProxy.h"
 #include "Rendering/SplineMeshSceneProxy.h"
 #include "Rendering/VolumetricCloudSceneProxy.h"
+#if DURIN_WORLD_WATER_TESTS
+#include "Math/Operations.h"
+#include "WaterBodyActor.h"
+#include "WaterSubsystem.h"
+#endif
 
 namespace Durin
 {
@@ -938,6 +943,104 @@ TEST(FWorldTests, MapChangeCompletionExceptionsDoNotEscapeOrRedeliver)
 	auto* Retired = Host.Get(); Host.Reset(); MarkObjectHierarchyAsGarbage(Retired); CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
+#if DURIN_WORLD_WATER_TESTS
+TEST(FWaterBodyWorldTests, QueriesOceanLakeAndRiverWithoutRendering)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	FModuleManager::Get().LoadModuleChecked("Water");
+	TStrongObjectPtr<DWorld> World(NewObject<DWorld>());
+	const std::shared_ptr<void> Cleanup(nullptr, [&](void*) { World->CleanupWorld(); });
+	World->InitializeSubsystems();
+	auto* Water = World->GetSubsystem<DWaterSubsystem>();
+	ASSERT_NE(Water, nullptr);
+	auto* Level = NewObject<DLevel>(World.Get());
+	ASSERT_TRUE(World->SetRootLevel(Level));
+	ASSERT_FALSE(World->GetRenderScene());
+
+	auto* Ocean = Level->SpawnActor<AOceanActor>();
+	auto* Lake = Level->SpawnActor<ALakeActor>("LakeB");
+	auto* River = Level->SpawnActor<ARiverActor>();
+	ASSERT_TRUE(Ocean && Lake && River);
+	ASSERT_TRUE(Ocean->SetActorLocation({0, 0, 2}));
+	const FWaterBoundary Island{.Vertices = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}};
+	ASSERT_TRUE(Ocean->GetWaterBody()->SetCoverage({10000, 10000}, {Island}));
+	EXPECT_FALSE(Water->QueryWater({0, 0, 50}, .75));
+	EXPECT_FALSE(Water->QueryWater({1, 0, 50}, .75));
+	EXPECT_FALSE(Water->QueryWater({6000, 0, 50}, .75));
+	const auto OpenWater = Water->QueryWater({1000, 0, 50}, .75);
+	ASSERT_TRUE(OpenWater);
+	EXPECT_EQ(OpenWater->Body, Ocean->GetWaterBody());
+	EXPECT_DOUBLE_EQ(OpenWater->SurfacePosition.z, 2);
+
+	ASSERT_TRUE(Lake->SetActorLocation({20, 0, 4}));
+	const FWaterBoundary LakeBoundary{.Vertices = {{-3, -3}, {3, -3}, {3, 3}, {-3, 3}}};
+	ASSERT_TRUE(Lake->GetWaterBody()->SetBoundary(LakeBoundary));
+	Lake->GetWaterBody()->SetPriority(1);
+	const auto LakeSample = Water->QueryWater({20, 0, -50}, .75);
+	ASSERT_TRUE(LakeSample);
+	EXPECT_EQ(LakeSample->Body, Lake->GetWaterBody());
+	EXPECT_DOUBLE_EQ(LakeSample->BasePosition.z, 4);
+	EXPECT_EQ(LakeSample->FlowVelocity, FVector3(0));
+	auto* EarlierLake = Level->SpawnActor<ALakeActor>("LakeA");
+	ASSERT_NE(EarlierLake, nullptr);
+	ASSERT_TRUE(EarlierLake->SetActorLocation({20, 0, 4}));
+	ASSERT_TRUE(EarlierLake->GetWaterBody()->SetBoundary(LakeBoundary));
+	EarlierLake->GetWaterBody()->SetPriority(1);
+	const auto Tie = Water->QueryWater({20, 0, 0}, .75);
+	ASSERT_TRUE(Tie);
+	EXPECT_EQ(Tie->Body, EarlierLake->GetWaterBody());
+	ASSERT_TRUE(Level->DestroyActor(EarlierLake));
+
+	ASSERT_TRUE(River->GetWaterBody()->SetPoints({
+		{.Position = {12, 0, 6}, .Width = 2, .Speed = 1}, {.Position = {22, 0, 4}, .Width = 4, .Speed = 3}}));
+	River->GetWaterBody()->SetPriority(2);
+	const auto RiverSample = Water->QueryWater({20, 0, 100}, .75);
+	ASSERT_TRUE(RiverSample);
+	EXPECT_EQ(RiverSample->Body, River->GetWaterBody());
+	EXPECT_NEAR(RiverSample->SurfacePosition.z, 4.4, 1.e-9);
+	EXPECT_NEAR(Math::Length(RiverSample->FlowVelocity), 2.6, 1.e-9);
+	EXPECT_LT(RiverSample->FlowVelocity.z, 0);
+	EXPECT_GT(RiverSample->SurfaceNormal.x, 0);
+	EXPECT_FALSE(River->GetWaterBody()->QueryWater({20, 2, 0}, .75));
+	EXPECT_FALSE(River->GetWaterBody()->QueryWater({23, 0, 0}, .75));
+	EXPECT_FALSE(River->GetWaterBody()->SetPoints({{.Position = {0, 0, 0}}, {.Position = {0, 0, 2}}}));
+	const auto Preserved = River->GetWaterBody()->QueryWater({20, 0, 0}, .75);
+	ASSERT_TRUE(Preserved);
+	EXPECT_EQ(Preserved->SurfacePosition, RiverSample->SurfacePosition);
+	ASSERT_TRUE(River->GetWaterBody()->SetPoints({
+		{.Position = {12, 0, 8}, .Width = 6, .Speed = 4}, {.Position = {22, 0, 6}, .Width = 6, .Speed = 4}}));
+	const auto Widened = Water->QueryWater({20, 2, 0}, .75);
+	ASSERT_TRUE(Widened);
+	EXPECT_EQ(Widened->Body, River->GetWaterBody());
+	EXPECT_NEAR(Widened->SurfacePosition.z, 6.4, 1.e-9);
+	EXPECT_NEAR(Math::Length(Widened->FlowVelocity), 4., 1.e-9);
+	const auto Edges = River->GetWaterBody()->GetCoverageEdges();
+	EXPECT_TRUE(std::ranges::any_of(Edges, [](const auto& Edge) {
+		return Edge.first.y == 3 && Edge.second.y == 3;
+	}));
+	ASSERT_TRUE(Level->DestroyActor(River));
+	const auto AfterRemoval = Water->QueryWater({20, 0, 100}, .75);
+	ASSERT_TRUE(AfterRemoval);
+	EXPECT_EQ(AfterRemoval->Body, Lake->GetWaterBody());
+
+	auto* Waves = NewObject<DWaterWaves>();
+	Ocean->GetWaterBody()->SetWaveAsset(Waves);
+	const auto Animated = Water->QueryWater({1000, 0, 50}, .75);
+	ASSERT_TRUE(Animated);
+	EXPECT_NE(Animated->SurfacePosition.z, Animated->BasePosition.z);
+	FTransform OceanTransform;
+	OceanTransform.Translation = {200, -50, 2};
+	OceanTransform.Rotation = FQuat(std::cos(.4), 0, 0, std::sin(.4));
+	ASSERT_TRUE(Ocean->SetActorTransform(OceanTransform));
+	const auto Moved = Water->QueryWater({1000, 0, -50}, .75);
+	ASSERT_TRUE(Moved);
+	EXPECT_EQ(Moved->SurfacePosition, Animated->SurfacePosition);
+	EXPECT_EQ(Moved->SurfaceNormal, Animated->SurfaceNormal);
+	EXPECT_FALSE(Water->QueryWater({1000, 0, 0}, std::numeric_limits<double>::infinity()));
+}
+#endif
+
 TEST(FWorldTests, TravelBetweenCheckedInSingleLevelWorldMaps)
 {
 	using namespace Durin;
@@ -949,20 +1052,12 @@ TEST(FWorldTests, TravelBetweenCheckedInSingleLevelWorldMaps)
 	Testing::FScopedMountRegistryFixture Mounts;
 	Testing::RegisterMountPointForTests("/Game/", FPaths::RootDir() + "Sandbox/Content/", true, false);
 	Testing::RegisterMountPointForTests("/Engine/", FPaths::EngineContentDir(), true, false);
-#if DURIN_WORLD_WATER_TESTS
-	Testing::RegisterMountPointForTests("/Plugins/Water/", FPaths::EngineDir() + "Plugins/Water/Content/", true, false);
-	FModuleManager::Get().LoadModuleChecked("Water");
-#endif
 	ASSERT_TRUE(RefreshAssetRegistry());
 
 	FPreviewLifecycleRenderer Renderer;
 	TStrongObjectPtr<DEngine> Host(NewObject<DEngine>());
 	FMapChangeTestAccess::SetRenderer(*Host, Renderer);
-	const char* Itinerary[] = {"NewLevel",
-#if DURIN_WORLD_WATER_TESTS
-		"SingleLayerWaterDemo",
-#endif
-		"GrayboxStage15", "NewLevel"};
+	const char* Itinerary[] = {"NewLevel", "GrayboxStage15", "NewLevel"};
 	for (const char* Name : Itinerary)
 	{
 		FPackagePath Package;

@@ -2,8 +2,9 @@
 
 | Asset | Role |
 | --- | --- |
-| `Waves/DefaultWaterWaves.dasset` | Shared 16-wave preset assigned to new water surfaces |
-| `Materials/GerstnerWaves.dasset` | Material function for displacement and analytic normals |
-| `Materials/DefaultWater.dasset` | Single Layer Water surface material |
+| `Materials/WaterZoneGerstner.dasset` | Material function that evaluates Water Zone wave lanes and produces vertex displacement and surface normals |
+| `Materials/WaterZoneSurface.dasset` | Default Single Layer Water material used by the zone |
+| `Waves/CoastalSwell.dasset` | Directional Gerstner swell for the demo ocean |
+| `Waves/LakeRipples.dasset` | Lower-amplitude Gerstner spectrum for the demo lake |
 
-See the [runtime contract](../../../../Documentation/Runtime/World/WaterSurfaces.md) and [source asset regeneration commands](../../../Tests/Fixtures/WaterSurface/README.md#regenerate-source-assets).
+See the [water body contract](../../../../Documentation/Runtime/World/WaterSurfaces.md).

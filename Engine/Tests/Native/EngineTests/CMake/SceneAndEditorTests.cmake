@@ -229,12 +229,6 @@ durin_add_native_test(MaterialSceneTexturesVulkanTests
 )
 
 if(WIN32)
-	set(_water_plugin_test_libraries)
-	set(_water_plugin_test_definitions DURIN_WATER_PLUGIN_TESTS=0)
-	if(TARGET Water)
-		list(APPEND _water_plugin_test_libraries Water)
-		set(_water_plugin_test_definitions DURIN_WATER_PLUGIN_TESTS=1)
-	endif()
 	durin_add_native_test(WaterSurfaceRenderingVulkanTests
 		KIND integration
 		DOMAINS water renderer
@@ -243,22 +237,56 @@ if(WIN32)
 		STACKS renderer
 		ENVIRONMENTS authored-shaders
 		TIMEOUT 900
-		SOURCES Private/WaterSurfaceRenderingVulkanTests.cpp Private/WaterSurfaceComponentVulkanTests.cpp
-		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI VulkanRHITestSupport Vulkan::Vulkan ${_water_plugin_test_libraries}
-		COMPILE_DEFINITIONS ${_water_plugin_test_definitions}
-		INCLUDE_DIRECTORIES
-			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
-			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
+		SOURCES Private/WaterSurfaceRenderingVulkanTests.cpp
+		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI VulkanRHITestSupport Vulkan::Vulkan
+		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 		HEAVY_RUNTIME_RATIONALE "Compares finite Gerstner WPO with CPU geometry and exercises Lit rendering and hit proxies."
 	)
-	unset(_water_plugin_test_libraries)
-	unset(_water_plugin_test_definitions)
+	if(TARGET Water)
+		durin_add_native_test(WaterZoneVulkanTests
+			KIND integration
+			DOMAINS water renderer
+			MODULES water engine renderer vulkan-rhi
+			BACKENDS vulkan
+			STACKS renderer
+			ENVIRONMENTS authored-shaders
+			REQUIRES editor
+			REQUIREMENT_RATIONALE "Qualifies the authored Single Layer Water material before the demo Cook gate."
+			TIMEOUT 900
+			SOURCES Private/WaterZoneVulkanTests.cpp
+			LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI VulkanRHITestSupport Vulkan::Vulkan Water
+			INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
+			RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
+			HEAVY_RUNTIME_RATIONALE "Samples CPU and Vulkan water height, mixed detail edges, and coverage ownership."
+		)
+	else()
+		durin_exclude_native_test_sources(RATIONALE "Water Zone requires the Water plugin."
+			SOURCES Private/WaterZoneVulkanTests.cpp)
+	endif()
 else()
 	durin_exclude_native_test_sources(
 		RATIONALE "The Water proof currently qualifies Win64 precompiled material and Shader resources only."
-		SOURCES Private/WaterSurfaceRenderingVulkanTests.cpp Private/WaterSurfaceComponentVulkanTests.cpp
+		SOURCES Private/WaterSurfaceRenderingVulkanTests.cpp Private/WaterZoneVulkanTests.cpp
 	)
+endif()
+
+if(WIN32 AND NOT DURIN_WITH_EDITOR AND TARGET Water)
+	durin_add_native_test(CookedWaterBodiesDemoVulkanTests
+		KIND qualification
+		DOMAINS water renderer material-cook
+		MODULES water engine renderer vulkan-rhi
+		BACKENDS vulkan
+		STACKS renderer
+		SOURCES Private/CookedWaterBodiesDemoVulkanTests.cpp
+		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI VulkanRHITestSupport Vulkan::Vulkan Water
+		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
+		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
+		HEAVY_RUNTIME_RATIONALE "Loads a Sandbox Cook in the Game runtime and compares rendered water against world gameplay samples."
+	)
+else()
+	durin_exclude_native_test_sources(RATIONALE "Requires a Win64 Game build of the Water plugin."
+		SOURCES Private/CookedWaterBodiesDemoVulkanTests.cpp)
 endif()
 
 durin_add_native_test(StaticMeshRenderPreparationVulkanTests

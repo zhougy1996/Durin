@@ -53,29 +53,6 @@ TEST(FLaunchStartupCharacterizationTests, EmptyDefaultLevelShowsWorkspaceAndExit
 	EXPECT_EQ(RunLaunchChild({"--project=" + Project.generic_string(), "--exit-after-ticks=2"}), 0u);
 }
 
-TEST(FLaunchStartupCharacterizationTests, DisabledWaterDemoKeepsWorkspaceAvailable)
-{
-	const auto Root = Durin::Testing::GetTestWorkDirectory() / "DisabledWaterDemo";
-	const auto Content = Root / "Content" / "Levels";
-	std::filesystem::create_directories(Content);
-	std::filesystem::create_directories(Root / "Configs");
-	const auto Source = std::filesystem::path(DURIN_LAUNCH_TEST_PROJECT).parent_path()
-		/ "Content" / "Levels" / "SingleLayerWaterDemo.dasset";
-	ASSERT_TRUE(std::filesystem::copy_file(Source, Content / Source.filename()));
-	const auto Project = Root / "DisabledWaterDemo.dproject";
-	{ std::ofstream File(Project); File << R"({"ProjectName":"DisabledWaterDemo","BaseModules":[]})"; }
-	{ std::ofstream File(Root / "Configs" / "Plugins.json"); File << R"({"Plugins":{"Water":false}})"; }
-	for (const auto Map : {"", "/Game/Levels/SingleLayerWaterDemo"})
-	{
-		SCOPED_TRACE(Map);
-		{
-			std::ofstream File(Root / "Configs" / "Project.yaml");
-			File << "Editor:\n  StartupMap: '" << Map << "'\n";
-		}
-		EXPECT_EQ(RunLaunchChild({"--project=" + Project.generic_string(), "--exit-after-ticks=2"}), 0);
-	}
-}
-
 TEST(FLaunchStartupCharacterizationTests, UnavailablePluginKeepsEditorAvailable)
 {
     for (const bool Required : {false, true})

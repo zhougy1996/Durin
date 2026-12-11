@@ -395,15 +395,15 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	const auto Content = Root / "Content";
 	std::filesystem::create_directories(Content / "Materials");
 	const auto WaterMaterials = std::filesystem::path(FPaths::EngineDir()) / "Plugins/Water/Content/Materials";
-	std::filesystem::copy_file(WaterMaterials / "DefaultWater.dasset", Content / "Materials/DefaultWater.dasset");
+	std::filesystem::copy_file(WaterMaterials / "WaterZoneSurface.dasset", Content / "Materials/WaterZoneSurface.dasset");
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/Plugins/Water/", .Owner = EMountOwner::Extension,
 		.Root = Content, .bAutoScan = true, .bContentWritable = true}};
 	Testing::FScopedMountRegistryFixture Registry(Mounts);
 	ASSERT_TRUE(Registry.IsValid()) << Registry.GetError();
 	FPackagePath FunctionPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/Plugins/Water/Materials/GerstnerWaves", FunctionPath));
-	const auto WaterFunctionFile = Content / "Materials/GerstnerWaves.dasset";
-	const auto CurrentBytes = FFileHelper::LoadFileToArray(WaterMaterials / "GerstnerWaves.dasset");
+	ASSERT_TRUE(FPackagePath::TryCreate("/Plugins/Water/Materials/WaterZoneGerstner", FunctionPath));
+	const auto WaterFunctionFile = Content / "Materials/WaterZoneGerstner.dasset";
+	const auto CurrentBytes = FFileHelper::LoadFileToArray(WaterMaterials / "WaterZoneGerstner.dasset");
 	ASSERT_TRUE(CurrentBytes);
 	ObjectPackage::FLinkerTables WrongOwner;
 	ASSERT_TRUE(ObjectPackage::ReadPackage(*CurrentBytes, {}, FunctionPath, WrongOwner));
@@ -428,10 +428,10 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	ASSERT_TRUE(FModuleManager::Get().LoadModule("Water"));
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	FPackagePath MaterialPath;
-	ASSERT_TRUE(FPackagePath::TryCreate("/Plugins/Water/Materials/DefaultWater", MaterialPath));
+	ASSERT_TRUE(FPackagePath::TryCreate("/Plugins/Water/Materials/WaterZoneSurface", MaterialPath));
 	const auto CheckStoredCollection = [&](std::string_view ReferenceOwner) {
 		constexpr std::string_view Owner = "Durin::DMaterialFunctionEditorOnlyData";
-		const auto Bytes = FFileHelper::LoadFileToArray(Content / "Materials/GerstnerWaves.dasset");
+		const auto Bytes = FFileHelper::LoadFileToArray(Content / "Materials/WaterZoneGerstner.dasset");
 		ASSERT_TRUE(Bytes);
 		ObjectPackage::FLinkerTables Tables;
 		ASSERT_TRUE(ObjectPackage::ReadPackage(*Bytes, {}, FunctionPath, Tables));
@@ -464,7 +464,7 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	EXPECT_TRUE(Error->ToString().contains("requires DMaterialFunctionInterface::EditorOnlyData")) << Error->ToString();
 	EXPECT_EQ(FindResidentPackage(FunctionPath), nullptr);
 
-	std::filesystem::copy_file(WaterMaterials / "GerstnerWaves.dasset", Content / "Materials/GerstnerWaves.dasset",
+	std::filesystem::copy_file(WaterMaterials / "WaterZoneGerstner.dasset", Content / "Materials/WaterZoneGerstner.dasset",
 		std::filesystem::copy_options::overwrite_existing);
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	ASSERT_NO_FATAL_FAILURE(CheckStoredCollection("Durin::DMaterialFunctionInterface"));
@@ -510,19 +510,21 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	};
 	const auto InputBindings = CaptureInputs(*Calls.front());
 	const auto Expected = Testing::CaptureMaterialTestIdentity(*Material);
-	const auto CheckRefraction = [](const DMaterial& Mat) {
-		const auto* Link = Mat.GetExpressionInputForProperty(EMaterialProperty::MP_Refraction);
-		ASSERT_TRUE(Link);
-		const auto* Blend = Cast<DMaterialExpressionLerp>(Link->Expression.Get());
-		ASSERT_TRUE(Blend);
-		EXPECT_EQ(Blend->ConstA, 1.15f);
-		EXPECT_EQ(Blend->ConstB, 1.02f);
-		EXPECT_EQ(Blend->ConstAlpha, .5f);
-		EXPECT_TRUE(Blend->Alpha.IsConnected());
+	const auto CheckWaterRoots = [&](const DMaterial& Mat) {
+		const auto Roots = Mat.CaptureRootInputs();
+		const auto& Refraction = Roots.Get(EMaterialProperty::MP_Refraction);
+		EXPECT_TRUE(Refraction.UseConstant);
+		EXPECT_EQ(Refraction.Constant, std::vector{1.035f});
+		const auto* Displacement = Mat.GetExpressionInputForProperty(EMaterialProperty::MP_WorldPositionOffset);
+		const auto* Normal = Mat.GetExpressionInputForProperty(EMaterialProperty::MP_Normal);
+		ASSERT_TRUE(Displacement && Normal);
+		EXPECT_EQ(Displacement->Expression.Get(), Calls.front());
+		EXPECT_EQ(Normal->Expression.Get(), Calls.front());
+		ASSERT_EQ(Signature.Outputs.size(), 2u);
+		EXPECT_EQ(Displacement->GetOutputId(), Signature.Outputs[0].Id);
+		EXPECT_EQ(Normal->GetOutputId(), Signature.Outputs[1].Id);
 	};
-	ASSERT_NO_FATAL_FAILURE(CheckRefraction(*Material));
-	const auto Divisions = CaptureOperands<DMaterialExpressionDivide>(Material->GetExpressionCollection());
-	ASSERT_FALSE(Divisions.empty());
+	ASSERT_NO_FATAL_FAILURE(CheckWaterRoots(*Material));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
 	ASSERT_NO_FATAL_FAILURE(CheckStoredCollection("Durin::DMaterialFunctionInterface"));
@@ -539,8 +541,7 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	EXPECT_EQ(Function->GetFunctionSignature(), Signature);
 	EXPECT_EQ(Function->GetFunctionPresentation(), Presentation);
 	EXPECT_EQ(CaptureNodes(*Material), CallerNodes);
-	EXPECT_EQ(CaptureOperands<DMaterialExpressionDivide>(Material->GetExpressionCollection()), Divisions);
-	ASSERT_NO_FATAL_FAILURE(CheckRefraction(*Material));
+	ASSERT_NO_FATAL_FAILURE(CheckWaterRoots(*Material));
 	EXPECT_EQ(Calls.front()->FunctionOutputs, OutputBindings);
 	EXPECT_EQ(CaptureInputs(*Calls.front()), InputBindings);
 	EXPECT_EQ(Testing::CaptureMaterialTestIdentity(*Material), Expected);

@@ -3,7 +3,8 @@
 #include "CoreMinimal.h"
 #include "Delegates/Delegate.h"
 #include "DObject/Object.h"
-#include "WaterSurfaceTypes.h"
+#include "WaterAPI.h"
+#include "WaterWaveTypes.h"
 #include "WaterWaves.gen.h"
 
 namespace Durin
@@ -47,7 +48,7 @@ namespace Durin
 		std::vector<FWaterWave> Waves;
 	};
 
-	DCLASS(DisplayName = "Water Waves")
+	DCLASS(ScriptType, DisplayName = "Water Waves")
 	class DWaterWaves final : public DObject
 	{
 		GENERATED_BODY()

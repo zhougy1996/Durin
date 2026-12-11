@@ -217,7 +217,7 @@ LUTs, aerial perspective and UE-style general scene capture are outside this pla
 
 - [x] Migrate all registered view and content consumers. Check preview scenes,
   TextureCube thumbnails and the thumbnail cache contract. Verify that ordinary
-  material thumbnails keep their existing output. Include a `DefaultWater`
+  material thumbnails keep their existing output. Include a `WaterZoneSurface`
   capture over a known opaque background and inspect rendered pixels to verify
   that the sphere differs from the background and stays visible. Track the
   choice of default water thumbnail background independently of the sky migration.

@@ -77,7 +77,7 @@ requires; do not read unrelated topics or scan an entire directory.
 | Image decoding, Radiance HDR, or grayscale16 PNG | [Core image codec](Runtime/Core/ImageCodec.md) |
 | Actor or Component Tick registration, groups, ordering, or mutation | [Tick scheduling](Runtime/World/TickScheduling.md) |
 | Gameplay delay, looping callbacks, next-frame scheduling, or World time scale | [World timers](Runtime/World/WorldTimers.md) |
-| Enable finite water surfaces, edit waves, or query water height and normal | [Water surfaces](Runtime/World/WaterSurfaces.md) |
+| Author ocean, lake, or river bodies or query water height, normal, and flow | [Water bodies](Runtime/World/WaterSurfaces.md) |
 | Generic Tickable registration, World/Engine dispatch, or Tick callback lifetime | [Tickable objects](Runtime/Engine/TickableObjects.md) |
 | Common subsystem lifecycle, Engine services, or scope selection | [Subsystems](Runtime/Engine/Subsystems.md) |
 | Editor subsystem services, Actor/Component structural editing, or notification lifetime | [Editor subsystems](Editor/Architecture/Framework/EditorSubsystems.md) |

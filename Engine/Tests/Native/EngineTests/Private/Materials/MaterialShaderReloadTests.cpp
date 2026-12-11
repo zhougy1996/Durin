@@ -18,7 +18,7 @@
 #include "Shader/ShaderCompilerCore.h"
 #include "Shader/IShaderBuildModule.h"
 
-TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsDefaultWater)
+TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 {
 #if DURIN_MATERIAL_WATER_TESTS
 	using namespace Durin;
@@ -47,7 +47,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsDefaultWater)
 		return LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(Package));
 	};
 	auto* Surface = Load("/Engine/Materials/DefaultMaterial");
-	auto* Water = Load("/Plugins/Water/Materials/DefaultWater");
+	auto* Water = Load("/Plugins/Water/Materials/WaterZoneSurface");
 	ASSERT_TRUE(Surface && Water);
 	for (auto* Material : {Surface, Water})
 	{
@@ -539,6 +539,6 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsDefaultWater)
 		EXPECT_FALSE(MaterialReload::IsSourcePathIndexedForTests(SharedPath));
 	}
 #else
-	GTEST_SKIP() << "The DefaultWater asset requires the Water plugin.";
+	GTEST_SKIP() << "The WaterZoneSurface asset requires the Water plugin.";
 #endif
 }

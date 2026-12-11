@@ -61,7 +61,7 @@ writes for that mount in the current process. Omit `--all` and use a project
 with the plugin enabled and built.
 
 ```powershell
-.\DevTool.bat asset resave /Plugins/Water/Materials/DefaultWater --plugin-content Water --project Sandbox/Sandbox.dproject --dry-run
+.\DevTool.bat asset resave /Plugins/Water/Materials/WaterZoneSurface --plugin-content Water --project Sandbox/Sandbox.dproject --dry-run
 ```
 
 The `asset material-functions` command validates the shipped reusable

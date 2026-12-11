@@ -1,0 +1,251 @@
+#include "WaterZoneMesh.h"
+
+#include "Math/Operations.h"
+#include "WaterBodyComponent.h"
+
+namespace Durin
+{
+	namespace
+	{
+		constexpr uint32 MaxCoverageEdges = 128;
+		constexpr uint32 MaxTriangles = 600000;
+		constexpr double Tau = 6.2831853071795864769;
+		constexpr double ClipEpsilon = 1.e-10;
+		using FPolygon = std::vector<FVector2>;
+
+		struct FCoverageLine
+		{
+			FVector2 Origin;
+			FVector2 Normal;
+		};
+
+		struct FZoneBody
+		{
+			const DWaterBodyComponent* Body;
+			FWaterWaveLanes Primitive{}, Instance{};
+			float Steepness = 0;
+			double WaveHeight = 0;
+			double ElevationOrigin = 0;
+		};
+
+		struct FTileLOD
+		{
+			std::vector<FVector3f> Positions, Normals;
+			std::vector<FVector4f> Tangents;
+			std::array<std::vector<FVector2f>, MaxStaticMeshUVChannels> UVs;
+			std::vector<uint32> Indices;
+			FBox Bounds;
+		};
+
+		auto FillWaves(FZoneBody& Body, const FWaterWaveSpectrum& Spectrum, FVector2 Center) -> void
+		{
+			Body.Steepness = Spectrum.Steepness;
+			for (uint32 I = 0; I < Spectrum.Waves.size(); ++I)
+			{
+				const auto& Wave = Spectrum.Waves[I];
+				const FVector2 Direction(std::cos(double(Wave.Angle)), std::sin(double(Wave.Angle)));
+				const auto Phase = float(std::remainder(Wave.Wavenumber * Math::Dot(Direction, Center), Tau));
+				auto& Data = I < PrimitiveWaterWaves ? Body.Primitive : Body.Instance;
+				const auto Slot = (I % PrimitiveWaterWaves) * WaterWaveDataStride;
+				Data[Slot] = Wave.Angle;
+				Data[Slot + 1] = Wave.Amplitude;
+				Data[Slot + 2] = Wave.Wavenumber;
+				Data[Slot + 3] = Phase;
+				Body.WaveHeight += std::abs(Wave.Amplitude);
+			}
+		}
+
+		auto PartitionTriangle(FPolygon Triangle, std::span<const FCoverageLine> Lines) -> std::vector<FPolygon>
+		{
+			std::vector<FPolygon> Pieces;
+			Pieces.push_back(std::move(Triangle));
+			for (const auto& Line : Lines)
+			{
+				const size_t Count = Pieces.size();
+				for (size_t Piece = 0; Piece < Count; ++Piece)
+				{
+					const auto& Current = Pieces[Piece];
+					auto SignedDistance = [&](FVector2 P) { return Math::Dot(P - Line.Origin, Line.Normal); };
+					const auto Distances = Current | std::views::transform(SignedDistance);
+					const auto Limits = std::ranges::minmax(Distances);
+					if (Limits.min >= -ClipEpsilon || Limits.max <= ClipEpsilon) continue;
+					FPolygon Positive, Negative;
+					for (size_t I = 0; I < Current.size(); ++I)
+					{
+						const auto A = Current[I], B = Current[(I + 1) % Current.size()];
+						const double DA = SignedDistance(A), DB = SignedDistance(B);
+						if (DA >= -ClipEpsilon) Positive.push_back(A);
+						if (DA <= ClipEpsilon) Negative.push_back(A);
+						if (std::min(DA, DB) < -ClipEpsilon && std::max(DA, DB) > ClipEpsilon)
+						{
+							const auto Crossing = A + (B - A) * (DA / (DA - DB));
+							Positive.push_back(Crossing);
+							Negative.push_back(Crossing);
+						}
+					}
+					Pieces[Piece] = std::move(Positive);
+					Pieces.push_back(std::move(Negative));
+				}
+			}
+			return Pieces;
+		}
+
+		auto AppendPolygon(FTileLOD& Mesh, const FPolygon& Polygon, const FWaterBodySample& Sample,
+			const FZoneBody& Body, FVector2 Center, FVector2 TileOrigin) -> void
+		{
+			const auto N = Sample.BaseNormal;
+			const FVector4f Tangent(Math::Normalize(FVector3(1, 0, -N.x / N.z)), 1);
+			const auto Start = uint32(Mesh.Positions.size());
+			for (const auto XY : Polygon)
+			{
+				const auto Delta = XY + Center - FVector2(Sample.BasePosition);
+				const double Z = Sample.BasePosition.z - (N.x * Delta.x + N.y * Delta.y) / N.z;
+				const FVector3 P(XY - TileOrigin, Z - Body.ElevationOrigin);
+				Mesh.Positions.emplace_back(P);
+				Mesh.Normals.emplace_back(N);
+				Mesh.Tangents.push_back(Tangent);
+				Mesh.UVs[0].emplace_back(XY);
+				Mesh.UVs[1].emplace_back(Body.Steepness, 0.f);
+				Mesh.Bounds.AddPoint(P - FVector3(0, 0, Body.WaveHeight));
+				Mesh.Bounds.AddPoint(P + FVector3(0, 0, Body.WaveHeight));
+			}
+			for (uint32 I = 1; I + 1 < Polygon.size(); ++I)
+				Mesh.Indices.insert(Mesh.Indices.end(), {Start, Start + I, Start + I + 1});
+		}
+
+		auto FinishTile(std::array<FTileLOD, 2> Meshes) -> std::unique_ptr<FStaticMeshRenderData>
+		{
+			auto Data = std::make_unique<FStaticMeshRenderData>();
+			Data->MaterialSlots.push_back({"Water", 0});
+			Data->LODResources.resize(2);
+			Data->LODVertexFactories.resize(2);
+			for (uint32 I = 0; I < Meshes.size(); ++I)
+			{
+				auto& Mesh = Meshes[I];
+				auto& LOD = Data->LODResources[I];
+				const uint32 Count = uint32(Mesh.Positions.size()), IndexCount = uint32(Mesh.Indices.size());
+				LOD.ScreenSize = I == 0 ? .25f : 0.f;
+				LOD.VertexBuffers.PositionVertexBuffer.Init(std::move(Mesh.Positions));
+				LOD.VertexBuffers.StaticMeshVertexBuffer.TangentsVertexBuffer.Init(std::move(Mesh.Normals), std::move(Mesh.Tangents));
+				LOD.VertexBuffers.StaticMeshVertexBuffer.TexCoordVertexBuffer.Init(std::move(Mesh.UVs), Count, 2);
+				LOD.VertexBuffers.ColorVertexBuffer.Init({}, Count);
+				LOD.VertexBuffers.Finalize(LOD.NumTexCoords, LOD.bHasColorVertexData);
+				LOD.IndexBuffer.Init(std::move(Mesh.Indices));
+				LOD.LocalBounds = FBox(Mesh.Bounds.Min - FVector3(.0001), Mesh.Bounds.Max + FVector3(.0001));
+				LOD.Sections.push_back({.Name = "Water", .FirstIndex = 0, .IndexCount = IndexCount,
+					.MinVertexIndex = 0, .MaxVertexIndex = Count - 1, .MaterialSlotIndex = 0, .LocalBounds = LOD.LocalBounds});
+				Data->LocalBounds.AddPoint(LOD.LocalBounds.Min);
+				Data->LocalBounds.AddPoint(LOD.LocalBounds.Max);
+			}
+			return Data;
+		}
+	}
+
+	auto ValidateWaterZoneSettings(const FWaterZoneSettings& S) -> bool
+	{
+		return S.TilesPerAxis >= 1 && S.TilesPerAxis <= 16 && std::isfinite(S.TileSize)
+			&& S.TileSize >= .25 && S.TileSize <= 512 && S.CellsPerTile >= 4 && S.CellsPerTile <= 32
+			&& std::has_single_bit(S.CellsPerTile);
+	}
+
+	auto BuildWaterZoneMesh(const FWaterZoneSettings& S, FVector2 Center,
+		std::span<const DWaterBodyComponent* const> Bodies) -> std::expected<std::vector<FWaterTileData>, std::string>
+	{
+		if (!ValidateWaterZoneSettings(S) || !std::isfinite(Center.x) || !std::isfinite(Center.y))
+			return std::unexpected("Water Zone requires 1–16 tiles per axis, tile size .25–512, and 4–32 power-of-two cells per tile.");
+		std::vector<FWaterTileData> Result;
+		std::vector<FZoneBody> Records;
+		std::vector<FCoverageLine> Lines;
+		const double HalfExtent = S.TileSize * S.TilesPerAxis * .5;
+		for (auto* Body : Bodies)
+		{
+			const auto Spectrum = Body->GetWaveSpectrum();
+			if (!Spectrum) continue;
+			const auto Edges = Body->GetCoverageEdges();
+			if (Edges.empty()) continue;
+			FBox CoverageBounds;
+			for (const auto& [A, B] : Edges)
+			{
+				CoverageBounds.AddPoint(FVector3(A - Center, 0));
+				CoverageBounds.AddPoint(FVector3(B - Center, 0));
+			}
+			if (!CoverageBounds.bIsValid || CoverageBounds.Min.x > HalfExtent || CoverageBounds.Min.y > HalfExtent
+				|| CoverageBounds.Max.x < -HalfExtent || CoverageBounds.Max.y < -HalfExtent) continue;
+			FillWaves(Records.emplace_back(FZoneBody{.Body = Body, .ElevationOrigin = Body->GetWorldTransform().Translation.z}), *Spectrum, Center);
+			for (const auto& [A, B] : Edges)
+			{
+				const FVector2 Delta = B - A;
+				if (Math::Dot(Delta, Delta) <= 1.e-16) continue;
+				const auto Normal = Math::Normalize(FVector2(-Delta.y, Delta.x));
+				const auto Origin = A - Center;
+				if (std::abs(Math::Dot(Normal, Origin)) > HalfExtent * (std::abs(Normal.x) + std::abs(Normal.y))) continue;
+				Lines.push_back({Origin, Normal});
+			}
+		}
+		if (Records.empty()) return Result;
+		if (Lines.size() > MaxCoverageEdges) return std::unexpected("Water Zone coverage exceeds its edge budget.");
+		const int Cells = int(S.CellsPerTile);
+		const double Spacing = S.TileSize / Cells;
+		uint32 TotalTriangles = 0;
+		for (uint32 TileY = 0; TileY < S.TilesPerAxis; ++TileY)
+		for (uint32 TileX = 0; TileX < S.TilesPerAxis; ++TileX)
+		{
+			const FVector2 TileOrigin = S.TileSize * FVector2(TileX, TileY) - FVector2(HalfExtent);
+			const auto Point = [&](int X, int Y) { return Spacing * (FVector2(TileX, TileY) * double(Cells) + FVector2(X, Y)) - FVector2(HalfExtent); };
+			std::vector<std::array<FTileLOD, 2>> Meshes(Records.size());
+			auto Emit = [&](uint32 LOD, FVector2 A, FVector2 B, FVector2 C) {
+				for (const auto& Polygon : PartitionTriangle({A, B, C}, Lines))
+				{
+					FVector2 P(0);
+					for (const auto Vertex : Polygon) P += Vertex;
+					P = Center + P / double(Polygon.size());
+					for (size_t Body = 0; Body < Records.size(); ++Body)
+					{
+						if (const auto Sample = Records[Body].Body->QueryBase(P))
+						{
+							AppendPolygon(Meshes[Body][LOD], Polygon, *Sample, Records[Body], Center, TileOrigin);
+							TotalTriangles += uint32(Polygon.size() - 2);
+							break;
+						}
+					}
+				}
+			};
+			for (int Y = 0; Y < Cells; ++Y)
+			for (int X = 0; X < Cells; ++X)
+			{
+				const auto A = Point(X, Y), B = Point(X + 1, Y), C = Point(X + 1, Y + 1), D = Point(X, Y + 1);
+				Emit(0, A, B, C);
+				Emit(0, A, C, D);
+			}
+			// Use coarse interior edges while retaining the fine lattice on all four tile borders.
+			// The same rule handles corners and mixed LODs without reading neighbor view state.
+			for (int Y = 0; Y < Cells; Y += 2)
+			for (int X = 0; X < Cells; X += 2)
+			{
+				const auto A = Point(X, Y), B = Point(X + 2, Y), C = Point(X + 2, Y + 2), D = Point(X, Y + 2);
+				const auto Middle = Point(X + 1, Y + 1);
+				auto Edge = [&](FVector2 First, FVector2 Last, bool bBoundary) {
+					if (bBoundary)
+					{
+						const auto Midpoint = (First + Last) * .5;
+						Emit(1, Middle, First, Midpoint);
+						Emit(1, Middle, Midpoint, Last);
+					}
+					else Emit(1, Middle, First, Last);
+				};
+				Edge(A, B, Y == 0);
+				Edge(B, C, X + 2 == Cells);
+				Edge(C, D, Y + 2 == Cells);
+				Edge(D, A, X == 0);
+			}
+			if (TotalTriangles > MaxTriangles) return std::unexpected("Water Zone coverage exceeds its triangle budget.");
+			for (size_t Body = 0; Body < Records.size(); ++Body)
+			{
+				if (Meshes[Body][0].Indices.empty() || Meshes[Body][1].Indices.empty()) continue;
+				Result.push_back({FVector3(Center + TileOrigin, Records[Body].ElevationOrigin), FinishTile(std::move(Meshes[Body])),
+					Records[Body].Primitive, Records[Body].Instance});
+			}
+		}
+		return Result;
+	}
+}

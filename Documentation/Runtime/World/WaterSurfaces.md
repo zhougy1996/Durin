@@ -1,40 +1,38 @@
-# Finite Water Surfaces
+# Water Bodies
 
-Summary: The Water plugin renders finite Gerstner surfaces and provides matching CPU height and normal queries.
-Modules: Water, WaterEditor, Engine
+Summary: Define ocean, lake, and river coverage, query the surface in world space, and render the bodies in a shared Water Zone.
+Modules: Water
 
 Last reviewed: 2026-12-11
 
-## Enablement and authoring
+## Authoring
 
-Enable the Water plugin for the project and build its plugin inventory. The supported rendering path is above-water Win64 Vulkan deferred rendering. See the [plugin workflow](../../Workspace/Plugins.md).
+Enable the Water plugin and build its [plugin inventory](../../Workspace/Plugins.md). Place an `AOceanActor`, `ALakeActor`, or `ARiverActor`. Their root components hold editable body data. Transforms support translation, yaw, and positive uniform scale. Coverage, elevation, and river widths follow the transform. Wave lengths, wave amplitudes, and flow speed use world units.
 
-`AWaterSurfaceActor` owns a `DWaterSurfaceComponent`. The component stores extent, elevation, speed and steepness. Use extent for independent XY dimensions. Transforms support translation, rotation and positive uniform scale.
+- An ocean uses a centered rectangular extent and polygon exclusions. Its actor Z sets sea level.
+- A lake uses an implicitly closed polygon. Its actor Z sets the water level.
+- A river uses an open piecewise-linear spline. Each point stores a local 3D position, full width, and downstream speed. Adjacent spans share a bounded miter cross-section. Triangular patches define coverage and interpolate height and flow across the ribbon. Ends have flat caps.
 
-## Reusable Water Waves assets
+Ocean and lake boundaries include their edges. An ocean exclusion also includes its edge. Polygons use an even-odd interior rule and require finite vertices and nonzero signed area. Author the river as an ordered downstream path with a nonzero horizontal span on each segment. Ocean and lake bodies can reference an optional Water Waves asset. Generate a new spectrum through the existing Water Waves asset definition.
 
-New components reference `/Plugins/Water/Waves/DefaultWaterWaves`, a 16-wave preset. Create or edit a **Water Waves** asset to change the generator parameters and assign it through **Waves Source**. Clearing the reference produces a flat surface at the component elevation. A missing assigned asset or an invalid resolved spectrum produces a component diagnostic and disables its surface queries and rendering.
+## World queries
 
-A shared asset edit or undo refreshes every registered component using it. Keep the resolved waves, grid, bounds and render payload from the same settings snapshot. Each proxy retains its geometry until removal.
+The Water module registers `DWaterSubsystem` before supported Worlds initialize. Body components register on attachment and unregister on removal. Retrieve the subsystem from the World and call `QueryWater` with a world position. It samples vertically at world XY and selects the highest-priority covering body, breaking ties by the lexical order of the body object path. Call a component's `QueryWater` to sample that body directly. The result gives base and displaced surface positions and normals and a downstream flow vector. The body pointer is borrowed for immediate use on the game thread.
 
-## Wave and query contract
+Both query entry points accept an explicit time in seconds and use the Float32 time supplied to materials. The subsystem can also sample its default elapsed clock. Level water evaluates Gerstner waves in world XY with double-precision phase arithmetic and inverts horizontal displacement at the query point. The authored footprint decides coverage. Body queries operate before a render scene exists and through render-scene changes.
 
-Phase on a horizontal water surface is a function of undisplaced world XY and material time. Moving or rotating the footprint around world Z preserves the wave field at fixed world positions that remain inside it. Wavelength and amplitude use world units, so uniform scale changes the footprint and local elevation without scaling the waves. Tilted surfaces evaluate in their plane using a projected world reference axis.
+## Water Zone rendering
 
-`EvaluateWaterSurface` takes undisplaced local XY and maps it to the resolved wave coordinates. `QueryWaterSurface` inverts the displaced XY map and returns an empty result outside the deformed rectangle. `DWaterSurfaceComponent::QuerySurface` projects along component-local Z and returns world-space position and normal. Pass the view's renderer material seconds for CPU/GPU agreement. `GetWaterMaterialTime` supplies the default elapsed clock.
+Place one `AWaterZoneActor` to render the registered bodies in the World. Its XY position centers a world-aligned square lattice. Set the tile count, tile size, and fine cells per tile on the zone component. The component rebuilds after body, material, or coverage edits. Multiple water body types share the lattice. Each occupied tile publishes sections for the bodies that own part of it. Exact polygon clipping uses the same body order and base surface coverage as gameplay. River triangle edges partition the height and normal interpolation.
 
-The horizontal derivative bound protects inverse convergence. The shortest active wavelength determines grid density. Authored extents requiring more than 256 cells per axis at unit scale fail validation. Density adjusts to uniform scale up to the same grid limit. Keep validation, displacement bounds and the CPU evaluator together in [WaterSurfaceTypes.cpp](../../../Engine/Plugins/Water/Source/Water/Private/WaterSurfaceTypes.cpp).
+Each section has fine and coarse interiors for per-view static mesh LOD. All four edges retain the fine lattice and share the same clipping lines, including where two LODs meet at a corner. Coverage and triangle budgets limit mesh construction. The zone diagnostic reports rejected input and CPU water queries remain available. A zone rebuild publishes the complete set of tiles for the new coverage.
 
-## Material resources
+The zone uses `WaterZoneSurface` by default. Its `WaterZoneGerstner` function evaluates wave lanes for the [Single Layer Water shading pass](../Rendering/Pipeline/GBuffer.md#single-layer-water). The zone supplies zone-relative XY and the resolved steepness through UV channels and copies the shared per-body wave lanes to its tile primitives and instances. The zone calculates phase at its origin in double precision before narrowing. Query and material evaluate four inverse steps of the horizontal Gerstner map. The material uses the renderer's material seconds for both depth and color and applies the resulting height as vertical displacement. The mesh footprint therefore preserves ownership at shorelines and river mouths.
 
-`DefaultWater` uses Single Layer Water and calls the plugin's `GerstnerWaves` material function. UV0 carries undisplaced local XY. The outputs are world-space displacement and a tangent-space normal. Optical defaults live in the [material authoring recipe](../../../Engine/Tests/Fixtures/WaterSurface/AuthorWaterMaterial.h). The renderer owns [Single Layer Water shading](../Rendering/Materials/MaterialSystem.md#single-layer-water).
+The zone serializes its material reference for Cook discovery. For a level saved with an empty material override, save the default or add `/Plugins/Water/Materials/WaterZoneSurface` as an explicit Cook root to support the runtime fallback.
 
-The material uses Opaque routing, Opacity 0 and Pixel Normal Offset. Its
-Refraction input decreases linearly from 1.15 at zero view depth to 1.02 at
-50 metres, then stays at 1.02. View depth is the water surface position along
-the camera's forward axis. The Gerstner normal drives distortion relative to
-the mesh normal.
+## Sandbox demo
 
-When changing the wave payload, update the CPU packers and the [material expression](../../../Engine/Plugins/Water/Source/Water/Private/MaterialExpressionGerstnerWaves.cpp) together. Primitive floats 0–3 carry amplitude, wavelength, speed and steepness. The next 28 floats carry seven direction-XY, amplitude-ratio and wavenumber-ratio records. The default instance carries the remaining nine as direction angle in radians and the same two ratios, followed by the world phase origin expressed in the mesh tangent axes and the uniform scale. Zero amplitude disables a record.
+Open `/Game/Levels/WaterBodiesDemo` in the Sandbox project. Use the `RiverMouth` and `CoastOverview` cameras to inspect the junction and the whole shoreline. The ocean uses `CoastalSwell`, the lake uses `LakeRipples`, and the sloping river's higher priority gives it ownership at the mouth. Each spectrum is stored with its body as an asset reference.
 
-Saved components serialize the wave source and default material references for Cook. For runtime-only spawns, retain the material and selected wave asset through explicit Cook roots or project asset policy. The [validation fixture](../../../Engine/Tests/Fixtures/WaterSurface/README.md) covers CPU/material agreement, asset regeneration, Level persistence and cooked Vulkan rendering.
+To regenerate the level, run `Scripts/Examples/CreateWaterBodiesDemo.py` in an empty writable Sandbox level with [Editor Python](../../Editor/Guides/PythonScripts.md) enabled, then save the level. Include `/Game/Levels/WaterBodiesDemo` and `/Engine/Materials/DefaultMaterial` as explicit [Cook roots](../Assets/Build/Cooking.md#primary-asset-policy-and-cooked-discovery). The level retains the water material and wave assets through its component references. The engine selects `DefaultMaterial` at runtime for fallback shading. The [Water Body System Plan](../../Plans/WaterBodySystem.md) records the Win64 Game validation.
