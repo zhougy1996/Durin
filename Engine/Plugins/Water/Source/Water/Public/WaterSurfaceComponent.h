@@ -38,7 +38,7 @@ namespace Durin
 	private:
 		auto RefreshSurface() -> void;
 		auto BindWaveAsset(DWaterWaves* Asset) -> void;
-		auto SynchronizeSurface() -> void;
+		auto SynchronizeSurface(bool bRebuildGeometry = true) -> void;
 		auto ResolveMaterial() -> FMaterialRenderProxyRef;
 		auto HasSupportedTransform() const -> bool;
 		DPROPERTY(Category = "Water", Edit)

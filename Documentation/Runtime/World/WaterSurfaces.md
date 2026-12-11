@@ -3,7 +3,7 @@
 Summary: The Water plugin renders finite Gerstner surfaces and provides matching CPU height and normal queries.
 Modules: Water, WaterEditor, Engine
 
-Last reviewed: 2026-11-23
+Last reviewed: 2026-12-11
 
 ## Enablement and authoring
 
@@ -19,9 +19,11 @@ A shared asset edit or undo refreshes every registered component using it. Keep 
 
 ## Wave and query contract
 
-`EvaluateWaterSurface` takes undisplaced local XY. `QueryWaterSurface` inverts the displaced XY map and returns an empty result outside the deformed rectangle. `DWaterSurfaceComponent::QuerySurface` projects along component-local Z and returns world-space position and normal. Use renderer material seconds for CPU/GPU agreement (`GetWaterMaterialTime` for the default clock).
+Phase on a horizontal water surface is a function of undisplaced world XY and material time. Moving or rotating the footprint around world Z preserves the wave field at fixed world positions that remain inside it. Wavelength and amplitude use world units, so uniform scale changes the footprint and local elevation without scaling the waves. Tilted surfaces evaluate in their plane using a projected world reference axis.
 
-The horizontal derivative bound protects inverse convergence. The shortest active wavelength determines grid density. Validation rejects grids above 256 cells per axis. Keep validation, displacement bounds and the CPU evaluator together in [WaterSurfaceTypes.cpp](../../../Engine/Plugins/Water/Source/Water/Private/WaterSurfaceTypes.cpp).
+`EvaluateWaterSurface` takes undisplaced local XY and maps it to the resolved wave coordinates. `QueryWaterSurface` inverts the displaced XY map and returns an empty result outside the deformed rectangle. `DWaterSurfaceComponent::QuerySurface` projects along component-local Z and returns world-space position and normal. Pass the view's renderer material seconds for CPU/GPU agreement. `GetWaterMaterialTime` supplies the default elapsed clock.
+
+The horizontal derivative bound protects inverse convergence. The shortest active wavelength determines grid density. Authored extents requiring more than 256 cells per axis at unit scale fail validation. Density adjusts to uniform scale up to the same grid limit. Keep validation, displacement bounds and the CPU evaluator together in [WaterSurfaceTypes.cpp](../../../Engine/Plugins/Water/Source/Water/Private/WaterSurfaceTypes.cpp).
 
 ## Material resources
 
@@ -33,6 +35,6 @@ Refraction input decreases linearly from 1.15 at zero view depth to 1.02 at
 the camera's forward axis. The Gerstner normal drives distortion relative to
 the mesh normal.
 
-When changing the wave payload, update the CPU packers and the [material expression](../../../Engine/Plugins/Water/Source/Water/Private/MaterialExpressionGerstnerWaves.cpp) together. Primitive floats 0–3 carry amplitude, wavelength, speed and steepness. The next 28 floats carry seven direction-XY, amplitude-ratio and wavenumber-ratio records. The default instance carries the remaining nine as direction angle in radians and the same two ratios. Zero amplitude disables a record.
+When changing the wave payload, update the CPU packers and the [material expression](../../../Engine/Plugins/Water/Source/Water/Private/MaterialExpressionGerstnerWaves.cpp) together. Primitive floats 0–3 carry amplitude, wavelength, speed and steepness. The next 28 floats carry seven direction-XY, amplitude-ratio and wavenumber-ratio records. The default instance carries the remaining nine as direction angle in radians and the same two ratios, followed by the world phase origin expressed in the mesh tangent axes and the uniform scale. Zero amplitude disables a record.
 
 Saved components serialize the wave source and default material references for Cook. For runtime-only spawns, retain the material and selected wave asset through explicit Cook roots or project asset policy. The [validation fixture](../../../Engine/Tests/Fixtures/WaterSurface/README.md) covers CPU/material agreement, asset regeneration, Level persistence and cooked Vulkan rendering.

@@ -2,7 +2,7 @@
 
 Summary: Add an Ocean Actor with distance-based mesh tiles and stitched LOD edges using the existing Gerstner waves and Single Layer Water material.
 
-Last reviewed: 2026-12-10
+Last reviewed: 2026-12-11
 
 Status: Active
 Completed:
@@ -10,6 +10,8 @@ Completed:
 ## Current Status
 
 Implementation starts at Stage 0. Durin has a finite rectangular Water Surface Actor with a single grid, a reusable Water Waves asset, CPU surface sampling, and an above-water Win64 Vulkan deferred path. The current material evaluates waves from undisplaced component-local XY. [Finite Water Surfaces](../Runtime/World/WaterSurfaces.md) and [Single Layer Water](../Runtime/Rendering/Pipeline/GBuffer.md#single-layer-water) describe the reuse contracts.
+
+Ocean waves use a world-anchored coordinate system so repositioning the footprint or rebuilding tiles preserves the wave phase at a fixed world point. World anchoring applies equally to single-grid and tiled geometry. A migration of existing finite water actors requires a separate compatibility decision for authored transforms and saved levels.
 
 ## Goal
 
@@ -20,15 +22,17 @@ The first release covers above-water views of a finite, horizontal ocean. Follow
 ## Selected Design
 
 - Add `AOceanActor` in the Water plugin. It owns a tiled surface component with an authored footprint, sea level, Wave Source, and mesh LOD settings. Use a finite rectangle initially and keep the existing finite Water Surface Actor and its saved settings compatible. Store authored settings and asset references in the level. Component-owned render resources represent the tiles at runtime.
-- Use a fixed lattice in ocean-local XY with power-of-two tile subdivisions. Select density by distance to the view, with bounded neighbor LOD differences of one level. Keep tile positions and the wave origin stable as the camera moves. Reuse regular-grid resources and index patterns across compatible tiles. Compute conservative bounds from the existing wave displacement envelope for culling.
-- Feed the existing Gerstner material function with undisplaced ocean-local XY for every tile. Use the existing Wave Source, parameter packing, material clock, and Single Layer Water draw path. Evaluate CPU height and normals from the same ocean-local origin and clock, with footprint checks independent of render tile selection. Use the existing wave evaluator and displaced-XY inversion where applicable.
+- Use a fixed lattice over the authored footprint with power-of-two tile subdivisions. Select density by distance to the view, with bounded neighbor LOD differences of one level. Keep tile positions stable as the camera moves. Reuse regular-grid resources and index patterns across compatible tiles. Compute conservative bounds from the existing wave displacement envelope for culling.
+- Evaluate Gerstner phase and displacement from undisplaced world XY. Wave directions use world axes, and wavelengths and amplitudes use world units. The actor transform places the footprint and base surface. At a fixed world XY and time, moving or rotating the footprint leaves the wave field unchanged wherever the footprints overlap. Physical surface height is the world sea-level Z plus the evaluated vertical displacement.
+- Reuse the Gerstner evaluator, Wave Source, material clock, and Single Layer Water draw path. Supply world-anchored wave coordinates and emit world-space displacement in the ocean material path. A precision-preserving origin-relative representation is acceptable when it preserves the same world phase. CPU queries take world positions, invert the displaced world XY mapping, and return world-space height and normals. Use the same wave parameters and clock on CPU and GPU. Footprint checks are independent of render tile selection.
 - Stitch a fine edge to a coarse edge by referencing only the shared edge samples in the fine tile's edge triangles. Apply the same rule to the two-edge corner cases. Resolve adjacent tile states together so both sides use compatible edges during an LOD change. This carries the same displaced boundary through water depth and shading.
 
 ## Implementation Stages
 
 ### Stage 0: Prove a shared wave surface across two tiles
 
-- [ ] Render two equal-density adjacent tiles with `DefaultWater` and a shared Wave Source. Check that the generated mesh can carry ocean-local wave coordinates while each tile keeps appropriate local bounds. Compare shared-edge positions and normals at fixed times with the CPU evaluator.
+- [ ] Render two equal-density adjacent tiles with the existing Single Layer Water shading and a shared Wave Source. Verify that both tiles feed the same world-space wave coordinates into Gerstner evaluation along their shared edge. Compare shared-edge positions and normals at fixed times with the CPU evaluator.
+- [ ] With the time, Wave Source and sea level fixed, translate and rotate the footprint about world Z. Probe fixed world positions that remain inside the footprint and compare CPU height and normal and GPU wave displacement before and after the edit. Repeat at a translated world location representative of the demo and check against the same CPU/GPU tolerances.
 - [ ] Confirm where the current render path can select per-view LOD and publish compatible water depth and shading draws. Record the supported view scope, chosen integration hook, demo footprint, tile spacing and CPU/GPU comparison tolerances. Base the near spacing on the shortest active wave and record the far LOD trade-off.
 - [ ] Accept when the two tiles produce a continuous animated surface with the existing material and the proof identifies how render LOD will be selected without changing the wave domain.
 

@@ -36,6 +36,25 @@ namespace Durin
 			return Effective;
 		}
 
+		auto AnchorWavesToWorld(FResolvedWaterSurface& Surface, const FTransform& Transform) -> void
+		{
+			const FVector3 LocalX = Math::RotateVector(Transform.Rotation, FVector3(1, 0, 0));
+			const FVector3 LocalY = Math::RotateVector(Transform.Rotation, FVector3(0, 1, 0));
+			const FVector3 Normal = Math::Cross(LocalX, LocalY);
+			// Project a fixed world axis onto the water plane. A horizontal surface
+			// uses world XY, and tilting the plane retains planar wave displacement.
+			const FVector3 Reference = std::abs(Normal.x) < .99 ? FVector3(1, 0, 0) : FVector3(0, 1, 0);
+			const FVector3 WaveX = Math::Normalize(Reference - Normal * Math::Dot(Reference, Normal));
+			const FVector3 WaveY = Math::Cross(Normal, WaveX);
+			Surface.WaveOrigin = {Math::Dot(Transform.Translation, LocalX), Math::Dot(Transform.Translation, LocalY)};
+			Surface.WorldUnitsPerLocalUnit = float(Transform.Scale3D.x);
+			for (auto& Wave : Surface.Waves)
+			{
+				const FVector3 WorldDirection = WaveX * Wave.Direction.x + WaveY * Wave.Direction.y;
+				Wave.Direction = {Math::Dot(WorldDirection, LocalX), Math::Dot(WorldDirection, LocalY)};
+			}
+		}
+
 		class FWaterSceneProxy final : public FStaticMeshSceneProxy
 		{
 		public:
@@ -121,7 +140,7 @@ namespace Durin
 		MarkRenderStateDirty();
 	}
 
-	auto DWaterSurfaceComponent::SynchronizeSurface() -> void
+	auto DWaterSurfaceComponent::SynchronizeSurface(bool bRebuildGeometry) -> void
 	{
 		auto Effective = ResolveWaterSettings(Settings, WavesSource);
 		BindWaveAsset(WavesSource.Get());
@@ -133,10 +152,20 @@ namespace Durin
 			Diagnostic = Effective.error();
 			return;
 		}
+		if (!HasSupportedTransform())
+		{
+			EffectiveSettings.reset();
+			Geometry.reset();
+			Diagnostic = "Water supports positive uniform transform scale; use Extent to change its dimensions.";
+			return;
+		}
 		Diagnostic.clear();
+		AnchorWavesToWorld(*Effective, GetWorldTransform());
+		const bool bScaleChanged = !EffectiveSettings || EffectiveSettings->WorldUnitsPerLocalUnit != Effective->WorldUnitsPerLocalUnit;
 		EffectiveSettings = std::move(*Effective);
 		verify(SetCustomPrimitiveData(0, PackWaterWaveData(*EffectiveSettings)));
 		if (!GetRenderScene()) { Geometry.reset(); return; }
+		if (Geometry && !bRebuildGeometry && !bScaleChanged) return;
 		auto Data = MakeWaterGrid(*EffectiveSettings);
 		Geometry = std::shared_ptr<FStaticMeshRenderData>(Data.release(), [](FStaticMeshRenderData* P) {
 			EnqueueRenderCommand("ReleaseWaterGeometry", [Owner = std::shared_ptr<FStaticMeshRenderData>(P)](FRHICommandListImmediate&) {
@@ -193,8 +222,13 @@ namespace Durin
 	}
 	auto DWaterSurfaceComponent::OnUpdateTransform() -> void
 	{
+		if (IsRegistered()) DestroyRenderState();
 		Super::OnUpdateTransform();
-		if (IsRegistered()) MarkRenderStateDirty();
+		if (IsRegistered())
+		{
+			SynchronizeSurface(false);
+			MarkRenderStateDirty();
+		}
 	}
 	auto DWaterSurfaceComponent::GetMaterialIndex(FName Name) const -> std::optional<uint32>
 	{ return Name == FName("Water") ? std::optional<uint32>(0) : std::nullopt; }
@@ -248,14 +282,15 @@ namespace Durin
 		if (!HasSupportedTransform() || !std::isfinite(Point.x) || !std::isfinite(Point.y) || !std::isfinite(Point.z)) return {};
 		const auto M = GetWorldTransform().ToMatrix();
 		const FVector3 Local(Math::Inverse(M) * FVector4(Point, 1));
-		const auto Query = [&](const FResolvedWaterSurface& Effective) { return QueryWaterSurface(Effective, FVector2(Local), Seconds); };
+		const auto Query = [&](const FResolvedWaterSurface& Effective) { return QueryWaterSurface(Effective, FVector2(Local), float(Seconds)); };
 		std::optional<FWaterSurfaceSample> Result;
 		if (IsRegistered())
 		{
 			if (EffectiveSettings) Result = Query(*EffectiveSettings);
 		}
-		else if (const auto Effective = ResolveWaterSettings(Settings, WavesSource))
+		else if (auto Effective = ResolveWaterSettings(Settings, WavesSource))
 		{
+			AnchorWavesToWorld(*Effective, GetWorldTransform());
 			Result = Query(*Effective);
 		}
 		if (!Result) return {};

@@ -206,6 +206,10 @@ namespace
 				{
 					R.x = std::sqrt(A(0).x); break;
 				}
+				else if (MIR::Matches(N.GetInstruction(), MIR::EOperator::Step))
+				{
+					R.x = A(0).x <= A(1).x ? 1.f : 0.f; break;
+				}
 				else if (MIR::Matches(N.GetInstruction(), MIR::EOperator::Sine))
 				{
 					R.x = std::sin(A(0).x); break;

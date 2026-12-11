@@ -15,6 +15,8 @@
 #include "DObject/Property.h"
 #include "Engine/World.h"
 #include "Engine/Level.h"
+#include "GBufferGraphOutput.h"
+#include "GeometryDepthCaptureTestSupport.h"
 #include "LightSceneTestSupport.h"
 #include "Math/Operations.h"
 #include "Materials/MaterialInterface.h"
@@ -23,6 +25,16 @@
 #include "Misc/Paths.h"
 #include "Shader/ShaderData.h"
 #include "VulkanEngineTestSupport.h"
+#if DURIN_WITH_EDITOR
+#include "Shader/ShaderCompilingManager.h"
+#endif
+
+namespace Durin::Tests
+{
+	DURIN_IMPLEMENT_GLOBAL_SHADER(FDepthCaptureVertexShader);
+	DURIN_IMPLEMENT_GLOBAL_SHADER(FDepthCaptureFragmentShader);
+	DURIN_IMPLEMENT_GLOBAL_SHADER(FShadowCaptureFragmentShader);
+}
 
 namespace
 {
@@ -70,6 +82,11 @@ TEST(FWaterSurfaceComponentVulkanTests, RegistrationEditsAndRuntimeRenderingShar
 	InitializeDObjectSystem();
 #if DURIN_WITH_EDITOR
 	ASSERT_TRUE(RefreshAssetRegistry());
+	GeometryDepthCaptureOutputs[0] = FShaderCompilingManager::Get().CompileGeneratedSync({
+		.Target = VulkanShaderTarget, .VirtualPath = "/Generated/Qualification/WaterDepthCapture",
+		.Source = std::string(DepthCaptureSource), .EntryPoints = {"VertexMain", "FragmentMain"},
+		.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment}});
+	ASSERT_TRUE(GeometryDepthCaptureOutputs[0]) << FormatShaderCompilerErrors(GeometryDepthCaptureOutputs[0].Errors);
 #else
 	Testing::FScopedAssetRuntimeForTests Assets;
 	ASSERT_TRUE(Assets.RestartCooked(GetWaterCookDirectory()));
@@ -116,14 +133,31 @@ TEST(FWaterSurfaceComponentVulkanTests, RegistrationEditsAndRuntimeRenderingShar
 		FlushRenderingCommands();
 		FDirectionalLightSceneData Light; Light.Intensity = 3;
 		ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(*Scene, FLightComponentId(840), Light), nullptr);
-		auto Capture = [&](double Time, FByteBuffer& Pixels, FRDGCapture* Graph = nullptr) {
+		auto Capture = [&](double Time, FByteBuffer& Pixels, FRDGCapture* Graph = nullptr, float* CenterDepth = nullptr) {
 			FSceneViewInitOptions View;
-			View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 108; View.MaterialTimeSeconds = Time;
+			const uint32 Width = CenterDepth ? 193 : 192, Height = CenterDepth ? 109 : 108;
+			View.UnconstrainedViewRect.Width = Width; View.UnconstrainedViewRect.Height = Height; View.MaterialTimeSeconds = Time;
 			View.Settings.Mode.RenderMode = ERenderMode::Lit;
-			const auto Target = FRHITextureCreateDesc::Create2D("WaterComponent", 192, 108, EPixelFormat::SRGBA8_UNORM)
+			FRDGTextureRef SceneDepth;
+			FByteBuffer DepthPixels;
+			if (CenterDepth)
+			{
+				View.PostRenderBasePass = [&](FRDGBuilder&, const FGBufferGraphOutput& Output) { SceneDepth = Output.Depth; };
+				View.PreDisplay = [&](FRDGBuilder& Builder, const FPreDisplayInputs&) -> FRDGPassHandle {
+					if (SceneDepth) AddDepthReadbackPass(Builder, SceneDepth, DepthPixels);
+					return {};
+				};
+			}
+			const auto Target = FRHITextureCreateDesc::Create2D("WaterComponent", Width, Height, EPixelFormat::SRGBA8_UNORM)
 				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
 			const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {},
 				[&](FRHICommandListImmediate& C, FRHITexture* T) { ReadWaterPixels(C, T, Pixels); }, {}, {}, Graph);
+			if (CenterDepth && Result == ERenderViewResult::Success)
+			{
+				EXPECT_EQ(DepthPixels.size(), Width * Height * sizeof(float));
+				if (DepthPixels.size() == Width * Height * sizeof(float))
+					std::memcpy(CenterDepth, DepthPixels.data() + (Height / 2 * Width + Width / 2) * sizeof(float), sizeof(float));
+			}
 			return Result;
 		};
 		std::array<FByteBuffer, 6> Pixels;
@@ -162,6 +196,42 @@ TEST(FWaterSurfaceComponentVulkanTests, RegistrationEditsAndRuntimeRenderingShar
 		VisibleSpectrum.MinAmplitude = .003f;
 		VisibleSpectrum.MaxAmplitude = .009f;
 		ASSERT_TRUE(SharedWaves->SetGeneratorSettings(VisibleSpectrum));
+		ASSERT_TRUE(Component->SetWaveAsset(SharedWaves));
+		constexpr double SampleTime = .75;
+		const auto Reference = Component->QuerySurface({0, 0, 0}, SampleTime);
+		ASSERT_TRUE(Reference);
+		// With unit projection and an odd-sized target, the center ray samples world XY zero
+		// and the depth buffer stores the displaced world Z at that point.
+		float ReferenceDepth = 0;
+		FByteBuffer TransformedPixels;
+		if constexpr (DURIN_WITH_EDITOR)
+		{
+			ASSERT_EQ(Capture(SampleTime, TransformedPixels, nullptr, &ReferenceDepth), ERenderViewResult::Success);
+			EXPECT_NEAR(ReferenceDepth, Reference->Position.z, .0005);
+		}
+		FTransform Posed;
+		Posed.Translation = {.27, -.19, 0};
+		const auto CheckPose = [&] {
+			ASSERT_TRUE(Actor->SetActorTransform(Posed));
+			const auto Transformed = Component->QuerySurface({0, 0, 0}, SampleTime);
+			ASSERT_TRUE(Transformed);
+			EXPECT_NEAR(Transformed->Position.z, Reference->Position.z, 1.e-7);
+			EXPECT_NEAR(Math::Dot(Transformed->Normal, Reference->Normal), 1., 1.e-8);
+			if constexpr (DURIN_WITH_EDITOR)
+			{
+				float TransformedDepth = 0;
+				ASSERT_EQ(Capture(SampleTime, TransformedPixels, nullptr, &TransformedDepth), ERenderViewResult::Success);
+				EXPECT_NEAR(TransformedDepth, ReferenceDepth, .0005);
+				EXPECT_NEAR(TransformedDepth, Transformed->Position.z, .0005);
+			}
+		};
+		ASSERT_NO_FATAL_FAILURE(CheckPose());
+		Posed.Rotation = FQuat(std::cos(.4), 0, 0, std::sin(.4));
+		ASSERT_NO_FATAL_FAILURE(CheckPose());
+		Posed.Scale3D = FVector3(2);
+		Posed.Translation.z = -.5;
+		ASSERT_NO_FATAL_FAILURE(CheckPose());
+		ASSERT_TRUE(Actor->SetActorTransform(FTransform{}));
 		auto* SecondActor = Level->SpawnActor<AWaterSurfaceActor>();
 		ASSERT_NE(SecondActor, nullptr);
 		ASSERT_TRUE(SecondActor->SetActorLocation({100, 0, 0}));
@@ -189,8 +259,7 @@ TEST(FWaterSurfaceComponentVulkanTests, RegistrationEditsAndRuntimeRenderingShar
 		const auto SecondChanged = Second->QuerySurface({100, 0, 0}, .75);
 		ASSERT_TRUE(FirstChanged && SecondChanged);
 		EXPECT_NE(FirstChanged->Position.z, OriginalQuery->Position.z);
-		EXPECT_NEAR(FirstChanged->Position.z, SecondChanged->Position.z, 1.e-8);
-		EXPECT_NEAR(Math::Dot(FirstChanged->Normal, SecondChanged->Normal), 1., 1.e-8);
+		EXPECT_GT(std::abs(FirstChanged->Position.z - SecondChanged->Position.z), 1.e-5);
 		ASSERT_EQ(Capture(.75, ChangedWavePixels), ERenderViewResult::Success);
 		EXPECT_NE(OriginalWavePixels, ChangedWavePixels);
 

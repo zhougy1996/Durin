@@ -61,7 +61,11 @@ namespace Durin
 		if (CellsX > 256 || CellsY > 256)
 			return std::unexpected("Water grid requires more than 256 cells per axis; reduce extent or increase wavelength.");
 		const double Amplitude = S.Amplitude * AmplitudeRatioSum;
-		return FWaterSurfaceMetrics{uint32(CellsX), uint32(CellsY), Amplitude, Amplitude * S.Steepness};
+		const auto ScaledCells = [&](double Extent) {
+			return uint32(std::clamp(std::ceil(Extent * SamplesPerUnit * S.WorldUnitsPerLocalUnit), 1., 256.));
+		};
+		const double LocalAmplitude = Amplitude / S.WorldUnitsPerLocalUnit;
+		return FWaterSurfaceMetrics{ScaledCells(S.Extent.x), ScaledCells(S.Extent.y), LocalAmplitude, LocalAmplitude * S.Steepness};
 	}
 
 	auto ValidateWaterSurface(const FResolvedWaterSurface& S) -> std::expected<void, std::string>
@@ -90,6 +94,9 @@ namespace Durin
 	auto PackWaterInstanceWaveData(const FResolvedWaterSurface& S) -> FWaterInstanceWaveData
 	{
 		FWaterInstanceWaveData Data{};
+		Data[WaterWaveOriginSlot] = float(S.WaveOrigin.x);
+		Data[WaterWaveOriginSlot + 1] = float(S.WaveOrigin.y);
+		Data[WaterWaveScaleSlot] = S.WorldUnitsPerLocalUnit;
 		for (size_t Index = PrimitiveWaterWaves; Index < S.Waves.size(); ++Index)
 		{
 			const auto& Wave = S.Waves[Index];
@@ -106,15 +113,17 @@ namespace Durin
 	{
 		FWaterSurfaceSample Result{FVector3(P, S.Elevation)};
 		FVector3 TX(1, 0, 0), TY(0, 1, 0);
+		const double Scale = S.WorldUnitsPerLocalUnit;
+		const FVector2 WorldP = P * Scale + S.WaveOrigin;
 		for (const auto& W : S.Waves)
 		{
 			if (W.AmplitudeRatio == 0) continue;
 			const FVector2 Direction(WaveDirection(W.Direction));
 			const double A = double(S.Amplitude) * W.AmplitudeRatio, K = Tau * W.WavenumberRatio / S.Wavelength;
 			const double Omega = S.Speed * std::sqrt(9.81 * K);
-			const double Phase = K * Math::Dot(Direction, P) - Omega * Seconds;
+			const double Phase = K * Math::Dot(Direction, WorldP) - Omega * Seconds;
 			const double Sin = std::sin(Phase), Cos = std::cos(Phase), QA = S.Steepness * A;
-			Result.Position += FVector3(QA * Direction * Cos, A * Sin);
+			Result.Position += FVector3(QA * Direction * Cos, A * Sin) / Scale;
 			TX += FVector3(-QA * K * Direction * Direction.x * Sin, A * K * Direction.x * Cos);
 			TY += FVector3(-QA * K * Direction * Direction.y * Sin, A * K * Direction.y * Cos);
 		}

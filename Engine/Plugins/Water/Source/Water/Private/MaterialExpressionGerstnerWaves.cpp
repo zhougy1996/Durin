@@ -47,7 +47,15 @@ namespace Durin
 		const auto Channel = [&](uint8 Index) {
 			return Wave.Add({.Instruction = MIR::FSwizzle{1, {Index}}, .Inputs = {UV}});
 		};
-		const auto X = Channel(0), Y = Channel(1), Time = Wave.Add({.Instruction = MIR::EExternal::Time});
+		const auto Instance = [&](uint32 Index) {
+			return Wave.Add({.Instruction = MIR::FCustomDataRead{Index, MIR::ECustomData::InstanceCustomData}});
+		};
+		const auto StoredScale = Instance(WaterWaveScaleSlot);
+		// Missing instance data in ordinary material previews uses a unit scale.
+		const auto Scale = Wave.Binary(Op::Add, StoredScale, Wave.Binary(Op::Step, StoredScale, Zero));
+		const auto X = Wave.Binary(Op::Add, Wave.Binary(Op::Multiply, Channel(0), Scale), Instance(WaterWaveOriginSlot));
+		const auto Y = Wave.Binary(Op::Add, Wave.Binary(Op::Multiply, Channel(1), Scale), Instance(WaterWaveOriginSlot + 1));
+		const auto Time = Wave.Add({.Instruction = MIR::EExternal::Time});
 		const auto ReadParameter = [&](uint32 Index) {
 			return Wave.Add({.Instruction = MIR::FCustomDataRead{Index, MIR::ECustomData::PrimitiveCustomData}});
 		};
@@ -74,9 +82,6 @@ namespace Durin
 			else
 			{
 				const uint32 Slot = (I - PrimitiveWaterWaves) * InstanceWaterWaveStride;
-				auto Instance = [&](uint32 Index) {
-					return Wave.Add({.Instruction = MIR::FCustomDataRead{Index, MIR::ECustomData::InstanceCustomData}});
-				};
 				const auto Angle = Instance(Slot);
 				DirectionX = Wave.Unary(Op::Cosine, Angle);
 				DirectionY = Wave.Unary(Op::Sine, Angle);
@@ -109,7 +114,7 @@ namespace Durin
 			if (I == 0) Axis.X = 1; else if (I == 1) Axis.Y = 1; else Axis.Z = 1;
 			const auto LocalAxis = Wave.Add({.Instruction = MIR::FConstant{Axis}, .ResultType = Type::Float3});
 			const auto WorldAxis = Wave.Add({.Instruction = MIR::FTransform{MIR::ETransform::TransformDirection, FMaterialTransformPayload{EMaterialCoordinateSpace::Object, EMaterialCoordinateSpace::World}}, .ResultType = Type::Float3, .Inputs = {LocalAxis}});
-			const auto Term = Wave.Scale(WorldAxis, Components[I]);
+			const auto Term = Wave.Scale(WorldAxis, Wave.Binary(Op::Divide, Components[I], Scale));
 			Offset = I ? Wave.Binary(Op::Add, Offset, Term, Type::Float3) : Term;
 		}
 		const auto Normal = Wave.Unary(Op::Normalize, Wave.Binary(Op::Cross, Wave.Vector3(TXX, TXY, TXZ), Wave.Vector3(TXY, TYY, TYZ), Type::Float3), Type::Float3);

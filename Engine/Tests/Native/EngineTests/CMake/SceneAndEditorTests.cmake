@@ -246,7 +246,9 @@ if(WIN32)
 		SOURCES Private/WaterSurfaceRenderingVulkanTests.cpp Private/WaterSurfaceComponentVulkanTests.cpp
 		LIBRARIES Core CoreDObject Engine ApplicationCore RenderCore Renderer VulkanRHI VulkanRHITestSupport Vulkan::Vulkan ${_water_plugin_test_libraries}
 		COMPILE_DEFINITIONS ${_water_plugin_test_definitions}
-		INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
+		INCLUDE_DIRECTORIES
+			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
+			${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		RESOURCE_LOCKS durin-gpu durin-rhi-lifecycle
 		HEAVY_RUNTIME_RATIONALE "Compares finite Gerstner WPO with CPU geometry and exercises Lit rendering and hit proxies."
 	)

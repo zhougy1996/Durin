@@ -13,7 +13,9 @@ namespace Durin
 	inline constexpr uint32 PrimitiveWaterWaves = 7;
 	inline constexpr uint32 MaxWaterWaves = 16;
 	inline constexpr uint32 InstanceWaterWaveStride = 3;
-	using FWaterInstanceWaveData = std::array<float, (MaxWaterWaves - PrimitiveWaterWaves) * InstanceWaterWaveStride>;
+	inline constexpr uint32 WaterWaveOriginSlot = (MaxWaterWaves - PrimitiveWaterWaves) * InstanceWaterWaveStride;
+	inline constexpr uint32 WaterWaveScaleSlot = WaterWaveOriginSlot + 2;
+	using FWaterInstanceWaveData = std::array<float, WaterWaveScaleSlot + 1>;
 	using FWaterWaveData = std::array<float, WaterWaveDataStart + WaterWaveDataStride * PrimitiveWaterWaves>;
 
 	DSTRUCT()
@@ -54,6 +56,9 @@ namespace Durin
 		float Amplitude = 0;
 		float Wavelength = 8;
 		std::vector<FWaterWave> Waves;
+		// Phase coordinates in world units, expressed in the mesh tangent axes.
+		FVector2 WaveOrigin{0};
+		float WorldUnitsPerLocalUnit = 1.f;
 	};
 
 	struct FWaterSurfaceSample
