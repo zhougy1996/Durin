@@ -332,8 +332,10 @@ and Configs paths are relative to the plugin descriptor directory and must name
 contained directories. Resource paths may change physically without changing
 logical plugin/module/asset identity.
 
-Content uses `/Plugins/<Id>/`, is auto-scanned and read-only, and joins project
-mount definitions before the existing single publication transaction. The
+Content uses `/Plugins/<Id>/`, is auto-scanned, and joins project mount
+definitions before the existing single publication transaction. The editor
+allows edits in all active source plugin mounts, regardless of descriptor
+location. Game and staged runtime mounts are read-only. The
 combined default/project/plugin definitions receive the existing collision,
 canonical overlap and containment validation. `/Game/` can reference every
 additional mount. A plugin mount can reference `/Engine/` and the content roots

@@ -344,7 +344,8 @@ namespace
         ASSERT_TRUE(ResolvePluginResources(Selection, Resources, Error)) << Error;
         ASSERT_EQ(Resources.ContentMounts.size(), 2);
         EXPECT_EQ(Resources.ContentMounts[1].VirtualRoot, "/Plugins/Water/");
-        EXPECT_FALSE(Resources.ContentMounts[1].bContentWritable);
+        for (const auto& Mount : Resources.ContentMounts)
+            EXPECT_EQ(Mount.bContentWritable, DURIN_WITH_EDITOR != 0) << Mount.VirtualRoot;
         EXPECT_EQ(Resources.ContentMounts[1].Dependencies, (std::vector<std::string>{"/Engine/", "/Plugins/Base/"}));
         EXPECT_EQ(Resources.ShaderRoots[1].SourceDirectory, std::filesystem::canonical(Folder / "Water/Shaders"));
         const auto OriginalRoot = Resources.ContentMounts[1].Root;

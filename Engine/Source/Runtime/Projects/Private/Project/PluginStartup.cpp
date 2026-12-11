@@ -86,7 +86,7 @@ namespace Durin
                     ContentRoots[Id] = Virtual;
                     Result.ContentMounts.push_back({.VirtualRoot=Virtual, .Owner=EMountOwner::Extension,
                         .Root=Owner, .ContentPath=Content.lexically_relative(Owner), .bAutoScan=true,
-                        .bContentWritable=false, .Dependencies={"/Engine/"}});
+                        .bContentWritable=DURIN_WITH_EDITOR != 0, .Dependencies={"/Engine/"}});
                 }
                 if (const auto Shaders = Resource("Shaders"); !Shaders.empty()) Result.ShaderRoots.push_back({Virtual, Shaders});
                 if (const auto Configs = Resource("Configs"); !Configs.empty())
