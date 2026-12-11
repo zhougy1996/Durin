@@ -33,6 +33,7 @@
 #include "RenderingThread.h"
 #include "Threading/TaskRuntime.h"
 #include "Renderers/SceneVisibility.h"
+#include "Renderers/ViewRenderTelemetry.h"
 #include "Renderers/MeshRendererShared.h"
 #include "Renderers/SceneRenderer.h"
 #include "Renderers/SceneViewPreparation.h"
@@ -1638,15 +1639,14 @@ TEST(FRendererSceneContractTests, GPUVisibilityQueryRejectsMalformedCapacityAndI
 TEST(FRendererSceneContractTests, StaticMeshTelemetryFollowsRequestedOutputs)
 {
 	using namespace Durin;
-	FPreparedStaticMeshView Prepared;
-	Prepared.PreparedLocalPrimitives = 3;
-	Prepared.PreparedSplinePrimitives = 1;
-	Prepared.SelectedTriangles = 17;
-	Prepared.PreparedSplineTriangles = 5;
-	Prepared.SelectedLODHistogram = {2, 1};
-	FResolvedStaticMeshView Resolved;
-	Resolved.Observations.NativeDrawSubmissions = 4;
-	Resolved.Observations.RejectedDraws = 2;
+	FSceneRenderPlan Prepared;
+	Prepared.Receiver.StaticMeshes.PreparedLocalPrimitives = 3;
+	Prepared.Receiver.StaticMeshes.PreparedSplinePrimitives = 1;
+	Prepared.Receiver.StaticMeshes.SelectedTriangles = 17;
+	Prepared.Receiver.StaticMeshes.PreparedSplineTriangles = 5;
+	FResolvedSceneResources Resolved;
+	Resolved.Receiver.StaticMeshes.Observations.NativeDrawSubmissions = 4;
+	Resolved.Receiver.StaticMeshes.Observations.RejectedDraws = 2;
 
 	for (const bool bStatistics : {false, true})
 		for (const bool bDetailed : {false, true})
@@ -1661,14 +1661,12 @@ TEST(FRendererSceneContractTests, StaticMeshTelemetryFollowsRequestedOutputs)
 			SetViewRenderTelemetrySink(nullptr);
 			GObservedViewTelemetrySnapshots = nullptr;
 
-			EXPECT_EQ(Telemetry.View.StaticMesh.NativeDrawSubmissions, bStatistics || bDetailed ? 4u : 0u);
-			EXPECT_EQ(Telemetry.View.StaticMesh.SelectedStaticMeshLODHistogram.empty(), !bDetailed);
+			EXPECT_EQ(Telemetry.View.StaticMesh.NativeDrawSubmissions, bDetailed ? 4u : 0u);
 			EXPECT_EQ(Telemetry.View.StaticMesh.StaticMeshRejectedDraws, bDetailed ? 2u : 0u);
 			ASSERT_EQ(Snapshots.size(), bDetailed ? 1u : 0u);
 			if (bDetailed)
 			{
-				Telemetry.View.StaticMesh.SelectedStaticMeshLODHistogram.clear();
-				EXPECT_EQ(Snapshots.front().StaticMesh.SelectedStaticMeshLODHistogram, Prepared.SelectedLODHistogram);
+				Telemetry.View.StaticMesh.NativeDrawSubmissions = 0;
 				EXPECT_EQ(Snapshots.front().StaticMesh.NativeDrawSubmissions, 4u);
 			}
 			if (bStatistics)
@@ -1728,8 +1726,8 @@ TEST(FRendererSceneContractTests, TelemetryPublishesOnlyAfterSuccessfulCommit)
 	EXPECT_TRUE(Snapshots.empty());
 	EXPECT_EQ(Statistics.Visibility.SubmittedPrimitives, 0u);
 	Durin::FSceneTelemetryPublication Completed(Telemetry, &Statistics);
-	Durin::FPreparedStaticMeshView Prepared;
-	Durin::FResolvedStaticMeshView Resolved;
+	Durin::FSceneRenderPlan Prepared;
+	Durin::FResolvedSceneResources Resolved;
 	Completed.Commit(Prepared, Resolved);
 	Completed.Commit(Prepared, Resolved);
 	Durin::SetViewRenderTelemetrySink(nullptr);
@@ -1780,23 +1778,28 @@ TEST(FRendererSceneContractTests, ViewStatisticsDefaultToAnEmptyBoundedSummary)
 
 TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 {
-	Durin::FViewRenderTelemetry Telemetry;
+	Durin::FSceneRenderTelemetry SceneTelemetry;
+	auto& Telemetry = SceneTelemetry.View;
+	Durin::FSceneRenderPlan Prepared;
+	Durin::FResolvedSceneResources Resolved;
 	Telemetry.Visibility.SubmittedPrimitives = 13;
 	Telemetry.Visibility.VisiblePrimitives = 8;
-	Telemetry.StaticMesh.PreparedStaticMeshPrimitives = 4;
-	Telemetry.SplineMesh.PreparedSplineMeshPrimitives = 1;
-	Telemetry.StaticMesh.PreparedStaticMeshTriangles = 120;
-	Telemetry.SplineMesh.PreparedSplineMeshTriangles = 20;
+	Prepared.Receiver.StaticMeshes.PreparedLocalPrimitives = 4;
+	Prepared.Receiver.StaticMeshes.PreparedSplinePrimitives = 1;
+	Prepared.Receiver.StaticMeshes.SelectedTriangles = 120;
+	Prepared.Receiver.StaticMeshes.PreparedSplineTriangles = 20;
 	Telemetry.DirectionalShadow.ShadowPreparedTriangles = 500;
 	Telemetry.StaticMesh.StaticMeshSuccessfulDraws = 64;
-	Telemetry.StaticMesh.NativeDrawSubmissions = 2;
+	Resolved.Receiver.StaticMeshes.Observations.NativeDrawSubmissions = 2;
 	Telemetry.GBuffer.GBufferStaticMeshSuccessfulDraws = 3;
 	Telemetry.GBuffer.GBufferSplineMeshSuccessfulDraws = 1;
 	Telemetry.DirectionalShadow.ShadowSuccessfulDraws = 192;
 	Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions = 3;
-	Telemetry.Lighting.SelectedDirectionalLights = 1;
-	Telemetry.Lighting.SelectedPointLights = 3;
-	Telemetry.Lighting.SelectedSpotLights = 2;
+	auto& Lights = Prepared.Lighting.Lights;
+	Lights.Directional.resize(1);
+	Lights.Local.resize(6);
+	Lights.Local[1].Kind = Lights.Local[3].Kind = Lights.Local[5].Kind = Durin::ELightSceneProxyKind::Spot;
+	Resolved.Lighting.LocalRecords = Durin::BuildLocalLightRecords(Lights, {}, 5);
 	Telemetry.DirectionalShadow.ShadowValidReceiverViews = 1;
 	Telemetry.DirectionalShadow.ShadowCascadeCount = 3;
 	Telemetry.ContactShadow.ContactShadowDispatches = 1;
@@ -1816,8 +1819,8 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	Telemetry.VolumetricCloud.VolumetricCloudRetainedBytes = 4096;
 	Telemetry.VolumetricCloud.VolumetricCloudRouteReasons[static_cast<size_t>(Durin::FVolumetricCloudSpatialRenderer::ERouteReason::Compute)] = 1;
 
-	const Durin::FSceneViewStatistics Statistics =
-		Durin::BuildSceneViewStatistics(Telemetry);
+	Durin::FSceneViewStatistics Statistics;
+	Durin::FSceneTelemetryPublication(SceneTelemetry, &Statistics).Commit(Prepared, Resolved);
 	EXPECT_EQ(Statistics.Visibility.SubmittedPrimitives, 13u);
 	EXPECT_EQ(Statistics.Visibility.VisiblePrimitives, 8u);
 	EXPECT_EQ(Statistics.StaticMesh.Primitives, 4u);
@@ -1850,8 +1853,8 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 
 	Telemetry.ContactShadow.ContactShadowDispatches = 0;
 	Telemetry.ContactShadow.ContactShadowDraws = 1;
-	const Durin::FSceneViewStatistics FragmentStatistics =
-		Durin::BuildSceneViewStatistics(Telemetry);
+	Durin::FSceneViewStatistics FragmentStatistics;
+	Durin::FSceneTelemetryPublication(SceneTelemetry, &FragmentStatistics).Commit(Prepared, Resolved);
 	EXPECT_EQ(FragmentStatistics.Shadow.ContactRoute, Durin::EContactShadowExecutionRoute::Fragment);
 }
 
@@ -2040,9 +2043,8 @@ TEST(FRendererSceneContractTests, DirectionalShadowCandidatesStartFromSceneAndKe
 		Durin::EDirectionalShadowCandidate::SingleMap;
 	View.ViewRect.Width = 1920;
 	View.ViewRect.Height = 1080;
-	Durin::FViewRenderTelemetry CameraTelemetry;
 	const Durin::FSceneVisibilityResult Camera =
-		Durin::PrepareSceneVisibility(Scene, View, CameraTelemetry);
+		Durin::PrepareSceneVisibility(Scene, View);
 	ASSERT_EQ(Camera.SceneInfos.size(), 1u);
 	EXPECT_EQ(Camera.SceneInfos.front()->GetId().Value, 1u);
 
@@ -2204,38 +2206,28 @@ TEST(FRendererSceneContractTests, VisibilityClassifiesOnceAndKeepsFallbacksVisib
 	Durin::FSceneView View;
 	View.ProjectionMatrix = MakePerspectiveProjection();
 	View.ViewProjectionMatrix = View.ProjectionMatrix;
-	Durin::FViewRenderTelemetry Telemetry;
-	Telemetry.Visibility.SubmittedPrimitives = 99;
-	Telemetry.Lighting.SelectedPointLights = 7;
-	Telemetry.VolumetricCloud.VolumetricCloudQuality =
-		Durin::EVolumetricCloudQuality::Epic;
 	Durin::FSceneVisibilityResult Visibility;
-	Durin::PrepareSceneVisibility(Scene, View, Telemetry, Visibility, true);
+	Durin::PrepareSceneVisibility(Scene, View, Visibility, true);
 	EXPECT_EQ(Visibility.PrimitiveRecords.size(), 4u);
-	EXPECT_EQ(Telemetry.Visibility.SubmittedPrimitives, 4u);
-	EXPECT_EQ(Telemetry.Visibility.HiddenPrimitives, 1u);
-	EXPECT_EQ(Telemetry.Visibility.FrustumCulledPrimitives, 1u);
-	EXPECT_EQ(Telemetry.Visibility.VisiblePrimitives, 2u);
-	EXPECT_EQ(Telemetry.Visibility.InvalidBoundsFallbacks, 1u);
-	EXPECT_EQ(Telemetry.Visibility.InvalidViewFallbacks, 0u);
-	EXPECT_EQ(Telemetry.Lighting.SelectedPointLights, 7u);
-	EXPECT_EQ(Telemetry.VolumetricCloud.VolumetricCloudQuality, Durin::EVolumetricCloudQuality::Epic);
+	EXPECT_EQ(Visibility.Counts.SubmittedPrimitives, 4u);
+	EXPECT_EQ(Visibility.Counts.HiddenPrimitives, 1u);
+	EXPECT_EQ(Visibility.Counts.FrustumCulledPrimitives, 1u);
+	EXPECT_EQ(Visibility.Counts.InvalidBoundsFallbacks, 1u);
+	EXPECT_EQ(Visibility.Counts.InvalidViewFallbacks, 0u);
 	EXPECT_EQ(Visibility.SceneInfos.size(), 2u);
 	const auto CandidateCapacity = Visibility.SceneInfos.capacity();
-	Durin::PrepareSceneVisibility(Scene, View, Telemetry, Visibility);
+	Durin::PrepareSceneVisibility(Scene, View, Visibility);
 	EXPECT_TRUE(Visibility.PrimitiveRecords.empty());
 	EXPECT_EQ(Visibility.SceneInfos.size(), 2u);
 	EXPECT_EQ(Visibility.SceneInfos.capacity(), CandidateCapacity);
-	EXPECT_EQ(Telemetry.Visibility.SubmittedPrimitives, 4u);
+	EXPECT_EQ(Visibility.Counts.SubmittedPrimitives, 4u);
 
 	View.Settings.Mode.VisibilityMode =
 		Durin::EViewVisibilityMode::FrustumCullingDisabled;
-	Durin::FViewRenderTelemetry DisabledTelemetry;
 	const Durin::FSceneVisibilityResult Disabled =
-		Durin::PrepareSceneVisibility(Scene, View, DisabledTelemetry);
-	EXPECT_EQ(DisabledTelemetry.Visibility.HiddenPrimitives, 1u);
-	EXPECT_EQ(DisabledTelemetry.Visibility.FrustumCulledPrimitives, 0u);
-	EXPECT_EQ(DisabledTelemetry.Visibility.VisiblePrimitives, 3u);
+		Durin::PrepareSceneVisibility(Scene, View);
+	EXPECT_EQ(Disabled.Counts.HiddenPrimitives, 1u);
+	EXPECT_EQ(Disabled.Counts.FrustumCulledPrimitives, 0u);
 	EXPECT_EQ(Disabled.SceneInfos.size(), 3u);
 	EXPECT_TRUE(Disabled.PrimitiveRecords.empty());
 	EXPECT_EQ(Disabled.PrimitiveRecords.capacity(), 0u);
@@ -2243,12 +2235,10 @@ TEST(FRendererSceneContractTests, VisibilityClassifiesOnceAndKeepsFallbacksVisib
 	View.Settings.Mode.VisibilityMode = Durin::EViewVisibilityMode::Normal;
 	View.ProjectionMatrix[0][0] =
 		std::numeric_limits<double>::quiet_NaN();
-	Durin::FViewRenderTelemetry InvalidViewTelemetry;
 	const Durin::FSceneVisibilityResult InvalidView =
-		Durin::PrepareSceneVisibility(Scene, View, InvalidViewTelemetry);
-	EXPECT_EQ(InvalidViewTelemetry.Visibility.HiddenPrimitives, 1u);
-	EXPECT_EQ(InvalidViewTelemetry.Visibility.VisiblePrimitives, 3u);
-	EXPECT_EQ(InvalidViewTelemetry.Visibility.InvalidViewFallbacks, 3u);
+		Durin::PrepareSceneVisibility(Scene, View);
+	EXPECT_EQ(InvalidView.Counts.HiddenPrimitives, 1u);
+	EXPECT_EQ(InvalidView.Counts.InvalidViewFallbacks, 3u);
 	EXPECT_EQ(InvalidView.SceneInfos.size(), 3u);
 }
 
@@ -2271,35 +2261,32 @@ TEST(FRendererSceneContractTests, VisibilityPolicyAndSequentialViewsAreIndepende
 	AuxiliaryView.ViewProjectionMatrix = AuxiliaryView.ProjectionMatrix
 										 * Durin::Math::TranslationMatrix(Durin::FVector3(0.0, -20.0, 0.0));
 
-	Durin::FViewRenderTelemetry MainTelemetry;
-	Durin::FViewRenderTelemetry AuxiliaryTelemetry;
 	Durin::FSceneVisibilityResult Scratch;
-	Durin::PrepareSceneVisibility(Scene, AuxiliaryView, AuxiliaryTelemetry, Scratch);
+	Durin::PrepareSceneVisibility(Scene, AuxiliaryView, Scratch);
 	EXPECT_TRUE(Scratch.SceneInfos.empty());
 	EXPECT_EQ(Scratch.SceneInfos.capacity(), 0u);
-	Durin::PrepareSceneVisibility(Scene, MainView, MainTelemetry, Scratch, true);
+	Durin::PrepareSceneVisibility(Scene, MainView, Scratch, true);
 	ASSERT_EQ(Scratch.SceneInfos.size(), 1u);
 	ASSERT_EQ(Scratch.PrimitiveRecords.size(), 1u);
 	const auto* CandidateStorage = Scratch.SceneInfos.data();
-	Durin::PrepareSceneVisibility(Scene, AuxiliaryView, AuxiliaryTelemetry, Scratch);
+	Durin::PrepareSceneVisibility(Scene, AuxiliaryView, Scratch);
 	EXPECT_TRUE(Scratch.SceneInfos.empty());
 	EXPECT_TRUE(Scratch.PrimitiveRecords.empty());
-	Durin::PrepareSceneVisibility(Scene, MainView, MainTelemetry, Scratch);
+	Durin::PrepareSceneVisibility(Scene, MainView, Scratch);
 	ASSERT_EQ(Scratch.SceneInfos.size(), 1u);
 	EXPECT_EQ(Scratch.SceneInfos.data(), CandidateStorage);
 	EXPECT_EQ(Scratch.SceneInfos.front()->GetId(), Durin::FPrimitiveComponentId(9));
 	EXPECT_EQ(
-		Durin::PrepareSceneVisibility(Scene, MainView, MainTelemetry)
+		Durin::PrepareSceneVisibility(Scene, MainView)
 			.SceneInfos.size(),
 		1u
 	);
 	EXPECT_TRUE(
-		Durin::PrepareSceneVisibility(Scene, AuxiliaryView, AuxiliaryTelemetry)
+		Durin::PrepareSceneVisibility(Scene, AuxiliaryView)
 			.SceneInfos.empty()
 	);
-	Durin::FViewRenderTelemetry RepeatedMainTelemetry;
 	EXPECT_EQ(
-		Durin::PrepareSceneVisibility(Scene, MainView, RepeatedMainTelemetry)
+		Durin::PrepareSceneVisibility(Scene, MainView)
 			.SceneInfos.size(),
 		1u
 	);
@@ -2472,40 +2459,30 @@ TEST(FRendererSceneContractTests, PreparedLightsUseStableIdAndSharedLocalBudget)
 			}
 		}
 		Durin::FlushRenderingCommands();
-		struct FObservedPreparation
-		{
-			Durin::FPreparedLightView Lights;
-			Durin::FViewRenderTelemetry Telemetry;
-		};
-		auto Observed = std::make_shared<FObservedPreparation>();
+		auto Observed = std::make_shared<Durin::FPreparedLightView>();
 		Durin::FSceneView View;
 		View.Settings.Mode.RenderMode = Durin::ERenderMode::Lit;
 		View.Settings.Mode.VisibilityMode = Durin::EViewVisibilityMode::FrustumCullingDisabled;
 		Durin::EnqueueRenderCommand("PrepareLights",
 			[&Scene, View, Observed](Durin::FRHICommandListImmediate&) {
-				Observed->Lights = Durin::GatherAndSortLights_RenderThread(
-					Scene, Durin::BuildSceneViewRequirements(View, {}, {}), Observed->Telemetry
+				*Observed = Durin::GatherAndSortLights_RenderThread(
+					Scene, Durin::BuildSceneViewRequirements(View, {}, {})
 				);
 			}
 		);
 		Durin::FlushRenderingCommands();
-		ASSERT_EQ(Observed->Lights.Directional.size(), 1u);
-		EXPECT_EQ(Observed->Lights.Directional.front().Id.Value, 100u);
-		ASSERT_EQ(Observed->Lights.Local.size(), 6u);
-		EXPECT_EQ(Observed->Telemetry.Lighting.VisiblePointLights, 3u);
-		EXPECT_EQ(Observed->Telemetry.Lighting.VisibleSpotLights, 3u);
-		const auto Records = Durin::BuildLocalLightRecords(Observed->Lights, View, 4, Observed->Telemetry);
+		ASSERT_EQ(Observed->Directional.size(), 1u);
+		EXPECT_EQ(Observed->Directional.front().Id.Value, 100u);
+		ASSERT_EQ(Observed->Local.size(), 6u);
+		EXPECT_EQ(Observed->Point.Visible(), 3u);
+		EXPECT_EQ(Observed->Spot.Visible(), 3u);
+		const auto Records = Durin::BuildLocalLightRecords(*Observed, View, 4);
 		ASSERT_EQ(Records.size(), 4u);
 		for (size_t Index = 0; Index < Records.size(); ++Index)
 			EXPECT_EQ(Records[Index].ColorIntensity.w, static_cast<float>(Index + 1));
-		for (size_t Index = 0; Index < Observed->Lights.Local.size(); ++Index)
-			EXPECT_EQ(Observed->Lights.Local[Index].Id.Value, Index + 1);
-		EXPECT_EQ(Observed->Telemetry.Lighting.OverflowDirectionalLights, 1u);
-		EXPECT_EQ(Observed->Telemetry.Lighting.SelectedPointLights, 2u);
-		EXPECT_EQ(Observed->Telemetry.Lighting.SelectedSpotLights, 2u);
-		EXPECT_EQ(Observed->Telemetry.Lighting.OverflowPointLights, 1u);
-		EXPECT_EQ(Observed->Telemetry.Lighting.OverflowSpotLights, 1u);
-		EXPECT_EQ(Observed->Telemetry.Lighting.PackedLightBytes, 0u);
+		for (size_t Index = 0; Index < Observed->Local.size(); ++Index)
+			EXPECT_EQ(Observed->Local[Index].Id.Value, Index + 1);
+		EXPECT_EQ(Observed->SubmittedDirectional - Observed->RejectedDirectional - Observed->Directional.size(), 1u);
 	}
 }
 
@@ -2522,18 +2499,14 @@ TEST(FRendererSceneContractTests, LocalLightAdmissionPacksOnlyTheRequestedPrefix
 		Lights.Local.push_back(Light);
 	}
 	FSceneView View;
-	FViewRenderTelemetry Telemetry;
 	for (uint32 Budget : {32u, 4u, 0u, 5u, 8u, 33u, 64u})
 	{
-		const auto Records = BuildLocalLightRecords(Lights, View, Budget, Telemetry);
+		const auto Records = BuildLocalLightRecords(Lights, View, Budget);
 		const auto Count = std::min(Budget, 33u);
 		ASSERT_EQ(Records.size(), Count);
 		for (uint32 Index = 0; Index < Count; ++Index)
 			EXPECT_EQ(Records[Index].ColorIntensity.w, static_cast<float>(Lights.Local[Index].Id.Value));
-		EXPECT_EQ(Telemetry.Lighting.SelectedPointLights, (Count + 1) / 2);
-		EXPECT_EQ(Telemetry.Lighting.SelectedSpotLights, Count / 2);
-		EXPECT_EQ(Telemetry.Lighting.OverflowPointLights, 17u - (Count + 1) / 2);
-		EXPECT_EQ(Telemetry.Lighting.OverflowSpotLights, 16u - Count / 2);
+
 	}
 }
 
@@ -2555,8 +2528,7 @@ TEST(FRendererSceneContractTests, PreparedLightsCullOnlyOutsideLocalInfluenceBou
 	AddPoint(2, {3.0, 20.0, 0.0});
 	AddPoint(3, {3.0, 7.0, 0.0}); // Center outside the side plane, influence overlaps.
 	Durin::FlushRenderingCommands();
-	auto Observed = std::make_shared<std::pair<
-		Durin::FPreparedLightView, Durin::FViewRenderTelemetry>>();
+	auto Observed = std::make_shared<Durin::FPreparedLightView>();
 	Durin::FSceneView View;
 	View.Settings.Mode.RenderMode = Durin::ERenderMode::Lit;
 	View.ProjectionMatrix = MakePerspectiveProjection();
@@ -2568,16 +2540,16 @@ TEST(FRendererSceneContractTests, PreparedLightsCullOnlyOutsideLocalInfluenceBou
 			: Durin::EViewVisibilityMode::FrustumCullingDisabled;
 		Durin::EnqueueRenderCommand("CullLights",
 			[&Scene, View, Observed](Durin::FRHICommandListImmediate&) {
-				Observed->first = Durin::GatherAndSortLights_RenderThread(
-					Scene, Durin::BuildSceneViewRequirements(View, {}, {}), Observed->second);
+				*Observed = Durin::GatherAndSortLights_RenderThread(
+					Scene, Durin::BuildSceneViewRequirements(View, {}, {}));
 			});
 		Durin::FlushRenderingCommands();
 		std::vector<uint64> Ids;
-		for (const auto& Light : Observed->first.Local) Ids.push_back(Light.Id.Value);
+		for (const auto& Light : Observed->Local) Ids.push_back(Light.Id.Value);
 		return Ids;
 	};
 	EXPECT_EQ(Gather(0, true), (std::vector<uint64>{1, 3}));
-	EXPECT_EQ(Observed->second.Lighting.FrustumCulledPointLights, 1u);
+	EXPECT_EQ(Observed->Point.FrustumCulled, 1u);
 	EXPECT_EQ(Gather(20, true), (std::vector<uint64>{2}));
 	EXPECT_TRUE(Gather(100, true).empty());
 	EXPECT_EQ(Gather(100, false), (std::vector<uint64>{1, 2, 3}));
@@ -2621,13 +2593,12 @@ TEST(FRendererSceneContractTests, SplineDeformationAndBoundsUpdateAtomicallyInTy
 	EXPECT_EQ(Info->GetSplineMeshProxy().GetAcceptedDynamicUpdateCount(), 1u);
 	EXPECT_EQ(Info->GetLocalBounds().Min.x, -2.0);
 
-	Durin::FViewRenderTelemetry Telemetry;
 	Durin::FSceneView View;
 	View.Settings.Mode.VisibilityMode = Durin::EViewVisibilityMode::FrustumCullingDisabled;
 	const Durin::FSceneVisibilityResult Visibility =
-		Durin::PrepareSceneVisibility(Scene, View, Telemetry);
-	EXPECT_EQ(Visibility.SceneInfos.size(), 1u);
-	EXPECT_EQ(Telemetry.SplineMesh.VisibleSplineMeshCandidates, 1u);
+		Durin::PrepareSceneVisibility(Scene, View);
+	ASSERT_EQ(Visibility.SceneInfos.size(), 1u);
+	EXPECT_EQ(Visibility.SceneInfos.front()->GetId(), Id);
 	Durin::FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, Id);
 	Scene.UpdateSplineMeshDynamicData(Id, Second); // No membership; cannot affect the replacement.
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Id, std::make_unique<Durin::FSplineMeshSceneProxy>(&RenderData,

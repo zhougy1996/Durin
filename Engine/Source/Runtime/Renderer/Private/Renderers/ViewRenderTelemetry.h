@@ -76,8 +76,6 @@ namespace Durin
 		size_t PreparedStaticMeshTriangles = 0;
 		size_t StaticMeshProjectedSizeFallbacks = 0;
 		size_t StaticMeshResourceFallbacks = 0;
-		std::vector<size_t> RequestedStaticMeshLODHistogram;
-		std::vector<size_t> SelectedStaticMeshLODHistogram;
 		size_t OpaqueStaticMeshSections = 0;
 		size_t MaskedStaticMeshSections = 0;
 		size_t TranslucentStaticMeshSections = 0;
@@ -88,10 +86,6 @@ namespace Durin
 		size_t MaskedStaticMeshStateGroups = 0;
 		size_t OpaqueStaticMeshInputStateGroups = 0;
 		size_t MaskedStaticMeshInputStateGroups = 0;
-		size_t StaticMeshPipelineTransitions = 0;
-		size_t StaticMeshMaterialTransitions = 0;
-		size_t StaticMeshVertexFactoryTransitions = 0;
-		size_t StaticMeshGeometryTransitions = 0;
 		size_t StaticMeshResourceAttemptedDraws = 0;
 		size_t StaticMeshResourceSuccessfulDraws = 0;
 		size_t StaticMeshResourceRejectedDraws = 0;
@@ -349,8 +343,4 @@ namespace Durin
 	// per successful RenderView invocation and is never retained by Renderer.
 	RENDERER_API auto SetViewRenderTelemetrySink(FViewRenderTelemetrySink Sink) -> void;
 	RENDERER_API auto IsViewRenderTelemetryObserved() -> bool;
-	// Reduces Renderer-private telemetry to the stable editor-facing summary.
-	RENDERER_API auto BuildSceneViewStatistics(
-		const FViewRenderTelemetry& Telemetry
-	) -> FSceneViewStatistics;
 } // namespace Durin

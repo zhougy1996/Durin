@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 
 #include "RendererAPI.h"
-#include "Renderers/ViewRenderTelemetry.h"
 #include "Renderers/ViewPreparationMath.h"
 
 #include "SceneView.h"
@@ -47,22 +46,31 @@ namespace Durin
 	RENDERER_API auto ClassifySceneVisibility(std::vector<FPrimitiveVisibilityInput> Inputs,
 		const FSceneView& View, bool bAllowTasks = true) -> FSceneVisibilityClassification;
 
+	struct FSceneVisibilityCounts
+	{
+		size_t SubmittedPrimitives = 0;
+		size_t HiddenPrimitives = 0;
+		size_t FrustumCulledPrimitives = 0;
+		size_t InvalidBoundsFallbacks = 0;
+		size_t InvalidViewFallbacks = 0;
+	};
+
 	// Candidate lists and optional diagnostics; storage can be reused between views.
 	struct FSceneVisibilityResult
 	{
+		FSceneVisibilityCounts Counts;
 		std::vector<FPrimitiveVisibilityRecord> PrimitiveRecords;
 		std::vector<const FPrimitiveSceneInfo*> SceneInfos;
 	};
 
 	auto PrepareSceneVisibility(const FScene& Scene, const FMainViewCullingPolicy& Policy,
-		FViewRenderTelemetry& Telemetry, FSceneVisibilityResult& Result, bool bCollectPrimitiveRecords = false) -> void;
+		FSceneVisibilityResult& Result, bool bCollectPrimitiveRecords = false) -> void;
 
 	// Replaces the result while retaining capacity. Records are opt-in; pointers
 	// borrow scene storage and must be consumed before the scene is mutated.
 	RENDERER_API auto PrepareSceneVisibility(
 		const FScene& Scene,
 		const FSceneView& View,
-		FViewRenderTelemetry& Telemetry,
 		FSceneVisibilityResult& Result,
 		bool bCollectPrimitiveRecords = false
 	) -> void;
@@ -70,7 +78,6 @@ namespace Durin
 	// Convenience entry point for callers that do not retain scratch storage.
 	RENDERER_API auto PrepareSceneVisibility(
 		const FScene& Scene,
-		const FSceneView& View,
-		FViewRenderTelemetry& Telemetry
+		const FSceneView& View
 	) -> FSceneVisibilityResult;
 } // namespace Durin

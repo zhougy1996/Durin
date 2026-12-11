@@ -34,20 +34,19 @@ namespace Durin
 
 	auto GatherAndSortLights_RenderThread(
 		const FScene& Scene,
-		const FSceneViewRequirements& Requirements,
-		FViewRenderTelemetry& Telemetry) -> FPreparedLightView
+		const FSceneViewRequirements& Requirements) -> FPreparedLightView
 	{
 		FPreparedLightView Result;
 		std::vector<FPreparedDirectionalLight> Directional;
-		std::vector<FPreparedLocalLight> Local;
+		auto& Local = Result.Local;
+		Result.SubmittedDirectional = Scene.GetDirectionalLightSceneInfos().size();
 		for (const FLightSceneInfo* Info : Scene.GetDirectionalLightSceneInfos())
 		{
-			++Telemetry.Lighting.SubmittedDirectionalLights;
 			const auto& Data = Info->GetDirectionalProxy().GetData();
 			if (!IsValidDirection(Data.Direction) || !IsValidColor(Data.Color)
 				|| !IsEnabled(Data.Intensity))
 			{
-				++Telemetry.Lighting.RejectedDirectionalLights;
+				++Result.RejectedDirectional;
 				continue;
 			}
 			auto Copy = Data;
@@ -55,13 +54,12 @@ namespace Durin
 			Directional.push_back({Info->GetId(), Copy});
 		}
 
-		auto PrepareLocal = [&](const FLightSceneInfo& Info) {
+		auto PrepareLocal = [&](const FLightSceneInfo& Info, FLocalLightGatherCounts& Counts) {
 			FPreparedLocalLight Copy;
 			Copy.Id = Info.GetId();
 			Copy.Kind = Info.GetKind();
 			if (Info.GetKind() == ELightSceneProxyKind::Point)
 			{
-				++Telemetry.Lighting.SubmittedPointLights;
 				const auto& Data = Info.GetPointProxy().GetData();
 				Copy.Position = Data.Position;
 				Copy.Color = Data.Color;
@@ -70,7 +68,6 @@ namespace Durin
 			}
 			else
 			{
-				++Telemetry.Lighting.SubmittedSpotLights;
 				const auto& Data = Info.GetSpotProxy().GetData();
 				Copy.Position = Data.Position;
 				Copy.Direction = Data.Direction;
@@ -92,45 +89,35 @@ namespace Durin
 						&& Copy.OuterConeAngle < 90.0f));
 			if (!bValid)
 			{
-				if (Copy.Kind == ELightSceneProxyKind::Point)
-					++Telemetry.Lighting.RejectedPointLights;
-				else ++Telemetry.Lighting.RejectedSpotLights;
+				++Counts.Rejected;
 				return;
 			}
 			if (Requirements.MainViewCulling.Frustum && ClassifyWorldBounds(*Requirements.MainViewCulling.Frustum,
 				Info.GetInfluenceBounds()) == EViewBoundsClassification::Outside)
 			{
-				if (Copy.Kind == ELightSceneProxyKind::Point)
-					++Telemetry.Lighting.FrustumCulledPointLights;
-				else ++Telemetry.Lighting.FrustumCulledSpotLights;
+				++Counts.FrustumCulled;
 				return;
 			}
 			if (Copy.Kind == ELightSceneProxyKind::Spot)
 				Copy.Direction = Math::Normalize(Copy.Direction);
-			if (Copy.Kind == ELightSceneProxyKind::Point) ++Telemetry.Lighting.VisiblePointLights;
-			else ++Telemetry.Lighting.VisibleSpotLights;
 			Local.push_back(Copy);
 		};
 
 		if (Requirements.bForwardLocalLights || Requirements.bDeferredLocalLights)
 		{
-			for (const auto* Info : Scene.GetPointLightSceneInfos()) PrepareLocal(*Info);
-			for (const auto* Info : Scene.GetSpotLightSceneInfos()) PrepareLocal(*Info);
+			Result.Point.Submitted = Scene.GetPointLightSceneInfos().size();
+			for (const auto* Info : Scene.GetPointLightSceneInfos()) PrepareLocal(*Info, Result.Point);
+			check(Local.size() == Result.Point.Visible());
+			Result.Spot.Submitted = Scene.GetSpotLightSceneInfos().size();
+			for (const auto* Info : Scene.GetSpotLightSceneInfos()) PrepareLocal(*Info, Result.Spot);
+			check(Local.size() == Result.Point.Visible() + Result.Spot.Visible());
 		}
 		std::ranges::sort(Directional, {}, [](const auto& Light) { return Light.Id.Value; });
 		std::ranges::sort(Local, {}, [](const auto& Light) { return Light.Id.Value; });
 
 		const size_t DirectionalCount = std::min<size_t>(Directional.size(), MaxPreparedDirectionalLights);
 		Result.Directional.assign(Directional.begin(), Directional.begin() + DirectionalCount);
-		Telemetry.Lighting.SelectedDirectionalLights = DirectionalCount;
-		Telemetry.Lighting.OverflowDirectionalLights = Directional.size() - DirectionalCount;
-		Result.Local = std::move(Local);
-		check(Telemetry.Lighting.SubmittedDirectionalLights == Telemetry.Lighting.RejectedDirectionalLights
-			+ Telemetry.Lighting.SelectedDirectionalLights + Telemetry.Lighting.OverflowDirectionalLights);
-		check(Telemetry.Lighting.SubmittedPointLights == Telemetry.Lighting.RejectedPointLights
-			+ Telemetry.Lighting.FrustumCulledPointLights + Telemetry.Lighting.VisiblePointLights);
-		check(Telemetry.Lighting.SubmittedSpotLights == Telemetry.Lighting.RejectedSpotLights
-			+ Telemetry.Lighting.FrustumCulledSpotLights + Telemetry.Lighting.VisibleSpotLights);
+		check(Result.SubmittedDirectional == Result.RejectedDirectional + Directional.size());
 		return Result;
 	}
 
@@ -212,17 +199,14 @@ namespace Durin
 	}
 
 	auto BuildLocalLightRecords(const FPreparedLightView& Lights, const FSceneView& View,
-		uint32 MaxRecords, FViewRenderTelemetry& Telemetry) -> std::vector<FForwardLocalLightUniform>
+		uint32 MaxRecords) -> std::vector<FForwardLocalLightUniform>
 	{
 		const auto Count = std::min<size_t>(Lights.Local.size(), MaxRecords);
 		std::vector<FForwardLocalLightUniform> Result(Count);
-		auto& Counters = Telemetry.Lighting;
-		Counters.SelectedPointLights = Counters.SelectedSpotLights = 0;
 		for (size_t Index = 0; Index < Count; ++Index)
 		{
 			const auto& Light = Lights.Local[Index];
 			auto& Packed = Result[Index];
-			(Light.Kind == ELightSceneProxyKind::Point ? Counters.SelectedPointLights : Counters.SelectedSpotLights)++;
 			Packed.PositionInverseRange = FVector4f(
 				FVector3f(View.TranslateWorldPosition(Light.Position)), 1.0f / Light.Range);
 			Packed.DirectionType = FVector4f(
@@ -239,12 +223,6 @@ namespace Durin
 					Denominator > 1.0e-6f ? 1.0f / Denominator : 0.0f,
 					Denominator > 1.0e-6f ? 0.0f : 1.0f);
 			}
-		}
-		Counters.OverflowPointLights = Counters.OverflowSpotLights = 0;
-		for (const auto& Light : std::span(Lights.Local).subspan(Count))
-		{
-			if (Light.Kind == ELightSceneProxyKind::Point) ++Counters.OverflowPointLights;
-			else ++Counters.OverflowSpotLights;
 		}
 		return Result;
 	}

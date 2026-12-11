@@ -192,7 +192,7 @@ namespace Durin
 			}
 		}
 		FSceneTelemetryPublication(Telemetry, OutStatistics).Commit(
-			ViewInfo.Logical.PreparedView->Receiver.StaticMeshes, ViewInfo.Resolved.Scene.Receiver.StaticMeshes);
+			*ViewInfo.Logical.PreparedView, ViewInfo.Resolved.Scene);
 		if (OutStatistics && !Scope.empty())
 		{
 			const auto Passes = Graph.GetPasses();

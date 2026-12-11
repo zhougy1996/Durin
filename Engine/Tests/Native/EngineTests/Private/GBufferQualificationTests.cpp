@@ -39,7 +39,7 @@
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "RHITextureReadback.h"
-#include "Renderers/SceneVisibility.h"
+#include "Renderers/ViewRenderTelemetry.h"
 #include "RenderingThread.h"
 #include "SceneTestAccess.h"
 #include "SceneView.h"

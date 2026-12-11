@@ -3,7 +3,6 @@
 
 #include "Renderers/ViewPreparationMath.h"
 
-#include "Rendering/PrimitiveSceneProxy.h"
 #include "Scene.h"
 #include "SceneInfo.h"
 #include "Profiling/Profiling.h"
@@ -59,12 +58,11 @@ namespace Durin
 	auto PrepareSceneVisibility(
 		const FScene& Scene,
 		const FMainViewCullingPolicy& Policy,
-		FViewRenderTelemetry& Telemetry,
 		FSceneVisibilityResult& Result,
 		bool bCollectPrimitiveRecords) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareVisibility");
-		Telemetry.Visibility = {};
+		Result.Counts = {};
 		Result.PrimitiveRecords.clear();
 		Result.SceneInfos.clear();
 		const auto& SceneInfos = Scene.GetPrimitiveSceneInfos();
@@ -81,14 +79,14 @@ namespace Durin
 			const auto* SceneInfo = SceneInfos[Index];
 			check(SceneInfo != nullptr);
 			if (!SceneInfo) continue;
-			++Telemetry.Visibility.SubmittedPrimitives;
+			++Result.Counts.SubmittedPrimitives;
 			const auto Classification = Classified.Primitives[Index];
 			const bool bVisible = Classification != EPrimitiveVisibilityClassification::Hidden
 				&& Classification != EPrimitiveVisibilityClassification::FrustumCulled;
-			Telemetry.Visibility.HiddenPrimitives += Classification == EPrimitiveVisibilityClassification::Hidden;
-			Telemetry.Visibility.FrustumCulledPrimitives += Classification == EPrimitiveVisibilityClassification::FrustumCulled;
-			Telemetry.Visibility.InvalidViewFallbacks += Classification == EPrimitiveVisibilityClassification::VisibleInvalidViewFallback;
-			Telemetry.Visibility.InvalidBoundsFallbacks += Classification == EPrimitiveVisibilityClassification::VisibleInvalidBoundsFallback;
+			Result.Counts.HiddenPrimitives += Classification == EPrimitiveVisibilityClassification::Hidden;
+			Result.Counts.FrustumCulledPrimitives += Classification == EPrimitiveVisibilityClassification::FrustumCulled;
+			Result.Counts.InvalidViewFallbacks += Classification == EPrimitiveVisibilityClassification::VisibleInvalidViewFallback;
+			Result.Counts.InvalidBoundsFallbacks += Classification == EPrimitiveVisibilityClassification::VisibleInvalidBoundsFallback;
 			const bool bClassificationValid = Classification
 				!= EPrimitiveVisibilityClassification::Invalid;
 			checkf(bClassificationValid,
@@ -99,39 +97,34 @@ namespace Durin
 			{
 				continue;
 			}
-			++Telemetry.Visibility.VisiblePrimitives;
 			Result.SceneInfos.push_back(SceneInfo);
-			if (SceneInfo->GetKind() == EPrimitiveSceneProxyKind::SplineMesh)
-				++Telemetry.SplineMesh.VisibleSplineMeshCandidates;
 		}
 
-		const bool bCountersConserved = Telemetry.Visibility.SubmittedPrimitives
-			== Telemetry.Visibility.HiddenPrimitives + Telemetry.Visibility.FrustumCulledPrimitives
-				+ Telemetry.Visibility.VisiblePrimitives;
+		const bool bCountersConserved = Result.Counts.SubmittedPrimitives
+			== Result.Counts.HiddenPrimitives + Result.Counts.FrustumCulledPrimitives
+				+ Result.SceneInfos.size();
 		check(bCountersConserved);
 		const bool bRecordCountMatches =
 			!bCollectPrimitiveRecords
-			|| Result.PrimitiveRecords.size() == Telemetry.Visibility.SubmittedPrimitives;
+			|| Result.PrimitiveRecords.size() == Result.Counts.SubmittedPrimitives;
 		check(bRecordCountMatches);
 	}
 
 	auto PrepareSceneVisibility(
 		const FScene& Scene,
 		const FSceneView& View,
-		FViewRenderTelemetry& Telemetry,
 		FSceneVisibilityResult& Result,
 		bool bCollectPrimitiveRecords) -> void
 	{
-		PrepareSceneVisibility(Scene, ResolveMainViewCullingPolicy(View), Telemetry, Result, bCollectPrimitiveRecords);
+		PrepareSceneVisibility(Scene, ResolveMainViewCullingPolicy(View), Result, bCollectPrimitiveRecords);
 	}
 
 	auto PrepareSceneVisibility(
 		const FScene& Scene,
-		const FSceneView& View,
-		FViewRenderTelemetry& Telemetry) -> FSceneVisibilityResult
+		const FSceneView& View) -> FSceneVisibilityResult
 	{
 		FSceneVisibilityResult Result;
-		PrepareSceneVisibility(Scene, View, Telemetry, Result);
+		PrepareSceneVisibility(Scene, View, Result);
 		return Result;
 	}
 } // namespace Durin

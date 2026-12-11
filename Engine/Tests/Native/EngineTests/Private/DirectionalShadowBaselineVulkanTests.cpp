@@ -47,7 +47,7 @@
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/SceneRenderPlan.h"
 #include "Renderers/GBufferRenderer.h"
-#include "Renderers/SceneVisibility.h"
+#include "Renderers/ViewRenderTelemetry.h"
 #include "RenderingThread.h"
 #include "SceneTestAccess.h"
 #include "SceneInfo.h"

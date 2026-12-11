@@ -44,7 +44,7 @@ using Durin::Testing::ImportSceneForTest;
 #include "RHIGlobals.h"
 #include "RenderingThread.h"
 #include "RendererModule.h"
-#include "Renderers/SceneVisibility.h"
+#include "Renderers/ViewRenderTelemetry.h"
 #include "StaticMesh/StaticMesh.h"
 #include "AssetForge/Builtins/StaticMeshImport.h"
 #include "StaticMesh/StaticMeshFactoryTestSupport.h"

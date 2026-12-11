@@ -311,8 +311,6 @@ namespace Durin
 		std::vector<FPreparedStaticMeshDraw> Opaque;
 		std::vector<FPreparedStaticMeshDraw> Masked;
 		std::vector<FPreparedStaticMeshDraw> Translucent;
-		std::vector<size_t> RequestedLODHistogram;
-		std::vector<size_t> SelectedLODHistogram;
 		std::array<size_t, 6> SubmissionOutcomes{};
 		// A failed preparation task produced no usable draw list.
 		bool bPreparationFailed = false;
@@ -352,13 +350,8 @@ namespace Durin
 		size_t MaskedStateGroups = 0;
 		size_t OpaqueInputStateGroups = 0;
 		size_t MaskedInputStateGroups = 0;
-		size_t PipelineTransitions = 0;
-		size_t MaterialTransitions = 0;
-		size_t VertexFactoryTransitions = 0;
-		size_t GeometryTransitions = 0;
 		uint64 SortingNanoseconds = 0;
 		size_t PreparationTaskCount = 0;
-		uint64 PreparationJoinNanoseconds = 0;
 		size_t SharedPrimitiveFactBuilds = 0;
 		size_t SelectedLODFactBuilds = 0;
 		size_t SharedSectionFactBuilds = 0;

@@ -1,6 +1,6 @@
 #include "Renderers/SceneRenderTelemetry.h"
 
-#include "Renderers/StaticMeshRenderPreparation.h"
+#include "Renderers/SceneRenderGraphTypes.h"
 
 namespace Durin
 {
@@ -25,29 +25,31 @@ namespace Durin
 		return GViewRenderTelemetrySink.load(std::memory_order_acquire) != nullptr;
 	}
 
-	auto BuildSceneViewStatistics(const FViewRenderTelemetry& Telemetry)
-		-> FSceneViewStatistics
+	static auto BuildSceneViewStatistics(
+		const FViewRenderTelemetry& Telemetry,
+		const FPreparedStaticMeshView& Prepared,
+		const FResolvedStaticMeshView& Resolved,
+		const FSceneViewLightStatistics& SelectedLights
+	) -> FSceneViewStatistics
 	{
 		FSceneViewStatistics Result;
 		Result.Visibility.SubmittedPrimitives = Telemetry.Visibility.SubmittedPrimitives;
 		Result.Visibility.VisiblePrimitives = Telemetry.Visibility.VisiblePrimitives;
-		Result.StaticMesh.Primitives = Telemetry.StaticMesh.PreparedStaticMeshPrimitives;
-		Result.SplineMesh.Primitives = Telemetry.SplineMesh.PreparedSplineMeshPrimitives;
+		Result.StaticMesh.Primitives = Prepared.PreparedLocalPrimitives;
+		Result.SplineMesh.Primitives = Prepared.PreparedSplinePrimitives;
 
-		Result.SplineMesh.Triangles = Telemetry.SplineMesh.PreparedSplineMeshTriangles;
-		Result.StaticMesh.Triangles = Telemetry.StaticMesh.PreparedStaticMeshTriangles
-									  - std::min(Telemetry.StaticMesh.PreparedStaticMeshTriangles, Telemetry.SplineMesh.PreparedSplineMeshTriangles);
+		Result.SplineMesh.Triangles = Prepared.PreparedSplineTriangles;
+		Result.StaticMesh.Triangles = Prepared.SelectedTriangles
+									  - std::min(Prepared.SelectedTriangles, Prepared.PreparedSplineTriangles);
 		Result.Summary.Triangles = AddSaturated(
 			Result.StaticMesh.Triangles, Result.SplineMesh.Triangles
 		);
 		Result.Shadow.Triangles = Telemetry.DirectionalShadow.ShadowPreparedTriangles;
 
 		// Receiver native submissions already include GBuffer and forward/translucent draws.
-		Result.StaticMesh.DrawCalls = Telemetry.StaticMesh.NativeDrawSubmissions;
+		Result.StaticMesh.DrawCalls = Resolved.Observations.NativeDrawSubmissions;
 		Result.Shadow.DrawCalls = Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions;
-		Result.Lights.Directional = Telemetry.Lighting.SelectedDirectionalLights;
-		Result.Lights.Point = Telemetry.Lighting.SelectedPointLights;
-		Result.Lights.Spot = Telemetry.Lighting.SelectedSpotLights;
+		Result.Lights = SelectedLights;
 		Result.Shadow.Cascades = static_cast<uint32>(std::min<size_t>(
 			Telemetry.DirectionalShadow.ShadowCascadeCount, std::numeric_limits<uint32>::max()
 		));
@@ -102,6 +104,11 @@ namespace Durin
 		FViewRenderTelemetry& Telemetry
 	) -> void
 	{
+		Telemetry.StaticMesh.PreparedStaticMeshPrimitives = StaticMeshes.PreparedLocalPrimitives;
+		Telemetry.SplineMesh.PreparedSplineMeshPrimitives = StaticMeshes.PreparedSplinePrimitives;
+		Telemetry.StaticMesh.PreparedStaticMeshTriangles = StaticMeshes.SelectedTriangles;
+		Telemetry.SplineMesh.PreparedSplineMeshTriangles = StaticMeshes.PreparedSplineTriangles;
+		Telemetry.StaticMesh.NativeDrawSubmissions = Resolved.Observations.NativeDrawSubmissions;
 		Telemetry.StaticMesh.VisibleStaticMeshCandidates = StaticMeshes.VisibleLocalCandidates;
 		Telemetry.StaticMesh.DrawDescriptionReuses = StaticMeshes.DrawDescriptionReuses;
 		Telemetry.StaticMesh.DrawDescriptionBuilds = StaticMeshes.DrawDescriptionBuilds;
@@ -116,10 +123,6 @@ namespace Durin
 		Telemetry.StaticMesh.StaticMeshProjectedSizeFallbacks =
 			StaticMeshes.ProjectedSizeFallbacks;
 		Telemetry.StaticMesh.StaticMeshResourceFallbacks = StaticMeshes.ResourceFallbacks;
-		Telemetry.StaticMesh.RequestedStaticMeshLODHistogram =
-			StaticMeshes.RequestedLODHistogram;
-		Telemetry.StaticMesh.SelectedStaticMeshLODHistogram =
-			StaticMeshes.SelectedLODHistogram;
 		Telemetry.StaticMesh.OpaqueStaticMeshSections = StaticMeshes.OpaqueSections;
 		Telemetry.StaticMesh.MaskedStaticMeshSections = StaticMeshes.MaskedSections;
 		Telemetry.StaticMesh.TranslucentStaticMeshSections =
@@ -134,14 +137,6 @@ namespace Durin
 			StaticMeshes.OpaqueInputStateGroups;
 		Telemetry.StaticMesh.MaskedStaticMeshInputStateGroups =
 			StaticMeshes.MaskedInputStateGroups;
-		Telemetry.StaticMesh.StaticMeshPipelineTransitions =
-			StaticMeshes.PipelineTransitions;
-		Telemetry.StaticMesh.StaticMeshMaterialTransitions =
-			StaticMeshes.MaterialTransitions;
-		Telemetry.StaticMesh.StaticMeshVertexFactoryTransitions =
-			StaticMeshes.VertexFactoryTransitions;
-		Telemetry.StaticMesh.StaticMeshGeometryTransitions =
-			StaticMeshes.GeometryTransitions;
 		Telemetry.StaticMesh.StaticMeshResourceAttemptedDraws =
 			Resolved.Observations.ResourcePreparationAttemptedDraws;
 		Telemetry.StaticMesh.StaticMeshResourceSuccessfulDraws =
@@ -158,25 +153,44 @@ namespace Durin
 		Telemetry.StaticMesh.PreparedSurfaceBindingBatches = Resolved.Observations.PreparedSurfaceBindingBatches;
 	}
 
-	auto FSceneTelemetryPublication::Commit(const FPreparedStaticMeshView& StaticMeshes, const FResolvedStaticMeshView& Resolved) -> void
+	auto FSceneTelemetryPublication::Commit(const FSceneRenderPlan& Prepared, const FResolvedSceneResources& Resolved) -> void
 	{
 		if (bCommitted) return;
 		bCommitted = true;
 		const auto Sink = GViewRenderTelemetrySink.load(std::memory_order_acquire);
-		if (!OutStatistics && !Sink) return;
 
+		if (!Sink && !OutStatistics) return;
+		const auto& Lights = Prepared.Lighting.Lights;
+		// Packing admits the ID-sorted prefix that fits both the view and device budgets.
+		const size_t Count = Resolved.Lighting.LocalRecords.size();
+		check(Count <= Lights.Local.size());
+		const auto Admitted = std::span(Lights.Local).first(Count);
+		const size_t Points = std::ranges::count(Admitted, ELightSceneProxyKind::Point, &FPreparedLocalLight::Kind);
+		const FSceneViewLightStatistics Selected{Lights.Directional.size(), Points, Count - Points};
 		auto& View = Telemetry.View;
-		View.StaticMesh.PreparedStaticMeshPrimitives = StaticMeshes.PreparedLocalPrimitives;
-		View.SplineMesh.PreparedSplineMeshPrimitives = StaticMeshes.PreparedSplinePrimitives;
-		View.StaticMesh.PreparedStaticMeshTriangles = StaticMeshes.SelectedTriangles;
-		View.SplineMesh.PreparedSplineMeshTriangles = StaticMeshes.PreparedSplineTriangles;
-		View.StaticMesh.NativeDrawSubmissions = Resolved.Observations.NativeDrawSubmissions;
 		if (Sink)
 		{
-			ReduceDetailedStaticMeshTelemetry(StaticMeshes, Resolved, View);
+			auto& Diagnostic = View.Lighting;
+			Diagnostic.SubmittedDirectionalLights = Lights.SubmittedDirectional;
+			Diagnostic.RejectedDirectionalLights = Lights.RejectedDirectional;
+			Diagnostic.SelectedDirectionalLights = Selected.Directional;
+			Diagnostic.OverflowDirectionalLights = Lights.SubmittedDirectional - Lights.RejectedDirectional - Selected.Directional;
+			Diagnostic.SubmittedPointLights = Lights.Point.Submitted;
+			Diagnostic.RejectedPointLights = Lights.Point.Rejected;
+			Diagnostic.FrustumCulledPointLights = Lights.Point.FrustumCulled;
+			Diagnostic.VisiblePointLights = Lights.Point.Visible();
+			Diagnostic.SelectedPointLights = Selected.Point;
+			Diagnostic.OverflowPointLights = Lights.Point.Visible() - Selected.Point;
+			Diagnostic.SubmittedSpotLights = Lights.Spot.Submitted;
+			Diagnostic.RejectedSpotLights = Lights.Spot.Rejected;
+			Diagnostic.FrustumCulledSpotLights = Lights.Spot.FrustumCulled;
+			Diagnostic.VisibleSpotLights = Lights.Spot.Visible();
+			Diagnostic.SelectedSpotLights = Selected.Spot;
+			Diagnostic.OverflowSpotLights = Lights.Spot.Visible() - Selected.Spot;
+			ReduceDetailedStaticMeshTelemetry(Prepared.Receiver.StaticMeshes, Resolved.Receiver.StaticMeshes, View);
 			Sink(View);
 		}
 		if (OutStatistics)
-			*OutStatistics = BuildSceneViewStatistics(View);
+			*OutStatistics = BuildSceneViewStatistics(View, Prepared.Receiver.StaticMeshes, Resolved.Receiver.StaticMeshes, Selected);
 	}
 } // namespace Durin

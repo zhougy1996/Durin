@@ -127,8 +127,7 @@ namespace Durin
                 auto& [View, Prepared, Resolved] = Faces[Face];
                 View = FSceneView(Options);
                 View.SetViewRectangle({0, 0, Size, Size});
-                FViewRenderTelemetry Telemetry;
-                const auto Visible = PrepareSceneVisibility(Scene, View, Telemetry);
+                const auto Visible = PrepareSceneVisibility(Scene, View);
                 Prepared = PrepareStaticMeshView_RenderThread(Commands, Visible.SceneInfos, View,
                     ERasterMode::Solid, ERenderPreparationMode::SkyCapture);
                 if (Prepared.bPreparationFailed) return {};

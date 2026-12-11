@@ -13,7 +13,6 @@ namespace Durin
 	class FScene;
 	struct FSceneView;
 	struct FSceneViewRequirements;
-	struct FViewRenderTelemetry;
 
 	inline constexpr uint32 MaxPreparedDirectionalLights = 1;
 	inline constexpr uint32 DefaultLocalLightRecordBudget = 4;
@@ -38,11 +37,24 @@ namespace Durin
 		float OuterConeAngle = 0.0f;
 	};
 
+	struct FLocalLightGatherCounts
+	{
+		size_t Submitted = 0;
+		size_t Rejected = 0;
+		size_t FrustumCulled = 0;
+
+		auto Visible() const -> size_t { return Submitted - Rejected - FrustumCulled; }
+	};
+
 	// Owns the selected directional light and all visible locals for one view.
 	struct FPreparedLightView
 	{
 		std::vector<FPreparedDirectionalLight> Directional;
 		std::vector<FPreparedLocalLight> Local;
+		size_t SubmittedDirectional = 0;
+		size_t RejectedDirectional = 0;
+		FLocalLightGatherCounts Point;
+		FLocalLightGatherCounts Spot;
 	};
 
 	struct alignas(16) FForwardDirectionalLightUniform
@@ -113,10 +125,9 @@ namespace Durin
 
 	RENDERER_API auto GatherAndSortLights_RenderThread(
 		const FScene& Scene,
-		const FSceneViewRequirements& Requirements,
-		FViewRenderTelemetry& Telemetry) -> FPreparedLightView;
+		const FSceneViewRequirements& Requirements) -> FPreparedLightView;
 	RENDERER_API auto BuildLocalLightRecords(const FPreparedLightView& Lights, const FSceneView& View,
-		uint32 MaxRecords, FViewRenderTelemetry& Telemetry) -> std::vector<FForwardLocalLightUniform>;
+		uint32 MaxRecords) -> std::vector<FForwardLocalLightUniform>;
 
 	RENDERER_API auto BuildViewLightingUniform(
 		const FPreparedLightView& Lights,

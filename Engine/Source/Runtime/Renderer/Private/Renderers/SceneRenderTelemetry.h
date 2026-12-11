@@ -6,8 +6,8 @@
 
 namespace Durin
 {
-	struct FPreparedStaticMeshView;
-	struct FResolvedStaticMeshView;
+	struct FSceneRenderPlan;
+	struct FResolvedSceneResources;
 
 	// Owns the command-local diagnostic accumulator. Feature preparation and
 	// resolved execution values remain the authoritative sources; this value is
@@ -27,7 +27,7 @@ namespace Durin
 		{
 		}
 
-		auto Commit(const FPreparedStaticMeshView& Prepared, const FResolvedStaticMeshView& Resolved) -> void;
+		auto Commit(const FSceneRenderPlan& Prepared, const FResolvedSceneResources& Resolved) -> void;
 
 	private:
 		FSceneRenderTelemetry& Telemetry;

@@ -4,7 +4,7 @@ Summary: Define static-mesh render data, scene proxies, materials, draw preparat
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-11-13
+Last reviewed: 2026-12-11
 
 SplineMesh is a distinct primitive/deformation domain that borrows these
 StaticMesh LOD resources and uses the same material/pass/LOD/lighting policy.
@@ -336,16 +336,15 @@ Spline and sorted translucency retain individual commands. Staggered cascade
 updates remain outside this contract.
 
 View-local telemetry conserves visible candidates against prepared plus rejected
-primitives. Requested and selected LOD histograms each sum to prepared
-primitives, while selected section and triangle totals reconcile with their
+primitives. Each prepared primitive records its requested and selected LOD.
+Selected section and triangle totals reconcile with their
 Opaque, Masked, and Translucent pass totals. Resource preparation and execution
 separately conserve attempted draws against successful plus rejected draws, so a
 failed shader, pipeline, sampler, or incomplete command remains attributable to
-its rejection phase. Opaque/Masked input and final state-group counts plus
-pipeline, material, vertex-factory, and geometry transitions describe the effective
-ordering. Renderer emits one immutable `FViewRenderTelemetry` value through the
-development telemetry-snapshot sink for every `RenderViewFamily_RenderThread` invocation; it retains
-no view, target-size, or temporal telemetry cache.
+its rejection phase. Preparation checks that sorting the Opaque and Masked draws
+preserves or reduces the number of state groups in each list. When a detailed
+telemetry sink is registered, Renderer publishes a snapshot for each successfully
+submitted view.
 
 Opaque and Masked execute first after deterministic value-based grouping. Their
 keys compare effective pass and pipeline state, material/shader identity and

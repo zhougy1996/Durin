@@ -40,7 +40,7 @@
 #include "Renderers/SceneRenderTelemetry.h"
 #include "RendererFeatureTargetTestFixture.h"
 #include "Renderers/SceneRendererProfiling.h"
-#include "Renderers/SceneVisibility.h"
+#include "Renderers/ViewRenderTelemetry.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "Resources/FullscreenGeometryResources.h"

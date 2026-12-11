@@ -38,8 +38,7 @@ namespace Durin
 
 		FPreparedLightView Lights;
 		Lights.Local.push_back({.Id = FLightComponentId{}, .Position = View.ViewLocation + Offset, .Range = 4.0f});
-		FViewRenderTelemetry Telemetry;
-		const auto Records = BuildLocalLightRecords(Lights, View, 4, Telemetry);
+		const auto Records = BuildLocalLightRecords(Lights, View, 4);
 		EXPECT_EQ(FVector3f(Records.at(0).PositionInverseRange), FVector3f(Offset));
 		EXPECT_EQ(BuildViewLightingUniform(Lights, View).ViewPosition, FVector4f(0.0f));
 
@@ -456,7 +455,6 @@ namespace Durin
 		auto& Prepared = Chunk.Output;
 		Prepared.Primitives.resize(1);
 		Prepared.VisibleCandidates = Prepared.PreparedLocalPrimitives = 1;
-		Prepared.RequestedLODHistogram = Prepared.SelectedLODHistogram = {1};
 		Prepared.SelectedSections = Prepared.TranslucentSections = 4;
 		FPreparedStaticMeshDraw StaticNear;
 		StaticNear.Command = std::make_shared<const FMeshDrawDescription>();

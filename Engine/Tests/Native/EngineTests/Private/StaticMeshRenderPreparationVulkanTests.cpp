@@ -60,6 +60,7 @@
 #include "Modules/ModuleTestSupport.h"
 #include "Misc/FileHelper.h"
 #include "Renderers/SceneVisibility.h"
+#include "Renderers/ViewRenderTelemetry.h"
 #include "Renderers/DirectionalShadowView.h"
 #include "Renderers/DirectionalShadowRenderer.h"
 #include "SceneView.h"
@@ -1061,12 +1062,6 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 				Repeated.OpaqueInputStateGroups,
 				Prepared.OpaqueInputStateGroups);
 			EXPECT_EQ(Repeated.OpaqueStateGroups, Prepared.OpaqueStateGroups);
-			EXPECT_EQ(
-				Repeated.PipelineTransitions, Prepared.PipelineTransitions);
-			EXPECT_EQ(
-				Repeated.MaterialTransitions, Prepared.MaterialTransitions);
-			EXPECT_EQ(
-				Repeated.GeometryTransitions, Prepared.GeometryTransitions);
 		}
 	);
 	Durin::FlushRenderingCommands();
@@ -1154,8 +1149,6 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			EXPECT_EQ(Equality.Primitives[0].SelectedLODIndex, 0u);
 			EXPECT_EQ(Equality.SelectedTriangles, 4u);
 			EXPECT_EQ(Equality.SelectedSections, 1u);
-			EXPECT_EQ(Equality.SelectedLODHistogram,
-				(std::vector<size_t>{1u, 0u, 0u}));
 
 			const Durin::FPreparedStaticMeshView Middle =
 				Prepare(MakeOrthographicView(2.5));
@@ -1285,7 +1278,6 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 				Prepare(MakeOrthographicView(2.5));
 			EXPECT_TRUE(Unavailable.Primitives.empty());
 			EXPECT_EQ(Unavailable.RejectedPrimitives, 1u);
-			EXPECT_TRUE(Unavailable.SelectedLODHistogram.empty());
 			ASSERT_TRUE(MultiLODRenderData->InitResources(CommandList));
 			const Durin::FPreparedStaticMeshView Retried =
 				Prepare(MakeOrthographicView(2.5));
@@ -1903,8 +1895,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 		FSceneView View;
 		View.ViewRect.Width = 192; View.ViewRect.Height = 108;
 		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
-		FViewRenderTelemetry Telemetry;
-		const auto Visible = PrepareSceneVisibility(Scene, View, Telemetry);
+		const auto Visible = PrepareSceneVisibility(Scene, View);
 		ASSERT_EQ(Visible.SceneInfos.size(), 2u);
 		Snapshot = PrepareStaticMeshView_RenderThread(CommandList, Visible.SceneInfos, View, ERasterMode::Solid);
 		ASSERT_EQ(Snapshot.Primitives.size(), 4u);
@@ -2050,9 +2041,6 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 		ASSERT_EQ(Parallel->GetNumSections(), LargeExpected.GetNumSections());
 		EXPECT_EQ(Parallel->SubmissionOutcomes, LargeExpected.SubmissionOutcomes);
 		EXPECT_EQ(Parallel->SelectedTriangles, LargeExpected.SelectedTriangles);
-		EXPECT_EQ(Parallel->RequestedLODHistogram, LargeExpected.RequestedLODHistogram);
-		EXPECT_EQ(Parallel->SelectedLODHistogram, LargeExpected.SelectedLODHistogram);
-		EXPECT_EQ(Parallel->PipelineTransitions, LargeExpected.PipelineTransitions);
 		for (uint32 Index = 0; Index < Parallel->GetNumSections(); ++Index)
 		{
 			EXPECT_EQ(Parallel->GetDraw(Index).SortKey, LargeExpected.GetDraw(Index).SortKey);
@@ -2195,10 +2183,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 			EXPECT_EQ(Actual.SelectedTriangles, FrozenExpected.SelectedTriangles);
 			EXPECT_EQ(Actual.DrawDescriptionBuilds, FrozenExpected.DrawDescriptionBuilds);
 			EXPECT_EQ(Actual.VisibleCandidates, FrozenExpected.VisibleCandidates);
-			EXPECT_EQ(Actual.RequestedLODHistogram, FrozenExpected.RequestedLODHistogram);
-			EXPECT_EQ(Actual.SelectedLODHistogram, FrozenExpected.SelectedLODHistogram);
 			EXPECT_EQ(Actual.OpaqueInputStateGroups, FrozenExpected.OpaqueInputStateGroups);
-			EXPECT_EQ(Actual.PipelineTransitions, FrozenExpected.PipelineTransitions);
 			EXPECT_EQ(Actual.MaterialUniformGroups.size(), FrozenExpected.MaterialUniformGroups.size());
 			for (uint32 Index = 0; Index < Actual.GetNumSections(); ++Index)
 			{
@@ -3188,6 +3173,9 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 			EXPECT_EQ(CPUMerged.Pixels, Direct.Pixels); EXPECT_EQ(CPUMerged.GBuffer, Direct.GBuffer); EXPECT_EQ(CPUMerged.Shadow, Direct.Shadow);
 			EXPECT_EQ(DirectStats.StaticMesh.DrawCalls, 64u);
 			EXPECT_EQ(Exported.StaticMesh.DrawCalls, 1u);
+			// All 64 instances belong to one visible scene primitive.
+			EXPECT_EQ(Exported.Visibility.SubmittedPrimitives, 1u);
+			EXPECT_EQ(Exported.Visibility.VisiblePrimitives, 1u);
 			RequestedStatistics = nullptr;
             FObservation Unobserved; Render(Instanced.Get(), false, Mode, Unobserved);
             EXPECT_EQ(Unobserved.Pixels, CPUMerged.Pixels); EXPECT_EQ(Unobserved.GBuffer, CPUMerged.GBuffer);

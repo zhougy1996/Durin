@@ -133,8 +133,16 @@ namespace Durin
 		{
 			FSceneVisibilityResult& Visibility = Service.VisibilityScratch;
 			PrepareSceneVisibility(
-				*Scene, ViewInfo.Logical.Requirements.MainViewCulling, Telemetry.View, Visibility
+				*Scene, ViewInfo.Logical.Requirements.MainViewCulling, Visibility
 			);
+			Telemetry.View.Visibility = {
+				.SubmittedPrimitives = Visibility.Counts.SubmittedPrimitives,
+				.HiddenPrimitives = Visibility.Counts.HiddenPrimitives,
+				.FrustumCulledPrimitives = Visibility.Counts.FrustumCulledPrimitives,
+				.VisiblePrimitives = Visibility.SceneInfos.size(),
+				.InvalidBoundsFallbacks = Visibility.Counts.InvalidBoundsFallbacks,
+				.InvalidViewFallbacks = Visibility.Counts.InvalidViewFallbacks
+			};
 			if (DrawViewState)
 			{
 				if (ViewInfo.Settings.Mode.bEnableOcclusionCulling && Options.bEnableOcclusionHistory
@@ -157,7 +165,7 @@ namespace Durin
 			const bool MeasureLights = ViewInfo.Logical.Qualification.bMeasureLocalLights;
 			const auto GatherStart = MeasureLights ? FTime::Nanoseconds() : 0;
 			PreparedView.Lighting.Lights = GatherAndSortLights_RenderThread(
-				*Scene, ViewInfo.Logical.Requirements, Telemetry.View
+				*Scene, ViewInfo.Logical.Requirements
 			);
 			if (MeasureLights) Telemetry.View.Lighting.GatherNanoseconds = FTime::Nanoseconds() - GatherStart;
 			if (ViewInfo.Logical.Requirements.bDirectionalShadow && !PreparedView.Lighting.Lights.Directional.empty())
@@ -441,7 +449,7 @@ namespace Durin
 			Capabilities->MaxStorageBufferRange / sizeof(FForwardLocalLightUniform)));
 		const bool MeasureLights = ViewInfo.Logical.Qualification.bMeasureLocalLights;
 		const auto PackStart = MeasureLights ? FTime::Nanoseconds() : 0;
-		Resources.LocalRecords = BuildLocalLightRecords(PreparedView.Lighting.Lights, View, Budget, Telemetry.View);
+		Resources.LocalRecords = BuildLocalLightRecords(PreparedView.Lighting.Lights, View, Budget);
 		if (MeasureLights) Telemetry.View.Lighting.PackNanoseconds = FTime::Nanoseconds() - PackStart;
 		const uint32 Count = static_cast<uint32>(Resources.LocalRecords.size());
 		const uint32 Bytes = Count * sizeof(FForwardLocalLightUniform);

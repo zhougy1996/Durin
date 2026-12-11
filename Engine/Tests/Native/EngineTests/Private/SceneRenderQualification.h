@@ -44,7 +44,7 @@
 #include "StaticMesh/StaticMeshResources.h"
 #include "Renderers/SceneRenderPlan.h"
 #include "Renderers/SceneRendererProfiling.h"
-#include "Renderers/SceneVisibility.h"
+#include "Renderers/ViewRenderTelemetry.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Resources/RendererResourceCoordinator.h"
 #include "SceneViewProjection.h"
@@ -1153,6 +1153,12 @@ namespace Durin
 				{
 					ExtraPolicy.LocalLightRecordBudget = 4;
 					EXPECT_EQ(CaptureReceiver(Route), Dark);
+					if (Route == ELightReceiver::DeferredLocal)
+					{
+						RenderSubmission(&ViewStatistics, false, nullptr, false, false);
+						EXPECT_EQ(ViewStatistics.Lights.Point, 2u);
+						EXPECT_EQ(ViewStatistics.Lights.Spot, 2u);
+					}
 					ExtraPolicy.LocalLightRecordBudget = 32;
 					Remove(Fifth);
 					EXPECT_EQ(CaptureReceiver(Route), Dark);

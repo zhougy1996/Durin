@@ -989,15 +989,6 @@ namespace Durin
 				if (bReusePrimitive) return;
 				if (SelectedLODIndex != RequestedLODIndex) ++Result.ResourceFallbacks;
 				++Result.SelectedLODFactBuilds;
-				const size_t HistogramSize = Batch.LODCount;
-				Result.RequestedLODHistogram.resize(
-					std::max(Result.RequestedLODHistogram.size(), HistogramSize)
-				);
-				Result.SelectedLODHistogram.resize(
-					std::max(Result.SelectedLODHistogram.size(), HistogramSize)
-				);
-				++Result.RequestedLODHistogram[RequestedLODIndex];
-				++Result.SelectedLODHistogram[SelectedLODIndex];
 			};
 			for (const auto& Batch : Primitive.Batches)
 			{
@@ -1107,29 +1098,29 @@ namespace Durin
 
 		Result.RejectedSplinePrimitives = Result.VisibleSplineCandidates
 										  - std::min(Result.VisibleSplineCandidates, Result.PreparedSplinePrimitives);
+		auto CountStateGroups = [](const auto& Bucket) -> size_t {
+			if (Bucket.empty())
+			{
+				return 0;
+			}
+			size_t Groups = 1;
+			for (size_t Index = 1; Index < Bucket.size(); ++Index)
+			{
+				const FMeshDrawSortKey& Previous =
+					Bucket[Index - 1].SortKey.GetState();
+				const FMeshDrawSortKey& Current = Bucket[Index].SortKey.GetState();
+				const bool bStateChanged = Previous.Pipeline != Current.Pipeline
+										   || Previous.MaterialUniform != Current.MaterialUniform
+										   || Previous.VertexFactory != Current.VertexFactory;
+				Groups += bStateChanged ? 1u : 0u;
+			}
+			return Groups;
+		};
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.SortMeshDraws");
 			const auto SortingStart = std::chrono::steady_clock::now();
-			auto CountInputStateGroups = [](const auto& Bucket) -> size_t {
-				if (Bucket.empty())
-				{
-					return 0;
-				}
-				size_t Groups = 1;
-				for (size_t Index = 1; Index < Bucket.size(); ++Index)
-				{
-					const FMeshDrawSortKey& Previous =
-						Bucket[Index - 1].SortKey.GetState();
-					const FMeshDrawSortKey& Current = Bucket[Index].SortKey.GetState();
-					const bool bStateChanged = Previous.Pipeline != Current.Pipeline
-											   || Previous.MaterialUniform != Current.MaterialUniform
-											   || Previous.VertexFactory != Current.VertexFactory;
-					Groups += bStateChanged ? 1u : 0u;
-				}
-				return Groups;
-			};
-			Result.OpaqueInputStateGroups = CountInputStateGroups(Result.Opaque);
-			Result.MaskedInputStateGroups = CountInputStateGroups(Result.Masked);
+			Result.OpaqueInputStateGroups = CountStateGroups(Result.Opaque);
+			Result.MaskedInputStateGroups = CountStateGroups(Result.Masked);
 			auto StateSort = [](const FPreparedStaticMeshDraw& A,
 								const FPreparedStaticMeshDraw& B) {
 				return A.SortKey < B.SortKey;
@@ -1173,55 +1164,14 @@ namespace Durin
 																.count());
 
 		}
-		auto CountStateFacts = [&Result](const auto& Bucket) -> size_t {
-			if (Bucket.empty())
-			{
-				return 0;
-			}
-			size_t StateGroups = 1;
-			for (size_t Index = 1; Index < Bucket.size(); ++Index)
-			{
-				const FMeshDrawSortKey& Previous = Bucket[Index - 1].SortKey.GetState();
-				const FMeshDrawSortKey& Current = Bucket[Index].SortKey.GetState();
-				const bool bPipelineChanged =
-					Previous.Pipeline != Current.Pipeline;
-				const bool bMaterialChanged =
-					Previous.MaterialUniform != Current.MaterialUniform;
-				const bool bVertexFactoryChanged =
-					Previous.VertexFactory != Current.VertexFactory;
-				const bool bGeometryChanged =
-					Previous.Geometry != Current.Geometry
-					|| Bucket[Index - 1].SortKey.PrimitiveId != Bucket[Index].SortKey.PrimitiveId
-					|| Bucket[Index - 1].SortKey.BatchId != Bucket[Index].SortKey.BatchId
-					|| Bucket[Index - 1].SortKey.SelectedLODIndex != Bucket[Index].SortKey.SelectedLODIndex;
-				Result.PipelineTransitions += bPipelineChanged ? 1u : 0u;
-				Result.MaterialTransitions += bMaterialChanged ? 1u : 0u;
-				Result.VertexFactoryTransitions +=
-					bVertexFactoryChanged ? 1u : 0u;
-				Result.GeometryTransitions += bGeometryChanged ? 1u : 0u;
-				StateGroups += bPipelineChanged || bMaterialChanged
-									   || bVertexFactoryChanged ?
-								   1u :
-								   0u;
-			}
-			return StateGroups;
-		};
-		Result.OpaqueStateGroups = CountStateFacts(Result.Opaque);
-		Result.MaskedStateGroups = CountStateFacts(Result.Masked);
+		Result.OpaqueStateGroups = CountStateGroups(Result.Opaque);
+		Result.MaskedStateGroups = CountStateGroups(Result.Masked);
 		const bool bOpaqueGroupingDidNotRegress =
 			Result.OpaqueStateGroups <= Result.OpaqueInputStateGroups;
 		const bool bMaskedGroupingDidNotRegress =
 			Result.MaskedStateGroups <= Result.MaskedInputStateGroups;
 		check(bOpaqueGroupingDidNotRegress);
 		check(bMaskedGroupingDidNotRegress);
-		const size_t RequestedHistogramTotal = std::accumulate(
-			Result.RequestedLODHistogram.begin(),
-			Result.RequestedLODHistogram.end(), size_t{0}
-		);
-		const size_t SelectedHistogramTotal = std::accumulate(
-			Result.SelectedLODHistogram.begin(),
-			Result.SelectedLODHistogram.end(), size_t{0}
-		);
 		const size_t PreparedPrimitiveCount = Result.PreparedLocalPrimitives + Result.PreparedSplinePrimitives;
 		const size_t PreparedDrawCount = Result.GetNumSections();
 		const bool bPrimitiveCountersConserved = Result.VisibleCandidates
@@ -1234,16 +1184,10 @@ namespace Durin
 		const bool bPassTriangleCountersConserved = Result.SelectedTriangles
 													== Result.OpaqueTriangles + Result.MaskedTriangles
 														   + Result.TranslucentTriangles;
-		const bool bRequestedHistogramConserved =
-			RequestedHistogramTotal == Result.Primitives.size();
-		const bool bSelectedHistogramConserved =
-			SelectedHistogramTotal == Result.Primitives.size();
 		check(bPrimitiveCountersConserved);
 		check(bSectionCountersConserved);
 		check(bPassSectionCountersConserved);
 		check(bPassTriangleCountersConserved);
-		check(bRequestedHistogramConserved);
-		check(bSelectedHistogramConserved);
 		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("prepared_batches={} draws={} opaque={} masked={} translucent={}", Result.Primitives.size(), Result.GetNumSections(), Result.Opaque.size(), Result.Masked.size(), Result.Translucent.size()));
 	}
 	auto PrepareStaticMeshInputs(const FStaticMeshPreparationInputs& Inputs) -> FPreparedStaticMeshView
@@ -1309,10 +1253,6 @@ namespace Durin
 				Target.push_back(std::move(Draw));
 			}
 		};
-		auto AddHistogram = [](auto& Target, const auto& Source) {
-			Target.resize(std::max(Target.size(), Source.size()));
-			for (size_t Index = 0; Index < Source.size(); ++Index) Target[Index] += Source[Index];
-		};
 		for (auto& Chunk : Chunks)
 		{
 			const auto PrimitiveBase = static_cast<uint32>(Result.Primitives.size());
@@ -1321,8 +1261,6 @@ namespace Durin
 			AppendDraws(Result.Opaque, Chunk.Output.Opaque, PrimitiveBase);
 			AppendDraws(Result.Masked, Chunk.Output.Masked, PrimitiveBase);
 			AppendDraws(Result.Translucent, Chunk.Output.Translucent, PrimitiveBase);
-			AddHistogram(Result.RequestedLODHistogram, Chunk.Output.RequestedLODHistogram);
-			AddHistogram(Result.SelectedLODHistogram, Chunk.Output.SelectedLODHistogram);
 			for (size_t Index = 0; Index < Result.SubmissionOutcomes.size(); ++Index)
 				Result.SubmissionOutcomes[Index] += Chunk.Output.SubmissionOutcomes[Index];
 			Result.UnavailableBatches.insert(Result.UnavailableBatches.end(),
@@ -1422,15 +1360,10 @@ namespace Durin
 		};
 		if (IsCanceled()) return std::unexpected(FStaticMeshPreparationError{.Code = EStaticMeshPreparationFailure::Canceled});
 		if (Work.InlineOutput) return std::move(*Work.InlineOutput);
-		const auto JoinStart = std::chrono::steady_clock::now();
 		Work.Completion.Wait();
-		const auto JoinDuration = std::chrono::steady_clock::now() - JoinStart;
 
 		if (IsCanceled()) return std::unexpected(FStaticMeshPreparationError{.Code = EStaticMeshPreparationFailure::Canceled});
-		auto Prepared = std::move(Work.Completion.GetResult());
-		if (Prepared)
-			Prepared->PreparationJoinNanoseconds = static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(JoinDuration).count());
-		return Prepared;
+		return std::move(Work.Completion.GetResult());
 	}
 } // namespace Durin
 

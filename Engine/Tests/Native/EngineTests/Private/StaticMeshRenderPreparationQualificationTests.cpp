@@ -109,9 +109,7 @@ TEST(FStaticMeshRenderPreparationQualificationTests,
 			auto ContainerBytes = [](const Durin::FPreparedStaticMeshView& Prepared) {
 				return Prepared.Primitives.capacity() * sizeof(Durin::FPreparedStaticMeshPrimitive)
 					+ (Prepared.Opaque.capacity() + Prepared.Masked.capacity()
-						+ Prepared.Translucent.capacity()) * sizeof(Durin::FPreparedStaticMeshDraw)
-					+ (Prepared.RequestedLODHistogram.capacity()
-						+ Prepared.SelectedLODHistogram.capacity()) * sizeof(size_t);
+						+ Prepared.Translucent.capacity()) * sizeof(Durin::FPreparedStaticMeshDraw);
 			};
 			RecordProperty("baseline_primitives", std::to_string(PrimitiveCount));
 			RecordProperty("baseline_draws", "256");
@@ -260,12 +258,11 @@ TEST(FStaticMeshRenderPreparationQualificationTests, RecordsDisjointViewCacheChu
 				View.ViewMatrix = Math::TranslationMatrix(-View.ViewLocation);
 				View.ProjectionMatrix[0][0] = View.ProjectionMatrix[1][1] = 1.0 / 50.0;
 
-				FViewRenderTelemetry VisibilityTelemetry;
 				FSceneView InitializedView(View);
 				InitializedView.SetViewRectangle(View.UnconstrainedViewRect);
-				const auto Visible = PrepareSceneVisibility(*Scene, InitializedView, VisibilityTelemetry);
+				const auto Visible = PrepareSceneVisibility(*Scene, InitializedView);
 				ASSERT_EQ(Visible.SceneInfos.size(), KeysPerView);
-				ASSERT_EQ(VisibilityTelemetry.Visibility.FrustumCulledPrimitives, KeysPerView);
+				ASSERT_EQ(Visible.Counts.FrustumCulledPrimitives, KeysPerView);
 				for (const auto* Info : Visible.SceneInfos)
 				{
 					ASSERT_GT(Info->GetId().Value, Index * KeysPerView);

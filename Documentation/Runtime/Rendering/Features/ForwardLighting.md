@@ -4,7 +4,7 @@ Summary: Define scene-light ownership, deterministic view selection, and the sha
 
 Modules: Engine, Renderer
 
-Last reviewed: 2026-11-11
+Last reviewed: 2026-12-11
 
 Directional direct lighting may be attenuated by the selected view-local
 shadow described in [Directional Shadows](DirectionalShadows.md). The shadow
@@ -82,10 +82,12 @@ the combined point/spot candidate list are each ordered by ascending
 `FLightComponentId`. Gather retains one directional light and every visible local. The renderer snapshots a local record budget per submission. Resource resolution packs the ordered prefix across both families up to that budget and the backend storage range. Ordinary views use four. Qualification can select another budget (including zero) independently for each view. Sequential
 views prepare independently and do not retain `FLightSceneInfo` pointers.
 
-`FViewRenderTelemetry` records submitted, invalid/disabled, frustum-culled,
-visible, selected (GPU-admitted), and overflow values by family. Submitted counts cover lights visited
-for this view. Resource resolution records packed bytes after a successful
-uniform allocation. Preparation asserts:
+`PerViewStatistics.Lights` counts the prepared directional selection and the
+point and spot entries in the prefix actually packed for the GPU. A detailed
+subscriber also receives submitted, rejected, frustum-culled, visible, and
+overflow counts as applicable to each light family. Gather checks that accepted
+candidates reconcile with the visited scene lists. For a successfully submitted
+view the counts satisfy
 
 ```text
 directional submitted = rejected + selected + overflow
