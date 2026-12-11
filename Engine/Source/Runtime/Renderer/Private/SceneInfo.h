@@ -125,7 +125,8 @@ namespace Durin
 
 		auto GetId() const -> FLightComponentId { return Proxy->GetDesc().Id; }
 		auto GetKind() const -> ELightSceneProxyKind { return Kind; }
-		auto GetInfluenceBounds() const -> const FBox& { return InfluenceBounds; }
+		auto GetBoundingSphere() const -> const FVector4& { return BoundingSphere; }
+		auto GetSpotCone() const -> const FVector4f& { return SpotCone; }
 		auto GetProxy() const -> const FLightSceneProxy& { return *Proxy; }
 		RENDERER_API auto GetDirectionalProxy() const -> const FDirectionalLightSceneProxy&;
 		RENDERER_API auto GetPointProxy() const -> const FPointLightSceneProxy&;
@@ -134,7 +135,8 @@ namespace Durin
 	private:
 		std::shared_ptr<FLightSceneProxy> Proxy;
 		ELightSceneProxyKind Kind = ELightSceneProxyKind::Directional;
-		FBox InfluenceBounds;
+		FVector4 BoundingSphere{0}; // World-space center and radius.
+		FVector4f SpotCone{0};
 	};
 
 	// Owns one attached cloud candidate and its proxy-to-scene association.

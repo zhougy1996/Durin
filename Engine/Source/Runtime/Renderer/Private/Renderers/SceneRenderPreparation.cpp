@@ -480,7 +480,7 @@ namespace Durin
 			(Requirements.bIsolatedDeferred || !Resources.bDrawLocalLightVolumes));
 		if (bBuildGrid)
 		{
-			Resources.LocalLightGrid = BuildLocalLightGrid(View, Records, Capabilities->MaxStorageBufferRange);
+			Resources.LocalLightGrid = BuildLocalLightGrid(View, Resources.PackedLocalLights, Capabilities->MaxStorageBufferRange);
 			const auto& Grid = Resources.LocalLightGrid;
 			const uint32 Bytes = Grid.BufferBytes;
 			if (!Bytes) return ERenderViewResult::RendererResourcesUnavailable;

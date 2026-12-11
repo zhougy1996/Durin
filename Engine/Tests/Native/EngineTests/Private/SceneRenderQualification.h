@@ -35,6 +35,7 @@
 #include "NativeTestSupport.h"
 #include "GBufferReadbackTestSupport.h"
 #include "PreDisplayReadbackTestSupport.h"
+#include "QualificationViewPreparation.h"
 #include "RDG/RDGParameterStruct.h"
 #include "RHI.h"
 #include "RHICommandList.h"
@@ -1183,6 +1184,86 @@ namespace Durin
 				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Spot);
 				FlushRenderingCommands();
 			}
+			// The cone crosses the first eye's 64-pixel tile boundary and the second eye's frustum edge.
+			using FEyeImages = std::array<FByteBuffer, 2>;
+			const auto CaptureStereo = [&](bool Clustered, FEyeImages& Images) {
+				EnqueueRenderCommand("StereoSpotEdge", [&](FRHICommandListImmediate& Commands) {
+					auto Policy = ExtraPolicy;
+					Policy.bForceClusteredLocalLights = Clustered;
+					Policy.bUseAttenuationSphereForSpotVolumes = !Clustered;
+					FScopedRendererQualificationPolicy Qualification(Policy);
+					FSceneViewFamily Family;
+					Family.Scene = Scene;
+					Family.Options = ExtraOptions;
+					for (uint32 Eye = 0; Eye < 2; ++Eye)
+					{
+						auto View = MakeSceneCloudView(128, 64);
+						View.ViewFamily = &Family;
+						View.UnconstrainedViewRect.X = Eye * 128;
+						View.ViewLocation.y = Eye ? 90 : -25;
+						View.ViewMatrix = BuildViewMatrix(View.ViewLocation, glm::normalize(FVector3{1, 0, 0.1}));
+						if (!Clustered) View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+						View.PreDisplay = [&, Eye](auto& Graph, const auto& Inputs) {
+							return Tests::AddPreDisplayReadbackPass(Graph, Inputs, &Images[Eye]);
+						};
+						AddSceneView(std::move(View));
+					}
+					const auto Target = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D(
+						"StereoSpotEdge", 256, 64, EPixelFormat::SRGBA8_UNORM)
+						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
+					ASSERT_TRUE(Target);
+					ASSERT_TRUE(Tests::PrepareQualificationView(Renderer, Commands, Family, Target));
+					++GRenderFrameCounterRenderThread;
+					Commands.GetExecutor().SubmitBeginFrame();
+					Renderer.BeginFrame_RenderThread(Commands);
+					const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+					Commands.GetExecutor().SubmitEndFrame();
+					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+					EXPECT_EQ(Result.Result, ERenderViewResult::Success);
+				});
+				FlushRenderingCommands();
+			};
+			FEyeImages Unlit, Reference, Grid;
+			CaptureStereo(false, Unlit);
+			auto* EdgeSpot = PublishLightForTest<FSpotLightSceneProxy>(*Scene, FLightComponentId(25005),
+				FSpotLightSceneData{.Position = {135, -25, 2510}, .Direction = {-1, 0, 0}, .Intensity = 8000,
+					.Range = 70, .InnerConeAngle = 25, .OuterConeAngle = 25});
+			ASSERT_TRUE(EdgeSpot);
+			CaptureStereo(false, Reference);
+			CaptureStereo(true, Grid);
+			for (uint32 Eye = 0; Eye < 2; ++Eye)
+			{
+				const size_t Pitch = Reference[Eye].size() / (64 * 8);
+				ASSERT_TRUE(Pitch == 128 || Pitch == 256) << Pitch;
+				ASSERT_EQ(Reference[Eye].size(), Grid[Eye].size());
+				ASSERT_EQ(Reference[Eye].size(), Unlit[Eye].size());
+				uint32 BoundaryLit = 0, Missing = 0, MaxError = 0, AlphaErrors = 0;
+				for (uint32 Y = 0; Y < 64; ++Y)
+					for (uint32 X = 0; X < 128; ++X)
+					{
+						const size_t Offset = (Y * Pitch + (Pitch == 256 ? Eye * 128 : 0) + X) * 8;
+						const auto* Ref = Reference[Eye].data() + Offset;
+						const auto* Actual = Grid[Eye].data() + Offset;
+						const auto* DarkPixel = Unlit[Eye].data() + Offset;
+						const bool Lit = std::memcmp(Ref, DarkPixel, 6) != 0;
+						if (Lit && (Eye ? X == 0 || X == 127 : X == 63 || X == 64)) ++BoundaryLit;
+						Missing += Lit && std::memcmp(Actual, DarkPixel, 6) == 0;
+						std::array<uint16, 4> A, B;
+						std::memcpy(A.data(), Actual, 8);
+						std::memcpy(B.data(), Ref, 8);
+						AlphaErrors += A[3] != B[3];
+						for (size_t C = 0; C < 3; ++C)
+							MaxError = std::max(MaxError, uint32(std::abs(int(A[C]) - int(B[C]))));
+					}
+				EXPECT_GT(BoundaryLit, 0u);
+				EXPECT_EQ(Missing, 0u);
+				EXPECT_LE(MaxError, 2u);
+				EXPECT_EQ(AlphaErrors, 0u);
+				std::cout << "Stereo spot eye=" << Eye << " lit_boundary_pixels=" << BoundaryLit << " missing=" << Missing
+					<< " max_rgb_half_ulp=" << MaxError << " alpha_mismatches=" << AlphaErrors << '\n';
+			}
+			FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, EdgeSpot);
+			FlushRenderingCommands();
 			// All three local lights now accumulate directly into HDR.
 			auto* Red = PublishLightForTest<FPointLightSceneProxy>(*Scene, FLightComponentId(25001),
 				FPointLightSceneData{.Position = Center, .Color = {1, 0, 0}, .Intensity = 8000, .Range = 65});

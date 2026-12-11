@@ -15,7 +15,7 @@ namespace Durin
 	class FFullscreenGeometryResources;
 	class FRHICommandListImmediate;
 	struct FSceneView;
-	struct FForwardLocalLightUniform;
+	struct FPackedLocalLights;
 	struct FProductionDeferredPassParameters;
 	struct FDeferredDirectionalLightingPassParameters;
 
@@ -189,7 +189,7 @@ namespace Durin
 		auto DrawIsolated_RenderThread(FRHICommandListImmediate& Commands,
 			const FDeferredDirectionalLightingPassParameters& PassParameters, const FPreparedDraw& Draw) -> void;
 		auto PrepareProduction_RenderThread(FRHICommandListImmediate& Commands, const FRenderParameters& Parameters,
-			std::span<const FForwardLocalLightUniform> Lights)
+			const FPackedLocalLights* Lights)
 			-> std::shared_ptr<const FPreparedDraw>;
 		void DrawProduction_RenderThread(FRHICommandListImmediate& Commands,
 			const FProductionDeferredPassParameters& Parameters, const FPreparedDraw& Draw);
@@ -198,7 +198,7 @@ namespace Durin
 	private:
 		auto EnsureCommonResources_RenderThread(FRHICommandListImmediate& CommandList) -> bool;
 		auto PrepareDraw(FRHICommandListImmediate& Commands, const FRenderParameters& Parameters,
-			bool bProduction, FPreparedDraw& Draw, std::span<const FForwardLocalLightUniform> Lights) -> bool;
+			bool bProduction, FPreparedDraw& Draw, const FPackedLocalLights* Lights) -> bool;
 		template<typename PassType>
 		auto RecordDraw(FRHICommandListImmediate& Commands, const FPreparedDraw& Draw,
 			const PassType& PassParameters) -> void;

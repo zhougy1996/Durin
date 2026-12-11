@@ -2530,10 +2530,21 @@ TEST(FRendererSceneContractTests, LocalLightGridSeparatesScreenAndDepthAndHonors
 	using namespace Durin;
 	FSceneView View;
 	View.ViewRect = {16, 8, 128, 64};
-	std::vector<FForwardLocalLightUniform> Records(33);
+	FPackedLocalLights Lights;
+	Lights.Records.resize(33);
+	auto& Records = Lights.Records;
 	for (auto& Record : Records) Record.PositionInverseRange = {-0.5f, 0, 0.5f, 100.0f};
 	Records.back().PositionInverseRange.x = 100.0f;
-	auto Grid = BuildLocalLightGrid(View, Records, UINT32_MAX);
+	for (const auto& Record : Records) Lights.BoundingSpheres.emplace_back(FVector3(Record.PositionInverseRange), 0.01);
+	// This spot points away from the tile boundary. Only its attenuation sphere overlaps the left tile.
+	FSpotLightSceneData Spot{.Position = {0.3, 0, 0.5}, .Direction = {1, 0, 0}, .Range = 0.8f,
+		.InnerConeAngle = 10, .OuterConeAngle = 20};
+	FLightSceneInfo SpotInfo(std::make_shared<FSpotLightSceneProxy>(FLightComponentId(99), Spot));
+	Records[1].PositionInverseRange = FVector4f(FVector3f(Spot.Position), 1.f / Spot.Range);
+	Records[1].DirectionType = {1, 0, 0, 1};
+	Records[1].SpotCone = SpotInfo.GetSpotCone();
+	Lights.BoundingSpheres[1] = SpotInfo.GetBoundingSphere();
+	auto Grid = BuildLocalLightGrid(View, Lights, UINT32_MAX);
 	ASSERT_GE(Grid.Upload.size(), 80u + Records.size() * 88u);
 	const auto Word = [&](size_t Offset) {
 		uint32 Value;
@@ -2548,11 +2559,12 @@ TEST(FRendererSceneContractTests, LocalLightGridSeparatesScreenAndDepthAndHonors
 	const size_t Bounds = Word(72);
 	ASSERT_LE(Bounds + 33 * 24, Grid.Upload.size());
 	EXPECT_EQ(Word(Bounds), 0u);
+	EXPECT_EQ(Word(Bounds + 24), 1u); // First X tile of the spot.
 	EXPECT_EQ(Word(Bounds + 32 * 24), 1u);
 	EXPECT_LT(Word(Bounds + 20), Word(Bounds + 32 * 24 + 8));
 	const uint32 Minimum = uint32(Grid.Upload.size()) + 8 + uint32(Records.size()) * 4;
-	EXPECT_EQ(BuildLocalLightGrid(View, Records, Minimum).BufferBytes, Minimum);
-	EXPECT_EQ(BuildLocalLightGrid(View, Records, Minimum - 1).BufferBytes, 0u);
+	EXPECT_EQ(BuildLocalLightGrid(View, Lights, Minimum).BufferBytes, Minimum);
+	EXPECT_EQ(BuildLocalLightGrid(View, Lights, Minimum - 1).BufferBytes, 0u);
 }
 
 TEST(FRendererSceneContractTests, PreparedLightsCullOnlyOutsideLocalInfluenceBounds)

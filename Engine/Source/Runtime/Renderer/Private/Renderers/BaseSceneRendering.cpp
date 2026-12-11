@@ -129,7 +129,7 @@ namespace Durin
 			}
 			auto Draw = !bMissingEnvironment && Resources.LocalLighting.LocalLights && Inputs.SceneTextures.Color && Selected
 				? Inputs.DeferredRenderer.PrepareProduction_RenderThread(Commands, *Selected,
-					Inputs.Resolved.Lighting.bDrawLocalLightVolumes ? std::span(Inputs.Resolved.Lighting.PackedLocalLights.Records) : std::span<const FForwardLocalLightUniform>{}) : nullptr;
+					Inputs.Resolved.Lighting.bDrawLocalLightVolumes ? &Inputs.Resolved.Lighting.PackedLocalLights : nullptr) : nullptr;
 			if (!Draw)
 			{
 				return std::unexpected(bMissingEnvironment ? ERenderViewResult::RequiredEnvironmentUnavailable

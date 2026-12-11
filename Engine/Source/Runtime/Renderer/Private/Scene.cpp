@@ -285,24 +285,22 @@ namespace Durin
 		, Kind(Proxy->GetKind())
 	{
 		Proxy->AttachToSceneInfo(this);
-		FVector3 Position(0.0);
-		double Range = 0.0;
 		if (Kind == ELightSceneProxyKind::Point)
 		{
 			const auto& Data = GetPointProxy().GetData();
-			Position = Data.Position;
-			Range = Data.Range;
+			BoundingSphere = FVector4(Data.Position, Data.Range);
 		}
 		else if (Kind == ELightSceneProxyKind::Spot)
 		{
 			const auto& Data = GetSpotProxy().GetData();
-			Position = Data.Position;
-			Range = Data.Range;
-		}
-		if (Range > 0.0)
-		{
-			InfluenceBounds.AddPoint(Position - FVector3(Range));
-			InfluenceBounds.AddPoint(Position + FVector3(Range));
+			const float Inner = std::cos(Math::DegreesToRadians(Data.InnerConeAngle));
+			const float Outer = std::cos(Math::DegreesToRadians(Data.OuterConeAngle));
+			const float Width = Inner - Outer;
+			SpotCone = FVector4f(Inner, Outer, Width > 1.e-6f ? 1.f / Width : 0.f, Width > 1.e-6f ? 0.f : 1.f);
+			const double Cos = std::clamp(double(Outer), 0.0, 1.0);
+			const bool Wide = Cos * Cos < 0.5;
+			const double Radius = Wide ? Data.Range * std::sqrt(1.0 - Cos * Cos) : Data.Range / (2.0 * Cos);
+			BoundingSphere = FVector4(Data.Position + Data.Direction * (Wide ? Data.Range * Cos : Radius), Radius);
 		}
 	}
 

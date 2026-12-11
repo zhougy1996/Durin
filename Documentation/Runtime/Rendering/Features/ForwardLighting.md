@@ -54,11 +54,13 @@ bound to 89 degrees. Directions are normalized before publication. Invalid
 directly submitted proxy values remain in scene ownership but are rejected as a
 complete candidate during view preparation and never reach the GPU payload.
 
-Point and spot influence use the conservative sphere `(position, range)`, stored
-as its enclosing AABB in `FLightSceneInfo`. Normal view visibility rejects only
-bounds classified outside the fitted view frustum, so plane-intersecting and
-boundary bounds remain eligible. Fine spot-cone and per-object culling are not
-part of this contract.
+Each local light caches a world-space bounding sphere in `FLightSceneInfo`. Point
+lights use their attenuation sphere. Spot lights enclose their spherical sector
+using the outer cone angle and the light direction. Family collection and per-view
+selection test this sphere against the frustum planes, keeping plane contact visible.
+Packing translates its center once per selected view. Grid projection and deferred
+volume depth testing share these bounds. Shading uses the physical light origin
+and attenuation range from the 64-byte GPU record.
 
 ## Per-view selection and diagnostics
 

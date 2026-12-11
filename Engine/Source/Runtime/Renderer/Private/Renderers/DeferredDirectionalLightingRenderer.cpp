@@ -299,7 +299,7 @@ namespace Durin
 	}
 
 	auto FDeferredDirectionalLightingRenderer::PrepareProduction_RenderThread(FRHICommandListImmediate& Commands,
-		const FRenderParameters& Parameters, std::span<const FForwardLocalLightUniform> Lights) -> std::shared_ptr<const FPreparedDraw>
+		const FRenderParameters& Parameters, const FPackedLocalLights* Lights) -> std::shared_ptr<const FPreparedDraw>
 	{
 		auto Draw = std::make_shared<FPreparedDraw>();
 		return PrepareDraw(Commands, Parameters, true, *Draw, Lights) ? Draw : nullptr;
@@ -327,7 +327,7 @@ namespace Durin
 	}
 
 	auto FDeferredDirectionalLightingRenderer::PrepareDraw(FRHICommandListImmediate& CommandList,
-		const FRenderParameters& Parameters, bool bProduction, FPreparedDraw& Draw, std::span<const FForwardLocalLightUniform> Lights) -> bool
+		const FRenderParameters& Parameters, bool bProduction, FPreparedDraw& Draw, const FPackedLocalLights* Lights) -> bool
 	{
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
@@ -387,8 +387,8 @@ namespace Durin
 			}
 		}
 		Uniform.ViewOrigin = FVector2f(View->ViewRect.X, View->ViewRect.Y);
-		Uniform.bUseLightVolumes = !Lights.empty();
-		if (!Lights.empty())
+		Uniform.bUseLightVolumes = Lights && !Lights->Records.empty();
+		if (Lights && !Lights->Records.empty())
 		{
 			Draw.VolumeVS = Map.GetShader<FLightVolumeVS>();
 			Draw.VolumePS = Map.GetShader<FLightVolumePS>();
@@ -403,16 +403,18 @@ namespace Durin
 			const bool Perspective = glm::dot(Row(3), Row(3)) > 1e-12;
 			const FVector3 NearNormal = Reversed ? Row(3) - Row(2) : Row(2);
 			const double NearNormalLength = glm::length(NearNormal);
-			Draw.LightDraws.reserve(Lights.size());
-			for (const auto& Light : Lights)
+			check(Lights->Records.size() == Lights->BoundingSpheres.size());
+			Draw.LightDraws.reserve(Lights->Records.size());
+			for (size_t ILight = 0; ILight < Lights->Records.size(); ++ILight)
 			{
+				const auto& Light = Lights->Records[ILight];
 				struct alignas(16) FVolumeUniform { std::array<FVector4f, 4> ClipRows; FForwardLocalLightUniform Light; };
 				FVolumeUniform Volume{};
 				const FVector3 Position(Light.PositionInverseRange);
 				const auto Center = M * FVector4(Position, 1.0);
 				const double Radius = 1.0 / Light.PositionInverseRange.w;
-				FVector3 BoundsOffset{0};
-				double BoundsRadius = Radius;
+				const FVector4 Sphere = Parameters.bUseAttenuationSphereForSpotVolumes
+					? FVector4(Position, Radius) : Lights->BoundingSpheres[ILight];
 				// Enclose the curved cap between rings and the circular cone between sides.
 				FVector3 X{1, 0, 0}, Y{0, 1, 0}, Z{0, 0, 1};
 				if (Light.DirectionType.w > 0.5f)
@@ -423,14 +425,6 @@ namespace Durin
 					Y = glm::cross(Z, X);
 					const double CapScale = 1.0 / std::cos(std::acos(std::clamp(double(Light.SpotCone.y), -1.0, 1.0)) / FState::Rings);
 					const double RingScale = CapScale / std::cos(3.141592653589793 / FState::Sides);
-					if (!Parameters.bUseAttenuationSphereForSpotVolumes)
-					{
-						// UE's sphere encloses the attenuation-limited cone (including its spherical cap).
-						const double CosOuter = std::clamp(double(Light.SpotCone.y), 0.0, 1.0);
-						const bool Wide = CosOuter * CosOuter < 0.5;
-						BoundsRadius = Wide ? Radius * std::sqrt(1.0 - CosOuter * CosOuter) : Radius / (2.0 * CosOuter);
-						BoundsOffset = Z * (Wide ? Radius * CosOuter : BoundsRadius);
-					}
 					X *= RingScale;
 					Y *= RingScale;
 					Z *= CapScale;
@@ -441,10 +435,10 @@ namespace Durin
 					Volume.ClipRows[I] = FVector4f(Radius * FVector3(glm::dot(R, X), glm::dot(R, Y), glm::dot(R, Z)), Center[I]);
 					Volume.ClipRows[I].x *= float(Winding);
 				}
-				const FVector3 BoundsCenter = Position + BoundsOffset;
-				const double PaddedRadius = 1.05 * BoundsRadius;
+				const FVector3 BoundsCenter = FVector3(Sphere);
+				const double PaddedRadius = 1.05 * Sphere.w;
 				const double Guard = PaddedRadius + 2.0 * View->NearClipDistance;
-				const double NearDistance = (Reversed ? Center.w - Center.z : Center.z) + glm::dot(NearNormal, BoundsOffset);
+				const double NearDistance = (Reversed ? Center.w - Center.z : Center.z) + glm::dot(NearNormal, BoundsCenter - Position);
 				const bool Entry = Perspective && glm::dot(BoundsCenter, BoundsCenter) > Guard * Guard
 					&& NearDistance > PaddedRadius * NearNormalLength;
 				// Keep the exit surface for near-plane intersections and orthographic views.

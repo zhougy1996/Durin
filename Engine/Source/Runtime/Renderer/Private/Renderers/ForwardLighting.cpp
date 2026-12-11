@@ -48,10 +48,13 @@ namespace Durin
 
 	}
 
-	static auto IsLightVisible(const FSceneViewRequirements& Requirements, const FBox& Bounds) -> bool
+	static bool IntersectsLightSphere(const FViewFrustum& Frustum, const FVector4& Sphere)
 	{
-		const auto& Frustum = Requirements.MainViewCulling.Frustum;
-		return !Frustum || ClassifyWorldBounds(*Frustum, Bounds) != EViewBoundsClassification::Outside;
+		const double Scale = std::max({1.0, std::abs(Sphere.x), std::abs(Sphere.y), std::abs(Sphere.z), Sphere.w});
+		const double Limit = -Sphere.w - PlaneTouchRelativeEpsilon * Scale;
+		return std::ranges::none_of(Frustum.Planes, [&](const FVector4& Plane) {
+			return glm::dot(Plane, FVector4(FVector3(Sphere), 1.0)) < Limit;
+		});
 	}
 
 	void FSceneRenderer::GatherAndSortLights(FSortedLightSetSceneInfo& Result) const
@@ -91,14 +94,15 @@ namespace Durin
 				++Counts.Rejected;
 				return;
 			}
-			const auto& Bounds = Info.GetInfluenceBounds();
+			const auto& Bounds = Info.GetBoundingSphere();
 			bool bChannelMatched = false;
 			for (const auto& View : Views)
 			{
 				if (!View.Logical.Requirements.bSelectLocalLights
 					|| !(Info.GetProxy().GetViewLightingChannelMask() & View.ViewLightingChannelMask)) continue;
 				bChannelMatched = true;
-				if (IsLightVisible(View.Logical.Requirements, Bounds))
+				const auto& Frustum = View.Logical.Requirements.MainViewCulling.Frustum;
+				if (!Frustum || IntersectsLightSphere(*Frustum, Bounds))
 				{
 					Result.SortedLights.emplace_back(&Info);
 					return;
@@ -245,6 +249,7 @@ namespace Durin
 		Result.Point = Lights.Point;
 		Result.Spot = Lights.Spot;
 		Result.Records.reserve(Lights.GetLocalLights().size());
+		Result.BoundingSpheres.reserve(Lights.GetLocalLights().size());
 		for (const auto& Entry : Lights.GetLocalLights())
 		{
 			const auto* Info = Entry.LightSceneInfo;
@@ -255,11 +260,13 @@ namespace Durin
 				++Counts.Rejected;
 				continue;
 			}
-			if (ViewFrustum && ClassifyWorldBounds(*ViewFrustum, Info->GetInfluenceBounds()) == EViewBoundsClassification::Outside)
+			if (ViewFrustum && !IntersectsLightSphere(*ViewFrustum, Info->GetBoundingSphere()))
 			{
 				++Counts.FrustumCulled;
 				continue;
 			}
+			const auto& Sphere = Info->GetBoundingSphere();
+			Result.BoundingSpheres.emplace_back(View.TranslateWorldPosition(FVector3(Sphere)), Sphere.w);
 			auto& Packed = Result.Records.emplace_back();
 			const auto PackCommon = [&](const auto& Light) {
 				Packed.PositionInverseRange = FVector4f(FVector3f(View.TranslateWorldPosition(Light.Position)), 1.0f / Light.Range);
@@ -276,13 +283,7 @@ namespace Durin
 				const auto& Light = Info->GetSpotProxy().GetData();
 				PackCommon(Light);
 				Packed.DirectionType = FVector4f(FVector3f(Light.Direction), 1.0f);
-				const float InnerCos = std::cos(Math::DegreesToRadians(Light.InnerConeAngle));
-				const float OuterCos = std::cos(Math::DegreesToRadians(Light.OuterConeAngle));
-				const float Denominator = InnerCos - OuterCos;
-				Packed.SpotCone = FVector4f(
-					InnerCos, OuterCos,
-					Denominator > 1.0e-6f ? 1.0f / Denominator : 0.0f,
-					Denominator > 1.0e-6f ? 0.0f : 1.0f);
+				Packed.SpotCone = Info->GetSpotCone();
 			}
 		}
 		check(Result.Records.size() == Result.Point.Visible() + Result.Spot.Visible());
@@ -307,9 +308,11 @@ namespace Durin
 			Lighting.GridPipeline, Lighting.LocalLightGrid.Groups);
 	}
 
-	auto BuildLocalLightGrid(const FSceneView& View, std::span<const FForwardLocalLightUniform> Records,
+	auto BuildLocalLightGrid(const FSceneView& View, const FPackedLocalLights& Lights,
 		uint32 MaxBytes) -> FLocalLightGrid
 	{
+		const std::span Records(Lights.Records);
+		check(Records.size() == Lights.BoundingSpheres.size());
 		struct FBounds { std::array<uint32, 3> Min, Max; };
 		struct FHeader
 		{
@@ -338,9 +341,9 @@ namespace Durin
 		};
 		for (uint32 Index = 0; Index < Records.size(); ++Index)
 		{
-			const auto& PositionRange = Records[Index].PositionInverseRange;
-			const FVector3 Center(PositionRange);
-			const double Radius = 1.0 / PositionRange.w;
+			const auto& Sphere = Lights.BoundingSpheres[Index];
+			const FVector3 Center(Sphere);
+			const double Radius = Sphere.w;
 			FVector2 Min(1.0), Max(-1.0);
 			for (uint32 Corner = 0; Corner < 8; ++Corner)
 			{

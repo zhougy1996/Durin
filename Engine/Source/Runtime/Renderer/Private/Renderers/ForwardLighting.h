@@ -122,6 +122,7 @@ namespace Durin
 	struct FPackedLocalLights
 	{
 		std::vector<FForwardLocalLightUniform> Records;
+		std::vector<FVector4> BoundingSpheres; // Camera-relative center and radius, in record order.
 		size_t NumPointLights = 0;
 		FLocalLightGatherCounts Point;
 		FLocalLightGatherCounts Spot;
@@ -138,7 +139,7 @@ namespace Durin
 	};
 
 	// Upload contains projected bounds and records. Compute writes the cell headers and indices.
-	RENDERER_API auto BuildLocalLightGrid(const FSceneView& View, std::span<const FForwardLocalLightUniform> Records,
+	RENDERER_API auto BuildLocalLightGrid(const FSceneView& View, const FPackedLocalLights& Lights,
 		uint32 MaxBytes) -> FLocalLightGrid;
 
 	RENDERER_API auto BuildViewLightingUniform(

@@ -2858,6 +2858,10 @@ TEST(FStaticMeshRenderPreparationVulkanTests, FamilyPacksAllChannelVisibleLights
 	for (const auto& [Id, Mask] : std::array<std::pair<uint64, uint8>, 2>{{{20, 1}, {25, 2}}})
 		ASSERT_NE(PublishLightForTest<FSpotLightSceneProxy>(*Scene, FLightComponentId(Id),
 			FSpotLightSceneData{.Position = {0.75, 0, 0.5}, .Direction = {0, 0, -4}, .Intensity = static_cast<float>(Id), .Range = 0.1f}, Mask), nullptr);
+	// Its attenuation sphere touches the left frustum, but the cone points entirely into the right view.
+	ASSERT_NE(PublishLightForTest<FSpotLightSceneProxy>(*Scene, FLightComponentId(45),
+		FSpotLightSceneData{.Position = {1.15, 0, 0.5}, .Direction = {1, 0, 0}, .Intensity = 45,
+			.Range = 0.2f, .InnerConeAngle = 10, .OuterConeAngle = 20}, 3), nullptr);
 	FlushRenderingCommands();
 
 	const auto TargetDesc = FRHITextureCreateDesc::Create2D("FamilySortedLights", 128, 64, EPixelFormat::SRGBA8_UNORM)
@@ -2896,8 +2900,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, FamilyPacksAllChannelVisibleLights
 					const auto Union = FamilyLights.GetLocalLights();
 					std::vector<uint64> FamilyIds;
 					for (const auto& Entry : Union) FamilyIds.push_back(Entry.LightSceneInfo->GetId().Value);
-					const std::vector<uint64> ExpectedIds = RightMask == 1 ? std::vector<uint64>{10, 35, 20}
-						: RightMask == 2 ? std::vector<uint64>{10, 30, 20, 25} : std::vector<uint64>{10, 20};
+					const std::vector<uint64> ExpectedIds = RightMask == 1 ? std::vector<uint64>{10, 35, 20, 45}
+						: RightMask == 2 ? std::vector<uint64>{10, 30, 20, 25, 45} : std::vector<uint64>{10, 20};
 					EXPECT_EQ(FamilyIds, ExpectedIds);
 					const auto Views = FSceneRendererTestAccess::GetViews(*Submission);
 					for (size_t I = 0; I < Views.size(); ++I)
@@ -2918,15 +2922,16 @@ TEST(FStaticMeshRenderPreparationVulkanTests, FamilyPacksAllChannelVisibleLights
 						const auto& Packed = Views[I].Resolved.Scene.Lighting.PackedLocalLights;
 						const uint32 VisiblePerKind = I == 0 || RightMask != 0 ? 1u : 0u;
 						EXPECT_EQ(Packed.Point.Visible(), VisiblePerKind);
-						EXPECT_EQ(Packed.Spot.Visible(), VisiblePerKind);
-						ASSERT_EQ(Packed.Records.size(), 2 * VisiblePerKind);
-						const std::array<int, 2> ExpectedIntensities = I == 0 ? std::array{10, 20}
-							: RightMask == 1 ? std::array{35, 20} : std::array{30, 25};
+						const uint32 RightOnly = I == 1 && RightMask != 0 ? 1u : 0u;
+						EXPECT_EQ(Packed.Spot.Visible(), VisiblePerKind + RightOnly);
+						ASSERT_EQ(Packed.Records.size(), 2 * VisiblePerKind + RightOnly);
+						const std::array<int, 3> ExpectedIntensities = I == 0 ? std::array{10, 20, 0}
+							: RightMask == 1 ? std::array{35, 20, 45} : std::array{30, 25, 45};
 						for (size_t J = 0; J < Packed.Records.size(); ++J)
 						{
 							EXPECT_EQ(Packed.Records[J].ColorIntensity.w, ExpectedIntensities[J]);
 							if (Packed.Records[J].DirectionType.w == 1)
-								EXPECT_EQ(Packed.Records[J].DirectionType, FVector4f(0, 0, -1, 1));
+								EXPECT_EQ(Packed.Records[J].DirectionType, ExpectedIntensities[J] == 45 ? FVector4f(1, 0, 0, 1) : FVector4f(0, 0, -1, 1));
 						}
 					}
 					Examined = true;
@@ -2937,15 +2942,15 @@ TEST(FStaticMeshRenderPreparationVulkanTests, FamilyPacksAllChannelVisibleLights
 			ASSERT_EQ(Result.Result, ERenderViewResult::Success);
 			EXPECT_TRUE(Examined);
 			ASSERT_TRUE(Result.GraphCapture);
-			// The right view has selected lights but no receivers or base-pass extension.
-			EXPECT_EQ(std::ranges::count(Result.GraphCapture->Passes, "View[0]/Scene.LightGridInjection", &FRDGPassCapture::Name), 1);
+			// The left view uses deferred volumes. The right view has no receivers.
+			EXPECT_EQ(std::ranges::count(Result.GraphCapture->Passes, "View[0]/Scene.LightGridInjection", &FRDGPassCapture::Name), 0);
 			EXPECT_EQ(std::ranges::count(Result.GraphCapture->Passes, "View[1]/Scene.LightGridInjection", &FRDGPassCapture::Name), 0);
 
 			ASSERT_EQ(Result.PerViewStatistics.size(), 2u);
 			EXPECT_EQ(Result.PerViewStatistics[0].Lights.Point, 1u);
 			EXPECT_EQ(Result.PerViewStatistics[0].Lights.Spot, 1u);
 			EXPECT_EQ(Result.PerViewStatistics[1].Lights.Point, RightMask != 0 ? 1u : 0u);
-			EXPECT_EQ(Result.PerViewStatistics[1].Lights.Spot, RightMask != 0 ? 1u : 0u);
+			EXPECT_EQ(Result.PerViewStatistics[1].Lights.Spot, RightMask != 0 ? 2u : 0u);
 		}
 	});
 	FlushRenderingCommands();
