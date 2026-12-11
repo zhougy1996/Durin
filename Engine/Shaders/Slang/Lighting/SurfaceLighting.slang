@@ -86,10 +86,27 @@ public float3 EvaluateSurfaceLocalLighting(
 }
 
 public float3 AccumulateViewLocalLights(float3 result, float3 baseColor, float metallic, float specular, float roughness,
-    float3 worldPosition, FSurfaceLightingFrame frame, StructuredBuffer<FForwardLocalLightUniform> records, uint count, float clearCoat = 0.0, float clearCoatRoughness = 0.1)
+    float3 worldPosition, FSurfaceLightingFrame frame, ByteAddressBuffer records, uint count, uint2 pixel, float clearCoat = 0.0, float clearCoatRoughness = 0.1)
 {
-    for (uint i = 0; i < count; ++i)
-        result += EvaluateSurfaceLocalLighting(baseColor, metallic, specular, roughness, worldPosition, frame, records[i], clearCoat, clearCoatRoughness);
+    if (count == 0) return result;
+    uint4 grid = records.Load4(0);
+    uint4 layout = records.Load4(16);
+    float3 zParams = asfloat(records.Load3(32));
+    float depth = dot(float4(worldPosition, 1), asfloat(records.Load4(48)));
+    uint z = uint(clamp(log2(max(1.0, depth * zParams.x + zParams.y)) * zParams.z, 0.0, float(layout.y - 1)));
+    uint2 tile = min((max(pixel, grid.xy) - grid.xy) >> layout.x, grid.zw - 1);
+    uint cell = (z * grid.w + tile.y) * grid.z + tile.x;
+    uint2 list = records.Load2(records.Load(68) + cell * 8);
+    for (uint i = 0; i < list.y; ++i)
+    {
+        uint offset = 80 + records.Load(layout.w + (list.x + i) * 4) * 64;
+        FForwardLocalLightUniform light;
+        light.PositionInverseRange = asfloat(records.Load4(offset));
+        light.DirectionType = asfloat(records.Load4(offset + 16));
+        light.ColorIntensity = asfloat(records.Load4(offset + 32));
+        light.SpotCone = asfloat(records.Load4(offset + 48));
+        result += EvaluateSurfaceLocalLighting(baseColor, metallic, specular, roughness, worldPosition, frame, light, clearCoat, clearCoatRoughness);
+    }
     return result;
 }
 

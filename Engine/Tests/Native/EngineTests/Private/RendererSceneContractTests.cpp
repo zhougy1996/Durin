@@ -1820,7 +1820,7 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	Lights.SubmittedDirectional = 1;
 	const auto LocalOwners = AddAlternatingLocalLights(Lights, 6);
 	Resolved.Lighting.NumDirectionalLights = 1;
-	Resolved.Lighting.PackedLocalLights = Durin::BuildLocalLightRecords(Lights, {}, 5);
+	Resolved.Lighting.PackedLocalLights = Durin::BuildLocalLightRecords(Lights, {});
 	Telemetry.DirectionalShadow.ShadowValidReceiverViews = 1;
 	Telemetry.DirectionalShadow.ShadowCascadeCount = 3;
 	Telemetry.ContactShadow.ContactShadowDispatches = 1;
@@ -1858,7 +1858,7 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	EXPECT_EQ(Statistics.Shadow.ContactRoute, Durin::EContactShadowExecutionRoute::Compute);
 	EXPECT_EQ(Statistics.Lights.Directional, 1u);
 	EXPECT_EQ(Statistics.Lights.Point, 3u);
-	EXPECT_EQ(Statistics.Lights.Spot, 2u);
+	EXPECT_EQ(Statistics.Lights.Spot, 3u);
 	EXPECT_EQ(Statistics.VolumetricCloud.Quality, Durin::EVolumetricCloudQuality::Epic);
 	EXPECT_EQ(Statistics.VolumetricCloud.DebugMode, Durin::EVolumetricCloudDebugMode::Transmittance);
 	EXPECT_EQ(Statistics.VolumetricCloud.Route, Durin::EVolumetricCloudExecutionRoute::Compute);
@@ -2413,10 +2413,10 @@ TEST(FRendererSceneContractTests, LocalLightConsumersFollowViewAndOutput)
 	FSceneView View;
 	FSceneViewRenderOptions Options;
 	FRendererQualificationPolicy Qualification;
-	auto Check = [&](bool Forward, bool Deferred) {
+	auto Check = [&](bool Select, bool Deferred) {
 		const auto Requirements = BuildSceneViewRequirements(View, Options, Qualification);
-		EXPECT_EQ(Requirements.bForwardLocalLights, Forward);
-		EXPECT_EQ(Requirements.bDeferredLocalLights, Deferred);
+		EXPECT_EQ(Requirements.bSelectLocalLights, Select);
+		EXPECT_EQ(Requirements.bEvaluateDeferredLocalLights, Deferred);
 	};
 	View.Settings.Mode.RenderMode = ERenderMode::Lit;
 	Check(true, true);
@@ -2428,12 +2428,12 @@ TEST(FRendererSceneContractTests, LocalLightConsumersFollowViewAndOutput)
 	Qualification.bEnableGBuffer = true;
 	Check(false, false);
 	Qualification.bEnableDeferredDirectional = true;
-	Check(false, true);
+	Check(true, true);
 	Qualification = {};
 	for (const auto Output : {EDeferredDirectionalDebugMode::Local, EDeferredDirectionalDebugMode::Final})
 	{
 		Options.DeferredDirectionalDebugMode = Output;
-		Check(false, true);
+		Check(true, true);
 	}
 	Options.GroundTruthAmbientOcclusionDebugMode = EGroundTruthAmbientOcclusionDebugMode::Raw;
 	Check(false, false);
@@ -2453,7 +2453,7 @@ static auto PrepareLightsForContract(Durin::FScene& Scene, const Durin::FSceneVi
 	return FSceneRendererTestAccess::GatherLights(Renderer);
 }
 
-TEST(FRendererSceneContractTests, PreparedLightsUseStableIdAndSharedLocalBudget)
+TEST(FRendererSceneContractTests, PreparedLightsKeepStableTypeAndIdOrder)
 {
 	FRenderingThreadScope RenderingThread;
 	for (const bool bReverse : {false, true})
@@ -2513,9 +2513,9 @@ TEST(FRendererSceneContractTests, PreparedLightsUseStableIdAndSharedLocalBudget)
 		ASSERT_EQ(Observed->GetLocalLights().size(), 6u);
 		EXPECT_EQ(Observed->Point.Visible(), 3u);
 		EXPECT_EQ(Observed->Spot.Visible(), 3u);
-		const auto Records = Durin::BuildLocalLightRecords(*Observed, View, 4).Records;
+		const auto Records = Durin::BuildLocalLightRecords(*Observed, View).Records;
 		const std::array ExpectedIds{2u, 4u, 6u, 1u, 3u, 5u};
-		ASSERT_EQ(Records.size(), 4u);
+		ASSERT_EQ(Records.size(), ExpectedIds.size());
 		for (size_t Index = 0; Index < Records.size(); ++Index)
 			EXPECT_EQ(Records[Index].ColorIntensity.w, static_cast<float>(ExpectedIds[Index]));
 		for (size_t Index = 0; Index < Observed->GetLocalLights().size(); ++Index)
@@ -2525,21 +2525,34 @@ TEST(FRendererSceneContractTests, PreparedLightsUseStableIdAndSharedLocalBudget)
 	}
 }
 
-TEST(FRendererSceneContractTests, LocalLightAdmissionPacksOnlyTheRequestedPrefix)
+TEST(FRendererSceneContractTests, LocalLightGridSeparatesScreenAndDepthAndHonorsDeviceCapacity)
 {
 	using namespace Durin;
-	FSortedLightSetSceneInfo Lights;
-	const auto LocalOwners = AddAlternatingLocalLights(Lights, 33);
 	FSceneView View;
-	for (uint32 Budget : {32u, 4u, 0u, 5u, 8u, 33u, 64u})
-	{
-		const auto Packed = BuildLocalLightRecords(Lights, View, Budget);
-		const auto Count = std::min(Budget, 33u);
-		ASSERT_EQ(Packed.Records.size(), Count);
-		EXPECT_EQ(Packed.NumPointLights, std::min(17u, Count));
-		for (uint32 Index = 0; Index < Count; ++Index)
-			EXPECT_EQ(Packed.Records[Index].ColorIntensity.w, static_cast<float>(Lights.GetLocalLights()[Index].LightSceneInfo->GetId().Value));
-	}
+	View.ViewRect = {16, 8, 128, 64};
+	std::vector<FForwardLocalLightUniform> Records(33);
+	for (auto& Record : Records) Record.PositionInverseRange = {-0.5f, 0, 0.5f, 100.0f};
+	Records.back().PositionInverseRange.x = 100.0f;
+	auto Grid = BuildLocalLightGrid(View, Records, UINT32_MAX);
+	ASSERT_GE(Grid.Upload.size(), 80u + Records.size() * 88u);
+	const auto Word = [&](size_t Offset) {
+		uint32 Value;
+		std::memcpy(&Value, Grid.Upload.data() + Offset, sizeof(Value));
+		return Value;
+	};
+	EXPECT_EQ(Word(0), 16u);
+	EXPECT_EQ(Word(4), 8u);
+	EXPECT_EQ(Word(8), 2u);
+	EXPECT_EQ(Word(16), 6u);
+	EXPECT_EQ(Word(20), 32u);
+	const size_t Bounds = Word(72);
+	ASSERT_LE(Bounds + 33 * 24, Grid.Upload.size());
+	EXPECT_EQ(Word(Bounds), 0u);
+	EXPECT_EQ(Word(Bounds + 32 * 24), 1u);
+	EXPECT_LT(Word(Bounds + 20), Word(Bounds + 32 * 24 + 8));
+	const uint32 Minimum = uint32(Grid.Upload.size()) + 8 + uint32(Records.size()) * 4;
+	EXPECT_EQ(BuildLocalLightGrid(View, Records, Minimum).BufferBytes, Minimum);
+	EXPECT_EQ(BuildLocalLightGrid(View, Records, Minimum - 1).BufferBytes, 0u);
 }
 
 TEST(FRendererSceneContractTests, PreparedLightsCullOnlyOutsideLocalInfluenceBounds)

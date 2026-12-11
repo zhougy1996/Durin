@@ -181,13 +181,11 @@ namespace Durin
 			Diagnostic.FrustumCulledPointLights = Lights.Point.FrustumCulled;
 			Diagnostic.VisiblePointLights = Lights.Point.Visible();
 			Diagnostic.SelectedPointLights = Selected.Point;
-			Diagnostic.OverflowPointLights = Lights.Point.Visible() - Selected.Point;
 			Diagnostic.SubmittedSpotLights = Lights.Spot.Submitted;
 			Diagnostic.RejectedSpotLights = Lights.Spot.Rejected;
 			Diagnostic.FrustumCulledSpotLights = Lights.Spot.FrustumCulled;
 			Diagnostic.VisibleSpotLights = Lights.Spot.Visible();
 			Diagnostic.SelectedSpotLights = Selected.Spot;
-			Diagnostic.OverflowSpotLights = Lights.Spot.Visible() - Selected.Spot;
 			ReduceDetailedStaticMeshTelemetry(Prepared.Receiver.StaticMeshes, Resolved.Receiver.StaticMeshes, View);
 			Sink(View);
 		}

@@ -42,7 +42,6 @@ namespace Durin
 	struct FRendererQualificationPolicy
 	{
 		bool bDisableISMInstanceRanges = false;
-		std::optional<uint32> LocalLightRecordBudget;
 		bool bMeasureLocalLights = false;
 		bool bMeasurePreparationCacheMemory = false;
 		bool bFailLocalLightAllocation = false;

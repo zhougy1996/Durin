@@ -1,6 +1,6 @@
 // Owner parameter declarations; compiler allocation is deliberately absent.
 MATERIAL_PARAMETER(Pass, Lighting, ConstantBuffer<FViewLightingUniform>, UniformBuffer, UniformBufferDynamic, true, Pass)
-MATERIAL_PARAMETER(Pass, LocalLights, StructuredBuffer<FForwardLocalLightUniform>, StorageBuffer, StorageBuffer, true, Pass)
+MATERIAL_PARAMETER(Pass, LocalLights, ByteAddressBuffer, StorageBuffer, StorageBuffer, true, Pass)
 MATERIAL_PARAMETER(Pass, EnvironmentIrradiance, TextureCube<float4>, Texture, Texture, true, Pass)
 MATERIAL_PARAMETER(Pass, EnvironmentPrefiltered, TextureCube<float4>, Texture, Texture, true, Pass)
 MATERIAL_PARAMETER(Pass, EnvironmentBrdfLut, Texture2D<float4>, Texture, Texture, true, Pass)

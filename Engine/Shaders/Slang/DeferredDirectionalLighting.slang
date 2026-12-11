@@ -85,7 +85,7 @@ Texture2DArray<float> DirectionalShadowTexture;
 SamplerComparisonState DirectionalShadowSampler;
 ConstantBuffer<FDeferredDirectionalViewUniform> View;
 ConstantBuffer<FViewLightingUniform> Lighting;
-StructuredBuffer<FForwardLocalLightUniform> LocalLights;
+ByteAddressBuffer LocalLights;
 Texture2D<float> GroundTruthAmbientOcclusionRaw;
 Texture2D<float> GroundTruthAmbientOcclusionFiltered;
 Texture2D<float> ContactVisibility;
@@ -203,7 +203,7 @@ FDeferredLightingOutput EvaluateDeferredLighting(VSOutput input, bool includeEmi
 			float4(1.0 - contactVisibility, 0.0, 0.0, 1.0), directional);
 
     float3 local = AccumulateViewLocalLights(float3(0.0), record.baseColor, record.metallic, record.specular, record.roughness,
-        worldPosition, frame, LocalLights, Lighting.Counts.y, record.clearCoat, record.clearCoatRoughness);
+        worldPosition, frame, LocalLights, Lighting.Counts.y, uint2(input.pos.xy), record.clearCoat, record.clearCoatRoughness);
 
     float3 environment = EvaluateSurfaceEnvironmentLighting(
         record.baseColor,

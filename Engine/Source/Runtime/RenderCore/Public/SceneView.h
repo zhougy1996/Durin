@@ -191,7 +191,6 @@ namespace Durin
 		EVolumetricCloudDebugMode DebugMode = EVolumetricCloudDebugMode::Lit;
 	};
 
-	inline constexpr uint32 DefaultLocalLightRecordBudget = 4;
 
 	// Captures rendering behavior with the view submitted to the render thread.
 	// Feature-owned groups keep the immutable snapshot cohesive as capabilities grow.
@@ -202,7 +201,6 @@ namespace Durin
 		FSceneViewDirectionalShadowSettings DirectionalShadow;
 		FSceneViewAmbientOcclusionSettings AmbientOcclusion;
 		FSceneViewVolumetricCloudSettings VolumetricCloud;
-		uint32 LocalLightRecordBudget = DefaultLocalLightRecordBudget;
 	};
 
 	// Supplies one submission-local cube environment without publishing scene state.

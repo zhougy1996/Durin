@@ -20,9 +20,8 @@ namespace Durin
 	struct FSceneViewRequirements
 	{
 		FMainViewCullingPolicy MainViewCulling;
-		uint32 LocalLightRecordBudget = DefaultLocalLightRecordBudget;
-		bool bForwardLocalLights = false;
-		bool bDeferredLocalLights = false;
+		bool bSelectLocalLights = false;
+		bool bEvaluateDeferredLocalLights = false;
 		bool bDirectionalShadow = false;
 		bool bIsolatedDeferred = false;
 	};

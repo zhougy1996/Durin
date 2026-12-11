@@ -139,7 +139,7 @@ float4 FragmentMain(
             shadow.attenuation, s.clearCoat, s.clearCoatRoughness);
     }
     direct = AccumulateViewLocalLights(direct, s.baseColor, s.metallic, s.specular, shading.effectiveRoughness,
-        input.worldPosition, lightingFrame, LocalLights, Lighting.Counts.y, s.clearCoat, s.clearCoatRoughness);
+        input.worldPosition, lightingFrame, LocalLights, Lighting.Counts.y, uint2(input.pos.xy), s.clearCoat, s.clearCoatRoughness);
     float3 environment = EvaluateSurfaceEnvironmentLighting(s.baseColor,
         s.metallic, s.specular, shading.effectiveRoughness, s.ambientOcclusion,
         lightingFrame, EnvironmentIrradiance, EnvironmentPrefiltered,

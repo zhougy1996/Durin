@@ -62,8 +62,8 @@ part of this contract.
 
 ## Per-view selection and diagnostics
 
-The fitted `FSceneViewRequirements` declares forward and deferred local-light
-consumers before collection. Lit views can evaluate local light in forward
+The fitted `FSceneViewRequirements` determines which views select local lights
+before family collection. Lit views can evaluate local light in forward
 materials, including sorted translucency and wireframe. Solid Lit also needs
 the production deferred pass. On Unlit views, an isolated deferred Local or
 Final output, or a qualification of composed lighting, needs the list. An AO
@@ -74,7 +74,7 @@ depth alone request no local lights.
 once per family submission if any view needs local lights. The shared
 `FSortedLightSetSceneInfo` includes each valid local light visible to at least
 one consuming view. Each view checks the common proxy's view lighting channel
-mask and its fitted frustum before spending its record budget. With frustum
+mask and its fitted frustum before packing its records. With frustum
 culling disabled, the channel mask still applies.
 Both passes consume the same per-view selection. An empty
 selection sets the uniform's local count to zero. Directional light selection
@@ -88,11 +88,13 @@ multiplied by intensity, then the lowest `FLightComponentId` for an exact tie.
 The family keeps one `FSortedLightSceneInfo` array. The local record range contains
 point lights followed by spot lights, with ascending component ID within each type.
 The remaining entries are directionals. Each view compares matching directionals
-when choosing its main light. Resource resolution
-filters the family set and writes GPU records in the same pass, up to each view's `Settings.LocalLightRecordBudget`
-and the backend storage range. The default budget is four, and zero admits no
-local records. A qualification budget overrides the view setting. The family borrows
-scene-owned local light infos during preparation and reads proxy data directly into GPU records.
+when choosing its main light. Selection also supplies per-view statistics for views
+with no lit receivers. Grid preparation checks for a lit forward or translucent draw,
+or a lit GBuffer receiver for a clustered deferred output. A post-base-pass extension
+can populate the GBuffer and is conservatively treated as a possible receiver for
+that output. With selected lights and a consumer, the view uploads all selected
+lights and builds one grid shared by its shading passes. Otherwise the shader local
+count is zero and the view skips the upload and grid dispatch.
 
 `PerViewStatistics.Lights` reads the directional count written to the view uniform
 and the point and spot counts from the packed local records. A detailed
@@ -103,13 +105,13 @@ view the counts satisfy
 
 ```text
 directional submitted = rejected + selected + overflow
-point submitted = rejected + frustum culled + selected + overflow
-spot submitted = rejected + frustum culled + selected + overflow
+point submitted = rejected + frustum culled + selected
+spot submitted = rejected + frustum culled + selected
 ```
 
 ## Shared view lighting ABI
 
-Each view allocates a 16-byte-aligned dynamic uniform. Generated Lit surface shaders and fullscreen deferred share its count and the same read-only structured buffer.
+Each view allocates a 16-byte-aligned dynamic uniform. Generated Lit surface shaders and fullscreen deferred share its count and the same read-only byte-address buffer.
 
 | Field | Layout | Bytes |
 | --- | --- | ---: |
@@ -121,9 +123,18 @@ Each view allocates a 16-byte-aligned dynamic uniform. Generated Lit surface sha
 | Environment control | intensity, maximum prefilter mip, reserved | 16 |
 | Total | 16-byte aligned | 544 |
 
-Each local record is 64 bytes. Its four vectors hold camera-relative position and inverse range, direction and type, color and intensity, and spot cone terms. RDG uploads the ordered prefix once and declares each consuming pass as a reader. A zero count binds a device-lifetime one-record dummy and queues zero bytes. Allocation failure aborts the view before graph execution. The shadow-only fallback allocates a separate zeroed common uniform.
+Each local record is 64 bytes. Its four vectors hold camera-relative position and inverse range, direction and type, color and intensity, and spot cone terms. RDG uploads the view grid parameters, light records and projected bounds once. A compute pass fills the cell headers and light indices before graphics consumers read the buffer. A zero count binds a device-lifetime one-record dummy and queues zero bytes. Allocation failure aborts the view before graph execution. The shadow-only fallback allocates a separate zeroed common uniform.
 
-`PackedLightBytes` measures the common uniform. `LocalRecordUploadBytes` measures the queued local payload (64 bytes per admitted light, up to 256 bytes with the four-light profile) and excludes the dummy and shadow fallback.
+`PackedLightBytes` measures the common uniform. `LocalRecordUploadBytes` measures the record portion (64 bytes per uploaded light). Grid metadata, the dummy and shadow fallback are excluded.
+
+The view uses 64-by-64-pixel tiles and 32 logarithmic view-depth slices. The last
+slice extends to infinity. The CPU projects each range bound once, conservatively
+covering the whole screen when it crosses the eye plane. Its inclusive cell bounds
+also give the exact index capacity. `Scene.LightGridInjection` writes an offset and
+count per cell and packs the overlapping light indices in record order. Forward and
+deferred shaders select the cell using the viewport-relative pixel and translated
+world position. If the device storage range is exceeded, preparation coarsens XY
+and then Z. It fails if even one cell cannot hold all selected lights.
 
 ## Direct-light equations
 
@@ -163,4 +174,4 @@ accepted incremental median for `1 + 4` over the single-directional baseline is
 1.0 ms across at least 120 measured frames. This historical forward-tier
 qualification selected `1 + 4` and rejected `1 + 8`. Current hybrid production
 timing gates belong to [Deferred Directional Lighting](DeferredDirectionalLighting.md#memory-and-qualification).
-The 32-light qualification profile exercises the same shared buffer and counted loop. The cross-device default decision remains open. See the [view local light resources plan](../../../Plans/ViewLocalLightResources.md) for image checks and measurements.
+These historical budget comparisons predate the tiled light grid. See the [view local light resources plan](../../../Plans/ViewLocalLightResources.md) for image checks and measurements.

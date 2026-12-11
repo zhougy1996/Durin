@@ -70,7 +70,7 @@ production and isolated lighting. Both draws bind the SRV from the executing
 pass through the shared shader parameter path. The same declaration supplies
 the graph dependency and the descriptor byte offset and size. A zero light count binds one 64-byte record from the shared
 empty buffer with no upload. Lit forward draws use the same SRV when their
-descriptor covers the same bytes. Both routes use the common directional and cascade constants and iterate the uploaded count (four by default, 32 in the candidate profile).
+descriptor covers the same bytes. Both routes use the common directional and cascade constants and the current cluster's local light indices.
 
 Both lighting routes declare independent SRVs for irradiance, prefiltered environment, and the BRDF LUT during graph setup. Each cubemap view preserves the imported face and mip range. With no complete sky generation, both cube slots sample the shared default cube and the LUT samples the default black 2D texture.
 
@@ -108,13 +108,11 @@ contact factor to one and disables contact debug output.
 `Lighting/SurfaceLighting.slang` owns the surface frame, directional and local
 BRDF calls, point/spot inverse-square and range/cone attenuation, split-sum
 environment evaluation, and final direct + environment + emissive composition.
-The evaluator consumes the four selected local records in their unchanged
-point-then-spot order with ascending ID within each type; point and spot share that fixed budget, while rejected and
-overflow records never enter the payload. `Lighting/DirectionalShadow.slang`
-remains the sole
-shadow receiver implementation for forward and deferred. The GBuffer changes
-transport precision only; it does not select another material or lighting
-model.
+The evaluator reads the same per-view clustered local light buffer as forward surfaces.
+It evaluates the lights in the cluster containing the pixel and its reconstructed view depth. The
+cluster lists point and spot lights whose influence bounds overlap it. Forward and deferred both use
+`Lighting/DirectionalShadow.slang` for shadow reception. The GBuffer changes
+transport precision while preserving the material and lighting model.
 
 Production deferred lighting also consumes the optional
 [ground truth ambient occlusion](GroundTruthAmbientOcclusion.md) factor. It

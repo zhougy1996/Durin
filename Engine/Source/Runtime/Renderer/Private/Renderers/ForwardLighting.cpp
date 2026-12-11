@@ -1,6 +1,9 @@
 #include "Renderers/ForwardLighting.h"
 
 #include "Renderers/SceneRenderer.h"
+#include "Renderers/SceneRenderPlan.h"
+#include "Renderers/ComputePass.h"
+#include "RDG/RDGShaderParameterStruct.h"
 #include "Profiling/Profiling.h"
 #include "Renderers/ViewPreparationMath.h"
 #include "Renderers/DirectionalShadowView.h"
@@ -14,6 +17,18 @@ namespace Durin
 {
 	namespace
 	{
+		class FLightGridInjectionCS final : public FGlobalShader
+		{
+		public:
+			BEGIN_RDG_SHADER_PARAMETER_STRUCT(FLightGridInjectionCS, "LightGrid.Injection", ERDGPassType::Compute)
+				RDG_SHADER_STORAGE_BUFFER(LightGrid, ERDGUse::ReadWrite)
+			END_RDG_SHADER_PARAMETER_STRUCT()
+			DURIN_DECLARE_GLOBAL_SHADER(FLightGridInjectionCS, FGlobalShader, "/Engine/LightGridInjection", EShaderFrequency::Compute, "InjectLights");
+		};
+		DURIN_IMPLEMENT_GLOBAL_SHADER(FLightGridInjectionCS);
+		const FGlobalShaderSetRegistration GLightGridShaders("Renderer", "LightGridInjection",
+			EShaderRequestEligibility::GameAndEditor, {&FLightGridInjectionCS::StaticType()});
+
 		auto IsValidColor(const FVector3f& Color) -> bool
 		{
 			return Math::IsFinite(Color) && Color.x >= 0.0f
@@ -31,11 +46,6 @@ namespace Durin
 			return std::isfinite(Intensity) && Intensity > 0.0f;
 		}
 
-	}
-
-	static auto UsesLocalLights(const FSceneViewRequirements& Requirements) -> bool
-	{
-		return Requirements.bForwardLocalLights || Requirements.bDeferredLocalLights;
 	}
 
 	static auto IsLightVisible(const FSceneViewRequirements& Requirements, const FBox& Bounds) -> bool
@@ -85,7 +95,7 @@ namespace Durin
 			bool bChannelMatched = false;
 			for (const auto& View : Views)
 			{
-				if (!UsesLocalLights(View.Logical.Requirements)
+				if (!View.Logical.Requirements.bSelectLocalLights
 					|| !(Info.GetProxy().GetViewLightingChannelMask() & View.ViewLightingChannelMask)) continue;
 				bChannelMatched = true;
 				if (IsLightVisible(View.Logical.Requirements, Bounds))
@@ -98,7 +108,7 @@ namespace Durin
 			else ++Counts.Rejected;
 		};
 
-		if (std::ranges::any_of(Views, [](const FViewInfo& View) { return UsesLocalLights(View.Logical.Requirements); }))
+		if (std::ranges::any_of(Views, [](const FViewInfo& View) { return View.Logical.Requirements.bSelectLocalLights; }))
 		{
 			Result.Point.Submitted = Scene->GetPointLightSceneInfos().size();
 			for (const auto* Info : Scene->GetPointLightSceneInfos()) PrepareLocal(*Info, Result.Point);
@@ -106,7 +116,7 @@ namespace Durin
 			for (const auto* Info : Scene->GetSpotLightSceneInfos()) PrepareLocal(*Info, Result.Spot);
 		}
 		Result.SortLights();
-		check(Result.UnbatchedLightStart == Result.Point.Visible() + Result.Spot.Visible());
+		check(Result.LocalLightsEnd == Result.Point.Visible() + Result.Spot.Visible());
 	}
 
 	FSortedLightSceneInfo::FSortedLightSceneInfo(const FLightSceneInfo* InLightSceneInfo)
@@ -128,7 +138,7 @@ namespace Durin
 		});
 		const auto FirstDirectional = std::ranges::lower_bound(SortedLights, FSortedLightSceneInfo::ESortKey::Directional,
 			{}, &FSortedLightSceneInfo::SortKey);
-		UnbatchedLightStart = static_cast<size_t>(FirstDirectional - SortedLights.begin());
+		LocalLightsEnd = static_cast<size_t>(FirstDirectional - SortedLights.begin());
 	}
 
 	auto FSortedLightSetSceneInfo::FindMainDirectionalLight(uint8 ViewLightingChannelMask) const -> const FDirectionalLightSceneProxy*
@@ -229,12 +239,12 @@ namespace Durin
 	}
 
 	auto BuildLocalLightRecords(const FSortedLightSetSceneInfo& Lights, const FSceneView& View,
-		uint32 MaxRecords, const FViewFrustum* ViewFrustum) -> FPackedLocalLights
+		const FViewFrustum* ViewFrustum) -> FPackedLocalLights
 	{
 		FPackedLocalLights Result;
 		Result.Point = Lights.Point;
 		Result.Spot = Lights.Spot;
-		Result.Records.reserve(std::min<size_t>(Lights.GetLocalLights().size(), MaxRecords));
+		Result.Records.reserve(Lights.GetLocalLights().size());
 		for (const auto& Entry : Lights.GetLocalLights())
 		{
 			const auto* Info = Entry.LightSceneInfo;
@@ -250,7 +260,6 @@ namespace Durin
 				++Counts.FrustumCulled;
 				continue;
 			}
-			if (Result.Records.size() == MaxRecords) continue;
 			auto& Packed = Result.Records.emplace_back();
 			const auto PackCommon = [&](const auto& Light) {
 				Packed.PositionInverseRange = FVector4f(FVector3f(View.TranslateWorldPosition(Light.Position)), 1.0f / Light.Range);
@@ -276,7 +285,112 @@ namespace Durin
 					Denominator > 1.0e-6f ? 0.0f : 1.0f);
 			}
 		}
-		check(Result.Records.size() == std::min<size_t>(MaxRecords, Result.Point.Visible() + Result.Spot.Visible()));
+		check(Result.Records.size() == Result.Point.Visible() + Result.Spot.Visible());
 		return Result;
+	}
+	auto PrepareLightGridPipeline() -> FComputePipelineStateRef
+	{
+		const auto Shader = GetGlobalShaderMap().GetShader<FLightGridInjectionCS>();
+		FComputePipelineStateInitializer Init;
+		Init.ComputeShader = Shader.GetRHIShader(false);
+		if (!Init.ComputeShader) return {};
+		Init.PipelineLayout = Shader.GetPipelineLayout();
+		return PipelineStateCache::PrecacheComputePipelineState(Init, "Scene.LightGridInjection");
+	}
+
+	void AddLightGridPass(FRDGBuilder& Graph, FRDGBufferRef Buffer, const FResolvedLighting& Lighting)
+	{
+		const auto Shader = GetGlobalShaderMap().GetShader<FLightGridInjectionCS>();
+		auto Params = Graph.AllocParameters<FLightGridInjectionCS::FParameters>();
+		Params->LightGrid = Graph.CreateUAV(Buffer, 0, Lighting.LocalLightGrid.BufferBytes);
+		RendererPrivate::AddComputePass(Graph, "Scene.LightGridInjection", Params, Shader,
+			Lighting.GridPipeline, Lighting.LocalLightGrid.Groups);
+	}
+
+	auto BuildLocalLightGrid(const FSceneView& View, std::span<const FForwardLocalLightUniform> Records,
+		uint32 MaxBytes) -> FLocalLightGrid
+	{
+		struct FBounds { std::array<uint32, 3> Min, Max; };
+		struct FHeader
+		{
+			std::array<uint32, 4> ViewRectGrid;
+			std::array<uint32, 4> ShiftSlicesCountList;
+			FVector4f ZParams, DepthRow;
+			uint32 Allocator, CellsOffset, BoundsOffset, Reserved;
+		};
+		static_assert(sizeof(FHeader) == 80 && sizeof(FBounds) == 24);
+		const uint64 InputBytes = sizeof(FHeader) + Records.size() * uint64(sizeof(FBounds) + sizeof(FForwardLocalLightUniform));
+		if (Records.empty() || InputBytes > MaxBytes) return {};
+		const auto& Rect = View.ViewRect;
+		const uint32 Width = std::max(Rect.Width, 1u), Height = std::max(Rect.Height, 1u);
+		const auto Matrix = View.GetTranslatedWorldToView();
+		const FVector4f DepthRow(Matrix[0][0], Matrix[1][0], Matrix[2][0], Matrix[3][0]);
+		const float DepthScale = glm::length(FVector3f(DepthRow));
+		const float Near = float(View.NearClipDistance) + 9.5f;
+		float Far = Near + 1;
+		struct FProjectedBounds { uint32 X0, X1, Y0, Y1; float NearDepth, FarDepth; };
+		std::vector<FProjectedBounds> Projected;
+		Projected.reserve(Records.size());
+		const FMatrix WorldToClip = View.GetTranslatedWorldToClip();
+		const auto PixelIndex = [](double Ndc, uint32 Extent, double Guard) {
+			const double Pixel = (0.5 * Ndc + 0.5) * Extent + Guard;
+			return static_cast<uint32>(std::clamp(Pixel, 0.0, double(Extent - 1)));
+		};
+		for (uint32 Index = 0; Index < Records.size(); ++Index)
+		{
+			const auto& PositionRange = Records[Index].PositionInverseRange;
+			const FVector3 Center(PositionRange);
+			const double Radius = 1.0 / PositionRange.w;
+			FVector2 Min(1.0), Max(-1.0);
+			for (uint32 Corner = 0; Corner < 8; ++Corner)
+			{
+				const FVector3 Sign(Corner & 1 ? 1 : -1, Corner & 2 ? 1 : -1, Corner & 4 ? 1 : -1);
+				const auto Clip = WorldToClip * FVector4(Center + Sign * Radius, 1.0);
+				// A box crossing the eye plane has no bounded screen projection.
+				if (!Math::IsFinite(Clip) || Clip.w <= 1.e-5) { Min = FVector2(-1); Max = FVector2(1); break; }
+				const FVector2 Ndc = FVector2(Clip) / Clip.w;
+				Min = glm::min(Min, Ndc);
+				Max = glm::max(Max, Ndc);
+			}
+			const float Depth = glm::dot(DepthRow, FVector4f(FVector3f(Center), 1.0f));
+			const float ExtentZ = float(Radius) * DepthScale;
+			Projected.push_back({PixelIndex(Min.x, Width, -1), PixelIndex(Max.x, Width, 1),
+				PixelIndex(Min.y, Height, -1), PixelIndex(Max.y, Height, 1), Depth - ExtentZ, Depth + ExtentZ});
+			Far = std::max(Far, Depth + ExtentZ + 10.f);
+		}
+		uint32 Shift = 6, Slices = 32;
+		std::vector<FBounds> Bounds(Records.size());
+		for (;;)
+		{
+			const uint32 Columns = 1 + ((Width - 1) >> Shift), Rows = 1 + ((Height - 1) >> Shift);
+			const float S = 4.05f, B = (std::exp2(float(Slices - 1) / S) - 1) / (Far - Near), O = 1 - Near * B;
+			const auto Slice = [&](float Depth) {
+				return uint32(std::clamp(std::log2(std::max(1.f, Depth * B + O)) * S, 0.f, float(Slices - 1)));
+			};
+			const uint64 Cells = uint64(Columns) * Rows * Slices;
+			uint64 Bytes = InputBytes + Cells * 8;
+			for (size_t I = 0; I < Bounds.size() && Bytes <= MaxBytes; ++I)
+			{
+				const auto& P = Projected[I];
+				auto& Range = Bounds[I];
+				Range.Min = {P.X0 >> Shift, P.Y0 >> Shift, Slice(P.NearDepth)};
+				Range.Max = {P.X1 >> Shift, P.Y1 >> Shift, Slice(P.FarDepth)};
+				Bytes += uint64(Range.Max[0] - Range.Min[0] + 1) * (Range.Max[1] - Range.Min[1] + 1)
+					* (Range.Max[2] - Range.Min[2] + 1) * 4;
+			}
+			if (Bytes <= MaxBytes)
+			{
+				const FHeader Header{{Rect.X, Rect.Y, Columns, Rows}, {Shift, Slices, uint32(Records.size()), uint32(InputBytes + Cells * 8)},
+					{B, O, S, 0}, DepthRow, 0, uint32(InputBytes), uint32(sizeof(FHeader) + Records.size_bytes()), 0};
+				FLocalLightGrid Result{FByteBuffer(size_t(InputBytes)), uint32(Bytes), {(Columns+3)/4, (Rows+3)/4, (Slices+3)/4}};
+				std::memcpy(Result.Upload.data(), &Header, sizeof(Header));
+				std::memcpy(Result.Upload.data() + sizeof(Header), Records.data(), Records.size_bytes());
+				std::memcpy(Result.Upload.data() + Header.BoundsOffset, Bounds.data(), Bounds.size() * sizeof(FBounds));
+				return Result;
+			}
+			if ((Columns > 1 || Rows > 1) && Shift < 31) ++Shift;
+			else if (Slices > 1) Slices /= 2;
+			else return {};
+		}
 	}
 }

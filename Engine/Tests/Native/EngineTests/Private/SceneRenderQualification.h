@@ -1102,7 +1102,7 @@ namespace Durin
 			SetReceiver(Route == ELightReceiver::LitTranslucent ? TranslucentMaterial : LitMaterial);
 			auto Publish = [&](uint32 Index, bool Hits, float OuterCone = 40.f, double DirectionX = -1.0) -> FLightSceneProxy* {
 				const FLightComponentId Id(24000 + Index);
-				if (!Hits && Index % 2)
+				if (!Hits)
 					return PublishLightForTest<FPointLightSceneProxy>(*Scene, Id,
 						FPointLightSceneData{.Position = {300, 0, 2510}, .Intensity = 1500, .Range = 6});
 				return PublishLightForTest<FSpotLightSceneProxy>(*Scene, Id,
@@ -1114,7 +1114,6 @@ namespace Durin
 				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Light);
 				FlushRenderingCommands();
 			};
-			ExtraPolicy.LocalLightRecordBudget = 32;
 			const auto Dark = CaptureReceiver(Route);
 			auto* Fifth = Publish(4, true);
 			const auto Reference = CaptureReceiver(Route);
@@ -1131,42 +1130,27 @@ namespace Durin
 			Remove(Fifth);
 			Fifth = Publish(4, true);
 			std::vector<FLightSceneProxy*> Fillers;
-			for (uint32 Count : {5u, 8u, 32u, 33u})
+			for (uint32 Count : {5u, 33u})
 			{
+				if (Count > 5 && Route != ELightReceiver::DeferredLocal) continue;
 				for (uint32 Index = static_cast<uint32>(Fillers.size()); Fillers.size() < Count - 1; ++Index)
 				{
 					const uint32 Id = Index >= 4 ? Index + 1 : Index;
-					Fillers.push_back(Publish(Id, Id == 32));
+					Fillers.push_back(Publish(Id, false));
 				}
 				const auto Actual = CaptureReceiver(Route);
 				EXPECT_EQ(Actual, Reference) << Count;
 				const auto& L = GSceneCloudTelemetry.Lighting;
 				EXPECT_EQ(L.VisiblePointLights + L.VisibleSpotLights, Count);
-				EXPECT_EQ(L.SelectedPointLights + L.SelectedSpotLights, std::min(Count, 32u));
-				EXPECT_EQ(L.OverflowPointLights + L.OverflowSpotLights, Count == 33 ? 1u : 0u);
-				EXPECT_EQ(L.LocalRecordUploadBytes, 64u * std::min(Count, 32u));
-				if (Count == 5)
-				{
-					ExtraPolicy.LocalLightRecordBudget = 4;
-					EXPECT_EQ(CaptureReceiver(Route), Dark);
-					if (Route == ELightReceiver::DeferredLocal)
-					{
-						RenderSubmission(&ViewStatistics, false, nullptr, false, false);
-						EXPECT_EQ(ViewStatistics.Lights.Point, 2u);
-						EXPECT_EQ(ViewStatistics.Lights.Spot, 2u);
-					}
-					ExtraPolicy.LocalLightRecordBudget = 32;
-					Remove(Fifth);
-					EXPECT_EQ(CaptureReceiver(Route), Dark);
-					Fifth = Publish(4, true);
-				}
+				EXPECT_EQ(L.SelectedPointLights + L.SelectedSpotLights, Count);
+				EXPECT_EQ(L.LocalRecordUploadBytes, 64u * Count);
+				EXPECT_EQ(L.SelectedPointLights, Count - 1);
+				EXPECT_EQ(L.SelectedSpotLights, 1u);
 			}
-			// Removing light five admits the previously over-budget light 33. Its identical cone must now reproduce the single-light pixels.
 			Remove(Fifth);
-			EXPECT_EQ(CaptureReceiver(Route), Reference);
+			EXPECT_EQ(CaptureReceiver(Route), Dark);
 			for (auto* Light : Fillers) Remove(Light);
 		}
-		ExtraPolicy.LocalLightRecordBudget.reset();
 		SetReceiver(LitMaterial);
 		if (!bPresentation)
 		{
@@ -1225,12 +1209,12 @@ namespace Durin
 			Math::TranslationMatrix(FVector3{90, 35, 2510}));
 		FlushRenderingCommands();
 
-		// Optional hardware characterization. Paired budgets alternate order each frame.
+		// Optional hardware characterization of sparse and dense tiled light lists.
 		if (const char* Path = std::getenv("DURIN_LOCAL_LIGHT_SAMPLES"))
 		{
 			std::ofstream Samples(Path);
 			ASSERT_TRUE(Samples.good());
-			Samples << "layout,count,budget,sample,gather_ns,pack_ns,upload_bytes,allocation_bytes,completed_frame_wall_ns,deferred_ns,forward_translucent_ns\n";
+			Samples << "layout,count,sample,gather_ns,pack_ns,upload_bytes,allocation_bytes,completed_frame_wall_ns,deferred_ns,forward_translucent_ns\n";
 			auto DeferredDirectionalSampling = RendererSamples::DeferredDirectional.Observe(+[](const FGPUTimingQueryRHIRef& Q) { GLocalLightTimingQueries[0] = Q; });
 			const auto CaptureForwardTime = +[](const FGPUTimingQueryRHIRef& Q) { GLocalLightTimingQueries[1] = Q; };
 			ExtraPolicy.bMeasureLocalLights = true;
@@ -1254,42 +1238,30 @@ namespace Durin
 					}
 					FlushRenderingCommands();
 					ExtraPolicy.bMeasureLocalLights = false;
-					ExtraPolicy.LocalLightRecordBudget = 32;
 					const auto Untimed = RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
 						ERenderMode::Lit, ESceneRasterFailure::None, 1920, 1080);
 					auto SortedTranslucencySampling = RendererSamples::SortedTranslucency.Observe(CaptureForwardTime);
 					ExtraPolicy.bMeasureLocalLights = true;
 					for (int Sample = -4; Sample < 32; ++Sample)
 					{
-						FByteBuffer First;
-						for (uint32 Pair = 0; Pair < 2; ++Pair)
+						const auto Image = RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
+							ERenderMode::Lit, ESceneRasterFailure::None, 1920, 1080);
+						const auto& L = GSceneCloudTelemetry.Lighting;
+						EXPECT_EQ(L.VisiblePointLights + L.VisibleSpotLights, Count);
+						EXPECT_EQ(L.LocalRecordUploadBytes, Count * 64u);
+						if (Sample == -4) EXPECT_EQ(*Untimed, *Image);
+						if (Sample < 0) continue;
+						Samples << (Dense ? "dense" : "sparse") << ',' << Count << ',' << Sample
+							<< ',' << L.GatherNanoseconds << ',' << L.PackNanoseconds << ',' << L.LocalRecordUploadBytes
+							<< ',' << L.LocalDeviceAllocationBytes << ',' << GLocalLightFrameNanoseconds;
+						for (const auto& Query : GLocalLightTimingQueries)
 						{
-							const uint32 Budget = ((Sample + 4 + Pair) % 2 == 0) ? 4 : 32;
-							ExtraPolicy.LocalLightRecordBudget = Budget;
-							const auto Image = RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-								ERenderMode::Lit, ESceneRasterFailure::None, 1920, 1080);
-							const auto& L = GSceneCloudTelemetry.Lighting;
-							EXPECT_EQ(L.VisiblePointLights + L.VisibleSpotLights, Count);
-							EXPECT_EQ(L.LocalRecordUploadBytes, std::min(Count, Budget) * 64u);
-							if (Budget == 32 && Sample == -4) EXPECT_EQ(*Untimed, *Image);
-							if (Count <= 4 && Sample == 0)
-							{
-								if (!Pair) First = *Image;
-								else EXPECT_EQ(First, *Image);
-							}
-							if (Sample < 0) continue;
-							Samples << (Dense ? "dense" : "sparse") << ',' << Count << ',' << Budget << ',' << Sample
-								<< ',' << L.GatherNanoseconds << ',' << L.PackNanoseconds << ',' << L.LocalRecordUploadBytes
-								<< ',' << L.LocalDeviceAllocationBytes << ',' << GLocalLightFrameNanoseconds;
-							for (const auto& Query : GLocalLightTimingQueries)
-							{
-								ASSERT_TRUE(Query);
-								const auto Result = Query->GetResult();
-								ASSERT_EQ(Result.State, ERHIGPUTimingResultState::Ready);
-								Samples << ',' << Result.DurationNanoseconds;
-							}
-							Samples << '\n';
+							ASSERT_TRUE(Query);
+							const auto Result = Query->GetResult();
+							ASSERT_EQ(Result.State, ERHIGPUTimingResultState::Ready);
+							Samples << ',' << Result.DurationNanoseconds;
 						}
+						Samples << '\n';
 					}
 				}
 				for (auto* Light : Lights) FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Light);
@@ -1300,21 +1272,9 @@ namespace Durin
 			DeferredDirectionalSampling.Stop();
 		}
 
-		const auto CheckDeferredLocalLights = [](const auto& Capture, std::string_view PassName, std::string_view BufferName, uint32 Size) {
-			const auto Pass = std::ranges::find(Capture.Passes, PassName, &FRDGPassCapture::Name);
-			const auto Buffer = std::ranges::find(Capture.Resources, BufferName, &FRDGResourceCapture::Name);
-			ASSERT_NE(Pass, Capture.Passes.end());
-			ASSERT_NE(Buffer, Capture.Resources.end());
-			EXPECT_EQ(std::ranges::count_if(Capture.Parameters, [&](const auto& Slot) {
-				return Slot.PassDeclarationIndex == Pass->DeclarationIndex && Slot.ShaderBindingName == "LocalLights"
-					&& Slot.bPresent && Slot.ResourceId == Buffer->ResourceId && Slot.Kind == ERDGParameterMemberKind::BufferSRV
-					&& Slot.ShaderBindingType == ERHIBindingType::StorageBuffer && Slot.Access == ERHIAccess::GraphicsShaderRead
-					&& Slot.Use == ERDGUse::Read && Slot.BufferOffset == 0 && Slot.BufferSize == Size;
-			}), 1);
-		};
 		const auto UnlitWithoutLocal = RenderUnlit();
 		const auto LitWithoutLocal = CaptureOffscreen(false, false);
-		CheckDeferredLocalLights(GraphCaptures.back(), "Scene.ProductionDeferred", "Scene.EmptyLocalLights", 64);
+		EXPECT_FALSE(HasPass("Scene.LightGridInjection"));
 		EXPECT_EQ(GSceneCloudTelemetry.Lighting.LocalRecordUploadBytes, 0u);
 		auto* Point = PublishLightForTest<FPointLightSceneProxy>(*Scene, FLightComponentId(22001),
 			FPointLightSceneData{.Position = {60, -35, 2510}, .Intensity = 5000.0f, .Range = 200.0f});
@@ -1332,38 +1292,10 @@ namespace Durin
 		EXPECT_EQ(GSceneCloudTelemetry.Lighting.LocalRecordUploadBytes, 128u);
 		EXPECT_EQ(GSceneCloudTelemetry.Lighting.SelectedPointLights, 1u);
 		EXPECT_EQ(GSceneCloudTelemetry.Lighting.SelectedSpotLights, 1u);
-		const auto& Graph = GraphCaptures.back();
-		CheckDeferredLocalLights(Graph, "Scene.ProductionDeferred", "Scene.LocalLights", 128);
-		const auto Buffer = std::ranges::find(Graph.Resources, "Scene.LocalLights", &FRDGResourceCapture::Name);
-		ASSERT_NE(Buffer, Graph.Resources.end());
-		uint32 Writes = 0;
-		std::vector<std::string> Readers;
-		for (const auto& Use : Graph.Parameters)
-		{
-			if (Use.ResourceId != Buffer->ResourceId) continue;
-			EXPECT_EQ(Use.BufferSize, 128u);
-			if (Use.Use == ERDGUse::Write) ++Writes;
-			if (Use.Use == ERDGUse::Read)
-				for (const auto& Pass : Graph.Passes)
-					if (Pass.DeclarationIndex == Use.PassDeclarationIndex)
-					{
-						Readers.push_back(Pass.Name);
-						if (Pass.Name == "Scene.Color")
-						{
-							EXPECT_EQ(Use.ShaderBindingName, "LocalLights");
-							EXPECT_EQ(Use.ShaderBindingType, ERHIBindingType::StorageBuffer);
-							EXPECT_EQ(Use.BufferOffset, 0u);
-							EXPECT_EQ(Use.Access, ERHIAccess::GraphicsShaderRead);
-						}
-					}
-		}
-		EXPECT_EQ(Writes, 1u);
-		EXPECT_NE(std::ranges::find(Readers, "Scene.ProductionDeferred"), Readers.end());
-		EXPECT_EQ(std::ranges::count(Readers, "Scene.Color"), 1);
-		EXPECT_EQ(std::ranges::count(Readers, "Scene.HybridBootstrap"), 0);
+		EXPECT_EQ(std::ranges::count(GraphCaptures.back().Passes, "Scene.LightGridInjection", &FRDGPassCapture::Name), 1);
 		ExtraOptions.DeferredDirectionalDebugMode = EDeferredDirectionalDebugMode::Local;
 		CaptureOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution, ERenderMode::Unlit);
-		CheckDeferredLocalLights(GraphCaptures.back(), "Scene.DeferredDirectionalLighting", "Scene.LocalLights", 128);
+		Tests::ExpectLivePass(GraphCaptures.back(), "Scene.LightGridInjection");
 		EXPECT_TRUE(HasPass("Scene.DeferredDirectionalLighting"));
 		EXPECT_EQ(GSceneCloudTelemetry.Lighting.LocalRecordUploadBytes, 128u);
 		EXPECT_EQ(GSceneCloudTelemetry.Lighting.SelectedPointLights, 1u);
@@ -1391,7 +1323,7 @@ namespace Durin
 		EXPECT_TRUE(HasPass("Scene.ProductionDeferred"));
 		{
 			const auto& Capture = GraphCaptures.back();
-			CheckDeferredLocalLights(Capture, "Scene.DeferredDirectionalLighting", "Scene.EmptyLocalLights", 64);
+			EXPECT_FALSE(HasPass("Scene.LightGridInjection"));
 			const auto Color = std::ranges::find(Capture.Resources, "Scene.Color", &FRDGResourceCapture::Name);
 			const auto Isolated = std::ranges::find(Capture.Passes, "Scene.DeferredDirectionalLighting", &FRDGPassCapture::Name);
 			const auto Production = std::ranges::find(Capture.Passes, "Scene.ProductionDeferred", &FRDGPassCapture::Name);

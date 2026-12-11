@@ -127,12 +127,10 @@ namespace Durin
 		uint64 PackNanoseconds = 0;
 		uint64 LocalDeviceAllocationBytes = 0;
 		size_t SelectedPointLights = 0;
-		size_t OverflowPointLights = 0;
 		size_t SubmittedSpotLights = 0;
 		size_t RejectedSpotLights = 0;
 		size_t FrustumCulledSpotLights = 0;
 		size_t SelectedSpotLights = 0;
-		size_t OverflowSpotLights = 0;
 		size_t PackedLightBytes = 0;
 	};
 

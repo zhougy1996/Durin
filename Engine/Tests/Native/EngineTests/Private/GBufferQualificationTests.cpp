@@ -937,8 +937,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	EXPECT_EQ(GLastTelemetry.Lighting.SelectedDirectionalLights, 1u);
 	EXPECT_EQ(GLastTelemetry.Lighting.SelectedPointLights, 2u);
 	EXPECT_EQ(GLastTelemetry.Lighting.SelectedSpotLights, 2u);
-	EXPECT_EQ(GLastTelemetry.Lighting.OverflowPointLights, 0u);
-	EXPECT_EQ(GLastTelemetry.Lighting.OverflowSpotLights, 0u);
 	EXPECT_EQ(GLastTelemetry.Deferred.DeferredDirectionalEnabledViews, 1u);
 	EXPECT_EQ(GLastTelemetry.Deferred.DeferredDirectionalUnavailableViews, 0u);
 	EXPECT_EQ(GLastTelemetry.Deferred.DeferredDirectionalPassFailures, 0u);

@@ -3098,20 +3098,18 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	SpotTwo.OuterConeAngle = 45.0f;
 	auto* SpotTwoToken = PublishLightForTest<Durin::FSpotLightSceneProxy>(
 		Scene, Durin::FLightComponentId(203), SpotTwo);
-	auto OverflowPoint = Point;
-	OverflowPoint.Color = {1.0f, 0.0f, 1.0f};
-	auto* OverflowPointToken = PublishLightForTest<Durin::FPointLightSceneProxy>(
-		Scene, Durin::FLightComponentId(204), OverflowPoint);
+	auto ExtraPoint = Point;
+	ExtraPoint.Color = {1.0f, 0.0f, 1.0f};
+	auto* ExtraPointToken = PublishLightForTest<Durin::FPointLightSceneProxy>(
+		Scene, Durin::FLightComponentId(204), ExtraPoint);
 	Durin::FlushRenderingCommands();
-	Durin::FByteBuffer FourLocalForward;
-	Durin::FByteBuffer FourLocalDeferred;
-	Durin::FByteBuffer FourLocalSurface;
-	CaptureDeferredTerm(FourLocalForward, FourLocalDeferred, FourLocalSurface);
-	EXPECT_NE(FourLocalDeferred, PointOnlyDeferred);
-	EXPECT_EQ(GLastTelemetry.Lighting.SelectedPointLights, 2u);
+	Durin::FByteBuffer FiveLocalForward;
+	Durin::FByteBuffer FiveLocalDeferred;
+	Durin::FByteBuffer FiveLocalSurface;
+	CaptureDeferredTerm(FiveLocalForward, FiveLocalDeferred, FiveLocalSurface);
+	EXPECT_NE(FiveLocalDeferred, PointOnlyDeferred);
+	EXPECT_EQ(GLastTelemetry.Lighting.SelectedPointLights, 3u);
 	EXPECT_EQ(GLastTelemetry.Lighting.SelectedSpotLights, 2u);
-	EXPECT_EQ(GLastTelemetry.Lighting.OverflowPointLights, 1u);
-	EXPECT_EQ(GLastTelemetry.Lighting.OverflowSpotLights, 0u);
 
 	auto InvalidPoint = Point;
 	InvalidPoint.Range = 0.0f;
@@ -3124,8 +3122,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	CaptureDeferredTerm(
 		InvalidLocalForward, InvalidLocalDeferred, InvalidLocalSurface
 	);
-	EXPECT_EQ(InvalidLocalForward, FourLocalForward);
-	EXPECT_EQ(InvalidLocalDeferred, FourLocalDeferred);
+	EXPECT_EQ(InvalidLocalForward, FiveLocalForward);
+	EXPECT_EQ(InvalidLocalDeferred, FiveLocalDeferred);
 	EXPECT_EQ(GLastTelemetry.Lighting.RejectedPointLights, 1u);
 
 	Durin::FByteBuffer LocalDiagnosticOutput;
@@ -3145,7 +3143,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 
 	for (Durin::FLightSceneProxy* Token : std::array<Durin::FLightSceneProxy*, 6>{
 		InvalidPointToken, PointToken, SpotToken, PointTwoToken,
-		SpotTwoToken, OverflowPointToken})
+		SpotTwoToken, ExtraPointToken})
 		Durin::FSceneInterfaceTestAccess::TryRemoveLightProxy(Scene, Token);
 
 	Directional.bCastShadows = true;

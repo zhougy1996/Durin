@@ -43,7 +43,7 @@ namespace Durin
 			FPointLightSceneData{.Position = View.ViewLocation + Offset, .Range = 4.0f}));
 		Lights.SortedLights.emplace_back(&Point);
 		Lights.SortLights();
-		const auto Records = BuildLocalLightRecords(Lights, View, 4).Records;
+		const auto Records = BuildLocalLightRecords(Lights, View).Records;
 		EXPECT_EQ(FVector3f(Records.at(0).PositionInverseRange), FVector3f(Offset));
 		EXPECT_EQ(BuildViewLightingUniform({}, View).ViewPosition, FVector4f(0.0f));
 

@@ -37,6 +37,8 @@ namespace Durin
 		FRHIUniformBufferRange UniformBuffer;
 		FBufferRHIRef LocalBuffer;
 		FPackedLocalLights PackedLocalLights;
+		FLocalLightGrid LocalLightGrid;
+		FComputePipelineStateRef GridPipeline;
 		uint32 NumDirectionalLights = 0;
 		FRDGBufferSRVRef LocalLights = nullptr;
 
@@ -45,6 +47,9 @@ namespace Durin
 			return LocalBuffer ? FRHIStorageBufferRange{LocalBuffer, 0, LocalBuffer->GetSize()} : FRHIStorageBufferRange{};
 		}
 	};
+
+	auto PrepareLightGridPipeline() -> FComputePipelineStateRef;
+	void AddLightGridPass(FRDGBuilder& Graph, FRDGBufferRef Buffer, const FResolvedLighting& Lighting);
 
 	// Owns immutable receiver geometry.
 	struct FPreparedReceiverGeometry

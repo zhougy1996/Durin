@@ -33,21 +33,20 @@ namespace Durin
 		const FRendererQualificationPolicy& Qualification) -> FSceneViewRequirements
 	{
 		FSceneViewRequirements Result;
-		Result.LocalLightRecordBudget = Qualification.LocalLightRecordBudget.value_or(View.Settings.LocalLightRecordBudget);
 		Result.MainViewCulling = ResolveMainViewCullingPolicy(View);
 		const bool bLit = View.Settings.Mode.RenderMode == ERenderMode::Lit;
 		Result.bIsolatedDeferred = Options.DeferredDirectionalDebugMode != EDeferredDirectionalDebugMode::Disabled
 			|| Options.GroundTruthAmbientOcclusionDebugMode != EGroundTruthAmbientOcclusionDebugMode::Disabled
 			|| Qualification.bEnableDeferredDirectional;
 
-		// Lit forward surfaces include wireframe and sorted translucency in hybrid views.
-		Result.bForwardLocalLights = bLit;
 		const auto DeferredOutput = Options.DeferredDirectionalDebugMode;
 		const bool bLocalOutput = DeferredOutput == EDeferredDirectionalDebugMode::Local
 			|| DeferredOutput == EDeferredDirectionalDebugMode::Final
 			|| (DeferredOutput == EDeferredDirectionalDebugMode::Disabled && Qualification.bEnableDeferredDirectional);
-		Result.bDeferredLocalLights = GetSceneColorRoute(View.Settings.Mode) == ESceneColorRoute::Deferred
+		Result.bEvaluateDeferredLocalLights = GetSceneColorRoute(View.Settings.Mode) == ESceneColorRoute::Deferred
 			|| (bLocalOutput && Options.GroundTruthAmbientOcclusionDebugMode == EGroundTruthAmbientOcclusionDebugMode::Disabled);
+
+		Result.bSelectLocalLights = bLit || Result.bEvaluateDeferredLocalLights;
 
 		const auto Diagnostic = View.Settings.DirectionalShadow.DiagnosticMode;
 		Result.bDirectionalShadow = bLit || Result.bIsolatedDeferred
@@ -386,6 +385,27 @@ namespace Durin
 		return ERenderViewResult::Success;
 	}
 
+	static bool HasLocalLightGridConsumer(const FViewInfo& View, const FPreparedStaticMeshView& Meshes)
+	{
+		const bool bDeferred = View.Logical.Requirements.bEvaluateDeferredLocalLights;
+		// An extension can add lit GBuffer pixels after the prepared mesh draws.
+		if (bDeferred && View.PostRenderBasePass) return true;
+		const bool bForward = View.Settings.Mode.RenderMode == ERenderMode::Lit;
+		const auto Consumes = [&](const FPreparedStaticMeshDraw& Draw) {
+			const auto& Mesh = *Draw.Command;
+			const auto& Material = Mesh.Material.PlanningPassIdentity;
+			if (Material.bIsSky || Material.ShaderMap.ShadingModel == EMaterialShadingModel::Unlit) return false;
+			using RendererPrivate::EMeshPipelinePass;
+			if (bForward && (Mesh.PipelinePass == EMeshPipelinePass::Forward || Mesh.PipelinePass == EMeshPipelinePass::SortedTranslucency))
+				return true;
+			// Isolated deferred diagnostics can also render a GBuffer in a forward view.
+			return bDeferred && Mesh.bSupportsGBuffer && Mesh.Pass != EMeshBasePass::Translucent
+				&& Material.ShaderMap.ShadingModel != EMaterialShadingModel::SingleLayerWater;
+		};
+		return std::ranges::any_of(Meshes.Opaque, Consumes) || std::ranges::any_of(Meshes.Masked, Consumes)
+			|| std::ranges::any_of(Meshes.Translucent, Consumes);
+	}
+
 	auto FSceneRenderer::ResolveSceneRenderResources_RenderThread(
 		FRHICommandListImmediate& CommandList,
 		FViewInfo& ViewInfo, FViewResourcePreparation& Demand, bool bPrepareOnly
@@ -438,22 +458,34 @@ namespace Durin
 		const auto* Capabilities = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
 		if (!Capabilities || Capabilities->MaxStorageBufferRange < sizeof(FForwardLocalLightUniform))
 			return ERenderViewResult::RendererResourcesUnavailable;
-		const auto Budget = std::min(ViewInfo.Logical.Requirements.LocalLightRecordBudget, static_cast<uint32>(
-			Capabilities->MaxStorageBufferRange / sizeof(FForwardLocalLightUniform)));
 		const bool MeasureLights = ViewInfo.Logical.Qualification.bMeasureLocalLights;
 		const auto PackStart = MeasureLights ? FTime::Nanoseconds() : 0;
 		const auto& Requirements = ViewInfo.Logical.Requirements;
-		if (Requirements.bForwardLocalLights || Requirements.bDeferredLocalLights)
+		if (Requirements.bSelectLocalLights)
 		{
 			const auto& Frustum = Requirements.MainViewCulling.Frustum;
-			Resources.PackedLocalLights = BuildLocalLightRecords(SortedLights, View, Budget,
+			Resources.PackedLocalLights = BuildLocalLightRecords(SortedLights, View,
 				Views.size() > 1 && Frustum ? &*Frustum : nullptr);
 		}
 		if (MeasureLights) Telemetry.View.Lighting.PackNanoseconds = FTime::Nanoseconds() - PackStart;
-		const uint32 Count = static_cast<uint32>(Resources.PackedLocalLights.Records.size());
-		const uint32 Bytes = Count * sizeof(FForwardLocalLightUniform);
-		if (Count)
+		const auto& Records = Resources.PackedLocalLights.Records;
+		const bool bBuildGrid = !Records.empty() && HasLocalLightGridConsumer(ViewInfo, ReceiverMeshes);
+		if (bBuildGrid)
 		{
+			Resources.LocalLightGrid = BuildLocalLightGrid(View, Records, Capabilities->MaxStorageBufferRange);
+			const auto& Grid = Resources.LocalLightGrid;
+			const uint32 Bytes = Grid.BufferBytes;
+			if (!Bytes) return ERenderViewResult::RendererResourcesUnavailable;
+			for (size_t Axis = 0; Axis < Grid.Groups.size(); ++Axis)
+				if (Grid.Groups[Axis] > Capabilities->MaxComputeWorkGroupCount[Axis]) return ERenderViewResult::RendererResourcesUnavailable;
+			Resources.GridPipeline = PrepareLightGridPipeline();
+			if (!Resources.GridPipeline) return ERenderViewResult::RendererResourcesUnavailable;
+			FViewResourcePreparation::FBatch GridBatch(Demand);
+			GridBatch.Add(Resources.GridPipeline);
+			const auto State = Resources.GridPipeline->GetState();
+			if (State == ERHIPipelineState::Failed || State == ERHIPipelineState::Canceled)
+				return ERenderViewResult::RendererResourcesUnavailable;
+			if (!bPrepareOnly && State != ERHIPipelineState::Ready) return ERenderViewResult::RendererResourcesPending;
 			const auto DeviceAllocatedBytes = [] {
 				return GDynamicRHI->RHIGetMemoryStatistics().Classes[
 					static_cast<uint32>(ERHIMemoryAllocationClass::DeviceLocal)].AllocationBytes;
@@ -461,8 +493,8 @@ namespace Durin
 			const uint64 Before = MeasureLights ? DeviceAllocatedBytes() : 0;
 			if (!ViewInfo.Logical.Qualification.bFailLocalLightAllocation)
 				Resources.LocalBuffer = GDynamicRHI->RHICreateBuffer(CommandList,
-					FRHIBufferCreateDesc::Create("View.LocalLights", Bytes, sizeof(FForwardLocalLightUniform),
-						EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy));
+					FRHIBufferCreateDesc::Create("View.LocalLights", Bytes, sizeof(uint32),
+						EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy | EBufferUsageFlags::UnorderedAccess));
 			if (MeasureLights) Telemetry.View.Lighting.LocalDeviceAllocationBytes = DeviceAllocatedBytes() - Before;
 		}
 		else
@@ -479,7 +511,7 @@ namespace Durin
 			bShadowEnabled && DirectionalShadowTexture != nullptr
 				&& DirectionalShadowSampler != nullptr
 				? &PreparedView.DirectionalShadow->View : nullptr);
-		Lighting.Counts[1] = Count;
+		Lighting.Counts[1] = bBuildGrid ? static_cast<uint32>(Records.size()) : 0;
 		Resources.NumDirectionalLights = Lighting.Counts[0];
         if (Scene)
             if (const auto Light = Scene->GetSkyLight_RenderThread())

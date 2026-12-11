@@ -2827,7 +2827,7 @@ TEST(FMaterialAnimationVulkanTests, MaterialTimeChangesPixelsWithoutReplacingCac
 
 }
 
-TEST(FStaticMeshRenderPreparationVulkanTests, FamilySharesSortedLightsAndPacksIndependentViewBudgets)
+TEST(FStaticMeshRenderPreparationVulkanTests, FamilyPacksAllChannelVisibleLightsPerView)
 {
 	using namespace Durin;
 	using namespace Durin::Tests;
@@ -2864,16 +2864,19 @@ TEST(FStaticMeshRenderPreparationVulkanTests, FamilySharesSortedLightsAndPacksIn
 		.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
 	FSceneViewInitOptions Warmup;
 	Warmup.Settings.Mode.RenderMode = ERenderMode::Lit;
+	// Prepare the same extensible GBuffer route as the left eye.
+	Warmup.PostRenderBasePass = [](FRDGBuilder&, const FGBufferGraphOutput&) {};
 	ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, Warmup, TargetDesc), ERenderViewResult::Success);
 	EnqueueRenderCommand("FamilySortedLights", [&](FRHICommandListImmediate& Commands) {
 		const auto Target = GDynamicRHI->RHICreateTexture(Commands, TargetDesc);
 		ASSERT_TRUE(Target);
-		struct FCase { uint32 LeftBudget; uint8 RightMask; const FDirectionalLightSceneProxy* RightSun; };
-		for (const auto& [LeftBudget, RightMask, RightSun] : {FCase{2, 1, SharedSun}, FCase{1, 2, AlternateSun}, FCase{0, 0, nullptr}})
+		struct FCase { uint8 RightMask; const FDirectionalLightSceneProxy* RightSun; };
+		for (const auto& [RightMask, RightSun] : {FCase{1, SharedSun}, FCase{2, AlternateSun}, FCase{0, nullptr}})
 		{
 			FGeometryQualificationFrame Frame(Commands);
 			FSceneViewFamily Family;
 			Family.Scene = Scene.Get();
+			Family.bCaptureGraph = true;
 			Family.StatisticsScope = EViewStatisticsScope::AllViews;
 			bool Examined = false;
 			for (uint32 Eye = 0; Eye < 2; ++Eye)
@@ -2882,7 +2885,6 @@ TEST(FStaticMeshRenderPreparationVulkanTests, FamilySharesSortedLightsAndPacksIn
 				View.Settings.Mode.RenderMode = ERenderMode::Lit;
 				View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
 				View.ViewLightingChannelMask = Eye == 0 ? 1 : RightMask;
-				View.Settings.LocalLightRecordBudget = Eye == 0 ? LeftBudget : 2;
 				View.UnconstrainedViewRect = {Eye * 64, 0, 64, 64};
 				View.ViewLocation = {1.5 * Eye, 0, 0};
 				View.ViewMatrix = Math::TranslationMatrix(-View.ViewLocation);
@@ -2917,7 +2919,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, FamilySharesSortedLightsAndPacksIn
 						const uint32 VisiblePerKind = I == 0 || RightMask != 0 ? 1u : 0u;
 						EXPECT_EQ(Packed.Point.Visible(), VisiblePerKind);
 						EXPECT_EQ(Packed.Spot.Visible(), VisiblePerKind);
-						ASSERT_EQ(Packed.Records.size(), I == 0 ? LeftBudget : 2 * VisiblePerKind);
+						ASSERT_EQ(Packed.Records.size(), 2 * VisiblePerKind);
 						const std::array<int, 2> ExpectedIntensities = I == 0 ? std::array{10, 20}
 							: RightMask == 1 ? std::array{35, 20} : std::array{30, 25};
 						for (size_t J = 0; J < Packed.Records.size(); ++J)
@@ -2934,9 +2936,14 @@ TEST(FStaticMeshRenderPreparationVulkanTests, FamilySharesSortedLightsAndPacksIn
 			const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
 			ASSERT_EQ(Result.Result, ERenderViewResult::Success);
 			EXPECT_TRUE(Examined);
+			ASSERT_TRUE(Result.GraphCapture);
+			// The right view has selected lights but no receivers or base-pass extension.
+			EXPECT_EQ(std::ranges::count(Result.GraphCapture->Passes, "View[0]/Scene.LightGridInjection", &FRDGPassCapture::Name), 1);
+			EXPECT_EQ(std::ranges::count(Result.GraphCapture->Passes, "View[1]/Scene.LightGridInjection", &FRDGPassCapture::Name), 0);
+
 			ASSERT_EQ(Result.PerViewStatistics.size(), 2u);
-			EXPECT_EQ(Result.PerViewStatistics[0].Lights.Point, LeftBudget >= 1 ? 1u : 0u);
-			EXPECT_EQ(Result.PerViewStatistics[0].Lights.Spot, LeftBudget >= 2 ? 1u : 0u);
+			EXPECT_EQ(Result.PerViewStatistics[0].Lights.Point, 1u);
+			EXPECT_EQ(Result.PerViewStatistics[0].Lights.Spot, 1u);
 			EXPECT_EQ(Result.PerViewStatistics[1].Lights.Point, RightMask != 0 ? 1u : 0u);
 			EXPECT_EQ(Result.PerViewStatistics[1].Lights.Spot, RightMask != 0 ? 1u : 0u);
 		}

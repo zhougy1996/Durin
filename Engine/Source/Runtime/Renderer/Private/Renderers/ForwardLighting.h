@@ -41,11 +41,11 @@ namespace Durin
 	struct FSortedLightSetSceneInfo
 	{
 		std::vector<FSortedLightSceneInfo> SortedLights;
-		size_t UnbatchedLightStart = 0;
+		size_t LocalLightsEnd = 0;
 
 		RENDERER_API void SortLights();
-		auto GetLocalLights() const { return std::span(SortedLights).first(UnbatchedLightStart); }
-		auto GetDirectionalLights() const { return std::span(SortedLights).subspan(UnbatchedLightStart); }
+		auto GetLocalLights() const { return std::span(SortedLights).first(LocalLightsEnd); }
+		auto GetDirectionalLights() const { return std::span(SortedLights).subspan(LocalLightsEnd); }
 		RENDERER_API auto FindMainDirectionalLight(uint8 ViewLightingChannelMask) const -> const FDirectionalLightSceneProxy*;
 		size_t SubmittedDirectional = 0;
 		size_t RejectedDirectional = 0;
@@ -128,7 +128,18 @@ namespace Durin
 	};
 
 	RENDERER_API auto BuildLocalLightRecords(const FSortedLightSetSceneInfo& Lights, const FSceneView& View,
-		uint32 MaxRecords, const FViewFrustum* ViewFrustum = nullptr) -> FPackedLocalLights;
+		const FViewFrustum* ViewFrustum = nullptr) -> FPackedLocalLights;
+
+	struct FLocalLightGrid
+	{
+		FByteBuffer Upload;
+		uint32 BufferBytes = 0;
+		std::array<uint32, 3> Groups{};
+	};
+
+	// Upload contains projected bounds and records. Compute writes the cell headers and indices.
+	RENDERER_API auto BuildLocalLightGrid(const FSceneView& View, std::span<const FForwardLocalLightUniform> Records,
+		uint32 MaxBytes) -> FLocalLightGrid;
 
 	RENDERER_API auto BuildViewLightingUniform(
 		const FDirectionalLightSceneProxy* MainDirectionalLight,

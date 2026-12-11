@@ -194,14 +194,15 @@ namespace Durin
 		if (Lighting.LocalBuffer)
 		{
 			const auto Range = Lighting.GetLocalRange();
-			const bool bUpload = !Lighting.PackedLocalLights.Records.empty();
+			const bool bUpload = Lighting.LocalLightGrid.BufferBytes != 0;
 			const auto Buffer = Graph.RegisterExternalBuffer(Lighting.LocalBuffer,
 				bUpload ? "Scene.LocalLights" : "Scene.EmptyLocalLights",
 				bUpload ? ERHIAccess::None : ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 			if (bUpload)
 			{
-				Graph.QueueBufferUpload(Buffer, Range.Offset, std::as_bytes(std::span(Lighting.PackedLocalLights.Records)));
-				Telemetry.View.Lighting.LocalRecordUploadBytes = Range.Size;
+				Graph.QueueBufferUploadOwned(Buffer, Range.Offset, std::move(Lighting.LocalLightGrid.Upload));
+				AddLightGridPass(Graph, Buffer, Lighting);
+				Telemetry.View.Lighting.LocalRecordUploadBytes = Lighting.PackedLocalLights.Records.size() * sizeof(FForwardLocalLightUniform);
 			}
 			Lighting.LocalLights = Graph.CreateSRV(Buffer, Range.Offset, Range.Size);
 		}
