@@ -11,6 +11,7 @@ namespace Durin
 {
 	class DWaterBodyComponent;
 	class DWaterSubsystem;
+	struct FRiverShadingPatch;
 
 	struct FWaterBodySample
 	{
@@ -126,23 +127,31 @@ namespace Durin
 	public:
 		WATER_API explicit DRiverBodyComponent(const FObjectInitializer& Initializer);
 		WATER_API auto SetPoints(std::vector<FWaterRiverPoint> Value) -> bool;
+		auto GetMouthBlendWidth() const -> double { return MouthBlendWidth; }
+		auto GetBankEdges() const -> std::vector<std::pair<FVector2, FVector2>>;
 		WATER_API auto PostLoad() -> void override;
 		WATER_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
 		WATER_API auto PostEditUndo() -> void override;
+		auto GetShadingPatch(FVector2 WorldXY, FRiverShadingPatch& Patch) const -> bool;
 	private:
 		struct FRiverTriangle
 		{
 			std::array<FVector3, 3> Positions;
-			std::array<double, 3> Speeds;
+			std::array<FVector3, 3> DistanceTimeSpeed;
+			std::array<FVector2, 3> ShadingDirections;
 			FVector3 FlowDirection;
 		};
 
 		auto GetRiverTriangles() const -> std::span<const FRiverTriangle>;
+		auto FindRiverTriangle(FVector2 LocalXY, FVector3& Weights) const -> const FRiverTriangle*;
 		auto SampleBase(FVector2 LocalXY) const -> std::optional<FWaterBodySample> override;
 		auto GatherLocalEdges(std::vector<std::pair<FVector2, FVector2>>& Edges) const -> void override;
 		// Open piecewise-linear spline. Width and downstream speed interpolate along each segment.
 		DPROPERTY(Edit)
 		std::vector<FWaterRiverPoint> Points;
+		// World-space distance over which an ocean-contact edge feathers into the river.
+		DPROPERTY(Edit)
+		double MouthBlendWidth = 0;
 		// Owner-thread, local-space geometry. An empty result also stays cached.
 		mutable std::optional<std::vector<FRiverTriangle>> RiverTriangles;
 	};

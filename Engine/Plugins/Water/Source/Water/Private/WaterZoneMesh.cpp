@@ -2,6 +2,8 @@
 
 #include "Math/Operations.h"
 #include "WaterBodyComponent.h"
+#include "WaterMouth.h"
+#include "WaterRiverShading.h"
 
 namespace Durin
 {
@@ -22,6 +24,7 @@ namespace Durin
 		struct FZoneBody
 		{
 			const DWaterBodyComponent* Body;
+			const FWaterMouth* Mouth = nullptr;
 			FWaterWaveLanes Primitive{}, Instance{};
 			float Steepness = 0;
 			double WaveHeight = 0;
@@ -32,6 +35,7 @@ namespace Durin
 		{
 			std::vector<FVector3f> Positions, Normals;
 			std::vector<FVector4f> Tangents;
+			std::vector<FVector4f> Colors;
 			std::array<std::vector<FVector2f>, MaxStaticMeshUVChannels> UVs;
 			std::vector<uint32> Indices;
 			FBox Bounds;
@@ -93,19 +97,37 @@ namespace Durin
 		auto AppendPolygon(FTileLOD& Mesh, const FPolygon& Polygon, const FWaterBodySample& Sample,
 			const FZoneBody& Body, FVector2 Center, FVector2 TileOrigin) -> void
 		{
-			const auto N = Sample.BaseNormal;
-			const FVector4f Tangent(Math::Normalize(FVector3(1, 0, -N.x / N.z)), 1);
+			const auto Plane = Sample.BaseNormal;
+			FRiverShadingPatch Flow;
+			const auto* River = Cast<DRiverBodyComponent>(Body.Body);
+			const bool bHasFlow = River && River->GetShadingPatch(FVector2(Sample.BasePosition), Flow);
 			const auto Start = uint32(Mesh.Positions.size());
 			for (const auto XY : Polygon)
 			{
-				const auto Delta = XY + Center - FVector2(Sample.BasePosition);
-				const double Z = Sample.BasePosition.z - (N.x * Delta.x + N.y * Delta.y) / N.z;
-				const FVector3 P(XY - TileOrigin, Z - Body.ElevationOrigin);
+				const auto WorldXY = XY + Center;
+				const auto Delta = WorldXY - FVector2(Sample.BasePosition);
+				const double Z = Sample.BasePosition.z - (Plane.x * Delta.x + Plane.y * Delta.y) / Plane.z;
+				FWaterBodySample Vertex{.BasePosition = FVector3(WorldXY, Z), .BaseNormal = Plane};
+				const auto Weight = Body.Mouth ? Body.Mouth->Evaluate(WorldXY) : FWaterMouthWeight{};
+				if (Body.Mouth && Weight.Ocean > 0) Body.Mouth->BlendBase(Vertex, Weight);
+				const auto N = Vertex.BaseNormal;
+				const FVector4f Tangent(Math::Normalize(FVector3(1, 0, -N.x / N.z)), 1);
+				const auto Bitangent = Math::Cross(N, FVector3(Tangent));
+				const FVector3 P(XY - TileOrigin, Vertex.BasePosition.z - Body.ElevationOrigin);
 				Mesh.Positions.emplace_back(P);
 				Mesh.Normals.emplace_back(N);
 				Mesh.Tangents.push_back(Tangent);
+				// Alpha zero marks the packed transition. Regular materials use the default white color.
+				const auto PackedGradient = FVector2f(Weight.Gradient) * WaterMouthGradientScale + FVector2f(WaterMouthGradientZero);
+				Mesh.Colors.emplace_back(Body.Mouth ? FVector4f(float(Weight.Ocean), PackedGradient.x, PackedGradient.y, 0.f) : FVector4f(1));
 				Mesh.UVs[0].emplace_back(XY);
-				Mesh.UVs[1].emplace_back(Body.Steepness, 0.f);
+				// See Evaluate Gerstner Waves for the Water Zone UV layout.
+				const auto [DistanceTimeSpeed, FlowXY] = bHasFlow ? Flow.Evaluate(WorldXY)
+					: std::pair{FVector3(0), FVector2(0)};
+				const FVector3 AlongSurface(FlowXY, -(N.x * FlowXY.x + N.y * FlowXY.y) / N.z);
+				Mesh.UVs[1].emplace_back(Body.Steepness, float(DistanceTimeSpeed.y));
+				Mesh.UVs[2].emplace_back(float(DistanceTimeSpeed.x), float(DistanceTimeSpeed.z));
+				Mesh.UVs[3].emplace_back(float(Math::Dot(AlongSurface, FVector3(Tangent))), float(Math::Dot(AlongSurface, Bitangent)));
 				Mesh.Bounds.AddPoint(P - FVector3(0, 0, Body.WaveHeight));
 				Mesh.Bounds.AddPoint(P + FVector3(0, 0, Body.WaveHeight));
 			}
@@ -127,8 +149,8 @@ namespace Durin
 				LOD.ScreenSize = I == 0 ? .25f : 0.f;
 				LOD.VertexBuffers.PositionVertexBuffer.Init(std::move(Mesh.Positions));
 				LOD.VertexBuffers.StaticMeshVertexBuffer.TangentsVertexBuffer.Init(std::move(Mesh.Normals), std::move(Mesh.Tangents));
-				LOD.VertexBuffers.StaticMeshVertexBuffer.TexCoordVertexBuffer.Init(std::move(Mesh.UVs), Count, 2);
-				LOD.VertexBuffers.ColorVertexBuffer.Init({}, Count);
+				LOD.VertexBuffers.StaticMeshVertexBuffer.TexCoordVertexBuffer.Init(std::move(Mesh.UVs), Count, 4);
+				LOD.VertexBuffers.ColorVertexBuffer.Init(std::move(Mesh.Colors), Count);
 				LOD.VertexBuffers.Finalize(LOD.NumTexCoords, LOD.bHasColorVertexData);
 				LOD.IndexBuffer.Init(std::move(Mesh.Indices));
 				LOD.LocalBounds = FBox(Mesh.Bounds.Min - FVector3(.0001), Mesh.Bounds.Max + FVector3(.0001));
@@ -153,6 +175,7 @@ namespace Durin
 	{
 		if (!ValidateWaterZoneSettings(S) || !std::isfinite(Center.x) || !std::isfinite(Center.y))
 			return std::unexpected("Water Zone requires 1–16 tiles per axis, tile size .25–512, and 4–32 power-of-two cells per tile.");
+		const auto Mouths = BuildWaterMouths(Bodies);
 		std::vector<FWaterTileData> Result;
 		std::vector<FZoneBody> Records;
 		std::vector<FCoverageLine> Lines;
@@ -171,7 +194,9 @@ namespace Durin
 			}
 			if (!CoverageBounds.bIsValid || CoverageBounds.Min.x > HalfExtent || CoverageBounds.Min.y > HalfExtent
 				|| CoverageBounds.Max.x < -HalfExtent || CoverageBounds.Max.y < -HalfExtent) continue;
-			FillWaves(Records.emplace_back(FZoneBody{.Body = Body, .ElevationOrigin = Body->GetWorldTransform().Translation.z}), *Spectrum, Center);
+			const auto* Mouth = Mouths.Find(Body);
+			FillWaves(Records.emplace_back(FZoneBody{.Body = Body, .Mouth = Mouth, .ElevationOrigin = Body->GetWorldTransform().Translation.z}),
+				Mouth ? Mouth->Waves : *Spectrum, Center);
 			for (const auto& [A, B] : Edges)
 			{
 				const FVector2 Delta = B - A;
@@ -186,6 +211,11 @@ namespace Durin
 		if (Lines.size() > MaxCoverageEdges) return std::unexpected("Water Zone coverage exceeds its edge budget.");
 		const int Cells = int(S.CellsPerTile);
 		const double Spacing = S.TileSize / Cells;
+		std::vector<std::pair<FVector2, FVector2>> ContactBounds;
+		for (const auto& Body : Records)
+			if (Body.Mouth)
+				for (const auto& [A, B] : Body.Mouth->ContactEdges)
+					ContactBounds.emplace_back(Math::Min(A, B) - Center, Math::Max(A, B) - Center);
 		uint32 TotalTriangles = 0;
 		for (uint32 TileY = 0; TileY < S.TilesPerAxis; ++TileY)
 		for (uint32 TileX = 0; TileX < S.TilesPerAxis; ++TileX)
@@ -210,18 +240,41 @@ namespace Durin
 					}
 				}
 			};
-			for (int Y = 0; Y < Cells; ++Y)
-			for (int X = 0; X < Cells; ++X)
-			{
+			const auto EmitFineCell = [&](uint32 LOD, int X, int Y) {
 				const auto A = Point(X, Y), B = Point(X + 1, Y), C = Point(X + 1, Y + 1), D = Point(X, Y + 1);
-				Emit(0, A, B, C);
-				Emit(0, A, C, D);
-			}
-			// Use coarse interior edges while retaining the fine lattice on all four tile borders.
-			// The same rule handles corners and mixed LODs without reading neighbor view state.
+				Emit(LOD, A, B, C);
+				Emit(LOD, A, C, D);
+			};
+			for (int Y = 0; Y < Cells; ++Y)
+			for (int X = 0; X < Cells; ++X) EmitFineCell(0, X, Y);
+
+			// Body sections within a tile can choose different LODs. Both use the fine lattice at ocean contact.
+			const int CoarseCells = Cells / 2;
+			std::vector<uint8> FineContactCells(CoarseCells * CoarseCells);
+			const auto Index = [CoarseCells](int X, int Y) { return (Y / 2) * CoarseCells + X / 2; };
 			for (int Y = 0; Y < Cells; Y += 2)
 			for (int X = 0; X < Cells; X += 2)
 			{
+				const auto Low = Point(X, Y), High = Point(X + 2, Y + 2);
+				FineContactCells[Index(X, Y)] = std::ranges::any_of(ContactBounds, [&](const auto& Bound) {
+					const auto& [Min, Max] = Bound;
+					return Min.x <= High.x && Min.y <= High.y && Max.x >= Low.x && Max.y >= Low.y;
+				});
+			}
+			const auto FineBorder = [&](int X, int Y) {
+				return X < 0 || Y < 0 || X >= Cells || Y >= Cells || FineContactCells[Index(X, Y)] != 0;
+			};
+			for (int Y = 0; Y < Cells; Y += 2)
+			for (int X = 0; X < Cells; X += 2)
+			{
+				if (FineContactCells[Index(X, Y)])
+				{
+					EmitFineCell(1, X, Y);
+					EmitFineCell(1, X + 1, Y);
+					EmitFineCell(1, X, Y + 1);
+					EmitFineCell(1, X + 1, Y + 1);
+					continue;
+				}
 				const auto A = Point(X, Y), B = Point(X + 2, Y), C = Point(X + 2, Y + 2), D = Point(X, Y + 2);
 				const auto Middle = Point(X + 1, Y + 1);
 				auto Edge = [&](FVector2 First, FVector2 Last, bool bBoundary) {
@@ -233,10 +286,10 @@ namespace Durin
 					}
 					else Emit(1, Middle, First, Last);
 				};
-				Edge(A, B, Y == 0);
-				Edge(B, C, X + 2 == Cells);
-				Edge(C, D, Y + 2 == Cells);
-				Edge(D, A, X == 0);
+				Edge(A, B, FineBorder(X, Y - 2));
+				Edge(B, C, FineBorder(X + 2, Y));
+				Edge(C, D, FineBorder(X, Y + 2));
+				Edge(D, A, FineBorder(X - 2, Y));
 			}
 			if (TotalTriangles > MaxTriangles) return std::unexpected("Water Zone coverage exceeds its triangle budget.");
 			for (size_t Body = 0; Body < Records.size(); ++Body)

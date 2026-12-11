@@ -403,6 +403,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 					{
 						Expression = std::format("SelectAuthoredUV(input, {})", Input(0)); break;
 					}
+					case MIR::EExternal::VertexColor: Expression = "input.color"; break;
 					}
 				}
 				else if (const auto* CustomRead = std::get_if<MIR::FCustomDataRead>(&Node.Instruction))

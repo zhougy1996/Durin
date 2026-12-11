@@ -1,6 +1,7 @@
 #include "MaterialExpressionGerstnerWaves.h"
 
 #include "Materials/MaterialExpressionBuild.h"
+#include "WaterMouth.h"
 #include "WaterWaveTypes.h"
 
 namespace Durin
@@ -46,13 +47,18 @@ namespace Durin
 		};
 		const auto Coordinates = UV(0);
 		const auto X = Channel(Coordinates, 0), Y = Channel(Coordinates, 1);
-		const auto Steepness = Channel(UV(1), 0);
+		const auto SteepnessAndTravelTime = UV(1);
+		const auto Steepness = Channel(SteepnessAndTravelTime, 0);
 		const auto Time = Wave.Add({.Instruction = MIR::EExternal::Time});
 		const auto Gravity = Wave.Constant(9.81f);
 		const auto Tau = Wave.Constant(6.28318530718f);
 		const auto Mul = [&](uint32 A, uint32 B) { return Wave.Binary(Op::Multiply, A, B); };
 		const auto Add = [&](uint32 A, uint32 B) { return Wave.Binary(Op::Add, A, B); };
 		const auto Sub = [&](uint32 A, uint32 B) { return Wave.Binary(Op::Subtract, A, B); };
+		const auto Scale3 = [&](uint32 Vector, uint32 Scale) {
+			const auto Splat = Wave.Add({.Instruction = MIR::EComposite::Splat3, .ResultType = Type::Float3, .Inputs = {Scale}});
+			return Wave.Binary(Op::Multiply, Vector, Splat, Type::Float3);
+		};
 		using FTerms = std::array<uint32, MaxWaterWaves>;
 		const auto Sum = [&](FTerms Values) {
 			for (size_t Count = Values.size(); Count > 1; Count /= 2)
@@ -61,7 +67,7 @@ namespace Durin
 		};
 		struct FWaveTerms
 		{
-			uint32 X, Y, Amplitude, HorizontalAmplitude, NegHorizontalAmplitude, K, KX, KY, Phase;
+			uint32 X, Y, Amplitude, HorizontalAmplitude, CorrectionXFactor, CorrectionYFactor, K, PhaseCoefficients;
 		};
 		std::array<FWaveTerms, MaxWaterWaves> Terms;
 		for (uint32 I = 0; I < Terms.size(); ++I)
@@ -79,34 +85,35 @@ namespace Durin
 			const auto Phase = Sub(Add(Add(Mul(KX, X), Mul(KY, Y)), Read(3)),
 				Wave.Binary(Op::Fmod, Mul(Omega, Time), Tau));
 			const auto Horizontal = Mul(Steepness, A);
-			Terms[I] = {DX, DY, A, Horizontal, Wave.Unary(Op::Negate, Horizontal), K, KX, KY, Phase};
+			const auto NegativeHorizontal = Wave.Unary(Op::Negate, Horizontal);
+			Terms[I] = {DX, DY, A, Horizontal, Mul(NegativeHorizontal, DX), Mul(NegativeHorizontal, DY), K,
+				Wave.Vector3(KX, KY, Phase)};
 		}
 
 		// Invert horizontal Gerstner displacement while keeping the submitted XY fixed.
 		// This lets neighboring water bodies share their authored coverage boundary.
 		uint32 CorrectionX = Zero, CorrectionY = Zero;
-		const auto PhaseAtCorrection = [&](const FWaveTerms& T) {
-			return Add(T.Phase, Add(Mul(T.KX, CorrectionX), Mul(T.KY, CorrectionY)));
-		};
 		for (uint32 Iteration = 0; Iteration < WaterWaveInverseIterations; ++Iteration)
 		{
+			const auto Correction = Wave.Vector3(CorrectionX, CorrectionY, One);
 			FTerms NextX, NextY;
 			for (size_t I = 0; I < Terms.size(); ++I)
 			{
 				const auto& T = Terms[I];
-				const auto Horizontal = Mul(T.NegHorizontalAmplitude, Wave.Unary(Op::Cosine, PhaseAtCorrection(T)));
-				NextX[I] = Mul(T.X, Horizontal);
-				NextY[I] = Mul(T.Y, Horizontal);
+				const auto Cos = Wave.Unary(Op::Cosine, Wave.Binary(Op::Dot, T.PhaseCoefficients, Correction));
+				NextX[I] = Mul(T.CorrectionXFactor, Cos);
+				NextY[I] = Mul(T.CorrectionYFactor, Cos);
 			}
 			CorrectionX = Sum(NextX);
 			CorrectionY = Sum(NextY);
 		}
 
 		FTerms DZ, TXX, TXY, TXZ, TYY, TYZ;
+		const auto Correction = Wave.Vector3(CorrectionX, CorrectionY, One);
 		for (size_t I = 0; I < Terms.size(); ++I)
 		{
 			const auto& T = Terms[I];
-			const auto Phase = PhaseAtCorrection(T);
+			const auto Phase = Wave.Binary(Op::Dot, T.PhaseCoefficients, Correction);
 			const auto Sin = Wave.Unary(Op::Sine, Phase), Cos = Wave.Unary(Op::Cosine, Phase);
 			const auto Derivative = Mul(Mul(T.HorizontalAmplitude, T.K), Sin);
 			const auto Vertical = Mul(Mul(T.Amplitude, T.K), Cos);
@@ -118,9 +125,43 @@ namespace Durin
 			TYZ[I] = Mul(Vertical, T.Y);
 		}
 		const auto XY = Sub(Zero, Sum(TXY));
-		const auto Normal = Wave.Unary(Op::Normalize, Wave.Binary(Op::Cross, Wave.Vector3(Sub(One, Sum(TXX)), XY, Sum(TXZ)),
-			Wave.Vector3(XY, Sub(One, Sum(TYY)), Sum(TYZ)), Type::Float3), Type::Float3);
-		Emitter.Output(0, Wave.Vector3(Zero, Zero, Sum(DZ)));
+		const auto WaveNormal = Wave.Binary(Op::Cross, Wave.Vector3(Sub(One, Sum(TXX)), XY, Sum(TXZ)),
+			Wave.Vector3(XY, Sub(One, Sum(TYY)), Sum(TYZ)), Type::Float3);
+		const auto MouthData = Wave.Add({.Instruction = MIR::EExternal::VertexColor, .ResultType = Type::Float4});
+		const auto MouthMask = Sub(One, Channel(MouthData, 3));
+		const auto SeaWeight = Wave.Unary(Op::Saturate, Channel(MouthData, 0));
+		const auto RiverFade = Sub(One, Mul(MouthMask, SeaWeight));
+		const auto WaveWeight = Add(Sub(One, MouthMask), Mul(MouthMask, SeaWeight));
+		const auto WaveHeight = Sum(DZ);
+		// Add the slope of weight * wave height to the preblended base plane.
+		const auto SlopeScale = Wave.Binary(Op::Divide, SeaWeight, Channel(WaveNormal, 2));
+		const auto NegativeSlope = [&](uint8 Axis) {
+			const auto Gradient = Mul(Sub(Channel(MouthData, Axis + 1), Wave.Constant(WaterMouthGradientZero)),
+				Wave.Constant(1.f / WaterMouthGradientScale));
+			return Sub(Mul(Channel(WaveNormal, Axis), SlopeScale), Mul(WaveHeight, Gradient));
+		};
+		using Space = EMaterialCoordinateSpace;
+		const auto Transform = [&](uint32 Value, Space From, Space To) {
+			return Wave.Add({.Instruction = MIR::FTransform{MIR::ETransform::TransformDirection, {From, To}},
+				.ResultType = Type::Float3, .Inputs = {Value}});
+		};
+		const auto Up = Wave.Vector3(Zero, Zero, One);
+		const auto WorldZ = Channel(Transform(Up, Space::Tangent, Space::World), 2);
+		const auto AddedSlope = Transform(Wave.Vector3(NegativeSlope(0), NegativeSlope(1), Zero), Space::World, Space::Tangent);
+		const auto MouthNormal = Wave.Binary(Op::Add, Up, Scale3(AddedSlope, WorldZ), Type::Float3);
+		const auto SurfaceNormal = Wave.Add({.Instruction = MIR::FOperator{Op::Lerp}, .ResultType = Type::Float3,
+			.Inputs = {WaveNormal, MouthNormal, MouthMask}});
+		// One crest per second moves along the cumulative travel time. Local spacing follows the flow speed.
+		const auto TravelTime = Channel(SteepnessAndTravelTime, 1);
+		const auto DistanceAndSpeed = UV(2), FlowDirection = UV(3);
+		const auto Along = Channel(DistanceAndSpeed, 0), Speed = Channel(DistanceAndSpeed, 1);
+		const auto Moving = Wave.Unary(Op::Saturate, Mul(Speed, Wave.Constant(4.f)));
+		const auto Envelope = Add(Wave.Constant(.8f), Mul(Wave.Constant(.2f), Wave.Unary(Op::Sine, Mul(Along, Wave.Constant(.7f)))));
+		const auto FlowPhase = Mul(Tau, Sub(Wave.Binary(Op::Fmod, TravelTime, One), Wave.Binary(Op::Fmod, Time, One)));
+		const auto Slope = Mul(Mul(Wave.Constant(-.075f), RiverFade), Mul(Mul(Moving, Envelope), Wave.Unary(Op::Cosine, FlowPhase)));
+		const auto FlowNormal = Wave.Vector3(Mul(Slope, Channel(FlowDirection, 0)), Mul(Slope, Channel(FlowDirection, 1)), Zero);
+		const auto Normal = Wave.Unary(Op::Normalize, Wave.Binary(Op::Add, SurfaceNormal, FlowNormal, Type::Float3), Type::Float3);
+		Emitter.Output(0, Wave.Vector3(Zero, Zero, Mul(WaveWeight, WaveHeight)));
 		Emitter.Output(1, Normal);
 	}
 }

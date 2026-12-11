@@ -122,6 +122,8 @@ SingleLayerWaterMaterialOutput SingleLayerWaterFragmentMain(VSOutput input, bool
     if (WaterView.DepthParameters.y == 1.0) color = transmission;
     if (WaterView.DepthParameters.y == 2.0) color = bedLight;
     if (WaterView.DepthParameters.y == 3.0) color = float3(offset, float(background.valid));
+    if (WaterView.DepthParameters.y == 4.0) color = normal;
+    if (WaterView.DepthParameters.y == 5.0) color = float3(input.worldPosition.z, input.color.a, input.color.r);
     result.sceneColor = float4(color, 0.0);
     result.normalAndRoughness = float4(EncodeOctahedralNormal(normal), roughness, 1.0);
     result.specularF0 = float4(float3(f0), 0.0);

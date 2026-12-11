@@ -113,6 +113,10 @@ namespace Durin
 		{
 			if (ResultType != Type::Float) return std::nullopt;
 		}
+		else if (MIR::Matches(Instruction, MIR::EExternal::VertexColor))
+		{
+			if (ResultType != Type::Float4) return std::nullopt;
+		}
 		else if (MIR::MatchesAny(Instruction, MIR::ETransform::TransformPosition, MIR::ETransform::TransformDirection, MIR::ETransform::TransformNormal))
 		{
 			if (ResultType != Type::Float3) return std::nullopt;

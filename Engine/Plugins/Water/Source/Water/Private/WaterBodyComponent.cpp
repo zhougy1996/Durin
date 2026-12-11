@@ -1,5 +1,6 @@
 #include "WaterBodyComponent.h"
 
+#include "WaterRiverShading.h"
 #include "WaterSubsystem.h"
 #include "Engine/Actor.h"
 #include "Engine/Level.h"
@@ -331,7 +332,9 @@ namespace Durin
 
 		auto Left = [](FVector2 Along) { return Math::Normalize(FVector2(-Along.y, Along.x)); };
 		std::vector<FVector3> Offsets;
+		std::vector<FVector2> ShadingDirections;
 		Offsets.reserve(Points.size());
+		ShadingDirections.reserve(Points.size());
 		for (size_t I = 0; I < Points.size(); ++I)
 		{
 			const auto Previous = Left(FVector2(Points[std::max<size_t>(1, I)].Position - Points[std::max<size_t>(1, I) - 1].Position));
@@ -340,18 +343,27 @@ namespace Durin
 			const auto Sum = Previous + Following;
 			const auto Bisector = Math::Dot(Sum, Sum) > 1.e-12 ? Math::Normalize(Sum) : Following;
 			Offsets.emplace_back(Bisector * (.5 * Points[I].Width / std::max(.5, Math::Dot(Bisector, Following))), 0);
+			ShadingDirections.emplace_back(Bisector.y, -Bisector.x);
 		}
 		std::vector<FRiverTriangle> Triangles;
 		Triangles.reserve((Points.size() - 1) * 2);
+		FVector3 Start(0, 0, Points.front().Speed);
 		for (size_t I = 1; I < Points.size(); ++I)
 		{
 			const auto& A = Points[I - 1];
 			const auto& B = Points[I];
-			const auto Direction = Math::Normalize(B.Position - A.Position);
+			const auto Delta = B.Position - A.Position;
+			const double Length = Math::Length(Delta);
+			const auto Direction = Math::Normalize(Delta);
 			const auto AL = A.Position + Offsets[I - 1], AR = A.Position - Offsets[I - 1];
 			const auto BL = B.Position + Offsets[I], BR = B.Position - Offsets[I];
-			Triangles.push_back({{AR, BR, BL}, {A.Speed, B.Speed, B.Speed}, Direction});
-			Triangles.push_back({{AR, BL, AL}, {A.Speed, B.Speed, A.Speed}, Direction});
+			// Accumulate travel time through the reach. The finite floor keeps still sections well defined.
+			const double Seconds = Length * .5 * (1. / std::max(.15, A.Speed) + 1. / std::max(.15, B.Speed));
+			const FVector3 End(Start.x + Length, Start.y + Seconds, B.Speed);
+			const auto DirA = ShadingDirections[I - 1], DirB = ShadingDirections[I];
+			Triangles.push_back({{AR, BR, BL}, {Start, End, End}, {DirA, DirB, DirB}, Direction});
+			Triangles.push_back({{AR, BL, AL}, {Start, End, Start}, {DirA, DirB, DirA}, Direction});
+			Start = End;
 		}
 		return RiverTriangles.emplace(std::move(Triangles));
 	}
@@ -395,7 +407,29 @@ namespace Durin
 		}
 	}
 
-	auto DRiverBodyComponent::SampleBase(FVector2 P) const -> std::optional<FWaterBodySample>
+	auto DRiverBodyComponent::GetBankEdges() const -> std::vector<std::pair<FVector2, FVector2>>
+	{
+		const auto& Transform = GetWorldTransform();
+		if (!HasSupportedTransform(Transform)) return {};
+		const auto Triangles = GetRiverTriangles();
+		if (Triangles.empty()) return {};
+		std::vector<std::pair<FVector2, FVector2>> Edges;
+		Edges.reserve(Triangles.size() + 2);
+		const auto Matrix = Transform.ToMatrix();
+		const auto XY = [&](FVector3 V) { return FVector2(Matrix * FVector4(FVector2(V), 0, 1)); };
+		Edges.emplace_back(XY(Triangles[1].Positions[2]), XY(Triangles[0].Positions[0]));
+		for (size_t I = 0; I < Triangles.size(); I += 2)
+		{
+			const auto& [AR, BR, BL] = Triangles[I].Positions;
+			Edges.emplace_back(XY(AR), XY(BR));
+			Edges.emplace_back(XY(BL), XY(Triangles[I + 1].Positions[2]));
+		}
+		const auto& End = Triangles[Triangles.size() - 2].Positions;
+		Edges.emplace_back(XY(End[1]), XY(End[2])); // Downstream cap, used to identify the receiving ocean.
+		return Edges;
+	}
+
+	auto DRiverBodyComponent::FindRiverTriangle(FVector2 P, FVector3& Weights) const -> const FRiverTriangle*
 	{
 		for (const auto& Triangle : GetRiverTriangles())
 		{
@@ -408,12 +442,48 @@ namespace Durin
 			const double W = CrossXY(FVector2(AB), Relative) / Area;
 			const double U = 1 - V - W;
 			if (std::min({U, V, W}) < -1.e-8) continue;
-			const auto& Speeds = Triangle.Speeds;
-			return FWaterBodySample{
-				.BasePosition = FVector3(P, U * A.z + V * B.z + W * C.z),
-				.BaseNormal = Math::Normalize(Math::Cross(AB, AC)) * (Area > 0 ? 1. : -1.),
-				.FlowVelocity = Triangle.FlowDirection * (U * Speeds[0] + V * Speeds[1] + W * Speeds[2])};
+			Weights = {U, V, W};
+			return &Triangle;
 		}
-		return {};
+		return nullptr;
+	}
+
+	auto DRiverBodyComponent::SampleBase(FVector2 P) const -> std::optional<FWaterBodySample>
+	{
+		FVector3 Weight;
+		const auto* Triangle = FindRiverTriangle(P, Weight);
+		if (!Triangle) return {};
+		const auto& [A, B, C] = Triangle->Positions;
+		const auto Normal = Math::Cross(B - A, C - A);
+		const auto& Flow = Triangle->DistanceTimeSpeed;
+		return FWaterBodySample{
+			.BasePosition = FVector3(P, Weight.x * A.z + Weight.y * B.z + Weight.z * C.z),
+			.BaseNormal = Math::Normalize(Normal) * (Normal.z > 0 ? 1. : -1.),
+			.FlowVelocity = Triangle->FlowDirection * (Weight.x * Flow[0].z + Weight.y * Flow[1].z + Weight.z * Flow[2].z)};
+	}
+
+	auto DRiverBodyComponent::GetShadingPatch(FVector2 WorldXY, FRiverShadingPatch& Patch) const -> bool
+	{
+		// The zone has already validated this transform and found river coverage at the same XY.
+		const auto& Transform = GetWorldTransform();
+		const double Scale = Transform.Scale3D.x;
+		const FVector2 Translation(Transform.Translation);
+		const auto Local = Math::RotateVector(glm::conjugate(Transform.Rotation), FVector3(WorldXY - Translation, 0)) / Scale;
+		FVector3 Weights;
+		const auto* Triangle = FindRiverTriangle(FVector2(Local), Weights);
+		if (!Triangle) return false;
+		const auto& [A, B, C] = Triangle->Positions;
+		const auto Rotate = [&](FVector3 V) { return FVector2(Math::RotateVector(Transform.Rotation, V)); };
+		const auto AB = Rotate(B - A) * Scale, AC = Rotate(C - A) * Scale;
+		const double Area = CrossXY(AB, AC);
+		Patch.Origin = Translation + Rotate(A) * Scale;
+		Patch.GradientB = FVector2(AC.y, -AC.x) / Area;
+		Patch.GradientC = FVector2(-AB.y, AB.x) / Area;
+		for (size_t I = 0; I < Triangle->Positions.size(); ++I)
+		{
+			Patch.DistanceTimeSpeed[I] = Triangle->DistanceTimeSpeed[I] * FVector3(Scale, Scale, 1);
+			Patch.Directions[I] = Rotate(FVector3(Triangle->ShadingDirections[I], 0));
+		}
+		return true;
 	}
 }

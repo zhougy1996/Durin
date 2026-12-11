@@ -96,6 +96,7 @@ namespace Durin
 			VertexNormal,
 			ScreenPosition,
 			ViewSize,
+			VertexColor,
 		};
 
 		enum class EAuthoring : uint8

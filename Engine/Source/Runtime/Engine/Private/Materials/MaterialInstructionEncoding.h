@@ -125,6 +125,7 @@ namespace Durin::MaterialBuildPrivate
 				case MIR::EExternal::VertexNormal: return 69;
 				case MIR::EExternal::ScreenPosition: return 70;
 				case MIR::EExternal::ViewSize: return 71;
+				case MIR::EExternal::VertexColor: return 84;
 				}
 			}
 			if constexpr (std::same_as<T, MIR::EAuthoring>)

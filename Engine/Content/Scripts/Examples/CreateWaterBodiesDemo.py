@@ -69,6 +69,7 @@ def create_water_bodies_demo():
 
         river = spawn(types.ARiverActor, "River")
         river.set_editor_property("Priority", 1)
+        river.set_editor_property("MouthBlendWidth", 3.0)
         river.set_editor_property("Points", [
             types.FWaterRiverPoint(Position=xyz(x, y, z), Width=width, Speed=speed)
             for x, y, z, width, speed in (
