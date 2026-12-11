@@ -1160,19 +1160,26 @@ namespace Durin
 				FlushRenderingCommands();
 			}
 			const auto Axis = -glm::normalize(ToCenter);
-			for (const auto& [Name, Range] : std::array<std::pair<const char*, float>, 3>{{
-				{"spot outside", 65.f}, {"spot inside", 165.f}, {"spot near-plane", CrossingRadius}}})
+			struct FSpotCase { const char* Name; FVector3 Position, Direction; float Range, OuterAngle; };
+			for (const auto& [Name, Position, Direction, Range, OuterAngle] : std::array<FSpotCase, 5>{{
+				{"spot outside", Center, Axis, 65, 40}, {"spot inside", Center, Axis, 165, 40},
+				{"spot near-plane", Center, Axis, CrossingRadius, 40},
+				{"spot wide", Center, Axis, 65, 65},
+				{"spot inside old sphere only", {135, 30, 2510}, glm::normalize(FVector3{-0.38, -0.924, 0}), 165, 20}}})
 			{
 				SCOPED_TRACE(Name);
 				auto* Spot = PublishLightForTest<FSpotLightSceneProxy>(*Scene, FLightComponentId(25004),
-					FSpotLightSceneData{.Position = Center, .Direction = Axis, .Intensity = 8000, .Range = Range,
-						.InnerConeAngle = 15, .OuterConeAngle = 40});
+					FSpotLightSceneData{.Position = Position, .Direction = Direction, .Intensity = 8000, .Range = Range,
+						.InnerConeAngle = 15, .OuterConeAngle = OuterAngle});
 				ASSERT_TRUE(Spot);
 				const auto Clustered = CaptureHDR(true);
 				EXPECT_TRUE(HasPass("Scene.LightGridInjection"));
 				const auto Volume = CaptureHDR(false);
 				EXPECT_FALSE(HasPass("Scene.LightGridInjection"));
 				CompareHDR(Name, Clustered, Volume, 2);
+				ExtraPolicy.bUseAttenuationSphereForSpotVolumes = true;
+				EXPECT_EQ(CaptureHDR(false), Volume);
+				ExtraPolicy.bUseAttenuationSphereForSpotVolumes = false;
 				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Spot);
 				FlushRenderingCommands();
 			}
@@ -1193,45 +1200,60 @@ namespace Durin
 			FlushRenderingCommands();
 			PreDisplay = {};
 		}
-		if (const char* Path = std::getenv("DURIN_POINT_DEPTH_SAMPLES"))
+		for (bool Spots : {false, true})
 		{
+			const char* Path = std::getenv(Spots ? "DURIN_SPOT_BOUNDS_SAMPLES" : "DURIN_POINT_DEPTH_SAMPLES");
+			if (!Path) continue;
 			// A foreground opaque receiver at X=100 covers the projected spheres behind it.
 			const auto Transform = Math::TranslationMatrix(FVector3{100, 0, 2510}) * Math::ScaleMatrix(FVector3{1, 3, 2});
 			FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(10001),
 				std::make_unique<FStaticMeshSceneProxy>(Geometry.get(), std::vector{LitMaterial->GetRenderProxy()}), Transform);
-			std::vector<FLightSceneProxy*> Points;
+			std::vector<FLightSceneProxy*> VolumeLights;
 			for (uint32 I = 0; I < 64; ++I)
 			{
 				const bool Occluded = I < 56;
 				const FVector3 Position{Occluded ? 210.0 : 132.0, (double(I % 8) - 3.5) * 9, 2520 + (double(I / 8) - 3.5) * 6};
-				auto* Point = PublishLightForTest<FPointLightSceneProxy>(*Scene, FLightComponentId(26000 + I),
+				const FLightComponentId Id(26000 + I);
+				FLightSceneProxy* Light;
+				if (Spots)
+				{
+					// The eye lies inside every attenuation sphere. The 56 forward-facing cones
+					// start behind the wall; the 8 oblique cones also illuminate its surface.
+					const FVector3 Apex{Occluded ? 125.0 : 135.0, Occluded ? Position.y : 30.0, Position.z};
+					const FVector3 Direction = Occluded ? FVector3{1, 0, 0} : FVector3{-0.38, -0.924, 0};
+					Light = PublishLightForTest<FSpotLightSceneProxy>(*Scene, Id, FSpotLightSceneData{
+						.Position = Apex, .Direction = Direction, .Intensity = 1000, .Range = 170, .InnerConeAngle = 15, .OuterConeAngle = 20});
+				}
+				else Light = PublishLightForTest<FPointLightSceneProxy>(*Scene, Id,
 					FPointLightSceneData{.Position = Position, .Intensity = 1000, .Range = 56});
-				ASSERT_TRUE(Point);
-				Points.push_back(Point);
+				ASSERT_TRUE(Light);
+				VolumeLights.push_back(Light);
 			}
 			FlushRenderingCommands();
 			std::ofstream Samples(Path);
 			ASSERT_TRUE(Samples.good());
-			Samples << "block,depth_test,gpu_ns\n";
+			Samples << (Spots ? "block,tight_bounds,gpu_ns\n" : "block,depth_test,gpu_ns\n");
 			auto Timing = RendererSamples::DeferredDirectional.Observe(+[](const FGPUTimingQueryRHIRef& Q) { GLocalLightTimingQueries[0] = Q; });
 			ExtraPolicy.bMeasureLocalLights = true;
 			for (int Block = 0; Block < 108; ++Block)
 				for (int Trial = 0; Trial < 2; ++Trial)
 				{
-					const bool DepthTest = ((Block + Trial) % 2) != 0;
-					ExtraPolicy.bDisableLightVolumeDepthTest = !DepthTest;
+					const bool Enabled = ((Block + Trial) % 2) != 0;
+					ExtraPolicy.bDisableLightVolumeDepthTest = !Spots && !Enabled;
+					ExtraPolicy.bUseAttenuationSphereForSpotVolumes = Spots && !Enabled;
 					RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
 						ERenderMode::Lit, ESceneRasterFailure::None, 960, 540);
-					ASSERT_EQ(GSceneCloudTelemetry.Lighting.SelectedPointLights, 64u);
+					ASSERT_EQ(Spots ? GSceneCloudTelemetry.Lighting.SelectedSpotLights : GSceneCloudTelemetry.Lighting.SelectedPointLights, 64u);
 					ASSERT_TRUE(GLocalLightTimingQueries[0]);
 					const auto Result = GLocalLightTimingQueries[0]->GetResult();
 					ASSERT_EQ(Result.State, ERHIGPUTimingResultState::Ready);
-					if (Block >= 8) Samples << Block - 8 << ',' << DepthTest << ',' << Result.DurationNanoseconds << '\n';
+					if (Block >= 8) Samples << Block - 8 << ',' << Enabled << ',' << Result.DurationNanoseconds << '\n';
 				}
 			ExtraPolicy.bMeasureLocalLights = false;
 			ExtraPolicy.bDisableLightVolumeDepthTest = false;
 			GLocalLightTimingQueries = {};
-			for (auto* Point : Points) FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Point);
+			ExtraPolicy.bUseAttenuationSphereForSpotVolumes = false;
+			for (auto* Light : VolumeLights) FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Light);
 			FlushRenderingCommands();
 		}
 		for (auto Route : {ELightReceiver::DeferredLocal, ELightReceiver::ForwardWireframe, ELightReceiver::LitTranslucent})

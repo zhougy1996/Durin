@@ -122,7 +122,11 @@ namespace Durin
 			const auto LightingUniform = Failure == ESceneRasterFailure::ProductionDeferred
 				? FRHIUniformBufferRange{} : Inputs.Resolved.Lighting.UniformBuffer;
 			auto Selected = SelectDeferredLightingResources(Resources, View, LightingUniform);
-			if (Selected) Selected->bDisableLightVolumeDepthTest = Inputs.bDisableLightVolumeDepthTest;
+			if (Selected)
+			{
+				Selected->bDisableLightVolumeDepthTest = Inputs.bDisableLightVolumeDepthTest;
+				Selected->bUseAttenuationSphereForSpotVolumes = Inputs.bUseAttenuationSphereForSpotVolumes;
+			}
 			auto Draw = !bMissingEnvironment && Resources.LocalLighting.LocalLights && Inputs.SceneTextures.Color && Selected
 				? Inputs.DeferredRenderer.PrepareProduction_RenderThread(Commands, *Selected,
 					Inputs.Resolved.Lighting.bDrawLocalLightVolumes ? std::span(Inputs.Resolved.Lighting.PackedLocalLights.Records) : std::span<const FForwardLocalLightUniform>{}) : nullptr;

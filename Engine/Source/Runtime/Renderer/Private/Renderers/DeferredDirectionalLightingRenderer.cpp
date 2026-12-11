@@ -400,6 +400,9 @@ namespace Durin
 			const auto Row = [&](uint32 I) { return FVector3(M[0][I], M[1][I], M[2][I]); };
 			// A reflected camera reverses the winding of the exit surface.
 			const double Winding = glm::dot(glm::cross(Row(0), Row(1)), Row(3)) > 0 ? -1.0 : 1.0;
+			const bool Perspective = glm::dot(Row(3), Row(3)) > 1e-12;
+			const FVector3 NearNormal = Reversed ? Row(3) - Row(2) : Row(2);
+			const double NearNormalLength = glm::length(NearNormal);
 			Draw.LightDraws.reserve(Lights.size());
 			for (const auto& Light : Lights)
 			{
@@ -408,11 +411,8 @@ namespace Durin
 				const FVector3 Position(Light.PositionInverseRange);
 				const auto Center = M * FVector4(Position, 1.0);
 				const double Radius = 1.0 / Light.PositionInverseRange.w;
-				const double Guard = 1.05 * Radius + 2.0 * View->NearClipDistance;
-				const FVector3 NearNormal = Reversed ? Row(3) - Row(2) : Row(2);
-				const double NearDistance = Reversed ? Center.w - Center.z : Center.z;
-				const bool Entry = glm::dot(Row(3), Row(3)) > 1e-12 && glm::dot(Position, Position) > Guard * Guard
-					&& NearDistance > 1.05 * Radius * glm::length(NearNormal);
+				FVector3 BoundsOffset{0};
+				double BoundsRadius = Radius;
 				// Enclose the curved cap between rings and the circular cone between sides.
 				FVector3 X{1, 0, 0}, Y{0, 1, 0}, Z{0, 0, 1};
 				if (Light.DirectionType.w > 0.5f)
@@ -423,6 +423,14 @@ namespace Durin
 					Y = glm::cross(Z, X);
 					const double CapScale = 1.0 / std::cos(std::acos(std::clamp(double(Light.SpotCone.y), -1.0, 1.0)) / FState::Rings);
 					const double RingScale = CapScale / std::cos(3.141592653589793 / FState::Sides);
+					if (!Parameters.bUseAttenuationSphereForSpotVolumes)
+					{
+						// UE's sphere encloses the attenuation-limited cone (including its spherical cap).
+						const double CosOuter = std::clamp(double(Light.SpotCone.y), 0.0, 1.0);
+						const bool Wide = CosOuter * CosOuter < 0.5;
+						BoundsRadius = Wide ? Radius * std::sqrt(1.0 - CosOuter * CosOuter) : Radius / (2.0 * CosOuter);
+						BoundsOffset = Z * (Wide ? Radius * CosOuter : BoundsRadius);
+					}
 					X *= RingScale;
 					Y *= RingScale;
 					Z *= CapScale;
@@ -433,6 +441,12 @@ namespace Durin
 					Volume.ClipRows[I] = FVector4f(Radius * FVector3(glm::dot(R, X), glm::dot(R, Y), glm::dot(R, Z)), Center[I]);
 					Volume.ClipRows[I].x *= float(Winding);
 				}
+				const FVector3 BoundsCenter = Position + BoundsOffset;
+				const double PaddedRadius = 1.05 * BoundsRadius;
+				const double Guard = PaddedRadius + 2.0 * View->NearClipDistance;
+				const double NearDistance = (Reversed ? Center.w - Center.z : Center.z) + glm::dot(NearNormal, BoundsOffset);
+				const bool Entry = Perspective && glm::dot(BoundsCenter, BoundsCenter) > Guard * Guard
+					&& NearDistance > PaddedRadius * NearNormalLength;
 				// Keep the exit surface for near-plane intersections and orthographic views.
 				if (!Entry) Volume.ClipRows[2] = 0.5f * Volume.ClipRows[3];
 				Volume.Light = Light;

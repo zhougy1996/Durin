@@ -77,6 +77,7 @@ namespace Durin
 		FSceneEnvironmentInputs Environment;
 		bool bDeferredSceneColor;
 		bool bDisableLightVolumeDepthTest = false;
+		bool bUseAttenuationSphereForSpotVolumes = false;
 		ESceneRasterFailure Failure = ESceneRasterFailure::None;
 	};
 

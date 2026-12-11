@@ -302,6 +302,7 @@ namespace Durin
 			.Environment = GraphResources.Environment,
 			.bDeferredSceneColor = bDeferredSceneColor,
 			.bDisableLightVolumeDepthTest = Logical.Qualification.bDisableLightVolumeDepthTest,
+			.bUseAttenuationSphereForSpotVolumes = Logical.Qualification.bUseAttenuationSphereForSpotVolumes,
 			.Failure = Logical.Qualification.RasterFailure});
 		if (!BaseSceneOutput)
 		{

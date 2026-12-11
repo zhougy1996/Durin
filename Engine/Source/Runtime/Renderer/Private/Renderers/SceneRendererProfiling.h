@@ -45,6 +45,7 @@ namespace Durin
 		bool bMeasureLocalLights = false;
 		bool bMeasurePreparationCacheMemory = false;
 		bool bDisableLightVolumeDepthTest = false;
+		bool bUseAttenuationSphereForSpotVolumes = false;
 		bool bForceClusteredLocalLights = false;
 		bool bFailLocalLightAllocation = false;
 		bool bFailPostProcessMaterialPreparation = false;

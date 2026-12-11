@@ -110,7 +110,7 @@ BRDF calls, point/spot inverse-square and range/cone attenuation, split-sum
 environment evaluation, and final direct + environment + emissive composition.
 Production adds each selected unshadowed local light to HDR with an indexed draw.
 Point lights use a sphere. Spot lights use an oriented cone with a spherical cap.
-Both meshes conservatively enclose the physical attenuation volume. Perspective views outside the padded sphere render entry faces with a read-only
+Both meshes conservatively enclose the physical attenuation volume. For spot lights the depth-test decision uses the sphere enclosing the spherical sector, with its center offset along the light direction according to the outer half-angle. The eye-distance and near-plane checks both use this sphere. Perspective views outside the padded sphere render entry faces with a read-only
 hardware depth test (near-or-equal under the view's depth convention). Near-plane
 intersections, inside views and orthographic projections use exit faces with depth
 testing disabled. The fragment shader reconstructs the receiver from SceneDepth and the view
