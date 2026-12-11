@@ -16,7 +16,11 @@ namespace Durin
 		{
 			switch (*External)
 			{
-			case MIR::EExternal::Time: Result.bMaterialView = true; break;
+			case MIR::EExternal::Time:
+			case MIR::EExternal::ViewOriginHigh:
+			case MIR::EExternal::ViewOriginLow:
+				Result.bMaterialView = true;
+				break;
 			case MIR::EExternal::CameraPosition:
 			case MIR::EExternal::CameraVector:
 				Result.bMaterialView = true;

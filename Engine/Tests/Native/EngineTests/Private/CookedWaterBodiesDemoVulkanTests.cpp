@@ -13,6 +13,7 @@
 #include "PreDisplayReadbackTestSupport.h"
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Shader/ShaderData.h"
+#include "Texture/Texture2D.h"
 #include "Threading/TaskRuntime.h"
 #include "VulkanEngineTestSupport.h"
 #include "WaterBodyActor.h"
@@ -72,8 +73,8 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 	auto* Level = World->GetPersistentLevel();
 	ASSERT_TRUE(Level && World->SetRootLevel(Level));
 	World->SetRenderScene(Scene.Get());
-	const auto* Ocean = Cast<AOceanActor>(Level->FindActorByName("Ocean"));
-	const auto* Lake = Cast<ALakeActor>(Level->FindActorByName("Lake"));
+	auto* Ocean = Cast<AOceanActor>(Level->FindActorByName("Ocean"));
+	auto* Lake = Cast<ALakeActor>(Level->FindActorByName("Lake"));
 	auto* River = Cast<ARiverActor>(Level->FindActorByName("River"));
 	auto* Zone = Cast<AWaterZoneActor>(Level->FindActorByName("WaterZone"));
 	ASSERT_TRUE(Ocean && Lake && River && Zone);
@@ -120,6 +121,16 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 	ASSERT_TRUE(FSoftObjectPath::TryCreate("/Plugins/Water/Materials/WaterZoneSurface.WaterZoneSurface", MaterialPath));
 	auto* Material = LoadObject<DMaterialInterface>(MaterialPath);
 	ASSERT_NE(Material, nullptr);
+	FSoftObjectPath DetailPath;
+	ASSERT_TRUE(FSoftObjectPath::TryCreate("/Plugins/Water/Textures/WaterSurfaceDetailNormal.WaterSurfaceDetailNormal", DetailPath));
+	auto* DetailTexture = LoadObject<DTexture2D>(DetailPath);
+	ASSERT_NE(DetailTexture, nullptr);
+	DTexture* BoundDetail = nullptr;
+	ASSERT_TRUE(Material->GetTextureParameterValue(FName("WaterSurfaceDetailNormal"), BoundDetail));
+	EXPECT_EQ(BoundDetail, DetailTexture);
+	ASSERT_TRUE(DetailTexture->FinishCachePlatformData());
+	FlushRenderingCommands();
+	ASSERT_NE(DetailTexture->GetResource(), nullptr);
 	const auto Feature = FSceneInterface::GetDefaultFeatureLevel();
 	Material->CacheResourceShadersForRendering(Feature, EMaterialShaderPrecompileMode::Synchronous);
 	const auto Map = Material->GetGameThreadShaderMap(Feature);
@@ -130,11 +141,14 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 		.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
 	const auto Capture = [&](EViewLODMode Mode, FByteBuffer& Color, FRDGCapture& Graph,
 		std::array<std::optional<uint32>, 4>* RiverSeamLODs = nullptr,
-		const FRendererQualificationPolicy& Policy = {}, double Time = .75) {
+		const FRendererQualificationPolicy& Policy = {}, double Time = .75, FVector3 ViewOrigin = FVector3(0),
+		FVector3 SceneOrigin = FVector3(0)) {
 		FSceneViewInitOptions View;
 		View.UnconstrainedViewRect.Width = Size;
 		View.UnconstrainedViewRect.Height = Size;
 		View.MaterialTimeSeconds = Time;
+		View.ViewLocation = SceneOrigin + ViewOrigin;
+		View.ViewMatrix[3] = FVector4(-SceneOrigin, 1);
 		View.DepthConvention = ESceneDepthConvention::ReversedZ;
 		View.Settings.Mode.LODMode = Mode;
 		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
@@ -349,6 +363,53 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, OceanColor, OceanGraph));
 	const std::array MouthPixels{PixelForPoint({.5, -9}), PixelForPoint({1.5, -9}), PixelForPoint({2.5, -9})};
 	EXPECT_TRUE(std::ranges::any_of(MouthPixels, [&](uint32 Pixel) { return DifferentColor(WetColor, OceanColor, Pixel); }));
+
+	// Remove geometric waves to isolate the material's micro ripples on ocean and lake.
+	Ocean->GetWaterBody()->SetWaveAsset(nullptr);
+	Lake->GetWaterBody()->SetWaveAsset(nullptr);
+	World->Tick({});
+	FByteBuffer FirstDetailNormal, LaterDetailNormal, MixedDetailNormal, MovedViewDetailNormal, FarOriginDetailNormal;
+	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, FirstDetailNormal, NormalGraph, nullptr, NormalReadback, .25));
+	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, LaterDetailNormal, NormalGraph, nullptr, NormalReadback, 1.5));
+	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::Automatic, MixedDetailNormal, NormalGraph, nullptr, NormalReadback, .25));
+	// Rebase GPU positions by a nonintegral world offset while keeping the orthographic framing fixed.
+	const FVector3 ViewShift(2.375, -3.125, 0);
+	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, MovedViewDetailNormal, NormalGraph, nullptr, NormalReadback,
+		.25, ViewShift));
+	// Both texture periods divide this long translation, so the far-origin image must keep its detail and phase.
+	const FVector3 FarOrigin(1207959552., -1207959552., 0);
+	const std::array<AActor*, 3> WaterActors{Ocean, Lake, Zone};
+	for (auto* Actor : WaterActors) Actor->AddActorWorldOffset(FarOrigin);
+	World->Tick({});
+	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, FarOriginDetailNormal, NormalGraph, nullptr, NormalReadback,
+		.25, ViewShift, FarOrigin));
+	for (auto* Actor : WaterActors) Actor->AddActorWorldOffset(-FarOrigin);
+	World->Tick({});
+	for (const FVector2 Point : {FVector2(12, 0), FVector2(-18, 12)})
+	{
+		const uint32 Pixel = PixelForPoint(Point);
+		double PeakDetail = 0, PeakMotion = 0;
+		// Filtered normals can be almost vertical at individual texels. Measure a patch of each surface.
+		for (int Y = -2; Y <= 2; ++Y)
+		for (int X = -2; X <= 2; ++X)
+		{
+			const uint32 Sample = uint32(int(Pixel) + Y * int(Size) + X);
+			const auto First = ReadNormal(FirstDetailNormal, Sample);
+			EXPECT_GT(std::abs(First.z), .98);
+			PeakDetail = std::max(PeakDetail, glm::length(FVector2(First)));
+			PeakMotion = std::max(PeakMotion, glm::length(First - ReadNormal(LaterDetailNormal, Sample)));
+			EXPECT_LT(glm::length(First - ReadNormal(MixedDetailNormal, Sample)), .003);
+			// This ocean patch is within the fully visible detail range of both view origins.
+			if (Point.x > 0) EXPECT_LT(glm::length(First - ReadNormal(MovedViewDetailNormal, Sample)), .001);
+			EXPECT_LT(glm::length(ReadNormal(MovedViewDetailNormal, Sample) - ReadNormal(FarOriginDetailNormal, Sample)), .001);
+		}
+		EXPECT_GT(PeakDetail, .008) << Point.x << ", " << Point.y;
+		EXPECT_GT(PeakMotion, .01) << Point.x << ", " << Point.y;
+		const auto Query = Water->QueryWater(WorldForPixel(Pixel), .25);
+		ASSERT_TRUE(Query);
+		EXPECT_EQ(Query->SurfaceNormal, FVector3(0, 0, 1));
+		EXPECT_EQ(Query->SurfacePosition, Query->BasePosition);
+	}
 
 	ASSERT_TRUE(Level->DestroyActor(Zone));
 	World->Tick({});

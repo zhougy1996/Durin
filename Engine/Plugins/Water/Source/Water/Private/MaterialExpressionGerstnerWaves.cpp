@@ -9,6 +9,11 @@ namespace Durin
 	auto DMaterialExpressionGerstnerWaves::GetCreationName() const -> std::string_view { return "Evaluate Gerstner Waves"; }
 	auto DMaterialExpressionGerstnerWaves::GetCreationDescription() const -> std::string_view { return "Evaluates water displacement and tangent-space normals."; }
 	auto DMaterialExpressionGerstnerWaves::GetMenuCategory() const -> std::string_view { return "Water"; }
+	auto DMaterialExpressionGerstnerWaves::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
+	{
+		return Index == 0 ? FMaterialExpressionInputInfo{"Detail Normal", EMaterialProgramValueType::Texture2D}
+			: FMaterialExpressionInputInfo{};
+	}
 
 	namespace
 	{
@@ -21,6 +26,7 @@ namespace Durin
 			auto Constant(float V) -> uint32 { return Add({.Instruction = MIR::FConstant{FMaterialProgramLiteral{V}}}); }
 			auto Unary(Op Code, uint32 A, Type T = Type::Float) -> uint32 { return Add({.Instruction = MIR::FOperator{Code}, .ResultType = T, .Inputs = {A}}); }
 			auto Binary(Op Code, uint32 A, uint32 B, Type T = Type::Float) -> uint32 { return Add({.Instruction = MIR::FOperator{Code}, .ResultType = T, .Inputs = {A, B}}); }
+			auto Vector2(uint32 X, uint32 Y) -> uint32 { return Add({.Instruction = MIR::EComposite::MakeFloat2, .ResultType = Type::Float2, .Inputs = {X, Y}}); }
 			auto Vector3(uint32 X, uint32 Y, uint32 Z) -> uint32 { return Add({.Instruction = MIR::EComposite::MakeFloat3, .ResultType = Type::Float3, .Inputs = {X, Y, Z}}); }
 		};
 	}
@@ -160,7 +166,50 @@ namespace Durin
 		const auto FlowPhase = Mul(Tau, Sub(Wave.Binary(Op::Fmod, TravelTime, One), Wave.Binary(Op::Fmod, Time, One)));
 		const auto Slope = Mul(Mul(Wave.Constant(-.075f), RiverFade), Mul(Mul(Moving, Envelope), Wave.Unary(Op::Cosine, FlowPhase)));
 		const auto FlowNormal = Wave.Vector3(Mul(Slope, Channel(FlowDirection, 0)), Mul(Slope, Channel(FlowDirection, 1)), Zero);
-		const auto Normal = Wave.Unary(Op::Normalize, Wave.Binary(Op::Add, SurfaceNormal, FlowNormal, Type::Float3), Type::Float3);
+
+		auto DetailNormal = FlowNormal;
+		const auto Texture = DetailTexture.IsConnected() ? Emitter.Resolve(DetailTexture) : MIR::FValue{};
+		if (const auto* Resource = Texture.GetIndex(); Resource && *Resource != MIR::InvalidIndex)
+		{
+			const auto WorldPosition = Wave.Add({.Instruction = MIR::EExternal::WorldPosition, .ResultType = Type::Float3});
+			const auto OriginHigh = Wave.Add({.Instruction = MIR::EExternal::ViewOriginHigh, .ResultType = Type::Float3});
+			const auto OriginLow = Wave.Add({.Instruction = MIR::EExternal::ViewOriginLow, .ResultType = Type::Float3});
+			const auto CameraPosition = Wave.Add({.Instruction = MIR::EExternal::CameraPosition, .ResultType = Type::Float3});
+			const auto ViewDistance = Wave.Unary(Op::Length, Wave.Binary(Op::Subtract, WorldPosition, CameraPosition, Type::Float3));
+			const auto DistanceFade = Sub(One, Wave.Add({.Instruction = MIR::FOperator{Op::SmoothStep}, .ResultType = Type::Float,
+				.Inputs = {Wave.Constant(16.f), Wave.Constant(60.f), ViewDistance}}));
+			const auto IsRiver = Wave.Binary(Op::Step, Wave.Constant(.01f), Wave.Binary(Op::Dot, FlowDirection, FlowDirection));
+			const auto DetailWeight = Mul(DistanceFade, Wave.Add({.Instruction = MIR::FOperator{Op::Lerp}, .ResultType = Type::Float,
+				.Inputs = {Sub(One, IsRiver), SeaWeight, MouthMask}}));
+
+			const auto Sample = [&](float RepeatMeters, float USpeed, float VSpeed, bool bRotate) {
+				const auto Period = Wave.Constant(RepeatMeters);
+				const auto UVLane = [&](uint8 Axis, float Sign, float Speed) {
+					// Wrap the uniform origin in meters before adding the camera-relative position.
+					// Keeping the varying coordinate unwrapped preserves implicit mip gradients.
+					const auto WrappedHigh = Wave.Binary(Op::Fmod, Channel(OriginHigh, Axis), Period);
+					const auto Position = Add(Add(WrappedHigh, Channel(OriginLow, Axis)), Channel(WorldPosition, Axis));
+					return Add(Mul(Position, Wave.Constant(Sign / RepeatMeters)),
+						Wave.Unary(Op::Frac, Mul(Time, Wave.Constant(Speed))));
+				};
+				const auto Coordinates = bRotate ? Wave.Vector2(UVLane(1, -1.f, USpeed), UVLane(0, 1.f, VSpeed))
+					: Wave.Vector2(UVLane(0, 1.f, USpeed), UVLane(1, 1.f, VSpeed));
+				const auto RGBA = Wave.Add({.Instruction = MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D},
+					.ResultType = Type::Float4, .Inputs = {*Resource, Coordinates}});
+				const auto RG = Wave.Add({.Instruction = MIR::FSwizzle{2, {0, 1}}, .ResultType = Type::Float2, .Inputs = {RGBA}});
+				return Wave.Unary(Op::DecodeNormalRG, RG, Type::Float3);
+			};
+			const auto A = Sample(8.f, .022f, .01f, false);
+			const auto B = Sample(4.5f, -.017f, .029f, true);
+			// Rotate the second layer's normal from its UV frame back into world XY.
+			const auto StrengthA = Wave.Constant(.095f), StrengthB = Wave.Constant(.055f);
+			const auto Slopes = Wave.Vector3(
+				Add(Mul(StrengthA, Channel(A, 0)), Mul(StrengthB, Channel(B, 1))),
+				Sub(Mul(StrengthA, Channel(A, 1)), Mul(StrengthB, Channel(B, 0))), Zero);
+			DetailNormal = Wave.Binary(Op::Add, DetailNormal,
+				Scale3(Transform(Slopes, Space::World, Space::Tangent), DetailWeight), Type::Float3);
+		}
+		const auto Normal = Wave.Unary(Op::Normalize, Wave.Binary(Op::Add, SurfaceNormal, DetailNormal, Type::Float3), Type::Float3);
 		Emitter.Output(0, Wave.Vector3(Zero, Zero, Mul(WaveWeight, WaveHeight)));
 		Emitter.Output(1, Normal);
 	}

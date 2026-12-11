@@ -394,8 +394,11 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	const auto Root = Testing::CreateTestFixtureDirectory("WaterFunctionCook");
 	const auto Content = Root / "Content";
 	std::filesystem::create_directories(Content / "Materials");
+	std::filesystem::create_directories(Content / "Textures");
 	const auto WaterMaterials = std::filesystem::path(FPaths::EngineDir()) / "Plugins/Water/Content/Materials";
 	std::filesystem::copy_file(WaterMaterials / "WaterZoneSurface.dasset", Content / "Materials/WaterZoneSurface.dasset");
+	std::filesystem::copy_file(WaterMaterials.parent_path() / "Textures/WaterSurfaceDetailNormal.dasset",
+		Content / "Textures/WaterSurfaceDetailNormal.dasset");
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/Plugins/Water/", .Owner = EMountOwner::Extension,
 		.Root = Content, .bAutoScan = true, .bContentWritable = true}};
 	Testing::FScopedMountRegistryFixture Registry(Mounts);

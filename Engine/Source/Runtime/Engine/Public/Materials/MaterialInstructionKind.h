@@ -97,6 +97,8 @@ namespace Durin
 			ScreenPosition,
 			ViewSize,
 			VertexColor,
+			ViewOriginHigh,
+			ViewOriginLow,
 		};
 
 		enum class EAuthoring : uint8

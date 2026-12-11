@@ -96,7 +96,8 @@ namespace Durin
 			Same(4, ResultType);
 		}
 		else if (MIR::MatchesAny(Instruction, MIR::EExternal::WorldPosition, MIR::EExternal::CameraPosition,
-			MIR::EExternal::CameraVector, MIR::EExternal::ObjectPosition, MIR::EExternal::VertexNormal))
+			MIR::EExternal::CameraVector, MIR::EExternal::ObjectPosition, MIR::EExternal::VertexNormal,
+			MIR::EExternal::ViewOriginHigh, MIR::EExternal::ViewOriginLow))
 		{
 			if (ResultType != Type::Float3) return std::nullopt;
 		}
