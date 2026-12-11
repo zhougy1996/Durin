@@ -544,7 +544,7 @@ namespace Durin
 			{
 				FViewResourcePreparation::FBatch DeferredBatch(Demand);
 				if (!Service.DeferredDirectionalLightingRenderer.EnsureResources_RenderThread(CommandList,
-					DeferredBatch, bWantsProductionDeferred, bWantsIsolatedDeferred))
+					DeferredBatch, bWantsProductionDeferred, bWantsIsolatedDeferred, ResolvedSceneResources.Lighting.NumDeferredPointLights != 0))
 					return ERenderViewResult::RendererResourcesUnavailable;
 			}
 			ResolvedSceneResources.AmbientOcclusion = PrepareAmbientOcclusion_RenderThread(CommandList,

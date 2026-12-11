@@ -1,4 +1,5 @@
 #include "VulkanRenderPass.h"
+#include "VulkanTexture.h"
 
 #include "Backend/RHICreation.h"
 
@@ -61,10 +62,10 @@ namespace Durin::VulkanRHI
 			}
 		}
 
-		auto MakeAttachment(const FRHIAttachmentLayout& Layout, bool bFallback = false) -> vk::AttachmentDescription
+		auto MakeAttachment(const FRHIAttachmentLayout& Layout, bool bFallback = false, bool bDepth = false) -> vk::AttachmentDescription
 		{
-			auto ImageLayout = [bFallback](ERHITextureLayout Value) {
-				return bFallback && Value == ERHITextureLayout::Present ? vk::ImageLayout::eGeneral : ToVulkanLayout(Value);
+			auto ImageLayout = [bFallback, bDepth](ERHITextureLayout Value) {
+				return bFallback && Value == ERHITextureLayout::Present ? vk::ImageLayout::eGeneral : ResolveDepthImageLayout(ToVulkanLayout(Value), bDepth);
 			};
 			return vk::AttachmentDescription()
 				.setFormat(ToVulkan_PixelFormat(Layout.Format))
@@ -135,12 +136,18 @@ namespace Durin::VulkanRHI
 		vk::AttachmentReference DepthReference;
 		if (Key.Layout.bHasDepthStencil)
 		{
-			const bool bReadOnly = Key.Layout.DepthStencilAttachment.InitialAccess == ERHIAccess::DepthStencilRead;
+			const bool bReadOnly = IsReadOnlyDepthAccess(Key.Layout.DepthStencilAttachment.InitialAccess);
 			DepthReference = vk::AttachmentReference(static_cast<uint32>(Attachments.size()), bReadOnly
 				? vk::ImageLayout::eDepthStencilReadOnlyOptimal : vk::ImageLayout::eDepthStencilAttachmentOptimal);
-			Attachments.push_back(MakeAttachment(Key.Layout.DepthStencilAttachment));
+			Attachments.push_back(MakeAttachment(Key.Layout.DepthStencilAttachment, false, true));
 			SubpassStages |= vk::PipelineStageFlagBits::eEarlyFragmentTests | vk::PipelineStageFlagBits::eLateFragmentTests;
-			SubpassAccess |= vk::AccessFlagBits::eDepthStencilAttachmentRead | vk::AccessFlagBits::eDepthStencilAttachmentWrite;
+			SubpassAccess |= vk::AccessFlagBits::eDepthStencilAttachmentRead;
+			if (!bReadOnly) SubpassAccess |= vk::AccessFlagBits::eDepthStencilAttachmentWrite;
+			if (Key.Layout.DepthStencilAttachment.InitialAccess == SampledDepthRead)
+			{
+				SubpassStages |= vk::PipelineStageFlagBits::eFragmentShader;
+				SubpassAccess |= vk::AccessFlagBits::eShaderRead;
+			}
 		}
 
 		AttachmentCount = static_cast<uint32>(Attachments.size());

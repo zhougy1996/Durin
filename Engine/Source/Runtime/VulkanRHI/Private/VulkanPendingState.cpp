@@ -146,7 +146,8 @@ namespace Durin::VulkanRHI
 					vk::DescriptorImageInfo& ImageInfo = ImageInfos.emplace_back();
 					ImageInfo
 						.setImageView(Image.Handle)
-						.setImageLayout(GetVulkanDescriptorImageLayout(Resource.Type));
+						.setImageLayout(ResolveDepthImageLayout(GetVulkanDescriptorImageLayout(Resource.Type),
+							EnumHasAnyFlags(Image.Texture->GetFlags(), ETextureCreateFlags::DepthStencilTargetable)));
 					DescriptorWrite.setImageInfo(ImageInfo);
 					break;
 				}

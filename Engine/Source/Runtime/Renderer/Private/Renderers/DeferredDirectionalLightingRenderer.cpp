@@ -1,5 +1,6 @@
 #include "Renderers/DeferredDirectionalLightingRenderer.h"
 #include "Renderers/BaseSceneRendering.h"
+#include "Renderers/ForwardLighting.h"
 #include "Renderers/ScreenPass.h"
 
 #include "Resources/FullscreenGeometryResources.h"
@@ -15,6 +16,29 @@ namespace Durin
 {
 	namespace
 	{
+		class FPointVolumeVS final : public FGlobalShader
+		{
+		public:
+			BEGIN_SHADER_PARAMETERS(FPointVolumeVS)
+				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Point);
+			END_SHADER_PARAMETERS();
+			DURIN_DECLARE_GLOBAL_SHADER(FPointVolumeVS, FGlobalShader, "/Engine/DeferredPointLight", EShaderFrequency::Vertex, "SphereVS");
+		};
+		class FPointVolumePS final : public FGlobalShader
+		{
+		public:
+			BEGIN_SHADER_PARAMETERS(FPointVolumePS)
+				SHADER_PARAMETER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer);
+				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(Point);
+				SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC(View);
+			END_SHADER_PARAMETERS();
+			DURIN_DECLARE_GLOBAL_SHADER(FPointVolumePS, FGlobalShader, "/Engine/DeferredPointLight", EShaderFrequency::Fragment, "PointPS");
+		};
+		DURIN_IMPLEMENT_GLOBAL_SHADER(FPointVolumeVS);
+		DURIN_IMPLEMENT_GLOBAL_SHADER(FPointVolumePS);
+		const FGlobalShaderSetRegistration GPointVolumeShaders("Renderer", "DeferredPointLight",
+			EShaderRequestEligibility::GameAndEditor, {&FPointVolumeVS::StaticType(), &FPointVolumePS::StaticType()});
+
 		class FDeferredDirectionalVertexShader final : public FGlobalShader
 		{
 		public:
@@ -73,6 +97,64 @@ namespace Durin
 		FSamplerRHIRef FallbackShadowSampler;
 		FRasterizerStateRHIRef Rasterizer;
 		FBlendStateRHIRef AdditiveBlend;
+
+		FVertexDeclarationRHIRef SphereDeclaration;
+		FBufferRHIRef SphereVertices, SphereIndices;
+		FRasterizerStateRHIRef SphereRasterizer, EntryRasterizer;
+		FDepthStencilStateRHIRef NearOrEqual[2];
+		static constexpr uint32 Sides = 16, Rings = 8, NumIndices = Sides * Rings * 6;
+
+		bool PrepareSphere(FRHICommandListImmediate& Commands)
+		{
+			if (SphereVertices && SphereIndices && SphereRasterizer && SphereDeclaration && EntryRasterizer && NearOrEqual[0] && NearOrEqual[1]) return true;
+			FVertexDeclarationElementList Elements{};
+			Elements[0] = FVertexElement(0, 0, EVertexElementType::Float3, 0, sizeof(FVector3f));
+			SphereDeclaration = GDynamicRHI->RHICreateVertexDeclaration(Elements);
+			SphereRasterizer = RHICreateRasterizerState({.CullMode = ERHICullMode::Front});
+			EntryRasterizer = RHICreateRasterizerState({.CullMode = ERHICullMode::Back});
+			for (int Reversed = 0; Reversed < 2; ++Reversed)
+				NearOrEqual[Reversed] = RHICreateDepthStencilState({.bEnableTest = true, .bEnableWrite = false,
+					.CompareOp = Reversed ? ERHIDepthCompareOp::GreaterOrEqual : ERHIDepthCompareOp::LessOrEqual});
+			std::array<FVector3f, Sides * (Rings + 1)> Vertices;
+			std::array<uint16, NumIndices> Indices;
+			// Inflate the inscribed mesh so that every face encloses the physical sphere.
+			constexpr float Pi = 3.14159265359f;
+			const float Scale = 1.f / (std::cos(Pi / Sides) * std::cos(Pi / (2 * Rings)));
+			for (uint32 Y = 0; Y <= Rings; ++Y)
+			{
+				const float Latitude = Pi * Y / Rings;
+				for (uint32 X = 0; X < Sides; ++X)
+				{
+					const float Longitude = 2 * Pi * X / Sides;
+					const uint32 A = Y * Sides + X, B = Y * Sides + (X + 1) % Sides;
+					const float Ring = Y == 0 || Y == Rings ? 0.f : std::sin(Latitude);
+					Vertices[A] = Scale * FVector3f(Ring * std::cos(Longitude), Ring * std::sin(Longitude), std::cos(Latitude));
+					if (Y < Rings)
+					{
+						const std::array<uint16, 6> Face{uint16(A), uint16(A + Sides), uint16(B), uint16(B), uint16(A + Sides), uint16(B + Sides)};
+						std::copy(Face.begin(), Face.end(), Indices.begin() + 6 * A);
+					}
+				}
+			}
+			auto V = FRHIBufferCreateDesc::CreateVertex("DeferredPointSphere.Vertices", sizeof(Vertices));
+			V.InitialData = {Vertices.data(), sizeof(Vertices)};
+			SphereVertices = GDynamicRHI->RHICreateBuffer(Commands, V);
+			auto I = FRHIBufferCreateDesc::CreateIndex("DeferredPointSphere.Indices", sizeof(Indices), sizeof(uint16));
+			I.InitialData = {Indices.data(), sizeof(Indices)};
+			SphereIndices = GDynamicRHI->RHICreateBuffer(Commands, I);
+			return SphereVertices && SphereIndices && SphereRasterizer && SphereDeclaration && EntryRasterizer && NearOrEqual[0] && NearOrEqual[1];
+		}
+
+		bool MakeSpherePipeline(FGraphicsPipelineStateInitializer& Pipeline, bool Entry = false, bool DepthTest = false, bool Reversed = false) const
+		{
+			const auto& Map = GetGlobalShaderMap();
+			if (!MakePipeline(Map.GetShader<FPointVolumeVS>(), Map.GetShader<FPointVolumePS>(),
+				SphereDeclaration, true, true, Pipeline)) return false;
+			Pipeline.RenderTargetLayout = RenderTargetLayouts::MakeGraphHybridDeferredOutput(true);
+			Pipeline.RasterizerState = Entry ? EntryRasterizer : SphereRasterizer;
+			if (DepthTest) Pipeline.DepthStencilState = NearOrEqual[Reversed];
+			return true;
+		}
 
 		template<typename TVertexShader, typename TPixelShader>
 		auto MakePipeline(const TShaderMapRef<TVertexShader>& Vertex, const TShaderMapRef<TPixelShader>& Pixel,
@@ -135,7 +217,7 @@ namespace Durin
 	}
 
 	auto FDeferredDirectionalLightingRenderer::EnsureResources_RenderThread(
-		FRHICommandListImmediate& CommandList, FViewResourcePreparation::FBatch& Preparation, bool bProduction, bool bIsolated) -> bool
+		FRHICommandListImmediate& CommandList, FViewResourcePreparation::FBatch& Preparation, bool bProduction, bool bIsolated, bool bPointVolumes) -> bool
 	{
 		if (!Preparation.Observe(EnsureCommonResources_RenderThread(CommandList))) return false;
 		const auto& Map = GetGlobalShaderMap();
@@ -145,6 +227,7 @@ namespace Durin
 			FGraphicsPipelineStateInitializer Pipeline;
 			if (!State->MakePipeline(Vertex, Pixel, FullscreenGeometry.GetVertexDeclaration_RenderThread(),
 				bProductionPass, bAdditive, Pipeline)) return false;
+			if (bProductionPass && bPointVolumes) Pipeline.RenderTargetLayout = RenderTargetLayouts::MakeGraphHybridDeferredOutput(true);
 			return Preparation.PrecacheGraphicsPipeline(Pipeline, Name);
 		};
 		const bool bIsolatedReady = Preparation.PrepareVariant(bIsolated, [&] {
@@ -159,6 +242,20 @@ namespace Durin
 			return Production(true, "DeferredProductionLightingPipeline");
 		});
 		Preparation.PrepareVariant(false, [&] { return Production(false, "DeferredProductionDiagnosticPipeline"); });
+		if (bPointVolumes)
+		{
+			FGraphicsPipelineStateInitializer Pipeline;
+			if (!State->PrepareSphere(CommandList) || !State->MakeSpherePipeline(Pipeline)) return false;
+			if (Preparation.IsPrecaching())
+			{
+				if (!Preparation.PrecacheGraphicsPipeline(Pipeline, "DeferredPointLight")) return false;
+				for (const bool Reversed : {false, true})
+					if (!State->MakeSpherePipeline(Pipeline, true, true, Reversed)
+						|| !Preparation.PrecacheGraphicsPipeline(Pipeline, "DeferredPointLight.Entry")) return false;
+				FGraphicsPipelineStateInitializer Reference;
+				if (!State->MakeSpherePipeline(Reference, true) || !Preparation.PrecacheGraphicsPipeline(Reference, "DeferredPointLight.Entry")) return false;
+			}
+		}
 		return bIsolatedReady && bProductionReady;
 	}
 
@@ -176,6 +273,11 @@ namespace Durin
 	struct FDeferredDirectionalLightingRenderer::FPreparedDraw
 	{
 		FGraphicsPipelineStateInitializer Pipeline;
+		FGraphicsPipelineStateInitializer SpherePipeline, EntryPipeline;
+		TShaderMapRef<FPointVolumeVS> SphereVS;
+		TShaderMapRef<FPointVolumePS> SpherePS;
+		struct FPointDraw { FRHIUniformBufferRange Uniform; bool bEntry; };
+		std::vector<FPointDraw> PointUniforms;
 		TShaderMapRef<FDeferredDirectionalFragmentShader> IsolatedShader;
 		TShaderMapRef<FDeferredProductionFragmentShader> ProductionShader;
 		FDeferredLightingShaderParameters::FParameters Bindings;
@@ -186,7 +288,7 @@ namespace Durin
 		const FRenderParameters& Parameters) -> std::shared_ptr<const FPreparedDraw>
 	{
 		auto Draw = std::make_shared<FPreparedDraw>();
-		return PrepareDraw(Commands, Parameters, false, *Draw) ? Draw : nullptr;
+		return PrepareDraw(Commands, Parameters, false, *Draw, {}) ? Draw : nullptr;
 	}
 
 	auto FDeferredDirectionalLightingRenderer::DrawIsolated_RenderThread(FRHICommandListImmediate& Commands,
@@ -197,20 +299,35 @@ namespace Durin
 	}
 
 	auto FDeferredDirectionalLightingRenderer::PrepareProduction_RenderThread(FRHICommandListImmediate& Commands,
-		const FRenderParameters& Parameters) -> std::shared_ptr<const FPreparedDraw>
+		const FRenderParameters& Parameters, std::span<const FForwardLocalLightUniform> Points) -> std::shared_ptr<const FPreparedDraw>
 	{
 		auto Draw = std::make_shared<FPreparedDraw>();
-		return PrepareDraw(Commands, Parameters, true, *Draw) ? Draw : nullptr;
+		return PrepareDraw(Commands, Parameters, true, *Draw, Points) ? Draw : nullptr;
 	}
 
 	void FDeferredDirectionalLightingRenderer::DrawProduction_RenderThread(FRHICommandListImmediate& Commands,
 		const FProductionDeferredPassParameters& Parameters, const FPreparedDraw& Draw)
 	{
 		RecordDraw(Commands, Draw, Parameters);
+		if (Draw.PointUniforms.empty()) return;
+		std::optional<bool> BoundEntry;
+		Commands.BindVertexBuffer(0, State->SphereVertices, 0);
+		Commands.BindIndexBuffer(State->SphereIndices, 0);
+		for (const auto& Point : Draw.PointUniforms)
+		{
+			if (BoundEntry != Point.bEntry)
+			{
+				SetGraphicsPipelineState(Commands, Point.bEntry ? Draw.EntryPipeline : Draw.SpherePipeline, "DeferredPointLight");
+				BoundEntry = Point.bEntry;
+			}
+			SetShaderParameters(Commands, Draw.SphereVS, {.Point = Point.Uniform});
+			SetShaderParameters(Commands, Draw.SpherePS, Parameters, {.Point = Point.Uniform, .View = Draw.Bindings.View});
+			Commands.DrawIndexed(FState::NumIndices, 0, 0);
+		}
 	}
 
 	auto FDeferredDirectionalLightingRenderer::PrepareDraw(FRHICommandListImmediate& CommandList,
-		const FRenderParameters& Parameters, bool bProduction, FPreparedDraw& Draw) -> bool
+		const FRenderParameters& Parameters, bool bProduction, FPreparedDraw& Draw, std::span<const FForwardLocalLightUniform> Points) -> bool
 	{
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
@@ -267,6 +384,47 @@ namespace Durin
 					static_cast<float>(View->ProjectionMatrix[Col][Row]);
 				Uniform.ViewToWorld[Row * 4 + Col] =
 					static_cast<float>(ViewToWorld[Col][Row]);
+			}
+		}
+		Uniform.ViewOrigin = FVector2f(View->ViewRect.X, View->ViewRect.Y);
+		Uniform.FirstClusteredLight = uint32(Points.size());
+		if (!Points.empty())
+		{
+			Draw.SphereVS = Map.GetShader<FPointVolumeVS>();
+			Draw.SpherePS = Map.GetShader<FPointVolumePS>();
+			Draw.Pipeline.RenderTargetLayout = RenderTargetLayouts::MakeGraphHybridDeferredOutput(true);
+			const bool Reversed = View->DepthConvention == ESceneDepthConvention::ReversedZ;
+			if (!State->SphereVertices || !State->MakeSpherePipeline(Draw.SpherePipeline)
+				|| !State->MakeSpherePipeline(Draw.EntryPipeline, true, !Parameters.bDisablePointDepthTest, Reversed)) return false;
+			const auto M = View->GetTranslatedWorldToClip();
+			const auto Row = [&](uint32 I) { return FVector3(M[0][I], M[1][I], M[2][I]); };
+			// A reflected camera reverses the winding of the exit surface.
+			const double Winding = glm::dot(glm::cross(Row(0), Row(1)), Row(3)) > 0 ? -1.0 : 1.0;
+			Draw.PointUniforms.reserve(Points.size());
+			for (const auto& Light : Points)
+			{
+				struct alignas(16) FPointUniform { std::array<FVector4f, 4> ClipRows; FVector4f PositionInverseRange, ColorIntensity; };
+				FPointUniform Point{};
+				const FVector3 Position(Light.PositionInverseRange);
+				const auto Center = M * FVector4(Position, 1.0);
+				const double Radius = 1.0 / Light.PositionInverseRange.w;
+				const double Guard = 1.05 * Radius + 2.0 * View->NearClipDistance;
+				const FVector3 NearNormal = Reversed ? Row(3) - Row(2) : Row(2);
+				const double NearDistance = Reversed ? Center.w - Center.z : Center.z;
+				const bool Entry = glm::dot(Row(3), Row(3)) > 1e-12 && glm::dot(Position, Position) > Guard * Guard
+					&& NearDistance > 1.05 * Radius * glm::length(NearNormal);
+				for (uint32 I = 0; I < 4; ++I)
+				{
+					Point.ClipRows[I] = FVector4f(Row(I) / double(Light.PositionInverseRange.w), Center[I]);
+					Point.ClipRows[I].x *= float(Winding);
+				}
+				// Keep the exit surface for near-plane intersections and orthographic views.
+				if (!Entry) Point.ClipRows[2] = 0.5f * Point.ClipRows[3];
+				Point.PositionInverseRange = Light.PositionInverseRange;
+				Point.ColorIntensity = Light.ColorIntensity;
+				auto Range = CommandList.CreateUniformBufferRange(&Point, sizeof(Point));
+				if (!Range.Buffer) return false;
+				Draw.PointUniforms.push_back({Range, Entry});
 			}
 		}
 		Uniform.ClearColor = View->ClearColor;

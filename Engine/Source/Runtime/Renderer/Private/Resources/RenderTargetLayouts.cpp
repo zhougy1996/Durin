@@ -199,12 +199,17 @@ namespace Durin::RenderTargetLayouts
 		return Layout;
 	}
 
-	auto MakeGraphHybridDeferredOutput() -> FRHIRenderTargetLayout
+	auto MakeGraphHybridDeferredOutput(bool bSampleDepthAttachment) -> FRHIRenderTargetLayout
 	{
 		FRHIRenderTargetLayout Layout;
 		Layout.NumColorRenderTargets = 1;
 		Layout.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(
 			EPixelFormat::RGBA16_FLOAT, ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::Load);
+		if (bSampleDepthAttachment)
+		{
+			Layout.bHasDepthStencil = true;
+			Layout.DepthStencilAttachment = MakeRDGAttachmentLayout(EPixelFormat::D32, SampledDepthRead, ERHIRenderTargetLoadAction::Load);
+		}
 		return Layout;
 	}
 

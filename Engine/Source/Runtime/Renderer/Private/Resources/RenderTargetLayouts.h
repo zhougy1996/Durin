@@ -40,7 +40,7 @@ namespace Durin::RenderTargetLayouts
 	RENDERER_API auto MakeGraphSceneTargets() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphGBufferTargets() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphHybridSceneBootstrap() -> FRHIRenderTargetLayout;
-	RENDERER_API auto MakeGraphHybridDeferredOutput() -> FRHIRenderTargetLayout;
+	RENDERER_API auto MakeGraphHybridDeferredOutput(bool bSampleDepthAttachment = false) -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphSceneColorDepthLoad() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphSingleLayerWater() -> FRHIRenderTargetLayout;
 	RENDERER_API auto MakeGraphSingleLayerWaterDepth() -> FRHIRenderTargetLayout;

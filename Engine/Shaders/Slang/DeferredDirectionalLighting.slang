@@ -1,6 +1,7 @@
 module DeferredDirectionalLighting;
 
 import Lighting.DirectionalShadow;
+import Lighting.DeferredView;
 import Lighting.ViewLightingUniform;
 import Lighting.PBRLighting;
 import Lighting.SurfaceLighting;
@@ -35,25 +36,6 @@ struct VSOutput
 {
     float4 pos : SV_Position;
     float2 uv : TEXCOORD;
-};
-
-struct FDeferredDirectionalViewUniform
-{
-    float4 ProjectionRow0;
-    float4 ProjectionRow1;
-    float4 ProjectionRow2;
-    float4 ProjectionRow3;
-    float4x4 ViewToWorld;
-    float4 ClearColor;
-    // Encoding is paired with FDeferredDirectionalLightingRenderer::Render_RenderThread.
-    // xy = inverse viewport; z = deferred debug mode when GTAO is enabled,
-    // or -(mode + 1) when disabled; w = 1 to preserve background,
-    // otherwise the negated AO debug mode.
-    float4 Params;
-    // x = contact enabled, y = contact diagnostic, z = half-resolution AO,
-    // w = cloud visibility enabled.
-    float4 ContactParams;
-    float DirectionalShadowEnabled;
 };
 
 struct FDeferredLightingOutput
@@ -203,7 +185,7 @@ FDeferredLightingOutput EvaluateDeferredLighting(VSOutput input, bool includeEmi
 			float4(1.0 - contactVisibility, 0.0, 0.0, 1.0), directional);
 
     float3 local = AccumulateViewLocalLights(float3(0.0), record.baseColor, record.metallic, record.specular, record.roughness,
-        worldPosition, frame, LocalLights, Lighting.Counts.y, uint2(input.pos.xy), record.clearCoat, record.clearCoatRoughness);
+        worldPosition, frame, LocalLights, Lighting.Counts.y, uint2(input.pos.xy), record.clearCoat, record.clearCoatRoughness, View.FirstClusteredLight);
 
     float3 environment = EvaluateSurfaceEnvironmentLighting(
         record.baseColor,

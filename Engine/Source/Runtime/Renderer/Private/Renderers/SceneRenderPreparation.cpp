@@ -385,25 +385,29 @@ namespace Durin
 		return ERenderViewResult::Success;
 	}
 
-	static bool HasLocalLightGridConsumer(const FViewInfo& View, const FPreparedStaticMeshView& Meshes)
+	struct FLocalLightReceivers
 	{
-		const bool bDeferred = View.Logical.Requirements.bEvaluateDeferredLocalLights;
-		// An extension can add lit GBuffer pixels after the prepared mesh draws.
-		if (bDeferred && View.PostRenderBasePass) return true;
-		const bool bForward = View.Settings.Mode.RenderMode == ERenderMode::Lit;
-		const auto Consumes = [&](const FPreparedStaticMeshDraw& Draw) {
-			const auto& Mesh = *Draw.Command;
-			const auto& Material = Mesh.Material.PlanningPassIdentity;
-			if (Material.bIsSky || Material.ShaderMap.ShadingModel == EMaterialShadingModel::Unlit) return false;
-			using RendererPrivate::EMeshPipelinePass;
-			if (bForward && (Mesh.PipelinePass == EMeshPipelinePass::Forward || Mesh.PipelinePass == EMeshPipelinePass::SortedTranslucency))
-				return true;
-			// Isolated deferred diagnostics can also render a GBuffer in a forward view.
-			return bDeferred && Mesh.bSupportsGBuffer && Mesh.Pass != EMeshBasePass::Translucent
-				&& Material.ShaderMap.ShadingModel != EMaterialShadingModel::SingleLayerWater;
+		bool bForward = false;
+		bool bDeferred = false;
+	};
+
+	static auto FindLocalLightReceivers(const FViewInfo& View, const FPreparedStaticMeshView& Meshes) -> FLocalLightReceivers
+	{
+		const auto IsLit = [](const FPreparedStaticMeshDraw& Draw) {
+			const auto& Material = Draw.Command->Material.PlanningPassIdentity;
+			return !Material.bIsSky && Material.ShaderMap.ShadingModel != EMaterialShadingModel::Unlit;
 		};
-		return std::ranges::any_of(Meshes.Opaque, Consumes) || std::ranges::any_of(Meshes.Masked, Consumes)
-			|| std::ranges::any_of(Meshes.Translucent, Consumes);
+		const auto WritesLitGBuffer = [&](const FPreparedStaticMeshDraw& Draw) {
+			return IsLit(Draw) && Draw.Command->bSupportsGBuffer &&
+				Draw.Command->Material.PlanningPassIdentity.ShaderMap.ShadingModel != EMaterialShadingModel::SingleLayerWater;
+		};
+		const bool bForwardOpaque = GetSceneColorRoute(View.Settings.Mode) == ESceneColorRoute::Forward;
+		return {
+			View.Settings.Mode.RenderMode == ERenderMode::Lit && (std::ranges::any_of(Meshes.Translucent, IsLit)
+				|| (bForwardOpaque && (std::ranges::any_of(Meshes.Opaque, IsLit) || std::ranges::any_of(Meshes.Masked, IsLit)))),
+			View.Logical.Requirements.bEvaluateDeferredLocalLights && (View.PostRenderBasePass
+				|| std::ranges::any_of(Meshes.Opaque, WritesLitGBuffer) || std::ranges::any_of(Meshes.Masked, WritesLitGBuffer))
+		};
 	}
 
 	auto FSceneRenderer::ResolveSceneRenderResources_RenderThread(
@@ -469,7 +473,12 @@ namespace Durin
 		}
 		if (MeasureLights) Telemetry.View.Lighting.PackNanoseconds = FTime::Nanoseconds() - PackStart;
 		const auto& Records = Resources.PackedLocalLights.Records;
-		const bool bBuildGrid = !Records.empty() && HasLocalLightGridConsumer(ViewInfo, ReceiverMeshes);
+		const auto Receivers = Records.empty() ? FLocalLightReceivers{} : FindLocalLightReceivers(ViewInfo, ReceiverMeshes);
+		if (Receivers.bDeferred && FamilyPipelineState.UsesDeferredSceneColor() && !ViewInfo.Logical.Qualification.bForceClusteredPointLights
+			&& View.Settings.DirectionalShadow.DiagnosticMode == EDirectionalShadowDiagnosticMode::Lit && !View.Settings.DirectionalShadow.bShowContactDebug)
+			Resources.NumDeferredPointLights = uint32(Resources.PackedLocalLights.NumPointLights);
+		const bool bBuildGrid = Receivers.bForward || (Receivers.bDeferred &&
+			(Requirements.bIsolatedDeferred || Records.size() > Resources.NumDeferredPointLights));
 		if (bBuildGrid)
 		{
 			Resources.LocalLightGrid = BuildLocalLightGrid(View, Records, Capabilities->MaxStorageBufferRange);

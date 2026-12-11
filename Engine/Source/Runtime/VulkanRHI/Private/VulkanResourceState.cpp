@@ -217,7 +217,7 @@ namespace Durin::VulkanRHI
 				vk::AccessFlagBits2::eColorAttachmentRead | vk::AccessFlagBits2::eColorAttachmentWrite,
 				vk::PipelineStageFlagBits::eColorAttachmentOutput,
 				vk::AccessFlagBits::eColorAttachmentRead | vk::AccessFlagBits::eColorAttachmentWrite);
-		else if (Access == ERHIAccess::DepthStencilRead)
+		else if (IsReadOnlyDepthAccess(Access))
 			Add(vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
 				vk::AccessFlagBits2::eDepthStencilAttachmentRead,
 				vk::PipelineStageFlagBits::eEarlyFragmentTests | vk::PipelineStageFlagBits::eLateFragmentTests,
@@ -371,7 +371,7 @@ namespace Durin::VulkanRHI
 					if (Ownership.IsReleased(GetIndex(Aspect, Mip, Layer), 1)) bValid = false;
 					if (!bFound) { OutTracked = Tracked; bFound = true; }
 					if (Expected != ERHIAccess::Discard && Expected != ERHIAccess::Tracked
-						&& !MatchesAccess(Tracked, Expected, Mode, ERHIAccess::GraphicsShaderRead | ERHIAccess::ComputeShaderRead))
+						&& !MatchesAccess(Tracked, Expected, Mode, SampledDepthRead | ERHIAccess::ComputeShaderRead))
 						bValid = false;
 				}
 		});

@@ -881,6 +881,12 @@ namespace Durin
 	};
 	ENUM_CLASS_FLAGS(ERHIAccess);
 
+	inline constexpr ERHIAccess SampledDepthRead = ERHIAccess::DepthStencilRead | ERHIAccess::GraphicsShaderRead;
+	constexpr bool IsReadOnlyDepthAccess(ERHIAccess Access)
+	{
+		return Access == ERHIAccess::DepthStencilRead || Access == SampledDepthRead;
+	}
+
 	// Selects independently tracked planes of a texture subresource range.
 	enum class ERHITextureAspect : uint8
 	{
@@ -987,7 +993,7 @@ namespace Durin
 					{
 					case ERHITextureLayout::Undefined: return Access == ERHIAccess::None;
 					case ERHITextureLayout::ColorAttachment: return Access == ERHIAccess::ColorAttachmentReadWrite;
-					case ERHITextureLayout::DepthStencilReadOnly: return Access == ERHIAccess::DepthStencilRead;
+					case ERHITextureLayout::DepthStencilReadOnly: return IsReadOnlyDepthAccess(Access);
 					case ERHITextureLayout::DepthStencilAttachment: return Access == ERHIAccess::DepthStencilReadWrite;
 					case ERHITextureLayout::ShaderReadOnly: return Access == ERHIAccess::GraphicsShaderRead;
 					case ERHITextureLayout::TransferSource: return Access == ERHIAccess::TransferRead;
@@ -1021,7 +1027,7 @@ namespace Durin
 			if (bHasDepthStencil)
 			{
 				if (!IsValidAttachment(DepthStencilAttachment)) return false;
-				if (DepthStencilAttachment.InitialAccess == ERHIAccess::DepthStencilRead
+				if (IsReadOnlyDepthAccess(DepthStencilAttachment.InitialAccess)
 					&& (DepthStencilAttachment.LoadAction != ERHIRenderTargetLoadAction::Load
 						|| DepthStencilAttachment.StoreAction != ERHIRenderTargetStoreAction::Store
 						|| DepthStencilAttachment.StencilLoadAction == ERHIRenderTargetLoadAction::Clear)) return false;

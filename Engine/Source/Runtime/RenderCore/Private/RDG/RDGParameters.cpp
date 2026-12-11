@@ -512,7 +512,7 @@ namespace Durin
 		ERHIRenderTargetLoadAction Load, ERHIRenderTargetStoreAction Store)
 		-> std::optional<FRDGAttachmentPolicy>
 	{
-		if (Access == ERHIAccess::DepthStencilRead)
+		if (IsReadOnlyDepthAccess(Access))
 		{
 			if (Load != ERHIRenderTargetLoadAction::Load || Store != ERHIRenderTargetStoreAction::Store) return std::nullopt;
 			return FRDGAttachmentPolicy{ERDGUse::Read, Access, false, true};

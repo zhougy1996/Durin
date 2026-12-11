@@ -76,6 +76,7 @@ namespace Durin
 		FRDGTextureRef DefaultShadowArray = nullptr;
 		FSceneEnvironmentInputs Environment;
 		bool bDeferredSceneColor;
+		bool bDisablePointDepthTest = false;
 		ESceneRasterFailure Failure = ESceneRasterFailure::None;
 	};
 

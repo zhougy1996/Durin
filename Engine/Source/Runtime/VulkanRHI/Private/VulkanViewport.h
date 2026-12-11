@@ -64,7 +64,7 @@ namespace Durin::VulkanRHI
 		static auto ResolveLayout(const FVulkanTexture& Texture, vk::ImageLayout Layout) -> vk::ImageLayout
 		{
 			return Layout == vk::ImageLayout::ePresentSrcKHR && GetBoundRenderingBackBuffer(Texture)
-				? vk::ImageLayout::eGeneral : Layout;
+				? vk::ImageLayout::eGeneral : ResolveDepthImageLayout(Layout, EnumHasAnyFlags(Texture.GetFlags(), ETextureCreateFlags::DepthStencilTargetable));
 		}
 
 		auto GetCurrentAttachmentView() const -> vk::ImageView;

@@ -336,7 +336,7 @@ texture ranges, runtime load/store actions, and conservative attachment access.
 `NormalizeRDGAttachment` is the common policy for submission and native layout
 construction. Writable attachments with `Load` read and write existing contents, `Clear` and `DontCare` write
 a discarded new version, and store `DontCare` invalidates that range. Depth
-bindings with `DepthStencilRead` require `Load` and `Store`, declare a read dependency, and use a read-only depth attachment layout. Depth bindings admit the depth aspect only; independent stencil intent is rejected.
+bindings with `DepthStencilRead` or `SampledDepthRead` require `Load` and `Store`, declare a read dependency, and use a read-only depth attachment layout. `SampledDepthRead` includes graphics shader reads of the same subresource. Depth bindings admit the depth aspect only; independent stencil intent is rejected.
 Native attachments require one mip and one array layer. Neither binding carries
 a managed result state or supports shader decoration.
 

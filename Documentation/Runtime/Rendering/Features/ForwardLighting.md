@@ -92,7 +92,9 @@ when choosing its main light. Selection also supplies per-view statistics for vi
 with no lit receivers. Grid preparation checks for a lit forward or translucent draw,
 or a lit GBuffer receiver for a clustered deferred output. A post-base-pass extension
 can populate the GBuffer and is conservatively treated as a possible receiver for
-that output. With selected lights and a consumer, the view uploads all selected
+that output. Production opaque point-light volumes can run without a grid. Forward
+or isolated clustered consumers in the same view still get the complete list.
+With selected lights and a grid consumer, the view uploads all selected
 lights and builds one grid shared by its shading passes. Otherwise the shader local
 count is zero and the view skips the upload and grid dispatch.
 

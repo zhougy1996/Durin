@@ -339,6 +339,16 @@ namespace Durin::VulkanRHI
 		EXPECT_FALSE(Texture.Validate(First, Graphics, Tracked));
 		EXPECT_TRUE(Texture.Validate(First, Graphics | Compute, Tracked));
 
+		const FRHITextureSubresourceRange Depth{ERHITextureAspect::Depth, 0, 1, 0, 1};
+		Texture.Apply(Depth, SampledDepthRead);
+		EXPECT_TRUE(ValidateVulkanTextureDescriptorState(Texture, Depth, ERHIBindingType::Texture, Tracked));
+		EXPECT_TRUE(Texture.Validate(Depth, ERHIAccess::DepthStencilRead, Tracked, EVulkanAccessCheck::Binding));
+		EXPECT_FALSE(Texture.Validate(Depth, Graphics, Tracked));
+		const auto State = MapVulkanResourceState(SampledDepthRead);
+		EXPECT_EQ(State.Layout, vk::ImageLayout::eDepthStencilReadOnlyOptimal);
+		EXPECT_TRUE(bool(State.AccessMask2 & vk::AccessFlagBits2::eDepthStencilAttachmentRead));
+		EXPECT_TRUE(bool(State.AccessMask2 & vk::AccessFlagBits2::eShaderRead));
+
 		FVulkanBufferStateTracker Buffer(64);
 		Buffer.Apply(0, 32, Vertex | Graphics);
 		Buffer.Apply(32, 32, Vertex);

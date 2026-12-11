@@ -538,11 +538,16 @@ namespace Durin::VulkanRHI
 			const ERHIAccess Expected = Attachment.InitialLayout == ERHITextureLayout::Undefined
 				? ERHIAccess::Discard : Attachment.InitialAccess;
 			ERHIAccess Tracked = ERHIAccess::None;
-			checkf(Texture->GetStateTracker().Validate(Range, Expected, Tracked),
+			const bool PreserveDepthReads = Expected == ERHIAccess::DepthStencilRead && Attachment.FinalAccess == Expected;
+			const auto Check = PreserveDepthReads ? EVulkanAccessCheck::Binding : EVulkanAccessCheck::Exact;
+			checkf(Texture->GetStateTracker().Validate(Range, Expected, Tracked, Check),
 				"Vulkan render-pass attachment state mismatch: resource={}, expected={}, tracked={}, requested={}.",
 				static_cast<const void*>(Texture), static_cast<uint32>(Expected),
 				static_cast<uint32>(Tracked), static_cast<uint32>(Attachment.FinalAccess));
-			CandidateStates.push_back({Texture, Range, Attachment.FinalAccess});
+			const auto Final = PreserveDepthReads
+				? Texture->GetStateTracker().Get(ERHITextureAspect::Depth, Range.FirstMip, Range.FirstArrayLayer)
+				: Attachment.FinalAccess;
+			CandidateStates.push_back({Texture, Range, Final});
 		};
 		for (uint32 Index = 0; Index < RenderPassInfo.RenderTargetLayout.NumColorRenderTargets; ++Index)
 		{

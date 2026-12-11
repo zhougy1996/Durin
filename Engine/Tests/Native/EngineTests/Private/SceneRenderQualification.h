@@ -1096,6 +1096,127 @@ namespace Durin
 				Math::TranslationMatrix(FVector3{100, -35, 2510}));
 			FlushRenderingCommands();
 		};
+		if (!bPresentation)
+		{
+			SetReceiver(LitMaterial);
+			FByteBuffer HDR;
+			PreDisplay = [&](FRDGBuilder& Graph, const FPreDisplayInputs& Inputs) {
+				return Tests::AddPreDisplayReadbackPass(Graph, Inputs, &HDR);
+			};
+			const auto CaptureHDR = [&](bool Clustered) {
+				ExtraPolicy.bForceClusteredPointLights = Clustered;
+				HDR.clear();
+				CaptureOffscreen(false, false);
+				return HDR;
+			};
+			const auto Dark = CaptureHDR(false);
+			ASSERT_EQ(Dark.size(), 96u * 64u * 8u);
+			const auto CompareHDR = [&](const char* Name, const FByteBuffer& Reference, const FByteBuffer& Volume, uint32 Tolerance) {
+				SCOPED_TRACE(Name);
+				ASSERT_EQ(Reference.size(), Dark.size());
+				ASSERT_EQ(Volume.size(), Dark.size());
+				uint32 LitPixels = 0, MaxRGBError = 0, AlphaMismatches = 0;
+				for (size_t Pixel = 0; Pixel < Volume.size(); Pixel += 8)
+				{
+					std::array<uint16, 4> A, B;
+					std::memcpy(A.data(), Reference.data() + Pixel, 8);
+					std::memcpy(B.data(), Volume.data() + Pixel, 8);
+					LitPixels += std::memcmp(Reference.data() + Pixel, Dark.data() + Pixel, 6) != 0;
+					AlphaMismatches += A[3] != B[3];
+					for (uint32 C = 0; C < 3; ++C)
+						MaxRGBError = std::max(MaxRGBError, uint32(std::abs(int(A[C]) - int(B[C]))));
+				}
+				EXPECT_GT(LitPixels, 0u);
+				EXPECT_EQ(AlphaMismatches, 0u);
+				EXPECT_LE(MaxRGBError, Tolerance);
+				std::cout << "Deferred point HDR " << Name << " lit_pixels=" << LitPixels
+					<< " max_rgb_half_ulp=" << MaxRGBError << " alpha_mismatches=" << AlphaMismatches << '\n';
+			};
+			const FVector3 Center{135, 0, 2513.5};
+			const auto Camera = MakeSceneCloudView(96, 64);
+			const double CenterDepth = (Camera.ViewMatrix * FVector4(Center, 1)).x;
+			const float CrossingRadius = float(CenterDepth - Camera.NearClipDistance * 0.5);
+			const FVector3 ToCenter = Center - Camera.ViewLocation;
+			ASSERT_LT(glm::length(ToCenter), 165.f);
+			ASSERT_GT(glm::length(ToCenter), CrossingRadius);
+			ASSERT_LT(glm::length(ToCenter - Camera.NearClipDistance * glm::normalize(ToCenter)), CrossingRadius);
+			for (const auto& [Name, Radius] : std::array<std::pair<const char*, float>, 3>{{
+				{"outside", 65.f}, {"inside", 165.f}, {"near-plane", CrossingRadius}}})
+			{
+				SCOPED_TRACE(Name);
+				auto* Point = PublishLightForTest<FPointLightSceneProxy>(*Scene, FLightComponentId(25000),
+					FPointLightSceneData{.Position = Center, .Intensity = 8000, .Range = Radius});
+				ASSERT_TRUE(Point);
+				const auto Reference = CaptureHDR(true);
+				EXPECT_TRUE(HasPass("Scene.LightGridInjection"));
+				const auto Volume = CaptureHDR(false);
+				EXPECT_FALSE(HasPass("Scene.LightGridInjection"));
+				CompareHDR(Name, Reference, Volume, 2);
+				ExtraPolicy.bDisablePointDepthTest = true;
+				const auto NoDepthTest = CaptureHDR(false);
+				EXPECT_EQ(NoDepthTest, Volume);
+				ExtraPolicy.bDisablePointDepthTest = false;
+				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Point);
+				FlushRenderingCommands();
+			}
+			// Spot lights keep the grid live. The fullscreen draw must skip both point records.
+			auto* Red = PublishLightForTest<FPointLightSceneProxy>(*Scene, FLightComponentId(25001),
+				FPointLightSceneData{.Position = Center, .Color = {1, 0, 0}, .Intensity = 8000, .Range = 65});
+			auto* Green = PublishLightForTest<FPointLightSceneProxy>(*Scene, FLightComponentId(25002),
+				FPointLightSceneData{.Position = Center, .Color = {0, 1, 0}, .Intensity = 8000, .Range = 165});
+			auto* Blue = PublishLightForTest<FSpotLightSceneProxy>(*Scene, FLightComponentId(25003),
+				FSpotLightSceneData{.Position = Center, .Direction = {-1, 0, 0}, .Color = {0, 0, 1}, .Intensity = 8000, .Range = 165});
+			ASSERT_TRUE(Red && Green && Blue);
+			const auto MixedReference = CaptureHDR(true);
+			const auto MixedVolume = CaptureHDR(false);
+			EXPECT_TRUE(HasPass("Scene.LightGridInjection"));
+			CompareHDR("two points and one spot", MixedReference, MixedVolume, 2);
+			for (auto* Light : std::array<FLightSceneProxy*, 3>{Red, Green, Blue})
+				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Light);
+			FlushRenderingCommands();
+			PreDisplay = {};
+		}
+		if (const char* Path = std::getenv("DURIN_POINT_DEPTH_SAMPLES"))
+		{
+			// A foreground opaque receiver at X=100 covers the projected spheres behind it.
+			const auto Transform = Math::TranslationMatrix(FVector3{100, 0, 2510}) * Math::ScaleMatrix(FVector3{1, 3, 2});
+			FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(10001),
+				std::make_unique<FStaticMeshSceneProxy>(Geometry.get(), std::vector{LitMaterial->GetRenderProxy()}), Transform);
+			std::vector<FLightSceneProxy*> Points;
+			for (uint32 I = 0; I < 64; ++I)
+			{
+				const bool Occluded = I < 56;
+				const FVector3 Position{Occluded ? 210.0 : 132.0, (double(I % 8) - 3.5) * 9, 2520 + (double(I / 8) - 3.5) * 6};
+				auto* Point = PublishLightForTest<FPointLightSceneProxy>(*Scene, FLightComponentId(26000 + I),
+					FPointLightSceneData{.Position = Position, .Intensity = 1000, .Range = 56});
+				ASSERT_TRUE(Point);
+				Points.push_back(Point);
+			}
+			FlushRenderingCommands();
+			std::ofstream Samples(Path);
+			ASSERT_TRUE(Samples.good());
+			Samples << "block,depth_test,gpu_ns\n";
+			auto Timing = RendererSamples::DeferredDirectional.Observe(+[](const FGPUTimingQueryRHIRef& Q) { GLocalLightTimingQueries[0] = Q; });
+			ExtraPolicy.bMeasureLocalLights = true;
+			for (int Block = 0; Block < 108; ++Block)
+				for (int Trial = 0; Trial < 2; ++Trial)
+				{
+					const bool DepthTest = ((Block + Trial) % 2) != 0;
+					ExtraPolicy.bDisablePointDepthTest = !DepthTest;
+					RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
+						ERenderMode::Lit, ESceneRasterFailure::None, 960, 540);
+					ASSERT_EQ(GSceneCloudTelemetry.Lighting.SelectedPointLights, 64u);
+					ASSERT_TRUE(GLocalLightTimingQueries[0]);
+					const auto Result = GLocalLightTimingQueries[0]->GetResult();
+					ASSERT_EQ(Result.State, ERHIGPUTimingResultState::Ready);
+					if (Block >= 8) Samples << Block - 8 << ',' << DepthTest << ',' << Result.DurationNanoseconds << '\n';
+				}
+			ExtraPolicy.bMeasureLocalLights = false;
+			ExtraPolicy.bDisablePointDepthTest = false;
+			GLocalLightTimingQueries = {};
+			for (auto* Point : Points) FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Point);
+			FlushRenderingCommands();
+		}
 		for (auto Route : {ELightReceiver::DeferredLocal, ELightReceiver::ForwardWireframe, ELightReceiver::LitTranslucent})
 		{
 			SCOPED_TRACE(static_cast<int>(Route));

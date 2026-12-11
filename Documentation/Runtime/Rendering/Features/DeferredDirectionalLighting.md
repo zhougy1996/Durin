@@ -62,7 +62,7 @@ Optional ModelData is slot 20, binding the material fallback when absent;
 only ClearCoat records use its channels. Both models call shared direct/local/IBL
 layer helpers. Remaining slots retain their indices: D32, irradiance,
 prefiltered environment, the BRDF LUT, the environment sampler, the selected
-directional-shadow array and comparison sampler, one 176-byte deferred-view
+directional-shadow array and comparison sampler, one 192-byte deferred-view
 uniform, the shared 544-byte view lighting uniform, GTAO native raw,
 native filtered, contact visibility, and full-resolution resolved inputs.
 Slot 19 reads the local-light records through a graphics RDG buffer SRV in both
@@ -70,7 +70,7 @@ production and isolated lighting. Both draws bind the SRV from the executing
 pass through the shared shader parameter path. The same declaration supplies
 the graph dependency and the descriptor byte offset and size. A zero light count binds one 64-byte record from the shared
 empty buffer with no upload. Lit forward draws use the same SRV when their
-descriptor covers the same bytes. Both routes use the common directional and cascade constants and the current cluster's local light indices.
+descriptor covers the same bytes. Both routes use the common directional and cascade constants.
 
 Both lighting routes declare independent SRVs for irradiance, prefiltered environment, and the BRDF LUT during graph setup. Each cubemap view preserves the imported face and mip range. With no complete sky generation, both cube slots sample the shared default cube and the LUT samples the default black 2D texture.
 
@@ -108,9 +108,16 @@ contact factor to one and disables contact debug output.
 `Lighting/SurfaceLighting.slang` owns the surface frame, directional and local
 BRDF calls, point/spot inverse-square and range/cone attenuation, split-sum
 environment evaluation, and final direct + environment + emissive composition.
-The evaluator reads the same per-view clustered local light buffer as forward surfaces.
-It evaluates the lights in the cluster containing the pixel and its reconstructed view depth. The
-cluster lists point and spot lights whose influence bounds overlap it. Forward and deferred both use
+Production renders each selected unshadowed point light with an indexed sphere draw
+in the existing HDR raster pass. The shared mesh conservatively encloses the attenuation
+radius. Perspective views outside the padded sphere render entry faces with a read-only
+hardware depth test (near-or-equal under the view's depth convention). Near-plane
+intersections, inside views and orthographic projections use exit faces with depth
+testing disabled. The fragment shader reconstructs the receiver from SceneDepth and the view
+rectangle, tests the physical radius, and adds RGB while preserving destination alpha.
+The pass samples SceneDepth while binding the same D32 subresource as its read-only depth attachment. Production's fullscreen evaluator skips
+the point record prefix and evaluates remaining spot lights from the cluster.
+Forward surfaces, isolated lighting and the clustered reference use the complete list. Forward and deferred both use
 `Lighting/DirectionalShadow.slang` for shadow reception. The GBuffer changes
 transport precision while preserving the material and lighting model.
 

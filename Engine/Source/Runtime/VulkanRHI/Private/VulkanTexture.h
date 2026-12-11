@@ -13,6 +13,12 @@
 
 namespace Durin::VulkanRHI
 {
+	inline auto ResolveDepthImageLayout(vk::ImageLayout Layout, bool bDepthTarget) -> vk::ImageLayout
+	{
+		return bDepthTarget && Layout == vk::ImageLayout::eShaderReadOnlyOptimal
+			? vk::ImageLayout::eDepthStencilReadOnlyOptimal : Layout;
+	}
+
 	class FVulkanDevice;
 
 	// Distinguishes images destroyed by the texture from externally owned swapchain images.
