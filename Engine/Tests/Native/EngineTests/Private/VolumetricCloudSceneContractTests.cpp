@@ -196,15 +196,14 @@ TEST(FVolumetricCloudSceneContractTests, ValidationAndP1TranslationPreserveTheFr
 	Data.Extinction = 0.005f;
 	Data.LightExtinction = 0.006f;
 	Data.Ambient = 0.2f;
-	Durin::FPreparedLightView Lights;
 	Durin::FDirectionalLightSceneData Light;
 	Light.Direction = {0.0, 0.0, -1.0};
 	Light.Color = {0.5f, 0.25f, 1.0f};
 	Light.Intensity = 2.0f;
 	Light.AmbientIntensity = 0.4f;
-	Lights.Directional.push_back({Durin::FLightComponentId(9), Light});
+	const Durin::FDirectionalLightSceneProxy MainLight(Durin::FLightComponentId(9), Light);
 
-	const auto Parameters = Durin::BuildVolumetricCloudParameters(Data, Lights);
+	const auto Parameters = Durin::BuildVolumetricCloudParameters(Data, &MainLight);
 	EXPECT_DOUBLE_EQ(Parameters.MinimumZ, Data.MinimumZ);
 	EXPECT_DOUBLE_EQ(Parameters.MaximumZ, Data.MaximumZ);
 	EXPECT_EQ(Parameters.BaseFrequency, Data.BaseFrequency);
@@ -216,12 +215,12 @@ TEST(FVolumetricCloudSceneContractTests, ValidationAndP1TranslationPreserveTheFr
 	EXPECT_EQ(Parameters.LightSampleCount, 4u);
 	EXPECT_FLOAT_EQ(Parameters.TransmittanceCutoff, 0.01f);
 	const uint64 LightingKey =
-		Durin::CalculateVolumetricCloudLightingKey(Lights);
+		Durin::CalculateVolumetricCloudLightingKey(&MainLight);
 	EXPECT_NE(LightingKey, 0u);
-	Lights.Directional.front().Data.Intensity = 3.0f;
-	EXPECT_NE(Durin::CalculateVolumetricCloudLightingKey(Lights), LightingKey);
-	Lights.Directional.clear();
-	EXPECT_EQ(Durin::CalculateVolumetricCloudLightingKey(Lights), 0u);
+	Light.Intensity = 3.0f;
+	const Durin::FDirectionalLightSceneProxy Updated(MainLight.GetDesc(), Light);
+	EXPECT_NE(Durin::CalculateVolumetricCloudLightingKey(&Updated), LightingKey);
+	EXPECT_EQ(Durin::CalculateVolumetricCloudLightingKey(nullptr), 0u);
 }
 
 TEST(FVolumetricCloudSceneContractTests, EligibilityDiagnosticsUseOneStableFirstFailureOrder)

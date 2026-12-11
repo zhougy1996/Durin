@@ -53,6 +53,7 @@
 #include <glm/gtc/packing.hpp>
 #include "Asset/AssetCompilingManager.h"
 #include "LightSceneTestSupport.h"
+#include "SceneRendererTestAccess.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "ShaderBuild/ShaderPaths.h"
 #include "Shader/IShaderBuildModule.h"
@@ -2824,6 +2825,123 @@ TEST(FMaterialAnimationVulkanTests, MaterialTimeChangesPixelsWithoutReplacingCac
 		Owner.Reset();
 	}
 
+}
+
+TEST(FStaticMeshRenderPreparationVulkanTests, FamilySharesSortedLightsAndPacksIndependentViewBudgets)
+{
+	using namespace Durin;
+	using namespace Durin::Tests;
+	InitializeDObjectSystem();
+	if (!FAssetCompilingManager::Get().IsAcceptingRequests()) InitializeAssetCompilingManager();
+	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
+	ASSERT_TRUE(InitializeAssetRuntime());
+	ASSERT_TRUE(RefreshAssetRegistry());
+	FModuleManager::Get().LoadModule("RenderCore");
+	RHIInit(GetVulkanEngineTestInitializationContext());
+	ASSERT_NE(GDynamicRHI, nullptr);
+	InitRenderingThread();
+	FRendererModule Renderer;
+	FModuleTestHarness Lifecycle("FamilySortedLights");
+	Lifecycle.Start(Renderer);
+	FGeometryRendererCleanup Cleanup(Lifecycle);
+	FSceneTestOwner Scene;
+	const auto* SharedSun = PublishLightForTest<FDirectionalLightSceneProxy>(*Scene, FLightComponentId(50),
+		FDirectionalLightSceneData{.Direction = {0, 0, -7}, .Intensity = 1, .ForwardShadingPriority = 1});
+	const auto* AlternateSun = PublishLightForTest<FDirectionalLightSceneProxy>(*Scene, FLightComponentId(60),
+		FDirectionalLightSceneData{.Direction = {0, -4, 0}, .Intensity = 8}, 3);
+	ASSERT_NE(SharedSun, nullptr);
+	ASSERT_NE(AlternateSun, nullptr);
+	// Points 30 and 35 share the right frustum but use separate channels.
+	for (const auto& [Id, X, Mask] : std::array<std::tuple<uint64, double, uint8>, 4>{{{40, 20.0, 3}, {35, 1.5, 1}, {30, 1.5, 2}, {10, 0.0, 1}}})
+		ASSERT_NE(PublishLightForTest<FPointLightSceneProxy>(*Scene, FLightComponentId(Id),
+			FPointLightSceneData{.Position = {X, 0, 0.5}, .Intensity = static_cast<float>(Id), .Range = 0.1f}, Mask), nullptr);
+	for (const auto& [Id, Mask] : std::array<std::pair<uint64, uint8>, 2>{{{20, 1}, {25, 2}}})
+		ASSERT_NE(PublishLightForTest<FSpotLightSceneProxy>(*Scene, FLightComponentId(Id),
+			FSpotLightSceneData{.Position = {0.75, 0, 0.5}, .Direction = {0, 0, -4}, .Intensity = static_cast<float>(Id), .Range = 0.1f}, Mask), nullptr);
+	FlushRenderingCommands();
+
+	const auto TargetDesc = FRHITextureCreateDesc::Create2D("FamilySortedLights", 128, 64, EPixelFormat::SRGBA8_UNORM)
+		.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
+	FSceneViewInitOptions Warmup;
+	Warmup.Settings.Mode.RenderMode = ERenderMode::Lit;
+	ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, Warmup, TargetDesc), ERenderViewResult::Success);
+	EnqueueRenderCommand("FamilySortedLights", [&](FRHICommandListImmediate& Commands) {
+		const auto Target = GDynamicRHI->RHICreateTexture(Commands, TargetDesc);
+		ASSERT_TRUE(Target);
+		struct FCase { uint32 LeftBudget; uint8 RightMask; const FDirectionalLightSceneProxy* RightSun; };
+		for (const auto& [LeftBudget, RightMask, RightSun] : {FCase{2, 1, SharedSun}, FCase{1, 2, AlternateSun}, FCase{0, 0, nullptr}})
+		{
+			FGeometryQualificationFrame Frame(Commands);
+			FSceneViewFamily Family;
+			Family.Scene = Scene.Get();
+			Family.StatisticsScope = EViewStatisticsScope::AllViews;
+			bool Examined = false;
+			for (uint32 Eye = 0; Eye < 2; ++Eye)
+			{
+				FSceneViewInitOptions View(Family);
+				View.Settings.Mode.RenderMode = ERenderMode::Lit;
+				View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
+				View.ViewLightingChannelMask = Eye == 0 ? 1 : RightMask;
+				View.Settings.LocalLightRecordBudget = Eye == 0 ? LeftBudget : 2;
+				View.UnconstrainedViewRect = {Eye * 64, 0, 64, 64};
+				View.ViewLocation = {1.5 * Eye, 0, 0};
+				View.ViewMatrix = Math::TranslationMatrix(-View.ViewLocation);
+				if (Eye == 0) View.PostRenderBasePass = [&](FRDGBuilder& Graph, const FGBufferGraphOutput&) {
+					const auto* Submission = FSceneRenderer::GetSceneRenderer(Graph);
+					ASSERT_NE(Submission, nullptr);
+					const auto& FamilyLights = FSceneRendererTestAccess::GetSortedLights(*Submission);
+					ASSERT_EQ(FamilyLights.GetDirectionalLights().size(), 2u);
+					const auto Union = FamilyLights.GetLocalLights();
+					std::vector<uint64> FamilyIds;
+					for (const auto& Entry : Union) FamilyIds.push_back(Entry.LightSceneInfo->GetId().Value);
+					const std::vector<uint64> ExpectedIds = RightMask == 1 ? std::vector<uint64>{10, 35, 20}
+						: RightMask == 2 ? std::vector<uint64>{10, 30, 20, 25} : std::vector<uint64>{10, 20};
+					EXPECT_EQ(FamilyIds, ExpectedIds);
+					const auto Views = FSceneRendererTestAccess::GetViews(*Submission);
+					for (size_t I = 0; I < Views.size(); ++I)
+					{
+						const auto* Expected = I == 0 ? SharedSun : RightSun;
+						ASSERT_EQ(Views[I].Logical.MainDirectionalLight, Expected);
+						EXPECT_EQ(Views[I].Resolved.Scene.Lighting.NumDirectionalLights, Expected ? 1u : 0u);
+						ASSERT_TRUE(Views[I].Logical.PreparedView);
+						const auto& Shadow = Views[I].Logical.PreparedView->DirectionalShadow;
+						ASSERT_EQ(Shadow.has_value(), Expected != nullptr);
+						if (Expected)
+						{
+							const auto Direction = Expected == SharedSun ? FVector3(0, 0, -1) : FVector3(0, -1, 0);
+							EXPECT_EQ(Expected->GetData().Direction, Direction);
+							EXPECT_EQ(Shadow->View.LightDirection, Direction);
+							EXPECT_EQ(Shadow->View.LightId, Expected->GetDesc().Id);
+						}
+						const auto& Packed = Views[I].Resolved.Scene.Lighting.PackedLocalLights;
+						const uint32 VisiblePerKind = I == 0 || RightMask != 0 ? 1u : 0u;
+						EXPECT_EQ(Packed.Point.Visible(), VisiblePerKind);
+						EXPECT_EQ(Packed.Spot.Visible(), VisiblePerKind);
+						ASSERT_EQ(Packed.Records.size(), I == 0 ? LeftBudget : 2 * VisiblePerKind);
+						const std::array<int, 2> ExpectedIntensities = I == 0 ? std::array{10, 20}
+							: RightMask == 1 ? std::array{35, 20} : std::array{30, 25};
+						for (size_t J = 0; J < Packed.Records.size(); ++J)
+						{
+							EXPECT_EQ(Packed.Records[J].ColorIntensity.w, ExpectedIntensities[J]);
+							if (Packed.Records[J].DirectionType.w == 1)
+								EXPECT_EQ(Packed.Records[J].DirectionType, FVector4f(0, 0, -1, 1));
+						}
+					}
+					Examined = true;
+				};
+				AddSceneView(std::move(View));
+			}
+			const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+			ASSERT_EQ(Result.Result, ERenderViewResult::Success);
+			EXPECT_TRUE(Examined);
+			ASSERT_EQ(Result.PerViewStatistics.size(), 2u);
+			EXPECT_EQ(Result.PerViewStatistics[0].Lights.Point, LeftBudget >= 1 ? 1u : 0u);
+			EXPECT_EQ(Result.PerViewStatistics[0].Lights.Spot, LeftBudget >= 2 ? 1u : 0u);
+			EXPECT_EQ(Result.PerViewStatistics[1].Lights.Point, RightMask != 0 ? 1u : 0u);
+			EXPECT_EQ(Result.PerViewStatistics[1].Lights.Spot, RightMask != 0 ? 1u : 0u);
+		}
+	});
+	FlushRenderingCommands();
 }
 
 TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossPassesAndGPUGrouping)

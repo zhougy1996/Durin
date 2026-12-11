@@ -76,7 +76,7 @@ namespace Durin
 				PrecacheCloudPipeline(Initializer);
 			Initializers.clear();
 		};
-		if (!Inputs.DirectionalLights.empty())
+		if (Inputs.bHasMainDirectionalLight)
 		{
 			// Keep a requested shadow's factor-one result when its inputs are unresolved.
 			Prepared.Shadow.emplace();

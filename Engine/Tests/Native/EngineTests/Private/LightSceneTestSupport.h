@@ -9,9 +9,9 @@ template<typename TProxy, typename TData>
 auto PublishLightForTest(
 	Durin::FScene& Scene,
 	Durin::FLightComponentId Id,
-	TData Data) -> TProxy*
+	TData Data, uint8 ViewLightingChannelMask = 1) -> TProxy*
 {
-	auto Proxy = std::make_unique<TProxy>(Id, std::move(Data));
+	auto Proxy = std::make_unique<TProxy>(Durin::FLightSceneProxyDesc{Id, ViewLightingChannelMask}, std::move(Data));
 	TProxy* Token = Proxy.get();
 	return Durin::FSceneInterfaceTestAccess::TryAddLightProxy(Scene, std::move(Proxy)) ? Token : nullptr;
 }

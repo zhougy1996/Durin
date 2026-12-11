@@ -26,6 +26,7 @@ namespace Durin
 		{
 			FRendererQualificationPolicy Qualification;
 			FSceneViewRequirements Requirements;
+			const FDirectionalLightSceneProxy* MainDirectionalLight = nullptr;
 			std::optional<FSceneRenderPlan> PreparedView;
 			// Shared view collection joins the cascade tasks. Unconsumed work drains on teardown.
 			std::vector<FStaticMeshPreparationWork> PendingShadowCascades;

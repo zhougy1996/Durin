@@ -1,3 +1,4 @@
+#include "SceneInfo.h"
 #include "Renderers/SceneRenderTelemetry.h"
 
 #include "Renderers/SceneRenderGraphTypes.h"
@@ -153,28 +154,28 @@ namespace Durin
 		Telemetry.StaticMesh.PreparedSurfaceBindingBatches = Resolved.Observations.PreparedSurfaceBindingBatches;
 	}
 
-	auto FSceneTelemetryPublication::Commit(const FSceneRenderPlan& Prepared, const FResolvedSceneResources& Resolved) -> void
+	auto FSceneTelemetryPublication::Commit(const FSceneRenderPlan& Prepared, const FResolvedSceneResources& Resolved,
+		const FSortedLightSetSceneInfo& FamilyLights, uint8 ViewLightingChannelMask) -> void
 	{
 		if (bCommitted) return;
 		bCommitted = true;
 		const auto Sink = GViewRenderTelemetrySink.load(std::memory_order_acquire);
 
 		if (!Sink && !OutStatistics) return;
-		const auto& Lights = Prepared.Lighting.Lights;
-		// Packing admits the ID-sorted prefix that fits both the view and device budgets.
-		const size_t Count = Resolved.Lighting.LocalRecords.size();
-		check(Count <= Lights.Local.size());
-		const auto Admitted = std::span(Lights.Local).first(Count);
-		const size_t Points = std::ranges::count(Admitted, ELightSceneProxyKind::Point, &FPreparedLocalLight::Kind);
-		const FSceneViewLightStatistics Selected{Lights.Directional.size(), Points, Count - Points};
+		const auto& Lights = Resolved.Lighting.PackedLocalLights;
+		const FSceneViewLightStatistics Selected{Resolved.Lighting.NumDirectionalLights, Lights.NumPointLights,
+			Lights.Records.size() - Lights.NumPointLights};
 		auto& View = Telemetry.View;
 		if (Sink)
 		{
 			auto& Diagnostic = View.Lighting;
-			Diagnostic.SubmittedDirectionalLights = Lights.SubmittedDirectional;
-			Diagnostic.RejectedDirectionalLights = Lights.RejectedDirectional;
+			Diagnostic.SubmittedDirectionalLights = FamilyLights.SubmittedDirectional;
+			const size_t Matching = std::ranges::count_if(FamilyLights.GetDirectionalLights(), [ViewLightingChannelMask](const auto& Entry) {
+				return (Entry.LightSceneInfo->GetProxy().GetViewLightingChannelMask() & ViewLightingChannelMask) != 0;
+			});
+			Diagnostic.RejectedDirectionalLights = FamilyLights.SubmittedDirectional - Matching;
 			Diagnostic.SelectedDirectionalLights = Selected.Directional;
-			Diagnostic.OverflowDirectionalLights = Lights.SubmittedDirectional - Lights.RejectedDirectional - Selected.Directional;
+			Diagnostic.OverflowDirectionalLights = Matching - Selected.Directional;
 			Diagnostic.SubmittedPointLights = Lights.Point.Submitted;
 			Diagnostic.RejectedPointLights = Lights.Point.Rejected;
 			Diagnostic.FrustumCulledPointLights = Lights.Point.FrustumCulled;

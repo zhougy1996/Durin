@@ -194,13 +194,13 @@ namespace Durin
 		if (Lighting.LocalBuffer)
 		{
 			const auto Range = Lighting.GetLocalRange();
-			const bool bUpload = !Lighting.LocalRecords.empty();
+			const bool bUpload = !Lighting.PackedLocalLights.Records.empty();
 			const auto Buffer = Graph.RegisterExternalBuffer(Lighting.LocalBuffer,
 				bUpload ? "Scene.LocalLights" : "Scene.EmptyLocalLights",
 				bUpload ? ERHIAccess::None : ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 			if (bUpload)
 			{
-				Graph.QueueBufferUpload(Buffer, Range.Offset, std::as_bytes(std::span(Lighting.LocalRecords)));
+				Graph.QueueBufferUpload(Buffer, Range.Offset, std::as_bytes(std::span(Lighting.PackedLocalLights.Records)));
 				Telemetry.View.Lighting.LocalRecordUploadBytes = Range.Size;
 			}
 			Lighting.LocalLights = Graph.CreateSRV(Buffer, Range.Offset, Range.Size);
@@ -262,7 +262,7 @@ namespace Durin
 				.Extent = SceneTextures.Extent});
 		const auto CloudShadowOutput =
 			AddVolumetricCloudShadowPasses(Graph, Commands, {
-				.Record = {View, VolumetricCloud, PreparedView.Lighting},
+				.Record = {View, VolumetricCloud},
 				.GBuffer = View.GBufferOutput,
 				.Allocator = Service.RDGAllocator,
 				.Renderer = Service.VolumetricCloudShadowRenderer,

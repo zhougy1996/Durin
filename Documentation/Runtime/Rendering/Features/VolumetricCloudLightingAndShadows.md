@@ -4,12 +4,12 @@ Summary: Defines production cloud single scattering, self-transmittance, ambient
 
 Modules: Renderer
 
-Last reviewed: 2026-10-03
+Last reviewed: 2026-12-11
 
 ## Selected light and cloud radiance
 
-Clouds consume `FPreparedLightView::Directional.front()`, the same stable
-prepared directional-light selection used by surface lighting. Renderer copies
+Clouds consume the current view's selected directional-light proxy, shared with
+surface lighting and directional shadows. Renderer copies
 its direction and scene-linear color multiplied by intensity into the immutable
 cloud parameter block. Ambient radiance is the same color multiplied by the
 light's ambient intensity. With no eligible light both colors are zero, the

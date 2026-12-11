@@ -17,8 +17,7 @@ namespace Durin
 	{
 		FSpotLightSceneData Result;
 		Result.Position = GetWorldLocation();
-		Result.Direction = Math::Normalize(
-			Math::RotateVector(GetWorldRotation(), FVectorConstants::Forward));
+		Result.Direction = Math::RotateVector(GetWorldRotation(), FVectorConstants::Forward);
 		Result.Color = NormalizeLightColor(Color);
 		Result.Intensity = NormalizeLightIntensity(Intensity);
 		Result.Range = std::isfinite(Range) && Range > 0.0f ? Range : 1.0f;

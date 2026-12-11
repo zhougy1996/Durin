@@ -495,7 +495,7 @@ namespace Durin
 		const auto* Cloud = Inputs.Record.Cloud;
 		const auto* Resolved = Inputs.Resolved;
 		if (Decision.Route == ERoute::FactorOne || !Inputs.GBuffer.Textures || !Cloud || !Resolved
-			|| Inputs.Record.Lighting.Lights.Directional.empty() || !Cloud->Textures.BaseDensity
+			|| !Cloud->Textures.BaseDensity
 			|| !Cloud->Textures.DetailDensity || !Resolved->DensitySampler || !Inputs.SceneTextures.Depth) return {};
 		const auto Density = DescribeCloudDensityReads(Inputs.Density, Cloud->Textures.BaseDensity, Cloud->Textures.DetailDensity, Resolved->Weather);
 		FRenderer::FPassInputs Pass{

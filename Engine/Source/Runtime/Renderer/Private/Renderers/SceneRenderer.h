@@ -53,6 +53,8 @@ namespace Durin
 		auto PrepareGraphResources(FRDGBuilder& Graph, FViewInfo& View) -> void;
 
 		struct FHistoryCandidates;
+		RENDERER_API void PrepareFamilyLights();
+		void GatherAndSortLights(FSortedLightSetSceneInfo& OutSortedLights) const;
 		auto InitFamilyLayout() -> ERenderViewResult;
 		auto InitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
 			FHistoryCandidates& Histories, FInstanceCullingResources& CullingResources, FInstanceCullingManager& InstanceCullingManager) -> ERenderViewResult;
@@ -92,6 +94,7 @@ namespace Durin
 		FSceneUniformBuffer SceneUniforms;
 		// Sized before preparation. Pass callbacks retain references to these records.
 		std::vector<FViewInfo> Views;
+		FSortedLightSetSceneInfo SortedLights;
 		FSceneTextures SceneTextures;
 		FRDGTextureRef OutputTexture = nullptr;
 	};

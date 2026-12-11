@@ -6,36 +6,17 @@
 #include "RHIResources.h"
 #include "RendererAPI.h"
 #include "Rendering/LightComponentId.h"
+#include "Math/Box.h"
 
 namespace Durin
 {
 	struct FPreparedDirectionalShadowView;
-	class FScene;
 	struct FSceneView;
-	struct FSceneViewRequirements;
+	struct FViewFrustum;
 
-	inline constexpr uint32 MaxPreparedDirectionalLights = 1;
-	inline constexpr uint32 DefaultLocalLightRecordBudget = 4;
 	inline constexpr float LocalLightNearDistance = 0.05f;
 
-	struct FPreparedDirectionalLight
-	{
-		FLightComponentId Id;
-		FDirectionalLightSceneData Data;
-	};
-
-	struct FPreparedLocalLight
-	{
-		FLightComponentId Id;
-		ELightSceneProxyKind Kind = ELightSceneProxyKind::Point;
-		FVector3 Position{0.0};
-		FVector3 Direction{1.0, 0.0, 0.0};
-		FVector3f Color{1.0f};
-		float Intensity = 0.0f;
-		float Range = 1.0f;
-		float InnerConeAngle = 0.0f;
-		float OuterConeAngle = 0.0f;
-	};
+	class FLightSceneInfo;
 
 	struct FLocalLightGatherCounts
 	{
@@ -46,11 +27,26 @@ namespace Durin
 		auto Visible() const -> size_t { return Submitted - Rejected - FrustumCulled; }
 	};
 
-	// Owns the selected directional light and all visible locals for one view.
-	struct FPreparedLightView
+	// Durin batches point and spot records together and handles directionals separately.
+	struct FSortedLightSceneInfo
 	{
-		std::vector<FPreparedDirectionalLight> Directional;
-		std::vector<FPreparedLocalLight> Local;
+		enum class ESortKey : uint8 { Point, Spot, Directional };
+
+		RENDERER_API explicit FSortedLightSceneInfo(const FLightSceneInfo* InLightSceneInfo);
+
+		const FLightSceneInfo* LightSceneInfo;
+		ESortKey SortKey;
+	};
+
+	struct FSortedLightSetSceneInfo
+	{
+		std::vector<FSortedLightSceneInfo> SortedLights;
+		size_t UnbatchedLightStart = 0;
+
+		RENDERER_API void SortLights();
+		auto GetLocalLights() const { return std::span(SortedLights).first(UnbatchedLightStart); }
+		auto GetDirectionalLights() const { return std::span(SortedLights).subspan(UnbatchedLightStart); }
+		RENDERER_API auto FindMainDirectionalLight(uint8 ViewLightingChannelMask) const -> const FDirectionalLightSceneProxy*;
 		size_t SubmittedDirectional = 0;
 		size_t RejectedDirectional = 0;
 		FLocalLightGatherCounts Point;
@@ -123,14 +119,19 @@ namespace Durin
 	static_assert(offsetof(FViewLightingUniform, DirectionalShadow) == 64);
 	static_assert(offsetof(FViewLightingUniform, EnvironmentRotation) == 512);
 
-	RENDERER_API auto GatherAndSortLights_RenderThread(
-		const FScene& Scene,
-		const FSceneViewRequirements& Requirements) -> FPreparedLightView;
-	RENDERER_API auto BuildLocalLightRecords(const FPreparedLightView& Lights, const FSceneView& View,
-		uint32 MaxRecords) -> std::vector<FForwardLocalLightUniform>;
+	struct FPackedLocalLights
+	{
+		std::vector<FForwardLocalLightUniform> Records;
+		size_t NumPointLights = 0;
+		FLocalLightGatherCounts Point;
+		FLocalLightGatherCounts Spot;
+	};
+
+	RENDERER_API auto BuildLocalLightRecords(const FSortedLightSetSceneInfo& Lights, const FSceneView& View,
+		uint32 MaxRecords, const FViewFrustum* ViewFrustum = nullptr) -> FPackedLocalLights;
 
 	RENDERER_API auto BuildViewLightingUniform(
-		const FPreparedLightView& Lights,
+		const FDirectionalLightSceneProxy* MainDirectionalLight,
 		const FSceneView& View,
 		const FPreparedDirectionalShadowView* Shadow = nullptr)
 		-> FViewLightingUniform;

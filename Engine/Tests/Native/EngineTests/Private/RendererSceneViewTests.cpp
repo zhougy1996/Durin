@@ -1,3 +1,4 @@
+#include "SceneInfo.h"
 #include <gtest/gtest.h>
 
 #include "GBufferContract.h"
@@ -36,11 +37,15 @@ namespace Durin
 		const FVector4f Local = glm::transpose(Uniform.WorldToLocal) * FVector4f(FVector3f(Relative) - Origin, 1.0f);
 		EXPECT_EQ(FVector3f(Local), FVector3f(0.0f));
 
-		FPreparedLightView Lights;
-		Lights.Local.push_back({.Id = FLightComponentId{}, .Position = View.ViewLocation + Offset, .Range = 4.0f});
-		const auto Records = BuildLocalLightRecords(Lights, View, 4);
+		FSortedLightSetSceneInfo Lights;
+		Lights.Point.Submitted = 1;
+		const FLightSceneInfo Point(std::make_shared<FPointLightSceneProxy>(FLightComponentId(1),
+			FPointLightSceneData{.Position = View.ViewLocation + Offset, .Range = 4.0f}));
+		Lights.SortedLights.emplace_back(&Point);
+		Lights.SortLights();
+		const auto Records = BuildLocalLightRecords(Lights, View, 4).Records;
 		EXPECT_EQ(FVector3f(Records.at(0).PositionInverseRange), FVector3f(Offset));
-		EXPECT_EQ(BuildViewLightingUniform(Lights, View).ViewPosition, FVector4f(0.0f));
+		EXPECT_EQ(BuildViewLightingUniform({}, View).ViewPosition, FVector4f(0.0f));
 
 		FSceneView OtherView = View;
 		OtherView.ViewLocation += FVector3{1.0, 2.0, 3.0};
@@ -61,14 +66,14 @@ namespace Durin
 	{
 		FSceneView View;
 		View.ViewLocation = FVector3{1099511627776.0, -1099511627776.0, 1099511627776.0};
-		FPreparedLightView Lights;
-		Lights.Directional.push_back({.Id = FLightComponentId{}});
+
+		const FDirectionalLightSceneProxy Light(FLightComponentId{}, {});
 		FPreparedDirectionalShadowView Shadow;
 		Shadow.bEnabled = true;
 		Shadow.CascadeCount = 1;
 		Shadow.ViewDepthTransform = FVector4{1, 0, 0, -View.ViewLocation.x};
 		Shadow.Cascades[0].WorldToShadowMatrix = Math::TranslationMatrix(-View.ViewLocation);
-		const auto Uniform = BuildViewLightingUniform(Lights, View, &Shadow);
+		const auto Uniform = BuildViewLightingUniform(&Light, View, &Shadow);
 		const FVector4f Relative{12.125f, -3.25f, 0.0625f, 1.0f};
 		EXPECT_EQ(glm::transpose(Uniform.DirectionalShadow.Cascades[0].WorldToShadow) * Relative, Relative);
 		EXPECT_FLOAT_EQ(Math::Dot(Uniform.DirectionalShadow.ViewDepthTransform, Relative), 12.125f);
@@ -820,20 +825,19 @@ namespace Durin
 			View.ViewProjectionMatrix = View.ProjectionMatrix;
 			View.Settings.DirectionalShadow.Resolution = 1024;
 			View.Settings.DirectionalShadow.MaxDistance = 64.0;
-			FPreparedLightView Lights;
-			FPreparedDirectionalLight Light;
-			Light.Id = FLightComponentId(11);
-			Light.Data.Direction = {0.0, 0.0, -1.0};
-			Lights.Directional.push_back(Light);
+
+			const FDirectionalLightSceneProxy Light(FLightComponentId(11),
+				{.Direction = {0.0, 0.0, -1.0}, .Intensity = 1.0f});
+
 			FPreparedDirectionalShadowView Shadow;
-			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light.Id, Light.Data, Shadow));
+			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light.GetDesc().Id, Light.GetData(), Shadow));
 			EXPECT_EQ(Shadow.Resolution, 1024u);
 			EXPECT_EQ(Shadow.CascadeCount, 3u);
 			EXPECT_DOUBLE_EQ(Shadow.SplitDepths.back(), 64.0);
 			uint32 Primary = 0, Adjacent = 0;
 			double Weight = 0.0;
 			EXPECT_FALSE(SelectDirectionalShadowCascade(Shadow, 65.0, Primary, Adjacent, Weight));
-			const auto Uniform = BuildViewLightingUniform(Lights, View, &Shadow);
+			const auto Uniform = BuildViewLightingUniform(&Light, View, &Shadow);
 			for (uint32 Index = 0; Index < Shadow.CascadeCount; ++Index)
 			{
 				const auto& Cascade = Shadow.Cascades[Index];
@@ -844,11 +848,11 @@ namespace Durin
 			}
 			View.Settings.DirectionalShadow.Resolution = 2048;
 			FPreparedDirectionalShadowView Larger;
-			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light.Id, Light.Data, Larger));
+			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light.GetDesc().Id, Light.GetData(), Larger));
 			EXPECT_EQ(Shadow.SplitDepths, Larger.SplitDepths);
 			EXPECT_GT(Shadow.Cascades[0].TexelWorldSize.x, Larger.Cascades[0].TexelWorldSize.x);
 			View.Settings.DirectionalShadow.MaxDistance = 4096.0;
-			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light.Id, Light.Data, Larger));
+			ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light.GetDesc().Id, Light.GetData(), Larger));
 			EXPECT_NEAR(Larger.SplitDepths.back(), 300.0, 1.0e-8);
 		}
 	}
@@ -924,17 +928,15 @@ namespace Durin
 		View.ViewProjectionMatrix = View.ProjectionMatrix;
 		View.ViewRect.Width = 64;
 		View.ViewRect.Height = 64;
-		FPreparedLightView Lights;
-		FPreparedDirectionalLight Light;
-		Light.Id = FLightComponentId(4);
-		Light.Data.Intensity = 1.0f;
-		Light.Data.Direction = {0.0, 0.0, -1.0};
-		Lights.Directional.push_back(Light);
+
+		const FDirectionalLightSceneProxy Light(FLightComponentId(4),
+			{.Direction = {0.0, 0.0, -1.0}, .Intensity = 1.0f});
+
 		FPreparedDirectionalShadowView Shadow;
 		ASSERT_TRUE(TryPrepareDirectionalShadowView(
-			View, Light.Id, Light.Data, Shadow));
+			View, Light.GetDesc().Id, Light.GetData(), Shadow));
 		const FViewLightingUniform Enabled = BuildViewLightingUniform(
-			Lights, View, &Shadow);
+			&Light, View, &Shadow);
 		EXPECT_FLOAT_EQ(Enabled.DirectionalShadow.Control.x, 1.0f);
 		EXPECT_FLOAT_EQ(Enabled.DirectionalShadow.Cascades[0].TexelBias.z,
 			Shadow.Cascades[0].Bias.ComparisonDepth);
@@ -950,10 +952,10 @@ namespace Durin
 
 		Shadow.LightId = FLightComponentId(5);
 		const FViewLightingUniform Mismatch = BuildViewLightingUniform(
-			Lights, View, &Shadow);
+			&Light, View, &Shadow);
 		EXPECT_FLOAT_EQ(Mismatch.DirectionalShadow.Control.x, 0.0f);
 		const FViewLightingUniform Disabled = BuildViewLightingUniform(
-			Lights, View, nullptr);
+			&Light, View, nullptr);
 		EXPECT_FLOAT_EQ(Disabled.DirectionalShadow.Control.x, 0.0f);
 	}
 
@@ -964,18 +966,18 @@ namespace Durin
 		View.ViewProjectionMatrix = View.ProjectionMatrix;
 		View.ViewRect.Width = 64;
 		View.ViewRect.Height = 64;
-		FPreparedLightView Lights;
-		FPreparedDirectionalLight Light;
-		Light.Id = FLightComponentId(4);
-		Light.Data.Intensity = 1.0f;
-		Light.Data.Direction = {0.0, 0.0, -1.0};
+
+		const FDirectionalLightSceneProxy Light(FLightComponentId(4),
+			{.Direction = {0.0, 0.0, -1.0}, .Intensity = 1.0f});
 		FPreparedDirectionalShadowView Baseline;
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light.Id, Light.Data, Baseline));
-		Light.Data.ShadowBias = {0.5f, 0.25f, 0.5f};
-		Lights.Directional.push_back(Light);
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light.GetDesc().Id, Light.GetData(), Baseline));
+		auto TunedData = Light.GetData();
+		TunedData.ShadowBias = {0.5f, 0.25f, 0.5f};
+		const FDirectionalLightSceneProxy TunedLight(Light.GetDesc(), TunedData);
+
 		FPreparedDirectionalShadowView Tuned;
-		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, Light.Id, Light.Data, Tuned));
-		const auto Uniform = BuildViewLightingUniform(Lights, View, &Tuned);
+		ASSERT_TRUE(TryPrepareDirectionalShadowView(View, TunedLight.GetDesc().Id, TunedLight.GetData(), Tuned));
+		const auto Uniform = BuildViewLightingUniform(&TunedLight, View, &Tuned);
 		for (uint32 Index = 0; Index < Tuned.CascadeCount; ++Index)
 		{
 			const auto& Bias = Tuned.Cascades[Index].Bias;

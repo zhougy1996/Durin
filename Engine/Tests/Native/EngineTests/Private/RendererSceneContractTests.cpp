@@ -35,7 +35,7 @@
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "Renderers/MeshRendererShared.h"
-#include "Renderers/SceneRenderer.h"
+#include "SceneRendererTestAccess.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/SceneRenderingService.h"
 #include "Renderers/AmbientOcclusionRendering.h"
@@ -1017,12 +1017,12 @@ TEST(FRendererSceneContractTests, CloudInitializationSeparatesShadowAndSpatialNe
 		FVolumetricCloudShadowRenderer ShadowRenderer(Geometry);
 		FSceneView View;
 		View.Settings.VolumetricCloud.Quality = EVolumetricCloudQuality::Reference;
-		std::vector<FPreparedDirectionalLight> DirectionalLights(1);
+		bool bHasMainDirectionalLight = true;
 		FPreparedVolumetricCloud Cloud;
 		FRendererQualificationPolicy Qualification;
 		const auto Initialize = [&](bool bDeferred, FViewResourcePreparation& Demand) {
 			return PrepareVolumetricCloudResources_RenderThread(Commands,
-				{.View = View, .Cloud = &Cloud, .DirectionalLights = DirectionalLights,
+				{.View = View, .Cloud = &Cloud, .bHasMainDirectionalLight = bHasMainDirectionalLight,
 				 .Qualification = Qualification, .OutputExtent = {16, 8}, .bProductionDeferred = bDeferred},
 				Demand, Renderer, ShadowRenderer);
 		};
@@ -1040,7 +1040,7 @@ TEST(FRendererSceneContractTests, CloudInitializationSeparatesShadowAndSpatialNe
 		EXPECT_EQ(Demand.Descriptions, ERenderResourcePreparationState::Ready);
 
 		Cloud.Textures.DetailDensity = Density.GetReference();
-		DirectionalLights.clear();
+		bHasMainDirectionalLight = false;
 		Qualification.PendingFeature = EScenePreparationPending::CloudComposite;
 		const auto SpatialOnly = Initialize(true, Demand);
 		EXPECT_FALSE(SpatialOnly.Shadow);
@@ -1050,7 +1050,7 @@ TEST(FRendererSceneContractTests, CloudInitializationSeparatesShadowAndSpatialNe
 		EXPECT_EQ(SpatialOnly.Spatial->Decision.Route, FVolumetricCloudSpatialRenderer::ERoute::Disabled);
 		EXPECT_EQ(Demand.Descriptions, ERenderResourcePreparationState::Pending);
 
-		DirectionalLights.emplace_back();
+		bHasMainDirectionalLight = true;
 		FViewResourcePreparation ForwardDemand;
 		const auto Forward = Initialize(false, ForwardDemand);
 		EXPECT_FALSE(Forward.Shadow);
@@ -1657,7 +1657,7 @@ TEST(FRendererSceneContractTests, StaticMeshTelemetryFollowsRequestedOutputs)
 			std::vector<FViewRenderTelemetry> Snapshots;
 			GObservedViewTelemetrySnapshots = &Snapshots;
 			SetViewRenderTelemetrySink(bDetailed ? ObserveViewTelemetrySnapshot : nullptr);
-			FSceneTelemetryPublication(Telemetry, bStatistics ? &Statistics : nullptr).Commit(Prepared, Resolved);
+			FSceneTelemetryPublication(Telemetry, bStatistics ? &Statistics : nullptr).Commit(Prepared, Resolved, {}, 1);
 			SetViewRenderTelemetrySink(nullptr);
 			GObservedViewTelemetrySnapshots = nullptr;
 
@@ -1728,8 +1728,8 @@ TEST(FRendererSceneContractTests, TelemetryPublishesOnlyAfterSuccessfulCommit)
 	Durin::FSceneTelemetryPublication Completed(Telemetry, &Statistics);
 	Durin::FSceneRenderPlan Prepared;
 	Durin::FResolvedSceneResources Resolved;
-	Completed.Commit(Prepared, Resolved);
-	Completed.Commit(Prepared, Resolved);
+	Completed.Commit(Prepared, Resolved, {}, 1);
+	Completed.Commit(Prepared, Resolved, {}, 1);
 	Durin::SetViewRenderTelemetrySink(nullptr);
 	GObservedViewTelemetrySnapshots = nullptr;
 	ASSERT_EQ(Snapshots.size(), 1u);
@@ -1776,6 +1776,25 @@ TEST(FRendererSceneContractTests, ViewStatisticsDefaultToAnEmptyBoundedSummary)
 	EXPECT_EQ(Statistics.VolumetricCloud.Route, Durin::EVolumetricCloudExecutionRoute::None);
 }
 
+static auto AddAlternatingLocalLights(Durin::FSortedLightSetSceneInfo& Lights, uint32 Count)
+{
+	using namespace Durin;
+	std::vector<std::unique_ptr<FLightSceneInfo>> Owners;
+	for (uint32 Id = 1; Id <= Count; ++Id)
+	{
+		std::shared_ptr<FLightSceneProxy> Proxy;
+		if (Id % 2)
+			Proxy = std::make_shared<FPointLightSceneProxy>(FLightComponentId(Id), FPointLightSceneData{.Intensity = static_cast<float>(Id)});
+		else
+			Proxy = std::make_shared<FSpotLightSceneProxy>(FLightComponentId(Id), FSpotLightSceneData{.Intensity = static_cast<float>(Id)});
+		auto& Info = Owners.emplace_back(std::make_unique<FLightSceneInfo>(std::move(Proxy)));
+		Lights.SortedLights.emplace_back(Info.get());
+		++(Id % 2 ? Lights.Point : Lights.Spot).Submitted;
+	}
+	Lights.SortLights();
+	return Owners;
+}
+
 TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 {
 	Durin::FSceneRenderTelemetry SceneTelemetry;
@@ -1795,11 +1814,13 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	Telemetry.GBuffer.GBufferSplineMeshSuccessfulDraws = 1;
 	Telemetry.DirectionalShadow.ShadowSuccessfulDraws = 192;
 	Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions = 3;
-	auto& Lights = Prepared.Lighting.Lights;
-	Lights.Directional.resize(1);
-	Lights.Local.resize(6);
-	Lights.Local[1].Kind = Lights.Local[3].Kind = Lights.Local[5].Kind = Durin::ELightSceneProxyKind::Spot;
-	Resolved.Lighting.LocalRecords = Durin::BuildLocalLightRecords(Lights, {}, 5);
+	Durin::FSortedLightSetSceneInfo Lights;
+	const Durin::FLightSceneInfo Sun(std::make_shared<Durin::FDirectionalLightSceneProxy>(Durin::FLightComponentId(1), Durin::FDirectionalLightSceneData{}));
+	Lights.SortedLights.emplace_back(&Sun);
+	Lights.SubmittedDirectional = 1;
+	const auto LocalOwners = AddAlternatingLocalLights(Lights, 6);
+	Resolved.Lighting.NumDirectionalLights = 1;
+	Resolved.Lighting.PackedLocalLights = Durin::BuildLocalLightRecords(Lights, {}, 5);
 	Telemetry.DirectionalShadow.ShadowValidReceiverViews = 1;
 	Telemetry.DirectionalShadow.ShadowCascadeCount = 3;
 	Telemetry.ContactShadow.ContactShadowDispatches = 1;
@@ -1820,7 +1841,7 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	Telemetry.VolumetricCloud.VolumetricCloudRouteReasons[static_cast<size_t>(Durin::FVolumetricCloudSpatialRenderer::ERouteReason::Compute)] = 1;
 
 	Durin::FSceneViewStatistics Statistics;
-	Durin::FSceneTelemetryPublication(SceneTelemetry, &Statistics).Commit(Prepared, Resolved);
+	Durin::FSceneTelemetryPublication(SceneTelemetry, &Statistics).Commit(Prepared, Resolved, Lights, 1);
 	EXPECT_EQ(Statistics.Visibility.SubmittedPrimitives, 13u);
 	EXPECT_EQ(Statistics.Visibility.VisiblePrimitives, 8u);
 	EXPECT_EQ(Statistics.StaticMesh.Primitives, 4u);
@@ -1854,7 +1875,7 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	Telemetry.ContactShadow.ContactShadowDispatches = 0;
 	Telemetry.ContactShadow.ContactShadowDraws = 1;
 	Durin::FSceneViewStatistics FragmentStatistics;
-	Durin::FSceneTelemetryPublication(SceneTelemetry, &FragmentStatistics).Commit(Prepared, Resolved);
+	Durin::FSceneTelemetryPublication(SceneTelemetry, &FragmentStatistics).Commit(Prepared, Resolved, Lights, 1);
 	EXPECT_EQ(FragmentStatistics.Shadow.ContactRoute, Durin::EContactShadowExecutionRoute::Fragment);
 }
 
@@ -2421,6 +2442,17 @@ TEST(FRendererSceneContractTests, LocalLightConsumersFollowViewAndOutput)
 	Check(false, false);
 }
 
+static auto PrepareLightsForContract(Durin::FScene& Scene, const Durin::FSceneView& View) -> Durin::FSortedLightSetSceneInfo
+{
+	using namespace Durin;
+	FSceneViewFamily Family(&Scene, FSceneViewInitOptions{});
+	Family.GetViews().front() = View;
+	FSceneRenderingService Service;
+	auto Output = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("LightContract", 32, 32, EPixelFormat::RGBA16_FLOAT));
+	FSceneRenderer Renderer(Service, Family, *Output);
+	return FSceneRendererTestAccess::GatherLights(Renderer);
+}
+
 TEST(FRendererSceneContractTests, PreparedLightsUseStableIdAndSharedLocalBudget)
 {
 	FRenderingThreadScope RenderingThread;
@@ -2435,6 +2467,12 @@ TEST(FRendererSceneContractTests, PreparedLightsUseStableIdAndSharedLocalBudget)
 			PublishLightForTest<Durin::FDirectionalLightSceneProxy>(
 				Scene, Durin::FLightComponentId(Id), Data
 			);
+		}
+		for (const auto& [Id, Direction] : std::array<std::pair<uint64, Durin::FVector3>, 3>{{
+			{102, {0, 0, 0}}, {103, {1e-6, 0, 0}}, {104, {std::numeric_limits<double>::quiet_NaN(), 0, 0}}}})
+		{
+			PublishLightForTest<Durin::FDirectionalLightSceneProxy>(Scene, Durin::FLightComponentId(Id),
+				Durin::FDirectionalLightSceneData{.Direction = Direction, .Intensity = 10, .ForwardShadingPriority = 9});
 		}
 		for (uint64 Index = 0; Index < 6; ++Index)
 		{
@@ -2459,54 +2497,48 @@ TEST(FRendererSceneContractTests, PreparedLightsUseStableIdAndSharedLocalBudget)
 			}
 		}
 		Durin::FlushRenderingCommands();
-		auto Observed = std::make_shared<Durin::FPreparedLightView>();
+		auto Observed = std::make_shared<Durin::FSortedLightSetSceneInfo>();
 		Durin::FSceneView View;
 		View.Settings.Mode.RenderMode = Durin::ERenderMode::Lit;
 		View.Settings.Mode.VisibilityMode = Durin::EViewVisibilityMode::FrustumCullingDisabled;
 		Durin::EnqueueRenderCommand("PrepareLights",
 			[&Scene, View, Observed](Durin::FRHICommandListImmediate&) {
-				*Observed = Durin::GatherAndSortLights_RenderThread(
-					Scene, Durin::BuildSceneViewRequirements(View, {}, {})
-				);
+				*Observed = PrepareLightsForContract(Scene, View);
 			}
 		);
 		Durin::FlushRenderingCommands();
-		ASSERT_EQ(Observed->Directional.size(), 1u);
-		EXPECT_EQ(Observed->Directional.front().Id.Value, 100u);
-		ASSERT_EQ(Observed->Local.size(), 6u);
+		ASSERT_EQ(Observed->GetDirectionalLights().size(), 2u);
+		ASSERT_NE(Observed->FindMainDirectionalLight(1), nullptr);
+		EXPECT_EQ(Observed->FindMainDirectionalLight(1)->GetDesc().Id.Value, 100u);
+		ASSERT_EQ(Observed->GetLocalLights().size(), 6u);
 		EXPECT_EQ(Observed->Point.Visible(), 3u);
 		EXPECT_EQ(Observed->Spot.Visible(), 3u);
-		const auto Records = Durin::BuildLocalLightRecords(*Observed, View, 4);
+		const auto Records = Durin::BuildLocalLightRecords(*Observed, View, 4).Records;
+		const std::array ExpectedIds{2u, 4u, 6u, 1u, 3u, 5u};
 		ASSERT_EQ(Records.size(), 4u);
 		for (size_t Index = 0; Index < Records.size(); ++Index)
-			EXPECT_EQ(Records[Index].ColorIntensity.w, static_cast<float>(Index + 1));
-		for (size_t Index = 0; Index < Observed->Local.size(); ++Index)
-			EXPECT_EQ(Observed->Local[Index].Id.Value, Index + 1);
-		EXPECT_EQ(Observed->SubmittedDirectional - Observed->RejectedDirectional - Observed->Directional.size(), 1u);
+			EXPECT_EQ(Records[Index].ColorIntensity.w, static_cast<float>(ExpectedIds[Index]));
+		for (size_t Index = 0; Index < Observed->GetLocalLights().size(); ++Index)
+			EXPECT_EQ(Observed->GetLocalLights()[Index].LightSceneInfo->GetId().Value, ExpectedIds[Index]);
+		EXPECT_EQ(Observed->RejectedDirectional, 3u);
+		EXPECT_EQ(Observed->SubmittedDirectional, 5u);
 	}
 }
 
 TEST(FRendererSceneContractTests, LocalLightAdmissionPacksOnlyTheRequestedPrefix)
 {
 	using namespace Durin;
-	FPreparedLightView Lights;
-	for (uint32 Id = 1; Id <= 33; ++Id)
-	{
-		FPreparedLocalLight Light;
-		Light.Id = FLightComponentId(Id);
-		Light.Kind = Id % 2 ? ELightSceneProxyKind::Point : ELightSceneProxyKind::Spot;
-		Light.Intensity = static_cast<float>(Id);
-		Lights.Local.push_back(Light);
-	}
+	FSortedLightSetSceneInfo Lights;
+	const auto LocalOwners = AddAlternatingLocalLights(Lights, 33);
 	FSceneView View;
 	for (uint32 Budget : {32u, 4u, 0u, 5u, 8u, 33u, 64u})
 	{
-		const auto Records = BuildLocalLightRecords(Lights, View, Budget);
+		const auto Packed = BuildLocalLightRecords(Lights, View, Budget);
 		const auto Count = std::min(Budget, 33u);
-		ASSERT_EQ(Records.size(), Count);
+		ASSERT_EQ(Packed.Records.size(), Count);
+		EXPECT_EQ(Packed.NumPointLights, std::min(17u, Count));
 		for (uint32 Index = 0; Index < Count; ++Index)
-			EXPECT_EQ(Records[Index].ColorIntensity.w, static_cast<float>(Lights.Local[Index].Id.Value));
-
+			EXPECT_EQ(Packed.Records[Index].ColorIntensity.w, static_cast<float>(Lights.GetLocalLights()[Index].LightSceneInfo->GetId().Value));
 	}
 }
 
@@ -2528,7 +2560,7 @@ TEST(FRendererSceneContractTests, PreparedLightsCullOnlyOutsideLocalInfluenceBou
 	AddPoint(2, {3.0, 20.0, 0.0});
 	AddPoint(3, {3.0, 7.0, 0.0}); // Center outside the side plane, influence overlaps.
 	Durin::FlushRenderingCommands();
-	auto Observed = std::make_shared<Durin::FPreparedLightView>();
+	auto Observed = std::make_shared<Durin::FSortedLightSetSceneInfo>();
 	Durin::FSceneView View;
 	View.Settings.Mode.RenderMode = Durin::ERenderMode::Lit;
 	View.ProjectionMatrix = MakePerspectiveProjection();
@@ -2540,12 +2572,11 @@ TEST(FRendererSceneContractTests, PreparedLightsCullOnlyOutsideLocalInfluenceBou
 			: Durin::EViewVisibilityMode::FrustumCullingDisabled;
 		Durin::EnqueueRenderCommand("CullLights",
 			[&Scene, View, Observed](Durin::FRHICommandListImmediate&) {
-				*Observed = Durin::GatherAndSortLights_RenderThread(
-					Scene, Durin::BuildSceneViewRequirements(View, {}, {}));
+				*Observed = PrepareLightsForContract(Scene, View);
 			});
 		Durin::FlushRenderingCommands();
 		std::vector<uint64> Ids;
-		for (const auto& Light : Observed->Local) Ids.push_back(Light.Id.Value);
+		for (const auto& Entry : Observed->GetLocalLights()) Ids.push_back(Entry.LightSceneInfo->GetId().Value);
 		return Ids;
 	};
 	EXPECT_EQ(Gather(0, true), (std::vector<uint64>{1, 3}));
@@ -3496,14 +3527,7 @@ TEST(FRendererSceneContractTests, ResolvesRegisteredMeshFactoriesWithoutFamilyDi
 
 namespace Durin
 {
-	struct FSceneRendererTestAccess
-	{
-		static auto FirstView(FSceneRenderer& Renderer) -> FViewInfo&
-		{ return Renderer.Views.front(); }
 
-		static auto GetFamilyPipelineState(const FSceneRenderer& Renderer) -> const FFamilyPipelineState&
-		{ return Renderer.FamilyPipelineState; }
-	};
 
 	TEST(FRendererSceneContractTests, FamilyPipelineStateCapturesOutputLayoutAndGraphPolicy)
 	{

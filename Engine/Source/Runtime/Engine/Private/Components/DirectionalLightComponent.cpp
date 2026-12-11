@@ -16,11 +16,12 @@ namespace Durin
 	auto DDirectionalLightComponent::GetSceneData() const -> FDirectionalLightSceneData
 	{
 		FDirectionalLightSceneData Result;
-		Result.Direction = Math::Normalize(Math::RotateVector(GetWorldRotation(), FVectorConstants::Forward));
+		Result.Direction = Math::RotateVector(GetWorldRotation(), FVectorConstants::Forward);
 		Result.Color = NormalizeLightColor(Color);
 		Result.Intensity = NormalizeLightIntensity(Intensity);
 		Result.AmbientIntensity = FMath::Max(0.0f, AmbientIntensity);
 		Result.RimLightIntensity = FMath::Max(0.0f, RimLightIntensity);
+		Result.ForwardShadingPriority = ForwardShadingPriority;
 		Result.bCastShadows = bCastShadows;
 		Result.ShadowBias = {
 			NormalizeShadowBias(ShadowDepthBias, 1.0f),
@@ -33,6 +34,16 @@ namespace Durin
 	{
 		Intensity = NormalizeLightIntensity(InIntensity);
 		MarkRenderStateDirty();
+	}
+
+	auto DDirectionalLightComponent::SetForwardShadingPriority(int32 InPriority) -> void
+	{
+		InPriority = FMath::Max(0, InPriority);
+		if (ForwardShadingPriority != InPriority)
+		{
+			ForwardShadingPriority = InPriority;
+			MarkRenderStateDirty();
+		}
 	}
 
 	auto DDirectionalLightComponent::SetAmbientIntensity(float InIntensity) -> void

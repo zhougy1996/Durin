@@ -34,6 +34,7 @@ namespace Durin
 		ENGINE_API auto OnRegister() -> void override;
 		ENGINE_API auto OnUnregister() -> void override;
 		ENGINE_API auto OnOwnerVisibilityChanged() -> void override;
+		ENGINE_API auto SetViewLightingChannelMask(uint8 InMask) -> void;
 		auto GetLightComponentId() const -> FLightComponentId { return LightComponentId; }
 
 	protected:
@@ -49,6 +50,9 @@ namespace Durin
 
 	private:
 		ENGINE_API auto EnsureLightComponentId() -> FLightComponentId;
+
+		DPROPERTY(Category = "Light", Edit)
+		uint8 ViewLightingChannelMask = 1;
 
 		FLightComponentId LightComponentId;
 		// Non-owning token used only to retire the exact published proxy.

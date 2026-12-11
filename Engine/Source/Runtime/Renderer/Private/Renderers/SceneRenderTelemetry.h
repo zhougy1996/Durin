@@ -7,6 +7,7 @@
 namespace Durin
 {
 	struct FSceneRenderPlan;
+	struct FSortedLightSetSceneInfo;
 	struct FResolvedSceneResources;
 
 	// Owns the command-local diagnostic accumulator. Feature preparation and
@@ -27,7 +28,7 @@ namespace Durin
 		{
 		}
 
-		auto Commit(const FSceneRenderPlan& Prepared, const FResolvedSceneResources& Resolved) -> void;
+		auto Commit(const FSceneRenderPlan& Prepared, const FResolvedSceneResources& Resolved, const FSortedLightSetSceneInfo& FamilyLights, uint8 ViewLightingChannelMask) -> void;
 
 	private:
 		FSceneRenderTelemetry& Telemetry;

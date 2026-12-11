@@ -111,7 +111,7 @@ namespace Durin
 		requiref(Light->GetRenderScene() == this, "AddLight requires the component to target this scene.");
 		requiref(Light->SceneProxy == nullptr, "AddLight cannot publish a component twice.");
 		if (const AActor* Owner = Light->GetOwner(); Owner && Owner->IsHidden()) return;
-		auto Proxy = Light->CreateSceneProxy(FLightSceneProxyDesc{Light->EnsureLightComponentId()});
+		auto Proxy = Light->CreateSceneProxy(FLightSceneProxyDesc{Light->EnsureLightComponentId(), Light->ViewLightingChannelMask});
 		if (Proxy == nullptr) return;
 		FLightSceneProxy* Token = Proxy.get();
 		const bool bAccepted = TryAddLightProxy(std::move(Proxy));

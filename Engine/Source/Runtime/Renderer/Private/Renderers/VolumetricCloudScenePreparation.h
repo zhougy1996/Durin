@@ -11,10 +11,10 @@ namespace Durin
 	// Translates Engine-owned authored intent into the frozen P1 value contract.
 	RENDERER_API auto BuildVolumetricCloudParameters(
 		const FVolumetricCloudSceneData& Cloud,
-		const FPreparedLightView& Lights
+		const FDirectionalLightSceneProxy* MainDirectionalLight
 	)
 		-> FVolumetricCloudSpatialRenderer::FParameters;
 	RENDERER_API auto CalculateVolumetricCloudLightingKey(
-		const FPreparedLightView& Lights
+		const FDirectionalLightSceneProxy* MainDirectionalLight
 	) -> uint64;
 } // namespace Durin

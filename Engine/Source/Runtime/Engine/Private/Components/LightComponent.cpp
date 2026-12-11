@@ -17,6 +17,15 @@ namespace Durin
 	{
 	}
 
+	auto DLightComponent::SetViewLightingChannelMask(uint8 InMask) -> void
+	{
+		if (ViewLightingChannelMask != InMask)
+		{
+			ViewLightingChannelMask = InMask;
+			MarkRenderStateDirty();
+		}
+	}
+
 	auto DLightComponent::OnRegister() -> void
 	{
 		Super::OnRegister();

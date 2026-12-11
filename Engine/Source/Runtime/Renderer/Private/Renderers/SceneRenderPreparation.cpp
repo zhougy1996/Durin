@@ -33,7 +33,7 @@ namespace Durin
 		const FRendererQualificationPolicy& Qualification) -> FSceneViewRequirements
 	{
 		FSceneViewRequirements Result;
-		Result.LocalLightRecordBudget = Qualification.LocalLightRecordBudget.value_or(DefaultLocalLightRecordBudget);
+		Result.LocalLightRecordBudget = Qualification.LocalLightRecordBudget.value_or(View.Settings.LocalLightRecordBudget);
 		Result.MainViewCulling = ResolveMainViewCullingPolicy(View);
 		const bool bLit = View.Settings.Mode.RenderMode == ERenderMode::Lit;
 		Result.bIsolatedDeferred = Options.DeferredDirectionalDebugMode != EDeferredDirectionalDebugMode::Disabled
@@ -74,7 +74,6 @@ namespace Durin
 		if (!std::isfinite(ViewInfo.MaterialTimeSeconds)
 			|| ViewInfo.MaterialTimeSeconds < 0.0)
 			ViewInfo.MaterialTimeSeconds = FTime::Seconds() - GStartTime;
-		ViewInfo.Logical.Requirements = BuildSceneViewRequirements(ViewInfo, Options, ViewInfo.Logical.Qualification);
 		FStaticMeshPreparationCache MeshPreparationCache;
 		MeshPreparationCache.bAllowInstanceRanges = FamilyPipelineState.UsesDeferredSceneColor()
 			&& Options.bEnableGPUCulling && Options.bEnableDynamicInstancing
@@ -162,23 +161,17 @@ namespace Durin
 			ReceiverWork.emplace(BeginStaticMeshView_RenderThread(CommandList, Visibility.SceneInfos, ViewInfo,
 				ViewInfo.Settings.Mode.RasterMode, ERenderPreparationMode::Full, &MeshPreparationCache));
 			Visibility.SceneInfos.clear();
-			const bool MeasureLights = ViewInfo.Logical.Qualification.bMeasureLocalLights;
-			const auto GatherStart = MeasureLights ? FTime::Nanoseconds() : 0;
-			PreparedView.Lighting.Lights = GatherAndSortLights_RenderThread(
-				*Scene, ViewInfo.Logical.Requirements
-			);
-			if (MeasureLights) Telemetry.View.Lighting.GatherNanoseconds = FTime::Nanoseconds() - GatherStart;
-			if (ViewInfo.Logical.Requirements.bDirectionalShadow && !PreparedView.Lighting.Lights.Directional.empty())
+			if (ViewInfo.Logical.Requirements.bDirectionalShadow && ViewInfo.Logical.MainDirectionalLight)
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareDirectionalShadows");
 				++Telemetry.View.DirectionalShadow.ShadowSelectedLights;
-				const FPreparedDirectionalLight& Selected =
-					PreparedView.Lighting.Lights.Directional.front();
+				const auto& Selected =
+					*ViewInfo.Logical.MainDirectionalLight;
 				const auto ShadowPreparationStart =
 					std::chrono::steady_clock::now();
 				PreparedView.DirectionalShadow.emplace();
 				if (TryPrepareDirectionalShadowView(
-						ViewInfo, Selected.Id, Selected.Data,
+						ViewInfo, Selected.GetDesc().Id, Selected.GetData(),
 						PreparedView.DirectionalShadow->View
 					))
 				{
@@ -289,7 +282,7 @@ namespace Durin
 						)
 												.count());
 				}
-				else if (Selected.Data.bCastShadows)
+				else if (Selected.GetData().bCastShadows)
 				{
 					++Telemetry.View.DirectionalShadow.ShadowInvalidReceiverViews;
 					Telemetry.View.DirectionalShadow.ShadowLogicalPreparationNanoseconds =
@@ -315,10 +308,10 @@ namespace Durin
 				PreparedView.VolumetricCloud.emplace();
 				PreparedView.VolumetricCloud->HistoryKey = Cloud.Desc.HistoryKey;
 				PreparedView.VolumetricCloud->HistoryKey ^=
-					CalculateVolumetricCloudLightingKey(PreparedView.Lighting.Lights);
+					CalculateVolumetricCloudLightingKey(ViewInfo.Logical.MainDirectionalLight);
 				PreparedView.VolumetricCloud->Parameters =
 					BuildVolumetricCloudParameters(
-						Cloud.Desc.Data, PreparedView.Lighting.Lights);
+						Cloud.Desc.Data, ViewInfo.Logical.MainDirectionalLight);
 				auto ResolveDimension = [](const FRHITextureReferenceRef& Reference,
 										   ETextureDimension Dimension) -> FRHITexture* {
 					FRHITexture* Texture = Reference != nullptr ? Reference->GetReferencedTexture_RenderThread() : nullptr;
@@ -449,9 +442,15 @@ namespace Durin
 			Capabilities->MaxStorageBufferRange / sizeof(FForwardLocalLightUniform)));
 		const bool MeasureLights = ViewInfo.Logical.Qualification.bMeasureLocalLights;
 		const auto PackStart = MeasureLights ? FTime::Nanoseconds() : 0;
-		Resources.LocalRecords = BuildLocalLightRecords(PreparedView.Lighting.Lights, View, Budget);
+		const auto& Requirements = ViewInfo.Logical.Requirements;
+		if (Requirements.bForwardLocalLights || Requirements.bDeferredLocalLights)
+		{
+			const auto& Frustum = Requirements.MainViewCulling.Frustum;
+			Resources.PackedLocalLights = BuildLocalLightRecords(SortedLights, View, Budget,
+				Views.size() > 1 && Frustum ? &*Frustum : nullptr);
+		}
 		if (MeasureLights) Telemetry.View.Lighting.PackNanoseconds = FTime::Nanoseconds() - PackStart;
-		const uint32 Count = static_cast<uint32>(Resources.LocalRecords.size());
+		const uint32 Count = static_cast<uint32>(Resources.PackedLocalLights.Records.size());
 		const uint32 Bytes = Count * sizeof(FForwardLocalLightUniform);
 		if (Count)
 		{
@@ -476,11 +475,12 @@ namespace Durin
 		}
 		if (!Resources.LocalBuffer) return ERenderViewResult::RendererResourcesUnavailable;
 		FViewLightingUniform Lighting = BuildViewLightingUniform(
-			PreparedView.Lighting.Lights, View,
+			ViewInfo.Logical.MainDirectionalLight, View,
 			bShadowEnabled && DirectionalShadowTexture != nullptr
 				&& DirectionalShadowSampler != nullptr
 				? &PreparedView.DirectionalShadow->View : nullptr);
 		Lighting.Counts[1] = Count;
+		Resources.NumDirectionalLights = Lighting.Counts[0];
         if (Scene)
             if (const auto Light = Scene->GetSkyLight_RenderThread())
             {

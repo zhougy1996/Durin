@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
+#include "Math/Operations.h"
 #include "Rendering/LightComponentId.h"
 
 namespace Durin
@@ -13,6 +14,7 @@ namespace Durin
 	struct FLightSceneProxyDesc
 	{
 		FLightComponentId Id = InvalidLightComponentId;
+		uint8 ViewLightingChannelMask = 1;
 
 		auto IsValid() const -> bool { return Id != InvalidLightComponentId; }
 	};
@@ -35,6 +37,7 @@ namespace Durin
 		float RimLightIntensity = 0.0f;
 		bool bCastShadows = true;
 		FDirectionalLightShadowBiasSettings ShadowBias;
+		int32 ForwardShadingPriority = 0;
 	};
 
 	// Captures renderer-facing point-light state in world space.
@@ -72,6 +75,7 @@ namespace Durin
 		explicit FLightSceneProxy(FLightSceneProxyDesc InDesc)
 			: Desc(std::move(InDesc)) {}
 		ENGINE_API virtual ~FLightSceneProxy() = default;
+		auto GetViewLightingChannelMask() const -> uint8 { return Desc.ViewLightingChannelMask; }
 		auto GetDesc() const -> const FLightSceneProxyDesc& { return Desc; }
 		virtual auto GetKind() const -> ELightSceneProxyKind = 0;
 
@@ -98,7 +102,10 @@ namespace Durin
 	public:
 		FDirectionalLightSceneProxy(FLightSceneProxyDesc InDesc,
 			FDirectionalLightSceneData InData)
-			: FLightSceneProxy(std::move(InDesc)), Data(std::move(InData)) {}
+			: FLightSceneProxy(std::move(InDesc)), Data(std::move(InData))
+		{
+			Data.Direction = Math::NormalizeOr(Data.Direction, FVector3(0), 1.0e-8);
+		}
 		FDirectionalLightSceneProxy(FLightComponentId Id,
 			FDirectionalLightSceneData InData)
 			: FDirectionalLightSceneProxy(
@@ -139,7 +146,10 @@ namespace Durin
 	public:
 		FSpotLightSceneProxy(FLightSceneProxyDesc InDesc,
 			FSpotLightSceneData InData)
-			: FLightSceneProxy(std::move(InDesc)), Data(std::move(InData)) {}
+			: FLightSceneProxy(std::move(InDesc)), Data(std::move(InData))
+		{
+			Data.Direction = Math::NormalizeOr(Data.Direction, FVector3(0), 1.0e-8);
+		}
 		FSpotLightSceneProxy(FLightComponentId Id, FSpotLightSceneData InData)
 			: FSpotLightSceneProxy(
 				FLightSceneProxyDesc{Id}, std::move(InData)) {}

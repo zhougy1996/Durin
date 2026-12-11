@@ -109,7 +109,7 @@ contact factor to one and disables contact debug output.
 BRDF calls, point/spot inverse-square and range/cone attenuation, split-sum
 environment evaluation, and final direct + environment + emissive composition.
 The evaluator consumes the four selected local records in their unchanged
-ascending-ID order; point and spot share that fixed budget, while rejected and
+point-then-spot order with ascending ID within each type; point and spot share that fixed budget, while rejected and
 overflow records never enter the payload. `Lighting/DirectionalShadow.slang`
 remains the sole
 shadow receiver implementation for forward and deferred. The GBuffer changes

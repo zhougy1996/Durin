@@ -18,6 +18,7 @@ namespace Durin
 	public:
 		ENGINE_API auto GetSceneData() const -> FDirectionalLightSceneData;
 		ENGINE_API auto SetIntensity(float InIntensity) -> void;
+		ENGINE_API auto SetForwardShadingPriority(int32 InPriority) -> void;
 		ENGINE_API auto SetAmbientIntensity(float InIntensity) -> void;
 		ENGINE_API auto SetRimLightIntensity(float InIntensity) -> void;
 		ENGINE_API auto SetCastShadows(bool bInCastShadows) -> void;
@@ -34,6 +35,9 @@ namespace Durin
 
 		DPROPERTY(Category = "Light", Edit)
 		float Intensity = 1.0f;
+
+		DPROPERTY(Category = "Light", Edit, ClampMin = "0")
+		int32 ForwardShadingPriority = 0;
 
 		DPROPERTY(Category = "Light", Edit)
 		float AmbientIntensity = 0.08f;

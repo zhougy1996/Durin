@@ -15,7 +15,6 @@ namespace Durin
 	class FSceneViewState;
 	struct FGBufferGraphOutput;
 	struct FViewResourcePreparation;
-	struct FPreparedLighting;
 	struct FPreparedVolumetricCloud;
 	struct FRendererQualificationPolicy;
 	struct FResolvedVolumetricCloud;
@@ -42,7 +41,7 @@ namespace Durin
 	{
 		const FSceneView& View;
 		const FPreparedVolumetricCloud* Cloud = nullptr;
-		std::span<const FPreparedDirectionalLight> DirectionalLights;
+		bool bHasMainDirectionalLight = false;
 		const FResolvedVolumetricCloud* Resolved = nullptr;
 		const FRendererQualificationPolicy& Qualification;
 		FSceneTextureExtent OutputExtent;
@@ -57,7 +56,6 @@ namespace Durin
 	{
 		const FSceneView& View;
 		const FPreparedVolumetricCloud* Cloud = nullptr;
-		const FPreparedLighting& Lighting;
 	};
 
 	template<typename Owner, typename Member>

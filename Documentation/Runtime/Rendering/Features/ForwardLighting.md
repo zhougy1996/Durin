@@ -70,20 +70,32 @@ Final output, or a qualification of composed lighting, needs the list. An AO
 diagnostic replaces that isolated output. GBuffer material capture and shadow
 depth alone request no local lights.
 
-`GatherAndSortLights_RenderThread` visits the scene's point and spot lists
-once per submission if either consumer requests them. It applies the fitted
-main-view frustum to influence bounds. A disabled or unusable frustum keeps
-otherwise valid candidates. Both passes consume the same selection. An empty
+`FSceneRenderer::GatherAndSortLights` visits the scene's point and spot lists
+once per family submission if any view needs local lights. The shared
+`FSortedLightSetSceneInfo` includes each valid local light visible to at least
+one consuming view. Each view checks the common proxy's view lighting channel
+mask and its fitted frustum before spending its record budget. With frustum
+culling disabled, the channel mask still applies.
+Both passes consume the same per-view selection. An empty
 selection sets the uniform's local count to zero. Directional light selection
 also serves shadow and cloud consumers and has its own lifetime.
 
-`FPreparedLightView` is command-local copied state. Directional candidates and
-the combined point/spot candidate list are each ordered by ascending
-`FLightComponentId`. Gather retains one directional light and every visible local. The renderer snapshots a local record budget per submission. Resource resolution packs the ordered prefix across both families up to that budget and the backend storage range. Ordinary views use four. Qualification can select another budget (including zero) independently for each view. Sequential
-views prepare independently and do not retain `FLightSceneInfo` pointers.
+The family gathers eligible directional proxies once. Each view takes the highest-ranked
+light whose view lighting channel mask intersects its own (both default to bit zero).
+Directional candidates are ranked by descending `ForwardShadingPriority`
+(default zero). Equal priorities favor the largest squared length of linear RGB
+multiplied by intensity, then the lowest `FLightComponentId` for an exact tie.
+The family keeps one `FSortedLightSceneInfo` array. The local record range contains
+point lights followed by spot lights, with ascending component ID within each type.
+The remaining entries are directionals. Each view compares matching directionals
+when choosing its main light. Resource resolution
+filters the family set and writes GPU records in the same pass, up to each view's `Settings.LocalLightRecordBudget`
+and the backend storage range. The default budget is four, and zero admits no
+local records. A qualification budget overrides the view setting. The family borrows
+scene-owned local light infos during preparation and reads proxy data directly into GPU records.
 
-`PerViewStatistics.Lights` counts the prepared directional selection and the
-point and spot entries in the prefix actually packed for the GPU. A detailed
+`PerViewStatistics.Lights` reads the directional count written to the view uniform
+and the point and spot counts from the packed local records. A detailed
 subscriber also receives submitted, rejected, frustum-culled, visible, and
 overflow counts as applicable to each light family. Gather checks that accepted
 candidates reconcile with the visited scene lists. For a successfully submitted

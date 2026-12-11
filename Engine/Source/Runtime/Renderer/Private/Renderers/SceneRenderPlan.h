@@ -31,18 +31,13 @@ namespace Durin
 		std::shared_ptr<const FPreparedSkyMaterial> Draw;
 	};
 
-	// Owns selected lights without per-submission GPU allocation state.
-	struct FPreparedLighting
-	{
-		FPreparedLightView Lights;
-	};
-
 	// Owns the command-local packed lighting upload resolved for execution.
 	struct FResolvedLighting
 	{
 		FRHIUniformBufferRange UniformBuffer;
 		FBufferRHIRef LocalBuffer;
-		std::vector<FForwardLocalLightUniform> LocalRecords;
+		FPackedLocalLights PackedLocalLights;
+		uint32 NumDirectionalLights = 0;
 		FRDGBufferSRVRef LocalLights = nullptr;
 
 		auto GetLocalRange() const -> FRHIStorageBufferRange
@@ -106,7 +101,6 @@ namespace Durin
 	{
 		FSceneRenderPreparationConfig PreparationConfig;
 		std::optional<FPreparedEnvironment> Environment;
-		FPreparedLighting Lighting;
 		FPreparedReceiverGeometry Receiver;
 		std::shared_ptr<FOcclusionFeedback> OcclusionFeedback;
 		std::optional<FPreparedDirectionalShadow> DirectionalShadow;

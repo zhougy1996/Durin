@@ -16,6 +16,7 @@
 #include "Asset/AssetCompilingManager.h"
 #include "Actors/VolumetricCloudActor.h"
 #include "Actors/DirectionalLightActor.h"
+#include "Components/DirectionalLightComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "CoreGlobals.h"
 #include "DObject/ObjectLifecycle.h"
@@ -287,7 +288,8 @@ namespace Durin
 			NewObject<DLevel>(World, "VolumetricCloudSceneLevel")
 		));
 		Engine.SetWorld(World);
-		ASSERT_NE(World->SpawnActor<ADirectionalLightActor>("SceneSun"), nullptr);
+		auto* Sun = World->SpawnActor<ADirectionalLightActor>("SceneSun");
+		ASSERT_NE(Sun, nullptr);
 		auto* Actor = World->SpawnActor<AVolumetricCloudActor>("SceneCloud");
 		DVolumetricCloudComponent* Component =
 			Actor->GetVolumetricCloudComponent();
@@ -1049,11 +1051,6 @@ namespace Durin
 							FPointLightSceneData{.Position = {135, -35.0 + Index, 2510}, .Intensity = 1100, .Range = 200}));
 					ASSERT_TRUE(Lights.back());
 				}
-				ExtraPolicy.ObserveAdmittedDraws = [Count](const FSceneRenderPlan& Plan) {
-					ASSERT_EQ(Plan.Lighting.Lights.Local.size(), Count);
-					for (uint32 Index = 0; Index < Count; ++Index)
-						EXPECT_EQ(Plan.Lighting.Lights.Local[Index].Id.Value, 23000u + Index);
-				};
 				const auto RenderStatistics = std::bind_front(RenderSubmission, &ViewStatistics, false, nullptr);
 				auto Save = [&](const char* Route, const auto& Pixels) {
 					ASSERT_EQ(Pixels->size(), 96u * 64u * (std::string_view(Route) == "local" ? 8u : 4u));
@@ -1073,7 +1070,6 @@ namespace Durin
 				Save("forward", RenderStatistics(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
 					ERenderMode::Lit, ESceneRasterFailure::None, 96, 64, ERasterMode::Wireframe));
 			}
-			ExtraPolicy.ObserveAdmittedDraws = {};
 			for (auto* Light : Lights) FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Light);
 			FlushRenderingCommands();
 		}
@@ -1172,6 +1168,47 @@ namespace Durin
 		}
 		ExtraPolicy.LocalLightRecordBudget.reset();
 		SetReceiver(LitMaterial);
+		if (!bPresentation)
+		{
+			auto* Primary = Sun->GetLightComponent();
+			const auto PrimaryData = Primary->GetSceneData();
+			FDirectionalLightSceneData RivalData = PrimaryData;
+			RivalData.Direction = {-1, 0, 0};
+			RivalData.Color = {3, 0.1f, 0.1f};
+			RivalData.Intensity = 0.9f;
+			const FLightComponentId RivalId(90001);
+			auto* Rival = PublishLightForTest<FDirectionalLightSceneProxy>(*Scene, RivalId, RivalData);
+			ASSERT_NE(Rival, nullptr);
+			const auto CheckWinner = [&](FLightComponentId Id, const FDirectionalLightSceneData& Data) {
+				bool bObserved = false;
+				ExtraPolicy.ObserveAdmittedDraws = [&](const FSceneRenderPlan& Plan) {
+					ASSERT_TRUE(Plan.DirectionalShadow);
+					EXPECT_TRUE(Plan.DirectionalShadow->View.bEnabled);
+					EXPECT_EQ(Plan.DirectionalShadow->View.LightId, Id);
+					ASSERT_TRUE(Plan.VolumetricCloud);
+					EXPECT_EQ(Plan.VolumetricCloud->Parameters.LightColor, Data.Color * Data.Intensity);
+					EXPECT_EQ(Plan.VolumetricCloud->Parameters.LightDirection, -FVector3f(Data.Direction));
+					bObserved = true;
+				};
+				Component->SetEnabled(true);
+				RenderOffscreen(false, false);
+				ExtraPolicy.ObserveAdmittedDraws = {};
+				EXPECT_TRUE(bObserved);
+				Component->SetEnabled(false);
+				return RenderOffscreen(false, false);
+			};
+			const auto BrighterSurface = CheckWinner(RivalId, RivalData);
+			Primary->SetForwardShadingPriority(1);
+			const auto PrioritySurface = CheckWinner(Primary->GetLightComponentId(), PrimaryData);
+			Primary->SetIntensity(0);
+			EXPECT_EQ(*BrighterSurface, *RenderOffscreen(false, false));
+			EXPECT_NE(*BrighterSurface, *PrioritySurface);
+			ASSERT_TRUE(FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Rival));
+			Primary->SetIntensity(PrimaryData.Intensity);
+			Primary->SetForwardShadingPriority(0);
+			EXPECT_EQ(*PrioritySurface, *RenderOffscreen(false, false));
+		}
+
 		// The lit and emissive quads overlap. Keep the emissive receiver in front
 		// so the GBuffer at their seam is independent of material draw order.
 		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(10002),

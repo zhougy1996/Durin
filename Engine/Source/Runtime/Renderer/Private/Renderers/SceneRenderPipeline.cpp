@@ -16,6 +16,7 @@
 #include "RDG/RDG.h"
 #include "RenderingThread.h"
 #include "CoreGlobals.h"
+#include "Misc/Time.h"
 #include "Scene.h"
 #include "SceneInfo.h"
 #include "SceneView.h"
@@ -65,7 +66,6 @@ namespace Durin
 		ViewInfo.Observation.MeshDrawCommandStats = RendererPrivate::FMeshDrawCommandStatsManager({
 			.bDrawStats = OutStatistics || bObserveViewTelemetry || bCapturePrimary,
 			.bGPUVisibility = bCapturePrimary});
-		ViewInfo.Logical.Qualification = GetRendererQualificationPolicy();
 		Telemetry.View.VolumetricCloud.VolumetricCloudQuality =
 			CanonicalizeVolumetricCloudQuality(ViewInfo.Settings.VolumetricCloud.Quality);
 		Telemetry.View.VolumetricCloud.VolumetricCloudDebugMode =
@@ -192,7 +192,7 @@ namespace Durin
 			}
 		}
 		FSceneTelemetryPublication(Telemetry, OutStatistics).Commit(
-			*ViewInfo.Logical.PreparedView, ViewInfo.Resolved.Scene);
+			*ViewInfo.Logical.PreparedView, ViewInfo.Resolved.Scene, SortedLights, ViewInfo.ViewLightingChannelMask);
 		if (OutStatistics && !Scope.empty())
 		{
 			const auto Passes = Graph.GetPasses();
@@ -200,6 +200,23 @@ namespace Durin
 				if (Passes[Index].Name.starts_with(Scope))
 					OutStatistics->Summary.DrawCalls += Graph.GetRecordedDrawCount(Index);
 		}
+	}
+
+	void FSceneRenderer::PrepareFamilyLights()
+	{
+		const auto Qualification = GetRendererQualificationPolicy();
+		for (auto& View : Views)
+		{
+			View.Logical.Qualification = Qualification;
+			View.Logical.Requirements = BuildSceneViewRequirements(View, Family.Options, Qualification);
+		}
+		if (!Scene) return;
+		const auto Start = Qualification.bMeasureLocalLights ? FTime::Nanoseconds() : 0;
+		GatherAndSortLights(SortedLights);
+		for (auto& View : Views)
+			View.Logical.MainDirectionalLight = SortedLights.FindMainDirectionalLight(View.ViewLightingChannelMask);
+		if (Qualification.bMeasureLocalLights)
+			Views.front().Observation.Telemetry.View.Lighting.GatherNanoseconds = FTime::Nanoseconds() - Start;
 	}
 
 	auto FSceneRenderer::InitFamilyLayout() -> ERenderViewResult
@@ -233,6 +250,7 @@ namespace Durin
 		auto Collected = InitFamilyLayout();
 		if (Collected != ERenderViewResult::Success) return Collected;
 
+		PrepareFamilyLights();
 		size_t Count = 0;
 		for (auto& View : Views)
 		{
@@ -269,6 +287,7 @@ namespace Durin
 			for (const auto& View : Views) Handles.push_back({View, {}});
 			Family.GetViewPreparations(Handles);
 		}
+		PrepareFamilyLights();
 		std::vector<FViewSubmission> Preparations(Views.size());
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
@@ -489,7 +508,7 @@ namespace Durin
 			ResolvedSceneResources.VolumetricCloudPasses = PrepareVolumetricCloudResources_RenderThread(CommandList,
 				{.View = ViewInfo,
 				 .Cloud = PreparedView.VolumetricCloud ? &*PreparedView.VolumetricCloud : nullptr,
-				 .DirectionalLights = PreparedView.Lighting.Lights.Directional,
+				 .bHasMainDirectionalLight = ViewInfo.Logical.MainDirectionalLight != nullptr,
 				 .Resolved = ResolvedSceneResources.VolumetricCloud ? &*ResolvedSceneResources.VolumetricCloud : nullptr,
 				 .Qualification = Qualification, .OutputExtent = OutputExtent, .bProductionDeferred = bWantsProductionDeferred},
 				Demand, Service.VolumetricCloudRenderer, Service.VolumetricCloudShadowRenderer);

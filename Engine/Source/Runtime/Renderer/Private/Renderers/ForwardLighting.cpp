@@ -1,6 +1,7 @@
 #include "Renderers/ForwardLighting.h"
 
-#include "Renderers/SceneRenderGraphTypes.h"
+#include "Renderers/SceneRenderer.h"
+#include "Profiling/Profiling.h"
 #include "Renderers/ViewPreparationMath.h"
 #include "Renderers/DirectionalShadowView.h"
 
@@ -32,112 +33,141 @@ namespace Durin
 
 	}
 
-	auto GatherAndSortLights_RenderThread(
-		const FScene& Scene,
-		const FSceneViewRequirements& Requirements) -> FPreparedLightView
+	static auto UsesLocalLights(const FSceneViewRequirements& Requirements) -> bool
 	{
-		FPreparedLightView Result;
-		std::vector<FPreparedDirectionalLight> Directional;
-		auto& Local = Result.Local;
-		Result.SubmittedDirectional = Scene.GetDirectionalLightSceneInfos().size();
-		for (const FLightSceneInfo* Info : Scene.GetDirectionalLightSceneInfos())
+		return Requirements.bForwardLocalLights || Requirements.bDeferredLocalLights;
+	}
+
+	static auto IsLightVisible(const FSceneViewRequirements& Requirements, const FBox& Bounds) -> bool
+	{
+		const auto& Frustum = Requirements.MainViewCulling.Frustum;
+		return !Frustum || ClassifyWorldBounds(*Frustum, Bounds) != EViewBoundsClassification::Outside;
+	}
+
+	void FSceneRenderer::GatherAndSortLights(FSortedLightSetSceneInfo& Result) const
+	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.GatherAndSortLights");
+		Result = {};
+		Result.SubmittedDirectional = Scene->GetDirectionalLightSceneInfos().size();
+		for (const FLightSceneInfo* Info : Scene->GetDirectionalLightSceneInfos())
 		{
 			const auto& Data = Info->GetDirectionalProxy().GetData();
 			if (!IsValidDirection(Data.Direction) || !IsValidColor(Data.Color)
-				|| !IsEnabled(Data.Intensity))
+				|| !IsEnabled(Data.Intensity) || !std::ranges::any_of(Views, [&](const FViewInfo& View) {
+					return Info->GetProxy().GetViewLightingChannelMask() & View.ViewLightingChannelMask;
+				}))
 			{
 				++Result.RejectedDirectional;
 				continue;
 			}
-			auto Copy = Data;
-			Copy.Direction = Math::Normalize(Copy.Direction);
-			Directional.push_back({Info->GetId(), Copy});
+			Result.SortedLights.emplace_back(Info);
 		}
+		check(Result.SortedLights.size() + Result.RejectedDirectional == Result.SubmittedDirectional);
 
 		auto PrepareLocal = [&](const FLightSceneInfo& Info, FLocalLightGatherCounts& Counts) {
-			FPreparedLocalLight Copy;
-			Copy.Id = Info.GetId();
-			Copy.Kind = Info.GetKind();
-			if (Info.GetKind() == ELightSceneProxyKind::Point)
-			{
-				const auto& Data = Info.GetPointProxy().GetData();
-				Copy.Position = Data.Position;
-				Copy.Color = Data.Color;
-				Copy.Intensity = Data.Intensity;
-				Copy.Range = Data.Range;
-			}
-			else
-			{
-				const auto& Data = Info.GetSpotProxy().GetData();
-				Copy.Position = Data.Position;
-				Copy.Direction = Data.Direction;
-				Copy.Color = Data.Color;
-				Copy.Intensity = Data.Intensity;
-				Copy.Range = Data.Range;
-				Copy.InnerConeAngle = Data.InnerConeAngle;
-				Copy.OuterConeAngle = Data.OuterConeAngle;
-			}
-			const bool bValid = Math::IsFinite(Copy.Position)
-				&& IsValidColor(Copy.Color) && IsEnabled(Copy.Intensity)
-				&& std::isfinite(Copy.Range) && Copy.Range > 0.0f
-				&& (Copy.Kind == ELightSceneProxyKind::Point
-					|| (IsValidDirection(Copy.Direction)
-						&& std::isfinite(Copy.InnerConeAngle)
-						&& std::isfinite(Copy.OuterConeAngle)
-						&& Copy.InnerConeAngle >= 0.0f
-						&& Copy.InnerConeAngle <= Copy.OuterConeAngle
-						&& Copy.OuterConeAngle < 90.0f));
+			const auto IsValidLocal = [](const auto& Data) {
+				return Math::IsFinite(Data.Position) && IsValidColor(Data.Color) && IsEnabled(Data.Intensity)
+					&& std::isfinite(Data.Range) && Data.Range > 0.0f;
+			};
+			const auto IsValidSpot = [&](const FSpotLightSceneData& Data) {
+				return IsValidLocal(Data) && IsValidDirection(Data.Direction)
+					&& std::isfinite(Data.InnerConeAngle) && std::isfinite(Data.OuterConeAngle)
+					&& Data.InnerConeAngle >= 0.0f && Data.InnerConeAngle <= Data.OuterConeAngle && Data.OuterConeAngle < 90.0f;
+			};
+			const bool bValid = Info.GetKind() == ELightSceneProxyKind::Point
+				? IsValidLocal(Info.GetPointProxy().GetData()) : IsValidSpot(Info.GetSpotProxy().GetData());
 			if (!bValid)
 			{
 				++Counts.Rejected;
 				return;
 			}
-			if (Requirements.MainViewCulling.Frustum && ClassifyWorldBounds(*Requirements.MainViewCulling.Frustum,
-				Info.GetInfluenceBounds()) == EViewBoundsClassification::Outside)
+			const auto& Bounds = Info.GetInfluenceBounds();
+			bool bChannelMatched = false;
+			for (const auto& View : Views)
 			{
-				++Counts.FrustumCulled;
-				return;
+				if (!UsesLocalLights(View.Logical.Requirements)
+					|| !(Info.GetProxy().GetViewLightingChannelMask() & View.ViewLightingChannelMask)) continue;
+				bChannelMatched = true;
+				if (IsLightVisible(View.Logical.Requirements, Bounds))
+				{
+					Result.SortedLights.emplace_back(&Info);
+					return;
+				}
 			}
-			if (Copy.Kind == ELightSceneProxyKind::Spot)
-				Copy.Direction = Math::Normalize(Copy.Direction);
-			Local.push_back(Copy);
+			if (bChannelMatched) ++Counts.FrustumCulled;
+			else ++Counts.Rejected;
 		};
 
-		if (Requirements.bForwardLocalLights || Requirements.bDeferredLocalLights)
+		if (std::ranges::any_of(Views, [](const FViewInfo& View) { return UsesLocalLights(View.Logical.Requirements); }))
 		{
-			Result.Point.Submitted = Scene.GetPointLightSceneInfos().size();
-			for (const auto* Info : Scene.GetPointLightSceneInfos()) PrepareLocal(*Info, Result.Point);
-			check(Local.size() == Result.Point.Visible());
-			Result.Spot.Submitted = Scene.GetSpotLightSceneInfos().size();
-			for (const auto* Info : Scene.GetSpotLightSceneInfos()) PrepareLocal(*Info, Result.Spot);
-			check(Local.size() == Result.Point.Visible() + Result.Spot.Visible());
+			Result.Point.Submitted = Scene->GetPointLightSceneInfos().size();
+			for (const auto* Info : Scene->GetPointLightSceneInfos()) PrepareLocal(*Info, Result.Point);
+			Result.Spot.Submitted = Scene->GetSpotLightSceneInfos().size();
+			for (const auto* Info : Scene->GetSpotLightSceneInfos()) PrepareLocal(*Info, Result.Spot);
 		}
-		std::ranges::sort(Directional, {}, [](const auto& Light) { return Light.Id.Value; });
-		std::ranges::sort(Local, {}, [](const auto& Light) { return Light.Id.Value; });
+		Result.SortLights();
+		check(Result.UnbatchedLightStart == Result.Point.Visible() + Result.Spot.Visible());
+	}
 
-		const size_t DirectionalCount = std::min<size_t>(Directional.size(), MaxPreparedDirectionalLights);
-		Result.Directional.assign(Directional.begin(), Directional.begin() + DirectionalCount);
-		check(Result.SubmittedDirectional == Result.RejectedDirectional + Directional.size());
-		return Result;
+	FSortedLightSceneInfo::FSortedLightSceneInfo(const FLightSceneInfo* InLightSceneInfo)
+		: LightSceneInfo(InLightSceneInfo)
+	{
+		switch (LightSceneInfo->GetKind())
+		{
+		case ELightSceneProxyKind::Point: SortKey = ESortKey::Point; break;
+		case ELightSceneProxyKind::Spot: SortKey = ESortKey::Spot; break;
+		case ELightSceneProxyKind::Directional: SortKey = ESortKey::Directional; break;
+		}
+	}
+
+	void FSortedLightSetSceneInfo::SortLights()
+	{
+		std::ranges::sort(SortedLights, [](const auto& A, const auto& B) {
+			if (A.SortKey != B.SortKey) return A.SortKey < B.SortKey;
+			return A.LightSceneInfo->GetId().Value < B.LightSceneInfo->GetId().Value;
+		});
+		const auto FirstDirectional = std::ranges::lower_bound(SortedLights, FSortedLightSceneInfo::ESortKey::Directional,
+			{}, &FSortedLightSceneInfo::SortKey);
+		UnbatchedLightStart = static_cast<size_t>(FirstDirectional - SortedLights.begin());
+	}
+
+	auto FSortedLightSetSceneInfo::FindMainDirectionalLight(uint8 ViewLightingChannelMask) const -> const FDirectionalLightSceneProxy*
+	{
+		const FDirectionalLightSceneProxy* Selected = nullptr;
+		std::pair<int32, double> SelectedRank{};
+		for (const auto& Entry : GetDirectionalLights())
+		{
+			const auto& Light = Entry.LightSceneInfo->GetDirectionalProxy();
+			if (!(Light.GetViewLightingChannelMask() & ViewLightingChannelMask)) continue;
+			const auto& Data = Light.GetData();
+			const auto Rank = std::pair{Data.ForwardShadingPriority,
+				Math::LengthSquared(FVector3(Data.Color) * static_cast<double>(Data.Intensity))};
+			if (!Selected || Rank > SelectedRank)
+			{
+				Selected = &Light;
+				SelectedRank = Rank;
+			}
+		}
+		return Selected;
 	}
 
 	auto BuildViewLightingUniform(
-		const FPreparedLightView& Lights,
+		const FDirectionalLightSceneProxy* MainDirectionalLight,
 		const FSceneView& View,
 		const FPreparedDirectionalShadowView* Shadow) -> FViewLightingUniform
 	{
 		FViewLightingUniform Result;
 		Result.ViewPosition = FVector4f(0.0f);
-		Result.Counts[0] = static_cast<uint32>(Lights.Directional.size());
-		if (!Lights.Directional.empty())
+		Result.Counts[0] = MainDirectionalLight != nullptr;
+		if (MainDirectionalLight)
 		{
-			const auto& Light = Lights.Directional.front().Data;
+			const auto& Light = MainDirectionalLight->GetData();
 			Result.Directional.Direction = FVector4f(FVector3f(Light.Direction), 0.0f);
 			Result.Directional.ColorIntensity = FVector4f(Light.Color, Light.Intensity);
 		}
 		if (Shadow != nullptr && Shadow->bEnabled
-			&& !Lights.Directional.empty()
-			&& Shadow->LightId == Lights.Directional.front().Id)
+			&& MainDirectionalLight
+			&& Shadow->LightId == MainDirectionalLight->GetDesc().Id)
 		{
 			Result.DirectionalShadow.Control = {
 				1.0f, static_cast<float>(Shadow->DiagnosticMode),
@@ -198,23 +228,45 @@ namespace Durin
 		return Result;
 	}
 
-	auto BuildLocalLightRecords(const FPreparedLightView& Lights, const FSceneView& View,
-		uint32 MaxRecords) -> std::vector<FForwardLocalLightUniform>
+	auto BuildLocalLightRecords(const FSortedLightSetSceneInfo& Lights, const FSceneView& View,
+		uint32 MaxRecords, const FViewFrustum* ViewFrustum) -> FPackedLocalLights
 	{
-		const auto Count = std::min<size_t>(Lights.Local.size(), MaxRecords);
-		std::vector<FForwardLocalLightUniform> Result(Count);
-		for (size_t Index = 0; Index < Count; ++Index)
+		FPackedLocalLights Result;
+		Result.Point = Lights.Point;
+		Result.Spot = Lights.Spot;
+		Result.Records.reserve(std::min<size_t>(Lights.GetLocalLights().size(), MaxRecords));
+		for (const auto& Entry : Lights.GetLocalLights())
 		{
-			const auto& Light = Lights.Local[Index];
-			auto& Packed = Result[Index];
-			Packed.PositionInverseRange = FVector4f(
-				FVector3f(View.TranslateWorldPosition(Light.Position)), 1.0f / Light.Range);
-			Packed.DirectionType = FVector4f(
-				FVector3f(Light.Direction),
-				Light.Kind == ELightSceneProxyKind::Spot ? 1.0f : 0.0f);
-			Packed.ColorIntensity = FVector4f(Light.Color, Light.Intensity);
-			if (Light.Kind == ELightSceneProxyKind::Spot)
+			const auto* Info = Entry.LightSceneInfo;
+			const bool bPoint = Info->GetKind() == ELightSceneProxyKind::Point;
+			auto& Counts = bPoint ? Result.Point : Result.Spot;
+			if (!(Info->GetProxy().GetViewLightingChannelMask() & View.ViewLightingChannelMask))
 			{
+				++Counts.Rejected;
+				continue;
+			}
+			if (ViewFrustum && ClassifyWorldBounds(*ViewFrustum, Info->GetInfluenceBounds()) == EViewBoundsClassification::Outside)
+			{
+				++Counts.FrustumCulled;
+				continue;
+			}
+			if (Result.Records.size() == MaxRecords) continue;
+			auto& Packed = Result.Records.emplace_back();
+			const auto PackCommon = [&](const auto& Light) {
+				Packed.PositionInverseRange = FVector4f(FVector3f(View.TranslateWorldPosition(Light.Position)), 1.0f / Light.Range);
+				Packed.ColorIntensity = FVector4f(Light.Color, Light.Intensity);
+			};
+			if (bPoint)
+			{
+				++Result.NumPointLights;
+				PackCommon(Info->GetPointProxy().GetData());
+				Packed.DirectionType = FVector4f(1, 0, 0, 0);
+			}
+			else
+			{
+				const auto& Light = Info->GetSpotProxy().GetData();
+				PackCommon(Light);
+				Packed.DirectionType = FVector4f(FVector3f(Light.Direction), 1.0f);
 				const float InnerCos = std::cos(Math::DegreesToRadians(Light.InnerConeAngle));
 				const float OuterCos = std::cos(Math::DegreesToRadians(Light.OuterConeAngle));
 				const float Denominator = InnerCos - OuterCos;
@@ -224,6 +276,7 @@ namespace Durin
 					Denominator > 1.0e-6f ? 0.0f : 1.0f);
 			}
 		}
+		check(Result.Records.size() == std::min<size_t>(MaxRecords, Result.Point.Visible() + Result.Spot.Visible()));
 		return Result;
 	}
 }

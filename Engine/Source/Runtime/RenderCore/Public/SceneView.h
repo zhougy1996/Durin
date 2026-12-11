@@ -191,6 +191,8 @@ namespace Durin
 		EVolumetricCloudDebugMode DebugMode = EVolumetricCloudDebugMode::Lit;
 	};
 
+	inline constexpr uint32 DefaultLocalLightRecordBudget = 4;
+
 	// Captures rendering behavior with the view submitted to the render thread.
 	// Feature-owned groups keep the immutable snapshot cohesive as capabilities grow.
 	struct FSceneViewSettings
@@ -200,6 +202,7 @@ namespace Durin
 		FSceneViewDirectionalShadowSettings DirectionalShadow;
 		FSceneViewAmbientOcclusionSettings AmbientOcclusion;
 		FSceneViewVolumetricCloudSettings VolumetricCloud;
+		uint32 LocalLightRecordBudget = DefaultLocalLightRecordBudget;
 	};
 
 	// Supplies one submission-local cube environment without publishing scene state.
@@ -334,6 +337,7 @@ namespace Durin
 		FMatrix ViewMatrix{1.0};
 		FMatrix ProjectionMatrix{1.0};
 		FVector3 ViewLocation{0.0};
+		uint8 ViewLightingChannelMask = 1;
 		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
 		ESceneDepthConvention DepthConvention = ESceneDepthConvention::ForwardZ;
 		double NearClipDistance = 0.1;
