@@ -51,6 +51,20 @@ terminal by port GUID and register its value at the caller's binding index. The 
 has no default arguments or output-selection state. An emitter belongs to one
 Build invocation and must not escape it.
 
+Native expressions can pass an immutable `MIR::FShaderFunctionCall` to
+`FEmitter::CallShaderFunction`. Define a pure Slang body in the owning module
+with numeric parameters named `arg0`, `arg1`, etc. Supply all dependencies as
+explicit MIR operands. The body must be self-contained, with no imports,
+preprocessor directives, resource bindings or side effects. Only trusted
+native code supplies source. Rebuild the module after editing embedded Slang.
+
+Parameters and the return value must be Float through Float4. The emitter
+requires exact argument widths and intersects operand stages with the
+declared stages. Swizzle a packed result to share one call across output
+pins. The source bytes, parameter types, return type and stage mask determine
+the function identity. Each generated source includes one definition per
+reachable identity. Each consuming stage evaluates its own call.
+
 Numeric nodes register output zero. Texture sampling nodes emit a single sample
 and register its RGBA, RGB, and scalar channels; sample parameters also register
 the texture resource at index seven. Retired index six remains invalid. Normal
@@ -320,7 +334,7 @@ DecodeNormalRG remain legal internal operations with no authoring class.
 
 
 During normalization, reachable numeric literals, numeric material parameter
-references, arithmetic operators, vector constructors and swizzles share a MIR
+references, arithmetic operators, pure native shader calls, vector constructors and swizzles share a MIR
 index when their canonical payload, result semantics, broadcast mask and ordered
 operand indices match. Numeric parameter names use the binding layout's
 case-insensitive key. Commutative operands use the existing canonical order.

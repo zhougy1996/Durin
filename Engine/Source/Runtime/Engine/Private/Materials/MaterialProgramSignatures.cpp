@@ -1,9 +1,33 @@
 #include "Materials/MaterialIR.h"
+#include "Hash/CanonicalHash.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpressionPins.h"
 
 namespace Durin
 {
+	MIR::FShaderFunctionCall::FShaderFunctionCall(FShaderFunction Definition)
+	{
+		using Type = EMaterialProgramValueType;
+		if (!IsValidMaterialValueSemantics(Definition.Result) || Definition.Result.Type > Type::Float4
+			|| Definition.Parameters.size() > MaterialProgramMaxNodeInputCount
+			|| Definition.Body.empty() || Definition.Body.size() > MaterialProgramMaxStringBytes
+			|| Definition.Body.contains('\0') || Definition.Body.contains('#')) return;
+
+		// The detached definition owns all source bytes. Its digest participates in
+		// snapshot, translation, canonical MIR and stage source identities.
+		FXxHash128Builder Hash;
+		UpdateCanonicalHash(Hash, Definition.Result.Type);
+		UpdateCanonicalHash(Hash, Definition.Result.Stages);
+		UpdateCanonicalHash(Hash, static_cast<uint32>(Definition.Parameters.size()));
+		for (const auto Parameter : Definition.Parameters)
+		{
+			if (Parameter > Type::Float4) return;
+			UpdateCanonicalHash(Hash, Parameter);
+		}
+		UpdateCanonicalHashString(Hash, Definition.Body);
+		Data = std::make_shared<const FData>(std::move(Definition), Hash.Finalize().ToString());
+	}
+
 	auto GetMaterialSampleOutputs(FMaterialExpressionTextureSample Sample) -> std::span<const FMaterialSampleOutputDefinition>
 	{
 		using Output = EMaterialSampleOutput;
@@ -69,7 +93,13 @@ namespace Durin
 			Signature.InputCount = Count;
 			std::fill_n(Signature.Inputs.begin(), Count, One(InputType));
 		};
-		if (MIR::Matches(Instruction, MIR::FVertexInterpolator{}))
+		if (const auto* Call = std::get_if<MIR::FShaderFunctionCall>(&Instruction))
+		{
+			if (!Call->IsValid() || Call->GetDefinition().Result.Type != ResultType) return std::nullopt;
+			for (const auto Parameter : Call->GetDefinition().Parameters)
+				Signature.Inputs[Signature.InputCount++] = One(Parameter);
+		}
+		else if (MIR::Matches(Instruction, MIR::FVertexInterpolator{}))
 		{
 			if (!bNumeric) return std::nullopt;
 			Same(1, ResultType);
@@ -331,6 +361,8 @@ namespace Durin
 
 		using Stage = EMaterialEvaluationStage;
 		const FMaterialValueSemantics Result{ResultType};
+		if (const auto* Call = std::get_if<MIR::FShaderFunctionCall>(&Instruction))
+			return WithStages(Result, Inputs, Call->GetDefinition().Result.Stages);
 		if (MIR::Matches(Instruction, MIR::FVertexInterpolator{}))
 		{
 			if (!MaterialStagesContain(Inputs.front().Stages, Stage::Vertex)) return std::nullopt;

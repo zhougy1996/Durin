@@ -206,7 +206,7 @@ namespace Durin
 			if (Period > 0.f)
 			{
 				const float Scale = TwoPi / Period;
-				Angle = Emitter.BinaryArithmetic(MIR::EOperator::Multiply, Angle, Emitter.Literal(std::span(&Scale, 1)));
+				Angle = Emitter.BinaryArithmetic(MIR::EOperator::Multiply, Angle, Emitter.Constant(Scale));
 			}
 			Emitter.Output(0, Emitter.UnaryArithmetic(Operation, Angle));
 		}
@@ -232,39 +232,23 @@ namespace Durin
 		BuildTrigonometric(Emitter, MIR::EOperator::Cosine, Input, Period);
 	}
 
-	namespace
-	{
-
-		auto BuildVectorProduct(MIR::FEmitter& Emitter, MIR::EOperator Operation,
-			const FMaterialExpressionInput& A, const FMaterialExpressionInput& B) -> void
-		{
-			using Type = EMaterialProgramValueType;
-			const auto Left = Emitter.ResolveIndex(A);
-			const auto Right = Emitter.ResolveIndex(B);
-			if (Left == MIR::InvalidIndex || Right == MIR::InvalidIndex) return;
-			const bool Cross = Operation == MIR::EOperator::Cross;
-			const auto Width = Emitter.GetNode(Left).ResultType;
-			if (Width > Type::Float4 || (Cross && Width != Type::Float3))
-				return Emitter.Fail("A vector product requires numeric inputs and Cross requires a Float3 first input.");
-			Emitter.Output(0, Emitter.Emit({.Instruction = MIR::FOperator{Operation}, .ResultType = Cross ? Type::Float3 : Type::Float,
-				.Inputs = {Left, Emitter.CastNumericOperand(Right, Width)}}));
-		}
-	}
-
 	auto DMaterialExpressionDot::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		BuildVectorProduct(Emitter, MIR::EOperator::Dot, A, B);
+		const auto Left = Emitter.ResolveIndex(A);
+		const auto Right = Emitter.ResolveIndex(B);
+		Emitter.Output(0, Emitter.BinaryArithmetic(MIR::EOperator::Dot, Left, Right));
 	}
 
 	auto DMaterialExpressionCross::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		BuildVectorProduct(Emitter, MIR::EOperator::Cross, A, B);
+		const auto Left = Emitter.ResolveIndex(A);
+		const auto Right = Emitter.ResolveIndex(B);
+		Emitter.Output(0, Emitter.BinaryArithmetic(MIR::EOperator::Cross, Left, Right));
 	}
 
 	auto DMaterialExpressionLength::Build(MIR::FEmitter& Emitter) const -> void
 	{
-		Emitter.Output(0, Emitter.Emit({.Instruction = MIR::FOperator{MIR::EOperator::Length}, .ResultType = EMaterialProgramValueType::Float,
-			.Inputs = {Emitter.ResolveIndex(Input)}}));
+		Emitter.Output(0, Emitter.UnaryArithmetic(MIR::EOperator::Length, Emitter.ResolveIndex(Input)));
 	}
 
 	auto DMaterialExpressionDistance::Build(MIR::FEmitter& Emitter) const -> void

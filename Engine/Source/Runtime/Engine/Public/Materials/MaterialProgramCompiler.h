@@ -176,6 +176,7 @@ namespace Durin
 			}
 			auto HasValidInstruction() const -> bool
 			{
+				if (const auto* Call = std::get_if<FShaderFunctionCall>(&Instruction)) return Call->IsValid();
 				if (const auto* Read = std::get_if<FSceneTextureRead>(&Instruction))
 					return Read->SceneTextureId <= EMaterialSceneTextureId::SceneDepth
 						&& Read->Filter <= EMaterialSceneTextureFilter::Linear

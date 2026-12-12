@@ -71,10 +71,33 @@ namespace Durin::MIR
 		auto operator==(const FMakeMaterialAttributes&) const -> bool = default;
 	};
 
+	// Native, pure numeric Slang functions only. The body uses arg0, arg1, ... and
+	// has no imports or implicit bindings. Project packed results with swizzles.
+	struct FShaderFunction
+	{
+		FMaterialValueSemantics Result;
+		std::vector<EMaterialProgramValueType> Parameters;
+		std::string Body;
+	};
+
+	class FShaderFunctionCall
+	{
+	public:
+		ENGINE_API explicit FShaderFunctionCall(FShaderFunction Definition);
+		auto GetDefinition() const -> const FShaderFunction& { return Data->Function; }
+		auto GetIdentity() const -> std::string_view { return Data ? std::string_view(Data->Identity) : std::string_view{}; }
+		auto IsValid() const -> bool { return Data != nullptr; }
+		auto operator==(const FShaderFunctionCall& Other) const -> bool { return GetIdentity() == Other.GetIdentity(); }
+
+	private:
+		struct FData { FShaderFunction Function; std::string Identity; };
+		std::shared_ptr<const FData> Data;
+	};
+
 	using FInstruction = std::variant<std::monostate, FConstant, FParameter,
 		FCollectionParameter, FOperator, EComposite, FSwizzle, FTextureRead,
 		FSceneTextureRead, FTransform, FCustomDataRead, EExternal,
-		FVertexInterpolator, FMakeMaterialAttributes, EAuthoring>;
+		FVertexInterpolator, FMakeMaterialAttributes, EAuthoring, FShaderFunctionCall>;
 
 
 	inline auto GetTextureReadMode(const FInstruction& Instruction) -> EMaterialTextureReadMode
@@ -161,7 +184,8 @@ namespace Durin
 	inline auto MaterialNumericInputAllowsScalarBroadcast(
 		const MIR::FInstruction& Opcode, uint32 Slot) -> bool
 	{
-		if (MIR::Matches(Opcode, MIR::ESceneTexture::SceneTexture) || MIR::Matches(Opcode, MIR::ESceneTexture::SceneDepth)
+		if (std::holds_alternative<MIR::FShaderFunctionCall>(Opcode)
+			|| MIR::Matches(Opcode, MIR::ESceneTexture::SceneTexture) || MIR::Matches(Opcode, MIR::ESceneTexture::SceneDepth)
 			|| MIR::Matches(Opcode, MIR::ETexture::TextureSample2D)
 			|| MIR::Matches(Opcode, MIR::ETexture::TextureSampleCube)
 			|| MIR::Matches(Opcode, MIR::EAuthoring::TextureSampleParameterCube)

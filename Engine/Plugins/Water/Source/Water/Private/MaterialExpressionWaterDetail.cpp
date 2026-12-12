@@ -1,56 +1,51 @@
 #include "MaterialExpressionWaterDetail.h"
-#include "WaterWaveEmitter.h"
+#include "Materials/MaterialExpressionBuild.h"
+#include "WaterMaterialInputs.h"
 
 namespace Durin
 {
-	using namespace WaterMaterial;
+	using Op = MIR::EOperator;
+	using Type = EMaterialProgramValueType;
 
 	namespace
 	{
-		auto WorldUV(FWaveEmitter& W, uint32 Period) -> std::pair<uint32, uint32>
+		auto WorldUV(MIR::FEmitter& E, uint32 Period) -> std::pair<uint32, uint32>
 		{
-			const auto Position = W.Add({.Instruction = MIR::EExternal::WorldPosition, .ResultType = Type::Float3});
-			const auto High = W.Add({.Instruction = MIR::EExternal::ViewOriginHigh, .ResultType = Type::Float3});
-			const auto Low = W.Add({.Instruction = MIR::EExternal::ViewOriginLow, .ResultType = Type::Float3});
+			const auto Position = E.Emit({.Instruction = MIR::EExternal::WorldPosition, .ResultType = Type::Float3});
+			const auto High = E.Emit({.Instruction = MIR::EExternal::ViewOriginHigh, .ResultType = Type::Float3});
+			const auto Low = E.Emit({.Instruction = MIR::EExternal::ViewOriginLow, .ResultType = Type::Float3});
 			const auto Axis = [&](uint8 I) {
 				// Wrap only the uniform origin. Continuous pixel coordinates preserve mip gradients.
-				const auto Origin = W.Binary(Op::Fmod, W.Channel(High, I), Period);
-				const auto Relative = W.Binary(Op::Add, W.Channel(Low, I), W.Channel(Position, I));
-				return W.Binary(Op::Divide, W.Binary(Op::Add, Origin, Relative), Period);
+				const auto Origin = E.BinaryArithmetic(Op::Fmod, E.Channel(High, I), Period);
+				const auto Relative = E.Add(E.Channel(Low, I), E.Channel(Position, I));
+				return E.Divide(E.Add(Origin, Relative), Period);
 			};
 			return {Axis(0), Axis(1)};
 		}
 
-		auto SampleNormal(FWaveEmitter& W, uint32 Resource, uint32 UV) -> uint32
+		auto SampleNormal(MIR::FEmitter& E, uint32 Resource, uint32 UV) -> uint32
 		{
-			const auto Sampled = W.Add({.Instruction = MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D},
+			const auto Sampled = E.Emit({.Instruction = MIR::FTextureRead{EMaterialTextureReadMode::Implicit, MIR::ETexture::TextureSample2D},
 				.ResultType = Type::Float4, .Inputs = {Resource, UV}});
-			const auto RG = W.Add({.Instruction = MIR::FSwizzle{2, {0, 1}}, .ResultType = Type::Float2, .Inputs = {Sampled}});
-			return W.Unary(Op::DecodeNormalRG, RG, Type::Float3);
+			const auto RG = E.ValidCast(Sampled, Type::Float2);
+			return E.UnaryArithmetic(Op::DecodeNormalRG, RG);
 		}
 
-		auto FlowDirection(FWaveEmitter& W) -> uint32
+		auto OceanOrLakeWeight(MIR::FEmitter& E, uint32 Flow) -> uint32
 		{
-			return W.Add({.Instruction = MIR::EExternal::UVChannel, .ResultType = Type::Float2, .Inputs = {W.Constant(3)}});
+			const auto One = E.Constant(1);
+			const auto River = E.BinaryArithmetic(Op::Step, E.Constant(.01f), E.BinaryArithmetic(Op::Dot, Flow, Flow));
+			const WaterMaterialInputs::FMouth Mouth(E);
+			return E.LerpWithScalarWeight(Mouth.OceanWeight(), E.Subtract(One, River), Mouth.OutsideMask());
 		}
 
-		auto OceanOrLakeWeight(FWaveEmitter& W, uint32 Flow) -> uint32
-		{
-			const auto One = W.Constant(1);
-			// Water Zone stores flow in UV3 and the mouth's ocean contribution in vertex red.
-			const auto River = W.Binary(Op::Step, W.Constant(.01f), W.Binary(Op::Dot, Flow, Flow));
-			const auto Color = W.Add({.Instruction = MIR::EExternal::VertexColor, .ResultType = Type::Float4});
-			return W.Add({.Instruction = MIR::FOperator{Op::Lerp},
-				.Inputs = {W.Channel(Color, 0), W.Binary(Op::Subtract, One, River), W.Channel(Color, 3)}});
-		}
-
-		auto TangentNormal(FWaveEmitter& W, uint32 Slope, uint32 Mask) -> uint32
+		auto TangentNormal(MIR::FEmitter& E, uint32 Slope, uint32 Mask) -> uint32
 		{
 			using Space = EMaterialCoordinateSpace;
-			const auto Tangent = W.Add({.Instruction = MIR::FTransform{MIR::ETransform::TransformDirection, {Space::World, Space::Tangent}},
-				.ResultType = Type::Float3, .Inputs = {W.Scale3(Slope, Mask)}});
-			const auto Normal = W.Vector3(W.Channel(Tangent, 0), W.Channel(Tangent, 1), W.Constant(1));
-			return W.Unary(Op::Normalize, Normal, Type::Float3);
+			const auto Masked = E.Multiply(Slope, E.ValidCast(Mask, Type::Float3));
+			const auto Tangent = E.TransformDirection(Masked, Space::World, Space::Tangent);
+			const auto Normal = E.Vector3(E.Channel(Tangent, 0), E.Channel(Tangent, 1), E.Constant(1));
+			return E.UnaryArithmetic(Op::Normalize, Normal);
 		}
 	}
 
@@ -62,29 +57,28 @@ namespace Durin
 		return Index >= 0 && size_t(Index) < std::size(Pins) ? Pins[Index] : FMaterialExpressionInputInfo{};
 	}
 
-	auto DMaterialExpressionWaterFourWay::Build(MIR::FEmitter& Emitter) const -> void
+	auto DMaterialExpressionWaterFourWay::Build(MIR::FEmitter& E) const -> void
 	{
-		FWaveEmitter W{Emitter};
-		const auto Resource = Emitter.ResolveIndex(Texture);
-		const auto Period = W.Binary(Op::Maximum, Emitter.InputDefaultFloat(RepeatMeters, 4.5f), W.Constant(.01f));
-		const auto Time = W.Add({.Instruction = MIR::EExternal::Time});
-		const auto Travel = W.Binary(Op::Multiply, Time, Emitter.InputDefaultFloat(Speed, .043f));
-		const auto [U, V] = WorldUV(W, Period);
+		const auto Resource = E.ResolveIndex(Texture);
+		const auto Period = E.BinaryArithmetic(Op::Maximum, E.InputDefaultFloat(RepeatMeters, 4.5f), E.Constant(.01f));
+		const auto Time = E.Emit({.Instruction = MIR::EExternal::Time});
+		const auto Travel = E.Multiply(Time, E.InputDefaultFloat(Speed, .043f));
+		const auto [U, V] = WorldUV(E, Period);
 		const auto Sample = [&](float X, float Y, float Phase) {
-			const auto Offset = W.Binary(Op::Add, W.Binary(Op::Multiply, Travel, W.Constant(X)), W.Constant(Phase));
-			const auto UV = W.Vector2(W.Binary(Op::Add, U, W.Unary(Op::Frac, Offset)),
-				W.Binary(Op::Add, V, W.Unary(Op::Frac, W.Binary(Op::Multiply, Travel, W.Constant(Y)))));
-			return SampleNormal(W, Resource, UV);
+			const auto Offset = E.Add(E.Multiply(Travel, E.Constant(X)), E.Constant(Phase));
+			const auto UV = E.Vector2(E.Add(U, E.UnaryArithmetic(Op::Frac, Offset)),
+				E.Add(V, E.UnaryArithmetic(Op::Frac, E.Multiply(Travel, E.Constant(Y)))));
+			return SampleNormal(E, Resource, UV);
 		};
 		// Stagger phases and rates so opposite samples do not periodically line up.
 		const auto A = Sample(1.f, 1.f, 0.f);
 		const auto B = Sample(-.83f, -.83f, .37f);
 		const auto C = Sample(-1.13f, 1.13f, .61f);
 		const auto D = Sample(.91f, -.91f, .19f);
-		const auto Sum = W.Binary(Op::Add, W.Binary(Op::Add, A, B, Type::Float3),
-			W.Binary(Op::Add, C, D, Type::Float3), Type::Float3);
-		const auto Mean = W.Binary(Op::Multiply, W.Constant(.25f), Emitter.InputDefaultFloat(Strength, .21f));
-		Emitter.Output(0, W.Scale3(W.Vector3(W.Channel(Sum, 0), W.Channel(Sum, 1), W.Constant(0)), Mean));
+		const auto Sum = E.Add(E.Add(A, B), E.Add(C, D));
+		const auto Mean = E.Multiply(E.Constant(.25f), E.InputDefaultFloat(Strength, .21f));
+		const auto Slope = E.Vector3(E.Channel(Sum, 0), E.Channel(Sum, 1), E.Constant(0));
+		E.Output(0, E.Multiply(Slope, E.ValidCast(Mean, Type::Float3)));
 	}
 
 	auto DMaterialExpressionWaterRiverFlow::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
@@ -97,60 +91,53 @@ namespace Durin
 		return Index >= 0 && size_t(Index) < std::size(Pins) ? Pins[Index] : FMaterialExpressionInputInfo{};
 	}
 
-	auto DMaterialExpressionWaterRiverFlow::Build(MIR::FEmitter& Emitter) const -> void
+	auto DMaterialExpressionWaterRiverFlow::Build(MIR::FEmitter& E) const -> void
 	{
-		FWaveEmitter W{Emitter};
-		const auto Zero = W.Constant(0), One = W.Constant(1), Half = W.Constant(.5f);
-		const auto Add = [&](uint32 A, uint32 B) { return W.Binary(Op::Add, A, B); };
-		const auto Sub = [&](uint32 A, uint32 B) { return W.Binary(Op::Subtract, A, B); };
-		const auto Mul = [&](uint32 A, uint32 B) { return W.Binary(Op::Multiply, A, B); };
+		const auto Zero = E.Constant(0), One = E.Constant(1), Half = E.Constant(.5f);
 		const auto Positive = [&](const FMaterialExpressionInput& Input, float Default) {
-			return W.Binary(Op::Maximum, Emitter.InputDefaultFloat(Input, Default), W.Constant(.01f));
+			return E.BinaryArithmetic(Op::Maximum, E.InputDefaultFloat(Input, Default), E.Constant(.01f));
 		};
-		const auto Resource = Emitter.ResolveIndex(Texture);
+		const auto Resource = E.ResolveIndex(Texture);
 		const auto Repeat = Positive(RepeatMeters, 6.f);
 		const auto Cycle = Positive(CycleSeconds, 2.3f);
-		const auto [U, V] = WorldUV(W, Repeat);
+		const auto [U, V] = WorldUV(E, Repeat);
 
-		// UV3 encodes a unit horizontal displacement lifted onto the sloping river bed.
+		// Flow encodes a unit horizontal displacement lifted onto the sloping river bed.
 		// Transform back before applying the speed in meters per second to world XY.
 		using Space = EMaterialCoordinateSpace;
-		const auto Flow = FlowDirection(W);
-		const auto Direction = W.Add({.Instruction = MIR::FTransform{MIR::ETransform::TransformDirection, {Space::Tangent, Space::World}},
-			.ResultType = Type::Float3, .Inputs = {W.Vector3(W.Channel(Flow, 0), W.Channel(Flow, 1), Zero)}});
-		const auto Data = W.Add({.Instruction = MIR::EExternal::UVChannel, .ResultType = Type::Float2, .Inputs = {W.Constant(2)}});
-		const auto Speed = W.Binary(Op::Maximum, Zero, W.Channel(Data, 1));
-		const auto Travel = W.Binary(Op::Divide, Mul(Speed, Cycle), Repeat);
+		const auto Flow = WaterMaterialInputs::ReadTangentFlow(E);
+		const auto Direction = E.TransformDirection(E.Vector3(E.Channel(Flow, 0), E.Channel(Flow, 1), Zero), Space::Tangent, Space::World);
+		const auto Speed = E.BinaryArithmetic(Op::Maximum, Zero, WaterMaterialInputs::ReadRiverSpeed(E));
+		const auto Travel = E.Divide(E.Multiply(Speed, Cycle), Repeat);
 
 		// Smooth domain-warped phase noise. Both axes repeat at integral cycles so
 		// wrapping the large-world origin cannot introduce a phase discontinuity.
-		const auto [X, Y] = WorldUV(W, Positive(NoiseScale, 9.f));
-		const auto Tau = W.Constant(6.28318530718f);
-		const auto Sin = [&](uint32 A) { return W.Unary(Op::Sine, A); };
-		const auto A = Mul(Tau, X), B = Mul(Tau, Y);
-		const auto Noise = Mul(Half, Add(Sin(Add(A, Sin(B))), Sin(Sub(B, Sin(Add(A, B))))));
-		const auto Time = W.Add({.Instruction = MIR::EExternal::Time});
-		const auto Clock = Mul(Time, Emitter.InputDefaultFloat(SpeedMultiplier, 1.f));
-		const auto Phase = Add(W.Binary(Op::Divide, Clock, Cycle), Mul(Noise, Emitter.InputDefaultFloat(NoiseAmount, .32f)));
-		const auto First = W.Unary(Op::Frac, Phase);
-		const auto Second = W.Unary(Op::Frac, Add(First, Half));
+		const auto [X, Y] = WorldUV(E, Positive(NoiseScale, 9.f));
+		const auto Tau = E.Constant(6.28318530718f);
+		const auto Sin = [&](uint32 A) { return E.UnaryArithmetic(Op::Sine, A); };
+		const auto A = E.Multiply(Tau, X), B = E.Multiply(Tau, Y);
+		const auto Noise = E.Multiply(Half, E.Add(Sin(E.Add(A, Sin(B))), Sin(E.Subtract(B, Sin(E.Add(A, B))))));
+		const auto Time = E.Emit({.Instruction = MIR::EExternal::Time});
+		const auto Clock = E.Multiply(Time, E.InputDefaultFloat(SpeedMultiplier, 1.f));
+		const auto Phase = E.Add(E.Divide(Clock, Cycle), E.Multiply(Noise, E.InputDefaultFloat(NoiseAmount, .32f)));
+		const auto First = E.UnaryArithmetic(Op::Frac, Phase);
+		const auto Second = E.UnaryArithmetic(Op::Frac, E.Add(First, Half));
 		const auto Sample = [&](uint32 T) {
-			const auto Offset = Mul(Sub(T, Half), Travel);
-			const auto UV = W.Vector2(Sub(U, Mul(W.Channel(Direction, 0), Offset)),
-				Sub(V, Mul(W.Channel(Direction, 1), Offset)));
-			return SampleNormal(W, Resource, UV);
+			const auto Offset = E.Multiply(E.Subtract(T, Half), Travel);
+			const auto UV = E.Vector2(E.Subtract(U, E.Multiply(E.Channel(Direction, 0), Offset)),
+				E.Subtract(V, E.Multiply(E.Channel(Direction, 1), Offset)));
+			return SampleNormal(E, Resource, UV);
 		};
 		// Each lookup wraps at zero contribution. Smooth the triangular crossfade
 		// to keep the rate of change continuous through both resets.
-		const auto Edge = W.Unary(Op::Absolute, Sub(Add(First, First), One));
-		const auto Blend = W.Add({.Instruction = MIR::FOperator{Op::SmoothStep}, .Inputs = {Zero, One, Edge}});
-		const auto Normal = W.Add({.Instruction = MIR::FOperator{Op::Lerp}, .ResultType = Type::Float3,
-			.Inputs = {Sample(First), Sample(Second), Blend}});
-		const auto Slope = W.Vector3(W.Channel(Normal, 0), W.Channel(Normal, 1), Zero);
-		const auto Response = W.Unary(Op::Saturate, W.Binary(Op::Divide, Speed, Positive(FullStrengthSpeed, 1.6f)));
-		const auto Amplitude = Mul(Emitter.InputDefaultFloat(Strength, .17f), W.Unary(Op::Sqrt, Response));
-		const auto River = Sub(One, OceanOrLakeWeight(W, Flow));
-		Emitter.Output(0, TangentNormal(W, Slope, Mul(River, Amplitude)));
+		const auto Edge = E.UnaryArithmetic(Op::Absolute, E.Subtract(E.Add(First, First), One));
+		const auto Blend = E.TernaryArithmetic(Op::SmoothStep, Zero, One, Edge);
+		const auto Normal = E.LerpWithScalarWeight(Sample(First), Sample(Second), Blend);
+		const auto Slope = E.Vector3(E.Channel(Normal, 0), E.Channel(Normal, 1), Zero);
+		const auto Response = E.UnaryArithmetic(Op::Saturate, E.Divide(Speed, Positive(FullStrengthSpeed, 1.6f)));
+		const auto Amplitude = E.Multiply(E.InputDefaultFloat(Strength, .17f), E.UnaryArithmetic(Op::Sqrt, Response));
+		const auto River = E.Subtract(One, OceanOrLakeWeight(E, Flow));
+		E.Output(0, TangentNormal(E, Slope, E.Multiply(River, Amplitude)));
 	}
 
 	auto DMaterialExpressionWaterDetailBlend::GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo
@@ -162,39 +149,36 @@ namespace Durin
 		return Index >= 0 && size_t(Index) < std::size(Pins) ? Pins[Index] : FMaterialExpressionInputInfo{};
 	}
 
-	auto DMaterialExpressionWaterDetailBlend::Build(MIR::FEmitter& Emitter) const -> void
+	auto DMaterialExpressionWaterDetailBlend::Build(MIR::FEmitter& E) const -> void
 	{
-		FWaveEmitter W{Emitter};
-		const auto One = W.Constant(1);
-		const auto Position = W.Add({.Instruction = MIR::EExternal::WorldPosition, .ResultType = Type::Float3});
-		const auto Camera = W.Add({.Instruction = MIR::EExternal::CameraPosition, .ResultType = Type::Float3});
-		const auto Distance = W.Unary(Op::Length, W.Binary(Op::Subtract, Position, Camera, Type::Float3));
-		const auto Start = Emitter.InputDefaultFloat(StartMeters, 16.f);
-		const auto Length = W.Binary(Op::Maximum, W.Constant(.01f), Emitter.InputDefaultFloat(LengthMeters, 44.f));
-		const auto Weight = W.Add({.Instruction = MIR::FOperator{Op::SmoothStep},
-			.Inputs = {Start, W.Binary(Op::Add, Start, Length), Distance}});
-		const auto View = W.Add({.Instruction = MIR::EExternal::CameraVector, .ResultType = Type::Float3});
-		const auto Facing = W.Unary(Op::Saturate, W.Unary(Op::Absolute, W.Channel(View, 2)));
-		const auto Power = W.Binary(Op::Maximum, W.Constant(.01f), Emitter.InputDefaultFloat(FresnelPower, 4.f));
-		const auto Fresnel = W.Binary(Op::Pow, W.Binary(Op::Subtract, One, Facing), Power);
-		const auto FarScale = W.Add({.Instruction = MIR::FOperator{Op::Lerp},
-			.Inputs = {One, Emitter.InputDefaultFloat(GrazingStrength, .55f), Fresnel}});
+		const auto One = E.Constant(1);
+		const auto Position = E.Emit({.Instruction = MIR::EExternal::WorldPosition, .ResultType = Type::Float3});
+		const auto Camera = E.Emit({.Instruction = MIR::EExternal::CameraPosition, .ResultType = Type::Float3});
+		const auto Distance = E.UnaryArithmetic(Op::Length, E.Subtract(Position, Camera));
+		const auto Start = E.InputDefaultFloat(StartMeters, 16.f);
+		const auto Length = E.BinaryArithmetic(Op::Maximum, E.Constant(.01f), E.InputDefaultFloat(LengthMeters, 44.f));
+		const auto Weight = E.TernaryArithmetic(Op::SmoothStep, Start, E.Add(Start, Length), Distance);
+		const auto View = E.Emit({.Instruction = MIR::EExternal::CameraVector, .ResultType = Type::Float3});
+		const auto Facing = E.UnaryArithmetic(Op::Saturate, E.UnaryArithmetic(Op::Absolute, E.Channel(View, 2)));
+		const auto Power = E.BinaryArithmetic(Op::Maximum, E.Constant(.01f), E.InputDefaultFloat(FresnelPower, 4.f));
+		const auto Fresnel = E.BinaryArithmetic(Op::Pow, E.Subtract(One, Facing), Power);
+		const auto FarScale = E.LerpWithScalarWeight(One, E.InputDefaultFloat(GrazingStrength, .55f), Fresnel);
 		const auto ReadSlope = [&](const FMaterialExpressionInput& Input) {
 			if (Input.IsConnected())
 			{
-				const auto Value = Emitter.ResolveIndex(Input);
-				if (Value != MIR::InvalidIndex && Emitter.GetNode(Value).ResultType != Type::Float3)
-					Emitter.Fail("Water slope must be a float3.");
+				const auto Value = E.ResolveIndex(Input);
+				if (Value != MIR::InvalidIndex && E.GetNode(Value).ResultType != Type::Float3)
+					E.Fail("Water slope must be a float3.");
 				return Value;
 			}
-			if (Input.OutputIndex != 0) Emitter.Fail("Disconnected water slope has an output selector.");
-			const auto Zero = W.Constant(0);
-			return W.Vector3(Zero, Zero, Zero);
+			if (Input.OutputIndex != 0) E.Fail("Disconnected water slope has an output selector.");
+			const auto Zero = E.Constant(0);
+			return E.Vector3(Zero, Zero, Zero);
 		};
-		const auto Far = W.Scale3(ReadSlope(FarSlope), FarScale);
-		const auto Slope = W.Add({.Instruction = MIR::FOperator{Op::Lerp}, .ResultType = Type::Float3,
-			.Inputs = {ReadSlope(NearSlope), Far, Weight}});
+		const auto Far = E.Multiply(ReadSlope(FarSlope), E.ValidCast(FarScale, Type::Float3));
+		const auto Slope = E.LerpWithScalarWeight(ReadSlope(NearSlope), Far, Weight);
 
-		Emitter.Output(0, TangentNormal(W, Slope, OceanOrLakeWeight(W, FlowDirection(W))));
+		const auto Flow = WaterMaterialInputs::ReadTangentFlow(E);
+		E.Output(0, TangentNormal(E, Slope, OceanOrLakeWeight(E, Flow)));
 	}
 }

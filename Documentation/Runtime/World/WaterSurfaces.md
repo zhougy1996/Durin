@@ -35,6 +35,13 @@ River tiles carry along-channel distance, cumulative travel time, speed, and dow
 
 A positive `MouthBlendWidth` enables a visual river mouth transition measured in world units. When building the mesh, Water Zone chooses the highest-ranked ocean below the river in the ownership order whose coverage contains the downstream cap midpoint. The transition feathers inward from the cap and banks that touch this ocean. At contact, the rendered river surface uses the ocean's height, world-anchored wave phase, and slope. The default material fades river ripples as the ocean contribution increases. Both render LODs sample the same fine lattice at the contact edges. Wherever the river owns a point, CPU queries return the height, normal, and flow from the river geometry, including inside the visual transition.
 
+The [native shader call](../Rendering/Materials/MaterialExpressionBuilding.md#expression-emission)
+in `WaterZoneGerstner` takes zone XY, steepness, time and sixteen Float4 wave
+records. Each record packs angle, amplitude, wavenumber and phase. The Water
+plugin embeds `GerstnerWaves.slang.inl` and returns the unnormalized surface
+normal in XYZ and height in W. River-mouth blending uses the normal's slope
+before the final tangent-space normalization.
+
 ### Surface detail
 
 `WaterZoneSurface` passes the tangent normal from `WaterZoneGerstner` to

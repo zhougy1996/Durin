@@ -78,19 +78,59 @@ namespace Durin::MIR
 		const auto SourceType = Source.ResultType;
 		if (SourceType >= Width || SourceType == Type::Float || Width > Type::Float4)
 			return ValidCast(Value, Width);
-		const float Zero = 0.f;
-		std::vector<uint32> Components(static_cast<size_t>(Width) + 1, Literal(std::span(&Zero, 1)));
+		std::vector<uint32> Components(static_cast<size_t>(Width) + 1, Constant(0.f));
 		for (uint8 Lane = 0; Lane <= static_cast<uint8>(SourceType); ++Lane)
-			Components[Lane] = Emit({.Instruction = MIR::FSwizzle{1, {Lane, 0, 0, 0}}, .ResultType = Type::Float, .Inputs = {Value}});
+			Components[Lane] = Channel(Value, Lane);
 		const auto Make = Width == Type::Float3 ? MIR::FInstruction{MIR::EComposite::MakeFloat3} : MIR::FInstruction{MIR::EComposite::MakeFloat4};
 		return Emit({.Instruction = Make, .ResultType = Width, .Inputs = std::move(Components)});
+	}
+
+	auto FEmitter::Constant(float Value) -> uint32
+	{
+		return Literal(std::span(&Value, 1));
+	}
+
+	auto FEmitter::Channel(uint32 Value, uint8 Lane) -> uint32
+	{
+		return Emit({.Instruction = FSwizzle{1, {Lane}}, .Inputs = {Value}});
+	}
+
+	auto FEmitter::Vector2(uint32 X, uint32 Y) -> uint32
+	{
+		return Emit({.Instruction = EComposite::MakeFloat2, .ResultType = EMaterialProgramValueType::Float2, .Inputs = {X, Y}});
+	}
+
+	auto FEmitter::Vector3(uint32 X, uint32 Y, uint32 Z) -> uint32
+	{
+		return Emit({.Instruction = EComposite::MakeFloat3, .ResultType = EMaterialProgramValueType::Float3, .Inputs = {X, Y, Z}});
+	}
+
+	auto FEmitter::UVChannel(uint32 Index) -> uint32
+	{
+		return Emit({.Instruction = EExternal::UVChannel, .ResultType = EMaterialProgramValueType::Float2,
+			.Inputs = {Constant(static_cast<float>(Index))}});
+	}
+
+	auto FEmitter::TransformDirection(uint32 Value, EMaterialCoordinateSpace From, EMaterialCoordinateSpace To) -> uint32
+	{
+		return Emit({.Instruction = FTransform{ETransform::TransformDirection, {From, To}},
+			.ResultType = EMaterialProgramValueType::Float3, .Inputs = {Value}});
+	}
+
+	auto FEmitter::LerpWithScalarWeight(uint32 A, uint32 B, uint32 Alpha) -> uint32
+	{
+		if (A == InvalidIndex || B == InvalidIndex || Alpha == InvalidIndex) return InvalidIndex;
+		if (GetNode(Alpha).ResultType != EMaterialProgramValueType::Float) return Builder.Fail("Lerp requires a scalar weight.");
+		return Emit({.Instruction = FOperator{EOperator::Lerp}, .ResultType = GetNode(A).ResultType, .Inputs = {A, B, Alpha}});
 	}
 
 	auto FEmitter::UnaryArithmetic(EOperator Operation, uint32 Input) -> uint32
 	{
 		if (Input == InvalidIndex) return InvalidIndex;
-		const auto Type = GetNode(Input).ResultType;
+		auto Type = GetNode(Input).ResultType;
 		if (Type > EMaterialProgramValueType::Float4) return Builder.Fail("Unary arithmetic requires a numeric operand.");
+		if (Operation == EOperator::Length) Type = EMaterialProgramValueType::Float;
+		if (Operation == EOperator::DecodeNormalRG) Type = EMaterialProgramValueType::Float3;
 		return Emit({.Instruction = FOperator{Operation}, .ResultType = Type, .Inputs = {Input}});
 	}
 
@@ -102,6 +142,14 @@ namespace Durin::MIR
 		const auto Width = std::max(LeftType, RightType);
 		using Type = EMaterialProgramValueType;
 		if (Width > Type::Float4) return Builder.Fail("Binary arithmetic requires two numeric operands.");
+		if (Operation == EOperator::Dot || Operation == EOperator::Cross)
+		{
+			const bool Cross = Operation == EOperator::Cross;
+			if (Cross && LeftType != Type::Float3)
+				return Builder.Fail("A vector product requires numeric inputs and Cross requires a Float3 first input.");
+			return Emit({.Instruction = FOperator{Operation}, .ResultType = Cross ? Type::Float3 : Type::Float,
+				.Inputs = {Left, CastNumericOperand(Right, LeftType)}});
+		}
 		uint8 BroadcastMask = 0;
 		if ((Operation == EOperator::Multiply || Operation == EOperator::Divide) && Width != Type::Float)
 		{
@@ -145,6 +193,13 @@ namespace Durin::MIR
 	auto FEmitter::Attribute(uint32 Aggregate, EMaterialProperty Property) -> uint32
 	{
 		return Builder.Attribute(Aggregate, Property);
+	}
+
+	auto FEmitter::CallShaderFunction(const FShaderFunctionCall& Function, std::span<const uint32> Arguments) -> uint32
+	{
+		if (!Function.IsValid()) return Builder.Fail("Invalid native material shader function.");
+		return Emit({.Instruction = Function, .ResultType = Function.GetDefinition().Result.Type,
+			.Inputs = std::vector<uint32>(Arguments.begin(), Arguments.end())});
 	}
 
 	auto FEmitter::Emit(FNode Node) -> uint32

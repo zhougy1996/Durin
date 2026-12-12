@@ -5,10 +5,6 @@
 
 namespace Durin
 {
-	// The local vertex factory supplies the packed UByte4N color stream as floats.
-	inline constexpr float WaterMouthGradientZero = 128.f / 255.f;
-	inline constexpr float WaterMouthGradientScale = 1.f / 8.f;
-
 	struct FWaterMouthWeight
 	{
 		double Ocean = 0;

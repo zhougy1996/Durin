@@ -259,12 +259,26 @@ float3x3 MaterialTangentToWorld(VSOutput input)
     return float3x3(tangent, bitangent, normal);
 }
 )";
+		std::set<std::string_view> EmittedFunctions;
 		for (const auto Stage : {EMaterialEvaluationStage::Vertex, EMaterialEvaluationStage::Pixel})
 		{
 			const bool bVertex = Stage == EMaterialEvaluationStage::Vertex;
 			if (IR.Domain == EMaterialDomain::PostProcess && bVertex) continue;
 			if (Entry && VertexEntry != bVertex) continue;
 			const auto& EvaluationOrder = bVertex && !Entry ? Evaluation.VertexNodes : Plan.Nodes;
+			for (const auto Index : EvaluationOrder)
+			{
+				const auto* Call = std::get_if<MIR::FShaderFunctionCall>(&IR.Nodes[Index].Instruction);
+				if (!Call || !EmittedFunctions.insert(Call->GetIdentity()).second) continue;
+				const auto& Function = Call->GetDefinition();
+				OutSource += std::format("{} MaterialFn_{}(", SlangType(Function.Result.Type), Call->GetIdentity());
+				for (size_t I = 0; I < Function.Parameters.size(); ++I)
+				{
+					if (I) OutSource += ", ";
+					OutSource += std::format("{} arg{}", SlangType(Function.Parameters[I]), I);
+				}
+				OutSource += ")\n{\n" + Function.Body + "\n}\n";
+			}
 			auto CustomOutputs = GetMaterialCustomOutputs() | std::views::filter([&](const auto& Family) {
 				return std::ranges::any_of(Plan.CustomOutputRoots, [&](const auto& Root) {
 					return std::ranges::contains(Family.Outputs, Root.AttributeID, &FMaterialCustomOutputSlot::Id);
@@ -308,7 +322,17 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 					return Expressions[Node.Inputs[Slot]];
 				};
 				std::string Expression;
-				if (const auto* Operator = std::get_if<MIR::FOperator>(&Node.Instruction))
+				if (const auto* Call = std::get_if<MIR::FShaderFunctionCall>(&Node.Instruction))
+				{
+					Expression = std::format("MaterialFn_{}(", Call->GetIdentity());
+					for (size_t I = 0; I < Node.Inputs.size(); ++I)
+					{
+						if (I) Expression += ", ";
+						Expression += Input(I);
+					}
+					Expression += ")";
+				}
+				else if (const auto* Operator = std::get_if<MIR::FOperator>(&Node.Instruction))
 				{
 					switch (Operator->Op)
 					{

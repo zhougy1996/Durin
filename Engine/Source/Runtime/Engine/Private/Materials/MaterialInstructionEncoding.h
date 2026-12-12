@@ -15,6 +15,7 @@ namespace Durin::MaterialBuildPrivate
 		return std::visit([](const auto& Value) -> uint8 {
 			using T = std::remove_cvref_t<decltype(Value)>;
 			if constexpr (std::same_as<T, MIR::FConstant>) return 0;
+			if constexpr (std::same_as<T, MIR::FShaderFunctionCall>) return 87;
 			if constexpr (std::same_as<T, MIR::FSwizzle>) return 21;
 			if constexpr (std::same_as<T, MIR::FCollectionParameter>) return 45;
 			if constexpr (std::same_as<T, MIR::FVertexInterpolator>) return 76;
@@ -164,6 +165,7 @@ namespace Durin::MaterialBuildPrivate
 			using T = std::remove_cvref_t<decltype(Value)>;
 			if constexpr (std::same_as<T, MIR::FConstant>) return Value.Literal;
 			else if constexpr (std::same_as<T, MIR::FParameter>) return Value.Name;
+			else if constexpr (std::same_as<T, MIR::FShaderFunctionCall>) return std::string(Value.GetIdentity());
 			else if constexpr (std::same_as<T, MIR::FTransform>) return Value.Spaces;
 			else if constexpr (std::same_as<T, MIR::FTextureRead>)
 			{

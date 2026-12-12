@@ -98,6 +98,17 @@ namespace Durin
 			// trailing lanes or replicate a scalar to the requested vector width.
 			ENGINE_API auto ValidCast(uint32 Code, EMaterialProgramValueType DestType) -> uint32;
 			ENGINE_API auto CastNumericOperand(uint32 Value, EMaterialProgramValueType Width) -> uint32;
+			auto Add(uint32 A, uint32 B) -> uint32 { return BinaryArithmetic(EOperator::Add, A, B); }
+			auto Subtract(uint32 A, uint32 B) -> uint32 { return BinaryArithmetic(EOperator::Subtract, A, B); }
+			auto Multiply(uint32 A, uint32 B) -> uint32 { return BinaryArithmetic(EOperator::Multiply, A, B); }
+			auto Divide(uint32 A, uint32 B) -> uint32 { return BinaryArithmetic(EOperator::Divide, A, B); }
+			ENGINE_API auto Constant(float Value) -> uint32;
+			ENGINE_API auto Channel(uint32 Value, uint8 Lane) -> uint32;
+			ENGINE_API auto Vector2(uint32 X, uint32 Y) -> uint32;
+			ENGINE_API auto Vector3(uint32 X, uint32 Y, uint32 Z) -> uint32;
+			ENGINE_API auto UVChannel(uint32 Index) -> uint32;
+			ENGINE_API auto TransformDirection(uint32 Value, EMaterialCoordinateSpace From, EMaterialCoordinateSpace To) -> uint32;
+			ENGINE_API auto LerpWithScalarWeight(uint32 A, uint32 B, uint32 Alpha) -> uint32;
 			ENGINE_API auto UnaryArithmetic(EOperator Operation, uint32 Input) -> uint32;
 			ENGINE_API auto BinaryArithmetic(EOperator Operation, uint32 Left, uint32 Right) -> uint32;
 			ENGINE_API auto TernaryArithmetic(EOperator Operation, uint32 A, uint32 B, uint32 C) -> uint32;
@@ -109,6 +120,7 @@ namespace Durin
 			ENGINE_API auto Aggregate(uint32 Prototype, const FAttributeAssignment& Assignment) -> uint32;
 			ENGINE_API auto Attribute(uint32 Aggregate, EMaterialProperty Property) -> uint32;
 			ENGINE_API auto Emit(FNode Node) -> uint32;
+			ENGINE_API auto CallShaderFunction(const FShaderFunctionCall& Function, std::span<const uint32> Arguments) -> uint32;
 			ENGINE_API auto Literal(std::span<const float> Components) -> uint32;
 			ENGINE_API auto Parameter(FName Name, EMaterialParameterType Type, EMaterialTextureDimension Dimension = EMaterialTextureDimension::Texture2D) -> uint32;
 			ENGINE_API auto CollectionParameter(

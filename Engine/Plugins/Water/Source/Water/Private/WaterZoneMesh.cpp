@@ -4,11 +4,14 @@
 #include "WaterBodyComponent.h"
 #include "WaterMouth.h"
 #include "WaterRiverShading.h"
+#include "WaterSurfaceData.h"
 
 namespace Durin
 {
 	namespace
 	{
+		namespace Layout = WaterSurfaceData;
+		static_assert(Layout::UVCount <= MaxStaticMeshUVChannels);
 		constexpr uint32 MaxCoverageEdges = 128;
 		constexpr uint32 MaxTriangles = 600000;
 		constexpr double Tau = 6.2831853071795864769;
@@ -49,12 +52,12 @@ namespace Durin
 				const auto& Wave = Spectrum.Waves[I];
 				const FVector2 Direction(std::cos(double(Wave.Angle)), std::sin(double(Wave.Angle)));
 				const auto Phase = float(std::remainder(Wave.Wavenumber * Math::Dot(Direction, Center), Tau));
-				auto& Data = I < PrimitiveWaterWaves ? Body.Primitive : Body.Instance;
-				const auto Slot = (I % PrimitiveWaterWaves) * WaterWaveDataStride;
-				Data[Slot] = Wave.Angle;
-				Data[Slot + 1] = Wave.Amplitude;
-				Data[Slot + 2] = Wave.Wavenumber;
-				Data[Slot + 3] = Phase;
+				const auto Slots = Layout::WaveSlots(I);
+				auto& Data = Slots.bPrimitive ? Body.Primitive : Body.Instance;
+				Data[Slots.Angle] = Wave.Angle;
+				Data[Slots.Amplitude] = Wave.Amplitude;
+				Data[Slots.Wavenumber] = Wave.Wavenumber;
+				Data[Slots.Phase] = Phase;
 				Body.WaveHeight += std::abs(Wave.Amplitude);
 			}
 		}
@@ -117,17 +120,20 @@ namespace Durin
 				Mesh.Positions.emplace_back(P);
 				Mesh.Normals.emplace_back(N);
 				Mesh.Tangents.push_back(Tangent);
-				// Alpha zero marks the packed transition. Regular materials use the default white color.
-				const auto PackedGradient = FVector2f(Weight.Gradient) * WaterMouthGradientScale + FVector2f(WaterMouthGradientZero);
-				Mesh.Colors.emplace_back(Body.Mouth ? FVector4f(float(Weight.Ocean), PackedGradient.x, PackedGradient.y, 0.f) : FVector4f(1));
-				Mesh.UVs[0].emplace_back(XY);
-				// See Evaluate Gerstner Waves for the Water Zone UV layout.
+				Mesh.Colors.push_back(Body.Mouth
+					? Layout::PackMouth(float(Weight.Ocean), FVector2f(Weight.Gradient)) : FVector4f(1));
+				Mesh.UVs[Layout::ZoneXY].emplace_back(XY);
 				const auto [DistanceTimeSpeed, FlowXY] = bHasFlow ? Flow.Evaluate(WorldXY)
 					: std::pair{FVector3(0), FVector2(0)};
 				const FVector3 AlongSurface(FlowXY, -(N.x * FlowXY.x + N.y * FlowXY.y) / N.z);
-				Mesh.UVs[1].emplace_back(Body.Steepness, float(DistanceTimeSpeed.y));
-				Mesh.UVs[2].emplace_back(float(DistanceTimeSpeed.x), float(DistanceTimeSpeed.z));
-				Mesh.UVs[3].emplace_back(float(Math::Dot(AlongSurface, FVector3(Tangent))), float(Math::Dot(AlongSurface, Bitangent)));
+				auto& Wave = Mesh.UVs[Layout::SteepnessAndTravelTime].emplace_back();
+				Wave[Layout::Steepness] = Body.Steepness;
+				Wave[Layout::TravelTime] = float(DistanceTimeSpeed.y);
+				auto& RiverData = Mesh.UVs[Layout::DistanceAndSpeed].emplace_back();
+				RiverData[Layout::Distance] = float(DistanceTimeSpeed.x);
+				RiverData[Layout::Speed] = float(DistanceTimeSpeed.z);
+				Mesh.UVs[Layout::TangentFlow].emplace_back(
+					float(Math::Dot(AlongSurface, FVector3(Tangent))), float(Math::Dot(AlongSurface, Bitangent)));
 				Mesh.Bounds.AddPoint(P - FVector3(0, 0, Body.WaveHeight));
 				Mesh.Bounds.AddPoint(P + FVector3(0, 0, Body.WaveHeight));
 			}
@@ -149,7 +155,7 @@ namespace Durin
 				LOD.ScreenSize = I == 0 ? .25f : 0.f;
 				LOD.VertexBuffers.PositionVertexBuffer.Init(std::move(Mesh.Positions));
 				LOD.VertexBuffers.StaticMeshVertexBuffer.TangentsVertexBuffer.Init(std::move(Mesh.Normals), std::move(Mesh.Tangents));
-				LOD.VertexBuffers.StaticMeshVertexBuffer.TexCoordVertexBuffer.Init(std::move(Mesh.UVs), Count, 4);
+				LOD.VertexBuffers.StaticMeshVertexBuffer.TexCoordVertexBuffer.Init(std::move(Mesh.UVs), Count, Layout::UVCount);
 				LOD.VertexBuffers.ColorVertexBuffer.Init(std::move(Mesh.Colors), Count);
 				LOD.VertexBuffers.Finalize(LOD.NumTexCoords, LOD.bHasColorVertexData);
 				LOD.IndexBuffer.Init(std::move(Mesh.Indices));

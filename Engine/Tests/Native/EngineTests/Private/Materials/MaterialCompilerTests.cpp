@@ -357,6 +357,73 @@ TEST(FMaterialShaderStageTests, UnrelatedPixelViewReadsDoNotMakeCoverageOrVertex
 			Entry.Shader.ShaderType == "FSurfaceFragmentShader" || Entry.Shader.ShaderType == "FGBufferFragmentShader");
 }
 
+TEST(FMaterialShaderFunctionTests, NumericSignaturesIntersectStagesAndRejectInvalidCalls)
+{
+	using namespace Durin;
+	using Type = EMaterialProgramValueType;
+	using Stage = EMaterialEvaluationStage;
+	const MIR::FShaderFunctionCall Call({{Type::Float, Stage::Pixel}, {Type::Float2}, "return arg0.x;"});
+	const auto Resolve = [&](Type Input, Stage Available) {
+		return ResolveMaterialProgramNodeSemantics(Call, Type::Float, std::array{FMaterialValueSemantics{Input, Available}});
+	};
+	const auto Valid = Resolve(Type::Float2, Stage::Both);
+	ASSERT_TRUE(Valid);
+	EXPECT_EQ(Valid->Stages, Stage::Pixel);
+	EXPECT_FALSE(Resolve(Type::Float2, Stage::Vertex));
+	EXPECT_FALSE(Resolve(Type::Float, Stage::Both));
+	EXPECT_FALSE(ResolveMaterialProgramNodeSemantics(Call, Type::Float, {}));
+	EXPECT_FALSE(GetMaterialProgramNodeSignature(Call, Type::Float3));
+	EXPECT_FALSE(MIR::FShaderFunctionCall({{}, {Type::Texture2D}, "return 0;"}).IsValid());
+	EXPECT_FALSE(MIR::FShaderFunctionCall({{}, {}, "#include \"other\""}).IsValid());
+	EXPECT_FALSE(MIR::FShaderFunctionCall({{}, std::vector<Type>(MaterialProgramMaxNodeInputCount + 1), "return 0;"}).IsValid());
+}
+
+TEST(FMaterialShaderFunctionTests, SharedCallsAreEmittedOnceAndSourceChangesInvalidateOnlyUsers)
+{
+	using namespace Durin;
+	using Type = EMaterialProgramValueType;
+	MIR::FCompilerInput Input{.IR = MakeDefaultMaterialCompilerIR()};
+	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
+	const auto MakeCall = [](std::string Body) {
+		return MIR::FShaderFunctionCall({{Type::Float3}, {Type::Float}, std::move(Body)});
+	};
+	Input.IR.Nodes = {
+		{.Instruction = MIR::EExternal::Time},
+		{.Instruction = MakeCall("return arg0.xxx;"), .ResultType = Type::Float3, .Inputs = {0}},
+		{.Instruction = MakeCall("return arg0.xxx;"), .ResultType = Type::Float3, .Inputs = {0}},
+		{.Instruction = MIR::FOperator{MIR::EOperator::Add}, .ResultType = Type::Float3, .Inputs = {1, 2}}};
+	auto& Root = Input.IR.GetAttribute(EMaterialProperty::MP_EmissiveColor);
+	Root.bExpression = true;
+	Root.ExpressionIndex = 3;
+	const auto Original = MaterialBuildPrivate::TranslateMaterialInput(Input);
+	ASSERT_TRUE(Original) << FormatMaterialProgramDiagnostics(Original.Diagnostics);
+	ASSERT_EQ(Original.TranslationData->IR.Nodes.size(), 3u);
+	const auto Before = MakeMaterialShaderStageRequests(Original);
+	ASSERT_FALSE(Before.empty());
+	Input.IR.Nodes[1].Instruction = Input.IR.Nodes[2].Instruction = MakeCall("return -arg0.xxx;");
+	const auto Changed = MaterialBuildPrivate::TranslateMaterialInput(Input);
+	ASSERT_TRUE(Changed);
+	EXPECT_NE(Original.Identity, Changed.Identity);
+	const auto After = MakeMaterialShaderStageRequests(Changed);
+	ASSERT_EQ(Before.size(), After.size());
+	size_t Users = 0;
+	for (size_t I = 0; I < Before.size(); ++I)
+	{
+		const auto& Source = Before[I].Source;
+		const bool UsesFunction = Source.contains("return arg0.xxx;");
+		EXPECT_EQ(UsesFunction, After[I].Source.contains("return -arg0.xxx;"));
+		EXPECT_EQ(UsesFunction, Before[I].VirtualPath != After[I].VirtualPath);
+		if (!UsesFunction) continue;
+		++Users;
+		EXPECT_EQ(Before[I].Frequencies.front(), EShaderFrequency::Fragment);
+		// One declaration and one shared call.
+		const auto Call = Source.rfind("MaterialFn_");
+		ASSERT_NE(Call, std::string::npos);
+		EXPECT_EQ(Source.find("MaterialFn_", Source.find("MaterialFn_") + 1), Call);
+	}
+	EXPECT_GT(Users, 0u);
+}
+
 TEST(FMaterialCustomDataTests, NumericRangesAndStableInstanceSnapshotsAreAtomic)
 {
 	using namespace Durin;

@@ -194,6 +194,8 @@ namespace Durin
 			{ AppendLittleEndian(Bytes, Read->SceneTextureId); AppendLittleEndian(Bytes, Read->Filter); }
 			if (const auto* Read = std::get_if<MIR::FCustomDataRead>(&Node.Instruction))
 				AppendLittleEndian(Bytes, Read->Index);
+			if (const auto* Call = std::get_if<MIR::FShaderFunctionCall>(&Node.Instruction))
+				AppendIRText(Bytes, Call->GetIdentity());
 		}
 
 		template <typename TSink>
@@ -644,6 +646,7 @@ namespace Durin
 			for (const auto Child : Nodes[Index].Inputs) Node.Inputs.push_back(Emit(Child));
 			const auto NewIndex = static_cast<uint32>(IR.Nodes.size());
 			if (MIR::MatchesAny(Node.Instruction, MIR::FConstant{}, MIR::EParameter::Parameter, MIR::FSwizzle{})
+				|| std::holds_alternative<MIR::FShaderFunctionCall>(Node.Instruction)
 				|| std::holds_alternative<MIR::FOperator>(Node.Instruction)
 				|| std::holds_alternative<MIR::EComposite>(Node.Instruction))
 			{
