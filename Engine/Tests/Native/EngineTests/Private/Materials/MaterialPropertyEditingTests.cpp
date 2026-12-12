@@ -1,6 +1,7 @@
 #include "NativePropertyControlTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Engine/Actor.h"
 #include "Engine/LevelStreaming.h"
 #include "DObject/Package.h"
 #include "MaterialResourceTestSupport.h"
@@ -964,7 +965,9 @@ TEST(FMaterialPropertyEditingTests, ProductionClassDefaultsMatchFreshOrdinaryObj
 					&& (Template->IsA(Durin::DMaterial::StaticClass()) || Template->IsA(Durin::DMaterialFunction::StaticClass()));
 				const bool StreamingInstance = Property->NamePrivate == Durin::FName("InstanceId")
 					&& Template->IsA(Durin::DLevelStreaming::StaticClass());
-				if (MaterialState || StreamingInstance)
+				const bool ActorIdentity = Property->NamePrivate == Durin::FName("ActorGuid")
+					&& Template->IsA(Durin::AActor::StaticClass());
+				if (MaterialState || StreamingInstance || ActorIdentity)
 				{
 					EXPECT_FALSE(Property->ContainerPtrToValuePtr<Durin::FGuid>(Template)->IsValid());
 					EXPECT_TRUE(Property->ContainerPtrToValuePtr<Durin::FGuid>(Live)->IsValid());

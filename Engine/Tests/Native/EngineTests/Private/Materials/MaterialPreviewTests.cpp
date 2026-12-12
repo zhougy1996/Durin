@@ -199,14 +199,17 @@ TEST(FMaterialPreviewTests, WaterVulkanPreviewMatchesDirectRuntimeSubmission)
 	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
 	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	FModuleManager::Get().LoadModuleChecked("AssetForgeBuiltins");
-	InitializeAssetCompilingManager();
+	const bool bOwnsCompilation = !FAssetCompilingManager::Get().IsAcceptingRequests();
+	if (bOwnsCompilation) InitializeAssetCompilingManager();
 	FMaterialPreviewHarness Harness;
 	const std::shared_ptr<void> ClearAssets(nullptr, [](void*) {
 		FlushRenderingCommands();
 		CollectGarbage({});
 		FlushRenderingCommands();
 	});
-	const std::shared_ptr<void> StopCompilation(nullptr, [](void*) { ShutdownAssetCompilingManager(); });
+	const std::shared_ptr<void> StopCompilation(nullptr, [bOwnsCompilation](void*) {
+		if (bOwnsCompilation) ShutdownAssetCompilingManager();
+	});
 	TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
 	FMaterialStaticProperties Properties;
