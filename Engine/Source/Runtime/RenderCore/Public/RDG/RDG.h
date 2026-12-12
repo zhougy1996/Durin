@@ -20,6 +20,7 @@ namespace Durin
 		bool bEnablePassCulling = false;
 		bool bEnableAsyncCompute = false;
 		bool bEnableTransientAliasing = false;
+		bool bMeasureTime = false;
 		FRDGBudget Budget{};
 	};
 
@@ -197,14 +198,8 @@ namespace Durin
 		RENDERCORE_API auto GetPassQueueInfo(FRDGPassHandle Pass) const -> std::optional<FRDGPassQueueInfo>;
 		// Uses the scheduled index from GetPasses(). Returns zero before recording.
 		RENDERCORE_API auto GetRecordedDrawCount(uint32 PassIndex) const -> uint64;
-		RENDERCORE_API auto GetDependencies() const -> std::span<const FRDGDependency>;
-		RENDERCORE_API auto GetResourceLifetimes() const
-			-> std::span<const FRDGResourceLifetime>;
-		RENDERCORE_API auto GetCullingDecisions() const
-			-> std::span<const FRDGCullingDecision>;
 		RENDERCORE_API auto GetFinalBarriers() const -> const FRDGBarrierBatch&;
 		RENDERCORE_API auto GetExecutionPlan() const -> const FRDGExecutionPlan&;
-		RENDERCORE_API auto GetBudget() const -> const FRDGBudget&;
 		RENDERCORE_API auto GetStatistics() const -> FRDGStatistics;
 		// Owning pointer-free snapshots survive builder destruction.
 		// Opt in before declaring passes. Capture only copies data collected by this graph.

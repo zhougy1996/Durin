@@ -329,7 +329,7 @@ namespace Durin
 		Access |= Other.Access;
 	}
 
-	void FRDGPass::FTextureState::AddAccess(const FLoweredParameter& Use, uint32& Allocations)
+	void FRDGPass::FTextureState::AddAccess(const FLoweredParameter& Use)
 	{
 		if (ReferenceCount == 1) Range = Use.TextureRange;
 		if (!PassSlotBySubresource && Range == Use.TextureRange)
@@ -344,7 +344,6 @@ namespace Durin
 				if (PassSlot == UINT32_MAX)
 				{
 					PassSlot = static_cast<uint32>(PassSubresources.size());
-					if (PassSubresources.size() == PassSubresources.capacity()) ++Allocations;
 					PassSubresources.push_back({Access, SubresourceIndex, bFirstInRange});
 					bFirstInRange = false;
 				}
@@ -365,7 +364,6 @@ namespace Durin
 				return uint32(R.NumMips) * R.NumArrayLayers * std::popcount(static_cast<uint32>(R.Aspects));
 			};
 			PassSubresources.reserve(std::min(Count, RangeSize(Range) + RangeSize(Use.TextureRange)));
-			Allocations += 2;
 			MergeRange(Range, State);
 		}
 		FSubresourceState Access;
@@ -374,7 +372,7 @@ namespace Durin
 	}
 
 	auto FRDGPass::AddAccess(uint32 PassIndex, const FLoweredParameter& Use,
-		FGraphResource& Resource, uint32& Allocations) -> uint32
+		FGraphResource& Resource) -> uint32
 	{
 		++AccessCount;
 		const auto AddState = [&](auto& States, auto* Handle, auto& Views, const auto* View, auto... Args) {
@@ -399,7 +397,7 @@ namespace Durin
 		if (Use.Kind == ERDGResourceKind::Texture)
 		{
 			const uint32 Index = AddState(TextureStates, Resource.GraphTexture.get(), TextureViews, Use.TextureView, TextureStates.get_allocator());
-			TextureStates[Index].AddAccess(Use, Allocations);
+			TextureStates[Index].AddAccess(Use);
 			return Index;
 		}
 		check(Use.Kind == ERDGResourceKind::Buffer);
@@ -426,17 +424,12 @@ namespace Durin
 #endif
 		const auto& Parameters = Pass.GetParameters();
 		const auto& ParameterLayout = Parameters.GetLayout();
-		const auto Reserve = [&](auto& Array, size_t Count) {
-			if (!Count) return;
-			Array.reserve(Count);
-			++PassStorageAllocations;
-		};
 		const size_t TextureCount = Parameters.GetTextureParameterCount() + ParameterLayout.AttachmentElements.size();
-		Reserve(Pass.TextureStates, TextureCount);
-		Reserve(Pass.BufferStates, Parameters.GetBufferParameterCount());
-		Reserve(Pass.TextureViews, ParameterLayout.TextureViewCount);
-		Reserve(Pass.BufferViews, ParameterLayout.BufferViewCount);
-		Reserve(Pass.UniformBuffers, Parameters.GetUniformBufferParameterCount());
+		Pass.TextureStates.reserve(TextureCount);
+		Pass.BufferStates.reserve(Parameters.GetBufferParameterCount());
+		Pass.TextureViews.reserve(ParameterLayout.TextureViewCount);
+		Pass.BufferViews.reserve(ParameterLayout.BufferViewCount);
+		Pass.UniformBuffers.reserve(Parameters.GetUniformBufferParameterCount());
 
 		// Register unique resources in declaration order. Exact ranges stay in the parameters.
 		Parameters.Enumerate([&](const FRDGParameter& Parameter) {
@@ -448,11 +441,7 @@ namespace Durin
 			auto& Resource = Resources[Use.ResourceIndex];
 			if (!Use.bGraphAttachment && IsWriteUse(Use.Use))
 				Pass.bRenderPassOnlyWrites = false;
-			if (!Pass.bRoot && Resource.bExternal && IsWriteUse(Use.Use))
-			{
-				Pass.bRoot = true;
-				Pass.RootReason = "external write";
-			}
+			if (Resource.bExternal && IsWriteUse(Use.Use)) Pass.bRoot = true;
 			const auto Require = [&](bool bValid, const char* Reason) {
 				requiref(bValid, "{}", DescribeUseError(Reason, Pass, Use, &Resource, UseIndex));
 			};
@@ -521,7 +510,7 @@ namespace Durin
 					&& Range.NumArrayLayers > 0 && Range.FirstArrayLayer < Desc.ArraySize
 					&& Range.NumArrayLayers <= Desc.ArraySize - Range.FirstArrayLayer, "texture range invalid");
 			}
-			[[maybe_unused]] const uint32 StateIndex = Pass.AddAccess(PassIndex, Use, Resource, PassStorageAllocations);
+			[[maybe_unused]] const uint32 StateIndex = Pass.AddAccess(PassIndex, Use, Resource);
 #if DO_CHECK
 			auto& ValidationStates = Use.Kind == ERDGResourceKind::Texture ? TextureChecks
 				: BufferChecks;
@@ -764,7 +753,7 @@ namespace Durin
 					const uint32 Before = DeclarationToPass[Producer];
 					check(Before < Index && QueueForPass(Before) != Queue);
 					Execution.Dependencies.push_back({PassToSubmission[Before], Batches.back().Id,
-						"cross-pipeline"});
+						ERDGSubmissionDependencyCause::CrossPipeline});
 				}
 			}
 			if (ScheduledCount != 0 || !Transitions.empty())
@@ -881,9 +870,9 @@ namespace Durin
 			{
 				auto& Tail = QueueTails[static_cast<size_t>(Batch.Queue)];
 				if (Tail != UINT32_MAX)
-					Execution.Dependencies.push_back({{Tail}, Batch.Id, "queue-order"});
+					Execution.Dependencies.push_back({{Tail}, Batch.Id, ERDGSubmissionDependencyCause::QueueOrder});
 				if (Batch.Type == ERDGSubmissionBatchType::Epilogue && QueueTails[1] != UINT32_MAX)
-					Execution.Dependencies.push_back({{QueueTails[1]}, Batch.Id, "queue-join"});
+					Execution.Dependencies.push_back({{QueueTails[1]}, Batch.Id, ERDGSubmissionDependencyCause::QueueJoin});
 				Tail = Batch.Id.Index;
 			}
 			for (uint32 Index = 0; Index < Execution.Handoffs.size(); ++Index)
@@ -897,7 +886,7 @@ namespace Durin
 					if (Batch.Queue == Handoff.SourceQueue) Source = &Batch;
 					if (Batch.Queue != Consumer.Queue)
 						Execution.Dependencies.push_back({Producer, Handoff.Consumer,
-							"resource-handoff"});
+							ERDGSubmissionDependencyCause::ResourceHandoff});
 				}
 				if (Handoff.SourceQueue != Consumer.Queue)
 				{
@@ -944,7 +933,7 @@ namespace Durin
 			{
 				const auto& Resource = Resources[Index];
 				const auto& Lifetime = Lifetimes[Index];
-				if (Lifetime.bCulled || Resource.bExternal) continue;
+				if (Lifetime.IsCulled() || Resource.bExternal) continue;
 
 				Requests.push_back({
 					.ResourceId = Index,
@@ -1163,8 +1152,8 @@ namespace Durin
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Compile");
 		DURIN_PROFILE_CPU_ZONE_TEXT(std::format("passes={} resources={}", State->Passes.size(), State->Resources.size()));
-		FScopedMicrosecondTimer CompileTimer(State->CompileMicroseconds);
-		FScopedMicrosecondTimer ValidationTimer(State->Phases.ValidationMicroseconds);
+		std::optional<FScopedMicrosecondTimer> CompileTimer;
+		if (Diagnostics || State->Options.bMeasureTime) CompileTimer.emplace(State->CompileMicroseconds);
 		if (State->PendingConstructions != 0)
 			return std::unexpected("storage incomplete");
 		if (State->Resources.size() > State->Options.Budget.MaxResources)
@@ -1204,7 +1193,7 @@ namespace Durin
 			auto& Resource = State->Resources[Index];
 			if (!Resource.IsExported()) continue;
 			const auto Use = Resource.GetExtractionUse(Index);
-			Export.AddAccess(static_cast<uint32>(State->Passes.size()), Use, Resource, State->PassStorageAllocations);
+			Export.AddAccess(static_cast<uint32>(State->Passes.size()), Use, Resource);
 		}
 
 		const FGraphPassView Passes{State->Passes, bHasExport ? &Export : nullptr};
@@ -1214,38 +1203,24 @@ namespace Durin
 		if (Budget.Count > Budget.Limit)
 			return std::unexpected(SafetyLimit("dependencies", size_t(Budget.Limit) + 1, Budget.Limit));
 
-		ValidationTimer.Stop();
-		FScopedMicrosecondTimer RangeTimer(State->Phases.RangeMicroseconds);
 		if (auto Result = InitResourceStates(State->Resources, State->Root, State->Options.Budget.MaxSubresources); !Result)
 			return Result;
 
-		RangeTimer.Stop();
-		FScopedMicrosecondTimer DependencyTimer(State->Phases.DependencyMicroseconds);
 		if (auto Error = BuildHazardDependencies(Passes,
 			State->Resources, Budget,
 			State->Options.bEnableAsyncCompute); !Error.has_value())
 			return Error;
 
-		DependencyTimer.Stop();
-		FScopedMicrosecondTimer CullingTimer(State->Phases.CullingMicroseconds);
 		const std::vector<bool> Retained = FindRetainedPasses(Passes,
 			State->Options.bEnablePassCulling);
 
-		CullingTimer.Stop();
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("RDG.BuildExecutionPlan");
-			FScopedMicrosecondTimer PlanTimer(State->Phases.PlanMicroseconds);
 			CompiledState->Owner = State->Owner;
 			CompiledState->Resources = State->Resources;
 			CompiledState->Passes.reserve(PassCount);
 			CompiledState->RuntimePasses.reserve(PassCount);
-			CompiledState->Dependencies.reserve(Budget.Count);
-			CompiledState->ResourceLifetimes.reserve(ResourceCount);
-			for (uint32 ResourceIndex = 0; ResourceIndex < State->Resources.size(); ++ResourceIndex)
-			{
-				const auto& Resource = State->Resources[ResourceIndex];
-				CompiledState->ResourceLifetimes.push_back({Resource.Name, std::numeric_limits<uint32>::max(), 0, Resource.bExternal, true});
-			}
+			CompiledState->ResourceLifetimes.resize(ResourceCount);
 
 			for (uint32 ScheduledIndex = 0; ScheduledIndex < PassCount; ++ScheduledIndex)
 			{
@@ -1263,13 +1238,11 @@ namespace Durin
 						if (Pass.CrossPipelineProducer == UINT32_MAX || Producer.PassIndex > Pass.CrossPipelineProducer)
 							Pass.CrossPipelineProducer = Producer.PassIndex;
 					}
-					CompiledState->Dependencies.push_back({Producer.PassIndex, ScheduledIndex,
-						Producer.IsExplicit() ? std::nullopt : std::optional{State->Resources[Producer.ResourceIndex].Name}});
+					++CompiledState->DependencyCount;
 				}
 				const uint32 CompiledPassIndex = static_cast<uint32>(CompiledState->Passes.size());
-				FRDGCompiledPass CompiledPass{.Name = std::string(Pass.Name), .Type = Pass.Type,
-					.DeclarationIndex = ScheduledIndex,
-					.ParameterStructName = !Pass.IsSentinel() ? Pass.GetParameters().GetMetadata()->StructName : ""};
+				FRDGCompiledPass CompiledPass{.Name = Pass.Name, .Type = Pass.Type,
+					.DeclarationIndex = ScheduledIndex};
 				CompiledPass.bRaster = Pass.Raster.has_value();
 				uint32 BufferUses = 0, TextureUses = 0;
 				const bool bAsync = State->Options.bEnableAsyncCompute && Pass.bAsyncComputeEligible;
@@ -1284,11 +1257,7 @@ namespace Durin
 					if (Use.Kind == ERDGResourceKind::Buffer) BufferUses += ReferenceCount;
 					else TextureUses += ReferenceCount;
 					auto& Lifetime = CompiledState->ResourceLifetimes[Use.ResourceIndex];
-					if (Lifetime.bCulled)
-					{
-						Lifetime.FirstPass = CompiledPassIndex;
-						Lifetime.bCulled = false;
-					}
+					if (Lifetime.IsCulled()) Lifetime.FirstPass = CompiledPassIndex;
 					Lifetime.LastPass = CompiledPassIndex;
 					return SelectionCount > 1 ? State->Root.AllocArray<FMergeState>(SelectionCount) : nullptr;
 				});
@@ -1306,11 +1275,6 @@ namespace Durin
 			CompiledState->PrepareResourceSchedule(*PassToSubmission, State->Options.bEnableTransientAliasing);
 			CompiledState->PrepareRecording();
 
-			std::ranges::sort(CompiledState->Dependencies,
-				[](const auto& A, const auto& B) {
-					return std::tie(A.BeforePass, A.AfterPass)
-						< std::tie(B.BeforePass, B.AfterPass);
-				});
 			Compiled = std::move(CompiledState);
 			State->bCompiled = true;
 			if (Diagnostics) CollectDiagnostics();

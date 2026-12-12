@@ -56,11 +56,10 @@ namespace Durin
 	// Reports the retained scheduled interval of one declared resource.
 	struct FRDGResourceLifetime final
 	{
-		std::string Name;
-		uint32 FirstPass = 0;
+		uint32 FirstPass = UINT32_MAX;
 		uint32 LastPass = 0;
-		bool bExternal = false;
-		bool bCulled = false;
+
+		auto IsCulled() const -> bool { return FirstPass == UINT32_MAX; }
 	};
 
 	// Explains whether one declared pass survived explicit-root reachability.
@@ -71,53 +70,23 @@ namespace Durin
 		std::string Reason;
 	};
 
-	// CPU phase durations in microseconds. Unentered phases remain zero; entered
-	// phases retain elapsed time on failure/unwinding. Sub-microsecond work rounds down.
-	struct FRDGPhaseTimings final
-	{
-		uint64 ValidationMicroseconds = 0;
-		uint64 RangeMicroseconds = 0;
-		uint64 DependencyMicroseconds = 0;
-		uint64 CullingMicroseconds = 0;
-		uint64 PlanMicroseconds = 0;
-		uint64 PreparationMicroseconds = 0;
-		uint64 RecordingMicroseconds = 0;
-	};
-
 	// Reports graph shape and CPU cost without affecting execution correctness.
 	struct FRDGStatistics final
 	{
 		uint32 DeclaredPasses = 0;
-		// Graph arena requests for authored passes, their declaration slices and names.
-		// Excludes parameter payloads, graph tables, validation scratch and the export node.
-		uint32 PassStorageAllocations = 0;
 		uint32 CreatedViews = 0;
 		uint32 ScheduledPasses = 0;
 		uint32 CulledPasses = 0;
 		uint32 Dependencies = 0;
 		uint32 BufferTransitions = 0;
-		// Executable entries after range compaction; regression budgets use this count.
+		// Executable entries after range compaction.
 		uint32 TextureTransitions = 0;
 		// Subresource barrier events before compaction, including repeated transitions.
 		uint32 TextureTransitionSubresources = 0;
+		// Both durations are zero unless capture or bMeasureTime is enabled.
 		uint64 CompileMicroseconds = 0;
 		// Includes preparation and recording; excludes compilation and authoring.
 		uint64 ExecuteMicroseconds = 0;
-		FRDGPhaseTimings Phases;
-		bool bPassRegressionBudgetExceeded = false;
-		bool bDependencyRegressionBudgetExceeded = false;
-		bool bBufferTransitionRegressionBudgetExceeded = false;
-		bool bTextureTransitionRegressionBudgetExceeded = false;
-		bool bCompileBudgetExceeded = false;
-		bool bExecuteBudgetExceeded = false;
-
-		auto IsStructuralRegressionBudgetExceeded() const -> bool
-		{
-			return bPassRegressionBudgetExceeded
-				|| bDependencyRegressionBudgetExceeded
-				|| bBufferTransitionRegressionBudgetExceeded
-				|| bTextureTransitionRegressionBudgetExceeded;
-		}
 	};
 
 	// Pointer-free pass record suitable for persistence and tooling.

@@ -851,11 +851,8 @@ namespace Durin
 				<< ",dependencies=" << Statistics.Dependencies
 				<< ",texture_transitions=" << Statistics.TextureTransitions
 				<< ",submission_batches=" << Capture.ExecutionPlan.Batches.size()
-				<< ",record_us=" << Statistics.Phases.RecordingMicroseconds
 				<< ",compile_us=" << Statistics.CompileMicroseconds
 				<< ",execute_us=" << Statistics.ExecuteMicroseconds
-				<< ",compile_budget_exceeded=" << Statistics.bCompileBudgetExceeded
-				<< ",execute_budget_exceeded=" << Statistics.bExecuteBudgetExceeded
 				<< '\n';
 			const auto& Allocation =
 				GraphCaptures[Index].AllocationStatistics;

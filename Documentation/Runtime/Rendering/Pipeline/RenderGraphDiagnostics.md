@@ -16,11 +16,19 @@ A normally returning graph has published its
 extractions. Resource retirement follows the GPU completion signal.
 
 Call `BeginCapture()` once before the first pass to enable detailed collection.
-Both `Capture()` and `GetCullingDecisions()` require this opt-in. Statistics,
-dependencies and resource lifetimes remain available without capture.
+`Capture()` requires this opt-in. The compiler counts retained dependencies
+even when capture is off. Snapshot creation builds and sorts the named edges
+from retained producers. Each lifetime indexes the parallel resource table
+for its name and external status. An invalid first pass indicates a culled resource.
 `Capture()` copies pointer-free pass, resource, parameter and executable transition
 records, dependencies, lifetimes, culling decisions, allocation observations
 and CPU timings. The editor can inspect this snapshot after builder destruction.
+Compiled passes borrow their declaration names until the builder is destroyed.
+Snapshots own the names and read parameter struct names from declaration metadata.
+The export sentinel has an empty parameter struct name. With capture enabled,
+`MarkPassRoot` copies the latest explicit reason. Snapshot creation derives
+automatic reasons from the compiled graph, including external writes and graph
+outputs. Culling decisions remain empty until compilation succeeds.
 Compilation records authored parameter fields when capture is enabled.
 Allocation updates physical resource observations. Snapshots identify textures and buffers by graph-local compiler indices.
 
@@ -92,43 +100,26 @@ raster placement. Each handoff indexes its buffer or texture transition in
 the compiled pass or epilogue batch. For managed transitions, inspect
 `bPassManagedTransition` and `ResultAccess` on the declared parameter.
 
-`FRDGBudget` separates structural safety limits from regression budgets.
+`FRDGBudget` defines structural safety limits.
 `TextureTransitions` counts executable entries after per-use coalescing;
 `TextureTransitionSubresources` counts the per-subresource barrier events behind
 them, including repeated transitions. Coalescing runs where a transition is
 generated: consecutive layers first, then whole-mip ranges, only for the same
 resource, aspect, access, discard intent, source queue and producer submissions.
-`RegressionMaxTextureTransitions`
-applies to coalesced entries; `MaxTextureTransitions` bounds the same entries
-because generation is already coalesced.
+`MaxTextureTransitions` bounds coalesced entries.
 `MaxSubresources` bounds one tracked state per subresource, including unused
 subresources of referenced textures.
 The `Max*` structural limits are deliberately broad deterministic compile gates
 that protect graph construction from catastrophic growth. Errors name the
-exceeded dimension and include actual and limit values. `RegressionMax*`
-thresholds describe the expected shape of a named production graph: statistics
-report individual overages, captures preserve the selected budget, and a graph
-remains executable when one is exceeded. Compile and execute CPU thresholds are
-also observational; wall-clock or regression-budget observation never rejects
-compilation, aborts execution, or changes renderer correctness.
+exceeded dimension and include actual and limit values. Qualification tests compare graph counts
+and elapsed times against workload-specific expectations.
 
-`PassStorageAllocations` counts graph arena requests for authored pass objects,
-callbacks, resource declarations and copied names. It excludes parameter payloads,
-graph tables, validation scratch and the compile-time export node. The arena can
-serve many requests from one heap block, so this counter cannot measure heap traffic.
-
-CPU timing uses Core's monotonic `FTime` clock and scope timers. Statistics and
-captures expose `Phases` for validation (including export construction and
-explicit edges), resource layout construction, hazard dependencies,
-culling, and execution-plan generation (barriers, lifetimes, allocation requests,
-and publication). `CompileMicroseconds` covers the whole private compile call.
-`ExecuteMicroseconds` retains its preparation-plus-recording meaning:
-`PreparationMicroseconds` includes allocation, backing validation and adoption;
-`RecordingMicroseconds` includes transition pointer resolution, RHI commands,
-callbacks, final transitions and extraction publication. Neither total includes
-caller-side graph authoring or GPU completion. Phase durations round down to
-microseconds and need not sum to the total because of boundary and cleanup work.
-Unentered phases remain zero.
+Capture or `FRDGBuilderOptions::bMeasureTime` enables monotonic CPU timing.
+Otherwise both durations are zero. `CompileMicroseconds` covers compilation.
+`ExecuteMicroseconds` covers preparation, recording and extraction publication.
+Both exclude graph authoring and GPU completion. Use CPU profiler zones for
+phase-level analysis. Execution samples include preparation and should be
+compared only with samples covering the same work.
 
 The scene CPU timing sink reads statistics and submission counts without enabling
 capture. `RDGQualificationTests` also separates timed compiles from captured

@@ -116,26 +116,14 @@ namespace Durin::LevelEditor
 		auto DrawBudgetRow(
 			const char* Label,
 			uint64 Actual,
-			uint64 RegressionLimit,
-			uint64 SafetyLimit,
-			bool bRegressionExceeded) -> void
+			uint64 SafetyLimit) -> void
 		{
 			ImGui::TableNextRow();
 			ImGui::TableNextColumn();
 			ImGui::TextUnformatted(Label);
 			ImGui::TableNextColumn();
 			constexpr uint32 Unlimited = std::numeric_limits<uint32>::max();
-			if (RegressionLimit == Unlimited)
-				ImGui::Text("%llu", static_cast<unsigned long long>(Actual));
-			else if (bRegressionExceeded)
-				ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.2f, 1.0f),
-					"%llu / %llu regression",
-					static_cast<unsigned long long>(Actual),
-					static_cast<unsigned long long>(RegressionLimit));
-			else
-				ImGui::Text("%llu / %llu regression",
-					static_cast<unsigned long long>(Actual),
-					static_cast<unsigned long long>(RegressionLimit));
+			ImGui::Text("%llu", static_cast<unsigned long long>(Actual));
 			if (SafetyLimit != Unlimited)
 			{
 				ImGui::SameLine();
@@ -363,22 +351,11 @@ namespace Durin::LevelEditor
 			ImGui::TableSetupColumn("Usage", ImGuiTableColumnFlags_WidthFixed,
 				ValueWidth);
 			const FRDGBudget& Budget = Capture->Budget;
-			DrawBudgetRow("Passes", Statistics.DeclaredPasses,
-				Budget.RegressionMaxPasses, Budget.MaxPasses,
-				Statistics.bPassRegressionBudgetExceeded);
-			DrawBudgetRow("Dependencies", Statistics.Dependencies,
-				Budget.RegressionMaxDependencies, Budget.MaxDependencies,
-				Statistics.bDependencyRegressionBudgetExceeded);
+			DrawBudgetRow("Passes", Statistics.DeclaredPasses, Budget.MaxPasses);
+			DrawBudgetRow("Dependencies", Statistics.Dependencies, Budget.MaxDependencies);
 			DrawBudgetRow("Texture transitions", Statistics.TextureTransitions,
-				Budget.RegressionMaxTextureTransitions,
-				std::numeric_limits<uint32>::max(),
-				Statistics.bTextureTransitionRegressionBudgetExceeded);
-			DrawBudgetRow("Texture subresource transitions", Statistics.TextureTransitionSubresources,
-				std::numeric_limits<uint32>::max(), Budget.MaxTextureTransitions, false);
-			DrawBudgetRow("Buffer transitions", Statistics.BufferTransitions,
-				Budget.RegressionMaxBufferTransitions,
-				Budget.MaxBufferTransitions,
-				Statistics.bBufferTransitionRegressionBudgetExceeded);
+				Budget.MaxTextureTransitions);
+			DrawBudgetRow("Buffer transitions", Statistics.BufferTransitions, Budget.MaxBufferTransitions);
 			ImGui::EndTable();
 		}
 	}

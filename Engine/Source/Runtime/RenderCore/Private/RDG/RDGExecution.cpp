@@ -96,7 +96,6 @@ namespace Durin
 		std::vector<FBarrierMask> Lowered;
 		std::vector<FRHIBufferTransition> BufferScratch;
 		std::vector<FRHITextureTransition> TextureScratch;
-		uint64 AcquireNanoseconds = 0;
 		const FRHIQueueCapabilities* Queues = nullptr;
 		bool bExplicitSubmissions = false;
 		bool bAsync = false;
@@ -134,22 +133,14 @@ namespace Durin
 		FRHICommandListImmediate& CommandList, Durin::FRDGResourceAllocator* Allocator) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("RDG.Record");
-		FScopedMicrosecondTimer ExecuteTimer(State->Execution.Microseconds);
+		std::optional<FScopedMicrosecondTimer> ExecuteTimer;
+		if (Diagnostics || State->Options.bMeasureTime) ExecuteTimer.emplace(State->Execution.Microseconds);
 		FExecutionContext Context;
-		{
-			FScopedMicrosecondTimer PreparationTimer(State->Phases.PreparationMicroseconds);
-			PrepareExecution(Context, Allocator);
-		}
-
-		FScopedMicrosecondTimer RecordingTimer(State->Phases.RecordingMicroseconds);
+		PrepareExecution(Context, Allocator);
 		State->Execution.PassDrawCounts.resize(Compiled->Passes.size());
 		State->Lifecycle = ERDGBuilderState::Recording;
 		RecordPasses(CommandList, Context);
 		PublishExtractions(Context);
-		RecordingTimer.Stop();
-		const auto AcquireTime = Context.AcquireNanoseconds / 1000;
-		State->Phases.PreparationMicroseconds += AcquireTime;
-		State->Phases.RecordingMicroseconds -= std::min(State->Phases.RecordingMicroseconds, AcquireTime);
 	}
 
 	auto FRDGBuilder::AcquireResource(FExecutionContext& Context, uint32 Id) -> void
@@ -176,7 +167,6 @@ namespace Durin
 
 	auto FRDGBuilder::AcquireBacking(FExecutionContext& Context, const FRDGAllocationRequest& Request) -> void
 	{
-		const auto Start = FTime::Nanoseconds();
 		const auto Id = Request.ResourceId;
 		auto& Resource = State->Execution.Backings[Id];
 		const auto* Source = Request.AliasSourceId == UINT32_MAX ? nullptr : &State->Execution.Backings[Request.AliasSourceId];
@@ -210,7 +200,6 @@ namespace Durin
 			Capture.PhysicalAllocationId = Resource.PhysicalAllocationId;
 			Capture.AliasSourceId = Resource.AliasSourceId;
 		}
-		Context.AcquireNanoseconds += FTime::Nanoseconds() - Start;
 	}
 
 	auto FRDGBuilder::ReleaseResource(FExecutionContext& Context, uint32 Id) -> void

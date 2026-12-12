@@ -331,7 +331,7 @@ indices; culling therefore cannot leave a dangling submission reference.
 `SetPassAsyncComputeEligible` marks only compute passes owned by the builder;
 invalid or foreign handles produce declaration errors. During graph construction,
 `FRDGBuilder::Configure` replaces the pass culling, async compute, transient aliasing,
-and budget settings together. The three switches default to false and the budget
+CPU timing and budget settings together. All four switches default to false. The budget
 defaults to `FRDGBudget{}`. When `bEnableAsyncCompute` is enabled,
 eligible retained passes receive the logical async-compute role. Other passes
 retain the graphics role. Eligibility, policy and physical hardware availability
@@ -387,7 +387,9 @@ resource barriers, without a CPU wait between passes. The native test accessor
 exposes runtime submission signals in batch order; these are separate from the
 immutable plan and do not certify graph success or extraction publication.
 `FRDGCapture::ExecutionPlan` owns the stable
-batch identities, queue roles, dependency causes and handoff locations. No
+batch identities, queue roles, dependency causes and handoff locations.
+`ERDGSubmissionDependencyCause` distinguishes cross-pipeline dependencies,
+queue order, queue joins and resource handoffs. No
 native completion values or physical queue-family indices enter this data.
 
 ## Related Contracts

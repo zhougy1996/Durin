@@ -32,7 +32,6 @@ namespace Durin
 
 		// Declared before all borrowers so their destructors run before arena release.
 		RDGPrivate::FRDGAllocator Root;
-		uint32 PassStorageAllocations = 0;
 		FExecutionState Execution;
 		std::unordered_map<const void*, FGraphUniformBuffer> UniformBuffers;
 		std::string NameScope;
@@ -42,7 +41,6 @@ namespace Durin
 		}
 		FRDGBuilderOptions Options;
 		uint64 CompileMicroseconds = 0;
-		FRDGPhaseTimings Phases;
 		uint64 Owner = 0;
 		std::vector<RDGPrivate::FGraphResource> Resources;
 		uint32 CreatedViews = 0;
@@ -81,7 +79,7 @@ namespace Durin
 	{
 		std::vector<FRDGResourceCapture> Resources;
 		std::vector<FRDGParameterCapture> Parameters;
-		std::vector<FRDGCullingDecision> CullingDecisions;
+		std::unordered_map<uint32, std::string> RootReasons;
 	};
 
 	struct FRDGBuilder::FCompiledState
@@ -105,7 +103,7 @@ namespace Durin
 		std::vector<FRDGCompiledPass> Passes;
 		std::vector<FCompiledPassRuntime> RuntimePasses;
 		std::vector<RDGPrivate::FRasterPassInterval> RasterIntervals;
-		std::vector<FRDGDependency> Dependencies;
+		uint32 DependencyCount = 0;
 		std::vector<FRDGResourceLifetime> ResourceLifetimes;
 		std::vector<std::optional<ERDGQueueAssignment>> ScheduledQueues;
 		RDGPrivate::FRDGSentinelPass ExportPass;

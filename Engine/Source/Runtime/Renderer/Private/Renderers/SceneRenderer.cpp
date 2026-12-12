@@ -95,13 +95,12 @@ namespace Durin
 			.bEnablePassCulling = true,
 			.bEnableAsyncCompute = FamilyPipelineState.bEnableAsyncCompute,
 			.bEnableTransientAliasing = FamilyPipelineState.bEnableTransientAliasing,
+			.bMeasureTime = RendererSamples::SceneGraphStatistics.Get() != nullptr,
 			.Budget = {
 				.MaxPasses = WithUploads(Limit(256), 1),
 				.MaxDependencies = WithUploads(Limit(4096), Limit(256)),
 				.MaxBufferTransitions = WithUploads(Limit(4096), Limit(256)),
 				.MaxTextureTransitions = Limit(4096),
-				.MaxCompileMicroseconds = Limit(5000),
-				.MaxExecuteMicroseconds = Limit(250000),
 			},
 		});
 	}

@@ -74,7 +74,7 @@ namespace Durin
 		auto PopulateBaselineProductionGraph(FRDGBuilder& Builder,
 			FTextureRHIRef& OutputDestination) -> void
 		{
-			Builder.Configure({.bEnablePassCulling = true});
+			Builder.Configure({.bEnablePassCulling = true, .bMeasureTime = true});
 
 			const auto Shadow = Builder.CreateTexture(
 				BaselineDepthDesc("Scene.Shadow"), "Scene.Shadow");
@@ -259,10 +259,9 @@ namespace Durin
 				Capture.Statistics.BufferTransitions);
 		}
 
-		template <typename TestType, typename FixtureType>
+		template <typename TestType, typename FixtureType, typename ReportType>
 		auto MeasureBaselineCompiles(TestType& Test, FixtureType&& CompileFixture,
-			FRDGCapture& FirstCapture, uint64& FirstMedian, uint64& FirstP95,
-			uint64& FirstWorstP95, uint32& FirstRun) -> void
+			std::string_view Prefix, ReportType Report) -> void
 		{
 			constexpr size_t WarmupCompiles = 30;
 			constexpr size_t MeasuredCompiles = 120;
@@ -272,29 +271,19 @@ namespace Durin
 			for (size_t Run = 0; Run < Runs; ++Run)
 			{
 				std::array<uint64, MeasuredCompiles> Samples{};
-				for (size_t Index = 0; Index < MeasuredCompiles; ++Index)
-				{
-					Samples[Index] = CompileFixture();
-				}
+				for (auto& Sample : Samples) Sample = CompileFixture();
 				std::ranges::sort(Samples);
-				const uint64 Median = (Samples[59] + Samples[60]) / 2;
-				const uint64 P95 = Samples[113];
-				if (Run == 0)
-				{
-					FirstMedian = Median;
-					FirstP95 = P95;
-					FirstWorstP95 = P95;
-					FirstRun = 1;
-				}
-				else FirstWorstP95 = std::max(FirstWorstP95, P95);
-				Test.RecordProperty(std::format("production_run_{}_median_us", Run + 1), Median);
-				Test.RecordProperty(std::format("production_run_{}_p95_us", Run + 1), P95);
-				RecordBaselineRun(FirstCapture, static_cast<uint32>(Run + 1), Median, P95);
+				const uint64 Median = (Samples[MeasuredCompiles / 2 - 1] + Samples[MeasuredCompiles / 2]) / 2;
+				const uint64 P95 = Samples[(MeasuredCompiles * 95 + 99) / 100 - 1];
+				EXPECT_GT(Median, 0u);
+				Test.RecordProperty(std::format("{}_run_{}_median_us", Prefix, Run + 1), Median);
+				Test.RecordProperty(std::format("{}_run_{}_p95_us", Prefix, Run + 1), P95);
+				Report(Run + 1, Median, P95);
 			}
-			Test.RecordProperty("production_warmup_compiles", static_cast<uint64>(WarmupCompiles));
-			Test.RecordProperty("production_measured_compiles", static_cast<uint64>(MeasuredCompiles));
-			Test.RecordProperty("production_runs", static_cast<uint64>(Runs));
-			Test.RecordProperty("production_authority", "diagnostic");
+			Test.RecordProperty(std::format("{}_warmup_compiles", Prefix), WarmupCompiles);
+			Test.RecordProperty(std::format("{}_measured_compiles", Prefix), MeasuredCompiles);
+			Test.RecordProperty(std::format("{}_runs", Prefix), Runs);
+			Test.RecordProperty(std::format("{}_authority", Prefix), "diagnostic");
 		}
 	}
 
@@ -302,7 +291,6 @@ namespace Durin
 	{
 		FRDGBuilder Builder;
 		Builder.BeginCapture();
-		Builder.Configure({.Budget = {.MaxCompileMicroseconds = 1'000'000}});
 		const auto Started = std::chrono::steady_clock::now();
 		auto Parameters = Builder.AllocParameters<FLargeBufferGraphParameters>();
 		for (uint32 Index = 0; Index < Parameters->Buffers.size(); ++Index)
@@ -317,7 +305,7 @@ namespace Durin
 		auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 		ASSERT_TRUE(Result.has_value()) << Result.error();
 		EXPECT_EQ(Builder.Capture().Parameters.size(), 128u);
-		EXPECT_FALSE(Builder.GetStatistics().bCompileBudgetExceeded);
+		EXPECT_LE(Builder.GetStatistics().CompileMicroseconds, 1'000'000u);
 		EXPECT_EQ(Builder.Capture().Parameters.back().FieldPath,
 			"FLargeBufferGraphParameters.Buffers[127]");
 	}
@@ -327,42 +315,20 @@ namespace Durin
 		auto CompileFixture = [](FRDGCapture* Capture = nullptr) {
 			FRDGBuilder Builder;
 			if (Capture) Builder.BeginCapture();
+			Builder.Configure({.bMeasureTime = true});
 			PopulateRDGSyntheticCompileGraph(Builder);
 			const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
 			EXPECT_TRUE(Result.has_value()) << Result.error();
 			if (Capture) *Capture = Builder.Capture();
 			return Builder.GetStatistics().CompileMicroseconds;
 		};
-		constexpr size_t WarmupCompiles = 30;
-		constexpr size_t MeasuredCompiles = 120;
-		constexpr size_t Runs = 3;
-		for (size_t Index = 0; Index < WarmupCompiles; ++Index)
-			CompileFixture();
-
-		std::array<uint64, Runs> Medians{};
-		std::array<uint64, Runs> P95s{};
 		FRDGCapture First;
 		CompileFixture(&First);
-		for (size_t Run = 0; Run < Runs; ++Run)
-		{
-			std::array<uint64, MeasuredCompiles> Samples{};
-			for (size_t Index = 0; Index < MeasuredCompiles; ++Index)
-			{
-				Samples[Index] = CompileFixture();
-			}
-			std::ranges::sort(Samples);
-			Medians[Run] = (Samples[59] + Samples[60]) / 2;
-			P95s[Run] = Samples[113];
-			RecordProperty(std::format("baseline_run_{}_median_us", Run + 1), Medians[Run]);
-			RecordProperty(std::format("baseline_run_{}_p95_us", Run + 1), P95s[Run]);
+		MeasureBaselineCompiles(*this, CompileFixture, "baseline", [](size_t Run, uint64 Median, uint64 P95) {
 			std::cout << std::format(
 				"RHI_RDG_BASELINE workload=synthetic_compile_128_passes,run={},median_us={},p95_us={},authority=diagnostic\n",
-				Run + 1, Medians[Run], P95s[Run]);
-		}
-		RecordProperty("baseline_warmup_compiles", WarmupCompiles);
-		RecordProperty("baseline_measured_compiles", MeasuredCompiles);
-		RecordProperty("baseline_runs", Runs);
-		RecordProperty("baseline_authority", "diagnostic");
+				Run, Median, P95);
+		});
 
 		FRDGCapture Second;
 		CompileFixture(&Second);
@@ -386,10 +352,9 @@ namespace Durin
 
 		FRDGCapture First;
 		CompileFixture(&First);
-		uint64 FirstMedian = 0, FirstP95 = 0, WorstP95 = 0;
-		uint32 FirstRun = 0;
-		MeasureBaselineCompiles(*this, CompileFixture, First, FirstMedian, FirstP95,
-			WorstP95, FirstRun);
+		MeasureBaselineCompiles(*this, CompileFixture, "production", [&](size_t Run, uint64 Median, uint64 P95) {
+			RecordBaselineRun(First, static_cast<uint32>(Run), Median, P95);
+		});
 
 		// The declaration shape is the gate: a plan rewrite must not silently change
 		// how many passes survive culling, how many edges exist, or how many
@@ -416,16 +381,10 @@ namespace Durin
 		EXPECT_EQ(First.Statistics.Dependencies, 10u);
 		EXPECT_EQ(First.Statistics.TextureTransitions, 20u);
 		EXPECT_EQ(First.Statistics.BufferTransitions, 4u);
-		EXPECT_FALSE(First.Statistics.IsStructuralRegressionBudgetExceeded());
 		EXPECT_TRUE(First.bCompiled);
 
-		// The dump stays byte-identical, so a plan rewrite cannot hide behind
-		// non-deterministic diagnostic text.
 		FRDGCapture Second;
 		CompileFixture(&Second);
 		EXPECT_EQ(First.ExecutionPlan, Second.ExecutionPlan);
-		EXPECT_GT(FirstMedian, 0u);
-		EXPECT_GT(WorstP95, 0u);
-		EXPECT_EQ(FirstRun, 1u);
 	}
 }

@@ -1621,40 +1621,34 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	ASSERT_EQ(AuthoringDurations.size(), WarmupFrames + MeasuredFrames);
 	ASSERT_EQ(CPUStatistics.size(), AuthoringDurations.size());
 	ASSERT_EQ(BatchCounts.size(), AuthoringDurations.size());
-	std::vector<uint64> AuthoringSamples, CompileSamples, RecordSamples, PassStorageSamples;
+	std::vector<uint64> AuthoringSamples, CompileSamples, ExecuteSamples;
 	for (uint32 Index = WarmupFrames; Index < AuthoringDurations.size(); ++Index)
 	{
 		AuthoringSamples.push_back(AuthoringDurations[Index]);
-		PassStorageSamples.push_back(CPUStatistics[Index].PassStorageAllocations);
-		EXPECT_GT(CPUStatistics[Index].PassStorageAllocations, 0u);
 		CompileSamples.push_back(CPUStatistics[Index].CompileMicroseconds);
-		RecordSamples.push_back(CPUStatistics[Index].Phases.RecordingMicroseconds);
+		ExecuteSamples.push_back(CPUStatistics[Index].ExecuteMicroseconds);
 		EXPECT_EQ(BatchCounts[Index], BatchCounts[WarmupFrames]);
 		EXPECT_EQ(CPUStatistics[Index].CreatedViews, CPUStatistics[WarmupFrames].CreatedViews);
 	}
 	std::ranges::sort(AuthoringSamples);
-	std::ranges::sort(PassStorageSamples);
 	std::ranges::sort(CompileSamples);
-	std::ranges::sort(RecordSamples);
+	std::ranges::sort(ExecuteSamples);
 	std::cout << "RDG_SCENE_CPU_QUALIFICATION authority=observation,resolution=1920x1080,warmup_frames=" << WarmupFrames
 		<< ",measured_frames=" << MeasuredFrames
-		<< ",pass_storage_allocations_median=" << Median(PassStorageSamples)
 		<< ",views_per_graph=" << CPUStatistics[WarmupFrames].CreatedViews
 		<< ",declared_passes=" << CPUStatistics[WarmupFrames].DeclaredPasses
 		<< ",scheduled_passes=" << CPUStatistics[WarmupFrames].ScheduledPasses
 		<< ",culled_passes=" << CPUStatistics[WarmupFrames].CulledPasses
-		<< ",pass_storage_allocations_p95=" << Percentile95(PassStorageSamples)
 		<< ",author_median_ns=" << Median(AuthoringSamples) << ",author_p95_ns=" << Percentile95(AuthoringSamples)
 		<< ",compile_median_us=" << Median(CompileSamples) << ",compile_p95_us=" << Percentile95(CompileSamples)
-		<< ",record_median_us=" << Median(RecordSamples) << ",record_p95_us=" << Percentile95(RecordSamples)
+		<< ",execute_median_us=" << Median(ExecuteSamples) << ",execute_p95_us=" << Percentile95(ExecuteSamples)
 		<< ",submission_batches=" << BatchCounts[WarmupFrames] << '\n';
-	RecordProperty("scene_pass_storage_allocations_p95", std::to_string(Percentile95(PassStorageSamples)));
 	RecordProperty("scene_author_median_ns", std::to_string(Median(AuthoringSamples)));
 	RecordProperty("scene_author_p95_ns", std::to_string(Percentile95(AuthoringSamples)));
 	RecordProperty("scene_compile_median_us", std::to_string(Median(CompileSamples)));
 	RecordProperty("scene_compile_p95_us", std::to_string(Percentile95(CompileSamples)));
-	RecordProperty("scene_record_median_us", std::to_string(Median(RecordSamples)));
-	RecordProperty("scene_record_p95_us", std::to_string(Percentile95(RecordSamples)));
+	RecordProperty("scene_execute_median_us", std::to_string(Median(ExecuteSamples)));
+	RecordProperty("scene_execute_p95_us", std::to_string(Percentile95(ExecuteSamples)));
 	CPUStatistics.clear();
 	BatchCounts.clear();
 	GGraphCPUStatistics = &CPUStatistics;

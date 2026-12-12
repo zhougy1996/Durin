@@ -44,29 +44,21 @@ namespace Durin
 		auto operator==(const FRDGDependency&) const -> bool = default;
 	};
 
-	// Separates catastrophic graph-shape safety limits from observational budgets.
+	// Hard limits on graph size and compiler scratch storage.
 	struct FRDGBudget final
 	{
 		uint32 MaxPasses = std::numeric_limits<uint32>::max();
-		// Counts unique declared edges before culling; regression budgets count retained edges.
+		// Counts unique declared edges before culling.
 		uint32 MaxDependencies = std::numeric_limits<uint32>::max();
 		uint32 MaxBufferTransitions = std::numeric_limits<uint32>::max();
 		// Bounds generated texture transitions after per-use coalescing.
 		uint32 MaxTextureTransitions = std::numeric_limits<uint32>::max();
-		uint32 RegressionMaxPasses = std::numeric_limits<uint32>::max();
-		uint32 RegressionMaxDependencies = std::numeric_limits<uint32>::max();
-		uint32 RegressionMaxBufferTransitions =
-			std::numeric_limits<uint32>::max();
-		uint32 RegressionMaxTextureTransitions =
-			std::numeric_limits<uint32>::max();
 		// Bound scratch allocation before culling, including exports.
 		uint32 MaxResources = 65'536;
 		uint32 MaxUses = 1'048'576;
 		// One tracked state per texture subresource, including unused subresources of
 		// a referenced texture.
 		uint32 MaxSubresources = 262'144;
-		uint64 MaxCompileMicroseconds = std::numeric_limits<uint64>::max();
-		uint64 MaxExecuteMicroseconds = std::numeric_limits<uint64>::max();
 	};
 
 	// Graph-local submission identity, independent of native queues and GPU values.
@@ -100,12 +92,20 @@ namespace Durin
 		auto operator==(const FRDGSubmissionBatch&) const -> bool = default;
 	};
 
+	enum class ERDGSubmissionDependencyCause : uint8
+	{
+		CrossPipeline,
+		QueueOrder,
+		QueueJoin,
+		ResourceHandoff
+	};
+
 	// Dependency causes survive batching; queue order is an explicit execution edge.
 	struct FRDGSubmissionDependency final
 	{
 		FRDGSubmissionId Before;
 		FRDGSubmissionId After;
-		std::string Cause;
+		ERDGSubmissionDependencyCause Cause;
 		auto operator==(const FRDGSubmissionDependency&) const -> bool = default;
 	};
 
@@ -226,10 +226,9 @@ namespace Durin
 	// Owns the compiled pass order and transition batches for one graph.
 	struct FRDGCompiledPass final
 	{
-		std::string Name;
+		std::string_view Name; // Borrows the declaration name for the builder lifetime.
 		ERDGPassType Type = ERDGPassType::Graphics;
 		uint32 DeclarationIndex = 0;
-		std::string ParameterStructName;
 		FRDGBarrierBatch Barriers;
 		bool bRaster = false;
 		bool bRasterBegin = false;

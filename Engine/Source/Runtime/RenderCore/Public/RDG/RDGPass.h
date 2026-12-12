@@ -100,7 +100,7 @@ namespace Durin
 			FTextureState(FRDGTextureRef Handle, RDGPrivate::FRDGArrayAllocator Allocator)
 				: Texture(Handle), PassSubresources(Allocator) {}
 
-			void AddAccess(const RDGPrivate::FLoweredParameter& Use, uint32& Allocations);
+			void AddAccess(const RDGPrivate::FLoweredParameter& Use);
 
 			FRDGTextureRef Texture;
 			FSubresourceState State;
@@ -176,14 +176,13 @@ namespace Durin
 		uint64 BufferUploadBytes = 0;
 		bool bRoot = false;
 		bool bDispatchAfter = false;
-		std::string RootReason;
 
 	protected:
 		RENDERCORE_API FRDGPass(const FInitializer& Init, EMode InMode);
 
 	private:
 		friend class FRDGBuilder;
-		auto AddAccess(uint32 PassIndex, const RDGPrivate::FLoweredParameter& Use, RDGPrivate::FGraphResource& Resource, uint32& Allocations) -> uint32;
+		auto AddAccess(uint32 PassIndex, const RDGPrivate::FLoweredParameter& Use, RDGPrivate::FGraphResource& Resource) -> uint32;
 		const FRDGParameterStruct* const Parameters;
 		virtual void Execute(FRHICommandList& Commands,
 			std::shared_ptr<const FRHIParallelRenderPassInfo> Info = {}) const = 0;

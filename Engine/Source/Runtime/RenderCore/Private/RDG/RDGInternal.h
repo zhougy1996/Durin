@@ -143,7 +143,6 @@ namespace Durin::RDGPrivate
 		FRDGSentinelPass() : FRDGPass({"RDG.Export", ERDGPassType::Graphics, {}, nullptr}, EMode::Sentinel)
 		{
 			bRoot = true;
-			RootReason = "graph output";
 		}
 		void Execute(FRHICommandList&, std::shared_ptr<const FRHIParallelRenderPassInfo>) const override
 		{
@@ -353,7 +352,7 @@ namespace Durin::RDGPrivate
 	{
 		for (uint32 Id = 0; Id < Resources.size(); ++Id)
 		{
-			if (Lifetimes[Id].bCulled) continue;
+			if (Lifetimes[Id].IsCulled()) continue;
 			auto& Resource = Resources[Id];
 			for (auto& State : Resource.GetTrackingStates())
 				std::construct_at(&State.Barrier, FBarrierState{.Access = Resource.InitialAccess});
@@ -390,7 +389,7 @@ namespace Durin::RDGPrivate
 		for (uint32 Id = 0; Id < Resources.size(); ++Id)
 		{
 			auto& Resource = Resources[Id];
-			if (Lifetimes[Id].bCulled) continue;
+			if (Lifetimes[Id].IsCulled()) continue;
 			const auto FinalAccess = Resource.GetFinalAccess();
 			const auto EmitFinal = [&](size_t I) {
 				const auto& History = Resource.GetTrackingState(I).Barrier;

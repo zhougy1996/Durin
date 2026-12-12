@@ -1791,7 +1791,7 @@ namespace
                 const auto Consumer = std::ranges::find(Passes, "Culling.Consumer", &FRDGCompiledPass::Name);
                 ASSERT_NE(Consumer, Passes.end());
                 const auto ConsumerIndex = static_cast<uint32>(Consumer - Passes.begin());
-                EXPECT_TRUE(std::ranges::any_of(Rejected.GetDependencies(), [&](const auto& Dependency) { return Dependency.AfterPass == ConsumerIndex; }));
+                EXPECT_TRUE(std::ranges::any_of(Rejected.Capture().Dependencies, [&](const auto& Dependency) { return Dependency.AfterPass == ConsumerIndex; }));
                 EXPECT_FALSE(Rejected.GetExecutionPlan().Dependencies.empty());
             }
             {

@@ -643,7 +643,6 @@ namespace Durin
 		require(NameSize <= SIZE_MAX - PassSize);
 		// Copy dynamic names immediately after the concrete pass and its inline lambda.
 		auto* Storage = static_cast<std::byte*>(State->Root.Alloc(PassSize + NameSize, PassAlignment));
-		++State->PassStorageAllocations;
 		if (bCopyName)
 		{
 			auto* Text = reinterpret_cast<char*>(Storage + PassSize);
@@ -677,7 +676,7 @@ namespace Durin
 			"root handle invalid: index={}",
 			Pass.Index);
 		State->Passes[Pass.Index]->bRoot = true;
-		State->Passes[Pass.Index]->RootReason = std::string(Reason);
+		if (Diagnostics) Diagnostics->RootReasons[Pass.Index] = Reason;
 	}
 
 	auto FRDGBuilder::AddDispatchHint(FRDGPassHandle Pass) -> void

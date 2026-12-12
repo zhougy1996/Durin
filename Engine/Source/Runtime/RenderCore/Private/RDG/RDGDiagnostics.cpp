@@ -14,14 +14,9 @@ namespace Durin
 	void FRDGBuilder::CollectDiagnostics()
 	{
 		auto* Result = Diagnostics.get();
-		for (uint32 Index = 0; Index < Compiled->ScheduledQueues.size(); ++Index)
+		for (uint32 Index = 0; Index < State->Passes.size(); ++Index)
 		{
-			const FRDGPass& Pass = *(Index < State->Passes.size() ? State->Passes[Index].get() : &Compiled->ExportPass);
-			Result->CullingDecisions.push_back({std::string(Pass.Name), !Compiled->ScheduledQueues[Index].has_value(),
-				Compiled->ScheduledQueues[Index].has_value() ? (Pass.bRoot ? Pass.RootReason : "producer dependency")
-					: "unreachable from a root"});
-			if (Pass.IsSentinel()) continue;
-			const auto& Parameters = Pass.GetParameters();
+			const auto& Parameters = State->Passes[Index]->GetParameters();
 			Parameters.EnumerateLayout([&](const auto& Element, const auto& Leaf) {
 				const auto& Member = *Leaf.Metadata;
 				FLoweredParameter Use;
@@ -67,10 +62,10 @@ namespace Durin
 				Capture.BufferSize = Resource.GraphBuffer->Desc.Size;
 				Capture.BufferStride = Resource.GraphBuffer->Desc.Stride;
 			}
-			Capture.Preparation = Lifetime.bCulled ? "culled"
+			Capture.Preparation = Lifetime.IsCulled() ? "culled"
 				: Resource.bExternal ? "external"
 				: "requested";
-			Capture.AllocationDisposition = Lifetime.bCulled ? "culled"
+			Capture.AllocationDisposition = Lifetime.IsCulled() ? "culled"
 				: Resource.bExternal ? "external"
 				: "pending";
 		}
@@ -97,19 +92,6 @@ namespace Durin
 		return PassIndex < Counts.size() ? Counts[PassIndex] : 0;
 	}
 
-	auto FRDGBuilder::GetDependencies() const
-		-> std::span<const FRDGDependency> { return Compiled->Dependencies; }
-	auto FRDGBuilder::GetResourceLifetimes() const
-		-> std::span<const FRDGResourceLifetime>
-	{
-		return Compiled->ResourceLifetimes;
-	}
-	auto FRDGBuilder::GetCullingDecisions() const
-		-> std::span<const FRDGCullingDecision>
-	{
-		requiref(Diagnostics, "RDG capture was not enabled. Call BeginCapture before declaring passes.");
-		return Diagnostics->CullingDecisions;
-	}
 	auto FRDGBuilder::GetFinalBarriers() const -> const FRDGBarrierBatch&
 	{ return Compiled->FinalBarriers; }
 	auto FRDGBuilder::GetExecutionPlan() const -> const FRDGExecutionPlan&
@@ -118,20 +100,14 @@ namespace Durin
 	auto FRDGBuilder::GetSubmissionSyncPoints() const -> std::span<const FRHIGPUSyncPointRef>
 	{ return State->Execution.SubmissionSyncPoints; }
 
-	auto FRDGBuilder::GetBudget() const -> const FRDGBudget&
-	{
-		return State->Options.Budget;
-	}
-
 	auto FRDGBuilder::GetStatistics() const -> FRDGStatistics
 	{
 		FRDGStatistics Result;
 		Result.DeclaredPasses = static_cast<uint32>(Compiled->ScheduledQueues.size());
-		Result.PassStorageAllocations = State->PassStorageAllocations;
 		Result.CreatedViews = State->CreatedViews;
 		Result.ScheduledPasses = static_cast<uint32>(Compiled->Passes.size());
 		Result.CulledPasses = Result.DeclaredPasses - Result.ScheduledPasses;
-		Result.Dependencies = static_cast<uint32>(Compiled->Dependencies.size());
+		Result.Dependencies = Compiled->DependencyCount;
 		Result.BufferTransitions = static_cast<uint32>(
 			Compiled->FinalBarriers.GetBufferTransitions().size());
 		Result.TextureTransitions = static_cast<uint32>(
@@ -147,22 +123,9 @@ namespace Durin
 			Result.BufferTransitions += static_cast<uint32>(Pass.Barriers.GetBufferTransitions().size());
 			Result.TextureTransitions += static_cast<uint32>(Pass.Barriers.GetTextureTransitions().size());
 		}
-		Result.Phases = State->Phases;
 		Result.CompileMicroseconds = State->CompileMicroseconds;
 		Result.ExecuteMicroseconds =
 			State->Execution.Microseconds;
-		Result.bPassRegressionBudgetExceeded = Result.DeclaredPasses
-			> State->Options.Budget.RegressionMaxPasses;
-		Result.bDependencyRegressionBudgetExceeded = Result.Dependencies
-			> State->Options.Budget.RegressionMaxDependencies;
-		Result.bBufferTransitionRegressionBudgetExceeded = Result.BufferTransitions
-			> State->Options.Budget.RegressionMaxBufferTransitions;
-		Result.bTextureTransitionRegressionBudgetExceeded = Result.TextureTransitions
-			> State->Options.Budget.RegressionMaxTextureTransitions;
-		Result.bCompileBudgetExceeded = Result.CompileMicroseconds
-			> GetBudget().MaxCompileMicroseconds;
-		Result.bExecuteBudgetExceeded = Result.ExecuteMicroseconds
-			> GetBudget().MaxExecuteMicroseconds;
 		return Result;
 	}
 
@@ -205,17 +168,39 @@ namespace Durin
 			Result.Transitions.push_back(Event);
 		}
 		std::ranges::stable_sort(Result.Transitions, {}, &FRDGTransition::PassIndex);
-		Result.Dependencies = Compiled->Dependencies;
-		Result.ResourceLifetimes = Compiled->ResourceLifetimes;
-		Result.CullingDecisions = Diagnostics->CullingDecisions;
-		Result.ExecutionPlan = Compiled->ExecutionPlan;
+		Result.Dependencies.reserve(Compiled->DependencyCount);
 		Result.Passes.reserve(Compiled->Passes.size());
-		for (const auto& Pass : Compiled->Passes)
-			Result.Passes.push_back({Pass.Name, Pass.Type, Pass.DeclarationIndex,
-				Pass.ParameterStructName,
+		for (size_t Index = 0; Index < Compiled->Passes.size(); ++Index)
+		{
+			const auto& Pass = Compiled->Passes[Index];
+			const auto& Declaration = Compiled->RuntimePasses[Index].Declaration;
+			for (const auto& Producer : Declaration.Producers)
+				Result.Dependencies.push_back({Producer.PassIndex, Pass.DeclarationIndex,
+					Producer.IsExplicit() ? std::nullopt : std::optional{State->Resources[Producer.ResourceIndex].Name}});
+			Result.Passes.push_back({std::string(Pass.Name), Pass.Type, Pass.DeclarationIndex,
+				Declaration.IsSentinel() ? "" : Declaration.GetParameters().GetMetadata()->StructName,
 				static_cast<uint32>(Pass.Barriers.GetBufferTransitions().size()),
 				static_cast<uint32>(Pass.Barriers.GetTextureTransitions().size()),
 				Pass.bRaster, Pass.bRasterBegin, Pass.bRasterEnd});
+		}
+		std::ranges::sort(Result.Dependencies, [](const auto& A, const auto& B) {
+			return std::tie(A.BeforePass, A.AfterPass) < std::tie(B.BeforePass, B.AfterPass);
+		});
+		Result.ResourceLifetimes = Compiled->ResourceLifetimes;
+		Result.CullingDecisions.reserve(Compiled->ScheduledQueues.size());
+		for (uint32 Index = 0; Index < Compiled->ScheduledQueues.size(); ++Index)
+		{
+			const FRDGPass& Pass = *(Index < State->Passes.size() ? State->Passes[Index].get() : &Compiled->ExportPass);
+			const bool bCulled = !Compiled->ScheduledQueues[Index].has_value();
+			auto& Decision = Result.CullingDecisions.emplace_back(std::string(Pass.Name), bCulled);
+			if (bCulled) Decision.Reason = "unreachable from a root";
+			else if (!Pass.bRoot) Decision.Reason = "producer dependency";
+			else if (Pass.IsSentinel()) Decision.Reason = "graph output";
+			else if (const auto It = Diagnostics->RootReasons.find(Index); It != Diagnostics->RootReasons.end())
+				Decision.Reason = It->second;
+			else Decision.Reason = "external write";
+		}
+		Result.ExecutionPlan = Compiled->ExecutionPlan;
 		return Result;
 	}
 }
