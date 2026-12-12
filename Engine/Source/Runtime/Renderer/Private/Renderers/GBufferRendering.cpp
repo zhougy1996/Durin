@@ -119,7 +119,7 @@ namespace Durin
 			const auto& Draw = PreparedMeshes.GetDraw(Index);
 			const uint8 Family = Draw.Command->PipelineKey.VertexDomain == EVertexDeformationDomain::Spline ? 1 : 0;
 			ResolvedMeshes.GBufferSourceFamilies[Draw.ResolvedIndex] = Family;
-			if (!ResolvedMeshes.Draws[Draw.ResolvedIndex].Pipelines.contains({RendererPrivate::EMeshPipelinePass::GBuffer}))
+			if (!ResolvedMeshes.Draws[Draw.ResolvedIndex].Passes.contains({RendererPrivate::EMeshPipelinePass::GBuffer}))
 				++ResolvedMeshes.GBufferSkippedSources[Family];
 		}
 

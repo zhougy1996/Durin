@@ -19,6 +19,7 @@
 namespace Durin
 {
 	class FPrimitiveSceneInfo;
+	struct FStaticMeshBatchRelevance;
 	class FInstanceCullingContext;
 	class FInstanceCullingManager;
 	struct FInstanceCullingAdmissionDiagnostics;
@@ -365,7 +366,8 @@ namespace Durin::RendererPrivate
 			-> std::shared_ptr<const FMeshPassPipeline>;
 		RENDERER_API auto FindStaticCommand(const FPrimitiveSceneInfo& Owner, const FPreparedStaticMeshPrimitive& Primitive,
 			const FPreparedStaticMeshDraw& Draw, const FMeshPassPipeline& Pipeline, const FRHIResource* MaterialUniform,
-			FResolvedStaticMeshView::FMaterialUniform* Material = nullptr) const -> FCachedMeshDrawCommand;
+			FResolvedStaticMeshView::FMaterialUniform* Material = nullptr, const FCachedMeshDrawCommandInfo* Source = nullptr) const
+			-> FCachedMeshDrawCommand;
 		RENDERER_API auto FindCachedCommand(const FKey& Key, const FPrimitiveSceneInfo& Owner,
 			FResolvedStaticMeshView::FMaterialUniform* Material = nullptr, const FVertexFactoryInputBinding* Input = nullptr) const
 			-> FCachedMeshDrawCommand;
@@ -394,11 +396,14 @@ namespace Durin::RendererPrivate
 			std::array<uint64, 2> Bindings;
 			std::shared_ptr<const FMeshPipelineIdentity> Pipeline;
 			const FVertexFactoryInputBinding* Input = nullptr;
+			// Identity only. Scene updates retire entries before resizing the relevance array.
+			const FStaticMeshBatchRelevance* Relevance = nullptr;
 			FResolvedStaticMeshView::FMaterialUniform Material;
 			auto Validate(const FVertexFactoryInputBinding* Binding, const std::array<uint64, 2>& ExpectedBindings,
 				const FMeshPipelineIdentity& ExpectedPipeline, FResolvedStaticMeshView::FMaterialUniform* OutMaterial) const
 				-> FCachedMeshDrawCommand;
 		};
+		auto GetRetainedEntry(const FCachedMeshDrawCommandInfo& Source) const -> const FEntry*;
 		auto FindStaticEntry(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList* List,
 			uint32 MeshIndex, FStaticMeshCommandVariant Variant) const -> const FEntry*;
 		auto RequireWritable() const -> void;

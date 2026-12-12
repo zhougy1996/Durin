@@ -8,9 +8,10 @@ namespace Durin
 		-> bool
 	{
 		CheckRenderingThread();
-		// Commands already prepared from another publication retain its exact RHI buffer.
+		// Update an exclusively owned buffer in place. Prepared ranges retain the old binding.
 		auto Target = UniformBuffer ? UniformBuffer : FUniformBuffer::Create();
-		if (const auto* Current = Target->GetRHI(); Current && CachedRepresentation != Material.GetRecordId()
+		if (const auto* Current = Target->GetRHI(); Current && Current->GetRefCount() > 1
+			&& CachedRepresentation != Material.GetRecordId()
 			&& (!std::ranges::equal(Target->GetData(), Material.GetUniformPayload())
 				|| !std::ranges::equal(Current->GetResourceTable(), Resources,
 					[](const auto& A, auto* B) { return A.GetReference() == B; })))

@@ -8,6 +8,7 @@
 namespace Durin
 {
 	class DMaterialInterface;
+	class FMaterialUpdateContext;
 	struct FMaterialLoadedQueryDiagnostics;
 
 	// Owns result storage, but does not retain the objects. Consume before GC.
@@ -43,6 +44,7 @@ namespace Durin
 	{
 	public:
 		ENGINE_API FObjectCacheContext();
+		explicit FObjectCacheContext(FMaterialUpdateContext& Updates) : FObjectCacheContext() { MaterialUpdates = &Updates; }
 		ENGINE_API ~FObjectCacheContext();
 		FObjectCacheContext(const FObjectCacheContext&) = delete;
 		auto operator=(const FObjectCacheContext&) -> FObjectCacheContext& = delete;
@@ -57,6 +59,8 @@ namespace Durin
 		// until scope exit; any new discovery must use a fresh context.
 		ENGINE_API auto EndDiscovery() -> void;
 	private:
+		friend class DMaterialInterface;
+		FMaterialUpdateContext* MaterialUpdates = nullptr;
 		struct FState;
 		std::unique_ptr<FState> State;
 	};

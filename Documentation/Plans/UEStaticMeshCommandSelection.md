@@ -27,11 +27,10 @@ prevents budget acceptance. Stage 1 can compare sources and test reuse of
 an immutable pipeline in a non-shipping opt-in run. Keep the default path
 and full command admission unchanged until the quiet baseline is accepted.
 
-Stage 1 uses one static slot lookup and one per-mesh selection entry point.
-Select the GBuffer variant once the final attachment layout is known. The
-opt-in packet checks static entries directly against the submitted uniform
-range and pipeline. The default packet builds a key. Both still require
-the same input, material and pipeline identity checks.
+Stage 1 carries the selected source alongside the pipeline in each resolved
+pass. The opt-in packet validates the live entry directly after material
+updates. The default packet builds a key. Both still require the same
+input, material and pipeline identity checks.
 
 ## Goal
 
@@ -234,6 +233,9 @@ Keep the existing consumer authoritative until the remaining baseline gate passe
 - [x] Compare GBuffer reuse and direct static entry validation with the
   reference lookup. Keep four and five attachments distinct, enforce
   Clear Coat requirements and recheck the exact submitted material range.
+- [x] Reuse a live source without searching the variant list a second time.
+  Check stale, foreign and republished entries and verify the fallback counts.
+- [x] Remove `CandidateSources`, `TraceCandidate` and the parallel selected-command map.
 - [ ] Close gaps in producer invalidation before trusting early hits. Exercise
   list replacement with the same numeric index, removal of one shared bucket
   owner, LOD readiness, mirrored winding, vertex input, shader, buffer, layout,
@@ -403,7 +405,87 @@ In each cooked water pass, 804 direct lookups yielded 789 hits and 15 misses.
 After accounting for pipeline and lookup path probes, every per-pass total
 matched. The 12 preceding default traces also matched after excluding the
 new key counter. These checks cover work counts and fixture assertions.
-The selection packet still searches the current slot after group updates.
+That revision still searched the current slot after group updates.
+
+#### Retaining the selected source
+
+The resolved pass now holds its pipeline, source info and optional validated
+command in one entry. The source survives prepare-only checks. The command
+is consumed by the visitor and selected again for binding. An empty provider
+build result must still fail validation. A section context hit shares only
+its pipeline and keeps the current primitive's source.
+
+After group updates the early packet checks storage, live list, source info
+identity, the specific mesh relevance and pass variant. Relevance addresses
+are compared only while entries are live. Scene resubmission retires entries
+before resizing the array. Invalid owners, lists or indices and missing
+collected bindings return a miss before lookup. For eligible draws, a
+missing or retired source or a different location triggers
+`static_reselect` and the normal variant search. Binding
+mismatches on a current entry still miss. The source alone never authorizes
+drawing.
+
+Win64 Release on base `c162daf5f` passed 202 tests per mode across 13
+paired reports in `Build/MeshSelection` (`source-*`, `lookup-*`,
+`sourceGameFresh-trace` and `lookupGameFresh-trace`). The fresh water Cook
+produced 16 packages. Each water pass recorded 789 hits and 15 misses per
+mode. The untraced early water run also passed (`untracedSource`).
+
+Outside the classification fixture, early selection matched all 6,075
+static hits and had 40 absent candidates that missed before variant search.
+No draw repeated the search. The classification fixture exercised eight
+searches per mode through direct calls, including stale and mismatched
+sources. These counters establish lookup behavior only. Timing remains open.
+
+#### Material update context
+
+UE 5.8 collects changed material interfaces in `MaterialShared.h` and can
+refresh affected draw lists in `MaterialShared.cpp`. Its render proxy
+requires coordinated render-state updates when replacing uniform buffers.
+Durin's `FMaterialUpdateContext` registers explicit interface roots and
+queries loaded dependencies once. Parent-first publications carry shader
+map, properties, parameters and compilation state. The render command
+resolves current scene membership. Each scene receives its proxies in one
+call to `FScene::UpdateStaticDrawListsForMaterials` before buffer release.
+The existing primitive dirty queue handles later rebuilds.
+
+- [x] Verify parent and instance batching, detach and stable
+  parameter edits. Preserve independent RHI release and submitted ranges.
+- [x] Verify explicit registration, independent scopes, default recreation,
+  component reregistration and exclusive versus retained uniform updates.
+- [ ] Profile scene traversal cost during multi-material compile completion
+  and shader reload on a quiet host.
+
+The explicit implementation on base `7716caabf` passed the Win64 Release
+`all` build and 341 test executions. Reports under `Build/MeshSelection` include `uectx-*`
+for material runtime, compile shutdown, renderer scene contracts, static
+mesh classification, nearest water depth and both cooked Game paths using
+`SourceCook`. Use `uefinal-*` for compile lifecycle, shader reload and
+the object query cache qualification case.
+The inactive backend left render states attached. Duplicate roots and a
+shared child produced one publication per interface. An exclusive buffer
+kept its identity while a retained range preserved the old publication.
+
+The cancellation test again observed a zero replacement ID. Its worker
+barrier used a wait that could activate standby workers. Both cancellation
+fixtures now disable compensation only inside their blocking tasks.
+All 41 lifecycle tests and three isolated repetitions passed. The reload
+fixture still logs a busy texture service for `WaterSurfaceDetailNormal`,
+also present in the earlier run. Neither cooked Game run logged that error.
+
+The earlier implicit implementation on base `40d34a3ee` passed 104 Win64
+Release material runtime tests, 41
+compile lifecycle tests, shader reload, compile shutdown and 189 renderer
+scene tests. A parent depth policy edit changed both configured proxies
+and advanced the scene revision once. Nested updates advanced it once.
+The scalar edit and detached proxy update left it unchanged. The early
+static mesh classification and nearest water depth cases also passed.
+Both default and early Release Game paths passed the cooked water demo
+with tracing off, reusing the 16 packages in `Build/MeshSelection/SourceCook`.
+Reports are under `Build/MeshSelection/ctx2-*`. On the first lifecycle
+run the shared cancellation test observed a zero replacement ID. The
+full rerun and three isolated runs passed without changes to the compiler
+or lifecycle test. The cause remains unconfirmed.
 
 ### Stage 2: Consume retained receiver commands
 
@@ -457,7 +539,7 @@ Depends on Stages 2 and 3. Preserve ordered updates for every submission.
 
 Depends on Stages 0–4. Close only with evidence for the final relevant inputs.
 
-- [ ] Remove `CandidateSources`, the trace branch of `SelectStaticPipeline`, `TraceCandidate`,
+- [ ] Remove the trace branch of `SelectStaticPipeline`,
   comparison switches, temporary probes and redundant hit-only scans and
   containers. Retain the required frame build path. Verify clean
   error exits and read-scope release. Repeat affected checks after cleanup.

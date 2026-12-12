@@ -434,10 +434,13 @@ namespace Durin
 	auto FScene::UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderProxy* const> Materials) -> void
 	{
 		CheckRenderingThread();
+		if (Materials.empty()) return;
+		std::unordered_set<FMaterialRenderProxy*> Affected;
+		if (Materials.size() > 1) Affected.insert(Materials.begin(), Materials.end());
 		bool Updated = false;
 		for (auto* Primitive : PrimitiveSceneInfos)
 			if (std::ranges::any_of(Primitive->GetProxy().GetUsedMaterials(), [&](const auto& Material) {
-				return std::ranges::find(Materials, Material.GetReference()) != Materials.end();
+				return Materials.size() == 1 ? Material.GetReference() == Materials.front() : Affected.contains(Material.GetReference());
 			}))
 			{
 				Primitive->bNeedsStaticMeshResubmission = true;

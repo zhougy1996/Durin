@@ -268,6 +268,30 @@ resource list empty through loading, proxy publication, and drawing.
   determines the logical parameter policy. Renderer consumes compiled contracts
   without traversing authored graphs.
 
+Register edited objects with `FMaterialUpdateContext::AddMaterial`,
+`AddMaterialInstance` or `AddMaterialInterface` on the game thread.
+`GetUpdatedMaterials` exposes the explicit roots. Finish the scope before GC.
+Each context is independent. A single loaded-object query expands the roots
+to affected instances. Parents publish before children. Proxies receive
+render-safe snapshots in one command. Each affected scene retires cached
+commands in one traversal before obsolete buffers are released. Standalone
+proxy setters retain their normal ordering even inside a context.
+
+The default scope detaches registered primitive render states, synchronizes
+with rendering and restores those states on exit. `ReregisterComponents`
+uses the component registration lifecycle instead. Use `0` for targeted
+draw-list updates without a flush. Compilation completion and shader reload
+select `SkipRecacheStaticPermutations` because those paths already manage
+shader requests. `SkipUpdateStaticDrawLists` requires detached proxies.
+The optional platform filter uses Durin's active `ERHIBackend`.
+
+Value-only edits with stable pass eligibility use the parameter path.
+An exclusively owned uniform buffer can update in place for the same layout.
+When another command or range retains a previous publication, changed bytes
+or resources can require a replacement. Validate the resulting binding
+before reusing a cached draw. Direct RHI teardown remains synchronous on
+the render thread.
+
 The accepted shader map and effective pipeline properties suffice for PSO
 collection. Draws retain their map, immutable render representation, and
 uniform-expression cache through submission. Layout or binding validation

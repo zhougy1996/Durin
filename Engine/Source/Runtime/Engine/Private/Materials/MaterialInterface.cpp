@@ -12,6 +12,7 @@
 #include "DynamicRHI.h"
 #include "RHIGlobals.h"
 #include "Materials/ObjectCacheContext.h"
+#include "Materials/MaterialUpdateContext.h"
 #include "MaterialLoadedQueryDiagnostics.h"
 #include "MaterialDependencyIndex.h"
 
@@ -845,7 +846,7 @@ namespace Durin
 	}
 
 	auto DMaterialInterface::SubmitMaterialRenderProxyState(
-		EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters) const -> void
+		EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters, FMaterialUpdateContext* Updates) const -> void
 	{
 		if (!bAcceptingMaterialProxyPublications
 			|| !MaterialRenderProxy)
@@ -856,13 +857,19 @@ namespace Durin
 		if (!IsRenderingThreadRunning()) return;
 
 		const auto* Resource = GetMaterialResource();
-		SubmitMaterialProxyUpdates(*MaterialRenderProxy, Resource, Flags, ChangedParameters);
+		SubmitMaterialProxyUpdates(*MaterialRenderProxy, Resource, Flags, ChangedParameters, Updates);
 		bMaterialProxyPublicationDirty = false;
 	}
 
 	auto DMaterialInterface::SubmitMaterialProxyUpdates(FMaterialRenderProxy& Proxy,
-		const FMaterialResource* Resource, EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters) const -> void
+		const FMaterialResource* Resource, EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters,
+		FMaterialUpdateContext* Updates) const -> void
 	{
+		if (Updates)
+		{
+			Updates->AddProxy(*this, Proxy, Resource);
+			return;
+		}
 		const bool ProgramChanged = EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::ParentChain);
 		if (ProgramChanged || (ChangedParameters.empty() && EnumHasAnyFlags(Flags, EMaterialRenderDirtyFlags::DynamicParameters)))
 			Proxy.SetShaderMap_GameThread(Resource ? Resource->ShaderMap : nullptr, Resource ? Resource->CollectionBindings : nullptr);
@@ -895,13 +902,26 @@ namespace Durin
 		bool bNotifyParameterChanges, FObjectCacheContext* Context, std::span<const FMaterialParameterInfo> ChangedParameters) -> void
 	{
 		if (DirtyFlags == EMaterialRenderDirtyFlags::None) return;
+		const bool Structural = EnumHasAnyFlags(DirtyFlags,
+			EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState | EMaterialRenderDirtyFlags::ParentChain);
+		if (Structural)
+		{
+			if (Context && Context->MaterialUpdates && !bNotifyParameterChanges)
+			{
+				Context->MaterialUpdates->AddMaterialInterface(this);
+				return;
+			}
+			FMaterialUpdateContext Updates(FMaterialUpdateContext::EOptions::SkipRecacheStaticPermutations);
+			Updates.AddMaterialInterface(this);
+			std::optional<FObjectCacheContext> Local;
+			if (!Context) { Local.emplace(); Context = &*Local; }
+			Updates.Update(*Context, bNotifyParameterChanges ? this : nullptr,
+				EnumHasAnyFlags(DirtyFlags, EMaterialRenderDirtyFlags::ParentChain));
+			return;
+		}
 		auto Publish = [DirtyFlags, ChangedParameters, bNotifyParameterChanges](DMaterialInterface& Owner) {
 			if (bNotifyParameterChanges && ChangedParameters.empty())
-				if (auto* Instance = Cast<DMaterialInstance>(&Owner))
-					Instance->RefreshParameterBindings(EnumHasAnyFlags(DirtyFlags, EMaterialRenderDirtyFlags::ParentChain));
-			if (EnumHasAnyFlags(DirtyFlags,
-				EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState | EMaterialRenderDirtyFlags::ParentChain))
-				Owner.PSOPrecacheOwner.Invalidate();
+				if (auto* Instance = Cast<DMaterialInstance>(&Owner)) Instance->RefreshParameterBindings();
 			++Owner.RenderChangeCount;
 			if (Owner.RenderChangeCount == 0) ++Owner.RenderChangeCount;
 			Owner.PublishMaterialRenderProxyState(DirtyFlags, ChangedParameters);

@@ -6,6 +6,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Materials/ObjectCacheContext.h"
+#include "Materials/MaterialUpdateContext.h"
 #include "DObject/ObjectLifecycle.h"
 #include "MaterialInputFingerprint.h"
 #include "MaterialCompileTestSupport.h"
@@ -233,6 +234,8 @@ namespace Durin
 		const std::shared_ptr<FMaterialResource>& Resource) -> void
 	{
 		CheckMaterialCompileGameThread();
+		FMaterialUpdateContext Updates(FMaterialUpdateContext::EOptions::SkipRecacheStaticPermutations);
+		FObjectCacheContext Context(Updates);
 		uint32 Consumed = 0;
 		while (Consumed < MaximumCompletions && (!Deadline || std::chrono::steady_clock::now() < *Deadline)) {
 			FMaterialCompileResult Result;
@@ -247,7 +250,6 @@ namespace Durin
 			}
 			try {
 				auto* Material = Cast<DMaterialInterface>(Result.Request->Resource->Material.Get());
-				FObjectCacheContext Context;
 				if (IsValid(Material) && Private::FMaterialCompilationLifecycle::Admit(*Material, std::move(Result), &Context))
 					CompiledAssets.emplace_back(Material);
 			}

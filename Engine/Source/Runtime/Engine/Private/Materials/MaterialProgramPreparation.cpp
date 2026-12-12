@@ -359,7 +359,8 @@ namespace Durin
 		return Entry.Proxy;
 	}
 
-	auto DMaterialInterface::PublishCompilationResources(EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters) const -> void
+	auto DMaterialInterface::PublishCompilationResources(EMaterialRenderDirtyFlags Flags,
+		std::span<const FMaterialParameterInfo> ChangedParameters, FMaterialUpdateContext* Updates) const -> void
 	{
 		if (!bAcceptingMaterialProxyPublications) return;
 		const bool bLocalProgram = ResolveShaderResourceOwner() == this;
@@ -383,7 +384,7 @@ namespace Durin
 			if (Key.Backend == PreparationBackend() && IsRenderingThreadRunning())
 			{
 				SubmitMaterialProxyUpdates(*Entry.Proxy, GetMaterialResource(Key.FeatureLevel, Key.Quality),
-					Entry.bInitialized ? Flags : EMaterialRenderDirtyFlags::AllRenderState, ChangedParameters);
+					Entry.bInitialized ? Flags : EMaterialRenderDirtyFlags::AllRenderState, ChangedParameters, Updates);
 				Entry.bInitialized = true;
 			}
 			if (bLocalProgram && Entry.Proxy->GetRefCount() > 1)
@@ -401,7 +402,8 @@ namespace Durin
 		ConfiguredRenderProxies.clear();
 	}
 
-	auto DMaterialInterface::ReloadResourceShaders(const std::shared_ptr<FMaterialResource>& Resource, EMaterialShaderReloadScope Scope) -> void
+	auto DMaterialInterface::ReloadResourceShaders(const std::shared_ptr<FMaterialResource>& Resource,
+		EMaterialShaderReloadScope Scope, FObjectCacheContext& Objects) -> void
 	{
 		if (IsTemplateObject() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
 		if (Scope == EMaterialShaderReloadScope::All)
@@ -416,7 +418,7 @@ namespace Durin
 			Resource->RefreshShaderDependencies();
 			if (!Resource->RequestId || Resource->RequestedInput.ShaderRevision == Resource->ShaderDependencyGeneration) return;
 		}
-		RequestProgramCompile(nullptr, Resource);
+		RequestProgramCompile(&Objects, Resource);
 	}
 
 	auto DMaterialInterface::PumpResourcePreparations(const FAssetCompileProcessParams& Params) -> bool

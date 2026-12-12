@@ -5,6 +5,8 @@
 #include "Asset/Asset.h"
 #include "Asset/Load.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialUpdateContext.h"
+#include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialPreparationQueue.h"
 #include "Shader/ShaderMapPreparation.h"
@@ -106,13 +108,17 @@ namespace Durin
 			EMaterialShaderReloadScope::None, std::memory_order_acq_rel);
 		if (Scope == EMaterialShaderReloadScope::Changed)
 		{
+			FMaterialUpdateContext Updates(FMaterialUpdateContext::EOptions::SkipRecacheStaticPermutations);
+			FObjectCacheContext Cache(Updates);
 			for (auto& Weak : MaterialReload::TakeAffected())
 				if (auto Resource = Weak.lock())
 					if (auto* Material = Cast<DMaterialInterface>(Resource->Material.Get()); IsValid(Material))
-						Material->ReloadResourceShaders(Resource, Scope);
+						Material->ReloadResourceShaders(Resource, Scope, Cache);
 		}
 		else if (Scope == EMaterialShaderReloadScope::All)
 		{
+			FMaterialUpdateContext Updates(FMaterialUpdateContext::EOptions::SkipRecacheStaticPermutations);
+			FObjectCacheContext Cache(Updates);
 			MaterialReload::TakeAffected();
 			const std::vector<DObject*> Objects =
 				GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly);
@@ -126,7 +132,7 @@ namespace Durin
 							Material->GetCompilationResource(Key, true);
 					}
 					const auto Resources = Material->CompilationState.Resources;
-					for (auto& Resource : Resources) Material->ReloadResourceShaders(Resource, Scope);
+					for (auto& Resource : Resources) Material->ReloadResourceShaders(Resource, Scope, Cache);
 				}
 		}
 

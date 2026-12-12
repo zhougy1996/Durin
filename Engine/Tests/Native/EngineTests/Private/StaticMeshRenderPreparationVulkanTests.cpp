@@ -776,6 +776,13 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			EXPECT_EQ(Cache.GetRetainedPipeline(*FirstCommand.Info, {}), Forward);
 			EXPECT_EQ(Candidate(SecondKey), SecondCommand.Info);
 			EXPECT_EQ(Candidate(ReversedKey), ReversedCommand.Info);
+			// A live source for another section or variant must never replace this draw.
+			const auto SelectFirst = [&](const auto& Source) {
+				return Cache.FindStaticCommand(Owner, *Receiver.GetPrimitive(First), First, *Forward, nullptr, nullptr, Source.get());
+			};
+			EXPECT_EQ(SelectFirst(FirstCommand.Info).Info, FirstCommand.Info);
+			EXPECT_EQ(SelectFirst(SecondCommand.Info).Info, FirstCommand.Info);
+			EXPECT_EQ(SelectFirst(ReversedCommand.Info).Info, FirstCommand.Info);
 			const auto& Location = std::get<FCachedMeshDrawCommandStorage::FStaticMeshLocation>(FirstKey.Mesh);
 			EXPECT_FALSE(Cache.FindStaticCommandInfo(Owner, *List, INDEX_NONE_U32, Location.Variant));
 			FStaticMeshBatchBinding OtherInput;
@@ -784,6 +791,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			EXPECT_FALSE(Cache.FindCachedCommand(FirstKey, Owner, nullptr, &OtherInput));
 			FCachedMeshDrawCommandStorage OtherCache;
 			EXPECT_FALSE(OtherCache.GetRetainedPipeline(*FirstCommand.Info, {}));
+			EXPECT_FALSE(OtherCache.FindStaticCommand(Owner, *Receiver.GetPrimitive(First), First, *Forward,
+				nullptr, nullptr, FirstCommand.Info.get()));
 			EXPECT_FALSE(OtherCache.FindStaticCommandInfo(Owner, *List, First.StaticMeshIndex, Location.Variant));
 
 			Initializer.Pass = EMeshPipelinePass::GBuffer;
@@ -802,6 +811,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			EXPECT_EQ(Cache.FindStaticCommand(Owner, *Receiver.GetPrimitive(First), First, *Base, nullptr).Info, BaseCommand.Info);
 			EXPECT_EQ(Cache.FindStaticCommand(Owner, *Receiver.GetPrimitive(First), First, *Extended, nullptr).Info, ExtendedCommand.Info);
 			EXPECT_FALSE(OtherCache.FindStaticCommand(Owner, *Receiver.GetPrimitive(First), First, *Base, nullptr));
+			EXPECT_EQ(Cache.FindStaticCommand(Owner, *Receiver.GetPrimitive(First), First, *Extended, nullptr,
+				nullptr, BaseCommand.Info.get()).Info, ExtendedCommand.Info);
 			EXPECT_NE(BaseCommand.Info, ExtendedCommand.Info);
 
 			// Two publications can share a material cache while the first submission
@@ -820,6 +831,12 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			ASSERT_TRUE(Builder.SetScalar(Scalar, 1.0f));
 			ASSERT_TRUE(Builder.Build(Data.Representation, Diagnostic));
 			ASSERT_TRUE(Expressions.UpdateUniformBuffer(CommandList, Data.Representation));
+			const auto* Unshared = Expressions.UniformBuffer->GetRHI();
+			ASSERT_TRUE(Builder.SetScalar(Scalar, 0.75f));
+			ASSERT_TRUE(Builder.Build(Data.Representation, Diagnostic));
+			ASSERT_TRUE(Expressions.UpdateUniformBuffer(CommandList, Data.Representation));
+			EXPECT_EQ(Expressions.UniformBuffer->GetRHI(), Unshared);
+			EXPECT_TRUE(std::ranges::equal(Expressions.UniformBuffer->GetData(), Data.Representation.GetUniformPayload()));
 			const auto OldRange = Expressions.GetRetainedUniformRange();
 			ASSERT_NE(OldRange.Buffer, nullptr);
 			const auto OldKey = Cache.MakeKey(MaterialDraw, *Receiver.GetPrimitive(First), *Forward, OldRange.Buffer);
@@ -836,7 +853,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			ASSERT_NE(NewRange.Buffer, OldRange.Buffer);
 			const auto Changed = Cache.MakeKey(MaterialDraw, *Receiver.GetPrimitive(First), *Forward, NewRange.Buffer);
 			const auto Direct = [&](const FRHIUniformBufferRange& Range) {
-				return Cache.FindStaticCommand(Owner, *Receiver.GetPrimitive(First), MaterialDraw, *Forward, Range.Buffer);
+				return Cache.FindStaticCommand(Owner, *Receiver.GetPrimitive(First), MaterialDraw, *Forward, Range.Buffer,
+					nullptr, Before.Info.get());
 			};
 			EXPECT_EQ(Candidate(Changed), Before.Info);
 			EXPECT_EQ(Direct(OldRange).Info, Before.Info);
@@ -892,6 +910,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			const auto RestoredKey = Cache.MakeKey(RestoredDraw, *Restored.GetPrimitive(RestoredDraw), *Forward);
 			ASSERT_TRUE(Publish(RestoredKey, Forward));
 			EXPECT_FALSE(Candidate(FirstKey));
+			EXPECT_FALSE(SelectFirst(FirstCommand.Info));
 			EXPECT_EQ(Candidate(RestoredKey), Cache.FindCachedCommand(RestoredKey, Owner).Info);
 			EXPECT_FALSE(Cache.FindCachedCommand(FirstKey, Owner));
 			EXPECT_FALSE(Publish(FirstKey, Forward));

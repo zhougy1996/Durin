@@ -1,6 +1,8 @@
 #include "RHICommandList.h"
 #include "Materials/DefaultMaterialService.h"
 #include "Materials/MaterialRenderProxy.h"
+#include "Materials/MaterialUpdateContext.h"
+#include "Templates/GuardValue.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialInterface.h"
 
@@ -155,14 +157,52 @@ namespace Durin
 			});
 		}
 	}
+	auto FMaterialUpdateContext::Submit() -> void
+	{
+		if (Publications.empty()) return;
+		uint64 Bytes = 0;
+		for (const auto& Item : Publications) Bytes += Item.Parameters.GetPayloadBytes();
+		GMaterialRenderProxyCounters.QueuedPublicationCount.fetch_add(Publications.size());
+		GMaterialRenderProxyCounters.PendingPublicationCount.fetch_add(Publications.size());
+		GMaterialRenderProxyCounters.CopiedMaterialPayloadBytes.fetch_add(Bytes);
+		const bool SkipDrawLists = (Options & EOptions::SkipUpdateStaticDrawLists)
+			&& !(Options & (EOptions::ReregisterComponents | EOptions::RecreateRenderStates));
+		EnqueueRenderCommand("UpdateMaterials", [Items = std::move(Publications), SkipDrawLists](FRHICommandListImmediate&) mutable {
+			// A scene can detach between collection and execution. Resolve membership here.
+			std::unordered_map<FSceneInterface*, std::vector<FMaterialRenderProxy*>> Scenes;
+			for (const auto& Item : Items)
+			{
+				if (SkipDrawLists) { require(Item.Proxy->SceneReferences.empty()); continue; }
+				for (const auto& [Scene, References] : Item.Proxy->SceneReferences)
+					Scenes[Scene].push_back(Item.Proxy.GetReference());
+			}
+			// Retire every cached binding before a setter can release its old buffer.
+			for (auto& [Scene, Materials] : Scenes) Scene->UpdateStaticDrawListsForMaterials(Materials);
+			for (auto& Item : Items)
+			{
+				auto& Proxy = *Item.Proxy;
+				Proxy.RecordUpdate_RenderThread();
+				TGuardValue Guard(Proxy.bDrawListsAlreadyUpdated, true);
+				Proxy.SetShaderMap_RenderThread(std::move(Item.ShaderMap), std::move(Item.Collections));
+				Proxy.SetProperties_RenderThread(Item.Properties);
+				Proxy.InitParameters_RenderThread(std::move(Item.Parameters));
+				Proxy.SetCompiling_RenderThread(Item.Compiling);
+			}
+			GMaterialRenderProxyCounters.PendingPublicationCount.fetch_sub(Items.size());
+		});
+	}
+
 	auto FMaterialRenderProxy::RecordUpdate_RenderThread() -> void
 	{
 		CheckRenderingThread();
+		// A full snapshot counts as one publication across all of its setters.
+		if (bDrawListsAlreadyUpdated) return;
 		++PublicationCount;
 		GMaterialRenderProxyCounters.PublicationCount.fetch_add(1);
 	}
 	auto FMaterialRenderProxy::InvalidateStaticDrawLists_RenderThread() -> void
 	{
+		if (bDrawListsAlreadyUpdated) return;
 		FMaterialRenderProxy* Material = this;
 		for (const auto& [Scene, References] : SceneReferences) Scene->UpdateStaticDrawListsForMaterials(std::span(&Material, 1));
 	}

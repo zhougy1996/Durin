@@ -9,6 +9,7 @@
 #include "MaterialTestSupport.h"
 
 #include "Materials/MaterialRenderProxy.h"
+#include "Materials/MaterialUpdateContext.h"
 
 
 namespace
@@ -216,6 +217,107 @@ TEST(FMaterialRenderProxyTests, IndexedFieldsMatchSymbolicWritesAfterLayoutRepla
 	// Retire World children while their stack-owned Engine outer is still alive.
 	Harness.Shutdown();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBeforeReuse)
+{
+	using namespace Durin;
+	FRenderSceneHarness Harness;
+	auto* Parent = MakeExpandedMaterial(nullptr, "BatchedParent");
+	ASSERT_TRUE(Parent);
+	auto* Child = DMaterialInstance::CreateDynamic(Parent);
+	ASSERT_TRUE(Child);
+	auto* Mesh = DStaticMesh::CreateDebugTriangle();
+	ASSERT_TRUE(Mesh);
+	auto* First = Harness.CreateStaticMeshComponent("BatchedFirst");
+	auto* Second = Harness.CreateStaticMeshComponent("BatchedSecond");
+	ASSERT_TRUE(First && Second);
+	First->SetStaticMesh(Mesh);
+	Second->SetStaticMesh(Mesh);
+	First->SetMaterial(0, Parent);
+	Second->SetMaterial(0, Child);
+	First->RegisterComponent();
+	Second->RegisterComponent();
+	auto A = Parent->GetRenderProxy(Harness.Scene->GetFeatureLevel());
+	auto B = Child->GetRenderProxy(Harness.Scene->GetFeatureLevel());
+	ASSERT_TRUE(A && B && A.GetReference() != B.GetReference());
+	auto Revision = [&] {
+		uint64 Result = 0;
+		EnqueueRenderCommand("ReadMaterialSceneRevision", [&](FRHICommandListImmediate&) {
+			Result = Harness.Scene->GetHitProxyRevision_RenderThread();
+		});
+		WaitForRenderingThread();
+		return Result;
+	};
+	const auto Before = Revision();
+	const auto ChildRevision = Child->GetRenderChangeCount();
+	{
+		FMaterialUpdateContext Updates(0);
+		Updates.AddMaterialInstance(Child);
+		Updates.AddMaterial(Parent);
+		Updates.AddMaterialInterface(Child);
+		EXPECT_EQ(Updates.GetUpdatedMaterials().size(), 2u);
+		EXPECT_TRUE(Updates.GetUpdatedMaterials().contains(Parent));
+		EXPECT_EQ(Child->GetRenderChangeCount(), ChildRevision);
+	}
+	EXPECT_EQ(Child->GetRenderChangeCount(), ChildRevision + 1);
+	EXPECT_EQ(Revision(), Before + 1);
+	EXPECT_FALSE(CaptureMaterialProxy(A).RenderData.bPending);
+	const auto Backend = GetActiveRHIBackend().value_or(
+		ResolveRHIBackend(std::getenv("DURIN_RHI_BACKEND")).value_or(ERHIBackend::Vulkan));
+	{
+		FMaterialUpdateContext Inactive(FMaterialUpdateContext::EOptions::Default,
+			Backend == ERHIBackend::Vulkan ? ERHIBackend::Metal : ERHIBackend::Vulkan);
+		Inactive.AddMaterial(Parent);
+		EXPECT_TRUE(First->HasSceneProxy());
+	}
+	EXPECT_EQ(Child->GetRenderChangeCount(), ChildRevision + 1);
+	ASSERT_TRUE(Child->SetScalarParameterValue("Metallic", 0.375f));
+	EXPECT_FLOAT_EQ(GetMaterialBinding(CaptureMaterialProxy(B).RenderData).Metallic, 0.375f);
+	EXPECT_EQ(Revision(), Before + 1);
+	// The production edit path must include both configured proxies in one update.
+	auto Properties = Parent->GetStaticProperties();
+	Properties.DepthWritePolicy = EMaterialDepthWritePolicy::Disabled;
+	ASSERT_TRUE(Parent->SetStaticProperties(Properties));
+	EXPECT_EQ(Revision(), Before + 2);
+	EXPECT_EQ(CaptureMaterialProxy(A).RenderData.PlanningPassIdentity.DepthWritePolicy, Properties.DepthWritePolicy);
+	EXPECT_EQ(CaptureMaterialProxy(B).RenderData.PlanningPassIdentity.DepthWritePolicy, Properties.DepthWritePolicy);
+	{
+		FMaterialUpdateContext Updates;
+		EXPECT_FALSE(First->HasSceneProxy());
+		Updates.AddMaterial(Parent);
+	}
+	EXPECT_TRUE(First->HasSceneProxy());
+	EXPECT_TRUE(Second->HasSceneProxy());
+	{
+		FMaterialUpdateContext Updates(FMaterialUpdateContext::EOptions::ReregisterComponents);
+		EXPECT_FALSE(First->IsRegistered());
+		Updates.AddMaterialInterface(Parent);
+	}
+	EXPECT_TRUE(First->IsRegistered());
+	EXPECT_TRUE(Second->IsRegistered());
+	Second->UnregisterComponent();
+	const auto Detached = Revision();
+	{
+		FMaterialUpdateContext Updates(FMaterialUpdateContext::EOptions::SkipUpdateStaticDrawLists);
+		Updates.AddMaterialInstance(Child);
+		const auto Previous = Child->GetRenderChangeCount();
+		{
+			FMaterialUpdateContext Inner(0);
+			Inner.AddMaterialInstance(Child);
+		}
+		EXPECT_EQ(Child->GetRenderChangeCount(), Previous + 1);
+		EXPECT_EQ(Updates.GetUpdatedMaterials().size(), 1u);
+	}
+	EXPECT_EQ(Revision(), Detached);
+	First->UnregisterComponent();
+	ReleaseMaterialRenderProxy_GameThread(std::move(A));
+	ReleaseMaterialRenderProxy_GameThread(std::move(B));
+	MarkAsGarbage(Mesh);
+	MarkAsGarbage(Child);
+	MarkAsGarbage(Parent);
+	Harness.Shutdown();
+	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FMaterialRenderProxyTests, RecompiledParentRebindsDynamicOverrideToShiftedField)

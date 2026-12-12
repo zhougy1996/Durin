@@ -38,6 +38,7 @@
 #include "Materials/MaterialFunction.h"
 #include "Modules/ModuleManager.h"
 #include "Threading/ThreadEvent.h"
+#include "Threading/Oversubscription.h"
 
 
 auto QualifyMaterialEditingSessionAsync() -> void;
@@ -160,6 +161,7 @@ auto QualifyCanceledFlightResubmission() -> void
 			} ReleaseWorkers{Release, Blockers};
 			for (uint32 Index = 0; Index < WorkerCount; ++Index)
 				Blockers.push_back(Durin::Tasks::FTask(Tasks::Launch("HoldCanceledMaterialFlight", [&] {
+					LowLevelTasks::Private::FOversubscriptionAllowedScope FixedCapacity(false);
 					if (StartedCount.fetch_add(1) + 1 == WorkerCount) Started.Trigger();
 					Release.WaitFor(10.0);
 				})));
@@ -863,6 +865,8 @@ TEST_F(FMaterialAsyncCompileTests, ReplacingCanceledSharedFlightCompletesItsOthe
 		} ReleaseWorkers{Release, Blockers};
 		for (uint32 Index = 0; Index < WorkerCount; ++Index)
 			Blockers.push_back(Tasks::FTask(Tasks::Launch("HoldReplacedSharedFlight", [&] {
+				// The replacement must stay in flight until we inspect its ID.
+				LowLevelTasks::Private::FOversubscriptionAllowedScope FixedCapacity(false);
 				if (StartedCount.fetch_add(1) + 1 == WorkerCount) Started.Trigger();
 				if (!Release.WaitFor(5.0)) TimedOut = true;
 			})));

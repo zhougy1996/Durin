@@ -101,6 +101,7 @@ namespace Durin
 		ENGINE_API auto GetResolutionCount_RenderThread() const -> uint64;
 
 	private:
+		friend class FMaterialUpdateContext;
 		~FMaterialRenderProxy() override = default;
 
 		mutable std::atomic<uint32> ReferenceCount = 0;
@@ -125,6 +126,7 @@ namespace Durin
 		bool bHasResolvedData = false;
 		bool bProgramUsesWPO = false;
 		bool bHasValidatedOpaqueDepth = false;
+		bool bDrawListsAlreadyUpdated = false;
 
 	};
 

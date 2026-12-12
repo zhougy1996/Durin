@@ -216,10 +216,15 @@ namespace Durin::RendererPrivate
 	auto FCachedMeshDrawCommandStorage::GetRetainedPipeline(const FCachedMeshDrawCommandInfo& Source,
 		const FRenderResourceGeneration& Current) const -> std::shared_ptr<const FMeshPassPipeline>
 	{
+		const auto* Entry = Current == Generation ? GetRetainedEntry(Source) : nullptr;
+		return Entry ? Entry->StateBucket->Pipeline : nullptr;
+	}
+	auto FCachedMeshDrawCommandStorage::GetRetainedEntry(const FCachedMeshDrawCommandInfo& Source) const -> const FEntry*
+	{
 		const int32 Index = Source.CommandIndex;
-		if (Source.Storage != this || Current != Generation || Index < 0 || static_cast<size_t>(Index) >= Entries.size()) return {};
+		if (Source.Storage != this || Index < 0 || static_cast<size_t>(Index) >= Entries.size()) return nullptr;
 		const auto& Entry = Entries[Index];
-		return Entry && Entry->Info.get() == &Source ? Entry->StateBucket->Pipeline : nullptr;
+		return Entry && Entry->Info.get() == &Source ? Entry.get() : nullptr;
 	}
 	auto FCachedMeshDrawCommandStorage::FindStaticEntry(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList* List,
 		uint32 MeshIndex, FStaticMeshCommandVariant Variant) const -> const FEntry*
@@ -244,10 +249,20 @@ namespace Durin::RendererPrivate
 	}
 	auto FCachedMeshDrawCommandStorage::FindStaticCommand(const FPrimitiveSceneInfo& Owner,
 		const FPreparedStaticMeshPrimitive& Primitive, const FPreparedStaticMeshDraw& Draw, const FMeshPassPipeline& Pipeline,
-		const FRHIResource* MaterialUniform, FResolvedStaticMeshView::FMaterialUniform* Material) const -> FCachedMeshDrawCommand
+		const FRHIResource* MaterialUniform, FResolvedStaticMeshView::FMaterialUniform* Material,
+		const FCachedMeshDrawCommandInfo* Source) const -> FCachedMeshDrawCommand
 	{
-		const auto* Entry = FindStaticEntry(Owner, Primitive.StaticMeshes.get(), Draw.StaticMeshIndex, Pipeline.GetStaticVariant());
-		if (!Entry || !Primitive.CollectedBinding) return {};
+		if (!Primitive.CollectedBinding || !Primitive.StaticMeshes || Owner.DrawLists != this
+			|| Owner.StaticMeshes != Primitive.StaticMeshes || Draw.StaticMeshIndex >= Owner.StaticMeshRelevances.size()) return {};
+		const auto Variant = Pipeline.GetStaticVariant();
+		const auto* Entry = Source ? GetRetainedEntry(*Source) : nullptr;
+		if (!Entry || Entry->Relevance != &Owner.StaticMeshRelevances[Draw.StaticMeshIndex]
+			|| Entry->StateBucket->Pipeline->GetStaticVariant() != Variant)
+		{
+			TraceMeshSelection(nullptr, Variant.Pass, "static_reselect");
+			Entry = FindStaticEntry(Owner, Primitive.StaticMeshes.get(), Draw.StaticMeshIndex, Variant);
+		}
+		if (!Entry) return {};
 		return Entry->Validate(Primitive.CollectedBinding.get(), GetMaterialBindings(Draw.Command->Material, MaterialUniform),
 			*Pipeline.GetIdentity(), Material);
 	}
@@ -305,6 +320,7 @@ namespace Durin::RendererPrivate
 		Info->MeshPass = Command.Pipeline->GetPassKey();
 		for (auto& Range : Material.CollectionUniforms) Range.ResourceOwner = {};
 		auto Entry = std::make_unique<FEntry>();
+		if (Static) Entry->Relevance = &Owner.StaticMeshRelevances[Static->MeshIndex];
 		TraceMeshSelection(nullptr, Info->MeshPass.Pass, Static ? "static_publish" : "provider_publish");
 		Entry->Info = std::move(Info);
 		const auto Factory = FindMeshVertexFactory(Command.Pipeline->GetInitializer().FactoryKey);

@@ -144,6 +144,7 @@ namespace Durin
 
 	private:
 		friend class DMaterialInterface;
+		friend class FMaterialUpdateContext;
 		friend class DMaterialInstanceDynamic;
 #if DURIN_WITH_EDITOR
 		friend class DMaterialInstanceConstant;

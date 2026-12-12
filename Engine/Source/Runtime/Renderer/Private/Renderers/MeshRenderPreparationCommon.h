@@ -185,8 +185,15 @@ namespace Durin
 
 	struct FResolvedMeshDrawRecord
 	{
-		std::map<RendererPrivate::FMeshPassKey, std::shared_ptr<const RendererPrivate::FMeshPassPipeline>> Pipelines;
-		std::map<RendererPrivate::FMeshPassKey, RendererPrivate::FCachedMeshDrawCommand> SelectedCachedCommands;
+		struct FPass
+		{
+			std::shared_ptr<const RendererPrivate::FMeshPassPipeline> Pipeline;
+			// A source can be retired between section preparation and binding.
+			std::shared_ptr<const RendererPrivate::FCachedMeshDrawCommandInfo> Source;
+			// An engaged but empty command is a failed provider build, not a dynamic draw.
+			std::optional<RendererPrivate::FCachedMeshDrawCommand> Selected;
+		};
+		std::map<RendererPrivate::FMeshPassKey, FPass> Passes;
 		bool bReady = false;
 		bool bReusedAllCommands = false;
 	};
