@@ -153,12 +153,11 @@ namespace Durin
 
 		auto RenderPreparedView(FRendererModule& Renderer, FSceneViewFamily Family, FRHITexture* Target,
 			const std::function<void(FRHICommandListImmediate&)>& AfterDraw,
-			const FRendererQualificationPolicy& Policy = {}, uint64* RecordedDraws = nullptr, const char* ExpectedPass = nullptr) -> ERenderViewResult
+			uint64* RecordedDraws = nullptr, const char* ExpectedPass = nullptr) -> ERenderViewResult
 		{
 			const auto Preparation = FRenderResourcePreparation::Create();
 			auto Result = ERenderViewResult::RendererResourcesPending;
 			PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
-				FScopedRendererQualificationPolicy Qualification(Policy);
 				const auto State = PrepareValidationView(Renderer, Commands, Family, Target, Preparation);
 				if (State == ERenderResourcePreparationState::Pending) return false;
 				if (State != ERenderResourcePreparationState::Ready)
@@ -336,7 +335,7 @@ namespace Durin
 			EXPECT_EQ(RenderPreparedView(Renderer, Family, Target,
 				[&](FRHICommandListImmediate& Commands) {
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, *Pixels));
-				}, {}, RecordedDraws), ERenderViewResult::Success);
+				}, RecordedDraws), ERenderViewResult::Success);
 			EXPECT_FALSE(Family.GetViews().front().SimpleElements.IsSealed());
 			return std::move(*Pixels);
 		}
@@ -648,10 +647,11 @@ namespace Durin
 			View.Settings.PostProcess.bEnableFXAA = Route.bEnableFXAA;
 			FSceneViewRenderOptions Options;
 			Options.GBufferDebugMode = Mode;
+			if (Mode != EGBufferDebugMode::Disabled) Options.DeferredDirectionalDebugMode = EDeferredDirectionalDebugMode::Final;
 			EXPECT_EQ(RenderPreparedView(Renderer, Durin::FSceneViewFamily(Scene.get(), View, Options), Output,
 				[&](FRHICommandListImmediate& Cmd) {
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Cmd, Output, 0, 0, Pixels));
-				}, {.bEnableDeferredDirectional = Mode != EGBufferDebugMode::Disabled}, nullptr, ExpectedPass), ERenderViewResult::Success);
+				}, nullptr, ExpectedPass), ERenderViewResult::Success);
 			return Pixels;
 		};
 		std::array<Durin::FByteBuffer, 4> RoutePixels;
@@ -1392,6 +1392,7 @@ namespace Durin
 			View.Settings.PostProcess.bEnableFXAA = bEnableFXAA;
 			View.Settings.DirectionalShadow.bEnableContactShadows = bEnableContactShadows;
 			FSceneViewRenderOptions Options;
+			if (bGBufferDebug) Options.DeferredDirectionalDebugMode = EDeferredDirectionalDebugMode::Final;
 			Options.GBufferDebugMode = bGBufferDebug ? EGBufferDebugMode::ReconstructionError : EGBufferDebugMode::Disabled;
 			auto Result = ERenderViewResult::RendererResourcesPending;
 			PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
@@ -1399,7 +1400,6 @@ namespace Durin
 					PreparationTarget = GDynamicRHI->RHICreateTexture(Commands,
 						FRHITextureCreateDesc::Create2D("PresentPreparation", Width, Height, Viewport->GetFormat())
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
-				FScopedRendererQualificationPolicy Qualification({.bEnableDeferredDirectional = bGBufferDebug});
 				const auto State = PrepareValidationView(Renderer, Commands,
 					Durin::FSceneViewFamily(Scene.get(), View, Options, true), PreparationTarget, Preparation);
 				if (State == ERenderResourcePreparationState::Pending) return false;

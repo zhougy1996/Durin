@@ -71,7 +71,7 @@ namespace Durin::Tests::Water
 		const std::function<void()>& BeforeDraw = {},
 		const std::function<void(Durin::FRHICommandListImmediate&, Durin::FRHITexture*)>& AfterDraw = {},
 		const Durin::FSceneViewRenderOptions& Options = {}, const Durin::FRendererQualificationPolicy& Policy = {},
-		Durin::FRDGCapture* OutGraph = nullptr) -> Durin::ERenderViewResult
+		Durin::FRDGCapture* OutGraph = nullptr, Durin::FSceneViewExtensionRef Extension = {}) -> Durin::ERenderViewResult
 	{
 		using namespace Durin;
 		const auto Preparation = FRenderResourcePreparation::Create();
@@ -99,6 +99,7 @@ namespace Durin::Tests::Water
 				{ Result = ERenderViewResult::RendererResourcesUnavailable; return; }
 				FScopedRendererQualificationPolicy Qualification(Policy);
 				FSceneViewFamily Family(&Scene, View, Options);
+				if (Extension) Family.AddViewExtension(Extension);
 				Family.bCaptureGraph = OutGraph != nullptr;
 				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
 				Result = Outcome.Result;

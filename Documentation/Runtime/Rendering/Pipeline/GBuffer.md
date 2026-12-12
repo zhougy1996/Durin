@@ -4,7 +4,7 @@ Summary: Define the qualified opaque/masked geometry transport consumed by defer
 
 Modules: RenderCore, Renderer, RHI
 
-Last reviewed: 2026-12-06
+Last reviewed: 2026-12-12
 
 ## Scope and Ownership
 
@@ -14,15 +14,14 @@ and editor-assistance surfaces do not publish records. Masked rejection occurs
 before any attachment write.
 
 Production solid Lit views require a complete set of GBuffer attachments. This pass is the
-sole depth/material owner for eligible opaque/masked records. Explicit A/B
-tests may still request the isolated qualification route with the Renderer-private
-`FScopedRendererQualificationPolicy`; the graph executor snapshots that policy
-once. Graph setup prepares the isolated draw before declaring its color target.
+sole depth/material owner for eligible opaque/masked records. A deferred lighting
+or ambient occlusion debug mode also requests GBuffer attachments for its
+isolated diagnostic. Comparisons use `EDeferredDirectionalDebugMode::Final`
+for composed lighting. Graph setup prepares the isolated draw before declaring its color target.
 An admitted draw remains a graph root for capture and timing. It supplies the
 display input only for AO visualization, subject to the GBuffer debug selection.
 A rejected draw leaves display mapping on its ordinary input and creates no
 isolated target.
-Production `FSceneViewRenderOptions` contains no qualification route switch.
 `GBufferDebugMode` visualizes attachments produced by the current view. Emissive
 and material-input visualization sample the base-pass color before later lighting.
 Other modes can publish a late debug texture. Post processing reads the selected

@@ -1,4 +1,5 @@
 #include "GBufferReadbackTestSupport.h"
+#include "SceneViewExtension.h"
 #include "TextureCopyReadbackTestSupport.h"
 #include "QualificationViewPreparation.h"
 #include "DObject/Package.h"
@@ -37,7 +38,8 @@
 #include "Renderers/GroundTruthAmbientOcclusionRenderer.h"
 #include "Renderers/PostProcessRenderer.h"
 #include "Renderers/SceneRendererProfiling.h"
-#include "Renderers/AmbientOcclusionRendering.h"
+#include "PreDisplayReadbackTestSupport.h"
+#include "RDG/RDGTextureTransfer.h"
 #include "RHITextureReadback.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "RenderingThread.h"
@@ -52,6 +54,19 @@
 #include <gtest/gtest.h>
 namespace
 {
+	struct FGBufferCaptureExtension final : Durin::ISceneViewExtension
+	{
+		Durin::FByteBuffer* Surface = nullptr;
+		Durin::FTextureRHIRef* Normals = nullptr;
+
+		void PostRenderBasePass_RenderThread(Durin::FRDGBuilder& Graph, const Durin::FSceneView&,
+			const Durin::FGBufferGraphOutput& Output) override
+		{
+			if (Surface) Durin::Tests::AddGBufferReadbackPass(Graph, Output, {nullptr, nullptr, Surface, nullptr});
+			if (Normals) Graph.QueueTextureExtraction(Output.Textures->Colors[1], Normals, Durin::ERHIAccess::GraphicsShaderRead);
+		}
+	};
+
 	constexpr uint32 TimingWidth = 1920;
 	constexpr uint32 TimingHeight = 1080;
 	constexpr uint32 WarmupFrames = 30;
@@ -558,22 +573,20 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 				Durin::FSceneViewInitOptions View;
 				View.UnconstrainedViewRect.Width = Width;
 				View.UnconstrainedViewRect.Height = Height;
-				View.Settings.Mode.RenderMode = Durin::ERenderMode::Unlit;
+				View.Settings.Mode.RenderMode = Durin::ERenderMode::Lit;
 				View.Settings.Mode.VisibilityMode =
 					Durin::EViewVisibilityMode::FrustumCullingDisabled;
 				View.Settings.Mode.bEnableSpecularAA = bEnableSpecularAA;
-				Durin::FScenePassReadbacks Reads;
-				Reads.PostRenderBasePass = [&Pixels](auto& Graph, const auto& Output) {
-					Durin::Tests::AddGBufferReadbackPass(Graph, Output, {nullptr, nullptr, &Pixels, nullptr});
-				};
-				Durin::FScopedRendererQualificationPolicy Qualification({
-					.bEnableGBuffer = true, .PassReadbacks = &Reads});
-				ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&SpecularAAScene, View), Target));
+				Durin::FSceneViewFamily Family(&SpecularAAScene, View);
+				auto Capture = std::make_shared<FGBufferCaptureExtension>();
+				Capture->Surface = &Pixels;
+				Family.AddViewExtension(Capture);
+				ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Family, Target));
 				++Durin::GRenderFrameCounterRenderThread;
 				CommandList.GetExecutor().SubmitBeginFrame();
 				Renderer.BeginFrame_RenderThread(CommandList);
 				EXPECT_EQ(
-					Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&SpecularAAScene, View), Target).Result,
+					Renderer.RenderViewFamily_RenderThread(CommandList, Family, Target).Result,
 					Durin::ERenderViewResult::Success);
 				CommandList.GetExecutor().SubmitEndFrame();
 			});
@@ -782,12 +795,15 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 				Durin::EDirectionalShadowCandidate::SingleMap;
 			View.Settings.DirectionalShadow.FilterQuality =
 				Durin::EDirectionalShadowFilterQuality::Medium;
-			// Skip the forward pass that would otherwise reuse scene color and depth.
-			// The captured graph still executes, with extraction as the sole consumer of GBuffer.
+			// Stop production lighting before it consumes the GBuffer. Only extraction should keep it live.
 			{
-				Durin::FScopedRendererQualificationPolicy DeclareGBuffer({
-					.bEnableGBuffer = true, .RasterFailure = Durin::ESceneRasterFailure::Forward});
-				ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, View), Target));
+				auto ProbeView = View;
+				ProbeView.Settings.Mode.RenderMode = Durin::ERenderMode::Lit;
+				ProbeView.Settings.AmbientOcclusion.bEnabled = false;
+				ProbeView.Settings.DirectionalShadow.bEnableContactShadows = false;
+				Durin::FScopedRendererQualificationPolicy StopLighting({
+					.Faults = {.RasterFailure = Durin::ESceneRasterFailure::HybridBootstrap}});
+				ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, ProbeView), Target));
 				const auto RenderProbe = [&](const Durin::FSceneViewFamily& Family) {
 					++Durin::GRenderFrameCounterRenderThread;
 					CommandList.GetExecutor().SubmitBeginFrame();
@@ -797,7 +813,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 					return Result;
 				};
 				// Drain first-submission scene uploads before comparing complete graphs.
-				ASSERT_EQ(RenderProbe(Durin::FSceneViewFamily(&Scene, View)).Result, Durin::ERenderViewResult::RequiredEnvironmentUnavailable);
+				ASSERT_EQ(RenderProbe(Durin::FSceneViewFamily(&Scene, ProbeView)).Result, Durin::ERenderViewResult::RequiredEnvironmentUnavailable);
 				for (const bool bConsume : {false, true})
 				{
 					std::vector<Durin::FRDGCullingDecision> Reference;
@@ -805,15 +821,13 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 					{
 						SCOPED_TRACE(::testing::Message() << "consume=" << bConsume << " time=" << bTime);
 						Durin::FTextureRHIRef Normals;
-						Durin::FScenePassReadbacks Reads;
-						auto Policy = Durin::GetRendererQualificationPolicy();
-						Policy.PassReadbacks = &Reads;
+						Durin::FSceneViewFamily Family(&Scene, ProbeView);
 						if (bConsume)
-							Reads.PostRenderBasePass = [&Normals](auto& Graph, const auto& Output) {
-								Graph.QueueTextureExtraction(Output.Textures->Colors[1], &Normals, Durin::ERHIAccess::GraphicsShaderRead);
-							};
-						Durin::FScopedRendererQualificationPolicy Capture(Policy);
-						Durin::FSceneViewFamily Family(&Scene, View);
+						{
+							auto Capture = std::make_shared<FGBufferCaptureExtension>();
+							Capture->Normals = &Normals;
+							Family.AddViewExtension(Capture);
+						}
 						Family.bCaptureGraph = true;
 						auto Sampling = Durin::RendererSamples::GBuffer.Observe(bTime ? CaptureGBufferTiming : nullptr);
 						const auto Before = GBufferQueries.size();
@@ -844,17 +858,17 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			auto GBufferSampling = Durin::RendererSamples::GBuffer.Observe(CaptureGBufferTiming);
 			auto DeferredSampling = Durin::RendererSamples::DeferredDirectional.Observe(CaptureDeferredTiming);
 			// Isolated deferred lighting reads the GBuffer attachments on every measured frame.
-			Durin::FScopedRendererQualificationPolicy Qualification({
-				.bEnableGBuffer = true,
-				.bEnableDeferredDirectional = true});
+			Durin::FSceneViewRenderOptions Options;
+			Options.DeferredDirectionalDebugMode = Durin::EDeferredDirectionalDebugMode::Final;
+			const Durin::FSceneViewFamily Family(&Scene, View, Options);
 			for (uint32 Frame = 0;
 				 Frame < WarmupFrames + MeasuredFrames; ++Frame)
 			{
-				if (Frame == 0) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, View), Target));
+				if (Frame == 0) ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Family, Target));
 				++Durin::GRenderFrameCounterRenderThread;
 				CommandList.GetExecutor().SubmitBeginFrame();
 				Renderer.BeginFrame_RenderThread(CommandList);
-				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, View), Target).Result, Durin::ERenderViewResult::Success);
+				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Family, Target).Result, Durin::ERenderViewResult::Success);
 				CommandList.GetExecutor().SubmitEndFrame();
 			}
 		}
@@ -1000,8 +1014,6 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 				Durin::EViewVisibilityMode::FrustumCullingDisabled;
 			View.Settings.AmbientOcclusion.Quality =
 				Durin::EGroundTruthAmbientOcclusionQuality::FullResolution;
-			Durin::FScopedRendererQualificationPolicy Qualification({
-				.bEnableGroundTruthAmbientOcclusion = true});
 			for (uint32 Frame = 0;
 				 Frame < WarmupFrames + MeasuredFrames; ++Frame)
 			{
@@ -1161,22 +1173,34 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 					Durin::EViewVisibilityMode::FrustumCullingDisabled;
 				View.Settings.AmbientOcclusion.Quality =
 					Durin::EGroundTruthAmbientOcclusionQuality::FullResolution;
-				auto Readbacks = std::make_shared<Durin::FAmbientOcclusionReadbacks>();
-				Readbacks->Raw = std::make_shared<Durin::FRHITextureReadback>();
-				Readbacks->Filtered = std::make_shared<Durin::FRHITextureReadback>();
-				Durin::FScopedRendererQualificationPolicy Qualification({
-					.bEnableGroundTruthAmbientOcclusion = true, .AmbientOcclusionReadbacks = Readbacks});
-				ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, View), Target));
+				const auto Capture = [](Durin::FRDGEventName Name, const auto& Request) {
+					return [Name, Request](Durin::FRDGBuilder& Graph, const Durin::FRDGTextureParameter& Source, uint32) {
+						Durin::AddEnqueueCopyPass(Graph, Name, {Source.Texture, Source.Range},
+							[Request](Durin::FRHICommandListImmediate& Cmd, Durin::FRHITexture* Texture, Durin::FRHITextureSubresourceRange Range) {
+								Cmd.EnqueueTextureReadback(Texture, Range.FirstMip, Range.FirstArrayLayer, Request);
+							});
+					};
+				};
+				auto Raw = std::make_shared<Durin::FRHITextureReadback>();
+				auto Filtered = std::make_shared<Durin::FRHITextureReadback>();
+				Durin::Tests::FPassCapture Reads;
+				Reads.TextureCaptures = {
+					{"Scene.AmbientOcclusion.Raw", 0, true, Capture(RDG_EVENT_NAME("Scene.AmbientOcclusion.CaptureRaw"), Raw)},
+					{"Scene.AmbientOcclusion.Raw", 1, true, Capture(RDG_EVENT_NAME("Scene.AmbientOcclusion.CaptureFiltered"), Filtered)}
+				};
+				Durin::FSceneViewFamily Family(&Scene, View);
+				Reads.AttachTo(Family);
+				ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Family, Target));
 				++Durin::GRenderFrameCounterRenderThread;
 				CommandList.GetExecutor().SubmitBeginFrame();
 				Renderer.BeginFrame_RenderThread(CommandList);
-				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, View), Target).Result, Durin::ERenderViewResult::Success);
+				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Family, Target).Result, Durin::ERenderViewResult::Success);
 				CommandList.GetExecutor().SubmitEndFrame();
 				CommandList.BlockUntilGPUIdle();
 				CommandList.PollTextureReadbacks();
 				CommandList.ImmediateFlush(Durin::EImmediateFlushType::FlushRHIThread);
-				ASSERT_TRUE(Readbacks->Raw->TakePixels(Pixels));
-				ASSERT_TRUE(Readbacks->Filtered->TakePixels(FilteredPixels));
+				ASSERT_TRUE(Raw->TakePixels(Pixels));
+				ASSERT_TRUE(Filtered->TakePixels(FilteredPixels));
 			}
 		);
 		Durin::FlushRenderingCommands();
@@ -1363,9 +1387,8 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 					bEnableProductionContactShadows;
 				View.Settings.AmbientOcclusion.Quality =
 					ProductionAmbientOcclusionQuality;
-				Durin::FScopedRendererQualificationPolicy Qualification({
-					.bForceFragmentContactVisibility =
-						bForceProductionFragmentContact});
+				View.Settings.DirectionalShadow.ContactRoutePreference = bForceProductionFragmentContact
+					? Durin::EContactShadowRoutePreference::Fragment : Durin::EContactShadowRoutePreference::Auto;
 				for (uint32 Frame = 0; Frame < FrameCount; ++Frame)
 				{
 					Durin::FSceneViewRenderOptions RenderOptions;
@@ -2118,11 +2141,10 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			Durin::FSceneViewInitOptions View;
 			View.UnconstrainedViewRect.Width = 128;
 			View.UnconstrainedViewRect.Height = 128;
-			View.Settings.Mode.RenderMode = Durin::ERenderMode::Unlit;
+			View.Settings.Mode.RenderMode = Durin::ERenderMode::Lit;
 			View.Settings.Mode.VisibilityMode =
 				Durin::EViewVisibilityMode::FrustumCullingDisabled;
-			Durin::FScopedRendererQualificationPolicy Qualification({
-				.bEnableGBuffer = true});
+			View.Settings.AmbientOcclusion.bEnabled = false;
 			for (bool bEnableGPUCulling : {false, true})
 			{
 				Durin::FSceneViewRenderOptions Options;

@@ -56,6 +56,8 @@
 #include "Resources/EnvironmentLightingResources.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/SceneRendererProfiling.h"
+#include "Renderers/SceneRenderPlan.h"
+#include "SceneViewExtension.h"
 #include "SceneInfo.h"
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/SceneViewState.h"
@@ -221,24 +223,26 @@ static_assert(!std::is_copy_assignable_v<Durin::FSceneViewStateOwner>);
 static_assert(std::is_move_constructible_v<Durin::FSceneViewStateOwner>);
 static_assert(std::is_move_assignable_v<Durin::FSceneViewStateOwner>);
 
-TEST(FRendererSceneContractTests, QualificationPolicyIsLexicallyScoped)
+TEST(FRendererSceneContractTests, NestedQualificationRestoresDrawObserver)
 {
-	EXPECT_FALSE(Durin::GetRendererQualificationPolicy().bEnableGBuffer);
+	using namespace Durin;
+	uint32 Observations = 0;
+	EXPECT_FALSE(GetRendererQualificationPolicy().ObserveAdmittedDraws);
 	{
-		Durin::FScopedRendererQualificationPolicy Outer({.bEnableGBuffer = true});
-		EXPECT_TRUE(Durin::GetRendererQualificationPolicy().bEnableGBuffer);
+		FScopedRendererQualificationPolicy Outer({.ObserveAdmittedDraws = [&](const FSceneRenderPlan&) { ++Observations; }});
 		{
-			Durin::FScopedRendererQualificationPolicy Inner({.bForceFragmentVolumetricCloud = true, .RasterFailure = Durin::ESceneRasterFailure::HybridBootstrap});
-			const auto InnerPolicy =
-				Durin::GetRendererQualificationPolicy();
-			EXPECT_FALSE(InnerPolicy.bEnableGBuffer);
-			EXPECT_TRUE(InnerPolicy.bForceFragmentVolumetricCloud);
-			EXPECT_EQ(InnerPolicy.RasterFailure, Durin::ESceneRasterFailure::HybridBootstrap);
+			FScopedRendererQualificationPolicy Inner({.Faults = {.RasterFailure = ESceneRasterFailure::HybridBootstrap}});
+			const auto Policy = GetRendererQualificationPolicy();
+			EXPECT_FALSE(Policy.ObserveAdmittedDraws);
+			EXPECT_EQ(Policy.Faults.RasterFailure, ESceneRasterFailure::HybridBootstrap);
 		}
-		EXPECT_TRUE(Durin::GetRendererQualificationPolicy().bEnableGBuffer);
+		const auto Restored = GetRendererQualificationPolicy();
+		EXPECT_EQ(Restored.Faults.RasterFailure, ESceneRasterFailure::None);
+		ASSERT_TRUE(Restored.ObserveAdmittedDraws);
+		Restored.ObserveAdmittedDraws(FSceneRenderPlan{});
+		EXPECT_EQ(Observations, 1u);
 	}
-	EXPECT_FALSE(Durin::GetRendererQualificationPolicy().bEnableGBuffer);
-	EXPECT_EQ(Durin::GetRendererQualificationPolicy().RasterFailure, Durin::ESceneRasterFailure::None);
+	EXPECT_FALSE(GetRendererQualificationPolicy().ObserveAdmittedDraws);
 }
 
 TEST(FRendererSceneContractTests, DeferredLightingResolvesDeclaredAliasesAndFailedOptionalProducersLocally)
@@ -572,24 +576,23 @@ TEST(FRendererSceneContractTests, AmbientOcclusionRequestCarriesQualityAndRequir
 	View.Settings.AmbientOcclusion.bEnabled = true;
 	View.Settings.AmbientOcclusion.Quality = EGroundTruthAmbientOcclusionQuality::HalfResolution;
 	FSceneViewRenderOptions Options;
-	EXPECT_FALSE(AnalyzeAmbientOcclusionRequest(View, Options, {}, false));
+	EXPECT_FALSE(AnalyzeAmbientOcclusionRequest(View, Options, false));
 
-	const auto Production = AnalyzeAmbientOcclusionRequest(View, Options, {}, true);
+	const auto Production = AnalyzeAmbientOcclusionRequest(View, Options, true);
 	ASSERT_TRUE(Production);
 	EXPECT_EQ(Production->Quality, EGroundTruthAmbientOcclusionQuality::HalfResolution);
 	EXPECT_EQ(Production->DebugMode, EGroundTruthAmbientOcclusionDebugMode::Disabled);
 
 	View.Settings.AmbientOcclusion.bEnabled = false;
-	EXPECT_FALSE(AnalyzeAmbientOcclusionRequest(View, Options, {}, true));
-	EXPECT_TRUE(AnalyzeAmbientOcclusionRequest(View, Options, {.bEnableGroundTruthAmbientOcclusion = true}, false));
+	EXPECT_FALSE(AnalyzeAmbientOcclusionRequest(View, Options, true));
 
 	Options.GroundTruthAmbientOcclusionDebugMode = EGroundTruthAmbientOcclusionDebugMode::Raw;
 	FPerViewPipelineState Plan;
-	Plan.AmbientOcclusionRequest = AnalyzeAmbientOcclusionRequest(View, Options, {}, false);
+	Plan.AmbientOcclusionRequest = AnalyzeAmbientOcclusionRequest(View, Options, false);
 	ASSERT_TRUE(Plan.AmbientOcclusionRequest);
 	EXPECT_EQ(Plan.AmbientOcclusionRequest->Quality, EGroundTruthAmbientOcclusionQuality::HalfResolution);
 	EXPECT_EQ(Plan.AmbientOcclusionRequest->DebugMode, EGroundTruthAmbientOcclusionDebugMode::Raw);
-	EXPECT_TRUE(BuildSceneViewRequirements(View, Options, {}).bIsolatedDeferred);
+	EXPECT_TRUE(BuildSceneViewRequirements(View, Options).bIsolatedDeferred);
 }
 
 TEST(FRendererSceneContractTests, FamilyGBufferLayoutTracksFirstWritersPerAttachment)
@@ -639,7 +642,7 @@ TEST(FRendererSceneContractTests, IsolatedDeferredOutputIsIndependentOfSceneColo
 		{
 			Options.DeferredDirectionalDebugMode = bDebug ? Durin::EDeferredDirectionalDebugMode::Final
 				: Durin::EDeferredDirectionalDebugMode::Disabled;
-			EXPECT_EQ(Durin::BuildSceneViewRequirements(View, Options, {}).bIsolatedDeferred, bDebug);
+			EXPECT_EQ(Durin::BuildSceneViewRequirements(View, Options).bIsolatedDeferred, bDebug);
 		}
 	}
 }
@@ -747,17 +750,16 @@ TEST(FRendererSceneContractTests, ContactShadowRequestRequiresAnEnabledDirection
 	FPreparedDirectionalShadow Shadow;
 	View.Settings.DirectionalShadow.bEnableContactShadows = true;
 	Shadow.View.bEnabled = false;
-	EXPECT_FALSE(AnalyzeContactShadowRequest(View, &Shadow, {}, true));
+	EXPECT_FALSE(AnalyzeContactShadowRequest(View, &Shadow, true));
 	Shadow.View.bEnabled = true;
 	Shadow.View.LightDirection = {0.0, -1.0, 0.0};
-	EXPECT_FALSE(AnalyzeContactShadowRequest(View, nullptr, {}, true));
-	EXPECT_FALSE(AnalyzeContactShadowRequest(View, &Shadow, {}, false));
-	const auto Request = AnalyzeContactShadowRequest(View, &Shadow, {.bForceFragmentContactVisibility = true}, true);
+	EXPECT_FALSE(AnalyzeContactShadowRequest(View, nullptr, true));
+	EXPECT_FALSE(AnalyzeContactShadowRequest(View, &Shadow, false));
+	const auto Request = AnalyzeContactShadowRequest(View, &Shadow, true);
 	ASSERT_TRUE(Request);
 	EXPECT_EQ(Request->LightDirection, Shadow.View.LightDirection);
-	EXPECT_TRUE(Request->bForceFragment);
 	View.Settings.DirectionalShadow.bEnableContactShadows = false;
-	EXPECT_FALSE(AnalyzeContactShadowRequest(View, &Shadow, {}, true));
+	EXPECT_FALSE(AnalyzeContactShadowRequest(View, &Shadow, true));
 }
 
 TEST(FRendererSceneContractTests, FeatureScheduleOrderIsStableAndUnique)
@@ -1019,11 +1021,11 @@ TEST(FRendererSceneContractTests, CloudInitializationSeparatesShadowAndSpatialNe
 		View.Settings.VolumetricCloud.Quality = EVolumetricCloudQuality::Reference;
 		bool bHasMainDirectionalLight = true;
 		FPreparedVolumetricCloud Cloud;
-		FRendererQualificationPolicy Qualification;
+		FRendererFaultInjection Faults;
 		const auto Initialize = [&](bool bDeferred, FViewResourcePreparation& Demand) {
 			return PrepareVolumetricCloudResources_RenderThread(Commands,
 				{.View = View, .Cloud = &Cloud, .bHasMainDirectionalLight = bHasMainDirectionalLight,
-				 .Qualification = Qualification, .OutputExtent = {16, 8}, .bProductionDeferred = bDeferred},
+				 .Faults = Faults, .OutputExtent = {16, 8}, .bProductionDeferred = bDeferred},
 				Demand, Renderer, ShadowRenderer);
 		};
 
@@ -1041,7 +1043,7 @@ TEST(FRendererSceneContractTests, CloudInitializationSeparatesShadowAndSpatialNe
 
 		Cloud.Textures.DetailDensity = Density.GetReference();
 		bHasMainDirectionalLight = false;
-		Qualification.PendingFeature = EScenePreparationPending::CloudComposite;
+		Faults.PendingFeature = EScenePreparationPending::CloudComposite;
 		const auto SpatialOnly = Initialize(true, Demand);
 		EXPECT_FALSE(SpatialOnly.Shadow);
 		ASSERT_TRUE(SpatialOnly.Spatial);
@@ -1482,6 +1484,73 @@ TEST(FRendererSceneContractTests, CloudHistoryKeepsPublishedCameraAfterOuterFail
 			History.Abort();
 		});
 	Durin::FlushRenderingCommands();
+}
+
+TEST(FRendererSceneContractTests, ViewExtensionsSelectOnceAndRetainOnlySubmittedFamilies)
+{
+	using namespace Durin;
+	FRenderingThreadScope Threads;
+	auto Viewport = FSceneViewport::CreateOffscreen(nullptr);
+	struct FProbe final : ISceneViewExtension
+	{
+		int32 Priority = 0;
+		const FSceneViewport* Target = nullptr;
+		mutable int32 Checks = 0;
+		int32 Families = 0;
+		int32 Views = 0;
+		auto GetPriority() const -> int32 override { return Priority; }
+		auto IsActiveThisFrame(const FSceneViewExtensionContext& Context) const -> bool override
+		{
+			++Checks;
+			return Context.Viewport == Target;
+		}
+		void SetupViewFamily(FSceneViewRenderOptions& Options) override
+		{
+			++Families;
+			Options.bEnableAsyncCompute = true;
+		}
+		void SetupView(const FSceneViewFamily& Family, FSceneView&) override
+		{
+			EXPECT_TRUE(Family.Options.bEnableAsyncCompute);
+			++Views;
+		}
+	};
+
+	auto First = FSceneViewExtensions::NewExtension<FProbe>();
+	auto Second = FSceneViewExtensions::NewExtension<FProbe>();
+	auto High = FSceneViewExtensions::NewExtension<FProbe>();
+	High->Priority = 5;
+	First->Target = Second->Target = High->Target = Viewport.get();
+	FSceneViewExtensions::RegisterExtension(First);
+	std::weak_ptr<FProbe> Expired = FSceneViewExtensions::NewExtension<FProbe>();
+	EXPECT_TRUE(Expired.expired());
+	std::weak_ptr<FProbe> Pending = First;
+	{
+		FSceneViewFamily Family;
+		AddSceneView(FSceneViewInitOptions(Family));
+		AddSceneView(FSceneViewInitOptions(Family));
+		Family.AddViewExtension(First);
+		FSceneViewExtensions::SetupViewExtensions(Family, Viewport.get());
+		const auto Active = Family.GetViewExtensions();
+		ASSERT_EQ(Active.size(), 3u);
+		EXPECT_EQ(Active[0], High);
+		EXPECT_EQ(Active[1], First);
+		EXPECT_EQ(Active[2], Second);
+		EXPECT_EQ(First->Checks, 1);
+		EXPECT_EQ(First->Families, 1);
+		EXPECT_EQ(First->Views, 2);
+		FSceneViewExtensions::UnregisterExtension(First);
+		First.reset();
+		EXPECT_FALSE(Pending.expired());
+		FSceneViewFamily Next;
+		FSceneViewExtensions::SetupViewExtensions(Next, Viewport.get());
+		EXPECT_EQ(Next.GetViewExtensions().size(), 2u);
+		FSceneViewFamily Capture;
+		FSceneViewExtensions::SetupViewExtensions(Capture);
+		EXPECT_TRUE(Capture.GetViewExtensions().empty());
+		EXPECT_FALSE(Capture.Options.bEnableAsyncCompute);
+	}
+	EXPECT_TRUE(Pending.expired());
 }
 
 TEST(FRendererSceneContractTests, SceneViewportsOwnIsolatedOptInStateAndConsumeCutsOnce)
@@ -2412,9 +2481,8 @@ TEST(FRendererSceneContractTests, LocalLightConsumersFollowViewAndOutput)
 	using namespace Durin;
 	FSceneView View;
 	FSceneViewRenderOptions Options;
-	FRendererQualificationPolicy Qualification;
 	auto Check = [&](bool Select, bool Deferred) {
-		const auto Requirements = BuildSceneViewRequirements(View, Options, Qualification);
+		const auto Requirements = BuildSceneViewRequirements(View, Options);
 		EXPECT_EQ(Requirements.bSelectLocalLights, Select);
 		EXPECT_EQ(Requirements.bEvaluateDeferredLocalLights, Deferred);
 	};
@@ -2425,11 +2493,6 @@ TEST(FRendererSceneContractTests, LocalLightConsumersFollowViewAndOutput)
 	View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 	View.Settings.Mode.RasterMode = ERasterMode::Solid;
 	Check(false, false);
-	Qualification.bEnableGBuffer = true;
-	Check(false, false);
-	Qualification.bEnableDeferredDirectional = true;
-	Check(true, true);
-	Qualification = {};
 	for (const auto Output : {EDeferredDirectionalDebugMode::Local, EDeferredDirectionalDebugMode::Final})
 	{
 		Options.DeferredDirectionalDebugMode = Output;

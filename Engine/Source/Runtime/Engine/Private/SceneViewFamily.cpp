@@ -1,4 +1,5 @@
 #include "IRendererModule.h"
+#include "SceneViewExtension.h"
 
 #include "Rendering/PrimitiveDrawInterface.h"
 #include "RenderingThread.h"
@@ -9,10 +10,59 @@ namespace Durin
 {
 	namespace
 	{
+		std::vector<std::weak_ptr<ISceneViewExtension>> RegisteredExtensions;
+
 		auto SealForRenderQueue(FSceneViewFamily& Family) -> void
 		{
 			for (auto& View : Family.GetViews()) FViewPrimitiveDrawInterface(View).Seal();
 		}
+	}
+
+	void FSceneViewExtensions::RegisterExtension(const FSceneViewExtensionRef& Extension)
+	{
+		CheckGameThread();
+		require(Extension);
+		std::erase_if(RegisteredExtensions, [](const auto& Entry) { return Entry.expired(); });
+		for (const auto& Entry : RegisteredExtensions)
+			if (Entry.lock() == Extension) return;
+		RegisteredExtensions.emplace_back(Extension);
+	}
+
+	void FSceneViewExtensions::UnregisterExtension(const FSceneViewExtensionRef& Extension)
+	{
+		CheckGameThread();
+		std::erase_if(RegisteredExtensions, [&](const auto& Entry) {
+			const auto Owner = Entry.lock();
+			return !Owner || Owner == Extension;
+		});
+	}
+
+	void FSceneViewFamily::AddViewExtension(FSceneViewExtensionRef Extension)
+	{
+		require(Extension);
+		if (std::ranges::find(ViewExtensions, Extension) == ViewExtensions.end())
+			ViewExtensions.push_back(std::move(Extension));
+	}
+
+	void FSceneViewExtensions::SetupViewExtensions(FSceneViewFamily& Family, const FSceneViewport* Viewport)
+	{
+		CheckGameThread();
+		// Finish traversing the registry before invoking plugin code. Changes affect the next submission.
+		std::erase_if(RegisteredExtensions, [](const auto& Entry) { return Entry.expired(); });
+		for (const auto& Entry : RegisteredExtensions)
+			if (auto Extension = Entry.lock()) Family.AddViewExtension(std::move(Extension));
+
+		if (Family.ViewExtensions.empty()) return;
+		auto Active = std::move(Family.ViewExtensions);
+		const FSceneViewExtensionContext Context{Family, Viewport};
+		std::erase_if(Active, [&](const auto& Extension) { return !Extension->IsActiveThisFrame(Context); });
+		std::stable_sort(Active.begin(), Active.end(), [](const auto& A, const auto& B) {
+			return A->GetPriority() > B->GetPriority();
+		});
+		Family.ViewExtensions = std::move(Active);
+		for (const auto& Extension : Family.GetViewExtensions()) Extension->SetupViewFamily(Family.Options);
+		for (auto& View : Family.GetViews())
+			for (const auto& Extension : Family.GetViewExtensions()) Extension->SetupView(Family, View);
 	}
 
 	auto AddSceneView(FSceneViewInitOptions InitOptions) -> void
@@ -21,20 +71,22 @@ namespace Durin
 		InitOptions.ViewFamily->Views.emplace_back(std::move(InitOptions));
 	}
 
-	auto IRendererModule::BeginRenderingViewFamily(FSceneViewFamily Family, std::function<void(FSceneViewFamilyResult)> OnRendered) -> void
+	auto IRendererModule::BeginRenderingViewFamily(FSceneViewFamily Family, std::function<void(FSceneViewFamilyResult)> OnRendered,
+		const FSceneViewport* Viewport) -> void
 	{
 		FViewFamilyOutput Output;
 		if (OnRendered)
 			Output.FinishOutput = [OnRendered = std::move(OnRendered)](FRHICommandListImmediate&, FRHITexture*, FSceneViewFamilyResult Result) {
 				OnRendered(std::move(Result));
 			};
-		BeginRenderingViewFamily(std::move(Family), std::move(Output));
+		BeginRenderingViewFamily(std::move(Family), std::move(Output), Viewport);
 	}
 
-	auto IRendererModule::BeginRenderingViewFamily(FSceneViewFamily Family, FViewFamilyOutput Output) -> void
+	auto IRendererModule::BeginRenderingViewFamily(FSceneViewFamily Family, FViewFamilyOutput Output, const FSceneViewport* Viewport) -> void
 	{
 		CheckGameThread();
 		checkf(!Family.RenderTarget || !Output.AcquireOutput, "A view family must have a single output source.");
+		FSceneViewExtensions::SetupViewExtensions(Family, Viewport);
 		SealForRenderQueue(Family);
 		ENQUEUE_RENDER_COMMAND(RenderViewFamily)(
 			[this, Family = std::move(Family), Output = std::move(Output)](FRHICommandListImmediate& Commands) {

@@ -61,8 +61,6 @@ namespace Durin
 			FPreparationCacheEntries AtStart;
 			FPreparationCacheEntries BeforeTrim;
 			FPreparationCacheEntries AfterTrim;
-			size_t AccountedBytesBeforeTrim = 0;
-			size_t AccountedBytesAfterTrim = 0;
 			size_t Evictions = 0;
 		} PreparationCache;
 		size_t DrawDescriptionReuses = 0;
@@ -123,9 +121,6 @@ namespace Durin
 		size_t VisiblePointLights = 0;
 		size_t VisibleSpotLights = 0;
 		size_t LocalRecordUploadBytes = 0;
-		uint64 GatherNanoseconds = 0;
-		uint64 PackNanoseconds = 0;
-		uint64 LocalDeviceAllocationBytes = 0;
 		size_t SelectedPointLights = 0;
 		size_t SubmittedSpotLights = 0;
 		size_t RejectedSpotLights = 0;

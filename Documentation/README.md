@@ -91,6 +91,7 @@ requires; do not read unrelated topics or scan an entire directory.
 | Collision shapes, body setup/instance, physics scene, traces, sweeps, or overlaps | [Runtime collision](Runtime/Physics/Collision.md) |
 | Physics-framework long-term scaling, broadphase/narrowphase, cooked collision, dynamics, or backend evolution | [Physics evolution roadmap](Roadmaps/Archive/2026-08/PhysicsEvolution.md) |
 | CPU tasks, dependencies, cancellation, waiting, or worker-thread ownership | [CPU task system](Runtime/Core/TaskSystem.md) |
+| Registering render plugins, view setup, or per-view RDG hooks | [Scene view extensions](Runtime/Rendering/Pipeline/SceneViewExtensions.md) |
 | Scene viewport or window-backed rendering | [Viewport rendering](Runtime/Rendering/Pipeline/ViewportRendering.md) |
 | Persistent view identity, previous-frame metadata, temporal discontinuity, or history lifetime | [Persistent view state](Runtime/Rendering/Scene/PersistentViewState.md) |
 | Persistent Primitive/Instance GPU storage, dirty scene uploads, or allocation retirement | [GPUScene storage](Runtime/Rendering/Scene/GPUScene.md) |

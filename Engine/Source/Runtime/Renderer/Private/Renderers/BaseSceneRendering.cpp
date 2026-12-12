@@ -124,8 +124,6 @@ namespace Durin
 			auto Selected = SelectDeferredLightingResources(Resources, View, LightingUniform);
 			if (Selected)
 			{
-				Selected->bDisableLightVolumeDepthTest = Inputs.bDisableLightVolumeDepthTest;
-				Selected->bUseAttenuationSphereForSpotVolumes = Inputs.bUseAttenuationSphereForSpotVolumes;
 			}
 			auto Draw = !bMissingEnvironment && Resources.LocalLighting.LocalLights && Inputs.SceneTextures.Color && Selected
 				? Inputs.DeferredRenderer.PrepareProduction_RenderThread(Commands, *Selected,

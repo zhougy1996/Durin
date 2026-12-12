@@ -160,8 +160,6 @@ namespace Durin
 			FDeferredEnvironmentParameters Environment{};
 			FDeferredShadowParameters Shadow{};
 			bool bContactVisibilityDebug = false;
-			bool bDisableLightVolumeDepthTest = false;
-			bool bUseAttenuationSphereForSpotVolumes = false;
 		};
 
 		FDeferredDirectionalLightingRenderer(

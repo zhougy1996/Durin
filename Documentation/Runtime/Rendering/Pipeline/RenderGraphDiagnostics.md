@@ -68,6 +68,21 @@ failed, canceled or ready state. Ready counts describe that capture.
    span the frustum between the two clusters. Expect one indirect draw with zero
    visible and 64 culled. The indexed indirect argument occupies 20 bytes.
 
+## Pass Output Observation
+
+Call `FRDGBuilder::RequestTextureCapture` before the first producer. The builder
+qualifies the texture name with the current name scope. Each request counts
+matching stored writes from registration, starting at zero. Omit `Version` to
+observe every matching write. Reads, discarded stores and auxiliary passes
+authored by the callback do not advance the count.
+
+`VisualizePassOutputs` invokes `CreateContentCapturePass` during graph authoring
+with the texture, exact written range and capture ID. Declare reads immediately
+to preserve the value before a later overwrite. Normal dependencies, culling
+and lifetime rules apply. Register `bReadback` before graph texture creation
+to add source-copy and CPU readback usage. Imported resources keep their
+owner's usage flags. Texture observation is independent of `BeginCapture()`.
+
 ## Budgets and Timing
 
 `AllocationStatistics` records the high-water live resource count and bytes during this graph,

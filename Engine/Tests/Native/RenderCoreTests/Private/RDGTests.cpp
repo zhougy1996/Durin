@@ -1826,6 +1826,42 @@ namespace Durin
 		EXPECT_EQ(Builder.GetFinalBarriers().GetTextureTransitions()[0].ExpectedBefore, ERHIAccess::ColorAttachmentReadWrite);
 	}
 
+	TEST_F(FRDGTests, VisualizePassOutputsTracksStoredVersionsWithinViewAndSkipsCapturePasses)
+	{
+		FRDGBuilder Graph;
+		const auto Write = [&](FRDGTextureRef Texture, ERHIRenderTargetStoreAction Store) {
+			auto Targets = Graph.AllocParameters<FRenderTargetBindingSlots>();
+			Targets->Output[0] = {Texture, {ERHITextureAspect::Color, 1, 1, 0, 1},
+				ERHIRenderTargetLoadAction::Clear, Store};
+			Graph.AddPass("Write", ERDGPassType::Graphics, Targets, RDGTest::Noop);
+		};
+		Graph.SetNameScope("View[0]");
+		std::vector<uint32> Versions;
+		FRDGTextureRef Selected = nullptr;
+		Graph.RequestTextureCapture({"AO", {}, true, [&](FRDGBuilder& Builder, const FRDGTextureParameter& Source, uint32 Id) {
+			Versions.push_back(Id);
+			EXPECT_EQ(Source.Range.FirstMip, 1u);
+			Write(CreateTestTexture(Builder, "AO", MakeGraphTexture("Auxiliary", 2)), ERHIRenderTargetStoreAction::Store);
+		}});
+		Graph.RequestTextureCapture({"AO", 1, false, [&](FRDGBuilder&, const FRDGTextureParameter& Source, uint32 Id) {
+			EXPECT_EQ(Id, 1u);
+			Selected = Source.Texture;
+		}});
+		const auto AO = CreateTestTexture(Graph, "AO", MakeGraphTexture("AO", 2));
+		EXPECT_TRUE(EnumHasAllFlags(AO->Desc.Flags, ETextureCreateFlags::CPUReadback));
+		Write(AO, ERHIRenderTargetStoreAction::DontCare);
+		Write(AO, ERHIRenderTargetStoreAction::Store);
+		EXPECT_EQ(Selected, nullptr);
+		Graph.SetNameScope("View[1]");
+		const auto Other = CreateTestTexture(Graph, "AO", MakeGraphTexture("AO", 2));
+		EXPECT_FALSE(EnumHasAnyFlags(Other->Desc.Flags, ETextureCreateFlags::CPUReadback));
+		Write(Other, ERHIRenderTargetStoreAction::Store);
+		Graph.SetNameScope("View[0]");
+		Write(AO, ERHIRenderTargetStoreAction::Store);
+		EXPECT_EQ(Selected, AO);
+		EXPECT_EQ(Versions, (std::vector<uint32>{0, 1}));
+	}
+
 	TEST_F(FRDGTests, RuntimeAttachmentLoadRetainsContentsAndDontCareStoreInvalidatesThem)
 	{
 		for (const auto Store : {ERHIRenderTargetStoreAction::Store, ERHIRenderTargetStoreAction::DontCare})

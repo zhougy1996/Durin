@@ -471,7 +471,7 @@ namespace Durin
 		using namespace RendererPrivate;
 		const auto& Proxy = View.Settings.PostProcess.Material;
 		if (!Proxy) return {};
-		if (View.Logical.Qualification.ResourceFailure == ESceneResourceFailure::PostProcessMaterialPreparation) return {};
+		if (View.Logical.Qualification.Faults.ResourceFailure == ESceneResourceFailure::PostProcessMaterialPreparation) return {};
 		const auto* Data = &Proxy->QueryMaterial_RenderThread();
 		if (!Data->ShaderMap)
 		{
@@ -535,7 +535,7 @@ namespace Durin
 		MaterialDraw->FallbackPipeline.BoundShaders.FragmentShader = FallbackFragment;
 		MaterialDraw->FallbackPipeline.PipelineLayout = MaterialDraw->FallbackShader.GetPipelineLayout();
 		MaterialDraw->Material = *Data;
-		MaterialDraw->bFailSceneTextureView = View.Logical.Qualification.ResourceFailure == ESceneResourceFailure::PostProcessMaterialView;
+		MaterialDraw->bFailSceneTextureView = View.Logical.Qualification.Faults.ResourceFailure == ESceneResourceFailure::PostProcessMaterialView;
 		MaterialDraw->PipelineVertexDeclaration = Pipeline->PipelineVertexDeclaration;
 		MaterialDraw->Vertex = Pipeline->Vertex; MaterialDraw->Fragment = Pipeline->Fragment; MaterialDraw->PipelineInitializer = Pipeline->PipelineInitializer;
 		if (!State->MaterialResources) State->MaterialResources = std::make_unique<FSurfaceMaterialResources>(Coordinator, GetDefaultTextureResources());

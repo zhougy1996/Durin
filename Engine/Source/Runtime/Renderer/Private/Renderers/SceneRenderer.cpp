@@ -1,5 +1,6 @@
 #include "Renderers/SceneRenderer.h"
 #include "IRendererModule.h"
+#include "SceneViewExtension.h"
 #include "Rendering/PrimitiveDrawInterface.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/SceneRenderingService.h"
@@ -110,6 +111,9 @@ namespace Durin
 			FamilyPipelineState.bFamilyOutput ? ERHIAccess::Tracked : ERHIAccess::Discard,
 			FamilyPipelineState.bPresentOutput ? ERHIAccess::Present : ERHIAccess::GraphicsShaderRead);
 
+		const auto Extensions = Family.GetViewExtensions();
+		for (const auto& Extension : Extensions) Extension->PreRenderViewFamily_RenderThread(Graph, Family);
+
 		FGBufferFamilyLayout GBufferLayout;
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
@@ -119,10 +123,10 @@ namespace Durin
 			if (View.PipelineState.bNeedsGBuffer)
 			{
 				GBufferLayout.AddView(Index, View.Logical.PreparedView->Receiver.StaticMeshes.GBufferLayout);
-				if (View.Logical.Qualification.RasterFailure != ESceneRasterFailure::GBuffer)
+				if (View.Logical.Qualification.Faults.RasterFailure != ESceneRasterFailure::GBuffer)
 					QueueGBufferInstanceCulling(InstanceCullingManager, View.Logical.PreparedView->Receiver, View.Resolved.Scene,
 						View.Observation.Telemetry.View.GBuffer, Family.Options.bEnableAsyncCompute,
-						View.Observation.MeshDrawCommandStats.CollectGPUVisibilityStats(), View.Logical.Qualification.GPUCullingFailure);
+						View.Observation.MeshDrawCommandStats.CollectGPUVisibilityStats(), View.Logical.Qualification.Faults.GPUCullingFailure);
 			}
 		}
 		if (const auto Layout = GBufferLayout.GetLayout())
@@ -146,11 +150,15 @@ namespace Durin
 			{
 				Bindings = GBufferLayout.BindView(Index,
 					View.Logical.PreparedView->Receiver.StaticMeshes.GBufferLayout, *SceneTextures.GBuffer);
-				if (View.Logical.Qualification.RasterFailure == ESceneRasterFailure::GBuffer)
+				if (View.Logical.Qualification.Faults.RasterFailure == ESceneRasterFailure::GBuffer)
 					Bindings->Textures.Colors[0] = nullptr;
 			}
 			SetViewScope(Index);
+			for (const auto& Extension : Extensions) Extension->PreRenderView_RenderThread(Graph, View);
 			AddBasePasses(Graph, Commands, View, Bindings);
+			if (View.GBufferOutput.Textures)
+				for (const auto& Extension : Extensions)
+					Extension->PostRenderBasePass_RenderThread(Graph, View, View.GBufferOutput);
 			if (FamilyPipelineState.UsesDeferredSceneColor() && !View.GBufferOutput.Textures)
 				View.SceneResult = ERenderViewResult::RendererResourcesUnavailable;
 		}
@@ -165,9 +173,14 @@ namespace Durin
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			SetViewScope(Index);
-			if (Views[Index].SceneResult == ERenderViewResult::Success) AddOutputPasses(Graph, Commands, Views[Index]);
+			auto& View = Views[Index];
+			if (View.SceneResult != ERenderViewResult::Success) continue;
+			AddOutputPasses(Graph, Commands, View);
+			for (const auto& Extension : Extensions) Extension->PostRenderView_RenderThread(Graph, View, OutputTexture);
 		}
 		Graph.SetDrawCounter(nullptr);
+		if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope({});
+		for (const auto& Extension : Extensions) Extension->PostRenderViewFamily_RenderThread(Graph, Family, OutputTexture);
 		if (AuthoringSink) AuthoringSink(FTime::Nanoseconds() - AuthoringStarted);
 		return true;
 	}
@@ -206,8 +219,6 @@ namespace Durin
 			.SceneTextures = SceneTextures, .bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,
 			.GBuffer = Bindings, .DebugRenderer = Service.GBufferDebugRenderer, .Options = Options,
 			.bIsolatedDeferred = Logical.Requirements.bIsolatedDeferred});
-		if (const auto* Reads = Logical.Qualification.PassReadbacks; Reads && Reads->PostRenderBasePass && View.GBufferOutput.Textures)
-			Reads->PostRenderBasePass(Graph, View.GBufferOutput);
 		if (PreparedView.OcclusionFeedback && View.Transaction.ViewState)
 			View.Transaction.ViewState->HZBOcclusionTester.Submit(Graph, View.GBufferOutput, Resolved.Scene.Receiver.StaticMeshes, PreparedView.OcclusionFeedback);
 	}
@@ -234,9 +245,6 @@ namespace Durin
 			AddDirectionalShadowPasses(Graph, { .ShadowRecord = DirectionalShadow,
 				.Renderer = Service.DirectionalShadowRenderer,
 				.Resolved = Resolved.Scene});
-		if (const auto* Reads = Logical.Qualification.PassReadbacks; Reads && Reads->PostRenderDirectionalShadow && DirectionalShadowOutput)
-			Reads->PostRenderDirectionalShadow(Graph, {DirectionalShadowOutput,
-				{ERHITextureAspect::Depth, 0, 1, 0, DirectionalShadow->View.CascadeCount}});
 		const auto AmbientOcclusionOutput =
 			AddAmbientOcclusionPasses(Graph, Commands, { .View = View,
 				.GBuffer = View.GBufferOutput,
@@ -244,7 +252,7 @@ namespace Durin
 				.Renderer = Service.GroundTruthAmbientOcclusionRenderer,
 				.Telemetry = Telemetry,
 				.Extent = SceneTextures.Extent,
-				.Prepared = Resolved.Scene.AmbientOcclusion, .Readbacks = Logical.Qualification.AmbientOcclusionReadbacks.get()});
+				.Prepared = Resolved.Scene.AmbientOcclusion});
 		const auto ContactShadowOutput =
 			AddContactShadowVisibilityPasses(Graph, Commands, { .View = View,
 				.Shadow = DirectionalShadow,
@@ -292,9 +300,7 @@ namespace Durin
 			.DefaultShadowArray = GraphResources.DefaultShadowArray,
 			.Environment = GraphResources.Environment,
 			.bDeferredSceneColor = bDeferredSceneColor,
-			.bDisableLightVolumeDepthTest = Logical.Qualification.bDisableLightVolumeDepthTest,
-			.bUseAttenuationSphereForSpotVolumes = Logical.Qualification.bUseAttenuationSphereForSpotVolumes,
-			.Failure = Logical.Qualification.RasterFailure});
+			.Failure = Logical.Qualification.Faults.RasterFailure});
 		if (!BaseSceneOutput)
 		{
 			View.SceneResult = BaseSceneOutput.error();
@@ -307,7 +313,7 @@ namespace Durin
 			.Temporal = View.Transaction.Temporal, .ViewState = View.Transaction.ViewState,
 			.Density = GraphResources.CloudDensity, .Prepared = Resolved.Scene.VolumetricCloudPasses.Spatial,
 			.BaseScene = *BaseSceneOutput, .CloudShadow = CloudShadowOutput,
-			.ResourceFailure = Logical.Qualification.ResourceFailure,
+			.ResourceFailure = Logical.Qualification.Faults.ResourceFailure,
 			.Extent = SceneTextures.Extent});
 		AddSingleLayerWaterPasses(Graph, Commands, View,
 			View.SceneColorOutput, Resolved.Scene, Service.FullscreenGeometry,
@@ -322,8 +328,20 @@ namespace Durin
 
 	auto FSceneRenderer::AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View) -> void
 	{
-		const auto& Logical = View.Logical;
-		AddPostProcessPasses(Graph, Commands, { .View = View, .GBufferDebugMode = Family.Options.GBufferDebugMode, .SceneColor = View.SceneColorOutput,
+		auto SceneColor = View.SceneColorOutput;
+		for (const auto& Extension : Family.GetViewExtensions())
+		{
+			auto& Color = SceneColor.Color.Texture;
+			const auto Next = Extension->PrePostProcessPass_RenderThread(Graph, View, Color, SceneColor.Depth);
+			if (Next == Color) continue;
+			const auto Desc = Graph.GetTextureDesc(Next);
+			requiref(Desc && Desc->Extent == Color->Desc.Extent && Desc->Format == Color->Desc.Format
+				&& Desc->Dimension == Color->Desc.Dimension && Desc->NumSamples == Color->Desc.NumSamples
+				&& EnumHasAllFlags(Desc->Flags, ETextureCreateFlags::ShaderResource),
+				"View extension must return a compatible scene color from this graph");
+			Color = Next;
+		}
+		AddPostProcessPasses(Graph, Commands, { .View = View, .GBufferDebugMode = Family.Options.GBufferDebugMode, .SceneColor = SceneColor,
 			.GBuffer = View.GBufferOutput, .IsolatedLighting = View.DeferredOutput.IsolatedLighting,
 			.bDisplayIsolatedLighting = Family.Options.GroundTruthAmbientOcclusionDebugMode != EGroundTruthAmbientOcclusionDebugMode::Disabled,
 			.GBufferDebug = Service.GBufferDebugRenderer,
@@ -331,10 +349,10 @@ namespace Durin
 			.Output = GetOutputTexture(),
 			.Extent = SceneTextures.Extent,
 			.bGBufferDebug = View.PipelineState.bGBufferDebug,
-			.PassReadbacks = Logical.Qualification.PassReadbacks,
+			.Extensions = Family.GetViewExtensions(),
 			.Draw = std::move(View.Resolved.Scene.PostProcess)});
 		AddEditorAssistancePasses(Graph, { .View = View,
-			.Prepared = Logical.EditorAssistance, .Output = GetOutputTexture(),
+			.Prepared = View.Logical.EditorAssistance, .Output = GetOutputTexture(),
 			.Renderer = Service.EditorAssistanceRenderer,
 			.SceneDepth = SceneTextures.Depth});
 	}

@@ -15,6 +15,8 @@
 #include "Engine/World.h"
 #include "Math/Operations.h"
 #include "IRendererModule.h"
+#include "Client/SceneViewport.h"
+#include "SceneViewExtension.h"
 #include "SceneView.h"
 #include "SceneViewProjection.h"
 #include "StaticMesh/StaticMesh.h"
@@ -141,11 +143,33 @@ namespace Durin::LevelEditor
 
 	} // namespace
 
+	// The queued family can outlive its viewport client. Only game-thread setup touches the client.
+	class FLevelEditorViewportClient::FOverlayExtension final : public ISceneViewExtension
+	{
+	public:
+		explicit FOverlayExtension(const FLevelEditorViewportClient& InClient) : Client(&InClient) {}
+
+		auto IsActiveThisFrame(const FSceneViewExtensionContext& Context) const -> bool override
+		{
+			if (!Client || !Context.Viewport || Context.Viewport->GetViewportClient() != Client) return false;
+			const auto* Editor = Client->EditorOwner.Get();
+			return !Editor || !Editor->IsPlaying();
+		}
+
+		void SetupView(const FSceneViewFamily&, FSceneView& View) override
+		{
+			if (Client) Client->AppendEditorOverlays(View);
+		}
+
+		const FLevelEditorViewportClient* Client;
+	};
+
 	FLevelEditorViewportClient::FLevelEditorViewportClient()
 		: PickingService(std::make_unique<FViewportPickingService>())
 	{
 		TransformGizmo = NewObject<DCombinedTransformGizmo>();
 		TransformGizmo->Setup();
+		OverlayExtension = FSceneViewExtensions::NewExtension<FOverlayExtension>(*this);
 	}
 
 	void FLevelEditorViewportClient::EndModeTransform(const DEdMode& Mode, const ILevelEditor& Editor, bool bDeactivating)
@@ -158,6 +182,8 @@ namespace Durin::LevelEditor
 
 	FLevelEditorViewportClient::~FLevelEditorViewportClient()
 	{
+		OverlayExtension->Client = nullptr;
+		FSceneViewExtensions::UnregisterExtension(OverlayExtension);
 		TransformGizmo->Shutdown();
 	}
 	auto FLevelEditorViewportClient::SetEditorOwner(DEditorEngine* Editor) -> void { EditorOwner = Editor; }
@@ -220,14 +246,19 @@ namespace Durin::LevelEditor
 	{
 		if (!FViewportClient::CalcSceneViewFamily(Width, Height, Viewport, Family)) return false;
 		Family.Options.bEnableGPUCulling = bGPUInstanceCulling;
-		auto& View = Family.GetViews().back();
+		// Standalone camera queries have no viewport submission or extension selection.
+		if (!Viewport) AppendEditorOverlays(Family.GetViews().back());
+		return true;
+	}
+
+	auto FLevelEditorViewportClient::AppendEditorOverlays(FSceneView& View) const -> void
+	{
 		View.SetViewRectangle(View.UnconstrainedViewRect);
 		CollectVisualizations(CurrentLevel, View);
 		AppendCollisionDebug(View, CurrentLevel);
 		AppendSelectionBounds(View);
 		Visualizations.AppendToView(View, HoveredVisualization.Actor ? &HoveredVisualization : nullptr);
 		TransformGizmo->AppendOverlayPrimitives(View);
-		return true;
 	}
 
 	auto FLevelEditorViewportClient::CollectVisualizations(DLevel* Level, const FSceneView& View) const -> void

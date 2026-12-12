@@ -28,6 +28,9 @@ The renderer's `BeginFrame_RenderThread` runs inside the active RHI frame before
 views, even when no scene requires an update. It advances shared retirement and
 preparation maintenance as well as world-driven sky work.
 
+[Scene view extensions](SceneViewExtensions.md) can select a viewport or capture
+and add work to its render graph. The game thread selects extensions before it seals the family.
+
 The editor's main offscreen viewport submits an owning texture reference in
 `FSceneViewFamily::RenderTarget` to `BeginRenderingViewFamily`. One queued draw
 writes to the allocation selected for that UI frame. Its result observer publishes
@@ -407,7 +410,11 @@ thread fence before publishing the texture; an unchanged extent does not wait.
 This preserves same-frame sizing without a GPU-idle flush or concurrent access
 to an open buffer lock on the immediate command list.
 
-After the panels finish updating selection, `FLevelEditorViewportClient::CalcSceneViewFamily()` collects component visualizations, selection bounds and gizmo primitives directly on the family's camera view. Input uses the camera after navigation and the current panel extent. Hover and click reuse the visualization collector when its level, view-projection matrix and pixel rectangle match the input view. A camera move or resize rebuilds view-dependent hit geometry on demand. An active gizmo drag keeps its initial target and constraint and projects each new cursor position through the current input view.
+Each level editor viewport client registers an overlay extension for its own
+viewport. At game-thread view setup it collects component visualizations, collision
+debug geometry, selection bounds and gizmo primitives before sealing. Play cameras
+and unrelated viewports skip this extension. Standalone camera queries without a
+viewport collect overlays directly. Input uses the camera after navigation and the current panel extent. Hover and click reuse the visualization collector when its level, view-projection matrix and pixel rectangle match the input view. A camera move or resize rebuilds view-dependent hit geometry on demand. An active gizmo drag keeps its initial target and constraint and projects each new cursor position through the current input view.
 
 ### Viewport Rendering Statistics
 

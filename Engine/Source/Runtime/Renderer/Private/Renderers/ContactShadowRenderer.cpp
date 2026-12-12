@@ -280,12 +280,11 @@ namespace Durin
 		const FSceneView& View,
 		const FVector3& LightDirection,
 		uint32 Width,
-		uint32 Height, bool bForceFragment) -> FRouteDecision
+		uint32 Height) -> FRouteDecision
 	{
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
-		const auto Preference = bForceFragment ? EContactShadowRoutePreference::Fragment
-			: View.Settings.DirectionalShadow.ContactRoutePreference;
+		const auto Preference = View.Settings.DirectionalShadow.ContactRoutePreference;
 		const double LightLengthSquared = Math::Dot(LightDirection, LightDirection);
 		const bool bViewFits = View.ViewRect.X <= Width && View.ViewRect.Y <= Height
 			&& View.ViewRect.Width <= Width - View.ViewRect.X
@@ -341,11 +340,11 @@ namespace Durin
 	}
 
 	auto AnalyzeContactShadowRequest(const FSceneView& View, const FPreparedDirectionalShadow* Shadow,
-		const FRendererQualificationPolicy& Qualification, bool bProductionDeferred) -> std::optional<FContactShadowRequest>
+		bool bProductionDeferred) -> std::optional<FContactShadowRequest>
 	{
 		if (!bProductionDeferred || !View.Settings.DirectionalShadow.bEnableContactShadows || !Shadow || !Shadow->View.bEnabled)
 			return std::nullopt;
-		return FContactShadowRequest{Shadow->View.LightDirection, Qualification.bForceFragmentContactVisibility};
+		return FContactShadowRequest{Shadow->View.LightDirection};
 	}
 
 	auto PrepareContactShadow_RenderThread(FRHICommandListImmediate& Commands, FContactShadowVisibilityRenderer& Renderer,
@@ -353,8 +352,7 @@ namespace Durin
 		-> std::optional<FContactShadowVisibilityRenderer::FRouteDecision>
 	{
 		if (!Request) return std::nullopt;
-		return Renderer.PrepareRoute_RenderThread(Commands, View, Request->LightDirection, Extent.Width, Extent.Height,
-			Request->bForceFragment);
+		return Renderer.PrepareRoute_RenderThread(Commands, View, Request->LightDirection, Extent.Width, Extent.Height);
 	}
 
 	auto AddContactShadowVisibilityPasses(

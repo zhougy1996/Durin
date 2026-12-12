@@ -67,8 +67,7 @@ namespace Durin
 		const auto& View = Inputs.View;
 		const auto& Cloud = *Inputs.Cloud;
 		const auto [Width, Height] = Inputs.OutputExtent;
-		const auto& Qualification = Inputs.Qualification;
-		const bool bAllowCompute = !Qualification.bForceFragmentVolumetricCloud;
+		const bool bAllowCompute = Inputs.bAllowCompute;
 		FPSOPrecacheDataArray Initializers;
 		auto* RouteInitializers = FRenderPipelinePreparationBatch::ShouldPrecachePipelines() ? &Initializers : nullptr;
 		const auto PrecacheRoutePipelines = [&] {
@@ -100,7 +99,7 @@ namespace Durin
 		PrecacheRoutePipelines();
 
 		FViewResourcePreparation::FBatch Batch(Demand);
-		bool bCompositeReady = !Qualification.ApplyPreparationPending(EScenePreparationPending::CloudComposite)
+		bool bCompositeReady = !Inputs.Faults.ApplyPreparationPending(EScenePreparationPending::CloudComposite)
 			&& Renderer.EnsureCompositeResources_RenderThread(Commands);
 		if (bCompositeReady && Batch.IsPrecaching())
 		{
@@ -111,7 +110,7 @@ namespace Durin
 		Spatial.bCompositeReady = Batch.Observe(bCompositeReady);
 		if (!Policy.IsFullResolution())
 		{
-			bool bTemporalReady = !Qualification.ApplyPreparationPending(EScenePreparationPending::CloudTemporal)
+			bool bTemporalReady = !Inputs.Faults.ApplyPreparationPending(EScenePreparationPending::CloudTemporal)
 				&& Renderer.EnsureTemporalResources_RenderThread(Commands);
 			if (bTemporalReady && Batch.IsPrecaching())
 			{

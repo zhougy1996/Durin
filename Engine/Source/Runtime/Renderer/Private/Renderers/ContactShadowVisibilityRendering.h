@@ -11,7 +11,6 @@ namespace Durin
 	class FRendererRDGAllocator;
 	struct FGBufferGraphOutput;
 	struct FPreparedDirectionalShadow;
-	struct FRendererQualificationPolicy;
 	struct FResolvedSceneResources;
 	struct FSceneRenderTelemetry;
 	struct FSceneView;
@@ -19,11 +18,10 @@ namespace Durin
 	struct FContactShadowRequest final
 	{
 		FVector3 LightDirection{0.0};
-		bool bForceFragment = false;
 	};
 
 	RENDERER_API auto AnalyzeContactShadowRequest(const FSceneView& View, const FPreparedDirectionalShadow* Shadow,
-		const FRendererQualificationPolicy& Qualification, bool bProductionDeferred) -> std::optional<FContactShadowRequest>;
+		bool bProductionDeferred) -> std::optional<FContactShadowRequest>;
 	auto PrepareContactShadow_RenderThread(FRHICommandListImmediate& Commands, FContactShadowVisibilityRenderer& Renderer,
 		const FSceneView& View, FSceneTextureExtent Extent, const std::optional<FContactShadowRequest>& Request)
 		-> std::optional<FContactShadowVisibilityRenderer::FRouteDecision>;

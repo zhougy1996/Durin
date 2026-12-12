@@ -6,7 +6,6 @@
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "EngineTestSupport.h"
-#include "Renderers/ScenePassReadbacks.h"
 #include "GeometryDepthCaptureTestSupport.h"
 #include "LightSceneTestSupport.h"
 #include "Materials/MaterialInterface.h"
@@ -147,14 +146,14 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 		View.ViewMatrix[3] = FVector4(-Center, 0, 1);
 		View.ProjectionMatrix[0][0] = 1. / HalfWidth;
 		View.ProjectionMatrix[1][1] = 1. / HalfWidth;
-		FScenePassReadbacks Reads;
-		Reads.PreDisplay = [&](FRDGBuilder& Graph, const FPreDisplayInputs& Inputs) -> FRDGPassHandle {
+		auto Reads = std::make_shared<Durin::Tests::FPassCapture>();
+		Reads->PreDisplay = [&](FRDGBuilder& Graph, const FPreDisplayInputs& Inputs) -> FRDGPassHandle {
 			if (Inputs.Depth) AddDepthReadbackPass(Graph, Inputs.Depth, DepthPixels);
 			return {};
 		};
 		const auto Target = FRHITextureCreateDesc::Create2D("WaterZone", Width, Width, EPixelFormat::SRGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
-		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, {.PassReadbacks = &Reads});
+		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, {}, nullptr, Reads);
 		ASSERT_EQ(Result, ERenderViewResult::Success);
 		ASSERT_EQ(DepthPixels.size(), Width * Width * sizeof(float));
 		EnqueueRenderCommand("InspectWaterTileLOD", [&](FRHICommandListImmediate& Commands) {
@@ -207,14 +206,14 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 		View.ViewLocation = FVector3(Center, Height);
 		View.ViewMatrix[3] = FVector4(-Center, 0, 1);
 		View.ProjectionMatrix[0][0] = View.ProjectionMatrix[1][1] = 1. / 1.5;
-		FScenePassReadbacks Reads;
-		Reads.PreDisplay = [&](FRDGBuilder& Graph, const FPreDisplayInputs& Inputs) {
+		auto Reads = std::make_shared<Durin::Tests::FPassCapture>();
+		Reads->PreDisplay = [&](FRDGBuilder& Graph, const FPreDisplayInputs& Inputs) {
 			return AddPreDisplayReadbackPass(Graph, Inputs, &Pixels);
 		};
 		const auto Target = FRHITextureCreateDesc::Create2D("WaterNormals", Width, Width, EPixelFormat::SRGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
-		const FRendererQualificationPolicy Policy{.WaterVolumeReadback = EWaterVolumeReadback::SurfaceNormal, .PassReadbacks = &Reads};
-		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, Policy), ERenderViewResult::Success);
+		const FRendererQualificationPolicy Policy{.WaterVolumeReadback = EWaterVolumeReadback::SurfaceNormal};
+		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, Policy, nullptr, Reads), ERenderViewResult::Success);
 		ASSERT_EQ(Pixels.size(), Width * Width * 8u);
 	};
 	FByteBuffer Near, Mid, Far, NearLater, FarLater;

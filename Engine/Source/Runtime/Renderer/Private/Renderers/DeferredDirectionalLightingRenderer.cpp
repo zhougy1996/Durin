@@ -145,14 +145,14 @@ namespace Durin
 			return VolumeVertices && VolumeIndices && ExitRasterizer && VolumeDeclaration && EntryRasterizer && NearOrEqual[0] && NearOrEqual[1];
 		}
 
-		bool MakeVolumePipeline(FGraphicsPipelineStateInitializer& Pipeline, bool Entry = false, bool DepthTest = false, bool Reversed = false) const
+		bool MakeVolumePipeline(FGraphicsPipelineStateInitializer& Pipeline, bool Entry = false, bool Reversed = false) const
 		{
 			const auto& Map = GetGlobalShaderMap();
 			if (!MakePipeline(Map.GetShader<FLightVolumeVS>(), Map.GetShader<FLightVolumePS>(),
 				VolumeDeclaration, true, true, Pipeline)) return false;
 			Pipeline.RenderTargetLayout = RenderTargetLayouts::MakeGraphHybridDeferredOutput(true);
 			Pipeline.RasterizerState = Entry ? EntryRasterizer : ExitRasterizer;
-			if (DepthTest) Pipeline.DepthStencilState = NearOrEqual[Reversed];
+			if (Entry) Pipeline.DepthStencilState = NearOrEqual[Reversed];
 			return true;
 		}
 
@@ -250,10 +250,8 @@ namespace Durin
 			{
 				if (!Preparation.PrecacheGraphicsPipeline(Pipeline, "DeferredLocalLight")) return false;
 				for (const bool Reversed : {false, true})
-					if (!State->MakeVolumePipeline(Pipeline, true, true, Reversed)
+					if (!State->MakeVolumePipeline(Pipeline, true, Reversed)
 						|| !Preparation.PrecacheGraphicsPipeline(Pipeline, "DeferredLocalLight.Entry")) return false;
-				FGraphicsPipelineStateInitializer Reference;
-				if (!State->MakeVolumePipeline(Reference, true) || !Preparation.PrecacheGraphicsPipeline(Reference, "DeferredLocalLight.Entry")) return false;
 			}
 		}
 		return bIsolatedReady && bProductionReady;
@@ -395,7 +393,7 @@ namespace Durin
 			Draw.Pipeline.RenderTargetLayout = RenderTargetLayouts::MakeGraphHybridDeferredOutput(true);
 			const bool Reversed = View->DepthConvention == ESceneDepthConvention::ReversedZ;
 			if (!State->VolumeVertices || !State->MakeVolumePipeline(Draw.VolumePipeline)
-				|| !State->MakeVolumePipeline(Draw.EntryPipeline, true, !Parameters.bDisableLightVolumeDepthTest, Reversed)) return false;
+				|| !State->MakeVolumePipeline(Draw.EntryPipeline, true, Reversed)) return false;
 			const auto M = View->GetTranslatedWorldToClip();
 			const auto Row = [&](uint32 I) { return FVector3(M[0][I], M[1][I], M[2][I]); };
 			// A reflected camera reverses the winding of the exit surface.
@@ -413,8 +411,7 @@ namespace Durin
 				const FVector3 Position(Light.PositionInverseRange);
 				const auto Center = M * FVector4(Position, 1.0);
 				const double Radius = 1.0 / Light.PositionInverseRange.w;
-				const FVector4 Sphere = Parameters.bUseAttenuationSphereForSpotVolumes
-					? FVector4(Position, Radius) : Lights->BoundingSpheres[ILight];
+				const FVector4& Sphere = Lights->BoundingSpheres[ILight];
 				// Enclose the curved cap between rings and the circular cone between sides.
 				FVector3 X{1, 0, 0}, Y{0, 1, 0}, Z{0, 0, 1};
 				if (Light.DirectionType.w > 0.5f)

@@ -1,5 +1,8 @@
 #include "NativeAssetBuildTestSupport.h"
 #include "SceneViewProjection.h"
+#include "SceneViewExtension.h"
+#include "RDG/RDGTextureTransfer.h"
+#include "../TextureCopyReadbackTestSupport.h"
 #include "NativeTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "RenderResource.h"
@@ -35,6 +38,37 @@
 #include "AssetForge/Builtins/TextureCubeImport.h"
 #include "Texture/TextureCubeFactoryTestSupport.h"
 #include "Texture/TextureCubeBuilder.h"
+
+namespace Durin::Tests
+{
+	struct FCaptureExtension final : ISceneViewExtension
+	{
+		FByteBuffer Pixels;
+		std::vector<int> Stages;
+		void SetupViewFamily(FSceneViewRenderOptions&) override { Stages.push_back(1); }
+		void SetupView(const FSceneViewFamily&, FSceneView&) override { Stages.push_back(2); }
+		void PreRenderViewFamily_RenderThread(FRDGBuilder&, const FSceneViewFamily&) override { Stages.push_back(3); }
+		void PreRenderView_RenderThread(FRDGBuilder&, const FSceneView&) override { Stages.push_back(4); }
+		auto PrePostProcessPass_RenderThread(FRDGBuilder& Graph, const FSceneView&,
+			FRDGTextureRef Color, FRDGTextureRef Depth) -> FRDGTextureRef override
+		{
+			Stages.push_back(5);
+			EXPECT_NE(Depth, nullptr);
+			return Color;
+		}
+		auto PreDisplay_RenderThread(FRDGBuilder& Graph, const FPreDisplayInputs& Inputs) -> FRDGPassHandle override
+		{
+			Stages.push_back(6);
+			return AddEnqueueCopyPass(Graph, RDG_EVENT_NAME("Test.ExtensionCapture"),
+				{Inputs.DisplayInput, {ERHITextureAspect::Color, 0, 1, 0, 1}},
+				[this](FRHICommandListImmediate& Commands, FRHITexture* Source, FRHITextureSubresourceRange) {
+					Tests::ReadCopySourcePixels(Commands, Source, Pixels);
+				});
+		}
+		void PostRenderView_RenderThread(FRDGBuilder&, const FSceneView&, FRDGTextureRef) override { Stages.push_back(7); }
+		void PostRenderViewFamily_RenderThread(FRDGBuilder&, const FSceneViewFamily&, FRDGTextureRef) override { Stages.push_back(8); }
+	};
+}
 
 namespace
 {
@@ -567,12 +601,29 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 				++GRenderFrameCounterRenderThread;
 				Commands.GetExecutor().SubmitBeginFrame();
 			});
+			auto Extension = FSceneViewExtensions::NewExtension<Tests::FCaptureExtension>();
+			auto Local = std::make_shared<Tests::FCaptureExtension>();
+			Single.AddViewExtension(Local);
 			Renderer.BeginRenderingViewFamily(std::move(Single), [&](FSceneViewFamilyResult Outcome) {
 				++Finishes;
 				EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
 				EXPECT_EQ(Outcome.PerViewStatistics.size(), 1u);
-				EXPECT_TRUE(Outcome.GraphCapture);
+				ASSERT_TRUE(Outcome.GraphCapture);
+				const auto& Capture = *Outcome.GraphCapture;
+				const auto Display = std::ranges::find(Capture.Passes, "Scene.PostProcess", &FRDGPassCapture::Name);
+				ASSERT_NE(Display, Capture.Passes.end());
+				size_t Captures = 0;
+				for (const auto& Pass : Capture.Passes)
+				{
+					if (Pass.Name != "Test.ExtensionCapture") continue;
+					++Captures;
+					EXPECT_TRUE(std::ranges::any_of(Capture.Dependencies, [&](const auto& Edge) {
+						return Edge.BeforePass == Pass.DeclarationIndex && Edge.AfterPass == Display->DeclarationIndex;
+					}));
+				}
+				EXPECT_EQ(Captures, 2u);
 			});
+			FSceneViewExtensions::UnregisterExtension(Extension);
 			ENQUEUE_RENDER_COMMAND(ReadSingleViewOutput)([&](FRHICommandListImmediate& Commands) {
 				FByteBuffer Pixels;
 				EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Color, 0, 0, Pixels));
@@ -581,6 +632,10 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			});
 			FlushRenderingCommands();
 			EXPECT_EQ(Finishes, 1u);
+			EXPECT_EQ(Extension->Stages, (std::vector<int>{1, 2, 3, 4, 5, 6, 7, 8}));
+			EXPECT_EQ(Local->Stages, Extension->Stages);
+			EXPECT_FALSE(Extension->Pixels.empty());
+			EXPECT_EQ(Local->Pixels, Extension->Pixels);
 
 			// Reject a bad second slot before preparing the valid first view.
 			auto Invalid = Family;
@@ -895,7 +950,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 				const auto Preparation = FRenderResourcePreparation::Create();
 				EnqueueRenderCommand("WarmupSplitViews", [&](FRHICommandListImmediate& Commands) {
 					FSkyValidationFrame Frame(Commands);
-					FScopedRendererQualificationPolicy PendingAO({.PendingFeature = EScenePreparationPending::AmbientOcclusion});
+					FScopedRendererQualificationPolicy PendingAO({.Faults = {.PendingFeature = EScenePreparationPending::AmbientOcclusion}});
 					// With no sky light, servicing the scene consumes this pending update without drawing.
 					Scene.SkyLighting->bUpdatePending = true;
 					const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
@@ -957,7 +1012,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 				++HandleCollections;
 				EXPECT_EQ(CollectionProbe->Collections, ExpectedCollections);
 				if (bWithholdLeftTriangle)
-					PendingLeft.emplace(FRendererQualificationPolicy{.PendingMesh = FPendingMesh{SplitTriangle.Value}});
+					PendingLeft.emplace(FRendererQualificationPolicy{.Faults = {.PendingMesh = FPendingMesh{SplitTriangle.Value}}});
 				GetPreparation(Views);
 			};
 			do
@@ -1015,7 +1070,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			CollectionProbe->OnCollect = [&] {
 				// The first view already snapshotted its policy. Fail the second view.
 				if (!InjectedFailure)
-					InjectedFailure.emplace(FRendererQualificationPolicy{.RasterFailure = ESceneRasterFailure::ProductionDeferred});
+					InjectedFailure.emplace(FRendererQualificationPolicy{.Faults = {.RasterFailure = ESceneRasterFailure::ProductionDeferred}});
 			};
 			Family.GetViews()[0].EditorGrid.bVisible = true;
 			Output.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {

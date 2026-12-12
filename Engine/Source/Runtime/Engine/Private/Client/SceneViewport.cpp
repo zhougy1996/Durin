@@ -68,7 +68,7 @@ namespace Durin
 		};
 		if (Family.RenderTarget)
 		{
-			Renderer.BeginRenderingViewFamily(std::move(Family), std::move(OnRendered));
+			Renderer.BeginRenderingViewFamily(std::move(Family), std::move(OnRendered), Viewport.get());
 			return;
 		}
 
@@ -91,7 +91,7 @@ namespace Durin
 			OnRendered(std::move(Result), Target != nullptr);
 			if (WindowTarget) FinishWindowDraw(Commands, WindowTarget, Target, Outcome, Receipt, Generation);
 		};
-		Renderer.BeginRenderingViewFamily(std::move(Family), std::move(Output));
+		Renderer.BeginRenderingViewFamily(std::move(Family), std::move(Output), Viewport.get());
 	}
 
 	auto FSceneViewport::QueryPresentation(uint64 Generation, const MWindow* CompositionWindow) const -> EScenePresentationState

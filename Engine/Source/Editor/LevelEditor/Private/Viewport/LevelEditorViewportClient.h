@@ -84,6 +84,9 @@ namespace Durin::LevelEditor
 		auto ResetViewDistances() -> void;
 
 	private:
+		class FOverlayExtension;
+		std::shared_ptr<FOverlayExtension> OverlayExtension;
+		auto AppendEditorOverlays(FSceneView& View) const -> void;
 		auto CollectVisualizations(DLevel* Level, const FSceneView& View) const -> void;
 		auto GetInteractionVisualizations(DLevel* Level, const FSceneView& View) const -> const FEditorVisualizationCollector&;
 		auto PopulateEditorOverlays(DLevel* Level, const FSceneView& View, FEditorVisualizationCollector& Collector) const -> void;

@@ -1,11 +1,40 @@
 #pragma once
 
-#include "Renderers/ScenePassReadbacks.h"
+#include "IRendererModule.h"
+#include "SceneViewExtension.h"
+#include "RDG/RDG.h"
 #include "RDG/RDGTextureTransfer.h"
 #include "TextureCopyReadbackTestSupport.h"
 
 namespace Durin::Tests
 {
+	struct FPassCapture final : ISceneViewExtension
+	{
+		std::vector<FRDGTextureCaptureRequest> TextureCaptures;
+		std::function<void(FRDGBuilder&, const FGBufferGraphOutput&)> PostRenderBasePass;
+		std::function<FRDGPassHandle(FRDGBuilder&, const FPreDisplayInputs&)> PreDisplay;
+
+		void AttachTo(FSceneViewFamily& Family) const
+		{
+			if (!TextureCaptures.empty() || PostRenderBasePass || PreDisplay) Family.AddViewExtension(std::make_shared<FPassCapture>(*this));
+		}
+
+		void PreRenderView_RenderThread(FRDGBuilder& Graph, const FSceneView&) override
+		{
+			for (const auto& Request : TextureCaptures) Graph.RequestTextureCapture(Request);
+		}
+
+		void PostRenderBasePass_RenderThread(FRDGBuilder& Graph, const FSceneView&, const FGBufferGraphOutput& Output) override
+		{
+			if (PostRenderBasePass) PostRenderBasePass(Graph, Output);
+		}
+
+		auto PreDisplay_RenderThread(FRDGBuilder& Graph, const FPreDisplayInputs& Inputs) -> FRDGPassHandle override
+		{
+			return PreDisplay ? PreDisplay(Graph, Inputs) : FRDGPassHandle{};
+		}
+	};
+
 	inline auto AddPreDisplayReadbackPass(FRDGBuilder& Graph, const FPreDisplayInputs& Inputs,
 		FByteBuffer* SceneColor, FByteBuffer* DisplayInput = nullptr, FByteBuffer* IsolatedLighting = nullptr) -> FRDGPassHandle
 	{

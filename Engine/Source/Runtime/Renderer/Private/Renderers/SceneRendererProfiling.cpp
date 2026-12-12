@@ -9,7 +9,7 @@ namespace Durin
 		thread_local FRendererQualificationPolicy GRendererQualificationPolicy;
 	}
 
-	auto FRendererQualificationPolicy::ApplyPreparationPending(EScenePreparationPending Feature) const -> bool
+	auto FRendererFaultInjection::ApplyPreparationPending(EScenePreparationPending Feature) const -> bool
 	{
 		if (PendingFeature != Feature) return false;
 		FRenderPipelinePreparationBatch::MarkResourcePending();
@@ -49,6 +49,10 @@ namespace Durin
 		TRendererSampleChannel<FGPUQuerySample> ShadowDepth;
 		TRendererSampleChannel<FCPUTimingSample> SceneGraphAuthoring;
 		TRendererSampleChannel<FCPUTimingSample> SceneInitViews;
+		TRendererSampleChannel<FCPUTimingSample> LocalLightGather;
+		TRendererSampleChannel<FCPUTimingSample> LocalLightPack;
+		TRendererSampleChannel<FAllocationSample> LocalLightAllocation;
+		TRendererSampleChannel<FCacheMemorySample> PreparationCacheMemory;
 		TRendererSampleChannel<FGraphStatisticsSample> SceneGraphStatistics;
 	}
 

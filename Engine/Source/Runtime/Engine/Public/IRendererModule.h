@@ -6,6 +6,7 @@
 #include "SceneOwnership.h"
 #include "HitProxy.h"
 #include "SceneView.h"
+#include "SceneViewExtension.h"
 #include "ViewRenderStatistics.h"
 #include "InstanceCullingCapture.h"
 #include "RHIResources.h"
@@ -77,9 +78,15 @@ namespace Durin
 		bool bCaptureGraph = false;
 		FViewPreparationProvider GetViewPreparations;
 
+		// Explicit extensions also work for synchronous render-thread submissions.
+		ENGINE_API void AddViewExtension(FSceneViewExtensionRef Extension);
+		auto GetViewExtensions() const -> std::span<const FSceneViewExtensionRef> { return ViewExtensions; }
+
 	private:
 		friend ENGINE_API auto AddSceneView(FSceneViewInitOptions) -> void;
+		friend class FSceneViewExtensions;
 		std::vector<FSceneView> Views;
+		std::vector<FSceneViewExtensionRef> ViewExtensions;
 	};
 
 	// Defines scene ownership and frame rendering services exposed by the renderer module.
@@ -88,9 +95,10 @@ namespace Durin
 	public:
 		// Draw to Family.RenderTarget. The optional render-thread observer sees the draw result before UI composition.
 		ENGINE_API auto BeginRenderingViewFamily(FSceneViewFamily Family,
-			std::function<void(FSceneViewFamilyResult)> OnRendered = {}) -> void;
+			std::function<void(FSceneViewFamilyResult)> OnRendered = {}, const FSceneViewport* Viewport = nullptr) -> void;
 		// Complete a draw to Family.RenderTarget or acquire an output on the render thread.
-		ENGINE_API auto BeginRenderingViewFamily(FSceneViewFamily Family, FViewFamilyOutput Output) -> void;
+		ENGINE_API auto BeginRenderingViewFamily(FSceneViewFamily Family, FViewFamilyOutput Output,
+			const FSceneViewport* Viewport = nullptr) -> void;
 		// GameThread. Renderer owns policy, capability capture and version publication.
 		virtual auto GetSceneRenderPreparationConfig(ERHIFeatureLevel) const -> FSceneRenderPreparationConfig { return {}; }
 		virtual auto SetPreparationSettings(const FRendererPreparationSettings&) -> bool { return false; }

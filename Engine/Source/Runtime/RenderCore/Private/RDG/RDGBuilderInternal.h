@@ -33,6 +33,21 @@ namespace Durin
 		RDGPrivate::FRDGAllocator Root;
 		FExecutionState Execution;
 		std::unordered_map<const void*, FGraphUniformBuffer> UniformBuffers;
+		struct FTextureCapture
+		{
+			FRDGTextureCaptureRequest Request;
+			uint32 VersionCount = 0;
+
+			auto ShouldCapture(std::string_view Name) -> std::optional<uint32>
+			{
+				if (Request.Name != Name) return {};
+				const uint32 Version = VersionCount++;
+				if (Request.Version && *Request.Version != Version) return {};
+				return Version;
+			}
+		};
+		std::vector<FTextureCapture> TextureCaptures;
+		bool bInCapturePass = false;
 		std::string NameScope;
 		FRHIDrawCounter* DrawCounter = nullptr;
 		auto Qualify(std::string_view Name) const -> std::string

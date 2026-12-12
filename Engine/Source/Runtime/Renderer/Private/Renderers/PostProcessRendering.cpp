@@ -1,5 +1,5 @@
 #include "Renderers/PostProcessRendering.h"
-#include "Renderers/ScenePassReadbacks.h"
+#include "SceneViewExtension.h"
 #include "Renderers/GBufferRendering.h"
 #include "RDG/RDG.h"
 #include "Renderers/SceneRenderTelemetry.h"
@@ -99,9 +99,11 @@ namespace Durin
 		else if (Inputs.bDisplayIsolatedLighting && Inputs.IsolatedLighting)
 			InputColor = Inputs.IsolatedLighting;
 		Parameters->SceneColor = Graph.CreateSRV(InputColor, ColorRange);
-		FRDGPassHandle BeforeDisplay;
-		if (const auto* Reads = Inputs.PassReadbacks; Reads && Reads->PreDisplay)
-			BeforeDisplay = Reads->PreDisplay(Graph, {View, Inputs.GBuffer.Depth, SceneColor, InputColor, Inputs.IsolatedLighting});
+		const FPreDisplayInputs DisplayInputs{View, Inputs.GBuffer.Depth, SceneColor, InputColor, Inputs.IsolatedLighting};
+		std::vector<FRDGPassHandle> BeforeDisplay;
+		for (const auto& Extension : Inputs.Extensions)
+			if (auto Pass = Extension->PreDisplay_RenderThread(Graph, DisplayInputs))
+				BeforeDisplay.push_back(Pass);
 
 		const auto Extent = Inputs.Output->Desc.Extent;
 		const auto OutputRect = View.UnconstrainedViewRect.Width ? View.UnconstrainedViewRect : FSceneViewRect{0, 0, static_cast<uint32>(Extent.x), static_cast<uint32>(Extent.y)};
@@ -119,6 +121,6 @@ namespace Durin
 				Renderer.Draw_RenderThread(Cmd, Params->SceneColor, Draw, OutputRect, View, Params->Bloom);
 				Timing.Commit();
 			}, Raster);
-		if (BeforeDisplay) Graph.AddPassDependency(BeforeDisplay, Display);
+		for (const auto Pass : BeforeDisplay) Graph.AddPassDependency(Pass, Display);
 	}
 } // namespace Durin

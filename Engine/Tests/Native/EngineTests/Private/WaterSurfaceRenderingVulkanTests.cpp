@@ -399,8 +399,8 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
 		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {},
 			[&](FRHICommandListImmediate& Commands, FRHITexture* Texture) { ReadWaterPixels(Commands, Texture, Out.Pixels); },
-			{}, {.RejectDraw = {Variant.bForward ? RendererPrivate::EMeshPipelinePass::Forward
-				: RendererPrivate::EMeshPipelinePass::SortedTranslucency, Variant.RejectOverlay}}, bCaptureGraph ? &Out.Graph : nullptr);
+			{}, {.Faults = {.RejectDraw = {Variant.bForward ? RendererPrivate::EMeshPipelinePass::Forward
+				: RendererPrivate::EMeshPipelinePass::SortedTranslucency, Variant.RejectOverlay}}}, bCaptureGraph ? &Out.Graph : nullptr);
 		EXPECT_EQ(Result, ERenderViewResult::Success);
 	};
 	for (bool bForward : {false, true})
@@ -663,11 +663,11 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	const auto CaptureHDR = [&](FByteBuffer& HDR, EWaterVolumeReadback Readback = EWaterVolumeReadback::None) {
 		const auto Target = FRHITextureCreateDesc::Create2D("WaterVolumeHDR", View.UnconstrainedViewRect.Width, View.UnconstrainedViewRect.Height, EPixelFormat::SRGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
-		FScenePassReadbacks Reads;
-		Reads.PreDisplay = [&HDR](auto& Graph, const auto& Inputs) {
+		auto Reads = std::make_shared<Durin::Tests::FPassCapture>();
+		Reads->PreDisplay = [&HDR](auto& Graph, const auto& Inputs) {
 			return AddPreDisplayReadbackPass(Graph, Inputs, &HDR);
 		};
-		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, {.WaterVolumeReadback = Readback, .PassReadbacks = &Reads});
+		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, {.WaterVolumeReadback = Readback}, nullptr, Reads);
 		ASSERT_EQ(Result, ERenderViewResult::Success);
 		ASSERT_EQ(HDR.size(), View.UnconstrainedViewRect.Width * View.UnconstrainedViewRect.Height * 8u);
 	};
@@ -1071,15 +1071,14 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 		.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
 	struct FCapture { FByteBuffer HDR; FRDGCapture Graph; };
 	const auto Render = [&](FRendererQualificationPolicy Policy, FCapture& Out, bool bCaptureGraph) {
-		FScenePassReadbacks Reads;
-		Reads.PreDisplay = [&Out](auto& Graph, const auto& Inputs) {
+		auto Reads = std::make_shared<Durin::Tests::FPassCapture>();
+		Reads->PreDisplay = [&Out](auto& Graph, const auto& Inputs) {
 			return AddPreDisplayReadbackPass(Graph, Inputs, &Out.HDR);
 		};
-		Policy.PassReadbacks = &Reads;
-		return RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, Policy, bCaptureGraph ? &Out.Graph : nullptr);
+		return RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, Policy, bCaptureGraph ? &Out.Graph : nullptr, Reads);
 	};
 	const auto Capture = [&](bool bDisable, FCapture& Out, bool bCaptureGraph = false) {
-		ASSERT_EQ(Render({.bDisableWaterReflections = bDisable}, Out, bCaptureGraph), ERenderViewResult::Success);
+		ASSERT_EQ(Render({.Comparison = {.bDisableWaterReflections = bDisable}}, Out, bCaptureGraph), ERenderViewResult::Success);
 		ASSERT_EQ(Out.HDR.size(), 96u * 96u * 8u);
 	};
 	const auto ReflectionPasses = [](const FCapture& Capture) {
@@ -1201,10 +1200,10 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	Capture(false, Left);
 	Surface(724, 0.0, .85, .8);
 	Capture(false, Both);
-	ASSERT_EQ(Render({.RejectDraw = {RendererPrivate::EMeshPipelinePass::SingleLayerWater, 723}}, RejectLeft, true), ERenderViewResult::Success);
-	ASSERT_EQ(Render({.RejectDraw = {RendererPrivate::EMeshPipelinePass::SingleLayerWater, 724}}, RejectRight, true), ERenderViewResult::Success);
-	ASSERT_EQ(Render({.RejectDraw = {RendererPrivate::EMeshPipelinePass::SingleLayerWaterDepth, 723}}, RejectLeftDepth, true), ERenderViewResult::Success);
-	ASSERT_EQ(Render({.RejectDraw = {RendererPrivate::EMeshPipelinePass::SingleLayerWaterDepth, 724}}, RejectRightDepth, true), ERenderViewResult::Success);
+	ASSERT_EQ(Render({.Faults = {.RejectDraw = {RendererPrivate::EMeshPipelinePass::SingleLayerWater, 723}}}, RejectLeft, true), ERenderViewResult::Success);
+	ASSERT_EQ(Render({.Faults = {.RejectDraw = {RendererPrivate::EMeshPipelinePass::SingleLayerWater, 724}}}, RejectRight, true), ERenderViewResult::Success);
+	ASSERT_EQ(Render({.Faults = {.RejectDraw = {RendererPrivate::EMeshPipelinePass::SingleLayerWaterDepth, 723}}}, RejectLeftDepth, true), ERenderViewResult::Success);
+	ASSERT_EQ(Render({.Faults = {.RejectDraw = {RendererPrivate::EMeshPipelinePass::SingleLayerWaterDepth, 724}}}, RejectRightDepth, true), ERenderViewResult::Success);
 	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(723));
 	Capture(false, Right);
 	ASSERT_FALSE(HasFailure());

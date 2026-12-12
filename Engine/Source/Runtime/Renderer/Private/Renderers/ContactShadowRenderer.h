@@ -84,7 +84,7 @@ namespace Durin
 			const FSceneView& View,
 			const FVector3& LightDirection,
 			uint32 Width,
-			uint32 Height, bool bForceFragment) -> FRouteDecision;
+			uint32 Height) -> FRouteDecision;
 
 		FContactShadowVisibilityRenderer(
 			FFullscreenGeometryResources& InFullscreenGeometry);

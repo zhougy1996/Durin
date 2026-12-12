@@ -1,5 +1,6 @@
 #include "LevelEditorModeTestHost.h"
 #include "ViewportTestSupport.h"
+#include "SceneViewExtension.h"
 #include "Viewport/SelectEdMode.h"
 #include "Viewport/TransformProxy.h"
 #include "IRendererModule.h"
@@ -726,8 +727,15 @@ TEST(FLevelEditorViewportClientTests, PicksAndHighlightsTheVisualizersSubmittedV
 	auto* Capture = Backend.get();
 	Client.SetPickingBackendForTesting(std::move(Backend));
 
+	auto Viewport = FSceneViewport::CreateOffscreen(&Client);
 	FSceneViewFamily First;
-	ASSERT_TRUE(Client.CalcSceneViewFamily(800, 600, {}, First));
+	ASSERT_TRUE(Client.CalcSceneViewFamily(800, 600, Viewport.get(), First));
+	EXPECT_EQ(Visualizer->DrawCount, 0);
+	auto Other = First;
+	auto OtherViewport = FSceneViewport::CreateOffscreen(nullptr);
+	FSceneViewExtensions::SetupViewExtensions(Other, OtherViewport.get());
+	EXPECT_EQ(Visualizer->DrawCount, 0);
+	FSceneViewExtensions::SetupViewExtensions(First, Viewport.get());
 	EXPECT_EQ(Visualizer->LastView, &First.GetViews().front());
 	Client.MoveCameraLocal({0, 3, 0});
 	FSceneView InputView;
@@ -743,7 +751,8 @@ TEST(FLevelEditorViewportClientTests, PicksAndHighlightsTheVisualizersSubmittedV
 	EXPECT_LT(Quad[0].ClipPosition.x, 0.f);
 	EXPECT_GT(Quad[2].ClipPosition.x, 0.f);
 	FSceneViewFamily Next;
-	ASSERT_TRUE(Client.CalcSceneViewFamily(960, 400, {}, Next));
+	ASSERT_TRUE(Client.CalcSceneViewFamily(960, 400, Viewport.get(), Next));
+	FSceneViewExtensions::SetupViewExtensions(Next, Viewport.get());
 	const auto& Submitted = Next.GetViews().front();
 	EXPECT_FALSE(Submitted.SimpleElements.IsSealed());
 	EXPECT_EQ(Visualizer->LastView, &Submitted);

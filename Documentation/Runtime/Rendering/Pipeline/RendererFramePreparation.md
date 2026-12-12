@@ -252,10 +252,13 @@ records and services outlive synchronous Execute and publication.
    read access (offscreen). Inspect completion only after successful Execute and
    publish statistics only on complete view success.
 
-Qualification/debug work uses the same prepared model and graph. The private scoped
-qualification policy is captured once at entry and passed explicitly; resource
-pools and callbacks do not reread changing global policy. Preparation-only calls
-never open temporal candidates. Capture owners wait for readiness first; recording
+View settings and debug outputs determine GBuffer and isolated lighting demand.
+Contact shadows use the view's route preference. Each view snapshots the private
+qualification policy at collection. Algorithm comparisons live
+in `FRendererComparisonSettings`. `FRendererFaultInjection` controls pending
+resources, rejected draws and simulated failures. Resource pools and callbacks
+use the snapshot. Preparation-only calls never open temporal candidates.
+Capture owners wait for readiness first. Recording
 and readback have no preparation-time budget. Request ownership and readiness are defined by
 [Load Preparation](LoadPreparation.md#scene-resource-readiness).
 
@@ -299,14 +302,19 @@ view completion. Policy, readiness and pass success never depend on telemetry.
 Native draw counts, optional per-draw statistics and asynchronous GPU visibility
 follow the [GPUScene statistics contract](../Scene/GPUScene.md#cpu-dynamic-instancing).
 Capacity, admitted upload traffic and backend residency are distinct measurements.
-Timing/capture observers receive immutable results; absent observers allocate no
-capture and read no observer clock. Capture/timing effects are explicit graph roots.
+Subscribe to `RendererSamples::LocalLightGather` for family gathering and
+`LocalLightPack` for per-view packing. `LocalLightAllocation` reports the
+device-local allocation delta when building a light grid. `PreparationCacheMemory`
+reports accounted bytes before and after trimming the mesh preparation cache.
+These samples are independent of view telemetry. Each subscription gates its
+own clock reads or memory queries. Capture and timing passes are explicit graph roots.
 
-For attachment comparisons, synchronous tests can supply `FScenePassReadbacks`
-through the Renderer-private qualification policy. The caller keeps the callbacks
-alive through graph authoring. They can enqueue reads after the base pass, after
-shadow cascades or before display. Registering a readback does not establish a
-lighting receiver or change which local lights the renderer prepares.
+Plugins use [scene view extensions](SceneViewExtensions.md) for family and view passes.
+The Renderer-private qualification policy snapshots `ObserveAdmittedDraws` per view.
+The callback borrows the plan only during synchronous draw admission. Tests register [texture observations](RenderGraphDiagnostics.md#pass-output-observation)
+in `PreRenderView_RenderThread`. Shadow cascades produce one depth layer per write.
+Raw and filtered visibility share one texture. Queued passes own their execution
+data. Subscribing does not enable a feature or change lighting demand.
 
 ## Render Graph Integration Boundary
 

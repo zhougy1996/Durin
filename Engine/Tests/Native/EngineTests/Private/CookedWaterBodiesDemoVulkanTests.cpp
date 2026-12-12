@@ -163,12 +163,11 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 		FRendererQualificationPolicy Policy = {}, double Time = .75, FVector3 ViewOrigin = FVector3(0),
 		FVector3 SceneOrigin = FVector3(0), double HalfWidth = 0) {
 		const auto View = MakeView(Mode, Time, ViewOrigin, SceneOrigin, HalfWidth);
-		FScenePassReadbacks Reads;
-		Reads.PreDisplay = [&](FRDGBuilder& Builder, const FPreDisplayInputs& Inputs) {
+		auto Reads = std::make_shared<Durin::Tests::FPassCapture>();
+		Reads->PreDisplay = [&](FRDGBuilder& Builder, const FPreDisplayInputs& Inputs) {
 			return AddPreDisplayReadbackPass(Builder, Inputs, &Color);
 		};
-		Policy.PassReadbacks = &Reads;
-		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, Policy, &Graph), ERenderViewResult::Success);
+		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, Policy, &Graph, Reads), ERenderViewResult::Success);
 		ASSERT_EQ(Color.size(), Size * Size * 8u);
 		if (RiverSeamLODs)
 		{

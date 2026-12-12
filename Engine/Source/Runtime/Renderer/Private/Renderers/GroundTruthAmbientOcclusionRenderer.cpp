@@ -7,7 +7,6 @@
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/ScreenPass.h"
 #include "Math/Operations.h"
-#include "RDG/RDGTextureTransfer.h"
 #include "RDG/RDGShaderParameterStruct.h"
 
 #include "Resources/FullscreenGeometryResources.h"
@@ -388,15 +387,14 @@ namespace Durin
 			return {};
 		}
 
-		auto CreateTarget = [&](const char* Name, uint32 TargetWidth, uint32 TargetHeight, float Clear, ETextureCreateFlags ExtraFlags = ETextureCreateFlags::None) {
+		auto CreateTarget = [&](const char* Name, uint32 TargetWidth, uint32 TargetHeight, float Clear) {
 			return Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(
 				Name, TargetWidth, TargetHeight, EPixelFormat::R8_UNORM)
-				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy | ExtraFlags)
+				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)
 				.SetClearValue(FClearValueBinding(Clear, Clear, Clear, Clear)),
 				.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::GroundTruthAmbientOcclusion)}, Name);
 		};
-		const auto Raw = CreateTarget("Scene.AmbientOcclusion.Raw", NativeWidth, NativeHeight, 1.f,
-			Inputs.Readbacks && (Inputs.Readbacks->Raw || Inputs.Readbacks->Filtered) ? ETextureCreateFlags::CPUReadback : ETextureCreateFlags::None);
+		const auto Raw = CreateTarget("Scene.AmbientOcclusion.Raw", NativeWidth, NativeHeight, 1.f);
 		const auto Scratch = CreateTarget("Scene.AmbientOcclusion.Scratch", NativeWidth, NativeHeight, 1.f);
 		FRDGTextureRef Selector = nullptr;
 		FRDGTextureRef Resolved = nullptr;
@@ -441,17 +439,6 @@ namespace Durin
 						if (Debug != EGroundTruthAmbientOcclusionDebugMode::Disabled) ++Stats.GroundTruthAmbientOcclusionDebugViews;
 					}
 				}, Options);
-			if (Inputs.Readbacks && (Stage == EGTAOStage::Raw || Stage == EGTAOStage::Vertical))
-			{
-				const bool bRaw = Stage == EGTAOStage::Raw;
-				const auto& Request = bRaw ? Inputs.Readbacks->Raw : Inputs.Readbacks->Filtered;
-				if (Request)
-					AddEnqueueCopyPass(Graph, bRaw ? RDG_EVENT_NAME("Scene.AmbientOcclusion.CaptureRaw")
-						: RDG_EVENT_NAME("Scene.AmbientOcclusion.CaptureFiltered"), {Output, GTAOColorRange},
-						[Request](FRHICommandListImmediate& Cmd, FRHITexture* Source, FRHITextureSubresourceRange Range) {
-							Cmd.EnqueueTextureReadback(Source, Range.FirstMip, Range.FirstArrayLayer, Request);
-						});
-			}
 		};
 
 		auto AddRaw = [&]<typename Shader>(std::string_view Name, EGTAOStage Stage, FRDGTextureRef Output) {

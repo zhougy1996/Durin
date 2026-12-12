@@ -17,7 +17,7 @@
 #include "Rendering/SplineMeshSceneProxy.h"
 #include "RendererModule.h"
 #include "Renderers/SceneVisibility.h"
-#include "Renderers/SceneRendererProfiling.h"
+#include "Renderers/RendererProfilingSamples.h"
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "SceneTestAccess.h"
@@ -289,6 +289,7 @@ TEST(FStaticMeshRenderPreparationQualificationTests, RecordsDisjointViewCacheChu
 		{
 			FViewRenderTelemetry Telemetry;
 			uint64 GTFrame = 0, RTFrame = 0, RenderView = 0;
+			std::pair<size_t, size_t> CacheBytes{};
 		};
 		FRenderCommandFence Fence;
 		auto Render = [&](size_t View, FFrameSample& Frame, bool bMeasured) {
@@ -301,7 +302,10 @@ TEST(FStaticMeshRenderPreparationQualificationTests, RecordsDisjointViewCacheChu
 				{
 					~FResetTelemetrySink() { SetViewRenderTelemetrySink(nullptr); Observed.reset(); }
 				} ResetSink;
-				FScopedRendererQualificationPolicy Qualification({.bMeasurePreparationCacheMemory = bMeasureMemory && bMeasured});
+				static thread_local std::pair<size_t, size_t> CacheBytes;
+				CacheBytes = {};
+				auto Memory = RendererSamples::PreparationCacheMemory.Observe(bMeasureMemory && bMeasured
+					? +[](size_t Before, size_t After) { CacheBytes = {Before, After}; } : nullptr);
 				const auto RTStart = FSampleClock::now();
 				++GRenderFrameCounterRenderThread;
 				Commands.GetExecutor().SubmitBeginFrame();
@@ -314,6 +318,7 @@ TEST(FStaticMeshRenderPreparationQualificationTests, RecordsDisjointViewCacheChu
 				ASSERT_EQ(Result, ERenderViewResult::Success);
 				ASSERT_TRUE(Observed.has_value());
 				Frame.Telemetry = std::move(*Observed);
+				Frame.CacheBytes = CacheBytes;
 				const auto& Visibility = Frame.Telemetry.Visibility;
 				const auto& Mesh = Frame.Telemetry.StaticMesh;
 				ASSERT_EQ(Visibility.SubmittedPrimitives, Views.size() * KeysPerView);
@@ -345,13 +350,15 @@ TEST(FStaticMeshRenderPreparationQualificationTests, RecordsDisjointViewCacheChu
 				const auto& Mesh = Frame.Telemetry.StaticMesh;
 				EXPECT_EQ(Mesh.DrawDescriptionBuilds, 0u) << Scenario << " frame " << Sample;
 				EXPECT_EQ(Mesh.DrawDescriptionReuses, KeysPerView);
+				const auto [BytesBefore, BytesAfter] = Frame.CacheBytes;
 				if (bMeasureMemory)
 				{
-					ASSERT_GT(Mesh.PreparationCache.AccountedBytesAfterTrim, 0u);
-					ASSERT_GE(Mesh.PreparationCache.AccountedBytesBeforeTrim, Mesh.PreparationCache.AccountedBytesAfterTrim);
-					ASSERT_LE(Mesh.PreparationCache.AccountedBytesBeforeTrim, FMeshDrawDescriptionCache::MaxBytes);
+					ASSERT_GT(BytesAfter, 0u);
+					ASSERT_GE(BytesBefore, BytesAfter);
+					ASSERT_LE(BytesBefore, FMeshDrawDescriptionCache::MaxBytes);
 				}
-				const auto& [StartEntries, BeforeTrim, AfterTrim, BytesBefore, BytesAfter, Evictions] = Mesh.PreparationCache;
+				else EXPECT_EQ(BytesBefore + BytesAfter, 0u);
+				const auto& [StartEntries, BeforeTrim, AfterTrim, Evictions] = Mesh.PreparationCache;
 				Csv += std::format("{},{},{},{},{},{},{},{},{},{},{}" ",{},{},{}" ",{},{},{}" ",{},{},{}" ",{},{},{},{},{}\n",
 					Scenario, Run, Sample, SelectView(Sample) == 0 ? 'A' : 'B', Frame.RenderView,
 					Visibility.SubmittedPrimitives, Visibility.VisiblePrimitives, Mesh.PreparedStaticMeshSections,

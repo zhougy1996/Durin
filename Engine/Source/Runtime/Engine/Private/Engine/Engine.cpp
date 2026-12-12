@@ -23,6 +23,7 @@
 #include "Client/ViewportClient.h"
 #include "DObject/DObjectGlobals.h"
 #include "IRendererModule.h"
+#include "SceneViewExtension.h"
 #include "Client/SceneViewport.h"
 #include "Modules/ModuleManager.h"
 #include "Materials/DefaultMaterialService.h"
@@ -653,6 +654,7 @@ namespace Durin
 	{
 		FSceneViewFamily Family;
 		if (!BuildViewportViews(SceneViewport, Width, Height, bAllowCameraFallback, Family)) return false;
+		if (SceneViewport) FSceneViewExtensions::SetupViewExtensions(Family, SceneViewport);
 		OutView = std::move(Family.GetViews().front());
 		OutView.SetViewRectangle(OutView.UnconstrainedViewRect == FSceneViewRect{}
 			? FSceneViewRect{0, 0, Width, Height} : OutView.UnconstrainedViewRect);

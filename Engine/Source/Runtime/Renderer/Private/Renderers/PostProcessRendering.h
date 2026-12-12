@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "SceneViewExtension.h"
 #include "Renderers/SceneTextures.h"
 
 #include "Renderers/SceneColorRendering.h"
@@ -14,7 +15,6 @@ namespace Durin
 	class FPostProcessRenderer;
 	struct FPreparedPostProcess;
 	struct FSceneRenderTelemetry;
-	struct FScenePassReadbacks;
 
 	template<typename P, typename T>
 	constexpr auto MakePostProcessSRVMetadata(const char* Name, uint32 Offset)
@@ -42,7 +42,7 @@ namespace Durin
 		FRDGTextureRef Output = nullptr;
 		FSceneTextureExtent Extent;
 		bool bGBufferDebug;
-		const FScenePassReadbacks* PassReadbacks = nullptr;
+		std::span<const FSceneViewExtensionRef> Extensions;
 		FPreparedPostProcess&& Draw;
 	};
 

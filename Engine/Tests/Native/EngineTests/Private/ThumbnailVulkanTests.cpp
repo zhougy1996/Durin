@@ -1791,8 +1791,7 @@ TEST_F(FThumbnailVulkanTests, SceneCaptureUsesOrdinaryOptionalEffectFallback)
     auto Policy = std::make_shared<std::unique_ptr<FScopedRendererQualificationPolicy>>();
     EnqueueRenderCommand("HoldThumbnailOptionalResource", [Policy](FRHICommandListImmediate&) {
         *Policy = std::make_unique<FScopedRendererQualificationPolicy>(FRendererQualificationPolicy{
-            .bEnableGroundTruthAmbientOcclusion = true,
-            .PendingFeature = EScenePreparationPending::AmbientOcclusion});
+            .Faults = {.PendingFeature = EScenePreparationPending::AmbientOcclusion}});
     });
     FlushRenderingCommands();
 

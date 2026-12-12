@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Renderers/RendererProfilingSamples.h"
-#include "Renderers/ScenePassReadbacks.h"
 
 #include "CoreMinimal.h"
 
@@ -16,7 +15,6 @@ namespace Durin
 	class FRHICommandListImmediate;
 	class FRHITexture;
 	struct FSceneRenderPlan;
-	struct FAmbientOcclusionReadbacks;
 	// Development-only recording failures exercise outcome propagation and abort.
 	enum class ESceneRasterFailure : uint8
 	{
@@ -57,34 +55,33 @@ namespace Durin
 		std::optional<uint32> ShadowCascade;
 	};
 
-	// Feature-bounded development routes. This type is Renderer-private so
-	// production submissions cannot request qualification-only execution.
-	struct FRendererQualificationPolicy
+	struct FRendererComparisonSettings
 	{
-		bool bDisableISMInstanceRanges = false;
-		bool bMeasureLocalLights = false;
-		bool bMeasurePreparationCacheMemory = false;
-		bool bDisableLightVolumeDepthTest = false;
-		bool bUseAttenuationSphereForSpotVolumes = false;
 		bool bForceClusteredLocalLights = false;
-		bool bEnableGBuffer = false;
-		bool bEnableDeferredDirectional = false;
-		bool bEnableGroundTruthAmbientOcclusion = false;
-		std::shared_ptr<const FAmbientOcclusionReadbacks> AmbientOcclusionReadbacks;
-		bool bForceFragmentContactVisibility = false;
 		bool bForceFragmentVolumetricCloud = false;
-		EWaterVolumeReadback WaterVolumeReadback = EWaterVolumeReadback::None;
 		bool bDisableWaterReflections = false;
+	};
+
+	struct FRendererFaultInjection
+	{
 		ESceneResourceFailure ResourceFailure = ESceneResourceFailure::None;
 		EGPUCullingFailure GPUCullingFailure = EGPUCullingFailure::None;
 		ESceneRasterFailure RasterFailure = ESceneRasterFailure::None;
 		EScenePreparationPending PendingFeature = EScenePreparationPending::None;
 		std::optional<FPendingMesh> PendingMesh;
 		FMeshDrawRejection RejectDraw;
-		std::function<void(const FSceneRenderPlan&)> ObserveAdmittedDraws;
-		const FScenePassReadbacks* PassReadbacks = nullptr;
 
 		auto ApplyPreparationPending(EScenePreparationPending Feature) const -> bool;
+	};
+
+	// The renderer snapshots these independent test inputs together at submission.
+	struct FRendererQualificationPolicy
+	{
+		FRendererComparisonSettings Comparison;
+		FRendererFaultInjection Faults;
+		EWaterVolumeReadback WaterVolumeReadback = EWaterVolumeReadback::None;
+		// Invoked synchronously after draw admission. The plan is borrowed only for this call.
+		std::function<void(const FSceneRenderPlan&)> ObserveAdmittedDraws;
 	};
 
 	// Installs one render-thread qualification policy for the lexical duration

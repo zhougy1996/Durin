@@ -29,20 +29,17 @@
 
 namespace Durin
 {
-	auto BuildSceneViewRequirements(const FSceneView& View, const FSceneViewRenderOptions& Options,
-		const FRendererQualificationPolicy& Qualification) -> FSceneViewRequirements
+	auto BuildSceneViewRequirements(const FSceneView& View, const FSceneViewRenderOptions& Options) -> FSceneViewRequirements
 	{
 		FSceneViewRequirements Result;
 		Result.MainViewCulling = ResolveMainViewCullingPolicy(View);
 		const bool bLit = View.Settings.Mode.RenderMode == ERenderMode::Lit;
 		Result.bIsolatedDeferred = Options.DeferredDirectionalDebugMode != EDeferredDirectionalDebugMode::Disabled
-			|| Options.GroundTruthAmbientOcclusionDebugMode != EGroundTruthAmbientOcclusionDebugMode::Disabled
-			|| Qualification.bEnableDeferredDirectional;
+			|| Options.GroundTruthAmbientOcclusionDebugMode != EGroundTruthAmbientOcclusionDebugMode::Disabled;
 
 		const auto DeferredOutput = Options.DeferredDirectionalDebugMode;
 		const bool bLocalOutput = DeferredOutput == EDeferredDirectionalDebugMode::Local
-			|| DeferredOutput == EDeferredDirectionalDebugMode::Final
-			|| (DeferredOutput == EDeferredDirectionalDebugMode::Disabled && Qualification.bEnableDeferredDirectional);
+			|| DeferredOutput == EDeferredDirectionalDebugMode::Final;
 		Result.bEvaluateDeferredLocalLights = GetSceneColorRoute(View.Settings.Mode) == ESceneColorRoute::Deferred
 			|| (bLocalOutput && Options.GroundTruthAmbientOcclusionDebugMode == EGroundTruthAmbientOcclusionDebugMode::Disabled);
 
@@ -75,8 +72,7 @@ namespace Durin
 			ViewInfo.MaterialTimeSeconds = FTime::Seconds() - GStartTime;
 		FStaticMeshPreparationCache MeshPreparationCache;
 		MeshPreparationCache.bAllowInstanceRanges = FamilyPipelineState.UsesDeferredSceneColor()
-			&& Options.bEnableGPUCulling && Options.bEnableDynamicInstancing
-			&& !ViewInfo.Logical.Qualification.bDisableISMInstanceRanges;
+			&& Options.bEnableGPUCulling && Options.bEnableDynamicInstancing;
 		auto& Cache = Scene->GetCachedMeshDrawCommands(CommandList, Service.Coordinator.GetGeneration_RenderThread()).MeshPreparation;
 		const auto DirtyStaticMeshes = Scene->UpdateStaticMeshes();
 		FPrimitiveSceneInfo::CacheMeshDrawCommands(Scene, DirtyStaticMeshes, Service);
@@ -86,7 +82,7 @@ namespace Durin
 		{
 			FMeshDrawDescriptionCache& Cache;
 			FStaticMeshRenderTelemetry::FPreparationCacheObservation* Observation;
-			bool bMeasureBytes;
+			FCacheMemorySample MemorySample;
 			size_t EvictionsAtStart;
 
 			auto GetEntries() const -> FStaticMeshRenderTelemetry::FPreparationCacheEntries
@@ -97,18 +93,18 @@ namespace Durin
 			~FEndCommandSubmission()
 			{
 				if (Observation) Observation->BeforeTrim = GetEntries();
-				if (bMeasureBytes) Observation->AccountedBytesBeforeTrim = Cache.GetAccountedBytes();
+				const auto Before = MemorySample ? Cache.GetAccountedBytes() : 0;
 				Cache.EndSubmission();
 				if (Observation)
 				{
 					Observation->AfterTrim = GetEntries();
 					Observation->Evictions = Cache.GetEvictions() - EvictionsAtStart;
 				}
-				if (bMeasureBytes) Observation->AccountedBytesAfterTrim = Cache.GetAccountedBytes();
+				if (MemorySample) MemorySample(Before, Cache.GetAccountedBytes());
 			}
 		} EndCommandSubmission{Cache,
 			bObserveCache ? &Telemetry.View.StaticMesh.PreparationCache : nullptr,
-			bObserveCache && ViewInfo.Logical.Qualification.bMeasurePreparationCacheMemory, Cache.GetEvictions()};
+			RendererSamples::PreparationCacheMemory.Get(), Cache.GetEvictions()};
 		if (EndCommandSubmission.Observation)
 			EndCommandSubmission.Observation->AtStart = EndCommandSubmission.GetEntries();
 		MeshPreparationCache.Commands = &Cache;
@@ -462,8 +458,8 @@ namespace Durin
 		const auto* Capabilities = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
 		if (!Capabilities || Capabilities->MaxStorageBufferRange < sizeof(FForwardLocalLightUniform))
 			return ERenderViewResult::RendererResourcesUnavailable;
-		const bool MeasureLights = ViewInfo.Logical.Qualification.bMeasureLocalLights;
-		const auto PackStart = MeasureLights ? FTime::Nanoseconds() : 0;
+		const auto PackSample = RendererSamples::LocalLightPack.Get();
+		const auto PackStart = PackSample ? FTime::Nanoseconds() : 0;
 		const auto& Requirements = ViewInfo.Logical.Requirements;
 		if (Requirements.bSelectLocalLights)
 		{
@@ -471,10 +467,10 @@ namespace Durin
 			Resources.PackedLocalLights = BuildLocalLightRecords(SortedLights, View,
 				Views.size() > 1 && Frustum ? &*Frustum : nullptr);
 		}
-		if (MeasureLights) Telemetry.View.Lighting.PackNanoseconds = FTime::Nanoseconds() - PackStart;
+		if (PackSample) PackSample(FTime::Nanoseconds() - PackStart);
 		const auto& Records = Resources.PackedLocalLights.Records;
 		const auto Receivers = Records.empty() ? FLocalLightReceivers{} : FindLocalLightReceivers(ViewInfo, ReceiverMeshes);
-		Resources.bDrawLocalLightVolumes = Receivers.bDeferred && FamilyPipelineState.UsesDeferredSceneColor() && !ViewInfo.Logical.Qualification.bForceClusteredLocalLights
+		Resources.bDrawLocalLightVolumes = Receivers.bDeferred && FamilyPipelineState.UsesDeferredSceneColor() && !ViewInfo.Logical.Qualification.Comparison.bForceClusteredLocalLights
 			&& View.Settings.DirectionalShadow.DiagnosticMode == EDirectionalShadowDiagnosticMode::Lit && !View.Settings.DirectionalShadow.bShowContactDebug;
 		const bool bBuildGrid = Receivers.bForward || (Receivers.bDeferred &&
 			(Requirements.bIsolatedDeferred || !Resources.bDrawLocalLightVolumes));
@@ -498,12 +494,13 @@ namespace Durin
 				return GDynamicRHI->RHIGetMemoryStatistics().Classes[
 					static_cast<uint32>(ERHIMemoryAllocationClass::DeviceLocal)].AllocationBytes;
 			};
-			const uint64 Before = MeasureLights ? DeviceAllocatedBytes() : 0;
-			if (ViewInfo.Logical.Qualification.ResourceFailure != ESceneResourceFailure::LocalLightAllocation)
+			const auto AllocationSample = RendererSamples::LocalLightAllocation.Get();
+			const uint64 Before = AllocationSample ? DeviceAllocatedBytes() : 0;
+			if (ViewInfo.Logical.Qualification.Faults.ResourceFailure != ESceneResourceFailure::LocalLightAllocation)
 				Resources.LocalBuffer = GDynamicRHI->RHICreateBuffer(CommandList,
 					FRHIBufferCreateDesc::Create("View.LocalLights", Bytes, sizeof(uint32),
 						EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy | EBufferUsageFlags::UnorderedAccess));
-			if (MeasureLights) Telemetry.View.Lighting.LocalDeviceAllocationBytes = DeviceAllocatedBytes() - Before;
+			if (AllocationSample) AllocationSample(DeviceAllocatedBytes() - Before);
 		}
 		else
 		{
@@ -556,15 +553,13 @@ namespace Durin
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.BuildFeaturePlan");
 		const auto& PreparedView = *View.Logical.PreparedView;
 		const auto& Options = Family.Options;
-		const auto& Qualification = View.Logical.Qualification;
 		FPerViewPipelineState Plan;
 		const bool bProductionDeferred = FamilyPipelineState.UsesDeferredSceneColor();
-		Plan.AmbientOcclusionRequest = AnalyzeAmbientOcclusionRequest(View, Options, Qualification, bProductionDeferred);
+		Plan.AmbientOcclusionRequest = AnalyzeAmbientOcclusionRequest(View, Options, bProductionDeferred);
 		Plan.bGBufferDebug = Options.GBufferDebugMode != EGBufferDebugMode::Disabled;
-		Plan.bNeedsGBuffer = bProductionDeferred || View.Logical.Requirements.bIsolatedDeferred
-			|| Plan.AmbientOcclusionRequest.has_value() || Qualification.bEnableGBuffer;
+		Plan.bNeedsGBuffer = bProductionDeferred || View.Logical.Requirements.bIsolatedDeferred;
 		Plan.ContactShadowRequest = AnalyzeContactShadowRequest(View,
-			PreparedView.DirectionalShadow ? &*PreparedView.DirectionalShadow : nullptr, Qualification, bProductionDeferred);
+			PreparedView.DirectionalShadow ? &*PreparedView.DirectionalShadow : nullptr, bProductionDeferred);
 		return Plan;
 	}
 

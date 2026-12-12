@@ -66,10 +66,8 @@ namespace Durin
 	struct FSceneView;
 	struct FSceneViewRect;
 	struct FSceneViewRenderOptions;
-	struct FRendererQualificationPolicy;
 	struct FSceneViewRequirements;
-	RENDERER_API auto BuildSceneViewRequirements(const FSceneView& View, const FSceneViewRenderOptions& Options,
-		const FRendererQualificationPolicy& Qualification) -> FSceneViewRequirements;
+	RENDERER_API auto BuildSceneViewRequirements(const FSceneView& View, const FSceneViewRenderOptions& Options) -> FSceneViewRequirements;
 	class FRHICommandListImmediate;
 	struct FRHIUniformBufferRange;
 } // namespace Durin

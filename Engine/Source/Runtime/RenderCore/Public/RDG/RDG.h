@@ -15,6 +15,15 @@ namespace Durin
 	class FRHIParallelRenderPassInfo;
 	class FRHIBufferUploadData;
 	class FRHITextureUploadData;
+	// Matched against stored texture writes in declaration order within the current name scope.
+	struct FRDGTextureCaptureRequest final
+	{
+		std::string Name;
+		std::optional<uint32> Version; // Zero-based. Omit to observe every matching write.
+		bool bReadback = false;
+		std::function<void(FRDGBuilder&, const FRDGTextureParameter&, uint32 CaptureId)> CreateContentCapturePass;
+	};
+
 	struct FRDGBuilderOptions final
 	{
 		bool bEnablePassCulling = false;
@@ -89,6 +98,9 @@ namespace Durin
 			std::string_view Name,
 			ERHIAccess FinalAccess = ERHIAccess::None)
 			-> FRDGTextureRef;
+		// Register before creating the texture for readback flags. External textures retain their original usage.
+		// The callback authors auxiliary passes synchronously. Their outputs are excluded from observation.
+		RENDERCORE_API auto RequestTextureCapture(FRDGTextureCaptureRequest Request) -> void;
 		// Owned description snapshot; foreign or non-texture handles have no description.
 		RENDERCORE_API auto GetTextureDesc(FRDGTextureRef Texture) const -> std::optional<FRHITextureDesc>;
 		RENDERCORE_API auto CreateSRV(FRDGTextureRef Texture,
@@ -265,6 +277,7 @@ namespace Durin
 		RENDERCORE_API auto PreparePass(FRDGEventName Name, ERDGPassType Type, const void* Parameters,
 			size_t AllocationIndex, const std::shared_ptr<void>& Lifetime,
 			size_t PassSize, size_t PassAlignment) -> FRDGPass::FInitializer;
+		auto VisualizePassOutputs(const FRDGPass& Pass) -> void;
 		RENDERCORE_API auto AddParameterizedPass(FRDGPass* Pass) -> FRDGPassHandle;
 		RENDERCORE_API auto AllocateParameterStorage(size_t Size, size_t Alignment,
 			const FRDGParameterLayout& Layout,
