@@ -77,36 +77,11 @@ namespace Durin
 		const auto DirtyStaticMeshes = Scene->UpdateStaticMeshes();
 		FPrimitiveSceneInfo::CacheMeshDrawCommands(Scene, DirtyStaticMeshes, Service);
 		Cache.BeginSubmission();
-		const bool bObserveCache = IsViewRenderTelemetryObserved();
 		struct FEndCommandSubmission
 		{
 			FMeshDrawDescriptionCache& Cache;
-			FStaticMeshRenderTelemetry::FPreparationCacheObservation* Observation;
-			FCacheMemorySample MemorySample;
-			size_t EvictionsAtStart;
-
-			auto GetEntries() const -> FStaticMeshRenderTelemetry::FPreparationCacheEntries
-			{
-				return {Cache.Num(), Cache.NumStaticFacts(), Cache.NumStaticSections()};
-			}
-
-			~FEndCommandSubmission()
-			{
-				if (Observation) Observation->BeforeTrim = GetEntries();
-				const auto Before = MemorySample ? Cache.GetAccountedBytes() : 0;
-				Cache.EndSubmission();
-				if (Observation)
-				{
-					Observation->AfterTrim = GetEntries();
-					Observation->Evictions = Cache.GetEvictions() - EvictionsAtStart;
-				}
-				if (MemorySample) MemorySample(Before, Cache.GetAccountedBytes());
-			}
-		} EndCommandSubmission{Cache,
-			bObserveCache ? &Telemetry.View.StaticMesh.PreparationCache : nullptr,
-			RendererSamples::PreparationCacheMemory.Get(), Cache.GetEvictions()};
-		if (EndCommandSubmission.Observation)
-			EndCommandSubmission.Observation->AtStart = EndCommandSubmission.GetEntries();
+			~FEndCommandSubmission() { Cache.EndSubmission(); }
+		} EndCommandSubmission{Cache};
 		MeshPreparationCache.Commands = &Cache;
 		std::optional<FStaticMeshPreparationWork> ReceiverWork;
 		if (Options.Environment)
@@ -232,8 +207,6 @@ namespace Durin
 						CasterTable.CascadeClassificationTests;
 					Telemetry.View.DirectionalShadow.ShadowMembershipPopcount =
 						CasterTable.MembershipPopcount;
-					Telemetry.View.DirectionalShadow.ShadowTemporaryBytes =
-						CasterTable.TemporaryBytes;
 					for (uint32 CascadeIndex = 0;
 						 CascadeIndex < PreparedView.DirectionalShadow->View.CascadeCount;
 						 ++CascadeIndex)
@@ -342,7 +315,6 @@ namespace Durin
 			for (auto& Draw : *Bucket)
 				Draw.RasterBias = {Bias.RasterConstant, Bias.RasterSlope, Bias.RasterClamp};
 
-		Telemetry.ShadowSortingBatchingNanoseconds += Meshes.SortingNanoseconds;
 		Telemetry.ShadowStaticSplinePrimitiveFactBuilds += Meshes.SharedPrimitiveFactBuilds;
 		Telemetry.ShadowSelectedLODFactBuilds += Meshes.SelectedLODFactBuilds;
 		Telemetry.ShadowStaticSplineSectionFactBuilds += Meshes.SharedSectionFactBuilds;
@@ -534,7 +506,6 @@ namespace Durin
 			|| ResolvedSceneResources.Lighting.UniformBuffer.Size != sizeof(Lighting))
 			return ERenderViewResult::RendererResourcesUnavailable;
 
-		Telemetry.View.Lighting.PackedLightBytes = sizeof(Lighting);
 
 		if (PreparedView.VolumetricCloud)
 		{

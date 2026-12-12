@@ -3525,7 +3525,7 @@ TEST(FRendererSceneContractTests, PreparationCacheBoundsRetentionAndAgesIdleEntr
 	ASSERT_EQ(Cache.Find(First, Command->Material), Command);
 	Cache.BeginSubmission(3);
 	Cache.Store(Rejected, Command);
-	EXPECT_GT(Cache.GetEvictions(), 0u);
+	EXPECT_FALSE(Cache.Find({2}, Command->Material));
 	EXPECT_EQ(Cache.Find(First, Command->Material), Command);
 	EXPECT_EQ(Cache.Find(Rejected, Command->Material), Command);
 

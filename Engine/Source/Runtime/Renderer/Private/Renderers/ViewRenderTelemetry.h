@@ -50,19 +50,6 @@ namespace Durin
 
 	struct FStaticMeshRenderTelemetry
 	{
-		struct FPreparationCacheEntries
-		{
-			size_t DrawDescriptions = 0;
-			size_t StaticFacts = 0;
-			size_t StaticSections = 0;
-		};
-		struct FPreparationCacheObservation
-		{
-			FPreparationCacheEntries AtStart;
-			FPreparationCacheEntries BeforeTrim;
-			FPreparationCacheEntries AfterTrim;
-			size_t Evictions = 0;
-		} PreparationCache;
 		size_t DrawDescriptionReuses = 0;
 		size_t DrawDescriptionBuilds = 0;
 
@@ -126,7 +113,6 @@ namespace Durin
 		size_t RejectedSpotLights = 0;
 		size_t FrustumCulledSpotLights = 0;
 		size_t SelectedSpotLights = 0;
-		size_t PackedLightBytes = 0;
 	};
 
 	struct FDirectionalShadowRenderTelemetry
@@ -149,13 +135,11 @@ namespace Durin
 		size_t ShadowUniqueEligibleSplineMeshCasters = 0;
 		size_t ShadowCascadeClassificationTests = 0;
 		size_t ShadowMembershipPopcount = 0;
-		size_t ShadowTemporaryBytes = 0;
 		size_t ShadowStaticSplinePrimitiveFactBuilds = 0;
 		size_t ShadowSelectedLODFactBuilds = 0;
 		size_t ShadowStaticSplineSectionFactBuilds = 0;
 		uint64 ShadowDiscoveryMembershipNanoseconds = 0;
 		uint64 ShadowStaticSplinePreparationNanoseconds = 0;
-		uint64 ShadowSortingBatchingNanoseconds = 0;
 		uint64 ShadowLogicalPreparationNanoseconds = 0;
 		uint64 ShadowResourcePreparationNanoseconds = 0;
 		size_t ShadowNativeDrawSubmissions = 0;

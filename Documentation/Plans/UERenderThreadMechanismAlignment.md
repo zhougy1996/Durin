@@ -2,7 +2,7 @@
 
 Summary: Qualify rendering CPU critical-path improvements and separate asynchronous draw recording, native translation, and ordered submission.
 
-Last reviewed: 2026-11-23
+Last reviewed: 2026-12-12
 Status: Active
 Completed:
 
@@ -12,6 +12,14 @@ Stage 0 needs an exclusive timing lane, windowed attribution, and frozen budgets
 Stages 1–3 have functional delivery. The cache default, RT preparation cost, and
 occlusion overhead still need performance acceptance. Stage 4 is the remaining
 implementation stage. Stage 5 owns combined qualification and final acceptance.
+
+The Stage 1 cache probe is frozen at `c162daf5f`. Its per-frame census scanned
+three tables and built temporary sets solely for the benchmark. The current
+tree tests alternating-view reuse in four draws and checks charged limits and
+eviction separately. These checks do not close the performance gate. For Stage 5,
+apply the frozen disjoint-view fixture and its measurement hooks to both
+comparison builds in isolated checkouts. Verify the probe against the current
+cache layout and record the instrumentation diff with the results.
 
 Implemented contracts:
 
@@ -72,7 +80,7 @@ Depends on the recording prerequisite `345a2fc30`. Use the
 ### Stage 1: Make preparation-cache retention stable across views
 
 - [ ] Qualify the shipped default against Stage 0 timing and memory budgets in
-  Stage 5. Compare the maintained disjoint-view cache control and candidate with
+  Stage 5. Compare the disjoint-view cache control and candidate with
   matching timing settings, and run the memory census separately.
 
 ### Stage 2: Build a dependency-driven preparation pipeline
@@ -186,7 +194,8 @@ are under `Build/Diagnostics/OcclusionGraybox/`. Use `before-{on,off}.tracy`,
 
 The 2026-11-19 baseline and cache runs used `Win64-Release-DurinEditor`,
 MSVC 14.44.35207, RTX 3090, Tracy off, and Vulkan validation off. The offscreen
-and cache comparison runs used threaded RHI. Retain work with
+and cache comparison runs used threaded RHI. The disjoint-view commands below
+refer to the frozen probe. Retain work with
 `DURIN_TEST_KEEP_WORK=1` and run
 `.DevTool.bat test StaticMeshRenderPreparationQualificationTests --mode qualification --preset Win64-Release-DurinEditor --test-jobs 1 --report`.
 

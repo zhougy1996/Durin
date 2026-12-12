@@ -245,13 +245,7 @@ namespace Durin
 		RENDERER_API auto StoreStaticSections(uint64 Policy, std::shared_ptr<const FStaticMeshPassSections> Sections)
 			-> void;
 		auto Num() const -> size_t { return Entries.size(); }
-		auto NumStaticFacts() const -> size_t { return StaticFacts.size(); }
-		auto NumStaticSections() const -> size_t { return StaticSections.size(); }
 		auto GetBudgetedBytes() const -> size_t { return BudgetedBytes; }
-		auto GetEvictions() const -> size_t { return Evictions; }
-		// Accounts cache-created objects, capacity of their owned vectors, and table values.
-		// Publication, allocator metadata and RHI storage have independent owners.
-		auto GetAccountedBytes() const -> size_t;
 		RENDERER_API auto Reset() -> void;
 
 	private:
@@ -280,7 +274,6 @@ namespace Durin
 		uint64 LastAgeSweep = 0;
 		std::optional<uint64> LastPressureSweep;
 		size_t BudgetedBytes = 0;
-		size_t Evictions = 0;
 	};
 
 	// Compact per-view references; stable planning state belongs to the description.
@@ -350,7 +343,6 @@ namespace Durin
 		size_t MaskedStateGroups = 0;
 		size_t OpaqueInputStateGroups = 0;
 		size_t MaskedInputStateGroups = 0;
-		uint64 SortingNanoseconds = 0;
 		size_t PreparationTaskCount = 0;
 		size_t SharedPrimitiveFactBuilds = 0;
 		size_t SelectedLODFactBuilds = 0;

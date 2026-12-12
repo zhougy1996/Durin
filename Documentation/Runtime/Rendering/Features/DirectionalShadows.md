@@ -319,14 +319,12 @@ sinks expose Shadow Depth and Scene Color independently.
 
 An optional view-counter sink publishes render-thread preparation evidence.
 The total logical shadow duration includes cascade fitting, authoritative
-discovery/membership, and Static/Spline family
-preparation. The reported
-sorting/batching duration is nested within those family timings and is not an
-additional total component. Shadow resource preparation is measured afterward
+discovery/membership, and Static/Spline family preparation. The
+`Renderer.SortMeshDraws` profiling zone covers sorting and batching.
+Shadow resource preparation is measured afterward
 as a disjoint duration. Structural counters distinguish unique submitted and
 eligible casters, per-cascade aggregate submissions, conservative
-classification tests, membership-mask popcount, one scene traversal, and
-frame-local temporary capacity. Family diagnostics also report primitive,
+classification tests, membership-mask popcount, and one scene traversal. Family diagnostics also report primitive,
 selected-LOD, and section fact builds/reuses. A build means the current cascade preparation performed
 that logical work; a reuse means a selected frame-local shared owner supplied
 it. Zero reuse is therefore meaningful and does not imply a missing sample.

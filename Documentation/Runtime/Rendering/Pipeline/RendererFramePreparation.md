@@ -304,8 +304,7 @@ follow the [GPUScene statistics contract](../Scene/GPUScene.md#cpu-dynamic-insta
 Capacity, admitted upload traffic and backend residency are distinct measurements.
 Subscribe to `RendererSamples::LocalLightGather` for family gathering and
 `LocalLightPack` for per-view packing. `LocalLightAllocation` reports the
-device-local allocation delta when building a light grid. `PreparationCacheMemory`
-reports accounted bytes before and after trimming the mesh preparation cache.
+device-local allocation delta when building a light grid.
 These samples are independent of view telemetry. Each subscription gates its
 own clock reads or memory queries. Capture and timing passes are explicit graph roots.
 

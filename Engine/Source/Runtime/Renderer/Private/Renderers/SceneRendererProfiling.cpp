@@ -52,7 +52,6 @@ namespace Durin
 		TRendererSampleChannel<FCPUTimingSample> LocalLightGather;
 		TRendererSampleChannel<FCPUTimingSample> LocalLightPack;
 		TRendererSampleChannel<FAllocationSample> LocalLightAllocation;
-		TRendererSampleChannel<FCacheMemorySample> PreparationCacheMemory;
 		TRendererSampleChannel<FGraphStatisticsSample> SceneGraphStatistics;
 	}
 

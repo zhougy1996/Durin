@@ -90,7 +90,7 @@ namespace Durin
 	auto FMeshDrawDescriptionCache::EvictIdle(uint64 IdleFrames) -> void
 	{
 		const auto Trim = [&](auto& Table) {
-			Evictions += std::erase_if(Table, [&](const auto& Pair) {
+			std::erase_if(Table, [&](const auto& Pair) {
 				if (Frame - Pair.second.LastAccessFrame < IdleFrames) return false;
 				BudgetedBytes -= Pair.second.Charge;
 				return true;
@@ -136,35 +136,6 @@ namespace Durin
 		BudgetedBytes = 0;
 		LastAgeSweep = Frame = 0;
 		LastPressureSweep.reset();
-	}
-
-	auto FMeshDrawDescriptionCache::GetAccountedBytes() const -> size_t
-	{
-		size_t Bytes = Entries.size() * sizeof(decltype(Entries)::value_type)
-			+ StaticFacts.size() * sizeof(decltype(StaticFacts)::value_type)
-			+ StaticSections.size() * sizeof(decltype(StaticSections)::value_type);
-		std::unordered_set<const FMeshDrawDescription*> Descriptions;
-		std::unordered_set<const FStaticMeshSectionFacts*> Facts;
-		std::unordered_set<const FStaticMeshPassSections*> Sections;
-		const auto CountDescription = [&](const FMeshDrawDescription* Description) {
-			if (Description && Descriptions.insert(Description).second)
-				Bytes += DescriptionBytes(*Description);
-		};
-		const auto CountFacts = [&](const FStaticMeshSectionFacts* Value) {
-			if (Value && Facts.insert(Value).second)
-				Bytes += FactsBytes(*Value);
-		};
-		for (const auto& [Key, Entry] : Entries) CountDescription(Entry.Value.get());
-		for (const auto& [Key, Entry] : StaticFacts) CountFacts(Entry.Value.get());
-		for (const auto& [Key, Entry] : StaticSections)
-		{
-			const auto& Value = *Entry.Value;
-			if (!Sections.insert(&Value).second) continue;
-			Bytes += SectionsBytes(Value);
-			CountFacts(Value.Facts.get());
-			for (const auto& Command : Value.Commands) CountDescription(Command.get());
-		}
-		return Bytes;
 	}
 
 	auto FMeshDrawDescriptionCache::Find(const FKey& Key, const FMaterialRenderData& Material)
@@ -1118,7 +1089,6 @@ namespace Durin
 		};
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.SortMeshDraws");
-			const auto SortingStart = std::chrono::steady_clock::now();
 			Result.OpaqueInputStateGroups = CountStateGroups(Result.Opaque);
 			Result.MaskedInputStateGroups = CountStateGroups(Result.Masked);
 			auto StateSort = [](const FPreparedStaticMeshDraw& A,
@@ -1157,12 +1127,6 @@ namespace Durin
 					}
 					Draw.MaterialUniformIndex = Group;
 				}
-			Result.SortingNanoseconds = static_cast<uint64>(std::chrono::duration_cast<
-																std::chrono::nanoseconds>(
-																std::chrono::steady_clock::now() - SortingStart
-			)
-																.count());
-
 		}
 		Result.OpaqueStateGroups = CountStateGroups(Result.Opaque);
 		Result.MaskedStateGroups = CountStateGroups(Result.Masked);

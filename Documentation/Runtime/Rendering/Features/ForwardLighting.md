@@ -129,7 +129,7 @@ Each view allocates a 16-byte-aligned dynamic uniform. Generated Lit surface sha
 
 Each local record is 64 bytes. Its four vectors hold camera-relative position and inverse range, direction and type, color and intensity, and spot cone terms. RDG uploads the view grid parameters, light records and projected bounds once. A compute pass fills the cell headers and light indices before graphics consumers read the buffer. A zero count binds a device-lifetime one-record dummy and queues zero bytes. Allocation failure aborts the view before graph execution. The shadow-only fallback allocates a separate zeroed common uniform.
 
-`PackedLightBytes` measures the common uniform. `LocalRecordUploadBytes` measures the record portion (64 bytes per uploaded light). Grid metadata, the dummy and shadow fallback are excluded.
+`LocalRecordUploadBytes` measures the record portion (64 bytes per uploaded light). Grid metadata, the dummy and shadow fallback are excluded.
 
 The view uses 64-by-64-pixel tiles and 32 logarithmic view-depth slices. The last
 slice extends to infinity. The CPU projects each range bound once, conservatively

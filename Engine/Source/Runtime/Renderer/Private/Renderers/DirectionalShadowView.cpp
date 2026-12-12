@@ -737,11 +737,7 @@ namespace Durin
 			Candidates.Culled = Result.Records.size() - Memberships;
 			check(Candidates.Submitted == Candidates.Hidden + Candidates.Culled
 				+ Memberships);
-			Result.TemporaryBytes += Candidates.SceneInfos.capacity()
-				* sizeof(const FPrimitiveSceneInfo*);
 		}
-		Result.TemporaryBytes += Result.Records.capacity()
-			* sizeof(FDirectionalShadowCasterRecord);
 		return Result;
 	}
 

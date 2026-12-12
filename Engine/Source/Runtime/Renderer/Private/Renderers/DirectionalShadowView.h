@@ -131,7 +131,6 @@ namespace Durin
 		size_t UniqueEligibleSplineMeshes = 0;
 		size_t CascadeClassificationTests = 0;
 		size_t MembershipPopcount = 0;
-		size_t TemporaryBytes = 0;
 	};
 
 	enum class EDirectionalShadowBoundsClassification : uint8
