@@ -53,10 +53,16 @@ Build invocation and must not escape it.
 
 Native expressions can pass an immutable `MIR::FShaderFunctionCall` to
 `FEmitter::CallShaderFunction`. Define a pure Slang body in the owning module
-with numeric parameters named `arg0`, `arg1`, etc. Supply all dependencies as
-explicit MIR operands. The body must be self-contained, with no imports,
-preprocessor directives, resource bindings or side effects. Only trusted
-native code supplies source. Rebuild the module after editing embedded Slang.
+with numeric parameters named `arg0`, `arg1`, etc. Supply up to 16 numeric
+inputs as explicit MIR operands. Functions may read pass resources already
+visible to the stage. Shader reflection selects the bindings.
+Keep imports, preprocessor directives, binding declarations and side effects
+out of the body. Only trusted
+native code supplies source. For a file-backed body, declare the plugin virtual
+path through `GetShaderFunctionSource` and pass it to `CallShaderFunctionFile`.
+The material records the source digest before shader map lookup. Capture copies
+the body for detached translation and shader reload tracks the virtual file.
+Cooked draws use compiled stages without reading source files.
 
 Parameters and the return value must be Float through Float4. The emitter
 requires exact argument widths and intersects operand stages with the
@@ -317,7 +323,7 @@ not share values computed from different caller bindings.
 Every authored expression is checked for locally valid storage, including
 disconnected nodes and unused function calls. Compilation semantics and expanded
 bounds are evaluated only for the root-reachable, selector-chosen closure.
-Surface finalization consumes the owning material鈥檚 named inputs and mode. Builds run on the owning thread and must finish
+Surface finalization consumes the owning material閳ユ獨 named inputs and mode. Builds run on the owning thread and must finish
 before a graph edit or asynchronous dispatch.
 
 ## Validation and publication

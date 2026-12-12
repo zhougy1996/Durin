@@ -120,6 +120,8 @@ namespace Durin
 			ENGINE_API auto Aggregate(uint32 Prototype, const FAttributeAssignment& Assignment) -> uint32;
 			ENGINE_API auto Attribute(uint32 Aggregate, EMaterialProperty Property) -> uint32;
 			ENGINE_API auto Emit(FNode Node) -> uint32;
+			ENGINE_API auto CallShaderFunctionFile(std::string_view Source, FShaderFunction Signature,
+				std::span<const uint32> Arguments) -> uint32;
 			ENGINE_API auto CallShaderFunction(const FShaderFunctionCall& Function, std::span<const uint32> Arguments) -> uint32;
 			ENGINE_API auto Literal(std::span<const float> Components) -> uint32;
 			ENGINE_API auto Parameter(FName Name, EMaterialParameterType Type, EMaterialTextureDimension Dimension = EMaterialTextureDimension::Texture2D) -> uint32;

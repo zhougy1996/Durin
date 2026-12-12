@@ -1,4 +1,5 @@
 #include "MaterialExpressionGraphBuilder.h"
+#include "MaterialShaderReload.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionIO.h"
 
@@ -193,6 +194,15 @@ namespace Durin::MIR
 	auto FEmitter::Attribute(uint32 Aggregate, EMaterialProperty Property) -> uint32
 	{
 		return Builder.Attribute(Aggregate, Property);
+	}
+
+	auto FEmitter::CallShaderFunctionFile(std::string_view Source, FShaderFunction Signature,
+		std::span<const uint32> Arguments) -> uint32
+	{
+		const auto Body = MaterialReload::LoadFunctionBody(Source);
+		if (!Body) return Builder.Fail(Body.error());
+		Signature.Body = *Body;
+		return CallShaderFunction(FShaderFunctionCall(std::move(Signature)), Arguments);
 	}
 
 	auto FEmitter::CallShaderFunction(const FShaderFunctionCall& Function, std::span<const uint32> Arguments) -> uint32

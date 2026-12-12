@@ -199,7 +199,6 @@ namespace Durin
 		FMaterialCompilerEnvironment Environment;
 		FMaterialShaderSelection Selection;
 		if (!BuildMaterialCompilerEnvironment(Environment, *Owner, Configuration, Selection)) return {};
-		if (!ResolveMaterialExpressionDependencies(*Owner, Environment)) return {};
 		return BuildAuthoredShaderMapId(Environment, Owner->GetStaticProperties(), *Selection);
 	}
 

@@ -248,6 +248,7 @@ namespace Durin
 			FRHIShaderUniformBufferBinding SceneUniformBinding;
 			bool bUsesRDGScene = false;
 			FRHIStorageBufferRange NativeInstanceIds{};
+			FBufferRHIRef WaterData;
 			FMeshDrawShaderBindings() = default;
 			auto GetShader() const -> FRHIShader* { return Shader; }
 			auto GetResources() const -> std::span<const FRHIShaderParameterResource> { return Parameters; }
@@ -266,7 +267,7 @@ namespace Durin
 			const FRHIUniformBufferRange& Primitive,
 			std::span<const FRHIUniformBufferRange> Collections,
 			FMeshDrawShaderBindings& OutBindings, FRHIStorageBufferRange LocalLights = {}, const FMeshGPUSceneBindingSource& GPUScene = {},
-			const FRHIUniformBufferRange& Sky = {}) -> bool;
+			const FRHIUniformBufferRange& Sky = {}, const FBufferRHIRef& WaterData = {}) -> bool;
 		RENDERER_API auto PrepareCompiledSurfaceMaterial(
 			FRHIShader* Shader, const FCompiledSurfaceBindingLayout& Layout,
 			const FResolvedSurfaceMaterial& Material,

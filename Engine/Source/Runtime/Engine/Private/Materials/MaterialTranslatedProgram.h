@@ -149,7 +149,7 @@ namespace Durin
 		const FMaterialCompilerEnvironment& Environment, std::span<const FMaterialParameterCollectionLayout> ActiveCollections,
 		const FMaterialRenderLayout& Layout, const FResolvedMaterialShaders& Selection) -> FXxHash128;
 	auto HashMaterialIdentity(FByteView CanonicalIR, FXxHash128 Configuration) -> FXxHash128;
-	auto ResolveMaterialExpressionDependencies(const DMaterialInterface& Material, FMaterialCompilerEnvironment& Environment, FMaterialShaderSelection* Selection = nullptr)
+	auto ResolveMaterialExpressionDependencies(const DMaterialInterface& Material, FMaterialCompilerEnvironment& Environment)
 		-> std::expected<void, std::string>;
 	auto BuildAuthoredShaderMapId(const FMaterialCompilerEnvironment& Environment, const FMaterialStaticProperties& Properties, const FResolvedMaterialShaders& Selection) -> FMaterialShaderMapId;
 	auto ResolveMaterialShaderMapIdentity(const FMaterialCompilerEnvironment& Environment, const FMaterialStaticProperties& Properties,

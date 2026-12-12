@@ -6,6 +6,7 @@
 #include "Renderers/InstanceCullingDrawParams.h"
 #include "RDG/RDGParameters.h"
 #include "Scene.h"
+#include "Rendering/WaterSceneData.h"
 #include "Renderers/MaterialPSOPrecacheCollector.h"
 
 #include "DynamicRHI.h"
@@ -721,8 +722,25 @@ namespace Durin::RendererPrivate
 			FMeshDrawShaderBindings Prepared;
 			auto PassLayout = Layout.ForMaterialParameters(false);
 			if (GetPass() == EMeshPipelinePass::SingleLayerWater) PassLayout = PassLayout.WithoutWaterInputs();
+			FBufferRHIRef WaterData;
+			if (std::ranges::any_of(PassLayout.GetEntries(), [](const auto& Entry) { return Entry.Name == "WaterData"; }))
+			{
+				const auto* Info = Input.Primitive.SceneInfo.Resolve();
+				if (Info && Info->GetScene())
+					if (auto Data = Info->GetScene()->GetWaterData_RenderThread()) WaterData = Data->GetBuffer();
+				// Previews can render a water material without a registered Water Zone.
+				if (!WaterData)
+				{
+					const FVector4f Empty(0.f);
+					auto Desc = FRHIBufferCreateDesc::Create("View.EmptyWaterData", sizeof(Empty), sizeof(Empty),
+						EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::Static);
+					Desc.InitialData = {&Empty, sizeof(Empty)};
+					WaterData = GDynamicRHI->RHICreateBuffer(Input.Commands, Desc);
+					if (!WaterData) return false;
+				}
+			}
 			if (!PrepareCompiledSurfaceMaterial(Shader, PassLayout, Input.Material.Surface, {}, Input.Lighting,
-				Input.HitProxy, Input.ViewUniform, {}, {}, Prepared, Input.LocalLights, Input.GPUScene)) return false;
+				Input.HitProxy, Input.ViewUniform, {}, {}, Prepared, Input.LocalLights, Input.GPUScene, {}, WaterData)) return false;
 			Bindings = std::move(Prepared);
 			if (!Input.HitProxy.Buffer) Cache.Passes.emplace(Key, Bindings);
 			return true;

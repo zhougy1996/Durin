@@ -28,6 +28,10 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 	std::filesystem::create_directories(Shaders);
 	std::filesystem::copy(Engine / "Shaders/Slang", Shaders, std::filesystem::copy_options::recursive
 		| std::filesystem::copy_options::overwrite_existing);
+	const auto WaveBody = Scratch / "Plugins/Water/Shaders/GerstnerWaves.slang";
+	std::filesystem::create_directories(WaveBody.parent_path());
+	std::filesystem::copy_file(Engine / "Plugins/Water/Shaders/GerstnerWaves.slang", WaveBody,
+		std::filesystem::copy_options::overwrite_existing);
 	FRuntimePathContext Paths;
 	Paths.Bindings = {{"Engine", Scratch.generic_string() + "/"}, {"EngineContent", FPaths::EngineContentDir()},
 		{"ThirdParty", FPaths::EngineThirdPartyRuntimeBinariesDir()}};
@@ -39,6 +43,7 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 	Testing::RegisterMountPointForTests("/Plugins/Water/", (Engine / "Plugins/Water/Content").generic_string() + "/", true, false);
 	ASSERT_NE(FModuleManager::Get().LoadModule("ShaderBuild"), nullptr);
 	StartMaterialCompilerEnvironmentWarmup();
+	ASSERT_NE(FModuleManager::Get().LoadModule("TextureCompressor"), nullptr);
 	ASSERT_NE(FModuleManager::Get().LoadModule("Water"), nullptr);
 	ASSERT_TRUE(RefreshAssetRegistry(EAssetRegistryScanMode::FullValidation));
 	const auto Load = [](const char* Name) {
@@ -470,6 +475,27 @@ TEST(FMaterialShaderReloadTests, WaterLightingOnlyRequestsWaterZoneSurface)
 		EXPECT_TRUE(MaterialReload::IsSourcePathIndexedForTests(MountedModule));
 		EXPECT_FALSE(MaterialReload::IsSourcePathIndexedForTests(LocalModule));
 		EXPECT_FALSE(MaterialReload::IsSourcePathIndexedForTests(StagedModule));
+	}
+
+	{
+		SCOPED_TRACE("A plugin function edit rebuilds the material that captured its body");
+		ASSERT_TRUE(MaterialReload::IsSourcePathIndexedForTests("/Plugins/Water/GerstnerWaves.slang"));
+		const auto Previous = Water->GetGameThreadShaderMap();
+		ASSERT_TRUE(Previous);
+		const auto Unaffected = Surface->GetMaterialCompileDebugInfo().RequestId;
+		auto Body = FFileHelper::LoadFileToString(WaveBody);
+		ASSERT_TRUE(Body);
+		Body->append(std::format("\n// Reload {}\n", FGuid::NewGuid().ToString()));
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(*Body)), WaveBody));
+		AdvanceShaderReloadGeneration();
+		NotifyMaterialShaderReload(EMaterialShaderReloadScope::Changed);
+		EXPECT_FALSE(Water->GetMaterialCompileStatus().IsCurrent());
+		FAssetCompilingManager::Get().ProcessAsyncTasks();
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		ASSERT_TRUE(Water->IsComplete());
+		EXPECT_NE(Previous->ShaderMapId, Water->GetGameThreadShaderMap()->ShaderMapId);
+		EXPECT_NE(Previous->MaterialIdentity, Water->GetGameThreadShaderMap()->MaterialIdentity);
+		EXPECT_EQ(Surface->GetMaterialCompileDebugInfo().RequestId, Unaffected);
 	}
 
 	{

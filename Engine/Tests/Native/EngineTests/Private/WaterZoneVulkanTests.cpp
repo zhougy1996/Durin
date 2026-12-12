@@ -8,6 +8,7 @@
 #include "EngineTestSupport.h"
 #include "GeometryDepthCaptureTestSupport.h"
 #include "LightSceneTestSupport.h"
+#include "Materials/MaterialTranslation.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstance.h"
 #include "PreDisplayReadbackTestSupport.h"
@@ -16,6 +17,7 @@
 #include "Misc/MountPathTestSupport.h"
 #include "Misc/Paths.h"
 #include "Renderers/StaticMeshRenderPreparation.h"
+#include "Rendering/WaterSceneData.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "VulkanEngineTestSupport.h"
 #include "WaterBodyActor.h"
@@ -70,6 +72,46 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 	ASSERT_TRUE(FSoftObjectPath::TryCreate("/Plugins/Water/Materials/WaterZoneSurface.WaterZoneSurface", MaterialPath));
 	TStrongObjectPtr<DMaterialInterface> Material(LoadObject<DMaterialInterface>(MaterialPath));
 	ASSERT_TRUE(Material);
+	{
+		FMaterialCompilerEnvironment Environment;
+		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment));
+		const auto Capture = SnapshotMaterialCompilerInput(*Material, Environment);
+		ASSERT_TRUE(Capture);
+		const auto& Input = Capture.Snapshot->Input;
+		EXPECT_NE(std::ranges::find(Input.Environment.Dependencies, "/Plugins/Water/GerstnerWaves.slang",
+			&FMaterialCompilerDependency::VirtualPath), Input.Environment.Dependencies.end());
+		uint32 Calls = 0;
+		for (const auto& Node : Input.IR.Nodes)
+		{
+			if (const auto* Call = std::get_if<MIR::FShaderFunctionCall>(&Node.Instruction);
+				Call && Call->GetDefinition().Body.contains("WaterData["))
+			{
+				ASSERT_EQ(Node.Inputs.size(), 4u);
+				const auto* Index = std::get_if<MIR::FCustomDataRead>(&Input.IR.Nodes[Node.Inputs[3]].Instruction);
+				ASSERT_NE(Index, nullptr);
+				EXPECT_EQ(Index->Op, MIR::ECustomData::PrimitiveCustomData);
+				EXPECT_EQ(Index->Index, 0u);
+				++Calls;
+			}
+			if (const auto* Read = std::get_if<MIR::FCustomDataRead>(&Node.Instruction))
+			{
+				EXPECT_EQ(Read->Index, 0u);
+				EXPECT_EQ(Read->Op, MIR::ECustomData::PrimitiveCustomData);
+			}
+		}
+		EXPECT_GT(Calls, 0u);
+		auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Input);
+		ASSERT_TRUE(Translation);
+		bool Vertex = false, Pixel = false;
+		for (const auto& Job : MakeMaterialShaderStageRequests(Translation))
+		{
+			const bool UsesWaves = Job.Source.contains("WaterData[waterBodyIndex]");
+			if (Job.EntryPoints.front() == "VertexMain") Vertex |= UsesWaves;
+			if (Job.EntryPoints.front() == "SingleLayerWaterFragmentMain") Pixel |= UsesWaves;
+		}
+		EXPECT_TRUE(Vertex);
+		EXPECT_TRUE(Pixel);
+	}
 	DTexture* Detail = nullptr;
 	ASSERT_TRUE(Material->GetTextureParameterValue("WaterSurfaceDetailNormal", Detail));
 	DTexture* RiverDetail = nullptr;
@@ -131,6 +173,20 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 	World->Tick({});
 	ASSERT_TRUE(Zone->GetDiagnostic().empty()) << Zone->GetDiagnostic();
 	ASSERT_GT(Zone->GetTileSectionCount(), 4u);
+	const auto PublishedWaterData = [&] {
+		std::weak_ptr<const FWaterSceneData> Result;
+		EnqueueRenderCommand("InspectWaterData", [&](FRHICommandListImmediate&) {
+			if (auto Data = Scene->GetWaterData_RenderThread())
+			{
+				EXPECT_TRUE(Data->GetBuffer());
+				Result = Data;
+			}
+		});
+		FlushRenderingCommands();
+		return Result;
+	};
+	const auto FirstGeneration = PublishedWaterData();
+	ASSERT_FALSE(FirstGeneration.expired());
 	const auto Counts = Zone->GetTriangleCounts();
 	EXPECT_GT(Counts[0], Counts[1]);
 
@@ -285,6 +341,9 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 	CheckPoint(Mixed, 2.5, .85, Ocean->GetWaterBody());
 	std::cout << std::format("Water Zone heights within {:.3f} mm, initial fine/coarse triangles {}/{}, automatic mixed draws {}/{}\n",
 		MaxHeightError * 1000, Counts[0], Counts[1], MixedDraws[0], MixedDraws[1]);
+	const auto SecondGeneration = PublishedWaterData();
+	EXPECT_TRUE(FirstGeneration.expired());
+	ASSERT_FALSE(SecondGeneration.expired());
 	FWaterBoundary CrowdedBoundary;
 	for (uint32 I = 0; I < 140; ++I)
 	{
@@ -295,6 +354,8 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 	World->Tick({});
 	EXPECT_FALSE(Zone->GetDiagnostic().empty());
 	EXPECT_EQ(Zone->GetTileSectionCount(), 0u);
+	EXPECT_TRUE(PublishedWaterData().expired());
+	EXPECT_TRUE(SecondGeneration.expired());
 	EXPECT_TRUE(Water->QueryWater(FVector3(Center, 0), Time));
 	ASSERT_TRUE(Level->DestroyActor(Actor));
 	EXPECT_TRUE(Water->QueryWater(FVector3(Center, 0), Time));

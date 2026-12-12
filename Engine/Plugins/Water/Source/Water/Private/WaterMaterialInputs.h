@@ -19,16 +19,6 @@ namespace Durin::WaterMaterialInputs
 		return E.Channel(E.UVChannel(Layout::SteepnessAndTravelTime), Layout::Steepness);
 	}
 
-	// One contiguous float4 per wave: angle, amplitude, wavenumber, phase.
-	inline auto ReadPackedWave(MIR::FEmitter& E, uint32 Index) -> uint32
-	{
-		constexpr auto First = Layout::WaveSlots(0);
-		static_assert(First.Angle == 0 && First.Amplitude == 1 && First.Wavenumber == 2 && First.Phase == 3);
-		const auto Slots = Layout::WaveSlots(Index);
-		const auto Stream = Slots.bPrimitive ? MIR::ECustomData::PrimitiveCustomData : MIR::ECustomData::InstanceCustomData;
-		return E.Emit({.Instruction = MIR::FCustomDataRead{Slots.Angle, Stream}, .ResultType = EMaterialProgramValueType::Float4});
-	}
-
 	inline auto ReadTangentFlow(MIR::FEmitter& E) -> uint32
 	{
 		return E.UVChannel(Layout::TangentFlow);

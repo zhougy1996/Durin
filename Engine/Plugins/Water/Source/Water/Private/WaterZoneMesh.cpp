@@ -28,7 +28,7 @@ namespace Durin
 		{
 			const DWaterBodyComponent* Body;
 			const FWaterMouth* Mouth = nullptr;
-			FWaterWaveLanes Primitive{}, Instance{};
+			std::vector<FVector4f> Waves;
 			float Steepness = 0;
 			double WaveHeight = 0;
 			double ElevationOrigin = 0;
@@ -47,19 +47,36 @@ namespace Durin
 		auto FillWaves(FZoneBody& Body, const FWaterWaveSpectrum& Spectrum, FVector2 Center) -> void
 		{
 			Body.Steepness = Spectrum.Steepness;
-			for (uint32 I = 0; I < Spectrum.Waves.size(); ++I)
+			for (const auto& Wave : Spectrum.Waves)
 			{
-				const auto& Wave = Spectrum.Waves[I];
+				if (Wave.Amplitude == 0.f) continue;
 				const FVector2 Direction(std::cos(double(Wave.Angle)), std::sin(double(Wave.Angle)));
 				const auto Phase = float(std::remainder(Wave.Wavenumber * Math::Dot(Direction, Center), Tau));
-				const auto Slots = Layout::WaveSlots(I);
-				auto& Data = Slots.bPrimitive ? Body.Primitive : Body.Instance;
-				Data[Slots.Angle] = Wave.Angle;
-				Data[Slots.Amplitude] = Wave.Amplitude;
-				Data[Slots.Wavenumber] = Wave.Wavenumber;
-				Data[Slots.Phase] = Phase;
+				Body.Waves.emplace_back(Wave.Angle, Wave.Amplitude, Wave.Wavenumber, Phase);
 				Body.WaveHeight += std::abs(Wave.Amplitude);
 			}
+		}
+
+		// Header, one (offset, count) per body, then distinct zone-relative spectra.
+		auto PackWaterData(std::span<const FZoneBody> Bodies) -> std::vector<FVector4f>
+		{
+			std::vector<FVector4f> Data(Bodies.size() + 1, FVector4f(0.f));
+			Data[0].x = float(Bodies.size());
+			for (size_t I = 0; I < Bodies.size(); ++I)
+			{
+				const auto& Waves = Bodies[I].Waves;
+				if (Waves.empty()) continue;
+				const auto Prior = Bodies.first(I);
+				const auto Found = std::ranges::find(Prior, Waves, &FZoneBody::Waves);
+				if (Found != Prior.end())
+				{
+					Data[I + 1] = Data[1 + (Found - Prior.begin())];
+					continue;
+				}
+				Data[I + 1] = FVector4f(float(Data.size()), float(Waves.size()), 0.f, 0.f);
+				Data.insert(Data.end(), Waves.begin(), Waves.end());
+			}
+			return Data;
 		}
 
 		auto PartitionTriangle(FPolygon Triangle, std::span<const FCoverageLine> Lines) -> std::vector<FPolygon>
@@ -177,12 +194,12 @@ namespace Durin
 	}
 
 	auto BuildWaterZoneMesh(const FWaterZoneSettings& S, FVector2 Center,
-		std::span<const DWaterBodyComponent* const> Bodies) -> std::expected<std::vector<FWaterTileData>, std::string>
+		std::span<const DWaterBodyComponent* const> Bodies) -> std::expected<FWaterZoneMesh, std::string>
 	{
 		if (!ValidateWaterZoneSettings(S) || !std::isfinite(Center.x) || !std::isfinite(Center.y))
 			return std::unexpected("Water Zone requires 1–16 tiles per axis, tile size .25–512, and 4–32 power-of-two cells per tile.");
 		const auto Mouths = BuildWaterMouths(Bodies);
-		std::vector<FWaterTileData> Result;
+		FWaterZoneMesh Result;
 		std::vector<FZoneBody> Records;
 		std::vector<FCoverageLine> Lines;
 		const double HalfExtent = S.TileSize * S.TilesPerAxis * .5;
@@ -301,10 +318,11 @@ namespace Durin
 			for (size_t Body = 0; Body < Records.size(); ++Body)
 			{
 				if (Meshes[Body][0].Indices.empty() || Meshes[Body][1].Indices.empty()) continue;
-				Result.push_back({FVector3(Center + TileOrigin, Records[Body].ElevationOrigin), FinishTile(std::move(Meshes[Body])),
-					Records[Body].Primitive, Records[Body].Instance});
+				Result.Tiles.push_back({FVector3(Center + TileOrigin, Records[Body].ElevationOrigin), FinishTile(std::move(Meshes[Body])),
+					static_cast<uint32>(Body + 1)});
 			}
 		}
+		if (!Result.Tiles.empty()) Result.WaterData = PackWaterData(Records);
 		return Result;
 	}
 }

@@ -9,8 +9,6 @@
 namespace Durin
 {
 	inline constexpr uint32 MaxWaterWaves = 16;
-	inline constexpr uint32 WaterWaveDataStride = 4;
-	inline constexpr uint32 PrimitiveWaterWaves = MaxWaterWaves / 2;
 	inline constexpr uint32 WaterWaveInverseIterations = 4;
 
 	struct FWaterWaveParameters

@@ -396,13 +396,11 @@ namespace Durin
 		FMaterialCompilerEnvironment Environment;
 		FMaterialShaderSelection Selection;
 		auto EnvironmentError = BuildMaterialCompilerEnvironment(Environment, *this, Resource->Configuration, Selection);
-		const bool FailedEnvironment = !EnvironmentError;
-		if (EnvironmentError) EnvironmentError = ResolveMaterialExpressionDependencies(*this, Environment, &Selection);
 		if (!EnvironmentError)
 		{
 			Private::FMaterialCompilationLifecycle::ResetRequest(*this, Resource);
 			Resource->Material = FWeakObjectPtr(this);
-			if (FailedEnvironment) MaterialReload::TrackFailedEnvironment(Resource);
+			MaterialReload::TrackFailedEnvironment(Resource);
 			Resource->Outcome = EMaterialCompileState::Failed;
 			Resource->Diagnostics = {{.Message = EnvironmentError.error()}};
 			Resource->bRequested = false;
@@ -436,7 +434,8 @@ namespace Durin
 		}
 		Snapshot = FindCapturedMaterialInput(Owner, Id);
 		const auto& Saved = Resource->AcceptedGraphInput;
-		if (!Snapshot && Saved && Resource->CompiledDependencyRevision != Resource->ShaderDependencyGeneration
+		if (!Snapshot && Saved && Saved->Environment.ExpressionDependencies == Environment.ExpressionDependencies
+			&& Resource->CompiledDependencyRevision != Resource->ShaderDependencyGeneration
 			&& Resource->CompiledRevision == Owner.CompilationState.AuthoredRevision && Resource->CachedCompilerInput
 			&& Resource->CachedCompilerInput->Input == Saved && Resource->CachedCompilerInput->MatchesExpressionData(Owner)
 			&& CanonicalizeMaterialShaderProperties(Saved->StaticProperties) == Owner.CompilationState.LastObservedShaderProperties

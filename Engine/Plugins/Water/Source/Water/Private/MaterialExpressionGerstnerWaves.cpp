@@ -25,24 +25,13 @@ namespace Durin
 	auto DMaterialExpressionGerstnerWaves::Build(MIR::FEmitter& E) const -> void
 	{
 		static_assert(MaxWaterWaves == 16 && WaterWaveInverseIterations == 4);
-		static const MIR::FShaderFunctionCall Solve([] {
-			MIR::FShaderFunction Function{
-				.Result = {Type::Float4, EMaterialEvaluationStage::Both},
-				.Parameters = {Type::Float2, Type::Float, Type::Float},
-				.Body =
-#include "GerstnerWaves.slang.inl"
-			};
-			Function.Parameters.insert(Function.Parameters.end(), MaxWaterWaves, Type::Float4);
-			return Function;
-		}());
-
-		std::array<uint32, 3 + MaxWaterWaves> Args{
-			WaterMaterialInputs::ReadZoneXY(E), WaterMaterialInputs::ReadSteepness(E),
-			E.Emit({.Instruction = MIR::EExternal::Time})};
-		for (uint32 I = 0; I < MaxWaterWaves; ++I)
-			Args[3 + I] = WaterMaterialInputs::ReadPackedWave(E, I);
-
-		const auto Waves = E.CallShaderFunction(Solve, Args);
+		const std::array Args{WaterMaterialInputs::ReadZoneXY(E), WaterMaterialInputs::ReadSteepness(E),
+			E.Emit({.Instruction = MIR::EExternal::Time}),
+			E.Emit({.Instruction = MIR::FCustomDataRead{WaterSurfaceData::WaterBodyIndex, MIR::ECustomData::PrimitiveCustomData},
+				.ResultType = Type::Float})};
+		const auto Waves = E.CallShaderFunctionFile(GetShaderFunctionSource(), {
+			.Result = {Type::Float4, EMaterialEvaluationStage::Both},
+			.Parameters = {Type::Float2, Type::Float, Type::Float, Type::Float}}, Args);
 		const auto WaveNormal = E.ValidCast(Waves, Type::Float3);
 		const auto WaveHeight = E.Channel(Waves, 3);
 		const auto Zero = E.Constant(0), One = E.Constant(1);

@@ -9,6 +9,7 @@
 #include "Rendering/StaticMeshSceneProxy.h"
 #include "RenderingThread.h"
 #include "WaterSubsystem.h"
+#include "WaterSurfaceData.h"
 #include "WaterZoneMesh.h"
 
 namespace Durin
@@ -25,17 +26,10 @@ namespace Durin
 		class FWaterTileSceneProxy final : public FStaticMeshSceneProxy
 		{
 		public:
-			FWaterTileSceneProxy(std::shared_ptr<FStaticMeshRenderData> Data, FMaterialRenderProxyRef Material,
-				const FWaterWaveLanes& Waves)
-				: FStaticMeshSceneProxy(Data.get(), std::vector{std::move(Material)}), Owner(std::move(Data))
-			{
-				static_assert(FWaterWaveLanes{}.size() <= PrimitiveCustomDataFloatCount);
-				verify(Instance.Set(0, Waves));
-			}
-			auto GetDefaultInstanceCustomData() const -> FPrimitiveCustomData override { return Instance; }
+			FWaterTileSceneProxy(std::shared_ptr<FStaticMeshRenderData> Data, FMaterialRenderProxyRef Material)
+				: FStaticMeshSceneProxy(Data.get(), std::vector{std::move(Material)}), Owner(std::move(Data)) {}
 		private:
 			std::shared_ptr<FStaticMeshRenderData> Owner;
-			FPrimitiveCustomData Instance;
 		};
 	}
 
@@ -54,8 +48,7 @@ namespace Durin
 	auto DWaterZoneTileComponent::SetTile(FWaterTileData Data, DMaterialInterface* InMaterial) -> void
 	{
 		WaterMaterial = InMaterial;
-		InstanceWaves = Data.InstanceWaves;
-		verify(SetCustomPrimitiveData(0, Data.PrimitiveWaves));
+		verify(SetCustomPrimitiveData(WaterSurfaceData::WaterBodyIndex, std::array{float(Data.WaterBodyIndex)}));
 		SetWorldLocation(Data.Origin);
 		Geometry = std::shared_ptr<FStaticMeshRenderData>(Data.Geometry.release(), [](FStaticMeshRenderData* Mesh) {
 			EnqueueRenderCommand("ReleaseWaterTile", [Owner = std::shared_ptr<FStaticMeshRenderData>(Mesh)](FRHICommandListImmediate&) {
@@ -71,7 +64,7 @@ namespace Durin
 	{
 		if (!Geometry || !WaterMaterial || !GetRenderScene()) return {};
 		auto Material = WaterMaterial->GetRenderProxy(GetRenderScene()->GetFeatureLevel());
-		return Material ? std::make_unique<FWaterTileSceneProxy>(Geometry, std::move(Material), InstanceWaves) : nullptr;
+		return Material ? std::make_unique<FWaterTileSceneProxy>(Geometry, std::move(Material)) : nullptr;
 	}
 
 	DWaterZoneComponent::DWaterZoneComponent(const FObjectInitializer& Initializer)
@@ -139,11 +132,12 @@ namespace Durin
 		if (!bDirty || !Water || Water->Zone.Get() != this || !Water->GetWorld()->GetRenderScene()) return;
 		bDirty = false;
 		ClearTiles();
+		Water->ReleaseWaterData();
 		Diagnostic.clear();
 		const auto Bodies = Water->GetSortedBodies();
 		auto Result = BuildWaterZoneMesh(Settings, FVector2(GetWorldTransform().Translation), Bodies);
 		if (!Result) { Diagnostic = Result.error(); return; }
-		if (Result->empty()) return;
+		if (Result->Tiles.empty()) return;
 		auto* Material = WaterMaterial.IsNull() ? LoadObject<DMaterialInterface>(GetDefaultWaterZoneMaterialPath())
 			: WaterMaterial.LoadSynchronous();
 		if (!Material || Material->GetStaticProperties().ShadingModel != EMaterialShadingModel::SingleLayerWater)
@@ -151,8 +145,9 @@ namespace Durin
 			Diagnostic = "Water Zone requires a Single Layer Water material.";
 			return;
 		}
-		Tiles.reserve(Result->size());
-		for (auto& Data : *Result)
+		Water->PublishWaterData(std::move(Result->WaterData));
+		Tiles.reserve(Result->Tiles.size());
+		for (auto& Data : Result->Tiles)
 		{
 			for (uint32 LOD = 0; LOD < TriangleCounts.size(); ++LOD)
 				TriangleCounts[LOD] += Data.Geometry->LODResources[LOD].Sections.front().IndexCount / 3;

@@ -9,6 +9,7 @@
 namespace Durin
 {
 	class DWaterZoneComponent;
+	class FWaterSceneData;
 
 	DCLASS()
 	class DWaterSubsystem final : public DTickableWorldSubsystem
@@ -31,6 +32,9 @@ namespace Durin
 		auto InvalidateZones() -> void;
 		auto RegisterZone(DWaterZoneComponent& Zone) -> bool;
 		auto UnregisterZone(DWaterZoneComponent& Zone) -> void;
+		auto PublishWaterData(std::vector<FVector4f> Data) -> void;
+		auto ReleaseWaterData() -> void;
+		std::shared_ptr<FWaterSceneData> WaterData;
 		std::vector<TWeakObjectPtr<DWaterBodyComponent>> Bodies;
 		TWeakObjectPtr<DWaterZoneComponent> Zone;
 	};

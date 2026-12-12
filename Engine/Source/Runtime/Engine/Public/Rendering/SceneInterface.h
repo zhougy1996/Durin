@@ -13,6 +13,7 @@ namespace Durin
 {
 	enum class EMaterialQualityLevel : uint8;
 	class FMaterialRenderProxy;
+	class FWaterSceneData;
 	class DLightComponent;
 	class IRendererModule;
 	class DPrimitiveComponent;
@@ -81,7 +82,10 @@ namespace Durin
 			FPrimitiveComponentId PrimitiveId,
 			FSplineMeshRenderDynamicData DynamicData
 		) -> void = 0;
+		auto SetWaterData_RenderThread(const std::shared_ptr<FWaterSceneData>& Data) -> void { WaterData = Data; }
+		auto GetWaterData_RenderThread() const -> std::shared_ptr<const FWaterSceneData> { return WaterData.lock(); }
 	private:
+		std::weak_ptr<const FWaterSceneData> WaterData;
 		const ERHIFeatureLevel FeatureLevel;
 		std::optional<EMaterialQualityLevel> MaterialQualityOverride;
 	};

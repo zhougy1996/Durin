@@ -29,8 +29,6 @@ namespace Durin
 		uint32 CellsPerTile = 16;
 	};
 
-	using FWaterWaveLanes = std::array<float, PrimitiveWaterWaves * WaterWaveDataStride>;
-
 	DCLASS()
 	class DWaterZoneTileComponent final : public DMeshComponent
 	{
@@ -42,7 +40,6 @@ namespace Durin
 		friend class DWaterZoneComponent;
 		auto SetTile(FWaterTileData Data, DMaterialInterface* InMaterial) -> void;
 		std::shared_ptr<FStaticMeshRenderData> Geometry;
-		FWaterWaveLanes InstanceWaves{};
 		DPROPERTY(Transient)
 		TObjectPtr<DMaterialInterface> WaterMaterial;
 	};

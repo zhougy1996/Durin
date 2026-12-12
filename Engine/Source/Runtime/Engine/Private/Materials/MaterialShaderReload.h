@@ -3,6 +3,7 @@
 
 namespace Durin::MaterialReload
 {
+	auto LoadFunctionBody(std::string_view Path) -> std::expected<std::string_view, std::string>;
 	// Game-thread subscriptions cover the accepted map and any replacement in flight.
 	auto Track(const std::shared_ptr<FMaterialResource>& Resource) -> void;
 	auto TrackFailedEnvironment(const std::shared_ptr<FMaterialResource>& Resource) -> void;

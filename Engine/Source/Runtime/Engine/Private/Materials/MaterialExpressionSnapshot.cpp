@@ -1,4 +1,5 @@
 #include "MaterialDiagnosticSources.h"
+#include "MaterialShaderReload.h"
 #include "Serialization/BinaryFormat.h"
 #include "MaterialInstructionEncoding.h"
 #include "MaterialExpressionGraphBuilder.h"
@@ -414,6 +415,7 @@ namespace Durin
 		};
 		std::vector<FMaterialCompilerEnvironment::FStaticBoolValue> StaticBools;
 		std::unordered_map<FName, FGuid> StaticNames;
+		std::set<std::string> ShaderFunctions;
 		FXxHash128 DependencyHash{};
 		std::string Error;
 		std::vector<FMaterialFunctionOwnerStamp> Functions;
@@ -465,6 +467,8 @@ namespace Durin
 			Pending.pop_back();
 			for (const auto& Expression : Body->Expressions)
 			{
+				if (Expression && !Expression->GetShaderFunctionSource().empty())
+					Data->ShaderFunctions.emplace(Expression->GetShaderFunctionSource());
 				if (const auto* Declaration = Cast<DMaterialExpressionStaticBool>(Expression.Get()); Declaration && Body == RootBody)
 				{
 					const auto Existing = StaticDeclarations.find(Declaration->DeclarationId);
@@ -558,7 +562,7 @@ namespace Durin
 	}
 #endif
 
-	auto ResolveMaterialExpressionDependencies(const DMaterialInterface& Material, FMaterialCompilerEnvironment& Environment, FMaterialShaderSelection* Selection)
+	auto ResolveMaterialExpressionDependencies(const DMaterialInterface& Material, FMaterialCompilerEnvironment& Environment)
 		-> std::expected<void, std::string>
 	{
 #if DURIN_WITH_EDITORONLY_DATA
@@ -568,6 +572,23 @@ namespace Durin
 		if (!Summary->Error.empty()) return std::unexpected(Summary->Error);
 		Environment.BaseMaterialId = Owner->GetStateId();
 		Environment.ExpressionDependencies = Summary->DependencyHash;
+		FBinaryWriter Sources;
+		for (const auto& Path : Summary->ShaderFunctions)
+		{
+			const auto Body = MaterialReload::LoadFunctionBody(Path);
+			if (!Body) return std::unexpected(Body.error());
+			const auto Hash = FXxHash128::HashBuffer(*Body);
+			Sources.WriteString(Path);
+			Sources.WriteHash128(Hash);
+			auto It = std::ranges::find(Environment.Dependencies, Path, &FMaterialCompilerDependency::VirtualPath);
+			if (It == Environment.Dependencies.end()) Environment.Dependencies.push_back({Path, Hash});
+			else It->ContentHash = Hash;
+		}
+		if (!Summary->ShaderFunctions.empty())
+		{
+			Sources.WriteHash128(Summary->DependencyHash);
+			Environment.ExpressionDependencies = FXxHash128::HashBuffer(Sources.GetBytes());
+		}
 		auto& StaticBools = Environment.StaticBools;
 		StaticBools = Summary->StaticBools;
 		std::vector<const DMaterialInstance*> Instances;
@@ -586,7 +607,6 @@ namespace Durin
 				}
 				Found->Value = Override.Value;
 			}
-		if (Selection && !*Selection) *Selection = ResolveMaterialShaders(Material.GetStaticProperties(), Environment, Owner->GetDomain());
 		return {};
 #else
 		return std::unexpected("Material has no typed expression owner.");
@@ -643,7 +663,6 @@ namespace Durin
 			FMaterialCompilerEnvironment Environment;
 			FMaterialShaderSelection Selection;
 			if (!BuildMaterialCompilerEnvironment(Environment, Material, {Map.GetCompilationOutput().FeatureLevel, Map.GetCompilationOutput().Quality}, Selection)
-				|| !ResolveMaterialExpressionDependencies(Material, Environment, &Selection)
 				|| BuildAuthoredShaderMapId(Environment, Material.GetStaticProperties(), *Selection) != Map.ShaderMapId)
 				return {};
 			auto Snapshot = SnapshotMaterialCompilerInput(Material, std::move(Environment), Selection);

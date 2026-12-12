@@ -27,7 +27,11 @@ Place one `AWaterZoneActor` to render the registered bodies in the World. Its XY
 
 Each section has fine and coarse interiors for per-view static mesh LOD. All four edges retain the fine lattice and share the same clipping lines, including where two LODs meet at a corner. Coverage and triangle budgets limit mesh construction. The zone diagnostic reports rejected input and CPU water queries remain available. A zone rebuild publishes the complete set of tiles for the new coverage.
 
-The zone uses `WaterZoneSurface` by default. Its `WaterZoneGerstner` function evaluates wave lanes for the [Single Layer Water shading pass](../Rendering/Pipeline/GBuffer.md#single-layer-water). The zone supplies zone-relative XY and the resolved steepness through UV channels and copies the shared per-body wave lanes to its tile primitives and instances. The zone calculates phase at its origin in double precision before narrowing. Query and material evaluate four inverse steps of the horizontal Gerstner map. The material uses the renderer's material seconds for both depth and color and applies the resulting height as vertical displacement. The mesh footprint therefore preserves ownership at shorelines and river mouths.
+The zone uses `WaterZoneSurface` by default. Its `WaterZoneGerstner` function evaluates the plugin shader body `GerstnerWaves.slang` for the [Single Layer Water shading pass](../Rendering/Pipeline/GBuffer.md#single-layer-water). The zone supplies zone-relative XY and the resolved steepness through UV channels. Each tile supplies a one-based water body index in Primitive Custom Data channel 0. Index zero is reserved for surfaces without a body.
+
+The world Water subsystem publishes an immutable `WaterData` buffer before registering the new tiles. Its first float4 stores the body count in X. Each body entry stores an absolute float4 offset and wave count in XY. Equal zone-relative spectra share the same range. Each nonzero wave stores angle, amplitude, wavenumber and phase. The renderer binds the buffer only for stages that read it. Previews without a zone use an empty table. Missing bodies and empty spectra yield zero displacement and an up normal.
+
+The zone calculates phase at its origin in double precision before narrowing. Query and material evaluate four inverse steps of the horizontal Gerstner map. The material uses the renderer's material seconds for both depth and color and applies the resulting height as vertical displacement. The mesh footprint therefore preserves ownership at shorelines and river mouths.
 
 The zone serializes its material reference for Cook discovery. For a level saved with an empty material override, save the default or add `/Plugins/Water/Materials/WaterZoneSurface` as an explicit Cook root to support the runtime fallback.
 
@@ -38,7 +42,7 @@ A positive `MouthBlendWidth` enables a visual river mouth transition measured in
 The [native shader call](../Rendering/Materials/MaterialExpressionBuilding.md#expression-emission)
 in `WaterZoneGerstner` takes zone XY, steepness, time and sixteen Float4 wave
 records. Each record packs angle, amplitude, wavenumber and phase. The Water
-plugin embeds `GerstnerWaves.slang.inl` and returns the unnormalized surface
+plugin loads `/Plugins/Water/GerstnerWaves.slang` and returns the unnormalized surface
 normal in XYZ and height in W. River-mouth blending uses the normal's slope
 before the final tangent-space normalization.
 

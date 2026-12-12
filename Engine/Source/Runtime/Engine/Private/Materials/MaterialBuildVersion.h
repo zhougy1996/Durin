@@ -6,7 +6,7 @@ namespace Durin::MaterialBuildPrivate
 {
 	// Bump for changes to normalization/folding or generated Slang, respectively.
 	inline constexpr uint32 NormalizationAlgorithmRevision = 24;
-	inline constexpr uint32 GeneratorAlgorithmRevision = 38;
+	inline constexpr uint32 GeneratorAlgorithmRevision = 40;
 	// Request/result adaptation is independent of algorithms and cooked payloads.
 	inline constexpr uint32 CompileAdapterVersion = 28;
 }

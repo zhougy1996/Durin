@@ -354,7 +354,7 @@ namespace Durin
 
 	static auto BuildCompilerEnvironment(FMaterialCompilerEnvironment& OutEnvironment, std::optional<FShaderTargetIdentity> Target,
 		const FMaterialStaticProperties* Properties, EMaterialDomain Domain, const FMaterialCompilationConfiguration* Configuration,
-		bool IncludeEditor, FMaterialShaderSelection* Selection = nullptr) -> std::expected<void, std::string>
+		bool IncludeEditor, FMaterialShaderSelection* Selection = nullptr, const DMaterialInterface* Material = nullptr) -> std::expected<void, std::string>
 	{
 		FShaderCompileOptions Options;
 		const auto SelectedTarget = Target.value_or(Options.Target);
@@ -420,6 +420,9 @@ namespace Durin
 			if (auto R = ShaderBuild->BuildSourceTreeFingerprint(Root, Options, Extra); !R) return std::unexpected(R.error());
 			Environment.Dependencies.push_back({Extra.VirtualPath, Extra.ContentHash});
 		}
+		// File-backed functions contribute to both the authored key and the Cook recipe.
+		if (Material)
+			if (auto Result = ResolveMaterialExpressionDependencies(*Material, Environment); !Result) return Result;
 		std::ranges::sort(Environment.Dependencies, {}, &FMaterialCompilerDependency::VirtualPath);
 		if (ResolvedShaders)
 		{
@@ -445,9 +448,8 @@ namespace Durin
 		if (auto Result = ResolveMaterialProperties(Material, Resolved); !Result) return Result;
 		const auto* Root = Cast<DMaterial>(ResolveObjectKey(Resolved.Root));
 		if (!Root) return std::unexpected("Material compiler root is unavailable.");
-		auto Result = BuildCompilerEnvironment(OutEnvironment, CookTarget, &Resolved.Properties, Root->GetDomain(), &Configuration, !CookTarget, &Selection);
-		if (Result) OutEnvironment.BaseMaterialId = Root->GetStateId();
-		return Result;
+		return BuildCompilerEnvironment(OutEnvironment, CookTarget, &Resolved.Properties, Root->GetDomain(),
+			&Configuration, !CookTarget, &Selection, &Material);
 	}
 
 	auto ValidateMaterialCompileRequest(const MIR::FCompilerInput& Input) -> std::string

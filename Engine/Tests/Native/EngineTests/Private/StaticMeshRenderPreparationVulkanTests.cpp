@@ -5068,6 +5068,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, MaterialPSOPrecacheSharesNativeWor
 		Properties.bTwoSided = true; ASSERT_TRUE(Material->SetStaticProperties(Properties));
 		EXPECT_EQ(Root[0].GetProgress().State, EMaterialPSOPrecacheState::Stale);
 		EXPECT_EQ(Dynamic[0].GetProgress().State, EMaterialPSOPrecacheState::Stale);
+		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+		ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
 		ASSERT_TRUE(Material->PrecachePSOs(Renderer, FSceneInterface::GetDefaultFeatureLevel(), Factories, Options, EPSOPrecachePriority::Medium, SurvivingRequests));
 		EXPECT_NE(SurvivingRequests[0].GetValue(), Root[0].GetValue());
 		PumpUntilFinished(SurvivingRequests);
@@ -5243,6 +5245,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 		EXPECT_EQ(Count(), 0u); // Material invalidation retires the old proxy before another draw.
 		DPrimitiveComponent::ProcessPSOPrecacheRequests(World.Get());
 		EXPECT_EQ(OldRequests[0].GetProgress().State, EMaterialPSOPrecacheState::Stale);
+		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
+		ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
 		Pump(1);
 		TStrongObjectPtr<DMaterial> AddedMaterial(NewObject<DMaterial>());
 		ASSERT_TRUE(Component->SetMaterial(0, AddedMaterial.Get()));
@@ -6248,6 +6252,9 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 					ASSERT_TRUE(DepthTarget);
 					FRHIRenderPassInfo Pass; Pass.RenderTargetLayout = Pipeline->GetInitializer().Description.RenderTargets;
 					Pass.DepthStencilRenderTarget = DepthTarget; Pass.DepthStencilClearValue = FClearValueBinding(1.0f, 0u);
+					Commands.TransitionTextures(std::array{FRHITextureTransition{
+						DepthTarget, {ERHITextureAspect::Depth, 0, 1, 0, 1},
+						ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite}});
 					Commands.BeginRenderPass(Pass, "MeshCommandSubmission");
 					Commands.SetViewport(0, 0, 0, 8, 8, 1);
 					FMeshDrawCommandStateCache SubmitCache;

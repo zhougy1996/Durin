@@ -65,6 +65,7 @@ namespace Durin
 		RENDERER_API ~FPrimitiveSceneInfo();
 		RENDERER_API auto BeginDeferredUpdateStaticMeshes() -> void;
 		auto RequestStaticMeshUpdate() -> void;
+		auto GetScene() const -> FScene* { return Scene; }
 		auto GetId() const -> FPrimitiveComponentId { return Id; }
 		auto GetPersistentIndex() const -> FPersistentPrimitiveIndex { return GPUSceneHandle.PersistentPrimitiveIndex; }
 		RENDERER_API auto RequestGPUSceneUpdate(EGPUSceneDirtyState Dirty) -> void;

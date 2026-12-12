@@ -20,7 +20,7 @@ namespace Durin
 	inline constexpr uint32 MaterialProgramMaxNodeCount = 256;
 	inline constexpr uint32 MaterialProgramMaxLinkCount = 1024;
 	inline constexpr uint32 MaterialProgramMaxReferencedParameterCount = 128;
-	inline constexpr uint32 MaterialProgramMaxNodeInputCount = 24;
+	inline constexpr uint32 MaterialProgramMaxNodeInputCount = 16;
 	inline constexpr uint32 MaterialProgramMaxDepth = 64;
 	inline constexpr uint32 MaterialProgramMaxDisplayNameBytes = 128;
 	inline constexpr uint32 MaterialProgramMaxStringBytes = 16 * 1024;

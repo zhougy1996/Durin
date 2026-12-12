@@ -1,18 +1,20 @@
-R"slang(
     float2 zoneXY = arg0;
     float steepness = arg1;
     float time = arg2;
-    float4 waves[16] = {
-        arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10,
-        arg11, arg12, arg13, arg14, arg15, arg16, arg17, arg18
-    };
+    uint waterBodyIndex = uint(max(arg3, 0.0));
+    if (waterBodyIndex == 0 || waterBodyIndex > uint(WaterData[0].x)) return float4(0, 0, 1, 0);
+    uint2 body = uint2(WaterData[waterBodyIndex].xy);
+    uint count = min(body.y, 16u);
+    if (count == 0) return float4(0, 0, 1, 0);
+    float4 waves[16];
 
     // Cache the time-dependent phase once, outside the inverse solve.
     float2 direction[16];
     float3 phase[16];
-    for (int i = 0; i < 16; ++i)
+    for (uint i = 0; i < count; ++i)
     {
-        float4 w = waves[i];
+        float4 w = WaterData[body.x + i];
+        waves[i] = w;
         direction[i] = float2(cos(w.x), sin(w.x));
         float2 k = w.z * direction[i];
         float travel = fmod(sqrt(9.81 * w.z) * time, 6.28318530718);
@@ -25,7 +27,7 @@ R"slang(
     for (int iteration = 0; iteration < 4; ++iteration)
     {
         float2 nextOffset = float2(0, 0);
-        for (int i = 0; i < 16; ++i)
+        for (uint i = 0; i < count; ++i)
         {
             float angle = dot(phase[i], float3(correction, 1));
             nextOffset -= steepness * waves[i].y * direction[i] * cos(angle);
@@ -36,7 +38,7 @@ R"slang(
     float height = 0;
     float3 tangentX = float3(1, 0, 0);
     float3 tangentY = float3(0, 1, 0);
-    for (int i = 0; i < 16; ++i)
+    for (uint i = 0; i < count; ++i)
     {
         float angle = dot(phase[i], float3(correction, 1));
         float amplitude = waves[i].y;
@@ -49,4 +51,3 @@ R"slang(
     }
     // Preserve the unnormalized normal for the river-mouth slope calculation.
     return float4(cross(tangentX, tangentY), height);
-)slang"

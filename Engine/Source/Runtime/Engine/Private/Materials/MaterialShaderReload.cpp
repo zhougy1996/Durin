@@ -1,5 +1,8 @@
 #include "MaterialShaderReload.h"
 #include "MaterialCompileTypes.h"
+#include "Plugins/PluginResources.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Asset/Load.h"
 #include "MaterialTranslatedProgram.h"
 #include "Materials/MaterialShaderMap.h"
@@ -7,6 +10,39 @@
 
 namespace Durin::MaterialReload
 {
+	auto LoadFunctionBody(std::string_view Path) -> std::expected<std::string_view, std::string>
+	{
+		check(IsInGameThread());
+		constexpr std::string_view Prefix = "/Plugins/";
+		if (!Path.starts_with(Prefix) || !Path.ends_with(".slang") || Path.contains("..")
+			|| Path.contains("//") || Path.find_first_of("\\:") != std::string_view::npos)
+			return std::unexpected("Invalid material shader function path.");
+		const auto Split = Path.find('/', Prefix.size());
+		if (Split == std::string_view::npos) return std::unexpected("Missing plugin shader root.");
+		const auto Root = Path.substr(0, Split + 1);
+		const auto& Roots = GetActivePluginResources().ShaderRoots;
+		const auto Found = std::ranges::find(Roots, Root, &FPluginShaderRoot::VirtualRoot);
+		std::filesystem::path Directory;
+		if (Found != Roots.end()) Directory = Found->SourceDirectory;
+		else if (Roots.empty() && !GetAssetRuntimeConfiguration().RequiresCookedPayload())
+		{
+			// Direct native tests load engine plugins without project admission.
+			Directory = std::filesystem::path(FPaths::RootDir()) / "Engine/Plugins"
+				/ Path.substr(Prefix.size(), Split - Prefix.size()) / "Shaders";
+		}
+		else return std::unexpected(std::format("Unregistered material shader root {}", Root));
+		const auto File = Directory / Path.substr(Split + 1);
+		static std::map<std::filesystem::path, std::string> Bodies;
+		static uint64 Generation = 0;
+		const auto Current = GetShaderReloadGeneration();
+		if (Generation != Current) { Bodies.clear(); Generation = Current; }
+		if (auto It = Bodies.find(File); It != Bodies.end()) return It->second;
+		auto Body = FFileHelper::LoadFileToString(File);
+		if (!Body || Body->empty() || Body->size() > MaterialProgramMaxStringBytes)
+			return std::unexpected(std::format("Cannot read material shader function {}", Path));
+		return Bodies.emplace(File, std::move(*Body)).first->second;
+	}
+
 	namespace
 	{
 		// Accepted programs and in-flight requests can reference different versions of the same tree.
@@ -56,6 +92,17 @@ namespace Durin::MaterialReload
 
 		auto ResolveRoot(FIndex& State, const FRootKey& Key, FRoot& Root, IShaderBuildModule* Module) -> std::optional<FXxHash128>
 		{
+			if (Key.Path.starts_with("/Plugins/") && Key.Path.ends_with(".slang"))
+			{
+				SetRootFiles(State, Key, Root, {Key.Path.substr(0, Key.Path.size() - 6), Key.Path});
+				if (const auto Body = LoadFunctionBody(Key.Path))
+				{
+					State.Unresolved.erase(Key);
+					return FXxHash128::HashBuffer(*Body);
+				}
+				State.Unresolved.insert(Key);
+				return {};
+			}
 			if (Module)
 			{
 				if (auto Tree = Module->BuildSourceTree(Key.Path, Options(Key)); Tree)
@@ -169,6 +216,10 @@ namespace Durin::MaterialReload
 		std::set<FRootKey> Candidates = State.Unresolved;
 		if (Changes.bComplete && Changes.bContentOnly)
 		{
+			// Direct module loads have no plugin mount in the shader directory watcher.
+			if (GetActivePluginResources().ShaderRoots.empty())
+				for (const auto& [Key, Root] : State.Roots)
+					if (Key.Path.starts_with("/Plugins/") && Key.Path.ends_with(".slang")) Candidates.insert(Key);
 			for (const auto& Path : Changes.Paths)
 			{
 				if (auto It = State.ByFile.find(Path); It != State.ByFile.end())

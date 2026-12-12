@@ -688,6 +688,8 @@ durin_add_native_test(MaterialShaderReloadTests
 	DOMAINS material material-compilation
 	MODULES engine renderer shader-build
 	SOURCES Private/Materials/MaterialShaderReloadTests.cpp
+	RUNTIME_ONLY_TARGETS TextureCompressor
+	RUNTIME_ONLY_RATIONALE "Water material loading builds the detail normal texture in the isolated reload fixture."
 	INCLUDE_DIRECTORIES
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private

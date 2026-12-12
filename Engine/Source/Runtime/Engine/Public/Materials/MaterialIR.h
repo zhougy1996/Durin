@@ -72,7 +72,7 @@ namespace Durin::MIR
 	};
 
 	// Native, pure numeric Slang functions only. The body uses arg0, arg1, ... and
-	// has no imports or implicit bindings. Project packed results with swizzles.
+	// can read declared pass resources. Project packed results with swizzles.
 	struct FShaderFunction
 	{
 		FMaterialValueSemantics Result;

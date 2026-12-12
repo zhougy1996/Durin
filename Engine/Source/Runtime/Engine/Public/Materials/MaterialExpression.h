@@ -165,6 +165,9 @@ namespace Durin
 		DPROPERTY()
 		FGuid Id;
 
+		// Native plugin function body, resolved on the game thread during capture.
+		virtual auto GetShaderFunctionSource() const -> std::string_view { return {}; }
+
 		// Emits this node once per graph invocation and registers all of its outputs.
 		ENGINE_API virtual auto Build(MIR::FEmitter& Emitter) const -> void = 0;
 

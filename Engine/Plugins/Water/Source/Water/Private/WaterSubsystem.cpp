@@ -2,11 +2,57 @@
 #include "WaterZone.h"
 
 #include "CoreGlobals.h"
+#include "DynamicRHI.h"
+#include "Engine/World.h"
+#include "Rendering/SceneInterface.h"
+#include "Rendering/WaterSceneData.h"
+#include "RenderingThread.h"
+#include "RHICommandList.h"
 #include "Misc/Time.h"
 #include "Threading/RunnableThread.h"
 
 namespace Durin
 {
+	namespace
+	{
+		class FWaterRenderResources final : public FWaterSceneData
+		{
+		public:
+			explicit FWaterRenderResources(std::vector<FVector4f> InData) : Data(std::move(InData)) {}
+
+			auto InitRHI(FRHICommandListBase& Commands) -> void override
+			{
+				const auto Bytes = static_cast<uint32>(Data.size() * sizeof(FVector4f));
+				auto Desc = FRHIBufferCreateDesc::Create("Water.Data", Bytes, sizeof(FVector4f),
+					EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::Static);
+				Desc.InitialData = {Data.data(), Bytes};
+				Buffer = GDynamicRHI->RHICreateBuffer(static_cast<FRHICommandListImmediate&>(Commands), Desc);
+			}
+			auto ReleaseRHI() -> void override { Buffer = {}; }
+
+		private:
+			const std::vector<FVector4f> Data;
+		};
+	}
+
+	auto DWaterSubsystem::PublishWaterData(std::vector<FVector4f> Data) -> void
+	{
+		WaterData = CreateRenderResource<FWaterRenderResources>(std::move(Data));
+		EnqueueRenderCommand("PublishWaterData", [Scene = GetWorld()->GetRenderScene(), Resource = WaterData](FRHICommandListImmediate& Commands) {
+			Resource->InitResource(Commands);
+			Scene->SetWaterData_RenderThread(Resource);
+		});
+	}
+
+	auto DWaterSubsystem::ReleaseWaterData() -> void
+	{
+		// Keep the previous generation alive until preceding draws and proxy removals have run.
+		if (WaterData)
+			EnqueueRenderCommand("ReleaseWaterData", [Resource = std::move(WaterData)](FRHICommandListImmediate&) mutable {
+				Resource.reset();
+			});
+	}
+
 	DWaterSubsystem::DWaterSubsystem(const FObjectInitializer& Initializer) : Super(Initializer) {}
 
 	auto DWaterSubsystem::GetWaterTimeSeconds() const -> double { return FTime::Seconds() - GStartTime; }
@@ -56,7 +102,9 @@ namespace Durin
 
 	auto DWaterSubsystem::UnregisterZone(DWaterZoneComponent& Removed) -> void
 	{
-		if (Zone.Get() == &Removed) Zone = nullptr;
+		if (Zone.Get() != &Removed) return;
+		ReleaseWaterData();
+		Zone = nullptr;
 	}
 
 	auto DWaterSubsystem::InvalidateZones() -> void
@@ -66,6 +114,7 @@ namespace Durin
 
 	auto DWaterSubsystem::OnRenderSceneChanged(FSceneInterface*, FSceneInterface*) noexcept -> void
 	{
+		ReleaseWaterData();
 		InvalidateZones();
 	}
 
@@ -77,6 +126,7 @@ namespace Durin
 
 	auto DWaterSubsystem::Deinitialize() noexcept -> void
 	{
+		ReleaseWaterData();
 		Bodies.clear();
 		Zone = nullptr;
 		Super::Deinitialize();

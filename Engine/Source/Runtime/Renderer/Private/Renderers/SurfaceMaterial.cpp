@@ -295,13 +295,17 @@ namespace Durin::RendererPrivate
         const FRHIUniformBufferRange& Lighting, const FRHIUniformBufferRange& HitProxy,
         const FRHIUniformBufferRange& View, const FRHIUniformBufferRange& Primitive,
         std::span<const FRHIUniformBufferRange> Collections,
-        FMeshDrawShaderBindings& OutBindings, FRHIStorageBufferRange LocalLights, const FMeshGPUSceneBindingSource& GPUScene, const FRHIUniformBufferRange& Sky) -> bool
+        FMeshDrawShaderBindings& OutBindings, FRHIStorageBufferRange LocalLights, const FMeshGPUSceneBindingSource& GPUScene, const FRHIUniformBufferRange& Sky, const FBufferRHIRef& WaterData) -> bool
     {
         OutBindings = {};
         if (!Shader || !Layout.IsValid() || !Material.bCompiledLayout
             || Material.CompiledTextures.size() != Material.CompiledSamplers.size()) return false;
         FSurfaceParameterProviders::FParameters Values;
         Values.MaterialSky = Sky;
+        if (WaterData) {
+            OutBindings.WaterData = WaterData;
+            Values.WaterData = {WaterData.GetReference(), 0, WaterData->GetSize()};
+        }
         Values.Material = MaterialBuffer; Values.MaterialView = View; Values.MaterialPrimitive = Primitive;
         Values.Lighting = Lighting; Values.HitProxy = HitProxy; Values.LocalLights = LocalLights;
         const auto* GraphScene = std::get_if<FRDGMeshGPUSceneBinding>(&GPUScene);

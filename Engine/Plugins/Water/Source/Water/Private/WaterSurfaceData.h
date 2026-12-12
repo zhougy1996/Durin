@@ -2,10 +2,11 @@
 
 #include "CoreMinimal.h"
 #include "Math/Vector.h"
-#include "WaterWaveTypes.h"
 
 namespace Durin::WaterSurfaceData
 {
+	inline constexpr uint32 WaterBodyIndex = 0; // Primitive Custom Data, zero means no water.
+
 	// Shared by Water Zone mesh generation and material expressions.
 	enum : uint32
 	{
@@ -33,20 +34,5 @@ namespace Durin::WaterSurfaceData
 		Color[GradientChannels[1]] = Gradient.y * GradientScale + GradientZero;
 		Color[OutsideMouth] = 0.f;
 		return Color;
-	}
-
-	// The two custom data streams each hold half the spectrum, starting at lane zero.
-	static_assert(MaxWaterWaves == 2 * PrimitiveWaterWaves);
-	static_assert(WaterWaveDataStride == 4);
-	struct FWaveSlots
-	{
-		bool bPrimitive;
-		uint32 Angle, Amplitude, Wavenumber, Phase;
-	};
-
-	constexpr auto WaveSlots(uint32 Index) -> FWaveSlots
-	{
-		const auto Base = (Index % PrimitiveWaterWaves) * WaterWaveDataStride;
-		return {Index < PrimitiveWaterWaves, Base, Base + 1, Base + 2, Base + 3};
 	}
 }
