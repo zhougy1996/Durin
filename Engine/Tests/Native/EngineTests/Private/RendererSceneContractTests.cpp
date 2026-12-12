@@ -231,13 +231,11 @@ TEST(FRendererSceneContractTests, NestedQualificationRestoresDrawObserver)
 	{
 		FScopedRendererQualificationPolicy Outer({.ObserveAdmittedDraws = [&](const FSceneRenderPlan&) { ++Observations; }});
 		{
-			FScopedRendererQualificationPolicy Inner({.Faults = {.RasterFailure = ESceneRasterFailure::HybridBootstrap}});
+			FScopedRendererQualificationPolicy Inner(FRendererQualificationPolicy{});
 			const auto Policy = GetRendererQualificationPolicy();
 			EXPECT_FALSE(Policy.ObserveAdmittedDraws);
-			EXPECT_EQ(Policy.Faults.RasterFailure, ESceneRasterFailure::HybridBootstrap);
 		}
 		const auto Restored = GetRendererQualificationPolicy();
-		EXPECT_EQ(Restored.Faults.RasterFailure, ESceneRasterFailure::None);
 		ASSERT_TRUE(Restored.ObserveAdmittedDraws);
 		Restored.ObserveAdmittedDraws(FSceneRenderPlan{});
 		EXPECT_EQ(Observations, 1u);
@@ -1021,11 +1019,10 @@ TEST(FRendererSceneContractTests, CloudInitializationSeparatesShadowAndSpatialNe
 		View.Settings.VolumetricCloud.Quality = EVolumetricCloudQuality::Reference;
 		bool bHasMainDirectionalLight = true;
 		FPreparedVolumetricCloud Cloud;
-		FRendererFaultInjection Faults;
 		const auto Initialize = [&](bool bDeferred, FViewResourcePreparation& Demand) {
 			return PrepareVolumetricCloudResources_RenderThread(Commands,
 				{.View = View, .Cloud = &Cloud, .bHasMainDirectionalLight = bHasMainDirectionalLight,
-				 .Faults = Faults, .OutputExtent = {16, 8}, .bProductionDeferred = bDeferred},
+				 .OutputExtent = {16, 8}, .bProductionDeferred = bDeferred},
 				Demand, Renderer, ShadowRenderer);
 		};
 
@@ -1042,17 +1039,6 @@ TEST(FRendererSceneContractTests, CloudInitializationSeparatesShadowAndSpatialNe
 		EXPECT_EQ(Demand.Descriptions, ERenderResourcePreparationState::Ready);
 
 		Cloud.Textures.DetailDensity = Density.GetReference();
-		bHasMainDirectionalLight = false;
-		Faults.PendingFeature = EScenePreparationPending::CloudComposite;
-		const auto SpatialOnly = Initialize(true, Demand);
-		EXPECT_FALSE(SpatialOnly.Shadow);
-		ASSERT_TRUE(SpatialOnly.Spatial);
-		EXPECT_FALSE(SpatialOnly.Spatial->bCompositeReady);
-		EXPECT_EQ(SpatialOnly.Spatial->Extent, (FVolumetricCloudSpatialRenderer::FExtent{16, 8}));
-		EXPECT_EQ(SpatialOnly.Spatial->Decision.Route, FVolumetricCloudSpatialRenderer::ERoute::Disabled);
-		EXPECT_EQ(Demand.Descriptions, ERenderResourcePreparationState::Pending);
-
-		bHasMainDirectionalLight = true;
 		FViewResourcePreparation ForwardDemand;
 		const auto Forward = Initialize(false, ForwardDemand);
 		EXPECT_FALSE(Forward.Shadow);

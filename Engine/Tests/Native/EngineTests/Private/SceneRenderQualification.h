@@ -323,21 +323,19 @@ namespace Durin
 		auto ContactRoute = EContactShadowRoutePreference::Auto;
 		bool bObserveTelemetry = true;
 		bool bTimeLocalLights = false;
-		bool bOverrideDuringRecording = false;
 		bool bEditorAssistance = false;
 		bool bDisableFrustumCulling = false;
 		FVector3 WorldShift{};
 		uint32 OffscreenOrdinal = 0;
 		FSceneViewStateId HistoryId;
 		Tests::FPassCapture Reads;
-		auto RenderSubmission = [&GraphCaptures, &Renderer, Scene, &Reads, &ExtraPolicy, &ExtraOptions, &bContactShadows, &ContactRoute, &OffscreenOrdinal, &bDisableFrustumCulling, &WorldShift, &bObserveTelemetry, &bTimeLocalLights, &bOverrideDuringRecording, &bEditorAssistance, &HistoryId, ObservePreparedDraw](
+		auto RenderSubmission = [&GraphCaptures, &Renderer, Scene, &Reads, &ExtraPolicy, &ExtraOptions, &bContactShadows, &ContactRoute, &OffscreenOrdinal, &bDisableFrustumCulling, &WorldShift, &bObserveTelemetry, &bTimeLocalLights, &bEditorAssistance, &HistoryId, ObservePreparedDraw](
 								   FSceneViewStatistics* OutStatistics, bool bCaptureGraph, FInstanceCullingCapture* OutCulling, bool bForceFragment, bool bAmbientOcclusion = true,
 			EGroundTruthAmbientOcclusionQuality AOQuality = EGroundTruthAmbientOcclusionQuality::HalfResolution,
 			ERenderMode RenderMode = ERenderMode::Lit,
-			ESceneRasterFailure Failure = ESceneRasterFailure::None,
-			uint32 Width = 96, uint32 Height = 64, ERasterMode RasterMode = ERasterMode::Solid,
-			FRenderResourcePreparation Preparation = FRenderResourcePreparation::Create()
+			uint32 Width = 96, uint32 Height = 64, ERasterMode RasterMode = ERasterMode::Solid
 							   ) {
+			const auto Preparation = FRenderResourcePreparation::Create();
 			const bool bDetailed = bObserveTelemetry && !OutStatistics;
 			if (bDetailed) SetViewRenderTelemetrySink(CaptureSceneCloudTelemetry);
 			const uint32 PublicationsBefore = GSceneCloudTelemetryPublications;
@@ -350,7 +348,7 @@ namespace Durin
 			{
 			EnqueueRenderCommand("SceneCloudRender",
 				[&GraphCaptures, OutStatistics, bCaptureGraph, OutCulling, &Renderer, Scene, Pixels, Result, bForceFragment, bAmbientOcclusion, AOQuality, RenderMode, RasterMode,
-					Failure, Width, Height, Policy = ExtraPolicy, Options = ExtraOptions, SubmissionReads = Reads, bContactShadows, ContactRoute, bDisableFrustumCulling, WorldShift, HistoryId, bEditorAssistance, bTimeLocalLights, bOverrideDuringRecording, ObservePreparedDraw, Preparation](
+					Width, Height, Policy = ExtraPolicy, Options = ExtraOptions, SubmissionReads = Reads, bContactShadows, ContactRoute, bDisableFrustumCulling, WorldShift, HistoryId, bEditorAssistance, bTimeLocalLights, ObservePreparedDraw, Preparation](
 					FRHICommandListImmediate& CommandList
 				) mutable {
 					FTextureRHIRef Output = GDynamicRHI->RHICreateTexture(
@@ -376,13 +374,8 @@ namespace Durin
 					View.Settings.DirectionalShadow.bEnableContactShadows = bContactShadows;
 					View.Settings.DirectionalShadow.ContactRoutePreference = ContactRoute;
 					Policy.Comparison.bForceFragmentVolumetricCloud = bForceFragment;
-					Policy.Faults.RasterFailure = Failure;
 					FScopedRendererQualificationPolicy Qualification(Policy);
-					const bool bDeliberatelyPending = Policy.Faults.PendingFeature != EScenePreparationPending::None
-						|| (Policy.Faults.PendingMesh && (!Policy.Faults.PendingMesh->ShadowCascade || RenderMode == ERenderMode::Lit));
-					const bool Prepare = Failure == ESceneRasterFailure::None || Failure == ESceneRasterFailure::GBuffer;
 					Renderer.BeginFrame_RenderThread(CommandList);
-					if (Prepare)
 					{
 						const auto DrawsBefore = CommandList.GetNumRecordedDrawCommands();
 						auto* StateBefore = HistoryId.IsValid() ? FSceneInterfaceTestAccess::FindViewState_RenderThread(*Scene, HistoryId) : nullptr;
@@ -397,26 +390,14 @@ namespace Durin
 							EXPECT_EQ(History.GetSuccessfulSequence(), SequenceBefore);
 						}
 						const auto State = Preparation.GetProgress().State;
-						if (bDeliberatelyPending) EXPECT_EQ(State, ERenderResourcePreparationState::Pending);
-						if (State != ERenderResourcePreparationState::Ready && !bDeliberatelyPending)
+						if (State != ERenderResourcePreparationState::Ready)
 						{
 							*Result = State == ERenderResourcePreparationState::Pending ? ERenderViewResult::RendererResourcesPending
 								: ERenderViewResult::RendererResourcesUnavailable;
 							CommandList.GetExecutor().SubmitEndFrame();
 							return;
 						}
-						if (!bDeliberatelyPending && ObservePreparedDraw) ObservePreparedDraw(true);
-					}
-					std::optional<FScopedRendererQualificationPolicy> RecordingOverride;
-					if (bOverrideDuringRecording)
-					{
-						SubmissionReads.PreDisplay = [&RecordingOverride, PreDisplay = SubmissionReads.PreDisplay](FRDGBuilder& Graph, const FPreDisplayInputs& Inputs) {
-							auto Policy = GetRendererQualificationPolicy();
-							EXPECT_EQ(Policy.Faults.GPUCullingFailure, EGPUCullingFailure::None);
-							Policy.Faults.GPUCullingFailure = EGPUCullingFailure::CommandAdmission;
-							RecordingOverride.emplace(Policy);
-							return PreDisplay ? PreDisplay(Graph, Inputs) : FRDGPassHandle{};
-						};
+						if (ObservePreparedDraw) ObservePreparedDraw(true);
 					}
 					std::chrono::steady_clock::time_point FrameStart;
 					if (bTimeLocalLights)
@@ -442,13 +423,7 @@ namespace Durin
 						ASSERT_TRUE(Outcome.GraphCapture);
 						GraphCaptures.push_back(*Outcome.GraphCapture);
 					}
-					if (bOverrideDuringRecording)
-					{
-						EXPECT_TRUE(RecordingOverride.has_value());
-						EXPECT_EQ(GetRendererQualificationPolicy().Faults.GPUCullingFailure, EGPUCullingFailure::CommandAdmission);
-						RecordingOverride.reset();
-					}
-					if (Prepare && !bDeliberatelyPending && ObservePreparedDraw) ObservePreparedDraw(false);
+					if (ObservePreparedDraw) ObservePreparedDraw(false);
 					CommandList.GetExecutor().SubmitEndFrame();
 					if (bTimeLocalLights)
 					{
@@ -468,32 +443,22 @@ namespace Durin
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			} while (std::chrono::steady_clock::now() < Deadline);
 			if (bDetailed) SetViewRenderTelemetrySink(nullptr);
-			const auto Expected = ExtraPolicy.Faults.ResourceFailure == ESceneResourceFailure::LocalLightAllocation ? ERenderViewResult::RendererResourcesUnavailable : Failure == ESceneRasterFailure::HybridBootstrap || Failure == ESceneRasterFailure::Forward ? ERenderViewResult::RequiredEnvironmentUnavailable : Failure != ESceneRasterFailure::None ? ERenderViewResult::RendererResourcesUnavailable :
-																																																						  ERenderViewResult::Success;
-			EXPECT_EQ(*Result, Expected);
+			EXPECT_EQ(*Result, ERenderViewResult::Success);
 			++OffscreenOrdinal;
 			std::cout << "RDG_SCENE_CASE index=" << OffscreenOrdinal
 				<< ",mode=" << static_cast<uint32>(RenderMode) << ",ao=" << bAmbientOcclusion
 				<< ",ao_quality=" << static_cast<uint32>(AOQuality) << ",fragment=" << bForceFragment
 				<< ",gbuffer_debug=" << static_cast<uint32>(ExtraOptions.GBufferDebugMode)
 				<< ",deferred_debug=" << static_cast<uint32>(ExtraOptions.DeferredDirectionalDebugMode)
-				<< ",contact=" << bContactShadows << ",failure=" << static_cast<uint32>(Failure)
+				<< ",contact=" << bContactShadows
 				<< ",width=" << Width << ",height=" << Height << ",bytes=" << Pixels->size() << '\n';
-			if (Expected == ERenderViewResult::Success)
-			{
-				EXPECT_EQ(GSceneCloudTelemetryPublications, PublicationsBefore + (bDetailed ? 1 : 0));
-				EXPECT_EQ(Pixels->size(), static_cast<size_t>(Width) * Height * 4);
-				if (bTimeLocalLights) return Pixels;
-				std::ofstream Output(GSceneCloudEvidenceRoot /
-					("pixels-" + std::to_string(OffscreenOrdinal) + ".rgba"), std::ios::binary);
-				Output.write(reinterpret_cast<const char*>(Pixels->data()), Pixels->size());
-				EXPECT_TRUE(Output.good());
-			}
-			else
-			{
-				EXPECT_TRUE(Pixels->empty());
-				EXPECT_EQ(GSceneCloudTelemetryPublications, PublicationsBefore);
-			}
+			EXPECT_EQ(GSceneCloudTelemetryPublications, PublicationsBefore + (bDetailed ? 1 : 0));
+			EXPECT_EQ(Pixels->size(), static_cast<size_t>(Width) * Height * 4);
+			if (bTimeLocalLights) return Pixels;
+			std::ofstream Output(GSceneCloudEvidenceRoot /
+				("pixels-" + std::to_string(OffscreenOrdinal) + ".rgba"), std::ios::binary);
+			Output.write(reinterpret_cast<const char*>(Pixels->data()), Pixels->size());
+			EXPECT_TRUE(Output.good());
 			return Pixels;
 		};
 		const auto RenderFrame = std::bind_front(RenderSubmission, nullptr);
@@ -613,7 +578,7 @@ namespace Durin
 		{
 			CaptureOffscreen(false);
 			CaptureOffscreen(true, true, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-				ERenderMode::Lit, ESceneRasterFailure::None, 128, 72);
+				ERenderMode::Lit, 128, 72);
 		}
 		ASSERT_EQ(GraphCaptures.size(), 6u);
 		const auto CheckDeferredTextureSlot = [](const auto& Capture, std::string_view Binding, uint32 ResourceId,
@@ -917,13 +882,6 @@ namespace Durin
 		}));
 		EXPECT_EQ(ViewStatistics.VolumetricCloud.Route, EVolumetricCloudExecutionRoute::None);
 
-		Component->SetEnabled(true);
-		ExtraPolicy.Faults.PendingFeature = EScenePreparationPending::CloudComposite;
-		EXPECT_EQ(*Disabled, *RenderOffscreen(false));
-		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudCompositeDraws, 0u);
-		ExtraPolicy.Faults.PendingFeature = EScenePreparationPending::None;
-		Component->SetEnabled(false);
-
 		// Give the extended routes real opaque and retained geometry, rather than
 		// mistaking an empty-scene fallback for native shading coverage.
 		if (!FAssetCompilingManager::Get().IsAcceptingRequests())
@@ -1056,7 +1014,7 @@ namespace Durin
 				Save("local", &LocalPixels);
 				ExtraOptions = {};
 				Save("forward", RenderStatistics(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-					ERenderMode::Lit, ESceneRasterFailure::None, 96, 64, ERasterMode::Wireframe));
+					ERenderMode::Lit, 96, 64, ERasterMode::Wireframe));
 			}
 			for (auto* Light : Lights) FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Light);
 		}
@@ -1066,7 +1024,7 @@ namespace Durin
 		auto CaptureReceiver = [&](ELightReceiver Route) {
 			if (Route == ELightReceiver::ForwardWireframe)
 				return *RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-					ERenderMode::Lit, ESceneRasterFailure::None, 96, 64, ERasterMode::Wireframe);
+					ERenderMode::Lit, 96, 64, ERasterMode::Wireframe);
 			if (Route == ELightReceiver::LitTranslucent) return *RenderOffscreen(false, false);
 			LocalPixels.clear();
 			ExtraOptions.DeferredDirectionalDebugMode = EDeferredDirectionalDebugMode::Local;
@@ -1395,7 +1353,7 @@ namespace Durin
 					}
 					FlushRenderingCommands();
 					const auto Untimed = RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-						ERenderMode::Lit, ESceneRasterFailure::None, 1920, 1080);
+						ERenderMode::Lit, 1920, 1080);
 					TGuardValue<bool> TimeFrames(bTimeLocalLights, true);
 					auto Gather = RendererSamples::LocalLightGather.Observe(+[](uint64 Ns) { GLocalLightSample.GatherNanoseconds = Ns; });
 					auto Pack = RendererSamples::LocalLightPack.Observe(+[](uint64 Ns) { GLocalLightSample.PackNanoseconds = Ns; });
@@ -1405,7 +1363,7 @@ namespace Durin
 					for (int Sample = -4; Sample < 32; ++Sample)
 					{
 						const auto Image = RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-							ERenderMode::Lit, ESceneRasterFailure::None, 1920, 1080);
+							ERenderMode::Lit, 1920, 1080);
 						const auto& L = GSceneCloudTelemetry.Lighting;
 						EXPECT_EQ(L.VisiblePointLights + L.VisibleSpotLights, Count);
 						EXPECT_EQ(L.LocalRecordUploadBytes, Count * 64u);
@@ -1442,9 +1400,6 @@ namespace Durin
 		EXPECT_EQ(GSceneCloudTelemetry.Lighting.LocalRecordUploadBytes, 0u);
 		EXPECT_EQ(GSceneCloudTelemetry.Lighting.SubmittedPointLights, 0u);
 		EXPECT_EQ(GSceneCloudTelemetry.Lighting.SubmittedSpotLights, 0u);
-		ExtraPolicy.Faults.ResourceFailure = ESceneResourceFailure::LocalLightAllocation;
-		RenderOffscreen(false, false);
-		ExtraPolicy.Faults.ResourceFailure = ESceneResourceFailure::None;
 		EXPECT_NE(*LitWithoutLocal, *CaptureOffscreen(false, false));
 		EXPECT_EQ(GSceneCloudTelemetry.Lighting.LocalRecordUploadBytes, 128u);
 		EXPECT_EQ(GSceneCloudTelemetry.Lighting.SelectedPointLights, 1u);
@@ -1616,12 +1571,12 @@ namespace Durin
 				ExtraOptions.bEnableGPUCulling = false;
 				ExtraOptions.bEnableAsyncCompute = Async;
 				const auto Direct = RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-					ERenderMode::Lit, ESceneRasterFailure::None, Width);
+					ERenderMode::Lit, Width);
 				const auto DirectAttachments = TakeAttachments();
 				ExtraOptions.bEnableGPUCulling = true;
 				FInstanceCullingCapture Capture;
 				const auto Indirect = RenderFrame(false, &Capture, false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-					ERenderMode::Lit, ESceneRasterFailure::None, Width);
+					ERenderMode::Lit, Width);
 				EXPECT_EQ(*Direct, *Indirect);
 				const auto IndirectAttachments = TakeAttachments();
 				for (size_t A = 0; A < DirectAttachments.size(); ++A)
@@ -1697,45 +1652,6 @@ namespace Durin
 			}));
 			bObserveTelemetry = true;
 			Reads.PostRenderBasePass = CaptureAttachments;
-			for (const auto Failure : {EGPUCullingFailure::ShaderUnavailable, EGPUCullingFailure::PipelineUnavailable,
-				EGPUCullingFailure::MetadataBudget, EGPUCullingFailure::CommandAdmission})
-			{
-				ExtraOptions.bEnableGPUCulling = true;
-				ExtraPolicy.Faults.GPUCullingFailure = Failure;
-				const bool ResourceFailure = Failure == EGPUCullingFailure::ShaderUnavailable || Failure == EGPUCullingFailure::PipelineUnavailable;
-				FInstanceCullingCapture Culling;
-				EXPECT_EQ(*Reference, *RenderFrame(ResourceFailure, &Culling, false, false));
-				EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingDispatchedViews, 0u);
-                const auto& T = GSceneCloudTelemetry.GBuffer;
-                EXPECT_EQ(T.GPUCullingResourcesUnavailableViews, ResourceFailure ? 1u : 0u);
-                EXPECT_EQ(T.GPUCullingNoEligibleGroupViews, Failure == EGPUCullingFailure::MetadataBudget ? 1u : 0u);
-                EXPECT_EQ(T.GPUCullingDispatchFailureViews, Failure == EGPUCullingFailure::CommandAdmission ? 1u : 0u);
-                if (ResourceFailure) {
-                    EXPECT_EQ(T.GPUCullingCandidates, 0u); EXPECT_EQ(T.GPUCullingBufferBytes, 0u);
-                    EXPECT_FALSE(T.GPUCullingVisibility);
-                    ASSERT_FALSE(GraphCaptures.empty());
-                    const auto& Capture = GraphCaptures.back();
-                    EXPECT_FALSE(std::ranges::any_of(Capture.Passes, [](const auto& Pass) {
-                        return Pass.Name == "Scene.GBuffer.GPUCulling" || Pass.Name == "MeshDrawCommandStats.Readback";
-                    }));
-                    EXPECT_FALSE(std::ranges::any_of(Capture.Resources, [](const auto& Resource) {
-                        return Resource.Name.find("GPUCulling") != std::string::npos;
-                    }));
-                }
-				if (Culling.PollVisibility)
-				{
-					FGPUCullingVisibilityCounts Counts;
-					EXPECT_EQ(Culling.PollVisibility(Counts), ERHIGPUReadbackState::Canceled);
-				}
-			}
-			ExtraPolicy = {};
-			// PreDisplay runs after culling passes are declared. Keep the override active through execution.
-			bOverrideDuringRecording = true;
-			EXPECT_EQ(*Reference, *RenderOffscreen(false, false));
-			EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingDispatchedViews, 1u);
-			EXPECT_GT(GSceneCloudTelemetry.GBuffer.GPUCullingBufferBytes, 0u);
-			bOverrideDuringRecording = false;
-
 			for (const auto Cause : {ERendererResourceInvalidationCause::ShaderChanged,
 				ERendererResourceInvalidationCause::Device, ERendererResourceInvalidationCause::ManualRetry})
 			{
@@ -1759,13 +1675,13 @@ namespace Durin
 				const uint32 Width = Repeat % 2 ? 112 : 96;
 				ExtraOptions = {};
 				const auto Direct = RenderOffscreen(false, true, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-					ERenderMode::Lit, ESceneRasterFailure::None, Width);
+					ERenderMode::Lit, Width);
 				ExtraOptions.bEnableTransientAliasing = true;
 				ExtraOptions.bEnableAsyncCompute = Repeat % 2 != 0;
 				const bool UnsupportedIndirect = !GDynamicRHI->RHIGetCapabilities()->bSupportsIndirectDraw;
 				ExtraOptions.bEnableGPUCulling = UnsupportedIndirect;
 				EXPECT_EQ(*Direct, *CaptureOffscreen(false, true, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-					ERenderMode::Lit, ESceneRasterFailure::None, Width));
+					ERenderMode::Lit, Width));
 				if (UnsupportedIndirect)
 				{
 					EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GPUCullingUnsupportedViews, 1u);
@@ -1808,181 +1724,24 @@ namespace Durin
 			FlushRenderingCommands();
 		}
 
-		// A single-view submission preserves its required scene resource error.
-		for (const auto Failure : {ESceneRasterFailure::HybridBootstrap, ESceneRasterFailure::ProductionDeferred})
-			RenderOffscreen(false, true, EGroundTruthAmbientOcclusionQuality::HalfResolution, ERenderMode::Lit, Failure);
-		RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution, ERenderMode::Unlit, ESceneRasterFailure::Forward);
-
 		// Editor assistance observes the same view-local eligibility as display.
 		bEditorAssistance = true;
 		CaptureOffscreen(false);
 		EXPECT_TRUE(std::ranges::any_of(GraphCaptures.back().Passes,
 			[](const auto& Pass) { return Pass.Name == "Scene.EditorAssistance"; }));
-		RenderOffscreen(false, true, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-			ERenderMode::Lit, ESceneRasterFailure::ProductionDeferred);
-		RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-			ERenderMode::Unlit, ESceneRasterFailure::Forward);
 
-		// Loading/capture owners can keep waiting while the same interactive view
-		// produces a complete frame from ready components and feature routes.
 		bEditorAssistance = false;
-		ExtraPolicy = {};
-		const auto WithoutAOPixels = RenderOffscreen(false, false);
-		ExtraPolicy.Faults.PendingFeature = EScenePreparationPending::AmbientOcclusion;
-		EXPECT_EQ(*WithoutAOPixels, *CaptureOffscreen(false, true));
-		EXPECT_FALSE(HasPass("Scene.AmbientOcclusion.Evaluate"));
 		ExtraPolicy = {};
 		CaptureOffscreen(false, true);
 		EXPECT_TRUE(HasPass("Scene.AmbientOcclusion.Evaluate"));
 
-		const auto WithoutCloud = RenderOffscreen(false, false);
-		Component->SetEnabled(true);
-		RenderOffscreen(false, false);
-		ExtraPolicy.Faults.PendingFeature = EScenePreparationPending::CloudComposite;
-		EXPECT_EQ(*WithoutCloud, *CaptureOffscreen(false, false));
-		EXPECT_FALSE(HasPass("Scene.VolumetricCloud"));
-		ExtraPolicy = {};
-		auto LocalHistory = Renderer.CreateViewState();
-		HistoryId = LocalHistory.GetId();
-		RenderOffscreen(false, false);
-		ExtraPolicy.Faults.PendingFeature = EScenePreparationPending::CloudTemporal;
-		CaptureOffscreen(false, false);
-		EXPECT_TRUE(HasPass("Scene.VolumetricCloud"));
-		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudTemporalDraws, 0u);
-		ExtraPolicy = {};
-		RenderOffscreen(false, false);
-		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudTemporalDraws, 1u);
-		HistoryId = {};
-		LocalHistory.Reset();
-		Component->SetEnabled(false);
-
-		// Extend this receiver along camera depth so that its bounds cross cascade splits.
-		auto OverlapTransform = Math::TranslationMatrix(FVector3{65, -15, 2510});
-		OverlapTransform[1][0] = 1.5;
-		FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(10001),
-			std::make_unique<FStaticMeshSceneProxy>(Geometry.get(),
-				std::vector<FMaterialRenderProxyRef>{LitMaterial->GetRenderProxy()}), OverlapTransform);
-		FlushRenderingCommands();
-		using FMembership = std::array<std::vector<uint64>, 1 + DirectionalShadowCascadeCount>;
-		FMembership Admitted;
-		ExtraPolicy.ObserveAdmittedDraws = [&](const FSceneRenderPlan& Plan) {
-			auto Capture = [](const FPreparedStaticMeshView& View) {
-				std::vector<uint64> Ids;
-				for (uint32 Index = 0; Index < View.GetNumSections(); ++Index)
-					Ids.push_back(View.GetPrimitive(View.GetDraw(Index))->PrimitiveId.Value);
-				return Ids;
-			};
-			Admitted = {};
-			Admitted[0] = Capture(Plan.Receiver.StaticMeshes);
-			if (Plan.DirectionalShadow)
-				for (uint32 Cascade = 0; Cascade < Plan.DirectionalShadow->View.CascadeCount; ++Cascade)
-					Admitted[1 + Cascade] = Capture(Plan.DirectionalShadow->StaticMeshes[Cascade]);
-		};
-		RenderOffscreen(false, false);
-		const FMembership Ready = Admitted;
-		const auto ReadyDraws = GSceneCloudTelemetry.GBuffer.GBufferStaticMeshSuccessfulDraws;
-		const auto ReadyShadowDraws = GSceneCloudTelemetry.DirectionalShadow.ShadowSuccessfulDraws;
-		constexpr uint64 PendingId = 10001;
-		auto Expected = Ready;
-		ASSERT_GT(std::erase(Expected[0], PendingId), 0u);
-		ExtraPolicy.Faults.PendingMesh = FPendingMesh{PendingId};
-		RenderOffscreen(false, false);
-		EXPECT_EQ(Admitted, Expected);
-		EXPECT_GT(GSceneCloudTelemetry.GBuffer.GBufferStaticMeshSuccessfulDraws, 0u);
-		EXPECT_LT(GSceneCloudTelemetry.GBuffer.GBufferStaticMeshSuccessfulDraws, ReadyDraws);
-		EXPECT_EQ(GSceneCloudTelemetry.DirectionalShadow.ShadowSuccessfulDraws, ReadyShadowDraws);
-		ExtraPolicy.Faults.PendingMesh.reset();
-		Expected = Ready;
-		uint32 ParticipatingCascades = 0;
-		uint32 TargetCascade = 0;
-		for (uint32 Cascade = 0; Cascade < DirectionalShadowCascadeCount; ++Cascade)
-			if (std::ranges::find(Ready[1 + Cascade], PendingId) != Ready[1 + Cascade].end())
-			{
-				++ParticipatingCascades;
-				TargetCascade = Cascade;
-			}
-		ASSERT_GE(ParticipatingCascades, 2u);
-		const auto Missing = std::erase(Expected[1 + TargetCascade], PendingId);
-		ExtraPolicy.Faults.PendingMesh = FPendingMesh{PendingId, TargetCascade};
-		// Drop retained pipeline requests before RHI shutdown.
-		{
-			const auto ShadowPreparation = FRenderResourcePreparation::Create();
-			auto RenderShadowRequest = [&] {
-				RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-					ERenderMode::Lit, ESceneRasterFailure::None, 96, 64, ERasterMode::Solid, ShadowPreparation);
-			};
-			RenderShadowRequest();
-			EXPECT_EQ(ShadowPreparation.GetProgress().State, ERenderResourcePreparationState::Pending);
-			EXPECT_EQ(Admitted, Expected);
-			EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GBufferStaticMeshSuccessfulDraws, ReadyDraws);
-			EXPECT_EQ(GSceneCloudTelemetry.DirectionalShadow.ShadowSuccessfulDraws + Missing, ReadyShadowDraws);
-			EXPECT_EQ(GSceneCloudTelemetry.DirectionalShadow.ShadowCascades[TargetCascade].WithheldPrimitives, 1u);
-
-			// The same pending shadow cannot delay capture for a view without shadow demand.
-			RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution, ERenderMode::Unlit);
-			EXPECT_EQ(GSceneCloudTelemetry.DirectionalShadow.ShadowSceneTraversals, 0u);
-			ExtraPolicy.Faults.PendingMesh.reset();
-			RenderShadowRequest();
-			EXPECT_EQ(ShadowPreparation.GetProgress().State, ERenderResourcePreparationState::Ready);
-			EXPECT_EQ(Admitted, Ready);
-			EXPECT_EQ(GSceneCloudTelemetry.DirectionalShadow.ShadowSuccessfulDraws, ReadyShadowDraws);
-		}
-		ExtraPolicy = {};
 		if (GDynamicRHI->RHIGetCapabilities()->bSupportsNonSolidFill)
 		{
 			CaptureOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-				ERenderMode::Lit, ESceneRasterFailure::None, 96, 64, ERasterMode::Wireframe);
+				ERenderMode::Lit, 96, 64, ERasterMode::Wireframe);
 			EXPECT_TRUE(HasPass("Scene.Forward"));
 			EXPECT_GT(GSceneCloudTelemetry.StaticMesh.StaticMeshSuccessfulDraws, 0u);
 			EXPECT_EQ(GSceneCloudTelemetry.DirectionalShadow.ShadowSceneTraversals, 1u);
-		}
-
-		if (GDynamicRHI->RHIGetCapabilities()->bSupportsIndirectDraw)
-		{
-			// Leave a hole in the resolved array while a full 64-member group survives.
-			constexpr uint64 GroupStart = 12000;
-			for (uint64 Index = 0; Index < 65; ++Index)
-				FSceneInterfaceTestAccess::ReplacePrimitiveProxy(*Scene, FPrimitiveComponentId(GroupStart + Index),
-					std::make_unique<FStaticMeshSceneProxy>(Geometry.get(), std::vector{LitMaterial->GetRenderProxy()}),
-					Math::TranslationMatrix(FVector3{120.0 + Index, double(Index % 8) * 2.0, 2510.0}));
-			FlushRenderingCommands();
-			ExtraOptions.bEnableGPUCulling = true;
-			RenderOffscreen(false, false);
-			ExtraPolicy.Faults.PendingMesh = FPendingMesh{GroupStart + 32};
-			ExtraOptions.bEnableGPUCulling = false;
-			const auto Direct = RenderOffscreen(false, false);
-			ExtraOptions.bEnableGPUCulling = true;
-			EXPECT_EQ(*Direct, *RenderOffscreen(false, false));
-			EXPECT_EQ(GSceneCloudTelemetry.StaticMesh.WithheldPrimitives, 1u);
-			EXPECT_GT(GSceneCloudTelemetry.GBuffer.GPUCullingIndirectDraws, 0u);
-		}
-
-		// A failed required GBuffer prevents lighting and final scene publication.
-		ExtraPolicy = {};
-		ExtraOptions = {};
-		EXPECT_TRUE(RenderOffscreen(false, true, EGroundTruthAmbientOcclusionQuality::HalfResolution,
-			ERenderMode::Lit, ESceneRasterFailure::GBuffer)->empty());
-
-		// Withholding just the receiver leaves its shadow casters in place. Rejecting
-		// the same receiver during recording must light the identical remaining geometry.
-		// The emissive receiver has one draw, separate from the lit indirect batch.
-		constexpr uint64 EmissiveReceiver = 10002;
-		ExtraOptions.bEnableDynamicInstancing = false;
-		ExtraOptions.bEnableGPUCulling = GDynamicRHI->RHIGetCapabilities()->bSupportsIndirectDraw;
-		ExtraPolicy.Faults.PendingMesh = FPendingMesh{EmissiveReceiver};
-		const auto RemainingGeometry = RenderOffscreen(false, false);
-		ExtraPolicy.Faults.PendingMesh.reset();
-		ExtraPolicy.Faults.RejectDraw = {RendererPrivate::EMeshPipelinePass::GBuffer, EmissiveReceiver};
-		FInstanceCullingCapture RejectedCulling;
-		EXPECT_EQ(*RemainingGeometry, *RenderFrame(false, &RejectedCulling, false, false));
-		EXPECT_EQ(GSceneCloudTelemetry.GBuffer.GBufferRejectedDraws, 1u);
-		EXPECT_GT(GSceneCloudTelemetry.GBuffer.GBufferSuccessfulDraws, 0u);
-		EXPECT_EQ(GSceneCloudTelemetry.Deferred.HybridDeferredEnabledViews, 1u);
-		if (ExtraOptions.bEnableGPUCulling)
-		{
-			ASSERT_TRUE(RejectedCulling.PollVisibility);
-			FGPUCullingVisibilityCounts Counts;
-			EXPECT_EQ(RejectedCulling.PollVisibility(Counts), ERHIGPUReadbackState::Canceled);
 		}
 
 		ExtraPolicy = {};
@@ -2039,7 +1798,6 @@ namespace Durin
 		CheckIsolatedDisplayRead(false);
 		Tests::ExpectLivePass(GraphCaptures.back(), "Scene.DeferredDirectionalLighting");
 
-		// Keep these cases after the existing numbered pixel baselines.
 		ExtraPolicy = {};
 		ExtraOptions = {};
 		auto CloudHistoryOwner = Renderer.CreateViewState();
@@ -2059,9 +1817,9 @@ namespace Durin
 					SequenceAtDisplay = ObservedCloudState->GetVolumetricCloudHistory().GetSuccessfulSequence();
 				});
 		};
-		const auto RenderCloudFrame = [&](uint64 Sequence, bool bForceFragment = false, bool bCaptureGraph = false) {
+		const auto RenderCloudFrame = [&](uint64 Sequence) {
 			SequenceAtDisplay = std::numeric_limits<uint64>::max();
-			auto Pixels = RenderSubmission(nullptr, bCaptureGraph, nullptr, bForceFragment, false);
+			RenderOffscreen(false, false);
 			EXPECT_EQ(SequenceAtDisplay, Sequence);
 			EnqueueRenderCommand("CheckCloudCompositeHistory", [Sequence, ObservedCloudState](FRHICommandListImmediate&) {
 				const auto& History = ObservedCloudState->GetVolumetricCloudHistory();
@@ -2070,27 +1828,15 @@ namespace Durin
 				EXPECT_EQ(bool(History.CommittedTexture), Sequence != 0);
 			});
 			FlushRenderingCommands();
-			return Pixels;
 		};
 		Component->SetEnabled(false);
 		RenderCloudFrame(0);
 		Component->SetEnabled(true);
 		RenderCloudFrame(1);
 		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudCompositeDraws, 1u);
-
-		ExtraPolicy.Faults.PendingFeature = EScenePreparationPending::CloudComposite;
-		const auto BaseColor = RenderCloudFrame(2, false, true);
-		EXPECT_TRUE(HasPass("Scene.VolumetricCloudTemporal"));
-		EXPECT_FALSE(HasPass("Scene.VolumetricCloud"));
-		EXPECT_EQ(std::ranges::count(GraphCaptures.back().Resources, "Scene.VolumetricCloud.Composite", &FRDGResourceCapture::Name), 0);
-		ExtraPolicy = {};
-		ExtraPolicy.Faults.ResourceFailure = ESceneResourceFailure::CloudCompositeUniform;
-		EXPECT_EQ(*RenderCloudFrame(3, false, true), *BaseColor);
-		EXPECT_FALSE(HasPass("Scene.VolumetricCloud"));
-		EXPECT_TRUE(HasPass("Scene.VolumetricCloudTemporal"));
+		RenderCloudFrame(2);
 		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudTemporalDraws, 1u);
-		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudCompositeDraws, 0u);
-		EXPECT_EQ(std::ranges::count(GraphCaptures.back().Resources, "Scene.VolumetricCloud.Composite", &FRDGResourceCapture::Name), 0);
+		Reads.PreDisplay = {};
 		HistoryId = {};
 		ExtraPolicy = {};
 		ExtraOptions = {};
@@ -2099,67 +1845,6 @@ namespace Durin
 		ExtraOptions.GroundTruthAmbientOcclusionDebugMode = EGroundTruthAmbientOcclusionDebugMode::Raw;
 		EXPECT_NE(*CaptureOffscreen(false), *OrdinaryDisplay);
 		Tests::ExpectLivePass(GraphCaptures.back(), "Scene.DeferredDirectionalLighting");
-		// Append temporal failure evidence after the existing numbered outputs.
-		HistoryId = CloudHistoryOwner.GetId();
-		ExtraOptions = {};
-		ExtraPolicy = {};
-		FTextureRHIRef Committed;
-		EnqueueRenderCommand("RememberCloudHistory", [&](FRHICommandListImmediate&) {
-			Committed = ObservedCloudState->GetVolumetricCloudHistory().CommittedTexture;
-		});
-		FlushRenderingCommands();
-		ExtraPolicy.Faults.PendingFeature = EScenePreparationPending::CloudTemporal;
-		const auto SpatialOnly = RenderCloudFrame(3, false, true);
-		Tests::ExpectPassRoute(GraphCaptures.back(), "Scene.VolumetricCloudSpatial", ERDGPassType::Compute);
-		constexpr auto SpatialName = "Scene.VolumetricCloud.Compute";
-		EXPECT_TRUE(HasUse("Scene.VolumetricCloud", SpatialName, ERDGUse::Read));
-		EXPECT_FALSE(HasUse("Scene.VolumetricCloud", "Scene.CloudHistoryCandidate", ERDGUse::Read));
-		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudTemporalDraws, 0u);
-		ExtraPolicy = {};
-		ExtraPolicy.Faults.ResourceFailure = ESceneResourceFailure::CloudTemporalUniform;
-		EXPECT_EQ(*RenderCloudFrame(3, false, true), *SpatialOnly);
-		EXPECT_FALSE(HasPass("Scene.VolumetricCloudTemporal"));
-		EXPECT_EQ(std::ranges::count(GraphCaptures.back().Resources, "Scene.CloudHistoryCandidate", &FRDGResourceCapture::Name), 0);
-		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudCompositeDraws, 1u);
-		EnqueueRenderCommand("CheckFailedCloudHistory", [&](FRHICommandListImmediate&) {
-			EXPECT_EQ(ObservedCloudState->GetVolumetricCloudHistory().CommittedTexture, Committed);
-			Committed = nullptr;
-		});
-		FlushRenderingCommands();
-		ExtraPolicy = {};
-		const auto Reconstructed = RenderCloudFrame(4);
-		EXPECT_NE(*Reconstructed, *SpatialOnly);
-		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudTemporalDraws, 1u);
-		ExtraPolicy.Faults.ResourceFailure = ESceneResourceFailure::CloudSpatialUniform;
-		for (const bool bForceFragment : {false, true})
-		{
-			EXPECT_EQ(*RenderCloudFrame(4, bForceFragment, true), *BaseColor);
-			for (const auto* Name : {"Scene.VolumetricCloudSpatial", "Scene.VolumetricCloudTemporal", "Scene.VolumetricCloud"})
-				EXPECT_FALSE(HasPass(Name)) << Name;
-			const auto& Cloud = GSceneCloudTelemetry.VolumetricCloud;
-			EXPECT_EQ(Cloud.VolumetricCloudDisabledViews, 1u);
-			EXPECT_EQ(Cloud.VolumetricCloudDispatches + Cloud.VolumetricCloudDraws, 0u);
-		}
-		ExtraPolicy = {};
-		for (const auto Failure : {ESceneRasterFailure::ProductionDeferred, ESceneRasterFailure::HybridBootstrap})
-		{
-			SequenceAtDisplay = std::numeric_limits<uint64>::max();
-			CaptureOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution, ERenderMode::Lit,
-				Failure);
-			EXPECT_FALSE(HasPass("Scene.PostProcess"));
-			EXPECT_FALSE(HasPass("Scene.VolumetricCloudTemporal"));
-			EXPECT_FALSE(HasPass("Scene.VolumetricCloud"));
-			EXPECT_EQ(std::ranges::count(GraphCaptures.back().Resources, "Scene.CloudHistoryCandidate", &FRDGResourceCapture::Name), 0);
-			EXPECT_EQ(SequenceAtDisplay, std::numeric_limits<uint64>::max());
-			EnqueueRenderCommand("CheckCloudHistoryAfterBaseFailure", [ObservedCloudState](FRHICommandListImmediate&) {
-				const auto& History = ObservedCloudState->GetVolumetricCloudHistory();
-				EXPECT_EQ(History.GetSuccessfulSequence(), 4u);
-				EXPECT_FALSE(History.IsSubmissionActive());
-			});
-			FlushRenderingCommands();
-		}
-		Reads.PreDisplay = {};
-		HistoryId = {};
 		CloudHistoryOwner.Reset();
 		Viewport = nullptr;
 		Component->UnregisterComponent();

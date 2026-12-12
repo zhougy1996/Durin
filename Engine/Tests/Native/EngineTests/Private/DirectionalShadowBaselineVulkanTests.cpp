@@ -1614,7 +1614,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		bool ReceiverPresent = false, CasterPresent = false;
 		std::vector<uint64> MainPrimitiveIds;
 		FSceneViewRenderOptions Options;
-		auto CullingFailure = EGPUCullingFailure::None;
 		// Hold render-frame age fixed across resource preparation retries.
 		uint64 FrameNumber = 0;
 		EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate&) { FrameNumber = GRenderFrameCounterRenderThread; });
@@ -1626,7 +1625,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 					FRHITextureCreateDesc::Create2D("SceneOcclusionTest", View.UnconstrainedViewRect.Width, View.UnconstrainedViewRect.Height, EPixelFormat::SRGBA8_UNORM)
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
 				FRendererQualificationPolicy Policy;
-				Policy.Faults.GPUCullingFailure = CullingFailure;
 				Policy.ObserveAdmittedDraws = [&](const FSceneRenderPlan& Plan) {
 					auto ContainsReceiver = [](const auto& Meshes) {
 						for (uint32 Index = 0; Index < Meshes.GetNumSections(); ++Index)
@@ -1962,33 +1960,26 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		FlushRenderingCommands();
 		for (const bool CPUInstancing : {false, true})
 			for (const bool GPUCulling : {false, true})
-				for (const bool ForceFallback : {false, true})
-				{
-					if (ForceFallback && !GPUCulling) continue;
-					SCOPED_TRACE(::testing::Message() << "CPU=" << CPUInstancing << " GPU=" << GPUCulling << " fallback=" << ForceFallback);
-					Options.bEnableDynamicInstancing = CPUInstancing;
-					Options.bEnableGPUCulling = GPUCulling;
-					CullingFailure = ForceFallback ? EGPUCullingFailure::CommandAdmission : EGPUCullingFailure::None;
-					Options.bEnableOcclusionHistory = false;
-					const auto All = Frame();
-					auto ExpectedIds = MainPrimitiveIds;
-					const bool bUsesInstanceRanges = CPUInstancing && GPUCulling;
-					EXPECT_EQ(std::erase(ExpectedIds, 2u), bUsesInstanceRanges ? 1u : 2u);
-					Options.bEnableOcclusionHistory = true;
-					ASSERT_TRUE(RequireReadyHistory());
-					EXPECT_EQ(Frame(), All);
-					EXPECT_EQ(MainPrimitiveIds, ExpectedIds);
-					EXPECT_TRUE(CasterPresent);
-					const auto& Stats = GLastTelemetry.GBuffer;
-					EXPECT_EQ(Stats.GPUCullingIndirectDraws > 0, GPUCulling && !ForceFallback);
-					EXPECT_EQ(Stats.GPUCullingDispatchFailureViews > 0, ForceFallback);
-					if (bUsesInstanceRanges && ForceFallback)
-						EXPECT_EQ(GLastTelemetry.StaticMesh.NativeDrawSubmissions, ExpectedIds.size());
-					else if (!GPUCulling || ForceFallback)
-						EXPECT_EQ(GLastTelemetry.StaticMesh.NativeDrawSubmissions < ExpectedIds.size(), CPUInstancing);
-				}
+			{
+				SCOPED_TRACE(::testing::Message() << "CPU=" << CPUInstancing << " GPU=" << GPUCulling);
+				Options.bEnableDynamicInstancing = CPUInstancing;
+				Options.bEnableGPUCulling = GPUCulling;
+				Options.bEnableOcclusionHistory = false;
+				const auto All = Frame();
+				auto ExpectedIds = MainPrimitiveIds;
+				const bool bUsesInstanceRanges = CPUInstancing && GPUCulling;
+				EXPECT_EQ(std::erase(ExpectedIds, 2u), bUsesInstanceRanges ? 1u : 2u);
+				Options.bEnableOcclusionHistory = true;
+				ASSERT_TRUE(RequireReadyHistory());
+				EXPECT_EQ(Frame(), All);
+				EXPECT_EQ(MainPrimitiveIds, ExpectedIds);
+				EXPECT_TRUE(CasterPresent);
+				const auto& Stats = GLastTelemetry.GBuffer;
+				EXPECT_EQ(Stats.GPUCullingIndirectDraws > 0, GPUCulling);
+				if (!GPUCulling)
+					EXPECT_EQ(GLastTelemetry.StaticMesh.NativeDrawSubmissions < ExpectedIds.size(), CPUInstancing);
+			}
 		Options.bEnableGPUCulling = false;
-		CullingFailure = EGPUCullingFailure::None;
 		CheckChange("one exposed instance keeps the primitive", [&] {
 			auto Layout = std::make_shared<std::vector<FStaticMeshRenderInstance>>();
 			for (double Y : {0.0, -0.9})

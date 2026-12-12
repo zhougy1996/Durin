@@ -11,7 +11,6 @@
 #include "Materials/MaterialExpressionBuild.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialProgramCompiler.h"
-#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Modules/ModuleManager.h"
@@ -20,8 +19,6 @@
 #include "StaticMesh/StaticMeshResources.h"
 #include "Texture/TextureCube.h"
 #include "RendererModule.h"
-#include "RenderResourcePreparation.h"
-#include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "RDG/RDGDiagnostics.h"
 #include "SceneViewProjection.h"
@@ -31,8 +28,6 @@
 #include "VulkanEngineTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "EngineTestSupport.h"
-#include "Misc/FileHelper.h"
-#include "Misc/Paths.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Shader/ShaderData.h"
 #include <gtest/gtest.h>
@@ -42,7 +37,7 @@ using namespace Durin::Tests::Water;
 
 namespace
 {
-	// Stage 0 water fixture: the UV stream retains the undisplaced XY position.
+	// The UV stream retains the undisplaced XY position.
 	// Keep the proof independent of plugin code and renderer extensions.
 #if DURIN_WITH_EDITOR
 	auto MakeWaterPathInput(bool Displace) -> Durin::MIR::FCompilerInput
@@ -141,7 +136,6 @@ namespace
 	}
 }
 
-
 #if DURIN_WITH_EDITOR
 TEST(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSelectable)
 {
@@ -174,9 +168,9 @@ TEST(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSelec
 		auto AnimatedProxy = MakeRefCount<FMaterialRenderProxy>(), ReferenceProxy = MakeRefCount<FMaterialRenderProxy>();
 		Durin::Testing::QueueMaterialTestState(*AnimatedProxy, {.StaticProperties = AnimatedProperties, .ShaderMap = Animated});
 		Durin::Testing::QueueMaterialTestState(*ReferenceProxy, {.StaticProperties = ReferenceProperties, .ShaderMap = Reference});
-		const std::array<double, 3> Times{0., .7, 0.};
+		constexpr std::array Times{0., .7};
 		auto Grid = MakeWaterPathGrid();
-		std::array<std::unique_ptr<FStaticMeshRenderData>, 3> CPUGrids;
+		std::array<std::unique_ptr<FStaticMeshRenderData>, Times.size()> CPUGrids;
 		for (size_t I = 0; I < Times.size(); ++I) CPUGrids[I] = MakeWaterPathGrid(Times[I]);
 		const std::shared_ptr<void> ReleaseGrids(nullptr, [&](void*) {
 			EnqueueRenderCommand("ReleaseWaterGrids", [&](FRHICommandListImmediate&) {
@@ -195,21 +189,21 @@ TEST(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSelec
 			std::make_unique<FStaticMeshSceneProxy>(Grid.get(), std::vector{AnimatedProxy}), FMatrix(1));
 		FDirectionalLightSceneData Light; Light.Intensity = 3.f;
 		ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(*Water, FLightComponentId(740), Light), nullptr);
-		std::array<FByteBuffer, 3> Pixels;
+		std::array<FByteBuffer, Times.size()> Pixels;
+		FSceneViewInitOptions View;
+		View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 108;
+		View.Settings.Mode.RenderMode = ERenderMode::Lit;
+		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::Normal;
+		const auto Target = FRHITextureCreateDesc::Create2D("WaterPath", 192, 108, EPixelFormat::SRGBA8_UNORM)
+			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
 		for (size_t I = 0; I < Times.size(); ++I)
 		{
 			FSceneTestOwner CPU;
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(*CPU, FPrimitiveComponentId(741),
 				std::make_unique<FStaticMeshSceneProxy>(CPUGrids[I].get(), std::vector{ReferenceProxy}), FMatrix(1));
 			ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(*CPU, FLightComponentId(741), Light), nullptr);
-			FSceneViewInitOptions View;
-			View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 108;
 			View.MaterialTimeSeconds = Times[I];
-			View.Settings.Mode.RenderMode = ERenderMode::Lit;
-			View.Settings.Mode.VisibilityMode = EViewVisibilityMode::Normal;
 			FByteBuffer Expected;
-			const auto Target = FRHITextureCreateDesc::Create2D("WaterPath", 192, 108, EPixelFormat::SRGBA8_UNORM)
-				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
 			ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Water, View, Target, {},
 				[&](FRHICommandListImmediate& C, FRHITexture* T) { ReadWaterPixels(C, T, Pixels[I]); }), ERenderViewResult::Success);
 			ASSERT_EQ(RenderPreparedGeometryView(Renderer, *CPU, View, Target, {},
@@ -251,7 +245,11 @@ TEST(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSelec
 #endif
 		}
 		EXPECT_NE(Pixels[0], Pixels[1]);
-		EXPECT_EQ(Pixels[0], Pixels[2]);
+		View.MaterialTimeSeconds = Times.front();
+		FByteBuffer Replay;
+		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Water, View, Target, {},
+			[&](FRHICommandListImmediate& C, FRHITexture* T) { ReadWaterPixels(C, T, Replay); }), ERenderViewResult::Success);
+		EXPECT_EQ(Pixels[0], Replay);
 		Water.Reset();
 		FlushRenderingCommands();
 	}
@@ -356,9 +354,6 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 		bool bPost = false;
 		bool bMixedDepth = false;
 		bool bSky = false;
-		bool bSecondOverlay = false;
-		bool bForward = false;
-		std::optional<uint64> RejectOverlay;
 	};
 	const auto Render = [&](bool bReversed, FVariant Variant, FCapture& Out, bool bCaptureGraph = false,
 		const FMaterialRenderProxyRef& FrontWater = {}, FStaticMeshRenderData* FrontGrid = nullptr) {
@@ -366,17 +361,15 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 			Variant.bFront, Variant.bBack, Variant.bHole, Variant.bSwap, Variant.bPost));
 		FSceneTestOwner Scene;
 		const auto Add = [&](uint32 Id, double Z, const FMaterialRenderProxyRef& Proxy,
-			double ScaleX = 1.0, FStaticMeshRenderData* Mesh = nullptr, double OffsetX = 0.0) {
+			double ScaleX = 1.0, FStaticMeshRenderData* Mesh = nullptr) {
 			FMatrix Transform(1);
 			Transform[0][0] = ScaleX;
-			Transform[3][0] = OffsetX;
 			Transform[3][2] = Z - .5;
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(Id),
 				std::make_unique<FStaticMeshSceneProxy>(Mesh ? Mesh : Grid.get(), std::vector{Proxy}), Transform);
 		};
 		Add(700, .8, Variant.bSky ? Sky : Bed);
 		if (Variant.bOverlay) Add(701, Variant.bMixedDepth ? .36 : Variant.bPost ? .25 : .5, Overlay);
-		if (Variant.bSecondOverlay) Add(705, .4, Overlay, .5, nullptr, .65);
 		if (Variant.bFront)
 			Add(Variant.bSwap ? 703 : 702, .35, FrontWater ? FrontWater : (Variant.bHole ? Hole : Water), 1.0, FrontGrid);
 		if (Variant.bBack) Add(Variant.bSwap ? 702 : 703, .65, Water);
@@ -386,7 +379,7 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 		View.UnconstrainedViewRect.Height = 64;
 		View.AspectRatioConstraint = 2.0;
 		View.MaterialTimeSeconds = .7;
-		View.Settings.Mode.RenderMode = Variant.bForward ? ERenderMode::Unlit : ERenderMode::Lit;
+		View.Settings.Mode.RenderMode = ERenderMode::Lit;
 		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 		View.Settings.AmbientOcclusion.bEnabled = false;
 		if (bReversed)
@@ -399,59 +392,9 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
 		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {},
 			[&](FRHICommandListImmediate& Commands, FRHITexture* Texture) { ReadWaterPixels(Commands, Texture, Out.Pixels); },
-			{}, {.Faults = {.RejectDraw = {Variant.bForward ? RendererPrivate::EMeshPipelinePass::Forward
-				: RendererPrivate::EMeshPipelinePass::SortedTranslucency, Variant.RejectOverlay}}}, bCaptureGraph ? &Out.Graph : nullptr);
+			{}, {}, bCaptureGraph ? &Out.Graph : nullptr);
 		EXPECT_EQ(Result, ERenderViewResult::Success);
 	};
-	for (bool bForward : {false, true})
-	{
-		SCOPED_TRACE(bForward ? "forward translucency" : "deferred translucency");
-		FCapture First, Second, Both, RejectFirst, RejectSecond;
-		Render(false, {.bOverlay = true, .bForward = bForward}, First);
-		Render(false, {.bSecondOverlay = true, .bForward = bForward}, Second);
-		Render(false, {.bOverlay = true, .bSecondOverlay = true, .bForward = bForward}, Both, !bForward);
-		Render(false, {.bOverlay = true, .bSecondOverlay = true, .bForward = bForward, .RejectOverlay = 701}, RejectFirst, true);
-		Render(false, {.bOverlay = true, .bSecondOverlay = true, .bForward = bForward, .RejectOverlay = 705}, RejectSecond, true);
-		ASSERT_NE(Both.Pixels, First.Pixels);
-		ASSERT_NE(Both.Pixels, Second.Pixels);
-		EXPECT_EQ(RejectFirst.Pixels, Second.Pixels);
-		EXPECT_EQ(RejectSecond.Pixels, First.Pixels);
-		for (const auto* Frame : {&RejectFirst, &RejectSecond})
-			EXPECT_EQ(std::ranges::count(Frame->Graph.Passes, "Scene.PostProcess", &FRDGPassCapture::Name), 1);
-		if (!bForward)
-		{
-			FCapture Empty, RejectedOnly, Measured;
-			Render(false, {}, Empty, true);
-			Render(false, {.bOverlay = true, .RejectOverlay = 701}, RejectedOnly, true);
-			ASSERT_FALSE(Empty.Pixels.empty());
-			EXPECT_EQ(RejectedOnly.Pixels, Empty.Pixels);
-			EXPECT_NE(First.Pixels, Empty.Pixels);
-
-			static FGPUTimingQueryRHIRef Query;
-			auto SortedTranslucencySampling = RendererSamples::SortedTranslucency.Observe(+[](const FGPUTimingQueryRHIRef& Sample) { Query = Sample; });
-			Render(false, {.bOverlay = true, .bSecondOverlay = true}, Measured, true);
-			SortedTranslucencySampling.Stop();
-			EXPECT_EQ(Measured.Pixels, Both.Pixels);
-			if (ShouldSampleRHIGPUTiming())
-			{
-				EXPECT_TRUE(Query);
-				if (Query) EXPECT_EQ(Query->GetResult().State, ERHIGPUTimingResultState::Ready);
-			}
-			Query = nullptr;
-			for (const auto* Frame : {&Both, &Empty, &RejectFirst, &RejectSecond, &RejectedOnly, &Measured})
-			{
-				const auto& Graph = Frame->Graph;
-				const auto Color = std::ranges::find(Graph.Passes, "Scene.Color", &FRDGPassCapture::Name);
-				ASSERT_NE(Color, Graph.Passes.end());
-				EXPECT_TRUE(Color->bRaster);
-				for (const auto Kind : {ERDGParameterMemberKind::ColorAttachmentBinding, ERDGParameterMemberKind::DepthStencilAttachmentBinding})
-					EXPECT_EQ(std::ranges::count_if(Graph.Parameters, [&](const FRDGParameterCapture& P) {
-						return P.PassDeclarationIndex == Color->DeclarationIndex && P.bPresent && P.Kind == Kind
-							&& P.LoadAction == ERHIRenderTargetLoadAction::Load && P.StoreAction == ERHIRenderTargetStoreAction::Store;
-					}), 1);
-			}
-		}
-	}
 	for (bool bReversed : {false, true})
 	{
 		SCOPED_TRACE(bReversed);
@@ -498,7 +441,6 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 					&& Use.TextureRange == FRHITextureSubresourceRange{Aspect, 0, 1, 0, 1};
 			}), 1) << Name;
 		}
-		EXPECT_EQ(std::ranges::find(Front.Graph.Resources, "Water.SnapshotResult", &FRDGResourceCapture::Name), Front.Graph.Resources.end());
 		ASSERT_NE(Pass("Water.NearestDepth"), Front.Graph.Passes.end());
 		ASSERT_NE(Pass("Water.Shading"), Front.Graph.Passes.end());
 		ASSERT_NE(Pass("Scene.Color"), Front.Graph.Passes.end());
@@ -546,11 +488,6 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 			EXPECT_EQ(Use.Access, ERHIAccess::GraphicsShaderRead);
 			EXPECT_EQ(Use.TextureRange, (FRHITextureSubresourceRange{ERHITextureAspect::Color, 0, 1, 0, 1}));
 		}
-		const auto Evidence = std::filesystem::path(FPaths::RootDir()) / "Build/SingleLayerWater/Stage2";
-		std::filesystem::create_directories(Evidence);
-		const auto Name = bReversed ? "ReversedZ" : "ForwardZ";
-		ASSERT_TRUE(FFileHelper::SaveArrayToFile(Front.Pixels, Evidence / (std::string(Name) + ".rgba8")));
-
 		const FVariant Mixed{.bOverlay = true, .bFront = true, .bPost = true, .bMixedDepth = true};
 		FCapture Flat, GPUDisplaced, CPUDisplaced;
 		Render(bReversed, Mixed, Flat);
@@ -564,11 +501,6 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 				std::span(CPUDisplaced.Pixels).subspan(Offset, 4));
 		EXPECT_LT(Different, 86u * 64u / 100u);
 		EXPECT_NE(Flat.Pixels, GPUDisplaced.Pixels);
-		const auto Integration = Evidence.parent_path() / "Stage5";
-		std::filesystem::create_directories(Integration);
-		EXPECT_TRUE(FFileHelper::SaveArrayToFile(GPUDisplaced.Pixels, Integration / (std::string(Name) + "-displaced.rgba8")));
-		EXPECT_TRUE(FFileHelper::SaveArrayToFile(CPUDisplaced.Pixels, Integration / (std::string(Name) + "-cpu-displaced.rgba8")));
-		EXPECT_TRUE(FFileHelper::SaveArrayToFile(Flat.Pixels, Integration / (std::string(Name) + "-flat.rgba8")));
 	}
 }
 
@@ -658,8 +590,6 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	constexpr double Aspect = 320.0 / 240.0;
 	const double VerticalFov = 2.0 * std::atan(std::tan(Math::DegreesToRadians(30.0)) / Aspect)
 		* (180.0 / std::numbers::pi);
-	const auto Evidence = std::filesystem::path(FPaths::RootDir()) / "Build/SingleLayerWater/Stage3";
-	std::filesystem::create_directories(Evidence);
 	const auto CaptureHDR = [&](FByteBuffer& HDR, EWaterVolumeReadback Readback = EWaterVolumeReadback::None) {
 		const auto Target = FRHITextureCreateDesc::Create2D("WaterVolumeHDR", View.UnconstrainedViewRect.Width, View.UnconstrainedViewRect.Height, EPixelFormat::SRGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
@@ -681,7 +611,6 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 			EXPECT_NEAR(ReadChannel(HDR, X, Y, Channel), Expected[Channel], std::max(.002f, std::abs(Expected[Channel]) * .01f))
 				<< "pixel " << X << ", " << Y << ", channel " << Channel;
 	};
-	std::string Measurements = "depth_convention,x,y,expected,red,green,blue,view_transmission,bed_transmission\n";
 	for (auto Depth : {ESceneDepthConvention::ForwardZ, ESceneDepthConvention::ReversedZ})
 	{
 		View.DepthConvention = Depth;
@@ -691,8 +620,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 		CaptureHDR(ViewTransmission, EWaterVolumeReadback::ViewTransmission);
 		CaptureHDR(BedTransmission, EWaterVolumeReadback::BedTransmission);
 		ASSERT_FALSE(HasFailure());
-		const auto Name = Depth == ESceneDepthConvention::ForwardZ ? "ForwardZ" : "ReversedZ";
-		ASSERT_TRUE(FFileHelper::SaveArrayToFile(HDR, Evidence / (std::string(Name) + ".rgba16f")));
+		SCOPED_TRACE(Depth == ESceneDepthConvention::ForwardZ ? "ForwardZ" : "ReversedZ");
 		for (const auto& [Y, DepthMeters] : std::array{std::pair{195u, .25f}, std::pair{120u, 1.0f}, std::pair{45u, 2.0f}})
 		{
 			const float Transmission = std::exp(-DepthMeters);
@@ -700,12 +628,8 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 			CheckColor(HDR, 160, Y, FVector3f(Expected));
 			CheckColor(ViewTransmission, 160, Y, FVector3f(Transmission));
 			CheckColor(BedTransmission, 160, Y, FVector3f(Transmission));
-			Measurements += std::format("{},160,{},{},{},{},{},{},{}\n", Name, Y, Expected,
-				ReadChannel(HDR, 160, Y, 0), ReadChannel(HDR, 160, Y, 1), ReadChannel(HDR, 160, Y, 2),
-				ReadChannel(ViewTransmission, 160, Y, 0), ReadChannel(BedTransmission, 160, Y, 0));
 		}
 	}
-	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Measurements)), Evidence / "absorption.csv"));
 
 	// Keep the same bed geometry and vary one material input at a time.
 	Input.StaticProperties.RefractionMethod = EMaterialRefractionMethod::None;
@@ -872,8 +796,6 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 			PublishWater();
 			CaptureHDR(HDR);
 			ASSERT_FALSE(HasFailure());
-			const auto File = std::format("refraction-{}x{}-{}.rgba16f", View.UnconstrainedViewRect.Width, View.UnconstrainedViewRect.Height, Enabled);
-			ASSERT_TRUE(FFileHelper::SaveArrayToFile(HDR, Evidence / File));
 			uint32 Count = 0;
 			for (uint32 X = 0; X < View.UnconstrainedViewRect.Width; ++X)
 			{
@@ -1038,11 +960,9 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	ASSERT_FALSE(HasFailure());
 	FSceneTestOwner Scene;
 	FSceneInterfaceTestAccess::AddSkyLightProxy(*Scene, Sky);
-	const auto Surface = [&](uint32 Id, double Height, double OffsetY = 0.0, double Scale = 3.0) {
+	const auto Surface = [&](uint32 Id, double Height) {
 		FMatrix Transform(1.0);
-		Transform[0][0] = Scale;
-		Transform[1][1] = Scale;
-		Transform[3][1] = OffsetY;
+		Transform[0][0] = Transform[1][1] = 3.0;
 		Transform[3][2] = Height - .5;
 		FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(Id),
 			std::make_unique<FStaticMeshSceneProxy>(Grid.get(), std::vector{Water}), Transform);
@@ -1070,15 +990,14 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	const auto Target = FRHITextureCreateDesc::Create2D("WaterReflectionHDR", 96, 96, EPixelFormat::SRGBA8_UNORM)
 		.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
 	struct FCapture { FByteBuffer HDR; FRDGCapture Graph; };
-	const auto Render = [&](FRendererQualificationPolicy Policy, FCapture& Out, bool bCaptureGraph) {
+	const auto Capture = [&](bool bDisable, FCapture& Out, bool bCaptureGraph = false) {
 		auto Reads = std::make_shared<Durin::Tests::FPassCapture>();
 		Reads->PreDisplay = [&Out](auto& Graph, const auto& Inputs) {
 			return AddPreDisplayReadbackPass(Graph, Inputs, &Out.HDR);
 		};
-		return RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, Policy, bCaptureGraph ? &Out.Graph : nullptr, Reads);
-	};
-	const auto Capture = [&](bool bDisable, FCapture& Out, bool bCaptureGraph = false) {
-		ASSERT_EQ(Render({.Comparison = {.bDisableWaterReflections = bDisable}}, Out, bCaptureGraph), ERenderViewResult::Success);
+		const FRendererQualificationPolicy Policy{.Comparison = {.bDisableWaterReflections = bDisable}};
+		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, Policy,
+			bCaptureGraph ? &Out.Graph : nullptr, Reads), ERenderViewResult::Success);
 		ASSERT_EQ(Out.HDR.size(), 96u * 96u * 8u);
 	};
 	const auto ReflectionPasses = [](const FCapture& Capture) {
@@ -1191,40 +1110,5 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	for (uint32 Channel = 0; Channel < 4; ++Channel)
 		EXPECT_EQ(Center(Foreground, Channel), Center(ForegroundDisabled, Channel));
 	EXPECT_NE(Foreground.HDR, ForegroundDisabled.HDR);
-	// Disjoint surfaces make a rejected draw and its surviving neighbour independently observable.
-	for (uint32 Id : {720u, 721u, 722u})
-		FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(Id));
-	FCapture Empty, Left, Right, Both, RejectLeft, RejectRight, RejectLeftDepth, RejectRightDepth;
-	Capture(false, Empty);
-	Surface(723, 0.0, -.85, .8);
-	Capture(false, Left);
-	Surface(724, 0.0, .85, .8);
-	Capture(false, Both);
-	ASSERT_EQ(Render({.Faults = {.RejectDraw = {RendererPrivate::EMeshPipelinePass::SingleLayerWater, 723}}}, RejectLeft, true), ERenderViewResult::Success);
-	ASSERT_EQ(Render({.Faults = {.RejectDraw = {RendererPrivate::EMeshPipelinePass::SingleLayerWater, 724}}}, RejectRight, true), ERenderViewResult::Success);
-	ASSERT_EQ(Render({.Faults = {.RejectDraw = {RendererPrivate::EMeshPipelinePass::SingleLayerWaterDepth, 723}}}, RejectLeftDepth, true), ERenderViewResult::Success);
-	ASSERT_EQ(Render({.Faults = {.RejectDraw = {RendererPrivate::EMeshPipelinePass::SingleLayerWaterDepth, 724}}}, RejectRightDepth, true), ERenderViewResult::Success);
-	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(723));
-	Capture(false, Right);
-	ASSERT_FALSE(HasFailure());
-	EXPECT_NE(Left.HDR, Empty.HDR);
-	EXPECT_NE(Right.HDR, Empty.HDR);
-	EXPECT_NE(Both.HDR, Left.HDR);
-	EXPECT_NE(Both.HDR, Right.HDR);
-	EXPECT_EQ(RejectLeft.HDR, Right.HDR);
-	EXPECT_EQ(RejectRight.HDR, Left.HDR);
-	EXPECT_EQ(RejectLeftDepth.HDR, Right.HDR);
-	EXPECT_EQ(RejectRightDepth.HDR, Left.HDR);
-	for (const auto* Frame : {&RejectLeft, &RejectRight, &RejectLeftDepth, &RejectRightDepth})
-	{
-		EXPECT_EQ(ReflectionPasses(*Frame), 1);
-		for (const auto* Name : {"Water.DepthResult", "Water.ShadingResult"})
-			EXPECT_EQ(std::ranges::count(Frame->Graph.Resources, Name, &FRDGResourceCapture::Name), 0);
-	}
-	const auto Evidence = std::filesystem::path(FPaths::RootDir()) / "Build/SingleLayerWater/Stage4";
-	std::filesystem::create_directories(Evidence);
-	for (const auto& [Name, Capture] : std::array{std::pair{"normal", &Normal}, std::pair{"rough", &Rough},
-		std::pair{"grazing", &Grazing}, std::pair{"disabled", &Disabled}})
-		ASSERT_TRUE(FFileHelper::SaveArrayToFile(Capture->HDR, Evidence / (std::string(Name) + ".rgba16f")));
 }
 #endif

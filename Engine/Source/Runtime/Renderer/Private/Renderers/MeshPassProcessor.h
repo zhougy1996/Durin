@@ -19,7 +19,6 @@
 namespace Durin
 {
 	class FPrimitiveSceneInfo;
-	struct FMeshDrawRejection;
 	class FInstanceCullingContext;
 	class FInstanceCullingManager;
 	struct FInstanceCullingAdmissionDiagnostics;
@@ -229,8 +228,7 @@ namespace Durin::RendererPrivate
 	RENDERER_API auto BuildMeshDrawCommandRuns(std::span<const FVisibleMeshDrawCommand> Visible, std::span<const FMeshDrawCommandCullingPayload> Sources) -> std::vector<FMeshDrawCommandRun>;
 	// Preparation owns publication and in-place compaction. Recording only borrows spans.
 	RENDERER_API auto SetupMeshDrawCommands(FRHICommandListImmediate& Commands,
-		const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, bool bAllowDynamicInstancing, FRDGBuilder* Graph = nullptr,
-		const FMeshDrawRejection* Rejection = nullptr) -> bool;
+		const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, bool bAllowDynamicInstancing, FRDGBuilder* Graph = nullptr) -> bool;
 	// One prepared pass list and its source mapping; resources are retained once per owner.
 	struct FParallelMeshDrawCommandPass
 	{
@@ -272,7 +270,7 @@ namespace Durin::RendererPrivate
 			FMeshDrawCommandPassStats* Statistics = nullptr) const -> FMeshDrawCommandPassResult;
 	private:
 		friend struct FMeshDrawCommandPassTestAccess;
-		friend RENDERER_API auto SetupMeshDrawCommands(FRHICommandListImmediate&, const FPreparedStaticMeshView&, FResolvedStaticMeshView&, bool, FRDGBuilder*, const FMeshDrawRejection*) -> bool;
+		friend RENDERER_API auto SetupMeshDrawCommands(FRHICommandListImmediate&, const FPreparedStaticMeshView&, FResolvedStaticMeshView&, bool, FRDGBuilder*) -> bool;
 		// Each pass owns selection and retained cache metadata; dynamic commands share one allocation owner.
 		struct FRetainedCachedDraw
 		{

@@ -70,7 +70,6 @@ namespace Durin
 		auto RecordInputs = Inputs.Record;
 		RecordInputs.bRequireEnvironmentTexture = RecordInputs.Environment && RecordInputs.Environment->Texture;
 		const bool bHybrid = Inputs.bDeferredSceneColor;
-		const auto Failure = Inputs.Failure;
 		FRDGTextureRef Sky = nullptr;
 		FRHITexture* SkyTexture = RecordInputs.Environment ? RecordInputs.Environment->Texture.GetReference() : nullptr;
 		if (SkyTexture)
@@ -100,7 +99,7 @@ namespace Durin
 		Raster.DepthStencilClearValue = FClearValueBinding(View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.0f : 1.0f, 0u);
 		if (!bHybrid)
 		{
-			if (Failure == ESceneRasterFailure::Forward || !Inputs.SceneTextures.Color || !View.ViewRect.Width || !View.ViewRect.Height
+			if (!Inputs.SceneTextures.Color || !View.ViewRect.Width || !View.ViewRect.Height
 				|| (RecordInputs.bRequireEnvironmentTexture && (!Sky || !RecordInputs.Environment->Draw)))
 				return std::unexpected(ERenderViewResult::RequiredEnvironmentUnavailable);
 			auto Parameters = Graph.AllocParameters<FBaseScenePassResources>();
@@ -116,15 +115,9 @@ namespace Durin
 		}
 		else
 		{
-			const bool bMissingEnvironment = Failure == ESceneRasterFailure::HybridBootstrap ||
-				(RecordInputs.Environment && (!Sky || !RecordInputs.Environment->Draw));
+			const bool bMissingEnvironment = RecordInputs.Environment && (!Sky || !RecordInputs.Environment->Draw);
 			const auto& Resources = Inputs.Deferred.Inputs;
-			const auto LightingUniform = Failure == ESceneRasterFailure::ProductionDeferred
-				? FRHIUniformBufferRange{} : Inputs.Resolved.Lighting.UniformBuffer;
-			auto Selected = SelectDeferredLightingResources(Resources, View, LightingUniform);
-			if (Selected)
-			{
-			}
+			auto Selected = SelectDeferredLightingResources(Resources, View, Inputs.Resolved.Lighting.UniformBuffer);
 			auto Draw = !bMissingEnvironment && Resources.LocalLighting.LocalLights && Inputs.SceneTextures.Color && Selected
 				? Inputs.DeferredRenderer.PrepareProduction_RenderThread(Commands, *Selected,
 					Inputs.Resolved.Lighting.bDrawLocalLightVolumes ? &Inputs.Resolved.Lighting.PackedLocalLights : nullptr) : nullptr;

@@ -1,4 +1,5 @@
 #include "Renderers/InstanceCulling.h"
+#include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/ComputePass.h"
 #include "Math/Operations.h"
 #include "RDG/RDGShaderParameterStruct.h"
@@ -110,9 +111,8 @@ namespace Durin
 	FInstanceCullingResources::FInstanceCullingResources() = default;
 	FInstanceCullingResources::~FInstanceCullingResources() = default;
 
-	auto FInstanceCullingResources::Prepare_RenderThread(EGPUCullingFailure Failure, bool bPrecachePipeline) -> bool
+	auto FInstanceCullingResources::Prepare_RenderThread(bool bPrecachePipeline) -> bool
 	{
-		if (Failure == EGPUCullingFailure::ShaderUnavailable || Failure == EGPUCullingFailure::PipelineUnavailable) return false;
 		if (!State)
 		{
 			auto Shader = GetGlobalShaderMap().GetShader<FInstanceCullingComputeShader>();
@@ -360,10 +360,10 @@ namespace Durin
 	}
 
 	auto FInstanceCullingManager::AddBatch(FInstanceCullingContext& Context, FInstanceCullingTelemetry& Telemetry,
-		FInstanceCullingDrawParams& Output, bool bAsyncCompute, bool bObserveVisibility, EGPUCullingFailure Failure) -> void
+		FInstanceCullingDrawParams& Output, bool bAsyncCompute, bool bObserveVisibility) -> void
 	{
 		require(&Context.Manager == this);
-		DeferredBatches.push_back({&Context, &Telemetry, &Output, bAsyncCompute, bObserveVisibility, Failure});
+		DeferredBatches.push_back({&Context, &Telemetry, &Output, bAsyncCompute, bObserveVisibility});
 	}
 
 	auto FInstanceCullingManager::EndDeferredCulling(FRDGBuilder& Graph) -> void
@@ -374,13 +374,13 @@ namespace Durin
 			const auto& First = Batches.front();
 			size_t CandidateCount = First.Context->CandidateCount;
 			size_t Count = 1;
-			if (CandidateCount && First.Failure == EGPUCullingFailure::None)
+			if (CandidateCount)
 			{
 				for (; Count < Batches.size(); ++Count)
 				{
 					const auto& Next = Batches[Count];
 					const auto NextCount = Next.Context->CandidateCount;
-					if (Next.Failure != EGPUCullingFailure::None || !NextCount
+					if (!NextCount
 						|| Next.Context->InstanceSceneData != First.Context->InstanceSceneData
 						|| Next.bAsyncCompute != First.bAsyncCompute
 						|| NextCount > FInstanceCullingContext::MaximumCandidates - CandidateCount)
@@ -393,7 +393,7 @@ namespace Durin
 			if (Count == 1 || !BuildDeferredBatch(Graph, Batch))
 				for (const auto& Entry : Batch)
 					*Entry.Output = Entry.Context->BuildRenderingCommands(
-						Graph, *Entry.Telemetry, Entry.bAsyncCompute, Entry.bObserveVisibility, Entry.Failure);
+						Graph, *Entry.Telemetry, Entry.bAsyncCompute, Entry.bObserveVisibility);
 			Batches = Batches.subspan(Count);
 		}
 		DeferredBatches.clear();
@@ -413,8 +413,7 @@ namespace Durin
 		{
 			const auto& Context = *Entry.Context;
 			auto Uniform = MakeInstanceCullingUniform(Context.View->Location, Context.View->Frustum, Context.CandidateCount);
-			bCanDispatch &= Uniform.has_value() && Entry.Failure != EGPUCullingFailure::ShaderUnavailable
-				&& Entry.Failure != EGPUCullingFailure::PipelineUnavailable && Entry.Failure != EGPUCullingFailure::CommandAdmission;
+			bCanDispatch &= Uniform.has_value();
 			if (bShared && !bCanDispatch) return false;
 			ViewParameters.push_back(Uniform.value_or(FInstanceCullingUniform{}));
 			ViewParameters.back().FirstArgument = ArgumentCount;
@@ -533,14 +532,14 @@ namespace Durin
 	}
 
 	auto FInstanceCullingContext::BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingTelemetry& Telemetry,
-		bool bAsyncCompute, bool bObserveVisibility, EGPUCullingFailure Failure) -> FInstanceCullingDrawParams
+		bool bAsyncCompute, bool bObserveVisibility) -> FInstanceCullingDrawParams
 	{
 		FInstanceCullingDrawParams Output;
 		if (!CandidateCount)
 			RecordBuild(Telemetry, bAsyncCompute);
 		else
 		{
-			const FInstanceCullingManager::FDeferredBatch Batch{this, &Telemetry, &Output, bAsyncCompute, bObserveVisibility, Failure};
+			const FInstanceCullingManager::FDeferredBatch Batch{this, &Telemetry, &Output, bAsyncCompute, bObserveVisibility};
 			const bool bBuiltBatch = Manager.BuildDeferredBatch(Graph, std::span(&Batch, 1));
 			require(bBuiltBatch);
 		}

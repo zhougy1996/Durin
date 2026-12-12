@@ -5,8 +5,6 @@
 #include "Renderers/InstanceCulling.h"
 #include "Renderers/MeshDrawCommandStats.h"
 
-#include "Renderers/SceneRendererProfiling.h"
-
 #include "Renderers/SceneRenderGraphTypes.h"
 #include "Renderers/GBufferRenderer.h"
 #include "Renderers/MeshRendererShared.h"
@@ -72,7 +70,7 @@ namespace Durin
 
 	auto QueueGBufferInstanceCulling(FInstanceCullingManager& CullingManager, const FPreparedReceiverGeometry& Receiver,
 		FResolvedSceneResources& Resolved, FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute,
-		bool bObserveVisibility, EGPUCullingFailure Failure) -> void;
+		bool bObserveVisibility) -> void;
 
 	struct FGBufferFeatureInputs final
 	{

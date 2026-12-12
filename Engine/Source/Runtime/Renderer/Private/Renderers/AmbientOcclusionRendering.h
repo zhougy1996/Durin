@@ -11,7 +11,6 @@ namespace Durin
 	class FGroundTruthAmbientOcclusionRenderer;
 	class FRendererRDGAllocator;
 	struct FGBufferGraphOutput;
-	struct FRendererFaultInjection;
 	struct FSceneRenderTelemetry;
 	struct FViewResourcePreparation;
 
@@ -27,7 +26,7 @@ namespace Durin
 
 	auto PrepareAmbientOcclusion_RenderThread(FRHICommandListImmediate& Commands,
 		FGroundTruthAmbientOcclusionRenderer& Renderer, FViewResourcePreparation& Demand,
-		const FRendererFaultInjection& Faults, const std::optional<FAmbientOcclusionPassSettings>& Request)
+		const std::optional<FAmbientOcclusionPassSettings>& Request)
 		-> std::optional<FAmbientOcclusionPassSettings>;
 
 	struct FAmbientOcclusionGraphOutput final

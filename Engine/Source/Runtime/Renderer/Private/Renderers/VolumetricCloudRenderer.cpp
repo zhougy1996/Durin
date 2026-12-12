@@ -517,7 +517,7 @@ namespace Durin
 	}
 
 	auto FVolumetricCloudRenderer::PrepareSpatialDraw(FRHICommandListImmediate& CommandList, const FRenderInput& Input,
-		FSpatial::FRouteDecision Route, bool bOmitUniform) -> FPreparedSpatialDraw
+		FSpatial::FRouteDecision Route) -> FPreparedSpatialDraw
 	{
 		const uint32 OutputWidth = Input.OutputWidth ? Input.OutputWidth : Input.Width;
 		const uint32 OutputHeight = Input.OutputHeight ? Input.OutputHeight : Input.Height;
@@ -599,13 +599,7 @@ namespace Durin
 		);
 		Uniform.Jitter[0] = Jitter.x;
 		Uniform.Jitter[1] = Jitter.y;
-		if (!bOmitUniform) Draw.Uniform = CommandList.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
-		if (!Draw.Uniform.Buffer || Draw.Uniform.Size != sizeof(Uniform))
-		{
-			Draw.Uniform = {};
-			Draw.Counters.Reason = ERouteReason::InvalidInputs;
-			return Draw;
-		}
+		Draw.Uniform = CommandList.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
 		const uint64 Samples = uint64(Draw.Viewport.Width) * Draw.Viewport.Height * Parameters.PrimarySampleCount;
 		Draw.Counters = MakeCounters(Route, Samples, Samples * Parameters.LightSampleCount);
 		return Draw;
@@ -655,7 +649,7 @@ namespace Durin
 			 .Parameters = Inputs.Cloud->Parameters, .View = &Inputs.View,
 			 .QualityTier = CanonicalizeVolumetricCloudQuality(Inputs.View.Settings.VolumetricCloud.Quality),
 			 .SuccessfulSequence = Inputs.Temporal.SuccessfulSequence, .Width = CloudWidth, .Height = CloudHeight,
-			 .OutputWidth = Width, .OutputHeight = Height}, Decision, Inputs.ResourceFailure == ESceneResourceFailure::CloudSpatialUniform);
+			 .OutputWidth = Width, .OutputHeight = Height}, Decision);
 		if (Draw.Counters.Route == ERoute::Disabled)
 		{
 			RecordSpatialCounters(Inputs.Telemetry, Draw.Counters);
@@ -850,13 +844,7 @@ namespace Durin
 		Uniform.Target[1] = static_cast<float>(Extent.Height);
 		Uniform.Target[2] = HistoryWeight;
 		Uniform.Target[3] = bHistoryAccepted ? 1.0f : 0.0f;
-		const FRHIUniformBufferRange UniformBuffer = CommandList.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
-		if (UniformBuffer.Buffer == nullptr
-			|| UniformBuffer.Size != sizeof(Uniform))
-		{
-			return {};
-		}
-		return {UniformBuffer, Sampler};
+		return {CommandList.CreateUniformBufferRange(&Uniform, sizeof(Uniform)), Sampler};
 	}
 
 	auto FVolumetricCloudRenderer::AddTemporalPass(FRDGBuilder& Graph, const FVolumetricCloudPassInputs& Inputs,
@@ -867,11 +855,11 @@ namespace Durin
 		return AddTemporalReconstruction(Graph, Inputs.Commands, Spatial,
 			{.View = &Inputs.View, .TemporalContext = &Inputs.Temporal, .ViewState = Inputs.ViewState,
 			 .Parameters = Inputs.Cloud->Parameters, .QualityTier = CanonicalizeVolumetricCloudQuality(Inputs.View.Settings.VolumetricCloud.Quality),
-			 .CloudHistoryKey = Inputs.Cloud->HistoryKey}, Inputs.ResourceFailure == ESceneResourceFailure::CloudTemporalUniform, &Inputs.Telemetry);
+			 .CloudHistoryKey = Inputs.Cloud->HistoryKey}, &Inputs.Telemetry);
 	}
 
 	auto FVolumetricCloudRenderer::AddTemporalReconstruction(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		FRDGTextureRef Spatial, const FTemporalReconstructionInput& Input, bool bOmitUniform,
+		FRDGTextureRef Spatial, const FTemporalReconstructionInput& Input,
 		FSceneRenderTelemetry* Telemetry) -> FCloudTemporalGraphOutput
 	{
 		const auto Policy = FSpatial::ResolveQualityPolicy(Input.QualityTier);
@@ -903,7 +891,6 @@ namespace Durin
 
 		const FSpatial::FExtent Extent{static_cast<uint32>(Spatial->Desc.Extent.x), static_cast<uint32>(Spatial->Desc.Extent.y)};
 		const bool bAccepted = Input.TemporalContext->bHistoryValid && History.CanReproject(PolicyKey, Input.CloudHistoryKey, Extent.Width, Extent.Height);
-		if (bOmitUniform) return {Spatial};
 		const auto Draw = PrepareTemporalDraw(Commands, *Input.View, *Input.TemporalContext, Input.Parameters,
 			Extent, Policy.HistoryWeight, bAccepted);
 		if (!Draw.Uniform.Buffer) return {Spatial};
@@ -951,7 +938,7 @@ namespace Durin
 		}
 		FRDGBuilder Graph;
 		const auto Current = ImportCloudTexture(Graph, Input.CurrentCloud, "Cloud.Current");
-		const auto Output = AddTemporalReconstruction(Graph, CommandList, Current, Input, false, nullptr);
+		const auto Output = AddTemporalReconstruction(Graph, CommandList, Current, Input, nullptr);
 		if (Output.Status == ECloudHistoryStatus::Unavailable) return Result;
 		Graph.Execute(CommandList);
 		auto& History = Input.ViewState->GetVolumetricCloudHistory();
@@ -992,9 +979,8 @@ namespace Durin
 	{
 		const auto SceneColor = Inputs.BaseScene.Color.Texture;
 		if (!Inputs.Prepared->bCompositeReady || !SceneColor) return Inputs.BaseScene;
-		const auto Uniform = Inputs.ResourceFailure == ESceneResourceFailure::CloudCompositeUniform ? FRHIUniformBufferRange{} :
-			PrepareCompositeUniform(Inputs.Commands, SceneColor->Desc.Extent, Temporal.Cloud->Desc.Extent,
-				Inputs.CloudShadow.Visibility != nullptr, Temporal.Status, Inputs.View);
+		const auto Uniform = PrepareCompositeUniform(Inputs.Commands, SceneColor->Desc.Extent, Temporal.Cloud->Desc.Extent,
+			Inputs.CloudShadow.Visibility != nullptr, Temporal.Status, Inputs.View);
 		if (!Uniform.Buffer) return Inputs.BaseScene;
 
 		const auto [Width, Height] = Inputs.Extent;
@@ -1056,9 +1042,7 @@ namespace Durin
 		Uniform.Debug[0] = static_cast<float>(DebugMode);
 		Uniform.Debug[1] = static_cast<float>(HistoryStatus);
 		Uniform.Debug[2] = bHasShadow ? 1.0f : 0.0f;
-		const FRHIUniformBufferRange UniformBuffer =
-			CommandList.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
-		return UniformBuffer.Size == sizeof(Uniform) ? UniformBuffer : FRHIUniformBufferRange{};
+		return CommandList.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
 	}
 
 	auto FVolumetricCloudRenderer::ReleaseResources_RenderThread() -> void

@@ -123,10 +123,9 @@ namespace Durin
 			if (View.PipelineState.bNeedsGBuffer)
 			{
 				GBufferLayout.AddView(Index, View.Logical.PreparedView->Receiver.StaticMeshes.GBufferLayout);
-				if (View.Logical.Qualification.Faults.RasterFailure != ESceneRasterFailure::GBuffer)
-					QueueGBufferInstanceCulling(InstanceCullingManager, View.Logical.PreparedView->Receiver, View.Resolved.Scene,
-						View.Observation.Telemetry.View.GBuffer, Family.Options.bEnableAsyncCompute,
-						View.Observation.MeshDrawCommandStats.CollectGPUVisibilityStats(), View.Logical.Qualification.Faults.GPUCullingFailure);
+				QueueGBufferInstanceCulling(InstanceCullingManager, View.Logical.PreparedView->Receiver, View.Resolved.Scene,
+					View.Observation.Telemetry.View.GBuffer, Family.Options.bEnableAsyncCompute,
+					View.Observation.MeshDrawCommandStats.CollectGPUVisibilityStats());
 			}
 		}
 		if (const auto Layout = GBufferLayout.GetLayout())
@@ -150,8 +149,6 @@ namespace Durin
 			{
 				Bindings = GBufferLayout.BindView(Index,
 					View.Logical.PreparedView->Receiver.StaticMeshes.GBufferLayout, *SceneTextures.GBuffer);
-				if (View.Logical.Qualification.Faults.RasterFailure == ESceneRasterFailure::GBuffer)
-					Bindings->Textures.Colors[0] = nullptr;
 			}
 			SetViewScope(Index);
 			for (const auto& Extension : Extensions) Extension->PreRenderView_RenderThread(Graph, View);
@@ -299,8 +296,7 @@ namespace Durin
 			.DefaultWhite = GraphResources.DefaultWhite,
 			.DefaultShadowArray = GraphResources.DefaultShadowArray,
 			.Environment = GraphResources.Environment,
-			.bDeferredSceneColor = bDeferredSceneColor,
-			.Failure = Logical.Qualification.Faults.RasterFailure});
+			.bDeferredSceneColor = bDeferredSceneColor});
 		if (!BaseSceneOutput)
 		{
 			View.SceneResult = BaseSceneOutput.error();
@@ -313,7 +309,6 @@ namespace Durin
 			.Temporal = View.Transaction.Temporal, .ViewState = View.Transaction.ViewState,
 			.Density = GraphResources.CloudDensity, .Prepared = Resolved.Scene.VolumetricCloudPasses.Spatial,
 			.BaseScene = *BaseSceneOutput, .CloudShadow = CloudShadowOutput,
-			.ResourceFailure = Logical.Qualification.Faults.ResourceFailure,
 			.Extent = SceneTextures.Extent});
 		AddSingleLayerWaterPasses(Graph, Commands, View,
 			View.SceneColorOutput, Resolved.Scene, Service.FullscreenGeometry,

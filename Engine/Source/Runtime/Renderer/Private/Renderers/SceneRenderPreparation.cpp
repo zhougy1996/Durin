@@ -468,10 +468,9 @@ namespace Durin
 			};
 			const auto AllocationSample = RendererSamples::LocalLightAllocation.Get();
 			const uint64 Before = AllocationSample ? DeviceAllocatedBytes() : 0;
-			if (ViewInfo.Logical.Qualification.Faults.ResourceFailure != ESceneResourceFailure::LocalLightAllocation)
-				Resources.LocalBuffer = GDynamicRHI->RHICreateBuffer(CommandList,
-					FRHIBufferCreateDesc::Create("View.LocalLights", Bytes, sizeof(uint32),
-						EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy | EBufferUsageFlags::UnorderedAccess));
+			Resources.LocalBuffer = GDynamicRHI->RHICreateBuffer(CommandList,
+				FRHIBufferCreateDesc::Create("View.LocalLights", Bytes, sizeof(uint32),
+					EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy | EBufferUsageFlags::UnorderedAccess));
 			if (AllocationSample) AllocationSample(DeviceAllocatedBytes() - Before);
 		}
 		else
@@ -482,7 +481,6 @@ namespace Durin
 					sizeof(FForwardLocalLightUniform), sizeof(FForwardLocalLightUniform), EBufferUsageFlags::StructuredBuffer));
 			Resources.LocalBuffer = Service.EmptyLocalLights;
 		}
-		if (!Resources.LocalBuffer) return ERenderViewResult::RendererResourcesUnavailable;
 		FViewLightingUniform Lighting = BuildViewLightingUniform(
 			ViewInfo.Logical.MainDirectionalLight, View,
 			bShadowEnabled && DirectionalShadowTexture != nullptr
@@ -502,10 +500,6 @@ namespace Durin
             }
 		ResolvedSceneResources.Lighting.UniformBuffer =
 			CommandList.CreateUniformBufferRange(&Lighting, sizeof(Lighting));
-		if (ResolvedSceneResources.Lighting.UniformBuffer.Buffer == nullptr
-			|| ResolvedSceneResources.Lighting.UniformBuffer.Size != sizeof(Lighting))
-			return ERenderViewResult::RendererResourcesUnavailable;
-
 
 		if (PreparedView.VolumetricCloud)
 		{

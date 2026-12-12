@@ -46,7 +46,6 @@ namespace Durin
 		FGraphicsPipelineStateInitializer PipelineInitializer;
 		std::vector<FRHIShaderParameterResource> Bindings;
 		std::vector<TRefCountPtr<FRHIResource>> Resources;
-		bool bFailSceneTextureView = false;
 	};
 
 	enum class EPostProcessOutputLoad { ClearView, ClearFamily, Load };

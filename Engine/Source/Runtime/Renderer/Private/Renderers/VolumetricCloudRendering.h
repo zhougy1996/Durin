@@ -16,8 +16,6 @@ namespace Durin
 	struct FGBufferGraphOutput;
 	struct FViewResourcePreparation;
 	struct FPreparedVolumetricCloud;
-	struct FRendererFaultInjection;
-	enum class ESceneResourceFailure : uint8;
 	struct FResolvedVolumetricCloud;
 	struct FSceneColorGraphOutput;
 	struct FSceneRenderTelemetry;
@@ -44,7 +42,6 @@ namespace Durin
 		const FPreparedVolumetricCloud* Cloud = nullptr;
 		bool bHasMainDirectionalLight = false;
 		const FResolvedVolumetricCloud* Resolved = nullptr;
-		const FRendererFaultInjection& Faults;
 		bool bAllowCompute = true;
 		FSceneTextureExtent OutputExtent;
 		bool bProductionDeferred = false;
@@ -155,7 +152,6 @@ namespace Durin
 		const std::optional<FPreparedCloudSpatial>& Prepared;
 		const FSceneColorGraphOutput& BaseScene;
 		const FCloudShadowGraphOutput& CloudShadow;
-		ESceneResourceFailure ResourceFailure{};
 		FSceneTextureExtent Extent;
 	};
 

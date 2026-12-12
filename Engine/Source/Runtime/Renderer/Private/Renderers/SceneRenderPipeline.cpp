@@ -105,8 +105,6 @@ namespace Durin
 		FViewResourcePreparation& Demand, FInstanceCullingResources& CullingResources, bool bPrepareOnly) -> ERenderViewResult
 	{
 		RendererPrivate::FRenderStageTimings Timings(bPrepareOnly, "ResolveView");
-		const auto& PreparedView = *ViewInfo.Logical.PreparedView;
-		const auto& Qualification = ViewInfo.Logical.Qualification;
 		auto& ViewState = ViewInfo.Transaction.ViewState;
 		Timings.Next("PrepareSkydome");
 		if (auto& Environment = ViewInfo.Logical.PreparedView->Environment)
@@ -125,26 +123,6 @@ namespace Durin
 		// Route preparation only needs the sampling sequence. Do not begin history
 		// mutation while resource routes and component admission are being decided.
 		if (ViewState) ViewInfo.Transaction.Temporal.SuccessfulSequence = ViewState->GetVolumetricCloudHistory().GetSuccessfulSequence();
-		if (const auto& Pending = Qualification.Faults.PendingMesh)
-		{
-			const auto Withhold = [&](const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved) {
-				for (uint32 Index = 0; Index < Prepared.GetNumSections(); ++Index)
-				{
-					const auto& Draw = Prepared.GetDraw(Index);
-					if (const auto* Primitive = Prepared.GetPrimitive(Draw); Primitive && Primitive->PrimitiveId.Value == Pending->Primitive)
-						Resolved.Draws[Draw.ResolvedIndex].bReady = false;
-				}
-				Demand.Retry();
-			};
-			auto& SceneResources = ViewInfo.Resolved.Scene;
-			if (!Pending->ShadowCascade)
-				Withhold(PreparedView.Receiver.StaticMeshes, SceneResources.Receiver.StaticMeshes);
-			else if (SceneResources.DirectionalShadow && *Pending->ShadowCascade < PreparedView.DirectionalShadow->View.CascadeCount)
-			{
-				const auto Cascade = *Pending->ShadowCascade;
-				Withhold(PreparedView.DirectionalShadow->StaticMeshes[Cascade], SceneResources.DirectionalShadow->StaticMeshes[Cascade]);
-			}
-		}
 		Timings.Next("PrepareFeatureResources");
 		return PrepareFeatureResources_RenderThread(CommandList, ViewInfo, Demand, CullingResources, bPrepareOnly);
 	}
@@ -159,7 +137,7 @@ namespace Durin
 		Telemetry.View.StaticMesh.WithheldPrimitives = AdmitStaticMeshDraws(
 			ViewPlan.Receiver.StaticMeshes, ViewInfo.Resolved.Scene.Receiver.StaticMeshes);
 		if (!RendererPrivate::SetupMeshDrawCommands(CommandList, ViewPlan.Receiver.StaticMeshes,
-			ViewInfo.Resolved.Scene.Receiver.StaticMeshes, Options.bEnableDynamicInstancing, &Graph, &Qualification.Faults.RejectDraw))
+			ViewInfo.Resolved.Scene.Receiver.StaticMeshes, Options.bEnableDynamicInstancing, &Graph))
 			return ERenderViewResult::RendererResourcesUnavailable;
 		if (ViewInfo.Resolved.Scene.DirectionalShadow && ViewInfo.Resolved.Scene.DirectionalShadow->bEnabled)
 			for (uint32 Cascade = 0; Cascade < ViewPlan.DirectionalShadow->View.CascadeCount; ++Cascade)
@@ -507,7 +485,7 @@ namespace Durin
 				 .Cloud = PreparedView.VolumetricCloud ? &*PreparedView.VolumetricCloud : nullptr,
 				 .bHasMainDirectionalLight = ViewInfo.Logical.MainDirectionalLight != nullptr,
 				 .Resolved = ResolvedSceneResources.VolumetricCloud ? &*ResolvedSceneResources.VolumetricCloud : nullptr,
-				 .Faults = Qualification.Faults, .bAllowCompute = !Qualification.Comparison.bForceFragmentVolumetricCloud,
+				 .bAllowCompute = !Qualification.Comparison.bForceFragmentVolumetricCloud,
 				 .OutputExtent = OutputExtent, .bProductionDeferred = bWantsProductionDeferred},
 				Demand, Service.VolumetricCloudRenderer, Service.VolumetricCloudShadowRenderer);
 			const FRHICapabilities* Capabilities = GDynamicRHI
@@ -522,7 +500,7 @@ namespace Durin
 				{
 					ResolvedSceneResources.GBufferInstanceCullingMode = !Capabilities || !Capabilities->bSupportsIndirectDraw
 						? EInstanceCullingMode::Unsupported
-						: CullingResources.Prepare_RenderThread(Qualification.Faults.GPUCullingFailure, bPrecache)
+						: CullingResources.Prepare_RenderThread(bPrecache)
 							? EInstanceCullingMode::Enabled : EInstanceCullingMode::ResourcesUnavailable;
 				}
 				FeatureBatch.Observe(StaticMeshRenderer.PrepareGBufferPipelines_RenderThread(
@@ -546,7 +524,7 @@ namespace Durin
 					return ERenderViewResult::RendererResourcesUnavailable;
 			}
 			ResolvedSceneResources.AmbientOcclusion = PrepareAmbientOcclusion_RenderThread(CommandList,
-				Service.GroundTruthAmbientOcclusionRenderer, Demand, Qualification.Faults, FeaturePlan.AmbientOcclusionRequest);
+				Service.GroundTruthAmbientOcclusionRenderer, Demand, FeaturePlan.AmbientOcclusionRequest);
 			if (FeaturePlan.bGBufferDebug
 				&& !Service.GBufferDebugRenderer.EnsureResources_RenderThread(CommandList, bPrecache))
 			{

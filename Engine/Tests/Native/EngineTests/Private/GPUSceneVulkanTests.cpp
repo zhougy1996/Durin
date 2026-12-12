@@ -194,19 +194,27 @@ namespace Durin
 						std::as_bytes(Scene->GPUScene->GetPrimitiveSceneData()),
 						std::as_bytes(Scene->GPUScene->GetInstanceSceneData()),
 						std::as_bytes(Scene->GPUScene->GetInstancePayloadData())};
+					std::array<FByteBuffer, 3> Pixels;
 					for (uint32 Index = 0; Index < Readback.size(); ++Index)
 					{
-						FByteBuffer Bytes;
-						ASSERT_TRUE(Commands.ReadTexture2D(Readback[Index], 0, 0, Bytes));
-                        Commands.PollReadbacks(); Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-                        EXPECT_FALSE(BufferReadbacks[Index].IsInFlight());
-                        if (CancelReadbacks) EXPECT_EQ(BufferReadbacks[Index].GetState(), ERHIGPUReadbackState::Canceled);
-                        else {
-                            ASSERT_TRUE(BufferReadbacks[Index].IsReady());
-                            const auto* Direct = static_cast<const std::byte*>(BufferReadbacks[Index].Lock(static_cast<uint32>(Bytes.size())));
-                            ASSERT_TRUE(Direct); EXPECT_TRUE(std::equal(Bytes.begin(), Bytes.end(), Direct));
-                            BufferReadbacks[Index].Unlock();
-                        }
+						ASSERT_TRUE(Commands.ReadTexture2D(Readback[Index], 0, 0, Pixels[Index]));
+					}
+					Commands.PollReadbacks();
+					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+					for (uint32 Index = 0; Index < Readback.size(); ++Index)
+					{
+						const auto& Bytes = Pixels[Index];
+						auto& Request = BufferReadbacks[Index];
+						EXPECT_FALSE(Request.IsInFlight());
+						if (CancelReadbacks) EXPECT_EQ(Request.GetState(), ERHIGPUReadbackState::Canceled);
+						else
+						{
+							ASSERT_TRUE(Request.IsReady());
+							const auto* Direct = static_cast<const std::byte*>(Request.Lock(static_cast<uint32>(Bytes.size())));
+							ASSERT_TRUE(Direct);
+							EXPECT_TRUE(std::equal(Bytes.begin(), Bytes.end(), Direct));
+							Request.Unlock();
+						}
 						ASSERT_GE(Bytes.size(), Expected[Index].size());
 						EXPECT_TRUE(std::ranges::equal(Expected[Index], std::span(Bytes).first(Expected[Index].size())));
 						EXPECT_TRUE(std::ranges::all_of(std::span(Bytes).subspan(Expected[Index].size()), [](std::byte Byte) { return Byte == std::byte{0}; }));

@@ -54,7 +54,7 @@ namespace Durin
 
 	auto QueueGBufferInstanceCulling(FInstanceCullingManager& CullingManager, const FPreparedReceiverGeometry& Receiver,
 		FResolvedSceneResources& Resolved, FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute,
-		bool bObserveVisibility, EGPUCullingFailure Failure) -> void
+		bool bObserveVisibility) -> void
 	{
 		const auto CullingMode = Resolved.GBufferInstanceCullingMode;
 		const bool bUseGPUCulling = CullingMode == EInstanceCullingMode::Enabled;
@@ -69,7 +69,7 @@ namespace Durin
 			const auto Sources = RendererPrivate::BuildMeshDrawCommandCullingPayloads(Receiver.StaticMeshes,
 				Resolved.Receiver.StaticMeshes, {RendererPrivate::EMeshPipelinePass::GBuffer});
 			bHasGPUCandidates = MeshPass.SetupDrawCommands(CullingManager, ViewId, Sources,
-				&OverflowCandidates, Failure == EGPUCullingFailure::MetadataBudget ? 0 : FInstanceCullingContext::MaximumGeneratedBytes, &Admission);
+				&OverflowCandidates, FInstanceCullingContext::MaximumGeneratedBytes, &Admission);
 		}
 		Telemetry.GPUCullingPolicyDisabledViews += CullingMode == EInstanceCullingMode::Disabled ? 1u : 0u;
 		Telemetry.GPUCullingBelowThresholdCandidates += Admission.BelowThresholdCandidates;
@@ -88,7 +88,7 @@ namespace Durin
 		case EInstanceCullingMode::Disabled: break;
 		}
 		if (auto* Context = MeshPass.GetInstanceCullingContext())
-			CullingManager.AddBatch(*Context, Telemetry, Resolved.GBufferInstanceCulling, bAsyncCompute, bObserveVisibility, Failure);
+			CullingManager.AddBatch(*Context, Telemetry, Resolved.GBufferInstanceCulling, bAsyncCompute, bObserveVisibility);
 	}
 
 	auto AddGBufferPasses(

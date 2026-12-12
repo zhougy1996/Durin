@@ -62,7 +62,6 @@
 #include "RenderPipelineCreation.h"
 #include "PipelineStateCache.h"
 #include "Threading/ThreadEvent.h"
-#include "Renderers/SceneRendererProfiling.h"
 #include "Texture/TextureCubeRenderResource.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
 
@@ -1774,34 +1773,6 @@ TEST_F(FThumbnailVulkanTests, TexturePreviewPreservesRawChannelsSrgbAndAspectRat
 		EXPECT_EQ(Pixels[Center + 3], Channel == ETexturePreviewChannel::RGBA ? std::byte{128} : std::byte{255});
 
 	}
-}
-
-TEST_F(FThumbnailVulkanTests, SceneCaptureUsesOrdinaryOptionalEffectFallback)
-{
-    using namespace Durin;
-    FThumbnailPreviewScene Scene(Contract);
-    FThumbnailRenderTarget Pool(Contract.Output);
-    ASSERT_TRUE(Pool.IsAvailable()) << Pool.GetDiagnostic();
-
-    FByteBuffer WarmPixels;
-    std::string Error;
-    ASSERT_EQ(FinishSceneCapture(Pool, Scene, WarmPixels, Error), true) << Error;
-    ASSERT_FALSE(WarmPixels.empty());
-
-    auto Policy = std::make_shared<std::unique_ptr<FScopedRendererQualificationPolicy>>();
-    EnqueueRenderCommand("HoldThumbnailOptionalResource", [Policy](FRHICommandListImmediate&) {
-        *Policy = std::make_unique<FScopedRendererQualificationPolicy>(FRendererQualificationPolicy{
-            .Faults = {.PendingFeature = EScenePreparationPending::AmbientOcclusion}});
-    });
-    FlushRenderingCommands();
-
-    FByteBuffer CompletePixels;
-    EXPECT_TRUE(FinishSceneCapture(Pool, Scene, CompletePixels, Error)) << Error;
-    EXPECT_FALSE(CompletePixels.empty());
-    // Restore on the render thread even when a preceding expectation fails.
-    EnqueueRenderCommand("ReleaseThumbnailOptionalResource", [Policy](FRHICommandListImmediate&) { Policy->reset(); });
-    FlushRenderingCommands();
-
 }
 
 TEST_F(FThumbnailVulkanTests, CaptureSucceedsWithComponentPSOPrecachingDisabled)

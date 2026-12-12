@@ -1,6 +1,5 @@
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshSelectionDiagnostics.h"
-#include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "RHICommandList.h"
 #include "RDG/RDGParameters.h"
@@ -384,8 +383,7 @@ namespace Durin::RendererPrivate
 	}
 
 	auto SetupMeshDrawCommands(FRHICommandListImmediate& Commands,
-		const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, bool bAllowDynamicInstancing, FRDGBuilder* Graph,
-		const FMeshDrawRejection* Rejection) -> bool
+		const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, bool bAllowDynamicInstancing, FRDGBuilder* Graph) -> bool
 	{
 		std::vector<uint32> MergedIds;
 		std::vector<const FPreparedStaticMeshDraw*> SourceDraws(Resolved.Draws.size());
@@ -409,7 +407,6 @@ namespace Durin::RendererPrivate
 		{
 			auto& Target = *Entry;
 			const auto Pass = PassKey.Pass;
-			const auto Rejected = Rejection && Rejection->Pass == Pass ? Rejection->Primitive : std::nullopt;
 			const bool bWaterPass = Pass == EMeshPipelinePass::SingleLayerWater || Pass == EMeshPipelinePass::SingleLayerWaterDepth;
 			if (Target.VisibleMeshDrawCommands.empty()) continue;
 			require(!Target.bFinalized);
@@ -434,7 +431,6 @@ namespace Durin::RendererPrivate
 					&& Primitive->CollectedBinding->Declaration && Draw.Command->Geometry.ElementCount != 0
 					&& std::isfinite(Draw.TranslucentSortDepth) && Draw.Command->PipelineKey.Material == Draw.Command->Material.PlanningPassIdentity
 					&& Draw.Command->SortKey.Pipeline[0] == static_cast<uint32>(Item.BasePass) && Draw.Command->Pass == Item.BasePass);
-				if (Rejected == Primitive->PrimitiveId.Value) Item.bSourceReady = false;
 				Item.NumInstances = Sources[Item.SourceDrawIndex].SceneData.RangeInstanceCount;
 				if (const auto& Owner = Sources[Item.SourceDrawIndex].SceneData.Buffers; Owner
 					&& std::ranges::find(Target.SceneDataOwners, Owner) == Target.SceneDataOwners.end()) Target.SceneDataOwners.push_back(Owner);

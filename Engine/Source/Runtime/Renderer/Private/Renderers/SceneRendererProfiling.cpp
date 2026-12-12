@@ -1,19 +1,11 @@
 #include "Renderers/SceneRendererProfiling.h"
 #include "RDG/RDG.h"
-#include "RenderPipelineCreation.h"
 
 namespace Durin
 {
 	namespace
 	{
 		thread_local FRendererQualificationPolicy GRendererQualificationPolicy;
-	}
-
-	auto FRendererFaultInjection::ApplyPreparationPending(EScenePreparationPending Feature) const -> bool
-	{
-		if (PendingFeature != Feature) return false;
-		FRenderPipelinePreparationBatch::MarkResourcePending();
-		return true;
 	}
 
 	FScopedRendererQualificationPolicy::FScopedRendererQualificationPolicy(

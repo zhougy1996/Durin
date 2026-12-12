@@ -1,6 +1,5 @@
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/GroundTruthAmbientOcclusionRenderer.h"
-#include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/SceneViewPreparation.h"
 
 namespace Durin
@@ -19,13 +18,12 @@ namespace Durin
 
 	auto PrepareAmbientOcclusion_RenderThread(FRHICommandListImmediate& Commands,
 		FGroundTruthAmbientOcclusionRenderer& Renderer, FViewResourcePreparation& Demand,
-		const FRendererFaultInjection& Faults, const std::optional<FAmbientOcclusionPassSettings>& Request)
+		const std::optional<FAmbientOcclusionPassSettings>& Request)
 		-> std::optional<FAmbientOcclusionPassSettings>
 	{
 		if (!Request) return std::nullopt;
 		FViewResourcePreparation::FBatch Batch(Demand);
-		if (Faults.ApplyPreparationPending(EScenePreparationPending::AmbientOcclusion)
-			|| !Renderer.EnsureResources_RenderThread(Commands, Batch, Request->Quality))
+		if (!Renderer.EnsureResources_RenderThread(Commands, Batch, Request->Quality))
 			return std::nullopt;
 		return Request;
 	}

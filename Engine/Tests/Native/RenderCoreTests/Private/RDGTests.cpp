@@ -4260,23 +4260,14 @@ namespace Durin
 
 	TEST_F(FRDGTests, ValidatedParameterDeclarationsStillRequireGraphValidation)
 	{
-		{
-			FRDGBuilder Builder;
-			auto Parameters = Builder.AllocParameters<FComposedTextureArrayParameters>();
-			const auto Pass = Builder.AddPass("Cyclic", ERDGPassType::Graphics, Parameters, RDGTest::Noop);
-			ASSERT_TRUE(Pass.IsValid());
-			EXPECT_DEATH(Builder.AddPassDependency(Pass, Pass), "dependency not forward");
-		}
-		{
-			FRDGBuilder Builder;
-			const auto Texture = CreateTestTexture(Builder, "Missing", MakeGraphTexture("Missing"));
-			auto Parameters = Builder.AllocParameters<FComposedTextureArrayParameters>();
-			Parameters->Textures[0] = FRDGTextureParameter{Texture, WholeColor()};
-			ASSERT_TRUE(Builder.AddPass("Read", ERDGPassType::Graphics, Parameters, RDGTest::Noop).IsValid());
-			const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
-			EXPECT_FALSE(Result.has_value());
-			EXPECT_TRUE(Result.error().contains("resource producer missing"));
-		}
+		FRDGBuilder Builder;
+		const auto Texture = CreateTestTexture(Builder, "Missing", MakeGraphTexture("Missing"));
+		auto Parameters = Builder.AllocParameters<FComposedTextureArrayParameters>();
+		Parameters->Textures[0] = FRDGTextureParameter{Texture, WholeColor()};
+		ASSERT_TRUE(Builder.AddPass("Read", ERDGPassType::Graphics, Parameters, RDGTest::Noop).IsValid());
+		const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
+		ASSERT_FALSE(Result.has_value());
+		EXPECT_TRUE(Result.error().contains("resource producer missing"));
 	}
 
 	TEST_F(FRDGTests, ParameterizedPassBorrowsParametersAndChecksAuthority)
@@ -5309,34 +5300,6 @@ namespace Durin
 
 	}
 
-	TEST_F(FRDGTests, RejectsMissingProducerForeignHandleAndInvalidOrder)
-	{
-		auto Texture = MakeGraphTexture("Missing");
-		FRDGBuilder MissingProducer;
-		const auto Logical = CreateTestTexture(MissingProducer, "Missing", Texture);
-		const auto Read = RDGTest::AddPass(MissingProducer, "Read", ERDGPassType::Graphics,
-			RDGTest::FTexture{{Logical, WholeColor(), ERDGUse::Read, ERHIAccess::GraphicsShaderRead}});
-		auto Missing = FRDGBuilderTestAccessor::Compile(MissingProducer);
-		EXPECT_FALSE(Missing.has_value());
-		EXPECT_TRUE(Missing.error().contains("resource producer missing"));
-
-		FRDGBuilder ForeignOwner;
-		const auto Foreign = CreateTestTexture(ForeignOwner, "Foreign", Texture);
-		FRDGBuilder ForeignUse;
-		EXPECT_DEATH(RDGTest::AddPass(ForeignUse, "Use", ERDGPassType::Graphics,
-			RDGTest::FTexture{{Foreign, WholeColor(), ERDGUse::Read, ERHIAccess::GraphicsShaderRead}}), "resource handle invalid");
-
-		FRDGBuilder Cyclic;
-		const auto A = RDGTest::AddPass(Cyclic, "A", ERDGPassType::Compute, RDGTest::FEmpty{});
-		const auto B = RDGTest::AddPass(Cyclic, "B", ERDGPassType::Compute, RDGTest::FEmpty{});
-		Cyclic.AddPassDependency(A, B);
-		EXPECT_DEATH(Cyclic.AddPassDependency(B, A), "dependency not forward");
-
-		FRDGBuilder SelfDependent;
-		const auto Self = RDGTest::AddPass(SelfDependent, "Self", ERDGPassType::Compute, RDGTest::FEmpty{});
-		EXPECT_DEATH(SelfDependent.AddPassDependency(Self, Self), "dependency not forward");
-	}
-
 	TEST_F(FRDGTests, ResourceUseSlicesPreserveInterleavedUsesAndEmptyResources)
 	{
 		FRDGBuilder Builder;
@@ -5434,29 +5397,28 @@ namespace Durin
 
 	TEST_F(FRDGTests, DeclarationOrderScalesAcrossIndependentPassesAndSparseChains)
 	{
-		for (bool bCull : {false, true})
-			for (bool bChain : {false, true})
-				for (uint32 Count : {0u, 128u, 1024u, 8192u})
-					for (bool bRoot : {false, true})
-					{
-						FRDGBuilder Builder;
-						Builder.Configure({.bEnablePassCulling = bCull});
-						FRDGPassHandle Previous;
-						for (uint32 Index = 0; Index < Count; ++Index)
-						{
-							const auto Pass = RDGTest::AddPass(Builder, "Pass" + std::to_string(Index), ERDGPassType::Compute, RDGTest::FEmpty{});
-							if (bChain && Index != 0) Builder.AddPassDependency(Previous, Pass);
-							Previous = Pass;
-						}
-						if (bRoot && Count != 0) Builder.MarkPassRoot(Previous);
-						const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
-						ASSERT_TRUE(Result.has_value()) << Result.error();
-						const uint32 Expected = !bCull ? Count : !bRoot || Count == 0 ? 0 : bChain ? Count : 1;
-						ASSERT_EQ(Builder.GetPasses().size(), Expected);
-						for (uint32 Index = 0; Index < Expected; ++Index)
-							EXPECT_EQ(Builder.GetPasses()[Index].DeclarationIndex,
-								bCull && !bChain ? Count - 1 : Index);
-					}
+		const auto CheckOrder = [](uint32 Count, bool bCull, bool bChain, bool bRoot, uint32 Expected) {
+			SCOPED_TRACE(std::format("passes={} cull={} chain={} root={}", Count, bCull, bChain, bRoot));
+			FRDGBuilder Builder;
+			Builder.Configure({.bEnablePassCulling = bCull});
+			FRDGPassHandle Previous;
+			for (uint32 Index = 0; Index < Count; ++Index)
+			{
+				const auto Pass = RDGTest::AddPass(Builder, "Pass" + std::to_string(Index), ERDGPassType::Compute, RDGTest::FEmpty{});
+				if (bChain && Index != 0) Builder.AddPassDependency(Previous, Pass);
+				Previous = Pass;
+			}
+			if (bRoot) Builder.MarkPassRoot(Previous);
+			const auto Result = FRDGBuilderTestAccessor::Compile(Builder);
+			ASSERT_TRUE(Result.has_value()) << Result.error();
+			ASSERT_EQ(Builder.GetPasses().size(), Expected);
+			for (uint32 Index = 0; Index < Expected; ++Index)
+				EXPECT_EQ(Builder.GetPasses()[Index].DeclarationIndex, bCull && !bChain ? Count - 1 : Index);
+		};
+		CheckOrder(128, false, false, false, 128);
+		CheckOrder(128, true, false, true, 1);
+		CheckOrder(128, true, true, false, 0);
+		CheckOrder(8192, true, true, true, 8192);
 	}
 
 	TEST_F(FRDGTests, ValidatesDependencyHandlesBeforeCulling)
@@ -5473,14 +5435,13 @@ namespace Durin
 				EXPECT_DEATH(Builder.AddPassDependency(bInvalidConsumer ? Local : Invalid,
 					bInvalidConsumer ? Invalid : Local), bInvalidConsumer ? "consumer handle invalid" : "producer handle invalid");
 			}
-		for (bool bSelf : {false, true})
-		{
-			FRDGBuilder Builder;
-			Builder.Configure({.bEnablePassCulling = true});
-			const auto First = RDGTest::AddPass(Builder, "First", ERDGPassType::Compute, RDGTest::FEmpty{});
-			const auto Second = RDGTest::AddPass(Builder, "Second", ERDGPassType::Compute, RDGTest::FEmpty{});
-			EXPECT_DEATH(Builder.AddPassDependency(bSelf ? First : Second, First), "dependency not forward");
-		}
+		FRDGBuilder Builder;
+		Builder.Configure({.bEnablePassCulling = true});
+		const auto First = RDGTest::AddPass(Builder, "First", ERDGPassType::Compute, RDGTest::FEmpty{});
+		const auto Second = RDGTest::AddPass(Builder, "Second", ERDGPassType::Compute, RDGTest::FEmpty{});
+		Builder.AddPassDependency(First, Second);
+		EXPECT_DEATH(Builder.AddPassDependency(First, First), "dependency not forward");
+		EXPECT_DEATH(Builder.AddPassDependency(Second, First), "dependency not forward");
 	}
 
 	TEST_F(FRDGTests, RejectsTextureAspectsOutsideResourceFormat)

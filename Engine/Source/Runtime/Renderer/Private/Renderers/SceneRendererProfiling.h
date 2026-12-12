@@ -15,45 +15,7 @@ namespace Durin
 	class FRHICommandListImmediate;
 	class FRHITexture;
 	struct FSceneRenderPlan;
-	// Development-only recording failures exercise outcome propagation and abort.
-	enum class ESceneRasterFailure : uint8
-	{
-		None,
-		Forward,
-		HybridBootstrap,
-		ProductionDeferred,
-		GBuffer,
-	};
-	enum class EGPUCullingFailure : uint8
-	{
-		None, ShaderUnavailable, PipelineUnavailable, MetadataBudget, CommandAdmission,
-	};
-	// Simulates asynchronous resource preparation for route admission regressions.
-	enum class EScenePreparationPending : uint8
-	{
-		None, AmbientOcclusion, CloudComposite, CloudTemporal
-	};
 	enum class EWaterVolumeReadback : uint8 { None, ViewTransmission, BedTransmission, RefractionOffset, SurfaceNormal, MouthSurface };
-
-	enum class ESceneResourceFailure : uint8
-	{
-		None, LocalLightAllocation, PostProcessMaterialPreparation, PostProcessMaterialView,
-		CloudSpatialUniform, CloudTemporalUniform, CloudCompositeUniform
-	};
-
-	namespace RendererPrivate { enum class EMeshPipelinePass : uint8; }
-	struct FMeshDrawRejection
-	{
-		RendererPrivate::EMeshPipelinePass Pass{};
-		std::optional<uint64> Primitive;
-	};
-
-	struct FPendingMesh
-	{
-		uint64 Primitive;
-		// An unset cascade targets the camera view.
-		std::optional<uint32> ShadowCascade;
-	};
 
 	struct FRendererComparisonSettings
 	{
@@ -62,23 +24,10 @@ namespace Durin
 		bool bDisableWaterReflections = false;
 	};
 
-	struct FRendererFaultInjection
-	{
-		ESceneResourceFailure ResourceFailure = ESceneResourceFailure::None;
-		EGPUCullingFailure GPUCullingFailure = EGPUCullingFailure::None;
-		ESceneRasterFailure RasterFailure = ESceneRasterFailure::None;
-		EScenePreparationPending PendingFeature = EScenePreparationPending::None;
-		std::optional<FPendingMesh> PendingMesh;
-		FMeshDrawRejection RejectDraw;
-
-		auto ApplyPreparationPending(EScenePreparationPending Feature) const -> bool;
-	};
-
 	// The renderer snapshots these independent test inputs together at submission.
 	struct FRendererQualificationPolicy
 	{
 		FRendererComparisonSettings Comparison;
-		FRendererFaultInjection Faults;
 		EWaterVolumeReadback WaterVolumeReadback = EWaterVolumeReadback::None;
 		// Invoked synchronously after draw admission. The plan is borrowed only for this call.
 		std::function<void(const FSceneRenderPlan&)> ObserveAdmittedDraws;

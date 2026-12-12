@@ -6,7 +6,6 @@
 #include "Renderers/InstanceCullingDrawParams.h"
 #include "Renderers/MeshPipelineDescription.h"
 
-#include "Renderers/SceneRendererProfiling.h"
 
 #include "IRendererModule.h"
 
@@ -76,7 +75,6 @@ namespace Durin
 		FRDGTextureRef DefaultShadowArray = nullptr;
 		FSceneEnvironmentInputs Environment;
 		bool bDeferredSceneColor;
-		ESceneRasterFailure Failure = ESceneRasterFailure::None;
 	};
 
 	inline constexpr std::string_view BaseScenePassName = "Scene.Forward";

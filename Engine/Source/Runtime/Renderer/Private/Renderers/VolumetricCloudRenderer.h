@@ -178,11 +178,11 @@ namespace Durin
 		};
 
 		auto PrepareSpatialDraw(FRHICommandListImmediate& Commands, const FRenderInput& Input,
-			FSpatial::FRouteDecision Route, bool bOmitUniform = false) -> FPreparedSpatialDraw;
+			FSpatial::FRouteDecision Route) -> FPreparedSpatialDraw;
 		void AddSpatialDrawPass(FRDGBuilder& Graph, const FPreparedSpatialDraw& Draw, const FCloudDensityReads& Density,
 			const FRDGTextureParameter& Depth, FRHISampler* Sampler, FRDGTextureRef Target, FSceneRenderTelemetry* Telemetry);
 		auto AddTemporalReconstruction(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FRDGTextureRef Spatial,
-			const FTemporalReconstructionInput& Input, bool bOmitUniform, FSceneRenderTelemetry* Telemetry) -> FCloudTemporalGraphOutput;
+			const FTemporalReconstructionInput& Input, FSceneRenderTelemetry* Telemetry) -> FCloudTemporalGraphOutput;
 		auto PrepareCompositeUniform(FRHICommandListImmediate& Commands, FIntPoint SceneExtent, FIntPoint CloudExtent,
 			bool bHasShadow, ECloudHistoryStatus HistoryStatus, const FSceneView& View) -> FRHIUniformBufferRange;
 		auto EnsureComputeResources_RenderThread() -> bool;

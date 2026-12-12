@@ -7,7 +7,6 @@
 #include "Renderers/GPUSceneRendering.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshPipelineDescription.h"
-#include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/ViewPreparationMath.h"
 
 namespace Durin
@@ -57,7 +56,7 @@ namespace Durin
 		static constexpr size_t MaximumGeneratedBytes = 4 * 1024 * 1024;
 		RENDERER_API FInstanceCullingContext(std::shared_ptr<const FInstanceCullingView> InView, RendererPrivate::FMeshPassKey InPass, FInstanceCullingManager& InManager);
 		RENDERER_API auto SetupDrawCommands(RendererPrivate::FMeshCommandOneFrameArray& VisibleMeshDrawCommands, std::span<const RendererPrivate::FMeshDrawCommandCullingPayload> Sources, size_t* Overflow = nullptr, size_t Budget = MaximumGeneratedBytes, FInstanceCullingAdmissionDiagnostics* Diagnostics = nullptr) -> bool;
-		RENDERER_API auto BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute, bool bObserveVisibility, EGPUCullingFailure Failure) -> FInstanceCullingDrawParams;
+		RENDERER_API auto BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute, bool bObserveVisibility) -> FInstanceCullingDrawParams;
 		RENDERER_API auto SubmitDrawCommands(std::span<const RendererPrivate::FVisibleMeshDrawCommand> VisibleMeshDrawCommands, const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs, uint32 StartIndex, uint32 NumMeshDrawCommands, FRHICommandList& Commands, FMeshDrawCommandStateCache* Cache = nullptr, RendererPrivate::FMeshDrawCommandPassStats* Statistics = nullptr) const -> RendererPrivate::FMeshDrawCommandPassResult;
 		auto GetArgumentIndex(uint32 Draw) const -> uint32
 		{
@@ -102,7 +101,7 @@ namespace Durin
 	public:
 		RENDERER_API FInstanceCullingResources();
 		RENDERER_API ~FInstanceCullingResources();
-		auto Prepare_RenderThread(EGPUCullingFailure Failure, bool bPrecachePipeline) -> bool;
+		auto Prepare_RenderThread(bool bPrecachePipeline) -> bool;
 
 	private:
 		friend class FInstanceCullingContext;
@@ -119,7 +118,7 @@ namespace Durin
 		RENDERER_API auto RegisterView(const FSceneView& View, std::optional<FViewFrustum> Frustum = {}) -> uint32;
 		RENDERER_API auto CreateContext(uint32 ViewId, RendererPrivate::FMeshPassKey Pass) -> std::shared_ptr<FInstanceCullingContext>;
 		auto AddBatch(FInstanceCullingContext& Context, FInstanceCullingTelemetry& Telemetry, FInstanceCullingDrawParams& Output,
-			bool bAsyncCompute, bool bObserveVisibility, EGPUCullingFailure Failure) -> void;
+			bool bAsyncCompute, bool bObserveVisibility) -> void;
 		auto EndDeferredCulling(FRDGBuilder& Graph) -> void;
 		FSceneUniformBuffer& SceneUniforms;
 
@@ -132,7 +131,6 @@ namespace Durin
 			FInstanceCullingDrawParams* Output;
 			bool bAsyncCompute;
 			bool bObserveVisibility;
-			EGPUCullingFailure Failure;
 		};
 
 		auto BuildDeferredBatch(FRDGBuilder& Graph, std::span<const FDeferredBatch> Batches) -> bool;

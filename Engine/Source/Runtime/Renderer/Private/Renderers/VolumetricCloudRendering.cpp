@@ -7,7 +7,6 @@
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/VolumetricCloudRenderer.h"
 
-#include "Renderers/SceneRendererProfiling.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 #include "Resources/TextureSubresourceRange.h"
@@ -99,8 +98,7 @@ namespace Durin
 		PrecacheRoutePipelines();
 
 		FViewResourcePreparation::FBatch Batch(Demand);
-		bool bCompositeReady = !Inputs.Faults.ApplyPreparationPending(EScenePreparationPending::CloudComposite)
-			&& Renderer.EnsureCompositeResources_RenderThread(Commands);
+		bool bCompositeReady = Renderer.EnsureCompositeResources_RenderThread(Commands);
 		if (bCompositeReady && Batch.IsPrecaching())
 		{
 			Renderer.CollectCompositePSOInitializers(Initializers);
@@ -110,8 +108,7 @@ namespace Durin
 		Spatial.bCompositeReady = Batch.Observe(bCompositeReady);
 		if (!Policy.IsFullResolution())
 		{
-			bool bTemporalReady = !Inputs.Faults.ApplyPreparationPending(EScenePreparationPending::CloudTemporal)
-				&& Renderer.EnsureTemporalResources_RenderThread(Commands);
+			bool bTemporalReady = Renderer.EnsureTemporalResources_RenderThread(Commands);
 			if (bTemporalReady && Batch.IsPrecaching())
 			{
 				Renderer.CollectTemporalPSOInitializers(Initializers);

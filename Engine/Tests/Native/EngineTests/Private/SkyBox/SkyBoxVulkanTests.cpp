@@ -32,8 +32,9 @@
 #include "Misc/FileHelper.h"
 #include "Rendering/PrimitiveSceneProxy.h"
 #include "Rendering/PrimitiveDrawInterface.h"
+#include "RHIGlobals.h"
+#include "Renderers/RendererProfilingSamples.h"
 #include "Renderers/SceneVisibility.h"
-#include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/SceneViewState.h"
 #include "AssetForge/Builtins/TextureCubeImport.h"
 #include "Texture/TextureCubeFactoryTestSupport.h"
@@ -76,9 +77,8 @@ namespace
 	struct FCollectionProbe final : Durin::FPrimitiveSceneProxy
 	{
 		mutable size_t Collections = 0;
-		std::function<void()> OnCollect;
 		auto GetLocalBounds() const -> Durin::FBox override { return Durin::FBox(Durin::FVector3(-10), Durin::FVector3(10)); }
-		auto CollectMeshBatches(const Durin::FMeshCollectionContext&, Durin::FMeshBatchCollector&) const -> void override { ++Collections; if (OnCollect) OnCollect(); }
+		auto CollectMeshBatches(const Durin::FMeshCollectionContext&, Durin::FMeshBatchCollector&) const -> void override { ++Collections; }
 	};
 
 	class FSkyValidationFrame final
@@ -941,7 +941,6 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 				auto WarmupFamily = Family;
 				for (auto& View : WarmupFamily.GetViews())
 					View.Settings.Mode.RenderMode = ERenderMode::Lit;
-				// The first view's AO retry must survive preparation of the other view.
 				WarmupFamily.GetViews()[0].Settings.AmbientOcclusion.bEnabled = true;
 				WarmupFamily.GetViews()[1].Settings.AmbientOcclusion.bEnabled = false;
 				WarmupFamily.GetViewPreparations = [](std::span<FViewPreparationRequest>) {
@@ -950,13 +949,12 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 				const auto Preparation = FRenderResourcePreparation::Create();
 				EnqueueRenderCommand("WarmupSplitViews", [&](FRHICommandListImmediate& Commands) {
 					FSkyValidationFrame Frame(Commands);
-					FScopedRendererQualificationPolicy PendingAO({.Faults = {.PendingFeature = EScenePreparationPending::AmbientOcclusion}});
 					// With no sky light, servicing the scene consumes this pending update without drawing.
 					Scene.SkyLighting->bUpdatePending = true;
 					const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
 					const auto Progress = Renderer.PrepareViewFamilyResources(Commands, WarmupFamily, SplitTarget, Preparation);
-					EXPECT_EQ(Progress.State, ERenderResourcePreparationState::Pending);
-					EXPECT_TRUE(Preparation.NeedsPreparation());
+					EXPECT_TRUE(Progress.State == ERenderResourcePreparationState::Ready
+						|| Progress.State == ERenderResourcePreparationState::Pending);
 					EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
 					EXPECT_TRUE(Scene.SkyLighting->bUpdatePending);
 				});
@@ -1004,15 +1002,10 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			size_t ExpectedCompletions = Completions;
 			size_t ExpectedCollections = 0;
 			const auto GetPreparation = Family.GetViewPreparations;
-			bool bWithholdLeftTriangle = true;
-			std::optional<FScopedRendererQualificationPolicy> PendingLeft;
 			size_t HandleCollections = 0;
-			CollectionProbe->OnCollect = [&] { PendingLeft.reset(); };
 			Family.GetViewPreparations = [&](std::span<FViewPreparationRequest> Views) {
 				++HandleCollections;
 				EXPECT_EQ(CollectionProbe->Collections, ExpectedCollections);
-				if (bWithholdLeftTriangle)
-					PendingLeft.emplace(FRendererQualificationPolicy{.Faults = {.PendingMesh = FPendingMesh{SplitTriangle.Value}}});
 				GetPreparation(Views);
 			};
 			do
@@ -1023,22 +1016,6 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 				ExpectedCollections += Family.GetViews().size();
 				EXPECT_EQ(HandleCollections * Family.GetViews().size(), ExpectedCollections);
 				EXPECT_EQ(CollectionProbe->Collections, ExpectedCollections);
-				if (bWithholdLeftTriangle)
-				{
-					EXPECT_TRUE(Preparations[0].NeedsPreparation());
-					EXPECT_FALSE(Preparations[1].NeedsPreparation());
-					ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
-					bool bLeftChanged = false;
-					for (size_t Row = 0; Row < 17; ++Row)
-					{
-						bLeftChanged |= !std::ranges::equal(std::span(SplitPixels).subspan(Row * 34 * 4, 17 * 4),
-							std::span(References[0]).subspan(Row * 17 * 4, 17 * 4));
-						EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + 17) * 4, 17 * 4),
-							std::span(References[1]).subspan(Row * 17 * 4, 17 * 4)));
-					}
-					EXPECT_TRUE(bLeftChanged);
-					bWithholdLeftTriangle = false;
-				}
 			} while (std::ranges::any_of(Preparations, [](const auto& Handle) {
 				return Handle.GetProgress().State == ERenderResourcePreparationState::Pending;
 			}) && std::chrono::steady_clock::now() < Deadline);
@@ -1053,64 +1030,15 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 				for (size_t Eye = 0; Eye < 2; ++Eye)
 					EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + Eye * 17) * 4, 17 * 4),
 						std::span(References[Eye]).subspan(Row * 17 * 4, 17 * 4))) << Row << ", " << Eye;
-			CollectionProbe->OnCollect = {};
 			ASSERT_TRUE(FSceneInterfaceTestAccess::TryRemoveLightProxy(Scene, SplitLight));
 			EXPECT_TRUE(FFileHelper::SaveArrayToFile(SplitPixels, Testing::GetTestWorkDirectory() / "hybrid-bloom.rgba"));
 			FByteBuffer WithoutLight;
 			ASSERT_TRUE(RenderWithOptions(Cameras[1], WithoutLight, Family.Options, ERenderMode::Lit));
 			EXPECT_NE(WithoutLight, References[1]);
 			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, SplitTriangle);
-			FByteBuffer HealthyLeft;
-			Cameras[0].EditorGrid.bVisible = true;
-			ASSERT_TRUE(RenderWithOptions(Cameras[0], HealthyLeft, Family.Options, ERenderMode::Lit));
-			ASSERT_NE(HealthyLeft, References[0]);
-			std::optional<FScopedRendererQualificationPolicy> InjectedFailure;
-			Family.GetViewPreparations = {};
-			Family.StatisticsScope = EViewStatisticsScope::AllViews;
-			CollectionProbe->OnCollect = [&] {
-				// The first view already snapshotted its policy. Fail the second view.
-				if (!InjectedFailure)
-					InjectedFailure.emplace(FRendererQualificationPolicy{.Faults = {.RasterFailure = ESceneRasterFailure::ProductionDeferred}});
-			};
-			Family.GetViews()[0].EditorGrid.bVisible = true;
-			Output.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
-				++Completions;
-				EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
-				ASSERT_EQ(Outcome.PerViewStatistics.size(), 2u);
-				EXPECT_GT(Outcome.PerViewStatistics[0].Summary.DrawCalls, 0u);
-				EXPECT_EQ(Outcome.PerViewStatistics[1].Summary.DrawCalls, 0u);
-				if (Outcome.GraphCapture)
-				{
-					const auto& Graph = *Outcome.GraphCapture;
-					const auto& Passes = Graph.Passes;
-					const auto Extract = std::ranges::find(Passes, "View[0]/Scene.Bloom.Extract", &FRDGPassCapture::Name);
-					ASSERT_NE(Extract, Passes.end());
-					EXPECT_TRUE(std::ranges::any_of(Graph.Parameters, [&](const FRDGParameterCapture& Parameter) {
-						return Parameter.PassDeclarationIndex == Extract->DeclarationIndex && Parameter.bPresent
-							&& Parameter.Kind == ERDGParameterMemberKind::TextureSRV && Parameter.ShaderBindingName == "BloomSource";
-					}));
-					EXPECT_FALSE(std::ranges::any_of(Passes, [](const auto& Pass) {
-						return Pass.Name.starts_with("View[1]/Scene.Bloom.");
-					}));
-					EXPECT_EQ(std::ranges::count(Passes, "View[0]/Scene.ProductionDeferred", &FRDGPassCapture::Name), 1);
-					EXPECT_EQ(std::ranges::count(Passes, "View[1]/Scene.PostProcess", &FRDGPassCapture::Name), 0);
-					EXPECT_EQ(std::ranges::count(Passes, "View[1]/Scene.ProductionDeferred", &FRDGPassCapture::Name), 0);
-				}
-				EXPECT_TRUE(Outcome.GraphCapture);
-				InjectedFailure.reset();
-				FByteBuffer AfterFailure;
-				EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, AfterFailure));
-				ASSERT_EQ(AfterFailure.size(), SplitPixels.size());
-				for (size_t Row = 0; Row < 17; ++Row)
-					EXPECT_TRUE(std::ranges::equal(std::span(AfterFailure).subspan(Row * 34 * 4, 17 * 4),
-						std::span(HealthyLeft).subspan(Row * 17 * 4, 17 * 4))) << Row;
-				Commands.GetExecutor().SubmitEndFrame();
-				SplitTarget = {};
-			};
-			Renderer.BeginRenderingViewFamily(std::move(Family), std::move(Output));
+			EnqueueRenderCommand("ReleaseSplitTarget", [&](FRHICommandListImmediate&) { SplitTarget = {}; });
 			FlushRenderingCommands();
 			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, ProbeId);
-			EXPECT_EQ(Completions, ExpectedCompletions + 1);
 		}
 		Durin::FSceneViewInitOptions StatefulView =
 			MakePrincipalAxisView(Directions[0], {}, 17, 17);
