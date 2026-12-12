@@ -65,8 +65,8 @@ namespace Durin
 		auto ResolveViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& View,
 			FViewResourcePreparation& Preparation, FInstanceCullingResources& CullingResources, bool bPrepareOnly) -> ERenderViewResult;
 		auto SetupMeshDrawCommands(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& ViewInfo) -> ERenderViewResult;
-		auto FinishViews(FRDGBuilder& Graph, FSceneViewFamilyResult& Result, uint64 RecordedDraws) -> void;
-		auto FinishSubmission(FViewInfo&, FRDGBuilder&, FSceneViewStatistics*, std::string_view Scope = {}) -> void;
+		auto FinishViews(FRDGBuilder& Graph, FSceneViewFamilyResult& Result) -> void;
+		auto FinishSubmission(FViewInfo&, FRDGBuilder&, FSceneViewStatistics*) -> void;
 		auto SelectViewState_RenderThread(FViewInfo& ViewInfo) -> void;
 		auto BeginTemporalState_RenderThread(FViewInfo& ViewInfo) -> void;
 		auto PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo,

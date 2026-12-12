@@ -25,7 +25,6 @@ namespace Durin
 			FRDGAllocationStatistics AllocationStatistics;
 			std::optional<FRHIQueueId> GraphicsQueue;
 			std::optional<FRHIQueueId> IndependentComputeQueue;
-			std::vector<uint64> PassDrawCounts;
 			std::vector<FRHIGPUSyncPointRef> SubmissionSyncPoints;
 			uint64 Microseconds = 0;
 		};
@@ -35,6 +34,7 @@ namespace Durin
 		FExecutionState Execution;
 		std::unordered_map<const void*, FGraphUniformBuffer> UniformBuffers;
 		std::string NameScope;
+		FRHIDrawCounter* DrawCounter = nullptr;
 		auto Qualify(std::string_view Name) const -> std::string
 		{
 			return Name.empty() || NameScope.empty() ? std::string(Name) : std::format("{}/{}", NameScope, Name);

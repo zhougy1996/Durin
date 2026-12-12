@@ -9,6 +9,7 @@
 #include "RDG/RDGParameterStruct.h"
 
 #include "RHICommandList.h"
+#include "RHIDrawCounter.h"
 #include "RHIContext.h"
 #include "Shader/Shader.h"
 #include "CoreGlobals.h"
@@ -505,6 +506,8 @@ namespace Durin
 			{ Operations.emplace_back("EndRenderPass"); }
 			auto RHIDispatch(uint32, uint32, uint32) -> void override
 			{ Operations.emplace_back("Dispatch"); }
+			auto RHIDraw(const FRHIDrawArguments&) -> void override
+			{ Operations.emplace_back("Draw"); }
 			auto RHIDrawIndexedIndirect(FRHIBuffer* Buffer, uint64 Offset) -> void override
 			{
 				Operations.emplace_back("DrawIndexedIndirect");
@@ -4691,6 +4694,38 @@ namespace Durin
 		EXPECT_TRUE(Draw.bPresent);
 	}
 
+	TEST_F(FRDGTests, DrawCountersFollowRetainedCallbacksAcrossRecordersAndRepeatedNames)
+	{
+		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
+		ASSERT_TRUE(InitializeTaskScheduler(2));
+		struct FStopScheduler { ~FStopScheduler() { ShutdownTaskScheduler(); } } StopScheduler;
+		FIndirectRecordingContext Backend;
+		FRHICommandListExecutor Executor(Backend);
+		FRHIDrawCounter Left, Right;
+		FRDGBuilder Graph;
+		Graph.Configure({.bEnablePassCulling = true});
+		const auto Draw = [](FRHICommandList& Commands) {
+			Commands.SwitchPipeline(ERHIPipeline::Graphics);
+			Commands.Draw({.VertexCount = 0, .InstanceCount = 1});
+			Commands.Draw({.VertexCount = 3, .InstanceCount = 1});
+		};
+		const auto Add = [&](FRHIDrawCounter* Counter, auto Record) {
+			Graph.SetDrawCounter(Counter);
+			return Graph.AddPass("Same", ERDGPassType::Graphics, Graph.AllocParameters<RDGTest::FEmpty>(), Record);
+		};
+		Graph.MarkPassRoot(Add(&Left, Draw));
+		Graph.MarkPassRoot(Add(&Right, Draw));
+		Graph.MarkPassRoot(Add(&Left, Draw));
+		Add(&Right, Draw);
+		Graph.MarkPassRoot(Add(nullptr, [Draw](FRHICommandListImmediate& Commands) { Draw(Commands); }));
+		Graph.MarkPassRoot(Add(&Left, [Draw](FRHICommandListImmediate& Commands) { Draw(Commands); }));
+		Graph.Execute(Executor.GetImmediateCommandList());
+		EXPECT_EQ(Left.GetDrawCount(), 3u);
+		EXPECT_EQ(Right.GetDrawCount(), 1u);
+		Executor.Submit({}, ERHISubmitFlags::None);
+		EXPECT_EQ(std::ranges::count(Backend.Operations, "Draw"), 5);
+	}
+
 	TEST_F(FRDGTests, ExecutesComputeWrittenIndirectDrawAndDispatchChains)
 	{
 		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
@@ -4711,6 +4746,8 @@ namespace Durin
 
 		FRDGBuilder Builder;
 		Builder.BeginCapture();
+		FRHIDrawCounter DrawCounter;
+		Builder.SetDrawCounter(&DrawCounter);
 		const auto DrawArguments = Builder.CreateBuffer({.Buffer = FRHIBufferDesc(
 			64, 4, EBufferUsageFlags::UnorderedAccess
 				| EBufferUsageFlags::DrawIndirect)}, "DrawArguments");
@@ -4770,7 +4807,7 @@ namespace Durin
 
 		std::vector<uint32> Releases;
 		Allocator.OnRelease = [&](uint32 Id) {
-			EXPECT_EQ(Builder.GetRecordedDrawCount(1), 1u);
+			EXPECT_EQ(DrawCounter.GetDrawCount(), 1u);
 			Releases.push_back(Id);
 		};
 		Allocator.OnAllocate = [&] {
@@ -4779,7 +4816,7 @@ namespace Durin
 			ASSERT_EQ(Capture.Resources.size(), 2u);
 			EXPECT_EQ(Capture.Resources.front().AllocationDisposition, "pending");
 			EXPECT_EQ(Capture.Resources.front().PhysicalAllocationId, 0u);
-			EXPECT_EQ(Builder.GetRecordedDrawCount(1), 0u);
+			EXPECT_EQ(DrawCounter.GetDrawCount(), 0u);
 		};
 		Builder.Execute(
 			Executor.GetImmediateCommandList(), &Allocator);
@@ -4789,9 +4826,7 @@ namespace Durin
 		ASSERT_EQ(Capture.Resources.size(), 2u);
 		EXPECT_EQ(Capture.Resources.front().AllocationDisposition, "allocated");
 		EXPECT_NE(Capture.Resources.front().PhysicalAllocationId, 0u);
-		EXPECT_EQ(Builder.GetRecordedDrawCount(0), 0u);
-		EXPECT_EQ(Builder.GetRecordedDrawCount(1), 1u);
-		EXPECT_EQ(Builder.GetRecordedDrawCount(3), 0u);
+		EXPECT_EQ(DrawCounter.GetDrawCount(), 1u);
 		Executor.Submit({}, ERHISubmitFlags::None);
 		ASSERT_EQ(Backend.IndirectOperations.size(), 2u);
 		EXPECT_EQ(Backend.IndirectOperations[0].second, 16u);

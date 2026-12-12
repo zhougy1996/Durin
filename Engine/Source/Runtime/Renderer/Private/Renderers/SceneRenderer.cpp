@@ -147,6 +147,11 @@ namespace Durin
 
 		InstanceCullingManager.EndDeferredCulling(Graph);
 
+		const auto SetViewScope = [&](size_t Index) {
+			if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
+			Graph.SetDrawCounter(Views[Index].Observation.DrawCounter);
+		};
+
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
@@ -158,7 +163,7 @@ namespace Durin
 				if (View.Logical.Qualification.RasterFailure == ESceneRasterFailure::GBuffer)
 					Bindings->Textures.Colors[0] = nullptr;
 			}
-			if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
+			SetViewScope(Index);
 			AddBasePasses(Graph, Commands, View, Bindings);
 			if (FamilyPipelineState.UsesDeferredSceneColor() && !View.GBufferOutput.Textures)
 				View.SceneResult = ERenderViewResult::RendererResourcesUnavailable;
@@ -167,15 +172,16 @@ namespace Durin
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
-			if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
+			SetViewScope(Index);
 			if (View.SceneResult == ERenderViewResult::Success) AddLightingPasses(Graph, Commands, View);
 		}
 
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
-			if (FamilyPipelineState.bFamilyOutput) Graph.SetNameScope(std::format("View[{}]", Index));
+			SetViewScope(Index);
 			if (Views[Index].SceneResult == ERenderViewResult::Success) AddOutputPasses(Graph, Commands, Views[Index]);
 		}
+		Graph.SetDrawCounter(nullptr);
 		if (AuthoringSink) AuthoringSink(FTime::Nanoseconds() - AuthoringStarted);
 		return true;
 	}

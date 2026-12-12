@@ -13,6 +13,7 @@
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Profiling/Profiling.h"
 #include "RHICommandList.h"
+#include "RHIDrawCounter.h"
 #include "RDG/RDG.h"
 #include "RenderingThread.h"
 #include "CoreGlobals.h"
@@ -60,6 +61,8 @@ namespace Durin
 		check(IsInRenderingThread());
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.RenderView");
 
+		// A collection callback may change qualification policy for the next view.
+		ViewInfo.Logical.Qualification = GetRendererQualificationPolicy();
 		FSceneRenderTelemetry& Telemetry = ViewInfo.Observation.Telemetry;
 		const bool bObserveViewTelemetry = IsViewRenderTelemetryObserved();
 		const bool bCapturePrimary = Family.bCaptureGraph && !bPrepareOnly && &ViewInfo == &Views.front();
@@ -177,7 +180,7 @@ namespace Durin
 		return ERenderViewResult::Success;
 	}
 
-	auto FSceneRenderer::FinishSubmission(FViewInfo& ViewInfo, FRDGBuilder& Graph, FSceneViewStatistics* OutStatistics, std::string_view Scope) -> void
+	auto FSceneRenderer::FinishSubmission(FViewInfo& ViewInfo, FRDGBuilder& Graph, FSceneViewStatistics* OutStatistics) -> void
 	{
 		auto& Telemetry = ViewInfo.Observation.Telemetry;
 		auto& GBuffer = Telemetry.View.GBuffer;
@@ -193,23 +196,15 @@ namespace Durin
 		}
 		FSceneTelemetryPublication(Telemetry, OutStatistics).Commit(
 			*ViewInfo.Logical.PreparedView, ViewInfo.Resolved.Scene, SortedLights, ViewInfo.ViewLightingChannelMask);
-		if (OutStatistics && !Scope.empty())
-		{
-			const auto Passes = Graph.GetPasses();
-			for (uint32 Index = 0; Index < Passes.size(); ++Index)
-				if (Passes[Index].Name.starts_with(Scope))
-					OutStatistics->Summary.DrawCalls += Graph.GetRecordedDrawCount(Index);
-		}
+		if (OutStatistics && ViewInfo.Observation.DrawCounter)
+			OutStatistics->Summary.DrawCalls = ViewInfo.Observation.DrawCounter->GetDrawCount();
 	}
 
 	void FSceneRenderer::PrepareFamilyLights()
 	{
 		const auto Qualification = GetRendererQualificationPolicy();
 		for (auto& View : Views)
-		{
-			View.Logical.Qualification = Qualification;
 			View.Logical.Requirements = BuildSceneViewRequirements(View, Family.Options, Qualification);
-		}
 		if (!Scene) return;
 		const auto Start = Qualification.bMeasureLocalLights ? FTime::Nanoseconds() : 0;
 		GatherAndSortLights(SortedLights);
@@ -347,10 +342,14 @@ namespace Durin
 		FSceneViewFamilyResult Result;
 		if (Family.StatisticsScope == EViewStatisticsScope::AllViews) Result.PerViewStatistics.resize(Views.size());
 		else if (Family.StatisticsScope == EViewStatisticsScope::PrimaryView) Result.PerViewStatistics.resize(1);
-		const uint64 DrawsBefore = Commands.GetNumRecordedDrawCommands();
+		const bool bCountInvocation = Views.size() == 1 && !Result.PerViewStatistics.empty();
+		const uint64 DrawsBefore = bCountInvocation ? Commands.GetNumRecordedDrawCommands() : 0;
 		FHistoryCandidates Histories;
 		FRDGBuilder Graph;
 		if (Family.bCaptureGraph) Graph.BeginCapture();
+		if (Views.size() > 1)
+			for (size_t Index = 0; Index < Result.PerViewStatistics.size(); ++Index)
+				Views[Index].Observation.DrawCounter = Graph.AllocObject<FRHIDrawCounter>();
 		auto& CullingResources = *Graph.AllocObject<FInstanceCullingResources>();
 		auto& InstanceCullingManager = *Graph.AllocObject<FInstanceCullingManager>(GetSceneUniforms(), CullingResources);
 		const auto InitViewsTimingSink = RendererSamples::SceneInitViews.Get();
@@ -380,19 +379,19 @@ namespace Durin
 			Result.PerViewStatistics.clear();
 			return Result;
 		}
-		FinishViews(Graph, Result, Commands.GetNumRecordedDrawCommands() - DrawsBefore);
+		FinishViews(Graph, Result);
+		if (bCountInvocation && !Result.PerViewStatistics.empty())
+			Result.PerViewStatistics.front().Summary.DrawCalls = Commands.GetNumRecordedDrawCommands() - DrawsBefore;
 		return Result;
 	}
 
-	auto FSceneRenderer::FinishViews(FRDGBuilder& Graph, FSceneViewFamilyResult& Result, uint64 RecordedDraws) -> void
+	auto FSceneRenderer::FinishViews(FRDGBuilder& Graph, FSceneViewFamilyResult& Result) -> void
 	{
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
 			if (View.SceneResult != ERenderViewResult::Success) continue;
-			const auto Scope = FamilyPipelineState.bFamilyOutput ? std::format("View[{}]/", Index) : std::string{};
-			FinishSubmission(Views[Index], Graph,
-				Index < Result.PerViewStatistics.size() ? &Result.PerViewStatistics[Index] : nullptr, Scope);
+			FinishSubmission(View, Graph, Index < Result.PerViewStatistics.size() ? &Result.PerViewStatistics[Index] : nullptr);
 		}
 		if (std::ranges::none_of(Views, [](const auto& View) { return View.SceneResult == ERenderViewResult::Success; }))
 		{
@@ -415,8 +414,6 @@ namespace Durin
 					return State;
 				};
 		}
-		if (!Result.PerViewStatistics.empty() && Views.size() == 1)
-			Result.PerViewStatistics.front().Summary.DrawCalls = RecordedDraws;
 	}
 
 	auto FSceneRenderer::SelectViewState_RenderThread(FViewInfo& ViewInfo) -> void

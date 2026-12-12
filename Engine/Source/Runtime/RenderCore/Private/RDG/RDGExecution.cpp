@@ -137,7 +137,6 @@ namespace Durin
 		if (Diagnostics || State->Options.bMeasureTime) ExecuteTimer.emplace(State->Execution.Microseconds);
 		FExecutionContext Context;
 		PrepareExecution(Context, Allocator);
-		State->Execution.PassDrawCounts.resize(Compiled->Passes.size());
 		State->Lifecycle = ERDGBuilderState::Recording;
 		RecordPasses(CommandList, Context);
 		PublishExtractions(Context);
@@ -454,7 +453,6 @@ namespace Durin
 		struct FRecordingWave
 		{
 			std::array<Tasks::TTask<FRHICommandList>, FCompiledState::MaxParallelRecordingPasses> Recordings;
-			std::array<uint64, FCompiledState::MaxParallelRecordingPasses> DrawCounts{};
 			uint32 First = 0;
 			uint32 End = 0;
 			void Wait() const
@@ -469,11 +467,7 @@ namespace Durin
 				DURIN_PROFILE_CPU_ZONE_NAMED("RDG.WaitForRecordingWave");
 				Wave.Wait();
 			}
-			for (uint32 Index = Wave.First; Index < Wave.End; ++Index)
-			{
-				State->Execution.PassDrawCounts[Index] = Wave.DrawCounts[Index - Wave.First];
-				ReleasePass(Index);
-			}
+			for (uint32 Index = Wave.First; Index < Wave.End; ++Index) ReleasePass(Index);
 			Wave.Recordings = {};
 			Wave.First = Wave.End;
 		};
@@ -498,12 +492,10 @@ namespace Durin
 			{
 				const uint32 Offset = Index - First;
 				Wave.Recordings[Offset] = Tasks::Launch("RDG.RecordPass",
-					[this, RecordOwnedPassCommands, Index, &DrawCount = Wave.DrawCounts[Offset]]() noexcept -> FRHICommandList {
+					[this, RecordOwnedPassCommands, Index]() noexcept -> FRHICommandList {
 						try
 						{
-							auto Commands = RecordOwnedPassCommands(Index);
-							DrawCount = Commands.GetNumRecordedDrawCommands();
-							return Commands;
+							return RecordOwnedPassCommands(Index);
 						}
 						catch (const std::exception& Error)
 						{
@@ -633,10 +625,8 @@ namespace Durin
 					{
 						require(Pass.bRasterBegin && Pass.bRasterEnd && !Raster.bOpen);
 						CommandList.SwitchPipeline(ERHIPipeline::Graphics);
-						const auto Before = CommandList.GetNumRecordedDrawCommands();
 						Body.Execute(CommandList,
 							std::make_shared<FRHIParallelRenderPassInfo>(ResolveRasterPassInfo(Index), FName(Pass.Name)));
-						State->Execution.PassDrawCounts[Index] = CommandList.GetNumRecordedDrawCommands() - Before;
 						FinishPass(Index);
 						continue;
 					}
@@ -657,15 +647,11 @@ namespace Durin
 						}
 						else if (bImmediate)
 						{
-							const auto Before = CommandList.GetNumRecordedDrawCommands();
 							Body.Execute(CommandList);
-							State->Execution.PassDrawCounts[Index] = CommandList.GetNumRecordedDrawCommands() - Before;
 						}
 						else
 						{
-							auto PassCommands = RecordOwnedPassCommands(Index);
-							State->Execution.PassDrawCounts[Index] = PassCommands.GetNumRecordedDrawCommands();
-							CommandList.QueueCommandList(std::move(PassCommands));
+							CommandList.QueueCommandList(RecordOwnedPassCommands(Index));
 						}
 					}
 					if (bImmediate && Pass.bRasterEnd)

@@ -4,6 +4,7 @@
 
 #include "RDG/RDGParameters.h"
 #include "RHICommandList.h"
+#include "RHIDrawCounter.h"
 
 #include <memory_resource>
 
@@ -178,6 +179,7 @@ namespace Durin
 		bool bDispatchAfter = false;
 
 	protected:
+		FRHIDrawCounter* DrawCounter = nullptr;
 		RENDERCORE_API FRDGPass(const FInitializer& Init, EMode InMode);
 
 	private:
@@ -202,6 +204,7 @@ namespace Durin
 		{
 			using FList = std::conditional_t<TaskMode == EMode::Owned, FRHICommandList, FRHICommandListImmediate>;
 			auto& List = static_cast<FList&>(Commands);
+			const FRHIDrawCounter::FScope CountDraws(DrawCounter, Commands);
 			const auto& Values = *static_cast<const ParameterStruct*>(GetParameters().GetContents());
 			if constexpr (TaskMode == EMode::ParallelRaster)
 				std::invoke(ExecuteLambda, List, Values, std::move(Info));

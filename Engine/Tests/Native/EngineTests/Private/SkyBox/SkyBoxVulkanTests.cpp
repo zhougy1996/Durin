@@ -1011,6 +1011,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			ASSERT_NE(HealthyLeft, References[0]);
 			std::optional<FScopedRendererQualificationPolicy> InjectedFailure;
 			Family.GetViewPreparations = {};
+			Family.StatisticsScope = EViewStatisticsScope::AllViews;
 			CollectionProbe->OnCollect = [&] {
 				// The first view already snapshotted its policy. Fail the second view.
 				if (!InjectedFailure)
@@ -1020,6 +1021,9 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			Output.FinishOutput = [&](FRHICommandListImmediate& Commands, FRHITexture* Target, FSceneViewFamilyResult Outcome) {
 				++Completions;
 				EXPECT_EQ(Outcome.Result, ERenderViewResult::Success);
+				ASSERT_EQ(Outcome.PerViewStatistics.size(), 2u);
+				EXPECT_GT(Outcome.PerViewStatistics[0].Summary.DrawCalls, 0u);
+				EXPECT_EQ(Outcome.PerViewStatistics[1].Summary.DrawCalls, 0u);
 				if (Outcome.GraphCapture)
 				{
 					const auto& Graph = *Outcome.GraphCapture;

@@ -76,6 +76,8 @@ namespace Durin
 		// 1. Declare graph resources, uploads, and outputs. No GPU work runs here.
 		// Qualify subsequent resource and pass declarations for a repeated graph section.
 		RENDERCORE_API auto SetNameScope(std::string_view Scope) -> void;
+		// Subsequent callbacks contribute until replaced or cleared. The counter must outlive recording.
+		RENDERCORE_API auto SetDrawCounter(FRHIDrawCounter* Counter) -> void;
 		RENDERCORE_API auto RegisterExternalTexture(const FTextureRHIRef& Texture,
 			std::string_view Name, ERHIAccess InitialAccess,
 			ERHIAccess FinalAccess) -> FRDGTextureRef;
@@ -196,8 +198,6 @@ namespace Durin
 		RENDERCORE_API auto GetPasses() const -> std::span<const FRDGCompiledPass>;
 		// Available after recording for retained passes belonging to this graph.
 		RENDERCORE_API auto GetPassQueueInfo(FRDGPassHandle Pass) const -> std::optional<FRDGPassQueueInfo>;
-		// Uses the scheduled index from GetPasses(). Returns zero before recording.
-		RENDERCORE_API auto GetRecordedDrawCount(uint32 PassIndex) const -> uint64;
 		RENDERCORE_API auto GetFinalBarriers() const -> const FRDGBarrierBatch&;
 		RENDERCORE_API auto GetExecutionPlan() const -> const FRDGExecutionPlan&;
 		RENDERCORE_API auto GetStatistics() const -> FRDGStatistics;

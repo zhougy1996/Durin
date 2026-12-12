@@ -412,14 +412,14 @@ After the panels finish updating selection, `FLevelEditorViewportClient::CalcSce
 ### Viewport Rendering Statistics
 
 A family requests `None` (default), `PrimaryView`, or `AllViews` statistics. Each requested view produces one bounded `FSceneViewStatistics` value on success. Its visibility, mesh, shadow, and light
-breakdowns are feature-owned subvalues; headline triangle and draw-call totals
-still describe the complete invocation. Renderer reduces its private
-visibility, geometry, light, and shadow diagnostics only after command
-recording has completed successfully. RHI supplies the total draw-call value
-from the monotonic number of non-empty `Draw` and `DrawIndexed` commands recorded inside
-that exact invocation; the value therefore includes SkyBox, shadow, scene,
-post-process, and editor-assistance graphics passes, but not ImGui or compute
-dispatches. Mesh and shadow breakdown `DrawCalls` also count emitted native
+breakdowns are feature-owned subvalues. Renderer publishes them after
+successful command recording. For a single view, the headline draw count
+uses the immediate command list's draw delta over the invocation. For multiple
+views, Renderer assigns a counter to each requested view across its base,
+lighting and output stages. Shared family work stays outside those counters.
+Pass names have no role in attribution. Immediate, parallel raster and owned
+recorders contribute non-empty RHI draws, including indirect draws. Compute
+dispatches and later ImGui work do not contribute. Mesh and shadow breakdown `DrawCalls` also count emitted native
 submissions, rather than successful logical sources: 64 sources merged into one
 command report one draw. Receiver counts already include GBuffer, forward
 and sorted translucency and must not be added a second time. Shadow counts sum

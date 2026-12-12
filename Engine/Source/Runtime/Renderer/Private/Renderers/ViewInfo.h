@@ -18,6 +18,7 @@
 namespace Durin
 {
 	class FGPUSceneDynamicContext;
+	class FRHIDrawCounter;
 	// Owns all submission-local state and keeps policy, resources, transaction,
 	// and observation lifetimes distinct.
 	struct FViewInfo final : FSceneView
@@ -48,6 +49,7 @@ namespace Durin
 		struct FObservation final
 		{
 			FSceneRenderTelemetry Telemetry;
+			FRHIDrawCounter* DrawCounter = nullptr;
 			RendererPrivate::FMeshDrawCommandStatsManager MeshDrawCommandStats;
 		};
 

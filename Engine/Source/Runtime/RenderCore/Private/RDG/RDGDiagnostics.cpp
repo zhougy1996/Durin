@@ -86,12 +86,6 @@ namespace Durin
 		return FRDGPassQueueInfo{*Scheduled, bIndependent, bIndependent ? Execution.IndependentComputeQueue : Execution.GraphicsQueue};
 	}
 
-	auto FRDGBuilder::GetRecordedDrawCount(uint32 PassIndex) const -> uint64
-	{
-		const auto& Counts = State->Execution.PassDrawCounts;
-		return PassIndex < Counts.size() ? Counts[PassIndex] : 0;
-	}
-
 	auto FRDGBuilder::GetFinalBarriers() const -> const FRDGBarrierBatch&
 	{ return Compiled->FinalBarriers; }
 	auto FRDGBuilder::GetExecutionPlan() const -> const FRDGExecutionPlan&

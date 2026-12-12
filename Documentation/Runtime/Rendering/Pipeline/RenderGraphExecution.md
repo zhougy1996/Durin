@@ -231,8 +231,13 @@ batch commands and pass barriers. RDG registers each recording task with the RHI
 executor in compiled pass order. Dispatch can admit a wave before its first list
 finishes, and the executor can translate a ready prefix while later workers record.
 At the wave boundary, `RDG.WaitForRecordingWave` measures the wait for its
-recorders. The render thread then publishes draw counts and releases last-use
+recorders. The render thread then releases last-use
 resources in compiled order before the next wave, immediate callback, or extraction.
+`SetDrawCounter` associates subsequent declarations with an optional
+`FRHIDrawCounter` until replaced or cleared. Only retained callbacks contribute.
+The counter must remain alive until recording completes. The caller can read
+the aggregate after execution without retaining per-pass statistics.
+
 Queued command payloads retain their owners independently of
 the graph and release them when replay storage retires.
 With a threaded RHI executor and physical queue capabilities, recording dispatches

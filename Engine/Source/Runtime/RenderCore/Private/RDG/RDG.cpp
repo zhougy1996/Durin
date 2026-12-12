@@ -252,6 +252,12 @@ namespace Durin
 		check(Contents && Layout.Metadata);
 	}
 
+	auto FRDGBuilder::SetDrawCounter(FRHIDrawCounter* Counter) -> void
+	{
+		RequireBuilding();
+		State->DrawCounter = Counter;
+	}
+
 	auto FRDGBuilder::SetNameScope(std::string_view Scope) -> void
 	{
 		RequireBuilding();
@@ -663,6 +669,7 @@ namespace Durin
 		FPassPtr Owner(NewPass);
 		auto& Pass = *NewPass;
 		const uint32 Index = static_cast<uint32>(State->Passes.size());
+		Pass.DrawCounter = State->DrawCounter;
 		State->SetupPassResources(Index, Pass);
 		State->Passes.push_back(std::move(Owner));
 		return {State->Owner, Index};
