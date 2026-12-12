@@ -327,7 +327,6 @@ namespace Durin
 				(*Results)[29] = FragmentShadow.SampleCount == 6
 								 && FragmentShadow.TargetBytes == 64u * 32u;
 				Durin::FByteBuffer FragmentShadowPixels;
-				CommandList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				const bool bFragmentShadowRead = GDynamicRHI->RHIReadTexture2D(
 					CommandList, FragmentShadow.Visibility, 0, 0, FragmentShadowPixels
 				);
@@ -343,7 +342,6 @@ namespace Durin
 					&& FVolumetricCloudShadowRenderer::CalculateTargetBytes(64, 32)
 						== 64u * 32u;
 				Durin::FByteBuffer ComputeShadowPixels;
-				CommandList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				const bool bComputeShadowRead = GDynamicRHI->RHIReadTexture2D(
 					CommandList, ComputeShadow.Visibility, 0, 0, ComputeShadowPixels
 				);
@@ -424,7 +422,6 @@ namespace Durin
 				);
 				(*Results)[14] = Composite != nullptr;
 				(*Results)[18] = FragmentTargets && ComputeTargets && CompositeTargets;
-				CommandList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 				(*Results)[7] = GDynamicRHI->RHIReadTexture2D(
 									CommandList, Fragment.Cloud, 0, 0, FragmentPixels
 								)
@@ -477,7 +474,6 @@ namespace Durin
 					FRHITexture* Output = Clouds.Composite_RenderThread(
 						CommandList, *CompositeTargets, SceneColor, Compute.Cloud, Depth,
 						ShadowVisibility, bHistoryAvailable, bHistoryAccepted, View);
-					CommandList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					return Output && GDynamicRHI->RHIReadTexture2D(
 						CommandList, Output, 0, 0, Pixels);
 				};

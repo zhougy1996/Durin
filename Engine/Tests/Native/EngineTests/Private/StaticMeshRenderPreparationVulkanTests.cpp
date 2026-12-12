@@ -1733,6 +1733,16 @@ namespace
 		Durin::FRHICommandListImmediate& Commands;
 	};
 
+	auto PollGeometryReadbacks() -> void
+	{
+		using namespace Durin;
+		EnqueueRenderCommand("PollGeometryReadbacks", [](FRHICommandListImmediate& Commands) {
+			FGeometryQualificationFrame Frame(Commands);
+			Commands.PollReadbacks();
+		});
+		FlushRenderingCommands();
+	}
+
 	auto ReadVisibilityCounts(const Durin::FInstanceCullingCapture& Capture)
 		-> std::optional<Durin::FGPUCullingVisibilityCounts>
 	{
@@ -1742,12 +1752,7 @@ namespace
 		auto State = Capture.PollVisibility(Counts);
 		for (uint32 Poll = 0; State == ERHIGPUReadbackState::Pending && Poll < 128; ++Poll)
 		{
-			EnqueueRenderCommand("PollInstanceCullingVisibility", [](FRHICommandListImmediate& Commands) {
-				FGeometryQualificationFrame Frame(Commands);
-				Commands.PollTextureReadbacks();
-				Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-			});
-			FlushRenderingCommands();
+			PollGeometryReadbacks();
 			State = Capture.PollVisibility(Counts);
 		}
 		EXPECT_EQ(State, ERHIGPUReadbackState::Ready);
@@ -1811,12 +1816,13 @@ namespace
 		if (Capture.PreparationNanoseconds) *Capture.PreparationNanoseconds = 0;
 		if (Capture.RecordingNanoseconds) *Capture.RecordingNanoseconds = 0;
 		const auto Preparation = FRenderResourcePreparation::Create();
-		FTextureRHIRef Target;
+		FTextureRHIRef PendingTarget;
 		auto Result = ERenderViewResult::RendererResourcesPending;
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 		do
 		{
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
+				auto Target = std::move(PendingTarget);
 				FGeometryQualificationFrame Frame(Commands);
 				auto Policy = Capture.DrawPolicy ? *Capture.DrawPolicy : GetRendererQualificationPolicy();
 				if (Capture.CullingFailure) Policy.Faults.GPUCullingFailure = *Capture.CullingFailure;
@@ -1833,7 +1839,11 @@ namespace
                     std::chrono::steady_clock::now() - PreparationStart).count());
 				EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
 				const auto Progress = Preparation.GetProgress();
-				if (Progress.State == ERenderResourcePreparationState::Pending) return;
+				if (Progress.State == ERenderResourcePreparationState::Pending)
+				{
+					PendingTarget = std::move(Target);
+					return;
+				}
 				if (Progress.State != ERenderResourcePreparationState::Ready)
 				{ Result = ERenderViewResult::RendererResourcesUnavailable; return; }
 				if (BeforeDraw) BeforeDraw(Progress);
@@ -1867,13 +1877,15 @@ namespace
 			// Only the host yields between frames; the render thread never joins Shader work.
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		} while (std::chrono::steady_clock::now() < Deadline);
-		if (Result == ERenderViewResult::RendererResourcesPending) Preparation.RequestCancel();
-		EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate&) {
-			if (Result == ERenderViewResult::RendererResourcesPending)
+		if (Result == ERenderViewResult::RendererResourcesPending)
+		{
+			Preparation.RequestCancel();
+			EnqueueRenderCommand("CancelPreparedStaticMeshView", [&](FRHICommandListImmediate&) {
 				Preparation.Retire_RenderThread(ERenderResourcePreparationState::Canceled);
-			Target = {};
-		});
-		FlushRenderingCommands();
+				PendingTarget = {};
+			});
+			FlushRenderingCommands();
+		}
 		return Result;
 	}
 }
@@ -3760,12 +3772,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 							return Q && Q->GetResult().State == ERHIGPUTimingResultState::Ready;
 						};
 						if (!bTimePasses || (Ready(D.RasterTime) && Ready(G.RasterTime) && Ready(G.CullTime))) break;
-						EnqueueRenderCommand("CapturePreparedStaticMeshView", [](FRHICommandListImmediate& Commands) {
-							FGeometryQualificationFrame Frame(Commands);
-							Commands.PollTextureReadbacks();
-							Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-						});
-						FlushRenderingCommands();
+						PollGeometryReadbacks();
 					}
 					EXPECT_EQ(Counts->Candidates, 64u);
 					EXPECT_EQ(Counts->Culled, Enabled ? Outside : 0u);
@@ -4070,10 +4077,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
                         return !Query || Query->GetResult().State == ERHIGPUTimingResultState::Ready;
                     };
                     if (Ready(Observation.RasterTime) && Ready(Observation.CullTime) && Ready(Observation.ShadowTime)) break;
-                    EnqueueRenderCommand("CapturePreparedStaticMeshView", [](FRHICommandListImmediate& Commands) {
-                        FGeometryQualificationFrame Frame(Commands); Commands.PollTextureReadbacks(); Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-                    });
-                    FlushRenderingCommands();
+                    PollGeometryReadbacks();
                 }
             };
             struct FWorkload { const char* Name; uint32 Count; bool Dynamic; uint32 Views; bool Cascades; };

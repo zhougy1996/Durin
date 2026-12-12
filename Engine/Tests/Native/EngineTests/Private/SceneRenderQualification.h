@@ -361,7 +361,6 @@ namespace Durin
 										 .SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback)
 					);
 					if (!Output) return;
-					CommandList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					++GRenderFrameCounterRenderThread;
 					CommandList.GetExecutor().SubmitBeginFrame();
 					FSceneViewInitOptions View = MakeSceneCloudView(Width, Height);
@@ -451,7 +450,6 @@ namespace Durin
 					}
 					if (Prepare && !bDeliberatelyPending && ObservePreparedDraw) ObservePreparedDraw(false);
 					CommandList.GetExecutor().SubmitEndFrame();
-					CommandList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					if (bTimeLocalLights)
 					{
 						CommandList.BlockUntilGPUIdle();
@@ -462,7 +460,6 @@ namespace Durin
 					{
 						GDynamicRHI->RHIReadTexture2D(CommandList, Output, 0, 0, *Pixels);
 						CommandList.PollTextureReadbacks();
-						CommandList.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					}
 				}
 			);
@@ -1062,7 +1059,6 @@ namespace Durin
 					ERenderMode::Lit, ESceneRasterFailure::None, 96, 64, ERasterMode::Wireframe));
 			}
 			for (auto* Light : Lights) FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Light);
-			FlushRenderingCommands();
 		}
 		// Compare the whole receiver against the same spot rendered alone. All filler
 		// lights remain inside the view but their spheres miss the receiver.
@@ -1144,7 +1140,6 @@ namespace Durin
 				EXPECT_FALSE(HasPass("Scene.LightGridInjection"));
 				CompareHDR(Name, Reference, Volume, 2);
 				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Point);
-				FlushRenderingCommands();
 			}
 			const auto Axis = -glm::normalize(ToCenter);
 			struct FSpotCase { const char* Name; FVector3 Position, Direction; float Range, OuterAngle; };
@@ -1165,7 +1160,6 @@ namespace Durin
 				EXPECT_FALSE(HasPass("Scene.LightGridInjection"));
 				CompareHDR(Name, Clustered, Volume, 2);
 				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Spot);
-				FlushRenderingCommands();
 			}
 			// The cone crosses the first eye's 64-pixel tile boundary and the second eye's frustum edge.
 			using FEyeImages = std::array<FByteBuffer, 2>;
@@ -1203,7 +1197,6 @@ namespace Durin
 					Renderer.BeginFrame_RenderThread(Commands);
 					const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
 					Commands.GetExecutor().SubmitEndFrame();
-					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					EXPECT_EQ(Result.Result, ERenderViewResult::Success);
 				});
 				FlushRenderingCommands();
@@ -1248,7 +1241,6 @@ namespace Durin
 					<< " max_rgb_half_ulp=" << MaxError << " alpha_mismatches=" << AlphaErrors << '\n';
 			}
 			FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, EdgeSpot);
-			FlushRenderingCommands();
 			// All three local lights now accumulate directly into HDR.
 			auto* Red = PublishLightForTest<FPointLightSceneProxy>(*Scene, FLightComponentId(25001),
 				FPointLightSceneData{.Position = Center, .Color = {1, 0, 0}, .Intensity = 8000, .Range = 65});
@@ -1263,7 +1255,6 @@ namespace Durin
 			CompareHDR("two points and one spot", MixedReference, MixedVolume, 2);
 			for (auto* Light : std::array<FLightSceneProxy*, 3>{Red, Green, Blue})
 				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Light);
-			FlushRenderingCommands();
 			Reads.PreDisplay = {};
 		}
 		for (auto Route : {ELightReceiver::DeferredLocal, ELightReceiver::ForwardWireframe, ELightReceiver::LitTranslucent})
@@ -1282,7 +1273,6 @@ namespace Durin
 			};
 			auto Remove = [&](FLightSceneProxy* Light) {
 				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Light);
-				FlushRenderingCommands();
 			};
 			const auto Dark = CaptureReceiver(Route);
 			auto* Fifth = Publish(4, true);
@@ -1435,7 +1425,6 @@ namespace Durin
 					}
 				}
 				for (auto* Light : Lights) FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Light);
-				FlushRenderingCommands();
 			}
 			GLocalLightSample = {};
 		}
@@ -1471,7 +1460,6 @@ namespace Durin
 		ExtraOptions = {};
 		FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Point);
 		FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Spot);
-		FlushRenderingCommands();
 
 		ExtraOptions.DeferredDirectionalDebugMode = EDeferredDirectionalDebugMode::Final;
 		CaptureOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution, ERenderMode::Unlit);
