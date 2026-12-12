@@ -497,10 +497,11 @@ namespace
 	auto AddDebugMaterialSlot(Durin::DStaticMesh* Mesh, std::string_view Name) -> void
 	{
 		auto* Slots = static_cast<Durin::FArrayProperty*>(Mesh->GetClass()->FindPropertyByName("MaterialSlots"));
-		EXPECT_NE(Slots, nullptr);
+		ASSERT_NE(Slots, nullptr);
 		const uint64 Index = Slots->Num(Mesh);
-		Slots->Resize(Mesh, Index + 1);
+		ASSERT_TRUE(Slots->Resize(Mesh, Index + 1).has_value());
 		auto* Slot = static_cast<Durin::FMeshMaterialSlotDefinition*>(Slots->GetMutableElementPtr(Mesh, Index));
+		ASSERT_NE(Slot, nullptr);
 		Slot->Name = Durin::FName(Name);
 		Slot->SourceName = std::string(Name);
 		Slot->SourceMaterialIndex = static_cast<uint32>(Index);

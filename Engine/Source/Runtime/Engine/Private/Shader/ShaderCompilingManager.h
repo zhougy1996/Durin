@@ -64,8 +64,8 @@ namespace Durin
 		friend class DMaterialInterface;
 		friend struct FMaterial;
 		friend class FMaterialShaderMap;
-		friend auto IsMaterialCompilationAcceptingRequests() -> bool;
-		friend auto GetMaterialCompilationStatistics() -> FMaterialCompilationStatistics;
+		friend ENGINE_API auto IsMaterialCompilationAcceptingRequests() -> bool;
+		friend ENGINE_API auto GetMaterialCompilationStatistics() -> FMaterialCompilationStatistics;
 		FShaderCompilingManager();
 		struct FJobGroup;
 		auto FinishShaderJobs() -> void;

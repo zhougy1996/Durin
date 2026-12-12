@@ -332,8 +332,8 @@ TEST(FMaterialPropertyEditingTests, ReflectedPositionalMaterialOverrideUsesShare
 	FRenderSceneHarness Harness;
 	Durin::DMaterial* First = MakeExpandedMaterial("FirstDetailsMaterial");
 	Durin::DMaterial* Second = MakeExpandedMaterial("SecondDetailsMaterial");
-	First->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.1, 0.2, 0.3));
-	Second->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.7, 0.6, 0.5));
+	ASSERT_TRUE(First->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.1, 0.2, 0.3)));
+	ASSERT_TRUE(Second->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.7, 0.6, 0.5)));
 	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	Durin::DStaticMeshComponent* Component = Harness.CreateStaticMeshComponent("DetailsMeshComponent");
 	Component->SetStaticMesh(Mesh);
@@ -477,10 +477,10 @@ TEST(FMaterialPropertyEditingTests, StaticMeshComponentValidatesPositionalOverri
 	Component->PostLoad();
 	EXPECT_TRUE(Component->GetOverrideMaterials().empty());
 	EXPECT_EQ(Component->GetMaterialOverride(0), nullptr);
-	Overrides->Resize(Component, Durin::MaximumMeshMaterialSlots + 1ull);
+	ASSERT_TRUE(Overrides->Resize(Component, Durin::MaximumMeshMaterialSlots + 1ull));
 	Component->PostLoad();
 	EXPECT_TRUE(Component->GetOverrideMaterials().empty());
-	Overrides->Resize(Component, 2);
+	ASSERT_TRUE(Overrides->Resize(Component, 2));
 	Inner->SetObjectPropertyValue(Overrides->GetMutableElementPtr(Component, 0), Material);
 	Inner->SetObjectPropertyValue(Overrides->GetMutableElementPtr(Component, 1), nullptr);
 	Component->PostLoad();
@@ -803,10 +803,10 @@ TEST(FMaterialPropertyEditingTests, ParentTransactionsRenderFromCurrentCanonical
 	auto* FirstParent = MakeExpandedMaterial("CanonicalFirstParent");
 	auto* SecondParent = MakeExpandedMaterial("CanonicalSecondParent");
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
-	FirstParent->SetVectorParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.1, 0.2, 0.3));
-	SecondParent->SetVectorParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.7, 0.6, 0.5));
+	ASSERT_TRUE(FirstParent->SetVectorParameterValue(
+		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.1, 0.2, 0.3)));
+	ASSERT_TRUE(SecondParent->SetVectorParameterValue(
+		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.7, 0.6, 0.5)));
 	ASSERT_TRUE(Instance->SetParentEditorOnly(FirstParent));
 
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -857,13 +857,13 @@ TEST(FMaterialPropertyEditingTests, ParentTransactionsRenderFromCurrentCanonical
 	const FSceneSnapshot Redone = CaptureScene(Harness.Scene);
 	ExpectColorNear(GetMaterialBinding(Redone.Material).BaseColor, Durin::FVector4f(0.7f, 0.6f, 0.5f, 1.0f));
 
-	FirstParent->SetVectorParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.9, 0.1, 0.2));
+	ASSERT_TRUE(FirstParent->SetVectorParameterValue(
+		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.9, 0.1, 0.2)));
 	const FSceneSnapshot PreviousParentChanged = CaptureScene(Harness.Scene);
 
 	ExpectColorNear(GetMaterialBinding(PreviousParentChanged.Material).BaseColor, Durin::FVector4f(0.7f, 0.6f, 0.5f, 1.0f));
-	SecondParent->SetVectorParameterValue(
-		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.2, 0.8, 0.4));
+	ASSERT_TRUE(SecondParent->SetVectorParameterValue(
+		Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.2, 0.8, 0.4)));
 	const FSceneSnapshot CurrentParentChanged = CaptureScene(Harness.Scene);
 
 	ExpectColorNear(GetMaterialBinding(CurrentParentChanged.Material).BaseColor, Durin::FVector4f(0.2f, 0.8f, 0.4f, 1.0f));
