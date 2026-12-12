@@ -217,7 +217,8 @@ namespace Durin
 		if (ShaderMapChanged)
 		{
 			ParameterValues = {};
-			InvalidateStaticDrawLists_RenderThread();
+			// A layout change retires these bindings in the buffer recreation path.
+			if (!LayoutChanged) InvalidateStaticDrawLists_RenderThread();
 			bProgramUsesWPO = Program && std::ranges::any_of(Program->GetCompilationOutput().Entries,
 				[](const auto& Entry) { return Entry.Requirements.bUsesWPO; });
 		}
@@ -315,7 +316,11 @@ namespace Durin
 	auto FMaterialRenderProxy::InvalidateUniformExpressionCache_RenderThread(bool RecreateUniformBuffer) -> void
 	{
 		CheckRenderingThread();
-		if (RecreateUniformBuffer) UniformExpressionCache->ReleaseRHI();
+		if (RecreateUniformBuffer)
+		{
+			InvalidateStaticDrawLists_RenderThread();
+			UniformExpressionCache->ReleaseRHI();
+		}
 		else UniformExpressionCache->InvalidateUniformValues();
 		bHasResolvedData = false;
 		GMaterialRenderProxyCounters.UniformCacheInvalidationCount.fetch_add(1);

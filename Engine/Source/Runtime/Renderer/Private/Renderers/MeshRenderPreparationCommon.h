@@ -188,6 +188,7 @@ namespace Durin
 		std::map<RendererPrivate::FMeshPassKey, std::shared_ptr<const RendererPrivate::FMeshPassPipeline>> Pipelines;
 		std::map<RendererPrivate::FMeshPassKey, RendererPrivate::FCachedMeshDrawCommand> SelectedCachedCommands;
 		bool bReady = false;
+		bool bReusedAllCommands = false;
 	};
 
 	template <typename... TBuckets>

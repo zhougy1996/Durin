@@ -923,8 +923,17 @@ TEST(FRendererSceneContractTests, StructuralMaterialPublicationInvalidatesOnlyPr
         Publication.Parameters.push_back(Scalar);
         Durin::Testing::ApplyMaterialTestState(*A, std::move(Publication));
         EXPECT_NE(RebuiltInfo->CommandIndex, INDEX_NONE); EXPECT_NE(OtherInfo->CommandIndex, INDEX_NONE);
+        A->InvalidateUniformExpressionCache_RenderThread(false);
+        EXPECT_EQ(DrawLists.FindCachedCommand(Key, *Primitives[0]).Info, RebuiltInfo);
+        A->InvalidateUniformExpressionCache_RenderThread(true);
+        EXPECT_EQ(RebuiltInfo->CommandIndex, INDEX_NONE);
+        EXPECT_FALSE(DrawLists.FindCachedCommand(Key, *Primitives[0]));
+        EXPECT_EQ(DrawLists.FindCachedCommand(Key, *Primitives[1]).Info, OtherInfo);
+        Scene->UpdateStaticMeshes();
+        const auto AfterRecreation = DrawLists.Publish(Key, DrawSource.MakeCommand(1, true), *Primitives[0], DrawSource.Pipeline);
+        ASSERT_TRUE(AfterRecreation);
         A->ReleaseRHI();
-        EXPECT_EQ(RebuiltInfo->CommandIndex, INDEX_NONE); EXPECT_NE(OtherInfo->CommandIndex, INDEX_NONE);
+        EXPECT_EQ(AfterRecreation.Info->CommandIndex, INDEX_NONE); EXPECT_NE(OtherInfo->CommandIndex, INDEX_NONE);
         DrawLists.Reset();
     });
     FlushRenderingCommands();

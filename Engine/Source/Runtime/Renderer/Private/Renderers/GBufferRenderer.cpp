@@ -88,13 +88,17 @@ namespace Durin
 			MakeDesc("GBufferNormals", EPixelFormat::RGBA8_UNORM),
 			MakeDesc("GBufferSurface", EPixelFormat::RGBA8_UNORM)};
 	}
+	auto FGBufferRenderer::IsLayoutSupported(const FMaterialPlanningPassIdentity& Material, bool bModelData) -> bool
+	{
+		if (!bModelData) return Material.ShaderMap.ShadingModel != EMaterialShadingModel::ClearCoat;
+		const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
+		return Caps && Caps->MaxColorAttachments >= 5;
+	}
+
 	auto FGBufferRenderer::EnsurePipeline_RenderThread(
 		const FPipelineRequest& Request) -> std::shared_ptr<const FPipeline>
 	{
-		if (Request.VertexDeclaration == nullptr) return nullptr;
-		if (Request.Material.ShaderMap.ShadingModel == EMaterialShadingModel::ClearCoat && !Request.bModelData) return nullptr;
-		const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
-		if (Request.bModelData && (!Caps || Caps->MaxColorAttachments < 5)) return nullptr;
+		if (!Request.VertexDeclaration || !IsLayoutSupported(Request.Material, Request.bModelData)) return nullptr;
 		const auto Factory = RendererPrivate::FindMeshVertexFactory(Request.FactoryKey);
 		if (!Factory || Factory->GetLayoutKey() != Request.LayoutKey) return nullptr;
 		const auto& Processor = RendererPrivate::FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, RendererPrivate::EMeshPipelinePass::GBuffer);

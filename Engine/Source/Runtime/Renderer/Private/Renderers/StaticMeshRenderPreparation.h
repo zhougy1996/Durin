@@ -437,8 +437,9 @@ namespace Durin
 			std::vector<FRHIUniformBufferRange> CollectionUniforms;
 		};
 		std::vector<FResolvedMeshDrawRecord> Draws;
-		// Selected before uniform/surface preparation; stable bindings survive into recording.
-		std::vector<bool> PersistentCommandsReused;
+		// Diagnostic snapshot before section resolution. Never supplies drawing resources.
+		std::optional<std::map<std::pair<uint32, RendererPrivate::EMeshPipelinePass>,
+			std::shared_ptr<const RendererPrivate::FCachedMeshDrawCommandInfo>>> CandidateSources;
 		size_t SelectedShadowCommands = 0;
 		// A retained command can reuse its geometry/pipelines while Collection ranges change.
 		// Only unsupported vertex factories allocate the legacy uniform contract.

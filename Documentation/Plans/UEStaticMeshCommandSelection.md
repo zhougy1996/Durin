@@ -23,10 +23,15 @@ consumer checks until Stage 1 proves equivalence. Use standalone native
 tests and offscreen rendering. No editor launch is needed.
 
 The Release Game reference is recorded below. Desktop GPU activity still
-prevents budget acceptance. Allow Stage 1's read-only lookup and opt-in
-comparison to proceed while this gate is open. It provides source parity
-evidence without changing admission or using a candidate for drawing.
-Keep the production cutover gated on the quiet baseline.
+prevents budget acceptance. Stage 1 can compare sources and test reuse of
+an immutable pipeline in a non-shipping opt-in run. Keep the default path
+and full command admission unchanged until the quiet baseline is accepted.
+
+Stage 1 uses one static slot lookup and one per-mesh selection entry point.
+Select the GBuffer variant once the final attachment layout is known. The
+opt-in packet checks static entries directly against the submitted uniform
+range and pipeline. The default packet builds a key. Both still require
+the same input, material and pipeline identity checks.
 
 ## Goal
 
@@ -82,7 +87,7 @@ Keep the logical plan free of resource owners. No second index table is needed.
 | Entry and bucket | `FCachedMeshDrawCommandStorage::Publish` replaces source info even at the same slot. `RemoveEntry` invalidates the old info before index reuse. Buckets can outlive individual sources. | Match the current info and storage, reject retired indices and enter `BeginRecording` after publication. A shared canonical command cannot establish source validity. |
 | Pipeline and route | `SetTransform` invalidates validity and winding changes. `SetPreparationSettings_GameThread` flags a full update for Forward or Hybrid changes. `GetCachedMeshDrawCommands` resets changed generations. | Apply these updates before selection. Require solid eligibility, current factory and pass, depth comparison and final attachment count. Retain the full pipeline comparison for unproven variants. |
 | Material and shaders | `UpdateMaterialBinding`, proxy shader map, properties, compiling state, stable-depth changes and RHI release invalidate affected sources through deferred updates or scene references. | Keep current program readiness and ordered material updates. Recheck source identity after a resubmission. |
-| Uniform and collection resources | `FUniformExpressionCache::UpdateUniformBuffer` can replace the buffer on a changed publication. Explicit recreation releases it. Parameter or collection updates need not invalidate every draw slot. | Compare the effective cache and buffer identity after updates until replacement reliably retires affected entries. Preserve same-buffer value updates, collection ranges and current texture targets. |
+| Uniform and collection resources | `FUniformExpressionCache::UpdateUniformBuffer` can replace the buffer on a changed publication. Explicit recreation now retires dependent commands before release. Parameter or collection updates need not invalidate every draw slot. | Compare the effective cache and buffer identity after updates until replacement reliably retires affected entries. Preserve same-buffer value updates, collection ranges and current texture targets. |
 | Per-view data | GPUScene, view and pass preparation supply instance IDs, lighting, texture views and cascade bias. | Validate current scene membership and ranges. Rebind per submission and preserve the non-GPUScene primitive uniform path. |
 
 ### Admission and retries
@@ -214,12 +219,21 @@ removing any consumer checks.
 
 ### Stage 1: Select commands by source and variant
 
-Read-only comparison depends on the Stage 0 identity audit and count probes.
+Comparison depends on the Stage 0 identity audit and count probes.
 Keep the existing consumer authoritative until the remaining baseline gate passes.
 
-- [ ] Add a Renderer-private relevance lookup independent of resolved pipelines
+- [x] Add a Renderer-private relevance lookup independent of resolved pipelines
   and material buffers. Reuse the scene's command indices. Preserve the full
   identity checks at publication and in diagnostic comparisons.
+- [x] Consolidate static slot reads after independent comparison. Route receiver,
+  water and cascade decisions through `FDrawCommandRelevancePacket::AddCommandsForMesh`.
+  Preserve scene-owned retries and separate provider build requests.
+- [x] Compare opt-in pipeline reuse with the default path on the same build.
+  Keep the ordered uniform update, PSO requests and full command lookup.
+  Reject retired sources, foreign storage and generation changes.
+- [x] Compare GBuffer reuse and direct static entry validation with the
+  reference lookup. Keep four and five attachments distinct, enforce
+  Clear Coat requirements and recheck the exact submitted material range.
 - [ ] Close gaps in producer invalidation before trusting early hits. Exercise
   list replacement with the same numeric index, removal of one shared bucket
   owner, LOD readiness, mirrored winding, vertex input, shader, buffer, layout,
@@ -229,6 +243,168 @@ Keep the existing consumer authoritative until the remaining baseline gate passe
   and resulting commands across multiple views, reversed depth and both GBuffer
   layouts. Reject stale selections before dereference, including failed frames.
 
+#### Read-only comparison evidence
+
+Tested base `275ebe961` with this stage's code. The comparison derives the
+variant from the pass processor description, draw state and view layout
+without reading the resolved pipeline or uniform. The first comparison ran
+next to the existing lookup only when tracing. A candidate carries source metadata,
+never authorization to draw. `candidate_rejected` means the old lookup
+rejected an occupied slot. `candidate_mismatch` means an existing hit did
+not select the same source. Keep the two search implementations independent
+until parity is established, then consolidate the slot search.
+
+Release Game repeated the cooked demo with Tracy and timing disabled and
+`DURIN_MESH_SELECTION_TRACE=1`. Both water passes matched all 402
+binding hits and 387 check hits each, and agreed on 15 absent slots each.
+See `Build/MeshSelection/comparison-trace.raw.log` and its XML and CSV.
+The timing runs above precede this code and make no claim about a speedup.
+
+Win64 Release Editor native tests passed without launching the application.
+The 188 scene contracts and focused Vulkan cases covered source lookup,
+material invalidation, family packing, split views, mirrored winding, resource
+replacement, nearest water depth and the five-box shadow fixture. The
+case `ClassifiesResolvedSectionsAndRecomputesPerViewFacts` directly checks
+independent section indices, depth variants, four and five color attachments,
+foreign storage, stale list identity and republishing into the same index.
+Changing only the binding key demonstrates why a matching candidate can
+still require rejection. See `selection.raw.log`, `parity-*.raw.log` and
+matching XML under the same evidence directory.
+
+Across both presets, 6,075 traced static hits matched the source info and
+40 misses had no candidate. No mismatch or rejected candidate occurred in
+those traces. This tests slots reached by the existing consumer only. The
+dynamic provider checks, synthetic binding rejection and tests with no
+static draws do not count as additional static matches.
+
+#### Comparison before section resolution
+
+On top of `f86317cd3`, trace receiver, water depth and cascade candidates
+before resolving the section. For an isolated GBuffer pass requested on a
+Forward receiver, sample before the additional GBuffer pipeline lookup.
+Keep only source info in the resolved view and clear it on reuse. Count a
+missing observation separately as `candidate_unobserved`. The existing
+consumer still validates the current pipeline, input and material resources.
+
+Release repeated the fixtures above, including the 188 scene contracts,
+and added hidden LOD and route changes, shared preparation invalidation
+and material collection snapshots. The classification test now rejects a
+different vertex binding and verifies generation reset retires the held
+source. The material publication contract now checks that explicit buffer
+recreation retires only dependent commands and value invalidation preserves
+them. All 200 tests passed offscreen across both presets.
+
+The `Build/MeshSelection/early-*.raw.log` runs matched 4,497 static hits
+and found 10 absent slots. In `earlyGame-trace.raw.log` each cooked water
+pass matched 789 hits with 15 absent slots and 402 validated sources.
+Per pass and run, all static hits matched and all misses lacked a candidate.
+No mismatch, rejected candidate or missing observation was recorded.
+These comparisons cover only draws reaching the current lookup. Keep the
+remaining Stage 1 gates open for implicit buffer replacement and recovery
+after a failed frame. No section or material work was skipped in this run.
+
+#### Common selection entry point
+
+After the independent comparison on `43fbb1f50`, both reads use
+`FindStaticEntry` for ownership, list, index and variant validation. The
+comparison now tests timing and variant derivation with a shared slot reader.
+Durin returns a storage slot where UE returns a primitive-local info index.
+Keep that distinction private to the storage. The per-view packet classifies
+hits, provider builds and static publication retries. Reuse statistics live
+on the existing resolved record. Selection still follows material updates.
+
+The classification fixture publishes two scalar representations through one
+uniform expression cache. Their retained Vulkan buffers differ. Until the
+slot is republished, the older submission can still use its own buffer and
+the new one must miss. After republication, the old pass fails to begin
+recording, exposes no visible commands and a new pass records successfully.
+Preserve the exact range captured for each submission. Invalidating every
+source sharing the cache on each such change could retire a valid earlier
+submission. This covers recording retry at the pass boundary. End-to-end
+failure recovery with early consumption still needs coverage.
+
+Release repeated all 200 cases above with tracing enabled. The 12 reports
+and raw logs are under `Build/MeshSelection/packet-*` and `packetGame-trace.*`.
+All 6,075 static hits matched, all 40 misses lacked a candidate and no
+observation was missing. Compared with the `early*` runs, the only change
+in per-pass event totals was one extra Forward publication in the expanded
+classification test. Both water passes retained 789 matches and 15 misses each.
+
+#### Pipeline reuse experiment
+
+Set `DURIN_MESH_DRAW_CACHE=early` in a non-shipping process to try the
+published pipeline before resolving the section's shader map. Unset the
+variable for the reference run. `off` still disables persistent draws.
+The first experiment used existing retained local mesh eligibility
+checks and excluded GBuffer. Verify current source and storage, generation,
+input, pass description, declaration, factory, layout and shader map identity.
+Hold the immutable pipeline independently of the slot. Keep processor
+eligibility, material readiness, native PSO requests, surface preparation,
+ordered group updates and the final full command lookup in both modes.
+
+With `DURIN_MESH_SELECTION_TRACE=1`, `section` counts requests. After
+submission-local reuse, non-GBuffer requests entering section preparation
+report `retained_pipeline` or `section_fallback`. These count path choices
+before readiness checks. They do not measure PSO creation or draw success.
+Compare their sum with the reference fallback count and compare all other
+pass totals separately. A section context hit can serve multiple cascades.
+
+The initial pointer-only declaration check reused 39 of 789 hits in each
+cooked water pass (`retainGame-trace.raw.log`). In `layoutGame-trace.raw.log`
+the other 750 had distinct RHI declarations with equal elements. Use the
+same `MatchesVertexDeclaration` function in both paths and still check
+the exact collected input for the source. `equivalent_declaration` counts
+equal layouts at distinct addresses during early lookup.
+
+On base `b1b941521` with this experiment, the same Release selection
+passed in both modes (200 cases each, no editor launch). Compare the 12
+paired XML reports and logs in `Build/MeshSelection/` with stems
+`shared-*` and `sharedGame-trace` against `reference-*` and
+`referenceGame-trace`. The classification case also checks changed
+stride, missing declaration, foreign storage, retirement and generation.
+For each fixture and pass, the two path counts summed to the default
+fallback count. All other event totals except the declaration probe
+matched, including 6,075 static hits and 40 misses per run.
+
+The opt-in path selected 2,341 retained pipelines. In the cooked demo
+each water pass chose 789 retained pipelines and 15 fallbacks from 804
+requests. Of those 789, 750 used equivalent declarations. The five-box
+shadow fixture had 2,265 section requests, 301 retained choices and one
+fallback after submission-local reuse. These are work counts. The trial
+does not qualify timing, bypass material group preparation or establish
+full command admission before section preparation.
+
+#### Direct static lookup and GBuffer
+
+On base `473ac0573`, use the same non-shipping switch to select GBuffer
+pipelines at the final view layout, including an isolated pass on Forward
+receivers. Check the same local geometry, factory layout, material identity,
+declaration, device attachment limit and Clear Coat requirement. Keep
+native precache failure visible to the caller. A missing candidate takes
+the existing GBuffer resolution path.
+
+In the per-view packet, `static_direct` visits the current static slot
+without constructing an owning `FKey`. Compare with `static_key` in the
+default run. Both validate the current input, pipeline identity, uniform
+expression cache and submitted buffer or representation. Scene publication
+and provider lookups still use keys. Both modes skip the payload comparison
+for an up-to-date representation, still check collection targets and visit
+the requested material passes once when preparing missing uniforms.
+
+Release repeated the preceding selection plus
+`FEditorGridVulkanTests.GBufferTargetsCreateAndRecreateAcrossInvalidation`
+without starting the editor. All 201 cases passed per mode. The 13 paired
+reports and traces under `Build/MeshSelection/` use `direct-*` and
+`directGame-trace` versus `keyed-*` and `keyedGame-trace`. All 6,115
+per-view static key builds became direct lookups (6,075 hits, 40 misses).
+GBuffer chose 1,745 retained pipelines and resolved 6,817 of the original
+8,562 requests. Across passes the trial chose 4,086 retained pipelines.
+In each cooked water pass, 804 direct lookups yielded 789 hits and 15 misses.
+After accounting for pipeline and lookup path probes, every per-pass total
+matched. The 12 preceding default traces also matched after excluding the
+new key counter. These checks cover work counts and fixture assertions.
+The selection packet still searches the current slot after group updates.
+
 ### Stage 2: Consume retained receiver commands
 
 Depends on Stage 1 parity. Start with ordinary solid local static meshes.
@@ -237,6 +413,10 @@ Depends on Stage 1 parity. Start with ordinary solid local static meshes.
   Resolve current ownership and frame bindings without reconstructing
   `Record.Pipelines` and `SelectedCachedCommands` for validated hits. Preserve
   resolved indices, final admission, instance mapping and culling.
+- [ ] Move selection ahead of resource resolution in the same packet. Keep
+  variant derivation private and pass frame bindings to recording separately.
+  Remove `MakeKey` from the eligible static hit path only after proving current
+  input, program and exact submission buffer identity without resolving a PSO.
 - [ ] Share readiness checks between prepare-only and interactive paths.
   Preserve native PSO completion, current uniform updates and GPUScene upload
   ordering. Test cold, pending, failed, retried and warm submissions. A missing
@@ -277,8 +457,9 @@ Depends on Stages 2 and 3. Preserve ordered updates for every submission.
 
 Depends on Stages 0–4. Close only with evidence for the final relevant inputs.
 
-- [ ] Remove comparison switches, temporary probes and redundant hit-only
-  scans and containers. Retain the required frame build path. Verify clean
+- [ ] Remove `CandidateSources`, the trace branch of `SelectStaticPipeline`, `TraceCandidate`,
+  comparison switches, temporary probes and redundant hit-only scans and
+  containers. Retain the required frame build path. Verify clean
   error exits and read-scope release. Repeat affected checks after cleanup.
 - [ ] Meet the frozen budgets and correctness checks below. Record tested
   revisions, selections, raw artifact locations, results and any coverage gaps.

@@ -92,7 +92,17 @@ namespace Durin::RendererPrivate
 		RENDERER_API explicit FMeshPassPipeline(FMeshPassPipelineInitializer InInitializer = {});
 		auto GetInitializer() const -> const FMeshPassPipelineInitializer& { return Initializer; }
 		auto GetPassKey() const -> FMeshPassKey { return {Initializer.Pass}; }
+		auto GetStaticVariant() const -> FStaticMeshCommandVariant
+		{
+			return {Initializer.Pass, Initializer.Description.Depth.CompareOp, Initializer.Description.RenderTargets.NumColorRenderTargets};
+		}
 		auto GetIdentity() const -> const std::shared_ptr<const FMeshPipelineIdentity>& { return Identity; }
+		// Different mesh tiles can publish distinct declarations with the same layout.
+		auto MatchesVertexDeclaration(FRHIVertexDeclaration* Declaration) const -> bool
+		{
+			const auto& Cached = Initializer.VertexDeclaration;
+			return Declaration && Cached && (Cached == Declaration || Cached->GetElements() == Declaration->GetElements());
+		}
 	private:
 		const FMeshPassPipelineInitializer Initializer;
 		const std::shared_ptr<const FMeshPipelineIdentity> Identity;
@@ -348,6 +358,16 @@ namespace Durin::RendererPrivate
 		FCachedMeshDrawCommandStorage(const FCachedMeshDrawCommandStorage&) = delete;
 		auto operator=(const FCachedMeshDrawCommandStorage&) -> FCachedMeshDrawCommandStorage& = delete;
 		RENDERER_API auto Attach(FPrimitiveSceneInfo& Owner) -> void;
+		// Metadata identifies a candidate only. Publication can retire the source
+		// before binding validation even when the numeric index is reused.
+		RENDERER_API auto FindStaticCommandInfo(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList& List,
+			uint32 MeshIndex, FStaticMeshCommandVariant Variant, const FVertexFactoryInputBinding* Input = nullptr) const
+			-> std::shared_ptr<const FCachedMeshDrawCommandInfo>;
+		RENDERER_API auto GetRetainedPipeline(const FCachedMeshDrawCommandInfo& Source, const FRenderResourceGeneration& Current) const
+			-> std::shared_ptr<const FMeshPassPipeline>;
+		RENDERER_API auto FindStaticCommand(const FPrimitiveSceneInfo& Owner, const FPreparedStaticMeshPrimitive& Primitive,
+			const FPreparedStaticMeshDraw& Draw, const FMeshPassPipeline& Pipeline, const FRHIResource* MaterialUniform,
+			FResolvedStaticMeshView::FMaterialUniform* Material = nullptr) const -> FCachedMeshDrawCommand;
 		RENDERER_API auto FindCachedCommand(const FKey& Key, const FPrimitiveSceneInfo& Owner,
 			FResolvedStaticMeshView::FMaterialUniform* Material = nullptr, const FVertexFactoryInputBinding* Input = nullptr) const
 			-> FCachedMeshDrawCommand;
@@ -377,8 +397,12 @@ namespace Durin::RendererPrivate
 			std::shared_ptr<const FMeshPipelineIdentity> Pipeline;
 			const FVertexFactoryInputBinding* Input = nullptr;
 			FResolvedStaticMeshView::FMaterialUniform Material;
+			auto Validate(const FVertexFactoryInputBinding* Binding, const std::array<uint64, 2>& ExpectedBindings,
+				const FMeshPipelineIdentity& ExpectedPipeline, FResolvedStaticMeshView::FMaterialUniform* OutMaterial) const
+				-> FCachedMeshDrawCommand;
 		};
-		auto FindEntry(const FKey& Key, const FPrimitiveSceneInfo& Owner) const -> const FEntry*;
+		auto FindStaticEntry(const FPrimitiveSceneInfo& Owner, const FStaticMeshBatchList* List,
+			uint32 MeshIndex, FStaticMeshCommandVariant Variant) const -> const FEntry*;
 		auto RequireWritable() const -> void;
 		auto RemoveEntry(size_t Index) -> void;
 		std::unordered_map<uint32, std::vector<std::weak_ptr<const FStateBucket>>> StateBuckets;

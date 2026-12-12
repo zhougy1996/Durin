@@ -16,6 +16,7 @@ namespace Durin
 {
 	namespace RendererPrivate { class FCachedMeshDrawCommandStorage; struct FCachedMeshDrawCommandInfo; struct FStaticMeshCommandBuildRequest; struct FMeshDrawCommandBindingCache; }
 	class FUniformBuffer;
+	class FVertexFactoryInputBinding;
 	class FScene;
 	class FSceneRenderingService;
 	class FSplineMeshSceneProxy;
@@ -38,6 +39,12 @@ namespace Durin
 			int32 CommandIndex;
 		};
 		std::vector<FCommandSlot> CommandInfos;
+
+		auto GetStaticMeshCommandInfoIndex(RendererPrivate::FStaticMeshCommandVariant Variant) const -> int32
+		{
+			const auto Slot = std::ranges::find(CommandInfos, Variant, &FCommandSlot::Variant);
+			return Slot == CommandInfos.end() ? INDEX_NONE : Slot->CommandIndex;
+		}
 	};
 
 	struct FStaticMeshBatchList
@@ -73,6 +80,9 @@ namespace Durin
 		RENDERER_API auto RetainPrimitiveUniformBuffers(std::span<const uint64> Batches) -> void;
 		RENDERER_API auto GetSceneInfoRef() const -> FPrimitiveSceneInfoRef;
 		auto GetStaticMeshes() const -> const std::shared_ptr<const FStaticMeshBatchList>& { return StaticMeshes; }
+		auto FindStaticCommandInfo(const FStaticMeshBatchList& List, uint32 MeshIndex,
+			RendererPrivate::FStaticMeshCommandVariant Variant, const FVertexFactoryInputBinding* Input) const
+			-> std::shared_ptr<const RendererPrivate::FCachedMeshDrawCommandInfo>;
 		auto GetKind() const -> EPrimitiveSceneProxyKind { return Kind; }
 		auto GetLocalBounds() const -> const FBox& { return LocalBounds; }
 		auto GetWorldBounds() const -> const FBox& { return WorldBounds; }

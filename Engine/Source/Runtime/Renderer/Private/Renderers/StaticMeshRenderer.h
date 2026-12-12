@@ -105,8 +105,8 @@ namespace Durin
 
 		friend class FPrimitiveSceneInfo;
 		friend class RendererPrivate::FMeshPassProcessor;
-		auto PrepareSectionResources_RenderThread(const FPreparedStaticMeshPrimitive* Primitive,
-			const FPreparedStaticMeshDraw& Draw, FResolvedMeshDrawRecord& Record,
+		auto PrepareSectionResources_RenderThread(const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved,
+			const FPreparedStaticMeshDraw& Draw,
 			RendererPrivate::EMeshPipelinePass Pass, FStaticMeshSectionResourceContext* ResourceContext) -> bool;
 		auto EnsureMaterialSamplers_RenderThread(
 			const FMaterialRenderData& Material
@@ -114,7 +114,7 @@ namespace Durin
 		auto EnsureSectionResources_RenderThread(
 			const FPreparedStaticMeshPrimitive& Primitive,
 			const FPreparedStaticMeshDraw& Item,
-			std::shared_ptr<const RendererPrivate::FMeshPassPipeline>& OutPipeline,
+			std::shared_ptr<const RendererPrivate::FMeshPassPipeline>& InOutPipeline,
 			const RendererPrivate::FMeshPassProcessor& Processor
 		) -> bool;
 		struct FState;

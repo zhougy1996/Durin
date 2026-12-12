@@ -943,6 +943,12 @@ namespace Durin
 			auto Equivalent = Requests[0];
 			Equivalent.VertexDeclaration = MakeGBufferVertexDeclaration(Equivalent.FactoryKey);
 			EXPECT_EQ(GBuffer.EnsurePipeline_RenderThread(Equivalent), Retained);
+			auto ClearCoat = Equivalent;
+			ClearCoat.Material.ShaderMap.ShadingModel = FMaterialShaderShadingModelKey(EMaterialShadingModel::ClearCoat);
+			EXPECT_FALSE(FGBufferRenderer::IsLayoutSupported(ClearCoat.Material, false));
+			EXPECT_FALSE(GBuffer.EnsurePipeline_RenderThread(ClearCoat));
+			EXPECT_EQ(FGBufferRenderer::IsLayoutSupported(ClearCoat.Material, true),
+				GDynamicRHI->RHIGetCapabilities()->MaxColorAttachments >= 5);
 			Equivalent.bModelData = true;
 			if (GDynamicRHI->RHIGetCapabilities()->MaxColorAttachments >= 5)
 			{

@@ -67,6 +67,7 @@ namespace Durin
 
 		static auto DescribeTargets(uint32 Width, uint32 Height)
 			-> std::array<FRHITextureCreateDesc, 3>;
+		static auto IsLayoutSupported(const FMaterialPlanningPassIdentity& Material, bool bModelData) -> bool;
 		auto EnsurePipeline_RenderThread(const FPipelineRequest& Request)
 			-> std::shared_ptr<const FPipeline>;
 
