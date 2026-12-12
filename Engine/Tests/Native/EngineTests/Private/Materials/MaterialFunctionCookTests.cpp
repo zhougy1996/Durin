@@ -398,6 +398,7 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	const auto WaterMaterials = std::filesystem::path(FPaths::EngineDir()) / "Plugins/Water/Content/Materials";
 	std::filesystem::copy_file(WaterMaterials / "WaterZoneSurface.dasset", Content / "Materials/WaterZoneSurface.dasset");
 	std::filesystem::copy_file(WaterMaterials / "WaterTextureSurface.dasset", Content / "Materials/WaterTextureSurface.dasset");
+	std::filesystem::copy_file(WaterMaterials / "WaterRiverFlowmaps.dasset", Content / "Materials/WaterRiverFlowmaps.dasset");
 	std::filesystem::copy_file(WaterMaterials.parent_path() / "Textures/WaterSurfaceDetailNormal.dasset",
 		Content / "Textures/WaterSurfaceDetailNormal.dasset");
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/Plugins/Water/", .Owner = EMountOwner::Extension,
@@ -479,13 +480,19 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 		const auto* Input = Mat.GetExpressionInputForProperty(Property);
 		return Input ? Cast<DMaterialExpressionFunctionCall>(Input->Expression.Get()) : nullptr;
 	};
-	ASSERT_EQ(GetFunctionCalls(*Material).size(), 2u);
+	ASSERT_EQ(GetFunctionCalls(*Material).size(), 3u);
 	auto* Waves = RootCall(*Material, EMaterialProperty::MP_WorldPositionOffset);
-	auto* Detail = RootCall(*Material, EMaterialProperty::MP_Normal);
+	auto* River = RootCall(*Material, EMaterialProperty::MP_Normal);
+	ASSERT_TRUE(River);
+	ASSERT_EQ(River->FunctionInputs.size(), 12u);
+	auto* Detail = Cast<DMaterialExpressionFunctionCall>(River->FunctionInputs.front().Input.Expression.Get());
 	ASSERT_TRUE(Waves && Detail);
 	auto* Function = Cast<DMaterialFunction>(Waves->Function.Get());
 	ASSERT_TRUE(Function);
-	FPackagePath DetailPath;
+	FPackagePath DetailPath, RiverPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/Plugins/Water/Materials/WaterRiverFlowmaps", RiverPath));
+	auto* RiverFunction = Cast<DMaterialFunction>(River->Function.Get());
+	ASSERT_TRUE(RiverFunction);
 	ASSERT_TRUE(FPackagePath::TryCreate("/Plugins/Water/Materials/WaterTextureSurface", DetailPath));
 	auto* DetailFunction = Cast<DMaterialFunction>(Detail->Function.Get());
 	ASSERT_TRUE(DetailFunction);
@@ -514,6 +521,7 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	const auto CallerNodes = CaptureNodes(*Material);
 	const auto Signature = Function->GetFunctionSignature();
 	const auto Presentation = Function->GetFunctionPresentation();
+	const auto RiverNodes = CaptureNodes(*RiverFunction);
 	const auto DetailNodes = CaptureNodes(*DetailFunction);
 	const auto OutputBindings = Waves->FunctionOutputs;
 	const auto CaptureInputs = [](const DMaterialExpressionFunctionCall& Call) {
@@ -523,6 +531,7 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 				Binding.Input.OutputIndex, Binding.InputDefault);
 		return Inputs;
 	};
+	const auto RiverInputs = CaptureInputs(*River);
 	const auto InputBindings = CaptureInputs(*Detail);
 	const auto Expected = Testing::CaptureMaterialTestIdentity(*Material);
 	const auto CheckWaterRoots = [&](const DMaterial& Mat) {
@@ -542,21 +551,33 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 		EXPECT_EQ(Displacement->GetOutputId(), Signature.Outputs[0].Id);
 		EXPECT_EQ(Base.GetOutputId(), Signature.Outputs[1].Id);
 		ASSERT_EQ(Detail->FunctionOutputs.size(), 1u);
-		EXPECT_EQ(Normal->GetOutputId(), Detail->FunctionOutputs.front().OutputId);
+		EXPECT_EQ(River->FunctionInputs.front().Input.GetOutputId(), Detail->FunctionOutputs.front().OutputId);
+		ASSERT_EQ(River->Function.Get(), LoadObject<DMaterialFunction>(Testing::MakePackageLeafAssetObjectPathForTests(RiverPath)));
+		ASSERT_EQ(River->FunctionOutputs.size(), 1u);
+		EXPECT_EQ(Normal->GetOutputId(), River->FunctionOutputs.front().OutputId);
 	};
 	ASSERT_NO_FATAL_FAILURE(CheckWaterRoots(*Material));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
 	ASSERT_TRUE(SavePackage(DetailFunction->GetPackage()));
+	ASSERT_TRUE(SavePackage(RiverFunction->GetPackage()));
 	ASSERT_NO_FATAL_FAILURE(CheckStoredCollection("Durin::DMaterialFunctionInterface"));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(MaterialPath));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(DetailPath));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(RiverPath));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(FunctionPath));
 	Material = LoadMaterial();
 	ASSERT_TRUE(Material);
-	ASSERT_EQ(GetFunctionCalls(*Material).size(), 2u);
+	ASSERT_EQ(GetFunctionCalls(*Material).size(), 3u);
 	Waves = RootCall(*Material, EMaterialProperty::MP_WorldPositionOffset);
-	Detail = RootCall(*Material, EMaterialProperty::MP_Normal);
+	River = RootCall(*Material, EMaterialProperty::MP_Normal);
+	ASSERT_TRUE(River);
+	ASSERT_EQ(River->FunctionInputs.size(), 12u);
+	RiverFunction = Cast<DMaterialFunction>(River->Function.Get());
+	ASSERT_TRUE(RiverFunction);
+	EXPECT_EQ(CaptureNodes(*RiverFunction), RiverNodes);
+	EXPECT_EQ(CaptureInputs(*River), RiverInputs);
+	Detail = Cast<DMaterialExpressionFunctionCall>(River->FunctionInputs.front().Input.Expression.Get());
 	ASSERT_TRUE(Waves && Detail);
 	Function = Cast<DMaterialFunction>(Waves->Function.Get());
 	DetailFunction = Cast<DMaterialFunction>(Detail->Function.Get());

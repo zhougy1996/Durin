@@ -38,6 +38,44 @@ namespace Durin
 		WATER_API auto Build(MIR::FEmitter& Emitter) const -> void override;
 	};
 
+	DCLASS(DisplayName = "Water River Flow")
+	class DMaterialExpressionWaterRiverFlow : public DMaterialExpression
+	{
+		GENERATED_BODY()
+	public:
+		explicit DMaterialExpressionWaterRiverFlow(const FObjectInitializer& Initializer) : Super(Initializer) {}
+
+		DPROPERTY()
+		FMaterialExpressionInput Texture;
+		DPROPERTY()
+		FMaterialExpressionInput RepeatMeters;
+		DPROPERTY()
+		FMaterialExpressionInput CycleSeconds;
+		DPROPERTY()
+		FMaterialExpressionInput Strength;
+		DPROPERTY()
+		FMaterialExpressionInput SpeedMultiplier;
+		DPROPERTY()
+		FMaterialExpressionInput FullStrengthSpeed;
+		DPROPERTY()
+		FMaterialExpressionInput NoiseScale;
+		DPROPERTY()
+		FMaterialExpressionInput NoiseAmount;
+
+		auto GetCreationName() const -> std::string_view override { return "Water River Flow"; }
+		auto GetCreationDescription() const -> std::string_view override { return "Advects a normal texture along Water Zone river velocity with two overlapping phases."; }
+		auto GetMenuCategory() const -> std::string_view override { return "Water"; }
+		WATER_API auto GetInputInfo(int32 Index) const -> FMaterialExpressionInputInfo override;
+#if DURIN_WITH_EDITORONLY_DATA
+		auto IsInputConnectionRequired(int32 Index) const -> bool override { return Index == 0; }
+		auto GetOutput(int32 Index) const -> std::optional<FMaterialExpressionOutput> override
+		{
+			return SingleMaterialOutput(Index, EMaterialProgramValueType::Float3);
+		}
+#endif
+		WATER_API auto Build(MIR::FEmitter& Emitter) const -> void override;
+	};
+
 	DCLASS(DisplayName = "Water Detail Blend")
 	class DMaterialExpressionWaterDetailBlend : public DMaterialExpression
 	{

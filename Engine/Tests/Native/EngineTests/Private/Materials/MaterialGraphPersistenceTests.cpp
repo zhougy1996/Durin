@@ -859,6 +859,7 @@ TEST(FMaterialGraphPersistenceTests, ShippedMaterialAndFunctionRetainAuthoredGra
 	ASSERT_NE(FModuleManager::Get().LoadModule("Water"), nullptr);
 	CheckCopy.operator()<DMaterial>("/Plugins/Water/Materials/WaterZoneSurface", "WaterCopy");
 	CheckCopy.operator()<DMaterialFunction>("/Plugins/Water/Materials/WaterTextureSurface", "WaterDetailCopy");
+	CheckCopy.operator()<DMaterialFunction>("/Plugins/Water/Materials/WaterRiverFlowmaps", "RiverFlowCopy");
 #endif
 	CheckCopy.operator()<DMaterial>("/Game/Materials/Metal/M_MetalRust", "MetalCopy");
 	CheckCopy.operator()<DMaterialFunction>("/Engine/Materials/Functions/SampleNormal", "NormalCopy");

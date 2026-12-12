@@ -142,7 +142,7 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 	const auto Capture = [&](EViewLODMode Mode, FByteBuffer& Color, FRDGCapture& Graph,
 		std::array<std::optional<uint32>, 4>* RiverSeamLODs = nullptr,
 		const FRendererQualificationPolicy& Policy = {}, double Time = .75, FVector3 ViewOrigin = FVector3(0),
-		FVector3 SceneOrigin = FVector3(0)) {
+		FVector3 SceneOrigin = FVector3(0), double HalfWidth = 0) {
 		FSceneViewInitOptions View;
 		View.UnconstrainedViewRect.Width = Size;
 		View.UnconstrainedViewRect.Height = Size;
@@ -152,8 +152,9 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 		View.DepthConvention = ESceneDepthConvention::ReversedZ;
 		View.Settings.Mode.LODMode = Mode;
 		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
-		View.ProjectionMatrix[0][0] = 1. / ViewHalfWidth;
-		View.ProjectionMatrix[1][1] = -1. / ViewHalfWidth;
+		if (HalfWidth == 0) HalfWidth = ViewHalfWidth;
+		View.ProjectionMatrix[0][0] = 1. / HalfWidth;
+		View.ProjectionMatrix[1][1] = -1. / HalfWidth;
 		View.ProjectionMatrix[2][2] = .125;
 		View.ProjectionMatrix[3][2] = .5;
 		View.PreDisplay = [&](FRDGBuilder& Builder, const FPreDisplayInputs& Inputs) {
@@ -224,12 +225,10 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 		EXPECT_EQ(Query->Body, River->GetWaterBody());
 	}
 
-	// Read the actual world normal from the water shading pass at four quarter-period steps.
 	const FRendererQualificationPolicy NormalReadback{.WaterVolumeReadback = EWaterVolumeReadback::SurfaceNormal};
 	FRDGCapture NormalGraph;
-	std::array<FByteBuffer, 4> Normals;
-	for (size_t I = 0; I < Normals.size(); ++I)
-		ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, Normals[I], NormalGraph, nullptr, NormalReadback, Seconds + I * .25));
+	FByteBuffer FineRiverNormals;
+	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, FineRiverNormals, NormalGraph, nullptr, NormalReadback));
 	FByteBuffer MixedNormals;
 	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::Automatic, MixedNormals, NormalGraph, nullptr, NormalReadback));
 	const auto ReadNormal = [](const FByteBuffer& Pixels, uint32 Pixel) {
@@ -243,39 +242,60 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 		// The mouth transition has separate LOD assertions below.
 		if (Point.x > 0) continue;
 		const auto Pixel = PixelForPoint(Point);
-		const auto Fine = ReadNormal(Normals[0], Pixel);
+		const auto Fine = ReadNormal(FineRiverNormals, Pixel);
 		// The two-sided material orients normals to the rasterized face.
 		EXPECT_GT(std::abs(Fine.z), .9) << Point.x << ", " << Point.y;
 		const double Delta = glm::length(Fine - ReadNormal(MixedNormals, Pixel));
 		MaxLODNormalDelta = std::max(MaxLODNormalDelta, Delta);
 		EXPECT_LT(Delta, .004) << Point.x << ", " << Point.y;
 	}
-	const auto Oscillation = [&](uint32 Pixel) {
-		return std::pair{ReadNormal(Normals[0], Pixel) - ReadNormal(Normals[2], Pixel),
-			ReadNormal(Normals[1], Pixel) - ReadNormal(Normals[3], Pixel)};
+	// Track a patch of actual normal detail across two frames. With a 0.1 s
+	// step at 100 pixels/m, even the bend's lateral motion is measurable.
+	const auto TrackFlow = [&](FVector2 Center, int ExpectedY, double& Motion) {
+		FByteBuffer Before, After;
+		constexpr double PixelsPerMeter = 100.;
+		constexpr double Step = .1;
+		const FVector3 Origin(Center, 0);
+		ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, Before, NormalGraph, nullptr,
+			NormalReadback, Seconds, {}, Origin, Size / (2. * PixelsPerMeter)));
+		ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, After, NormalGraph, nullptr,
+			NormalReadback, Seconds + Step, {}, Origin, Size / (2. * PixelsPerMeter)));
+		const auto Error = [&](int DX, int DY) {
+			double Total = 0;
+			for (int Y = -20; Y <= 20; ++Y)
+				for (int X = -20; X <= 20; ++X)
+				{
+					const int Pixel = (int(Size) / 2 + Y) * int(Size) + int(Size) / 2 + X;
+					const auto Delta = ReadNormal(Before, Pixel) - ReadNormal(After, Pixel + DX - DY * int(Size));
+					Total += glm::dot(Delta, Delta);
+				}
+			return Total;
+		};
+		const auto Stationary = Error(0, 0);
+		double Best = Stationary;
+		int BestX = 0, BestY = 0;
+		for (int DY = -6; DY <= 6; ++DY)
+			for (int DX = -20; DX <= 20; ++DX)
+				if (const double Score = Error(DX, DY); Score < Best)
+				{
+					Best = Score;
+					BestX = DX;
+					BestY = DY;
+				}
+		EXPECT_LT(Best, Stationary * .8);
+		EXPECT_GT(BestX, 0);
+		if (ExpectedY) EXPECT_GT(BestY * ExpectedY, 0);
+		Motion = BestX / (PixelsPerMeter * Step);
+		std::cout << std::format("River at x={}: displacement ({}, {}) px, error {:.4f} vs stationary {:.4f}\n",
+			Center.x, BestX, BestY, Best, Stationary);
 	};
-	const auto RippleAxis = [&](FVector2 Point) {
-		const auto [Cos, Sin] = Oscillation(PixelForPoint(Point));
-		return std::abs(Cos.x) > std::abs(Sin.x) ? Cos : Sin;
-	};
-	const auto Incoming = RippleAxis({-24, -10.6}), Outgoing = RippleAxis({-13, -10.35});
-	EXPECT_GT(std::abs(Incoming.x), .04);
-	EXPECT_GT(std::abs(Outgoing.x), .04);
-	EXPECT_LT(Incoming.x * Incoming.y, 0.);
-	EXPECT_GT(Outgoing.x * Outgoing.y, 0.);
-
-	const auto PhaseStep = [&](FVector2 Point) {
-		const uint32 Pixel = PixelForPoint(Point);
-		const auto [CosA, SinA] = Oscillation(Pixel);
-		const auto [CosB, SinB] = Oscillation(Pixel + 1);
-		return std::remainder(std::atan2(SinB.x, CosB.x) - std::atan2(SinA.x, CosA.x), 2 * std::numbers::pi);
-	};
-	const double UpstreamPhaseStep = PhaseStep({-24, -10.6});
-	const double DownstreamPhaseStep = PhaseStep({-4, -9});
-	EXPECT_GT(UpstreamPhaseStep, .5);
-	EXPECT_GT(DownstreamPhaseStep, UpstreamPhaseStep * 1.4);
-	std::cout << std::format("River normal phase per pixel: upstream {:.3f}, downstream {:.3f} rad, max LOD normal delta {:.6f}\n",
-		UpstreamPhaseStep, DownstreamPhaseStep, MaxLODNormalDelta);
+	double Incoming = 0, Outgoing = 0, Downstream = 0;
+	ASSERT_NO_FATAL_FAILURE(TrackFlow({-25, -10.2}, -1, Incoming));
+	ASSERT_NO_FATAL_FAILURE(TrackFlow({-12, -10.1}, 1, Outgoing));
+	ASSERT_NO_FATAL_FAILURE(TrackFlow({-4, -9}, 0, Downstream));
+	EXPECT_GT(Incoming, Downstream);
+	EXPECT_GT(Outgoing, Downstream);
+	std::cout << std::format("River max LOD normal delta {:.6f}\n", MaxLODNormalDelta);
 
 	const FRendererQualificationPolicy MouthReadback{.WaterVolumeReadback = EWaterVolumeReadback::MouthSurface};
 	const std::array Crossings{

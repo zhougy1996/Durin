@@ -110,7 +110,6 @@ namespace Durin
 		const auto MouthData = Wave.Add({.Instruction = MIR::EExternal::VertexColor, .ResultType = Type::Float4});
 		const auto MouthMask = Sub(One, Wave.Channel(MouthData, 3));
 		const auto SeaWeight = Wave.Unary(Op::Saturate, Wave.Channel(MouthData, 0));
-		const auto RiverFade = Sub(One, Mul(MouthMask, SeaWeight));
 		const auto WaveWeight = Add(Sub(One, MouthMask), Mul(MouthMask, SeaWeight));
 		const auto WaveHeight = Sum(DZ);
 		// Add the slope of weight * wave height to the preblended base plane.
@@ -131,17 +130,7 @@ namespace Durin
 		const auto MouthNormal = Wave.Binary(Op::Add, Up, Wave.Scale3(AddedSlope, WorldZ), Type::Float3);
 		const auto SurfaceNormal = Wave.Add({.Instruction = MIR::FOperator{Op::Lerp}, .ResultType = Type::Float3,
 			.Inputs = {WaveNormal, MouthNormal, MouthMask}});
-		// One crest per second moves along the cumulative travel time. Local spacing follows the flow speed.
-		const auto TravelTime = Wave.Channel(SteepnessAndTravelTime, 1);
-		const auto DistanceAndSpeed = UV(2), FlowDirection = UV(3);
-		const auto Along = Wave.Channel(DistanceAndSpeed, 0), Speed = Wave.Channel(DistanceAndSpeed, 1);
-		const auto Moving = Wave.Unary(Op::Saturate, Mul(Speed, Wave.Constant(4.f)));
-		const auto Envelope = Add(Wave.Constant(.8f), Mul(Wave.Constant(.2f), Wave.Unary(Op::Sine, Mul(Along, Wave.Constant(.7f)))));
-		const auto FlowPhase = Mul(Tau, Sub(Wave.Binary(Op::Fmod, TravelTime, One), Wave.Binary(Op::Fmod, Time, One)));
-		const auto Slope = Mul(Mul(Wave.Constant(-.075f), RiverFade), Mul(Mul(Moving, Envelope), Wave.Unary(Op::Cosine, FlowPhase)));
-		const auto FlowNormal = Wave.Vector3(Mul(Slope, Wave.Channel(FlowDirection, 0)), Mul(Slope, Wave.Channel(FlowDirection, 1)), Zero);
-
-		const auto Normal = Wave.Unary(Op::Normalize, Wave.Binary(Op::Add, SurfaceNormal, FlowNormal, Type::Float3), Type::Float3);
+		const auto Normal = Wave.Unary(Op::Normalize, SurfaceNormal, Type::Float3);
 		Emitter.Output(0, Wave.Vector3(Zero, Zero, Mul(WaveWeight, WaveHeight)));
 		Emitter.Output(1, Normal);
 	}

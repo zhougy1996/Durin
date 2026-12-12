@@ -73,13 +73,18 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 	ASSERT_TRUE(Material);
 	DTexture* Detail = nullptr;
 	ASSERT_TRUE(Material->GetTextureParameterValue("WaterSurfaceDetailNormal", Detail));
+	DTexture* RiverDetail = nullptr;
+	ASSERT_TRUE(Material->GetTextureParameterValue("RiverFlowNormal", RiverDetail));
+	ASSERT_EQ(RiverDetail, Detail);
 	ASSERT_TRUE(Detail && Detail->FinishCachePlatformData());
 	FlushRenderingCommands();
 	ASSERT_NE(Detail->GetResource(), nullptr);
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Material.Get()));
 	for (const auto Name : {"WaterNearRepeat", "WaterNearSpeed", "WaterNearStrength", "WaterFarRepeat",
-		"WaterFarSpeed", "WaterFarStrength", "WaterDetailStart", "WaterDetailLength", "WaterFresnelPower", "WaterGrazingStrength"})
+		"WaterFarSpeed", "WaterFarStrength", "WaterDetailStart", "WaterDetailLength", "WaterFresnelPower", "WaterGrazingStrength",
+		"RiverLargeRepeat", "RiverLargeCycle", "RiverLargeStrength", "RiverSmallRepeat", "RiverSmallCycle",
+		"RiverSmallStrength", "RiverFlowSpeed", "RiverFullStrengthSpeed", "RiverNoiseScale", "RiverNoiseAmount"})
 	{
 		float Value = 0;
 		ASSERT_TRUE(Material->GetScalarParameterValue(Name, Value)) << Name;
@@ -104,7 +109,8 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 	const auto* Water = World->GetSubsystem<DWaterSubsystem>();
 	ASSERT_NE(Water, nullptr);
 	constexpr double Time = .75;
-	const FVector2 Center(100000., -200000.);
+	// Whole noise tiles put the center sample exactly at the river phase origin.
+	const FVector2 Center(100008., -199998.);
 	auto* Ocean = Level->SpawnActor<AOceanActor>();
 	auto* Lake = Level->SpawnActor<ALakeActor>();
 	auto* River = Level->SpawnActor<ARiverActor>();
@@ -217,17 +223,18 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 	ASSERT_NO_FATAL_FAILURE(CaptureNormals(80, Time, Far));
 	ASSERT_NO_FATAL_FAILURE(CaptureNormals(5, Time + 1, NearLater));
 	ASSERT_NO_FATAL_FAILURE(CaptureNormals(80, Time + 1, FarLater));
+	const auto ReadSlope = [&](const FByteBuffer& Pixels, uint32 X, uint32 Y) {
+		std::array<uint16, 3> Half;
+		std::memcpy(Half.data(), Pixels.data() + (Y * Width + X) * 8, 6);
+		const double Z = glm::unpackHalf2x16(Half[2]).x;
+		EXPECT_GT(Z, .9);
+		return FVector2(glm::unpackHalf2x16(Half[0]).x, glm::unpackHalf2x16(Half[1]).x) / Z;
+	};
 	double NearMotion = 0, FarMotion = 0, Difference = 0;
 	for (uint32 Y = 76; Y < 90; ++Y)
 		for (uint32 X = 16; X < 30; ++X)
 		{
-			const auto Slope = [&](const FByteBuffer& Pixels) {
-				std::array<uint16, 3> Half;
-				std::memcpy(Half.data(), Pixels.data() + (Y * Width + X) * 8, 6);
-				const double Z = glm::unpackHalf2x16(Half[2]).x;
-				EXPECT_GT(Z, .9);
-				return FVector2(glm::unpackHalf2x16(Half[0]).x, glm::unpackHalf2x16(Half[1]).x) / Z;
-			};
+			const auto Slope = [&](const FByteBuffer& Pixels) { return ReadSlope(Pixels, X, Y); };
 			const auto A = Slope(Near), B = Slope(Far);
 			NearMotion = std::max(NearMotion, glm::length(A - Slope(NearLater)));
 			FarMotion = std::max(FarMotion, glm::length(B - Slope(FarLater)));
@@ -237,6 +244,28 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 	EXPECT_GT(NearMotion, .008);
 	EXPECT_GT(FarMotion, .004);
 	EXPECT_GT(Difference, .008);
+	// The old single-frequency wave repeated every second and had no lateral slope.
+	constexpr uint32 Midpoint = Width / 2;
+	double LateralMotion = 0;
+	for (uint32 X = Midpoint - 15; X <= Midpoint + 15; ++X)
+	{
+		const auto Delta = ReadSlope(Near, X, Midpoint) - ReadSlope(NearLater, X, Midpoint);
+		LateralMotion = std::max(LateralMotion, std::abs(Delta.y));
+	}
+	EXPECT_GT(LateralMotion, .005);
+	for (const auto Name : {"RiverLargeCycle", "RiverSmallCycle"})
+	{
+		float Cycle = 0;
+		ASSERT_TRUE(Material->GetScalarParameterValue(Name, Cycle));
+		for (double Reset : {.5 * Cycle, double(Cycle)})
+		{
+			FByteBuffer Before, After;
+			ASSERT_NO_FATAL_FAILURE(CaptureNormals(5, Reset - .0001, Before));
+			ASSERT_NO_FATAL_FAILURE(CaptureNormals(5, Reset + .0001, After));
+			EXPECT_LT(glm::length(ReadSlope(Before, Midpoint, Midpoint) - ReadSlope(After, Midpoint, Midpoint)), .005)
+				<< Name << " at " << Reset;
+		}
+	}
 	Ocean->GetWaterBody()->ReregisterComponent();
 	// Leave a narrow strip of ocean in one tile opposite a full-width ocean tile.
 	// The same wave field then meets at a mixed-detail edge in the automatic capture.

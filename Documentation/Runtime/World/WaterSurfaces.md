@@ -31,7 +31,7 @@ The zone uses `WaterZoneSurface` by default. Its `WaterZoneGerstner` function ev
 
 The zone serializes its material reference for Cook discovery. For a level saved with an empty material override, save the default or add `/Plugins/Water/Materials/WaterZoneSurface` as an explicit Cook root to support the runtime fallback.
 
-River tiles carry along-channel distance, cumulative travel time, speed, and downstream direction from the cached river triangles. Clipped vertices evaluate the field on the owning triangle, and both mesh LODs use the same field on their shared borders. The default material uses travel time and material time for its normal ripples. Faster reaches spread the crests farther apart, and interpolated directions turn the ripples through bends.
+River tiles carry along-channel distance, cumulative travel time, speed, and downstream direction from the cached river triangles. Clipped vertices evaluate the field on the owning triangle, and both mesh LODs use the same field on their shared borders. The default material uses speed and interpolated direction to move ripples through bends.
 
 A positive `MouthBlendWidth` enables a visual river mouth transition measured in world units. When building the mesh, Water Zone chooses the highest-ranked ocean below the river in the ownership order whose coverage contains the downstream cap midpoint. The transition feathers inward from the cap and banks that touch this ocean. At contact, the rendered river surface uses the ocean's height, world-anchored wave phase, and slope. The default material fades river ripples as the ocean contribution increases. Both render LODs sample the same fine lattice at the contact edges. Wherever the river owns a point, CPU queries return the height, normal, and flow from the river geometry, including inside the visual transition.
 
@@ -57,6 +57,29 @@ to inspect the underlying wave normal.
 | `WaterNearStrength` / `WaterFarStrength` | 0.21 / 0.105 | Scale of each layer's average slope |
 | `WaterDetailStart` / `WaterDetailLength` | 16 / 44 | Start and length in meters of the smooth transition. Far detail takes over at 60 m. |
 | `WaterFresnelPower` / `WaterGrazingStrength` | 4 / 0.55 | Angular falloff exponent and far slope multiplier at grazing incidence |
+
+### River flow
+
+`WaterRiverFlowmaps` receives the surface normal from `WaterTextureSurface`.
+It converts the tangent-space direction in UV3 back to world XY and uses the
+speed in UV2.y to move two scales of normal detail downstream. Each layer
+crossfades two samples half a cycle apart. A sample wraps only at zero weight,
+limiting texture stretch. Smooth world-space phase noise staggers the resets
+across the channel. Reoriented normal mapping combines the layers with the
+incoming normal. The river contribution vanishes at zero current and at full
+ocean weight. These parameters affect shading only.
+
+Edit **River Flow** on an instance of `WaterZoneSurface`. The independent
+`RiverFlowNormal` texture defaults to `WaterSurfaceDetailNormal`.
+
+| Parameter | Default | Effect |
+| --- | ---: | --- |
+| `RiverLargeRepeat` / `RiverSmallRepeat` | 6 / 1.65 | Width of each texture tile in meters |
+| `RiverLargeCycle` / `RiverSmallCycle` | 2.3 / 1.1 | Seconds per cycle at unit speed multiplier. Shorter cycles reduce stretching in sharp bends. |
+| `RiverLargeStrength` / `RiverSmallStrength` | 0.17 / 0.085 | Maximum slope contribution of each layer |
+| `RiverFlowSpeed` | 1 | Multiplier on animation time. Zero freezes the pattern. |
+| `RiverFullStrengthSpeed` | 1.6 | Current in m/s at which both layers reach full strength. Below it the multiplier is the square root of the speed ratio. |
+| `RiverNoiseScale` / `RiverNoiseAmount` | 9 / 0.32 | Noise repeat in meters and maximum phase offset in cycles. Set amount to zero to synchronize resets. |
 
 ## Sandbox demo
 
