@@ -1,4 +1,5 @@
 #include "Renderers/MeshPassProcessor.h"
+#include "Renderers/MeshSelectionDiagnostics.h"
 #include "Materials/DefaultMaterialService.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "SceneInfo.h"
@@ -270,6 +271,7 @@ namespace Durin::RendererPrivate
 		Info->MeshPass = Command.Pipeline->GetPassKey();
 		for (auto& Range : Material.CollectionUniforms) Range.ResourceOwner = {};
 		auto Entry = std::make_unique<FEntry>();
+		TraceMeshSelection(nullptr, Info->MeshPass.Pass, Static ? "static_publish" : "provider_publish");
 		Entry->Info = std::move(Info);
 		const auto Factory = FindMeshVertexFactory(Command.Pipeline->GetInitializer().FactoryKey);
 		const bool bShare = Factory && Factory->SupportsGPUScene()

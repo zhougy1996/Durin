@@ -8,8 +8,10 @@
 #include "LightSceneTestSupport.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Misc/FileHelper.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
+#include "NativeTestSupport.h"
 #include "PreDisplayReadbackTestSupport.h"
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Shader/ShaderData.h"
@@ -139,10 +141,7 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 
 	const auto Target = FRHITextureCreateDesc::Create2D("CookedWaterDemo", Size, Size, EPixelFormat::SRGBA8_UNORM)
 		.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
-	const auto Capture = [&](EViewLODMode Mode, FByteBuffer& Color, FRDGCapture& Graph,
-		std::array<std::optional<uint32>, 4>* RiverSeamLODs = nullptr,
-		FRendererQualificationPolicy Policy = {}, double Time = .75, FVector3 ViewOrigin = FVector3(0),
-		FVector3 SceneOrigin = FVector3(0), double HalfWidth = 0) {
+	const auto MakeView = [&](EViewLODMode Mode, double Time, FVector3 ViewOrigin, FVector3 SceneOrigin, double HalfWidth) {
 		FSceneViewInitOptions View;
 		View.UnconstrainedViewRect.Width = Size;
 		View.UnconstrainedViewRect.Height = Size;
@@ -157,6 +156,13 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 		View.ProjectionMatrix[1][1] = -1. / HalfWidth;
 		View.ProjectionMatrix[2][2] = .125;
 		View.ProjectionMatrix[3][2] = .5;
+		return View;
+	};
+	const auto Capture = [&](EViewLODMode Mode, FByteBuffer& Color, FRDGCapture& Graph,
+		std::array<std::optional<uint32>, 4>* RiverSeamLODs = nullptr,
+		FRendererQualificationPolicy Policy = {}, double Time = .75, FVector3 ViewOrigin = FVector3(0),
+		FVector3 SceneOrigin = FVector3(0), double HalfWidth = 0) {
+		const auto View = MakeView(Mode, Time, ViewOrigin, SceneOrigin, HalfWidth);
 		FScenePassReadbacks Reads;
 		Reads.PreDisplay = [&](FRDGBuilder& Builder, const FPreDisplayInputs& Inputs) {
 			return AddPreDisplayReadbackPass(Builder, Inputs, &Color);
@@ -193,6 +199,38 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, WetColor, WetGraph));
 	EXPECT_EQ(std::ranges::count(WetGraph.Passes, "Water.NearestDepth", &FRDGPassCapture::Name), 1);
 	EXPECT_EQ(std::ranges::count(WetGraph.Passes, "Water.Shading", &FRDGPassCapture::Name), 1);
+	if (const auto* Setting = std::getenv("DURIN_WATER_DEMO_TIMINGS"); Setting && std::string_view(Setting) == "1")
+	{
+		// The initial capture has established readiness. Measure only the render
+		// thread's family call, with neither graph capture nor pixel readback.
+		const auto View = MakeView(EViewLODMode::ForceLOD0, Seconds, FVector3(0), FVector3(0), ViewHalfWidth);
+		constexpr size_t Warmup = 30;
+		std::array<uint64, 120> Times{};
+		EnqueueRenderCommand("WaterDemoBaseline", [&](FRHICommandListImmediate& Commands) {
+			const auto Output = GDynamicRHI->RHICreateTexture(Commands, Target);
+			ASSERT_TRUE(Output);
+			for (size_t Index = 0; Index < Warmup + Times.size(); ++Index)
+			{
+				FGeometryQualificationFrame Frame(Commands);
+				Renderer.BeginFrame_RenderThread(Commands);
+				FSceneViewFamily Family(Scene.Get(), View);
+				const auto Start = std::chrono::steady_clock::now();
+				const auto Result = Renderer.RenderViewFamily_RenderThread(Commands, Family, Output);
+				const auto Elapsed = std::chrono::steady_clock::now() - Start;
+				ASSERT_EQ(Result.Result, ERenderViewResult::Success);
+				if (Index >= Warmup)
+					Times[Index - Warmup] = std::chrono::duration_cast<std::chrono::nanoseconds>(Elapsed).count();
+			}
+		});
+		FlushRenderingCommands();
+		if (testing::Test::HasFatalFailure()) return;
+		std::string Csv = "sample,render_view_family_ns\n";
+		for (size_t Index = 0; Index < Times.size(); ++Index)
+			Csv += std::format("{},{}\n", Index, Times[Index]);
+		const auto Path = Testing::CreateTestFixtureDirectory("WaterDemoBaseline") / "samples.csv";
+		ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Csv)), Path));
+		std::cout << "[WaterDemoBaseline] csv=" << Path.generic_string() << '\n';
+	}
 	std::array<std::optional<uint32>, 4> RiverSeamLODs;
 	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::Automatic, AutomaticColor, AutomaticGraph, &RiverSeamLODs));
 	EXPECT_EQ(RiverSeamLODs[0], 1u);

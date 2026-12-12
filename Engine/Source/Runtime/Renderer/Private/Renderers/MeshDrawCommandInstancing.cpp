@@ -1,4 +1,5 @@
 #include "Renderers/MeshPassProcessor.h"
+#include "Renderers/MeshSelectionDiagnostics.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "RHICommandList.h"
@@ -412,7 +413,12 @@ namespace Durin::RendererPrivate
 			const bool bWaterPass = Pass == EMeshPipelinePass::SingleLayerWater || Pass == EMeshPipelinePass::SingleLayerWaterDepth;
 			if (Target.VisibleMeshDrawCommands.empty()) continue;
 			require(!Target.bFinalized);
-			if (!Target.BeginRecording()) return false;
+			if (!Target.BeginRecording())
+			{
+				TraceMeshSelection(&Resolved, Pass, "validation_failed");
+				return false;
+			}
+			TraceMeshSelection(&Resolved, Pass, "validated", Target.RetainedCachedDraws.size());
 			auto& Visible = Target.VisibleMeshDrawCommands;
 			std::ranges::sort(Visible, {}, &FVisibleMeshDrawCommand::SourceDrawIndex);
 			Target.SourceCommandIndices.assign(Resolved.Draws.size(), INDEX_NONE_U32);

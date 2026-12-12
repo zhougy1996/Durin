@@ -2243,6 +2243,22 @@ static void ProfileShadowPreparation(size_t PrimitiveCount, bool bBoxes)
 	Durin::FlushRenderingCommands();
 	Durin::ShutdownRenderingThread();
 	Durin::RHIExit();
+
+	// Export after both runs so file I/O cannot affect the measured frames.
+	if (testing::Test::HasFailure()) return;
+	std::string Csv = "cascades,sample,logical_ns,discovery_ns,static_ns,resource_ns,submission_ns,shadow_gpu_ns\n";
+	for (const auto* Profile : {&SingleMap, &ThreeCascades})
+	{
+		const int Cascades = Profile == &SingleMap ? 1 : 3;
+		for (size_t Index = 0; Index < MeasuredFrames; ++Index)
+			Csv += std::format("{},{},{},{},{},{},{},{}\n", Cascades, Index,
+				Profile->Logical[Index], Profile->Discovery[Index], Profile->StaticSpline[Index],
+				Profile->Resources[Index], Profile->Submission[Index], Profile->GPU[Index]);
+	}
+	const auto Path = Durin::Testing::CreateTestFixtureDirectory(bBoxes ? "ShadowBoxes" : "ShadowOverlap")
+		/ (bBoxes ? "boxes.csv" : "overlap.csv");
+	ASSERT_TRUE(Durin::FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Csv)), Path));
+	std::cout << "[ShadowPreparationBaseline] csv=" << Path.generic_string() << '\n';
 }
 
 TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
