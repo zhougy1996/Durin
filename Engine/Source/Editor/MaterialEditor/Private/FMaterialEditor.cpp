@@ -830,7 +830,7 @@ namespace Durin::MaterialEditor
 				});
 				Properties.RefractionMethod = static_cast<EMaterialRefractionMethod>(Refraction);
 				if (Properties.RefractionMethod != EMaterialRefractionMethod::None)
-					bChanged |= DetailsStyle::EditRow("Refraction depth bias (cm)", [&] {
+					bChanged |= DetailsStyle::EditRow("Refraction depth bias (m)", [&] {
 						return ImGui::InputFloat("##Value", &Properties.RefractionDepthBias, 0, 0, "%.3f", ImGuiInputTextFlags_EnterReturnsTrue);
 					});
 			}

@@ -5,7 +5,7 @@
 namespace Durin
 {
 	auto DMaterialExpressionSingleLayerWaterOutput::GetCreationName() const -> std::string_view { return GetDisplayName(); }
-	auto DMaterialExpressionSingleLayerWaterOutput::GetCreationDescription() const -> std::string_view { return "Sets the pixel inputs for the Single Layer Water shading model."; }
+	auto DMaterialExpressionSingleLayerWaterOutput::GetCreationDescription() const -> std::string_view { return "Sets Single Layer Water inputs. Scattering and absorption coefficients are per meter."; }
 	auto DMaterialExpressionSingleLayerWaterOutput::GetMenuCategory() const -> std::string_view { return "Surface"; }
 	auto DMaterialExpressionSingleLayerWaterOutput::GetKeywords() const -> std::string_view { return "water refraction volume"; }
 
@@ -14,8 +14,8 @@ namespace Durin
 		using T = EMaterialProgramValueType;
 		constexpr auto Pixel = EMaterialEvaluationStage::Pixel;
 		static constexpr std::array Slots{
-			FMaterialCustomOutputSlot{SingleLayerWater::Scattering, "Scattering Coefficients", {T::Float3, Pixel}, {}},
-			FMaterialCustomOutputSlot{SingleLayerWater::Absorption, "Absorption Coefficients", {T::Float3, Pixel}, {}},
+			FMaterialCustomOutputSlot{SingleLayerWater::Scattering, "Scattering Coefficients (1/m)", {T::Float3, Pixel}, {}},
+			FMaterialCustomOutputSlot{SingleLayerWater::Absorption, "Absorption Coefficients (1/m)", {T::Float3, Pixel}, {}},
 			FMaterialCustomOutputSlot{SingleLayerWater::PhaseG, "Phase G", {T::Float, Pixel}, {}},
 			FMaterialCustomOutputSlot{SingleLayerWater::ColorScale, "Color Scale Behind Water", {T::Float3, Pixel}, {1,1,1}}
 		};

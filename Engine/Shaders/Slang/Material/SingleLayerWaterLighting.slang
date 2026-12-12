@@ -123,14 +123,16 @@ public float3 WaterIncidentDirection(FWaterViewUniform view, float3 viewPosition
 }
 
 public float2 WaterDistortionPixels(FWaterViewUniform view, float2 viewSize, float3 viewNormal,
-    float3 forward, float strength, float separationCm, float depthBiasCm, bool open)
+    float3 forward, float strength, float separationMeters, float depthBiasMeters, bool open)
 {
     // Projection rows give screen right and down in Durin view space.
     float3 right = view.Projection[0].xyz - forward * dot(view.Projection[0].xyz, forward);
     float3 down = view.Projection[1].xyz - forward * dot(view.Projection[1].xyz, forward);
     float2 screenNormal = float2(dot(viewNormal, normalize(right)), dot(viewNormal, normalize(down)));
-    float range = clamp(abs(depthBiasCm) * 0.5, 1.0, 50.0);
-    float fade = open ? 1.0 : saturate(separationCm / range - depthBiasCm) * saturate(separationCm / 30.0);
+    // UE subtracts the bias in units of the minimum fade width after normalizing depth.
+    const float minWidthMeters = 0.01;
+    float range = clamp(abs(depthBiasMeters) * 0.5, minWidthMeters, 0.5);
+    float fade = open ? 1.0 : saturate(separationMeters / range - depthBiasMeters / minWidthMeters) * saturate(separationMeters / 0.3);
     // UE's mono FOV/aspect correction leaves the unscaled view width on both axes.
     // Durin renders the scene snapshot at the active viewport's native resolution.
     return screenNormal * viewSize * (viewSize.x * length(right) * (strength - 1.0) * 0.00023 * 4.0 * fade);
@@ -144,13 +146,13 @@ public float WaterSchlickPhase(float g, float rayLightCosine)
     return (1.0 - k * k) / (12.5663706144 * denominator * denominator);
 }
 
-public float3 WaterTransmission(float3 extinction, float distanceCm, bool open)
+public float3 WaterTransmission(float3 extinction, float distanceMeters, bool open)
 {
     if (open) return select(extinction > 0.0, float3(0.0), float3(1.0));
-    return exp(-extinction * distanceCm);
+    return exp(-extinction * distanceMeters);
 }
 
 public float3 WaterIntegratedScattering(float3 scattering, float3 extinction, float3 transmission)
 {
-    return saturate(scattering * (1.0 - transmission) / max(extinction, 1.0e-5));
+    return saturate(scattering * (1.0 - transmission) / max(extinction, 1.0e-3));
 }

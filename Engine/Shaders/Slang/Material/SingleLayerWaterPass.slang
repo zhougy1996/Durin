@@ -64,7 +64,7 @@ SingleLayerWaterMaterialOutput SingleLayerWaterFragmentMain(VSOutput input, bool
     if (background.valid)
     {
         float2 distortion = WaterDistortionPixels(WaterView, viewport.zw, distortionNormal, viewForward, distortionStrength,
-            max(background.depth - surfaceDepth, 0.0) * 100.0,
+            max(background.depth - surfaceDepth, 0.0),
             asfloat(uint(DURIN_MATERIAL_REFRACTION_DEPTH_BIAS_BITS)), background.open);
         float2 target = ClampWaterPixel(ClampWaterPixel(input.pos.xy, viewport) + distortion, viewport);
         if (any(distortion != 0.0))
@@ -80,18 +80,18 @@ SingleLayerWaterMaterialOutput SingleLayerWaterFragmentMain(VSOutput input, bool
     }
 #endif
     if (!background.valid) background.depth = surfaceDepth;
-    float thicknessCm = max(background.depth - surfaceDepth, 0.0) * 100.0;
+    float thicknessMeters = max(background.depth - surfaceDepth, 0.0);
     float3 extinction = scattering + absorption;
-    float3 transmission = WaterTransmission(extinction, thicknessCm, background.open);
+    float3 transmission = WaterTransmission(extinction, thicknessMeters, background.open);
     float3 scatterWeight = WaterIntegratedScattering(scattering, extinction, transmission);
     float3 bedLight = 1.0;
     if (background.valid && !background.open)
     {
         float3 bedInView = ReconstructWaterBed(WaterView, viewport, input.pos.xy, viewForward, background.depth);
         float3 bedInWorld = mul(MaterialView.ViewToWorld, float4(bedInView, 1.0)).xyz;
-        bedLight = exp(-extinction * (max(input.worldPosition.z - bedInWorld.z, 0.0) * 100.0));
+        bedLight = exp(-extinction * max(input.worldPosition.z - bedInWorld.z, 0.0));
     }
-    float shoreline = background.open ? 1.0 : saturate(thicknessCm * 0.02);
+    float shoreline = background.open ? 1.0 : saturate(thicknessMeters / 0.5);
     float3 behind = background.radiance * bedLight * lerp(1.0, colorScale, shoreline);
 
     float3 rotatedNormal = normal + 2.0 * cross(Lighting.EnvironmentRotation.xyz,

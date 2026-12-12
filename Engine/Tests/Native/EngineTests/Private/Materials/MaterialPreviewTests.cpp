@@ -221,7 +221,7 @@ TEST(FMaterialPreviewTests, WaterVulkanPreviewMatchesDirectRuntimeSubmission)
 	TStrongObjectPtr<DMaterialExpressionVector3Constant> Absorption(
 		NewObject<DMaterialExpressionVector3Constant>());
 	Absorption->Id = FGuid::NewGuid();
-	Absorption->Value = {.002f, .001f, .0005f};
+	Absorption->Value = {.2f, .1f, .05f};
 	WaterOutput->Id = FGuid::NewGuid();
 	WaterOutput->AbsorptionCoefficients = {Absorption.Get()};
 	const std::array<DMaterialExpression*, 2> Expressions{Absorption.Get(), WaterOutput.Get()};

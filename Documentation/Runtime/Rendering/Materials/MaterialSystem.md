@@ -332,6 +332,13 @@ group of MIR roots. The water color entry consumes the group, while depth and
 ordinary surface entries select their own requirements. Opacity controls the
 surface/volume contribution, and Opacity Mask controls coverage.
 
+Author RGB scattering and absorption coefficients in inverse meters (1/m)
+and Refraction Depth Bias in meters. Each light path uses
+`exp(-(scattering + absorption) * distanceMeters)` for transmission.
+To preserve the appearance of centimeter-based materials, multiply both
+coefficients by 100 and divide the depth bias by 100. Loading a material
+leaves its stored values unchanged.
+
 [Single Layer Water rendering](../Pipeline/GBuffer.md#single-layer-water)
 owns depth, refraction inputs, shading, and sky reflection. The
 [Water surface contract](../../World/WaterSurfaces.md) describes the plugin's

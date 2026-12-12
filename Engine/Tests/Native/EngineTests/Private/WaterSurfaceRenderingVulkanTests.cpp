@@ -604,7 +604,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	Input.IR.GetAttribute(P::MP_Specular).Literal = {.25f};
 	Input.IR.GetAttribute(P::MP_Roughness).Literal = {.1f};
 	Input.IR.GetAttribute(P::MP_Opacity).Literal = {};
-	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {.01f, .01f, .01f};
+	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {1.f, 1.f, 1.f};
 	auto Water = MakeRefCount<FMaterialRenderProxy>();
 	const auto PublishWater = [&] {
 		const auto Program = MIR::Compile(Input);
@@ -691,9 +691,9 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 		ASSERT_FALSE(HasFailure());
 		const auto Name = Depth == ESceneDepthConvention::ForwardZ ? "ForwardZ" : "ReversedZ";
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(HDR, Evidence / (std::string(Name) + ".rgba16f")));
-		for (const auto& [Y, DepthCm] : std::array{std::pair{195u, 25.0f}, std::pair{120u, 100.0f}, std::pair{45u, 200.0f}})
+		for (const auto& [Y, DepthMeters] : std::array{std::pair{195u, .25f}, std::pair{120u, 1.0f}, std::pair{45u, 2.0f}})
 		{
-			const float Transmission = std::exp(-.01f * DepthCm);
+			const float Transmission = std::exp(-DepthMeters);
 			const float Expected = Transmission * Transmission;
 			CheckColor(HDR, 160, Y, FVector3f(Expected));
 			CheckColor(ViewTransmission, 160, Y, FVector3f(Transmission));
@@ -713,7 +713,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	CaptureHDR(HDR);
 	ASSERT_FALSE(HasFailure());
 	CheckColor(HDR, 160, 195, FVector3f(1.0f));
-	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {.01f, .005f, 0.0f};
+	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {1.f, .5f, 0.0f};
 	View.ClearColor = {.2f, .4f, .6f, 1.0f};
 	PublishWater();
 	CaptureHDR(HDR);
@@ -733,7 +733,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	ASSERT_FALSE(HasFailure());
 	CheckColor(HDR, 160, 195, FVector3f(.75f));
 	Input.IR.GetCustomOutput(SingleLayerWater::ColorScale).Literal = {1.0f, 1.0f, 1.0f};
-	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {.01f, .01f, .01f};
+	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {1.f, 1.f, 1.f};
 	Add(715, 0.0, -.00005, .12, 1.0, Bed);
 	PublishWater();
 	CaptureHDR(HDR);
@@ -752,8 +752,17 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	// At native 320x240, FromF0 gives IOR 1.329431. For a half-strength
 	// right-facing normal the UE mono distortion is 26.877 pixels.
 	EXPECT_NEAR(Offset, 26.8772f, .05f);
-	EXPECT_NEAR(ReadChannel(Refraction, 160, 195, 0), Offset * 25.0f / 30.0f, .1f);
+	EXPECT_NEAR(ReadChannel(Refraction, 160, 195, 0), Offset * .25f / .30f, .1f);
 	EXPECT_NEAR(ReadChannel(Refraction, 315, 120, 0), 3.95f, .05f);
+	Input.StaticProperties.RefractionDepthBias = .1f;
+	PublishWater();
+	CaptureHDR(Refraction, EWaterVolumeReadback::RefractionOffset);
+	ASSERT_FALSE(HasFailure());
+	// A 0.1 m bias gives a 0.05 m fade width and a threshold of ten widths.
+	EXPECT_FLOAT_EQ(ReadChannel(Refraction, 160, 195, 0), 0.f);
+	EXPECT_NEAR(ReadChannel(Refraction, 160, 120, 0), Offset, .05f);
+	Input.StaticProperties.RefractionDepthBias = 0.f;
+	PublishWater();
 	// Both lookups reach the same submerged bed. The second footprint falls
 	// outside the water strip and remains a valid background sample.
 	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(713));
@@ -833,17 +842,17 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	EXPECT_FLOAT_EQ(ReadChannel(Refraction, 160, 120, 0), 0.0f);
 	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(716));
 
-	// The right-hand tap sees a green 25 cm bed; the left sees the white 1 m bed.
+	// The right-hand tap sees a green 0.25 m bed; the left sees the white 1 m bed.
 	// The same bilinear weights must select both radiance and optical thickness.
 	const double PixelAtBed = 2.0 * 3.25 / (320.0 * std::sqrt(3.0));
 	Add(717, 0.0, -.25, .16, .9 * PixelAtBed, Foreground, 27.5 * PixelAtBed);
 	CaptureHDR(HDR);
 	constexpr float GreenWeight = 26.8772f - 26.0f;
 	CheckColor(HDR, 160, 120, {1.0f - GreenWeight, 1.0f, 1.0f - GreenWeight});
-	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {.01f, .01f, .01f};
+	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {1.f, 1.f, 1.f};
 	PublishWater();
 	CaptureHDR(HDR, EWaterVolumeReadback::ViewTransmission);
-	CheckColor(HDR, 160, 120, FVector3f(std::exp(-.01f * (100.0f - 75.0f * GreenWeight))));
+	CheckColor(HDR, 160, 120, FVector3f(std::exp(-(1.0f - .75f * GreenWeight))));
 	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {};
 	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(717));
 
@@ -885,8 +894,8 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	Input.StaticProperties.RefractionMethod = EMaterialRefractionMethod::None;
 	Input.IR.GetAttribute(P::MP_Normal).Literal = {0, 0, 1};
 	Input.IR.GetAttribute(P::MP_Specular).Literal = {};
-	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {.005f, .005f, .005f};
-	Input.IR.GetCustomOutput(SingleLayerWater::Scattering).Literal = {.005f, .005f, .005f};
+	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {.5f, .5f, .5f};
+	Input.IR.GetCustomOutput(SingleLayerWater::Scattering).Literal = {.5f, .5f, .5f};
 	FDirectionalLightSceneData Sun;
 	Sun.Direction = {std::sqrt(.75), 0.0, -.5};
 	Sun.Intensity = 1.0f;
@@ -901,7 +910,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 		CheckColor(HDR, 160, 120, FVector3f(.135335f + .316060f * Expected));
 	}
 	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {};
-	Input.IR.GetCustomOutput(SingleLayerWater::Scattering).Literal = {.01f, .01f, .01f};
+	Input.IR.GetCustomOutput(SingleLayerWater::Scattering).Literal = {1.f, 1.f, 1.f};
 	Input.IR.GetCustomOutput(SingleLayerWater::PhaseG).Literal = {};
 	PublishWater();
 	CaptureHDR(HDR);
@@ -910,7 +919,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 
 	// Transparent water retains the dielectric highlight without adding diffuse base color.
 	Input.IR.GetCustomOutput(SingleLayerWater::Scattering).Literal = {};
-	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {1.f, 1.f, 1.f};
+	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {100.f, 100.f, 100.f};
 	Input.IR.GetAttribute(P::MP_Specular).Literal = {.5f};
 	Input.IR.GetAttribute(P::MP_Roughness).Literal = {.5f};
 	Input.IR.GetAttribute(P::MP_BaseColor).Literal = {};
@@ -935,7 +944,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	Input.IR.GetAttribute(P::MP_Opacity).Literal = {};
 	Input.IR.GetAttribute(P::MP_BaseColor).Literal = {};
 	Input.IR.GetAttribute(P::MP_Specular).Literal = {};
-	Input.IR.GetCustomOutput(SingleLayerWater::Scattering).Literal = {.2f, .2f, .2f};
+	Input.IR.GetCustomOutput(SingleLayerWater::Scattering).Literal = {20.f, 20.f, 20.f};
 	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {};
 	for (float Phase : {-1.f, -.97f, .97f, 1.f})
 	{
