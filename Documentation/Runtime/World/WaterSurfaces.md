@@ -35,6 +35,29 @@ River tiles carry along-channel distance, cumulative travel time, speed, and dow
 
 A positive `MouthBlendWidth` enables a visual river mouth transition measured in world units. When building the mesh, Water Zone chooses the highest-ranked ocean below the river in the ownership order whose coverage contains the downstream cap midpoint. The transition feathers inward from the cap and banks that touch this ocean. At contact, the rendered river surface uses the ocean's height, world-anchored wave phase, and slope. The default material fades river ripples as the ocean contribution increases. Both render LODs sample the same fine lattice at the contact edges. Wherever the river owns a point, CPU queries return the height, normal, and flow from the river geometry, including inside the visual transition.
 
+### Surface detail
+
+`WaterZoneSurface` passes the tangent normal from `WaterZoneGerstner` to
+`WaterTextureSurface`. The latter samples `WaterSurfaceDetailNormal` four times
+per layer in world XY. The four diagonals have staggered phases and slightly
+different speeds. The function blends the near and far slopes by camera distance,
+attenuates the far layer at grazing angles, and combines the detail with the
+wave normal using reoriented normal mapping. Detail fades with the ocean weight
+in a river mouth. It affects shading only. Water height and CPU queries are unchanged.
+
+Edit the **Water Detail** group on a material instance. Repeat is the width of
+one texture tile in meters. Speed sets the base UV travel per axis in tiles per
+second. Set both speeds to zero to freeze the detail or both strengths to zero
+to inspect the underlying wave normal.
+
+| Parameter | Default | Effect |
+| --- | ---: | --- |
+| `WaterNearRepeat` / `WaterFarRepeat` | 4.5 / 16 | Near and far tile widths in meters |
+| `WaterNearSpeed` / `WaterFarSpeed` | 0.043 / 0.016 | Near and far motion in tiles per second |
+| `WaterNearStrength` / `WaterFarStrength` | 0.21 / 0.105 | Scale of each layer's average slope |
+| `WaterDetailStart` / `WaterDetailLength` | 16 / 44 | Start and length in meters of the smooth transition. Far detail takes over at 60 m. |
+| `WaterFresnelPower` / `WaterGrazingStrength` | 4 / 0.55 | Angular falloff exponent and far slope multiplier at grazing incidence |
+
 ## Sandbox demo
 
 Open `/Game/Levels/WaterBodiesDemo` in the Sandbox project. Use the `RiverMouth` and `CoastOverview` cameras to inspect the junction and the whole shoreline. The ocean uses `CoastalSwell`, the lake uses `LakeRipples`, and the sloping river's higher priority gives it ownership at the mouth with a three-meter transition. Each spectrum is stored with its body as an asset reference.

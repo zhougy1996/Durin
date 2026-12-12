@@ -2,6 +2,7 @@
 #include "Asset/Load.h"
 #include "AssetRegistry/Scan.h"
 #include "DObject/StrongObjectPtr.h"
+#include "DObject/ObjectLifecycle.h"
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "EngineTestSupport.h"
@@ -9,6 +10,10 @@
 #include "GeometryDepthCaptureTestSupport.h"
 #include "LightSceneTestSupport.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstance.h"
+#include "PreDisplayReadbackTestSupport.h"
+#include "Texture/Texture2D.h"
+#include <glm/gtc/packing.hpp>
 #include "Misc/MountPathTestSupport.h"
 #include "Misc/Paths.h"
 #include "Renderers/StaticMeshRenderPreparation.h"
@@ -41,8 +46,7 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 	Testing::FScopedMountRegistryFixture Mounts(Definitions);
 	ASSERT_TRUE(Mounts.IsValid()) << Mounts.GetError();
 	InitializeDObjectSystem();
-	InitializeAssetCompilingManager();
-	const std::shared_ptr<void> AssetCleanup(nullptr, [](void*) { ShutdownAssetCompilingManager(); });
+	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
 	ASSERT_TRUE(RefreshAssetRegistry());
 	FModuleManager::Get().LoadModuleChecked("Water");
 	GeometryDepthCaptureOutputs[0] = FShaderCompilingManager::Get().CompileGeneratedSync({
@@ -58,10 +62,32 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 	FModuleTestHarness Lifecycle("WaterZone");
 	Lifecycle.Start(Renderer);
 	FGeometryRendererCleanup RenderCleanup(Lifecycle);
+	InitializeAssetCompilingManager();
+	const std::shared_ptr<void> AssetCleanup(nullptr, [](void*) {
+		ShutdownAssetCompilingManager();
+		CollectGarbage(EObjectFlags::NoFlags);
+	});
 	FSoftObjectPath MaterialPath;
 	ASSERT_TRUE(FSoftObjectPath::TryCreate("/Plugins/Water/Materials/WaterZoneSurface.WaterZoneSurface", MaterialPath));
 	TStrongObjectPtr<DMaterialInterface> Material(LoadObject<DMaterialInterface>(MaterialPath));
 	ASSERT_TRUE(Material);
+	DTexture* Detail = nullptr;
+	ASSERT_TRUE(Material->GetTextureParameterValue("WaterSurfaceDetailNormal", Detail));
+	ASSERT_TRUE(Detail && Detail->FinishCachePlatformData());
+	FlushRenderingCommands();
+	ASSERT_NE(Detail->GetResource(), nullptr);
+	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
+	ASSERT_TRUE(Instance->SetParentEditorOnly(Material.Get()));
+	for (const auto Name : {"WaterNearRepeat", "WaterNearSpeed", "WaterNearStrength", "WaterFarRepeat",
+		"WaterFarSpeed", "WaterFarStrength", "WaterDetailStart", "WaterDetailLength", "WaterFresnelPower", "WaterGrazingStrength"})
+	{
+		float Value = 0;
+		ASSERT_TRUE(Material->GetScalarParameterValue(Name, Value)) << Name;
+		ASSERT_TRUE(Instance->SetScalarParameterValue(Name, Value * .5f)) << Name;
+		float Override = 0;
+		ASSERT_TRUE(Instance->GetScalarParameterValue(Name, Override));
+		EXPECT_FLOAT_EQ(Override, Value * .5f);
+	}
 	const auto Feature = FSceneInterface::GetDefaultFeatureLevel();
 	Material->CacheResourceShadersForRendering(Feature, EMaterialShaderPrecompileMode::Synchronous);
 	ASSERT_TRUE(Material->GetGameThreadShaderMap(Feature)) << FormatMaterialProgramDiagnostics(Material->GetMaterialCompileDiagnostics(Feature));
@@ -164,6 +190,53 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 	EXPECT_GT(FarDraws[1], 0u);
 	CheckPoint(Coarse, 4., .8, Ocean->GetWaterBody());
 	CheckPoint(Coarse, 4., 0., River->GetWaterBody());
+
+	// The lake has no Gerstner waves. Move the view origin without changing the
+	// orthographic footprint to isolate distance blending at the same texels.
+	const auto CaptureNormals = [&](double Height, double Seconds, FByteBuffer& Pixels) {
+		FSceneViewInitOptions View;
+		View.UnconstrainedViewRect.Width = View.UnconstrainedViewRect.Height = Width;
+		View.MaterialTimeSeconds = Seconds;
+		View.Settings.Mode.LODMode = EViewLODMode::ForceLOD0;
+		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+		View.ViewLocation = FVector3(Center, Height);
+		View.ViewMatrix[3] = FVector4(-Center, 0, 1);
+		View.ProjectionMatrix[0][0] = View.ProjectionMatrix[1][1] = 1. / 1.5;
+		View.PreDisplay = [&](FRDGBuilder& Graph, const FPreDisplayInputs& Inputs) {
+			return AddPreDisplayReadbackPass(Graph, Inputs, &Pixels);
+		};
+		const auto Target = FRHITextureCreateDesc::Create2D("WaterNormals", Width, Width, EPixelFormat::SRGBA8_UNORM)
+			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
+		const FRendererQualificationPolicy Policy{.WaterVolumeReadback = EWaterVolumeReadback::SurfaceNormal};
+		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, Policy), ERenderViewResult::Success);
+		ASSERT_EQ(Pixels.size(), Width * Width * 8u);
+	};
+	FByteBuffer Near, Mid, Far, NearLater, FarLater;
+	ASSERT_NO_FATAL_FAILURE(CaptureNormals(5, Time, Near));
+	ASSERT_NO_FATAL_FAILURE(CaptureNormals(38.68, Time, Mid));
+	ASSERT_NO_FATAL_FAILURE(CaptureNormals(80, Time, Far));
+	ASSERT_NO_FATAL_FAILURE(CaptureNormals(5, Time + 1, NearLater));
+	ASSERT_NO_FATAL_FAILURE(CaptureNormals(80, Time + 1, FarLater));
+	double NearMotion = 0, FarMotion = 0, Difference = 0;
+	for (uint32 Y = 76; Y < 90; ++Y)
+		for (uint32 X = 16; X < 30; ++X)
+		{
+			const auto Slope = [&](const FByteBuffer& Pixels) {
+				std::array<uint16, 3> Half;
+				std::memcpy(Half.data(), Pixels.data() + (Y * Width + X) * 8, 6);
+				const double Z = glm::unpackHalf2x16(Half[2]).x;
+				EXPECT_GT(Z, .9);
+				return FVector2(glm::unpackHalf2x16(Half[0]).x, glm::unpackHalf2x16(Half[1]).x) / Z;
+			};
+			const auto A = Slope(Near), B = Slope(Far);
+			NearMotion = std::max(NearMotion, glm::length(A - Slope(NearLater)));
+			FarMotion = std::max(FarMotion, glm::length(B - Slope(FarLater)));
+			Difference = std::max(Difference, glm::length(A - B));
+			EXPECT_LT(glm::length(Slope(Mid) - .5 * (A + B)), .002);
+		}
+	EXPECT_GT(NearMotion, .008);
+	EXPECT_GT(FarMotion, .004);
+	EXPECT_GT(Difference, .008);
 	Ocean->GetWaterBody()->ReregisterComponent();
 	// Leave a narrow strip of ocean in one tile opposite a full-width ocean tile.
 	// The same wave field then meets at a mixed-detail edge in the automatic capture.

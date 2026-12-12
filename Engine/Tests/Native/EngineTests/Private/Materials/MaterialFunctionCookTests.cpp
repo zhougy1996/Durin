@@ -397,6 +397,7 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	std::filesystem::create_directories(Content / "Textures");
 	const auto WaterMaterials = std::filesystem::path(FPaths::EngineDir()) / "Plugins/Water/Content/Materials";
 	std::filesystem::copy_file(WaterMaterials / "WaterZoneSurface.dasset", Content / "Materials/WaterZoneSurface.dasset");
+	std::filesystem::copy_file(WaterMaterials / "WaterTextureSurface.dasset", Content / "Materials/WaterTextureSurface.dasset");
 	std::filesystem::copy_file(WaterMaterials.parent_path() / "Textures/WaterSurfaceDetailNormal.dasset",
 		Content / "Textures/WaterSurfaceDetailNormal.dasset");
 	const std::array Mounts{FMountPoint{.VirtualRoot = "/Plugins/Water/", .Owner = EMountOwner::Extension,
@@ -474,10 +475,20 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	const auto LoadMaterial = [&] { return LoadObject<DMaterial>(Testing::MakePackageLeafAssetObjectPathForTests(MaterialPath)); };
 	auto* Material = LoadMaterial();
 	ASSERT_TRUE(Material);
-	auto Calls = GetFunctionCalls(*Material);
-	ASSERT_EQ(Calls.size(), 1u);
-	auto* Function = Cast<DMaterialFunction>(Calls.front()->Function.Get());
+	const auto RootCall = [](const DMaterial& Mat, EMaterialProperty Property) {
+		const auto* Input = Mat.GetExpressionInputForProperty(Property);
+		return Input ? Cast<DMaterialExpressionFunctionCall>(Input->Expression.Get()) : nullptr;
+	};
+	ASSERT_EQ(GetFunctionCalls(*Material).size(), 2u);
+	auto* Waves = RootCall(*Material, EMaterialProperty::MP_WorldPositionOffset);
+	auto* Detail = RootCall(*Material, EMaterialProperty::MP_Normal);
+	ASSERT_TRUE(Waves && Detail);
+	auto* Function = Cast<DMaterialFunction>(Waves->Function.Get());
 	ASSERT_TRUE(Function);
+	FPackagePath DetailPath;
+	ASSERT_TRUE(FPackagePath::TryCreate("/Plugins/Water/Materials/WaterTextureSurface", DetailPath));
+	auto* DetailFunction = Cast<DMaterialFunction>(Detail->Function.Get());
+	ASSERT_TRUE(DetailFunction);
 	const auto CaptureNodes = [](const auto& Owner) {
 		struct FNode {
 			FGuid Id;
@@ -503,7 +514,8 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	const auto CallerNodes = CaptureNodes(*Material);
 	const auto Signature = Function->GetFunctionSignature();
 	const auto Presentation = Function->GetFunctionPresentation();
-	const auto OutputBindings = Calls.front()->FunctionOutputs;
+	const auto DetailNodes = CaptureNodes(*DetailFunction);
+	const auto OutputBindings = Waves->FunctionOutputs;
 	const auto CaptureInputs = [](const DMaterialExpressionFunctionCall& Call) {
 		std::vector<std::tuple<FGuid, EMaterialProgramValueType, FGuid, int32, std::vector<float>>> Inputs;
 		for (const auto& Binding : Call.FunctionInputs)
@@ -511,7 +523,7 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 				Binding.Input.OutputIndex, Binding.InputDefault);
 		return Inputs;
 	};
-	const auto InputBindings = CaptureInputs(*Calls.front());
+	const auto InputBindings = CaptureInputs(*Detail);
 	const auto Expected = Testing::CaptureMaterialTestIdentity(*Material);
 	const auto CheckWaterRoots = [&](const DMaterial& Mat) {
 		const auto Roots = Mat.CaptureRootInputs();
@@ -521,23 +533,35 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 		const auto* Displacement = Mat.GetExpressionInputForProperty(EMaterialProperty::MP_WorldPositionOffset);
 		const auto* Normal = Mat.GetExpressionInputForProperty(EMaterialProperty::MP_Normal);
 		ASSERT_TRUE(Displacement && Normal);
-		EXPECT_EQ(Displacement->Expression.Get(), Calls.front());
-		EXPECT_EQ(Normal->Expression.Get(), Calls.front());
+		ASSERT_EQ(Detail->Function.Get(), LoadObject<DMaterialFunction>(Testing::MakePackageLeafAssetObjectPathForTests(DetailPath)));
+		ASSERT_EQ(Detail->FunctionInputs.size(), 12u);
+		const auto& Base = Detail->FunctionInputs.front().Input;
+		EXPECT_EQ(Base.Expression.Get(), Waves);
+		EXPECT_TRUE(Waves->FunctionInputs.empty());
 		ASSERT_EQ(Signature.Outputs.size(), 2u);
 		EXPECT_EQ(Displacement->GetOutputId(), Signature.Outputs[0].Id);
-		EXPECT_EQ(Normal->GetOutputId(), Signature.Outputs[1].Id);
+		EXPECT_EQ(Base.GetOutputId(), Signature.Outputs[1].Id);
+		ASSERT_EQ(Detail->FunctionOutputs.size(), 1u);
+		EXPECT_EQ(Normal->GetOutputId(), Detail->FunctionOutputs.front().OutputId);
 	};
 	ASSERT_NO_FATAL_FAILURE(CheckWaterRoots(*Material));
 	ASSERT_TRUE(SavePackage(Material->GetPackage()));
 	ASSERT_TRUE(SavePackage(Function->GetPackage()));
+	ASSERT_TRUE(SavePackage(DetailFunction->GetPackage()));
 	ASSERT_NO_FATAL_FAILURE(CheckStoredCollection("Durin::DMaterialFunctionInterface"));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(MaterialPath));
+	ASSERT_TRUE(Testing::EnsurePackageNotResident(DetailPath));
 	ASSERT_TRUE(Testing::EnsurePackageNotResident(FunctionPath));
 	Material = LoadMaterial();
 	ASSERT_TRUE(Material);
-	Calls = GetFunctionCalls(*Material);
-	ASSERT_EQ(Calls.size(), 1u);
-	Function = Cast<DMaterialFunction>(Calls.front()->Function.Get());
+	ASSERT_EQ(GetFunctionCalls(*Material).size(), 2u);
+	Waves = RootCall(*Material, EMaterialProperty::MP_WorldPositionOffset);
+	Detail = RootCall(*Material, EMaterialProperty::MP_Normal);
+	ASSERT_TRUE(Waves && Detail);
+	Function = Cast<DMaterialFunction>(Waves->Function.Get());
+	DetailFunction = Cast<DMaterialFunction>(Detail->Function.Get());
+	ASSERT_TRUE(DetailFunction);
+	EXPECT_EQ(CaptureNodes(*DetailFunction), DetailNodes);
 	ASSERT_TRUE(Function);
 	EXPECT_EQ(Function, LoadObject<DMaterialFunction>(Testing::MakePackageLeafAssetObjectPathForTests(FunctionPath)));
 	EXPECT_EQ(CaptureNodes(*Function), Nodes);
@@ -545,8 +569,8 @@ TEST_F(FMaterialFunctionCookTests, ExistingWaterFunctionReopensTheSameCaller)
 	EXPECT_EQ(Function->GetFunctionPresentation(), Presentation);
 	EXPECT_EQ(CaptureNodes(*Material), CallerNodes);
 	ASSERT_NO_FATAL_FAILURE(CheckWaterRoots(*Material));
-	EXPECT_EQ(Calls.front()->FunctionOutputs, OutputBindings);
-	EXPECT_EQ(CaptureInputs(*Calls.front()), InputBindings);
+	EXPECT_EQ(Waves->FunctionOutputs, OutputBindings);
+	EXPECT_EQ(CaptureInputs(*Detail), InputBindings);
 	EXPECT_EQ(Testing::CaptureMaterialTestIdentity(*Material), Expected);
 }
 #endif
