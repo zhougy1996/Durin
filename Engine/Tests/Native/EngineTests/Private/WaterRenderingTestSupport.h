@@ -1,7 +1,5 @@
 #pragma once
 
-#include "Renderers/SceneRendererProfiling.h"
-
 #include "CoreMinimal.h"
 #include "CoreGlobals.h"
 #include "Asset/AssetCompilingManager.h"
@@ -70,7 +68,7 @@ namespace Durin::Tests::Water
 		const Durin::FSceneViewInitOptions& View, const Durin::FRHITextureCreateDesc& TargetDesc,
 		const std::function<void()>& BeforeDraw = {},
 		const std::function<void(Durin::FRHICommandListImmediate&, Durin::FRHITexture*)>& AfterDraw = {},
-		const Durin::FSceneViewRenderOptions& Options = {}, const Durin::FRendererQualificationPolicy& Policy = {},
+		const Durin::FSceneViewRenderOptions& Options = {},
 		Durin::FRDGCapture* OutGraph = nullptr, Durin::FSceneViewExtensionRef Extension = {}) -> Durin::ERenderViewResult
 	{
 		using namespace Durin;
@@ -97,7 +95,6 @@ namespace Durin::Tests::Water
 				if (BeforeDraw) BeforeDraw();
 				if (testing::Test::HasFatalFailure())
 				{ Result = ERenderViewResult::RendererResourcesUnavailable; return; }
-				FScopedRendererQualificationPolicy Qualification(Policy);
 				FSceneViewFamily Family(&Scene, View, Options);
 				if (Extension) Family.AddViewExtension(Extension);
 				Family.bCaptureGraph = OutGraph != nullptr;

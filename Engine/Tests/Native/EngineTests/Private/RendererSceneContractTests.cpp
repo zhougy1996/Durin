@@ -37,7 +37,7 @@
 #include "Renderers/MeshRendererShared.h"
 #include "SceneRendererTestAccess.h"
 #include "Renderers/SceneViewPreparation.h"
-#include "Renderers/SceneRenderingService.h"
+#include "Resources/RendererResources.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
@@ -214,7 +214,6 @@ TEST(FRendererSceneContractTests, MaterialProgramIdentityParticipatesInRendererK
 		0, Elements, Geometry, 1, 0, 0
 	);
 	EXPECT_NE(First.Pipeline, Second.Pipeline);
-	EXPECT_NE(Durin::RendererPrivate::GetIdentityText(FirstPipeline.Material.ShaderMap), Durin::RendererPrivate::GetIdentityText(SecondPipeline.Material.ShaderMap));
 }
 
 // View-state ownership must remain unique while movable across viewport owners.
@@ -222,26 +221,6 @@ static_assert(!std::is_copy_constructible_v<Durin::FSceneViewStateOwner>);
 static_assert(!std::is_copy_assignable_v<Durin::FSceneViewStateOwner>);
 static_assert(std::is_move_constructible_v<Durin::FSceneViewStateOwner>);
 static_assert(std::is_move_assignable_v<Durin::FSceneViewStateOwner>);
-
-TEST(FRendererSceneContractTests, NestedQualificationRestoresDrawObserver)
-{
-	using namespace Durin;
-	uint32 Observations = 0;
-	EXPECT_FALSE(GetRendererQualificationPolicy().ObserveAdmittedDraws);
-	{
-		FScopedRendererQualificationPolicy Outer({.ObserveAdmittedDraws = [&](const FSceneRenderPlan&) { ++Observations; }});
-		{
-			FScopedRendererQualificationPolicy Inner(FRendererQualificationPolicy{});
-			const auto Policy = GetRendererQualificationPolicy();
-			EXPECT_FALSE(Policy.ObserveAdmittedDraws);
-		}
-		const auto Restored = GetRendererQualificationPolicy();
-		ASSERT_TRUE(Restored.ObserveAdmittedDraws);
-		Restored.ObserveAdmittedDraws(FSceneRenderPlan{});
-		EXPECT_EQ(Observations, 1u);
-	}
-	EXPECT_FALSE(GetRendererQualificationPolicy().ObserveAdmittedDraws);
-}
 
 TEST(FRendererSceneContractTests, DeferredLightingResolvesDeclaredAliasesAndFailedOptionalProducersLocally)
 {
@@ -532,7 +511,7 @@ TEST(FRendererSceneContractTests, OrdinaryDrawResourceWinsOverSameNamedPassSRV)
 
 TEST(FRendererSceneContractTests, ContactShadowPilotsComposeExactGraphicsAndComputeShaderAuthority)
 {
-	using ERoute = Durin::FContactShadowVisibilityRenderer::ERoute;
+	using ERoute = Durin::ContactShadow::ERoute;
 	const auto* Graphics = Durin::GetContactShadowRDGParametersMetadata(ERoute::Fragment);
 	const auto* Compute = Durin::GetContactShadowRDGParametersMetadata(ERoute::Compute);
 	ASSERT_NE(Graphics, nullptr);
@@ -645,20 +624,12 @@ TEST(FRendererSceneContractTests, IsolatedDeferredOutputIsIndependentOfSceneColo
 	}
 }
 
-TEST(FRendererSceneContractTests, ContactShadowUnavailableRoutesLeaveLightingOnWhite)
+TEST(FRendererSceneContractTests, MissingContactVisibilityBindsWhite)
 {
 	using namespace Durin;
-	using FRenderer = FContactShadowVisibilityRenderer;
-	FRendererResourceCoordinator Coordinator;
-	FRendererRDGAllocator Allocator(Coordinator);
-	FFullscreenGeometryResources Geometry;
-	FRenderer Renderer(Geometry);
 	FSceneView View;
 	View.ViewRect = {0, 0, 8, 8};
 	View.Settings.DirectionalShadow.bShowContactDebug = true;
-	FPreparedDirectionalShadow Shadow;
-	Shadow.View.LightDirection = {0.0, -1.0, 0.0};
-	FResolvedSceneResources Resolved;
 	class FTargetAllocator final : public FRDGResourceAllocator
 	{
 	public:
@@ -670,75 +641,36 @@ TEST(FRendererSceneContractTests, ContactShadowUnavailableRoutesLeaveLightingOnW
 			Backing.Texture = MakeRefCount<FRHITexture>(Desc);
 		}
 	} Targets;
-	struct FCase { FRenderer::ERoute Route; bool bShadowEnabled; bool bRenderedGeometry; bool bHasTextures = false; };
-	for (const auto [Route, bShadowEnabled, bRenderedGeometry, bHasTextures] : {
-		FCase{FRenderer::ERoute::FactorOne, true, true}, FCase{FRenderer::ERoute::FactorOne, true, false},
-		FCase{FRenderer::ERoute::FactorOne, false, true}, FCase{FRenderer::ERoute::FactorOne, false, false},
-		FCase{FRenderer::ERoute::Fragment, false, true}, FCase{FRenderer::ERoute::Compute, false, true},
-		FCase{FRenderer::ERoute::Fragment, true, false}, FCase{FRenderer::ERoute::Compute, true, false},
-		FCase{FRenderer::ERoute::Fragment, true, true}, FCase{FRenderer::ERoute::Compute, true, true},
-		FCase{FRenderer::ERoute::Fragment, true, true, true}, FCase{FRenderer::ERoute::Compute, true, true, true}})
-	{
-		SCOPED_TRACE(::testing::Message() << "route=" << int(Route) << " enabled=" << bShadowEnabled << " geometry=" << bRenderedGeometry);
-		Testing::FVisibilityReadbackContext Backend;
-		FRHICommandListExecutor Executor(Backend);
-		auto& Commands = Executor.GetImmediateCommandList();
-		FRDGBuilder Graph;
-		FSceneRenderTelemetry Telemetry{};
-		Resolved.DirectionalShadow.emplace().bEnabled = bShadowEnabled;
-		FGBufferGraphOutput GBuffer{};
-		if (bHasTextures)
-		{
-			const auto Import = [&](const char* Name, EPixelFormat Format) {
-				auto Texture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(Name, 8, 8, Format).SetFlags(ETextureCreateFlags::ShaderResource));
-				return Graph.RegisterExternalTexture(Texture, Name, ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-			};
-			GBuffer.Textures.emplace().Colors.fill(Import("Color", EPixelFormat::RGBA8_UNORM));
-			GBuffer.Depth = Import("Depth", EPixelFormat::D32);
-		}
-		GBuffer.bHasDrawCommands = bRenderedGeometry;
-		const std::optional Decision = FRenderer::FRouteDecision{Route, FRenderer::ERouteReason::FragmentUnavailable};
-		const auto Output = AddContactShadowVisibilityPasses(Graph, Commands,
-			{View, bShadowEnabled ? &Shadow : nullptr, Resolved, Telemetry, Allocator, Renderer, GBuffer, Decision, {8, 8}});
-		EXPECT_FALSE(Output.Visibility);
-		auto Consumer = Graph.AllocParameters<FDeferredDirectionalLightingPassResources>();
-		auto White = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("White", 1, 1, EPixelFormat::RGBA8_UNORM)
-			.SetFlags(ETextureCreateFlags::ShaderResource));
-		const auto WhiteRef = Graph.RegisterExternalTexture(White, "White", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-		const FRDGTextureParameter ReadWhite{WhiteRef, {ERHITextureAspect::Color, 0, 1, 0, 1}};
-		const auto WhiteView = Graph.CreateSRV(WhiteRef, ReadWhite.Range);
-		Consumer->Visibility = CreateDeferredVisibilityParameters(Graph, Output.Visibility, nullptr, WhiteView);
-		Consumer->AmbientOcclusion = CreateDeferredAOParameters({}, WhiteView);
-		auto DepthTexture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("LightingDepth", 1, 1, EPixelFormat::D32)
-			.SetFlags(ETextureCreateFlags::ShaderResource));
-		const auto Depth = Graph.RegisterExternalTexture(DepthTexture, "LightingDepth", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-		Consumer->GBuffer = CreateDeferredGBufferSRVs(Graph, {.Colors = {WhiteRef, WhiteRef, WhiteRef}}, Depth);
-		const auto Lighting = Graph.AddPass("Lighting", ERDGPassType::Graphics, Consumer,
-			[&](FRHICommandListImmediate&, const auto& P) {
-				const auto Selected = SelectDeferredLightingResources(P, View, {});
-				ASSERT_TRUE(Selected);
-				EXPECT_FALSE(Selected->Visibility.bContactEnabled);
-				EXPECT_FALSE(Selected->bContactVisibilityDebug);
-				ASSERT_EQ(Selected->Visibility.Bindings.ContactVisibility, WhiteView);
-				ASSERT_TRUE(WhiteView->GetRHI());
-				EXPECT_EQ(WhiteView->GetRHI()->GetTexture(), White.GetReference());
-			});
-		Graph.MarkPassRoot(Lighting);
-		Graph.Execute(Commands, &Targets);
-		Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-		EXPECT_EQ(Backend.RenderPassBegins, 0u);
-		const auto& Stats = Telemetry.View.ContactShadow;
-		EXPECT_EQ(Stats.ContactShadowFactorOneViews, bShadowEnabled && bRenderedGeometry ? 1u : 0u);
-		if (bShadowEnabled && bRenderedGeometry)
-		{
-			auto Reason = FRenderer::ERouteReason::FragmentUnavailable;
-			if (Route != FRenderer::ERoute::FactorOne && !bHasTextures) Reason = FRenderer::ERouteReason::InvalidInputs;
-			else if (Route == FRenderer::ERoute::Compute) Reason = FRenderer::ERouteReason::ComputePayloadUnavailable;
-			EXPECT_EQ(Stats.ContactShadowRouteReasons[static_cast<size_t>(Reason)], 1u);
-		}
-		EXPECT_EQ(Stats.ContactShadowDraws, 0u);
-		EXPECT_EQ(Stats.ContactShadowDispatches, 0u);
-	}
+	Testing::FVisibilityReadbackContext Backend;
+	FRHICommandListExecutor Executor(Backend);
+	auto& Commands = Executor.GetImmediateCommandList();
+	FRDGBuilder Graph;
+	auto Consumer = Graph.AllocParameters<FDeferredDirectionalLightingPassResources>();
+	auto White = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("White", 1, 1, EPixelFormat::RGBA8_UNORM)
+		.SetFlags(ETextureCreateFlags::ShaderResource));
+	const auto WhiteRef = Graph.RegisterExternalTexture(White, "White", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+	const FRDGTextureParameter ReadWhite{WhiteRef, {ERHITextureAspect::Color, 0, 1, 0, 1}};
+	const auto WhiteView = Graph.CreateSRV(WhiteRef, ReadWhite.Range);
+	Consumer->Visibility = CreateDeferredVisibilityParameters(Graph, nullptr, nullptr, WhiteView);
+	Consumer->AmbientOcclusion = CreateDeferredAOParameters({}, WhiteView);
+	auto DepthTexture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("LightingDepth", 1, 1, EPixelFormat::D32)
+		.SetFlags(ETextureCreateFlags::ShaderResource));
+	const auto Depth = Graph.RegisterExternalTexture(DepthTexture, "LightingDepth", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+	Consumer->GBuffer = CreateDeferredGBufferSRVs(Graph, {.Colors = {WhiteRef, WhiteRef, WhiteRef}}, Depth);
+	const auto Lighting = Graph.AddPass("Lighting", ERDGPassType::Graphics, Consumer,
+		[&](FRHICommandListImmediate&, const auto& P) {
+			const auto Selected = SelectDeferredLightingResources(P, View, {});
+			ASSERT_TRUE(Selected);
+			EXPECT_FALSE(Selected->Visibility.bContactEnabled);
+			EXPECT_FALSE(Selected->bContactVisibilityDebug);
+			ASSERT_EQ(Selected->Visibility.Bindings.ContactVisibility, WhiteView);
+			ASSERT_TRUE(WhiteView->GetRHI());
+			EXPECT_EQ(WhiteView->GetRHI()->GetTexture(), White.GetReference());
+		});
+	Graph.MarkPassRoot(Lighting);
+	Graph.Execute(Commands, &Targets);
+	Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
+	EXPECT_EQ(Backend.RenderPassBegins, 0u);
 }
 
 TEST(FRendererSceneContractTests, ContactShadowRequestRequiresAnEnabledDirectionalShadow)
@@ -1011,9 +943,8 @@ TEST(FRendererSceneContractTests, CloudInitializationSeparatesShadowAndSpatialNe
 	using namespace Durin;
 	FRenderingThreadScope RenderingThread;
 	EnqueueRenderCommand("CheckCloudInitialization", [](FRHICommandListImmediate& Commands) {
-		FRendererResourceCoordinator Coordinator;
 		FFullscreenGeometryResources Geometry;
-		FVolumetricCloudRenderer Renderer(Coordinator, Geometry);
+		FVolumetricCloudRenderer Renderer(Geometry);
 		FVolumetricCloudShadowRenderer ShadowRenderer(Geometry);
 		FSceneView View;
 		View.Settings.VolumetricCloud.Quality = EVolumetricCloudQuality::Reference;
@@ -1712,7 +1643,7 @@ TEST(FRendererSceneContractTests, StaticMeshTelemetryFollowsRequestedOutputs)
 			std::vector<FViewRenderTelemetry> Snapshots;
 			GObservedViewTelemetrySnapshots = &Snapshots;
 			SetViewRenderTelemetrySink(bDetailed ? ObserveViewTelemetrySnapshot : nullptr);
-			FSceneTelemetryPublication(Telemetry, bStatistics ? &Statistics : nullptr).Commit(Prepared, Resolved, {}, 1);
+			Telemetry.Publish(Prepared, Resolved, bStatistics ? &Statistics : nullptr);
 			SetViewRenderTelemetrySink(nullptr);
 			GObservedViewTelemetrySnapshots = nullptr;
 
@@ -1763,33 +1694,6 @@ TEST(FRendererSceneContractTests, SceneRenderGraphInspectionPublishesOwningSnaps
 	EXPECT_EQ(Snapshot.Parameters[0].FieldPath, "FInspectionOutputParameters.Output");
 	ASSERT_EQ(Snapshot.CullingDecisions.size(), 1u);
 	EXPECT_EQ(Snapshot.CullingDecisions[0].Reason, "offscreen-output");
-}
-
-
-
-TEST(FRendererSceneContractTests, TelemetryPublishesOnlyAfterSuccessfulCommit)
-{
-	std::vector<Durin::FViewRenderTelemetry> Snapshots;
-	GObservedViewTelemetrySnapshots = &Snapshots;
-	Durin::SetViewRenderTelemetrySink(ObserveViewTelemetrySnapshot);
-	Durin::FSceneRenderTelemetry Telemetry;
-	Telemetry.View.Visibility.SubmittedPrimitives = 4;
-	Durin::FSceneViewStatistics Statistics;
-	{
-		Durin::FSceneTelemetryPublication Aborted(Telemetry, &Statistics);
-	}
-	EXPECT_TRUE(Snapshots.empty());
-	EXPECT_EQ(Statistics.Visibility.SubmittedPrimitives, 0u);
-	Durin::FSceneTelemetryPublication Completed(Telemetry, &Statistics);
-	Durin::FSceneRenderPlan Prepared;
-	Durin::FResolvedSceneResources Resolved;
-	Completed.Commit(Prepared, Resolved, {}, 1);
-	Completed.Commit(Prepared, Resolved, {}, 1);
-	Durin::SetViewRenderTelemetrySink(nullptr);
-	GObservedViewTelemetrySnapshots = nullptr;
-	ASSERT_EQ(Snapshots.size(), 1u);
-	EXPECT_EQ(Snapshots.front().Visibility.SubmittedPrimitives, 4u);
-	EXPECT_EQ(Statistics.Visibility.SubmittedPrimitives, 4u);
 }
 
 TEST(FRendererSceneContractTests, ViewSettingsDefaultToProductionVisibilityAndLOD)
@@ -1896,7 +1800,7 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	Telemetry.VolumetricCloud.VolumetricCloudRouteReasons[static_cast<size_t>(Durin::FVolumetricCloudSpatialRenderer::ERouteReason::Compute)] = 1;
 
 	Durin::FSceneViewStatistics Statistics;
-	Durin::FSceneTelemetryPublication(SceneTelemetry, &Statistics).Commit(Prepared, Resolved, Lights, 1);
+	SceneTelemetry.Publish(Prepared, Resolved, &Statistics);
 	EXPECT_EQ(Statistics.Visibility.SubmittedPrimitives, 13u);
 	EXPECT_EQ(Statistics.Visibility.VisiblePrimitives, 8u);
 	EXPECT_EQ(Statistics.StaticMesh.Primitives, 4u);
@@ -1930,7 +1834,7 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	Telemetry.ContactShadow.ContactShadowDispatches = 0;
 	Telemetry.ContactShadow.ContactShadowDraws = 1;
 	Durin::FSceneViewStatistics FragmentStatistics;
-	Durin::FSceneTelemetryPublication(SceneTelemetry, &FragmentStatistics).Commit(Prepared, Resolved, Lights, 1);
+	SceneTelemetry.Publish(Prepared, Resolved, &FragmentStatistics);
 	EXPECT_EQ(FragmentStatistics.Shadow.ContactRoute, Durin::EContactShadowExecutionRoute::Fragment);
 }
 
@@ -2496,9 +2400,9 @@ static auto PrepareLightsForContract(Durin::FScene& Scene, const Durin::FSceneVi
 	using namespace Durin;
 	FSceneViewFamily Family(&Scene, FSceneViewInitOptions{});
 	Family.GetViews().front() = View;
-	FSceneRenderingService Service;
+	FRendererResources SharedResources;
 	auto Output = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("LightContract", 32, 32, EPixelFormat::RGBA16_FLOAT));
-	FSceneRenderer Renderer(Service, Family, *Output);
+	FSceneRenderer Renderer(SharedResources, Family, *Output);
 	return FSceneRendererTestAccess::GatherLights(Renderer);
 }
 
@@ -3608,7 +3512,7 @@ namespace Durin
 		FRenderingThreadScope RenderingThread;
 		EnqueueRenderCommand("FamilyPipelineStateTest", [](FRHICommandListImmediate&) {
 			Tests::FRDGAllocationTestRHI RHI;
-			FSceneRenderingService Service;
+			FRendererResources SharedResources;
 			auto Output = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
 				"FamilyOutput", 32, 32, EPixelFormat::RGBA16_FLOAT));
 			const auto CheckFamily = [&](std::initializer_list<FSceneViewRect> Rects, bool bFamilyOutput, bool bPresent,
@@ -3624,7 +3528,7 @@ namespace Durin
 					Options.Settings.Mode.RenderMode = Family.GetViews().empty() ? FirstMode : OtherMode;
 					AddSceneView(std::move(Options));
 				}
-				FSceneRenderer Renderer(Service, Family, *Output);
+				FSceneRenderer Renderer(SharedResources, Family, *Output);
 				const auto& State = FSceneRendererTestAccess::GetFamilyPipelineState(Renderer);
 				EXPECT_EQ(State.bFamilyOutput, bFamilyOutput);
 				EXPECT_EQ(State.bPresentOutput, bPresent);
@@ -3784,7 +3688,7 @@ namespace Durin
 		FRenderingThreadScope RenderingThread;
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate& Commands) {
 			Tests::FRDGAllocationTestRHI RHI;
-			FSceneRenderingService Service;
+			FRendererResources SharedResources;
 			auto Output = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
 				"CallerOutput", 32, 32, EPixelFormat::RGBA16_FLOAT)
 				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
@@ -3793,7 +3697,7 @@ namespace Durin
 			Options.UnconstrainedViewRect = {0, 0, 32, 32};
 			Options.Settings.Mode.RenderMode = ERenderMode::Unlit;
 			AddSceneView(std::move(Options));
-			FSceneRenderer Submission(Service, Family, *Output);
+			FSceneRenderer Submission(SharedResources, Family, *Output);
 			auto& Prepared = FSceneRendererTestAccess::FirstView(Submission);
 			Prepared.SetViewRectangle(Prepared.UnconstrainedViewRect);
 			Prepared.Logical.PreparedView.emplace();

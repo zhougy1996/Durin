@@ -1,5 +1,4 @@
 #include "Renderers/VolumetricCloudRendering.h"
-#include "PipelineStateCache.h"
 #include "PSOPrecache.h"
 #include "RenderPipelineCreation.h"
 #include "Renderers/BaseSceneRendering.h"
@@ -22,15 +21,9 @@ namespace Durin
 	{
 		auto PrecacheCloudPipeline(const FPSOPrecacheData& Initializer, FName Name = {}) -> bool
 		{
-			std::shared_ptr<FPipelineState> Pipeline;
 			if (Initializer.GetType() == FPSOPrecacheData::EType::Graphics)
-				Pipeline = PipelineStateCache::PrecacheGraphicsPipelineState(Initializer.GetGraphicsInitializer(), Name);
-			else
-				Pipeline = PipelineStateCache::PrecacheComputePipelineState(Initializer.GetComputeInitializer(), Name);
-			if (!Pipeline) return false;
-			FRenderPipelinePreparationBatch::Add(Pipeline);
-			const auto Status = Pipeline->GetState();
-			return Status != ERHIPipelineState::Failed && Status != ERHIPipelineState::Canceled;
+				return FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(Initializer.GetGraphicsInitializer(), Name);
+			return FRenderPipelinePreparationBatch::PrecacheComputePipeline(Initializer.GetComputeInitializer(), Name);
 		}
 
 		auto PrecacheCloudPipelines(std::span<const FPSOPrecacheData> Initializers, FName Name) -> bool

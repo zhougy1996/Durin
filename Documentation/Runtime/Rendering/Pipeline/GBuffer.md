@@ -318,10 +318,10 @@ Packing changes require an explicit contract and qualification rebaseline.
 ## Related Code
 
 - `Engine/Source/Runtime/Renderer/Public/GBufferContract.h`
-- `Engine/Source/Runtime/Renderer/Private/Renderers/GBufferRenderer.cpp`
+- `Engine/Source/Runtime/Renderer/Private/Renderers/GBufferMeshPass.cpp`
 - `Engine/Source/Runtime/Renderer/Private/Renderers/GBufferRendering.cpp`
 - `Engine/Shaders/Slang/InstanceCulling.slang`
-- `Engine/Source/Runtime/Renderer/Private/Renderers/GBufferDebugRenderer.cpp`
+- `Engine/Source/Runtime/Renderer/Private/Renderers/GBufferDebugRendering.cpp`
 - `Engine/Shaders/Slang/Material/SurfaceMaterial.slang`
 - `Engine/Shaders/Slang/Material/GBufferDecode.slang`
 - `Engine/Shaders/Slang/GBufferDebug.slang`

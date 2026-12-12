@@ -17,7 +17,8 @@ The complete frame schedule is owned by
 Deferred lighting consumes completed GBuffer/D32 and optional visibility/AO
 results before cloud composition and sorted translucency.
 
-`FDeferredDirectionalLightingRenderer` owns shader/pipeline payloads. The
+`FDeferredLightingResources` retains the samplers, additive blend state, and local light volume geometry and states.
+Each deferred pass prepares its own shaders and pipeline descriptions and borrows the shared full-screen geometry. The
 isolated diagnostic branch declares an `RGBA16_FLOAT` graph target, finishes
 it graphics-shader-readable for capture, and leaves selected scene output
 authoritative on failure. Sky, translucency, and editor assistance are outside

@@ -9,6 +9,25 @@
 
 namespace Durin::RendererPrivate
 {
+	struct FMeshPipelineDescription;
+	// Shared draw state. Attachments and sample count come from the consuming pass.
+	struct FGraphicsMinimalPipelineStateInitializer
+	{
+		FShaderRHIRef VertexShader, FragmentShader;
+		FVertexDeclarationRHIRef VertexDeclaration;
+		FRasterizerStateRHIRef RasterizerState = RHICreateRasterizerState();
+		FDepthStencilStateRHIRef DepthStencilState = RHICreateDepthStencilState();
+		FBlendStateRHIRef BlendState = RHICreateBlendState();
+		FPipelineLayoutDesc PipelineLayout;
+		FGraphicsPipelineStateInitializer::EPrimitiveTopology PrimitiveTopology{};
+		bool bEnableAlphaToCoverage = false;
+
+		auto IsBound() const -> bool { return VertexShader && FragmentShader && VertexDeclaration && RasterizerState && DepthStencilState && BlendState; }
+		RENDERER_API auto AsGraphicsPipelineStateInitializer() const -> FGraphicsPipelineStateInitializer;
+		auto Matches(const FMeshPipelineDescription& Description) const -> bool;
+		auto operator==(const FGraphicsMinimalPipelineStateInitializer& Other) const -> bool;
+	};
+
 	struct FMeshPipelineState
 	{
 		FRasterizerStateInitializerRHI Rasterizer;
@@ -72,6 +91,10 @@ namespace Durin::RendererPrivate
 		FDepthStencilStateInitializerRHI Depth;
 		std::array<FRHIColorBlendState, MaxSimultaneousRenderTargets> ColorBlends{};
 		auto operator==(const FMeshPipelineDescription&) const -> bool = default;
+
+		RENDERER_API auto MakeMinimalInitializer(FRHIShader* Vertex, FRHIShader* Fragment,
+			FRHIVertexDeclaration* Declaration, const FPipelineLayoutDesc& Layout) const
+			-> FGraphicsMinimalPipelineStateInitializer;
 
 		// The returned initializer borrows shaders/declaration. The caller retains
 		// those resources until the pipeline service has captured the request.

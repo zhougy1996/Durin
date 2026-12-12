@@ -11,7 +11,6 @@
 
 namespace Durin
 {
-	class FRendererResourceCoordinator;
 	class FFullscreenGeometryResources;
 	class FRHICommandListImmediate;
 	struct FPSOPrecacheData;
@@ -105,8 +104,7 @@ namespace Durin
 			bool bCandidatePublished = false;
 		};
 
-		FVolumetricCloudRenderer(FRendererResourceCoordinator& InCoordinator,
-			FFullscreenGeometryResources& InFullscreenGeometry);
+		explicit FVolumetricCloudRenderer(FFullscreenGeometryResources& InFullscreenGeometry);
 		~FVolumetricCloudRenderer();
 		FVolumetricCloudRenderer(const FVolumetricCloudRenderer&) = delete;
 		auto operator=(const FVolumetricCloudRenderer&)
@@ -189,7 +187,6 @@ namespace Durin
 		auto EnsureFragmentResources_RenderThread(
 			FRHICommandListImmediate& CommandList) -> bool;
 		struct FState;
-		FRendererResourceCoordinator& Coordinator;
 		FFullscreenGeometryResources& FullscreenGeometry;
 		std::unique_ptr<FState> State;
 	};

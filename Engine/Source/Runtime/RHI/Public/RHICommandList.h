@@ -132,6 +132,11 @@ namespace Durin
 		// Returns the monotonic number of non-empty graphics draws recorded by this list.
 		RHI_API auto GetNumRecordedDrawCommands() const -> uint64;
 		auto GetActiveRenderTargetLayout() const -> const FRHIRenderTargetLayout* { return ActiveRenderPass ? &ActiveRenderPass->Info.RenderTargetLayout : nullptr; }
+		auto ApplyCachedRenderTargets(FGraphicsPipelineStateInitializer& Initializer) const -> void
+		{
+			require(ActiveRenderPass);
+			Initializer.SetRenderTargets(ActiveRenderPass->Info.RenderTargetLayout);
+		}
 		auto IsInsideRenderPass() const -> bool { return bool(ActiveRenderPass); }
 		auto GetDiagnosticRegionDepth() const -> uint32 { return DiagnosticRegionDepth; }
 		RHI_API static auto GetInvalidDiagnosticRegionCount() -> uint64;

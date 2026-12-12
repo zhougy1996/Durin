@@ -8,7 +8,7 @@ Last reviewed: 2026-12-11
 
 ## Ownership and selection
 
-`FDirectionalShadowRenderer` is a private `FSceneRenderingService` feature owner. The
+`FDirectionalShadowRenderer` belongs to the module’s private `FRendererResources`. The
 main directional light selected for the view may own one shadow for
 the current view when its detached `bCastShadows` value is enabled. The light
 component, proxy, SceneInfo, and prepared-light path copy this value; render

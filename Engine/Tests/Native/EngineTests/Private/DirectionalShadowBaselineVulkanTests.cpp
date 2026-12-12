@@ -41,12 +41,11 @@
 #include "RDG/RDGParameterStruct.h"
 #include "RendererModule.h"
 #include "Resources/RendererResourceCoordinator.h"
-#include "Renderers/ContactShadowRenderer.h"
-#include "Renderers/DeferredDirectionalLightingRenderer.h"
+#include "Renderers/ContactShadowVisibilityRendering.h"
+#include "Renderers/DeferredLighting.h"
 #include "Renderers/DirectionalShadowView.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/SceneRenderPlan.h"
-#include "Renderers/GBufferRenderer.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "RenderingThread.h"
 #include "SceneTestAccess.h"
@@ -1055,9 +1054,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				View.Settings.DirectionalShadow.MaxDistance = Fixture.ShadowDistance;
 				// Contact-shadow supplement stays off for the shadow-map-only baseline.
 				View.Settings.DirectionalShadow.bEnableContactShadows = false;
-				Durin::FRendererQualificationPolicy Policy;
 				if (Fixture.bCullCamera && Fixture.bCastShadows)
-					Policy.ObserveAdmittedDraws = [&](const Durin::FSceneRenderPlan& Plan) {
+					Capture.InspectPlan = [&](const Durin::FSceneRenderPlan& Plan) {
 						const auto& Camera = Plan.Receiver.StaticMeshes;
 						ASSERT_EQ(Camera.GetNumSections(), 1u);
 						EXPECT_EQ(Camera.GetPrimitive(Camera.GetDraw(0))->PrimitiveId.Value, 1u);
@@ -1068,7 +1066,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 								FoundCaster |= Cascade.GetPrimitive(Cascade.GetDraw(Index))->PrimitiveId.Value == 2u;
 						EXPECT_EQ(FoundCaster, Fixture.Primitives.size() == 2);
 					};
-				Durin::FScopedRendererQualificationPolicy Observe(Policy);
 				Durin::FSceneViewFamily Family(&Scene, View);
 				Capture.AttachTo(Family);
 				if (!RenderReadyView(std::move(Family), Target, InspectGraph ? &GraphCapture : nullptr)) return;
@@ -1624,8 +1621,8 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 				const auto Target = GDynamicRHI->RHICreateTexture(Commands,
 					FRHITextureCreateDesc::Create2D("SceneOcclusionTest", View.UnconstrainedViewRect.Width, View.UnconstrainedViewRect.Height, EPixelFormat::SRGBA8_UNORM)
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
-				FRendererQualificationPolicy Policy;
-				Policy.ObserveAdmittedDraws = [&](const FSceneRenderPlan& Plan) {
+				Durin::Tests::FPassCapture Capture;
+				Capture.InspectPlan = [&](const FSceneRenderPlan& Plan) {
 					auto ContainsReceiver = [](const auto& Meshes) {
 						for (uint32 Index = 0; Index < Meshes.GetNumSections(); ++Index)
 							if (Meshes.GetPrimitive(Meshes.GetDraw(Index))->PrimitiveId.Value == 2u) return true;
@@ -1638,7 +1635,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 					ReceiverPresent = std::ranges::find(MainPrimitiveIds, 2u) != MainPrimitiveIds.end();
 					CasterPresent = Plan.DirectionalShadow && std::ranges::any_of(Plan.DirectionalShadow->StaticMeshes, ContainsReceiver);
 				};
-				FScopedRendererQualificationPolicy Observe(Policy);
 				if (bWarmupWithoutHistory)
 				{
 					auto WarmupOptions = Options;
@@ -1646,7 +1642,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 					Renderer.PrepareViewFamilyResources(Commands, FSceneViewFamily(Scene, View, WarmupOptions),
 						Target, FRenderResourcePreparation::Create());
 				}
-				if (RenderReady(Durin::FSceneViewFamily(Scene, View, Options), Target))
+				Durin::FSceneViewFamily Family(Scene, View, Options);
+				Capture.AttachTo(Family);
+				if (RenderReady(std::move(Family), Target))
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels));
 			}, ++FrameNumber);
 			return Pixels;
@@ -2366,9 +2364,9 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 					{
 						BeginFrame();
 						Poll(Frame);
-						FRendererQualificationPolicy Policy;
+						Durin::Tests::FPassCapture Capture;
 						std::chrono::steady_clock::time_point Start;
-						if (Frame >= 0) Policy.ObserveAdmittedDraws = [&](const FSceneRenderPlan& Plan) {
+						if (Frame >= 0) Capture.InspectPlan = [&](const FSceneRenderPlan& Plan) {
 							auto& Row = Rows[Frame];
 							Row.Prepare = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - Start).count();
 							Row.Feedback = Plan.OcclusionFeedback;
@@ -2376,9 +2374,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ProfilesOccludedAndExposedMainViews)
 							if (Row.Feedback) Pending.push_back(Frame);
 							Commands.BeginGPUTimingQuery(Row.Query);
 						};
-						FScopedRendererQualificationPolicy Observe(Policy);
+						Durin::FSceneViewFamily Family(&Scene, View, Options);
+						Capture.AttachTo(Family);
 						Start = std::chrono::steady_clock::now();
-						ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(&Scene, View, Options), Target).Result, ERenderViewResult::Success);
+						ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result, ERenderViewResult::Success);
 						if (Frame >= 0)
 						{
 							auto& Row = Rows[Frame];
@@ -2682,7 +2681,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	EXPECT_EQ(DeferredTelemetry.Deferred.DeferredDirectionalUnavailableViews, 0u);
 	EXPECT_EQ(DeferredTelemetry.Deferred.DeferredDirectionalPassFailures, 0u);
 	EXPECT_EQ(DeferredTelemetry.Deferred.DeferredDirectionalDebugViews, 1u);
-	EXPECT_EQ(DeferredTelemetry.Deferred.DeferredDirectionalOutputBytes, Durin::FDeferredDirectionalLightingRenderer::CalculateTargetBytes(CaptureWidth, CaptureHeight));
+	EXPECT_EQ(DeferredTelemetry.Deferred.DeferredDirectionalOutputBytes, Durin::DeferredLighting::CalculateTargetBytes(CaptureWidth, CaptureHeight));
 	ASSERT_EQ(DeferredHDR.size(), ForwardOnlyHDR.size());
 	ASSERT_EQ(DeferredHDR.size(), static_cast<size_t>(CaptureWidth) * CaptureHeight * 8u);
 
@@ -3177,10 +3176,10 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	EXPECT_EQ(ContactHybridTelemetry.ContactShadow.ContactShadowDispatches, 1u);
 	EXPECT_EQ(ContactHybridTelemetry.ContactShadow.ContactShadowDraws, 0u);
 	EXPECT_EQ(ContactHybridTelemetry.ContactShadow.ContactShadowActiveBytes,
-		Durin::FContactShadowVisibilityRenderer::CalculateTargetBytes(
+		Durin::ContactShadow::CalculateTargetBytes(
 			CaptureWidth, CaptureHeight));
 	EXPECT_EQ(ContactHybridTelemetry.ContactShadow.ContactShadowRetainedBytes,
-		Durin::FContactShadowVisibilityRenderer::CalculateTargetBytes(
+		Durin::ContactShadow::CalculateTargetBytes(
 			CaptureWidth, CaptureHeight));
 
 
@@ -3215,7 +3214,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	EXPECT_EQ(TelemetryOn.ContactShadow.ContactShadowDraws, 0u);
 	EXPECT_EQ(GBufferTelemetry.GBuffer.GBufferEnabledViews, 1u);
 	EXPECT_EQ(GBufferTelemetry.GBuffer.GBufferUnavailableViews, 0u);
-	EXPECT_EQ(GBufferTelemetry.GBuffer.GBufferAttachmentBytes, Durin::FGBufferRenderer::CalculateTargetBytes(CaptureWidth, CaptureHeight));
+	EXPECT_EQ(GBufferTelemetry.GBuffer.GBufferAttachmentBytes, Durin::GBufferContract::CalculateTargetBytes(CaptureWidth, CaptureHeight));
 	EXPECT_EQ(GBufferTelemetry.GBuffer.GBufferAttemptedDraws, 3u);
 	EXPECT_EQ(GBufferTelemetry.GBuffer.GBufferSuccessfulDraws, 3u);
 	EXPECT_EQ(GBufferTelemetry.GBuffer.GBufferRejectedDraws, 0u);

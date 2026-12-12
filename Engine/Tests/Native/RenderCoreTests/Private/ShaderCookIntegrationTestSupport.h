@@ -121,11 +121,13 @@ namespace Durin
 				});
 				ASSERT_NE(Factory, Factories.end());
 				FMeshMaterialShaderMap Map;
+				FMaterialShaderTypes VertexStages;
+				for (const auto* Type : RuntimeTypes) VertexStages.AddShaderType(Type);
 				ASSERT_TRUE((ShaderResult = FMeshMaterialShaderMap::TryCompileSync({
 					.Identity = {.ProgramIdentity = {.Digest = {.HashLow = 17, .HashHigh = 23}}},
 					.Target = (Metal ? "metal-library-1" : "vulkan-spirv-1.5"),
 					.VertexFactoryType = *Factory,
-					.ShaderTypes = RuntimeTypes,
+					.ShaderTypes = VertexStages,
 					.FixedShaderRuntimeRequest = Request.Name,
 					.bCreateRHIShaders = false}, Map))) << Request.Name << ": " << ShaderResult.Error;
 				EXPECT_TRUE(Map);
@@ -168,14 +170,17 @@ namespace Durin
 				Accepted->CompilationOutput.Entries = std::move(Entries);
 				for (size_t Index = 0; Index < ComposedStages.size(); ++Index)
 					Accepted->CompiledShaders.push_back({std::move(ComposedStages[Index]), Accepted->CompilationOutput.Entries[Index].GetVariant()});
+				auto ComposedShaderTypes = VertexStages;
+				ComposedShaderTypes.AddShaderType(ComposedTypes[1]);
 				ASSERT_TRUE((ShaderResult = FMeshMaterialShaderMap::TryCompileSync({
 					.Identity = {.ProgramIdentity = Program}, .Target = (Metal ? "metal-library-1" : "vulkan-spirv-1.5"),
 					.VertexFactoryType = *Factory, .MeshPassKey = static_cast<uint32>(Pass),
-					.ShaderTypes = ComposedTypes, .FixedShaderRuntimeRequest = Request.Name,
+					.ShaderTypes = ComposedShaderTypes, .FixedShaderRuntimeRequest = Request.Name,
 					.AcceptedMap = Accepted, .bUseFixedVertexStage = Pass == 2, .bCreateRHIShaders = false}, Map))) << Request.Name << ": " << ShaderResult.Error;
 				if (Pass == 2)
 				{
-					const std::array<const FShaderType*, 2> OpaqueTypes{RuntimeTypes.front(), FragmentTypes[3]};
+					auto OpaqueTypes = VertexStages;
+					OpaqueTypes.AddShaderType(FragmentTypes[3]);
 					ASSERT_TRUE((ShaderResult = FMeshMaterialShaderMap::TryCompileSync({
 						.Identity = {.ProgramIdentity = Program}, .Target = (Metal ? "metal-library-1" : "vulkan-spirv-1.5"),
 						.VertexFactoryType = *Factory, .MeshPassKey = 2,

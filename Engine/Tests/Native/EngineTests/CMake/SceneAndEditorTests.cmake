@@ -357,18 +357,6 @@ durin_add_native_test(MaterialCollectionRenderQualificationTests
 		"Measures repeated material-collection RenderView work separately from world snapshot correctness checks."
 )
 
-durin_add_native_test(RendererResourceSlotCacheQualificationTests
-	KIND qualification
-	DOMAINS render-performance renderer
-	MODULES renderer
-	STACKS renderer
-	SOURCES Private/RendererResourceSlotCacheQualificationTests.cpp
-	LIBRARIES Core RenderCore Renderer
-	INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
-	HEAVY_RUNTIME_RATIONALE
-		"Measures renderer slot-cache lookup and retention with synthetic integer payloads without initializing a GPU."
-)
-
 durin_add_native_test(DirectionalShadowBaselineVulkanTests
 	KIND qualification
 	DOMAINS render-performance renderer shadow
@@ -473,7 +461,6 @@ durin_add_native_test(EditorRenderingTests
 		Private/SimpleElementCollectorTests.cpp
 		Private/RendererEditorAssistanceTests.cpp
 		Private/RendererResourceInvalidationTests.cpp
-		Private/RendererResourceSlotCacheTests.cpp
 		Private/RendererRenderTargetLayoutTests.cpp
 		Private/RendererSceneViewTests.cpp
 		Private/EditorTextureSmokeTests.cpp

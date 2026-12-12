@@ -4601,6 +4601,13 @@ namespace Durin
 		Attachment.FinalLayout = ERHITextureLayout::ShaderReadOnly;
 		Attachment.FinalAccess = ERHIAccess::GraphicsShaderRead;
 		FGraphicsPipelineStateInitializer Second = First;
+		auto& OtherAttachment = Second.RenderTargetLayout.ColorAttachments[0].RenderTarget;
+		OtherAttachment.LoadAction = ERHIRenderTargetLoadAction::Load;
+		OtherAttachment.InitialLayout = ERHITextureLayout::ColorAttachment;
+		OtherAttachment.InitialAccess = ERHIAccess::ColorAttachmentReadWrite;
+		OtherAttachment.StoreAction = ERHIRenderTargetStoreAction::DontCare;
+		OtherAttachment.FinalLayout = ERHITextureLayout::ColorAttachment;
+		OtherAttachment.FinalAccess = ERHIAccess::ColorAttachmentReadWrite;
 		{
 			auto StateDesc = Second.RasterizerState->GetInitializer();
 			StateDesc.DepthBiasConstantFactor = 9.0f;
@@ -4623,6 +4630,19 @@ namespace Durin
 		EXPECT_EQ(FGraphicsPipelineStateKeyHasher{}(*FirstKey),
 			FGraphicsPipelineStateKeyHasher{}(*SecondKey));
 
+		{
+			auto Different = First;
+			Different.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format = EPixelFormat::BGRA8_UNORM;
+			const auto FormatKey = BuildGraphicsPipelineStateKey(Different, nullptr);
+			ASSERT_TRUE(FormatKey);
+			EXPECT_NE(*FirstKey, *FormatKey);
+			Different = First;
+			Different.MultisampleState.RasterSamples = 4;
+			Different.RenderTargetLayout.ColorAttachments[0].RenderTarget.NumSamples = 4;
+			const auto SampleKey = BuildGraphicsPipelineStateKey(Different, nullptr);
+			ASSERT_TRUE(SampleKey);
+			EXPECT_NE(*FirstKey, *SampleKey);
+		}
 		{
 			auto StateDesc = Second.BlendState->GetInitializer();
 			StateDesc[0].ColorWriteMask = ERHIColorWriteMask::Red;

@@ -1,5 +1,5 @@
 #include "Renderers/SceneViewPreparation.h"
-#include "Renderers/GBufferDebugRenderer.h"
+#include "Renderers/GBufferDebugRendering.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/ScreenPass.h"
 #include "RDG/RDG.h"
@@ -86,54 +86,36 @@ namespace Durin
 			Uniform.InvViewSize = {1.f / Rect.Width, 1.f / Rect.Height, bHasGBuffer ? 1.f : 0.f, 0.f};
 			return Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
 		}
-	} // namespace
 
-	struct FGBufferDebugRenderer::FState
-	{
-		struct FPayload
+		struct FGBufferDebugDraw
 		{
 			TShaderMapRef<FGBufferDebugVertexShader> VertexShader;
 			TShaderMapRef<FGBufferDebugFragmentShader> FragmentShader;
 			FVertexDeclarationRHIRef PipelineVertexDeclaration;
 			FGraphicsPipelineStateInitializer PipelineInitializer;
 		};
+	} // namespace
 
-		std::optional<FPayload> Slot;
-	};
-
-	FGBufferDebugRenderer::FGBufferDebugRenderer(
-		FFullscreenGeometryResources& InFullscreenGeometry)
-		: FullscreenGeometry(InFullscreenGeometry)
-		, State(std::make_unique<FState>())
-	{
-	}
-
-	FGBufferDebugRenderer::~FGBufferDebugRenderer() = default;
-
-	auto FGBufferDebugRenderer::UsesBasePassColor(EGBufferDebugMode Mode) -> bool
+	auto UsesBasePassDebugColor(EGBufferDebugMode Mode) -> bool
 	{
 		return Mode == EGBufferDebugMode::Emissive || Mode == EGBufferDebugMode::MaterialInputs;
 	}
 
-	auto FGBufferDebugRenderer::EnsureResources_RenderThread(FRHICommandListImmediate& CommandList, bool bPrecachePipeline) -> bool
+	static auto BuildGBufferDebugDraw(FRHICommandListImmediate& CommandList,
+		FFullscreenGeometryResources& FullscreenGeometry) -> std::optional<FGBufferDebugDraw>
 	{
-		using FPayload = FState::FPayload;
-		State->Slot.reset();
-		FPayload Candidate;
+		FGBufferDebugDraw Candidate;
 		Candidate.VertexShader = GetGlobalShaderMap().GetShader<FGBufferDebugVertexShader>();
 		Candidate.FragmentShader = GetGlobalShaderMap().GetShader<FGBufferDebugFragmentShader>();
 
-		if (!FullscreenGeometry.EnsureResources_RenderThread(CommandList))
-		{
-			return false;
-		}
+		FullscreenGeometry.EnsureResources_RenderThread(CommandList);
 		FRHIShader* VertexRHI =
 			Candidate.VertexShader.GetRHIShader(false);
 		FRHIShader* FragmentRHI =
 			Candidate.FragmentShader.GetRHIShader(false);
 		if (VertexRHI == nullptr || FragmentRHI == nullptr)
 		{
-			return false;
+			return std::nullopt;
 		}
 
 		auto& Initializer = Candidate.PipelineInitializer;
@@ -144,20 +126,23 @@ namespace Durin
 		Initializer.BoundShaders.FragmentShader = FragmentRHI;
 		Initializer.VertexDeclaration =
 			Candidate.PipelineVertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
-		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
+		Initializer.RasterizerState = FullscreenGeometry.GetRasterizerState_RenderThread();
 		Initializer.PipelineLayout =
 			Candidate.FragmentShader.GetPipelineLayout();
-		const auto& Payload = State->Slot.emplace(std::move(Candidate));
-		if (!bPrecachePipeline) return true;
-		auto Pipeline = PipelineStateCache::PrecacheGraphicsPipelineState(Payload.PipelineInitializer, "GBufferDebugPipeline");
-		if (!Pipeline) return false;
-		FRenderPipelinePreparationBatch::Add(Pipeline);
-		const auto Status = Pipeline->GetState();
-		return Status != ERHIPipelineState::Failed && Status != ERHIPipelineState::Canceled;
+		return Candidate;
 	}
 
-	auto FGBufferDebugRenderer::AddPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		std::string_view Name, const FGBufferDebugPassInputs& Inputs) -> FRDGTextureRef
+	auto PrepareGBufferDebug_RenderThread(FRHICommandListImmediate& Commands,
+		FFullscreenGeometryResources& FullscreenGeometry, bool bPrecachePipeline) -> bool
+	{
+		const auto Draw = BuildGBufferDebugDraw(Commands, FullscreenGeometry);
+		return Draw && (!bPrecachePipeline || FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(
+			Draw->PipelineInitializer, "GBufferDebugPipeline"));
+	}
+
+	auto AddVisualizeGBufferPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+		FFullscreenGeometryResources& FullscreenGeometry, std::string_view Name,
+		const FGBufferDebugPassInputs& Inputs) -> FRDGTextureRef
 	{
 		using FParameters = FGBufferDebugFragmentShader::FParameters;
 		const auto [Width, Height] = Inputs.Extent;
@@ -171,11 +156,12 @@ namespace Durin
 			return nullptr;
 		const auto Rect = View.ViewRect.Width && View.ViewRect.Height ? View.ViewRect : FSceneViewRect{0, 0, Width, Height};
 		constexpr FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
+		std::optional<FGBufferDebugDraw> Draw;
 		FRHIUniformBufferRange Uniform;
 		if (!bUnavailableChannel)
 		{
-			if (!EnsureResources_RenderThread(Commands) || !FullscreenGeometry.GetVertexBuffer_RenderThread()
-				|| !FullscreenGeometry.GetIndexBuffer_RenderThread()) return nullptr;
+			Draw = BuildGBufferDebugDraw(Commands, FullscreenGeometry);
+			if (!Draw) return nullptr;
 			Uniform = CreateGBufferDebugUniform(Commands, View, Mode, Rect, bHasGBuffer);
 			if (!Uniform.Buffer) return nullptr;
 		}
@@ -201,17 +187,12 @@ namespace Durin
 			? FClearValueBinding(1.f, 0.f, 1.f, 1.f)
 			: FClearValueBinding(View.ClearColor.r, View.ClearColor.g, View.ClearColor.b, View.ClearColor.a);
 		(void)Graph.AddRasterPass(Name, Parameters,
-			[this, Draw = bUnavailableChannel ? std::nullopt : State->Slot, Rect](FRHICommandListImmediate& PassCommands,
+			[&FullscreenGeometry, Draw = std::move(Draw), Rect](FRHICommandListImmediate& PassCommands,
 				const FParameters& P) {
 				if (!Draw) return;
 				RendererPrivate::DrawScreenPass(PassCommands, FullscreenGeometry, Rect, Draw->PipelineInitializer,
 					[&] { SetShaderParameters(PassCommands, Draw->FragmentShader, P); }, "GBufferDebugPipeline");
 			}, Raster);
 		return Output;
-	}
-
-	auto FGBufferDebugRenderer::ReleaseResources_RenderThread() -> void
-	{
-		State->Slot.reset();
 	}
 } // namespace Durin

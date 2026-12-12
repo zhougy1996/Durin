@@ -1,6 +1,7 @@
 #include "Scene.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/SceneRenderingService.h"
+#include "Resources/RendererResources.h"
+#include "RendererModule.h"
 #include "SceneRegistry.h"
 #include "GPUScene.h"
 
@@ -51,14 +52,21 @@ namespace Durin
 		}
 	} // namespace
 
-	FScene::FScene(FSceneRenderingService* InRenderer, IRendererModule* InModule, ERHIFeatureLevel FeatureLevel)
+	FScene::FScene(FRendererModule* InRenderer, ERHIFeatureLevel FeatureLevel)
 		: FSceneInterface(FeatureLevel), Renderer(InRenderer), Lights(std::make_unique<FLightSceneRegistry>())
 		, VolumetricClouds(std::make_unique<FVolumetricCloudSceneRegistry>())
 	{
-		RendererModule = InModule;
 		GPUScene = CreateRenderResource<FGPUScene>();
 		GActiveSceneCount.fetch_add(1, std::memory_order_relaxed);
 		GAllocatedSceneCount.fetch_add(1, std::memory_order_relaxed);
+	}
+
+	auto FScene::GetRendererModule() const -> IRendererModule* { return Renderer; }
+
+	auto FScene::GetRendererResources() const -> FRendererResources&
+	{
+		check(Renderer && Renderer->State);
+		return Renderer->State->Resources;
 	}
 
 	FScene::~FScene()
@@ -74,7 +82,7 @@ namespace Durin
         require(IsInGameThread());
         if (Renderer && LifecycleState.load() == ELifecycleState::Active)
             EnqueueRenderCommand("UpdateSkyLighting", [this](FRHICommandListImmediate& Commands) {
-                Renderer->PendingSkyScenes.insert(this);
+                GetRendererResources().PendingSkyScenes.insert(this);
             });
     }
 
@@ -138,7 +146,7 @@ namespace Durin
 		const auto* Token = Proxy.get();
 		EnqueueRenderCommand("AddSkyLight", [this, Proxy](FRHICommandListImmediate&) {
 			SkyLights.emplace(Proxy.get(), Proxy);
-			if (Renderer) Renderer->PendingSkyScenes.insert(this);
+			if (Renderer) GetRendererResources().PendingSkyScenes.insert(this);
 		});
 		SkyLight->SceneProxy = Token;
 	}
@@ -152,7 +160,7 @@ namespace Durin
 		if (!Token) return;
 		EnqueueRenderCommand("RemoveSkyLight", [this, Token](FRHICommandListImmediate&) {
 			SkyLights.erase(Token);
-			if (Renderer) Renderer->PendingSkyScenes.insert(this);
+			if (Renderer) GetRendererResources().PendingSkyScenes.insert(this);
 		});
 		SkyLight->SceneProxy = nullptr;
 	}
@@ -251,7 +259,12 @@ namespace Durin
 		EnqueueRenderCommand("ReleaseScene", [this](FRHICommandListImmediate& Commands) {
 			++HitProxyRevision;
 			CheckRenderingThread();
-			if (Renderer) Renderer->ReleaseSceneResources_RenderThread(Commands, *this);
+			if (Renderer)
+			{
+				auto& Resources = GetRendererResources();
+				Resources.PreparationOwners.erase(this);
+				Resources.EnvironmentLighting.ReleaseScene_RenderThread(Commands, *this);
+			}
 			Clear_RenderThread();
 			LifecycleState.store(ELifecycleState::Released, std::memory_order_release);
 		});
@@ -749,7 +762,7 @@ namespace Durin
 		Lights->Clear();
 		VolumetricClouds->Clear();
 		SkyLights.clear();
-		if (Renderer) Renderer->PendingSkyScenes.erase(this);
+		if (Renderer) GetRendererResources().PendingSkyScenes.erase(this);
 		SkyLighting = {};
 		MaterialParameterCollections.clear();
 		ParameterCollectionUniformBuffers.clear();

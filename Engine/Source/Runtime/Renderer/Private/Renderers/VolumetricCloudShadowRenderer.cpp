@@ -235,8 +235,7 @@ namespace Durin
 		using FPayload = FState::FFragmentPayload;
 		State->FragmentResources.reset();
 		FPayload Candidate;
-		if (!FullscreenGeometry.EnsureResources_RenderThread(CommandList))
-			return false;
+		FullscreenGeometry.EnsureResources_RenderThread(CommandList);
 		Candidate.VertexShader =
 			GetGlobalShaderMap().GetShader<FCloudShadowVertexShader>();
 		Candidate.FragmentShader =

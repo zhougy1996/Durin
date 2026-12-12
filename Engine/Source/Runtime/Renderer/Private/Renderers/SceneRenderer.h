@@ -8,6 +8,7 @@
 #include "Renderers/SceneRenderGraphTypes.h"
 
 #include "Renderers/ViewInfo.h"
+#include "Renderers/SceneVisibility.h"
 #include "IRendererModule.h"
 #include "RDG/RDGDefinitions.h"
 #include "GPUScene.h"
@@ -15,7 +16,7 @@
 namespace Durin
 {
 	class FScene;
-	class FSceneRenderingService;
+	struct FRendererResources;
 	class FSceneViewState;
 	struct FViewResourcePreparation;
 
@@ -23,7 +24,7 @@ namespace Durin
 	class FSceneRenderer final
 	{
 	public:
-		RENDERER_API FSceneRenderer(FSceneRenderingService& Service, const FSceneViewFamily& Family, FRHITexture& Output);
+		RENDERER_API FSceneRenderer(FRendererResources& SharedResources, const FSceneViewFamily& Family, FRHITexture& Output);
 		FSceneRenderer(const FSceneRenderer&) = delete;
 		auto operator=(const FSceneRenderer&) -> FSceneRenderer& = delete;
 		FSceneRenderer(FSceneRenderer&&) = delete;
@@ -64,8 +65,7 @@ namespace Durin
 		auto ResolveViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& View,
 			FViewResourcePreparation& Preparation, FInstanceCullingResources& CullingResources, bool bPrepareOnly) -> ERenderViewResult;
 		auto SetupMeshDrawCommands(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& ViewInfo) -> ERenderViewResult;
-		auto FinishViews(FRDGBuilder& Graph, FSceneViewFamilyResult& Result) -> void;
-		auto FinishSubmission(FViewInfo&, FRDGBuilder&, FSceneViewStatistics*) -> void;
+		auto FinishViews(FSceneViewFamilyResult& Result) -> void;
 		auto SelectViewState_RenderThread(FViewInfo& ViewInfo) -> void;
 		auto BeginTemporalState_RenderThread(FViewInfo& ViewInfo) -> void;
 		auto PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo,
@@ -85,7 +85,8 @@ namespace Durin
 			FRDGCapture* OutRenderGraphCapture
 		) -> void;
 
-		FSceneRenderingService& Service;
+		FRendererResources& SharedResources;
+		FSceneVisibilityResult VisibilityScratch;
 		const FSceneViewFamily& Family;
 		FRHITexture& Output;
 		FScene* const Scene;

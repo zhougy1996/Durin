@@ -208,8 +208,8 @@ namespace Durin::Tests
 	class FQualificationShaderBinding final : public RendererPrivate::FMeshVertexShaderBinding
 	{
 	public:
-		explicit FQualificationShaderBinding(const FMeshMaterialShaderMap& Map) : Shader(Map) {
-			if (!Shader) return;
+		explicit FQualificationShaderBinding(const FMaterialShaders& Map) {
+			if (!Map.TryGetShader(EShaderFrequency::Vertex, Shader)) return;
 			auto Accepted = ValidateMaterialShaderBindings(Shader.GetShader()->GetReflection(),
 				FQualificationVertexShader::StaticType().GetName(), EShaderFrequency::Vertex, {}, {});
 			require(Accepted.has_value());
@@ -256,7 +256,7 @@ namespace Durin::Tests
 		}
 		auto GetLayoutKey() const -> FXxHash64 override { FProceduralBinding Binding; Binding.bCustom = true; Binding.bForwardOnly = bForwardOnly; return Binding.GetLayoutKey(); }
 		auto GetShaderType(uint32 Pass) const -> FShaderType* override { return Pass <= RendererPrivate::MaterialMeshPassShadow && !(bForwardOnly && Pass == RendererPrivate::MaterialMeshPassGBuffer) ? &FQualificationVertexShader::StaticType() : nullptr; }
-		auto Resolve(const FMeshMaterialShaderMap& Map, uint32 Pass) const -> std::shared_ptr<const RendererPrivate::FMeshVertexShaderBinding> override
+		auto Resolve(const FMaterialShaders& Map, uint32 Pass) const -> std::shared_ptr<const RendererPrivate::FMeshVertexShaderBinding> override
 		{
 			return GetShaderType(Pass) ? std::make_shared<FQualificationShaderBinding>(Map) : nullptr;
 		}

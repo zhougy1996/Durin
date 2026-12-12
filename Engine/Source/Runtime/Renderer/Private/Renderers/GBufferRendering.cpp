@@ -1,11 +1,13 @@
 #include "Renderers/GBufferRendering.h"
+#include "GBufferContract.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/GBufferDebugRenderer.h"
+#include "Renderers/GBufferDebugRendering.h"
+#include "Renderers/RendererRDGAllocator.h"
+#include "Renderers/StaticMeshRenderer.h"
 #include "RDG/RDG.h"
 #include "Renderers/SceneTextureGroupParameters.h"
 
-#include "Renderers/SceneRenderingService.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Profiling/Profiling.h"
@@ -173,9 +175,9 @@ namespace Durin
 					return Plan->IsCullingDispatched() && ResolvedMeshes.CanPublishGBufferFeedback();
 				});
 		FGBufferGraphOutput Output{.bHasDrawCommands = !MeshPass.GetMeshDrawCommands().empty(), .Textures = GBuffer, .Depth = Inputs.SceneTextures.Depth, .BasePassColor = Inputs.SceneTextures.Color};
-		if (FGBufferDebugRenderer::UsesBasePassColor(Options.GBufferDebugMode))
+		if (UsesBasePassDebugColor(Options.GBufferDebugMode))
 		{
-			Output.BasePassDebug = Inputs.DebugRenderer.AddPass(Graph, Commands, "Scene.BasePassDebug",
+			Output.BasePassDebug = AddVisualizeGBufferPass(Graph, Commands, Inputs.FullscreenGeometry, "Scene.BasePassDebug",
 				{.View = Inputs.View, .Mode = Inputs.Options.GBufferDebugMode, .Extent = {Width, Height},
 				 .GBuffer = &GBuffer, .DebugColor = Inputs.SceneTextures.Color, .Depth = Inputs.SceneTextures.Depth});
 		}
@@ -218,7 +220,7 @@ namespace Durin
 			GBufferTiming.Commit();
 			++Telemetry.View.GBuffer.GBufferEnabledViews;
 			Telemetry.View.GBuffer.GBufferAttachmentBytes =
-				FGBufferRenderer::CalculateTargetBytes(Width, Height, bHasModelData);
+				GBufferContract::CalculateTargetBytes(Width, Height, bHasModelData);
 			Telemetry.View.GBuffer.GBufferAttemptedDraws =
 				ResolvedSceneResources.Receiver.StaticMeshes.Observations.GBufferAttemptedDraws;
 			Telemetry.View.GBuffer.GBufferSuccessfulDraws =

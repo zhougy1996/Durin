@@ -15,7 +15,6 @@
 #include "Renderers/SceneEnvironment.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/SceneRenderGraphTypes.h"
-#include "Renderers/SceneRendererProfiling.h"
 #include "SceneView.h"
 
 namespace Durin
@@ -64,19 +63,10 @@ namespace Durin
 			EShaderRequestEligibility::GameAndEditor,
 			{&FPostProcessVertexShader::StaticType(), &FWaterReflectionFragmentShader::StaticType()});
 
-		auto PrecacheWaterPipeline(const FGraphicsPipelineStateInitializer& Pipeline) -> bool
-		{
-			if (!FRenderPipelinePreparationBatch::ShouldPrecachePipelines()) return true;
-			auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Pipeline);
-			if (!Request) return false;
-			FRenderPipelinePreparationBatch::Add(Request);
-			return Request->GetState() != ERHIPipelineState::Failed && Request->GetState() != ERHIPipelineState::Canceled;
-		}
-
 		auto PrepareWaterSnapshot_RenderThread(FRHICommandListImmediate& Commands,
 			FFullscreenGeometryResources& Geometry, FPreparedWaterSnapshot& Out) -> bool
 		{
-			if (!Geometry.EnsureResources_RenderThread(Commands)) return false;
+			Geometry.EnsureResources_RenderThread(Commands);
 			const auto& Map = GetGlobalShaderMap();
 			Out.VertexShader = Map.GetShader<FPostProcessVertexShader>();
 			Out.FragmentShader = Map.GetShader<FWaterSnapshotFragmentShader>();
@@ -92,7 +82,8 @@ namespace Durin
 			Out.VertexDeclaration = Geometry.GetVertexDeclaration_RenderThread();
 			Out.Pipeline = CreateScreenPassPipeline(Vertex, Fragment, Out.VertexDeclaration,
 				Out.FragmentShader.GetPipelineLayout(), Targets);
-			return PrecacheWaterPipeline(Out.Pipeline);
+			return !FRenderPipelinePreparationBatch::ShouldPrecachePipelines()
+				|| FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(Out.Pipeline);
 		}
 
 		auto PrepareWaterReflection_RenderThread(const FFullscreenGeometryResources& Geometry) -> std::optional<FPreparedWaterReflection>
@@ -178,7 +169,7 @@ namespace Durin
 		END_RDG_PARAMETERS();
 		DEFINE_RDG_PARAMETERS(FWaterShadingParameters)
 
-		auto CreateWaterViewUniform(FRHICommandListImmediate& Commands, const FSceneView& View, EWaterVolumeReadback Readback)
+		auto CreateWaterViewUniform(FRHICommandListImmediate& Commands, const FSceneView& View)
 			-> FRHIUniformBufferRange
 		{
 			struct alignas(16) FWaterViewUniform
@@ -189,7 +180,7 @@ namespace Durin
 			const auto Projection = Math::TransposeToFloat(View.ProjectionMatrix);
 			const FWaterViewUniform ViewData{{Projection[0], Projection[1], Projection[2], Projection[3]},
 				FVector4f(View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.0f : 1.0f,
-					float(Readback), View.Settings.Mode.bEnableWaterRefractionMask ? 1.0f : 0.0f, 0.0f)};
+					0.0f, View.Settings.Mode.bEnableWaterRefractionMask ? 1.0f : 0.0f, 0.0f)};
 			return Commands.CreateUniformBufferRange(&ViewData, sizeof(ViewData));
 		}
 
@@ -211,7 +202,7 @@ namespace Durin
 			FMeshDrawCommandStateCache Cache;
 			const auto BindWaterScene = [&](const FVisibleMeshDrawCommand& Draw) -> std::optional<FMeshDrawShaderBindings> {
 				auto Bindings = Draw.Pass->Fragment;
-				const auto& Layout = *Draw.Command->Pipeline->GetInitializer().FragmentLayout;
+				const auto& Layout = *Draw.Pass->FragmentLayout;
 				for (const auto& Entry : Layout.GetEntries())
 				{
 					if (Entry.OwnerName != "WaterScene") continue;
@@ -259,14 +250,14 @@ namespace Durin
 		const FSceneColorGraphOutput& Base,
 		const FResolvedSceneResources& Resolved, const FFullscreenGeometryResources& Geometry,
 		const FSceneEnvironmentInputs& Environment, FRDGTextureRef DirectionalShadow,
-		FSceneTextureExtent Extent, EWaterVolumeReadback Readback) -> void
+		FSceneTextureExtent Extent) -> void
 	{
 		using namespace RendererPrivate;
 		const auto& Meshes = Resolved.Receiver.StaticMeshes;
 		const auto& Draws = Meshes.GetMeshDrawCommandPass({EMeshPipelinePass::SingleLayerWater});
 		const auto& DepthDraws = Meshes.GetMeshDrawCommandPass({EMeshPipelinePass::SingleLayerWaterDepth});
 		if (!Resolved.WaterSnapshot || (Draws.GetMeshDrawCommands().empty() && DepthDraws.GetMeshDrawCommands().empty())) return;
-		const auto WaterView = CreateWaterViewUniform(Commands, View, Readback);
+		const auto WaterView = CreateWaterViewUniform(Commands, View);
 
 		auto Texture = [&](const char* Name, EPixelFormat Format) {
 			return Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(Name, Extent.Width, Extent.Height, Format)

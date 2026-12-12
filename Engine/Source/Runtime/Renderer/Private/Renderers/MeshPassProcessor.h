@@ -24,7 +24,6 @@ namespace Durin
 	class FInstanceCullingManager;
 	struct FInstanceCullingAdmissionDiagnostics;
 	class FShaderType;
-	class FMeshMaterialShaderMap;
 }
 
 namespace Durin::RendererPrivate
@@ -36,10 +35,9 @@ namespace Durin::RendererPrivate
 	struct FMeshPassFragmentShader
 	{
 		FShaderType* Type = nullptr;
-		FRHIShader* (*Resolve)(const FMeshMaterialShaderMap&) = nullptr;
 		const char* FixedModule = nullptr;
 		const char* FixedRequest = nullptr;
-		const FCompiledSurfaceBindingLayout* (*ResolveLayout)(const FMeshMaterialShaderMap&) = nullptr;
+		uint32 PermutationId = 0;
 	};
 	// A borrowed projection of an already admitted batch element. Visibility and
 	// geometry ownership remain with the existing prepared mesh representation.
@@ -53,69 +51,69 @@ namespace Durin::RendererPrivate
 		bool bSupportsGBuffer = true;
 		bool bReversedZ = false;
 	};
-	struct FMeshPassShaders
+	// Binding data belongs to the selected material, even when the PSO is shared.
+	struct FMeshPassShaderBindings
 	{
-		FMeshMaterialShaderMap ShaderMap;
+		FMaterialShaders MaterialShaders;
 		std::shared_ptr<const FMeshVertexShaderBinding> VertexShader;
-		FShaderRHIRef FragmentShader;
 		const FCompiledSurfaceBindingLayout* FragmentLayout = nullptr;
+	};
+	struct FMeshPassShaders : FMeshPassShaderBindings
+	{
+		FShaderRHIRef FragmentShader;
 		uint32 VertexFactoryPass = 0;
-		const FShaderType* FragmentType = nullptr;
 		FXxHash64 FactoryKey;
 		FXxHash64 LayoutKey;
 	};
-	struct FMeshPipelineIdentity
+	// Draw selection and instancing also depend on the pass and vertex factory.
+	struct FMeshDrawSelection
 	{
-		FMeshPipelineDescription Description;
 		EMeshPipelinePass Pass = EMeshPipelinePass::Forward;
 		FXxHash64 FactoryKey, LayoutKey;
-		FRHIShader* VertexShader = nullptr;
-		FRHIShader* FragmentShader = nullptr;
-		FVertexDeclarationElementList VertexElements{};
-		FRHIMultisampleState Multisample;
-		FPipelineLayoutDesc PipelineLayout;
 		uint32 VertexFactoryPass = 0;
 		bool bHasShaderMap = false;
-		bool bHasFixedState = false;
-		auto operator==(const FMeshPipelineIdentity&) const -> bool = default;
+		uint8 NumColorRenderTargets = 0;
+		bool bRequiresFragmentBindings = false;
+		auto operator==(const FMeshDrawSelection&) const -> bool = default;
 	};
-	// Mutable construction input; publishing copies/moves it into immutable storage.
-	struct FMeshPassPipelineInitializer : FMeshPassShaders
+	struct FMeshDrawPipelineKey
 	{
-		FVertexDeclarationRHIRef VertexDeclaration;
-		std::optional<FGraphicsPipelineStateInitializer> PipelineInitializer;
-		FMeshPipelineDescription Description;
-		EMeshPipelinePass Pass = EMeshPipelinePass::Forward;
+		FGraphicsMinimalPipelineStateId PipelineId;
+		FMeshDrawSelection Selection;
+		auto operator==(const FMeshDrawPipelineKey&) const -> bool = default;
 	};
+	auto GetPipelineStateId(FGraphicsMinimalPipelineStateInitializer State) -> FGraphicsMinimalPipelineStateId;
+
+	// Preparation data for material binding and retained static mesh selection.
 	struct FMeshPassPipeline final
 	{
-		RENDERER_API explicit FMeshPassPipeline(FMeshPassPipelineInitializer InInitializer = {});
-		auto GetInitializer() const -> const FMeshPassPipelineInitializer& { return Initializer; }
-		auto GetPassKey() const -> FMeshPassKey { return {Initializer.Pass}; }
+		RENDERER_API explicit FMeshPassPipeline(EMeshPipelinePass Pass = EMeshPipelinePass::Forward,
+			FGraphicsMinimalPipelineStateInitializer State = {}, const FMeshPassShaders& InShaders = {},
+			uint8 NumColorRenderTargets = 0);
+		auto GetState() const -> const FGraphicsMinimalPipelineStateInitializer& { return *Key.PipelineId; }
+		auto GetShaders() const -> const FMeshPassShaderBindings& { return Shaders; }
+		auto GetPassKey() const -> FMeshPassKey { return {Key.Selection.Pass}; }
 		auto GetStaticVariant() const -> FStaticMeshCommandVariant
 		{
-			return {Initializer.Pass, Initializer.Description.Depth.CompareOp, Initializer.Description.RenderTargets.NumColorRenderTargets};
+			return {Key.Selection.Pass, GetState().DepthStencilState->GetInitializer().CompareOp, Key.Selection.NumColorRenderTargets};
 		}
-		auto GetIdentity() const -> const std::shared_ptr<const FMeshPipelineIdentity>& { return Identity; }
+		auto GetPipelineId() const -> const FGraphicsMinimalPipelineStateId& { return Key.PipelineId; }
+		auto GetDrawKey() const -> const FMeshDrawPipelineKey& { return Key; }
 		// Different mesh tiles can publish distinct declarations with the same layout.
 		auto MatchesVertexDeclaration(FRHIVertexDeclaration* Declaration) const -> bool
 		{
-			const auto& Cached = Initializer.VertexDeclaration;
+			const auto& Cached = GetState().VertexDeclaration;
 			return Declaration && Cached && (Cached == Declaration || Cached->GetElements() == Declaration->GetElements());
 		}
 	private:
-		const FMeshPassPipelineInitializer Initializer;
-		const std::shared_ptr<const FMeshPipelineIdentity> Identity;
+		const FMeshDrawPipelineKey Key;
+		const FMeshPassShaderBindings Shaders;
 	};
 	struct FMeshPassBindings
 	{
 		FMeshDrawShaderBindings Vertex;
 		FMeshDrawShaderBindings Fragment;
-	};
-	// Each shader-map slot tracks only variants still owned by draws.
-	struct FCachedMeshPassShaders : FMeshPassShaders
-	{
-		std::vector<std::weak_ptr<const FMeshPassPipeline>> Pipelines;
+		const FCompiledSurfaceBindingLayout* FragmentLayout = nullptr;
 	};
 	// Submission-scoped resources, never inserted into a retained command.
 	struct FMeshDrawCommandOverrideArgs
@@ -137,7 +135,7 @@ namespace Durin::RendererPrivate
 		FByteView VertexPushConstants{};
 		FMeshDrawUniformBuffers Uniforms;
 	};
-	// Draw data and bindings only; resource lifetime belongs to the sources.
+	// Commands retain native pipeline state. Geometry and parameter resources belong to the sources.
 	struct FMeshDrawCommand
 	{
 		RENDERER_API auto SetDrawParameters(const FPreparedStaticMeshPrimitive& Primitive, const FPreparedStaticMeshDraw& Draw) -> bool;
@@ -155,7 +153,17 @@ namespace Durin::RendererPrivate
 		uint64 IndirectArgsOffset = 0;
 		std::array<float, 3> DepthBias{};
 		bool bFinalized = false;
-		const FMeshPassPipeline* Pipeline = nullptr;
+		FGraphicsMinimalPipelineStateId CachedPipelineId;
+		FMeshDrawSelection Selection;
+		auto SetPipeline(const FMeshPassPipeline& Prepared) -> void
+		{
+			CachedPipelineId = Prepared.GetPipelineId();
+			Selection = Prepared.GetDrawKey().Selection;
+		}
+		auto MatchesPipeline(const FMeshDrawPipelineKey& Key) const -> bool
+		{
+			return CachedPipelineId == Key.PipelineId && Selection == Key.Selection;
+		}
 		FMeshDrawShaderBindings VertexBindings, FragmentBindings;
 		FMeshPassBindings PassBindings;
 		bool bCached = false;
@@ -344,7 +352,7 @@ namespace Durin::RendererPrivate
 		{
 			std::variant<FStaticMeshLocation, FDynamicMeshKey> Mesh;
 			std::array<uint64, 2> Bindings;
-			std::shared_ptr<const FMeshPipelineIdentity> Pipeline;
+			FMeshDrawPipelineKey Pipeline;
 		};
 		RENDERER_API static auto MakeKey(const FPreparedStaticMeshDraw& Draw, const FPreparedStaticMeshPrimitive& Primitive, const FMeshPassPipeline& Pipeline, const FRHIResource* MaterialUniform = nullptr) -> FKey;
 		FCachedMeshDrawCommandStorage() = default;
@@ -394,13 +402,12 @@ namespace Durin::RendererPrivate
 			std::shared_ptr<const FStateBucket> StateBucket;
 			std::shared_ptr<FCachedMeshDrawCommandInfo> Info;
 			std::array<uint64, 2> Bindings;
-			std::shared_ptr<const FMeshPipelineIdentity> Pipeline;
 			const FVertexFactoryInputBinding* Input = nullptr;
 			// Identity only. Scene updates retire entries before resizing the relevance array.
 			const FStaticMeshBatchRelevance* Relevance = nullptr;
 			FResolvedStaticMeshView::FMaterialUniform Material;
 			auto Validate(const FVertexFactoryInputBinding* Binding, const std::array<uint64, 2>& ExpectedBindings,
-				const FMeshPipelineIdentity& ExpectedPipeline, FResolvedStaticMeshView::FMaterialUniform* OutMaterial) const
+				const FMeshDrawPipelineKey& ExpectedPipeline, FResolvedStaticMeshView::FMaterialUniform* OutMaterial) const
 				-> FCachedMeshDrawCommand;
 		};
 		auto GetRetainedEntry(const FCachedMeshDrawCommandInfo& Source) const -> const FEntry*;
@@ -480,7 +487,6 @@ namespace Durin::RendererPrivate
 
 	// One pass owns eligibility, shader selection and pipeline description for both
 	// drawing and collection. Geometry visibility and native submission stay outside.
-	class FMeshPSOPrecacheResources;
 	class FMeshPassProcessor : public IPSOCollector
 	{
 	public:
@@ -507,8 +513,9 @@ namespace Durin::RendererPrivate
 		}
 		RENDERER_API auto PrepareShaders(const FMeshPassProcessorBatch& Batch,
 			const std::shared_ptr<const FMaterialShaderMap>& Program, const FShaderCompileOptions& Options, FMeshPassShaders& Out) const -> FShaderMapQueryResult;
-		static auto PrecachePipelineIfRequested(const FGraphicsPipelineStateInitializer& Initializer) -> FShaderCompletion;
-		auto ResolvePipeline(const FMeshPassProcessorBatch& Batch, FCachedMeshPassShaders& Shaders,
+		static auto PrecachePipelineIfRequested(const FGraphicsMinimalPipelineStateInitializer& State, const FRHIRenderTargetLayout& Targets) -> FShaderCompletion;
+		auto ResolvePipeline(const FMeshPassProcessorBatch& Batch, const std::shared_ptr<const FMaterialShaderMap>& Program,
+			const FRenderResourceGeneration& Generation,
 			FRHIVertexDeclaration* Declaration) const -> std::shared_ptr<const FMeshPassPipeline>;
 		RENDERER_API auto PreparePipeline(const FMeshPassProcessorBatch& Batch,
 			const FMeshPassShaders& Shaders, FRHIVertexDeclaration* Declaration, std::shared_ptr<const FMeshPassPipeline>& Out) const -> FShaderCompletion;
@@ -530,7 +537,6 @@ namespace Durin::RendererPrivate
 		virtual auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config,
 			const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> = 0;
 
-		RENDERER_API auto GatherShaderPrerequisites(const FMaterialPSOPrecacheParams& Params, FShaderMapPreparation& Out) const -> void;
 		RENDERER_API auto PreparePSOResources(const FMaterialPSOPrecacheParams& Params,
 			const FRenderResourceGeneration& Generation) -> std::optional<FPSOCollectorResult>;
 		RENDERER_API auto CollectPSOInitializers(const FSceneRenderPreparationConfig& SceneConfig,
@@ -548,14 +554,22 @@ namespace Durin::RendererPrivate
 			FMeshDrawCommandBindingCache& Cache, FMeshPassDrawListContext* Context, const FMeshDrawCommand* Existing) const -> FShaderCompletion;
 		FMeshPassDrawListContext* DrawListContext = nullptr;
 		auto GetPSOPrecacheFactory(const FMaterialPSOPrecacheParams& Params) const -> std::shared_ptr<const FMeshVertexFactoryImplementation>;
-		std::unique_ptr<FMeshPSOPrecacheResources> PSOResources;
+		struct FPSOResources;
+		std::unique_ptr<FPSOResources> PSOResources;
 		struct FSelection
 		{
 			uint32 MeshPass = 0;
-			FMeshPassFragmentShader Fragment;
+			FMaterialShaderTypes Types;
+			const char* FixedFragmentRequest = nullptr;
 			FMeshPipelineDescription Description;
+
+			auto GetShaderQuery(const FMeshPassProcessorBatch& Batch, const FMaterialShaderMap* Program) const -> FMaterialShaderQuery;
 		};
+		static auto BindShaders(const FMeshVertexFactoryImplementation& Factory, const FSelection& Selection,
+			FMeshPassShaders& Candidate) -> FShaderMapQueryResult;
 		auto SelectMeshPass(const FMeshPassProcessorBatch& Batch, FSelection& Out, std::string& Error) const -> bool;
+		auto ValidatePipeline(const FMeshPassProcessorBatch& Batch, const FMeshPassShaders& Shaders,
+			FRHIVertexDeclaration* Declaration, FSelection& Selection) const -> FShaderCompletion;
 		auto MatchesBatch(const FMeshPassProcessorBatch& Batch, const FMeshDrawDescription& Draw,
 			const FVertexFactoryInputBinding& Input) const -> bool;
 

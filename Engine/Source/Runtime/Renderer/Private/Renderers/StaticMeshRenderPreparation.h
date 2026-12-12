@@ -374,7 +374,6 @@ namespace Durin
 
 	struct FStaticMeshRenderObservations
 	{
-		bool bRecordedOnWorker = false;
 		size_t PrimitiveUniformUploads = 0;
 		size_t PrimitiveUniformReuses = 0;
 		size_t PersistentCommandHits = 0;

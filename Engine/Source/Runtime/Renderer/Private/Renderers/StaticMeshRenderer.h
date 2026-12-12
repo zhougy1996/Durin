@@ -12,7 +12,6 @@
 namespace Durin
 {
 	class FStaticMeshSectionResourceContext;
-	class FGBufferRenderer;
 	class FInstanceCullingContext;
 	class FScene;
 	class FRendererResourceCoordinator;
@@ -39,7 +38,7 @@ namespace Durin
 	{
 	public:
 		auto SupportsPersistentDraws() const -> bool;
-		auto PrepareGBufferPipelines_RenderThread(FGBufferRenderer& GBuffer, const FPreparedStaticMeshView& PreparedView,
+		auto PrepareGBufferPipelines_RenderThread(const FPreparedStaticMeshView& PreparedView,
 			FResolvedStaticMeshView& ResolvedView) -> bool;
 		FStaticMeshRenderer(
 			FRendererResourceCoordinator& InCoordinator,

@@ -3,14 +3,10 @@
 #include "Profiling/Profiling.h"
 #include "Shader/ShaderCookedLibrary.h"
 
-#include "RendererResourceSlotCache.h"
-#include "Renderers/GBufferRenderer.h"
 #include "Renderers/MeshRenderingCommon.h"
-#include "Renderers/RendererResourceDiagnostics.h"
 #include "RenderingThread.h"
 #include "Resources/DefaultTextureResources.h"
 #include "Resources/EnvironmentLightingResources.h"
-#include "Resources/RendererResourceCoordinator.h"
 
 namespace Durin::RendererPrivate
 {
@@ -29,17 +25,6 @@ namespace Durin::RendererPrivate
 		return Registration;
 	}();
 
-	namespace
-	{
-		auto CreateSurfaceSampler(const FMaterialSamplerState& State)
-			-> TRenderResourceCreateResult<FSamplerRHIRef>
-		{
-			using FResult = TRenderResourceCreateResult<FSamplerRHIRef>;
-			FSamplerRHIRef Candidate = RHICreateSampler(MakeMaterialSamplerDesc(State));
-			return FResult::Success(std::move(Candidate));
-		}
-	}
-
 	struct FSurfaceMaterialResources::FState
 	{
 		struct FSamplerKeyHash
@@ -53,17 +38,24 @@ namespace Durin::RendererPrivate
 					| (static_cast<size_t>(Key.AddressW) << 32);
 			}
 		};
-		TRendererResourceSlotCache<FMaterialSamplerState, FSamplerRHIRef, FSamplerKeyHash> Samplers{
-			ERenderResourceGenerationDependency::Device};
-		FSurfaceMaterialResourceCounters Counters;
-		uint64 ResourceRevision = 0;
+		// Samplers remain valid for the device lifetime, including across shader reloads.
+		std::unordered_map<FMaterialSamplerState, FSamplerRHIRef, FSamplerKeyHash> Samplers;
+
+		void EnsureSampler(const FMaterialSamplerState& Key)
+		{
+			auto [Entry, Inserted] = Samplers.try_emplace(Key);
+			if (Inserted) Entry->second = RHICreateSampler(MakeMaterialSamplerDesc(Key));
+		}
+
+		auto FindSampler(const FMaterialSamplerState& Key) const -> FRHISampler*
+		{
+			const auto Entry = Samplers.find(Key);
+			return Entry == Samplers.end() ? nullptr : Entry->second.GetReference();
+		}
 	};
 
-	FSurfaceMaterialResources::FSurfaceMaterialResources(
-		FRendererResourceCoordinator& InCoordinator,
-		FDefaultTextureResources& InDefaultTextures)
-		: Coordinator(InCoordinator)
-		, DefaultTextures(InDefaultTextures)
+	FSurfaceMaterialResources::FSurfaceMaterialResources(FDefaultTextureResources& InDefaultTextures)
+		: DefaultTextures(InDefaultTextures)
 		, State(std::make_unique<FState>())
 	{
 	}
@@ -78,36 +70,8 @@ namespace Durin::RendererPrivate
 		const auto& Representation = Material.Representation;
 		if (!Material.IsReadyForRendering()) return false;
 		if (Material.IsError()) return true;
-		const auto Samplers = Representation.GetSamplers();
-		std::vector<FMaterialSamplerState> RequiredSamplers(Samplers.begin(), Samplers.end());
-		if (Pass == ESurfaceMaterialPass::Forward) RequiredSamplers.emplace_back();
-		for (size_t Role = 0; Role < RequiredSamplers.size(); ++Role)
-		{
-			++State->Counters.SamplerLookups;
-			const FMaterialSamplerState StateKey = RequiredSamplers[Role];
-			const auto PreviousEvictions = State->Samplers.GetEvictions();
-			auto& Entry = State->Samplers.FindOrAdd(StateKey);
-			bool bCreationAttempted = false;
-			auto* Sampler = Entry.Slot.Resolve(
-				Coordinator.GetGeneration_RenderThread(),
-				[StateKey, &bCreationAttempted] {
-					bCreationAttempted = true;
-					return CreateSurfaceSampler(StateKey);
-				},
-				ReportRendererResourceCreateDiagnostic);
-			if (bCreationAttempted || PreviousEvictions != State->Samplers.GetEvictions()) ++State->ResourceRevision;
-			if (Sampler == nullptr)
-			{
-				++State->Counters.SamplerFailures;
-				check(State->Counters.IsConserved());
-				return false;
-			}
-			if (bCreationAttempted)
-				++State->Counters.SamplerCreations;
-			else
-				++State->Counters.SamplerReuses;
-			check(State->Counters.IsConserved());
-		}
+		for (const auto& Sampler : Representation.GetSamplers()) State->EnsureSampler(Sampler);
+		if (Pass == ESurfaceMaterialPass::Forward) State->EnsureSampler({});
 		return true;
 	}
 
@@ -122,8 +86,6 @@ namespace Durin::RendererPrivate
 		check(IsInRenderingThread());
 		OutMaterial = {};
 
-		const FRenderResourceGeneration Generation =
-			Coordinator.GetGeneration_RenderThread();
 		const auto& Representation = Material.Representation;
 		if (!Material.IsReadyForRendering()) return false;
 		OutMaterial.bCompiledLayout = true;
@@ -136,9 +98,6 @@ namespace Durin::RendererPrivate
 		const auto& Fields = Representation.GetLayout().Fields;
 		for (size_t Index = 0; Index < Textures.size(); ++Index)
 		{
-			const auto* Entry = State->Samplers.Find(Samplers[Index]);
-			if (!Entry || HasSelectedRenderResourceGenerationChanged(Entry->Slot.GetPayloadGeneration(),
-				Generation, ERenderResourceGenerationDependency::Device) || !Entry->Slot.GetPayload()) return false;
 			FRHITexture* Texture = Textures[Index];
 			EDefaultTexture Fallback;
 			switch (Fallbacks[Index])
@@ -158,7 +117,7 @@ namespace Durin::RendererPrivate
 			FRHITexture* FallbackTexture = Cube ? DefaultTextures.GetCube_RenderThread(Fallback) : DefaultTextures.Get_RenderThread(Fallback);
 			if (!Texture) Texture = FallbackTexture;
 			OutMaterial.CompiledTextureFallbacks.push_back(FallbackTexture);
-			FRHISampler* Sampler = Entry->Slot.GetPayload()->GetReference();
+			FRHISampler* Sampler = State->FindSampler(Samplers[Index]);
 			if (!Texture || !Sampler) return false;
 			OutMaterial.CompiledTextures.push_back(Texture);
 			OutMaterial.CompiledSamplers.push_back(Sampler);
@@ -174,14 +133,11 @@ namespace Durin::RendererPrivate
 	{
 		check(IsInRenderingThread());
 		if (Pass != ESurfaceMaterialPass::Forward || OutMaterial.bError) return true;
-		const auto Generation = Coordinator.GetGeneration_RenderThread();
 		FRHISampler* FallbackSampler = nullptr;
 		if (OutMaterial.bCompiledLayout)
 		{
-			const auto* Entry = State->Samplers.Find(FMaterialSamplerState{});
-			if (!Entry || HasSelectedRenderResourceGenerationChanged(Entry->Slot.GetPayloadGeneration(),
-				Generation, ERenderResourceGenerationDependency::Device) || !Entry->Slot.GetPayload()) return false;
-			FallbackSampler = Entry->Slot.GetPayload()->GetReference();
+			FallbackSampler = State->FindSampler({});
+			if (!FallbackSampler) return false;
 		}
 		FRHITexture* Irradiance = (Environment ? Environment->Irradiance.GetReference() : nullptr);
 		FRHITexture* Prefiltered = (Environment ? Environment->Prefiltered.GetReference() : nullptr);
@@ -213,31 +169,7 @@ namespace Durin::RendererPrivate
 	auto FSurfaceMaterialResources::ReleaseResources_RenderThread() -> void
 	{
 		check(IsInRenderingThread());
-		++State->ResourceRevision;
-		State->Samplers.Reset();
-		State->Counters = {};
-	}
-
-	// Revision covers payload creation/replacement, bounded eviction and reset.
-	// A successful Ensure result is reusable only while this revision is current.
-	auto FSurfaceMaterialResources::GetResourceRevision_RenderThread() const -> uint64
-	{
-		check(IsInRenderingThread());
-		return State->ResourceRevision;
-	}
-
-	auto FSurfaceMaterialResources::GetSamplerSlotCount_RenderThread() const -> size_t
-	{
-		check(IsInRenderingThread());
-		return State->Samplers.Num();
-	}
-
-	auto FSurfaceMaterialResources::GetResourceCounters_RenderThread() const
-		-> FSurfaceMaterialResourceCounters
-	{
-		check(IsInRenderingThread());
-		check(State->Counters.IsConserved());
-		return State->Counters;
+		State->Samplers.clear();
 	}
 
     FCompiledSurfaceBindingLayout::FCompiledSurfaceBindingLayout(std::span<const FMaterialShaderBinding> Bindings)

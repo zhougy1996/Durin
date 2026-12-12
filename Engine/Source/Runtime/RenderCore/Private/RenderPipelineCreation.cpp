@@ -19,6 +19,27 @@ namespace Durin
 		if (!Preparation || std::ranges::contains(Preparation->PipelineStates, Pipeline)) return;
 		Preparation->PipelineStates.push_back(Pipeline);
 	}
+
+	static auto TrackPrecacheRequest(const std::shared_ptr<FPipelineState>& Request) -> bool
+	{
+		if (!Request) return false;
+		FRenderPipelinePreparationBatch::Add(Request);
+		const auto State = Request->GetState();
+		return State == ERHIPipelineState::Pending || State == ERHIPipelineState::Ready;
+	}
+
+	auto FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(
+		const FGraphicsPipelineStateInitializer& Initializer, FName Name) -> bool
+	{
+		return TrackPrecacheRequest(PipelineStateCache::PrecacheGraphicsPipelineState(Initializer, Name));
+	}
+
+	auto FRenderPipelinePreparationBatch::PrecacheComputePipeline(
+		const FComputePipelineStateInitializer& Initializer, FName Name) -> bool
+	{
+		return TrackPrecacheRequest(PipelineStateCache::PrecacheComputePipelineState(Initializer, Name));
+	}
+
 	auto FRenderPipelinePreparationBatch::CollectRequests(std::vector<std::shared_ptr<FPipelineState>>& Out) const -> void
 	{
 		for (const auto& Request : PipelineStates)

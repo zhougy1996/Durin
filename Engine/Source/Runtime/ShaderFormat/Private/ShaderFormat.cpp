@@ -8,7 +8,7 @@ namespace Durin::ShaderFormat
 	namespace
 	{
 		auto IsValidFrequency(EShaderFrequency Frequency) -> bool
-		{ return uint32(Frequency) <= uint32(EShaderFrequency::RayMiss); }
+		{ return uint32(Frequency) < uint32(EShaderFrequency::Count); }
 
 		auto ValidateLogicalInterface(EShaderFrequency Frequency,
 			std::span<const FLogicalBinding> Bindings, std::span<const FPushConstantRange> PushRanges) -> bool

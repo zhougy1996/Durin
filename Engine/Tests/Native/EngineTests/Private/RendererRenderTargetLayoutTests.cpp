@@ -1,11 +1,11 @@
 #include <gtest/gtest.h>
 
 #include "Resources/RenderTargetLayouts.h"
-#include "Renderers/PostProcessRenderer.h"
-#include "Renderers/GBufferRenderer.h"
-#include "Renderers/DeferredDirectionalLightingRenderer.h"
-#include "Renderers/GroundTruthAmbientOcclusionRenderer.h"
-#include "Renderers/ContactShadowRenderer.h"
+#include "Renderers/PostProcessPasses.h"
+#include "GBufferContract.h"
+#include "Renderers/DeferredLighting.h"
+#include "Renderers/GroundTruthAmbientOcclusion.h"
+#include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/VolumetricCloudSpatialRenderer.h"
 #include "Renderers/VolumetricCloudRenderer.h"
 #include "Renderers/VolumetricCloudShadowRenderer.h"
@@ -46,10 +46,10 @@ namespace Durin
 		EXPECT_NE(Graph, Legacy);
 		EXPECT_NE(FRHIRenderTargetLayoutHasher{}(Graph), FRHIRenderTargetLayoutHasher{}(Legacy));
 		FGraphicsPipelineStateKey GraphPipeline, LegacyPipeline;
-		GraphPipeline.RenderTargetLayout = Graph;
-		LegacyPipeline.RenderTargetLayout = Legacy;
-		EXPECT_NE(GraphPipeline, LegacyPipeline);
-		EXPECT_NE(FGraphicsPipelineStateKeyHasher{}(GraphPipeline), FGraphicsPipelineStateKeyHasher{}(LegacyPipeline));
+		GraphPipeline.RenderTargets = FGraphicsPipelineRenderTargets(Graph);
+		LegacyPipeline.RenderTargets = FGraphicsPipelineRenderTargets(Legacy);
+		EXPECT_EQ(GraphPipeline, LegacyPipeline);
+		EXPECT_EQ(FGraphicsPipelineStateKeyHasher{}(GraphPipeline), FGraphicsPipelineStateKeyHasher{}(LegacyPipeline));
 		EXPECT_EQ(Legacy.ColorAttachments[0].RenderTarget.FinalAccess, ERHIAccess::GraphicsShaderRead);
 		EXPECT_EQ(MakeGraphHybridSceneBootstrap().DepthStencilAttachment.LoadAction, ERHIRenderTargetLoadAction::Load);
 	}
@@ -83,16 +83,13 @@ namespace Durin
 			ERHITextureLayout::ColorAttachment);
 		EXPECT_EQ(Layout.ColorAttachments[0].RenderTarget.FinalAccess,
 			ERHIAccess::ColorAttachmentReadWrite);
-		EXPECT_EQ(FContactShadowVisibilityRenderer::BytesPerPixel, 1u);
-		EXPECT_EQ(FContactShadowVisibilityRenderer::CalculateTargetBytes(1920, 1080), 2'073'600u);
-		EXPECT_EQ(FContactShadowVisibilityRenderer::MaximumRetainedBytes, 32u * 1024u * 1024u);
+		EXPECT_EQ(ContactShadow::CalculateTargetBytes(1920, 1080), 2'073'600u);
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, ContactVisibilityRouteTableIsPureAndBounded)
 	{
-		using FRenderer = FContactShadowVisibilityRenderer;
 		auto MakeEligible = [] {
-			return FRenderer::FRouteInputs{
+			return ContactShadow::FRouteInputs{
 				.bRequested = true,
 				.bInputsValid = true,
 				.bComputePayloadReady = true,
@@ -105,52 +102,52 @@ namespace Durin
 			};
 		};
 		auto Inputs = MakeEligible();
-		auto Decision = FRenderer::SelectRoute(Inputs);
-		EXPECT_EQ(Decision.Route, FRenderer::ERoute::Compute);
-		EXPECT_EQ(Decision.Reason, FRenderer::ERouteReason::Compute);
-		EXPECT_EQ(FRenderer::CalculateGroupCount(1921), 241u);
-		EXPECT_EQ(FRenderer::CalculateGroupCount(1081), 136u);
+		auto Decision = ContactShadow::SelectRoute(Inputs);
+		EXPECT_EQ(Decision.Route, ContactShadow::ERoute::Compute);
+		EXPECT_EQ(Decision.Reason, ContactShadow::ERouteReason::Compute);
+		EXPECT_EQ(ContactShadow::CalculateGroupCount(1921), 241u);
+		EXPECT_EQ(ContactShadow::CalculateGroupCount(1081), 136u);
 
 		Inputs = MakeEligible();
 		Inputs.bRequested = false;
-		Decision = FRenderer::SelectRoute(Inputs);
-		EXPECT_EQ(Decision.Route, FRenderer::ERoute::FactorOne);
-		EXPECT_EQ(Decision.Reason, FRenderer::ERouteReason::DisabledOrUnneeded);
+		Decision = ContactShadow::SelectRoute(Inputs);
+		EXPECT_EQ(Decision.Route, ContactShadow::ERoute::FactorOne);
+		EXPECT_EQ(Decision.Reason, ContactShadow::ERouteReason::DisabledOrUnneeded);
 
 		Inputs = MakeEligible();
 		Inputs.bInputsValid = false;
-		Decision = FRenderer::SelectRoute(Inputs);
-		EXPECT_EQ(Decision.Route, FRenderer::ERoute::FactorOne);
-		EXPECT_EQ(Decision.Reason, FRenderer::ERouteReason::InvalidInputs);
+		Decision = ContactShadow::SelectRoute(Inputs);
+		EXPECT_EQ(Decision.Route, ContactShadow::ERoute::FactorOne);
+		EXPECT_EQ(Decision.Reason, ContactShadow::ERouteReason::InvalidInputs);
 
 		Inputs = MakeEligible();
 		Inputs.Width = 0;
-		Decision = FRenderer::SelectRoute(Inputs);
-		EXPECT_EQ(Decision.Route, FRenderer::ERoute::FactorOne);
-		EXPECT_EQ(Decision.Reason, FRenderer::ERouteReason::InvalidExtent);
+		Decision = ContactShadow::SelectRoute(Inputs);
+		EXPECT_EQ(Decision.Route, ContactShadow::ERoute::FactorOne);
+		EXPECT_EQ(Decision.Reason, ContactShadow::ERouteReason::InvalidExtent);
 
 		Inputs = MakeEligible();
 		Inputs.bComputePayloadReady = false;
-		Decision = FRenderer::SelectRoute(Inputs);
-		EXPECT_EQ(Decision.Route, FRenderer::ERoute::Fragment);
-		EXPECT_EQ(Decision.Reason, FRenderer::ERouteReason::ComputePayloadUnavailable);
+		Decision = ContactShadow::SelectRoute(Inputs);
+		EXPECT_EQ(Decision.Route, ContactShadow::ERoute::Fragment);
+		EXPECT_EQ(Decision.Reason, ContactShadow::ERouteReason::ComputePayloadUnavailable);
 
 		Inputs = MakeEligible();
 		Inputs.bComputeTargetReady = false;
-		Decision = FRenderer::SelectRoute(Inputs);
-		EXPECT_EQ(Decision.Route, FRenderer::ERoute::Fragment);
-		EXPECT_EQ(Decision.Reason, FRenderer::ERouteReason::ComputeTargetUnavailable);
+		Decision = ContactShadow::SelectRoute(Inputs);
+		EXPECT_EQ(Decision.Route, ContactShadow::ERoute::Fragment);
+		EXPECT_EQ(Decision.Reason, ContactShadow::ERouteReason::ComputeTargetUnavailable);
 
 		Inputs = MakeEligible();
 		Inputs.MaxGroupCountX = 240;
-		Decision = FRenderer::SelectRoute(Inputs);
-		EXPECT_EQ(Decision.Route, FRenderer::ERoute::Fragment);
-		EXPECT_EQ(Decision.Reason, FRenderer::ERouteReason::ComputeExtentUnsupported);
+		Decision = ContactShadow::SelectRoute(Inputs);
+		EXPECT_EQ(Decision.Route, ContactShadow::ERoute::Fragment);
+		EXPECT_EQ(Decision.Reason, ContactShadow::ERouteReason::ComputeExtentUnsupported);
 
 		Inputs.bFragmentReady = false;
-		Decision = FRenderer::SelectRoute(Inputs);
-		EXPECT_EQ(Decision.Route, FRenderer::ERoute::FactorOne);
-		EXPECT_EQ(Decision.Reason, FRenderer::ERouteReason::FragmentUnavailable);
+		Decision = ContactShadow::SelectRoute(Inputs);
+		EXPECT_EQ(Decision.Route, ContactShadow::ERoute::FactorOne);
+		EXPECT_EQ(Decision.Reason, ContactShadow::ERouteReason::FragmentUnavailable);
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, VolumetricCloudSpatialContractFreezesRouteAndBudget)
@@ -461,11 +458,9 @@ namespace Durin
 		EXPECT_EQ(Layout.DepthStencilAttachment.FinalLayout, ERHITextureLayout::ShaderReadOnly);
 		EXPECT_EQ(Layout.DepthStencilAttachment.FinalAccess, ERHIAccess::GraphicsShaderRead);
 
-		EXPECT_EQ(FGBufferRenderer::BytesPerPixel, 12u);
-		EXPECT_EQ(FGBufferRenderer::CalculateTargetBytes(1920, 1080), 24'883'200u);
-		EXPECT_GE(FGBufferRenderer::MaximumRetainedBytes, 5u * FGBufferRenderer::CalculateTargetBytes(1920, 1080));
-		EXPECT_LT(FGBufferRenderer::MaximumRetainedBytes, 6u * FGBufferRenderer::CalculateTargetBytes(1920, 1080));
-		EXPECT_EQ(FGBufferRenderer::CalculateTargetBytes(std::numeric_limits<uint32>::max(), std::numeric_limits<uint32>::max()), std::numeric_limits<uint64>::max());
+		EXPECT_EQ(GBufferContract::BytesPerPixel, 12u);
+		EXPECT_EQ(GBufferContract::CalculateTargetBytes(1920, 1080), 24'883'200u);
+		EXPECT_EQ(GBufferContract::CalculateTargetBytes(std::numeric_limits<uint32>::max(), std::numeric_limits<uint32>::max()), std::numeric_limits<uint64>::max());
 	}
 
 
@@ -478,27 +473,19 @@ namespace Durin
 		for (uint32 I = 0; I < 4; ++I)
 			EXPECT_EQ(Base.ColorAttachments[I], Coat.ColorAttachments[I]);
 		EXPECT_EQ(Coat.ColorAttachments[4].RenderTarget.Format, Durin::EPixelFormat::RGBA8_UNORM);
-		EXPECT_EQ(Durin::FGBufferRenderer::CalculateTargetBytes(1920, 1080, true), 33'177'600u);
-		EXPECT_EQ(Durin::FGBufferRenderer::CalculateTargetBytes(1920, 1080), 24'883'200u);
+		EXPECT_EQ(Durin::GBufferContract::CalculateTargetBytes(1920, 1080, true), 33'177'600u);
+		EXPECT_EQ(Durin::GBufferContract::CalculateTargetBytes(1920, 1080), 24'883'200u);
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, SceneTargetByteBudgetIsFormatAware)
 	{
-		EXPECT_EQ(FPostProcessRenderer::SceneTargetBytesPerPixel, 12u);
+		EXPECT_EQ(PostProcess::SceneTargetBytesPerPixel, 12u);
 		EXPECT_EQ(
-			FPostProcessRenderer::CalculateSceneTargetBytes(1920, 1080),
+			PostProcess::CalculateSceneTargetBytes(1920, 1080),
 			24'883'200u
 		);
-		EXPECT_GE(
-			FPostProcessRenderer::MaximumRetainedSceneTargetBytes,
-			3u * FPostProcessRenderer::CalculateSceneTargetBytes(1920, 1080)
-		);
-		EXPECT_LT(
-			FPostProcessRenderer::MaximumRetainedSceneTargetBytes,
-			5u * FPostProcessRenderer::CalculateSceneTargetBytes(1920, 1080)
-		);
 		EXPECT_EQ(
-			FPostProcessRenderer::CalculateSceneTargetBytes(
+			PostProcess::CalculateSceneTargetBytes(
 				std::numeric_limits<uint32>::max(),
 				std::numeric_limits<uint32>::max()
 			),
@@ -520,12 +507,10 @@ namespace Durin
 		EXPECT_EQ(Color.StoreAction, ERHIRenderTargetStoreAction::Store);
 		EXPECT_EQ(Color.FinalLayout, ERHITextureLayout::ShaderReadOnly);
 		EXPECT_EQ(Color.FinalAccess, ERHIAccess::GraphicsShaderRead);
-		EXPECT_EQ(sizeof(FDeferredDirectionalLightingRenderer::FViewUniform), 192u);
-		EXPECT_EQ(FDeferredDirectionalLightingRenderer::BytesPerPixel, 8u);
-		EXPECT_EQ(FDeferredDirectionalLightingRenderer::CalculateTargetBytes(1920, 1080), 16'588'800u);
-		EXPECT_GE(FDeferredDirectionalLightingRenderer::MaximumRetainedBytes, 4u * FDeferredDirectionalLightingRenderer::CalculateTargetBytes(1920, 1080));
-		EXPECT_LT(FDeferredDirectionalLightingRenderer::MaximumRetainedBytes, 5u * FDeferredDirectionalLightingRenderer::CalculateTargetBytes(1920, 1080));
-		EXPECT_EQ(FDeferredDirectionalLightingRenderer::CalculateTargetBytes(std::numeric_limits<uint32>::max(), std::numeric_limits<uint32>::max()), std::numeric_limits<uint64>::max());
+		EXPECT_EQ(sizeof(DeferredLighting::FViewUniform), 192u);
+		EXPECT_EQ(DeferredLighting::BytesPerPixel, 8u);
+		EXPECT_EQ(DeferredLighting::CalculateTargetBytes(1920, 1080), 16'588'800u);
+		EXPECT_EQ(DeferredLighting::CalculateTargetBytes(std::numeric_limits<uint32>::max(), std::numeric_limits<uint32>::max()), std::numeric_limits<uint64>::max());
 	}
 
 	TEST(FRendererRenderTargetLayoutTests, HybridProductionLayoutsPreserveGBufferDepthAndLoadSceneColor)
@@ -619,7 +604,7 @@ namespace Durin
 		EXPECT_EQ(Layout.DepthStencilAttachment.InitialAccess, ERHIAccess::DepthStencilRead);
 	}
 
-	TEST(FRendererRenderTargetLayoutTests, GroundTruthAmbientOcclusionRawTargetFreezesLayoutAndBudget)
+	TEST(FRendererRenderTargetLayoutTests, GroundTruthAmbientOcclusionLayoutAndActiveBytes)
 	{
 		const FRHIRenderTargetLayout Layout =
 			MakeGroundTruthAmbientOcclusionOutput();
@@ -633,54 +618,30 @@ namespace Durin
 		EXPECT_EQ(Color.StoreAction, ERHIRenderTargetStoreAction::Store);
 		EXPECT_EQ(Color.FinalLayout, ERHITextureLayout::ShaderReadOnly);
 		EXPECT_EQ(Color.FinalAccess, ERHIAccess::GraphicsShaderRead);
-		EXPECT_EQ(sizeof(FGroundTruthAmbientOcclusionRenderer::FViewUniform), 176u);
-		EXPECT_EQ(sizeof(FGroundTruthAmbientOcclusionRenderer::FFilterUniform), 112u);
-		EXPECT_EQ(FGroundTruthAmbientOcclusionRenderer::BytesPerPixel, 1u);
+		EXPECT_EQ(GTAO::BytesPerPixel, 1u);
 		EXPECT_EQ(
-			FGroundTruthAmbientOcclusionRenderer::CalculateRawTargetBytes(1920, 1080),
+			GTAO::CalculateRawTargetBytes(1920, 1080),
 			2'073'600u
 		);
 		EXPECT_EQ(
-			FGroundTruthAmbientOcclusionRenderer::CalculateTargetBytes(1920, 1080, EGroundTruthAmbientOcclusionQuality::FullResolution),
+			GTAO::CalculateTargetBytes(1920, 1080, EGroundTruthAmbientOcclusionQuality::FullResolution),
 			4'147'200u
 		);
 		EXPECT_EQ(
-			FGroundTruthAmbientOcclusionRenderer::CalculateTargetBytes(1920, 1080, EGroundTruthAmbientOcclusionQuality::HalfResolution),
+			GTAO::CalculateTargetBytes(1920, 1080, EGroundTruthAmbientOcclusionQuality::HalfResolution),
 			3'628'800u
 		);
-		EXPECT_GE(FGroundTruthAmbientOcclusionRenderer::MaximumRetainedBytes, 8u * FGroundTruthAmbientOcclusionRenderer::CalculateTargetBytes(1920, 1080, EGroundTruthAmbientOcclusionQuality::FullResolution));
-		EXPECT_LT(FGroundTruthAmbientOcclusionRenderer::MaximumRetainedBytes, 9u * FGroundTruthAmbientOcclusionRenderer::CalculateTargetBytes(1920, 1080, EGroundTruthAmbientOcclusionQuality::FullResolution));
 	}
 
-	TEST(FRendererRenderTargetLayoutTests, GroundTruthAmbientOcclusionHalfMappingAndSelectorAreExact)
+	TEST(FRendererRenderTargetLayoutTests, GroundTruthAmbientOcclusionHalfMappingIsExact)
 	{
-		using FRenderer = FGroundTruthAmbientOcclusionRenderer;
-		EXPECT_EQ(FRenderer::CalculateHalfExtent(0), 0u);
-		EXPECT_EQ(FRenderer::CalculateHalfExtent(1), 1u);
-		EXPECT_EQ(FRenderer::CalculateHalfExtent(4), 2u);
-		EXPECT_EQ(FRenderer::CalculateHalfExtent(5), 3u);
-		EXPECT_EQ(FRenderer::MapFullRectangleToHalf({0, 0, 4, 6}), (FRenderer::FRectangle{0, 0, 2, 3}));
-		EXPECT_EQ(FRenderer::MapFullRectangleToHalf({1, 3, 5, 7}), (FRenderer::FRectangle{0, 1, 3, 4}));
-		EXPECT_EQ(FRenderer::MapFullRectangleToHalf({7, 9, 1, 1}), (FRenderer::FRectangle{3, 4, 1, 1}));
-
-		uint32 LocalX = 99;
-		uint32 LocalY = 99;
-		for (uint32 Y = 0; Y < 2; ++Y)
-		{
-			for (uint32 X = 0; X < 2; ++X)
-			{
-				const uint8 Selector = FRenderer::EncodeSelector(X, Y);
-				ASSERT_TRUE(FRenderer::DecodeSelector(Selector, LocalX, LocalY));
-				EXPECT_EQ(LocalX, X);
-				EXPECT_EQ(LocalY, Y);
-			}
-		}
-		EXPECT_FALSE(FRenderer::DecodeSelector(
-			FRenderer::InvalidSelector, LocalX, LocalY
-		));
-		EXPECT_EQ(FRenderer::EncodeSelector(2, 0), FRenderer::InvalidSelector);
-		EXPECT_EQ(FRenderer::SelectRepresentative({{{false, 0.0f}, {false, 0.0f}, {false, 0.0f}, {false, 0.0f}}}), FRenderer::InvalidSelector);
-		EXPECT_EQ(FRenderer::SelectRepresentative({{{true, 4.0f}, {true, 2.0f}, {true, 2.0f}, {true, 3.0f}}}), 2u);
+		EXPECT_EQ(GTAO::CalculateHalfExtent(0), 0u);
+		EXPECT_EQ(GTAO::CalculateHalfExtent(1), 1u);
+		EXPECT_EQ(GTAO::CalculateHalfExtent(4), 2u);
+		EXPECT_EQ(GTAO::CalculateHalfExtent(5), 3u);
+		EXPECT_EQ(GTAO::MapFullRectangleToHalf({0, 0, 4, 6}), (GTAO::FRectangle{0, 0, 2, 3}));
+		EXPECT_EQ(GTAO::MapFullRectangleToHalf({1, 3, 5, 7}), (GTAO::FRectangle{0, 1, 3, 4}));
+		EXPECT_EQ(GTAO::MapFullRectangleToHalf({7, 9, 1, 1}), (GTAO::FRectangle{3, 4, 1, 1}));
 	}
 
 } // namespace Durin

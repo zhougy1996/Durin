@@ -10,7 +10,6 @@
 #include "Renderers/EditorAssistance/EditorAssistanceRenderer.h"
 #include "Renderers/SceneRenderPlan.h"
 #include "Renderers/StaticMeshRenderPreparation.h"
-#include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/SceneRenderGraphTypes.h"
 #include "Renderers/VolumetricCloudRendering.h"
@@ -25,7 +24,6 @@ namespace Durin
 	{
 		struct FLogical final
 		{
-			FRendererQualificationPolicy Qualification;
 			FSceneViewRequirements Requirements;
 			const FDirectionalLightSceneProxy* MainDirectionalLight = nullptr;
 			std::optional<FSceneRenderPlan> PreparedView;

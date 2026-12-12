@@ -4,6 +4,7 @@
 #include "Renderers/SceneRenderTelemetry.h"
 #include "Renderers/DirectionalShadowRenderer.h"
 #include "Renderers/RendererRDGAllocator.h"
+#include "Resources/DeferredLightingResources.h"
 
 #include "Renderers/SceneRendererProfiling.h"
 #include "Profiling/Profiling.h"
@@ -88,7 +89,7 @@ namespace Durin
 		if (Inputs.GBuffer.Textures)
 			Parameters->Inputs.GBuffer = CreateDeferredGBufferSRVs(Graph, *Inputs.GBuffer.Textures, Inputs.GBuffer.Depth);
 		Parameters->Inputs.Shadow = CreateDeferredShadowParameters(Graph, Inputs.DirectionalShadow, Inputs.DefaultShadowArray,
-			Inputs.DirectionalShadowRenderer.GetSampler_RenderThread(), Inputs.Renderer.GetFallbackShadowSampler_RenderThread());
+			Inputs.DirectionalShadowRenderer.GetSampler_RenderThread(), Inputs.LightingResources.FallbackShadowSampler.GetReference());
 		Parameters->Inputs.Environment = CreateDeferredEnvironmentParameters(Graph, Inputs.Environment);
 		const auto WhiteView = Inputs.DefaultWhite ? Graph.CreateSRV(Inputs.DefaultWhite, {ERHITextureAspect::Color, 0, 1, 0, 1}) : nullptr;
 		Parameters->Inputs.AmbientOcclusion = CreateDeferredAOParameters(Inputs.AmbientOcclusion, WhiteView);
@@ -108,14 +109,17 @@ namespace Durin
 			return Output;
 		}
 		Selected->GroundTruthAmbientOcclusionDebugMode = static_cast<uint32>(Options.GroundTruthAmbientOcclusionDebugMode);
-		auto Draw = Parameters->Inputs.LocalLighting.LocalLights ? Inputs.Renderer.PrepareIsolated_RenderThread(Commands, *Selected) : nullptr;
+		auto Draw = Parameters->Inputs.LocalLighting.LocalLights
+			? DeferredLighting::PrepareIsolated(Commands, Inputs.FullscreenGeometry, Inputs.LightingResources, *Selected) : nullptr;
 		if (!Draw)
 		{
 			++Telemetry.DeferredDirectionalPassFailures;
 			return Output;
 		}
 		const auto Target = Graph.CreateTexture({
-			.Texture = FDeferredDirectionalLightingRenderer::DescribeTarget(Width, Height),
+			.Texture = FRHITextureCreateDesc::Create2D("DeferredDirectionalColor", Width, Height, EPixelFormat::RGBA16_FLOAT)
+				.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)
+				.SetClearValue(FClearValueBinding(0.0f, 0.0f, 0.0f, 0.0f)),
 			.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::DeferredDirectional)},
 			"Scene.DeferredDirectionalLighting.Isolated");
 		const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
@@ -125,11 +129,11 @@ namespace Durin
 		Raster.ColorClearValues[0] = FClearValueBinding(Clear.r, Clear.g, Clear.b, Clear.a);
 		const auto* Params = &Parameters.Get();
 		const auto IsolatedPass = Graph.AddRasterPass(RDG_EVENT_NAME(DeferredDirectionalLightingPassName), Parameters,
-			[Draw = std::move(Draw), &Renderer = Inputs.Renderer, &Telemetry, OutputBytes = FDeferredDirectionalLightingRenderer::CalculateTargetBytes(Width, Height), Params,
+			[Draw = std::move(Draw), &Telemetry, OutputBytes = DeferredLighting::CalculateTargetBytes(Width, Height), Params,
 			 bDebug = Options.DeferredDirectionalDebugMode != EDeferredDirectionalDebugMode::Disabled](
 				FRHICommandListImmediate& Cmd) {
 				TScopedRendererGPUTimingQuery Timing(Cmd, RendererSamples::DeferredDirectional.Get());
-				Renderer.DrawIsolated_RenderThread(Cmd, *Params, *Draw);
+				DeferredLighting::DrawIsolated(Cmd, *Params, *Draw);
 				Timing.End();
 				++Telemetry.DeferredDirectionalEnabledViews;
 				Telemetry.DeferredDirectionalOutputBytes = OutputBytes;
@@ -142,11 +146,11 @@ namespace Durin
 	}
 
 	auto SelectDeferredLightingResources(const FDeferredDirectionalLightingPassResources& Resources, const FSceneView& RenderView, const FRHIUniformBufferRange& Lighting)
-		-> std::optional<FDeferredDirectionalLightingRenderer::FRenderParameters>
+		-> std::optional<DeferredLighting::FRenderParameters>
 	{
 		if (!Resources.GBuffer.IsComplete())
 			return std::nullopt;
-		FDeferredDirectionalLightingRenderer::FRenderParameters Result;
+		DeferredLighting::FRenderParameters Result;
 		auto& Shader = Result.Shader;
 		Result.GBuffer = Resources.GBuffer;
 		Result.Environment = Resources.Environment;
@@ -160,7 +164,7 @@ namespace Durin
 	}
 
 	auto SelectDeferredLightingResources(const FDeferredDirectionalLightingPassParameters& Pass, const FSceneView& View, const FSceneViewRenderOptions& Options, const FRHIUniformBufferRange& Lighting)
-		-> std::optional<FDeferredDirectionalLightingRenderer::FRenderParameters>
+		-> std::optional<DeferredLighting::FRenderParameters>
 	{
 		if (!Pass.BasePass.BasePassColor) return std::nullopt;
 		auto Result = SelectDeferredLightingResources(Pass.Inputs, View, Lighting);

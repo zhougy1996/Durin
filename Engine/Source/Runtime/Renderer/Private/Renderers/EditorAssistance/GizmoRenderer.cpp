@@ -351,10 +351,7 @@ namespace Durin
 			if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
 			{
 				const FName PipelineName(DepthMode == EDepthMode::XRay ? "GizmoSolidXRayPipeline" : "GizmoSolidVisiblePipeline");
-				auto Pipeline = PipelineStateCache::PrecacheGraphicsPipelineState(Initializer, PipelineName);
-				if (!Pipeline) continue;
-				FRenderPipelinePreparationBatch::Add(Pipeline);
-				if (Pipeline->GetState() == ERHIPipelineState::Failed || Pipeline->GetState() == ERHIPipelineState::Canceled) continue;
+				if (!FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(Initializer, PipelineName)) continue;
 			}
 			Prepared.GizmoPipelines[static_cast<size_t>(DepthMode)] = FPreparedGizmoPipeline{
 				.PipelineVertexDeclaration = Initializer.VertexDeclaration,

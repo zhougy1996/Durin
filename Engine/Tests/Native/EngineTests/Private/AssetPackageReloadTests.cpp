@@ -399,26 +399,26 @@ TEST_F(FAssetPackageReloadTests, FunctionReloadInvalidatesNestedCallersUntilExpl
 		const auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get());
 		return Call && Call->Id == InnerCall && Call->Function.Get() == Function;
 	}));
-	// A committed function replacement is a structural edit for every loaded caller.
-	// Manual mode invalidates their resources without submitting replacement requests.
-	for (const auto* Owner : std::array<const DMaterialInterface*, 2>{Material.Get(), Instance.Get()})
-	{
-		const auto Status = Owner->GetMaterialCompileStatus();
-		EXPECT_TRUE(Status.HasUnsubmittedEdits());
-		EXPECT_FALSE(Status.IsCurrent());
-		EXPECT_FALSE(Status.HasScheduledEdits());
-		EXPECT_FALSE(Owner->GetGameThreadShaderMap());
-	}
+	// Only the material owns compilation. The non-static instance observes its parent's shader map.
+	const auto Pending = Material->GetMaterialCompileStatus();
+	EXPECT_TRUE(Pending.HasUnsubmittedEdits());
+	EXPECT_FALSE(Pending.IsCurrent());
+	EXPECT_FALSE(Pending.HasScheduledEdits());
+	EXPECT_FALSE(Material->GetGameThreadShaderMap());
+	EXPECT_FALSE(Instance->GetGameThreadShaderMap());
+	EXPECT_FALSE(Instance->GetMaterialCompileStatus().HasUnsubmittedEdits());
+	EXPECT_FALSE(Instance->GetMaterialCompileStatus().HasScheduledEdits());
 	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().RequestId, MaterialRequestId);
 	EXPECT_EQ(Instance->GetMaterialCompileDebugInfo().RequestId, InstanceRequestId);
+
 	ASSERT_TRUE(Material->CompileEdits());
-	for (const auto* Owner : std::array<const DMaterialInterface*, 2>{Material.Get(), Instance.Get()})
-	{
-		ASSERT_TRUE(Owner->GetGameThreadShaderMap());
-		EXPECT_TRUE(Owner->GetMaterialCompileStatus().IsCurrent());
-		EXPECT_FALSE(Owner->GetMaterialCompileStatus().HasUnsubmittedEdits());
-		EXPECT_EQ(Owner->GetGameThreadShaderMap()->ShaderMapId, SavedIdentity);
-	}
+	ASSERT_TRUE(Material->GetGameThreadShaderMap());
+	EXPECT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
+	EXPECT_FALSE(Material->GetMaterialCompileStatus().HasUnsubmittedEdits());
+	EXPECT_EQ(Material->GetGameThreadShaderMap()->ShaderMapId, SavedIdentity);
+	EXPECT_EQ(Instance->GetGameThreadShaderMap(), Material->GetGameThreadShaderMap());
+	EXPECT_EQ(Instance->GetMaterialCompileStatus().State, EMaterialCompileState::NeverRequested);
+	EXPECT_FALSE(Instance->GetMaterialCompileStatus().HasUnsubmittedEdits());
 	const auto BeforeCapture = SnapshotMaterialCompilerInput(*Material.Get(), {.CompilerIdentity = "ReloadFunctionOwners"});
 	ASSERT_TRUE(BeforeCapture);
 	const auto& Before = BeforeCapture.Snapshot->FunctionOwners;

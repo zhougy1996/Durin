@@ -10,10 +10,8 @@
 #include "PSOPrecache.h"
 #include "Renderers/SceneViewPreparation.h"
 
-#include "Renderers/RendererResourceDiagnostics.h"
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/TextureSubresourceRange.h"
-#include "Resources/RendererResourceCoordinator.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "Math/Operations.h"
 #include "RHI.h"
@@ -198,33 +196,15 @@ namespace Durin
 			FVertexDeclarationRHIRef PipelineVertexDeclaration;
 			FGraphicsPipelineStateInitializer PipelineInitializer;
 		};
-		struct FFallbackPayload
-		{
-			FTextureRHIRef WhiteWeather;
-		};
-		struct FDensitySamplerPayload
-		{
-			FSamplerRHIRef Sampler;
-		};
-
 		std::optional<FFragmentPayload> FragmentResources;
 		std::optional<FComputePayload> ComputeResources;
 		std::optional<FCompositePayload> CompositeResources;
 		std::optional<FTemporalPayload> TemporalResources;
-		TRenderResourceCreationSlot<FFallbackPayload> FallbackResources{
-			ERenderResourceGenerationDependency::Device
-		};
-		TRenderResourceCreationSlot<FDensitySamplerPayload> DensitySamplerResources{
-			ERenderResourceGenerationDependency::Device
-		};
+		FSamplerRHIRef DensitySampler;
 	};
 
-	FVolumetricCloudRenderer::FVolumetricCloudRenderer(
-		FRendererResourceCoordinator& InCoordinator,
-		FFullscreenGeometryResources& InFullscreenGeometry
-	)
-		: Coordinator(InCoordinator)
-		, FullscreenGeometry(InFullscreenGeometry)
+	FVolumetricCloudRenderer::FVolumetricCloudRenderer(FFullscreenGeometryResources& InFullscreenGeometry)
+		: FullscreenGeometry(InFullscreenGeometry)
 		, State(std::make_unique<FState>())
 	{
 	}
@@ -238,10 +218,7 @@ namespace Durin
 		FPayload CandidatePayload;
 		CandidatePayload.VertexShader = GetGlobalShaderMap().GetShader<FCloudTemporalVertexShader>();
 		CandidatePayload.FragmentShader = GetGlobalShaderMap().GetShader<FCloudTemporalFragmentShader>();
-		if (!FullscreenGeometry.EnsureResources_RenderThread(CommandList))
-		{
-			return false;
-		}
+		FullscreenGeometry.EnsureResources_RenderThread(CommandList);
 		FRHIShader* VertexRHI =
 			CandidatePayload.VertexShader.GetRHIShader(false);
 		FRHIShader* FragmentRHI =
@@ -273,8 +250,7 @@ namespace Durin
 		FPayload Candidate;
 		Candidate.VertexShader = GetGlobalShaderMap().GetShader<FCloudCompositeVertexShader>();
 		Candidate.FragmentShader = GetGlobalShaderMap().GetShader<FCloudCompositeFragmentShader>();
-		if (!FullscreenGeometry.EnsureResources_RenderThread(CommandList))
-			return false;
+		FullscreenGeometry.EnsureResources_RenderThread(CommandList);
 		FRHIShader* VertexRHI = Candidate.VertexShader.GetRHIShader(false);
 		FRHIShader* FragmentRHI = Candidate.FragmentShader.GetRHIShader(false);
 		if (VertexRHI == nullptr || FragmentRHI == nullptr || GDynamicRHI == nullptr)
@@ -308,18 +284,8 @@ namespace Durin
 		-> FRHISampler*
 	{
 		check(IsInRenderingThread());
-		using FResult = TRenderResourceCreateResult<FState::FDensitySamplerPayload>;
-		auto* Payload = State->DensitySamplerResources.Resolve(
-			Coordinator.GetGeneration_RenderThread(), []() -> FResult {
-				FState::FDensitySamplerPayload Candidate{
-					.Sampler = RHICreateSampler(FRHISamplerDesc::LinearClamp())
-				};
-
-				return FResult::Success(std::move(Candidate));
-			},
-			ReportRendererResourceCreateDiagnostic
-		);
-		return Payload != nullptr ? Payload->Sampler.GetReference() : nullptr;
+		if (!State->DensitySampler) State->DensitySampler = RHICreateSampler(FRHISamplerDesc::LinearClamp());
+		return State->DensitySampler.GetReference();
 	}
 
 	TRendererSampleChannel<FVolumetricCloudRenderer::FTimingQuerySink> FVolumetricCloudRenderer::TimingSamples;
@@ -382,8 +348,7 @@ namespace Durin
 			GetGlobalShaderMap().GetShader<FCloudVertexShader>();
 		Candidate.FragmentShader =
 			GetGlobalShaderMap().GetShader<FCloudFragmentShader>();
-		if (!FullscreenGeometry.EnsureResources_RenderThread(CommandList))
-			return false;
+		FullscreenGeometry.EnsureResources_RenderThread(CommandList);
 		FRHIShader* VertexRHI = Candidate.VertexShader.GetRHIShader(false);
 		FRHIShader* FragmentRHI = Candidate.FragmentShader.GetRHIShader(false);
 		if (VertexRHI == nullptr || FragmentRHI == nullptr
@@ -467,35 +432,6 @@ namespace Durin
 		NativeInput.Parameters.LightSampleCount = Quality.LightSampleCount;
 		auto Route = PrepareRoute_RenderThread(CommandList, NativeInput,
 			FragmentTargets && FragmentTargets->Cloud, ComputeTargets && ComputeTargets->Cloud);
-		using FFallbackResult = TRenderResourceCreateResult<FState::FFallbackPayload>;
-		FState::FFallbackPayload* Fallback = nullptr;
-		if (Route.Route != ERoute::Disabled && Input.Textures.HasRequiredInputs() && !Input.Textures.Weather)
-		{
-			Fallback = State->FallbackResources.Resolve(
-				Coordinator.GetGeneration_RenderThread(), [&CommandList]() -> FFallbackResult {
-					FState::FFallbackPayload Candidate;
-					const auto Desc = FRHITextureCreateDesc::Create2D(
-										  "VolumetricCloudWhiteWeather", 1, 1, EPixelFormat::R8_UNORM
-					)
-										  .SetFlags(ETextureCreateFlags::ShaderResource);
-					Candidate.WhiteWeather = GDynamicRHI != nullptr ? GDynamicRHI->RHICreateTexture(CommandList, Desc) : nullptr;
-					if (Candidate.WhiteWeather)
-					{
-						const std::byte White{255};
-						CommandList.UpdateTexture2D(Candidate.WhiteWeather,
-							0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, 1, 1), 1,
-							std::span{&White, 1});
-						CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition{
-							Candidate.WhiteWeather, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
-							Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
-					}
-
-					return FFallbackResult::Success(std::move(Candidate));
-				},
-				ReportRendererResourceCreateDiagnostic
-			);
-		}
-		if (Fallback) NativeInput.Textures.Weather = Fallback->WhiteWeather.GetReference();
 		if (Input.bRequested && (!NativeInput.Textures.HasRequiredInputs() || !NativeInput.Textures.Weather))
 			Route = {ERoute::Disabled, ERouteReason::InvalidInputs};
 		const auto Draw = PrepareSpatialDraw(CommandList, NativeInput, Route);
@@ -799,9 +735,8 @@ namespace Durin
 		FSpatial::FExtent Extent, float HistoryWeight, bool bHistoryAccepted)
 		-> FPreparedTemporalDraw
 	{
+		if (!State->TemporalResources) return {};
 		FRHISampler* Sampler = EnsureDensitySampler_RenderThread();
-		if (!State->TemporalResources || Sampler == nullptr)
-			return {};
 
 		FMatrix InverseViewProjection;
 		if (!Math::TryInverse(View.GetTranslatedWorldToClip(), InverseViewProjection, 1.0e-8))
@@ -1052,7 +987,6 @@ namespace Durin
 		State->ComputeResources.reset();
 		State->CompositeResources.reset();
 		State->TemporalResources.reset();
-		State->FallbackResources.Reset();
-		State->DensitySamplerResources.Reset();
+		State->DensitySampler = nullptr;
 	}
 } // namespace Durin

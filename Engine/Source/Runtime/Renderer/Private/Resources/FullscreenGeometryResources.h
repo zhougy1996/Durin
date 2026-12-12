@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 
 #include "Math/Vector.h"
-#include "RenderResourceCreation.h"
 #include "RendererAPI.h"
 #include "RHIResources.h"
 
@@ -11,7 +10,7 @@ namespace Durin
 {
 	class FRHICommandListImmediate;
 
-	// Owns the fullscreen triangle geometry and vertex layout shared by
+	// Owns the fullscreen triangle, vertex layout and no-cull rasterizer shared by
 	// screen-space passes.
 	class RENDERER_API FFullscreenGeometryResources
 	{
@@ -23,25 +22,19 @@ namespace Durin
 		};
 
 		auto EnsureResources_RenderThread(
-			FRHICommandListImmediate& CommandList) -> bool;
+			FRHICommandListImmediate& CommandList) -> void;
+		auto GetRasterizerState_RenderThread() -> const FRasterizerStateRHIRef&;
 		auto GetVertexDeclaration_RenderThread() const
 			-> const FVertexDeclarationRHIRef&;
 		auto GetVertexBuffer_RenderThread() const -> const FBufferRHIRef&;
 		auto GetIndexBuffer_RenderThread() const -> const FBufferRHIRef&;
-		auto RetryFailedResources_RenderThread() -> void;
 		auto ReleaseResources_RenderThread() -> void;
 
 	private:
-		struct FPayload
-		{
-			FVertexDeclarationRHIRef VertexDeclaration;
-			FBufferRHIRef VertexBuffer;
-			FBufferRHIRef IndexBuffer;
-		};
-
-		FRenderResourceGeneration Generation;
-		TRenderResourceCreationSlot<FPayload> Slot{
-			ERenderResourceGenerationDependency::Device};
+		FRasterizerStateRHIRef Rasterizer;
+		FVertexDeclarationRHIRef VertexDeclaration;
+		FBufferRHIRef VertexBuffer;
+		FBufferRHIRef IndexBuffer;
 	};
 
 } // namespace Durin

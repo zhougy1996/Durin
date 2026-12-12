@@ -4,7 +4,6 @@
 #include "Math/Operations.h"
 #include "RDG/RDGShaderParameterStruct.h"
 #include "RHICommandList.h"
-#include "RendererResourceSlotCache.h"
 #include "RenderPipelineCreation.h"
 #include "Renderers/MeshRendererShared.h"
 #include "Shader/GlobalShader.h"
@@ -124,11 +123,7 @@ namespace Durin
 			State = std::make_unique<FState>(FState{std::move(Shader), std::move(Initializer)});
 		}
 		if (!bPrecachePipeline) return true;
-		auto Pipeline = PipelineStateCache::PrecacheComputePipelineState(State->PipelineInitializer, "InstanceCullingPipeline");
-		if (!Pipeline) return false;
-		FRenderPipelinePreparationBatch::Add(Pipeline);
-		const auto Status = Pipeline->GetState();
-		return Status != ERHIPipelineState::Failed && Status != ERHIPipelineState::Canceled;
+		return FRenderPipelinePreparationBatch::PrecacheComputePipeline(State->PipelineInitializer, "InstanceCullingPipeline");
 	}
 
 	FInstanceCullingManager::FInstanceCullingManager(FSceneUniformBuffer& InSceneUniforms, const FInstanceCullingResources& InResources)
@@ -187,7 +182,7 @@ namespace Durin
 			if (!Command || !Command->IndexBuffer || !std::holds_alternative<FRHIDrawIndexedArguments>(Command->DrawParameters)
 				|| std::ranges::any_of(DrawSources, [](const auto& Source) { return !Source.bSupportsInstanceCulling; }))
 			{ Diagnostics.IncompatibleCandidates += NumSourceInstances; continue; }
-			if (!Visible.Pass || !Command->Pipeline || !Command->FragmentBindings
+			if (!Visible.Pass || !Command->CachedPipelineId || !Command->FragmentBindings
 				|| std::ranges::any_of(DrawSources, [](const auto& Payload) {
 					const auto& Source = Payload.SceneData;
 					const auto Buffer = Source.Buffers ? Source.Buffers->SceneData[1] : FBufferRHIRef{};
@@ -521,7 +516,6 @@ namespace Durin
 			const auto& Entry = Batches[Index];
 			const auto& View = ViewParameters[Index];
 			Entry.Context->RecordBuild(*Entry.Telemetry, bAsyncCompute);
-			Entry.Telemetry->GPUCullingPass = Pass;
 			Entry.Output->InstanceIds[FInstanceCullingDrawParams::Visible] = VisibleIds;
 			Entry.Output->InstanceDataByteOffset = View.FirstVisibleInstance * sizeof(uint32);
 			Entry.Output->DrawIndirectArgsBuffer = FRDGBufferParameter{Indirect,

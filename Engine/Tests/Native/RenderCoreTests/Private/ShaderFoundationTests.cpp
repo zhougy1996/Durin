@@ -574,6 +574,16 @@ namespace Durin
 		EXPECT_TRUE(MaterialShaderIdentityLess(NewPass, NewOutput));
 	}
 
+	TEST_F(FShaderFoundationTests, MaterialShaderTypesIndexByFrequency)
+	{
+		FMaterialShaderTypes Types;
+		Types.AddShaderType<FComputePipelineFixtureShader>(11);
+		EXPECT_EQ(Types.GetShaderType(EShaderFrequency::Compute), &FComputePipelineFixtureShader::StaticType());
+		EXPECT_EQ(Types.GetPermutationId(EShaderFrequency::Compute), 11u);
+		EXPECT_EQ(Types.GetShaderType(EShaderFrequency::Vertex), nullptr);
+		EXPECT_EQ(Types.GetShaderType(EShaderFrequency::Fragment), nullptr);
+	}
+
 	TEST_F(FShaderFoundationTests, MaterialShaderMapRetainsTypedRefsAndStableSetIdentity)
 	{
 		FShaderType& VertexType = FMaterialFixtureVertexShader::StaticType();
@@ -594,17 +604,36 @@ namespace Durin
 		Accepted->CompiledShaders = {
 			{MakeCompiledShader(EShaderFrequency::Vertex, "vertexMain", "MaterialVertex", 51), std::string(VertexType.GetName())},
 			{MakeCompiledShader(EShaderFrequency::Fragment, "fragmentMain", "MaterialFragment", 52), std::string(FragmentType.GetName())}};
+		Accepted->CompilationOutput.Entries[0].Shader.PermutationId = 3;
+		Accepted->CompiledShaders[0].Variant.PermutationId = 3;
+		Accepted->CompilationOutput.Entries[1].Shader.PermutationId = 7;
+		Accepted->CompiledShaders[1].Variant.PermutationId = 7;
 		FMeshMaterialShaderMapCompileInput Input{.Identity = Identity, .Target = Accepted->Target,
-			.VertexFactoryType = &VertexFactoryType, .MeshPassKey = 1, .ShaderTypes = TypesA,
+			.VertexFactoryType = &VertexFactoryType, .MeshPassKey = 1,
 			.AcceptedMap = Accepted, .bCreateRHIShaders = false};
+		Input.ShaderTypes.AddShaderType<FMaterialFixtureVertexShader>(3);
+		Input.ShaderTypes.AddShaderType<FMaterialFixtureFragmentShader>(7);
 		FMeshMaterialShaderMap MapA, MapB;
 		FShaderCompletion Error;
 		ASSERT_TRUE((Error = FMeshMaterialShaderMap::TryCompileSync(Input, MapA))) << Error.Error;
-		const std::array<const FShaderType*, 2> TypesB{&FragmentType, &VertexType};
-		Input.ShaderTypes = TypesB;
+		FMaterialShaderTypes Reversed;
+		Reversed.AddShaderType(&FragmentType, 7);
+		Reversed.AddShaderType(&VertexType, 3);
+		EXPECT_EQ(Input.ShaderTypes, Reversed);
+		Input.ShaderTypes = Reversed;
 		ASSERT_TRUE((Error = FMeshMaterialShaderMap::TryCompileSync(Input, MapB))) << Error.Error;
 		EXPECT_EQ(MapA.GetCompatibilityHash(), MapB.GetCompatibilityHash());
 		EXPECT_EQ(MapA.GetCompatibilityText(), MapB.GetCompatibilityText());
+
+		Input.ShaderTypes = {};
+		Input.ShaderTypes.AddShaderType(&VertexType, 3);
+		Input.ShaderTypes.AddShaderType(&FragmentType, 8);
+		EXPECT_NE(Input.ShaderTypes, Reversed);
+		EXPECT_FALSE(FMeshMaterialShaderMap::TryCompileSync(Input, MapB));
+		Accepted->CompilationOutput.Entries[1].Shader.PermutationId = 8;
+		Accepted->CompiledShaders[1].Variant.PermutationId = 8;
+		ASSERT_TRUE((Error = FMeshMaterialShaderMap::TryCompileSync(Input, MapB))) << Error.Error;
+		EXPECT_NE(MapA.GetCompatibilityHash(), MapB.GetCompatibilityHash());
 
 		TMaterialShaderRef<FMaterialFixtureFragmentShader> Fragment(MapA);
 		ASSERT_TRUE(Fragment);
@@ -617,7 +646,8 @@ namespace Durin
 	TEST_F(FShaderFoundationTests, MaterialShaderMapRejectsWrongProgramAndEntryPoint)
 	{
 		FShaderType& FragmentType = FMaterialFixtureFragmentShader::StaticType();
-		const std::array<const FShaderType*, 1> Types{&FragmentType};
+		FMaterialShaderTypes Types;
+		Types.AddShaderType(&FragmentType);
 		auto Accepted = std::make_shared<FMaterialShaderMap>();
 		Accepted->ShaderMapId = {.Digest = {.HashLow = 2, .HashHigh = 2}};
 		Accepted->Target = "vulkan-spirv-1.5";

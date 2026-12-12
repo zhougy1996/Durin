@@ -838,7 +838,7 @@ TEST_F(FSceneImportVulkanTests, RendersReloadedSrgbTextureAndBaseColorFactor)
 	Durin::ShutdownRenderingThread();
 	Durin::FRHICommandListImmediate::Get().SwitchPipeline(Durin::ERHIPipeline::None);
 	Durin::RHIExit();
-	Durin::Testing::RemoveTestWorkDirectory(Root);
+	// NativeTestSupport cleans the run directory after the cache scope and suite have shut down.
 }
 
 TEST_F(FSceneImportVulkanTests, PendingMeshDestructionDrainsAfterRenderFenceWithoutAnotherMark)

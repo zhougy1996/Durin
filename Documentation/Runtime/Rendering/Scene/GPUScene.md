@@ -230,15 +230,24 @@ source entries and enters the scene cache's read phase. All passes release
 their read scopes before the next cache update. Culling and recording borrow
 visible commands within that interval.
 
-Cached publication requires a Pipeline owner matching the command pointer; the
-state bucket retains it until source invalidation. Dynamic storage has no standalone
-publication entrypoint; all builds use a draw-list context.
+Each mesh draw command owns its `CachedPipelineId` and shader bindings.
+Recording and submission can outlive the preparation object. Static state
+buckets retain matching material preparation data for subsequent frames.
+Dynamic commands are built through a draw-list context.
 
-Pipeline identity includes pass, raster/depth/blend/targets, factory/layout,
-native shaders and declaration elements. FMeshPassPipelineInitializer is mutable
-construction input; FMeshPassPipeline owns an immutable copy exposed through
-GetInitializer and builds its identity once at construction. PreparePipeline
-publishes a const shared pipeline only on success, without mutating prior outputs.
+A mesh pipeline shares immutable state through `GetState()` and keeps material
+bindings in `GetShaders()`. The `FGraphicsMinimalPipelineStateId` identifies
+native shaders, vertex declaration, pipeline layout and fixed graphics state.
+The draw key also checks pass, factory, layout, shader map presence and color
+output count before sharing commands. Cached entries validate against the
+canonical pipeline held by their state bucket.
+
+Serial submission and parallel pipeline requests use `ApplyCachedRenderTargets`
+to complete the graphics initializer from the active render pass. Precache uses
+the pass's declared targets. The graphics PSO key includes attachment formats,
+sample count, resolve presence and depth read-only state. Load and store actions
+and resource transitions belong to the render pass.
+
 Cache entries access commands through their state bucket rather than a duplicate
 command owner. The state bucket retains its canonical pipeline until the
 last source is removed; weak bucket lookups are pruned. `FindCachedCommand`

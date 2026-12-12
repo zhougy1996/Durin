@@ -128,6 +128,6 @@ when this transform intentionally changes.
 
 - `Engine/Source/Runtime/RenderCore/Public/SceneView.h`
 - `Engine/Source/Runtime/Renderer/Private/Renderers/DisplayMapping.h`
-- `Engine/Source/Runtime/Renderer/Private/Renderers/PostProcessRenderer.cpp`
+- `Engine/Source/Runtime/Renderer/Private/Renderers/PostProcessPasses.cpp`
 - `Engine/Source/Runtime/Renderer/Private/Resources/RenderTargetLayouts.cpp`
 - `Engine/Shaders/Slang/PostProcess.slang`

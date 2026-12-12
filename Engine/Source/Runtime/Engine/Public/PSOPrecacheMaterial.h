@@ -6,7 +6,6 @@
 #include "Materials/MaterialTypes.h"
 #include "PSOPrecache.h"
 #include "RHIFeatureLevel.h"
-#include "PipelineStateCache.h"
 #include "SceneRenderPreparationConfig.h"
 
 namespace Durin
@@ -93,27 +92,20 @@ namespace Durin
 		EPSOCollectorPreparation Status;
 		std::string Error;
 	};
-	// Resource-thread preparation may span pumps. Once ready, collect a single batch for submission.
-	using FMaterialPSOPrerequisites = std::function<FPSOCollectorResult(
-		const FMaterialPSOPrecacheParams&, std::shared_ptr<FMaterialPSOCollectionResources>&)>;
-	using FMaterialPSOCollector = std::function<FPSOPrecacheDataArray(
-		const FMaterialPSOPrecacheParams&, const std::shared_ptr<FMaterialPSOCollectionResources>&)>;
-
-	using FMaterialPSOSubmitter = std::function<std::shared_ptr<FPipelineState>(const FPSOPrecacheData&)>;
-
+	// Pending collections retain resources across pumps. Only ready batches are submitted.
+	using FMaterialPSOCollector = std::function<FPSOCollectorResult(
+		const FMaterialPSOPrecacheParams&, std::shared_ptr<FMaterialPSOCollectionResources>&, FPSOPrecacheDataArray&)>;
 
 	class FMaterialPSORequestManager
 	{
 	public:
-		// Default submission uses the shared device pipeline cache. Hosts may inject
-		// another cache without changing collection or request progress semantics.
-		ENGINE_API explicit FMaterialPSORequestManager(FMaterialPSOSubmitter Submitter = {});
+		ENGINE_API FMaterialPSORequestManager();
 		ENGINE_API ~FMaterialPSORequestManager();
 		FMaterialPSORequestManager(const FMaterialPSORequestManager&) = delete;
 		auto operator=(const FMaterialPSORequestManager&) -> FMaterialPSORequestManager& = delete;
 		// Thread-safe admission. Resource collection and release are render-thread owned.
 		ENGINE_API auto PrecachePSOs(FMaterialPSOPrecacheParams Params) -> FMaterialPSOPrecacheRequestID;
-		ENGINE_API auto Pump(const FMaterialPSOCollector& Collector, const FMaterialPSOPrerequisites& Prepare = {}) -> void;
+		ENGINE_API auto Pump(const FMaterialPSOCollector& CollectPSOPrecacheData) -> void;
 		ENGINE_API auto Invalidate() -> void;
 		// Publish currentness on the GameThread; retire resources later on the render thread.
 		ENGINE_API auto SetPreparationConfigVersion(uint64 Version) -> void;

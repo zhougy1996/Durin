@@ -34,7 +34,7 @@ namespace Durin::ShaderCompiledOutput
 
 		auto IsValidFrequency(uint32 Value) -> bool
 		{
-			return Value <= static_cast<uint32>(EShaderFrequency::RayMiss);
+			return Value < static_cast<uint32>(EShaderFrequency::Count);
 		}
 
 		auto IsValidStageFlags(uint32 Value) -> bool

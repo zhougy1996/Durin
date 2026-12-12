@@ -317,7 +317,6 @@ namespace Durin
 		const char* Backend = std::getenv("DURIN_RHI_BACKEND");
 		GSceneCloudEvidenceRoot = Testing::CreateTestFixtureDirectory(
 			std::string("SceneRenderRoutes-") + (Backend ? Backend : "default") + "-" + (Mode ? Mode : "default"));
-		FRendererQualificationPolicy ExtraPolicy;
 		FSceneViewRenderOptions ExtraOptions;
 		bool bContactShadows = false;
 		auto ContactRoute = EContactShadowRoutePreference::Auto;
@@ -329,7 +328,7 @@ namespace Durin
 		uint32 OffscreenOrdinal = 0;
 		FSceneViewStateId HistoryId;
 		Tests::FPassCapture Reads;
-		auto RenderSubmission = [&GraphCaptures, &Renderer, Scene, &Reads, &ExtraPolicy, &ExtraOptions, &bContactShadows, &ContactRoute, &OffscreenOrdinal, &bDisableFrustumCulling, &WorldShift, &bObserveTelemetry, &bTimeLocalLights, &bEditorAssistance, &HistoryId, ObservePreparedDraw](
+		auto RenderSubmission = [&GraphCaptures, &Renderer, Scene, &Reads, &ExtraOptions, &bContactShadows, &ContactRoute, &OffscreenOrdinal, &bDisableFrustumCulling, &WorldShift, &bObserveTelemetry, &bTimeLocalLights, &bEditorAssistance, &HistoryId, ObservePreparedDraw](
 								   FSceneViewStatistics* OutStatistics, bool bCaptureGraph, FInstanceCullingCapture* OutCulling, bool bForceFragment, bool bAmbientOcclusion = true,
 			EGroundTruthAmbientOcclusionQuality AOQuality = EGroundTruthAmbientOcclusionQuality::HalfResolution,
 			ERenderMode RenderMode = ERenderMode::Lit,
@@ -348,7 +347,7 @@ namespace Durin
 			{
 			EnqueueRenderCommand("SceneCloudRender",
 				[&GraphCaptures, OutStatistics, bCaptureGraph, OutCulling, &Renderer, Scene, Pixels, Result, bForceFragment, bAmbientOcclusion, AOQuality, RenderMode, RasterMode,
-					Width, Height, Policy = ExtraPolicy, Options = ExtraOptions, SubmissionReads = Reads, bContactShadows, ContactRoute, bDisableFrustumCulling, WorldShift, HistoryId, bEditorAssistance, bTimeLocalLights, ObservePreparedDraw, Preparation](
+					Width, Height, Options = ExtraOptions, SubmissionReads = Reads, bContactShadows, ContactRoute, bDisableFrustumCulling, WorldShift, HistoryId, bEditorAssistance, bTimeLocalLights, ObservePreparedDraw, Preparation](
 					FRHICommandListImmediate& CommandList
 				) mutable {
 					FTextureRHIRef Output = GDynamicRHI->RHICreateTexture(
@@ -373,8 +372,7 @@ namespace Durin
 					View.Settings.AmbientOcclusion.Quality = AOQuality;
 					View.Settings.DirectionalShadow.bEnableContactShadows = bContactShadows;
 					View.Settings.DirectionalShadow.ContactRoutePreference = ContactRoute;
-					Policy.Comparison.bForceFragmentVolumetricCloud = bForceFragment;
-					FScopedRendererQualificationPolicy Qualification(Policy);
+					Options.bAllowVolumetricCloudCompute = !bForceFragment;
 					Renderer.BeginFrame_RenderThread(CommandList);
 					{
 						const auto DrawsBefore = CommandList.GetNumRecordedDrawCommands();
@@ -531,10 +529,8 @@ namespace Durin
 						if (BackBuffer)
 						{
 							FSceneViewInitOptions View = MakeSceneCloudView(BackBuffer->GetSizeX(), BackBuffer->GetSizeY());
-							FScopedRendererQualificationPolicy Qualification({
-								.Comparison = {.bForceFragmentVolumetricCloud = bForceFragment}});
 							Renderer.BeginFrame_RenderThread(CommandList);
-							FSceneViewFamily Family(Scene, View, {}, true);
+							FSceneViewFamily Family(Scene, View, {.bAllowVolumetricCloudCompute = !bForceFragment}, true);
 							Renderer.PrepareViewFamilyResources(CommandList, Family, BackBuffer, Preparation);
 							const auto State = Preparation.GetProgress().State;
 							if (State == ERenderResourcePreparationState::Ready)
@@ -1049,7 +1045,7 @@ namespace Durin
 				return Tests::AddPreDisplayReadbackPass(Graph, Inputs, &HDR);
 			};
 			const auto CaptureHDR = [&](bool Clustered) {
-				ExtraPolicy.Comparison.bForceClusteredLocalLights = Clustered;
+				ExtraOptions.bEnableLocalLightVolumes = !Clustered;
 				HDR.clear();
 				CaptureOffscreen(false, false);
 				return HDR;
@@ -1123,18 +1119,16 @@ namespace Durin
 			using FEyeImages = std::array<FByteBuffer, 2>;
 			const auto CaptureStereo = [&](bool Clustered, FEyeImages& Images) {
 				EnqueueRenderCommand("StereoSpotEdge", [&](FRHICommandListImmediate& Commands) {
-					auto Policy = ExtraPolicy;
-					Policy.Comparison.bForceClusteredLocalLights = Clustered;
 					Tests::FPassCapture StereoReads;
 					StereoReads.PreDisplay = [&](auto& Graph, const FPreDisplayInputs& Inputs) {
 						const auto Eye = Inputs.View.UnconstrainedViewRect.X / 128;
 						return Tests::AddPreDisplayReadbackPass(Graph, Inputs, &Images.at(Eye));
 					};
-					FScopedRendererQualificationPolicy Qualification(Policy);
 					FSceneViewFamily Family;
 					StereoReads.AttachTo(Family);
 					Family.Scene = Scene;
 					Family.Options = ExtraOptions;
+					Family.Options.bEnableLocalLightVolumes = !Clustered;
 					for (uint32 Eye = 0; Eye < 2; ++Eye)
 					{
 						auto View = MakeSceneCloudView(128, 64);
@@ -1283,7 +1277,7 @@ namespace Durin
 			ASSERT_NE(Rival, nullptr);
 			const auto CheckWinner = [&](FLightComponentId Id, const FDirectionalLightSceneData& Data) {
 				bool bObserved = false;
-				ExtraPolicy.ObserveAdmittedDraws = [&](const FSceneRenderPlan& Plan) {
+				Reads.InspectPlan = [&](const FSceneRenderPlan& Plan) {
 					ASSERT_TRUE(Plan.DirectionalShadow);
 					EXPECT_TRUE(Plan.DirectionalShadow->View.bEnabled);
 					EXPECT_EQ(Plan.DirectionalShadow->View.LightId, Id);
@@ -1294,7 +1288,7 @@ namespace Durin
 				};
 				Component->SetEnabled(true);
 				RenderOffscreen(false, false);
-				ExtraPolicy.ObserveAdmittedDraws = {};
+				Reads.InspectPlan = {};
 				EXPECT_TRUE(bObserved);
 				Component->SetEnabled(false);
 				return RenderOffscreen(false, false);
@@ -1600,10 +1594,7 @@ namespace Durin
 				EXPECT_EQ(T.GPUCullingDispatchFailureViews, 0u);
 				EXPECT_EQ(T.GPUCullingCandidates, Groups * 64);
 				EXPECT_EQ(T.GPUCullingGroups, Groups);
-				EXPECT_EQ(T.GPUCullingScheduledGraphicsQueueViews, Async ? 0u : 1u);
-				EXPECT_EQ(T.GPUCullingPhysicalGraphicsQueueViews, 1u);
-				EXPECT_EQ(T.GPUCullingPhysicalComputeQueueViews, 0u);
-				EXPECT_EQ(T.GPUCullingScheduledAsyncQueueViews, Async ? 1u : 0u);
+				EXPECT_EQ(T.GPUCullingAsyncComputeEligibleViews, Async ? 1u : 0u);
 				EXPECT_EQ(T.GPUCullingIndirectDraws, Groups);
 				ASSERT_TRUE(Capture.PollVisibility);
 				FGPUCullingVisibilityCounts Counts;
@@ -1731,7 +1722,6 @@ namespace Durin
 			[](const auto& Pass) { return Pass.Name == "Scene.EditorAssistance"; }));
 
 		bEditorAssistance = false;
-		ExtraPolicy = {};
 		CaptureOffscreen(false, true);
 		EXPECT_TRUE(HasPass("Scene.AmbientOcclusion.Evaluate"));
 
@@ -1744,7 +1734,6 @@ namespace Durin
 			EXPECT_EQ(GSceneCloudTelemetry.DirectionalShadow.ShadowSceneTraversals, 1u);
 		}
 
-		ExtraPolicy = {};
 		ExtraOptions = {};
 		const auto OrdinaryColor = RenderOffscreen(false, false);
 		for (const auto Mode : {EGBufferDebugMode::Emissive, EGBufferDebugMode::Material, EGBufferDebugMode::ModelData})
@@ -1798,7 +1787,6 @@ namespace Durin
 		CheckIsolatedDisplayRead(false);
 		Tests::ExpectLivePass(GraphCaptures.back(), "Scene.DeferredDirectionalLighting");
 
-		ExtraPolicy = {};
 		ExtraOptions = {};
 		auto CloudHistoryOwner = Renderer.CreateViewState();
 		HistoryId = CloudHistoryOwner.GetId();
@@ -1838,7 +1826,6 @@ namespace Durin
 		EXPECT_EQ(GSceneCloudTelemetry.VolumetricCloud.VolumetricCloudTemporalDraws, 1u);
 		Reads.PreDisplay = {};
 		HistoryId = {};
-		ExtraPolicy = {};
 		ExtraOptions = {};
 		const auto OrdinaryDisplay = CaptureOffscreen(false);
 		EXPECT_FALSE(HasPass("Scene.DeferredDirectionalLighting"));

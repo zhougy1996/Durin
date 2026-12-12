@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 
-#include "Renderers/GBufferRenderer.h"
 #include "Renderers/SceneEnvironment.h"
 #include "Resources/TextureSubresourceRange.h"
 

@@ -7,6 +7,10 @@ namespace Durin
 {
 	class DMaterialInterface;
 	class FShaderType;
+	struct FMaterialShaders;
+	struct FMaterialShaderQuery;
+	struct FRenderResourceGeneration;
+	struct FShaderMapQueryResult;
 	class FVertexFactoryType;
 	class FShaderCompilingManager;
 	struct FMaterialCompileRequest;
@@ -44,6 +48,10 @@ namespace Durin
 			const auto It = std::ranges::find(CompiledShaders, Variant, &FMaterialCompiledShader::Variant);
 			return It == CompiledShaders.end() ? nullptr : &*It;
 		}
+		// Render-thread lookup. Pass a factory for mesh material stages.
+		ENGINE_API static auto TryGetShaders(const std::shared_ptr<const FMaterialShaderMap>& Program,
+			const FMaterialShaderQuery& Query, const FRenderResourceGeneration& Generation, FMaterialShaders& Out) -> FShaderMapQueryResult;
+		ENGINE_API static auto ReleaseRHIForAllResources() -> void;
 		ENGINE_API auto FindShaderIndex(const FShaderType& Type, const FVertexFactoryType* Factory,
 			uint32 PermutationId) const -> std::optional<size_t>;
 		auto GetUniformExpressionSet() const -> const FUniformExpressionSet& { return CompilationOutput.UniformExpressionSet; }

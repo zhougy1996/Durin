@@ -119,7 +119,7 @@ namespace Durin
 			const auto& Resources = Inputs.Deferred.Inputs;
 			auto Selected = SelectDeferredLightingResources(Resources, View, Inputs.Resolved.Lighting.UniformBuffer);
 			auto Draw = !bMissingEnvironment && Resources.LocalLighting.LocalLights && Inputs.SceneTextures.Color && Selected
-				? Inputs.DeferredRenderer.PrepareProduction_RenderThread(Commands, *Selected,
+				? DeferredLighting::PrepareProduction(Commands, Inputs.FullscreenGeometry, Inputs.LightingResources, *Selected,
 					Inputs.Resolved.Lighting.bDrawLocalLightVolumes ? &Inputs.Resolved.Lighting.PackedLocalLights : nullptr) : nullptr;
 			if (!Draw)
 			{
@@ -148,9 +148,9 @@ namespace Durin
 				ERHIRenderTargetLoadAction::Load, ERHIRenderTargetStoreAction::Store};
 			const auto* Params = &Lighting.Get();
 			Graph.AddRasterPass(RDG_EVENT_NAME(ProductionDeferredPassName), Lighting,
-				[&Renderer = Inputs.DeferredRenderer, Draw = std::move(Draw), Query, TimingSink, Params](FRHICommandListImmediate& Cmd) {
+				[Draw = std::move(Draw), Query, TimingSink, Params](FRHICommandListImmediate& Cmd) {
 					TScopedRendererGPUTimingQuery LightingTiming(Cmd, RendererSamples::DeferredDirectional.Get());
-					Renderer.DrawProduction_RenderThread(Cmd, *Params, *Draw);
+					DeferredLighting::DrawProduction(Cmd, *Params, *Draw);
 					LightingTiming.Commit();
 					if (Query)
 					{
@@ -222,13 +222,6 @@ namespace Durin::RendererPrivate
 {
 	namespace
 	{
-		template<typename T> auto FragmentShader() -> FMeshPassFragmentShader
-		{
-			FMeshPassFragmentShader Result{&T::StaticType(), +[](const FMeshMaterialShaderMap& Map) { return TMaterialShaderRef<T>(Map).GetRHIShader(false); }};
-			if constexpr (std::is_base_of_v<FCompiledSurfaceMaterialShader, T>)
-				Result.ResolveLayout = +[](const FMeshMaterialShaderMap& Map) -> const FCompiledSurfaceBindingLayout* { return &TMaterialShaderRef<T>(Map).GetShader()->GetSurfaceLayout(); };
-			return Result;
-		}
 		template<EMeshPipelinePass Pass> class TBasePassMeshProcessor final : public FMeshPassProcessor
 		{
 		public:
@@ -248,9 +241,9 @@ namespace Durin::RendererPrivate
 			auto GetVertexFactoryPass() const -> uint32 override { return MaterialMeshPassForward; }
 			auto GetFragmentShader(FMaterialShaderBlendModeKey) const -> FMeshPassFragmentShader override
 			{
-				if constexpr (Pass == EMeshPipelinePass::SingleLayerWater) return FragmentShader<FSingleLayerWaterFragmentShader>();
-				else if constexpr (Pass == EMeshPipelinePass::SingleLayerWaterDepth) return FragmentShader<FSingleLayerWaterDepthFragmentShader>();
-				else return FragmentShader<FSurfaceFragmentShader>();
+				if constexpr (Pass == EMeshPipelinePass::SingleLayerWater) return {&FSingleLayerWaterFragmentShader::StaticType()};
+				else if constexpr (Pass == EMeshPipelinePass::SingleLayerWaterDepth) return {&FSingleLayerWaterDepthFragmentShader::StaticType()};
+				else return {&FSurfaceFragmentShader::StaticType()};
 			}
 			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
 			{ return RasterVariants(Config, Params, 8); }

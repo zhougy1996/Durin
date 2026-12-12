@@ -115,8 +115,10 @@ final display consume the screen texture selected during graph construction.
 Final display performs exposure, tone mapping and optional FXAA once. GBuffer,
 AO, isolated-light, shadow/contact and cloud diagnostic routes bypass the effect.
 
-An admitted slot adds one full-resolution target (8 bytes/pixel). Native
-material pipelines are cached in at most eight generation-aware slots.
+An admitted slot adds one full-resolution target (8 bytes/pixel).
+The pass queries the material fragment shader through `FMaterialShaderMap::TryGetShaders`
+with no vertex factory. It pairs that shader with the global full-screen vertex
+shader and uses the RHI pipeline cache for both the effect and its copy fallback.
 Pending compilation uses an intact accepted generation when available.
 A missing or terminally failed accepted program bypasses the effect with a
 diagnostic. Compiler diagnostics remain attached to the material.

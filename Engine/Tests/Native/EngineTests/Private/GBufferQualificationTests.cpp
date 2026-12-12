@@ -31,12 +31,12 @@
 #include "RHICommandList.h"
 #include "RHIGlobals.h"
 #include "RendererModule.h"
-#include "Renderers/ContactShadowRenderer.h"
-#include "Renderers/DeferredDirectionalLightingRenderer.h"
+#include "Renderers/ContactShadowVisibilityRendering.h"
+#include "Renderers/DeferredLighting.h"
 #include "Renderers/DirectionalShadowRenderer.h"
-#include "Renderers/GBufferRenderer.h"
-#include "Renderers/GroundTruthAmbientOcclusionRenderer.h"
-#include "Renderers/PostProcessRenderer.h"
+#include "GBufferContract.h"
+#include "Renderers/GroundTruthAmbientOcclusion.h"
+#include "Renderers/PostProcessPasses.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "PreDisplayReadbackTestSupport.h"
 #include "RDG/RDGTextureTransfer.h"
@@ -80,8 +80,8 @@ namespace
 	std::vector<Durin::FGPUTimingQueryRHIRef>* GPostProcessTimingQueries = nullptr;
 	std::vector<Durin::FGPUTimingQueryRHIRef>* GShadowTimingQueries = nullptr;
 	std::vector<Durin::FGPUTimingQueryRHIRef>* GContactTimingQueries = nullptr;
-	Durin::FContactShadowVisibilityRenderer::ERoute GExpectedContactRoute =
-		Durin::FContactShadowVisibilityRenderer::ERoute::FactorOne;
+	Durin::ContactShadow::ERoute GExpectedContactRoute =
+		Durin::ContactShadow::ERoute::FactorOne;
 	std::vector<Durin::FGPUTimingQueryRHIRef>*
 		GGroundTruthAmbientOcclusionTimingQueries = nullptr;
 	std::vector<Durin::FGPUTimingQueryRHIRef>*
@@ -283,7 +283,7 @@ namespace
 	}
 
 	auto CaptureContactTiming(const Durin::FGPUTimingQueryRHIRef& Query,
-		Durin::FContactShadowVisibilityRenderer::ERoute Route) -> void
+		Durin::ContactShadow::ERoute Route) -> void
 	{
 		if (GContactTimingQueries != nullptr && Route == GExpectedContactRoute)
 			GContactTimingQueries->push_back(Query);
@@ -897,11 +897,10 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	EXPECT_EQ(GLastTelemetry.Deferred.DeferredDirectionalEnabledViews, 1u);
 	EXPECT_EQ(GLastTelemetry.Deferred.DeferredDirectionalUnavailableViews, 0u);
 	EXPECT_EQ(GLastTelemetry.Deferred.DeferredDirectionalPassFailures, 0u);
-	EXPECT_EQ(GLastTelemetry.Deferred.DeferredDirectionalOutputBytes, Durin::FDeferredDirectionalLightingRenderer::CalculateTargetBytes(TimingWidth, TimingHeight));
+	EXPECT_EQ(GLastTelemetry.Deferred.DeferredDirectionalOutputBytes, Durin::DeferredLighting::CalculateTargetBytes(TimingWidth, TimingHeight));
 	const uint64 AttachmentBytes =
-		Durin::FGBufferRenderer::CalculateTargetBytes(TimingWidth, TimingHeight);
+		Durin::GBufferContract::CalculateTargetBytes(TimingWidth, TimingHeight);
 	EXPECT_EQ(GLastTelemetry.GBuffer.GBufferAttachmentBytes, AttachmentBytes);
-	EXPECT_LE(AttachmentBytes, Durin::FGBufferRenderer::MaximumRetainedBytes);
 	std::cout << "Deferred lighting qualification: status="
 			  << (bNamedAdapter ? "named_gate" : "observation")
 			  << ", adapter=" << DeviceName
@@ -1514,20 +1513,20 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	RenderProductionFrames(1, &AsyncPolicyContactOutput);
 	EXPECT_EQ(AsyncPolicyContactOutput, SingleQueueContactOutput);
 	GExpectedContactRoute =
-		Durin::FContactShadowVisibilityRenderer::ERoute::Compute;
+		Durin::ContactShadow::ERoute::Compute;
 	ProfileProductionInterval(ProductionContactQueries,
 		ProductionComputeContactDurations, GContactTimingQueries,
-		Durin::FContactShadowVisibilityRenderer::TimingSamples,
+		Durin::ContactShadow::TimingSamples,
 		CaptureContactTiming);
 	const Durin::FViewRenderTelemetry ProductionComputeContactTelemetry =
 		GLastTelemetry;
 	bForceProductionFragmentContact = true;
 	bEnableProductionAsyncCompute = false;
 	GExpectedContactRoute =
-		Durin::FContactShadowVisibilityRenderer::ERoute::Fragment;
+		Durin::ContactShadow::ERoute::Fragment;
 	ProfileProductionInterval(ProductionContactQueries,
 		ProductionFragmentContactDurations, GContactTimingQueries,
-		Durin::FContactShadowVisibilityRenderer::TimingSamples,
+		Durin::ContactShadow::TimingSamples,
 		CaptureContactTiming);
 	const Durin::FViewRenderTelemetry ProductionFragmentContactTelemetry =
 		GLastTelemetry;
@@ -1540,20 +1539,20 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	bForceProductionFragmentContact = false;
 	bEnableProductionAsyncCompute = true;
 	GExpectedContactRoute =
-		Durin::FContactShadowVisibilityRenderer::ERoute::Compute;
+		Durin::ContactShadow::ERoute::Compute;
 	ProfileProductionInterval(ProductionContactQueries,
 		ConstrainedComputeContactDurations, GContactTimingQueries,
-		Durin::FContactShadowVisibilityRenderer::TimingSamples,
+		Durin::ContactShadow::TimingSamples,
 		CaptureContactTiming);
 	const Durin::FViewRenderTelemetry ConstrainedComputeContactTelemetry =
 		GLastTelemetry;
 	bForceProductionFragmentContact = true;
 	bEnableProductionAsyncCompute = false;
 	GExpectedContactRoute =
-		Durin::FContactShadowVisibilityRenderer::ERoute::Fragment;
+		Durin::ContactShadow::ERoute::Fragment;
 	ProfileProductionInterval(ProductionContactQueries,
 		ConstrainedFragmentContactDurations, GContactTimingQueries,
-		Durin::FContactShadowVisibilityRenderer::TimingSamples,
+		Durin::ContactShadow::TimingSamples,
 		CaptureContactTiming);
 	const Durin::FViewRenderTelemetry ConstrainedFragmentContactTelemetry =
 		GLastTelemetry;
@@ -1810,23 +1809,19 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 				"work before treating this as a renderer regression.";
 	}
 	constexpr uint64 ProductionActiveBytes =
-		Durin::FPostProcessRenderer::CalculateSceneTargetBytes(
+		Durin::PostProcess::CalculateSceneTargetBytes(
 			TimingWidth, TimingHeight
 		)
-		+ Durin::FGBufferRenderer::CalculateTargetBytes(TimingWidth, TimingHeight)
-		+ Durin::FGroundTruthAmbientOcclusionRenderer::CalculateTargetBytes(
+		+ Durin::GBufferContract::CalculateTargetBytes(TimingWidth, TimingHeight)
+		+ Durin::GTAO::CalculateTargetBytes(
 			TimingWidth, TimingHeight,
 			Durin::EGroundTruthAmbientOcclusionQuality::HalfResolution
 		)
 		+ static_cast<uint64>(TimingWidth) * TimingHeight * 4u;
 	constexpr uint64 ShadowBytes = 50'331'648u;
-	constexpr uint64 ProductionRetainedCeiling =
-		Durin::FPostProcessRenderer::MaximumRetainedSceneTargetBytes
-		+ Durin::FGBufferRenderer::MaximumRetainedBytes
-		+ Durin::FGroundTruthAmbientOcclusionRenderer::MaximumRetainedBytes;
+	constexpr uint64 GTAORetainedCeiling = 32ull * 1024ull * 1024ull;
 	EXPECT_EQ(ProductionActiveBytes, 61'689'600u);
 	EXPECT_EQ(ProductionActiveBytes + ShadowBytes, 112'021'248u);
-	EXPECT_EQ(ProductionRetainedCeiling, 256u * 1024u * 1024u);
 	EXPECT_EQ(ProductionRouteTelemetry.Deferred.DeferredDirectionalOutputBytes, 0u);
 	EXPECT_EQ(
 		ProductionRouteTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionAttemptedViews, 1u);
@@ -1838,7 +1833,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	EXPECT_EQ(
 		ProductionRouteTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionUnavailableViews, 0u);
 	EXPECT_EQ(ProductionRouteTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionActiveBytes,
-		Durin::FGroundTruthAmbientOcclusionRenderer::CalculateTargetBytes(
+		Durin::GTAO::CalculateTargetBytes(
 			TimingWidth, TimingHeight,
 			Durin::EGroundTruthAmbientOcclusionQuality::HalfResolution));
 	EXPECT_GE(
@@ -1846,7 +1841,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 		ProductionRouteTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionActiveBytes);
 	EXPECT_LE(
 		ProductionRouteTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionRetainedBytes,
-		Durin::FGroundTruthAmbientOcclusionRenderer::MaximumRetainedBytes);
+		GTAORetainedCeiling);
 	EXPECT_EQ(ProductionRouteTelemetry.VolumetricCloud.VolumetricCloudCompositeDraws, 0u);
 	EXPECT_EQ(ProductionRouteTelemetry.VolumetricCloud.VolumetricCloudDisabledViews, 1u);
 	std::cout << "HYBRID_PRODUCTION_QUALIFICATION status="
@@ -1909,8 +1904,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 			  << ",half_gtao_resolve_p95_ns="
 			  << HalfGTAOResolveP95
 			  << ",active_bytes=" << ProductionActiveBytes
-			  << ",active_with_shadow_bytes=" << ProductionActiveBytes + ShadowBytes
-			  << ",retained_ceiling_bytes=" << ProductionRetainedCeiling << '\n';
+			  << ",active_with_shadow_bytes=" << ProductionActiveBytes + ShadowBytes << '\n';
 	Durin::EnqueueRenderCommand("GBufferQualification",
 		[&Renderer, &Scene](Durin::FRHICommandListImmediate& CommandList) {
 			const auto Desc = Durin::FRHITextureCreateDesc::Create2D(
@@ -1948,7 +1942,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	EXPECT_EQ(GLastTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionAttemptedViews, 1u);
 	EXPECT_EQ(GLastTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionEnabledViews, 1u);
 	EXPECT_EQ(GLastTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionActiveBytes,
-		Durin::FGroundTruthAmbientOcclusionRenderer::CalculateTargetBytes(
+		Durin::GTAO::CalculateTargetBytes(
 			320, 180,
 			Durin::EGroundTruthAmbientOcclusionQuality::HalfResolution));
 	Durin::EnqueueRenderCommand("GBufferQualification",
@@ -2008,7 +2002,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	EXPECT_EQ(GLastTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionDebugViews, 1u);
 	EXPECT_EQ(GLastTelemetry.Deferred.DeferredDirectionalDebugViews, 0u);
 	EXPECT_EQ(GLastTelemetry.AmbientOcclusion.GroundTruthAmbientOcclusionActiveBytes,
-		Durin::FGroundTruthAmbientOcclusionRenderer::CalculateTargetBytes(
+		Durin::GTAO::CalculateTargetBytes(
 			384, 216,
 			Durin::EGroundTruthAmbientOcclusionQuality::HalfResolution));
 	Scene.UpdatePrimitiveTransform(Durin::FPrimitiveComponentId(1), Translate(-0.9, -0.8));

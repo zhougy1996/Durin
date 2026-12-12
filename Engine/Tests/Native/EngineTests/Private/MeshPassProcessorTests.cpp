@@ -1,7 +1,6 @@
 #include "MeshDrawCommandTestSupport.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Renderers/MeshPassProcessor.h"
-#include "RendererResourceSlotCache.h"
 #include "Renderers/GBufferRendering.h"
 #include "Renderers/MeshRendererShared.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -250,7 +249,7 @@ TEST(FRendererSceneContractTests, CachedAndDynamicMeshContextsRejectUnpreparedPa
         Description->PipelineKey.FactoryKey = Binding->GetFactoryKey(); Description->PipelineKey.LayoutKey = Binding->GetLayoutKey();
         FPreparedStaticMeshPrimitive Primitive; Primitive.CollectedBinding = Binding;
         FPreparedStaticMeshDraw Draw; Draw.Command = Description; Draw.MaterialUniformIndex = 0;
-        auto Pipeline = std::make_shared<const FMeshPassPipeline>(FMeshPassPipelineInitializer{.Pass = EMeshPipelinePass::GBuffer});
+        auto Pipeline = std::make_shared<const FMeshPassPipeline>(EMeshPipelinePass::GBuffer);
         FResolvedStaticMeshView::FMaterialUniform Material;
         FMeshDrawCommandBuildInput Input{Commands, Primitive, Draw, Pipeline, Material};
         FMeshDrawCommandBindingCache Cache;
@@ -262,7 +261,7 @@ TEST(FRendererSceneContractTests, CachedAndDynamicMeshContextsRejectUnpreparedPa
         Processor.SetDrawListContext(&Cached);
         const auto CachedResult = Processor.BuildMeshDrawCommands(Batch, Input);
         EXPECT_EQ(CachedResult.Status, EShaderBuildStatus::Error); EXPECT_EQ(Persistent.Num(), 0u);
-        Input.Pipeline = std::make_shared<const FMeshPassPipeline>(FMeshPassPipelineInitializer{.Pass = EMeshPipelinePass::Forward});
+        Input.Pipeline = std::make_shared<const FMeshPassPipeline>(EMeshPipelinePass::Forward);
         FDynamicMeshDrawCommandStorage Frame;
         FParallelMeshDrawCommandPass Pass({EMeshPipelinePass::Forward});
         FDynamicPassMeshDrawListContext Dynamic(Frame, Pass, Cache);
@@ -335,17 +334,16 @@ TEST(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments
 	auto GPUCommand = std::make_shared<RendererPrivate::FMeshDrawCommand>();
 	const auto FragmentShader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Fragment, FXxHash128{}));
 	GPUCommand->FragmentBindings.Shader = FragmentShader.GetReference();
-	RendererPrivate::FMeshPassPipelineInitializer PipelineInitializer;
-	PipelineInitializer.Pass = RendererPrivate::EMeshPipelinePass::GBuffer;
+	RendererPrivate::FGraphicsMinimalPipelineStateInitializer PipelineInitializer;
 	class FDeclaration final : public FRHIVertexDeclaration {
         FVertexDeclarationElementList Elements;
         auto GetElements() const -> const FVertexDeclarationElementList& override { return Elements; }
     };
     PipelineInitializer.VertexDeclaration = new FDeclaration;
-    auto Pipeline = std::make_shared<const RendererPrivate::FMeshPassPipeline>(std::move(PipelineInitializer));
+    auto Pipeline = std::make_shared<const RendererPrivate::FMeshPassPipeline>(RendererPrivate::EMeshPipelinePass::GBuffer, std::move(PipelineInitializer));
     const auto IndexBuffer = MakeRefCount<FRHIBuffer>(FRHIBufferCreateDesc::Create("CullingIndices", 256, 4, EBufferUsageFlags::IndexBuffer));
     GPUCommand->IndexBuffer = IndexBuffer; GPUCommand->DrawParameters = Command->Geometry.GetIndexedDrawArguments();
-    GPUCommand->Pipeline = Pipeline.get(); GPUCommand->bFinalized = true;
+    GPUCommand->SetPipeline(*Pipeline); GPUCommand->bFinalized = true;
 	Resolved.DrawCommandStorage = std::make_shared<RendererPrivate::FDynamicMeshDrawCommandStorage>();
 	RendererPrivate::AddTestMeshDrawCommand(*Resolved.DrawCommandStorage, Resolved.GetMeshDrawCommandPass(Pipeline->GetPassKey()), std::move(*GPUCommand), 0);
 	Prepared.Primitives[0].CollectedBinding = std::make_shared<FStaticMeshBatchBinding>();
@@ -421,9 +419,9 @@ TEST(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments
         std::vector<std::shared_ptr<const RendererPrivate::FMeshPassPipeline>> Pipelines; Pipelines.reserve(Visible.size());
         std::vector<RendererPrivate::FMeshPassBindings> Bindings(Visible.size(), *Visible.front().Pass);
         for (size_t Index = 0; Index < Visible.size(); ++Index) {
-            auto Initializer = Pipeline->GetInitializer(); Initializer.VertexDeclaration = new FDeclaration;
-            Pipelines.push_back(std::make_shared<const RendererPrivate::FMeshPassPipeline>(std::move(Initializer)));
-            Commands[Index].Pipeline = Pipelines.back().get(); Visible[Index].Command = &Commands[Index];
+            RendererPrivate::FGraphicsMinimalPipelineStateInitializer Initializer{.VertexDeclaration = new FDeclaration};
+            Pipelines.push_back(std::make_shared<const RendererPrivate::FMeshPassPipeline>(Pipeline->GetPassKey().Pass, std::move(Initializer)));
+            Commands[Index].SetPipeline(*Pipelines.back()); Visible[Index].Command = &Commands[Index];
             Visible[Index].Pass = &Bindings[Index];
             auto& Data = Sources[Visible[Index].SourceDrawIndex].SceneData;
             Data.Buffers = std::make_shared<FGPUSceneBufferSet>(*Data.Buffers);
@@ -620,14 +618,14 @@ namespace
         std::shared_ptr<const Durin::RendererPrivate::FMeshPassPipeline> Pipeline;
         Durin::FPreparedStaticMeshDraw Draw{.Command = std::make_shared<Durin::FMeshDrawDescription>()};
         explicit FStoredCommandSource(Durin::RendererPrivate::FMeshPassKey Pass)
-            : Pipeline(std::make_shared<const Durin::RendererPrivate::FMeshPassPipeline>(Durin::RendererPrivate::FMeshPassPipelineInitializer{.Pass = Pass.Pass})) {}
+            : Pipeline(std::make_shared<const Durin::RendererPrivate::FMeshPassPipeline>(Pass.Pass)) {}
         auto Key(uint64 Batch) const -> Durin::RendererPrivate::FCachedMeshDrawCommandStorage::FKey
         { return Durin::RendererPrivate::FCachedMeshDrawCommandStorage::MakeKey(Draw, {.BatchId = Batch}, *Pipeline); }
         auto MakeCommand(uint64, bool Cached) const -> Durin::RendererPrivate::FMeshDrawCommand
         {
             using namespace Durin; using namespace RendererPrivate;
             FMeshDrawCommand Command; Command.bFinalized = true; Command.bCached = Cached;
-            Command.Pipeline = Pipeline.get();
+            Command.SetPipeline(*Pipeline);
             return Command;
         }
     };
@@ -636,12 +634,12 @@ TEST(FRendererSceneContractTests, DynamicDrawListContextBuildsInStableStorageBef
 {
     using namespace Durin; using namespace RendererPrivate;
     const FMeshPassKey PassKey{EMeshPipelinePass::Forward};
-    auto Pipeline = std::make_shared<const FMeshPassPipeline>(FMeshPassPipelineInitializer{.Pass = PassKey.Pass});
+    auto Pipeline = std::make_shared<const FMeshPassPipeline>(PassKey.Pass);
     FPreparedStaticMeshPrimitive Primitive;
     FPreparedStaticMeshDraw Draw; Draw.ResolvedIndex = 7;
     FResolvedStaticMeshView::FMaterialUniform Material;
     FMeshDrawCommandBuildInput Input{FRHICommandListImmediate::Get(), Primitive, Draw, Pipeline, Material};
-    FMeshDrawCommand Initializer; Initializer.Pipeline = Pipeline.get();
+    FMeshDrawCommand Initializer; Initializer.SetPipeline(*Pipeline);
     Initializer.PassBindings.Vertex.Parameters.emplace_back();
     FParallelMeshDrawCommandPass Pass(PassKey);
     const FMeshDrawCommand* Stored = nullptr;
@@ -714,25 +712,6 @@ TEST(FRendererSceneContractTests, CachedCommandCannotReviveAReleasedSource)
     Source->RemoveCachedMeshDrawCommands();
     EXPECT_EQ(Cache.Num(), 0u); EXPECT_FALSE(Cache.FindCachedCommand(Key, *Source).Command);
 }
-TEST(FRendererSceneContractTests, ResourceSlotEvictionDoesNotInvalidateUnrelatedSceneCommands)
-{
-    using namespace Durin; using namespace RendererPrivate;
-    FCachedMeshDrawCommandStorage Cache;
-    auto Source = std::make_shared<FPrimitiveSceneInfo>(FPrimitiveComponentId(1), std::make_shared<FStaticMeshSceneProxy>(nullptr, std::vector<FMaterialRenderProxyRef>{}), FMatrix(1.0));
-    const FMeshPassKey Pass{EMeshPipelinePass::Forward};
-    FStoredCommandSource DrawSource(Pass);
-    TRendererResourceSlotCache<int, int> Slots;
-    Slots.FindOrAddBounded(1, 1);
-    const auto Key = DrawSource.Key(14);
-    const auto Descriptor = Cache.Publish(Key, DrawSource.MakeCommand(14, true), *Source, DrawSource.Pipeline).Command;
-    ASSERT_TRUE(Cache.FindCachedCommand(Key, *Source).Command);
-    Slots.FindOrAddBounded(2, 1);
-    EXPECT_EQ(Cache.Num(), 1u); EXPECT_TRUE(Cache.FindCachedCommand(Key, *Source).Command);
-    Source->RemoveCachedMeshDrawCommands();
-    EXPECT_EQ(Cache.Num(), 0u);
-    EXPECT_TRUE(Descriptor->bFinalized);
-}
-
 TEST(FRendererSceneContractTests, RemovingASourceUniformSlotInvalidatesItsCachedCommand)
 {
     using namespace Durin; using namespace RendererPrivate;
@@ -992,7 +971,7 @@ TEST(FRendererSceneContractTests, CachedStateBucketOwnsPipelineUntilSourceInvali
     auto Pipeline = std::make_shared<FMeshPassPipeline>();
     const std::weak_ptr<const FMeshPassPipeline> Lifetime = Pipeline;
     FCachedMeshDrawCommandStorage Scene;
-    auto Draw = DrawSource.MakeCommand(1, true); Draw.Pipeline = Pipeline.get();
+    auto Draw = DrawSource.MakeCommand(1, true); Draw.SetPipeline(*Pipeline);
     const auto Key = FCachedMeshDrawCommandStorage::MakeKey(DrawSource.Draw, {.BatchId = 1}, *Pipeline);
     const auto Entry = Scene.Publish(Key, std::move(Draw), *Source, Pipeline, nullptr, {}).Command;
     const auto Selected = Scene.FindCachedCommand(Key, *Source);

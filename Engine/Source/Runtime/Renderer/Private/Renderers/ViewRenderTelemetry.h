@@ -3,7 +3,6 @@
 #include "CoreMinimal.h"
 
 #include "RendererAPI.h"
-#include "RDG/RDGDefinitions.h"
 #include "RHIResources.h"
 #include "Renderers/MeshDrawCommandStats.h"
 #include "Renderers/VolumetricCloudSpatialRenderer.h"
@@ -92,16 +91,12 @@ namespace Durin
 		size_t RejectedSplineMeshPrimitives = 0;
 		size_t PreparedSplineMeshSections = 0;
 		size_t PreparedSplineMeshTriangles = 0;
-		size_t RetainedSplineMeshDeformationBytes = 0;
 		size_t AcceptedSplineMeshDynamicUpdates = 0;
 	};
 
 	struct FLightingRenderTelemetry
 	{
-		size_t SubmittedDirectionalLights = 0;
-		size_t RejectedDirectionalLights = 0;
 		size_t SelectedDirectionalLights = 0;
-		size_t OverflowDirectionalLights = 0;
 		size_t SubmittedPointLights = 0;
 		size_t RejectedPointLights = 0;
 		size_t FrustumCulledPointLights = 0;
@@ -150,14 +145,10 @@ namespace Durin
 		size_t ShadowPreparedStaticMeshCasters = 0;
 		size_t ShadowPreparedSplineMeshCasters = 0;
 		size_t ShadowPreparedTriangles = 0;
-		size_t ShadowResourceAttempts = 0;
-		size_t ShadowResourceSuccesses = 0;
-		size_t ShadowResourceFailures = 0;
 		size_t ShadowPreparationFailures = 0;
 		size_t ShadowTargetLogicalBytes = 0;
 		size_t ShadowTargetBackendBytes = 0;
 		size_t ShadowAttemptedDraws = 0;
-		size_t ShadowWorkerRecordingChunks = 0;
 		size_t ShadowSuccessfulDraws = 0;
 		size_t ShadowRejectedDraws = 0;
 		std::array<size_t, static_cast<size_t>(EDirectionalShadowDiagnosticMode::Count)>
@@ -186,16 +177,11 @@ namespace Durin
 	// Shared instance-selection counters; GBuffer exposes them through its existing telemetry surface.
 	struct FInstanceCullingTelemetry
 	{
-		FRDGPassHandle GPUCullingPass;
 		size_t GPUCullingPolicyDisabledViews = 0;
 		size_t GPUCullingBelowThresholdCandidates = 0;
 		size_t GPUCullingIncompatibleCandidates = 0;
 		size_t GPUCullingPreparationUnavailableCandidates = 0;
 		// Compiled logical roles are distinct from the backend physical topology.
-		size_t GPUCullingPhysicalGraphicsQueueViews = 0;
-		size_t GPUCullingPhysicalComputeQueueViews = 0;
-		size_t GPUCullingScheduledGraphicsQueueViews = 0;
-		size_t GPUCullingScheduledAsyncQueueViews = 0;
 		size_t GPUCullingRequestedViews = 0;
 		size_t GPUCullingDispatchedViews = 0;
 		size_t GPUCullingUnsupportedViews = 0;

@@ -11,7 +11,7 @@ namespace Durin::RendererPrivate
 		class TMeshVertexShaderBinding final : public FMeshVertexShaderBinding
 		{
 		public:
-			explicit TMeshVertexShaderBinding(const FMeshMaterialShaderMap& Map) : Shader(Map) {}
+			explicit TMeshVertexShaderBinding(TMaterialShaderRef<TShader> InShader) : Shader(std::move(InShader)) {}
 			auto GetReflection() const -> const FShaderReflectionData* override { return Shader ? &Shader.GetShader()->GetReflection() : nullptr; }
 			auto GetAcceptedParameterBindings() const -> std::span<const FMaterialShaderBinding> override
 			{ return Shader ? Shader.GetShader()->GetAcceptedParameterBindings() : std::span<const FMaterialShaderBinding>{}; }
@@ -68,18 +68,13 @@ namespace Durin::RendererPrivate
 				else
 					return &FStaticMeshVertexShader::StaticType();
 			}
-			auto Resolve(const FMeshMaterialShaderMap& Map, uint32 Pass) const
+			auto Resolve(const FMaterialShaders& Shaders, uint32 Pass) const
 				-> std::shared_ptr<const FMeshVertexShaderBinding> override
 			{
-				if (!GetShaderType(Pass)) return {};
-				if constexpr (bSpline)
-				{
-					return std::make_shared<TMeshVertexShaderBinding<FSplineMeshVertexShader, true>>(Map);
-				}
-				else
-				{
-					return std::make_shared<TMeshVertexShaderBinding<FStaticMeshVertexShader, false>>(Map);
-				}
+				using TShader = std::conditional_t<bSpline, FSplineMeshVertexShader, FStaticMeshVertexShader>;
+				TMaterialShaderRef<TShader> Shader;
+				if (!GetShaderType(Pass) || !Shaders.TryGetShader(EShaderFrequency::Vertex, Shader)) return {};
+				return std::make_shared<TMeshVertexShaderBinding<TShader, bSpline>>(std::move(Shader));
 			}
 		};
 

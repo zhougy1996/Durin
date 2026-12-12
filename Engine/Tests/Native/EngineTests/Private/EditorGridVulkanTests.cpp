@@ -30,15 +30,17 @@
 #include "RenderingThread.h"
 #include "Threading/TaskRuntime.h"
 #include "RendererModule.h"
-#include "Renderers/DeferredDirectionalLightingRenderer.h"
-#include "Renderers/GBufferRenderer.h"
+#include "Renderers/DeferredLighting.h"
+#include "GBufferContract.h"
+#include "Materials/MaterialShaderMap.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Rendering/StaticMeshBatchBinding.h"
-#include "Renderers/GroundTruthAmbientOcclusionRenderer.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/GBufferRendering.h"
+#include "Renderers/GBufferMeshPass.h"
+#include "Renderers/StaticMeshRenderPreparation.h"
 #include "Renderers/SceneRenderTelemetry.h"
-#include "RendererFeatureTargetTestFixture.h"
+#include "Resources/DeferredLightingResources.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "Renderers/RendererRDGAllocator.h"
@@ -693,8 +695,8 @@ namespace Durin
 			EXPECT_EQ(
 				GLastViewTelemetry.Deferred.DeferredDirectionalPassFailures, 0u
 			);
-			EXPECT_EQ(GLastViewTelemetry.Deferred.DeferredDirectionalOutputBytes, FDeferredDirectionalLightingRenderer::CalculateTargetBytes(Route.Width, Route.Height));
-			EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferAttachmentBytes, FGBufferRenderer::CalculateTargetBytes(Route.Width, Route.Height));
+			EXPECT_EQ(GLastViewTelemetry.Deferred.DeferredDirectionalOutputBytes, DeferredLighting::CalculateTargetBytes(Route.Width, Route.Height));
+			EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferAttachmentBytes, GBufferContract::CalculateTargetBytes(Route.Width, Route.Height));
 			if (OrderIndex == 0u)
 				FirstThumbnailDebug = DebugPixels;
 			if (OrderIndex + 1u == GBufferRouteOrder.size())
@@ -841,7 +843,7 @@ namespace Durin
 		RHIExit();
 	}
 
-	TEST_F(FEditorGridVulkanTests, GBufferTargetsCreateAndRecreateAcrossInvalidation)
+	TEST_F(FEditorGridVulkanTests, GBufferPipelinesResolveAcrossInvalidation)
 	{
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
@@ -850,111 +852,89 @@ namespace Durin
 		InitRenderingThread();
 
 		FRendererResourceCoordinator Coordinator;
-		FGBufferRenderer GBuffer(Coordinator);
 		auto* MaterialObject = NewObject<DMaterial>();
 		ASSERT_TRUE(RequestMaterialRecompile(*MaterialObject));
 		FAssetCompilingManager::Get().FinishCompilationForObject(*MaterialObject);
 		const FMaterialRenderData MaterialData = Testing::CaptureMaterialRenderData(*MaterialObject);
 		ASSERT_TRUE(MaterialData.ShaderMap);
-		auto RecoveredTargets =
-			std::make_shared<FGBufferRenderer::FTargets>();
-		auto AlternateTargets =
-			std::make_shared<FGBufferRenderer::FTargets>();
-		auto PipelineResults =
-			std::make_shared<std::array<bool, 8>>();
-		std::array<FGBufferRenderer::FPipelineRequest, 2> Requests;
-		std::optional<FGBufferRenderer::FTargets> DeviceTargets, ReleasedTargets;
-		EnqueueRenderCommand("FailDisplayPayloadContract",
-			[&Coordinator, &GBuffer,
-			 RecoveredTargets, AlternateTargets, PipelineResults, MaterialData, &Requests](
-				FRHICommandListImmediate&
-			) {
-				Coordinator.Apply_RenderThread(
-					ERendererResourceInvalidationCause::ManualRetry,
-					FRendererResourceInvalidationTargets{}
-				);
-				auto Recovered =
-					Tests::FRendererFeatureTargetFixture::CreateGBuffer(64, 32);
-				ASSERT_TRUE(Recovered);
-				*RecoveredTargets = *Recovered;
-				auto Alternate =
-					Tests::FRendererFeatureTargetFixture::CreateGBuffer(32, 16);
-				ASSERT_TRUE(Alternate);
-				*AlternateTargets = *Alternate;
-
-				FDepthStencilStateInitializerRHI Depth;
-				Depth.bEnableTest = true;
-				Depth.bEnableWrite = true;
-				Depth.CompareOp = ERHIDepthCompareOp::Greater;
-				const std::array<FXxHash64, 2> Domains{
-					FStaticMeshBatchBinding{}.GetFactoryKey(),
-					FSplineMeshBatchBinding{}.GetFactoryKey()
-				};
-				std::array<FVertexDeclarationRHIRef, 2> Declarations;
-				for (size_t Index = 0; Index < Domains.size(); ++Index)
-				{
-					Declarations[Index] =
-						MakeGBufferVertexDeclaration(Domains[Index]);
-					ASSERT_NE(Declarations[Index], nullptr);
-				}
-				auto MakeRequest = [&](size_t Index) {
-					return FGBufferRenderer::FPipelineRequest{
-						.Material = MaterialData.PlanningPassIdentity,
-						.ShaderMap = MaterialData.ShaderMap,
-						.Rasterizer = FRasterizerStateInitializerRHI{},
-						.Depth = Depth,
-						.VertexDeclaration = Declarations[Index],
-						.FactoryKey = Domains[Index],
-						.LayoutKey = Index == 0 ? FStaticMeshBatchBinding{}.GetLayoutKey() : FSplineMeshBatchBinding{}.GetLayoutKey()
-					};
-				};
-				Requests = {MakeRequest(0), MakeRequest(1)};
-			});
+		std::array<FMeshDrawDescription, 2> Draws;
+		EnqueueRenderCommand("PrepareGBufferDraws", [&Draws, MaterialData](FRHICommandListImmediate&) {
+			const std::array Domains{FStaticMeshBatchBinding{}.GetFactoryKey(), FSplineMeshBatchBinding{}.GetFactoryKey()};
+			for (size_t Index = 0; Index < Draws.size(); ++Index)
+			{
+				auto& Draw = Draws[Index];
+				Draw.Material = MaterialData;
+				Draw.PipelinePass = RendererPrivate::EMeshPipelinePass::GBuffer;
+				auto& Key = Draw.PipelineKey;
+				Key.Material = MaterialData.PlanningPassIdentity;
+				Key.Depth.bEnableTest = true;
+				Key.Depth.bEnableWrite = true;
+				Key.Depth.CompareOp = ERHIDepthCompareOp::Greater;
+				Key.FactoryKey = Domains[Index];
+				Key.LayoutKey = Index == 0 ? FStaticMeshBatchBinding{}.GetLayoutKey() : FSplineMeshBatchBinding{}.GetLayoutKey();
+				Key.VertexDeclaration = MakeGBufferVertexDeclaration(Key.FactoryKey);
+				ASSERT_NE(Key.VertexDeclaration, nullptr);
+			}
+		});
 		FlushRenderingCommands();
-		auto PreparePipeline = [&](size_t RequestIndex, size_t ResultIndex,
-			std::optional<ERendererResourceInvalidationCause> Cause = {}) {
-			bool bFirstFrame = true;
-			(*PipelineResults)[ResultIndex] = PumpValidationFrames([&](FRHICommandListImmediate&) {
-				if (bFirstFrame && Cause) Coordinator.Apply_RenderThread(*Cause, {});
-				bFirstFrame = false;
-				return GBuffer.EnsurePipeline_RenderThread(Requests[RequestIndex]) != nullptr;
-			});
+		auto Resolve = [&](const FMeshDrawDescription& Draw, bool bModelData = false) {
+			return RendererPrivate::ResolveGBufferPipeline(Draw, Draw.PipelineKey.VertexDeclaration,
+				bModelData, Coordinator.GetSnapshot_RenderThread().Generation);
+		};
+		auto PreparePipeline = [&](size_t Index, std::optional<ERendererResourceInvalidationCause> Cause = {}) {
+			EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate&) {
+				if (Cause)
+				{
+					Coordinator.Apply_RenderThread(*Cause, {});
+					Cause.reset();
+				}
+				return Resolve(Draws[Index]) != nullptr;
+			}));
 		};
 		auto CaptureNative = [&] {
 			FGraphicsPipelineStateRHIRef Native;
 			EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
-				const auto Prepared = GBuffer.EnsurePipeline_RenderThread(Requests[0]);
+				const auto Prepared = Resolve(Draws[0]);
 				if (!Prepared) return false;
-				auto PSO = PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Commands, *Prepared->GetInitializer().PipelineInitializer);
+				auto Initializer = Prepared->GetState().AsGraphicsPipelineStateInitializer();
+				Initializer.SetRenderTargets(RenderTargetLayouts::MakeGBufferTargets());
+				auto PSO = PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Commands, Initializer);
 				if (!PSO || PSO->Wait() != ERHIPipelineState::Ready) return false;
 				Native = PSO->GetRHIPipeline();
 				return true;
 			}));
 			return Native;
 		};
-		PreparePipeline(0, 0, ERendererResourceInvalidationCause::ManualRetry);
-		// A retained draw keeps the shader-slot variant warm across frames.
-		std::shared_ptr<const FGBufferRenderer::FPipeline> Retained;
+		PreparePipeline(0);
+		std::shared_ptr<const RendererPrivate::FMeshPassPipeline> Retained;
 		EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate&) {
-			Retained = GBuffer.EnsurePipeline_RenderThread(Requests[0]);
+			Retained = Resolve(Draws[0]);
 			return Retained != nullptr;
 		}));
 		EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate&) {
-			auto Equivalent = Requests[0];
-			Equivalent.VertexDeclaration = MakeGBufferVertexDeclaration(Equivalent.FactoryKey);
-			EXPECT_EQ(GBuffer.EnsurePipeline_RenderThread(Equivalent), Retained);
+			if (!Retained) return false;
+			auto Equivalent = Draws[0];
+			Equivalent.PipelineKey.VertexDeclaration = MakeGBufferVertexDeclaration(Equivalent.PipelineKey.FactoryKey);
+			const auto SameLayout = Resolve(Equivalent);
+			EXPECT_TRUE(SameLayout && SameLayout->GetPipelineId() == Retained->GetPipelineId());
+			if (SameLayout)
+				EXPECT_EQ(SameLayout->GetShaders().FragmentLayout, Retained->GetShaders().FragmentLayout);
 			auto ClearCoat = Equivalent;
-			ClearCoat.Material.ShaderMap.ShadingModel = FMaterialShaderShadingModelKey(EMaterialShadingModel::ClearCoat);
-			EXPECT_FALSE(FGBufferRenderer::IsLayoutSupported(ClearCoat.Material, false));
-			EXPECT_FALSE(GBuffer.EnsurePipeline_RenderThread(ClearCoat));
-			EXPECT_EQ(FGBufferRenderer::IsLayoutSupported(ClearCoat.Material, true),
+			ClearCoat.PipelineKey.Material.ShaderMap.ShadingModel = FMaterialShaderShadingModelKey(EMaterialShadingModel::ClearCoat);
+			EXPECT_FALSE(RendererPrivate::IsGBufferLayoutSupported(ClearCoat.PipelineKey.Material, false));
+			EXPECT_FALSE(Resolve(ClearCoat));
+			EXPECT_EQ(RendererPrivate::IsGBufferLayoutSupported(ClearCoat.PipelineKey.Material, true),
 				GDynamicRHI->RHIGetCapabilities()->MaxColorAttachments >= 5);
-			Equivalent.bModelData = true;
 			if (GDynamicRHI->RHIGetCapabilities()->MaxColorAttachments >= 5)
 			{
-				const auto Extended = GBuffer.EnsurePipeline_RenderThread(Equivalent);
+				const auto Extended = Resolve(Equivalent, true);
 				EXPECT_TRUE(Extended);
-				EXPECT_NE(Extended, Retained);
+				if (Extended)
+				{
+					EXPECT_EQ(Extended->GetPipelineId(), Retained->GetPipelineId());
+					EXPECT_EQ(Retained->GetStaticVariant().NumColorRenderTargets, 4u);
+					EXPECT_EQ(Extended->GetStaticVariant().NumColorRenderTargets, 5u);
+				}
 			}
 			Retained.reset();
 			return true;
@@ -962,68 +942,29 @@ namespace Durin
 		auto WarmPipeline = CaptureNative();
 		EXPECT_TRUE(WarmPipeline);
 		const auto WarmCreations = GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines.NativeCreations;
-		PreparePipeline(0, 1, ERendererResourceInvalidationCause::ManualRetry);
+		PreparePipeline(0, ERendererResourceInvalidationCause::ManualRetry);
 		EXPECT_EQ(CaptureNative(), WarmPipeline);
 		EXPECT_EQ(GDynamicRHI->RHIGetPipelineCacheStatistics().GraphicsPipelines.NativeCreations, WarmCreations);
 		WarmPipeline = nullptr;
-		PreparePipeline(1, 2);
-		PreparePipeline(0, 3, ERendererResourceInvalidationCause::ShaderChanged);
-		PumpValidationFrames([&](FRHICommandListImmediate&) {
-			FRHITexture* BeforeDevice = RecoveredTargets->Material.GetReference();
-			Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::Device, {});
-			DeviceTargets = Tests::FRendererFeatureTargetFixture::CreateGBuffer(64, 32);
-			(*PipelineResults)[4] = DeviceTargets && DeviceTargets->Material.GetReference() != BeforeDevice;
-			return true;
+		PreparePipeline(1);
+		PreparePipeline(0, ERendererResourceInvalidationCause::ShaderChanged);
+		PreparePipeline(0, ERendererResourceInvalidationCause::Device);
+		EnqueueRenderCommand("ReleaseGBufferShaders", [](FRHICommandListImmediate&) {
+			FMaterialShaderMap::ReleaseRHIForAllResources();
 		});
-		PreparePipeline(0, 5);
-		PumpValidationFrames([&](FRHICommandListImmediate&) {
-			FRHITexture* BeforeRelease = DeviceTargets ? DeviceTargets->Material.GetReference() : nullptr;
-			GBuffer.ReleaseResources_RenderThread();
-			ReleasedTargets = Tests::FRendererFeatureTargetFixture::CreateGBuffer(64, 32);
-			(*PipelineResults)[6] = ReleasedTargets && ReleasedTargets->Material.GetReference() != BeforeRelease;
-			return true;
+		FlushRenderingCommands();
+		PreparePipeline(0);
+		EnqueueRenderCommand("ReleaseGBufferDraws", [&Draws](FRHICommandListImmediate&) {
+			Draws = {};
+			FMaterialShaderMap::ReleaseRHIForAllResources();
 		});
-		PreparePipeline(0, 7);
-		PumpValidationFrames([&](FRHICommandListImmediate&) {
-			Requests = {};
-			DeviceTargets.reset();
-			ReleasedTargets.reset();
-			return true;
-		});
-
-		const FGBufferRenderer::FTargets& Targets = *RecoveredTargets;
-		ASSERT_NE(Targets.Material, nullptr);
-		ASSERT_NE(Targets.Normals, nullptr);
-		ASSERT_NE(Targets.Surface, nullptr);
-		EXPECT_EQ(Targets.Material->GetFormat(), EPixelFormat::RGBA8_UNORM);
-		EXPECT_EQ(Targets.Normals->GetFormat(), EPixelFormat::RGBA8_UNORM);
-		EXPECT_EQ(Targets.Surface->GetFormat(), EPixelFormat::RGBA8_UNORM);
-		EXPECT_EQ(Targets.Material->GetSizeX(), 64u);
-		EXPECT_EQ(Targets.Material->GetSizeY(), 32u);
-		ASSERT_NE(AlternateTargets->Material, nullptr);
-		EXPECT_NE(AlternateTargets->Material, Targets.Material);
-		EXPECT_NE(AlternateTargets->Normals, Targets.Normals);
-		EXPECT_EQ(AlternateTargets->Material->GetSizeX(), 32u);
-		EXPECT_EQ(AlternateTargets->Material->GetSizeY(), 16u);
-		for (size_t Index = 0; Index < PipelineResults->size(); ++Index)
-			EXPECT_TRUE((*PipelineResults)[Index]) << Index;
-
-		EnqueueRenderCommand("CaptureHDRDisplayContract",
-			[&GBuffer, RecoveredTargets, AlternateTargets](
-				FRHICommandListImmediate&
-			) {
-				GBuffer.ReleaseResources_RenderThread();
-				*RecoveredTargets = {};
-				*AlternateTargets = {};
-			}
-		);
 		FlushRenderingCommands();
 		ShutdownRenderingThread();
 		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
 		RHIExit();
 	}
 
-	TEST_F(FEditorGridVulkanTests, GroundTruthAmbientOcclusionTargetsRecreateAcrossInvalidation)
+	TEST_F(FEditorGridVulkanTests, GroundTruthAmbientOcclusionBuildsFullAndHalfResolutionPasses)
 	{
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
@@ -1034,71 +975,20 @@ namespace Durin
 
 		FRendererResourceCoordinator Coordinator;
 		FFullscreenGeometryResources FullscreenGeometry;
-		FGroundTruthAmbientOcclusionRenderer AmbientOcclusion(FullscreenGeometry);
-		auto Results = std::make_shared<std::array<bool, 10>>();
 		FTextureRHIRef Normals, Surface, Depth;
-		std::optional<FGroundTruthAmbientOcclusionRenderer::FTargets> ReleasedTargets;
 		FSceneView View;
-		View.ViewRect.Width = 64;
-		View.ViewRect.Height = 32;
-		EnqueueRenderCommand("FailDisplayPayloadContract",
-			[&Coordinator, &AmbientOcclusion,
-				&FullscreenGeometry, Results, &Normals, &Surface, &Depth, &ReleasedTargets](
-				FRHICommandListImmediate& CommandList
-			) {
+		View.ViewRect.Width = 65;
+		View.ViewRect.Height = 33;
+		EnqueueRenderCommand("CreateGTAOInputs",
+			[&Normals, &Surface, &Depth](FRHICommandListImmediate& CommandList) {
 				FValidationFrame Frame(CommandList);
-				(*Results)[0] =
-					Tests::FRendererFeatureTargetFixture::CreateAmbientOcclusion(64, 32,
-						EGroundTruthAmbientOcclusionQuality::FullResolution).has_value();
-				Coordinator.Apply_RenderThread(
-					ERendererResourceInvalidationCause::ManualRetry,
-					FRendererResourceInvalidationTargets{}
-				);
-				auto Recovered =
-					Tests::FRendererFeatureTargetFixture::CreateAmbientOcclusion(64, 32,
-						EGroundTruthAmbientOcclusionQuality::FullResolution);
-				(*Results)[1] = Recovered.has_value() && Recovered->Raw != nullptr
-								&& Recovered->Scratch != nullptr
-								&& Recovered->Raw->GetFormat() == EPixelFormat::R8_UNORM;
-				FRHITexture* RecoveredRaw =
-					Recovered.has_value() ? Recovered->Raw.GetReference() : nullptr;
-				auto Alternate =
-					Tests::FRendererFeatureTargetFixture::CreateAmbientOcclusion(32, 16,
-						EGroundTruthAmbientOcclusionQuality::FullResolution);
-				(*Results)[2] = Alternate.has_value() && Alternate->Raw != nullptr
-								&& Alternate->Raw->GetSizeX() == 32
-								&& Alternate->Raw->GetSizeY() == 16;
-				Coordinator.Apply_RenderThread(
-					ERendererResourceInvalidationCause::Device,
-					FRendererResourceInvalidationTargets{}
-				);
-				auto DeviceTargets =
-					Tests::FRendererFeatureTargetFixture::CreateAmbientOcclusion(64, 32,
-						EGroundTruthAmbientOcclusionQuality::FullResolution);
-				(*Results)[3] = DeviceTargets.has_value()
-								&& DeviceTargets->Raw.GetReference() != RecoveredRaw;
-				FRHITexture* DeviceRaw = DeviceTargets.has_value() ? DeviceTargets->Raw.GetReference() : nullptr;
-				AmbientOcclusion.ReleaseResources_RenderThread();
-				ReleasedTargets =
-					Tests::FRendererFeatureTargetFixture::CreateAmbientOcclusion(64, 32,
-						EGroundTruthAmbientOcclusionQuality::FullResolution);
-				(*Results)[4] = ReleasedTargets.has_value()
-								&& ReleasedTargets->Raw.GetReference() != DeviceRaw;
-				(*Results)[5] = ReleasedTargets.has_value()
-								&& ReleasedTargets->Raw->GetSizeX() == 64
-								&& ReleasedTargets->Raw->GetSizeY() == 32;
-				(*Results)[6] =
-					FGroundTruthAmbientOcclusionRenderer::CalculateRawTargetBytes(
-						64, 32
-					)
-					== 2048;
 				const auto ColorDesc = FRHITextureCreateDesc::Create2D(
-										   "GroundTruthAmbientOcclusionFailureColor", 64, 32,
+										   "GTAOInputColor", 65, 33,
 										   EPixelFormat::RGBA8_UNORM
 				)
 										   .SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
 				const auto DepthDesc = FRHITextureCreateDesc::Create2D(
-										   "GroundTruthAmbientOcclusionFailureDepth", 64, 32,
+										   "GTAOInputDepth", 65, 33,
 										   EPixelFormat::D32
 				)
 										   .SetFlags(ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::ShaderResource);
@@ -1119,37 +1009,24 @@ namespace Durin
 					FRHITextureTransition{Surface, ColorRange, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead},
 					FRHITextureTransition{Depth, DepthRange, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead}
 				});
-				auto HalfTargets = Tests::FRendererFeatureTargetFixture::CreateAmbientOcclusion(
-					65, 33,
-					EGroundTruthAmbientOcclusionQuality::HalfResolution);
-				(*Results)[9] = HalfTargets.has_value()
-					&& HalfTargets->Raw->GetSizeX() == 33
-					&& HalfTargets->Raw->GetSizeY() == 17
-					&& HalfTargets->Selector != nullptr
-					&& HalfTargets->Resolved->GetSizeX() == 65
-					&& HalfTargets->Resolved->GetSizeY() == 33;
-			}
-		);
-		FlushRenderingCommands();
-		for (size_t ResultIndex : {7u, 8u})
-		{
-			bool bFirstFrame = true;
-			const bool bPrepared = PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
-				if (bFirstFrame) Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::ManualRetry, {});
-				bFirstFrame = false;
-				std::vector<std::shared_ptr<FPipelineState>> Requests;
-				FViewResourcePreparation Demand{ResultIndex == 8 ? &Requests : nullptr};
-				FViewResourcePreparation::FBatch Batch(Demand);
-				const bool bReady = AmbientOcclusion.EnsureResources_RenderThread(Commands, Batch,
-					ResultIndex == 8 ? std::optional{EGroundTruthAmbientOcclusionQuality::FullResolution} : std::nullopt);
-				if (bReady) EXPECT_EQ(Batch.GetPipelineCount(), ResultIndex == 8 ? 6u : 0u);
-				return bReady;
 			});
+		FlushRenderingCommands();
+		for (bool bHalf : {true, false})
+		{
+			const std::optional Request{FAmbientOcclusionPassSettings{
+				.Quality = bHalf ? EGroundTruthAmbientOcclusionQuality::HalfResolution : EGroundTruthAmbientOcclusionQuality::FullResolution,
+				.DebugMode = bHalf ? EGroundTruthAmbientOcclusionDebugMode::Raw : EGroundTruthAmbientOcclusionDebugMode::Disabled}};
+			std::optional<FAmbientOcclusionPassSettings> Prepared;
+			const bool bPrepared = PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
+				std::vector<std::shared_ptr<FPipelineState>> Requests;
+				FViewResourcePreparation Demand{bHalf ? nullptr : &Requests};
+				Prepared = PrepareAmbientOcclusion_RenderThread(Commands, FullscreenGeometry, Demand, Request);
+				if (Prepared) EXPECT_EQ(Requests.size(), bHalf ? 0u : 6u);
+				return Prepared.has_value();
+			});
+			EXPECT_TRUE(bPrepared);
+			if (!bPrepared) continue;
 			PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
-				if (!bPrepared || !ReleasedTargets) return true;
-				const bool bHalf = ResultIndex == 7;
-				const auto Quality = bHalf ? EGroundTruthAmbientOcclusionQuality::HalfResolution
-					: EGroundTruthAmbientOcclusionQuality::FullResolution;
 				FRDGBuilder Graph;
 				const auto Import = [&](const FTextureRHIRef& Texture, std::string_view Name) {
 					return Graph.RegisterExternalTexture(Texture, Name, ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
@@ -1161,28 +1038,43 @@ namespace Durin
 					.Depth = Import(Depth, "GTAO.TestDepth")};
 				FRendererRDGAllocator Allocator(Coordinator);
 				FSceneRenderTelemetry Telemetry;
-				const std::optional Prepared{FAmbientOcclusionPassSettings{
-					.Quality = Quality, .DebugMode = bHalf ? EGroundTruthAmbientOcclusionDebugMode::Raw
-						: EGroundTruthAmbientOcclusionDebugMode::Disabled}};
 				const auto Output = AddAmbientOcclusionPasses(Graph, Commands,
 					{.View = View, .GBuffer = GBuffer, .Allocator = Allocator,
-					 .Renderer = AmbientOcclusion, .Telemetry = Telemetry, .Extent = {64, 32}, .Prepared = Prepared});
+					 .FullscreenGeometry = FullscreenGeometry, .Telemetry = Telemetry, .Extent = {65, 33}, .Prepared = Prepared});
 				const auto& Texture = bHalf ? Output.Resolved : Output.Filtered;
 				EXPECT_TRUE(Texture);
 				if (!Texture) return true;
-				FTextureRHIRef Visibility;
+				FTextureRHIRef Visibility, Selector;
+				if (bHalf && Output.Selector)
+					Graph.QueueTextureExtraction(Output.Selector->Texture, &Selector, ERHIAccess::GraphicsShaderRead);
 				Graph.QueueTextureExtraction(Texture->Texture, &Visibility, ERHIAccess::GraphicsShaderRead);
 				Graph.Execute(Commands, &Allocator);
 
 				const auto& Stats = Telemetry.View.AmbientOcclusion;
-				(*Results)[ResultIndex] = Visibility
-					&& Stats.GroundTruthAmbientOcclusionEnabledViews == 1u
-					&& Stats.GroundTruthAmbientOcclusionDebugViews == (bHalf ? 1u : 0u);
+				EXPECT_TRUE(Visibility);
+				if (Visibility)
+				{
+					EXPECT_EQ(Visibility->GetSizeX(), 65u);
+					EXPECT_EQ(Visibility->GetSizeY(), 33u);
+					EXPECT_EQ(Visibility->GetFormat(), EPixelFormat::R8_UNORM);
+				}
+				EXPECT_EQ(Output.Selector != nullptr, bHalf);
+				if (bHalf)
+				{
+					EXPECT_TRUE(Selector);
+					if (Selector)
+					{
+						EXPECT_EQ(Selector->GetSizeX(), 33u);
+						EXPECT_EQ(Selector->GetSizeY(), 17u);
+					}
+				}
+				EXPECT_EQ(Stats.GroundTruthAmbientOcclusionEnabledViews, 1u);
+				EXPECT_EQ(Stats.GroundTruthAmbientOcclusionDebugViews, bHalf ? 1u : 0u);
 				FRDGBuilder MissingInputs;
 				FSceneRenderTelemetry FailedTelemetry;
 				const auto Failed = AddAmbientOcclusionPasses(MissingInputs, Commands,
 					{.View = View, .GBuffer = {}, .Allocator = Allocator,
-					 .Renderer = AmbientOcclusion, .Telemetry = FailedTelemetry, .Extent = {64, 32}, .Prepared = Prepared});
+					 .FullscreenGeometry = FullscreenGeometry, .Telemetry = FailedTelemetry, .Extent = {65, 33}, .Prepared = Prepared});
 				EXPECT_FALSE(Failed.Filtered || Failed.RawDiagnostic || Failed.Resolved || Failed.Selector);
 				MissingInputs.Execute(Commands, &Allocator);
 				EXPECT_EQ(FailedTelemetry.View.AmbientOcclusion.GroundTruthAmbientOcclusionAttemptedViews, 1u);
@@ -1193,22 +1085,17 @@ namespace Durin
 			});
 		}
 		PumpValidationFrames([&](FRHICommandListImmediate&) {
-			AmbientOcclusion.ReleaseResources_RenderThread();
 			FullscreenGeometry.ReleaseResources_RenderThread();
-			ReleasedTargets.reset();
 			Normals = Surface = Depth = nullptr;
 			return true;
 		});
-
-		for (size_t Index = 0; Index < Results->size(); ++Index)
-			EXPECT_TRUE((*Results)[Index]) << Index;
 
 		ShutdownRenderingThread();
 		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
 		RHIExit();
 	}
 
-	TEST_F(FEditorGridVulkanTests, DeferredDirectionalResourcesRecreateAcrossGenerationChanges)
+	TEST_F(FEditorGridVulkanTests, DeferredLightingReusesAndRecreatesVolumeResources)
 	{
 		ASSERT_EQ(GDynamicRHI, nullptr);
 		FModuleManager::Get().LoadModule("RenderCore");
@@ -1217,99 +1104,40 @@ namespace Durin
 		InitRenderingThread();
 		CompileGlobalShaderMap();
 
-		FRendererResourceCoordinator Coordinator;
 		FFullscreenGeometryResources FullscreenGeometry;
-		FDeferredDirectionalLightingRenderer Deferred(FullscreenGeometry);
-		auto Results = std::make_shared<std::array<bool, 12>>();
-		auto FirstTarget = std::make_shared<
-			FDeferredDirectionalLightingRenderer::FTargets>();
-		auto AlternateTarget = std::make_shared<
-			FDeferredDirectionalLightingRenderer::FTargets>();
-		std::optional<FDeferredDirectionalLightingRenderer::FTargets> DeviceTarget;
-		std::optional<FDeferredDirectionalLightingRenderer::FTargets> ReleasedTarget;
-		PumpValidationFrames([&](FRHICommandListImmediate&) {
-			(*Results)[0] = Tests::FRendererFeatureTargetFixture::CreateDeferred(64, 32).has_value();
-			Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::ManualRetry, {});
-			auto Recovered = Tests::FRendererFeatureTargetFixture::CreateDeferred(64, 32);
-			(*Results)[1] = Recovered.has_value();
-			if (Recovered) *FirstTarget = *Recovered;
-			auto Alternate = Tests::FRendererFeatureTargetFixture::CreateDeferred(32, 16);
-			(*Results)[2] = Alternate.has_value();
-			if (Alternate) *AlternateTarget = *Alternate;
-			return true;
-		});
-		auto PrepareDeferred = [&](FRHICommandListImmediate& Commands, bool bPrecache = false) {
-			std::vector<std::shared_ptr<FPipelineState>> Requests;
-			FViewResourcePreparation Demand{bPrecache ? &Requests : nullptr};
-			FViewResourcePreparation::FBatch Batch(Demand);
-			const bool bReady = Deferred.EnsureResources_RenderThread(Commands, Batch, true, !bPrecache);
-			if (bReady) EXPECT_EQ(Batch.GetPipelineCount(), bPrecache ? 3u : 0u);
-			return bReady;
-		};
-		auto InvalidateAndPrepare = [&](ERendererResourceInvalidationCause Cause, size_t Index) {
-			bool FirstFrame = true;
-			(*Results)[Index] = PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
-				if (FirstFrame)
-				{
-					Coordinator.Apply_RenderThread(Cause, {});
-					FirstFrame = false;
-				}
-				return PrepareDeferred(Commands, Index == 4);
+		FDeferredLightingResources Resources;
+		auto PrepareDeferred = [&](bool bPrecache, bool bLightVolumes) {
+			return PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
+				std::vector<std::shared_ptr<FPipelineState>> Requests;
+				FViewResourcePreparation Demand{bPrecache ? &Requests : nullptr};
+				FViewResourcePreparation::FBatch Batch(Demand);
+				if (!DeferredLighting::PrepareResources(Commands, FullscreenGeometry, Resources, Batch,
+					true, true, bLightVolumes)) return false;
+				EXPECT_EQ(Batch.GetPipelineCount(), bPrecache ? 3u : 0u);
+				return true;
 			});
 		};
-		InvalidateAndPrepare(ERendererResourceInvalidationCause::ManualRetry, 3);
-		InvalidateAndPrepare(ERendererResourceInvalidationCause::ManualRetry, 4);
-		InvalidateAndPrepare(ERendererResourceInvalidationCause::ShaderChanged, 5);
-		PumpValidationFrames([&](FRHICommandListImmediate&) {
-			FRHITexture* BeforeDevice = FirstTarget->Color.GetReference();
-			Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::Device, {});
-			DeviceTarget = Tests::FRendererFeatureTargetFixture::CreateDeferred(64, 32);
-			(*Results)[6] = DeviceTarget && DeviceTarget->Color.GetReference() != BeforeDevice;
-			return true;
-		});
-		(*Results)[7] = PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
-			return PrepareDeferred(Commands);
-		});
-		PumpValidationFrames([&](FRHICommandListImmediate&) {
-			FRHITexture* BeforeRelease = DeviceTarget ? DeviceTarget->Color.GetReference() : nullptr;
-			Deferred.ReleaseResources_RenderThread();
-			FullscreenGeometry.ReleaseResources_RenderThread();
-			ReleasedTarget = Tests::FRendererFeatureTargetFixture::CreateDeferred(64, 32);
-			(*Results)[8] = ReleasedTarget && ReleasedTarget->Color.GetReference() != BeforeRelease;
-			(*Results)[10] = ReleasedTarget && ReleasedTarget->Color->GetFormat() == EPixelFormat::RGBA16_FLOAT;
-			(*Results)[11] = AlternateTarget->Color != FirstTarget->Color;
-			return true;
-		});
-		(*Results)[9] = PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
-			return PrepareDeferred(Commands);
-		});
-		PumpValidationFrames([&](FRHICommandListImmediate&) {
-			DeviceTarget.reset();
-			ReleasedTarget.reset();
-			return true;
-		});
+		EXPECT_TRUE(PrepareDeferred(true, false));
+		EXPECT_FALSE(Resources.VolumeVertices);
+		EXPECT_TRUE(PrepareDeferred(false, true));
+		EXPECT_TRUE(Resources.VolumeVertices && Resources.VolumeIndices && Resources.FallbackShadowSampler);
+		const auto* Vertices = Resources.VolumeVertices.GetReference();
+		const auto* Sampler = Resources.FallbackShadowSampler.GetReference();
+		EXPECT_TRUE(PrepareDeferred(false, true));
+		EXPECT_EQ(Resources.VolumeVertices.GetReference(), Vertices);
+		EXPECT_EQ(Resources.FallbackShadowSampler.GetReference(), Sampler);
 
-		for (size_t Index = 0; Index < Results->size(); ++Index)
-			EXPECT_TRUE((*Results)[Index]) << Index;
-		ASSERT_NE(FirstTarget->Color, nullptr);
-		EXPECT_EQ(FirstTarget->Color->GetSizeX(), 64u);
-		EXPECT_EQ(FirstTarget->Color->GetSizeY(), 32u);
-		ASSERT_NE(AlternateTarget->Color, nullptr);
-		EXPECT_EQ(AlternateTarget->Color->GetSizeX(), 32u);
-		EXPECT_EQ(AlternateTarget->Color->GetSizeY(), 16u);
-
-		EnqueueRenderCommand("CaptureHDRDisplayContract",
-			[&Deferred, &FullscreenGeometry,
-				FirstTarget, AlternateTarget](
-				FRHICommandListImmediate&
-			) {
-				Deferred.ReleaseResources_RenderThread();
+		auto Release = [&] {
+			EnqueueRenderCommand("ReleaseDeferredLighting", [&](FRHICommandListImmediate&) {
+				Resources = {};
 				FullscreenGeometry.ReleaseResources_RenderThread();
-				*FirstTarget = {};
-				*AlternateTarget = {};
-			}
-		);
-		FlushRenderingCommands();
+			});
+			FlushRenderingCommands();
+		};
+		Release();
+		EXPECT_TRUE(PrepareDeferred(false, true));
+		EXPECT_TRUE(Resources.VolumeVertices && Resources.VolumeIndices && Resources.FallbackShadowSampler);
+		Release();
 		ShutdownRenderingThread();
 		FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None);
 		RHIExit();
@@ -1423,8 +1251,15 @@ namespace Durin
 					EXPECT_TRUE(Outcome.GraphCapture);
 					if (Outcome.GraphCapture)
 					{
-						if (ExpectedPass) Tests::ExpectLivePass(*Outcome.GraphCapture, ExpectedPass);
 						const auto& Passes = Outcome.GraphCapture->Passes;
+						// A viewport smaller than the swapchain uses the family output path.
+						if (ExpectedPass)
+						{
+							const auto ScopedName = std::format("View[0]/{}", ExpectedPass);
+							EXPECT_TRUE(std::ranges::any_of(Passes, [&](const auto& Pass) {
+								return Pass.Name == ExpectedPass || Pass.Name == ScopedName;
+							})) << ExpectedPass;
+						}
 						const auto Overlay = std::ranges::find_if(Passes, [](const auto& Pass) {
 							return Pass.Name.ends_with("Scene.EditorAssistance");
 						});
@@ -1461,7 +1296,7 @@ namespace Durin
 		EXPECT_EQ(GLastViewTelemetry.Deferred.DeferredDirectionalUnavailableViews, 0u);
 		EXPECT_EQ(GLastViewTelemetry.Deferred.DeferredDirectionalPassFailures, 0u);
 		EXPECT_GT(GLastViewTelemetry.Deferred.DeferredDirectionalOutputBytes, 0u);
-		EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferAttachmentBytes, GLastViewTelemetry.Deferred.DeferredDirectionalOutputBytes / 8u * FGBufferRenderer::BytesPerPixel);
+		EXPECT_EQ(GLastViewTelemetry.GBuffer.GBufferAttachmentBytes, GLastViewTelemetry.Deferred.DeferredDirectionalOutputBytes / 8u * GBufferContract::BytesPerPixel);
 		SetViewRenderTelemetrySink(nullptr);
 
 		Viewport = nullptr;

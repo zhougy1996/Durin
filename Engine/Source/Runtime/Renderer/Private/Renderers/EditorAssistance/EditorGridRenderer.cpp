@@ -69,11 +69,8 @@ namespace Durin
 	{
 		check(IsInRenderingThread());
 		EditorGridRendering::FEditorGridUniform Uniform;
-		if (!EditorGridRendering::BuildUniform(View, Uniform)
-			|| !FullscreenGeometry.EnsureResources_RenderThread(CommandList))
-		{
-			return;
-		}
+		if (!EditorGridRendering::BuildUniform(View, Uniform)) return;
+		FullscreenGeometry.EnsureResources_RenderThread(CommandList);
 
 		TShaderMapRef<FEditorGridVertexShader> VertexShader(GetGlobalShaderMap());
 		TShaderMapRef<FEditorGridFragmentShader> FragmentShader(GetGlobalShaderMap());
@@ -97,13 +94,8 @@ namespace Durin
 		Initializer.PipelineLayout =
 			FragmentShader.GetPipelineLayout();
 
-		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-		{
-			auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Initializer, "EditorGridPipeline");
-			if (!Request) return;
-			FRenderPipelinePreparationBatch::Add(Request);
-			if (Request->GetState() == ERHIPipelineState::Failed || Request->GetState() == ERHIPipelineState::Canceled) return;
-		}
+		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines()
+			&& !FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(Initializer, "EditorGridPipeline")) return;
 		Prepared.Grid = FPreparedGrid{
 			.Uniform = Uniform,
 			.PipelineVertexDeclaration = Initializer.VertexDeclaration,

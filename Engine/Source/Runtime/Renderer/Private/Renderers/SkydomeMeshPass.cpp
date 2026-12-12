@@ -50,9 +50,7 @@ namespace Durin
 	struct FSkyMaterialPipeline
 	{
 		std::shared_ptr<const FMaterialShaderMap> Program;
-		FShaderRHIRef Vertex, Fragment;
-		FVertexDeclarationRHIRef Declaration;
-		std::unique_ptr<RendererPrivate::FMeshPassPipeline> Forward, Hybrid;
+		RendererPrivate::FGraphicsMinimalPipelineStateId Forward, Hybrid;
 		RendererPrivate::FCompiledSurfaceBindingLayout Layout;
 	};
 
@@ -150,7 +148,7 @@ namespace Durin
 		if (!Program) return false;
 		auto* Vertex = State->VertexShader.GetRHIShader(false);
 		auto Found = std::ranges::find_if(State->Programs, [&](const auto& Pipeline) {
-			return Pipeline->Program == Program && Pipeline->Vertex == Vertex;
+			return Pipeline->Program == Program && Pipeline->Forward->VertexShader == Vertex;
 		});
 		if (Found == State->Programs.end())
 		{
@@ -163,11 +161,9 @@ namespace Durin
 			auto Pipeline = std::make_shared<FSkyMaterialPipeline>();
 			Pipeline->Program = Program;
 			Pipeline->Layout = FCompiledSurfaceBindingLayout(Entry->Bindings);
-			Pipeline->Vertex = Vertex;
-			Pipeline->Declaration = State->VertexDeclaration;
-			Pipeline->Fragment = GetOrCreateStageRHIShader(ShareShaderCode(Code));
+			auto Fragment = GetOrCreateStageRHIShader(ShareShaderCode(Code));
 			FPipelineLayoutDesc Layout;
-			if (!Pipeline->Fragment || !Pipeline->Layout.IsValid() || !BuildPipelineLayoutFromShaders(std::span(&Code,1),Layout)) return false;
+			if (!Fragment || !Pipeline->Layout.IsValid() || !BuildPipelineLayoutFromShaders(std::span(&Code,1),Layout)) return false;
 			for (const auto& Parameter : Entry->Bindings)
 			{
 				auto& Set = Layout.BindingLayouts.at(Parameter.SetIndex).BindingLayouts;
@@ -175,43 +171,30 @@ namespace Durin
 				if (Item == Set.end() || Item->Type != Parameter.Type) return false;
 				Item->Type = Parameter.RuntimeType;
 			}
-			FGraphicsPipelineStateInitializer Forward;
-			Forward.RenderTargetLayout = RenderTargetLayouts::MakeGraphSceneTargets();
-			Forward.BoundShaders.VertexShader = Pipeline->Vertex;
-			Forward.BoundShaders.FragmentShader = Pipeline->Fragment;
-			Forward.VertexDeclaration = Pipeline->Declaration;
-			Forward.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
 			Layout.PushConstantRanges.push_back({EShaderStageFlags::Vertex, 0, sizeof(FPreparedSkyMaterial::Projection)});
-			Forward.PipelineLayout = Layout;
-			auto Hybrid = Forward;
-			Hybrid.RenderTargetLayout = RenderTargetLayouts::MakeGraphHybridSceneBootstrap();
-			Hybrid.DepthStencilState = RHICreateDepthStencilState({
+			FGraphicsMinimalPipelineStateInitializer Sky{
+				.VertexShader = Vertex, .FragmentShader = std::move(Fragment), .VertexDeclaration = State->VertexDeclaration,
+				.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None}), .PipelineLayout = std::move(Layout)};
+			Pipeline->Forward = GetPipelineStateId(Sky);
+			Sky.DepthStencilState = RHICreateDepthStencilState({
 				.bEnableTest = true, .bEnableWrite = false, .CompareOp = ERHIDepthCompareOp::Equal});
-			auto MakeMeshPipeline = [&](FGraphicsPipelineStateInitializer Initializer)
-			{
-				FMeshPassPipelineInitializer Mesh;
-				Mesh.Pass = EMeshPipelinePass::Sky;
-				Mesh.FragmentShader = Pipeline->Fragment;
-				Mesh.FragmentLayout = &Pipeline->Layout;
-				Mesh.VertexDeclaration = Pipeline->Declaration;
-				Mesh.PipelineInitializer = std::move(Initializer);
-				return std::make_unique<FMeshPassPipeline>(std::move(Mesh));
-			};
-			Pipeline->Forward = MakeMeshPipeline(std::move(Forward));
-			Pipeline->Hybrid = MakeMeshPipeline(std::move(Hybrid));
+			Pipeline->Hybrid = GetPipelineStateId(std::move(Sky));
 			if (State->Programs.size() == 8) State->Programs.erase(State->Programs.begin());
 			Found = State->Programs.insert(State->Programs.end(), std::move(Pipeline));
 		}
 		auto Draw = std::make_shared<FPreparedSkyMaterial>();
 		Draw->Pipeline = *Found;
+		Draw->Command.CachedPipelineId = bHybrid ? Draw->Pipeline->Hybrid : Draw->Pipeline->Forward;
+		Draw->Command.Selection = {.Pass = EMeshPipelinePass::Sky, .NumColorRenderTargets = 1, .bRequiresFragmentBindings = true};
+		const auto& SkyState = *Draw->Command.CachedPipelineId;
 		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
 		{
 			for (const auto* Variant : {Draw->Pipeline->Forward.get(), Draw->Pipeline->Hybrid.get()})
 			{
-				auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(*Variant->GetInitializer().PipelineInitializer, "SkyBackgroundMaterial");
-				if (!Request) return false;
-				FRenderPipelinePreparationBatch::Add(Request);
-				if (Request->GetState() == ERHIPipelineState::Failed || Request->GetState() == ERHIPipelineState::Canceled) return false;
+				auto Initializer = Variant->AsGraphicsPipelineStateInitializer();
+				Initializer.SetRenderTargets(Variant == Draw->Pipeline->Forward.get()
+					? RenderTargetLayouts::MakeGraphSceneTargets() : RenderTargetLayouts::MakeGraphHybridSceneBootstrap());
+				if (!FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(Initializer, "SkyBackgroundMaterial")) return false;
 			}
 		}
 
@@ -242,7 +225,7 @@ namespace Durin
 			Collections.push_back(Commands.CreateUniformBufferRange(Bytes.data(), Bytes.size()));
 		}
 		FMeshDrawShaderBindings Bindings;
-		if (!PrepareCompiledSurfaceMaterial(Draw->Pipeline->Fragment, Draw->Pipeline->Layout, Material, MaterialBuffer,
+		if (!PrepareCompiledSurfaceMaterial(SkyState.FragmentShader, Draw->Pipeline->Layout, Material, MaterialBuffer,
 			{}, {}, ViewBuffer, {}, Collections, Bindings, {}, {}, SkyBuffer)) return false;
 		// RDG tracks the physical allocation. Admit the draw only if its finalized
 		// texture binding points to that exact allocation after reference resolution.
@@ -257,12 +240,11 @@ namespace Durin
 		Draw->VertexBuffer = State->VertexBuffer;
 		Draw->IndexBuffer = State->IndexBuffer;
 		auto& Mesh = Draw->Command;
-		Mesh.Pipeline = bHybrid ? Draw->Pipeline->Hybrid.get() : Draw->Pipeline->Forward.get();
 		Mesh.VertexStreams.push_back({0, Draw->VertexBuffer.GetReference(), 0, sizeof(FSkydomeVertex)});
 		Mesh.IndexBuffer = Draw->IndexBuffer;
 		Mesh.DrawParameters = FRHIDrawIndexedArguments{.IndexCount = State->IndexCount};
-		Mesh.VertexBindings.Shader = Mesh.PassBindings.Vertex.Shader = Vertex;
-		Mesh.PassBindings.Fragment.Shader = Draw->Pipeline->Fragment;
+		Mesh.VertexBindings.Shader = Mesh.PassBindings.Vertex.Shader = SkyState.VertexShader;
+		Mesh.PassBindings.Fragment.Shader = SkyState.FragmentShader;
 		Mesh.FragmentBindings = std::move(Bindings);
 		for (const auto& Item : Mesh.FragmentBindings.Parameters)
 			if (Item.Resource) Draw->Resources.emplace_back(Item.Resource);

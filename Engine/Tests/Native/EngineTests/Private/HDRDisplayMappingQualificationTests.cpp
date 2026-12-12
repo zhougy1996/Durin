@@ -13,7 +13,7 @@
 #include "RenderingThread.h"
 #include "Threading/TaskRuntime.h"
 #include "RendererModule.h"
-#include "Renderers/PostProcessRenderer.h"
+#include "Renderers/PostProcessPasses.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include <vulkan/vulkan.hpp>
 #include "VulkanDynamicRHI.h"
@@ -163,7 +163,7 @@ namespace Durin
 		const FDisplayTimingSummary FXAA =
 			ProfileRoute("HDRDisplayFXAAQualification", true);
 		constexpr uint64 SceneTargetBytes =
-			FPostProcessRenderer::CalculateSceneTargetBytes(
+			PostProcess::CalculateSceneTargetBytes(
 				TimingWidth, TimingHeight);
 		constexpr uint64 OutputBytes =
 			static_cast<uint64>(TimingWidth) * TimingHeight * 4u;

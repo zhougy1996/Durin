@@ -6,12 +6,12 @@
 
 namespace Durin
 {
-	class FSceneRenderingService;
+	class FScene;
+	struct FRendererModuleState;
 	enum class ERendererResourceInvalidationCause : uint8;
 	struct FConsoleCommandResult;
 	struct FRendererResourceInvalidationSnapshot;
 
-	// Adapts the public renderer-module contract to one private scene renderer.
 	class FRendererModule final : public IRendererModule
 	{
 	public:
@@ -46,6 +46,8 @@ namespace Durin
 	private:
 		static auto ReleaseViewState(FSceneViewStateId Id) -> void;
 
-		std::unique_ptr<FSceneRenderingService> RenderingService;
+		friend class FScene;
+		auto ApplyResourceInvalidation_RenderThread(FRHICommandListImmediate&, ERendererResourceInvalidationCause) -> void;
+		std::unique_ptr<FRendererModuleState> State;
 	};
 }

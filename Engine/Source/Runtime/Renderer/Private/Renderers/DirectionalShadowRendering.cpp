@@ -82,13 +82,6 @@ namespace Durin::RendererPrivate
 {
 	namespace
 	{
-		template<typename T> auto FragmentShader() -> FMeshPassFragmentShader
-		{
-			FMeshPassFragmentShader Result{&T::StaticType(), +[](const FMeshMaterialShaderMap& Map) { return TMaterialShaderRef<T>(Map).GetRHIShader(false); }};
-			if constexpr (std::is_base_of_v<FCompiledSurfaceMaterialShader, T>)
-				Result.ResolveLayout = +[](const FMeshMaterialShaderMap& Map) -> const FCompiledSurfaceBindingLayout* { return &TMaterialShaderRef<T>(Map).GetShader()->GetSurfaceLayout(); };
-			return Result;
-		}
 		class FShadowDepthPassMeshProcessor final : public FMeshPassProcessor
 		{
 		public:
@@ -108,10 +101,8 @@ namespace Durin::RendererPrivate
 			auto GetVertexFactoryPass() const -> uint32 override { return MaterialMeshPassShadow; }
 			auto GetFragmentShader(FMaterialShaderBlendModeKey Blend) const -> FMeshPassFragmentShader override
 			{
-				if (Blend == EMaterialBlendMode::Masked) return FragmentShader<FSurfaceMaskedShadowFragmentShader>();
-				auto Shader = FragmentShader<FSurfaceOpaqueShadowFragmentShader>();
-				Shader.FixedModule = "SurfaceMaterial"; Shader.FixedRequest = "Surface.OpaqueShadow";
-				return Shader;
+				if (Blend == EMaterialBlendMode::Masked) return {&FSurfaceMaskedShadowFragmentShader::StaticType()};
+				return {&FSurfaceOpaqueShadowFragmentShader::StaticType(), "SurfaceMaterial", "Surface.OpaqueShadow"};
 			}
 			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
 			{ return RasterVariants(Config, Params, 2, true); }

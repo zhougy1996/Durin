@@ -16,7 +16,6 @@
 #include "Renderers/VolumetricCloudShadowRenderer.h"
 #include "Renderers/SceneViewState.h"
 #include "Resources/FullscreenGeometryResources.h"
-#include "Resources/RendererResourceCoordinator.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "SceneView.h"
 #include "SceneViewProjection.h"
@@ -308,10 +307,8 @@ namespace Durin
 		const char* Execution = std::getenv("DURIN_RHI_EXECUTION");
 		const std::string ExecutionMode = Execution != nullptr ? Execution : "default";
 
-		FRendererResourceCoordinator Coordinator;
 		FFullscreenGeometryResources FullscreenGeometry;
-		FVolumetricCloudRenderer Clouds(
-			Coordinator, FullscreenGeometry);
+		FVolumetricCloudRenderer Clouds(FullscreenGeometry);
 		auto Profiles = std::make_shared<std::array<FExtentProfile, Extents.size()>>();
 		auto TierProfiles =
 			std::make_shared<std::array<FTierProfile, QualityTiers.size()>>();
@@ -319,11 +316,10 @@ namespace Durin
 			(*TierProfiles)[Index].Tier = QualityTiers[Index];
 
 		EnqueueRenderCommand("ProfileVolumetricCloud",
-			[&Clouds, &Coordinator, &FullscreenGeometry,
+			[&Clouds, &FullscreenGeometry,
 				Profiles, TierProfiles](
 				FRHICommandListImmediate& CommandList
 			) {
-				Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::ManualRetry, {});
 				auto MakeVolume = [&CommandList](const char* Name, uint32 Size, uint8 Seed) {
 					const Durin::FByteBuffer Bytes =
 						MakeDeterministicBytes(Size, Size, Size, Seed);
@@ -652,9 +648,7 @@ namespace Durin
 						FVolumetricCloudSpatialRenderer::CalculateScaledExtent(
 							OutputWidth, OutputHeight, Policy
 						);
-					FVolumetricCloudRenderer TierClouds(
-						Coordinator, FullscreenGeometry
-					);
+					FVolumetricCloudRenderer TierClouds(FullscreenGeometry);
 					FVolumetricCloudShadowRenderer TierShadows(FullscreenGeometry);
 					auto FragmentTargets = Tests::FRendererFeatureTargetFixture::CreateCloudFragment(
 						CloudExtent.Width, CloudExtent.Height

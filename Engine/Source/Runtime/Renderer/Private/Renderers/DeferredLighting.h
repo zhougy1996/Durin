@@ -12,6 +12,7 @@
 
 namespace Durin
 {
+	struct FDeferredLightingResources;
 	class FFullscreenGeometryResources;
 	class FRHICommandListImmediate;
 	struct FSceneView;
@@ -114,15 +115,10 @@ namespace Durin
 		END_SHADER_PARAMETERS();
 	};
 
-	// Records isolated directional lighting into a caller-provided target and
-	// owns the typed full-screen payload.
-	class RENDERER_API FDeferredDirectionalLightingRenderer final
+	namespace DeferredLighting
 	{
-	public:
-		static constexpr uint64 BytesPerPixel = 8;
-		static constexpr uint64 MaximumRetainedBytes =
-			64ull * 1024ull * 1024ull;
-		static constexpr auto CalculateTargetBytes(
+		inline constexpr uint64 BytesPerPixel = 8;
+		inline constexpr auto CalculateTargetBytes(
 			uint32 Width,
 			uint32 Height
 		) -> uint64
@@ -143,11 +139,6 @@ namespace Durin
 			FVector2f ViewOrigin{};
 		};
 
-		struct FTargets
-		{
-			FTextureRHIRef Color;
-		};
-
 		struct FRenderParameters
 		{
 			FDeferredLightingShaderParameters::FParameters Shader;
@@ -162,50 +153,22 @@ namespace Durin
 			bool bContactVisibilityDebug = false;
 		};
 
-		FDeferredDirectionalLightingRenderer(
-			FFullscreenGeometryResources& InFullscreenGeometry
-		);
-		~FDeferredDirectionalLightingRenderer();
+		static_assert(sizeof(FViewUniform) == 192);
+		static_assert(alignof(FViewUniform) == 16);
 
-		FDeferredDirectionalLightingRenderer(
-			const FDeferredDirectionalLightingRenderer&
-		) = delete;
-		auto operator=(const FDeferredDirectionalLightingRenderer&)
-			-> FDeferredDirectionalLightingRenderer& = delete;
+		RENDERER_API auto PrepareResources(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& Geometry,
+			FDeferredLightingResources& Resources, FViewResourcePreparation::FBatch& Preparation,
+			bool bProduction, bool bIsolated, bool bLightVolumes) -> bool;
 
-		// Returns readiness of the selected routes. The preparation batch owns precache coverage.
-		auto EnsureResources_RenderThread(
-			FRHICommandListImmediate& CommandList, FViewResourcePreparation::FBatch& Preparation,
-			bool bProduction = true, bool bIsolated = true, bool bLightVolumes = false
-		) -> bool;
-		auto GetFallbackShadowSampler_RenderThread() const -> FRHISampler*;
-		static auto DescribeTarget(uint32 Width, uint32 Height)
-			-> FRHITextureCreateDesc;
 		struct FPreparedDraw;
-		auto PrepareIsolated_RenderThread(FRHICommandListImmediate& Commands, const FRenderParameters& Parameters)
+		auto PrepareIsolated(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& Geometry,
+			const FDeferredLightingResources& Resources, const FRenderParameters& Parameters) -> std::shared_ptr<const FPreparedDraw>;
+		auto PrepareProduction(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& Geometry,
+			const FDeferredLightingResources& Resources, const FRenderParameters& Parameters, const FPackedLocalLights* Lights)
 			-> std::shared_ptr<const FPreparedDraw>;
-		auto DrawIsolated_RenderThread(FRHICommandListImmediate& Commands,
+		auto DrawIsolated(FRHICommandListImmediate& Commands,
 			const FDeferredDirectionalLightingPassParameters& PassParameters, const FPreparedDraw& Draw) -> void;
-		auto PrepareProduction_RenderThread(FRHICommandListImmediate& Commands, const FRenderParameters& Parameters,
-			const FPackedLocalLights* Lights)
-			-> std::shared_ptr<const FPreparedDraw>;
-		void DrawProduction_RenderThread(FRHICommandListImmediate& Commands,
+		void DrawProduction(FRHICommandListImmediate& Commands,
 			const FProductionDeferredPassParameters& Parameters, const FPreparedDraw& Draw);
-		auto ReleaseResources_RenderThread() -> void;
-
-	private:
-		auto EnsureCommonResources_RenderThread(FRHICommandListImmediate& CommandList) -> bool;
-		auto PrepareDraw(FRHICommandListImmediate& Commands, const FRenderParameters& Parameters,
-			bool bProduction, FPreparedDraw& Draw, const FPackedLocalLights* Lights) -> bool;
-		template<typename PassType>
-		auto RecordDraw(FRHICommandListImmediate& Commands, const FPreparedDraw& Draw,
-			const PassType& PassParameters) -> void;
-		struct FState;
-
-		FFullscreenGeometryResources& FullscreenGeometry;
-		std::unique_ptr<FState> State;
-	};
-
-	static_assert(sizeof(FDeferredDirectionalLightingRenderer::FViewUniform) == 192);
-	static_assert(alignof(FDeferredDirectionalLightingRenderer::FViewUniform) == 16);
+	} // namespace DeferredLighting
 } // namespace Durin

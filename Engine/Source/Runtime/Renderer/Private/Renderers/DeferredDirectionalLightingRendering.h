@@ -6,13 +6,12 @@
 
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
-#include "Renderers/DeferredDirectionalLightingRenderer.h"
+#include "Renderers/DeferredLighting.h"
 #include "Renderers/DirectionalShadowRendering.h"
 #include "RDG/RDGParameterStruct.h"
 
 namespace Durin
 {
-	class FDeferredDirectionalLightingRenderer;
 	class FDirectionalShadowRenderer;
 	struct FCloudShadowGraphOutput;
 	struct FSceneRenderTelemetry;
@@ -41,9 +40,9 @@ namespace Durin
 		FRDGTextureRef Cloud, FRDGTextureSRVRef WhiteView) -> FDeferredVisibilityParameters;
 	RENDERER_API auto CreateDeferredGBufferSRVs(FRDGBuilder& Graph, const FGBufferTextures& Textures, FRDGTextureRef Depth) -> FDeferredGBufferParameters;
 	RENDERER_API auto SelectDeferredLightingResources(const FDeferredDirectionalLightingPassResources& Resources, const FSceneView& View, const FRHIUniformBufferRange& Lighting)
-		-> std::optional<FDeferredDirectionalLightingRenderer::FRenderParameters>;
+		-> std::optional<DeferredLighting::FRenderParameters>;
 	RENDERER_API auto SelectDeferredLightingResources(const FDeferredDirectionalLightingPassParameters& Pass, const FSceneView& View, const FSceneViewRenderOptions& Options, const FRHIUniformBufferRange& Lighting)
-		-> std::optional<FDeferredDirectionalLightingRenderer::FRenderParameters>;
+		-> std::optional<DeferredLighting::FRenderParameters>;
 
 	struct FDeferredLightingGraphOutput final
 	{
@@ -61,7 +60,8 @@ namespace Durin
 		const FContactShadowGraphOutput& ContactShadow;
 		const FCloudShadowGraphOutput& CloudShadow;
 		FDirectionalShadowRenderer& DirectionalShadowRenderer;
-		FDeferredDirectionalLightingRenderer& Renderer;
+		FFullscreenGeometryResources& FullscreenGeometry;
+		const FDeferredLightingResources& LightingResources;
 		FResolvedSceneResources& Resolved;
 		FSceneRenderTelemetry& Telemetry;
 		FRDGTextureRef DefaultWhite = nullptr;

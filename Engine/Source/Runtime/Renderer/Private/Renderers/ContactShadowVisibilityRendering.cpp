@@ -1,6 +1,5 @@
-#include "Renderers/ContactShadowRenderer.h"
-#include "Renderers/ComputePass.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
+#include "Renderers/ComputePass.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/ScreenPass.h"
 
@@ -137,7 +136,7 @@ namespace Durin
 
 	} // namespace
 
-	struct FContactShadowVisibilityRenderer::FState
+	struct FPreparedContactShadow
 	{
 		struct FFragmentPayload
 		{
@@ -151,20 +150,13 @@ namespace Durin
 			TShaderMapRef<FContactVisibilityComputeShader> ComputeShader;
 			FComputePipelineStateInitializer PipelineInitializer;
 		};
-		std::optional<FFragmentPayload> FragmentResources;
-		std::optional<FComputePayload> ComputeResources;
+		ContactShadow::FRouteDecision Decision;
+		std::variant<std::monostate, FComputePayload, FFragmentPayload> Draw;
 	};
 
-	FContactShadowVisibilityRenderer::FContactShadowVisibilityRenderer(
-		FFullscreenGeometryResources& InFullscreenGeometry)
-		: FullscreenGeometry(InFullscreenGeometry),
-		  State(std::make_unique<FState>()) {}
+	TRendererSampleChannel<ContactShadow::FTimingQuerySink> ContactShadow::TimingSamples;
 
-	FContactShadowVisibilityRenderer::~FContactShadowVisibilityRenderer() = default;
-
-	TRendererSampleChannel<FContactShadowVisibilityRenderer::FTimingQuerySink> FContactShadowVisibilityRenderer::TimingSamples;
-
-	auto FContactShadowVisibilityRenderer::SelectRoute(const FRouteInputs& Inputs)
+	auto ContactShadow::SelectRoute(const FRouteInputs& Inputs)
 		-> FRouteDecision
 	{
 		if (!Inputs.bRequested)
@@ -192,7 +184,7 @@ namespace Durin
 		return {ERoute::FactorOne, ERouteReason::FragmentUnavailable};
 	}
 
-	auto FContactShadowVisibilityRenderer::DescribeFragmentTarget(
+	static auto DescribeFragmentTarget(
 		uint32 Width, uint32 Height) -> FRHITextureCreateDesc
 	{
 		return FRHITextureCreateDesc::Create2D(
@@ -201,7 +193,7 @@ namespace Durin
 				| ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy)
 			.SetClearValue(FClearValueBinding(1.0f, 1.0f, 1.0f, 1.0f));
 	}
-	auto FContactShadowVisibilityRenderer::DescribeComputeTarget(
+	static auto DescribeComputeTarget(
 		uint32 Width, uint32 Height) -> FRHITextureCreateDesc
 	{
 		return FRHITextureCreateDesc::Create2D(
@@ -212,48 +204,36 @@ namespace Durin
 				| ETextureCreateFlags::SourceCopy);
 	}
 
-	auto FContactShadowVisibilityRenderer::EnsureComputeResources_RenderThread()
-		-> bool
+	static auto PrepareContactComputeDraw() -> std::optional<FPreparedContactShadow::FComputePayload>
 	{
-		using FPayload = FState::FComputePayload;
-		State->ComputeResources.reset();
-		FPayload Candidate;
+		FPreparedContactShadow::FComputePayload Candidate;
 		Candidate.ComputeShader =
 			GetGlobalShaderMap().GetShader<FContactVisibilityComputeShader>();
 		FRHIShader* ComputeRHI = Candidate.ComputeShader.GetRHIShader(false);
 		if (ComputeRHI == nullptr)
-			return false;
+			return std::nullopt;
 		FComputePipelineStateInitializer Initializer;
 		Initializer.ComputeShader = ComputeRHI;
 		Initializer.PipelineLayout = Candidate.ComputeShader.GetPipelineLayout();
 		Candidate.PipelineInitializer = Initializer;
-		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-		{
-			auto Pipeline = PipelineStateCache::PrecacheComputePipelineState(Candidate.PipelineInitializer);
-			if (!Pipeline) return false;
-			FRenderPipelinePreparationBatch::Add(Pipeline);
-			if (Pipeline->GetState() == ERHIPipelineState::Failed || Pipeline->GetState() == ERHIPipelineState::Canceled) return false;
-		}
-		State->ComputeResources.emplace(std::move(Candidate));
-		return true;
+		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines()
+			&& !FRenderPipelinePreparationBatch::PrecacheComputePipeline(Candidate.PipelineInitializer)) return std::nullopt;
+		return Candidate;
 	}
 
-	auto FContactShadowVisibilityRenderer::EnsureFragmentResources_RenderThread(
-		FRHICommandListImmediate& CommandList) -> bool
+	static auto PrepareContactFragmentDraw(
+		FRHICommandListImmediate& CommandList, FFullscreenGeometryResources& FullscreenGeometry) -> std::optional<FPreparedContactShadow::FFragmentPayload>
 	{
-		using FPayload = FState::FFragmentPayload;
-		State->FragmentResources.reset();
-		FPayload Candidate;
+		FPreparedContactShadow::FFragmentPayload Candidate;
 		Candidate.VertexShader =
 			GetGlobalShaderMap().GetShader<FContactVisibilityVertexShader>();
 		Candidate.FragmentShader =
 			GetGlobalShaderMap().GetShader<FContactVisibilityFragmentShader>();
-		if (!FullscreenGeometry.EnsureResources_RenderThread(CommandList))
-			return false;
+		FullscreenGeometry.EnsureResources_RenderThread(CommandList);
 		FRHIShader* VertexRHI = Candidate.VertexShader.GetRHIShader(false);
 		FRHIShader* FragmentRHI = Candidate.FragmentShader.GetRHIShader(false);
 		if (VertexRHI == nullptr || FragmentRHI == nullptr)
-			return false;
+			return std::nullopt;
 		FGraphicsPipelineStateInitializer Initializer;
 		Initializer.RenderTargetLayout =
 			RenderTargetLayouts::MakeContactVisibilityOutput();
@@ -261,27 +241,21 @@ namespace Durin
 		Initializer.BoundShaders.FragmentShader = FragmentRHI;
 		Initializer.VertexDeclaration =
 			Candidate.PipelineVertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
-		Initializer.RasterizerState = RHICreateRasterizerState({.CullMode = ERHICullMode::None});
+		Initializer.RasterizerState = FullscreenGeometry.GetRasterizerState_RenderThread();
 		Initializer.PipelineLayout = Candidate.FragmentShader.GetPipelineLayout();
 		Candidate.PipelineInitializer = Initializer;
-		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-		{
-			auto Pipeline = PipelineStateCache::PrecacheGraphicsPipelineState(Candidate.PipelineInitializer);
-			if (!Pipeline) return false;
-			FRenderPipelinePreparationBatch::Add(Pipeline);
-			if (Pipeline->GetState() == ERHIPipelineState::Failed || Pipeline->GetState() == ERHIPipelineState::Canceled) return false;
-		}
-		State->FragmentResources.emplace(std::move(Candidate));
-		return true;
+		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines()
+			&& !FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(Candidate.PipelineInitializer)) return std::nullopt;
+		return Candidate;
 	}
 
-	auto FContactShadowVisibilityRenderer::PrepareRoute_RenderThread(
-		FRHICommandListImmediate& CommandList,
-		const FSceneView& View,
-		const FVector3& LightDirection,
-		uint32 Width,
-		uint32 Height) -> FRouteDecision
+	auto PrepareContactShadow_RenderThread(FRHICommandListImmediate& CommandList, FFullscreenGeometryResources& FullscreenGeometry,
+		const FSceneView& View, FSceneTextureExtent Extent, const std::optional<FContactShadowRequest>& Request)
+		-> std::shared_ptr<const FPreparedContactShadow>
 	{
+		if (!Request) return {};
+		const auto [Width, Height] = Extent;
+		const auto& LightDirection = Request->LightDirection;
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
 		const auto Preference = View.Settings.DirectionalShadow.ContactRoutePreference;
@@ -292,14 +266,13 @@ namespace Durin
 		const bool bInputsValid = View.ViewRect.Width != 0
 			&& View.ViewRect.Height != 0 && bViewFits
 			&& std::isfinite(LightLengthSquared) && LightLengthSquared > 1.0e-8;
-		if (bInputsValid)
-			EnsureComputeResources_RenderThread();
+		auto Compute = bInputsValid ? PrepareContactComputeDraw() : std::nullopt;
 		const FRHICapabilities* Capabilities =
 			GDynamicRHI != nullptr ? GDynamicRHI->RHIGetCapabilities() : nullptr;
-		FRouteInputs Inputs{
+		ContactShadow::FRouteInputs Inputs{
 			.bRequested = true,
 			.bInputsValid = bInputsValid,
-			.bComputePayloadReady = State->ComputeResources.has_value(),
+			.bComputePayloadReady = Compute.has_value(),
 			.bComputeTargetReady = Preference != EContactShadowRoutePreference::Fragment,
 			.bFragmentReady = false,
 			.Width = Width,
@@ -308,31 +281,30 @@ namespace Durin
 				? Capabilities->MaxComputeWorkGroupCount[0] : 0,
 			.MaxGroupCountY = Capabilities != nullptr
 				? Capabilities->MaxComputeWorkGroupCount[1] : 0};
-		FRouteDecision Decision = SelectRoute(Inputs);
-		if (Decision.Route != ERoute::Compute && bInputsValid
-			&& Preference != EContactShadowRoutePreference::Compute)
-			EnsureFragmentResources_RenderThread(CommandList);
-		Inputs.bFragmentReady = Preference != EContactShadowRoutePreference::Compute
-			&& State->FragmentResources.has_value()
-			&& FullscreenGeometry.GetVertexBuffer_RenderThread() != nullptr
-			&& FullscreenGeometry.GetIndexBuffer_RenderThread() != nullptr;
-		return SelectRoute(Inputs);
+		auto Prepared = std::make_shared<FPreparedContactShadow>();
+		Prepared->Decision = ContactShadow::SelectRoute(Inputs);
+		if (Prepared->Decision.Route == ContactShadow::ERoute::Compute)
+			Prepared->Draw = std::move(*Compute);
+		else if (bInputsValid && Preference != EContactShadowRoutePreference::Compute)
+		{
+			auto Fragment = PrepareContactFragmentDraw(CommandList, FullscreenGeometry);
+			Inputs.bFragmentReady = Fragment && FullscreenGeometry.GetVertexBuffer_RenderThread()
+				&& FullscreenGeometry.GetIndexBuffer_RenderThread();
+			Prepared->Decision = ContactShadow::SelectRoute(Inputs);
+			if (Prepared->Decision.Route == ContactShadow::ERoute::Fragment)
+				Prepared->Draw = std::move(*Fragment);
+		}
+		return Prepared;
 	}
 
-	auto FContactShadowVisibilityRenderer::ReleaseResources_RenderThread() -> void
-	{
-		State->FragmentResources.reset();
-		State->ComputeResources.reset();
-	}
-
-	auto GetContactShadowRDGParametersMetadata(FContactShadowVisibilityRenderer::ERoute Route)
+	auto GetContactShadowRDGParametersMetadata(ContactShadow::ERoute Route)
 		-> const FRDGParametersMetadata*
 	{
 		switch (Route)
 		{
-		case FContactShadowVisibilityRenderer::ERoute::Compute:
+		case ContactShadow::ERoute::Compute:
 			return FContactVisibilityComputeShader::FParameters::GetRDGParametersMetadata();
-		case FContactShadowVisibilityRenderer::ERoute::Fragment:
+		case ContactShadow::ERoute::Fragment:
 			return FContactVisibilityFragmentShader::FParameters::GetRDGParametersMetadata();
 		default:
 			return nullptr;
@@ -347,26 +319,18 @@ namespace Durin
 		return FContactShadowRequest{Shadow->View.LightDirection};
 	}
 
-	auto PrepareContactShadow_RenderThread(FRHICommandListImmediate& Commands, FContactShadowVisibilityRenderer& Renderer,
-		const FSceneView& View, FSceneTextureExtent Extent, const std::optional<FContactShadowRequest>& Request)
-		-> std::optional<FContactShadowVisibilityRenderer::FRouteDecision>
-	{
-		if (!Request) return std::nullopt;
-		return Renderer.PrepareRoute_RenderThread(Commands, View, Request->LightDirection, Extent.Width, Extent.Height);
-	}
-
 	auto AddContactShadowVisibilityPasses(
 		FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FContactShadowFeatureInputs& Inputs) -> FContactShadowGraphOutput
 	{
-		using ERoute = FContactShadowVisibilityRenderer::ERoute;
-		using EReason = FContactShadowVisibilityRenderer::ERouteReason;
-		if (!Inputs.Prepared || !Inputs.Shadow || !Inputs.Resolved.DirectionalShadow
+		using ERoute = ContactShadow::ERoute;
+		using EReason = ContactShadow::ERouteReason;
+		const auto& Prepared = Inputs.Resolved.ContactShadow;
+		if (!Prepared || !Inputs.Shadow || !Inputs.Resolved.DirectionalShadow
 			|| !Inputs.Resolved.DirectionalShadow->bEnabled || !Inputs.GBuffer.bHasDrawCommands) return {};
 
-		const auto PreparedContactRoute = *Inputs.Prepared;
+		const auto PreparedContactRoute = Prepared->Decision;
 		const auto Route = PreparedContactRoute.Route;
 		const auto [Width, Height] = Inputs.Extent;
-		auto& Renderer = Inputs.Renderer;
 		auto& Stats = Inputs.Telemetry.View.ContactShadow;
 		const auto& GBuffer = Inputs.GBuffer;
 		const auto& Textures = GBuffer.Textures;
@@ -380,11 +344,6 @@ namespace Durin
 			Failure = PreparedContactRoute.Reason;
 		else if (!UniformBuffer.Buffer)
 			Failure = EReason::InvalidInputs;
-		else if (Route == ERoute::Compute && !Renderer.State->ComputeResources)
-			Failure = EReason::ComputePayloadUnavailable;
-		else if (Route == ERoute::Fragment && (!Renderer.State->FragmentResources
-			|| !Renderer.FullscreenGeometry.GetVertexBuffer_RenderThread() || !Renderer.FullscreenGeometry.GetIndexBuffer_RenderThread()))
-			Failure = EReason::FragmentUnavailable;
 
 		auto GetRetainedBytes = [&Allocator = Inputs.Allocator] {
 			return Allocator.GetObservedRetainedBytes_RenderThread(ERDGAllocationObservation::ContactFragment)
@@ -401,7 +360,7 @@ namespace Durin
 
 		const bool bCompute = Route == ERoute::Compute;
 		const auto Visibility = Graph.CreateTexture({
-			.Texture = bCompute ? Renderer.DescribeComputeTarget(Width, Height) : Renderer.DescribeFragmentTarget(Width, Height),
+			.Texture = bCompute ? DescribeComputeTarget(Width, Height) : DescribeFragmentTarget(Width, Height),
 			.ObservationTag = static_cast<uint32>(bCompute ? ERDGAllocationObservation::ContactCompute : ERDGAllocationObservation::ContactFragment)},
 			bCompute ? "Scene.ContactShadowVisibility.Compute" : "Scene.ContactShadowVisibility.Fragment");
 		const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
@@ -414,9 +373,9 @@ namespace Durin
 		};
 		auto WithTimingAndStats = [&](auto Record) {
 			return [Record = std::move(Record), &Stats, PreparedContactRoute, GetRetainedBytes,
-				TargetBytes = FContactShadowVisibilityRenderer::CalculateTargetBytes(Width, Height)](FRHICommandListImmediate& Cmd) {
+				TargetBytes = ContactShadow::CalculateTargetBytes(Width, Height)](FRHICommandListImmediate& Cmd) {
 				Stats.ContactShadowRetainedBytes = GetRetainedBytes();
-				const auto TimingSink = FContactShadowVisibilityRenderer::TimingSamples.Get();
+				const auto TimingSink = ContactShadow::TimingSamples.Get();
 				FGPUTimingQueryRHIRef Query;
 				if (TimingSink && ShouldSampleRHIGPUTiming())
 				{
@@ -448,10 +407,10 @@ namespace Durin
 			auto P = Graph.AllocParameters<FContactVisibilityComputeShader::FParameters>();
 			FillCommonParameters(P.Get());
 			P->ContactVisibilityOutput = Graph.CreateUAV(Visibility, ColorRange);
-			const auto& Draw = *Renderer.State->ComputeResources;
+			const auto& Draw = std::get<FPreparedContactShadow::FComputePayload>(Prepared->Draw);
 			ClearUnusedGraphResources(P, Draw.ComputeShader);
 			const auto* Params = &P.Get();
-			const std::array<uint32, 3> GroupCount{Renderer.CalculateGroupCount(Width), Renderer.CalculateGroupCount(Height), 1};
+			const std::array<uint32, 3> GroupCount{ContactShadow::CalculateGroupCount(Width), ContactShadow::CalculateGroupCount(Height), 1};
 			const auto Pass = Graph.AddPass(RDG_EVENT_NAME(ContactShadowVisibilityPassName), ERDGPassType::Compute, P,
 				WithTimingAndStats([Draw, Params, GroupCount](FRHICommandListImmediate& Cmd) {
 					RendererPrivate::DispatchComputeShader(Cmd, Draw.PipelineInitializer, Draw.ComputeShader, *Params, GroupCount);
@@ -463,13 +422,13 @@ namespace Durin
 			auto P = Graph.AllocParameters<FContactVisibilityFragmentShader::FParameters>();
 			FillCommonParameters(P.Get());
 			P->RenderTargets[0] = {Visibility, ColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
-			const auto& Draw = *Renderer.State->FragmentResources;
+			const auto& Draw = std::get<FPreparedContactShadow::FFragmentPayload>(Prepared->Draw);
 			ClearUnusedGraphResources(P, {Draw.VertexShader.GetShader(), Draw.FragmentShader.GetShader()});
 			FRDGRasterPassOptions Options;
 			Options.ColorClearValues[0] = FClearValueBinding(1.0f, 1.0f, 1.0f, 1.0f);
 			const auto* Params = &P.Get();
 			Graph.AddRasterPass(RDG_EVENT_NAME(ContactShadowVisibilityPassName), P,
-				WithTimingAndStats([Draw, Params, &Geometry = Renderer.FullscreenGeometry, Rect = Inputs.View.ViewRect](FRHICommandListImmediate& Cmd) {
+				WithTimingAndStats([Draw, Params, &Geometry = Inputs.FullscreenGeometry, Rect = Inputs.View.ViewRect](FRHICommandListImmediate& Cmd) {
 					RendererPrivate::DrawScreenPass(Cmd, Geometry, Rect, Draw.PipelineInitializer,
 						[&] { SetShaderParameters(Cmd, Draw.FragmentShader, *Params); });
 				}), Options);

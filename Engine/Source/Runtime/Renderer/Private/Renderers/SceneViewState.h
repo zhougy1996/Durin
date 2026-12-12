@@ -177,18 +177,6 @@ namespace Durin
 		}
 	};
 
-	struct FSceneViewStateOwnerTestAccess
-	{
-		static auto Make(
-			FSceneViewStateId Id,
-			FSceneViewStateOwner::FReleaseViewState Release
-		)
-			-> FSceneViewStateOwner
-		{
-			return FSceneViewStateOwner(Id, Release);
-		}
-	};
-
 	RENDERER_API auto BuildSceneViewTemporalMetadata(
 		const FSceneView& View,
 		const FScene* Scene,

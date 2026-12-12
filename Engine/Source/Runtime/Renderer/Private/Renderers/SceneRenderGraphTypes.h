@@ -7,7 +7,7 @@
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/InstanceCullingDrawParams.h"
-#include "Renderers/PostProcessRenderer.h"
+#include "Renderers/PostProcessPasses.h"
 #include "Renderers/SingleLayerWaterRendering.h"
 #include "Renderers/SceneRenderPlan.h"
 #include "Renderers/SceneTextures.h"
@@ -66,7 +66,7 @@ namespace Durin
 		std::optional<uint32> InstanceCullingViewId;
 		EInstanceCullingMode GBufferInstanceCullingMode = EInstanceCullingMode::Disabled;
 		std::optional<FAmbientOcclusionPassSettings> AmbientOcclusion;
-		std::optional<FContactShadowVisibilityRenderer::FRouteDecision> ContactShadow;
+		std::shared_ptr<const FPreparedContactShadow> ContactShadow;
 		FPreparedVolumetricCloudPasses VolumetricCloudPasses;
 		std::optional<FPreparedWaterSnapshot> WaterSnapshot;
 		std::optional<FPreparedWaterReflection> WaterReflection;

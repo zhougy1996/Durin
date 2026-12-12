@@ -47,7 +47,6 @@ SingleLayerWaterMaterialOutput SingleLayerWaterFragmentMain(VSOutput input, bool
     float4 viewport = MaterialView.Viewport;
     FWaterBackground background = SampleWaterBackground(WaterBackgroundColor, WaterBackgroundDepth, WaterCoverage, WaterView,
         viewport, input.pos.xy, viewForward, surfaceDepth, slopeTolerance, DURIN_MATERIAL_REFRACTION_METHOD != 0);
-    float2 offset = 0.0;
 #if DURIN_MATERIAL_REFRACTION_METHOD != 0
     float3 viewNormal = normalize(mul((float3x3)MaterialView.WorldToView, normal));
 #if DURIN_MATERIAL_REFRACTION_METHOD == 3
@@ -74,7 +73,6 @@ SingleLayerWaterMaterialOutput SingleLayerWaterFragmentMain(VSOutput input, bool
             if (refracted.valid)
             {
                 background = refracted;
-                offset = target - input.pos.xy;
             }
         }
     }
@@ -119,11 +117,6 @@ SingleLayerWaterMaterialOutput SingleLayerWaterFragmentMain(VSOutput input, bool
     float3 scattered = incoming * scatterWeight * (1.0 - saturate(f0 * brdf.x + brdf.y));
     SingleLayerWaterMaterialOutput result;
     float3 color = surface.emissive + direct + (1.0 - surface.opacity) * (scattered + behind * transmission);
-    if (WaterView.DepthParameters.y == 1.0) color = transmission;
-    if (WaterView.DepthParameters.y == 2.0) color = bedLight;
-    if (WaterView.DepthParameters.y == 3.0) color = float3(offset, float(background.valid));
-    if (WaterView.DepthParameters.y == 4.0) color = normal;
-    if (WaterView.DepthParameters.y == 5.0) color = float3(input.worldPosition.z, input.color.a, input.color.r);
     result.sceneColor = float4(color, 0.0);
     result.normalAndRoughness = float4(EncodeOctahedralNormal(normal), roughness, 1.0);
     result.specularF0 = float4(float3(f0), 0.0);

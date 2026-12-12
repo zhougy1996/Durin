@@ -92,7 +92,8 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 	EnqueueRenderCommand("MaterialSceneInputsRDG", [&](FRHICommandListImmediate& Commands) {
 		Commands.SwitchPipeline(ERHIPipeline::Graphics);
 		FRendererResourceCoordinator Coordinator; FRendererRDGAllocator Allocator(Coordinator);
-		FFullscreenGeometryResources Geometry; ASSERT_TRUE(Geometry.EnsureResources_RenderThread(Commands));
+		FFullscreenGeometryResources Geometry;
+		Geometry.EnsureResources_RenderThread(Commands);
 		for (const uint32 Extent : {8u, 12u})
 		for (const uint32 MaterialMode : {0u,1u,2u,3u,4u,5u})
 		for (const bool Reversed : {false, true})

@@ -1,4 +1,5 @@
 #include "PSOPrecacheMaterial.h"
+#include "PipelineStateCache.h"
 #include "RenderResourcePreparation.h"
 #include "CoreGlobals.h"
 #include "RenderingThread.h"
@@ -18,14 +19,29 @@ namespace Durin
 		return 0;
 	}
 	enum class EPSOPhase : uint8 { Queued, Collecting, Compiling, Completed, Canceled, Retired };
-	struct FSubmittedMaterialPSO
+	struct FMaterialPSOValidationBatch
 	{
-		bool bAdmitted = false;
-		std::shared_ptr<PSOPrecacheValidation::FRecord> Validation;
-		FSubmittedMaterialPSO() = default;
-		FSubmittedMaterialPSO(FSubmittedMaterialPSO&&) noexcept = default;
-		auto operator=(FSubmittedMaterialPSO&&) noexcept -> FSubmittedMaterialPSO& = default;
-		~FSubmittedMaterialPSO() { if (!bAdmitted) PSOPrecacheValidation::Withdraw(Validation); }
+		std::vector<std::shared_ptr<PSOPrecacheValidation::FRecord>> Records;
+
+		auto Track(const FPSOPrecacheDataArray& Initializers) -> void
+		{
+			if (!PSOPrecacheValidation::IsEnabled()) return;
+			Records.reserve(Initializers.size());
+			for (const auto& Data : Initializers) Records.push_back(PSOPrecacheValidation::Track(Data));
+		}
+
+		auto Admit(size_t Index, const FPipelineState& Pipeline) -> void
+		{
+			if (Records.empty() || !Records[Index]) return;
+			PSOPrecacheValidation::Observe(Records[Index], Pipeline.GetStateObservation());
+			Records[Index].reset();
+		}
+
+		~FMaterialPSOValidationBatch()
+		{
+			for (const auto& Record : Records)
+				if (Record) PSOPrecacheValidation::Withdraw(Record);
+		}
 	};
 
 	struct FMaterialPSOPrecacheWork
@@ -147,7 +163,6 @@ namespace Durin
 		std::vector<std::weak_ptr<FMaterialPSOPrecacheWork>> Entries;
 		std::vector<std::shared_ptr<FMaterialPSOPrecacheWork>> Pending;
 		bool Closed = false;
-		FMaterialPSOSubmitter Submitter;
 		std::shared_ptr<std::atomic<uint64>> PreparationConfigVersion = std::make_shared<std::atomic<uint64>>(0);
 	};
 
@@ -210,16 +225,7 @@ namespace Durin
 		return Subscription;
 	}
 
-	FMaterialPSORequestManager::FMaterialPSORequestManager(FMaterialPSOSubmitter Submitter)
-		: State(std::make_unique<FState>())
-	{
-		State->Submitter = Submitter ? std::move(Submitter) : FMaterialPSOSubmitter{
-			[](const FPSOPrecacheData& Data) -> std::shared_ptr<FPipelineState> {
-				if (Data.GetType() == FPSOPrecacheData::EType::Graphics)
-					return PipelineStateCache::PrecacheGraphicsPipelineState(Data.GetGraphicsInitializer(), "MaterialPSOPrecache", Data.Priority);
-				return PipelineStateCache::PrecacheComputePipelineState(Data.GetComputeInitializer(), "MaterialPSOPrecache", Data.Priority);
-			}};
-	}
+	FMaterialPSORequestManager::FMaterialPSORequestManager() : State(std::make_unique<FState>()) {}
 	FMaterialPSORequestManager::~FMaterialPSORequestManager() { Close(); }
 	auto FMaterialPSORequestManager::PrecachePSOs(FMaterialPSOPrecacheParams Params) -> FMaterialPSOPrecacheRequestID
 	{
@@ -271,33 +277,31 @@ namespace Durin
 		AttachWork(Result.Observer, std::move(Work));
 		return Result;
 	}
-	static auto SubmitMaterialPSOs(FMaterialPSOPrecacheWork& Work, FPSOPrecacheDataArray& Initializers, const FMaterialPSOSubmitter& Submitter) -> void
+	static auto SubmitMaterialPSOs(FMaterialPSOPrecacheWork& Work, const FPSOPrecacheDataArray& Initializers) -> void
 	{
 		Work.Pipelines = uint32(Initializers.size());
-		std::vector<FSubmittedMaterialPSO> Slots(Initializers.size());
-		for (size_t Index = 0; Index < Slots.size(); ++Index)
-			Slots[Index].Validation = PSOPrecacheValidation::Track(Initializers[Index]);
+		FMaterialPSOValidationBatch Validation;
+		Validation.Track(Initializers);
 		std::optional<std::string> RequiredError;
 		for (size_t Index = 0; Index < Initializers.size(); ++Index) {
-			auto& Data = Initializers[Index];
-			auto& Slot = Slots[Index];
+			const auto& Data = Initializers[Index];
 			std::string Error;
-			try {
-				if (!Data.IsValid()) Error = "Invalid PSO precache initializer or priority.";
-				else {
-					Data.Priority = Data.bRequired ? std::max(Data.Priority, Work.Priority.load()) : EPSOPrecachePriority::Low;
-					auto Pipeline = Submitter(Data);
-					if (Work.GetState() != EMaterialPSOPrecacheState::Pending) break;
-					if (Pipeline) {
-						Pipeline->BoostPriority(Data.Priority);
-						PSOPrecacheValidation::Observe(Slot.Validation, Pipeline->GetStateObservation());
-						Slot.bAdmitted = true;
-						if (Data.bRequired) Work.RequiredPipelines.push_back(std::move(Pipeline));
-						continue;
-					}
-					Error = "Material PSO pipeline admission failed.";
+			if (!Data.IsValid()) Error = "Invalid PSO precache initializer or priority.";
+			else {
+				const auto Priority = Data.bRequired ? std::max(Data.Priority, Work.Priority.load()) : EPSOPrecachePriority::Low;
+				std::shared_ptr<FPipelineState> Pipeline;
+				if (Data.GetType() == FPSOPrecacheData::EType::Graphics)
+					Pipeline = PipelineStateCache::PrecacheGraphicsPipelineState(Data.GetGraphicsInitializer(), "MaterialPSOPrecache", Priority);
+				else
+					Pipeline = PipelineStateCache::PrecacheComputePipelineState(Data.GetComputeInitializer(), "MaterialPSOPrecache", Priority);
+				if (Work.GetState() != EMaterialPSOPrecacheState::Pending) break;
+				if (Pipeline) {
+					Validation.Admit(Index, *Pipeline);
+					if (Data.bRequired) Work.RequiredPipelines.push_back(std::move(Pipeline));
+					continue;
 				}
-			} catch (const std::exception& Exception) { Error = Exception.what(); }
+				Error = "Material PSO pipeline admission failed.";
+			}
 			if (Work.GetState() != EMaterialPSOPrecacheState::Pending) break;
 			if (Data.bRequired) {
 				if (!RequiredError) RequiredError = std::move(Error);
@@ -305,7 +309,7 @@ namespace Durin
 		}
 		if (RequiredError && Work.GetState() == EMaterialPSOPrecacheState::Pending) Work.Fail(std::move(*RequiredError));
 	}
-	auto FMaterialPSORequestManager::Pump(const FMaterialPSOCollector& Collector, const FMaterialPSOPrerequisites& Prepare) -> void
+	auto FMaterialPSORequestManager::Pump(const FMaterialPSOCollector& CollectPSOPrecacheData) -> void
 	{
 		std::vector<std::shared_ptr<FMaterialPSOPrecacheWork>> Entries;
 		{
@@ -337,17 +341,16 @@ namespace Durin
 			if (Work->Phase == EPSOPhase::Collecting) {
 				try {
 					auto Resources = Work->Resources;
-					const auto Prepared = Prepare ? Prepare(Work->Params, Resources) : FPSOCollectorResult{EPSOCollectorPreparation::Ready};
+					FPSOPrecacheDataArray Initializers;
+					const auto Result = CollectPSOPrecacheData(Work->Params, Resources, Initializers);
 					if (Work->GetState() != EMaterialPSOPrecacheState::Pending) { --Active; continue; }
-					if (Prepared.Status == EPSOCollectorPreparation::Pending) { Work->Resources = std::move(Resources); continue; }
-					if (Prepared.Status == EPSOCollectorPreparation::Canceled) Work->Phase = EPSOPhase::Canceled;
-					else if (Prepared.Status == EPSOCollectorPreparation::Failed) Work->Fail(Prepared.Error);
+					if (Result.Status == EPSOCollectorPreparation::Pending) { Work->Resources = std::move(Resources); continue; }
+					if (Result.Status == EPSOCollectorPreparation::Canceled) Work->Phase = EPSOPhase::Canceled;
+					else if (Result.Status == EPSOCollectorPreparation::Failed) Work->Fail(Result.Error);
 					else {
-						auto Initializers = Collector(Work->Params, Resources);
-						if (Work->GetState() != EMaterialPSOPrecacheState::Pending) { --Active; continue; }
 						Work->Resources.reset();
 						Work->Phase = EPSOPhase::Compiling;
-						SubmitMaterialPSOs(*Work, Initializers, State->Submitter);
+						SubmitMaterialPSOs(*Work, Initializers);
 					}
 				} catch (const std::exception& Exception) {
 					if (Work->GetState() == EMaterialPSOPrecacheState::Pending) Work->Fail(Exception.what());

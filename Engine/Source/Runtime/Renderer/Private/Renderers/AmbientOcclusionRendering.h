@@ -8,7 +8,7 @@
 
 namespace Durin
 {
-	class FGroundTruthAmbientOcclusionRenderer;
+	class FFullscreenGeometryResources;
 	class FRendererRDGAllocator;
 	struct FGBufferGraphOutput;
 	struct FSceneRenderTelemetry;
@@ -24,8 +24,8 @@ namespace Durin
 		bool bProductionDeferred)
 		-> std::optional<FAmbientOcclusionPassSettings>;
 
-	auto PrepareAmbientOcclusion_RenderThread(FRHICommandListImmediate& Commands,
-		FGroundTruthAmbientOcclusionRenderer& Renderer, FViewResourcePreparation& Demand,
+	RENDERER_API auto PrepareAmbientOcclusion_RenderThread(FRHICommandListImmediate& Commands,
+		FFullscreenGeometryResources& FullscreenGeometry, FViewResourcePreparation& Demand,
 		const std::optional<FAmbientOcclusionPassSettings>& Request)
 		-> std::optional<FAmbientOcclusionPassSettings>;
 
@@ -42,7 +42,7 @@ namespace Durin
 		const FSceneView& View;
 		const FGBufferGraphOutput& GBuffer;
 		FRendererRDGAllocator& Allocator;
-		FGroundTruthAmbientOcclusionRenderer& Renderer;
+		FFullscreenGeometryResources& FullscreenGeometry;
 		FSceneRenderTelemetry& Telemetry;
 		FSceneTextureExtent Extent;
 		const std::optional<FAmbientOcclusionPassSettings>& Prepared;

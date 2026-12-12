@@ -1,7 +1,5 @@
 #include "Resources/DefaultTextureResources.h"
 
-#include "Renderers/RendererResourceDiagnostics.h"
-#include "Resources/RendererResourceCoordinator.h"
 #include "RHI.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
@@ -12,66 +10,16 @@ namespace Durin
 	{
 		FDefaultTextureResources* GActiveDefaultTextureResources = nullptr;
 
-		auto CreateSolidTexture(
-			FRHICommandListImmediate& CommandList,
-			const char* DebugName,
-			const std::array<uint8, 4>& Color) -> FTextureRHIRef
+		auto CreateSolidTexture(FRHICommandListImmediate& CommandList, const FRHITextureCreateDesc& Desc,
+			const auto& Color, uint32 Slices = 1) -> FTextureRHIRef
 		{
-			FRHITextureCreateDesc Desc =
-				FRHITextureCreateDesc::Create2D(
-					DebugName, 1, 1, EPixelFormat::RGBA8_UNORM)
-				.SetFlags(ETextureCreateFlags::ShaderResource);
-			FTextureRHIRef Texture =
-				GDynamicRHI->RHICreateTexture(CommandList, Desc);
-			if (Texture != nullptr)
-			{
-				const FUpdateTextureRegion2D Region(
-					0, 0, 0, 0, 1, 1);
-				CommandList.UpdateTexture2D(Texture,
-					0,
-					0,
-					Region,
-					4,
-					std::as_bytes(std::span(Color)));
-				CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition{
-					Texture, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
-					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
-			}
-			return Texture;
-		}
-
-		auto CreateSolidCubeTexture(
-			FRHICommandListImmediate& CommandList,
-			const char* DebugName,
-			const std::array<uint8, 4>& Color) -> FTextureRHIRef
-		{
-			FRHITextureCreateDesc Desc =
-				FRHITextureCreateDesc::CreateCube(DebugName)
-				.SetExtent(1)
-				.SetFormat(EPixelFormat::RGBA8_UNORM)
-				.SetFlags(ETextureCreateFlags::ShaderResource);
-			FTextureRHIRef Texture =
-				GDynamicRHI->RHICreateTexture(CommandList, Desc);
-			if (Texture != nullptr)
-			{
-				const FUpdateTextureRegion2D Region(
-					0, 0, 0, 0, 1, 1);
-				for (uint32 ArraySlice = 0;
-					ArraySlice < TextureCubeFaceCount;
-					++ArraySlice)
-				{
-					CommandList.UpdateTexture2D(Texture,
-						0,
-						ArraySlice,
-						Region,
-						4,
-						std::as_bytes(std::span(Color)));
-
-				}
-				const std::array Transitions{FRHITextureTransition::Whole(
-					Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)};
-				CommandList.TransitionTextures(Transitions);
-			}
+			auto Texture = GDynamicRHI->RHICreateTexture(CommandList, Desc);
+			const FUpdateTextureRegion2D Region(0, 0, 0, 0, 1, 1);
+			const auto Bytes = std::as_bytes(std::span(Color));
+			for (uint32 Slice = 0; Slice < Slices; ++Slice)
+				CommandList.UpdateTexture2D(Texture, 0, Slice, Region, static_cast<uint32>(Bytes.size()), Bytes);
+			CommandList.TransitionTextures(std::array{FRHITextureTransition::Whole(
+				Texture, ERHIAccess::TransferWrite, ERHIAccess::GraphicsShaderRead)});
 			return Texture;
 		}
 
@@ -87,107 +35,72 @@ namespace Durin
 					.SetFlags(ETextureCreateFlags::ShaderResource);
 			FTextureRHIRef Texture =
 				GDynamicRHI->RHICreateTexture(CommandList, Desc);
-			if (Texture != nullptr)
-			{
-				const std::array Transition{FRHITextureTransition::Whole(
-					Texture, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead)};
-				CommandList.TransitionTextures(Transition);
-			}
+			const std::array Transition{FRHITextureTransition::Whole(
+				Texture, ERHIAccess::Discard, ERHIAccess::GraphicsShaderRead)};
+			CommandList.TransitionTextures(Transition);
 			return Texture;
 		}
 
-		auto CreateFlatNormalTexture(
-			FRHICommandListImmediate& CommandList) -> FTextureRHIRef
-		{
-			FRHITextureCreateDesc Desc = FRHITextureCreateDesc::Create2D(
-				"DefaultFlatNormal", 1, 1, EPixelFormat::RGBA32_FLOAT)
-				.SetFlags(ETextureCreateFlags::ShaderResource);
-			FTextureRHIRef Texture =
-				GDynamicRHI->RHICreateTexture(CommandList, Desc);
-			if (Texture != nullptr)
-			{
-				const std::array<float, 4> Color{0.5f, 0.5f, 1.0f, 1.0f};
-				const FUpdateTextureRegion2D Region(0, 0, 0, 0, 1, 1);
-				CommandList.UpdateTexture2D(Texture,
-					0,
-					0,
-					Region,
-					sizeof(Color),
-					std::as_bytes(std::span(Color)));
-				CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition{
-					Texture, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
-					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
-			}
-			return Texture;
-		}
 	}
 
-	FDefaultTextureResources::FDefaultTextureResources(
-		FRendererResourceCoordinator& InCoordinator)
-		: Coordinator(InCoordinator)
-	{
-	}
-
-	auto FDefaultTextureResources::Initialize_RenderThread(
-		FRHICommandListImmediate& CommandList) -> bool
+	auto FDefaultTextureResources::Initialize_RenderThread(FRHICommandListImmediate& CommandList) -> void
 	{
 		check(IsInRenderingThread());
-		using FResult = TRenderResourceCreateResult<FPayload>;
-		return Slot.Resolve(
-			Coordinator.GetGeneration_RenderThread(),
-			[&CommandList]() -> FResult {
-				FPayload Candidate;
-				Candidate.White = CreateSolidTexture(
-					CommandList, "DefaultWhite", {255, 255, 255, 255});
-				Candidate.Black = CreateSolidTexture(
-					CommandList, "DefaultBlack", {0, 0, 0, 255});
-				Candidate.FlatNormal = CreateFlatNormalTexture(CommandList);
-				Candidate.BlackCube = CreateSolidCubeTexture(
-					CommandList, "DefaultBlackCube", {0, 0, 0, 255});
-				Candidate.WhiteCube = CreateSolidCubeTexture(CommandList, "DefaultWhiteCube", {255,255,255,255});
-				Candidate.ShadowArray = CreateShadowArrayTexture(
-					CommandList, "DefaultShadowArray");
-
-				return FResult::Success(std::move(Candidate));
-			},
-			ReportRendererResourceCreateDiagnostic) != nullptr;
+		if (White) return;
+		const auto Solid2D = [&](const char* Name, EPixelFormat Format, const auto& Color) {
+			return CreateSolidTexture(CommandList, FRHITextureCreateDesc::Create2D(Name, 1, 1, Format)
+				.SetFlags(ETextureCreateFlags::ShaderResource), Color);
+		};
+		const auto SolidCube = [&](const char* Name, const std::array<uint8, 4>& Color) {
+			return CreateSolidTexture(CommandList, FRHITextureCreateDesc::CreateCube(Name)
+				.SetExtent(1).SetFormat(EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::ShaderResource),
+				Color, TextureCubeFaceCount);
+		};
+		constexpr std::array<uint8, 4> WhiteColor{255, 255, 255, 255};
+		constexpr std::array<uint8, 4> BlackColor{0, 0, 0, 255};
+		White = Solid2D("DefaultWhite", EPixelFormat::RGBA8_UNORM, WhiteColor);
+		Black = Solid2D("DefaultBlack", EPixelFormat::RGBA8_UNORM, BlackColor);
+		FlatNormal = Solid2D("DefaultFlatNormal", EPixelFormat::RGBA32_FLOAT, std::array{0.5f, 0.5f, 1.0f, 1.0f});
+		BlackCube = SolidCube("DefaultBlackCube", BlackColor);
+		WhiteCube = SolidCube("DefaultWhiteCube", WhiteColor);
+		ShadowArray = CreateShadowArrayTexture(CommandList, "DefaultShadowArray");
 	}
 
 	auto FDefaultTextureResources::Get_RenderThread(
 		EDefaultTexture Texture) const -> FRHITexture*
 	{
 		check(IsInRenderingThread());
-		const FPayload* Payload = Slot.GetPayload();
-		if (Payload == nullptr) return nullptr;
 		switch (Texture)
 		{
-		case EDefaultTexture::White: return Payload->White;
-		case EDefaultTexture::Black: return Payload->Black;
-		case EDefaultTexture::FlatNormal: return Payload->FlatNormal;
+		case EDefaultTexture::White: return White;
+		case EDefaultTexture::Black: return Black;
+		case EDefaultTexture::FlatNormal: return FlatNormal;
 		}
-		return Payload->White;
+		return White;
 	}
 
 	auto FDefaultTextureResources::GetCube_RenderThread(EDefaultTexture Texture) const -> FRHITexture*
 	{
 		check(IsInRenderingThread());
-		const FPayload* Payload = Slot.GetPayload();
-		if (!Payload) return nullptr;
-		return Texture == EDefaultTexture::White ? Payload->WhiteCube.GetReference()
-			: Texture == EDefaultTexture::Black ? Payload->BlackCube.GetReference() : nullptr;
+		return Texture == EDefaultTexture::White ? WhiteCube.GetReference()
+			: Texture == EDefaultTexture::Black ? BlackCube.GetReference() : nullptr;
 	}
 
 	auto FDefaultTextureResources::GetArray_RenderThread() const -> FRHITexture*
 	{
 		check(IsInRenderingThread());
-		const FPayload* Payload = Slot.GetPayload();
-		return Payload != nullptr ? Payload->ShadowArray.GetReference() : nullptr;
+		return ShadowArray.GetReference();
 	}
 
 	auto FDefaultTextureResources::ReleaseResources_RenderThread() -> void
 	{
 		check(IsInRenderingThread());
-		Slot.Reset();
+		White = nullptr;
+		Black = nullptr;
+		FlatNormal = nullptr;
+		BlackCube = nullptr;
+		WhiteCube = nullptr;
+		ShadowArray = nullptr;
 	}
 
 	auto SetActiveDefaultTextureResources(

@@ -1,8 +1,10 @@
 #include "Renderers/RenderStageTimings.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
-#include "Renderers/DirectionalShadowRenderer.h"
-#include "Renderers/SceneRenderingService.h"
+#include "Renderers/GBufferDebugRendering.h"
+#include "Renderers/PostProcessPasses.h"
+#include "Renderers/DeferredLighting.h"
+#include "Resources/RendererResources.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/VolumetricCloudRendering.h"
 #include "Renderers/SceneRenderer.h"
@@ -63,7 +65,6 @@ namespace Durin
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.RenderView");
 
 		// A collection callback may change qualification policy for the next view.
-		ViewInfo.Logical.Qualification = GetRendererQualificationPolicy();
 		FSceneRenderTelemetry& Telemetry = ViewInfo.Observation.Telemetry;
 		const bool bObserveViewTelemetry = IsViewRenderTelemetryObserved();
 		const bool bCapturePrimary = Family.bCaptureGraph && !bPrepareOnly && &ViewInfo == &Views.front();
@@ -81,7 +82,7 @@ namespace Durin
 			// Material resolution belongs to logical collection, before the resource
 			// stages. Preserve its pending result with the same preparation batch.
 			FViewResourcePreparation::FBatch Batch(Demand);
-			auto* DrawViewState = bPrepareOnly ? nullptr : Service.ViewStates.Find(ViewInfo.ViewStateId);
+			auto* DrawViewState = bPrepareOnly ? nullptr : SharedResources.ViewStates.Find(ViewInfo.ViewStateId);
 			Preparation = PrepareView_RenderThread(CommandList, ViewInfo, DrawViewState);
 		}
 		if (!Preparation) return Preparation.error();
@@ -110,7 +111,7 @@ namespace Durin
 		if (auto& Environment = ViewInfo.Logical.PreparedView->Environment)
 		{
 			FViewResourcePreparation::FBatch SkyBatch(Demand);
-			auto& Skydome = Service.SkydomeMeshPass;
+			auto& Skydome = SharedResources.SkydomeMeshPass;
 			if (!Skydome.EnsureResources_RenderThread() || !Skydome.PrepareMaterial_RenderThread(
 				CommandList, ViewInfo, Scene, *Environment, FamilyPipelineState.UsesDeferredSceneColor()))
 				return SkyBatch.HasResourcePending() ? ERenderViewResult::RendererResourcesPending : ERenderViewResult::RendererResourcesUnavailable;
@@ -130,7 +131,6 @@ namespace Durin
 	auto FSceneRenderer::SetupMeshDrawCommands(FRDGBuilder& Graph, FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo) -> ERenderViewResult
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.SetupMeshDrawCommands");
-		const auto& Qualification = ViewInfo.Logical.Qualification;
 		const auto& Options = Family.Options;
 		auto& Telemetry = ViewInfo.Observation.Telemetry;
 		auto& ViewPlan = *ViewInfo.Logical.PreparedView;
@@ -148,34 +148,7 @@ namespace Durin
 					ViewPlan.DirectionalShadow->StaticMeshes[Cascade], ViewInfo.Resolved.Scene.DirectionalShadow->StaticMeshes[Cascade], Options.bEnableDynamicInstancing, &Graph))
 					return ERenderViewResult::RendererResourcesUnavailable;
 			}
-		if (Qualification.ObserveAdmittedDraws)
-			Qualification.ObserveAdmittedDraws(ViewPlan);
 		return ERenderViewResult::Success;
-	}
-
-	auto FSceneRenderer::FinishSubmission(FViewInfo& ViewInfo, FRDGBuilder& Graph, FSceneViewStatistics* OutStatistics) -> void
-	{
-		auto& Telemetry = ViewInfo.Observation.Telemetry;
-		if (const auto& Shadow = ViewInfo.Resolved.Scene.DirectionalShadow; Shadow && Shadow->bEnabled)
-		{
-			const auto Count = ViewInfo.Logical.PreparedView->DirectionalShadow->View.CascadeCount;
-			FDirectionalShadowRenderer::Complete_RenderThread(std::span(Shadow->StaticMeshes).first(Count), Telemetry.View);
-		}
-		auto& GBuffer = Telemetry.View.GBuffer;
-		if (GBuffer.GPUCullingDispatchedViews != 0)
-		{
-			if (const auto Queues = Graph.GetPassQueueInfo(GBuffer.GPUCullingPass))
-			{
-				if (Queues->bUsesIndependentCompute) ++GBuffer.GPUCullingPhysicalComputeQueueViews;
-				else ++GBuffer.GPUCullingPhysicalGraphicsQueueViews;
-				if (Queues->Scheduled == ERDGQueueAssignment::AsyncCompute) ++GBuffer.GPUCullingScheduledAsyncQueueViews;
-				else ++GBuffer.GPUCullingScheduledGraphicsQueueViews;
-			}
-		}
-		FSceneTelemetryPublication(Telemetry, OutStatistics).Commit(
-			*ViewInfo.Logical.PreparedView, ViewInfo.Resolved.Scene, SortedLights, ViewInfo.ViewLightingChannelMask);
-		if (OutStatistics && ViewInfo.Observation.DrawCounter)
-			OutStatistics->Summary.DrawCalls = ViewInfo.Observation.DrawCounter->GetDrawCount();
 	}
 
 	void FSceneRenderer::PrepareFamilyLights()
@@ -278,7 +251,7 @@ namespace Durin
 			&& Scene && Scene->SkyLighting->WorldUpdateFrame != GRenderFrameCounterRenderThread)
 		{
 			FRenderPipelinePreparationBatch OptionalBatch(false);
-			Service.UpdateSkyLighting_RenderThread(Commands, *Scene);
+			SharedResources.UpdateSkyLighting_RenderThread(Commands, *Scene);
 		}
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
@@ -295,7 +268,7 @@ namespace Durin
 			if (Prep.DrawDemand.Requests)
 			{
 				Prep.DrawDemand.ObserveDraw(Outcome);
-				Service.CompleteViewPreparation(Scene, Handles[Index].Handle, Prep.DrawDemand.Descriptions, std::move(Prep.Requests));
+				SharedResources.CompleteViewPreparation(Scene, Handles[Index].Handle, Prep.DrawDemand.Descriptions, std::move(Prep.Requests));
 			}
 			if (Outcome != ERenderViewResult::Success) return Outcome;
 			const auto DrawSetup = SetupMeshDrawCommands(Graph, Commands, View);
@@ -356,19 +329,22 @@ namespace Durin
 			Result.PerViewStatistics.clear();
 			return Result;
 		}
-		FinishViews(Graph, Result);
+		FinishViews(Result);
 		if (bCountInvocation && !Result.PerViewStatistics.empty())
 			Result.PerViewStatistics.front().Summary.DrawCalls = Commands.GetNumRecordedDrawCommands() - DrawsBefore;
 		return Result;
 	}
 
-	auto FSceneRenderer::FinishViews(FRDGBuilder& Graph, FSceneViewFamilyResult& Result) -> void
+	auto FSceneRenderer::FinishViews(FSceneViewFamilyResult& Result) -> void
 	{
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
 			if (View.SceneResult != ERenderViewResult::Success) continue;
-			FinishSubmission(View, Graph, Index < Result.PerViewStatistics.size() ? &Result.PerViewStatistics[Index] : nullptr);
+			auto* Statistics = Index < Result.PerViewStatistics.size() ? &Result.PerViewStatistics[Index] : nullptr;
+			View.Observation.Telemetry.Publish(*View.Logical.PreparedView, View.Resolved.Scene, Statistics);
+			if (Statistics && View.Observation.DrawCounter)
+				Statistics->Summary.DrawCalls = View.Observation.DrawCounter->GetDrawCount();
 		}
 		if (std::ranges::none_of(Views, [](const auto& View) { return View.SceneResult == ERenderViewResult::Success; }))
 		{
@@ -397,7 +373,7 @@ namespace Durin
 	{
 		auto*& ViewState = ViewInfo.Transaction.ViewState;
 		auto& TemporalContext = ViewInfo.Transaction.Temporal;
-		ViewState = Service.ViewStates.Find(ViewInfo.ViewStateId);
+		ViewState = SharedResources.ViewStates.Find(ViewInfo.ViewStateId);
 		if (ViewState != nullptr && ViewState->GetVolumetricCloudHistory().IsSubmissionActive())
 		{
 			TemporalContext.OutputWidth = Output.GetSizeX();
@@ -451,12 +427,11 @@ namespace Durin
 	{
 		FViewResourcePreparation::FBatch FeatureBatch(Demand);
 		const bool bPrecache = Demand.Requests != nullptr;
-		const auto& Qualification = ViewInfo.Logical.Qualification;
 		const auto& PreparedView = *ViewInfo.Logical.PreparedView;
 		auto& FeaturePlan = ViewInfo.PipelineState;
 		auto& ResolvedSceneResources = ViewInfo.Resolved.Scene;
-		auto& StaticMeshRenderer = Service.StaticMeshRenderer;
-		auto& EditorAssistanceRenderer = Service.EditorAssistanceRenderer;
+		auto& StaticMeshRenderer = SharedResources.StaticMeshRenderer;
+		auto& EditorAssistanceRenderer = SharedResources.EditorAssistanceRenderer;
 		{
 			DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareFeatureResources");
 			const RendererEditorAssistance::FRequest EditorAssistanceRequest =
@@ -468,26 +443,27 @@ namespace Durin
 					CommandList, ViewInfo, EditorAssistanceRequest);
 			const auto OutputLoad = &ViewInfo != &Views.front() ? EPostProcessOutputLoad::Load
 				: FamilyPipelineState.bFamilyOutput ? EPostProcessOutputLoad::ClearFamily : EPostProcessOutputLoad::ClearView;
-			if (!Service.PostProcessRenderer.Prepare_RenderThread(CommandList, ViewInfo, Scene, Family.Options,
+			if (!PostProcess::Prepare(CommandList, SharedResources.FullscreenGeometry, SharedResources.PostProcess,
+				SharedResources.SurfaceMaterials, SharedResources.Coordinator.GetGeneration_RenderThread(), ViewInfo, Scene, Family.Options,
 				Output.GetFormat(), OutputLoad, ResolvedSceneResources.PostProcess))
 				return ERenderViewResult::RendererResourcesUnavailable;
 			const bool bWantsProductionDeferred = FamilyPipelineState.UsesDeferredSceneColor();
 			const bool bWantsIsolatedDeferred = ViewInfo.Logical.Requirements.bIsolatedDeferred;
-			if (bWantsProductionDeferred && !PrepareSingleLayerWaterResources(CommandList, Service.FullscreenGeometry,
+			if (bWantsProductionDeferred && !PrepareSingleLayerWaterResources(CommandList, SharedResources.FullscreenGeometry,
 				PreparedView.Receiver.StaticMeshes, ResolvedSceneResources,
-				!Qualification.Comparison.bDisableWaterReflections && Qualification.WaterVolumeReadback == EWaterVolumeReadback::None))
+				Family.Options.bEnableWaterReflections))
 				return ERenderViewResult::RendererResourcesUnavailable;
 			const FSceneTextureExtent OutputExtent{Output.GetSizeX(), Output.GetSizeY()};
 			ResolvedSceneResources.ContactShadow = PrepareContactShadow_RenderThread(CommandList,
-				Service.ContactShadowRenderer, ViewInfo, OutputExtent, FeaturePlan.ContactShadowRequest);
+				SharedResources.FullscreenGeometry, ViewInfo, OutputExtent, FeaturePlan.ContactShadowRequest);
 			ResolvedSceneResources.VolumetricCloudPasses = PrepareVolumetricCloudResources_RenderThread(CommandList,
 				{.View = ViewInfo,
 				 .Cloud = PreparedView.VolumetricCloud ? &*PreparedView.VolumetricCloud : nullptr,
 				 .bHasMainDirectionalLight = ViewInfo.Logical.MainDirectionalLight != nullptr,
 				 .Resolved = ResolvedSceneResources.VolumetricCloud ? &*ResolvedSceneResources.VolumetricCloud : nullptr,
-				 .bAllowCompute = !Qualification.Comparison.bForceFragmentVolumetricCloud,
+				 .bAllowCompute = Family.Options.bAllowVolumetricCloudCompute,
 				 .OutputExtent = OutputExtent, .bProductionDeferred = bWantsProductionDeferred},
-				Demand, Service.VolumetricCloudRenderer, Service.VolumetricCloudShadowRenderer);
+				Demand, SharedResources.VolumetricCloudRenderer, SharedResources.VolumetricCloudShadowRenderer);
 			const FRHICapabilities* Capabilities = GDynamicRHI
 				? GDynamicRHI->RHIGetCapabilities() : nullptr;
 			ResolvedSceneResources.GBufferInstanceCullingMode = EInstanceCullingMode::Disabled;
@@ -504,7 +480,7 @@ namespace Durin
 							? EInstanceCullingMode::Enabled : EInstanceCullingMode::ResourcesUnavailable;
 				}
 				FeatureBatch.Observe(StaticMeshRenderer.PrepareGBufferPipelines_RenderThread(
-					Service.GBufferRenderer, PreparedView.Receiver.StaticMeshes,
+					PreparedView.Receiver.StaticMeshes,
 					ResolvedSceneResources.Receiver.StaticMeshes));
 			}
 			const auto& Receiver = PreparedView.Receiver.StaticMeshes;
@@ -519,14 +495,14 @@ namespace Durin
 			if (bWantsProductionDeferred || bWantsIsolatedDeferred)
 			{
 				FViewResourcePreparation::FBatch DeferredBatch(Demand);
-				if (!Service.DeferredDirectionalLightingRenderer.EnsureResources_RenderThread(CommandList,
+				if (!DeferredLighting::PrepareResources(CommandList, SharedResources.FullscreenGeometry, SharedResources.DeferredLighting,
 					DeferredBatch, bWantsProductionDeferred, bWantsIsolatedDeferred, ResolvedSceneResources.Lighting.bDrawLocalLightVolumes))
 					return ERenderViewResult::RendererResourcesUnavailable;
 			}
 			ResolvedSceneResources.AmbientOcclusion = PrepareAmbientOcclusion_RenderThread(CommandList,
-				Service.GroundTruthAmbientOcclusionRenderer, Demand, FeaturePlan.AmbientOcclusionRequest);
+				SharedResources.FullscreenGeometry, Demand, FeaturePlan.AmbientOcclusionRequest);
 			if (FeaturePlan.bGBufferDebug
-				&& !Service.GBufferDebugRenderer.EnsureResources_RenderThread(CommandList, bPrecache))
+				&& !PrepareGBufferDebug_RenderThread(CommandList, SharedResources.FullscreenGeometry, bPrecache))
 			{
 				FeatureBatch.Observe(false);
 				FeaturePlan.bGBufferDebug = false;
@@ -543,13 +519,13 @@ namespace Durin
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ExecuteGraph");
 		FGPUTimingQueryRHIRef Timing;
-		if (Service.ViewGPUTimingSink && ShouldSampleRHIGPUTiming()) Timing = GDynamicRHI->RHICreateGPUTimingQuery();
+		if (SharedResources.ViewGPUTimingSink && ShouldSampleRHIGPUTiming()) Timing = GDynamicRHI->RHICreateGPUTimingQuery();
 		if (Timing) CommandList.BeginGPUTimingQuery(Timing);
-		Graph.Execute(CommandList, &Service.RDGAllocator);
+		Graph.Execute(CommandList, &SharedResources.RDGAllocator);
 		if (Timing)
 		{
 			CommandList.EndGPUTimingQuery(Timing);
-			Service.ViewGPUTimingSink(std::move(Timing));
+			SharedResources.ViewGPUTimingSink(std::move(Timing));
 		}
 		// A whole-view GPU timing query prevents dispatch inside the graph.
 		// Hand its closed prefix to RHI before later view/UI work is recorded.

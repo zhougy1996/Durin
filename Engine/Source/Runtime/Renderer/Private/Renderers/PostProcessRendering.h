@@ -9,10 +9,9 @@
 
 namespace Durin
 {
-	class FGBufferDebugRenderer;
+	class FFullscreenGeometryResources;
 	struct FGBufferGraphOutput;
 	enum class EGBufferDebugMode : uint8;
-	class FPostProcessRenderer;
 	struct FPreparedPostProcess;
 	struct FSceneRenderTelemetry;
 
@@ -36,8 +35,7 @@ namespace Durin
 		const FGBufferGraphOutput& GBuffer;
 		FRDGTextureRef IsolatedLighting = nullptr;
 		bool bDisplayIsolatedLighting = false;
-		FGBufferDebugRenderer& GBufferDebug;
-		FPostProcessRenderer& Renderer;
+		FFullscreenGeometryResources& FullscreenGeometry;
 		FSceneRenderTelemetry& Telemetry;
 		FRDGTextureRef Output = nullptr;
 		FSceneTextureExtent Extent;

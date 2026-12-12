@@ -3,28 +3,6 @@
 
 namespace Durin
 {
-	namespace
-	{
-		thread_local FRendererQualificationPolicy GRendererQualificationPolicy;
-	}
-
-	FScopedRendererQualificationPolicy::FScopedRendererQualificationPolicy(
-		FRendererQualificationPolicy Policy)
-		: Previous(std::move(GRendererQualificationPolicy))
-	{
-		GRendererQualificationPolicy = std::move(Policy);
-	}
-
-	FScopedRendererQualificationPolicy::~FScopedRendererQualificationPolicy()
-	{
-		GRendererQualificationPolicy = std::move(Previous);
-	}
-
-	auto GetRendererQualificationPolicy() -> FRendererQualificationPolicy
-	{
-		return GRendererQualificationPolicy;
-	}
-
 	namespace RendererSamples
 	{
 		TRendererSampleChannel<FGPUQuerySample> SceneColor;

@@ -1,4 +1,5 @@
 #include "Materials/MaterialShaderMap.h"
+#include "CoreGlobals.h"
 #include "Materials/MaterialTranslatedProgram.h"
 #include "Shader/ShaderMapPreparation.h"
 #include "Shader/MaterialShader.h"
@@ -94,7 +95,12 @@ namespace Durin
 	class FMeshMaterialShaderMapPayload
 	{
 	public:
-		std::shared_ptr<FShaderMapBase> ShaderMap;
+		FShaderMapBase ShaderMap;
+		// Per-frequency pointers borrow from ShaderMap for the lifetime of this payload.
+		static constexpr size_t NumFrequencies = static_cast<size_t>(EShaderFrequency::Count);
+		std::array<FShader*, NumFrequencies> Shaders{};
+		std::array<uint32, NumFrequencies> PermutationIds{};
+		bool bUsesMaterialView = false;
 		FMeshMaterialShaderMapIdentity Identity;
 		FXxHash128 CompatibilityHash;
 		std::string CompatibilityText;
@@ -255,16 +261,16 @@ namespace Durin
 	}
 
 	auto FMeshMaterialShaderMap::Assemble(const FMeshMaterialShaderMapCompileInput& Input,
-		const FShaderCompilerOutput& CompilerOutput, std::span<const FMaterialShaderEntryRequest* const> Entries,
+		std::span<const FShaderType* const> Stages, const FShaderCompilerOutput& CompilerOutput, std::span<const FMaterialShaderEntryRequest* const> Entries,
 		FMeshMaterialShaderMap& OutMap) -> FShaderMapQueryResult
 	{
 		FShaderOperationResult Result;
 
 		std::vector<std::pair<FXxHash128, std::string>> ExactTypes;
 		size_t MaterialTypeCount = 0;
-		for (size_t Index = 0; Index < Input.ShaderTypes.size(); ++Index)
+		for (size_t Index = 0; Index < Stages.size(); ++Index)
 		{
-			const auto* Type = Input.ShaderTypes[Index];
+			const auto* Type = Stages[Index];
 			if (IsMaterialShaderType(Type))
 				++MaterialTypeCount;
 			FMaterialShaderPermutationIdentity Permutation{
@@ -272,7 +278,7 @@ namespace Durin
 				.ShaderType = std::string(Type->GetName()),
 				.EntryPoint = std::string(Type->GetEntryPoint()),
 				.Target = Input.Target,
-				.PermutationId = Input.LocalPermutationId,
+				.PermutationId = Input.ShaderTypes.GetPermutationId(Type->GetFrequency()),
 				.Frequency = Type->GetFrequency()};
 			if (const auto* Entry = Entries[Index])
 			{
@@ -319,24 +325,30 @@ namespace Durin
 		}
 
 		auto Candidate = std::make_shared<FMeshMaterialShaderMapPayload>();
-		Candidate->ShaderMap = std::make_shared<FShaderMapBase>();
-		if (!(Result = Candidate->ShaderMap->Initialize(Input.ShaderTypes, CompilerOutput, Input.CompileOptions, true)))
+		if (!(Result = Candidate->ShaderMap.Initialize(Stages, CompilerOutput, Input.CompileOptions, true)))
 		{
 			return Result;
 		}
-		for (size_t Index = 0; Index < Input.ShaderTypes.size(); ++Index)
+		for (size_t Index = 0; Index < Stages.size(); ++Index)
 		{
-			const auto* Type = Input.ShaderTypes[Index];
-			FShader* Shader = Candidate->ShaderMap->GetShader(Type);
+			const auto* Type = Stages[Index];
+			FShader* Shader = Candidate->ShaderMap.GetShader(Type);
 			if (Shader == nullptr)
 			{
 				return std::unexpected(std::format("Material shader map is missing type '{}'.", (std::string(Type->GetName()))));
 			}
+			const auto Frequency = Type->GetFrequency();
+			const auto Stage = static_cast<size_t>(Frequency);
+			Candidate->Shaders[Stage] = Shader;
+			Candidate->PermutationIds[Stage] = Input.ShaderTypes.GetPermutationId(Frequency);
 			if (IsMaterialShaderType(Type))
 			{
 				auto* MaterialShader = static_cast<FMaterialShader*>(Shader);
 				if (const auto* Entry = Entries[Index])
+				{
+					Candidate->bUsesMaterialView |= Entry->Requirements.Context.bMaterialView;
 					MaterialShader->SetAcceptedParameterBindings(Entry->Bindings);
+				}
 				else if (const auto* D = FindMaterialShaderEntry(Type->GetName()))
 				{
 					const auto Bindings = ValidateMaterialShaderBindings(Shader->GetReflection(), D->ShaderType, D->Frequency, {}, {});
@@ -367,7 +379,10 @@ namespace Durin
 		FShaderOperationResult Result;
 		OutMap = {};
 
-		if (Input.ShaderTypes.empty())
+		auto Active = Input.ShaderTypes.ShaderType;
+		const auto End = std::remove(Active.begin(), Active.end(), nullptr);
+		const std::span<const FShaderType* const> Stages(Active.begin(), End);
+		if (Stages.empty())
 		{
 			return {ERenderResourceCreateErrorCategory::InvalidConfiguration, "Material shader map requires at least one shader type."};
 		}
@@ -384,21 +399,21 @@ namespace Durin
 			Material.OpacityMaskThreshold = FMaterialStaticProperties{}.OpacityMaskThreshold;
 
 		std::vector<const FShaderType*> FixedTypes;
-		std::vector<const FShaderCode*> SelectedGenerated(Input.ShaderTypes.size());
-		std::vector<const FMaterialShaderEntryRequest*> Entries(Input.ShaderTypes.size());
-		for (size_t Index = 0; Index < Input.ShaderTypes.size(); ++Index)
+		std::vector<const FShaderCode*> SelectedGenerated(Stages.size());
+		std::vector<const FMaterialShaderEntryRequest*> Entries(Stages.size());
+		for (size_t Index = 0; Index < Stages.size(); ++Index)
 		{
-			const auto* Type = Input.ShaderTypes[Index];
-			if (!Type) return {ERenderResourceCreateErrorCategory::InvalidConfiguration, "Material shader map contains a null shader type."};
+			const auto* Type = Stages[Index];
 			if (!Accepted || (Input.bUseFixedVertexStage && Type->GetFrequency() == EShaderFrequency::Vertex))
 			{
 				FixedTypes.push_back(Type);
 				continue;
 			}
-			const auto Slot = Accepted->FindShaderIndex(*Type, Input.VertexFactoryType, Input.LocalPermutationId);
+			const auto PermutationId = Input.ShaderTypes.GetPermutationId(Type->GetFrequency());
+			const auto Slot = Accepted->FindShaderIndex(*Type, Input.VertexFactoryType, PermutationId);
 			if (!Slot)
 				return std::unexpected(std::format("Accepted material program has no compatible stage for type '{}' permutation {}.",
-					Type->GetName(), Input.LocalPermutationId));
+					Type->GetName(), PermutationId));
 			const auto& Entry = Accepted->GetCompilationOutput().Entries[*Slot];
 			if (Entry.Shader.Material != Material)
 				return {ERenderResourceCreateErrorCategory::InvalidConfiguration, "Accepted material entry does not match the requested material properties."};
@@ -410,8 +425,10 @@ namespace Durin
 		std::vector<std::vector<const FShaderType*>> Groups;
 		for (const FShaderType* Type : FixedTypes)
 		{
-			auto Group = std::ranges::find_if(Groups, [Type](const auto& Existing) {
+			auto Group = std::ranges::find_if(Groups, [Type, &Input](const auto& Existing) {
 				return GetShaderDataDomain() != EShaderDataDomain::Cooked
+					&& Input.ShaderTypes.GetPermutationId(Type->GetFrequency()) == 0
+					&& Input.ShaderTypes.GetPermutationId(Existing.front()->GetFrequency()) == 0
 					&& Existing.front()->GetVirtualShaderPath() == Type->GetVirtualShaderPath();
 			});
 			if (Group == Groups.end()) Groups.push_back({Type});
@@ -424,10 +441,16 @@ namespace Durin
 			auto Options = Input.CompileOptions;
 			Options.VirtualShaderPath = Group.front()->GetVirtualShaderPath();
 			Options.EntryPoints.clear(); Options.Frequencies.clear();
+			const auto Frequency = Group.front()->GetFrequency();
+			const auto PermutationId = Input.ShaderTypes.GetPermutationId(Frequency);
 			for (const auto* Type : Group)
-				Type->ModifyCompilationEnvironment({Type, Type->GetVirtualShaderPath(), Type->GetEntryPoint(), Type->GetFrequency(), Options.Target, Input.LocalPermutationId, Input.VertexFactoryType}, Options);
-			const auto& RuntimeRequest = Group.front()->GetFrequency() == EShaderFrequency::Fragment
-				? Input.FixedFragmentRuntimeRequest : Input.FixedShaderRuntimeRequest;
+				Type->ModifyCompilationEnvironment({Type, Type->GetVirtualShaderPath(), Type->GetEntryPoint(),
+					Type->GetFrequency(), Options.Target, PermutationId, Input.VertexFactoryType}, Options);
+			if (GetShaderDataDomain() == EShaderDataDomain::Cooked && PermutationId != 0)
+				return {ERenderResourceCreateErrorCategory::InvalidConfiguration, "Cooked fixed shaders require permutation zero."};
+			std::string_view RuntimeRequest;
+			if (Frequency == EShaderFrequency::Vertex) RuntimeRequest = Input.FixedShaderRuntimeRequest;
+			if (Frequency == EShaderFrequency::Fragment) RuntimeRequest = Input.FixedFragmentRuntimeRequest;
 			if (!RuntimeRequest.empty() && GetShaderDataDomain() == EShaderDataDomain::Cooked)
 			{
 				FShaderCompilerOutput Output;
@@ -448,15 +471,15 @@ namespace Durin
 
 		FShaderCompilerOutput Combined;
 		Combined.Status = EShaderBuildStatus::Ok;
-		Combined.CompiledShaders.reserve(Input.ShaderTypes.size());
-		for (size_t Index = 0; Index < Input.ShaderTypes.size(); ++Index)
+		Combined.CompiledShaders.reserve(Stages.size());
+		for (size_t Index = 0; Index < Stages.size(); ++Index)
 		{
 			if (SelectedGenerated[Index] != nullptr)
 			{
 				Combined.CompiledShaders.push_back(*SelectedGenerated[Index]);
 				continue;
 			}
-			const FShaderType* Type = Input.ShaderTypes[Index];
+			const FShaderType* Type = Stages[Index];
 			const auto FoundMap = std::ranges::find_if(FixedMaps, [Type](const auto& Map) { return Map->FindShaderIndex(Type) != nullptr; });
 			if (FoundMap == FixedMaps.end() || !(*FoundMap)->GetCode())
 			{
@@ -466,12 +489,117 @@ namespace Durin
 				(*FoundMap)->GetCode()->GetCompiledShader(*(*FoundMap)->FindShaderIndex(Type)));
 		}
 
-		return Assemble(Input, Combined, Entries, OutMap);
+		return Assemble(Input, Stages, Combined, Entries, OutMap);
 	}
 
-	auto FMeshMaterialShaderMap::TryCompile(FMeshMaterialShaderMapCompileInput Input, FMeshMaterialShaderMap& OutMap) -> FShaderMapQueryResult
+	namespace
 	{
-		return Compile(std::move(Input), OutMap, false);
+		struct FRuntimeShaderEntry
+		{
+			FMaterialShaderQuery Query;
+			TRenderResourceCreationSlot<FMaterialShaders> Slot{ERenderResourceGenerationDependency::Shader};
+		};
+
+		// Only the render thread owns slots. Releasing a program on a worker must not
+		// destroy its RHI shaders there. Sweep expired programs as new maps arrive.
+		using FProgramOwner = std::weak_ptr<const FMaterialShaderMap>;
+		using FRuntimeShaderEntries = std::vector<std::unique_ptr<FRuntimeShaderEntry>>;
+		std::map<FProgramOwner, FRuntimeShaderEntries, std::owner_less<>> RuntimeShaderMaps;
+		FRuntimeShaderEntries FixedMeshShaders;
+		size_t NextShaderSweep = 64;
+	}
+
+	auto FMaterialShaderMap::ReleaseRHIForAllResources() -> void
+	{
+		check(IsInRenderingThread());
+		RuntimeShaderMaps.clear();
+		FixedMeshShaders.clear();
+		NextShaderSweep = 64;
+	}
+
+	auto FMaterialShaderMap::TryGetShaders(const std::shared_ptr<const FMaterialShaderMap>& Program,
+		const FMaterialShaderQuery& Query, const FRenderResourceGeneration& Generation, FMaterialShaders& Out) -> FShaderMapQueryResult
+	{
+		check(IsInRenderingThread());
+		const auto& Types = Query.Types;
+		if (RuntimeShaderMaps.size() >= NextShaderSweep)
+		{
+			std::erase_if(RuntimeShaderMaps, [](const auto& Pair) { return Pair.first.expired(); });
+			NextShaderSweep = RuntimeShaderMaps.size() * 2 + 64;
+		}
+		auto& Entries = Program ? RuntimeShaderMaps[Program] : FixedMeshShaders;
+		const auto Found = std::ranges::find_if(Entries, [&](const auto& Entry) {
+			return Entry->Query == Query;
+		});
+		auto& Entry = Found == Entries.end()
+			? Entries.emplace_back(std::make_unique<FRuntimeShaderEntry>(Query)) : *Found;
+		auto& Slot = Entry->Slot;
+		using FResult = TRenderResourceCreateResult<FMaterialShaders>;
+		const auto* Shaders = Slot.Resolve(Generation, [&]() -> FResult {
+			FMaterialShaders Candidate;
+			const auto Result = FMeshMaterialShaderMap::TryCompile(Program, Query, {}, Candidate);
+			if (Result.Status == ERenderResourceAvailability::Pending) return FResult::Pending();
+			if (Result.Status == ERenderResourceAvailability::Canceled) return FResult::Canceled();
+			if (!Result)
+			{
+				using EDependency = ERenderResourceGenerationDependency;
+				auto Retry = EDependency::Shader | EDependency::Manual;
+				if (Result.FailureCategory == ERenderResourceCreateErrorCategory::RHIResource)
+					Retry = Retry | EDependency::Device;
+				std::string Identity;
+				for (const auto* Type : Types.ShaderType)
+				{
+					if (!Type) continue;
+					if (!Identity.empty()) Identity += " / ";
+					Identity += std::format("{}[{}]", Type->GetName(), Types.GetPermutationId(Type->GetFrequency()));
+				}
+				return FResult::Failure({.Category = Result.FailureCategory,
+					.Reason = ERenderResourceCreateErrorReason::ShaderFailure, .Context = "MaterialShaderMap",
+					.Identity = std::move(Identity),
+					.Cause = Result.Error, .RetryDependencies = Retry});
+			}
+			return FResult::Success(std::move(Candidate));
+		}, [](const FRenderResourceCreateDiagnostic& Diagnostic) {
+			if (Diagnostic.Kind == ERenderResourceCreateDiagnosticKind::Failure && Diagnostic.Error)
+				DURIN_ERROR("{}", FormatRenderResourceCreateError(*Diagnostic.Error));
+		});
+		if (!Shaders)
+		{
+			if (const auto* Error = Slot.GetFailure()) return {Error->Category, Error->Cause};
+			return {Slot.GetAvailability()};
+		}
+		Out = *Shaders;
+		return {};
+	}
+
+	auto FMeshMaterialShaderMap::TryCompile(const std::shared_ptr<const FMaterialShaderMap>& Program,
+		const FMaterialShaderQuery& Query, const FShaderCompileOptions& Options, FMaterialShaders& OutShaders) -> FShaderMapQueryResult
+	{
+		const auto& Types = Query.Types;
+		const auto* Factory = Query.VertexFactoryType;
+		if (!Program && !Factory)
+			return {ERenderResourceCreateErrorCategory::InvalidConfiguration, "Standalone material stages require an accepted program."};
+		for (const auto* Type : Types.ShaderType)
+		{
+			if (Type && (!IsMaterialShaderType(Type) || (!Factory && IsMeshMaterialShaderType(Type))))
+				return {ERenderResourceCreateErrorCategory::InvalidConfiguration, "Invalid material stage or missing vertex factory."};
+		}
+
+		FMaterialShaders Selected;
+		auto Result = Compile({
+			.Identity = Query.Identity,
+			.Target = Program ? Program->Target : "vulkan-spirv-1.5",
+			.VertexFactoryType = Factory,
+			.MeshPassKey = Query.MeshPassKey,
+			.ShaderTypes = Types,
+			.CompileOptions = Options,
+			.FixedShaderRuntimeRequest = Query.FixedVertexRuntimeRequest,
+			.FixedFragmentRuntimeRequest = Query.FixedFragmentRuntimeRequest,
+			.AcceptedMap = Program,
+			.bUseFixedVertexStage = !Query.FixedVertexRuntimeRequest.empty()}, Selected.Owner, false);
+		if (!Result) return Result;
+		OutShaders = std::move(Selected);
+		return {};
 	}
 
 	auto FMeshMaterialShaderMap::TryCompileSync(FMeshMaterialShaderMapCompileInput Input, FMeshMaterialShaderMap& OutMap) -> FShaderCompletion
@@ -504,23 +632,32 @@ namespace Durin
 	auto FMeshMaterialShaderMap::GetPipelineLayout() const
 		-> const FPipelineLayoutDesc&
 	{
-		check(Payload && Payload->ShaderMap);
-		return Payload->ShaderMap->GetMergedPipelineLayout();
-	}
-
-	auto GetShaderFromMaterialPayloadImpl(
-		const std::shared_ptr<FMeshMaterialShaderMapPayload>& Payload,
-		const FMaterialShaderType* Type) -> FShader*
-	{
-		return Payload && Payload->ShaderMap
-			? Payload->ShaderMap->GetShader(Type) : nullptr;
-	}
-
-	auto GetMaterialPayloadIdentityImpl(
-		const std::shared_ptr<FMeshMaterialShaderMapPayload>& Payload)
-		-> const FMeshMaterialShaderMapIdentity&
-	{
 		check(Payload);
-		return Payload->Identity;
+		return Payload->ShaderMap.GetMergedPipelineLayout();
+	}
+
+	auto FMeshMaterialShaderMap::GetShader(EShaderFrequency Frequency) const -> FShader*
+	{
+		const auto Index = static_cast<size_t>(Frequency);
+		return Payload && Index < Payload->Shaders.size() ? Payload->Shaders[Index] : nullptr;
+	}
+
+	auto FMaterialShaders::MatchesShaderTypes(const FMaterialShaderTypes& Types) const -> bool
+	{
+		if (!Owner) return false;
+		const auto& Payload = *Owner.Payload;
+		for (size_t Index = 0; Index < Payload.Shaders.size(); ++Index)
+		{
+			const auto Frequency = static_cast<EShaderFrequency>(Index);
+			const auto* Shader = Payload.Shaders[Index];
+			if ((Shader ? Shader->GetType() : nullptr) != Types.GetShaderType(Frequency)
+				|| Payload.PermutationIds[Index] != Types.GetPermutationId(Frequency)) return false;
+		}
+		return true;
+	}
+
+	auto FMaterialShaders::UsesMaterialView() const -> bool
+	{
+		return Owner && Owner.Payload->bUsesMaterialView;
 	}
 }

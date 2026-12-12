@@ -4,9 +4,6 @@
 
 #include "DynamicRHI.h"
 #include "RHI.h"
-#include "Renderers/DeferredDirectionalLightingRenderer.h"
-#include "Renderers/GBufferRenderer.h"
-#include "Renderers/GroundTruthAmbientOcclusionRenderer.h"
 #include "Renderers/VolumetricCloudRenderer.h"
 #include "Renderers/VolumetricCloudShadowRenderer.h"
 
@@ -16,59 +13,6 @@ namespace Durin::Tests
 	class FRendererFeatureTargetFixture final
 	{
 	public:
-		static auto CreateGBuffer(uint32 Width, uint32 Height)
-			-> std::optional<FGBufferRenderer::FTargets>
-		{
-			if (Width == 0 || Height == 0
-				|| FGBufferRenderer::CalculateTargetBytes(Width, Height)
-					> FGBufferRenderer::MaximumRetainedBytes)
-				return std::nullopt;
-			auto Textures = CreateTextures(FGBufferRenderer::DescribeTargets(
-				Width, Height));
-			if (!Textures) return std::nullopt;
-			return FGBufferRenderer::FTargets{
-				.Material = (*Textures)[0], .Normals = (*Textures)[1],
-				.Surface = (*Textures)[2]};
-		}
-
-		static auto CreateAmbientOcclusion(uint32 Width, uint32 Height,
-			EGroundTruthAmbientOcclusionQuality Quality)
-			-> std::optional<FGroundTruthAmbientOcclusionRenderer::FTargets>
-		{
-			if (Width == 0 || Height == 0
-				|| Quality >= EGroundTruthAmbientOcclusionQuality::Count
-				|| FGroundTruthAmbientOcclusionRenderer::CalculateTargetBytes(
-					Width, Height, Quality)
-					> FGroundTruthAmbientOcclusionRenderer::MaximumRetainedBytes)
-				return std::nullopt;
-			auto Textures = CreateTextures(
-				FGroundTruthAmbientOcclusionRenderer::DescribeTargets(
-					Width, Height, Quality));
-			if (!Textures) return std::nullopt;
-			const bool bHalf = Quality
-				== EGroundTruthAmbientOcclusionQuality::HalfResolution;
-			return FGroundTruthAmbientOcclusionRenderer::FTargets{
-				.Raw = (*Textures)[0], .Scratch = (*Textures)[1],
-				.Selector = bHalf ? (*Textures)[2] : FTextureRHIRef{},
-				.Resolved = bHalf ? (*Textures)[3] : FTextureRHIRef{},
-				.Quality = Quality};
-		}
-
-		static auto CreateDeferred(uint32 Width, uint32 Height)
-			-> std::optional<FDeferredDirectionalLightingRenderer::FTargets>
-		{
-			if (Width == 0 || Height == 0
-				|| FDeferredDirectionalLightingRenderer::CalculateTargetBytes(
-					Width, Height)
-					> FDeferredDirectionalLightingRenderer::MaximumRetainedBytes)
-				return std::nullopt;
-			auto Texture = RHICreateTexture(
-				FDeferredDirectionalLightingRenderer::DescribeTarget(Width, Height));
-			return Texture ? std::optional{
-				FDeferredDirectionalLightingRenderer::FTargets{
-					.Color = std::move(Texture)}} : std::nullopt;
-		}
-
 		static auto CreateCloudFragment(uint32 Width, uint32 Height)
 			-> std::optional<FVolumetricCloudRenderer::FTargets>
 		{

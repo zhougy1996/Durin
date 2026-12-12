@@ -10,6 +10,7 @@
 #include "Rendering/MonaRHIRenderer.h"
 #include "Application/MonaApplication.h"
 #include "ApplicationCoreGlobals.h"
+#include "CoreGlobals.h"
 #include "Project/Project.h"
 #include "Interfaces/IProjectManager.h"
 #include "Misc/Paths.h"
@@ -321,13 +322,19 @@ TEST_F(FEditorToolTests, AutomationWaitsForDocumentCompletionAndPrimaryScenePres
 	auto Window = std::make_shared<MWindow>();
 	FEditorEngineTestAccess::SetStartupWindow(*Editor, Window);
 	ASSERT_FALSE(Mona::FMonaApplication::IsInitialized());
-	const auto PreviousApplication = GApp;
-	Mona::FMonaApplication::Create();
+	// Closing the last Mona window requests process exit, even for this offscreen host.
 	struct FRestoreApplication
 	{
-		std::shared_ptr<FGenericApplication> Previous;
-		~FRestoreApplication() { Mona::FMonaApplication::Shutdown(); GApp = std::move(Previous); }
-	} RestoreApplication{PreviousApplication};
+		std::shared_ptr<FGenericApplication> Previous = GApp;
+		bool bPreviousExit = GIsRequestingExit;
+		~FRestoreApplication()
+		{
+			Mona::FMonaApplication::Shutdown();
+			GApp = std::move(Previous);
+			GIsRequestingExit = bPreviousExit;
+		}
+	} RestoreApplication;
+	Mona::FMonaApplication::Create();
 	// Renderer initialization alone creates no native windows or RHI viewports.
 	Mona::FMonaApplication::Get().InitializeRenderer(false);
 	auto& Renderer = static_cast<Mona::FMonaRHIRenderer&>(*Mona::FMonaApplication::Get().GetRenderer());

@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "Scene.h"
-#include "Renderers/SceneRenderingService.h"
+#include "Resources/RendererResources.h"
 #include "SceneOwnership.h"
 #include "Math/Operations.h"
 #include "RenderingThread.h"
@@ -18,7 +18,7 @@ namespace Durin
 		static auto FindViewState_RenderThread(FScene& Scene, FSceneViewStateId Id) -> FSceneViewState*
 		{
 			check(IsInRenderingThread());
-			return Scene.Renderer->ViewStates.Find(Id);
+			return Scene.GetRendererResources().ViewStates.Find(Id);
 		}
 
 		static auto CreateScene() -> FScenePtr

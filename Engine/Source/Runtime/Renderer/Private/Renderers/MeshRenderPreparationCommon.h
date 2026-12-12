@@ -50,16 +50,6 @@ namespace Durin
 		Spline
 	};
 
-	struct FMeshShaderMapKey
-	{
-		FMeshMaterialShaderMapIdentity Material;
-		EVertexDeformationDomain VertexDomain = EVertexDeformationDomain::Local;
-		FXxHash64 FactoryKey;
-		FXxHash64 LayoutKey;
-		RendererPrivate::EMeshPipelinePass FragmentPass = RendererPrivate::EMeshPipelinePass::Forward;
-		auto operator==(const FMeshShaderMapKey&) const -> bool = default;
-	};
-
 	struct FEffectiveMeshPipelineKey
 	{
 		FMaterialPlanningPassIdentity Material;
@@ -140,9 +130,17 @@ namespace Durin
 
 
 	class FRHIShaderParameterBatch;
-	namespace RendererPrivate { struct FMeshPipelineIdentity; struct FMeshDrawCommandPassStats; struct FMeshDrawShaderBindings; struct FMeshDrawCommand; struct FCachedMeshDrawCommandInfo; struct FMeshPassPipeline; class FDynamicMeshDrawCommandStorage; }
 	namespace RendererPrivate
 	{
+		struct FGraphicsMinimalPipelineStateInitializer;
+		using FGraphicsMinimalPipelineStateId = std::shared_ptr<const FGraphicsMinimalPipelineStateInitializer>;
+		struct FMeshDrawCommandPassStats;
+		struct FMeshDrawShaderBindings;
+		struct FMeshDrawCommand;
+		struct FCachedMeshDrawCommandInfo;
+		struct FMeshPassPipeline;
+		class FDynamicMeshDrawCommandStorage;
+
 		// A single lookup returns command memory and the matching source-invalidation receipt.
 		struct FCachedMeshDrawCommand
 		{
@@ -154,6 +152,7 @@ namespace Durin
 
 
 	class FRHICommandList;
+	class FRHIParallelRenderPassInfo;
 	template<typename T> class TRDGUniformBufferRef;
 	struct FInstanceIdShaderParameters;
 	struct FShaderBindingState
@@ -175,7 +174,9 @@ namespace Durin
 	{
 		RENDERER_API auto SelectInstanceIdUniform(FRHICommandList& Commands, TRDGUniformBufferRef<FInstanceIdShaderParameters> Ids) -> bool;
 		uint32 DrawCalls = 0;
-		std::shared_ptr<const RendererPrivate::FMeshPipelineIdentity> PipelineId;
+		const FRHICommandList* CommandList = nullptr;
+		std::shared_ptr<const FRHIParallelRenderPassInfo> RenderPass;
+		RendererPrivate::FGraphicsMinimalPipelineStateId PipelineId;
 		FShaderBindingState Vertex, Fragment;
 		std::vector<FMeshDrawVertexStream> VertexStreams;
 		FRHIBuffer* IndexBuffer = nullptr;

@@ -152,15 +152,17 @@ namespace Durin::RendererPrivate
 		{
 			const uint32 Count = std::min(DrawsPerTask, NumMeshDrawCommands - First);
 			auto Prepare = [&](FRHISubCommandList& Child) {
-				const FMeshPipelineIdentity* PreviousPipelineId = nullptr;
+				const FGraphicsMinimalPipelineStateInitializer* PreviousPipelineId = nullptr;
 				for (const auto& Visible : std::span(VisibleMeshDrawCommands).subspan(StartIndex + First, Count))
 				{
-					const auto* Pipeline = Visible.Command ? Visible.Command->Pipeline : nullptr;
-					if (!Visible.bSourceReady || !Pipeline || Pipeline->GetIdentity().get() == PreviousPipelineId) continue;
-					PreviousPipelineId = Pipeline->GetIdentity().get();
-					if (const auto& Initializer = Pipeline->GetInitializer().PipelineInitializer)
-						Outputs[TaskIndex].RequiredPipelines.push_back(
-							PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Child, *Initializer));
+					if (!Visible.bSourceReady || !Visible.Command) continue;
+					const auto* State = Visible.Command->CachedPipelineId.get();
+					if (!State || State == PreviousPipelineId || !State->IsBound()) continue;
+					PreviousPipelineId = State;
+					auto Initializer = State->AsGraphicsPipelineStateInitializer();
+					Child.ApplyCachedRenderTargets(Initializer);
+					Outputs[TaskIndex].RequiredPipelines.push_back(
+						PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Child, Initializer));
 				}
 			};
 			auto Task = ParallelCommandListSet->NewParallelCommandList("Renderer.DrawVisibleMeshCommands",
@@ -229,10 +231,9 @@ namespace Durin::RendererPrivate
 
 	auto FMeshDrawCommand::MatchesForDynamicInstancing(const FMeshDrawCommand& Other) const -> bool
 	{
-		if (!bFinalized || !Other.bFinalized || !Pipeline || !Other.Pipeline || IndirectArgs || Other.IndirectArgs
-			|| !Pipeline->GetInitializer().VertexDeclaration || !Other.Pipeline->GetInitializer().VertexDeclaration) return false;
-		const auto A = Pipeline->GetIdentity(), B = Other.Pipeline->GetIdentity();
-		return (A == B || *A == *B)
+		if (!bFinalized || !Other.bFinalized || !CachedPipelineId || !Other.CachedPipelineId || IndirectArgs || Other.IndirectArgs
+			|| !CachedPipelineId->VertexDeclaration || !Other.CachedPipelineId->VertexDeclaration) return false;
+		return CachedPipelineId == Other.CachedPipelineId && Selection == Other.Selection
 			&& VertexStreams == Other.VertexStreams && IndexBuffer == Other.IndexBuffer && IndexBufferOffset == Other.IndexBufferOffset
 			&& GeometryWithoutInstanceOffset(*this) == GeometryWithoutInstanceOffset(Other)
 			&& VertexBindings == Other.VertexBindings && FragmentBindings == Other.FragmentBindings && DepthBias == Other.DepthBias;
@@ -242,7 +243,8 @@ namespace Durin::RendererPrivate
 	{
 		// A hash only narrows candidates. Full effective state, including PSO values,
 		// layout and bindings, is compared before a command enters the same bucket.
-		size_t Hash = BindingHash(VertexBindings); Combine(Hash, BindingHash(FragmentBindings));
+		size_t Hash = std::hash<const void*>{}(CachedPipelineId.get());
+		Combine(Hash, BindingHash(VertexBindings)); Combine(Hash, BindingHash(FragmentBindings));
 		Combine(Hash, reinterpret_cast<uintptr_t>(IndexBuffer)); Combine(Hash, IndexBufferOffset);
 		for (const auto& Stream : VertexStreams)
 		{
@@ -263,8 +265,8 @@ namespace Durin::RendererPrivate
 	auto FVisibleMeshDrawCommand::MatchesForDynamicInstancing(const FVisibleMeshDrawCommand& Other) const -> bool
 	{
 		if (!Command || !Other.Command || !Pass || !Other.Pass) return false;
-		if (!Command->bFinalized || !Other.Command->bFinalized || !Command->Pipeline || !Other.Command->Pipeline
-			|| !Command->Pipeline->GetInitializer().VertexDeclaration || !Other.Command->Pipeline->GetInitializer().VertexDeclaration
+		if (!Command->bFinalized || !Other.Command->bFinalized || !Command->CachedPipelineId || !Other.Command->CachedPipelineId
+			|| !Command->CachedPipelineId->VertexDeclaration || !Other.Command->CachedPipelineId->VertexDeclaration
 			|| Command->IndirectArgs || Other.Command->IndirectArgs) return false;
 		const bool SameCommand = Command == Other.Command;
 		return (SameCommand || Command->MatchesForDynamicInstancing(*Other.Command))

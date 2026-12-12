@@ -22,6 +22,7 @@
 #include "VulkanEngineTestSupport.h"
 #include "WaterBodyActor.h"
 #include "WaterRenderingTestSupport.h"
+#include "WaterNormalCapture.h"
 #include "WaterSubsystem.h"
 #include "WaterZone.h"
 
@@ -209,7 +210,7 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 		};
 		const auto Target = FRHITextureCreateDesc::Create2D("WaterZone", Width, Width, EPixelFormat::SRGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource);
-		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, {}, nullptr, Reads);
+		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, nullptr, Reads);
 		ASSERT_EQ(Result, ERenderViewResult::Success);
 		ASSERT_EQ(DepthPixels.size(), Width * Width * sizeof(float));
 		EnqueueRenderCommand("InspectWaterTileLOD", [&](FRHICommandListImmediate& Commands) {
@@ -263,13 +264,10 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 		View.ViewMatrix[3] = FVector4(-Center, 0, 1);
 		View.ProjectionMatrix[0][0] = View.ProjectionMatrix[1][1] = 1. / 1.5;
 		auto Reads = std::make_shared<Durin::Tests::FPassCapture>();
-		Reads->PreDisplay = [&](FRDGBuilder& Graph, const FPreDisplayInputs& Inputs) {
-			return AddPreDisplayReadbackPass(Graph, Inputs, &Pixels);
-		};
+		CaptureWaterNormals(*Reads, Pixels);
 		const auto Target = FRHITextureCreateDesc::Create2D("WaterNormals", Width, Width, EPixelFormat::SRGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
-		const FRendererQualificationPolicy Policy{.WaterVolumeReadback = EWaterVolumeReadback::SurfaceNormal};
-		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, Policy, nullptr, Reads), ERenderViewResult::Success);
+		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, nullptr, Reads), ERenderViewResult::Success);
 		ASSERT_EQ(Pixels.size(), Width * Width * 8u);
 	};
 	FByteBuffer Near, Mid, Far, NearLater, FarLater;
@@ -279,11 +277,9 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 	ASSERT_NO_FATAL_FAILURE(CaptureNormals(5, Time + 1, NearLater));
 	ASSERT_NO_FATAL_FAILURE(CaptureNormals(80, Time + 1, FarLater));
 	const auto ReadSlope = [&](const FByteBuffer& Pixels, uint32 X, uint32 Y) {
-		std::array<uint16, 3> Half;
-		std::memcpy(Half.data(), Pixels.data() + (Y * Width + X) * 8, 6);
-		const double Z = glm::unpackHalf2x16(Half[2]).x;
-		EXPECT_GT(Z, .9);
-		return FVector2(glm::unpackHalf2x16(Half[0]).x, glm::unpackHalf2x16(Half[1]).x) / Z;
+		const auto N = ReadWaterNormal(Pixels, Y * Width + X);
+		EXPECT_GT(N.z, .9);
+		return FVector2(N.x, N.y) / N.z;
 	};
 	double NearMotion = 0, FarMotion = 0, Difference = 0;
 	for (uint32 Y = 76; Y < 90; ++Y)

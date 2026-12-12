@@ -1,4 +1,3 @@
-#include "SceneInfo.h"
 #include "Renderers/SceneRenderTelemetry.h"
 
 #include "Renderers/SceneRenderGraphTypes.h"
@@ -118,7 +117,6 @@ namespace Durin
 		Telemetry.SplineMesh.VisibleSplineMeshCandidates = StaticMeshes.VisibleSplineCandidates;
 		Telemetry.SplineMesh.RejectedSplineMeshPrimitives = StaticMeshes.RejectedSplinePrimitives;
 		Telemetry.SplineMesh.PreparedSplineMeshSections = StaticMeshes.PreparedSplineSections;
-		Telemetry.SplineMesh.RetainedSplineMeshDeformationBytes = StaticMeshes.RetainedSplineDeformationBytes;
 		Telemetry.SplineMesh.AcceptedSplineMeshDynamicUpdates = StaticMeshes.AcceptedSplineDynamicUpdates;
 		Telemetry.StaticMesh.PreparedStaticMeshSections = StaticMeshes.SelectedSections;
 		Telemetry.StaticMesh.StaticMeshProjectedSizeFallbacks =
@@ -154,28 +152,47 @@ namespace Durin
 		Telemetry.StaticMesh.PreparedSurfaceBindingBatches = Resolved.Observations.PreparedSurfaceBindingBatches;
 	}
 
-	auto FSceneTelemetryPublication::Commit(const FSceneRenderPlan& Prepared, const FResolvedSceneResources& Resolved,
-		const FSortedLightSetSceneInfo& FamilyLights, uint8 ViewLightingChannelMask) -> void
+	static auto ReduceShadowTelemetry(std::span<const FResolvedStaticMeshView> Cascades,
+		FViewRenderTelemetry& Telemetry, bool bDetailed) -> void
 	{
-		if (bCommitted) return;
-		bCommitted = true;
+		for (uint32 CascadeIndex = 0; CascadeIndex < Cascades.size(); ++CascadeIndex)
+		{
+			const auto& Observations = Cascades[CascadeIndex].Observations;
+			Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions += Observations.NativeDrawSubmissions;
+			if (!bDetailed) continue;
+			Telemetry.DirectionalShadow.ShadowPrimitiveUniformUploads += Observations.PrimitiveUniformUploads;
+			Telemetry.DirectionalShadow.ShadowPrimitiveUniformReuses += Observations.PrimitiveUniformReuses;
+			Telemetry.DirectionalShadow.ShadowPersistentCommandHits += Observations.PersistentCommandHits;
+			Telemetry.DirectionalShadow.ShadowPersistentCommandMisses += Observations.PersistentCommandMisses;
+			auto& CascadeTelemetry = Telemetry.DirectionalShadow.ShadowCascades[CascadeIndex];
+			CascadeTelemetry.AttemptedDraws = Observations.AttemptedDraws;
+			CascadeTelemetry.SuccessfulDraws = Observations.SuccessfulDraws;
+			CascadeTelemetry.RejectedDraws = Observations.RejectedDraws;
+			Telemetry.DirectionalShadow.ShadowAttemptedDraws += CascadeTelemetry.AttemptedDraws;
+			Telemetry.DirectionalShadow.ShadowSuccessfulDraws += CascadeTelemetry.SuccessfulDraws;
+		}
+		if (!bDetailed) return;
+		Telemetry.DirectionalShadow.ShadowRejectedDraws =
+			Telemetry.DirectionalShadow.ShadowAttemptedDraws
+				- Telemetry.DirectionalShadow.ShadowSuccessfulDraws;
+	}
+
+	auto FSceneRenderTelemetry::Publish(const FSceneRenderPlan& Prepared, const FResolvedSceneResources& Resolved,
+		FSceneViewStatistics* OutStatistics) -> void
+	{
 		const auto Sink = GViewRenderTelemetrySink.load(std::memory_order_acquire);
 
 		if (!Sink && !OutStatistics) return;
 		const auto& Lights = Resolved.Lighting.PackedLocalLights;
 		const FSceneViewLightStatistics Selected{Resolved.Lighting.NumDirectionalLights, Lights.NumPointLights,
 			Lights.Records.size() - Lights.NumPointLights};
-		auto& View = Telemetry.View;
+		if (const auto& Shadow = Resolved.DirectionalShadow; Shadow && Shadow->bEnabled)
+			ReduceShadowTelemetry(std::span(Shadow->StaticMeshes).first(Prepared.DirectionalShadow->View.CascadeCount),
+				View, Sink != nullptr);
 		if (Sink)
 		{
 			auto& Diagnostic = View.Lighting;
-			Diagnostic.SubmittedDirectionalLights = FamilyLights.SubmittedDirectional;
-			const size_t Matching = std::ranges::count_if(FamilyLights.GetDirectionalLights(), [ViewLightingChannelMask](const auto& Entry) {
-				return (Entry.LightSceneInfo->GetProxy().GetViewLightingChannelMask() & ViewLightingChannelMask) != 0;
-			});
-			Diagnostic.RejectedDirectionalLights = FamilyLights.SubmittedDirectional - Matching;
 			Diagnostic.SelectedDirectionalLights = Selected.Directional;
-			Diagnostic.OverflowDirectionalLights = Matching - Selected.Directional;
 			Diagnostic.SubmittedPointLights = Lights.Point.Submitted;
 			Diagnostic.RejectedPointLights = Lights.Point.Rejected;
 			Diagnostic.FrustumCulledPointLights = Lights.Point.FrustumCulled;

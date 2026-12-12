@@ -1,6 +1,8 @@
 #pragma once
 
+#include "CoreMinimal.h"
 #include "IRendererModule.h"
+#include "Renderers/ViewInfo.h"
 #include "SceneViewExtension.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGTextureTransfer.h"
@@ -11,16 +13,19 @@ namespace Durin::Tests
 	struct FPassCapture final : ISceneViewExtension
 	{
 		std::vector<FRDGTextureCaptureRequest> TextureCaptures;
+		std::function<void(const FSceneRenderPlan&)> InspectPlan;
 		std::function<void(FRDGBuilder&, const FGBufferGraphOutput&)> PostRenderBasePass;
 		std::function<FRDGPassHandle(FRDGBuilder&, const FPreDisplayInputs&)> PreDisplay;
 
 		void AttachTo(FSceneViewFamily& Family) const
 		{
-			if (!TextureCaptures.empty() || PostRenderBasePass || PreDisplay) Family.AddViewExtension(std::make_shared<FPassCapture>(*this));
+			if (InspectPlan || !TextureCaptures.empty() || PostRenderBasePass || PreDisplay) Family.AddViewExtension(std::make_shared<FPassCapture>(*this));
 		}
 
-		void PreRenderView_RenderThread(FRDGBuilder& Graph, const FSceneView&) override
+		void PreRenderView_RenderThread(FRDGBuilder& Graph, const FSceneView& View) override
 		{
+			// FSceneRenderer invokes this extension with the prepared FViewInfo after draw admission.
+			if (InspectPlan) InspectPlan(*static_cast<const FViewInfo&>(View).Logical.PreparedView);
 			for (const auto& Request : TextureCaptures) Graph.RequestTextureCapture(Request);
 		}
 

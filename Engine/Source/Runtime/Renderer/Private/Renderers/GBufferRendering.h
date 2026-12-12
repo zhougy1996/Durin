@@ -6,14 +6,12 @@
 #include "Renderers/MeshDrawCommandStats.h"
 
 #include "Renderers/SceneRenderGraphTypes.h"
-#include "Renderers/GBufferRenderer.h"
 #include "Renderers/MeshRendererShared.h"
 #include "RDG/RDGParameterStruct.h"
 
 namespace Durin
 {
-	class FGBufferRenderer;
-	class FGBufferDebugRenderer;
+	class FFullscreenGeometryResources;
 	class FRHICommandListImmediate;
 	class FStaticMeshRenderer;
 	struct FPreparedReceiverGeometry;
@@ -83,7 +81,7 @@ namespace Durin
 		const FSceneTextures& SceneTextures;
 		bool bLoadSceneTextures = false;
 		const std::optional<FGBufferViewBindings>& GBuffer;
-		FGBufferDebugRenderer& DebugRenderer;
+		FFullscreenGeometryResources& FullscreenGeometry;
 		const FSceneViewRenderOptions& Options;
 		bool bIsolatedDeferred;
 	};

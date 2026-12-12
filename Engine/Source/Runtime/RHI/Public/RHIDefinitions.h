@@ -70,6 +70,7 @@ namespace Durin
 		RayGen,
 		RayHitGroup,
 		RayMiss,
+		Count,
 	};
 
 	constexpr auto IsValidComputeThreadGroupSize(

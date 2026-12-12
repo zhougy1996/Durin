@@ -306,13 +306,8 @@ namespace Durin
 					.CompareOp = GetVisibleDepthCompareOp(Key.DepthConvention)});
 				Initializer.PipelineLayout = bTextured ? SpriteFragmentShader.GetPipelineLayout() : LineFragmentShader.GetPipelineLayout();
 
-				if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-				{
-					auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Initializer, FName(MakePipelineName(Key)));
-					if (!Request) continue;
-					FRenderPipelinePreparationBatch::Add(Request);
-					if (Request->GetState() == ERHIPipelineState::Failed || Request->GetState() == ERHIPipelineState::Canceled) continue;
-				}
+				if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines()
+					&& !FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(Initializer, FName(MakePipelineName(Key)))) continue;
 				Prepared.Pipelines.push_back({Key, Initializer.VertexDeclaration, std::move(Initializer)});
 			}
 			Prepared.Draws.push_back({

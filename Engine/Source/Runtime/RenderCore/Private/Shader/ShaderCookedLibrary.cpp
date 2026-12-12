@@ -67,7 +67,7 @@ namespace Durin
 		auto IsValidFrequency(EShaderFrequency Frequency) -> bool
 		{
 			return static_cast<uint32>(Frequency)
-				<= static_cast<uint32>(EShaderFrequency::RayMiss);
+				< static_cast<uint32>(EShaderFrequency::Count);
 		}
 
 		auto IsValidTarget(

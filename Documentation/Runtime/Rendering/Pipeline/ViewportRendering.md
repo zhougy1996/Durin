@@ -128,7 +128,7 @@ scene abstraction. See
 [Renderer Scene Representation](../Scene/SceneRepresentation.md) for its identity,
 ownership, and mutation contracts.
 
-`FSceneRenderingService` submits each view family over that scene through one
+`FRendererModule` submits each view family over that scene through one
 `FSceneRenderer`. Its preparation, feature
 composition, and transient resources are owned by
 [Renderer Frame Preparation](RendererFramePreparation.md); fixed non-Material

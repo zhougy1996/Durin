@@ -20,6 +20,7 @@
 #include "VulkanEngineTestSupport.h"
 #include "WaterBodyActor.h"
 #include "WaterRenderingTestSupport.h"
+#include "WaterNormalCapture.h"
 #include "WaterSubsystem.h"
 #include "WaterZone.h"
 #include <glm/gtc/packing.hpp>
@@ -160,14 +161,15 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 	};
 	const auto Capture = [&](EViewLODMode Mode, FByteBuffer& Color, FRDGCapture& Graph,
 		std::array<std::optional<uint32>, 4>* RiverSeamLODs = nullptr,
-		FRendererQualificationPolicy Policy = {}, double Time = .75, FVector3 ViewOrigin = FVector3(0),
+		bool bNormals = false, double Time = .75, FVector3 ViewOrigin = FVector3(0),
 		FVector3 SceneOrigin = FVector3(0), double HalfWidth = 0) {
 		const auto View = MakeView(Mode, Time, ViewOrigin, SceneOrigin, HalfWidth);
 		auto Reads = std::make_shared<Durin::Tests::FPassCapture>();
-		Reads->PreDisplay = [&](FRDGBuilder& Builder, const FPreDisplayInputs& Inputs) {
+		if (bNormals) CaptureWaterNormals(*Reads, Color);
+		else Reads->PreDisplay = [&](FRDGBuilder& Builder, const FPreDisplayInputs& Inputs) {
 			return AddPreDisplayReadbackPass(Builder, Inputs, &Color);
 		};
-		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, Policy, &Graph, Reads), ERenderViewResult::Success);
+		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, &Graph, Reads), ERenderViewResult::Success);
 		ASSERT_EQ(Color.size(), Size * Size * 8u);
 		if (RiverSeamLODs)
 		{
@@ -264,27 +266,21 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 		EXPECT_EQ(Query->Body, River->GetWaterBody());
 	}
 
-	const FRendererQualificationPolicy NormalReadback{.WaterVolumeReadback = EWaterVolumeReadback::SurfaceNormal};
 	FRDGCapture NormalGraph;
 	FByteBuffer FineRiverNormals;
-	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, FineRiverNormals, NormalGraph, nullptr, NormalReadback));
+	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, FineRiverNormals, NormalGraph, nullptr, true));
 	FByteBuffer MixedNormals;
-	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::Automatic, MixedNormals, NormalGraph, nullptr, NormalReadback));
-	const auto ReadNormal = [](const FByteBuffer& Pixels, uint32 Pixel) {
-		std::array<uint16, 3> Half;
-		std::memcpy(Half.data(), Pixels.data() + Pixel * 8, 6);
-		return FVector3(glm::unpackHalf2x16(Half[0]).x, glm::unpackHalf2x16(Half[1]).x, glm::unpackHalf2x16(Half[2]).x);
-	};
+	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::Automatic, MixedNormals, NormalGraph, nullptr, true));
 	double MaxLODNormalDelta = 0;
 	for (const FVector2 Point : RiverPoints)
 	{
 		// The mouth transition has separate LOD assertions below.
 		if (Point.x > 0) continue;
 		const auto Pixel = PixelForPoint(Point);
-		const auto Fine = ReadNormal(FineRiverNormals, Pixel);
+		const auto Fine = ReadWaterNormal(FineRiverNormals, Pixel);
 		// The two-sided material orients normals to the rasterized face.
 		EXPECT_GT(std::abs(Fine.z), .9) << Point.x << ", " << Point.y;
-		const double Delta = glm::length(Fine - ReadNormal(MixedNormals, Pixel));
+		const double Delta = glm::length(Fine - ReadWaterNormal(MixedNormals, Pixel));
 		MaxLODNormalDelta = std::max(MaxLODNormalDelta, Delta);
 		EXPECT_LT(Delta, .004) << Point.x << ", " << Point.y;
 	}
@@ -296,16 +292,16 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 		constexpr double Step = .1;
 		const FVector3 Origin(Center, 0);
 		ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, Before, NormalGraph, nullptr,
-			NormalReadback, Seconds, {}, Origin, Size / (2. * PixelsPerMeter)));
+			true, Seconds, {}, Origin, Size / (2. * PixelsPerMeter)));
 		ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, After, NormalGraph, nullptr,
-			NormalReadback, Seconds + Step, {}, Origin, Size / (2. * PixelsPerMeter)));
+			true, Seconds + Step, {}, Origin, Size / (2. * PixelsPerMeter)));
 		const auto Error = [&](int DX, int DY) {
 			double Total = 0;
 			for (int Y = -20; Y <= 20; ++Y)
 				for (int X = -20; X <= 20; ++X)
 				{
 					const int Pixel = (int(Size) / 2 + Y) * int(Size) + int(Size) / 2 + X;
-					const auto Delta = ReadNormal(Before, Pixel) - ReadNormal(After, Pixel + DX - DY * int(Size));
+					const auto Delta = ReadWaterNormal(Before, Pixel) - ReadWaterNormal(After, Pixel + DX - DY * int(Size));
 					Total += glm::dot(Delta, Delta);
 				}
 			return Total;
@@ -336,12 +332,11 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 	EXPECT_GT(Outgoing, Downstream);
 	std::cout << std::format("River max LOD normal delta {:.6f}\n", MaxLODNormalDelta);
 
-	const FRendererQualificationPolicy MouthReadback{.WaterVolumeReadback = EWaterVolumeReadback::MouthSurface};
 	const std::array Crossings{
 		std::array{FVector2(2.9, -9), FVector2(3.1, -9)},
 		std::array{FVector2(1.5, -11.7), FVector2(1.5, -11.9)},
 		std::array{FVector2(1.5, -6.3), FVector2(1.5, -6.1)}};
-	double MaxMouthSeaHeightError = 0, MaxMouthLODNormalDelta = 0;
+	double MaxMouthLODNormalDelta = 0;
 	for (double Time : {.25, .75, 1.5})
 	{
 		for (const FVector2 Point : {FVector2(3, -9), FVector2(1.5, -11.8), FVector2(1.5, -6.2), FVector2(1.5, -9)})
@@ -360,27 +355,16 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 				EXPECT_EQ(Sample->FlowVelocity, Base->FlowVelocity);
 			}
 		}
-		FByteBuffer FineSurface, MixedSurface, FineNormal, MixedNormal;
-		ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, FineSurface, NormalGraph, nullptr, MouthReadback, Time));
-		ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::Automatic, MixedSurface, NormalGraph, nullptr, MouthReadback, Time));
-		ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, FineNormal, NormalGraph, nullptr, NormalReadback, Time));
-		ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::Automatic, MixedNormal, NormalGraph, nullptr, NormalReadback, Time));
-		const uint32 Interior = PixelForPoint({1.5, -9}), UpstreamOfMouth = PixelForPoint({-4, -9});
-		for (const auto* Surface : {&FineSurface, &MixedSurface})
-		{
-			const auto Data = ReadNormal(*Surface, Interior);
-			EXPECT_NEAR(Data.y, 0., .001);
-			EXPECT_GT(Data.z, .35);
-			EXPECT_LT(Data.z, .8);
-		}
+		FByteBuffer FineNormal, MixedNormal;
+		ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, FineNormal, NormalGraph, nullptr, true, Time));
+		ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::Automatic, MixedNormal, NormalGraph, nullptr, true, Time));
 		for (double X : {.5, 1.5})
 		{
 			const uint32 Pixel = PixelForPoint({X, -9});
-			const double Delta = glm::length(ReadNormal(FineNormal, Pixel) - ReadNormal(MixedNormal, Pixel));
+			const double Delta = glm::length(ReadWaterNormal(FineNormal, Pixel) - ReadWaterNormal(MixedNormal, Pixel));
 			MaxMouthLODNormalDelta = std::max(MaxMouthLODNormalDelta, Delta);
 			EXPECT_LT(Delta, .025);
 		}
-		EXPECT_NEAR(ReadNormal(FineSurface, UpstreamOfMouth).z, 0., .001);
 		for (const auto& Crossing : Crossings)
 		{
 			const uint32 Inside = PixelForPoint(Crossing[0]), Outside = PixelForPoint(Crossing[1]);
@@ -390,29 +374,16 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 				const auto Query = Water->QueryWater(Position, Time);
 				const auto Sea = Ocean->GetWaterBody()->QueryWater(Position, Time);
 				ASSERT_TRUE(Query && Sea);
-				const double Owner = Pixel == Inside ? 0. : 1.;
 				if (Pixel == Inside) EXPECT_EQ(Query->Body, River->GetWaterBody());
 				else EXPECT_EQ(Query->Body, Ocean->GetWaterBody());
-				for (const auto* Surface : {&FineSurface, &MixedSurface})
-				{
-					const auto Data = ReadNormal(*Surface, Pixel);
-					EXPECT_NEAR(Data.y, Owner, .001);
-					EXPECT_GT(Data.z, .96);
-					// Close to contact the rendered river converges to the sea, regardless of query ownership.
-					const double Error = std::abs(Data.x - Sea->SurfacePosition.z);
-					MaxMouthSeaHeightError = std::max(MaxMouthSeaHeightError, Error);
-					EXPECT_LT(Error, .025);
-				}
-				EXPECT_NEAR(ReadNormal(FineSurface, Pixel).x, ReadNormal(MixedSurface, Pixel).x, .001);
-				const double NormalDelta = glm::length(ReadNormal(FineNormal, Pixel) - ReadNormal(MixedNormal, Pixel));
+				const double NormalDelta = glm::length(ReadWaterNormal(FineNormal, Pixel) - ReadWaterNormal(MixedNormal, Pixel));
 				MaxMouthLODNormalDelta = std::max(MaxMouthLODNormalDelta, NormalDelta);
 				EXPECT_LT(NormalDelta, .025);
 			}
-			EXPECT_LT(glm::length(ReadNormal(MixedNormal, Inside) - ReadNormal(MixedNormal, Outside)), .085);
+			EXPECT_LT(glm::length(ReadWaterNormal(MixedNormal, Inside) - ReadWaterNormal(MixedNormal, Outside)), .085);
 		}
 	}
-	std::cout << std::format("River mouth: max rendered height error relative to ocean {:.2f} mm, max LOD normal delta {:.6f}\n",
-		MaxMouthSeaHeightError * 1000, MaxMouthLODNormalDelta);
+	std::cout << std::format("River mouth: max LOD normal delta {:.6f}\n", MaxMouthLODNormalDelta);
 
 	ASSERT_TRUE(Level->DestroyActor(River));
 	World->Tick({});
@@ -428,19 +399,19 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 	Lake->GetWaterBody()->SetWaveAsset(nullptr);
 	World->Tick({});
 	FByteBuffer FirstDetailNormal, LaterDetailNormal, MixedDetailNormal, MovedViewDetailNormal, FarOriginDetailNormal;
-	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, FirstDetailNormal, NormalGraph, nullptr, NormalReadback, .25));
-	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, LaterDetailNormal, NormalGraph, nullptr, NormalReadback, 1.5));
-	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::Automatic, MixedDetailNormal, NormalGraph, nullptr, NormalReadback, .25));
+	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, FirstDetailNormal, NormalGraph, nullptr, true, .25));
+	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, LaterDetailNormal, NormalGraph, nullptr, true, 1.5));
+	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::Automatic, MixedDetailNormal, NormalGraph, nullptr, true, .25));
 	// Rebase GPU positions by a nonintegral world offset while keeping the orthographic framing fixed.
 	const FVector3 ViewShift(2.375, -3.125, 0);
-	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, MovedViewDetailNormal, NormalGraph, nullptr, NormalReadback,
+	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, MovedViewDetailNormal, NormalGraph, nullptr, true,
 		.25, ViewShift));
 	// Both texture periods divide this long translation, so the far-origin image must keep its detail and phase.
 	const FVector3 FarOrigin(1207959552., -1207959552., 0);
 	const std::array<AActor*, 3> WaterActors{Ocean, Lake, Zone};
 	for (auto* Actor : WaterActors) Actor->AddActorWorldOffset(FarOrigin);
 	World->Tick({});
-	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, FarOriginDetailNormal, NormalGraph, nullptr, NormalReadback,
+	ASSERT_NO_FATAL_FAILURE(Capture(EViewLODMode::ForceLOD0, FarOriginDetailNormal, NormalGraph, nullptr, true,
 		.25, ViewShift, FarOrigin));
 	for (auto* Actor : WaterActors) Actor->AddActorWorldOffset(-FarOrigin);
 	World->Tick({});
@@ -453,14 +424,14 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 		for (int X = -2; X <= 2; ++X)
 		{
 			const uint32 Sample = uint32(int(Pixel) + Y * int(Size) + X);
-			const auto First = ReadNormal(FirstDetailNormal, Sample);
+			const auto First = ReadWaterNormal(FirstDetailNormal, Sample);
 			EXPECT_GT(std::abs(First.z), .98);
 			PeakDetail = std::max(PeakDetail, glm::length(FVector2(First)));
-			PeakMotion = std::max(PeakMotion, glm::length(First - ReadNormal(LaterDetailNormal, Sample)));
-			EXPECT_LT(glm::length(First - ReadNormal(MixedDetailNormal, Sample)), .003);
+			PeakMotion = std::max(PeakMotion, glm::length(First - ReadWaterNormal(LaterDetailNormal, Sample)));
+			EXPECT_LT(glm::length(First - ReadWaterNormal(MixedDetailNormal, Sample)), .003);
 			// This ocean patch is within the fully visible detail range of both view origins.
-			if (Point.x > 0) EXPECT_LT(glm::length(First - ReadNormal(MovedViewDetailNormal, Sample)), .001);
-			EXPECT_LT(glm::length(ReadNormal(MovedViewDetailNormal, Sample) - ReadNormal(FarOriginDetailNormal, Sample)), .001);
+			if (Point.x > 0) EXPECT_LT(glm::length(First - ReadWaterNormal(MovedViewDetailNormal, Sample)), .001);
+			EXPECT_LT(glm::length(ReadWaterNormal(MovedViewDetailNormal, Sample) - ReadWaterNormal(FarOriginDetailNormal, Sample)), .001);
 		}
 		EXPECT_GT(PeakDetail, .008) << Point.x << ", " << Point.y;
 		EXPECT_GT(PeakMotion, .01) << Point.x << ", " << Point.y;

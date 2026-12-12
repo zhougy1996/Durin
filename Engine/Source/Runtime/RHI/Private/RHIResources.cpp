@@ -232,21 +232,6 @@ namespace Durin
 			Builder.Update(EntryPoint);
 		}
 
-		auto HashAttachment(FXxHash64Builder& Builder,
-			const FRHIAttachmentLayout& Attachment) -> void
-		{
-			HashValue(Builder, Attachment.Format);
-			HashValue(Builder, Attachment.NumSamples);
-			HashValue(Builder, Attachment.LoadAction);
-			HashValue(Builder, Attachment.StoreAction);
-			HashValue(Builder, Attachment.StencilLoadAction);
-			HashValue(Builder, Attachment.StencilStoreAction);
-			HashValue(Builder, Attachment.InitialLayout);
-			HashValue(Builder, Attachment.FinalLayout);
-			HashValue(Builder, Attachment.InitialAccess);
-			HashValue(Builder, Attachment.FinalAccess);
-		}
-
 		constexpr ERHIAccess ReadAccessMask = ERHIAccess::VertexBufferRead
 			| ERHIAccess::IndexBufferRead
 			| ERHIAccess::GraphicsUniformRead
@@ -754,17 +739,7 @@ namespace Durin
 			Key.FragmentShaderIdentity = Initializer.BoundShaders.FragmentShader->GetShaderIdentity();
 			Key.VertexEntryPoint = Initializer.BoundShaders.VertexShader->GetEntryPoint();
 			Key.FragmentEntryPoint = Initializer.BoundShaders.FragmentShader->GetEntryPoint();
-			Key.RenderTargetLayout.NumColorRenderTargets =
-				Initializer.RenderTargetLayout.NumColorRenderTargets;
-			for (uint32 Index = 0;
-				Index < Initializer.RenderTargetLayout.NumColorRenderTargets; ++Index)
-				Key.RenderTargetLayout.ColorAttachments[Index] =
-					Initializer.RenderTargetLayout.ColorAttachments[Index];
-			Key.RenderTargetLayout.bHasDepthStencil =
-				Initializer.RenderTargetLayout.bHasDepthStencil;
-			if (Key.RenderTargetLayout.bHasDepthStencil)
-				Key.RenderTargetLayout.DepthStencilAttachment =
-					Initializer.RenderTargetLayout.DepthStencilAttachment;
+			Key.RenderTargets = FGraphicsPipelineRenderTargets(Initializer.RenderTargetLayout);
 			std::vector<FRHIVertexElementIdentity> VertexElements;
 			for (const FVertexElement& Element : Initializer.VertexDeclaration->GetElements())
 			{
@@ -835,17 +810,14 @@ namespace Durin
 		HashValue(Builder, Key.FragmentShaderIdentity);
 		HashEntryPoint(Builder, Key.VertexEntryPoint);
 		HashEntryPoint(Builder, Key.FragmentEntryPoint);
-		HashValue(Builder, Key.RenderTargetLayout.NumColorRenderTargets);
-		for (uint32 Index = 0; Index < Key.RenderTargetLayout.NumColorRenderTargets; ++Index)
+		HashValue(Builder, Key.RenderTargets.NumColorRenderTargets);
+		for (uint32 Index = 0; Index < Key.RenderTargets.NumColorRenderTargets; ++Index)
 		{
-			const FRHIColorAttachmentLayout& Color = Key.RenderTargetLayout.ColorAttachments[Index];
-			HashAttachment(Builder, Color.RenderTarget);
-			HashValue(Builder, Color.bHasResolveTarget);
-			if (Color.bHasResolveTarget) HashAttachment(Builder, Color.ResolveTarget);
+			HashValue(Builder, Key.RenderTargets.ColorFormats[Index]);
+			HashValue(Builder, Key.RenderTargets.Resolve[Index]);
 		}
-		HashValue(Builder, Key.RenderTargetLayout.bHasDepthStencil);
-		if (Key.RenderTargetLayout.bHasDepthStencil)
-			HashAttachment(Builder, Key.RenderTargetLayout.DepthStencilAttachment);
+		HashValue(Builder, Key.RenderTargets.DepthStencilFormat);
+		HashValue(Builder, Key.RenderTargets.bReadOnlyDepth);
 		if (Key.VertexElements) HashVertexElements(Builder, *Key.VertexElements);
 		if (Key.PipelineLayout) HashPipelineLayout(Builder, *Key.PipelineLayout);
 		HashValue(Builder, Key.RasterizerState.PolygonMode);

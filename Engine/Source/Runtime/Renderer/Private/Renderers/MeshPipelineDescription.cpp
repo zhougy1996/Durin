@@ -42,19 +42,46 @@ namespace Durin::RendererPrivate
 		return FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, Pass).DescribeMeshDraw(State, Topology, BlendMode, bReversedZ);
 	}
 
+	auto FGraphicsMinimalPipelineStateInitializer::AsGraphicsPipelineStateInitializer() const -> FGraphicsPipelineStateInitializer
+	{
+		return {.BoundShaders = {VertexShader, FragmentShader}, .VertexDeclaration = VertexDeclaration,
+			.PipelineLayout = PipelineLayout, .RasterizerState = RasterizerState,
+			.MultisampleState = {.bEnableAlphaToCoverage = bEnableAlphaToCoverage},
+			.DepthStencilState = DepthStencilState, .BlendState = BlendState, .PrimitiveTopology = PrimitiveTopology};
+	}
+
+	auto FGraphicsMinimalPipelineStateInitializer::Matches(const FMeshPipelineDescription& Description) const -> bool
+	{
+		return IsBound() && PrimitiveTopology == Description.Topology && RasterizerState->GetInitializer() == Description.Rasterizer
+			&& DepthStencilState->GetInitializer() == Description.Depth && BlendState->GetInitializer() == Description.ColorBlends;
+	}
+
+	auto FGraphicsMinimalPipelineStateInitializer::operator==(const FGraphicsMinimalPipelineStateInitializer& Other) const -> bool
+	{
+		const auto SameState = [](const auto& A, const auto& B) {
+			return A == B || (A && B && A->GetInitializer() == B->GetInitializer());
+		};
+		return VertexShader == Other.VertexShader && FragmentShader == Other.FragmentShader
+			&& PrimitiveTopology == Other.PrimitiveTopology && bEnableAlphaToCoverage == Other.bEnableAlphaToCoverage
+			&& SameState(RasterizerState, Other.RasterizerState) && SameState(DepthStencilState, Other.DepthStencilState)
+			&& SameState(BlendState, Other.BlendState) && PipelineLayout == Other.PipelineLayout
+			&& (VertexDeclaration == Other.VertexDeclaration || (VertexDeclaration && Other.VertexDeclaration
+				&& VertexDeclaration->GetElements() == Other.VertexDeclaration->GetElements()));
+	}
+
+	auto FMeshPipelineDescription::MakeMinimalInitializer(FRHIShader* Vertex, FRHIShader* Fragment,
+		FRHIVertexDeclaration* Declaration, const FPipelineLayoutDesc& Layout) const -> FGraphicsMinimalPipelineStateInitializer
+	{
+		return {.VertexShader = Vertex, .FragmentShader = Fragment, .VertexDeclaration = Declaration,
+			.RasterizerState = RHICreateRasterizerState(Rasterizer), .DepthStencilState = RHICreateDepthStencilState(Depth),
+			.BlendState = RHICreateBlendState(ColorBlends), .PipelineLayout = Layout, .PrimitiveTopology = Topology};
+	}
+
 	auto FMeshPipelineDescription::MakeInitializer(FRHIShader* Vertex, FRHIShader* Fragment,
 		FRHIVertexDeclaration* Declaration, const FPipelineLayoutDesc& Layout) const -> FGraphicsPipelineStateInitializer
 	{
-		FGraphicsPipelineStateInitializer Result;
-		Result.BoundShaders.VertexShader = Vertex;
-		Result.BoundShaders.FragmentShader = Fragment;
-		Result.VertexDeclaration = Declaration;
-		Result.PipelineLayout = Layout;
-		Result.RenderTargetLayout = RenderTargets;
-		Result.PrimitiveTopology = Topology;
-		Result.RasterizerState = RHICreateRasterizerState(Rasterizer);
-		Result.DepthStencilState = RHICreateDepthStencilState(Depth);
-		Result.BlendState = RHICreateBlendState(ColorBlends);
+		auto Result = MakeMinimalInitializer(Vertex, Fragment, Declaration, Layout).AsGraphicsPipelineStateInitializer();
+		Result.SetRenderTargets(RenderTargets);
 		return Result;
 	}
 }

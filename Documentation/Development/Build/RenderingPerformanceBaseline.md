@@ -37,7 +37,6 @@ acceptance.
 | `MaterialCreationQualificationTests` | Fixed production material frames | producer/render/GPU completion spans, synchronous operations, queue and native creation counts |
 | `MaterialQualificationTests` | Backend-free material publication/resolve and compiler/editor workloads | parameter-scale proxy publication/resolve median/p95, cached resolve cost, compiler/layout costs |
 | `StaticMeshRenderPreparationQualificationTests` | Mixed StaticMesh/Spline preparation with 64 primitives and 256 draws | preparation median/p95 and owned container capacity |
-| `RendererResourceSlotCacheQualificationTests` | Backend-free slot lookup with cyclic and hot working sets | lookup samples, recreation/eviction counts and retained slot bytes |
 | `MaterialCollectionRenderQualificationTests` | Stable parameter-collection world rendered at 192x108 | RenderView CPU samples and command/binding counters |
 | `DirectionalShadowBaselineVulkanTests` | Single and cascaded shadow preparation plus rendered output | logical/discovery/static preparation, GPU shadow time, output parity |
 | `HDRDisplayMappingQualificationTests` | 1920x1080 copy and FXAA routes | GPU median/p95 and incremental FXAA cost |
@@ -49,23 +48,6 @@ own a stable performance, scale, or memory workload and publish reproducible
 observations. Correctness-only Vulkan integration remains outside this catalog.
 
 ### Binding Update and Submission Workload
-
-`FRendererResourceSlotCacheQualificationTests.LookupAndRetentionBaseline` in
-`RendererResourceSlotCacheQualificationTests` is a backend-free diagnostic for renderer slot
-lookup/retention. Run `./DevTool test RendererResourceSlotCacheQualificationTests --mode qualification --report`
-with `DURIN_TEST_KEEP_WORK=1`. It writes
-`RendererSlotBaseline/samples.csv` in the printed test work directory. A fixed
-512-slot cache processes 256/512/1024/4096-key working sets in cyclic order or
-with 90% accesses to 64 hot keys and 10% rotating cold admissions. Three runs
-each use five warm-up sweeps and 30 measured sweeps. Each sample times one
-working-set-sized sweep, including slot resolution; it records nanoseconds,
-recreations, evictions, inline payload weight, entries and accounted slot bytes.
-Reference slot bytes count occupied vector elements; indexed candidates include
-their charged node/bucket overhead. Neither includes transitive/driver storage.
-This integer-key workload isolates cache mechanics, not real scene rendering or
-material-key hashing. Debug/Tracy results are diagnostic and impose no Release
-latency threshold. Run normal renderer generation/lifetime and Vulkan output
-regressions separately; a cache microbenchmark cannot establish frame speedup.
 
 `FMaterialQualificationTests.ProxyPublicationAndResolveBaseline` measures 32
 proxies with 8, 32 and 128 scalar parameters. Each of three runs has 30 warm-ups

@@ -15,7 +15,6 @@
 namespace Durin
 {
 	class FDefaultTextureResources;
-	class FDeferredDirectionalLightingRenderer;
 	class FDirectionalShadowRenderer;
 	class FSkydomeMeshPass;
 	class FStaticMeshRenderer;
@@ -67,7 +66,8 @@ namespace Durin
 		FRDGTextureRef DirectionalShadow;
 		FDefaultTextureResources& DefaultTextures;
 		FDirectionalShadowRenderer& DirectionalShadowRenderer;
-		FDeferredDirectionalLightingRenderer& DeferredRenderer;
+		FFullscreenGeometryResources& FullscreenGeometry;
+		const FDeferredLightingResources& LightingResources;
 		FStaticMeshRenderer& StaticMeshes;
 		FSkydomeMeshPass& SkyBox;
 		FResolvedSceneResources& Resolved;

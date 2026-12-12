@@ -22,7 +22,6 @@ namespace Durin
 		struct FResources
 		{
 			FTextureRHIRef Target;
-			FTextureViewRHIRef SampledView;
 			std::shared_ptr<FRHITextureViewCache> Views = std::make_shared<FRHITextureViewCache>();
 			FSamplerRHIRef Sampler;
 		};
@@ -85,51 +84,29 @@ namespace Durin
 					.SetFlags(ETextureCreateFlags::DepthStencilTargetable
 						| ETextureCreateFlags::ShaderResource)
 					.SetClearValue(FClearValueBinding(1.0f, 0u));
-				Candidate.Target = GDynamicRHI != nullptr
-					? GDynamicRHI->RHICreateTexture(CommandList, Desc) : nullptr;
-				bool bDepthViewsReady = false;
-				if (Candidate.Target != nullptr)
-				{
-					Candidate.SampledView = Candidate.Views->GetOrCreate(
-						Candidate.Target,
-						MakeDefaultTextureViewDesc(
-							*Candidate.Target, ERHITextureViewUsage::Sampled));
-					bDepthViewsReady = true;
-					for (uint32 Layer = 0; Layer < DirectionalShadowCascadeCount; ++Layer)
-					{
-						FRHITextureViewDesc Attachment = MakeDefaultTextureViewDesc(
-							*Candidate.Target,
-							ERHITextureViewUsage::DepthStencilAttachment);
-						Attachment.Range.FirstArrayLayer = Layer;
-						if (!Candidate.Views->GetOrCreate(Candidate.Target, Attachment))
-						{
-							bDepthViewsReady = false;
-							break;
-						}
-					}
-				}
-				Candidate.Sampler = RHICreateSampler(
-					MakeDirectionalShadowSamplerDesc());
-
-				if (!bDepthViewsReady || !Candidate.SampledView || !Candidate.Sampler)
+				Candidate.Target = GDynamicRHI->RHICreateTexture(CommandList, Desc);
+				// Metal can reject a sampled view even when the texture was created.
+				const auto Sampled = MakeDefaultTextureViewDesc(*Candidate.Target, ERHITextureViewUsage::Sampled);
+				if (!Candidate.Views->GetOrCreate(Candidate.Target, Sampled))
 					return FResult::Failure(MakeRendererResourceCreateError(
 						ERenderResourceCreateErrorCategory::RHIResource, "DirectionalShadow", "Cascade depth array",
 						ERenderResourceCreateErrorReason::Unspecified,
 						ERenderResourceGenerationDependency::Device | ERenderResourceGenerationDependency::Manual));
 
+				auto Attachment = MakeDefaultTextureViewDesc(*Candidate.Target, ERHITextureViewUsage::DepthStencilAttachment);
+				for (uint32 Layer = 0; Layer < DirectionalShadowCascadeCount; ++Layer)
+				{
+					Attachment.Range.FirstArrayLayer = Layer;
+					(void)Candidate.Views->GetOrCreate(Candidate.Target, Attachment);
+				}
+				Candidate.Sampler = RHICreateSampler(MakeDirectionalShadowSamplerDesc());
 				const std::array InitialTransition{FRHITextureTransition::Whole(
 					Candidate.Target, ERHIAccess::Discard,
 					ERHIAccess::GraphicsShaderRead)};
 				CommandList.TransitionTextures(InitialTransition);
 				return FResult::Success(std::move(Candidate));
 			}, ReportRendererResourceCreateDiagnostic);
-		++Telemetry.DirectionalShadow.ShadowResourceAttempts;
-		if (Resources == nullptr)
-		{
-			++Telemetry.DirectionalShadow.ShadowResourceFailures;
-			return false;
-		}
-		++Telemetry.DirectionalShadow.ShadowResourceSuccesses;
+		if (!Resources) return false;
 		Telemetry.DirectionalShadow.ShadowTargetLogicalBytes =
 			static_cast<uint64>(Resolution) * Resolution * sizeof(float) * DirectionalShadowCascadeCount;
 		Telemetry.DirectionalShadow.ShadowTargetBackendBytes = static_cast<size_t>(
@@ -161,31 +138,6 @@ namespace Durin
 		return bComplete;
 	}
 
-	auto FDirectionalShadowRenderer::Complete_RenderThread(std::span<const FResolvedStaticMeshView> Cascades,
-		FViewRenderTelemetry& Telemetry) -> void
-	{
-		check(IsInRenderingThread());
-		for (uint32 CascadeIndex = 0; CascadeIndex < Cascades.size(); ++CascadeIndex)
-		{
-			const auto& Observations = Cascades[CascadeIndex].Observations;
-			Telemetry.DirectionalShadow.ShadowWorkerRecordingChunks += Observations.bRecordedOnWorker;
-			Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions += Observations.NativeDrawSubmissions;
-			Telemetry.DirectionalShadow.ShadowPrimitiveUniformUploads += Observations.PrimitiveUniformUploads;
-			Telemetry.DirectionalShadow.ShadowPrimitiveUniformReuses += Observations.PrimitiveUniformReuses;
-			Telemetry.DirectionalShadow.ShadowPersistentCommandHits += Observations.PersistentCommandHits;
-			Telemetry.DirectionalShadow.ShadowPersistentCommandMisses += Observations.PersistentCommandMisses;
-			auto& CascadeTelemetry = Telemetry.DirectionalShadow.ShadowCascades[CascadeIndex];
-			CascadeTelemetry.AttemptedDraws = Observations.AttemptedDraws;
-			CascadeTelemetry.SuccessfulDraws = Observations.SuccessfulDraws;
-			CascadeTelemetry.RejectedDraws = Observations.RejectedDraws;
-			Telemetry.DirectionalShadow.ShadowAttemptedDraws += CascadeTelemetry.AttemptedDraws;
-			Telemetry.DirectionalShadow.ShadowSuccessfulDraws += CascadeTelemetry.SuccessfulDraws;
-		}
-		Telemetry.DirectionalShadow.ShadowRejectedDraws =
-			Telemetry.DirectionalShadow.ShadowAttemptedDraws
-				- Telemetry.DirectionalShadow.ShadowSuccessfulDraws;
-	}
-
 	auto FDirectionalShadowRenderer::GetViewCache_RenderThread() const -> std::shared_ptr<FRHITextureViewCache>
 	{
 		const auto* Resources = State->Resources.GetPayload();
@@ -197,13 +149,6 @@ namespace Durin
 	{
 		const FState::FResources* Resources = State->Resources.GetPayload();
 		return Resources != nullptr ? Resources->Target.GetReference() : nullptr;
-	}
-
-	auto FDirectionalShadowRenderer::GetSampledView_RenderThread() const
-		-> FRHITextureView*
-	{
-		const FState::FResources* Resources = State->Resources.GetPayload();
-		return Resources != nullptr ? Resources->SampledView.GetReference() : nullptr;
 	}
 
 	auto FDirectionalShadowRenderer::GetSampler_RenderThread() const

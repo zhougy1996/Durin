@@ -23,7 +23,6 @@
 #include "Renderers/VolumetricCloudRenderer.h"
 #include "Renderers/VolumetricCloudShadowRenderer.h"
 #include "Resources/FullscreenGeometryResources.h"
-#include "Resources/RendererResourceCoordinator.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "SceneView.h"
 #include "SceneViewProjection.h"
@@ -130,14 +129,9 @@ namespace Durin
 		FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 		CompileGlobalShaderMap();
 
-		FRendererResourceCoordinator Coordinator;
 		FFullscreenGeometryResources FullscreenGeometry;
-		FVolumetricCloudRenderer Clouds(
-			Coordinator, FullscreenGeometry);
+		FVolumetricCloudRenderer Clouds(FullscreenGeometry);
 		FVolumetricCloudShadowRenderer CloudShadows(FullscreenGeometry);
-		EnqueueRenderCommand("BeginCloudPreparation", [&](FRHICommandListImmediate&) {
-			Coordinator.Apply_RenderThread(ERendererResourceInvalidationCause::ManualRetry, {});
-		});
 		bool Prepared = false;
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 		do
@@ -166,7 +160,7 @@ namespace Durin
 		EXPECT_TRUE(Prepared) << "The host must prepare asynchronous shader and pipeline resources before route validation.";
 		auto Results = std::make_shared<std::array<bool, 39>>();
 		EnqueueRenderCommand("VolumetricCloudTargetLifecycle",
-			[&Coordinator, &Clouds, &CloudShadows,
+			[&Clouds, &CloudShadows,
 				&FullscreenGeometry, Results](
 				FRHICommandListImmediate& CommandList
 			) {
@@ -258,11 +252,25 @@ namespace Durin
 				View.ViewRect.Width = 40;
 				View.ViewRect.Height = 20;
 				View.DepthConvention = ESceneDepthConvention::ReversedZ;
+				FTextureRHIRef Weather = GDynamicRHI->RHICreateTexture(
+					CommandList, FRHITextureCreateDesc::Create2D(
+									 "CloudWeather", 1, 1, EPixelFormat::R8_UNORM
+								 )
+									 .SetFlags(ETextureCreateFlags::ShaderResource)
+				);
+				const uint8 White = 255;
+				CommandList.UpdateTexture2D(Weather, 0, 0,
+					FUpdateTextureRegion2D(0, 0, 0, 0, 1, 1), 1,
+					std::as_bytes(std::span{&White, 1}));
+				CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition{
+					Weather, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
+					Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
 				FVolumetricCloudRenderer::FRenderInput Input{
 					.bRequested = true,
 					.Textures = {
 						.BaseDensity = Base,
 						.DetailDensity = Detail,
+						.Weather = Weather,
 						.SceneDepth = Depth,
 						.DensitySampler = Sampler
 					},
@@ -294,22 +302,6 @@ namespace Durin
 				(*Results)[10] = Compute.Counters.Dispatches == 1
 								 && Compute.Counters.Draws == 0
 								 && Compute.Counters.Copies == 0;
-				FTextureRHIRef Weather = GDynamicRHI->RHICreateTexture(
-					CommandList, FRHITextureCreateDesc::Create2D(
-									 "CloudShadowWeather", 1, 1, EPixelFormat::R8_UNORM
-								 )
-									 .SetFlags(ETextureCreateFlags::ShaderResource)
-				);
-				const uint8 White = 255;
-				if (Weather)
-				{
-					CommandList.UpdateTexture2D(Weather, 0, 0,
-					FUpdateTextureRegion2D(0, 0, 0, 0, 1, 1), 1,
-					std::as_bytes(std::span{&White, 1}));
-					CommandList.TransitionTextures(std::array{Durin::FRHITextureTransition{
-						Weather, {Durin::ERHITextureAspect::Color, 0, 1, 0, 1},
-						Durin::ERHIAccess::TransferWrite, Durin::ERHIAccess::GraphicsShaderRead}});
-				}
 				auto ShadowFragmentTargets =
 					Tests::FRendererFeatureTargetFixture::CreateCloudShadowFragment(64, 32);
 				auto ShadowComputeTargets =

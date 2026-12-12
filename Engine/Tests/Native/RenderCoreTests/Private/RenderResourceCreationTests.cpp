@@ -393,6 +393,8 @@ namespace Durin
 			Batch.CollectRequests(Requests);
 			EXPECT_EQ(Requests.size(), 4101u);
 			for (const auto& Request : Requests) EXPECT_EQ(Request->Wait(), ERHIPipelineState::Failed);
+			EXPECT_FALSE(Batch.PrecacheComputePipeline(Initializer, "batch failure"));
+			EXPECT_EQ(Batch.GetPipelineCount(), 4101u);
 		}
 
 		TEST(

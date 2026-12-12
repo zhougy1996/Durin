@@ -40,8 +40,28 @@ namespace Durin
 				Combine(std::hash<const void*>{}(Init.DepthStencilState.get()));
 				Combine(std::hash<const void*>{}(Init.BlendState.get()));
 				Combine(static_cast<size_t>(Init.PrimitiveTopology));
-				Combine(static_cast<size_t>(Init.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format));
+				if (Init.RenderTargetLayout.NumColorRenderTargets)
+					Combine(static_cast<size_t>(Init.RenderTargetLayout.ColorAttachments[0].RenderTarget.Format));
 				return Hash;
+			}
+		};
+		struct FGraphicsEqual
+		{
+			auto operator()(const FGraphicsPipelineStateInitializer& A, const FGraphicsPipelineStateInitializer& B) const -> bool
+			{
+				if (A.BoundShaders != B.BoundShaders || A.VertexDeclaration != B.VertexDeclaration
+					|| A.PrimitiveTopology != B.PrimitiveTopology || A.RasterizerState != B.RasterizerState
+					|| A.DepthStencilState != B.DepthStencilState || A.BlendState != B.BlendState
+					|| A.MultisampleState != B.MultisampleState || A.PipelineLayout != B.PipelineLayout) return false;
+				if (A.RenderTargetLayout == B.RenderTargetLayout) return true;
+				// This lookup precedes validation. A malformed layout must never hit a valid PSO.
+				const auto Valid = [](const FGraphicsPipelineStateInitializer& Init) {
+					const auto& Layout = Init.RenderTargetLayout;
+					return Layout.IsValid() && Init.MultisampleState.RasterSamples == (Layout.NumColorRenderTargets
+						? Layout.ColorAttachments[0].RenderTarget.NumSamples : Layout.DepthStencilAttachment.NumSamples);
+				};
+				return Valid(A) && Valid(B)
+					&& FGraphicsPipelineRenderTargets(A.RenderTargetLayout) == FGraphicsPipelineRenderTargets(B.RenderTargetLayout);
 			}
 		};
 		struct FEntry
@@ -124,7 +144,7 @@ namespace Durin
 		FRHICapabilities Capabilities;
 		FPipelineCompileQueue Queue;
 		std::mutex Mutex;
-		std::unordered_map<FGraphicsPipelineStateInitializer, FGraphicsEntry, FGraphicsHash> GraphicsEntries;
+		std::unordered_map<FGraphicsPipelineStateInitializer, FGraphicsEntry, FGraphicsHash, FGraphicsEqual> GraphicsEntries;
 		std::unordered_map<FComputePipelineStateKey, FEntry, FComputePipelineStateKeyHasher> ComputeEntries;
 		std::chrono::steady_clock::time_point LastPrune = std::chrono::steady_clock::now();
 		bool Closed = false;

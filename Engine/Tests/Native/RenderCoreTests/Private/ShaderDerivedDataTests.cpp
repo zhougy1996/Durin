@@ -281,8 +281,13 @@ namespace Durin
 		FRequestOwner AdmittedOwner, RejectedOwner;
 		struct FReleaseCache { FThreadEvent& Event; ~FReleaseCache() { Event.Trigger(); } } ReleaseCache{Cache->Release};
 
-		auto CompilerCapture = std::make_shared<int>(1);
-		std::weak_ptr<int> CompilerCaptureWeak = CompilerCapture;
+		struct FCompilerCapture
+		{
+			std::shared_ptr<FThreadEvent> Released = std::make_shared<FThreadEvent>();
+			~FCompilerCapture() { Released->Trigger(); }
+		};
+		auto CompilerCapture = std::make_shared<FCompilerCapture>();
+		const auto Released = CompilerCapture->Released;
 		auto Service = std::make_unique<FShaderBuildService>(
 			[Capture = std::move(CompilerCapture)](std::string_view) { (void)Capture; },
 			DerivedData::Private::FBuildBackendOptions{.Cache = Cache});
@@ -296,7 +301,7 @@ namespace Durin
 		Service->Close();
 		Service->Submit(std::move(*Request), RejectedOwner, [&](auto Result) { Rejected = std::move(Result); });
 		Service.reset();
-		EXPECT_FALSE(CompilerCaptureWeak.expired());
+		EXPECT_FALSE(Released->WaitFor(0));
 		ASSERT_TRUE(Rejected);
 		EXPECT_EQ(Rejected->Status, EStatus::Canceled);
 
@@ -305,7 +310,8 @@ namespace Durin
 		ASSERT_TRUE(Admitted);
 		EXPECT_EQ(Admitted->Status, EStatus::Error);
 		EXPECT_TRUE(Admitted->Output.HasError());
-		EXPECT_TRUE(CompilerCaptureWeak.expired());
+		// Request completion can wake the owner before the worker drops its callback.
+		EXPECT_TRUE(Released->WaitFor(5));
 	}
 
 	TEST_F(FShaderDerivedDataTests, SingleStagePayloadMatchesGoldenBytes)

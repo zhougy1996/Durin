@@ -1,4 +1,6 @@
-#include "Renderers/SceneRenderingService.h"
+#include "RendererModule.h"
+#include "Resources/RendererResources.h"
+#include "Renderers/SceneVisibility.h"
 #include "Renderers/MaterialShaderInputs.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "RDG/RDG.h"
@@ -131,10 +133,9 @@ namespace Durin
 			return Layout;
 		}
 
-		struct FHitProxyDraw : FMeshPassShaders
+		struct FHitProxyDraw
 		{
 			const FPreparedStaticMeshPrimitive* Primitive = nullptr;
-			const FPreparedStaticMeshDraw* Draw = nullptr;
 			FPreparedSurfaceMaterial Material;
 			std::shared_ptr<const FMeshPassPipeline> Pipeline;
 			std::vector<FRHIUniformBufferRange> Collections;
@@ -144,13 +145,18 @@ namespace Durin
 		};
 	}
 
-	auto FSceneRenderingService::RenderHitProxies_RenderThread(FRHICommandListImmediate& Commands,
-		FScene* Scene, const FHitProxyRenderRequest& Request) -> std::shared_ptr<const FHitProxyMap>
+	auto FRendererModule::RenderHitProxies(FRHICommandListImmediate& Commands,
+		FSceneInterface* SceneInterface, const FHitProxyRenderRequest& Request) -> std::shared_ptr<const FHitProxyMap>
 	{
+		if (!State || (Request.bSceneGeometry && !SceneInterface)) return {};
 		check(IsInRenderingThread());
+		auto* Scene = static_cast<FScene*>(SceneInterface);
+		auto& Resources = State->Resources;
+		auto& Coordinator = Resources.Coordinator;
+		auto& SurfaceMaterials = Resources.SurfaceMaterials;
 		auto View = Request.View;
-		View.FeatureLevel = Scene ? Scene->GetFeatureLevel() : PreparationConfigRenderThread.FeatureLevel;
-		const auto Config = GetPreparationConfig_RenderThread(View.GetFeatureLevel());
+		View.FeatureLevel = Scene ? Scene->GetFeatureLevel() : Resources.PreparationConfigRenderThread.FeatureLevel;
+		const auto Config = Resources.GetPreparationConfig_RenderThread(View.GetFeatureLevel());
 		if (!Config.Version || !Config.Settings.bHitProxy) return {};
 		const uint64 Width = uint64(View.ViewRect.X) + View.ViewRect.Width;
 		const uint64 Height = uint64(View.ViewRect.Y) + View.ViewRect.Height;
@@ -215,7 +221,6 @@ namespace Durin
 				if (!bReady) break;
 				FHitProxyDraw Item;
 				Item.Primitive = Prepared.GetPrimitive(Draw);
-				Item.Draw = &Draw;
 				const auto Factory = FindMeshVertexFactory(Draw.Command->PipelineKey.FactoryKey);
 
 				if (!Item.Primitive || !Factory) { bReady = false; break; }
@@ -225,31 +230,26 @@ namespace Durin
 					View.DepthConvention == ESceneDepthConvention::ReversedZ};
 				if (!Processor.ShouldDrawBatch(Batch)) continue;
 				if (!IsPreparedMaterialReady(Draw.Command->Material, "HitProxyMaterial")) { bReady = false; break; }
-				const auto Program = Draw.Command->Material.ShaderMap;
-				const auto* VertexType = Factory->UsesGeneratedMaterialVertexStage(Processor.GetVertexFactoryPass())
-					? Factory->GetShaderType(Processor.GetVertexFactoryPass()) : nullptr;
-				// Only this pass's coverage and selected vertex evaluation can make
-				// a live-time hit map frame-dependent; unrelated surface roots cannot.
-				bFrameDependent |= View.MaterialTimeSeconds < 0.0 && Program && std::ranges::any_of(Program->GetCompilationOutput().Entries,
-					[&](const auto& Entry) { return Entry.Requirements.Context.bMaterialView
-						&& (Entry.Shader.ShaderType == "FHitProxyFragmentShader" || (VertexType && Entry.Shader.EntryPoint == VertexType->GetEntryPoint())); });
+				const auto& Program = Draw.Command->Material.ShaderMap;
 				for (const auto& Texture : Draw.Command->Material.Representation.GetResources())
 					if (Texture && Texture->GetReferencedTexture_RenderThread())
 						bFrameDependent |= EnumHasAnyFlags(Texture->GetReferencedTexture_RenderThread()->GetFlags(), ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::DepthStencilTargetable | ETextureCreateFlags::Storage);
-				const auto ShaderCompletion = Processor.PrepareShaders(Batch, Program, {}, Item);
+				FMeshPassShaders Shaders;
+				const auto ShaderCompletion = Processor.PrepareShaders(Batch, Program, {}, Shaders);
 				if (ShaderCompletion.Status == ERenderResourceAvailability::Pending) { PreparationScope.MarkPending(); FRenderPipelinePreparationBatch::MarkResourcePending(); bReady = false; break; }
 				if (ShaderCompletion.Status == ERenderResourceAvailability::Canceled) { bReady = false; break; }
 				if (!ShaderCompletion) { DURIN_ERROR("Hit proxy material shader failed: {}", std::string(ShaderCompletion.Error)); bReady = false; break; }
+				bFrameDependent |= View.MaterialTimeSeconds < 0.0 && Shaders.MaterialShaders.UsesMaterialView();
 				if (!SurfaceMaterials.Ensure_RenderThread(Draw.Command->Material, ESurfaceMaterialPass::MaskedShadow)
 					|| !SurfaceMaterials.Prepare_RenderThread(Commands, Draw.Command->Material, ESurfaceMaterialPass::MaskedShadow, {}, nullptr, nullptr, Item.Material)) { bReady = false; break; }
-				if (!Processor.PreparePipeline(Batch, Item, Item.Primitive->CollectedBinding->Declaration, Item.Pipeline)) { bReady = false; break; }
+				if (!Processor.PreparePipeline(Batch, Shaders, Item.Primitive->CollectedBinding->Declaration, Item.Pipeline)) { bReady = false; break; }
 				if (!Factory->SupportsGPUScene()) Item.Transform = PrepareFallbackPrimitiveUniform(Commands, *Item.Primitive);
 				const auto It = Ids.find(Item.Primitive->PrimitiveId.Value);
 				struct FIdUniform { std::array<uint32, 4> Id; FVector4f ViewOrigin; };
 				const FIdUniform Id{{It == Ids.end() ? 0u : It->second, 0, 0, 0}, FVector4f(0.f)};
 				Item.Id = Commands.CreateUniformBufferRange(&Id, sizeof(Id));
 				auto& Collections = Item.Collections;
-				if (const auto Program = Draw.Command->Material.ShaderMap)
+				if (Program)
 					for (const auto& Required : Draw.Command->Material.GetActiveCollections())
 					{
 						FByteView Payload = Required.DefaultPayload;
@@ -401,10 +401,7 @@ namespace Durin::RendererPrivate
 			auto GetVertexFactoryPass() const -> uint32 override { return MaterialMeshPassForward; }
 			auto GetFragmentShader(FMaterialShaderBlendModeKey) const -> FMeshPassFragmentShader override
 			{
-				FMeshPassFragmentShader Shader{&FHitProxyFragmentShader::StaticType(), +[](const FMeshMaterialShaderMap& Map) { return TMaterialShaderRef<FHitProxyFragmentShader>(Map).GetRHIShader(false); }};
-				Shader.FixedModule = "HitProxy"; Shader.FixedRequest = "Surface.HitProxy";
-				Shader.ResolveLayout = +[](const FMeshMaterialShaderMap& Map) -> const FCompiledSurfaceBindingLayout* { return &TMaterialShaderRef<FHitProxyFragmentShader>(Map).GetShader()->GetSurfaceLayout(); };
-				return Shader;
+				return {&FHitProxyFragmentShader::StaticType(), "HitProxy", "Surface.HitProxy"};
 			}
 			auto GetPSOPrecacheVariants(const FSceneRenderPreparationConfig& Config, const FPSOPrecacheParams& Params) const -> std::vector<FMeshPSOPrecacheVariant> override
 			{ return RasterVariants(Config, Params, 4, false, true); }

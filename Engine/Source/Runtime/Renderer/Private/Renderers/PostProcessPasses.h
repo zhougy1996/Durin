@@ -13,7 +13,8 @@
 namespace Durin
 {
 	class FFullscreenGeometryResources;
-	class FRendererResourceCoordinator;
+	struct FRenderResourceGeneration;
+	namespace RendererPrivate { class FSurfaceMaterialResources; }
 	class FRHICommandListImmediate;
 	class FScene;
 	struct FSceneViewRenderOptions;
@@ -63,15 +64,16 @@ namespace Durin
 		std::shared_ptr<const FPreparedPostProcessMaterial> Material;
 	};
 
-	// Owns post-process shaders and output pipelines while recording into
-	// caller-provided scene targets.
-	class FPostProcessRenderer final
+	struct FPostProcessResources
 	{
-	public:
-		static constexpr uint64 SceneTargetBytesPerPixel = 12;
-		static constexpr uint64 MaximumRetainedSceneTargetBytes =
-			96ull * 1024ull * 1024ull;
-		static constexpr auto CalculateSceneTargetBytes(
+		FSamplerRHIRef SceneColorSampler;
+		std::string MaterialDiagnostic;
+	};
+
+	namespace PostProcess
+	{
+		inline constexpr uint64 SceneTargetBytesPerPixel = 12;
+		inline constexpr auto CalculateSceneTargetBytes(
 			uint32 Width,
 			uint32 Height) -> uint64
 		{
@@ -82,43 +84,24 @@ namespace Durin
 				: Pixels * SceneTargetBytesPerPixel;
 		}
 
-		FPostProcessRenderer(
-			FRendererResourceCoordinator& InCoordinator,
-			FFullscreenGeometryResources& InFullscreenGeometry);
-		~FPostProcessRenderer();
-
-		FPostProcessRenderer(const FPostProcessRenderer&) = delete;
-		auto operator=(const FPostProcessRenderer&)
-			-> FPostProcessRenderer& = delete;
-
-		auto AddFamilyClearPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+		auto AddFamilyClearPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
 			std::span<const FViewInfo> Views, FRDGTextureRef Color, FRDGTextureRef Depth) -> bool;
-		auto Prepare_RenderThread(FRHICommandListImmediate& Commands, const FViewInfo& View, const FScene* Scene,
+		auto Prepare(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
+			FPostProcessResources& Resources, RendererPrivate::FSurfaceMaterialResources& SurfaceMaterials,
+			const FRenderResourceGeneration& Generation, const FViewInfo& View, const FScene* Scene,
 			const FSceneViewRenderOptions& Options, EPixelFormat OutputFormat, EPostProcessOutputLoad OutputLoad, FPreparedPostProcess& Draw) -> bool;
-		auto AddBloomPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+		auto AddBloomPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
 			const std::shared_ptr<const FPreparedBloom>& Draw, const FSceneView& View,
 			FRDGTextureRef SceneColor)
 			-> FRDGTextureSRVRef;
-		static auto DescribeSceneTargets(uint32 Width, uint32 Height)
+		auto DescribeSceneTargets(uint32 Width, uint32 Height)
 			-> std::array<FRHITextureCreateDesc, 2>;
-		auto Draw_RenderThread(
-			FRHICommandListImmediate& CommandList,
+		auto Draw(FRHICommandListImmediate& CommandList, FFullscreenGeometryResources& FullscreenGeometry,
 			FRDGTextureSRVRef SceneColor,
 			const FPreparedPostProcess& Draw, const FSceneViewRect& OutputRect,
 			const FSceneView& View, FRDGTextureSRVRef Bloom) -> void;
-		auto DrawMaterial_RenderThread(FRHICommandListImmediate& Commands,
+		auto DrawMaterial(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& FullscreenGeometry,
 			const FPreparedPostProcessMaterial& MaterialDraw, const FSceneView& View,
 			const FMaterialSceneTextureBindings& SceneBindings, const FMaterialSceneTexturePassParameters& SceneInputs) -> void;
-		auto ReleaseResources_RenderThread() -> void;
-
-	private:
-		auto PrepareBloom_RenderThread(const FSceneView& View, FPreparedPostProcess& Draw) -> void;
-		auto PrepareMaterial_RenderThread(FRHICommandListImmediate& Commands, const FViewInfo& View, const FScene* Scene)
-			-> std::shared_ptr<const FPreparedPostProcessMaterial>;
-		struct FState;
-
-		FRendererResourceCoordinator& Coordinator;
-		FFullscreenGeometryResources& FullscreenGeometry;
-		std::unique_ptr<FState> State;
-	};
+	} // namespace PostProcess
 } // namespace Durin

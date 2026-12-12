@@ -31,6 +31,9 @@ namespace Durin
 		static auto ShouldPrecachePipelines() -> bool;
 		static auto MarkResourcePending() -> void;
 		static auto Add(const std::shared_ptr<FPipelineState>& Pipeline) -> void;
+		// Explicit requests retain the handle even on failure. Pending and ready are both accepted.
+		static auto PrecacheGraphicsPipeline(const FGraphicsPipelineStateInitializer& Initializer, FName Name = {}) -> bool;
+		static auto PrecacheComputePipeline(const FComputePipelineStateInitializer& Initializer, FName Name = {}) -> bool;
 	private:
 		FRenderPipelinePreparationBatch* Previous;
 		bool bPrecachePipelines;

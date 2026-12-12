@@ -278,6 +278,10 @@ namespace Durin
 				EGroundTruthAmbientOcclusionDebugMode::Disabled;
 		// Conservative prior-frame depth admission for persistent main views.
 		bool bEnableOcclusionHistory = true;
+		// Deferred local lights fall back to the clustered grid when volumes are disabled.
+		bool bEnableLocalLightVolumes = true;
+		bool bAllowVolumetricCloudCompute = true;
+		bool bEnableWaterReflections = true;
 	};
 
 	// Identifies a procedural editor-assistance shape rendered over a scene view.

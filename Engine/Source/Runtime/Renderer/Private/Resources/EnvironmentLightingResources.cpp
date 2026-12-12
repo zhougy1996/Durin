@@ -257,14 +257,8 @@ namespace Durin
         State->PipelineInitializer = Initializer;
         if (!State->Sampler) State->Sampler = RHICreateSampler(FRHISamplerDesc::LinearClamp());
         if (!State->Sampler) return ERenderResourceAvailability::Failed;
-        if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-        {
-            auto Request = PipelineStateCache::PrecacheComputePipelineState(State->PipelineInitializer, "SkyLightingCompute");
-            if (!Request) return ERenderResourceAvailability::Failed;
-            FRenderPipelinePreparationBatch::Add(Request);
-            if (Request->GetState() == ERHIPipelineState::Failed || Request->GetState() == ERHIPipelineState::Canceled)
-                return ERenderResourceAvailability::Failed;
-        }
+        if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines()
+            && !FRenderPipelinePreparationBatch::PrecacheComputePipeline(State->PipelineInitializer, "SkyLightingCompute")) return ERenderResourceAvailability::Failed;
 		return ERenderResourceAvailability::Ready;
 	}
 

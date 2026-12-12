@@ -443,7 +443,7 @@ namespace Durin
 	TEST_F(FRenderResourceLifecycleTests, RenderThreadHelpsLimitedWorkWithTheOnlyWorkerOccupied)
 	{
 		ShutdownTaskScheduler();
-		ASSERT_TRUE(InitializeTaskScheduler(1));
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		FThreadEvent WorkerStarted, ReleaseWorker;
 		auto Worker = Tasks::Launch("Occupy only worker", [&] {
 			WorkerStarted.Trigger();

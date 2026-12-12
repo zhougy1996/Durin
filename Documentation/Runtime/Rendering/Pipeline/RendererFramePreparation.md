@@ -6,8 +6,9 @@ Last reviewed: 2026-12-04
 
 ## Ownership Boundary
 
-`FSceneRenderingService` owns persistent renderers, feature resources, view state
-and the allocator. `FScene` owns its mesh draw command storage and retained mesh
+`FRendererModule` owns the material PSO request manager and the shared
+`FRendererResources` containing feature renderers, persistent view state and
+the allocator. Each `FSceneRenderer` owns its visibility scratch storage. `FScene` owns its mesh draw command storage and retained mesh
 preparation data through `GetCachedMeshDrawCommands`.
 A view-family submission creates one `FSceneRenderer`. It owns a fixed collection
 of `FViewInfo` records and the family scene color,

@@ -17,7 +17,8 @@ namespace Durin
 	namespace RendererPrivate { class FCachedMeshDrawCommandStorage; }
 	class FScene;
 	class FGPUScene;
-	class FSceneRenderingService;
+	class FRendererModule;
+	struct FRendererResources;
 	class FPrimitiveSceneInfo;
 	class FLightSceneInfo;
 	class FVolumetricCloudSceneInfo;
@@ -37,7 +38,7 @@ namespace Durin
 	class FScene : public FSceneInterface
 	{
 	public:
-		auto GetRendererModule() const -> IRendererModule* override { return RendererModule; }
+		RENDERER_API auto GetRendererModule() const -> IRendererModule* override;
 		RENDERER_API auto AddPrimitive(DPrimitiveComponent* Primitive) -> void override;
 		RENDERER_API auto RemovePrimitive(DPrimitiveComponent* Primitive) -> void override;
 		RENDERER_API auto AddLight(DLightComponent* Light) -> void override;
@@ -95,10 +96,10 @@ namespace Durin
 			-> const FVolumetricCloudSceneInfo*;
 
 	private:
-		RENDERER_API explicit FScene(FSceneRenderingService* InRenderer = nullptr, IRendererModule* InModule = nullptr,
+		RENDERER_API explicit FScene(FRendererModule* InRenderer = nullptr,
 			ERHIFeatureLevel FeatureLevel = FSceneInterface::GetDefaultFeatureLevel());
-		FSceneRenderingService* Renderer = nullptr;
-		IRendererModule* RendererModule = nullptr;
+		FRendererModule* Renderer = nullptr;
+		RENDERER_API auto GetRendererResources() const -> FRendererResources&;
 		uint64 HitProxyRevision = 1;
 		uint64 OcclusionRevision = 1;
 		bool bOcclusionEligibilityDirty = false;

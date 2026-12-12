@@ -46,18 +46,15 @@ namespace Durin
 		const FStaticMeshRenderer* Renderer = nullptr;
 		FRenderResourceGeneration Generation;
 		uint64 ReleaseEpoch = 0;
-		uint64 SurfaceRevision = 0;
 
 		auto Synchronize(const FStaticMeshRenderer* InRenderer, const FRenderResourceGeneration& InGeneration,
-			uint64 InReleaseEpoch, uint64 InSurfaceRevision) -> void
+			uint64 InReleaseEpoch) -> void
 		{
-			if (Renderer == InRenderer && Generation == InGeneration && ReleaseEpoch == InReleaseEpoch
-				&& SurfaceRevision == InSurfaceRevision) return;
+			if (Renderer == InRenderer && Generation == InGeneration && ReleaseEpoch == InReleaseEpoch) return;
 			Entries.clear();
 			Renderer = InRenderer;
 			Generation = InGeneration;
 			ReleaseEpoch = InReleaseEpoch;
-			SurfaceRevision = InSurfaceRevision;
 		}
 	};
 }

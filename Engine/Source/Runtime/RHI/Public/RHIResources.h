@@ -1599,6 +1599,13 @@ namespace Durin
 
 		EPrimitiveTopology PrimitiveTopology = EPrimitiveTopology::TriangleList;
 
+		auto SetRenderTargets(const FRHIRenderTargetLayout& Targets) -> void
+		{
+			RenderTargetLayout = Targets;
+			MultisampleState.RasterSamples = Targets.NumColorRenderTargets
+				? Targets.ColorAttachments[0].RenderTarget.NumSamples : Targets.DepthStencilAttachment.NumSamples;
+		}
+
 		auto operator==(const FGraphicsPipelineStateInitializer&) const -> bool = default;
 
 		RHI_API auto IsValid() const -> bool;
@@ -1680,6 +1687,35 @@ namespace Durin
 		&& sizeof(FRHIDispatchIndirectArguments) == 12
 		&& alignof(FRHIDispatchIndirectArguments) == alignof(uint32));
 
+	// Render-pass operations and transitions do not affect pipeline compatibility.
+	// Valid layouts have one raster sample count and matching single-sample resolves.
+	struct FGraphicsPipelineRenderTargets
+	{
+		std::array<EPixelFormat, MaxSimultaneousRenderTargets> ColorFormats{};
+		std::array<bool, MaxSimultaneousRenderTargets> Resolve{};
+		EPixelFormat DepthStencilFormat = EPixelFormat::Unknown;
+		uint8 NumColorRenderTargets = 0;
+		bool bReadOnlyDepth = false;
+
+		FGraphicsPipelineRenderTargets() = default;
+		explicit FGraphicsPipelineRenderTargets(const FRHIRenderTargetLayout& Layout)
+			: NumColorRenderTargets(Layout.NumColorRenderTargets)
+		{
+			check(NumColorRenderTargets <= MaxSimultaneousRenderTargets);
+			for (uint32 Index = 0; Index < NumColorRenderTargets; ++Index)
+			{
+				ColorFormats[Index] = Layout.ColorAttachments[Index].RenderTarget.Format;
+				Resolve[Index] = Layout.ColorAttachments[Index].bHasResolveTarget;
+			}
+			if (Layout.bHasDepthStencil)
+			{
+				DepthStencilFormat = Layout.DepthStencilAttachment.Format;
+				bReadOnlyDepth = IsReadOnlyDepthAccess(Layout.DepthStencilAttachment.InitialAccess);
+			}
+		}
+		auto operator==(const FGraphicsPipelineRenderTargets&) const -> bool = default;
+	};
+
 	// Canonical immutable identity. Shared descriptions are interned by value;
 	// copies retain their CPU-only data independently of backend/device lifetime.
 	struct FGraphicsPipelineStateKey
@@ -1692,7 +1728,7 @@ namespace Durin
 		FXxHash128 FragmentShaderIdentity{};
 		std::string VertexEntryPoint;
 		std::string FragmentEntryPoint;
-		FRHIRenderTargetLayout RenderTargetLayout;
+		FGraphicsPipelineRenderTargets RenderTargets;
 		std::shared_ptr<const std::vector<FRHIVertexElementIdentity>> VertexElements;
 		std::shared_ptr<const FPipelineLayoutDesc> PipelineLayout;
 		FRasterizerStateInitializerRHI RasterizerState;

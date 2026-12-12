@@ -13,7 +13,6 @@ namespace Durin
 	struct FPreparedStaticMeshView;
 	struct FResolvedSceneResources;
 	struct FSceneEnvironmentInputs;
-	enum class EWaterVolumeReadback : uint8;
 	class FWaterSnapshotFragmentShader;
 	class FWaterReflectionFragmentShader;
 
@@ -28,5 +27,5 @@ namespace Durin
 		const FSceneColorGraphOutput& Base,
 		const FResolvedSceneResources& Resolved, const FFullscreenGeometryResources& Geometry,
 		const FSceneEnvironmentInputs& Environment, FRDGTextureRef DirectionalShadow,
-		FSceneTextureExtent Extent, EWaterVolumeReadback Readback) -> void;
+		FSceneTextureExtent Extent) -> void;
 }

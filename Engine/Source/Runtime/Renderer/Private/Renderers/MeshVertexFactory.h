@@ -38,6 +38,7 @@ namespace Durin::RendererPrivate
 		virtual auto GetLayoutKey() const -> FXxHash64 = 0;
 		virtual auto SupportsGPUScene() const -> bool { return false; }
 		virtual auto GetShaderType(uint32 Pass) const -> FShaderType* = 0;
+		virtual auto GetShaderPermutationId(uint32 Pass) const -> uint32 { return 0; }
 		// Generated material vertex stages implement only an opted-in factory
 		// contract. An equal entry-point name does not establish compatibility.
 		virtual auto UsesGeneratedMaterialVertexStage(uint32 Pass) const -> bool
@@ -51,7 +52,7 @@ namespace Durin::RendererPrivate
 			return GetShaderType(Pass) != nullptr
 				&& (Draw.Topology == EGeometryTopology::TriangleList || Draw.Topology == EGeometryTopology::LineList);
 		}
-		virtual auto Resolve(const FMeshMaterialShaderMap& Map, uint32 Pass) const
+		virtual auto Resolve(const FMaterialShaders& Shaders, uint32 Pass) const
 			-> std::shared_ptr<const FMeshVertexShaderBinding> = 0;
 	};
 

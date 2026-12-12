@@ -7,7 +7,6 @@
 
 #include "Materials/MaterialRenderProxy.h"
 #include "DefaultTextures.h"
-#include "RenderResourceCreation.h"
 #include "RHICommandList.h"
 #include "RHIResources.h"
 #include "Shader/MaterialShader.h"
@@ -17,8 +16,6 @@ namespace Durin
 	struct FShaderBindingState;
 	class FDefaultTextureResources;
 	struct FSkyLightingGeneration;
-	class FGBufferRenderer;
-	class FRendererResourceCoordinator;
 
 	namespace RendererPrivate
 	{
@@ -221,20 +218,6 @@ namespace Durin
 			FRHIUniformBufferRange Uniform;
 		};
 
-		struct FSurfaceMaterialResourceCounters
-		{
-			size_t SamplerLookups = 0;
-			size_t SamplerCreations = 0;
-			size_t SamplerReuses = 0;
-			size_t SamplerFailures = 0;
-
-			auto IsConserved() const -> bool
-			{
-				return SamplerLookups == SamplerCreations + SamplerReuses
-					+ SamplerFailures;
-			}
-		};
-
 		struct FRDGMeshGPUSceneBinding
 		{
 		};
@@ -281,9 +264,7 @@ namespace Durin
 		class FSurfaceMaterialResources final
 		{
 		public:
-			FSurfaceMaterialResources(
-				FRendererResourceCoordinator& InCoordinator,
-				FDefaultTextureResources& InDefaultTextures);
+			explicit FSurfaceMaterialResources(FDefaultTextureResources& InDefaultTextures);
 			~FSurfaceMaterialResources();
 
 			FSurfaceMaterialResources(const FSurfaceMaterialResources&) = delete;
@@ -311,14 +292,9 @@ namespace Durin
 				const std::shared_ptr<const FSkyLightingGeneration>& Environment,
 				FRHITexture* DirectionalShadowTexture, FRHISampler* DirectionalShadowSampler,
 				FResolvedSurfaceMaterial& Material) const -> bool;
-			auto GetSamplerSlotCount_RenderThread() const -> size_t;
-			auto GetResourceRevision_RenderThread() const -> uint64;
-			auto GetResourceCounters_RenderThread() const
-				-> FSurfaceMaterialResourceCounters;
 
 		private:
 			struct FState;
-			FRendererResourceCoordinator& Coordinator;
 			FDefaultTextureResources& DefaultTextures;
 			std::unique_ptr<FState> State;
 		};

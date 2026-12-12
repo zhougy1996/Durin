@@ -14,43 +14,6 @@ namespace Durin
 {
 	class FRHICommandListImmediate;
 	class FRHITexture;
-	struct FSceneRenderPlan;
-	enum class EWaterVolumeReadback : uint8 { None, ViewTransmission, BedTransmission, RefractionOffset, SurfaceNormal, MouthSurface };
-
-	struct FRendererComparisonSettings
-	{
-		bool bForceClusteredLocalLights = false;
-		bool bForceFragmentVolumetricCloud = false;
-		bool bDisableWaterReflections = false;
-	};
-
-	// The renderer snapshots these independent test inputs together at submission.
-	struct FRendererQualificationPolicy
-	{
-		FRendererComparisonSettings Comparison;
-		EWaterVolumeReadback WaterVolumeReadback = EWaterVolumeReadback::None;
-		// Invoked synchronously after draw admission. The plan is borrowed only for this call.
-		std::function<void(const FSceneRenderPlan&)> ObserveAdmittedDraws;
-	};
-
-	// Installs one render-thread qualification policy for the lexical duration
-	// of a test/tool submission. The pipeline snapshots it for each view.
-	class RENDERER_API FScopedRendererQualificationPolicy final
-	{
-	public:
-		explicit FScopedRendererQualificationPolicy(
-			FRendererQualificationPolicy Policy);
-		~FScopedRendererQualificationPolicy();
-
-		FScopedRendererQualificationPolicy(
-			const FScopedRendererQualificationPolicy&) = delete;
-		auto operator=(const FScopedRendererQualificationPolicy&)
-			-> FScopedRendererQualificationPolicy& = delete;
-
-	private:
-		FRendererQualificationPolicy Previous;
-	};
-
 	template<typename TimingQuerySink>
 	class TScopedRendererGPUTimingQuery final
 	{
@@ -92,7 +55,6 @@ namespace Durin
 		bool bCommitted = false;
 	};
 
-	RENDERER_API auto GetRendererQualificationPolicy() -> FRendererQualificationPolicy;
 	RENDERER_API auto PublishSceneRenderGraphDiagnostics(
 		const FRDGBuilder& Graph,
 		FRDGCapture* OutCapture = nullptr) -> void;

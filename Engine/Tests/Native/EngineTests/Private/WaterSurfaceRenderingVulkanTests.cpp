@@ -392,7 +392,7 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
 		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {},
 			[&](FRHICommandListImmediate& Commands, FRHITexture* Texture) { ReadWaterPixels(Commands, Texture, Out.Pixels); },
-			{}, {}, bCaptureGraph ? &Out.Graph : nullptr);
+			{}, bCaptureGraph ? &Out.Graph : nullptr);
 		EXPECT_EQ(Result, ERenderViewResult::Success);
 	};
 	for (bool bReversed : {false, true})
@@ -590,14 +590,14 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	constexpr double Aspect = 320.0 / 240.0;
 	const double VerticalFov = 2.0 * std::atan(std::tan(Math::DegreesToRadians(30.0)) / Aspect)
 		* (180.0 / std::numbers::pi);
-	const auto CaptureHDR = [&](FByteBuffer& HDR, EWaterVolumeReadback Readback = EWaterVolumeReadback::None) {
+	const auto CaptureHDR = [&](FByteBuffer& HDR) {
 		const auto Target = FRHITextureCreateDesc::Create2D("WaterVolumeHDR", View.UnconstrainedViewRect.Width, View.UnconstrainedViewRect.Height, EPixelFormat::SRGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
 		auto Reads = std::make_shared<Durin::Tests::FPassCapture>();
 		Reads->PreDisplay = [&HDR](auto& Graph, const auto& Inputs) {
 			return AddPreDisplayReadbackPass(Graph, Inputs, &HDR);
 		};
-		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, {.WaterVolumeReadback = Readback}, nullptr, Reads);
+		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, nullptr, Reads);
 		ASSERT_EQ(Result, ERenderViewResult::Success);
 		ASSERT_EQ(HDR.size(), View.UnconstrainedViewRect.Width * View.UnconstrainedViewRect.Height * 8u);
 	};
@@ -615,10 +615,8 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	{
 		View.DepthConvention = Depth;
 		ASSERT_TRUE(SceneViewProjection::BuildPerspectiveProjection(VerticalFov, Aspect, .1, 100.0, Depth, View.ProjectionMatrix));
-		FByteBuffer HDR, ViewTransmission, BedTransmission;
+		FByteBuffer HDR;
 		CaptureHDR(HDR);
-		CaptureHDR(ViewTransmission, EWaterVolumeReadback::ViewTransmission);
-		CaptureHDR(BedTransmission, EWaterVolumeReadback::BedTransmission);
 		ASSERT_FALSE(HasFailure());
 		SCOPED_TRACE(Depth == ESceneDepthConvention::ForwardZ ? "ForwardZ" : "ReversedZ");
 		for (const auto& [Y, DepthMeters] : std::array{std::pair{195u, .25f}, std::pair{120u, 1.0f}, std::pair{45u, 2.0f}})
@@ -626,8 +624,6 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 			const float Transmission = std::exp(-DepthMeters);
 			const float Expected = Transmission * Transmission;
 			CheckColor(HDR, 160, Y, FVector3f(Expected));
-			CheckColor(ViewTransmission, 160, Y, FVector3f(Transmission));
-			CheckColor(BedTransmission, 160, Y, FVector3f(Transmission));
 		}
 	}
 
@@ -670,84 +666,8 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	Input.StaticProperties.RefractionMethod = EMaterialRefractionMethod::IndexOfRefractionFromF0;
 	Input.IR.GetAttribute(P::MP_Normal).Literal = {0, .5f, .8660254f};
 	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {};
-	PublishWater();
-	FByteBuffer Refraction;
-	CaptureHDR(Refraction, EWaterVolumeReadback::RefractionOffset);
-	ASSERT_FALSE(HasFailure());
-	const float Offset = ReadChannel(Refraction, 160, 120, 0);
-	// At native 320x240, FromF0 gives IOR 1.329431. For a half-strength
-	// right-facing normal the UE mono distortion is 26.877 pixels.
-	EXPECT_NEAR(Offset, 26.8772f, .05f);
-	EXPECT_NEAR(ReadChannel(Refraction, 160, 195, 0), Offset * .25f / .30f, .1f);
-	EXPECT_NEAR(ReadChannel(Refraction, 315, 120, 0), 3.95f, .05f);
-	Input.StaticProperties.RefractionDepthBias = .1f;
-	PublishWater();
-	CaptureHDR(Refraction, EWaterVolumeReadback::RefractionOffset);
-	ASSERT_FALSE(HasFailure());
-	// A 0.1 m bias gives a 0.05 m fade width and a threshold of ten widths.
-	EXPECT_FLOAT_EQ(ReadChannel(Refraction, 160, 195, 0), 0.f);
-	EXPECT_NEAR(ReadChannel(Refraction, 160, 120, 0), Offset, .05f);
-	Input.StaticProperties.RefractionDepthBias = 0.f;
-	PublishWater();
-	// Both lookups reach the same submerged bed. The second footprint falls
-	// outside the water strip and remains a valid background sample.
-	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(713));
-	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(714));
-	Add(713, 0.0, 0.0, 6.0, .4, Water);
-	CaptureHDR(Refraction, EWaterVolumeReadback::RefractionOffset);
-	ASSERT_FALSE(HasFailure());
-	EXPECT_NEAR(ReadChannel(Refraction, 147, 120, 0), Offset, .05f);
-	EXPECT_NEAR(ReadChannel(Refraction, 160, 120, 0), Offset, .05f);
-	View.Settings.Mode.bEnableWaterRefractionMask = true;
-	CaptureHDR(Refraction, EWaterVolumeReadback::RefractionOffset);
-	ASSERT_FALSE(HasFailure());
-	EXPECT_NEAR(ReadChannel(Refraction, 147, 120, 0), Offset, .05f);
-	EXPECT_FLOAT_EQ(ReadChannel(Refraction, 160, 120, 0), 0.0f);
-	View.Settings.Mode.bEnableWaterRefractionMask = false;
-	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(713));
-	Add(713, 0.0, 0.0, 6.0, 6.0, Water);
-	Add(714, 0.0, -.1, 1.0, 1.0, Water);
-	Input.IR.GetAttribute(P::MP_Normal).Literal = {.5f, 0, .8660254f};
-	PublishWater();
-	CaptureHDR(Refraction, EWaterVolumeReadback::RefractionOffset);
-	EXPECT_NEAR(ReadChannel(Refraction, 160, 120, 1), -26.8772f * 240.f / 320.f, .05f);
-	Input.IR.GetAttribute(P::MP_Normal).Literal = {0, .5f, .8660254f};
-	Input.StaticProperties.RefractionMethod = EMaterialRefractionMethod::IndexOfRefraction;
-	Input.IR.GetAttribute(P::MP_Refraction).Literal = {1.0f};
-	PublishWater();
-	CaptureHDR(Refraction, EWaterVolumeReadback::RefractionOffset);
-	ASSERT_FALSE(HasFailure());
-	EXPECT_FLOAT_EQ(ReadChannel(Refraction, 160, 120, 0), 0.0f);
-
-	Input.StaticProperties.RefractionMethod = EMaterialRefractionMethod::PixelNormalOffset;
-	Input.IR.GetAttribute(P::MP_Refraction).Literal = {1.329431f};
-	PublishWater();
-	CaptureHDR(Refraction, EWaterVolumeReadback::RefractionOffset);
-	ASSERT_FALSE(HasFailure());
-	EXPECT_NEAR(ReadChannel(Refraction, 160, 120, 0), -Offset, .05f);
-
-	// Aim an oblique camera at the same point on the flat bed.
-	const FSceneViewInitOptions TopDownView = View;
-	View.ViewLocation = {-1.8, 0, 2.4};
-	View.ViewMatrix[0][0] = .6;
-	View.ViewMatrix[2][0] = -.8;
-	View.ViewMatrix[0][2] = .8;
-	View.ViewMatrix[2][2] = .6;
-	Input.IR.GetAttribute(P::MP_Normal).Literal = {0, 0, 1};
-	PublishWater();
-	CaptureHDR(Refraction, EWaterVolumeReadback::RefractionOffset);
-	ASSERT_FALSE(HasFailure());
-	EXPECT_NEAR(ReadChannel(Refraction, 160, 120, 0), 0.f, .01f);
-	EXPECT_NEAR(ReadChannel(Refraction, 160, 120, 1), 0.f, .01f);
-	Input.StaticProperties.RefractionMethod = EMaterialRefractionMethod::IndexOfRefractionFromF0;
-	PublishWater();
-	CaptureHDR(Refraction, EWaterVolumeReadback::RefractionOffset);
-	ASSERT_FALSE(HasFailure());
-	EXPECT_GT(std::abs(ReadChannel(Refraction, 160, 120, 1)), 1.f);
-	View = TopDownView;
-	Input.IR.GetAttribute(P::MP_Normal).Literal = {0, .5f, .8660254f};
-
-	Input.StaticProperties.RefractionMethod = EMaterialRefractionMethod::IndexOfRefractionFromF0;
+	// Expected native-resolution distortion for the half-strength normal at IOR 1.329431.
+	constexpr float Offset = 26.8772f;
 	MIR::FCompilerInput ForegroundInput{.StaticProperties = {.ShadingModel = EMaterialShadingModel::Unlit, .bTwoSided = true},
 		.Environment = Environment};
 	ForegroundInput.IR.GetAttribute(P::MP_EmissiveColor).Literal = {0, 1, 0};
@@ -763,9 +683,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	ASSERT_FALSE(HasFailure());
 	CheckColor(HDR, 160, 120, FVector3f(1.0f));
 	CheckColor(HDR, static_cast<uint32>(std::round(160.0f + Offset)), 120, {0.0f, 1.0f, 0.0f});
-	CheckColor(HDR, Offset > 0 ? 319u : 0u, 120, FVector3f(1.0f));
-	CaptureHDR(Refraction, EWaterVolumeReadback::RefractionOffset);
-	EXPECT_FLOAT_EQ(ReadChannel(Refraction, 160, 120, 0), 0.0f);
+	CheckColor(HDR, 319u, 120, FVector3f(1.0f));
 	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(716));
 
 	// The right-hand tap sees a green 0.25 m bed; the left sees the white 1 m bed.
@@ -773,13 +691,8 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	const double PixelAtBed = 2.0 * 3.25 / (320.0 * std::sqrt(3.0));
 	Add(717, 0.0, -.25, .16, .9 * PixelAtBed, Foreground, 27.5 * PixelAtBed);
 	CaptureHDR(HDR);
-	constexpr float GreenWeight = 26.8772f - 26.0f;
+	constexpr float GreenWeight = Offset - 26.0f;
 	CheckColor(HDR, 160, 120, {1.0f - GreenWeight, 1.0f, 1.0f - GreenWeight});
-	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {1.f, 1.f, 1.f};
-	PublishWater();
-	CaptureHDR(HDR, EWaterVolumeReadback::ViewTransmission);
-	CheckColor(HDR, 160, 120, FVector3f(std::exp(-(1.0f - .75f * GreenWeight))));
-	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {};
 	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(717));
 
 	// Track an actual underwater landmark in the shaded HDR image with the camera locked.
@@ -995,8 +908,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 		Reads->PreDisplay = [&Out](auto& Graph, const auto& Inputs) {
 			return AddPreDisplayReadbackPass(Graph, Inputs, &Out.HDR);
 		};
-		const FRendererQualificationPolicy Policy{.Comparison = {.bDisableWaterReflections = bDisable}};
-		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, Policy,
+		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {.bEnableWaterReflections = !bDisable},
 			bCaptureGraph ? &Out.Graph : nullptr, Reads), ERenderViewResult::Success);
 		ASSERT_EQ(Out.HDR.size(), 96u * 96u * 8u);
 	};

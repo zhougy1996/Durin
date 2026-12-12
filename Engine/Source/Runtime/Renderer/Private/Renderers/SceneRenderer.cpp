@@ -3,7 +3,7 @@
 #include "SceneViewExtension.h"
 #include "Rendering/PrimitiveDrawInterface.h"
 #include "Renderers/SceneRenderTelemetry.h"
-#include "Renderers/SceneRenderingService.h"
+#include "Resources/RendererResources.h"
 #include "RDG/RDG.h"
 
 #include "Renderers/AmbientOcclusionRendering.h"
@@ -15,6 +15,7 @@
 #include "Renderers/GBufferRendering.h"
 #include "Renderers/GPUSceneRendering.h"
 #include "Renderers/PostProcessRendering.h"
+#include "Renderers/PostProcessPasses.h"
 #include "Renderers/SceneColorRendering.h"
 #include "Renderers/SceneEnvironment.h"
 #include "Renderers/SingleLayerWaterRendering.h"
@@ -52,8 +53,8 @@ namespace Durin
 		}
 	}
 
-	FSceneRenderer::FSceneRenderer(FSceneRenderingService& Service, const FSceneViewFamily& InFamily, FRHITexture& InOutput)
-		: Service(Service), Family(InFamily), Output(InOutput), Scene(dynamic_cast<FScene*>(InFamily.Scene)),
+	FSceneRenderer::FSceneRenderer(FRendererResources& SharedResources, const FSceneViewFamily& InFamily, FRHITexture& InOutput)
+		: SharedResources(SharedResources), Family(InFamily), Output(InOutput), Scene(dynamic_cast<FScene*>(InFamily.Scene)),
 		FamilyPipelineState(BuildFamilyPipelineState(InFamily, InOutput)), Views(InFamily.GetViews().size())
 	{
 		check(!Views.empty());
@@ -105,7 +106,7 @@ namespace Durin
 		const auto SceneUniformBuffer = InstanceCullingManager.SceneUniforms.GetBuffer(Graph);
 		ConfigureGraph(Graph);
 		SceneTextures = CreateSceneTextures(Graph, {Output.GetSizeX(), Output.GetSizeY()});
-		if (FamilyPipelineState.bFamilyOutput && !Service.PostProcessRenderer.AddFamilyClearPass(Graph, Commands, Views, SceneTextures.Color, SceneTextures.Depth))
+		if (FamilyPipelineState.bFamilyOutput && !PostProcess::AddFamilyClearPass(Graph, Commands, SharedResources.FullscreenGeometry, Views, SceneTextures.Color, SceneTextures.Depth))
 			return false;
 		OutputTexture = Graph.RegisterExternalTexture(FTextureRHIRef(&Output), "Scene.Output",
 			FamilyPipelineState.bFamilyOutput ? ERHIAccess::Tracked : ERHIAccess::Discard,
@@ -211,10 +212,10 @@ namespace Durin
 		View.GBufferOutput = AddGBufferPasses(Graph, Commands, { .View = View,
 			.Receiver = PreparedView.Receiver,
 			.Resolved = Resolved.Scene, .Telemetry = Telemetry,
-			.StaticMeshes = Service.StaticMeshRenderer,
+			.StaticMeshes = SharedResources.StaticMeshRenderer,
 			.MeshDrawCommandStats = View.Observation.MeshDrawCommandStats,
 			.SceneTextures = SceneTextures, .bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,
-			.GBuffer = Bindings, .DebugRenderer = Service.GBufferDebugRenderer, .Options = Options,
+			.GBuffer = Bindings, .FullscreenGeometry = SharedResources.FullscreenGeometry, .Options = Options,
 			.bIsolatedDeferred = Logical.Requirements.bIsolatedDeferred});
 		if (PreparedView.OcclusionFeedback && View.Transaction.ViewState)
 			View.Transaction.ViewState->HZBOcclusionTester.Submit(Graph, View.GBufferOutput, Resolved.Scene.Receiver.StaticMeshes, PreparedView.OcclusionFeedback);
@@ -240,13 +241,13 @@ namespace Durin
 			PreparedView.Environment ? &*PreparedView.Environment : nullptr;
 		const auto DirectionalShadowOutput =
 			AddDirectionalShadowPasses(Graph, { .ShadowRecord = DirectionalShadow,
-				.Renderer = Service.DirectionalShadowRenderer,
+				.Renderer = SharedResources.DirectionalShadowRenderer,
 				.Resolved = Resolved.Scene});
 		const auto AmbientOcclusionOutput =
 			AddAmbientOcclusionPasses(Graph, Commands, { .View = View,
 				.GBuffer = View.GBufferOutput,
-				.Allocator = Service.RDGAllocator,
-				.Renderer = Service.GroundTruthAmbientOcclusionRenderer,
+				.Allocator = SharedResources.RDGAllocator,
+				.FullscreenGeometry = SharedResources.FullscreenGeometry,
 				.Telemetry = Telemetry,
 				.Extent = SceneTextures.Extent,
 				.Prepared = Resolved.Scene.AmbientOcclusion});
@@ -254,16 +255,16 @@ namespace Durin
 			AddContactShadowVisibilityPasses(Graph, Commands, { .View = View,
 				.Shadow = DirectionalShadow,
 				.Resolved = Resolved.Scene, .Telemetry = Telemetry,
-				.Allocator = Service.RDGAllocator,
-				.Renderer = Service.ContactShadowRenderer,
-				.GBuffer = View.GBufferOutput, .Prepared = Resolved.Scene.ContactShadow,
+				.Allocator = SharedResources.RDGAllocator,
+				.FullscreenGeometry = SharedResources.FullscreenGeometry,
+				.GBuffer = View.GBufferOutput,
 				.Extent = SceneTextures.Extent});
 		const auto CloudShadowOutput =
 			AddVolumetricCloudShadowPasses(Graph, Commands, {
 				.Record = {View, VolumetricCloud},
 				.GBuffer = View.GBufferOutput,
-				.Allocator = Service.RDGAllocator,
-				.Renderer = Service.VolumetricCloudShadowRenderer,
+				.Allocator = SharedResources.RDGAllocator,
+				.Renderer = SharedResources.VolumetricCloudShadowRenderer,
 				.Resolved = ResolvedCloud, .Telemetry = Telemetry,
 				.SceneTextures = SceneTextures,
 				.Density = GraphResources.CloudDensity,
@@ -273,8 +274,8 @@ namespace Durin
 				.Options = Options, .DirectionalShadow = DirectionalShadowOutput,
 				.GBuffer = View.GBufferOutput, .AmbientOcclusion = AmbientOcclusionOutput,
 				.ContactShadow = ContactShadowOutput, .CloudShadow = CloudShadowOutput,
-				.DirectionalShadowRenderer = Service.DirectionalShadowRenderer,
-				.Renderer = Service.DeferredDirectionalLightingRenderer,
+				.DirectionalShadowRenderer = SharedResources.DirectionalShadowRenderer,
+				.FullscreenGeometry = SharedResources.FullscreenGeometry, .LightingResources = SharedResources.DeferredLighting,
 				.Resolved = Resolved.Scene, .Telemetry = Telemetry,
 				.DefaultWhite = GraphResources.DefaultWhite,
 				.DefaultShadowArray = GraphResources.DefaultShadowArray,
@@ -287,11 +288,11 @@ namespace Durin
 			.Deferred = View.DeferredOutput, .SceneTextures = SceneTextures,
 			.bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,
 			.DirectionalShadow = DirectionalShadowOutput,
-			.DefaultTextures = Service.DefaultTextures,
-			.DirectionalShadowRenderer = Service.DirectionalShadowRenderer,
-			.DeferredRenderer = Service.DeferredDirectionalLightingRenderer,
-			.StaticMeshes = Service.StaticMeshRenderer,
-			.SkyBox = Service.SkydomeMeshPass,
+			.DefaultTextures = SharedResources.DefaultTextures,
+			.DirectionalShadowRenderer = SharedResources.DirectionalShadowRenderer,
+			.FullscreenGeometry = SharedResources.FullscreenGeometry, .LightingResources = SharedResources.DeferredLighting,
+			.StaticMeshes = SharedResources.StaticMeshRenderer,
+			.SkyBox = SharedResources.SkydomeMeshPass,
 			.Resolved = Resolved.Scene,
 			.DefaultWhite = GraphResources.DefaultWhite,
 			.DefaultShadowArray = GraphResources.DefaultShadowArray,
@@ -304,19 +305,18 @@ namespace Durin
 		}
 		View.SceneColorOutput = AddVolumetricCloudPasses(Graph, {
 			.View = View, .Commands = Commands, .Cloud = VolumetricCloud,
-			.Allocator = Service.RDGAllocator, .Renderer = Service.VolumetricCloudRenderer,
+			.Allocator = SharedResources.RDGAllocator, .Renderer = SharedResources.VolumetricCloudRenderer,
 			.Resolved = ResolvedCloud, .Telemetry = Telemetry,
 			.Temporal = View.Transaction.Temporal, .ViewState = View.Transaction.ViewState,
 			.Density = GraphResources.CloudDensity, .Prepared = Resolved.Scene.VolumetricCloudPasses.Spatial,
 			.BaseScene = *BaseSceneOutput, .CloudShadow = CloudShadowOutput,
 			.Extent = SceneTextures.Extent});
 		AddSingleLayerWaterPasses(Graph, Commands, View,
-			View.SceneColorOutput, Resolved.Scene, Service.FullscreenGeometry,
-			GraphResources.Environment, DirectionalShadowOutput, SceneTextures.Extent,
-			Logical.Qualification.WaterVolumeReadback);
+			View.SceneColorOutput, Resolved.Scene, SharedResources.FullscreenGeometry,
+			GraphResources.Environment, DirectionalShadowOutput, SceneTextures.Extent);
 		AddSceneColorPasses(Graph, { .Record = GeometryInputs,
 			.BaseScene = View.SceneColorOutput,
-			.StaticMeshes = Service.StaticMeshRenderer,
+			.StaticMeshes = SharedResources.StaticMeshRenderer,
 			.Resolved = Resolved.Scene, .Telemetry = Telemetry,
 			.bDeferredSceneColor = bDeferredSceneColor});
 	}
@@ -339,8 +339,8 @@ namespace Durin
 		AddPostProcessPasses(Graph, Commands, { .View = View, .GBufferDebugMode = Family.Options.GBufferDebugMode, .SceneColor = SceneColor,
 			.GBuffer = View.GBufferOutput, .IsolatedLighting = View.DeferredOutput.IsolatedLighting,
 			.bDisplayIsolatedLighting = Family.Options.GroundTruthAmbientOcclusionDebugMode != EGroundTruthAmbientOcclusionDebugMode::Disabled,
-			.GBufferDebug = Service.GBufferDebugRenderer,
-			.Renderer = Service.PostProcessRenderer, .Telemetry = View.Observation.Telemetry,
+			.FullscreenGeometry = SharedResources.FullscreenGeometry,
+			.Telemetry = View.Observation.Telemetry,
 			.Output = GetOutputTexture(),
 			.Extent = SceneTextures.Extent,
 			.bGBufferDebug = View.PipelineState.bGBufferDebug,
@@ -348,13 +348,13 @@ namespace Durin
 			.Draw = std::move(View.Resolved.Scene.PostProcess)});
 		AddEditorAssistancePasses(Graph, { .View = View,
 			.Prepared = View.Logical.EditorAssistance, .Output = GetOutputTexture(),
-			.Renderer = Service.EditorAssistanceRenderer,
+			.Renderer = SharedResources.EditorAssistanceRenderer,
 			.SceneDepth = SceneTextures.Depth});
 	}
 
 	auto FSceneRenderer::CreateSceneTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent) -> FSceneTextures
 	{
-		const auto Descs = FPostProcessRenderer::DescribeSceneTargets(Extent.Width, Extent.Height);
+		const auto Descs = PostProcess::DescribeSceneTargets(Extent.Width, Extent.Height);
 		const auto Tag = static_cast<uint32>(ERDGAllocationObservation::Scene);
 		return {.Extent = Extent, .Color = Graph.CreateTexture({.Texture = Descs[0], .ObservationTag = Tag}, "Scene.Color"),
 			.Depth = Graph.CreateTexture({.Texture = Descs[1], .ObservationTag = Tag}, "Scene.Depth")};
@@ -384,12 +384,12 @@ namespace Durin
 		}
 		GraphResources.DefaultWhite = ImportPersistentTexture(
 			"Scene.Default.White",
-			Service.DefaultTextures.Get_RenderThread(EDefaultTexture::White));
+			SharedResources.DefaultTextures.Get_RenderThread(EDefaultTexture::White));
 		GraphResources.DefaultShadowArray = ImportPersistentTexture(
-			"Scene.Default.ShadowArray", Service.DefaultTextures.GetArray_RenderThread());
+			"Scene.Default.ShadowArray", SharedResources.DefaultTextures.GetArray_RenderThread());
 		if (FamilyPipelineState.UsesDeferredSceneColor() || Logical.Requirements.bIsolatedDeferred || Resolved.Scene.AmbientOcclusion)
 			GraphResources.Environment = ImportSceneEnvironment(Graph,
-				Resolved.Scene.Receiver.StaticMeshes.Environment.get(), Service.DefaultTextures);
+				Resolved.Scene.Receiver.StaticMeshes.Environment.get(), SharedResources.DefaultTextures);
 	}
 
 } // namespace Durin
