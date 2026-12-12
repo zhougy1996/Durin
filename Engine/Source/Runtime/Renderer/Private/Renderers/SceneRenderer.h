@@ -32,7 +32,6 @@ namespace Durin
 		auto ExecuteFamily(FRHICommandListImmediate& Commands) -> FSceneViewFamilyResult;
 		// Authors the staged graph for the prepared views.
 		RENDERER_API auto Render(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FInstanceCullingManager& InstanceCullingManager) -> bool;
-		RENDERER_API static auto GetSceneRenderer(const FRDGBuilder& GraphBuilder) -> FSceneRenderer*;
 		auto GetSceneUniforms() -> FSceneUniformBuffer& { return SceneUniforms; }
 
 		// Same-builder handle for appended consumers; honor the imported final access.

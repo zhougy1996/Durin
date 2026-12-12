@@ -255,20 +255,20 @@ namespace Durin
 	}
 
 	auto FStaticMeshRenderer::RecordShadow(FRHICommandList& CommandList,
-		const FPreparedStaticMeshView& PreparedView, const FResolvedStaticMeshView& ResolvedView, const FInstanceCullingDrawParams* PassParameters)
-		-> FStaticMeshRenderObservations
+		FResolvedStaticMeshView& ResolvedView, const FInstanceCullingDrawParams* PassParameters) -> void
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.RecordShadow");
 		check(CommandList.IsInsideRenderPass());
 		FMeshDrawCommandStateCache BindingGroup;
-		FStaticMeshRenderObservations Observations;
+		auto& Observations = ResolvedView.Observations;
 		Observations.bRecordedOnWorker = !IsInRenderingThread();
 		const auto& Pass = std::as_const(ResolvedView).GetMeshDrawCommandPass({EMeshPipelinePass::ShadowDepth});
 		const auto Result = Pass.Draw(CommandList, {.PassParameters = PassParameters}, &BindingGroup);
-		Observations.AttemptedDraws = Result.Attempted; Observations.SuccessfulDraws = Result.Successful;
-		Observations.RejectedDraws = Result.Rejected; Observations.NativeDrawSubmissions = Result.NativeSubmissions;
+		Observations.AttemptedDraws += Result.Attempted;
+		Observations.SuccessfulDraws += Result.Successful;
+		Observations.RejectedDraws += Result.Rejected;
+		Observations.NativeDrawSubmissions = Result.NativeSubmissions;
 		check(Observations.AttemptedDraws == Observations.SuccessfulDraws + Observations.RejectedDraws);
-		return Observations;
 	}
 	auto FStaticMeshRenderer::EnsureSectionResources_RenderThread(
 		const FPreparedStaticMeshPrimitive& Primitive,

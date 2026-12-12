@@ -655,7 +655,7 @@ namespace Durin
 			 .Parameters = Inputs.Cloud->Parameters, .View = &Inputs.View,
 			 .QualityTier = CanonicalizeVolumetricCloudQuality(Inputs.View.Settings.VolumetricCloud.Quality),
 			 .SuccessfulSequence = Inputs.Temporal.SuccessfulSequence, .Width = CloudWidth, .Height = CloudHeight,
-			 .OutputWidth = Width, .OutputHeight = Height}, Decision, Inputs.Qualification.bOmitCloudSpatialUniform);
+			 .OutputWidth = Width, .OutputHeight = Height}, Decision, Inputs.ResourceFailure == ESceneResourceFailure::CloudSpatialUniform);
 		if (Draw.Counters.Route == ERoute::Disabled)
 		{
 			RecordSpatialCounters(Inputs.Telemetry, Draw.Counters);
@@ -867,7 +867,7 @@ namespace Durin
 		return AddTemporalReconstruction(Graph, Inputs.Commands, Spatial,
 			{.View = &Inputs.View, .TemporalContext = &Inputs.Temporal, .ViewState = Inputs.ViewState,
 			 .Parameters = Inputs.Cloud->Parameters, .QualityTier = CanonicalizeVolumetricCloudQuality(Inputs.View.Settings.VolumetricCloud.Quality),
-			 .CloudHistoryKey = Inputs.Cloud->HistoryKey}, Inputs.Qualification.bOmitCloudTemporalUniform, &Inputs.Telemetry);
+			 .CloudHistoryKey = Inputs.Cloud->HistoryKey}, Inputs.ResourceFailure == ESceneResourceFailure::CloudTemporalUniform, &Inputs.Telemetry);
 	}
 
 	auto FVolumetricCloudRenderer::AddTemporalReconstruction(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
@@ -992,7 +992,7 @@ namespace Durin
 	{
 		const auto SceneColor = Inputs.BaseScene.Color.Texture;
 		if (!Inputs.Prepared->bCompositeReady || !SceneColor) return Inputs.BaseScene;
-		const auto Uniform = Inputs.Qualification.bOmitCloudCompositeUniform ? FRHIUniformBufferRange{} :
+		const auto Uniform = Inputs.ResourceFailure == ESceneResourceFailure::CloudCompositeUniform ? FRHIUniformBufferRange{} :
 			PrepareCompositeUniform(Inputs.Commands, SceneColor->Desc.Extent, Temporal.Cloud->Desc.Extent,
 				Inputs.CloudShadow.Visibility != nullptr, Temporal.Status, Inputs.View);
 		if (!Uniform.Buffer) return Inputs.BaseScene;

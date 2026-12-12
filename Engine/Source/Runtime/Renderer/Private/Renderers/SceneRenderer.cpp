@@ -29,11 +29,6 @@ namespace Durin
 {
 	namespace
 	{
-		struct FSceneRendererBlackboard
-		{
-			FSceneRenderer* SceneRenderer = nullptr;
-		};
-
 		auto BuildFamilyPipelineState(const FSceneViewFamily& Family, const FRHITexture& Output) -> FFamilyPipelineState
 		{
 			const auto Views = Family.GetViews();
@@ -68,12 +63,6 @@ namespace Durin
 			// Direct render-thread draws and warmups borrow the family. Close only our copy.
 			if (!View.SimpleElements.IsSealed()) FViewPrimitiveDrawInterface(View).Seal();
 		}
-	}
-
-	auto FSceneRenderer::GetSceneRenderer(const FRDGBuilder& GraphBuilder) -> FSceneRenderer*
-	{
-		const auto* Context = GraphBuilder.Blackboard.Get<FSceneRendererBlackboard>();
-		return Context ? Context->SceneRenderer : nullptr;
 	}
 
 	auto FSceneRenderer::ConfigureGraph(FRDGBuilder& Graph) const -> void
@@ -111,9 +100,6 @@ namespace Durin
 		const auto AuthoringSink = RendererSamples::SceneGraphAuthoring.Get();
 		const uint64 AuthoringStarted = AuthoringSink ? FTime::Nanoseconds() : 0;
 		check(!OutputTexture);
-		auto& Context = Graph.Blackboard.GetOrCreate<FSceneRendererBlackboard>();
-		require(!Context.SceneRenderer);
-		Context.SceneRenderer = this;
 		if (Scene) SceneUniforms.Set(Scene->GPUScene->GetShaderParameters(Graph));
 		const auto SceneUniformBuffer = InstanceCullingManager.SceneUniforms.GetBuffer(Graph);
 		ConfigureGraph(Graph);
@@ -219,10 +205,9 @@ namespace Durin
 			.MeshDrawCommandStats = View.Observation.MeshDrawCommandStats,
 			.SceneTextures = SceneTextures, .bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,
 			.GBuffer = Bindings, .DebugRenderer = Service.GBufferDebugRenderer, .Options = Options,
-			.bFailDebugUniform = Logical.Qualification.bFailGBufferDebugUniform,
 			.bIsolatedDeferred = Logical.Requirements.bIsolatedDeferred});
-		if (View.PostRenderBasePass && View.GBufferOutput.Textures)
-			View.PostRenderBasePass(Graph, View.GBufferOutput);
+		if (const auto* Reads = Logical.Qualification.PassReadbacks; Reads && Reads->PostRenderBasePass && View.GBufferOutput.Textures)
+			Reads->PostRenderBasePass(Graph, View.GBufferOutput);
 		if (PreparedView.OcclusionFeedback && View.Transaction.ViewState)
 			View.Transaction.ViewState->HZBOcclusionTester.Submit(Graph, View.GBufferOutput, Resolved.Scene.Receiver.StaticMeshes, PreparedView.OcclusionFeedback);
 	}
@@ -246,10 +231,12 @@ namespace Durin
 		const FPreparedEnvironment* Environment =
 			PreparedView.Environment ? &*PreparedView.Environment : nullptr;
 		const auto DirectionalShadowOutput =
-			AddDirectionalShadowPasses(Graph, { .View = View, .ShadowRecord = DirectionalShadow,
+			AddDirectionalShadowPasses(Graph, { .ShadowRecord = DirectionalShadow,
 				.Renderer = Service.DirectionalShadowRenderer,
-				.Resolved = Resolved.Scene, .Telemetry = Telemetry,
-				.bFailLastCascade = Logical.Qualification.RasterFailure == ESceneRasterFailure::DirectionalShadow});
+				.Resolved = Resolved.Scene});
+		if (const auto* Reads = Logical.Qualification.PassReadbacks; Reads && Reads->PostRenderDirectionalShadow && DirectionalShadowOutput)
+			Reads->PostRenderDirectionalShadow(Graph, {DirectionalShadowOutput,
+				{ERHITextureAspect::Depth, 0, 1, 0, DirectionalShadow->View.CascadeCount}});
 		const auto AmbientOcclusionOutput =
 			AddAmbientOcclusionPasses(Graph, Commands, { .View = View,
 				.GBuffer = View.GBufferOutput,
@@ -288,8 +275,7 @@ namespace Durin
 				.DefaultShadowArray = GraphResources.DefaultShadowArray,
 				.Environment = GraphResources.Environment,
 				.Extent = SceneTextures.Extent,
-				.bIsolated = Logical.Requirements.bIsolatedDeferred,
-				.bOmitIsolatedLightingUniform = Logical.Qualification.bOmitIsolatedLightingUniform});
+				.bIsolated = Logical.Requirements.bIsolatedDeferred});
 		const FSceneGeometryRecordInputs GeometryInputs{
 			View, Environment, PreparedView.Receiver};
 		const auto BaseSceneOutput = AddBaseScenePasses(Graph, Commands, { .Record = GeometryInputs,
@@ -321,12 +307,12 @@ namespace Durin
 			.Temporal = View.Transaction.Temporal, .ViewState = View.Transaction.ViewState,
 			.Density = GraphResources.CloudDensity, .Prepared = Resolved.Scene.VolumetricCloudPasses.Spatial,
 			.BaseScene = *BaseSceneOutput, .CloudShadow = CloudShadowOutput,
-			.Qualification = Logical.Qualification,
+			.ResourceFailure = Logical.Qualification.ResourceFailure,
 			.Extent = SceneTextures.Extent});
 		AddSingleLayerWaterPasses(Graph, Commands, View,
 			View.SceneColorOutput, Resolved.Scene, Service.FullscreenGeometry,
 			GraphResources.Environment, DirectionalShadowOutput, SceneTextures.Extent,
-			Logical.Qualification);
+			Logical.Qualification.WaterVolumeReadback);
 		AddSceneColorPasses(Graph, { .Record = GeometryInputs,
 			.BaseScene = View.SceneColorOutput,
 			.StaticMeshes = Service.StaticMeshRenderer,
@@ -345,7 +331,7 @@ namespace Durin
 			.Output = GetOutputTexture(),
 			.Extent = SceneTextures.Extent,
 			.bGBufferDebug = View.PipelineState.bGBufferDebug,
-			.bFailDebugUniform = Logical.Qualification.bFailGBufferDebugUniform,
+			.PassReadbacks = Logical.Qualification.PassReadbacks,
 			.Draw = std::move(View.Resolved.Scene.PostProcess)});
 		AddEditorAssistancePasses(Graph, { .View = View,
 			.Prepared = Logical.EditorAssistance, .Output = GetOutputTexture(),

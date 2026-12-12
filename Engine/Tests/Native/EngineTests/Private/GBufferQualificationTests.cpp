@@ -562,11 +562,12 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 				View.Settings.Mode.VisibilityMode =
 					Durin::EViewVisibilityMode::FrustumCullingDisabled;
 				View.Settings.Mode.bEnableSpecularAA = bEnableSpecularAA;
-				View.PostRenderBasePass = [&Pixels](auto& Graph, const auto& Output) {
+				Durin::FScenePassReadbacks Reads;
+				Reads.PostRenderBasePass = [&Pixels](auto& Graph, const auto& Output) {
 					Durin::Tests::AddGBufferReadbackPass(Graph, Output, {nullptr, nullptr, &Pixels, nullptr});
 				};
 				Durin::FScopedRendererQualificationPolicy Qualification({
-					.bEnableGBuffer = true});
+					.bEnableGBuffer = true, .PassReadbacks = &Reads});
 				ASSERT_TRUE(Durin::Tests::PrepareQualificationView(Renderer, CommandList, Durin::FSceneViewFamily(&SpecularAAScene, View), Target));
 				++Durin::GRenderFrameCounterRenderThread;
 				CommandList.GetExecutor().SubmitBeginFrame();
@@ -804,12 +805,15 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 					{
 						SCOPED_TRACE(::testing::Message() << "consume=" << bConsume << " time=" << bTime);
 						Durin::FTextureRHIRef Normals;
-						auto ProbeView = View;
+						Durin::FScenePassReadbacks Reads;
+						auto Policy = Durin::GetRendererQualificationPolicy();
+						Policy.PassReadbacks = &Reads;
 						if (bConsume)
-							ProbeView.PostRenderBasePass = [&Normals](auto& Graph, const auto& Output) {
+							Reads.PostRenderBasePass = [&Normals](auto& Graph, const auto& Output) {
 								Graph.QueueTextureExtraction(Output.Textures->Colors[1], &Normals, Durin::ERHIAccess::GraphicsShaderRead);
 							};
-						Durin::FSceneViewFamily Family(&Scene, ProbeView);
+						Durin::FScopedRendererQualificationPolicy Capture(Policy);
+						Durin::FSceneViewFamily Family(&Scene, View);
 						Family.bCaptureGraph = true;
 						auto Sampling = Durin::RendererSamples::GBuffer.Observe(bTime ? CaptureGBufferTiming : nullptr);
 						const auto Before = GBufferQueries.size();

@@ -957,7 +957,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 				++HandleCollections;
 				EXPECT_EQ(CollectionProbe->Collections, ExpectedCollections);
 				if (bWithholdLeftTriangle)
-					PendingLeft.emplace(FRendererQualificationPolicy{.PendingPrimitive = SplitTriangle.Value});
+					PendingLeft.emplace(FRendererQualificationPolicy{.PendingMesh = FPendingMesh{SplitTriangle.Value}});
 				GetPreparation(Views);
 			};
 			do

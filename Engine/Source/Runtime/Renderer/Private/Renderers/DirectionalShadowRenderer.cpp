@@ -161,30 +161,23 @@ namespace Durin
 		return bComplete;
 	}
 
-	auto FDirectionalShadowRenderer::Complete_RenderThread(std::span<const FStaticMeshRenderObservations> Counts,
-		FResolvedDirectionalShadow& ResolvedShadow, FViewRenderTelemetry& Telemetry) -> void
+	auto FDirectionalShadowRenderer::Complete_RenderThread(std::span<const FResolvedStaticMeshView> Cascades,
+		FViewRenderTelemetry& Telemetry) -> void
 	{
 		check(IsInRenderingThread());
-		for (uint32 CascadeIndex = 0; CascadeIndex < Counts.size(); ++CascadeIndex)
+		for (uint32 CascadeIndex = 0; CascadeIndex < Cascades.size(); ++CascadeIndex)
 		{
-			Telemetry.DirectionalShadow.ShadowWorkerRecordingChunks += Counts[CascadeIndex].bRecordedOnWorker;
-			auto& Observations = ResolvedShadow.StaticMeshes[CascadeIndex].Observations;
-			Observations.AttemptedDraws += Counts[CascadeIndex].AttemptedDraws;
-			Observations.SuccessfulDraws += Counts[CascadeIndex].SuccessfulDraws;
-			Observations.RejectedDraws += Counts[CascadeIndex].RejectedDraws;
-			Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions += Counts[CascadeIndex].NativeDrawSubmissions;
+			const auto& Observations = Cascades[CascadeIndex].Observations;
+			Telemetry.DirectionalShadow.ShadowWorkerRecordingChunks += Observations.bRecordedOnWorker;
+			Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions += Observations.NativeDrawSubmissions;
 			Telemetry.DirectionalShadow.ShadowPrimitiveUniformUploads += Observations.PrimitiveUniformUploads;
 			Telemetry.DirectionalShadow.ShadowPrimitiveUniformReuses += Observations.PrimitiveUniformReuses;
 			Telemetry.DirectionalShadow.ShadowPersistentCommandHits += Observations.PersistentCommandHits;
 			Telemetry.DirectionalShadow.ShadowPersistentCommandMisses += Observations.PersistentCommandMisses;
 			auto& CascadeTelemetry = Telemetry.DirectionalShadow.ShadowCascades[CascadeIndex];
-			CascadeTelemetry.AttemptedDraws =
-				ResolvedShadow.StaticMeshes[CascadeIndex].Observations.AttemptedDraws;
-			CascadeTelemetry.SuccessfulDraws =
-				ResolvedShadow.StaticMeshes[CascadeIndex].Observations.SuccessfulDraws;
-			CascadeTelemetry.RejectedDraws =
-				CascadeTelemetry.AttemptedDraws
-					- CascadeTelemetry.SuccessfulDraws;
+			CascadeTelemetry.AttemptedDraws = Observations.AttemptedDraws;
+			CascadeTelemetry.SuccessfulDraws = Observations.SuccessfulDraws;
+			CascadeTelemetry.RejectedDraws = Observations.RejectedDraws;
 			Telemetry.DirectionalShadow.ShadowAttemptedDraws += CascadeTelemetry.AttemptedDraws;
 			Telemetry.DirectionalShadow.ShadowSuccessfulDraws += CascadeTelemetry.SuccessfulDraws;
 		}

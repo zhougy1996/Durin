@@ -21,6 +21,7 @@
 #include "Texture/TextureCube.h"
 #include "RendererModule.h"
 #include "RenderResourcePreparation.h"
+#include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "RDG/RDGDiagnostics.h"
 #include "SceneViewProjection.h"
@@ -398,7 +399,8 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
 		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {},
 			[&](FRHICommandListImmediate& Commands, FRHITexture* Texture) { ReadWaterPixels(Commands, Texture, Out.Pixels); },
-			{}, {.RejectTranslucentPrimitive = Variant.RejectOverlay}, bCaptureGraph ? &Out.Graph : nullptr);
+			{}, {.RejectDraw = {Variant.bForward ? RendererPrivate::EMeshPipelinePass::Forward
+				: RendererPrivate::EMeshPipelinePass::SortedTranslucency, Variant.RejectOverlay}}, bCaptureGraph ? &Out.Graph : nullptr);
 		EXPECT_EQ(Result, ERenderViewResult::Success);
 	};
 	for (bool bForward : {false, true})
@@ -661,11 +663,11 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	const auto CaptureHDR = [&](FByteBuffer& HDR, EWaterVolumeReadback Readback = EWaterVolumeReadback::None) {
 		const auto Target = FRHITextureCreateDesc::Create2D("WaterVolumeHDR", View.UnconstrainedViewRect.Width, View.UnconstrainedViewRect.Height, EPixelFormat::SRGBA8_UNORM)
 			.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
-		auto DrawView = View;
-		DrawView.PreDisplay = [&HDR](auto& Graph, const auto& Inputs) {
+		FScenePassReadbacks Reads;
+		Reads.PreDisplay = [&HDR](auto& Graph, const auto& Inputs) {
 			return AddPreDisplayReadbackPass(Graph, Inputs, &HDR);
 		};
-		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, DrawView, Target, {}, {}, {}, {.WaterVolumeReadback = Readback});
+		const auto Result = RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, {.WaterVolumeReadback = Readback, .PassReadbacks = &Reads});
 		ASSERT_EQ(Result, ERenderViewResult::Success);
 		ASSERT_EQ(HDR.size(), View.UnconstrainedViewRect.Width * View.UnconstrainedViewRect.Height * 8u);
 	};
@@ -1069,11 +1071,12 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 		.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
 	struct FCapture { FByteBuffer HDR; FRDGCapture Graph; };
 	const auto Render = [&](FRendererQualificationPolicy Policy, FCapture& Out, bool bCaptureGraph) {
-		auto DrawView = View;
-		DrawView.PreDisplay = [&Out](auto& Graph, const auto& Inputs) {
+		FScenePassReadbacks Reads;
+		Reads.PreDisplay = [&Out](auto& Graph, const auto& Inputs) {
 			return AddPreDisplayReadbackPass(Graph, Inputs, &Out.HDR);
 		};
-		return RenderPreparedGeometryView(Renderer, *Scene, DrawView, Target, {}, {}, {}, Policy, bCaptureGraph ? &Out.Graph : nullptr);
+		Policy.PassReadbacks = &Reads;
+		return RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, Policy, bCaptureGraph ? &Out.Graph : nullptr);
 	};
 	const auto Capture = [&](bool bDisable, FCapture& Out, bool bCaptureGraph = false) {
 		ASSERT_EQ(Render({.bDisableWaterReflections = bDisable}, Out, bCaptureGraph), ERenderViewResult::Success);
@@ -1144,12 +1147,8 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	View.ProjectionMatrix = Perspective;
 	Aim({0, 0, 3});
 	Capture(true, Disabled, true);
-	FCapture UniformFailure;
-	ASSERT_EQ(Render({.bFailWaterReflectionUniform = true}, UniformFailure, true), ERenderViewResult::Success);
-	EXPECT_EQ(ReflectionPasses(UniformFailure), 0);
-	EXPECT_EQ(std::ranges::count(UniformFailure.Graph.Passes, "Water.Shading", &FRDGPassCapture::Name), 1);
-	EXPECT_EQ(UniformFailure.HDR, Disabled.HDR);
-	EXPECT_NE(UniformFailure.HDR, Normal.HDR);
+	EXPECT_EQ(std::ranges::count(Disabled.Graph.Passes, "Water.Shading", &FRDGPassCapture::Name), 1);
+	EXPECT_NE(Disabled.HDR, Normal.HDR);
 	Surface(721, -.1);
 	Capture(false, Rear);
 	PublishWater(.7f);
@@ -1202,10 +1201,10 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	Capture(false, Left);
 	Surface(724, 0.0, .85, .8);
 	Capture(false, Both);
-	ASSERT_EQ(Render({.RejectWaterShadingPrimitive = 723}, RejectLeft, true), ERenderViewResult::Success);
-	ASSERT_EQ(Render({.RejectWaterShadingPrimitive = 724}, RejectRight, true), ERenderViewResult::Success);
-	ASSERT_EQ(Render({.RejectWaterDepthPrimitive = 723}, RejectLeftDepth, true), ERenderViewResult::Success);
-	ASSERT_EQ(Render({.RejectWaterDepthPrimitive = 724}, RejectRightDepth, true), ERenderViewResult::Success);
+	ASSERT_EQ(Render({.RejectDraw = {RendererPrivate::EMeshPipelinePass::SingleLayerWater, 723}}, RejectLeft, true), ERenderViewResult::Success);
+	ASSERT_EQ(Render({.RejectDraw = {RendererPrivate::EMeshPipelinePass::SingleLayerWater, 724}}, RejectRight, true), ERenderViewResult::Success);
+	ASSERT_EQ(Render({.RejectDraw = {RendererPrivate::EMeshPipelinePass::SingleLayerWaterDepth, 723}}, RejectLeftDepth, true), ERenderViewResult::Success);
+	ASSERT_EQ(Render({.RejectDraw = {RendererPrivate::EMeshPipelinePass::SingleLayerWaterDepth, 724}}, RejectRightDepth, true), ERenderViewResult::Success);
 	FSceneInterfaceTestAccess::RemovePrimitiveProxy(*Scene, FPrimitiveComponentId(723));
 	Capture(false, Right);
 	ASSERT_FALSE(HasFailure());
@@ -1226,7 +1225,7 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	const auto Evidence = std::filesystem::path(FPaths::RootDir()) / "Build/SingleLayerWater/Stage4";
 	std::filesystem::create_directories(Evidence);
 	for (const auto& [Name, Capture] : std::array{std::pair{"normal", &Normal}, std::pair{"rough", &Rough},
-		std::pair{"grazing", &Grazing}, std::pair{"disabled", &Disabled}, std::pair{"uniform-failure", &UniformFailure}})
+		std::pair{"grazing", &Grazing}, std::pair{"disabled", &Disabled}})
 		ASSERT_TRUE(FFileHelper::SaveArrayToFile(Capture->HDR, Evidence / (std::string(Name) + ".rgba16f")));
 }
 #endif

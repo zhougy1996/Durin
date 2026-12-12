@@ -19,7 +19,6 @@ namespace Durin
 		const FGBufferTextures* GBuffer;
 		FRDGTextureRef DebugColor = nullptr;
 		FRDGTextureRef Depth = nullptr;
-		bool bFailUniform = false;
 	};
 
 	class FGBufferDebugRenderer final

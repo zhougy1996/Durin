@@ -405,8 +405,8 @@ namespace Durin
 		return {
 			View.Settings.Mode.RenderMode == ERenderMode::Lit && (std::ranges::any_of(Meshes.Translucent, IsLit)
 				|| (bForwardOpaque && (std::ranges::any_of(Meshes.Opaque, IsLit) || std::ranges::any_of(Meshes.Masked, IsLit)))),
-			View.Logical.Requirements.bEvaluateDeferredLocalLights && (View.PostRenderBasePass
-				|| std::ranges::any_of(Meshes.Opaque, WritesLitGBuffer) || std::ranges::any_of(Meshes.Masked, WritesLitGBuffer))
+			View.Logical.Requirements.bEvaluateDeferredLocalLights &&
+				(std::ranges::any_of(Meshes.Opaque, WritesLitGBuffer) || std::ranges::any_of(Meshes.Masked, WritesLitGBuffer))
 		};
 	}
 
@@ -499,7 +499,7 @@ namespace Durin
 					static_cast<uint32>(ERHIMemoryAllocationClass::DeviceLocal)].AllocationBytes;
 			};
 			const uint64 Before = MeasureLights ? DeviceAllocatedBytes() : 0;
-			if (!ViewInfo.Logical.Qualification.bFailLocalLightAllocation)
+			if (ViewInfo.Logical.Qualification.ResourceFailure != ESceneResourceFailure::LocalLightAllocation)
 				Resources.LocalBuffer = GDynamicRHI->RHICreateBuffer(CommandList,
 					FRHIBufferCreateDesc::Create("View.LocalLights", Bytes, sizeof(uint32),
 						EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy | EBufferUsageFlags::UnorderedAccess));

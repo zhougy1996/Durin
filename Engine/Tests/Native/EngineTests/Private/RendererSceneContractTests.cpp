@@ -3753,7 +3753,6 @@ namespace Durin
 			auto& CullingResources = *Graph.AllocObject<FInstanceCullingResources>();
 			auto& InstanceCullingManager = *Graph.AllocObject<FInstanceCullingManager>(Submission.GetSceneUniforms(), CullingResources);
 			ASSERT_TRUE(Submission.Render(Graph, Commands, InstanceCullingManager));
-			EXPECT_EQ(FSceneRenderer::GetSceneRenderer(Graph), &Submission);
 			ASSERT_EQ(Prepared.SceneResult, ERenderViewResult::Success);
 			EXPECT_FALSE(Graph.HasCompiledPlan());
 			EXPECT_EQ(RHI.Creates, 0u);

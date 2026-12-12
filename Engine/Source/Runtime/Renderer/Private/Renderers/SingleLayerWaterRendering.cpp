@@ -241,7 +241,7 @@ namespace Durin
 
 	auto PrepareSingleLayerWaterResources(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& Geometry,
 		const FPreparedStaticMeshView& Meshes, FResolvedSceneResources& Resolved,
-		const FRendererQualificationPolicy& Qualification) -> bool
+		bool bEnableReflections) -> bool
 	{
 		const auto IsReadyWater = [&](const FPreparedStaticMeshDraw& Draw) {
 			return Resolved.Receiver.StaticMeshes.IsReady(Draw)
@@ -250,8 +250,7 @@ namespace Durin
 		if (!std::ranges::any_of(Meshes.Opaque, IsReadyWater) && !std::ranges::any_of(Meshes.Masked, IsReadyWater))
 			return true;
 		if (!PrepareWaterSnapshot_RenderThread(Commands, Geometry, Resolved.WaterSnapshot.emplace())) return false;
-		if (Resolved.Receiver.StaticMeshes.Environment && !Qualification.bDisableWaterReflections
-			&& Qualification.WaterVolumeReadback == EWaterVolumeReadback::None)
+		if (bEnableReflections && Resolved.Receiver.StaticMeshes.Environment)
 			Resolved.WaterReflection = PrepareWaterReflection_RenderThread(Geometry);
 		return true;
 	}
@@ -260,14 +259,14 @@ namespace Durin
 		const FSceneColorGraphOutput& Base,
 		const FResolvedSceneResources& Resolved, const FFullscreenGeometryResources& Geometry,
 		const FSceneEnvironmentInputs& Environment, FRDGTextureRef DirectionalShadow,
-		FSceneTextureExtent Extent, const FRendererQualificationPolicy& Qualification) -> void
+		FSceneTextureExtent Extent, EWaterVolumeReadback Readback) -> void
 	{
 		using namespace RendererPrivate;
 		const auto& Meshes = Resolved.Receiver.StaticMeshes;
 		const auto& Draws = Meshes.GetMeshDrawCommandPass({EMeshPipelinePass::SingleLayerWater});
 		const auto& DepthDraws = Meshes.GetMeshDrawCommandPass({EMeshPipelinePass::SingleLayerWaterDepth});
 		if (!Resolved.WaterSnapshot || (Draws.GetMeshDrawCommands().empty() && DepthDraws.GetMeshDrawCommands().empty())) return;
-		const auto WaterView = CreateWaterViewUniform(Commands, View, Qualification.WaterVolumeReadback);
+		const auto WaterView = CreateWaterViewUniform(Commands, View, Readback);
 
 		auto Texture = [&](const char* Name, EPixelFormat Format) {
 			return Graph.CreateTexture({.Texture = FRHITextureCreateDesc::Create2D(Name, Extent.Width, Extent.Height, Format)
@@ -325,8 +324,7 @@ namespace Durin
 		if (!Resolved.WaterReflection || !Environment.Sampler || !Environment.Prefiltered.Texture
 			|| !Environment.BrdfLut.Texture || !Resolved.Lighting.UniformBuffer.Buffer)
 			return;
-		const auto ViewUniform = Qualification.bFailWaterReflectionUniform
-			? FRHIUniformBufferRange{} : CreateWaterReflectionViewUniform(Commands, View);
+		const auto ViewUniform = CreateWaterReflectionViewUniform(Commands, View);
 		if (!ViewUniform.Buffer) return;
 
 		using FReflectionParameters = FWaterReflectionFragmentShader::FParameters;

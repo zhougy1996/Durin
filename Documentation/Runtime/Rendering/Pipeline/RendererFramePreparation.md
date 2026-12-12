@@ -190,14 +190,15 @@ single clear/load/store boundary. Small ranges and sorted translucency remain
 serial. The list ownership, prerequisite and comparison-policy contract lives in
 [RHI command execution](../RHI/RHICommandExecution.md#command-list-roles).
 
-Shadow recording consumes const prepared/resolved values and returns local
-observations on regular command lists. Each cascade owns its complete render pass
-and exact array layer; ordered list assembly precedes telemetry/depth capture.
-Workers neither access renderer caches nor publish global telemetry. The graph
-joins tasks before submission records expire. Independent cascades can record concurrently when the scheduler is running.
-The serial comparison records each cascade's owned command list outside parallel recording waves.
-`DURIN_SHADOW_RECORDING=immediate|serial|parallel` selects comparison paths. A shadow
-GPU timing observer uses the immediate path to span all cascades.
+Each shadow cascade owns a render pass, an array layer and its resolved mesh
+view. Recording writes draw counts only to that view. Workers do not access
+renderer caches or publish global telemetry. Independent cascades can record
+concurrently when the scheduler is running. Once the graph has joined recording
+tasks, `FinishSubmission` aggregates the per-cascade observations on the render
+thread. Telemetry requires no graph pass.
+`DURIN_SHADOW_RECORDING=immediate|serial|parallel` selects comparison paths.
+The serial path uses owned command lists outside parallel recording waves.
+An active GPU timing query brackets all cascades on the immediate path.
 
 Factory/layout identity determines supported shaders and pipeline compatibility.
 Registration completes before shader inventory freeze. Local/Spline factories opt
@@ -300,6 +301,12 @@ follow the [GPUScene statistics contract](../Scene/GPUScene.md#cpu-dynamic-insta
 Capacity, admitted upload traffic and backend residency are distinct measurements.
 Timing/capture observers receive immutable results; absent observers allocate no
 capture and read no observer clock. Capture/timing effects are explicit graph roots.
+
+For attachment comparisons, synchronous tests can supply `FScenePassReadbacks`
+through the Renderer-private qualification policy. The caller keeps the callbacks
+alive through graph authoring. They can enqueue reads after the base pass, after
+shadow cascades or before display. Registering a readback does not establish a
+lighting receiver or change which local lights the renderer prepares.
 
 ## Render Graph Integration Boundary
 

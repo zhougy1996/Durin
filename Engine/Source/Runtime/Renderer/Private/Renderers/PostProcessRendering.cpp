@@ -1,5 +1,5 @@
 #include "Renderers/PostProcessRendering.h"
-#include "PreDisplayInputs.h"
+#include "Renderers/ScenePassReadbacks.h"
 #include "Renderers/GBufferRendering.h"
 #include "RDG/RDG.h"
 #include "Renderers/SceneRenderTelemetry.h"
@@ -93,15 +93,15 @@ namespace Durin
 				? (GBuffer ? GBuffer->ModelData : FRDGTextureRef{}) : Inputs.SceneColor.Color.Texture;
 			Debug = Inputs.GBufferDebug.AddPass(Graph, Commands, "Scene.GBuffer.Debug",
 				{.View = View, .Mode = DebugMode, .Extent = Inputs.Extent, .GBuffer = GBuffer,
-				 .DebugColor = DebugColor, .Depth = Inputs.SceneColor.Depth, .bFailUniform = Inputs.bFailDebugUniform});
+				 .DebugColor = DebugColor, .Depth = Inputs.SceneColor.Depth});
 			if (Debug) InputColor = Debug;
 		}
 		else if (Inputs.bDisplayIsolatedLighting && Inputs.IsolatedLighting)
 			InputColor = Inputs.IsolatedLighting;
 		Parameters->SceneColor = Graph.CreateSRV(InputColor, ColorRange);
 		FRDGPassHandle BeforeDisplay;
-		if (View.PreDisplay)
-			BeforeDisplay = View.PreDisplay(Graph, {SceneColor, InputColor, Inputs.IsolatedLighting});
+		if (const auto* Reads = Inputs.PassReadbacks; Reads && Reads->PreDisplay)
+			BeforeDisplay = Reads->PreDisplay(Graph, {View, Inputs.GBuffer.Depth, SceneColor, InputColor, Inputs.IsolatedLighting});
 
 		const auto Extent = Inputs.Output->Desc.Extent;
 		const auto OutputRect = View.UnconstrainedViewRect.Width ? View.UnconstrainedViewRect : FSceneViewRect{0, 0, static_cast<uint32>(Extent.x), static_cast<uint32>(Extent.y)};

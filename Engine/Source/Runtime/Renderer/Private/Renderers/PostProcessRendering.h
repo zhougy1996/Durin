@@ -14,6 +14,7 @@ namespace Durin
 	class FPostProcessRenderer;
 	struct FPreparedPostProcess;
 	struct FSceneRenderTelemetry;
+	struct FScenePassReadbacks;
 
 	template<typename P, typename T>
 	constexpr auto MakePostProcessSRVMetadata(const char* Name, uint32 Offset)
@@ -41,7 +42,7 @@ namespace Durin
 		FRDGTextureRef Output = nullptr;
 		FSceneTextureExtent Extent;
 		bool bGBufferDebug;
-		bool bFailDebugUniform = false;
+		const FScenePassReadbacks* PassReadbacks = nullptr;
 		FPreparedPostProcess&& Draw;
 	};
 

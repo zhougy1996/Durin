@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Renderers/RendererProfilingSamples.h"
+#include "Renderers/ScenePassReadbacks.h"
 
 #include "CoreMinimal.h"
 
@@ -23,7 +24,6 @@ namespace Durin
 		Forward,
 		HybridBootstrap,
 		ProductionDeferred,
-		DirectionalShadow,
 		GBuffer,
 	};
 	enum class EGPUCullingFailure : uint8
@@ -37,6 +37,26 @@ namespace Durin
 	};
 	enum class EWaterVolumeReadback : uint8 { None, ViewTransmission, BedTransmission, RefractionOffset, SurfaceNormal, MouthSurface };
 
+	enum class ESceneResourceFailure : uint8
+	{
+		None, LocalLightAllocation, PostProcessMaterialPreparation, PostProcessMaterialView,
+		CloudSpatialUniform, CloudTemporalUniform, CloudCompositeUniform
+	};
+
+	namespace RendererPrivate { enum class EMeshPipelinePass : uint8; }
+	struct FMeshDrawRejection
+	{
+		RendererPrivate::EMeshPipelinePass Pass{};
+		std::optional<uint64> Primitive;
+	};
+
+	struct FPendingMesh
+	{
+		uint64 Primitive;
+		// An unset cascade targets the camera view.
+		std::optional<uint32> ShadowCascade;
+	};
+
 	// Feature-bounded development routes. This type is Renderer-private so
 	// production submissions cannot request qualification-only execution.
 	struct FRendererQualificationPolicy
@@ -47,42 +67,28 @@ namespace Durin
 		bool bDisableLightVolumeDepthTest = false;
 		bool bUseAttenuationSphereForSpotVolumes = false;
 		bool bForceClusteredLocalLights = false;
-		bool bFailLocalLightAllocation = false;
-		bool bFailPostProcessMaterialPreparation = false;
-		bool bFailPostProcessMaterialBindings = false;
-		bool bFailPostProcessMaterialView = false;
 		bool bEnableGBuffer = false;
-		bool bFailGBufferDebugUniform = false;
 		bool bEnableDeferredDirectional = false;
-		bool bOmitIsolatedLightingUniform = false;
 		bool bEnableGroundTruthAmbientOcclusion = false;
 		std::shared_ptr<const FAmbientOcclusionReadbacks> AmbientOcclusionReadbacks;
 		bool bForceFragmentContactVisibility = false;
 		bool bForceFragmentVolumetricCloud = false;
-		bool bOmitCloudCompositeUniform = false;
-		bool bOmitCloudSpatialUniform = false;
-		bool bOmitCloudTemporalUniform = false;
-		bool bOmitCloudSpatialDensity = false;
 		EWaterVolumeReadback WaterVolumeReadback = EWaterVolumeReadback::None;
 		bool bDisableWaterReflections = false;
-		bool bFailWaterReflectionUniform = false;
-		std::optional<uint64> RejectTranslucentPrimitive;
-		std::optional<uint64> RejectWaterDepthPrimitive;
-		std::optional<uint64> RejectWaterShadingPrimitive;
+		ESceneResourceFailure ResourceFailure = ESceneResourceFailure::None;
 		EGPUCullingFailure GPUCullingFailure = EGPUCullingFailure::None;
 		ESceneRasterFailure RasterFailure = ESceneRasterFailure::None;
 		EScenePreparationPending PendingFeature = EScenePreparationPending::None;
-		std::optional<uint64> PendingPrimitive;
-		std::optional<uint64> RejectGBufferPrimitive;
-		std::optional<uint64> PendingShadowPrimitive;
-		std::optional<uint32> PendingShadowCascade;
+		std::optional<FPendingMesh> PendingMesh;
+		FMeshDrawRejection RejectDraw;
 		std::function<void(const FSceneRenderPlan&)> ObserveAdmittedDraws;
+		const FScenePassReadbacks* PassReadbacks = nullptr;
 
 		auto ApplyPreparationPending(EScenePreparationPending Feature) const -> bool;
 	};
 
 	// Installs one render-thread qualification policy for the lexical duration
-	// of a test/tool submission. The pipeline snapshots it once at submission entry.
+	// of a test/tool submission. The pipeline snapshots it for each view.
 	class RENDERER_API FScopedRendererQualificationPolicy final
 	{
 	public:

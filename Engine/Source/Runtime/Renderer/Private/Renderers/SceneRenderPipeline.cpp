@@ -1,6 +1,7 @@
 #include "Renderers/RenderStageTimings.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
+#include "Renderers/DirectionalShadowRenderer.h"
 #include "Renderers/SceneRenderingService.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/VolumetricCloudRendering.h"
@@ -124,32 +125,25 @@ namespace Durin
 		// Route preparation only needs the sampling sequence. Do not begin history
 		// mutation while resource routes and component admission are being decided.
 		if (ViewState) ViewInfo.Transaction.Temporal.SuccessfulSequence = ViewState->GetVolumetricCloudHistory().GetSuccessfulSequence();
-		if (Qualification.PendingPrimitive)
+		if (const auto& Pending = Qualification.PendingMesh)
 		{
-			for (uint32 Index = 0; Index < PreparedView.Receiver.StaticMeshes.GetNumSections(); ++Index)
-			{
-				const auto& Draw = PreparedView.Receiver.StaticMeshes.GetDraw(Index);
-				if (const auto* Primitive = PreparedView.Receiver.StaticMeshes.GetPrimitive(Draw);
-					Primitive && Primitive->PrimitiveId.Value == *Qualification.PendingPrimitive)
-					ViewInfo.Resolved.Scene.Receiver.StaticMeshes.Draws[Draw.ResolvedIndex].bReady = false;
-			}
-			Demand.Retry();
-		}
-		if (Qualification.PendingShadowPrimitive && ViewInfo.Resolved.Scene.DirectionalShadow)
-		{
-			for (uint32 Cascade = 0; Cascade < PreparedView.DirectionalShadow->View.CascadeCount; ++Cascade)
-			{
-				if (Qualification.PendingShadowCascade && Cascade != *Qualification.PendingShadowCascade) continue;
-				const auto& Prepared = PreparedView.DirectionalShadow->StaticMeshes[Cascade];
-				auto& Resolved = ViewInfo.Resolved.Scene.DirectionalShadow->StaticMeshes[Cascade];
+			const auto Withhold = [&](const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved) {
 				for (uint32 Index = 0; Index < Prepared.GetNumSections(); ++Index)
 				{
 					const auto& Draw = Prepared.GetDraw(Index);
-					if (Prepared.GetPrimitive(Draw)->PrimitiveId.Value == *Qualification.PendingShadowPrimitive)
+					if (const auto* Primitive = Prepared.GetPrimitive(Draw); Primitive && Primitive->PrimitiveId.Value == Pending->Primitive)
 						Resolved.Draws[Draw.ResolvedIndex].bReady = false;
 				}
+				Demand.Retry();
+			};
+			auto& SceneResources = ViewInfo.Resolved.Scene;
+			if (!Pending->ShadowCascade)
+				Withhold(PreparedView.Receiver.StaticMeshes, SceneResources.Receiver.StaticMeshes);
+			else if (SceneResources.DirectionalShadow && *Pending->ShadowCascade < PreparedView.DirectionalShadow->View.CascadeCount)
+			{
+				const auto Cascade = *Pending->ShadowCascade;
+				Withhold(PreparedView.DirectionalShadow->StaticMeshes[Cascade], SceneResources.DirectionalShadow->StaticMeshes[Cascade]);
 			}
-			Demand.Retry();
 		}
 		Timings.Next("PrepareFeatureResources");
 		return PrepareFeatureResources_RenderThread(CommandList, ViewInfo, Demand, CullingResources, bPrepareOnly);
@@ -165,7 +159,7 @@ namespace Durin
 		Telemetry.View.StaticMesh.WithheldPrimitives = AdmitStaticMeshDraws(
 			ViewPlan.Receiver.StaticMeshes, ViewInfo.Resolved.Scene.Receiver.StaticMeshes);
 		if (!RendererPrivate::SetupMeshDrawCommands(CommandList, ViewPlan.Receiver.StaticMeshes,
-			ViewInfo.Resolved.Scene.Receiver.StaticMeshes, Options.bEnableDynamicInstancing, &Graph, &Qualification))
+			ViewInfo.Resolved.Scene.Receiver.StaticMeshes, Options.bEnableDynamicInstancing, &Graph, &Qualification.RejectDraw))
 			return ERenderViewResult::RendererResourcesUnavailable;
 		if (ViewInfo.Resolved.Scene.DirectionalShadow && ViewInfo.Resolved.Scene.DirectionalShadow->bEnabled)
 			for (uint32 Cascade = 0; Cascade < ViewPlan.DirectionalShadow->View.CascadeCount; ++Cascade)
@@ -183,6 +177,11 @@ namespace Durin
 	auto FSceneRenderer::FinishSubmission(FViewInfo& ViewInfo, FRDGBuilder& Graph, FSceneViewStatistics* OutStatistics) -> void
 	{
 		auto& Telemetry = ViewInfo.Observation.Telemetry;
+		if (const auto& Shadow = ViewInfo.Resolved.Scene.DirectionalShadow; Shadow && Shadow->bEnabled)
+		{
+			const auto Count = ViewInfo.Logical.PreparedView->DirectionalShadow->View.CascadeCount;
+			FDirectionalShadowRenderer::Complete_RenderThread(std::span(Shadow->StaticMeshes).first(Count), Telemetry.View);
+		}
 		auto& GBuffer = Telemetry.View.GBuffer;
 		if (GBuffer.GPUCullingDispatchedViews != 0)
 		{
@@ -497,7 +496,8 @@ namespace Durin
 			const bool bWantsProductionDeferred = FamilyPipelineState.UsesDeferredSceneColor();
 			const bool bWantsIsolatedDeferred = ViewInfo.Logical.Requirements.bIsolatedDeferred;
 			if (bWantsProductionDeferred && !PrepareSingleLayerWaterResources(CommandList, Service.FullscreenGeometry,
-				PreparedView.Receiver.StaticMeshes, ResolvedSceneResources, Qualification))
+				PreparedView.Receiver.StaticMeshes, ResolvedSceneResources,
+				!Qualification.bDisableWaterReflections && Qualification.WaterVolumeReadback == EWaterVolumeReadback::None))
 				return ERenderViewResult::RendererResourcesUnavailable;
 			const FSceneTextureExtent OutputExtent{Output.GetSizeX(), Output.GetSizeY()};
 			ResolvedSceneResources.ContactShadow = PrepareContactShadow_RenderThread(CommandList,

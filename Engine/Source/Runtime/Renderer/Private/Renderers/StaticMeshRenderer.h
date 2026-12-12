@@ -47,9 +47,8 @@ namespace Durin
 		);
 		~FStaticMeshRenderer();
 		// Pure recording over prepared immutable resources; counters belong to the caller.
-		RENDERER_API static auto RecordShadow(FRHICommandList& CommandList,
-			const FPreparedStaticMeshView& PreparedView, const FResolvedStaticMeshView& ResolvedView, const FInstanceCullingDrawParams* PassParameters = nullptr)
-			-> FStaticMeshRenderObservations;
+		static auto RecordShadow(FRHICommandList& CommandList, FResolvedStaticMeshView& ResolvedView,
+			const FInstanceCullingDrawParams* PassParameters) -> void;
 
 		FStaticMeshRenderer(const FStaticMeshRenderer&) = delete;
 		auto operator=(const FStaticMeshRenderer&)

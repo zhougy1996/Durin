@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PreDisplayInputs.h"
+#include "Renderers/ScenePassReadbacks.h"
 #include "RDG/RDGTextureTransfer.h"
 #include "TextureCopyReadbackTestSupport.h"
 

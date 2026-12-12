@@ -15,7 +15,6 @@ namespace Durin
 	struct FPreparedStaticMeshView;
 	struct FInstanceCullingDrawParams;
 	struct FResolvedStaticMeshView;
-	struct FStaticMeshRenderObservations;
 	class FStaticMeshRenderer;
 	class FStaticMeshSectionResourceContext;
 	class FScene;
@@ -30,8 +29,7 @@ namespace Durin
 		explicit FDirectionalShadowRenderer(
 			FRendererResourceCoordinator& InCoordinator);
 		~FDirectionalShadowRenderer();
-		static auto Complete_RenderThread(std::span<const FStaticMeshRenderObservations> Counts,
-			FResolvedDirectionalShadow& ResolvedShadow, FViewRenderTelemetry& Telemetry) -> void;
+		static auto Complete_RenderThread(std::span<const FResolvedStaticMeshView> Cascades, FViewRenderTelemetry& Telemetry) -> void;
 
 		// Returns whether all requested caster resources are complete. bEnabled permits drawing ready casters.
 		auto PrepareResources_RenderThread(FRHICommandListImmediate& CommandList, FScene* Scene,

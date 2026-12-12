@@ -17,6 +17,7 @@ namespace Durin
 	struct FViewResourcePreparation;
 	struct FPreparedVolumetricCloud;
 	struct FRendererQualificationPolicy;
+	enum class ESceneResourceFailure : uint8;
 	struct FResolvedVolumetricCloud;
 	struct FSceneColorGraphOutput;
 	struct FSceneRenderTelemetry;
@@ -153,7 +154,7 @@ namespace Durin
 		const std::optional<FPreparedCloudSpatial>& Prepared;
 		const FSceneColorGraphOutput& BaseScene;
 		const FCloudShadowGraphOutput& CloudShadow;
-				const FRendererQualificationPolicy& Qualification;
+		ESceneResourceFailure ResourceFailure{};
 		FSceneTextureExtent Extent;
 	};
 

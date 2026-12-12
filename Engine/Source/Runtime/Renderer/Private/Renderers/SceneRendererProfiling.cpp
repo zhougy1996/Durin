@@ -18,14 +18,14 @@ namespace Durin
 
 	FScopedRendererQualificationPolicy::FScopedRendererQualificationPolicy(
 		FRendererQualificationPolicy Policy)
-		: Previous(GRendererQualificationPolicy)
+		: Previous(std::move(GRendererQualificationPolicy))
 	{
-		GRendererQualificationPolicy = Policy;
+		GRendererQualificationPolicy = std::move(Policy);
 	}
 
 	FScopedRendererQualificationPolicy::~FScopedRendererQualificationPolicy()
 	{
-		GRendererQualificationPolicy = Previous;
+		GRendererQualificationPolicy = std::move(Previous);
 	}
 
 	auto GetRendererQualificationPolicy() -> FRendererQualificationPolicy

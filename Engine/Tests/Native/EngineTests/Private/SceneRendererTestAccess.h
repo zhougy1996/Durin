@@ -11,10 +11,6 @@ namespace Durin
 
 		static auto GetFamilyPipelineState(const FSceneRenderer& Renderer) -> const FFamilyPipelineState&
 		{ return Renderer.FamilyPipelineState; }
-		static auto GetSortedLights(const FSceneRenderer& Renderer) -> const FSortedLightSetSceneInfo&
-		{ return Renderer.SortedLights; }
-		static auto GetViews(const FSceneRenderer& Renderer) -> std::span<const FViewInfo>
-		{ return Renderer.Views; }
 
 		static auto GatherLights(FSceneRenderer& Renderer) -> FSortedLightSetSceneInfo
 		{

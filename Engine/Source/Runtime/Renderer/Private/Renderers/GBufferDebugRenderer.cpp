@@ -174,7 +174,7 @@ namespace Durin
 		FRHIUniformBufferRange Uniform;
 		if (!bUnavailableChannel)
 		{
-			if (Inputs.bFailUniform || !EnsureResources_RenderThread(Commands) || !FullscreenGeometry.GetVertexBuffer_RenderThread()
+			if (!EnsureResources_RenderThread(Commands) || !FullscreenGeometry.GetVertexBuffer_RenderThread()
 				|| !FullscreenGeometry.GetIndexBuffer_RenderThread()) return nullptr;
 			Uniform = CreateGBufferDebugUniform(Commands, View, Mode, Rect, bHasGBuffer);
 			if (!Uniform.Buffer) return nullptr;

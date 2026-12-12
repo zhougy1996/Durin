@@ -141,7 +141,7 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 		.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy);
 	const auto Capture = [&](EViewLODMode Mode, FByteBuffer& Color, FRDGCapture& Graph,
 		std::array<std::optional<uint32>, 4>* RiverSeamLODs = nullptr,
-		const FRendererQualificationPolicy& Policy = {}, double Time = .75, FVector3 ViewOrigin = FVector3(0),
+		FRendererQualificationPolicy Policy = {}, double Time = .75, FVector3 ViewOrigin = FVector3(0),
 		FVector3 SceneOrigin = FVector3(0), double HalfWidth = 0) {
 		FSceneViewInitOptions View;
 		View.UnconstrainedViewRect.Width = Size;
@@ -157,9 +157,11 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 		View.ProjectionMatrix[1][1] = -1. / HalfWidth;
 		View.ProjectionMatrix[2][2] = .125;
 		View.ProjectionMatrix[3][2] = .5;
-		View.PreDisplay = [&](FRDGBuilder& Builder, const FPreDisplayInputs& Inputs) {
+		FScenePassReadbacks Reads;
+		Reads.PreDisplay = [&](FRDGBuilder& Builder, const FPreDisplayInputs& Inputs) {
 			return AddPreDisplayReadbackPass(Builder, Inputs, &Color);
 		};
+		Policy.PassReadbacks = &Reads;
 		ASSERT_EQ(RenderPreparedGeometryView(Renderer, *Scene, View, Target, {}, {}, {}, Policy, &Graph), ERenderViewResult::Success);
 		ASSERT_EQ(Color.size(), Size * Size * 8u);
 		if (RiverSeamLODs)

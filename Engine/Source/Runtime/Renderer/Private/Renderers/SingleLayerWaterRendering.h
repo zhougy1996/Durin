@@ -13,7 +13,7 @@ namespace Durin
 	struct FPreparedStaticMeshView;
 	struct FResolvedSceneResources;
 	struct FSceneEnvironmentInputs;
-	struct FRendererQualificationPolicy;
+	enum class EWaterVolumeReadback : uint8;
 	class FWaterSnapshotFragmentShader;
 	class FWaterReflectionFragmentShader;
 
@@ -22,11 +22,11 @@ namespace Durin
 
 	auto PrepareSingleLayerWaterResources(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& Geometry,
 		const FPreparedStaticMeshView& Meshes, FResolvedSceneResources& Resolved,
-		const FRendererQualificationPolicy& Qualification) -> bool;
+		bool bEnableReflections) -> bool;
 
 	auto AddSingleLayerWaterPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FSceneView& View,
 		const FSceneColorGraphOutput& Base,
 		const FResolvedSceneResources& Resolved, const FFullscreenGeometryResources& Geometry,
 		const FSceneEnvironmentInputs& Environment, FRDGTextureRef DirectionalShadow,
-		FSceneTextureExtent Extent, const FRendererQualificationPolicy& Qualification) -> void;
+		FSceneTextureExtent Extent, EWaterVolumeReadback Readback) -> void;
 }

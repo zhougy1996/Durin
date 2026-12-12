@@ -177,8 +177,7 @@ namespace Durin
 		{
 			Output.BasePassDebug = Inputs.DebugRenderer.AddPass(Graph, Commands, "Scene.BasePassDebug",
 				{.View = Inputs.View, .Mode = Inputs.Options.GBufferDebugMode, .Extent = {Width, Height},
-				 .GBuffer = &GBuffer, .DebugColor = Inputs.SceneTextures.Color, .Depth = Inputs.SceneTextures.Depth,
-				 .bFailUniform = Inputs.bFailDebugUniform});
+				 .GBuffer = &GBuffer, .DebugColor = Inputs.SceneTextures.Color, .Depth = Inputs.SceneTextures.Depth});
 		}
 		return Output;
 	}

@@ -87,7 +87,6 @@ namespace Durin
 		const std::optional<FGBufferViewBindings>& GBuffer;
 		FGBufferDebugRenderer& DebugRenderer;
 		const FSceneViewRenderOptions& Options;
-		bool bFailDebugUniform = false;
 		bool bIsolatedDeferred;
 	};
 

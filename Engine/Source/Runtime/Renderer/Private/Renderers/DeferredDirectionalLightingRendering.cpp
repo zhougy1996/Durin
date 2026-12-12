@@ -99,7 +99,7 @@ namespace Durin
 
 		if (Inputs.GBuffer.BasePassColor)
 			Parameters->BasePass.BasePassColor = Graph.CreateSRV(Inputs.GBuffer.BasePassColor, {ERHITextureAspect::Color, 0, 1, 0, 1});
-		const auto Lighting = Inputs.bOmitIsolatedLightingUniform ? FRHIUniformBufferRange{} : Inputs.Resolved.Lighting.UniformBuffer;
+		const auto Lighting = Inputs.Resolved.Lighting.UniformBuffer;
 		auto Selected = SelectDeferredLightingResources(Parameters.Get(), RecordView, Options, Lighting);
 		auto& Telemetry = Inputs.Telemetry.View.Deferred;
 		if (!Selected)

@@ -3,14 +3,13 @@
 #include "Renderers/MeshPassProcessor.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"
-#include "Renderers/SceneRenderTelemetry.h"
+#include "Renderers/SceneRenderPlan.h"
 #include "Renderers/DirectionalShadowRenderer.h"
 
 #include "DynamicRHI.h"
 #include "RHICommandList.h"
 #include "Renderers/StaticMeshRenderer.h"
 #include "Resources/RenderTargetLayouts.h"
-#include "SceneView.h"
 
 namespace Durin
 {
@@ -32,10 +31,9 @@ namespace Durin
 		if (!Count || Count > DirectionalShadowCascadeCount) return nullptr;
 
 		auto* Target = Inputs.Renderer.GetTexture_RenderThread();
-		if (!Target || Count > Target->GetArraySize() || Inputs.bFailLastCascade) return nullptr;
+		if (!Target || Count > Target->GetArraySize()) return nullptr;
 		const auto Array = Graph.RegisterExternalTexture(Target, DirectionalShadowPassName,
 			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead, Inputs.Renderer.GetViewCache_RenderThread());
-		const FRHITextureSubresourceRange Layers{ERHITextureAspect::Depth, 0, 1, 0, Count};
 		const char* Setting = std::getenv("DURIN_SHADOW_RECORDING");
 		const std::string_view Policy = Setting ? Setting : "auto";
 		const auto TimingSink = RendererSamples::ShadowDepth.Get();
@@ -47,8 +45,7 @@ namespace Durin
 					Cmd.BeginGPUTimingQuery(Query);
 				});
 
-		auto Counts = std::make_shared<std::array<FStaticMeshRenderObservations, DirectionalShadowCascadeCount>>();
-		std::array<FRDGPassHandle, DirectionalShadowCascadeCount> CascadePasses;
+		FRDGPassHandle LastCascade;
 		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 		{
 			auto P = Graph.AllocParameters<FDirectionalShadowPassResources>();
@@ -56,33 +53,27 @@ namespace Durin
 				Graph, Inputs.Resolved.SceneUniformBuffer);
 			P->RenderTargets.DepthStencil = {Array, {ERHITextureAspect::Depth, 0, 1, Cascade, 1}, ERHIRenderTargetLoadAction::Clear};
 			const auto Name = std::format("Scene.DirectionalShadow.Cascade{}", Cascade);
-			auto Record = [Params = &P.Get(), Resolution = static_cast<float>(Target->GetSizeX()), Counts, Cascade,
-				&Prepared = Shadow->StaticMeshes[Cascade], &Meshes = Resolved->StaticMeshes[Cascade]](FRHICommandList& Cmd) {
+			auto Record = [Params = &P.Get(), Resolution = static_cast<float>(Target->GetSizeX()),
+				&Meshes = Resolved->StaticMeshes[Cascade]](FRHICommandList& Cmd) {
 				Cmd.SetViewport(0.0f, 0.0f, 0.0f, Resolution, Resolution, 1.0f);
 				Cmd.SetScissor(0.0f, 0.0f, Resolution, Resolution);
-				(*Counts)[Cascade] = FStaticMeshRenderer::RecordShadow(Cmd, Prepared, Meshes, &Params->InstanceCulling);
+				FStaticMeshRenderer::RecordShadow(Cmd, Meshes, &Params->InstanceCulling);
 			};
-			const auto Pass = Policy == "immediate" || TimingSink
+			LastCascade = Policy == "immediate" || Query
 				? Graph.AddRasterPass(Name, P, [Record](FRHICommandListImmediate& Cmd) { Record(Cmd); })
 				: Graph.AddRasterPass(Name, P, Record, {.bAllowParallelRecording = Policy != "serial"});
-			CascadePasses[Cascade] = Pass;
-			if (BeginTiming.IsValid()) Graph.AddPassDependency(BeginTiming, Pass);
+			if (BeginTiming.IsValid()) Graph.AddPassDependency(BeginTiming, LastCascade);
 		}
-		const auto Observation = Graph.AddPass(RDG_EVENT_NAME("Scene.DirectionalShadow.Observations"), ERDGPassType::Graphics,
-			Graph.AllocParameters<FShadowControlParameters>(),
-			[Counts, Count, Resolved, Query, TimingSink, &Telemetry = Inputs.Telemetry.View](FRHICommandListImmediate& Commands) {
-				if (Query)
-				{
-					Commands.EndGPUTimingQuery(Query);
+		if (Query)
+		{
+			const auto EndTiming = Graph.AddPass(RDG_EVENT_NAME("Scene.DirectionalShadow.EndTiming"), ERDGPassType::Graphics,
+				Graph.AllocParameters<FShadowControlParameters>(), [Query, TimingSink](FRHICommandListImmediate& Cmd) {
+					Cmd.EndGPUTimingQuery(Query);
 					TimingSink(Query);
-				}
-				FDirectionalShadowRenderer::Complete_RenderThread(std::span(*Counts).first(Count), *Resolved, Telemetry);
-			});
-		for (const auto CascadePass : std::span(CascadePasses).first(Count))
-			Graph.AddPassDependency(CascadePass, Observation);
-		Graph.MarkPassRoot(Observation, "Directional shadow telemetry");
-		if (Inputs.View.PostRenderDirectionalShadow)
-			Inputs.View.PostRenderDirectionalShadow(Graph, {Array, Layers});
+				});
+			Graph.AddPassDependency(LastCascade, EndTiming);
+			Graph.MarkPassRoot(EndTiming, "Directional shadow GPU timing");
+		}
 		return Array;
 	}
 } // namespace Durin

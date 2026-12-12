@@ -69,7 +69,6 @@ namespace Durin
 		FSceneEnvironmentInputs Environment;
 		FSceneTextureExtent Extent;
 		bool bIsolated = false;
-		bool bOmitIsolatedLightingUniform = false;
 	};
 
 	inline constexpr std::string_view DeferredDirectionalLightingPassName = "Scene.DeferredDirectionalLighting";
