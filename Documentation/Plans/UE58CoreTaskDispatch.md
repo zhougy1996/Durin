@@ -2,7 +2,7 @@
 
 Summary: Align task readiness, named-thread dispatch, waits and pipe launch with UE 5.8 Core Tasks, then retire superseded Durin dispatch paths.
 
-Last reviewed: 2026-12-08
+Last reviewed: 2026-12-13
 
 Status: Active
 Completed:
@@ -13,7 +13,7 @@ Stages 0 and 1 are complete. Stage 3 retired the Tasks blocking-I/O executor aft
 
 ## Goal
 
-Use UE 5.8 Core Tasks as the implementation reference. In the local UE checkout, start at `Runtime/Core/Public/Tasks/{Task.h,TaskPrivate.h,Pipe.h}` and `Runtime/Core/Private/Tasks/TaskPrivate.cpp` under `Engine/Source`. Trace `FTaskBase::TryUnlock`, `Schedule`, `TranslatePriority` and `TryWaitOnNamedThread`. Compare the corresponding Durin [scheduler](../../Engine/Source/Runtime/Core/Private/Threading/TaskRuntime.cpp), [launch overloads](../../Engine/Source/Runtime/Core/Public/Threading/Task.h) and [pipe](../../Engine/Source/Runtime/Core/Public/Threading/TaskPipe.h).
+Use UE 5.8 Core Tasks as the implementation reference. In the local UE checkout, start at `Runtime/Core/Public/Tasks/{Task.h,TaskPrivate.h,Pipe.h}` and `Runtime/Core/Private/Tasks/TaskPrivate.cpp` under `Engine/Source`. Trace `FTaskBase::TryUnlock`, `Schedule`, `TranslatePriority` and `TryWaitOnNamedThread`. Compare the corresponding Durin [scheduler](../../Engine/Source/Runtime/Core/Private/Tasks/TaskPrivate.cpp), [launch overloads](../../Engine/Source/Runtime/Core/Public/Tasks/Task.h) and [pipe](../../Engine/Source/Runtime/Core/Public/Tasks/Pipe.h).
 
 | Boundary | Current Durin behavior | Selected outcome |
 | --- | --- | --- |

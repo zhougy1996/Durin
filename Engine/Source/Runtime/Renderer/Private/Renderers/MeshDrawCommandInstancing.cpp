@@ -1,4 +1,5 @@
 #include "Renderers/MeshPassProcessor.h"
+#include "Tasks/TaskScheduler.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "RHICommandList.h"
 #include "RDG/RDGParameters.h"

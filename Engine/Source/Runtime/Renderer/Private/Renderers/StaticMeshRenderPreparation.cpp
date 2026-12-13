@@ -1,4 +1,5 @@
 #include "Renderers/StaticMeshRenderPreparation.h"
+#include "Tasks/TaskScheduler.h"
 #include "Renderers/RenderPreparationTasks.h"
 #include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/MeshPassProcessor.h"

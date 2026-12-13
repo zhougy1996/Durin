@@ -1,4 +1,5 @@
 #include "MaterialRenderProxyUpdateTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "PSOPrecache.h"
 #include "PSOPrecacheComponent.h"
 #include "PSOPrecacheMaterial.h"
@@ -13,7 +14,6 @@
 #include "PipelineStateCache.h"
 #include "RHICapabilities.h"
 #include "RHICommandList.h"
-#include "Threading/TaskRuntime.h"
 
 #include <gtest/gtest.h>
 

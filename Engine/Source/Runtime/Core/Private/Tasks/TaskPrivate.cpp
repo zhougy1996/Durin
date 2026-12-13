@@ -1,7 +1,7 @@
-#include "Threading/TaskRuntime.h"
-#include "Threading/Task.h"
-#include "Threading/TaskPipe.h"
-#include "Threading/TaskConcurrencyLimiter.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
+#include "Tasks/Pipe.h"
+#include "Tasks/TaskConcurrencyLimiter.h"
 #include "Templates/AtomicSharedPtr.h"
 #include "Templates/GuardValue.h"
 
@@ -9,7 +9,7 @@
 #include "Profiling/Profiling.h"
 #include "LowLevelScheduler.h"
 #include "Threading/QueuedThreadPool.h"
-#include "Threading/Private/NamedTaskThread.h"
+#include "Tasks/Private/NamedTaskThread.h"
 #include "Threading/RunnableThread.h"
 #include "Threading/ThreadEvent.h"
 

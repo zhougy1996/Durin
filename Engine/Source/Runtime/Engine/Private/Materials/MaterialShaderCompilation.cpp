@@ -1,4 +1,5 @@
 #include "MaterialDiagnosticSources.h"
+#include "Tasks/TaskScheduler.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Materials/MaterialCompilation.h"
 #include "Materials/MaterialShaderMap.h"
@@ -12,7 +13,7 @@
 	#include "MaterialTranslation.h"
 	#include "MaterialInputFingerprint.h"
 	#include "Shader/IShaderBuildModule.h"
-	#include "Threading/Task.h"
+	#include "Tasks/Task.h"
 #endif
 
 namespace Durin

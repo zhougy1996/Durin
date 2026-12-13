@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "Tasks/TaskScheduler.h"
 
 #include "Client/SceneViewport.h"
 #include "Engine/Engine.h"
@@ -15,7 +16,6 @@
 #include "RHIContext.h"
 #include "RenderingThread.h"
 #include "IRendererModule.h"
-#include "Threading/TaskRuntime.h"
 #include "Rendering/MonaRHIRenderer.h"
 #include "Rendering/ViewportPresentation.h"
 #include "Widgets/MWindow.h"

@@ -1,4 +1,6 @@
 #include "MeshDrawCommandTestSupport.h"
+#include "Tasks/TaskScheduler.h"
+#include "Tasks/Task.h"
 #include "GPUScene.h"
 #include "Materials/MaterialExpressionBuild.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -28,7 +30,6 @@
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
 #include "RenderingThread.h"
-#include "Threading/TaskRuntime.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Resources/RendererResourceCoordinator.h"
 #include <gtest/gtest.h>

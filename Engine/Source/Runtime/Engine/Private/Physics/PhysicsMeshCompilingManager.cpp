@@ -12,7 +12,8 @@
 #include "DerivedDataRequestOwner.h"
 #endif
 #include "Threading/RunnableThread.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 
 namespace Durin
 {

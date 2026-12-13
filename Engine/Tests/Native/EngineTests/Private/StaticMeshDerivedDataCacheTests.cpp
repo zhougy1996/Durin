@@ -1,4 +1,6 @@
 #include "Asset/PackageInspection.h"
+#include "Tasks/TaskScheduler.h"
+#include "Tasks/Task.h"
 #include "Asset/Load.h"
 #include "BuildServiceBackendPrivate.h"
 #include "Misc/UnifiedError.h"
@@ -28,7 +30,6 @@
 
 #include "NativeDObjectTestSupport.h"
 #include "DObject/StrongObjectPtr.h"
-#include "Threading/TaskRuntime.h"
 
 #include "Asset/PackageSerialization.h"
 #include "Asset/Mutation.h"

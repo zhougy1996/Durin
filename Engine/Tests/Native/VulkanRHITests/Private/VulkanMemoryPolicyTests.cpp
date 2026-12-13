@@ -1,4 +1,6 @@
 #include "NativeRHIExecutionTestSupport.h"
+#include "Tasks/TaskScheduler.h"
+#include "Tasks/Task.h"
 #include <gtest/gtest.h>
 #include "VulkanTestSupport.h"
 
@@ -7,7 +9,6 @@
 #include "../../RDGTestParameters.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"
-#include "Threading/TaskRuntime.h"
 
 #include "PCH.VulkanRHI.h"
 #include "DynamicRHI.h"

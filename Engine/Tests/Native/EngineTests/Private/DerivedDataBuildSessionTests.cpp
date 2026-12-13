@@ -8,7 +8,8 @@
 
 #include "CacheDiagnosticsPrivate.h"
 #include "Threading/ThreadEvent.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 #include "CacheDispatchPrivate.h"
 #include <gtest/gtest.h>
 

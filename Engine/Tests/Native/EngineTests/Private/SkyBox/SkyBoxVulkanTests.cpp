@@ -1,4 +1,5 @@
 #include "NativeAssetBuildTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "SceneViewProjection.h"
 #include "SceneViewExtension.h"
 #include "RDG/RDGTextureTransfer.h"
@@ -13,7 +14,6 @@
 #include "Actors/SkyLightActor.h"
 #include "Components/SkyLightComponent.h"
 #include <glm/gtc/packing.hpp>
-#include "Threading/TaskRuntime.h"
 #include "RenderResourcePreparation.h"
 #include "NativeAssetTestSupport.h"
 #include "Misc/MountPathTestSupport.h"

@@ -1,4 +1,5 @@
 #include "CoreMinimal.h"
+#include "Tasks/TaskScheduler.h"
 #include "Asset/CookedMeshLoadManager.h"
 #include "Asset/Load.h"
 #include "AssetRegistry/Scan.h"
@@ -16,7 +17,6 @@
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Shader/ShaderData.h"
 #include "Texture/Texture2D.h"
-#include "Threading/TaskRuntime.h"
 #include "VulkanEngineTestSupport.h"
 #include "WaterBodyActor.h"
 #include "WaterRenderingTestSupport.h"

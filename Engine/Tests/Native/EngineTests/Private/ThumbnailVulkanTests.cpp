@@ -1,4 +1,5 @@
 #include "AssetRegistry/Publication.h"
+#include "Tasks/TaskScheduler.h"
 #include "DObject/PackageFormat.h"
 #include "FileHelpers.h"
 #include "Materials/MaterialExpressionVector.h"
@@ -23,7 +24,6 @@
 #include "StaticMeshTestAccess.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/ExplicitMaterialProgramTestFixture.h"
-#include "Threading/TaskRuntime.h"
 #include "NativeAssetTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
 #include "Misc/Paths.h"

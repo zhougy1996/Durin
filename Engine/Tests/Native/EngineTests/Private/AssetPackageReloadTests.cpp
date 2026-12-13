@@ -1,4 +1,5 @@
 #include "DObject/DObjectArray.h"
+#include "Tasks/TaskScheduler.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialExpressionInputs.h"
@@ -43,7 +44,6 @@
 #include "Texture/Texture2D.h"
 #include "Texture/Texture2DCompilationTestSupport.h"
 #include "Texture/VolumeTexture.h"
-#include "Threading/TaskRuntime.h"
 
 #include <gtest/gtest.h>
 

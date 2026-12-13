@@ -1,4 +1,5 @@
 #include "Engine/World.h"
+#include "Tasks/TaskScheduler.h"
 #include "WorldPartition/WorldPartitionCook.h"
 #include "Engine/StreamableManager.h"
 #include "Asset/Load.h"
@@ -33,7 +34,6 @@
 #include "Math/Operations.h"
 #include "Asset/Asset.h"
 #include "Asset/Mutation.h"
-#include "Threading/TaskRuntime.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeTestSupport.h"
 #include "Misc/MountPathTestSupport.h"

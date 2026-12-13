@@ -1,4 +1,5 @@
 #include "NativeRHIExecutionTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
 #include "VulkanTestSupport.h"
 
@@ -16,7 +17,6 @@
 #include "RHIResources.h"
 #include "InlineRHITestScope.h"
 #include "RenderingThread.h"
-#include "Threading/TaskRuntime.h"
 #include "SlangShaderCompiler.h"
 #include "Shader/Shader.h"
 #if DURIN_WITH_EDITOR

@@ -1,8 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Tasks/CancellationToken.h"
 #include "Misc/CoreTypes.h"
-#include "Threading/TaskRuntime.h"
 
 namespace Durin::DerivedData { class FRequestOwner; }
 

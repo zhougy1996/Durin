@@ -1,4 +1,5 @@
 #include "Asset/Load.h"
+#include "Tasks/TaskScheduler.h"
 #include "AssetRegistry/Scan.h"
 #include "Materials/Material.h"
 #include "MaterialProxyTestAccess.h"
@@ -16,7 +17,6 @@
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "Rendering/StaticMeshBatchBinding.h"
-#include "Threading/TaskRuntime.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
 #include "VulkanEngineTestSupport.h"

@@ -1,9 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Tasks/Task.h"
 
 #include "RHIAPI.h"
-#include "Threading/TaskRuntime.h"
 
 namespace Durin
 {

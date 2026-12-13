@@ -1,11 +1,11 @@
 #include <gtest/gtest.h>
+#include "Tasks/TaskScheduler.h"
 
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
 #include "RHICommandList.h"
 #include "RenderResource.h"
 #include "RenderingThread.h"
-#include "Threading/TaskRuntime.h"
 
 namespace Durin
 {

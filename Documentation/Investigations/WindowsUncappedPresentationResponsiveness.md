@@ -55,9 +55,9 @@ The ordinary-frame dependency chain is:
 1. [EngineFrame](../../Engine/Source/Runtime/Launch/Private/EngineFrame.cpp)
    performs `FFrameSync::Sync(EndFrame)` on the window-owning GameThread.
 2. [FRenderCommandFence::Wait](../../Engine/Source/Runtime/RenderCore/Private/RenderingThread.cpp)
-   calls `WaitTask`. The task wait's
-   [FTaskWaitSignal](../../Engine/Source/Runtime/Core/Private/Threading/Task.cpp)
-   uses a condition variable without dispatching Win32 messages.
+   calls `CompletionTask.Wait`. The
+   [task wait](../../Engine/Source/Runtime/Core/Private/Tasks/TaskPrivate.cpp)
+   waits for task progress without dispatching Win32 messages.
 3. [ImGuiRHIImpl](../../Engine/Source/Runtime/MonaImGui/Private/Backend/ImGuiRHIImpl.cpp)
    obtains the backbuffer synchronously on the rendering thread.
    [AcquireBackBufferSynchronously](../../Engine/Source/Runtime/RHI/Private/RHICommandList.cpp)

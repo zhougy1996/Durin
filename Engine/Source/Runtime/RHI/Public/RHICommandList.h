@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "RHIAPI.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
 #include "PipelineStateCache.h"
 #include "DynamicRHI.h"
 #include "RHIDefinitions.h"

@@ -1,7 +1,7 @@
 #include "NativeAssetRenameTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
-#include "Threading/TaskRuntime.h"
 #include "NativeAssetTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Asset/PackageSerialization.h"

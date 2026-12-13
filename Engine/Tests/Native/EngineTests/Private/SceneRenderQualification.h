@@ -1,13 +1,13 @@
 #pragma once
 
 #include "RenderGraphAssertionTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 
 #include "CoreMinimal.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionConstant.h"
-#include "Threading/TaskRuntime.h"
 
 #include <gtest/gtest.h>
 

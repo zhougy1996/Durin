@@ -1,4 +1,5 @@
 #include "Shader/GlobalShader.h"
+#include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
 
 #include "VulkanEngineTestSupport.h"
@@ -17,7 +18,6 @@
 #include "RHI.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
-#include "Threading/TaskRuntime.h"
 #include "Renderers/SceneViewState.h"
 #include "RendererFeatureTargetTestFixture.h"
 #include "Renderers/VolumetricCloudRenderer.h"

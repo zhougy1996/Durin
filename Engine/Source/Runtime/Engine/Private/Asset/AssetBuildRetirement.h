@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Threading/TaskRuntime.h"
+#include "Tasks/Task.h"
 #if DURIN_WITH_EDITOR
 #include "DerivedDataRequestOwner.h"
 #endif

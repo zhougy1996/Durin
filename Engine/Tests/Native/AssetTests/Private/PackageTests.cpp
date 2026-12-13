@@ -1,4 +1,6 @@
 #include "NativePackageNotificationTestSupport.h"
+#include "Tasks/TaskScheduler.h"
+#include "Tasks/Task.h"
 #include "Actors/CameraActor.h"
 #include "Components/SceneComponent.h"
 #include "Components/ShapeComponent.h"
@@ -79,7 +81,6 @@
 #include "Serialization/BinaryEnvelope.h"
 #include "Serialization/BinaryFormat.h"
 #include "Threading/RunnableThread.h"
-#include "Threading/TaskRuntime.h"
 #include "DObject/PackageValueCodec.h"
 
 namespace

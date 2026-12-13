@@ -1,4 +1,5 @@
 #include "PackageTools.h"
+#include "Tasks/TaskScheduler.h"
 #include "Async/AsyncFileHandle.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -60,7 +61,6 @@
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialFunction.h"
 #include "StaticMesh/StaticMesh.h"
-#include "Threading/TaskRuntime.h"
 #include "Texture/Texture2D.h"
 #include "Texture/TextureCube.h"
 #include "Texture/VolumeTexture.h"

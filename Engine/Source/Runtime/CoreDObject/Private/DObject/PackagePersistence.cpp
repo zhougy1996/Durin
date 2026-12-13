@@ -8,7 +8,8 @@
 #include "DObject/StrongObjectPtr.h"
 #include "Misc/FilePublication.h"
 #include "Threading/RunnableThread.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 
 namespace Durin
 {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
 #include "Templates/MoveOnlyFunction.h"
 
 namespace Durin::Tasks

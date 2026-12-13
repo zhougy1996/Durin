@@ -1,9 +1,9 @@
 #include "DObject/PackageFormat.h"
+#include "Tasks/TaskScheduler.h"
 #include "DObject/Package.h"
 #include "Misc/UnifiedError.h"
 #include "TextureTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
-#include "Threading/TaskRuntime.h"
 #include "DObject/StrongObjectPtr.h"
 
 #include "Asset/PackageInspection.h"

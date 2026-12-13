@@ -20,7 +20,7 @@
 #include "SceneView.h"
 #include "Renderers/GPUSceneRendering.h"
 #include "Renderers/InstanceCullingDrawParams.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
 #include "Renderers/ViewPreparationMath.h"
 
 namespace Durin

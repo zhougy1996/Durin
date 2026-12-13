@@ -4,11 +4,11 @@ Summary: Define accepted CPU work, typed ownership, dependencies, cancellation, 
 
 Modules: Core
 
-Last reviewed: 2026-12-08
+Last reviewed: 2026-12-13
 
 ## Construction And Acceptance
 
-`Threading/Task.h` defines the ordinary API in `Durin::Tasks`.
+`Tasks/Task.h` defines the ordinary API in `Durin::Tasks`.
 `Tasks::Launch(Name, Callable)` returns `TTask<T>` directly,
 including `TTask<void>` for a void callable. `Tasks::FTask` is the public generic
 completion handle, an alias of `Tasks::Private::FTaskHandle`, and can observe any
@@ -80,8 +80,11 @@ retains the admission and direct self-dependency guards. Allocation failure and 
 exception escaping a task body are fatal. The executor logs the task name and the
 exception message when available. Operations return recoverable errors in their results.
 
-`Threading/TaskRuntime.h` defines the common task handle, wait operations and
-scheduler diagnostics. A node completes when its close phase reaches Closed.
+`Tasks/Task.h` exposes the common task handle and wait operations.
+`Tasks/TaskScheduler.h` owns scheduler lifecycle, queue pumping and diagnostics.
+Cancellation-only users can include `Tasks/CancellationToken.h`.
+
+A node completes when its close phase reaches Closed.
 The scheduler derives execution progress for aggregate accounting and long-wait reports.
 
 ## Storage And Execution Limits
@@ -130,7 +133,7 @@ submission. Event/future creation alone does not register work for drain.
 
 ## Concurrency Limiter
 
-`Threading/TaskConcurrencyLimiter.h` provides `Tasks::FTaskConcurrencyLimiter`.
+`Tasks/TaskConcurrencyLimiter.h` provides `Tasks::FTaskConcurrencyLimiter`.
 Construct it with `MaxConcurrency` and an optional priority, then call
 `Push(Name, Callable)` and `Wait(TimeoutSeconds)`. The callable receives a slot
 index in `[0, MaxConcurrency)`, unique among active tasks. Capture cancellation
@@ -414,7 +417,7 @@ task scheduling.
 
 ## Serial Pipes
 
-`Threading/TaskPipe.h` provides noncopyable, nonmovable `Tasks::FPipe`.
+`Tasks/Pipe.h` provides noncopyable, nonmovable `Tasks::FPipe`.
 `Launch(Name, Callable[, Prerequisites][, Priority[, ExtendedPriority]])` returns the same
 typed task and preserves ordinary result and cooperative cancellation
 semantics. Each pipe item chooses its own schedule. Its successor waits for its full completion even when the execution target changes.
@@ -791,11 +794,11 @@ See [CPU Profiling](../../Development/Build/Profiling.md).
 
 ## Related Code
 
-- `Engine/Source/Runtime/Core/Public/Threading/TaskRuntime.h`
-- `Engine/Source/Runtime/Core/Public/Threading/TaskPipe.h`
-- `Engine/Source/Runtime/Core/Public/Threading/Task.h`
-- `Engine/Source/Runtime/Core/Private/Threading/Task.cpp` (ordinary API adapters)
-- `Engine/Source/Runtime/Core/Private/Threading/TaskRuntime.cpp` (scheduler runtime)
+- `Engine/Source/Runtime/Core/Public/Tasks/TaskScheduler.h`
+- `Engine/Source/Runtime/Core/Public/Tasks/Pipe.h`
+- `Engine/Source/Runtime/Core/Public/Tasks/Task.h`
+- `Engine/Source/Runtime/Core/Private/Tasks/Task.cpp` (ordinary API adapters)
+- `Engine/Source/Runtime/Core/Private/Tasks/TaskPrivate.cpp` (scheduler runtime)
 - `Engine/Source/Runtime/Launch/Private/EngineLoop.cpp`
 
 CoreConcurrencyTests groups ordinary task API coverage in TaskTests.cpp,

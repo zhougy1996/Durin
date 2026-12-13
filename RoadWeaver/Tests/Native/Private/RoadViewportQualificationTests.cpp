@@ -1,4 +1,5 @@
 #include "LevelEditorModeTestHost.h"
+#include "Tasks/TaskScheduler.h"
 #include "Modules/ModuleManager.h"
 #include "LevelEditorModule.h"
 #include "NativeAssetRuntimeTestSupport.h"
@@ -30,7 +31,6 @@
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshCompilation.h"
 #include "StaticMesh/StaticMeshSource.h"
-#include "Threading/TaskRuntime.h"
 #include "ViewRenderStatistics.h"
 #include "Viewport/LevelEditorViewportClient.h"
 #include "Workspace/LevelEditorContext.h"

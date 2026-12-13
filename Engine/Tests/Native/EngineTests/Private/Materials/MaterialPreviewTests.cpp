@@ -1,4 +1,5 @@
 #include "NativeAssetBuildTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "MaterialRenderingTestFixture.h"
 #include "FMaterialEditor.h"
 #include "Widgets/MaterialEditingSession.h"

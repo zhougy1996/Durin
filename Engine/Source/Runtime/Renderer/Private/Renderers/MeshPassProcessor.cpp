@@ -1,4 +1,5 @@
 #include "Renderers/MeshPassProcessor.h"
+#include "Tasks/TaskScheduler.h"
 #include "PSOPrecache.h"
 #include "Renderers/MeshSelectionDiagnostics.h"
 #include "Materials/DefaultMaterialService.h"
@@ -20,7 +21,6 @@
 #include "RenderResourcePreparation.h"
 #include "RenderingThread.h"
 #include "Shader/ShaderMapPreparation.h"
-#include "Threading/TaskRuntime.h"
 
 namespace Durin::RendererPrivate
 {

@@ -1,4 +1,5 @@
 #include "SceneImportTaskTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionTextureSample.h"
 using Durin::Testing::FSceneTaskHarness;
@@ -11,7 +12,6 @@ using Durin::Testing::ImportSceneForTest;
 
 #include "StaticMesh/StaticMeshImportSettings.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "Threading/TaskRuntime.h"
 #include "NativeAssetTestSupport.h"
 #include "Asset/Testing.h"
 #include "Asset/Load.h"

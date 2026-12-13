@@ -2,7 +2,8 @@
 #include <barrier>
 #include "HAL/PlatformLTS.h"
 #include "CoreGlobals.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 #include "Threading/Future.h"
 #include "Threading/ThreadEvent.h"
 #include "Threading/RunnableThread.h"

@@ -12,7 +12,8 @@
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 
 #include <gtest/gtest.h>
 

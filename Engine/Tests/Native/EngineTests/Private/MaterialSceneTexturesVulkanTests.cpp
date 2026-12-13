@@ -1,4 +1,5 @@
 #include "Materials/MaterialCompilationConfiguration.h"
+#include "Tasks/TaskScheduler.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Renderers/MaterialSceneTextures.h"
 #include "RDG/RDGParameterStruct.h"
@@ -24,7 +25,6 @@
 #include "RenderingThread.h"
 #include "RendererModule.h"
 #include "Rendering/SceneInterface.h"
-#include "Threading/TaskRuntime.h"
 
 namespace Durin
 {

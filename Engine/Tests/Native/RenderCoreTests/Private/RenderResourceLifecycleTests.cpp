@@ -1,4 +1,5 @@
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
 
 #include "CoreGlobals.h"
@@ -8,8 +9,8 @@
 #include "RenderResource.h"
 #include "SceneViewState.h"
 #include "RenderingThread.h"
-#include "Threading/TaskConcurrencyLimiter.h"
-#include "Threading/TaskPipe.h"
+#include "Tasks/TaskConcurrencyLimiter.h"
+#include "Tasks/Pipe.h"
 #include "Threading/ThreadEvent.h"
 
 namespace Durin

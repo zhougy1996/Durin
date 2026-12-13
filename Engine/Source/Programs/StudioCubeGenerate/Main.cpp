@@ -1,4 +1,5 @@
 #include "CoreMinimal.h"
+#include "Tasks/TaskScheduler.h"
 #include "Async/AsyncFileHandle.h"
 #include "Asset/Asset.h"
 #include "Asset/Load.h"
@@ -12,7 +13,6 @@
 #include "Misc/MountPaths.h"
 #include "Modules/ModuleManager.h"
 #include "Texture/TextureCubeBuild.h"
-#include "Threading/TaskRuntime.h"
 
 namespace
 {

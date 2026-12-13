@@ -1,7 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Tasks/CancellationToken.h"
 #include "ContentBrowserItemData.h"
-#include "Threading/TaskRuntime.h"
 
 namespace Durin::ContentBrowser
 {

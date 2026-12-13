@@ -57,7 +57,8 @@ using Durin::Testing::ImportSceneForTest;
 #include "../Materials/StandardMaterialFunctionTestFixture.h"
 #include "StaticMesh/StaticMesh.h"
 #include "Components/StaticMeshComponent.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 
 namespace
 {

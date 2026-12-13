@@ -1,4 +1,5 @@
 #include "RDGParameterTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "RDGCompileTestSupport.h"
 #include "../../RDGTestAccess.h"
 #include "../../RDGTestParameters.h"
@@ -14,7 +15,6 @@
 #include "Shader/Shader.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
-#include "Threading/TaskRuntime.h"
 #include "Threading/ThreadEvent.h"
 
 #include <gtest/gtest.h>

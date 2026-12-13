@@ -1,4 +1,5 @@
 #include "Asset/CookedMeshLoadManagerPrivate.h"
+#include "Tasks/TaskScheduler.h"
 
 #include "StaticMesh/StaticMeshLoadUpdate.h"
 #include "Threading/RunnableThread.h"

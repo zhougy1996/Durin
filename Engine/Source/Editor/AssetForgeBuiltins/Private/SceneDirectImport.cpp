@@ -16,7 +16,8 @@
 #include "Asset/SceneAssetImportData.h"
 #include "AssetForge/Builtins/StaticMeshImport.h"
 #include "Hash/XxHash.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 
 #include "Asset/Asset.h"
 #include "Asset/AssetCompilingManager.h"

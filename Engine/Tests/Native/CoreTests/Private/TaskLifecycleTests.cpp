@@ -1,9 +1,10 @@
-#include "Threading/Task.h"
-#include "Threading/TaskPipe.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
+#include "Tasks/Pipe.h"
 #include "TaskLifecycleTestSupport.h"
 #include "Threading/ThreadEvent.h"
 #include "Threading/RunnableThread.h"
-#include "Threading/Private/TaskPrerequisites.h"
+#include "Tasks/Private/TaskPrerequisites.h"
 #include "Containers/InlineAllocator.h"
 
 #include <barrier>

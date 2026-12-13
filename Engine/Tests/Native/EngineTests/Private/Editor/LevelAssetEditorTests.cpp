@@ -1,4 +1,5 @@
 #include "CoreMinimal.h"
+#include "Tasks/TaskScheduler.h"
 #include "AssetEditorTestQueries.h"
 #include "LevelEditorModule.h"
 #include "LevelEditorSelectionSet.h"
@@ -44,7 +45,6 @@
 #include "Rendering/SceneInterface.h"
 #include "Rendering/SplineMeshSceneProxy.h"
 #include "Asset/StreamableHandle.h"
-#include "Threading/TaskRuntime.h"
 #include "Engine/Level.h"
 #include "Engine/MapChange.h"
 #include "Asset/PackageSerialization.h"

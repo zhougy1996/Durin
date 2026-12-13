@@ -24,7 +24,8 @@
 #include "FunctionPortTestFixture.h"
 #include "ExplicitMaterialProgramTestFixture.h"
 #include "MaterialResultFanoutTestSupport.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 #include "MaterialTestSupport.h"
 
 #include "Asset/AssetCompilingManager.h"

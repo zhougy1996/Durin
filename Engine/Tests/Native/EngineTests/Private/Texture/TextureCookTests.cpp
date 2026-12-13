@@ -7,7 +7,8 @@
 
 #include "Materials/MaterialExpressionTextureSample.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 #include "Threading/ThreadEvent.h"
 #include "NativeAssetTestSupport.h"
 #include "NativeAssetRuntimeTestSupport.h"

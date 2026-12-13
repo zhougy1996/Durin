@@ -6,7 +6,14 @@
 #include "Misc/EnumClassFlags.h"
 #include "Misc/CoreMiscDefines.h"
 
-#include "Threading/Private/TaskBase.h"
+#include "Templates/MoveOnlyFunction.h"
+#include "Tasks/CancellationToken.h"
+#include "Tasks/TaskPrivate.h"
+
+namespace Durin
+{
+	using FParallelForFunction = TMoveOnlyFunction<void(uint64)>;
+}
 
 namespace Durin::Tasks
 {

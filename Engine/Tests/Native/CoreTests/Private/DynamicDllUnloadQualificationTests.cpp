@@ -3,8 +3,9 @@
 #include "CoreGlobals.h"
 #include "Console/ConsoleCommand.h"
 #include "HAL/PlatformLTS.h"
-#include "Threading/Task.h"
-#include "Threading/TaskConcurrencyLimiter.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
+#include "Tasks/TaskConcurrencyLimiter.h"
 #include "Threading/ThreadEvent.h"
 
 #include <gtest/gtest.h>

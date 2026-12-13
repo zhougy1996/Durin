@@ -1,4 +1,5 @@
 #include "DerivedDataRequestOwner.h"
+#include "Tasks/TaskScheduler.h"
 #include "BuildServiceBackendPrivate.h"
 #include "BuildCacheRecordPrivate.h"
 #include "CacheDispatchPrivate.h"

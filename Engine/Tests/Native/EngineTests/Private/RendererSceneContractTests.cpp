@@ -1,4 +1,5 @@
 #include "Backend/RHICreation.h"
+#include "Tasks/TaskScheduler.h"
 #include "../../RDGTestAccess.h"
 #include "../../RDGTestParameters.h"
 #include "Backend/RHICompletionBackend.h"
@@ -31,7 +32,6 @@
 #include "Modules/ModuleTestSupport.h"
 #include "Math/Operations.h"
 #include "RenderingThread.h"
-#include "Threading/TaskRuntime.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "Renderers/MeshRendererShared.h"

@@ -1,4 +1,5 @@
 #include "NativePackageNotificationTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "Asset/Testing/PackageSaveTesting.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"

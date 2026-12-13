@@ -9,7 +9,7 @@
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 #include "Thumbnail/ThumbnailStorage.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
 
 namespace Durin::ContentBrowser::Private
 {

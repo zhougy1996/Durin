@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NativeAssetRuntimeTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 
 #include "CoreMinimal.h"
 
@@ -16,7 +17,6 @@
 #include "Modules/ModuleTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "World/WorldServiceTestSupport.h"
-#include "Threading/TaskRuntime.h"
 
 inline auto InitializeDObjectSystem() -> void
 {

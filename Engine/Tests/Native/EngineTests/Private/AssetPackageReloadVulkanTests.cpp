@@ -1,4 +1,5 @@
 #include "NativeAssetBuildTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/Testing/PackageReloadTesting.h"
 #include "Asset/Load.h"

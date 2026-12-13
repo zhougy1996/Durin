@@ -1,4 +1,5 @@
 #include "EditorEngineTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "Input/GameInputState.h"
 #include "Components/CameraComponent.h"
 #include "RoadWalk.h"
@@ -8,7 +9,6 @@
 #include "AssetForge/Builtins/StaticMeshImportData.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
-#include "Threading/TaskRuntime.h"
 #include "Misc/UnifiedError.h"
 #include "Misc/FileHelper.h"
 #include "AssetRegistry/Scan.h"

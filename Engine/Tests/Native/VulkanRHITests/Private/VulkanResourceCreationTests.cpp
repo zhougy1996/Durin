@@ -1,4 +1,5 @@
 #include "NativeRHIExecutionTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "VulkanIntegrationTestFixture.h"
 #include "VulkanPipelinePrecacheTestSupport.h"
 #include "VulkanTestSupport.h"
@@ -9,7 +10,6 @@
 #include "Logging/Logger.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
-#include "Threading/TaskRuntime.h"
 #include "SlangShaderCompiler.h"
 #include "VulkanDynamicRHI.h"
 #include "VulkanDevice.h"

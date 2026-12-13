@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Threading/Private/LowLevelTask.h"
+#include "Tasks/Private/LowLevelTask.h"
 
 namespace Durin::LowLevelTasks
 {

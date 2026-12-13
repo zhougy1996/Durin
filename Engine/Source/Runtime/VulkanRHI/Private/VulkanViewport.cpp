@@ -14,7 +14,7 @@
 #include "VulkanQueue.h"
 #include "VulkanRHIPrivate.h"
 #include "Threading/RunnableThread.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
 #include "RenderingThread.h"
 #include "Profiling/Profiling.h"
 

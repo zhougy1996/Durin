@@ -12,7 +12,7 @@
 #include "DObject/Property.h"
 #include "DObject/SoftObjectPtr.h"
 #include "DObject/PackagePersistence.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
 
 namespace Durin
 {

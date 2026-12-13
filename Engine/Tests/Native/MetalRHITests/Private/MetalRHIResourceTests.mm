@@ -1,4 +1,5 @@
 #include "NativeRHIExecutionTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "MetalShaderFixture.h"
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -11,7 +12,6 @@
 #include "MetalPipeline.h"
 #include "MetalResourceDescriptors.h"
 #include "MetalSubmission.h"
-#include "Threading/TaskRuntime.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
 #include "MetalSampler.h"

@@ -1,5 +1,5 @@
 #include "VulkanPipelinePrecacheTestSupport.h"
-#include "Threading/TaskRuntime.h"
+#include "Tasks/TaskScheduler.h"
 #include "VulkanTestSupport.h"
 #include <gtest/gtest.h>
 #include <barrier>

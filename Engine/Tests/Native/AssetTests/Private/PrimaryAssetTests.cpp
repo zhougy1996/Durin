@@ -1,4 +1,5 @@
 #include "Engine/World.h"
+#include "Tasks/TaskScheduler.h"
 #include "Serialization/BinaryFormat.h"
 #include "DObject/AssetManagementSerialization.h"
 #include "Engine/AssetManager.h"
@@ -20,7 +21,6 @@
 #include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeTestSupport.h"
-#include "Threading/TaskRuntime.h"
 #include <gtest/gtest.h>
 
 namespace

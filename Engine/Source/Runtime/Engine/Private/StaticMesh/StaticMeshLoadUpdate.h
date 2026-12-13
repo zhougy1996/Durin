@@ -4,7 +4,7 @@
 #include "Asset/BulkData.h"
 #include "Asset/CookedMeshLoading.h"
 #include "Asset/CookedMeshProducts.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
 
 namespace Durin
 {

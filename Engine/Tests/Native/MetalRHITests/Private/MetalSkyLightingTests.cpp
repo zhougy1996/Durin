@@ -1,4 +1,5 @@
 #include "EngineTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "SkyMeshTestSupport.h"
 #include "Actors/SkyLightActor.h"
 #include "Asset/AssetCompilingManager.h"

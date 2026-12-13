@@ -14,7 +14,6 @@
 #include "DObject/WeakObjectPtr.h"
 #include "DynamicRHI.h"
 #include "RHIGlobals.h"
-#include "Threading/TaskRuntime.h"
 #include "Threading/RunnableThread.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Materials/MaterialCompileTypes.h"

@@ -1,4 +1,5 @@
 #include "MeshDrawCommandTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/GBufferRendering.h"
@@ -13,7 +14,6 @@
 #include "SceneInfo.h"
 #include "SceneTestAccess.h"
 #include "Rendering/StaticMeshSceneProxy.h"
-#include "Threading/TaskRuntime.h"
 
 #include <gtest/gtest.h>
 

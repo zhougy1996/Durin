@@ -1,4 +1,5 @@
 #include "NativeAssetBuildTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "Misc/UnifiedError.h"
 #include "StaticMeshTestAccess.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
@@ -39,7 +40,6 @@
 #include "Thumbnail/ThumbnailPreviewScene.h"
 #include "Thumbnail/ThumbnailRenderTarget.h"
 #include "RenderingThread.h"
-#include "Threading/TaskRuntime.h"
 #include "Thumbnail/StaticMeshThumbnailTypes.h"
 #include "Texture/Texture2D.h"
 #include "AssetForge/Builtins/Texture2DImport.h"

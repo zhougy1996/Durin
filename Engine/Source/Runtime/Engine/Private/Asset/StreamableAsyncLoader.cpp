@@ -1,4 +1,5 @@
 #include "StreamableAsyncLoader.h"
+#include "Tasks/TaskScheduler.h"
 
 #include "Asset/Load.h"
 #include "Asset/LoadErrors.h"
@@ -8,7 +9,6 @@
 #include "DObject/Package.h"
 #include "Async/AsyncFileHandle.h"
 #include "Threading/QueuedThreadPool.h"
-#include "Threading/TaskRuntime.h"
 #include "Threading/ThreadEvent.h"
 
 namespace Durin

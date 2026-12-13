@@ -8,7 +8,7 @@
 #include "Asset/EditorBulkDataStorage.h"
 #include "Asset/PackageInspection.h"
 #include "Misc/FileHelper.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
 
 namespace Durin
 {

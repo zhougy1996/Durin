@@ -4,7 +4,7 @@
 #include "Misc/UnifiedError.h"
 #include "Misc/ContentChanges.h"
 #include "Asset/LoadErrors.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
 
 #include "ContentBrowserDataQuery.h"
 #include "Misc/ContentMountPaths.h"

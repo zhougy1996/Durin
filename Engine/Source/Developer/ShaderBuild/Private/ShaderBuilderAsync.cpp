@@ -8,7 +8,8 @@
 #include "ShaderSharedOutput.h"
 #include "ShaderCaptureLimits.h"
 #include "Shader/ShaderCompiledOutput.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 
 namespace Durin
 {

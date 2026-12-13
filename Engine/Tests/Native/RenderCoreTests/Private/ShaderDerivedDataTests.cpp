@@ -13,7 +13,8 @@
 #include "Shader/ShaderCompiledOutput.h"
 #include "ShaderBuildSession.h"
 #include "ShaderOutputTestSupport.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 #include "Threading/ThreadEvent.h"
 
 #include "gtest/gtest.h"

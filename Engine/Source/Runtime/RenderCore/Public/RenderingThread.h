@@ -1,10 +1,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Tasks/Task.h"
 
 #include "RenderCoreAPI.h"
 #include "Threading/RunnableThread.h"
-#include "Threading/TaskRuntime.h"
 
 namespace Durin
 {

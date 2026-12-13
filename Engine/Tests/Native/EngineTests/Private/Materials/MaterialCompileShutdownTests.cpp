@@ -1,4 +1,5 @@
 #include "MaterialResultFanoutTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionIO.h"

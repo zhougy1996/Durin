@@ -8,7 +8,8 @@
 #include "AssetRegistry/Catalog.h"
 #include "Asset/RegistryOperations.h"
 #include "AssetTools/AssetCompanionOwnership.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPaths.h"
 

@@ -1,5 +1,5 @@
 #include "Shader/ShaderMapPreparation.h"
-#include "Threading/TaskRuntime.h"
+#include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
 
 #include "RenderResourceCreation.h"

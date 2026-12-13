@@ -4,7 +4,8 @@
 #include "DObject/Package.h"
 #include "DObject/Class.h"
 #include "Asset/AssetBuildTaskContext.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 
 #if DURIN_WITH_EDITOR
 #include "TargetPlatform.h"

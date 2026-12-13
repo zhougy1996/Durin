@@ -1,5 +1,5 @@
 #include "NativeRHIExecutionTestSupport.h"
-#include "Threading/TaskRuntime.h"
+#include "Tasks/TaskScheduler.h"
 #include "VulkanIntegrationTestFixture.h"
 #include "VulkanPipelinePrecacheTestSupport.h"
 #include "VulkanTestSupport.h"

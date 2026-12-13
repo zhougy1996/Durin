@@ -1,7 +1,8 @@
 #include <gtest/gtest.h>
 
 
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 #include "Threading/RunnableThread.h"
 #include "Threading/ThreadEvent.h"
 

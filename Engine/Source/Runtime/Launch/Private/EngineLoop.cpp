@@ -1,5 +1,6 @@
 #if DURIN_WITH_EDITOR
 #include "DerivedDataCache/DerivedDataCacheDiagnostics.h"
+#include "Tasks/TaskScheduler.h"
 #include "Materials/MaterialProgramCompiler.h"
 #endif
 #include "DObject/Package.h"
@@ -7,7 +8,6 @@
 #include "EngineLoop.h"
 
 #include "Async/AsyncFileHandle.h"
-#include "Threading/TaskRuntime.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
 #include "ApplicationCore.h"

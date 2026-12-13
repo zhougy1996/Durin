@@ -1,4 +1,5 @@
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
 
 #include "Asset/BulkData.h"

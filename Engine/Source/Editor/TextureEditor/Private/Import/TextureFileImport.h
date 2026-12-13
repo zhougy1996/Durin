@@ -5,7 +5,7 @@
 #include "FileHelpers.h"
 #include "Misc/FeedbackContext.h"
 #include "Misc/SavePackageResult.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Import/ImportDialogSupport.h"

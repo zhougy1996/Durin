@@ -2,7 +2,8 @@
 #include "Threading/QueuedWorkPriority.h"
 #include "Threading/RunnableThread.h"
 #include "Threading/ThreadEvent.h"
-#include "Threading/TaskPipe.h"
+#include "Tasks/Pipe.h"
+#include "Tasks/TaskScheduler.h"
 
 #include <barrier>
 

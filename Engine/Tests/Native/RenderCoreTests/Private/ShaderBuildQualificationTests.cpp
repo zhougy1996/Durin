@@ -1,4 +1,5 @@
 #include "ShaderBuilder.h"
+#include "Tasks/TaskScheduler.h"
 
 #include "MetalLibraryBuild.h"
 #include "MetalShaderFormat.h"
@@ -8,7 +9,6 @@
 #include "Misc/Paths.h"
 #include "NativeTestSupport.h"
 #include "NativeQualificationSupport.h"
-#include "Threading/TaskRuntime.h"
 #include <gtest/gtest.h>
 
 namespace Durin

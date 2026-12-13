@@ -1,4 +1,5 @@
 #include "NativeTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "NativeTestSupportInternal.h"
 
 #include "CoreMinimal.h"
@@ -6,7 +7,6 @@
 #include "Misc/Guid.h"
 #include "Modules/ModuleManager.h"
 #include "Profiling/Profiling.h"
-#include "Threading/TaskRuntime.h"
 
 #include <gtest/gtest.h>
 

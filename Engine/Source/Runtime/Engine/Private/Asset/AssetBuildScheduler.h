@@ -1,8 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Tasks/Task.h"
 #include "EngineAPI.h"
-#include "Threading/TaskRuntime.h"
 
 namespace Durin::AssetPrivate
 {

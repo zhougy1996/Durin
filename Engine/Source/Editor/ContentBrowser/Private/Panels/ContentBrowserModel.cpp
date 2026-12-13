@@ -1,7 +1,7 @@
 #include "ContentBrowserItemAttributeHelpers.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
 #include "Panels/ContentBrowserModel.h"
 #include "AssetRegistry/ContentChangeScopes.h"
 #include "Misc/ContentFilesystem.h"

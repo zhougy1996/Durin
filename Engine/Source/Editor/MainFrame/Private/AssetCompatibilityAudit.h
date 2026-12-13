@@ -1,12 +1,11 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
 
 #include "MainFrameAPI.h"
 #include "AssetRegistry/Catalog.h"
 #include "AssetMaintenance/CompatibilityAudit.h"
-#include "Threading/TaskRuntime.h"
 
 namespace Durin
 {

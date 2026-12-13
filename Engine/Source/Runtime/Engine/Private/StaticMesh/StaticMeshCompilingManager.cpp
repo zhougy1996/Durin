@@ -1,4 +1,5 @@
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 #include "Asset/AssetCompilationNotifications.h"
 #include "StaticMesh/StaticMeshCompilation.h"
 #include "Asset/AssetCompilingManager.h"

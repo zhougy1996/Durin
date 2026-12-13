@@ -1,15 +1,112 @@
 #pragma once
 
-#include "Threading/TaskRuntime.h"
+#include "Misc/CoreStd.h"
+#include "Templates/RefCounting.h"
+#include "Misc/CoreTypes.h"
+#include "Tasks/TaskPriority.h"
+
+#include "Templates/FunctionWithContext.h"
+#include "HAL/Platform.h"
+#include "CoreAPI.h"
 #include "Threading/Private/EventCount.h"
-#include "Threading/Private/TaskPrerequisites.h"
+#include "Tasks/Private/TaskPrerequisites.h"
 #include "Threading/Mutex.h"
 #include "Containers/InlineAllocator.h"
-#include "Threading/Private/TaskRefCount.h"
-#include "Threading/Private/LowLevelTask.h"
+#include "Tasks/Private/TaskRefCount.h"
+#include "Tasks/Private/LowLevelTask.h"
 
 namespace Durin
 {
+	namespace Private
+	{
+		struct FTaskRuntimeAccess;
+	}
+
+	namespace Tasks
+	{
+		class FPipe;
+		class FTaskEvent;
+		namespace Private { class FTaskHandle; }
+		// Public generic completion handle for any task or event.
+		using FTask = Private::FTaskHandle;
+	}
+	class FTaskScheduler;
+	class FTaskBase;
+
+	enum class ETaskDiagnosticState : uint8;
+
+	namespace Tasks::Detail
+	{
+		template<typename T> concept CTaskDependency = std::convertible_to<const std::remove_cvref_t<T>&, FTask>;
+
+		template<typename R> concept CTaskDependencyCollection = std::ranges::input_range<const R>
+			&& CTaskDependency<std::ranges::range_reference_t<const R>>;
+
+		template<typename T> concept CTaskPrerequisites = CTaskDependency<T>
+			|| (CTaskDependencyCollection<T> && std::ranges::sized_range<const T>);
+
+		CORE_API auto WaitCollection(TFunctionWithContext<void(FTaskEvent&)> Register, double TimeoutSeconds) -> bool;
+		CORE_API auto WaitAnyCollection(size_t Count, TFunctionWithContext<FTask(size_t)> At, double TimeoutSeconds) -> int32;
+	}
+	namespace Tasks::Private
+	{
+		// Shares the execution node and its result lifetime without typed result access.
+		class FTaskHandle
+		{
+		public:
+			CORE_API FTaskHandle();
+			CORE_API FTaskHandle(const FTaskHandle&) noexcept;
+			CORE_API FTaskHandle(FTaskHandle&&) noexcept;
+			CORE_API auto operator=(const FTaskHandle&) noexcept -> FTaskHandle&;
+			CORE_API auto operator=(FTaskHandle&&) noexcept -> FTaskHandle&;
+			CORE_API ~FTaskHandle();
+
+			template<typename F>
+			auto Launch(const char* Name, F&& Function, ETaskPriority Priority = ETaskPriority::Default,
+				EExtendedTaskPriority ExtendedPriority = EExtendedTaskPriority::None) -> void;
+			template<typename F, Detail::CTaskPrerequisites R>
+			auto Launch(const char* Name, F&& Function, const R& Inputs, ETaskPriority Priority = ETaskPriority::Default,
+				EExtendedTaskPriority ExtendedPriority = EExtendedTaskPriority::None) -> void;
+
+			CORE_API auto IsValid() const -> bool;
+			CORE_API auto IsCompleted() const -> bool;
+			// A valid task is awaitable unless its body is executing on this thread.
+			CORE_API auto IsAwaitable() const -> bool;
+			CORE_API auto GetDebugName() const -> const char*;
+			CORE_API auto GetTaskId() const -> uint64;
+
+			CORE_API auto Wait() const -> bool;
+			CORE_API auto Wait(double TimeoutSeconds) const -> bool;
+			// Attempts this task and its dependencies without waiting for other threads.
+			// An executed callable can run arbitrarily long; executor restrictions apply.
+			CORE_API auto TryRetractAndExecute() const -> bool;
+
+		private:
+			explicit FTaskHandle(TRefCountPtr<FTaskBase> InState);
+			friend class Durin::FTaskScheduler;
+			friend class Durin::FTaskBase;
+			friend class Durin::Tasks::FTaskEvent;
+			friend struct Durin::Private::FTaskRuntimeAccess;
+			friend CORE_API auto Durin::Tasks::Detail::WaitCollection(TFunctionWithContext<void(FTaskEvent&)> Register, double TimeoutSeconds) -> bool;
+			friend CORE_API auto Durin::Tasks::Detail::WaitAnyCollection(size_t Count, TFunctionWithContext<FTaskHandle(size_t)> At, double TimeoutSeconds) -> int32;
+
+			TRefCountPtr<FTaskBase> State;
+		};
+	}
+
+	namespace Private
+	{
+		struct FTaskRuntimeAccess
+		{
+			CORE_API static auto CreateTaskEvent(const char* DebugName) -> Tasks::FTask;
+			CORE_API static auto TriggerTaskEvent(const Tasks::FTask& Event) -> void;
+			// Checked waits report timeout to the caller and diagnose illegal blocking relationships in Core.
+			CORE_API static auto WaitWithNamedThreadSupport(const Tasks::FTask& Task, double TimeoutSeconds, Tasks::ETaskThread QueueThread) -> bool;
+			static auto GetNode(const Tasks::FTask& Task) -> FTaskBase& { return *Task.State.GetReference(); }
+			CORE_API static auto AddNested(const Tasks::FTask& Child) -> void;
+		};
+	}
+
 	enum class ENamedTaskPriority : uint8 { High, Normal };
 	class FTaskWaitDeadline;
 	struct FNamedThreadWaitTarget;

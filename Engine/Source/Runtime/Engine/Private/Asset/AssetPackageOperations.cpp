@@ -22,7 +22,7 @@
 #include "Misc/FileTime.h"
 #include "Misc/MountPaths.h"
 #include "Threading/RunnableThread.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
 #include "Misc/Guid.h"
 
 namespace Durin

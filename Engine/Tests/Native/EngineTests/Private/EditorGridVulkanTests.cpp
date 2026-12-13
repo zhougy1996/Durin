@@ -1,4 +1,5 @@
 #include "RenderGraphAssertionTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "Shader/GlobalShader.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Materials/MaterialResourceTestSupport.h"
@@ -28,7 +29,6 @@
 #include "Shader/Shader.h"
 #include "Shader/ShaderMapPreparation.h"
 #include "RenderingThread.h"
-#include "Threading/TaskRuntime.h"
 #include "RendererModule.h"
 #include "Renderers/DeferredLighting.h"
 #include "GBufferContract.h"

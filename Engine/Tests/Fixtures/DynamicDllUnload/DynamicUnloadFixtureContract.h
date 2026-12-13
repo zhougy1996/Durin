@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Modules/ModuleManager.h"
-#include "Threading/TaskRuntime.h"
+#include "Tasks/Task.h"
 
 namespace Durin::Tests
 {

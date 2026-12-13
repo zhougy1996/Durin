@@ -5,7 +5,8 @@
 #include "Profiling/Profiling.h"
 #include "DynamicRHI.h"
 #include "RHIGlobals.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 
 namespace Durin::RDGPrivate
 {

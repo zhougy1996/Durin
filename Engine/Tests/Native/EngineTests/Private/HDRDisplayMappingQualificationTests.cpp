@@ -1,4 +1,5 @@
 #include "QualificationViewPreparation.h"
+#include "Tasks/TaskScheduler.h"
 #include "Rendering/SceneInterface.h"
 #include <gtest/gtest.h>
 #include "VulkanEngineTestSupport.h"
@@ -11,7 +12,6 @@
 #include "RHI.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
-#include "Threading/TaskRuntime.h"
 #include "RendererModule.h"
 #include "Renderers/PostProcessPasses.h"
 #include "Renderers/SceneRendererProfiling.h"

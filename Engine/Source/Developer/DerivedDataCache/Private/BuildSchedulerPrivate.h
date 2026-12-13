@@ -1,7 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Tasks/TaskPriority.h"
 #include "DerivedDataBuildScheduler.h"
-#include "Threading/TaskRuntime.h"
 namespace Durin::DerivedData
 {
 	auto ToTaskPriority(ERequestPriority Priority) -> Tasks::ETaskPriority;

@@ -1,7 +1,8 @@
 #include "DerivedDataRequestOwner.h"
 #include "BuildSchedulerPrivate.h"
 #include "RequestOwnerPrivate.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 
 namespace Durin::DerivedData
 {

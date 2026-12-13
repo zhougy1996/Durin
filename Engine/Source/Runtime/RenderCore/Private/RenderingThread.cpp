@@ -2,8 +2,9 @@
 
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
-#include "Threading/Task.h"
-#include "Threading/Private/NamedTaskThread.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
+#include "Tasks/Private/NamedTaskThread.h"
 
 #include "RHICommandList.h"
 #include "RHIGlobals.h"

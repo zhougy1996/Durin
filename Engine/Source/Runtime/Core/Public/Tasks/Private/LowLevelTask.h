@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Threading/TaskPriority.h"
+#include "Tasks/TaskPriority.h"
 #include "Misc/CoreStd.h"
 
 namespace Durin::LowLevelTasks

@@ -3,8 +3,8 @@
 
 #include "CoreGlobals.h"
 #include "Profiling/Profiling.h"
-#include "Threading/Private/NamedTaskThread.h"
-#include "Threading/Task.h"
+#include "Tasks/Private/NamedTaskThread.h"
+#include "Tasks/Task.h"
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
 

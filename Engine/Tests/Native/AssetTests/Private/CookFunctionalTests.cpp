@@ -1,4 +1,5 @@
 #include "Engine/World.h"
+#include "Tasks/TaskScheduler.h"
 #include "TargetPlatform.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Texture/Texture2DCompilationTestSupport.h"
@@ -56,7 +57,6 @@
 #include "Serialization/CustomVersion.h"
 #include "StaticMesh/StaticMesh.h"
 #include "Physics/BodySetup.h"
-#include "Threading/TaskRuntime.h"
 
 #include <gtest/gtest.h>
 #include "../../../../Source/Runtime/Engine/Private/Materials/MaterialTranslation.h"

@@ -11,7 +11,8 @@
 #include "RHIContext.h"
 #include "RHIThread.h"
 #include "Threading/RunnableThread.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 #include "Templates/GuardValue.h"
 #include <exception>
 #include "Profiling/Profiling.h"

@@ -1,4 +1,5 @@
 #include "NativeAssetRuntimeTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "Misc/UnifiedError.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "NativePackageUnloadTestSupport.h"
@@ -30,7 +31,6 @@
 #include "Physics/PhysicsScene.h"
 #include "StaticMesh/StaticMesh.h"
 #include "StaticMesh/StaticMeshBuild.h"
-#include "Threading/TaskRuntime.h"
 
 #include <gtest/gtest.h>
 

@@ -1,8 +1,8 @@
 #include "Backend/RHICreation.h"
+#include "Tasks/TaskScheduler.h"
 #include "DynamicRHI.h"
 #include "Backend/RHIValidation.h"
 #include "PipelineStateCache.h"
-#include "Threading/TaskRuntime.h"
 #include "Backend/RHICompletionBackend.h"
 
 #include "RHICommandList.h"

@@ -4,7 +4,7 @@
 #include "Threading/QueuedThreadPool.h"
 #include "Image/ImageEncoder.h"
 #include "Image/ImageDecoder.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
 #include "DObject/PackageFormat.h"
 #include "Thumbnail/ThumbnailImage.h"
 

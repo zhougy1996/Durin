@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Tasks/TaskScheduler.h"
 
 #include "AssetCompatibilityAudit.h"
 #include "Misc/Paths.h"

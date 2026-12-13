@@ -1,4 +1,5 @@
 #include "Rendering/InstancedStaticMeshSceneProxy.h"
+#include "Tasks/TaskScheduler.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "SceneRenderQualification.h"
 #include "CoreGlobals.h"

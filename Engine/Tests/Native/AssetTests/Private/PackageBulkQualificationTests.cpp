@@ -1,4 +1,5 @@
 #include "BulkPackageTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "Asset/Asset.h"
@@ -12,7 +13,6 @@
 #include "NativeAssetTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeTestSupport.h"
-#include "Threading/TaskRuntime.h"
 #include <gtest/gtest.h>
 
 namespace

@@ -2,9 +2,10 @@
 #include <gtest/gtest.h>
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
-#include "Threading/TaskConcurrencyLimiter.h"
+#include "Tasks/TaskConcurrencyLimiter.h"
+#include "Tasks/TaskScheduler.h"
 #include "Threading/ThreadEvent.h"
-#include "Threading/TaskPipe.h"
+#include "Tasks/Pipe.h"
 
 namespace Durin
 {

@@ -8,10 +8,11 @@
 #include "Threading/QueuedThreadPool.h"
 #include "Threading/Private/EventCount.h"
 #include "Threading/Private/QueuedWorkNode.h"
-#include "Threading/Private/NamedTaskThread.h"
+#include "Tasks/Private/NamedTaskThread.h"
+#include "Tasks/TaskScheduler.h"
 #include "Threading/Runnable.h"
 #include "Threading/RunnableThread.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
 #include "Threading/ThreadEvent.h"
 
 namespace Durin

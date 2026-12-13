@@ -1,4 +1,5 @@
 #include "Thumbnail/ThumbnailDrawContext.h"
+#include "Tasks/TaskScheduler.h"
 #include "Thumbnail/ThumbnailRenderer.h"
 #include "DObject/Object.h"
 #include "Thumbnail/ThumbnailRenderTarget.h"
@@ -10,7 +11,6 @@
 #include "Image/ImageEncoder.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/StreamableHandle.h"
-#include "Threading/TaskRuntime.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 

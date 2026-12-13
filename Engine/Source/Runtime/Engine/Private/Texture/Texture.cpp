@@ -1,4 +1,5 @@
 #include "Texture/Texture.h"
+#include "Tasks/TaskScheduler.h"
 #include "DObject/PropertyChange.h"
 
 #include "DObject/Package.h"
@@ -19,7 +20,6 @@
 #include "TextureCompilingManager.h"
 #endif
 #include "Threading/RunnableThread.h"
-#include "Threading/TaskRuntime.h"
 
 namespace Durin
 {

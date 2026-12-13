@@ -1,4 +1,5 @@
 #include "NativeAssetRuntimeTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "StaticMeshRenderPreparationTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeTestSupport.h"
@@ -20,7 +21,6 @@
 #include "SceneTestAccess.h"
 #include "SceneInfo.h"
 #include "SceneView.h"
-#include "Threading/TaskRuntime.h"
 
 using namespace Durin::Tests::Preparation;
 

@@ -1,5 +1,5 @@
 #include "Shader/ShaderCompilingManager.h"
-#include "Threading/TaskRuntime.h"
+#include "Tasks/TaskScheduler.h"
 #include "Materials/MaterialShaderReload.h"
 #include "Asset/AssetCompilationNotifications.h"
 #include "Asset/Asset.h"

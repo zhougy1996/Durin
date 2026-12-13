@@ -1,4 +1,5 @@
 #include "NativeAssetRuntimeTestSupport.h"
+#include "Tasks/TaskScheduler.h"
 #include "NativeAssetBuildTestSupport.h"
 #include <gtest/gtest.h>
 
@@ -9,7 +10,6 @@
 #include "Misc/MountPathTestSupport.h"
 #include "NativeDObjectTestSupport.h"
 #include "NativeTestSupport.h"
-#include "Threading/TaskRuntime.h"
 #include "Texture/Texture2DCompilation.h"
 #include "Texture/Texture2DCompilationTestSupport.h"
 

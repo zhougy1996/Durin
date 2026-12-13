@@ -1,7 +1,8 @@
 #include "NativeAssetRuntimeTestSupport.h"
 #include "CacheDispatchPrivate.h"
 #include "NativeAssetBuildTestSupport.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
 #include "Asset/AssetCompilingManager.h"
 #include "DObject/DObjectGlobals.h"

@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "Tasks/TaskScheduler.h"
 
 #include "VulkanEngineTestSupport.h"
 #include "CoreGlobals.h"
@@ -16,7 +17,6 @@
 #include "RenderingThread.h"
 #include "RendererModule.h"
 #include "Rendering/SceneInterface.h"
-#include "Threading/TaskRuntime.h"
 
 namespace Durin
 {

@@ -1,9 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Tasks/CancellationToken.h"
 #include "Materials/MaterialCompileRequestKey.h"
 #include "Materials/MaterialCompileTypes.h"
-#include "Threading/TaskRuntime.h"
 #if DURIN_WITH_EDITOR
 #include "DerivedDataRequestOwner.h"
 #endif

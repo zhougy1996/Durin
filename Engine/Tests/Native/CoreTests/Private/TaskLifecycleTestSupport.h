@@ -4,7 +4,8 @@
 #include <gtest/gtest.h>
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 
 namespace Durin
 {

@@ -1,6 +1,6 @@
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 #include "Backend/RHITextureUpload.h"
-#include "Threading/TaskRuntime.h"
 #include "Backend/RHIDynamicBufferPagePool.h"
 #include <gtest/gtest.h>
 #include "Backend/RHIValidation.h"

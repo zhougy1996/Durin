@@ -1,6 +1,7 @@
 #include "AssetCompatibilityAuditTestSupport.h"
 #include "Threading/RunnableThread.h"
-#include "Threading/Task.h"
+#include "Tasks/Task.h"
+#include "Tasks/TaskScheduler.h"
 
 using FAssetCompatibilityAuditTests = FAssetCompatibilityAuditFixture;
 

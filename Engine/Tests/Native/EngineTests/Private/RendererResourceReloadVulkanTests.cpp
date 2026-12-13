@@ -1,4 +1,5 @@
 #include "Shader/ShaderMapPreparation.h"
+#include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
 
 #include "VulkanTestSupport.h"
@@ -25,7 +26,6 @@
 #include "Shader/Shader.h"
 #include "Shader/ShaderCompilerCore.h"
 #include "ShaderBuild/ShaderPaths.h"
-#include "Threading/TaskRuntime.h"
 
 namespace Durin
 {

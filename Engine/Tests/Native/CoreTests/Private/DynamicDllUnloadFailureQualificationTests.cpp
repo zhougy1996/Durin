@@ -1,8 +1,8 @@
 #include "DynamicUnloadFixtureContract.h"
+#include "Tasks/TaskScheduler.h"
 
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
-#include "Threading/TaskRuntime.h"
 
 #include <gtest/gtest.h>
 
