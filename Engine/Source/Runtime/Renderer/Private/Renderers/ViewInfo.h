@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 #include "SceneView.h"
+#include "SceneInfo.h"
+#include "Renderers/ForwardLighting.h"
 #include "Renderers/ViewUniformBuffer.h"
 #include "Renderers/BasePassRendering.h"
 #include "Renderers/DeferredDirectionalLightingRendering.h"
@@ -65,6 +67,24 @@ namespace Durin
 			FRDGTextureRef DefaultWhite = nullptr;
 			FRDGTextureRef DefaultShadowArray = nullptr;
 		};
+
+		// Scene indices address visibility. Deferred and grid indices count only visible local lights.
+		std::vector<FVisibleLightViewInfo> VisibleLightInfos;
+		size_t NumVisibleLocalLights = 0;
+		size_t StandardDeferredStart = 0;
+		RENDERER_API void ComputeLightVisibility(std::span<const FLightSceneInfo* const> Lights);
+		RENDERER_API void UpdateLocalLightCounts(const FSortedLightSetSceneInfo& SortedLightSet);
+		auto GetVisibleLocalLights(const FSortedLightSetSceneInfo& SortedLightSet) const
+		{
+			return SortedLightSet.GetLocalLights() | std::views::filter([this](const FSortedLightSceneInfo& Entry) {
+				return Entry.LightSceneInfo->ShouldRenderLight(*this);
+			});
+		}
+		auto NumStandardDeferredLights() const { return NumVisibleLocalLights - StandardDeferredStart; }
+		auto GetStandardDeferredLights(const FSortedLightSetSceneInfo& SortedLightSet) const
+		{
+			return GetVisibleLocalLights(SortedLightSet) | std::views::drop(StandardDeferredStart);
+		}
 
 		FViewUniformBufferRef ViewUniformBuffer;
 		auto GetShaderParameters() const -> FViewUniformBufferRef { return ViewUniformBuffer; }

@@ -7,7 +7,8 @@
 namespace Durin
 {
 	struct FSceneRenderPlan;
-	struct FResolvedSceneResources;
+	struct FViewInfo;
+	struct FSortedLightSetSceneInfo;
 
 	// Owns the command-local diagnostic accumulator. Feature preparation and
 	// resolved execution values remain the authoritative sources; this value is
@@ -16,8 +17,8 @@ namespace Durin
 	{
 		FViewRenderTelemetry View;
 
-		RENDERER_API auto Publish(const FSceneRenderPlan& Prepared, const FResolvedSceneResources& Resolved,
-			FSceneViewStatistics* OutStatistics) -> void;
+		RENDERER_API auto Publish(const FSceneRenderPlan& Prepared, const FViewInfo& RenderView,
+			const FSortedLightSetSceneInfo& SortedLightSet, FSceneViewStatistics* OutStatistics) -> void;
 	};
 
 } // namespace Durin

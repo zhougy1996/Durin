@@ -6,6 +6,7 @@
 #include "RDG/RDGParameters.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
+#include "Renderers/ForwardLighting.h"
 #include "Renderers/InstanceCullingDrawParams.h"
 #include "Renderers/PostProcessPasses.h"
 #include "Renderers/SingleLayerWaterRendering.h"
@@ -70,7 +71,7 @@ namespace Durin
 		FPreparedVolumetricCloudPasses VolumetricCloudPasses;
 		std::optional<FPreparedWaterSnapshot> WaterSnapshot;
 		std::optional<FPreparedWaterReflection> WaterReflection;
-		FResolvedLighting Lighting;
+		FViewLightingUniform Lighting{};
 		FResolvedReceiverGeometry Receiver;
 		std::optional<FResolvedDirectionalShadow> DirectionalShadow;
 		std::optional<FResolvedVolumetricCloud> VolumetricCloud;

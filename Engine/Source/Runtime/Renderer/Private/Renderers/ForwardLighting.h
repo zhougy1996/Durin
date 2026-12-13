@@ -11,20 +11,16 @@ namespace Durin
 {
 	struct FPreparedDirectionalShadowView;
 	struct FSceneView;
-	struct FViewFrustum;
+	struct FViewInfo;
+
+	struct FVisibleLightViewInfo
+	{
+		bool bVisible = false;
+	};
 
 	inline constexpr float LocalLightNearDistance = 0.05f;
 
 	class FLightSceneInfo;
-
-	struct FLocalLightGatherCounts
-	{
-		size_t Submitted = 0;
-		size_t Rejected = 0;
-		size_t FrustumCulled = 0;
-
-		auto Visible() const -> size_t { return Submitted - Rejected - FrustumCulled; }
-	};
 
 	// Durin batches point and spot records together and handles directionals separately.
 	struct FSortedLightSceneInfo
@@ -35,21 +31,19 @@ namespace Durin
 
 		const FLightSceneInfo* LightSceneInfo;
 		ESortKey SortKey;
+		bool bClusteredDeferredNotSupported = false;
 	};
 
 	struct FSortedLightSetSceneInfo
 	{
 		std::vector<FSortedLightSceneInfo> SortedLights;
+		size_t ClusteredSupportedEnd = 0;
 		size_t LocalLightsEnd = 0;
 
 		RENDERER_API void SortLights();
 		auto GetLocalLights() const { return std::span(SortedLights).first(LocalLightsEnd); }
 		auto GetDirectionalLights() const { return std::span(SortedLights).subspan(LocalLightsEnd); }
-		RENDERER_API auto FindMainDirectionalLight(uint8 ViewLightingChannelMask) const -> const FDirectionalLightSceneProxy*;
-		size_t SubmittedDirectional = 0;
-		size_t RejectedDirectional = 0;
-		FLocalLightGatherCounts Point;
-		FLocalLightGatherCounts Spot;
+		RENDERER_API auto FindMainDirectionalLight(const FViewInfo& View) const -> const FDirectionalLightSceneProxy*;
 	};
 
 	struct alignas(16) FForwardDirectionalLightUniform
@@ -121,17 +115,7 @@ namespace Durin
 	static_assert(offsetof(FViewLightingUniform, DirectionalShadow) == 64);
 	static_assert(offsetof(FViewLightingUniform, EnvironmentRotation) == 512);
 
-	struct FPackedLocalLights
-	{
-		std::vector<FForwardLocalLightUniform> Records;
-		std::vector<FVector4> BoundingSpheres; // Camera-relative center and radius, in record order.
-		size_t NumPointLights = 0;
-		FLocalLightGatherCounts Point;
-		FLocalLightGatherCounts Spot;
-	};
-
-	RENDERER_API auto BuildLocalLightRecords(const FSortedLightSetSceneInfo& Lights, const FSceneView& View,
-		const FViewFrustum* ViewFrustum = nullptr) -> FPackedLocalLights;
+	auto GetLocalLightParameters(const FSceneView& View, const FLightSceneInfo& Info) -> FForwardLocalLightUniform;
 
 	struct FLocalLightGrid
 	{
@@ -141,8 +125,7 @@ namespace Durin
 	};
 
 	// Upload contains projected bounds and records. Compute writes the cell headers and indices.
-	RENDERER_API auto BuildLocalLightGrid(const FSceneView& View, const FPackedLocalLights& Lights,
-		uint32 MaxBytes) -> FLocalLightGrid;
+	RENDERER_API auto BuildLocalLightGrid(const FViewInfo& View, const FSortedLightSetSceneInfo& SortedLightSet, uint32 MaxBytes) -> FLocalLightGrid;
 
 	auto PrecacheLightGridPipeline() -> bool;
 

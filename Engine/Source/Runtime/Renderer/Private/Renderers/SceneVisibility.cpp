@@ -1,4 +1,6 @@
 #include "Renderers/SceneVisibility.h"
+#include "Renderers/SceneRenderer.h"
+#include "Renderers/ViewInfo.h"
 #include "Renderers/RenderPreparationTasks.h"
 
 #include "Renderers/ViewPreparationMath.h"
@@ -9,6 +11,41 @@
 
 namespace Durin
 {
+	static bool IntersectsLightSphere(const FViewFrustum& Frustum, const FVector4& Sphere)
+	{
+		const double Scale = std::max({1.0, std::abs(Sphere.x), std::abs(Sphere.y), std::abs(Sphere.z), Sphere.w});
+		const double Limit = -Sphere.w - PlaneTouchRelativeEpsilon * Scale;
+		return std::ranges::none_of(Frustum.Planes, [&](const FVector4& Plane) {
+			return glm::dot(Plane, FVector4(FVector3(Sphere), 1.0)) < Limit;
+		});
+	}
+
+	auto FLightSceneInfo::ShouldRenderLight(const FViewInfo& View) const -> bool
+	{
+		return View.VisibleLightInfos[GetSceneIndex()].bVisible;
+	}
+
+	void FSceneRenderer::ComputeLightVisibility()
+	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ComputeLightVisibility");
+		for (auto& View : Views) View.ComputeLightVisibility(Scene->GetLightSceneInfos());
+	}
+
+	void FViewInfo::ComputeLightVisibility(std::span<const FLightSceneInfo* const> Lights)
+	{
+		const auto& Requirements = Logical.Requirements;
+		const auto& Frustum = Requirements.MainViewCulling.Frustum;
+		VisibleLightInfos.resize(Lights.size());
+		for (const auto* Light : Lights)
+		{
+			const bool bDirectional = Light->GetKind() == ELightSceneProxyKind::Directional;
+			auto& Visibility = VisibleLightInfos[Light->GetSceneIndex()];
+			Visibility.bVisible = (Light->GetProxy().GetViewLightingChannelMask() & ViewLightingChannelMask)
+				&& (bDirectional || (Requirements.bSelectLocalLights &&
+					(!Frustum || IntersectsLightSphere(*Frustum, Light->GetBoundingSphere()))));
+		}
+	}
+
 	auto ResolveMainViewCullingPolicy(const FSceneView& View) -> FMainViewCullingPolicy
 	{
 		FMainViewCullingPolicy Policy;

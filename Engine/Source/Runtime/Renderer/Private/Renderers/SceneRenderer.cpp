@@ -157,7 +157,7 @@ namespace Durin
 			}
 			SetViewScope(Index);
 			for (const auto& Extension : Extensions) Extension->PreRenderView_RenderThread(Graph, View);
-			if (!AddLightGridPass(Graph, View)) return false;
+			if (!AddLightGridPass(Graph, View, SortedLights)) return false;
 			AddBasePasses(Graph, Commands, View, Bindings);
 			if (View.GBufferOutput.Textures)
 				for (const auto& Extension : Extensions)
@@ -170,7 +170,7 @@ namespace Durin
 		{
 			auto& View = Views[Index];
 			SetViewScope(Index);
-			if (View.SceneResult == ERenderViewResult::Success) AddLightingPasses(Graph, Commands, View);
+			if (View.SceneResult == ERenderViewResult::Success) AddLightingPasses(Graph, Commands, View, SortedLights);
 		}
 
 		for (size_t Index = 0; Index < Views.size(); ++Index)
@@ -210,7 +210,8 @@ namespace Durin
 			View.Transaction.ViewState->HZBOcclusionTester.Submit(Graph, View.GBufferOutput, Resolved.Scene.Receiver.StaticMeshes, PreparedView.OcclusionFeedback);
 	}
 
-	auto FSceneRenderer::AddLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View) -> void
+	auto FSceneRenderer::AddLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
+		const FSortedLightSetSceneInfo& SortedLightSet) -> void
 	{
 		const auto& GraphResources = View.GraphResources;
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ComposeLighting");
@@ -265,7 +266,7 @@ namespace Durin
 				.Telemetry = Telemetry, .Extent = SceneTextures.Extent});
 		const FSceneGeometryRecordInputs GeometryInputs{
 			View, PreparedView.Receiver};
-		const auto BaseSceneOutput = AddBaseScenePasses(Graph, Commands, { .Record = GeometryInputs,
+		const auto BaseSceneOutput = AddBaseScenePasses(Graph, Commands, SortedLightSet, { .Record = GeometryInputs,
 			.Deferred = View.DeferredOutput, .SceneTextures = SceneTextures,
 			.bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,
 			.FullscreenGeometry = SharedResources.FullscreenGeometry, .LightingResources = SharedResources.DeferredLighting,

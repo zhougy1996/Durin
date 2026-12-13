@@ -13,20 +13,11 @@
 
 #include "IRendererModule.h"
 #include "Materials/MaterialRenderProxy.h"
-#include "Renderers/ForwardLighting.h"
 #include "SceneView.h"
 #include "SceneRenderPreparationConfig.h"
 
 namespace Durin
 {
-	// Lighting inputs prepared before graph construction.
-	struct FResolvedLighting
-	{
-		FPackedLocalLights PackedLocalLights;
-		bool bDrawLocalLightVolumes = false;
-		FViewLightingUniform Constants{};
-	};
-
 	// Owns immutable receiver geometry.
 	struct FPreparedReceiverGeometry
 	{

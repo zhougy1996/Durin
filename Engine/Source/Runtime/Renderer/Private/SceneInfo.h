@@ -19,6 +19,7 @@ namespace Durin
 	class FVertexFactoryInputBinding;
 	class FScene;
 	class FStaticMeshRenderer;
+	struct FViewInfo;
 	struct FSceneRenderPreparationConfig;
 	class FSplineMeshSceneProxy;
 	struct FSplineMeshRenderDynamicData;
@@ -127,9 +128,11 @@ namespace Durin
 	{
 	public:
 		RENDERER_API explicit FLightSceneInfo(
-			std::shared_ptr<FLightSceneProxy> InProxy);
+			std::shared_ptr<FLightSceneProxy> InProxy, uint32 InSceneIndex);
 		RENDERER_API ~FLightSceneInfo();
 
+		auto GetSceneIndex() const -> uint32 { return SceneIndex; }
+		RENDERER_API auto ShouldRenderLight(const FViewInfo& View) const -> bool;
 		auto GetId() const -> FLightComponentId { return Proxy->GetDesc().Id; }
 		auto GetKind() const -> ELightSceneProxyKind { return Kind; }
 		auto GetBoundingSphere() const -> const FVector4& { return BoundingSphere; }
@@ -140,6 +143,9 @@ namespace Durin
 		RENDERER_API auto GetSpotProxy() const -> const FSpotLightSceneProxy&;
 
 	private:
+		friend class FLightSceneRegistry;
+		// Valid for the current scene layout. Component identity survives swap removal.
+		uint32 SceneIndex;
 		std::shared_ptr<FLightSceneProxy> Proxy;
 		ELightSceneProxyKind Kind = ELightSceneProxyKind::Directional;
 		FVector4 BoundingSphere{0}; // World-space center and radius.

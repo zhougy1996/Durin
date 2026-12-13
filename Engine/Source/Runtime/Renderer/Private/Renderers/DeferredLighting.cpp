@@ -2,6 +2,7 @@
 #include "RDG/RDGShaderParameters.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/ForwardLighting.h"
+#include "Renderers/ViewInfo.h"
 #include "Renderers/ScreenPass.h"
 
 #include "Resources/FullscreenGeometryResources.h"
@@ -10,6 +11,7 @@
 #include "RHI.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
+#include "SceneInfo.h"
 #include "SceneView.h"
 #include "Shader/GlobalShader.h"
 #include "Shader/ShaderCompilerCore.h"
@@ -188,7 +190,8 @@ namespace Durin::DeferredLighting
 	};
 
 	static auto PrepareDraw(FRHICommandListImmediate& CommandList, const FDeferredLightingResources& Resources,
-		const FRenderParameters& Parameters, bool bProduction, FPreparedDraw& Draw, const FPackedLocalLights* Lights) -> bool
+		const FRenderParameters& Parameters, FPreparedDraw& Draw, const FViewInfo* ProductionView,
+		const FSortedLightSetSceneInfo& SortedLightSet) -> bool
 	{
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
@@ -213,7 +216,7 @@ namespace Durin::DeferredLighting
 		auto& FullscreenGeometry = Draw.FullscreenGeometry;
 		const auto& Map = GetGlobalShaderMap();
 		const auto& Declaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
-		if (bProduction)
+		if (ProductionView)
 		{
 			const bool bAdditive = !Parameters.bContactVisibilityDebug
 				&& View->Settings.DirectionalShadow.DiagnosticMode == EDirectionalShadowDiagnosticMode::Lit;
@@ -250,8 +253,9 @@ namespace Durin::DeferredLighting
 			}
 		}
 		Uniform.ViewOrigin = FVector2f(View->ViewRect.X, View->ViewRect.Y);
-		Uniform.bUseLightVolumes = Lights && !Lights->Records.empty();
-		if (Lights && !Lights->Records.empty())
+		// Isolated outputs consume the complete grid, independent of the production split.
+		if (ProductionView) Uniform.StandardDeferredStart = static_cast<uint32>(ProductionView->StandardDeferredStart);
+		if (ProductionView && ProductionView->NumStandardDeferredLights() != 0)
 		{
 			Draw.VolumeVS = Map.GetShader<FLightVolumeVS>();
 			Draw.VolumePS = Map.GetShader<FLightVolumePS>();
@@ -268,17 +272,17 @@ namespace Durin::DeferredLighting
 			const bool Perspective = glm::dot(Row(3), Row(3)) > 1e-12;
 			const FVector3 NearNormal = Reversed ? Row(3) - Row(2) : Row(2);
 			const double NearNormalLength = glm::length(NearNormal);
-			check(Lights->Records.size() == Lights->BoundingSpheres.size());
-			Draw.LightDraws.reserve(Lights->Records.size());
-			for (size_t ILight = 0; ILight < Lights->Records.size(); ++ILight)
+			Draw.LightDraws.reserve(ProductionView->NumStandardDeferredLights());
+			for (const auto& SortedLight : ProductionView->GetStandardDeferredLights(SortedLightSet))
 			{
-				const auto& Light = Lights->Records[ILight];
+				const auto* Info = SortedLight.LightSceneInfo;
+				const auto Light = GetLocalLightParameters(*View, *Info);
 				struct alignas(16) FVolumeUniform { std::array<FVector4f, 4> ClipRows; FForwardLocalLightUniform Light; };
 				FVolumeUniform Volume{};
 				const FVector3 Position(Light.PositionInverseRange);
 				const auto Center = M * FVector4(Position, 1.0);
 				const double Radius = 1.0 / Light.PositionInverseRange.w;
-				const FVector4& Sphere = Lights->BoundingSpheres[ILight];
+				const auto& Sphere = Info->GetBoundingSphere();
 				// Enclose the curved cap between rings and the circular cone between sides.
 				FVector3 X{1, 0, 0}, Y{0, 1, 0}, Z{0, 0, 1};
 				if (Light.DirectionType.w > 0.5f)
@@ -299,7 +303,7 @@ namespace Durin::DeferredLighting
 					Volume.ClipRows[I] = FVector4f(Radius * FVector3(glm::dot(R, X), glm::dot(R, Y), glm::dot(R, Z)), Center[I]);
 					Volume.ClipRows[I].x *= float(Winding);
 				}
-				const FVector3 BoundsCenter = FVector3(Sphere);
+				const FVector3 BoundsCenter = View->TranslateWorldPosition(FVector3(Sphere));
 				const double PaddedRadius = 1.05 * Sphere.w;
 				const double Guard = PaddedRadius + 2.0 * View->NearClipDistance;
 				const double NearDistance = (Reversed ? Center.w - Center.z : Center.z) + glm::dot(NearNormal, BoundsCenter - Position);
@@ -318,7 +322,7 @@ namespace Durin::DeferredLighting
 			1.0f / static_cast<float>(View->ViewRect.Width),
 			1.0f / static_cast<float>(View->ViewRect.Height),
 			Parameters.AmbientOcclusion.bEnabled ? static_cast<float>(Parameters.DiagnosticMode) : -static_cast<float>(Parameters.DiagnosticMode + 1u),
-			bProduction ? 1.0f :
+			ProductionView ? 1.0f :
 						  -static_cast<float>(Parameters.GroundTruthAmbientOcclusionDebugMode)
 		};
 		Uniform.DirectionalShadowEnabled = Parameters.Shadow.bEnabled ? 1.0f : 0.0f;
@@ -358,7 +362,7 @@ namespace Durin::DeferredLighting
 		const FRenderParameters& Parameters) -> std::shared_ptr<const FPreparedDraw>
 	{
 		auto Draw = std::make_shared<FPreparedDraw>(Geometry);
-		return PrepareDraw(Commands, Resources, Parameters, false, *Draw, {}) ? Draw : nullptr;
+		return PrepareDraw(Commands, Resources, Parameters, *Draw, nullptr, {}) ? Draw : nullptr;
 	}
 
 	auto DrawIsolated(FRHICommandListImmediate& Commands,
@@ -370,10 +374,11 @@ namespace Durin::DeferredLighting
 
 	auto PrepareProduction(FRHICommandListImmediate& Commands,
 		FFullscreenGeometryResources& Geometry, const FDeferredLightingResources& Resources,
-		const FRenderParameters& Parameters, const FPackedLocalLights* Lights) -> std::shared_ptr<const FPreparedDraw>
+		const FRenderParameters& Parameters, const FViewInfo& View,
+		const FSortedLightSetSceneInfo& SortedLightSet) -> std::shared_ptr<const FPreparedDraw>
 	{
 		auto Draw = std::make_shared<FPreparedDraw>(Geometry);
-		return PrepareDraw(Commands, Resources, Parameters, true, *Draw, Lights) ? Draw : nullptr;
+		return PrepareDraw(Commands, Resources, Parameters, *Draw, &View, SortedLightSet) ? Draw : nullptr;
 	}
 
 	void DrawProduction(FRHICommandListImmediate& Commands,

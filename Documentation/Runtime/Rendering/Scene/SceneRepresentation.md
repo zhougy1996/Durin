@@ -71,7 +71,7 @@ without scene membership are ignored without reading the component. Updates are
 not detached results and must not be retained for asynchronous replay.
 
 `FLightSceneInfo` owns explicit family, conservative local influence bounds,
-and typed membership. `FLightSceneProxyDesc` copies the stable light identity;
+and a dense scene index that can change on swap removal. `FLightSceneProxyDesc` copies the stable light identity;
 directional, point, and spot proxies own copied family values.
 `DLightComponent` centralizes registration,
 visibility, transform, authored-property, and retirement publication; the
@@ -98,9 +98,8 @@ indexes, and candidate policy. Primitive membership remains directly
 owned and keyed by Scene ID while its registry extraction is deferred. A
 Primitive proxy rebuild submits Remove-old and Add-new; duplicate membership is
 a contract violation rather than an implicit replacement. Attach, detach, and
-release update ownership and every relevant view in one render command. Feature renderers iterate only their typed
-SceneInfo view; they do not scan a shared primitive array or use RTTI to
-rediscover proxy families. Render-thread selection, counts, and SceneInfo
+release update ownership and every relevant view in one render command. Light visibility and sorting share a scene light array.
+The renderer identifies each light type through its scene info. Render-thread selection, counts, and SceneInfo
 access remain concrete `FScene` operations and are not part of the publication
 interface. SplineMesh visibility and preparation counters
 separate visible, prepared, rejected, section/triangle, accepted dynamic-update,

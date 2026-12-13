@@ -62,7 +62,7 @@ namespace Durin
 		const auto& Sky = Resources.Environment;
 		const auto& Shadow = Resources.Shadow.Bindings;
 		return Graph.CreateUniformBuffer(FBasePassUniformParameters{
-			.Lighting = View.Resolved.Scene.Lighting.Constants,
+			.Lighting = View.Resolved.Scene.Lighting,
 			.LocalLights = Resources.LocalLights,
 			.EnvironmentIrradiance = Sky.EnvironmentIrradiance,
 			.EnvironmentPrefiltered = Sky.EnvironmentPrefiltered,
@@ -95,10 +95,11 @@ namespace Durin
 		if (bMeshLighting)
 			Shared.BasePassUniformBuffer = CreateBasePassUniformBuffer(Graph, View, Resources.SurfaceMaterials.GetFallbackSampler_RenderThread());
 		if (bFullscreenLighting)
-			Shared.FullscreenLighting = Commands.CreateUniformBufferRange(&Scene.Lighting.Constants, sizeof(Scene.Lighting.Constants));
+			Shared.FullscreenLighting = Commands.CreateUniformBufferRange(&Scene.Lighting, sizeof(Scene.Lighting));
 	}
 
-	auto AddBaseScenePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FBaseSceneFeatureInputs& Inputs) -> std::expected<FSceneColorGraphOutput, ERenderViewResult>
+	auto AddBaseScenePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+		const FSortedLightSetSceneInfo& SortedLightSet, const FBaseSceneFeatureInputs& Inputs) -> std::expected<FSceneColorGraphOutput, ERenderViewResult>
 	{
 		FBaseSceneRecorder Recorder{Inputs.StaticMeshes, Inputs.Resolved};
 		auto RecordInputs = Inputs.Record;
@@ -135,8 +136,7 @@ namespace Durin
 			const auto& Resources = Inputs.Deferred.Inputs;
 			auto Selected = SelectDeferredLightingResources(Resources, View, View.GraphResources.FullscreenLighting);
 			auto Draw = Resources.LocalLighting.LocalLights && Inputs.SceneTextures.Color && Selected
-				? DeferredLighting::PrepareProduction(Commands, Inputs.FullscreenGeometry, Inputs.LightingResources, *Selected,
-					Inputs.Resolved.Lighting.bDrawLocalLightVolumes ? &Inputs.Resolved.Lighting.PackedLocalLights : nullptr) : nullptr;
+				? DeferredLighting::PrepareProduction(Commands, Inputs.FullscreenGeometry, Inputs.LightingResources, *Selected, View, SortedLightSet) : nullptr;
 			if (!Draw)
 			{
 				return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
@@ -155,7 +155,7 @@ namespace Durin
 
 			auto Lighting = Graph.AllocParameters<FProductionDeferredPassParameters>();
 			Lighting->Inputs = Resources;
-			if (Inputs.Resolved.Lighting.bDrawLocalLightVolumes)
+			if (View.NumStandardDeferredLights() != 0)
 				Lighting->RenderTargets.DepthStencil = {.Texture = Inputs.SceneTextures.Depth,
 					.Range = {ERHITextureAspect::Depth, 0, 1, 0, 1}, .LoadAction = ERHIRenderTargetLoadAction::Load,
 					.Access = SampledDepthRead};

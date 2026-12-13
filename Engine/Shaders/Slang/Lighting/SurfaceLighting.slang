@@ -100,6 +100,8 @@ public float3 AccumulateViewLocalLights(float3 result, float3 baseColor, float m
     for (uint i = 0; i < list.y; ++i)
     {
         uint index = records.Load(layout.w + (list.x + i) * 4);
+        // LightGridInjection emits indices in record order, even for a shared forward grid.
+        if (index >= count) break;
         uint offset = 80 + index * 64;
         FForwardLocalLightUniform light;
         light.PositionInverseRange = asfloat(records.Load4(offset));

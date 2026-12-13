@@ -3100,8 +3100,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	Durin::FByteBuffer FiveLocalSurface;
 	CaptureDeferredTerm(FiveLocalForward, FiveLocalDeferred, FiveLocalSurface);
 	EXPECT_NE(FiveLocalDeferred, PointOnlyDeferred);
-	EXPECT_EQ(GLastTelemetry.Lighting.SelectedPointLights, 3u);
-	EXPECT_EQ(GLastTelemetry.Lighting.SelectedSpotLights, 2u);
 
 	auto InvalidPoint = Point;
 	InvalidPoint.Range = 0.0f;
@@ -3116,7 +3114,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ContactShadowRunsAndDarkensNearField
 	);
 	EXPECT_EQ(InvalidLocalForward, FiveLocalForward);
 	EXPECT_EQ(InvalidLocalDeferred, FiveLocalDeferred);
-	EXPECT_EQ(GLastTelemetry.Lighting.RejectedPointLights, 1u);
 
 	Durin::FByteBuffer LocalDiagnosticOutput;
 	Durin::FByteBuffer LocalDiagnosticHDR;

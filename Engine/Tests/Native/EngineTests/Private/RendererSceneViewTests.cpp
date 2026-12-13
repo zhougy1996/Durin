@@ -4,6 +4,7 @@
 #include "GBufferContract.h"
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Renderers/ForwardLighting.h"
+#include "Renderers/ViewInfo.h"
 #include "Renderers/VolumetricCloudSpatialRenderer.h"
 #include "Renderers/DisplayMapping.h"
 #include "Renderers/SceneViewPreparation.h"
@@ -18,7 +19,7 @@ namespace Durin
 	TEST(FRendererSceneViewTests, TranslatedMeshAndLightsPreserveFractionalOffsetsAtLargeOrigins)
 	{
 		const FVector3 Offset{12.125, -3.25, 0.0625};
-		FSceneView View;
+		FViewInfo View;
 		View.ViewLocation = FVector3{1099511627776.0, -1099511627776.0, 1099511627776.0};
 		View.ViewMatrix = Math::TranslationMatrix(-View.ViewLocation);
 		View.ViewProjectionMatrix = View.ViewMatrix;
@@ -38,13 +39,17 @@ namespace Durin
 		EXPECT_EQ(FVector3f(Local), FVector3f(0.0f));
 
 		FSortedLightSetSceneInfo Lights;
-		Lights.Point.Submitted = 1;
 		const FLightSceneInfo Point(std::make_shared<FPointLightSceneProxy>(FLightComponentId(1),
-			FPointLightSceneData{.Position = View.ViewLocation + Offset, .Range = 4.0f}));
+			FPointLightSceneData{.Position = View.ViewLocation + Offset, .Range = 4.0f}), 0);
 		Lights.SortedLights.emplace_back(&Point);
 		Lights.SortLights();
-		const auto Records = BuildLocalLightRecords(Lights, View).Records;
-		EXPECT_EQ(FVector3f(Records.at(0).PositionInverseRange), FVector3f(Offset));
+		View.VisibleLightInfos.resize(1, {true});
+		View.UpdateLocalLightCounts(Lights);
+		const auto Grid = BuildLocalLightGrid(View, Lights, UINT32_MAX);
+		FForwardLocalLightUniform Record;
+		ASSERT_GE(Grid.Upload.size(), 80u + sizeof(Record));
+		std::memcpy(&Record, Grid.Upload.data() + 80, sizeof(Record));
+		EXPECT_EQ(FVector3f(Record.PositionInverseRange), FVector3f(Offset));
 		EXPECT_EQ(BuildViewLightingUniform({}, View).ViewPosition, FVector4f(0.0f));
 
 		FSceneView OtherView = View;

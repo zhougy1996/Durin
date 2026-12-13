@@ -2,7 +2,8 @@
 
 #include "Renderers/SceneRenderer.h"
 #include "Resources/RendererResources.h"
-#include "Renderers/SceneRenderPlan.h"
+#include "Renderers/RendererProfilingSamples.h"
+#include "Misc/Time.h"
 #include "Renderers/ViewInfo.h"
 #include "RDG/RDG.h"
 #include "Renderers/ComputePass.h"
@@ -11,7 +12,6 @@
 #include "RHICapabilities.h"
 #include "RDG/RDGShaderParameterStruct.h"
 #include "Profiling/Profiling.h"
-#include "Renderers/ViewPreparationMath.h"
 #include "Renderers/DirectionalShadowView.h"
 
 #include "Math/Operations.h"
@@ -54,79 +54,43 @@ namespace Durin
 
 	}
 
-	static bool IntersectsLightSphere(const FViewFrustum& Frustum, const FVector4& Sphere)
+	static bool IsValidLight(const FLightSceneInfo& Info)
 	{
-		const double Scale = std::max({1.0, std::abs(Sphere.x), std::abs(Sphere.y), std::abs(Sphere.z), Sphere.w});
-		const double Limit = -Sphere.w - PlaneTouchRelativeEpsilon * Scale;
-		return std::ranges::none_of(Frustum.Planes, [&](const FVector4& Plane) {
-			return glm::dot(Plane, FVector4(FVector3(Sphere), 1.0)) < Limit;
-		});
+		const auto IsValidLocal = [](const auto& Data) {
+			return Math::IsFinite(Data.Position) && IsValidColor(Data.Color) && IsEnabled(Data.Intensity)
+				&& std::isfinite(Data.Range) && Data.Range > 0.0f;
+		};
+		switch (Info.GetKind())
+		{
+		case ELightSceneProxyKind::Directional:
+		{
+			const auto& Data = Info.GetDirectionalProxy().GetData();
+			return IsValidDirection(Data.Direction) && IsValidColor(Data.Color) && IsEnabled(Data.Intensity);
+		}
+		case ELightSceneProxyKind::Point:
+			return IsValidLocal(Info.GetPointProxy().GetData());
+		case ELightSceneProxyKind::Spot:
+		{
+			const auto& Data = Info.GetSpotProxy().GetData();
+			return IsValidLocal(Data) && IsValidDirection(Data.Direction)
+				&& std::isfinite(Data.InnerConeAngle) && std::isfinite(Data.OuterConeAngle)
+				&& Data.InnerConeAngle >= 0.0f && Data.InnerConeAngle <= Data.OuterConeAngle && Data.OuterConeAngle < 90.0f;
+		}
+		}
+		return false;
 	}
 
 	void FSceneRenderer::GatherAndSortLights(FSortedLightSetSceneInfo& Result) const
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.GatherAndSortLights");
 		Result = {};
-		Result.SubmittedDirectional = Scene->GetDirectionalLightSceneInfos().size();
-		for (const FLightSceneInfo* Info : Scene->GetDirectionalLightSceneInfos())
+		for (const auto* Info : Scene->GetLightSceneInfos())
 		{
-			const auto& Data = Info->GetDirectionalProxy().GetData();
-			if (!IsValidDirection(Data.Direction) || !IsValidColor(Data.Color)
-				|| !IsEnabled(Data.Intensity) || !std::ranges::any_of(Views, [&](const FViewInfo& View) {
-					return Info->GetProxy().GetViewLightingChannelMask() & View.ViewLightingChannelMask;
-				}))
-			{
-				++Result.RejectedDirectional;
-				continue;
-			}
-			Result.SortedLights.emplace_back(Info);
-		}
-		check(Result.SortedLights.size() + Result.RejectedDirectional == Result.SubmittedDirectional);
-
-		auto PrepareLocal = [&](const FLightSceneInfo& Info, FLocalLightGatherCounts& Counts) {
-			const auto IsValidLocal = [](const auto& Data) {
-				return Math::IsFinite(Data.Position) && IsValidColor(Data.Color) && IsEnabled(Data.Intensity)
-					&& std::isfinite(Data.Range) && Data.Range > 0.0f;
-			};
-			const auto IsValidSpot = [&](const FSpotLightSceneData& Data) {
-				return IsValidLocal(Data) && IsValidDirection(Data.Direction)
-					&& std::isfinite(Data.InnerConeAngle) && std::isfinite(Data.OuterConeAngle)
-					&& Data.InnerConeAngle >= 0.0f && Data.InnerConeAngle <= Data.OuterConeAngle && Data.OuterConeAngle < 90.0f;
-			};
-			const bool bValid = Info.GetKind() == ELightSceneProxyKind::Point
-				? IsValidLocal(Info.GetPointProxy().GetData()) : IsValidSpot(Info.GetSpotProxy().GetData());
-			if (!bValid)
-			{
-				++Counts.Rejected;
-				return;
-			}
-			const auto& Bounds = Info.GetBoundingSphere();
-			bool bChannelMatched = false;
-			for (const auto& View : Views)
-			{
-				if (!View.Logical.Requirements.bSelectLocalLights
-					|| !(Info.GetProxy().GetViewLightingChannelMask() & View.ViewLightingChannelMask)) continue;
-				bChannelMatched = true;
-				const auto& Frustum = View.Logical.Requirements.MainViewCulling.Frustum;
-				if (!Frustum || IntersectsLightSphere(*Frustum, Bounds))
-				{
-					Result.SortedLights.emplace_back(&Info);
-					return;
-				}
-			}
-			if (bChannelMatched) ++Counts.FrustumCulled;
-			else ++Counts.Rejected;
-		};
-
-		if (std::ranges::any_of(Views, [](const FViewInfo& View) { return View.Logical.Requirements.bSelectLocalLights; }))
-		{
-			Result.Point.Submitted = Scene->GetPointLightSceneInfos().size();
-			for (const auto* Info : Scene->GetPointLightSceneInfos()) PrepareLocal(*Info, Result.Point);
-			Result.Spot.Submitted = Scene->GetSpotLightSceneInfos().size();
-			for (const auto* Info : Scene->GetSpotLightSceneInfos()) PrepareLocal(*Info, Result.Spot);
+			if (std::ranges::any_of(Views, [Info](const FViewInfo& View) { return Info->ShouldRenderLight(View); })
+				&& IsValidLight(*Info))
+				Result.SortedLights.emplace_back(Info);
 		}
 		Result.SortLights();
-		check(Result.LocalLightsEnd == Result.Point.Visible() + Result.Spot.Visible());
 	}
 
 	FSortedLightSceneInfo::FSortedLightSceneInfo(const FLightSceneInfo* InLightSceneInfo)
@@ -136,29 +100,37 @@ namespace Durin
 		{
 		case ELightSceneProxyKind::Point: SortKey = ESortKey::Point; break;
 		case ELightSceneProxyKind::Spot: SortKey = ESortKey::Spot; break;
-		case ELightSceneProxyKind::Directional: SortKey = ESortKey::Directional; break;
+		case ELightSceneProxyKind::Directional:
+			SortKey = ESortKey::Directional;
+			bClusteredDeferredNotSupported = true;
+			break;
 		}
 	}
 
 	void FSortedLightSetSceneInfo::SortLights()
 	{
 		std::ranges::sort(SortedLights, [](const auto& A, const auto& B) {
+			if (A.bClusteredDeferredNotSupported != B.bClusteredDeferredNotSupported)
+				return !A.bClusteredDeferredNotSupported;
 			if (A.SortKey != B.SortKey) return A.SortKey < B.SortKey;
 			return A.LightSceneInfo->GetId().Value < B.LightSceneInfo->GetId().Value;
 		});
-		const auto FirstDirectional = std::ranges::lower_bound(SortedLights, FSortedLightSceneInfo::ESortKey::Directional,
-			{}, &FSortedLightSceneInfo::SortKey);
+		const auto FirstStandard = std::ranges::partition_point(SortedLights,
+			[](const auto& Light) { return !Light.bClusteredDeferredNotSupported; });
+		const auto FirstDirectional = std::ranges::partition_point(SortedLights,
+			[](const auto& Light) { return Light.SortKey != FSortedLightSceneInfo::ESortKey::Directional; });
+		ClusteredSupportedEnd = static_cast<size_t>(FirstStandard - SortedLights.begin());
 		LocalLightsEnd = static_cast<size_t>(FirstDirectional - SortedLights.begin());
 	}
 
-	auto FSortedLightSetSceneInfo::FindMainDirectionalLight(uint8 ViewLightingChannelMask) const -> const FDirectionalLightSceneProxy*
+	auto FSortedLightSetSceneInfo::FindMainDirectionalLight(const FViewInfo& View) const -> const FDirectionalLightSceneProxy*
 	{
 		const FDirectionalLightSceneProxy* Selected = nullptr;
 		std::pair<int32, double> SelectedRank{};
 		for (const auto& Entry : GetDirectionalLights())
 		{
+			if (!Entry.LightSceneInfo->ShouldRenderLight(View)) continue;
 			const auto& Light = Entry.LightSceneInfo->GetDirectionalProxy();
-			if (!(Light.GetViewLightingChannelMask() & ViewLightingChannelMask)) continue;
 			const auto& Data = Light.GetData();
 			const auto Rank = std::pair{Data.ForwardShadingPriority,
 				Math::LengthSquared(FVector3(Data.Color) * static_cast<double>(Data.Intensity))};
@@ -248,52 +220,39 @@ namespace Durin
 		return Result;
 	}
 
-	auto BuildLocalLightRecords(const FSortedLightSetSceneInfo& Lights, const FSceneView& View,
-		const FViewFrustum* ViewFrustum) -> FPackedLocalLights
+	void FViewInfo::UpdateLocalLightCounts(const FSortedLightSetSceneInfo& SortedLightSet)
 	{
-		FPackedLocalLights Result;
-		Result.Point = Lights.Point;
-		Result.Spot = Lights.Spot;
-		Result.Records.reserve(Lights.GetLocalLights().size());
-		Result.BoundingSpheres.reserve(Lights.GetLocalLights().size());
-		for (const auto& Entry : Lights.GetLocalLights())
+		const auto LocalLights = SortedLightSet.GetLocalLights();
+		NumVisibleLocalLights = LocalLights.size();
+		StandardDeferredStart = SortedLightSet.ClusteredSupportedEnd;
+		for (size_t Index = 0; Index < LocalLights.size(); ++Index)
 		{
-			const auto* Info = Entry.LightSceneInfo;
-			const bool bPoint = Info->GetKind() == ELightSceneProxyKind::Point;
-			auto& Counts = bPoint ? Result.Point : Result.Spot;
-			if (!(Info->GetProxy().GetViewLightingChannelMask() & View.ViewLightingChannelMask))
-			{
-				++Counts.Rejected;
-				continue;
-			}
-			if (ViewFrustum && !IntersectsLightSphere(*ViewFrustum, Info->GetBoundingSphere()))
-			{
-				++Counts.FrustumCulled;
-				continue;
-			}
-			const auto& Sphere = Info->GetBoundingSphere();
-			Result.BoundingSpheres.emplace_back(View.TranslateWorldPosition(FVector3(Sphere)), Sphere.w);
-			auto& Packed = Result.Records.emplace_back();
-			const auto PackCommon = [&](const auto& Light) {
-				Packed.PositionInverseRange = FVector4f(FVector3f(View.TranslateWorldPosition(Light.Position)), 1.0f / Light.Range);
-				Packed.ColorIntensity = FVector4f(Light.Color, Light.Intensity);
-			};
-			if (bPoint)
-			{
-				++Result.NumPointLights;
-				PackCommon(Info->GetPointProxy().GetData());
-				Packed.DirectionType = FVector4f(1, 0, 0, 0);
-			}
-			else
-			{
-				const auto& Light = Info->GetSpotProxy().GetData();
-				PackCommon(Light);
-				Packed.DirectionType = FVector4f(FVector3f(Light.Direction), 1.0f);
-				Packed.SpotCone = Info->GetSpotCone();
-			}
+			if (LocalLights[Index].LightSceneInfo->ShouldRenderLight(*this)) continue;
+			--NumVisibleLocalLights;
+			if (Index < SortedLightSet.ClusteredSupportedEnd) --StandardDeferredStart;
 		}
-		check(Result.Records.size() == Result.Point.Visible() + Result.Spot.Visible());
-		return Result;
+	}
+
+	auto GetLocalLightParameters(const FSceneView& View, const FLightSceneInfo& Info) -> FForwardLocalLightUniform
+	{
+		FForwardLocalLightUniform Packed;
+		const auto PackCommon = [&](const auto& Light) {
+			Packed.PositionInverseRange = FVector4f(FVector3f(View.TranslateWorldPosition(Light.Position)), 1.0f / Light.Range);
+			Packed.ColorIntensity = FVector4f(Light.Color, Light.Intensity);
+		};
+		if (Info.GetKind() == ELightSceneProxyKind::Point)
+		{
+			PackCommon(Info.GetPointProxy().GetData());
+			Packed.DirectionType = FVector4f(1, 0, 0, 0);
+		}
+		else
+		{
+			const auto& Light = Info.GetSpotProxy().GetData();
+			PackCommon(Light);
+			Packed.DirectionType = FVector4f(FVector3f(Light.Direction), 1.0f);
+			Packed.SpotCone = Info.GetSpotCone();
+		}
+		return Packed;
 	}
 
 	auto PrecacheLightGridPipeline() -> bool
@@ -303,11 +262,11 @@ namespace Durin
 		return Init.ComputeShader && FRenderPipelinePreparationBatch::PrecacheComputePipeline(Init, "Scene.LightGridInjection");
 	}
 
-	auto FSceneRenderer::AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View) -> bool
+	auto FSceneRenderer::AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View, const FSortedLightSetSceneInfo& SortedLightSet) -> bool
 	{
-		const auto& Lighting = View.Resolved.Scene.Lighting;
+		const auto& Resolved = View.Resolved.Scene;
 		const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
-		if (!Lighting.Constants.GetNumGridLights())
+		if (!Resolved.Lighting.GetNumGridLights())
 		{
 			// Lit permutations still bind a descriptor when the runtime light count is zero.
 			const auto& Empty = SharedResources.EmptyLocalLights;
@@ -320,7 +279,7 @@ namespace Durin
 		}
 
 		if (!Caps) return false;
-		auto Grid = BuildLocalLightGrid(View, Lighting.PackedLocalLights, Caps->MaxStorageBufferRange);
+		auto Grid = BuildLocalLightGrid(View, SortedLightSet, Caps->MaxStorageBufferRange);
 		if (!Grid.BufferBytes) return false;
 		for (size_t Axis = 0; Axis < Grid.Groups.size(); ++Axis)
 			if (Grid.Groups[Axis] > Caps->MaxComputeWorkGroupCount[Axis]) return false;
@@ -334,17 +293,13 @@ namespace Durin
 		auto Params = Graph.AllocParameters<FLightGridInjectionCS::FParameters>();
 		Params->LightGrid = Graph.CreateUAV(Buffer, 0, Grid.BufferBytes);
 		RendererPrivate::AddComputePass(Graph, "Scene.LightGridInjection", Params, Shader, Grid.Groups);
-		View.Observation.Telemetry.View.Lighting.LocalRecordUploadBytes =
-			Lighting.PackedLocalLights.Records.size() * sizeof(FForwardLocalLightUniform);
 		View.GraphResources.LocalLights = Graph.CreateSRV(Buffer, 0, Grid.BufferBytes);
 		return true;
 	}
 
-	auto BuildLocalLightGrid(const FSceneView& View, const FPackedLocalLights& Lights,
-		uint32 MaxBytes) -> FLocalLightGrid
+	auto BuildLocalLightGrid(const FViewInfo& View, const FSortedLightSetSceneInfo& SortedLightSet, uint32 MaxBytes) -> FLocalLightGrid
 	{
-		const std::span Records(Lights.Records);
-		check(Records.size() == Lights.BoundingSpheres.size());
+		const size_t NumLights = View.NumVisibleLocalLights;
 		struct FBounds { std::array<uint32, 3> Min, Max; };
 		struct FHeader
 		{
@@ -354,8 +309,8 @@ namespace Durin
 			uint32 Allocator, CellsOffset, BoundsOffset, Reserved;
 		};
 		static_assert(sizeof(FHeader) == 80 && sizeof(FBounds) == 24);
-		const uint64 InputBytes = sizeof(FHeader) + Records.size() * uint64(sizeof(FBounds) + sizeof(FForwardLocalLightUniform));
-		if (Records.empty() || InputBytes > MaxBytes) return {};
+		const uint64 InputBytes = sizeof(FHeader) + NumLights * uint64(sizeof(FBounds) + sizeof(FForwardLocalLightUniform));
+		if (!NumLights || InputBytes > MaxBytes) return {};
 		const auto& Rect = View.ViewRect;
 		const uint32 Width = std::max(Rect.Width, 1u), Height = std::max(Rect.Height, 1u);
 		const auto Matrix = View.GetTranslatedWorldToView();
@@ -365,16 +320,16 @@ namespace Durin
 		float Far = Near + 1;
 		struct FProjectedBounds { uint32 X0, X1, Y0, Y1; float NearDepth, FarDepth; };
 		std::vector<FProjectedBounds> Projected;
-		Projected.reserve(Records.size());
+		Projected.reserve(NumLights);
 		const FMatrix WorldToClip = View.GetTranslatedWorldToClip();
 		const auto PixelIndex = [](double Ndc, uint32 Extent, double Guard) {
 			const double Pixel = (0.5 * Ndc + 0.5) * Extent + Guard;
 			return static_cast<uint32>(std::clamp(Pixel, 0.0, double(Extent - 1)));
 		};
-		for (uint32 Index = 0; Index < Records.size(); ++Index)
+		for (const auto& Entry : View.GetVisibleLocalLights(SortedLightSet))
 		{
-			const auto& Sphere = Lights.BoundingSpheres[Index];
-			const FVector3 Center(Sphere);
+			const auto& Sphere = Entry.LightSceneInfo->GetBoundingSphere();
+			const auto Center = View.TranslateWorldPosition(FVector3(Sphere));
 			const double Radius = Sphere.w;
 			FVector2 Min(1.0), Max(-1.0);
 			for (uint32 Corner = 0; Corner < 8; ++Corner)
@@ -393,8 +348,9 @@ namespace Durin
 				PixelIndex(Min.y, Height, -1), PixelIndex(Max.y, Height, 1), Depth - ExtentZ, Depth + ExtentZ});
 			Far = std::max(Far, Depth + ExtentZ + 10.f);
 		}
+		if (Projected.size() != NumLights) return {};
 		uint32 Shift = 6, Slices = 32;
-		std::vector<FBounds> Bounds(Records.size());
+		std::vector<FBounds> Bounds(NumLights);
 		for (;;)
 		{
 			const uint32 Columns = 1 + ((Width - 1) >> Shift), Rows = 1 + ((Height - 1) >> Shift);
@@ -415,11 +371,20 @@ namespace Durin
 			}
 			if (Bytes <= MaxBytes)
 			{
-				const FHeader Header{{Rect.X, Rect.Y, Columns, Rows}, {Shift, Slices, uint32(Records.size()), uint32(InputBytes + Cells * 8)},
-					{B, O, S, 0}, DepthRow, 0, uint32(InputBytes), uint32(sizeof(FHeader) + Records.size_bytes()), 0};
+				const FHeader Header{{Rect.X, Rect.Y, Columns, Rows}, {Shift, Slices, uint32(NumLights), uint32(InputBytes + Cells * 8)},
+					{B, O, S, 0}, DepthRow, 0, uint32(InputBytes), uint32(sizeof(FHeader) + NumLights * sizeof(FForwardLocalLightUniform)), 0};
 				FLocalLightGrid Result{FByteBuffer(size_t(InputBytes)), uint32(Bytes), {(Columns+3)/4, (Rows+3)/4, (Slices+3)/4}};
 				std::memcpy(Result.Upload.data(), &Header, sizeof(Header));
-				std::memcpy(Result.Upload.data() + sizeof(Header), Records.data(), Records.size_bytes());
+				const auto PackSample = RendererSamples::LocalLightPack.Get();
+				const auto PackStart = PackSample ? FTime::Nanoseconds() : 0;
+				auto* Dest = Result.Upload.data() + sizeof(Header);
+				for (const auto& Entry : View.GetVisibleLocalLights(SortedLightSet))
+				{
+					const auto Record = GetLocalLightParameters(View, *Entry.LightSceneInfo);
+					std::memcpy(Dest, &Record, sizeof(Record));
+					Dest += sizeof(Record);
+				}
+				if (PackSample) PackSample(FTime::Nanoseconds() - PackStart);
 				std::memcpy(Result.Upload.data() + Header.BoundsOffset, Bounds.data(), Bounds.size() * sizeof(FBounds));
 				return Result;
 			}

@@ -35,9 +35,11 @@ Directional, point, and spot lights cross the game/render boundary as detached
 proxy to its command queue. The component retains the raw proxy token only after
 internal command admission succeeds, uses `RemoveLight(this)` for retirement,
 and never reads the token. `FLightSceneRegistry` keys ownership by that exact
-pointer and owns authoritative directional, point, and spot `FLightSceneInfo`
-views. A rebuild admits removal of the old proxy before adding the new proxy,
-so a family change cannot leave stale typed membership.
+pointer and stores directional, point, and spot lights in one dense array.
+Removal fills the gap with the last light and updates its scene index.
+Only `FLightComponentId` identifies a component across scene updates.
+The renderer rebuilds visibility after scene updates and keeps scene indices
+fixed through submission.
 
 `DLightComponent` owns identity, registration, hidden-owner, transform,
 property-change, and retirement publication through the shared create, destroy,
@@ -72,13 +74,18 @@ Final output, or a qualification of composed lighting, needs the list. An AO
 diagnostic replaces that isolated output. GBuffer material capture and shadow
 depth alone request no local lights.
 
-`FSceneRenderer::GatherAndSortLights` visits the scene's point and spot lists
-once per family submission if any view needs local lights. The shared
-`FSortedLightSetSceneInfo` includes each valid local light visible to at least
-one consuming view. Each view checks the common proxy's view lighting channel
-mask and its fitted frustum before packing its records. With frustum
-culling disabled, the channel mask still applies.
-Both passes consume the same per-view selection. An empty
+`FSceneRenderer::ComputeLightVisibility` fills `FViewInfo::VisibleLightInfos`
+before family sorting. Each scene index addresses one visibility record in each
+view. Directionals use the view channel mask. Local lights additionally require
+a consuming view and pass the fitted frustum test when culling is enabled.
+`FLightSceneInfo::ShouldRenderLight` reads this result without repeating the test.
+
+`GatherAndSortLights` admits valid lights visible to at least one view.
+Sorting changes only the family list, leaving scene indices intact.
+The renderer owns the family's `FSortedLightSetSceneInfo` and passes it directly
+to light grid setup, deferred lighting and statistics collection. Views retain
+visibility flags and counts. The standard deferred offset counts only visible
+lights, so deferred lighting filters by view before applying the offset. An empty
 selection sets the uniform's local count to zero. Directional light selection
 also serves shadow and cloud consumers and has its own lifetime.
 
@@ -87,9 +94,14 @@ light whose view lighting channel mask intersects its own (both default to bit z
 Directional candidates are ranked by descending `ForwardShadingPriority`
 (default zero). Equal priorities favor the largest squared length of linear RGB
 multiplied by intensity, then the lowest `FLightComponentId` for an exact tie.
-The family keeps one `FSortedLightSceneInfo` array. The local record range contains
-point lights followed by spot lights, with ascending component ID within each type.
-The remaining entries are directionals. Each view compares matching directionals
+The family keeps one `FSortedLightSceneInfo` array. Clustered-capable lights
+precede `ClusteredSupportedEnd`, then standard-only local lights precede
+`LocalLightsEnd`. Directionals follow both ranges. Each local range sorts points
+before spots, then by ascending component ID within each type. Both current local
+light types support clustered shading. The grid and standard deferred passes
+iterate this shared range in order, skipping hidden entries. Each view counts visible clustered lights
+to determine the split in its compact grid. Grid indices address uploaded
+records and are independent of scene indices. Each view compares matching directionals
 when choosing its main light. Selection also supplies per-view statistics for views
 with no lit receivers. Grid preparation checks for a lit forward or translucent draw,
 or a lit GBuffer receiver for a clustered deferred output. A post-base-pass extension
@@ -100,18 +112,10 @@ With selected lights and a grid consumer, the view uploads all selected
 lights and builds one grid shared by its shading passes. Otherwise the shader local
 count is zero and the view skips the upload and grid dispatch.
 
-`PerViewStatistics.Lights` reads the directional count written to the view uniform
-and the point and spot counts from the packed local records. A detailed
-subscriber also receives submitted, rejected, frustum-culled, visible, and
-overflow counts as applicable to each light family. Gather checks that accepted
-candidates reconcile with the visited scene lists. For a successfully submitted
-view the counts satisfy
-
-```text
-directional submitted = rejected + selected + overflow
-point submitted = rejected + frustum culled + selected
-spot submitted = rejected + frustum culled + selected
-```
+`PerViewStatistics.Lights` reports the directional count from the view uniform.
+When a view requests statistics, publication counts point and spot lights by
+type in its visible range, including lights selected for views without lit
+receivers. Gathering and visibility filtering do not track rejection reasons.
 
 ## Shared view lighting ABI
 
@@ -129,9 +133,10 @@ Each view allocates a 16-byte-aligned dynamic uniform. Generated Lit surface sha
 
 Each local record is 64 bytes. Its four vectors hold camera-relative position
 and inverse range, direction and type, color and intensity, and spot cone terms.
-View preparation packs the records and sets the shader light count according to
-the active consumers. A view that only draws deferred light volumes can have
-packed records and a zero grid light count.
+View preparation selects scene lights and sets the grid light count according
+to the active consumers. A volume-only view keeps its selection with a zero
+grid count. Prewarming and views without lighting consumers skip record packing.
+Grid and volume draws use the same camera-relative parameter conversion.
 
 `AddLightGridPass` builds the grid during graph construction, validates its size
 and dispatch dimensions, then creates a transient RDG buffer for the entire grid.
@@ -147,7 +152,9 @@ When the pass executes, `SetComputePipelineState` acquires the required pipeline
 and records a command-list wait if compilation is pending. The view holds no
 compute pipeline reference.
 
-`LocalRecordUploadBytes` measures the record portion (64 bytes per uploaded light). Grid metadata, the dummy and shadow fallback are excluded.
+Detailed telemetry derives `LocalRecordUploadBytes` from the grid light count
+at publication (64 bytes per uploaded light). Grid metadata, the dummy and
+shadow fallback are excluded.
 
 The view uses 64-by-64-pixel tiles and 32 logarithmic view-depth slices. The last
 slice extends to infinity. The CPU projects each range bound once, conservatively

@@ -17,6 +17,7 @@
 namespace Durin
 {
 	struct FViewInfo;
+	struct FSortedLightSetSceneInfo;
 	class FStaticMeshRenderer;
 	struct FPreparedReceiverGeometry;
 
@@ -61,6 +62,7 @@ namespace Durin
 	inline constexpr std::string_view BaseScenePassName = "Scene.Forward";
 	inline constexpr std::string_view HybridBootstrapPassName = "Scene.HybridBootstrap";
 	inline constexpr std::string_view ProductionDeferredPassName = "Scene.ProductionDeferred";
-	auto AddBaseScenePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FBaseSceneFeatureInputs& Inputs)
+	auto AddBaseScenePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+		const FSortedLightSetSceneInfo& SortedLightSet, const FBaseSceneFeatureInputs& Inputs)
 		-> std::expected<FSceneColorGraphOutput, ERenderViewResult>;
 } // namespace Durin

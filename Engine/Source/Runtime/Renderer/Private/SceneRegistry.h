@@ -6,7 +6,7 @@
 
 namespace Durin
 {
-	// Owns the authoritative render-thread light membership and its family indexes.
+	// Owns scene lights and assigns dense render-thread indices.
 	class FLightSceneRegistry final
 	{
 	public:
@@ -15,26 +15,11 @@ namespace Durin
 		auto Clear() -> void;
 		auto Num() const -> size_t { return InfosByProxy.size(); }
 
-		auto GetDirectional() const -> const std::vector<FLightSceneInfo*>&
-		{
-			return Directional;
-		}
-		auto GetPoint() const -> const std::vector<FLightSceneInfo*>&
-		{
-			return Point;
-		}
-		auto GetSpot() const -> const std::vector<FLightSceneInfo*>&
-		{
-			return Spot;
-		}
+		auto GetLights() const -> std::span<FLightSceneInfo* const> { return Lights; }
 
 	private:
-		auto Attach(FLightSceneInfo& Info) -> void;
-		auto Detach(FLightSceneInfo& Info) -> void;
 		std::unordered_map<FLightSceneProxy*, std::unique_ptr<FLightSceneInfo>> InfosByProxy;
-		std::vector<FLightSceneInfo*> Directional;
-		std::vector<FLightSceneInfo*> Point;
-		std::vector<FLightSceneInfo*> Spot;
+		std::vector<FLightSceneInfo*> Lights;
 	};
 
 	// Owns global cloud candidates and resolves the active eligible publication.

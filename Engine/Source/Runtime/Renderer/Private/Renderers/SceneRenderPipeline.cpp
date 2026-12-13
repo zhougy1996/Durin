@@ -149,9 +149,13 @@ namespace Durin
 		if (!Scene) return;
 		const auto GatherSample = RendererSamples::LocalLightGather.Get();
 		const auto Start = GatherSample ? FTime::Nanoseconds() : 0;
+		ComputeLightVisibility();
 		GatherAndSortLights(SortedLights);
 		for (auto& View : Views)
-			View.Logical.MainDirectionalLight = SortedLights.FindMainDirectionalLight(View.ViewLightingChannelMask);
+		{
+			View.UpdateLocalLightCounts(SortedLights);
+			View.Logical.MainDirectionalLight = SortedLights.FindMainDirectionalLight(View);
+		}
 		if (GatherSample) GatherSample(FTime::Nanoseconds() - Start);
 	}
 
@@ -346,7 +350,7 @@ namespace Durin
 			auto& View = Views[Index];
 			if (View.SceneResult != ERenderViewResult::Success) continue;
 			auto* Statistics = Index < Result.PerViewStatistics.size() ? &Result.PerViewStatistics[Index] : nullptr;
-			View.Observation.Telemetry.Publish(*View.Logical.PreparedView, View.Resolved.Scene, Statistics);
+			View.Observation.Telemetry.Publish(*View.Logical.PreparedView, View, SortedLights, Statistics);
 			if (Statistics && View.Observation.DrawCounter)
 				Statistics->Summary.DrawCalls = View.Observation.DrawCounter->GetDrawCount();
 		}
@@ -500,7 +504,7 @@ namespace Durin
 			{
 				FViewResourcePreparation::FBatch DeferredBatch(Demand);
 				if (!DeferredLighting::PrepareResources(CommandList, SharedResources.FullscreenGeometry, SharedResources.DeferredLighting,
-					DeferredBatch, bWantsProductionDeferred, bWantsIsolatedDeferred, ResolvedSceneResources.Lighting.bDrawLocalLightVolumes))
+					DeferredBatch, bWantsProductionDeferred, bWantsIsolatedDeferred, ViewInfo.NumStandardDeferredLights() != 0))
 					return ERenderViewResult::RendererResourcesUnavailable;
 			}
 			ResolvedSceneResources.AmbientOcclusion = PrepareAmbientOcclusion_RenderThread(CommandList,

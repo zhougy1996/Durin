@@ -16,7 +16,8 @@ namespace Durin
 	class FFullscreenGeometryResources;
 	class FRHICommandListImmediate;
 	struct FSceneView;
-	struct FPackedLocalLights;
+	struct FViewInfo;
+	struct FSortedLightSetSceneInfo;
 	struct FProductionDeferredPassParameters;
 	struct FDeferredDirectionalLightingPassParameters;
 
@@ -135,7 +136,7 @@ namespace Durin
 			FVector4f Params{0.0f};
 			FVector4f ContactParams{0.0f};
 			float DirectionalShadowEnabled = 0.0f;
-			uint32 bUseLightVolumes = 0;
+			uint32 StandardDeferredStart = UINT32_MAX;
 			FVector2f ViewOrigin{};
 		};
 
@@ -164,7 +165,8 @@ namespace Durin
 		auto PrepareIsolated(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& Geometry,
 			const FDeferredLightingResources& Resources, const FRenderParameters& Parameters) -> std::shared_ptr<const FPreparedDraw>;
 		auto PrepareProduction(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& Geometry,
-			const FDeferredLightingResources& Resources, const FRenderParameters& Parameters, const FPackedLocalLights* Lights)
+			const FDeferredLightingResources& Resources, const FRenderParameters& Parameters, const FViewInfo& View,
+			const FSortedLightSetSceneInfo& SortedLightSet)
 			-> std::shared_ptr<const FPreparedDraw>;
 		auto DrawIsolated(FRHICommandListImmediate& Commands,
 			const FDeferredDirectionalLightingPassParameters& PassParameters, const FPreparedDraw& Draw) -> void;

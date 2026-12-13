@@ -38,6 +38,7 @@
 #include "Renderers/ViewRenderTelemetry.h"
 #include "Renderers/MeshRendererShared.h"
 #include "SceneRendererTestAccess.h"
+#include "Renderers/ViewInfo.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Resources/RendererResources.h"
 #include "Renderers/AmbientOcclusionRendering.h"
@@ -62,6 +63,7 @@
 #include "SceneViewExtension.h"
 #include "SceneInfo.h"
 #include "Renderers/ForwardLighting.h"
+#include "Renderers/ViewPreparationMath.h"
 #include "Renderers/SceneViewState.h"
 #include "Renderers/SurfaceMaterial.h"
 #include "Renderers/DirectionalShadowView.h"
@@ -867,10 +869,11 @@ namespace
 		auto Result = std::make_shared<FObservedLight>();
 		Durin::EnqueueRenderCommand("ObserveLight",
 			[&Scene, Result](Durin::FRHICommandListImmediate&) {
-				const auto& Lights = Scene.GetDirectionalLightSceneInfos();
-				Result->bPresent = !Lights.empty();
+				const auto Lights = Scene.GetLightSceneInfos();
+				const auto It = std::ranges::find(Lights, Durin::ELightSceneProxyKind::Directional, &Durin::FLightSceneInfo::GetKind);
+				Result->bPresent = It != Lights.end();
 				if (Result->bPresent)
-					Result->Data = Lights.front()->GetDirectionalProxy().GetData();
+					Result->Data = (*It)->GetDirectionalProxy().GetData();
 			}
 		);
 		Durin::FlushRenderingCommands();
@@ -1632,7 +1635,8 @@ TEST(FRendererSceneContractTests, StaticMeshTelemetryFollowsRequestedOutputs)
 	Prepared.Receiver.StaticMeshes.PreparedSplinePrimitives = 1;
 	Prepared.Receiver.StaticMeshes.SelectedTriangles = 17;
 	Prepared.Receiver.StaticMeshes.PreparedSplineTriangles = 5;
-	FResolvedSceneResources Resolved;
+	FViewInfo RenderView;
+	auto& Resolved = RenderView.Resolved.Scene;
 	Resolved.Receiver.StaticMeshes.Observations.NativeDrawSubmissions = 4;
 	Resolved.Receiver.StaticMeshes.Observations.RejectedDraws = 2;
 
@@ -1645,7 +1649,7 @@ TEST(FRendererSceneContractTests, StaticMeshTelemetryFollowsRequestedOutputs)
 			std::vector<FViewRenderTelemetry> Snapshots;
 			GObservedViewTelemetrySnapshots = &Snapshots;
 			SetViewRenderTelemetrySink(bDetailed ? ObserveViewTelemetrySnapshot : nullptr);
-			Telemetry.Publish(Prepared, Resolved, bStatistics ? &Statistics : nullptr);
+			Telemetry.Publish(Prepared, RenderView, {}, bStatistics ? &Statistics : nullptr);
 			SetViewRenderTelemetrySink(nullptr);
 			GObservedViewTelemetrySnapshots = nullptr;
 
@@ -1741,9 +1745,8 @@ static auto AddAlternatingLocalLights(Durin::FSortedLightSetSceneInfo& Lights, u
 			Proxy = std::make_shared<FPointLightSceneProxy>(FLightComponentId(Id), FPointLightSceneData{.Intensity = static_cast<float>(Id)});
 		else
 			Proxy = std::make_shared<FSpotLightSceneProxy>(FLightComponentId(Id), FSpotLightSceneData{.Intensity = static_cast<float>(Id)});
-		auto& Info = Owners.emplace_back(std::make_unique<FLightSceneInfo>(std::move(Proxy)));
+		auto& Info = Owners.emplace_back(std::make_unique<FLightSceneInfo>(std::move(Proxy), Id));
 		Lights.SortedLights.emplace_back(Info.get());
-		++(Id % 2 ? Lights.Point : Lights.Spot).Submitted;
 	}
 	Lights.SortLights();
 	return Owners;
@@ -1754,7 +1757,8 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	Durin::FSceneRenderTelemetry SceneTelemetry;
 	auto& Telemetry = SceneTelemetry.View;
 	Durin::FSceneRenderPlan Prepared;
-	Durin::FResolvedSceneResources Resolved;
+	Durin::FViewInfo RenderView;
+	auto& Resolved = RenderView.Resolved.Scene;
 	Telemetry.Visibility.SubmittedPrimitives = 13;
 	Telemetry.Visibility.VisiblePrimitives = 8;
 	Prepared.Receiver.StaticMeshes.PreparedLocalPrimitives = 4;
@@ -1769,12 +1773,11 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	Telemetry.DirectionalShadow.ShadowSuccessfulDraws = 192;
 	Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions = 3;
 	Durin::FSortedLightSetSceneInfo Lights;
-	const Durin::FLightSceneInfo Sun(std::make_shared<Durin::FDirectionalLightSceneProxy>(Durin::FLightComponentId(1), Durin::FDirectionalLightSceneData{}));
+	const Durin::FLightSceneInfo Sun(std::make_shared<Durin::FDirectionalLightSceneProxy>(Durin::FLightComponentId(1), Durin::FDirectionalLightSceneData{}), 0);
 	Lights.SortedLights.emplace_back(&Sun);
-	Lights.SubmittedDirectional = 1;
 	const auto LocalOwners = AddAlternatingLocalLights(Lights, 6);
-	Resolved.Lighting.Constants.Counts[0] = 1;
-	Resolved.Lighting.PackedLocalLights = Durin::BuildLocalLightRecords(Lights, {});
+	Resolved.Lighting.Counts[0] = 1;
+	RenderView.VisibleLightInfos.resize(Lights.SortedLights.size(), {true});
 	Telemetry.DirectionalShadow.ShadowValidReceiverViews = 1;
 	Telemetry.DirectionalShadow.ShadowCascadeCount = 3;
 	Telemetry.ContactShadow.ContactShadowDispatches = 1;
@@ -1795,7 +1798,7 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	Telemetry.VolumetricCloud.VolumetricCloudRouteReasons[static_cast<size_t>(Durin::FVolumetricCloudSpatialRenderer::ERouteReason::Compute)] = 1;
 
 	Durin::FSceneViewStatistics Statistics;
-	SceneTelemetry.Publish(Prepared, Resolved, &Statistics);
+	SceneTelemetry.Publish(Prepared, RenderView, Lights, &Statistics);
 	EXPECT_EQ(Statistics.Visibility.SubmittedPrimitives, 13u);
 	EXPECT_EQ(Statistics.Visibility.VisiblePrimitives, 8u);
 	EXPECT_EQ(Statistics.StaticMesh.Primitives, 4u);
@@ -1829,7 +1832,7 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	Telemetry.ContactShadow.ContactShadowDispatches = 0;
 	Telemetry.ContactShadow.ContactShadowDraws = 1;
 	Durin::FSceneViewStatistics FragmentStatistics;
-	SceneTelemetry.Publish(Prepared, Resolved, &FragmentStatistics);
+	SceneTelemetry.Publish(Prepared, RenderView, Lights, &FragmentStatistics);
 	EXPECT_EQ(FragmentStatistics.Shadow.ContactRoute, Durin::EContactShadowExecutionRoute::Fragment);
 }
 
@@ -2339,7 +2342,7 @@ TEST(FRendererSceneContractTests, ComponentPublicationRequiresCommandAdmission)
 		Level->SpawnActor<Durin::ADirectionalLightActor>("RejectedScenePublicationLight"); }, "");
 }
 
-TEST(FRendererSceneContractTests, LightFamiliesReplaceTypedMembershipAtomically)
+TEST(FRendererSceneContractTests, LightRemovalCompactsSceneIndicesAndPreservesComponentIdentity)
 {
 	FRenderingThreadScope RenderingThread;
 	Durin::FSceneTestOwner SceneOwner;
@@ -2351,14 +2354,26 @@ TEST(FRendererSceneContractTests, LightFamiliesReplaceTypedMembershipAtomically)
 	);
 	Durin::FSpotLightSceneData Spot;
 	Spot.Intensity = 1.0f;
-	Durin::FSceneInterfaceTestAccess::TryRemoveLightProxy(Scene, PointToken);
-	PublishLightForTest<Durin::FSpotLightSceneProxy>(
-		Scene, Durin::FLightComponentId(77), Spot
-	);
+	auto* Surviving = PublishLightForTest<Durin::FPointLightSceneProxy>(Scene, Durin::FLightComponentId(9001), Point);
 	Durin::FlushRenderingCommands();
-	EXPECT_TRUE(Scene.GetPointLightSceneInfos().empty());
-	ASSERT_EQ(Scene.GetSpotLightSceneInfos().size(), 1u);
-	EXPECT_EQ(Scene.GetSpotLightSceneInfos().front()->GetId().Value, 77u);
+	ASSERT_EQ(Scene.GetLightSceneInfos().size(), 2u);
+	const auto* Moved = Scene.GetLightSceneInfos().back();
+	EXPECT_EQ(Moved->GetSceneIndex(), 1u);
+	Durin::FSceneInterfaceTestAccess::TryRemoveLightProxy(Scene, PointToken);
+	PublishLightForTest<Durin::FSpotLightSceneProxy>(Scene, Durin::FLightComponentId(77), Spot);
+	Durin::FlushRenderingCommands();
+	ASSERT_EQ(Scene.GetLightSceneInfos().size(), 2u);
+	EXPECT_EQ(Scene.GetLightSceneInfos().front(), Moved);
+	EXPECT_EQ(Moved->GetSceneIndex(), 0u);
+	EXPECT_EQ(Moved->GetId().Value, 9001u);
+	EXPECT_EQ(Scene.GetLightSceneInfos().back()->GetSceneIndex(), 1u);
+	Durin::FSceneInterfaceTestAccess::TryRemoveLightProxy(Scene, Surviving);
+	Durin::FlushRenderingCommands();
+	const auto Lights = Scene.GetLightSceneInfos();
+	ASSERT_EQ(Lights.size(), 1u);
+	EXPECT_EQ(Lights.front()->GetKind(), Durin::ELightSceneProxyKind::Spot);
+	EXPECT_EQ(Lights.front()->GetId().Value, 77u);
+	EXPECT_EQ(Lights.front()->GetSceneIndex(), 0u);
 }
 
 TEST(FRendererSceneContractTests, LocalLightConsumersFollowViewAndOutput)
@@ -2456,44 +2471,111 @@ TEST(FRendererSceneContractTests, PreparedLightsKeepStableTypeAndIdOrder)
 		);
 		Durin::FlushRenderingCommands();
 		ASSERT_EQ(Observed->GetDirectionalLights().size(), 2u);
-		ASSERT_NE(Observed->FindMainDirectionalLight(1), nullptr);
-		EXPECT_EQ(Observed->FindMainDirectionalLight(1)->GetDesc().Id.Value, 100u);
+		Durin::FViewInfo RenderView;
+		RenderView.VisibleLightInfos.resize(Scene.GetLightSceneInfos().size(), {true});
+		ASSERT_NE(Observed->FindMainDirectionalLight(RenderView), nullptr);
+		EXPECT_EQ(Observed->FindMainDirectionalLight(RenderView)->GetDesc().Id.Value, 100u);
 		ASSERT_EQ(Observed->GetLocalLights().size(), 6u);
-		EXPECT_EQ(Observed->Point.Visible(), 3u);
-		EXPECT_EQ(Observed->Spot.Visible(), 3u);
-		const auto Records = Durin::BuildLocalLightRecords(*Observed, View).Records;
 		const std::array ExpectedIds{2u, 4u, 6u, 1u, 3u, 5u};
-		ASSERT_EQ(Records.size(), ExpectedIds.size());
-		for (size_t Index = 0; Index < Records.size(); ++Index)
-			EXPECT_EQ(Records[Index].ColorIntensity.w, static_cast<float>(ExpectedIds[Index]));
 		for (size_t Index = 0; Index < Observed->GetLocalLights().size(); ++Index)
 			EXPECT_EQ(Observed->GetLocalLights()[Index].LightSceneInfo->GetId().Value, ExpectedIds[Index]);
-		EXPECT_EQ(Observed->RejectedDirectional, 3u);
-		EXPECT_EQ(Observed->SubmittedDirectional, 5u);
+	}
+}
+
+TEST(FRendererSceneContractTests, ClusteredDeferredBoundaryFollowsVisibleRecords)
+{
+	using namespace Durin;
+	FSortedLightSetSceneInfo Lights;
+	const FLightSceneInfo Sun(std::make_shared<FDirectionalLightSceneProxy>(FLightComponentId(10), FDirectionalLightSceneData{}), 0);
+	Lights.SortedLights.emplace_back(&Sun);
+	const auto Owners = AddAlternatingLocalLights(Lights, 4);
+	// Force a mixed capability set without restricting either supported light type.
+	for (auto& Light : Lights.SortedLights)
+		if (Light.LightSceneInfo->GetId().Value == 1) Light.bClusteredDeferredNotSupported = true;
+	const FLightSceneInfo OtherChannel(std::make_shared<FPointLightSceneProxy>(
+		FLightSceneProxyDesc{FLightComponentId(5), 2}, FPointLightSceneData{.Intensity = 5.0f}), 5);
+	Lights.SortedLights.emplace_back(&OtherChannel);
+	Lights.SortLights();
+	EXPECT_EQ(Lights.ClusteredSupportedEnd, 4u);
+	EXPECT_EQ(Lights.LocalLightsEnd, 5u);
+	ASSERT_EQ(Lights.GetDirectionalLights().size(), 1u);
+	EXPECT_EQ(Lights.GetDirectionalLights().front().LightSceneInfo, &Sun);
+
+	const std::array<const FLightSceneInfo*, 6> SceneLights{
+		&Sun, Owners[0].get(), Owners[1].get(), Owners[2].get(), Owners[3].get(), &OtherChannel};
+	FViewInfo Mixed;
+	Mixed.Logical.Requirements.bSelectLocalLights = true;
+	Mixed.ViewLightingChannelMask = 1;
+	Mixed.ComputeLightVisibility(SceneLights);
+	Mixed.UpdateLocalLightCounts(Lights);
+	// Pass setup must read the supplied set even if its storage moved after counting.
+	Lights.SortedLights.reserve(Lights.SortedLights.capacity() + 1);
+	ASSERT_EQ(Mixed.NumVisibleLocalLights, 4u);
+	EXPECT_EQ(Mixed.StandardDeferredStart, 3u);
+	ASSERT_EQ(Mixed.NumStandardDeferredLights(), 1u);
+	EXPECT_EQ(Mixed.GetStandardDeferredLights(Lights).front().LightSceneInfo, Owners.front().get());
+	const std::array ExpectedIds{3u, 2u, 4u, 1u};
+	EXPECT_TRUE(std::ranges::equal(Mixed.GetVisibleLocalLights(Lights), ExpectedIds, {},
+		[](const FSortedLightSceneInfo& Entry) { return Entry.LightSceneInfo->GetId().Value; }));
+
+	FViewInfo Clustered;
+	Clustered.Logical.Requirements.bSelectLocalLights = true;
+	Clustered.ViewLightingChannelMask = 2;
+	Clustered.ComputeLightVisibility(SceneLights);
+	Clustered.UpdateLocalLightCounts(Lights);
+	EXPECT_EQ(Clustered.NumVisibleLocalLights, 1u);
+	EXPECT_EQ(Clustered.StandardDeferredStart, 1u);
+	EXPECT_TRUE(Clustered.GetStandardDeferredLights(Lights).empty());
+	EXPECT_EQ(Clustered.GetVisibleLocalLights(Lights).front().LightSceneInfo, &OtherChannel);
+	FSceneRenderTelemetry Telemetry;
+	FSceneRenderPlan Prepared;
+	FSceneViewStatistics Statistics;
+	Telemetry.Publish(Prepared, Mixed, Lights, &Statistics);
+	EXPECT_EQ(Statistics.Lights.Point, 2u);
+	EXPECT_EQ(Statistics.Lights.Spot, 2u);
+	Telemetry.Publish(Prepared, Clustered, Lights, &Statistics);
+	EXPECT_EQ(Statistics.Lights.Point, 1u);
+	EXPECT_EQ(Statistics.Lights.Spot, 0u);
+
+	// A sibling view must not change the first view's compact grid order.
+	const auto Grid = BuildLocalLightGrid(Mixed, Lights, UINT32_MAX);
+	ASSERT_GE(Grid.Upload.size(), 80 + Mixed.NumVisibleLocalLights * sizeof(FForwardLocalLightUniform));
+	for (size_t Index = 0; Index < ExpectedIds.size(); ++Index)
+	{
+		FForwardLocalLightUniform Record;
+		std::memcpy(&Record, Grid.Upload.data() + 80 + Index * sizeof(Record), sizeof(Record));
+		EXPECT_EQ(Record.ColorIntensity.w, float(ExpectedIds[Index]));
 	}
 }
 
 TEST(FRendererSceneContractTests, LocalLightGridSeparatesScreenAndDepthAndHonorsDeviceCapacity)
 {
 	using namespace Durin;
-	FSceneView View;
+	FViewInfo View;
 	View.ViewRect = {16, 8, 128, 64};
-	FPackedLocalLights Lights;
-	Lights.Records.resize(33);
-	auto& Records = Lights.Records;
-	for (auto& Record : Records) Record.PositionInverseRange = {-0.5f, 0, 0.5f, 100.0f};
-	Records.back().PositionInverseRange.x = 100.0f;
-	for (const auto& Record : Records) Lights.BoundingSpheres.emplace_back(FVector3(Record.PositionInverseRange), 0.01);
+	View.Logical.Requirements.bSelectLocalLights = true;
+	FSortedLightSetSceneInfo Family;
+	std::vector<std::unique_ptr<FLightSceneInfo>> Points;
+	std::vector<const FLightSceneInfo*> SceneLights;
+	for (uint32 Index = 0; Index < 32; ++Index)
+	{
+		const auto Position = FVector3(Index == 31 ? 100.0 : -0.5, 0, 0.5);
+		auto& Point = Points.emplace_back(std::make_unique<FLightSceneInfo>(std::make_shared<FPointLightSceneProxy>(
+			FLightComponentId(Index + 1), FPointLightSceneData{.Position = Position, .Range = 0.01f}), Index));
+		SceneLights.push_back(Point.get());
+		Family.SortedLights.emplace_back(Point.get());
+	}
 	// This spot points away from the tile boundary. Only its attenuation sphere overlaps the left tile.
 	FSpotLightSceneData Spot{.Position = {0.3, 0, 0.5}, .Direction = {1, 0, 0}, .Range = 0.8f,
 		.InnerConeAngle = 10, .OuterConeAngle = 20};
-	FLightSceneInfo SpotInfo(std::make_shared<FSpotLightSceneProxy>(FLightComponentId(99), Spot));
-	Records[1].PositionInverseRange = FVector4f(FVector3f(Spot.Position), 1.f / Spot.Range);
-	Records[1].DirectionType = {1, 0, 0, 1};
-	Records[1].SpotCone = SpotInfo.GetSpotCone();
-	Lights.BoundingSpheres[1] = SpotInfo.GetBoundingSphere();
-	auto Grid = BuildLocalLightGrid(View, Lights, UINT32_MAX);
-	ASSERT_GE(Grid.Upload.size(), 80u + Records.size() * 88u);
+	FLightSceneInfo SpotInfo(std::make_shared<FSpotLightSceneProxy>(FLightComponentId(99), Spot), 32);
+	SceneLights.push_back(&SpotInfo);
+	Family.SortedLights.emplace_back(&SpotInfo);
+	Family.SortLights();
+	View.ComputeLightVisibility(SceneLights);
+	View.UpdateLocalLightCounts(Family);
+	auto Grid = BuildLocalLightGrid(View, Family, UINT32_MAX);
+	ASSERT_GE(Grid.Upload.size(), 80u + View.NumVisibleLocalLights * 88u);
 	const auto Word = [&](size_t Offset) {
 		uint32 Value;
 		std::memcpy(&Value, Grid.Upload.data() + Offset, sizeof(Value));
@@ -2507,12 +2589,23 @@ TEST(FRendererSceneContractTests, LocalLightGridSeparatesScreenAndDepthAndHonors
 	const size_t Bounds = Word(72);
 	ASSERT_LE(Bounds + 33 * 24, Grid.Upload.size());
 	EXPECT_EQ(Word(Bounds), 0u);
-	EXPECT_EQ(Word(Bounds + 24), 1u); // First X tile of the spot.
-	EXPECT_EQ(Word(Bounds + 32 * 24), 1u);
-	EXPECT_LT(Word(Bounds + 20), Word(Bounds + 32 * 24 + 8));
-	const uint32 Minimum = uint32(Grid.Upload.size()) + 8 + uint32(Records.size()) * 4;
-	EXPECT_EQ(BuildLocalLightGrid(View, Lights, Minimum).BufferBytes, Minimum);
-	EXPECT_EQ(BuildLocalLightGrid(View, Lights, Minimum - 1).BufferBytes, 0u);
+	EXPECT_EQ(Word(Bounds + 32 * 24), 1u); // First X tile of the spot.
+	EXPECT_EQ(Word(Bounds + 31 * 24), 1u);
+	EXPECT_LT(Word(Bounds + 20), Word(Bounds + 31 * 24 + 8));
+
+	const uint32 Minimum = uint32(Grid.Upload.size()) + 8 + uint32(View.NumVisibleLocalLights) * 4;
+	EXPECT_EQ(BuildLocalLightGrid(View, Family, Minimum).BufferBytes, Minimum);
+	EXPECT_EQ(BuildLocalLightGrid(View, Family, Minimum - 1).BufferBytes, 0u);
+
+	auto& Frustum = View.Logical.Requirements.MainViewCulling.Frustum.emplace();
+	Frustum.Planes.fill(FVector4(0, 0, 0, 1));
+	Frustum.Planes[0] = FVector4(-1, 0, 0, 10);
+	View.ComputeLightVisibility(SceneLights);
+	View.UpdateLocalLightCounts(Family);
+	EXPECT_EQ(View.NumVisibleLocalLights, 32u);
+	EXPECT_EQ(View.StandardDeferredStart, 32u);
+	EXPECT_FALSE(Points.back()->ShouldRenderLight(View));
+	EXPECT_TRUE(SpotInfo.ShouldRenderLight(View));
 }
 
 TEST(FRendererSceneContractTests, PreparedLightsCullOnlyOutsideLocalInfluenceBounds)
@@ -2553,7 +2646,6 @@ TEST(FRendererSceneContractTests, PreparedLightsCullOnlyOutsideLocalInfluenceBou
 		return Ids;
 	};
 	EXPECT_EQ(Gather(0, true), (std::vector<uint64>{1, 3}));
-	EXPECT_EQ(Observed->Point.FrustumCulled, 1u);
 	EXPECT_EQ(Gather(20, true), (std::vector<uint64>{2}));
 	EXPECT_TRUE(Gather(100, true).empty());
 	EXPECT_EQ(Gather(100, false), (std::vector<uint64>{1, 2, 3}));

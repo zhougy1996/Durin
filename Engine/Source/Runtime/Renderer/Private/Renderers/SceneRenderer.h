@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Renderers/ForwardLighting.h"
 #include "Renderers/GBufferRendering.h"
 #include "Renderers/GPUSceneRendering.h"
 #include "Renderers/InstanceCulling.h"
@@ -48,14 +49,16 @@ namespace Durin
 		auto ConfigureGraph(FRDGBuilder& Graph) const -> void;
 		auto AddBasePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
 			const std::optional<FGBufferViewBindings>& Bindings) -> void;
-		auto AddLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View) -> void;
+		auto AddLightingPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
+			const FSortedLightSetSceneInfo& SortedLightSet) -> void;
 		auto AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View) -> void;
 		auto PrepareGraphResources(FRDGBuilder& Graph, FViewInfo& View) -> void;
 
 		struct FHistoryCandidates;
 		RENDERER_API void PrepareFamilyLights();
+		void ComputeLightVisibility();
 		void GatherAndSortLights(FSortedLightSetSceneInfo& OutSortedLights) const;
-		auto AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View) -> bool;
+		auto AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View, const FSortedLightSetSceneInfo& SortedLightSet) -> bool;
 		auto InitFamilyLayout() -> ERenderViewResult;
 		auto UpdateStaticMeshDrawCommands(FRHICommandListImmediate& Commands) -> void;
 		auto InitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,

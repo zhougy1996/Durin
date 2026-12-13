@@ -407,35 +407,28 @@ namespace Durin
 		FRHISampler* DirectionalShadowSampler =
 			bShadowEnabled ? SharedResources.DirectionalShadowRenderer.GetSampler_RenderThread() : nullptr;
 
-		auto& Resources = ResolvedSceneResources.Lighting;
-		const auto PackSample = RendererSamples::LocalLightPack.Get();
-		const auto PackStart = PackSample ? FTime::Nanoseconds() : 0;
 		const auto& Requirements = ViewInfo.Logical.Requirements;
-		if (Requirements.bSelectLocalLights)
-		{
-			const auto& Frustum = Requirements.MainViewCulling.Frustum;
-			Resources.PackedLocalLights = BuildLocalLightRecords(SortedLights, View,
-				Views.size() > 1 && Frustum ? &*Frustum : nullptr);
-		}
-		if (PackSample) PackSample(FTime::Nanoseconds() - PackStart);
-		const auto& Records = Resources.PackedLocalLights.Records;
-		const auto Receivers = Records.empty() ? FLocalLightReceivers{} : FindLocalLightReceivers(ViewInfo, ReceiverMeshes);
-		Resources.bDrawLocalLightVolumes = Receivers.bDeferred && FamilyPipelineState.UsesDeferredSceneColor() && Family.Options.bEnableLocalLightVolumes
-			&& View.Settings.DirectionalShadow.DiagnosticMode == EDirectionalShadowDiagnosticMode::Lit && !View.Settings.DirectionalShadow.bShowContactDebug;
+		const auto Receivers = !ViewInfo.NumVisibleLocalLights ? FLocalLightReceivers{} : FindLocalLightReceivers(ViewInfo, ReceiverMeshes);
+		if (!Receivers.bDeferred || !FamilyPipelineState.UsesDeferredSceneColor()
+			|| View.Settings.DirectionalShadow.DiagnosticMode != EDirectionalShadowDiagnosticMode::Lit || View.Settings.DirectionalShadow.bShowContactDebug)
+			ViewInfo.StandardDeferredStart = ViewInfo.NumVisibleLocalLights;
+		else if (Family.Options.bEnableLocalLightVolumes)
+			ViewInfo.StandardDeferredStart = 0;
+
 		const bool bBuildGrid = Receivers.bForward || (Receivers.bDeferred &&
-			(Requirements.bIsolatedDeferred || !Resources.bDrawLocalLightVolumes));
+			(Requirements.bIsolatedDeferred || ViewInfo.StandardDeferredStart != 0));
 		if (bBuildGrid && Demand.Requests)
 		{
 			FViewResourcePreparation::FBatch GridBatch(Demand);
 			if (!GridBatch.Observe(PrecacheLightGridPipeline())) return ERenderViewResult::RendererResourcesUnavailable;
 		}
-		auto& Lighting = Resources.Constants;
+		auto& Lighting = ResolvedSceneResources.Lighting;
 		Lighting = BuildViewLightingUniform(
 			ViewInfo.Logical.MainDirectionalLight, View,
 			bShadowEnabled && DirectionalShadowTexture != nullptr
 				&& DirectionalShadowSampler != nullptr
 				? &PreparedView.DirectionalShadow->View : nullptr);
-		Lighting.Counts[1] = bBuildGrid ? static_cast<uint32>(Records.size()) : 0;
+		Lighting.Counts[1] = bBuildGrid ? static_cast<uint32>(ViewInfo.NumVisibleLocalLights) : 0;
 		if (const auto Light = Scene ? Scene->GetSkyLight_RenderThread() : nullptr)
 		{
 			Lighting.EnvironmentControl.x = Light->Intensity;

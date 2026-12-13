@@ -1,6 +1,7 @@
 #include "Renderers/SceneRenderTelemetry.h"
 
 #include "Renderers/ForwardLighting.h"
+#include "Renderers/ViewInfo.h"
 #include "Renderers/SceneRenderGraphTypes.h"
 
 namespace Durin
@@ -29,10 +30,11 @@ namespace Durin
 	static auto BuildSceneViewStatistics(
 		const FViewRenderTelemetry& Telemetry,
 		const FPreparedStaticMeshView& Prepared,
-		const FResolvedStaticMeshView& Resolved,
-		const FSceneViewLightStatistics& SelectedLights
+		const FViewInfo& RenderView,
+		const FSortedLightSetSceneInfo& SortedLightSet
 	) -> FSceneViewStatistics
 	{
+		const auto& Resolved = RenderView.Resolved.Scene;
 		FSceneViewStatistics Result;
 		Result.Visibility.SubmittedPrimitives = Telemetry.Visibility.SubmittedPrimitives;
 		Result.Visibility.VisiblePrimitives = Telemetry.Visibility.VisiblePrimitives;
@@ -48,9 +50,14 @@ namespace Durin
 		Result.Shadow.Triangles = Telemetry.DirectionalShadow.ShadowPreparedTriangles;
 
 		// Receiver native submissions already include GBuffer and forward/translucent draws.
-		Result.StaticMesh.DrawCalls = Resolved.Observations.NativeDrawSubmissions;
+		Result.StaticMesh.DrawCalls = Resolved.Receiver.StaticMeshes.Observations.NativeDrawSubmissions;
 		Result.Shadow.DrawCalls = Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions;
-		Result.Lights = SelectedLights;
+		Result.Lights.Directional = Resolved.Lighting.GetNumDirectionalLights();
+		for (const auto& Light : RenderView.GetVisibleLocalLights(SortedLightSet))
+		{
+			if (Light.SortKey == FSortedLightSceneInfo::ESortKey::Point) ++Result.Lights.Point;
+			else ++Result.Lights.Spot;
+		}
 		Result.Shadow.Cascades = static_cast<uint32>(std::min<size_t>(
 			Telemetry.DirectionalShadow.ShadowCascadeCount, std::numeric_limits<uint32>::max()
 		));
@@ -177,36 +184,23 @@ namespace Durin
 				- Telemetry.DirectionalShadow.ShadowSuccessfulDraws;
 	}
 
-	auto FSceneRenderTelemetry::Publish(const FSceneRenderPlan& Prepared, const FResolvedSceneResources& Resolved,
-		FSceneViewStatistics* OutStatistics) -> void
+	auto FSceneRenderTelemetry::Publish(const FSceneRenderPlan& Prepared, const FViewInfo& RenderView,
+		const FSortedLightSetSceneInfo& SortedLightSet, FSceneViewStatistics* OutStatistics) -> void
 	{
 		const auto Sink = GViewRenderTelemetrySink.load(std::memory_order_acquire);
 
 		if (!Sink && !OutStatistics) return;
-		const auto& Lights = Resolved.Lighting.PackedLocalLights;
-		const FSceneViewLightStatistics Selected{Resolved.Lighting.Constants.GetNumDirectionalLights(), Lights.NumPointLights,
-			Lights.Records.size() - Lights.NumPointLights};
+		const auto& Resolved = RenderView.Resolved.Scene;
 		if (const auto& Shadow = Resolved.DirectionalShadow; Shadow && Shadow->bEnabled)
 			ReduceShadowTelemetry(std::span(Shadow->StaticMeshes).first(Prepared.DirectionalShadow->View.CascadeCount),
 				View, Sink != nullptr);
 		if (Sink)
 		{
-			auto& Diagnostic = View.Lighting;
-			Diagnostic.SelectedDirectionalLights = Selected.Directional;
-			Diagnostic.SubmittedPointLights = Lights.Point.Submitted;
-			Diagnostic.RejectedPointLights = Lights.Point.Rejected;
-			Diagnostic.FrustumCulledPointLights = Lights.Point.FrustumCulled;
-			Diagnostic.VisiblePointLights = Lights.Point.Visible();
-			Diagnostic.SelectedPointLights = Selected.Point;
-			Diagnostic.SubmittedSpotLights = Lights.Spot.Submitted;
-			Diagnostic.RejectedSpotLights = Lights.Spot.Rejected;
-			Diagnostic.FrustumCulledSpotLights = Lights.Spot.FrustumCulled;
-			Diagnostic.VisibleSpotLights = Lights.Spot.Visible();
-			Diagnostic.SelectedSpotLights = Selected.Spot;
+			View.LocalRecordUploadBytes = Resolved.Lighting.GetNumGridLights() * sizeof(FForwardLocalLightUniform);
 			ReduceDetailedStaticMeshTelemetry(Prepared.Receiver.StaticMeshes, Resolved.Receiver.StaticMeshes, View);
 			Sink(View);
 		}
 		if (OutStatistics)
-			*OutStatistics = BuildSceneViewStatistics(View, Prepared.Receiver.StaticMeshes, Resolved.Receiver.StaticMeshes, Selected);
+			*OutStatistics = BuildSceneViewStatistics(View, Prepared.Receiver.StaticMeshes, RenderView, SortedLightSet);
 	}
 } // namespace Durin

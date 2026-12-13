@@ -93,22 +93,6 @@ namespace Durin
 		size_t AcceptedSplineMeshDynamicUpdates = 0;
 	};
 
-	struct FLightingRenderTelemetry
-	{
-		size_t SelectedDirectionalLights = 0;
-		size_t SubmittedPointLights = 0;
-		size_t RejectedPointLights = 0;
-		size_t FrustumCulledPointLights = 0;
-		size_t VisiblePointLights = 0;
-		size_t VisibleSpotLights = 0;
-		size_t LocalRecordUploadBytes = 0;
-		size_t SelectedPointLights = 0;
-		size_t SubmittedSpotLights = 0;
-		size_t RejectedSpotLights = 0;
-		size_t FrustumCulledSpotLights = 0;
-		size_t SelectedSpotLights = 0;
-	};
-
 	struct FDirectionalShadowRenderTelemetry
 	{
 		size_t ShadowSelectedLights = 0;
@@ -289,13 +273,13 @@ namespace Durin
 		FVisibilityRenderTelemetry Visibility;
 		FStaticMeshRenderTelemetry StaticMesh;
 		FSplineMeshRenderTelemetry SplineMesh;
-		FLightingRenderTelemetry Lighting;
 		FDirectionalShadowRenderTelemetry DirectionalShadow;
 		FContactShadowRenderTelemetry ContactShadow;
 		FGBufferRenderTelemetry GBuffer;
 		FDeferredRenderTelemetry Deferred;
 		FAmbientOcclusionRenderTelemetry AmbientOcclusion;
 		FVolumetricCloudRenderTelemetry VolumetricCloud;
+		size_t LocalRecordUploadBytes = 0;
 		size_t CombinedTranslucentGeometryDraws = 0;
 	};
 

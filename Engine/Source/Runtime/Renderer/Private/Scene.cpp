@@ -293,8 +293,9 @@ namespace Durin
 		return GAllocatedSceneCount.load(std::memory_order_acquire);
 	}
 
-	FLightSceneInfo::FLightSceneInfo(std::shared_ptr<FLightSceneProxy> InProxy)
-		: Proxy(std::move(InProxy))
+	FLightSceneInfo::FLightSceneInfo(std::shared_ptr<FLightSceneProxy> InProxy, uint32 InSceneIndex)
+		: SceneIndex(InSceneIndex)
+		, Proxy(std::move(InProxy))
 		, Kind(Proxy->GetKind())
 	{
 		Proxy->AttachToSceneInfo(this);
@@ -768,42 +769,17 @@ namespace Durin
 		ParameterCollectionUniformBuffers.clear();
 	}
 
-	auto FLightSceneRegistry::Attach(FLightSceneInfo& Info) -> void
-	{
-		switch (Info.GetKind())
-		{
-		case ELightSceneProxyKind::Directional:
-			Directional.push_back(&Info);
-			break;
-		case ELightSceneProxyKind::Point:
-			Point.push_back(&Info);
-			break;
-		case ELightSceneProxyKind::Spot:
-			Spot.push_back(&Info);
-			break;
-		}
-	}
-
-	auto FLightSceneRegistry::Detach(FLightSceneInfo& Info) -> void
-	{
-		switch (Info.GetKind())
-		{
-		case ELightSceneProxyKind::Directional: std::erase(Directional, &Info); break;
-		case ELightSceneProxyKind::Point: std::erase(Point, &Info); break;
-		case ELightSceneProxyKind::Spot: std::erase(Spot, &Info); break;
-		}
-	}
-
 	auto FLightSceneRegistry::Add(std::shared_ptr<FLightSceneProxy> Proxy) -> void
 	{
 		check(Proxy != nullptr && Proxy->GetDesc().IsValid());
 		FLightSceneProxy* RawProxy = Proxy.get();
 		check(!InfosByProxy.contains(RawProxy));
-		auto Info = std::make_unique<FLightSceneInfo>(std::move(Proxy));
+		check(Lights.size() < UINT32_MAX);
+		auto Info = std::make_unique<FLightSceneInfo>(std::move(Proxy), static_cast<uint32>(Lights.size()));
 		FLightSceneInfo* RawInfo = Info.get();
 		const auto [It, bInserted] = InfosByProxy.emplace(RawProxy, std::move(Info));
 		check(bInserted);
-		Attach(*RawInfo);
+		Lights.push_back(RawInfo);
 	}
 
 	auto FLightSceneRegistry::Remove(FLightSceneProxy* Proxy) -> void
@@ -812,15 +788,17 @@ namespace Durin
 		const auto Found = InfosByProxy.find(Proxy);
 		checkf(Found != InfosByProxy.end(), "Attempted to remove an unknown light scene proxy.");
 		if (Found == InfosByProxy.end()) return;
-		Detach(*Found->second);
+		const uint32 Index = Found->second->SceneIndex;
+		check(Lights[Index] == Found->second.get());
+		Lights[Index] = Lights.back();
+		Lights[Index]->SceneIndex = Index;
+		Lights.pop_back();
 		InfosByProxy.erase(Found);
 	}
 
 	auto FLightSceneRegistry::Clear() -> void
 	{
-		Directional.clear();
-		Point.clear();
-		Spot.clear();
+		Lights.clear();
 		InfosByProxy.clear();
 	}
 
@@ -847,22 +825,9 @@ namespace Durin
 		return true;
 	}
 
-	auto FScene::GetDirectionalLightSceneInfos() const
-		-> const std::vector<FLightSceneInfo*>&
+	auto FScene::GetLightSceneInfos() const -> std::span<FLightSceneInfo* const>
 	{
-		return Lights->GetDirectional();
-	}
-
-	auto FScene::GetPointLightSceneInfos() const
-		-> const std::vector<FLightSceneInfo*>&
-	{
-		return Lights->GetPoint();
-	}
-
-	auto FScene::GetSpotLightSceneInfos() const
-		-> const std::vector<FLightSceneInfo*>&
-	{
-		return Lights->GetSpot();
+		return Lights->GetLights();
 	}
 
 	auto FVolumetricCloudSceneRegistry::Add(

@@ -1253,12 +1253,8 @@ namespace Durin
 				}
 				const auto Actual = CaptureReceiver(Route);
 				EXPECT_EQ(Actual, Reference) << Count;
-				const auto& L = GSceneCloudTelemetry.Lighting;
-				EXPECT_EQ(L.VisiblePointLights + L.VisibleSpotLights, Count);
-				EXPECT_EQ(L.SelectedPointLights + L.SelectedSpotLights, Count);
-				EXPECT_EQ(L.LocalRecordUploadBytes, 64u * Count);
-				EXPECT_EQ(L.SelectedPointLights, Count - 1);
-				EXPECT_EQ(L.SelectedSpotLights, 1u);
+				const auto UploadBytes = GSceneCloudTelemetry.LocalRecordUploadBytes;
+				EXPECT_EQ(UploadBytes, 64u * Count);
 			}
 			Remove(Fifth);
 			EXPECT_EQ(CaptureReceiver(Route), Dark);
@@ -1358,13 +1354,12 @@ namespace Durin
 					{
 						const auto Image = RenderOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution,
 							ERenderMode::Lit, 1920, 1080);
-						const auto& L = GSceneCloudTelemetry.Lighting;
-						EXPECT_EQ(L.VisiblePointLights + L.VisibleSpotLights, Count);
-						EXPECT_EQ(L.LocalRecordUploadBytes, Count * 64u);
+						const auto UploadBytes = GSceneCloudTelemetry.LocalRecordUploadBytes;
+						EXPECT_EQ(UploadBytes, Count * 64u);
 						if (Sample == -4) EXPECT_EQ(*Untimed, *Image);
 						if (Sample < 0) continue;
 						Samples << (Dense ? "dense" : "sparse") << ',' << Count << ',' << Sample
-							<< ',' << GLocalLightSample.GatherNanoseconds << ',' << GLocalLightSample.PackNanoseconds << ',' << L.LocalRecordUploadBytes
+							<< ',' << GLocalLightSample.GatherNanoseconds << ',' << GLocalLightSample.PackNanoseconds << ',' << UploadBytes
 							<< ',' << GLocalLightSample.FrameNanoseconds;
 						for (const auto& Query : GLocalLightSample.Queries)
 						{
@@ -1384,20 +1379,16 @@ namespace Durin
 		const auto UnlitWithoutLocal = RenderUnlit();
 		const auto LitWithoutLocal = CaptureOffscreen(false, false);
 		EXPECT_FALSE(HasPass("Scene.LightGridInjection"));
-		EXPECT_EQ(GSceneCloudTelemetry.Lighting.LocalRecordUploadBytes, 0u);
+		EXPECT_EQ(GSceneCloudTelemetry.LocalRecordUploadBytes, 0u);
 		auto* Point = PublishLightForTest<FPointLightSceneProxy>(*Scene, FLightComponentId(22001),
 			FPointLightSceneData{.Position = {60, -35, 2510}, .Intensity = 5000.0f, .Range = 200.0f});
 		auto* Spot = PublishLightForTest<FSpotLightSceneProxy>(*Scene, FLightComponentId(22002),
 			FSpotLightSceneData{.Position = {135, -35, 2510}, .Direction = {-1, 0, 0}, .Intensity = 5000.0f, .Range = 200.0f});
 		ASSERT_TRUE(Point && Spot);
 		EXPECT_EQ(*UnlitWithoutLocal, *RenderUnlit());
-		EXPECT_EQ(GSceneCloudTelemetry.Lighting.LocalRecordUploadBytes, 0u);
-		EXPECT_EQ(GSceneCloudTelemetry.Lighting.SubmittedPointLights, 0u);
-		EXPECT_EQ(GSceneCloudTelemetry.Lighting.SubmittedSpotLights, 0u);
+		EXPECT_EQ(GSceneCloudTelemetry.LocalRecordUploadBytes, 0u);
 		EXPECT_NE(*LitWithoutLocal, *CaptureOffscreen(false, false));
-		EXPECT_EQ(GSceneCloudTelemetry.Lighting.LocalRecordUploadBytes, 128u);
-		EXPECT_EQ(GSceneCloudTelemetry.Lighting.SelectedPointLights, 1u);
-		EXPECT_EQ(GSceneCloudTelemetry.Lighting.SelectedSpotLights, 1u);
+		EXPECT_EQ(GSceneCloudTelemetry.LocalRecordUploadBytes, 128u);
 		EXPECT_EQ(std::ranges::count(GraphCaptures.back().Passes, "Scene.LightGridInjection", &FRDGPassCapture::Name), 1);
 		ExtraOptions.DeferredDirectionalDebugMode = EDeferredDirectionalDebugMode::Local;
 		CaptureOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution, ERenderMode::Unlit);
@@ -1408,9 +1399,7 @@ namespace Durin
 		EXPECT_FALSE(Grid->bExternal);
 		EXPECT_EQ(Grid->BufferStride, sizeof(uint32));
 		EXPECT_TRUE(HasPass("Scene.DeferredDirectionalLighting"));
-		EXPECT_EQ(GSceneCloudTelemetry.Lighting.LocalRecordUploadBytes, 128u);
-		EXPECT_EQ(GSceneCloudTelemetry.Lighting.SelectedPointLights, 1u);
-		EXPECT_EQ(GSceneCloudTelemetry.Lighting.SelectedSpotLights, 1u);
+		EXPECT_EQ(GSceneCloudTelemetry.LocalRecordUploadBytes, 128u);
 		ExtraOptions = {};
 		FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Point);
 		FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Spot);

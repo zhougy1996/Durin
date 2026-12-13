@@ -109,15 +109,24 @@ contact factor to one and disables contact debug output.
 `Lighting/SurfaceLighting.slang` owns the surface frame, directional and local
 BRDF calls, point/spot inverse-square and range/cone attenuation, split-sum
 environment evaluation, and final direct + environment + emissive composition.
-Production adds each selected unshadowed local light to HDR with an indexed draw.
+Production splits the visible local lights at `StandardDeferredStart`. The
+volume pass reads the selected scene lights and their world-space bounds
+during graph construction. It stores camera-relative parameters in each draw.
+The fullscreen shader evaluates grid indices below this boundary. It stops at
+the first index outside that range because each cell lists indices in ascending
+order. Standard deferred adds each remaining light to HDR with an indexed draw.
+The default volume path starts at zero. The clustered path starts volume draws
+at the view's filtered clustered capability boundary.
 Point lights use a sphere. Spot lights use an oriented cone with a spherical cap.
 Both meshes conservatively enclose the physical attenuation volume. For spot lights the depth-test decision uses the sphere enclosing the spherical sector, with its center offset along the light direction according to the outer half-angle. The eye-distance and near-plane checks both use this sphere. Perspective views outside the padded sphere render entry faces with a read-only
 hardware depth test (near-or-equal under the view's depth convention). Near-plane
 intersections, inside views and orthographic projections use exit faces with depth
 testing disabled. The fragment shader reconstructs the receiver from SceneDepth and the view
 rectangle, tests the physical radius, and adds RGB while preserving destination alpha.
-The pass samples SceneDepth while binding the same D32 subresource as its read-only depth attachment. Production's fullscreen evaluator skips clustered local lighting when volume draws are active.
-Forward surfaces, isolated lighting and the clustered reference use the complete list. Forward and deferred both use
+A nonempty volume range requires the pass to sample SceneDepth while binding
+the same D32 subresource as its read-only depth attachment. Forward surfaces
+and isolated lighting use the complete grid independently of the production
+split. Forward and deferred both use
 `Lighting/DirectionalShadow.slang` for shadow reception. The GBuffer changes
 transport precision while preserving the material and lighting model.
 
