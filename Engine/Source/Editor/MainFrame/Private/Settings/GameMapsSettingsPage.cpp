@@ -2,6 +2,7 @@
 
 #include "Asset/AssetPicker.h"
 #include "DObject/DObjectGlobals.h"
+#include "DObject/Package.h"
 #include "Editor/EditorEngine.h"
 #include "Engine/GameMapsSettings.h"
 #include "Engine/World.h"

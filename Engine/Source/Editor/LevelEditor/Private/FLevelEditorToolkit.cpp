@@ -4,7 +4,7 @@
 #include "ThirdParty/ImGui/imgui_internal.h"
 #include "FLevelEditorToolkit.h"
 
-#include "Asset/Asset.h"
+#include "DObject/Package.h"
 #include "Editor/EditorEngine.h"
 #include "Notifications/Notification.h"
 #include "Transactions/Transaction.h"

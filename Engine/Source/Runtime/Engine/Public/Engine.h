@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-// Public entry point for common Engine consumers and shared PCHs. Internal
+// Public entry point for common Engine consumers. Internal
 // headers retain their own declaring-header dependencies.
 
 // Common object and asset access.

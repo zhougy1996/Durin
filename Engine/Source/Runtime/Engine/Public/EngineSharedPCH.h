@@ -2,5 +2,8 @@
 
 #include "CoreDObjectSharedPCH.h"
 
-// Reuse the public module entry without duplicating its header inventory.
-#include "Engine.h"
+// Keep package persistence, world and rendering services local to their consumers.
+#include "DObject/Property.h"
+#include "PixelFormat.h"
+#include "RHIDefinitions.h"
+#include "RHIFwd.h"

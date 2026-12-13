@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 
-// Public entry point for common editor consumers and shared PCHs. Internal
+// Public entry point for common editor consumers. Internal
 // headers retain their own declaring-header dependencies.
 #include "Engine.h"
 

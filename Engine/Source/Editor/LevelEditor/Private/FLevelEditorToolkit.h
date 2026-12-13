@@ -17,6 +17,7 @@
 
 namespace Durin
 {
+	class DEditorEngine;
 	class DLevel;
 	class DPackage;
 	class DWorld;

@@ -5,8 +5,11 @@
 #include "Actors/ActorEditContext.h"
 #include "Editor/EditorSubsystem.h"
 #include "DObject/Class.h"
+#include "DObject/ObjectPtr.h"
+#include "DurinEdAPI.h"
 #include "Transactions/Transactor.h"
 #include "Components/SceneComponent.h"
+#include "Engine/Actor.h"
 #include "Engine/Level.h"
 #include "EditorActorSubsystem.gen.h"
 

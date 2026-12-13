@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+
+#include "EngineAPI.h"
 #include "Materials/MaterialProgramTypes.h"
 
 namespace Durin

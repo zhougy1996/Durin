@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "EngineAPI.h"
 namespace Durin { class DMaterial; struct FMaterialShaderMapId; }
 namespace Durin::MaterialBuildPrivate
 {

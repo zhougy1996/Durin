@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+
+#include "EngineAPI.h"
 #include "Asset/StreamableHandle.h"
 
 namespace Durin

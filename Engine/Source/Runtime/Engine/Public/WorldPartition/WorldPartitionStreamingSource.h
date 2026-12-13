@@ -1,6 +1,11 @@
 #pragma once
 
 #include "CoreMinimal.h"
+
+#include "DObject/DObjectFwd.h"
+#include "DObject/ObjectMacros.h"
+#include "EngineAPI.h"
+
 #include "WorldPartitionStreamingSource.gen.h"
 
 namespace Durin

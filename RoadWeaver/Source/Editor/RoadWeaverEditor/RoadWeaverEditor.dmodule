@@ -1,7 +1,7 @@
 {
     "ModuleName": "RoadWeaverEditor",
     "LinkType": "Shared",
-    "PCH": "Self",
+    "PCH": "SharedPCH_Core",
     "PrivateDependencies": [
         "AssetTools",
         "ContentBrowser",
