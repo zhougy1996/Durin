@@ -45,7 +45,7 @@ namespace Durin
 
 		auto SelectStaticPipeline(FResolvedStaticMeshView& Resolved, const FPreparedStaticMeshView& Prepared,
 			const FPreparedStaticMeshDraw& Draw, EMeshPipelinePass Pass, const FRenderResourceGeneration* Generation, bool bEarly)
-			-> FResolvedMeshDrawRecord::FPass
+			-> FMeshPassShaderBindings
 		{
 			if (!bEarly || !Generation) return {};
 			const auto* Primitive = Prepared.GetPrimitive(Draw);
@@ -59,26 +59,24 @@ namespace Durin
 				Key.Topology, Draw.Command->Material.PlanningPassIdentity.ShaderMap.BlendMode,
 				Key.Depth.CompareOp == ERHIDepthCompareOp::GreaterOrEqual);
 			const FStaticMeshCommandVariant Variant{Pass, Description.Depth.CompareOp, Description.RenderTargets.NumColorRenderTargets};
-			FResolvedMeshDrawRecord::FPass Result;
 			const auto* Storage = Owner->GetCachedMeshDrawCommandStorage();
 			if (!Storage) return {};
 			const auto Source = Storage->FindStaticCommandInfo(*Owner, *Primitive->StaticMeshes, Draw.StaticMeshIndex, Variant,
 				Primitive->CollectedBinding.get());
-			if (!Source) return Result;
+			if (!Source) return {};
 			auto Pipeline = Storage->GetRetainedBindings(Source, *Generation);
-			if (!Pipeline) return Result;
+			if (!Pipeline) return {};
 			const auto& Cached = Pipeline.GetState();
 			if (!Cached.Matches(Description) || Pipeline.GetStaticVariant() != Variant
 				|| Pipeline.GetDrawKey().Selection.FactoryKey != Key.FactoryKey || Pipeline.GetDrawKey().Selection.LayoutKey != Key.LayoutKey
 				|| !Pipeline.MaterialShaders || Pipeline.MaterialShaders.GetIdentity() != Draw.Command->Material.PlanningPassIdentity.ShaderMap)
-				return Result;
+				return {};
 			const auto& Declaration = Primitive->CollectedBinding->Declaration;
-			if (!Pipeline.MatchesVertexDeclaration(Declaration)) return Result;
+			if (!Pipeline.MatchesVertexDeclaration(Declaration)) return {};
 			if (Cached.VertexDeclaration != Declaration)
 				TraceMeshSelection(&Resolved, Pass, "equivalent_declaration");
-			if (!Processor.PrecachePipelineIfRequested(Cached, Description.RenderTargets)) return Result;
-			Result.ShaderBindings = std::move(Pipeline);
-			return Result;
+			if (!Processor.PrecachePipelineIfRequested(Cached, Description.RenderTargets)) return {};
+			return Pipeline;
 		}
 
 		auto ReduceGBufferMeshDrawCommandStats(const FMeshDrawCommandPassStats& Statistics,
@@ -153,8 +151,8 @@ namespace Durin
 		static auto VisitDrawPasses(FRHICommandListImmediate& Commands, FMeshDrawCommandBindingCache& BindingCache,
 			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView, auto&& Visit) -> bool;
 		static auto MaterialPass(const FMeshPassShaderBindings& Pipeline) -> ESurfaceMaterialPass
-		{ return Pipeline.GetPassKey().Pass == EMeshPipelinePass::ShadowDepth ? ESurfaceMaterialPass::MaskedShadow
-			: Pipeline.GetPassKey().Pass == EMeshPipelinePass::GBuffer ? ESurfaceMaterialPass::GBuffer : ESurfaceMaterialPass::Forward; }
+		{ return Pipeline.GetPass() == EMeshPipelinePass::ShadowDepth ? ESurfaceMaterialPass::MaskedShadow
+			: Pipeline.GetPass() == EMeshPipelinePass::GBuffer ? ESurfaceMaterialPass::GBuffer : ESurfaceMaterialPass::Forward; }
 		struct FDrawCommandRelevancePacket
 		{
 			FResolvedStaticMeshView& Resolved;
@@ -178,19 +176,18 @@ namespace Durin
 					{
 						const char* Reason = !Resolved.IsReady(Draw) ? "unready" : !Primitive ? "no_primitive"
 							: !DrawLists ? "no_scene" : "ineligible";
-						for (const auto& [Key, Entry] : Record.Passes)
-							TraceMeshSelection(&Resolved, Key.Pass, Reason);
+						for (const auto& Entry : Record.Passes.View())
+							TraceMeshSelection(&Resolved, Entry.GetPass(), Reason);
 					}
 					return true;
 				}
 
 				const auto& Uniform = GroupUniforms[Draw.MaterialUniformIndex];
-				bool AllHit = true, Any = false;
-				for (auto& [Key, Entry] : Record.Passes)
+				bool AllHit = !Record.Passes.View().empty();
+				for (auto& Entry : Record.Passes.View())
 				{
 					const auto& Pipeline = Entry.ShaderBindings;
-					if (!Pipeline) continue;
-					Any = true;
+					const auto PassType = Pipeline.GetPass();
 					const auto Pass = MaterialPass(Pipeline);
 					auto& Material = Resolved.MaterialUniforms[Draw.MaterialUniformIndex][Pass];
 					FResolvedStaticMeshView::FMaterialUniform CachedMaterial;
@@ -199,21 +196,21 @@ namespace Durin
 						? DrawLists->FindStaticCommand(*Owner, *Primitive, Draw, Pipeline, Uniform.Buffer, OutMaterial)
 						: DrawLists->FindCachedCommand(FCachedMeshDrawCommandStorage::MakeKey(Draw, *Primitive, Pipeline, Uniform.Buffer),
 							*Owner, OutMaterial, Primitive->CollectedBinding.get());
-					TraceMeshSelection(&Resolved, Key.Pass, bDirectStaticLookup ? "static_direct" : "static_key");
+					TraceMeshSelection(&Resolved, PassType, bDirectStaticLookup ? "static_direct" : "static_key");
 					if (!Existing)
 					{
-						TraceMeshSelection(&Resolved, Key.Pass, "static_miss");
+						TraceMeshSelection(&Resolved, PassType, "static_miss");
 						if (bSolid && Uniform.Buffer) Owner->RequestStaticMeshUpdate();
 						AllHit = false;
 						continue;
 					}
-					require(Existing.MeshPass == Key);
+					require(Existing.MeshPass == PassType);
 					Entry.Selected = DrawLists->GetCommand(Existing);
 					require(Entry.Selected);
-					TraceMeshSelection(&Resolved, Key.Pass, "static_hit");
-					if (Key.Pass == EMeshPipelinePass::ShadowDepth) ++Resolved.SelectedShadowCommands;
+					TraceMeshSelection(&Resolved, PassType, "static_hit");
+					if (PassType == EMeshPipelinePass::ShadowDepth) ++Resolved.SelectedShadowCommands;
 					if (Material) continue;
-					TraceMeshSelection(&Resolved, Key.Pass, "group_refresh");
+					TraceMeshSelection(&Resolved, PassType, "group_refresh");
 					Material = std::move(CachedMaterial);
 					Material->CollectionUniforms = GroupCollections[Draw.MaterialUniformIndex];
 					if (Uniform.Buffer) Material->Uniform = Uniform;
@@ -221,7 +218,7 @@ namespace Durin
 						Resolved.DirectionalShadowTexture, Resolved.DirectionalShadowSampler, Material->Surface))
 						return false;
 				}
-				Record.bReusedAllCommands = AllHit && Any;
+				Record.bReusedAllCommands = AllHit;
 				return true;
 			}
 		};
@@ -254,7 +251,8 @@ namespace Durin
 		check(IsInRenderingThread());
 		checkf(!CommandList.IsInsideRenderPass(), "StaticMesh resource preparation must occur before the scene render pass.");
 		TraceMeshView(&ResolvedView, "receiver");
-		ResolvedView.Draws.assign(PreparedView.GetNumSections(), {});
+		ResolvedView.Draws.clear();
+		ResolvedView.Draws.resize(PreparedView.GetNumSections());
 		ResolvedView.FallbackPrimitiveUniforms.clear();
 		ResolvedView.MaterialUniforms.clear();
 		ResolvedView.ViewUniforms = {};
@@ -287,7 +285,8 @@ namespace Durin
 		check(!CommandList.IsInsideRenderPass());
 		check(PreparedView.Translucent.empty());
 		TraceMeshView(&ResolvedView, "cascade");
-		ResolvedView.Draws.assign(PreparedView.GetNumSections(), {});
+		ResolvedView.Draws.clear();
+		ResolvedView.Draws.resize(PreparedView.GetNumSections());
 		ResolvedView.FallbackPrimitiveUniforms.clear();
 		ResolvedView.MaterialUniforms.clear();
 		ResolvedView.ViewUniforms = {};
@@ -322,11 +321,10 @@ namespace Durin
 		FStaticMeshSectionResourceContext::FKey Key{};
 		FRenderResourceGeneration Generation;
 		if (bRetained) Generation = Coordinator.GetGeneration_RenderThread();
-		FResolvedMeshDrawRecord::FPass Entry;
+		FMeshPassShaderBindings Pipeline;
 		if (Pass != EMeshPipelinePass::GBuffer)
-			Entry = SelectStaticPipeline(Resolved, Prepared, Draw, Pass,
+			Pipeline = SelectStaticPipeline(Resolved, Prepared, Draw, Pass,
 				bRetained ? &Generation : nullptr, State->bUseRetainedPipelines);
-		auto& Pipeline = Entry.ShaderBindings;
 		uint64 ReleaseEpoch = 0;
 		if (bRetained)
 		{
@@ -335,11 +333,7 @@ namespace Durin
 			Key = {Draw.Command.get(), Pass};
 			if (const auto Found = ResourceContext->Entries.find(Key); Found != ResourceContext->Entries.end())
 			{
-				if (Found->second.ShaderBindings)
-				{
-					Pipeline = Found->second.ShaderBindings;
-					Record.Passes[{Pass}] = std::move(Entry);
-				}
+				if (Found->second.ShaderBindings) Record.AddPass(Found->second.ShaderBindings);
 				return true;
 			}
 		}
@@ -361,7 +355,7 @@ namespace Durin
 		{
 			ResourceContext->Entries.emplace(Key, FStaticMeshSectionResourceContext::FEntry{Draw.Command, Pipeline});
 		}
-		if (Pipeline) Record.Passes[{Pass}] = std::move(Entry);
+		if (Pipeline) Record.AddPass(std::move(Pipeline));
 		return true;
 	}
 
@@ -372,7 +366,7 @@ namespace Durin
 		check(CommandList.IsInsideRenderPass());
 		FMeshDrawCommandStateCache BindingGroup;
 		auto& Observations = ResolvedView.Observations;
-		const auto& Pass = std::as_const(ResolvedView).GetMeshDrawCommandPass({EMeshPipelinePass::ShadowDepth});
+		const auto& Pass = std::as_const(ResolvedView).GetMeshDrawCommandPass(EMeshPipelinePass::ShadowDepth);
 		const auto Result = Pass.Draw(CommandList, {.PassParameters = PassParameters}, &BindingGroup);
 		Observations.AttemptedDraws += Result.Attempted;
 		Observations.SuccessfulDraws += Result.Successful;
@@ -524,7 +518,7 @@ namespace Durin
 			FStaticMeshCommandBuildContext BuildContext{.Commands = Commands, .Scene = *Scene, .Renderer = StaticMeshes,
 				.Storage = Storage, .MaterialCapture = MaterialCapture};
 			FMeshDrawCommandBindingCache Bindings;
-			FCachedPassMeshDrawListContext DrawListContext(Storage, {Pass}, Bindings, &BuildContext);
+			FCachedPassMeshDrawListContext DrawListContext(Storage, Pass, Bindings, &BuildContext);
 			auto Processor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass, &DrawListContext);
 			if (!Processor->IsEnabled(Config)) continue;
 			for (auto* Primitive : SceneInfos)
@@ -708,10 +702,10 @@ namespace Durin
 			{
 				if (!ResolvedView.IsReady(Draw)) continue;
 				auto& Required = Requests[Draw.MaterialUniformIndex];
-				for (auto& [Key, Entry] : ResolvedView.Draws[Draw.ResolvedIndex].Passes)
+				for (auto& Entry : ResolvedView.Draws[Draw.ResolvedIndex].Passes.View())
 				{
 					Entry.Selected = nullptr;
-					if (Entry.ShaderBindings) Required |= PassBit(FState::MaterialPass(Entry.ShaderBindings));
+					Required |= PassBit(FState::MaterialPass(Entry.ShaderBindings));
 				}
 			}
 		});
@@ -874,10 +868,10 @@ namespace Durin
 			}
 			if (Record.bReusedAllCommands) ++ResolvedView.Observations.PersistentCommandHits;
 			else ++ResolvedView.Observations.PersistentCommandMisses;
-			for (auto& [PassKey, Entry] : Record.Passes)
+			for (auto& Entry : Record.Passes.View())
 			{
 				auto& Pipeline = Entry.ShaderBindings;
-				if (!Pipeline) continue;
+				const auto PassType = Pipeline.GetPass();
 				const auto Pass = FState::MaterialPass(Pipeline);
 				const auto& Material = ResolvedView.MaterialUniforms[Draw.MaterialUniformIndex][Pass];
 				auto PreparePass = [&]() -> FShaderCompletion {
@@ -888,12 +882,12 @@ namespace Durin
 						return FShaderCompletion::Failure("Mesh shaders or pipeline initializer unavailable.");
 					FMeshDrawCommandBuildInput Input{Commands, *Primitive, Draw, Pipeline, *Material,
 						ResolvedView.GetFallbackPrimitiveUniform(Draw.PrimitiveIndex), ResolvedView.ViewUniforms[Pass]};
-					return Visit(Input, *Factory, PassKey, Selected);
+					return Visit(Input, *Factory, PassType, Selected);
 				};
 				if (const auto Result = PreparePass(); !Result)
 				{
-					DURIN_ERROR("Mesh pass preparation failed: pass={}, error={}", static_cast<uint8>(PassKey.Pass), Result.Error);
-					if (PassKey.Pass == EMeshPipelinePass::SingleLayerWaterDepth || PassKey.Pass == EMeshPipelinePass::SingleLayerWater)
+					DURIN_ERROR("Mesh pass preparation failed: pass={}, error={}", static_cast<uint8>(PassType), Result.Error);
+					if (PassType == EMeshPipelinePass::SingleLayerWaterDepth || PassType == EMeshPipelinePass::SingleLayerWater)
 					{
 						Pipeline = {};
 						continue;
@@ -912,9 +906,9 @@ namespace Durin
 	{
 		return FState::VisitDrawPasses(Commands, BindingCache, PreparedView, ResolvedView,
 			[&](const FMeshDrawCommandBuildInput& Input, const FMeshVertexFactoryImplementation& Factory,
-				FMeshPassKey PassKey, const FMeshDrawCommand* Cached) -> FShaderCompletion {
+				EMeshPipelinePass PassType, const FMeshDrawCommand* Cached) -> FShaderCompletion {
 				if (Cached) return {};
-				return FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, PassKey.Pass)
+				return FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, PassType)
 					.CheckMeshDrawResources(MakeMeshPassProcessorBatch(Input, Factory), Input, BindingCache);
 			});
 	}
@@ -930,25 +924,26 @@ namespace Durin
 				&& (Buffers->DynamicContext != ResolvedView.GPUSceneDynamicContext
 					|| !Buffers->InstanceIds || (BindingSource == EGPUSceneBindingSource::Native
 						&& (!Buffers->SceneData[0] || !Buffers->SceneData[1])))) return false;
-		ResolvedView.MeshDrawCommandPasses.clear();
+		ResolvedView.MeshDrawCommandPasses = {};
 		if (ResolvedView.SelectedShadowCommands)
-			ResolvedView.GetMeshDrawCommandPass({EMeshPipelinePass::ShadowDepth})
+			ResolvedView.GetMeshDrawCommandPass(EMeshPipelinePass::ShadowDepth)
 				.ReserveCachedCommands(ResolvedView.SelectedShadowCommands);
 
 		ResolvedView.DynamicInstancingInstanceIds = {};
 		struct FDynamicPass
 		{
 			FDynamicPass(FParallelMeshDrawCommandPass& Pass, FMeshDrawCommandBindingCache& Cache)
-				: Context(Pass, Cache), Processor(FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass.GetPass().Pass, &Context)) {}
+				: Context(Pass, Cache), Processor(FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, Pass.GetPass(), &Context)) {}
 			FDynamicPassMeshDrawListContext Context;
 			std::unique_ptr<FMeshPassProcessor> Processor;
 		};
-		std::map<FMeshPassKey, FDynamicPass> DynamicPasses;
+		// Each processor borrows its in-place context until this view finishes building commands.
+		std::array<std::optional<FDynamicPass>, MeshPassSlotCount> DynamicPasses;
 		return FState::VisitDrawPasses(Commands, BindingCache, PreparedView, ResolvedView,
 			[&](FMeshDrawCommandBuildInput& Input, const FMeshVertexFactoryImplementation& Factory,
-				FMeshPassKey PassKey, const FMeshDrawCommand* Cached) -> FShaderCompletion {
+				EMeshPipelinePass PassType, const FMeshDrawCommand* Cached) -> FShaderCompletion {
 				const auto& Draw = Input.Draw;
-				auto& MeshPass = ResolvedView.GetMeshDrawCommandPass(PassKey);
+				auto& MeshPass = ResolvedView.GetMeshDrawCommandPass(PassType);
 				const auto& SceneData = ResolvedView.GPUScenePrimitives[Draw.PrimitiveIndex];
 				const auto* Buffers = Factory.SupportsGPUScene() ? SceneData.Buffers.get() : nullptr;
 				const uint32 InstanceOffset = Buffers ? SceneData.InstanceIdOffset : INDEX_NONE_U32;
@@ -965,21 +960,22 @@ namespace Durin
 
 				if (!Cached)
 				{
-					TraceMeshSelection(&ResolvedView, PassKey.Pass, "dynamic_build");
-					auto& Dynamic = DynamicPasses.try_emplace(PassKey, MeshPass, BindingCache).first->second;
-					return Dynamic.Processor->BuildMeshDrawCommands(MakeMeshPassProcessorBatch(Input, Factory), Input);
+					TraceMeshSelection(&ResolvedView, PassType, "dynamic_build");
+					auto& Dynamic = DynamicPasses[static_cast<size_t>(PassType)];
+					if (!Dynamic) Dynamic.emplace(MeshPass, BindingCache);
+					return Dynamic->Processor->BuildMeshDrawCommands(MakeMeshPassProcessorBatch(Input, Factory), Input);
 				}
 				const FMeshPassBindings* Bindings = nullptr;
 				const auto Built = MeshPass.PreparePassBindings(Input, BindingCache, Bindings);
 				if (!Built) return Built;
 				MeshPass.AddCachedMeshDrawCommand(*Cached, Bindings,
-					PassKey.Pass == EMeshPipelinePass::ShadowDepth ? Draw.RasterBias : std::nullopt, InstanceOffset, Draw.ResolvedIndex);
+					PassType == EMeshPipelinePass::ShadowDepth ? Draw.RasterBias : std::nullopt, InstanceOffset, Draw.ResolvedIndex);
 				return {};
 			});
 	}
 
 	auto FStaticMeshRenderer::ExecutePreparedDraw_RenderThread(
-		FRHICommandListImmediate& CommandList, const FPreparedStaticMeshDraw& Item, FResolvedStaticMeshView& ResolvedView, FMeshPassKey Pass, FMeshDrawCommandStateCache* BindingGroup, const FInstanceCullingDrawParams* PassParameters
+		FRHICommandListImmediate& CommandList, const FPreparedStaticMeshDraw& Item, FResolvedStaticMeshView& ResolvedView, EMeshPipelinePass Pass, FMeshDrawCommandStateCache* BindingGroup, const FInstanceCullingDrawParams* PassParameters
 	) -> void
 	{
 		check(IsInRenderingThread());
@@ -996,14 +992,14 @@ namespace Durin
 	}
 
 	auto FStaticMeshRenderer::ExecutePass_RenderThread(FRHICommandListImmediate& CommandList,
-		FResolvedStaticMeshView& ResolvedView, FMeshPassKey PassKey, EMeshBasePass Bucket, const FSceneView& View, const FInstanceCullingDrawParams* PassParameters) -> void
+		FResolvedStaticMeshView& ResolvedView, EMeshPipelinePass PassType, EMeshBasePass Bucket, const FSceneView& View, const FInstanceCullingDrawParams* PassParameters) -> void
 	{
 		check(IsInRenderingThread()); check(CommandList.IsInsideRenderPass());
-		const auto& Pass = std::as_const(ResolvedView).GetMeshDrawCommandPass(PassKey);
+		const auto& Pass = std::as_const(ResolvedView).GetMeshDrawCommandPass(PassType);
 		const auto Range = Pass.GetBasePassRange(Bucket);
 		if (!Range.NumCommands) return;
 		FParallelCommandListSet ParallelCommandLists(View, CommandList);
-		if (PassKey.Pass == EMeshPipelinePass::HybridSky)
+		if (PassType == EMeshPipelinePass::HybridSky)
 		{
 			// Only fill pixels at clear depth, regardless of the authored mesh's distance.
 			const float FarDepth = View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.0f : 1.0f;
@@ -1036,7 +1032,7 @@ namespace Durin
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ExecuteGBuffer");
 		check(IsInRenderingThread()); check(CommandList.IsInsideRenderPass() != bool(CompletePass));
-		const auto& Pass = std::as_const(ResolvedView).GetMeshDrawCommandPass({EMeshPipelinePass::GBuffer});
+		const auto& Pass = std::as_const(ResolvedView).GetMeshDrawCommandPass(EMeshPipelinePass::GBuffer);
 		auto& O = ResolvedView.Observations;
 		auto* Statistics = ResolvedView.GBufferPassStats;
 		if (Statistics) Statistics->DrawData.clear();
@@ -1053,10 +1049,6 @@ namespace Durin
 	auto FStaticMeshRenderer::PrepareGBufferPipelines_RenderThread(const FPreparedStaticMeshView& PreparedView,
 		FResolvedStaticMeshView& ResolvedView) -> bool
 	{
-		for (auto& Record : ResolvedView.Draws)
-		{
-			Record.Passes.erase({EMeshPipelinePass::GBuffer});
-		}
 		const bool bModelData = PreparedView.GBufferLayout == EGBufferLayout::WithModelData;
 		const auto Generation = Coordinator.GetGeneration_RenderThread();
 		const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
@@ -1074,9 +1066,8 @@ namespace Durin
 				const bool CanReuse = State->bUseRetainedPipelines && CanRetainSection(Primitive, Item)
 					&& Factory && Factory->GetLayoutKey() == Key.LayoutKey && Key.Material == Item.Command->Material.PlanningPassIdentity
 					&& IsGBufferLayoutSupported(Key.Material, bModelData) && ResolveMeshVertexDeclaration(*Primitive, Item);
-				auto Entry = SelectStaticPipeline(ResolvedView, PreparedView, Item, EMeshPipelinePass::GBuffer,
+				auto Pipeline = SelectStaticPipeline(ResolvedView, PreparedView, Item, EMeshPipelinePass::GBuffer,
 					CanReuse ? &Generation : nullptr, State->bUseRetainedPipelines);
-				auto& Pipeline = Entry.ShaderBindings;
 				if (Pipeline)
 				{
 					TraceMeshSelection(&ResolvedView, EMeshPipelinePass::GBuffer, "retained_pipeline");
@@ -1088,8 +1079,7 @@ namespace Durin
 				}
 				ResolvedView.Draws[Item.ResolvedIndex].bReady = ResolvedView.IsReady(Item) && bool(Pipeline);
 				Ready = Pipeline && Ready;
-				ResolvedView.Draws[Item.ResolvedIndex].Passes[{EMeshPipelinePass::GBuffer}] = std::move(Entry);
-
+				if (Pipeline) ResolvedView.Draws[Item.ResolvedIndex].AddPass(std::move(Pipeline));
 			}
 		});
 		return Ready;

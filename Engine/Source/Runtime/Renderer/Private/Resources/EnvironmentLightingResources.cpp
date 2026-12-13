@@ -164,7 +164,7 @@ namespace Durin
                 Graph.AddRasterPass(std::format("Sky.MeshCapture.Face{}", Face), Parameters,
                     [&Meshes, &View, &Resolved, Params = &Parameters.Get()](FRHICommandListImmediate& Cmd) {
                         RendererPrivate::SetViewportAndScissor(Cmd, View.ViewRect);
-                        Meshes.ExecutePass_RenderThread(Cmd, Resolved, {RendererPrivate::EMeshPipelinePass::Sky},
+                        Meshes.ExecutePass_RenderThread(Cmd, Resolved, RendererPrivate::EMeshPipelinePass::Sky,
                             EMeshBasePass::Opaque, View, &Params->InstanceCulling);
                     }, Raster);
             }

@@ -23,7 +23,6 @@ namespace Durin
 	struct FInstanceCullingDrawParams;
 	struct FResolvedStaticMeshView;
 	namespace RendererPrivate { struct FMeshPassShaderBindings; class FMeshPassProcessor; }
-	struct FResolvedMeshDrawRecord;
 	struct FPreparedStaticMeshDraw;
 	struct FPreparedStaticMeshPrimitive;
 	struct FMaterialRenderData;
@@ -61,9 +60,9 @@ namespace Durin
 			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView,
 			FStaticMeshSectionResourceContext* ResourceContext = nullptr) -> FGeometryResolutionResult;
 		auto ExecutePass_RenderThread(FRHICommandListImmediate& CommandList, FResolvedStaticMeshView& ResolvedView,
-			RendererPrivate::FMeshPassKey Pass, EMeshBasePass Bucket, const FSceneView& View, const FInstanceCullingDrawParams* PassParameters = nullptr) -> void;
+			RendererPrivate::EMeshPipelinePass Pass, EMeshBasePass Bucket, const FSceneView& View, const FInstanceCullingDrawParams* PassParameters = nullptr) -> void;
 		auto ExecutePreparedDraw_RenderThread(
-			FRHICommandListImmediate& CommandList, const FPreparedStaticMeshDraw& Draw, FResolvedStaticMeshView& ResolvedView, RendererPrivate::FMeshPassKey Pass, FMeshDrawCommandStateCache* BindingGroup = nullptr, const FInstanceCullingDrawParams* PassParameters = nullptr
+			FRHICommandListImmediate& CommandList, const FPreparedStaticMeshDraw& Draw, FResolvedStaticMeshView& ResolvedView, RendererPrivate::EMeshPipelinePass Pass, FMeshDrawCommandStateCache* BindingGroup = nullptr, const FInstanceCullingDrawParams* PassParameters = nullptr
 		) -> void;
 		auto FinalizeExecution_RenderThread(FResolvedStaticMeshView& ResolvedView)
 			-> void;

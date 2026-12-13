@@ -210,7 +210,7 @@ namespace Durin
 		bool bReady = true;
 		bool bFrameDependent = false;
 		FMeshDrawCommandBindingCache BindingCache;
-		FParallelMeshDrawCommandPass CommandPass({EMeshPipelinePass::HitProxy});
+		FParallelMeshDrawCommandPass CommandPass(EMeshPipelinePass::HitProxy);
 		FDynamicPassMeshDrawListContext BindingContext(CommandPass, BindingCache);
 		auto LocalProcessor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::HitProxy, &BindingContext);
 		ForEachBasePassBucket(Prepared, [&](const auto& Bucket, EMeshBasePass) {

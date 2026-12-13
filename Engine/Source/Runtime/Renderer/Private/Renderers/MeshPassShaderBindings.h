@@ -57,7 +57,7 @@ namespace Durin::RendererPrivate
 			uint8 NumColorRenderTargets = 0);
 		auto GetState() const -> const FGraphicsMinimalPipelineStateInitializer& { return *Key.PipelineId; }
 		explicit operator bool() const { return bool(Key.PipelineId); }
-		auto GetPassKey() const -> FMeshPassKey { return {Key.Selection.Pass}; }
+		auto GetPass() const -> EMeshPipelinePass { return Key.Selection.Pass; }
 		auto GetStaticVariant() const -> FStaticMeshCommandVariant
 		{
 			return Key.Selection.GetStaticVariant(GetState());

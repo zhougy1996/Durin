@@ -1516,23 +1516,23 @@ namespace
 				auto Command = Index == 1 ? Second : First;
 				if (Index == 2) Command.DepthBias[0] = 1.f;
 				auto& Record = Resolved.Draws.emplace_back(); Record.bReady = true;
-				AddTestMeshDrawCommand(Resolved.GetMeshDrawCommandPass({EMeshPipelinePass::Forward}), Command, Index);
+				AddTestMeshDrawCommand(Resolved.GetMeshDrawCommandPass(EMeshPipelinePass::Forward), Command, Index);
 			}
 			ASSERT_TRUE(SetupMeshDrawCommands(Commands, Prepared, Resolved, true));
-			const auto Runs = BuildMeshDrawCommandRuns(Resolved.GetMeshDrawCommandPass({EMeshPipelinePass::Forward}).GetMeshDrawCommands(),
-                BuildMeshDrawCommandCullingPayloads(Prepared, Resolved, {EMeshPipelinePass::Forward}));
+			const auto Runs = BuildMeshDrawCommandRuns(Resolved.GetMeshDrawCommandPass(EMeshPipelinePass::Forward).GetMeshDrawCommands(),
+                BuildMeshDrawCommandCullingPayloads(Prepared, Resolved, EMeshPipelinePass::Forward));
 			ASSERT_EQ(Runs.size(), 3u);
 			EXPECT_EQ(Runs[0].FirstCommand, 0u);
 			EXPECT_EQ(Runs[0].NumCommands, 1u);
-			EXPECT_EQ(Resolved.GetMeshDrawCommandPass({EMeshPipelinePass::Forward}).GetMeshDrawCommands().size(), 4u);
-			const auto* Leader = Resolved.GetVisibleMeshDrawCommand(Prepared.Opaque[0], {EMeshPipelinePass::Forward});
-			const auto* Follower = Resolved.GetVisibleMeshDrawCommand(Prepared.Opaque[1], {EMeshPipelinePass::Forward});
+			EXPECT_EQ(Resolved.GetMeshDrawCommandPass(EMeshPipelinePass::Forward).GetMeshDrawCommands().size(), 4u);
+			const auto* Leader = Resolved.GetVisibleMeshDrawCommand(Prepared.Opaque[0], EMeshPipelinePass::Forward);
+			const auto* Follower = Resolved.GetVisibleMeshDrawCommand(Prepared.Opaque[1], EMeshPipelinePass::Forward);
 			ASSERT_TRUE(Leader && Follower);
 			EXPECT_EQ(Leader->NumInstances, 2u); EXPECT_EQ(Leader, Follower);
 			EXPECT_EQ(Leader->SourceDrawIndex, 0u);
-			EXPECT_TRUE(Resolved.GetVisibleMeshDrawCommand(Prepared.Opaque[2], {EMeshPipelinePass::Forward}));
-			EXPECT_TRUE(Resolved.GetVisibleMeshDrawCommand(Prepared.Opaque[3], {EMeshPipelinePass::Forward}));
-			EXPECT_TRUE(Resolved.GetVisibleMeshDrawCommand(Prepared.Translucent[0], {EMeshPipelinePass::Forward}));
+			EXPECT_TRUE(Resolved.GetVisibleMeshDrawCommand(Prepared.Opaque[2], EMeshPipelinePass::Forward));
+			EXPECT_TRUE(Resolved.GetVisibleMeshDrawCommand(Prepared.Opaque[3], EMeshPipelinePass::Forward));
+			EXPECT_TRUE(Resolved.GetVisibleMeshDrawCommand(Prepared.Translucent[0], EMeshPipelinePass::Forward));
 			Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 			const auto& Bytes = static_cast<FSceneBuffer*>(Resolved.DynamicInstancingInstanceIds.GetReference())->Bytes;
 			ASSERT_GE(Bytes.size(), 2 * sizeof(uint32));
@@ -1567,17 +1567,17 @@ namespace
                 Prepared.Opaque.push_back({.Command = Description, .ResolvedIndex = Index, .PrimitiveIndex = Index});
                 Resolved.Draws.emplace_back().bReady = Index != 1;
                 Resolved.GPUScenePrimitives.push_back({Buffers, Index, Index});
-                AddTestMeshDrawCommand(Resolved.GetMeshDrawCommandPass(Pipeline.GetPassKey()), Command, Index);
+                AddTestMeshDrawCommand(Resolved.GetMeshDrawCommandPass(Pipeline.GetPass()), Command, Index);
             }
             // Final admission removes a source without renumbering ResolvedIndex.
             Prepared.Opaque.erase(Prepared.Opaque.begin() + 1);
             ASSERT_TRUE(SetupMeshDrawCommands(Commands, Prepared, Resolved, true));
-            const auto& Pass = Resolved.GetMeshDrawCommandPass(Pipeline.GetPassKey());
+            const auto& Pass = Resolved.GetMeshDrawCommandPass(Pipeline.GetPass());
             ASSERT_EQ(Pass.GetMeshDrawCommands().size(), 2u);
-            EXPECT_EQ(Resolved.GetMeshDrawCommandPass(Pipeline.GetPassKey()).GetVisibleForSource(0), &Pass.GetMeshDrawCommands()[0]);
-            EXPECT_FALSE(Resolved.GetMeshDrawCommandPass(Pipeline.GetPassKey()).GetVisibleForSource(1));
+            EXPECT_EQ(Resolved.GetMeshDrawCommandPass(Pipeline.GetPass()).GetVisibleForSource(0), &Pass.GetMeshDrawCommands()[0]);
+            EXPECT_FALSE(Resolved.GetMeshDrawCommandPass(Pipeline.GetPass()).GetVisibleForSource(1));
             for (uint32 Source = 2; Source < 6; ++Source)
-                EXPECT_EQ(Resolved.GetMeshDrawCommandPass(Pipeline.GetPassKey()).GetVisibleForSource(Source), &Pass.GetMeshDrawCommands()[1]);
+                EXPECT_EQ(Resolved.GetMeshDrawCommandPass(Pipeline.GetPass()).GetVisibleForSource(Source), &Pass.GetMeshDrawCommands()[1]);
             EXPECT_EQ(Pass.GetMeshDrawCommands()[0].SourceDrawIndex, 0u);
             const auto& Group = Pass.GetMeshDrawCommands()[1];
             EXPECT_EQ(Group.SourceDrawIndex, 2u); EXPECT_EQ(Group.NumInstances, 4u);
@@ -1585,24 +1585,24 @@ namespace
 			FSceneUniformBuffer SceneUniforms;
 			FInstanceCullingResources CullingResources;
 			FInstanceCullingManager Manager(SceneUniforms, CullingResources);
-			auto Culling = Manager.CreateContext(Manager.RegisterView(FSceneView{}), Pipeline.GetPassKey());
+			auto Culling = Manager.CreateContext(Manager.RegisterView(FSceneView{}), Pipeline.GetPass());
 			FInstanceCullingAdmissionDiagnostics Diagnostics;
 			auto CullingCommands = FMeshCommandOneFrameArray(Pass.GetMeshDrawCommands().begin(), Pass.GetMeshDrawCommands().end());
-            EXPECT_FALSE(Culling->SetupDrawCommands(CullingCommands, BuildMeshDrawCommandCullingPayloads(Prepared, Resolved, Pipeline.GetPassKey()),
+            EXPECT_FALSE(Culling->SetupDrawCommands(CullingCommands, BuildMeshDrawCommandCullingPayloads(Prepared, Resolved, Pipeline.GetPass()),
 				nullptr, FInstanceCullingContext::MaximumGeneratedBytes, &Diagnostics));
 			EXPECT_EQ(Diagnostics.IncompatibleCandidates, 5u);
             const std::weak_ptr<const FGPUSceneBufferSet> OwnerLife = Buffers;
             Buffers.reset(); Resolved.GPUScenePrimitives.clear(); Resolved.GPUSceneBuffers.reset();
             EXPECT_FALSE(OwnerLife.expired()); // The pass owns its direct/fallback domain after preparation is released.
             const auto* Data = Pass.GetMeshDrawCommands().data();
-            EXPECT_EQ(Resolved.GetMeshDrawCommandPass(Pipeline.GetPassKey()).GetMeshDrawCommands().data(), Data);
+            EXPECT_EQ(Resolved.GetMeshDrawCommandPass(Pipeline.GetPass()).GetMeshDrawCommands().data(), Data);
             const auto OldFrame = GRenderFrameCounterRenderThread;
             ++GRenderFrameCounterRenderThread;
             const auto Expired = Pass.Draw(Commands);
             EXPECT_FALSE(Expired.bComplete); EXPECT_EQ(Expired.NativeSubmissions, 0u);
             EXPECT_FALSE(Pass.GetVisibleForSource(0));
             GRenderFrameCounterRenderThread = OldFrame;
-            Resolved.MeshDrawCommandPasses.clear();
+            Resolved.MeshDrawCommandPasses = {};
             EXPECT_TRUE(OwnerLife.expired());
             Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
         });
@@ -1688,7 +1688,7 @@ namespace
 			ASSERT_NE(InfoA, InfoB); ASSERT_EQ(Cache.GetCommand(InfoA), Cache.GetCommand(InfoB));
 			EXPECT_EQ(InfoA.StateBucketId, InfoB.StateBucketId);
 			{
-				FParallelMeshDrawCommandPass Frame({EMeshPipelinePass::Forward});
+				FParallelMeshDrawCommandPass Frame(EMeshPipelinePass::Forward);
 				Frame.AddCachedMeshDrawCommand(*Cache.GetCommand(InfoA), Frame.StoreUniqueBindings({}), {});
 				Frame.AddCachedMeshDrawCommand(*Cache.GetCommand(InfoB), Frame.StoreUniqueBindings({}), {});
 				auto InstanceA = Frame.GetMeshDrawCommands()[0], InstanceB = Frame.GetMeshDrawCommands()[1];
@@ -1712,7 +1712,7 @@ namespace
 					const auto OtherInfo = OtherScene.FindCachedCommand(SceneKey, *OtherSource);
 					ASSERT_EQ(OtherCommand, OtherInfo);
 					EXPECT_EQ(OtherInfo.StateBucketId, InfoA.StateBucketId);
-					FParallelMeshDrawCommandPass OtherFrame({EMeshPipelinePass::Forward});
+					FParallelMeshDrawCommandPass OtherFrame(EMeshPipelinePass::Forward);
 					OtherFrame.AddCachedMeshDrawCommand(*OtherScene.GetCommand(OtherInfo), OtherFrame.StoreUniqueBindings({}), {});
 					auto OtherVisible = OtherFrame.GetMeshDrawCommands().back();
 					EXPECT_FALSE(InstanceA.MatchesForDynamicInstancing(OtherVisible));
@@ -1782,7 +1782,7 @@ namespace
                 Command.DepthBias[0] = Index < 64 ? 0.f : 1.f;
                 Command.FragmentBindings.Shader = Shader;
                 auto& Record = Resolved.Draws.emplace_back(); Record.bReady = true;
-                AddTestMeshDrawCommand(Resolved.GetMeshDrawCommandPass({EMeshPipelinePass::GBuffer}), Command, Index);
+                AddTestMeshDrawCommand(Resolved.GetMeshDrawCommandPass(EMeshPipelinePass::GBuffer), Command, Index);
             }
             ASSERT_TRUE(SetupMeshDrawCommands(Executor.GetImmediateCommandList(), Prepared, Resolved, false));
             FSceneUniformBuffer SceneUniforms;
@@ -1793,10 +1793,10 @@ namespace
             View.ViewLocation = FVector3(1099511627776.0, 0.0, 0.0);
             const auto SecondView = Manager.RegisterView(View);
             auto MakeContext = [&](uint32 Id) {
-                auto Context = Manager.CreateContext(Id, {EMeshPipelinePass::GBuffer});
-                auto Visible = Resolved.GetMeshDrawCommandPass({EMeshPipelinePass::GBuffer}).GetMeshDrawCommands();
+                auto Context = Manager.CreateContext(Id, EMeshPipelinePass::GBuffer);
+                auto Visible = Resolved.GetMeshDrawCommandPass(EMeshPipelinePass::GBuffer).GetMeshDrawCommands();
                 FMeshCommandOneFrameArray Commands(Visible.begin(), Visible.end());
-                auto Sources = BuildMeshDrawCommandCullingPayloads(Prepared, Resolved, {EMeshPipelinePass::GBuffer});
+                auto Sources = BuildMeshDrawCommandCullingPayloads(Prepared, Resolved, EMeshPipelinePass::GBuffer);
                 auto TemporaryOwner = std::make_shared<FGPUSceneBufferSet>(*Sources.front().SceneData.Buffers);
                 const std::weak_ptr<const FGPUSceneBufferSet> PreparationLife = TemporaryOwner;
                 for (auto& Source : Sources) Source.SceneData.Buffers = TemporaryOwner;

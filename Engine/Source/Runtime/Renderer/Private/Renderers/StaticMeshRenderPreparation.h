@@ -9,6 +9,7 @@
 #include "RendererAPI.h"
 
 #include "Renderers/MeshRenderPreparationCommon.h"
+#include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/SurfaceMaterial.h"
 #include "Renderers/SceneTextures.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -441,10 +442,15 @@ namespace Durin
 		std::map<RendererPrivate::ESurfaceMaterialPass, FRHIUniformBufferRange> ViewUniforms;
 		// Typed surface resources can be shared by compatible mesh passes.
 		std::vector<std::map<RendererPrivate::ESurfaceMaterialPass, std::optional<FMaterialUniform>>> MaterialUniforms;
-		std::map<RendererPrivate::FMeshPassKey, std::shared_ptr<RendererPrivate::FParallelMeshDrawCommandPass>> MeshDrawCommandPasses;
-		RENDERER_API auto GetMeshDrawCommandPass(RendererPrivate::FMeshPassKey Pass) -> RendererPrivate::FParallelMeshDrawCommandPass&;
-		RENDERER_API auto GetMeshDrawCommandPass(RendererPrivate::FMeshPassKey Pass) const -> const RendererPrivate::FParallelMeshDrawCommandPass&;
-		RENDERER_API auto GetVisibleMeshDrawCommand(const FPreparedStaticMeshDraw& Draw, RendererPrivate::FMeshPassKey Pass) const
+		struct FMeshPassDeleter
+		{
+			RENDERER_API auto operator()(RendererPrivate::FParallelMeshDrawCommandPass* Pass) const -> void;
+		};
+		using FMeshPassPtr = std::unique_ptr<RendererPrivate::FParallelMeshDrawCommandPass, FMeshPassDeleter>;
+		std::array<FMeshPassPtr, RendererPrivate::MeshPassSlotCount> MeshDrawCommandPasses;
+		RENDERER_API auto GetMeshDrawCommandPass(RendererPrivate::EMeshPipelinePass Pass) -> RendererPrivate::FParallelMeshDrawCommandPass&;
+		RENDERER_API auto GetMeshDrawCommandPass(RendererPrivate::EMeshPipelinePass Pass) const -> const RendererPrivate::FParallelMeshDrawCommandPass&;
+		RENDERER_API auto GetVisibleMeshDrawCommand(const FPreparedStaticMeshDraw& Draw, RendererPrivate::EMeshPipelinePass Pass) const
 			-> const RendererPrivate::FVisibleMeshDrawCommand*;
 		FRHITexture* DirectionalShadowTexture = nullptr;
 		FRHISampler* DirectionalShadowSampler = nullptr;

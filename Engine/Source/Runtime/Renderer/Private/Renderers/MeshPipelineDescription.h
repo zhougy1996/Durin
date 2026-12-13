@@ -62,14 +62,9 @@ namespace Durin::RendererPrivate
 		SingleLayerWaterDepth,
 		Sky,
 		HybridSky,
+		Num,
 	};
-
-	// Identifies a mesh pass independently of its instance-selection algorithm.
-	struct FMeshPassKey
-	{
-		EMeshPipelinePass Pass = EMeshPipelinePass::Forward;
-		auto operator<=>(const FMeshPassKey&) const = default;
-	};
+	inline constexpr size_t MeshPassSlotCount = static_cast<size_t>(EMeshPipelinePass::Num);
 
 	// Variants of a pass that may be published simultaneously for one static mesh.
 	struct FStaticMeshCommandVariant

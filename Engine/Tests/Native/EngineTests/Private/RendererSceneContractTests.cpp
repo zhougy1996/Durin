@@ -4116,11 +4116,12 @@ TEST(FRendererSceneContractTests, ShadowOnlyPendingComponentIsExcludedFromItsOwn
     FResolvedStaticMeshView Ready;
     Ready.Draws.resize(2); for (auto& Draw : Ready.Draws) Draw.bReady = true;
     std::array Shadows{Receiver, Receiver};
-    std::array Resources{Ready, Ready};
-    Resources[1].Draws[0].bReady = false;
+    FResolvedStaticMeshView Pending;
+    Pending.Draws.resize(2);
+    Pending.Draws[1].bReady = true;
     EXPECT_EQ(AdmitStaticMeshDraws(Receiver, Ready), 0u);
-    EXPECT_EQ(AdmitStaticMeshDraws(Shadows[0], Resources[0]), 0u);
-    EXPECT_EQ(AdmitStaticMeshDraws(Shadows[1], Resources[1]), 1u);
+    EXPECT_EQ(AdmitStaticMeshDraws(Shadows[0], Ready), 0u);
+    EXPECT_EQ(AdmitStaticMeshDraws(Shadows[1], Pending), 1u);
     EXPECT_EQ(Receiver.Opaque.size(), 2u);
     EXPECT_EQ(Shadows[0].Opaque.size(), 2u);
     ASSERT_EQ(Shadows[1].Opaque.size(), 1u);

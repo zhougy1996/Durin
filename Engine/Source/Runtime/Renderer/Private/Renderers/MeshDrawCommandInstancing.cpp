@@ -281,7 +281,7 @@ namespace Durin::RendererPrivate
 		{ return A.Buffers && B.Buffers && (A.Buffers == B.Buffers || A.Buffers->SceneData == B.Buffers->SceneData); }
 	}
 	auto BuildMeshDrawCommandCullingPayloads(const FPreparedStaticMeshView& Prepared,
-		const FResolvedStaticMeshView& Resolved, FMeshPassKey Pass) -> std::vector<FMeshDrawCommandCullingPayload>
+		const FResolvedStaticMeshView& Resolved, EMeshPipelinePass Pass) -> std::vector<FMeshDrawCommandCullingPayload>
 	{
 		std::vector<FMeshDrawCommandCullingPayload> Sources(Resolved.Draws.size());
 		for (uint32 Index = 0; Index < Prepared.GetNumSections(); ++Index)
@@ -297,7 +297,7 @@ namespace Durin::RendererPrivate
 					[](const auto& Element) { return Element.InputRate == FRHIVertexElementIdentity::EInputRate::Instance; });
 			Source.bSupportsDynamicInstancing = bCanUseInstanceIds && Source.SceneData.RangeInstanceCount == 0;
 			Source.bSupportsInstanceCulling = bCanUseInstanceIds && Draw.Command->Geometry.bIndexed
-				&& (Pass.Pass != EMeshPipelinePass::GBuffer || Draw.Command->bSupportsGBuffer) && Primitive->WorldBounds.bIsValid
+				&& (Pass != EMeshPipelinePass::GBuffer || Draw.Command->bSupportsGBuffer) && Primitive->WorldBounds.bIsValid
 				&& Math::IsFinite(Primitive->WorldBounds.Min) && Math::IsFinite(Primitive->WorldBounds.Max);
 		}
 		return Sources;
@@ -391,7 +391,7 @@ namespace Durin::RendererPrivate
 	{
 		std::vector<uint32> MergedIds;
 		std::vector<const FPreparedStaticMeshDraw*> SourceDraws(Resolved.Draws.size());
-		const auto Sources = BuildMeshDrawCommandCullingPayloads(Prepared, Resolved, {EMeshPipelinePass::Forward});
+		const auto Sources = BuildMeshDrawCommandCullingPayloads(Prepared, Resolved, EMeshPipelinePass::Forward);
 		std::vector<EMeshBasePass> SourcePasses(Resolved.Draws.size());
 		Resolved.GPUSceneBuffers.reset();
 		for (const auto& Primitive : Resolved.GPUScenePrimitives) if (Primitive.Buffers)
@@ -407,12 +407,12 @@ namespace Durin::RendererPrivate
 			SourcePasses[Draw.ResolvedIndex] = Index < Prepared.Opaque.size() ? EMeshBasePass::Opaque
 				: Index < Prepared.Opaque.size() + Prepared.Masked.size() ? EMeshBasePass::Masked : EMeshBasePass::Translucent;
 		}
-		for (auto& [PassKey, Entry] : Resolved.MeshDrawCommandPasses)
+		for (const auto& Entry : Resolved.MeshDrawCommandPasses)
 		{
+			if (!Entry || Entry->VisibleMeshDrawCommands.empty()) continue;
 			auto& Target = *Entry;
-			const auto Pass = PassKey.Pass;
+			const auto Pass = Target.GetPass();
 			const bool bWaterPass = Pass == EMeshPipelinePass::SingleLayerWater || Pass == EMeshPipelinePass::SingleLayerWaterDepth;
-			if (Target.VisibleMeshDrawCommands.empty()) continue;
 			require(!Target.bFinalized);
 			auto& Visible = Target.VisibleMeshDrawCommands;
 			std::ranges::sort(Visible, {}, &FVisibleMeshDrawCommand::SourceDrawIndex);
@@ -477,13 +477,16 @@ namespace Durin::RendererPrivate
 		if (MergedIds.size() > UINT32_MAX / sizeof(uint32) || !Resolved.GPUSceneDynamicContext) return false;
 		Resolved.DynamicInstancingInstanceIds = Resolved.GPUSceneDynamicContext->UploadInstanceIds(Commands, MergedIds, Graph);
 		if (!Resolved.DynamicInstancingInstanceIds) return false;
-		for (auto& [Pass, Target] : Resolved.MeshDrawCommandPasses)
+		for (const auto& Target : Resolved.MeshDrawCommandPasses)
+		{
+			if (!Target) continue;
 			for (auto& Item : Target->VisibleMeshDrawCommands)
 				if (Item.InstanceIdStream == FInstanceCullingDrawParams::Dynamic)
 				{
 					Target->InstanceIdBuffer = Resolved.DynamicInstancingInstanceIds;
 					Item.InstanceBuffer = Target->InstanceIdBuffer;
 				}
+		}
 		return true;
 	}
 }

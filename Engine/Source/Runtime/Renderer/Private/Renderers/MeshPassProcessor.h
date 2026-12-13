@@ -168,7 +168,7 @@ namespace Durin::RendererPrivate
 		bool bSupportsInstanceCulling = false;
 	};
 	RENDERER_API auto BuildMeshDrawCommandCullingPayloads(const FPreparedStaticMeshView& Prepared,
-		const FResolvedStaticMeshView& Resolved, FMeshPassKey Pass) -> std::vector<FMeshDrawCommandCullingPayload>;
+		const FResolvedStaticMeshView& Resolved, EMeshPipelinePass Pass) -> std::vector<FMeshDrawCommandCullingPayload>;
 	using FMeshCommandOneFrameArray = std::vector<FVisibleMeshDrawCommand>;
 	RENDERER_API auto BuildMeshDrawCommandRuns(std::span<const FVisibleMeshDrawCommand> Visible, std::span<const FMeshDrawCommandCullingPayload> Sources) -> std::vector<FMeshDrawCommandRun>;
 	// Preparation owns publication and in-place compaction. Recording only borrows spans.
@@ -182,10 +182,10 @@ namespace Durin::RendererPrivate
 	// One prepared pass list and its source mapping; resources are retained once per owner.
 	struct FParallelMeshDrawCommandPass
 	{
-		explicit FParallelMeshDrawCommandPass(FMeshPassKey InPass = {}) : Pass(InPass) {}
+		explicit FParallelMeshDrawCommandPass(EMeshPipelinePass InPass = EMeshPipelinePass::Forward) : Pass(InPass) {}
 		FParallelMeshDrawCommandPass(const FParallelMeshDrawCommandPass&) = delete;
 		auto operator=(const FParallelMeshDrawCommandPass&) -> FParallelMeshDrawCommandPass& = delete;
-		auto GetPass() const -> FMeshPassKey { return Pass; }
+		auto GetPass() const -> EMeshPipelinePass { return Pass; }
 		auto GetMeshDrawCommands() const -> std::span<const FVisibleMeshDrawCommand> { return VisibleMeshDrawCommands; }
 		auto ReserveCachedCommands(size_t Count) -> void { VisibleMeshDrawCommands.reserve(Count); }
 		auto GetBasePassRange(EMeshBasePass Bucket) const -> FMeshDrawCommandRun { return BasePassRanges[static_cast<uint32>(Bucket)]; }
@@ -229,7 +229,7 @@ namespace Durin::RendererPrivate
 		FBufferRHIRef InstanceIdBuffer;
 		std::array<FMeshDrawCommandRun, 3> BasePassRanges{};
 		bool bFinalized = false;
-		FMeshPassKey Pass;
+		EMeshPipelinePass Pass;
 		std::shared_ptr<FInstanceCullingContext> InstanceCullingContext;
 	};
 
@@ -370,7 +370,7 @@ namespace Durin::RendererPrivate
 	class FCachedPassMeshDrawListContext final : public FMeshPassDrawListContext
 	{
 	public:
-		FCachedPassMeshDrawListContext(FCachedMeshDrawCommandStorage& InStorage, FMeshPassKey InPass, FMeshDrawCommandBindingCache& Cache, FStaticMeshCommandBuildContext* StaticContext = nullptr)
+		FCachedPassMeshDrawListContext(FCachedMeshDrawCommandStorage& InStorage, EMeshPipelinePass InPass, FMeshDrawCommandBindingCache& Cache, FStaticMeshCommandBuildContext* StaticContext = nullptr)
 			: FMeshPassDrawListContext(Cache, StaticContext), Storage(InStorage), Pass(InPass) {}
 		// Each accepted pipeline variant finalizes one command for this pass.
 		auto AddCommand(FMeshDrawCommand& Initializer) -> FMeshDrawCommand& override { Initializer.bFinalized = false; return Initializer; }
@@ -379,7 +379,7 @@ namespace Durin::RendererPrivate
 		auto GetCommandInfoAndReset() -> FCachedMeshDrawCommandInfo { return std::exchange(CommandInfo, {}); }
 	private:
 		FCachedMeshDrawCommandStorage& Storage;
-		FMeshPassKey Pass;
+		EMeshPipelinePass Pass;
 		FCachedMeshDrawCommandInfo CommandInfo;
 	};
 	class FDynamicPassMeshDrawListContext : public FMeshPassDrawListContext

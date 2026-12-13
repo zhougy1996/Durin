@@ -132,7 +132,7 @@ namespace Durin
 	{
 	}
 
-	FInstanceCullingContext::FInstanceCullingContext(std::shared_ptr<const FInstanceCullingView> InView, RendererPrivate::FMeshPassKey InPass, FInstanceCullingManager& InManager)
+	FInstanceCullingContext::FInstanceCullingContext(std::shared_ptr<const FInstanceCullingView> InView, RendererPrivate::EMeshPipelinePass InPass, FInstanceCullingManager& InManager)
 		: Manager(InManager)
 		, View(std::move(InView))
 		, Pass(InPass)
@@ -145,7 +145,7 @@ namespace Durin
 		Views.push_back(std::make_shared<const FInstanceCullingView>(FInstanceCullingView{View.ViewLocation, std::move(Frustum)}));
 		return static_cast<uint32>(Views.size() - 1);
 	}
-	auto FInstanceCullingManager::CreateContext(uint32 ViewId, RendererPrivate::FMeshPassKey Pass) -> std::shared_ptr<FInstanceCullingContext>
+	auto FInstanceCullingManager::CreateContext(uint32 ViewId, RendererPrivate::EMeshPipelinePass Pass) -> std::shared_ptr<FInstanceCullingContext>
 	{
 		require(ViewId < Views.size());
 		auto Context = std::make_shared<FInstanceCullingContext>(Views[ViewId], Pass, *this);
@@ -486,9 +486,11 @@ namespace Durin
 		for (const auto& Entry : Batches)
 			Results.push_back({Entry.Context->shared_from_this(), Entry.Telemetry});
 		const auto GroupCount = static_cast<uint32>(Groups.size());
-		static constexpr std::array PassNames{"Forward", "SortedTranslucency", "ShadowDepth", "GBuffer", "HitProxy"};
+		static constexpr std::array PassNames{"Forward", "SortedTranslucency", "ShadowDepth", "GBuffer", "HitProxy",
+			"SingleLayerWater", "SingleLayerWaterDepth", "Sky", "HybridSky"};
+		static_assert(PassNames.size() == RendererPrivate::MeshPassSlotCount);
 		const std::string PassName = bShared ? "Scene.InstanceCulling.Deferred"
-			: std::format("Scene.{}.GPUCulling", PassNames[static_cast<size_t>(Batches.front().Context->Pass.Pass)]);
+			: std::format("Scene.{}.GPUCulling", PassNames[static_cast<size_t>(Batches.front().Context->Pass)]);
 		const auto Pass = Graph.AddPass(PassName, ERDGPassType::Compute, Parameters,
 			[ShaderState, bCanDispatch, GroupCount, Results = std::move(Results)](
 				FRHICommandListImmediate& Commands, const FParameters& P) {

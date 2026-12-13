@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/InlineAllocator.h"
 #include "RDG/RDGParameters.h"
 #include "Renderers/MeshPassShaderBindings.h"
 
@@ -143,7 +144,7 @@ namespace Durin
 		{
 			int32 CommandIndex = INDEX_NONE;
 			int32 StateBucketId = INDEX_NONE;
-			FMeshPassKey MeshPass;
+			EMeshPipelinePass MeshPass = EMeshPipelinePass::Forward;
 			explicit operator bool() const { return CommandIndex != INDEX_NONE; }
 			auto operator==(const FCachedMeshDrawCommandInfo&) const -> bool = default;
 		};
@@ -189,8 +190,21 @@ namespace Durin
 		{
 			RendererPrivate::FMeshPassShaderBindings ShaderBindings;
 			const RendererPrivate::FMeshDrawCommand* Selected = nullptr;
+			auto GetPass() const -> RendererPrivate::EMeshPipelinePass { return ShaderBindings.GetPass(); }
 		};
-		std::map<RendererPrivate::FMeshPassKey, FPass> Passes;
+		// Most draws have one pass. Water and isolated GBuffer capture can add a second.
+		TInlineArray<FPass, 1> Passes;
+		auto HasPass(RendererPrivate::EMeshPipelinePass Pass) const -> bool
+		{
+			return std::ranges::contains(Passes.View(), Pass, &FPass::GetPass);
+		}
+		auto AddPass(RendererPrivate::FMeshPassShaderBindings Bindings) -> void
+		{
+			check(Bindings && !HasPass(Bindings.GetPass()));
+			Passes.Push({std::move(Bindings)});
+			if (Passes.View().size() > 1)
+				std::ranges::sort(Passes.View(), {}, &FPass::GetPass);
+		}
 		bool bReady = false;
 		bool bReusedAllCommands = false;
 	};

@@ -62,14 +62,14 @@ namespace Durin
 		const bool bUseGPUCulling = CullingMode == EInstanceCullingMode::Enabled;
 		size_t OverflowCandidates = 0;
 		FInstanceCullingAdmissionDiagnostics Admission;
-		auto& MeshPass = Resolved.Receiver.StaticMeshes.GetMeshDrawCommandPass({RendererPrivate::EMeshPipelinePass::GBuffer});
+		auto& MeshPass = Resolved.Receiver.StaticMeshes.GetMeshDrawCommandPass(RendererPrivate::EMeshPipelinePass::GBuffer);
 		bool bHasGPUCandidates = false;
 		if (bUseGPUCulling)
 		{
 			check(Resolved.InstanceCullingViewId);
 			const auto ViewId = *Resolved.InstanceCullingViewId;
 			const auto Sources = RendererPrivate::BuildMeshDrawCommandCullingPayloads(Receiver.StaticMeshes,
-				Resolved.Receiver.StaticMeshes, {RendererPrivate::EMeshPipelinePass::GBuffer});
+				Resolved.Receiver.StaticMeshes, RendererPrivate::EMeshPipelinePass::GBuffer);
 			bHasGPUCandidates = MeshPass.SetupDrawCommands(CullingManager, ViewId, Sources,
 				&OverflowCandidates, FInstanceCullingContext::MaximumGeneratedBytes, &Admission);
 		}
@@ -112,7 +112,7 @@ namespace Durin
 		// Factory classification belongs to the consuming feature, after final draw admission.
 		auto& ResolvedMeshes = Inputs.Resolved.Receiver.StaticMeshes;
 		const auto& PreparedMeshes = Inputs.Receiver.StaticMeshes;
-		ResolvedMeshes.GBufferPassStats = Inputs.MeshDrawCommandStats.CreatePassStats({RendererPrivate::EMeshPipelinePass::GBuffer});
+		ResolvedMeshes.GBufferPassStats = Inputs.MeshDrawCommandStats.CreatePassStats(RendererPrivate::EMeshPipelinePass::GBuffer);
 		Inputs.Telemetry.View.GBuffer.bDetailedDrawStats = ResolvedMeshes.GBufferPassStats != nullptr;
 		ResolvedMeshes.GBufferSourceFamilies.assign(ResolvedMeshes.GBufferPassStats ? ResolvedMeshes.Draws.size() : 0, 0);
 		ResolvedMeshes.GBufferSkippedSources = {};
@@ -121,11 +121,11 @@ namespace Durin
 			const auto& Draw = PreparedMeshes.GetDraw(Index);
 			const uint8 Family = Draw.Command->PipelineKey.VertexDomain == EVertexDeformationDomain::Spline ? 1 : 0;
 			ResolvedMeshes.GBufferSourceFamilies[Draw.ResolvedIndex] = Family;
-			if (!ResolvedMeshes.Draws[Draw.ResolvedIndex].Passes.contains({RendererPrivate::EMeshPipelinePass::GBuffer}))
+			if (!ResolvedMeshes.Draws[Draw.ResolvedIndex].HasPass(RendererPrivate::EMeshPipelinePass::GBuffer))
 				++ResolvedMeshes.GBufferSkippedSources[Family];
 		}
 
-		auto& MeshPass = ResolvedMeshes.GetMeshDrawCommandPass({RendererPrivate::EMeshPipelinePass::GBuffer});
+		auto& MeshPass = ResolvedMeshes.GetMeshDrawCommandPass(RendererPrivate::EMeshPipelinePass::GBuffer);
 		auto* GPUCullingPlan = MeshPass.GetInstanceCullingContext();
 		const auto& DrawParams = Inputs.Resolved.GBufferInstanceCulling;
 
@@ -169,7 +169,7 @@ namespace Durin
 			}, Raster);
 		if (GPUCullingPlan && GPUCullingPlan->GetCandidateCount() != 0 && Inputs.MeshDrawCommandStats.CollectGPUVisibilityStats())
 			Inputs.Telemetry.View.GBuffer.GPUCullingVisibility = Inputs.MeshDrawCommandStats.QueueDrawRDGIndirectArgsReadback(
-				Graph, {RendererPrivate::EMeshPipelinePass::GBuffer}, DrawParams.DrawIndirectArgsBuffer,
+				Graph, RendererPrivate::EMeshPipelinePass::GBuffer, DrawParams.DrawIndirectArgsBuffer,
 				GPUCullingPlan->GetCandidateCount(), GPUCullingPlan->GetArguments(), GBufferPass,
 				[Plan = MeshPass.GetInstanceCullingContext()->shared_from_this(), &ResolvedMeshes]() {
 					return Plan->IsCullingDispatched() && ResolvedMeshes.CanPublishGBufferFeedback();

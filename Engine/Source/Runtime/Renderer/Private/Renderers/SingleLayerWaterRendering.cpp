@@ -255,8 +255,8 @@ namespace Durin
 	{
 		using namespace RendererPrivate;
 		const auto& Meshes = Resolved.Receiver.StaticMeshes;
-		const auto& Draws = Meshes.GetMeshDrawCommandPass({EMeshPipelinePass::SingleLayerWater});
-		const auto& DepthDraws = Meshes.GetMeshDrawCommandPass({EMeshPipelinePass::SingleLayerWaterDepth});
+		const auto& Draws = Meshes.GetMeshDrawCommandPass(EMeshPipelinePass::SingleLayerWater);
+		const auto& DepthDraws = Meshes.GetMeshDrawCommandPass(EMeshPipelinePass::SingleLayerWaterDepth);
 		if (!Resolved.WaterSnapshot || (Draws.GetMeshDrawCommands().empty() && DepthDraws.GetMeshDrawCommands().empty())) return;
 		const auto WaterView = CreateWaterViewUniform(Commands, View);
 

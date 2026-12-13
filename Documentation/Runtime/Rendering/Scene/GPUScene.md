@@ -306,16 +306,23 @@ context alive across processor use, with no reverse binding or destructor
 detach protocol. Shared prototypes serve read-only selection/PSO preparation and
 never receive build contexts.
 
-`FResolvedStaticMeshView` owns the pass collection. Each pass embeds
+During preparation, each `FResolvedMeshDrawRecord` stores its first set of
+shader bindings inline. Additional passes share a contiguous array in
+`EMeshPipelinePass` order. The renderer completes this array before selecting
+commands. Single-layer water prepares depth first but visits shading first.
+
+`FResolvedStaticMeshView` exclusively owns one optional pass per
+`EMeshPipelinePass` slot. Mutable lookup creates the pass on first use.
+Const lookup leaves missing slots empty. Moving the view preserves pass
+addresses. Each pass embeds
 `FDynamicMeshDrawCommandStorage`, a deque whose elements keep stable addresses
 as commands are appended. The draw list context builds commands in that storage
 and publishes borrowed pointers on finalization. The pass frame controls both
 publication and drawing. Each pass also retains distinct
 scene buffer-set owners and its merged instance-ID buffer once, preserving dynamic
 allocation leases across direct drawing and failed-culling fallback. Dynamic
-visible entries borrow the command's binding value. Const pass lookup never inserts; mutable lookup enters
-preparation. Nonempty passes must be finalized before culling setup; empty passes
-can be sealed there. Setup occurs once, and late publication is rejected.
+visible entries borrow the command's binding value. Nonempty passes must be
+finalized before culling setup. Empty passes can be sealed there. Setup occurs once, and late publication is rejected.
 
 `FInstanceCullingContext::SetupDrawCommands` compacts admitted GPU groups in the
 visible array. Exactly one submission-info entry corresponds to each final command;

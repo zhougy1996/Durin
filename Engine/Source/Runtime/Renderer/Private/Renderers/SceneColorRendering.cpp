@@ -62,7 +62,7 @@ namespace Durin
 				for (const FPreparedStaticMeshDraw& Draw : Translucent)
 				{
 					StaticMeshRenderer.ExecutePreparedDraw_RenderThread(CommandList, Draw,
-						Meshes, {RendererPrivate::EMeshPipelinePass::SortedTranslucency}, &TranslucentBindings, &Params->InstanceCulling);
+						Meshes, RendererPrivate::EMeshPipelinePass::SortedTranslucency, &TranslucentBindings, &Params->InstanceCulling);
 				}
 				// Lit opaque/masked sections were already consumed by GBuffer + deferred
 				// lighting, so the retained-forward attempted count intentionally does not

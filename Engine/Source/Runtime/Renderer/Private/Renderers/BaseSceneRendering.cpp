@@ -46,7 +46,7 @@ namespace Durin
 		// A permutation may omit it entirely. Use the accepted descriptor's bytes.
 		for (const auto Pass : Passes)
 		{
-			for (const auto& Draw : Scene.Receiver.StaticMeshes.GetMeshDrawCommandPass({Pass}).GetMeshDrawCommands())
+			for (const auto& Draw : Scene.Receiver.StaticMeshes.GetMeshDrawCommandPass(Pass).GetMeshDrawCommands())
 			{
 				if (!Draw.Pass) continue;
 				for (const auto* Stage : {&Draw.Pass->Vertex, &Draw.Pass->Fragment})
@@ -175,7 +175,7 @@ namespace Durin
 		}
 		else
 			StaticMeshRenderer.ExecutePass_RenderThread(CommandList, ResolvedSceneResources.Receiver.StaticMeshes,
-				{RendererPrivate::EMeshPipelinePass::HybridSky}, EMeshBasePass::Opaque, View, Inputs.MeshPassParameters);
+				RendererPrivate::EMeshPipelinePass::HybridSky, EMeshBasePass::Opaque, View, Inputs.MeshPassParameters);
 	}
 
 	auto FBaseSceneRecorder::RenderForwardScene_RenderThread(
@@ -197,20 +197,20 @@ namespace Durin
 
 		if (!Inputs.bRequireEnvironmentTexture)
 			StaticMeshRenderer.ExecutePass_RenderThread(CommandList, ResolvedSceneResources.Receiver.StaticMeshes,
-				{RendererPrivate::EMeshPipelinePass::Sky}, EMeshBasePass::Opaque, View, Inputs.MeshPassParameters);
+				RendererPrivate::EMeshPipelinePass::Sky, EMeshBasePass::Opaque, View, Inputs.MeshPassParameters);
 		for (const EMeshBasePass Pass : {
 				 EMeshBasePass::Opaque, EMeshBasePass::Masked
 			 })
 		{
 			StaticMeshRenderer.ExecutePass_RenderThread(CommandList, ResolvedSceneResources.Receiver.StaticMeshes,
-				{RendererPrivate::EMeshPipelinePass::Forward}, Pass, View, Inputs.MeshPassParameters);
+				RendererPrivate::EMeshPipelinePass::Forward, Pass, View, Inputs.MeshPassParameters);
 		}
 		FMeshDrawCommandStateCache TranslucentBindings;
 		for (const FPreparedStaticMeshDraw& Draw :
 			 Inputs.Receiver.StaticMeshes.Translucent)
 		{
 			StaticMeshRenderer.ExecutePreparedDraw_RenderThread(CommandList, Draw,
-				ResolvedSceneResources.Receiver.StaticMeshes, {RendererPrivate::EMeshPipelinePass::Forward}, &TranslucentBindings, Inputs.MeshPassParameters);
+				ResolvedSceneResources.Receiver.StaticMeshes, RendererPrivate::EMeshPipelinePass::Forward, &TranslucentBindings, Inputs.MeshPassParameters);
 		}
 		StaticMeshRenderer.FinalizeExecution_RenderThread(
 			ResolvedSceneResources.Receiver.StaticMeshes

@@ -57,11 +57,11 @@ namespace Durin::RendererPrivate
 		explicit FMeshDrawCommandStatsManager(FRequest InRequest) : Request(InRequest) {}
 		auto CollectStats() const -> bool { return Request.bDrawStats; }
 		auto CollectGPUVisibilityStats() const -> bool { return Request.bGPUVisibility; }
-		auto CreatePassStats(FMeshPassKey Pass) -> FMeshDrawCommandPassStats*
+		auto CreatePassStats(EMeshPipelinePass Pass) -> FMeshDrawCommandPassStats*
 		{ return CollectStats() ? &GetPassStats(Pass) : nullptr; }
 
 		template<typename TReady>
-		auto QueueDrawRDGIndirectArgsReadback(FRDGBuilder& Graph, FMeshPassKey Pass,
+		auto QueueDrawRDGIndirectArgsReadback(FRDGBuilder& Graph, EMeshPipelinePass Pass,
 			FRDGBufferParameter Arguments, uint32 Candidates,
 			std::span<const FRHIDrawIndexedIndirectArguments> Expected,
 			FRDGPassHandle DrawPass, TReady Ready) -> std::shared_ptr<const FGPUCullingVisibilityQuery>
@@ -85,9 +85,9 @@ namespace Durin::RendererPrivate
 			return Query;
 		}
 	private:
-		auto GetPassStats(FMeshPassKey Pass) -> FMeshDrawCommandPassStats&
+		auto GetPassStats(EMeshPipelinePass Pass) -> FMeshDrawCommandPassStats&
 		{ if (!PassData) PassData.emplace(); return PassData->try_emplace(Pass).first->second; }
 		FRequest Request;
-		std::optional<std::map<FMeshPassKey, FMeshDrawCommandPassStats>> PassData;
+		std::optional<std::map<EMeshPipelinePass, FMeshDrawCommandPassStats>> PassData;
 	};
 }
