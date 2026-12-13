@@ -29,7 +29,7 @@ namespace Durin
 	ENGINE_API auto StartMaterialCompilerEnvironmentWarmup() -> void;
 	inline constexpr uint32 MaterialProgramMaxShaderEntries = 64;
 	// Classification only. Persisted requests use Shader type/entry identities.
-	enum class EMaterialShaderEntry : uint8 { Forward, GBuffer, Shadow, HitProxy, LocalVertex, SplineVertex, PostProcess, SingleLayerWater, SingleLayerWaterDepth, SkyBackground };
+	enum class EMaterialShaderEntry : uint8 { Forward, GBuffer, Shadow, HitProxy, LocalVertex, SplineVertex, PostProcess, SingleLayerWater, SingleLayerWaterDepth };
 	// Registry-local stage identity within a material map and target.
 	struct FMaterialShaderVariant
 	{

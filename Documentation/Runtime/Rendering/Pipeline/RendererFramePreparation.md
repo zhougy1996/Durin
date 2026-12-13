@@ -2,7 +2,7 @@
 
 Summary: Define submission ownership, CPU preparation, resource resolution, graph execution and transactional output.
 Modules: Engine, Renderer, RenderCore, RHI
-Last reviewed: 2026-12-04
+Last reviewed: 2026-12-13
 
 ## Ownership Boundary
 
@@ -289,8 +289,7 @@ must be complete. Persistent physical aliases resolve through their declared mem
 
 Environment selection completes before registration: either a complete candidate
 set/sampler or the complete cube/cube/black fallback receives the declared identities.
-Explicit environment overrides retain required-texture failure semantics. Sky
-selection is frozen before recording. Cloud density/weather owners and normalized
+Sky mesh selection is frozen before recording. Cloud density/weather owners and normalized
 fallbacks become declared graph inputs, without side-channel physical bindings.
 
 RDG owns inter-pass declarations and transition planning; RHI/backends validate and

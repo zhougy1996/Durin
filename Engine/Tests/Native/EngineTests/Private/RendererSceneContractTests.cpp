@@ -1714,14 +1714,7 @@ TEST(FRendererSceneContractTests, ViewSettingsDefaultToProductionVisibilityAndLO
 TEST(FRendererSceneContractTests, ViewRenderOptionsDefaultToSafeProductionScheduling)
 {
 	const Durin::FSceneViewRenderOptions Options;
-	EXPECT_FALSE(Options.Environment);
 	EXPECT_FALSE(Options.bEnableAsyncCompute);
-
-	const Durin::FViewEnvironmentOverride Environment;
-	EXPECT_EQ(Environment.TextureReference, nullptr);
-	EXPECT_EQ(Environment.Rotation, Durin::FQuat(1.0, 0.0, 0.0, 0.0));
-	EXPECT_EQ(Environment.Tint, Durin::FVector3f(1.0f));
-	EXPECT_EQ(Environment.Intensity, 1.0f);
 }
 
 TEST(FRendererSceneContractTests, ViewStatisticsDefaultToAnEmptyBoundedSummary)
@@ -3620,7 +3613,7 @@ namespace Durin
 		}
 		Preparation.ObserveDraw(ERenderViewResult::Success);
 		EXPECT_EQ(Preparation.Descriptions, ERenderResourcePreparationState::Pending);
-		Preparation.ObserveDraw(ERenderViewResult::RequiredEnvironmentUnavailable);
+		Preparation.ObserveDraw(ERenderViewResult::RendererResourcesUnavailable);
 		EXPECT_EQ(Preparation.Descriptions, ERenderResourcePreparationState::Failed);
 
 		// A later view in the same preparation request can also be waiting on a shader.

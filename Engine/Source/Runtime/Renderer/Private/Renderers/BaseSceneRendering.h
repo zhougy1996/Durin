@@ -18,17 +18,13 @@
 namespace Durin
 {
 	struct FViewInfo;
-	class FSkydomeMeshPass;
 	class FStaticMeshRenderer;
-	struct FPreparedEnvironment;
 	struct FPreparedReceiverGeometry;
 
 	struct FSceneGeometryRecordInputs final
 	{
 		const FViewInfo& View;
-		const FPreparedEnvironment* Environment = nullptr;
 		const FPreparedReceiverGeometry& Receiver;
-		bool bRequireEnvironmentTexture = false;
 		const FInstanceCullingDrawParams* MeshPassParameters = nullptr;
 	};
 
@@ -40,7 +36,6 @@ namespace Durin
 		RDG_PARAMETER_FIELD(SingleLayerWater, (FWaterPassUniformBufferRef), MakeWaterPassUniformMetadata)
 		RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
 		RDG_PARAMETER_FIELD(BasePass, (TRDGUniformBufferRef<FBasePassUniformParameters>), MakeBasePassUniformMetadata)
-		RDG_PARAMETER_FIELD(EnvironmentSky, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
 		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
 	END_RDG_PARAMETERS();
 
@@ -64,7 +59,6 @@ namespace Durin
 		FFullscreenGeometryResources& FullscreenGeometry;
 		const FDeferredLightingResources& LightingResources;
 		FStaticMeshRenderer& StaticMeshes;
-		FSkydomeMeshPass& SkyBox;
 		FResolvedSceneResources& Resolved;
 		bool bDeferredSceneColor;
 	};

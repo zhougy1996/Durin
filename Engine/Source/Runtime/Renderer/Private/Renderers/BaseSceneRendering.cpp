@@ -5,8 +5,6 @@
 #include "Renderers/MeshRendererShared.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "RDG/RDG.h"
-#include "Resources/TextureSubresourceRange.h"
-#include "Renderers/SkydomeMeshPass.h"
 #include "Renderers/StaticMeshRenderer.h"
 
 #include "Renderers/SceneRendererProfiling.h"
@@ -25,7 +23,6 @@ namespace Durin
 		struct FBaseSceneRecorder final
 		{
 			FStaticMeshRenderer& StaticMeshRenderer;
-			FSkydomeMeshPass& SkydomeMeshPass;
 			FResolvedSceneResources& ResolvedSceneResources;
 			void RenderBootstrap(FRHICommandListImmediate&, const FSceneGeometryRecordInputs&);
 			auto RenderForwardScene_RenderThread(FRHICommandListImmediate&, const FSceneGeometryRecordInputs&) -> void;
@@ -74,14 +71,9 @@ namespace Durin
 
 	auto AddBaseScenePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FBaseSceneFeatureInputs& Inputs) -> std::expected<FSceneColorGraphOutput, ERenderViewResult>
 	{
-		FBaseSceneRecorder Recorder{Inputs.StaticMeshes, Inputs.SkyBox, Inputs.Resolved};
+		FBaseSceneRecorder Recorder{Inputs.StaticMeshes, Inputs.Resolved};
 		auto RecordInputs = Inputs.Record;
-		RecordInputs.bRequireEnvironmentTexture = RecordInputs.Environment && RecordInputs.Environment->Texture;
 		const bool bHybrid = Inputs.bDeferredSceneColor;
-		FRDGTextureRef Sky = nullptr;
-		FRHITexture* SkyTexture = RecordInputs.Environment ? RecordInputs.Environment->Texture.GetReference() : nullptr;
-		if (SkyTexture)
-			Sky = Graph.RegisterExternalTexture(RecordInputs.Environment->Texture, "Scene.Environment.Sky", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 		const auto SetGeometryParameters = [&](FBaseScenePassResources& Resources, bool bClear) {
 			Resources.View = RecordInputs.View.GetShaderParameters();
 			Resources.InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(
@@ -95,13 +87,10 @@ namespace Durin
 					if (std::as_const(Inputs.Resolved.Receiver.StaticMeshes).GetMeshDrawCommandPass(Pass).UsesWaterData())
 						Resources.SingleLayerWater = Inputs.Resolved.WaterDataUniformBuffer;
 			};
-			if (!bHybrid && RecordInputs.bRequireEnvironmentTexture)
-				BindPasses({EMeshPipelinePass::Forward});
-			else if (!bHybrid)
+			if (!bHybrid)
 				BindPasses({EMeshPipelinePass::Forward, EMeshPipelinePass::Sky});
-			else if (!RecordInputs.bRequireEnvironmentTexture)
+			else
 				BindPasses({EMeshPipelinePass::HybridSky});
-			if (Sky && SkyTexture) Resources.EnvironmentSky = FRDGTextureParameter{Sky, GetFullTextureSubresourceRange(*SkyTexture)};
 		};
 		FRDGRasterPassOptions Raster;
 		const auto& View = RecordInputs.View;
@@ -109,9 +98,8 @@ namespace Durin
 		Raster.DepthStencilClearValue = FClearValueBinding(View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.0f : 1.0f, 0u);
 		if (!bHybrid)
 		{
-			if (!Inputs.SceneTextures.Color || !View.ViewRect.Width || !View.ViewRect.Height
-				|| (RecordInputs.bRequireEnvironmentTexture && (!Sky || !RecordInputs.Environment->Draw)))
-				return std::unexpected(ERenderViewResult::RequiredEnvironmentUnavailable);
+			if (!Inputs.SceneTextures.Color || !View.ViewRect.Width || !View.ViewRect.Height)
+				return std::unexpected(ERenderViewResult::InvalidOutput);
 			auto Parameters = Graph.AllocParameters<FBaseScenePassResources>();
 			SetGeometryParameters(Parameters.Get(), !Inputs.bLoadSceneTextures);
 			(void)Graph.AddRasterPass(RDG_EVENT_NAME(BaseScenePassName), Parameters, [Recorder, RecordInputs](FRHICommandListImmediate& Commands,
@@ -125,16 +113,14 @@ namespace Durin
 		}
 		else
 		{
-			const bool bMissingEnvironment = RecordInputs.Environment && (!Sky || !RecordInputs.Environment->Draw);
 			const auto& Resources = Inputs.Deferred.Inputs;
 			auto Selected = SelectDeferredLightingResources(Resources, View, Inputs.Resolved.Lighting.UniformBuffer);
-			auto Draw = !bMissingEnvironment && Resources.LocalLighting.LocalLights && Inputs.SceneTextures.Color && Selected
+			auto Draw = Resources.LocalLighting.LocalLights && Inputs.SceneTextures.Color && Selected
 				? DeferredLighting::PrepareProduction(Commands, Inputs.FullscreenGeometry, Inputs.LightingResources, *Selected,
 					Inputs.Resolved.Lighting.bDrawLocalLightVolumes ? &Inputs.Resolved.Lighting.PackedLocalLights : nullptr) : nullptr;
 			if (!Draw)
 			{
-				return std::unexpected(bMissingEnvironment ? ERenderViewResult::RequiredEnvironmentUnavailable
-					: ERenderViewResult::RendererResourcesUnavailable);
+				return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
 			}
 			const auto TimingSink = RendererSamples::SceneColor.Get();
 			const auto Query = TimingSink && ShouldSampleRHIGPUTiming() ? GDynamicRHI->RHICreateGPUTimingQuery() : FGPUTimingQueryRHIRef{};
@@ -178,14 +164,8 @@ namespace Durin
 		const auto& View = Inputs.View;
 		check(CommandList.IsInsideRenderPass());
 		RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
-		if (Inputs.Environment)
-		{
-			const bool bDrawn = SkydomeMeshPass.Draw_RenderThread(CommandList, *Inputs.Environment);
-			requiref(bDrawn, "Prepared hybrid sky draw must be recordable.");
-		}
-		else
-			StaticMeshRenderer.ExecutePass_RenderThread(CommandList, ResolvedSceneResources.Receiver.StaticMeshes,
-				RendererPrivate::EMeshPipelinePass::HybridSky, EMeshBasePass::Opaque, View, Inputs.MeshPassParameters);
+		StaticMeshRenderer.ExecutePass_RenderThread(CommandList, ResolvedSceneResources.Receiver.StaticMeshes,
+			RendererPrivate::EMeshPipelinePass::HybridSky, EMeshBasePass::Opaque, View, Inputs.MeshPassParameters);
 	}
 
 	auto FBaseSceneRecorder::RenderForwardScene_RenderThread(
@@ -199,15 +179,8 @@ namespace Durin
 		const FSceneView& View = Inputs.View;
 		RendererPrivate::SetViewportAndScissor(CommandList, View.ViewRect);
 
-		if (Inputs.Environment)
-		{
-			const bool bSkyRendered = SkydomeMeshPass.Draw_RenderThread(CommandList, *Inputs.Environment);
-			requiref(bSkyRendered || !Inputs.bRequireEnvironmentTexture, "Prepared forward sky draw must be recordable.");
-		}
-
-		if (!Inputs.bRequireEnvironmentTexture)
-			StaticMeshRenderer.ExecutePass_RenderThread(CommandList, ResolvedSceneResources.Receiver.StaticMeshes,
-				RendererPrivate::EMeshPipelinePass::Sky, EMeshBasePass::Opaque, View, Inputs.MeshPassParameters);
+		StaticMeshRenderer.ExecutePass_RenderThread(CommandList, ResolvedSceneResources.Receiver.StaticMeshes,
+			RendererPrivate::EMeshPipelinePass::Sky, EMeshBasePass::Opaque, View, Inputs.MeshPassParameters);
 		for (const EMeshBasePass Pass : {
 				 EMeshBasePass::Opaque, EMeshBasePass::Masked
 			 })

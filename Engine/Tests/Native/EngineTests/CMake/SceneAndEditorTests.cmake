@@ -65,7 +65,6 @@ durin_add_native_test(SkyBoxTests
 	PRIVATE_SOURCE_RATIONALE
 		"Sky-box tests exercise private viewport customization."
 	SOURCES
-		Private/SkyBox/SkyBoxRenderingTests.cpp
 		Private/SkyBox/SkyBoxComponentTests.cpp
 		Private/SkyBox/SkyBoxEditorTests.cpp
 	PRIVATE_SOURCES

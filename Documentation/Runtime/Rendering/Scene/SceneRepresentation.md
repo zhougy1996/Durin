@@ -125,21 +125,12 @@ the pure computation inline; outstanding tasks are drained before return.
 Candidate and diagnostic pointers still borrow scene storage and must be consumed
 before mutation. This is not permission to mutate the scene concurrently.
 
-## View-Local Environment Overrides
+## Sky Meshes
 
-A capture configures its cube, rotation, tint, and intensity through
-`FViewEnvironmentOverride` on the game thread. Its `FSceneViewRenderOptions`
-retains an immutable `FCubeSkyViewEnvironment` with the capture's material
-proxy, expected texture reference, and rotation. This state belongs to one
-submission and requires no scene registration.
-
-Renderer resolves the reference on the rendering thread. A valid override
-draws a camera-centered skydome for that view and skips authored sky mesh
-sections. Without an override, the view uses the scene's procedural sky when
-present and draws its authored sky sections. A required override whose target is null, not a
-cube, or cannot be rendered fails the view submission rather than selecting a
-fallback texture. This path supports value-only editor captures without
-changing the scene representation.
+A view draws the visible sky mesh sections in its scene. To render a separate
+cube background for a capture, place a sky mesh in the capture scene and assign
+a sky material instance. The mesh supplies the transform and the material
+supplies the texture, tint and intensity. See [Sky Rendering](../../Assets/Families/CubeTextures.md#sky-rendering).
 
 ## Editor Hit Proxies
 

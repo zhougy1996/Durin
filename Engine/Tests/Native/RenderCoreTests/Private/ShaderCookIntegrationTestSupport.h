@@ -202,9 +202,9 @@ namespace Durin
 				const auto Find = [&](std::string_view Name) {
 					return std::ranges::find_if(Types, [Name](const auto* Type) { return Type->GetName() == Name; });
 				};
-				const auto SkyVertex = Find("FSkydomeVertexShader");
-				EXPECT_NE(SkyVertex, Types.end());
-				if (SkyVertex != Types.end()) EXPECT_TRUE(Map.HasShader(**SkyVertex));
+				const auto PostProcessVertex = Find("FPostProcessVertexShader");
+				EXPECT_NE(PostProcessVertex, Types.end());
+				if (PostProcessVertex != Types.end()) EXPECT_TRUE(Map.HasShader(**PostProcessVertex));
 				const auto EditorType = Find("FEditorGridVertexShader");
 				EXPECT_NE(EditorType, Types.end());
 				if (EditorType != Types.end()) EXPECT_FALSE(Map.HasShader(**EditorType));

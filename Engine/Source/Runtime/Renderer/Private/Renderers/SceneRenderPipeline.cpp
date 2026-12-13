@@ -107,15 +107,6 @@ namespace Durin
 	{
 		RendererPrivate::FRenderStageTimings Timings(bPrepareOnly, "ResolveView");
 		auto& ViewState = ViewInfo.Transaction.ViewState;
-		Timings.Next("PrepareSkydome");
-		if (auto& Environment = ViewInfo.Logical.PreparedView->Environment)
-		{
-			FViewResourcePreparation::FBatch SkyBatch(Demand);
-			auto& Skydome = SharedResources.SkydomeMeshPass;
-			if (!Skydome.EnsureResources_RenderThread() || !Skydome.PrepareMaterial_RenderThread(
-				CommandList, ViewInfo, Scene, *Environment, FamilyPipelineState.UsesDeferredSceneColor()))
-				return SkyBatch.HasResourcePending() ? ERenderViewResult::RendererResourcesPending : ERenderViewResult::RendererResourcesUnavailable;
-		}
 		Timings.Next("ResolveSceneResources");
 		const auto ResolutionResult = ResolveSceneRenderResources_RenderThread(CommandList, ViewInfo, Demand, bPrepareOnly);
 		if (ResolutionResult != ERenderViewResult::Success) return ResolutionResult;

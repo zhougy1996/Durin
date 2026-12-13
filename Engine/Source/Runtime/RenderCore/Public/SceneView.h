@@ -1,12 +1,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "RHITextureReference.h"
 #include "RenderCoreAPI.h"
 #include "RHIFeatureLevel.h"
 
 #include "Math/DurinMath.h"
-#include "RHIResources.h"
 #include "SceneViewState.h"
 #include "SimpleElement.h"
 #include "VolumetricCloudView.h"
@@ -199,15 +197,6 @@ namespace Durin
 		FSceneViewVolumetricCloudSettings VolumetricCloud;
 	};
 
-	// Supplies one submission-local cube environment without publishing scene state.
-	struct FViewEnvironmentOverride
-	{
-		FRHITextureReferenceRef TextureReference;
-		FQuat Rotation{1.0, 0.0, 0.0, 0.0};
-		FVector3f Tint{1.0f};
-		float Intensity = 1.0f;
-	};
-
 	// Development-only visualization sourced from the qualified GBuffer and
 	// written into HDR Scene Color before the normal display transform.
 	enum class EGBufferDebugMode : uint8
@@ -252,11 +241,8 @@ namespace Durin
 		Count,
 	};
 
-	struct FCubeSkyViewEnvironment;
-
 	struct FSceneViewRenderOptions
 	{
-		std::shared_ptr<const FCubeSkyViewEnvironment> Environment;
 		// Explicit per-view opt-in for production async-compute scheduling.
 		// Eligible passes still fall back to the graphics queue when the backend
 		// or execution allocator cannot provide an independent compute queue.

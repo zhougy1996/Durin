@@ -17,7 +17,6 @@ namespace Durin
 		, SurfaceMaterials(DefaultTextures)
 		, DirectionalShadowRenderer(Coordinator)
 		, StaticMeshRenderer(Coordinator, SurfaceMaterials)
-		, SkydomeMeshPass(SurfaceMaterials)
 		, VolumetricCloudRenderer(FullscreenGeometry)
 		, VolumetricCloudShadowRenderer(FullscreenGeometry)
 		, EditorAssistanceRenderer(FullscreenGeometry)
@@ -57,7 +56,6 @@ namespace Durin
 		DirectionalShadowRenderer.ReleaseResources_RenderThread();
 		FMaterialShaderMap::ReleaseRHIForAllResources();
 		DeferredLighting = {};
-		SkydomeMeshPass.ReleaseResources_RenderThread();
 		EditorAssistanceRenderer.ReleaseResources_RenderThread();
 		PostProcess = {};
 		VolumetricCloudRenderer.ReleaseResources_RenderThread();

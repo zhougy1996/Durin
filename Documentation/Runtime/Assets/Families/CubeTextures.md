@@ -4,7 +4,7 @@ Summary: Define cube-texture assets, source capture, platform payloads, upload, 
 
 Modules: Engine, AssetForgeBuiltins, TextureCompressor, Renderer, RHI
 
-Last reviewed: 2026-11-26
+Last reviewed: 2026-12-13
 
 This document defines the coordinate, face-order, and source-image orientation
 contract shared by cube-texture import, the RHI, VulkanRHI, and sky rendering.
@@ -379,22 +379,17 @@ source pixel.
   draws drop their counted stable references independently. A copied stable
   reference may keep the targeted GPU texture alive until RHI deferred
   deletion, but never keeps the concrete C++ resource alive.
+
 ## Sky Rendering
 
 - Any ordinary static mesh can bind an opaque, Unlit Surface material marked
   `Is Sky`. The mesh contributes its own geometry to the forward or hybrid sky
   pass. Its sky sections skip ordinary base, GBuffer, depth and shadow draws.
-- Procedural skies and per-view background overrides use
-  a camera-centered indexed unit sphere. Its UV0 wraps around the Z axis and runs north to south. The camera
-  sits at its center and the vertex stage projects it to the view's far depth.
 - The forward background draws before opaque meshes. The hybrid scene-color
   bootstrap tests for equal far depth with writes disabled. Both draw the
   material emissive output before water snapshots and cloud composition.
-- For the camera-centered sphere, the CPU builds the camera-relative projection in double precision with the
-  view environment rotation. Materials sample the normalized interpolated direction.
-- The draw uses the view's fitted viewport and scissor, preserving black
-  letterbox regions. The same path is independent of Lit/Unlit and
-  Solid/Wireframe mesh settings.
+- Sky draws use the view's fitted viewport and scissor, preserving black
+  letterbox regions. A view with no sky mesh uses its clear color.
 - The default cubemap material samples through its material texture binding.
   Missing, rebuilding, failed, or deleted resources bind the renderer-owned
   black cube. A scene with no active sky issues no sky draw.
@@ -416,8 +411,7 @@ in [Texture Cube Workflow](../../../Editor/Guides/TextureCubeWorkflow.md).
 - `Engine/Source/Runtime/Engine/Public/Components/StaticMeshComponent.h`
 - `Engine/Source/Runtime/Engine/Public/Rendering/SceneInterface.h`
 - `Engine/Source/Runtime/Renderer/Private/Scene.cpp`
-- `Engine/Source/Runtime/Renderer/Private/SkyBoxRendering.cpp`
-- `Engine/Shaders/Slang/Skydome.slang`
+- `Engine/Source/Runtime/Renderer/Private/Renderers/BaseSceneRendering.cpp`
 - `Engine/Shaders/Slang/Material/SurfacePasses.slang`
 - `Engine/Source/Editor/LevelEditor/Private/Assets/TextureCubeImportDialog.cpp`
 

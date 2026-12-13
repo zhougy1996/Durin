@@ -41,7 +41,6 @@ namespace Durin
 #include "Material/SplineParameters.inl"
 #include "Material/HitProxyParameters.inl"
 #include "Material/SceneTexturesParameters.inl"
-#include "Material/SkyParameters.inl"
 #include "Material/SingleLayerWaterParameters.inl"
 			END_SHADER_PARAMETERS();
             static auto GetParametersMetadata() -> const FShaderParametersMetadata*
@@ -101,26 +100,6 @@ namespace Durin
 			DURIN_DECLARE_MATERIAL_SHADER(FSurfaceFragmentShader, FCompiledSurfaceMaterialShader,
 				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment,
 				"FragmentMain");
-		};
-
-		class FSkydomeMaterialShader final : public FCompiledSurfaceMaterialShader
-		{
-		public:
-			static auto GetMaterialCompilationDescription() -> FMaterialShaderEntryDescriptor
-			{ return {.Entry = EMaterialShaderEntry::SkyBackground,
-				.GetRequiredProperties = MaterialShaderInputs::Emissive, .GeometryUsage = 255, .PassUsage = 1, .BlendModes = 1}; }
-			static auto ShouldCompileMaterialPermutation(const FMaterialShaderPermutationParameters& P) -> bool
-			{ return P.Properties.ShadingModel == EMaterialShadingModel::Unlit; }
-
-			BEGIN_SHADER_PARAMETERS(FSkydomeMaterialShader)
-				MATERIAL_PARAMETER(Material, Material, ConstantBuffer<MaterialUniform>, UniformBuffer, UniformBufferDynamic, true, Draw);
-#include "Material/ViewParameters.inl"
-#include "Material/PrimitiveParameters.inl"
-#include "Material/SkyParameters.inl"
-			END_SHADER_PARAMETERS();
-
-			DURIN_DECLARE_MATERIAL_SHADER(FSkydomeMaterialShader, FCompiledSurfaceMaterialShader,
-				"/Engine/StaticMeshBasePass", EShaderFrequency::Fragment, "SkydomeMain");
 		};
 
 		class FSingleLayerWaterFragmentShader final : public FCompiledSurfaceMaterialShader
@@ -244,8 +223,7 @@ namespace Durin
 			const FRHIUniformBufferRange& View,
 			const FRHIUniformBufferRange& Primitive,
 			std::span<const FRHIUniformBufferRange> Collections,
-			FMeshDrawShaderBindings& OutBindings, ESurfaceBindingMode Mode = ESurfaceBindingMode::Direct,
-			const FRHIUniformBufferRange& Sky = {}) -> bool;
+			FMeshDrawShaderBindings& OutBindings, ESurfaceBindingMode Mode = ESurfaceBindingMode::Direct) -> bool;
 		RENDERER_API auto PrepareCompiledSurfaceMaterial(
 			FRHIShader* Shader, const FCompiledSurfaceBindingLayout& Layout,
 			const FResolvedSurfaceMaterial& Material,

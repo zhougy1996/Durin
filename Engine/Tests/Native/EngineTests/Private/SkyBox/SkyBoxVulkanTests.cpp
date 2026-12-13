@@ -34,7 +34,6 @@
 #include "Rendering/PrimitiveSceneProxy.h"
 #include "Rendering/PrimitiveDrawInterface.h"
 #include "RHIGlobals.h"
-#include "Renderers/RendererProfilingSamples.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/SceneViewState.h"
 #include "AssetForge/Builtins/TextureCubeImport.h"
@@ -220,7 +219,7 @@ protected:
 	}
 };
 
-TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParallax)
+TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 {
 	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
@@ -328,7 +327,6 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 	);
 	ASSERT_NE(*OcclusionProxy, nullptr);
 
-	std::optional<Durin::FViewEnvironmentOverride> Environment = Durin::FViewEnvironmentOverride{.TextureReference = CubeReference};
 
 	Durin::EnqueueRenderCommand("EndSkyBoxValidationSetupFrame", [](Durin::FRHICommandListImmediate& CommandList) {
 		CommandList.GetExecutor().SubmitEndFrame();
@@ -387,24 +385,18 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 		std::array<Durin::FByteBuffer, Durin::TextureCubeFaceCount> HdrPrincipalAxes;
 		std::array<Durin::FByteBuffer, 2> LongitudeSeam;
 		std::array<Durin::FByteBuffer, 2> FaceBoundary;
-		Durin::FByteBuffer Translated;
-		Durin::FByteBuffer Perspective;
 		Durin::FByteBuffer MeshPrototype;
 		Durin::FByteBuffer Transparent;
 		Durin::FByteBuffer StatefulNoConsumer;
 		Durin::FByteBuffer StaleStateNoConsumer;
 		Durin::FByteBuffer StatefulLitNoConsumer;
 		Durin::FByteBuffer StatefulLetterboxedNoConsumer;
-		Durin::FByteBuffer EnvironmentRotated;
-		Durin::FByteBuffer ExplicitOverride;
 		Durin::FByteBuffer Letterboxed;
 		Durin::FByteBuffer Occluded;
 		Durin::FByteBuffer ForwardLitSky;
 		Durin::FByteBuffer HybridLitSky;
 		std::shared_ptr<const Durin::FRDGCapture> HybridSkyGraph;
 		Durin::ERenderViewResult InvalidOutputResult =
-			Durin::ERenderViewResult::Success;
-		Durin::ERenderViewResult MissingEnvironmentResult =
 			Durin::ERenderViewResult::Success;
 		Durin::FSceneViewStatistics FirstViewStatistics;
 		bool bCapturedFirstViewStatistics = false;
@@ -524,16 +516,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 
 			Durin::FSceneViewStatistics Statistics;
 			bool bReadback = false;
-			auto ViewOptions = Options;
-			std::unique_ptr<Durin::FCubeSkyCaptureMaterial> SkyMaterial;
-			if (!ViewOptions.Environment && Environment)
-			{
-				auto Created = Durin::FCubeSkyCaptureMaterial::Create(*Environment);
-				if (!Created) { Result->bSucceeded = false; Result->Error = Created.error(); return false; }
-				SkyMaterial = std::move(*Created);
-				ViewOptions.Environment = SkyMaterial->GetEnvironment();
-			}
-			const auto Outcome = RenderPreparedSkyView(Renderer, Scene, RenderView, Color, ViewOptions, &Statistics,
+			const auto Outcome = RenderPreparedSkyView(Renderer, Scene, RenderView, Color, Options, &Statistics,
 				[&](Durin::FRHICommandListImmediate& Commands) {
 					bReadback = Durin::GDynamicRHI->RHIReadTexture2D(Commands, Color, 0, 0, OutPixels);
 				}, OutGraph);
@@ -564,31 +547,64 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			Durin::FVector3(0.0, 0.0, 1.0),
 			Durin::FVector3(0.0, 0.0, -1.0)
 		};
+		// Use the same sky mesh and material path as an authored scene.
+		Durin::FSoftObjectPath SpherePath, MaterialPath;
+		ASSERT_TRUE(Durin::FSoftObjectPath::TryCreate("/Engine/Models/Sphere.Sphere", SpherePath));
+		ASSERT_TRUE(Durin::FSoftObjectPath::TryCreate("/Engine/Materials/DefaultCubeSky.DefaultCubeSky", MaterialPath));
+		auto* Sphere = Durin::LoadObject<Durin::DStaticMesh>(SpherePath);
+		auto* CubeParent = Durin::LoadObject<Durin::DMaterial>(MaterialPath);
+		ASSERT_NE(Sphere, nullptr);
+		ASSERT_NE(CubeParent, nullptr);
+		ASSERT_TRUE(CubeParent->GetStaticProperties().bIsSky);
+		CubeParent->CacheResourceShadersForRendering(Durin::EMaterialShaderPrecompileMode::Synchronous);
+		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*Sphere);
+		auto* SkyMaterial = Durin::NewObject<Durin::DMaterialInstanceConstant>();
+		ASSERT_TRUE(SkyMaterial->SetParentEditorOnly(CubeParent));
+		ASSERT_TRUE(SkyMaterial->SetTextureParameterValue("SkyTexture", CubeResult.Asset));
+		ASSERT_TRUE(SkyMaterial->SetVectorParameterValue("SkyTint", Durin::FVector3(1.0)));
+		ASSERT_TRUE(SkyMaterial->SetScalarParameterValue("SkyIntensity", 1.0f));
+		Durin::FAssetCompilingManager::Get().FinishCompilationForObject(*SkyMaterial);
+		ASSERT_TRUE(SkyMaterial->GetMaterialCompileStatus().IsCurrent());
+		auto* SkyComponent = Durin::NewObject<Durin::DStaticMeshComponent>();
+		SkyComponent->SetStaticMesh(Sphere);
+		ASSERT_TRUE(SkyComponent->SetMaterial(SkyMaterial));
+		const Durin::FPrimitiveComponentId SkyId(6);
+		auto AddSky = [&] {
+			auto Proxy = SkyComponent->CreateSceneProxy();
+			ASSERT_TRUE(Proxy);
+			Durin::FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, SkyId, std::move(Proxy),
+				glm::scale(Durin::FMatrix(1), Durin::FVector3(-4)));
+		};
+		auto RemoveSky = [&] {
+			Durin::FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, SkyId);
+			Durin::FlushRenderingCommands();
+		};
+		ASSERT_NO_FATAL_FAILURE(AddSky());
+		const auto Perspective = MakePerspectiveCamera(Directions[0], {});
 		for (size_t FaceIndex = 0; FaceIndex < Directions.size(); ++FaceIndex)
 		{
-			if (!Render(MakePrincipalAxisView(Directions[FaceIndex], {}, 17, 17), Result->PrincipalAxes[FaceIndex])) return;
+			if (!Render(MakePerspectiveCamera(Directions[FaceIndex], {}), Result->PrincipalAxes[FaceIndex])) return;
 		}
 		{
 			using namespace Durin;
 			// Compare every texel, including both sides of the seam, with independent camera renders.
-			auto Sky = FCubeSkyCaptureMaterial::Create(*Environment);
-			ASSERT_TRUE(Sky);
 			auto OtherState = Renderer.CreateViewState();
 			FSceneViewFamily Family;
 			Family.Scene = &Scene;
-			Family.Options.Environment = (*Sky)->GetEnvironment();
 			Family.StatisticsScope = EViewStatisticsScope::AllViews;
 			Family.bCaptureGraph = true;
 			auto Single = Family;
 			FSceneViewInitOptions SingleOptions(Single);
 			SingleOptions.ViewState = ViewStateId;
 			SingleOptions.ViewMatrix = MakePrincipalAxisViewMatrix(Directions[0], {});
+			SingleOptions.ProjectionMatrix = Perspective.ProjectionMatrix;
 			SingleOptions.Settings.Mode.RenderMode = ERenderMode::Unlit;
 			AddSceneView(std::move(SingleOptions));
 			for (uint32 Eye = 0; Eye < 2; ++Eye)
 			{
 				FSceneViewInitOptions Options(Family);
 				Options.ViewMatrix = MakePrincipalAxisViewMatrix(Directions[Eye], {});
+				Options.ProjectionMatrix = Perspective.ProjectionMatrix;
 				Options.ViewState = Eye == 0 ? ViewStateId : OtherState.GetId();
 				Options.UnconstrainedViewRect = {17 * Eye, 0, 17, 17};
 				Options.Settings.Mode.RenderMode = ERenderMode::Unlit;
@@ -701,6 +717,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 					View.Settings.Mode.RenderMode = ERenderMode::Unlit;
 					View.Settings.PostProcess.bEnableBloom = true;
 					View.ViewMatrix = MakePrincipalAxisViewMatrix(Directions[Index], {});
+					View.ProjectionMatrix = Perspective.ProjectionMatrix;
 					AddSceneView(std::move(View));
 				}
 				Output.FinishOutput = [Count](FRHICommandListImmediate& Commands, FRHITexture*, FSceneViewFamilyResult Outcome) {
@@ -817,11 +834,33 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			FlushRenderingCommands();
 			EXPECT_EQ(Completions, 1u);
 			ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
-			ASSERT_NE(Result->PrincipalAxes[0], Result->PrincipalAxes[1]);
+			EXPECT_NE(Result->PrincipalAxes[0], Result->PrincipalAxes[1]);
+			// Match the split viewport's pixel origin so implicit cube-map derivatives
+			// use the same 2x2 fragment quads in the independent render.
+			auto RenderEye = [&](const FSceneViewInitOptions& Camera, FByteBuffer& Pixels, FSceneViewStatistics* Stats = nullptr) {
+				FByteBuffer TargetPixels;
+				const auto Outcome = RenderPreparedSkyView(Renderer, Scene, Camera, SplitTarget, Family.Options, Stats,
+					[&](FRHICommandListImmediate& Commands) {
+						EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, SplitTarget, 0, 0, TargetPixels));
+					});
+				if (Outcome != ERenderViewResult::Success || TargetPixels.size() != 34 * 17 * 4) return false;
+				Pixels.clear();
+				for (size_t Row = 0; Row < 17; ++Row)
+				{
+					const auto Start = TargetPixels.begin() + (Row * 34 + Camera.UnconstrainedViewRect.X) * 4;
+					Pixels.insert(Pixels.end(), Start, Start + 17 * 4);
+				}
+				return true;
+			};
+			auto RightCamera = MakePerspectiveCamera(Directions[1], {});
+			RightCamera.UnconstrainedViewRect = {17, 0, 17, 17};
+			RightCamera.Settings.Mode.RenderMode = ERenderMode::Unlit;
+			FByteBuffer RightPixels;
+			ASSERT_TRUE(RenderEye(RightCamera, RightPixels));
 			for (size_t Row = 0; Row < 17; ++Row)
 				for (size_t Eye = 0; Eye < 2; ++Eye)
 					EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + Eye * 17) * 4, 17 * 4),
-						std::span(Result->PrincipalAxes[Eye]).subspan(Row * 17 * 4, 17 * 4))) << Row << ", " << Eye;
+						std::span(Eye ? RightPixels : Result->PrincipalAxes[0]).subspan(Row * 17 * 4, 17 * 4))) << Row << ", " << Eye;
 
 			// A depth-tested overlay in the right rectangle must match its standalone render.
 			auto GridView = MakePerspectiveCamera({-1.0, 0.0, -0.5}, {-5.0, -5.0, 3.0});
@@ -986,7 +1025,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 				Camera.Settings.Mode.RenderMode = ERenderMode::Lit;
 				Family.GetViews()[Eye] = FSceneView(Camera);
 				FSceneViewStatistics Stats;
-				ASSERT_TRUE(RenderWithOptions(Camera, References[Eye], Family.Options, ERenderMode::Lit, &Stats));
+				ASSERT_TRUE(RenderEye(Camera, References[Eye], &Stats));
 				EXPECT_GT(Stats.StaticMesh.DrawCalls, 0u);
 			}
 			EnqueueRenderCommand("CheckSkyUpdateAfterDraw", [&](FRHICommandListImmediate&) {
@@ -1034,7 +1073,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			ASSERT_TRUE(FSceneInterfaceTestAccess::TryRemoveLightProxy(Scene, SplitLight));
 			EXPECT_TRUE(FFileHelper::SaveArrayToFile(SplitPixels, Testing::GetTestWorkDirectory() / "hybrid-bloom.rgba"));
 			FByteBuffer WithoutLight;
-			ASSERT_TRUE(RenderWithOptions(Cameras[1], WithoutLight, Family.Options, ERenderMode::Lit));
+			ASSERT_TRUE(RenderEye(Cameras[1], WithoutLight));
 			EXPECT_NE(WithoutLight, References[1]);
 			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, SplitTriangle);
 			EnqueueRenderCommand("ReleaseSplitTarget", [&](FRHICommandListImmediate&) { SplitTarget = {}; });
@@ -1042,127 +1081,33 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, ProbeId);
 		}
 		Durin::FSceneViewInitOptions StatefulView =
-			MakePrincipalAxisView(Directions[0], {}, 17, 17);
+			MakePerspectiveCamera(Directions[0], {});
 		StatefulView.ViewState = ViewStateId;
 		if (!Render(StatefulView, Result->StatefulNoConsumer)) return;
 		Durin::FSceneViewInitOptions StaleStateView =
-			MakePrincipalAxisView(Directions[0], {}, 17, 17);
+			MakePerspectiveCamera(Directions[0], {});
 		StaleStateView.ViewState = StaleViewStateId;
 		if (!Render(StaleStateView, Result->StaleStateNoConsumer)) return;
 		constexpr double EdgeOffset = 0.02;
-		if (!Render(MakePrincipalAxisView({-1.0, EdgeOffset, 0.0}, {}, 17, 17), Result->LongitudeSeam[0])) return;
-		if (!Render(MakePrincipalAxisView({-1.0, -EdgeOffset, 0.0}, {}, 17, 17), Result->LongitudeSeam[1])) return;
-		if (!Render(MakePrincipalAxisView({1.0, 1.0 - EdgeOffset, 0.0}, {}, 17, 17), Result->FaceBoundary[0])) return;
-		if (!Render(MakePrincipalAxisView({1.0 - EdgeOffset, 1.0, 0.0}, {}, 17, 17), Result->FaceBoundary[1])) return;
-		if (!Render(MakePrincipalAxisView(Directions[0], {1.e9 + 19.0, -1.e9 - 7.0, 4.0}, 17, 17), Result->Translated)) return;
-		auto Perspective = MakePerspectiveCamera(Directions[0], {});
-		if (!Render(Perspective, Result->Perspective)) return;
-
-		Durin::FViewEnvironmentOverride RotatedSky;
-		RotatedSky.TextureReference = CubeReference;
-		RotatedSky.Rotation = glm::angleAxis(glm::half_pi<double>(), Durin::FVectorConstants::Up);
-		Environment = RotatedSky;
-		if (!Render(MakePrincipalAxisView(Directions[0], {}, 17, 17), Result->EnvironmentRotated)) return;
-
-		RotatedSky.TextureReference = HdrCubeReference;
-		RotatedSky.Tint = HdrTint;
-		RotatedSky.Intensity = HdrIntensity;
-		RotatedSky.Rotation = glm::identity<Durin::FQuat>();
-		Environment = RotatedSky;
-		Durin::FSceneViewRenderOptions OverrideOptions;
-		auto OverrideMaterial = Durin::FCubeSkyCaptureMaterial::Create({.TextureReference = CubeReference});
-		ASSERT_TRUE(OverrideMaterial) << OverrideMaterial.error();
-		OverrideOptions.Environment = (*OverrideMaterial)->GetEnvironment();
-		if (!RenderWithOptions(
-				MakePrincipalAxisView(Directions[0], {}, 17, 17),
-				Result->ExplicitOverride,
-				OverrideOptions
-			)) return;
+		if (!Render(MakePerspectiveCamera({-1.0, EdgeOffset, 0.0}, {}), Result->LongitudeSeam[0])) return;
+		if (!Render(MakePerspectiveCamera({-1.0, -EdgeOffset, 0.0}, {}), Result->LongitudeSeam[1])) return;
+		if (!Render(MakePerspectiveCamera({1.0, 1.0 - EdgeOffset, 0.0}, {}), Result->FaceBoundary[0])) return;
+		if (!Render(MakePerspectiveCamera({1.0 - EdgeOffset, 1.0, 0.0}, {}), Result->FaceBoundary[1])) return;
 		Durin::EnqueueRenderCommand("ValidateRejectedSkyViews", [&](Durin::FRHICommandListImmediate& CommandList) {
 			FSkyValidationFrame Frame(CommandList);
-			Durin::FSceneViewFamily InvalidFamily(&Scene, MakePrincipalAxisView(Directions[0], {}, 17, 17));
+			Durin::FSceneViewFamily InvalidFamily(&Scene, MakePerspectiveCamera(Directions[0], {}));
 			InvalidFamily.StatisticsScope = Durin::EViewStatisticsScope::PrimaryView;
 			const auto Invalid = Renderer.RenderViewFamily_RenderThread(CommandList, InvalidFamily, nullptr);
 			Result->InvalidOutputResult = Invalid.Result;
 			EXPECT_TRUE(Invalid.PerViewStatistics.empty());
-			Durin::FSceneViewRenderOptions MissingEnvironment;
-			MissingEnvironment.Environment = std::make_shared<Durin::FCubeSkyViewEnvironment>();
-			Result->MissingEnvironmentResult = Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, MakePrincipalAxisView(Directions[0], {}, 17, 17), MissingEnvironment), Color).Result;
 		});
 		Durin::FlushRenderingCommands();
-		for (size_t FaceIndex = 0; FaceIndex < Directions.size(); ++FaceIndex)
-		{
-			if (!Render(MakePrincipalAxisView(Directions[FaceIndex], {}, 17, 17), Result->HdrPrincipalAxes[FaceIndex])) return;
-		}
-
-		auto HdrMaterial = Durin::FCubeSkyCaptureMaterial::Create(RotatedSky);
-		ASSERT_TRUE(HdrMaterial) << HdrMaterial.error();
-		const Durin::FSceneViewRenderOptions HdrOptions{.Environment = (*HdrMaterial)->GetEnvironment()};
-		ASSERT_NE(HdrOptions.Environment->Material, OverrideOptions.Environment->Material);
-		ASSERT_NE(Result->HdrPrincipalAxes[0], Result->ExplicitOverride);
-		Durin::EnqueueRenderCommand("DrawIndependentCubeCaptures", [&](Durin::FRHICommandListImmediate& Commands) {
-			FSkyValidationFrame Frame(Commands);
-			auto View = MakePrincipalAxisView(Directions[0], {}, 17, 17);
-			View.Settings.Mode.RenderMode = Durin::ERenderMode::Unlit;
-			auto CheckCapture = [&](const Durin::FSceneViewRenderOptions& Options, const Durin::FByteBuffer& Expected) {
-				ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(&Scene, View, Options), Color).Result, Durin::ERenderViewResult::Success);
-				Durin::FByteBuffer Pixels;
-				ASSERT_TRUE(Durin::GDynamicRHI->RHIReadTexture2D(Commands, Color, 0, 0, Pixels));
-				EXPECT_EQ(Pixels, Expected);
-			};
-			CheckCapture(HdrOptions, Result->HdrPrincipalAxes[0]);
-			CheckCapture(OverrideOptions, Result->ExplicitOverride);
-			auto Mismatched = std::make_shared<Durin::FCubeSkyViewEnvironment>(*HdrOptions.Environment);
-			Mismatched->TextureReference = CubeReference;
-			const Durin::FSceneViewRenderOptions MismatchedOptions{.Environment = Mismatched};
-			EXPECT_NE(Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(&Scene, View, MismatchedOptions), Color).Result,
-				Durin::ERenderViewResult::Success);
-		});
-		Durin::FlushRenderingCommands();
-
-		RotatedSky.TextureReference = CubeReference;
-		RotatedSky.Tint = Durin::FVector3f(1.0f);
-		RotatedSky.Intensity = 1.0f;
-		Environment.reset();
-		auto EmptyView = MakePrincipalAxisView(Directions[0], {}, 17, 17);
+		RemoveSky();
+		auto EmptyView = MakePerspectiveCamera(Directions[0], {});
 		EmptyView.ClearColor = Durin::FVector4f(0.0f);
 		if (!Render(EmptyView, Result->Transparent)) return;
-		if (Durin::Testing::IsTestWorkDirectoryKept() && Durin::ShouldSampleRHIGPUTiming())
-		{
-			using namespace Durin;
-			// Time the same forward base pass with and without its per-view background.
-			// The synchronous pixel readback occurs after the timed interval.
-			static FGPUTimingQueryRHIRef Query;
-			auto SceneColorSampling = RendererSamples::SceneColor.Observe(+[](const FGPUTimingQueryRHIRef& Value) { Query = Value; });
-			std::string Samples = "round,empty_ns,cube_ns\n";
-			for (int Round = -4; Round < 32; ++Round)
-			{
-				std::array<uint64, 2> Durations{};
-				for (int Index = 0; Index < 2; ++Index)
-				{
-					const int WithSky = (Index + (Round & 1)) % 2;
-					FByteBuffer Pixels;
-					if (!RenderWithOptions(EmptyView, Pixels, WithSky ? OverrideOptions : FSceneViewRenderOptions{})) break;
-					EnqueueRenderCommand("ReadSkyBaselineTiming", [&](FRHICommandListImmediate&) {
-						if (Query)
-						{
-							const auto Timing = GDynamicRHI->RHIGetGPUTimingResult(Query);
-							EXPECT_EQ(Timing.State, ERHIGPUTimingResultState::Ready);
-							Durations[WithSky] = Timing.DurationNanoseconds;
-						}
-						else ADD_FAILURE() << "Missing base pass timestamp";
-						Query = {};
-					});
-					FlushRenderingCommands();
-				}
-				if (!Result->bSucceeded) break;
-				if (Round >= 0) Samples += std::format("{},{},{}\n", Round, Durations[0], Durations[1]);
-			}
-			SceneColorSampling.Stop();
-			EXPECT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Samples)), CaptureDirectory / "draw.csv"));
-		}
-		Environment = RotatedSky;
-		Durin::FSceneViewInitOptions LetterboxView = MakePrincipalAxisView(Directions[0], {}, 17, 17);
+		ASSERT_NO_FATAL_FAILURE(AddSky());
+		Durin::FSceneViewInitOptions LetterboxView = MakePerspectiveCamera(Directions[0], {});
 		LetterboxView.AspectRatioConstraint = 0.5f;
 		if (!Render(LetterboxView, Result->Letterboxed)) return;
 		LetterboxView.ViewState = ViewStateId;
@@ -1170,10 +1115,8 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 				LetterboxView,
 				Result->StatefulLetterboxedNoConsumer)) return;
 
-		RotatedSky.Rotation = glm::identity<Durin::FQuat>();
-		Environment = RotatedSky;
 		const Durin::FSceneViewInitOptions HybridSkyView =
-			MakePrincipalAxisView(Directions[4], {}, 17, 17);
+			MakePerspectiveCamera(Directions[4], {});
 		if (!RenderWithOptions(HybridSkyView, Result->ForwardLitSky, {}, Durin::ERenderMode::Lit)) return;
 		Durin::FSceneViewInitOptions StatefulHybridSkyView = HybridSkyView;
 		StatefulHybridSkyView.ViewState = ViewStateId;
@@ -1183,14 +1126,10 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 		Durin::FSceneViewRenderOptions HybridSkyOptions;
 		const bool bRenderedHybridSky = RenderWithOptions(HybridSkyView, Result->HybridLitSky, HybridSkyOptions, Durin::ERenderMode::Lit, nullptr, &Result->HybridSkyGraph);
 		if (!bRenderedHybridSky) return;
+		RemoveSky();
 		// Exercise ordinary component geometry with an authored sky material.
 		auto PrototypeDome = [&]() {
 			using namespace Durin;
-			FSoftObjectPath Path;
-			ASSERT_TRUE(FSoftObjectPath::TryCreate("/Engine/Models/Sphere.Sphere", Path));
-			auto* Sphere = LoadObject<DStaticMesh>(Path);
-			ASSERT_NE(Sphere, nullptr);
-			FAssetCompilingManager::Get().FinishCompilationForObject(*Sphere);
 			auto* Material = NewObject<DMaterial>();
 			FMaterialRootInputs Outputs;
 			Outputs.Get(EMaterialProperty::MP_EmissiveColor).SetConstant({0.f, 4.f, 0.f});
@@ -1230,17 +1169,11 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			const bool Drawn = Render(Perspective, Result->MeshPrototype);
 			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, Id);
 			FlushRenderingCommands();
-			Sphere->ReleaseResources();
 			ASSERT_TRUE(Drawn);
 			EXPECT_TRUE(FFileHelper::SaveArrayToFile(Result->MeshPrototype, CaptureDirectory / "mesh-interior.rgba8"));
 			const auto Center = (8 * 17 + 8) * 4;
 			EXPECT_GT(int(Result->MeshPrototype[Center + 1]), 200);
 			EXPECT_LT(int(Result->MeshPrototype[Center]), 8);
-			FSoftObjectPath MaterialPath;
-			ASSERT_TRUE(FSoftObjectPath::TryCreate("/Engine/Materials/DefaultCubeSky.DefaultCubeSky", MaterialPath));
-			auto* CubeParent = LoadObject<DMaterial>(MaterialPath);
-			ASSERT_NE(CubeParent, nullptr);
-			ASSERT_TRUE(CubeParent->GetStaticProperties().bIsSky);
 			auto* CubeMaterial = NewObject<DMaterialInstanceConstant>();
 			ASSERT_NE(CubeMaterial, nullptr);
 			ASSERT_TRUE(CubeMaterial->SetParentEditorOnly(CubeParent));
@@ -1262,9 +1195,12 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			FByteBuffer MaterialPixels, EditorPixels;
 			const bool MaterialDrawn = Render(Perspective, MaterialPixels)
 				&& RenderWithOptions(EditorView, EditorPixels, {}, ERenderMode::Lit);
+			for (size_t FaceIndex = 0; FaceIndex < Directions.size(); ++FaceIndex)
+			{
+				ASSERT_TRUE(Render(MakePerspectiveCamera(Directions[FaceIndex], {}), Result->HdrPrincipalAxes[FaceIndex]));
+			}
 			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, Id);
 			FlushRenderingCommands();
-			Sphere->ReleaseResources();
 			ASSERT_TRUE(MaterialDrawn);
 			ExpectRgbNear(MaterialPixels, 17, 8, 8, HdrSourceColors[0], 12);
 			ExpectRgbNear(EditorPixels, 17, 8, 8, HdrSourceColors[0], 12);
@@ -1297,14 +1233,12 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			const bool DrewUV = Render(EastView, East) && Render(WestView, West);
 			FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, Id);
 			FlushRenderingCommands();
-			Sphere->ReleaseResources();
 			ASSERT_TRUE(DrewUV);
 			EXPECT_GT(std::abs(int(West[Center]) - int(East[Center])), 20);
 			EXPECT_NEAR(int(East[Center + 1]), int(West[Center + 1]), 2);
 		};
-		Environment.reset();
-		PrototypeDome();
-		Environment = RotatedSky;
+		ASSERT_NO_FATAL_FAILURE(PrototypeDome());
+		ASSERT_NO_FATAL_FAILURE(AddSky());
 		Durin::FMatrix OccluderTransform = glm::translate(
 			Durin::FMatrix(1.0), Durin::FVector3(0.0, 0.0, 0.5)
 		);
@@ -1312,7 +1246,11 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			OccluderTransform, glm::pi<double>(), Durin::FVectorConstants::Right
 		);
 		Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(1), std::move(*OcclusionProxy), OccluderTransform);
-		Render(MakePrincipalAxisView(Directions[4], {}, 17, 17), Result->Occluded);
+		Render(MakePerspectiveCamera(Directions[4], {}), Result->Occluded);
+		RemoveSky();
+		Sphere->ReleaseResources();
+		Durin::MarkAsGarbage(SkyComponent);
+		Durin::MarkAsGarbage(SkyMaterial);
 	};
 	ValidateViews();
 	Durin::EnqueueRenderCommand("ReleaseSkyValidationColor", [&Color](Durin::FRHICommandListImmediate&) { Color = {}; });
@@ -1327,18 +1265,12 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 			Result->InvalidOutputResult,
 			Durin::ERenderViewResult::InvalidOutput
 		);
-		EXPECT_EQ(
-			Result->MissingEnvironmentResult,
-			Durin::ERenderViewResult::RequiredEnvironmentUnavailable
-		);
 		EXPECT_TRUE(Result->bCapturedFirstViewStatistics);
 		EXPECT_TRUE(Result->bTypedHistoryCandidateCommitted);
 		EXPECT_TRUE(Result->bTypedHistoryAbortRetainedCommitted);
 		EXPECT_TRUE(Result->bTypedHistoryResetReleased);
-		EXPECT_EQ(Result->FirstViewStatistics.Visibility.VisiblePrimitives, 0u);
-		EXPECT_EQ(Result->FirstViewStatistics.Summary.Triangles, 0u);
+		EXPECT_GT(Result->FirstViewStatistics.StaticMesh.DrawCalls, 0u);
 		EXPECT_GT(Result->FirstViewStatistics.Summary.DrawCalls, 0u);
-		EXPECT_EQ(Result->ExplicitOverride, Result->PrincipalAxes[0]);
 		EXPECT_EQ(Result->StatefulNoConsumer, Result->PrincipalAxes[0]);
 		EXPECT_EQ(Result->StaleStateNoConsumer, Result->PrincipalAxes[0]);
 		EXPECT_EQ(Result->StatefulLitNoConsumer, Result->ForwardLitSky);
@@ -1377,14 +1309,8 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 		}
 		ExpectRgbMatch(Result->LongitudeSeam[0], Result->LongitudeSeam[1], 17, 8, 8, 12);
 		ExpectRgbMatch(Result->FaceBoundary[0], Result->FaceBoundary[1], 17, 8, 8, 16);
-		ExpectRgbMatch(Result->Translated, Result->PrincipalAxes[0], 17, 8, 8);
-		ExpectRgbMatch(Result->Perspective, Result->PrincipalAxes[0], 17, 8, 8);
 		EXPECT_EQ(Result->Transparent, Durin::FByteBuffer(17 * 17 * 4));
 		EXPECT_TRUE(Durin::FFileHelper::SaveArrayToFile(Result->Transparent, CaptureDirectory / "empty.rgba8"));
-		EXPECT_TRUE(Durin::FFileHelper::SaveArrayToFile(Result->ExplicitOverride, CaptureDirectory / "override.rgba8"));
-		EXPECT_TRUE(Durin::FFileHelper::SaveArrayToFile(Result->Translated, CaptureDirectory / "translated.rgba8"));
-		EXPECT_TRUE(Durin::FFileHelper::SaveArrayToFile(Result->Perspective, CaptureDirectory / "perspective.rgba8"));
-		EXPECT_EQ(FindClosestCenterRgb(Result->EnvironmentRotated, Result->PrincipalAxes, 17), 3u);
 		ExpectRgbNear(Result->Letterboxed, 17, 1, 8, {0, 0, 0, 255}, 2);
 		EXPECT_EQ(FindClosestCenterRgb(Result->Letterboxed, Result->PrincipalAxes, 17), 0u);
 		ExpectRgbNear(Result->Occluded, 17, 8, 8, MapSrgbReferenceThroughDisplay({255, 0, 0, 255}), 8);
@@ -1395,7 +1321,6 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 	Durin::MarkAsGarbage(OcclusionComponent);
 	Durin::MarkAsGarbage(OcclusionMesh);
 	Durin::MarkAsGarbage(OcclusionMaterial);
-	Environment.reset();
 	EXPECT_EQ(Durin::FindResidentPackage(ProceduralMaterialPath), nullptr);
 	ValidateDynamicSkyLighting(Renderer, *HdrCubeResult.Asset, CaptureDirectory);
 	Durin::FPackagePath CubePath;
@@ -1430,7 +1355,6 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrWithoutParall
 		) {}
 	);
 	Durin::FlushRenderingCommands();
-	EXPECT_NE(Durin::FindResidentPackage(CubeMaterialPath), nullptr);
 	EXPECT_EQ(Durin::FindResidentPackage(ProceduralMaterialPath), nullptr);
 	Durin::ShutdownDefaultMaterialService();
 	Durin::CollectGarbage(Durin::EObjectFlags::NoFlags);
@@ -1791,8 +1715,8 @@ static void ValidateDynamicSkyLighting(Durin::FRendererModule& Renderer, Durin::
         FlushRenderingCommands();
         EXPECT_TRUE(VisibleColor);
         const auto SkyView = [](const FVector3& Direction) {
-            auto View = MakePrincipalAxisView(Direction, {}, 17, 17);
-            View.ViewProjectionMatrixOverride.reset();
+            FSceneViewInitOptions View;
+            View.UnconstrainedViewRect = {0, 0, 17, 17};
             View.ViewMatrix = MakePrincipalAxisViewMatrix(Direction, {});
             View.ProjectionMatrix = glm::perspectiveLH_ZO(glm::half_pi<double>(), 1.0, 0.1, 1000.0);
             return View;

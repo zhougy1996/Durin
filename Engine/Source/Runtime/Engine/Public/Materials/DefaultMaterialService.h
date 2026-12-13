@@ -1,42 +1,13 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "RHITextureReference.h"
 
 #include "EngineAPI.h"
-#include "DObject/StrongObjectPtr.h"
 #include "Materials/MaterialRenderProxy.h"
 
 namespace Durin
 {
 	class DMaterialInterface;
-
-	class DMaterialInstanceDynamic;
-	struct FViewEnvironmentOverride;
-
-	struct FCubeSkyViewEnvironment
-	{
-		FMaterialRenderProxyRef Material;
-		FRHITextureReferenceRef TextureReference;
-		FQuat Rotation;
-	};
-
-	// Game-thread capture owner. Render submissions retain only the published proxy and texture reference.
-	class FCubeSkyCaptureMaterial
-	{
-	public:
-		ENGINE_API static auto Create(const FViewEnvironmentOverride& Input)
-			-> std::expected<std::unique_ptr<FCubeSkyCaptureMaterial>, std::string>;
-		ENGINE_API ~FCubeSkyCaptureMaterial();
-		FCubeSkyCaptureMaterial(const FCubeSkyCaptureMaterial&) = delete;
-		auto operator=(const FCubeSkyCaptureMaterial&) -> FCubeSkyCaptureMaterial& = delete;
-		auto GetEnvironment() const -> const std::shared_ptr<const FCubeSkyViewEnvironment>& { return Environment; }
-
-	private:
-		FCubeSkyCaptureMaterial() = default;
-		TStrongObjectPtr<DMaterialInstanceDynamic> Instance;
-		std::shared_ptr<const FCubeSkyViewEnvironment> Environment;
-	};
 
 	ENGINE_API auto GetDefaultMaterial() -> DMaterialInterface*;
 	inline constexpr std::string_view DefaultMaterialPackagePath =

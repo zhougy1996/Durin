@@ -13,7 +13,6 @@
 
 #include "IRendererModule.h"
 #include "Materials/MaterialRenderProxy.h"
-#include "SkyBoxRendering.h"
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/BasePassRendering.h"
 #include "SceneView.h"
@@ -22,16 +21,6 @@
 
 namespace Durin
 {
-	// Represents one complete optional sky/environment input.
-	struct FPreparedSkyMaterial;
-	struct FPreparedEnvironment
-	{
-		FViewSkyParameters SkyBox;
-		FMaterialRenderProxyRef CubeMaterial;
-		FTextureRHIRef Texture;
-		std::shared_ptr<const FPreparedSkyMaterial> Draw;
-	};
-
 	// Owns the command-local packed lighting upload resolved for execution.
 	struct FResolvedLighting
 	{
@@ -107,7 +96,6 @@ namespace Durin
 	struct FSceneRenderPlan
 	{
 		FSceneRenderPreparationConfig PreparationConfig;
-		std::optional<FPreparedEnvironment> Environment;
 		FPreparedReceiverGeometry Receiver;
 		std::shared_ptr<FOcclusionFeedback> OcclusionFeedback;
 		std::optional<FPreparedDirectionalShadow> DirectionalShadow;

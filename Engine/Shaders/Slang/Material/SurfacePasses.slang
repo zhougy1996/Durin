@@ -3,48 +3,11 @@
 // file without instantiation so its exact bytes participate in dependency identity.
 #if !DURIN_GENERATED_MATERIAL
 #define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage)
-#include "SkyParameters.inl"
 #include "HitProxyParameters.inl"
 #undef MATERIAL_PARAMETER
 #endif
 #if DURIN_GENERATED_MATERIAL
 #if DURIN_MATERIAL_PIXEL_STAGE
-
-#if DURIN_MATERIAL_SHADING_MODEL == 1
-
-struct MaterialSkyUniform
-{
-    float4 RayBasis[3];
-    float4 Viewport;
-};
-#define MATERIAL_PARAMETER(Owner, Name, Type, Reflected, Runtime, Optional, Usage) Type Name;
-#include "SkyParameters.inl"
-#undef MATERIAL_PARAMETER
-
-// The cube direction is homogeneous. Its unnormalized camera ray is affine in
-// screen space, so its footprint is independent of framebuffer quad alignment.
-float4 SampleSkyViewRay(TextureCube<float4> texture, SamplerState samplerState, float2 pixel)
-{
-    float2 uv = (pixel - MaterialSky.Viewport.xy) * MaterialSky.Viewport.zw;
-    float2 ndc = uv * 2.0 - 1.0;
-    float3 ray = MaterialSky.RayBasis[2].xyz + ndc.x * MaterialSky.RayBasis[0].xyz + ndc.y * MaterialSky.RayBasis[1].xyz;
-    return texture.SampleGrad(samplerState, ray, 2.0 * MaterialSky.Viewport.z * MaterialSky.RayBasis[0].xyz,
-        2.0 * MaterialSky.Viewport.w * MaterialSky.RayBasis[1].xyz);
-}
-
-[shader("fragment")]
-float4 SkydomeMain(float4 position : SV_Position, float3 localDirection : TEXCOORD0, float2 uv : TEXCOORD1) : SV_Target0
-{
-    float3 direction = normalize(localDirection);
-    VSOutput input = (VSOutput)0;
-    input.pos = position;
-    input.worldPosition = direction;
-    input.worldNormal = direction;
-    input.uv0 = uv;
-    input.color = float4(1);
-    return float4(EvaluateGeneratedMaterial(input).emissive, 1);
-}
-#endif
 
 struct FResolvedGeneratedSurfaceShading
 {

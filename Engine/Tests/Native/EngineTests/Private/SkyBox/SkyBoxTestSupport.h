@@ -28,7 +28,7 @@
 #include "RHICommandList.h"
 #include "SceneTestAccess.h"
 #include "RenderingThread.h"
-#include "SkyBoxRendering.h"
+#include "SceneView.h"
 #include "StaticMesh/StaticMesh.h"
 #include "Texture/TextureCube.h"
 #include "Texture/TextureCubeRenderResource.h"
@@ -107,21 +107,6 @@ namespace
 		ClipToWorld[2] = Durin::FVector4(Forward, 0.0);
 		ClipToWorld[3] = Durin::FVector4(Location, 1.0);
 		return glm::inverse(ClipToWorld);
-	}
-
-	auto MakePrincipalAxisView(
-		const Durin::FVector3& Direction,
-		const Durin::FVector3& Location,
-		uint32 Width,
-		uint32 Height
-	) -> Durin::FSceneViewInitOptions
-	{
-		Durin::FSceneViewInitOptions View;
-		View.ViewLocation = Location;
-		View.ViewProjectionMatrixOverride = MakePrincipalAxisViewMatrix(Direction, Location);
-		View.UnconstrainedViewRect.Width = Width;
-		View.UnconstrainedViewRect.Height = Height;
-		return View;
 	}
 
 	auto GetSourceColor(

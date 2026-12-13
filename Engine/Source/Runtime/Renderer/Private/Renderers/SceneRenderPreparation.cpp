@@ -1,6 +1,5 @@
 #include "Renderers/SceneRenderer.h"
 #include "RHITextureReference.h"
-#include "Materials/DefaultMaterialService.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/RenderStageTimings.h"
@@ -86,20 +85,6 @@ namespace Durin
 		} EndCommandSubmission{Cache};
 		MeshPreparationCache.Commands = &Cache;
 		std::optional<FStaticMeshPreparationWork> ReceiverWork;
-		if (Options.Environment)
-		{
-			const FCubeSkyViewEnvironment& Environment = *Options.Environment;
-			FRHITexture* Texture = Environment.TextureReference != nullptr ? Environment.TextureReference->GetReferencedTexture_RenderThread() : nullptr;
-			if (!Environment.Material || Texture == nullptr
-				|| Texture->GetDimension() != ETextureDimension::TextureCube)
-			{
-				return std::unexpected(ERenderViewResult::RequiredEnvironmentUnavailable);
-			}
-			PreparedView.Environment.emplace();
-			PreparedView.Environment->CubeMaterial = Environment.Material;
-			PreparedView.Environment->SkyBox.Rotation = Environment.Rotation;
-			PreparedView.Environment->Texture = Texture;
-		}
 		if (Scene != nullptr)
 		{
 			FSceneVisibilityResult& Visibility = VisibilityScratch;

@@ -7,8 +7,6 @@
 #include "CoreGlobals.h"
 #include "DObject/DObjectGlobals.h"
 #include "Materials/Material.h"
-#include "Materials/MaterialInstance.h"
-#include "SceneView.h"
 #include "RenderingThread.h"
 #include "Threading/RunnableThread.h"
 
@@ -19,7 +17,6 @@ namespace Durin
 		struct FDefaultMaterialServiceState
 		{
 			DMaterial* Material = nullptr;
-			DMaterial* CubeSky = nullptr;
 			FMaterialRenderProxyRef Proxy;
 			bool bInitialized = false;
 			bool bAcceptingBindings = false;
@@ -33,14 +30,6 @@ namespace Durin
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 		}
 
-		auto LoadSkyMaterial() -> DMaterial*
-		{
-			const char* Name = "/Engine/Materials/DefaultCubeSky.DefaultCubeSky";
-			FSoftObjectPath Path;
-			if (!FSoftObjectPath::TryCreate(Name, Path)) return nullptr;
-			return LoadObject<DMaterial>(Path);
-		}
-
 		auto PublishDefaultMaterialProxy(FMaterialRenderProxyRef Proxy) -> void
 		{
 			if (IsRenderingThreadRunning())
@@ -49,43 +38,6 @@ namespace Durin
 				});
 		}
 
-	}
-
-	auto FCubeSkyCaptureMaterial::Create(const FViewEnvironmentOverride& Input)
-		-> std::expected<std::unique_ptr<FCubeSkyCaptureMaterial>, std::string>
-	{
-		CheckDefaultMaterialGameThread();
-		if (!GDefaultMaterialService.bAcceptingBindings || !Input.TextureReference)
-			return std::unexpected("Cube sky material or texture reference is unavailable.");
-		auto*& Parent = GDefaultMaterialService.CubeSky;
-		if (!Parent)
-		{
-			Parent = LoadSkyMaterial();
-			if (!Parent) return std::unexpected("DefaultCubeSky asset is unavailable.");
-			AddToRoot(Parent);
-		}
-		if (!Parent->GetGameThreadShaderMap())
-			Parent->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
-		if (!Parent->GetGameThreadShaderMap())
-			return std::unexpected("DefaultCubeSky program is unavailable: " + FormatMaterialProgramDiagnostics(Parent->GetMaterialCompileDiagnostics()));
-		auto Capture = std::unique_ptr<FCubeSkyCaptureMaterial>(new FCubeSkyCaptureMaterial);
-		Capture->Instance = DMaterialInstanceDynamic::Create(Parent);
-		if (!Capture->Instance) return std::unexpected("Cannot create a DefaultCubeSky material instance.");
-		const std::array Updates{
-			FMaterialDynamicParameterUpdate::SetTextureReferenceByInfo({.Name = FName("SkyTexture")}, Input.TextureReference),
-			FMaterialDynamicParameterUpdate::SetByInfo({.Name = FName("SkyTint")}, FMaterialParameterValue::MakeVector4(FVector4(Input.Tint, 1.0))),
-			FMaterialDynamicParameterUpdate::SetByInfo({.Name = FName("SkyIntensity")}, FMaterialParameterValue::MakeScalar(std::max(Input.Intensity, 0.0f)))};
-		if (auto Result = Capture->Instance->ApplyDynamicParameterUpdates(Updates); !Result)
-			return std::unexpected(Result.error());
-		auto Proxy = Capture->Instance->GetRenderProxy();
-		if (!Proxy) return std::unexpected("DefaultCubeSky material instance has no render proxy.");
-		Capture->Environment = std::make_shared<FCubeSkyViewEnvironment>(std::move(Proxy), Input.TextureReference, Input.Rotation);
-		return Capture;
-	}
-
-	FCubeSkyCaptureMaterial::~FCubeSkyCaptureMaterial()
-	{
-		if (Instance) Instance->ClearParameterValueByInfo({.Name = FName("SkyTexture")});
 	}
 
 	auto InitializeDefaultMaterialService() -> bool
@@ -166,11 +118,6 @@ namespace Durin
 		GDefaultMaterialService.bAcceptingBindings = false;
 		PublishDefaultMaterialProxy({});
 		GDefaultMaterialService.Proxy = {};
-		if (GDefaultMaterialService.CubeSky)
-		{
-			RemoveFromRoot(GDefaultMaterialService.CubeSky);
-			GDefaultMaterialService.CubeSky = nullptr;
-		}
 		if (GDefaultMaterialService.Material != nullptr)
 		{
 			RemoveFromRoot(GDefaultMaterialService.Material);

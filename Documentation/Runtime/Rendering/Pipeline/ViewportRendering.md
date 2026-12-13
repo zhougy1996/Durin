@@ -275,8 +275,8 @@ camera override the runtime view.
 
 All valid outputs use the production schedule defined by
 [Renderer Frame Preparation](RendererFramePreparation.md#render-graph-frame-schedule).
-[Scene Representation](../Scene/SceneRepresentation.md#view-local-environment-overrides)
-owns view-local environment overrides; [Material System](../Materials/MaterialSystem.md#environment-lighting)
+[Scene Representation](../Scene/SceneRepresentation.md#sky-meshes) describes
+sky meshes. [Material System](../Materials/MaterialSystem.md#environment-lighting)
 owns the independent shared studio lighting environment.
 
 Display mapping precedes editor assistance. Assistance loads preserved color

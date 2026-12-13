@@ -265,8 +265,6 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				});
 			});
 			const bool EmitCustom = !bVertex && !CustomOutputs.empty();
-			const bool bSkyBackground = Entry && Entry->Entry == EMaterialShaderEntry::SkyBackground;
-			if (bSkyBackground) OutSource += "float4 SampleSkyViewRay(TextureCube<float4> texture, SamplerState samplerState, float2 pixel);\n";
 			if (EmitCustom)
 			{
 				for (const auto& Family : CustomOutputs)
@@ -287,11 +285,7 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 				: "FMaterialSurface EvaluateGeneratedMaterial(VSOutput input, out FMaterialCustomOutputs customOutputs)\n{\n";
 			if (!bVertex && PixelNeedsPrimitiveData)
 			{
-				if (bSkyBackground)
-					OutSource += "    MaterialPrimitiveUniform MaterialPrimitive = (MaterialPrimitiveUniform)0;\n"
-						"    float4x4 identity = float4x4(1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1);\n"
-						"    MaterialPrimitive.LocalToWorld = MaterialPrimitive.WorldToLocal = MaterialPrimitive.NormalToWorld = identity;\n";
-				else OutSource += "    MaterialPrimitiveUniform MaterialPrimitive = TranslateMaterialPrimitive(GetMaterialPrimitiveData(input.sceneInstanceId), MaterialView);\n";
+				OutSource += "    MaterialPrimitiveUniform MaterialPrimitive = TranslateMaterialPrimitive(GetMaterialPrimitiveData(input.sceneInstanceId), MaterialView);\n";
 			}
 			std::vector<std::string> Expressions(IR.Nodes.size());
 			uint32 LocalIndex = 0;
@@ -558,15 +552,6 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 						Expression = std::format("{}.{}(MaterialSampler{}, {}", Input(0), Method, Field->CompactIndex, Coordinates);
 						for (size_t Slot = 2; Slot < Node.Inputs.size(); ++Slot) Expression += ", " + Input(Slot);
 						Expression += ")";
-						if (bSkyBackground && TextureRead->Op == MIR::ETexture::TextureSampleCube && Mode == EMaterialTextureReadMode::Implicit)
-						{
-							const auto& Direction = IR.Nodes[Node.Inputs[1]];
-							const bool bViewRay = MIR::Matches(Direction.GetInstruction(), MIR::EExternal::WorldPosition)
-								|| (MIR::Matches(Direction.GetInstruction(), MIR::EOperator::Subtract)
-									&& MIR::Matches(IR.Nodes[Direction.Inputs[0]].GetInstruction(), MIR::EExternal::WorldPosition)
-									&& MIR::Matches(IR.Nodes[Direction.Inputs[1]].GetInstruction(), MIR::EExternal::CameraPosition));
-							if (bViewRay) Expression = std::format("SampleSkyViewRay({}, MaterialSampler{}, input.pos.xy)", Input(0), Field->CompactIndex);
-						}
 					}
 				}
 				else if (const auto* Composite = std::get_if<MIR::EComposite>(&Node.Instruction))

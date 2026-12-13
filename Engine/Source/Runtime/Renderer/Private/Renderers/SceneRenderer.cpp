@@ -253,8 +253,6 @@ namespace Durin
 			PreparedView.VolumetricCloud ? &*PreparedView.VolumetricCloud : nullptr;
 		const FResolvedVolumetricCloud* ResolvedCloud =
 			Resolved.Scene.VolumetricCloud ? &*Resolved.Scene.VolumetricCloud : nullptr;
-		const FPreparedEnvironment* Environment =
-			PreparedView.Environment ? &*PreparedView.Environment : nullptr;
 		const auto DirectionalShadowOutput =
 			AddDirectionalShadowPasses(Graph, { .ShadowRecord = DirectionalShadow,
 				.Renderer = SharedResources.DirectionalShadowRenderer,
@@ -325,13 +323,12 @@ namespace Durin
 				.Extent = SceneTextures.Extent,
 				.bIsolated = Logical.Requirements.bIsolatedDeferred});
 		const FSceneGeometryRecordInputs GeometryInputs{
-			View, Environment, PreparedView.Receiver};
+			View, PreparedView.Receiver};
 		const auto BaseSceneOutput = AddBaseScenePasses(Graph, Commands, { .Record = GeometryInputs,
 			.Deferred = View.DeferredOutput, .SceneTextures = SceneTextures,
 			.bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,
 			.FullscreenGeometry = SharedResources.FullscreenGeometry, .LightingResources = SharedResources.DeferredLighting,
 			.StaticMeshes = SharedResources.StaticMeshRenderer,
-			.SkyBox = SharedResources.SkydomeMeshPass,
 			.Resolved = Resolved.Scene,
 			.bDeferredSceneColor = bDeferredSceneColor});
 		if (!BaseSceneOutput)

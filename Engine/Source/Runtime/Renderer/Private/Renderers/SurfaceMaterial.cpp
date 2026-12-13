@@ -13,7 +13,6 @@
 namespace Durin::RendererPrivate
 {
 	DURIN_IMPLEMENT_MATERIAL_SHADER(FSurfaceFragmentShader);
-	DURIN_IMPLEMENT_MATERIAL_SHADER(FSkydomeMaterialShader);
 	DURIN_IMPLEMENT_MATERIAL_SHADER(FSingleLayerWaterFragmentShader);
 	DURIN_IMPLEMENT_MATERIAL_SHADER(FSingleLayerWaterDepthFragmentShader);
 	DURIN_IMPLEMENT_MATERIAL_SHADER(FSurfaceMaskedShadowFragmentShader);
@@ -196,13 +195,12 @@ namespace Durin::RendererPrivate
         const FRHIUniformBufferRange& Lighting, const FRHIUniformBufferRange& HitProxy,
         const FRHIUniformBufferRange& View, const FRHIUniformBufferRange& Primitive,
         std::span<const FRHIUniformBufferRange> Collections,
-        FMeshDrawShaderBindings& OutBindings, ESurfaceBindingMode Mode, const FRHIUniformBufferRange& Sky) -> bool
+        FMeshDrawShaderBindings& OutBindings, ESurfaceBindingMode Mode) -> bool
     {
         OutBindings = {};
         if (!Shader || !Layout.IsValid() || !Material.bCompiledLayout
             || Material.CompiledTextures.size() != Material.CompiledSamplers.size()) return false;
         FSurfaceParameterProviders::FParameters Values;
-        Values.MaterialSky = Sky;
         Values.Material = MaterialBuffer; Values.MaterialView = View; Values.MaterialPrimitive = Primitive;
         Values.Lighting = Lighting; Values.HitProxy = HitProxy;
         const auto* Uniform = MaterialBuffer.Buffer && MaterialBuffer.Buffer->GetResourceType() == ERHIResourceType::UniformBuffer

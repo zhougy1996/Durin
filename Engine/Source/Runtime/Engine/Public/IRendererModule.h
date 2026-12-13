@@ -27,7 +27,6 @@ namespace Durin
 		Success,
 		InvalidOutput,
 		RendererResourcesUnavailable,
-		RequiredEnvironmentUnavailable,
 		RendererResourcesPending
 	};
 

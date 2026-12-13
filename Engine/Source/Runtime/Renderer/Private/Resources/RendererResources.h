@@ -9,7 +9,6 @@
 #include "Renderers/DirectionalShadowRenderer.h"
 #include "Resources/DeferredLightingResources.h"
 #include "Renderers/PostProcessPasses.h"
-#include "Renderers/SkydomeMeshPass.h"
 #include "Renderers/StaticMeshRenderer.h"
 #include "Renderers/VolumetricCloudRenderer.h"
 #include "Renderers/VolumetricCloudShadowRenderer.h"
@@ -60,7 +59,6 @@ namespace Durin
 		FDirectionalShadowRenderer DirectionalShadowRenderer;
 		FDeferredLightingResources DeferredLighting;
 		FStaticMeshRenderer StaticMeshRenderer;
-		FSkydomeMeshPass SkydomeMeshPass;
 		FPostProcessResources PostProcess;
 		FVolumetricCloudRenderer VolumetricCloudRenderer;
 		FVolumetricCloudShadowRenderer VolumetricCloudShadowRenderer;

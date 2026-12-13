@@ -92,8 +92,6 @@ namespace Durin
 				return "The submitted thumbnail family did not produce an image because view resources are pending.";
 			case ERenderViewResult::RendererResourcesUnavailable:
 				return "The rendered-thumbnail renderer resources are unavailable.";
-			case ERenderViewResult::RequiredEnvironmentUnavailable:
-				return "The rendered-thumbnail view environment is unavailable.";
 			}
 			return "The rendered-thumbnail renderer returned an unknown failure.";
 		}
