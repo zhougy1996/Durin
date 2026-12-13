@@ -4,7 +4,6 @@
 
 #include "Client/Viewport.h"
 #include "Rendering/ViewportDisplaySource.h"
-#include "RDG/RDGDiagnostics.h"
 #include "ViewRenderStatistics.h"
 #include "InstanceCullingCapture.h"
 #include "SceneViewState.h"
@@ -15,6 +14,7 @@
 namespace Durin
 {
 	class FRHICommandListImmediate;
+	struct FRDGCapture;
 	struct FSceneView;
 	struct FViewPreparationRequest;
 	struct FSceneViewRenderOptions;

@@ -1,5 +1,6 @@
 #include "Resources/EnvironmentLightingResources.h"
 #include "RDG/RDG.h"
+#include "RDG/RDGShaderParameters.h"
 #include "RDG/RDGShaderParameterStruct.h"
 #include "Renderers/ComputePass.h"
 #include "Renderers/SceneEnvironment.h"

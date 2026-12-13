@@ -1,4 +1,5 @@
 #include "Renderers/DeferredLighting.h"
+#include "RDG/RDGShaderParameters.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/ScreenPass.h"

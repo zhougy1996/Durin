@@ -15,6 +15,7 @@
 #include "SceneView.h"
 #include "DynamicRHI.h"
 #include "RDG/RDG.h"
+#include "RDG/RDGShaderParameters.h"
 #include "RDG/RDGShaderParameterStruct.h"
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/RenderTargetLayouts.h"

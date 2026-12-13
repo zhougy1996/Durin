@@ -9,6 +9,7 @@
 #include "Renderers/ScreenPass.h"
 #include "Math/Operations.h"
 #include "RDG/RDGShaderParameterStruct.h"
+#include "RDG/RDGShaderParameters.h"
 
 #include "Resources/FullscreenGeometryResources.h"
 #include "Resources/RenderTargetLayouts.h"

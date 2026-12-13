@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RDG/RDGParameters.h"
 #include "GPUScene.h"
 #include "Renderers/MeshDrawCommandSubmission.h"
 #include "CoreGlobals.h"

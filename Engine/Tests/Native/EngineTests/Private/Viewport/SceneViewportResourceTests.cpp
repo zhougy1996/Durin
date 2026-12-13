@@ -13,6 +13,7 @@
 #include "ApplicationCoreGlobals.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
+#include "RDG/RDGDiagnostics.h"
 #include "RHI.h"
 #include "RHIContext.h"
 #include "RenderingThread.h"

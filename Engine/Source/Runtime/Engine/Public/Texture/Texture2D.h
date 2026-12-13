@@ -7,7 +7,6 @@
 #include "Texture/TextureDefines.h"
 #include "Texture/Texture2DData.h"
 #include "Texture/TextureBuildOperation.h"
-#include "RHIResources.h"
 #include "Texture/Texture.h"
 
 #include "Texture2D.gen.h"

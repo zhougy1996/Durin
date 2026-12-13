@@ -5,6 +5,7 @@
 #include "../../RDGTestParameters.h"
 #include "Backend/RHICompletionBackend.h"
 #include "RDG/RDG.h"
+#include "RDG/RDGShaderParameters.h"
 #include "RDG/RDGParameterStruct.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "Renderers/MeshPipelineDescription.h"

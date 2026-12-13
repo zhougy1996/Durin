@@ -4,7 +4,7 @@ Summary: Define compiler-owned resource allocation, typed binding and graph/RHI 
 
 Modules: RHI, RenderCore
 
-Last reviewed: 2026-12-05
+Last reviewed: 2026-12-13
 
 ## High-Level Flow
 
@@ -95,6 +95,9 @@ callbacks first resolve declared ranges; writable cube faces use 2D/array views,
 while sampling preserves cube interpretation.
 
 ## Render Graph Composed Submission
+
+Include `Shader/Shader.h` for ordinary parameter binding. Include
+`RDG/RDGShaderParameters.h` when binding RDG parameters or clearing unused graph resources.
 
 Declare shader-backed graph fields on the shader's RDG parameter structure. Assign texture or buffer SRVs and UAVs during setup. In the pass, call `SetShaderParameters(Commands, Shader, Parameters)`. The command list and the address of the registered parameter object identify the current recording scope. The graph supplies access and ranges. The selected shader supplies descriptor positions. Ordinary fields such as uniform buffers come from the same parameter object.
 

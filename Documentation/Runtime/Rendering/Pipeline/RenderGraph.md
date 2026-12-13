@@ -4,7 +4,7 @@ Summary: Define how callers declare, parameterize and submit one frame-local ren
 
 Modules: RenderCore, RHI
 
-Last reviewed: 2026-12-06
+Last reviewed: 2026-12-13
 
 ## Reading and Calling the Graph
 
@@ -60,6 +60,10 @@ or executing a graph through `FRDGBuilder`; narrower consumers use:
 
 `RDG/RDG.h` includes these contracts, preserving the complete
 graph-authoring entry point. Narrower headers do not include `RDG/RDG.h`.
+
+Include `RDG/RDGShaderParameters.h` separately for `ClearUnusedGraphResources`
+and the `SetShaderParameters` overloads that bind graph parameters alone or
+alongside draw parameters.
 
 `FRDGBuilder` owns declarations, parameters, callbacks, compiled
 records, and retained resource references for one graph execution. Texture, buffer and view references are borrowed pointers with stable addresses until builder destruction. Pass handles are local to their originating builder. There is no public compile operation

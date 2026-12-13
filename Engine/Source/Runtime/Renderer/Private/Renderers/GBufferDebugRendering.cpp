@@ -3,6 +3,7 @@
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/ScreenPass.h"
 #include "RDG/RDG.h"
+#include "RDG/RDGShaderParameters.h"
 #include "RDG/RDGShaderParameterStruct.h"
 
 #include "RenderPipelineCreation.h"

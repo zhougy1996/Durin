@@ -1,4 +1,5 @@
 #include "Shader/ShaderParameterMap.h"
+#include "RDG/RDGParameters.h"
 #include "Shader/Shader.h"
 #include "ShaderParameterSchemaInternal.h"
 

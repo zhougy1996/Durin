@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "RDG/RDGDefinitions.h"
+#include "RDG/RDGParameterTraits.h"
 
 namespace Durin
 {
@@ -128,8 +129,6 @@ namespace Durin
 		FRDGTextureRef Texture = nullptr;
 		FRHITextureSubresourceRange Range{};
 	};
-
-	struct FRDGParametersMetadata;
 
 	template<class T>
 	class TRDGUniformBufferRef
@@ -350,13 +349,6 @@ namespace Durin
 			.StaticSlot = StaticSlot,
 		};
 	}
-
-	template<typename ParameterStruct>
-	concept CRDGParameters = requires
-	{
-		{ ParameterStruct::GetRDGParametersMetadata() }
-			-> std::same_as<const FRDGParametersMetadata*>;
-	};
 
 	template<CRDGParameters ParameterStruct>
 	auto GetRDGParameterLayout() -> const FRDGParameterLayout*

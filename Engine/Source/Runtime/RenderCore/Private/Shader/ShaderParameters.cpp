@@ -1,4 +1,5 @@
 #include "Shader/Shader.h"
+#include "RDG/RDGShaderParameters.h"
 
 #include "RDG/RDGTextureView.h"
 #include "RDG/RDGRecordingScope.h"

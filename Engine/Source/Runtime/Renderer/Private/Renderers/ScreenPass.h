@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RDG/RDGShaderParameters.h"
 #include "PipelineStateCache.h"
 #include "RDG/RDG.h"
 #include "Shader/GlobalShader.h"

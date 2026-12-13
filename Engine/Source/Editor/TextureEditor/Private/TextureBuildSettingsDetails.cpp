@@ -1,5 +1,6 @@
 #include "TextureBuildSettingsDetails.h"
 #include "RenderResource.h"
+#include "RHIResources.h"
 #include "Misc/StringHelper.h"
 #include "PixelFormat.h"
 #include "Texture/Texture2D.h"

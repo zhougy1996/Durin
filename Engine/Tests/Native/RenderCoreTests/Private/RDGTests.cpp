@@ -6,6 +6,7 @@
 #include "../../RDGTestAccess.h"
 #include "../../RDGTestParameters.h"
 #include "RDG/RDG.h"
+#include "RDG/RDGShaderParameters.h"
 #include "RDG/RDGBufferTransfer.h"
 #include "RDG/RDGTextureTransfer.h"
 #include "RHIGPUReadback.h"

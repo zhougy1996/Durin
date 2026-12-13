@@ -5,7 +5,6 @@
 #include "EngineAPI.h"
 #include "Texture/TextureBuildOperation.h"
 #include "RHIDefinitions.h"
-#include "RHIResources.h"
 #include "Texture/Texture.h"
 #include "Texture/TextureSource.h"
 #include "Texture/TextureCubeData.h"

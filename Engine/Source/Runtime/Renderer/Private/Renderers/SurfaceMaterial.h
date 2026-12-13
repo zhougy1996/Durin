@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RDG/RDGParameters.h"
 #include "Renderers/MaterialShaderInputs.h"
 #include "GPUSceneParameters.h"
 #include "Renderers/InstanceCullingDrawParams.h"

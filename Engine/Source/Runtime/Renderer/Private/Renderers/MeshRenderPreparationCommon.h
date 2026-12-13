@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RDG/RDGParameters.h"
 #include "Renderers/MeshPassShaderBindings.h"
 
 #include "Materials/MaterialRenderProxy.h"

@@ -1,6 +1,7 @@
 #include "Renderers/VolumetricCloudRenderer.h"
 #include "Renderers/VolumetricCloudRendering.h"
 #include "RDG/RDG.h"
+#include "RDG/RDGShaderParameters.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/SceneRendererProfiling.h"

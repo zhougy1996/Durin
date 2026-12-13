@@ -4,7 +4,7 @@
 
 #include "MonaCoreAPI.h"
 #include "Math/MathFwd.h"
-#include "RHIResources.h"
+#include "RHIFwd.h"
 
 namespace Durin { class FViewportOutputReceipt; }
 

@@ -4,6 +4,7 @@
 #include "Renderers/ScreenPass.h"
 
 #include "RDG/RDG.h"
+#include "RDG/RDGShaderParameters.h"
 #include "RDG/RDGShaderParameterStruct.h"
 #include "RenderPipelineCreation.h"
 #include "RDG/RDGParameterStruct.h"
