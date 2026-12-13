@@ -64,7 +64,7 @@ namespace Durin::DerivedData
 		FBuildFunctionDescriptor Descriptor;
 	};
 
-	class FBuildContext
+	class FBuildContext : public FBuildOutputWriter
 	{
 	public:
 		DERIVEDDATACACHE_API auto FindConstant(std::string_view Name) const -> const FBuildConstantValue*;
@@ -73,10 +73,6 @@ namespace Durin::DerivedData
 			const auto* Value = FindConstant(Name); return Value ? std::get_if<T>(Value) : nullptr;
 		}
 		DERIVEDDATACACHE_API auto FindInput(std::string_view Name) const -> const FBuildInput*;
-		DERIVEDDATACACHE_API auto AddValue(FValueId Id, FSharedByteBuffer Data) -> bool;
-		// Reuse the hash of an immutable resident value. References are not products.
-		DERIVEDDATACACHE_API auto AddValue(FValueId Id, FValue Value) -> bool;
-		DERIVEDDATACACHE_API auto AddMeta(FValueId Id, FCbObject Object) -> bool;
 		DERIVEDDATACACHE_API auto AddObservation(FValueId Id, FCbObject Object) -> bool;
 		DERIVEDDATACACHE_API auto AddMessage(std::string Text) -> bool;
 		DERIVEDDATACACHE_API auto AddWarning(std::string Text) -> bool;
@@ -89,12 +85,11 @@ namespace Durin::DerivedData
 		auto IsCanceled() const -> bool { return Owner.IsCanceled(); }
 	private:
 		friend struct Private::FBuildExecutionAccess;
-		FBuildContext(const FBuildAction& Action, std::span<const FBuildInput> Inputs, FBuildOutputBuilder& Output,
+		FBuildContext(const FBuildAction& Action, std::span<const FBuildInput> Inputs, FBuildOutputBuilder& Builder,
 			IRequestOwner& Owner)
-			: Action(Action), Inputs(Inputs), Output(Output), Owner(Owner) {}
+			: FBuildOutputWriter(Builder), Action(Action), Inputs(Inputs), Owner(Owner) {}
 		const FBuildAction& Action;
 		std::span<const FBuildInput> Inputs;
-		FBuildOutputBuilder& Output;
 		IRequestOwner& Owner;
 		std::optional<std::string> ExecutionFailure;
 	};

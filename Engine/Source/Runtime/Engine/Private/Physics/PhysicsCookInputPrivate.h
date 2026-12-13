@@ -5,7 +5,7 @@
 #include "Physics/PhysicsCookHelper.h"
 #include "Serialization/BinaryFormat.h"
 #if DURIN_WITH_EDITOR
-	#include "DerivedDataBuildSession.h"
+	#include "Asset/PreparedBuild.h"
 #endif
 
 namespace Durin::DerivedData
@@ -17,10 +17,11 @@ namespace Durin::PhysicsPrivate
 {
 #if DURIN_WITH_EDITOR
 	ENGINE_API auto SetAsyncCacheForTests(std::shared_ptr<DerivedData::ICache> Cache) -> void;
+	struct FCookLayout;
+	using FCookBuildCompletion = AssetPrivate::TPreparedBuild<FCookLayout>;
 	auto DispatchCookBuild(const FPhysicsCookInput& Input, DerivedData::IRequestOwner& Owner,
-		DerivedData::FBuildCompletionCallback Completion) -> void;
-	auto ConsumeCookBuild(EBodySetupCollisionSourceMode Mode,
-		DerivedData::FBuildCompleteParams Completion) -> std::expected<FPhysicsCookResult, std::string>;
+		FCookBuildCompletion::FCallback Completion) -> void;
+	auto ConsumeCookBuild(FCookBuildCompletion Completion) -> std::expected<FPhysicsCookResult, std::string>;
 #endif
 
 	inline auto HashInput(FByteView Positions, FByteView Indices) -> FXxHash128

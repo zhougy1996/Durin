@@ -2049,7 +2049,6 @@ TEST(FPhysicsCollisionGeometryStage2Tests, ValidatesSerializedBlocksAndConvertsO
 			: FCollisionCookedData::BuildTriangleMesh(Vertices, Indices);
 		ASSERT_TRUE(Cooked);
 		auto Native = Cooked.GetBlocks();
-		ASSERT_TRUE(FCollisionCookedData::ValidateBlocks(Native));
 		const auto Adopted = FCollisionCookedData::FromBlocks(Native);
 		ASSERT_TRUE(Adopted);
 		EXPECT_TRUE(Adopted.GetVertices().SharesStorageWith(Native.Vertices));
@@ -2063,9 +2062,11 @@ TEST(FPhysicsCollisionGeometryStage2Tests, ValidatesSerializedBlocksAndConvertsO
 		Raw.HullHalfEdges = FSharedByteBuffer::Copy(Native.HullHalfEdges.GetBytes());
 		Raw.HullFaces = FSharedByteBuffer::Copy(Native.HullFaces.GetBytes());
 		EXPECT_FALSE(Raw.Vertices.GetNativeView<FVector3>());
-		ASSERT_TRUE(FCollisionCookedData::ValidateBlocks(Raw));
-		EXPECT_FALSE(Raw.Vertices.GetNativeView<FVector3>());
-		const auto Converted = FCollisionCookedData::FromBlocks(Raw);
+		const auto Validated = FCollisionCookedData::ValidateBlocks(Raw);
+		ASSERT_TRUE(Validated);
+		EXPECT_FALSE(Validated->MakeNative([] { return true; }));
+		Raw.Vertices = {};
+		const auto Converted = Validated->MakeNative();
 		ASSERT_TRUE(Converted);
 		const auto Published = FCollisionGeometryRef::MakeCooked(Converted);
 		ASSERT_TRUE(Published);
@@ -2092,9 +2093,7 @@ TEST(FPhysicsCollisionGeometryStage2Tests, ValidatesSerializedBlocksAndConvertsO
 		EXPECT_TRUE(std::ranges::equal(Converted.GetHullFaces().GetBytes(), Native.HullFaces.GetBytes()));
 		EXPECT_EQ(Published.GetVertex(0), Converted.GetVertices().GetNativeView<FVector3>()->data());
 		EXPECT_NE(Published.GetVertex(0), Native.Vertices.GetNativeView<FVector3>()->data());
-		EXPECT_FALSE(FCollisionCookedData::ValidateBlocks(Raw, [] { return true; }));
-		EXPECT_FALSE(FCollisionCookedData::FromBlocks(Raw, [] { return true; }));
-		EXPECT_FALSE(FCollisionCookedData::FromBlocks(Native, [] { return true; }));
+		EXPECT_FALSE(FCollisionCookedData::ValidateBlocks(Native, [] { return true; }));
 	}
 }
 
@@ -2108,7 +2107,6 @@ TEST(FPhysicsCollisionGeometryStage2Tests, RejectsMalformedArrayBoundsAndHullTop
 	const auto Good = Hull.GetBlocks();
 	auto Reject = [&](const FCollisionCookedBlocks& Bad) {
 		EXPECT_FALSE(FCollisionCookedData::ValidateBlocks(Bad));
-		EXPECT_FALSE(FCollisionCookedData::FromBlocks(Bad));
 	};
 	auto Mutate = []<typename T>(const FSharedByteBuffer& Block, auto Change) {
 		const auto View = *Block.GetNativeView<T>();

@@ -45,7 +45,7 @@ namespace Durin
 			FStaticMeshBuildRequest Request;
 	#if DURIN_WITH_EDITOR
 			std::shared_ptr<DerivedData::FRequestOwner> BuildOperation;
-			std::optional<DerivedData::FBuildCompleteParams> Completion;
+			std::optional<StaticMeshPrivate::FRenderBuildCompletion> Completion;
 	#endif
 #else
 			std::monostate Request;
@@ -357,17 +357,15 @@ namespace Durin
 					{
 						if (bDispatch && Hooks && Hooks->BeforeBuild) Hooks->BeforeBuild();
 #if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
-						if (bDispatch)
+						if (bDispatch && !Cancellation.IsCanceled())
 						{
 							Work->Phase.store(EWorkPhase::AwaitingDerivedData, std::memory_order_release);
 							StaticMeshPrivate::DispatchRenderBuild(Work->Request, BuilderVersion,
-								*Work->BuildOperation, [Work] { return Work->Cancellation.IsCanceled(); },
-								Work->EstimatedWorkingSetBytes, [Work, Hooks](auto Completion) {
-									try { Work->Completion.emplace(std::move(Completion)); }
-									catch (...) { Work->Fail("StaticMesh cache completion could not be retained."); }
-									if (Work->Completion && Work->Completion->Status == DerivedData::EStatus::Canceled)
-										Work->Cancellation.Cancel();
-									if (Hooks && Hooks->AfterDerivedData && Work->Completion && Work->Completion->Status == DerivedData::EStatus::Ok)
+								*Work->BuildOperation, Work->EstimatedWorkingSetBytes, [Work, Hooks](auto&& Completion) {
+									const auto Status = Completion.Ddc.Status;
+									Work->Completion.emplace(std::move(Completion));
+									if (Status == DerivedData::EStatus::Canceled) Work->Cancellation.Cancel();
+									if (Status == DerivedData::EStatus::Ok && Hooks && Hooks->AfterDerivedData)
 										Hooks->AfterDerivedData();
 								});
 							return; // CPU slot is released; the request owner retains DDC retirement.

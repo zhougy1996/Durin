@@ -25,12 +25,11 @@ namespace Durin
 		});
 
 		auto CheckRenderPreparationBudget(const FStaticMeshRenderData& Render, uint64 MaximumWorkingSetBytes)
-			-> std::expected<void, std::string>
+			-> std::string
 		{
-			const auto Fail = [](std::string Error) { return std::unexpected(std::move(Error)); };
 			const auto BudgetFailure = [&](std::string_view Reason, const FAssetBuildMemoryEstimate& Memory) {
-				return Fail(MakeAssetBuildDiagnostic(std::format("{} Limit {}, accumulated {}, rejected {} x {} bytes.",
-					Reason, Memory.Limit, Memory.Bytes, Memory.RejectedCount, Memory.RejectedWidth)));
+				return MakeAssetBuildDiagnostic(std::format("{} Limit {}, accumulated {}, rejected {} x {} bytes.",
+					Reason, Memory.Limit, Memory.Bytes, Memory.RejectedCount, Memory.RejectedWidth));
 			};
 			FAssetBuildMemoryEstimate Memory{MaximumWorkingSetBytes};
 			if (!Memory.Add(1, 1024 * 1024) || !Memory.Add(Render.MaterialSlots.capacity(), 32768)
@@ -48,12 +47,8 @@ namespace Durin
 
 		auto RestoreRuntimeMetadata(
 			std::span<const FStaticMeshBuildMaterialSlot> MaterialSlots,
-			FStaticMeshRenderData& RenderData) -> std::expected<void, std::string>
+			FStaticMeshRenderData& RenderData) -> void
 		{
-			if (RenderData.MaterialSlots.size() != MaterialSlots.size())
-			{
-				return std::unexpected(std::format("Cached material slot count {} does not match {}.", RenderData.MaterialSlots.size(), MaterialSlots.size()));
-			}
 			for (size_t SlotIndex = 0; SlotIndex < MaterialSlots.size(); ++SlotIndex)
 			{
 				RenderData.MaterialSlots[SlotIndex].Name =
@@ -67,7 +62,6 @@ namespace Durin
 					++SectionIndex)
 					RenderData.LODResources[LODIndex].Sections[SectionIndex].Name =
 						std::format("LOD{}_Section{}", LODIndex, SectionIndex);
-			return {};
 		}
 
 	}
@@ -102,12 +96,12 @@ namespace Durin
 			return nullptr;
 		}
 
-		static auto SubmitRenderBuild(FStaticMeshBuildRequest& Request, std::optional<uint64> BuilderVersion,
+		auto DispatchRenderBuild(FStaticMeshBuildRequest& Request, std::optional<uint64> BuilderVersion,
 			DerivedData::IRequestOwner& Owner, uint64 MaximumWorkingSetBytes,
-			DerivedData::FBuildCompletionCallback Completion) -> void
+			FRenderBuildCompletion::FCallback Completion) -> void
 		{
 			auto Fail = [&](const char* Error) {
-				Completion(DerivedData::FBuildCompleteParams::Error({}, DerivedData::EBuildExecutionFlags::None, Error));
+				Completion({DerivedData::FBuildCompleteParams::Error({}, DerivedData::EBuildExecutionFlags::None, Error)});
 			};
 			if (const auto* Error = GetRenderRequestError(Request, MaximumWorkingSetBytes)) return Fail(Error);
 			if (!BuilderVersion)
@@ -125,33 +119,24 @@ namespace Durin
 			auto Resolver = MakeRenderInputResolver(Request);
 			// The resolver retains canonical bulk before the optional decoded geometry is released.
 			Request.Source.ReleaseGeometry();
-			auto Session = Sessions.CreateSession("StaticMesh", std::move(Resolver),
-				[SlotCount](const auto&, const auto& Output) { return ValidateSharedOutput(Output, SlotCount); });
-			Session.Build(*Definition, {}, Policy, Owner, std::move(Completion));
+			FRenderBuildCompletion::Submit(Sessions, "StaticMesh", std::move(Resolver), *Definition, Policy, Owner,
+				[SlotCount](const auto&, const auto& Output, FRenderLayout& Layout) { return PrepareSharedOutput(Output, SlotCount, Layout); },
+				std::move(Completion));
 		}
 
-		auto ConsumeRenderBuild(const FStaticMeshBuildSettings& Settings, DerivedData::FBuildCompleteParams Completion,
+		auto ConsumeRenderBuild(const FStaticMeshBuildSettings& Settings, FRenderBuildCompletion Completion,
 			uint64 MaximumWorkingSetBytes) -> FRenderBuildResult
 		{
-			if (Completion.Status != DerivedData::EStatus::Ok)
+			if (Completion.Ddc.Status != DerivedData::EStatus::Ok)
 			{
-				auto Description = AssetPrivate::GetBuildFailureDiagnostic(Completion, "StaticMesh derived-data build failed.");
+				auto Description = AssetPrivate::GetBuildFailureDiagnostic(Completion.Ddc, "StaticMesh derived-data build failed.");
 				return std::unexpected(MakeAssetBuildDiagnostic(std::move(Description)));
 			}
-			auto Product = StaticMeshPrivate::AssembleSharedOutput(Completion.Output);
-			if (!Product) return std::unexpected(MakeAssetBuildDiagnostic(std::move(Product.error())));
-			if (auto Metadata = RestoreRuntimeMetadata(Settings.MaterialSlots, **Product); !Metadata)
-				return std::unexpected(MakeAssetBuildDiagnostic(std::move(Metadata.error())));
-			if (auto Budget = CheckRenderPreparationBudget(**Product, MaximumWorkingSetBytes); !Budget) return std::unexpected(std::move(Budget.error()));
-			return std::move(*Product);
-		}
-		auto DispatchRenderBuild(FStaticMeshBuildRequest& Request, uint64 BuilderVersion,
-			DerivedData::IRequestOwner& Owner, std::function<bool()> IsCancellationRequested, uint64 MaximumWorkingSetBytes,
-			DerivedData::FBuildCompletionCallback Completion) -> void
-		{
-			if (IsCancellationRequested && IsCancellationRequested()) { Completion(DerivedData::FBuildCompleteParams::Canceled({}, DerivedData::EBuildExecutionFlags::None)); return; }
-
-			SubmitRenderBuild(Request, BuilderVersion, Owner, MaximumWorkingSetBytes, std::move(Completion));
+			auto Product = AssembleSharedOutput(*Completion.Layout);
+			RestoreRuntimeMetadata(Settings.MaterialSlots, *Product);
+			if (auto Error = CheckRenderPreparationBudget(*Product, MaximumWorkingSetBytes); !Error.empty())
+				return std::unexpected(std::move(Error));
+			return Product;
 		}
 
 		auto ShutdownBuildSessions() -> void
@@ -175,9 +160,9 @@ namespace Durin
 #else
 		std::optional<DerivedData::FRequestOwner> LocalOwner;
 		auto& Owner = Request.RequestOwner ? *Request.RequestOwner : LocalOwner.emplace();
-		std::optional<DerivedData::FBuildCompleteParams> Result;
-		StaticMeshPrivate::SubmitRenderBuild(Request, std::nullopt, Owner, MaximumWorkingSetBytes,
-			[&](auto Value) { Result.emplace(std::move(Value)); });
+		std::optional<StaticMeshPrivate::FRenderBuildCompletion> Result;
+		StaticMeshPrivate::DispatchRenderBuild(Request, std::nullopt, Owner, MaximumWorkingSetBytes,
+			[&](auto&& Value) { Result.emplace(std::move(Value)); });
 		Owner.Wait();
 		require(Result.has_value());
 		return StaticMeshPrivate::ConsumeRenderBuild(Request.Settings, std::move(*Result), MaximumWorkingSetBytes);

@@ -9,32 +9,34 @@ namespace Durin::TexturePrivate
 {
 	namespace
 	{
-		auto ValidateTextureHit(const DerivedData::FBuildAction& Action, const DerivedData::FBuildOutput& Output) -> bool
-		{
-			const auto* Platform = Action.FindConstant<uint64>("TargetPlatform");
-			const auto* Profile = Action.FindConstant<uint64>("TargetProfile");
-			if (!Platform || !Profile) return false;
-			const auto Target = ECookTargetPlatform(*Platform);
-			const auto Usage = ECookTargetProfile(*Profile);
-			if (Output.GetSchema() == "Texture2D.Output")
-				return ReadTexture2DOutputLayout(Output, Target, Usage).has_value();
-			return ReadTexturePlatformOutputLayout(Output, Output.GetSchema() == "TextureCube.Output", Target, Usage).has_value();
-		}
-
 		DerivedData::FBuildSessionFactory Sessions({
 			.Input = {.MaximumTotalBytes = MaximumTextureSourceBytes + 16},
 			.Output = {.MaximumTotalBytes = MaximumTexturePayloadBytes},
 		}, TextureCacheDispatchLimits);
 	}
 
+	static auto PrepareTextureOutput(const DerivedData::FBuildAction& Action, const DerivedData::FBuildOutput& Output,
+		FTextureLayout& Layout) -> std::string
+	{
+		const auto* Platform = Action.FindConstant<uint64>("TargetPlatform");
+		const auto* Profile = Action.FindConstant<uint64>("TargetProfile");
+		if (!Platform || !Profile) return "Texture build target is missing.";
+		const auto Target = ECookTargetPlatform(*Platform);
+		const auto Usage = ECookTargetProfile(*Profile);
+		if (Output.GetSchema() == "Texture2D.Output")
+			return ReadTexture2DOutputLayout(Output, Target, Usage, Layout.emplace<FTexture2DOutputLayout>());
+		return ReadTexturePlatformOutputLayout(Output, Output.GetSchema() == "TextureCube.Output", Target, Usage,
+			Layout.emplace<FTexturePlatformOutputLayout>());
+	}
+
 	auto BuildAsync(DerivedData::FBuildDefinition Definition,
 		std::shared_ptr<const DerivedData::IBuildInputResolver> Resolver,
 		DerivedData::IRequestOwner& Owner,
-		DerivedData::FBuildCompletionCallback Completion,
+		FTextureBuildCompletion::FCallback Completion,
 		DerivedData::FBuildPolicy Policy) -> void
 	{
-		auto Session = Sessions.CreateSession("Texture", std::move(Resolver), ValidateTextureHit);
-		Session.Build(std::move(Definition), {}, Policy, Owner, std::move(Completion));
+		FTextureBuildCompletion::Submit(Sessions, "Texture", std::move(Resolver), Definition, Policy, Owner,
+			PrepareTextureOutput, std::move(Completion));
 	}
 
 	auto ShutdownBuildSessions() -> void
@@ -43,13 +45,13 @@ namespace Durin::TexturePrivate
 	auto Build(DerivedData::FBuildDefinition Definition,
 		std::shared_ptr<const DerivedData::IBuildInputResolver> Resolver,
 		DerivedData::FBuildPolicy Policy, DerivedData::FRequestOwner* RequestOwner)
-		-> DerivedData::FBuildCompleteParams
+		-> FTextureBuildCompletion
 	{
 		std::optional<DerivedData::FRequestOwner> LocalOwner;
 		auto& Owner = RequestOwner ? *RequestOwner : LocalOwner.emplace();
-		std::optional<DerivedData::FBuildCompleteParams> Result;
+		std::optional<FTextureBuildCompletion> Result;
 		BuildAsync(std::move(Definition), std::move(Resolver), Owner,
-			[&](auto Value) { Result.emplace(std::move(Value)); }, Policy);
+			[&](auto&& Value) { Result.emplace(std::move(Value)); }, Policy);
 		Owner.Wait();
 		require(Result.has_value());
 		return std::move(*Result);

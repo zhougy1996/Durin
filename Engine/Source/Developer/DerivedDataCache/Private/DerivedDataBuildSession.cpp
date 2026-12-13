@@ -20,7 +20,7 @@ namespace Durin::DerivedData
 			std::shared_ptr<IBuildScheduler> Scheduler;
 			std::shared_ptr<ICache> Cache;
 			FBuildRequestLimits Limits;
-			FBuildCacheValidator ValidateCacheHit;
+			FBuildOutputValidator ValidateOutput;
 		};
 		struct FBuildRequestState : IBuildJob
 		{
@@ -174,11 +174,11 @@ namespace Durin::DerivedData
 					const bool SchemaMismatch = Output && (Output->GetSchema() != Action->GetFunction().OutputType || Output->GetSchemaVersion() != Action->GetFunction().OutputSchema);
 					if (Output && !SchemaMismatch && !Output->HasError())
 					{
-						if (!Session->ValidateCacheHit) return AcceptHit(std::move(*Output));
+						if (!Session->ValidateOutput) return AcceptHit(std::move(*Output));
 						// Keep product parsing off the cache I/O worker. The same action and
 						// resolver remain available until the hit has been accepted.
 						return Schedule(&IBuildJobSchedule::ScheduleValidateCacheHit, [this, Candidate = std::move(*Output)]() mutable {
-							if (Session->ValidateCacheHit(*Action, Candidate)) return AcceptHit(std::move(Candidate));
+							if (Session->ValidateOutput(*Action, Candidate, EBuildOutputSource::Cache).empty()) return AcceptHit(std::move(Candidate));
 							Candidate = {};
 							ObserveCache(CacheKey, ECacheObservation::RecordRejected);
 							CacheMiss();
@@ -230,7 +230,13 @@ namespace Durin::DerivedData
 				const auto Key = CacheKey;
 				try {
 					auto Completion = ExecuteBuildLocal(*LocalAction, Session->Registry, std::move(Resolved), Policy, Session->Limits, Group);
-					if (Completion.Status != EStatus::Ok || !Policy.Has(EBuildPolicy::CacheStoreOnBuild) || Completion.Output.HasLogs()) { LocalAction.reset(); Finish(std::move(Completion)); return; }
+					if (Completion.Status == EStatus::Ok && Session->ValidateOutput && !Group.IsCanceled())
+					{
+						auto Error = Session->ValidateOutput(*LocalAction, Completion.Output, EBuildOutputSource::Local);
+						if (!Error.empty())
+							return Finish(FBuildCompleteParams::Error(Key, Completion.BuildStatus, std::move(Error), std::move(Completion.Output)));
+					}
+					if (Group.IsCanceled() || Completion.Status != EStatus::Ok || !Policy.Has(EBuildPolicy::CacheStoreOnBuild) || Completion.Output.HasLogs()) { LocalAction.reset(); Finish(std::move(Completion)); return; }
 					auto Record = MakeBuildCacheRecord(Completion.CacheKey, Completion.Output, Session->Limits.Output);
 					if (!Record) { LocalAction.reset(); Finish(std::move(Completion)); return; }
 					const std::string Name(LocalAction->GetFunction().Name); LocalAction.reset();
@@ -290,7 +296,7 @@ namespace Durin::DerivedData
 				SessionState->Resolver = std::move(Resolver);
 				SessionState->Scheduler = Scheduler ? std::move(Scheduler) : DefaultScheduler;
 				SessionState->Cache = std::move(SessionCache);
-				SessionState->ValidateCacheHit = std::move(SessionOptions.ValidateCacheHit);
+				SessionState->ValidateOutput = std::move(SessionOptions.ValidateOutput);
 				return FBuildSession(std::move(SessionState));
 			}
 		private:
@@ -325,7 +331,7 @@ namespace Durin::DerivedData
 	}
 
 	auto FBuildSessionFactory::CreateSession(std::string Name, std::shared_ptr<const IBuildInputResolver> Resolver,
-		FBuildCacheValidator ValidateCacheHit) -> FBuildSession
+		FBuildOutputValidator ValidateOutput) -> FBuildSession
 	{
 		std::shared_ptr<ICache> SessionCache;
 		{
@@ -334,7 +340,7 @@ namespace Durin::DerivedData
 			SessionCache = Cache;
 		}
 		return GetBuild().CreateSession(std::move(Name), std::move(Resolver), {},
-			{.BuildLimits = Limits, .Cache = std::move(SessionCache), .ValidateCacheHit = std::move(ValidateCacheHit)});
+			{.BuildLimits = Limits, .Cache = std::move(SessionCache), .ValidateOutput = std::move(ValidateOutput)});
 	}
 
 	auto FBuildSessionFactory::Reset(std::shared_ptr<ICache> Replacement) -> void

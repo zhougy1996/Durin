@@ -162,8 +162,8 @@ namespace
 
 			Provider->OnRecipeCompleted = {};
 			auto Retried = TexturePrivate::Build(Definition, std::move(Resolver));
-			ASSERT_EQ(Retried.Status, DerivedData::EStatus::Ok);
-			EXPECT_TRUE(Retried.Output.IsValid());
+			ASSERT_EQ(Retried.Ddc.Status, DerivedData::EStatus::Ok);
+			EXPECT_TRUE(Retried.Ddc.Output.IsValid());
 			EXPECT_EQ(Provider->BuildCalls, 2u);
 		}
 		template<typename TBuild>

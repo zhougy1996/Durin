@@ -37,7 +37,7 @@ namespace Durin
 			FCookBodySetupInfo CookInfo;
 #if DURIN_WITH_EDITOR
 			std::shared_ptr<DerivedData::FRequestOwner> BuildOperation = std::make_shared<DerivedData::FRequestOwner>();
-			std::optional<DerivedData::FBuildCompleteParams> Completion;
+			std::optional<PhysicsPrivate::FCookBuildCompletion> Completion;
 #endif
 			Tasks::FCancellationToken Cancellation;
 			std::atomic<EWorkPhase> Phase = EWorkPhase::Queued;
@@ -47,7 +47,7 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 				if (!bDispatch)
 				{
-					if (Completion) Outcome = PhysicsPrivate::ConsumeCookBuild(CookInfo.Mode, std::move(*Completion));
+					if (Completion) Outcome = PhysicsPrivate::ConsumeCookBuild(std::move(*Completion));
 					Completion.reset();
 					return false;
 				}
@@ -62,10 +62,9 @@ namespace Durin
 				CookInfo.TriangleMeshDesc = {};
 				if (Input->GetMode() == EBodySetupCollisionSourceMode::None) return false;
 				Phase.store(EWorkPhase::AwaitingDerivedData, std::memory_order_release);
-				PhysicsPrivate::DispatchCookBuild(*Input, *BuildOperation, [Work = shared_from_this()](auto Value) {
-					try { Work->Completion.emplace(std::move(Value)); }
-					catch (...) { Work->Outcome = std::unexpected(MakeAssetBuildDiagnostic("Physics cache completion could not be retained.", "Cook")); }
-					if (Work->Completion && Work->Completion->Status == DerivedData::EStatus::Canceled) Work->Cancellation.Cancel();
+				PhysicsPrivate::DispatchCookBuild(*Input, *BuildOperation, [Work = shared_from_this()](auto&& Value) {
+					Work->Completion.emplace(std::move(Value));
+					if (Work->Completion->Ddc.Status == DerivedData::EStatus::Canceled) Work->Cancellation.Cancel();
 				});
 				return true;
 #else

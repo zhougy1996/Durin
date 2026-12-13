@@ -143,10 +143,10 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 
 
-	static auto ConsumeTexture2DBuild(const DerivedData::FBuildCompleteParams& Result,
-		ECookTargetPlatform Platform, ECookTargetProfile Profile)
+	static auto ConsumeTexture2DBuild(const TexturePrivate::FTextureBuildCompletion& Build)
 		-> std::expected<FTexturePlatformData, FTexture2DBuildError>
 	{
+		const auto& Result = Build.Ddc;
 		if (Result.Status == DerivedData::EStatus::Canceled)
 			return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::Cancelled});
 		if (Result.Status == DerivedData::EStatus::Error)
@@ -154,9 +154,7 @@ namespace Durin
 			return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidBuilderProduct,
 				.Description = AssetPrivate::GetBuildFailureDiagnostic(Result, "Texture2D derived-data build failed.")});
 		}
-		auto Product = TexturePrivate::AssembleTexture2DSharedOutput(Result.Output, Platform, Profile);
-		if (!Product) return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidBuilderProduct, .Description = std::move(Product.error())});
-		return std::move(*Product);
+		return TexturePrivate::AssembleTexture2DSharedOutput(std::get<TexturePrivate::FTexture2DOutputLayout>(*Build.Layout));
 	}
 
 	auto TexturePrivate::BuildTexture2DAsync(FTexture2DBuildRequest Request,
@@ -175,15 +173,13 @@ namespace Durin
 			Completion(DerivedData::EStatus::Error, {}, "Texture build definition is invalid.");
 			return;
 		}
-		// Keep a fallback copy only until admission returns; accepted requests complete once.
-		auto Callback = [Completion, Platform = Request.TargetPlatform, Profile = Request.TargetProfile]
-			(DerivedData::FBuildCompleteParams Result) mutable {
+		auto Callback = [Completion = std::move(Completion)](TexturePrivate::FTextureBuildCompletion Result) {
 			DerivedData::EStatus Status = DerivedData::EStatus::Error;
 			std::unique_ptr<FTexturePlatformData> Product;
 			std::string Diagnostic;
 			try
 			{
-				auto Built = ConsumeTexture2DBuild(Result, Platform, Profile);
+				auto Built = ConsumeTexture2DBuild(Result);
 				if (Built)
 				{
 					Product = std::make_unique<FTexturePlatformData>(std::move(*Built));
@@ -215,7 +211,7 @@ namespace Durin
 			RequestOwner);
 		if (RequestOwner && RequestOwner->IsCanceled())
 			return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::Cancelled});
-		return ConsumeTexture2DBuild(Built, Request.TargetPlatform, Request.TargetProfile);
+		return ConsumeTexture2DBuild(Built);
 #else
 		return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::AuthoredBuildUnavailable});
 #endif

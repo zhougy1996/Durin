@@ -12,22 +12,19 @@ namespace Durin::PhysicsPrivate
 		constexpr uint64 MaximumMetadataBytes = 20 + 2 * (4 + 48 + 7 * 4);
 		struct FArrayDescriptor
 		{
-			std::string_view Name;
 			FSharedByteBuffer FCollisionCookedBlocks::*Member;
 			uint64 ElementSize;
 		};
 		constexpr std::array Arrays{
-			FArrayDescriptor{"Vertices", &FCollisionCookedBlocks::Vertices, sizeof(FVector3)},
-			FArrayDescriptor{"Triangles", &FCollisionCookedBlocks::Triangles, sizeof(FCollisionGeometryTriangle)},
-			FArrayDescriptor{"Nodes", &FCollisionCookedBlocks::Nodes, sizeof(FCollisionGeometryNode)},
-			FArrayDescriptor{"LeafTriangles", &FCollisionCookedBlocks::LeafTriangles, sizeof(uint32)},
-			FArrayDescriptor{"Planes", &FCollisionCookedBlocks::HullPlanes, sizeof(FCollisionHullPlane)},
-			FArrayDescriptor{"HalfEdges", &FCollisionCookedBlocks::HullHalfEdges, sizeof(FCollisionHullHalfEdge)},
-			FArrayDescriptor{"Faces", &FCollisionCookedBlocks::HullFaces, sizeof(FCollisionHullFace)}};
-		constexpr std::array<std::string_view, 2> Prefixes{"Simple/", "Complex/"};
+			FArrayDescriptor{&FCollisionCookedBlocks::Vertices, sizeof(FVector3)},
+			FArrayDescriptor{&FCollisionCookedBlocks::Triangles, sizeof(FCollisionGeometryTriangle)},
+			FArrayDescriptor{&FCollisionCookedBlocks::Nodes, sizeof(FCollisionGeometryNode)},
+			FArrayDescriptor{&FCollisionCookedBlocks::LeafTriangles, sizeof(uint32)},
+			FArrayDescriptor{&FCollisionCookedBlocks::HullPlanes, sizeof(FCollisionHullPlane)},
+			FArrayDescriptor{&FCollisionCookedBlocks::HullHalfEdges, sizeof(FCollisionHullHalfEdge)},
+			FArrayDescriptor{&FCollisionCookedBlocks::HullFaces, sizeof(FCollisionHullFace)}};
 		auto ValueId(size_t Geometry, size_t Array) -> FValueId
 		{ return FValueId::FromName("Durin.Physics.CollisionBlock").MakeIndexed(uint32(Geometry * Arrays.size() + Array)); }
-		using FLayout = std::array<std::optional<FCollisionCookedBlocks>, 2>;
 		auto ValidSettings(EBodySetupCollisionSourceMode Mode) -> bool
 		{
 			return (Mode == EBodySetupCollisionSourceMode::None || Mode == EBodySetupCollisionSourceMode::ConvexHullFromLOD0
@@ -37,71 +34,72 @@ namespace Durin::PhysicsPrivate
 		{
 			return Array < 2 || (Geometry == 0 ? Array >= 4 : Array == 2 || Array == 3);
 		}
-		auto ReadLayout(const FBuildOutput& Output, EBodySetupCollisionSourceMode Mode,
-			bool ValidateArrays) -> std::expected<FLayout, std::string>
-		{
-			const auto Metadata = GetBuildMetadataPayload(Output);
-			if (!ValidSettings(Mode) || Output.GetSchema() != "Physics.CollisionOutput" || Output.GetSchemaVersion() != 3
-				|| Metadata.GetSize() > MaximumMetadataBytes
-				|| !Output.CheckLimits({.MaximumTotalBytes = MaximumPhysicsCollisionPayloadBytes}))
-				return std::unexpected("Collision output schema, settings or size is invalid.");
-			FBinaryReader Reader(Metadata.GetBytes(), {.MaximumTotalBytes = MaximumMetadataBytes});
-			uint32 Platform = 0, Profile = 0, SourceMode = 0;
-			std::array<uint32, 2> Present{};
-			if (!Reader.ReadU32(Platform) || !Reader.ReadU32(Profile) || !Reader.ReadU32(SourceMode)
-				|| !Reader.ReadU32(Present[0]) || !Reader.ReadU32(Present[1])
-				|| Platform != uint32(ECookTargetPlatform::Win64) || Profile != uint32(ECookTargetProfile::Game)
-				|| SourceMode != uint32(Mode)
-				|| Present[0] != uint32(Mode == EBodySetupCollisionSourceMode::ConvexHullFromLOD0)
-				|| Present[1] != uint32(Mode == EBodySetupCollisionSourceMode::TriangleMeshFromLOD0))
-				return std::unexpected("Collision output header or geometry presence is invalid.");
-			FLayout Layout;
-			size_t ValueCount = 0;
-			for (size_t Geometry = 0; Geometry < 2; ++Geometry)
-			{
-				if (!Present[Geometry]) continue;
-				auto& Blocks = Layout[Geometry].emplace();
-				uint32 Kind = 0;
-				if (!Reader.ReadU32(Kind) || Kind != uint32(Geometry == 0
-					? ECollisionGeometryKind::ConvexHull : ECollisionGeometryKind::TriangleMesh))
-					return std::unexpected("Collision output geometry kind is invalid.");
-				Blocks.Kind = ECollisionGeometryKind(Kind);
-				for (uint32 Axis = 0; Axis < 3; ++Axis)
-					if (!Reader.ReadDouble(Blocks.LocalMin[Axis])) return std::unexpected("Collision output bounds are truncated.");
-				for (uint32 Axis = 0; Axis < 3; ++Axis)
-					if (!Reader.ReadDouble(Blocks.LocalMax[Axis])) return std::unexpected("Collision output bounds are truncated.");
-				for (size_t Array = 0; Array < Arrays.size(); ++Array)
-				{
-					const auto& Descriptor = Arrays[Array];
-					uint32 Count = 0;
-					if (!Reader.ReadU32(Count)) return std::unexpected("Collision output array count is truncated.");
-					const auto* Value = Output.FindValue(ValueId(Geometry, Array));
-					if (!ActiveArray(Array, Geometry))
-					{
-						if (Count || Value) return std::unexpected("Collision output contains an inactive array.");
-						continue;
-					}
-					if (!Count || !Value || Value->GetRawSize() != uint64(Count) * Descriptor.ElementSize)
-						return std::unexpected("Collision output array size is invalid.");
-					Blocks.*Descriptor.Member = Value->GetData();
-					++ValueCount;
-				}
-				if (ValidateArrays && !FCollisionCookedData::ValidateBlocks(Blocks))
-					return std::unexpected("Collision output array semantics are invalid.");
-			}
-			if (!Reader.IsAtEnd() || Output.GetValues().size() != ValueCount)
-				return std::unexpected("Collision output contains extra metadata or arrays.");
-
-			return Layout;
-		}
 	}
 
-	auto MakeSharedOutput(FCollisionCookedData Cooked, EBodySetupCollisionSourceMode Mode)
-		-> std::expected<FBuildOutput, std::string>
+	auto PrepareSharedOutput(const FBuildOutput& Output, EBodySetupCollisionSourceMode Mode,
+		FCookLayout& Layout) -> std::string
+	{
+		const auto Metadata = GetBuildMetadataPayload(Output);
+		if (!ValidSettings(Mode) || Output.GetSchema() != "Physics.CollisionOutput" || Output.GetSchemaVersion() != 3
+			|| Metadata.GetSize() > MaximumMetadataBytes
+			|| !Output.CheckLimits({.MaximumTotalBytes = MaximumPhysicsCollisionPayloadBytes}))
+			return "Collision output schema, settings or size is invalid.";
+		FBinaryReader Reader(Metadata.GetBytes(), {.MaximumTotalBytes = MaximumMetadataBytes});
+		uint32 Platform = 0, Profile = 0, SourceMode = 0;
+		std::array<uint32, 2> Present{};
+		if (!Reader.ReadU32(Platform) || !Reader.ReadU32(Profile) || !Reader.ReadU32(SourceMode)
+			|| !Reader.ReadU32(Present[0]) || !Reader.ReadU32(Present[1])
+			|| Platform != uint32(ECookTargetPlatform::Win64) || Profile != uint32(ECookTargetProfile::Game)
+			|| SourceMode != uint32(Mode)
+			|| Present[0] != uint32(Mode == EBodySetupCollisionSourceMode::ConvexHullFromLOD0)
+			|| Present[1] != uint32(Mode == EBodySetupCollisionSourceMode::TriangleMeshFromLOD0))
+			return "Collision output header or geometry presence is invalid.";
+		size_t ValueCount = 0;
+		if (Mode != EBodySetupCollisionSourceMode::None)
+		{
+			Layout.bSimple = Present[0] != 0;
+			const size_t Geometry = Layout.bSimple ? 0 : 1;
+			FCollisionCookedBlocks Blocks;
+			uint32 Kind = 0;
+			if (!Reader.ReadU32(Kind) || Kind != uint32(Geometry == 0
+				? ECollisionGeometryKind::ConvexHull : ECollisionGeometryKind::TriangleMesh))
+				return "Collision output geometry kind is invalid.";
+			Blocks.Kind = ECollisionGeometryKind(Kind);
+			for (uint32 Axis = 0; Axis < 3; ++Axis)
+				if (!Reader.ReadDouble(Blocks.LocalMin[Axis])) return "Collision output bounds are truncated.";
+			for (uint32 Axis = 0; Axis < 3; ++Axis)
+				if (!Reader.ReadDouble(Blocks.LocalMax[Axis])) return "Collision output bounds are truncated.";
+			for (size_t Array = 0; Array < Arrays.size(); ++Array)
+			{
+				const auto& Descriptor = Arrays[Array];
+				uint32 Count = 0;
+				if (!Reader.ReadU32(Count)) return "Collision output array count is truncated.";
+				const auto* Value = Output.FindValue(ValueId(Geometry, Array));
+				if (!ActiveArray(Array, Geometry))
+				{
+					if (Count || Value) return "Collision output contains an inactive array.";
+					continue;
+				}
+				if (!Count || !Value || Value->GetRawSize() != uint64(Count) * Descriptor.ElementSize)
+					return "Collision output array size is invalid.";
+				Blocks.*Descriptor.Member = Value->GetData();
+				++ValueCount;
+			}
+			Layout.Geometry = FCollisionCookedData::ValidateBlocks(std::move(Blocks));
+			if (!Layout.Geometry)
+				return "Collision output array semantics are invalid.";
+		}
+		if (!Reader.IsAtEnd() || Output.GetValues().size() != ValueCount)
+			return "Collision output contains extra metadata or arrays.";
+
+		return {};
+	}
+
+	auto WriteSharedOutput(DerivedData::FBuildOutputWriter Output, FCollisionCookedData Cooked, EBodySetupCollisionSourceMode Mode)
+		-> std::string
 	{
 		if (!ValidSettings(Mode) || bool(Cooked) != (Mode != EBodySetupCollisionSourceMode::None))
-			return std::unexpected("Collision recipe presence or settings are invalid.");
-		FBuildOutputBuilder Output("Physics.CollisionOutput", 3, {.MaximumTotalBytes = MaximumPhysicsCollisionPayloadBytes});
+			return "Collision recipe presence or settings are invalid.";
 		FBinaryWriter Metadata({.MaximumTotalBytes = MaximumMetadataBytes});
 		Metadata.WriteU32(uint32(ECookTargetPlatform::Win64)); Metadata.WriteU32(uint32(ECookTargetProfile::Game));
 		Metadata.WriteU32(uint32(Mode));
@@ -119,40 +117,26 @@ namespace Durin::PhysicsPrivate
 				const auto& Descriptor = Arrays[Array];
 				const auto& Block = Blocks.*Descriptor.Member;
 				if (Block.GetSize() % Descriptor.ElementSize || Block.GetSize() / Descriptor.ElementSize > std::numeric_limits<uint32>::max())
-					return std::unexpected("Collision recipe array size exceeds its bound.");
+					return "Collision recipe array size exceeds its bound.";
 				Metadata.WriteU32(uint32(Block.GetSize() / Descriptor.ElementSize));
 				if (ActiveArray(Array, Geometry)) Output.AddValue(ValueId(Geometry, Array), Block);
 			}
 		}
-		if (Metadata.HasError()) return std::unexpected("Collision metadata exceeds its bound.");
+		if (Metadata.HasError()) return "Collision metadata exceeds its bound.";
 		auto Meta = MakeBuildMetadata(FSharedByteBuffer::Take(Metadata.TakeBytes()));
-		if (!Meta || !Output.AddMeta(FValueId::FromName("Metadata"), std::move(*Meta))) return std::unexpected("Collision metadata is invalid.");
-		auto Built = std::move(Output).Build(); if (!Built) return Built;
-		if (auto Valid = ReadLayout(*Built, Mode, true); !Valid) return std::unexpected(std::move(Valid.error()));
-		return Built;
+		if (!Meta || !Output.AddMeta(FValueId::FromName("Metadata"), std::move(*Meta))) return "Collision metadata is invalid.";
+		return {};
 	}
 
-	auto ValidateSharedOutput(const FBuildOutput& Output, EBodySetupCollisionSourceMode Mode) -> bool
+	auto AssembleSharedOutput(const FCookLayout& Layout, FPhysicsCookResult& Result) -> std::string
 	{
-		return ReadLayout(Output, Mode, true).has_value();
-	}
-
-	auto AssembleSharedOutput(const FBuildOutput& Output, EBodySetupCollisionSourceMode Mode) -> std::expected<FPhysicsCookResult, std::string>
-	{
-		// FromBlocks validates arrays immediately before conversion; do not repeat it here.
-		auto Layout = ReadLayout(Output, Mode, false);
-		if (!Layout) return std::unexpected(std::move(Layout.error()));
-		FPhysicsCookResult Result;
-		for (size_t Geometry = 0; Geometry < 2; ++Geometry)
-		{
-			if (!(*Layout)[Geometry]) continue;
-			auto Cooked = FCollisionCookedData::FromBlocks(std::move(*(*Layout)[Geometry]));
-			if (!Cooked) return std::unexpected("Collision output assembly failed validation.");
-			auto Published = FCollisionGeometryRef::MakeCooked(std::move(Cooked));
-			if (!Published) return std::unexpected("Collision output publication failed.");
-			(Geometry == 0 ? Result.Simple : Result.Complex) = std::move(Published);
-		}
-		return Result;
+		if (!Layout.Geometry) return {};
+		auto Cooked = Layout.Geometry->MakeNative();
+		if (!Cooked) return "Collision output assembly failed.";
+		auto Published = FCollisionGeometryRef::MakeCooked(std::move(Cooked));
+		if (!Published) return "Collision output publication failed.";
+		(Layout.bSimple ? Result.Simple : Result.Complex) = std::move(Published);
+		return {};
 	}
 }
 #endif

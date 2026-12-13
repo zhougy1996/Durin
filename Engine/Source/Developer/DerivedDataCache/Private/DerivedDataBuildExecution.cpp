@@ -81,25 +81,16 @@ namespace Durin::DerivedData::Private
 				}
 			}
 			ExecutionFlags |= EBuildExecutionFlags::BuildLocal;
-			FBuildOutputBuilder Builder = FBuildExecutionAccess::MakeOutputBuilder(Entry->Descriptor.OutputType, Entry->Descriptor.OutputSchema, Limits.Output);
+			FBuildOutputBuilder Builder(Entry->Descriptor.OutputType, Entry->Descriptor.OutputSchema, Limits.Output);
 			auto Context = FBuildExecutionAccess::MakeContext(Action, Inputs, Builder, Owner);
 			Entry->Function->Build(Context);
-			if (Owner.IsCanceled()) {
-				auto Output = std::move(Builder).Build();
-				return FBuildCompleteParams::Canceled(CacheKey, ExecutionFlags, Output ? std::move(*Output) : FBuildOutput{});
-			}
-			if (const auto& Failure = FBuildExecutionAccess::GetExecutionFailure(Context); Failure) {
-				auto Partial = std::move(Builder).Build();
-				if (!Partial || Partial->GetObservations().empty()) return Failed(*Failure);
-				// Only transient observations survive execution failure, never partial products.
-				auto Diagnostics = FBuildExecutionAccess::MakeOutputBuilder(Entry->Descriptor.OutputType, Entry->Descriptor.OutputSchema, Limits.Output);
-				for (const auto& Observation : Partial->GetObservations()) Diagnostics.AddObservation(Observation.Id, Observation.Object);
-				auto Output = std::move(Diagnostics).Build();
-				return Output ? Failed(*Failure, std::move(*Output)) : Failed(*Failure);
-			}
 			ResolvedInputs = {};
-			auto Output = std::move(Builder).Build(); if (!Output) return Failed(Output.error());
-			if (Owner.IsCanceled()) return FBuildCompleteParams::Canceled(CacheKey, ExecutionFlags, std::move(*Output));
+			auto Output = std::move(Builder).Build();
+			if (Owner.IsCanceled())
+				return FBuildCompleteParams::Canceled(CacheKey, ExecutionFlags, Output ? std::move(*Output) : FBuildOutput{});
+			if (const auto& Failure = FBuildExecutionAccess::GetExecutionFailure(Context))
+				return Failed(*Failure, Output ? std::move(*Output) : FBuildOutput{});
+			if (!Output) return Failed(Output.error());
 			const auto Status = Output->HasError() ? EStatus::Error : EStatus::Ok;
 			return {CacheKey, std::move(*Output), ExecutionFlags, Status};
 		}

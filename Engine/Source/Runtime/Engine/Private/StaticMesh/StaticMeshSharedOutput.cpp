@@ -57,19 +57,27 @@ namespace Durin::StaticMeshPrivate
 				return FSharedByteBuffer::TakeNative(std::move(Values));
 			}
 		};
-		struct FLOD
-		{
-			FStream<FVector3f> Positions, Normals;
-			FStream<FVector4f> Tangents, Colors;
-			FStream<uint32> Indices;
-			std::array<FStream<FVector2f>, MaxStaticMeshUVChannels> TexCoords;
-			std::vector<FStaticMeshPayloadSection> Sections;
-			FBox LocalBounds;
-			float ScreenSize = 0;
-			uint32 NumTexCoords = 0;
-			bool bHasVertexColors = false;
-		};
-		struct FLayout { FBox LocalBounds; uint32 MaterialSlotCount = 0; std::vector<FLOD> LODs; };
+	}
+
+	struct FRenderLayout::FLOD
+	{
+		FStream<FVector3f> Positions, Normals;
+		FStream<FVector4f> Tangents, Colors;
+		FStream<uint32> Indices;
+		std::array<FStream<FVector2f>, MaxStaticMeshUVChannels> TexCoords;
+		std::vector<FStaticMeshPayloadSection> Sections;
+		FBox LocalBounds;
+		float ScreenSize = 0;
+		uint32 NumTexCoords = 0;
+		bool bHasVertexColors = false;
+	};
+
+	FRenderLayout::FRenderLayout() = default;
+	FRenderLayout::~FRenderLayout() = default;
+	auto FRenderLayout::operator=(FRenderLayout&&) noexcept -> FRenderLayout& = default;
+
+	namespace
+	{
 		constexpr uint32 StreamStride = 16;
 		auto StreamId(uint32 LOD, uint32 Stream) -> FValueId
 		{ return FValueId::FromName("Durin.StaticMesh.Stream").MakeIndexed(LOD * StreamStride + Stream); }
@@ -82,83 +90,78 @@ namespace Durin::StaticMeshPrivate
 			if (auto Native = Stream.Block.template GetNativeView<T>()) Stream.Native = *Native;
 			return true;
 		}
-		auto ReadLayout(const FBuildOutput& Output) -> std::expected<FLayout, std::string>
-		{
-			if (Output.GetSchema() != StaticMeshRenderOutputType || Output.GetSchemaVersion() != StaticMeshRenderOutputSchemaVersion
-				|| !Output.CheckLimits({.MaximumTotalBytes = MaximumStaticMeshPayloadBytes}))
-				return std::unexpected("StaticMesh output schema or size is invalid.");
-			FBinaryReader Reader(GetBuildMetadataPayload(Output).GetBytes(), {.MaximumTotalBytes = 64 + MaximumStaticMeshLODs * 72});
-			uint32 Platform = 0, Profile = 0, Count = 0;
-			FLayout Layout;
-			if (!Reader.ReadU32(Platform) || !Reader.ReadU32(Profile) || !Reader.ReadU32(Layout.MaterialSlotCount)
-				|| !Reader.ReadU32(Count) || !Count || Count > MaximumStaticMeshLODs
-				|| Platform != uint32(ECookTargetPlatform::Win64) || Profile != uint32(ECookTargetProfile::Game)
-				|| !ReadBounds(Reader, Layout.LocalBounds)) return std::unexpected("StaticMesh output header is invalid.");
-			Layout.LODs.resize(Count);
-			size_t ValueCount = 0;
-			for (uint32 Index = 0; Index < Count; ++Index)
-			{
-				auto& LOD = Layout.LODs[Index];
-				uint32 Vertices = 0, Indices = 0, Colors = 0, Sections = 0;
-				if (!Reader.ReadFloat(LOD.ScreenSize) || !ReadBounds(Reader, LOD.LocalBounds)
-					|| !Reader.ReadU32(Vertices) || !Reader.ReadU32(Indices) || !Reader.ReadU32(LOD.NumTexCoords)
-					|| !Reader.ReadU32(Colors) || !Reader.ReadU32(Sections)
-					|| Vertices > MaximumStaticMeshVerticesPerLOD || Indices > MaximumStaticMeshIndicesPerLOD || Indices % 3 != 0
-					|| LOD.NumTexCoords > MaxStaticMeshUVChannels || Colors > 1 || Sections > MaximumStaticMeshSectionsPerLOD)
-					return std::unexpected("StaticMesh output LOD descriptor is invalid.");
-				LOD.bHasVertexColors = Colors != 0;
-				if (!ReadStream(Output, StreamId(Index, 0), Vertices, LOD.Positions)
-					|| !ReadStream(Output, StreamId(Index, 1), Vertices, LOD.Normals)
-					|| !ReadStream(Output, StreamId(Index, 2), Vertices, LOD.Tangents)
-					|| !ReadStream(Output, StreamId(Index, 3), Indices, LOD.Indices))
-					return std::unexpected("StaticMesh output stream size is invalid.");
-				ValueCount += 5 + LOD.NumTexCoords + Colors;
-				for (uint32 Channel = 0; Channel < LOD.NumTexCoords; ++Channel)
-					if (!ReadStream(Output, StreamId(Index, 4 + Channel), Vertices, LOD.TexCoords[Channel]))
-						return std::unexpected("StaticMesh output UV stream is invalid.");
-				if (Colors && !ReadStream(Output, StreamId(Index, 4 + MaxStaticMeshUVChannels), Vertices, LOD.Colors))
-					return std::unexpected("StaticMesh output color stream is invalid.");
-				const auto* SectionValue = Output.FindValue(StreamId(Index, 5 + MaxStaticMeshUVChannels));
-				if (!SectionValue || SectionValue->GetRawSize() != uint64(Sections) * SectionBytes)
-					return std::unexpected("StaticMesh output section table is invalid.");
-				FBinaryReader SectionReader(SectionValue->GetData().GetBytes());
-				LOD.Sections.resize(Sections);
-				for (auto& Section : LOD.Sections)
-				{
-					if (!SectionReader.ReadU32(Section.FirstIndex) || !SectionReader.ReadU32(Section.IndexCount)
-						|| !SectionReader.ReadU32(Section.MinVertexIndex) || !SectionReader.ReadU32(Section.MaxVertexIndex)
-						|| !SectionReader.ReadU32(Section.MaterialSlotIndex) || !ReadBounds(SectionReader, Section.LocalBounds))
-						return std::unexpected("StaticMesh output section descriptor is invalid.");
-					if (Section.IndexCount % 3 != 0)
-						return std::unexpected("StaticMesh output section is not a triangle list.");
-				}
-			}
-			if (!Reader.IsAtEnd() || Output.GetValues().size() != ValueCount)
-				return std::unexpected("StaticMesh output contains extra metadata or streams.");
-			FStaticMeshPayloadBounds Bounds;
-			if (auto Valid = ValidatePayload(Layout, &Bounds); !Valid) return std::unexpected(FormatStaticMeshPayloadError(Valid.error()));
-			Layout.LocalBounds = Bounds.LocalBounds;
-			for (size_t Index = 0; Index < Layout.LODs.size(); ++Index)
-			{
-				Layout.LODs[Index].LocalBounds = Bounds.LODs[Index].LocalBounds;
-				for (size_t SectionIndex = 0; SectionIndex < Layout.LODs[Index].Sections.size(); ++SectionIndex)
-					Layout.LODs[Index].Sections[SectionIndex].LocalBounds = Bounds.LODs[Index].Sections[SectionIndex];
-			}
-			return Layout;
-		}
 	}
 
-	auto ValidateSharedOutput(const FBuildOutput& Output, std::optional<uint32> MaterialSlotCount) -> bool
+	auto PrepareSharedOutput(const FBuildOutput& Output, uint32 MaterialSlotCount, FRenderLayout& Layout) -> std::string
 	{
-		const auto Layout = ReadLayout(Output);
-		return Layout && (!MaterialSlotCount || Layout->MaterialSlotCount == *MaterialSlotCount);
+		if (Output.GetSchema() != StaticMeshRenderOutputType || Output.GetSchemaVersion() != StaticMeshRenderOutputSchemaVersion
+			|| !Output.CheckLimits({.MaximumTotalBytes = MaximumStaticMeshPayloadBytes}))
+			return "StaticMesh output schema or size is invalid.";
+		FBinaryReader Reader(GetBuildMetadataPayload(Output).GetBytes(), {.MaximumTotalBytes = 64 + MaximumStaticMeshLODs * 72});
+		uint32 Platform = 0, Profile = 0, Count = 0;
+		if (!Reader.ReadU32(Platform) || !Reader.ReadU32(Profile) || !Reader.ReadU32(Layout.MaterialSlotCount)
+			|| !Reader.ReadU32(Count) || !Count || Count > MaximumStaticMeshLODs
+			|| Platform != uint32(ECookTargetPlatform::Win64) || Profile != uint32(ECookTargetProfile::Game)
+			|| !ReadBounds(Reader, Layout.LocalBounds)) return "StaticMesh output header is invalid.";
+		if (Layout.MaterialSlotCount != MaterialSlotCount)
+			return std::format("Output material slot count {} does not match {}.", Layout.MaterialSlotCount, MaterialSlotCount);
+		Layout.LODs.resize(Count);
+		size_t ValueCount = 0;
+		for (uint32 Index = 0; Index < Count; ++Index)
+		{
+			auto& LOD = Layout.LODs[Index];
+			uint32 Vertices = 0, Indices = 0, Colors = 0, Sections = 0;
+			if (!Reader.ReadFloat(LOD.ScreenSize) || !ReadBounds(Reader, LOD.LocalBounds)
+				|| !Reader.ReadU32(Vertices) || !Reader.ReadU32(Indices) || !Reader.ReadU32(LOD.NumTexCoords)
+				|| !Reader.ReadU32(Colors) || !Reader.ReadU32(Sections)
+				|| Vertices > MaximumStaticMeshVerticesPerLOD || Indices > MaximumStaticMeshIndicesPerLOD || Indices % 3 != 0
+				|| LOD.NumTexCoords > MaxStaticMeshUVChannels || Colors > 1 || Sections > MaximumStaticMeshSectionsPerLOD)
+				return "StaticMesh output LOD descriptor is invalid.";
+			LOD.bHasVertexColors = Colors != 0;
+			if (!ReadStream(Output, StreamId(Index, 0), Vertices, LOD.Positions)
+				|| !ReadStream(Output, StreamId(Index, 1), Vertices, LOD.Normals)
+				|| !ReadStream(Output, StreamId(Index, 2), Vertices, LOD.Tangents)
+				|| !ReadStream(Output, StreamId(Index, 3), Indices, LOD.Indices))
+				return "StaticMesh output stream size is invalid.";
+			ValueCount += 5 + LOD.NumTexCoords + Colors;
+			for (uint32 Channel = 0; Channel < LOD.NumTexCoords; ++Channel)
+				if (!ReadStream(Output, StreamId(Index, 4 + Channel), Vertices, LOD.TexCoords[Channel]))
+					return "StaticMesh output UV stream is invalid.";
+			if (Colors && !ReadStream(Output, StreamId(Index, 4 + MaxStaticMeshUVChannels), Vertices, LOD.Colors))
+				return "StaticMesh output color stream is invalid.";
+			const auto* SectionValue = Output.FindValue(StreamId(Index, 5 + MaxStaticMeshUVChannels));
+			if (!SectionValue || SectionValue->GetRawSize() != uint64(Sections) * SectionBytes)
+				return "StaticMesh output section table is invalid.";
+			FBinaryReader SectionReader(SectionValue->GetData().GetBytes());
+			LOD.Sections.resize(Sections);
+			for (auto& Section : LOD.Sections)
+			{
+				if (!SectionReader.ReadU32(Section.FirstIndex) || !SectionReader.ReadU32(Section.IndexCount)
+					|| !SectionReader.ReadU32(Section.MinVertexIndex) || !SectionReader.ReadU32(Section.MaxVertexIndex)
+					|| !SectionReader.ReadU32(Section.MaterialSlotIndex) || !ReadBounds(SectionReader, Section.LocalBounds))
+					return "StaticMesh output section descriptor is invalid.";
+				if (Section.IndexCount % 3 != 0)
+					return "StaticMesh output section is not a triangle list.";
+			}
+		}
+		if (!Reader.IsAtEnd() || Output.GetValues().size() != ValueCount)
+			return "StaticMesh output contains extra metadata or streams.";
+		FStaticMeshPayloadBounds Bounds;
+		if (auto Valid = ValidatePayload(Layout, &Bounds); !Valid) return FormatStaticMeshPayloadError(Valid.error());
+		Layout.LocalBounds = Bounds.LocalBounds;
+		for (size_t Index = 0; Index < Layout.LODs.size(); ++Index)
+		{
+			Layout.LODs[Index].LocalBounds = Bounds.LODs[Index].LocalBounds;
+			for (size_t SectionIndex = 0; SectionIndex < Layout.LODs[Index].Sections.size(); ++SectionIndex)
+				Layout.LODs[Index].Sections[SectionIndex].LocalBounds = Bounds.LODs[Index].Sections[SectionIndex];
+		}
+		return {};
 	}
 
-	auto MakeSharedOutput(std::unique_ptr<FStaticMeshRenderData> Product, uint32 MaterialSlotCount) -> std::expected<FBuildOutput, std::string>
+	auto WriteSharedOutput(DerivedData::FBuildOutputWriter Output, std::unique_ptr<FStaticMeshRenderData> Product, uint32 MaterialSlotCount) -> std::string
 	{
 		if (!Product || !IsValidBounds(Product->LocalBounds) || Product->LODResources.empty() || Product->LODResources.size() > MaximumStaticMeshLODs)
-			return std::unexpected("StaticMesh output LOD count is invalid.");
-		FBuildOutputBuilder Output(std::string(StaticMeshRenderOutputType), StaticMeshRenderOutputSchemaVersion, {.MaximumTotalBytes = MaximumStaticMeshPayloadBytes});
+			return "StaticMesh output LOD count is invalid.";
 		FBinaryWriter Metadata({.MaximumTotalBytes = 64 + MaximumStaticMeshLODs * 72});
 		Metadata.WriteU32(uint32(ECookTargetPlatform::Win64)); Metadata.WriteU32(uint32(ECookTargetProfile::Game));
 		Metadata.WriteU32(MaterialSlotCount); Metadata.WriteU32(uint32(Product->LODResources.size())); WriteBounds(Metadata, Product->LocalBounds);
@@ -170,10 +173,10 @@ namespace Durin::StaticMeshPrivate
 			auto& UVs = Buffers.StaticMeshVertexBuffer.TexCoordVertexBuffer;
 			if (Buffers.PositionVertexBuffer.IsInitialized() || Tangents.IsInitialized() || UVs.IsInitialized()
 				|| Buffers.ColorVertexBuffer.IsInitialized() || LOD.IndexBuffer.IsInitialized())
-				return std::unexpected("StaticMesh build output contains initialized render resources.");
+				return "StaticMesh build output contains initialized render resources.";
 			if (!IsValidBounds(LOD.LocalBounds) || Buffers.PositionVertexBuffer.GetPositions().size() > MaximumStaticMeshVerticesPerLOD || LOD.IndexBuffer.GetIndices().size() > MaximumStaticMeshIndicesPerLOD
 				|| LOD.Sections.size() > MaximumStaticMeshSectionsPerLOD || LOD.NumTexCoords > MaxStaticMeshUVChannels)
-				return std::unexpected("StaticMesh recipe counts exceed their bounds.");
+				return "StaticMesh recipe counts exceed their bounds.";
 			Metadata.WriteFloat(LOD.ScreenSize); WriteBounds(Metadata, LOD.LocalBounds);
 			Metadata.WriteU32(uint32(Buffers.PositionVertexBuffer.GetPositions().size())); Metadata.WriteU32(uint32(LOD.IndexBuffer.GetIndices().size()));
 			Metadata.WriteU32(LOD.NumTexCoords); Metadata.WriteU32(LOD.bHasColorVertexData); Metadata.WriteU32(uint32(LOD.Sections.size()));
@@ -187,31 +190,25 @@ namespace Durin::StaticMeshPrivate
 			FBinaryWriter Sections({.MaximumTotalBytes = MaximumStaticMeshSectionsPerLOD * SectionBytes});
 			for (const auto& Section : LOD.Sections)
 			{
-				if (!IsValidBounds(Section.LocalBounds)) return std::unexpected("StaticMesh recipe section bounds are invalid.");
+				if (!IsValidBounds(Section.LocalBounds)) return "StaticMesh recipe section bounds are invalid.";
 				Sections.WriteU32(Section.FirstIndex); Sections.WriteU32(Section.IndexCount);
 				Sections.WriteU32(Section.MinVertexIndex); Sections.WriteU32(Section.MaxVertexIndex); Sections.WriteU32(Section.MaterialSlotIndex);
 				WriteBounds(Sections, Section.LocalBounds);
 			}
-			if (Sections.HasError()) return std::unexpected("StaticMesh section metadata exceeds its bound.");
+			if (Sections.HasError()) return "StaticMesh section metadata exceeds its bound.";
 			Output.AddValue(StreamId(Index, 5 + MaxStaticMeshUVChannels), FSharedByteBuffer::Take(Sections.TakeBytes()));
 		}
-		if (Metadata.HasError()) return std::unexpected("StaticMesh output metadata exceeds its bound.");
+		if (Metadata.HasError()) return "StaticMesh output metadata exceeds its bound.";
 		auto Meta = MakeBuildMetadata(FSharedByteBuffer::Take(Metadata.TakeBytes()));
-		if (!Meta || !Output.AddMeta(FValueId::FromName("Metadata"), std::move(*Meta))) return std::unexpected("StaticMesh metadata is invalid.");
-		auto Built = std::move(Output).Build(); if (!Built) return Built;
-		if (auto Valid = ReadLayout(*Built); !Valid) return std::unexpected(std::move(Valid.error()));
-		return Built;
+		if (!Meta || !Output.AddMeta(FValueId::FromName("Metadata"), std::move(*Meta))) return "StaticMesh metadata is invalid.";
+		return {};
 	}
 
-	auto AssembleSharedOutput(const FBuildOutput& Output)
-		-> std::expected<std::unique_ptr<FStaticMeshRenderData>, std::string>
+	auto AssembleSharedOutput(const FRenderLayout& Layout) -> std::unique_ptr<FStaticMeshRenderData>
 	{
-		auto Parsed = ReadLayout(Output);
-		if (!Parsed) return std::unexpected(std::move(Parsed.error()));
-		const FLayout* Layout = &*Parsed;
 		auto Result = std::make_unique<FStaticMeshRenderData>();
-		Result->LocalBounds = Layout->LocalBounds; Result->MaterialSlots.resize(Layout->MaterialSlotCount);
-		for (const auto& Source : Layout->LODs)
+		Result->LocalBounds = Layout.LocalBounds; Result->MaterialSlots.resize(Layout.MaterialSlotCount);
+		for (const auto& Source : Layout.LODs)
 		{
 			auto& LOD = Result->LODResources.emplace_back(); auto& Buffers = LOD.VertexBuffers;
 			Buffers.PositionVertexBuffer.SetSharedPositions(Source.Positions.Freeze());

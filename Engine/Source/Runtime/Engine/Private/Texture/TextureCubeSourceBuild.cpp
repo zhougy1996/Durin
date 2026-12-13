@@ -39,10 +39,10 @@ namespace Durin
 			ETextureBuildStage::Normalize, "Invalid TextureCube build definition."});
 		return std::move(*Definition);
 	}
-	static auto ConsumeCubeBuild(const DerivedData::FBuildCompleteParams& Completion,
-		ECookTargetPlatform Platform, ECookTargetProfile Profile)
+	static auto ConsumeCubeBuild(const TexturePrivate::FTextureBuildCompletion& Build)
 		-> std::expected<std::unique_ptr<FTextureCubePlatformData>, FTextureBuildError>
 	{
+		const auto& Completion = Build.Ddc;
 		if (Completion.Status == DerivedData::EStatus::Canceled)
 			return std::unexpected(FTextureBuildError{ETextureBuildFailure::Canceled, ETextureBuildStage::Build, "Texture build was cancelled."});
 		if (Completion.Status == DerivedData::EStatus::Error)
@@ -50,9 +50,7 @@ namespace Durin
 			return std::unexpected(FTextureBuildError{ETextureBuildFailure::BuildFailed, ETextureBuildStage::Build,
 				AssetPrivate::GetBuildFailureDiagnostic(Completion, "TextureCube derived-data build failed.")});
 		}
-		auto Product = TexturePrivate::AssembleTextureCubeSharedOutput(Completion.Output, Platform, Profile);
-		if (!Product) return std::unexpected(FTextureBuildError{ETextureBuildFailure::InvalidBuilderOutput, ETextureBuildStage::Build, std::move(Product.error())});
-		return std::move(*Product);
+		return TexturePrivate::AssembleTextureCubeSharedOutput(std::get<TexturePrivate::FTexturePlatformOutputLayout>(*Build.Layout));
 	}
 #endif
 
@@ -70,8 +68,8 @@ namespace Durin
 		auto Definition = PrepareCubeDefinition(Source, bSRGB, FaceDimension, Exposure,
 			GetHostCookPlatform(), ECookTargetProfile::Game);
 		if (!Definition) { Completion(DerivedData::EStatus::Error, {}, std::move(Definition.error().Diagnostic)); return; }
-		auto Callback = [Completion](DerivedData::FBuildCompleteParams Result) mutable {
-			const auto Status = Result.Status;
+		auto Callback = [Completion = std::move(Completion)](TexturePrivate::FTextureBuildCompletion Result) {
+			const auto Status = Result.Ddc.Status;
 			if (Status == DerivedData::EStatus::Canceled)
 			{
 				Completion(Status, {}, {});
@@ -81,7 +79,7 @@ namespace Durin
 			std::string Diagnostic;
 			try
 			{
-				auto Built = ConsumeCubeBuild(Result, GetHostCookPlatform(), ECookTargetProfile::Game);
+				auto Built = ConsumeCubeBuild(Result);
 				if (Built) Product = std::move(*Built);
 				else Diagnostic = std::move(Built.error().Diagnostic);
 			}
@@ -107,8 +105,7 @@ namespace Durin
 		if (!Definition) return std::unexpected(std::move(Definition.error()));
 		auto Built = TexturePrivate::Build(std::move(*Definition),
 			MakeTextureCubeInputResolver(Source, PreparedInput), bPersist ? DerivedData::EBuildPolicy::Default : DerivedData::EBuildPolicy::Build | DerivedData::EBuildPolicy::CacheQuery, RequestOwner);
-		auto& Completion = Built;
-		return ConsumeCubeBuild(Completion, Platform, Profile);
+		return ConsumeCubeBuild(Built);
 #endif
 	}
 

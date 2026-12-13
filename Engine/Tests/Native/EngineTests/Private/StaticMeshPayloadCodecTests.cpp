@@ -18,6 +18,7 @@
 #include "Serialization/Archive.h"
 #include "StaticMesh/StaticMeshDerivedData.h"
 #include "StaticMesh/StaticMeshSharedOutput.h"
+#include "StaticMesh/StaticMeshDerivedDataKey.h"
 
 namespace
 {
@@ -1336,6 +1337,20 @@ namespace
 			return std::move(Builder).Build();
 		}
 	};
+	auto MakeRenderOutput(std::unique_ptr<FStaticMeshRenderData> Product, uint32 Slots)
+	{
+		DerivedData::FBuildOutputBuilder Builder(std::string(StaticMeshRenderOutputType), StaticMeshRenderOutputSchemaVersion);
+		EXPECT_TRUE(StaticMeshPrivate::WriteSharedOutput(Builder, std::move(Product), Slots).empty());
+		return std::move(Builder).Build();
+	}
+
+	auto MakeCollisionOutput(FCollisionCookedData Cooked, EBodySetupCollisionSourceMode Mode)
+	{
+		DerivedData::FBuildOutputBuilder Builder("Physics.CollisionOutput", 3);
+		EXPECT_TRUE(PhysicsPrivate::WriteSharedOutput(Builder, std::move(Cooked), Mode).empty());
+		return std::move(Builder).Build();
+	}
+
 	auto CopyOutputDescriptors(const DerivedData::FBuildOutput& Output) -> FMutableBuildOutput
 	{
 		FMutableBuildOutput Copy{.Schema = std::string(Output.GetSchema()), .SchemaVersion = Output.GetSchemaVersion(),
@@ -1358,12 +1373,14 @@ TEST(FStaticMeshPayloadCodecTests, SharedOutputRetainsEveryColdStreamAndOutlives
 	const auto* Indices = Source.IndexBuffer.GetIndices().data();
 	std::array<const FVector2f*, MaxStaticMeshUVChannels> UVs;
 	for (uint32 Channel = 0; Channel < MaxStaticMeshUVChannels; ++Channel) UVs[Channel] = Source.VertexBuffers.StaticMeshVertexBuffer.TexCoordVertexBuffer.GetTexCoords()[Channel].data();
-	auto Output = StaticMeshPrivate::MakeSharedOutput(std::move(Product), 2);
+	auto Output = MakeRenderOutput(std::move(Product), 2);
 	ASSERT_TRUE(Output) << Output.error();
-	auto Render = StaticMeshPrivate::AssembleSharedOutput(*Output);
-	ASSERT_TRUE(Render) << Render.error();
+	StaticMeshPrivate::FRenderLayout RenderLayout;
+	ASSERT_TRUE(StaticMeshPrivate::PrepareSharedOutput(*Output, 2, RenderLayout).empty());
+	auto Render = StaticMeshPrivate::AssembleSharedOutput(RenderLayout);
+	RenderLayout = {};
 	Output = DerivedData::FBuildOutput{};
-	const auto& LOD = (*Render)->LODResources.front(); const auto& Buffers = LOD.VertexBuffers;
+	const auto& LOD = Render->LODResources.front(); const auto& Buffers = LOD.VertexBuffers;
 	EXPECT_EQ(Buffers.PositionVertexBuffer.GetPositions().data(), Positions);
 	EXPECT_EQ(Buffers.StaticMeshVertexBuffer.TangentsVertexBuffer.GetNormals().data(), Normals);
 	EXPECT_EQ(Buffers.StaticMeshVertexBuffer.TangentsVertexBuffer.GetTangents().data(), Tangents);
@@ -1371,13 +1388,14 @@ TEST(FStaticMeshPayloadCodecTests, SharedOutputRetainsEveryColdStreamAndOutlives
 	EXPECT_EQ(LOD.IndexBuffer.GetIndices().data(), Indices);
 	for (uint32 Channel = 0; Channel < MaxStaticMeshUVChannels; ++Channel)
 		EXPECT_EQ(Buffers.StaticMeshVertexBuffer.TexCoordVertexBuffer.GetTexCoords()[Channel].data(), UVs[Channel]);
-	EXPECT_TRUE(ValidateStaticMeshRenderData(**Render));
+	EXPECT_TRUE(ValidateStaticMeshRenderData(*Render));
 	// Re-export a cache-assembled value without detaching or copying its shared streams.
-	auto Reexported = StaticMeshPrivate::MakeSharedOutput(std::move(*Render), 2);
+	auto Reexported = MakeRenderOutput(std::move(Render), 2);
 	ASSERT_TRUE(Reexported) << Reexported.error();
-	auto Reassembled = StaticMeshPrivate::AssembleSharedOutput(*Reexported);
-	ASSERT_TRUE(Reassembled) << Reassembled.error();
-	const auto& Again = (*Reassembled)->LODResources.front();
+	StaticMeshPrivate::FRenderLayout ReassembledLayout;
+	ASSERT_TRUE(StaticMeshPrivate::PrepareSharedOutput(*Reexported, 2, ReassembledLayout).empty());
+	auto Reassembled = StaticMeshPrivate::AssembleSharedOutput(ReassembledLayout);
+	const auto& Again = Reassembled->LODResources.front();
 	EXPECT_EQ(Again.VertexBuffers.PositionVertexBuffer.GetPositions().data(), Positions);
 	EXPECT_EQ(Again.IndexBuffer.GetIndices().data(), Indices);
 }
@@ -1400,7 +1418,7 @@ TEST(FStaticMeshPayloadCodecTests, SharedOutputRepairsBoundsDuringValidationForN
 			LOD.LocalBounds = Product->LocalBounds;
 			for (auto& Section : LOD.Sections) Section.LocalBounds = Product->LocalBounds;
 		}
-		auto Output = StaticMeshPrivate::MakeSharedOutput(std::move(Product), 2);
+		auto Output = MakeRenderOutput(std::move(Product), 2);
 		ASSERT_TRUE(Output) << Output.error();
 		if (Serialized)
 		{
@@ -1409,34 +1427,24 @@ TEST(FStaticMeshPayloadCodecTests, SharedOutputRepairsBoundsDuringValidationForN
 			Output = std::move(Copy).Build();
 			ASSERT_TRUE(Output) << Output.error();
 		}
-		auto Render = StaticMeshPrivate::AssembleSharedOutput(*Output);
-		ASSERT_TRUE(Render) << Render.error();
-		EXPECT_EQ((*Render)->LocalBounds.Min, FVector3(-1, -8, 0));
-		EXPECT_EQ((*Render)->LocalBounds.Max, FVector3(9, 1, 4));
-		const auto& LowestLOD = (*Render)->LODResources.back();
+		StaticMeshPrivate::FRenderLayout RenderLayout;
+		ASSERT_TRUE(StaticMeshPrivate::PrepareSharedOutput(*Output, 2, RenderLayout).empty());
+		auto Render = StaticMeshPrivate::AssembleSharedOutput(RenderLayout);
+		EXPECT_EQ(Render->LocalBounds.Min, FVector3(-1, -8, 0));
+		EXPECT_EQ(Render->LocalBounds.Max, FVector3(9, 1, 4));
+		const auto& LowestLOD = Render->LODResources.back();
 		EXPECT_EQ(LowestLOD.LocalBounds.Min, FVector3(0, -8, 0));
 		EXPECT_EQ(LowestLOD.LocalBounds.Max, FVector3(9, 0.5, 4));
 		EXPECT_EQ(LowestLOD.Sections.front().LocalBounds.Min, FVector3(0));
 		EXPECT_EQ(LowestLOD.Sections.front().LocalBounds.Max, FVector3(0.5, 0.5, 0));
-		EXPECT_EQ((*Render)->LODResources.front().Sections.front().LocalBounds.Max, FVector3(0, 1, 0));
+		EXPECT_EQ(Render->LODResources.front().Sections.front().LocalBounds.Max, FVector3(0, 1, 0));
 	}
-}
-
-TEST(FStaticMeshPayloadCodecTests, IndependentlyBuiltOutputIsValidatedDuringAssembly)
-{
-	using namespace DerivedData;
-	auto Output = StaticMeshPrivate::MakeSharedOutput(MakeRecipeRenderData(MakeMultiMaterialFixture()), 2);
-	ASSERT_TRUE(Output) << Output.error();
-	auto Clone = std::move(CopyOutputDescriptors(*Output)).Build();
-	ASSERT_TRUE(Clone) << Clone.error();
-	EXPECT_FALSE(Clone->SharesStateWith(*Output));
-	EXPECT_TRUE(StaticMeshPrivate::AssembleSharedOutput(*Clone));
 }
 
 TEST(FStaticMeshPayloadCodecTests, SharedOutputRejectsMalformedDescriptorsAndStreamsBeforeAssembly)
 {
 	using namespace DerivedData;
-	auto Output = StaticMeshPrivate::MakeSharedOutput(MakeRecipeRenderData(MakeMultiMaterialFixture()), 2);
+	auto Output = MakeRenderOutput(MakeRecipeRenderData(MakeMultiMaterialFixture()), 2);
 	ASSERT_TRUE(Output);
 	for (uint32 Mutation = 0; Mutation < 12; ++Mutation)
 	{
@@ -1473,12 +1481,14 @@ TEST(FStaticMeshPayloadCodecTests, SharedOutputRejectsMalformedDescriptorsAndStr
 			}
 		}
 		auto Invalid = std::move(Data).Build(); ASSERT_TRUE(Invalid);
-		EXPECT_FALSE(StaticMeshPrivate::ValidateSharedOutput(*Invalid));
-		EXPECT_FALSE(StaticMeshPrivate::AssembleSharedOutput(*Invalid));
+
+		StaticMeshPrivate::FRenderLayout Rejected;
+		EXPECT_FALSE(StaticMeshPrivate::PrepareSharedOutput(*Invalid, 2, Rejected).empty());
 	}
 	auto InvalidBounds = MakeRecipeRenderData(MakeSingleSectionFixture());
 	InvalidBounds->LODResources[0].Sections[0].LocalBounds.bIsValid = false;
-	EXPECT_FALSE(StaticMeshPrivate::MakeSharedOutput(std::move(InvalidBounds), 1));
+	DerivedData::FBuildOutputBuilder Builder(std::string(StaticMeshRenderOutputType), StaticMeshRenderOutputSchemaVersion);
+	EXPECT_FALSE(StaticMeshPrivate::WriteSharedOutput(Builder, std::move(InvalidBounds), 1).empty());
 }
 
 
@@ -1488,24 +1498,30 @@ TEST(FStaticMeshPayloadCodecTests, SharedOutputRejectsNonTriangleSectionsAndRest
 	Product->LODResources[0].IndexBuffer.GetMutableIndices() = {0, 1};
 	Product->LODResources[0].Sections[0].IndexCount = 2;
 	Product->LODResources[0].Sections[0].MaxVertexIndex = 1;
-	EXPECT_FALSE(StaticMeshPrivate::MakeSharedOutput(std::move(Product), 1));
+	auto Malformed = MakeRenderOutput(std::move(Product), 1);
+	ASSERT_TRUE(Malformed);
+	StaticMeshPrivate::FRenderLayout Rejected;
+	EXPECT_FALSE(StaticMeshPrivate::PrepareSharedOutput(*Malformed, 1, Rejected).empty());
 	Product = MakeRecipeRenderData(MakeMultiMaterialFixture());
 	Product->LODResources[0].Sections[0].IndexCount = 2;
 	Product->LODResources[0].Sections[0].MaxVertexIndex = 1;
 	Product->LODResources[0].Sections[1].FirstIndex = 2;
 	Product->LODResources[0].Sections[1].IndexCount = 4;
-	EXPECT_FALSE(StaticMeshPrivate::MakeSharedOutput(std::move(Product), 2));
-	auto Output = StaticMeshPrivate::MakeSharedOutput(MakeRecipeRenderData(MakeSingleSectionFixture()), 1);
+	Malformed = MakeRenderOutput(std::move(Product), 2);
+	ASSERT_TRUE(Malformed);
+	EXPECT_FALSE(StaticMeshPrivate::PrepareSharedOutput(*Malformed, 2, Rejected).empty());
+	auto Output = MakeRenderOutput(MakeRecipeRenderData(MakeSingleSectionFixture()), 1);
 	ASSERT_TRUE(Output);
 	// Make every stream byte-backed, exercising typed restoration after validation.
 	auto Data = CopyOutputDescriptors(*Output);
 	for (auto& [Id, Value] : Data.Values) Value = FSharedByteBuffer::Copy(Value.GetBytes());
 	Output = std::move(Data).Build(); ASSERT_TRUE(Output);
-	ASSERT_TRUE(StaticMeshPrivate::ValidateSharedOutput(*Output));
-	auto Assembled = StaticMeshPrivate::AssembleSharedOutput(*Output);
-	ASSERT_TRUE(Assembled) << Assembled.error();
-	ASSERT_NE(*Assembled, nullptr);
-	EXPECT_EQ((*Assembled)->LODResources.front().IndexBuffer.GetNumIndices(), 3u);
+
+	StaticMeshPrivate::FRenderLayout AssembledLayout;
+	ASSERT_TRUE(StaticMeshPrivate::PrepareSharedOutput(*Output, 1, AssembledLayout).empty());
+	auto Assembled = StaticMeshPrivate::AssembleSharedOutput(AssembledLayout);
+
+	EXPECT_EQ(Assembled->LODResources.front().IndexBuffer.GetNumIndices(), 3u);
 
 }
 
@@ -1541,9 +1557,12 @@ TEST(FStaticMeshPayloadCodecTests, CollisionSharedOutputRetainsColdArrays)
 		auto Cooked = Hull ? FCollisionCookedData::BuildConvexHull(Points) : FCollisionCookedData::BuildTriangleMesh(Points, Indices);
 		ASSERT_TRUE(Cooked);
 		const auto Block = Cooked.GetVertices();
-		auto Output = PhysicsPrivate::MakeSharedOutput(std::move(Cooked), Mode); ASSERT_TRUE(Output) << Output.error();
-		auto Cold = PhysicsPrivate::AssembleSharedOutput(*Output, Mode); ASSERT_TRUE(Cold) << Cold.error();
-		const auto& Geometry = Hull ? Cold->Simple : Cold->Complex;
+		auto Output = MakeCollisionOutput(std::move(Cooked), Mode); ASSERT_TRUE(Output) << Output.error();
+		PhysicsPrivate::FCookLayout Layout;
+		ASSERT_TRUE(PhysicsPrivate::PrepareSharedOutput(*Output, Mode, Layout).empty());
+		FPhysicsCookResult Cold;
+		ASSERT_TRUE(PhysicsPrivate::AssembleSharedOutput(Layout, Cold).empty());
+		const auto& Geometry = Hull ? Cold.Simple : Cold.Complex;
 		EXPECT_EQ(Geometry.GetVertex(0), Block.GetNativeView<FVector3>()->data());
 	}
 }
@@ -1554,7 +1573,7 @@ TEST(FStaticMeshPayloadCodecTests, CollisionSharedOutputRejectsInvalidMetadataAn
 	const std::array<FVector3, 3> Points{FVector3{0.0}, FVector3{1, 0, 0}, FVector3{0, 1, 0}};
 	const std::array<uint32, 3> Indices{0, 1, 2};
 	const auto Mode = EBodySetupCollisionSourceMode::TriangleMeshFromLOD0;
-	auto Output = PhysicsPrivate::MakeSharedOutput(FCollisionCookedData::BuildTriangleMesh(Points, Indices), Mode);
+	auto Output = MakeCollisionOutput(FCollisionCookedData::BuildTriangleMesh(Points, Indices), Mode);
 	ASSERT_TRUE(Output);
 	for (uint32 Fault = 0; Fault < 13; ++Fault)
 	{
@@ -1577,10 +1596,11 @@ TEST(FStaticMeshPayloadCodecTests, CollisionSharedOutputRejectsInvalidMetadataAn
 			Value = FSharedByteBuffer::TakeNative(std::vector<uint32>{999});
 		Data.Metadata = FSharedByteBuffer::Take(std::move(Metadata));
 		auto Invalid = std::move(Data).Build(); ASSERT_TRUE(Invalid);
-		EXPECT_FALSE(PhysicsPrivate::ValidateSharedOutput(*Invalid, Mode));
-		EXPECT_FALSE(PhysicsPrivate::AssembleSharedOutput(*Invalid, Mode));
+		PhysicsPrivate::FCookLayout Rejected;
+		EXPECT_FALSE(PhysicsPrivate::PrepareSharedOutput(*Invalid, Mode, Rejected).empty());
 	}
-	EXPECT_FALSE(PhysicsPrivate::MakeSharedOutput({}, Mode));
+	DerivedData::FBuildOutputBuilder Builder("Physics.CollisionOutput", 3);
+	EXPECT_FALSE(PhysicsPrivate::WriteSharedOutput(Builder, {}, Mode).empty());
 }
 
 TEST(FStaticMeshPayloadCodecTests, PositionBufferMovesRvaluesAndPreservesBorrowedInputs)

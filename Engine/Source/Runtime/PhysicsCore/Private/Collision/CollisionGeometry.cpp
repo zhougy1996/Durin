@@ -1036,7 +1036,7 @@ namespace Durin
 		return Storage ? static_cast<const FCollisionCookedBlocks&>(*Storage) : FCollisionCookedBlocks{};
 	}
 
-	auto FCollisionCookedData::ValidateBlocks(const FCollisionCookedBlocks& Blocks,
+	static auto CheckCollisionBlocks(const FCollisionCookedBlocks& Blocks,
 		const std::function<bool()>& ShouldCancel) -> bool
 	try
 	{
@@ -1111,17 +1111,27 @@ namespace Durin
 	catch (const FCollisionBuildCancelled&) { return false; }
 	catch (const std::bad_alloc&) { return false; }
 
+	auto FCollisionCookedData::ValidateBlocks(FCollisionCookedBlocks Blocks,
+		const std::function<bool()>& ShouldCancel) -> std::optional<FValidatedBlocks>
+	{
+		if (!CheckCollisionBlocks(Blocks, ShouldCancel)) return {};
+		return FValidatedBlocks(std::move(Blocks));
+	}
+
 	auto FCollisionCookedData::FromBlocks(FCollisionCookedBlocks Blocks,
 		const std::function<bool()>& ShouldCancel) -> FCollisionCookedData
+	{
+		auto Validated = ValidateBlocks(std::move(Blocks), ShouldCancel);
+		return Validated ? Validated->MakeNative(ShouldCancel) : FCollisionCookedData{};
+	}
+
+	auto FCollisionCookedData::FValidatedBlocks::MakeNative(const std::function<bool()>& ShouldCancel) const -> FCollisionCookedData
 	try
 	{
-		bool bCancelled = false;
-		const auto Cancel = [&] {
-			bCancelled = bCancelled || (ShouldCancel && ShouldCancel());
-			return bCancelled;
-		};
-		if (!ValidateBlocks(Blocks, Cancel)) return {};
-		FCollisionBuildControl Control{Cancel};
+		FCollisionBuildControl Control{ShouldCancel};
+		Control.Check();
+		if (Data.Vertices.IsEmpty()) return {}; // A moved-from snapshot no longer owns the validated arrays.
+		auto Blocks = Data;
 		auto Adopt = [&]<typename T>(FSharedByteBuffer& Block) {
 			if (Block.GetNativeView<T>()) return;
 			std::vector<T> Values(Block.size() / sizeof(T));

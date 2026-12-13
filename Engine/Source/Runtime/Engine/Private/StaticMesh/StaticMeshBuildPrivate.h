@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "StaticMesh/StaticMeshBuild.h"
 #if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
-#include "DerivedDataBuildSession.h"
+#include "Asset/PreparedBuild.h"
 #include "DerivedDataBuildFunction.h"
 
 namespace Durin::StaticMeshPrivate
@@ -14,11 +14,13 @@ namespace Durin::StaticMeshPrivate
 	auto ShutdownBuildSessions() -> void;
 	using FRenderBuildResult = std::expected<std::unique_ptr<FStaticMeshRenderData>, std::string>;
 	// Detached inputs only; cancellation is owned across cache callbacks.
-	auto DispatchRenderBuild(FStaticMeshBuildRequest& Request, uint64 BuilderVersion,
-		DerivedData::IRequestOwner& Owner, std::function<bool()> IsCancellationRequested, uint64 MaximumWorkingSetBytes,
-		DerivedData::FBuildCompletionCallback Completion) -> void;
+	struct FRenderLayout;
+	using FRenderBuildCompletion = AssetPrivate::TPreparedBuild<FRenderLayout>;
+	auto DispatchRenderBuild(FStaticMeshBuildRequest& Request, std::optional<uint64> BuilderVersion,
+		DerivedData::IRequestOwner& Owner, uint64 MaximumWorkingSetBytes,
+		FRenderBuildCompletion::FCallback Completion) -> void;
 	// CPU consumption runs on a worker after the build callback has retired.
-	auto ConsumeRenderBuild(const FStaticMeshBuildSettings& Settings, DerivedData::FBuildCompleteParams Completion,
+	auto ConsumeRenderBuild(const FStaticMeshBuildSettings& Settings, FRenderBuildCompletion Completion,
 		uint64 MaximumWorkingSetBytes) -> FRenderBuildResult;
 }
 #endif

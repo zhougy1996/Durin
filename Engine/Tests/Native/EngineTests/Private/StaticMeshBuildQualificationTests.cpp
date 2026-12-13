@@ -267,7 +267,6 @@ TEST(FStaticMeshBuildQualificationTests, CollisionCookedBlocksRetainNativeArrays
 	const auto Cooked = FCollisionCookedData::BuildTriangleMesh(Positions, Mesh.Indices);
 	ASSERT_TRUE(Cooked);
 	const auto Native = Cooked.GetBlocks();
-	ASSERT_TRUE(FCollisionCookedData::ValidateBlocks(Native));
 	Testing::FQualificationAllocationSampler ColdAllocations;
 	const auto Cold = FCollisionCookedData::FromBlocks(Native);
 	const auto ColdGeometry = FCollisionGeometryRef::MakeCooked(Cold);

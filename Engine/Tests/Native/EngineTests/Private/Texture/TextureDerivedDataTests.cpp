@@ -20,6 +20,30 @@
 
 namespace
 {
+	auto MakeTextureOutput(const Durin::FTexturePlatformData& Product)
+	{
+		using namespace Durin;
+		DerivedData::FBuildOutputBuilder Builder("Texture2D.Output", 3);
+		EXPECT_TRUE(TexturePrivate::WriteTexture2DSharedOutput(Builder, Product, ECookTargetPlatform::Win64, ECookTargetProfile::Game).empty());
+		return std::move(Builder).Build();
+	}
+
+	auto MakeTextureOutput(const Durin::FTextureCubePlatformData& Product)
+	{
+		using namespace Durin;
+		DerivedData::FBuildOutputBuilder Builder("TextureCube.Output", 2);
+		EXPECT_TRUE(TexturePrivate::WriteTextureCubeSharedOutput(Builder, Product, ECookTargetPlatform::Win64, ECookTargetProfile::Game).empty());
+		return std::move(Builder).Build();
+	}
+
+	auto MakeTextureOutput(const Durin::FVolumeTexturePlatformData& Product)
+	{
+		using namespace Durin;
+		DerivedData::FBuildOutputBuilder Builder("VolumeTexture.Output", 2);
+		EXPECT_TRUE(TexturePrivate::WriteVolumeTextureSharedOutput(Builder, Product, ECookTargetPlatform::Win64, ECookTargetProfile::Game).empty());
+		return std::move(Builder).Build();
+	}
+
 	class FScopedSelectedTextureCache
 	{
 	public:
@@ -50,7 +74,7 @@ TEST(FTexture2DCacheTests, ReadsSelectedMipsWithOriginalIndicesAndAvoidsUnselect
 			.Width = Dimension, .Height = Dimension, .RowPitch = uint32(Layout.RowPitch)});
 	}
 	const auto Key = FCacheKey::FromHash(FCacheBucket::FromString("Texture2D"), {123, 456});
-	auto Output = TexturePrivate::MakeTexture2DSharedOutput(Product, ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	auto Output = MakeTextureOutput(Product);
 	ASSERT_TRUE(Output) << Output.error();
 	auto Record = Durin::DerivedData::Private::MakeBuildCacheRecord(Key, *Output);
 	ASSERT_TRUE(Record);
@@ -107,7 +131,7 @@ TEST(FTexture2DCacheTests, RejectsIncompleteOrIncompatibleSelectionsAndHandlesMi
 	auto Miss = ReadTexture2DCachedMips(Request); ASSERT_TRUE(Miss); EXPECT_FALSE(*Miss);
 	FTexturePlatformData Product; Product.PixelFormat = EPixelFormat::BC3_UNORM_SRGB;
 	Product.Mips.push_back({.Pixels = FSharedByteBuffer::Take(FByteBuffer(16, std::byte{1})), .Width = 1, .Height = 1, .RowPitch = 16});
-	auto Output = TexturePrivate::MakeTexture2DSharedOutput(Product, ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	auto Output = MakeTextureOutput(Product);
 	ASSERT_TRUE(Output);
 	auto Record = Durin::DerivedData::Private::MakeBuildCacheRecord(Key, *Output);
 	ASSERT_TRUE(Record);
@@ -744,7 +768,7 @@ TEST(FTextureDerivedDataTests, SharedOutputRetainsGroupedMipsAndPreservesCookByt
 	FByteBuffer Before, After;
 	std::string Error;
 	ASSERT_TRUE(StorePlatformDataValue(Source, Before, Error)) << Error;
-	auto Output = TexturePrivate::MakeTexture2DSharedOutput(Source, ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	auto Output = MakeTextureOutput(Source);
 	ASSERT_TRUE(Output) << Output.error();
 	Source = {}; Backing = {}; Owner.reset();
 	EXPECT_FALSE(Lifetime.expired());
@@ -754,17 +778,18 @@ TEST(FTextureDerivedDataTests, SharedOutputRetainsGroupedMipsAndPreservesCookByt
 	Output = DerivedData::FBuildOutput{};
 	auto Loaded = Durin::DerivedData::Private::ReadBuildOutput(Key, *Record);
 	ASSERT_TRUE(Loaded);
-	auto Product = TexturePrivate::AssembleTexture2DSharedOutput(*Loaded, ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	ASSERT_TRUE(Product) << Product.error();
+	TexturePrivate::FTexture2DOutputLayout ProductLayout;
+	ASSERT_TRUE(TexturePrivate::ReadTexture2DOutputLayout(*Loaded, ECookTargetPlatform::Win64, ECookTargetProfile::Game, ProductLayout).empty());
+	auto Product = TexturePrivate::AssembleTexture2DSharedOutput(ProductLayout);
 	Record = DerivedData::FCacheRecord{}; Loaded = DerivedData::FBuildOutput{};
-	EXPECT_EQ(Product->Mips[0].Pixels.data(), Original);
-	EXPECT_TRUE(Product->Mips[0].Pixels.SharesStorageWith(Product->Mips[1].Pixels));
-	ASSERT_TRUE(StorePlatformDataValue(*Product, After, Error)) << Error;
+	EXPECT_EQ(Product.Mips[0].Pixels.data(), Original);
+	EXPECT_TRUE(Product.Mips[0].Pixels.SharesStorageWith(Product.Mips[1].Pixels));
+	ASSERT_TRUE(StorePlatformDataValue(Product, After, Error)) << Error;
 	EXPECT_EQ(Before, After);
 	// Mutation is an explicit owned copy, leaving the published shared view intact.
-	FByteBuffer Editable(Product->Mips[0].Pixels.begin(), Product->Mips[0].Pixels.end());
+	FByteBuffer Editable(Product.Mips[0].Pixels.begin(), Product.Mips[0].Pixels.end());
 	Editable[0] = std::byte{9};
-	EXPECT_EQ(Product->Mips[0].Pixels[0], std::byte{7});
+	EXPECT_EQ(Product.Mips[0].Pixels[0], std::byte{7});
 	Product = FTexturePlatformData{};
 	EXPECT_TRUE(Lifetime.expired());
 }
@@ -772,7 +797,7 @@ TEST(FTextureDerivedDataTests, SharedOutputRetainsGroupedMipsAndPreservesCookByt
 TEST(FTextureDerivedDataTests, SharedOutputRejectsMalformedLayoutWithoutAssembly)
 {
 	using namespace Durin;
-	auto Output = TexturePrivate::MakeTexture2DSharedOutput(MakePlatformData(), ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	auto Output = MakeTextureOutput(MakePlatformData());
 	ASSERT_TRUE(Output);
 	auto Copy = [&] { return CopyTextureOutput(*Output); };
 	for (uint32 Case = 0; Case < 8; ++Case)
@@ -809,16 +834,18 @@ TEST(FTextureDerivedDataTests, SharedOutputRejectsMalformedLayoutWithoutAssembly
 		}
 		auto Invalid = std::move(Data).Build();
 		ASSERT_TRUE(Invalid);
-		EXPECT_FALSE(TexturePrivate::ReadTexture2DOutputLayout(*Invalid, ECookTargetPlatform::Win64, ECookTargetProfile::Game)) << Case;
+		TexturePrivate::FTexture2DOutputLayout Rejected;
+		EXPECT_FALSE(TexturePrivate::ReadTexture2DOutputLayout(*Invalid, ECookTargetPlatform::Win64, ECookTargetProfile::Game, Rejected).empty()) << Case;
 	}
-	EXPECT_FALSE(TexturePrivate::ReadTexture2DOutputLayout(*Output, ECookTargetPlatform::Win64, ECookTargetProfile::EditorValidation));
+	TexturePrivate::FTexture2DOutputLayout Rejected;
+	EXPECT_FALSE(TexturePrivate::ReadTexture2DOutputLayout(*Output, ECookTargetPlatform::Win64, ECookTargetProfile::EditorValidation, Rejected).empty());
 }
 
 TEST(FTextureDerivedDataTests, AbandonedOutputAndFailedPersistenceDoNotChangeBlocks)
 {
 	using namespace Durin;
 	auto Source = MakePlatformData();
-	auto Output = TexturePrivate::MakeTexture2DSharedOutput(Source, ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	auto Output = MakeTextureOutput(Source);
 	ASSERT_TRUE(Output);
 	const auto* Address = Source.Mips[0].Pixels.data();
 	const auto Key = DerivedData::FCacheKey::FromHash(DerivedData::FCacheBucket::FromString("TextureOutputFixture"), FXxHash128::HashBuffer("key"));
@@ -844,15 +871,16 @@ TEST(FTexturePlatformSharedOutputTests, CubeAndVolumeRetainBlocksAndPreserveCook
 	};
 	auto Cube = MakeCubePlatformData();
 	const auto CubeBytes = Encode(Cube);
-	auto CubeOutput = MakeTextureCubeSharedOutput(Cube, ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	auto CubeOutput = MakeTextureOutput(Cube);
 	ASSERT_TRUE(CubeOutput);
 	const auto CubeAddress = Cube.Faces[4].Mips[1].Pixels.data();
 	Cube = {};
-	auto CubeProduct = AssembleTextureCubeSharedOutput(*CubeOutput, ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	ASSERT_TRUE(CubeProduct);
-	EXPECT_EQ((*CubeProduct)->Faces[4].Mips[1].Pixels.data(), CubeAddress);
+	FTexturePlatformOutputLayout CubeProductLayout;
+	ASSERT_TRUE(ReadTexturePlatformOutputLayout(*CubeOutput, true, ECookTargetPlatform::Win64, ECookTargetProfile::Game, CubeProductLayout).empty());
+	auto CubeProduct = AssembleTextureCubeSharedOutput(CubeProductLayout);
+	EXPECT_EQ(CubeProduct->Faces[4].Mips[1].Pixels.data(), CubeAddress);
 	CubeOutput = std::unexpected("released");
-	EXPECT_EQ(Encode(**CubeProduct), CubeBytes);
+	EXPECT_EQ(Encode(*CubeProduct), CubeBytes);
 
 	FVolumeTexturePlatformData Volume;
 	Volume.PixelFormat = EPixelFormat::R8_UNORM;
@@ -861,16 +889,17 @@ TEST(FTexturePlatformSharedOutputTests, CubeAndVolumeRetainBlocksAndPreserveCook
 		{.Voxels = Group.MakeView(16, 2), .Width = 2, .Height = 1, .Depth = 1, .RowPitch = 2, .DepthPitch = 2},
 		{.Voxels = Group.MakeView(18, 1), .Width = 1, .Height = 1, .Depth = 1, .RowPitch = 1, .DepthPitch = 1}};
 	const auto VolumeBytes = Encode(Volume);
-	auto VolumeOutput = MakeVolumeTextureSharedOutput(Volume, ECookTargetPlatform::Win64, ECookTargetProfile::Game);
+	auto VolumeOutput = MakeTextureOutput(Volume);
 	ASSERT_TRUE(VolumeOutput);
 	const auto VolumeAddress = Group.data();
 	Volume = {}; Group = {};
-	auto VolumeProduct = AssembleVolumeTextureSharedOutput(*VolumeOutput, ECookTargetPlatform::Win64, ECookTargetProfile::Game);
-	ASSERT_TRUE(VolumeProduct);
+	FTexturePlatformOutputLayout VolumeProductLayout;
+	ASSERT_TRUE(ReadTexturePlatformOutputLayout(*VolumeOutput, false, ECookTargetPlatform::Win64, ECookTargetProfile::Game, VolumeProductLayout).empty());
+	auto VolumeProduct = AssembleVolumeTextureSharedOutput(VolumeProductLayout);
 	VolumeOutput = std::unexpected("released");
-	EXPECT_EQ((*VolumeProduct)->Mips[0].Voxels.data(), VolumeAddress);
-	EXPECT_EQ((*VolumeProduct)->Mips[1].Voxels.data(), VolumeAddress + 16);
-	EXPECT_EQ(Encode(**VolumeProduct), VolumeBytes);
+	EXPECT_EQ(VolumeProduct->Mips[0].Voxels.data(), VolumeAddress);
+	EXPECT_EQ(VolumeProduct->Mips[1].Voxels.data(), VolumeAddress + 16);
+	EXPECT_EQ(Encode(*VolumeProduct), VolumeBytes);
 }
 
 TEST(FTexturePlatformSharedOutputTests, RejectsInconsistentBlocksAndBoundedLayouts)
@@ -879,17 +908,18 @@ TEST(FTexturePlatformSharedOutputTests, RejectsInconsistentBlocksAndBoundedLayou
 	using namespace Durin::DerivedData;
 	using namespace Durin::TexturePrivate;
 	auto Cube = MakeCubePlatformData();
-	auto CubeOutput = MakeTextureCubeSharedOutput(Cube, ECookTargetPlatform::Win64, ECookTargetProfile::Game).value();
+	auto CubeOutput = MakeTextureOutput(Cube).value();
 	FVolumeTexturePlatformData Volume{.Mips = {{.Voxels = FSharedByteBuffer::Take(FByteBuffer(1, std::byte{7})),
 		.Width = 1, .Height = 1, .Depth = 1, .RowPitch = 1, .DepthPitch = 1}}, .PixelFormat = EPixelFormat::R8_UNORM};
-	auto VolumeOutput = MakeVolumeTextureSharedOutput(Volume, ECookTargetPlatform::Win64, ECookTargetProfile::Game).value();
+	auto VolumeOutput = MakeTextureOutput(Volume).value();
 	for (const bool IsCube : {true, false})
 	{
 		const auto& Original = IsCube ? CubeOutput : VolumeOutput;
 		auto Data = [&] { return CopyTextureOutput(Original); };
 		auto Reject = [&](FMutableTextureOutput Invalid) {
 			auto Output = std::move(Invalid).Build(); ASSERT_TRUE(Output);
-			EXPECT_FALSE(ReadTexturePlatformOutputLayout(*Output, IsCube, ECookTargetPlatform::Win64, ECookTargetProfile::Game));
+			FTexturePlatformOutputLayout Rejected;
+			EXPECT_FALSE(ReadTexturePlatformOutputLayout(*Output, IsCube, ECookTargetPlatform::Win64, ECookTargetProfile::Game, Rejected).empty());
 		};
 		auto Invalid = Data(); Invalid.Values.pop_back(); Reject(std::move(Invalid));
 		Invalid = Data(); Invalid.Values[0].first = FValueId::FromName("Invalid.Block"); Reject(std::move(Invalid));
@@ -900,7 +930,8 @@ TEST(FTexturePlatformSharedOutputTests, RejectsInconsistentBlocksAndBoundedLayou
 			Invalid = Data(); FByteBuffer Bytes(Invalid.Metadata.begin(), Invalid.Metadata.end());
 			WriteU32(Bytes, Offset, UINT32_MAX); Invalid.Metadata = FSharedByteBuffer::Take(std::move(Bytes)); Reject(std::move(Invalid));
 		}
-		EXPECT_FALSE(ReadTexturePlatformOutputLayout(Original, IsCube, ECookTargetPlatform::Win64, ECookTargetProfile::EditorValidation));
+		FTexturePlatformOutputLayout Rejected;
+		EXPECT_FALSE(ReadTexturePlatformOutputLayout(Original, IsCube, ECookTargetPlatform::Win64, ECookTargetProfile::EditorValidation, Rejected).empty());
 	}
 }
 
@@ -1013,9 +1044,9 @@ TEST(FTexturePlatformSessionTests, SyncCompletionCarriesCancellationAndFailureDi
 	Durin::DerivedData::FBuildPolicy OptionsPolicy = DerivedData::EBuildPolicy::Build | DerivedData::EBuildPolicy::CacheStore;
 	// No resolver is supplied for a definition requiring source inputs.
 	auto Failed = TexturePrivate::Build(*Definition, {}, OptionsPolicy);
-	EXPECT_EQ(Failed.Status, DerivedData::EStatus::Error);
-	EXPECT_TRUE(Failed.Output.IsValid());
-	EXPECT_FALSE((Failed.Output.GetLogs().empty() ? std::string_view{} : std::string_view(Failed.Output.GetLogs().front().Text)).empty());
+	EXPECT_EQ(Failed.Ddc.Status, DerivedData::EStatus::Error);
+	EXPECT_TRUE(Failed.Ddc.Output.IsValid());
+	EXPECT_FALSE((Failed.Ddc.Output.GetLogs().empty() ? std::string_view{} : std::string_view(Failed.Ddc.Output.GetLogs().front().Text)).empty());
 }
 
 TEST(FTexturePlatformSessionTests, CancellationPreservesOperationStatus)

@@ -103,10 +103,8 @@ namespace Durin::PhysicsPrivate
 					? FCollisionCookedData::BuildConvexHull(ConvertedPositions, &Diagnostics)
 					: FCollisionCookedData::BuildTriangleMesh(ConvertedPositions, *NativeIndices, &Diagnostics);
 				if (!Cooked) return Context.FailExecution(std::format("Physics geometry construction failed (status {}).", int(Diagnostics.Status)));
-				auto Output = MakeSharedOutput(std::move(Cooked), Config->Mode);
-				if (!Output) return Context.FailExecution(std::move(Output.error()));
-				for (const auto& Value : Output->GetValues()) Context.AddValue(Value.Id, Value.Value);
-				for (const auto& Meta : Output->GetMetadata()) Context.AddMeta(Meta.Id, Meta.Object);
+				if (auto Error = WriteSharedOutput(Context, std::move(Cooked), Config->Mode); !Error.empty())
+					Context.FailExecution(std::move(Error));
 			}
 		};
 	}

@@ -27,32 +27,30 @@ namespace Durin
 			PhysicsSessions.Reset(std::move(Cache));
 		}
 		auto DispatchCookBuild(const FPhysicsCookInput& Input, DerivedData::IRequestOwner& Owner,
-			DerivedData::FBuildCompletionCallback Completion) -> void
+			FCookBuildCompletion::FCallback Completion) -> void
 		{
 			auto Definition = MakePhysicsCookSessionDefinition(Input.GetMode(), FCollisionCookedData::GetBuildVersion(), 0, Input.GetTargetPlatform());
 			if (!Definition)
 			{
-				Completion(DerivedData::FBuildCompleteParams::Error({}, DerivedData::EBuildExecutionFlags::None, "Physics build definition is invalid."));
+				Completion({DerivedData::FBuildCompleteParams::Error({}, DerivedData::EBuildExecutionFlags::None, "Physics build definition is invalid.")});
 				return;
 			}
 			using DerivedData::EBuildPolicy;
 			const auto Policy = Input.ShouldPersist() ? EBuildPolicy::Default : EBuildPolicy::Build | EBuildPolicy::CacheQuery;
-			auto Session = PhysicsSessions.CreateSession("Physics", MakeCollisionInputResolver(Input),
-				[Mode = Input.GetMode()](const auto&, const auto& Output) { return ValidateSharedOutput(Output, Mode); });
-			Session.Build(*Definition, {}, Policy, Owner, std::move(Completion));
+			FCookBuildCompletion::Submit(PhysicsSessions, "Physics", MakeCollisionInputResolver(Input), *Definition, Policy, Owner,
+				[Mode = Input.GetMode()](const auto&, const auto& Output, FCookLayout& Layout) { return PrepareSharedOutput(Output, Mode, Layout); },
+				std::move(Completion));
 		}
-		auto ConsumeCookBuild(EBodySetupCollisionSourceMode Mode,
-			DerivedData::FBuildCompleteParams Completion) -> std::expected<FPhysicsCookResult, std::string>
+		auto ConsumeCookBuild(FCookBuildCompletion Completion) -> std::expected<FPhysicsCookResult, std::string>
 		{
-			if (Completion.Status != DerivedData::EStatus::Ok)
-			{
-				auto Description = AssetPrivate::GetBuildFailureDiagnostic(Completion, "Physics derived-data build failed.");
-				return std::unexpected(MakeAssetBuildDiagnostic(std::move(Description), "Cook"));
-			}
-			auto Result = PhysicsPrivate::AssembleSharedOutput(Completion.Output, Mode);
+			if (Completion.Ddc.Status != DerivedData::EStatus::Ok)
+				return std::unexpected(MakeAssetBuildDiagnostic(
+					AssetPrivate::GetBuildFailureDiagnostic(Completion.Ddc, "Physics derived-data build failed."), "Cook"));
 
-			if (!Result) return std::unexpected(MakeAssetBuildDiagnostic(std::move(Result.error()), "Cook"));
-			return std::move(*Result);
+			FPhysicsCookResult Result;
+			if (auto Error = AssembleSharedOutput(*Completion.Layout, Result); !Error.empty())
+				return std::unexpected(MakeAssetBuildDiagnostic(std::move(Error), "Cook"));
+			return Result;
 		}
 		auto ShutdownBuildSessions() -> void
 		{ PhysicsSessions.Reset(); }
@@ -117,12 +115,12 @@ namespace Durin
 			Input.GetIndices().GetRetainedCapacityBytes() / sizeof(uint32), MaximumWorkingSetBytes))
 			return std::unexpected(MakeAssetBuildDiagnostic("Physics cook input and working set exceed the reservation.", "Cook"));
 #if DURIN_WITH_EDITOR
-		std::optional<DerivedData::FBuildCompleteParams> Completion;
+		std::optional<PhysicsPrivate::FCookBuildCompletion> Completion;
 		PhysicsPrivate::DispatchCookBuild(Input, Owner, [&](auto&& Value) { Completion.emplace(std::move(Value)); });
 
 		Owner.Wait();
 		require(Completion.has_value());
-		return PhysicsPrivate::ConsumeCookBuild(Input.GetMode(), std::move(*Completion));
+		return PhysicsPrivate::ConsumeCookBuild(std::move(*Completion));
 #else
 		std::vector<FVector3> Positions;
 		const auto Source = *Input.GetPositions().GetNativeView<FVector3f>();

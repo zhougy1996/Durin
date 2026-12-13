@@ -149,9 +149,11 @@ TEST(FBuildExecutionTests, JobSchedulePairsBeginAndEndAndSkipsUnneededStages)
 	};
 	FHarness H;
 	auto Scheduler = std::make_shared<FTraceScheduler>();
-	bool Accept = true;
+	bool Accept = true, AcceptLocal = true;
 	auto Session = H.Service->CreateSession("Trace", H.Resolver, Scheduler,
-		{.ValidateCacheHit = [&](const auto&, const auto&) { return Accept; }});
+		{.ValidateOutput = [&](const auto&, const auto&, EBuildOutputSource Source) {
+			return (Source == EBuildOutputSource::Local ? AcceptLocal : Accept) ? "" : "Invalid product.";
+		}});
 	auto Run = [&](EStatus Expected, std::vector<std::string> Phases, bool Cancel = false) {
 		Scheduler->Trace.clear();
 		FRequestOwner Owner(ERequestPriority::Low);
@@ -166,6 +168,10 @@ TEST(FBuildExecutionTests, JobSchedulePairsBeginAndEndAndSkipsUnneededStages)
 	Run(EStatus::Ok, {"begin", "meta", "key", "query", "data", "local", "store", "end", "complete"});
 	Run(EStatus::Ok, {"begin", "meta", "key", "query", "validate", "end", "complete"});
 	Accept = false;
+	AcceptLocal = false;
+	Run(EStatus::Error, {"begin", "meta", "key", "query", "validate", "data", "local", "end", "complete"});
+	EXPECT_EQ(H.Cache->Puts, 1u);
+	AcceptLocal = true;
 	Scheduler->RejectStore = true;
 	Run(EStatus::Ok, {"begin", "meta", "key", "query", "validate", "data", "local", "rejected store", "end", "complete"});
 	EXPECT_EQ(H.Cache->Puts, 1u);
@@ -177,6 +183,7 @@ TEST(FBuildExecutionTests, JobSchedulePairsBeginAndEndAndSkipsUnneededStages)
 	ASSERT_TRUE(InitializeTaskScheduler(1));
 	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	H.Resolver->FailDescribe = false;
+	const auto BuildsBeforeCancel = H.Function->Builds;
 	Scheduler->HoldLocal = true;
 	Scheduler->Trace.clear();
 	FRequestOwner Owner(ERequestPriority::Low);
@@ -191,7 +198,7 @@ TEST(FBuildExecutionTests, JobSchedulePairsBeginAndEndAndSkipsUnneededStages)
 	Scheduler->Release.Trigger();
 	Canceler.join();
 	EXPECT_EQ(Scheduler->Trace, (std::vector<std::string>{"begin", "meta", "key", "data", "local", "end", "complete"}));
-	EXPECT_EQ(H.Function->Builds, 2u);
+	EXPECT_EQ(H.Function->Builds, BuildsBeforeCancel);
 }
 
 TEST(FBuildExecutionTests, RejectedHitRespectsCacheOnlyAndReadOnlyPolicies)
@@ -199,7 +206,9 @@ TEST(FBuildExecutionTests, RejectedHitRespectsCacheOnlyAndReadOnlyPolicies)
 	FHarness H;
 	ASSERT_EQ(H.Run().Status, EStatus::Ok);
 	auto Session = H.Service->CreateSession("Reject", H.Resolver, {},
-		{.ValidateCacheHit = [](const auto&, const auto&) { return false; }});
+		{.ValidateOutput = [](const auto&, const auto&, EBuildOutputSource Source) {
+			return Source == EBuildOutputSource::Local ? "" : "Invalid hit.";
+		}});
 	auto Run = [&](FBuildPolicy Policy, EStatus Expected) {
 		FRequestOwner Owner;
 		uint32 Calls = 0;

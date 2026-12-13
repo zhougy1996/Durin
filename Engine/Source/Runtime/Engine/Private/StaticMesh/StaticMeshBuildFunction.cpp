@@ -148,10 +148,8 @@ namespace Durin::StaticMeshPrivate
 					.LODGeometries = *Geometry, .ShouldCancel = [&Context] { return Context.IsCanceled(); }});
 				if (Context.IsCanceled()) return;
 				if (!Built) return Context.FailExecution(Built.error());
-				auto Output = MakeSharedOutput(std::move(Product), *Count);
-				if (!Output) return Context.FailExecution(std::move(Output.error()));
-				for (const auto& Value : Output->GetValues()) Context.AddValue(Value.Id, Value.Value);
-				for (const auto& Meta : Output->GetMetadata()) Context.AddMeta(Meta.Id, Meta.Object);
+				if (auto Error = WriteSharedOutput(Context, std::move(Product), *Count); !Error.empty())
+					Context.FailExecution(std::move(Error));
 			}
 		};
 	}

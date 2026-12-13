@@ -224,11 +224,11 @@ namespace Durin
 				return Subscriber->Finish(std::move(Subscriber->NativeOutput));
 			auto Request = MakeMetalLibraryBuildRequest(Subscriber->NativeOutput.CompiledShaders[Subscriber->NativeIndex], Subscriber->NativeProducer);
 			if (!Request) return Subscriber->Finish(FShaderCompilerOutput::Failure(Request.error()));
-			Request->ValidateCacheHit = [Limit = Subscriber->Request->MaximumOutputBytes](const auto&, const FBuildOutput& Output) {
+			Request->ValidateOutput = [Limit = Subscriber->Request->MaximumOutputBytes](const auto&, const FBuildOutput& Output, EBuildOutputSource Source) -> std::string {
 				// A request budget failure is terminal and handled by the consumer.
-				if (!Output.CheckLimits({.MaximumTotalBytes = Limit})) return true;
+				if (Source == EBuildOutputSource::Local || !Output.CheckLimits({.MaximumTotalBytes = Limit})) return {};
 				const auto* Value = Output.FindValue(FValueId::FromName("Library"));
-				return Value && ShaderFormat::ValidateMetalLibrary(Value->GetData().GetBytes());
+				return Value && ShaderFormat::ValidateMetalLibrary(Value->GetData().GetBytes()) ? "" : "Invalid Metal library.";
 			};
 			Builder->BuildService->Submit(std::move(*Request), Subscriber->RequestOwner,
 				[Self = shared_from_this(), Subscriber](FBuildCompleteParams Completion) {
@@ -265,13 +265,13 @@ namespace Durin
 			{
 				auto Request = MakeShaderSessionRequest(Flight->Recipe);
 				if (!Request) return Complete(Flight, FShaderCompilerOutput::Failure(Request.error()));
-				Request->ValidateCacheHit = [Self = shared_from_this(), Flight](const auto&, const FBuildOutput& Output) {
-					if (!Output.CheckLimits({.MaximumTotalBytes = Flight->Key.MaximumOutputBytes})) return true;
+				Request->ValidateOutput = [Self = shared_from_this(), Flight](const auto&, const FBuildOutput& Output, EBuildOutputSource Source) -> std::string {
+					if (Source == EBuildOutputSource::Local || !Output.CheckLimits({.MaximumTotalBytes = Flight->Key.MaximumOutputBytes})) return {};
 					Self->Builder->DdcHits.fetch_add(1);
 					auto Product = ShaderSharedOutput::Assemble(Flight->Recipe->Options, Output);
-					if (!Product) return false;
+					if (!Product) return "Invalid cached shader product.";
 					Flight->CachedProduct.emplace(std::move(Product));
-					return true;
+					return {};
 				};
 				const auto Policy = Flight->Key.bForceRecompile ? EBuildPolicy::BuildLocal | EBuildPolicy::CacheStoreOnBuild : EBuildPolicy::Default;
 				Builder->BuildService->Submit(std::move(*Request), Flight->Owner,

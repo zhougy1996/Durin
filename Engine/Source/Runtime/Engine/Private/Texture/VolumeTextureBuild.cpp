@@ -56,10 +56,10 @@ namespace Durin
 	}
 
 
-	static auto ConsumeVolumeBuild(const DerivedData::FBuildCompleteParams& Completion,
-		ECookTargetPlatform Platform, ECookTargetProfile Profile)
+	static auto ConsumeVolumeBuild(const TexturePrivate::FTextureBuildCompletion& Build)
 		-> std::expected<std::unique_ptr<FVolumeTexturePlatformData>, FTextureBuildError>
 	{
+		const auto& Completion = Build.Ddc;
 		if (Completion.Status == DerivedData::EStatus::Canceled)
 			return std::unexpected(FTextureBuildError{ETextureBuildFailure::Canceled, ETextureBuildStage::Build, "Texture build was cancelled."});
 		if (Completion.Status == DerivedData::EStatus::Error)
@@ -67,9 +67,7 @@ namespace Durin
 			return std::unexpected(FTextureBuildError{ETextureBuildFailure::BuildFailed, ETextureBuildStage::Build,
 				AssetPrivate::GetBuildFailureDiagnostic(Completion, "VolumeTexture derived-data build failed.")});
 		}
-		auto Product = TexturePrivate::AssembleVolumeTextureSharedOutput(Completion.Output, Platform, Profile);
-		if (!Product) return std::unexpected(FTextureBuildError{ETextureBuildFailure::InvalidBuilderOutput, ETextureBuildStage::Build, std::move(Product.error())});
-		return std::move(*Product);
+		return TexturePrivate::AssembleVolumeTextureSharedOutput(std::get<TexturePrivate::FTexturePlatformOutputLayout>(*Build.Layout));
 	}
 #endif
 
@@ -84,7 +82,7 @@ namespace Durin
 		if (!Definition) return std::unexpected(std::move(Definition.error()));
 		auto Completion = TexturePrivate::Build(std::move(*Definition),
 			TexturePrivate::MakeVolumeTextureInputResolver(Request.Source), Request.bPersistDerivedData ? DerivedData::EBuildPolicy::Default : DerivedData::EBuildPolicy::Build | DerivedData::EBuildPolicy::CacheQuery, Request.RequestOwner);
-		return ConsumeVolumeBuild(Completion, Request.TargetPlatform, Request.TargetProfile);
+		return ConsumeVolumeBuild(Completion);
 #endif
 	}
 
@@ -120,8 +118,8 @@ namespace Durin
 				}
 				auto Definition = PrepareVolumeDefinition({.Source = Source, .Settings = Settings});
 				if (!Definition) { Completion(DerivedData::EStatus::Error, {}, std::move(Definition.error().Diagnostic)); return; }
-				auto Callback = [Completion](DerivedData::FBuildCompleteParams Built) {
-					if (Built.Status == DerivedData::EStatus::Canceled)
+				auto Callback = [Completion](TexturePrivate::FTextureBuildCompletion Built) {
+					if (Built.Ddc.Status == DerivedData::EStatus::Canceled)
 					{
 						Completion(DerivedData::EStatus::Canceled, {}, {});
 						return;
@@ -130,7 +128,7 @@ namespace Durin
 					std::string Diagnostic;
 					try
 					{
-						auto Product = ConsumeVolumeBuild(Built, GetHostCookPlatform(), ECookTargetProfile::Game);
+						auto Product = ConsumeVolumeBuild(Built);
 						if (Product)
 						{
 							auto Volume = std::make_unique<FVolumeCacheResult>();

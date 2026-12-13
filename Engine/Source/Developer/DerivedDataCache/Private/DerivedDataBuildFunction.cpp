@@ -17,10 +17,6 @@ namespace Durin::DerivedData
 	{
 		FBuildConfigContext Context; Context.Descriptor.Name = std::string(Function.GetName()); Context.Descriptor.Version = Function.GetVersion(); Function.Configure(Context); return std::move(Context.Descriptor);
 	}
-	auto Private::FBuildExecutionAccess::MakeOutputBuilder(std::string Schema, uint32 SchemaVersion,
-		FBuildOutputLimits Limits) -> FBuildOutputBuilder
-	{ return FBuildOutputBuilder(std::move(Schema), SchemaVersion, Limits); }
-
 	auto FBuildContext::FindConstant(std::string_view Name) const -> const FBuildConstantValue*
 	{
 		return Action.FindConstant(Name);
@@ -29,9 +25,6 @@ namespace Durin::DerivedData
 	{
 		const auto It = std::ranges::lower_bound(Inputs, Name, {}, [](const FBuildInput& Input) -> const std::string& { return Input.Identity.Name; }); return It != Inputs.end() && It->Identity.Name == Name ? &*It : nullptr;
 	}
-	auto FBuildContext::AddValue(FValueId Id, FSharedByteBuffer Data) -> bool { return Output.AddValue(Id, std::move(Data)); }
-	auto FBuildContext::AddValue(FValueId Id, FValue Value) -> bool { return Output.AddValue(Id, std::move(Value)); }
-	auto FBuildContext::AddMeta(FValueId Id, FCbObject Object) -> bool { return Output.AddMeta(Id, std::move(Object)); }
 	auto FBuildContext::AddObservation(FValueId Id, FCbObject Object) -> bool { return Output.AddObservation(Id, std::move(Object)); }
 	auto FBuildContext::AddMessage(std::string Text) -> bool { return Output.AddMessage(EBuildMessageSeverity::Note, std::move(Text)); }
 	auto FBuildContext::AddWarning(std::string Text) -> bool { return Output.AddMessage(EBuildMessageSeverity::Warning, std::move(Text)); }

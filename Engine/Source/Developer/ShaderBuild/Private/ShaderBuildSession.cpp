@@ -413,7 +413,7 @@ namespace Durin
 		}
 		if (!Build) { Completion(FBuildCompleteParams::Canceled({}, EBuildExecutionFlags::None)); return; }
 		auto Session = Build->CreateSession("ShaderBuild", std::move(Request.Resolver), {},
-			{.ValidateCacheHit = std::move(Request.ValidateCacheHit)});
+			{.ValidateOutput = std::move(Request.ValidateOutput)});
 		Session.Build(std::move(Request.Definition), {}, Policy, Owner, std::move(Completion));
 	}
 	auto FShaderBuildService::Execute(FShaderSessionRequest Request, FBuildPolicy Policy)

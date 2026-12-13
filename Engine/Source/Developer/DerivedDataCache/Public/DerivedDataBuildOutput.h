@@ -9,7 +9,6 @@ namespace Durin::DerivedData
 {
 	namespace Private
 	{
-		struct FBuildExecutionAccess;
 		struct FBuildCacheRecordAccess;
 	} // namespace Private
 	class FBuildOutput;
@@ -84,10 +83,20 @@ namespace Durin::DerivedData
 			std::string Text) -> bool;
 		DERIVEDDATACACHE_API auto Build() && -> std::expected<FBuildOutput, std::string>;
 	private:
-		friend class FBuildContext;
-		friend struct Private::FBuildExecutionAccess;
 		struct FState;
 		std::unique_ptr<FState> State;
+	};
+
+	// Borrowed append-only access. Only the execution owner may freeze the builder.
+	class FBuildOutputWriter
+	{
+	public:
+		FBuildOutputWriter(FBuildOutputBuilder& Builder) : Output(Builder) {}
+		auto AddValue(FValueId Id, FSharedByteBuffer Data) -> bool { return Output.AddValue(Id, std::move(Data)); }
+		auto AddMeta(FValueId Id, FCbObject Object) -> bool { return Output.AddMeta(Id, std::move(Object)); }
+	private:
+		friend class FBuildContext;
+		FBuildOutputBuilder& Output;
 	};
 
 }

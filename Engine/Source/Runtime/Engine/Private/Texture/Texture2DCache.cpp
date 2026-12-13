@@ -34,15 +34,16 @@ namespace Durin
 		const auto& Record = **Cached;
 		if (std::ranges::any_of(Record.GetMessages(), [](const auto& Message) { return Message.Severity == DerivedData::EBuildMessageSeverity::Error; }))
 			return std::unexpected(FTexture2DCacheError{ETexture2DCacheError::InvalidOutput, "Texture cache contains a failed build output."});
-		auto Layout = TexturePrivate::ReadTexture2DOutputLayout(Record, Request.TargetPlatform, Request.TargetProfile);
-		if (!Layout) return std::unexpected(FTexture2DCacheError{ETexture2DCacheError::InvalidOutput, std::move(Layout.error())});
+		TexturePrivate::FTexture2DOutputLayout Layout;
+		if (auto Error = TexturePrivate::ReadTexture2DOutputLayout(Record, Request.TargetPlatform, Request.TargetProfile, Layout); !Error.empty())
+			return std::unexpected(FTexture2DCacheError{ETexture2DCacheError::InvalidOutput, std::move(Error)});
 		FTexture2DCachedMips Result;
-		Result.PixelFormat = Layout->Format; Result.OriginalMipCount = Layout->Count;
+		Result.PixelFormat = Layout.Format; Result.OriginalMipCount = Layout.Count;
 		for (uint32 Index : Indices)
 		{
-			if (Index >= Layout->Count || !Layout->Mips[Index].Value->HasData())
+			if (Index >= Layout.Count || !Layout.Mips[Index].Value->HasData())
 				return std::unexpected(FTexture2DCacheError{ETexture2DCacheError::MissingValue, "Selected texture mip is unavailable."});
-			const auto& Mip = Layout->Mips[Index];
+			const auto& Mip = Layout.Mips[Index];
 			Result.Mips.push_back({Index, {.Pixels = Mip.Value->GetData(), .Width = Mip.Width, .Height = Mip.Height, .RowPitch = Mip.RowPitch}});
 		}
 		return std::optional<FTexture2DCachedMips>{std::move(Result)};

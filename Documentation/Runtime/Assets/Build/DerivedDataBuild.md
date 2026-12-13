@@ -121,11 +121,12 @@ working-set budget. Cache requests retain independent byte and codec limits.
 `IBuildFunction::Build` returns `void`; it reads only through
 `FBuildContext` and publishes values, Compact Binary metadata, notes, warnings,
 deterministic errors, and transient logs into the context-owned output builder.
-Notes and warnings may be cached; error messages and transient logs are returned
-only with the cold output and prevent cache storage. DDC freezes the output synchronously after
-return. Family semantic validation runs while
-producing fresh output and again during typed assembly; DDC owns generic schema,
-hash, ordering, and byte-bound validation.
+Family encoders receive an append-only `FBuildOutputWriter` borrowed from the
+context. The execution owner freezes one output after the producer returns.
+Notes and warnings may be cached. Error messages and transient logs prevent
+storage. DDC checks schema, hashes, ordering, and byte bounds. The texture,
+render mesh, and collision build sessions prepare the frozen output before
+storage and retain the checked layout for assembly, just as on a cache hit.
 
 Inputs retain names because they describe producer-facing captured blocks.
 Outputs use `FValueId`, a stable 12-byte identity derived from a name or hash.
@@ -135,8 +136,8 @@ records contain no debug-name dependency. `FValue` owns raw XXH3-128, raw size,
 and optional immutable data. A default value has no data; a constructed empty
 payload has data even though its size is zero. `RemoveData` retains hash and size
 as a descriptor-only reference. Complete build outputs require resident data for
-every value. The `FBuildContext` and `FBuildOutputBuilder` overloads accepting
-`FValue` reuse its payload and hash and reject descriptor-only references.
+every value. The `FBuildOutputBuilder` overload accepting
+`FValue` reuses its payload and hash and rejects descriptor-only references.
 Buffer overloads compute the hash once. Persisted decode
 compares that hash with the value descriptor. Output limit checks and record/output
 conversions validate structure and budgets without rehashing immutable values.
@@ -205,16 +206,27 @@ miss, rejected record, or cache infrastructure failure falls through once to
 resolution/build. Before accepting a hit, the session compares its output schema
 name and version with the prepared action's function descriptor and rejects
 records containing error messages. A mismatch or cached error takes the same
-fallback path. A session may supply a thread-safe `ValidateCacheHit` predicate.
-It receives the prepared action and a structurally valid candidate. Texture
-checks target and mip layout, StaticMesh checks geometry and material slot count,
-physics checks the collision mode and arrays, and ShaderBuild checks its typed product.
-A false result discards the candidate and follows the miss path on the same job.
-No second query or metadata resolution occurs. The original policy controls
-local execution and storage. A cache-only request fails on rejection.
-Cancellation, validation exceptions and request-specific budget failures are terminal.
-Fresh outputs never re-enter the predicate. Only an accepted hit sets
-`CacheQueryHit`, and the owner tracks one terminal completion.
+fallback path. A session may supply a thread-safe `ValidateOutput` callback.
+It receives the action, the immutable output, and its source. An empty diagnostic
+accepts the output. Texture checks target and mip layout, StaticMesh checks
+geometry and material slot count, and physics checks the collision mode and
+arrays. Shader and Metal producers validate their own local products and use
+the callback for hits only.
+
+A rejected cache hit follows the miss path on the same job without another
+query or metadata resolution. The original policy controls local execution
+and storage. A cache-only request fails on rejection. A rejected local output
+terminates the job with the diagnostic before any cache write, including
+when the request has disabled storage. Cancellation, validation exceptions
+and request-specific budget failures are terminal. Only accepted hits set
+`CacheQueryHit`. The owner tracks one terminal completion.
+
+Each asset request allocates one layout shared by validation and completion.
+On rejection, validation clears the layout before a local retry so the job
+releases stale buffers and descriptors. Only successful completions expose
+the layout, as read-only data alongside the immutable output. Texture mip
+descriptors borrow values from that output.
+Consumers check terminal status before using any prepared data.
 The cache validates and decodes persisted bytes before
 returning a record. Cache-query failures are logged by DDC before the build falls
 back; their internal reason is not returned as completion data.
@@ -606,8 +618,8 @@ while cache work runs on the shared DDC I/O pool. Further family migrations requ
 asynchronous bridge at their asset-compilation owner boundary.
 Engine family wrappers submit through their factory and deliver failures through
 one completion channel. Texture, mesh, physics, material and shader asynchronous
-adapters return void; synchronous DDC adapters return FBuildCompleteParams. Domain
-product validation and assembly retain their own error results. Native fixtures
+adapters return void. Synchronous adapters wait for the same completion.
+The family translates diagnostics at its consumer boundary. Native fixtures
 replace only `ICache` after draining requests. The replacement controls dispatch
 while both synchronous and asynchronous sessions retain the production registry,
 scheduler and family product limits. Reset releases the previous cache outside
@@ -701,8 +713,10 @@ after owner-thread capture. Package admission and teardown follow
 version defines the asynchronous render request. Owner callbacks retain detached
 completions, and the GameThread pump dispatches render assembly and ray
 preparation after build-owner completion. The physics compilation manager owns
-collision assembly and publication. Serialized and native physics validation
-protect their respective trust boundaries.
+collision assembly and publication. Collision validation retains immutable
+blocks in an opaque snapshot. Conversion to native arrays runs during assembly
+without repeating the geometry scan. Both mesh families defer native buffer
+allocation until the assembly worker has its reservation.
 
 ShaderBuild captures immutable dependency metadata into request inputs and owns
 compiler single-flight, LRU, waiter cancellation, filesystem bounds, and

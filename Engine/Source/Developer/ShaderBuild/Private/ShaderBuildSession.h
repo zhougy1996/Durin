@@ -37,7 +37,7 @@ namespace Durin
 	{
 		DerivedData::FBuildDefinition Definition;
 		std::shared_ptr<const DerivedData::IBuildInputResolver> Resolver;
-		DerivedData::FBuildCacheValidator ValidateCacheHit;
+		DerivedData::FBuildOutputValidator ValidateOutput;
 	};
 	// Validated recipe; definition encoding and resolver allocation are leader-only.
 	struct FShaderSessionRecipe

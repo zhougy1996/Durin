@@ -117,9 +117,18 @@ namespace Durin
 		// Compare for equality only; this does not describe serialized payload compatibility.
 		PHYSICSCORE_API static auto GetBuildVersion() -> uint64;
 		FCollisionCookedData() = default;
-		// Checks array semantics without constructing geometry or converting serialized arrays.
-		PHYSICSCORE_API static auto ValidateBlocks(const FCollisionCookedBlocks& Blocks,
-			const std::function<bool()>& ShouldCancel = {}) -> bool;
+		// Only validation can create this immutable snapshot. Native allocation can wait for admission.
+		class FValidatedBlocks
+		{
+		public:
+			PHYSICSCORE_API auto MakeNative(const std::function<bool()>& ShouldCancel = {}) const -> FCollisionCookedData;
+		private:
+			friend class FCollisionCookedData;
+			explicit FValidatedBlocks(FCollisionCookedBlocks InBlocks) : Data(std::move(InBlocks)) {}
+			FCollisionCookedBlocks Data;
+		};
+		PHYSICSCORE_API static auto ValidateBlocks(FCollisionCookedBlocks Blocks,
+			const std::function<bool()>& ShouldCancel = {}) -> std::optional<FValidatedBlocks>;
 		// Retains native arrays; constructs each serialized native array once after validation.
 		PHYSICSCORE_API static auto FromBlocks(FCollisionCookedBlocks Blocks,
 			const std::function<bool()>& ShouldCancel = {}) -> FCollisionCookedData;
