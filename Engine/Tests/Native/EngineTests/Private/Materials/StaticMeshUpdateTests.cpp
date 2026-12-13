@@ -1,9 +1,11 @@
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
+#include "DObject/ObjectHandle.h"
 #include "DObject/Package.h"
 #include "ExplicitMaterialProgramTestFixture.h"
 #include "MaterialTestSupport.h"
 #include "DynamicRHI.h"
 #include "Components/SplineMeshComponent.h"
+#include "Physics/BodySetup.h"
 #include "StaticMesh/StaticMeshRenderStateRecreateContext.h"
 #include "Asset/AssetCompilingManager.h"
 
@@ -36,15 +38,28 @@ namespace
 		Slot->DefaultMaterial = Material;
 	}
 
-	auto CapturePrimitiveCount(Durin::FScene* Scene) -> size_t
+	struct FPrimitiveSnapshot
 	{
 		size_t Count = 0;
-		Durin::EnqueueRenderCommand("CapturePrimitiveCount",
-			[Scene, &Count](Durin::FRHICommandListImmediate&) {
-				Count = Scene->GetPrimitiveSceneInfos().size();
+		uint64 HitProxyRevision = 0;
+		const Durin::FMaterialRenderProxy* FirstMaterial = nullptr;
+	};
+
+	auto CapturePrimitives(Durin::FScene* Scene) -> FPrimitiveSnapshot
+	{
+		FPrimitiveSnapshot Snapshot;
+		Durin::EnqueueRenderCommand("CapturePrimitives",
+			[Scene, &Snapshot](Durin::FRHICommandListImmediate&) {
+				Snapshot.Count = Scene->GetPrimitiveSceneInfos().size();
+				Snapshot.HitProxyRevision = Scene->GetHitProxyRevision_RenderThread();
+				if (Snapshot.Count == 1)
+				{
+					const auto Materials = Scene->GetPrimitiveSceneInfos().front()->GetProxy().GetUsedMaterials();
+					if (!Materials.empty()) Snapshot.FirstMaterial = Materials.front().GetReference();
+				}
 			});
 		WaitForRenderingThread();
-		return Count;
+		return Snapshot;
 	}
 }
 
@@ -54,16 +69,16 @@ TEST(FStaticMeshRenderStateRecreateContextTests, UsesRetainedWorldSceneWithoutGl
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	auto* Component = Harness.CreateStaticMeshComponent("RecreateWithoutGlobalEngine");
 	Component->SetStaticMesh(Mesh);
-	ASSERT_EQ(CapturePrimitiveCount(Harness.Scene), 1u);
+	ASSERT_EQ(CapturePrimitives(Harness.Scene).Count, 1u);
 
 	Durin::DEngine* SavedEngine = Durin::GEngine;
 	Durin::GEngine = nullptr;
 	const auto RecreateStart = std::chrono::steady_clock::now();
 	{
 		Durin::FStaticMeshRenderStateRecreateContext Context(Mesh);
-		EXPECT_EQ(CapturePrimitiveCount(Harness.Scene), 0u);
+		EXPECT_EQ(CapturePrimitives(Harness.Scene).Count, 0u);
 	}
-	EXPECT_EQ(CapturePrimitiveCount(Harness.Scene), 1u);
+	EXPECT_EQ(CapturePrimitives(Harness.Scene).Count, 1u);
 	const auto RecreateMicroseconds =
 		std::chrono::duration_cast<std::chrono::microseconds>(
 			std::chrono::steady_clock::now() - RecreateStart)
@@ -90,16 +105,18 @@ TEST(FStaticMeshRenderStateRecreateContextTests, SkipsUnregisteredReassignedAndG
 	Registered->SetStaticMesh(FirstMesh);
 	auto* Unregistered = Durin::NewObject<Durin::DStaticMeshComponent>();
 	Unregistered->SetStaticMesh(FirstMesh);
-	ASSERT_EQ(CapturePrimitiveCount(Harness.Scene), 1u);
+	ASSERT_EQ(CapturePrimitives(Harness.Scene).Count, 1u);
 
+	FPrimitiveSnapshot Reassigned;
 	{
 		Durin::FStaticMeshRenderStateRecreateContext Context(FirstMesh);
-		EXPECT_EQ(CapturePrimitiveCount(Harness.Scene), 0u);
+		EXPECT_EQ(CapturePrimitives(Harness.Scene).Count, 0u);
 		Registered->SetStaticMesh(SecondMesh);
-		EXPECT_EQ(CapturePrimitiveCount(Harness.Scene), 1u);
+		Reassigned = CapturePrimitives(Harness.Scene);
+		ASSERT_EQ(Reassigned.Count, 1u);
 		Durin::MarkAsGarbage(Unregistered);
 	}
-	EXPECT_EQ(CapturePrimitiveCount(Harness.Scene), 1u);
+	EXPECT_EQ(CapturePrimitives(Harness.Scene).HitProxyRevision, Reassigned.HitProxyRevision);
 
 	Registered->UnregisterComponent();
 	Durin::MarkAsGarbage(Registered);
@@ -111,30 +128,34 @@ TEST(FStaticMeshRenderStateRecreateContextTests, SkipsUnregisteredReassignedAndG
 
 TEST(FStaticMeshRenderStateRecreateContextTests, RejectsReusedObjectSlotGeneration)
 {
-	InitializeDObjectSystem();
+	FRenderSceneHarness Harness;
+	auto* Owner = Harness.World->SpawnActor<Durin::AActor>("ReplacementOwner");
+	ASSERT_NE(Owner, nullptr);
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	Durin::AddToRoot(Mesh);
+	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	auto* Previous = Durin::NewObject<Durin::DStaticMeshComponent>();
 	Previous->SetStaticMesh(Mesh);
 	Previous->RegisterComponent();
-	const Durin::FObjectKey PreviousHandle = Durin::FObjectKey(Previous);
-	auto Context = std::make_unique<Durin::FStaticMeshRenderStateRecreateContext>(Mesh);
+	const auto OldHandle = Durin::MakeObjectHandle(Previous);
+	FPrimitiveSnapshot BeforeRestore;
+	{
+		Durin::FStaticMeshRenderStateRecreateContext Context(Mesh);
+		Durin::MarkAsGarbage(Previous);
+		Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+		auto* Replacement = Durin::Cast<Durin::DStaticMeshComponent>(Owner->AddInstanceComponent(
+			Durin::DStaticMeshComponent::StaticClass(), "Replacement"));
+		ASSERT_NE(Replacement, nullptr);
+		const auto NewHandle = Durin::MakeObjectHandle(Replacement);
+		EXPECT_EQ(NewHandle.ObjectIndex, OldHandle.ObjectIndex);
+		EXPECT_NE(NewHandle.ObjectSerialNumber, OldHandle.ObjectSerialNumber);
+		Replacement->SetStaticMesh(Mesh);
+		BeforeRestore = CapturePrimitives(Harness.Scene);
+		ASSERT_EQ(BeforeRestore.Count, 1u);
+	}
+	EXPECT_EQ(CapturePrimitives(Harness.Scene).HitProxyRevision, BeforeRestore.HitProxyRevision);
 
-	Durin::MarkAsGarbage(Previous);
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-	ASSERT_EQ(Durin::ResolveObjectKey(PreviousHandle), nullptr);
-
-	auto* Replacement = Durin::NewObject<Durin::DStaticMeshComponent>();
-	const Durin::FObjectKey ReplacementHandle = Durin::FObjectKey(Replacement);
-	ASSERT_NE(ReplacementHandle, PreviousHandle);
-	Replacement->SetStaticMesh(Mesh);
-	Replacement->RegisterComponent();
-	Context.reset();
-	EXPECT_TRUE(Replacement->IsRegistered());
-	EXPECT_EQ(Replacement->GetStaticMesh(), Mesh);
-
-	Replacement->UnregisterComponent();
-	Durin::MarkAsGarbage(Replacement);
+	Harness.Shutdown();
 	Durin::RemoveFromRoot(Mesh);
 	Durin::MarkAsGarbage(Mesh);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -164,7 +185,10 @@ TEST(FStaticMeshUpdateTests, CurrentAssignmentsAndDefaultsDriveLoadedComponentSc
 	const FMaterialSlotsSnapshot UnrelatedUpdate = CaptureMaterialSlots(Harness.Scene);
 	EXPECT_EQ(UnrelatedUpdate.Proxy, Initial.Proxy);
 
+	const auto BeforeChange = CapturePrimitives(Harness.Scene);
 	FirstMesh->SetMaterialSlotDefaultMaterial(0, Second);
+	// One binding command, without a remove/add pair.
+	EXPECT_EQ(CapturePrimitives(Harness.Scene).HitProxyRevision, BeforeChange.HitProxyRevision + 1);
 	const FMaterialSlotsSnapshot DefaultUpdate = CaptureMaterialSlots(Harness.Scene);
 
 	ExpectColorNear(GetMaterialBinding(DefaultUpdate.Materials[0]).BaseColor, Durin::FVector4f(0.7f, 0.6f, 0.5f, 1.0f));
@@ -177,10 +201,10 @@ TEST(FStaticMeshUpdateTests, CurrentAssignmentsAndDefaultsDriveLoadedComponentSc
 	EXPECT_EQ(PreviousMeshUpdate.Proxy, Reassigned.Proxy);
 	{
 		Durin::FStaticMeshRenderStateRecreateContext Context(SecondMesh);
-		EXPECT_EQ(CapturePrimitiveCount(Harness.Scene), 0u);
+		EXPECT_EQ(CapturePrimitives(Harness.Scene).Count, 0u);
 	}
 	const FMaterialSlotsSnapshot CurrentMeshUpdate = CaptureMaterialSlots(Harness.Scene);
-	EXPECT_EQ(CapturePrimitiveCount(Harness.Scene), 1u);
+	EXPECT_EQ(CapturePrimitives(Harness.Scene).Count, 1u);
 	EXPECT_EQ(CurrentMeshUpdate.RenderData, SecondMesh->GetRenderData());
 
 	Component->UnregisterComponent();
@@ -191,6 +215,67 @@ TEST(FStaticMeshUpdateTests, CurrentAssignmentsAndDefaultsDriveLoadedComponentSc
 	Durin::MarkAsGarbage(Second);
 	Durin::MarkAsGarbage(First);
 	Harness.Shutdown();
+	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
+}
+
+TEST(FStaticMeshUpdateTests, DefaultMaterialChangesPreserveSplineGeometryAndPendingEdits)
+{
+	FRenderSceneHarness Harness;
+	auto* Material = MakeExpandedMaterial("SplineSlotDefault");
+	ASSERT_NE(Material, nullptr);
+	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
+	auto* Owner = Harness.World->SpawnActor<Durin::AActor>("SplineDefaultOwner");
+	ASSERT_NE(Owner, nullptr);
+	auto* Spline = Durin::Cast<Durin::DSplineMeshComponent>(Owner->AddInstanceComponent(
+		Durin::DSplineMeshComponent::StaticClass(), "Spline"));
+	ASSERT_NE(Spline, nullptr);
+	Spline->SetSplineMeshCollisionMode(Durin::ESplineMeshCollisionMode::DeformedTriangleMesh, false);
+	Spline->SetStaticMesh(Mesh);
+	const auto State = Spline->GetDerivedState();
+	ASSERT_TRUE(State && State->IsValid());
+	const auto* Body = Spline->GetBodySetup();
+	ASSERT_NE(Body, nullptr);
+	const auto Revision = Body->GetRevision();
+	const auto Initial = CapturePrimitives(Harness.Scene);
+	ASSERT_EQ(Initial.Count, 1u);
+
+	Mesh->SetMaterialSlotDefaultMaterial(0, Material);
+	const auto Bound = CapturePrimitives(Harness.Scene);
+	EXPECT_EQ(Bound.FirstMaterial, Material->GetRenderProxy(Harness.Scene->GetFeatureLevel(),
+		Harness.Scene->GetMaterialQuality()).GetReference());
+	EXPECT_EQ(Spline->GetDerivedState(), State);
+	EXPECT_EQ(Body->GetRevision(), Revision);
+
+	auto Params = Spline->GetSplineMeshParams();
+	Params.EndPosition.z += 3.0;
+	Spline->SetSplineMeshParams(Params, false);
+	Mesh->SetMaterialSlotDefaultMaterial(0, nullptr);
+	const auto Cleared = CapturePrimitives(Harness.Scene);
+	EXPECT_EQ(Cleared.Count, 1u);
+	EXPECT_EQ(Cleared.FirstMaterial, Initial.FirstMaterial);
+	EXPECT_EQ(Cleared.HitProxyRevision, Bound.HitProxyRevision + 1);
+
+	// Exercise the missing-proxy path used when PSO publication was delayed.
+	Spline->DestroyRenderState();
+	Mesh->SetMaterialSlotDefaultMaterial(0, Material);
+	const auto Restored = CapturePrimitives(Harness.Scene);
+	ASSERT_EQ(Restored.Count, 1u);
+	EXPECT_EQ(Restored.FirstMaterial, Bound.FirstMaterial);
+	EXPECT_TRUE(Spline->IsMeshDirty());
+	EXPECT_EQ(Spline->GetDerivedState(), State);
+	EXPECT_EQ(Body->GetRevision(), Revision);
+	Spline->UpdateMesh();
+	EXPECT_EQ(Spline->GetDerivedState()->Params, Params);
+
+	ASSERT_TRUE(Spline->SetMaterial(0, Material));
+	const auto Overridden = CapturePrimitives(Harness.Scene);
+	Mesh->SetMaterialSlotDefaultMaterial(0, nullptr);
+	EXPECT_EQ(CapturePrimitives(Harness.Scene).HitProxyRevision, Overridden.HitProxyRevision);
+
+	Spline->UnregisterComponent();
+	Harness.Shutdown();
+	Durin::MarkAsGarbage(Mesh);
+	Durin::MarkAsGarbage(Material);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
@@ -242,10 +327,10 @@ TEST(FStaticMeshUpdateTests, LaterScansResolveReusedObjectSlotsByGenerationAndCu
 	EXPECT_EQ(PreviousMeshUpdate.Proxy, Initial.Proxy);
 	{
 		Durin::FStaticMeshRenderStateRecreateContext Context(SecondMesh);
-		EXPECT_EQ(CapturePrimitiveCount(Harness.Scene), 0u);
+		EXPECT_EQ(CapturePrimitives(Harness.Scene).Count, 0u);
 	}
 	const FMaterialSlotsSnapshot CurrentMeshUpdate = CaptureMaterialSlots(Harness.Scene);
-	EXPECT_EQ(CapturePrimitiveCount(Harness.Scene), 1u);
+	EXPECT_EQ(CapturePrimitives(Harness.Scene).Count, 1u);
 	EXPECT_EQ(CurrentMeshUpdate.RenderData, SecondMesh->GetRenderData());
 
 	Replacement->UnregisterComponent();

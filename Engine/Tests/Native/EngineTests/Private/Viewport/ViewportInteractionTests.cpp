@@ -1,4 +1,5 @@
 #include "LevelEditorModeTestHost.h"
+#include "Components/SplineMeshComponent.h"
 #include "NativeDObjectTestSupport.h"
 #include "LevelEditorTransformTargets.h"
 #include "Viewport/TransformProxy.h"
@@ -908,6 +909,16 @@ TEST(FLevelEditorViewportClientTests, BuildsComponentOrientedSelectionBounds)
 		35.0, Durin::FVector3(0.0, 0.0, 1.0)));
 	Component->SetWorldScale3D({2.0, 0.5, 1.5});
 
+	auto* Spline = Durin::Cast<Durin::DSplineMeshComponent>(
+		Actor->AddInstanceComponent(Durin::DSplineMeshComponent::StaticClass(), "SelectionSpline"));
+	ASSERT_NE(Spline, nullptr);
+	auto Params = Spline->GetSplineMeshParams();
+	Params.EndPosition = {25.0, 10.0, 5.0};
+	Spline->SetSplineMeshParams(Params, false);
+	Spline->SetStaticMesh(Mesh);
+	const auto State = Spline->GetDerivedState();
+	ASSERT_TRUE(State && State->IsValid());
+
 	std::vector<Durin::TObjectPtr<Durin::AActor>> Selection;
 	Selection.emplace_back(Actor);
 	Durin::LevelEditor::FLevelEditorViewportClient Client;
@@ -942,6 +953,9 @@ TEST(FLevelEditorViewportClientTests, BuildsComponentOrientedSelectionBounds)
 	};
 	EXPECT_TRUE(ContainsPoint(ExpectedMin));
 	EXPECT_TRUE(ContainsPoint(ExpectedMax));
+	const auto SplineToWorld = Spline->GetRenderMatrix();
+	EXPECT_TRUE(ContainsPoint(Durin::FVector3(SplineToWorld * Durin::FVector4(State->ConservativeLocalBounds.Min, 1.0))));
+	EXPECT_TRUE(ContainsPoint(Durin::FVector3(SplineToWorld * Durin::FVector4(State->ConservativeLocalBounds.Max, 1.0))));
 	EXPECT_TRUE(std::ranges::all_of(BoundsLines, [](const auto* Line) {
 		return Line->Color == Durin::FVector4f(1.0f, 0.72f, 0.19f, 1.0f);
 	}));

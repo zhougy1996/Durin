@@ -124,16 +124,16 @@ namespace Durin
 		return std::atomic_load_explicit(&DerivedState, std::memory_order_acquire);
 	}
 
-	auto DSplineMeshComponent::SetStaticMesh(DStaticMesh* InStaticMesh, bool bUpdateMesh) -> void
+	auto DSplineMeshComponent::HandleStaticMeshChanged() -> void
 	{
-		if (GIsGameThreadIdInitialized) CheckGameThread();
-		if (StaticMesh != InStaticMesh)
-		{
-			StaticMesh = InStaticMesh;
-			bSourceDirty = true;
-			MarkPackageDirty();
-		}
-		if (bUpdateMesh) UpdateMesh();
+		bSourceDirty = true;
+		UpdateMesh();
+	}
+
+	auto DSplineMeshComponent::GetLocalBounds() const -> FBox
+	{
+		const auto State = GetDerivedState();
+		return State && State->IsValid() ? State->ConservativeLocalBounds : FBox{};
 	}
 
 	auto DSplineMeshComponent::SetSplineMeshParams(const FSplineMeshParams& InParams, bool bUpdateMesh) -> void
@@ -162,12 +162,13 @@ namespace Durin
 
 	auto DSplineMeshComponent::UpdateMesh() -> void
 	{
+		auto* Mesh = GetStaticMesh();
 		if (GIsGameThreadIdInitialized) CheckGameThread();
 		if (bUpdatingMesh) return;
 		const bool bRetryDeformation = !MeshUpdateError.empty();
 		if (!IsMeshDirty() && !bRetryDeformation && CollisionBuildError.empty()) return;
 		bUpdatingMesh = true;
-		if (bSourceDirty && StaticMesh) StaticMesh->RequestRenderDataAndResources();
+		if (bSourceDirty && Mesh) Mesh->RequestRenderDataAndResources();
 		const auto Previous = GetDerivedState();
 		const bool bSourceChanged = std::exchange(bSourceDirty, false);
 		const bool bRebuildDeformation = std::exchange(bDeformationDirty, false) || bSourceChanged || bRetryDeformation;
@@ -180,7 +181,7 @@ namespace Durin
 		{
 			DURIN_ERROR("SplineMesh update '{}': {}", GetObjectPath(), MeshUpdateError);
 		}
-		PublishedCollisionSourceRevision = StaticMesh ? StaticMesh->GetCollisionSourceRevision() : 0;
+		PublishedCollisionSourceRevision = Mesh ? Mesh->GetCollisionSourceRevision() : 0;
 		RebuildCollisionGeometryForPublishedState(bRebuildSimple, bRebuildComplex);
 		PublishedCollisionMode = CollisionMode;
 		bUpdatingMesh = false;
@@ -203,6 +204,7 @@ namespace Durin
 
 	auto DSplineMeshComponent::RebuildCollisionGeometryForPublishedState(bool bRebuildSimple, bool bRebuildComplex) -> void
 	{
+		auto* Mesh = GetStaticMesh();
 		CollisionBuildError.clear();
 		const auto State = GetDerivedState();
 		if (!State || !State->IsValid() || CollisionMode == ESplineMeshCollisionMode::Disabled)
@@ -219,8 +221,8 @@ namespace Durin
 			BodySetup = NewObject<DBodySetup>(this, "SplineMeshBodySetup", EObjectFlags::Transient);
 		const FScopedBodySetupUpdate Update(*BodySetup);
 		const bool bSimple = CollisionMode != ESplineMeshCollisionMode::DeformedTriangleMesh;
-		const auto TraceMode = bSimple && StaticMesh && StaticMesh->GetBodySetup()
-			? StaticMesh->GetBodySetup()->GetCollisionTraceMode() : EBodySetupCollisionTraceMode::SimpleAndComplex;
+		const auto* SourceBody = bSimple && Mesh ? Mesh->GetBodySetup() : nullptr;
+		const auto TraceMode = SourceBody ? SourceBody->GetCollisionTraceMode() : EBodySetupCollisionTraceMode::SimpleAndComplex;
 		const bool bComplex = TraceMode == EBodySetupCollisionTraceMode::ComplexAsSimple
 			|| (CollisionMode != ESplineMeshCollisionMode::DeformedSimpleCollision
 				&& TraceMode != EBodySetupCollisionTraceMode::SimpleAsComplex);
@@ -229,11 +231,10 @@ namespace Durin
 		BodySetup->SetCollisionTraceMode(TraceMode);
 		// Prepare all authored simple inputs before cooking generated geometry. The scope
 		// publishes one revision, with no intermediate complex product to save/reinstall.
-		const bool bUseSimple = bSimple && StaticMesh && StaticMesh->GetBodySetup()
-			&& TraceMode != EBodySetupCollisionTraceMode::ComplexAsSimple;
+		const bool bUseSimple = SourceBody && TraceMode != EBodySetupCollisionTraceMode::ComplexAsSimple;
 		if (bUseSimple && (bRebuildSimple || BodySetup->GetSimpleCollision().empty()))
 		{
-			auto Elements = DeformSimpleCollision(*StaticMesh->GetBodySetup(), State->Params);
+			auto Elements = DeformSimpleCollision(*SourceBody, State->Params);
 			if (!Elements) CollisionBuildError = Elements.error();
 			else if (!BodySetup->SetSimpleCollision(std::move(*Elements)))
 				CollisionBuildError = "SplineMesh simple collision deformation is invalid.";
@@ -257,6 +258,7 @@ namespace Durin
 
 	auto DSplineMeshComponent::RebuildDerivedState(std::string* OutError) -> bool
 	{
+		auto* Mesh = GetStaticMesh();
 		auto Candidate = std::make_shared<FSplineMeshDerivedState>();
 		Candidate->Params = SplineMeshParams;
 		const auto Fail = [&](ESplineMeshDerivedStateStatus Status, const std::string& Error) -> bool
@@ -269,7 +271,7 @@ namespace Durin
 				std::shared_ptr<const FSplineMeshDerivedState>(Candidate), std::memory_order_release);
 			return false;
 		};
-		if (!StaticMesh)
+		if (!Mesh)
 		{
 			Candidate->Status = ESplineMeshDerivedStateStatus::NoStaticMesh;
 			Candidate->Diagnostic = "No StaticMesh is assigned.";
@@ -278,7 +280,7 @@ namespace Durin
 			return true;
 		}
 
-		const FStaticMeshRenderData* RenderData = StaticMesh->GetRenderData();
+		const FStaticMeshRenderData* RenderData = Mesh->GetRenderData();
 		if (!RenderData || RenderData->LODResources.empty())
 		{
 			Candidate->Status = ESplineMeshDerivedStateStatus::SourceDataUnavailable;
@@ -325,19 +327,21 @@ namespace Durin
 
 	auto DSplineMeshComponent::ContainsPhysicsTriMeshData() const -> bool
 	{
+		auto* Mesh = GetStaticMesh();
 		const auto State = GetDerivedState();
-		return StaticMesh && State && State->IsValid() && (!bSourceDirty || bUpdatingMesh)
-			&& IsSplineSourceCurrent(StaticMesh->GetRenderData(), *State)
-			&& StaticMesh->GetCollisionSourceRevision() == PublishedCollisionSourceRevision
-			&& StaticMesh->ContainsPhysicsTriMeshData();
+		return Mesh && State && State->IsValid() && (!bSourceDirty || bUpdatingMesh)
+			&& IsSplineSourceCurrent(Mesh->GetRenderData(), *State)
+			&& Mesh->GetCollisionSourceRevision() == PublishedCollisionSourceRevision
+			&& Mesh->ContainsPhysicsTriMeshData();
 	}
 
 	auto DSplineMeshComponent::GetPhysicsTriMeshData() const -> std::expected<FTriMeshCollisionData, std::string>
 	{
+		auto* Mesh = GetStaticMesh();
 		if (!ContainsPhysicsTriMeshData())
 			return std::unexpected("SplineMesh source geometry is unavailable or has changed.");
 		const auto State = GetDerivedState();
-		auto Data = StaticMesh->GetPhysicsTriMeshData();
+		auto Data = Mesh->GetPhysicsTriMeshData();
 		if (!Data) return std::unexpected(Data.error());
 		for (auto& Position : Data->Positions)
 		{
@@ -365,40 +369,21 @@ namespace Durin
 			? BodySetup->GetRevision() : 0;
 	}
 
-	auto DSplineMeshComponent::GetMaterialIndex(FName SlotName) const -> std::optional<uint32>
+	auto DSplineMeshComponent::CreateStaticMeshSceneProxy(const FStaticMeshRenderData* RenderData,
+		std::vector<FMaterialRenderProxyRef> MaterialProxies) -> std::unique_ptr<FPrimitiveSceneProxy>
 	{
-		return StaticMesh ? StaticMesh->GetMaterialIndex(SlotName) : std::nullopt;
-	}
-
-	auto DSplineMeshComponent::GetDefaultMaterial(uint32 SlotIndex) const -> DMaterialInterface*
-	{
-		const auto* Slot = StaticMesh ? StaticMesh->GetMaterialSlot(SlotIndex) : nullptr;
-		return Slot ? Slot->DefaultMaterial.Get() : nullptr;
-	}
-
-	auto DSplineMeshComponent::GetNumMaterials() const -> uint32
-	{
-		return StaticMesh ? StaticMesh->GetNumMaterialSlots() : 0;
-	}
-
-	auto DSplineMeshComponent::CreateSceneProxy() -> std::unique_ptr<FPrimitiveSceneProxy>
-	{
-		if (!StaticMesh) return nullptr;
-		StaticMesh->RequestRenderDataAndResources();
-		if (IsMeshDirty()) return nullptr;
+		// A material or PSO refresh can restore the applied deformation during a deferred edit.
+		// A changed mesh source must first publish a matching snapshot.
+		if (bSourceDirty) return nullptr;
 		const auto State = GetDerivedState();
 		if (!State || !State->IsValid()) return nullptr;
-		const FStaticMeshRenderData* RenderData = StaticMesh->GetRenderData();
-		if (!RenderData
-			|| RenderData->LODResources.empty() || RenderData->LODResources[0].GetNumIndices() == 0)
-			return nullptr;
-		return std::make_unique<FSplineMeshSceneProxy>(RenderData, BuildMaterialRenderProxies(RenderData->MaterialSlots.size()), FSplineMeshRenderDynamicData{
+		return std::make_unique<FSplineMeshSceneProxy>(RenderData, std::move(MaterialProxies), FSplineMeshRenderDynamicData{
 				.Params = State->Params,
 				.LocalBounds = State->ConservativeLocalBounds});
 	}
 	auto DSplineMeshComponent::CollectPSOPrecacheData(const FPSOPrecacheParams& Params, FComponentPSOPrecacheParamsList& OutParams) -> void
 	{
-		if (!StaticMesh) return;
+		if (!GetStaticMesh()) return;
 		const auto State = GetDerivedState();
 		bool ChangesOrientation = false;
 		if (State) for (size_t Axis = 0; Axis < 2; ++Axis)
@@ -411,9 +396,8 @@ namespace Durin
 
 	auto DSplineMeshComponent::OnRegister() -> void
 	{
-		if (StaticMesh) StaticMesh->RequestRenderDataAndResources();
 		// Registration rebuilds from the current source after any detached edits.
-		if (StaticMesh)
+		if (GetStaticMesh())
 			bSourceDirty = true;
 		UpdateMesh();
 		Super::OnRegister();
@@ -434,12 +418,12 @@ namespace Durin
 	auto DSplineMeshComponent::PostLoad() -> void
 	{
 		Super::PostLoad();
-		bSourceDirty = true;
-		UpdateMesh();
+		HandleStaticMeshChanged();
 	}
 
 	auto DSplineMeshComponent::PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError>
 	{
+		auto* Mesh = GetStaticMesh();
 		if (auto Result = Super::PreEditChangeProperty(Proposal); !Result) return Result;
 		if (!Proposal.MemberProperty || !Proposal.DraftRootProperty || !Proposal.DraftRootContainer) return {};
 		if (Proposal.MemberProperty->NamePrivate == FName("SplineMeshParams")
@@ -448,7 +432,7 @@ namespace Durin
 			auto* Params = Proposal.DraftRootProperty->ContainerPtrToValuePtr<FSplineMeshParams>(
 				Proposal.DraftRootContainer, Proposal.DraftRootArrayIndex);
 			FSplineMeshParams Candidate = *Params;
-			if (const std::optional<FBox> Bounds = StaticMesh ? StaticMesh->GetLOD0LocalBounds() : std::nullopt)
+			if (const std::optional<FBox> Bounds = Mesh ? Mesh->GetLOD0LocalBounds() : std::nullopt)
 			{
 				const auto [Minimum, Maximum] = SourceForwardRange(*Bounds, Candidate.ForwardAxis);
 				Candidate.SourceForwardMin = Minimum;
@@ -463,15 +447,6 @@ namespace Durin
 			*Params = Normalized;
 			return {};
 		}
-		if (Proposal.MemberProperty->NamePrivate == FName("StaticMesh"))
-		{
-			if (Proposal.DraftRootProperty->GetKind() != DurinCodeGen::EPropertyGenFlags::Object) return RejectPropertyEdit(*this, Proposal, EPropertyEditRejection::InvalidMetadata);
-			DObject* Value = static_cast<const FObjectProperty*>(Proposal.DraftRootProperty)->GetObjectPropertyValue(Proposal.DraftRootContainer, Proposal.DraftRootArrayIndex);
-			if (Value && !Cast<DStaticMesh>(Value))
-			{
-				return RejectPropertyEdit(*this, Proposal, EPropertyEditRejection::IncompatibleObject);
-			}
-		}
 		return {};
 	}
 
@@ -481,8 +456,7 @@ namespace Durin
 		if (Event.Origin != EPropertyChangeOrigin::Edit) return;
 		if (!Event.MemberProperty)
 		{
-			bSourceDirty = true;
-			UpdateMesh();
+			HandleStaticMeshChanged();
 			return;
 		}
 		const FName Name = Event.MemberProperty->NamePrivate;
@@ -492,29 +466,46 @@ namespace Durin
 			UpdateMesh();
 			return;
 		}
-		if (Name == FName("StaticMesh") || Name == FName("SplineMeshParams"))
+		if (Name == FName("SplineMeshParams"))
 		{
-			bSourceDirty |= Name == FName("StaticMesh");
 			bDeformationDirty = true;
 			UpdateMesh();
 		}
 	}
 
-
-	auto DSplineMeshComponent::HandleStaticMeshRenderDataChanged(DStaticMesh* ChangedMesh) -> void
+	auto DSplineMeshComponent::HandleStaticMeshRenderDataChanged() -> void
 	{
-		if (!ChangedMesh || ChangedMesh != StaticMesh.Get()) return;
 		const bool bHadPendingEdits = IsMeshDirty();
 		bSourceDirty = true;
 		if (!bHadPendingEdits) UpdateMesh();
 	}
 
-	auto DSplineMeshComponent::HandleStaticMeshCollisionSourceChanged(DStaticMesh* ChangedMesh, EBodySetupChange Changes) -> void
+	auto DSplineMeshComponent::HandleStaticMeshCollisionDataChanged(EBodySetupChange Changes) -> void
 	{
-		if (!ChangedMesh || ChangedMesh != StaticMesh.Get()) return;
+		const auto* SourceBody = GetStaticMesh()->GetBodySetup();
+		const auto Mode = GetSplineMeshCollisionMode();
+		if (Mode != ESplineMeshCollisionMode::DeformedSimpleCollision
+			&& Mode != ESplineMeshCollisionMode::DeformedSimpleAndComplex) return;
+		const auto* Applied = GetBodySetup();
+		const auto TraceMode = SourceBody ? SourceBody->GetCollisionTraceMode() : EBodySetupCollisionTraceMode::SimpleAndComplex;
+		const bool bTraceChanged = !Applied || Applied->GetCollisionTraceMode() != TraceMode;
+		const bool bGeneratedSimpleChanged = EnumHasAnyFlags(Changes, EBodySetupChange::GeneratedGeometry)
+			&& SourceBody && SourceBody->GetCollisionSourceMode() == EBodySetupCollisionSourceMode::ConvexHullFromLOD0
+			&& SourceBody->GetSimpleCollision().empty();
+		const bool bSimpleChanged = bGeneratedSimpleChanged
+			|| EnumHasAnyFlags(Changes, EBodySetupChange::SimpleGeometry | EBodySetupChange::SourceRecipe);
+		if (bSimpleChanged || bTraceChanged)
+		{
+			const auto Inputs = bSimpleChanged ? EBodySetupChange::SimpleGeometry : EBodySetupChange::None;
+			HandleStaticMeshCollisionSourceChanged(Inputs | EBodySetupChange::QuerySettings);
+		}
+	}
+
+	auto DSplineMeshComponent::HandleStaticMeshCollisionSourceChanged(EBodySetupChange Changes) -> void
+	{
 		const bool bHadPendingEdits = IsMeshDirty();
 		const auto State = GetDerivedState();
-		if (!State || !IsSplineSourceCurrent(ChangedMesh->GetRenderData(), *State))
+		if (!State || !IsSplineSourceCurrent(GetStaticMesh()->GetRenderData(), *State))
 			bSourceDirty = true;
 		bSimpleCollisionDirty |= EnumHasAnyFlags(Changes, EBodySetupChange::SimpleGeometry | EBodySetupChange::SourceRecipe);
 		bComplexCollisionDirty |= EnumHasAnyFlags(Changes, EBodySetupChange::GeneratedGeometry);

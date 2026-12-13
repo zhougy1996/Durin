@@ -166,9 +166,9 @@ namespace Durin
 			}
 			Component->SetSplineMeshCollisionMode(bEnablePathCollision
 				? ESplineMeshCollisionMode::DeformedTriangleMesh : ESplineMeshCollisionMode::Disabled, false);
-			Component->SetStaticMesh(PathMesh.Get(), false);
 			Component->SetSplineMeshParams(Specs[SegmentIndex].Params, false);
-			Component->UpdateMesh();
+			Component->SetStaticMesh(PathMesh.Get());
+			if (Component->IsMeshDirty()) Component->UpdateMesh();
 			Component->ClearMaterialOverrides();
 			if (PathMaterial && !Component->SetMaterial(PathMaterial.Get()))
 			{

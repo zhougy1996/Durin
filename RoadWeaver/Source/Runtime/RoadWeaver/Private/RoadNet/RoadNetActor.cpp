@@ -134,9 +134,9 @@ namespace Durin::RoadNet
 		for (size_t Index = 0; Index < Specs.size(); ++Index)
 		{
 			auto* Component = Components[Index];
-			Component->SetStaticMesh(PreviewMesh.Get(), false);
 			Component->SetSplineMeshParams(Specs[Index].Params, false);
-			Component->UpdateMesh();
+			Component->SetStaticMesh(PreviewMesh.Get());
+			if (Component->IsMeshDirty()) Component->UpdateMesh();
 			const auto State = Component->GetDerivedState();
 			if (!State || !State->IsValid())
 				return Fail("Road preview generation failed: a spline mesh is unavailable.");

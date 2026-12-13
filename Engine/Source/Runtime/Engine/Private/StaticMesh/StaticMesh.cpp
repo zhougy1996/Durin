@@ -10,7 +10,9 @@
 
 #include "Asset/Asset.h"
 #include "Asset/AssetCompilingManager.h"
+#include "Components/StaticMeshComponent.h"
 #include "CoreGlobals.h"
+#include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Property.h"
@@ -672,10 +674,17 @@ namespace Durin
 		require(SlotIndex < MaterialSlots.size());
 		FMeshMaterialSlotDefinition& Slot = MaterialSlots[SlotIndex];
 		if (Slot.DefaultMaterial == Material) return;
-		FStaticMeshRenderStateRecreateContext RecreateContext(this);
 		Slot.DefaultMaterial = Material;
 		NotifyStaticMeshCompilationMutation(*this);
 		MarkPackageDirty();
+
+		for (auto* Object : GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly))
+		{
+			auto* Component = Cast<DStaticMeshComponent>(Object);
+			if (IsValid(Component) && Component->IsRegistered() && Component->GetStaticMesh() == this
+				&& !Component->HasMaterialOverride(SlotIndex))
+				Component->MarkMaterialBindingDirty(SlotIndex);
+		}
 	}
 
 }

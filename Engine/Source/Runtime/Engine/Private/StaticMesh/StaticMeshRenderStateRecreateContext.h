@@ -8,6 +8,7 @@
 namespace Durin
 {
 	class DStaticMesh;
+	class DStaticMeshComponent;
 
 	// Privately coordinates registered component render state while one mesh's
 	// current render data is replaced.
@@ -23,7 +24,7 @@ namespace Durin
 			-> FStaticMeshRenderStateRecreateContext& = delete;
 
 	private:
-		FObjectKey StaticMeshHandle;
-		std::vector<FObjectKey> ComponentHandles;
+		TObjectKey<DStaticMesh> StaticMeshHandle;
+		std::vector<TObjectKey<DStaticMeshComponent>> ComponentHandles;
 	};
 } // namespace Durin

@@ -90,15 +90,21 @@ for controls.
   selects the two cross axes. The source interval comes from visual LOD 0
   regardless of collision LOD or proxy. The deformer handles degenerate
   derivative and Up inputs with deterministic finite fallbacks.
-- `DSplineMeshComponent` owns authored mesh, positional material overrides,
-  and deformation parameters. Validation rejects invalid proposals before
-  mutation. `bUpdateMesh=false` retains the applied state until `UpdateMesh`.
+- `DSplineMeshComponent` inherits the reflected `StaticMesh` reference and
+  slot lookup from `DStaticMeshComponent`, and positional overrides from
+  `DMeshComponent`. It owns the deformation parameters and applied snapshot.
+  Validation rejects invalid proposals before mutation. Changing the source with
+  `SetStaticMesh` immediately applies pending deformation and collision edits.
+  Assigning the same mesh does nothing. Call `UpdateMesh` to apply batched
+  edits when the source stays the same.
   A failed deformation application keeps the accepted authored values and
   invalidates old rendering, picking, and collision. Collision failure clears
   the body and can leave rendering valid. Inspect `GetMeshUpdateError()` and
   `GetCollisionBuildError()` separately.
-- The render snapshot publishes normalized parameters and conservative
-  all-LOD bounds together. Deformation-only updates retain proxy and source
+- The shared static mesh proxy creation path resolves geometry and materials.
+  The spline proxy uses the published normalized parameters and conservative
+  all-LOD bounds. `GetLocalBounds` exposes the same deformed bounds to editor
+  selection. Deformation-only updates retain proxy and source
   mesh identity while ready. Resource exchange and readiness transitions retire
   old render state before replacement. GPU HitProxy picking uses the same
   spline deformation as drawing.

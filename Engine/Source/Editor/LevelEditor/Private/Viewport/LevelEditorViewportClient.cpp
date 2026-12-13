@@ -19,8 +19,7 @@
 #include "SceneViewExtension.h"
 #include "SceneView.h"
 #include "SceneViewProjection.h"
-#include "StaticMesh/StaticMesh.h"
-#include "StaticMesh/StaticMeshResources.h"
+#include "Math/Box.h"
 
 namespace Durin::LevelEditor
 {
@@ -420,11 +419,11 @@ namespace Durin::LevelEditor
 			for (const TObjectPtr<DActorComponent>& ComponentPtr : Actor->GetComponents())
 			{
 				const auto* Component = Cast<DStaticMeshComponent>(ComponentPtr.Get());
-				const DStaticMesh* Mesh = Component != nullptr ? Component->GetStaticMesh() : nullptr;
-				const FStaticMeshRenderData* Data = Mesh != nullptr ? Mesh->GetRenderData() : nullptr;
-				if (Data == nullptr || !Data->LocalBounds.bIsValid) continue;
-				const FVector3 Center = Data->LocalBounds.GetCenter();
-				const FVector3 Size = Data->LocalBounds.Max - Data->LocalBounds.Min;
+				if (!Component) continue;
+				const FBox Bounds = Component->GetLocalBounds();
+				if (!Bounds.bIsValid) continue;
+				const FVector3 Center = Bounds.GetCenter();
+				const FVector3 Size = Bounds.Max - Bounds.Min;
 				const FMatrix BoundsToLocal = Math::TranslationMatrix(Center) * Math::ScaleMatrix(Size);
 				SubmitXRayVisibleWireBox(View,
 					Component->GetRenderMatrix() * BoundsToLocal, Color);

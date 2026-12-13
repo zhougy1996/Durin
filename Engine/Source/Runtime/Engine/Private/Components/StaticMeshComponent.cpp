@@ -2,6 +2,8 @@
 #include "Components/StaticMeshComponent.h"
 #include "Rendering/SceneInterface.h"
 
+#include "CoreGlobals.h"
+#include "Threading/RunnableThread.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "Rendering/StaticMeshSceneProxy.h"
 #include "Materials/MaterialInterface.h"
@@ -18,17 +20,17 @@ namespace Durin
 
 	auto DStaticMeshComponent::SetStaticMesh(DStaticMesh* InStaticMesh) -> void
 	{
-		if (StaticMesh == InStaticMesh)
-		{
-			return;
-		}
-
+		if (GIsGameThreadIdInitialized) CheckGameThread();
+		if (StaticMesh == InStaticMesh) return;
 		StaticMesh = InStaticMesh;
-		if (StaticMesh) StaticMesh->RequestRenderDataAndResources();
-
 		MarkPackageDirty();
-		MarkRenderStateDirty();
-		RecreatePhysicsState();
+		HandleStaticMeshChanged();
+	}
+
+	auto DStaticMeshComponent::GetLocalBounds() const -> FBox
+	{
+		const auto* Data = StaticMesh ? StaticMesh->GetRenderData() : nullptr;
+		return Data ? Data->LocalBounds : FBox{};
 	}
 
 	auto DStaticMeshComponent::GetStaticMesh() const -> DStaticMesh*
@@ -36,7 +38,7 @@ namespace Durin
 		return StaticMesh.Get();
 	}
 
-	auto DStaticMeshComponent::RefreshReloadedAssetBindings() -> void
+	auto DStaticMeshComponent::HandleStaticMeshChanged() -> void
 	{
 		if (StaticMesh) StaticMesh->RequestRenderDataAndResources();
 
@@ -103,13 +105,7 @@ namespace Durin
 	{
 		Super::PostEditChangeProperty(Event);
 		if (Event.Origin != EPropertyChangeOrigin::Edit || !Event.MemberProperty) return;
-		const FName Name = Event.MemberProperty->NamePrivate;
-		if (Name == FName("StaticMesh"))
-		{
-			MarkRenderStateDirty();
-			RecreatePhysicsState();
-			return;
-		}
+		if (Event.MemberProperty->NamePrivate == FName("StaticMesh")) HandleStaticMeshChanged();
 	}
 
 	auto DStaticMeshComponent::CreateSceneProxy() -> std::unique_ptr<FPrimitiveSceneProxy>
@@ -147,17 +143,18 @@ namespace Durin
 		Super::OnRegister();
 	}
 
-
-	auto DStaticMeshComponent::HandleStaticMeshCollisionDataChanged(DStaticMesh* ChangedMesh) -> void
+	auto DStaticMeshComponent::HandleStaticMeshCollisionSourceChanged(EBodySetupChange) -> void
 	{
-		if (ChangedMesh == StaticMesh.Get()) RecreatePhysicsState();
+		// Ordinary components consume the published body directly and need no source rebuild.
 	}
 
-	auto DStaticMeshComponent::HandleStaticMeshRenderDataChanged(DStaticMesh* ChangedMesh) -> void
+	auto DStaticMeshComponent::HandleStaticMeshCollisionDataChanged(EBodySetupChange) -> void
 	{
-		if (ChangedMesh == nullptr || ChangedMesh != StaticMesh.Get()) return;
+		if (IsRegistered()) RecreatePhysicsState();
+	}
 
+	auto DStaticMeshComponent::HandleStaticMeshRenderDataChanged() -> void
+	{
 		MarkRenderStateDirty();
 	}
-
 }

@@ -13,7 +13,6 @@
 #include "StaticMesh/StaticMeshCompilation.h"
 #include "DObject/DObjectArray.h"
 #include "Components/StaticMeshComponent.h"
-#include "Components/SplineMeshComponent.h"
 
 namespace Durin
 {
@@ -312,9 +311,11 @@ namespace Durin
 #endif
 		}
 		for (auto* Object : Objects)
-			if (auto* Spline = Cast<DSplineMeshComponent>(Object); IsValid(Spline)
-				&& std::ranges::find(ChangedMeshes, Spline->GetStaticMesh()) != ChangedMeshes.end())
-				Spline->HandleStaticMeshCollisionSourceChanged(Spline->GetStaticMesh(), EBodySetupChange::GeneratedGeometry);
+		{
+			if (auto* Component = Cast<DStaticMeshComponent>(Object); IsValid(Component)
+				&& std::ranges::find(ChangedMeshes, Component->GetStaticMesh()) != ChangedMeshes.end())
+				Component->HandleStaticMeshCollisionSourceChanged(EBodySetupChange::GeneratedGeometry);
+		}
 		bRefreshingCollisionSource = false;
 	}
 
@@ -370,31 +371,11 @@ namespace Durin
 
 	auto DStaticMesh::RefreshCollisionBodies(EBodySetupChange Changes) -> void
 	{
-		// One traversal for final body publication and dependent spline input changes.
 		for (auto* Object : GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly))
 		{
 			if (auto* Component = Cast<DStaticMeshComponent>(Object);
-				IsValid(Component) && Component->IsRegistered() && Component->GetStaticMesh() == this)
-				Component->HandleStaticMeshCollisionDataChanged(this);
-			else if (auto* Spline = Cast<DSplineMeshComponent>(Object); IsValid(Spline) && Spline->GetStaticMesh() == this)
-			{
-				const auto Mode = Spline->GetSplineMeshCollisionMode();
-				if (Mode != ESplineMeshCollisionMode::DeformedSimpleCollision
-					&& Mode != ESplineMeshCollisionMode::DeformedSimpleAndComplex) continue;
-				const auto* Applied = Spline->GetBodySetup();
-				const auto TraceMode = BodySetup ? BodySetup->GetCollisionTraceMode() : EBodySetupCollisionTraceMode::SimpleAndComplex;
-				const bool bTraceChanged = !Applied || Applied->GetCollisionTraceMode() != TraceMode;
-				const bool bGeneratedSimpleChanged = EnumHasAnyFlags(Changes, EBodySetupChange::GeneratedGeometry)
-					&& BodySetup && BodySetup->GetCollisionSourceMode() == EBodySetupCollisionSourceMode::ConvexHullFromLOD0
-					&& BodySetup->GetSimpleCollision().empty();
-				if (EnumHasAnyFlags(Changes, EBodySetupChange::SimpleGeometry | EBodySetupChange::SourceRecipe)
-					|| bGeneratedSimpleChanged || bTraceChanged)
-				{
-					const auto Inputs = EnumHasAnyFlags(Changes, EBodySetupChange::SimpleGeometry | EBodySetupChange::SourceRecipe)
-						|| bGeneratedSimpleChanged ? EBodySetupChange::SimpleGeometry : EBodySetupChange::None;
-					Spline->HandleStaticMeshCollisionSourceChanged(this, Inputs | EBodySetupChange::QuerySettings);
-				}
-			}
+				IsValid(Component) && Component->GetStaticMesh() == this)
+				Component->HandleStaticMeshCollisionDataChanged(Changes);
 		}
 	}
 

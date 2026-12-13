@@ -395,6 +395,11 @@ exact v3 layout identified by `MaterialRenderLayoutV3Id`; it decodes the compact
 transforms, per-role sampler states, and eight texture roles through the
 version-matched binding decoder.
 
+Changing an existing slot's default material updates only that binding on
+registered StaticMesh and SplineMesh components that inherit the slot.
+The update follows the component's PSO precache policy and leaves spline
+deformation, collision, and pending edits intact.
+
 The draw path does not perform parameter GUID or `FName` lookup and does not
 read reflected material objects or legacy fixed material fields. Dynamic
 uniform/resource bytes are not part of shader-map or pipeline cache keys, so

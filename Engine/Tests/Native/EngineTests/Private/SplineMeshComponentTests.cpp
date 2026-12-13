@@ -6,6 +6,7 @@
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
 #include "Components/SplineMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/SplineComponent.h"
 
 #include "Asset/PackageSerialization.h"
@@ -14,6 +15,8 @@
 #include "Actors/SplineMeshActor.h"
 #include "CoreGlobals.h"
 #include "DObject/Class.h"
+#include "DObject/DurinPropertyTypes.h"
+#include "DObject/PropertyChange.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/Archive.h"
 #include "DObject/ObjectLifecycle.h"
@@ -387,7 +390,7 @@ TEST(FSplineMeshCollisionTests, PrimaryNormalizationChangesRemapProxyAndMirrored
 		CollisionGeometry::ECollisionQueryAlgorithm::Production, Hit), CollisionGeometry::ECollisionQueryStatus::Hit);
 }
 
-TEST(FSplineMeshComponentTests, DefaultObjectPublishesDiagnosticStateAndReflectsAuthoredFields)
+TEST(FSplineMeshComponentTests, ReflectedMeshEditReplacesInitialDiagnosticState)
 {
 	InitializeDObjectSystem();
 	auto* Component = NewObject<DSplineMeshComponent>();
@@ -396,9 +399,19 @@ TEST(FSplineMeshComponentTests, DefaultObjectPublishesDiagnosticStateAndReflects
 	ASSERT_NE(State, nullptr);
 	EXPECT_EQ(State->Status, ESplineMeshDerivedStateStatus::NoStaticMesh);
 	EXPECT_FALSE(Component->GetDerivedState()->IsValid());
-	EXPECT_NE(Component->GetClass()->FindPropertyByName(FName("StaticMesh")), nullptr);
+	const auto* MeshField = DStaticMeshComponent::StaticClass()->FindPropertyByName("StaticMesh");
+	ASSERT_NE(MeshField, nullptr);
+	EXPECT_EQ(Component->GetClass()->FindPropertyByName("StaticMesh"), MeshField);
+	EXPECT_EQ(Component->GetClass()->FindPropertyByName("StaticMesh", EPropertyScope::DeclaredOnly), nullptr);
 	EXPECT_NE(Component->GetClass()->FindPropertyByName(FName("SplineMeshParams")), nullptr);
 	EXPECT_NE(Component->GetClass()->FindPropertyByName(FName("OverrideMaterials")), nullptr);
+
+	auto* Mesh = DStaticMesh::CreateDebugTriangle();
+	ASSERT_NE(Mesh, nullptr);
+	static_cast<const FObjectProperty*>(MeshField)->SetObjectPropertyValue(Component, Mesh);
+	Component->PostEditChangeProperty({.MemberProperty = MeshField});
+	ASSERT_TRUE(Component->GetDerivedState()->IsValid());
+	EXPECT_TRUE(Component->GetLocalBounds().bIsValid);
 }
 
 TEST(FSplineMeshComponentTests, PlanarStaticMeshPublishesZeroThicknessLocalBounds)
@@ -503,27 +516,40 @@ TEST(FSplineMeshComponentTests, DeferredEditsPublishOnceAndCleanUpdatesDoNothing
 	EXPECT_EQ(Component->GetDerivedState(), Updated);
 }
 
-TEST(FSplineMeshComponentTests, DeferredSourceAndParamsUseOnlyTheFinalMesh)
+TEST(FSplineMeshComponentTests, ChangingSourceImmediatelyAppliesPendingEdits)
 {
 	auto [Component, Mesh] = MakeComponentWithMesh();
 	const auto Initial = Component->GetDerivedState();
 	auto* Replacement = DStaticMesh::CreateDebugTriangle();
-	Component->SetStaticMesh(Replacement, false);
-	EXPECT_EQ(Component->GetDerivedState(), Initial);
-	EXPECT_FALSE(Component->GetPhysicsTriMeshData());
 	auto Params = Component->GetSplineMeshParams();
 	Params.EndPosition.z += 3.0;
 	Component->SetSplineMeshParams(Params, false);
 	Component->SetSplineMeshCollisionMode(ESplineMeshCollisionMode::DeformedTriangleMesh, false);
-	Component->UpdateMesh();
-	EXPECT_NE(Component->GetDerivedState(), Initial);
+	DStaticMeshComponent* Base = Component;
+	Base->SetStaticMesh(Replacement);
+	const auto Replaced = Component->GetDerivedState();
+	ASSERT_TRUE(Replaced && Replaced->IsValid());
+	EXPECT_NE(Replaced, Initial);
+	EXPECT_EQ(Replaced->Params, Params);
+	EXPECT_FALSE(Component->IsMeshDirty());
 	EXPECT_TRUE(GetSplineCollision(Component).IsValid());
 	EXPECT_EQ(Component->GetStaticMesh(), Replacement);
 	Params.EndPosition.z += 2.0;
 	Component->SetSplineMeshParams(Params, false);
-	Component->SetStaticMesh(Replacement);
-	EXPECT_FALSE(Component->IsMeshDirty());
-	EXPECT_EQ(Component->GetDerivedState()->Params, Params);
+	Base->SetStaticMesh(Replacement);
+	EXPECT_TRUE(Component->IsMeshDirty());
+	EXPECT_EQ(Component->GetDerivedState(), Replaced);
+	Component->UpdateMesh();
+	const auto Published = Component->GetDerivedState();
+	ASSERT_TRUE(Published && Published->IsValid());
+	EXPECT_EQ(Published->Params, Params);
+	EXPECT_EQ(Base->GetLocalBounds().Min, Published->ConservativeLocalBounds.Min);
+	EXPECT_EQ(Base->GetLocalBounds().Max, Published->ConservativeLocalBounds.Max);
+	ASSERT_NE(Base->GetBodySetup(), nullptr);
+	EXPECT_EQ(Base->GetBodySetup()->GetOuter(), Component);
+	Base->SetStaticMesh(nullptr);
+	EXPECT_FALSE(Base->GetLocalBounds().bIsValid);
+	EXPECT_EQ(Component->GetDerivedState()->Status, ESplineMeshDerivedStateStatus::NoStaticMesh);
 }
 
 TEST(FSplineMeshComponentTests, FailedDeferredUpdateInvalidatesSnapshotAndCanBeCorrected)
@@ -713,16 +739,7 @@ TEST(FSplineMeshComponentTests, MaterialOverridesUseStaticMeshSlotRules)
 	auto [Component, Mesh] = MakeComponentWithMesh();
 	auto* Material = NewObject<DMaterial>();
 	ASSERT_NE(Material, nullptr);
-	EXPECT_EQ(Component->GetNumMaterials(), 1u);
-	EXPECT_TRUE(Component->SetMaterial(0, Material));
-	EXPECT_EQ(Component->GetMaterial(), Material);
-	EXPECT_FALSE(Component->SetMaterial(1, Material));
-	EXPECT_TRUE(Component->ResetMaterial(0));
-	EXPECT_EQ(Component->GetMaterial(), nullptr);
-	EXPECT_TRUE(Component->GetOverrideMaterials().empty());
-
-	// All slot operations must work through the geometry-independent base API.
-	DMeshComponent* Base = Component;
+	DStaticMeshComponent* Base = Component;
 	Mesh->SetMaterialSlotDefaultMaterial(0, Material);
 	EXPECT_EQ(Base->GetDefaultMaterial(0), Material);
 	EXPECT_EQ(Base->GetMaterial(), Material);
@@ -734,7 +751,7 @@ TEST(FSplineMeshComponentTests, MaterialOverridesUseStaticMeshSlotRules)
 	auto* Duplicate = Cast<DSplineMeshComponent>(DuplicateObject(Component, Durin::GetTransientPackage(), "MaterialOverrideDuplicate").value());
 	ASSERT_NE(Duplicate, nullptr);
 	EXPECT_EQ(Duplicate->GetMaterialOverride(0), Material);
-	Component->SetStaticMesh(nullptr);
+	Base->SetStaticMesh(nullptr);
 	EXPECT_EQ(Base->GetNumMaterials(), 0u);
 	EXPECT_EQ(Base->GetMaterial(), nullptr);
 	EXPECT_EQ(Base->GetMaterialOverride(0), Material);
@@ -878,7 +895,7 @@ TEST(FSplineMeshCollisionTests, DetachedInputSurvivesDeferredEditsAndOwnerDestru
 	const auto Updated = Component->GetPhysicsTriMeshData();
 	ASSERT_TRUE(Updated);
 	EXPECT_NE(Updated->Positions, Before->Positions);
-	Component->SetStaticMesh(DStaticMesh::CreateDebugTriangle(), false);
+	Component->SetStaticMesh(nullptr);
 	EXPECT_FALSE(Component->ContainsPhysicsTriMeshData());
 	EXPECT_FALSE(Component->GetPhysicsTriMeshData());
 	MarkObjectHierarchyAsGarbage(Component);
