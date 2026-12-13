@@ -56,6 +56,7 @@ namespace Durin
 		RENDERER_API void PrepareFamilyLights();
 		void GatherAndSortLights(FSortedLightSetSceneInfo& OutSortedLights) const;
 		auto InitFamilyLayout() -> ERenderViewResult;
+		auto UpdateStaticMeshDrawCommands(FRHICommandListImmediate& Commands) -> void;
 		auto InitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
 			FHistoryCandidates& Histories, FInstanceCullingResources& CullingResources, FInstanceCullingManager& InstanceCullingManager) -> ERenderViewResult;
 		auto CollectViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& ViewInfo,

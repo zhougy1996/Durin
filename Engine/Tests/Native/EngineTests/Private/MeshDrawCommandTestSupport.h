@@ -2,19 +2,52 @@
 
 #include "CoreMinimal.h"
 #include "Renderers/MeshPassProcessor.h"
+#include "Rendering/MeshBatch.h"
+#include "Rendering/StaticMeshBatchBinding.h"
+#include "Rendering/StaticMeshSceneProxy.h"
 
 namespace Durin::RendererPrivate
 {
-    inline auto AddTestMeshDrawCommand(FDynamicMeshDrawCommandStorage& Storage, FParallelMeshDrawCommandPass& Pass,
+    class FStaticCommandTestProxy final : public FStaticMeshSceneProxy
+    {
+    public:
+        using FStaticMeshSceneProxy::FStaticMeshSceneProxy;
+        auto DrawStaticElements(FStaticPrimitiveDrawInterface* PDI) const -> void override
+        {
+            struct FDeclaration final : FRHIVertexDeclaration
+            {
+                FVertexDeclarationElementList Elements;
+                auto GetElements() const -> const FVertexDeclarationElementList& override { return Elements; }
+            };
+            FMeshGeometryElement Element;
+            Element.ElementId = 1;
+            Element.Draw = {.bIndexed = false, .ElementCount = 3};
+            Element.Vertices = {new FRHIBuffer(FRHIBufferCreateDesc::CreateVertex("StaticCommand", 36)), {36, 0, 12, 12}};
+            auto Binding = std::make_unique<FStaticMeshBatchBinding>();
+            auto* Declaration = new FDeclaration;
+            Declaration->Elements[0] = FVertexElement(0, 0, EVertexElementType::Float3, 0, 12);
+            Binding->Declaration = Declaration;
+            Binding->DeclarationElements = Declaration->Elements;
+            Binding->Streams = {{0, Element.Vertices.Buffer, 0, 12}};
+            Binding->NumVertices = 3;
+            FMeshBatch Batch;
+            Batch.GeometryRecord = FMeshGeometryRecord::Publish(std::move(Binding), {Element}).value();
+            Batch.SegmentIndex = 0;
+            PDI->DrawMesh(Batch, 1.f);
+        }
+    };
+
+    inline auto AddTestMeshDrawCommand(FParallelMeshDrawCommandPass& Pass,
         FMeshDrawCommand Initializer, uint32 SourceDrawIndex) -> void
     {
         FPreparedStaticMeshPrimitive Primitive;
         FPreparedStaticMeshDraw Draw; Draw.ResolvedIndex = SourceDrawIndex;
         FResolvedStaticMeshView::FMaterialUniform Material;
-        FMeshDrawCommandBuildInput Input{FRHICommandListImmediate::Get(), Primitive, Draw, {}, Material};
+        const FMeshPassShaderBindings Bindings({}, {Initializer.CachedPipelineId, {.Pass = Pass.GetPass().Pass}});
+        FMeshDrawCommandBuildInput Input{FRHICommandListImmediate::Get(), Primitive, Draw, Bindings, Material};
         FMeshDrawCommandBindingCache Cache;
-        FDynamicPassMeshDrawListContext Context(Storage, Pass, Cache);
+        FDynamicPassMeshDrawListContext Context(Pass, Cache);
         auto& Command = Context.AddCommand(Initializer);
-        Context.FinalizeCommand(Input, Command);
+        Context.FinalizeCommand(Input, Command, Pass.StoreUniqueBindings({}));
     }
 }

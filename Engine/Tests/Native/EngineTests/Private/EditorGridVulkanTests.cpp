@@ -888,7 +888,7 @@ namespace Durin
 					Coordinator.Apply_RenderThread(*Cause, {});
 					Cause.reset();
 				}
-				return Resolve(Draws[Index]) != nullptr;
+				return bool(Resolve(Draws[Index]));
 			}));
 		};
 		auto CaptureNative = [&] {
@@ -896,7 +896,7 @@ namespace Durin
 			EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
 				const auto Prepared = Resolve(Draws[0]);
 				if (!Prepared) return false;
-				auto Initializer = Prepared->GetState().AsGraphicsPipelineStateInitializer();
+				auto Initializer = Prepared.GetState().AsGraphicsPipelineStateInitializer();
 				Initializer.SetRenderTargets(RenderTargetLayouts::MakeGBufferTargets());
 				auto PSO = PipelineStateCache::GetAndOrCreateGraphicsPipelineState(Commands, Initializer);
 				if (!PSO || PSO->Wait() != ERHIPipelineState::Ready) return false;
@@ -906,19 +906,19 @@ namespace Durin
 			return Native;
 		};
 		PreparePipeline(0);
-		std::shared_ptr<const RendererPrivate::FMeshPassPipeline> Retained;
+		RendererPrivate::FMeshPassShaderBindings Retained;
 		EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate&) {
 			Retained = Resolve(Draws[0]);
-			return Retained != nullptr;
+			return bool(Retained);
 		}));
 		EXPECT_TRUE(PumpValidationFrames([&](FRHICommandListImmediate&) {
 			if (!Retained) return false;
 			auto Equivalent = Draws[0];
 			Equivalent.PipelineKey.VertexDeclaration = MakeGBufferVertexDeclaration(Equivalent.PipelineKey.FactoryKey);
 			const auto SameLayout = Resolve(Equivalent);
-			EXPECT_TRUE(SameLayout && SameLayout->GetPipelineId() == Retained->GetPipelineId());
+			EXPECT_TRUE(SameLayout && SameLayout.GetPipelineId() == Retained.GetPipelineId());
 			if (SameLayout)
-				EXPECT_EQ(SameLayout->GetShaders().FragmentLayout, Retained->GetShaders().FragmentLayout);
+				EXPECT_EQ(SameLayout.FragmentLayout, Retained.FragmentLayout);
 			auto ClearCoat = Equivalent;
 			ClearCoat.PipelineKey.Material.ShaderMap.ShadingModel = FMaterialShaderShadingModelKey(EMaterialShadingModel::ClearCoat);
 			EXPECT_FALSE(RendererPrivate::IsGBufferLayoutSupported(ClearCoat.PipelineKey.Material, false));
@@ -931,12 +931,12 @@ namespace Durin
 				EXPECT_TRUE(Extended);
 				if (Extended)
 				{
-					EXPECT_EQ(Extended->GetPipelineId(), Retained->GetPipelineId());
-					EXPECT_EQ(Retained->GetStaticVariant().NumColorRenderTargets, 4u);
-					EXPECT_EQ(Extended->GetStaticVariant().NumColorRenderTargets, 5u);
+					EXPECT_EQ(Extended.GetPipelineId(), Retained.GetPipelineId());
+					EXPECT_EQ(Retained.GetStaticVariant().NumColorRenderTargets, 4u);
+					EXPECT_EQ(Extended.GetStaticVariant().NumColorRenderTargets, 5u);
 				}
 			}
-			Retained.reset();
+			Retained = {};
 			return true;
 		}));
 		auto WarmPipeline = CaptureNative();

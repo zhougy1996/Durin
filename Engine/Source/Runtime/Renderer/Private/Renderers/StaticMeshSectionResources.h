@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Renderers/MeshPassShaderBindings.h"
 
 #include "Renderers/MeshPipelineDescription.h"
 #include "RenderResourceCreation.h"
@@ -9,7 +10,7 @@ namespace Durin
 {
 	class FStaticMeshRenderer;
 	struct FMeshDrawDescription;
-	namespace RendererPrivate { struct FMeshPassPipeline; }
+
 
 	// Serial render-thread state for one resource-preparation invocation. Owners
 	// survive cache-slot replacement; view and instance bindings stay downstream.
@@ -40,7 +41,7 @@ namespace Durin
 		{
 			// Description owns GeometryOwner, which retains the immutable binding/declaration.
 			std::shared_ptr<const FMeshDrawDescription> Description;
-			std::shared_ptr<const RendererPrivate::FMeshPassPipeline> Pipeline;
+			RendererPrivate::FMeshPassShaderBindings ShaderBindings;
 		};
 		std::unordered_map<FKey, FEntry, FKeyHash> Entries;
 		const FStaticMeshRenderer* Renderer = nullptr;

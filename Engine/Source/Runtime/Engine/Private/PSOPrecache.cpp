@@ -58,6 +58,7 @@ namespace Durin
 
 }
 
+#if PSO_PRECACHING_VALIDATE
 namespace Durin::PSOPrecacheValidation
 {
     struct FEntry;
@@ -220,3 +221,4 @@ namespace Durin::PSOPrecacheValidation
         return Result;
     }
 }
+#endif

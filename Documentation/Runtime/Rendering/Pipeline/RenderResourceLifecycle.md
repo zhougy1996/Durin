@@ -80,15 +80,16 @@ uniform buffers. Scene-owned GPUScene retains the authoritative attribute buffer
 source invalidation never turns cached command memory into resource ownership. Vertex-factory input bindings own deformation
 buffers. HitProxy request storage owns its temporary pipelines and Collection
 buffers. Cached `FMeshDrawCommand` values borrow these resources directly and
-store non-owning `FMeshDrawShaderBindings`. Visible storage retains command memory;
-scene cache storage retains canonical pipelines and owns cache-wide RHI
-invalidation. `FPrimitiveSceneInfo` keeps slot locations and optional fallback
+store non-owning `FMeshDrawShaderBindings`. Each pass owns its dynamic commands by value.
+Scene cache state buckets own shared draws until their last source is removed.
+Each source entry owns its unshared draw directly.
+The scene cache handles cache-wide RHI invalidation. `FPrimitiveSceneInfo` keeps slot locations and optional fallback
 uniforms without another render-resource wrapper. Primitive updates retire their
-entries before replacing sources. Cached pass finalization validates every
-selected entry against its scene cache before compaction. The pass holds that
-cache read-only through recording, including joined parallel tasks. Publication,
-entry retirement and reset require all recording passes to have released their
-read scopes. Borrowed visible commands are valid only within that interval.
+entries before replacing sources. After static command updates, the view family
+borrows scene commands through graph execution, including joined parallel tasks.
+Resource preparation and sky capture use the same published commands.
+The render thread completes these reads before another update can publish,
+retire or reset commands. Passes hold only borrowed pointers to cached commands.
 Scene membership exclusively owns SceneInfo. Frame references resolve its persistent
 index/generation on the render thread and cannot extend its lifetime. Dynamic
 collectors retain immutable upload records and GPUScene leases independently;

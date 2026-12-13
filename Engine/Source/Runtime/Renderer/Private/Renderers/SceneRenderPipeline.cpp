@@ -189,12 +189,24 @@ namespace Durin
 		return ERenderViewResult::Success;
 	}
 
+	auto FSceneRenderer::UpdateStaticMeshDrawCommands(FRHICommandListImmediate& Commands) -> void
+	{
+		if (!Scene) return;
+		const auto Config = SharedResources.GetPreparationConfig_RenderThread(Scene->GetFeatureLevel());
+		if (!Config.Version) return;
+		// Publish dirty commands once before any receiver or shadow view selects them.
+		Scene->GetCachedMeshDrawCommands(Commands, SharedResources.Coordinator.GetGeneration_RenderThread());
+		const auto Dirty = Scene->UpdateStaticMeshes();
+		FPrimitiveSceneInfo::CacheMeshDrawCommands(Scene, Dirty, SharedResources.StaticMeshRenderer, Config);
+	}
+
 	auto FSceneRenderer::PrepareFamilyResources(FRHICommandListImmediate& Commands, FViewResourcePreparation& Demand) -> ERenderViewResult
 	{
 		FPreparedShaderMapScope ShaderScope(true);
 		auto Collected = InitFamilyLayout();
 		if (Collected != ERenderViewResult::Success) return Collected;
 
+		UpdateStaticMeshDrawCommands(Commands);
 		PrepareFamilyLights();
 		size_t Count = 0;
 		for (auto& View : Views)
@@ -232,6 +244,7 @@ namespace Durin
 			for (const auto& View : Views) Handles.push_back({View, {}});
 			Family.GetViewPreparations(Handles);
 		}
+		UpdateStaticMeshDrawCommands(Commands);
 		PrepareFamilyLights();
 		std::vector<FViewSubmission> Preparations(Views.size());
 		for (size_t Index = 0; Index < Views.size(); ++Index)

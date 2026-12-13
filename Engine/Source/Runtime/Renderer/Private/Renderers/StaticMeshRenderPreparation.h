@@ -440,7 +440,6 @@ namespace Durin
 		std::map<RendererPrivate::ESurfaceMaterialPass, FRHIUniformBufferRange> ViewUniforms;
 		// Typed surface resources can be shared by compatible mesh passes.
 		std::vector<std::map<RendererPrivate::ESurfaceMaterialPass, std::optional<FMaterialUniform>>> MaterialUniforms;
-		std::shared_ptr<RendererPrivate::FDynamicMeshDrawCommandStorage> DrawCommandStorage;
 		std::map<RendererPrivate::FMeshPassKey, std::shared_ptr<RendererPrivate::FParallelMeshDrawCommandPass>> MeshDrawCommandPasses;
 		RENDERER_API auto GetMeshDrawCommandPass(RendererPrivate::FMeshPassKey Pass) -> RendererPrivate::FParallelMeshDrawCommandPass&;
 		RENDERER_API auto GetMeshDrawCommandPass(RendererPrivate::FMeshPassKey Pass) const -> const RendererPrivate::FParallelMeshDrawCommandPass&;

@@ -14,7 +14,7 @@
 
 namespace Durin
 {
-	namespace RendererPrivate { class FCachedMeshDrawCommandStorage; struct FCachedMeshDrawCommandInfo; struct FStaticMeshCommandBuildRequest; struct FMeshDrawCommandBindingCache; }
+	namespace RendererPrivate { class FCachedMeshDrawCommandStorage; }
 	class FUniformBuffer;
 	class FVertexFactoryInputBinding;
 	class FScene;
@@ -75,16 +75,12 @@ namespace Durin
 		uint32 NumInstanceSceneDataEntries = 0;
 		static auto CacheMeshDrawCommands(FScene* Scene, std::span<FPrimitiveSceneInfo* const> SceneInfos,
 			FStaticMeshRenderer& StaticMeshes, const FSceneRenderPreparationConfig& Config) -> void;
-		static auto BuildCachedMeshDrawCommands(FScene& Scene, std::span<const RendererPrivate::FStaticMeshCommandBuildRequest> Requests,
-			RendererPrivate::FMeshDrawCommandBindingCache& Bindings) -> void;
 		RENDERER_API auto RemoveCachedMeshDrawCommands() -> void;
 		RENDERER_API auto GetPrimitiveUniformBuffer(uint64 Batch) -> FUniformBuffer&;
 		RENDERER_API auto RetainPrimitiveUniformBuffers(std::span<const uint64> Batches) -> void;
 		RENDERER_API auto GetSceneInfoRef() const -> FPrimitiveSceneInfoRef;
 		auto GetStaticMeshes() const -> const std::shared_ptr<const FStaticMeshBatchList>& { return StaticMeshes; }
-		auto FindStaticCommandInfo(const FStaticMeshBatchList& List, uint32 MeshIndex,
-			RendererPrivate::FStaticMeshCommandVariant Variant, const FVertexFactoryInputBinding* Input) const
-			-> std::shared_ptr<const RendererPrivate::FCachedMeshDrawCommandInfo>;
+		auto GetCachedMeshDrawCommandStorage() const -> const RendererPrivate::FCachedMeshDrawCommandStorage* { return DrawLists; }
 		auto GetKind() const -> EPrimitiveSceneProxyKind { return Kind; }
 		auto GetLocalBounds() const -> const FBox& { return LocalBounds; }
 		auto GetWorldBounds() const -> const FBox& { return WorldBounds; }
@@ -111,7 +107,6 @@ namespace Durin
 		RENDERER_API auto DetachFromScene() -> void;
 		RendererPrivate::FCachedMeshDrawCommandStorage* DrawLists = nullptr;
 		std::vector<FStaticMeshBatchRelevance> StaticMeshRelevances;
-		std::map<std::array<uint64, 7>, int32> DynamicMeshCommandIndices;
 		std::map<uint64, std::shared_ptr<FUniformBuffer>> PrimitiveUniformBuffers;
 		FScene* Scene = nullptr;
 		auto AddStaticMeshes() -> void;

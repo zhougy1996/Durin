@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Renderers/MeshPassShaderBindings.h"
 
 #include "Materials/MaterialRenderProxy.h"
 #include "RHIResources.h"
@@ -132,21 +133,18 @@ namespace Durin
 	class FRHIShaderParameterBatch;
 	namespace RendererPrivate
 	{
-		struct FGraphicsMinimalPipelineStateInitializer;
-		using FGraphicsMinimalPipelineStateId = std::shared_ptr<const FGraphicsMinimalPipelineStateInitializer>;
 		struct FMeshDrawCommandPassStats;
 		struct FMeshDrawShaderBindings;
 		struct FMeshDrawCommand;
-		struct FCachedMeshDrawCommandInfo;
-		struct FMeshPassPipeline;
-		class FDynamicMeshDrawCommandStorage;
 
-		// A single lookup returns command memory and the matching source-invalidation receipt.
-		struct FCachedMeshDrawCommand
+		// Scene-local indices are valid only within the current static mesh update/read phase.
+		struct FCachedMeshDrawCommandInfo
 		{
-			std::shared_ptr<const FMeshDrawCommand> Command;
-			std::shared_ptr<const FCachedMeshDrawCommandInfo> Info;
-			explicit operator bool() const { return Command && Info; }
+			int32 CommandIndex = INDEX_NONE;
+			int32 StateBucketId = INDEX_NONE;
+			FMeshPassKey MeshPass;
+			explicit operator bool() const { return CommandIndex != INDEX_NONE; }
+			auto operator==(const FCachedMeshDrawCommandInfo&) const -> bool = default;
 		};
 	}
 
@@ -188,11 +186,8 @@ namespace Durin
 	{
 		struct FPass
 		{
-			std::shared_ptr<const RendererPrivate::FMeshPassPipeline> Pipeline;
-			// A source can be retired between section preparation and binding.
-			std::shared_ptr<const RendererPrivate::FCachedMeshDrawCommandInfo> Source;
-			// An engaged but empty command is a failed provider build, not a dynamic draw.
-			std::optional<RendererPrivate::FCachedMeshDrawCommand> Selected;
+			RendererPrivate::FMeshPassShaderBindings ShaderBindings;
+			const RendererPrivate::FMeshDrawCommand* Selected = nullptr;
 		};
 		std::map<RendererPrivate::FMeshPassKey, FPass> Passes;
 		bool bReady = false;

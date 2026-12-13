@@ -1,4 +1,5 @@
 #include "RendererModule.h"
+#include "PSOPrecache.h"
 
 #include "Console/ConsoleCommand.h"
 #include "CoreGlobals.h"
@@ -185,7 +186,9 @@ namespace Durin
 				auto& Resources = State->Resources;
 				LeakedViewStateCount = Resources.ViewStates.ReleaseAll();
 				State->MaterialPSORequests.Close();
+#if PSO_PRECACHING_VALIDATE
 				PSOPrecacheValidation::Clear();
+#endif
 				Resources.PreparationOwners.clear();
 				Resources.ReleaseDeviceResources_RenderThread();
 				Resources.Retirement.Shutdown(Commands);
@@ -217,7 +220,9 @@ namespace Durin
 		check(IsInRenderingThread());
 		auto& Resources = State->Resources;
 		State->MaterialPSORequests.Invalidate();
+#if PSO_PRECACHING_VALIDATE
 		PSOPrecacheValidation::Clear();
+#endif
 		Resources.PreparationOwners.clear();
 		if (Cause == ERendererResourceInvalidationCause::Device)
 			Resources.ViewStates.InvalidateAll(

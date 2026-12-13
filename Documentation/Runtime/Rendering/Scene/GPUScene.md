@@ -225,22 +225,25 @@ Wrapper addresses do not establish compatibility. Cached commands may share a
 storage-scoped state bucket and canonical command/pipeline, while every primitive
 retains independent `FCachedMeshDrawCommandInfo` invalidation metadata. Dynamic
 commands use effective-state comparison. Frame bindings, scene buffers and bias
-must also match. Before compaction, each cached pass validates its selected
-source entries and enters the scene cache's read phase. All passes release
-their read scopes before the next cache update. Culling and recording borrow
-visible commands within that interval.
+must also match. The view family keeps the scene cache read-only from the end of
+static command updates through culling and parallel recording.
 
-Each mesh draw command owns its `CachedPipelineId` and shader bindings.
-Recording and submission can outlive the preparation object. Static state
-buckets retain matching material preparation data for subsequent frames.
+Each mesh draw command owns its `CachedPipelineId` and stable shader bindings.
+Each pass owns its binding groups and dynamic commands by value.
+Each `FVisibleMeshDrawCommand` references those bindings and records its own
+`PrimitiveIdBufferOffset`. Compatible cached and dynamic draws in the same pass share a binding group.
+HitProxy draws with individual picking uniforms bypass group reuse.
+Recording and submission can outlive the preparation object. Cached draws
+retain matching material preparation data for subsequent frames.
 Dynamic commands are built through a draw-list context.
 
-A mesh pipeline shares immutable state through `GetState()` and keeps material
-bindings in `GetShaders()`. The `FGraphicsMinimalPipelineStateId` identifies
-native shaders, vertex declaration, pipeline layout and fixed graphics state.
-The draw key also checks pass, factory, layout, shader map presence and color
-output count before sharing commands. Cached entries validate against the
-canonical pipeline held by their state bucket.
+Mesh preparation produces `FMeshPassShaderBindings` by value. A retained
+lookup combines the stored draw's material bindings and selection with the
+canonical command's pipeline ID. The ID identifies native shaders, vertex
+declaration, pipeline layout and fixed graphics state. Static buckets also
+distinguish pass, factory, layout, vertex factory pass and color output count.
+Dynamic instancing compares the pipeline ID and effective draw state within
+the pass. Commands carry no material selection key.
 
 Serial submission and parallel pipeline requests use `ApplyCachedRenderTargets`
 to complete the graphics initializer from the active render pass. Precache uses
@@ -248,12 +251,32 @@ the pass's declared targets. The graphics PSO key includes attachment formats,
 sample count, resolve presence and depth read-only state. Load and store actions
 and resource transitions belong to the render pass.
 
-Cache entries access commands through their state bucket rather than a duplicate
-command owner. The state bucket retains its canonical pipeline until the
-last source is removed; weak bucket lookups are pruned. `FindCachedCommand`
-returns command memory and matching source info together, validates owner/keys/
-optional input, and leaves material output untouched on failure. Retained command
-memory does not retain invalidated source resources.
+The scene cache owns a table of state buckets. Each bucket stores one draw
+and counts the source entries that use it. Hash lookup narrows the candidates
+to compare for matching selection and draw state. Removing the last source
+erases the hash entry, destroys the bucket and makes its ID reusable.
+Commands ineligible for sharing live directly under their source entry
+with `StateBucketId == INDEX_NONE`. Both paths keep `CommandIndex` as the
+source slot for validation and invalidation.
+
+`FindCachedCommand` validates the owner, keys and optional input before returning
+the source metadata. A failed lookup leaves the material output untouched.
+Only batches published through `DrawStaticElements` can own scene command slots.
+Batches from `CollectMeshBatches` use frame-local commands even when they reference
+persistent GPUScene instance data. They remain eligible for instancing and culling.
+
+Each cache entry stores `FCachedMeshDrawCommandInfo` by value. Its command index,
+state bucket ID and mesh pass are local to one scene and one read phase.
+A later update can reuse all three values. New views look up the current
+primitive, static batch list and pass variant before using any index.
+
+The scene publishes dirty static commands once before view-family collection.
+Final selection resolves each cache hit to a borrowed command pointer. The pass
+stores it directly in `FVisibleMeshDrawCommand` for compaction and recording.
+Selection can queue a static mesh update for a later family. Resource
+preparation and nested sky capture also borrow published commands. The render
+thread joins parallel recording before processing the next scene update or
+releasing the cache.
 
 `SetupMeshDrawCommands` runs after final mesh batch admission. It compacts compatible
 Local opaque/masked draws, uploads packed instance IDs and stores source mapping
@@ -283,13 +306,11 @@ context alive across processor use, with no reverse binding or destructor
 detach protocol. Shared prototypes serve read-only selection/PSO preparation and
 never receive build contexts.
 
-`FResolvedStaticMeshView` owns the pass collection. Dynamic command storage owns
-append-only stable-address values. Context finalization publishes an aliasing const
-command pointer that retains the allocation directly; there is no intermediate command
-handle/lookup. Old-frame storage rejects new publication, and Pass::Draw rejects
-expired-frame commands before accessing borrowed resources. Storage owns no
-visible lists or cache metadata. A pass retains one dynamic allocation owner and
-its cached command/info/frame-binding owners. Each pass also retains distinct
+`FResolvedStaticMeshView` owns the pass collection. Each pass embeds
+`FDynamicMeshDrawCommandStorage`, a deque whose elements keep stable addresses
+as commands are appended. The draw list context builds commands in that storage
+and publishes borrowed pointers on finalization. The pass frame controls both
+publication and drawing. Each pass also retains distinct
 scene buffer-set owners and its merged instance-ID buffer once, preserving dynamic
 allocation leases across direct drawing and failed-culling fallback. Dynamic
 visible entries borrow the command's binding value. Const pass lookup never inserts; mutable lookup enters

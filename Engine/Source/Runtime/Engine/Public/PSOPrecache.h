@@ -2,10 +2,15 @@
 
 #include "CoreMinimal.h"
 #include "EngineAPI.h"
+#include "Misc/Build.h"
 #include "RHIPipelineCreation.h"
 #include "RHIResources.h"
 #include "VertexFactory.h"
 #include "Rendering/PrimitiveRenderParticipation.h"
+
+#ifndef PSO_PRECACHING_VALIDATE
+#define PSO_PRECACHING_VALIDATE (!DURIN_BUILD_SHIPPING)
+#endif
 
 namespace Durin
 {
@@ -74,6 +79,7 @@ namespace Durin
 	};
 	using FPSOPrecacheDataArray = std::vector<FPSOPrecacheData>;
 
+#if PSO_PRECACHING_VALIDATE
 	// Optional full-identity validation. Records own value keys, never native resources.
 	namespace PSOPrecacheValidation
 	{
@@ -109,6 +115,7 @@ namespace Durin
 			const FVertexFactoryType* VertexFactoryType = nullptr) -> FCheckResult;
 		ENGINE_API auto GetStatistics() -> FStatistics;
 	}
+#endif
 
 	enum class EPSOPrecacheVertexFactoryError : uint8
 	{

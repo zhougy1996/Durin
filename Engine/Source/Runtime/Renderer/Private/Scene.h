@@ -55,6 +55,7 @@ namespace Durin
 		) -> void override;
 		RENDERER_API auto UpdateSkyLighting() -> void override;
 		std::shared_ptr<FSkyLightingSceneState> SkyLighting = std::make_shared<FSkyLightingSceneState>();
+		auto FindCachedMeshDrawCommands() -> RendererPrivate::FCachedMeshDrawCommandStorage* { return CachedDrawLists.get(); }
 		RENDERER_API auto GetCachedMeshDrawCommands(FRHICommandListBase& Commands, const FRenderResourceGeneration& Generation)
 			-> RendererPrivate::FCachedMeshDrawCommandStorage&;
 		std::shared_ptr<FGPUScene> GPUScene;

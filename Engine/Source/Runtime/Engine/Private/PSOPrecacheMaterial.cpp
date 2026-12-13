@@ -1,4 +1,5 @@
 #include "PSOPrecacheMaterial.h"
+#include "PSOPrecache.h"
 #include "PipelineStateCache.h"
 #include "RenderResourcePreparation.h"
 #include "CoreGlobals.h"
@@ -19,6 +20,7 @@ namespace Durin
 		return 0;
 	}
 	enum class EPSOPhase : uint8 { Queued, Collecting, Compiling, Completed, Canceled, Retired };
+#if PSO_PRECACHING_VALIDATE
 	struct FMaterialPSOValidationBatch
 	{
 		std::vector<std::shared_ptr<PSOPrecacheValidation::FRecord>> Records;
@@ -43,6 +45,7 @@ namespace Durin
 				if (Record) PSOPrecacheValidation::Withdraw(Record);
 		}
 	};
+#endif
 
 	struct FMaterialPSOPrecacheWork
 	{
@@ -280,8 +283,10 @@ namespace Durin
 	static auto SubmitMaterialPSOs(FMaterialPSOPrecacheWork& Work, const FPSOPrecacheDataArray& Initializers) -> void
 	{
 		Work.Pipelines = uint32(Initializers.size());
+#if PSO_PRECACHING_VALIDATE
 		FMaterialPSOValidationBatch Validation;
 		Validation.Track(Initializers);
+#endif
 		std::optional<std::string> RequiredError;
 		for (size_t Index = 0; Index < Initializers.size(); ++Index) {
 			const auto& Data = Initializers[Index];
@@ -296,7 +301,9 @@ namespace Durin
 					Pipeline = PipelineStateCache::PrecacheComputePipelineState(Data.GetComputeInitializer(), "MaterialPSOPrecache", Priority);
 				if (Work.GetState() != EMaterialPSOPrecacheState::Pending) break;
 				if (Pipeline) {
+#if PSO_PRECACHING_VALIDATE
 					Validation.Admit(Index, *Pipeline);
+#endif
 					if (Data.bRequired) Work.RequiredPipelines.push_back(std::move(Pipeline));
 					continue;
 				}

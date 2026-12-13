@@ -1,4 +1,5 @@
 #include "MaterialRenderProxyUpdateTestSupport.h"
+#include "PSOPrecache.h"
 #include "CoreMinimal.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -464,11 +465,14 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
             if (Data.GetType() == FPSOPrecacheData::EType::Compute) { EXPECT_TRUE(Data.IsValid()); ++ComputeCount; continue; }
             const auto Key = BuildGraphicsPipelineStateKey(Data.GetGraphicsInitializer(), GDynamicRHI->RHIGetCapabilities());
             ASSERT_TRUE(Key); EXPECT_EQ(Data.Priority, EPSOPrecachePriority::Medium);
+#if PSO_PRECACHING_VALIDATE
             PSOPrecacheValidation::SetEnabled(true);
             auto Validation = PSOPrecacheValidation::Track(Data);
             ASSERT_TRUE(Validation);
+#endif
             const auto Native = PipelineStateCache::PrecacheGraphicsPipelineState(Data.GetGraphicsInitializer(), "ValidationContract");
             ASSERT_TRUE(Native); ASSERT_EQ(Native->Wait(), ERHIPipelineState::Ready);
+#if PSO_PRECACHING_VALIDATE
             PSOPrecacheValidation::Observe(Validation, Native->GetStateObservation());
             EXPECT_EQ(PSOPrecacheValidation::Check(Data.GetGraphicsInitializer(), Data.PSOCollectorIndex, Data.VertexFactoryType).Result,
                 PSOPrecacheValidation::EResult::Hit);
@@ -480,7 +484,15 @@ TEST_F(FMeshPSOPrecacheVulkanTests, CollectedInitializersCoverDrawStatesParticip
             }
             EXPECT_NE(PSOPrecacheValidation::Check(DifferentState, Data.PSOCollectorIndex, Data.VertexFactoryType).Result,
                 PSOPrecacheValidation::EResult::Hit);
+            // Without command debug data only the collected identity supplies provenance.
+            const auto Covered = PSOPrecacheValidation::RecordUse(Data.GetGraphicsInitializer(), INDEX_NONE, nullptr);
+            EXPECT_EQ(Covered.Result, PSOPrecacheValidation::EResult::Hit);
+            EXPECT_EQ(Covered.PSOCollectorIndex, Data.PSOCollectorIndex);
+            EXPECT_EQ(Covered.VertexFactoryType, Data.VertexFactoryType);
+            EXPECT_EQ(PSOPrecacheValidation::RecordUse(DifferentState, INDEX_NONE, nullptr).Result,
+                PSOPrecacheValidation::EResult::Untracked);
             PSOPrecacheValidation::SetEnabled(false);
+#endif
             const auto Found = std::ranges::find(Expected, std::pair{*Key, Data.bRequired});
             ASSERT_NE(Found, Expected.end()); Expected.erase(Found);
         }

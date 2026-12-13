@@ -59,6 +59,7 @@ namespace Durin
 		std::shared_ptr<const FSkyMaterialPipeline> Pipeline;
 		std::array<FVector4f, 3> Projection;
 		RendererPrivate::FMeshDrawCommand Command;
+		RendererPrivate::FMeshPassBindings PassBindings;
 		FBufferRHIRef VertexBuffer, IndexBuffer;
 		std::vector<TRefCountPtr<FRHIResource>> Resources;
 	};
@@ -185,7 +186,6 @@ namespace Durin
 		auto Draw = std::make_shared<FPreparedSkyMaterial>();
 		Draw->Pipeline = *Found;
 		Draw->Command.CachedPipelineId = bHybrid ? Draw->Pipeline->Hybrid : Draw->Pipeline->Forward;
-		Draw->Command.Selection = {.Pass = EMeshPipelinePass::Sky, .NumColorRenderTargets = 1, .bRequiresFragmentBindings = true};
 		const auto& SkyState = *Draw->Command.CachedPipelineId;
 		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
 		{
@@ -243,8 +243,8 @@ namespace Durin
 		Mesh.VertexStreams.push_back({0, Draw->VertexBuffer.GetReference(), 0, sizeof(FSkydomeVertex)});
 		Mesh.IndexBuffer = Draw->IndexBuffer;
 		Mesh.DrawParameters = FRHIDrawIndexedArguments{.IndexCount = State->IndexCount};
-		Mesh.VertexBindings.Shader = Mesh.PassBindings.Vertex.Shader = SkyState.VertexShader;
-		Mesh.PassBindings.Fragment.Shader = SkyState.FragmentShader;
+		Mesh.VertexBindings.Shader = Draw->PassBindings.Vertex.Shader = SkyState.VertexShader;
+		Draw->PassBindings.Fragment.Shader = SkyState.FragmentShader;
 		Mesh.FragmentBindings = std::move(Bindings);
 		for (const auto& Item : Mesh.FragmentBindings.Parameters)
 			if (Item.Resource) Draw->Resources.emplace_back(Item.Resource);
@@ -260,7 +260,7 @@ namespace Durin
 		if (!Draw) return false;
 		const auto& Mesh = Draw->Command;
 		const auto Projection = std::as_bytes(std::span(Draw->Projection));
-		return Mesh.SubmitVisible(CommandList, Mesh.PassBindings.Vertex, Mesh.PassBindings.Fragment,
+		return Mesh.SubmitVisible(CommandList, Draw->PassBindings.Vertex, Draw->PassBindings.Fragment,
 			Mesh.DepthBias, nullptr, {.VertexPushConstants = Projection});
 	}
 

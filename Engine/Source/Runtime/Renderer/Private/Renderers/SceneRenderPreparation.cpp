@@ -21,6 +21,7 @@
 #include "RenderingThread.h"
 #include "Profiling/Profiling.h"
 #include "Scene.h"
+#include "Renderers/MeshPassProcessor.h"
 #include "SceneInfo.h"
 #include "SceneView.h"
 #include "Math/Operations.h"
@@ -73,10 +74,9 @@ namespace Durin
 		FStaticMeshPreparationCache MeshPreparationCache;
 		MeshPreparationCache.bAllowInstanceRanges = FamilyPipelineState.UsesDeferredSceneColor()
 			&& Options.bEnableGPUCulling && Options.bEnableDynamicInstancing;
-		auto& Cache = Scene->GetCachedMeshDrawCommands(CommandList, SharedResources.Coordinator.GetGeneration_RenderThread()).MeshPreparation;
-		const auto DirtyStaticMeshes = Scene->UpdateStaticMeshes();
-		FPrimitiveSceneInfo::CacheMeshDrawCommands(Scene, DirtyStaticMeshes,
-			SharedResources.StaticMeshRenderer, PreparedView.PreparationConfig);
+		auto* DrawLists = Scene->FindCachedMeshDrawCommands();
+		if (!DrawLists) return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
+		auto& Cache = DrawLists->MeshPreparation;
 		Cache.BeginSubmission();
 		struct FEndCommandSubmission
 		{

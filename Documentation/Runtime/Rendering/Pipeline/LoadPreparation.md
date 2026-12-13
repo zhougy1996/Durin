@@ -162,12 +162,23 @@ its weak sharing index does not keep abandoned work alive. A successful precache
 records preparation, not permanent native residency. Drawing still uses the
 shared cache and recorded execution dependencies after native cache eviction.
 
-`PSOPrecacheValidation` is optional observation. Collection registers descriptions
-before submission, including the complete unsubmitted suffix. Canceling an unsubmitted
-observer withdraws its coverage. Shared native outcome observations outlive their
-observer without retaining native resources. `Check` is read-only; `RecordUse`
-counts actual submitted draws once per full identity. Invalidation clears capture
-identities. Validation never controls readiness or adds a scheduling budget.
+The build switches `PSO_PRECACHING_VALIDATE` and `MESH_DRAW_COMMAND_DEBUG_DATA`
+are independent. Both default to enabled in Debug and Release and disabled in
+Shipping. Overrides must be consistent across the target. Precache collection
+and pipeline binding remain available in every configuration.
+
+`MESH_DRAW_COMMAND_DEBUG_DATA` adds the collector index and vertex factory type
+to mesh commands. `PSO_PRECACHING_VALIDATE` compiles the optional validation
+observer. Without command debug data, validation records uses with `INDEX_NONE`
+and a null factory. Covered identities still use their collection metadata.
+Uncovered draws without a collector are counted as untracked.
+
+When validation is active, collection registers all descriptions before
+submission. Canceling an unsubmitted observer withdraws its coverage. Shared
+outcome observations outlive their observer without retaining native resources.
+`Check` is read-only. `RecordUse` counts submitted draws once per full identity.
+Invalidation clears capture identities. Validation never controls readiness or
+adds a scheduling budget.
 
 Draw preparation, command ownership, pass registration and cache invalidation
 follow [renderer frame preparation](RendererFramePreparation.md), not a second

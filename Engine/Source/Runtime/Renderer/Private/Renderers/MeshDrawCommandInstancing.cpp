@@ -1,5 +1,4 @@
 #include "Renderers/MeshPassProcessor.h"
-#include "Renderers/MeshSelectionDiagnostics.h"
 #include "Renderers/MeshVertexFactory.h"
 #include "RHICommandList.h"
 #include "RDG/RDGParameters.h"
@@ -115,7 +114,8 @@ namespace Durin::RendererPrivate
 		FMeshDrawCommandPassStats* Statistics) const -> FMeshDrawCommandPassResult
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ParallelDraw.Dispatch");
-		if (StartIndex > VisibleMeshDrawCommands.size() || NumMeshDrawCommands > VisibleMeshDrawCommands.size() - StartIndex)
+		if (StartIndex > VisibleMeshDrawCommands.size()
+			|| NumMeshDrawCommands > VisibleMeshDrawCommands.size() - StartIndex)
 			return {.bComplete = false};
 		const uint32 NumTasks = ParallelCommandListSet ? ParallelCommandListSet->GetTaskCount(NumMeshDrawCommands) : 0;
 		if (NumTasks < 2)
@@ -233,7 +233,7 @@ namespace Durin::RendererPrivate
 	{
 		if (!bFinalized || !Other.bFinalized || !CachedPipelineId || !Other.CachedPipelineId || IndirectArgs || Other.IndirectArgs
 			|| !CachedPipelineId->VertexDeclaration || !Other.CachedPipelineId->VertexDeclaration) return false;
-		return CachedPipelineId == Other.CachedPipelineId && Selection == Other.Selection
+		return CachedPipelineId == Other.CachedPipelineId
 			&& VertexStreams == Other.VertexStreams && IndexBuffer == Other.IndexBuffer && IndexBufferOffset == Other.IndexBufferOffset
 			&& GeometryWithoutInstanceOffset(*this) == GeometryWithoutInstanceOffset(Other)
 			&& VertexBindings == Other.VertexBindings && FragmentBindings == Other.FragmentBindings && DepthBias == Other.DepthBias;
@@ -370,7 +370,8 @@ namespace Durin::RendererPrivate
 		if (RenderFrame != GRenderFrameCounterRenderThread && !VisibleMeshDrawCommands.empty())
 		{ Result.bComplete = false; return Result; }
 		FMeshDrawCommandStateCache LocalCache; auto* Cache = StateCache ? StateCache : &LocalCache;
-		if (StartIndex > VisibleMeshDrawCommands.size() || NumMeshDrawCommands > VisibleMeshDrawCommands.size() - StartIndex)
+		if (StartIndex > VisibleMeshDrawCommands.size()
+			|| NumMeshDrawCommands > VisibleMeshDrawCommands.size() - StartIndex)
 		{ Result.bComplete = false; return Result; }
 		if (InstanceCullingContext) return InstanceCullingContext->SubmitDrawCommands(VisibleMeshDrawCommands, OverrideArgs, StartIndex, NumMeshDrawCommands, Commands, Cache, Statistics);
 		for (uint32 Index = StartIndex; Index < StartIndex + NumMeshDrawCommands; ++Index)
@@ -412,12 +413,6 @@ namespace Durin::RendererPrivate
 			const bool bWaterPass = Pass == EMeshPipelinePass::SingleLayerWater || Pass == EMeshPipelinePass::SingleLayerWaterDepth;
 			if (Target.VisibleMeshDrawCommands.empty()) continue;
 			require(!Target.bFinalized);
-			if (!Target.BeginRecording())
-			{
-				TraceMeshSelection(&Resolved, Pass, "validation_failed");
-				return false;
-			}
-			TraceMeshSelection(&Resolved, Pass, "validated", Target.RetainedCachedDraws.size());
 			auto& Visible = Target.VisibleMeshDrawCommands;
 			std::ranges::sort(Visible, {}, &FVisibleMeshDrawCommand::SourceDrawIndex);
 			Target.SourceCommandIndices.assign(Resolved.Draws.size(), INDEX_NONE_U32);

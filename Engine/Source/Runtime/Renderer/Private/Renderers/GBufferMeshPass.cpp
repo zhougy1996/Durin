@@ -54,16 +54,16 @@ namespace Durin::RendererPrivate
 	}
 
 	auto ResolveGBufferPipeline(const FMeshDrawDescription& Draw, FRHIVertexDeclaration* Declaration,
-		bool bModelData, const FRenderResourceGeneration& Generation) -> std::shared_ptr<const FMeshPassPipeline>
+		bool bModelData, const FRenderResourceGeneration& Generation) -> FMeshPassShaderBindings
 	{
 		const auto& Key = Draw.PipelineKey;
-		if (!Declaration || !IsGBufferLayoutSupported(Key.Material, bModelData)) return nullptr;
+		if (!Declaration || !IsGBufferLayoutSupported(Key.Material, bModelData)) return {};
 		const auto Factory = FindMeshVertexFactory(Key.FactoryKey);
-		if (!Factory || Factory->GetLayoutKey() != Key.LayoutKey) return nullptr;
+		if (!Factory || Factory->GetLayoutKey() != Key.LayoutKey) return {};
 		const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::GBuffer);
 		const FMeshPassProcessorBatch Batch{Key.Material, *Factory, {Key.Rasterizer, Key.Depth, {}, bModelData},
 			Key.Topology, {}, Draw.bSupportsGBuffer};
-		if (!Processor.ShouldDrawBatch(Batch)) return nullptr;
+		if (!Processor.ShouldDrawBatch(Batch)) return {};
 		return Processor.ResolvePipeline(Batch, Draw.Material.ShaderMap, Generation, Declaration);
 	}
 

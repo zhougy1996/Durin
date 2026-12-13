@@ -143,8 +143,8 @@ continues to report logical chunks. Join time measures the completion wait.
 - Resolved views retain fallible material, geometry and pipeline resources. Draws
   borrow retained commands/bindings. Recording performs no shader/reflection work,
   pipeline-cache lookup, material traversal or deformation allocation inside a pass.
-- Before frustum and occlusion selection, the scene drains newly registered
-  and dirty ordinary static meshes. It traverses each primitive's submitted
+- Once per view family, before collecting any receiver or shadow view, the
+  scene drains newly registered and dirty ordinary static meshes. It traverses each primitive's submitted
   static batches, including those of hidden primitives, and caches solid
   commands for enabled passes registered with `EMeshPassFlags::CachedMeshCommands`.
   The shading path and mesh pass identify the registration, including its factory,
@@ -161,12 +161,13 @@ continues to report logical chunks. Join time measures the completion wait.
 - A view selects those scene commands after deciding its LOD and pass. An
   uncached ordinary variant uses frame storage for that draw. View uniforms,
   lighting, instance IDs and cascade bias remain submission inputs. Providers
-  that only publish batches during view collection retain their existing path.
+  that supply batches only during view collection build frame-local commands.
+  View preparation never inserts those batches into the scene draw cache.
 - Persistent material, Primitive and Collection uniforms update in command order.
   View/pass values have frame owners. Same-layout updates preserve command identity;
   layout/shader/buffer replacement invalidates affected source slots.
-- Primitive removal/rebinding invalidates its own cached locations. Old metadata
-  becomes invalid before slot reuse; retained command memory cannot revive a source.
+- Primitive removal/rebinding invalidates its own cached locations. Static
+  mesh indices may be reused. Resolve them again after each scene update.
   Structural material publication invalidates scenes using that proxy. Texture
   target changes use the source uniform/resource table and preserve commands.
 - Shader bindings, vertex/index state and bias are cached within an uninterrupted

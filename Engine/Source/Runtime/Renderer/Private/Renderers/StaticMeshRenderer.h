@@ -22,7 +22,7 @@ namespace Durin
 	struct FPreparedStaticMeshView;
 	struct FInstanceCullingDrawParams;
 	struct FResolvedStaticMeshView;
-	namespace RendererPrivate { struct FMeshPassPipeline; class FMeshPassProcessor; }
+	namespace RendererPrivate { struct FMeshPassShaderBindings; class FMeshPassProcessor; }
 	struct FResolvedMeshDrawRecord;
 	struct FPreparedStaticMeshDraw;
 	struct FPreparedStaticMeshPrimitive;
@@ -100,7 +100,7 @@ namespace Durin
 			EGPUSceneBindingSource BindingSource, const FRHIUniformBufferRange& Lighting, FRHIStorageBufferRange LocalLights) -> bool;
 		auto PrepareUniforms_RenderThread(FRHICommandListImmediate& CommandList,
 			FScene* Scene, const FSceneView& View, const FPreparedStaticMeshView& PreparedView,
-			FResolvedStaticMeshView& ResolvedView, RendererPrivate::FMeshDrawCommandBindingCache& BindingCache) -> EUniformPreparation;
+			FResolvedStaticMeshView& ResolvedView) -> EUniformPreparation;
 
 		friend class FPrimitiveSceneInfo;
 		friend class RendererPrivate::FMeshPassProcessor;
@@ -113,7 +113,7 @@ namespace Durin
 		auto EnsureSectionResources_RenderThread(
 			const FPreparedStaticMeshPrimitive& Primitive,
 			const FPreparedStaticMeshDraw& Item,
-			std::shared_ptr<const RendererPrivate::FMeshPassPipeline>& InOutPipeline,
+			RendererPrivate::FMeshPassShaderBindings& InOutPipeline,
 			const RendererPrivate::FMeshPassProcessor& Processor
 		) -> bool;
 		struct FState;

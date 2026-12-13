@@ -137,11 +137,10 @@ namespace Durin
 		{
 			const FPreparedStaticMeshPrimitive* Primitive = nullptr;
 			FPreparedSurfaceMaterial Material;
-			std::shared_ptr<const FMeshPassPipeline> Pipeline;
+			FMeshPassShaderBindings ShaderBindings;
 			std::vector<FRHIUniformBufferRange> Collections;
 			FRHIUniformBufferRange Transform;
 			FRHIUniformBufferRange Id;
-			const FMeshDrawCommand* Command = nullptr;
 		};
 	}
 
@@ -211,9 +210,8 @@ namespace Durin
 		bool bReady = true;
 		bool bFrameDependent = false;
 		FMeshDrawCommandBindingCache BindingCache;
-		FDynamicMeshDrawCommandStorage DrawCommands;
 		FParallelMeshDrawCommandPass CommandPass({EMeshPipelinePass::HitProxy});
-		FDynamicPassMeshDrawListContext BindingContext(DrawCommands, CommandPass, BindingCache);
+		FDynamicPassMeshDrawListContext BindingContext(CommandPass, BindingCache);
 		auto LocalProcessor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::HitProxy, &BindingContext);
 		ForEachBasePassBucket(Prepared, [&](const auto& Bucket, EMeshBasePass) {
 			for (const auto& Draw : Bucket)
@@ -242,7 +240,7 @@ namespace Durin
 				bFrameDependent |= View.MaterialTimeSeconds < 0.0 && Shaders.MaterialShaders.UsesMaterialView();
 				if (!SurfaceMaterials.Ensure_RenderThread(Draw.Command->Material, ESurfaceMaterialPass::MaskedShadow)
 					|| !SurfaceMaterials.Prepare_RenderThread(Commands, Draw.Command->Material, ESurfaceMaterialPass::MaskedShadow, {}, nullptr, nullptr, Item.Material)) { bReady = false; break; }
-				if (!Processor.PreparePipeline(Batch, Shaders, Item.Primitive->CollectedBinding->Declaration, Item.Pipeline)) { bReady = false; break; }
+				if (!Processor.PreparePipeline(Batch, Shaders, Item.Primitive->CollectedBinding->Declaration, Item.ShaderBindings)) { bReady = false; break; }
 				if (!Factory->SupportsGPUScene()) Item.Transform = PrepareFallbackPrimitiveUniform(Commands, *Item.Primitive);
 				const auto It = Ids.find(Item.Primitive->PrimitiveId.Value);
 				struct FIdUniform { std::array<uint32, 4> Id; FVector4f ViewOrigin; };
@@ -264,13 +262,12 @@ namespace Durin
 					}
 				if (!bReady) break;
 				const FResolvedStaticMeshView::FMaterialUniform Material{Item.Material.Surface, Item.Material.Uniform, Collections};
-				FMeshDrawCommandBuildInput Input{Commands, *Item.Primitive, Draw, Item.Pipeline, Material,
+				FMeshDrawCommandBuildInput Input{Commands, *Item.Primitive, Draw, Item.ShaderBindings, Material,
 					Item.Transform, ViewUniform, {}, Item.Id};
                 const auto& GPU = SceneData.GPUScenePrimitives[Draw.PrimitiveIndex];
                 if (Factory->SupportsGPUScene() && GPU.Buffers)
                 { Input.GPUScene = GPU.Buffers->GetShaderParameters(); Input.InstanceIdOffset = GPU.InstanceIdOffset; }
 				if (!LocalProcessor->BuildMeshDrawCommands(Batch, Input)) { bReady = false; break; }
-				Item.Command = CommandPass.GetMeshDrawCommands().back().Command;
 				Draws.push_back(std::move(Item));
 			}
 		});
@@ -351,13 +348,12 @@ namespace Durin
 		Raster.ColorClearValues[0] = FClearValueBinding(0.f, 0.f, 0.f, 0.f);
 		Raster.DepthStencilClearValue = FClearValueBinding(View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.f : 1.f, 0u);
 		Graph.AddRasterPass(RDG_EVENT_NAME("HitProxies"), Pass,
-			[Params = &Pass.Get(), &View, &Draws, &bReady, &OverlayPipelines, &OverlayOrder,
+			[Params = &Pass.Get(), &View, &CommandPass, &bReady, &OverlayPipelines, &OverlayOrder,
 			 &Request, &OverlayIds, &OverlayFragment](FRHICommandListImmediate& Cmd) {
 				Cmd.SetViewport(float(View.ViewRect.X), float(View.ViewRect.Y), 0.f, float(View.ViewRect.X + View.ViewRect.Width), float(View.ViewRect.Y + View.ViewRect.Height), 1.f);
-				for (const auto& Item : Draws)
+				for (const auto& Visible : CommandPass.GetMeshDrawCommands())
 				{
-					const auto* Command = Item.Command;
-					if (!Command || !Command->SubmitDraw(Cmd)) { bReady = false; return; }
+					if (!Visible.SubmitDraw(Cmd)) { bReady = false; return; }
 				}
 				if (Params->OverlayVertices.Buffer)
 				{

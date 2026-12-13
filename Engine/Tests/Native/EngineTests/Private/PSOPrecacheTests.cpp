@@ -1,4 +1,5 @@
 #include "MaterialRenderProxyUpdateTestSupport.h"
+#include "PSOPrecache.h"
 #include "PSOPrecacheComponent.h"
 #include "PSOPrecacheMaterial.h"
 #include "Renderers/MeshVertexFactory.h"
@@ -946,6 +947,7 @@ TEST(FPSOPrecacheTests, LargeOptionalCoverageAndComponentSetsDoNotRejectRequired
     EXPECT_TRUE(Component.IsReadyForProxyCreation());
 }
 
+#if PSO_PRECACHING_VALIDATE
 TEST(FPSOPrecacheTests, FullPSOValidationDistinguishesMissLateHitAndFailureWithProvenance)
 {
     using namespace Durin;
@@ -1008,6 +1010,7 @@ TEST(FPSOPrecacheTests, MaterialSubmissionPublishesValidationBeforeReleasingNati
     ASSERT_TRUE(Request.GetProgress().bRequiredReady);
     EXPECT_EQ(Check(Pipelines.Describe(Ready).GetComputeInitializer(), 9).Result, EResult::Hit);
 }
+#endif
 
 TEST(FPSOPrecacheTests, PendingRequiredCollectionRemainsBoundedAcrossPumps)
 {
@@ -1050,6 +1053,7 @@ TEST(FPSOPrecacheTests, ImmediateCollectionsReturnTheirSlotWithinTheSamePump)
     for (const auto& Request : Requests) EXPECT_TRUE(Request.GetProgress().bRequiredReady);
 }
 
+#if PSO_PRECACHING_VALIDATE
 TEST(FPSOPrecacheTests, RejectedBatchWithdrawsValidationForRequiredAndOptionalPSOs)
 {
     using namespace Durin; using namespace PSOPrecacheValidation;
@@ -1124,6 +1128,7 @@ TEST(FPSOPrecacheTests, AbandonedMaterialRequestStillObservesSharedCompilationOu
     EXPECT_EQ(Outcome.GetState(), ERHIPipelineState::Ready);
     EXPECT_EQ(Check(Data.GetComputeInitializer(), 2).Result, EResult::Hit);
 }
+#endif
 
 TEST(FPSOPrecacheTests, InitializerCopiesRetainNativeInputsWithoutACollectorOwner)
 {
