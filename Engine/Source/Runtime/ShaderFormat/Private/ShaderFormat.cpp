@@ -1,4 +1,6 @@
 #include "ShaderFormat.h"
+#include "ShaderCore.h"
+#include "RHIResources.h"
 #include "MetalShaderFormat.h"
 #include "VulkanShaderFormat.h"
 #include "Hash/CanonicalHash.h"

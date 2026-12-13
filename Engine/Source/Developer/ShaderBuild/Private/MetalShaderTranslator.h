@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Shader/ShaderCompilerCore.h"
+#include "ShaderCore.h"
 #include "ShaderBuildAPI.h"
 
 namespace Durin

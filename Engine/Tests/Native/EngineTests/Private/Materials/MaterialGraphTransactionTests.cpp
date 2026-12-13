@@ -1,4 +1,5 @@
 #include "DObject/Class.h"
+#include "Texture/Texture2D.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/Package.h"
 #include "Editor/EditorTransactionTestSupport.h"

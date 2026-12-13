@@ -1,4 +1,7 @@
 #include "AssetRegistry/Publication.h"
+#include "Texture/TextureCube.h"
+#include "Texture/Texture2D.h"
+#include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
 #include "DObject/PackageFormat.h"
 #include "FileHelpers.h"

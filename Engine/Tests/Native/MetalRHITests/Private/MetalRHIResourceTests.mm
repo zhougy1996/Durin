@@ -1,4 +1,5 @@
 #include "NativeRHIExecutionTestSupport.h"
+#include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
 #include "MetalShaderFixture.h"
 #import <Metal/Metal.h>

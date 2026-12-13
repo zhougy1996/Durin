@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Texture/TextureDefines.h"
 
 #include "AssetForgeBuiltinsAPI.h"
 #include "Texture/Texture2D.h"

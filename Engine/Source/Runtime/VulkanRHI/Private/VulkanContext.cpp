@@ -4,6 +4,7 @@
 #include "Backend/RHICompletionBackend.h"
 
 #include "RHIResources.h"
+#include "RHITransition.h"
 
 #include "VulkanDynamicRHI.h"
 #include "VulkanDevice.h"

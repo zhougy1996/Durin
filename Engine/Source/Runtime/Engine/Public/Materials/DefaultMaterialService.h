@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RHITextureReference.h"
 
 #include "EngineAPI.h"
 #include "DObject/StrongObjectPtr.h"

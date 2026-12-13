@@ -4,6 +4,7 @@
 #include "Backend/RHICreation.h"
 #include "MetalResourceDescriptors.h"
 #include "RHIShaderParameters.h"
+#include "RHIResources.h"
 #include <dispatch/dispatch.h>
 
 namespace Durin

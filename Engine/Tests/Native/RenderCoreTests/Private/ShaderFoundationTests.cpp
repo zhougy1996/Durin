@@ -13,6 +13,8 @@
 #include "Shader/ShaderParameterSchema.h"
 #include "Shader/ShaderParameterMetadataBuilder.h"
 #include "Shader/ShaderCompilerCore.h"
+#include "RHIResources.h"
+#include "ShaderCore.h"
 #include "MetalShaderFormat.h"
 #include "ShaderBuild/ShaderPaths.h"
 #include "Shader/ShaderMapPreparation.h"

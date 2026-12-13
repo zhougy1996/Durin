@@ -1,4 +1,5 @@
 #include "MetalShaderFormat.h"
+#include "ShaderCore.h"
 #include "MetalShaderTranslator.h"
 
 #if defined(__APPLE__)

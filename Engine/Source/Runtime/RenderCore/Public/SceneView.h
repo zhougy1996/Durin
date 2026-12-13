@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RHITextureReference.h"
 #include "RenderCoreAPI.h"
 #include "RHIFeatureLevel.h"
 

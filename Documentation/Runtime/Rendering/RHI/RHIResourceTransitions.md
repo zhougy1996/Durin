@@ -7,6 +7,7 @@ Modules: RHI, VulkanRHI
 
 ## Portable Access Contract
 
+`RHIAccess.h` defines access flags, layouts, aspects and subresource ranges.
 `ERHIAccess` describes how an RHI resource was last used and how it will be
 used next. Callers express portable intent; Vulkan pipeline stages, access
 masks, image layouts, dependency flags, and native handles remain
@@ -31,6 +32,9 @@ does not match it. `RequiredAfter` becomes the tracked state only after the
 complete transition batch has validated and its barrier has been recorded.
 
 ## Exact Transition Descriptors
+
+Include `RHITransition.h` for buffer and texture handoffs. The split-barrier
+object remains in `Experimental/RHITransition.h`.
 
 `FRHIBufferTransition` names a nonempty byte range with `Offset` and `Size`.
 `FRHITextureTransition` names nonempty color, depth, or stencil aspects and an
@@ -250,7 +254,8 @@ transient allocation, and later queue scheduling is owned by the
 
 ## Related Code
 
-- `Engine/Source/Runtime/RHI/Public/RHIResources.h`
+- `Engine/Source/Runtime/RHI/Public/RHIAccess.h`
+- `Engine/Source/Runtime/RHI/Public/RHITransition.h`
 - `Engine/Source/Runtime/RHI/Public/RHIContext.h`
 - `Engine/Source/Runtime/RHI/Public/RHICommandList.h`
 - `Engine/Source/Runtime/RHI/Private/RHIResources.cpp`

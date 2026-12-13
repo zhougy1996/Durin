@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RHITransition.h"
 #include "CoreGlobals.h"
 #include "Asset/AssetCompilingManager.h"
 #include "DynamicRHI.h"

@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "Texture/Texture2DData.h"
 #include "Texture/Texture2DBuild.h"
 
 #if DURIN_WITH_EDITORONLY_DATA

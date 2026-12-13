@@ -4,6 +4,13 @@
 
 namespace Durin
 {
+	struct FShaderCode;
+	struct FRHIShaderCreateDesc;
+	class FRHIResource;
+	class FRHIShader;
+	class FRHIUniformBuffer;
+	class FRHITextureReference;
+
 	struct FRHITextureDesc;
 	struct FRHITextureCreateDesc;
 	struct FRHIBufferCreateDesc;
@@ -22,4 +29,9 @@ namespace Durin
 	class FRHIBuffer;
 	class FRHITextureView;
 	class FRHIBufferView;
+
+	using FShaderRHIRef = TRefCountPtr<FRHIShader>;
+	using FRHITextureReferenceRef = TRefCountPtr<FRHITextureReference>;
+	using FBufferRHIRef = TRefCountPtr<FRHIBuffer>;
+	using FTextureRHIRef = TRefCountPtr<FRHITexture>;
 }

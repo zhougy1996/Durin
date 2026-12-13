@@ -1,4 +1,5 @@
 #include "Renderers/DirectionalShadowRenderer.h"
+#include "RHITransition.h"
 #include "Renderers/ViewRenderTelemetry.h"
 #include "Renderers/RenderStageTimings.h"
 

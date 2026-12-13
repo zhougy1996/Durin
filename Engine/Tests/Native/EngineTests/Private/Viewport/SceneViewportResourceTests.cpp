@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
 
 #include "Client/SceneViewport.h"

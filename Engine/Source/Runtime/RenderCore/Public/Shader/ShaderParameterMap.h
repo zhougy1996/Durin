@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "RenderCoreAPI.h"
-#include "RHIResources.h"
+#include "RHIShaderBindingLayout.h"
 #include "RHIShaderParameters.h"
 #include "Shader/ShaderDiagnostics.h"
 

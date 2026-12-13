@@ -1,4 +1,5 @@
 #include "Shader/IShaderBuildModule.h"
+#include "ShaderCore.h"
 
 #include "DynamicRHI.h"
 #include "RHIGlobals.h"

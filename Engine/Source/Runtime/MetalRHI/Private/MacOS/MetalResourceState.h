@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RHITransition.h"
 #include "RHIResources.h"
 
 namespace Durin

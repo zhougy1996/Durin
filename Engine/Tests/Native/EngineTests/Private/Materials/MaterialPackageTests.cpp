@@ -1,4 +1,6 @@
 #include "MaterialResourceTestSupport.h"
+#include "Texture/Texture.h"
+#include "Texture/Texture2D.h"
 #include "Materials/MaterialCompileTestSupport.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialShaderMap.h"

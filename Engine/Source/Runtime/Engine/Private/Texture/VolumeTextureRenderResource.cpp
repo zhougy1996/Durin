@@ -1,4 +1,5 @@
 #include "Texture/VolumeTextureRenderResource.h"
+#include "RHITransition.h"
 
 #include "DynamicRHI.h"
 #include "RHICommandList.h"

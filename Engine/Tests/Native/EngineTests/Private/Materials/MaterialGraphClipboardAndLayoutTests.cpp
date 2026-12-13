@@ -1,4 +1,5 @@
 #include "DObject/Package.h"
+#include "Texture/Texture2D.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Graph/MaterialEditingOperations.h"
 #include "Graph/MaterialGraphCommands.h"

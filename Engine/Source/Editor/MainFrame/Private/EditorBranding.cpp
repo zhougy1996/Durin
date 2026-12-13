@@ -1,4 +1,5 @@
 #include "EditorBranding.h"
+#include "RHITransition.h"
 
 #include "DynamicRHI.h"
 #include "Image/ImageDecoder.h"

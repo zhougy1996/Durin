@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Asset/CookedAsset.h"
+#include "Texture/Texture2DData.h"
 #include "EngineAPI.h"
 #include "Misc/Build.h"
 #if DURIN_WITH_EDITORONLY_DATA

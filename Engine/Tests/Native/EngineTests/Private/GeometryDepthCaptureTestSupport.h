@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RHITransition.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"
 

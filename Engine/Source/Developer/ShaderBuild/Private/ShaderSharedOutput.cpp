@@ -1,4 +1,5 @@
 #include "ShaderFormat.h"
+#include "ShaderCore.h"
 #include "ShaderSharedOutput.h"
 #include "ShaderBuildSession.h"
 #include "Shader/ShaderCompiledOutput.h"

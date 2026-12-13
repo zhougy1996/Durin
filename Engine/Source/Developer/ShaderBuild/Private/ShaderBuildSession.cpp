@@ -1,4 +1,5 @@
 #include "BuildServiceBackendPrivate.h"
+#include "RHIResources.h"
 
 #include "CacheDispatchPrivate.h"
 #include "ShaderBuildSession.h"

@@ -1,4 +1,5 @@
 #include "VulkanTestSupport.h"
+#include "RHITransition.h"
 
 #include "VulkanRHIPrivate.h"
 #include "Threading/RunnableThread.h"

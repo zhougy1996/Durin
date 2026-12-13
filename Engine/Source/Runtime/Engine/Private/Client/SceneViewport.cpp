@@ -1,4 +1,5 @@
 #include "Client/SceneViewport.h"
+#include "RHITransition.h"
 #include "Client/SceneViewportRendering.h"
 #include "Rendering/ViewportPresentation.h"
 #include "DynamicRHI.h"

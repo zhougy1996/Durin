@@ -1,4 +1,5 @@
 #include "CoreMinimal.h"
+#include "Texture/TextureCube.h"
 #include "Tasks/TaskScheduler.h"
 #include "Async/AsyncFileHandle.h"
 #include "Asset/Asset.h"

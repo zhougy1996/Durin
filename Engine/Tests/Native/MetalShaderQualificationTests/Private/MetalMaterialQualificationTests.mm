@@ -2,6 +2,7 @@
 #import <Metal/Metal.h>
 
 #include "Materials/MaterialExpressionBuild.h"
+#include "ShaderCore.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialShaderMap.h"
 #include "ShaderBuild/ShaderPaths.h"

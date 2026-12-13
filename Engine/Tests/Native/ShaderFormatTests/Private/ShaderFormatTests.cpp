@@ -1,4 +1,6 @@
 #include "MetalShaderFormat.h"
+#include "RHIResources.h"
+#include "ShaderCore.h"
 #include "VulkanShaderFormat.h"
 #include <gtest/gtest.h>
 

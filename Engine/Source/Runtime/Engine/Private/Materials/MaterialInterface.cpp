@@ -5,6 +5,8 @@
 #include "Materials/MaterialExpressionEditing.h"
 #include "Materials/MaterialFunction.h"
 #include "Shader/ShaderCompilerCore.h"
+#include "Texture/Texture.h"
+#include "ShaderCore.h"
 #include "Components/PrimitiveComponent.h"
 #include "Materials/MaterialShaderMap.h"
 #include "MaterialPreparationQueue.h"

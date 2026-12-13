@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "RHITransition.h"
 
 #include "DynamicRHI.h"
 #include "RHIGlobals.h"

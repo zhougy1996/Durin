@@ -1,4 +1,5 @@
 #include "DObject/Package.h"
+#include "Texture/TextureCube.h"
 #include "Asset/Load.h"
 #include "DObject/Archive.h"
 #include "Misc/UnifiedError.h"

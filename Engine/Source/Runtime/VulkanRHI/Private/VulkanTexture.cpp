@@ -1,4 +1,5 @@
 #include "Backend/RHITextureUpload.h"
+#include "RHITransition.h"
 #include "Backend/RHICreation.h"
 #include "Backend/RHIValidation.h"
 #include "Backend/RHICompletionBackend.h"

@@ -1,4 +1,5 @@
 #include "Renderers/SurfaceMaterial.h"
+#include "RHITextureReference.h"
 #include "GPUScene.h"
 #include "Profiling/Profiling.h"
 #include "Shader/ShaderCookedLibrary.h"

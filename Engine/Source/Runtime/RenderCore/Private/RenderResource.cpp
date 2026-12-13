@@ -1,4 +1,5 @@
 #include "RenderResource.h"
+#include "RHITextureReference.h"
 
 #include "DynamicRHI.h"
 #include "RHICommandList.h"

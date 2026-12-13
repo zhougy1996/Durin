@@ -1,4 +1,6 @@
 #include "RDGBuilderInternal.h"
+#include "RHITransition.h"
+#include "RHITextureReference.h"
 #include "RDGTextureView.h"
 #include "Backend/RHIValidation.h"
 #include "Misc/Time.h"

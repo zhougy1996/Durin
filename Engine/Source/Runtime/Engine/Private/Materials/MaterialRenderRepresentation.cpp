@@ -1,4 +1,5 @@
 #include "Materials/MaterialRenderTypes.h"
+#include "RHITextureReference.h"
 #include "Hash/XxHash.h"
 
 namespace Durin

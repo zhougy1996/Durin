@@ -89,7 +89,7 @@
         "Public/Texture/TextureSourceFormat.h",
         "Public/Texture/Texture.h",
         "Public/Texture/Texture2D.h",
-        "Public/Texture/Texture2DData.h",
+        "Public/Texture/TextureDefines.h",
         "Public/Texture/TextureCube.h",
         "Public/Texture/TextureCubeData.h",
         "Public/Texture/VolumeTexture.h",

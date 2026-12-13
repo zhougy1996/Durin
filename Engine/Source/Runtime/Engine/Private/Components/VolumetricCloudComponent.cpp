@@ -1,4 +1,5 @@
 #include "Components/VolumetricCloudComponent.h"
+#include "RHITextureReference.h"
 
 #include "Asset/Load.h"
 #include "DObject/Property.h"

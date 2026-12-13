@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "RHIAPI.h"
-#include "RHIResources.h"
+#include "../RHITransition.h"
 
 namespace Durin
 {

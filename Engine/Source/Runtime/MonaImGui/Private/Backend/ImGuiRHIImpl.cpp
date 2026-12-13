@@ -16,6 +16,7 @@
 #include "Shader/Shader.h"
 #include "Shader/ShaderCookedLibrary.h"
 #include "Shader/ShaderCompilerCore.h"
+#include "RHITransition.h"
 #include "Widgets/MWindow.h"
 
 namespace Durin::MonaImGui

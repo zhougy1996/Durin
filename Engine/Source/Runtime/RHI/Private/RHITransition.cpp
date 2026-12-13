@@ -1,4 +1,5 @@
 #include "Experimental/RHITransition.h"
+#include "RHIResources.h"
 
 namespace Durin
 {

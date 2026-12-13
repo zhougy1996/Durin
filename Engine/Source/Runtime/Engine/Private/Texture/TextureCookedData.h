@@ -5,6 +5,8 @@
 #include "DObject/Archive.h"
 
 #include "Asset/BulkData.h"
+#include "Asset/Cook.h"
+#include "Texture/Texture.h"
 #include "Logging/LogMacros.h"
 #include "Serialization/Archive.h"
 #include "Texture/TextureDerivedData.h"

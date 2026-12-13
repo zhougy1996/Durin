@@ -1,4 +1,5 @@
 #include "MaterialDiagnosticSources.h"
+#include "ShaderCore.h"
 #include "Tasks/TaskScheduler.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Materials/MaterialCompilation.h"

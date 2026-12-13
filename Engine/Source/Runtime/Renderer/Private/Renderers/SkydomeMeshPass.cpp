@@ -17,6 +17,7 @@
 #include "RHICommandList.h"
 #include "Shader/GlobalShader.h"
 #include "Shader/ShaderCompilerCore.h"
+#include "ShaderCore.h"
 
 namespace Durin
 {

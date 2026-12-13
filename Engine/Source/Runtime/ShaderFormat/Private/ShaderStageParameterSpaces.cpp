@@ -1,4 +1,5 @@
 #include "ShaderFormat.h"
+#include "ShaderCore.h"
 
 namespace Durin::ShaderFormat
 {

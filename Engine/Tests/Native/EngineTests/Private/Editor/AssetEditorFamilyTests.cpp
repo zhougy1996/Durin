@@ -1,4 +1,5 @@
 #include "ObjectTools.h"
+#include "Texture/Texture2D.h"
 #include "PackageTools.h"
 #include "Transactions/Transactor.h"
 #include "Thumbnail/AssetThumbnailTestFixtures.h"

@@ -1,4 +1,5 @@
 #include "RenderGraphAssertionTestSupport.h"
+#include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
 #include "Shader/GlobalShader.h"
 #include "NativeAssetRuntimeTestSupport.h"

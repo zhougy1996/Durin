@@ -1,4 +1,5 @@
 #include "NativePropertyControlTestSupport.h"
+#include "Texture/Texture.h"
 #include "DObject/Package.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Graph/MaterialEditorPreviewParameter.h"

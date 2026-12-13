@@ -1,6 +1,8 @@
 #include "BuildCacheRecordPrivate.h"
 #include "MetalShaderFormat.h"
 #include "Shader/ShaderCompilerCore.h"
+#include "RHIResources.h"
+#include "ShaderCore.h"
 #include "ShaderBuild/ShaderPaths.h"
 
 #include "CoreGlobals.h"

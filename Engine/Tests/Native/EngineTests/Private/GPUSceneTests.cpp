@@ -1,4 +1,5 @@
 #include "MeshDrawCommandTestSupport.h"
+#include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
 #include "Tasks/Task.h"
 #include "GPUScene.h"

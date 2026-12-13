@@ -1,4 +1,6 @@
 #include "RDGParameterTestSupport.h"
+#include "RHIResources.h"
+#include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
 #include "RDGCompileTestSupport.h"
 #include "../../RDGTestAccess.h"

@@ -1,4 +1,5 @@
 #include "ShaderLibraryProducer.h"
+#include "ShaderCore.h"
 #include "MetalLibraryBuild.h"
 #include "Hash/CanonicalHash.h"
 #include "ShaderBuildVersion.h"

@@ -1,4 +1,5 @@
 #include "Shader/MaterialShader.h"
+#include "ShaderCore.h"
 #include "MaterialShaderRegistrationTestFixture.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpression.h"

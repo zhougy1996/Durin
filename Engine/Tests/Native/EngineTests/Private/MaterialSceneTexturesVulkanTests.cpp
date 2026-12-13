@@ -11,6 +11,8 @@
 #include "Shader/ShaderMapPreparation.h"
 #include "Resources/FullscreenGeometryResources.h"
 #include "Shader/ShaderCompilerCore.h"
+#include "RHITransition.h"
+#include "ShaderCore.h"
 #include <glm/gtc/packing.hpp>
 #include <gtest/gtest.h>
 

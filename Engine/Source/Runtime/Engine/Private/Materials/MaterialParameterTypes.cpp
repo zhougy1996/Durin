@@ -1,4 +1,8 @@
 #include "Materials/MaterialProgramCompiler.h"
+#include "Texture/Texture.h"
+#include "Texture/TextureCube.h"
+#include "Texture/Texture2D.h"
+#include "RHITextureReference.h"
 #include "MaterialParameterValidation.h"
 #include "Materials/MaterialTypes.h"
 #include "Materials/MaterialParameterValues.h"

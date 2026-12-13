@@ -1,4 +1,6 @@
 #include "NativeRHIExecutionTestSupport.h"
+#include "ShaderFormat.h"
+#include "RHITransition.h"
 #include "MetalShaderFixture.h"
 #include "MetalBuffer.h"
 #include "MetalShaderStatistics.h"

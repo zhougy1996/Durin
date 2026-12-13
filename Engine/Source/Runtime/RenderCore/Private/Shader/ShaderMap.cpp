@@ -1,4 +1,6 @@
 #include "Shader/Shader.h"
+#include "ShaderFormat.h"
+#include "ShaderCore.h"
 #include "Hash/CanonicalHash.h"
 #include "DynamicRHI.h"
 #include "RHIGlobals.h"

@@ -4,6 +4,7 @@
 
 #include "Misc/Build.h"
 #if DURIN_WITH_EDITORONLY_DATA
+#include "Asset/CookedAsset.h"
 
 #include "Texture/TextureCubeData.h"
 

@@ -1,4 +1,5 @@
 #include "GBufferReadbackTestSupport.h"
+#include "RHITransition.h"
 #include "SceneViewExtension.h"
 #include "TextureCopyReadbackTestSupport.h"
 #include "QualificationViewPreparation.h"

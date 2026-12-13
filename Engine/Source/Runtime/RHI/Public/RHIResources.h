@@ -4,6 +4,9 @@
 #include "Experimental/RHITransientAliasing.h"
 
 #include "RHIAPI.h"
+#include "RHIAccess.h"
+#include "RHIFwd.h"
+#include "RHIShaderBindingLayout.h"
 #include "RHIDefinitions.h"
 #include "PixelFormat.h"
 #include "RHIPresentation.h"
@@ -12,17 +15,10 @@
 
 namespace Durin
 {
-	class FRHICommandListImmediate;
-	class FRHIBuffer;
-	class FRHIUniformBuffer;
 	class FRHIBufferUploadData;
 	class FRHIBufferMappedWrite;
-	class IRHICommandContext;
-	class FRHICommandListBase;
-	class FRHITextureView;
 	class FDynamicRHI;
 	struct FRHICapabilities;
-	class FTextureReference;
 
 	// Identifies the concrete resource category tracked by the RHI lifetime system.
 	enum class ERHIResourceType : uint8
@@ -39,17 +35,6 @@ namespace Durin
 		VertexDeclaration,
 		PipelineState,
 		GPUTimingQuery,
-	};
-
-	// Identifies the descriptor category expected by a shader resource binding.
-	enum class ERHIBindingType : uint8
-	{
-		UniformBuffer = 0,
-		Texture = 1,
-		Sampler = 2,
-		UniformBufferDynamic = 3,
-		StorageBuffer = 4,
-		StorageImage = 5,
 	};
 
 	// Provides thread-safe intrusive lifetime tracking for backend-owned GPU resources.
@@ -246,89 +231,6 @@ namespace Durin
 		static std::atomic<uint64> InvalidRecordingCount;
 	};
 
-	// Defines a byte range of push constants visible to selected shader stages.
-	struct FPushConstantRange
-	{
-		EShaderStageFlags StageFlags;
-		uint32 Offset;
-		uint32 Size;
-
-		auto operator==(const FPushConstantRange&) const -> bool = default;
-	};
-
-	enum class EShaderResourceShape : uint8
-	{
-		Unknown, Buffer, Texture1D, Texture2D, Texture2DArray, Texture3D, TextureCube,
-		TextureCubeArray, Texture2DMS, Texture2DMSArray, Texture1DArray
-	};
-
-	// Compiler offsets within a constant buffer, independent of C++ parameter storage.
-	struct FShaderConstantMember
-	{
-		std::string Name;
-		uint32 Offset = 0;
-		uint32 Size = 0;
-		auto operator==(const FShaderConstantMember&) const -> bool = default;
-	};
-
-	// Describes one resource binding reflected from a compiled shader stage.
-	struct FShaderResourceBinding
-	{
-		std::string Name;
-		EShaderStageFlags StageFlags = EShaderStageFlags::None;
-		uint32 SetIndex = 0;
-		uint32 BindingIndex = 0;
-		ERHIBindingType Type = ERHIBindingType::UniformBuffer;
-		uint32 ArraySize = 1;
-		EShaderResourceShape ResourceShape = EShaderResourceShape::Unknown;
-		uint32 ConstantBufferSize = 0;
-		std::vector<FShaderConstantMember> ConstantMembers;
-
-		auto operator==(const FShaderResourceBinding& Other) const -> bool
-		{
-			return Name == Other.Name
-				&& StageFlags == Other.StageFlags
-				&& SetIndex == Other.SetIndex
-				&& BindingIndex == Other.BindingIndex
-				&& Type == Other.Type
-				&& ArraySize == Other.ArraySize && ResourceShape == Other.ResourceShape
-				&& ConstantBufferSize == Other.ConstantBufferSize && ConstantMembers == Other.ConstantMembers;
-		}
-	};
-
-	// Aggregates descriptor bindings and push-constant ranges for compiled shader code.
-	struct FShaderReflectionData
-	{
-		std::vector<FShaderResourceBinding> ResourceBindings;
-		std::vector<FPushConstantRange> PushConstantRanges;
-		uint64 StaticSlotLayoutId = 0;
-	};
-
-	// Owns one compiled stage binary and the reflection data needed to bind it.
-	struct FShaderCode
-	{
-		FShaderTargetIdentity Target;
-		EShaderCodeFormat CodeFormat = EShaderCodeFormat::Spirv15;
-		EShaderFrequency Frequency = EShaderFrequency::Vertex;
-		// Reflected [numthreads] for compute; zero for all other stages.
-		std::array<uint32, 3> ComputeThreadGroupSize{};
-		// Source-level entry point requested by the caller, such as `vertexMain`.
-		std::string SourceEntryPoint;
-		// Backend-visible entry point exported by the compiled binary, such as Vulkan SPIR-V `main`.
-		std::string BinaryEntryPoint = "main";
-		std::string DebugName;
-		// Immutable shared bytes survive compiler, session, LRU and waiter lifetimes.
-		FSharedByteBuffer Code;
-		// Bytecode-only hash; complete binding/execution identity is ShaderIdentity.
-		FXxHash128 CodeHash{};
-		FShaderReflectionData Reflection;
-		// Target-tagged immutable bytes; decoded platform maps never persist here.
-		uint32 PlatformDataVersion = 1;
-		FSharedByteBuffer PlatformData;
-		// Set only on an immutable published owner; never trusted without admission validation.
-		FXxHash128 ShaderIdentity{};
-	};
-
 	// Supplies the stable stage and content identity shared by shader instances.
 	enum class ERHIUniformBufferStaticSlot : uint8 { InstanceCulling, Count };
 	struct FRHIShaderStaticSlotLayout
@@ -421,12 +323,7 @@ namespace Durin
 		FRHIShader() = delete;
 		explicit FRHIShader(const FRHIShaderDesc& Desc)
 			: FRHIShader(Desc, {}) {}
-		explicit FRHIShader(const FRHIShaderCreateDesc& Desc)
-			: FRHIShader(Desc, Desc.CodeOwner ? FRHIShaderStaticSlotLayout::FromReflection(Desc.CodeOwner->Reflection) : FRHIShaderStaticSlotLayout{})
-		{
-			EntryPoint = Desc.EntryPoint ? Desc.EntryPoint : "";
-			if (Desc.CodeOwner) ShaderIdentity = Desc.CodeOwner->ShaderIdentity;
-		}
+		RHI_API explicit FRHIShader(const FRHIShaderCreateDesc& Desc);
 
 		auto GetFrequency() const -> EShaderFrequency { return Frequency; }
 		auto GetComputeThreadGroupSize() const -> std::array<uint32, 3>
@@ -770,35 +667,6 @@ namespace Durin
 		ETextureCreateFlags Flags = ETextureCreateFlags::None;
 	};
 
-	// Provides stable counted indirection to a concrete texture allocation.
-	class FRHITextureReference : public FRHITexture
-	{
-	public:
-
-		auto GetReferencedTexture_RenderThread() const -> FRHITexture*
-		{
-			return ReferencedTexture.GetReference();
-		}
-
-	protected:
-		~FRHITextureReference() override = default;
-
-	private:
-		friend class FDynamicRHI;
-		friend class FTextureReference;
-
-		explicit FRHITextureReference(TRefCountPtr<FRHITexture> InTexture)
-			: FRHITexture(ERHIResourceType::TextureReference)
-			, ReferencedTexture(std::move(InTexture))
-		{
-		}
-
-		RHI_API auto SetReferencedTexture_RenderThread(
-			TRefCountPtr<FRHITexture> InTexture) -> void;
-
-		TRefCountPtr<FRHITexture> ReferencedTexture;
-	};
-
 	// Represents a window presentation surface and its backend swapchain state.
 	class FRHIViewport : public FRHIResource
 	{
@@ -839,109 +707,6 @@ namespace Durin
 		DontCare,
 	};
 
-	// Describes the backend-neutral image layout expected at a pass boundary.
-	enum class ERHITextureLayout : uint8
-	{
-		Undefined,
-		ColorAttachment,
-		DepthStencilAttachment,
-		ShaderReadOnly,
-		TransferSource,
-		TransferDestination,
-		General,
-		Present,
-		DepthStencilReadOnly,
-	};
-
-	// Describes backend-neutral resource access intent for transitions and pass boundaries.
-	enum class ERHIAccess : uint32
-	{
-		None = 0,
-		VertexBufferRead = 1u << 0,
-		IndexBufferRead = 1u << 1,
-		GraphicsUniformRead = 1u << 2,
-		ComputeUniformRead = 1u << 3,
-		GraphicsShaderRead = 1u << 4,
-		ComputeShaderRead = 1u << 5,
-		TransferRead = 1u << 6,
-		HostRead = 1u << 7,
-		ColorAttachmentReadWrite = 1u << 8,
-		DepthStencilReadWrite = 1u << 9,
-		GraphicsShaderReadWrite = 1u << 10,
-		ComputeShaderReadWrite = 1u << 11,
-		TransferWrite = 1u << 12,
-		HostWrite = 1u << 13,
-		Present = 1u << 14,
-		IndirectArgumentRead = 1u << 15,
-		DepthStencilRead = 1u << 16,
-		// Single texture subresource: use its tracked source layout and preserve its contents.
-		Tracked = 1u << 30,
-		// Legacy expected-state wildcard: discard contents, but retain tracked synchronization.
-		Discard = 1u << 31,
-	};
-	ENUM_CLASS_FLAGS(ERHIAccess);
-
-	inline constexpr ERHIAccess SampledDepthRead = ERHIAccess::DepthStencilRead | ERHIAccess::GraphicsShaderRead;
-	constexpr bool IsReadOnlyDepthAccess(ERHIAccess Access)
-	{
-		return Access == ERHIAccess::DepthStencilRead || Access == SampledDepthRead;
-	}
-
-	// Selects independently tracked planes of a texture subresource range.
-	enum class ERHITextureAspect : uint8
-	{
-		None = 0,
-		Color = 1u << 0,
-		Depth = 1u << 1,
-		Stencil = 1u << 2,
-	};
-	ENUM_CLASS_FLAGS(ERHITextureAspect);
-
-	// Names an exact, nonempty texture subresource range.
-	struct FRHITextureSubresourceRange
-	{
-		ERHITextureAspect Aspects = ERHITextureAspect::None;
-		uint32 FirstMip = 0;
-		uint32 NumMips = 0;
-		uint32 FirstArrayLayer = 0;
-		uint32 NumArrayLayers = 0;
-
-		auto operator==(const FRHITextureSubresourceRange&) const -> bool = default;
-	};
-
-	// Describes one exact buffer byte-range handoff.
-	struct FRHIBufferTransition
-	{
-		FRHIBuffer* Buffer = nullptr;
-		uint64 Offset = 0;
-		uint64 Size = 0;
-		ERHIAccess ExpectedBefore = ERHIAccess::None;
-		ERHIAccess RequiredAfter = ERHIAccess::None;
-		// Contents may be discarded without removing prior access dependencies.
-		bool bDiscardContents = false;
-
-		RHI_API static auto Whole(FRHIBuffer* Buffer, ERHIAccess ExpectedBefore,
-			ERHIAccess RequiredAfter) -> FRHIBufferTransition;
-		auto operator==(const FRHIBufferTransition&) const -> bool = default;
-	};
-
-	// Describes one exact texture aspect/mip/layer handoff.
-	struct FRHITextureTransition
-	{
-		FRHITexture* Texture = nullptr;
-		FRHITextureSubresourceRange Range{};
-		ERHIAccess ExpectedBefore = ERHIAccess::None;
-		ERHIAccess RequiredAfter = ERHIAccess::None;
-		// Contents may be discarded without removing prior access dependencies.
-		bool bDiscardContents = false;
-
-		RHI_API static auto Whole(FRHITexture* Texture, ERHIAccess ExpectedBefore,
-			ERHIAccess RequiredAfter) -> FRHITextureTransition;
-		auto operator==(const FRHITextureTransition&) const -> bool = default;
-	};
-
-	RHI_API auto GetTextureAspects(EPixelFormat Format) -> ERHITextureAspect;
-	RHI_API auto GetTextureLayoutForAccess(ERHIAccess Access, ERHITextureLayout& OutLayout) -> bool;
 	// Describes one render-pass attachment's format and load/store transitions.
 	struct FRHIAttachmentLayout
 	{
@@ -1167,42 +932,6 @@ namespace Durin
 		FRHIShader* VertexShader = nullptr;
 		FRHIShader* FragmentShader = nullptr;
 		auto operator==(const FBoundShaders&) const -> bool = default;
-	};
-
-	// Describes one resource slot within a descriptor-set layout.
-	struct FBindingLayoutItem
-	{
-		EShaderStageFlags StageFlags;
-		uint32 Slot = 0;
-		ERHIBindingType Type = ERHIBindingType::UniformBuffer;
-		uint32 ArraySize = 1;
-
-		FBindingLayoutItem(EShaderStageFlags InStageFlags, uint32 InSlot, ERHIBindingType InType, uint32 InArraySize = 1)
-			: StageFlags(InStageFlags)
-			, Slot(InSlot)
-			, Type(InType)
-			, ArraySize(InArraySize)
-		{
-		}
-
-		auto operator==(const FBindingLayoutItem&) const -> bool = default;
-	};
-
-	// Defines all resource bindings belonging to one descriptor set.
-	struct FBindingLayout
-	{
-		std::vector<FBindingLayoutItem> BindingLayouts;
-
-		auto operator==(const FBindingLayout&) const -> bool = default;
-	};
-
-	// Describes descriptor sets and push constants shared by a graphics pipeline.
-	struct FPipelineLayoutDesc
-	{
-		std::vector<FBindingLayout> BindingLayouts;
-		std::vector<FPushConstantRange> PushConstantRanges;
-
-		auto operator==(const FPipelineLayoutDesc&) const -> bool = default;
 	};
 
 	// Uniform parameter range, backed by a uniform resource or a native buffer.
@@ -2225,7 +1954,6 @@ namespace Durin
 
 	using FVertexDeclarationRHIRef = TRefCountPtr<FRHIVertexDeclaration>;
 	using FViewportRHIRef = TRefCountPtr<FRHIViewport>;
-	using FTextureRHIRef = TRefCountPtr<FRHITexture>;
 	using FTextureViewRHIRef = TRefCountPtr<FRHITextureView>;
 	class FRHITextureViewCache
 	{
@@ -2236,11 +1964,8 @@ namespace Durin
 		std::mutex Mutex;
 		std::vector<FTextureViewRHIRef> Views;
 	};
-	using FRHITextureReferenceRef = TRefCountPtr<FRHITextureReference>;
 	using FSamplerRHIRef = TRefCountPtr<FRHISampler>;
-	using FBufferRHIRef = TRefCountPtr<FRHIBuffer>;
 	using FBufferViewRHIRef = TRefCountPtr<FRHIBufferView>;
-	using FShaderRHIRef = TRefCountPtr<FRHIShader>;
 	using FGraphicsPipelineStateRHIRef = TRefCountPtr<FRHIGraphicsPipelineState>;
 	using FComputePipelineStateRHIRef = TRefCountPtr<FRHIComputePipelineState>;
 	using FGPUTimingQueryRHIRef = TRefCountPtr<FRHIGPUTimingQuery>;

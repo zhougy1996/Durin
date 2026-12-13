@@ -1,4 +1,5 @@
 #include "MetalBindingPlan.h"
+#include "RHIResources.h"
 #include "MetalShaderFixture.h"
 #include <gtest/gtest.h>
 

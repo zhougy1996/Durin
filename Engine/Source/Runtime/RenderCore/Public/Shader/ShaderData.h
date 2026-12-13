@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RHIFwd.h"
+#include "ShaderCore.h"
 
 #include "Shader/ShaderDiagnostics.h"
 

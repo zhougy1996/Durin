@@ -4,7 +4,7 @@ Summary: Define the source and semantic stability boundary of public RHI headers
 
 Modules: RHI, RenderCore, ShaderFormat, VulkanRHI, MetalRHI
 
-Last reviewed: 2026-11-19
+Last reviewed: 2026-12-13
 
 ## Directory Contract
 
@@ -46,6 +46,18 @@ plumbing are backend-only. Complete/Fail are removed from public facades; CPU
 fixtures publish through simulated backend contexts. Consuming TakeData is a
 protected implementation detail, not a base/buffer client API. Buffer reads borrow
 through Lock/Unlock; texture clients retain TakePixels.
+
+## Resource Header Dependencies
+
+`RHI.h` collects the public resource interfaces. Include `RHIFwd.h` for
+incomplete types and `RHIResources.h` for concrete resource definitions.
+`RHITextureReference.h` defines the counted texture indirection.
+
+`RHIShaderBindingLayout.h` defines reflected bindings and pipeline layout
+values. RHI owns `ShaderCore.h` so ShaderFormat, RenderCore and native backends
+can share `FShaderCode` without depending on a higher-level module.
+`FRHIShaderCreateDesc` retains the immutable owner by pointer. Code that reads
+the owner includes `ShaderCore.h` directly.
 
 ## Frozen Meaning
 

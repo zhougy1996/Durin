@@ -1,4 +1,5 @@
 #include "ShaderOutputCache.h"
+#include "ShaderCore.h"
 
 namespace Durin
 {

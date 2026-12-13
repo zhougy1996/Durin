@@ -1,4 +1,6 @@
 #include "Backend/RHIShaderBufferBinding.h"
+#include "RHITransition.h"
+#include "RHITextureReference.h"
 #include "Backend/RHITextureUpload.h"
 #include "Backend/RHIDynamicBufferWrite.h"
 #include "RHICommandList.h"

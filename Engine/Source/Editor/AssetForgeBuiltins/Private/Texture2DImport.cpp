@@ -1,4 +1,5 @@
 #include "AssetImportTask.h"
+#include "Texture/Texture2D.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
 #include "AssetForge/Builtins/SceneImportData.h"
 #include "AssetForge/Builtins/Texture2DFactory.h"

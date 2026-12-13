@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "RHICompletion.h"
-#include "RHIResources.h"
+#include "RHITransition.h"
 
 namespace Durin
 {

@@ -1,4 +1,6 @@
 #include "FMaterialInstanceEditor.h"
+#include "Texture/Texture.h"
+#include "Texture/TextureCube.h"
 
 #include "Asset/Asset.h"
 #include "Asset/AssetPicker.h"

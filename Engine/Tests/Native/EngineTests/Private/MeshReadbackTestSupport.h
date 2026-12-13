@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RHITransition.h"
 #include "RHIContext.h"
 #include "RHICommandList.h"
 #include "Renderers/MeshDrawCommandStats.h"

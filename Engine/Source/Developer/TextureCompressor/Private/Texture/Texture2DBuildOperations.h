@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Texture/Texture2DData.h"
 
 #include "TextureCompressorAPI.h"
 #include "Texture/Texture2DBuildTypes.h"

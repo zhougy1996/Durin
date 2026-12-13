@@ -1,4 +1,6 @@
 #include "Asset/AssetImportData.h"
+#include "Texture/Texture.h"
+#include "Texture/Texture2D.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "DObject/Package.h"
 #include "MaterialResourceTestSupport.h"

@@ -1,4 +1,5 @@
 #include "Misc/Build.h"
+#include "Texture/TextureCube.h"
 #if DURIN_WITH_EDITORONLY_DATA
 #include "Texture/TextureCubeBuild.h"
 #include "Texture/ITextureCompressorModule.h"

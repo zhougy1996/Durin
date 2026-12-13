@@ -1,4 +1,5 @@
 #include "ShaderBuilder.h"
+#include "ShaderCore.h"
 #include "Tasks/TaskScheduler.h"
 
 #include "MetalLibraryBuild.h"

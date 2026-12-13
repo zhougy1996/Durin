@@ -1,4 +1,5 @@
 #include "DObject/ObjectLifecycle.h"
+#include "Texture/Texture2D.h"
 #include "AssetImportTask.h"
 #include "DObject/StrongObjectPtr.h"
 #include "Import/TextureFileImport.h"

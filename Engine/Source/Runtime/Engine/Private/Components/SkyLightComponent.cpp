@@ -1,4 +1,5 @@
 #include "Components/SkyLightComponent.h"
+#include "RHITextureReference.h"
 
 #include "Asset/Load.h"
 #include "DObject/Property.h"

@@ -3,6 +3,9 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
+#include "DObject/DObjectFwd.h"
+#include "DObject/ObjectMacros.h"
+#include "Image/Image.h"
 #include "RHIDefinitions.h"
 #include "Texture/Texture2DData.h"
 

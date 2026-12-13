@@ -1,4 +1,5 @@
 #include "AssetImportTask.h"
+#include "Texture/TextureCube.h"
 #include "AssetForge/Builtins/TextureCubeImport.h"
 #include "AssetForge/Builtins/TextureCubeFactory.h"
 #include "Asset/AssetImportData.h"

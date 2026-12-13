@@ -1,4 +1,5 @@
 #include "Renderers/SceneRenderer.h"
+#include "RHITextureReference.h"
 #include "Materials/DefaultMaterialService.h"
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"

@@ -1,4 +1,5 @@
 #include "NativeRHIExecutionTestSupport.h"
+#include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
 #include "Tasks/Task.h"
 #include <gtest/gtest.h>

@@ -1,4 +1,5 @@
 #include "UniformBuffer.h"
+#include "RHIResources.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 

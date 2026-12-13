@@ -1,5 +1,7 @@
 #include "Shader/Shader.h"
 #include "ShaderFormat.h"
+#include "RHIResources.h"
+#include "ShaderCore.h"
 
 namespace Durin
 {

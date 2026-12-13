@@ -1,4 +1,5 @@
 #include "Source/SourceReferenceIndex.h"
+#include "Texture/Texture2D.h"
 #include "Texture/TextureTestSupport.h"
 #include "AssetForge/Builtins/Texture2DImport.h"
 #include "Misc/Paths.h"

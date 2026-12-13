@@ -1,4 +1,5 @@
 #include "Shader/ShaderParameterMetadataBuilder.h"
+#include "RHIResources.h"
 #include "Shader/ShaderParameterSchema.h"
 
 namespace Durin

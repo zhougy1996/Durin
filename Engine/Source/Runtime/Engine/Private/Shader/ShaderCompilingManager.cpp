@@ -1,4 +1,5 @@
 #include "Shader/ShaderCompilingManager.h"
+#include "ShaderCore.h"
 #include "Materials/MaterialCompilation.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Threading/RunnableThread.h"

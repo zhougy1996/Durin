@@ -1,4 +1,5 @@
 #include "Shader/GlobalShader.h"
+#include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
 #include "QualificationViewPreparation.h"
 #include <gtest/gtest.h>

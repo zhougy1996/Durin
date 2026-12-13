@@ -1,4 +1,5 @@
 #include "NativeRHIExecutionTestSupport.h"
+#include "RHITransition.h"
 #include "VulkanIntegrationTestFixture.h"
 #include "VulkanTestSupport.h"
 #include "VulkanRHITestEnvironment.h"

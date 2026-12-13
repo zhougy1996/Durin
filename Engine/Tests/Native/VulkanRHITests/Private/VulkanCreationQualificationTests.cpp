@@ -1,4 +1,5 @@
 #include "VulkanPipelinePrecacheTestSupport.h"
+#include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
 #include "VulkanTestSupport.h"
 #include <gtest/gtest.h>

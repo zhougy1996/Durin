@@ -1,7 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "RHIResources.h"
+#include "RHIFwd.h"
+#include "RHIShaderBindingLayout.h"
+#include "ShaderCore.h"
 #include "ShaderFormatAPI.h"
 
 namespace Durin::ShaderFormat

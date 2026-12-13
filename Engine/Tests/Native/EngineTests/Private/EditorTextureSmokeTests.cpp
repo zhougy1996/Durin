@@ -1,4 +1,5 @@
 #include "Editor/AssetEditorTestHost.h"
+#include "RHITextureReference.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "Toolkits/AssetEditorToolkit.h"

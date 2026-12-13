@@ -1,4 +1,5 @@
 #include "Texture/TextureCube.h"
+#include "Asset/Cook.h"
 #include "Logging/LogMacros.h"
 #include "Texture/TextureCookedData.h"
 

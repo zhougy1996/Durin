@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RHITransition.h"
 #include "DynamicRHI.h"
 #include <gtest/gtest.h>
 #include "RHICommandList.h"

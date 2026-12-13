@@ -1,4 +1,5 @@
 #include "NativeAssetRuntimeTestSupport.h"
+#include "Texture/Texture2D.h"
 #include "CacheDispatchPrivate.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "Tasks/Task.h"

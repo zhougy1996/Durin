@@ -1,4 +1,5 @@
 #include "NativeAssetBuildTestSupport.h"
+#include "RHITextureReference.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"

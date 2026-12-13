@@ -1,4 +1,5 @@
 #include "Asset/Load.h"
+#include "Texture/Texture.h"
 #include "Tasks/TaskScheduler.h"
 #include "AssetRegistry/Scan.h"
 #include "Materials/Material.h"

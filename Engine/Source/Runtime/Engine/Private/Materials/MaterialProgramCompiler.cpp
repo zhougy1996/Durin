@@ -1,4 +1,5 @@
 #include "MaterialInstructionEncoding.h"
+#include "Templates/AtomicSharedPtr.h"
 #include "VertexFactory.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Materials/Material.h"

@@ -6,7 +6,9 @@
 #if DURIN_WITH_EDITORONLY_DATA
 
 #include "EngineAPI.h"
-#include "Texture/Texture2DData.h"
+#include "Asset/CookedAsset.h"
+#include "Image/Image.h"
+#include "Texture/TextureDefines.h"
 
 namespace Durin
 {

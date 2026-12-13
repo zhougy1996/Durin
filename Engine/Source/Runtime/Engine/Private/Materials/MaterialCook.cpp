@@ -9,6 +9,7 @@
 
 #include "Asset/Asset.h"
 #include "Asset/CookedPreparation.h"
+#include "Asset/Cook.h"
 #include "Serialization/BinaryFormat.h"
 #include "Asset/CookDependencies.h"
 #include "Asset/Load.h"

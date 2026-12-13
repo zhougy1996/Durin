@@ -1,4 +1,5 @@
 #include "MaterialParameterValidation.h"
+#include "Texture/Texture.h"
 #include "DObject/ObjectDelegates.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialShaderMap.h"

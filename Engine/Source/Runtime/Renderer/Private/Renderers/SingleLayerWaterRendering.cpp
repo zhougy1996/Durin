@@ -6,6 +6,7 @@
 #include "Resources/RenderTargetLayouts.h"
 #include "Resources/TextureSubresourceRange.h"
 #include "Shader/ShaderCompilerCore.h"
+#include "RHIResources.h"
 
 #include "RDG/RDG.h"
 #include "RDG/RDGParameterStruct.h"

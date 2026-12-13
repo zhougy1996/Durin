@@ -1,4 +1,5 @@
 #include "MaterialParameterMutation.h"
+#include "Texture/Texture.h"
 #include "DObject/ObjectDelegates.h"
 #include "MaterialExpressionOwnership.h"
 #include "Materials/MaterialExpressionEditing.h"

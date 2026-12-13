@@ -2,21 +2,22 @@
 
 #include "CoreMinimal.h"
 
-
 #include "DObject/DObjectFwd.h"
 #include "DObject/ObjectMacros.h"
 #include "DObject/ObjectPtr.h"
 #include "Misc/Guid.h"
 #include "EngineAPI.h"
-#include "Texture/Texture2D.h"
-#include "Texture/TextureCube.h"
-#include "RHIResources.h"
+#include "Texture/TextureDefines.h"
+#include "RHITextureReference.h"
 
 #include "MaterialTypes.gen.h"
 
 namespace Durin
 {
 	class DMaterialInterface;
+	class DTexture;
+	class DTextureCube;
+
 	DENUM()
 	enum class EMaterialDomain : uint8 { Surface = 0, PostProcess = 1 };
 	inline constexpr uint32 MaterialMaxStaticBoolDeclarations = 32;

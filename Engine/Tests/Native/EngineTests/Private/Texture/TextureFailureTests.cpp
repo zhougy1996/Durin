@@ -1,4 +1,5 @@
 #include "AssetForge/Builtins/Texture2DFactory.h"
+#include "Texture/Texture2D.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "NativeAssetTestSupport.h"
 #include "Misc/MountPathTestSupport.h"

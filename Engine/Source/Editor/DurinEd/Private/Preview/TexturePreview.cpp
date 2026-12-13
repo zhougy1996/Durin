@@ -10,6 +10,7 @@
 #include "Shader/GlobalShader.h"
 #include "Shader/ShaderCookedLibrary.h"
 #include "Shader/ShaderCompilerCore.h"
+#include "RHITransition.h"
 #include "Texture/Texture2D.h"
 
 namespace Durin

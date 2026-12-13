@@ -1,4 +1,5 @@
 #include "Renderers/SimpleElement/SimpleElementRenderer.h"
+#include "RHITransition.h"
 
 #include "Renderers/EditorAssistance/EditorAssistanceRenderer.h"
 #include "RenderPipelineCreation.h"

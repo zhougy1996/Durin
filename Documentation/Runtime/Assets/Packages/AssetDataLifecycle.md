@@ -332,8 +332,9 @@ are grouped in `TextureBuildInternal.h`. `TextureDerivedDataBuild.h` declares
 the DDC definitions, captured input resolvers, and submission entry points. Cube and
 Texture2D asynchronous seams complete once with `DerivedData::EStatus`, a product
 and an owned diagnostic. Cancellation carries no product or error wrapper; the
-request owner remains alive through callback retirement. `Texture2DData.h` carries source/settings values and CPU platform
-mips; `Texture2DBuildTypes.h` exposes recipe values, while
+request owner remains alive through callback retirement. `TextureDefines.h` declares
+the shared usage, compression quality and alpha mip enums. `Texture2DData.h`
+defines CPU platform mips. `Texture2DBuildTypes.h` exposes recipe values, while
 `Texture2DBuild.h` owns requests, cache identity, persistence controls and
 observations. Texture recipes return `std::expected<Product, Error>` with owned
 recipe products; Cube normalization likewise returns its canonical input by value.

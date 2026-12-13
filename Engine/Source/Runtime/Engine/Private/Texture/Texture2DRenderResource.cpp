@@ -1,4 +1,5 @@
 #include "Texture/Texture2DRenderResource.h"
+#include "RHITransition.h"
 
 #include "DynamicRHI.h"
 #include "RHICommandList.h"

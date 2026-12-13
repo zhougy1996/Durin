@@ -3,22 +3,22 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
-#include "Asset/AssetImportData.h"
-#include "Asset/Cook.h"
 #include "Asset/BulkData.h"
-#include "Asset/EditorBulkData.h"
 #include "DObject/Object.h"
 #include "DObject/ObjectPtr.h"
-#include "RHIResources.h"
+#include "RHIFwd.h"
 #include "RenderingThread.h"
+#if DURIN_WITH_EDITORONLY_DATA
+#include "Asset/AssetImportData.h"
 #include "Texture/TextureSource.h"
+#endif
 
 #include "Texture.gen.h"
 
 namespace Durin
 {
-	struct FTextureSource;
-	class DAssetImportData;
+	struct FCookedPlatformData;
+	class FPackageResourceRequest;
 	class FTextureResource;
 	class FTextureReference;
 	class DTexture;

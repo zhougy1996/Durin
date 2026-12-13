@@ -1,4 +1,5 @@
 #include "Materials/MaterialExpressionParameter.h"
+#include "Texture/Texture2D.h"
 #include "DObject/Class.h"
 #include "DObject/Package.h"
 #include "DObject/ObjectGraphReplacement.h"

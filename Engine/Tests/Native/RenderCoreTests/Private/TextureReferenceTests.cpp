@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "RHITextureReference.h"
 #include "Tasks/TaskScheduler.h"
 
 #include "CoreGlobals.h"

@@ -1,4 +1,6 @@
 #include "Tasks/Task.h"
+#include "RHITransition.h"
+#include "ShaderCore.h"
 #include "Tasks/TaskScheduler.h"
 #include "Backend/RHITextureUpload.h"
 #include "Backend/RHIDynamicBufferPagePool.h"

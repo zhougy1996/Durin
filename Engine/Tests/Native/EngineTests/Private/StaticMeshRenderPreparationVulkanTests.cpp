@@ -1,4 +1,6 @@
 #include "PreDisplayReadbackTestSupport.h"
+#include "RHITransition.h"
+#include "ShaderCore.h"
 #include "Tasks/TaskScheduler.h"
 #include "Tasks/Task.h"
 #include "GBufferGraphOutput.h"

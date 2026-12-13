@@ -1,5 +1,6 @@
 #pragma once
 #include "Materials/MaterialInterface.h"
+#include "Asset/CookedAsset.h"
 #include "Materials/MaterialProgramCompiler.h"
 
 namespace Durin

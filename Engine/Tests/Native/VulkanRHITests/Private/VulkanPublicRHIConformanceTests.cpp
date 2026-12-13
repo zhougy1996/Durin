@@ -1,4 +1,6 @@
 #include "NativeRHIExecutionTestSupport.h"
+#include "RHITransition.h"
+#include "ShaderCore.h"
 #include "Tasks/TaskScheduler.h"
 #include "VulkanIntegrationTestFixture.h"
 #include "VulkanPipelinePrecacheTestSupport.h"

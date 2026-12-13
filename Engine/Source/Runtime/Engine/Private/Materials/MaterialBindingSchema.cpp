@@ -1,4 +1,5 @@
 #include "Materials/MaterialBindingSchema.h"
+#include "ShaderCore.h"
 #include "MaterialTranslatedProgram.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Shader/MaterialShader.h"

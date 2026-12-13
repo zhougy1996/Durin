@@ -1,4 +1,5 @@
 #include "ShaderFormat.h"
+#include "ShaderCore.h"
 #include "Shader/ShaderCompiledOutput.h"
 
 #include "Hash/XxHash.h"

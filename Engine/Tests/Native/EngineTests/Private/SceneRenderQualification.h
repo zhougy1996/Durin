@@ -4,6 +4,7 @@
 #include "Tasks/TaskScheduler.h"
 
 #include "CoreMinimal.h"
+#include "RHITransition.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"

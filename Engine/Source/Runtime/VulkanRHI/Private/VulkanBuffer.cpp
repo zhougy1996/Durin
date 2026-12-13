@@ -1,4 +1,5 @@
 #include "Backend/RHICompletionBackend.h"
+#include "RHITransition.h"
 #include "Backend/RHICreation.h"
 #include "VulkanBuffer.h"
 

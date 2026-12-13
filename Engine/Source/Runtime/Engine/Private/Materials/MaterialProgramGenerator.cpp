@@ -1,4 +1,5 @@
 #include "Shader/MaterialShader.h"
+#include "ShaderCore.h"
 #include "MaterialTranslatedProgram.h"
 #include "MaterialCompileTestSupport.h"
 #include "Templates/AtomicSharedPtr.h"

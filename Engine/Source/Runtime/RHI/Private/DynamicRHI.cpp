@@ -1,4 +1,5 @@
 #include "Backend/RHICreation.h"
+#include "RHITextureReference.h"
 #include "Tasks/TaskScheduler.h"
 #include "DynamicRHI.h"
 #include "Backend/RHIValidation.h"

@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "Texture/Texture2D.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "NativeDObjectTestSupport.h"
 

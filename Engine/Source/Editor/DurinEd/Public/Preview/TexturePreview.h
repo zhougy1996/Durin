@@ -4,7 +4,7 @@
 
 #include "RHIResources.h"
 #include "DurinEdAPI.h"
-#include "Texture/Texture2DData.h"
+#include "Texture/TextureDefines.h"
 
 namespace Durin
 {

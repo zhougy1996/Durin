@@ -1,4 +1,5 @@
 #include "MetalShaderFormat.h"
+#include "ShaderCore.h"
 #include "Shader/ShaderCookedLibrary.h"
 #include "Shader/ShaderData.h"
 

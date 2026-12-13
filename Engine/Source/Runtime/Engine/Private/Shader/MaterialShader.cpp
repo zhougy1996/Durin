@@ -1,4 +1,5 @@
 #include "Materials/MaterialShaderMap.h"
+#include "ShaderCore.h"
 #include "CoreGlobals.h"
 #include "Materials/MaterialTranslatedProgram.h"
 #include "Shader/ShaderMapPreparation.h"

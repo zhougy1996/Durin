@@ -1,4 +1,6 @@
 #include "Asset/PackageInspection.h"
+#include "Texture/Texture2D.h"
+#include "RHITextureReference.h"
 #include "Asset/Load.h"
 #include "DObject/Package.h"
 #include "FactoryImportTestSupport.h"

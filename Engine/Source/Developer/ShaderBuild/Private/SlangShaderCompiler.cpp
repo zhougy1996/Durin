@@ -2,6 +2,7 @@
 
 #include "Hash/XxHash.h"
 #include "RHIResources.h"
+#include "ShaderCore.h"
 #include "MetalShaderTranslator.h"
 #include "SlangSessionEnvironment.h"
 #include "SlangModuleCache.h"

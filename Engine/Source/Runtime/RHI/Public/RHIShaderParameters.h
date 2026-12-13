@@ -2,11 +2,12 @@
 
 #include "CoreMinimal.h"
 
-#include "RHIResources.h"
+#include "RHIAPI.h"
+#include "RHIFwd.h"
+#include "RHIShaderBindingLayout.h"
 
 namespace Durin
 {
-	class FRHIResource;
 	struct FShaderParametersMetadata;
 	enum class EShaderParameterBindingScope : uint8 { Draw, Pass };
 

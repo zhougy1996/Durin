@@ -1,4 +1,6 @@
 #include "Texture/Texture.h"
+#include "Asset/Cook.h"
+#include "RHITextureReference.h"
 #include "Tasks/TaskScheduler.h"
 #include "DObject/PropertyChange.h"
 

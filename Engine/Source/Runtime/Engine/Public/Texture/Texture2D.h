@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 
 #include "EngineAPI.h"
+#include "Image/Image.h"
+#include "Texture/TextureDefines.h"
 #include "Texture/Texture2DData.h"
 #include "Texture/TextureBuildOperation.h"
 #include "RHIResources.h"

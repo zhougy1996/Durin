@@ -1,4 +1,5 @@
 #include "NativeAssetBuildTestSupport.h"
+#include "Texture/TextureCube.h"
 #include "Tasks/TaskScheduler.h"
 #include "SceneViewProjection.h"
 #include "SceneViewExtension.h"

@@ -1,4 +1,5 @@
 #include "NativeRHIExecutionTestSupport.h"
+#include "RHITransition.h"
 #include "../../RDGTestAccess.h"
 #include "../../RDGTestParameters.h"
 

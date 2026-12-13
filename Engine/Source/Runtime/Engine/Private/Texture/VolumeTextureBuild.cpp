@@ -1,4 +1,5 @@
 #include "Misc/Build.h"
+#include "Asset/Cook.h"
 #if DURIN_WITH_EDITOR
 #include "Asset/ResourceBuildSessions.h"
 #endif

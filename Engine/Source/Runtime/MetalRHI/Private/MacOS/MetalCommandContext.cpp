@@ -16,6 +16,8 @@
 #include "MetalResourceDescriptors.h"
 #include "MetalResourceState.h"
 #include "RHIShaderParameters.h"
+#include "RHIResources.h"
+#include "RHITransition.h"
 #include "Profiling/Profiling.h"
 
 namespace Durin

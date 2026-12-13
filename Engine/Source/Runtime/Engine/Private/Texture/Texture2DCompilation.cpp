@@ -1,4 +1,5 @@
 #include "Misc/Build.h"
+#include "Texture/Texture2D.h"
 #include "Asset/AssetCompilationNotifications.h"
 #if DURIN_WITH_EDITORONLY_DATA
 #include "Texture/Texture2DCompilation.h"

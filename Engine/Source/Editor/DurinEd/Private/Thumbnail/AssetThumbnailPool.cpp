@@ -1,4 +1,5 @@
 #include "Thumbnail/AssetThumbnailPool.h"
+#include "RHITransition.h"
 #include "Thumbnail/AssetThumbnail.h"
 #include "Thumbnail/ThumbnailRenderer.h"
 #include "Thumbnail/AssetThumbnailCache.h"

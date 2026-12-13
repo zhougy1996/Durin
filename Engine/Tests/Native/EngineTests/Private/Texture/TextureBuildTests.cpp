@@ -1,4 +1,6 @@
 #include "NativePropertyControlTestSupport.h"
+#include "Texture/TextureCube.h"
+#include "Texture/Texture2D.h"
 #include "DObject/Package.h"
 #include "Asset/PackageInspection.h"
 #include "Asset/Load.h"

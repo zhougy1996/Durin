@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Texture/Texture2DData.h"
 
 #include "NativeAssetBuildTestSupport.h"
 #include "AssetTools/IAssetTools.h"

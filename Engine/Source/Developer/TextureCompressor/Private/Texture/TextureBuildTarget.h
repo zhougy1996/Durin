@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Asset/CookedAsset.h"
 #include "TargetPlatform.h"
 
 namespace Durin::TextureCompressorPrivate

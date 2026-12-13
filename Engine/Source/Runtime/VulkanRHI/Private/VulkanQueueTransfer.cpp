@@ -1,4 +1,5 @@
 #include "VulkanQueueTransfer.h"
+#include "RHITransition.h"
 #include "Backend/RHIValidation.h"
 #include "VulkanBuffer.h"
 #include "VulkanViewport.h"

@@ -1,4 +1,6 @@
 #include "Resources/DefaultTextureResources.h"
+#include "RHITransition.h"
+#include "RHITextureReference.h"
 
 #include "RHI.h"
 #include "RHICommandList.h"

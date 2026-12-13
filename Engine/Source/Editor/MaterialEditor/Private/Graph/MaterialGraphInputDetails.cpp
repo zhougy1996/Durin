@@ -1,4 +1,6 @@
 #include "MaterialGraphCanvas.h"
+#include "Texture/Texture.h"
+#include "Texture/TextureCube.h"
 #include "DObject/Class.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"

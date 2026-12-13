@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Asset/CookedAsset.h"
 #include "Asset/DerivedDataCacheKeyProxy.h"
 #include "Texture/Texture2DData.h"
 

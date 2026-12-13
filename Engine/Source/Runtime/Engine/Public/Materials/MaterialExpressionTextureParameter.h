@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Texture/TextureDefines.h"
 
 #include "Materials/MaterialExpressionParameter.h"
 #include "Materials/MaterialTypes.h"

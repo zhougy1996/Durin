@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RHIResources.h"
+#include "ShaderCore.h"
 #include "MetalShaderFormat.h"
 
 namespace Durin

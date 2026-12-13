@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "ShaderCore.h"
 #include "ShaderBuildSession.h"
 
 namespace Durin

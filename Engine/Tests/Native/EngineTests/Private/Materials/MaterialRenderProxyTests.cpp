@@ -1,4 +1,7 @@
 #include "MaterialRenderProxyUpdateTestSupport.h"
+#include "Texture/Texture.h"
+#include "Texture/Texture2D.h"
+#include "RHITextureReference.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "MaterialCompileFailureTestSupport.h"

@@ -1,4 +1,5 @@
 #include "Backend/RHICreation.h"
+#include "RHIResources.h"
 #include "Tasks/TaskScheduler.h"
 #include "../../RDGTestAccess.h"
 #include "../../RDGTestParameters.h"

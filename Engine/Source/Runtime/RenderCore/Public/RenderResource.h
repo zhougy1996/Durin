@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 
 #include "RenderCoreAPI.h"
-#include "RHIResources.h"
+#include "RHIFwd.h"
 
 #if DURIN_BUILD_DEBUG
 	#include "Misc/Name.h"
@@ -11,8 +11,6 @@
 
 namespace Durin
 {
-	class FRHICommandListBase;
-
 	// Coordinates render-thread initialization and release of an object's RHI state.
 	class FRenderResource
 	{

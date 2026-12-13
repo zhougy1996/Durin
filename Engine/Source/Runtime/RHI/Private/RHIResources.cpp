@@ -1,4 +1,7 @@
 #include "RHIResources.h"
+#include "RHITransition.h"
+#include "RHITextureReference.h"
+#include "ShaderCore.h"
 #include "RHIPipelineCreation.h"
 #include "Backend/RHICreation.h"
 #include "Backend/RHIValidation.h"
@@ -46,6 +49,13 @@ namespace Durin
 			UpdateCanonicalHash(Hash, Member.FallbackResourceIndex);
 		}
 		return Hash.Finalize().HashLow;
+	}
+
+	FRHIShader::FRHIShader(const FRHIShaderCreateDesc& Desc)
+		: FRHIShader(Desc, Desc.CodeOwner ? FRHIShaderStaticSlotLayout::FromReflection(Desc.CodeOwner->Reflection) : FRHIShaderStaticSlotLayout{})
+	{
+		EntryPoint = Desc.EntryPoint ? Desc.EntryPoint : "";
+		if (Desc.CodeOwner) ShaderIdentity = Desc.CodeOwner->ShaderIdentity;
 	}
 
 	auto FRHIShaderStaticSlotLayout::ExpectedIdForReflection(const FShaderReflectionData& Reflection) -> uint64

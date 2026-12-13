@@ -1,4 +1,5 @@
 #include "Assets/SourceImageThumbnailCache.h"
+#include "RHITransition.h"
 
 #include "Assets/SourceImageThumbnailDecoder.h"
 #include "Assets/SourceImageThumbnailDiskCache.h"

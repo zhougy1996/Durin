@@ -1,4 +1,5 @@
 #include "MetalLibraryBuild.h"
+#include "ShaderCore.h"
 #include "MetalShaderFormat.h"
 #include "Misc/Guid.h"
 

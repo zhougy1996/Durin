@@ -1,4 +1,5 @@
 #include "Materials/Material.h"
+#include "Texture/Texture.h"
 #include "MaterialDependencyIndex.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/ObjectGraphReplacement.h"

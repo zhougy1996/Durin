@@ -1,15 +1,17 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RHITextureReference.h"
 
 #include "Materials/MaterialInterface.h"
-#include "Texture/Texture2D.h"
 #include "Materials/MaterialParameterValues.h"
 
 #include "MaterialInstance.gen.h"
 
 namespace Durin
 {
+	class DTexture;
+
 	enum class EMaterialDynamicParameterUpdateOperation : uint8
 	{
 		Set,

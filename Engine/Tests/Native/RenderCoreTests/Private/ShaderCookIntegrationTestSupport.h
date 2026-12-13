@@ -1,4 +1,5 @@
 #include "Materials/MaterialShaderMap.h"
+#include "ShaderCore.h"
 #include "Shader/ShaderMapPreparation.h"
 #pragma once
 

@@ -7,6 +7,7 @@
 #include "Templates/AtomicSharedPtr.h"
 
 #include "Shader/ShaderCompilerCore.h"
+#include "RHIResources.h"
 #include "Materials/MaterialShaderMap.h"
 
 namespace Durin

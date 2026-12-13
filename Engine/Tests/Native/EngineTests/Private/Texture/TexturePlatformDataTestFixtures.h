@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Texture/Texture2DData.h"
 
 #include "Misc/Paths.h"
 #include "NativeTestSupport.h"

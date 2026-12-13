@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RHIResources.h"
 
 #include "RendererAPI.h"
 #include "VertexFactory.h"

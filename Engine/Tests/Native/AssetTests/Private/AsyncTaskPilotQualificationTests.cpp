@@ -1,4 +1,5 @@
 #include "NativeAssetRuntimeTestSupport.h"
+#include "Texture/Texture2D.h"
 #include "Tasks/TaskScheduler.h"
 #include "NativeAssetBuildTestSupport.h"
 #include <gtest/gtest.h>

@@ -5,9 +5,8 @@
 #include "Shader/ShaderDiagnostics.h"
 
 #include "RHIDefinitions.h"
-#include "RHIResources.h"
 #include "RenderCoreAPI.h"
-#include "ShaderFormat.h"
+#include "ShaderCore.h"
 
 namespace Durin
 {

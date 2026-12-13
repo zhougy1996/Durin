@@ -15,6 +15,8 @@
 #include "RHICommandList.h"
 #include "RHIGlobals.h"
 #include "RHIResources.h"
+#include "RHITransition.h"
+#include "ShaderCore.h"
 #include "InlineRHITestScope.h"
 #include "RenderingThread.h"
 #include "SlangShaderCompiler.h"

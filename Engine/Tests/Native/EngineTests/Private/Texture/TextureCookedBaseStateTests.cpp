@@ -1,4 +1,5 @@
 #include "DObject/PackageFormat.h"
+#include "Texture/Texture2D.h"
 #include "Tasks/TaskScheduler.h"
 #include "DObject/Package.h"
 #include "Misc/UnifiedError.h"

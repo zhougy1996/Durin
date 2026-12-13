@@ -1,6 +1,7 @@
 #include "NativeRHIExecutionTestSupport.h"
 #include "../../RDGTestParameters.h"
 #include "CoreMinimal.h"
+#include "RHITransition.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformLTS.h"
 #include "DynamicRHI.h"
