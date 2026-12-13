@@ -245,8 +245,8 @@ Forward geometry, hybrid sky, sorted translucency and water shading share one
 RDG `BasePass` uniform buffer per view. It contains inline lighting constants,
 the local light buffer SRV, environment and directional shadow SRVs and samplers.
 `FResolvedLighting` holds the inputs prepared before graph construction.
-`AddLightGridPass` uploads the local light records and publishes the grid SRV
-on the view. `SetupSharedBasePassParameters` prepares the environment and
+`AddLightGridPass` projects the packed light bounds, builds the upload data
+locally and transfers it to RDG. It publishes the grid SRV on the view. `SetupSharedBasePassParameters` prepares the environment and
 shadow SRVs once per view. `CreateBasePassUniformBuffer` combines them with
 the lighting constants and the grid SRV for serial and parallel recording.
 Fullscreen deferred lighting and water reflections reuse the relevant SRVs

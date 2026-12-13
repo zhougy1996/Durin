@@ -89,7 +89,6 @@ namespace Durin
 			uint64 FrameNanoseconds = 0;
 			uint64 GatherNanoseconds = 0;
 			uint64 PackNanoseconds = 0;
-			uint64 AllocationBytes = 0;
 		} GLocalLightSample;
 		uint32 GSceneCloudTelemetryPublications = 0;
 		std::filesystem::path GSceneCloudEvidenceRoot;
@@ -1328,7 +1327,7 @@ namespace Durin
 		{
 			std::ofstream Samples(Path);
 			ASSERT_TRUE(Samples.good());
-			Samples << "layout,count,sample,gather_ns,pack_ns,upload_bytes,allocation_bytes,completed_frame_wall_ns,deferred_ns,forward_translucent_ns\n";
+			Samples << "layout,count,sample,gather_ns,pack_ns,upload_bytes,completed_frame_wall_ns,deferred_ns,forward_translucent_ns\n";
 			for (bool Dense : {false, true})
 			{
 				std::vector<FLightSceneProxy*> Lights;
@@ -1353,7 +1352,6 @@ namespace Durin
 					TGuardValue<bool> TimeFrames(bTimeLocalLights, true);
 					auto Gather = RendererSamples::LocalLightGather.Observe(+[](uint64 Ns) { GLocalLightSample.GatherNanoseconds = Ns; });
 					auto Pack = RendererSamples::LocalLightPack.Observe(+[](uint64 Ns) { GLocalLightSample.PackNanoseconds = Ns; });
-					auto Allocation = RendererSamples::LocalLightAllocation.Observe(+[](uint64 Bytes) { GLocalLightSample.AllocationBytes = Bytes; });
 					auto Deferred = RendererSamples::DeferredDirectional.Observe(+[](const FGPUTimingQueryRHIRef& Q) { GLocalLightSample.Queries[0] = Q; });
 					auto Forward = RendererSamples::SortedTranslucency.Observe(+[](const FGPUTimingQueryRHIRef& Q) { GLocalLightSample.Queries[1] = Q; });
 					for (int Sample = -4; Sample < 32; ++Sample)
@@ -1367,7 +1365,7 @@ namespace Durin
 						if (Sample < 0) continue;
 						Samples << (Dense ? "dense" : "sparse") << ',' << Count << ',' << Sample
 							<< ',' << GLocalLightSample.GatherNanoseconds << ',' << GLocalLightSample.PackNanoseconds << ',' << L.LocalRecordUploadBytes
-							<< ',' << GLocalLightSample.AllocationBytes << ',' << GLocalLightSample.FrameNanoseconds;
+							<< ',' << GLocalLightSample.FrameNanoseconds;
 						for (const auto& Query : GLocalLightSample.Queries)
 						{
 							ASSERT_TRUE(Query);
@@ -1404,6 +1402,11 @@ namespace Durin
 		ExtraOptions.DeferredDirectionalDebugMode = EDeferredDirectionalDebugMode::Local;
 		CaptureOffscreen(false, false, EGroundTruthAmbientOcclusionQuality::HalfResolution, ERenderMode::Unlit);
 		Tests::ExpectLivePass(GraphCaptures.back(), "Scene.LightGridInjection");
+		const auto& Resources = GraphCaptures.back().Resources;
+		const auto Grid = std::ranges::find(Resources, "Scene.LocalLights", &FRDGResourceCapture::Name);
+		ASSERT_NE(Grid, Resources.end());
+		EXPECT_FALSE(Grid->bExternal);
+		EXPECT_EQ(Grid->BufferStride, sizeof(uint32));
 		EXPECT_TRUE(HasPass("Scene.DeferredDirectionalLighting"));
 		EXPECT_EQ(GSceneCloudTelemetry.Lighting.LocalRecordUploadBytes, 128u);
 		EXPECT_EQ(GSceneCloudTelemetry.Lighting.SelectedPointLights, 1u);

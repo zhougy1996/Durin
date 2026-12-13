@@ -2,6 +2,7 @@
 
 #include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Renderers/ForwardLighting.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "RenderResourcePreparation.h"
 #include "RenderingThread.h"
@@ -40,13 +41,17 @@ namespace Durin
 	auto FRendererResources::InitializeDefaultResources_RenderThread(FRHICommandListImmediate& Commands) -> void
 	{
 		DefaultTextures.Initialize_RenderThread(Commands);
+		const auto CreateDefaultBuffer = [&](const char* Name, const auto& Value) {
+			auto Desc = FRHIBufferCreateDesc::Create(Name, sizeof(Value), sizeof(Value),
+				EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::Static);
+			Desc.InitialData = {&Value, sizeof(Value)};
+			auto Buffer = GDynamicRHI->RHICreateBuffer(Commands, Desc);
+			require(Buffer);
+			return Buffer;
+		};
+		EmptyLocalLights = CreateDefaultBuffer("Scene.EmptyLocalLights", FForwardLocalLightUniform{});
 		// The first float4 holds the water body count.
-		const FVector4f Empty(0.f);
-		auto Desc = FRHIBufferCreateDesc::Create("Scene.EmptyWaterData", sizeof(Empty), sizeof(Empty),
-			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::Static);
-		Desc.InitialData = {&Empty, sizeof(Empty)};
-		EmptyWaterData = GDynamicRHI->RHICreateBuffer(Commands, Desc);
-		require(EmptyWaterData);
+		EmptyWaterData = CreateDefaultBuffer("Scene.EmptyWaterData", FVector4f(0.f));
 	}
 
 	auto FRendererResources::GetWaterData(FRDGBuilder& Graph, const FScene* Scene) const -> FRDGBufferSRVRef

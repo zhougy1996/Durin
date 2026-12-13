@@ -1,10 +1,14 @@
 #include "Renderers/ForwardLighting.h"
 
 #include "Renderers/SceneRenderer.h"
+#include "Resources/RendererResources.h"
 #include "Renderers/SceneRenderPlan.h"
 #include "Renderers/ViewInfo.h"
 #include "RDG/RDG.h"
 #include "Renderers/ComputePass.h"
+#include "RenderPipelineCreation.h"
+#include "DynamicRHI.h"
+#include "RHICapabilities.h"
 #include "RDG/RDGShaderParameterStruct.h"
 #include "Profiling/Profiling.h"
 #include "Renderers/ViewPreparationMath.h"
@@ -291,37 +295,49 @@ namespace Durin
 		check(Result.Records.size() == Result.Point.Visible() + Result.Spot.Visible());
 		return Result;
 	}
-	auto PrepareLightGridPipeline() -> FComputePipelineStateRef
+
+	auto PrecacheLightGridPipeline() -> bool
 	{
 		const auto Shader = GetGlobalShaderMap().GetShader<FLightGridInjectionCS>();
-		FComputePipelineStateInitializer Init;
-		Init.ComputeShader = Shader.GetRHIShader(false);
-		if (!Init.ComputeShader) return {};
-		Init.PipelineLayout = Shader.GetPipelineLayout();
-		return PipelineStateCache::PrecacheComputePipelineState(Init, "Scene.LightGridInjection");
+		const auto Init = RendererPrivate::MakeComputePipelineInitializer(Shader, false);
+		return Init.ComputeShader && FRenderPipelinePreparationBatch::PrecacheComputePipeline(Init, "Scene.LightGridInjection");
 	}
 
-	void AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View)
+	auto FSceneRenderer::AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View) -> bool
 	{
-		auto& Lighting = View.Resolved.Scene.Lighting;
-		if (!Lighting.LocalBuffer) return;
-
-		auto& Grid = Lighting.LocalLightGrid;
-		const bool bUpload = Grid.BufferBytes != 0;
-		const auto Buffer = Graph.RegisterExternalBuffer(Lighting.LocalBuffer,
-			bUpload ? "Scene.LocalLights" : "Scene.EmptyLocalLights",
-			bUpload ? ERHIAccess::None : ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-		if (bUpload)
+		const auto& Lighting = View.Resolved.Scene.Lighting;
+		const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
+		if (!Lighting.Constants.GetNumGridLights())
 		{
-			Graph.QueueBufferUploadOwned(Buffer, 0, std::move(Grid.Upload));
-			const auto Shader = GetGlobalShaderMap().GetShader<FLightGridInjectionCS>();
-			auto Params = Graph.AllocParameters<FLightGridInjectionCS::FParameters>();
-			Params->LightGrid = Graph.CreateUAV(Buffer, 0, Grid.BufferBytes);
-			RendererPrivate::AddComputePass(Graph, "Scene.LightGridInjection", Params, Shader, Lighting.GridPipeline, Grid.Groups);
-			View.Observation.Telemetry.View.Lighting.LocalRecordUploadBytes =
-				Lighting.PackedLocalLights.Records.size() * sizeof(FForwardLocalLightUniform);
+			// Lit permutations still bind a descriptor when the runtime light count is zero.
+			const auto& Empty = SharedResources.EmptyLocalLights;
+			if (!Empty) return true;
+			if (!Caps || Caps->MaxStorageBufferRange < Empty->GetSize()) return false;
+			const auto Buffer = Graph.RegisterExternalBuffer(Empty, "Scene.EmptyLocalLights",
+				ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+			View.GraphResources.LocalLights = Graph.CreateSRV(Buffer, 0, Empty->GetSize());
+			return true;
 		}
-		View.GraphResources.LocalLights = Graph.CreateSRV(Buffer, 0, Lighting.LocalBuffer->GetSize());
+
+		if (!Caps) return false;
+		auto Grid = BuildLocalLightGrid(View, Lighting.PackedLocalLights, Caps->MaxStorageBufferRange);
+		if (!Grid.BufferBytes) return false;
+		for (size_t Axis = 0; Axis < Grid.Groups.size(); ++Axis)
+			if (Grid.Groups[Axis] > Caps->MaxComputeWorkGroupCount[Axis]) return false;
+
+		// Upload only the input prefix. LightGridInjection writes the remaining cells and indices.
+		const auto Buffer = Graph.CreateBuffer({.Buffer = FRHIBufferDesc(Grid.BufferBytes, sizeof(uint32),
+			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy | EBufferUsageFlags::UnorderedAccess)},
+			"Scene.LocalLights");
+		Graph.QueueBufferUploadOwned(Buffer, 0, std::move(Grid.Upload));
+		const auto Shader = GetGlobalShaderMap().GetShader<FLightGridInjectionCS>();
+		auto Params = Graph.AllocParameters<FLightGridInjectionCS::FParameters>();
+		Params->LightGrid = Graph.CreateUAV(Buffer, 0, Grid.BufferBytes);
+		RendererPrivate::AddComputePass(Graph, "Scene.LightGridInjection", Params, Shader, Grid.Groups);
+		View.Observation.Telemetry.View.Lighting.LocalRecordUploadBytes =
+			Lighting.PackedLocalLights.Records.size() * sizeof(FForwardLocalLightUniform);
+		View.GraphResources.LocalLights = Graph.CreateSRV(Buffer, 0, Grid.BufferBytes);
+		return true;
 	}
 
 	auto BuildLocalLightGrid(const FSceneView& View, const FPackedLocalLights& Lights,

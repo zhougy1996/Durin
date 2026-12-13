@@ -304,10 +304,9 @@ Native draw counts, optional per-draw statistics and asynchronous GPU visibility
 follow the [GPUScene statistics contract](../Scene/GPUScene.md#cpu-dynamic-instancing).
 Capacity, admitted upload traffic and backend residency are distinct measurements.
 Subscribe to `RendererSamples::LocalLightGather` for family gathering and
-`LocalLightPack` for per-view packing. `LocalLightAllocation` reports the
-device-local allocation delta when building a light grid.
-These samples are independent of view telemetry. Each subscription gates its
-own clock reads or memory queries. Capture and timing passes are explicit graph roots.
+`LocalLightPack` for per-view packing. RDG can reuse physical allocations for
+transient light grids, so grid capacity alone does not measure device memory growth.
+Both samples are independent of view telemetry and gate their own clock reads. Capture and timing passes are explicit graph roots.
 
 Plugins use [scene view extensions](SceneViewExtensions.md) for family and view passes.
 The Renderer-private qualification policy snapshots `ObserveAdmittedDraws` per view.

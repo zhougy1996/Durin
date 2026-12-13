@@ -34,6 +34,31 @@ namespace Durin::RendererPrivate
 	}
 
 	template<typename ShaderType>
+	auto MakeComputePipelineInitializer(const TShaderMapRef<ShaderType>& Shader, bool bRequired = true)
+		-> FComputePipelineStateInitializer
+	{
+		FComputePipelineStateInitializer Init;
+		Init.ComputeShader = Shader.GetRHIShader(bRequired);
+		if (Init.ComputeShader) Init.PipelineLayout = Shader.GetPipelineLayout();
+		return Init;
+	}
+
+	template<typename ShaderType>
+		requires CRDGParameters<typename ShaderType::FParameters>
+	auto AddComputePass(FRDGBuilder& Graph, std::string_view Name,
+		TRDGParametersRef<typename ShaderType::FParameters>& Parameters,
+		const TShaderMapRef<ShaderType>& Shader, std::array<uint32, 3> GroupCount)
+		-> FRDGPassHandle
+	{
+		ClearUnusedGraphResources(Parameters, Shader);
+		return Graph.AddPass(Name, ERDGPassType::Compute, Parameters,
+			[Shader, GroupCount, PipelineName = FName(Name)](FRHICommandListImmediate& Commands,
+				const typename ShaderType::FParameters& P) {
+				DispatchComputeShader(Commands, MakeComputePipelineInitializer(Shader), Shader, P, GroupCount, PipelineName);
+			});
+	}
+
+	template<typename ShaderType>
 		requires CRDGParameters<typename ShaderType::FParameters>
 	auto AddComputePass(FRDGBuilder& Graph, std::string_view Name,
 		TRDGParametersRef<typename ShaderType::FParameters>& Parameters,

@@ -15,7 +15,6 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "Renderers/ForwardLighting.h"
 #include "SceneView.h"
-#include "PipelineStateCache.h"
 #include "SceneRenderPreparationConfig.h"
 
 namespace Durin
@@ -23,10 +22,7 @@ namespace Durin
 	// Lighting inputs prepared before graph construction.
 	struct FResolvedLighting
 	{
-		FBufferRHIRef LocalBuffer;
 		FPackedLocalLights PackedLocalLights;
-		FLocalLightGrid LocalLightGrid;
-		FComputePipelineStateRef GridPipeline;
 		bool bDrawLocalLightVolumes = false;
 		FViewLightingUniform Constants{};
 	};

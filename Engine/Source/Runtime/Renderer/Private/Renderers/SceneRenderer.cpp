@@ -157,6 +157,7 @@ namespace Durin
 			}
 			SetViewScope(Index);
 			for (const auto& Extension : Extensions) Extension->PreRenderView_RenderThread(Graph, View);
+			if (!AddLightGridPass(Graph, View)) return false;
 			AddBasePasses(Graph, Commands, View, Bindings);
 			if (View.GBufferOutput.Textures)
 				for (const auto& Extension : Extensions)
@@ -196,7 +197,6 @@ namespace Durin
 		const auto& PreparedView = *Logical.PreparedView;
 		const auto& Options = Family.Options;
 		auto& Telemetry = View.Observation.Telemetry;
-		AddLightGridPass(Graph, View);
 		PrepareGraphResources(Graph, View);
 		View.GBufferOutput = AddGBufferPasses(Graph, Commands, { .View = View,
 			.Receiver = PreparedView.Receiver,

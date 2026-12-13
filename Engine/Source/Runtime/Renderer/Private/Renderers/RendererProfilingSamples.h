@@ -49,7 +49,6 @@ namespace Durin
 
 	using FGPUQuerySample = void (*)(const FGPUTimingQueryRHIRef&);
 	using FCPUTimingSample = void (*)(uint64 Nanoseconds);
-	using FAllocationSample = void (*)(uint64 Bytes);
 	using FGraphStatisticsSample = void (*)(const FRDGStatistics&, uint32 SubmissionBatches);
 
 	namespace RendererSamples
@@ -70,7 +69,6 @@ namespace Durin
 		extern RENDERER_API TRendererSampleChannel<FCPUTimingSample> SceneInitViews;
 		extern RENDERER_API TRendererSampleChannel<FCPUTimingSample> LocalLightGather;
 		extern RENDERER_API TRendererSampleChannel<FCPUTimingSample> LocalLightPack;
-		extern RENDERER_API TRendererSampleChannel<FAllocationSample> LocalLightAllocation;
 		extern RENDERER_API TRendererSampleChannel<FGraphStatisticsSample> SceneGraphStatistics;
 	}
 }

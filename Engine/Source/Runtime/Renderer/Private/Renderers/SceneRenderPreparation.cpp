@@ -15,8 +15,6 @@
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/VolumetricCloudScenePreparation.h"
 #include "Asset/Asset.h"
-#include "DynamicRHI.h"
-#include "RHICapabilities.h"
 #include "RHICommandList.h"
 #include "RenderingThread.h"
 #include "Profiling/Profiling.h"
@@ -410,9 +408,6 @@ namespace Durin
 			bShadowEnabled ? SharedResources.DirectionalShadowRenderer.GetSampler_RenderThread() : nullptr;
 
 		auto& Resources = ResolvedSceneResources.Lighting;
-		const auto* Capabilities = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
-		if (!Capabilities || Capabilities->MaxStorageBufferRange < sizeof(FForwardLocalLightUniform))
-			return ERenderViewResult::RendererResourcesUnavailable;
 		const auto PackSample = RendererSamples::LocalLightPack.Get();
 		const auto PackStart = PackSample ? FTime::Nanoseconds() : 0;
 		const auto& Requirements = ViewInfo.Logical.Requirements;
@@ -429,40 +424,10 @@ namespace Durin
 			&& View.Settings.DirectionalShadow.DiagnosticMode == EDirectionalShadowDiagnosticMode::Lit && !View.Settings.DirectionalShadow.bShowContactDebug;
 		const bool bBuildGrid = Receivers.bForward || (Receivers.bDeferred &&
 			(Requirements.bIsolatedDeferred || !Resources.bDrawLocalLightVolumes));
-		if (bBuildGrid)
+		if (bBuildGrid && Demand.Requests)
 		{
-			Resources.LocalLightGrid = BuildLocalLightGrid(View, Resources.PackedLocalLights, Capabilities->MaxStorageBufferRange);
-			const auto& Grid = Resources.LocalLightGrid;
-			const uint32 Bytes = Grid.BufferBytes;
-			if (!Bytes) return ERenderViewResult::RendererResourcesUnavailable;
-			for (size_t Axis = 0; Axis < Grid.Groups.size(); ++Axis)
-				if (Grid.Groups[Axis] > Capabilities->MaxComputeWorkGroupCount[Axis]) return ERenderViewResult::RendererResourcesUnavailable;
-			Resources.GridPipeline = PrepareLightGridPipeline();
-			if (!Resources.GridPipeline) return ERenderViewResult::RendererResourcesUnavailable;
 			FViewResourcePreparation::FBatch GridBatch(Demand);
-			GridBatch.Add(Resources.GridPipeline);
-			const auto State = Resources.GridPipeline->GetState();
-			if (State == ERHIPipelineState::Failed || State == ERHIPipelineState::Canceled)
-				return ERenderViewResult::RendererResourcesUnavailable;
-			if (!bPrepareOnly && State != ERHIPipelineState::Ready) return ERenderViewResult::RendererResourcesPending;
-			const auto DeviceAllocatedBytes = [] {
-				return GDynamicRHI->RHIGetMemoryStatistics().Classes[
-					static_cast<uint32>(ERHIMemoryAllocationClass::DeviceLocal)].AllocationBytes;
-			};
-			const auto AllocationSample = RendererSamples::LocalLightAllocation.Get();
-			const uint64 Before = AllocationSample ? DeviceAllocatedBytes() : 0;
-			Resources.LocalBuffer = GDynamicRHI->RHICreateBuffer(CommandList,
-				FRHIBufferCreateDesc::Create("View.LocalLights", Bytes, sizeof(uint32),
-					EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::DestinationCopy | EBufferUsageFlags::UnorderedAccess));
-			if (AllocationSample) AllocationSample(DeviceAllocatedBytes() - Before);
-		}
-		else
-		{
-			// A lit permutation still reflects the descriptor when its runtime count is zero.
-			if (!SharedResources.EmptyLocalLights)
-				SharedResources.EmptyLocalLights = GDynamicRHI->RHICreateBuffer(CommandList, FRHIBufferCreateDesc::Create("View.EmptyLocalLights",
-					sizeof(FForwardLocalLightUniform), sizeof(FForwardLocalLightUniform), EBufferUsageFlags::StructuredBuffer));
-			Resources.LocalBuffer = SharedResources.EmptyLocalLights;
+			if (!GridBatch.Observe(PrecacheLightGridPipeline())) return ERenderViewResult::RendererResourcesUnavailable;
 		}
 		auto& Lighting = Resources.Constants;
 		Lighting = BuildViewLightingUniform(

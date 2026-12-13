@@ -127,7 +127,25 @@ Each view allocates a 16-byte-aligned dynamic uniform. Generated Lit surface sha
 | Environment control | intensity, maximum prefilter mip, reserved | 16 |
 | Total | 16-byte aligned | 544 |
 
-Each local record is 64 bytes. Its four vectors hold camera-relative position and inverse range, direction and type, color and intensity, and spot cone terms. RDG uploads the view grid parameters, light records and projected bounds once. A compute pass fills the cell headers and light indices before graphics consumers read the buffer. A zero count binds a device-lifetime one-record dummy and queues zero bytes. Allocation failure aborts the view before graph execution. The shadow-only fallback allocates a separate zeroed common uniform.
+Each local record is 64 bytes. Its four vectors hold camera-relative position
+and inverse range, direction and type, color and intensity, and spot cone terms.
+View preparation packs the records and sets the shader light count according to
+the active consumers. A view that only draws deferred light volumes can have
+packed records and a zero grid light count.
+
+`AddLightGridPass` builds the grid during graph construction, validates its size
+and dispatch dimensions, then creates a transient RDG buffer for the entire grid.
+It transfers the grid parameters, light records and projected bounds to RDG in
+one upload. A compute pass fills the cell headers and light indices before
+graphics consumers read the buffer. A zero grid count binds a device-lifetime
+one-record dummy and skips projection, upload and dispatch. The shadow-only
+fallback allocates a separate zeroed common uniform.
+
+Explicit pipeline preparation precaches `Scene.LightGridInjection` in the view's
+preparation batch. The RDG pass captures the compute shader and group count.
+When the pass executes, `SetComputePipelineState` acquires the required pipeline
+and records a command-list wait if compilation is pending. The view holds no
+compute pipeline reference.
 
 `LocalRecordUploadBytes` measures the record portion (64 bytes per uploaded light). Grid metadata, the dummy and shadow fallback are excluded.
 
@@ -137,8 +155,9 @@ covering the whole screen when it crosses the eye plane. Its inclusive cell boun
 also give the exact index capacity. `Scene.LightGridInjection` writes an offset and
 count per cell and packs the overlapping light indices in record order. Forward and
 deferred shaders select the cell using the viewport-relative pixel and translated
-world position. If the device storage range is exceeded, preparation coarsens XY
-and then Z. It fails if even one cell cannot hold all selected lights.
+world position. If the device storage range is exceeded, the pass coarsens XY
+and then Z. Graph construction fails before execution if even one cell cannot
+hold all selected lights or the dispatch exceeds device limits.
 
 ## Direct-light equations
 

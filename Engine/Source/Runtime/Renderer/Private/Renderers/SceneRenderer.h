@@ -55,6 +55,7 @@ namespace Durin
 		struct FHistoryCandidates;
 		RENDERER_API void PrepareFamilyLights();
 		void GatherAndSortLights(FSortedLightSetSceneInfo& OutSortedLights) const;
+		auto AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View) -> bool;
 		auto InitFamilyLayout() -> ERenderViewResult;
 		auto UpdateStaticMeshDrawCommands(FRHICommandListImmediate& Commands) -> void;
 		auto InitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,

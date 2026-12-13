@@ -3,16 +3,12 @@
 #include "CoreMinimal.h"
 
 #include "Rendering/LightSceneProxy.h"
-#include "RHIResources.h"
-#include "PipelineStateCache.h"
 #include "RendererAPI.h"
 #include "Rendering/LightComponentId.h"
 #include "Math/Box.h"
 
 namespace Durin
 {
-	class FRDGBuilder;
-	struct FViewInfo;
 	struct FPreparedDirectionalShadowView;
 	struct FSceneView;
 	struct FViewFrustum;
@@ -108,6 +104,7 @@ namespace Durin
 		FVector4f EnvironmentControl{0,7,0,0};
 
 		auto GetNumDirectionalLights() const -> uint32 { return Counts[0]; }
+		auto GetNumGridLights() const -> uint32 { return Counts[1]; }
 	};
 
 	static_assert(sizeof(FForwardDirectionalLightUniform) == 32);
@@ -147,8 +144,7 @@ namespace Durin
 	RENDERER_API auto BuildLocalLightGrid(const FSceneView& View, const FPackedLocalLights& Lights,
 		uint32 MaxBytes) -> FLocalLightGrid;
 
-	auto PrepareLightGridPipeline() -> FComputePipelineStateRef;
-	void AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View);
+	auto PrecacheLightGridPipeline() -> bool;
 
 	RENDERER_API auto BuildViewLightingUniform(
 		const FDirectionalLightSceneProxy* MainDirectionalLight,
