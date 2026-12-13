@@ -6143,12 +6143,12 @@ TEST(FPackageAssetTests, PreparedGraphsRejectWholeBatchAndPreserveExistingOutput
 	ASSERT_TRUE(PreparePackageGraphs(Sources, Options, Graphs));
 	DPackage* OriginalOutput = Graphs[0].GetPackage();
 	CollectGarbage(Durin::EObjectFlags::Standalone);
-	const auto Count = GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished).size();
+	const auto Count = GDObjectArray.GetNum();
 	auto CheckUnchanged = [&] {
 		ASSERT_EQ(Graphs.size(), 2u);
 		EXPECT_EQ(Graphs[0].GetPackage(), OriginalOutput);
 		CollectGarbage(Durin::EObjectFlags::Standalone);
-		EXPECT_EQ(GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished).size(), Count);
+		EXPECT_EQ(GDObjectArray.GetNum(), Count);
 		for (size_t Index = 0; Index < Live.size(); ++Index)
 		{
 			EXPECT_EQ(FindPackage(Sources[Index].PackagePath.GetView()), Live[Index]->GetPackage());
@@ -6395,7 +6395,7 @@ TEST(FPackageAssetTests, PackageLoadBindingsResolvePrivateObjectsWithoutLiveFall
 	ASSERT_TRUE(ObjectPackage::FPackageIndex::TryImport(0, Field.Value.Reference));
 	Linker.Schemas.push_back({Field.DeclaringType, {{Field.FieldName, Field.Type}}});
 	DObject* Objects[] = {Candidate};
-	const auto Count = GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished).size();
+	const auto Count = GDObjectArray.GetNum();
 	FPackageLoadBindings Bindings;
 	uint64 ResolveCount = 0;
 	Bindings.ResolveExternalObject = [&](const FSoftObjectPath& Requested, DObject*& Out) -> std::expected<void, Durin::UnifiedError::FError> {
@@ -6439,7 +6439,7 @@ TEST(FPackageAssetTests, PackageLoadBindingsResolvePrivateObjectsWithoutLiveFall
 	EXPECT_EQ(Live->Value, 73);
 	EXPECT_TRUE(Live->GetPackage()->IsDirty());
 	EXPECT_EQ(Live->GetPackage()->IsDirty(), bWasDirty);
-	EXPECT_EQ(GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished).size(), Count);
+	EXPECT_EQ(GDObjectArray.GetNum(), Count);
 	EXPECT_TRUE(Candidate->GetPackage()->IsGraphPrivate());
 	MarkObjectHierarchyAsGarbage(Private);
 	CollectGarbage(Durin::EObjectFlags::Standalone);
@@ -7186,7 +7186,7 @@ TEST(FPackageAssetTests, PreparedClosureReadsSavedBytesWithoutChangingLivePackag
 	Live->MarkDirty();
 	const bool bWasDirty = Live->IsDirty();
 	const auto ResourceBefore = GetPackageResourceManager().FindPackage(Path.ToString());
-	const auto ObjectCount = GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished).size();
+	const auto ObjectCount = GDObjectArray.GetNum();
 	const auto File = Testing::GetTestWorkDirectory() / "Assets" / "PreparedClosure.dasset";
 	FPreparedPackageResource Prepared;
 	const auto Result = FPreparedPackageResource::Read(Path, File, 1024 * 1024);
@@ -7194,7 +7194,7 @@ TEST(FPackageAssetTests, PreparedClosureReadsSavedBytesWithoutChangingLivePackag
 	ASSERT_TRUE(Result) << FormatPreparedPackageResourceError(Result.error());
 	ASSERT_TRUE(Prepared.Revalidate());
 	EXPECT_EQ(FindPackage(Path.GetView()), Live);
-	EXPECT_EQ(GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished).size(), ObjectCount);
+	EXPECT_EQ(GDObjectArray.GetNum(), ObjectCount);
 	EXPECT_EQ(GetPackageResourceManager().FindPackage(Path.ToString()), ResourceBefore);
 	EXPECT_TRUE(Live->IsDirty());
 	EXPECT_EQ(Live->IsDirty(), bWasDirty);

@@ -64,7 +64,7 @@ namespace
 	}
 }
 
-TEST(FObjectCacheContextTests, SharesOneScanAcrossMeshesAndEffectiveMaterialBindings)
+TEST(FObjectCacheContextTests, ReusesTypedCandidatesForMeshesAndEffectiveMaterialBindings)
 {
 	using namespace Durin;
 	FRenderSceneHarness Harness;
@@ -99,13 +99,16 @@ TEST(FObjectCacheContextTests, SharesOneScanAcrossMeshesAndEffectiveMaterialBind
 		EXPECT_EQ(Objects.GetDiagnostics().ScannedObjectCount, 0u);
 		const auto First = Objects.GetStaticMeshComponents(Mesh);
 		const auto Scanned = Objects.GetDiagnostics().ScannedObjectCount;
-		EXPECT_GT(Scanned, 0u);
+		EXPECT_EQ(Scanned, GDObjectArray.GetObjectsOfClass(DStaticMeshComponent::StaticClass(), EObjectQueryScope::LiveOnly).size());
+		EXPECT_LT(Scanned, GDObjectArray.GetNum());
 		ExpectMembers(Objects.GetStaticMeshComponents(Second), {Dynamic, Detached});
+		EXPECT_EQ(Objects.GetDiagnostics().ScannedObjectCount, Scanned);
 		ExpectMembers(Objects.GetPrimitivesAffectedByMaterial(Base), {Inherited, Dynamic});
+		const auto Total = Scanned + GDObjectArray.GetObjectsOfClass(DPrimitiveComponent::StaticClass(), EObjectQueryScope::LiveOnly).size();
 		ExpectMembers(Objects.GetPrimitivesAffectedByMaterial(Other), {Overridden});
 		ExpectMembers(Objects.GetPrimitivesAffectedByMaterial(Instance), {Dynamic});
 		ExpectMembers(First, {Inherited, Overridden});
-		EXPECT_EQ(Objects.GetDiagnostics().ScannedObjectCount, Scanned);
+		EXPECT_EQ(Objects.GetDiagnostics().ScannedObjectCount, Total);
 		const auto Captured = Objects.GetStaticMeshComponents(Second);
 		Objects.EndDiscovery();
 		MarkAsGarbage(Detached);

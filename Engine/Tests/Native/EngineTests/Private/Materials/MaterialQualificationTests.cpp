@@ -876,7 +876,7 @@ TEST_F(FMaterialQualificationTests, ObjectQueryCacheCandidateCost)
 		{
 			auto Start = FClock::now();
 			std::vector<FObjectKey> Expected;
-			for (auto* Object : GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly))
+			for (auto* Object : GDObjectArray.GetAll(EObjectQueryScope::LiveOnly))
 				if (auto* Material = Cast<DMaterialInterface>(Object); IsValid(Material) && Material->IsDependent(Base))
 					Expected.emplace_back(Material);
 			std::ranges::sort(Expected);

@@ -2084,17 +2084,10 @@ namespace Durin
 			DObject* Duplicate = nullptr;
 			if (!IsRoot)
 			{
-				// Actor constructors create their default components. Reuse those matching inners
-				// instead of constructing a second component with the same identity.
-				for (DObject* Existing : GDObjectArray.GetObjectsWithOuter(DuplicateOuter, EObjectQueryScope::LiveOnly))
-				{
-					if (!ClaimedConstructedInners.contains(Existing) && Existing->GetClass() == Source->GetClass() && Existing->GetFName() == Source->GetFName())
-					{
-						Duplicate = Existing;
-						ClaimedConstructedInners.insert(Existing);
-						break;
-					}
-				}
+				// Reuse matching components created by the actor constructor.
+				auto* Existing = GDObjectArray.FindObjectWithOuter(DuplicateOuter, Source->GetFName(), EObjectQueryScope::LiveOnly);
+				if (Existing && Existing->GetClass() == Source->GetClass() && ClaimedConstructedInners.insert(Existing).second)
+					Duplicate = Existing;
 			}
 
 			if (!Duplicate)

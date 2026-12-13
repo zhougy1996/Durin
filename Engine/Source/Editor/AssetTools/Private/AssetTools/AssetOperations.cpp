@@ -96,8 +96,8 @@ namespace Durin
 		// A retry of an already committed identity also retries its unsaved aliases.
 		std::vector<FStrongObjectPtr> Owners;
 		std::vector<DPackage*> Aliases;
-		for (auto* Object : GDObjectArray.GetAll(EObjectQueryScope::LiveOnly))
-			if (auto* Alias = Cast<DAssetRedirector>(Object); Alias && Alias->GetDestinationObject() == Asset
+		for (auto* Alias : GDObjectArray.GetObjectsOfClass<DAssetRedirector>(EObjectQueryScope::LiveOnly))
+			if (Alias->GetDestinationObject() == Asset
 				&& Alias->GetPackage() != Package && (Alias->GetPackage()->IsDirty() || IsAssetRegistryProjectionFenced(Alias->GetPackage()->GetPackagePathIdentity()))
 				&& !std::ranges::contains(Aliases, Alias->GetPackage()))
 			{ Aliases.push_back(Alias->GetPackage()); KeepPackage(Alias->GetPackage(), Owners); }
@@ -176,8 +176,8 @@ namespace Durin
 				FFeedbackContext::Get().Warning(std::format("Could not load {} while repairing references to {}.", Path.ToString(), Data.OldObjectPath.ToString()));
 			}
 		}
-		for (auto* Candidate : GDObjectArray.GetAll(EObjectQueryScope::LiveOnly))
-			if (auto* Package = Cast<DPackage>(Candidate); Package && Package->IsAssetPackage() && !Package->IsGraphPrivate() && !Package->IsPlayInEditor() && Package->IsFullyLoaded() && !Package->GetTopLevelAssets().empty() && !std::ranges::contains(Referencers, Package))
+		for (auto* Package : GDObjectArray.GetObjectsOfClass<DPackage>(EObjectQueryScope::LiveOnly))
+			if (Package->IsAssetPackage() && !Package->IsPlayInEditor() && Package->IsFullyLoaded() && !Package->GetTopLevelAssets().empty() && !std::ranges::contains(Referencers, Package))
 			{ Referencers.push_back(Package); KeepPackage(Package, Owners); }
 		auto& Soft = Item.SoftReferences;
 		for (auto* Package : Referencers)

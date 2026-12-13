@@ -8,7 +8,7 @@ namespace
 	auto LegacyDependents(const Durin::DMaterialInterface* Root) -> std::vector<Durin::FObjectKey>
 	{
 		std::vector<Durin::FObjectKey> Result;
-		for (auto* Object : Durin::GDObjectArray.Snapshot(Durin::EObjectQueryScope::LiveOnly))
+		for (auto* Object : Durin::GDObjectArray.GetAll(Durin::EObjectQueryScope::LiveOnly))
 			if (auto* Material = Durin::Cast<Durin::DMaterialInterface>(Object);
 				Durin::IsValid(Material) && Material->IsDependent(Root)) Result.emplace_back(Material);
 		std::ranges::sort(Result);

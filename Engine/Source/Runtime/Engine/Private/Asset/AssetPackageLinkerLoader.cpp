@@ -41,21 +41,13 @@ namespace Durin::AssetPrivate
 			return Options.ShouldFail && Options.ShouldFail(Phase, Index);
 		}
 
-		auto FindExistingInner(DObject* Outer, std::string_view Name, DClass* Class,
-			bool& bOutTypeMismatch) -> DObject*
+		auto FindExistingInner(DObject* Outer, std::string_view Name, EObjectQueryScope Scope) -> DObject*
 		{
-			bOutTypeMismatch = false;
-			for (DObject* Object : GDObjectArray.GetObjectsWithOuter(Outer,
-				Outer->GetPackage() && Outer->GetPackage()->IsGraphPrivate()
-					? EObjectQueryScope::IncludeUnpublished : EObjectQueryScope::LiveOnly))
-			{
-				if (!Object || Object->GetName() != Name) continue;
-				if (Object->GetClass() != Class) { bOutTypeMismatch = true; return nullptr; }
-				return Object;
-			}
+			// Serialized exports match the exact display spelling, not just FName identity.
+			for (auto* Object : GDObjectArray.GetObjectsWithOuter(Outer, Scope))
+				if (Object->GetName() == Name) return Object;
 			return nullptr;
 		}
-
 
 		// Scan validated tags without constructing paths or resolving names for ordinary values.
 		auto HasNestedReplacement(const ObjectPackage::FSerializedValue& Value) -> bool
@@ -462,6 +454,7 @@ namespace Durin::AssetPrivate
 			auto& Exports = Application.Exports;
 			auto& Objects = Application.Objects;
 			auto* Package = Application.Package;
+			const auto Scope = Package->IsGraphPrivate() ? EObjectQueryScope::IncludeUnpublished : EObjectQueryScope::LiveOnly;
 			std::unordered_set<DObject*> Pinned;
 			for (size_t Index = 0; Index < Exports.size(); ++Index)
 			{
@@ -477,9 +470,8 @@ namespace Durin::AssetPrivate
 				}
 				DObject* Outer = Descriptor.OuterId == 0 ? static_cast<DObject*>(Package)
 					: Objects[static_cast<size_t>(Descriptor.OuterId - 1)];
-				bool bTypeMismatch = false;
-				DObject* Object = FindExistingInner(Outer, Descriptor.Export->ObjectName, Class, bTypeMismatch);
-				if (bTypeMismatch)
+				DObject* Object = FindExistingInner(Outer, Descriptor.Export->ObjectName, Scope);
+				if (Object && Object->GetClass() != Class)
 				{
 					return Load.Fail(UnifiedError::FError{Durin::AssetLoadErrors::TypeMismatch, "Existing default inner has a different class."}, Descriptor.Path);
 				}
@@ -925,16 +917,13 @@ namespace Durin::AssetPrivate
 					for (const auto& External : ExternalPackages)
 						if (External.first == Path.GetPackagePath()) Package = External.second;
 				if (!Package) return std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::MissingDependency, "Object reference has no admitted package binding."});
-				DObject* Current = Package;
-				auto Descend = [&](std::string_view Name) {
-					if (!Current) return;
-					const auto Children = GDObjectArray.GetObjectsWithOuter(Current, EObjectQueryScope::IncludeUnpublished);
-					const auto It = std::ranges::find(Children, FName(Name), &DObject::GetFName);
-					Current = It == Children.end() ? nullptr : *It;
-				};
-				Descend(Path.GetAssetPath().GetAssetName());
-				for (std::string_view Name : Path.GetSubobjectNames()) Descend(Name);
-				Object = Current;
+				constexpr auto Scope = EObjectQueryScope::IncludeUnpublished;
+				Object = GDObjectArray.FindObjectWithOuter(Package, FName(Path.GetAssetPath().GetAssetName()), Scope);
+				for (const auto Name : Path.GetSubobjectNames())
+				{
+					if (!Object) break;
+					Object = GDObjectArray.FindObjectWithOuter(Object, FName(Name), Scope);
+				}
 				return Object ? std::expected<void, Durin::UnifiedError::FError>{} : std::expected<void, Durin::UnifiedError::FError>{std::unexpected(Durin::UnifiedError::FError{Durin::AssetLoadErrors::MissingDependency, "Admitted package has no matching object."})};
 			};
 			for (size_t Index = 0; Index < Applications.size(); ++Index)

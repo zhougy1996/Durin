@@ -3,7 +3,6 @@
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "DObject/DObjectArray.h"
-#include "DObject/ObjectLifecycle.h"
 #include "CoreGlobals.h"
 #include "Threading/RunnableThread.h"
 
@@ -23,7 +22,7 @@ namespace Durin::MaterialBuildPrivate
 		std::vector<DObject*> Objects;
 		if (Source == EMaterialCollectionSource::LiveObjects && !ExpressionOwner && !Uniforms.CollectionLayouts.empty()) {
 			if (GIsGameThreadIdInitialized) CheckGameThread();
-			Objects = GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly);
+			Objects = GDObjectArray.GetObjectsOfClass(DMaterialParameterCollection::StaticClass(), EObjectQueryScope::LiveOnly);
 		}
 		for (const auto& Layout : Uniforms.CollectionLayouts) {
 			const auto Captured = std::ranges::find(Collections, Layout.CollectionId, &FMaterialParameterCollectionLayout::CollectionId);
@@ -41,8 +40,8 @@ namespace Durin::MaterialBuildPrivate
 			const auto AssetPath = Captured == Collections.end() ? std::string_view{} : std::string_view(Captured->AssetPath);
 			DMaterialParameterCollection* Found = ExpressionOwner ? FindMaterialUniformCollection(*ExpressionOwner, Layout.CollectionId, AssetPath) : nullptr;
 			for (auto* Object : Objects)
-				if (auto* Collection = Cast<DMaterialParameterCollection>(Object); IsValid(Collection)
-					&& Collection->GetCollectionId() == Layout.CollectionId
+				if (auto* Collection = static_cast<DMaterialParameterCollection*>(Object);
+					Collection->GetCollectionId() == Layout.CollectionId
 					&& (AssetPath.empty() || Collection->GetObjectPath() == AssetPath))
 				{ Found = Collection; break; }
 			if (!Found) return Fail("live collection is missing");

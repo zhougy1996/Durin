@@ -43,17 +43,15 @@ namespace Durin
 			if (OutBlockedPackage) *OutBlockedPackage = Package.GetPackagePathIdentity();
 			return WriteFailure(AssetWriteErrors::InUse, std::move(Reason));
 		};
-		const auto Objects = GDObjectArray.GetAll(EObjectQueryScope::LiveOnly);
-		for (DObject* Object : Objects)
-		{
-			if (!IsValid(Object)) continue;
-			DPackage* Package = Object->GetPackage();
-			if (!Packages.contains(Package)) continue;
-			if (const auto* Level = Cast<DLevel>(Object); Level && Level->GetWorld())
-				return Reject(*Package, std::format("Level {} is open in a world. Close the level before deleting it.", Object->GetObjectPath()));
-			if (Object->HasAnyInternalFlags(EObjectInternalFlags::RootSet))
-				return Reject(*Package, std::format("Asset {} contains rooted object {} and cannot be deleted.", Package->GetPackagePath(), Object->GetObjectPath()));
-		}
+		for (auto* Package : Packages)
+			for (auto* Object : GDObjectArray.GetObjectHierarchy(Package, EObjectQueryScope::LiveOnly))
+			{
+				if (!IsValid(Object)) continue;
+				if (const auto* Level = Cast<DLevel>(Object); Level && Level->GetWorld())
+					return Reject(*Package, std::format("Level {} is open in a world. Close the level before deleting it.", Object->GetObjectPath()));
+				if (Object->HasAnyInternalFlags(EObjectInternalFlags::RootSet))
+					return Reject(*Package, std::format("Asset {} contains rooted object {} and cannot be deleted.", Package->GetPackagePath(), Object->GetObjectPath()));
+			}
 		std::vector<DObject*> Roots(Packages.begin(), Packages.end());
 		for (auto* Package : Packages)
 		{

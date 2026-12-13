@@ -840,10 +840,7 @@ namespace Durin
 		AttachCoreIntrinsicTypesToCppPackage();
 		GetTransientPackage();
 		std::vector<DStruct*> BatchStructs;
-		for (DObject* Object : GDObjectArray.GetAll(EObjectQueryScope::IncludeTemplates))
-		{
-			if (auto* Struct = Cast<DStruct>(Object)) BatchStructs.push_back(Struct);
-		}
+		for (auto* Struct : GDObjectArray.GetObjectsOfClass<DStruct>(EObjectQueryScope::IncludeTemplates)) BatchStructs.push_back(Struct);
 		(void)Private::CreateDStructDefaultsForBatch(BatchStructs);
 		Private::EndDStructRegistrationBatch();
 

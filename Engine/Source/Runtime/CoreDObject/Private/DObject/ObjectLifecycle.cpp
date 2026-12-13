@@ -296,27 +296,19 @@ namespace Durin
 			CheckObjectThread();
 			if (!RootObject || !GDObjectArray.Contains(RootObject) || !RootObject->IsTemplateObject()) return;
 
-			std::vector<DObject*> Pending = {RootObject};
-			while (!Pending.empty())
-			{
-				DObject* Object = Pending.back();
-				Pending.pop_back();
-				for (DObject* Child : GDObjectArray.GetObjectsWithOuter(Object, EObjectQueryScope::IncludeUnpublished, true)) Pending.push_back(Child);
+			for (auto* Object : GDObjectArray.GetObjectHierarchy(RootObject, EObjectQueryScope::IncludeUnpublished, true))
 				MarkGarbageInternal(Object, true);
-			}
 		}
 	}
 
 	namespace
 	{
 		template<typename Predicate>
-		auto ReleaseMatchingClassDefaultObjects(Predicate&& Matches) -> std::vector<DObject*>
+		auto ReleaseMatchingClassDefaultObjects(Predicate&& Matches) -> bool
 		{
 			std::vector<DClass*> Classes;
-			for (DObject* Object : GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished))
-			{
-				if (auto* Class = Cast<DClass>(Object); Class && Matches(Class)) Classes.push_back(Class);
-			}
+			for (auto* Class : GDObjectArray.GetObjectsOfClass<DClass>(EObjectQueryScope::IncludeUnpublished))
+				if (Matches(Class)) Classes.push_back(Class);
 			auto Depth = [](const DClass* Class) {
 				uint32 Result = 0;
 				for (; Class; Class = Class->GetSuperClass()) ++Result;
@@ -329,16 +321,16 @@ namespace Durin
 				return Left->GetQualifiedName().ToString() > Right->GetQualifiedName().ToString();
 			});
 
-			std::vector<DObject*> ReleasedObjects;
+			bool bReleased = false;
 			for (DClass* Class : Classes)
 			{
 				if (DObject* Object = Private::ReleaseClassDefaultObjectOwnership(Class))
 				{
-					ReleasedObjects.push_back(Object);
+					bReleased = true;
 					Private::MarkTemplateObjectHierarchyAsGarbage(Object);
 				}
 			}
-			return ReleasedObjects;
+			return bReleased;
 		}
 	}
 
@@ -361,31 +353,22 @@ namespace Durin
 	{
 		CheckObjectThread();
 		const std::string ModulePackagePath = std::format("/Cpp/{}", ModuleName);
-		auto IsOwnedByModule = [&](const DObject* Object) {
-			if (!Object || !Object->IsTemplateObject()) return false;
-			const DObject* Outer = Object;
-			while (Outer && !Cast<DClass>(Outer)) Outer = Outer->GetOuter();
-			const auto* Class = Cast<DClass>(Outer);
-			const DPackage* Package = Class ? Class->GetPackage() : nullptr;
+		const auto IsModuleClass = [&](const DClass* Class) {
+			const auto* Package = Class->GetPackage();
 			return Package && Package->GetPackagePath() == ModulePackagePath;
 		};
-		const std::vector<DObject*> ReleasedObjects = ReleaseMatchingClassDefaultObjects(
-			[&](const DClass* Class) {
-				const DPackage* Package = Class->GetPackage();
-				return Package && Package->GetPackagePath() == ModulePackagePath;
-			});
-		bool bHasModuleTemplates = !ReleasedObjects.empty();
-		if (!bHasModuleTemplates)
-		{
-			bHasModuleTemplates = std::ranges::any_of(
-				GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished), IsOwnedByModule);
-		}
-		if (!bHasModuleTemplates) return true;
+		const auto HasModuleTemplates = [&] {
+			for (auto* Class : GDObjectArray.GetObjectsOfClass<DClass>(EObjectQueryScope::IncludeUnpublished))
+				if (IsModuleClass(Class) && std::ranges::any_of(
+					GDObjectArray.GetObjectHierarchy(Class, EObjectQueryScope::IncludeUnpublished, true),
+					&DObject::IsTemplateObject)) return true;
+			return false;
+		};
+		if (!ReleaseMatchingClassDefaultObjects(IsModuleClass) && !HasModuleTemplates()) return true;
 
 		if (IsIncrementalPurgePending()) IncrementalPurgeGarbage();
 		if (!IsIncrementalPurgePending()) CollectGarbage(EObjectFlags::Standalone, false);
-		return !std::ranges::any_of(
-			GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished), IsOwnedByModule);
+		return !HasModuleTemplates();
 	}
 
 	namespace
@@ -394,10 +377,8 @@ namespace Durin
 		auto ReleaseMatchingDStructDefaults(Predicate&& Matches) -> void
 		{
 			std::vector<DStruct*> Structs;
-			for (DObject* Object : GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished))
-			{
-				if (auto* Struct = Cast<DStruct>(Object); Struct && Matches(Struct)) Structs.push_back(Struct);
-			}
+			for (auto* Struct : GDObjectArray.GetObjectsOfClass<DStruct>(EObjectQueryScope::IncludeUnpublished))
+				if (Matches(Struct)) Structs.push_back(Struct);
 			std::ranges::sort(Structs, [](const DStruct* Left, const DStruct* Right) {
 				return Left->GetQualifiedName().ToString() > Right->GetQualifiedName().ToString();
 			});

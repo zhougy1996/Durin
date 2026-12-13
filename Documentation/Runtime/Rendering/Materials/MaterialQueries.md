@@ -59,10 +59,12 @@ use the context's raw-pointer ranges.
 
 ## Component queries
 
-The first valid component query captures one live object snapshot. Static mesh
-users, direct complex collision dependents and material users each build their
-own index on first use by traversing that snapshot. Later queries reuse the
-corresponding index. Component queries do not guarantee iteration order.
+Static mesh users, direct complex collision dependents and material users each
+build their own index on first use. They query the
+[object registry](../../ObjectSystem/GarbageCollection.md#object-registry-and-outer-index)
+for static mesh components, static meshes and primitives respectively, including
+derived classes. Later queries reuse the corresponding index. Component queries
+do not guarantee iteration order.
 
 - `GetStaticMeshComponents(Mesh)` includes unregistered components, including
   spline and instanced meshes. Collision consumers can update detached components.
@@ -76,7 +78,8 @@ corresponding index. Component queries do not guarantee iteration order.
 
 Start a fresh batch after changing mesh references, material bindings,
 registration, or scene proxy membership. Per-context `ScannedObjectCount`
-records the size of the shared snapshot, independent of index traversals. Material-only diagnostics
+counts the candidates returned for each index build. A static mesh component
+can contribute to both mesh and primitive counts. Material-only diagnostics
 continue to measure inheritance discovery independently.
 
 ## Lifetime and mutation boundaries
@@ -129,6 +132,11 @@ inspected within each context. The retained `ScannedObjectCount` and
 `ParentTableBuildCount` fields stay zero for indexed inheritance queries. Separate
 public edits remain separate batches; their discovery cost follows the affected
 subtree rather than unrelated live objects.
+
+Function and parameter collection dependency queries take a snapshot of live
+`DMaterialInterface` instances, including derived types. Both scan counters
+include the material candidates in that snapshot, even when the dependency
+predicate rejects them.
 
 `FMaterialDependencyTests` checks equivalence against an independent parent-walk
 oracle, cycles, long chains, overlapping roots, reentrant edits and GC requests.

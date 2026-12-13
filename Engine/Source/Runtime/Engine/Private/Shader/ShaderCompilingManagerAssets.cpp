@@ -120,20 +120,18 @@ namespace Durin
 			FMaterialUpdateContext Updates(FMaterialUpdateContext::EOptions::SkipRecacheStaticPermutations);
 			FObjectCacheContext Cache(Updates);
 			MaterialReload::TakeAffected();
-			const std::vector<DObject*> Objects =
-				GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly);
-			for (DObject* Object : Objects)
-				if (auto* Material = Cast<DMaterialInterface>(Object); IsValid(Material))
+			for (auto* Material : GDObjectArray.GetObjectsOfClass<DMaterialInterface>(EObjectQueryScope::LiveOnly))
+			{
+				if (!IsValid(Material)) continue;
+				if (Material->ResolveShaderResourceOwner() == Material && !GetAssetRuntimeConfiguration().RequiresCookedPayload())
 				{
-					if (!Material->IsTemplateObject() && Material->ResolveShaderResourceOwner() == Material && !GetAssetRuntimeConfiguration().RequiresCookedPayload())
-					{
-						Material->GetDefaultCompilationResource(true);
-						for (const auto& [Key, Entry] : Material->ConfiguredRenderProxies)
-							Material->GetCompilationResource(Key, true);
-					}
-					const auto Resources = Material->CompilationState.Resources;
-					for (auto& Resource : Resources) Material->ReloadResourceShaders(Resource, Scope, Cache);
+					Material->GetDefaultCompilationResource(true);
+					for (const auto& [Key, Entry] : Material->ConfiguredRenderProxies)
+						Material->GetCompilationResource(Key, true);
 				}
+				const auto Resources = Material->CompilationState.Resources;
+				for (auto& Resource : Resources) Material->ReloadResourceShaders(Resource, Scope, Cache);
+			}
 		}
 
 		std::vector<FWeakObjectPtr> CompiledAssets;

@@ -16,6 +16,7 @@
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
+#include "DObject/ObjectKey.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Package.h"
 #include "Materials/Material.h"
@@ -271,28 +272,44 @@ namespace Durin
 			return true;
 		}
 
-		auto RefreshExternalBindings(std::span<DObject* const> Objects,
-			bool bTextures, bool bMaterials) -> void
+		auto CaptureExternalRenderConsumers(std::span<DObject* const> OldObjects, bool bTextures, bool bMaterials)
+			-> std::vector<FObjectKey>
 		{
-			for (DObject* Object : Objects)
+			if (!bTextures && !bMaterials) return {};
+			const std::unordered_set<DObject*> Replaced(OldObjects.begin(), OldObjects.end());
+			std::vector<FObjectKey> Consumers;
+			const auto Gather = [&](const DClass* Type) {
+				for (auto* Object : GDObjectArray.GetObjectsOfClass(Type, EObjectQueryScope::LiveOnly))
+					if (!Replaced.contains(Object)) Consumers.emplace_back(Object);
+			};
+			if (bTextures)
 			{
-				if (bTextures)
+				Gather(DVolumetricCloudComponent::StaticClass());
+				Gather(DSkyLightComponent::StaticClass());
+			}
+			Gather(DMaterialInterface::StaticClass());
+			if (bMaterials) Gather(DPrimitiveComponent::StaticClass());
+			return Consumers;
+		}
+
+		auto RefreshExternalBindings(std::span<const FObjectKey> Consumers, bool bTextures) -> void
+		{
+			// Compilation and reload callbacks can invalidate a captured consumer.
+			for (const auto& Key : Consumers)
+			{
+				auto* Object = Key.ResolveObjectPtr();
+				if (auto* Material = Cast<DMaterialInterface>(Object))
 				{
-					if (auto* Cloud = Cast<DVolumetricCloudComponent>(Object))
-						Cloud->RefreshReloadedAssetBindings();
-					if (auto* SkyLight = Cast<DSkyLightComponent>(Object))
-						SkyLight->RefreshReloadedAssetBindings();
-					if (auto* Material = Cast<DMaterialInterface>(Object))
-						Material->RefreshReloadedAssetBindings();
+					if (bTextures) Material->RefreshReloadedAssetBindings();
+					// Rewritten parent references require retained parameter rows to reread their values.
+					else Material->GetParameterChanges().Broadcast();
 				}
-				if (bMaterials)
-				{
-					// Parent references have been rewritten; retained parameter rows must reread them.
-					if (!bTextures)
-						if (auto* Material = Cast<DMaterialInterface>(Object)) Material->GetParameterChanges().Broadcast();
-					if (auto* Primitive = Cast<DPrimitiveComponent>(Object))
-						Primitive->MarkRenderStateDirty(EPrimitiveRenderStateDirtyFlags::MaterialBinding);
-				}
+				else if (auto* Primitive = Cast<DPrimitiveComponent>(Object))
+					Primitive->MarkRenderStateDirty(EPrimitiveRenderStateDirtyFlags::MaterialBinding);
+				else if (auto* Cloud = Cast<DVolumetricCloudComponent>(Object))
+					Cloud->RefreshReloadedAssetBindings();
+				else if (auto* SkyLight = Cast<DSkyLightComponent>(Object))
+					SkyLight->RefreshReloadedAssetBindings();
 			}
 		}
 	}
@@ -473,8 +490,6 @@ namespace Durin
 		std::vector<FPackagePath> Paths;
 		std::vector<std::filesystem::path> Files;
 		std::vector<DObject*> OldObjects;
-		std::vector<DObject*> ExternalRenderConsumers =
-			GDObjectArray.GetAll(EObjectQueryScope::LiveOnly);
 		bool bTextures = false, bMaterials = false;
 		for (DPackage* Package : Packages)
 		{
@@ -510,9 +525,7 @@ namespace Durin
 			OldObjects.insert(OldObjects.end(), Objects.begin(), Objects.end());
 			Paths.push_back(Path); Files.push_back(File);
 		}
-		std::erase_if(ExternalRenderConsumers, [&](DObject* Object) {
-			return std::ranges::contains(OldObjects, Object);
-		});
+		const auto ExternalRenderConsumers = CaptureExternalRenderConsumers(OldObjects, bTextures, bMaterials);
 
 		if (Injected(Testing::EPackageReloadFaultPoint::QuiesceSelected))
 			return Finish(MakeResult(Status::Failed, Failure::Busy, Stage::Quiesce, {},
@@ -704,7 +717,7 @@ namespace Durin
 					State->Result.Diagnostics.push_back({.Stage = Stage::Retire,
 						.Cause = ReleaseResult.error()});
 				}
-				RefreshExternalBindings(ExternalRenderConsumers, bTextures, bMaterials);
+				RefreshExternalBindings(ExternalRenderConsumers, bTextures);
 #if DURIN_WITH_EDITORONLY_DATA
 				RefreshMaterialGraphObservers();
 #endif

@@ -81,7 +81,6 @@ namespace Durin
 	{
 		struct FComponentSnapshot
 		{
-			const std::vector<DObject*> Objects = GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly);
 			std::optional<std::unordered_map<const DStaticMesh*, std::vector<DStaticMeshComponent*>>> ComponentsByMesh;
 			std::optional<std::unordered_map<const DStaticMesh*, std::vector<DStaticMesh*>>> CollisionDependents;
 			std::optional<std::unordered_map<const DMaterialInterface*, std::vector<DPrimitiveComponent*>>> PrimitivesByMaterial;
@@ -112,12 +111,15 @@ namespace Durin
 		}
 		auto GetComponents() -> FComponentSnapshot&
 		{
-			if (!Components)
-			{
-				Components = std::make_unique<FComponentSnapshot>();
-				Diagnostics.ScannedObjectCount += Components->Objects.size();
-			}
+			if (!Components) Components = std::make_unique<FComponentSnapshot>();
 			return *Components;
+		}
+		template<typename T>
+		auto Candidates()
+		{
+			auto Objects = GDObjectArray.GetObjectsOfClass<T>(EObjectQueryScope::LiveOnly);
+			Diagnostics.ScannedObjectCount += Objects.size();
+			return Objects;
 		}
 		auto Capture(FObjectKey Key) -> const std::vector<FObjectKey>&
 		{
@@ -167,9 +169,10 @@ namespace Durin
 		if (!Snapshot.ComponentsByMesh)
 		{
 			auto& Index = Snapshot.ComponentsByMesh.emplace();
-			for (auto* Object : Snapshot.Objects)
-				if (auto* Component = Cast<DStaticMeshComponent>(Object); IsValid(Component))
-					if (auto* Source = Component->GetStaticMesh()) Index[Source].push_back(Component);
+			for (auto* Component : State->Candidates<DStaticMeshComponent>())
+			{
+				if (auto* Source = Component->GetStaticMesh()) Index[Source].push_back(Component);
+			}
 		}
 		const auto It = Snapshot.ComponentsByMesh->find(Mesh);
 		if (It == Snapshot.ComponentsByMesh->end()) return TObjectCacheIterator<DStaticMeshComponent>({});
@@ -184,10 +187,8 @@ namespace Durin
 		if (!Snapshot.CollisionDependents)
 		{
 			auto& Index = Snapshot.CollisionDependents.emplace();
-			for (auto* Object : Snapshot.Objects)
+			for (auto* Mesh : State->Candidates<DStaticMesh>())
 			{
-				auto* Mesh = Cast<DStaticMesh>(Object);
-				if (!IsValid(Mesh)) continue;
 				if (auto* Proxy = Mesh->GetComplexCollisionMesh(); Proxy && Proxy != Mesh)
 					Index[Proxy].push_back(Mesh);
 			}
@@ -207,9 +208,8 @@ namespace Durin
 		{
 			auto& Index = Snapshot.PrimitivesByMaterial.emplace();
 			std::vector<DMaterialInterface*> Materials;
-			for (auto* Object : Snapshot.Objects)
+			for (auto* Component : State->Candidates<DPrimitiveComponent>())
 			{
-				auto* Component = Cast<DPrimitiveComponent>(Object);
 				if (!IsValid(Component) || !Component->IsRegistered() || !Component->HasSceneProxy()) continue;
 				Materials.clear();
 				Component->GetUsedMaterials(Materials);

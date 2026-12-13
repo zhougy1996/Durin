@@ -85,16 +85,14 @@ namespace Durin
 		{
 			CheckMaterialQueryThread();
 			std::vector<FObjectKey> Result;
-			const std::vector<DObject*> Objects = GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly);
+			const auto Materials = GDObjectArray.GetObjectsOfClass<DMaterialInterface>(EObjectQueryScope::LiveOnly);
 			++GMaterialLoadedQueryDiagnostics.QueryCount;
 			++GMaterialLoadedQueryDiagnostics.SnapshotCount;
 			GMaterialLoadedQueryDiagnostics.LastOperation = Operation;
-			GMaterialLoadedQueryDiagnostics.ScannedObjectCount += Objects.size();
-			for (DObject* Object : Objects)
+			GMaterialLoadedQueryDiagnostics.ScannedObjectCount += Materials.size();
+			GMaterialLoadedQueryDiagnostics.ScannedMaterialCount += Materials.size();
+			for (auto* Material : Materials)
 			{
-				auto* Material = Cast<DMaterialInterface>(Object);
-				if (!IsValid(Material)) continue;
-				++GMaterialLoadedQueryDiagnostics.ScannedMaterialCount;
 				if (!PredicateFn(Material)) continue;
 				const FObjectKey Handle = FObjectKey(Material);
 				if (!IsObjectKeyNull(Handle)) Result.push_back(Handle);
@@ -125,9 +123,10 @@ namespace Durin
 		if (bRefreshCalls && !GetAssetRuntimeConfiguration().RequiresCookedPayload())
 		{
 			std::vector<TWeakObjectPtr<DObject>> ChangedOwners;
-			for (auto* Object : GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly))
+			auto Owners = GDObjectArray.GetObjectsOfClass(DMaterial::StaticClass(), EObjectQueryScope::LiveOnly);
+			Owners.append_range(GDObjectArray.GetObjectsOfClass<DMaterialFunction>(EObjectQueryScope::LiveOnly));
+			for (auto* Object : Owners)
 			{
-				if (!Cast<DMaterial>(Object) && !Cast<DMaterialFunction>(Object)) continue;
 				bool Changed = false;
 				for (const auto& Expression : FMaterialExpressionEditing::GetExpressions(*Object))
 					if (auto* Call = Cast<DMaterialExpressionFunctionCall>(Expression.Get()); Call && Call->Function.Get() == &Function)
@@ -202,11 +201,10 @@ namespace Durin
 		DMaterialParameterCollection& Collection) -> void
 	{
 		CheckMaterialQueryThread();
-		for (auto* Object : GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly))
-			if (auto* Subsystem = Cast<DMaterialParameterCollectionSubsystem>(Object))
-				if (auto Refreshed = Subsystem->RefreshCollection(Collection); !Refreshed)
-					DURIN_ERROR("Failed to refresh material parameter collection '{}': {}",
-						Collection.GetObjectPath(), Refreshed.error().Message);
+		for (auto* Subsystem : GDObjectArray.GetObjectsOfClass<DMaterialParameterCollectionSubsystem>(EObjectQueryScope::LiveOnly))
+			if (auto Refreshed = Subsystem->RefreshCollection(Collection); !Refreshed)
+				DURIN_ERROR("Failed to refresh material parameter collection '{}': {}",
+					Collection.GetObjectPath(), Refreshed.error().Message);
 		if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
 		FObjectCacheContext Context;
 		const auto Owners = QueryLoadedMaterialHandles(

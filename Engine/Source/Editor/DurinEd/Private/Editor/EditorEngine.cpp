@@ -76,8 +76,8 @@ namespace Durin
 		auto CollectMapPackagesForLoad(const DPackage* CurrentLevelPackage) -> std::vector<TWeakObjectPtr<DPackage>>
 		{
 			std::vector<TWeakObjectPtr<DPackage>> Packages;
-			for (auto* Object : GDObjectArray.GetAll(EObjectQueryScope::LiveOnly))
-				if (auto* Package = Cast<DPackage>(Object); Package && Package->IsAssetPackage() && !Package->IsGraphPrivate()
+			for (auto* Package : GDObjectArray.GetObjectsOfClass<DPackage>(EObjectQueryScope::LiveOnly))
+				if (Package->IsAssetPackage()
 					&& (!Package->IsNewlyCreated() || Package == CurrentLevelPackage)
 					&& std::ranges::any_of(Package->GetTopLevelAssets(), [](DObject* Asset) { return Cast<DWorld>(Asset) != nullptr; }))
 					Packages.emplace_back(Package);

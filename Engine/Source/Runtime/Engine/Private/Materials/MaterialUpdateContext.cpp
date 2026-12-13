@@ -19,9 +19,8 @@ namespace Durin
 		if (!Active || !IsRenderingThreadRunning()) return;
 		if (Options & (EOptions::ReregisterComponents | EOptions::RecreateRenderStates))
 		{
-			for (auto* Object : GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly))
+			for (auto* Component : GDObjectArray.GetObjectsOfClass<DActorComponent>(EObjectQueryScope::LiveOnly))
 			{
-				auto* Component = Cast<DActorComponent>(Object);
 				if (!IsValid(Component) || !Component->IsRegistered() || Component->IsBeingDestroyed()) continue;
 				if (Options & EOptions::ReregisterComponents)
 					Registrations.push_back(std::make_unique<FComponentReregisterContext>(Component));

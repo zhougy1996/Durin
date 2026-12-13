@@ -1,5 +1,6 @@
 #include "DObject/DObjectArray.h"
 
+#include "DObject/Class.h"
 #include "DObject/Object.h"
 #include "DObject/Package.h"
 #include "CoreGlobals.h"
@@ -66,6 +67,9 @@ namespace Durin
 		Objects.push_back(ObjToAdd);
 		ObjectToSlot.emplace(ObjToAdd, SlotIndex);
 		AddToOuterIndex(ObjToAdd, ObjToAdd->GetOuter());
+		auto& Instances = ClassToObjects[ObjToAdd->GetClass()];
+		Slot.ClassIndex = static_cast<uint32>(Instances.size());
+		Instances.push_back(ObjToAdd);
 		++Revision;
 	}
 
@@ -77,16 +81,11 @@ namespace Durin
 		const uint32 SlotIndex = It->second;
 		FObjectSlot& Slot = Slots[SlotIndex];
 		RemoveFromOuterIndex(ObjToRemove, ObjToRemove->GetOuter());
-		const uint32 DenseIndex = Slot.DenseIndex;
-		DObject* MovedObject = Objects.back();
-		Objects[DenseIndex] = MovedObject;
-		Objects.pop_back();
-
-		if (MovedObject != ObjToRemove)
-		{
-			const uint32 MovedSlotIndex = ObjectToSlot.find(MovedObject)->second;
-			Slots[MovedSlotIndex].DenseIndex = DenseIndex;
-		}
+		auto ClassIt = ClassToObjects.find(ObjToRemove->GetClass());
+		check(ClassIt != ClassToObjects.end());
+		RemoveFromBucket(ClassIt->second, ObjToRemove, &FObjectSlot::ClassIndex, Slot);
+		if (ClassIt->second.empty()) ClassToObjects.erase(ClassIt);
+		RemoveFromBucket(Objects, ObjToRemove, &FObjectSlot::DenseIndex, Slot);
 
 		if (ObjToRemove->IsGarbage())
 		{
@@ -96,8 +95,6 @@ namespace Durin
 
 		ObjectToSlot.erase(It);
 		Slot.Object = nullptr;
-		Slot.DenseIndex = 0;
-		Slot.OuterIndex = std::numeric_limits<uint32>::max();
 		++Revision;
 		return SlotIndex;
 	}
@@ -149,6 +146,40 @@ namespace Durin
 		return Slot.Object && Slot.ObjectSerialNumber == Handle.ObjectSerialNumber ? Slot.Object : nullptr;
 	}
 
+	namespace
+	{
+		auto MatchesScope(const DObject* Object, EObjectQueryScope Scope) -> bool
+		{
+			if (Scope == EObjectQueryScope::IncludeUnpublished) return true;
+			const auto* Package = Object->GetPackage();
+			return (!Package || !Package->IsGraphPrivate())
+				&& (Scope != EObjectQueryScope::LiveOnly || !Object->IsTemplateObject());
+		}
+	}
+
+	auto FDObjectArray::GetObjectsOfClass(const DClass* Class, EObjectQueryScope Scope, bool bIncludeDerivedClasses) const
+		-> std::vector<DObject*>
+	{
+		std::vector<DObject*> Result;
+		if (!Class) return Result;
+		const auto Append = [&](const std::vector<DObject*>& Instances) {
+			for (auto* Object : Instances)
+				if ((Scope == EObjectQueryScope::IncludeUnpublished || !Object->IsPendingKill()) && MatchesScope(Object, Scope))
+					Result.push_back(Object);
+		};
+		if (bIncludeDerivedClasses)
+		{
+			for (const auto& [Type, Instances] : ClassToObjects)
+				if (Type && Type->IsChildOf(Class)) Append(Instances);
+		}
+		else if (const auto It = ClassToObjects.find(Class); It != ClassToObjects.end())
+		{
+			Result.reserve(It->second.size());
+			Append(It->second);
+		}
+		return Result;
+	}
+
 	auto FDObjectArray::GetAll(EObjectQueryScope Scope) const -> std::vector<DObject*>
 	{
 		if (Scope == EObjectQueryScope::IncludeUnpublished) return Objects;
@@ -156,11 +187,7 @@ namespace Durin
 		std::vector<DObject*> Result;
 		Result.reserve(Objects.size());
 		for (DObject* Object : Objects)
-		{
-			const DPackage* Package = Object->GetPackage();
-			if ((!Package || !Package->IsGraphPrivate())
-				&& (Scope != EObjectQueryScope::LiveOnly || !Object->IsTemplateObject())) Result.push_back(Object);
-		}
+			if (MatchesScope(Object, Scope)) Result.push_back(Object);
 		return Result;
 	}
 
@@ -176,16 +203,40 @@ namespace Durin
 		std::vector<DObject*> Result;
 		Result.reserve(It->second.size());
 		for (DObject* Object : It->second)
-		{
-			const DPackage* Package = Object->GetPackage();
-			if ((bIncludeGarbage || !Object->IsGarbage())
-				&& (Scope == EObjectQueryScope::IncludeUnpublished || !Package || !Package->IsGraphPrivate())
-				&& (Scope != EObjectQueryScope::LiveOnly || !Object->IsTemplateObject()))
-			{
+			if ((bIncludeGarbage || !Object->IsGarbage()) && MatchesScope(Object, Scope))
 				Result.push_back(Object);
-			}
-		}
 		return Result;
+	}
+
+	auto FDObjectArray::GetObjectHierarchy(DObject* Root, EObjectQueryScope Scope, bool bIncludeGarbage) const
+		-> std::vector<DObject*>
+	{
+		if (!Root || !Contains(Root)) return {};
+		if (Scope != EObjectQueryScope::IncludeUnpublished)
+			if (const auto* Package = Root->GetPackage(); Package && Package->IsGraphPrivate()) return {};
+
+		// The Outer tree is acyclic. Use the snapshot as a queue without copying each child bucket.
+		std::vector<DObject*> Result{Root};
+		for (size_t Index = 0; Index < Result.size(); ++Index)
+			if (const auto It = OuterToObjects.find(Result[Index]); It != OuterToObjects.end())
+				Result.append_range(It->second);
+
+		if (!bIncludeGarbage || Scope == EObjectQueryScope::LiveOnly)
+			std::erase_if(Result, [&](const DObject* Object) {
+				return (!bIncludeGarbage && Object->IsGarbage())
+					|| (Scope == EObjectQueryScope::LiveOnly && Object->IsTemplateObject());
+			});
+		return Result;
+	}
+
+	auto FDObjectArray::FindObjectWithOuter(const DObject* Outer, FName Name, EObjectQueryScope Scope) const -> DObject*
+	{
+		const auto It = OuterToObjects.find(Outer);
+		if (It == OuterToObjects.end()) return nullptr;
+		for (auto* Object : It->second)
+			if (Object->GetFName() == Name && !Object->IsGarbage() && MatchesScope(Object, Scope))
+				return Object;
+		return nullptr;
 	}
 
 	auto FDObjectArray::FindObjectWithOuter(const DObject* Outer, FName Name, const DObject* Ignore) const -> DObject*
@@ -245,24 +296,21 @@ namespace Durin
 		auto SlotIt = ObjectToSlot.find(Object);
 		check(SlotIt != ObjectToSlot.end());
 		FObjectSlot& Slot = Slots[SlotIt->second];
-		auto& ObjectsWithOuter = It->second;
-		check(Slot.OuterIndex < ObjectsWithOuter.size());
-		check(ObjectsWithOuter[Slot.OuterIndex] == Object);
+		RemoveFromBucket(It->second, Object, &FObjectSlot::OuterIndex, Slot);
+		if (It->second.empty()) OuterToObjects.erase(It);
+	}
 
-		const uint32 RemoveIndex = Slot.OuterIndex;
-		DObject* MovedObject = ObjectsWithOuter.back();
-		ObjectsWithOuter[RemoveIndex] = MovedObject;
-		ObjectsWithOuter.pop_back();
-		Slot.OuterIndex = std::numeric_limits<uint32>::max();
-
-		if (MovedObject != Object)
-		{
-			auto MovedSlotIt = ObjectToSlot.find(MovedObject);
-			check(MovedSlotIt != ObjectToSlot.end());
-			Slots[MovedSlotIt->second].OuterIndex = RemoveIndex;
-		}
-
-		if (ObjectsWithOuter.empty()) OuterToObjects.erase(It);
+	auto FDObjectArray::RemoveFromBucket(std::vector<DObject*>& Bucket, DObject* Object,
+		uint32 FObjectSlot::* Index, FObjectSlot& Slot) -> void
+	{
+		const uint32 Position = Slot.*Index;
+		check(Position < Bucket.size() && Bucket[Position] == Object);
+		auto* Moved = Bucket.back();
+		Bucket[Position] = Moved;
+		Bucket.pop_back();
+		Slot.*Index = std::numeric_limits<uint32>::max();
+		if (Moved != Object)
+			Slots[ObjectToSlot.at(Moved)].*Index = Position;
 	}
 
 	auto FDObjectArray::NotifyObjectMarkedGarbage() -> void

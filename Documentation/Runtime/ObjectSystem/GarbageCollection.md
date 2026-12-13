@@ -4,7 +4,7 @@ Summary: Define managed-object reachability, collection, rooting, and destructio
 
 Modules: CoreDObject, Engine, Launch
 
-Last reviewed: 2026-11-17
+Last reviewed: 2026-12-13
 
 Durin uses a synchronous, stop-the-world, non-moving mark-sweep collector for `DObject` instances. Collection runs on the game thread and does not scan the native stack. Object hierarchy and object lifetime are related in one direction only: a reachable child keeps its Outer chain alive, while a reachable Outer does not keep its children alive.
 
@@ -15,6 +15,7 @@ Durin uses a synchronous, stop-the-world, non-moving mark-sweep collector for `D
 - stable index-and-generation slots used by object handles
 - a dense array of live objects used for traversal
 - a non-owning `Outer -> Direct Children` query index
+- a non-owning index of instances by exact reflected class
 - the current count of objects marked as garbage
 
 `DObject::OuterPrivate` is the only source of truth for the hierarchy. Registration, `SetOuterPrivate(...)`, detachment, and physical removal update the Outer index in the same operation. Root packages are indexed under `nullptr`, and reparenting rejects any change that would create an Outer cycle.
@@ -23,9 +24,38 @@ Durin uses a synchronous, stop-the-world, non-moving mark-sweep collector for `D
 
 Ordinary objects with a non-null Outer and an explicit name occupy that name under their Outer while registered, including transient objects and objects marked as garbage. A rename, reparent or physical removal releases the old name. Construction, rename and reparent use the same occupancy lookup for these objects. A compatible occupant, including a retained garbage object, completes native destruction and is reconstructed at its original address and object-array slot. The slot keeps its serial number. Incompatible classes cause a construction fault. An asset package’s top-level asset list tracks visible exports, so unregistering an export alone does not free its name. Prepared packages use their own Outer for their children.
 
-`GetObjectsWithOuter(const DObject* Outer, bool bIncludeGarbage = false)` returns direct children only. Normal callers exclude garbage objects. Lifecycle and destruction code may pass `true` while it still needs to find objects awaiting physical removal.
+`FindObjectWithOuter(Outer, Name, Scope)` searches the direct children for
+the first matching `FName` without allocating a snapshot. It applies the same
+visibility and garbage filters as `GetObjectsWithOuter(Outer, Scope)`.
+Even `IncludeUnpublished` excludes garbage here. Construction and rename use
+the overload without a scope to check name occupancy, which can include
+retained garbage and templates.
 
-The Outer index is a query accelerator. It does not own objects, create a GC strong reference, or replace `OuterPrivate` as hierarchy state.
+`GetObjectsWithOuter(Outer, Scope, bIncludeGarbage)` returns direct children.
+`GetObjectHierarchy(Root, Scope, bIncludeGarbage)` snapshots the registered
+root and its descendants with parents before children. A null or unregistered
+root gives an empty snapshot. Both queries omit garbage by default. Pass
+`true` to include objects awaiting physical removal. The hierarchy query
+applies visibility and garbage filters per object. A filtered parent can
+still have visible descendants. Use direct child queries when an excluded
+parent must exclude the entire branch or traversal needs a custom order.
+
+`GetObjectsOfClass(Class, Scope, bIncludeDerivedClasses)` returns an unordered
+snapshot of borrowed pointers. An exact query looks up one class directly.
+The default includes derived classes by checking the ancestry of each class
+with registered instances. Published queries skip pending destruction.
+`IncludeUnpublished` also exposes retiring objects until physical removal.
+
+Use `GetObjectsOfClass<T>(Scope)` when the reflected class is known at compile
+time. The returned range owns the pointer snapshot and yields `T*` without a
+second allocation. Use `GetAll(Scope)` for type-independent traversal, including
+checks that must observe pending destruction. For the total number of registered
+objects including unpublished graphs, `GetNum()` avoids copying the array.
+
+Each object belongs to one class bucket. Registration inserts the object and
+detachment removes it before slot reuse, including same-name reconstruction
+as a compatible base class. Swap removal updates the moved object's slot.
+Both the Outer and class indexes borrow membership and create no GC roots.
 
 `EObjectQueryScope::IncludeUnpublished` is reserved for lifecycle and controlled
 replacement traversal. It includes templates and private package graphs in the

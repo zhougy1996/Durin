@@ -95,23 +95,6 @@ namespace Durin
 			if (GIsGameThreadIdInitialized) CheckGameThread();
 		}
 
-		auto FindPackageObject(DPackage* Package, const FSoftObjectPath& Path) -> DObject*
-		{
-			if (!Package || Package->GetPackagePathIdentity() != Path.GetPackagePath())
-				return nullptr;
-			DObject* Current = Package->FindTopLevelAsset(
-				FName(Path.GetAssetPath().GetAssetName()));
-			for (const std::string_view Name : Path.GetSubobjectNames())
-			{
-				if (!Current) return nullptr;
-				const auto Children = GDObjectArray.GetObjectsWithOuter(
-					Current, EObjectQueryScope::LiveOnly);
-				const auto Child = std::ranges::find(Children, FName(Name), &DObject::GetFName);
-				Current = Child == Children.end() ? nullptr : *Child;
-			}
-			return Current;
-		}
-
 		auto Error(Durin::UnifiedError::FErrorId Id, std::string Message) -> std::expected<void, Durin::UnifiedError::FError>;
 		auto InspectAssetPackageBytes(
 			std::string_view PhysicalPath,
@@ -171,14 +154,9 @@ namespace Durin
 		auto GetResidentAssetPackages() -> std::vector<DPackage*>
 		{
 			std::vector<DPackage*> Packages;
-			for (DObject* Object : GDObjectArray.GetAll(EObjectQueryScope::LiveOnly))
-			{
-				DPackage* Package = Cast<DPackage>(Object);
-				if (!Package || Package->IsGarbage() || !Package->IsAssetPackage())
-					continue;
-				if (Durin::FindResidentPackage(Package->GetPackagePathIdentity()) == Package)
+			for (auto* Package : GDObjectArray.GetObjectsOfClass<DPackage>(EObjectQueryScope::LiveOnly))
+				if (Package->IsAssetPackage() && Durin::FindResidentPackage(Package->GetPackagePathIdentity()) == Package)
 					Packages.push_back(Package);
-			}
 			return Packages;
 		}
 	}
@@ -383,7 +361,7 @@ namespace Durin
 			if (Resolution.State == EAssetPathResolveState::NotFound)
 			{
 				DPackage* Resident = FindResidentPackage(Path.GetPackagePath());
-				DObject* ResidentObject = Resident ? FindPackageObject(Resident, Path) : nullptr;
+				DObject* ResidentObject = Private::FindPackageObject(Resident, Path);
 				if (ResidentObject && (!ExpectedClass || ResidentObject->IsA(ExpectedClass)))
 					return Finish({}, ResidentObject);
 			}
@@ -391,7 +369,7 @@ namespace Durin
 		}
 		auto Result = LoadPackageDetailed(Resolution.FinalPath.GetPackagePath(), OutReport);
 		if (!Result) return Finish(std::unexpected(std::move(Result.error())), nullptr, &Resolution);
-		DObject* Object = FindPackageObject(*Result, Resolution.FinalPath);
+		DObject* Object = Private::FindPackageObject(*Result, Resolution.FinalPath);
 		if (!Object)
 			return Finish(Error(AssetLoadErrors::NotFound, "The object is not present in its loaded package."), nullptr, &Resolution);
 		if (ExpectedClass && !Object->IsA(ExpectedClass))
@@ -450,12 +428,7 @@ namespace Durin
 		{
 			Record->bRestoring = true;
 			Record->Package = Resident;
-			std::vector<DObject*> Objects{Resident};
-			for (size_t Index = 0; Index < Objects.size(); ++Index)
-			{
-				auto Children = GDObjectArray.GetObjectsWithOuter(Objects[Index], EObjectQueryScope::IncludeUnpublished);
-				Objects.insert(Objects.end(), Children.begin(), Children.end());
-			}
+			const auto Objects = GDObjectArray.GetObjectHierarchy(Resident, EObjectQueryScope::IncludeUnpublished);
 			Record->ExistingObjects.insert(Objects.begin(), Objects.end());
 		}
 		Record->Index = Record->LowLink = NextLoadIndex++;
@@ -543,7 +516,7 @@ namespace Durin
 				DPackage* Resident = nullptr;
 				if (auto Result = ResolveDependencyPackage(Owner, Path.GetPackagePath(), Resident); !Result)
 					return Result;
-				if (DObject* Object = FindPackageObject(Resident, Path))
+				if (DObject* Object = Private::FindPackageObject(Resident, Path))
 				{
 					OutObject = Object;
 					return {};
@@ -556,7 +529,7 @@ namespace Durin
 		DPackage* Package = nullptr;
 		if (auto Result = ResolveDependencyPackage(Owner, Resolution.FinalPath.GetPackagePath(), Package); !Result)
 			return Result;
-		OutObject = FindPackageObject(Package, Resolution.FinalPath);
+		OutObject = Private::FindPackageObject(Package, Resolution.FinalPath);
 		if (!OutObject) return Error(AssetLoadErrors::MissingDependency,
 			std::format("Dependency object '{}' is absent from its package.", Resolution.FinalPath.ToString()));
 		return {};
@@ -613,9 +586,9 @@ namespace Durin
 				{
 					if (Record->bRestoring)
 					{
-						for (DObject* Object : GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished))
-							if (!Object->IsGarbage() && Object != Package && Object->GetPackage() == Package
-								&& !Record->ExistingObjects.contains(Object)) MarkObjectHierarchyAsGarbage(Object);
+						for (auto* Object : GDObjectArray.GetObjectHierarchy(Package, EObjectQueryScope::IncludeUnpublished))
+							if (!Object->IsGarbage() && !Record->ExistingObjects.contains(Object))
+								MarkObjectHierarchyAsGarbage(Object);
 					}
 					else
 					{
@@ -808,14 +781,8 @@ namespace Durin
 		// Weak identities restore editing flags only on survivors of this collection.
 		auto GatherStandaloneObjects(DPackage* Package, std::vector<TWeakObjectPtr<DObject>>& Cleared) -> void
 		{
-			std::vector<DObject*> Objects{Package};
-			for (size_t Index = 0; Index < Objects.size(); ++Index)
-			{
-				DObject* Object = Objects[Index];
+			for (auto* Object : GDObjectArray.GetObjectHierarchy(Package, EObjectQueryScope::IncludeUnpublished))
 				if (Object->HasAnyObjectFlags(EObjectFlags::Standalone)) Cleared.emplace_back(Object);
-				auto Children = GDObjectArray.GetObjectsWithOuter(Object, EObjectQueryScope::IncludeUnpublished);
-				Objects.insert(Objects.end(), Children.begin(), Children.end());
-			}
 		}
 
 	}
@@ -1023,10 +990,10 @@ namespace Durin
 		{
 			DPackage* Package = FindResidentPackage(Resolution.FinalPath.GetPackagePath());
 			return Package && !IsPackageLoading(Resolution.FinalPath.GetPackagePath())
-				? FindPackageObject(Package, Resolution.FinalPath) : nullptr;
+				? Private::FindPackageObject(Package, Resolution.FinalPath) : nullptr;
 		}
 		if (Resolution.State != EAssetPathResolveState::NotFound || IsPackageLoading(Path.GetPackagePath())) return nullptr;
-		DObject* Object = FindPackageObject(FindResidentPackage(Path.GetPackagePath()), Path);
+		DObject* Object = Private::FindPackageObject(FindResidentPackage(Path.GetPackagePath()), Path);
 		return Object && !Object->IsA<DAssetRedirector>() ? Object : nullptr;
 	}
 }

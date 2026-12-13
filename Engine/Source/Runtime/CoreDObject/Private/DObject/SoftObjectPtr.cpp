@@ -50,6 +50,18 @@ namespace Durin
 
 	namespace Private
 	{
+		auto FindPackageObject(DPackage* Package, const FSoftObjectPath& Path) -> DObject*
+		{
+			if (!Package || Package->GetPackagePathIdentity() != Path.GetPackagePath()) return nullptr;
+			auto* Object = Package->FindTopLevelAsset(FName(Path.GetAssetPath().GetAssetName()));
+			for (const auto Name : Path.GetSubobjectNames())
+			{
+				if (!Object) return nullptr;
+				Object = GDObjectArray.FindObjectWithOuter(Object, FName(Name), EObjectQueryScope::LiveOnly);
+			}
+			return Object;
+		}
+
 		auto SetSoftObjectPathOperations(FSoftObjectPathOperations Operations) -> void
 		{
 			GSoftObjectPathOperations = Operations;
@@ -103,15 +115,7 @@ namespace Durin
 		}
 		else if (!Object)
 		{
-			DPackage* Package = FindPackage(AuthoredPath.GetPackagePath().GetView());
-			Object = Package ? Package->FindTopLevelAsset(FName(AuthoredPath.GetAssetPath().GetAssetName())) : nullptr;
-			for (const std::string_view Name : AuthoredPath.GetSubobjectNames())
-			{
-				if (!Object) break;
-				const auto Children = GDObjectArray.GetObjectsWithOuter(Object, EObjectQueryScope::LiveOnly);
-				const auto Child = std::ranges::find(Children, FName(Name), &DObject::GetFName);
-				Object = Child == Children.end() ? nullptr : *Child;
-			}
+			Object = Private::FindPackageObject(FindPackage(AuthoredPath.GetPackagePath().GetView()), AuthoredPath);
 		}
 		if (!IsSoftObjectTarget(Object, ExpectedClass))
 		{

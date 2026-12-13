@@ -21,8 +21,16 @@ namespace Durin
 {
 	namespace
 	{
-		auto IsWithin(const DObject* Value, const DObject* Root) -> bool
-		{ for (; Value; Value = Value->GetOuter()) if (Value == Root) return true; return false; }
+		auto HasDeletionBlocker(DObject* Root) -> bool
+		{
+			// Keep the live-scope scan's coverage of objects awaiting physical removal.
+			for (auto* Object : GDObjectArray.GetObjectHierarchy(Root, EObjectQueryScope::LiveOnly, true))
+			{
+				if (Object->HasAnyInternalFlags(EObjectInternalFlags::RootSet)) return true;
+				if (const auto* Level = Cast<DLevel>(Object); Level && Level->GetWorld()) return true;
+			}
+			return false;
+		}
 		auto SafeFile(const std::filesystem::path& Path) -> bool
 		{
 			const auto Mount = ContentStorage::FContentMountPaths::ResolveMountPath(Path.generic_string());
@@ -166,10 +174,7 @@ namespace Durin
 						if (auto* Owner = Ref.Referencer.Get()) S.Diagnostic += Object->GetObjectPath() + " is referenced by live object " + Owner->GetObjectPath() + ".\n";
 					S.bAllowed &= Object->GetPackage()->IsAssetPackage() && !Object->GetPackage()->HasAnyInternalFlags(EObjectInternalFlags::RootSet);
 					S.bAllowed &= !IsPackageLoading(Object->GetPackage()->GetPackagePathIdentity());
-					for (auto* Child : GDObjectArray.GetAll(EObjectQueryScope::LiveOnly))
-						if (IsWithin(Child, Object))
-							S.bAllowed &= !Child->HasAnyInternalFlags(EObjectInternalFlags::RootSet)
-								&& !(Cast<DLevel>(Child) && Cast<DLevel>(Child)->GetWorld());
+					S.bAllowed &= !HasDeletionBlocker(Object);
 				}
 				return;
 			}
@@ -258,10 +263,7 @@ namespace Durin
 			if (!Package || Package->HasAnyInternalFlags(EObjectInternalFlags::RootSet) || IsPackageLoading(Package->GetPackagePathIdentity()) || Package->IsDirty() != Shape.bWasDirty
 				|| !std::ranges::equal(Shape.Exports, Package->GetTopLevelAssets())) return false;
 		}
-		for (auto* Object : GDObjectArray.GetAll(EObjectQueryScope::LiveOnly))
-			if (std::ranges::any_of(S.Roots, [&](auto* Root) { return IsWithin(Object, Root); })
-				&& (Object->HasAnyInternalFlags(EObjectInternalFlags::RootSet)
-					|| (Cast<DLevel>(Object) && Cast<DLevel>(Object)->GetWorld()))) return false;
+		if (std::ranges::any_of(S.Roots, HasDeletionBlocker)) return false;
 		for (const auto& Entry : S.Entries)
 		{
 			if (!SafeFile(Entry.RegistryEntry.PhysicalPath)) return false;
@@ -311,10 +313,7 @@ namespace Durin
 					Pending->CheckForReferences(S.Roots, S.Owners);
 					Safe &= !Pending->bNativeOwner && !Pending->RemainingDiskReferences && !Pending->RemainingMemoryReferences;
 				}
-			for (auto* Object : GDObjectArray.GetAll(EObjectQueryScope::LiveOnly))
-				if (std::ranges::any_of(Partial.Objects, [&](const auto& Root) { return IsWithin(Object, Root.Get()); }))
-					Safe &= !Object->HasAnyInternalFlags(EObjectInternalFlags::RootSet)
-						&& !(Cast<DLevel>(Object) && Cast<DLevel>(Object)->GetWorld());
+			for (const auto& Root : Partial.Objects) Safe &= !HasDeletionBlocker(Root.Get());
 			for (const auto& File : Partial.Files)
 			{
 				const auto Identity = FFileHelper::HashFileXx128(File);

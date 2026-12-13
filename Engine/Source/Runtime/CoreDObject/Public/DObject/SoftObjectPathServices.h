@@ -5,13 +5,11 @@
 #include "CoreDObjectAPI.h"
 #include "DObject/DObjectFwd.h"
 
-namespace Durin
-{
-	class FSoftObjectPath;
-}
-
 namespace Durin::Private
 {
+	// Resolve an already selected package without loading or following redirects.
+	COREDOBJECT_API auto FindPackageObject(DPackage* Package, const FSoftObjectPath& Path) -> DObject*;
+
 	// Engine supplies asset routing and loading without an upward CoreDObject dependency.
 	// Resolve must check access even on a cache hit and must never perform file I/O.
 	// The provider owns its code until it clears these owner-thread operations.

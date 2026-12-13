@@ -295,7 +295,6 @@ namespace Durin
 		FObjectReplacementMap Candidate;
 		if (Packages.empty() || Packages.size() > Budget.MaximumPackages)
 			return Failure(E::BudgetExceeded, R::PackageBudget, nullptr, Packages.size(), Budget.MaximumPackages);
-		const auto All = GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished);
 		std::unordered_set<DPackage*> Seen;
 		std::unordered_set<std::string> Paths;
 		for (const auto& Pair : Packages)
@@ -308,21 +307,26 @@ namespace Durin
 				|| !Paths.insert(Pair.Prepared->GetPackagePath()).second)
 				return Failure(E::InvalidGraph, R::InvalidPackagePair);
 			std::unordered_map<std::vector<FName>, DObject*, FRelativeNamesHash> Old, New;
-			for (DObject* Object : All)
+			for (auto* Package : {Pair.Current, Pair.Prepared})
 			{
-				if (Object->GetPackage() != Pair.Prepared && (!Pair.Current || Object->GetPackage() != Pair.Current)) continue;
-				// Construction can leave retired TRASH components awaiting physical
-				// GC. They are not members of the live source graph and cannot be
-				// resurrected by replacement. Candidate graphs must still be valid.
-				if (Object->GetPackage() == Pair.Current && !IsValid(Object)) continue;
-				if (!IsValid(Object) || Object->IsTemplateObject()) return Failure(E::InvalidGraph, R::InvalidObject, Object);
-				auto& Graph = Object->GetPackage() == Pair.Current ? Old : New;
-				auto Names = RelativeNames(Object, Object->GetPackage());
-				if (!Graph.emplace(std::move(Names), Object).second)
-					return Failure(E::InvalidGraph, R::DuplicateIdentity, Object);
-				if (Old.size() + New.size() + Candidate.Entries.size() + Candidate.PreparedObjects.size() > Budget.MaximumObjects)
-					return Failure(E::BudgetExceeded, R::ObjectBudget, Object,
-						Old.size() + New.size() + Candidate.Entries.size() + Candidate.PreparedObjects.size(), Budget.MaximumObjects);
+				if (!Package) continue;
+				const bool bCurrent = Package == Pair.Current;
+				auto& Graph = bCurrent ? Old : New;
+				for (auto* Object : GDObjectArray.GetObjectHierarchy(Package, EObjectQueryScope::IncludeUnpublished, true))
+				{
+					// Retired source components may await GC. A prepared graph must be entirely valid.
+					if (!IsValid(Object))
+					{
+						if (bCurrent) continue;
+						return Failure(E::InvalidGraph, R::InvalidObject, Object);
+					}
+					if (Object->IsTemplateObject()) return Failure(E::InvalidGraph, R::InvalidObject, Object);
+					if (!Graph.emplace(RelativeNames(Object, Package), Object).second)
+						return Failure(E::InvalidGraph, R::DuplicateIdentity, Object);
+					const auto Count = Old.size() + New.size() + Candidate.Entries.size() + Candidate.PreparedObjects.size();
+					if (Count > Budget.MaximumObjects)
+						return Failure(E::BudgetExceeded, R::ObjectBudget, Object, Count, Budget.MaximumObjects);
+				}
 			}
 			for (const auto& [Names, Object] : Old)
 			{

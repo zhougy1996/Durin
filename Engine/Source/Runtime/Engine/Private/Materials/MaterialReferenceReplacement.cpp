@@ -46,20 +46,21 @@ namespace Durin
 					if (!After || Before->GetCollectionId() != After->GetCollectionId() || !After->BuildLayout())
 						return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
 				}
-			for (auto* Object : GDObjectArray.GetAll(EObjectQueryScope::IncludeUnpublished))
+			for (auto* Subsystem : GDObjectArray.GetObjectsOfClass<DMaterialParameterCollectionSubsystem>(EObjectQueryScope::IncludeUnpublished))
 			{
-				if (!IsValid(Object)) continue;
-				if (auto* Subsystem = Cast<DMaterialParameterCollectionSubsystem>(Object))
-					for (const auto& [Id, State] : Subsystem->States)
-						if (const auto* Entry = Map.Find(State.Collection.Get()))
-						{
-							auto* Replacement = Cast<DMaterialParameterCollection>(Entry->Replacement);
-							if (!Replacement || Replacement->GetCollectionId() != Id || !Replacement->BuildLayout())
-								return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
-							CollectionWrites.push_back({Subsystem, Id, State.Collection.Get(), Replacement, State.Version, Subsystem->States.size(), State.Snapshot});
-						}
-				auto* Material = Cast<DMaterial>(Object);
-				if (!Material || Map.Find(Material)) continue;
+				if (!IsValid(Subsystem)) continue;
+				for (const auto& [Id, State] : Subsystem->States)
+					if (const auto* Entry = Map.Find(State.Collection.Get()))
+					{
+						auto* Replacement = Cast<DMaterialParameterCollection>(Entry->Replacement);
+						if (!Replacement || Replacement->GetCollectionId() != Id || !Replacement->BuildLayout())
+							return std::unexpected(FObjectReplacementError{.Code = EObjectReplacementError::Unsupported});
+						CollectionWrites.push_back({Subsystem, Id, State.Collection.Get(), Replacement, State.Version, Subsystem->States.size(), State.Snapshot});
+					}
+			}
+			for (auto* Material : GDObjectArray.GetObjectsOfClass<DMaterial>(EObjectQueryScope::IncludeUnpublished))
+			{
+				if (!IsValid(Material) || Map.Find(Material)) continue;
 				auto Schema = Material->ParameterSchema;
 				bool bChanged = false;
 				for (auto& Definition : Schema)

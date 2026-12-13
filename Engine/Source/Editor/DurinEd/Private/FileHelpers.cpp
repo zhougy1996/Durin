@@ -36,8 +36,8 @@ namespace Durin
 	auto FEditorFileUtils::GetDirtyPackages(bool Maps, bool Content) -> std::vector<DPackage*>
 	{
 		std::vector<DPackage*> Result;
-		for (auto* Object : GDObjectArray.GetAll(EObjectQueryScope::LiveOnly))
-			if (auto* Package = Cast<DPackage>(Object); IsSaveCandidate(Package) && Package->IsDirty())
+		for (auto* Package : GDObjectArray.GetObjectsOfClass<DPackage>(EObjectQueryScope::LiveOnly))
+			if (IsSaveCandidate(Package) && Package->IsDirty())
 			{
 				const bool Map = std::ranges::any_of(Package->GetTopLevelAssets(), [](auto* Asset) { return Cast<DWorld>(Asset) != nullptr; });
 				if (Map ? Maps : Content) Result.push_back(Package);

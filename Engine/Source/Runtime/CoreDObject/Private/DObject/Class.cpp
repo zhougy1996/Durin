@@ -1007,11 +1007,8 @@ namespace Durin
 	{
 		std::vector<DClass*> Classes;
 		if (!BaseClass) return Classes;
-		for (DObject* Object : GDObjectArray.GetAll(EObjectQueryScope::IncludeTemplates))
-		{
-			auto* Class = Cast<DClass>(Object);
-			if (Class && Class->IsChildOf(BaseClass) && (bIncludeBase || Class != BaseClass)) Classes.push_back(Class);
-		}
+		for (auto* Class : GDObjectArray.GetObjectsOfClass<DClass>(EObjectQueryScope::IncludeTemplates))
+			if (Class->IsChildOf(BaseClass) && (bIncludeBase || Class != BaseClass)) Classes.push_back(Class);
 		std::ranges::sort(Classes, [](const DClass* Left, const DClass* Right) {
 			return Left->GetQualifiedName().ToString() < Right->GetQualifiedName().ToString();
 		});
@@ -1098,11 +1095,8 @@ namespace Durin
 	template<typename T>
 	static auto FindTypeByPath(std::string_view ObjectPath) -> T*
 	{
-		for (DObject* Object : GDObjectArray.GetAll(EObjectQueryScope::IncludeTemplates))
-		{
-			auto* Type = Cast<T>(Object);
-			if (Type && Type->GetObjectPath() == ObjectPath) return Type;
-		}
+		for (auto* Type : GDObjectArray.GetObjectsOfClass<T>(EObjectQueryScope::IncludeTemplates))
+			if (Type->GetObjectPath() == ObjectPath) return Type;
 		return nullptr;
 	}
 

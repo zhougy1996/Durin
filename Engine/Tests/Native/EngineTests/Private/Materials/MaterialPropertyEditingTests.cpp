@@ -885,10 +885,9 @@ TEST(FMaterialPropertyEditingTests, ProductionClassDefaultsMatchFreshOrdinaryObj
 	InitializeDObjectSystem();
 	(void)Durin::Z_Construct_DStruct_FVector4();
 	uint32 ProductionStructCount = 0;
-	for (Durin::DObject* Object : Durin::GDObjectArray.GetAll(Durin::EObjectQueryScope::IncludeTemplates))
+	for (auto* Struct : Durin::GDObjectArray.GetObjectsOfClass<Durin::DStruct>(Durin::EObjectQueryScope::IncludeTemplates))
 	{
-		auto* Struct = Durin::Cast<Durin::DStruct>(Object);
-		if (!Struct || !Struct->GetQualifiedName().ToString().starts_with("Durin::")) continue;
+		if (!Struct->GetQualifiedName().ToString().starts_with("Durin::")) continue;
 		++ProductionStructCount;
 		EXPECT_EQ(Struct->GetDefaultState(), Durin::EDStructDefaultState::Ready)
 			<< Struct->GetQualifiedName().ToString()
@@ -899,10 +898,8 @@ TEST(FMaterialPropertyEditingTests, ProductionClassDefaultsMatchFreshOrdinaryObj
 
 	std::vector<Durin::DClass*> Classes;
 	uint32 ProductionClassCount = 0;
-	for (Durin::DObject* Object : Durin::GDObjectArray.GetAll(Durin::EObjectQueryScope::IncludeTemplates))
+	for (auto* Class : Durin::GDObjectArray.GetObjectsOfClass<Durin::DClass>(Durin::EObjectQueryScope::IncludeTemplates))
 	{
-		auto* Class = Durin::Cast<Durin::DClass>(Object);
-		if (!Class) continue;
 		const std::string QualifiedName = Class->GetQualifiedName().ToString();
 		if (!QualifiedName.starts_with("Durin::")) continue;
 		++ProductionClassCount;

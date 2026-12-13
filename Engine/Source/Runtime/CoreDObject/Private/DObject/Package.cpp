@@ -379,9 +379,9 @@ namespace Durin
 			DObjectForceRegistration(Class);
 			Class->SetQualifiedName(QualifiedName);
 		}
-		for (DObject* Object : GDObjectArray.GetAll(EObjectQueryScope::IncludeTemplates))
+		for (auto* Object : GDObjectArray.GetObjectsOfClass<DType>(EObjectQueryScope::IncludeTemplates))
 		{
-			if (Cast<DType>(Object) && Object->GetOuter() == nullptr && EnumHasAnyFlags(Object->GetObjectFlags(), EObjectFlags::Intrinsic))
+			if (Object->GetOuter() == nullptr && EnumHasAnyFlags(Object->GetObjectFlags(), EObjectFlags::Intrinsic))
 			{
 				Object->SetOuterPrivate(CorePackage);
 			}

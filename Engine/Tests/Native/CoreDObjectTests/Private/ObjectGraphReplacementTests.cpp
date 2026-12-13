@@ -293,6 +293,11 @@ TEST_F(FObjectGraphReplacementTests, NewAndReplacementGraphsBecomeLiveTogether)
 	ASSERT_TRUE(Added);
 	auto* AddedAsset = NewObject<DReplacementOwner>(Added, "Asset", EObjectFlags::Public);
 	AddedAsset->Reference = New;
+	const auto HasAsset = [](EObjectQueryScope Scope, DObject* Asset) {
+		return std::ranges::contains(GDObjectArray.GetObjectsOfClass(DReplacementOwner::StaticClass(), Scope), Asset);
+	};
+	EXPECT_FALSE(HasAsset(EObjectQueryScope::LiveOnly, AddedAsset));
+	EXPECT_TRUE(HasAsset(EObjectQueryScope::IncludeUnpublished, AddedAsset));
 	const FObjectReplacementPackagePair Pairs[]{Pair, {nullptr, Added}};
 	const auto PreparedResult = Operation->Prepare(Pairs);
 	ASSERT_TRUE(PreparedResult) << ToString(PreparedResult.error());
@@ -306,6 +311,9 @@ TEST_F(FObjectGraphReplacementTests, NewAndReplacementGraphsBecomeLiveTogether)
 	EXPECT_EQ(FindPackage(AddedPath.GetView()), Added);
 	EXPECT_EQ(Owner->Reference.Get(), New);
 	EXPECT_FALSE(Added->IsGraphPrivate());
+	EXPECT_TRUE(HasAsset(EObjectQueryScope::LiveOnly, AddedAsset));
+	EXPECT_FALSE(HasAsset(EObjectQueryScope::IncludeTemplates, Old));
+	EXPECT_TRUE(HasAsset(EObjectQueryScope::LiveOnly, New));
 	ASSERT_TRUE(Operation->Retire());
 	MarkObjectHierarchyAsGarbage(Added);
 }
@@ -483,6 +491,26 @@ TEST_F(FObjectGraphReplacementTests, ParticipantFailureAbortsBeforePublishing)
 	EXPECT_TRUE(Participant->bAborted);
 	EXPECT_EQ(Owner->NativeReference, Old);
 	EXPECT_EQ(FindPackage(Path.GetView()), Current);
+}
+
+TEST_F(FObjectGraphReplacementTests, ReplacementSkipsRetiredSourceNodesButValidatesTheirDescendantsAndPreparedGraph)
+{
+	auto* Retired = NewObject<DObject>(Old, "Branch");
+	auto* Child = NewObject<DObject>(Retired, "Child");
+	auto* Branch = NewObject<DObject>(New, "Branch");
+	auto* Replacement = NewObject<DObject>(Branch, "Child");
+	MarkAsGarbage(Retired);
+
+	FObjectReplacementMap Map;
+	ASSERT_TRUE(Map.Build(std::span(&Pair, 1)));
+	EXPECT_EQ(Map.Find(Retired), nullptr);
+	ASSERT_NE(Map.Find(Child), nullptr);
+	EXPECT_EQ(Map.Find(Child)->Replacement, Replacement);
+
+	MarkAsGarbage(Replacement);
+	const auto Invalid = Map.Build(std::span(&Pair, 1));
+	ASSERT_FALSE(Invalid);
+	EXPECT_EQ(Invalid.error().Reason, EObjectReplacementMapReason::InvalidObject);
 }
 
 TEST_F(FObjectGraphReplacementTests, RejectsBudgetBeforePublication)

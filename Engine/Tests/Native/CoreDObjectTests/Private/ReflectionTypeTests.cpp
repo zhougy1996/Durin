@@ -3506,6 +3506,14 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		auto* DeferredDefault = const_cast<DLifecycleTestObject*>(
 			static_cast<const DLifecycleTestObject*>(BaseDefault));
 		DeferredDefault->bReadyForFinishDestroy = false;
+		EXPECT_EQ(Durin::GDObjectArray.FindObjectWithOuter(BaseClass, BaseDefault->GetFName(),
+			Durin::EObjectQueryScope::LiveOnly), nullptr);
+		EXPECT_EQ(Durin::GDObjectArray.FindObjectWithOuter(BaseClass, BaseDefault->GetFName(),
+			Durin::EObjectQueryScope::IncludeTemplates), BaseDefault);
+		EXPECT_FALSE(std::ranges::contains(Durin::GDObjectArray.GetObjectHierarchy(
+			BaseClass, Durin::EObjectQueryScope::LiveOnly), BaseDefault));
+		EXPECT_TRUE(std::ranges::contains(Durin::GDObjectArray.GetObjectHierarchy(
+			BaseClass, Durin::EObjectQueryScope::IncludeTemplates), BaseDefault));
 		EXPECT_FALSE(Durin::ReleaseClassDefaultObjectsForModule(
 			Durin::FName("LateDefaultModuleForTest")));
 		EXPECT_EQ(BaseClass->GetDefaultObjectState(), Durin::EClassDefaultObjectState::Uninitialized);
@@ -3586,6 +3594,45 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(Durin::NewObject(&AbstractClass, Durin::GetTransientPackage(), Durin::NAME_None), nullptr);
 	}
 
+	TEST(FCoreDObjectReflectionTests, ClassIndexTracksDerivedInstancesReconstructionAndCollection)
+	{
+		using namespace Durin;
+		Testing::InitializeDObjectSystemForTests();
+		auto* Derived = DGCReferenceSchemaDerivedForTest::StaticClass();
+		auto* Base = DGCReferenceSchemaBaseForTest::StaticClass();
+		auto* Outer = GetTransientPackage();
+		auto* First = NewObject<DGCReferenceSchemaDerivedForTest>(Outer, "ClassIndexFirst");
+		auto* Last = NewObject<DGCReferenceSchemaDerivedForTest>(Outer, "ClassIndexLast");
+		const auto CheckIndex = [](const DClass* Type, EObjectQueryScope Scope, bool IncludeDerived) {
+			auto Expected = GDObjectArray.GetAll(Scope);
+			std::erase_if(Expected, [&](auto* Object) {
+				return (Scope != EObjectQueryScope::IncludeUnpublished && Object->IsPendingKill())
+					|| (IncludeDerived ? !Object->IsA(Type) : Object->GetClass() != Type);
+			});
+			EXPECT_TRUE(std::ranges::is_permutation(GDObjectArray.GetObjectsOfClass(Type, Scope, IncludeDerived), Expected));
+		};
+		CheckIndex(Base, EObjectQueryScope::LiveOnly, false);
+		CheckIndex(Base, EObjectQueryScope::LiveOnly, true);
+		const auto Instances = GDObjectArray.GetObjectsOfClass<DGCReferenceSchemaBaseForTest>(EObjectQueryScope::LiveOnly);
+		EXPECT_TRUE(std::ranges::contains(Instances, First));
+		EXPECT_FALSE(std::ranges::contains(
+			GDObjectArray.GetObjectsOfClass<DGCReferenceSchemaBaseForTest>(EObjectQueryScope::LiveOnly, false), First));
+		CheckIndex(DObject::StaticClass(), EObjectQueryScope::IncludeTemplates, true);
+		EXPECT_TRUE(std::ranges::contains(GetDerivedClasses(Base), Derived));
+		const FObjectKey Key(First);
+		auto* Replacement = NewObject<DGCReferenceSchemaBaseForTest>(Outer, "ClassIndexFirst");
+		EXPECT_EQ(Key.ResolveObjectPtr(), Replacement);
+		CheckIndex(Base, EObjectQueryScope::LiveOnly, false);
+		CheckIndex(Derived, EObjectQueryScope::LiveOnly, false);
+		MarkAsGarbage(Last);
+		CheckIndex(Base, EObjectQueryScope::LiveOnly, true);
+		CheckIndex(Derived, EObjectQueryScope::IncludeUnpublished, false);
+		MarkAsGarbage(Replacement);
+		CollectGarbage(EObjectFlags::Standalone);
+		EXPECT_EQ(Key.ResolveObjectPtr(), nullptr);
+		CheckIndex(Base, EObjectQueryScope::IncludeUnpublished, true);
+	}
+
 	TEST(FCoreDObjectReflectionTests, OuterIndexTracksRegistrationRenameReparentGarbageAndRemoval)
 	{
 		Durin::Testing::InitializeDObjectSystemForTests();
@@ -3655,6 +3702,18 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 			Parent = Next;
 		}
 		MarkAsGarbage(First); // Already marked ancestors must not hide descendants.
+		EXPECT_TRUE(GDObjectArray.GetObjectHierarchy(nullptr, EObjectQueryScope::IncludeUnpublished).empty());
+		EXPECT_TRUE(GDObjectArray.GetObjectHierarchy(Package, EObjectQueryScope::LiveOnly, true).empty());
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Package, "Last", EObjectQueryScope::LiveOnly), nullptr);
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Package, "Last", EObjectQueryScope::IncludeTemplates), nullptr);
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Package, "Last", EObjectQueryScope::IncludeUnpublished), Last);
+		const auto All = GDObjectArray.GetObjectHierarchy(Package, EObjectQueryScope::IncludeUnpublished, true);
+		ASSERT_TRUE(std::ranges::is_permutation(All, Expected));
+		EXPECT_EQ(All.front(), Package);
+		const auto Survivors = GDObjectArray.GetObjectHierarchy(Package, EObjectQueryScope::IncludeUnpublished);
+		EXPECT_FALSE(std::ranges::contains(Survivors, First));
+		EXPECT_TRUE(std::ranges::contains(Survivors, Parent));
+		EXPECT_EQ(Survivors.size(), Expected.size() - 1);
 		const auto Before = GetGarbageObjectCount();
 		MarkObjectHierarchyAsGarbage(Package);
 		EXPECT_EQ(GetGarbageObjectCount(), Before + Expected.size() - 1);
@@ -3828,6 +3887,8 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		EXPECT_EQ(Incoming->GetOuter(), Owner.Get());
 		EXPECT_EQ(NewObject<DObject>(Owner.Get(), "Slot"), Incoming);
 		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Owner.Get(), "Retired"), Reserved);
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Owner.Get(), "Retired", EObjectQueryScope::LiveOnly), nullptr);
+		EXPECT_EQ(GDObjectArray.FindObjectWithOuter(Owner.Get(), "Retired", EObjectQueryScope::IncludeUnpublished), nullptr);
 	}
 
 	TEST(FCoreDObjectReflectionTests, NamedOverwriteRunsDestructionAndKeepsTheRegisteredSlot)
@@ -5299,6 +5360,17 @@ TEST(FCoreDObjectReflectionTests, ByteBlobArchiveRoundTripsAndRejectsTruncationT
 		std::thread Worker([PathOnly, &WorkerCopy] { WorkerCopy = PathOnly; });
 		Worker.join();
 		EXPECT_EQ(WorkerCopy.Get(), Asset);
+
+		auto* Branch = NewObject<DObject>(Asset, "Branch");
+		auto* Leaf = NewObject<DObject>(Branch, "Leaf_2");
+		NewObject<DObject>(Asset, "Leaf_2");
+		FSoftObjectPtr Nested;
+		ASSERT_TRUE(Nested.TrySetObject(Leaf));
+		Nested.ResetWeakPtr();
+		EXPECT_EQ(Nested.Get(), Leaf);
+		MarkAsGarbage(Branch);
+		Nested.ResetWeakPtr();
+		EXPECT_EQ(Nested.Get(), nullptr);
 		RemoveFromRoot(Package);
 		MarkObjectHierarchyAsGarbage(Package);
 		CollectGarbage(Durin::EObjectFlags::Standalone);

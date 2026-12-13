@@ -182,13 +182,13 @@ namespace
 		const auto Toolkit = AssetEditorSubsystem->GetActiveAssetToolkit();
 		ASSERT_TRUE(Toolkit);
 
-		const auto Objects = GDObjectArray.GetAll(EObjectQueryScope::LiveOnly);
+		const auto Objects = GDObjectArray.GetObjectsOfClass<DMaterial>(EObjectQueryScope::LiveOnly);
 		const auto Preview = std::ranges::find_if(Objects, [&](DObject* Object) {
-			return IsValid(Object) && Cast<DMaterial>(Object) && Object->GetFName() == Source->GetFName()
+			return Object->GetFName() == Source->GetFName()
 				&& Object->HasAnyObjectFlags(EObjectFlags::Transient);
 		});
 		ASSERT_NE(Preview, Objects.end());
-		auto* Working = Cast<DMaterial>(*Preview);
+		auto* Working = *Preview;
 		auto* PreviewPackage = Working->GetPackage();
 		ASSERT_NE(nullptr, PreviewPackage);
 

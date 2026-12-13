@@ -308,8 +308,8 @@ namespace Durin::PythonReflection
     auto Publish() -> bool
     {
         if (!Registry) return true;
-        for (auto* Object : GDObjectArray.GetAll(EObjectQueryScope::IncludeTemplates))
-            if (auto* Type = Cast<DType>(Object); Type && Eligible(Type))
+        for (auto* Type : GDObjectArray.GetObjectsOfClass<DType>(EObjectQueryScope::IncludeTemplates))
+            if (Eligible(Type))
             {
                 // Linked metadata can precede module activation in lean native hosts.
                 // Defer the whole dependency graph without publishing a partial type.

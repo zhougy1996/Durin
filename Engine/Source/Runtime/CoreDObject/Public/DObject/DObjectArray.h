@@ -9,6 +9,7 @@
 
 namespace Durin
 {
+	class DClass;
 	class DObject;
 	struct FStaticConstructObjectParameters;
 
@@ -20,7 +21,7 @@ namespace Durin
 		IncludeUnpublished,
 	};
 
-	// Owns object handles and dense iteration state while indexing non-owning Outer relationships.
+	// Owns object handles and dense iteration state with non-owning Outer and class indexes.
 	class FDObjectArray
 	{
 	public:
@@ -35,7 +36,17 @@ namespace Durin
 		auto GetRevision() const -> uint64 { return Revision; }
 		auto GetGarbageNum() const -> uint64 { return GarbageObjectCount; }
 		COREDOBJECT_API auto GetAll(EObjectQueryScope Scope) const -> std::vector<DObject*>;
-		auto Snapshot(EObjectQueryScope Scope) const -> std::vector<DObject*> { return GetAll(Scope); }
+		// Unordered snapshot. Published queries omit pending destruction.
+		COREDOBJECT_API auto GetObjectsOfClass(
+			const DClass* Class, EObjectQueryScope Scope, bool bIncludeDerivedClasses = true
+		) const -> std::vector<DObject*>;
+		// The range owns the snapshot, not the objects. T must be a reflected class.
+		template<typename T>
+		auto GetObjectsOfClass(EObjectQueryScope Scope, bool bIncludeDerivedClasses = true) const
+		{
+			return GetObjectsOfClass(T::StaticClass(), Scope, bIncludeDerivedClasses)
+				| std::views::transform([](DObject* Object) { return static_cast<T*>(Object); });
+		}
 		// Outer membership is maintained with swap removal, so query order is not stable.
 		COREDOBJECT_API auto GetObjectsWithOuter(
 			const DObject* Outer,
@@ -43,7 +54,15 @@ namespace Durin
 			bool bIncludeGarbage = false
 		) const -> std::vector<DObject*>;
 
-		// Registered named objects occupy their Outer until renamed, moved, or removed.
+		// Root and descendants, parents before children. Filtering a node does not prune its descendants.
+		COREDOBJECT_API auto GetObjectHierarchy(
+			DObject* Root, EObjectQueryScope Scope, bool bIncludeGarbage = false
+		) const -> std::vector<DObject*>;
+
+		// First matching direct child in the requested scope, excluding garbage.
+		COREDOBJECT_API auto FindObjectWithOuter(const DObject* Outer, FName Name, EObjectQueryScope Scope) const -> DObject*;
+
+		// Name occupancy for construction and rename includes retained garbage and templates.
 		COREDOBJECT_API auto FindObjectWithOuter(const DObject* Outer, FName Name, const DObject* Ignore = nullptr) const -> DObject*;
 		COREDOBJECT_API auto IsObjectNameAvailable(const DObject* Outer, FName Name, const DObject* Ignore = nullptr) const -> bool;
 		auto IsReconstructingObjects() const -> bool { return !Reconstructing.empty(); }
@@ -57,7 +76,8 @@ namespace Durin
 			uint32 ObjectSerialNumber = 1;
 			size_t OriginalAllocationAlignment = 0;
 			uint32 DenseIndex = 0;
-			// Mutable back-pointer into the current Outer's vector, not a stable object ID.
+			// Back-pointers for swap removal, not stable object IDs.
+			uint32 ClassIndex = std::numeric_limits<uint32>::max();
 			uint32 OuterIndex = std::numeric_limits<uint32>::max();
 		};
 
@@ -71,6 +91,8 @@ namespace Durin
 		auto Add(DObject* Object, std::optional<uint32> ExistingSlot) -> void;
 		auto DetachFromSlot(DObject* Object) -> uint32;
 		auto ReleaseSlot(uint32 Index) -> void;
+		auto RemoveFromBucket(std::vector<DObject*>& Bucket, DObject* Object,
+			uint32 FObjectSlot::* Index, FObjectSlot& Slot) -> void;
 		std::vector<FObjectSlot> Slots;
 		std::vector<uint32> FreeSlots;
 		std::vector<DObject*> Objects;
@@ -78,6 +100,7 @@ namespace Durin
 		// This is a non-owning query index. OuterPrivate remains the hierarchy source
 		// of truth, including for top-level objects indexed under nullptr.
 		std::unordered_map<const DObject*, std::vector<DObject*>> OuterToObjects;
+		std::unordered_map<const DClass*, std::vector<DObject*>> ClassToObjects;
 		uint64 GarbageObjectCount = 0;
 		uint64 Revision = 1;
 

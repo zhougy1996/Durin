@@ -70,6 +70,8 @@ namespace Durin
 			const DObject* Instance = nullptr;
 			std::string Path;
 		};
+		const auto* Package = InstanceRoot->GetPackage();
+		const auto Scope = Package && Package->IsGraphPrivate() ? EObjectQueryScope::IncludeUnpublished : EObjectQueryScope::LiveOnly;
 		std::vector<FPendingPair> Pending{{TemplateRoot, InstanceRoot, TemplateRoot->GetName()}};
 		std::unordered_set<const DObject*> VisitedTemplates;
 		std::unordered_set<const DObject*> VisitedInstances;
@@ -86,15 +88,13 @@ namespace Durin
 			TemplateToInstance.emplace(Pair.Template, Pair.Instance);
 			InstanceToTemplate.emplace(Pair.Instance, Pair.Template);
 
-			std::vector<const DObject*> TemplateChildren;
-			for (DObject* Child : GDObjectArray.GetObjectsWithOuter(
-					 Pair.Template, EObjectQueryScope::IncludeTemplates, false))
+			auto TemplateChildren = GDObjectArray.GetObjectsWithOuter(Pair.Template, EObjectQueryScope::IncludeTemplates);
+			for (const auto* Child : TemplateChildren)
 			{
 				if (!Child || Child->GetOuter() != Pair.Template)
 					return Fail(EDefaultObjectGraphFailureReason::InvalidOuter, Pair.Path);
 				if (!Child->HasAnyObjectFlags(EObjectFlags::DefaultSubobject))
 					return Fail(EDefaultObjectGraphFailureReason::InvalidTemplateNode, Pair.Path);
-				TemplateChildren.push_back(Child);
 			}
 			std::ranges::sort(TemplateChildren, [](const DObject* Left, const DObject* Right) {
 				return GetIdentity(Left) < GetIdentity(Right);
@@ -105,43 +105,38 @@ namespace Durin
 					return Fail(EDefaultObjectGraphFailureReason::DuplicateTemplateIdentity, Pair.Path);
 			}
 
-			std::vector<DObject*> InstanceChildren = GDObjectArray.GetObjectsWithOuter(
-				Pair.Instance, InstanceRoot->GetPackage() && InstanceRoot->GetPackage()->IsGraphPrivate()
-					? EObjectQueryScope::IncludeUnpublished : EObjectQueryScope::LiveOnly, false);
-			std::erase_if(InstanceChildren, [](const DObject* Object) { return Object->IsTemplateObject(); });
+			if (TemplateChildren.empty()) continue;
+			const auto InstanceChildren = GDObjectArray.GetObjectsWithOuter(Pair.Instance, Scope);
 			std::vector<FPendingPair> Children;
 			Children.reserve(TemplateChildren.size());
 			for (const DObject* TemplateChild : TemplateChildren)
 			{
 				const FDefaultObjectIdentity Identity = GetIdentity(TemplateChild);
-				std::vector<const DObject*> Matches;
+				std::string ChildPath;
+				if (!AppendPath(Pair.Path, Identity, ChildPath))
+					return Fail(EDefaultObjectGraphFailureReason::PathLimit, Pair.Path);
+				const DObject* Match = nullptr;
 				bool bFoundNameWithDifferentClass = false;
 				for (const DObject* InstanceChild : InstanceChildren)
 				{
 					if (!InstanceChild || InstanceChild->GetOuter() != Pair.Instance)
 						return Fail(EDefaultObjectGraphFailureReason::InvalidOuter, Pair.Path);
+					if (InstanceChild->IsTemplateObject()) continue;
 					const FDefaultObjectIdentity InstanceIdentity = GetIdentity(InstanceChild);
 					if (InstanceIdentity.ObjectName != Identity.ObjectName) continue;
-					if (InstanceIdentity.ClassName == Identity.ClassName) Matches.push_back(InstanceChild);
-					else bFoundNameWithDifferentClass = true;
+					if (InstanceIdentity.ClassName != Identity.ClassName) bFoundNameWithDifferentClass = true;
+					else if (Match) return Fail(EDefaultObjectGraphFailureReason::DuplicateInstanceIdentity, ChildPath);
+					else Match = InstanceChild;
 				}
-				std::string ChildPath;
-				if (!AppendPath(Pair.Path, Identity, ChildPath))
-					return Fail(EDefaultObjectGraphFailureReason::PathLimit, Pair.Path);
-				if (Matches.empty())
+				if (!Match)
 					return Fail(
 						bFoundNameWithDifferentClass
 							? EDefaultObjectGraphFailureReason::ClassMismatch
 							: EDefaultObjectGraphFailureReason::MissingInstanceNode,
 						ChildPath);
-				if (Matches.size() != 1)
-					return Fail(EDefaultObjectGraphFailureReason::DuplicateInstanceIdentity, ChildPath);
-				const DObject* InstanceChild = Matches.front();
-				if (InstanceChild->IsTemplateObject())
-					return Fail(EDefaultObjectGraphFailureReason::InvalidInstanceNode, ChildPath);
-				if (TemplateChild->GetClass() != InstanceChild->GetClass())
+				if (TemplateChild->GetClass() != Match->GetClass())
 					return Fail(EDefaultObjectGraphFailureReason::ClassMismatch, ChildPath);
-				Children.push_back({TemplateChild, InstanceChild, std::move(ChildPath)});
+				Children.push_back({TemplateChild, Match, std::move(ChildPath)});
 			}
 			for (auto It = Children.rbegin(); It != Children.rend(); ++It) Pending.push_back(std::move(*It));
 		}
