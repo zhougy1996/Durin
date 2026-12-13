@@ -556,6 +556,17 @@ namespace Durin
 
 	auto DPrimitiveComponent::MarkRenderStateDirty(EPrimitiveRenderStateDirtyFlags DirtyFlags) -> void
 	{
+		MarkRenderStateDirtyInternal(DirtyFlags, std::nullopt);
+	}
+
+	auto DPrimitiveComponent::MarkMaterialBindingDirty(uint32 SlotIndex) -> void
+	{
+		MarkRenderStateDirtyInternal(EPrimitiveRenderStateDirtyFlags::MaterialBinding, SlotIndex);
+	}
+
+	auto DPrimitiveComponent::MarkRenderStateDirtyInternal(
+		EPrimitiveRenderStateDirtyFlags DirtyFlags, std::optional<uint32> MaterialSlot) -> void
+	{
 		const bool bPrecacheChanged = EnumHasAnyFlags(DirtyFlags, EPrimitiveRenderStateDirtyFlags::Proxy | EPrimitiveRenderStateDirtyFlags::MaterialBinding);
 		if (bPrecacheChanged) { PSOPrecacheComponentData.Reset(); PrecachePSOs(); }
 		if (!IsRegistered()) return;
@@ -588,11 +599,8 @@ namespace Durin
 		}
 		if (EnumHasAnyFlags(DirtyFlags, EPrimitiveRenderStateDirtyFlags::MaterialBinding))
 		{
-			FMaterialRenderProxyBindingUpdate Update;
-			if (BuildMaterialRenderProxyBindingUpdate(Update))
-			{
-				Scene->UpdatePrimitiveMaterialBinding(SceneId, Update);
-			}
+			if (auto Update = BuildMaterialRenderProxyBindingUpdate(MaterialSlot))
+				Scene->UpdatePrimitiveMaterialBinding(SceneId, *Update);
 		}
 	}
 
@@ -604,11 +612,10 @@ namespace Durin
 		Super::OnComponentPendingKill();
 	}
 
-	auto DPrimitiveComponent::BuildMaterialRenderProxyBindingUpdate(
-		FMaterialRenderProxyBindingUpdate& OutUpdate
-	) -> bool
+	auto DPrimitiveComponent::BuildMaterialRenderProxyBindingUpdate(std::optional<uint32>) const
+		-> std::optional<FMaterialRenderProxyBindingUpdate>
 	{
-		return false;
+		return std::nullopt;
 	}
 
 	auto DPrimitiveComponent::EnsurePrimitiveComponentId() -> FPrimitiveComponentId

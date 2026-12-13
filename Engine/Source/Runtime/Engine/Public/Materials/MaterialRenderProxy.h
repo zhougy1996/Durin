@@ -17,14 +17,25 @@ namespace Durin
 	class FMaterialRenderProxy;
 	using FMaterialRenderProxyRef = TRefCountPtr<FMaterialRenderProxy>;
 
-	// Rebinds one stable primitive slot without copying material content.
+	// Rebind one slot or the complete slot array in one scene update.
 	// Submit immediately on the game thread through the scene, in proxy lifecycle order;
 	// this value is not a deferred/asynchronous result or a replayable command.
 	struct FMaterialRenderProxyBindingUpdate
 	{
-		uint32 SlotIndex = 0;
-		FMaterialRenderProxyRef MaterialProxy;
+		FMaterialRenderProxyBindingUpdate(uint32 Index, FMaterialRenderProxyRef Proxy)
+			: Binding(FSlot{Index, std::move(Proxy)}) {}
+		explicit FMaterialRenderProxyBindingUpdate(std::vector<FMaterialRenderProxyRef> Proxies)
+			: Binding(std::move(Proxies)) {}
 
+		auto ApplyTo(std::span<FMaterialRenderProxyRef> Materials) const -> bool;
+
+	private:
+		struct FSlot
+		{
+			uint32 Index;
+			FMaterialRenderProxyRef Proxy;
+		};
+		std::variant<FSlot, std::vector<FMaterialRenderProxyRef>> Binding;
 	};
 
 	// Reports proxy-owned publication and render-thread resolution work.
@@ -49,7 +60,6 @@ namespace Durin
 		-> FMaterialRenderProxyCounters;
 	// Reset only on GameThread after relevant publication commands are drained.
 	ENGINE_API auto ResetMaterialRenderProxyCounters() -> void;
-	ENGINE_API auto RecordMaterialBindingUpdate() -> void;
 
 	// Owns render-thread material state behind one stable counted identity.
 	class FMaterialRenderProxy final : public FRenderResource

@@ -30,6 +30,7 @@ namespace Durin
 		None = 0,
 		Proxy = 1 << 0,
 		Transform = 1 << 1,
+		// Refresh every material slot. A targeted edit supplies its slot separately.
 		MaterialBinding = 1 << 2,
 		Visibility = 1 << 3
 	};
@@ -127,14 +128,16 @@ namespace Durin
 		ENGINE_API auto OnComponentPendingKill() -> void override;
 		ENGINE_API virtual auto PopulateCollisionGeometry(FPhysicsBodyDesc& Desc) const -> bool;
 		ENGINE_API auto OnUpdateTransform() -> void override;
-		ENGINE_API virtual auto BuildMaterialRenderProxyBindingUpdate(
-			FMaterialRenderProxyBindingUpdate& OutUpdate) -> bool;
+		auto MarkMaterialBindingDirty(uint32 SlotIndex) -> void;
+		ENGINE_API virtual auto BuildMaterialRenderProxyBindingUpdate(std::optional<uint32> SlotIndex) const
+			-> std::optional<FMaterialRenderProxyBindingUpdate>;
 		ENGINE_API virtual auto GetCollisionStateRevision() const -> uint64 { return 0; }
 		ENGINE_API virtual auto GetPhysicsStateCreationPolicy() const -> EPhysicsStateCreationPolicy;
 		ENGINE_API virtual auto OnCollisionSettingsChanged() -> void;
 		auto DestroyPhysicsState() -> void;
 
 	private:
+		auto MarkRenderStateDirtyInternal(EPrimitiveRenderStateDirtyFlags DirtyFlags, std::optional<uint32> MaterialSlot) -> void;
 		auto ResetPSOPrecacheIfDisabled() -> bool;
 		auto UntrackPSOPrecache() -> void;
 		auto GetPSOPrecacheRenderer() const -> IRendererModule*;

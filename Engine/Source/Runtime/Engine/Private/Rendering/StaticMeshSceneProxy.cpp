@@ -42,11 +42,7 @@ namespace Durin
 	auto FStaticMeshSceneProxy::UpdateMaterialBinding_RenderThread(
 		const FMaterialRenderProxyBindingUpdate& Update) -> bool
 	{
-		CheckRenderingThread();
-		if (Update.SlotIndex >= Materials.size()) return false;
-		Materials[Update.SlotIndex] = Update.MaterialProxy;
-		RecordMaterialBindingUpdate();
-		return true;
+		return Update.ApplyTo(Materials);
 	}
 
 	auto FStaticMeshBatchCaptureContext::ResolveMaterial(const FMaterialRenderProxyRef& Proxy) -> const FMaterialRenderData&

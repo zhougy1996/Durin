@@ -25,6 +25,7 @@ namespace Durin
 		ENGINE_API FSplineMeshSceneProxy(const FStaticMeshRenderData* InRenderData,
 			std::vector<FMaterialRenderProxyRef> InMaterialProxies,
 			FSplineMeshRenderDynamicData InDynamicData);
+		auto GetUsedMaterials() const -> std::span<const FMaterialRenderProxyRef> override { return Materials; }
 		auto GetKind() const -> EPrimitiveSceneProxyKind override { return EPrimitiveSceneProxyKind::SplineMesh; }
 		auto GetRenderData() const -> const FStaticMeshRenderData* { return RenderData; }
 		auto GetDynamicData() const -> const FSplineMeshRenderDynamicData& { return DynamicData; }

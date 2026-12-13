@@ -101,9 +101,22 @@ namespace Durin
 		GMaterialRenderProxyCounters.IndexedParameterWriteCount.store(0);
 	}
 
-	auto RecordMaterialBindingUpdate() -> void
+	auto FMaterialRenderProxyBindingUpdate::ApplyTo(std::span<FMaterialRenderProxyRef> Materials) const -> bool
 	{
+		CheckRenderingThread();
+		if (const auto* Slot = std::get_if<FSlot>(&Binding))
+		{
+			if (Slot->Index >= Materials.size()) return false;
+			Materials[Slot->Index] = Slot->Proxy;
+		}
+		else
+		{
+			const auto& All = std::get<std::vector<FMaterialRenderProxyRef>>(Binding);
+			if (All.size() != Materials.size()) return false;
+			std::ranges::copy(All, Materials.begin());
+		}
 		GMaterialRenderProxyCounters.BindingUpdateCount.fetch_add(1);
+		return true;
 	}
 
 	auto FMaterialRenderProxy::AddSceneReference(FSceneInterface& Scene) -> void

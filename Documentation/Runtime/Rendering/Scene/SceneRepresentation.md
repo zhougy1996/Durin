@@ -4,7 +4,7 @@ Summary: Define engine-to-renderer scene publication, proxies, infos, mutation, 
 
 Modules: Engine, RenderCore, Renderer
 
-Last reviewed: 2026-11-26
+Last reviewed: 2026-12-13
 
 Durin represents renderable world residents with Engine-created SceneProxy
 values and Renderer-owned scene entries. Components call only the public
@@ -105,8 +105,14 @@ access remain concrete `FScene` operations and are not part of the publication
 interface. SplineMesh visibility and preparation counters
 separate visible, prepared, rejected, section/triangle, accepted dynamic-update,
 and retained-deformation values and conserve candidates against outcomes.
-Material binding updates dispatch through the base
-primitive-proxy contract rather than a StaticMesh branch in `FScene`.
+
+Material binding updates dispatch through the base primitive-proxy contract.
+Mesh slot edits pass the changed index directly. A general `MaterialBinding`
+refresh, including package reload, resolves every current slot and publishes
+one complete snapshot. Both paths check PSO readiness before updating a live
+proxy. StaticMesh and SplineMesh proxies reject out-of-range indices and
+snapshots whose size differs from the live slot count before changing any
+binding. Slot layout changes require proxy recreation.
 
 View visibility copies world bounds and visible flags into owned value inputs
 before classification. `ClassifySceneVisibility` captures the frustum and these

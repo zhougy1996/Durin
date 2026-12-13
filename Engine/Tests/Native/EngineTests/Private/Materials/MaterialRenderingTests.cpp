@@ -1,5 +1,8 @@
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "MaterialRenderingTestFixture.h"
+#include "Asset/PackageReload.h"
+#include "DObject/PackagePersistence.h"
+#include "NativeAssetTestSupport.h"
 
 TEST(FMaterialRenderingTests, AuthoredSpecularMatchesIndependentAlignedDirectAndEnvironmentEquations)
 {
@@ -289,39 +292,6 @@ TEST(FMaterialRenderingTests, StaticPropertyChangesUpdatePlanningPassIdentityWit
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-TEST(FMaterialRenderingTests, StaticMeshProxyCapturesPerSlotMaterials)
-{
-	FRenderSceneHarness Harness;
-	Durin::DMaterial* First = MakeCompiledPBRMaterialForTest();
-	Durin::DMaterial* Second = MakeCompiledPBRMaterialForTest();
-	First->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.2, 0.3, 0.4));
-	Second->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.7, 0.6, 0.5));
-	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
-	AddDebugMaterialSlot(Mesh, "Second");
-	Durin::DStaticMeshComponent* Component = Harness.CreateStaticMeshComponent("MultiMaterialMeshComponent");
-	Component->SetStaticMesh(Mesh);
-	Component->SetMaterial(0, First);
-	Component->SetMaterial(1, Second);
-	Component->RegisterComponent();
-
-	EXPECT_EQ(Component->GetNumMaterials(), 2u);
-	EXPECT_EQ(Component->GetMaterial(), First);
-	EXPECT_EQ(Component->GetMaterial(1), Second);
-	const FMaterialSlotsSnapshot Snapshot = CaptureMaterialSlots(Harness.Scene);
-	ASSERT_EQ(Snapshot.Materials.size(), 2u);
-	ExpectColorNear(GetMaterialBinding(Snapshot.Materials[0]).BaseColor, Durin::FVector4f(0.2f, 0.3f, 0.4f, 1.0f));
-	ExpectColorNear(GetMaterialBinding(Snapshot.Materials[1]).BaseColor, Durin::FVector4f(0.7f, 0.6f, 0.5f, 1.0f));
-
-	Component->UnregisterComponent();
-	WaitForRenderingThread();
-	Durin::MarkAsGarbage(Component);
-	Durin::MarkAsGarbage(Mesh);
-	Durin::MarkAsGarbage(Second);
-	Durin::MarkAsGarbage(First);
-	Harness.Shutdown();
-	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
-}
-
 TEST(FMaterialRenderingTests, StaticMeshProxyUsesSharedEngineDefaultForUnassignedSlots)
 {
 	InitializeDObjectSystem();
@@ -330,8 +300,7 @@ TEST(FMaterialRenderingTests, StaticMeshProxyUsesSharedEngineDefaultForUnassigne
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FRenderSceneHarness Harness;
 	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
-	Durin::FStaticMeshTestAccess::GetMutableRenderData(Mesh)
-		->MaterialSlots.push_back({"Second", 1});
+	AddDebugMaterialSlot(Mesh, "Second");
 	Durin::DStaticMeshComponent* Component = Harness.CreateStaticMeshComponent("FallbackMeshComponent");
 	Component->SetStaticMesh(Mesh);
 	Component->RegisterComponent();
@@ -372,13 +341,12 @@ TEST(FMaterialRenderingTests, StaticMeshProxyResolvesPrecedenceAndUpdatesEverySh
 	Shared->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.1, 0.2, 0.3));
 	Override->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.8, 0.7, 0.6));
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
-	auto* Slots = static_cast<Durin::FArrayProperty*>(Mesh->GetClass()->FindPropertyByName("MaterialSlots"));
-	static_cast<Durin::FMeshMaterialSlotDefinition*>(Slots->GetMutableElementPtr(Mesh, 0))->DefaultMaterial = Shared;
+	Mesh->SetMaterialSlotDefaultMaterial(0, Shared);
 	AddDebugMaterialSlot(Mesh, "Override");
 	AddDebugMaterialSlot(Mesh, "SharedAgain");
 	AddDebugMaterialSlot(Mesh, "Fallback");
-	static_cast<Durin::FMeshMaterialSlotDefinition*>(Slots->GetMutableElementPtr(Mesh, 1))->DefaultMaterial = Shared;
-	static_cast<Durin::FMeshMaterialSlotDefinition*>(Slots->GetMutableElementPtr(Mesh, 2))->DefaultMaterial = Shared;
+	Mesh->SetMaterialSlotDefaultMaterial(1, Shared);
+	Mesh->SetMaterialSlotDefaultMaterial(2, Shared);
 	auto* Component = Harness.CreateStaticMeshComponent("SharedSlotComponent");
 	Component->SetStaticMesh(Mesh);
 	ASSERT_TRUE(Component->SetMaterial(1, Override));
@@ -436,6 +404,66 @@ TEST(FMaterialRenderingTests, StaticMeshProxyResolvesPrecedenceAndUpdatesEverySh
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
+TEST(FMaterialRenderingTests, PackageReloadRefreshesAllSlotsRegardlessOfLastOverride)
+{
+	using namespace Durin;
+	InitializeDObjectSystem();
+	const auto Root = Testing::CreateTestFixtureDirectory("ReloadMaterialSlots");
+	ASSERT_TRUE(FMountPaths::InitDefaultMountPoints());
+	const auto Defaults = FMountPaths::GetRegisteredMountPoints();
+	std::vector<FMountPoint> Mounts(Defaults.begin(), Defaults.end());
+	Mounts.push_back({.VirtualRoot = "/ReloadMaterialSlots/", .Owner = EMountOwner::Test,
+		.Root = Root, .bAutoScan = true, .bContentWritable = true});
+	Testing::FScopedMountRegistryFixture Registry(Mounts);
+	ASSERT_TRUE(Registry.IsValid()) << Registry.GetError();
+	ASSERT_TRUE(RefreshAssetRegistry());
+	FRenderSceneHarness Harness;
+	FPackagePath Path;
+	ASSERT_TRUE(FPackagePath::TryCreate("/ReloadMaterialSlots/Shared", Path));
+	DMaterial* Shared = nullptr;
+	ASSERT_TRUE(CreatePackageLeafAssetForTesting(Path, Shared));
+	ASSERT_TRUE(Testing::MakePBRMaterialExpressionsForTest().Apply(*Shared));
+	ASSERT_TRUE(FinishMaterialCompileForTest(*Shared));
+	ASSERT_TRUE(SavePackage(Shared->GetPackage()));
+	auto* Mesh = DStaticMesh::CreateDebugTriangle();
+	AddDebugMaterialSlot(Mesh, "Override");
+	AddDebugMaterialSlot(Mesh, "Other");
+	Mesh->SetMaterialSlotDefaultMaterial(0, Shared);
+	auto* Component = Harness.CreateStaticMeshComponent("ReloadSlots");
+	Component->SetStaticMesh(Mesh);
+	ASSERT_TRUE(Component->SetMaterial(1, Shared));
+	auto* Other = MakeCompiledPBRMaterialForTest();
+	ASSERT_NE(Other, nullptr);
+	ASSERT_TRUE(Component->SetMaterial(2, Other));
+	Component->RegisterComponent();
+	const auto Before = CaptureMaterialSlots(Harness.Scene);
+	ASSERT_EQ(Before.MaterialProxies.size(), 3u);
+	EXPECT_EQ(Before.MaterialProxies[0], Before.MaterialProxies[1]);
+	const auto Updates = GetMaterialRenderProxyCounters().BindingUpdateCount;
+
+	FPackageReloadRequest Request{.Packages = {Shared->GetPackage()}};
+	ASSERT_TRUE(ReloadPackages(Request).Wait().Succeeded());
+	auto* Reloaded = Component->GetMaterial(0);
+	ASSERT_NE(Reloaded, nullptr);
+	EXPECT_EQ(Component->GetMaterial(1), Reloaded);
+	const auto Expected = Reloaded->GetRenderProxy(Harness.Scene->GetFeatureLevel(), Harness.Scene->GetMaterialQuality());
+	const auto After = CaptureMaterialSlots(Harness.Scene);
+	ASSERT_EQ(After.MaterialProxies.size(), 3u);
+	EXPECT_EQ(After.Proxy, Before.Proxy);
+	EXPECT_EQ(GetMaterialRenderProxyCounters().BindingUpdateCount, Updates + 1);
+	EXPECT_NE(Expected.GetReference(), Before.MaterialProxies[0]);
+	EXPECT_EQ(After.MaterialProxies[0], Expected.GetReference());
+	EXPECT_EQ(After.MaterialProxies[1], Expected.GetReference());
+	EXPECT_EQ(After.MaterialProxies[2], Before.MaterialProxies[2]);
+	Component->UnregisterComponent();
+	WaitForRenderingThread();
+	MarkAsGarbage(Component);
+	MarkAsGarbage(Mesh);
+	MarkAsGarbage(Other);
+	Harness.Shutdown();
+	CollectGarbage(EObjectFlags::Standalone);
+}
+
 TEST(FMaterialRenderingTests, StaticMeshProxyOrdersBindingChangesAcrossProxyLifetimes)
 {
 	FRenderSceneHarness Harness;
@@ -446,10 +474,18 @@ TEST(FMaterialRenderingTests, StaticMeshProxyOrdersBindingChangesAcrossProxyLife
 	AddDebugMaterialSlot(Mesh, "Second");
 	auto* Component = Harness.CreateStaticMeshComponent("RapidSlotComponent");
 	Component->SetStaticMesh(Mesh);
-	Component->SetMaterial(0, First);
-	Component->SetMaterial(1, Second);
+	ASSERT_TRUE(Component->SetMaterial(0, First));
+	ASSERT_TRUE(Component->SetMaterial(1, Second));
+	EXPECT_EQ(Component->GetNumMaterials(), 2u);
+	EXPECT_EQ(Component->GetMaterial(), First);
+	EXPECT_EQ(Component->GetMaterial(1), Second);
 	Component->RegisterComponent();
 	const FMaterialSlotsSnapshot Initial = CaptureMaterialSlots(Harness.Scene);
+	ASSERT_EQ(Initial.MaterialProxies.size(), 2u);
+	const auto Level = Harness.Scene->GetFeatureLevel();
+	const auto Quality = Harness.Scene->GetMaterialQuality();
+	EXPECT_EQ(Initial.MaterialProxies[0], First->GetRenderProxy(Level, Quality).GetReference());
+	EXPECT_EQ(Initial.MaterialProxies[1], Second->GetRenderProxy(Level, Quality).GetReference());
 
 	First->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.2, 0.3, 0.4));
 	Second->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.7, 0.6, 0.5));

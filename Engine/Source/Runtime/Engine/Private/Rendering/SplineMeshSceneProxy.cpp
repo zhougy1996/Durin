@@ -25,11 +25,7 @@ namespace Durin
 	auto FSplineMeshSceneProxy::UpdateMaterialBinding_RenderThread(
 		const FMaterialRenderProxyBindingUpdate& Update) -> bool
 	{
-		CheckRenderingThread();
-		if (Update.SlotIndex >= Materials.size()) return false;
-		Materials[Update.SlotIndex] = Update.MaterialProxy;
-		RecordMaterialBindingUpdate();
-		return true;
+		return Update.ApplyTo(Materials);
 	}
 
 	auto FSplineMeshSceneProxy::UpdateDynamicData_RenderThread(

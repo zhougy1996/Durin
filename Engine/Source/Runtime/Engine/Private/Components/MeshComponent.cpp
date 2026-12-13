@@ -99,9 +99,8 @@ namespace Durin
 			OverrideMaterials[SlotIndex] = nullptr;
 			TrimMaterialOverrides();
 		}
-		PendingMaterialSlotIndex = SlotIndex;
 		MarkPackageDirty();
-		MarkRenderStateDirty(EPrimitiveRenderStateDirtyFlags::MaterialBinding);
+		MarkMaterialBindingDirty(SlotIndex);
 		return true;
 	}
 
@@ -171,7 +170,6 @@ namespace Durin
 	{
 		if (OverrideMaterials.empty()) return false;
 		OverrideMaterials.clear();
-		PendingMaterialSlotIndex = 0;
 		MarkPackageDirty();
 		MarkRenderStateDirty();
 		return true;
@@ -229,12 +227,11 @@ namespace Durin
 		return Proxies;
 	}
 
-	auto DMeshComponent::BuildMaterialRenderProxyBindingUpdate(
-		FMaterialRenderProxyBindingUpdate& OutUpdate) -> bool
+	auto DMeshComponent::BuildMaterialRenderProxyBindingUpdate(std::optional<uint32> SlotIndex) const
+		-> std::optional<FMaterialRenderProxyBindingUpdate>
 	{
-		OutUpdate.SlotIndex = PendingMaterialSlotIndex;
-		OutUpdate.MaterialProxy = ResolveMaterialRenderProxy(PendingMaterialSlotIndex);
-		return true;
+		if (SlotIndex) return FMaterialRenderProxyBindingUpdate{*SlotIndex, ResolveMaterialRenderProxy(*SlotIndex)};
+		return FMaterialRenderProxyBindingUpdate{BuildMaterialRenderProxies(GetNumMaterials())};
 	}
 
 	auto DMeshComponent::PreEditChangeProperty(FPropertyEditProposal& Proposal) -> std::expected<void, FObjectValidationError>
