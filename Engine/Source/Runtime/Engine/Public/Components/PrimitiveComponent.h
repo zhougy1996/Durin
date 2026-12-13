@@ -15,6 +15,7 @@
 namespace Durin
 {
 	class DWorld;
+	class DMaterialInterface;
 	class IRendererModule;
 	enum class EPSOPrecacheProxyCreationStrategy : uint8 { AlwaysCreate, DelayUntilPSOPrecached };
 	// Selects when a registered primitive may create and publish its physics body.
@@ -70,6 +71,8 @@ namespace Durin
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
 
 		ENGINE_API virtual auto CreateSceneProxy() -> std::unique_ptr<FPrimitiveSceneProxy>;
+		// Append current game-thread material bindings, including any non-slot bindings.
+		virtual auto GetUsedMaterials(std::vector<DMaterialInterface*>&) const -> void {}
 		// Game-thread publication token. Removal of the proxy is render-command ordered.
 		auto HasSceneProxy() const -> bool { return SceneProxy != nullptr; }
 		ENGINE_API auto GetRenderMatrix() const -> FMatrix;

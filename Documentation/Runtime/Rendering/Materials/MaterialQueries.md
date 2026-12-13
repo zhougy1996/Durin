@@ -1,10 +1,10 @@
-# Scoped Material Queries
+# Scoped Material and Component Queries
 
-Summary: Define loaded-material discovery, batch cache ownership, raw-pointer results, and notification reentrancy.
+Summary: Define loaded material and component queries, batch cache ownership, result lifetimes, and notification reentrancy.
 
 Modules: Engine, CoreDObject, MaterialEditor
 
-Last reviewed: 2026-10-03
+Last reviewed: 2026-12-13
 
 ## Identity and authority
 
@@ -31,9 +31,9 @@ must explicitly refresh bindings before dependency queries.
 
 ## Query and result ownership
 
-Create `FObjectCacheContext` after canonical relationship mutations. Queries lazily snapshot only indexed nodes reached from the requested roots,
+Create `FObjectCacheContext` after canonical relationship mutations. Inheritance queries lazily snapshot only indexed nodes reached from the requested roots,
 applying live, non-template and published-package admission. Later queries reuse
-captured nodes. Discovery never snapshots the global object array and does not
+captured nodes. Inheritance discovery never snapshots the global object array and does not
 visit unrelated material families. Construction without a query performs no discovery.
 
 - `GetDirectMaterialChildren(Parent)` returns admitted material instances whose
@@ -46,7 +46,7 @@ visit unrelated material families. Construction without a query performs no disc
   parent-walk semantics for valid descendants. Repeated roots and cycles are
   deduplicated; the separate property-resolution depth limit does not truncate
   dependency queries.
-- Results use object-key ordering. `TObjectCacheIterator<T>` owns its pointer
+- Material inheritance results use object-key ordering. `TObjectCacheIterator<T>` owns its pointer
   array; another query cannot invalidate that array. Range iteration yields
   `T*` and skips recipients marked pending destruction before they are visited.
   Its pointers borrow lifetime from the producing context. Neither the range
@@ -57,11 +57,33 @@ helpers construct a temporary context and return owned object-key snapshots.
 Use explicit weak references for deferred access. Synchronous production loops
 use the context's raw-pointer ranges.
 
+## Component queries
+
+The first valid component query captures one live object snapshot. Static mesh
+users, direct complex collision dependents and material users each build their
+own index on first use by traversing that snapshot. Later queries reuse the
+corresponding index. Component queries do not guarantee iteration order.
+
+- `GetStaticMeshComponents(Mesh)` includes unregistered components, including
+  spline and instanced meshes. Collision consumers can update detached components.
+  Render consumers check registration and recheck the current mesh when applying
+  delayed work. Render state restoration retains generation-bearing keys only.
+- `GetPrimitivesAffectedByMaterial(Material)` includes the material and its
+  descendants, including dynamic instances. It returns each matching primitive
+  once, even when several slots match. `GetUsedMaterials` reports game-thread bindings.
+  Mesh slots resolve overrides, asset defaults, then the engine fallback.
+  Components with non-slot bindings such as water tiles report them directly.
+
+Start a fresh batch after changing mesh references, material bindings,
+registration, or scene proxy membership. Per-context `ScannedObjectCount`
+records the size of the shared snapshot, independent of index traversals. Material-only diagnostics
+continue to measure inheritance discovery independently.
+
 ## Lifetime and mutation boundaries
 
 All discovery and raw-pointer consumption occur on the game thread, before the
-next owner-established GC safe point. A context owns key snapshots, not GC roots,
-and does not prevent collection. Callbacks may request collection but must not
+next owner-established GC safe point. The context holds non-owning keys and borrowed pointers.
+It does not prevent collection. Callbacks may request collection but must not
 execute it or reenter frame scheduling. Retained keys must be resolved again
 after a safe point; borrowed raw-pointer results must not cross that boundary.
 Marking garbage is still allowed and invalidates access immediately.

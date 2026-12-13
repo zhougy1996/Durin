@@ -1,5 +1,8 @@
 #include "Materials/ObjectCacheContext.h"
+#include "Components/StaticMeshComponent.h"
+#include "DObject/DObjectArray.h"
 #include "DObject/Package.h"
+#include "StaticMesh/StaticMesh.h"
 #include "DObject/ObjectGraphReplacement.h"
 #include "MaterialDependencyIndex.h"
 #include "DObject/ObjectLifecycle.h"
@@ -74,10 +77,22 @@ namespace Durin
 		}
 	}
 
+	namespace
+	{
+		struct FComponentSnapshot
+		{
+			const std::vector<DObject*> Objects = GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly);
+			std::optional<std::unordered_map<const DStaticMesh*, std::vector<DStaticMeshComponent*>>> ComponentsByMesh;
+			std::optional<std::unordered_map<const DStaticMesh*, std::vector<DStaticMesh*>>> CollisionDependents;
+			std::optional<std::unordered_map<const DMaterialInterface*, std::vector<DPrimitiveComponent*>>> PrimitivesByMaterial;
+		};
+	}
+
 	struct FObjectCacheContext::FState
 	{
 		FMaterialLoadedQueryDiagnostics Diagnostics;
 		bool bBuilt = false;
+		std::unique_ptr<FComponentSnapshot> Components;
 		bool bDiscoveryOpen = true;
 		std::unordered_set<FObjectKey> Admitted;
 		std::unordered_map<FObjectKey, std::vector<FObjectKey>> Children;
@@ -94,6 +109,15 @@ namespace Durin
 			bBuilt = true;
 			for (auto* Counts : {&Diagnostics, &Private::GetMutableMaterialLoadedQueryDiagnostics()})
 				++Counts->SnapshotCount;
+		}
+		auto GetComponents() -> FComponentSnapshot&
+		{
+			if (!Components)
+			{
+				Components = std::make_unique<FComponentSnapshot>();
+				Diagnostics.ScannedObjectCount += Components->Objects.size();
+			}
+			return *Components;
 		}
 		auto Capture(FObjectKey Key) -> const std::vector<FObjectKey>&
 		{
@@ -133,6 +157,75 @@ namespace Durin
 	FObjectCacheContext::~FObjectCacheContext() = default;
 	auto FObjectCacheContext::GetDiagnostics() const -> const FMaterialLoadedQueryDiagnostics& { return State->Diagnostics; }
 	auto FObjectCacheContext::EndDiscovery() -> void { if (GIsGameThreadIdInitialized) CheckGameThread(); State->bDiscoveryOpen = false; }
+
+	auto FObjectCacheContext::GetStaticMeshComponents(const DStaticMesh* Mesh)
+		-> TObjectCacheIterator<DStaticMeshComponent>
+	{
+		State->CheckDiscovery();
+		if (!IsValid(Mesh)) return TObjectCacheIterator<DStaticMeshComponent>({});
+		auto& Snapshot = State->GetComponents();
+		if (!Snapshot.ComponentsByMesh)
+		{
+			auto& Index = Snapshot.ComponentsByMesh.emplace();
+			for (auto* Object : Snapshot.Objects)
+				if (auto* Component = Cast<DStaticMeshComponent>(Object); IsValid(Component))
+					if (auto* Source = Component->GetStaticMesh()) Index[Source].push_back(Component);
+		}
+		const auto It = Snapshot.ComponentsByMesh->find(Mesh);
+		if (It == Snapshot.ComponentsByMesh->end()) return TObjectCacheIterator<DStaticMeshComponent>({});
+		return TObjectCacheIterator<DStaticMeshComponent>(It->second);
+	}
+
+	auto FObjectCacheContext::GetStaticMeshesUsingComplexCollision(const DStaticMesh* Source)
+		-> TObjectCacheIterator<DStaticMesh>
+	{
+		State->CheckDiscovery();
+		auto& Snapshot = State->GetComponents();
+		if (!Snapshot.CollisionDependents)
+		{
+			auto& Index = Snapshot.CollisionDependents.emplace();
+			for (auto* Object : Snapshot.Objects)
+			{
+				auto* Mesh = Cast<DStaticMesh>(Object);
+				if (!IsValid(Mesh)) continue;
+				if (auto* Proxy = Mesh->GetComplexCollisionMesh(); Proxy && Proxy != Mesh)
+					Index[Proxy].push_back(Mesh);
+			}
+		}
+		const auto It = Snapshot.CollisionDependents->find(Source);
+		if (It == Snapshot.CollisionDependents->end()) return TObjectCacheIterator<DStaticMesh>({});
+		return TObjectCacheIterator<DStaticMesh>(It->second);
+	}
+
+	auto FObjectCacheContext::GetPrimitivesAffectedByMaterial(const DMaterialInterface* Material)
+		-> TObjectCacheIterator<DPrimitiveComponent>
+	{
+		State->CheckDiscovery();
+		if (!IsValid(Material)) return TObjectCacheIterator<DPrimitiveComponent>({});
+		auto& Snapshot = State->GetComponents();
+		if (!Snapshot.PrimitivesByMaterial)
+		{
+			auto& Index = Snapshot.PrimitivesByMaterial.emplace();
+			std::vector<DMaterialInterface*> Materials;
+			for (auto* Object : Snapshot.Objects)
+			{
+				auto* Component = Cast<DPrimitiveComponent>(Object);
+				if (!IsValid(Component) || !Component->IsRegistered() || !Component->HasSceneProxy()) continue;
+				Materials.clear();
+				Component->GetUsedMaterials(Materials);
+				for (auto* Used : Materials)
+					if (Used) Index[Used].push_back(Component);
+			}
+		}
+		std::unordered_set<DPrimitiveComponent*> Result;
+		for (auto* Affected : GetMaterialsAffectedByMaterial(Material))
+		{
+			const auto It = Snapshot.PrimitivesByMaterial->find(Affected);
+			if (It != Snapshot.PrimitivesByMaterial->end())
+				Result.insert(It->second.begin(), It->second.end());
+		}
+		return TObjectCacheIterator<DPrimitiveComponent>({Result.begin(), Result.end()});
+	}
 
 	auto FObjectCacheContext::GetDirectMaterialChildren(const DMaterialInterface* Parent)
 		-> TObjectCacheIterator<DMaterialInterface>

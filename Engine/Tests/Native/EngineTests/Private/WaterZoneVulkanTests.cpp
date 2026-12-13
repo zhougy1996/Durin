@@ -10,6 +10,7 @@
 #include "LightSceneTestSupport.h"
 #include "Materials/MaterialTranslation.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialInstance.h"
 #include "PreDisplayReadbackTestSupport.h"
 #include "Texture/Texture2D.h"
@@ -174,6 +175,14 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 	World->Tick({});
 	ASSERT_TRUE(Zone->GetDiagnostic().empty()) << Zone->GetDiagnostic();
 	ASSERT_GT(Zone->GetTileSectionCount(), 4u);
+	{
+		FObjectCacheContext Objects;
+		uint32 FoundTiles = 0;
+		for (auto* Primitive : Objects.GetPrimitivesAffectedByMaterial(Material.Get()))
+			if (auto* Tile = Cast<DWaterZoneTileComponent>(Primitive); Tile && Tile->GetOwner() == Actor)
+				++FoundTiles;
+		EXPECT_EQ(FoundTiles, Zone->GetTileSectionCount());
+	}
 	const auto PublishedWaterData = [&] {
 		std::weak_ptr<const FWaterSceneData> Result;
 		EnqueueRenderCommand("InspectWaterData", [&](FRHICommandListImmediate&) {

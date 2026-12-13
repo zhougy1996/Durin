@@ -12,7 +12,7 @@
 #include "Asset/AssetCompilingManager.h"
 #include "Components/StaticMeshComponent.h"
 #include "CoreGlobals.h"
-#include "DObject/DObjectArray.h"
+#include "Materials/ObjectCacheContext.h"
 #include "DObject/DObjectGlobals.h"
 #include "DObject/ObjectLifecycle.h"
 #include "DObject/Property.h"
@@ -678,11 +678,10 @@ namespace Durin
 		NotifyStaticMeshCompilationMutation(*this);
 		MarkPackageDirty();
 
-		for (auto* Object : GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly))
+		FObjectCacheContext Objects;
+		for (auto* Component : Objects.GetStaticMeshComponents(this))
 		{
-			auto* Component = Cast<DStaticMeshComponent>(Object);
-			if (IsValid(Component) && Component->IsRegistered() && Component->GetStaticMesh() == this
-				&& !Component->HasMaterialOverride(SlotIndex))
+			if (Component->IsRegistered() && Component->GetStaticMesh() == this && !Component->HasMaterialOverride(SlotIndex))
 				Component->MarkMaterialBindingDirty(SlotIndex);
 		}
 	}

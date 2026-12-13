@@ -1,8 +1,7 @@
 #include "StaticMesh/StaticMeshRenderStateRecreateContext.h"
 
 #include "Components/StaticMeshComponent.h"
-#include "DObject/DObjectArray.h"
-#include "DObject/ObjectLifecycle.h"
+#include "Materials/ObjectCacheContext.h"
 #include "StaticMesh/StaticMesh.h"
 
 namespace Durin
@@ -21,13 +20,9 @@ namespace Durin
 	{
 		if (!StaticMeshHandle.ResolveObjectPtr()) return;
 
-		for (DObject* Object : GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly))
-		{
-			auto* Component = Cast<DStaticMeshComponent>(Object);
-			if (IsValid(Component) && IsRegisteredForMesh(Component, StaticMesh))
-				ComponentHandles.emplace_back(Component);
-		}
-		std::ranges::sort(ComponentHandles);
+		FObjectCacheContext Objects;
+		for (auto* Component : Objects.GetStaticMeshComponents(StaticMesh))
+			if (Component->IsRegistered()) ComponentHandles.emplace_back(Component);
 
 		for (const auto& Handle : ComponentHandles)
 		{

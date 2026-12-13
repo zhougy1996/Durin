@@ -5,6 +5,7 @@
 #include "MaterialTestSupport.h"
 #include "DynamicRHI.h"
 #include "Components/SplineMeshComponent.h"
+#include "Materials/ObjectCacheContext.h"
 #include "Physics/BodySetup.h"
 #include "StaticMesh/StaticMeshRenderStateRecreateContext.h"
 #include "Asset/AssetCompilingManager.h"
@@ -61,6 +62,69 @@ namespace
 		WaitForRenderingThread();
 		return Snapshot;
 	}
+}
+
+TEST(FObjectCacheContextTests, SharesOneScanAcrossMeshesAndEffectiveMaterialBindings)
+{
+	using namespace Durin;
+	FRenderSceneHarness Harness;
+	auto* Base = MakeExpandedMaterial("CacheBase");
+	auto* Other = MakeExpandedMaterial("CacheOther");
+	ASSERT_TRUE(Base && Other);
+	auto* Mesh = DStaticMesh::CreateDebugTriangle();
+	auto* Second = DStaticMesh::CreateDebugTriangle();
+	Mesh->SetMaterialSlotDefaultMaterial(0, Base);
+	AddDebugMaterialSlot(Second, "Extra");
+	auto* Inherited = Harness.CreateStaticMeshComponent("CacheDefault");
+	auto* Overridden = Harness.CreateStaticMeshComponent("CacheOverride");
+	auto* Dynamic = Harness.CreateStaticMeshComponent("CacheDynamic");
+	auto* Detached = NewObject<DSplineMeshComponent>();
+	Inherited->SetStaticMesh(Mesh);
+	Overridden->SetStaticMesh(Mesh);
+	ASSERT_TRUE(Overridden->SetMaterial(0, Other));
+	Dynamic->SetStaticMesh(Second);
+	auto* Instance = Dynamic->CreateDynamicMaterialInstance(0, Base);
+	ASSERT_NE(Instance, nullptr);
+	// Both the dynamic child and its root match the query. Return this primitive once.
+	ASSERT_TRUE(Dynamic->SetMaterial(1, Base));
+	Detached->SetStaticMesh(Second);
+
+	const auto ExpectMembers = [](const auto& Range, std::vector<DPrimitiveComponent*> Expected) {
+		std::vector<DPrimitiveComponent*> Actual;
+		for (auto* Component : Range) Actual.push_back(Component);
+		EXPECT_TRUE(std::ranges::is_permutation(Actual, Expected));
+	};
+	{
+		FObjectCacheContext Objects;
+		EXPECT_EQ(Objects.GetDiagnostics().ScannedObjectCount, 0u);
+		const auto First = Objects.GetStaticMeshComponents(Mesh);
+		const auto Scanned = Objects.GetDiagnostics().ScannedObjectCount;
+		EXPECT_GT(Scanned, 0u);
+		ExpectMembers(Objects.GetStaticMeshComponents(Second), {Dynamic, Detached});
+		ExpectMembers(Objects.GetPrimitivesAffectedByMaterial(Base), {Inherited, Dynamic});
+		ExpectMembers(Objects.GetPrimitivesAffectedByMaterial(Other), {Overridden});
+		ExpectMembers(Objects.GetPrimitivesAffectedByMaterial(Instance), {Dynamic});
+		ExpectMembers(First, {Inherited, Overridden});
+		EXPECT_EQ(Objects.GetDiagnostics().ScannedObjectCount, Scanned);
+		const auto Captured = Objects.GetStaticMeshComponents(Second);
+		Objects.EndDiscovery();
+		MarkAsGarbage(Detached);
+		ExpectMembers(Captured, {Dynamic});
+	}
+	Inherited->SetStaticMesh(Second);
+	ASSERT_TRUE(Overridden->SetMaterial(0, nullptr));
+	{
+		FObjectCacheContext Fresh;
+		ExpectMembers(Fresh.GetStaticMeshComponents(Mesh), {Overridden});
+		ExpectMembers(Fresh.GetPrimitivesAffectedByMaterial(Base), {Overridden, Dynamic});
+		ExpectMembers(Fresh.GetPrimitivesAffectedByMaterial(Other), {});
+	}
+	Harness.Shutdown();
+	MarkAsGarbage(Mesh);
+	MarkAsGarbage(Second);
+	MarkAsGarbage(Base);
+	MarkAsGarbage(Other);
+	CollectGarbage(EObjectFlags::Standalone);
 }
 
 TEST(FStaticMeshRenderStateRecreateContextTests, UsesRetainedWorldSceneWithoutGlobalEngine)

@@ -3,11 +3,15 @@
 #include "CoreMinimal.h"
 
 #include "DObject/Object.h"
+#include "DObject/ObjectLifecycle.h"
 #include "EngineAPI.h"
 
 namespace Durin
 {
 	class DMaterialInterface;
+	class DPrimitiveComponent;
+	class DStaticMesh;
+	class DStaticMeshComponent;
 	class FMaterialUpdateContext;
 	struct FMaterialLoadedQueryDiagnostics;
 
@@ -48,6 +52,12 @@ namespace Durin
 		ENGINE_API ~FObjectCacheContext();
 		FObjectCacheContext(const FObjectCacheContext&) = delete;
 		auto operator=(const FObjectCacheContext&) -> FObjectCacheContext& = delete;
+		// Includes unregistered components. Render consumers filter registration separately.
+		ENGINE_API auto GetStaticMeshComponents(const DStaticMesh* Mesh)
+			-> TObjectCacheIterator<DStaticMeshComponent>;
+		// Scene proxies using the material or a descendant through any effective slot.
+		ENGINE_API auto GetPrimitivesAffectedByMaterial(const DMaterialInterface* Material)
+			-> TObjectCacheIterator<DPrimitiveComponent>;
 		ENGINE_API auto GetDirectMaterialChildren(const DMaterialInterface* Parent)
 			-> TObjectCacheIterator<DMaterialInterface>;
 		ENGINE_API auto GetMaterialsAffectedByMaterials(std::span<DMaterialInterface* const> Materials)
@@ -59,6 +69,8 @@ namespace Durin
 		// until scope exit; any new discovery must use a fresh context.
 		ENGINE_API auto EndDiscovery() -> void;
 	private:
+		friend class DStaticMesh;
+		auto GetStaticMeshesUsingComplexCollision(const DStaticMesh* Source) -> TObjectCacheIterator<DStaticMesh>;
 		friend class DMaterialInterface;
 		FMaterialUpdateContext* MaterialUpdates = nullptr;
 		struct FState;

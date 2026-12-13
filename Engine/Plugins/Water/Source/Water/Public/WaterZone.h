@@ -35,6 +35,7 @@ namespace Durin
 		GENERATED_BODY()
 	public:
 		WATER_API explicit DWaterZoneTileComponent(const FObjectInitializer& Initializer);
+		WATER_API auto GetUsedMaterials(std::vector<DMaterialInterface*>& OutMaterials) const -> void override;
 		WATER_API auto CreateSceneProxy() -> std::unique_ptr<FPrimitiveSceneProxy> override;
 	private:
 		friend class DWaterZoneComponent;

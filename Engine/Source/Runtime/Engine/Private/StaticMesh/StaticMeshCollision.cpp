@@ -11,7 +11,7 @@
 #include "Physics/PhysicsMeshInputTask.h"
 #include "StaticMesh/StaticMeshBuild.h"
 #include "StaticMesh/StaticMeshCompilation.h"
-#include "DObject/DObjectArray.h"
+#include "Materials/ObjectCacheContext.h"
 #include "Components/StaticMeshComponent.h"
 
 namespace Durin
@@ -291,30 +291,25 @@ namespace Durin
 		{
 			RebuildCollisionData(true);
 		}
-		const auto Objects = GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly);
+		FObjectCacheContext Objects;
 		std::vector<DStaticMesh*> ChangedMeshes{this};
-		for (auto* Object : Objects)
-		{
 #if DURIN_WITH_EDITORONLY_DATA
-			if (auto* Dependent = Cast<DStaticMesh>(Object); IsValid(Dependent)
-				&& Dependent != this && Dependent->ComplexCollisionMesh == this)
-			{
-				Dependent->RefreshComplexCollisionSource();
-				++Dependent->CollisionSourceRevision;
-				ChangedMeshes.push_back(Dependent);
-				if (Dependent->BodySetup && Dependent->BodySetup->GetCollisionSourceMode()
-					== EBodySetupCollisionSourceMode::TriangleMeshFromLOD0)
-				{
-					Dependent->RebuildCollisionData(true);
-				}
-			}
-#endif
-		}
-		for (auto* Object : Objects)
+		for (auto* Dependent : Objects.GetStaticMeshesUsingComplexCollision(this))
 		{
-			if (auto* Component = Cast<DStaticMeshComponent>(Object); IsValid(Component)
-				&& std::ranges::find(ChangedMeshes, Component->GetStaticMesh()) != ChangedMeshes.end())
-				Component->HandleStaticMeshCollisionSourceChanged(EBodySetupChange::GeneratedGeometry);
+			if (Dependent->ComplexCollisionMesh != this) continue;
+			Dependent->RefreshComplexCollisionSource();
+			++Dependent->CollisionSourceRevision;
+			ChangedMeshes.push_back(Dependent);
+			if (Dependent->BodySetup && Dependent->BodySetup->GetCollisionSourceMode()
+				== EBodySetupCollisionSourceMode::TriangleMeshFromLOD0)
+				Dependent->RebuildCollisionData(true);
+		}
+#endif
+		for (auto* Changed : ChangedMeshes)
+		{
+			for (auto* Component : Objects.GetStaticMeshComponents(Changed))
+				if (Component->GetStaticMesh() == Changed)
+					Component->HandleStaticMeshCollisionSourceChanged(EBodySetupChange::GeneratedGeometry);
 		}
 		bRefreshingCollisionSource = false;
 	}
@@ -371,12 +366,10 @@ namespace Durin
 
 	auto DStaticMesh::RefreshCollisionBodies(EBodySetupChange Changes) -> void
 	{
-		for (auto* Object : GDObjectArray.Snapshot(EObjectQueryScope::LiveOnly))
-		{
-			if (auto* Component = Cast<DStaticMeshComponent>(Object);
-				IsValid(Component) && Component->GetStaticMesh() == this)
+		FObjectCacheContext Objects;
+		for (auto* Component : Objects.GetStaticMeshComponents(this))
+			if (Component->GetStaticMesh() == this)
 				Component->HandleStaticMeshCollisionDataChanged(Changes);
-		}
 	}
 
 	auto DStaticMesh::HandleBodySetupChanged(EBodySetupChange Changes) -> void

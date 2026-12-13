@@ -65,6 +65,17 @@ namespace Durin
 			OutParams.push_back({Material, {FPSOPrecacheVertexFactoryData(Factory)}, Options});
 		}
 	}
+	auto DMeshComponent::GetUsedMaterials(std::vector<DMaterialInterface*>& OutMaterials) const -> void
+	{
+		const uint32 Count = GetNumMaterials();
+		for (uint32 Slot = 0; Slot < Count; ++Slot)
+		{
+			auto* Material = GetMaterial(Slot);
+			if (!Material) Material = Durin::GetDefaultMaterial();
+			if (Material) OutMaterials.push_back(Material);
+		}
+	}
+
 	auto DMeshComponent::GetNumMaterials() const -> uint32
 	{
 		return 0;

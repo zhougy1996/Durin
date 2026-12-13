@@ -60,6 +60,11 @@ namespace Durin
 		});
 	}
 
+	auto DWaterZoneTileComponent::GetUsedMaterials(std::vector<DMaterialInterface*>& OutMaterials) const -> void
+	{
+		if (WaterMaterial) OutMaterials.push_back(WaterMaterial.Get());
+	}
+
 	auto DWaterZoneTileComponent::CreateSceneProxy() -> std::unique_ptr<FPrimitiveSceneProxy>
 	{
 		if (!Geometry || !WaterMaterial || !GetRenderScene()) return {};

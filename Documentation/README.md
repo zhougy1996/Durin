@@ -113,7 +113,7 @@ requires; do not read unrelated topics or scan an entire directory.
 | StaticMesh retained batch inputs, publication invalidation, or capture lifetime | [Retained StaticMesh batch inputs](Runtime/Rendering/Scene/StaticMeshBatchPublication.md) |
 | Shadow quality, bias, PCF, cascades, or contact shadows | [Directional shadows](Runtime/Rendering/Features/DirectionalShadows.md) |
 | Material ownership, parameter updates, compilation, publication, or render fallback | [Material system](Runtime/Rendering/Materials/MaterialSystem.md) |
-| Loaded material dependency queries, batch caches, or notification reentrancy | [Scoped material queries](Runtime/Rendering/Materials/MaterialQueries.md) |
+| Loaded material dependencies, mesh and primitive queries, batch caches, or notification reentrancy | [Scoped material and component queries](Runtime/Rendering/Materials/MaterialQueries.md) |
 | Material geometry/Pass usage, required shader stages, or vertex/pixel artifact reuse | [Shader stage selection and sharing](Runtime/Rendering/Materials/MaterialShaderStages.md) |
 | Material scene inputs, PostProcessInput0, SceneDepth, viewport conversion, or RDG input lifetimes | [Material scene inputs](Runtime/Rendering/Materials/MaterialSceneInputs.md) |
 | Material vertex roots, World Position Offset, or vertex-to-pixel interpolation | [Material vertex evaluation](Runtime/Rendering/Materials/MaterialVertexEvaluation.md) |
