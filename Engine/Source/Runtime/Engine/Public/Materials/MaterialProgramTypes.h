@@ -292,6 +292,33 @@ namespace Durin
 		auto operator==(const FMaterialGraphPresentation&) const -> bool = default;
 	};
 
+	// Registry-local stage identity within a material map and target.
+	struct FMaterialShaderVariant
+	{
+		std::string ShaderType;
+		uint32 PermutationId = 0;
+		std::string VertexFactoryType;
+		auto operator<=>(const FMaterialShaderVariant&) const = default;
+	};
+	using FMaterialShaderEntrySet = std::vector<FMaterialShaderVariant>;
+
+	namespace MIR
+	{
+		// Per-input diagnostic metadata, excluded from shared artifact identity.
+		struct FSource
+		{
+			uint32 ExpressionIndex = 0;
+			FGuid NodeId;
+			FGuid PortId;
+			std::string FunctionAssetPath;
+			std::vector<FGuid> CallPath;
+			std::optional<uint32> InputIndex;
+			std::optional<uint32> UVFieldIndex;
+			// Position in the captured source list, assigned during normalization.
+			uint32 SourceOrdinal = 0;
+		};
+	}
+
 	enum class EMaterialProgramDiagnosticLocationKind : uint8
 	{
 		Program,

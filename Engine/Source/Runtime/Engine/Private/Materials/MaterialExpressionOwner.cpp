@@ -1,4 +1,5 @@
 #include "Materials/MaterialObjectValidation.h"
+#include "Materials/MaterialCompileTypes.h"
 #include "DObject/ObjectDelegates.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"

@@ -6,6 +6,7 @@
 #include "EngineAPI.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialIR.h"
+#include "Materials/MaterialProgramTypes.h"
 #include "Materials/MaterialFunctionTypes.h"
 #include "Materials/MaterialTypes.h"
 #include "Materials/MaterialParameterValues.h"
@@ -30,15 +31,6 @@ namespace Durin
 	inline constexpr uint32 MaterialProgramMaxShaderEntries = 64;
 	// Classification only. Persisted requests use Shader type/entry identities.
 	enum class EMaterialShaderEntry : uint8 { Forward, GBuffer, Shadow, HitProxy, LocalVertex, SplineVertex, PostProcess, SingleLayerWater, SingleLayerWaterDepth };
-	// Registry-local stage identity within a material map and target.
-	struct FMaterialShaderVariant
-	{
-		std::string ShaderType;
-		uint32 PermutationId = 0;
-		std::string VertexFactoryType;
-		auto operator<=>(const FMaterialShaderVariant&) const = default;
-	};
-	using FMaterialShaderEntrySet = std::vector<FMaterialShaderVariant>;
 	struct FMaterialShaderEntryDescriptor
 	{
 		EMaterialShaderEntry Entry;
@@ -230,20 +222,6 @@ namespace Durin
 			ENGINE_API auto GetAttribute(EMaterialProperty Property) const -> const FAttributeRoot&;
 
 			auto operator==(const FModule&) const -> bool = default;
-		};
-
-		// Per-input diagnostic metadata, excluded from shared artifact identity.
-		struct FSource
-		{
-			uint32 ExpressionIndex = 0;
-			FGuid NodeId;
-			FGuid PortId;
-			std::string FunctionAssetPath;
-			std::vector<FGuid> CallPath;
-			std::optional<uint32> InputIndex;
-			std::optional<uint32> UVFieldIndex;
-			// Position in the captured source list, assigned during normalization.
-			uint32 SourceOrdinal = 0;
 		};
 
 		struct FNormalizationResult

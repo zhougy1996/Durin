@@ -1,5 +1,6 @@
 #include "MaterialShaderReload.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionEditing.h"
 #include "Materials/MaterialFunction.h"

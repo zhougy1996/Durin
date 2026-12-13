@@ -3,6 +3,7 @@
 #include "Asset/AssetCompilingManager.h"
 #include "Asset/Load.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialCompileLifecycle.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialShaderMap.h"

@@ -1,10 +1,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "RHITextureReference.h"
 
 #include "Math/DurinMath.h"
-#include "RHIResources.h"
+#include "RenderCoreAPI.h"
+#include "RHIFwd.h"
 
 namespace Durin
 {
@@ -46,17 +46,17 @@ namespace Durin
 			EditorIconAtlas,
 		};
 
-		static auto FromTextureReference(FRHITextureReferenceRef InReference)
-			-> FSimpleElementTexture
-		{
-			return {.Kind = InReference != nullptr ? EKind::TextureReference
-				: EKind::Invalid, .TextureReference = std::move(InReference)};
-		}
+		// Keep intrusive reference counting out of view and primitive headers.
+		RENDERCORE_API FSimpleElementTexture() noexcept;
+		RENDERCORE_API ~FSimpleElementTexture();
+		RENDERCORE_API FSimpleElementTexture(const FSimpleElementTexture&);
+		RENDERCORE_API FSimpleElementTexture(FSimpleElementTexture&&) noexcept;
+		RENDERCORE_API auto operator=(const FSimpleElementTexture&) -> FSimpleElementTexture&;
+		RENDERCORE_API auto operator=(FSimpleElementTexture&&) noexcept -> FSimpleElementTexture&;
 
-		static auto EditorIconAtlas() -> FSimpleElementTexture
-		{
-			return {.Kind = EKind::EditorIconAtlas};
-		}
+		RENDERCORE_API static auto FromTextureReference(FRHITextureReferenceRef InReference)
+			-> FSimpleElementTexture;
+		RENDERCORE_API static auto EditorIconAtlas() -> FSimpleElementTexture;
 
 		auto IsValid() const -> bool { return Kind != EKind::Invalid; }
 		auto operator==(const FSimpleElementTexture&) const -> bool = default;

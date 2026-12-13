@@ -3,6 +3,7 @@
 #include "DObject/ObjectDelegates.h"
 #include "MaterialExpressionOwnership.h"
 #include "Materials/MaterialExpressionEditing.h"
+#include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionParameter.h"
 #include "Materials/ObjectCacheContext.h"

@@ -3,6 +3,7 @@
 #include "SceneViewProjection.h"
 
 #include "Math/Operations.h"
+#include "RHIResources.h"
 #include "Scene.h"
 #include "SceneInfo.h"
 

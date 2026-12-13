@@ -1,4 +1,5 @@
 #include "MaterialShaderReload.h"
+#include "Materials/MaterialInterface.h"
 #include "MaterialCompileTypes.h"
 #include "Plugins/PluginResources.h"
 #include "Misc/FileHelper.h"

@@ -1,6 +1,8 @@
 #include "MaterialShaderReload.h"
+#include "Materials/MaterialInterface.h"
 #include "MaterialTranslatedProgram.h"
 #include "Materials/ObjectCacheContext.h"
+#include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "MaterialCollectionBinding.h"

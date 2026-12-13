@@ -2,6 +2,7 @@
 #include "MaterialShaderReload.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "Materials/MaterialCompilation.h"
+#include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialCompileLifecycle.h"

@@ -1,5 +1,8 @@
 #pragma once
-#include "Materials/MaterialInterface.h"
+#include "CoreMinimal.h"
+#include "Materials/MaterialCompileLifecycle.h"
+
+namespace Durin { struct FMaterialCompilerDependency; }
 
 namespace Durin::MaterialReload
 {

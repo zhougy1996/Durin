@@ -7,6 +7,7 @@
 #include "RHICommandList.h"
 #include "RenderResource.h"
 #include "RenderingThread.h"
+#include "SimpleElement.h"
 
 namespace Durin
 {
@@ -124,6 +125,30 @@ namespace Durin
 				ShutdownRenderingThread();
 			}
 		};
+	}
+
+	TEST_F(FTextureReferenceTests, SpriteCopiesRetainTheTextureReferenceUntilReleased)
+	{
+		EXPECT_FALSE(FSimpleElementTexture::FromTextureReference({}).IsValid());
+		FTextureRHIRef Fallback(new FTestTexture(std::make_shared<FTextureLifetimeEvents>()));
+		FTextureReference Reference(Fallback);
+		const auto& RHI = Reference.GetTextureReferenceRHI();
+		const auto InitialCount = RHI->GetRefCount();
+		{
+			auto Sprite = FSimpleElementTexture::FromTextureReference(RHI);
+			EXPECT_EQ(Sprite.Kind, FSimpleElementTexture::EKind::TextureReference);
+			auto Copy = Sprite;
+			auto Moved = std::move(Copy);
+			EXPECT_EQ(Moved, Sprite);
+			EXPECT_EQ(RHI->GetRefCount(), InitialCount + 2);
+
+			Sprite = FSimpleElementTexture::EditorIconAtlas();
+			EXPECT_EQ(RHI->GetRefCount(), InitialCount + 1);
+			Sprite = Moved;
+			EXPECT_EQ(ResolveTexture(Sprite.TextureReference), Fallback.GetReference());
+			EXPECT_EQ(RHI->GetRefCount(), InitialCount + 2);
+		}
+		EXPECT_EQ(RHI->GetRefCount(), InitialCount);
 	}
 
 	TEST_F(FTextureReferenceTests,

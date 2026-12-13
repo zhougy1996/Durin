@@ -4,6 +4,9 @@
 #include "DObject/CookLifecycle.h"
 
 #include "DObject/Object.h"
+#include "DObject/ObjectKey.h"
+#include "DObject/WeakObjectPtr.h"
+#include "Hash/XxHash.h"
 #include "Asset/BulkData.h"
 #include "EngineAPI.h"
 #include "Materials/MaterialRenderProxy.h"
@@ -11,16 +14,27 @@
 #include "Materials/MaterialTypes.h"
 #include "Asset/AssetBuildTaskContext.h"
 #include "Materials/MaterialCompileLifecycle.h"
+#include "Materials/MaterialProgramTypes.h"
 #include "Materials/MaterialFunctionInterface.h"
+#include "Materials/MaterialFunctionTypes.h"
 #include "Delegates/Delegate.h"
-#include "PSOPrecacheMaterial.h"
+#include "PSOPrecacheMaterialOwner.h"
+#include "RHIFeatureLevel.h"
+#include "RHIGlobals.h"
 
 #include "MaterialInterface.gen.h"
 
 namespace Durin
 {
+	namespace Private { struct FMaterialCompilationLifecycle; }
+	namespace MIR { struct FCompilerInput; }
+	struct FMaterialCompilerEnvironment;
+	struct FMaterialCompileRequest;
 	struct FMaterialCachedExpressionData;
 	struct FMaterialCachedCompilerInput;
+	struct FPSOPrecacheParams;
+	struct FPSOPrecacheVertexFactoryData;
+	enum class EPSOPrecachePriority : uint8;
 	struct FResolvedMaterialShaders;
 	class IRendererModule;
 	class FObjectCacheContext;

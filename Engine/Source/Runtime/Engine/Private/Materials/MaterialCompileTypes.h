@@ -37,6 +37,35 @@ namespace Durin
 		std::vector<FMaterialProgramDiagnostic> Diagnostics;
 	};
 
+	class FObjectCacheContext;
+
+	namespace Private
+	{
+		struct FMaterialCompilationLifecycle
+		{
+			ENGINE_API static auto Invalidate(DMaterialInterface& Material) -> void;
+			// Coalesces edits before compiler-input construction, using the root's policy.
+			ENGINE_API static auto ScheduleEdit(DMaterialInterface& Material, FObjectCacheContext* Context = nullptr) -> void;
+			ENGINE_API static auto Submit(
+				DMaterialInterface& Material,
+				MIR::FCompilerInput Input,
+				FObjectCacheContext* Context = nullptr,
+				std::shared_ptr<FMaterialResource> Resource = {}) -> bool;
+			ENGINE_API static auto Admit(
+				DMaterialInterface& Material,
+				FMaterialCompileResult Result, FObjectCacheContext* Context = nullptr) -> bool;
+			ENGINE_API static auto MarkCanceled(DMaterialInterface& Material) -> void;
+			ENGINE_API static auto SubmitScheduledEdit(DMaterialInterface& Material) -> void;
+			ENGINE_API static auto RequestCurrent(
+				DMaterialInterface& Material, FObjectCacheContext* Context = nullptr) -> bool;
+		private:
+			friend class Durin::DMaterialInterface;
+			friend struct Durin::FMaterial;
+			static auto SubmitRequest(DMaterialInterface& Material, std::shared_ptr<FMaterialCompileRequest> Request,
+				FObjectCacheContext* Context) -> bool;
+			static auto ResetRequest(DMaterialInterface& Material, const std::shared_ptr<FMaterialResource>& Resource) -> void;
+		};
+	}
 }
 
 namespace Durin::MaterialBuildPrivate

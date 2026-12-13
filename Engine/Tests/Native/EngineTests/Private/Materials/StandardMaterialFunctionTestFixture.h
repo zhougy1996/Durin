@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
+#include "Materials/MaterialIR.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionVector.h"
 

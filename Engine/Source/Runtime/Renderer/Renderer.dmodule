@@ -1,7 +1,7 @@
 {
     "ModuleName": "Renderer",
     "LinkType": "Shared",
-    "PCH": "SharedPCH_Engine",
+    "PCH": "Self",
     "PrivateDependencies": [
         "Core",
         "RHI",

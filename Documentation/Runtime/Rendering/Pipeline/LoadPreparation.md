@@ -4,7 +4,7 @@ Summary: Define ownership, readiness and invalidation for material programs, exa
 
 Modules: Engine, RenderCore, Renderer, DurinEd, LevelEditor
 
-Last reviewed: 2026-11-30
+Last reviewed: 2026-12-13
 
 ## Object and program readiness
 
@@ -126,9 +126,11 @@ device cache across policy changes. HitProxy cache identity includes the version
 
 `DMaterialInterface::PrecachePSOs` snapshots the accepted program, effective
 properties, FeatureLevel, Vertex Factory data, primitive participation and
-Renderer configuration. Rejection preserves the caller's output array. Engine's
-`PSOPrecache.h` owns initializer/parameter values; `PSOPrecacheMaterial.h` owns
-collectors and material request contracts. Renderer selects applicable passes,
+Renderer configuration. Rejection preserves the caller's output array.
+`MaterialInterface.h` includes `PSOPrecacheMaterialOwner.h` to store the owner
+of the material's observations. Include `PSOPrecache.h` for initializer and
+parameter values and `PSOPrecacheMaterial.h` for request IDs and collectors.
+Renderer selects applicable passes,
 variants and required coverage using the same shader selection and initializer
 builders as drawing. No Scene, live vertex buffer or draw submission is required.
 

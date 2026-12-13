@@ -12,6 +12,7 @@
 namespace Durin
 {
 	class FPrimitiveSceneInfo;
+	struct FRHISamplerDesc;
 	class FScene;
 	inline constexpr uint32 DirectionalShadowResolution = FSceneViewDirectionalShadowSettings::DefaultResolution;
 	inline constexpr uint32 DirectionalShadowCascadeCount = 3;

@@ -1,4 +1,5 @@
 #include "NativeAssetRenameTestSupport.h"
+#include "Materials/MaterialIR.h"
 #pragma once
 
 #include "CoreMinimal.h"

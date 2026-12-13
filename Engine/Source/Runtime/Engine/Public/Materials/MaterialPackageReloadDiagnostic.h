@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Asset/PackageReload.h"
 #include "Materials/MaterialCompileLifecycle.h"
+#include "Materials/MaterialProgramTypes.h"
 
 namespace Durin
 {

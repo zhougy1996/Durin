@@ -6,6 +6,7 @@
 #include "ShaderBuildTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialExpressionBuild.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialCompileTestSupport.h"

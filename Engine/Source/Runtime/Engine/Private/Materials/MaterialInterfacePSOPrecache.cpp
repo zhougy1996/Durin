@@ -4,7 +4,7 @@
 #include "CoreGlobals.h"
 #include "Engine/Engine.h"
 #include "IRendererModule.h"
-#include "PSOPrecacheComponent.h"
+#include "PSOPrecacheMaterial.h"
 #include "Rendering/SceneInterface.h"
 #include "RenderingThread.h"
 

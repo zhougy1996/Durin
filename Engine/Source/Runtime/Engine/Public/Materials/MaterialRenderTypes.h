@@ -6,12 +6,14 @@
 
 #include "Materials/MaterialTypes.h"
 #include "Materials/MaterialCompiledLayout.h"
-#include "Materials/MaterialProgramCompiler.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "Misc/EnumClassFlags.h"
 #include "Shader/MaterialShaderIdentity.h"
 
 namespace Durin
 {
+	class FMaterialShaderMap;
+
 	struct FMaterialRenderValidationDiagnostic
 	{
 		std::string Message;

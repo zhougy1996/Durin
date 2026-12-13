@@ -7,3 +7,4 @@
 #include "PixelFormat.h"
 #include "RHIDefinitions.h"
 #include "RHIFwd.h"
+#include "Tasks/Task.h"

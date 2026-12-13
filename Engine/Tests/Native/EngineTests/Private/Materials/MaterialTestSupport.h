@@ -4,6 +4,7 @@
 #include "Texture/TextureDefines.h"
 #include "RHITextureReference.h"
 #include "Materials/MaterialExpressionIO.h"
+#include "Materials/MaterialIR.h"
 #include "Materials/MaterialExpressionParameter.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionVector.h"

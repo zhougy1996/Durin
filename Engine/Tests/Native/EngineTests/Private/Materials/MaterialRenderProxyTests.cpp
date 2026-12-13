@@ -4,6 +4,7 @@
 #include "RHITextureReference.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialCompileTypes.h"
 #include "MaterialCompileFailureTestSupport.h"
 #include "MaterialResourceTestSupport.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"

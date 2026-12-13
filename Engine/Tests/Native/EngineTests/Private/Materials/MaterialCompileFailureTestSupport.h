@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "Asset/OfflinePreparation.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialCompileTypes.h"
 #include "Shader/ShaderCompilerCore.h"
 
 namespace Durin::Testing
