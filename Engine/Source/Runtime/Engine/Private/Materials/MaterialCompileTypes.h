@@ -70,7 +70,6 @@ namespace Durin::MaterialBuildPrivate
 		std::shared_ptr<const FResolvedMaterialShaders> Selection;
 		FXxHash128 InputIdentity{};
 	};
-	ENGINE_API auto SetMaterialBuildCompletionHookForTests(std::function<void(EMaterialQualityLevel, bool)> Hook) -> void;
 	struct FMaterialProgramCompileStats { uint64 Joins = 0; };
 	ENGINE_API auto GetMaterialProgramCompileStatsForTests() -> FMaterialProgramCompileStats;
 	ENGINE_API auto CompileMaterialInput(const MIR::FCompilerInput& Input) -> FMaterialBuildResult;

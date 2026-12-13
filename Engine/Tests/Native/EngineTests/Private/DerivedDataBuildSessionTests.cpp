@@ -1252,21 +1252,31 @@ TEST(FRequestOwnerTests, MoveTransfersControlAndSupportsRequestView)
 	FRequestOwner Assigned; Assigned = std::move(Moved); EXPECT_TRUE(Assigned.Poll());
 }
 
-TEST(FRequestOwnerTests, KeepAliveAllowsQueuedTaskToOutliveFacade)
+TEST(FRequestOwnerTests, KeepAliveAllowsPendingTaskToOutliveFacade)
 {
-	ShutdownTaskScheduler(); ASSERT_TRUE(InitializeTaskScheduler(1));
-	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
-	FThreadEvent Entered, Release, FacadeDestroyed, Finished;
-	auto Blocker = Tasks::Launch("KeepAliveBlocker", [&] { Entered.Trigger(); Release.Wait(); });
-	Entered.Wait();
+	ShutdownTaskScheduler();
+	ASSERT_TRUE(InitializeTaskScheduler(1));
+	FThreadEvent Release, FacadeDestroyed, Finished;
 	std::atomic<uint32> Calls = 0;
+	struct FShutdown { ~FShutdown() { ShutdownTaskScheduler(); } } Shutdown;
 	std::jthread Submitter([&] {
-		{ FRequestOwner Owner; Owner.LaunchTask("KeepAliveBody", [&] { ++Calls; Finished.Trigger(); }); Owner.KeepAlive(); }
+		{
+			FRequestOwner Owner;
+			Owner.LaunchTask("KeepAliveBody", [&] {
+				Release.Wait();
+				++Calls;
+				Finished.Trigger();
+			});
+			Owner.KeepAlive();
+		}
 		FacadeDestroyed.Trigger();
 	});
 	EXPECT_TRUE(FacadeDestroyed.WaitFor(5.0));
-	EXPECT_EQ(Calls, 0u); Release.Trigger(); Submitter.join();
-	EXPECT_TRUE(Finished.WaitFor(5.0)); Blocker.Wait(); EXPECT_EQ(Calls, 1u);
+	EXPECT_EQ(Calls, 0u);
+	Release.Trigger();
+	Submitter.join();
+	EXPECT_TRUE(Finished.WaitFor(5.0));
+	EXPECT_EQ(Calls, 1u);
 }
 
 TEST(FBuildSessionTests, ServiceBuildLimitsApplyWithoutRequestOptions)

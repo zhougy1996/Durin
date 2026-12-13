@@ -23,11 +23,12 @@ namespace Durin
 	FMaterialCompilation::FMaterialCompilation() = default;
 	FMaterialCompilation::~FMaterialCompilation() = default;
 	namespace {
-		std::mutex CompletionHookMutex;
-		std::function<void(EMaterialQualityLevel, bool)> CompletionHook;
+		thread_local std::function<void()> MaterialCompileStartHook;
 	}
-	auto MaterialBuildPrivate::SetMaterialBuildCompletionHookForTests(std::function<void(EMaterialQualityLevel, bool)> Hook) -> void
-	{ std::lock_guard Lock(CompletionHookMutex); CompletionHook = std::move(Hook); }
+	auto MaterialBuildPrivate::SetMaterialCompileStartHookForTests(std::function<void()> Hook) -> void
+	{
+		MaterialCompileStartHook = std::move(Hook);
+	}
 	namespace
 	{
 		auto CanceledMaterial() -> FMaterialCompilerResult
@@ -166,7 +167,11 @@ namespace Durin
 			if (Admission.Action == ECompileAction::Joined) return Handle;
 			Compilation->ResidentShaderMap = Admission.Retained;
 		}
-		LaunchTask(Compilation, [Compilation] { FMaterialCompilation::Start(Compilation); });
+		auto Start = [Compilation] { FMaterialCompilation::Start(Compilation); };
+		if (Compilation->DiagnosticInput && !Compilation->Inline && MaterialCompileStartHook)
+			LaunchTask(Compilation, [Start, Hook = MaterialCompileStartHook] { Hook(); Start(); });
+		else
+			LaunchTask(Compilation, std::move(Start));
 		return Handle;
 	}
 
@@ -224,7 +229,6 @@ namespace Durin
 			// Cache lookup and joining observe the same handoff as completion.
 			auto Cached = FMaterialShaderMap::FindId(Compilation->ShaderMapId);
 			if (Cached && !Cached->HasAuthoredTranslation()) Cached.reset();
-			if (Cached) TraceTranslationStep(ETranslationStep::ResidentHit);
 			if (Cached) return {ECompileAction::UseRetained, std::move(Cached)};
 			const auto Entry = CompilingPrograms.find(Compilation->ShaderMapId);
 			auto Existing = Entry == CompilingPrograms.end() ? FMaterialProgramCompileHandle{} : ActiveCompilations.at(Entry->second);
@@ -445,7 +449,6 @@ namespace Durin
 			*Result.Selection);
 		for (auto& Entry : Result.Entries)
 			Entry.Requirements = Result.Evaluation.Entries.at(Entry.GetVariant()).Requirements;
-		TraceTranslationStep(ETranslationStep::Reuse);
 		Result.Status = EMaterialProgramStatus::Ok;
 		return Result;
 	}
@@ -548,11 +551,8 @@ namespace Durin
 		DerivedData::FRequestBarrier DeliveryBarrier(*Compilation->Owner);
 		std::function<void(MaterialBuildPrivate::FMaterialBuildResult)> Callback;
 		std::vector<std::shared_ptr<FMaterialCompilation>> Subscribers;
-		const auto Quality = Compilation->Input->Environment.Quality;
 		FShaderCompilingManager::Get().FinalizeCompilation(Compilation, Build, Subscribers, Callback);
 		if (!Callback) return;
-		std::function<void(EMaterialQualityLevel, bool)> Hook;
-		{ std::lock_guard Lock(CompletionHookMutex); Hook = CompletionHook; }
 		for (const auto& Subscriber : Subscribers) {
 			auto Output = Build.Output;
 			if (Subscriber->Input->Environment.BaseMaterialId.IsValid()
@@ -567,12 +567,10 @@ namespace Durin
 			});
 		}
 		const bool Joined = Build.SingleFlight;
-		auto Deliver = [Compilation, Build = std::move(Build), Callback = std::move(Callback), Hook = std::move(Hook), Quality]() mutable {
-			if (Hook) Hook(Quality, true);
+		auto Deliver = [Compilation, Build = std::move(Build), Callback = std::move(Callback)]() mutable {
 			if (FShaderCompilingManager::PollCancellation(Compilation)) { Build.Output = CanceledMaterial(); Build.RetainedHit = false; }
 			Build.SourceIndices = std::move(Compilation->SourceIndices);
 			Callback(std::move(Build));
-			if (Hook) Hook(Quality, false);
 		};
 		if (Joined) Deliver();
 		else static_cast<DerivedData::IRequestOwner&>(*Compilation->Owner).End(static_cast<DerivedData::IRequest*>(*Compilation->BuildOwner), [&] {

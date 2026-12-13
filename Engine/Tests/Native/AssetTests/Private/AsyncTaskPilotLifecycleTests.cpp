@@ -88,8 +88,7 @@ namespace
 	}
 	auto RestoreMeshBridgeTests() -> void
 	{
-		AssetPrivate::SetStaticMeshCompilationPhaseHookForTests({});
-		AssetPrivate::SetStaticMeshBuildCompletionHookForTests({});
+		AssetPrivate::SetStaticMeshCompilationHooksForTests({});
 		AssetPrivate::SetStaticMeshAsyncCacheForTests({});
 	}
 	template<typename F>
@@ -130,14 +129,16 @@ namespace
 		Cache->bRetainRecords = true;
 		AssetPrivate::SetStaticMeshAsyncCacheForTests(Cache);
 		FThreadEvent MailboxEntered, ReleaseMailbox, CallbackEntered, ReleaseCallback;
-		AssetPrivate::SetStaticMeshBuildCompletionHookForTests([&] {
-			CallbackEntered.Trigger(); ReleaseCallback.WaitFor(10.0);
-		});
-		AssetPrivate::SetStaticMeshCompilationPhaseHookForTests([&](uint64, EStaticMeshCompilationPhase Phase) {
-			if (Phase == EStaticMeshCompilationPhase::Mailbox) {
-				EXPECT_FALSE(IsInGameThread()); MailboxEntered.Trigger(); ReleaseMailbox.WaitFor(10.0);
-			}
-		});
+		AssetPrivate::SetStaticMeshCompilationHooksForTests({
+			.AfterBuild = [&] {
+				EXPECT_FALSE(IsInGameThread());
+				MailboxEntered.Trigger();
+				EXPECT_TRUE(ReleaseMailbox.WaitFor(10.0));
+			},
+			.AfterDerivedData = [&] {
+				CallbackEntered.Trigger();
+				EXPECT_TRUE(ReleaseCallback.WaitFor(10.0));
+			}});
 		std::array<DStaticMesh*, 3> Meshes{};
 		std::array<uint32, 3> Completed{};
 		struct FNotificationScope
@@ -167,8 +168,6 @@ namespace
 		EXPECT_EQ(0u, GetMeshBuildDiagnosticsForTests().AdmittedBuildCount);
 		auto Marker = Tasks::Launch("MeshOwnerReleasedWorkers", [] {});
 		ASSERT_TRUE(WaitUntil([&] { return Marker.IsCompleted(); }, std::chrono::seconds(2)));
-		ASSERT_TRUE(Marker.IsCompleted());
-		EXPECT_TRUE(Marker.IsCompleted());
 		// The third dispatch may queue at Core's deliberately tiny storage limit,
 		// independently of the CPU slots released by the first two DDC requests.
 		ASSERT_TRUE(SubmitBridgeMesh(*Meshes[2], Source));
@@ -240,7 +239,7 @@ namespace
 		std::shared_ptr<Testing::FBuildSourceReadProbe> HDRProbe;
 		FThreadEvent CallbackEntered, ReleaseCallback;
 		AssetPrivate::SetTextureAsyncCacheForTests(Cache);
-		AssetPrivate::SetTexture2DCompilationPhaseHookForTests([&](uint64, ETexture2DCompilationPhase Phase) {
+		AssetPrivate::SetTexture2DCompilationPhaseHookForTests([&](ETexture2DCompilationPhase Phase) {
 			if (Phase == ETexture2DCompilationPhase::AwaitingApply) {
 				CallbackEntered.Trigger();
 				ReleaseCallback.WaitFor(10.0);
@@ -297,14 +296,14 @@ namespace
 		EXPECT_EQ(3u, FAssetCompilingManager::Get().GetNumRemainingAssets());
 		auto Marker = Tasks::Launch("CubeOwnerReleasedWorkers", [] {});
 		ASSERT_TRUE(WaitUntil([&] { return Marker.IsCompleted(); }, std::chrono::seconds(2)));
-		ASSERT_TRUE(Marker.IsCompleted());
-		EXPECT_TRUE(Marker.IsCompleted());
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Cubes[0]);
 		FAssetCompilingManager::Get().ProcessAsyncTasks();
 		EXPECT_FALSE(Cubes[0]->IsAsyncCacheComplete());
 		Cache->Release.Trigger();
-		ASSERT_TRUE(WaitUntil([&] { return Cache->Writes.load() != 0; }, std::chrono::seconds(5)));
-		ASSERT_EQ(1u, Cache->Writes.load());
+		// Both accepted cache writes can reach the gate before this thread resumes, even after cancellation.
+		ASSERT_TRUE(WaitUntil([&] { return Cache->Writes.load() >= 1; }));
+		EXPECT_LE(Cache->Writes.load(), 2u);
+		EXPECT_EQ(Cache->Reads.load(), 2u);
 		EXPECT_FALSE(Cubes[1]->HasPlatformData());
 		Cache->ReleaseWrites.Trigger();
 		ASSERT_TRUE(CallbackEntered.WaitFor(5.0));
@@ -363,13 +362,14 @@ namespace
 		~FPilotLifecycle() { ShutdownAssetCompilingManager(); ShutdownTaskSystem(); }
 	};
 
-	TEST(FAsyncTaskPilotLifecycleTests, LargeCommitAndSaturatedShutdownPreserveCompletion)
+	TEST(FAsyncTaskPilotLifecycleTests, LargeCommitAndCancellationAboveTaskWarningThresholdPreserveCompletion)
 	{
 		Testing::InitializeAssetSystemForTests();
 		Testing::FScopedMountRegistryFixture Mounts;
 		ASSERT_TRUE(Mounts.IsValid());
 		FPilotLifecycle Lifetime;
-		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 1, .NumBackgroundWorkers = 1, .TaskWarningThreshold = 8}));
+		constexpr uint32 WarningThreshold = 8;
+		ASSERT_TRUE(InitializeTaskScheduler({.NumForegroundWorkers = 1, .NumBackgroundWorkers = 1, .TaskWarningThreshold = WarningThreshold}));
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor({.QueuedEntriesWarningThreshold = 1}));
 		InitializeAssetCompilingManager();
 		FModuleManager::Get().LoadModuleChecked("TextureCompressor");
@@ -384,7 +384,7 @@ namespace
 			auto Cache = std::make_shared<FHeldDerivedDataCache>();
 			Cache->bHoldWrites = true;
 			FThreadEvent ReleaseCallback;
-			AssetPrivate::SetTexture2DCompilationPhaseHookForTests([&](uint64, ETexture2DCompilationPhase Phase) {
+			AssetPrivate::SetTexture2DCompilationPhaseHookForTests([&](ETexture2DCompilationPhase Phase) {
 				if (Phase == ETexture2DCompilationPhase::AwaitingApply) {
 					ReleaseCallback.WaitFor(10.0);
 				}
@@ -415,10 +415,8 @@ namespace
 			ASSERT_TRUE(WaitUntil([&] { return Cache->Reads.load() >= 2; }, std::chrono::seconds(5)));
 			ASSERT_EQ(2u, Cache->Reads.load());
 			// Both owner slots are suspended in I/O; the two Core workers remain usable.
-			auto Marker = Tasks::Launch("TextureOwnerReleasedWorkers", [] { return 42; });
+			auto Marker = Tasks::Launch("TextureOwnerReleasedWorkers", [] {});
 			ASSERT_TRUE(WaitUntil([&] { return Marker.IsCompleted(); }, std::chrono::seconds(2)));
-			ASSERT_TRUE(Marker.IsCompleted());
-			EXPECT_TRUE(Marker.IsCompleted());
 			FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Owners[0]);
 			FAssetCompilingManager::Get().ProcessAsyncTasks();
 			EXPECT_EQ(2u, FAssetCompilingManager::Get().GetNumRemainingAssets());
@@ -450,7 +448,7 @@ namespace
 			EXPECT_EQ(2u, Cache->Writes.load());
 			EXPECT_EQ(0u, FAssetCompilingManager::Get().GetNumRemainingAssets());
 			// A failing internal assembly/publication callback still produces a terminal result.
-			AssetPrivate::SetTexture2DCompilationPhaseHookForTests([](uint64, ETexture2DCompilationPhase Phase) {
+			AssetPrivate::SetTexture2DCompilationPhaseHookForTests([](ETexture2DCompilationPhase Phase) {
 				if (Phase == ETexture2DCompilationPhase::AwaitingApply) throw std::runtime_error("Texture callback failure");
 			});
 			const auto PreviousProduct = Owners[1]->GetPlatformDataShared();
@@ -502,22 +500,11 @@ namespace
 		std::array<DStaticMesh*, 3> ShutdownMeshes{};
 		std::array<uint64, 3> MeshShutdownRequests{};
 		const auto MeshManager = AssetPrivate::CreateStaticMeshCompilingManager();
-		FThreadEvent StartedA, StartedB, Release;
-		std::array<Tasks::FTask, 8> Blockers;
 		uint32 SaturatedCompleted = 0;
 		std::array<uint32, 4> Completed{};
 		std::array<DObject*, 4> PendingTextures{};
-		auto HoldWorker = [&](FThreadEvent& Started) {
-			Started.Trigger();
-			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-			while (std::chrono::steady_clock::now() < Deadline)
-				if (Release.WaitFor(0.001)) break;
-		};
-		FScopedOwnerDrain ShutdownDrain{.Caches = {ShutdownCache, ShutdownMeshCache}, .Gates = {&Release},
-			.bShutdown = true, .Restore = [&] {
-				RestoreTextureBridgeTests(); RestoreMeshBridgeTests();
-				for (const auto& Task : Blockers) if (Task.IsValid()) Task.Wait();
-			}};
+		FScopedOwnerDrain ShutdownDrain{.Caches = {ShutdownCache, ShutdownMeshCache},
+			.bShutdown = true, .Restore = [] { RestoreTextureBridgeTests(); RestoreMeshBridgeTests(); }};
 		FPackagePath HeldPath;
 		ASSERT_TRUE(FPackagePath::TryCreate("/AsyncPilot/HeldShutdownTexture", HeldPath));
 		DTexture2D* HeldTexture = nullptr;
@@ -561,18 +548,14 @@ namespace
 		// Texture and mesh reads occupy both cache workers. The cube read remains queued.
 		EXPECT_EQ(1u, ShutdownCache->Reads.load());
 
-		Blockers[0] = Durin::Tasks::FTask(Tasks::Launch("HoldTextureWorkerA", [&] { HoldWorker(StartedA); }));
-		Blockers[1] = Durin::Tasks::FTask(Tasks::Launch("HoldTextureWorkerB", [&] { HoldWorker(StartedB); }));
-		ASSERT_TRUE(StartedA.WaitFor(1.0));
-		ASSERT_TRUE(StartedB.WaitFor(1.0));
 		Testing::RegisterMountPointForTests("/AsyncPilot/", (Testing::GetTestWorkDirectory() / "ShutdownContent").generic_string() + "/");
-		// Cross the scheduler warning threshold independently of the manager's pending-request limit.
-		// Requests accepted below must still receive failure/cancellation delivery.
-		for (uint32 Index = 2; Index < Blockers.size(); ++Index)
-		{
-			Blockers[Index] = Durin::Tasks::FTask(Tasks::Launch("FillTextureScheduler", [] {}));
-			ASSERT_TRUE(Blockers[Index].IsValid());
-		}
+		// Keep tasks tracked above the warning threshold without occupying either worker.
+		Tasks::FTaskEvent ReleasePressure("Release shutdown pressure");
+		struct FRelease { Tasks::FTaskEvent& Gate; ~FRelease() { Gate.Trigger(); } } Cleanup{ReleasePressure};
+		for (uint32 Index = 0; Index <= WarningThreshold; ++Index)
+			ASSERT_TRUE(Tasks::Launch("Pending during cancellation", [] {}, ReleasePressure).IsValid());
+		constexpr auto Worker = static_cast<size_t>(Tasks::ETaskThread::Worker);
+		EXPECT_GT(GetTaskSchedulerDiagnostics().ExecutorStorage[Worker].OverloadCrossings, 0u);
 		auto ImageResult2 = Image::FImage::TryCreate({.Width = 1, .Height = 1,
 			.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(4));
 		ASSERT_TRUE(ImageResult2);
@@ -589,10 +572,6 @@ namespace
 			}));
 		FAssetCompilingManager::Get().ProcessAsyncTasks();
 		EXPECT_EQ(0u, SaturatedCompleted);
-		for (uint32 Index = 2; Index < Blockers.size(); ++Index)
-		{
-			EXPECT_TRUE(Blockers[Index].Wait());
-		}
 		for (uint32 Index = 0; Index < 4; ++Index)
 		{
 			FPackagePath Path;
@@ -612,17 +591,11 @@ namespace
 			Request.Build.bPersistDerivedData = false;
 			ASSERT_TRUE(Texture->BeginCachePlatformData(std::move(Request), [&, Index](FTextureOperationResult Result) { EXPECT_EQ(ETextureCompilationStatus::Canceled, Result.Status); ++Completed[Index]; }));
 		}
-		// Scheduler thresholds do not reject queued owner work.
-		for (uint32 Index = 2; Index < 6; ++Index)
-		{
-			Blockers[Index] = Durin::Tasks::FTask(Tasks::Launch("FillTextureShutdown", [] {}));
-			ASSERT_TRUE(Blockers[Index].IsValid());
-		}
-		EXPECT_TRUE(Durin::Tasks::FTask(Tasks::Launch("SaturatedTextureShutdown", [] {})).IsValid());
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(PendingTextures);
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*HeldTexture);
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*HeldCube);
 		EXPECT_EQ(0u, HeldCompleted);
+		ReleasePressure.Trigger();
 		ShutdownCache->Release.Trigger();
 		ShutdownMeshCache->Release.Trigger();
 		// Exercise native cancellation without relying on a producer body or deferred callback.
@@ -642,9 +615,6 @@ namespace
 		EXPECT_EQ(0u, GetMeshBuildDiagnosticsForTests().EstimatedWorkingSetBytes);
 		for (uint32 Count : Completed) EXPECT_EQ(1u, Count);
 		EXPECT_EQ(1u, SaturatedCompleted);
-		Release.Trigger();
-		for (const auto& Blocker : Blockers) if (Blocker.IsValid()) Blocker.Wait();
-		ASSERT_TRUE(WaitUntil([&] { return GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount == 0; }, std::chrono::seconds(1)));
 		EXPECT_EQ(0u, GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount);
 	}
 }

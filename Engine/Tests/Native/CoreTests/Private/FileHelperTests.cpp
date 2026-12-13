@@ -1,5 +1,6 @@
 #include "HAL/PlatformFile.h"
 #include "Async/AsyncFileHandle.h"
+#include "Async/AsyncFileTestSupport.h"
 #include "Threading/QueuedThreadPool.h"
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
@@ -586,24 +587,23 @@ TEST(FFileHelperTests, CancelledQueuedFileReadCallsBackOnceAndPreservesCallerBuf
 	using namespace Durin;
 	const auto Path = TestRoot("CancelAsyncRead") / "Value.bin";
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(FByteBuffer{std::byte{1}}, Path));
-	auto File = IPlatformFile::GetPlatformPhysical().OpenAsyncRead(Path);
+	auto File = IPlatformFile::GetPlatformPhysical().OpenRead(Path, IPlatformFile::EOpenReadFlags::None);
 	ASSERT_TRUE(File);
-	std::promise<void> Release;
-	auto Gate = Release.get_future().share();
-	std::vector<std::shared_ptr<IAsyncReadRequest>> Blockers;
-	for (uint32 Index = 0; Index < GetAsyncFileIOThreadPool().GetNumThreads(); ++Index)
-		Blockers.push_back((*File)->SizeRequest([Gate](bool, IAsyncReadRequest*) { Gate.wait(); }));
 	auto Bytes = std::make_shared<FByteBuffer>(1, std::byte{7});
 	std::atomic<int> Calls = 0;
-	auto Request = (*File)->ReadRequest(0, 1, EQueuedWorkPriority::Low,
-		[&](bool Cancelled, IAsyncReadRequest* Read) {
-			++Calls;
-			EXPECT_TRUE(Cancelled);
-			EXPECT_EQ(Read->GetReadResults().error().NativeError, std::errc::operation_canceled);
-		}, Bytes);
-	Request->Cancel();
-	EXPECT_FALSE(Request->WaitCompletion(0.001));
-	Release.set_value();
+	std::shared_ptr<IAsyncReadRequest> Request;
+	Durin::Testing::WithLockedAsyncFile(std::move(*File), [&](IAsyncReadFileHandle& Handle) {
+		Request = Handle.ReadRequest(0, 1, EQueuedWorkPriority::Low,
+			[&](bool Cancelled, IAsyncReadRequest* Read) {
+				++Calls;
+				EXPECT_TRUE(Cancelled);
+				auto Result = Read->GetReadResults();
+				ASSERT_FALSE(Result);
+				EXPECT_EQ(Result.error().NativeError, std::errc::operation_canceled);
+			}, Bytes);
+		Request->Cancel();
+		EXPECT_FALSE(Request->PollCompletion());
+	});
 	ASSERT_TRUE(Request->WaitCompletion(5));
 	EXPECT_EQ(Calls.load(), 1);
 	EXPECT_EQ((*Bytes)[0], std::byte{7});

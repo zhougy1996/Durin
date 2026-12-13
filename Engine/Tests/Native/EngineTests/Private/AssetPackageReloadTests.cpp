@@ -251,7 +251,7 @@ TEST_F(FAssetPackageReloadTests, FailedTextureCompilationRejectsReloadWithoutImp
 	{
 		~FResetPhaseHook() { AssetPrivate::SetTexture2DCompilationPhaseHookForTests({}); }
 	} ResetPhaseHook;
-	AssetPrivate::SetTexture2DCompilationPhaseHookForTests([&](uint64, ETexture2DCompilationPhase Phase) {
+	AssetPrivate::SetTexture2DCompilationPhaseHookForTests([&](ETexture2DCompilationPhase Phase) {
 		if (Phase == ETexture2DCompilationPhase::Building)
 		{
 			++Builds;

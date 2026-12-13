@@ -239,7 +239,7 @@ TEST(FTexture2DTests, PostEditChangeUsesObjectQueriesAndManagerNotification)
 	ASSERT_TRUE(Texture->FinishCachePlatformData(10.0));
 	EXPECT_NE(AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture).RequestId, RequestId);
 	EXPECT_EQ(Notifications, 2u);
-	AssetPrivate::SetTexture2DCompilationPhaseHookForTests([](uint64, ETexture2DCompilationPhase Phase) {
+	AssetPrivate::SetTexture2DCompilationPhaseHookForTests([](ETexture2DCompilationPhase Phase) {
 		if (Phase == ETexture2DCompilationPhase::Building) throw std::runtime_error("Injected PostEdit build failure");
 	});
 	Texture->PostEditChange();
@@ -282,7 +282,7 @@ TEST(FTexture2DTests, ImportedSourceAndMetadataSurviveDerivedDataFailure)
 			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 		}
 	} Restore;
-	Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests([](uint64, Durin::ETexture2DCompilationPhase Phase) {
+	Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests([](Durin::ETexture2DCompilationPhase Phase) {
 		if (Phase == Durin::ETexture2DCompilationPhase::Building)
 			throw std::runtime_error("Injected derived-data failure");
 	});

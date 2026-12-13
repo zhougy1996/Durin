@@ -184,7 +184,6 @@ namespace Durin
 			FinishAllCompilation();
 		}
 		~FPhysicsMeshCompilingManager() override { Shutdown(); }
-		std::function<void()> BeforeBuild, AfterBuild;
 
 	private:
 		static auto Selected(const FPhysicsRecord& Record, std::span<const FObjectKey> Owners) -> bool
@@ -247,7 +246,7 @@ namespace Durin
 #endif
 		auto Launch(const std::shared_ptr<FPhysicsRecord>& Record, bool bDispatch, std::shared_ptr<AssetPrivate::FAssetBuildExecutionSlot> Slot) -> Tasks::FTask
 		{
-			Record->Task = Tasks::Launch("PhysicsMesh.Cook", [Slot = std::move(Slot), Work = Record->Work, Bytes = Record->EstimatedWorkingSetBytes, Before = BeforeBuild, After = AfterBuild, bDispatch]() {
+			Record->Task = Tasks::Launch("PhysicsMesh.Cook", [Slot = std::move(Slot), Work = Record->Work, Bytes = Record->EstimatedWorkingSetBytes, bDispatch]() {
 				if (bDispatch)
 				{
 					auto Expected = EWorkPhase::Queued;
@@ -256,15 +255,7 @@ namespace Durin
 				const auto& Cancellation = Work->Cancellation;
 				try
 				{
-					if (bDispatch && Before) Before();
-					const bool Waiting = Work->Build(Bytes, bDispatch);
-#if DURIN_WITH_EDITOR
-					if (Waiting)
-					{
-						return;
-					}
-#endif
-					if (After) After();
+					if (Work->Build(Bytes, bDispatch)) return;
 				}
 				catch (...) { Work->Outcome = std::unexpected(MakeAssetBuildDiagnostic("Physics mesh worker failed with an exception.", "Cook")); }
 				if (Cancellation.IsCanceled()) Work->Outcome = FPhysicsCookResult{};
@@ -386,15 +377,6 @@ namespace Durin
 			CheckOwnerThread();
 			DObject* Object = &Owner;
 			if (auto Manager = GPhysicsManager.lock()) Manager->FinishCompilationForObjects({&Object, 1});
-		}
-		auto SetPhysicsMeshCompilationHooksForTests(std::function<void()> Before, std::function<void()> After) -> void
-		{
-			CheckOwnerThread();
-			if (auto Manager = GPhysicsManager.lock())
-			{
-				Manager->BeforeBuild = std::move(Before);
-				Manager->AfterBuild = std::move(After);
-			}
 		}
 	} // namespace AssetPrivate
 	auto SubmitPhysicsMeshCompilation(DBodySetup& Body, std::unique_ptr<FPhysicsMeshInputTask> InputTask, bool bPersist, FOnAsyncPhysicsCookFinished Completion)

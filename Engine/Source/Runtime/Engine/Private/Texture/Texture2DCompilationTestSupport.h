@@ -43,8 +43,9 @@ namespace Durin
 
 	namespace AssetPrivate
 	{
+		// New requests capture the submitting thread's hook. Resetting it does not affect in-flight work.
 		ENGINE_API auto SetTexture2DCompilationPhaseHookForTests(
-			std::function<void(uint64, ETexture2DCompilationPhase)> Hook) -> void;
+			std::function<void(ETexture2DCompilationPhase)> Hook) -> void;
 		// Shared Texture2D/Cube session. Replace only while quiescent; null restores production.
 		ENGINE_API auto SetTextureAsyncCacheForTests(std::shared_ptr<DerivedData::ICacheBackend> Cache) -> void;
 		// Bounded internal snapshot for qualification and regression tests.

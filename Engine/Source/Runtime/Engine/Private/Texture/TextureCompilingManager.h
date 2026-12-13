@@ -97,8 +97,6 @@ namespace Durin
 		auto Wait(DTexture& Texture, double TimeoutSeconds) -> bool;
 		auto SubmitPlatformCache(DTexture& Texture,
 			std::shared_ptr<const FTexturePlatformCacheInput> Input) -> bool;
-		auto SetPhaseHookForTests(
-			std::function<void(uint64, ETexture2DCompilationPhase)> Hook) -> void;
 
 	private:
 		struct FQueueState;

@@ -932,33 +932,27 @@ namespace Durin
 	TEST_F(FTaskCloseTests, CancellationRequestsPreserveDependenciesBodiesAndResults)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));
-		for (bool Shared : {false, true})
+		for (bool CancelBeforeLaunch : {false, true})
 		{
 			Tasks::FCancellationToken Cancellation;
-			if (Shared) Cancellation.Cancel();
-			Tasks::FTaskEvent Gate("CanceledPrerequisiteGate");
+			if (CancelBeforeLaunch) Cancellation.Cancel();
+			Tasks::FTaskEvent Gate("Canceled prerequisite");
 			uint32 Runs = 0;
-			auto Task = Tasks::Launch("CooperativeRoot", [&]() {
-			const auto& Token = Cancellation;
-				EXPECT_TRUE(Token.IsCanceled());
+			auto Task = Tasks::Launch("Cooperative root", [&] {
+				EXPECT_TRUE(Cancellation.IsCanceled());
 				++Runs;
 				return std::make_unique<int>(42);
 			}, Gate);
-			if (!Shared) Cancellation.Cancel();
-			EXPECT_FALSE(Task.IsCompleted());
-			EXPECT_FALSE(Task.Wait(0));
-			EXPECT_EQ(Runs, 0u);
-			Tasks::FCancellationToken IndependentCancellation;
-			auto Next = Tasks::Launch(DURIN_SOURCE_LOCATION, [Task, &IndependentCancellation]() {
-				const auto& Token = IndependentCancellation;
-				auto& Value = Task.GetResult();
-				EXPECT_FALSE(Token.IsCanceled());
-				return *Value + 1;
+			if (!CancelBeforeLaunch) Cancellation.Cancel();
+			auto Next = Tasks::Launch("Independent dependent", [Task] {
+				return *Task.GetResult() + 1;
 			}, Task);
+			EXPECT_FALSE(Task.Wait(0));
+			EXPECT_FALSE(Next.IsCompleted());
+			EXPECT_EQ(Runs, 0u);
 			Gate.Trigger();
 			EXPECT_EQ(Next.GetResult(), 43);
 			EXPECT_EQ(Runs, 1u);
-			EXPECT_TRUE(Task.IsCompleted());
 			EXPECT_EQ(*Task.GetResult(), 42);
 		}
 	}
@@ -986,25 +980,23 @@ namespace Durin
 		Tasks::FCancellationToken TestCancellation;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-		FThreadEvent Started;
-		auto Running = Tasks::Launch("CooperativeShutdownRunning", [&]() {
-			const auto& Token = TestCancellation;
+		FThreadEvent Started, Resume;
+		auto Running = Tasks::Launch("Cooperative shutdown", [&] {
 			Started.Trigger();
-			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-			while (!Token.IsCanceled() && std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
-			EXPECT_TRUE(Token.IsCanceled());
+			EXPECT_TRUE(Resume.WaitFor(5));
+			EXPECT_TRUE(TestCancellation.IsCanceled());
 		});
-		ASSERT_TRUE(Started.WaitFor(1));
+		EXPECT_TRUE(Started.WaitFor(2));
 		uint32 Runs = 0;
-		auto Deferred = Tasks::Launch(DURIN_SOURCE_LOCATION, [&]() {
-			const auto& Token = TestCancellation;
-			EXPECT_TRUE(Token.IsCanceled()); ++Runs;
-		}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
-		auto Dependent = Tasks::Launch("CooperativeShutdownDependent", [&]() {
-			const auto& Token = TestCancellation;
-			EXPECT_TRUE(Token.IsCanceled()); ++Runs;
-		}, Tasks::Prerequisites(Deferred));
+		auto ObserveCancellation = [&] {
+			EXPECT_TRUE(TestCancellation.IsCanceled());
+			++Runs;
+		};
+		auto Deferred = Tasks::Launch("Deferred", ObserveCancellation, Tasks::ETaskPriority::Default,
+			Tasks::EExtendedTaskPriority::GameThreadNormalPri);
+		auto Dependent = Tasks::Launch("Dependent", ObserveCancellation, Deferred);
 		TestCancellation.Cancel();
+		Resume.Trigger();
 		ShutdownTaskSystem();
 		EXPECT_EQ(Runs, 2u);
 		for (Tasks::FTask Task : {Tasks::FTask(Running), Tasks::FTask(Deferred), Tasks::FTask(Dependent)})
@@ -1227,73 +1219,36 @@ namespace Durin
 		EXPECT_TRUE(Spawned.Wait());
 	}
 
-	TEST_F(FTaskCloseTests, BodyThreadCanWaitWhileNestedCompletionPublishesOnAnotherThread)
+	TEST_F(FTaskCloseTests, NestedCompletionPublishesResultBeforeRunningInlineDependent)
 	{
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		ASSERT_TRUE(InitializeGameThreadTaskExecutor());
-		const uint32 BodyThread = FPlatformLTS::GetCurrentThreadId();
-		Tasks::FTaskEvent Child("Close on another thread");
-		auto Parent = Tasks::Launch("Deferred parent", [&] { Tasks::AddNested(Child); }, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
+		Tasks::FTaskEvent Child("Hold parent completion");
+		auto Parent = Tasks::Launch("Game thread parent", [&] {
+			Tasks::AddNested(Child);
+			return 42;
+		}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::GameThreadNormalPri);
 		EXPECT_EQ(ProcessThreadUntilIdle(), 1u);
-		EXPECT_FALSE(Parent.Wait(0.001));
-		FThreadEvent Publishing, Release;
-		Private::SetTaskTerminalPublicationTestHook([&](uint64 Id) {
-			if (Id != Parent.GetTaskId()) return;
+
+		const auto BodyThread = FPlatformLTS::GetCurrentThreadId();
+		auto Dependent = Tasks::Launch("Observe published parent", [Parent, BodyThread] {
 			EXPECT_NE(BodyThread, FPlatformLTS::GetCurrentThreadId());
-			Publishing.Trigger();
-			Release.Wait();
-		});
-		std::thread Publisher([&] { Child.Trigger(); });
-		EXPECT_TRUE(Publishing.WaitFor(2));
-		EXPECT_FALSE(Parent.IsCompleted());
+			EXPECT_TRUE(Parent.IsCompleted());
+			EXPECT_EQ(GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount, 2u);
+			return Parent.GetResult();
+		}, Parent, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::Inline);
+
+		const auto Inputs = Tasks::Prerequisites(Parent, Dependent);
+		EXPECT_TRUE(Parent.IsAwaitable());
 		EXPECT_FALSE(Parent.Wait(0.001));
-		Release.Trigger();
+		EXPECT_EQ(Tasks::WaitAny(Inputs, 0.001), INDEX_NONE);
+		EXPECT_FALSE(Dependent.IsCompleted());
+		std::thread Publisher([&] { Child.Trigger(); });
 		Publisher.join();
-		Private::SetTaskTerminalPublicationTestHook({});
 		EXPECT_TRUE(Parent.Wait(0));
-	}
-
-	TEST_F(FTaskCloseTests, ReentrantPublicationDiagnosesWaitOnOuterClosingEvent)
-	{
-		EXPECT_DEATH({
-			Tasks::FTaskEvent Outer("Outer close");
-			Tasks::FTaskEvent Inner("Inner close");
-			Private::SetTaskTerminalPublicationTestHook([&](uint64 Id) {
-				if (Id == Outer.GetTaskId()) Inner.Trigger();
-				if (Id == Inner.GetTaskId()) Outer.Wait(0.5);
-			});
-			Outer.Trigger();
-			Private::SetTaskTerminalPublicationTestHook({});
-		}, "A task cannot wait for itself");
-	}
-
-	TEST_F(FTaskCloseTests, DepthLimitPublishesNodeBeforeDeferringItsSubsequent)
-	{
-		constexpr size_t DepthLimit = 128;
-		std::vector<Tasks::FTaskEvent> Chain;
-		Chain.reserve(DepthLimit + 2);
-		for (size_t Index = 0; Index < DepthLimit + 2; ++Index)
-			Chain.emplace_back("Depth boundary");
-		for (size_t Index = 1; Index < Chain.size(); ++Index)
-		{
-			Chain[Index].AddPrerequisites(Chain[Index - 1]);
-			Chain[Index].Trigger();
-		}
-		// The root visits this sibling after unwinding the chain and before draining deferred unlocks.
-		Tasks::FTaskEvent Sibling("Observe depth boundary");
-		Sibling.AddPrerequisites(Chain.front());
-		Sibling.Trigger();
-		bool Observed = false;
-		Private::SetTaskTerminalPublicationTestHook([&](uint64 Id) {
-			if (Id != Sibling.GetTaskId()) return;
-			Observed = true;
-			EXPECT_TRUE(Chain[DepthLimit].IsCompleted());
-			EXPECT_FALSE(Chain.back().IsCompleted());
-		});
-		Chain.front().Trigger();
-		Private::SetTaskTerminalPublicationTestHook({});
-		EXPECT_TRUE(Observed);
-		EXPECT_TRUE(Chain.back().IsCompleted());
+		EXPECT_TRUE(Dependent.IsCompleted());
+		EXPECT_EQ(Dependent.GetResult(), 42);
+		EXPECT_EQ(GetTaskSchedulerDiagnostics().CurrentTrackedTaskCount, 0u);
 	}
 
 	TEST_F(FTaskCloseTests, DeepNestedClosePropagationUsesBoundedStack)

@@ -468,13 +468,6 @@ namespace Durin
 			GTextureCompilingManager = Manager;
 			return Manager;
 		}
-
-		auto SetTexture2DCompilationPhaseHookForTests(
-			std::function<void(uint64, ETexture2DCompilationPhase)> Hook) -> void
-		{
-			if (const auto Manager = GetTextureCompilingManager())
-				Manager->SetPhaseHookForTests(std::move(Hook));
-		}
 	}
 
 	namespace

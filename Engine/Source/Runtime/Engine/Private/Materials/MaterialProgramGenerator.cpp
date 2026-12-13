@@ -1,8 +1,6 @@
 #include "Shader/MaterialShader.h"
 #include "ShaderCore.h"
 #include "MaterialTranslatedProgram.h"
-#include "MaterialCompileTestSupport.h"
-#include "Templates/AtomicSharedPtr.h"
 #include "Hash/CanonicalHash.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Shader/ShaderCompilingManager.h"
@@ -14,23 +12,6 @@
 
 namespace Durin
 {
-	static TAtomicSharedPtr<const std::function<void(std::string_view)>> SlangGenerationHook;
-	namespace MaterialBuildPrivate
-	{
-		static TAtomicSharedPtr<const std::function<void(ETranslationStep)>> TranslationStepHook;
-		auto SetTranslationStepHookForTests(std::function<void(ETranslationStep)> Hook) -> void
-		{
-			TranslationStepHook.Store(Hook ? std::make_shared<const std::function<void(ETranslationStep)>>(std::move(Hook)) : nullptr);
-		}
-		auto TraceTranslationStep(ETranslationStep Step) -> void
-		{
-			if (const auto Hook = TranslationStepHook.Load()) (*Hook)(Step);
-		}
-	}
-	auto MaterialBuildPrivate::SetMaterialSlangGenerationHookForTests(std::function<void(std::string_view)> Hook) -> void
-	{
-		SlangGenerationHook.Store(Hook ? std::make_shared<const std::function<void(std::string_view)>>(std::move(Hook)) : nullptr);
-	}
 	namespace
 	{
 		auto UsesAuthoredSpecular(const MIR::FModule& IR, const MIR::FModule::FAttributeRoot& Root) -> bool
@@ -96,7 +77,6 @@ namespace Durin
 
     auto ValidateMaterialEvaluationDomain(const MIR::FModule& IR) -> std::expected<void, std::string>
     {
-		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::ValidateDomain);
         for (const auto& Node : IR.Nodes)
         {
 			if ((MIR::Matches(Node.GetInstruction(), MIR::ESceneTexture::SceneTexture) || MIR::Matches(Node.GetInstruction(), MIR::ESceneTexture::SceneDepth)) && IR.Domain != EMaterialDomain::PostProcess)
@@ -120,7 +100,6 @@ namespace Durin
 	{
 		const auto* Entry = Variant ? FindMaterialShaderEntry(Variant->ShaderType) : nullptr;
 		OutSource.clear();
-		if (const auto Hook = SlangGenerationHook.Load()) (*Hook)(Entry ? Entry->Name : std::string_view{});
 		if (!ValidatedTranslation)
 		{
 			if (IR.bAggregateAttributes || std::ranges::any_of(IR.Nodes, [](const auto& Node) {
@@ -867,7 +846,6 @@ float3x3 MaterialTangentToWorld(VSOutput input)
 	auto GeneratePreparedMaterialProgram(const MIR::FCompilerInput& Input, FMaterialProgramPreparationResult&& Prepared,
 		FMaterialTranslatedProgram& Result, FXxHash128 InputIdentity) -> void
 	{
-		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::Translate);
 		Result.StaticProperties = Input.StaticProperties;
 		Result.ResourceLimits = Input.Environment.ResourceLimits;
 		Result.MaterialIdentity = Prepared.MaterialIdentity;

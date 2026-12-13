@@ -487,26 +487,39 @@ namespace Durin
 	TEST(FQueuedThreadPoolTests, ShutdownDiscardsCallbackAndReleasesCaptureOutsideQueueLock)
 	{
 		EnsureGameThreadForTaskTest();
+		FThreadEvent Started, Release, DiscardEntered;
+		std::atomic<uint32> Runs = 0, Destructions = 0;
+		std::array<uint32, 8> Discards{};
 		FQueuedThreadPool Pool;
 		ASSERT_TRUE(Pool.Create(1));
-		FThreadEvent Started, Release, DiscardEntered;
-		ASSERT_TRUE(Pool.Enqueue("ShutdownBlocker", [&] { Started.Trigger(); Release.WaitFor(2); }));
-		ASSERT_TRUE(Started.WaitFor(1));
-		std::atomic<uint32> Runs = 0, Discards = 0, Destructions = 0;
-		auto Owner = std::shared_ptr<int>(new int(5), [&](int* Value) {
-			EXPECT_EQ(Pool.GetNumQueuedTasks(), 0u);
-			++Destructions; delete Value;
-		});
-		std::weak_ptr<int> WeakOwner = Owner;
-		EXPECT_TRUE(Pool.Enqueue("ShutdownQueueNode", [&, Capture = std::move(Owner)] { ++Runs; },
-			[&] { ++Discards; DiscardEntered.Trigger(); }));
+		ASSERT_TRUE(Pool.Enqueue("ShutdownBlocker", [&] {
+			Started.Trigger();
+			EXPECT_TRUE(Release.WaitFor(5));
+		}));
+		EXPECT_TRUE(Started.WaitFor(2));
+		for (uint32 Index = 0; Index < Discards.size(); ++Index)
+		{
+			auto Owner = std::shared_ptr<int>(new int(5), [&](int* Value) {
+				EXPECT_EQ(Pool.GetNumQueuedTasks(), 0u);
+				++Destructions;
+				delete Value;
+			});
+			EXPECT_TRUE(Pool.Enqueue("ShutdownQueueNode", [&, Capture = std::move(Owner)] { ++Runs; },
+				[&, Slot = std::make_unique<uint32>(Index)] {
+					++Discards[*Slot];
+					DiscardEntered.Trigger();
+				}));
+		}
 		std::thread Shutdown([&] { Pool.Destroy(false); });
-		EXPECT_TRUE(DiscardEntered.WaitFor(1));
-		Release.Trigger(); Shutdown.join();
+		EXPECT_TRUE(DiscardEntered.WaitFor(2));
+		EXPECT_FALSE(Pool.Enqueue("RejectedDuringDestroy", [] {}));
+		Release.Trigger();
+		Shutdown.join();
+		EXPECT_FALSE(Pool.IsRunning());
+		EXPECT_FALSE(Pool.Enqueue("RejectedAfterDestroy", [] {}));
 		EXPECT_EQ(Runs.load(), 0u);
-		EXPECT_EQ(Discards.load(), 1u);
-		EXPECT_EQ(Destructions.load(), 1u);
-		EXPECT_TRUE(WeakOwner.expired());
+		for (auto Count : Discards) EXPECT_EQ(Count, 1u);
+		EXPECT_EQ(Destructions.load(), Discards.size());
 	}
 
 	TEST(FThreadEventTests, StartsUnsignaledAndWakesAfterTrigger)
@@ -776,81 +789,6 @@ namespace Durin
 		Pool.WaitForIdle();
 		EXPECT_EQ(8u, CompletedTaskCount.load(std::memory_order_acquire));
 		Pool.Destroy(true);
-	}
-
-	TEST(FQueuedThreadPoolTests, DestroyFalseDiscardsQueuedWorkAndRejectsLaterWork)
-	{
-		FQueuedThreadPool Pool;
-		ASSERT_TRUE(Pool.Create(1, "QueuedPoolDiscard"));
-
-		FThreadEvent BlockingTaskStarted;
-		FThreadEvent ReleaseBlockingTask;
-		std::atomic<uint32> ExecutedTaskCount = 0;
-
-		ASSERT_TRUE(Pool.Enqueue("BlockingTask", [&]() {
-			ExecutedTaskCount.fetch_add(1, std::memory_order::acq_rel);
-			BlockingTaskStarted.Trigger();
-			ReleaseBlockingTask.Wait();
-		}));
-
-		ASSERT_TRUE(BlockingTaskStarted.WaitFor(1.0));
-
-		constexpr uint32 QueuedTaskCount = 8;
-		for (uint32 TaskIndex = 0; TaskIndex < QueuedTaskCount; ++TaskIndex)
-		{
-			ASSERT_TRUE(Pool.Enqueue("DiscardedTask", [&]() {
-				ExecutedTaskCount.fetch_add(1, std::memory_order::acq_rel);
-			}));
-		}
-
-		std::thread DestroyThread([&]() {
-			Pool.Destroy(false);
-		});
-
-		while (Pool.IsRunning())
-		{
-			std::this_thread::yield();
-		}
-
-		EXPECT_FALSE(Pool.Enqueue("RejectedDuringDestroy", []() {}));
-		ReleaseBlockingTask.Trigger();
-		DestroyThread.join();
-
-		EXPECT_FALSE(Pool.IsRunning());
-		EXPECT_EQ(1u, ExecutedTaskCount.load(std::memory_order::acquire));
-		EXPECT_FALSE(Pool.Enqueue("RejectedAfterDestroy", []() {}));
-	}
-
-	TEST(FQueuedThreadPoolTests, DestroyFalseInvokesDiscardCallbackExactlyOnce)
-	{
-		FQueuedThreadPool Pool;
-		ASSERT_TRUE(Pool.Create(1, "QueuedPoolDiscardCallback"));
-
-		FThreadEvent BlockingTaskStarted;
-		FThreadEvent ReleaseBlockingTask;
-		std::atomic<uint32> DiscardCount = 0;
-		ASSERT_TRUE(Pool.Enqueue("BlockingTask", [&]() {
-			BlockingTaskStarted.Trigger();
-			ReleaseBlockingTask.Wait();
-		}));
-		ASSERT_TRUE(BlockingTaskStarted.WaitFor(1.0));
-
-		ASSERT_TRUE(Pool.Enqueue("DiscardedTask", []() {}, [Count = std::make_unique<uint32>(1), &DiscardCount]() {
-			DiscardCount.fetch_add(*Count, std::memory_order::acq_rel);
-		}));
-
-		std::thread DestroyThread([&]() {
-			Pool.Destroy(false);
-		});
-		while (Pool.IsRunning())
-		{
-			std::this_thread::yield();
-		}
-
-		ReleaseBlockingTask.Trigger();
-		DestroyThread.join();
-
-		EXPECT_EQ(1u, DiscardCount.load(std::memory_order::acquire));
 	}
 
 	TEST(FQueuedThreadPoolTests, CallableExceptionRestoresIdleBookkeeping)

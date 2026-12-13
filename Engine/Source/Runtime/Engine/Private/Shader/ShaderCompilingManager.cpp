@@ -5,8 +5,6 @@
 #include "Threading/RunnableThread.h"
 #include "Materials/MaterialTranslatedProgram.h"
 #include "Materials/MaterialCompileLifecycle.h"
-#include "Materials/MaterialCompileTestSupport.h"
-#include "Templates/AtomicSharedPtr.h"
 #if DURIN_WITH_EDITOR
 	#include "DerivedDataRequestOwner.h"
 	#include "Materials/MaterialTranslation.h"
@@ -19,14 +17,9 @@ namespace Durin
 	namespace
 	{
 		thread_local std::vector<const IShaderBuildRequest*> ShaderGroupCallbacks;
-		TAtomicSharedPtr<const std::function<void(std::string_view)>> MaterialJobSubmitHook;
 		auto RaisePeak(std::atomic_uint64_t& Peak, uint64 Value) -> void
 		{ auto Previous = Peak.load(); while (Previous < Value && !Peak.compare_exchange_weak(Previous, Value)) {} }
 
-	}
-	auto MaterialBuildPrivate::SetMaterialJobSubmitHookForTests(std::function<void(std::string_view)> Hook) -> void
-	{
-		MaterialJobSubmitHook.Store(Hook ? std::make_shared<const std::function<void(std::string_view)>>(std::move(Hook)) : nullptr);
 	}
 	#if DURIN_WITH_EDITOR
 	class FShaderJobsRequest final : public DerivedData::IRequest
@@ -183,8 +176,6 @@ namespace Durin
 				auto Submitted = [&] {
 					if (!MountedPath.empty()) return Backend->CompileMounted(MountedPath, MountedOptions, std::move(RequestOptions), std::move(Complete));
 					Jobs[Index].Request.MaximumOutputBytes = Allowance;
-					if (bMaterialCompilation)
-						if (const auto Hook = MaterialJobSubmitHook.Load()) (*Hook)(Jobs[Index].Request.EntryPoints.front());
 					return Backend->CompileGenerated(std::move(Jobs[Index].Request), std::move(RequestOptions), std::move(Complete));
 				}();
 				auto Handle = std::make_shared<FShaderBuildHandle>(std::move(Submitted));

@@ -1,4 +1,3 @@
-#include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
 #include <gtest/gtest.h>
 
@@ -11,6 +10,11 @@ namespace Durin::ContentBrowser::Private
 {
 	namespace
 	{
+		struct FTaskSchedulerShutdown
+		{
+			~FTaskSchedulerShutdown() { ShutdownTaskScheduler(); }
+		};
+
 		auto WriteBinaryFixture(std::string_view Name, Durin::FByteView Bytes) -> std::filesystem::path
 		{
 			const std::filesystem::path Path = Testing::GetTestWorkDirectory() / Name;
@@ -47,13 +51,6 @@ namespace Durin::ContentBrowser::Private
 			return Count;
 		}
 
-		struct FBlockingTaskState
-		{
-			std::mutex Mutex;
-			std::condition_variable Condition;
-			bool bEntered = false;
-			bool bRelease = false;
-		};
 	}
 
 	TEST(FSourceImageThumbnailTests, RecognizesOnlySupportedExtensionsCaseInsensitively)
@@ -115,20 +112,26 @@ namespace Durin::ContentBrowser::Private
 
 	TEST(FSourceImageThumbnailTests, ShutdownRejectsRequestsAndIsIdempotent)
 	{
+		ShutdownTaskScheduler();
+		FTaskSchedulerShutdown Shutdown;
+		ASSERT_TRUE(InitializeTaskScheduler(1));
+		const auto Path = WriteBinaryFixture("PendingThumbnail.png", TransparentPngBytes());
 		FSourceImageThumbnailCache Cache;
 		Cache.BeginFrame();
 		Cache.Request({
 			.Identity = "/Game/Textures/Pending",
-			.PhysicalPath = "C:/Project/Content/Textures/Pending.png",
-			.FileSize = 128,
-			.LastWriteTime = std::filesystem::file_time_type::clock::now()});
-		ASSERT_EQ(
-			Cache.Find("/Game/Textures/Pending").State,
-			EAssetThumbnailState::Pending);
+			.PhysicalPath = Path.generic_string(),
+			.FileSize = std::filesystem::file_size(Path),
+			.LastWriteTime = std::filesystem::last_write_time(Path),
+			.Priority = EAssetThumbnailPriority::Visible});
+		EXPECT_EQ(Cache.Find("/Game/Textures/Pending").State, EAssetThumbnailState::Pending);
+		Cache.EndFrame();
+		ASSERT_EQ(Cache.GetTrackedTaskCountForTesting(), 1u);
 
 		Cache.Shutdown();
 		Cache.Shutdown();
 		EXPECT_TRUE(Cache.IsShuttingDown());
+		EXPECT_EQ(Cache.GetTrackedTaskCountForTesting(), 0u);
 		EXPECT_EQ(
 			Cache.Find("/Game/Textures/Pending").State,
 			EAssetThumbnailState::None);
@@ -148,10 +151,7 @@ namespace Durin::ContentBrowser::Private
 	TEST(FSourceImageThumbnailTests, CompletedDecodeTasksReleaseTrackedHandles)
 	{
 		ShutdownTaskScheduler();
-		struct FTaskSchedulerShutdownGuard
-		{
-			~FTaskSchedulerShutdownGuard() { ShutdownTaskScheduler(); }
-		} SchedulerGuard;
+		FTaskSchedulerShutdown Shutdown;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		const std::array<uint8, 4> CorruptPng{0, 1, 2, 3};
 		const std::filesystem::path Path = WriteBinaryFixture(
@@ -180,89 +180,12 @@ namespace Durin::ContentBrowser::Private
 		EXPECT_EQ(Cache.Find("/Game/Textures/ReleasedThumbnailTask").State,
 			EAssetThumbnailState::Failed);
 		EXPECT_EQ(Cache.GetTrackedTaskCountForTesting(), 0u);
-		Cache.Shutdown();
-		ShutdownTaskScheduler();
-	}
-
-	TEST(FSourceImageThumbnailTests, ShutdownCancelsQueuedDecodeAndRecreatedCacheStartsClean)
-	{
-		ShutdownTaskScheduler();
-		struct FTaskSchedulerShutdownGuard
-		{
-			~FTaskSchedulerShutdownGuard() { ShutdownTaskScheduler(); }
-		} SchedulerGuard;
-		ASSERT_TRUE(InitializeTaskScheduler(1));
-
-		const auto BlockingState = std::make_shared<FBlockingTaskState>();
-		const Tasks::FTask Blocker = Durin::Tasks::FTask(Tasks::Launch("BlockThumbnailWorker", [BlockingState] {
-			std::unique_lock Lock(BlockingState->Mutex);
-			BlockingState->bEntered = true;
-			BlockingState->Condition.notify_all();
-			BlockingState->Condition.wait(Lock, [&] { return BlockingState->bRelease; });
-		}));
-		ASSERT_TRUE(Blocker.IsValid());
-		{
-			std::unique_lock Lock(BlockingState->Mutex);
-			ASSERT_TRUE(BlockingState->Condition.wait_for(
-				Lock, std::chrono::seconds(5), [&] { return BlockingState->bEntered; }));
-		}
-
-		const std::filesystem::path Path =
-			WriteBinaryFixture("CanceledThumbnail.png", TransparentPngBytes());
-		{
-			FSourceImageThumbnailCache Cache;
-			Cache.BeginFrame();
-			Cache.Request({
-				.Identity = "/Game/Textures/CanceledThumbnail",
-				.PhysicalPath = Path.generic_string(),
-				.FileSize = std::filesystem::file_size(Path),
-				.LastWriteTime = std::filesystem::last_write_time(Path),
-				.Priority = EAssetThumbnailPriority::Visible});
-			Cache.EndFrame();
-
-			const FTaskSchedulerDiagnostics ActiveDiagnostics =
-				GetTaskSchedulerDiagnostics();
-			EXPECT_EQ(Cache.GetTrackedTaskCountForTesting(), 1u);
-			EXPECT_EQ(ActiveDiagnostics.CurrentTrackedTaskCount, 2u);
-
-			Cache.Shutdown();
-			EXPECT_EQ(Cache.Find("/Game/Textures/CanceledThumbnail").State,
-				EAssetThumbnailState::None);
-			const FTaskSchedulerDiagnostics ClosedDiagnostics =
-				GetTaskSchedulerDiagnostics();
-			EXPECT_EQ(Cache.GetTrackedTaskCountForTesting(), 0u);
-			EXPECT_EQ(ClosedDiagnostics.CurrentTrackedTaskCount, 1u);
-			EXPECT_EQ(ClosedDiagnostics.CompletedTaskCount, ActiveDiagnostics.CompletedTaskCount + 1);
-		}
-
-		{
-			std::lock_guard Lock(BlockingState->Mutex);
-			BlockingState->bRelease = true;
-		}
-		BlockingState->Condition.notify_all();
-		EXPECT_TRUE(Blocker.Wait());
-
-		{
-			FSourceImageThumbnailCache RecreatedCache;
-			const FTaskSchedulerDiagnostics RestartDiagnostics =
-				GetTaskSchedulerDiagnostics();
-			EXPECT_EQ(RecreatedCache.GetTrackedTaskCountForTesting(), 0u);
-			RecreatedCache.Shutdown();
-			const FTaskSchedulerDiagnostics RestartClosedDiagnostics =
-				GetTaskSchedulerDiagnostics();
-		}
-		ShutdownTaskScheduler();
 	}
 
 	TEST(FSourceImageThumbnailTests, DecodesTransparentPngAndPreservesAspectRatio)
 	{
 		// 2x1 RGBA PNG with one opaque red texel and one transparent texel.
-		constexpr uint8 PngBytes[] = {
-			137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1, 8, 6, 0, 0, 0, 244, 34, 127, 138,
-			0, 0, 0, 17, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 159, 129, 129, 129, 1, 0, 12, 252, 1, 255, 253, 45, 119, 109,
-			0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130};
-		const std::filesystem::path Path = WriteBinaryFixture(
-			"ThumbnailTransparent.png", std::as_bytes(std::span{PngBytes}));
+		const auto Path = WriteBinaryFixture("ThumbnailTransparent.png", TransparentPngBytes());
 		FDecodedSourceImageThumbnail Thumbnail;
 
 		auto ThumbnailResult1 = DecodeSourceImageThumbnail(Path.generic_string(), 256);

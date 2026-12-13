@@ -1,5 +1,4 @@
 #include "MaterialInstructionEncoding.h"
-#include "Templates/AtomicSharedPtr.h"
 #include "VertexFactory.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Materials/Material.h"
@@ -8,7 +7,6 @@
 #include "Materials/MaterialBindingSchema.h"
 #include "MaterialTranslatedProgram.h"
 #include "Materials/MaterialShaderMap.h"
-#include "MaterialCompileTestSupport.h"
 #include "MaterialBuildVersion.h"
 #include "Hash/XxHash.h"
 #include "Hash/CanonicalHash.h"
@@ -539,7 +537,6 @@ namespace Durin
 
 	auto MIR::NormalizeSelectedGraph(const FCompilerInput& Input, const FMaterialGraphRoots& Roots) -> FNormalizationResult
 	{
-		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::Normalize);
 		FNormalizationResult Result;
 		auto Validation = MIR::Validate(Input.IR, Input.Parameters);
 		if (!Validation) { Result.Diagnostics = std::move(Validation.Diagnostics); return Result; }
@@ -892,7 +889,6 @@ namespace Durin
 
 	auto MIR::EncodeCanonical(const MIR::FModule& IR, FByteBuffer& OutBytes) -> std::expected<void, std::string>
 	{
-		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::EncodeCanonicalIR);
 		OutBytes.clear();
 		const auto Size = MaterialBuildPrivate::ValidateCanonicalIR(IR);
 		if (!Size) return std::unexpected(Size.error());
@@ -932,7 +928,6 @@ namespace Durin
 		const FMaterialCompilerEnvironment& Environment, EMaterialDomain Domain) -> void
 	{
 		const auto ShaderProperties = CanonicalizeMaterialShaderProperties(StaticProperties);
-		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::ResolveShaders);
 		ResolveMaterialGraphRoots(Selection, StaticProperties, Environment, Domain);
 		auto& Bytes = Selection.Contract;
 		AppendLittleEndian(Bytes, static_cast<uint32>(Selection.Names.size()));
@@ -1004,17 +999,10 @@ namespace Durin
 
 	auto HashMaterialIdentity(FByteView CanonicalIR, FXxHash128 Configuration) -> FXxHash128
 	{
-		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::HashMaterialIdentity);
 		FXxHash128Builder Hash;
 		UpdateCanonicalHash(Hash, Configuration);
 		Hash.Update(CanonicalIR);
 		return Hash.Finalize();
-	}
-
-	static TAtomicSharedPtr<const std::function<void(std::string_view)>> EntryDependencyHashHook;
-	auto MaterialBuildPrivate::SetEntryDependencyHashHookForTests(std::function<void(std::string_view)> Hook) -> void
-	{
-		EntryDependencyHashHook.Store(Hook ? std::make_shared<const std::function<void(std::string_view)>>(std::move(Hook)) : nullptr);
 	}
 
 	auto BuildAuthoredShaderMapId(const FMaterialCompilerEnvironment& Environment, const FMaterialStaticProperties& Properties,
@@ -1072,7 +1060,6 @@ namespace Durin
 				Fingerprint = Prior->DependencyHash;
 			else
 			{
-				if (const auto Hook = EntryDependencyHashHook.Load()) (*Hook)(Entry->Name);
 				FXxHash128Builder Hash;
 				for (const auto Index : Resolved.SourceTrees)
 				{

@@ -1,7 +1,6 @@
+#include "TaskLifecycleTestSupport.h"
 #include "CoreMinimal.h"
 #include <gtest/gtest.h>
-#include "CoreGlobals.h"
-#include "HAL/PlatformLTS.h"
 #include "Tasks/TaskConcurrencyLimiter.h"
 #include "Tasks/TaskScheduler.h"
 #include "Threading/ThreadEvent.h"
@@ -9,28 +8,9 @@
 
 namespace Durin
 {
-	namespace
-	{
-		auto EnsureGameThreadForTaskTest() -> void
-		{
-			if (!GIsGameThreadIdInitialized)
-			{
-				GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-				GIsGameThreadIdInitialized = true;
-			}
-		}
-		class FEngineThreadPoolTestGuard
-		{
-		public:
-			FEngineThreadPoolTestGuard() { EnsureGameThreadForTaskTest(); }
-			~FEngineThreadPoolTestGuard() { ShutdownTaskScheduler(); }
-		};
-	}
-
 	TEST(FTaskConcurrencyLimiterTests, OnlyGraphTasksContributeToSchedulerCounts)
 	{
-		ShutdownTaskScheduler();
-		FEngineThreadPoolTestGuard Guard;
+		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1}));
 		Tasks::FPipe Pipe;
 		Tasks::FTaskConcurrencyLimiter Limiter(1);
@@ -76,8 +56,7 @@ namespace Durin
 
 	TEST(FTaskConcurrencyLimiterTests, DetachedTaskSurvivesPendingPermit)
 	{
-		ShutdownTaskScheduler();
-		FEngineThreadPoolTestGuard Guard;
+		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(2));
 		Tasks::FTaskConcurrencyLimiter Limiter(1);
 		FThreadEvent Release;
@@ -94,8 +73,7 @@ namespace Durin
 
 	TEST(FTaskConcurrencyLimiterTests, ConcurrentProducersRespectLimitAndAllWorkCompletes)
 	{
-		ShutdownTaskScheduler();
-		FEngineThreadPoolTestGuard Guard;
+		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(6));
 		Tasks::FTaskConcurrencyLimiter Limiter(3);
 		FThreadEvent Saturated, Release;
@@ -129,8 +107,7 @@ namespace Durin
 
 	TEST(FTaskConcurrencyLimiterTests, FreeSlotsProgressWhileEarlierTaskIsBlocked)
 	{
-		ShutdownTaskScheduler();
-		FEngineThreadPoolTestGuard Guard;
+		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(3));
 		Tasks::FTaskConcurrencyLimiter Limiter(2);
 		FThreadEvent Started, Release, Tail;
@@ -145,7 +122,7 @@ namespace Durin
 
 	TEST(FTaskConcurrencyLimiterTests, HelpingAReleasedSlotRunsOutsideTheWaitingGraphTask)
 	{
-		FEngineThreadPoolTestGuard Guard;
+		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		std::atomic<int> Runs = 0;
 		FThreadEvent Done;
@@ -168,8 +145,7 @@ namespace Durin
 
 	TEST(FTaskConcurrencyLimiterTests, SlotAndWaitCompleteBeforeCaptureDestruction)
 	{
-		ShutdownTaskScheduler();
-		FEngineThreadPoolTestGuard Guard;
+		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(2));
 		Tasks::FTaskConcurrencyLimiter Limiter(1);
 		FThreadEvent BodyStarted, ReleaseBody, Destroying, ReleaseCapture;
@@ -198,8 +174,7 @@ namespace Durin
 
 	TEST(FTaskConcurrencyLimiterTests, EarlyDestructionAndCancellationPreserveAcceptedWork)
 	{
-		ShutdownTaskScheduler();
-		FEngineThreadPoolTestGuard Guard;
+		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(2));
 		FThreadEvent Started, Release;
 		Tasks::FCancellationToken Cancellation;
@@ -223,8 +198,7 @@ namespace Durin
 
 	TEST(FTaskConcurrencyLimiterTests, ScheduledAndPendingWorkOutliveAllExternalHandles)
 	{
-		ShutdownTaskScheduler();
-		FEngineThreadPoolTestGuard Guard;
+		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		FThreadEvent Submitted;
 		std::vector<int> Order;
@@ -243,8 +217,7 @@ namespace Durin
 
 	TEST(FTaskConcurrencyLimiterTests, ZeroTimeoutDrainsQueuedWorkOnTheWaitingWorker)
 	{
-		ShutdownTaskScheduler();
-		FEngineThreadPoolTestGuard Guard;
+		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		FThreadEvent Done;
 		auto Parent = Tasks::Launch("LimiterWaiter", [&] {
@@ -262,8 +235,7 @@ namespace Durin
 
 	TEST(FTaskConcurrencyLimiterTests, RetiringCaptureCanDrainTheFormerLimiter)
 	{
-		ShutdownTaskScheduler();
-		FEngineThreadPoolTestGuard Guard;
+		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskConcurrencyLimiter Limiter(1);
 		FThreadEvent Started, Release, TailRan, CaptureRetired;
@@ -286,8 +258,7 @@ namespace Durin
 
 	TEST(FTaskConcurrencyLimiterTests, WorkerWaitProgressesEverySlotBeforeBlocking)
 	{
-		ShutdownTaskScheduler();
-		FEngineThreadPoolTestGuard Guard;
+		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		std::atomic<int> Runs = 0;
 		FThreadEvent Done;
@@ -307,8 +278,7 @@ namespace Durin
 
 	TEST(FTaskConcurrencyLimiterTests, TimeoutAppliesAfterRunningBodiesFinish)
 	{
-		ShutdownTaskScheduler();
-		FEngineThreadPoolTestGuard Guard;
+		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskConcurrencyLimiter Limiter(2);
 		EXPECT_TRUE(Limiter.Wait(0));
@@ -332,8 +302,7 @@ namespace Durin
 
 	TEST(FTaskConcurrencyLimiterTests, ConcurrentWaitersClaimEachSlotHandoffOnceWithWorkerOccupied)
 	{
-		ShutdownTaskScheduler();
-		FEngineThreadPoolTestGuard Guard;
+		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
 		FThreadEvent WorkerStarted, ReleaseWorker;
 		auto Worker = Tasks::Launch("Occupy worker", [&] {
@@ -375,8 +344,7 @@ namespace Durin
 
 	TEST(FTaskConcurrencyLimiterTests, ConcurrentWaitersObserveBodyCompletion)
 	{
-		ShutdownTaskScheduler();
-		FEngineThreadPoolTestGuard Guard;
+		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(1));
 		Tasks::FTaskConcurrencyLimiter Limiter(1);
 		FThreadEvent BodyStarted, ReleaseBody;
@@ -403,8 +371,7 @@ namespace Durin
 	TEST(FTaskConcurrencyLimiterTests, ExplicitCancellationBeforeShutdownDrainsQueuedTasksAndReleasesLimiterState)
 	{
 		Tasks::FCancellationToken TestCancellation;
-		ShutdownTaskScheduler();
-		FEngineThreadPoolTestGuard Guard;
+		FTaskSchedulerTestScope Guard;
 		ASSERT_TRUE(InitializeTaskScheduler(2));
 		Tasks::FTaskConcurrencyLimiter Limiter(1);
 		FThreadEvent Started;

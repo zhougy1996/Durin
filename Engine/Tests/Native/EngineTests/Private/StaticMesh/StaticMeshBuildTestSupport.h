@@ -11,6 +11,7 @@
 #include "StaticMeshTestAccess.h"
 #include "Asset/AssetCompilingManager.h"
 #include "StaticMesh/StaticMeshCompilation.h"
+#include "StaticMesh/StaticMeshCompilationTestSupport.h"
 #include "StaticMesh/StaticMeshResources.h"
 #include "Misc/Paths.h"
 #include "NativeTestSupport.h"
@@ -113,10 +114,10 @@ namespace StaticMeshBuildTestSupport
 				Durin::LowLevelTasks::FOversubscriptionScope Blocking;
 				Changed.wait(Lock, [&] { return bReleased; });
 			};
-			Durin::AssetPrivate::SetStaticMeshCompilationPhaseHookForTests([Wait, Selected](uint64, Durin::EStaticMeshCompilationPhase Phase) { if (Phase == Selected) Wait(); });
-			Durin::AssetPrivate::SetPhysicsMeshCompilationHooksForTests(
-				Selected == Durin::EStaticMeshCompilationPhase::Building ? Wait : std::function<void()>{},
-				Selected == Durin::EStaticMeshCompilationPhase::Mailbox ? Wait : std::function<void()>{});
+			Durin::AssetPrivate::FStaticMeshCompilationTestHooks Hooks;
+			if (bPumpContinuations) Hooks.AfterBuild = Wait;
+			else Hooks.BeforeBuild = Wait;
+			Durin::AssetPrivate::SetStaticMeshCompilationHooksForTests(std::move(Hooks));
 		}
 		auto Wait(uint32 Count, std::chrono::seconds Timeout = std::chrono::seconds(5)) -> bool
 		{
@@ -140,8 +141,7 @@ namespace StaticMeshBuildTestSupport
 		{
 			Release();
 			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-			Durin::AssetPrivate::SetStaticMeshCompilationPhaseHookForTests({});
-			Durin::AssetPrivate::SetPhysicsMeshCompilationHooksForTests({}, {});
+			Durin::AssetPrivate::SetStaticMeshCompilationHooksForTests({});
 		}
 	};
 

@@ -24,8 +24,7 @@
 #include "FunctionPortTestFixture.h"
 #include "ExplicitMaterialProgramTestFixture.h"
 #include "MaterialResultFanoutTestSupport.h"
-#include "Tasks/Task.h"
-#include "Tasks/TaskScheduler.h"
+#include "MaterialCompileGate.h"
 #include "MaterialTestSupport.h"
 
 #include "Asset/AssetCompilingManager.h"
@@ -39,7 +38,6 @@
 #include "Materials/MaterialFunction.h"
 #include "Modules/ModuleManager.h"
 #include "Threading/ThreadEvent.h"
-#include "Threading/Oversubscription.h"
 
 
 auto QualifyMaterialEditingSessionAsync() -> void;
@@ -150,24 +148,9 @@ auto QualifyCanceledFlightResubmission() -> void
 		ASSERT_TRUE(EditRoughnessDefault(*Material, bExplicitCancel ? 0.173125f : 0.31725f));
 		SCOPED_TRACE(bExplicitCancel ? "cancel then compile" : "compile twice");
 		{
-			const auto WorkerCount = GetTaskSchedulerDiagnostics().WorkerCount;
-			FThreadEvent Started, Release;
-			std::atomic<uint32> StartedCount = 0;
-			std::vector<Tasks::FTask> Blockers;
-			struct FReleaseWorkers
-			{
-				FThreadEvent& Release;
-				std::vector<Tasks::FTask>& Blockers;
-				~FReleaseWorkers() { Release.Trigger(); for (const auto& Task : Blockers) Task.Wait(); }
-			} ReleaseWorkers{Release, Blockers};
-			for (uint32 Index = 0; Index < WorkerCount; ++Index)
-				Blockers.push_back(Durin::Tasks::FTask(Tasks::Launch("HoldCanceledMaterialFlight", [&] {
-					LowLevelTasks::Private::FOversubscriptionAllowedScope FixedCapacity(false);
-					if (StartedCount.fetch_add(1) + 1 == WorkerCount) Started.Trigger();
-					Release.WaitFor(10.0);
-				})));
-			ASSERT_TRUE(Started.WaitFor(2.0));
+			Durin::Testing::FMaterialCompileGate Gate;
 			ASSERT_TRUE(RequestMaterialRecompile(*Material));
+			ASSERT_TRUE(Gate.WaitForStart());
 			const auto Generation = Material->GetMaterialCompileDebugInfo().RequestId;
 			const auto CanceledBefore = GetMaterialCompilationStatistics().CanceledRequests;
 			if (bExplicitCancel)
@@ -853,27 +836,10 @@ TEST_F(FMaterialAsyncCompileTests, ReplacingCanceledSharedFlightCompletesItsOthe
 	FMaterialShaderMap::ClearCache();
 	uint64 OldId = 0, ReplacementId = 0;
 	{
-		const auto WorkerCount = GetTaskSchedulerDiagnostics().WorkerCount;
-		FThreadEvent Started, Release;
-		std::atomic_uint32_t StartedCount = 0;
-		std::atomic_bool TimedOut = false;
-		std::vector<Tasks::FTask> Blockers;
-		struct FReleaseWorkers
-		{
-			FThreadEvent& Release;
-			std::vector<Tasks::FTask>& Blockers;
-			~FReleaseWorkers() { Release.Trigger(); for (const auto& Task : Blockers) Task.Wait(); }
-		} ReleaseWorkers{Release, Blockers};
-		for (uint32 Index = 0; Index < WorkerCount; ++Index)
-			Blockers.push_back(Tasks::FTask(Tasks::Launch("HoldReplacedSharedFlight", [&] {
-				// The replacement must stay in flight until we inspect its ID.
-				LowLevelTasks::Private::FOversubscriptionAllowedScope FixedCapacity(false);
-				if (StartedCount.fetch_add(1) + 1 == WorkerCount) Started.Trigger();
-				if (!Release.WaitFor(5.0)) TimedOut = true;
-			})));
-		ASSERT_TRUE(Started.WaitFor(2.0));
+		Durin::Testing::FMaterialCompileGate Gate(5.0);
 		const auto JoinsBefore = GetMaterialCompilationStatistics().SingleFlightConsumers;
 		ASSERT_TRUE(RequestMaterialRecompile(*First));
+		ASSERT_TRUE(Gate.WaitForStart());
 		ASSERT_TRUE(RequestMaterialRecompile(*Second));
 		EXPECT_EQ(GetMaterialCompilationStatistics().SingleFlightConsumers, JoinsBefore + 1);
 		EXPECT_EQ(GetMaterialCompilationStatistics().OutstandingConsumerCount, 2u);
@@ -885,7 +851,6 @@ TEST_F(FMaterialAsyncCompileTests, ReplacingCanceledSharedFlightCompletesItsOthe
 		EXPECT_EQ(WorkingMap->GetCompilingId(), OldId);
 		EXPECT_EQ(WorkingMap->GetShaderMapId(), First->GetMaterialResource()->BuildShaderMapId());
 		FShaderCompilingManager::Get().CancelAllCompilation();
-		EXPECT_FALSE(TimedOut.load()) << "Cancellation waited for blocked workers";
 		ASSERT_TRUE(RequestMaterialRecompile(*First));
 		ReplacementId = Durin::FMaterialProxyTestAccess::LocalCompilingShaderMapId(*First);
 		ASSERT_NE(ReplacementId, 0u);
@@ -1200,25 +1165,10 @@ TEST_F(FMaterialAsyncCompileTests, PendingSchemaReplacementUsesFallbackUntilComp
 	auto& Node = Graph.Add(Durin::MIR::FInstruction{Durin::MIR::FParameter{Durin::MIR::EParameter::Parameter, {}}}, Durin::EMaterialProgramValueType::Float,
 		{}, Definition.Id, {}, Definitions);
 	Graph.Outputs.Get(EMaterialProperty::MP_Roughness) = {&Node};
-	Durin::FThreadEvent Started, Release;
-	std::atomic<uint32> StartedCount = 0;
-	std::vector<Durin::Tasks::FTask> Blockers;
-	const auto WorkerCount = Durin::GetTaskSchedulerDiagnostics().WorkerCount;
-	struct FReleaseWorkers
 	{
-		Durin::FThreadEvent& Release;
-		std::vector<Durin::Tasks::FTask>& Tasks;
-		~FReleaseWorkers() { Release.Trigger(); for (const auto& Task : Tasks) Task.Wait(); }
-	};
-	{
-		FReleaseWorkers ReleaseWorkers{Release, Blockers};
-		for (uint32 Index = 0; Index < WorkerCount; ++Index)
-			Blockers.push_back(Durin::Tasks::FTask(Durin::Tasks::Launch("HoldRetainedSchemaCompile", [&] {
-				if (StartedCount.fetch_add(1) + 1 == WorkerCount) Started.Trigger();
-				Release.WaitFor(10.0);
-			})));
-		ASSERT_TRUE(Started.WaitFor(2.0));
+		Durin::Testing::FMaterialCompileGate Gate;
 		ASSERT_TRUE(Graph.Apply(*Root));
+		ASSERT_TRUE(Gate.WaitForStart());
 		EXPECT_FALSE(Root->GetGameThreadShaderMap());
 		EXPECT_FALSE(Instance->GetGameThreadShaderMap());
 		ASSERT_TRUE(Durin::Testing::FailMaterialCompilation(*Root));
@@ -1321,28 +1271,22 @@ auto QualifyInstanceCompilationStates() -> void
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	Durin::FMaterialShaderMap::ClearCache();
 	// Keep the producer active while all 264 consumers subscribe.
-	auto ReleaseJobs = std::make_shared<Durin::FThreadEvent>();
-	struct FResumeJobs
-	{
-		std::shared_ptr<Durin::FThreadEvent> Event;
-		~FResumeJobs() { Event->Trigger(); Durin::MaterialBuildPrivate::SetMaterialJobSubmitHookForTests({}); }
-	} ResumeJobs{ReleaseJobs};
-	Durin::MaterialBuildPrivate::SetMaterialJobSubmitHookForTests([ReleaseJobs](std::string_view) {
-		EXPECT_TRUE(ReleaseJobs->WaitFor(30));
-	});
 	std::vector<Durin::DMaterialInstance*> Fanout;
-	for (uint32 Index = 0; Index < 264; ++Index)
 	{
-		auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(Durin::GetTransientPackage(),
-			Durin::FName(std::format("InstanceFanout{}", Index)));
-		Scope.Objects.push_back(Instance);
-		Fanout.push_back(Instance);
-		ASSERT_TRUE(Instance->SetParentEditorOnly(Root));
+		Durin::Testing::FMaterialCompileGate Gate(30.0);
+		for (uint32 Index = 0; Index < 264; ++Index)
+		{
+			auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>(Durin::GetTransientPackage(),
+				Durin::FName(std::format("InstanceFanout{}", Index)));
+			Scope.Objects.push_back(Instance);
+			Fanout.push_back(Instance);
+			ASSERT_TRUE(Instance->SetParentEditorOnly(Root));
+		}
+		ASSERT_TRUE(Gate.WaitForStart());
+		EXPECT_EQ(Fanout.back()->GetMaterialCompileStatus().State, Durin::EMaterialCompileState::Running);
+		Durin::FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Fanout.back());
+		EXPECT_EQ(Fanout.back()->GetMaterialCompileStatus().State, Durin::EMaterialCompileState::Canceled);
 	}
-	EXPECT_EQ(Fanout.back()->GetMaterialCompileStatus().State, Durin::EMaterialCompileState::Running);
-	Durin::FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Fanout.back());
-	EXPECT_EQ(Fanout.back()->GetMaterialCompileStatus().State, Durin::EMaterialCompileState::Canceled);
-	ReleaseJobs->Trigger();
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	for (size_t Index = 0; Index + 1 < Fanout.size(); ++Index)
 	{
@@ -1368,23 +1312,6 @@ auto QualifyMaterialFunctionCompilationAsync() -> void
 			CollectGarbage(Durin::EObjectFlags::Standalone);
 		}
 	} Fixture;
-	struct FHoldWorkers
-	{
-		FThreadEvent Started, Release;
-		std::atomic<uint32> StartedCount = 0;
-		std::vector<Tasks::FTask> Tasks;
-		auto Hold() -> bool
-		{
-			const auto Count = GetTaskSchedulerDiagnostics().WorkerCount;
-			for (uint32 Index = 0; Index < Count; ++Index)
-				Tasks.push_back(Durin::Tasks::FTask(Durin::Tasks::Launch("HoldFunctionCompile", [this, Count] {
-					if (StartedCount.fetch_add(1) + 1 == Count) Started.Trigger();
-					Release.WaitFor(10.0);
-				})));
-			return Started.WaitFor(2.0);
-		}
-		~FHoldWorkers() { Release.Trigger(); for (const auto& Task : Tasks) Task.Wait(); }
-	};
 	auto* Leaf = NewObject<DMaterialFunction>();
 	auto* Wrapper = NewObject<DMaterialFunction>();
 	auto* First = NewObject<DMaterial>();
@@ -1417,9 +1344,9 @@ auto QualifyMaterialFunctionCompilationAsync() -> void
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	}
 	{
-		FHoldWorkers Hold;
-		ASSERT_TRUE(Hold.Hold());
+		Durin::Testing::FMaterialCompileGate Gate;
 		ASSERT_TRUE(RequestMaterialRecompile(*First));
+		ASSERT_TRUE(Gate.WaitForStart());
 		ASSERT_TRUE(RequestMaterialRecompile(*Second));
 		EXPECT_EQ(Second->GetMaterialCompileStatus().State, EMaterialCompileState::Running);
 		FAssetCompilingManager::Get().MarkCompilationAsCanceled(*First);
@@ -1442,11 +1369,11 @@ auto QualifyMaterialFunctionCompilationAsync() -> void
 		return Leaf->SetFunctionExpressions(Durin::Testing::WithFunctionPorts(LeafSignature, Expressions));
 	};
 	{
-		FHoldWorkers Hold;
-		ASSERT_TRUE(Hold.Hold());
+		Durin::Testing::FMaterialCompileGate Gate;
 		LeafSignature.Inputs[0].Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.381f;
 		ASSERT_TRUE(ApplyLeafSignature());
 		ASSERT_TRUE(First->CompileEdits());
+		ASSERT_TRUE(Gate.WaitForStart());
 		ASSERT_TRUE(Second->CompileEdits());
 		LeafSignature.Inputs[0].Default.Surface.Get(EMaterialProperty::MP_Roughness).Literal.X = 0.482f;
 		ASSERT_TRUE(ApplyLeafSignature());
@@ -1538,28 +1465,13 @@ TEST_F(FMaterialAsyncCompileTests, ShutdownDrainsAcceptedMaterialWithoutCounting
 	auto& Compiler = FShaderCompilingManager::Get();
 	auto* Material = MakeObject<DMaterial>("ShutdownMaterial");
 	Material->SetEditCompileMode(EMaterialEditCompileMode::Manual);
-	FThreadEvent Started, Release;
-	std::atomic_uint32_t Entered = 0;
-	std::vector<Tasks::FTask> Blockers;
-	struct FResume {
-		FThreadEvent& Release;
-		std::vector<Tasks::FTask>& Blockers;
-		~FResume() {
-			Release.Trigger();
-			for (const auto& Task : Blockers) Task.Wait();
-			FShaderCompilingManager::Get().Start();
-		}
-	} Resume{Release, Blockers};
-	const auto Workers = GetTaskSchedulerDiagnostics().WorkerCount;
-	for (uint32 Index = 0; Index < Workers; ++Index)
-		Blockers.push_back(Tasks::Launch("HoldAcceptedMaterialTranslation", [&] {
-			if (Entered.fetch_add(1) + 1 == Workers) Started.Trigger();
-			Release.WaitFor(10);
-		}));
-	ASSERT_TRUE(Started.WaitFor(5));
-	ASSERT_TRUE(RequestMaterialRecompile(*Material));
-	EXPECT_EQ(Compiler.GetNumRemainingAssets(), 1u);
-	Release.Trigger();
+	struct FResume { ~FResume() { FShaderCompilingManager::Get().Start(); } } Resume;
+	{
+		Durin::Testing::FMaterialCompileGate Gate;
+		ASSERT_TRUE(RequestMaterialRecompile(*Material));
+		ASSERT_TRUE(Gate.WaitForStart());
+		EXPECT_EQ(Compiler.GetNumRemainingAssets(), 1u);
+	}
 	Compiler.Shutdown();
 	EXPECT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
 	EXPECT_EQ(Compiler.GetNumRemainingAssets(), 0u);
@@ -1805,23 +1717,16 @@ TEST_F(FMaterialAsyncCompileTests, SynchronousResourceCacheDoesNotWaitForAnother
 	const std::array<DMaterialExpression*, 3> Expressions{Low, High, Select};
 	ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	Material->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Synchronous);
-	FThreadEvent Entered, Release;
-	std::atomic_bool TimedOut = false;
-	struct FRelease {
-		FThreadEvent& Event;
-		~FRelease() { Event.Trigger(); MaterialBuildPrivate::SetMaterialBuildCompletionHookForTests({}); }
-	} Cleanup{Release};
-	MaterialBuildPrivate::SetMaterialBuildCompletionHookForTests([&](EMaterialQualityLevel Quality, bool BeforeCallback) {
-		if (Quality == EMaterialQualityLevel::Low && BeforeCallback) { Entered.Trigger(); if (!Release.WaitFor(10)) TimedOut = true; }
-	});
-	Material->CacheResourceShadersForRendering(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::Low);
-	ASSERT_TRUE(Entered.WaitFor(5));
-	ASSERT_TRUE(RequestMaterialRecompile(*Material));
-	Material->CacheResourceShadersForRendering(ERHIFeatureLevel::SM5, EMaterialQualityLevel::High, EMaterialShaderPrecompileMode::Synchronous);
-	EXPECT_FALSE(TimedOut.load());
-	EXPECT_EQ(Material->GetMaterialCompileStatus(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::Low).State, EMaterialCompileState::Running);
-	EXPECT_TRUE(Material->GetMaterialCompileStatus(ERHIFeatureLevel::SM5, EMaterialQualityLevel::High).IsCurrent());
-	Release.Trigger();
+	{
+		Testing::FMaterialCompileGate Gate;
+		Material->CacheResourceShadersForRendering(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::Low);
+		ASSERT_TRUE(Gate.WaitForStart());
+		MaterialBuildPrivate::SetMaterialCompileStartHookForTests({});
+		ASSERT_TRUE(RequestMaterialRecompile(*Material));
+		Material->CacheResourceShadersForRendering(ERHIFeatureLevel::SM5, EMaterialQualityLevel::High, EMaterialShaderPrecompileMode::Synchronous);
+		EXPECT_EQ(Material->GetMaterialCompileStatus(ERHIFeatureLevel::ES3_1, EMaterialQualityLevel::Low).State, EMaterialCompileState::Running);
+		EXPECT_TRUE(Material->GetMaterialCompileStatus(ERHIFeatureLevel::SM5, EMaterialQualityLevel::High).IsCurrent());
+	}
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 }
 

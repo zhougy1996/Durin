@@ -8,12 +8,6 @@
 
 namespace Durin
 {
-	namespace Private
-	{
-		// Native-test seam for pausing after Close is claimed, before result publication.
-		CORE_API auto SetTaskTerminalPublicationTestHook(std::function<void(uint64)>&& Hook) -> void;
-	}
-
 	enum class ETaskDiagnosticState : uint8 { Invalid, Waiting, Queued, Running, Completed };
 
 	// Scheduler-owned tasks by executor.

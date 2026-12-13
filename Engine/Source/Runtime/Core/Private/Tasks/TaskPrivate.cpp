@@ -83,9 +83,6 @@ namespace Durin
 		std::atomic<FTaskScheduler*> GAcceptingScheduler = nullptr;
 		ETaskSchedulerLifetime GTaskSchedulerLifetime = ETaskSchedulerLifetime::Stopped;
 		uint64 GCompletedTaskSchedulerShutdowns = 0;
-		std::mutex GTaskTerminalPublicationTestHookMutex;
-		std::function<void(uint64)> GTaskTerminalPublicationTestHook;
-		std::atomic<bool> GTaskTerminalPublicationTestHookEnabled = false;
 
 		thread_local FTaskBase* GCurrentTaskState = nullptr;
 		thread_local Tasks::FPipe* GCurrentPipe = nullptr;
@@ -120,23 +117,6 @@ namespace Durin
 			return static_cast<uint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
 				std::chrono::steady_clock::now().time_since_epoch()
 			).count());
-		}
-
-		auto InvokeTaskTerminalPublicationTestHook(uint64 TaskId) -> void
-		{
-			if (!GTaskTerminalPublicationTestHookEnabled.load(std::memory_order::acquire))
-			{
-				return;
-			}
-			std::function<void(uint64)> Hook;
-			{
-				std::lock_guard Lock(GTaskTerminalPublicationTestHookMutex);
-				Hook = GTaskTerminalPublicationTestHook;
-			}
-			if (Hook)
-			{
-				Hook(TaskId);
-			}
 		}
 	} // namespace
 
@@ -477,14 +457,11 @@ namespace Durin
 	auto FTaskBase::CheckRetractionAllowed(const FTaskBase* Root) const -> void
 	{
 		if (Subsequents.IsClosed()) return;
-		const uint32 Locks = NumLocks.load(std::memory_order_relaxed);
 		if (ActiveThreadId.load(std::memory_order_relaxed) == FPlatformLTS::GetCurrentThreadId())
 		{
-			const bool DirectWait = this == Root && (this == GCurrentTaskState || Locks == ExecutionFlag);
-			requiref(!DirectWait, "A task cannot wait for itself.");
+			requiref(this != Root || this != GCurrentTaskState, "A task cannot wait for itself.");
 			requiref(false, "Task wait would create a dependency cycle.");
 		}
-
 	}
 
 	auto FTaskBase::IsCompleted() const -> bool
@@ -494,9 +471,7 @@ namespace Durin
 
 	auto FTaskBase::IsAwaitable() const -> bool
 	{
-		// Close also marks its thread for cycle diagnostics after the body lock is released.
-		return ActiveThreadId.load(std::memory_order_relaxed) != FPlatformLTS::GetCurrentThreadId()
-			|| NumLocks.load(std::memory_order_relaxed) == ExecutionFlag;
+		return ActiveThreadId.load(std::memory_order_relaxed) != FPlatformLTS::GetCurrentThreadId();
 	}
 
 	auto FTaskBase::GetDiagnosticState() const -> ETaskDiagnosticState
@@ -956,13 +931,10 @@ namespace Durin
 	auto FTaskBase::Close() noexcept -> void
 	{
 		check(NumLocks.load(std::memory_order_relaxed) == ExecutionFlag);
-		ActiveThreadId.store(FPlatformLTS::GetCurrentThreadId(), std::memory_order_relaxed);
 		auto& Work = GTaskCloseWork;
 		++Work.Depth;
-		InvokeTaskTerminalPublicationTestHook(TaskId);
 		TRefCountPtr<FTaskBase> Lifetime = Event ? std::move(Event->CompletionLifetime)
 			: TRefCountPtr<FTaskBase>(this, /*bAddRef=*/false);
-		ActiveThreadId.store(0, std::memory_order_relaxed);
 		auto SubsequentNodes = [&] {
 			if (!IsOwnedQueueTarget(Target)) return Subsequents.Close();
 			auto Owner = PinOwnerQueue();
@@ -1487,17 +1459,6 @@ namespace Durin
 		}
 		if (Registered) Parent->NotifyStateChanged();
 		else Parent->Unlock();
-	}
-
-	namespace Private
-	{
-		auto SetTaskTerminalPublicationTestHook(std::function<void(uint64)>&& Hook) -> void
-		{
-			std::lock_guard Lock(GTaskTerminalPublicationTestHookMutex);
-			GTaskTerminalPublicationTestHook = std::move(Hook);
-			GTaskTerminalPublicationTestHookEnabled.store(static_cast<bool>(GTaskTerminalPublicationTestHook), std::memory_order::release);
-		}
-
 	}
 
 	static auto ResolveOwnerQueue(Tasks::ETaskThread& Target, const char* Name) -> std::shared_ptr<Private::FNamedTaskThread>

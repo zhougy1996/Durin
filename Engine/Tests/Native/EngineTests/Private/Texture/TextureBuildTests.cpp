@@ -40,6 +40,7 @@
 #include "Asset/EditorBulkDataStorage.h"
 #include "Tasks/Task.h"
 #include "Tasks/TaskScheduler.h"
+#include "Threading/ThreadEvent.h"
 
 namespace
 {
@@ -625,6 +626,48 @@ TEST(FTexturePlatformDataTests, SynchronousCacheUsesCurrentSourceWithoutAnAsyncR
 
 namespace
 {
+	struct FScopedTextureRequestDrain
+	{
+		~FScopedTextureRequestDrain() { Durin::FAssetCompilingManager::Get().FinishAllCompilation(); }
+	};
+
+	// Observe the worker result without pumping the game-thread application queue.
+	auto WaitForTextureResult(const Durin::DTexture2D& Texture) -> bool
+	{
+		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(Texture).Phase
+			!= Durin::ETexture2DCompilationPhase::AwaitingApply)
+		{
+			if (std::chrono::steady_clock::now() >= Deadline) return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		return true;
+	}
+
+	struct FTextureBuildGate
+	{
+		Durin::FThreadEvent Entered, Release;
+		FTextureBuildGate()
+		{
+			Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests([this](Durin::ETexture2DCompilationPhase Phase) {
+				if (Phase != Durin::ETexture2DCompilationPhase::Building) return;
+				Entered.Trigger();
+				EXPECT_TRUE(Release.WaitFor(10));
+			});
+		}
+		auto WaitForStart() -> bool
+		{
+			Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests({});
+			return Entered.WaitFor(5);
+		}
+		~FTextureBuildGate()
+		{
+			Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests({});
+			Release.Trigger();
+			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
+		}
+	};
+
 	template<typename TTexture>
 	auto CheckAsyncTextureCache(Durin::FTextureSource Source, const char* PackageName) -> void
 	{
@@ -641,22 +684,21 @@ namespace
 		Texture->GetPackage()->ClearDirty();
 		const auto SourceIdentity = Texture->GetSource().GetIdentity();
 		const auto SourceInstance = Texture->GetSource().GetBulkData().GetInstanceId();
-		std::atomic_bool bEntered = false, bRelease = false;
+		Durin::FThreadEvent Entered, Release, Computed;
 		std::atomic_bool bFailDispatch = false;
-		std::atomic_uint32_t Computed = 0;
 		uint32 Notifications = 0;
 		struct FCompileScope
 		{
-			std::atomic_bool& Release;
+			Durin::FThreadEvent& Release;
 			Durin::FDelegateHandle Handle;
 			~FCompileScope()
 			{
-				Release.store(true);
+				Release.Trigger();
 				Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests({});
 				Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 				Durin::FAssetCompilingManager::Get().OnAssetPostCompile().Remove(Handle);
 			}
-		} Scope{bRelease, Durin::FAssetCompilingManager::Get().OnAssetPostCompile().AddLambda(
+		} Scope{Release, Durin::FAssetCompilingManager::Get().OnAssetPostCompile().AddLambda(
 			[&](const Durin::FAssetPostCompileData& Data) {
 				for (const auto& Asset : Data.Assets) if (Asset.Get() == Texture)
 				{
@@ -666,14 +708,14 @@ namespace
 				}
 			})};
 		Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests(
-			[&](uint64, Durin::ETexture2DCompilationPhase Phase) {
+			[&](Durin::ETexture2DCompilationPhase Phase) {
 				if (Phase == Durin::ETexture2DCompilationPhase::Building)
 				{
 					if (bFailDispatch.exchange(false)) throw std::runtime_error("Shared texture cache dispatch failure");
-					bEntered.store(true);
-					while (!bRelease.load()) std::this_thread::yield();
+					Entered.Trigger();
+					EXPECT_TRUE(Release.WaitFor(10));
 				}
-				if (Phase == Durin::ETexture2DCompilationPhase::AwaitingApply) ++Computed;
+				if (Phase == Durin::ETexture2DCompilationPhase::AwaitingApply) Computed.Trigger();
 			});
 		const auto WaitUntil = [](auto Predicate) {
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -681,7 +723,7 @@ namespace
 			return Predicate();
 		};
 		Texture->BeginCachePlatformData();
-		ASSERT_TRUE(WaitUntil([&] { return bEntered.load(); }));
+		ASSERT_TRUE(Entered.WaitFor(10));
 		EXPECT_EQ(Probe->GetReadStats().RequestCount, 0u);
 		EXPECT_FALSE(Texture->IsAsyncCacheComplete());
 		EXPECT_FALSE(Texture->HasPendingRenderResourceInitialization());
@@ -696,8 +738,8 @@ namespace
 		EXPECT_EQ(Probe->GetReadStats().RequestCount, 0u);
 		EXPECT_FALSE(Texture->FinishCachePlatformData(1e-6));
 		EXPECT_FALSE(Texture->IsAsyncCacheComplete());
-		bRelease.store(true);
-		ASSERT_TRUE(WaitUntil([&] { return Computed.load() >= 1; }));
+		Release.Trigger();
+		ASSERT_TRUE(Computed.WaitFor(10));
 		EXPECT_FALSE(Texture->HasPlatformData()); // A worker never installs into the object.
 		EXPECT_FALSE(Texture->FinishCachePlatformData(0.0));
 		EXPECT_EQ(Notifications, 0u);
@@ -717,8 +759,9 @@ namespace
 		const auto Reads = Probe->GetReadStats().RequestCount;
 		Texture->GetSource().ReleaseSourceMemory();
 		Texture->SetPlatformData(nullptr);
+		Computed.Reset();
 		Texture->BeginCachePlatformData();
-		ASSERT_TRUE(WaitUntil([&] { return Computed.load() >= 2; }));
+		ASSERT_TRUE(Computed.WaitFor(10));
 		EXPECT_EQ(Probe->GetReadStats().RequestCount, Reads); // Warm DDC reads no source bytes.
 		Durin::FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Texture);
 		Texture->BlockOnAnyAsyncBuild();
@@ -735,9 +778,9 @@ namespace
 		EXPECT_EQ(Notifications, 2u); // Tick and explicit wait share one application.
 
 		Texture->SetPlatformData(nullptr);
-		const auto BeforeInstall = Computed.load();
+		Computed.Reset();
 		Texture->BeginCachePlatformData();
-		ASSERT_TRUE(WaitUntil([&] { return Computed.load() > BeforeInstall; }));
+		ASSERT_TRUE(Computed.WaitFor(10));
 		using FPlatformData = std::remove_cvref_t<decltype(*Texture->GetPlatformData())>;
 		Texture->SetPlatformData(std::make_unique<FPlatformData>(*Installed));
 		const auto Replacement = Texture->GetPlatformDataShared();
@@ -748,9 +791,9 @@ namespace
 		EXPECT_EQ(Notifications, 3u); // The old result completed before the external install.
 
 		Texture->SetPlatformData(nullptr);
-		const auto BeforeMutation = Computed.load();
+		Computed.Reset();
 		Texture->BeginCachePlatformData();
-		ASSERT_TRUE(WaitUntil([&] { return Computed.load() > BeforeMutation; }));
+		ASSERT_TRUE(Computed.WaitFor(10));
 		Texture->SetSource(Texture->GetSource().CopyTornOff());
 		EXPECT_TRUE(Texture->IsAsyncCacheComplete());
 		EXPECT_FALSE(Texture->HasPlatformData());
@@ -798,12 +841,12 @@ namespace
 		}
 
 		Texture->SetPlatformData(nullptr);
-		bEntered.store(false);
-		bRelease.store(false);
+		Entered.Reset();
+		Release.Reset();
 		Texture->BeginCachePlatformData();
-		ASSERT_TRUE(WaitUntil([&] { return bEntered.load(); }));
+		ASSERT_TRUE(Entered.WaitFor(10));
 		Durin::FAssetCompilingManager::Get().MarkCompilationAsCanceled(*Texture);
-		bRelease.store(true);
+		Release.Trigger();
 		EXPECT_FALSE(Texture->FinishCachePlatformData(10.0));
 		EXPECT_FALSE(Texture->HasPlatformData());
 		EXPECT_EQ(Notifications, ExpectedNotifications);
@@ -890,10 +933,7 @@ TEST(FTexturePlatformDataTests, TeardownDuringRetirementRejectsReplacement)
 	InitializeDObjectSystem();
 	InitializeTextureImportMount();
 	ASSERT_TRUE(EnsureTextureCompilingManager());
-	struct FDrainRequests
-	{
-		~FDrainRequests() { Durin::FAssetCompilingManager::Get().FinishAllCompilation(); }
-	} Drain;
+	FScopedTextureRequestDrain Drain;
 	auto Image = Durin::Image::FImage::TryCreate({.Width = 1, .Height = 1,
 		.Format = Durin::Image::ERawImageFormat::RGBA8}, Durin::FByteBuffer(4));
 	ASSERT_TRUE(Image);
@@ -1133,7 +1173,7 @@ TEST(FTexture2DTests, DispatchFailureDeliversTerminalResultOnceAndAllowsRetry)
 		}
 	} DrainRequests;
 	Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests(
-		[](uint64, Durin::ETexture2DCompilationPhase Phase) {
+		[](Durin::ETexture2DCompilationPhase Phase) {
 			if (Phase == Durin::ETexture2DCompilationPhase::Building)
 				throw std::runtime_error("Dispatch failure before posting a texture result");
 		});
@@ -1178,21 +1218,9 @@ TEST(FTexture2DTests, CancellationAfterWorkCompletionDiscardsProductAndNotifiesO
 	Durin::FTextureSource Source;
 	ASSERT_TRUE(Source.Init2D(Image->GetView(), 4));
 	Texture->SetSource(Source.CopyTornOff());
-	std::atomic<bool> bWorkCompleted = false;
 	uint32 CompletionCount = 0;
 	std::optional<Durin::FTextureOperationResult> Terminal;
-	struct FDrainRequests
-	{
-		~FDrainRequests()
-		{
-			Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests({});
-			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-		}
-	} DrainRequests;
-	Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests(
-		[&](uint64, Durin::ETexture2DCompilationPhase Phase) {
-			if (Phase == Durin::ETexture2DCompilationPhase::AwaitingApply) bWorkCompleted.store(true);
-		});
+	FScopedTextureRequestDrain DrainRequests;
 	auto Build = Durin::MakeTexture2DBuildRequest(Source).value();
 	Build.bPersistDerivedData = false;
 	ASSERT_TRUE(Texture->BeginCachePlatformData({.Build = std::move(Build)},
@@ -1203,9 +1231,7 @@ TEST(FTexture2DTests, CancellationAfterWorkCompletionDiscardsProductAndNotifiesO
 				Durin::ETexture2DCompilationPhase::Canceled);
 			EXPECT_TRUE(Texture->IsAsyncCacheComplete());
 		}));
-	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-	while (!bWorkCompleted.load() && std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
-	ASSERT_TRUE(bWorkCompleted.load());
+	ASSERT_TRUE(WaitForTextureResult(*Texture));
 	EXPECT_EQ(CompletionCount, 0u);
 	Durin::DObject* Objects[] = {Texture};
 	Durin::FAssetCompilingManager::Get().MarkCompilationAsCanceled(Objects);
@@ -1236,24 +1262,12 @@ TEST(FTexture2DTests, BlockOnAnyAsyncBuildAppliesSelectedResultWithoutCancelingO
 	Texture->GetPackage()->ClearDirty();
 	Texture->BlockOnAnyAsyncBuild(); // An idle wait does not start a build.
 	EXPECT_FALSE(Texture->HasPlatformData());
-	std::atomic_bool bComputed = false;
 	uint32 Completions = 0;
 	std::optional<Durin::FTextureOperationResult> Terminal;
-	struct FDrainRequests
-	{
-		~FDrainRequests()
-		{
-			Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests({});
-			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-		}
-	} DrainRequests;
-	Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests([&](uint64, Durin::ETexture2DCompilationPhase Phase) {
-		if (Phase == Durin::ETexture2DCompilationPhase::AwaitingApply) bComputed.store(true);
-	});
+	FScopedTextureRequestDrain DrainRequests;
 	for (uint32 Entry = 0; Entry < 3; ++Entry)
 	{
 		Texture->SetPlatformData(nullptr);
-		bComputed.store(false);
 		Completions = 0;
 		Terminal.reset();
 		auto Request = Durin::MakeTexture2DBuildRequest(Source).value();
@@ -1266,9 +1280,7 @@ TEST(FTexture2DTests, BlockOnAnyAsyncBuildAppliesSelectedResultWithoutCancelingO
 				EXPECT_TRUE(Texture->HasPlatformData());
 				Texture->BlockOnAnyAsyncBuild(); // The completed callback can observe the same wait boundary.
 			}));
-		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-		while (!bComputed.load() && std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
-		ASSERT_TRUE(bComputed.load());
+		ASSERT_TRUE(WaitForTextureResult(*Texture));
 		EXPECT_EQ(Completions, 0u);
 		EXPECT_FALSE(Texture->HasPlatformData());
 		const auto RequestId = Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Texture).RequestId;
@@ -1320,23 +1332,10 @@ TEST(FTexture2DTests, SourceAndSettingsMutationRetireWorkBeforeChangingInputs)
 	ASSERT_TRUE(OtherImage);
 	ASSERT_TRUE(Replacement.Init2D(OtherImage->GetView(), 4));
 	Texture->SetSource(Original.CopyTornOff());
-	std::atomic<bool> bWorkCompleted = false;
 	uint32 CompletionCount = 0;
-	struct FDrainRequests
-	{
-		~FDrainRequests()
-		{
-			Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests({});
-			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-		}
-	} DrainRequests;
-	Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests(
-		[&](uint64, Durin::ETexture2DCompilationPhase Phase) {
-			if (Phase == Durin::ETexture2DCompilationPhase::AwaitingApply) bWorkCompleted.store(true);
-		});
+	FScopedTextureRequestDrain DrainRequests;
 	for (uint32 Mutation = 0; Mutation < 2; ++Mutation)
 	{
-		bWorkCompleted.store(false);
 		const auto Before = Texture->GetSource().GetIdentity();
 		const auto Usage = Texture->GetUsage();
 		auto Build = Durin::MakeTexture2DBuildRequest(Texture->GetSource()).value();
@@ -1351,9 +1350,7 @@ TEST(FTexture2DTests, SourceAndSettingsMutationRetireWorkBeforeChangingInputs)
 				const auto Reentrant = Texture->BeginCachePlatformData({.Build = Durin::MakeTexture2DBuildRequest(Texture->GetSource()).value()});
 				EXPECT_TRUE(Reentrant); // The common wait drains this follow-up before the mutation proceeds.
 			}));
-		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-		while (!bWorkCompleted.load() && std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
-		ASSERT_TRUE(bWorkCompleted.load());
+		ASSERT_TRUE(WaitForTextureResult(*Texture));
 		if (Mutation == 0) Texture->SetSource(Replacement.CopyTornOff());
 		else
 		{
@@ -1374,10 +1371,7 @@ TEST(FTexture2DTests, PlatformCacheIsDeferredIdempotentAndFinishesOnlySelectedTe
 	InitializeTextureImportMount();
 	ASSERT_TRUE(EnsureTextureCompilingManager());
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-	struct FDrainRequests
-	{
-		~FDrainRequests() { Durin::FAssetCompilingManager::Get().FinishAllCompilation(); }
-	} DrainRequests;
+	FScopedTextureRequestDrain DrainRequests;
 	auto MakeTexture = [](const char* Name, uint32 Width) {
 		Durin::FPackagePath Path;
 		EXPECT_TRUE(Durin::FPackagePath::TryCreate(std::format("/TextureImportTests/{}", Name), Path));
@@ -1401,16 +1395,8 @@ TEST(FTexture2DTests, PlatformCacheIsDeferredIdempotentAndFinishesOnlySelectedTe
 	const auto RequestId = Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*First).RequestId;
 	First->BeginCachePlatformData();
 	EXPECT_EQ(RequestId, Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*First).RequestId);
-	const auto ReadyDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-	while ((Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*First).Phase
-			!= Durin::ETexture2DCompilationPhase::AwaitingApply
-		|| Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Second).Phase
-			!= Durin::ETexture2DCompilationPhase::AwaitingApply)
-		&& std::chrono::steady_clock::now() < ReadyDeadline) std::this_thread::yield();
-	ASSERT_EQ(Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*First).Phase,
-		Durin::ETexture2DCompilationPhase::AwaitingApply);
-	ASSERT_EQ(Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Second).Phase,
-		Durin::ETexture2DCompilationPhase::AwaitingApply);
+	ASSERT_TRUE(WaitForTextureResult(*First));
+	ASSERT_TRUE(WaitForTextureResult(*Second));
 	Durin::FAssetCompileProcessParams Expired;
 	Expired.Deadline = std::chrono::steady_clock::now();
 	Durin::FAssetCompilingManager::Get().ProcessAsyncTasks(Expired);
@@ -1456,10 +1442,7 @@ TEST(FTexture2DTests, PendingLimitIncludesFinishedComputesUntilDeliveryReturns)
 	auto* Overflow = Durin::NewObject<Durin::DTexture2D>();
 	ASSERT_NE(nullptr, Overflow);
 	Durin::DTexture2D* FirstSubmitted = nullptr;
-	struct FDrainRequests
-	{
-		~FDrainRequests() { Durin::FAssetCompilingManager::Get().FinishAllCompilation(); }
-	} DrainRequests;
+	FScopedTextureRequestDrain DrainRequests;
 	for (uint32 Index = 0; Index < PendingLimit; ++Index)
 	{
 		auto* Texture = Durin::NewObject<Durin::DTexture2D>(
@@ -1482,12 +1465,7 @@ TEST(FTexture2DTests, PendingLimitIncludesFinishedComputesUntilDeliveryReturns)
 				}
 			}));
 	}
-	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-	while (Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*FirstSubmitted).Phase
-			!= Durin::ETexture2DCompilationPhase::AwaitingApply
-		&& std::chrono::steady_clock::now() < Deadline) std::this_thread::yield();
-	EXPECT_EQ(Durin::AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*FirstSubmitted).Phase,
-		Durin::ETexture2DCompilationPhase::AwaitingApply);
+	ASSERT_TRUE(WaitForTextureResult(*FirstSubmitted));
 	EXPECT_FALSE(FirstSubmitted->IsAsyncCacheComplete());
 	EXPECT_EQ(0u, CompletionCount);
 	const auto Rejected = Overflow->BeginCachePlatformData(MakeRequest(), {});
@@ -1506,20 +1484,6 @@ TEST(FTexture2DTests, SamePathReplacementCannotReceiveDestroyedOwnerCompletion)
 {
 	InitializeDObjectSystem();
 	ASSERT_TRUE(EnsureTextureCompilingManager());
-	std::mutex Mutex;
-	std::condition_variable Condition;
-	bool bEntered = false;
-	bool bRelease = false;
-	Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests(
-		[&](uint64, Durin::ETexture2DCompilationPhase Phase) {
-			if (Phase != Durin::ETexture2DCompilationPhase::Building) return;
-			std::unique_lock Lock(Mutex);
-			if (bEntered) return;
-			bEntered = true;
-			Condition.notify_all();
-			Condition.wait(Lock, [&] { return bRelease; });
-		});
-
 	auto MakeRequest = [](uint64 Hash) {
 		Durin::FByteBuffer SourcePixels = Durin::FByteBuffer(4);
 		SourcePixels[0] = static_cast<std::byte>(Hash);
@@ -1539,35 +1503,26 @@ TEST(FTexture2DTests, SamePathReplacementCannotReceiveDestroyedOwnerCompletion)
 		Durin::GetTransientPackage(), Durin::FName("ReusedTextureCompileTarget"));
 	ASSERT_NE(First, nullptr);
 	const Durin::FObjectKey FirstHandle = Durin::FObjectKey(First);
-	std::optional<Durin::FTextureOperationResult> FirstResult;
+	std::optional<Durin::FTextureOperationResult> FirstResult, ReplacementResult;
+	FTextureBuildGate Gate;
 	ASSERT_TRUE(First->BeginCachePlatformData(MakeRequest(41),
 		[&](Durin::FTextureOperationResult Result) {
 			FirstResult = std::move(Result);
 		}));
-	{
-		std::unique_lock Lock(Mutex);
-		ASSERT_TRUE(Condition.wait_for(
-			Lock, std::chrono::seconds(5), [&] { return bEntered; }));
-	}
+	ASSERT_TRUE(Gate.WaitForStart());
 	Durin::MarkAsGarbage(First);
 	Durin::CollectGarbage(Durin::EObjectFlags::Standalone);
 	EXPECT_EQ(Durin::ResolveObjectKey(FirstHandle), nullptr);
 
-	Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests({});
 	auto* Replacement = Durin::NewObject<Durin::DTexture2D>(
 		Durin::GetTransientPackage(), Durin::FName("ReusedTextureCompileTarget"));
 	ASSERT_NE(Replacement, nullptr);
 	EXPECT_NE(Durin::FObjectKey(Replacement), FirstHandle);
-	std::optional<Durin::FTextureOperationResult> ReplacementResult;
 	ASSERT_TRUE(Replacement->BeginCachePlatformData(MakeRequest(73),
 		[&](Durin::FTextureOperationResult Result) {
 			ReplacementResult = std::move(Result);
 		}));
-	{
-		std::lock_guard Lock(Mutex);
-		bRelease = true;
-		Condition.notify_all();
-	}
+	Gate.Release.Trigger();
 	Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	ASSERT_TRUE(FirstResult.has_value());
 	EXPECT_EQ(FirstResult->Status, Durin::ETextureCompilationStatus::Canceled);
@@ -3147,38 +3102,9 @@ TEST(FTexture2DTests, BuildSettingEditsCommitAndCancelThePreviousBuildBeforeEdit
 	ASSERT_TRUE(EnsureTextureCompilingManager());
 	const auto Preview = Texture->GetPlatformDataShared();
 	ASSERT_TRUE(Preview);
-	std::mutex Mutex;
-	std::condition_variable Condition;
-	bool bEntered = false;
-	bool bRelease = false;
-	struct FWorkerRelease
-	{
-		std::mutex& Mutex;
-		std::condition_variable& Condition;
-		bool& Released;
-		~FWorkerRelease()
-		{
-			{ std::lock_guard Lock(Mutex); Released = true; }
-			Condition.notify_all();
-			Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests({});
-			Durin::FAssetCompilingManager::Get().FinishAllCompilation();
-		}
-	} WorkerRelease{Mutex, Condition, bRelease};
-	Durin::AssetPrivate::SetTexture2DCompilationPhaseHookForTests(
-		[&](uint64, Durin::ETexture2DCompilationPhase Phase) {
-			if (Phase != Durin::ETexture2DCompilationPhase::Building) return;
-			std::unique_lock Lock(Mutex);
-			if (bEntered) return;
-			bEntered = true;
-			Condition.notify_all();
-			Condition.wait_for(Lock, std::chrono::seconds(10), [&] { return bRelease; });
-		});
-
+	FTextureBuildGate Gate;
 	ASSERT_TRUE(SubmitUsage(Durin::ETextureUsage::Normal)) << Error;
-	{
-		std::unique_lock Lock(Mutex);
-		ASSERT_TRUE(Condition.wait_for(Lock, std::chrono::seconds(10), [&] { return bEntered; }));
-	}
+	ASSERT_TRUE(Gate.WaitForStart());
 	EXPECT_EQ(Texture->GetUsage(), Durin::ETextureUsage::Normal);
 	EXPECT_FALSE(Texture->IsSRGB());
 	EXPECT_TRUE(Transactions->CanUndo());
@@ -3186,11 +3112,7 @@ TEST(FTexture2DTests, BuildSettingEditsCommitAndCancelThePreviousBuildBeforeEdit
 	EXPECT_EQ(Texture->GetPlatformDataShared(), Preview);
 	EXPECT_FALSE(Texture->HasPlatformData());
 
-	{
-		std::lock_guard Lock(Mutex);
-		bRelease = true;
-		Condition.notify_all();
-	}
+	Gate.Release.Trigger();
 	ASSERT_TRUE(SubmitUsage(Durin::ETextureUsage::DataMask)) << Error;
 	EXPECT_EQ(Texture->GetUsage(), Durin::ETextureUsage::DataMask);
 	EXPECT_FALSE(Texture->IsAsyncCacheComplete());

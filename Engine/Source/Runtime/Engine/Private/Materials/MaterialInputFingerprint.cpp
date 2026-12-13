@@ -1,6 +1,5 @@
 #include "MaterialInputFingerprint.h"
 #include "MaterialInstructionEncoding.h"
-#include "MaterialCompileTestSupport.h"
 #include "Hash/CanonicalHash.h"
 
 namespace Durin::MaterialBuildPrivate
@@ -95,7 +94,6 @@ namespace Durin::MaterialBuildPrivate
 
 	auto HashMaterialInput(const MIR::FCompilerInput& Captured, const FMaterialShaderEntrySet& Selected) -> FXxHash128
 	{
-		TraceTranslationStep(ETranslationStep::CaptureInput);
 		auto Parameters = Captured.Parameters;
 		std::ranges::sort(Parameters, {}, &FMaterialCompilerParameterDeclaration::Id);
 		std::vector<FMaterialParameterCollectionLayout> Collections;

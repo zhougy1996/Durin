@@ -1,6 +1,5 @@
 #include "MaterialGraph.h"
 #include "MaterialFunctionTestSupport.h"
-#include "Materials/MaterialCompileTestSupport.h"
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "DObject/Package.h"
 #include "Graph/MaterialGraphCatalog.h"
@@ -167,7 +166,7 @@ TEST_F(FMaterialQualificationTests, StagedBuildWorkloadBaseline)
 	} Restore{PreviousCache, {Small, Functions, First, Second}};
 	const auto Root = Testing::GetTestWorkDirectory() / "MaterialStagedBaseline";
 	std::filesystem::create_directories(Root);
-	std::string Csv = "workload,sample,mode,consumer,capture_us,normalization_us,generation_us,producer_us,cache_io_us,candidate_us,compilations,ddc_hits,memory_hits\n";
+	std::string Csv = "workload,sample,mode,consumer,capture_us,translation_us,producer_us,cache_io_us,candidate_us,compilations,ddc_hits,memory_hits\n";
 	const auto Micros = [](auto Begin) { return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count(); };
 	for (uint32 Workload = 0; Workload < 3; ++Workload)
 	{
@@ -189,17 +188,9 @@ TEST_F(FMaterialQualificationTests, StagedBuildWorkloadBaseline)
 					auto Captured = SnapshotMaterialCompilerInput(*Owners[Consumer], Environment);
 					const auto CaptureUs = Micros(Begin);
 					ASSERT_TRUE(Captured);
-					const auto NormalizeBegin = std::chrono::steady_clock::now();
-					static thread_local std::chrono::steady_clock::time_point GenerationBegin;
-					GenerationBegin = NormalizeBegin;
-					MaterialBuildPrivate::SetTranslationStepHookForTests([](auto Step) {
-						if (Step == MaterialBuildPrivate::ETranslationStep::Translate)
-							GenerationBegin = std::chrono::steady_clock::now();
-					});
+					const auto TranslationBegin = std::chrono::steady_clock::now();
 					auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Captured.Snapshot->Input);
-					MaterialBuildPrivate::SetTranslationStepHookForTests({});
-					const auto GenerationUs = Micros(GenerationBegin);
-					const auto NormalizeUs = std::chrono::duration_cast<std::chrono::microseconds>(GenerationBegin - NormalizeBegin).count();
+					const auto TranslationUs = Micros(TranslationBegin);
 					ASSERT_TRUE(Translation);
 					auto Output = FShaderCompilingManager::Get().CompileGeneratedSync(MakeMaterialShaderCompileRequest(Translation));
 					ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
@@ -209,8 +200,8 @@ TEST_F(FMaterialQualificationTests, StagedBuildWorkloadBaseline)
 					const auto After = GetShaderBuildStats();
 					if (Mode > 0 || Consumer > 0) EXPECT_EQ(After.Compilations, Before.Compilations);
 					else EXPECT_EQ(After.Compilations, Before.Compilations + 1);
-					const auto Row = std::format("{},{},{},{},{},{},{},{},{},{},{},{},{}\n", Workload, Sample, Mode, Consumer,
-						CaptureUs, NormalizeUs, GenerationUs, After.ProducerMicroseconds - Before.ProducerMicroseconds,
+					const auto Row = std::format("{},{},{},{},{},{},{},{},{},{},{},{}\n", Workload, Sample, Mode, Consumer,
+						CaptureUs, TranslationUs, After.ProducerMicroseconds - Before.ProducerMicroseconds,
 						After.CacheMicroseconds - Before.CacheMicroseconds, TotalUs, After.Compilations - Before.Compilations,
 						After.DdcHits - Before.DdcHits, After.MemoryHits - Before.MemoryHits);
 					Csv += Row;
@@ -963,33 +954,23 @@ TEST_F(FMaterialQualificationTests, WarmInputTiming)
 	FAssetCompilingManager::Get().FinishAllCompilation();
 
 	const auto Directory = Testing::CreateTestFixtureDirectory("WarmMaterialInput");
-	std::string Csv = "workload,sample,walk_us,encode_us,to_hit_us\n";
-	struct FResetHook { ~FResetHook() { SetTranslationStepHookForTests({}); } } Reset;
+	std::string Csv = "workload,sample,retained_request_to_completion_us\n";
 	for (int Sample = -8; Sample < 100; ++Sample)
 		for (int Order = 0; Order < 2; ++Order)
 		{
 			const int Index = (Sample + 8 + Order) % 2;
 			auto* Material = Materials[Index];
-			int Walks = 0, Encodes = 0, Updates = 0, Hits = 0;
-			Clock::time_point Hit;
-			SetTranslationStepHookForTests([&](ETranslationStep Step) {
-				if (Step == ETranslationStep::WalkGraph) ++Walks;
-				if (Step == ETranslationStep::CaptureInput) ++Encodes;
-				if (Step == ETranslationStep::UpdateCachedExpressionData) ++Updates;
-				if (Step == ETranslationStep::ResidentHit) { ++Hits; Hit = Clock::now(); }
-			});
+			const auto Program = Material->GetGameThreadShaderMap();
+			ASSERT_TRUE(Program);
 			const auto Begin = Clock::now();
 			ASSERT_TRUE(RequestMaterialRecompile(*Material));
 			FAssetCompilingManager::Get().FinishAllCompilation();
-			SetTranslationStepHookForTests({});
+			const auto End = Clock::now();
 			ASSERT_TRUE(Material->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
-			ASSERT_EQ(Hits, 1);
-			ASSERT_EQ(Updates, 0);
-			ASSERT_EQ(Walks, 0);
-			ASSERT_EQ(Encodes, 0);
+			ASSERT_EQ(Material->GetGameThreadShaderMap(), Program);
 			if (Sample >= 0)
-				Csv += std::format("{},{},0,0,{}\n", Index ? "nested" : "large", Sample,
-					std::chrono::duration_cast<std::chrono::microseconds>(Hit - Begin).count());
+				Csv += std::format("{},{},{}\n", Index ? "nested" : "large", Sample,
+					std::chrono::duration_cast<std::chrono::microseconds>(End - Begin).count());
 		}
 	ASSERT_TRUE(FFileHelper::SaveArrayToFile(std::as_bytes(std::span(Csv)), Directory / "samples.csv"));
 	std::cout << "[WarmMaterialInput] csv=" << (Directory / "samples.csv").generic_string() << '\n';

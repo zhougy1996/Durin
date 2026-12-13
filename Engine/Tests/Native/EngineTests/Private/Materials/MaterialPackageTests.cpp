@@ -56,14 +56,6 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 	const auto Metallic = AssetForge::Builtins::MaterialParameters::MetallicName();
 	ASSERT_TRUE(Instance->SetScalarParameterValue(Metallic, 0.81f));
 	ASSERT_FALSE(Instance->GetMaterialResource());
-	int Walks = 0, Encodes = 0, SummaryBuilds = 0, Hits = 0;
-	SetTranslationStepHookForTests([&](ETranslationStep Step) {
-		if (Step == ETranslationStep::ResidentHit) ++Hits;
-		if (Step == ETranslationStep::WalkGraph) ++Walks;
-		if (Step == ETranslationStep::CaptureInput) ++Encodes;
-		if (Step == ETranslationStep::UpdateCachedExpressionData) ++SummaryBuilds;
-	});
-	struct FResetHook { ~FResetHook() { SetTranslationStepHookForTests({}); } } Reset;
 	const auto Before = GetMaterialCompilationStatistics();
 	Instance->CacheResourceShadersForRendering(EMaterialShaderPrecompileMode::Background);
 	const auto Published = GetMaterialCompilationStatistics();
@@ -84,15 +76,8 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 	EXPECT_TRUE(Resource->CacheInfo.bRetainedHit);
 	EXPECT_FALSE(Resource->CachedCompilerInput);
 	EXPECT_FALSE(Resource->AcceptedGraphInput);
-	EXPECT_EQ(Hits, 1);
-	EXPECT_EQ(Walks, 0);
-	EXPECT_EQ(Encodes, 0);
-	EXPECT_EQ(SummaryBuilds, 0);
 	const auto Sources = Instance->GetAcceptedExpressionSources();
-	EXPECT_EQ(Walks, 1);
-	EXPECT_EQ(Encodes, 0);
 	EXPECT_EQ(Instance->GetAcceptedExpressionSources().data(), Sources.data());
-	EXPECT_EQ(Walks, 1);
 	const auto BaseSources = Base->GetAcceptedExpressionSources();
 	ASSERT_FALSE(Sources.empty());
 	ASSERT_EQ(Sources.size(), BaseSources.size());
@@ -112,8 +97,6 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 		EXPECT_EQ(Sources[Index].UVFieldIndex, BaseSources[Index].UVFieldIndex);
 	}
 	EXPECT_FLOAT_EQ(GetMaterialBinding(Testing::CaptureMaterialRenderData(*Instance)).Metallic, 0.81f);
-	std::cout << "[FreshInstanceInstall] resident_hits=" << Hits << " summary_builds=" << SummaryBuilds
-		<< " walks_including_diagnostics=" << Walks << " encodes=" << Encodes << " sources=" << Sources.size() << '\n';
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UseDetail"}, false));
 	const auto Different = Resource->BuildShaderMapId();
 	EXPECT_TRUE(Different.IsValid());

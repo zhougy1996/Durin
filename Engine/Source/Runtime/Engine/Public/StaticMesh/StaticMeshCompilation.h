@@ -64,7 +64,5 @@ namespace Durin
 	{
 		auto IsStaticMeshCompilationMutationBlocked(const DStaticMesh& Mesh) -> bool;
 		ENGINE_API auto CreateStaticMeshCompilingManager() -> std::shared_ptr<IAssetCompilingManager>;
-		ENGINE_API auto SetStaticMeshCompilationPhaseHookForTests(
-			std::function<void(uint64, EStaticMeshCompilationPhase)> Hook) -> void;
 	}
 }

@@ -6,6 +6,7 @@
 #include "StaticMesh/IMeshBuilderModule.h"
 #include "StaticMesh/StaticMeshBuild.h"
 #include "StaticMeshBuildPrivate.h"
+#include "StaticMeshCompilationTestSupport.h"
 #if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
 	#include "DerivedDataRequestOwner.h"
 #endif
@@ -331,7 +332,7 @@ namespace Durin
 			for (const auto& Record : Records) EstimatedBytes += Record->Work->EstimatedWorkingSetBytes;
 			return {uint32(Records.size()), uint32(Running), static_cast<uint32>(History.size()), EstimatedBytes, bAccepting};
 		}
-		std::function<void(uint64, EStaticMeshCompilationPhase)> PhaseHook;
+		std::shared_ptr<const AssetPrivate::FStaticMeshCompilationTestHooks> TestHooks;
 
 	private:
 		static auto Terminate(FRecord& Record, EStaticMeshCompilationStatus Status) -> void
@@ -348,37 +349,41 @@ namespace Durin
 		auto Launch(const std::shared_ptr<FRecord>& Record, bool bDispatch, std::shared_ptr<AssetPrivate::FAssetBuildExecutionSlot> Slot) -> Tasks::FTask
 		{
 			const auto Priority = Record->Priority == EStaticMeshCompilationPriority::Interactive ? Tasks::ETaskPriority::High : Tasks::ETaskPriority::BackgroundLow;
-			auto Task = Durin::Tasks::FTask(Tasks::Launch("StaticMesh.Build", [Slot = std::move(Slot), Work = Record->Work, Hook = PhaseHook, Id = Record->Diagnostic.RequestId, BuilderVersion = Record->Diagnostic.RenderBuilderVersion, bDispatch]() {
-						const auto& Cancellation = Work->Cancellation;
-						try
-						{
-							if (bDispatch && Hook) Hook(Id, EStaticMeshCompilationPhase::Building);
+			auto Task = Tasks::Launch("StaticMesh.Build",
+				[Slot = std::move(Slot), Work = Record->Work, Hooks = TestHooks,
+					BuilderVersion = Record->Diagnostic.RenderBuilderVersion, bDispatch] {
+					const auto& Cancellation = Work->Cancellation;
+					try
+					{
+						if (bDispatch && Hooks && Hooks->BeforeBuild) Hooks->BeforeBuild();
 #if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
-							if (bDispatch)
-							{
-								Work->Phase.store(EWorkPhase::AwaitingDerivedData, std::memory_order_release);
-								StaticMeshPrivate::DispatchRenderBuild(Work->Request, BuilderVersion,
-									*Work->BuildOperation, [Work] { return Work->Cancellation.IsCanceled(); },
-									Work->EstimatedWorkingSetBytes, [Work](auto Completion) {
-										try { Work->Completion.emplace(std::move(Completion)); }
-										catch (...) { Work->Fail("StaticMesh cache completion could not be retained."); }
-										if (Work->Completion && Work->Completion->Status == DerivedData::EStatus::Canceled)
-											Work->Cancellation.Cancel();
-									});
-								return; // CPU slot is released; the request owner retains DDC retirement.
-							}
-							else
-#endif
-							{
-								if (!Cancellation.IsCanceled()) Work->Build();
-							}
-							if (Hook) Hook(Id, EStaticMeshCompilationPhase::Mailbox);
+						if (bDispatch)
+						{
+							Work->Phase.store(EWorkPhase::AwaitingDerivedData, std::memory_order_release);
+							StaticMeshPrivate::DispatchRenderBuild(Work->Request, BuilderVersion,
+								*Work->BuildOperation, [Work] { return Work->Cancellation.IsCanceled(); },
+								Work->EstimatedWorkingSetBytes, [Work, Hooks](auto Completion) {
+									try { Work->Completion.emplace(std::move(Completion)); }
+									catch (...) { Work->Fail("StaticMesh cache completion could not be retained."); }
+									if (Work->Completion && Work->Completion->Status == DerivedData::EStatus::Canceled)
+										Work->Cancellation.Cancel();
+									if (Hooks && Hooks->AfterDerivedData && Work->Completion && Work->Completion->Status == DerivedData::EStatus::Ok)
+										Hooks->AfterDerivedData();
+								});
+							return; // CPU slot is released; the request owner retains DDC retirement.
 						}
-						catch (...) { Work->Fail("Asset build worker failed with an exception."); }
-						if (Cancellation.IsCanceled()) Work->ReleaseOutput();
-						Work->ReleaseInput();
-						Work->Phase.store(EWorkPhase::Complete, std::memory_order_release);
-						}, Priority));
+						else
+#endif
+						{
+							if (!Cancellation.IsCanceled()) Work->Build();
+						}
+						if (Hooks && Hooks->AfterBuild) Hooks->AfterBuild();
+					}
+					catch (...) { Work->Fail("Asset build worker failed with an exception."); }
+					if (Cancellation.IsCanceled()) Work->ReleaseOutput();
+					Work->ReleaseInput();
+					Work->Phase.store(EWorkPhase::Complete, std::memory_order_release);
+				}, Priority);
 			Record->Task = Task;
 #if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
 			if (bDispatch) Enqueue(Record, false, Task);
@@ -404,8 +409,6 @@ namespace Durin
 					if (Record->Terminal || Record->Work->Phase.load() != EWorkPhase::Queued) return {};
 					if (!IsTaskSchedulerRunning())
 					{ Self->Terminate(*Record, EStaticMeshCompilationStatus::Cancelled); return {}; }
-					if (Self->PhaseHook) Self->PhaseHook(Record->Diagnostic.RequestId, EStaticMeshCompilationPhase::Queued);
-					if (Record->Terminal) return {};
 					Record->Diagnostic.Phase = EStaticMeshCompilationPhase::Building;
 				}
 #if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
@@ -632,10 +635,12 @@ namespace Durin
 			GManager = Manager;
 			return Manager;
 		}
-		auto SetStaticMeshCompilationPhaseHookForTests(std::function<void(uint64, EStaticMeshCompilationPhase)> Hook) -> void
+		auto SetStaticMeshCompilationHooksForTests(FStaticMeshCompilationTestHooks Hooks) -> void
 		{
 			CheckOwnerThread();
-			if (auto Manager = GManager.lock()) Manager->PhaseHook = std::move(Hook);
+			if (auto Manager = GManager.lock())
+				Manager->TestHooks = Hooks.BeforeBuild || Hooks.AfterBuild || Hooks.AfterDerivedData
+					? std::make_shared<const FStaticMeshCompilationTestHooks>(std::move(Hooks)) : nullptr;
 		}
 	} // namespace AssetPrivate
 	auto FormatStaticMeshCompilationDiagnostic(const FStaticMeshCompilationDiagnostic& Diagnostic) -> std::string

@@ -842,24 +842,35 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		EXPECT_EQ(Callbacks, 6u);
 	}
 
-	TEST_F(FShaderBuilderTests, QueuedCancellationAndShutdownRetireExactlyOnce)
+	TEST_F(FShaderBuilderTests, CancellationDuringPreparationAndShutdownRetiresExactlyOnce)
 	{
 		ASSERT_FALSE(IsTaskSchedulerRunning()); ASSERT_TRUE(InitializeTaskScheduler(1));
 		struct FStop { ~FStop() { ShutdownTaskScheduler(); } } Stop;
-		FThreadEvent Entered, Release;
-		auto Blocker = Tasks::Launch("HoldShaderPreparation", [&] { Entered.Trigger(); Release.WaitFor(10); });
-		struct FRelease { FThreadEvent& Event; ~FRelease() { Event.Trigger(); } } Cleanup{Release};
-		ASSERT_TRUE(Entered.WaitFor(5)); Builder = std::make_unique<FShaderBuilder>();
+		FThreadEvent Preparing, Resume;
+		Builder = std::make_unique<FShaderBuilder>();
 		FGeneratedShaderCompileRequest Request; Request.VirtualPath = "/Generated/Materials/QueuedCancellation";
 		Request.Source = "[shader(\"fragment\")] float4 FragmentMain() : SV_Target0 { return float4(1,0,0,1); }";
 		Request.EntryPoints = {"FragmentMain"}; Request.Frequencies = {EShaderFrequency::Fragment};
 		std::atomic_uint32_t Calls = 0;
-		auto Handle = Builder->CompileGenerated(Request, {}, [&](auto Output) { EXPECT_EQ(Output.Status, EShaderBuildStatus::Canceled); EXPECT_TRUE(Output.Errors.empty()); EXPECT_TRUE(Output.CompiledShaders.empty()); ++Calls; });
-		EXPECT_TRUE(Handle.RequestCancel()); EXPECT_FALSE(Handle.RequestCancel()); EXPECT_EQ(Calls, 1u);
+		auto Handle = Builder->CompileGenerated(Request, {.IsCancelled = [&] {
+			Preparing.Trigger();
+			EXPECT_TRUE(Resume.WaitFor(5));
+			return false;
+		}}, [&](auto Output) {
+			EXPECT_EQ(Output.Status, EShaderBuildStatus::Canceled);
+			EXPECT_TRUE(Output.Errors.empty());
+			EXPECT_TRUE(Output.CompiledShaders.empty());
+			++Calls;
+		});
+		EXPECT_TRUE(Preparing.WaitFor(2));
+		EXPECT_TRUE(Handle.RequestCancel());
+		EXPECT_FALSE(Handle.RequestCancel());
+		EXPECT_EQ(Calls, 1u);
 		auto Closing = std::async(std::launch::async, [&] { Builder->Close(); });
-		Release.Trigger(); Closing.get(); EXPECT_EQ(Handle.Wait(), EShaderBuildWaitResult::Completed);
+		Resume.Trigger();
+		Closing.get();
+		EXPECT_EQ(Handle.Wait(), EShaderBuildWaitResult::Completed);
 		EXPECT_EQ(Calls, 1u); EXPECT_EQ(Builder->GetStats().Compilations, 0u);
-		EXPECT_TRUE(Blocker.Wait());
 	}
 
 	TEST_F(FShaderBuilderTests, GeneratedClosureUsesCallerEnvironmentWithoutMaterialConventions)

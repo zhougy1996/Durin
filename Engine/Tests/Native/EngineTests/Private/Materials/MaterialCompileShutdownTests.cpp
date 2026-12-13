@@ -1,5 +1,5 @@
 #include "MaterialResultFanoutTestSupport.h"
-#include "Tasks/TaskScheduler.h"
+#include "MaterialCompileGate.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionIO.h"
@@ -31,25 +31,12 @@ TEST(FMaterialCompileShutdownTests, ShutdownDrainsFunctionOwnersAndDetachedFanou
 		Outputs.bUseMaterialAttributes = true;
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 	}
-	FThreadEvent Started, Release;
-	std::atomic<uint32> StartedCount = 0;
-	std::vector<Tasks::FTask> Blockers;
-	struct FReleaseWorkers
 	{
-		FThreadEvent& Release;
-		std::vector<Tasks::FTask>& Blockers;
-		~FReleaseWorkers() { Release.Trigger(); for (const auto& Task : Blockers) Task.Wait(); }
-	} ReleaseWorkers{Release, Blockers};
-	const auto WorkerCount = GetTaskSchedulerDiagnostics().WorkerCount;
-	for (uint32 Index = 0; Index < WorkerCount; ++Index)
-		Blockers.push_back(Tasks::Launch("HoldFunctionShutdown", [&] {
-			if (StartedCount.fetch_add(1) + 1 == WorkerCount) Started.Trigger();
-			Release.WaitFor(10);
-		}));
-	ASSERT_TRUE(Started.WaitFor(2));
-	for (auto& Material : Materials) ASSERT_TRUE(RequestMaterialRecompile(*Material));
-	EXPECT_GE(GetMaterialCompilationStatistics().OutstandingConsumerCount, 2u);
-	Release.Trigger();
+		Testing::FMaterialCompileGate Gate;
+		for (auto& Material : Materials) ASSERT_TRUE(RequestMaterialRecompile(*Material));
+		ASSERT_TRUE(Gate.WaitForStart());
+		EXPECT_GE(GetMaterialCompilationStatistics().OutstandingConsumerCount, 2u);
+	}
 	ASSERT_NO_FATAL_FAILURE(Testing::CheckDetachedMaterialResultFanout(true));
 	const auto Shutdown = GetMaterialCompilationStatistics();
 	EXPECT_FALSE(Shutdown.bAcceptingRequests);

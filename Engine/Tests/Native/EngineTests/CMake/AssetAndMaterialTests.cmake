@@ -967,7 +967,9 @@ durin_add_native_test(StaticMeshBuildQualificationTests
 	TIMEOUT 600
 	SOURCES Private/StaticMeshBuildQualificationTests.cpp
 	LIBRARIES Core CoreDObject Engine MeshBuilder TextureCompressor AssetForgeBuiltins RenderCore Renderer
-	INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/Private
+	INCLUDE_DIRECTORIES
+		${CMAKE_CURRENT_SOURCE_DIR}/Private
+		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 	REQUIRES editor
 	REQUIREMENT_RATIONALE "Uses editor-only build services or editor module implementations."
 	ENVIRONMENTS authored-shaders

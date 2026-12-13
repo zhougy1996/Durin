@@ -355,7 +355,6 @@ namespace Durin
 			PreviewOutput = &*Output;
 		}
 		std::vector<DMaterialExpression*> Expressions;
-		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::WalkGraph);
 		const auto& SourceExpressions = Function ? Function->GetExpressionCollection() : Owner->GetExpressionCollection();
 		for (const auto& Expression : SourceExpressions.Expressions) Expressions.push_back(Expression.Get());
 		const bool ForCompilation = Purpose == EMaterialCapturePurpose::Compilation;
@@ -440,7 +439,6 @@ namespace Durin
 	{
 		check(IsInGameThread());
 		if (CachedExpressionData && CachedExpressionData->IsCurrent()) return CachedExpressionData;
-		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::UpdateCachedExpressionData);
 		auto Data = std::make_shared<FMaterialCachedExpressionData>();
 		const auto* RootBody = &GetExpressionCollection();
 		std::set<FGuid> FunctionIds;

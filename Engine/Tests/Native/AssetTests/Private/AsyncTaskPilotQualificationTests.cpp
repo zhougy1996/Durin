@@ -97,7 +97,6 @@ namespace
 		~FQualificationLifetime()
 		{
 			GCountAllocations.store(false);
-			AssetPrivate::SetTexture2DCompilationPhaseHookForTests({});
 			ShutdownAssetCompilingManager();
 			ShutdownTaskSystem();
 		}
@@ -318,8 +317,7 @@ namespace
 			for (auto* Object : Textures)
 			{
 				const auto Diagnostic = AssetPrivate::GetTexture2DCompilationDiagnosticForTests(*Object);
-				if (Diagnostic.Phase == ETexture2DCompilationPhase::Building
-					|| Diagnostic.Phase == ETexture2DCompilationPhase::Building)
+				if (Diagnostic.Phase == ETexture2DCompilationPhase::Building)
 					DeclaredInFlightBytes += Diagnostic.Metrics.EstimatedBytes;
 			}
 			Texture.PeakDeclaredInFlightBytes = std::max(

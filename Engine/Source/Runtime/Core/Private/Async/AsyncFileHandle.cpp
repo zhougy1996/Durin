@@ -1,4 +1,5 @@
 #include "Async/AsyncFileHandle.h"
+#include "Async/AsyncFileTestSupport.h"
 #include "Threading/QueuedThreadPool.h"
 #include "Misc/AssertionMacros.h"
 
@@ -100,6 +101,8 @@ namespace Durin
 		public:
 			explicit FAsyncFile(std::unique_ptr<IFileHandle> InFile) : File(std::move(InFile)) {}
 
+			auto LockForTests() -> std::unique_lock<std::mutex> { return std::unique_lock(FileMutex); }
+
 			auto SizeRequest(FAsyncFileCallBack Callback) -> std::shared_ptr<IAsyncReadRequest> override
 			{
 				return Submit(EQueuedWorkPriority::Normal, std::move(Callback), [](IFileHandle& Handle) -> FResult {
@@ -160,6 +163,14 @@ namespace Durin
 			std::unique_ptr<IFileHandle> File;
 			std::mutex FileMutex;
 		};
+	}
+
+	auto Testing::WithLockedAsyncFile(std::unique_ptr<IFileHandle> File,
+		const std::function<void(IAsyncReadFileHandle&)>& Submit) -> void
+	{
+		auto Handle = std::make_shared<FAsyncFile>(std::move(File));
+		auto Lock = Handle->LockForTests();
+		Submit(*Handle);
 	}
 
 	auto GetAsyncFileIOThreadPool() -> FQueuedThreadPool&

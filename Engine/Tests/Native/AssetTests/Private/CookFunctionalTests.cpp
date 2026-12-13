@@ -1234,7 +1234,7 @@ auto ExpectDirectTexturePreparation(bool Nested) -> void
 	if constexpr (std::is_same_v<T, DTexture2D>)
 	{
 	AssetPrivate::SetTexture2DCompilationPhaseHookForTests(
-		[&](uint64, ETexture2DCompilationPhase Phase) {
+		[&](ETexture2DCompilationPhase Phase) {
 			if (Phase != ETexture2DCompilationPhase::Building) return;
 			Started.set_value();
 			ReleaseFuture.wait();

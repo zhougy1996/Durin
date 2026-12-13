@@ -1,6 +1,5 @@
 #include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
-#include "MaterialCompileTestSupport.h"
 #include "MaterialInstructionEncoding.h"
 
 namespace Durin
@@ -35,7 +34,6 @@ namespace Durin
 	auto MIR::Validate(const MIR::FModule& IR, std::span<const FMaterialCompilerParameterDeclaration> Parameters)
 		-> FMaterialProgramValidationResult
 	{
-		MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::ValidateIR);
 		FMaterialProgramValidationResult Result;
 		std::set<FMaterialFieldKey> ParameterIds;
 		if (Parameters.size() > MaterialMaxParameterDefinitionCount)

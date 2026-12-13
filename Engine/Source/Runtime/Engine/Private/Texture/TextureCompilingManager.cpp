@@ -2,6 +2,7 @@
 #if DURIN_WITH_EDITORONLY_DATA
 #include "DerivedDataRequestOwner.h"
 #include "Texture/TextureCompilingManager.h"
+#include "Texture/Texture2DCompilationTestSupport.h"
 #include "TextureBuildInternal.h"
 
 #include "Texture/Texture2DBuild.h"
@@ -16,6 +17,7 @@ namespace Durin
 {
 	namespace
 	{
+		thread_local std::function<void(ETexture2DCompilationPhase)> TexturePhaseHook;
 		using FClock = std::chrono::steady_clock;
 		auto NowNanoseconds() -> uint64
 		{
@@ -57,6 +59,12 @@ namespace Durin
 
 	}
 
+	auto AssetPrivate::SetTexture2DCompilationPhaseHookForTests(
+		std::function<void(ETexture2DCompilationPhase)> Hook) -> void
+	{
+		TexturePhaseHook = std::move(Hook);
+	}
+
 	struct FTextureCompilingManager::FQueueState final
 		: public std::enable_shared_from_this<FTextureCompilingManager::FQueueState>
 	{
@@ -65,6 +73,7 @@ namespace Durin
 		{
 			FTexture2DCompilationWork Request;
 			FTexture2DCompilationWorkCompletion Completion;
+			std::function<void(ETexture2DCompilationPhase)> PhaseHook = TexturePhaseHook;
 			std::shared_ptr<FTexture2DCompilationProgress> Progress;
 			Tasks::TTask<std::string> Task;
 			std::shared_ptr<DerivedData::FRequestOwner> BuildOperation;
@@ -238,25 +247,6 @@ namespace Durin
 				.Settings = RequestState.Request.Build.Settings};
 		}
 
-		auto SetPhase(const std::shared_ptr<FRequestState>& RequestState, ETexture2DCompilationPhase Phase) -> void
-		{
-			{
-				std::lock_guard RequestStateLock(RequestState->Progress->Mutex);
-				RequestState->Progress->Diagnostic.Phase = Phase;
-			}
-			NotifyPhaseHook(RequestState->Progress->Diagnostic.RequestId, Phase);
-		}
-
-		auto NotifyPhaseHook(uint64 RequestId, ETexture2DCompilationPhase Phase) -> void
-		{
-			std::function<void(uint64, ETexture2DCompilationPhase)> Hook;
-			{
-				std::lock_guard Lock(Mutex);
-				Hook = PhaseHookForTests;
-			}
-			if (Hook) Hook(RequestId, Phase);
-		}
-
 		auto IsCancelled(
 			const std::shared_ptr<FRequestState>& RequestState) const -> bool
 		{
@@ -284,7 +274,11 @@ namespace Durin
 				return;
 			}
 
-			SetPhase(RequestState, ETexture2DCompilationPhase::Building);
+			{
+				std::lock_guard Lock(RequestState->Progress->Mutex);
+				RequestState->Progress->Diagnostic.Phase = ETexture2DCompilationPhase::Building;
+			}
+			if (RequestState->PhaseHook) RequestState->PhaseHook(ETexture2DCompilationPhase::Building);
 			if (RequestState->Request.PlatformCache)
 			{
 				const auto Self = shared_from_this();
@@ -369,7 +363,7 @@ namespace Durin
 					? RequestState->Progress->BuildStartNanoseconds - RequestState->Progress->EnqueueNanoseconds
 					: NowNanoseconds() - RequestState->Progress->EnqueueNanoseconds;
 			}
-			if (bNotify) NotifyPhaseHook(RequestState->Progress->Diagnostic.RequestId, ETexture2DCompilationPhase::AwaitingApply);
+			if (bNotify && RequestState->PhaseHook) RequestState->PhaseHook(ETexture2DCompilationPhase::AwaitingApply);
 		}
 
 		auto Cancel(uint64 RequestId) -> bool
@@ -534,7 +528,6 @@ namespace Durin
 		uint32 ConsecutiveInteractive = 0;
 		bool bAcceptingRequests = false;
 		bool bShutdown = false;
-		std::function<void(uint64, ETexture2DCompilationPhase)> PhaseHookForTests;
 	};
 
 	FTextureCompilingManager::FTextureCompilingManager(
@@ -584,14 +577,6 @@ namespace Durin
 		if (!QueueState) return 0;
 		std::lock_guard Lock(QueueState->Mutex);
 		return QueueState->RunningCount;
-	}
-
-	auto FTextureCompilingManager::SetPhaseHookForTests(
-		std::function<void(uint64, ETexture2DCompilationPhase)> Hook) -> void
-	{
-		if (!QueueState) return;
-		std::lock_guard Lock(QueueState->Mutex);
-		QueueState->PhaseHookForTests = std::move(Hook);
 	}
 
 	auto FTextureCompilingManager::PumpWorkCompletions(uint32 MaximumCount,

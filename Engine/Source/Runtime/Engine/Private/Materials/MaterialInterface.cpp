@@ -1,4 +1,3 @@
-#include "MaterialCompileTestSupport.h"
 #include "MaterialShaderReload.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -429,7 +428,6 @@ namespace Durin
 			AcceptedInputIdentity = Resident->TranslationData->InputIdentity;
 			AcceptedGraphInput = Snapshot && Snapshot->InputIdentity == AcceptedInputIdentity ? Snapshot->Input : nullptr;
 			CachedCompilerInput = Snapshot;
-			MaterialBuildPrivate::TraceTranslationStep(MaterialBuildPrivate::ETranslationStep::ResidentHit);
 			FShaderCompilingManager::Get().RecordResidentHit();
 			return SetGameThreadShaderMap(Owner, std::move(Resident), Environment, Selection->Names, {}, Owner.GetStaticProperties(), true, std::nullopt, Context);
 		}

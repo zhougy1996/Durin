@@ -24,8 +24,6 @@ namespace Durin
 			.Input = {.MaximumTotalBytes = MaximumStaticMeshSourceBytes + 64ull * 1024 * 1024},
 			.Output = {.MaximumTotalBytes = MaximumStaticMeshPayloadBytes},
 		});
-		std::mutex CompletionHookMutex;
-		std::function<void()> CompletionHookForTests;
 
 		auto CheckRenderPreparationBudget(const FStaticMeshRenderData& Render, uint64 MaximumWorkingSetBytes)
 			-> std::expected<void, std::string>
@@ -152,19 +150,6 @@ namespace Durin
 		{
 			if (IsCancellationRequested && IsCancellationRequested()) { Completion(DerivedData::FBuildCompleteParams::Canceled({}, DerivedData::EBuildExecutionFlags::None)); return; }
 
-			std::function<void()> CompletionHook;
-			{
-				std::lock_guard Lock(CompletionHookMutex);
-				CompletionHook = CompletionHookForTests;
-			}
-			if (CompletionHook)
-			{
-				Completion = [Callback = std::move(Completion), Hook = std::move(CompletionHook)](auto Value) mutable {
-					const bool bSuccess = Value.Status == DerivedData::EStatus::Ok;
-					Callback(std::move(Value));
-					if (bSuccess) Hook();
-				};
-			}
 			if (auto Submitted = SubmitRenderBuild(Request, BuilderVersion, Owner, MaximumWorkingSetBytes, Completion); !Submitted)
 				Completion(DerivedData::FBuildCompleteParams::Error({}, DerivedData::EBuildExecutionFlags::None, std::move(Submitted.error())));
 		}
@@ -174,11 +159,6 @@ namespace Durin
 	}
 	namespace AssetPrivate
 	{
-		auto SetStaticMeshBuildCompletionHookForTests(std::function<void()> Hook) -> void
-		{
-			std::lock_guard Lock(CompletionHookMutex);
-			CompletionHookForTests = std::move(Hook);
-		}
 		auto SetStaticMeshAsyncCacheForTests(std::shared_ptr<DerivedData::ICacheBackend> Cache) -> void
 		{
 			std::shared_ptr<DerivedData::IBuild> Service;

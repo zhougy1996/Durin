@@ -304,42 +304,33 @@ TEST_F(FPackagePersistenceTests, LegacyAndFilteredPackagesHaveNoThumbnailSection
 }
 #endif
 
-TEST_F(FPackagePersistenceTests, AsyncCompletionMatchesSynchronousBytes)
+TEST_F(FPackagePersistenceTests, DirectWriteRetriesAfterConflictAndMatchesSynchronousBytes)
 {
 	Asset->Value = 42;
 	ASSERT_TRUE(Package->Save(Options));
-	FByteBuffer Before, After;
-	auto BeforeRead = FFileHelper::LoadFileToArray(Options.Destination);
-	ASSERT_TRUE(BeforeRead) << BeforeRead.error().GetMessage();
-	Before = std::move(*BeforeRead);
+	auto Before = FFileHelper::LoadFileToArray(Options.Destination);
+	ASSERT_TRUE(Before) << Before.error().GetMessage();
 	Package->MarkDirty();
-	auto Operation = FSavePackageContext{Options}.SaveAsync(Package);
-	ASSERT_TRUE(Operation.IsValid());
-	ASSERT_TRUE(FinishSave(Operation));
-	auto AfterRead = FFileHelper::LoadFileToArray(Options.Destination);
-	ASSERT_TRUE(AfterRead) << AfterRead.error().GetMessage();
-	After = std::move(*AfterRead);
-	EXPECT_EQ(Before, After);
+	const FSavePackageContext Context{Options};
+	{
+		const std::array Paths{Options.Destination};
+		auto Access = FPackageFileAccess::TryAcquire(Paths, true);
+		ASSERT_TRUE(Access);
+		auto Conflict = Context.SaveAsync(Package);
+		ASSERT_TRUE(Conflict.IsCompleted());
+		ASSERT_TRUE(Conflict.GetResult().Error);
+		EXPECT_TRUE(Conflict.GetResult().Error->Is(PackageSaveErrors::Busy));
+		EXPECT_TRUE(Package->IsDirty());
+	}
+
+	auto Task = Context.SaveAsync(Package);
 	EXPECT_FALSE(Package->IsDirty());
-}
-TEST_F(FPackagePersistenceTests, DirectWriteCompletesWithoutGameThreadPublication)
-{
-	auto& Pool = GetAsyncFileIOThreadPool();
-	FThreadEvent Release;
-	struct FResume { FThreadEvent& Event; ~FResume() { Event.Trigger(); GetAsyncFileIOThreadPool().WaitForIdle(); } } Resume{Release};
-	for (uint32 Index = 0; Index < Pool.GetNumThreads(); ++Index)
-		ASSERT_TRUE(Pool.Enqueue("Hold file worker", [&] { Release.Wait(); }));
-	auto Task = FSavePackageContext{Options}.SaveAsync(Package);
-	EXPECT_FALSE(Package->IsDirty());
-	EXPECT_FALSE(Task.IsCompleted());
-	EXPECT_FALSE(std::filesystem::exists(Options.Destination));
-	auto Conflict = FSavePackageContext{Options}.SaveAsync(Package);
-	ASSERT_TRUE(Conflict.GetResult().Error);
-	EXPECT_TRUE(Conflict.GetResult().Error->Is(PackageSaveErrors::Busy));
-	Release.Trigger();
+	// Direct writes must complete without pumping game-thread publication.
 	ASSERT_TRUE(Task.Wait(5.0));
-	EXPECT_TRUE(Task.GetResult());
-	EXPECT_TRUE(std::filesystem::exists(Options.Destination));
+	ASSERT_TRUE(Task.GetResult());
+	auto After = FFileHelper::LoadFileToArray(Options.Destination);
+	ASSERT_TRUE(After) << After.error().GetMessage();
+	EXPECT_EQ(*Before, *After);
 	ASSERT_TRUE(DPackage::DrainAsyncSaves());
 }
 

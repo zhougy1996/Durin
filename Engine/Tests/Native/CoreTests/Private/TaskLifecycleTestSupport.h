@@ -9,10 +9,10 @@
 
 namespace Durin
 {
-	class FTaskCloseTests : public testing::Test
+	class FTaskSchedulerTestScope
 	{
-	protected:
-		auto SetUp() -> void override
+	public:
+		FTaskSchedulerTestScope()
 		{
 			if (!GIsGameThreadIdInitialized)
 			{
@@ -21,6 +21,11 @@ namespace Durin
 			}
 			ShutdownTaskScheduler();
 		}
-		auto TearDown() -> void override { ShutdownTaskScheduler(); }
+		~FTaskSchedulerTestScope() { ShutdownTaskScheduler(); }
+	};
+
+	class FTaskCloseTests : public testing::Test
+	{
+		FTaskSchedulerTestScope Scheduler;
 	};
 }
