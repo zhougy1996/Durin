@@ -25,9 +25,6 @@ namespace Durin
 {
 	namespace
 	{
-		constexpr std::array<std::string_view, TextureCubeFaceCount> FaceNames = {
-			"PositiveX", "NegativeX", "PositiveY", "NegativeY", "PositiveZ", "NegativeZ"};
-
 #if DURIN_WITH_EDITORONLY_DATA
 		struct FCubeCacheInput final : FTexturePlatformCacheInput
 		{
@@ -76,58 +73,10 @@ namespace Durin
 			TexturePrivate::BuildTextureCubeSourceAsync(BuildSource(), Owner, std::move(Completion));
 		}
 #endif
-
-		auto ValidateCubeSourceData(const FTextureCubeFaceImages& SourceData, std::string& OutError) -> bool
-		{
-			if ((SourceData.TransparencyMask & ~0x3fu) != 0
-				|| SourceData.SourceChannelCount == 0 || SourceData.SourceChannelCount > 4)
-			{
-				OutError = "Cube face import metadata is invalid.";
-				return false;
-			}
-			const Image::FImage& Reference = SourceData.Faces[0];
-		if (Reference.GetPixels().size() > (512ull * 1024ull * 1024ull) / TextureCubeFaceCount)
-		{
-			OutError = "Cube face pixels exceed the build input limit.";
-			return false;
-		}
-			for (size_t FaceIndex = 0; FaceIndex < TextureCubeFaceCount; ++FaceIndex)
-			{
-				const Image::FImage& Face = SourceData.Faces[FaceIndex];
-				if (!Face.IsValid() || Face.GetInfo().Format != Image::ERawImageFormat::RGBA8
-					|| Face.GetInfo().Depth != 1 || Face.GetInfo().SliceCount != 1
-					|| Face.GetInfo().Width > 16384 || Face.GetInfo().Height > 16384
-					|| Face.GetInfo().GammaSpace != Image::EImageGammaSpace::Unknown)
-				{
-					OutError = std::format("{} face source data is invalid.", FaceNames[FaceIndex]);
-					return false;
-				}
-				if (Face.GetInfo().Width != Face.GetInfo().Height)
-				{
-					OutError = std::format("{} face must be square, but is {}x{}.",
-						FaceNames[FaceIndex], Face.GetInfo().Width, Face.GetInfo().Height);
-					return false;
-				}
-				if (Face.GetInfo().Width != Reference.GetInfo().Width || Face.GetInfo().Height != Reference.GetInfo().Height)
-				{
-					OutError = std::format("{} face dimensions {}x{} do not match PositiveX {}x{}; all faces must be identical.",
-						FaceNames[FaceIndex], Face.GetInfo().Width, Face.GetInfo().Height, Reference.GetInfo().Width, Reference.GetInfo().Height);
-					return false;
-				}
-			}
-			return true;
-		}
-
 #endif
 	}
 
 #if DURIN_WITH_EDITORONLY_DATA
-	auto FTextureCubeFaceImages::IsValid() const -> bool
-	{
-		std::string Error;
-		return ValidateCubeSourceData(*this, Error);
-	}
-
 	auto ReadTextureCubeFaces(const FTextureSource& Source) -> FTextureCubeFaceImages
 	{
 		FTextureCubeFaceImages Result;
@@ -141,10 +90,10 @@ namespace Durin
 		if (Mips.GetData().GetSize() != FaceBytes * TextureCubeFaceCount) return {};
 		for (size_t Index = 0; Index < TextureCubeFaceCount; ++Index)
 		{
-			auto ImageResult1 = Image::FImage::TryCreate({.Width = Source.GetWidth(), .Height = Source.GetHeight(),
+			auto FaceImage = Image::FImage::TryCreate({.Width = Source.GetWidth(), .Height = Source.GetHeight(),
 				.Format = Image::ERawImageFormat::RGBA8}, View.GetBuffer().MakeView(Index * FaceBytes, FaceBytes));
-			if (!ImageResult1) return {};
-			Result.Faces[Index] = std::move(*ImageResult1);
+			if (!FaceImage) return {};
+			Result.Faces[Index] = std::move(*FaceImage);
 		}
 		Result.SourceChannelCount = Source.GetSourceChannelCount();
 		Result.TransparencyMask = Source.GetTransparencyMask();
@@ -261,47 +210,6 @@ namespace Durin
 	{
 		TexturePrivate::LoadCookedPlatformData<FTextureCubePlatformData>(*this, bAsync);
 	}
-
-#if DURIN_WITH_EDITORONLY_DATA
-	auto PrepareTextureCubeSource(
-		const FTextureCubeFaceImages& Value) -> std::expected<FTextureSource, std::string>
-	{
-		if (!Value.IsValid())
-		{
-			return std::unexpected(std::string("TextureCube source data is invalid."));
-		}
-		FByteBuffer Bytes;
-		Bytes.reserve(Value.Faces[0].GetPixels().size() * TextureCubeFaceCount);
-		for (const auto& Face : Value.Faces)
-			Bytes.insert(Bytes.end(), Face.GetPixels().begin(), Face.GetPixels().end());
-		FTextureSource NewSource;
-		const FTextureSourceBlock Block{.Width = Value.Faces[0].GetInfo().Width,
-			.Height = Value.Faces[0].GetInfo().Width, .NumSlices = TextureCubeFaceCount};
-		const FTextureSourceLayer Layer{.Format = ETextureSourceFormat::RGBA8};
-		if (!NewSource.InitLayered(ETextureSourceKind::TextureCube,
-			std::span(&Block, 1), std::span(&Layer, 1),
-			ETextureSourceGammaSpace::Unknown, Bytes,
-			Value.SourceChannelCount, Value.TransparencyMask,
-			ETextureSourceCompression::Zstd))
-		{
-			return std::unexpected(std::string("TextureCube source data could not be initialized."));
-		}
-		return NewSource;
-	}
-
-	auto PrepareTextureCubePanoramaSource(Image::FImageView Value,
-		uint8 SourceChannelCount, uint8 TransparencyMask) -> std::expected<FTextureSource, std::string>
-	{
-		FTextureSource NewSource;
-		if (!NewSource.InitLongLatCube(Value, SourceChannelCount,
-			TransparencyMask, ETextureSourceCompression::Zstd))
-		{
-			return std::unexpected(std::string("TextureCube panorama source data could not be initialized."));
-		}
-		return NewSource;
-	}
-
-#endif
 
 #if DURIN_WITH_EDITORONLY_DATA
 	auto DTextureCube::SetBuildSettings(

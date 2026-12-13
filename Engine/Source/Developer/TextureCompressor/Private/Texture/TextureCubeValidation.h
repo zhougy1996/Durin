@@ -6,7 +6,7 @@ namespace Durin
 	enum class ETextureCubeValidationError
 	{
 		EmptyDimensions, AspectRatio, DimensionLimit, PixelLimit, Exposure,
-		LDRExposure, FaceDimensionLimit, AllocationLimit, PixelStorage,
+		LDRExposure, FaceDimensionLimit, AllocationLimit,
 		InvalidRadiance, OutputMode, RadianceLimit
 	};
 

@@ -43,21 +43,6 @@ namespace Durin::AssetForge::Builtins
 			return true;
 		}
 
-		auto NormalizePanorama(Image::FDecodedImage&& Image)
-			-> FTextureCubePanoramaImage
-		{
-			return {.Pixels = std::move(Image.Pixels), .Width = Image.Width,
-				.Height = Image.Height, .SourceChannelCount = Image.SourceChannelCount,
-				.bHasTransparency = Image.bHasTransparency};
-		}
-
-		auto NormalizePanorama(Image::FDecodedFloatImage&& Image)
-			-> FTextureCubePanoramaFloatImage
-		{
-			return {.Pixels = std::move(Image.Pixels), .Width = Image.Width,
-				.Height = Image.Height};
-		}
-
 		struct FCapturedCubeSource
 		{
 			std::string Filename;
@@ -123,14 +108,14 @@ namespace Durin::AssetForge::Builtins
 			if (!CaptureCubeSource(Texture, FilePath, Source, OutError)
 				|| !IsTextureCubePanoramaSourceExtension(
 					Source.PhysicalPath.extension().generic_string())) return false;
-			FTextureCubePanoramaSourceData Panorama;
-			if (!TranslateTextureCubePanoramaSource(Source.Snapshot.GetBytes(),
-				Source.PhysicalPath.extension().generic_string(), Panorama, OutError))
+			auto Panorama = TranslateTextureCubePanoramaSource(Source.Snapshot.GetBytes(),
+				Source.PhysicalPath.extension().generic_string(), Settings);
+			if (!Panorama)
 			{
-				OutError = std::format("TextureCube panorama decode failed: {}", OutError);
+				OutError = std::format("TextureCube panorama decode failed: {}", Panorama.error());
 				return false;
 			}
-			auto Built = Texture.CachePlatformData({.Input = FTextureCubePanoramaBuildInput{std::move(Panorama), Settings}});
+			auto Built = Texture.CachePlatformData({.Input = std::move(*Panorama)});
 			if (!Built)
 			{
 				OutError = FormatTextureBuildOperationError(Built.error());
@@ -161,7 +146,7 @@ namespace Durin::AssetForge::Builtins
 			FTextureCubeFaceImages SourceData;
 			if (!TranslateTextureCubeFaceSources(Encoded, SourceData, OutError))
 				return false;
-			auto Built = Texture.CachePlatformData({.Input = FTextureCubeFacesBuildInput{std::move(SourceData), Settings}});
+			auto Built = Texture.CachePlatformData({.Input = FTextureCubeFacesBuildInput{std::cref(SourceData), Settings}});
 			if (!Built)
 			{
 				OutError = FormatTextureBuildOperationError(Built.error());
@@ -179,19 +164,17 @@ namespace Durin::AssetForge::Builtins
 				.MipCount = static_cast<uint32>(Mips.size()), .PixelFormat = Product->PixelFormat};
 			if (const auto* Faces = std::get_if<FTextureCubeFacesBuildInput>(&Request.Input))
 			{
-				const auto& Info = Faces->FaceImages.Faces[0].GetInfo();
+				const auto& Info = Faces->FaceImages.get().Faces[0].GetInfo();
 				Result.SourceWidth = Info.Width;
 				Result.SourceHeight = Info.Height;
 			}
 			else
 			{
-				const auto& Image = std::get<FTextureCubePanoramaBuildInput>(Request.Input).Image;
+				const auto& Info = std::get<FTextureCubePanoramaBuildInput>(Request.Input).Image.GetInfo();
 				Result.SourceLayout = ETextureCubeSourceLayout::EquirectangularPanorama;
-				Result.bHDR = std::holds_alternative<FTextureCubePanoramaFloatImage>(Image);
-				std::visit([&](const auto& Pixels) {
-					Result.SourceWidth = Pixels.Width;
-					Result.SourceHeight = Pixels.Height;
-				}, Image);
+				Result.bHDR = Info.Format == Image::ERawImageFormat::RGBA32F;
+				Result.SourceWidth = Info.Width;
+				Result.SourceHeight = Info.Height;
 			}
 			return Result;
 		}
@@ -424,37 +407,24 @@ namespace Durin::AssetForge::Builtins
 			|| Image::IsRadianceHDRExtension(Extension);
 	}
 
-	auto TranslateTextureCubePanoramaSource(
-		FByteView EncodedBytes,
-		std::string_view ExtensionHint,
-		FTextureCubePanoramaSourceData& OutSource,
-		std::string& OutError) -> bool
+	auto TranslateTextureCubePanoramaSource(FByteView EncodedBytes, std::string_view ExtensionHint,
+		const FTextureCubePanoramaImportSettings& Settings) -> std::expected<FTextureCubePanoramaBuildInput, std::string>
 	{
 		if (!IsTextureCubePanoramaSourceExtension(ExtensionHint))
-		{
-			OutError = "Unsupported TextureCube panorama source format.";
-			return false;
-		}
+			return std::unexpected("Unsupported TextureCube panorama source format.");
 		if (Image::IsRadianceHDRExtension(ExtensionHint))
 		{
-			auto Panorama = Image::DecodeRadianceHDRFromMemory(EncodedBytes,
+			auto HDR = Image::DecodeRadianceRGBA32FFromMemory(EncodedBytes,
 				{.MaximumDecodedPixels = MaximumTextureCubePanoramaPixels});
-			if (!Panorama)
-			{
-				OutError = Image::ToString(Panorama.error());
-				return false;
-			}
-			OutError.clear();
-			OutSource = NormalizePanorama(std::move(*Panorama));
-			return true;
+			if (!HDR) return std::unexpected(Image::ToString(HDR.error()));
+			return FTextureCubePanoramaBuildInput{HDR->GetView(), Settings};
 		}
-		auto DecodeResult = Image::DecodeImageFromMemory(EncodedBytes, {.MaximumDecodedPixels = MaximumTextureCubePanoramaPixels});
-		OutError = DecodeResult ? std::string{} : Image::ToString(DecodeResult.error());
-		if (!DecodeResult)
-			return false;
-		auto Panorama = std::move(*DecodeResult);
-		OutSource = NormalizePanorama(std::move(Panorama));
-		return true;
+		auto LDR = Image::DecodeImageFromMemory(EncodedBytes, {.MaximumDecodedPixels = MaximumTextureCubePanoramaPixels});
+		if (!LDR) return std::unexpected(Image::ToString(LDR.error()));
+		auto Panorama = Image::FImage::TryCreate({.Width = LDR->Width, .Height = LDR->Height,
+			.Format = Image::ERawImageFormat::RGBA8, .GammaSpace = Image::EImageGammaSpace::SRGB}, std::move(LDR->Pixels));
+		if (!Panorama) return std::unexpected(Panorama.error().ToString());
+		return FTextureCubePanoramaBuildInput{Panorama->GetView(), Settings, LDR->SourceChannelCount, LDR->bHasTransparency};
 	}
 
 	auto TranslateTextureCubeFaceSources(
@@ -511,23 +481,25 @@ namespace Durin::AssetForge::Builtins
 		const FTextureCubeImportSettings& Settings) -> FTextureCubeImportValidation
 	{
 		FTextureCubeFaceImages SourceData;
-		std::array<FByteBuffer, TextureCubeFaceCount> Bytes;
-		std::array<FByteView, TextureCubeFaceCount> EncodedFaces;
-		std::string Error;
-		for (uint32 Index = 0; Index < TextureCubeFaceCount; ++Index)
 		{
-			if (!IsTextureCubeFaceSourceExtension(
-				std::filesystem::path(FaceFiles[Index]).extension().generic_string()))
-				return {false, std::format("{} face source format is unsupported.", FaceNames[Index])};
-			auto Loaded = FFileHelper::LoadFileToArray(FaceFiles[Index]);
-			if (!Loaded)
-				return {false, std::format("{} face read failed: {}", FaceNames[Index], Loaded.error().GetMessage())};
-			Bytes[Index] = std::move(*Loaded);
-			EncodedFaces[Index] = Bytes[Index];
+			std::array<FByteBuffer, TextureCubeFaceCount> Bytes;
+			std::array<FByteView, TextureCubeFaceCount> EncodedFaces;
+			std::string Error;
+			for (uint32 Index = 0; Index < TextureCubeFaceCount; ++Index)
+			{
+				if (!IsTextureCubeFaceSourceExtension(
+					std::filesystem::path(FaceFiles[Index]).extension().generic_string()))
+					return {false, std::format("{} face source format is unsupported.", FaceNames[Index])};
+				auto Loaded = FFileHelper::LoadFileToArray(FaceFiles[Index]);
+				if (!Loaded)
+					return {false, std::format("{} face read failed: {}", FaceNames[Index], Loaded.error().GetMessage())};
+				Bytes[Index] = std::move(*Loaded);
+				EncodedFaces[Index] = Bytes[Index];
+			}
+			if (!TranslateTextureCubeFaceSources(EncodedFaces, SourceData, Error))
+				return {false, std::move(Error)};
 		}
-		if (!TranslateTextureCubeFaceSources(EncodedFaces, SourceData, Error))
-			return {false, std::move(Error)};
-		return ValidateCube({.Input = FTextureCubeFacesBuildInput{std::move(SourceData), Settings}});
+		return ValidateCube({.Input = FTextureCubeFacesBuildInput{std::cref(SourceData), Settings}});
 	}
 
 	auto ValidateTextureCubePanorama(
@@ -537,14 +509,14 @@ namespace Durin::AssetForge::Builtins
 		const auto Extension = std::filesystem::path(PanoramaFile).extension().generic_string();
 		if (!IsTextureCubePanoramaSourceExtension(Extension))
 			return {false, "Panorama source format is unsupported."};
-		FTextureCubePanoramaSourceData Panorama;
+		FTextureCubePanoramaBuildInput Panorama;
 		{
 			auto Loaded = FFileHelper::LoadFileToArray(PanoramaFile);
 			if (!Loaded) return {false, std::format("Panorama source read failed: {}", Loaded.error().GetMessage())};
-			std::string Error;
-			if (!TranslateTextureCubePanoramaSource(*Loaded, Extension, Panorama, Error))
-				return {false, std::move(Error)};
+			auto Decoded = TranslateTextureCubePanoramaSource(*Loaded, Extension, Settings);
+			if (!Decoded) return {false, std::move(Decoded.error())};
+			Panorama = std::move(*Decoded);
 		}
-		return ValidateCube({.Input = FTextureCubePanoramaBuildInput{std::move(Panorama), Settings}});
+		return ValidateCube({.Input = std::move(Panorama)});
 	}
 }

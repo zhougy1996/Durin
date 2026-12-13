@@ -33,11 +33,14 @@ reads the installed `FTextureSource` and returns images sharing its decoded
 allocation; they remain valid after source-memory release or source destruction.
 Current-asset cache requests retain a torn-off `FTextureSource`. Both synchronous
 and asynchronous requests query DDC before acquiring face or panorama pixels.
-Engine borrows the decoded request to create the source used for both the
-build and installation. RGBA8 panorama bytes feed source initialization directly.
-Linear RGB requires temporary RGBA32F storage with alpha one. Detached construction
-returns only platform data. Import validation reads layout and dimensions from
-the request. The recipe projects only on a cache miss.
+`FTextureCubeBuildRequest` borrows the six-face collection by const reference
+for a synchronous call. The caller must keep it alive and unchanged until return.
+A panorama request holds an immutable `FImageView` sharing the decoded buffer.
+RGBA8 decoding transfers its bytes into the view. Radiance decoding writes
+linear RGBA32F with alpha one directly. Neither path copies pixels into a request.
+Engine packs the source for storage and uses that source for construction and
+installation. Detached construction returns only platform data. Import validation
+reads layout and dimensions from the request. The recipe projects only on a cache miss.
 RGBA8 panoramas produce LDR output. Linear RGBA32F panoramas can produce
 tone-mapped LDR or HDR output. The source format and output mode participate
 independently in the build key.

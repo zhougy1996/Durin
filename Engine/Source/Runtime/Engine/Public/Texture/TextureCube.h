@@ -15,20 +15,9 @@ namespace Durin
 {
 	struct FTextureCubeBuildRequest;
 
-	// May synchronously load source pixels; returned images retain shared storage independently.
 #if DURIN_WITH_EDITORONLY_DATA
+	// May synchronously load source pixels; returned images retain shared storage independently.
 	ENGINE_API auto ReadTextureCubeFaces(const FTextureSource& Source) -> FTextureCubeFaceImages;
-
-	// Prepares detached source on the caller thread; logs failures and returns nullopt.
-	// Packs the supplied faces into the canonical authored source.
-	ENGINE_API auto PrepareTextureCubeSource(
-		const FTextureCubeFaceImages& Value) -> std::expected<FTextureSource, std::string>;
-
-	// Prepares detached source on the caller thread; logs failures and returns nullopt.
-	// Converts the supplied in-memory panorama.
-	ENGINE_API auto PrepareTextureCubePanoramaSource(Image::FImageView Value,
-		uint8 SourceChannelCount, uint8 TransparencyMask) -> std::expected<FTextureSource, std::string>;
-
 #endif
 
 	DCLASS()

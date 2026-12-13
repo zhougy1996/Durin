@@ -448,9 +448,12 @@ namespace Durin::Image
 		return Result;
 	}
 
-	auto DecodeRadianceHDRFromMemory(FByteView EncodedBytes, const FRadianceHDRDecodeLimits& Limits)
-		-> std::expected<FDecodedFloatImage, FRadianceHDRDecodeError>
+	template <typename ResultType>
+	static auto DecodeRadiance(FByteView EncodedBytes, const FRadianceHDRDecodeLimits& Limits)
+		-> std::expected<ResultType, FRadianceHDRDecodeError>
 	{
+		constexpr bool RGBA = std::is_same_v<ResultType, FImage>;
+		constexpr size_t Channels = RGBA ? 4 : HDRChannelCount;
 		size_t Offset = 0;
 		uint32 Width = 0, Height = 0;
 		auto Fail = [&](ERadianceHDRDecodeError Code) {
@@ -502,15 +505,16 @@ namespace Durin::Image
 		}
 		const uint64 PixelCount = static_cast<uint64>(Width) * Height;
 		if (PixelCount > Limits.MaximumDecodedPixels
-			|| PixelCount > std::numeric_limits<size_t>::max() / HDRChannelCount / sizeof(float))
+			|| PixelCount > std::numeric_limits<size_t>::max() / Channels / sizeof(float))
 		{
 			return Fail(ERadianceHDRDecodeError::PixelLimit);
 		}
 
-		FDecodedFloatImage Decoded;
-		Decoded.Width = Width;
-		Decoded.Height = Height;
-		Decoded.Pixels.resize(static_cast<size_t>(PixelCount) * HDRChannelCount);
+		const FImageInfo Info{.Width = Width, .Height = Height,
+			.Format = ERawImageFormat::RGBA32F, .GammaSpace = EImageGammaSpace::Linear};
+		if (RGBA && !Info.IsValid()) return Fail(ERadianceHDRDecodeError::PixelLimit);
+		using Element = std::conditional_t<RGBA, std::byte, float>;
+		std::vector<Element> Pixels(static_cast<size_t>(PixelCount) * Channels * sizeof(float) / sizeof(Element));
 		std::vector<std::array<uint8, 4>> Scanline(Width);
 		for (uint32 Y = 0; Y < Height; ++Y)
 		{
@@ -540,18 +544,40 @@ namespace Durin::Image
 
 			for (uint32 X = 0; X < Width; ++X)
 			{
-				float* Pixel = Decoded.Pixels.data() + (static_cast<size_t>(Y) * Width + X) * HDRChannelCount;
-				if (!DecodeRGBE(Scanline[X], Pixel))
+				const size_t Index = (static_cast<size_t>(Y) * Width + X) * Channels;
+				if constexpr (RGBA)
 				{
-					return Fail(ERadianceHDRDecodeError::InvalidChannel);
+					float Pixel[4]{0, 0, 0, 1};
+					if (!DecodeRGBE(Scanline[X], Pixel)) return Fail(ERadianceHDRDecodeError::InvalidChannel);
+					std::memcpy(Pixels.data() + Index * sizeof(float), Pixel, sizeof(Pixel));
 				}
+				else if (!DecodeRGBE(Scanline[X], Pixels.data() + Index))
+					return Fail(ERadianceHDRDecodeError::InvalidChannel);
 			}
 		}
 		if (Offset != EncodedBytes.size())
 		{
 			return Fail(ERadianceHDRDecodeError::TrailingBytes);
 		}
-		return Decoded;
+		if constexpr (RGBA)
+		{
+			auto Image = FImage::TryCreate(Info, std::move(Pixels));
+			if (!Image) return Fail(ERadianceHDRDecodeError::PixelLimit);
+			return std::move(*Image);
+		}
+		else return FDecodedFloatImage{.Pixels = std::move(Pixels), .Width = Width, .Height = Height};
+	}
+
+	auto DecodeRadianceRGBA32FFromMemory(FByteView EncodedBytes, const FRadianceHDRDecodeLimits& Limits)
+		-> std::expected<FImage, FRadianceHDRDecodeError>
+	{
+		return DecodeRadiance<FImage>(EncodedBytes, Limits);
+	}
+
+	auto DecodeRadianceHDRFromMemory(FByteView EncodedBytes, const FRadianceHDRDecodeLimits& Limits)
+		-> std::expected<FDecodedFloatImage, FRadianceHDRDecodeError>
+	{
+		return DecodeRadiance<FDecodedFloatImage>(EncodedBytes, Limits);
 	}
 
 	auto DecodeRadianceHDRFromFile(std::string_view FilePath, const FRadianceHDRDecodeLimits& Limits)

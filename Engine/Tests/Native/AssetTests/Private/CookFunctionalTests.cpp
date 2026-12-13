@@ -48,6 +48,7 @@
 #include "Texture/Texture2D.h"
 #include "Texture/Texture2DCompilation.h"
 #include "Texture/TextureCube.h"
+#include "Texture/TextureSource.h"
 #include "Texture/VolumeTexture.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
@@ -1208,9 +1209,9 @@ auto ExpectDirectTexturePreparation(bool Nested) -> void
 			FTextureCubeFaceImages Faces;
 			for (auto& Face : Faces.Faces) Face = *Pixels;
 			Faces.SourceChannelCount = 4;
-			auto Source = PrepareTextureCubeSource(Faces);
-			ASSERT_TRUE(Source);
-			Texture->SetSource(std::move(*Source));
+			FTextureSource Source;
+			ASSERT_TRUE(Source.InitCube(Faces));
+			Texture->SetSource(std::move(Source));
 			Texture->SetBuildSettings(ETextureCubeSourceLayout::SixFaces, 4, 0, 4, 4, true);
 		}
 	}
@@ -1870,9 +1871,9 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 	for (auto& Face : Faces.Faces) Face = PixelsImage;
 	Faces.SourceChannelCount = 4;
 	auto* Cube = Make.operator()<DTextureCube>("Cube");
-	auto PreparedCubeSource = Durin::PrepareTextureCubeSource(Faces);
-	ASSERT_TRUE(PreparedCubeSource);
-	Cube->SetSource(std::move(*PreparedCubeSource));
+	Durin::FTextureSource PreparedCubeSource;
+	ASSERT_TRUE(PreparedCubeSource.InitCube(Faces));
+	Cube->SetSource(std::move(PreparedCubeSource));
 	Cube->SetBuildSettings(ETextureCubeSourceLayout::SixFaces, 4, 0, 4, 4, true);
 	ASSERT_TRUE(SavePackage(Cube->GetPackage()));
 	FVolumeTextureSourceData Voxels;
@@ -1904,9 +1905,9 @@ TEST_F(FCookFunctionalTests, CooksSavedFamiliesAndReusesValidatedOutputs)
 		.GammaSpace = Image::EImageGammaSpace::Linear}, FByteBuffer(HdrBytes.begin(), HdrBytes.end()));
 	ASSERT_TRUE(ImageResult2);
 	auto HdrImage = std::move(*ImageResult2);
-	auto HdrSource = PrepareTextureCubePanoramaSource(HdrImage.GetView(), 4, 0);
-	ASSERT_TRUE(HdrSource);
-	Environment->SetSource(std::move(*HdrSource));
+	FTextureSource HdrSource;
+	ASSERT_TRUE(HdrSource.InitLongLatCube(HdrImage.GetView(), 4));
+	Environment->SetSource(std::move(HdrSource));
 	Environment->SetBuildSettings(ETextureCubeSourceLayout::EquirectangularPanorama, 4, 0, 8, 4, false, ETextureCubeOutput::HDR);
 	ASSERT_TRUE(SavePackage(Environment->GetPackage()));
 	FPackagePath AliasPath;

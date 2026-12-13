@@ -28,50 +28,27 @@ namespace Durin
 		ETextureCubeOutput Output = ETextureCubeOutput::LDR;
 	};
 
-	struct FTextureCubePanoramaImage
-	{
-		FByteBuffer Pixels;
-		uint32 Width = 0;
-		uint32 Height = 0;
-		uint8 SourceChannelCount = 0;
-		bool bHasTransparency = false;
-	};
-
-	struct FTextureCubePanoramaFloatImage
-	{
-		std::vector<float> Pixels;
-		uint32 Width = 0;
-		uint32 Height = 0;
-	};
-
+	// The face collection must outlive the synchronous call. Panorama views retain
+	// shared, immutable storage, including when constructed from a temporary image.
 	struct FTextureCubeFacesBuildInput
 	{
-		FTextureCubeFaceImages FaceImages;
+		std::reference_wrapper<const FTextureCubeFaceImages> FaceImages;
 		FTextureCubeFacesBuildSettings Settings;
 	};
 
 	struct FTextureCubePanoramaBuildInput
 	{
-		std::variant<FTextureCubePanoramaImage, FTextureCubePanoramaFloatImage> Image;
+		Image::FImageView Image;
 		FTextureCubePanoramaBuildSettings Settings;
+		uint8 SourceChannelCount = 4;
+		bool bHasTransparency = false;
 	};
 
-	// Recipe alternatives borrow immutable pixels for one synchronous invocation.
-	struct FTextureCubeLDRBuildInput
-	{
-		std::reference_wrapper<const FTextureCubeFaceImages> FaceImages;
-		bool bSRGB = true;
-	};
-
-	struct FTextureCubePanoramaRecipe
-	{
-		std::reference_wrapper<const Image::FImage> Panorama;
-		FTextureCubePanoramaBuildSettings Settings;
-	};
+	using FTextureCubePixels = std::variant<FTextureCubePanoramaBuildInput, FTextureCubeFacesBuildInput>;
 
 	struct FTextureCubeBuildInput
 	{
-		std::variant<FTextureCubeLDRBuildInput, FTextureCubePanoramaRecipe> Pixels;
+		FTextureCubePixels Pixels;
 		ECookTargetPlatform TargetPlatform = GetHostCookPlatform();
 		ECookTargetProfile TargetProfile = ECookTargetProfile::Game;
 		std::function<bool()> ShouldCancel;

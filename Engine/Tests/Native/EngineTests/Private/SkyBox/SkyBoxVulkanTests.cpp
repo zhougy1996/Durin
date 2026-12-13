@@ -178,16 +178,21 @@ namespace
 			OutError = "Failed to read the panorama fixture.";
 			return false;
 		}
-		Durin::AssetForge::Builtins::FTextureCubePanoramaSourceData Panorama;
-		if (!Durin::AssetForge::Builtins::TranslateTextureCubePanoramaSource(
-				*EncodedBytes, Path.extension().generic_string(), Panorama, OutError))
+		auto Panorama = Durin::AssetForge::Builtins::TranslateTextureCubePanoramaSource(
+			*EncodedBytes, Path.extension().generic_string(), Settings);
+		if (!Panorama)
+		{
+			OutError = std::move(Panorama.error());
 			return false;
-		return std::visit([&](const auto& Source) {
-			auto Result = Durin::TextureCubeBuilder::ProjectEquirectangularTextureCube(
-				Source, {Settings.FaceDimension, Settings.ExposureEV}, OutSource);
-			if (!Result) OutError = Result.error().Diagnostic;
-			return Result.has_value();
-		}, Panorama);
+		}
+		auto Projected = Durin::TextureCubeBuilder::ProjectPanoramaToLDR(Panorama->Image, Settings);
+		if (!Projected)
+		{
+			OutError = std::move(Projected.error().Diagnostic);
+			return false;
+		}
+		OutSource = std::move(*Projected);
+		return true;
 	}
 } // namespace
 

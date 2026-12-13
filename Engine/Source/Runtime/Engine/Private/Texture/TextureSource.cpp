@@ -3,6 +3,8 @@
 #include "Texture/TextureSource.h"
 
 #include "Hash/XxHash.h"
+#include "RHIDefinitions.h"
+#include "Texture/TextureCubeData.h"
 
 #include "SourceBulkCompression.h"
 
@@ -10,23 +12,6 @@ namespace Durin
 {
 	namespace
 	{
-		auto BytesPerTexel(ETextureSourceFormat Format) -> uint32
-		{
-			switch (Format)
-			{
-			case ETextureSourceFormat::R8_UNORM: return 1;
-			case ETextureSourceFormat::RG8_UNORM:
-			case ETextureSourceFormat::R16_FLOAT:
-			case ETextureSourceFormat::G16_UNORM: return 2;
-			case ETextureSourceFormat::RGBA8:
-			case ETextureSourceFormat::R32_FLOAT: return 4;
-			case ETextureSourceFormat::RGBA16_FLOAT:
-			case ETextureSourceFormat::RGBA16_UNORM: return 8;
-			case ETextureSourceFormat::RGBA32_FLOAT: return 16;
-			default: return 0;
-			}
-		}
-
 		auto ToImageFormat(ETextureSourceFormat Format) -> Image::ERawImageFormat
 		{
 			switch (Format)
@@ -165,7 +150,8 @@ namespace Durin
 				for (uint32 LayerIndex = 0; LayerIndex < Layers.size(); ++LayerIndex)
 				{
 					const FTextureSourceLayer& Layer = Layers[LayerIndex];
-					if (BytesPerTexel(Layer.Format) == 0 || Layer.NumMips == 0)
+					const auto Format = ToImageFormat(Layer.Format);
+					if (Format == Image::ERawImageFormat::Invalid || Layer.NumMips == 0)
 						return false;
 					for (uint32 MipIndex = 0; MipIndex < Layer.NumMips; ++MipIndex)
 					{
@@ -175,7 +161,7 @@ namespace Durin
 							? std::max(1u, Block.Depth >> std::min(MipIndex, 31u)) : Block.Depth;
 						Image::FImageInfo ImageInfo{.Width = Width, .Height = Height,
 							.Depth = Depth, .SliceCount = Block.NumSlices,
-							.Format = ToImageFormat(Layer.Format),
+							.Format = Format,
 							.GammaSpace = ToImageGamma(GammaSpace)};
 						uint64 Size = 0;
 						if (!ImageInfo.GetByteSize(Size) || Offset > MaximumTextureSourceBytes
@@ -218,19 +204,6 @@ namespace Durin
 	}
 
 	auto FTextureSource::InitLayered(ETextureSourceKind InKind,
-		std::span<const FTextureSourceBlock> InBlocks,
-		std::span<const FTextureSourceLayer> InLayers,
-		ETextureSourceGammaSpace InGammaSpace,
-		FByteView DecodedPayload,
-		uint8 InSourceChannelCount, uint8 InTransparencyMask,
-		ETextureSourceCompression PreferredCompression) -> bool
-	{
-		return InitLayeredImpl(InKind, InBlocks, InLayers, InGammaSpace,
-			DecodedPayload, InSourceChannelCount, InTransparencyMask,
-			PreferredCompression);
-	}
-
-	auto FTextureSource::InitLayeredImpl(ETextureSourceKind InKind,
 		std::span<const FTextureSourceBlock> InBlocks,
 		std::span<const FTextureSourceLayer> InLayers,
 		ETextureSourceGammaSpace InGammaSpace,
@@ -290,74 +263,93 @@ namespace Durin
 		return true;
 	}
 
+	namespace
+	{
+		auto InitSingleImage(FTextureSource& Source, ETextureSourceKind Kind, const Image::FImageView& Image,
+			uint8 SourceChannelCount, uint8 TransparencyMask, ETextureSourceCompression Compression) -> bool
+		{
+			const auto& Info = Image.GetInfo();
+			if (!Image.IsValid() || Info.SliceCount != 1 || (Kind != ETextureSourceKind::Volume && Info.Depth != 1))
+				return false;
+
+			const FTextureSourceBlock Block{.Width = Info.Width, .Height = Info.Height, .Depth = Info.Depth};
+			const FTextureSourceLayer Layer{.Format = ToTextureFormat(Info.Format)};
+			return Source.InitLayered(Kind, std::span(&Block, 1), std::span(&Layer, 1),
+				ToTextureGamma(Info.GammaSpace), Image.GetPixels(), SourceChannelCount, TransparencyMask, Compression);
+		}
+
+		auto AreValidCubeFaces(const auto& Faces) -> bool
+		{
+			if (Faces.size() != TextureCubeFaceCount) return false;
+			const auto& Info = Faces.front().GetInfo();
+			if (Info.Width != Info.Height || Info.Depth != 1 || Info.SliceCount != 1)
+				return false;
+			for (const auto& Face : Faces)
+				if (!Face.IsValid() || Face.GetInfo() != Info) return false;
+			return Faces.front().GetPixels().size() <= MaximumTextureSourceBytes / TextureCubeFaceCount;
+		}
+
+		auto InitCubeFromValidatedFaces(FTextureSource& Source, const auto& Faces,
+			uint8 SourceChannelCount, uint8 TransparencyMask, ETextureSourceCompression Compression) -> bool
+		{
+			FByteBuffer Bytes;
+			Bytes.reserve(Faces.front().GetPixels().size() * TextureCubeFaceCount);
+			for (const auto& Face : Faces)
+			{
+				const auto Pixels = Face.GetPixels();
+				Bytes.insert(Bytes.end(), Pixels.begin(), Pixels.end());
+			}
+			const auto& Info = Faces.front().GetInfo();
+			const FTextureSourceBlock Block{.Width = Info.Width, .Height = Info.Height,
+				.NumSlices = TextureCubeFaceCount};
+			const FTextureSourceLayer Layer{.Format = ToTextureFormat(Info.Format)};
+			return Source.InitLayered(ETextureSourceKind::TextureCube,
+				std::span(&Block, 1), std::span(&Layer, 1), ToTextureGamma(Info.GammaSpace),
+				Bytes, SourceChannelCount, TransparencyMask, Compression);
+		}
+	}
+
 	auto FTextureSource::Init2D(Image::FImageView Image, uint8 InSourceChannelCount,
 		uint8 InTransparencyMask, ETextureSourceCompression PreferredCompression) -> bool
 	{
-		if (!Image.IsValid() || Image.GetInfo().Depth != 1
-			|| Image.GetInfo().SliceCount != 1) return false;
-		const FTextureSourceBlock Block{.Width = Image.GetInfo().Width,
-			.Height = Image.GetInfo().Height};
-		const FTextureSourceLayer Layer{.Format = ToTextureFormat(Image.GetInfo().Format)};
-		return InitLayeredImpl(ETextureSourceKind::Texture2D,
-			std::span(&Block, 1), std::span(&Layer, 1),
-			ToTextureGamma(Image.GetInfo().GammaSpace), Image.GetPixels(),
+		return InitSingleImage(*this, ETextureSourceKind::Texture2D, Image,
 			InSourceChannelCount, InTransparencyMask, PreferredCompression);
-	}
-
-	auto FTextureSource::InitCube(std::span<const Image::FImageView> Faces,
-		uint8 InSourceChannelCount, uint8 InTransparencyMask,
-		ETextureSourceCompression PreferredCompression) -> bool
-	{
-		if (Faces.size() != 6 || !Faces[0].IsValid()) return false;
-		const Image::FImageInfo Info = Faces[0].GetInfo();
-		if (Info.Width != Info.Height || Info.Depth != 1 || Info.SliceCount != 1)
-			return false;
-		FByteBuffer Bytes;
-		uint64 FaceSize = 0;
-		if (!Info.GetByteSize(FaceSize) || FaceSize > MaximumTextureSourceBytes / 6)
-			return false;
-		Bytes.reserve(static_cast<size_t>(FaceSize * 6));
-		for (const Image::FImageView& Face : Faces)
-		{
-			if (!Face.IsValid() || Face.GetInfo() != Info) return false;
-			const auto Pixels = Face.GetPixels();
-			Bytes.insert(Bytes.end(), Pixels.begin(), Pixels.end());
-		}
-		const FTextureSourceBlock Block{.Width = Info.Width, .Height = Info.Height,
-			.NumSlices = 6};
-		const FTextureSourceLayer Layer{.Format = ToTextureFormat(Info.Format)};
-		return InitLayeredImpl(ETextureSourceKind::TextureCube,
-			std::span(&Block, 1), std::span(&Layer, 1), ToTextureGamma(Info.GammaSpace),
-			Bytes, InSourceChannelCount, InTransparencyMask, PreferredCompression);
-	}
-
-	auto FTextureSource::InitVolume(Image::FImageView Image,
-		ETextureSourceCompression PreferredCompression) -> bool
-	{
-		if (!Image.IsValid() || Image.GetInfo().Depth == 0
-			|| Image.GetInfo().SliceCount != 1) return false;
-		const FTextureSourceBlock Block{.Width = Image.GetInfo().Width,
-			.Height = Image.GetInfo().Height, .Depth = Image.GetInfo().Depth};
-		const FTextureSourceLayer Layer{.Format = ToTextureFormat(Image.GetInfo().Format)};
-		return InitLayeredImpl(ETextureSourceKind::Volume,
-			std::span(&Block, 1), std::span(&Layer, 1),
-			ToTextureGamma(Image.GetInfo().GammaSpace), Image.GetPixels(), 0, 0,
-			PreferredCompression);
 	}
 
 	auto FTextureSource::InitLongLatCube(Image::FImageView Image,
 		uint8 InSourceChannelCount, uint8 InTransparencyMask,
 		ETextureSourceCompression PreferredCompression) -> bool
 	{
-		if (!Image.IsValid() || Image.GetInfo().Depth != 1
-			|| Image.GetInfo().SliceCount != 1) return false;
-		const FTextureSourceBlock Block{.Width = Image.GetInfo().Width,
-			.Height = Image.GetInfo().Height};
-		const FTextureSourceLayer Layer{.Format = ToTextureFormat(Image.GetInfo().Format)};
-		return InitLayeredImpl(ETextureSourceKind::LongLatCube,
-			std::span(&Block, 1), std::span(&Layer, 1),
-			ToTextureGamma(Image.GetInfo().GammaSpace), Image.GetPixels(),
+		return InitSingleImage(*this, ETextureSourceKind::LongLatCube, Image,
 			InSourceChannelCount, InTransparencyMask, PreferredCompression);
+	}
+
+	auto FTextureSource::InitVolume(Image::FImageView Image,
+		ETextureSourceCompression PreferredCompression) -> bool
+	{
+		return InitSingleImage(*this, ETextureSourceKind::Volume, Image, 0, 0, PreferredCompression);
+	}
+
+	auto FTextureCubeFaceImages::IsValid() const -> bool
+	{
+		const auto& Info = Faces.front().GetInfo();
+		return SourceChannelCount >= 1 && SourceChannelCount <= 4 && (TransparencyMask >> TextureCubeFaceCount) == 0
+			&& Info.Format == Image::ERawImageFormat::RGBA8 && Info.GammaSpace == Image::EImageGammaSpace::Unknown
+			&& AreValidCubeFaces(Faces);
+	}
+
+	auto FTextureSource::InitCube(const FTextureCubeFaceImages& Images) -> bool
+	{
+		return Images.IsValid() && InitCubeFromValidatedFaces(*this, Images.Faces,
+			Images.SourceChannelCount, Images.TransparencyMask, ETextureSourceCompression::Zstd);
+	}
+
+	auto FTextureSource::InitCube(std::span<const Image::FImageView> Faces,
+		uint8 InSourceChannelCount, uint8 InTransparencyMask,
+		ETextureSourceCompression PreferredCompression) -> bool
+	{
+		return InSourceChannelCount <= 4 && AreValidCubeFaces(Faces)
+			&& InitCubeFromValidatedFaces(*this, Faces, InSourceChannelCount, InTransparencyMask, PreferredCompression);
 	}
 
 	auto FTextureSource::Recompress(ETextureSourceCompression PreferredCompression) -> bool

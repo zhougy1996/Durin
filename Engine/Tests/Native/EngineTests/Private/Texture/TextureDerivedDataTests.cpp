@@ -10,6 +10,7 @@
 #include "TextureTestSupport.h"
 
 #include "Texture/TextureDerivedData.h"
+#include "Texture/TextureSource.h"
 #include "Runtime/Engine/Private/Texture/Texture2DSharedOutput.h"
 #include "Runtime/Engine/Private/Texture/TexturePlatformSharedOutput.h"
 #include "Runtime/Engine/Private/Texture/TextureDerivedDataKey.h"
@@ -726,6 +727,27 @@ TEST(FTextureDerivedDataTests, InputValidationRetainsSettingsAndMipContext)
 	EXPECT_EQ(Dimensions.error().Bytes, 32u);
 	EXPECT_EQ(Dimensions.error().Base.Width, 2u);
 	EXPECT_EQ(Dimensions.error().Actual.Width, 2u);
+}
+
+TEST(FTextureDerivedDataTests, SingleImageSourcesDistinguishVolumeDepthFromArraySlices)
+{
+	using namespace Durin;
+	auto Volume = Image::FImage::TryCreate({.Width = 1, .Height = 1, .Depth = 2,
+		.Format = Image::ERawImageFormat::G8}, FByteBuffer(2));
+	auto Array = Image::FImage::TryCreate({.Width = 1, .Height = 1, .SliceCount = 2,
+		.Format = Image::ERawImageFormat::G8}, FByteBuffer(2));
+	ASSERT_TRUE(Volume);
+	ASSERT_TRUE(Array);
+	FTextureSource Source;
+	ASSERT_TRUE(Source.InitVolume(Volume->GetView()));
+	EXPECT_EQ(Source.GetDepth(), 2u);
+	const auto Identity = Source.GetIdentity();
+	EXPECT_FALSE(Source.Init2D(Volume->GetView(), 1));
+	EXPECT_FALSE(Source.InitLongLatCube(Volume->GetView(), 1));
+	EXPECT_FALSE(Source.Init2D(Array->GetView(), 1));
+	EXPECT_FALSE(Source.InitLongLatCube(Array->GetView(), 1));
+	EXPECT_FALSE(Source.InitVolume(Array->GetView()));
+	EXPECT_EQ(Source.GetIdentity(), Identity);
 }
 
 TEST(FTextureDerivedDataTests, CubeCanonicalSourceIdentityIncludesFaceOrder)

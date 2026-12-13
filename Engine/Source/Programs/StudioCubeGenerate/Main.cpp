@@ -1,4 +1,6 @@
 #include "CoreMinimal.h"
+#include "Image/Image.h"
+#include "Serialization/SharedByteBuffer.h"
 #include "Texture/TextureCube.h"
 #include "Tasks/TaskScheduler.h"
 #include "Async/AsyncFileHandle.h"
@@ -24,12 +26,9 @@ namespace
 	constexpr uint32 CubeFaceDimension = 128;
 
 	// Preserve the Studio source recipe independently of runtime sky evaluation.
-	auto MakeStudioPanorama(bool bNeutral) -> FTextureCubePanoramaFloatImage
+	auto MakeStudioPanorama(bool bNeutral) -> Image::FImageView
 	{
-		FTextureCubePanoramaFloatImage Panorama;
-		Panorama.Width = PanoramaWidth;
-		Panorama.Height = PanoramaHeight;
-		Panorama.Pixels.resize(PanoramaWidth * PanoramaHeight * 3);
+		FByteBuffer Pixels(PanoramaWidth * PanoramaHeight * 4 * sizeof(float));
 		const auto KeyDirection = Math::Normalize(FVector3f(-0.4f, 0.5f, 0.75f));
 		for (uint32 Y = 0; Y < PanoramaHeight; ++Y)
 		{
@@ -46,13 +45,13 @@ namespace
 				// Preserve the studio's luminance and soft directional variation without a color cast.
 				const float Luminance = Math::Dot(StudioColor, FVector3f(.2126f, .7152f, .0722f));
 				const auto Color = bNeutral ? FVector3f(Luminance, Luminance, Luminance) : StudioColor;
-				const size_t Index = (Y * PanoramaWidth + X) * 3;
-				Panorama.Pixels[Index] = Color.x;
-				Panorama.Pixels[Index + 1] = Color.y;
-				Panorama.Pixels[Index + 2] = Color.z;
+				const float Pixel[]{Color.x, Color.y, Color.z, 1.0f};
+				std::memcpy(Pixels.data() + (Y * PanoramaWidth + X) * sizeof(Pixel), Pixel, sizeof(Pixel));
 			}
 		}
-		return Panorama;
+		return {{.Width = PanoramaWidth, .Height = PanoramaHeight,
+			.Format = Image::ERawImageFormat::RGBA32F, .GammaSpace = Image::EImageGammaSpace::Linear},
+			FSharedByteBuffer::Take(std::move(Pixels))};
 	}
 
 	// Drain asset compilation before shutting down its scheduler.
@@ -121,10 +120,8 @@ auto main(int Count, char** Args) -> int
 	Package->MarkDirty();
 	Package->MarkAsNewlyCreated();
 
-	FTextureCubeBuildRequest Request;
-	Request.Input = FTextureCubePanoramaBuildInput{MakeStudioPanorama(bNeutral),
-		{.FaceDimension = CubeFaceDimension, .Output = ETextureCubeOutput::HDR}};
-	const auto Built = Cube->CachePlatformData(Request, {});
+	const auto Built = Cube->CachePlatformData({.Input = FTextureCubePanoramaBuildInput{MakeStudioPanorama(bNeutral),
+		{.FaceDimension = CubeFaceDimension, .Output = ETextureCubeOutput::HDR}}});
 	if (!Built)
 	{
 		std::cerr << FormatTextureBuildOperationError(Built.error());

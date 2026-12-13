@@ -20,22 +20,22 @@ namespace Durin
 		FTextureCubeFaceImages Projected;
 		const FTextureCubeFaceImages* Faces;
 		bool bSRGB = true;
-		if (const auto* Input = std::get_if<FTextureCubePanoramaRecipe>(&Request.Pixels))
+		if (const auto* Input = std::get_if<FTextureCubePanoramaBuildInput>(&Request.Pixels))
 		{
 			if (Input->Settings.Output == ETextureCubeOutput::HDR)
-				return TextureCubeBuilder::BuildHDRTextureCube(Input->Panorama.get(), Input->Settings, Request.ShouldCancel);
+				return TextureCubeBuilder::BuildHDRTextureCube(Input->Image, Input->Settings, Request.ShouldCancel);
 			if (Input->Settings.Output != ETextureCubeOutput::LDR)
 				return std::unexpected("Invalid cube output.");
-			auto Result = TextureCubeBuilder::ProjectPanoramaToLDR(Input->Panorama.get(), Input->Settings, Request.ShouldCancel);
+			auto Result = TextureCubeBuilder::ProjectPanoramaToLDR(Input->Image, Input->Settings, Request.ShouldCancel);
 			if (!Result) return std::unexpected(std::move(Result.error().Diagnostic));
 			Projected = std::move(*Result);
 			Faces = &Projected;
 		}
 		else
 		{
-			const auto& InputFaces = std::get<FTextureCubeLDRBuildInput>(Request.Pixels);
+			const auto& InputFaces = std::get<FTextureCubeFacesBuildInput>(Request.Pixels);
 			Faces = &InputFaces.FaceImages.get();
-			bSRGB = InputFaces.bSRGB;
+			bSRGB = InputFaces.Settings.bSRGB;
 		}
 		const auto& SourceData = *Faces;
 		if (!SourceData.IsValid()) return std::unexpected("TextureCube canonical build request is invalid.");

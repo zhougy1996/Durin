@@ -290,8 +290,17 @@ namespace Durin::Image
 	TEST(FImageDecoderTests, DecodesOldAndNewRadianceScanlinesToLinearFloat)
 	{
 		const Durin::FByteBuffer OldFixture = MakeOldRadianceFixture();
+		const auto CheckRGBA = [](FByteView Encoded, const FDecodedFloatImage& RGB) {
+			auto Direct = DecodeRadianceRGBA32FFromMemory(Encoded);
+			ASSERT_TRUE(Direct) << ToString(Direct.error());
+			auto Reference = RGB.ToImage();
+			ASSERT_TRUE(Reference);
+			EXPECT_EQ(Direct->GetInfo(), Reference->GetInfo());
+			EXPECT_TRUE(std::ranges::equal(Direct->GetPixels(), Reference->GetPixels()));
+		};
 		auto Image = DecodeRadianceHDRFromMemory(OldFixture);
 		ASSERT_TRUE(Image) << ToString(Image.error());
+		CheckRGBA(OldFixture, *Image);
 		ASSERT_EQ(Image->Pixels.size(), 6u);
 		EXPECT_EQ(Image->Width, 2u);
 		EXPECT_EQ(Image->Height, 1u);
@@ -305,6 +314,7 @@ namespace Durin::Image
 		const Durin::FByteBuffer NewFixture = MakeNewRadianceFixture();
 		Image = DecodeRadianceHDRFromMemory(NewFixture);
 		ASSERT_TRUE(Image) << ToString(Image.error());
+		CheckRGBA(NewFixture, *Image);
 		ASSERT_EQ(Image->Pixels.size(), 24u);
 		for (size_t Pixel = 0; Pixel < 8; ++Pixel)
 		{

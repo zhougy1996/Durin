@@ -335,8 +335,9 @@ the shared usage, compression quality and alpha mip enums. `Texture2DData.h`
 defines CPU platform mips. `Texture2DBuildTypes.h` exposes recipe values, while
 `Texture2DBuild.h` owns requests, cache identity, persistence controls and
 observations. Texture recipes return `std::expected<Product, Error>` with owned
-recipe products. Detached Cube builds return platform data alone. The request
-retains ownership of decoded pixels and import metadata.
+recipe products. Detached Cube builds return platform data alone. Cube requests
+borrow six immutable faces for the synchronous call or retain a shared panorama
+view. Cache work takes its own source snapshot before dispatch.
 Texture2D input validation uses `FTexture2DInputError`, recipe failures use
 `FTexture2DBuildError`, and Cube/Volume failures use `FTextureBuildError` with
 their recipe stage and diagnostic. Pure recipes and source preparation do not log.

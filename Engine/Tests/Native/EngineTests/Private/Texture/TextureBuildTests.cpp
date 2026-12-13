@@ -1575,7 +1575,7 @@ TEST(FTextureCubeTests, RecipeReturnsValuesAndOwnedDiagnostics)
 	FCacheLogCapture BuildLog("TextureCompressor");
 	Durin::FTextureCubeFaceImages Faces;
 	const Durin::FTextureCubeBuildInput LDRRequest{
-		.Pixels = Durin::FTextureCubeLDRBuildInput{.FaceImages = std::cref(Faces)}};
+		.Pixels = Durin::FTextureCubeFacesBuildInput{.FaceImages = std::cref(Faces)}};
 	const auto InvalidLDR = Durin::BuildTextureCube(LDRRequest);
 	ASSERT_FALSE(InvalidLDR);
 	EXPECT_EQ(InvalidLDR.error(), "TextureCube canonical build request is invalid.");
@@ -1583,8 +1583,8 @@ TEST(FTextureCubeTests, RecipeReturnsValuesAndOwnedDiagnostics)
 
 	BuildLog.Reset();
 	const Durin::Image::FImage InvalidPanorama;
-	const auto InvalidHDR = Durin::BuildTextureCube({.Pixels = Durin::FTextureCubePanoramaRecipe{
-		.Panorama = std::cref(InvalidPanorama), .Settings = {.FaceDimension = 1, .Output = Durin::ETextureCubeOutput::HDR}}});
+	const auto InvalidHDR = Durin::BuildTextureCube({.Pixels = Durin::FTextureCubePanoramaBuildInput{
+		.Image = InvalidPanorama.GetView(), .Settings = {.FaceDimension = 1, .Output = Durin::ETextureCubeOutput::HDR}}});
 	ASSERT_FALSE(InvalidHDR);
 	EXPECT_EQ(InvalidHDR.error(), "HDR cube requires a single linear RGBA32F panorama.");
 	EXPECT_TRUE(BuildLog.empty());
@@ -1608,8 +1608,8 @@ TEST(FTextureCubeTests, RecipeReturnsValuesAndOwnedDiagnostics)
 		.Format = Durin::Image::ERawImageFormat::RGBA32F,
 		.GammaSpace = Durin::Image::EImageGammaSpace::Linear}, Durin::FByteBuffer(4 * 2 * 16));
 	ASSERT_TRUE(Panorama);
-	auto HDR = Durin::BuildTextureCube({.Pixels = Durin::FTextureCubePanoramaRecipe{
-		.Panorama = std::cref(*Panorama), .Settings = {.FaceDimension = 1, .Output = Durin::ETextureCubeOutput::HDR}}});
+	auto HDR = Durin::BuildTextureCube({.Pixels = Durin::FTextureCubePanoramaBuildInput{
+		.Image = Panorama->GetView(), .Settings = {.FaceDimension = 1, .Output = Durin::ETextureCubeOutput::HDR}}});
 	ASSERT_TRUE(HDR);
 	EXPECT_TRUE(HDR->IsValid());
 	EXPECT_TRUE(BuildLog.empty());

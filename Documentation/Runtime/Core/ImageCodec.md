@@ -45,7 +45,11 @@ duplicate system-error field.
 Local `ToString` overloads in `ImageDecoder.cpp` are the presentation adapters.
 Import and thumbnail contracts that still expose strings call them explicitly.
 Grayscale PNG returns `expected<FDecodedGrayscale16Image, FGrayscale16DecodeError>`;
-Radiance returns `expected<FDecodedFloatImage, FRadianceHDRDecodeError>`.
+The Radiance RGB APIs return `expected<FDecodedFloatImage, FRadianceHDRDecodeError>`.
+`DecodeRadianceRGBA32FFromMemory` uses the same scanline decoder to write
+linear pixels with alpha one directly into an immutable `FImage`. This avoids
+a separate full-size RGB allocation. The RGBA32F path also enforces the
+`FImage` byte limit before allocating.
 Their format-specific codes distinguish malformed headers, unsupported encoding,
 limit failures and truncated packets. Errors retain encoded byte count, decoded
 dimensions, caller limits, owned filename and an optional native file cause;

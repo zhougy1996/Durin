@@ -15,10 +15,10 @@ namespace Durin::DerivedData { class FRequestOwner; }
 
 namespace Durin
 {
-	// Engine-owned input and cache policy for detached construction.
+	// Synchronous source views and cache policy. No borrowed faces escape the call.
 	struct FTextureCubeBuildRequest
 	{
-		std::variant<FTextureCubeFacesBuildInput, FTextureCubePanoramaBuildInput> Input;
+		FTextureCubePixels Input;
 		ECookTargetPlatform TargetPlatform = GetHostCookPlatform();
 		ECookTargetProfile TargetProfile = ECookTargetProfile::Game;
 		bool bPersistDerivedData = true;

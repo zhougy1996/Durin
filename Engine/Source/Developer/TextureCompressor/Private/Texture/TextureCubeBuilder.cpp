@@ -11,11 +11,12 @@ namespace Durin::TextureCubeBuilder
 		constexpr uint32 HDRChannelCount = 3;
 		constexpr double Pi = 3.1415926535897932384626433832795;
 
-		// Borrows either packed RGB floats or canonical RGBA32F bytes. Alpha is ignored.
+		// Samples the RGB channels of a linear RGBA32F view.
 		struct FReadOnlyHDRPanorama
 		{
 			FByteView Pixels;
-			uint32 Width, Height, PixelStride;
+			uint32 Width, Height;
+			static constexpr uint32 PixelStride = 4;
 
 			auto GetChannel(size_t Pixel, uint32 Channel) const -> float
 			{
@@ -33,11 +34,6 @@ namespace Durin::TextureCubeBuilder
 				return false;
 			}
 		};
-
-		auto ReadHDRPanorama(const FTextureCubePanoramaFloatImage& Panorama) -> FReadOnlyHDRPanorama
-		{
-			return {std::as_bytes(std::span(Panorama.Pixels)), Panorama.Width, Panorama.Height, HDRChannelCount};
-		}
 
 		struct FBilinearSample
 		{
@@ -90,25 +86,8 @@ namespace Durin::TextureCubeBuilder
 			return std::clamp(Numerator / Denominator, 0.0, 1.0);
 		}
 
-		auto ValidateLDRPanorama(FByteView Pixels, uint32 Width, uint32 Height) -> std::expected<void, FTextureCompressorDiagnostic>
-		{
-			const uint64 PixelCount = static_cast<uint64>(Width) * Height;
-			if (PixelCount > std::numeric_limits<size_t>::max() / LDRChannelCount
-				|| Pixels.size() != static_cast<size_t>(PixelCount) * LDRChannelCount)
-			{
-				return std::unexpected(FTextureCompressorDiagnostic{"LDR panorama pixel storage does not match its dimensions.", ETextureCubeValidationError::PixelStorage});
-			}
-			return {};
-		}
-
 		auto ValidateHDRPanorama(const FReadOnlyHDRPanorama& Panorama) -> std::expected<void, FTextureCompressorDiagnostic>
 		{
-			const uint64 PixelCount = static_cast<uint64>(Panorama.Width) * Panorama.Height;
-			if (PixelCount > std::numeric_limits<size_t>::max() / Panorama.PixelStride
-				|| Panorama.Pixels.size() / sizeof(float) != static_cast<size_t>(PixelCount) * Panorama.PixelStride)
-			{
-				return std::unexpected(FTextureCompressorDiagnostic{"HDR panorama pixel storage does not match its dimensions.", ETextureCubeValidationError::PixelStorage});
-			}
 			if (Panorama.AnyRGBChannel([](float Value) { return !std::isfinite(Value) || Value < 0.0f; }))
 			{
 				return std::unexpected(FTextureCompressorDiagnostic{"HDR panorama contains a negative or nonfinite channel.", ETextureCubeValidationError::InvalidRadiance});
@@ -184,32 +163,40 @@ namespace Durin::TextureCubeBuilder
 
 	auto ValidatePanorama(const FTextureCubePanoramaBuildInput& Input) -> std::string
 	{
+		const auto& Info = Input.Image.GetInfo();
 		const auto& Settings = Input.Settings;
-		const auto* Float = std::get_if<FTextureCubePanoramaFloatImage>(&Input.Image);
+		if (!Input.Image.IsValid() || Info.Depth != 1 || Info.SliceCount != 1
+			|| !Input.SourceChannelCount || Input.SourceChannelCount > 4)
+			return "Invalid TextureCube panorama image.";
+		const bool Float = Info.Format == Image::ERawImageFormat::RGBA32F;
+		if (Float)
+		{
+			if (Info.GammaSpace != Image::EImageGammaSpace::Linear || Input.SourceChannelCount != 4 || Input.bHasTransparency)
+				return "Float panoramas require opaque linear RGBA32F.";
+		}
+		else if (Info.Format != Image::ERawImageFormat::RGBA8 || Info.GammaSpace != Image::EImageGammaSpace::SRGB)
+			return "LDR panoramas require sRGB RGBA8.";
+
 		if (Settings.Output == ETextureCubeOutput::HDR)
 		{
 			if (!Float) return "HDR cube output requires a linear float panorama.";
-			auto Valid = ValidateHDRTextureCubePanorama(ReadHDRPanorama(*Float), Settings);
+			auto Valid = ValidateHDRTextureCubePanorama({Input.Image.GetPixels(), Info.Width, Info.Height}, Settings);
 			return Valid ? std::string{} : std::move(Valid.error().Diagnostic);
 		}
 		if (Settings.Output != ETextureCubeOutput::LDR) return "TextureCube output range is invalid.";
-		return std::visit([&](const auto& Image) -> std::string {
-			uint32 Dimension = 0;
-			if (auto Valid = ValidateEquirectangularTextureCubeProjection(Image.Width, Image.Height,
-				{Settings.FaceDimension, Settings.ExposureEV}, Float != nullptr, Dimension); !Valid)
+		uint32 Dimension = 0;
+		if (auto Valid = ValidateEquirectangularTextureCubeProjection(Info.Width, Info.Height,
+			{Settings.FaceDimension, Settings.ExposureEV}, Float, Dimension); !Valid)
+			return std::move(Valid.error().Diagnostic);
+		if (Float)
+		{
+			if (auto Valid = ValidateHDRPanorama({Input.Image.GetPixels(), Info.Width, Info.Height}); !Valid)
 				return std::move(Valid.error().Diagnostic);
-			if constexpr (std::is_same_v<std::decay_t<decltype(Image)>, FTextureCubePanoramaFloatImage>)
-			{
-				if (auto Valid = ValidateHDRPanorama(ReadHDRPanorama(Image)); !Valid)
-					return std::move(Valid.error().Diagnostic);
-			}
-			else if (auto Valid = ValidateLDRPanorama(Image.Pixels, Image.Width, Image.Height); !Valid)
-				return std::move(Valid.error().Diagnostic);
-			return {};
-		}, Input.Image);
+		}
+		return {};
 	}
 
-	auto BuildHDRTextureCube(const Image::FImage& Panorama,
+	auto BuildHDRTextureCube(const Image::FImageView& Panorama,
 		const FTextureCubePanoramaBuildSettings& Settings, std::function<bool()> ShouldCancel) -> std::expected<FTextureCubePlatformData, std::string>
 	{
 		if (ShouldCancel && ShouldCancel()) return std::unexpected("Texture build cancelled.");
@@ -220,7 +207,7 @@ namespace Durin::TextureCubeBuilder
 			return std::unexpected(std::string("HDR cube requires a single linear RGBA32F panorama."));
 		}
 		const FReadOnlyHDRPanorama Input{Panorama.GetPixels(), Panorama.GetInfo().Width,
-			Panorama.GetInfo().Height, LDRChannelCount};
+			Panorama.GetInfo().Height};
 		if (auto Result = ValidateHDRTextureCubePanorama(Input, Settings); !Result)
 		{
 			return std::unexpected(std::move(Result.error().Diagnostic));
@@ -338,7 +325,6 @@ namespace Durin::TextureCubeBuilder
 		uint32 FaceDimension = 0;
 		if (auto Result = ValidateEquirectangularTextureCubeProjection(
 			Width, Height, Settings, false, FaceDimension); !Result) return std::unexpected(std::move(Result.error()));
-		if (auto Result = ValidateLDRPanorama(Pixels, Width, Height); !Result) return std::unexpected(std::move(Result.error()));
 
 		return ProjectPanorama(Width, Height, FaceDimension, ShouldCancel,
 			[&](const FBilinearSample& Sample, std::byte* Destination) -> std::expected<void, FTextureCompressorDiagnostic> {
@@ -392,7 +378,7 @@ namespace Durin::TextureCubeBuilder
 			});
 	}
 
-	auto ProjectPanoramaToLDR(const Image::FImage& Panorama, const FTextureCubePanoramaBuildSettings& Settings,
+	auto ProjectPanoramaToLDR(const Image::FImageView& Panorama, const FTextureCubePanoramaBuildSettings& Settings,
 		const std::function<bool()>& ShouldCancel) -> std::expected<FTextureCubeFaceImages, FTextureCompressorDiagnostic>
 	{
 		const auto& Info = Panorama.GetInfo();
@@ -402,30 +388,8 @@ namespace Durin::TextureCubeBuilder
 			if (Info.Format == Image::ERawImageFormat::RGBA8 && Info.GammaSpace == Image::EImageGammaSpace::SRGB)
 				return ProjectRGBA8(Panorama.GetPixels(), Info.Width, Info.Height, Projection, ShouldCancel);
 			if (Info.Format == Image::ERawImageFormat::RGBA32F && Info.GammaSpace == Image::EImageGammaSpace::Linear)
-				return ProjectFloat({Panorama.GetPixels(), Info.Width, Info.Height, 4}, Projection, ShouldCancel);
+				return ProjectFloat({Panorama.GetPixels(), Info.Width, Info.Height}, Projection, ShouldCancel);
 		}
 		return std::unexpected(FTextureCompressorDiagnostic{"Unsupported panorama source format."});
-	}
-
-	auto ProjectEquirectangularTextureCube(const FTextureCubePanoramaImage& Panorama,
-		const FEquirectangularTextureCubeProjectionSettings& Settings,
-		FTextureCubeFaceImages& OutSourceData) -> std::expected<void, FTextureCompressorDiagnostic>
-	{
-		OutSourceData = {};
-		auto Projected = ProjectRGBA8(Panorama.Pixels, Panorama.Width, Panorama.Height, Settings, {});
-		if (!Projected) return std::unexpected(std::move(Projected.error()));
-		OutSourceData = std::move(*Projected);
-		return {};
-	}
-
-	auto ProjectEquirectangularTextureCube(const FTextureCubePanoramaFloatImage& Panorama,
-		const FEquirectangularTextureCubeProjectionSettings& Settings,
-		FTextureCubeFaceImages& OutSourceData) -> std::expected<void, FTextureCompressorDiagnostic>
-	{
-		OutSourceData = {};
-		auto Projected = ProjectFloat(ReadHDRPanorama(Panorama), Settings, {});
-		if (!Projected) return std::unexpected(std::move(Projected.error()));
-		OutSourceData = std::move(*Projected);
-		return {};
 	}
 }

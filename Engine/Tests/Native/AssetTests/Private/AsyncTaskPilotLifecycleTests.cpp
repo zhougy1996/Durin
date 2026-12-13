@@ -17,6 +17,7 @@
 #include "Texture/TextureDerivedDataBuild.h"
 #include "DerivedDataCache/DerivedDataCache.h"
 #include "Texture/TextureCube.h"
+#include "Texture/TextureSource.h"
 #include "StaticMesh/StaticMeshCompilation.h"
 #include "Physics/PhysicsMeshCompilation.h"
 #include "StaticMesh/StaticMeshCompilationTestSupport.h"
@@ -264,9 +265,9 @@ namespace
 					ASSERT_TRUE(Image);
 					Face = std::move(*Image);
 				}
-				auto Source = PrepareTextureCubeSource(Faces);
-				ASSERT_TRUE(Source);
-				Cubes[Index]->SetSource(std::move(*Source));
+				FTextureSource Source;
+				ASSERT_TRUE(Source.InitCube(Faces));
+				Cubes[Index]->SetSource(std::move(Source));
 				Cubes[Index]->SetBuildSettings(ETextureCubeSourceLayout::SixFaces, 0, 0.0f, 4, 4, true);
 			}
 			else
@@ -277,15 +278,15 @@ namespace
 					.GammaSpace = HDR ? Image::EImageGammaSpace::Linear : Image::EImageGammaSpace::Unknown},
 					FByteBuffer(8 * 4 * (HDR ? 16 : 4), HDR ? std::byte{0} : std::byte{255}));
 				ASSERT_TRUE(Image);
-				auto Source = PrepareTextureCubePanoramaSource(Image->GetView(), 4, 0);
-				ASSERT_TRUE(Source);
+				FTextureSource Source;
+				ASSERT_TRUE(Source.InitLongLatCube(Image->GetView(), 4));
 				if (HDR)
 				{
-					Source->ReleaseSourceMemory();
-					HDRProbe = Testing::AttachBuildSourceReadProbe(*Source, Source->GetBulkData(), "Payload");
+					Source.ReleaseSourceMemory();
+					HDRProbe = Testing::AttachBuildSourceReadProbe(Source, Source.GetBulkData(), "Payload");
 					ASSERT_TRUE(HDRProbe);
 				}
-				Cubes[Index]->SetSource(std::move(*Source));
+				Cubes[Index]->SetSource(std::move(Source));
 				Cubes[Index]->SetBuildSettings(ETextureCubeSourceLayout::EquirectangularPanorama,
 					2, 0.0f, 8, 4, !HDR, HDR ? ETextureCubeOutput::HDR : ETextureCubeOutput::LDR);
 			}
@@ -541,9 +542,9 @@ namespace
 		for (auto& Face : HeldFaces.Faces)
 			Face = Image::FImage::TryCreate({.Width = 4, .Height = 4,
 				.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(64, std::byte{255})).value();
-		auto HeldCubeSource = PrepareTextureCubeSource(HeldFaces);
-		ASSERT_TRUE(HeldCubeSource);
-		HeldCube->SetSource(std::move(*HeldCubeSource));
+		FTextureSource HeldCubeSource;
+		ASSERT_TRUE(HeldCubeSource.InitCube(HeldFaces));
+		HeldCube->SetSource(std::move(HeldCubeSource));
 		HeldCube->SetBuildSettings(ETextureCubeSourceLayout::SixFaces, 0, 0.0f, 4, 4, true);
 		HeldCube->BeginCachePlatformData();
 		// Texture and mesh reads occupy both cache workers. The cube read remains queued.

@@ -15,6 +15,7 @@
 namespace Durin
 {
 	class DTexture;
+	struct FTextureCubeFaceImages;
 	inline constexpr uint32 TextureSourceSchemaVersion = 3;
 	inline constexpr uint64 MaximumTextureSourceBytes = 512ull * 1024ull * 1024ull;
 
@@ -207,6 +208,8 @@ namespace Durin
 		ENGINE_API auto Init2D(Image::FImageView Image, uint8 InSourceChannelCount,
 			uint8 InTransparencyMask = 0,
 			ETextureSourceCompression PreferredCompression = ETextureSourceCompression::Zstd) -> bool;
+		// Imported faces require RGBA8 with Unknown gamma and valid import metadata.
+		ENGINE_API auto InitCube(const FTextureCubeFaceImages& Images) -> bool;
 		ENGINE_API auto InitCube(std::span<const Image::FImageView> Faces,
 			uint8 InSourceChannelCount, uint8 InTransparencyMask = 0,
 			ETextureSourceCompression PreferredCompression = ETextureSourceCompression::Zstd) -> bool;
@@ -246,13 +249,6 @@ namespace Durin
 		friend class DTexture;
 		friend struct TDStructOpsTraits<FTextureSource>;
 		auto BindOwner(DTexture* InOwner) -> void { Owner = InOwner; }
-		ENGINE_API auto InitLayeredImpl(ETextureSourceKind InKind,
-			std::span<const FTextureSourceBlock> InBlocks,
-			std::span<const FTextureSourceLayer> InLayers,
-			ETextureSourceGammaSpace InGammaSpace,
-			FByteView DecodedPayload,
-			uint8 InSourceChannelCount, uint8 InTransparencyMask,
-			ETextureSourceCompression PreferredCompression) -> bool;
 		auto InvalidateMipData() const -> void
 		{
 			const std::shared_ptr<FMipDataState> State = MipDataState;

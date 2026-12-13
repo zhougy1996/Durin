@@ -16,6 +16,7 @@
 #include "SceneTestAccess.h"
 #include "Resources/EnvironmentLightingResources.h"
 #include "Texture/TextureCube.h"
+#include "Texture/TextureSource.h"
 #include <glm/gtc/packing.hpp>
 #include <gtest/gtest.h>
 
@@ -200,10 +201,10 @@ TEST(FMetalSkyLightingTests, CapturedAndSpecifiedSourcesMatchEnergyAcrossBackend
         auto Panorama=Image::FImage::TryCreate({.Width=8,.Height=4,
             .Format=Image::ERawImageFormat::RGBA32F,.GammaSpace=Image::EImageGammaSpace::Linear},std::move(Bytes));
         ASSERT_TRUE(Panorama);
-        auto Source=PrepareTextureCubePanoramaSource(Panorama->GetView(),4,0);
-        ASSERT_TRUE(Source) << Source.error();
+        FTextureSource Source;
+        ASSERT_TRUE(Source.InitLongLatCube(Panorama->GetView(), 4));
         auto* Cube=NewObject<DTextureCube>(World,"SpecifiedSkyCube");
-        Cube->SetSource(std::move(*Source));
+        Cube->SetSource(std::move(Source));
         Cube->SetBuildSettings(ETextureCubeSourceLayout::EquirectangularPanorama,32,0,8,4,false,ETextureCubeOutput::HDR);
         Cube->BeginCachePlatformData();
         ASSERT_TRUE(Cube->FinishCachePlatformData());

@@ -135,9 +135,9 @@ namespace Durin::TexturePrivate
 					if (LongLat) Panorama = std::move(*Image); else Faces.Faces[Index] = std::move(*Image);
 				}
 				Faces.SourceChannelCount = static_cast<uint8>(Channels); Faces.TransparencyMask = static_cast<uint8>(Transparency);
-				FTextureCubeBuildInput Request{.Pixels = FTextureCubeLDRBuildInput{.FaceImages = std::cref(Faces), .bSRGB = Options->bSRGB},
+				FTextureCubeBuildInput Request{.Pixels = FTextureCubeFacesBuildInput{std::cref(Faces), {Options->bSRGB}},
 					.TargetPlatform = Options->TargetPlatform, .TargetProfile = Options->TargetProfile};
-				if (LongLat) Request.Pixels = FTextureCubePanoramaRecipe{std::cref(Panorama),
+				if (LongLat) Request.Pixels = FTextureCubePanoramaBuildInput{Panorama.GetView(),
 					{Options->FaceDimension, Options->ExposureEV, Options->Output}};
 				Request.ShouldCancel = [&Context] { return Context.IsCanceled(); };
 				auto Built = Module->BuildTextureCube(Request);

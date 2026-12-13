@@ -11,19 +11,14 @@ namespace Durin::AssetForge::Builtins
 	using FTextureCubeImportSettings = FTextureCubeFacesBuildSettings;
 	using FTextureCubePanoramaImportSettings =
 		FTextureCubePanoramaBuildSettings;
-	using FTextureCubePanoramaSourceData = std::variant<
-		FTextureCubePanoramaImage,
-		FTextureCubePanoramaFloatImage>;
 	ASSETFORGEBUILTINS_API auto IsTextureCubeFaceSourceExtension(
 		std::string_view Extension) -> bool;
 	ASSETFORGEBUILTINS_API auto IsTextureCubePanoramaSourceExtension(
 		std::string_view Extension) -> bool;
 
-	ASSETFORGEBUILTINS_API auto TranslateTextureCubePanoramaSource(
-		FByteView EncodedBytes,
-		std::string_view ExtensionHint,
-		FTextureCubePanoramaSourceData& OutSource,
-		std::string& OutError) -> bool;
+	ASSETFORGEBUILTINS_API auto TranslateTextureCubePanoramaSource(FByteView EncodedBytes,
+		std::string_view ExtensionHint, const FTextureCubePanoramaImportSettings& Settings)
+		-> std::expected<FTextureCubePanoramaBuildInput, std::string>;
 	ASSETFORGEBUILTINS_API auto TranslateTextureCubeFaceSources(
 		const std::array<FByteView, TextureCubeFaceCount>& EncodedFaces,
 		FTextureCubeFaceImages& OutSource,

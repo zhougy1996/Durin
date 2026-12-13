@@ -124,6 +124,9 @@ namespace Durin::Image
 	CORE_API auto DecodeGrayscale16PngFromFile(
 		std::string_view FilePath,
 		const FImageDecodeLimits& Limits = {}) -> std::expected<FDecodedGrayscale16Image, FGrayscale16DecodeError>;
+	// Decodes straight into linear RGBA32F storage with alpha one.
+	[[nodiscard]] CORE_API auto DecodeRadianceRGBA32FFromMemory(FByteView EncodedBytes, const FRadianceHDRDecodeLimits& Limits = {})
+		-> std::expected<FImage, FRadianceHDRDecodeError>;
 	CORE_API auto DecodeRadianceHDRFromMemory(FByteView EncodedBytes, const FRadianceHDRDecodeLimits& Limits = {})
 		-> std::expected<FDecodedFloatImage, FRadianceHDRDecodeError>;
 	CORE_API auto DecodeRadianceHDRFromFile(std::string_view FilePath, const FRadianceHDRDecodeLimits& Limits = {})
