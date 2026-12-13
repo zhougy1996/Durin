@@ -29,7 +29,6 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialFunction.h"
-#include "Materials/MaterialParameterCollection.h"
 #include "StaticMesh/StaticMesh.h"
 #include "Misc/Paths.h"
 #include "Misc/MountPathTestSupport.h"

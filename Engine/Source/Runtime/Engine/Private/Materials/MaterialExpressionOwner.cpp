@@ -9,7 +9,6 @@
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "MaterialExpressionOwnership.h"
 #include "Materials/MaterialExpressionEditing.h"
-#include "Materials/MaterialExpressionBuild.h"
 #include "Materials/MaterialFunctionInterface.h"
 
 #include "Asset/Asset.h"

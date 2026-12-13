@@ -6,6 +6,7 @@
 #include "DynamicRHI.h"
 #include "Components/SplineMeshComponent.h"
 #include "Materials/ObjectCacheContext.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Physics/BodySetup.h"
 #include "StaticMesh/StaticMeshRenderStateRecreateContext.h"
 #include "Asset/AssetCompilingManager.h"

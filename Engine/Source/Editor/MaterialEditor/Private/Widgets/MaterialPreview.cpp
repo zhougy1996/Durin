@@ -1,4 +1,5 @@
 #include "StaticMesh/StaticMeshCompilation.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Widgets/MaterialPreview.h"
 #include "Widgets/MaterialPreviewFraming.h"
 #include "Graph/MaterialExpressionParameters.h"

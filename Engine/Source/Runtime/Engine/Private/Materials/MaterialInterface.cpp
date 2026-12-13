@@ -1,5 +1,6 @@
 #include "MaterialShaderReload.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionEditing.h"
@@ -371,6 +372,8 @@ namespace Durin
 			: MakeRefCount<FMaterialRenderProxy>())
 	{
 	}
+
+	DMaterialInterface::~DMaterialInterface() = default;
 
 	auto DMaterialInterface::PostInitProperties() -> void
 	{

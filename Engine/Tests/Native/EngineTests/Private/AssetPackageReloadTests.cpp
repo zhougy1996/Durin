@@ -17,6 +17,7 @@
 #include "NativeAssetBuildTestSupport.h"
 #include "RenderingThread.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Materials/FunctionPortTestFixture.h"
 #include "Actors/SkyLightActor.h"

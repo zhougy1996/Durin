@@ -13,7 +13,6 @@
 #include "RHICommandList.h"
 #include "Math/Operations.h"
 #include "VertexFactory.h"
-#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/DefaultMaterialService.h"
 
 namespace Durin

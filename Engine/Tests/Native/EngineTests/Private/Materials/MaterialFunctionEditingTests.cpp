@@ -1,4 +1,5 @@
 #include "Materials/MaterialExpressionArithmetic.h"
+#include "Materials/MaterialFunctionValidation.h"
 #include "MaterialGraphPinTestSupport.h"
 #include "Graph/MaterialGraphCommands.h"
 #include "Editor/EditorTransactionTestSupport.h"

@@ -1,4 +1,5 @@
 #include "Renderers/MaterialSceneTextures.h"
+#include "Materials/MaterialShaderMap.h"
 #include "DynamicRHI.h"
 #include "RHICommandList.h"
 

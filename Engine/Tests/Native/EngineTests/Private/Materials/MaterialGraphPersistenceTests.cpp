@@ -5,6 +5,7 @@
 #include "DObject/PackageFormat.h"
 #include "Graph/MaterialGraphCatalog.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialCustomVersion.h"
 #include "Graph/MaterialEditorPreviewParameter.h"
 #include "Graph/MaterialGraphInteraction.h"

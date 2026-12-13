@@ -1,5 +1,7 @@
 #include "Shader/ShaderCompilerCore.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialRenderProxy.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Materials/MaterialProgramCompiler.h"

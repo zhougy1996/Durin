@@ -4,13 +4,15 @@
 #include "RHIResources.h"
 #include "RendererAPI.h"
 #include "Renderers/ScreenPassTexture.h"
-#include "Materials/MaterialProgramCompiler.h"
 #include "RDG/RDG.h"
 #include "RHIShaderParameters.h"
 #include "Shader/Shader.h"
 
 namespace Durin
 {
+	struct FMaterialShaderEntryRequest;
+	struct FMaterialShaderBinding;
+
 	class FMaterialSceneTextureParameterOwner
 	{
 	public:

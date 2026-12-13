@@ -1,4 +1,5 @@
 #include "RendererModule.h"
+#include "Shader/MaterialShader.h"
 #include "Resources/RendererResources.h"
 #include "Renderers/SceneVisibility.h"
 #include "Renderers/SingleLayerWaterPass.h"
@@ -8,6 +9,7 @@
 #include "RDG/RDGParameterStruct.h"
 #include "Renderers/MeshRendererShared.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialCompiledLayout.h"
 #include "Renderers/MeshPipelineDescription.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "Renderers/StaticMeshRenderPreparation.h"

@@ -16,6 +16,9 @@ namespace Durin
 	struct FMaterialProgramValidationResult;
 	enum class EMaterialProperty : uint8;
 
+	// Bump when MIR semantics, program identity, or pass contracts invalidate compiled materials.
+	inline constexpr uint32 MaterialProgramFormatVersion = 32;
+
 	inline constexpr uint32 MaterialProgramMaxVertexInterpolators = 8;
 	inline constexpr uint32 MaterialProgramMaxNodeCount = 256;
 	inline constexpr uint32 MaterialProgramMaxLinkCount = 1024;
@@ -290,6 +293,13 @@ namespace Durin
 		std::vector<FMaterialGraphNodePresentation> Nodes;
 
 		auto operator==(const FMaterialGraphPresentation&) const -> bool = default;
+	};
+
+	struct FMaterialStaticBoolValue
+	{
+		FGuid DeclarationId;
+		bool Value = false;
+		auto operator<=>(const FMaterialStaticBoolValue&) const = default;
 	};
 
 	// Registry-local stage identity within a material map and target.

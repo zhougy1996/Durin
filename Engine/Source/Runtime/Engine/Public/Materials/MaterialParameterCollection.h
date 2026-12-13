@@ -13,8 +13,6 @@ namespace Durin
 	class FSceneInterface;
 
 	inline constexpr uint32 MaterialParameterCollectionMaxDeclarationCount = 128;
-	inline constexpr uint32 MaterialParameterCollectionMaxPerMaterial = 4;
-	inline constexpr uint32 CurrentMaterialParameterCollectionSchemaVersion = 1;
 
 	DSTRUCT()
 	struct FMaterialParameterCollectionDeclaration
@@ -67,33 +65,6 @@ namespace Durin
 		uint32 RecordIndex = 0;
 		FGuid ParameterId;
 		std::string Message;
-	};
-
-	struct FMaterialParameterCollectionLayout
-	{
-		// Exact top-level asset object path for Cook/runtime default resolution.
-		// Transient compiler fixtures may leave this empty.
-		std::string AssetPath;
-		FGuid CollectionId;
-		FMaterialRenderLayout UniformLayout;
-		// Runtime fallback data; intentionally excluded from shader identity.
-		FByteBuffer DefaultPayload;
-		uint32 SchemaVersion = CurrentMaterialParameterCollectionSchemaVersion;
-
-		auto HasCompatibleSchema(const FMaterialParameterCollectionLayout& Other) const -> bool
-		{
-			return CollectionId == Other.CollectionId
-				&& UniformLayout == Other.UniformLayout
-				&& SchemaVersion == Other.SchemaVersion;
-		}
-		auto operator==(const FMaterialParameterCollectionLayout&) const -> bool = default;
-	};
-
-	struct FMaterialParameterCollectionSnapshot
-	{
-		FMaterialParameterCollectionLayout Layout;
-		uint64 Version = 0;
-		FByteBuffer Payload;
 	};
 
 	DCLASS()

@@ -5,7 +5,6 @@
 #include "Components/PrimitiveComponent.h"
 #include "DObject/ObjectPtr.h"
 #include "Math/MathFwd.h"
-#include "Materials/MaterialRenderProxy.h"
 
 #include "MeshComponent.gen.h"
 
@@ -51,14 +50,14 @@ namespace Durin
 		ENGINE_API auto PostEditChangeProperty(const FPropertyChangedEvent& Event) -> void override;
 
 	protected:
-		auto BuildMaterialRenderProxies(size_t SlotCount) const -> std::vector<FMaterialRenderProxyRef>;
+		auto BuildMaterialRenderProxies(size_t SlotCount) const -> std::vector<TRefCountPtr<FMaterialRenderProxy>>;
 		ENGINE_API auto CollectMeshPSOPrecacheData(const FPSOPrecacheParams& Params,
 			FComponentPSOPrecacheParamsList& OutParams, std::string_view FactoryName, bool bOrientationChanging = false) -> void;
 	private:
 		ENGINE_API auto BuildMaterialRenderProxyBindingUpdate(std::optional<uint32> SlotIndex) const
 			-> std::optional<FMaterialRenderProxyBindingUpdate> override;
 		auto TrimMaterialOverrides() -> void;
-		auto ResolveMaterialRenderProxy(uint32 SlotIndex) const -> FMaterialRenderProxyRef;
+		auto ResolveMaterialRenderProxy(uint32 SlotIndex) const -> TRefCountPtr<FMaterialRenderProxy>;
 
 		// Keep dormant indices across mesh replacement; only non-null overrides are authored.
 		DPROPERTY()

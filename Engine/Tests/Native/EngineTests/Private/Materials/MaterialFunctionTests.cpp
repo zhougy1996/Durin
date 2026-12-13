@@ -8,6 +8,8 @@
 #include "Graph/MaterialGraphCommands.h"
 #include "AssetDeleteModel.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
+#include "Materials/MaterialProgramCompiler.h"
+#include "Materials/MaterialFunctionValidation.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "Materials/MaterialExpressionFunctionCall.h"

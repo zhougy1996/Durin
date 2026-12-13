@@ -1,6 +1,7 @@
 #include "NativePropertyControlTestSupport.h"
 #include "Asset/AssetCompilingManager.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Engine/Actor.h"
 #include "Engine/LevelStreaming.h"
 #include "DObject/Package.h"

@@ -4,11 +4,11 @@
 
 #include "EngineAPI.h"
 #include "SceneView.h"
-#include "Materials/MaterialRenderProxy.h"
 #include "DObject/StrongObjectPtr.h"
 
 namespace Durin
 {
+	class FMaterialRenderProxy;
 	class DMaterialInterface;
 	class FSceneViewport;
 	struct FSceneViewFamily;
@@ -25,7 +25,8 @@ namespace Durin
 		// A client without a camera leaves Family empty for the host's fallback.
 		ENGINE_API virtual auto CalcSceneViewFamily(uint32 Width, uint32 Height, const FSceneViewport* Viewport, FSceneViewFamily& Family) const -> bool;
 
-		ENGINE_API auto SetPostProcessMaterial(DMaterialInterface* Material, FMaterialRenderProxyRef Proxy = {}) -> void;
+		ENGINE_API auto SetPostProcessMaterial(DMaterialInterface* Material) -> void;
+		ENGINE_API auto SetPostProcessMaterial(DMaterialInterface* Material, TRefCountPtr<FMaterialRenderProxy> Proxy) -> void;
 
 		auto GetViewSettings() const -> const FSceneViewSettings& { return ViewSettings; }
 		auto SetViewSettings(const FSceneViewSettings& InSettings) -> void { ViewSettings = InSettings; }

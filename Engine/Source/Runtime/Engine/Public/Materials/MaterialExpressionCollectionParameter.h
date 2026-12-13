@@ -3,12 +3,13 @@
 #include "CoreMinimal.h"
 
 #include "Materials/MaterialExpression.h"
-#include "Materials/MaterialParameterCollection.h"
 
 #include "MaterialExpressionCollectionParameter.gen.h"
 
 namespace Durin
 {
+	class DMaterialParameterCollection;
+
 	// Reads one numeric declaration from the current world's collection snapshot.
 	DCLASS()
 	class DMaterialExpressionCollectionParameter : public DMaterialExpression

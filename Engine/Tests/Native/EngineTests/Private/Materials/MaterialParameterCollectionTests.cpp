@@ -4,6 +4,7 @@
 #include "Graph/MaterialGraphCatalog.h"
 #include "NativeRHIBackendTestSupport.h"
 #include "Materials/MaterialExpression.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
 #include "Materials/MaterialExpressionFunctionCall.h"

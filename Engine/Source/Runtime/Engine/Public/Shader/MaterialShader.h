@@ -8,12 +8,52 @@
 #include "Shader/Shader.h"
 #include "Shader/ShaderMapPreparation.h"
 #include "VertexFactory.h"
-#include "Materials/MaterialProgramCompiler.h"
+#include "Materials/MaterialBindingSchema.h"
+#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialTypes.h"
+#include "RHIFeatureLevel.h"
 
 namespace Durin
 {
+	class FMaterialShaderMap;
 	class FMeshMaterialShaderMapPayload;
 	struct FMaterialShaderEntryRequest;
+
+	// Classification only. Persisted requests use Shader type/entry identities.
+	enum class EMaterialShaderEntry : uint8 { Forward, GBuffer, Shadow, HitProxy, LocalVertex, SplineVertex, PostProcess, SingleLayerWater, SingleLayerWaterDepth };
+	struct FMaterialShaderEntryDescriptor
+	{
+		EMaterialShaderEntry Entry;
+		// Required for generated entries. Evaluated with detached material properties during translation.
+		std::vector<EMaterialProperty> (*GetRequiredProperties)(const FMaterialStaticProperties&) = nullptr;
+		std::string_view ShaderType;
+		std::string_view Name;
+		EShaderFrequency Frequency;
+		uint8 GeometryUsage;
+		uint8 PassUsage;
+		bool bEditorOnly = false;
+		EMaterialDomain Domain = EMaterialDomain::Surface;
+		uint8 BlendModes = 7;
+		uint32 PermutationId = 0;
+		const FVertexFactoryType* (*VertexFactory)() = nullptr;
+		// Optional Slang entry implementation, relative to the Engine shader root (without extension).
+		std::string_view PassSource;
+		std::vector<uint32> AdditionalPermutationIds;
+	};
+	// Detached policy input; workers never consult authored objects or UI state.
+	struct FMaterialShaderPermutationParameters : FShaderPermutationParameters
+	{
+		EMaterialDomain Domain = EMaterialDomain::Surface;
+		FMaterialStaticProperties Properties;
+		EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
+		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
+		bool bIncludeEditorPasses = true;
+	};
+
+	ENGINE_API auto GetMaterialShaderOutputLayout(const FMaterialShaderEntryDescriptor& Descriptor,
+		const FMaterialStaticProperties& Properties) -> FMaterialRenderLayoutIdentity;
+	ENGINE_API auto GetMaterialShaderEntries() -> std::vector<FMaterialShaderEntryDescriptor>;
+	ENGINE_API auto FindMaterialShaderEntry(std::string_view ShaderType) -> const FMaterialShaderEntryDescriptor*;
 
 	class FMaterialShader : public FShader
 	{

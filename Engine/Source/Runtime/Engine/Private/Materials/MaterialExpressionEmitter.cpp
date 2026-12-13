@@ -1,4 +1,5 @@
 #include "MaterialExpressionGraphBuilder.h"
+#include "Materials/MaterialCustomOutput.h"
 #include "MaterialShaderReload.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionIO.h"

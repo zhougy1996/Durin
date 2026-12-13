@@ -1,7 +1,7 @@
 #include "Asset/Testing/PackageReloadTesting.h"
 #include "Materials/MaterialPackageReloadDiagnostic.h"
 #include "CoreGlobals.h"
-#include "Materials/MaterialExpressionBuild.h"
+#include "Materials/MaterialFunctionValidation.h"
 #include "PackageLoadTransaction.h"
 #include "Asset/PackageReload.h"
 

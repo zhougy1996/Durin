@@ -4,6 +4,7 @@
 #include "Tasks/Task.h"
 #include "GPUScene.h"
 #include "Materials/MaterialExpressionBuild.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Misc/MountPaths.h"

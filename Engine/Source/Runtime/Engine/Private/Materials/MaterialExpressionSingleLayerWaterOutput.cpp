@@ -1,4 +1,6 @@
 #include "Materials/MaterialExpressionSingleLayerWaterOutput.h"
+#include "Materials/MaterialCustomOutput.h"
+#include "Shader/MaterialShader.h"
 #include "Materials/MaterialExpressionBuild.h"
 #include "MaterialCustomOutputRegistration.h"
 

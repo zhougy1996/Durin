@@ -4,6 +4,7 @@
 #include "LevelEditorModule.h"
 #include "NativeAssetRuntimeTestSupport.h"
 #include "Materials/MaterialExpression.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "RoadNet/RoadNetActor.h"

@@ -1,11 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Materials/MaterialRenderTypes.h"
 #include "Materials/MaterialTypes.h"
 #include "RendererAPI.h"
 #include "RHIResources.h"
 #include "Shader/MaterialShaderIdentity.h"
+
+namespace Durin { struct FMaterialPlanningPassIdentity; }
 
 namespace Durin::RendererPrivate
 {

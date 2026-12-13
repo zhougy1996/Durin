@@ -1,4 +1,5 @@
 #include "Components/PrimitiveComponent.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Components/ScopedTransformOverlapUpdate.h"
 
 #include "Engine/Actor.h"

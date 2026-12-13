@@ -2,6 +2,7 @@
 #include "DObject/Package.h"
 #include "MaterialShaderRegistrationTestFixture.h"
 #include "Materials/MaterialTranslation.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionSwitch.h"

@@ -1,4 +1,5 @@
 #include "Components/MeshComponent.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Rendering/SceneInterface.h"
 #include "Components/PropertyEditValidation.h"
 

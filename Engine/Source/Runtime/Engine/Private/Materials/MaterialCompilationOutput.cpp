@@ -1,4 +1,5 @@
 #include "VertexFactory.h"
+#include "Shader/MaterialShader.h"
 #include "ShaderCore.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "MaterialTranslatedProgram.h"

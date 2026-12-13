@@ -5,6 +5,7 @@
 #include "NativePackageUnloadTestSupport.h"
 #include "RenderResource.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialRenderProxy.h"
 
 #include "Materials/MaterialExpressionTextureSample.h"
 #include "Materials/MaterialExpressionIO.h"

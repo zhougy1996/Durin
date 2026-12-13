@@ -1,4 +1,5 @@
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "MaterialRenderingTestFixture.h"
 #include "Asset/PackageReload.h"
 #include "DObject/PackagePersistence.h"

@@ -1,4 +1,5 @@
 #include "Materials/MaterialProgramCompiler.h"
+#include "Shader/MaterialShader.h"
 #include "Texture/Texture.h"
 #include "Texture/TextureCube.h"
 #include "Texture/Texture2D.h"

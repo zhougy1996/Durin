@@ -7,6 +7,7 @@
 #include "RHITransition.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialExpression.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "Materials/MaterialExpressionConstant.h"
 

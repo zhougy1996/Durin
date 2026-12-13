@@ -1,4 +1,5 @@
 #include "Materials/DefaultMaterialService.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Misc/UnifiedError.h"
 
 #include "Asset/AssetCompilingManager.h"

@@ -14,9 +14,6 @@ namespace Durin
 	class FSceneInterface;
 	class FMaterialShaderMap;
 
-	class FMaterialRenderProxy;
-	using FMaterialRenderProxyRef = TRefCountPtr<FMaterialRenderProxy>;
-
 	// Rebind one slot or the complete slot array in one scene update.
 	// Submit immediately on the game thread through the scene, in proxy lifecycle order;
 	// this value is not a deferred/asynchronous result or a replayable command.

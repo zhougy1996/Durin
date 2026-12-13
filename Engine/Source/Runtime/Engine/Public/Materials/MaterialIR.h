@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+#include "Materials/MaterialCompiledLayout.h"
 #include "Materials/MaterialInstructionKind.h"
 #include "Materials/MaterialProgramTypes.h"
 
@@ -166,6 +167,121 @@ namespace Durin::MIR
 	{
 		return Instruction && InRange(*Instruction, First, Last);
 	}
+
+	struct FNode
+	{
+		FInstruction Instruction;
+		EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
+		EMaterialEvaluationStage LegalStages = EMaterialEvaluationStage::Both;
+		uint8 ScalarBroadcastMask = 0;
+		std::vector<uint32> Inputs;
+
+		auto GetInstruction() const -> const FInstruction& { return Instruction; }
+		auto GetLiteral() const -> FMaterialProgramLiteral
+		{
+			const auto* Value = std::get_if<FConstant>(&Instruction);
+			return Value ? Value->Literal : FMaterialProgramLiteral{};
+		}
+		auto GetParameterName() const -> const std::string*
+		{
+			const auto* Parameter = std::get_if<FParameter>(&Instruction);
+			return Parameter ? &Parameter->Name : nullptr;
+		}
+		auto GetParameterId() const -> FMaterialFieldKey
+		{
+			const auto* Name = GetParameterName();
+			return Name ? FMaterialFieldKey(*Name) : FMaterialFieldKey{};
+		}
+		auto GetSwizzle() const -> FSwizzle
+		{
+			const auto* Value = std::get_if<FSwizzle>(&Instruction);
+			return Value ? *Value : FSwizzle{};
+		}
+		auto GetCollectionParameter() const -> FCollectionParameter
+		{
+			const auto* Value = std::get_if<FCollectionParameter>(&Instruction);
+			return Value ? *Value : FCollectionParameter{};
+		}
+		auto FindTransform() const -> const FMaterialTransformPayload*
+		{
+			const auto* Transform = std::get_if<FTransform>(&Instruction);
+			return Transform ? &Transform->Spaces : nullptr;
+		}
+		auto GetTransform() const -> FMaterialTransformPayload
+		{
+			const auto* Transform = FindTransform();
+			return Transform ? *Transform : FMaterialTransformPayload{};
+		}
+		auto GetTextureReadMode() const -> EMaterialTextureReadMode
+		{
+			const auto* Read = std::get_if<FTextureRead>(&Instruction);
+			return Read ? Read->Mode : EMaterialTextureReadMode::Implicit;
+		}
+		auto GetSceneTextureRead() const -> FSceneTextureRead
+		{
+			const auto* Read = std::get_if<FSceneTextureRead>(&Instruction);
+			return Read ? *Read : FSceneTextureRead{};
+		}
+		auto GetSemantics() const -> FMaterialValueSemantics
+		{
+			return {ResultType, LegalStages};
+		}
+		auto HasValidInstruction() const -> bool
+		{
+			if (const auto* Call = std::get_if<FShaderFunctionCall>(&Instruction)) return Call->IsValid();
+			if (const auto* Read = std::get_if<FSceneTextureRead>(&Instruction))
+				return Read->SceneTextureId <= EMaterialSceneTextureId::SceneDepth
+					&& Read->Filter <= EMaterialSceneTextureFilter::Linear
+					&& (Read->SceneTextureId != EMaterialSceneTextureId::SceneDepth || Read->Filter == EMaterialSceneTextureFilter::Point)
+					&& (Read->Op != ESceneTexture::SceneDepth || Read->SceneTextureId == EMaterialSceneTextureId::SceneDepth);
+			if (const auto* Read = std::get_if<FCustomDataRead>(&Instruction))
+				return ResultType <= EMaterialProgramValueType::Float4
+					&& Read->Index < 32 && static_cast<uint32>(ResultType) + 1 <= 32 - Read->Index;
+			if (const auto* Read = std::get_if<FTextureRead>(&Instruction))
+				return Read->Mode <= EMaterialTextureReadMode::Grad
+					&& (Read->bExplicitMode || Read->Mode == EMaterialTextureReadMode::Implicit);
+			return !std::holds_alternative<std::monostate>(Instruction);
+		}
+
+		auto operator==(const FNode&) const -> bool = default;
+	};
+
+	struct FModule
+	{
+		uint32 Version = MaterialProgramFormatVersion;
+		EMaterialDomain Domain = EMaterialDomain::Surface;
+		std::vector<FNode> Nodes;
+		struct FAttributeRoot
+		{
+			FGuid AttributeID;
+			bool bExpression = false;
+			uint32 ExpressionIndex = 0;
+			EMaterialProgramValueType Type = EMaterialProgramValueType::Float;
+			EMaterialEvaluationStage LegalStages = EMaterialEvaluationStage::Pixel;
+			FMaterialProgramLiteral Literal;
+			auto GetSemantics() const -> FMaterialValueSemantics
+			{
+				return {Type, LegalStages};
+			}
+			auto operator==(const FAttributeRoot&) const -> bool = default;
+		};
+		bool bAggregateAttributes = false;
+		uint32 AggregateAttributesIndex = 0;
+		std::vector<FAttributeRoot> AttributeRoots;
+		std::vector<FAttributeRoot> CustomOutputRoots;
+		auto GetRoots() const
+		{
+			using Span = std::span<const FAttributeRoot>;
+			return std::array{Span(AttributeRoots), Span(CustomOutputRoots)} | std::views::join;
+		}
+		ENGINE_API auto GetCustomOutput(FGuid Id) -> FAttributeRoot&;
+		ENGINE_API auto GetCustomOutput(FGuid Id) const -> const FAttributeRoot&;
+		ENGINE_API FModule();
+		ENGINE_API auto GetAttribute(EMaterialProperty Property) -> FAttributeRoot&;
+		ENGINE_API auto GetAttribute(EMaterialProperty Property) const -> const FAttributeRoot&;
+
+		auto operator==(const FModule&) const -> bool = default;
+	};
 }
 
 namespace Durin

@@ -84,7 +84,7 @@ namespace Durin
 
 	private:
 		auto CreateStaticMeshSceneProxy(const FStaticMeshRenderData* RenderData,
-			std::vector<FMaterialRenderProxyRef> MaterialProxies) -> std::unique_ptr<FPrimitiveSceneProxy> override;
+			std::vector<TRefCountPtr<FMaterialRenderProxy>> MaterialProxies) -> std::unique_ptr<FPrimitiveSceneProxy> override;
 		auto RebuildDerivedState(std::string* OutError = nullptr) -> bool;
 		auto HandleStaticMeshChanged() -> void override;
 		auto HandleStaticMeshRenderDataChanged() -> void override;

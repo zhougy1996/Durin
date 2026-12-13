@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "EngineAPI.h"
-#include "Materials/MaterialRenderTypes.h"
+#include "Materials/MaterialCompiledLayout.h"
 #include "Materials/MaterialTypes.h"
 #include "PSOPrecache.h"
 #include "PSOPrecacheMaterialOwner.h"
@@ -11,8 +11,8 @@
 
 namespace Durin
 {
-
 	class DMaterialInterface;
+	class FMaterialShaderMap;
 
 	// Immutable accepted material snapshot. No DObject or live proxy crosses threads.
 	struct FMaterialPSOPrecacheParams
@@ -104,7 +104,6 @@ namespace Durin
 		struct FState;
 		std::unique_ptr<FState> State;
 	};
-	class FMaterialShaderMap;
 	// Desktop Forward and Hybrid use Deferred; material FeatureLevel is independent.
 	enum class EShadingPath : uint8 { Mobile, Deferred, Num };
 	struct FRenderResourceGeneration;

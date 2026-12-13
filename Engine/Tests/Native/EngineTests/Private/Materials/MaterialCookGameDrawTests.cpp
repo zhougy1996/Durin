@@ -3,6 +3,7 @@
 #include "Tasks/TaskScheduler.h"
 #include "AssetRegistry/Scan.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "MaterialProxyTestAccess.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialShaderMap.h"

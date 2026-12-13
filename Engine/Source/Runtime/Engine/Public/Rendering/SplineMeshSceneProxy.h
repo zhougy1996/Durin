@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Materials/MaterialRenderProxy.h"
 
 #include "Rendering/PrimitiveSceneProxy.h"
 #include "Spline/SplineTypes.h"

@@ -4,6 +4,7 @@
 #include "Materials/MaterialCompileTestSupport.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionArithmetic.h"

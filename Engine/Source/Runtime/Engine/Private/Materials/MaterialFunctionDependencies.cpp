@@ -1,4 +1,5 @@
 #include "Materials/MaterialExpressionBuild.h"
+#include "Materials/MaterialFunctionValidation.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialFunction.h"

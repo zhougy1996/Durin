@@ -9,7 +9,6 @@
 #include "Hash/XxHash.h"
 #include "Asset/BulkData.h"
 #include "EngineAPI.h"
-#include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialParameterValues.h"
 #include "Materials/MaterialTypes.h"
 #include "Asset/AssetBuildTaskContext.h"
@@ -26,6 +25,8 @@
 
 namespace Durin
 {
+	class DMaterialParameterCollection;
+	class FMaterialShaderMap;
 	namespace Private { struct FMaterialCompilationLifecycle; }
 	namespace MIR { struct FCompilerInput; }
 	struct FMaterialCompilerEnvironment;
@@ -216,6 +217,7 @@ namespace Durin
 			DMaterialParameterCollection& Collection) -> void;
 	public:
 		ENGINE_API explicit DMaterialInterface(const FObjectInitializer& ObjectInitializer);
+		ENGINE_API ~DMaterialInterface() override;
 		ENGINE_API auto PostInitProperties() -> void override;
 		virtual auto IsDynamicInstance() const -> bool { return false; }
 #if DURIN_WITH_EDITORONLY_DATA

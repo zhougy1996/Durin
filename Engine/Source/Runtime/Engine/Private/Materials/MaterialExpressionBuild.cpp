@@ -1,5 +1,6 @@
 #include "DObject/Class.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
@@ -682,7 +683,7 @@ namespace Durin::MIR
 		if (!StaticBool) return Fail("Expression input has an incompatible type.");
 		bool bSelected = StaticBool->DefaultValue;
 		if (const auto Found = std::ranges::find(Environment.StaticBools,
-			StaticBool->DeclarationId, &FMaterialCompilerEnvironment::FStaticBoolValue::DeclarationId);
+			StaticBool->DeclarationId, &FMaterialStaticBoolValue::DeclarationId);
 			Found != Environment.StaticBools.end()) bSelected = Found->Value;
 		if (bValidateAuthoring)
 		{

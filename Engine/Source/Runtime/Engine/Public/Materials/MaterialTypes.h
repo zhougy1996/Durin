@@ -5,7 +5,9 @@
 #include "DObject/DObjectFwd.h"
 #include "DObject/ObjectMacros.h"
 #include "DObject/ObjectPtr.h"
+#include "Misc/EnumClassFlags.h"
 #include "Misc/Guid.h"
+#include "Templates/RefCounting.h"
 #include "EngineAPI.h"
 #include "Texture/TextureDefines.h"
 #include "RHITextureReference.h"
@@ -17,6 +19,24 @@ namespace Durin
 	class DMaterialInterface;
 	class DTexture;
 	class DTextureCube;
+
+	class FMaterialRenderProxy;
+	using FMaterialRenderProxyRef = TRefCountPtr<FMaterialRenderProxy>;
+
+	struct FMaterialParameterCollectionLayout;
+	using FMaterialCollectionBindings = std::shared_ptr<const std::vector<FMaterialParameterCollectionLayout>>;
+
+	// Selects which part of material render state changed.
+	enum class EMaterialRenderDirtyFlags : uint8
+	{
+		None = 0,
+		DynamicParameters = 1 << 0,
+		ShaderMap = 1 << 1,
+		PipelineState = 1 << 2,
+		ParentChain = 1 << 3,
+		AllRenderState = (1 << 0) | (1 << 1) | (1 << 2)
+	};
+	ENUM_CLASS_FLAGS(EMaterialRenderDirtyFlags);
 
 	DENUM()
 	enum class EMaterialDomain : uint8 { Surface = 0, PostProcess = 1 };

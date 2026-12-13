@@ -9,6 +9,17 @@
 
 namespace Durin
 {
+	// Shared by PSO precaching and draw submission without retaining a live proxy.
+	struct FMaterialPlanningPassIdentity
+	{
+		FMeshMaterialShaderMapIdentity ShaderMap;
+		bool bTwoSided = false;
+		bool bIsSky = false;
+		EMaterialDepthWritePolicy DepthWritePolicy = EMaterialDepthWritePolicy::Automatic;
+
+		auto operator==(const FMaterialPlanningPassIdentity&) const -> bool = default;
+	};
+
 	// Material layouts use parameter names. Collection layouts use member GUIDs.
 	struct FMaterialFieldKey
 	{
@@ -91,6 +102,36 @@ namespace Durin
 		std::vector<FMaterialRenderField> Fields;
 
 		auto operator==(const FMaterialRenderLayout&) const -> bool = default;
+	};
+
+	inline constexpr uint32 MaterialParameterCollectionMaxPerMaterial = 4;
+	inline constexpr uint32 CurrentMaterialParameterCollectionSchemaVersion = 1;
+
+	struct FMaterialParameterCollectionLayout
+	{
+		// Exact top-level asset object path for Cook/runtime default resolution.
+		// Transient compiler fixtures may leave this empty.
+		std::string AssetPath;
+		FGuid CollectionId;
+		FMaterialRenderLayout UniformLayout;
+		// Runtime fallback data; intentionally excluded from shader identity.
+		FByteBuffer DefaultPayload;
+		uint32 SchemaVersion = CurrentMaterialParameterCollectionSchemaVersion;
+
+		auto HasCompatibleSchema(const FMaterialParameterCollectionLayout& Other) const -> bool
+		{
+			return CollectionId == Other.CollectionId
+				&& UniformLayout == Other.UniformLayout
+				&& SchemaVersion == Other.SchemaVersion;
+		}
+		auto operator==(const FMaterialParameterCollectionLayout&) const -> bool = default;
+	};
+
+	struct FMaterialParameterCollectionSnapshot
+	{
+		FMaterialParameterCollectionLayout Layout;
+		uint64 Version = 0;
+		FByteBuffer Payload;
 	};
 
 	inline constexpr uint32 CompiledMaterialRenderLayoutVersion = CurrentMaterialRenderLayoutVersion;

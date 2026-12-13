@@ -6,8 +6,6 @@
 
 #include "Materials/MaterialTypes.h"
 #include "Materials/MaterialCompiledLayout.h"
-#include "Materials/MaterialParameterCollection.h"
-#include "Misc/EnumClassFlags.h"
 #include "Shader/MaterialShaderIdentity.h"
 
 namespace Durin
@@ -116,17 +114,6 @@ namespace Durin
 		const FMaterialRenderLayout& Layout,
 		FMaterialRenderValidationDiagnostic& OutDiagnostic
 	) -> bool;
-	struct FMaterialPlanningPassIdentity
-	{
-		FMeshMaterialShaderMapIdentity ShaderMap;
-		bool bTwoSided = false;
-		bool bIsSky = false;
-		EMaterialDepthWritePolicy DepthWritePolicy = EMaterialDepthWritePolicy::Automatic;
-
-		auto operator==(const FMaterialPlanningPassIdentity&) const -> bool = default;
-	};
-
-	using FMaterialCollectionBindings = std::shared_ptr<const std::vector<FMaterialParameterCollectionLayout>>;
 
 	struct FUniformExpressionCache
 	{
@@ -212,17 +199,4 @@ namespace Durin
 	ENGINE_API auto GetMaterialFallbackDiagnosticsSnapshot()
 		-> FMaterialFallbackDiagnosticsSnapshot;
 	ENGINE_API auto ResetMaterialFallbackDiagnosticsForTests() -> void;
-
-	// Selects which part of material render state changed.
-	enum class EMaterialRenderDirtyFlags : uint8
-	{
-		None = 0,
-		DynamicParameters = 1 << 0,
-		ShaderMap = 1 << 1,
-		PipelineState = 1 << 2,
-		ParentChain = 1 << 3,
-		AllRenderState = (1 << 0) | (1 << 1) | (1 << 2)
-	};
-	ENUM_CLASS_FLAGS(EMaterialRenderDirtyFlags);
-
 }

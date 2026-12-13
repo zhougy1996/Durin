@@ -22,7 +22,7 @@
 #include "Renderers/SurfaceMaterial.h"
 #include "Renderers/MaterialBindingResolution.h"
 #include "Renderers/MeshRendererShared.h"
-#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialCompiledLayout.h"
 
 #include <typeinfo>
 #include "RHI.h"

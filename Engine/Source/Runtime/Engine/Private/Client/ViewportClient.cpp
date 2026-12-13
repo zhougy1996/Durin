@@ -1,4 +1,5 @@
 #include "Client/ViewportClient.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Client/SceneViewport.h"
 #include "IRendererModule.h"
 #include "Materials/MaterialInterface.h"
@@ -6,6 +7,11 @@
 namespace Durin
 {
 	FViewportClient::~FViewportClient() = default;
+
+	auto FViewportClient::SetPostProcessMaterial(DMaterialInterface* Material) -> void
+	{
+		SetPostProcessMaterial(Material, {});
+	}
 
 	auto FViewportClient::SetPostProcessMaterial(DMaterialInterface* Material, FMaterialRenderProxyRef Proxy) -> void
 	{

@@ -2,6 +2,7 @@
 #include "DObject/Package.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionArithmetic.h"
 #include "Materials/MaterialExpressionVector.h"

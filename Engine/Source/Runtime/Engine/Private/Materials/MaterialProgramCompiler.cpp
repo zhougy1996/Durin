@@ -1,4 +1,5 @@
 #include "MaterialInstructionEncoding.h"
+#include "Shader/MaterialShader.h"
 #include "VertexFactory.h"
 #include "Materials/MaterialProgramCompiler.h"
 #include "Materials/Material.h"
@@ -493,7 +494,7 @@ namespace Durin
 			|| !IsSupportedMaterialFeatureLevel(Input.Environment.FeatureLevel)
 			|| Input.Environment.StaticBools.size() > MaterialMaxStaticBoolDeclarations
 			|| !std::ranges::is_sorted(Input.Environment.StaticBools, {},
-				&FMaterialCompilerEnvironment::FStaticBoolValue::DeclarationId))
+				&FMaterialStaticBoolValue::DeclarationId))
 		{
 			return "Material compiler environment identity, target, pass contract, or dependency bounds are invalid.";
 		}

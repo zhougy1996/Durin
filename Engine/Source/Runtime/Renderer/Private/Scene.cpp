@@ -12,7 +12,7 @@
 #include "Rendering/SplineMeshSceneProxy.h"
 #include "Rendering/InstancedStaticMeshSceneProxy.h"
 #include "Rendering/StaticMeshSceneProxy.h"
-#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialCompiledLayout.h"
 #include "StaticMesh/StaticMeshResources.h"
 
 #include "Math/Operations.h"

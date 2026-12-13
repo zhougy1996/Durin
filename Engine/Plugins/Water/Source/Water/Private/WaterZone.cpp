@@ -5,6 +5,7 @@
 #include "Engine/World.h"
 #include "Logging/LogMacros.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Rendering/SceneInterface.h"
 #include "Rendering/StaticMeshSceneProxy.h"
 #include "RenderingThread.h"

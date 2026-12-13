@@ -11,6 +11,7 @@
 #include "MonaImGui.h"
 #include "Preview/PreviewScene.h"
 #include "Rendering/SceneInterface.h"
+#include "RHITextureReference.h"
 #include "Texture/TextureCube.h"
 #include "Widgets/MViewport.h"
 

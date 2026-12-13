@@ -1,4 +1,5 @@
 #include "Renderers/MeshPipelineDescription.h"
+#include "Materials/MaterialCompiledLayout.h"
 
 #include "Renderers/MeshPassProcessor.h"
 

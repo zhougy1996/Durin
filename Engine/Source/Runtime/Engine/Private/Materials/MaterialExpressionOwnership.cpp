@@ -9,7 +9,6 @@
 #include "Materials/MaterialExpressionEditing.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialFunction.h"
-#include "Materials/MaterialExpressionBuild.h"
 #include "DObject/Package.h"
 #include "DObject/Property.h"
 #include "DObject/TransactionObjectEvent.h"

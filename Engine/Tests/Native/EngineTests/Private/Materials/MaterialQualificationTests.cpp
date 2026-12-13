@@ -1,6 +1,7 @@
 #include "MaterialGraph.h"
 #include "MaterialFunctionTestSupport.h"
 #include "Materials/MaterialExpressionArithmetic.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "DObject/Package.h"
 #include "Graph/MaterialGraphCatalog.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
@@ -591,7 +592,7 @@ TEST_F(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 		auto& Base = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float,
 			{}, {}, {.X = .05f});
 		DMaterialExpression* Chain = &Base;
-		std::vector<FMaterialCompilerEnvironment::FStaticBoolValue> StaticBools;
+		std::vector<FMaterialStaticBoolValue> StaticBools;
 		for (uint32 Index = 0; Index < DeclarationCount; ++Index)
 		{
 			auto& DeclarationNode = Graph.Add(MIR::FInstruction{MIR::EAuthoring::StaticBool},
@@ -613,7 +614,7 @@ TEST_F(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 			Chain = &SwitchNode;
 		}
 		std::ranges::sort(StaticBools, {},
-			&FMaterialCompilerEnvironment::FStaticBoolValue::DeclarationId);
+			&FMaterialStaticBoolValue::DeclarationId);
 		auto& Low = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float,
 			{}, {}, {.X = .2f});
 		auto& High = Graph.Add(MIR::FInstruction{MIR::FConstant{}}, Type::Float,

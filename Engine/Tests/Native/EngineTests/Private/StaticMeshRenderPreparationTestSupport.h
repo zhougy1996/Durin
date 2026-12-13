@@ -6,6 +6,7 @@
 #include "Asset/AssetCompilingManager.h"
 #include "DObject/ObjectLifecycle.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialInstance.h"
 #include "StaticMesh/StaticMeshResources.h"
 

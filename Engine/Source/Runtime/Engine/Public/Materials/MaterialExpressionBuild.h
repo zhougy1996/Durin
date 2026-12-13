@@ -3,13 +3,18 @@
 #include "CoreMinimal.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionIO.h"
-#include "Materials/MaterialFunctionValidation.h"
-
-#include "Materials/MaterialProgramCompiler.h"
+#include "Materials/MaterialCompiledLayout.h"
+#include "Materials/MaterialFunctionTypes.h"
+#include "Materials/MaterialIR.h"
+#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialTypes.h"
+#include "RHIFeatureLevel.h"
 
 namespace Durin
 {
+	class DMaterialParameterCollection;
 	class DMaterialExpressionFunctionCall;
+	struct FMaterialCustomOutputDefinition;
 	namespace MIR
 	{
 		inline constexpr uint32 InvalidIndex = 0xffffffffu;
@@ -51,17 +56,14 @@ namespace Durin
 			std::function<std::optional<FFunctionBody>(const DMaterialFunctionInterface&)> FindFunction;
 			EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
 			ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
-			std::vector<FMaterialCompilerEnvironment::FStaticBoolValue> StaticBools;
+			std::vector<FMaterialStaticBoolValue> StaticBools;
 		};
 		struct FFunctionDependency
 		{
 			std::string AssetPath;
 			uint64 Revision = 0;
 		};
-	}
 
-	namespace MIR
-	{
 		// Detached result. No expression, texture, or callee object is retained.
 		struct FBuildResult
 		{

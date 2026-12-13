@@ -8,6 +8,7 @@
 
 namespace Durin
 {
+	struct FMaterialShaderEntryDescriptor;
 	struct FMaterialCompilationConfiguration;
 	struct FMaterialCachedExpressionData;
 	class DMaterialParameterCollection;

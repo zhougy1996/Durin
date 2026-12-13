@@ -12,58 +12,20 @@
 #include "Materials/MaterialParameterValues.h"
 #include "Materials/MaterialCompiledLayout.h"
 #include "Materials/MaterialCustomOutput.h"
-#include "Materials/MaterialParameterCollection.h"
 #include "Shader/MaterialShaderIdentity.h"
 #include "Shader/ShaderCompilerCore.h"
-#include "Shader/Shader.h"
-#include "Materials/MaterialBindingSchema.h"
+#include "Materials/MaterialShaderMap.h"
 
 namespace Durin
 {
 	class DMaterialInterface;
 
-	// Bump when MIR semantics, program identity, or pass contracts invalidate compiled materials.
-	inline constexpr uint32 MaterialProgramFormatVersion = 32;
 	// Opaque producer identity; algorithm changes invalidate builds, not DMAT admission.
 	ENGINE_API auto GetMaterialBuildVersion() -> uint64;
 	ENGINE_API auto GetMaterialCompileAdapterVersion() -> uint32;
 	ENGINE_API auto StartMaterialCompilerEnvironmentWarmup() -> void;
 	inline constexpr uint32 MaterialProgramMaxShaderEntries = 64;
-	// Classification only. Persisted requests use Shader type/entry identities.
-	enum class EMaterialShaderEntry : uint8 { Forward, GBuffer, Shadow, HitProxy, LocalVertex, SplineVertex, PostProcess, SingleLayerWater, SingleLayerWaterDepth };
-	struct FMaterialShaderEntryDescriptor
-	{
-		EMaterialShaderEntry Entry;
-		// Required for generated entries. Evaluated with detached material properties during translation.
-		std::vector<EMaterialProperty> (*GetRequiredProperties)(const FMaterialStaticProperties&) = nullptr;
-		std::string_view ShaderType;
-		std::string_view Name;
-		EShaderFrequency Frequency;
-		uint8 GeometryUsage;
-		uint8 PassUsage;
-		bool bEditorOnly = false;
-		EMaterialDomain Domain = EMaterialDomain::Surface;
-		uint8 BlendModes = 7;
-		uint32 PermutationId = 0;
-		const FVertexFactoryType* (*VertexFactory)() = nullptr;
-		// Optional Slang entry implementation, relative to the Engine shader root (without extension).
-		std::string_view PassSource;
-		std::vector<uint32> AdditionalPermutationIds;
-	};
-	// Detached policy input; workers never consult authored objects or UI state.
-	struct FMaterialShaderPermutationParameters : FShaderPermutationParameters
-	{
-		EMaterialDomain Domain = EMaterialDomain::Surface;
-		FMaterialStaticProperties Properties;
-		EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
-		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
-		bool bIncludeEditorPasses = true;
-	};
 	struct FMaterialCompilerEnvironment;
-	ENGINE_API auto GetMaterialShaderOutputLayout(const FMaterialShaderEntryDescriptor& Descriptor,
-		const FMaterialStaticProperties& Properties) -> FMaterialRenderLayoutIdentity;
-	ENGINE_API auto GetMaterialShaderEntries() -> std::vector<FMaterialShaderEntryDescriptor>;
-	ENGINE_API auto FindMaterialShaderEntry(std::string_view ShaderType) -> const FMaterialShaderEntryDescriptor*;
 	ENGINE_API auto SelectMaterialShaderEntries(const FMaterialStaticProperties& Properties,
 		bool bIncludeEditorPasses = true, EMaterialDomain Domain = EMaterialDomain::Surface,
 		const FMaterialCompilerEnvironment* Environment = nullptr) -> FMaterialShaderEntrySet;
@@ -72,25 +34,10 @@ namespace Durin
 		EMaterialDomain Domain, const FMaterialCompilerEnvironment& Environment) -> FShaderCompileOptions;
 	inline auto GetDefaultMaterialShaderEntries() -> FMaterialShaderEntrySet { return SelectMaterialShaderEntries({}); }
 
-	struct FMaterialCompilerDependency
-	{
-		std::string VirtualPath;
-		FXxHash128 ContentHash;
-
-		auto operator==(const FMaterialCompilerDependency&) const
-			-> bool = default;
-	};
-
 	struct FMaterialCompilerEnvironment
 	{
 		FGuid BaseMaterialId;
 		FXxHash128 ExpressionDependencies{};
-		struct FStaticBoolValue
-		{
-			FGuid DeclarationId;
-			bool Value = false;
-			auto operator<=>(const FStaticBoolValue&) const = default;
-		};
 		std::string CompilerIdentity;
 		uint64 BuilderVersion = GetMaterialBuildVersion();
 		uint32 AdapterVersion = GetMaterialCompileAdapterVersion();
@@ -99,7 +46,7 @@ namespace Durin
 		bool bIncludeEditorPasses = true;
 		EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
 		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
-		std::vector<FStaticBoolValue> StaticBools;
+		std::vector<FMaterialStaticBoolValue> StaticBools;
 		std::vector<FMaterialCompilerDependency> Dependencies;
 		FMaterialCompilerResourceLimits ResourceLimits;
 
@@ -109,121 +56,6 @@ namespace Durin
 
 	namespace MIR
 	{
-		struct FNode
-		{
-			FInstruction Instruction;
-			EMaterialProgramValueType ResultType = EMaterialProgramValueType::Float;
-			EMaterialEvaluationStage LegalStages = EMaterialEvaluationStage::Both;
-			uint8 ScalarBroadcastMask = 0;
-			std::vector<uint32> Inputs;
-
-			auto GetInstruction() const -> const FInstruction& { return Instruction; }
-			auto GetLiteral() const -> FMaterialProgramLiteral
-			{
-				const auto* Value = std::get_if<FConstant>(&Instruction);
-				return Value ? Value->Literal : FMaterialProgramLiteral{};
-			}
-			auto GetParameterName() const -> const std::string*
-			{
-				const auto* Parameter = std::get_if<FParameter>(&Instruction);
-				return Parameter ? &Parameter->Name : nullptr;
-			}
-			auto GetParameterId() const -> FMaterialFieldKey
-			{
-				const auto* Name = GetParameterName();
-				return Name ? FMaterialFieldKey(*Name) : FMaterialFieldKey{};
-			}
-			auto GetSwizzle() const -> FSwizzle
-			{
-				const auto* Value = std::get_if<FSwizzle>(&Instruction);
-				return Value ? *Value : FSwizzle{};
-			}
-			auto GetCollectionParameter() const -> FCollectionParameter
-			{
-				const auto* Value = std::get_if<FCollectionParameter>(&Instruction);
-				return Value ? *Value : FCollectionParameter{};
-			}
-			auto FindTransform() const -> const FMaterialTransformPayload*
-			{
-				const auto* Transform = std::get_if<FTransform>(&Instruction);
-				return Transform ? &Transform->Spaces : nullptr;
-			}
-			auto GetTransform() const -> FMaterialTransformPayload
-			{
-				const auto* Transform = FindTransform();
-				return Transform ? *Transform : FMaterialTransformPayload{};
-			}
-			auto GetTextureReadMode() const -> EMaterialTextureReadMode
-			{
-				const auto* Read = std::get_if<FTextureRead>(&Instruction);
-				return Read ? Read->Mode : EMaterialTextureReadMode::Implicit;
-			}
-			auto GetSceneTextureRead() const -> FSceneTextureRead
-			{
-				const auto* Read = std::get_if<FSceneTextureRead>(&Instruction);
-				return Read ? *Read : FSceneTextureRead{};
-			}
-			auto GetSemantics() const -> FMaterialValueSemantics
-			{
-				return {ResultType, LegalStages};
-			}
-			auto HasValidInstruction() const -> bool
-			{
-				if (const auto* Call = std::get_if<FShaderFunctionCall>(&Instruction)) return Call->IsValid();
-				if (const auto* Read = std::get_if<FSceneTextureRead>(&Instruction))
-					return Read->SceneTextureId <= EMaterialSceneTextureId::SceneDepth
-						&& Read->Filter <= EMaterialSceneTextureFilter::Linear
-						&& (Read->SceneTextureId != EMaterialSceneTextureId::SceneDepth || Read->Filter == EMaterialSceneTextureFilter::Point)
-						&& (Read->Op != ESceneTexture::SceneDepth || Read->SceneTextureId == EMaterialSceneTextureId::SceneDepth);
-				if (const auto* Read = std::get_if<FCustomDataRead>(&Instruction))
-					return ResultType <= EMaterialProgramValueType::Float4
-						&& Read->Index < 32 && static_cast<uint32>(ResultType) + 1 <= 32 - Read->Index;
-				if (const auto* Read = std::get_if<FTextureRead>(&Instruction))
-					return Read->Mode <= EMaterialTextureReadMode::Grad
-						&& (Read->bExplicitMode || Read->Mode == EMaterialTextureReadMode::Implicit);
-				return !std::holds_alternative<std::monostate>(Instruction);
-			}
-
-			auto operator==(const FNode&) const -> bool = default;
-		};
-
-		struct FModule
-		{
-			uint32 Version = MaterialProgramFormatVersion;
-			EMaterialDomain Domain = EMaterialDomain::Surface;
-			std::vector<FNode> Nodes;
-			struct FAttributeRoot
-			{
-				FGuid AttributeID;
-				bool bExpression = false;
-				uint32 ExpressionIndex = 0;
-				EMaterialProgramValueType Type = EMaterialProgramValueType::Float;
-				EMaterialEvaluationStage LegalStages = EMaterialEvaluationStage::Pixel;
-				FMaterialProgramLiteral Literal;
-				auto GetSemantics() const -> FMaterialValueSemantics
-				{
-					return {Type, LegalStages};
-				}
-				auto operator==(const FAttributeRoot&) const -> bool = default;
-			};
-			bool bAggregateAttributes = false;
-			uint32 AggregateAttributesIndex = 0;
-			std::vector<FAttributeRoot> AttributeRoots;
-			std::vector<FAttributeRoot> CustomOutputRoots;
-			auto GetRoots() const
-			{
-				using Span = std::span<const FAttributeRoot>;
-				return std::array{Span(AttributeRoots), Span(CustomOutputRoots)} | std::views::join;
-			}
-			ENGINE_API auto GetCustomOutput(FGuid Id) -> FAttributeRoot&;
-			ENGINE_API auto GetCustomOutput(FGuid Id) const -> const FAttributeRoot&;
-			ENGINE_API FModule();
-			ENGINE_API auto GetAttribute(EMaterialProperty Property) -> FAttributeRoot&;
-			ENGINE_API auto GetAttribute(EMaterialProperty Property) const -> const FAttributeRoot&;
-
-			auto operator==(const FModule&) const -> bool = default;
-		};
-
 		struct FNormalizationResult
 		{
 			bool bSucceeded = false;
@@ -264,107 +96,7 @@ namespace Durin
 		explicit operator bool() const { return bSucceeded; }
 	};
 
-	struct FMaterialProgramRequirements
-	{
-		bool bMaterialView = false;
-		bool bMaterialPrimitive = false;
-		bool bCameraPosition = false;
-		bool bViewport = false;
-		bool bViewTransforms = false;
-		bool bObjectTransforms = false;
-		bool bBoundsCenter = false;
-		bool bTangentFrame = false;
-		bool bVertexNormal = false;
-		auto operator==(const FMaterialProgramRequirements&) const -> bool = default;
-	};
-
-	// Logical renderer input only; Surface entries currently require none.
-	struct FMaterialSceneTextureRequirement
-	{
-		EMaterialSceneTextureId InputId;
-		EMaterialSceneTextureFilter Filter;
-		bool bRequired = true;
-		auto operator==(const FMaterialSceneTextureRequirement&) const -> bool = default;
-	};
-	// Conservative evaluation closure; reflection may remove, but never add, reads.
-	struct FMaterialEntryRequirements
-	{
-		std::vector<FGuid> AttributeIDs;
-		std::vector<FMaterialFieldKey> ParameterIDs;
-		std::vector<uint16> ResourceIndices;
-		std::vector<FGuid> CollectionIDs;
-		std::vector<FMaterialSceneTextureRequirement> SceneTextures;
-		std::vector<FMaterialValueSemantics> Interpolators;
-		bool bUsesWPO = false;
-		bool bUsesMask = false;
-		FMaterialProgramRequirements Context;
-		auto operator==(const FMaterialEntryRequirements&) const -> bool = default;
-	};
-	struct FMaterialMeshPermutation
-	{
-		std::string VertexFactoryType;
-		uint32 MeshPassKey = 0;
-		uint32 MeshPermutationId = 0;
-		auto operator==(const FMaterialMeshPermutation&) const -> bool = default;
-	};
-
-	// Owned execution identity and analyzed requirements, independent of worker order.
-	struct FMaterialShaderEntryRequest
-	{
-		FMaterialShaderPermutationIdentity Shader;
-		std::optional<FMaterialMeshPermutation> Mesh;
-		FMaterialEntryRequirements Requirements;
-		std::vector<FMaterialShaderBinding> Bindings;
-		FXxHash128 ParameterSchemaIdentity{};
-		FXxHash128 ParameterMapIdentity{};
-		auto MatchesVariant(const FMaterialShaderVariant& Variant) const -> bool
-		{
-			return Shader.ShaderType == Variant.ShaderType && Shader.PermutationId == Variant.PermutationId
-				&& (Mesh ? Mesh->VertexFactoryType == Variant.VertexFactoryType : Variant.VertexFactoryType.empty());
-		}
-		auto GetVariant() const -> FMaterialShaderVariant
-		{ return {Shader.ShaderType, Shader.PermutationId, Mesh ? Mesh->VertexFactoryType : std::string{}}; }
-		auto operator==(const FMaterialShaderEntryRequest&) const -> bool = default;
-	};
-	// Shared uniform binding contract produced by material translation.
-	struct FUniformExpressionSet
-	{
-		std::vector<FMaterialCompilerParameterDeclaration> ActiveParameters;
-		FMaterialRenderLayout Layout;
-		// Schemas only; paths and defaults belong to each requesting material.
-		std::vector<FMaterialParameterCollectionLayout> CollectionLayouts;
-	};
-	// Immutable analyzed module shared by translation and runtime artifacts.
-	struct FMaterialCompilationOutput
-	{
-		FUniformExpressionSet UniformExpressionSet;
-		uint32 BindingSchemaVersion = MaterialBindingSchemaVersion;
-		EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
-		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
-		bool bIncludeEditorPasses = true;
-		EMaterialDomain Domain = EMaterialDomain::Surface;
-		FMaterialStaticProperties StaticProperties;
-		FMaterialProgramRequirements Requirements;
-		std::vector<FMaterialShaderEntryRequest> Entries;
-	};
-	struct FMaterialCompiledShader : FShaderCode
-	{
-		FMaterialShaderVariant Variant;
-		FXxHash128 DependencyHash{};
-		FXxHash128 InputHash{};
-	};
-
-	ENGINE_API auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
-		FMaterialShaderMapId Identity, std::string_view Target, std::span<const FShaderCode> Stages)
-		-> FMaterialLayoutValidationResult;
-	ENGINE_API auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
-		FMaterialShaderMapId Identity, std::string_view Target, std::span<const FMaterialCompiledShader> Stages)
-		-> FMaterialLayoutValidationResult;
-
 	enum class EMaterialProgramStatus : uint8 { Ok, Error, Canceled };
-	class FMaterialShaderMap;
-	struct FMaterialTranslationSourceIndex { uint32 SourceOrdinal, ExpressionIndex; };
-	using FMaterialTranslationSourceMap = std::vector<FMaterialTranslationSourceIndex>;
 	// Retained by authored shader maps so their stage requests can be rebuilt.
 	struct FMaterialProgramTranslationData
 	{
@@ -466,13 +198,3 @@ namespace Durin
 		ENGINE_API auto Compile(const FCompilerInput& Input) -> FMaterialCompilerResult;
 	}
 }
-
-template<>
-struct std::hash<Durin::FMaterialShaderMapId>
-{
-	auto operator()(const Durin::FMaterialShaderMapId& Identity) const
-		noexcept -> size_t
-	{
-		return std::hash<Durin::FXxHash128>{}(Identity.Digest);
-	}
-};

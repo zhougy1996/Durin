@@ -5,7 +5,6 @@
 #include "EngineAPI.h"
 #include "RHIFeatureLevel.h"
 #include "Math/Box.h"
-#include "Materials/MaterialRenderProxy.h"
 #include "StaticMesh/StaticMeshLODSelection.h"
 #include "Rendering/PrimitiveCustomData.h"
 #include "Rendering/PrimitiveSceneTransform.h"
@@ -13,6 +12,8 @@
 
 namespace Durin
 {
+	class FMaterialRenderProxy;
+	struct FMaterialRenderProxyBindingUpdate;
 	struct FMeshCollectionContext;
 	class FStaticPrimitiveDrawInterface;
 	struct FInstanceSceneDataBuffers;
@@ -44,7 +45,7 @@ namespace Durin
 			return true;
 		}
 		// Materials used by retained batches; Scene tracks structural updates through this list.
-		virtual auto GetUsedMaterials() const -> std::span<const FMaterialRenderProxyRef> { return {}; }
+		virtual auto GetUsedMaterials() const -> std::span<const TRefCountPtr<FMaterialRenderProxy>> { return {}; }
 		virtual auto GetKind() const -> EPrimitiveSceneProxyKind { return EPrimitiveSceneProxyKind::Generic; }
 		virtual auto GetLocalBounds() const -> FBox = 0;
 		virtual auto CanBeOccluded() const -> bool { return false; }

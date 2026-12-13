@@ -1,4 +1,6 @@
 #include "MaterialEditorUI.h"
+#include "Materials/MaterialProgramCompiler.h"
+#include "Materials/MaterialRenderProxy.h"
 
 #include "Asset/Load.h"
 #include "DObject/Class.h"

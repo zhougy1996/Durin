@@ -1,7 +1,14 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "EngineAPI.h"
-#include "Materials/MaterialProgramCompiler.h"
+#include "Hash/XxHash.h"
+#include "Materials/MaterialBindingSchema.h"
+#include "Materials/MaterialCompiledLayout.h"
+#include "Materials/MaterialProgramTypes.h"
+#include "Materials/MaterialTypes.h"
+#include "RHIFeatureLevel.h"
+#include "ShaderCore.h"
+#include "Shader/MaterialShaderIdentity.h"
 
 namespace Durin
 {
@@ -15,6 +22,117 @@ namespace Durin
 	class FShaderCompilingManager;
 	struct FMaterialCompileRequest;
 	namespace MaterialBuildPrivate { class FMaterialCompilation; }
+
+	struct FMaterialProgramTranslationData;
+
+	struct FMaterialCompilerDependency
+	{
+		std::string VirtualPath;
+		FXxHash128 ContentHash;
+
+		auto operator==(const FMaterialCompilerDependency&) const
+			-> bool = default;
+	};
+
+	struct FMaterialProgramRequirements
+	{
+		bool bMaterialView = false;
+		bool bMaterialPrimitive = false;
+		bool bCameraPosition = false;
+		bool bViewport = false;
+		bool bViewTransforms = false;
+		bool bObjectTransforms = false;
+		bool bBoundsCenter = false;
+		bool bTangentFrame = false;
+		bool bVertexNormal = false;
+		auto operator==(const FMaterialProgramRequirements&) const -> bool = default;
+	};
+
+	// Logical renderer input only; Surface entries currently require none.
+	struct FMaterialSceneTextureRequirement
+	{
+		EMaterialSceneTextureId InputId;
+		EMaterialSceneTextureFilter Filter;
+		bool bRequired = true;
+		auto operator==(const FMaterialSceneTextureRequirement&) const -> bool = default;
+	};
+	// Conservative evaluation closure; reflection may remove, but never add, reads.
+	struct FMaterialEntryRequirements
+	{
+		std::vector<FGuid> AttributeIDs;
+		std::vector<FMaterialFieldKey> ParameterIDs;
+		std::vector<uint16> ResourceIndices;
+		std::vector<FGuid> CollectionIDs;
+		std::vector<FMaterialSceneTextureRequirement> SceneTextures;
+		std::vector<FMaterialValueSemantics> Interpolators;
+		bool bUsesWPO = false;
+		bool bUsesMask = false;
+		FMaterialProgramRequirements Context;
+		auto operator==(const FMaterialEntryRequirements&) const -> bool = default;
+	};
+	struct FMaterialMeshPermutation
+	{
+		std::string VertexFactoryType;
+		uint32 MeshPassKey = 0;
+		uint32 MeshPermutationId = 0;
+		auto operator==(const FMaterialMeshPermutation&) const -> bool = default;
+	};
+
+	// Owned execution identity and analyzed requirements, independent of worker order.
+	struct FMaterialShaderEntryRequest
+	{
+		FMaterialShaderPermutationIdentity Shader;
+		std::optional<FMaterialMeshPermutation> Mesh;
+		FMaterialEntryRequirements Requirements;
+		std::vector<FMaterialShaderBinding> Bindings;
+		FXxHash128 ParameterSchemaIdentity{};
+		FXxHash128 ParameterMapIdentity{};
+		auto MatchesVariant(const FMaterialShaderVariant& Variant) const -> bool
+		{
+			return Shader.ShaderType == Variant.ShaderType && Shader.PermutationId == Variant.PermutationId
+				&& (Mesh ? Mesh->VertexFactoryType == Variant.VertexFactoryType : Variant.VertexFactoryType.empty());
+		}
+		auto GetVariant() const -> FMaterialShaderVariant
+		{ return {Shader.ShaderType, Shader.PermutationId, Mesh ? Mesh->VertexFactoryType : std::string{}}; }
+		auto operator==(const FMaterialShaderEntryRequest&) const -> bool = default;
+	};
+	// Shared uniform binding contract produced by material translation.
+	struct FUniformExpressionSet
+	{
+		std::vector<FMaterialCompilerParameterDeclaration> ActiveParameters;
+		FMaterialRenderLayout Layout;
+		// Schemas only; paths and defaults belong to each requesting material.
+		std::vector<FMaterialParameterCollectionLayout> CollectionLayouts;
+	};
+	// Immutable analyzed module shared by translation and runtime artifacts.
+	struct FMaterialCompilationOutput
+	{
+		FUniformExpressionSet UniformExpressionSet;
+		uint32 BindingSchemaVersion = MaterialBindingSchemaVersion;
+		EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
+		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
+		bool bIncludeEditorPasses = true;
+		EMaterialDomain Domain = EMaterialDomain::Surface;
+		FMaterialStaticProperties StaticProperties;
+		FMaterialProgramRequirements Requirements;
+		std::vector<FMaterialShaderEntryRequest> Entries;
+	};
+	struct FMaterialCompiledShader : FShaderCode
+	{
+		FMaterialShaderVariant Variant;
+		FXxHash128 DependencyHash{};
+		FXxHash128 InputHash{};
+	};
+
+	ENGINE_API auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
+		FMaterialShaderMapId Identity, std::string_view Target, std::span<const FShaderCode> Stages)
+		-> FMaterialLayoutValidationResult;
+	ENGINE_API auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
+		FMaterialShaderMapId Identity, std::string_view Target, std::span<const FMaterialCompiledShader> Stages)
+		-> FMaterialLayoutValidationResult;
+
+	struct FMaterialTranslationSourceIndex { uint32 SourceOrdinal, ExpressionIndex; };
+	using FMaterialTranslationSourceMap = std::vector<FMaterialTranslationSourceIndex>;
 
 	// Owns finalized material program content, shared as const after publication.
 	class FMaterialShaderMap final
@@ -34,7 +152,7 @@ namespace Durin
 		std::string CompilerIdentity;
 		std::string Target;
 		uint32 PassContractVersion = MaterialProgramFormatVersion;
-		FMaterialShaderEntrySet RequiredEntries = GetDefaultMaterialShaderEntries();
+		FMaterialShaderEntrySet RequiredEntries;
 		std::shared_ptr<const FMaterialProgramTranslationData> TranslationData;
 		std::shared_ptr<const FMaterialTranslationSourceMap> SourceMap;
 		auto HasAuthoredTranslation() const -> bool { return TranslationData && SourceMap; }
@@ -93,3 +211,13 @@ namespace Durin
 		std::map<const FCompilation*, FDependencies> CompilingMaterialDependencies;
 	};
 }
+
+template<>
+struct std::hash<Durin::FMaterialShaderMapId>
+{
+	auto operator()(const Durin::FMaterialShaderMapId& Identity) const
+		noexcept -> size_t
+	{
+		return std::hash<Durin::FXxHash128>{}(Identity.Digest);
+	}
+};

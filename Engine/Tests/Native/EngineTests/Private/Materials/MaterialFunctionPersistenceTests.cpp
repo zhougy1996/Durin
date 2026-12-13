@@ -2,6 +2,7 @@
 #include "MaterialProxyTestAccess.h"
 #include "MaterialResourceTestSupport.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "Materials/MaterialExpressionMaterialAttributes.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Editor/AssetEditorTestHost.h"

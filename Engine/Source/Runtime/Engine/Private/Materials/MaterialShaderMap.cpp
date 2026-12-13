@@ -1,12 +1,15 @@
 #include "MaterialDiagnosticSources.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "MaterialTranslatedProgram.h"
 #include "Materials/Material.h"
 #include "Shader/Shader.h"
 #include "VertexFactory.h"
 namespace Durin
 {
-	FMaterialShaderMap::FMaterialShaderMap() = default;
+	FMaterialShaderMap::FMaterialShaderMap()
+		: RequiredEntries(GetDefaultMaterialShaderEntries())
+	{}
 	FMaterialShaderMap::~FMaterialShaderMap() = default;
 	FMaterialShaderMap::FMaterialShaderMap(const FMaterialShaderMap& Other)
 		: CompilationOutput(Other.CompilationOutput), Dependencies(Other.Dependencies), CompiledShaders(Other.CompiledShaders), ShaderMapId(Other.ShaderMapId),

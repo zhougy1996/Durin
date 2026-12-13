@@ -1,4 +1,5 @@
 #include "MaterialCookedProgram.h"
+#include "Shader/MaterialShader.h"
 #include "ShaderFormat.h"
 #include "ShaderCore.h"
 #include "Materials/MaterialCompilationConfiguration.h"

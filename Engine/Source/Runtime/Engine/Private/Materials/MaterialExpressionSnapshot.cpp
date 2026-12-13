@@ -8,6 +8,7 @@
 #include "MaterialTranslatedProgram.h"
 #include "MaterialInputFingerprint.h"
 #include "Materials/MaterialExpressionCollectionParameter.h"
+#include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
 #include "Materials/MaterialAttributeDefinitionMap.h"
@@ -412,7 +413,7 @@ namespace Durin
 			uint64 Schema, Defaults;
 			std::string Path;
 		};
-		std::vector<FMaterialCompilerEnvironment::FStaticBoolValue> StaticBools;
+		std::vector<FMaterialStaticBoolValue> StaticBools;
 		std::unordered_map<FName, FGuid> StaticNames;
 		std::set<std::string> ShaderFunctions;
 		FXxHash128 DependencyHash{};
@@ -597,7 +598,7 @@ namespace Durin
 			{
 				const auto Named = Summary->StaticNames.find(Override.ParameterInfo.Name);
 				const auto Found = Override.ParameterInfo.IsGlobal() && Named != Summary->StaticNames.end()
-					? std::ranges::find(StaticBools, Named->second, &FMaterialCompilerEnvironment::FStaticBoolValue::DeclarationId)
+					? std::ranges::find(StaticBools, Named->second, &FMaterialStaticBoolValue::DeclarationId)
 					: StaticBools.end();
 				if (Found == StaticBools.end())
 				{

@@ -11,6 +11,7 @@
 #include "Renderers/MaterialSceneTextures.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialCompiledLayout.h"
 #include "Scene.h"
 #include "SceneView.h"
 #include "DynamicRHI.h"

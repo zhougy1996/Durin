@@ -8,6 +8,7 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialProgramCompiler.h"
 #include "Shader/ShaderCookedLibrary.h"
 #include "Shader/IShaderBuildModule.h"
 #include "MaterialExpressionRecipeTestSupport.h"

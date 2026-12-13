@@ -1,4 +1,5 @@
 #include "MaterialRenderProxyUpdateTestSupport.h"
+#include "Shader/MaterialShader.h"
 #include "PSOPrecache.h"
 #include "CoreMinimal.h"
 #include "Materials/MaterialExpression.h"
