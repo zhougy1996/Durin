@@ -137,7 +137,7 @@ namespace Durin::TexturePrivate
 				auto Output = MakeTexture2DSharedOutput(*Built,
 					Input->TargetPlatform, Input->TargetProfile);
 				if (!Output) return Context.FailExecution(std::move(Output.error()));
-				for (const auto& Value : Output->GetValues()) Context.AddValue(Value.Id, Value.Value.GetData());
+				for (const auto& Value : Output->GetValues()) Context.AddValue(Value.Id, Value.Value);
 				for (const auto& Meta : Output->GetMetadata()) Context.AddMeta(Meta.Id, Meta.Object);
 			}
 		};

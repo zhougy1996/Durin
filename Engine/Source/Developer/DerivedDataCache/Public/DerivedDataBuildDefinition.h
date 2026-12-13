@@ -115,6 +115,15 @@ namespace Durin::DerivedData
 		auto GetFunctionVersion() const -> const FGuid& { return FunctionVersion; }
 		auto GetBuildSystemVersion() const -> const FGuid& { return BuildSystemVersion; }
 		auto GetConstants() const -> std::span<const FBuildConstant> { return Constants; }
+		auto FindConstant(std::string_view Name) const -> const FBuildConstantValue*
+		{
+			const auto It = std::ranges::lower_bound(Constants, Name, {}, &FBuildConstant::Name);
+			return It != Constants.end() && It->Name == Name ? &It->Value : nullptr;
+		}
+		template<typename T> auto FindConstant(std::string_view Name) const -> const T*
+		{
+			return std::get_if<T>(FindConstant(Name));
+		}
 		auto GetInputs() const -> std::span<const FBuildInputReference> { return Inputs; }
 		auto GetKey() const -> const FCacheKey& { return Key; }
 		auto GetCanonicalBytes() const -> FByteView { return CanonicalBytes; }

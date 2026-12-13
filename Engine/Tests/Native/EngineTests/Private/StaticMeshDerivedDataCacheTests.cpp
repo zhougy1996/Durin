@@ -6,6 +6,8 @@
 #include "Misc/UnifiedError.h"
 #include "NativePackageUnloadTestSupport.h"
 #include "CacheDispatchPrivate.h"
+#include "RejectedBuildCacheTestSupport.h"
+#include "StaticMesh/StaticMeshDerivedDataKey.h"
 #include "StaticMesh/StaticMeshDerivedDataKeyTestSupport.h"
 
 #include "StaticMesh/StaticMeshAttributes.h"
@@ -45,7 +47,7 @@
 
 #include "Asset/CookedMeshLoadManagerPrivate.h"
 #include "Asset/CookedMeshProducts.h"
-#include "Asset/ResourceBuildSessions.h"
+#include "Asset/ResourceBuildDiagnostic.h"
 #include "DObject/Class.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/DObjectGlobals.h"
@@ -487,6 +489,41 @@ TEST(FStaticMeshAuthoredCompilationTests, PreparedSlotsAreDiscardedWhenOwnerChan
 	EXPECT_EQ(Mesh->GetMaterialSlots()[0].Name, FName("UserEdit"));
 	EXPECT_EQ(Mesh->GetRenderData(), PreviousRender);
 	EXPECT_FALSE(Mesh->IsCompiling());
+}
+
+TEST(FStaticMeshDerivedDataCacheTests, RepairsInvalidRenderAndCollisionProductsOnce)
+{
+	using namespace Durin;
+	FAssetCompilingManager::Get().FinishAllCompilation();
+	FModuleManager::Get().LoadModuleChecked("MeshBuilder");
+	auto Render = std::make_shared<Testing::FRejectedBuildCache>(GetStaticMeshBuildDescriptor());
+	auto Physics = std::make_shared<Testing::FRejectedBuildCache>(GetPhysicsCookBuildDescriptor());
+	struct FRestore
+	{
+		~FRestore()
+		{
+			AssetPrivate::SetStaticMeshAsyncCacheForTests({});
+			PhysicsPrivate::SetAsyncCacheForTests({});
+		}
+	} Restore;
+	AssetPrivate::SetStaticMeshAsyncCacheForTests(DerivedData::Private::CreateCacheForBackend(Render));
+	PhysicsPrivate::SetAsyncCacheForTests(DerivedData::Private::CreateCacheForBackend(Physics));
+	FStaticMeshSource Source;
+	ASSERT_TRUE(Source.Initialize(MakeResidencyGeometry()));
+	for (int Pass = 0; Pass < 2; ++Pass)
+	{
+		auto Product = BuildRenderForTest({.Source = Source});
+		ASSERT_TRUE(Product) << Product.error();
+		auto Collision = FPhysicsCookHelper::Cook(CaptureCollisionCookInfoForTest(
+			**Product, EBodySetupCollisionSourceMode::TriangleMeshFromLOD0));
+		ASSERT_TRUE(Collision) << Collision.error();
+		EXPECT_TRUE(Collision->Complex);
+	}
+	for (const auto& Cache : {Render, Physics})
+	{
+		EXPECT_EQ(Cache->Reads, 2u);
+		EXPECT_EQ(Cache->Writes, 1u);
+	}
 }
 
 TEST(FStaticMeshDerivedDataCacheTests, EngineProviderPathPreservesKeysAndRecoversCorruption)
@@ -3739,7 +3776,7 @@ TEST(FPhysicsMeshLifecycleTests, WaitingDDCFreesCpuSlotsAndPhysicsWaitResumesRen
 			AssetPrivate::SetStaticMeshAsyncCacheForTests({});
 		}
 	} Drain{Cache, ReleaseCallback, CpuMailbox};
-	AssetPrivate::SetStaticMeshAsyncCacheForTests(Cache);
+	AssetPrivate::SetStaticMeshAsyncCacheForTests(Durin::DerivedData::Private::CreateCacheForBackend(Cache));
 	AssetPrivate::SetStaticMeshCompilationHooksForTests({
 		.AfterBuild = [&] { CpuMailbox.Trigger(); },
 		.AfterDerivedData = [&] {
@@ -3998,7 +4035,7 @@ TEST(FPhysicsMeshLifecycleTests, DdcWaitReleasesMemoryAndAbortLetsCookRetireBefo
 		std::shared_ptr<FHeldCache> Cache;
 		~FDrain() { Cache->Release.Trigger(); FAssetCompilingManager::Get().FinishAllCompilation(); PhysicsPrivate::SetAsyncCacheForTests({}); }
 	};
-	PhysicsPrivate::SetAsyncCacheForTests(Cache);
+	PhysicsPrivate::SetAsyncCacheForTests(Durin::DerivedData::Private::CreateCacheForBackend(Cache));
 	FTriangleProvider Provider;
 	auto* Body = NewObject<DBodySetup>();
 	Body->SetCollisionSourceMode(EBodySetupCollisionSourceMode::TriangleMeshFromLOD0);
@@ -4415,7 +4452,7 @@ TEST(FPhysicsCookTests, QuerySettingsReuseGeometryCacheAndPreservePublicationPol
 		}
 	} Restore;
 	auto Cache = std::make_shared<FRecordingCache>();
-	PhysicsPrivate::SetAsyncCacheForTests(Cache);
+	PhysicsPrivate::SetAsyncCacheForTests(Durin::DerivedData::Private::CreateCacheForBackend(Cache));
 	struct FProvider final : IInterface_CollisionDataProvider
 	{
 		auto ContainsPhysicsTriMeshData() const -> bool override { return true; }

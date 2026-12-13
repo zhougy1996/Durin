@@ -116,6 +116,7 @@ TEST(FBuildExecutionTests, JobSchedulePairsBeginAndEndAndSkipsUnneededStages)
 				auto ScheduleResolveInputMeta() -> void override { Step("meta"); }
 				auto ScheduleResolveKey() -> void override { Step("key"); }
 				auto ScheduleCacheQuery() -> void override { Step("query"); }
+				auto ScheduleValidateCacheHit() -> void override { Step("validate"); }
 				auto ScheduleResolveInputData() -> void override { Step("data"); }
 				auto ScheduleExecuteLocal() -> void override
 				{
@@ -148,7 +149,9 @@ TEST(FBuildExecutionTests, JobSchedulePairsBeginAndEndAndSkipsUnneededStages)
 	};
 	FHarness H;
 	auto Scheduler = std::make_shared<FTraceScheduler>();
-	auto Session = H.Service->CreateSession("Trace", H.Resolver, Scheduler);
+	bool Accept = true;
+	auto Session = H.Service->CreateSession("Trace", H.Resolver, Scheduler,
+		{.ValidateCacheHit = [&](const auto&, const auto&) { return Accept; }});
 	auto Run = [&](EStatus Expected, std::vector<std::string> Phases, bool Cancel = false) {
 		Scheduler->Trace.clear();
 		FRequestOwner Owner(ERequestPriority::Low);
@@ -161,10 +164,10 @@ TEST(FBuildExecutionTests, JobSchedulePairsBeginAndEndAndSkipsUnneededStages)
 		EXPECT_EQ(Scheduler->Trace, Phases);
 	};
 	Run(EStatus::Ok, {"begin", "meta", "key", "query", "data", "local", "store", "end", "complete"});
-	Run(EStatus::Ok, {"begin", "meta", "key", "query", "end", "complete"});
-	H.Cache->Stored.reset();
+	Run(EStatus::Ok, {"begin", "meta", "key", "query", "validate", "end", "complete"});
+	Accept = false;
 	Scheduler->RejectStore = true;
-	Run(EStatus::Ok, {"begin", "meta", "key", "query", "data", "local", "rejected store", "end", "complete"});
+	Run(EStatus::Ok, {"begin", "meta", "key", "query", "validate", "data", "local", "rejected store", "end", "complete"});
 	EXPECT_EQ(H.Cache->Puts, 1u);
 	H.Resolver->FailDescribe = true;
 	Run(EStatus::Error, {"begin", "meta", "end", "complete"});
@@ -189,6 +192,32 @@ TEST(FBuildExecutionTests, JobSchedulePairsBeginAndEndAndSkipsUnneededStages)
 	Canceler.join();
 	EXPECT_EQ(Scheduler->Trace, (std::vector<std::string>{"begin", "meta", "key", "data", "local", "end", "complete"}));
 	EXPECT_EQ(H.Function->Builds, 2u);
+}
+
+TEST(FBuildExecutionTests, RejectedHitRespectsCacheOnlyAndReadOnlyPolicies)
+{
+	FHarness H;
+	ASSERT_EQ(H.Run().Status, EStatus::Ok);
+	auto Session = H.Service->CreateSession("Reject", H.Resolver, {},
+		{.ValidateCacheHit = [](const auto&, const auto&) { return false; }});
+	auto Run = [&](FBuildPolicy Policy, EStatus Expected) {
+		FRequestOwner Owner;
+		uint32 Calls = 0;
+		Session.Build(Definition(), {}, Policy, Owner, [&](auto Result) {
+			++Calls;
+			EXPECT_EQ(Result.Status, Expected);
+			EXPECT_TRUE(HasBuildExecutionFlag(Result.BuildStatus, EBuildExecutionFlags::CacheQuery));
+			EXPECT_FALSE(HasBuildExecutionFlag(Result.BuildStatus, EBuildExecutionFlags::CacheQueryHit | EBuildExecutionFlags::CacheStore));
+		});
+		Owner.Wait();
+		EXPECT_EQ(Calls, 1u);
+	};
+	Run(EBuildPolicy::Cache, EStatus::Error);
+	EXPECT_EQ(H.Function->Builds, 1u);
+	Run(EBuildPolicy::CacheQuery | EBuildPolicy::BuildLocal, EStatus::Ok);
+	EXPECT_EQ(H.Function->Builds, 2u);
+	EXPECT_EQ(H.Cache->Gets, 3u);
+	EXPECT_EQ(H.Cache->Puts, 1u);
 }
 
 TEST(FBuildExecutionTests, ColdBuildPersistsAndWarmHitAvoidsResolve)

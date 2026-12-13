@@ -23,6 +23,7 @@ namespace Durin::DerivedData
 			auto ScheduleResolveInputMeta() -> void override { Dispatch(); }
 			auto ScheduleResolveKey() -> void override { Dispatch(); }
 			auto ScheduleCacheQuery() -> void override { Job.StepExecution(); }
+			auto ScheduleValidateCacheHit() -> void override { Dispatch(); }
 			auto ScheduleResolveInputData() -> void override { Dispatch(); }
 			auto ScheduleExecuteLocal() -> void override { Dispatch(); }
 			auto ScheduleCacheStore() -> void override { Job.StepExecution(); }

@@ -14,6 +14,7 @@
 #include "Threading/ThreadEvent.h"
 #include "Texture/Texture2DCompilation.h"
 #include "Texture/Texture2DCompilationTestSupport.h"
+#include "Texture/TextureDerivedDataBuild.h"
 #include "DerivedDataCache/DerivedDataCache.h"
 #include "Texture/TextureCube.h"
 #include "StaticMesh/StaticMeshCompilation.h"
@@ -127,7 +128,7 @@ namespace
 		auto Cache = std::make_shared<FHeldDerivedDataCache>();
 		Cache->bHoldWrites = true;
 		Cache->bRetainRecords = true;
-		AssetPrivate::SetStaticMeshAsyncCacheForTests(Cache);
+		AssetPrivate::SetStaticMeshAsyncCacheForTests(Durin::DerivedData::Private::CreateCacheForBackend(Cache));
 		FThreadEvent MailboxEntered, ReleaseMailbox, CallbackEntered, ReleaseCallback;
 		AssetPrivate::SetStaticMeshCompilationHooksForTests({
 			.AfterBuild = [&] {
@@ -238,7 +239,7 @@ namespace
 		Cache->bRetainRecords = true;
 		std::shared_ptr<Testing::FBuildSourceReadProbe> HDRProbe;
 		FThreadEvent CallbackEntered, ReleaseCallback;
-		AssetPrivate::SetTextureAsyncCacheForTests(Cache);
+		AssetPrivate::SetTextureAsyncCacheForTests(Durin::DerivedData::Private::CreateCacheForBackend(Cache, TexturePrivate::TextureCacheDispatchLimits));
 		AssetPrivate::SetTexture2DCompilationPhaseHookForTests([&](ETexture2DCompilationPhase Phase) {
 			if (Phase == ETexture2DCompilationPhase::AwaitingApply) {
 				CallbackEntered.Trigger();
@@ -389,7 +390,7 @@ namespace
 					ReleaseCallback.WaitFor(10.0);
 				}
 			});
-			AssetPrivate::SetTextureAsyncCacheForTests(Cache);
+			AssetPrivate::SetTextureAsyncCacheForTests(Durin::DerivedData::Private::CreateCacheForBackend(Cache, TexturePrivate::TextureCacheDispatchLimits));
 			std::array<DTexture2D*, 2> Owners{};
 			std::array<uint32, 2> Deliveries{};
 			FScopedOwnerDrain Drain{.Caches = {Cache}, .Gates = {&ReleaseCallback}, .Restore = RestoreTextureBridgeTests};
@@ -493,10 +494,10 @@ namespace
 
 		// Keep an accepted asynchronous build suspended when the owner and Core shut down.
 		auto ShutdownCache = std::make_shared<FHeldDerivedDataCache>();
-		AssetPrivate::SetTextureAsyncCacheForTests(ShutdownCache);
+		AssetPrivate::SetTextureAsyncCacheForTests(Durin::DerivedData::Private::CreateCacheForBackend(ShutdownCache, TexturePrivate::TextureCacheDispatchLimits));
 		uint32 HeldCompleted = 0;
 		auto ShutdownMeshCache = std::make_shared<FHeldDerivedDataCache>();
-		AssetPrivate::SetStaticMeshAsyncCacheForTests(ShutdownMeshCache);
+		AssetPrivate::SetStaticMeshAsyncCacheForTests(Durin::DerivedData::Private::CreateCacheForBackend(ShutdownMeshCache));
 		std::array<DStaticMesh*, 3> ShutdownMeshes{};
 		std::array<uint64, 3> MeshShutdownRequests{};
 		const auto MeshManager = AssetPrivate::CreateStaticMeshCompilingManager();

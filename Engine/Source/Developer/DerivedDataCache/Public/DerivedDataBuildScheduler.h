@@ -26,6 +26,7 @@ namespace Durin::DerivedData
 		virtual auto ScheduleResolveInputMeta() -> void = 0;
 		virtual auto ScheduleResolveKey() -> void = 0;
 		virtual auto ScheduleCacheQuery() -> void = 0;
+		virtual auto ScheduleValidateCacheHit() -> void = 0;
 		virtual auto ScheduleResolveInputData() -> void = 0;
 		virtual auto ScheduleExecuteLocal() -> void = 0;
 		virtual auto ScheduleCacheStore() -> void = 0;

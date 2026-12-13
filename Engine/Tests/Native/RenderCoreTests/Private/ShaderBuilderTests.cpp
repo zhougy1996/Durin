@@ -338,26 +338,6 @@ float4 VertexMain(uint vertexID : SV_VertexID) : SV_Position
 		EXPECT_EQ(Stats.ManifestHits, 1u);
 	}
 
-	TEST(FShaderCacheFallbackTests, RetryClearsOnlyTheQueryFlagForAnActiveLocalBuild)
-	{
-		using namespace DerivedData;
-		using ShaderBuildPrivate::GetRejectedCacheHitRetryPolicy;
-		const FBuildCompleteParams Hit{.BuildStatus = EBuildExecutionFlags::CacheQuery | EBuildExecutionFlags::CacheQueryHit,
-			.Status = EStatus::Ok};
-		FRequestOwner Owner;
-		const auto Retry = GetRejectedCacheHitRetryPolicy(Hit, EBuildPolicy::Default, Owner);
-		ASSERT_TRUE(Retry);
-		EXPECT_EQ(Retry->GetFlags(), EBuildPolicy::Build | EBuildPolicy::CacheStore);
-		const auto RetryWithoutStore = GetRejectedCacheHitRetryPolicy(Hit, EBuildPolicy::Build | EBuildPolicy::CacheQuery, Owner);
-		ASSERT_TRUE(RetryWithoutStore);
-		EXPECT_EQ(RetryWithoutStore->GetFlags(), EBuildPolicy::Build);
-		EXPECT_FALSE(GetRejectedCacheHitRetryPolicy(Hit, EBuildPolicy::Cache, Owner)) << "Cache-only request";
-		EXPECT_FALSE(GetRejectedCacheHitRetryPolicy(Hit, *Retry, Owner)) << "Retry with cache queries disabled";
-
-		Owner.Cancel();
-		EXPECT_FALSE(GetRejectedCacheHitRetryPolicy(Hit, EBuildPolicy::Default, Owner)) << "Canceled request owner";
-	}
-
 	TEST(FShaderCacheFallbackTests, MetalStagesStartWithTheRequestPolicy)
 	{
 		using namespace DerivedData;

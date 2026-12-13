@@ -1,39 +1,30 @@
 #include "TextureDerivedDataBuild.h"
 #if DURIN_WITH_EDITOR
 
-	#include "BuildServiceBackendPrivate.h"
-	#include "Asset/ResourceBuildSessions.h"
 	#include "Texture/Texture2DCompilationTestSupport.h"
+	#include "Texture2DSharedOutput.h"
+	#include "TexturePlatformSharedOutput.h"
 
 namespace Durin::TexturePrivate
 {
 	namespace
 	{
-		// Admit a maximum-sized product with headroom for metadata and retained backing capacity.
-		constexpr DerivedData::FCacheDispatchLimits TextureCacheDispatchLimits{
-			.MaximumRetainedBytes = MaximumTexturePayloadBytes + DerivedData::FCacheDispatchLimits{}.MaximumRetainedBytes,
-		};
+		auto ValidateTextureHit(const DerivedData::FBuildAction& Action, const DerivedData::FBuildOutput& Output) -> bool
+		{
+			const auto* Platform = Action.FindConstant<uint64>("TargetPlatform");
+			const auto* Profile = Action.FindConstant<uint64>("TargetProfile");
+			if (!Platform || !Profile) return false;
+			const auto Target = ECookTargetPlatform(*Platform);
+			const auto Usage = ECookTargetProfile(*Profile);
+			if (Output.GetSchema() == "Texture2D.Output")
+				return ReadTexture2DOutputLayout(Output, Target, Usage).has_value();
+			return ReadTexturePlatformOutputLayout(Output, Output.GetSchema() == "TextureCube.Output", Target, Usage).has_value();
+		}
 
-		AssetPrivate::FResourceBuildSessions Sessions({
+		DerivedData::FBuildSessionFactory Sessions({
 			.Input = {.MaximumTotalBytes = MaximumTextureSourceBytes + 16},
 			.Output = {.MaximumTotalBytes = MaximumTexturePayloadBytes},
 		}, TextureCacheDispatchLimits);
-	}
-
-	auto SetAsyncCacheForTests(std::shared_ptr<DerivedData::ICacheBackend> Cache) -> void
-	{
-		std::shared_ptr<DerivedData::IBuild> Service;
-		if (Cache)
-		{
-			Service = DerivedData::Private::CreateBuildForBackend({
-				.Cache = std::move(Cache),
-				.CacheDispatchLimits = TextureCacheDispatchLimits,
-			});
-			require(Service->Register(MakeTexture2DBuildFunction()).has_value());
-			require(Service->Register(MakeTextureCubeBuildFunction()).has_value());
-			require(Service->Register(MakeVolumeTextureBuildFunction()).has_value());
-		}
-		Sessions.SetBuildForTests(std::move(Service));
 	}
 
 	auto BuildAsync(DerivedData::FBuildDefinition Definition,
@@ -42,7 +33,7 @@ namespace Durin::TexturePrivate
 		DerivedData::FBuildCompletionCallback Completion,
 		DerivedData::FBuildPolicy Policy) -> void
 	{
-		auto Session = Sessions.Get(std::move(Resolver));
+		auto Session = Sessions.CreateSession("Texture", std::move(Resolver), ValidateTextureHit);
 		Session.Build(std::move(Definition), {}, Policy, Owner, std::move(Completion));
 	}
 
@@ -54,15 +45,22 @@ namespace Durin::TexturePrivate
 		DerivedData::FBuildPolicy Policy, DerivedData::FRequestOwner* RequestOwner)
 		-> DerivedData::FBuildCompleteParams
 	{
-		return Sessions.Build(std::move(Definition), std::move(Resolver), Policy, RequestOwner);
+		std::optional<DerivedData::FRequestOwner> LocalOwner;
+		auto& Owner = RequestOwner ? *RequestOwner : LocalOwner.emplace();
+		std::optional<DerivedData::FBuildCompleteParams> Result;
+		BuildAsync(std::move(Definition), std::move(Resolver), Owner,
+			[&](auto Value) { Result.emplace(std::move(Value)); }, Policy);
+		Owner.Wait();
+		require(Result.has_value());
+		return std::move(*Result);
 	}
 }
 
 namespace Durin::AssetPrivate
 {
-	auto SetTextureAsyncCacheForTests(std::shared_ptr<DerivedData::ICacheBackend> Cache) -> void
+	auto SetTextureAsyncCacheForTests(std::shared_ptr<DerivedData::ICache> Cache) -> void
 	{
-		TexturePrivate::SetAsyncCacheForTests(std::move(Cache));
+		TexturePrivate::Sessions.Reset(std::move(Cache));
 	}
 }
 #endif

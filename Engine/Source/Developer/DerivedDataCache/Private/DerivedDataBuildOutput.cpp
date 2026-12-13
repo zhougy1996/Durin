@@ -124,11 +124,17 @@ namespace Durin::DerivedData
 	FBuildOutputBuilder::~FBuildOutputBuilder() = default;
 	auto FBuildOutputBuilder::AddValue(FValueId Id, FSharedByteBuffer Data) -> bool
 	{
+		return AddValue(Id, FValue(std::move(Data)));
+	}
+	auto FBuildOutputBuilder::AddValue(FValueId Id, FValue Value) -> bool
+	{
 		if (!State || State->Frozen) return false;
 		if (Id.IsNull()) { State->Error = "Build output value ID is null."; return false; }
 		if (State->Data.Values.size() >= std::min<uint32>(State->Limits.MaximumValues, 4096)) { State->Error = "Build output value limit exceeded."; return false; }
 		if (std::ranges::any_of(State->Data.Values, [&](const auto& Item) { return Item.Id == Id; })) { State->Error = "Duplicate build output value ID."; return false; }
-		State->Data.Values.push_back({Id, FValue(std::move(Data))}); return true;
+		if (!Value.HasData()) { State->Error = "Build output requires a resident value."; return false; }
+		State->Data.Values.push_back({Id, std::move(Value)});
+		return true;
 	}
 	auto FBuildOutputBuilder::AddMeta(FValueId Id, FCbObject Object) -> bool
 	{

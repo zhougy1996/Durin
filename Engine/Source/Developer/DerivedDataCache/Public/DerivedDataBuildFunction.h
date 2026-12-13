@@ -74,6 +74,8 @@ namespace Durin::DerivedData
 		}
 		DERIVEDDATACACHE_API auto FindInput(std::string_view Name) const -> const FBuildInput*;
 		DERIVEDDATACACHE_API auto AddValue(FValueId Id, FSharedByteBuffer Data) -> bool;
+		// Reuse the hash of an immutable resident value. References are not products.
+		DERIVEDDATACACHE_API auto AddValue(FValueId Id, FValue Value) -> bool;
 		DERIVEDDATACACHE_API auto AddMeta(FValueId Id, FCbObject Object) -> bool;
 		DERIVEDDATACACHE_API auto AddObservation(FValueId Id, FCbObject Object) -> bool;
 		DERIVEDDATACACHE_API auto AddMessage(std::string Text) -> bool;

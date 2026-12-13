@@ -1,10 +1,9 @@
 #include "Physics/PhysicsCookHelper.h"
 #include "PhysicsCookInputPrivate.h"
 #if DURIN_WITH_EDITOR
-	#include "BuildServiceBackendPrivate.h"
 	#include "DerivedDataBuildSession.h"
 
-	#include "Asset/ResourceBuildSessions.h"
+	#include "Asset/ResourceBuildDiagnostic.h"
 	#include "PhysicsCookDerivedDataKey.h"
 	#include "PhysicsBuildFunction.h"
 	#include "PhysicsSharedOutput.h"
@@ -16,22 +15,16 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 	namespace
 	{
-		AssetPrivate::FResourceBuildSessions PhysicsSessions({
+		DerivedData::FBuildSessionFactory PhysicsSessions({
 			.Input = {.MaximumTotalBytes = MaximumPhysicsCollisionPayloadBytes},
 			.Output = {.MaximumTotalBytes = MaximumPhysicsCollisionPayloadBytes},
 		});
 	}
 	namespace PhysicsPrivate
 	{
-		auto SetAsyncCacheForTests(std::shared_ptr<DerivedData::ICacheBackend> Cache) -> void
+		auto SetAsyncCacheForTests(std::shared_ptr<DerivedData::ICache> Cache) -> void
 		{
-			std::shared_ptr<DerivedData::IBuild> Service;
-			if (Cache)
-			{
-				Service = DerivedData::Private::CreateBuildForBackend({.Cache = std::move(Cache)});
-				require(Service->Register(MakeCollisionBuildFunction()).has_value());
-			}
-			PhysicsSessions.SetBuildForTests(std::move(Service));
+			PhysicsSessions.Reset(std::move(Cache));
 		}
 		auto DispatchCookBuild(const FPhysicsCookInput& Input, DerivedData::IRequestOwner& Owner,
 			DerivedData::FBuildCompletionCallback Completion) -> void
@@ -44,7 +37,8 @@ namespace Durin
 			}
 			using DerivedData::EBuildPolicy;
 			const auto Policy = Input.ShouldPersist() ? EBuildPolicy::Default : EBuildPolicy::Build | EBuildPolicy::CacheQuery;
-			auto Session = PhysicsSessions.Get(MakeCollisionInputResolver(Input));
+			auto Session = PhysicsSessions.CreateSession("Physics", MakeCollisionInputResolver(Input),
+				[Mode = Input.GetMode()](const auto&, const auto& Output) { return ValidateSharedOutput(Output, Mode); });
 			Session.Build(*Definition, {}, Policy, Owner, std::move(Completion));
 		}
 		auto ConsumeCookBuild(EBodySetupCollisionSourceMode Mode,

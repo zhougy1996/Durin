@@ -1,4 +1,5 @@
 #include "BuildCacheRecordPrivate.h"
+#include "CacheBackend.h"
 #include "DerivedDataBuildValidation.h"
 namespace Durin::DerivedData::Private
 {
@@ -86,6 +87,33 @@ namespace Durin::DerivedData::Private
 } // namespace Durin::DerivedData::Private
 namespace Durin::DerivedData
 {
+	auto QueryBuildCacheRecord(const FBuildCacheQuery& Query)
+		-> std::expected<std::optional<FBuildCacheRecordView>, FBuildCacheQueryError>
+	{
+		using ECode = FBuildCacheQueryError::ECode;
+		FCacheRecordPolicyBuilder Policy(ECachePolicy::None);
+		for (const auto Id : Query.RequiredValues) Policy.AddValuePolicy(Id, ECachePolicy::Default);
+		auto Cached = GetCacheBackend().Get({.Key = Query.Key, .MaximumEncodedBytes = Query.MaximumEncodedBytes,
+			.MaximumWorkingSetBytes = Query.MaximumWorkingSetBytes, .Policy = Policy.Build(), .ShouldCancel = Query.ShouldCancel});
+		if (!Cached)
+		{
+			auto Code = ECode::CacheFailure;
+			if (Cached.error().Code == ECacheError::MissingValue) Code = ECode::MissingValue;
+			else if (Cached.error().Code == ECacheError::Canceled) Code = ECode::Canceled;
+			return std::unexpected(FBuildCacheQueryError{Code, std::move(Cached.error().Diagnostic)});
+		}
+		if (!*Cached) return std::nullopt;
+		for (const auto Id : Query.RequiredValues)
+		{
+			const auto* Value = (**Cached).FindValue(Id);
+			if (!Value || !Value->HasData())
+				return std::unexpected(FBuildCacheQueryError{ECode::MissingValue, "Selected build value is unavailable."});
+		}
+		auto View = Private::ReadBuildCacheRecord(**Cached);
+		if (!View) return std::unexpected(FBuildCacheQueryError{ECode::InvalidOutput, std::move(View.error().Diagnostic)});
+		return std::move(*View);
+	}
+
 	auto GetBuildMetadataPayload(const FCacheRecord& Record, FValueId Id) -> FSharedByteBuffer
 	{
 		auto View = Private::ReadBuildCacheRecord(Record);

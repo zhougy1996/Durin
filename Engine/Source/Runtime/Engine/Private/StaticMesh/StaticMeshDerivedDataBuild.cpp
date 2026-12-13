@@ -6,10 +6,9 @@
 
 #if DURIN_WITH_EDITOR
 	#include "DerivedDataRequestOwner.h"
-	#include "BuildServiceBackendPrivate.h"
 	#include "DerivedDataBuildSession.h"
 
-	#include "Asset/ResourceBuildSessions.h"
+	#include "Asset/ResourceBuildDiagnostic.h"
 #endif
 #include "StaticMeshSharedOutput.h"
 #include "StaticMesh/StaticMeshDerivedData.h"
@@ -20,7 +19,7 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 	namespace
 	{
-		AssetPrivate::FResourceBuildSessions Sessions({
+		DerivedData::FBuildSessionFactory Sessions({
 			.Input = {.MaximumTotalBytes = MaximumStaticMeshSourceBytes + 64ull * 1024 * 1024},
 			.Output = {.MaximumTotalBytes = MaximumStaticMeshPayloadBytes},
 		});
@@ -78,55 +77,57 @@ namespace Durin
 #if DURIN_WITH_EDITORONLY_DATA && DURIN_WITH_EDITOR
 	namespace StaticMeshPrivate
 	{
-		auto ValidateRenderRequest(const FStaticMeshBuildRequest& Request, uint64 MaximumWorkingSetBytes)
-			-> std::expected<void, std::string>
+		static auto GetRenderRequestError(const FStaticMeshBuildRequest& Request, uint64 MaximumWorkingSetBytes)
+			-> const char*
 		{
 			if (!Request.Source.IsValid() || !std::isfinite(Request.Settings.NormalizedSize)
 				|| Request.Settings.NormalizedSize <= 0)
-				return std::unexpected(MakeAssetBuildDiagnostic("StaticMesh render source or normalization is invalid."));
+				return "StaticMesh render source or normalization is invalid.";
 			FAssetBuildMemoryEstimate SourceMemory{MaximumWorkingSetBytes};
 			if (!SourceMemory.Add(Request.Source.GetDecodedGeometrySize(), 8)
 				|| !SourceMemory.Add(Request.Source.GetMeshCount(), sizeof(FMeshDescriptionSection))
 				|| !SourceMemory.Add(uint64(Request.Source.GetMaterialSlotCount()) * Request.Source.GetNumLODs(), 32768)
 				|| !SourceMemory.Add(Request.Settings.MaterialSlots.size(), 32768))
-				return std::unexpected(MakeAssetBuildDiagnostic("StaticMesh decoded source exceeds its reservation."));
+				return "StaticMesh decoded source exceeds its reservation.";
 			if (Request.Settings.MaterialSlots.size() > MaximumMeshMaterialSlots)
-				return std::unexpected(MakeAssetBuildDiagnostic("StaticMesh material-slot input exceeds the slot limit."));
+				return "StaticMesh material-slot input exceeds the slot limit.";
 			std::unordered_set<FName> SlotNames;
 			std::unordered_set<uint32> SourceIndices;
 			for (const auto& Slot : Request.Settings.MaterialSlots)
 			{
 				if (Slot.Name.IsNone() || !SlotNames.insert(Slot.Name).second
-					|| Slot.SourceName.size() > 4096 || !SourceIndices.insert(Slot.SourceMaterialIndex).second
-					)
-					return std::unexpected(MakeAssetBuildDiagnostic("StaticMesh requires bounded, uniquely named material slots with unambiguous source indices."));
+					|| Slot.SourceName.size() > 4096 || !SourceIndices.insert(Slot.SourceMaterialIndex).second)
+					return "StaticMesh requires bounded, uniquely named material slots with unambiguous source indices.";
 			}
-			return {};
+			return nullptr;
 		}
-		// Admission errors leave Completion with the caller. Admitted work owns it.
+
 		static auto SubmitRenderBuild(FStaticMeshBuildRequest& Request, std::optional<uint64> BuilderVersion,
 			DerivedData::IRequestOwner& Owner, uint64 MaximumWorkingSetBytes,
-			DerivedData::FBuildCompletionCallback& Completion) -> std::expected<void, std::string>
+			DerivedData::FBuildCompletionCallback Completion) -> void
 		{
-			if (auto Validation = ValidateRenderRequest(Request, MaximumWorkingSetBytes); !Validation)
-				return std::unexpected(std::move(Validation.error()));
+			auto Fail = [&](const char* Error) {
+				Completion(DerivedData::FBuildCompleteParams::Error({}, DerivedData::EBuildExecutionFlags::None, Error));
+			};
+			if (const auto* Error = GetRenderRequestError(Request, MaximumWorkingSetBytes)) return Fail(Error);
 			if (!BuilderVersion)
 			{
 				const auto* Module = IMeshBuilderModule::Get();
-				if (!Module) return std::unexpected(MakeAssetBuildDiagnostic("The MeshBuilder module is unavailable."));
+				if (!Module) return Fail("The MeshBuilder module is unavailable.");
 				BuilderVersion = Module->GetBuildVersion();
 			}
-			auto Definition = MakeStaticMeshSessionDefinition(uint32(Request.Settings.MaterialSlots.size()), *BuilderVersion);
-			if (!Definition) return std::unexpected(MakeAssetBuildDiagnostic("StaticMesh build definition is invalid."));
+			const auto SlotCount = uint32(Request.Settings.MaterialSlots.size());
+			auto Definition = MakeStaticMeshSessionDefinition(SlotCount, *BuilderVersion);
+			if (!Definition) return Fail("StaticMesh build definition is invalid.");
 
 			using DerivedData::EBuildPolicy;
 			const auto Policy = Request.bPersistDerivedData ? EBuildPolicy::Default : EBuildPolicy::Build | EBuildPolicy::CacheQuery;
 			auto Resolver = MakeRenderInputResolver(Request);
 			// The resolver retains canonical bulk before the optional decoded geometry is released.
 			Request.Source.ReleaseGeometry();
-			auto Session = Sessions.Get(std::move(Resolver));
+			auto Session = Sessions.CreateSession("StaticMesh", std::move(Resolver),
+				[SlotCount](const auto&, const auto& Output) { return ValidateSharedOutput(Output, SlotCount); });
 			Session.Build(*Definition, {}, Policy, Owner, std::move(Completion));
-			return {};
 		}
 
 		auto ConsumeRenderBuild(const FStaticMeshBuildSettings& Settings, DerivedData::FBuildCompleteParams Completion,
@@ -150,8 +151,7 @@ namespace Durin
 		{
 			if (IsCancellationRequested && IsCancellationRequested()) { Completion(DerivedData::FBuildCompleteParams::Canceled({}, DerivedData::EBuildExecutionFlags::None)); return; }
 
-			if (auto Submitted = SubmitRenderBuild(Request, BuilderVersion, Owner, MaximumWorkingSetBytes, Completion); !Submitted)
-				Completion(DerivedData::FBuildCompleteParams::Error({}, DerivedData::EBuildExecutionFlags::None, std::move(Submitted.error())));
+			SubmitRenderBuild(Request, BuilderVersion, Owner, MaximumWorkingSetBytes, std::move(Completion));
 		}
 
 		auto ShutdownBuildSessions() -> void
@@ -159,15 +159,9 @@ namespace Durin
 	}
 	namespace AssetPrivate
 	{
-		auto SetStaticMeshAsyncCacheForTests(std::shared_ptr<DerivedData::ICacheBackend> Cache) -> void
+		auto SetStaticMeshAsyncCacheForTests(std::shared_ptr<DerivedData::ICache> Cache) -> void
 		{
-			std::shared_ptr<DerivedData::IBuild> Service;
-			if (Cache)
-			{
-				Service = DerivedData::Private::CreateBuildForBackend({.Cache = std::move(Cache)});
-				require(Service->Register(StaticMeshPrivate::MakeRenderBuildFunction()).has_value());
-			}
-			Sessions.SetBuildForTests(std::move(Service));
+			Sessions.Reset(std::move(Cache));
 		}
 	}
 #endif
@@ -182,10 +176,8 @@ namespace Durin
 		std::optional<DerivedData::FRequestOwner> LocalOwner;
 		auto& Owner = Request.RequestOwner ? *Request.RequestOwner : LocalOwner.emplace();
 		std::optional<DerivedData::FBuildCompleteParams> Result;
-		DerivedData::FBuildCompletionCallback Complete = [&](auto&& Value) { Result.emplace(std::move(Value)); };
-		if (auto Submitted = StaticMeshPrivate::SubmitRenderBuild(Request, std::nullopt, Owner, MaximumWorkingSetBytes, Complete); !Submitted)
-			return std::unexpected(std::move(Submitted.error()));
-
+		StaticMeshPrivate::SubmitRenderBuild(Request, std::nullopt, Owner, MaximumWorkingSetBytes,
+			[&](auto Value) { Result.emplace(std::move(Value)); });
 		Owner.Wait();
 		require(Result.has_value());
 		return StaticMeshPrivate::ConsumeRenderBuild(Request.Settings, std::move(*Result), MaximumWorkingSetBytes);

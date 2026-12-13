@@ -9,7 +9,7 @@
 #include "NativeAssetBuildTestSupport.h"
 #include "RenderingThread.h"
 #include "Asset/Cook.h"
-#include "../../../../Source/Runtime/Engine/Private/Asset/ResourceBuildSessions.h"
+#include "DerivedDataBuildSession.h"
 #include "../../../../Source/Runtime/Engine/Private/Asset/CookedPreparation.h"
 #include "DerivedDataBuildFunction.h"
 #include "DerivedDataBuildDefinition.h"
@@ -2244,18 +2244,19 @@ TEST_F(FCookFunctionalTests, DetachedCancellationRetainsRunningBuildUntilComplet
 	auto Function = std::make_shared<FCancelableFunction>();
 	auto Service = CreateBuild();
 	ASSERT_TRUE(Service->Register(Function));
-	AssetPrivate::FResourceBuildSessions Sessions(FBuildRequestLimits{});
-	Sessions.SetBuildForTests(std::move(Service));
+	auto Session = Service->CreateSession("Cook.Cancellation");
 	auto Definition = FBuildDefinitionBuilder("Cook.Cancellation").Build();
 	ASSERT_TRUE(Definition);
 	FCookPackagePreparationOptions Options{.TargetPlatform = GetHostCookPlatform(), .TargetProfile = ECookTargetProfile::Game};
 	Options.IsCancelled = [Function] { return Function->Started.load(); };
 	FCookedPlatformData Data(Options);
 	ASSERT_TRUE(Data.ReserveWorkingSet(1024));
-	Data.StartDetachedWork([&Sessions, Definition = std::move(*Definition)](const FAssetBuildTaskContext& Control) mutable
+	Data.StartDetachedWork([&Session, Definition = std::move(*Definition)](const FAssetBuildTaskContext& Control) mutable
 		-> std::expected<FCookPreparationProducts, std::string> {
-		auto Result = Sessions.Build(std::move(Definition), {}, EBuildPolicy::Build, Control.RequestOwner);
-		EXPECT_EQ(Result.Status, EStatus::Ok);
+		std::optional<FBuildCompleteParams> Result;
+		Session.Build(Definition, {}, EBuildPolicy::Build, *Control.RequestOwner, [&](auto Value) { Result.emplace(std::move(Value)); });
+		Control.RequestOwner->Wait();
+		EXPECT_TRUE(Result && Result->Status == EStatus::Ok);
 		EXPECT_TRUE(Control.IsCancelled());
 		return FCookPreparationProducts{};
 	});

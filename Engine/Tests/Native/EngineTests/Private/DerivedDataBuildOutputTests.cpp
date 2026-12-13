@@ -114,7 +114,7 @@ TEST(FDerivedDataBuildOutputTests, ValueReferencesDistinguishEmptyDataFromAbsent
 TEST(FDerivedDataBuildOutputTests, DescriptorOnlyRecordsCannotBecomeCompleteOutputs)
 {
 	FBuildOutputBuilder Builder("Fixture.Output", 2);
-	ASSERT_TRUE(Builder.AddValue(FValueId::FromName("Empty"), {}));
+	ASSERT_TRUE(Builder.AddValue(FValueId::FromName("Empty"), FSharedByteBuffer{}));
 	ASSERT_TRUE(Builder.AddValue(FValueId::FromName("Data"), Bytes("value")));
 	auto Built = std::move(Builder).Build(); ASSERT_TRUE(Built);
 	auto Record = Durin::DerivedData::Private::MakeBuildCacheRecord(Key(), *Built);
@@ -200,4 +200,24 @@ TEST(FDerivedDataBuildOutputTests, ReusedOutputStillEnforcesStricterLimitsAndKey
 	EXPECT_FALSE(Durin::DerivedData::Private::MakeBuildCacheRecord(Key(), *Warm, {.MaximumValues = 1}));
 	auto Other = FCacheKey::FromHash(Key().GetBucket(), FXxHash128::HashBuffer("other"));
 	EXPECT_FALSE(Durin::DerivedData::Private::ReadBuildOutput(Other, *Record));
+}
+
+TEST(FDerivedDataBuildOutputTests, ReusesResidentValuesAndRejectsReferences)
+{
+	const auto Id = FValueId::FromName("Payload");
+	const FValue Value(Bytes("resident"));
+	FBuildOutputBuilder Builder("Fixture", 1);
+	ASSERT_TRUE(Builder.AddValue(Id, Value));
+	const auto Output = std::move(Builder).Build();
+	ASSERT_TRUE(Output);
+	const auto* Stored = Output->FindValue(Id);
+	ASSERT_NE(Stored, nullptr);
+	EXPECT_TRUE(Stored->GetData().SharesStorageWith(Value.GetData()));
+	EXPECT_EQ(Stored->GetRawHash(), Value.GetRawHash());
+	FBuildOutputBuilder Missing("Fixture", 1);
+	EXPECT_FALSE(Missing.AddValue(Id, Value.RemoveData()));
+	const auto Rejected = std::move(Missing).Build();
+	ASSERT_TRUE(Rejected);
+	EXPECT_TRUE(Rejected->HasError());
+	EXPECT_TRUE(Rejected->GetValues().empty());
 }

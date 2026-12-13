@@ -1299,12 +1299,11 @@ TEST(FBuildSessionTests, ModuleBuildKeepsSessionCachesAndProductLimitsIndependen
 	FBuildRequestLimits Limits;
 	Limits.Output.MaximumTotalBytes = 1;
 
-	auto& Build = GetBuild();
-	auto Bounded = Build.CreateSession("Bounded", {}, CreateInlineBuildScheduler(), {
-		.BuildLimits = Limits,
-		.Cache = Durin::DerivedData::Private::CreateCacheForBackend(BoundedBackend),
-	});
-	auto Default = Build.CreateSession("Default", {}, CreateInlineBuildScheduler(), {
+	FBuildSessionFactory FactoryWithLimits(Limits);
+	FactoryWithLimits.Reset(Durin::DerivedData::Private::CreateCacheForBackend(BoundedBackend));
+	auto Bounded = FactoryWithLimits.CreateSession("Bounded");
+	FactoryWithLimits.Reset();
+	auto Default = GetBuild().CreateSession("Default", {}, CreateInlineBuildScheduler(), {
 		.Cache = Durin::DerivedData::Private::CreateCacheForBackend(DefaultBackend),
 	});
 	FRequestOwner Owner;

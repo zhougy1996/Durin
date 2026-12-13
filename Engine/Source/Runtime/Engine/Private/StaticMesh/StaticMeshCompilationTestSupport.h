@@ -6,12 +6,12 @@
 #if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
 namespace Durin::DerivedData
 {
-	class ICacheBackend;
+	class ICache;
 }
 namespace Durin::AssetPrivate
 {
 	// Call only after all mesh owner requests retire. Null restores production.
-	ENGINE_API auto SetStaticMeshAsyncCacheForTests(std::shared_ptr<DerivedData::ICacheBackend> Cache) -> void;
+	ENGINE_API auto SetStaticMeshAsyncCacheForTests(std::shared_ptr<DerivedData::ICache> Cache) -> void;
 } // namespace Durin::AssetPrivate
 #endif
 

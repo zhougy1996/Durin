@@ -1,9 +1,7 @@
 #include "Texture/Texture2DCache.h"
 
 #if DURIN_WITH_EDITOR
-	#include "BuildCacheRecordPrivate.h"
-	#include "CacheDispatchPrivate.h"
-	#include "DerivedDataCache/DerivedDataCache.h"
+	#include "DerivedDataBuildCache.h"
 	#include "Texture2DSharedOutput.h"
 
 namespace Durin
@@ -17,28 +15,23 @@ namespace Durin
 		std::ranges::sort(Indices);
 		if (Indices.back() >= MaximumTextureMipCount || std::adjacent_find(Indices.begin(), Indices.end()) != Indices.end())
 			return std::unexpected(FTexture2DCacheError{ETexture2DCacheError::InvalidRequest, "Texture mip indices must be unique and bounded."});
-		DerivedData::FCacheRecordPolicyBuilder Policy(DerivedData::ECachePolicy::None);
-		for (uint32 Index : Indices)
-			Policy.AddValuePolicy(DerivedData::FValueId::FromName("Durin.Texture2D.Mip").MakeIndexed(Index), DerivedData::ECachePolicy::Default);
-		auto Cached = DerivedData::GetCacheBackend().Get({.Key = *Request.Key.AsCacheKey(), .MaximumEncodedBytes = Request.MaximumEncodedBytes, .MaximumWorkingSetBytes = Request.MaximumWorkingSetBytes, .Policy = Policy.Build(), .ShouldCancel = Request.ShouldCancel});
+		std::vector<DerivedData::FValueId> Values;
+		const auto MipId = DerivedData::FValueId::FromName("Durin.Texture2D.Mip");
+		for (uint32 Index : Indices) Values.push_back(MipId.MakeIndexed(Index));
+		auto Cached = DerivedData::QueryBuildCacheRecord({.Key = *Request.Key.AsCacheKey(), .RequiredValues = Values,
+			.MaximumEncodedBytes = Request.MaximumEncodedBytes, .MaximumWorkingSetBytes = Request.MaximumWorkingSetBytes,
+			.ShouldCancel = Request.ShouldCancel});
 		if (!Cached)
 		{
+			using ECode = DerivedData::FBuildCacheQueryError::ECode;
 			auto Code = ETexture2DCacheError::CacheFailure;
-			if (Cached.error().Code == DerivedData::ECacheError::MissingValue) Code = ETexture2DCacheError::MissingValue;
-			else if (Cached.error().Code == DerivedData::ECacheError::Canceled) Code = ETexture2DCacheError::Canceled;
+			if (Cached.error().Code == ECode::MissingValue) Code = ETexture2DCacheError::MissingValue;
+			else if (Cached.error().Code == ECode::Canceled) Code = ETexture2DCacheError::Canceled;
+			else if (Cached.error().Code == ECode::InvalidOutput) Code = ETexture2DCacheError::InvalidOutput;
 			return std::unexpected(FTexture2DCacheError{Code, std::move(Cached.error().Diagnostic)});
 		}
 		if (!*Cached) return std::optional<FTexture2DCachedMips>{};
-		// A policy controls existing values; the texture contract requires each requested mip.
-		for (uint32 Index : Indices)
-		{
-			const auto* Value = (**Cached).FindValue(DerivedData::FValueId::FromName("Durin.Texture2D.Mip").MakeIndexed(Index));
-			if (!Value || !Value->HasData())
-				return std::unexpected(FTexture2DCacheError{ETexture2DCacheError::MissingValue, "Selected texture mip is unavailable."});
-		}
-		auto BuildRecord = DerivedData::Private::ReadBuildCacheRecord(**Cached);
-		if (!BuildRecord) return std::unexpected(FTexture2DCacheError{ETexture2DCacheError::InvalidOutput, BuildRecord.error().Diagnostic});
-		const auto& Record = *BuildRecord;
+		const auto& Record = **Cached;
 		if (std::ranges::any_of(Record.GetMessages(), [](const auto& Message) { return Message.Severity == DerivedData::EBuildMessageSeverity::Error; }))
 			return std::unexpected(FTexture2DCacheError{ETexture2DCacheError::InvalidOutput, "Texture cache contains a failed build output."});
 		auto Layout = TexturePrivate::ReadTexture2DOutputLayout(Record, Request.TargetPlatform, Request.TargetProfile);

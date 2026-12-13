@@ -150,7 +150,7 @@ namespace Durin::StaticMeshPrivate
 				if (!Built) return Context.FailExecution(Built.error());
 				auto Output = MakeSharedOutput(std::move(Product), *Count);
 				if (!Output) return Context.FailExecution(std::move(Output.error()));
-				for (const auto& Value : Output->GetValues()) Context.AddValue(Value.Id, Value.Value.GetData());
+				for (const auto& Value : Output->GetValues()) Context.AddValue(Value.Id, Value.Value);
 				for (const auto& Meta : Output->GetMetadata()) Context.AddMeta(Meta.Id, Meta.Object);
 			}
 		};

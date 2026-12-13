@@ -27,16 +27,6 @@ namespace Durin
 		return Query | Build | EBuildPolicy::CacheStoreOnBuild;
 	}
 
-	auto ShaderBuildPrivate::GetRejectedCacheHitRetryPolicy(const DerivedData::FBuildCompleteParams& Completion,
-		DerivedData::FBuildPolicy Policy, const DerivedData::IRequestOwner& Owner) -> std::optional<DerivedData::FBuildPolicy>
-	{
-		using namespace DerivedData;
-		if (Completion.Status != EStatus::Ok || !Policy.Has(EBuildPolicy::BuildLocal | EBuildPolicy::CacheQuery)
-			|| !HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::CacheQueryHit) || Owner.IsCanceled())
-			return std::nullopt;
-		return FBuildPolicy(Policy.GetFlags() & ~EBuildPolicy::CacheQuery);
-	}
-
 	struct FShaderBuilder::FAsyncState : std::enable_shared_from_this<FAsyncState>
 	{
 		struct FFlightKey
@@ -74,7 +64,7 @@ namespace Durin
 			std::atomic_bool NativeStarted = false;
 			std::atomic_bool Canceled = false;
 			std::string NativeProducer;
-			DerivedData::FBuildPolicy InitialNativePolicy;
+			DerivedData::FBuildPolicy NativePolicy;
 			DerivedData::FRequestOwner RequestOwner;
 			FShaderCompilerOutput NativeOutput;
 			size_t NativeIndex = 0;
@@ -88,7 +78,7 @@ namespace Durin
 					else if (auto Owner = State.lock())
 					{
 						NativeOutput = std::move(Output);
-						return Owner->SubmitNative(shared_from_this(), InitialNativePolicy);
+						return Owner->SubmitNative(shared_from_this());
 					}
 					else Output = FShaderCompilerOutput::Failure("Shader build owner was retired.");
 				}
@@ -123,7 +113,7 @@ namespace Durin
 		{
 			FFlightKey Key;
 			std::shared_ptr<const FShaderSessionRecipe> Recipe;
-			std::unique_ptr<FShaderSessionRequest> Session;
+			std::optional<FShaderCompilerOutput> CachedProduct;
 			std::vector<std::shared_ptr<FSubscriber>> Subscribers;
 			DerivedData::FRequestOwner Owner;
 		};
@@ -138,7 +128,7 @@ namespace Durin
 		{
 			std::erase_if(CompilerOperations, [&](const auto& Flight) {
 				if (!Flight->Owner.Poll()) return false;
-				Flight->Recipe.reset(); Flight->Session.reset(); return true;
+				Flight->Recipe.reset(); return true;
 			});
 		}
 		auto Priority(const std::shared_ptr<FFlight>& Flight) -> void
@@ -223,17 +213,9 @@ namespace Durin
 			}
 			if (!Flight) return Subscriber->Finish(CanceledShader());
 			if (!Leader) return;
-			try
-			{
-				auto Session = MakeShaderSessionRequest(Flight->Recipe);
-				if (!Session) return Complete(Flight, FShaderCompilerOutput::Failure(Session.error()));
-				Flight->Session = std::make_unique<FShaderSessionRequest>(std::move(*Session));
-			}
-			catch (...) { return Complete(Flight, FShaderCompilerOutput::Failure("Shader entry-point request is invalid.")); }
-			using DerivedData::EBuildPolicy;
-			SubmitFlight(Flight, Flight->Key.bForceRecompile ? EBuildPolicy::Build | EBuildPolicy::CacheStore : EBuildPolicy::Default);
+			SubmitFlight(Flight);
 		}
-		auto SubmitNative(const std::shared_ptr<FSubscriber>& Subscriber, DerivedData::FBuildPolicy Policy) -> void
+		auto SubmitNative(const std::shared_ptr<FSubscriber>& Subscriber) -> void
 		{
 			using namespace DerivedData;
 			FRequestBarrier Barrier(Subscriber->RequestOwner);
@@ -242,8 +224,14 @@ namespace Durin
 				return Subscriber->Finish(std::move(Subscriber->NativeOutput));
 			auto Request = MakeMetalLibraryBuildRequest(Subscriber->NativeOutput.CompiledShaders[Subscriber->NativeIndex], Subscriber->NativeProducer);
 			if (!Request) return Subscriber->Finish(FShaderCompilerOutput::Failure(Request.error()));
+			Request->ValidateCacheHit = [Limit = Subscriber->Request->MaximumOutputBytes](const auto&, const FBuildOutput& Output) {
+				// A request budget failure is terminal and handled by the consumer.
+				if (!Output.CheckLimits({.MaximumTotalBytes = Limit})) return true;
+				const auto* Value = Output.FindValue(FValueId::FromName("Library"));
+				return Value && ShaderFormat::ValidateMetalLibrary(Value->GetData().GetBytes());
+			};
 			Builder->BuildService->Submit(std::move(*Request), Subscriber->RequestOwner,
-				[Self = shared_from_this(), Subscriber, Policy](FBuildCompleteParams Completion) {
+				[Self = shared_from_this(), Subscriber](FBuildCompleteParams Completion) {
 					try
 					{
 						if (Completion.Status == EStatus::Canceled || Subscriber->Canceled.load())
@@ -253,12 +241,9 @@ namespace Durin
 						if (!Completion.Output.CheckLimits({.MaximumTotalBytes = Subscriber->Request->MaximumOutputBytes}))
 							return Subscriber->Finish(FShaderCompilerOutput::Failure("Metal library exceeds the request output budget."));
 						const auto* Value = Completion.Output.FindValue(FValueId::FromName("Library"));
-						if (!Value || !ShaderFormat::ValidateMetalLibrary(Value->GetData().GetBytes()))
-						{
-							if (const auto Retry = ShaderBuildPrivate::GetRejectedCacheHitRetryPolicy(Completion, Policy, Subscriber->RequestOwner))
-								return Self->SubmitNative(Subscriber, *Retry);
-							return Subscriber->Finish(FShaderCompilerOutput::Failure("Invalid cached Metal library."));
-						}
+						if (!Value || (!HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::CacheQueryHit)
+							&& !ShaderFormat::ValidateMetalLibrary(Value->GetData().GetBytes())))
+							return Subscriber->Finish(FShaderCompilerOutput::Failure("Invalid Metal library."));
 						auto& Shader = Subscriber->NativeOutput.CompiledShaders[Subscriber->NativeIndex];
 						Shader.Code = Value->GetData();
 						Shader.CodeHash = FXxHash128::HashBuffer(Shader.Code);
@@ -268,18 +253,29 @@ namespace Durin
 						if (Subscriber->NativeOutput.GetRetainedSize() > Subscriber->Request->MaximumOutputBytes)
 							return Subscriber->Finish(FShaderCompilerOutput::Failure("Metal stage set exceeds output budget."));
 						++Subscriber->NativeIndex;
-						Self->SubmitNative(Subscriber, Subscriber->InitialNativePolicy);
+						Self->SubmitNative(Subscriber);
 					}
 					catch (...) { Subscriber->Finish(FShaderCompilerOutput::Failure("Metal library completion failed.")); }
-				}, Policy);
+				}, Subscriber->NativePolicy);
 		}
-		auto SubmitFlight(const std::shared_ptr<FFlight>& Flight, DerivedData::FBuildPolicy Policy) -> void
+		auto SubmitFlight(const std::shared_ptr<FFlight>& Flight) -> void
 		{
 			using namespace DerivedData;
 			try
 			{
-				Builder->BuildService->Submit(*Flight->Session, Flight->Owner,
-					[Self = shared_from_this(), Flight, Policy](FBuildCompleteParams Completion) {
+				auto Request = MakeShaderSessionRequest(Flight->Recipe);
+				if (!Request) return Complete(Flight, FShaderCompilerOutput::Failure(Request.error()));
+				Request->ValidateCacheHit = [Self = shared_from_this(), Flight](const auto&, const FBuildOutput& Output) {
+					if (!Output.CheckLimits({.MaximumTotalBytes = Flight->Key.MaximumOutputBytes})) return true;
+					Self->Builder->DdcHits.fetch_add(1);
+					auto Product = ShaderSharedOutput::Assemble(Flight->Recipe->Options, Output);
+					if (!Product) return false;
+					Flight->CachedProduct.emplace(std::move(Product));
+					return true;
+				};
+				const auto Policy = Flight->Key.bForceRecompile ? EBuildPolicy::BuildLocal | EBuildPolicy::CacheStoreOnBuild : EBuildPolicy::Default;
+				Builder->BuildService->Submit(std::move(*Request), Flight->Owner,
+					[Self = shared_from_this(), Flight](FBuildCompleteParams Completion) {
 						try
 						{
 							FShaderCompilerOutput Output;
@@ -289,13 +285,8 @@ namespace Durin
 							{
 								if (!Completion.Output.CheckLimits({.MaximumTotalBytes = Flight->Key.MaximumOutputBytes}))
 									return Self->Complete(Flight, FShaderCompilerOutput::Failure("Shader output exceeds the request output budget."));
-								if (HasBuildExecutionFlag(Completion.BuildStatus, EBuildExecutionFlags::CacheQueryHit)) Self->Builder->DdcHits.fetch_add(1);
-								Output = ShaderSharedOutput::Assemble(Flight->Recipe->Options, Completion.Output);
-								if (Output.Status == EShaderBuildStatus::Error)
-								{
-									if (const auto Retry = ShaderBuildPrivate::GetRejectedCacheHitRetryPolicy(Completion, Policy, Flight->Owner))
-										return Self->SubmitFlight(Flight, *Retry);
-								}
+								Output = Flight->CachedProduct ? std::move(*Flight->CachedProduct)
+									: ShaderSharedOutput::Assemble(Flight->Recipe->Options, Completion.Output);
 								if (Output && !Flight->Owner.IsCanceled()) Self->Builder->OutputCache.Store(Flight->Key.OutputKey, Output, Completion.Output);
 							}
 							else
@@ -383,7 +374,7 @@ namespace Durin
 		Subscriber->BinaryMetal = Request.Target == MetalLibraryShaderTarget;
 		if (Subscriber->BinaryMetal)
 		{
-			Subscriber->InitialNativePolicy = ShaderBuildPrivate::GetInitialMetalLibraryBuildPolicy(
+			Subscriber->NativePolicy = ShaderBuildPrivate::GetInitialMetalLibraryBuildPolicy(
 				Request.bForceRecompile, Options.bNativeCacheOnly);
 			Request.Target = MetalShaderTarget;
 		}

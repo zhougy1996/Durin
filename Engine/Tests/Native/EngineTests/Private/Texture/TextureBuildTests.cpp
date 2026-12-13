@@ -10,6 +10,8 @@
 #include "DObject/PropertyChange.h"
 #include "NativeAssetBuildTestSupport.h"
 #include "../DerivedDataBuildTestSupport.h"
+#include "../RejectedBuildCacheTestSupport.h"
+#include "Texture/TextureDerivedDataBuild.h"
 #include "../AssetCacheLogTestSupport.h"
 #include "NativeAssetTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
@@ -1026,29 +1028,30 @@ TEST(FTextureCompilationDeathTest, ShutdownDeliversAcceptedRequestBeforeReturnin
 		testing::ExitedWithCode(0), "");
 }
 
-TEST(FTexture2DBuildModuleTests, KeepsProductsValueOwned)
+TEST(FTexture2DBuildModuleTests, RepairsInvalidCachedMipsWithoutChangingTheSource)
 {
-	Durin::FModuleManager::Get().LoadModuleChecked("TextureCompressor");
-	const auto Module = Durin::ITextureCompressorModule::Get();
-	ASSERT_TRUE(Module);
-	EXPECT_TRUE(Module->GetBuildVersion(Durin::ETextureBuildKind::Texture2D) != 0);
-	Durin::FTexture2DBuildRequest Request;
-	Durin::Image::FImage SourceDataImage;
-	auto ImageResult18 = Durin::Image::FImage::TryCreate({.Width = 1, .Height = 1,
-		.Format = Durin::Image::ERawImageFormat::RGBA8}, Durin::FByteBuffer(4));
-	EXPECT_TRUE(ImageResult18);
-	if (ImageResult18) SourceDataImage = std::move(*ImageResult18);
-	Durin::FTextureSource SourceData;
-	EXPECT_TRUE(SourceData.Init2D(SourceDataImage.GetView(), 4));
-	Request = Durin::MakeTexture2DBuildRequest(SourceData).value();
-	const Durin::FXxHash128 SourceIdentity =
-		Request.Source.GetIdentity();
-	const auto BuildResult =
-		Durin::BuildTexture2DPlatformData(Request);
-	ASSERT_TRUE(BuildResult) << Durin::FormatTexture2DBuildError(BuildResult.error());
+	using namespace Durin;
+	FModuleManager::Get().LoadModuleChecked("TextureCompressor");
+	auto ImageData = Image::FImage::TryCreate({.Width = 1, .Height = 1,
+		.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(4));
+	ASSERT_TRUE(ImageData);
+	FTextureSource Source;
+	ASSERT_TRUE(Source.Init2D(ImageData->GetView(), 4));
+	auto Request = MakeTexture2DBuildRequest(Source).value();
+	const auto Identity = Request.Source.GetIdentity();
+	auto Cache = std::make_shared<Testing::FRejectedBuildCache>(GetTextureBuildDescriptor(ETextureBuildKind::Texture2D));
+	struct FRestore { ~FRestore() { AssetPrivate::SetTextureAsyncCacheForTests({}); } } Restore;
+	AssetPrivate::SetTextureAsyncCacheForTests(DerivedData::Private::CreateCacheForBackend(Cache, TexturePrivate::TextureCacheDispatchLimits));
+	for (int Pass = 0; Pass < 2; ++Pass)
+	{
+		const auto Product = BuildTexture2DPlatformData(Request);
+		ASSERT_TRUE(Product) << FormatTexture2DBuildError(Product.error());
+		EXPECT_TRUE(Product->IsValid());
+	}
+	EXPECT_EQ(Cache->Reads, 2u);
+	EXPECT_EQ(Cache->Writes, 1u);
 	EXPECT_EQ(DecodeRequestMips(Request).front().GetPixels().size(), 4u);
-	EXPECT_EQ(Request.Source.GetIdentity(), SourceIdentity);
-	EXPECT_TRUE(BuildResult->IsValid());
+	EXPECT_EQ(Request.Source.GetIdentity(), Identity);
 }
 
 TEST(FTexture2DBuildModuleTests, ReturnsDiagnosticsAndCancelsInsideMipGeneration)

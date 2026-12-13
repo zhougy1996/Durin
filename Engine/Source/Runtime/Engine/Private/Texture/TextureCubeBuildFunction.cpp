@@ -163,7 +163,7 @@ namespace Durin::TexturePrivate
 				if (!Built) return Context.FailExecution(std::move(Built.error()));
 				auto Output = MakeTextureCubeSharedOutput(*Built, Options->TargetPlatform, Options->TargetProfile);
 				if (!Output) return Context.FailExecution(std::move(Output.error()));
-				for (const auto& Value : Output->GetValues()) Context.AddValue(Value.Id, Value.Value.GetData());
+				for (const auto& Value : Output->GetValues()) Context.AddValue(Value.Id, Value.Value);
 				for (const auto& Meta : Output->GetMetadata()) Context.AddMeta(Meta.Id, Meta.Object);
 			}
 		};

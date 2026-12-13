@@ -4,7 +4,7 @@ Summary: Define the local build service, immutable request inputs, canonical act
 
 Modules: DerivedDataCache, Engine, ShaderBuild
 
-Last reviewed: 2026-12-08
+Last reviewed: 2026-12-13
 
 ## Ownership
 
@@ -39,11 +39,11 @@ reservations, object mutation/freshness checks, and publication. TextureCompress
 remain pure recipe modules; ShaderBuild retains compiler scheduling, LRU, and
 single-flight.
 
-Texture, StaticMesh, and physics use the module-wide `GetBuild()` to create a
-session for each submission. Their `FResourceBuildSessions` holders share the
-family limits and cache dispatcher across submissions. Asset compilation cancels
-and joins request owners before producer modules unload. Holders release their
-cache and test overrides outside acquisition locks.
+Texture, StaticMesh and physics each configure a DDC `FBuildSessionFactory`
+with family product and dispatch limits. DDC creates a dispatcher lazily per
+factory and uses the module-wide `GetBuild()` registry for every submission.
+Resetting a factory replaces only its cache. Previously created sessions retain
+their cache. Asset managers drain request owners before module unload.
 
 ShaderBuild owns the Slang compiler state and Slang module cache at module
 lifetime. Its build service registers the Shader and Metal library functions
@@ -135,7 +135,9 @@ records contain no debug-name dependency. `FValue` owns raw XXH3-128, raw size,
 and optional immutable data. A default value has no data; a constructed empty
 payload has data even though its size is zero. `RemoveData` retains hash and size
 as a descriptor-only reference. Complete build outputs require resident data for
-every value. Value construction computes the hash once; persisted decode
+every value. The `FBuildContext` and `FBuildOutputBuilder` overloads accepting
+`FValue` reuse its payload and hash and reject descriptor-only references.
+Buffer overloads compute the hash once. Persisted decode
 compares that hash with the value descriptor. Output limit checks and record/output
 conversions validate structure and budgets without rehashing immutable values.
 Cache records own independent immutable schema, value, metadata, and message
@@ -203,7 +205,16 @@ miss, rejected record, or cache infrastructure failure falls through once to
 resolution/build. Before accepting a hit, the session compares its output schema
 name and version with the prepared action's function descriptor and rejects
 records containing error messages. A mismatch or cached error takes the same
-fallback path; cache-only requests fail without production or persistence.
+fallback path. A session may supply a thread-safe `ValidateCacheHit` predicate.
+It receives the prepared action and a structurally valid candidate. Texture
+checks target and mip layout, StaticMesh checks geometry and material slot count,
+physics checks the collision mode and arrays, and ShaderBuild checks its typed product.
+A false result discards the candidate and follows the miss path on the same job.
+No second query or metadata resolution occurs. The original policy controls
+local execution and storage. A cache-only request fails on rejection.
+Cancellation, validation exceptions and request-specific budget failures are terminal.
+Fresh outputs never re-enter the predicate. Only an accepted hit sets
+`CacheQueryHit`, and the owner tracks one terminal completion.
 The cache validates and decodes persisted bytes before
 returning a record. Cache-query failures are logged by DDC before the build falls
 back; their internal reason is not returned as completion data.
@@ -214,8 +225,9 @@ output schema/version, metadata table, and deterministic messages. The inverse
 adapter validates this structure and retains existing immutable values without
 rehashing their payloads. Transient logs and observations never enter the record.
 Only the Build layer interprets these fields; cache storage validates generic
-record/attachment integrity. Partial cache queries may inspect the private build
-metadata view without claiming their unresolved values form a complete output.
+record/attachment integrity. The synchronous `QueryBuildCacheRecord` returns a partial view
+with parsed metadata and resident data for required IDs. Unrequested values
+can remain references. Only full reads produce a complete build output.
 The adapter submits the resulting record to the cache. The cache encodes, compresses, and stores it. Record or
 cache-store failure preserves successful completion with the validated local output.
 This also applies to a canceled store response while the request owner remains
@@ -315,13 +327,14 @@ One request owns that callback through admission, cancellation and completion;
 there is no copied fallback callback or separate submission-result channel.
 Each build service shares its default `IBuildScheduler` across sessions. For each submission,
 `BeginJob(Job, Owner)` creates one `IBuildJobSchedule`. Its hooks govern input metadata,
-action key preparation or validation, cache query, missing input data, local execution and cache store.
-Only required phases are scheduled. A warm hit completes at the query stage.
+action key preparation or validation, cache query, optional hit validation,
+missing input data, local execution and cache store. A warm hit skips input data
+resolution and local execution.
 The scheduler advances each phase exactly once with `Job.StepExecution()` or reports failure
 with `Job.SetError()`. Deferred work must retain the job and participate in the request owner.
 Every successfully created schedule receives `EndJob()` once, before the user's completion
 callback, including on error and cancellation. Phase methods can complete the build inline.
-The default task scheduler dispatches key preparation, metadata, payload resolution and local
+The default task scheduler dispatches key preparation, metadata, hit validation, payload resolution and local
 execution to Core workers. Cache query and store submit directly to the configured cache.
 The inline scheduler advances all phases on the calling thread.
 Cache operations use
@@ -340,7 +353,7 @@ producer scheduler; warm hits skip data resolution and local production.
 `CreateSession` accepts a name, input resolver and optional producer scheduler.
 `GetName` exposes the immutable session identity. Cache dispatch is configured by
 the cache implementation. Sessions use the build system's shared default cache
-or an explicitly supplied `ICache`. Asset families supply backend and resource limits as needed.
+or an explicitly supplied `ICache`. Asset families specify product and dispatch limits.
 DDC selects the shared cache I/O pool independently of the session's producer scheduler and the task scheduler lifecycle.
 This two-worker pool is separate from the file backend so a cache miss can synchronously resolve package-backed source data.
 A cache worker waiting for another queued cache operation can execute that operation directly.
@@ -591,13 +604,14 @@ already occupied asset worker can nest unrelated asset tasks and violate their
 mailbox/barrier protocol. Task-scheduled build sessions release producer workers
 while cache work runs on the shared DDC I/O pool. Further family migrations require the same
 asynchronous bridge at their asset-compilation owner boundary.
-Engine family wrappers submit through their holder and deliver failures through
+Engine family wrappers submit through their factory and deliver failures through
 one completion channel. Texture, mesh, physics, material and shader asynchronous
 adapters return void; synchronous DDC adapters return FBuildCompleteParams. Domain
-product validation and assembly retain their own error results. Native fixture
-guards replace test overrides after owner completion and release old resources
-outside the acquisition lock. Overrides apply to synchronous and asynchronous
-requests.
+product validation and assembly retain their own error results. Native fixtures
+replace only `ICache` after draining requests. The replacement controls dispatch
+while both synchronous and asynchronous sessions retain the production registry,
+scheduler and family product limits. Reset releases the previous cache outside
+the acquisition lock.
 
 ## Family boundaries
 
@@ -702,10 +716,10 @@ layout. The function descriptor and both ends of the `Options` codec use
 The output binds fixed entry IDs and Compact Binary metadata to the virtual shader
 path. Cook production identity includes those versions, the library producer revision
 and DSHD/DSLB schemas. Both runtime codecs use schema 5 with no producer
-version word, allowing algorithm upgrades without rejecting compatible cooked data. Shader counters derive from completion status and build-status facts.
-Shader and Metal library consumers retry a semantically rejected cache hit once
-with cache queries disabled when local execution is allowed and the request is
-active. Cache-only results, cancellation, and request output-budget failures complete without retry.
+version word, allowing algorithm upgrades without rejecting compatible cooked data. ShaderBuild counts budget-admissible cache
+candidates before typed validation and counts local compilations from completion
+flags. It reuses the assembled shader on acceptance. Each Metal stage starts
+with the original policy. A failed rebuild supplies the final diagnostic.
 
 The Material compilation manager translates the captured graph in memory to
 generate Shader requests. ShaderBuild caches the compiled stages. The Material

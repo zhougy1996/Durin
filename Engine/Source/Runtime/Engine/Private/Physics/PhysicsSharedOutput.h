@@ -10,7 +10,7 @@ namespace Durin::PhysicsPrivate
 	ENGINE_API auto MakeSharedOutput(FCollisionCookedData Cooked,
 		EBodySetupCollisionSourceMode Mode) -> std::expected<DerivedData::FBuildOutput, std::string>;
 	ENGINE_API auto ValidateSharedOutput(const DerivedData::FBuildOutput& Output,
-		EBodySetupCollisionSourceMode Mode) -> std::expected<void, std::string>;
+		EBodySetupCollisionSourceMode Mode) -> bool;
 	ENGINE_API auto AssembleSharedOutput(const DerivedData::FBuildOutput& Output,
 		EBodySetupCollisionSourceMode Mode) -> std::expected<FPhysicsCookResult, std::string>;
 }

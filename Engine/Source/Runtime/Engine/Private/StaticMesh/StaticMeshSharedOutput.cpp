@@ -148,8 +148,11 @@ namespace Durin::StaticMeshPrivate
 		}
 	}
 
-	auto ValidateSharedOutput(const FBuildOutput& Output) -> std::expected<void, std::string>
-	{ auto Layout = ReadLayout(Output); if (!Layout) return std::unexpected(std::move(Layout.error())); return {}; }
+	auto ValidateSharedOutput(const FBuildOutput& Output, std::optional<uint32> MaterialSlotCount) -> bool
+	{
+		const auto Layout = ReadLayout(Output);
+		return Layout && (!MaterialSlotCount || Layout->MaterialSlotCount == *MaterialSlotCount);
+	}
 
 	auto MakeSharedOutput(std::unique_ptr<FStaticMeshRenderData> Product, uint32 MaterialSlotCount) -> std::expected<FBuildOutput, std::string>
 	{
@@ -196,7 +199,7 @@ namespace Durin::StaticMeshPrivate
 		auto Meta = MakeBuildMetadata(FSharedByteBuffer::Take(Metadata.TakeBytes()));
 		if (!Meta || !Output.AddMeta(FValueId::FromName("Metadata"), std::move(*Meta))) return std::unexpected("StaticMesh metadata is invalid.");
 		auto Built = std::move(Output).Build(); if (!Built) return Built;
-		if (auto Valid = ValidateSharedOutput(*Built); !Valid) return std::unexpected(std::move(Valid.error()));
+		if (auto Valid = ReadLayout(*Built); !Valid) return std::unexpected(std::move(Valid.error()));
 		return Built;
 	}
 

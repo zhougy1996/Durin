@@ -11,10 +11,15 @@ namespace Durin::DerivedData
 
 	using FBuildCompletionCallback = TMoveOnlyFunction<void(FBuildCompleteParams&&)>;
 
+	// Only called for structurally valid hits. False requests normal miss handling.
+	// Validators must be safe for concurrent builds and must not publish the product.
+	using FBuildCacheValidator = std::function<bool(const FBuildAction&, const FBuildOutput&)>;
+
 	struct FBuildSessionOptions
 	{
 		std::optional<FBuildRequestLimits> BuildLimits;
 		std::shared_ptr<ICache> Cache;
+		FBuildCacheValidator ValidateCacheHit;
 	};
 
 	class FBuildSession
@@ -37,6 +42,24 @@ namespace Durin::DerivedData
 		auto BuildImpl(std::variant<FBuildDefinition, FBuildAction> Request, FBuildCompletionCallback Completion, FBuildInputs Inputs, FBuildPolicy Policy, IRequestOwner& RequestOwner)
 			-> void;
 		std::shared_ptr<Private::FBuildSessionState> State;
+	};
+
+	// Sessions share one lazy cache dispatcher and the module registry. Each submission
+	// binds its own resolver and keeps the cache it acquired across Reset().
+	class FBuildSessionFactory
+	{
+	public:
+		explicit FBuildSessionFactory(FBuildRequestLimits Limits, FCacheDispatchLimits Dispatch = {})
+			: Limits(Limits), Dispatch(Dispatch) {}
+		DERIVEDDATACACHE_API auto CreateSession(std::string Name, std::shared_ptr<const IBuildInputResolver> Resolver = {},
+			FBuildCacheValidator ValidateCacheHit = {}) -> FBuildSession;
+		// A custom cache supplies its own dispatch limits. Product limits always apply.
+		DERIVEDDATACACHE_API auto Reset(std::shared_ptr<ICache> Replacement = {}) -> void;
+	private:
+		const FBuildRequestLimits Limits;
+		const FCacheDispatchLimits Dispatch;
+		std::mutex Mutex;
+		std::shared_ptr<ICache> Cache;
 	};
 
 	class IBuild

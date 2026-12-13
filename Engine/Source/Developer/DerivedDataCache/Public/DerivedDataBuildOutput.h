@@ -75,6 +75,8 @@ namespace Durin::DerivedData
 		FBuildOutputBuilder(const FBuildOutputBuilder&) = delete;
 		auto operator=(const FBuildOutputBuilder&) -> FBuildOutputBuilder& = delete;
 		DERIVEDDATACACHE_API auto AddValue(FValueId Id, FSharedByteBuffer Data) -> bool;
+		// Reuse the hash of an immutable resident value. References are not products.
+		DERIVEDDATACACHE_API auto AddValue(FValueId Id, FValue Value) -> bool;
 		DERIVEDDATACACHE_API auto AddMeta(FValueId Id, FCbObject Object) -> bool;
 		DERIVEDDATACACHE_API auto AddObservation(FValueId Id, FCbObject Object) -> bool;
 		DERIVEDDATACACHE_API auto AddMessage(EBuildMessageSeverity Severity, std::string Text) -> bool;

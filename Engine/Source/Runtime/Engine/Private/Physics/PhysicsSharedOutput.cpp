@@ -128,15 +128,13 @@ namespace Durin::PhysicsPrivate
 		auto Meta = MakeBuildMetadata(FSharedByteBuffer::Take(Metadata.TakeBytes()));
 		if (!Meta || !Output.AddMeta(FValueId::FromName("Metadata"), std::move(*Meta))) return std::unexpected("Collision metadata is invalid.");
 		auto Built = std::move(Output).Build(); if (!Built) return Built;
-		if (auto Valid = ValidateSharedOutput(*Built, Mode); !Valid) return std::unexpected(std::move(Valid.error()));
+		if (auto Valid = ReadLayout(*Built, Mode, true); !Valid) return std::unexpected(std::move(Valid.error()));
 		return Built;
 	}
 
-	auto ValidateSharedOutput(const FBuildOutput& Output, EBodySetupCollisionSourceMode Mode) -> std::expected<void, std::string>
+	auto ValidateSharedOutput(const FBuildOutput& Output, EBodySetupCollisionSourceMode Mode) -> bool
 	{
-		auto Layout = ReadLayout(Output, Mode, true);
-		if (!Layout) return std::unexpected(std::move(Layout.error()));
-		return {};
+		return ReadLayout(Output, Mode, true).has_value();
 	}
 
 	auto AssembleSharedOutput(const FBuildOutput& Output, EBodySetupCollisionSourceMode Mode) -> std::expected<FPhysicsCookResult, std::string>

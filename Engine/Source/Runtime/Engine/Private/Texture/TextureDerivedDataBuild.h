@@ -10,11 +10,17 @@
 #include "Texture/Texture2DBuild.h"
 #include "Texture/TextureCubeBuildTypes.h"
 #include "Texture/TextureSource.h"
+#include "Texture/TextureDerivedData.h"
 #include "Texture/VolumeTextureBuild.h"
 #include "TextureDerivedDataKey.h"
 
 namespace Durin::TexturePrivate
 {
+	// Admit a maximum-sized product with headroom for metadata and retained backing capacity.
+	inline constexpr DerivedData::FCacheDispatchLimits TextureCacheDispatchLimits{
+		.MaximumRetainedBytes = MaximumTexturePayloadBytes + DerivedData::FCacheDispatchLimits{}.MaximumRetainedBytes,
+	};
+
 	ENGINE_API auto MakeTextureSourceInputReference(FXxHash128 SourceIdentity, ETextureSourceKind Kind)
 		-> DerivedData::FBuildInputReference;
 	auto MatchesTextureSourceInputFormat(const DerivedData::FBuildInputReference& Input, ETextureSourceKind Kind) -> bool;

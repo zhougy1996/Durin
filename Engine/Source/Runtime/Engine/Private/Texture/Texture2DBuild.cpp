@@ -1,7 +1,7 @@
 #include "Misc/Build.h"
 #if DURIN_WITH_EDITOR
 #include "DerivedDataRequestOwner.h"
-#include "Asset/ResourceBuildSessions.h"
+#include "Asset/ResourceBuildDiagnostic.h"
 #endif
 #if DURIN_WITH_EDITORONLY_DATA
 #include "Texture/Texture2DBuild.h"
