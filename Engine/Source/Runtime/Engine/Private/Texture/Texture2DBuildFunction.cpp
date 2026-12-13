@@ -144,19 +144,6 @@ namespace Durin::TexturePrivate
 	{ return std::make_shared<FTexture2DFunction>(); }
 	auto MakeTexture2DInputResolver(const FTextureSource& Source) -> std::shared_ptr<const IBuildInputResolver>
 	{ return std::make_shared<FTexture2DResolver>(Source); }
-	auto MakeTexture2DSessionDefinition(const FTexture2DBuildRequest& Request)
-		-> std::expected<FBuildDefinition, FBuildDefinitionError>
-	{
-		auto* Module = ITextureCompressorModule::Get();
-		if (!Module) return std::unexpected(FBuildDefinitionError{EBuildDefinitionError::InvalidConstant, "BuilderVersion"});
-		const auto& S = Request.Settings;
-		return MakeTexture2DSessionDefinition(FTexture2DBuildKeyInput{
-			.Usage = S.Usage, .bSRGB = ResolveTexture2DSRGB(S),
-			.CompressionQuality = S.CompressionQuality, .AlphaMipMode = S.AlphaMipMode,
-			.MaximumResolution = S.MaxResolution, .AlphaCoverageThreshold = S.AlphaCoverageThreshold,
-			.BuilderVersion = Module->GetBuildVersion(ETextureBuildKind::Texture2D),
-			.TargetPlatform = Request.TargetPlatform, .TargetProfile = Request.TargetProfile});
-	}
 	auto MakeTexture2DSessionDefinition(const FTexture2DBuildKeyInput& Input)
 		-> std::expected<FBuildDefinition, FBuildDefinitionError>
 	{

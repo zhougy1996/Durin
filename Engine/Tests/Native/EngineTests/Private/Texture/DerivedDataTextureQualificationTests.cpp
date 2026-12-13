@@ -303,7 +303,7 @@ TEST_F(FDerivedDataTextureQualificationTests, VolumeCancellationDiscardsComplete
 	auto Source = PrepareVolumeTextureSource(Voxels);
 	ASSERT_TRUE(Source);
 	const FVolumeTextureBuildRequest Request{.Source = std::move(*Source)};
-	auto Definition = TexturePrivate::MakeVolumeTextureSessionDefinition(Request);
+	auto Definition = TexturePrivate::PrepareVolumeDefinition(Request);
 	ASSERT_TRUE(Definition);
 	CheckCancellation("CanceledVolume", *Definition, TexturePrivate::MakeVolumeTextureInputResolver(Request.Source));
 }

@@ -1,7 +1,4 @@
 #include "Misc/Build.h"
-#if DURIN_WITH_EDITOR
-#include "Asset/ResourceBuildDiagnostic.h"
-#endif
 #if DURIN_WITH_EDITORONLY_DATA
 #include "TextureBuildInternal.h"
 #include "TextureDerivedDataBuild.h"
@@ -14,98 +11,68 @@ namespace Durin
 #if DURIN_WITH_EDITOR
 
 	static auto PrepareCubeDefinition(const FTextureSource& Source, bool bSRGB,
-		uint32 FaceDimension, float Exposure, ECookTargetPlatform Platform, ECookTargetProfile Profile)
+		uint32 FaceDimension, float Exposure, ECookTargetPlatform Platform, ECookTargetProfile Profile,
+		const TexturePrivate::FPreparedTextureCubeBuild* Prepared)
 		-> std::expected<DerivedData::FBuildDefinition, FTextureBuildError>
 	{
-		auto* Module = ITextureCompressorModule::Get();
-		if (!Module) return std::unexpected(FTextureBuildError{ETextureBuildFailure::Unavailable,
-			ETextureBuildStage::Module, "The TextureCompressor module is unavailable."});
+		uint64 BuilderVersion;
+		if (Prepared)
+		{
+			BuilderVersion = Prepared->BuilderVersion;
+		}
+		else
+		{
+			constexpr auto Kind = ETextureBuildKind::TextureCube;
+			auto* Module = ITextureCompressorModule::Get();
+			BuilderVersion = Module ? Module->GetBuildVersion(Kind) : 0;
+			if (!BuilderVersion) return std::unexpected(TexturePrivate::BuilderError(Module, Kind));
+		}
 		const bool bHDR = Source.GetKind() == ETextureSourceKind::LongLatCube;
 		if (!Source.IsValid() || Source.GetOwner()
 			|| (!bHDR && (Source.GetKind() != ETextureSourceKind::TextureCube || Source.GetFormat() != ETextureSourceFormat::RGBA8))
 			|| (bHDR && (Source.GetFormat() != ETextureSourceFormat::RGBA32_FLOAT || bSRGB
-				|| Source.GetSourceChannelCount() != 4 || Source.HasTransparency()))
-			|| !Module->GetBuildVersion(ETextureBuildKind::TextureCube))
+				|| Source.GetSourceChannelCount() != 4 || Source.HasTransparency())))
 			return std::unexpected(FTextureBuildError{ETextureBuildFailure::InvalidInput,
 				ETextureBuildStage::Normalize, "TextureCube source is not canonical."});
-		const auto Hash = Source.GetIdentity();
 		auto Definition = TexturePrivate::MakeTextureCubeSessionDefinition({
 			.SourceLayout = bHDR ? ETextureCubeBuildSourceLayout::EquirectangularPanorama : ETextureCubeBuildSourceLayout::SixFaces,
-			.CanonicalSourceIdentity = Hash,
+			.CanonicalSourceIdentity = Source.GetIdentity(),
 			.FaceDimension = bHDR ? FaceDimension : 0, .ExposureEV = bHDR && Exposure != 0.0f ? Exposure : 0.0f,
-			.bSRGB = bSRGB, .BuilderVersion = Module->GetBuildVersion(ETextureBuildKind::TextureCube),
+			.bSRGB = bSRGB, .BuilderVersion = BuilderVersion,
 			.TargetPlatform = Platform, .TargetProfile = Profile});
 		if (!Definition) return std::unexpected(FTextureBuildError{ETextureBuildFailure::InvalidInput,
 			ETextureBuildStage::Normalize, "Invalid TextureCube build definition."});
 		return std::move(*Definition);
 	}
-	static auto ConsumeCubeBuild(const TexturePrivate::FTextureBuildCompletion& Build)
-		-> std::expected<std::unique_ptr<FTextureCubePlatformData>, FTextureBuildError>
-	{
-		const auto& Completion = Build.Ddc;
-		if (Completion.Status == DerivedData::EStatus::Canceled)
-			return std::unexpected(FTextureBuildError{ETextureBuildFailure::Canceled, ETextureBuildStage::Build, "Texture build was cancelled."});
-		if (Completion.Status == DerivedData::EStatus::Error)
-		{
-			return std::unexpected(FTextureBuildError{ETextureBuildFailure::BuildFailed, ETextureBuildStage::Build,
-				AssetPrivate::GetBuildFailureDiagnostic(Completion, "TextureCube derived-data build failed.")});
-		}
-		return TexturePrivate::AssembleTextureCubeSharedOutput(std::get<TexturePrivate::FTexturePlatformOutputLayout>(*Build.Layout));
-	}
-#endif
 
-#if DURIN_WITH_EDITOR
 	auto TexturePrivate::BuildTextureCubeSourceAsync(const FTextureSource& Source, bool bSRGB,
 		uint32 FaceDimension, float Exposure, DerivedData::IRequestOwner& Owner,
-		std::function<bool()> ShouldCancel, std::function<void(DerivedData::EStatus, std::unique_ptr<FTextureCubePlatformData>, std::string)> Completion,
-		const FTextureCubeCanonicalBuildInput* PreparedInput) -> void
+		FTextureBuildCompletion::FCallback Completion, const FPreparedTextureCubeBuild* Prepared) -> void
 	{
-		if (Owner.IsCanceled() || (ShouldCancel && ShouldCancel()))
-		{
-			Completion(DerivedData::EStatus::Canceled, {}, {});
-			return;
-		}
 		auto Definition = PrepareCubeDefinition(Source, bSRGB, FaceDimension, Exposure,
-			GetHostCookPlatform(), ECookTargetProfile::Game);
-		if (!Definition) { Completion(DerivedData::EStatus::Error, {}, std::move(Definition.error().Diagnostic)); return; }
-		auto Callback = [Completion = std::move(Completion)](TexturePrivate::FTextureBuildCompletion Result) {
-			const auto Status = Result.Ddc.Status;
-			if (Status == DerivedData::EStatus::Canceled)
-			{
-				Completion(Status, {}, {});
-				return;
-			}
-			std::unique_ptr<FTextureCubePlatformData> Product;
-			std::string Diagnostic;
-			try
-			{
-				auto Built = ConsumeCubeBuild(Result);
-				if (Built) Product = std::move(*Built);
-				else Diagnostic = std::move(Built.error().Diagnostic);
-			}
-			catch (...) { Diagnostic = "TextureCube output assembly failed."; }
-			const auto FinalStatus = Product ? DerivedData::EStatus::Ok : DerivedData::EStatus::Error;
-			Completion(FinalStatus, std::move(Product), std::move(Diagnostic));
-		};
-		BuildAsync(std::move(*Definition), MakeTextureCubeInputResolver(Source, PreparedInput), Owner,
-			std::move(Callback));
+			GetHostCookPlatform(), ECookTargetProfile::Game, Prepared);
+		if (!Definition) return Completion(FailedBuild(std::move(Definition.error().Diagnostic)));
+		BuildAsync(std::move(*Definition), MakeTextureCubeInputResolver(Source, Prepared ? &Prepared->CanonicalInput : nullptr),
+			Owner, std::move(Completion));
 	}
 #endif
 
 	auto TexturePrivate::BuildTextureCubeSource(const FTextureSource& Source, bool bSRGB,
 		uint32 FaceDimension, float Exposure, ECookTargetPlatform Platform, ECookTargetProfile Profile, bool bPersist,
-		const FTextureCubeCanonicalBuildInput* PreparedInput, DerivedData::FRequestOwner* RequestOwner)
+		const FPreparedTextureCubeBuild* Prepared, DerivedData::FRequestOwner* RequestOwner)
 		-> std::expected<std::unique_ptr<FTextureCubePlatformData>, FTextureBuildError>
 	{
 #if !DURIN_WITH_EDITOR
 		return std::unexpected(FTextureBuildError{ETextureBuildFailure::Unavailable,
 			ETextureBuildStage::Module, "TextureCube authoring is unavailable."});
 #else
-		auto Definition = PrepareCubeDefinition(Source, bSRGB, FaceDimension, Exposure, Platform, Profile);
+		auto Definition = PrepareCubeDefinition(Source, bSRGB, FaceDimension, Exposure, Platform, Profile, Prepared);
 		if (!Definition) return std::unexpected(std::move(Definition.error()));
 		auto Built = TexturePrivate::Build(std::move(*Definition),
-			MakeTextureCubeInputResolver(Source, PreparedInput), bPersist ? DerivedData::EBuildPolicy::Default : DerivedData::EBuildPolicy::Build | DerivedData::EBuildPolicy::CacheQuery, RequestOwner);
-		return ConsumeCubeBuild(Built);
+			MakeTextureCubeInputResolver(Source, Prepared ? &Prepared->CanonicalInput : nullptr),
+			TexturePrivate::BuildPolicy(bPersist), RequestOwner);
+		if (Built.Ddc.Status != DerivedData::EStatus::Ok) return std::unexpected(GetBuildError(Built));
+		return AssembleTextureCubeSharedOutput(*Built.Layout);
 #endif
 	}
 

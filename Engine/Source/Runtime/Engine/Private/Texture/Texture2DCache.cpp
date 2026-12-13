@@ -16,6 +16,7 @@ namespace Durin
 		if (Indices.back() >= MaximumTextureMipCount || std::adjacent_find(Indices.begin(), Indices.end()) != Indices.end())
 			return std::unexpected(FTexture2DCacheError{ETexture2DCacheError::InvalidRequest, "Texture mip indices must be unique and bounded."});
 		std::vector<DerivedData::FValueId> Values;
+		Values.reserve(Indices.size());
 		const auto MipId = DerivedData::FValueId::FromName("Durin.Texture2D.Mip");
 		for (uint32 Index : Indices) Values.push_back(MipId.MakeIndexed(Index));
 		auto Cached = DerivedData::QueryBuildCacheRecord({.Key = *Request.Key.AsCacheKey(), .RequiredValues = Values,
@@ -34,17 +35,17 @@ namespace Durin
 		const auto& Record = **Cached;
 		if (std::ranges::any_of(Record.GetMessages(), [](const auto& Message) { return Message.Severity == DerivedData::EBuildMessageSeverity::Error; }))
 			return std::unexpected(FTexture2DCacheError{ETexture2DCacheError::InvalidOutput, "Texture cache contains a failed build output."});
-		TexturePrivate::FTexture2DOutputLayout Layout;
+		TexturePrivate::FTextureLayout Layout;
 		if (auto Error = TexturePrivate::ReadTexture2DOutputLayout(Record, Request.TargetPlatform, Request.TargetProfile, Layout); !Error.empty())
 			return std::unexpected(FTexture2DCacheError{ETexture2DCacheError::InvalidOutput, std::move(Error)});
 		FTexture2DCachedMips Result;
-		Result.PixelFormat = Layout.Format; Result.OriginalMipCount = Layout.Count;
+		Result.PixelFormat = Layout.Format; Result.OriginalMipCount = Layout.MipCount;
+		Result.Mips.reserve(Indices.size());
 		for (uint32 Index : Indices)
 		{
-			if (Index >= Layout.Count || !Layout.Mips[Index].Value->HasData())
+			if (Index >= Layout.MipCount || !Layout.GetValue(Index).HasData())
 				return std::unexpected(FTexture2DCacheError{ETexture2DCacheError::MissingValue, "Selected texture mip is unavailable."});
-			const auto& Mip = Layout.Mips[Index];
-			Result.Mips.push_back({Index, {.Pixels = Mip.Value->GetData(), .Width = Mip.Width, .Height = Mip.Height, .RowPitch = Mip.RowPitch}});
+			Result.Mips.push_back({Index, Layout.Make2DMip(Index)});
 		}
 		return std::optional<FTexture2DCachedMips>{std::move(Result)};
 	}

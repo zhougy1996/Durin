@@ -1,7 +1,6 @@
 #include "Misc/Build.h"
 #if DURIN_WITH_EDITOR
 #include "DerivedDataRequestOwner.h"
-#include "Asset/ResourceBuildDiagnostic.h"
 #endif
 #if DURIN_WITH_EDITORONLY_DATA
 #include "Texture/Texture2DBuild.h"
@@ -10,7 +9,6 @@
 #include "Texture/TextureDerivedData.h"
 #include "TextureDerivedDataBuild.h"
 #include "TextureDerivedDataKey.h"
-#include "Texture2DSharedOutput.h"
 #include "TextureBuildInternal.h"
 
 namespace Durin
@@ -24,7 +22,7 @@ namespace Durin
 		case ETexture2DBuildError::InvalidInput: return "Texture build input is invalid.";
 		case ETexture2DBuildError::MissingSourceIdentity: return "Texture2D source identity is missing.";
 		case ETexture2DBuildError::AuthoredBuildUnavailable: return "Texture2D authored build orchestration is unavailable outside editor builds.";
-		case ETexture2DBuildError::InvalidBuilderVersion: return "The Texture2D builder descriptor is invalid.";
+		case ETexture2DBuildError::InvalidBuilderVersion: return "The Texture2D builder version is invalid.";
 		case ETexture2DBuildError::Cancelled: return "Texture2D build was cancelled.";
 		case ETexture2DBuildError::InvalidBuilderProduct: return "Texture2D builder returned invalid platform data.";
 		case ETexture2DBuildError::ModuleUnavailable: return "The TextureCompressor module is unavailable.";
@@ -121,98 +119,67 @@ namespace Durin
 	}
 
 
-	static auto ValidateTexture2DBuildRequest(const FTexture2DBuildRequest& Request) -> std::expected<void, FTexture2DBuildError>
+	static auto ValidateTexture2DBuildRequest(const FTexture2DBuildRequest& Request) -> std::optional<FTexture2DBuildError>
 	{
 		if (const auto Validation = ValidateTexture2DBuildSource(Request.Source); !Validation)
-			return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidInput, .InputCause = Validation.error()});
+			return FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidInput, .InputCause = Validation.error()};
 		if (const auto Validation = ValidateTexture2DBuildSettings(Request.Settings); !Validation)
-			return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidInput, .InputCause = Validation.error()});
+			return FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidInput, .InputCause = Validation.error()};
 		if (Request.Source.GetOwner() || Request.Source.GetIdentity().IsZero())
-			return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::MissingSourceIdentity});
-#if !DURIN_WITH_EDITOR
-		return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::AuthoredBuildUnavailable});
-#else
-		auto* Module = ITextureCompressorModule::Get();
-		if (!Module) return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::ModuleUnavailable});
-		if (!Module->GetBuildVersion(ETextureBuildKind::Texture2D))
-			return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidBuilderVersion});
+			return FTexture2DBuildError{.Code = ETexture2DBuildError::MissingSourceIdentity};
 		return {};
-#endif
 	}
 
 #if DURIN_WITH_EDITOR
-
-
-	static auto ConsumeTexture2DBuild(const TexturePrivate::FTextureBuildCompletion& Build)
-		-> std::expected<FTexturePlatformData, FTexture2DBuildError>
+	auto TexturePrivate::PrepareTexture2DDefinition(const FTexture2DBuildRequest& Request)
+		-> std::expected<DerivedData::FBuildDefinition, FTexture2DBuildError>
 	{
-		const auto& Result = Build.Ddc;
-		if (Result.Status == DerivedData::EStatus::Canceled)
-			return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::Cancelled});
-		if (Result.Status == DerivedData::EStatus::Error)
-		{
-			return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidBuilderProduct,
-				.Description = AssetPrivate::GetBuildFailureDiagnostic(Result, "Texture2D derived-data build failed.")});
-		}
-		return TexturePrivate::AssembleTexture2DSharedOutput(std::get<TexturePrivate::FTexture2DOutputLayout>(*Build.Layout));
+		if (auto Error = ValidateTexture2DBuildRequest(Request)) return std::unexpected(std::move(*Error));
+		auto* Module = ITextureCompressorModule::Get();
+		if (!Module) return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::ModuleUnavailable});
+		const uint64 Version = Module->GetBuildVersion(ETextureBuildKind::Texture2D);
+		if (!Version) return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidBuilderVersion});
+
+		const auto& S = Request.Settings;
+		auto Definition = MakeTexture2DSessionDefinition({
+			.Usage = S.Usage, .bSRGB = ResolveTexture2DSRGB(S),
+			.CompressionQuality = S.CompressionQuality, .AlphaMipMode = S.AlphaMipMode,
+			.MaximumResolution = S.MaxResolution, .AlphaCoverageThreshold = S.AlphaCoverageThreshold,
+			.BuilderVersion = Version, .TargetPlatform = Request.TargetPlatform, .TargetProfile = Request.TargetProfile});
+		if (!Definition) return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidInput,
+			.Description = "Texture build definition is invalid."});
+		return std::move(*Definition);
 	}
 
-	auto TexturePrivate::BuildTexture2DAsync(FTexture2DBuildRequest Request,
-		DerivedData::IRequestOwner& Owner, std::function<bool()> ShouldCancel,
-		std::function<void(DerivedData::EStatus, std::unique_ptr<FTexturePlatformData>, std::string)> Completion) -> void
+	auto TexturePrivate::BuildTexture2DAsync(FTexture2DBuildRequest Request, DerivedData::IRequestOwner& Owner,
+		FTextureBuildCompletion::FCallback Completion) -> void
 	{
-		if (ShouldCancel && ShouldCancel()) { Completion(DerivedData::EStatus::Canceled, {}, {}); return; }
-		if (auto Valid = ValidateTexture2DBuildRequest(Request); !Valid)
-		{
-			Completion(DerivedData::EStatus::Error, {}, FormatTexture2DBuildError(Valid.error()));
-			return;
-		}
-		auto Definition = MakeTexture2DSessionDefinition(Request);
-		if (!Definition)
-		{
-			Completion(DerivedData::EStatus::Error, {}, "Texture build definition is invalid.");
-			return;
-		}
-		auto Callback = [Completion = std::move(Completion)](TexturePrivate::FTextureBuildCompletion Result) {
-			DerivedData::EStatus Status = DerivedData::EStatus::Error;
-			std::unique_ptr<FTexturePlatformData> Product;
-			std::string Diagnostic;
-			try
-			{
-				auto Built = ConsumeTexture2DBuild(Result);
-				if (Built)
-				{
-					Product = std::make_unique<FTexturePlatformData>(std::move(*Built));
-					Status = DerivedData::EStatus::Ok;
-				}
-				else if (Built.error().Code == ETexture2DBuildError::Cancelled) Status = DerivedData::EStatus::Canceled;
-				else Diagnostic = FormatTexture2DBuildError(Built.error());
-			}
-			catch (...) { Diagnostic = "Texture build output could not be assembled."; }
-			Completion(Status, std::move(Product), std::move(Diagnostic));
-		};
+		auto Definition = PrepareTexture2DDefinition(Request);
+		if (!Definition) return Completion(FailedBuild(FormatTexture2DBuildError(Definition.error())));
 		BuildAsync(std::move(*Definition), MakeTexture2DInputResolver(Request.Source), Owner,
-			std::move(Callback), Request.bPersistDerivedData ? DerivedData::EBuildPolicy::Default : DerivedData::EBuildPolicy::Build | DerivedData::EBuildPolicy::CacheQuery);
-
+			std::move(Completion), TexturePrivate::BuildPolicy(Request.bPersistDerivedData));
 	}
 #endif
 
 	auto BuildTexture2DPlatformData(const FTexture2DBuildRequest& Request,
 		DerivedData::FRequestOwner* RequestOwner) -> std::expected<FTexturePlatformData, FTexture2DBuildError>
 	{
-		if (auto Valid = ValidateTexture2DBuildRequest(Request); !Valid) return std::unexpected(std::move(Valid.error()));
 #if DURIN_WITH_EDITOR
-		auto Definition = TexturePrivate::MakeTexture2DSessionDefinition(Request);
-		if (!Definition) return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidInput});
+		auto Definition = TexturePrivate::PrepareTexture2DDefinition(Request);
+		if (!Definition) return std::unexpected(std::move(Definition.error()));
 		if (RequestOwner && RequestOwner->IsCanceled())
 			return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::Cancelled});
 		auto Built = TexturePrivate::Build(std::move(*Definition),
-			TexturePrivate::MakeTexture2DInputResolver(Request.Source), Request.bPersistDerivedData ? DerivedData::EBuildPolicy::Default : DerivedData::EBuildPolicy::Build | DerivedData::EBuildPolicy::CacheQuery,
+			TexturePrivate::MakeTexture2DInputResolver(Request.Source), TexturePrivate::BuildPolicy(Request.bPersistDerivedData),
 			RequestOwner);
-		if (RequestOwner && RequestOwner->IsCanceled())
+		if ((RequestOwner && RequestOwner->IsCanceled()) || Built.Ddc.Status == DerivedData::EStatus::Canceled)
 			return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::Cancelled});
-		return ConsumeTexture2DBuild(Built);
+		if (Built.Ddc.Status != DerivedData::EStatus::Ok)
+			return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::InvalidBuilderProduct,
+				.Description = TexturePrivate::GetBuildDiagnostic(Built)});
+		return Built.Layout->MakeFace(0);
 #else
+		if (auto Error = ValidateTexture2DBuildRequest(Request)) return std::unexpected(std::move(*Error));
 		return std::unexpected(FTexture2DBuildError{.Code = ETexture2DBuildError::AuthoredBuildUnavailable});
 #endif
 	}

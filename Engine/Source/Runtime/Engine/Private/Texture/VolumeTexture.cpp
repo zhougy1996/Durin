@@ -1,6 +1,7 @@
 #include "Texture/VolumeTexture.h"
 #include "Logging/LogMacros.h"
 #include "Texture/TextureCookedData.h"
+#include "TextureBuildInternal.h"
 
 #include "DObject/Package.h"
 
@@ -12,25 +13,24 @@
 
 namespace Durin
 {
-	namespace
-	{
 #if DURIN_WITH_EDITORONLY_DATA
-		auto ToTextureSourceFormat(EVolumeTextureFormat Format)
-			-> ETextureSourceFormat
+	auto TexturePrivate::ToTextureSourceFormat(EVolumeTextureFormat Format)
+		-> ETextureSourceFormat
+	{
+		switch (Format)
 		{
-			switch (Format)
-			{
-			case EVolumeTextureFormat::R8_UNORM: return ETextureSourceFormat::R8_UNORM;
-			case EVolumeTextureFormat::RG8_UNORM: return ETextureSourceFormat::RG8_UNORM;
-			case EVolumeTextureFormat::RGBA8_UNORM: return ETextureSourceFormat::RGBA8;
-			case EVolumeTextureFormat::R16_FLOAT: return ETextureSourceFormat::R16_FLOAT;
-			case EVolumeTextureFormat::RGBA16_FLOAT: return ETextureSourceFormat::RGBA16_FLOAT;
-			default: return ETextureSourceFormat::Invalid;
-			}
+		case EVolumeTextureFormat::R8_UNORM: return ETextureSourceFormat::R8_UNORM;
+		case EVolumeTextureFormat::RG8_UNORM: return ETextureSourceFormat::RG8_UNORM;
+		case EVolumeTextureFormat::RGBA8_UNORM: return ETextureSourceFormat::RGBA8;
+		case EVolumeTextureFormat::R16_FLOAT: return ETextureSourceFormat::R16_FLOAT;
+		case EVolumeTextureFormat::RGBA16_FLOAT: return ETextureSourceFormat::RGBA16_FLOAT;
+		default: return ETextureSourceFormat::Invalid;
 		}
-
+	}
 #endif
 
+	namespace
+	{
 		auto ToPixelFormat(EVolumeTextureFormat Format) -> EPixelFormat
 		{
 			switch (Format)
@@ -67,7 +67,7 @@ namespace Durin
 		if (!Voxels.UpdatePayload(Bytes)) return false;
 		FTextureSource Canonical;
 		const FTextureSourceBlock Block{.Width = Width, .Height = Height, .Depth = Depth};
-		const FTextureSourceLayer Layer{.Format = ToTextureSourceFormat(Format)};
+		const FTextureSourceLayer Layer{.Format = TexturePrivate::ToTextureSourceFormat(Format)};
 		if (Canonical.InitLayered(ETextureSourceKind::Volume,
 			std::span(&Block, 1), std::span(&Layer, 1),
 			ETextureSourceGammaSpace::Linear, Bytes, 0, 0,
@@ -191,7 +191,7 @@ namespace Durin
 		FTextureSource NewSource;
 		const FTextureSourceBlock Block{.Width = Value.Width, .Height = Value.Height,
 			.Depth = Value.Depth};
-		const FTextureSourceLayer Layer{.Format = ToTextureSourceFormat(Value.Format)};
+		const FTextureSourceLayer Layer{.Format = TexturePrivate::ToTextureSourceFormat(Value.Format)};
 		if (!NewSource.InitLayered(ETextureSourceKind::Volume,
 			std::span(&Block, 1), std::span(&Layer, 1),
 			ETextureSourceGammaSpace::Linear, Read->GetBytes(), 0, 0,

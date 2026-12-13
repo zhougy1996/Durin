@@ -107,16 +107,6 @@ namespace Durin::TexturePrivate
 	{ return std::make_shared<FVolumeFunction>(); }
 	auto MakeVolumeTextureInputResolver(const FTextureSource& Source) -> std::shared_ptr<const IBuildInputResolver>
 	{ return std::make_shared<FVolumeResolver>(Source); }
-	auto MakeVolumeTextureSessionDefinition(const FVolumeTextureBuildRequest& Request) -> std::expected<FBuildDefinition, FBuildDefinitionError>
-	{
-		auto* Module = ITextureCompressorModule::Get();
-		if (!Module) return std::unexpected(FBuildDefinitionError{EBuildDefinitionError::InvalidConstant, "BuilderVersion"});
-		return MakeVolumeTextureSessionDefinition(FVolumeTextureBuildKeyInput{
-			.Width = Request.Source.GetWidth(), .Height = Request.Source.GetHeight(),
-			.Depth = Request.Source.GetDepth(), .Settings = Request.Settings,
-			.BuilderVersion = Module->GetBuildVersion(ETextureBuildKind::VolumeTexture),
-			.TargetPlatform = Request.TargetPlatform, .TargetProfile = Request.TargetProfile});
-	}
 	auto MakeVolumeTextureSessionDefinition(const FVolumeTextureBuildKeyInput& Input)
 		-> std::expected<FBuildDefinition, FBuildDefinitionError>
 	{

@@ -419,8 +419,6 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	Invalidated->PostLoad();
 	const auto PendingIdentity = Durin::FTextureCookTestAccess::GetCookedLoad(*Invalidated);
 	ASSERT_TRUE(PendingIdentity);
-	EXPECT_FALSE(Invalidated->FinishCachePlatformData(0.0));
-	EXPECT_FALSE(Invalidated->FinishCachePlatformData(1e-12));
 	EXPECT_FALSE(Invalidated->FinishCachePlatformData(-1.0));
 	EXPECT_FALSE(Invalidated->FinishCachePlatformData(std::numeric_limits<double>::quiet_NaN()));
 	EXPECT_FALSE(Invalidated->FinishCachePlatformData(std::numeric_limits<double>::infinity()));
@@ -434,6 +432,7 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	const auto DecodeDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 	while (!OldRequest.IsReady() && std::chrono::steady_clock::now() < DecodeDeadline) std::this_thread::yield();
 	ASSERT_TRUE(OldRequest.IsReady());
+	EXPECT_FALSE(Invalidated->FinishCachePlatformData(0.0)); // Query must not publish even a ready result.
 	ASSERT_FALSE(Invalidated->HasPlatformData());
 	Invalidated->SetPlatformData(nullptr); // CPU-product mutation retires the old preparation.
 	for (uint32 Frame = 0; Frame < 4; ++Frame) Durin::ProcessThreadUntilIdle();

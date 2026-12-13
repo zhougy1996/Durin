@@ -1,8 +1,5 @@
 #include "Misc/Build.h"
 #include "Asset/Cook.h"
-#if DURIN_WITH_EDITOR
-#include "Asset/ResourceBuildDiagnostic.h"
-#endif
 #include "Texture/VolumeTexture.h"
 #include "Logging/LogMacros.h"
 #if DURIN_WITH_EDITORONLY_DATA
@@ -22,53 +19,27 @@ namespace Durin
 {
 #if DURIN_WITH_EDITOR
 
-	static auto PrepareVolumeDefinition(const FVolumeTextureBuildRequest& Request)
+	auto TexturePrivate::PrepareVolumeDefinition(const FVolumeTextureBuildRequest& Request)
 		-> std::expected<DerivedData::FBuildDefinition, FTextureBuildError>
 	{
-		const auto Module = ITextureCompressorModule::Get();
-		if (!Module) return std::unexpected(FTextureBuildError{ETextureBuildFailure::Unavailable,
-			ETextureBuildStage::Module, "The TextureCompressor module is unavailable."});
-		const uint64 BuilderVersion = Module->GetBuildVersion(ETextureBuildKind::VolumeTexture);
-		if (BuilderVersion == 0)
-		{
-			return std::unexpected(FTextureBuildError{ETextureBuildFailure::InvalidBuilderOutput, ETextureBuildStage::Module, "The VolumeTexture builder version is invalid."});
-		}
+		constexpr auto Kind = ETextureBuildKind::VolumeTexture;
+		auto* Module = ITextureCompressorModule::Get();
+		const uint64 BuilderVersion = Module ? Module->GetBuildVersion(Kind) : 0;
+		if (!BuilderVersion) return std::unexpected(TexturePrivate::BuilderError(Module, Kind));
 		const auto& Source = Request.Source;
-		const auto ExpectedFormat = [&] {
-			switch (Request.Settings.OutputFormat)
-			{
-			case EVolumeTextureFormat::R8_UNORM: return ETextureSourceFormat::R8_UNORM;
-			case EVolumeTextureFormat::RG8_UNORM: return ETextureSourceFormat::RG8_UNORM;
-			case EVolumeTextureFormat::RGBA8_UNORM: return ETextureSourceFormat::RGBA8;
-			case EVolumeTextureFormat::R16_FLOAT: return ETextureSourceFormat::R16_FLOAT;
-			case EVolumeTextureFormat::RGBA16_FLOAT: return ETextureSourceFormat::RGBA16_FLOAT;
-			}
-			return ETextureSourceFormat::Invalid;
-		}();
 		if (!Source.IsValid() || Source.GetOwner() || Source.GetKind() != ETextureSourceKind::Volume
-			|| Source.GetFormat() != ExpectedFormat || Request.Settings.MipFilter != EVolumeTextureMipFilter::Box)
+			|| Source.GetFormat() != ToTextureSourceFormat(Request.Settings.OutputFormat) || Request.Settings.MipFilter != EVolumeTextureMipFilter::Box)
 			return std::unexpected(FTextureBuildError{ETextureBuildFailure::InvalidInput,
 				ETextureBuildStage::Normalize, "VolumeTexture source or settings are invalid."});
-		auto Definition = TexturePrivate::MakeVolumeTextureSessionDefinition(Request);
+		auto Definition = MakeVolumeTextureSessionDefinition({
+			.Width = Source.GetWidth(), .Height = Source.GetHeight(), .Depth = Source.GetDepth(),
+			.Settings = Request.Settings, .BuilderVersion = BuilderVersion,
+			.TargetPlatform = Request.TargetPlatform, .TargetProfile = Request.TargetProfile});
 		if (!Definition) return std::unexpected(FTextureBuildError{ETextureBuildFailure::InvalidInput,
 			ETextureBuildStage::Normalize, "Invalid VolumeTexture build definition."});
 		return std::move(*Definition);
 	}
 
-
-	static auto ConsumeVolumeBuild(const TexturePrivate::FTextureBuildCompletion& Build)
-		-> std::expected<std::unique_ptr<FVolumeTexturePlatformData>, FTextureBuildError>
-	{
-		const auto& Completion = Build.Ddc;
-		if (Completion.Status == DerivedData::EStatus::Canceled)
-			return std::unexpected(FTextureBuildError{ETextureBuildFailure::Canceled, ETextureBuildStage::Build, "Texture build was cancelled."});
-		if (Completion.Status == DerivedData::EStatus::Error)
-		{
-			return std::unexpected(FTextureBuildError{ETextureBuildFailure::BuildFailed, ETextureBuildStage::Build,
-				AssetPrivate::GetBuildFailureDiagnostic(Completion, "VolumeTexture derived-data build failed.")});
-		}
-		return TexturePrivate::AssembleVolumeTextureSharedOutput(std::get<TexturePrivate::FTexturePlatformOutputLayout>(*Build.Layout));
-	}
 #endif
 
 	static auto BuildVolumeTextureWithDiagnostic(const FVolumeTextureBuildRequest& Request)
@@ -78,26 +49,17 @@ namespace Durin
 		return std::unexpected(FTextureBuildError{ETextureBuildFailure::Unavailable, ETextureBuildStage::Module,
 			"VolumeTexture authored build orchestration is unavailable outside editor builds."});
 #else
-		auto Definition = PrepareVolumeDefinition(Request);
+		auto Definition = TexturePrivate::PrepareVolumeDefinition(Request);
 		if (!Definition) return std::unexpected(std::move(Definition.error()));
 		auto Completion = TexturePrivate::Build(std::move(*Definition),
-			TexturePrivate::MakeVolumeTextureInputResolver(Request.Source), Request.bPersistDerivedData ? DerivedData::EBuildPolicy::Default : DerivedData::EBuildPolicy::Build | DerivedData::EBuildPolicy::CacheQuery, Request.RequestOwner);
-		return ConsumeVolumeBuild(Completion);
+			TexturePrivate::MakeVolumeTextureInputResolver(Request.Source), TexturePrivate::BuildPolicy(Request.bPersistDerivedData), Request.RequestOwner);
+		if (Completion.Ddc.Status != DerivedData::EStatus::Ok) return std::unexpected(TexturePrivate::GetBuildError(Completion));
+		return TexturePrivate::AssembleVolumeTextureSharedOutput(*Completion.Layout);
 #endif
 	}
 
 	namespace
 	{
-		struct FVolumeCacheResult final : FTexturePlatformCacheResult
-		{
-			std::unique_ptr<FVolumeTexturePlatformData> Data;
-			auto Apply(DTexture& Texture) -> void override
-			{
-				Cast<DVolumeTexture>(&Texture)->SetPlatformData(std::move(Data));
-				Texture.UpdateResource();
-			}
-		};
-
 		struct FVolumeCacheInput final : FTexturePlatformCacheInput
 		{
 			explicit FVolumeCacheInput(const DVolumeTexture& Texture)
@@ -107,47 +69,24 @@ namespace Durin
 				EstimatedBytes = Source.GetDecodedPayloadSize() * 4;
 			}
 			FVolumeTextureBuildSettings Settings;
-			auto Dispatch(DerivedData::IRequestOwner& Owner, std::function<bool()> ShouldCancel,
-				std::function<void(DerivedData::EStatus, std::unique_ptr<FTexturePlatformCacheResult>, std::string)> Completion) const -> void override
-			{
 #if DURIN_WITH_EDITOR
-				if (Owner.IsCanceled() || (ShouldCancel && ShouldCancel()))
-				{
-					Completion(DerivedData::EStatus::Canceled, {}, {});
-					return;
-				}
-				auto Definition = PrepareVolumeDefinition({.Source = Source, .Settings = Settings});
-				if (!Definition) { Completion(DerivedData::EStatus::Error, {}, std::move(Definition.error().Diagnostic)); return; }
-				auto Callback = [Completion](TexturePrivate::FTextureBuildCompletion Built) {
-					if (Built.Ddc.Status == DerivedData::EStatus::Canceled)
-					{
-						Completion(DerivedData::EStatus::Canceled, {}, {});
-						return;
-					}
-					std::unique_ptr<FTexturePlatformCacheResult> Result;
-					std::string Diagnostic;
-					try
-					{
-						auto Product = ConsumeVolumeBuild(Built);
-						if (Product)
-						{
-							auto Volume = std::make_unique<FVolumeCacheResult>();
-							Volume->Data = std::move(*Product);
-							Result = std::move(Volume);
-						}
-						else Diagnostic = std::move(Product.error().Diagnostic);
-					}
-					catch (...) { Diagnostic = "VolumeTexture output assembly failed."; }
-					const auto Status = Result ? DerivedData::EStatus::Ok : DerivedData::EStatus::Error;
-					Completion(Status, std::move(Result), std::move(Diagnostic));
-				};
+			auto Dispatch(DerivedData::IRequestOwner& Owner, const std::function<bool()>&,
+				TexturePrivate::FTextureBuildCompletion::FCallback Completion) const -> void override
+			{
+				auto Definition = TexturePrivate::PrepareVolumeDefinition({.Source = Source, .Settings = Settings});
+				if (!Definition) return Completion(TexturePrivate::FailedBuild(std::move(Definition.error().Diagnostic)));
 				TexturePrivate::BuildAsync(std::move(*Definition),
-					TexturePrivate::MakeVolumeTextureInputResolver(Source), Owner, std::move(Callback));
-
-#else
-				Completion(DerivedData::EStatus::Error, {}, "VolumeTexture authored builds require editor support.");
-#endif
+					TexturePrivate::MakeVolumeTextureInputResolver(Source), Owner, std::move(Completion));
 			}
+
+			auto Assemble(const TexturePrivate::FTextureLayout& Layout) const -> FApplyTexturePlatformData override
+			{
+				return [Data = TexturePrivate::AssembleVolumeTextureSharedOutput(Layout)](DTexture& Texture) mutable {
+					Cast<DVolumeTexture>(&Texture)->SetPlatformData(std::move(Data));
+					Texture.UpdateResource();
+				};
+			}
+#endif
 		};
 	}
 

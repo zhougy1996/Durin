@@ -5,9 +5,9 @@
 #include "Misc/Build.h"
 #if DURIN_WITH_EDITOR
 #include "DerivedDataBuildDefinition.h"
-#include "Asset/PreparedBuild.h"
-#include "Texture2DSharedOutput.h"
-#include "TexturePlatformSharedOutput.h"
+#include "TextureBuildOutcome.h"
+#include "Texture2DBuildDiagnostics.h"
+#include "TextureOutputLayout.h"
 
 #include "Texture/Texture2DBuild.h"
 #include "Texture/TextureCubeBuildTypes.h"
@@ -33,8 +33,8 @@ namespace Durin::TexturePrivate
 		-> std::shared_ptr<const DerivedData::IBuildInputResolver>;
 	ENGINE_API auto MakeTexture2DSessionDefinition(const FTexture2DBuildKeyInput& Input)
 		-> std::expected<DerivedData::FBuildDefinition, DerivedData::FBuildDefinitionError>;
-	ENGINE_API auto MakeTexture2DSessionDefinition(const FTexture2DBuildRequest& Request)
-		-> std::expected<DerivedData::FBuildDefinition, DerivedData::FBuildDefinitionError>;
+	ENGINE_API auto PrepareTexture2DDefinition(const FTexture2DBuildRequest& Request)
+		-> std::expected<DerivedData::FBuildDefinition, FTexture2DBuildError>;
 
 	ENGINE_API auto MakeTextureCubeBuildFunction() -> std::shared_ptr<const DerivedData::IBuildFunction>;
 	ENGINE_API auto MakeTextureCubeInputResolver(const FTextureSource& Source, const FTextureCubeCanonicalBuildInput* Prepared)
@@ -46,12 +46,14 @@ namespace Durin::TexturePrivate
 	ENGINE_API auto MakeVolumeTextureInputResolver(const FTextureSource& Source) -> std::shared_ptr<const DerivedData::IBuildInputResolver>;
 	ENGINE_API auto MakeVolumeTextureSessionDefinition(const FVolumeTextureBuildKeyInput& Input)
 		-> std::expected<DerivedData::FBuildDefinition, DerivedData::FBuildDefinitionError>;
-	ENGINE_API auto MakeVolumeTextureSessionDefinition(const FVolumeTextureBuildRequest& Request)
-		-> std::expected<DerivedData::FBuildDefinition, DerivedData::FBuildDefinitionError>;
+	ENGINE_API auto PrepareVolumeDefinition(const FVolumeTextureBuildRequest& Request)
+		-> std::expected<DerivedData::FBuildDefinition, FTextureBuildError>;
 
-	// Layout descriptors borrow values from the immutable output in the same completion.
-	using FTextureLayout = std::variant<FTexture2DOutputLayout, FTexturePlatformOutputLayout>;
-	using FTextureBuildCompletion = AssetPrivate::TPreparedBuild<FTextureLayout>;
+	inline auto BuildPolicy(bool bPersist) -> DerivedData::FBuildPolicy
+	{
+		using DerivedData::EBuildPolicy;
+		return bPersist ? EBuildPolicy::Default : EBuildPolicy::Build | EBuildPolicy::CacheQuery;
+	}
 
 	auto ShutdownBuildSessions() -> void;
 	auto BuildAsync(DerivedData::FBuildDefinition Definition,

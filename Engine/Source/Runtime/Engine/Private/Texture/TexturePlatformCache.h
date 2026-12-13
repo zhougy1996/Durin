@@ -4,28 +4,27 @@
 
 #include "Texture/Texture.h"
 #if DURIN_WITH_EDITORONLY_DATA
-#include "DerivedDataBuildExecution.h"
+#include "Templates/MoveOnlyFunction.h"
+#include "TextureBuildOutcome.h"
 #endif
 
 namespace Durin
 {
 	namespace DerivedData { class IRequestOwner; }
 #if DURIN_WITH_EDITORONLY_DATA
-	// Engine-owned values only. Dispatch starts on a worker; Apply executes on GameThread.
-	struct FTexturePlatformCacheResult
-	{
-		virtual ~FTexturePlatformCacheResult() = default;
-		virtual auto Apply(DTexture& Texture) -> void = 0;
-	};
+	// A worker assembles detached platform data. Only the game thread invokes Apply.
+	using FApplyTexturePlatformData = TMoveOnlyFunction<void(DTexture&)>;
+
 	struct FTexturePlatformCacheInput
 	{
 		virtual ~FTexturePlatformCacheInput() = default;
 		FTextureSource Source;
 		uint64 EstimatedBytes = 0;
-		// Complete once on any execution thread. The owner outlives callback retirement.
-		virtual auto Dispatch(DerivedData::IRequestOwner& Owner,
-			std::function<bool()> ShouldCancel,
-			std::function<void(DerivedData::EStatus, std::unique_ptr<FTexturePlatformCacheResult>, std::string)> Completion) const -> void = 0;
+#if DURIN_WITH_EDITOR
+		virtual auto Dispatch(DerivedData::IRequestOwner& Owner, const std::function<bool()>& ShouldCancel,
+			TexturePrivate::FTextureBuildCompletion::FCallback Completion) const -> void = 0;
+		virtual auto Assemble(const TexturePrivate::FTextureLayout& Layout) const -> FApplyTexturePlatformData = 0;
+#endif
 	};
 
 	auto SubmitTexturePlatformCache(DTexture& Texture,

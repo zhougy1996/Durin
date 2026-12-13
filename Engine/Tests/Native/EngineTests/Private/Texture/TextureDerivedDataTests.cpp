@@ -778,9 +778,9 @@ TEST(FTextureDerivedDataTests, SharedOutputRetainsGroupedMipsAndPreservesCookByt
 	Output = DerivedData::FBuildOutput{};
 	auto Loaded = Durin::DerivedData::Private::ReadBuildOutput(Key, *Record);
 	ASSERT_TRUE(Loaded);
-	TexturePrivate::FTexture2DOutputLayout ProductLayout;
+	TexturePrivate::FTextureLayout ProductLayout;
 	ASSERT_TRUE(TexturePrivate::ReadTexture2DOutputLayout(*Loaded, ECookTargetPlatform::Win64, ECookTargetProfile::Game, ProductLayout).empty());
-	auto Product = TexturePrivate::AssembleTexture2DSharedOutput(ProductLayout);
+	auto Product = ProductLayout.MakeFace(0);
 	Record = DerivedData::FCacheRecord{}; Loaded = DerivedData::FBuildOutput{};
 	EXPECT_EQ(Product.Mips[0].Pixels.data(), Original);
 	EXPECT_TRUE(Product.Mips[0].Pixels.SharesStorageWith(Product.Mips[1].Pixels));
@@ -834,10 +834,10 @@ TEST(FTextureDerivedDataTests, SharedOutputRejectsMalformedLayoutWithoutAssembly
 		}
 		auto Invalid = std::move(Data).Build();
 		ASSERT_TRUE(Invalid);
-		TexturePrivate::FTexture2DOutputLayout Rejected;
+		TexturePrivate::FTextureLayout Rejected;
 		EXPECT_FALSE(TexturePrivate::ReadTexture2DOutputLayout(*Invalid, ECookTargetPlatform::Win64, ECookTargetProfile::Game, Rejected).empty()) << Case;
 	}
-	TexturePrivate::FTexture2DOutputLayout Rejected;
+	TexturePrivate::FTextureLayout Rejected;
 	EXPECT_FALSE(TexturePrivate::ReadTexture2DOutputLayout(*Output, ECookTargetPlatform::Win64, ECookTargetProfile::EditorValidation, Rejected).empty());
 }
 
@@ -875,8 +875,8 @@ TEST(FTexturePlatformSharedOutputTests, CubeAndVolumeRetainBlocksAndPreserveCook
 	ASSERT_TRUE(CubeOutput);
 	const auto CubeAddress = Cube.Faces[4].Mips[1].Pixels.data();
 	Cube = {};
-	FTexturePlatformOutputLayout CubeProductLayout;
-	ASSERT_TRUE(ReadTexturePlatformOutputLayout(*CubeOutput, true, ECookTargetPlatform::Win64, ECookTargetProfile::Game, CubeProductLayout).empty());
+	FTextureLayout CubeProductLayout;
+	ASSERT_TRUE(ReadTexturePlatformOutputLayout(*CubeOutput, ECookTargetPlatform::Win64, ECookTargetProfile::Game, CubeProductLayout).empty());
 	auto CubeProduct = AssembleTextureCubeSharedOutput(CubeProductLayout);
 	EXPECT_EQ(CubeProduct->Faces[4].Mips[1].Pixels.data(), CubeAddress);
 	CubeOutput = std::unexpected("released");
@@ -893,8 +893,8 @@ TEST(FTexturePlatformSharedOutputTests, CubeAndVolumeRetainBlocksAndPreserveCook
 	ASSERT_TRUE(VolumeOutput);
 	const auto VolumeAddress = Group.data();
 	Volume = {}; Group = {};
-	FTexturePlatformOutputLayout VolumeProductLayout;
-	ASSERT_TRUE(ReadTexturePlatformOutputLayout(*VolumeOutput, false, ECookTargetPlatform::Win64, ECookTargetProfile::Game, VolumeProductLayout).empty());
+	FTextureLayout VolumeProductLayout;
+	ASSERT_TRUE(ReadTexturePlatformOutputLayout(*VolumeOutput, ECookTargetPlatform::Win64, ECookTargetProfile::Game, VolumeProductLayout).empty());
 	auto VolumeProduct = AssembleVolumeTextureSharedOutput(VolumeProductLayout);
 	VolumeOutput = std::unexpected("released");
 	EXPECT_EQ(VolumeProduct->Mips[0].Voxels.data(), VolumeAddress);
@@ -918,8 +918,8 @@ TEST(FTexturePlatformSharedOutputTests, RejectsInconsistentBlocksAndBoundedLayou
 		auto Data = [&] { return CopyTextureOutput(Original); };
 		auto Reject = [&](FMutableTextureOutput Invalid) {
 			auto Output = std::move(Invalid).Build(); ASSERT_TRUE(Output);
-			FTexturePlatformOutputLayout Rejected;
-			EXPECT_FALSE(ReadTexturePlatformOutputLayout(*Output, IsCube, ECookTargetPlatform::Win64, ECookTargetProfile::Game, Rejected).empty());
+			FTextureLayout Rejected;
+			EXPECT_FALSE(ReadTexturePlatformOutputLayout(*Output, ECookTargetPlatform::Win64, ECookTargetProfile::Game, Rejected).empty());
 		};
 		auto Invalid = Data(); Invalid.Values.pop_back(); Reject(std::move(Invalid));
 		Invalid = Data(); Invalid.Values[0].first = FValueId::FromName("Invalid.Block"); Reject(std::move(Invalid));
@@ -930,8 +930,8 @@ TEST(FTexturePlatformSharedOutputTests, RejectsInconsistentBlocksAndBoundedLayou
 			Invalid = Data(); FByteBuffer Bytes(Invalid.Metadata.begin(), Invalid.Metadata.end());
 			WriteU32(Bytes, Offset, UINT32_MAX); Invalid.Metadata = FSharedByteBuffer::Take(std::move(Bytes)); Reject(std::move(Invalid));
 		}
-		FTexturePlatformOutputLayout Rejected;
-		EXPECT_FALSE(ReadTexturePlatformOutputLayout(Original, IsCube, ECookTargetPlatform::Win64, ECookTargetProfile::EditorValidation, Rejected).empty());
+		FTextureLayout Rejected;
+		EXPECT_FALSE(ReadTexturePlatformOutputLayout(Original, ECookTargetPlatform::Win64, ECookTargetProfile::EditorValidation, Rejected).empty());
 	}
 }
 
@@ -1028,7 +1028,7 @@ TEST(FTexturePlatformSessionTests, SyncCompletionCarriesCancellationAndFailureDi
 	ASSERT_TRUE(Source.Init2D(Pixels->GetView(), 4));
 	auto Request = MakeTexture2DBuildRequest(Source);
 	ASSERT_TRUE(Request);
-	auto Definition = TexturePrivate::MakeTexture2DSessionDefinition(*Request);
+	auto Definition = TexturePrivate::PrepareTexture2DDefinition(*Request);
 	ASSERT_TRUE(Definition);
 	DerivedData::FRequestOwner Owner; Owner.Cancel();
 	auto Session = std::make_shared<DerivedData::FBuildSession>(DerivedData::GetBuild().CreateSession("Fixture"));

@@ -341,12 +341,13 @@ recipe products; Cube normalization likewise returns its canonical input by valu
 Texture2D input validation uses `FTexture2DInputError`, recipe failures use
 `FTexture2DBuildError`, and Cube/Volume failures use `FTextureBuildError` with
 their recipe stage and diagnostic. Pure recipes and source preparation do not log.
-Engine records synchronous failures once. Asynchronous Texture2D completion
-formats the build failure once and carries its owned diagnostic with
-`DerivedData::EStatus`; retained progress does not nest a second build cause. Cube/Volume public orchestration and `BuildTexture2DDetached` return
-`FTextureBuildOperationError`: failed, invalid input with a concise reason, or
-canceled. Object-level Texture2D completion carries the actionable diagnostic directly. The internal platform-cache worker
-passes its diagnostic to the Engine completion owner for reporting.
+Engine reports synchronous failures once. Texture2D, Cube and Volume share one
+asynchronous completion path. The compilation manager retains the DDC status
+and an owned diagnostic for errors. Canceled work skips assembly and publication.
+Cube/Volume public orchestration and `BuildTexture2DDetached` return
+`FTextureBuildOperationError` with the operation failure, an invalid-input
+reason when applicable, or a cancellation. Object-level Texture2D completion
+carries the actionable diagnostic directly.
 
 Synchronous application and submission return expected void; accepted asynchronous
 completions retain succeeded, failed, canceled, and superseded states. Cache

@@ -153,12 +153,12 @@ namespace Durin
 					.Diagnostic = std::move(Result.Diagnostic)};
 			if (!Texture || Texture->IsPendingKill() || FObjectKey(Texture) != Result.Owner)
 				return {.Diagnostic = "Texture compilation owner is no longer valid."};
-			require(static_cast<bool>(Result.PlatformData) != static_cast<bool>(Result.PlatformCache));
-			if (Result.PlatformCache)
+			require(static_cast<bool>(Result.PlatformData) != static_cast<bool>(Result.ApplyPlatformData));
+			if (Result.ApplyPlatformData)
 			{
 				if (Texture->GetSource().GetIdentity() != Result.SourceIdentity)
 					return {.Diagnostic = "Texture build result does not match the source selected for commit."};
-				Result.PlatformCache->Apply(*Texture);
+				Result.ApplyPlatformData(*Texture);
 			}
 			else
 			{

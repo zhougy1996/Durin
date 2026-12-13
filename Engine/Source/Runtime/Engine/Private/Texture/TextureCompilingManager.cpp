@@ -4,6 +4,9 @@
 #include "Texture/TextureCompilingManager.h"
 #include "Texture/Texture2DCompilationTestSupport.h"
 #include "TextureBuildInternal.h"
+#if DURIN_WITH_EDITOR
+#include "TextureOutputLayout.h"
+#endif
 
 #include "Texture/Texture2DBuild.h"
 #include "Texture/ITextureCompressorModule.h"
@@ -269,7 +272,6 @@ namespace Durin
 			if (Cancel())
 			{
 				Result.Status = DerivedData::EStatus::Canceled;
-				Result.Diagnostic.clear();
 				PostResult(RequestState, std::move(Result));
 				return;
 			}
@@ -279,58 +281,40 @@ namespace Durin
 				RequestState->Progress->Diagnostic.Phase = ETexture2DCompilationPhase::Building;
 			}
 			if (RequestState->PhaseHook) RequestState->PhaseHook(ETexture2DCompilationPhase::Building);
-			if (RequestState->Request.PlatformCache)
-			{
-				const auto Self = shared_from_this();
-				RequestState->Request.PlatformCache->Dispatch(*RequestState->BuildOperation,
-					[Self, RequestState] { return Self->IsCancelled(RequestState); },
-					[Self, RequestState, PendingResult = std::make_shared<FTexture2DCompilationWorkResult>(std::move(Result)), BuildStart]
-					(DerivedData::EStatus Status, std::unique_ptr<FTexturePlatformCacheResult> Product, std::string Diagnostic) mutable {
-						auto& Result = *PendingResult;
-						try
+#if DURIN_WITH_EDITOR
+			auto& Owner = *RequestState->BuildOperation;
+			auto Complete = [Self = shared_from_this(), RequestState, Result = std::move(Result), BuildStart]
+				(TexturePrivate::FTextureBuildCompletion&& Build) mutable {
+				try
+				{
+					Result.Status = Self->IsCancelled(RequestState) ? DerivedData::EStatus::Canceled : Build.Ddc.Status;
+					if (Result.Status == DerivedData::EStatus::Error)
+						Result.Diagnostic = TexturePrivate::GetBuildDiagnostic(Build);
+					else if (Result.Status == DerivedData::EStatus::Ok)
+					{
+						if (const auto& Cache = RequestState->Request.PlatformCache)
+							Result.ApplyPlatformData = Cache->Assemble(*Build.Layout);
+						else
 						{
-							Result.Status = Status;
-							Result.Diagnostic = std::move(Diagnostic);
-							Result.PlatformCache = std::move(Product);
-							Result.Metrics.BuildElapsedNanoseconds = NowNanoseconds() - BuildStart;
-							Self->UpdateDiagnostic(RequestState, Result);
+							Result.PlatformData = std::make_unique<FTexturePlatformData>(Build.Layout->MakeFace(0));
+							Result.Metrics.ResultBytes = PlatformDataBytes(*Result.PlatformData);
 						}
-						catch (...) { Result = MakeIssueResult(*RequestState, DerivedData::EStatus::Error, "Texture build task failed."); }
-						Self->PostResult(RequestState, std::move(Result));
-					});
-				return;
-			}
-			if (Cancel())
-			{
-				Result.Status = DerivedData::EStatus::Canceled;
-				Result.Diagnostic.clear();
-				PostResult(RequestState, std::move(Result));
-				return;
-			}
-			FTexture2DBuildRequest BuildRequest = std::move(RequestState->Request.Build);
-			const auto Self = shared_from_this();
-			TexturePrivate::BuildTexture2DAsync(std::move(BuildRequest), *RequestState->BuildOperation,
-				[Self, RequestState] { return Self->IsCancelled(RequestState); },
-				[Self, RequestState, PendingResult = std::make_shared<FTexture2DCompilationWorkResult>(std::move(Result)), BuildStart]
-				(DerivedData::EStatus Status, std::unique_ptr<FTexturePlatformData> Product, std::string Diagnostic) mutable {
-					auto& Result = *PendingResult;
-					try
-					{
-						Result.Status = Status;
-						Result.Diagnostic = std::move(Diagnostic);
-						if (Product) Result.Metrics.ResultBytes = PlatformDataBytes(*Product);
-						Result.PlatformData = std::move(Product);
-						Result.Metrics.BuildElapsedNanoseconds = NowNanoseconds() - BuildStart;
-						Self->UpdateDiagnostic(RequestState, Result);
 					}
-					catch (...)
-					{
-						Result = MakeIssueResult(*RequestState, DerivedData::EStatus::Error,
-							"Texture build task failed.");
-					}
-					Self->PostResult(RequestState, std::move(Result));
-				});
-			// The callback posts the only work result; the dispatch task carries no product.
+					Result.Metrics.BuildElapsedNanoseconds = NowNanoseconds() - BuildStart;
+					Self->UpdateDiagnostic(RequestState, Result);
+				}
+				catch (...) { Result = MakeIssueResult(*RequestState, DerivedData::EStatus::Error, "Texture build task failed."); }
+				Self->PostResult(RequestState, std::move(Result));
+			};
+			if (Owner.IsCanceled() || Cancel()) return Complete(TexturePrivate::CanceledBuild());
+			if (const auto& Cache = RequestState->Request.PlatformCache)
+				Cache->Dispatch(Owner, Cancel, std::move(Complete));
+			else
+				TexturePrivate::BuildTexture2DAsync(std::move(RequestState->Request.Build), Owner, std::move(Complete));
+#else
+			Result.Diagnostic = "Texture authoring requires editor support.";
+			PostResult(RequestState, std::move(Result));
+#endif
 		}
 
 		auto PostResult(const std::shared_ptr<FRequestState>& RequestState,
@@ -417,7 +401,7 @@ namespace Durin
 					Result.Status = DerivedData::EStatus::Canceled;
 					Result.Diagnostic.clear();
 					Result.PlatformData.reset();
-					Result.PlatformCache.reset();
+					Result.ApplyPlatformData = nullptr;
 				}
 				if (Result.Status == DerivedData::EStatus::Canceled) Result.Diagnostic.clear();
 				else if (Result.Status == DerivedData::EStatus::Error && Result.Diagnostic.empty())

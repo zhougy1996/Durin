@@ -1,6 +1,7 @@
 #include "TextureDerivedDataBuild.h"
 #if DURIN_WITH_EDITOR
 
+	#include "Asset/ResourceBuildDiagnostic.h"
 	#include "Texture/Texture2DCompilationTestSupport.h"
 	#include "Texture2DSharedOutput.h"
 	#include "TexturePlatformSharedOutput.h"
@@ -15,6 +16,29 @@ namespace Durin::TexturePrivate
 		}, TextureCacheDispatchLimits);
 	}
 
+	auto FailedBuild(std::string Diagnostic) -> FTextureBuildCompletion
+	{
+		return {DerivedData::FBuildCompleteParams::Error({}, DerivedData::EBuildExecutionFlags::None, std::move(Diagnostic))};
+	}
+
+	auto CanceledBuild() -> FTextureBuildCompletion
+	{
+		return {DerivedData::FBuildCompleteParams::Canceled({}, DerivedData::EBuildExecutionFlags::None)};
+	}
+
+	auto GetBuildDiagnostic(const FTextureBuildCompletion& Build) -> std::string
+	{
+		require(Build.Ddc.Status == DerivedData::EStatus::Error);
+		return AssetPrivate::GetBuildFailureDiagnostic(Build.Ddc, "Texture derived-data build failed.");
+	}
+
+	auto GetBuildError(const FTextureBuildCompletion& Build) -> FTextureBuildError
+	{
+		if (Build.Ddc.Status == DerivedData::EStatus::Canceled)
+			return {ETextureBuildFailure::Canceled, ETextureBuildStage::Build, "Texture build was cancelled."};
+		return {ETextureBuildFailure::BuildFailed, ETextureBuildStage::Build, GetBuildDiagnostic(Build)};
+	}
+
 	static auto PrepareTextureOutput(const DerivedData::FBuildAction& Action, const DerivedData::FBuildOutput& Output,
 		FTextureLayout& Layout) -> std::string
 	{
@@ -24,9 +48,8 @@ namespace Durin::TexturePrivate
 		const auto Target = ECookTargetPlatform(*Platform);
 		const auto Usage = ECookTargetProfile(*Profile);
 		if (Output.GetSchema() == "Texture2D.Output")
-			return ReadTexture2DOutputLayout(Output, Target, Usage, Layout.emplace<FTexture2DOutputLayout>());
-		return ReadTexturePlatformOutputLayout(Output, Output.GetSchema() == "TextureCube.Output", Target, Usage,
-			Layout.emplace<FTexturePlatformOutputLayout>());
+			return ReadTexture2DOutputLayout(Output, Target, Usage, Layout);
+		return ReadTexturePlatformOutputLayout(Output, Target, Usage, Layout);
 	}
 
 	auto BuildAsync(DerivedData::FBuildDefinition Definition,

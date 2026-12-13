@@ -46,7 +46,7 @@ namespace Durin
 		DerivedData::EStatus Status = DerivedData::EStatus::Error;
 		// Task-owned CPU candidates. Ok has exactly one product; Error/Canceled have none.
 		std::unique_ptr<FTexturePlatformData> PlatformData;
-		std::unique_ptr<FTexturePlatformCacheResult> PlatformCache;
+		FApplyTexturePlatformData ApplyPlatformData;
 		std::string Diagnostic;
 		FTexture2DCompilationMetrics Metrics;
 		FXxHash128 SourceIdentity;

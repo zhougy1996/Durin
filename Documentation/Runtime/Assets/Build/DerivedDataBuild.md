@@ -224,8 +224,11 @@ and request-specific budget failures are terminal. Only accepted hits set
 Each asset request allocates one layout shared by validation and completion.
 On rejection, validation clears the layout before a local retry so the job
 releases stale buffers and descriptors. Only successful completions expose
-the layout, as read-only data alongside the immutable output. Texture mip
-descriptors borrow values from that output.
+the layout, as read-only data alongside the immutable output. Texture layouts
+borrow the value table from that output. They store one descriptor per mip
+level and a checked index per face and level. The largest supported dimension
+bounds the in-memory level count. Cube value IDs retain the serialized stride
+of 32 even when fewer levels are present.
 Consumers check terminal status before using any prepared data.
 The cache validates and decodes persisted bytes before
 returning a record. Cache-query failures are logged by DDC before the build falls
@@ -641,10 +644,15 @@ large products, including their cache metadata and backing capacity, to enter
 the queue when sufficient budget remains. Codec and backend working-set ceilings
 are independent of this admission budget.
 Noncanonical Cube inputs normalize before submission on the dispatch worker.
-Completion supplies the cache
-key and hit fact. Recipe timing stays inside producer-local qualification paths;
-it is not part of DDC output or Engine request diagnostics. Their
-shared-output schemas use fixed indexed value IDs and Compact Binary
+All three async paths forward a single move-only completion to the texture
+compilation manager. It checks cancellation before assembling CPU data, extracts
+a failure diagnostic once, and posts one result. Only the game thread applies
+a successful product after checking the owner and source identity. Cube and
+Volume carry their detached data in the apply operation. Texture2D retains its
+source settings and application context checks.
+
+Completion supplies the cache key and hit fact. Recipe timing stays inside
+producer-local qualification paths. The shared-output schemas use fixed indexed value IDs and Compact Binary
 metadata; package/Cook serialization is unchanged.
 
 TextureCompressor family entrypoints validate recipe values and select output formats.

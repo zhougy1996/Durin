@@ -17,6 +17,9 @@
 #include "Texture/TextureDerivedData.h"
 #include "Threading/RunnableThread.h"
 #include "Texture/TexturePlatformCache.h"
+#if DURIN_WITH_EDITOR
+#include "TexturePlatformSharedOutput.h"
+#endif
 
 namespace Durin
 {
@@ -26,15 +29,6 @@ namespace Durin
 			"PositiveX", "NegativeX", "PositiveY", "NegativeY", "PositiveZ", "NegativeZ"};
 
 #if DURIN_WITH_EDITORONLY_DATA
-		struct FCubeCacheResult final : FTexturePlatformCacheResult
-		{
-			std::unique_ptr<FTextureCubePlatformData> Data;
-			auto Apply(DTexture& Texture) -> void override
-			{
-				Cast<DTextureCube>(&Texture)->SetPlatformData(std::move(Data));
-				Texture.UpdateResource();
-			}
-		};
 		struct FCubeCacheInput final : FTexturePlatformCacheInput
 		{
 			explicit FCubeCacheInput(const DTextureCube& Texture)
@@ -58,8 +52,18 @@ namespace Durin
 						&& !Source.HasTransparency() && Source.GetFormat() == ETextureSourceFormat::RGBA32_FLOAT);
 			}
 			auto Build(ECookTargetPlatform Platform, ECookTargetProfile Profile, DerivedData::FRequestOwner* RequestOwner = nullptr) const -> std::expected<std::unique_ptr<FTextureCubePlatformData>, FTextureBuildError>;
-			auto Dispatch(DerivedData::IRequestOwner& Owner, std::function<bool()> ShouldCancel,
-				std::function<void(DerivedData::EStatus, std::unique_ptr<FTexturePlatformCacheResult>, std::string)> Completion) const -> void override;
+#if DURIN_WITH_EDITOR
+			auto Dispatch(DerivedData::IRequestOwner& Owner, const std::function<bool()>& ShouldCancel,
+				TexturePrivate::FTextureBuildCompletion::FCallback Completion) const -> void override;
+
+			auto Assemble(const TexturePrivate::FTextureLayout& Layout) const -> FApplyTexturePlatformData override
+			{
+				return [Data = TexturePrivate::AssembleTextureCubeSharedOutput(Layout)](DTexture& Texture) mutable {
+					Cast<DTextureCube>(&Texture)->SetPlatformData(std::move(Data));
+					Texture.UpdateResource();
+				};
+			}
+#endif
 		};
 
 		auto MakeTextureCubeBuildRequest(const FCubeCacheInput& Input,
@@ -141,64 +145,28 @@ namespace Durin
 			return std::make_unique<FTextureCubePlatformData>(std::move(Built->PlatformData));
 		}
 
-		auto FCubeCacheInput::Dispatch(DerivedData::IRequestOwner& Owner,
-			std::function<bool()> ShouldCancel,
-			std::function<void(DerivedData::EStatus, std::unique_ptr<FTexturePlatformCacheResult>, std::string)> Completion) const -> void
-		{
 #if DURIN_WITH_EDITOR
-			auto Complete = [Completion](DerivedData::EStatus Status,
-				std::unique_ptr<FTextureCubePlatformData> Product, std::string Diagnostic) {
-				std::unique_ptr<FTexturePlatformCacheResult> Result;
-				try
-				{
-					if (Status == DerivedData::EStatus::Ok)
-					{
-						require(Product != nullptr);
-						auto Cube = std::make_unique<FCubeCacheResult>();
-						Cube->Data = std::move(Product);
-						Result = std::move(Cube);
-					}
-				}
-				catch (...)
-				{
-					Status = DerivedData::EStatus::Error;
-					Diagnostic = "TextureCube build output could not be assembled.";
-				}
-				Completion(Status, std::move(Result), std::move(Diagnostic));
-			};
-			if (Owner.IsCanceled() || (ShouldCancel && ShouldCancel()))
-			{
-				Complete(DerivedData::EStatus::Canceled, {}, {});
-				return;
-			}
+		auto FCubeCacheInput::Dispatch(DerivedData::IRequestOwner& Owner, const std::function<bool()>& ShouldCancel,
+			TexturePrivate::FTextureBuildCompletion::FCallback Completion) const -> void
+		{
 			// Existing canonical six-face and HDR panorama identities can query DDC
 			// before reading pixels. Noncanonical panorama input still normalizes on the worker.
 			if (CanBuildSourceDirectly())
-			{
-				TexturePrivate::BuildTextureCubeSourceAsync(Source, bSRGB, FaceDimension, Exposure,
-					Owner, std::move(ShouldCancel), std::move(Complete));
-				return;
-			}
+				return TexturePrivate::BuildTextureCubeSourceAsync(Source, bSRGB, FaceDimension, Exposure, Owner, std::move(Completion));
+
 			FTextureCubeBuildRequest Request;
 			std::string Error;
 			if (!MakeTextureCubeBuildRequest(*this, Request, Error))
-			{
-				Complete(DerivedData::EStatus::Error, {}, Error.empty() ? "Invalid cube source payload." : std::move(Error));
-				return;
-			}
+				return Completion(TexturePrivate::FailedBuild(Error.empty() ? "Invalid cube source payload." : std::move(Error)));
 			auto Prepared = TexturePrivate::PrepareTextureCubeBuild(Request);
-			if (!Prepared) { Complete(DerivedData::EStatus::Error, {}, std::move(Prepared.error().Diagnostic)); return; }
-			auto& Canonical = Prepared->CanonicalInput;
+			if (!Prepared) return Completion(TexturePrivate::FailedBuild(std::move(Prepared.error().Diagnostic)));
+			if (Owner.IsCanceled() || ShouldCancel()) return Completion(TexturePrivate::CanceledBuild());
+			const auto& Canonical = Prepared->CanonicalInput;
 			TexturePrivate::BuildTextureCubeSourceAsync(Prepared->Source, Canonical.GetSRGB(),
-				Canonical.PanoramaFaceDimension, Canonical.PanoramaExposureEV,
-				Owner, std::move(ShouldCancel), std::move(Complete), &Canonical);
-#else
-			Completion(DerivedData::EStatus::Error, {}, "TextureCube authoring is unavailable.");
-#endif
+				Canonical.PanoramaFaceDimension, Canonical.PanoramaExposureEV, Owner, std::move(Completion), &*Prepared);
 		}
 #endif
 
-#if DURIN_WITH_EDITORONLY_DATA
 		auto ValidateCubeSourceData(const FTextureCubeFaceImages& SourceData, std::string& OutError) -> bool
 		{
 			if ((SourceData.TransparencyMask & ~0x3fu) != 0

@@ -17,14 +17,10 @@ namespace Durin
 #if !DURIN_WITH_EDITOR
 		return std::unexpected(FTextureBuildError{ETextureBuildFailure::Unavailable, ETextureBuildStage::Module, "TextureCube authored build orchestration is unavailable outside editor builds."});
 #else
+		constexpr auto Kind = ETextureBuildKind::TextureCube;
 		auto* Module = ITextureCompressorModule::Get();
-		if (!Module) return std::unexpected(FTextureBuildError{ETextureBuildFailure::Unavailable,
-			ETextureBuildStage::Module, "The TextureCompressor module is unavailable."});
-		const uint64 BuilderVersion = Module->GetBuildVersion(ETextureBuildKind::TextureCube);
-		if (BuilderVersion == 0)
-		{
-			return std::unexpected(FTextureBuildError{ETextureBuildFailure::InvalidBuilderOutput, ETextureBuildStage::Module, "The TextureCube builder version is invalid."});
-		}
+		const uint64 BuilderVersion = Module ? Module->GetBuildVersion(Kind) : 0;
+		if (!BuilderVersion) return std::unexpected(TexturePrivate::BuilderError(Module, Kind));
 		auto Normalized = Module->NormalizeTextureCube({.Input = std::cref(Request.Input),
 			.TargetPlatform = Request.TargetPlatform, .TargetProfile = Request.TargetProfile});
 		if (!Normalized)
@@ -52,7 +48,7 @@ namespace Durin
 			: PrepareTextureCubeSource(LDR->FaceImages);
 		if (!Source) return std::unexpected(FTextureBuildError{ETextureBuildFailure::InvalidBuilderOutput,
 			ETextureBuildStage::Normalize, Source.error()});
-		return FPreparedTextureCubeBuild{std::move(CanonicalInput), std::move(*Source)};
+		return FPreparedTextureCubeBuild{std::move(CanonicalInput), std::move(*Source), BuilderVersion};
 #endif
 	}
 
@@ -64,7 +60,7 @@ namespace Durin
 		auto& CanonicalInput = Prepared->CanonicalInput;
 		auto Product = BuildTextureCubeSource(Prepared->Source, CanonicalInput.GetSRGB(),
 			CanonicalInput.PanoramaFaceDimension, CanonicalInput.PanoramaExposureEV,
-			Request.TargetPlatform, Request.TargetProfile, Request.bPersistDerivedData, &CanonicalInput, Request.RequestOwner);
+			Request.TargetPlatform, Request.TargetProfile, Request.bPersistDerivedData, &*Prepared, Request.RequestOwner);
 		if (!Product) return std::unexpected(std::move(Product.error()));
 		return FTextureCubeBuildValue{std::move(CanonicalInput), std::move(**Product)};
 	}
@@ -90,7 +86,7 @@ namespace Durin
 		const auto& CanonicalInput = Prepared->CanonicalInput;
 		auto Product = TexturePrivate::BuildTextureCubeSource(Prepared->Source, CanonicalInput.GetSRGB(),
 			CanonicalInput.PanoramaFaceDimension, CanonicalInput.PanoramaExposureEV,
-			Request.TargetPlatform, Request.TargetProfile, Request.bPersistDerivedData, &CanonicalInput, Request.RequestOwner);
+			Request.TargetPlatform, Request.TargetProfile, Request.bPersistDerivedData, &*Prepared, Request.RequestOwner);
 		if (!Product) return std::unexpected(TexturePrivate::ReportBuildFailure(Product.error()));
 		SetSource(std::move(Prepared->Source));
 		SetBuildSettings(CanonicalInput.GetSourceLayout(), CanonicalInput.PanoramaFaceDimension,
