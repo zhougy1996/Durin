@@ -3170,7 +3170,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 			ASSERT_TRUE(Instance.CustomData.Set(6, OffsetValues));
 			ASSERT_TRUE(Instance.CustomData.Set(31, std::array{1.f}));
 			Instances.push_back(Instance);
-			Dynamics.emplace_back(DMaterialInstance::CreateDynamic(Reference.Get(), nullptr, NAME_None));
+			Dynamics.emplace_back(DMaterialInstanceDynamic::Create(Reference.Get(), nullptr, NAME_None));
 			ASSERT_TRUE(Dynamics.back()->SetVectorParameterValue("InstanceTint", FVector4(Value[0], Value[1], Value[2], 1.0)));
 			const float CombinedZ = .02f + OffsetValues[2];
 			ASSERT_TRUE(Dynamics.back()->SetVectorParameterValue("InstanceOffset", FVector4(OffsetValues[0], 0.0, CombinedZ, 0.0)));
@@ -4936,7 +4936,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, MaterialPSOPrecacheSharesNativeWor
 		ASSERT_TRUE(Material->SetMaterialExpressions(Expressions, Outputs));
 		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 		ASSERT_EQ(Material->GetMaterialCompileStatus().State, EMaterialCompileState::Ready);
-		TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstance::CreateDynamic(Material.Get()));
+		TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstanceDynamic::Create(Material.Get()));
 		ASSERT_NE(Instance.Get(), nullptr);
 		const auto Local = RendererPrivate::FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
 		const auto Spline = RendererPrivate::FindMeshVertexFactory(FSplineMeshBatchBinding{}.GetFactoryKey());
@@ -6409,7 +6409,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, CubeMaterialFacesMipsInstanceRepla
 		FAssetCompilingManager::Get().FinishCompilationForObject(*Material);
 		ASSERT_TRUE(Material->GetGameThreadShaderMap());
 		const auto Program = Material->GetGameThreadShaderMap();
-		TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstance::CreateDynamic(Material.Get()));
+		TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstanceDynamic::Create(Material.Get()));
 		ASSERT_TRUE(Instance);
 		FSceneTestOwner Scene;
 		FProceduralGeometry Geometry;
@@ -6585,7 +6585,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ExplicitTextureLODVertexDisplaceme
 			for (const auto& Diagnostic : Material->GetMaterialCompileDiagnostics()) ADD_FAILURE() << Diagnostic.Message;
 			ASSERT_TRUE(Material->GetGameThreadShaderMap());
 			const auto Program = Material->GetGameThreadShaderMap();
-			TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstance::CreateDynamic(Material.Get()));
+			TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstanceDynamic::Create(Material.Get()));
 			ASSERT_TRUE(Instance);
 			FSceneTestOwner Scene;
 			FProceduralGeometry Geometry;
@@ -6680,8 +6680,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, DefaultLitSpecularMatchesForwardDe
             EXPECT_EQ(Durin::GenerateMaterialProgramSlang(*Material->GetGameThreadShaderMap()).Source.find("#define DURIN_MATERIAL_AUTHORED_SPECULAR 1")!=std::string::npos,Variant!=2);
         }
         std::array<TStrongObjectPtr<DMaterialInstance>,2> Instances{
-            TStrongObjectPtr<DMaterialInstance>(DMaterialInstance::CreateDynamic(Materials[0].Get())),
-            TStrongObjectPtr<DMaterialInstance>(DMaterialInstance::CreateDynamic(Materials[1].Get()))};
+            TStrongObjectPtr<DMaterialInstance>(DMaterialInstanceDynamic::Create(Materials[0].Get())),
+            TStrongObjectPtr<DMaterialInstance>(DMaterialInstanceDynamic::Create(Materials[1].Get()))};
         FSceneTestOwner Scene;
         TStrongObjectPtr<DWorld> World(NewObject<DWorld>(Durin::GetTransientPackage(),"SpecularWorld"));
         World->InitializeSubsystems(); World->SetRenderScene(&*Scene);
@@ -6875,7 +6875,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, EmissiveSeedsSceneColorOnceAcrossL
 			ASSERT_TRUE(RequestMaterialRecompile(M));
 			FAssetCompilingManager::Get().FinishCompilationForObject(M);
 			ASSERT_TRUE(M.GetGameThreadShaderMap());
-			Instances[V] = TStrongObjectPtr<DMaterialInstance>(DMaterialInstance::CreateDynamic(&M));
+			Instances[V] = TStrongObjectPtr<DMaterialInstance>(DMaterialInstanceDynamic::Create(&M));
 			ASSERT_TRUE(Instances[V]);
 		}
 		FSceneTestOwner Scene;
@@ -7111,8 +7111,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClearCoatMatchesForwardDeferredDir
 			EXPECT_EQ(Durin::GenerateMaterialProgramSlang(*Material->GetGameThreadShaderMap()).Source.find("#define DURIN_MATERIAL_AUTHORED_SPECULAR 1") != std::string::npos, false);
 		}
 		std::array<TStrongObjectPtr<DMaterialInstance>, 2> Instances{
-			TStrongObjectPtr<DMaterialInstance>(DMaterialInstance::CreateDynamic(Materials[0].Get())),
-			TStrongObjectPtr<DMaterialInstance>(DMaterialInstance::CreateDynamic(Materials[1].Get()))
+			TStrongObjectPtr<DMaterialInstance>(DMaterialInstanceDynamic::Create(Materials[0].Get())),
+			TStrongObjectPtr<DMaterialInstance>(DMaterialInstanceDynamic::Create(Materials[1].Get()))
 		};
 		FSceneTestOwner Scene;
 		TStrongObjectPtr<DWorld> World(NewObject<DWorld>(Durin::GetTransientPackage(), "SpecularWorld"));

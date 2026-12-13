@@ -1675,7 +1675,7 @@ TEST(FMaterialFunctionTests, DependencyEditsInvalidateProgramsAndPreserveOwnerSo
 	EXPECT_EQ(ChildAccepted, Accepted);
 	InitRenderingThread();
 	struct FRenderScope { ~FRenderScope() { ShutdownRenderingThread(); } } RenderScope;
-	auto* Dynamic = DMaterialInstance::CreateDynamic(Child);
+	auto* Dynamic = DMaterialInstanceDynamic::Create(Child);
 	ASSERT_TRUE(Dynamic);
 	EXPECT_FALSE(Testing::CaptureMaterialRenderData(*Dynamic).IsError());
 	ASSERT_FALSE(First->GetAcceptedExpressionSources().empty());

@@ -6,7 +6,7 @@
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionVector.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
-#include "MaterialExpressionRecipeTestSupport.h"
+#include "ExplicitMaterialProgramTestFixture.h"
 
 #include "StaticMeshTestAccess.h"
 
@@ -67,6 +67,13 @@ namespace
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
 		return false;
+	}
+
+	auto MakeCompiledPBRMaterialForTest() -> Durin::DMaterial*
+	{
+		auto* Material = Durin::NewObject<Durin::DMaterial>();
+		if (!Material || !Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Material)) return nullptr;
+		return FinishMaterialCompileForTest(*Material) ? Material : nullptr;
 	}
 
 	constexpr uint8 MaterialTexturePngBytes[] = {

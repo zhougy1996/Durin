@@ -114,12 +114,6 @@ namespace Durin
 		PublishMaterialRenderProxyState();
 	}
 
-	auto DMaterialInstance::CreateDynamic(DMaterialInterface* InParent, DObject* Outer, FName Name)
-		-> DMaterialInstance*
-	{
-		return DMaterialInstanceDynamic::Create(InParent, Outer, Name);
-	}
-
 	auto DMaterialInstanceDynamic::Create(DMaterialInterface* InParent, DObject* Outer, FName Name)
 		-> DMaterialInstanceDynamic*
 	{

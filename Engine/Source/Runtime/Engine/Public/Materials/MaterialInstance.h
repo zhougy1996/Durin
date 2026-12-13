@@ -79,10 +79,6 @@ namespace Durin
 		auto GetEditorOnlyData() -> DMaterialInstanceEditorOnlyData* override { return Cast<DMaterialInstanceEditorOnlyData>(Super::GetEditorOnlyData()); }
 		auto GetEditorOnlyData() const -> const DMaterialInstanceEditorOnlyData* override { return Cast<DMaterialInstanceEditorOnlyData>(Super::GetEditorOnlyData()); }
 #endif
-		// GameThread only. Parent must be a valid non-dynamic material. Outer does
-		// not retain this object: callers must keep an ordinary strong reference.
-		ENGINE_API static auto CreateDynamic(DMaterialInterface* InParent,
-			DObject* Outer = nullptr, FName Name = {}) -> DMaterialInstance*;
 		ENGINE_API auto PostInitProperties() -> void override;
 
 		ENGINE_API auto GetParent() const -> DMaterialInterface* override;
@@ -222,6 +218,8 @@ namespace Durin
 	public:
 		ENGINE_API explicit DMaterialInstanceDynamic(const FObjectInitializer& ObjectInitializer);
 		auto IsDynamicInstance() const -> bool override { return true; }
+		// GameThread only. Parent must be a valid non-dynamic material. Outer does
+		// not retain this object: callers must keep an ordinary strong reference.
 		ENGINE_API static auto Create(DMaterialInterface* InParent, DObject* Outer = nullptr, FName Name = {}) -> DMaterialInstanceDynamic*;
 		ENGINE_API auto ClearParameterValueByInfo(const FMaterialParameterInfo& Info) -> bool override;
 		ENGINE_API auto SetParameterValueByInfo(const FMaterialParameterInfo& Info, const FMaterialParameterValue& Value) -> std::expected<void, std::string> override;

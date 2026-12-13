@@ -2,15 +2,47 @@
 #include "Rendering/SceneInterface.h"
 #include "Components/PropertyEditValidation.h"
 
-#include "Components/ComponentMaterialOverride.h"
+#include "StaticMesh/MaterialOverrideValidation.h"
 #include "DObject/DurinPropertyTypes.h"
 #include "Logging/LogMacros.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstance.h"
+#include "Materials/MaterialParameterValidation.h"
+#include "Math/Color.h"
 #include "Materials/DefaultMaterialService.h"
 #include "Materials/MeshMaterialSlot.h"
 
 namespace Durin
 {
+	namespace
+	{
+		auto GetOrCreateDynamicMaterial(DMeshComponent& Component, DMaterialInterface* Source,
+			FName OptionalName = {}) -> DMaterialInstanceDynamic*
+		{
+			if (auto* Instance = Cast<DMaterialInstanceDynamic>(Source)) return Instance;
+			return DMaterialInstanceDynamic::Create(Source, &Component, OptionalName);
+		}
+
+		auto SetParameterValueOnMaterials(DMeshComponent& Component, FName Name,
+			const FMaterialParameterValue& Value) -> void
+		{
+			if (!Private::IsFiniteMaterialParameterValue(Value)) return;
+			const uint32 Count = Component.GetNumMaterials();
+			for (uint32 Slot = 0; Slot < Count; ++Slot)
+			{
+				auto* Material = Component.GetMaterial(Slot);
+				if (!IsValid(Material)) continue;
+				const auto* Definition = Material->FindParameterDefinition(Name);
+				if (!Definition || Definition->Type != Value.GetType()) continue;
+
+				// A declared parameter can be inactive in the current shader. Bind only after a successful write.
+				auto* Instance = GetOrCreateDynamicMaterial(Component, Material);
+				if (!Instance || !Instance->SetParameterValueByInfo({.Name = Name}, Value)) continue;
+				if (Instance != Material) Component.SetMaterial(Slot, Instance);
+			}
+		}
+	}
+
 	DMeshComponent::DMeshComponent(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer) {}
 
 	auto DMeshComponent::CollectMeshPSOPrecacheData(const FPSOPrecacheParams& Params,
@@ -55,14 +87,50 @@ namespace Durin
 
 	auto DMeshComponent::SetMaterial(uint32 SlotIndex, DMaterialInterface* InMaterial) -> bool
 	{
-		const auto Result = ComponentMaterialOverride::Set(
-			OverrideMaterials, SlotIndex, SlotIndex < GetNumMaterials(),
-			InMaterial, PendingMaterialSlotIndex);
-		if (Result == ComponentMaterialOverride::EMutationResult::InvalidSlot) return false;
-		if (Result == ComponentMaterialOverride::EMutationResult::Unchanged) return true;
+		if (SlotIndex >= GetNumMaterials()) return false;
+		if (GetMaterialOverride(SlotIndex) == InMaterial) return true;
+		if (InMaterial)
+		{
+			if (SlotIndex >= OverrideMaterials.size()) OverrideMaterials.resize(size_t(SlotIndex) + 1);
+			OverrideMaterials[SlotIndex] = InMaterial;
+		}
+		else
+		{
+			OverrideMaterials[SlotIndex] = nullptr;
+			TrimMaterialOverrides();
+		}
+		PendingMaterialSlotIndex = SlotIndex;
 		MarkPackageDirty();
 		MarkRenderStateDirty(EPrimitiveRenderStateDirtyFlags::MaterialBinding);
 		return true;
+	}
+
+	auto DMeshComponent::CreateDynamicMaterialInstance(uint32 SlotIndex,
+		DMaterialInterface* SourceMaterial, FName OptionalName) -> DMaterialInstanceDynamic*
+	{
+		if (SlotIndex >= GetNumMaterials()) return nullptr;
+		auto* Source = SourceMaterial ? SourceMaterial : GetMaterial(SlotIndex);
+		if (!IsValid(Source)) return nullptr;
+
+		auto* Instance = GetOrCreateDynamicMaterial(*this, Source, OptionalName);
+		if (Instance == Source && !SourceMaterial) return Instance;
+		return Instance && SetMaterial(SlotIndex, Instance) ? Instance : nullptr;
+	}
+
+	auto DMeshComponent::SetScalarParameterValueOnMaterials(FName ParameterName, float Value) -> void
+	{
+		SetParameterValueOnMaterials(*this, ParameterName, FMaterialParameterValue::MakeScalar(Value));
+	}
+
+	auto DMeshComponent::SetVectorParameterValueOnMaterials(FName ParameterName, const FVector3& Value) -> void
+	{
+		SetColorParameterValueOnMaterials(ParameterName, FLinearColor(Value));
+	}
+
+	auto DMeshComponent::SetColorParameterValueOnMaterials(FName ParameterName, const FLinearColor& Value) -> void
+	{
+		SetParameterValueOnMaterials(*this, ParameterName,
+			FMaterialParameterValue::MakeVector4(FVector4(Value.R, Value.G, Value.B, Value.A)));
 	}
 
 	auto DMeshComponent::GetMaterial() const -> DMaterialInterface*
@@ -73,7 +141,8 @@ namespace Durin
 	auto DMeshComponent::GetMaterial(uint32 SlotIndex) const -> DMaterialInterface*
 	{
 		if (SlotIndex >= GetNumMaterials()) return nullptr;
-		return ComponentMaterialOverride::Resolve(OverrideMaterials, SlotIndex, GetDefaultMaterial(SlotIndex));
+		if (auto* Override = GetMaterialOverride(SlotIndex)) return Override;
+		return GetDefaultMaterial(SlotIndex);
 	}
 
 	auto DMeshComponent::SetMaterialByName(FName SlotName, DMaterialInterface* InMaterial) -> bool
@@ -90,19 +159,19 @@ namespace Durin
 
 	auto DMeshComponent::ResetMaterial(uint32 SlotIndex) -> bool
 	{
-		const auto Result = ComponentMaterialOverride::Set(
-			OverrideMaterials, SlotIndex, SlotIndex < GetNumMaterials(),
-			nullptr, PendingMaterialSlotIndex);
-		if (Result != ComponentMaterialOverride::EMutationResult::Changed) return false;
-		MarkPackageDirty();
-		MarkRenderStateDirty(EPrimitiveRenderStateDirtyFlags::MaterialBinding);
-		return true;
+		return HasMaterialOverride(SlotIndex) && SetMaterial(SlotIndex, nullptr);
+	}
+
+	auto DMeshComponent::TrimMaterialOverrides() -> void
+	{
+		while (!OverrideMaterials.empty() && !OverrideMaterials.back()) OverrideMaterials.pop_back();
 	}
 
 	auto DMeshComponent::ClearMaterialOverrides() -> bool
 	{
-		if (!ComponentMaterialOverride::Clear(
-			OverrideMaterials, PendingMaterialSlotIndex)) return false;
+		if (OverrideMaterials.empty()) return false;
+		OverrideMaterials.clear();
+		PendingMaterialSlotIndex = 0;
 		MarkPackageDirty();
 		MarkRenderStateDirty();
 		return true;
@@ -110,7 +179,7 @@ namespace Durin
 
 	auto DMeshComponent::GetMaterialOverride(uint32 SlotIndex) const -> DMaterialInterface*
 	{
-		return ComponentMaterialOverride::Get(OverrideMaterials, SlotIndex);
+		return SlotIndex < OverrideMaterials.size() ? OverrideMaterials[SlotIndex].Get() : nullptr;
 	}
 
 	auto DMeshComponent::HasMaterialOverride(uint32 SlotIndex) const -> bool
@@ -121,7 +190,7 @@ namespace Durin
 	auto DMeshComponent::ValidateLoadedObjectGraph(const FObjectGraphLoadContext& Context) const -> std::expected<void, FObjectValidationError>
 	{
 		if (auto Result = Super::ValidateLoadedObjectGraph(Context); !Result) return Result;
-		if (const auto Validation = ValidateOverrideMaterials(OverrideMaterials); !Validation)
+		if (const auto Validation = ValidateStaticMeshMaterialOverrides(OverrideMaterials); !Validation)
 			return RejectLoadedObjectGraph(GetObjectPath(), FormatStaticMeshMaterialOverrideError(Validation.error(), "mesh component"));
 		return {};
 	}
@@ -129,20 +198,42 @@ namespace Durin
 	auto DMeshComponent::PostLoad() -> void
 	{
 		Super::PostLoad();
-		if (const auto Validation = ValidateOverrideMaterials(OverrideMaterials); !Validation)
+		if (const auto Validation = ValidateStaticMeshMaterialOverrides(OverrideMaterials); !Validation)
 		{
 			DURIN_ERROR("PostLoad '{}': {}; clearing material overrides.", GetObjectPath(), FormatStaticMeshMaterialOverrideError(Validation.error(), "mesh component"));
 			OverrideMaterials.clear();
 		}
-		ComponentMaterialOverride::TrimTrailingNulls(OverrideMaterials);
+		TrimMaterialOverrides();
+	}
+
+	auto DMeshComponent::ResolveMaterialRenderProxy(uint32 SlotIndex) const -> FMaterialRenderProxyRef
+	{
+		auto* Material = GetMaterial(SlotIndex);
+		const auto* Scene = GetRenderScene();
+		if (!Material)
+		{
+			RecordMaterialFallbackReason(EMaterialFallbackReason::UnassignedDefault);
+			Material = Durin::GetDefaultMaterial();
+		}
+		if (Material) return Scene ? Material->GetRenderProxy(Scene->GetFeatureLevel(), Scene->GetMaterialQuality())
+			: Material->GetRenderProxy(FSceneInterface::GetDefaultFeatureLevel());
+		return GetDefaultMaterialRenderProxy();
+	}
+
+	auto DMeshComponent::BuildMaterialRenderProxies(size_t SlotCount) const -> std::vector<FMaterialRenderProxyRef>
+	{
+		std::vector<FMaterialRenderProxyRef> Proxies;
+		Proxies.reserve(SlotCount);
+		for (uint32 Slot = 0; Slot < SlotCount; ++Slot)
+			Proxies.push_back(ResolveMaterialRenderProxy(Slot));
+		return Proxies;
 	}
 
 	auto DMeshComponent::BuildMaterialRenderProxyBindingUpdate(
 		FMaterialRenderProxyBindingUpdate& OutUpdate) -> bool
 	{
-		ComponentMaterialOverride::BuildRenderProxyBindingUpdate(
-			PendingMaterialSlotIndex, GetMaterial(PendingMaterialSlotIndex),
-			OutUpdate, GetRenderScene());
+		OutUpdate.SlotIndex = PendingMaterialSlotIndex;
+		OutUpdate.MaterialProxy = ResolveMaterialRenderProxy(PendingMaterialSlotIndex);
 		return true;
 	}
 
@@ -161,22 +252,12 @@ namespace Durin
 		{
 			return RejectPropertyEdit(*this, Proposal, EPropertyEditRejection::InvalidMetadata);
 		}
-		std::vector<TObjectPtr<DMaterialInterface>> Overrides;
-		Overrides.reserve(static_cast<size_t>(ArrayProperty->Num(Proposal.DraftRootContainer, Proposal.DraftRootArrayIndex)));
-		for (uint64 Index = 0; Index < ArrayProperty->Num(Proposal.DraftRootContainer, Proposal.DraftRootArrayIndex); ++Index)
-		{
-			DObject* Element = static_cast<const FObjectProperty*>(ArrayProperty->GetInner())->GetObjectPropertyValue(
+		const auto* Inner = static_cast<const FObjectProperty*>(ArrayProperty->GetInner());
+		const auto Count = ArrayProperty->Num(Proposal.DraftRootContainer, Proposal.DraftRootArrayIndex);
+		const auto Validation = Private::ValidateMaterialOverrideElements(Count, [&](uint64 Index) {
+			return Inner->GetObjectPropertyValue(
 				ArrayProperty->GetElementPtr(Proposal.DraftRootContainer, Index, Proposal.DraftRootArrayIndex));
-			DMaterialInterface* Material = Cast<DMaterialInterface>(Element);
-			if (Element != nullptr && Material == nullptr)
-			{
-				return RejectEnginePropertyEdit(*this, Proposal, FStaticMeshMaterialOverrideError{
-					.Code = EStaticMeshMaterialOverrideError::IncompatibleObject, .Index = Index,
-					.ObjectPath = Element->GetObjectPath(), .ActualType = Element->GetClass()->GetQualifiedName().ToString()});
-			}
-			Overrides.push_back(Material);
-		}
-		const auto Validation = ValidateOverrideMaterials(Overrides);
+		});
 		if (!Validation) return RejectEnginePropertyEdit(*this, Proposal, Validation.error());
 		return {};
 	}
@@ -186,13 +267,7 @@ namespace Durin
 		Super::PostEditChangeProperty(Event);
 		if (Event.Origin != EPropertyChangeOrigin::Edit) return;
 		if (Event.MemberProperty && Event.MemberProperty->NamePrivate != FName("OverrideMaterials")) return;
-		ComponentMaterialOverride::TrimTrailingNulls(OverrideMaterials);
+		TrimMaterialOverrides();
 		if (Event.MemberProperty) MarkRenderStateDirty();
-	}
-
-	auto DMeshComponent::ValidateOverrideMaterials(
-		std::span<const TObjectPtr<DMaterialInterface>> Overrides) const -> std::expected<void, FStaticMeshMaterialOverrideError>
-	{
-		return ValidateStaticMeshMaterialOverrides(Overrides);
 	}
 }

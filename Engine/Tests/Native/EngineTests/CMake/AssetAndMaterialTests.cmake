@@ -589,6 +589,7 @@ durin_add_native_test(MaterialRuntimeTests
 		Private/Materials/MaterialDependencyTests.cpp
 		Private/Materials/MaterialRenderProxyTests.cpp
 		Private/Materials/MaterialInstanceTests.cpp
+		Private/Materials/MeshComponentMaterialTests.cpp
 		Private/Materials/MaterialRenderingTests.cpp
 		Private/Materials/MaterialRenderRepresentationTests.cpp
 		Private/Materials/MaterialProgramPublicationTests.cpp

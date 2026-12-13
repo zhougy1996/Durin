@@ -1,8 +1,6 @@
 #include "StaticMesh/StaticMeshMaterialBinding.h"
 
-#include "DObject/DObjectGlobals.h"
-#include "Materials/MaterialInterface.h"
-#include "StaticMesh/StaticMeshDerivedData.h"
+#include "StaticMesh/MaterialOverrideValidation.h"
 
 namespace Durin
 {
@@ -24,17 +22,8 @@ namespace Durin
 	auto ValidateStaticMeshMaterialOverrides(
 		std::span<const TObjectPtr<DMaterialInterface>> Overrides) -> std::expected<void, FStaticMeshMaterialOverrideError>
 	{
-		if (Overrides.size() > MaximumMeshMaterialSlots)
-			return std::unexpected(FStaticMeshMaterialOverrideError{.Code = EStaticMeshMaterialOverrideError::TooManySlots,
-				.ActualCount = Overrides.size(), .MaximumCount = MaximumMeshMaterialSlots});
-		for (size_t Index = 0; Index < Overrides.size(); ++Index)
-		{
-			auto* Object = reinterpret_cast<DObject*>(Overrides[Index].Get());
-			if (Object && !Cast<DMaterialInterface>(Object))
-				return std::unexpected(FStaticMeshMaterialOverrideError{.Code = EStaticMeshMaterialOverrideError::IncompatibleObject,
-					.Index = Index, .ObjectPath = Object->GetObjectPath(),
-					.ActualType = Object->GetClass()->GetQualifiedName().ToString()});
-		}
-		return {};
+		return Private::ValidateMaterialOverrideElements(Overrides.size(), [&](uint64 Index) {
+			return reinterpret_cast<DObject*>(Overrides[Index].Get());
+		});
 	}
 }

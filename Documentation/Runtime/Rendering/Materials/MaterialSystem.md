@@ -4,7 +4,7 @@ Summary: Define the ownership, compilation, publication, and rendering contracts
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-06
+Last reviewed: 2026-12-13
 
 Engine owns authored material assets, resolves instances and prepares render
 resources. RenderCore defines shader and binding contracts. Renderer consumes
@@ -67,6 +67,30 @@ publishing. Duplicate selectors or invalid values reject the batch. A changed
 batch publishes and notifies once, and a no-op leaves the render revision
 unchanged. Dynamic edits leave packages clean and reuse the shader map. A
 counted external texture reference is a transient dynamic value.
+
+### Mesh component materials
+
+`DMeshComponent::GetMaterial` resolves a slot's component override, then its
+mesh default. An empty slot returns null. The [render binding](../Scene/StaticMeshRendering.md#material-binding-contract)
+supplies the Engine fallback. Replacing the mesh preserves overrides at
+dormant indices. `SetMaterial` accepts an unchanged valid slot and clears an
+override on null. `ResetMaterial` returns true only when it clears a current
+slot's override. `ClearMaterialOverrides` also clears dormant entries.
+
+On the game thread, `CreateDynamicMaterialInstance` uses the explicit source
+if supplied, otherwise the resolved slot material. It reuses an existing
+dynamic instance (MID) or creates one with the component as Outer. Invalid
+slots, absent sources and creation failures return null without replacing
+the binding. Separate creations from a shared constant parent give independent
+overrides. Explicitly sharing a MID makes its edits visible to all users.
+
+`SetScalarParameterValueOnMaterials` updates matching scalar parameters.
+`SetVectorParameterValueOnMaterials` writes RGB with alpha 1, while
+`SetColorParameterValueOnMaterials` preserves linear RGBA. Each slot is
+updated independently. Empty slots and missing or mismatched declarations
+are skipped. A new MID is bound only after the parameter write succeeds.
+For numeric variation while sharing a material, use
+[primitive or instance data](MaterialCustomData.md) when the graph reads those channels.
 
 ### World-scoped parameter collections
 

@@ -1502,7 +1502,7 @@ TEST(FMaterialCompileLifecycleTests,
 	ASSERT_TRUE(Variant->SetPropertyOverrides(Overrides));
 	ASSERT_TRUE(WaitForMaterialCompile(*Same));
 	ASSERT_TRUE(WaitForMaterialCompile(*Variant));
-	auto* Dynamic = DMaterialInstance::CreateDynamic(Root, nullptr, "StatisticsDynamic");
+	auto* Dynamic = DMaterialInstanceDynamic::Create(Root, nullptr, "StatisticsDynamic");
 	ASSERT_TRUE(Dynamic);
 	EXPECT_EQ(GetMaterialProgramStatistics(*Dynamic).State,
 		EMaterialProgramStatisticsState::Current);
@@ -1629,7 +1629,7 @@ TEST_F(FMaterialAsyncCompileTests, FeatureLevelResourcesSelectBranchesWithoutRep
 	ASSERT_EQ(Resource.Parameters.size(), 1u);
 	EXPECT_EQ(Resource.Parameters.front().Id, Low->Metadata.Name.ToString());
 	EXPECT_FLOAT_EQ(Resource.Parameters.front().Value.GetScalar(), 0.25f);
-	auto* Dynamic = DMaterialInstance::CreateDynamic(Material);
+	auto* Dynamic = DMaterialInstanceDynamic::Create(Material);
 	ASSERT_NE(Dynamic, nullptr);
 	ASSERT_TRUE(Dynamic->SetScalarParameterValue("LowTierValue", 0.75f));
 	const auto DynamicLow = Durin::Testing::CaptureMaterialTestState(*Dynamic, ERHIFeatureLevel::ES3_1);

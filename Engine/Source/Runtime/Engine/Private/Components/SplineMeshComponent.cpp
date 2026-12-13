@@ -2,7 +2,6 @@
 #include "Components/SplineMeshComponent.h"
 #include "Logging/LogMacros.h"
 
-#include "Components/ComponentMaterialOverride.h"
 #include "CoreGlobals.h"
 #include "Threading/RunnableThread.h"
 
@@ -393,14 +392,7 @@ namespace Durin
 		if (!RenderData
 			|| RenderData->LODResources.empty() || RenderData->LODResources[0].GetNumIndices() == 0)
 			return nullptr;
-		std::vector<FMaterialRenderProxyRef> MaterialProxies;
-		MaterialProxies.reserve(RenderData->MaterialSlots.size());
-		for (uint32 SlotIndex = 0; SlotIndex < RenderData->MaterialSlots.size(); ++SlotIndex)
-		{
-			DMaterialInterface* SlotMaterial = GetMaterial(SlotIndex);
-			MaterialProxies.push_back(ComponentMaterialOverride::ResolveRenderProxy(SlotMaterial, GetRenderScene()));
-		}
-		return std::make_unique<FSplineMeshSceneProxy>(RenderData, std::move(MaterialProxies), FSplineMeshRenderDynamicData{
+		return std::make_unique<FSplineMeshSceneProxy>(RenderData, BuildMaterialRenderProxies(RenderData->MaterialSlots.size()), FSplineMeshRenderDynamicData{
 				.Params = State->Params,
 				.LocalBounds = State->ConservativeLocalBounds});
 	}

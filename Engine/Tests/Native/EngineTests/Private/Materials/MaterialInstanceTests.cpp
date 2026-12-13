@@ -8,6 +8,9 @@
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Components/PropertyEditValidation.h"
+#include "Components/StaticMeshComponent.h"
+#include "Materials/MaterialInstance.h"
+#include "StaticMesh/StaticMesh.h"
 #include "DObject/PackagePersistence.h"
 #include "Materials/MaterialObjectValidation.h"
 #include "ExplicitMaterialProgramTestFixture.h"
@@ -156,18 +159,6 @@ TEST(FMaterialInstanceTests, TypedOverrideArraysRoundTripOrphansAndRejectCrossTy
 	CollectGarbage(Durin::EObjectFlags::Standalone);
 }
 
-namespace
-{
-	auto MakeExpandedMaterial(Durin::DObject* Outer, const char* Name)
-		-> Durin::DMaterial*
-	{
-		auto* Material = Outer ? Durin::NewObject<Durin::DMaterial>(Outer, Name) : Durin::NewObject<Durin::DMaterial>();
-		if (!Material || !Durin::Testing::MakePBRMaterialExpressionsForTest().Apply(*Material)) return nullptr;
-		if (!FinishMaterialCompileForTest(*Material)) return nullptr;
-		return Material;
-	}
-}
-
 TEST(FMaterialInstanceTests, NamedOrphanRoundTripsAndClearsWithoutAnExpressionGuid)
 {
 	using namespace Durin;
@@ -203,11 +194,11 @@ TEST(FMaterialInstanceTests, ParameterWritesRejectNonFiniteValuesWithoutMutation
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
 	InitializeDObjectSystem();
-	auto* Base = MakeExpandedMaterial(nullptr, "FiniteParameterBase");
+	auto* Base = MakeCompiledPBRMaterialForTest();
 	ASSERT_TRUE(Base);
 	auto* Authored = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Authored->SetParentEditorOnly(Base));
-	auto* Dynamic = DMaterialInstance::CreateDynamic(Base, nullptr, "FiniteParameterDynamic");
+	auto* Dynamic = DMaterialInstanceDynamic::Create(Base, nullptr, "FiniteParameterDynamic");
 	ASSERT_TRUE(Dynamic);
 	const auto ScalarId = Base->FindParameterDefinition(MaterialParameters::RoughnessName())->GetParameterInfo();
 	const auto VectorId = Base->FindParameterDefinition(MaterialParameters::BaseColorName())->GetParameterInfo();
@@ -244,7 +235,7 @@ TEST(FMaterialInstanceTests, DynamicClearRemovesOrphansWithoutAnAcceptedParentPr
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
 	InitializeDObjectSystem();
-	auto* Base = MakeExpandedMaterial(nullptr, "DynamicClearBase");
+	auto* Base = MakeCompiledPBRMaterialForTest();
 	ASSERT_TRUE(Base);
 	auto* Parent = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Parent->SetParentEditorOnly(Base));
@@ -312,8 +303,8 @@ TEST(FMaterialInstanceTests, DynamicInstancesAreIndependentAndDoNotDirtyTheirOwn
 	ASSERT_TRUE(Testing::MakePBRMaterialExpressionsForTest().Apply(*Base));
 	ASSERT_TRUE(FinishMaterialCompileForTest(*Base));
 	ASSERT_TRUE(SavePackage(Base->GetPackage()));
-	auto* First = DMaterialInstance::CreateDynamic(Base, Base, "First");
-	auto* Second = DMaterialInstance::CreateDynamic(Base, Base, "Second");
+	auto* First = DMaterialInstanceDynamic::Create(Base, Base, "First");
+	auto* Second = DMaterialInstanceDynamic::Create(Base, Base, "Second");
 	ASSERT_TRUE(First && Second);
 	EXPECT_EQ(First->GetClass(), DMaterialInstanceDynamic::StaticClass());
 	EXPECT_EQ(First->GetEditorOnlyData(), nullptr);
@@ -338,8 +329,8 @@ TEST(FMaterialInstanceTests, DynamicInstancesAreIndependentAndDoNotDirtyTheirOwn
 	EXPECT_EQ(First->GetParent(), Base);
 	EXPECT_FALSE(First->SetPropertyOverrides({}));
 	EXPECT_FALSE(First->SetAssetImportData(*NewObject<DAssetImportData>(First)));
-	EXPECT_EQ(DMaterialInstance::CreateDynamic(First), nullptr);
-	EXPECT_EQ(DMaterialInstance::CreateDynamic(nullptr), nullptr);
+	EXPECT_EQ(DMaterialInstanceDynamic::Create(First), nullptr);
+	EXPECT_EQ(DMaterialInstanceDynamic::Create(nullptr), nullptr);
 	auto* AssetInstance = NewObject<DMaterialInstanceConstant>();
 	EXPECT_FALSE(AssetInstance->SetParentEditorOnly(First));
 	FPropertyEditProposal Proposal;
@@ -363,11 +354,11 @@ TEST(FMaterialInstanceTests, DynamicInstancesFollowAcceptedParentGenerationAndPr
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
 	FRenderSceneHarness Harness;
-	auto* Base = MakeExpandedMaterial(nullptr, "DynamicGenerationBase");
+	auto* Base = MakeCompiledPBRMaterialForTest();
 	ASSERT_TRUE(Base);
 	auto* Asset = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Asset->SetParentEditorOnly(Base));
-	auto* Dynamic = DMaterialInstance::CreateDynamic(Asset, nullptr, "DynamicGenerationChild");
+	auto* Dynamic = DMaterialInstanceDynamic::Create(Asset, nullptr, "DynamicGenerationChild");
 	ASSERT_TRUE(Dynamic);
 	const DMaterialInterface& BaseInterface = *Base;
 	DMaterialInterface& ConstantInterface = *Asset;
@@ -426,7 +417,7 @@ TEST(FMaterialInstanceTests, DynamicParameterBatchesCommitAtomicallyOnceAndRollb
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
 	InitializeDObjectSystem();
-	auto* Base = MakeExpandedMaterial(nullptr, "DynamicBatchBase");
+	auto* Base = MakeCompiledPBRMaterialForTest();
 	ASSERT_TRUE(Base);
 	auto* Dynamic = DMaterialInstanceDynamic::Create(Base, nullptr, "DynamicBatch");
 	ASSERT_TRUE(Dynamic);
@@ -513,9 +504,9 @@ TEST(FMaterialInstanceTests, DynamicInstancesRetainParentAndTextureOnlyWhileRefe
 	using namespace Durin;
 	InitializeDObjectSystem();
 	InitRenderingThread();
-	auto* Base = MakeExpandedMaterial(nullptr, "DynamicLifetimeBase");
+	auto* Base = MakeCompiledPBRMaterialForTest();
 	ASSERT_TRUE(Base);
-	auto* Dynamic = DMaterialInstance::CreateDynamic(Base, nullptr, "DynamicLifetimeChild");
+	auto* Dynamic = DMaterialInstanceDynamic::Create(Base, nullptr, "DynamicLifetimeChild");
 	ASSERT_TRUE(Dynamic);
 	auto* Texture = NewObject<DTexture2D>();
 	ASSERT_TRUE(Dynamic->SetTextureParameterValue(AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), Texture));
@@ -536,7 +527,7 @@ TEST(FMaterialInstanceTests, DynamicInstancesRetainParentAndTextureOnlyWhileRefe
 TEST(FMaterialInstanceTests, BoundMaterialAndParentChangesUpdateProxyInPlace)
 {
 	FRenderSceneHarness Harness;
-	Durin::DMaterial* Base = MakeExpandedMaterial(nullptr, "LiveBaseMaterial");
+	Durin::DMaterial* Base = MakeCompiledPBRMaterialForTest();
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	EXPECT_TRUE(Instance->SetParentEditorOnly(Base));
 	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -581,7 +572,7 @@ TEST(FMaterialInstanceTests, BoundMaterialAndParentChangesUpdateProxyInPlace)
 TEST(FMaterialInstanceTests, InstanceStaticOverridesNeverReuseIncompatibleParentCode)
 {
 	FRenderSceneHarness Harness;
-	auto* Base = MakeExpandedMaterial(nullptr, "StaticPermutationBase");
+	auto* Base = MakeCompiledPBRMaterialForTest();
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_NE(Base, nullptr);
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
@@ -618,7 +609,7 @@ TEST(FMaterialInstanceTests, InstanceStaticOverridesNeverReuseIncompatibleParent
 TEST(FMaterialInstanceTests, PerFieldPropertiesPreserveIntentAndResolveSourcesAcrossParents)
 {
 	InitializeDObjectSystem();
-	auto* Root = MakeExpandedMaterial(nullptr, "PropertyRoot");
+	auto* Root = MakeCompiledPBRMaterialForTest();
 	ASSERT_NE(Root, nullptr);
 	auto* Parent = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
@@ -750,8 +741,8 @@ TEST(FMaterialInstanceTests, PerFieldOverridesRoundTrip)
 TEST(FMaterialInstanceTests, PositionalOverrideTransfersAcrossMeshSwitch)
 {
 	FRenderSceneHarness Harness;
-	Durin::DMaterial* Default = MakeExpandedMaterial(nullptr, "BoundMeshDefault");
-	Durin::DMaterial* Orphan = MakeExpandedMaterial(nullptr, "DetachedOrphanOverride");
+	Durin::DMaterial* Default = MakeCompiledPBRMaterialForTest();
+	Durin::DMaterial* Orphan = MakeCompiledPBRMaterialForTest();
 	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	auto* Slots = static_cast<Durin::FArrayProperty*>(Mesh->GetClass()->FindPropertyByName("MaterialSlots"));
 	static_cast<Durin::FMeshMaterialSlotDefinition*>(Slots->GetMutableElementPtr(Mesh, 0))->DefaultMaterial = Default;
@@ -792,7 +783,7 @@ TEST(FMaterialInstanceTests, PositionalOverrideTransfersAcrossMeshSwitch)
 TEST(FMaterialInstanceTests, BoundTextureChangesUpdateProxyResourceSnapshotInPlace)
 {
 	FRenderSceneHarness Harness;
-	Durin::DMaterial* Base = MakeExpandedMaterial(nullptr, "LiveTextureBaseMaterial");
+	Durin::DMaterial* Base = MakeCompiledPBRMaterialForTest();
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	Durin::DTexture2D* BaseTexture = Durin::NewObject<Durin::DTexture2D>();
 	Durin::DTexture2D* OverrideTexture = Durin::NewObject<Durin::DTexture2D>();
@@ -864,7 +855,7 @@ TEST(FMaterialInstanceTests, SceneCommandsPreserveLatestTransformAndReleaseAllPr
 TEST(FMaterialInstanceTests, InstancesInheritOverrideAndRejectParentCycles)
 {
 	InitializeDObjectSystem();
-	Durin::DMaterial* Base = MakeExpandedMaterial(nullptr, "BaseMaterial");
+	Durin::DMaterial* Base = MakeCompiledPBRMaterialForTest();
 	Durin::FMaterialStaticProperties OpacityProperties = Base->GetStaticProperties();
 	OpacityProperties.BlendMode = Durin::EMaterialBlendMode::Translucent;
 	ASSERT_TRUE(Base->SetStaticProperties(OpacityProperties));
@@ -892,7 +883,7 @@ TEST(FMaterialInstanceTests, RenderLayerResolvesMixedOverridesAndRefreshesEachBu
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	auto* Root = MakeExpandedMaterial(nullptr, "BatchResolutionRoot");
+	auto* Root = MakeCompiledPBRMaterialForTest();
 	Durin::FMaterialStaticProperties OpacityProperties = Root->GetStaticProperties();
 	OpacityProperties.BlendMode = Durin::EMaterialBlendMode::Translucent;
 	ASSERT_TRUE(Root->SetStaticProperties(OpacityProperties));
@@ -938,7 +929,7 @@ TEST(FMaterialInstanceTests, RenderLayerResolvesMixedOverridesAndRefreshesEachBu
 TEST(FMaterialInstanceTests, MultiLevelResolutionReportsSupplyingSourceAndCurrentOverrideState)
 {
 	InitializeDObjectSystem();
-	Durin::DMaterial* Base = MakeExpandedMaterial(nullptr, "ResolutionBase");
+	Durin::DMaterial* Base = MakeCompiledPBRMaterialForTest();
 	auto* Parent = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Child = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Parent->SetParentEditorOnly(Base));
@@ -971,7 +962,7 @@ TEST(FMaterialInstanceTests, MultiLevelResolutionReportsSupplyingSourceAndCurren
 TEST(FMaterialInstanceTests, ParentRemovalPreservesOrphansAndExcludesThemFromRendering)
 {
 	InitializeDObjectSystem();
-	Durin::DMaterial* Base = MakeExpandedMaterial(nullptr, "OrphanBase");
+	Durin::DMaterial* Base = MakeCompiledPBRMaterialForTest();
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	ASSERT_TRUE(Instance->SetVectorParameterValue(
@@ -1003,7 +994,7 @@ TEST(FMaterialInstanceTests, ParameterInfoFindsOverridesAcrossIndependentParents
 	using namespace Durin;
 	InitializeDObjectSystem();
 	const FMaterialParameterInfo Info{.Name = "Metallic"};
-	auto* Original = MakeExpandedMaterial(nullptr, "OriginalInfoParent");
+	auto* Original = MakeCompiledPBRMaterialForTest();
 	auto* Replacement = NewObject<DMaterial>();
 	auto Graph = Testing::MakePBRMaterialExpressionsForTest();
 	const auto NewId = FGuid::NewGuid();
@@ -1041,8 +1032,8 @@ TEST(FMaterialInstanceTests, DynamicNamedOverridesFollowInfoAcrossRecompilationA
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
-	auto* Parent = MakeExpandedMaterial(nullptr, "DynamicBindingParent");
-	auto* Dynamic = DMaterialInstance::CreateDynamic(Parent);
+	auto* Parent = MakeCompiledPBRMaterialForTest();
+	auto* Dynamic = DMaterialInstanceDynamic::Create(Parent);
 	ASSERT_TRUE(Dynamic);
 	const FMaterialParameterInfo Info{.Name = "Metallic"};
 	ASSERT_NE(Parent->FindParameterDefinitionByInfo(Info), nullptr);
@@ -1089,7 +1080,7 @@ TEST(FMaterialInstanceTests, DynamicNamedOverridesFollowInfoAcrossRecompilationA
 TEST(FMaterialInstanceTests, NamedOverrideRejectsUnknownAndPreservesVersionOnNoOp)
 {
 	InitializeDObjectSystem();
-	Durin::DMaterial* Base = MakeExpandedMaterial(nullptr, "GuidOverrideBase");
+	Durin::DMaterial* Base = MakeCompiledPBRMaterialForTest();
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
 	const Durin::FMaterialParameterInfo Unknown{.Name = "UnknownParameter"};
@@ -1126,7 +1117,7 @@ TEST(FMaterialInstanceTests, TextureParametersInheritOverrideAndPreserveExplicit
 {
 	InitializeDObjectSystem();
 	Durin::InitRenderingThread();
-	Durin::DMaterial* Base = MakeExpandedMaterial(nullptr, "TextureBaseMaterial");
+	Durin::DMaterial* Base = MakeCompiledPBRMaterialForTest();
 	auto* First = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	auto* Second = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	Durin::DTexture2D* BaseTexture = Durin::NewObject<Durin::DTexture2D>();
@@ -1160,7 +1151,7 @@ TEST(FMaterialInstanceTests, ReflectedTextureParameterKeepsTextureReachable)
 {
 	InitializeDObjectSystem();
 	Durin::InitRenderingThread();
-	Durin::DMaterial* Material = MakeExpandedMaterial(nullptr, "RootedTextureMaterial");
+	Durin::DMaterial* Material = MakeCompiledPBRMaterialForTest();
 	Durin::DTexture2D* Texture = Durin::NewObject<Durin::DTexture2D>();
 	Material->SetTextureParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorTextureName(), Texture);
 	Durin::AddToRoot(Material);
@@ -1181,7 +1172,7 @@ TEST(FMaterialInstanceTests, ReflectedInstanceOverrideKeepsNestedTextureReachabl
 {
 	InitializeDObjectSystem();
 	Durin::InitRenderingThread();
-	Durin::DMaterial* Base = MakeExpandedMaterial(nullptr, "RootedOverrideBase");
+	Durin::DMaterial* Base = MakeCompiledPBRMaterialForTest();
 	auto* Instance = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	Durin::DTexture2D* Texture = Durin::NewObject<Durin::DTexture2D>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
@@ -1205,7 +1196,7 @@ TEST(FMaterialInstanceTests, ReflectedInstanceOverrideKeepsNestedTextureReachabl
 TEST(FMaterialInstanceTests, DuplicateInstancePreservesParentAndNestedTextureOverride)
 {
 	InitializeDObjectSystem();
-	Durin::DMaterial* Base = MakeExpandedMaterial(nullptr, "DuplicateOverrideBase");
+	Durin::DMaterial* Base = MakeCompiledPBRMaterialForTest();
 	auto* Source = Durin::NewObject<Durin::DMaterialInstanceConstant>();
 	Durin::DTexture2D* Texture = Durin::NewObject<Durin::DTexture2D>();
 	ASSERT_TRUE(Source->SetParentEditorOnly(Base));
@@ -1233,7 +1224,7 @@ TEST(FMaterialInstanceTests, RenderSnapshotsTrackEffectiveContentWithoutRevision
     using namespace Durin;
     using namespace Durin::AssetForge::Builtins;
     InitializeDObjectSystem();
-    auto* Base = MakeExpandedMaterial(nullptr, "SnapshotBase");
+    auto* Base = MakeCompiledPBRMaterialForTest();
     ASSERT_NE(Base, nullptr);
     auto* Child = NewObject<DMaterialInstanceConstant>();
     ASSERT_TRUE(Child->SetParentEditorOnly(Base));
@@ -1261,10 +1252,10 @@ TEST(FMaterialInstanceTests, SharedShaderMapKeepsProxyParameterValuesIndependent
 {
 	using namespace Durin;
 	using namespace Durin::AssetForge::Builtins;
-	auto* Root = MakeExpandedMaterial(nullptr, "ProgramDefaultOwner");
+	auto* Root = MakeCompiledPBRMaterialForTest();
 	auto* Instance = NewObject<DMaterialInstanceConstant>();
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Root));
-	auto* Dynamic = DMaterialInstance::CreateDynamic(Instance);
+	auto* Dynamic = DMaterialInstanceDynamic::Create(Instance);
 	ASSERT_TRUE(Dynamic);
 	ASSERT_TRUE(Root->SetScalarParameterValue(MaterialParameters::RoughnessName(), 0.2f));
 	ASSERT_TRUE(Instance->SetScalarParameterValue(MaterialParameters::RoughnessName(), 0.4f));

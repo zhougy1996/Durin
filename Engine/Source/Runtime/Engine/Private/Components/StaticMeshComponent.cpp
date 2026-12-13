@@ -2,8 +2,6 @@
 #include "Components/StaticMeshComponent.h"
 #include "Rendering/SceneInterface.h"
 
-#include "Components/ComponentMaterialOverride.h"
-
 #include "DObject/DurinPropertyTypes.h"
 #include "Rendering/StaticMeshSceneProxy.h"
 #include "Materials/MaterialInterface.h"
@@ -130,14 +128,7 @@ namespace Durin
 			return nullptr;
 		}
 
-		std::vector<FMaterialRenderProxyRef> MaterialProxies;
-		MaterialProxies.reserve(RenderData->MaterialSlots.size());
-		for (uint32 SlotIndex = 0; SlotIndex < RenderData->MaterialSlots.size(); ++SlotIndex)
-		{
-			DMaterialInterface* SlotMaterial = GetMaterial(SlotIndex);
-			MaterialProxies.push_back(ComponentMaterialOverride::ResolveRenderProxy(SlotMaterial, GetRenderScene()));
-		}
-		return CreateStaticMeshSceneProxy(RenderData, std::move(MaterialProxies));
+		return CreateStaticMeshSceneProxy(RenderData, BuildMaterialRenderProxies(RenderData->MaterialSlots.size()));
 	}
 
 	auto DStaticMeshComponent::CreateStaticMeshSceneProxy(const FStaticMeshRenderData* RenderData,

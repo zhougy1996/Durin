@@ -307,7 +307,7 @@ TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 	(void)Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	ASSERT_TRUE(Instance->GetGameThreadShaderMap());
 	EXPECT_NE(Instance->GetGameThreadShaderMap()->ShaderMapId, DisabledMapId);
-	auto* Dynamic = Durin::DMaterialInstance::CreateDynamic(
+	auto* Dynamic = Durin::DMaterialInstanceDynamic::Create(
 		Instance, nullptr, "StaticOverrideDynamic");
 	ASSERT_NE(Dynamic, nullptr);
 	EXPECT_EQ(Dynamic->GetMaterialResource()->GetMaterialId(), SavedStateId);

@@ -1384,7 +1384,7 @@ TEST(FMaterialGraphPersistenceTests, ConfigurationsAndParameterValuesSurviveHist
 		}
 		EXPECT_EQ(GetMaterialCompilationStatistics().AcceptedRequests,Requests);
 		{
-			TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstance::CreateDynamic(Material)); ASSERT_TRUE(Instance);
+			TStrongObjectPtr<DMaterialInstance> Instance(DMaterialInstanceDynamic::Create(Material)); ASSERT_TRUE(Instance);
 			FAssetCompilingManager::Get().FinishCompilationForObject(*Instance);
 			const auto BeforeInstance=Testing::CaptureMaterialRenderData(*Instance); ASSERT_TRUE(BeforeInstance.ShaderMap); EXPECT_FALSE(BeforeInstance.IsError());
 			const auto InstanceRequests=GetMaterialCompilationStatistics().AcceptedRequests;

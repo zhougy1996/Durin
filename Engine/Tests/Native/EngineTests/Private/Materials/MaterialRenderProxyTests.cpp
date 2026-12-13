@@ -225,7 +225,7 @@ TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBe
 	FRenderSceneHarness Harness;
 	auto* Parent = MakeExpandedMaterial(nullptr, "BatchedParent");
 	ASSERT_TRUE(Parent);
-	auto* Child = DMaterialInstance::CreateDynamic(Parent);
+	auto* Child = DMaterialInstanceDynamic::Create(Parent);
 	ASSERT_TRUE(Child);
 	auto* Mesh = DStaticMesh::CreateDebugTriangle();
 	ASSERT_TRUE(Mesh);
@@ -326,7 +326,7 @@ TEST(FMaterialRenderProxyTests, RecompiledParentRebindsDynamicOverrideToShiftedF
 	FRenderSceneHarness Harness;
 	auto* Parent = MakeExpandedMaterial(nullptr, "ShiftedMaterialFields");
 	ASSERT_NE(Parent, nullptr);
-	auto* Dynamic = DMaterialInstance::CreateDynamic(Parent);
+	auto* Dynamic = DMaterialInstanceDynamic::Create(Parent);
 	ASSERT_NE(Dynamic, nullptr);
 	const FMaterialParameterInfo Metallic{.Name = "Metallic"};
 	auto Proxy = Dynamic->GetRenderProxy();
@@ -789,7 +789,7 @@ TEST(FMaterialRenderProxyTests, QueuedParameterUpdatesPreserveIntermediateValues
 {
 	FRenderSceneHarness Harness;
 	auto* Root = MakeExpandedMaterial(nullptr, "CoalescedProxyMaterial");
-	auto* Material = Durin::DMaterialInstance::CreateDynamic(Root);
+	auto* Material = Durin::DMaterialInstanceDynamic::Create(Root);
 	ASSERT_TRUE(Material);
 	Durin::FMaterialRenderProxyRef Proxy =
 		Material->GetRenderProxy();

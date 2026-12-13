@@ -228,7 +228,7 @@ TEST(FMaterialRenderingTests, EnvironmentPBRReferenceScopesAOToIndirectLighting)
 TEST(FMaterialRenderingTests, StaticMeshProxyCapturesAssignedMaterialRenderData)
 {
 	FRenderSceneHarness Harness;
-	Durin::DMaterial* Material = MakeExpandedMaterial(nullptr, "ProxyMaterial");
+	Durin::DMaterial* Material = MakeCompiledPBRMaterialForTest();
 	Material->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.25, 0.5, 0.75));
 	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	Durin::DStaticMeshComponent* Component = Harness.CreateStaticMeshComponent("MeshComponent");
@@ -253,7 +253,7 @@ TEST(FMaterialRenderingTests, StaticMeshProxyCapturesAssignedMaterialRenderData)
 TEST(FMaterialRenderingTests, StaticPropertyChangesUpdatePlanningPassIdentityWithoutRecreatingProxy)
 {
 	FRenderSceneHarness Harness;
-	auto* Material = MakeExpandedMaterial(nullptr, "StaticIdentityMaterial");
+	auto* Material = MakeCompiledPBRMaterialForTest();
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	auto* Component = Harness.CreateStaticMeshComponent("StaticIdentityComponent");
 	Component->SetStaticMesh(Mesh);
@@ -292,8 +292,8 @@ TEST(FMaterialRenderingTests, StaticPropertyChangesUpdatePlanningPassIdentityWit
 TEST(FMaterialRenderingTests, StaticMeshProxyCapturesPerSlotMaterials)
 {
 	FRenderSceneHarness Harness;
-	Durin::DMaterial* First = MakeExpandedMaterial(nullptr, "FirstSlotMaterial");
-	Durin::DMaterial* Second = MakeExpandedMaterial(nullptr, "SecondSlotMaterial");
+	Durin::DMaterial* First = MakeCompiledPBRMaterialForTest();
+	Durin::DMaterial* Second = MakeCompiledPBRMaterialForTest();
 	First->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.2, 0.3, 0.4));
 	Second->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.7, 0.6, 0.5));
 	Durin::DStaticMesh* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -367,8 +367,8 @@ TEST(FMaterialRenderingTests, StaticMeshProxyResolvesPrecedenceAndUpdatesEverySh
 	ASSERT_TRUE(Durin::FMountPaths::InitDefaultMountPoints());
 	ASSERT_TRUE(Durin::RefreshAssetRegistry());
 	FRenderSceneHarness Harness;
-	auto* Shared = MakeExpandedMaterial(nullptr, "SharedSlotMaterial");
-	auto* Override = MakeExpandedMaterial(nullptr, "OverrideSlotMaterial");
+	auto* Shared = MakeCompiledPBRMaterialForTest();
+	auto* Override = MakeCompiledPBRMaterialForTest();
 	Shared->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.1, 0.2, 0.3));
 	Override->SetVectorParameterValue(Durin::AssetForge::Builtins::MaterialParameters::BaseColorName(), Durin::FVector3(0.8, 0.7, 0.6));
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
@@ -439,9 +439,9 @@ TEST(FMaterialRenderingTests, StaticMeshProxyResolvesPrecedenceAndUpdatesEverySh
 TEST(FMaterialRenderingTests, StaticMeshProxyOrdersBindingChangesAcrossProxyLifetimes)
 {
 	FRenderSceneHarness Harness;
-	auto* First = MakeExpandedMaterial(nullptr, "RapidFirstMaterial");
-	auto* Second = MakeExpandedMaterial(nullptr, "RapidSecondMaterial");
-	auto* Replacement = MakeExpandedMaterial(nullptr, "RapidReplacementMaterial");
+	auto* First = MakeCompiledPBRMaterialForTest();
+	auto* Second = MakeCompiledPBRMaterialForTest();
+	auto* Replacement = MakeCompiledPBRMaterialForTest();
 	auto* Mesh = Durin::DStaticMesh::CreateDebugTriangle();
 	AddDebugMaterialSlot(Mesh, "Second");
 	auto* Component = Harness.CreateStaticMeshComponent("RapidSlotComponent");
