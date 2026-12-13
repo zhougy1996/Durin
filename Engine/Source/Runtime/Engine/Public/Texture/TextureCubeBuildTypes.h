@@ -44,15 +44,9 @@ namespace Durin
 		uint32 Height = 0;
 	};
 
-	// Canonical faces may retain panorama authoring metadata when used by PostLoad.
 	struct FTextureCubeFacesBuildInput
 	{
 		FTextureCubeFaceImages FaceImages;
-		ETextureCubeSourceLayout SourceLayout = ETextureCubeSourceLayout::SixFaces;
-		uint32 OriginalSourceWidth = 0;
-		uint32 OriginalSourceHeight = 0;
-		uint32 PanoramaFaceDimension = 0;
-		float PanoramaExposureEV = 0.0f;
 		FTextureCubeFacesBuildSettings Settings;
 	};
 
@@ -62,57 +56,6 @@ namespace Durin
 		FTextureCubePanoramaBuildSettings Settings;
 	};
 
-	using FTextureCubeNormalizationInput = std::variant<FTextureCubeFacesBuildInput, FTextureCubePanoramaBuildInput>;
-
-	// Borrows immutable pixels only for this synchronous module invocation.
-	struct FTextureCubeNormalizeRequest
-	{
-		std::reference_wrapper<const FTextureCubeNormalizationInput> Input;
-		ECookTargetPlatform TargetPlatform = GetHostCookPlatform();
-		ECookTargetProfile TargetProfile = ECookTargetProfile::Game;
-	};
-
-	// LDR processing retains six faces and optionally the original panorama for saving.
-	struct FTextureCubeLDRCanonicalInput
-	{
-		FTextureCubeFaceImages FaceImages;
-		Image::FImage AuthoredPanorama;
-		ETextureCubeSourceLayout SourceLayout = ETextureCubeSourceLayout::SixFaces;
-		bool bSRGB = true;
-	};
-
-	// HDR processing retains a linear float panorama instead of RGBA8 scratch faces.
-	struct FTextureCubeHDRCanonicalInput
-	{
-		Image::FImage AuthoredPanorama;
-	};
-
-	// Engine-owned canonical pixels and authoring metadata; output mode follows the
-	// pixel alternative, so HDR cannot carry LDR faces or an sRGB flag.
-	struct FTextureCubeCanonicalBuildInput
-	{
-		std::variant<FTextureCubeLDRCanonicalInput, FTextureCubeHDRCanonicalInput> Pixels;
-		uint32 OriginalSourceWidth = 0;
-		uint32 OriginalSourceHeight = 0;
-		uint32 PanoramaFaceDimension = 0;
-		float PanoramaExposureEV = 0.0f;
-
-		auto GetOutput() const -> ETextureCubeOutput
-		{ return std::holds_alternative<FTextureCubeHDRCanonicalInput>(Pixels) ? ETextureCubeOutput::HDR : ETextureCubeOutput::LDR; }
-		auto GetSourceLayout() const -> ETextureCubeSourceLayout
-		{
-			const auto* LDR = std::get_if<FTextureCubeLDRCanonicalInput>(&Pixels);
-			return LDR ? LDR->SourceLayout : ETextureCubeSourceLayout::EquirectangularPanorama;
-		}
-		auto GetSRGB() const -> bool
-		{
-			const auto* LDR = std::get_if<FTextureCubeLDRCanonicalInput>(&Pixels);
-			return LDR && LDR->bSRGB;
-		}
-		auto GetAuthoredPanorama() const -> const Image::FImage&
-		{ return std::visit([](const auto& Input) -> const Image::FImage& { return Input.AuthoredPanorama; }, Pixels); }
-	};
-
 	// Recipe alternatives borrow immutable pixels for one synchronous invocation.
 	struct FTextureCubeLDRBuildInput
 	{
@@ -120,16 +63,15 @@ namespace Durin
 		bool bSRGB = true;
 	};
 
-	struct FTextureCubeHDRBuildInput
+	struct FTextureCubePanoramaRecipe
 	{
 		std::reference_wrapper<const Image::FImage> Panorama;
-		uint32 FaceDimension = 0;
-		float ExposureEV = 0.0f;
+		FTextureCubePanoramaBuildSettings Settings;
 	};
 
 	struct FTextureCubeBuildInput
 	{
-		std::variant<FTextureCubeLDRBuildInput, FTextureCubeHDRBuildInput> Pixels;
+		std::variant<FTextureCubeLDRBuildInput, FTextureCubePanoramaRecipe> Pixels;
 		ECookTargetPlatform TargetPlatform = GetHostCookPlatform();
 		ECookTargetProfile TargetProfile = ECookTargetProfile::Game;
 		std::function<bool()> ShouldCancel;

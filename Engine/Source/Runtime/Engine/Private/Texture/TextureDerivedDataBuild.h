@@ -23,9 +23,11 @@ namespace Durin::TexturePrivate
 		.MaximumRetainedBytes = MaximumTexturePayloadBytes + DerivedData::FCacheDispatchLimits{}.MaximumRetainedBytes,
 	};
 
-	ENGINE_API auto MakeTextureSourceInputReference(FXxHash128 SourceIdentity, ETextureSourceKind Kind)
+	ENGINE_API auto MakeTextureSourceInputReference(FXxHash128 SourceIdentity, ETextureSourceKind Kind,
+		ETextureSourceFormat Format = ETextureSourceFormat::Invalid)
 		-> DerivedData::FBuildInputReference;
-	auto MatchesTextureSourceInputFormat(const DerivedData::FBuildInputReference& Input, ETextureSourceKind Kind) -> bool;
+	auto MatchesTextureSourceInputFormat(const DerivedData::FBuildInputReference& Input, ETextureSourceKind Kind,
+		ETextureSourceFormat Format = ETextureSourceFormat::Invalid) -> bool;
 
 	ENGINE_API auto MakeTexture2DBuildFunction()
 		-> std::shared_ptr<const DerivedData::IBuildFunction>;
@@ -37,7 +39,7 @@ namespace Durin::TexturePrivate
 		-> std::expected<DerivedData::FBuildDefinition, FTexture2DBuildError>;
 
 	ENGINE_API auto MakeTextureCubeBuildFunction() -> std::shared_ptr<const DerivedData::IBuildFunction>;
-	ENGINE_API auto MakeTextureCubeInputResolver(const FTextureSource& Source, const FTextureCubeCanonicalBuildInput* Prepared)
+	ENGINE_API auto MakeTextureCubeInputResolver(const FTextureSource& Source)
 		-> std::shared_ptr<const DerivedData::IBuildInputResolver>;
 	ENGINE_API auto MakeTextureCubeSessionDefinition(const FTextureCubeBuildKeyInput& Input)
 		-> std::expected<DerivedData::FBuildDefinition, DerivedData::FBuildDefinitionError>;

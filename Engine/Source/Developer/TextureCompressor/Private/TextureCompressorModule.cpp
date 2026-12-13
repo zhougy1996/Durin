@@ -1,6 +1,7 @@
 #include "Texture/ITextureCompressorModule.h"
 #include "Texture/Texture2DBuildOperations.h"
 #include "Texture/TextureCubeBuildOperations.h"
+#include "Texture/TextureCubeBuilder.h"
 #include "Texture/TextureBuildVersion.h"
 #include "Serialization/BinaryFormat.h"
 #include "Texture/VolumeTextureBuildOperations.h"
@@ -51,12 +52,9 @@ namespace Durin
 		{
 			return Durin::BuildTexture2D(Request);
 		}
-		auto NormalizeTextureCube(const FTextureCubeNormalizeRequest& Request)
-			-> std::expected<FTextureCubeCanonicalBuildInput, FTextureBuildOperationError> override
+		auto ValidateTextureCubePanorama(const FTextureCubePanoramaBuildInput& Input) const -> std::string override
 		{
-			auto Normalized = Durin::NormalizeTextureCube(Request);
-			if (!Normalized) return std::unexpected(FTextureBuildOperationError{ETextureBuildOperationFailure::InvalidInput, std::move(Normalized.error().Diagnostic)});
-			return std::move(*Normalized);
+			return TextureCubeBuilder::ValidatePanorama(Input);
 		}
 		auto BuildTextureCube(const FTextureCubeBuildInput& Request)
 			-> std::expected<FTextureCubePlatformData, std::string> override

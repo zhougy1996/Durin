@@ -137,12 +137,10 @@ from that snapshot. Invalid capture returns a typed input error. Managers inspec
 source dimensions and decoded size without materializing it, and retain
 scheduling, cancellation, latest-wins checks and publication authority.
 Volume requests also own torn-off source snapshots; synchronous PostLoad queries
-cache from metadata before acquiring voxel bytes. Cube import normalization
-produces canonical faces or an HDR panorama before derived construction. Its
-loaded-source and import paths use the same definition/executor; canonical
-loaded faces and HDR panorama hits read no source payload. Noncanonical panorama
-recovery may normalize first. Import retains its prepared immutable image views
-for cold recipe execution without an extra decoded pixel copy.
+cache from metadata before acquiring voxel bytes. Cube imports retain six ordered faces or
+one RGBA8 or RGBA32F panorama. Current-asset builds resolve the same source
+identity without reading payloads on a hit. On a miss the resolver reads the
+source and the recipe projects panoramas before encoding the faces.
 StaticMesh definitions bind source geometry identity and canonical reconciliation
 identity (normalization, material slot names, source names and source indices).
 Cached slot metadata is restored from the request; none of these output-affecting
@@ -337,7 +335,8 @@ the shared usage, compression quality and alpha mip enums. `Texture2DData.h`
 defines CPU platform mips. `Texture2DBuildTypes.h` exposes recipe values, while
 `Texture2DBuild.h` owns requests, cache identity, persistence controls and
 observations. Texture recipes return `std::expected<Product, Error>` with owned
-recipe products; Cube normalization likewise returns its canonical input by value.
+recipe products. Detached Cube builds return platform data alone. The request
+retains ownership of decoded pixels and import metadata.
 Texture2D input validation uses `FTexture2DInputError`, recipe failures use
 `FTexture2DBuildError`, and Cube/Volume failures use `FTextureBuildError` with
 their recipe stage and diagnostic. Pure recipes and source preparation do not log.

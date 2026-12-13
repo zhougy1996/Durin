@@ -519,6 +519,9 @@ TEST(FTextureCubeTests, ImportsReloadsMovesAndDeletesPanoramaAsset)
 	}
 	ASSERT_NE(Loaded, nullptr);
 	EXPECT_EQ(Loaded->GetSourceLayout(), Durin::ETextureCubeSourceLayout::EquirectangularPanorama);
+	EXPECT_EQ(Loaded->GetSource().GetKind(), Durin::ETextureSourceKind::LongLatCube);
+	EXPECT_EQ(Loaded->GetSource().GetFormat(), Durin::ETextureSourceFormat::RGBA8);
+	EXPECT_EQ(Loaded->GetSource().GetWidth(), 8u);
 	ASSERT_TRUE(Loaded->FinishCachePlatformData());
 	ExpectCubeSourcePath(*Loaded, GetSourceHint(*Loaded, "panorama"), Panorama);
 	EXPECT_TRUE(Loaded->GetSource().IsValid());
@@ -595,7 +598,7 @@ TEST(FTextureCubeTests, HDRPanoramaPreservesRadianceAcrossRebuildAndReload)
 	ASSERT_TRUE(Durin::Testing::RemoveAssetPackageForTests(Path));
 }
 
-TEST(FTextureCubeTests, PanoramaBuildRequiresCanonicalPixelsBeforeDdcLookup)
+TEST(FTextureCubeTests, DetachedPanoramaBuildPreservesInputAndRejectsTruncatedStorage)
 {
 	InitializeCubeMount();
 	Durin::FTextureCubePanoramaImage Panorama{
@@ -605,41 +608,22 @@ TEST(FTextureCubeTests, PanoramaBuildRequiresCanonicalPixelsBeforeDdcLookup)
 		.SourceChannelCount = 4};
 	const Durin::FTextureCubePanoramaBuildSettings Settings{
 		.FaceDimension = 2};
-	Durin::FTextureCubeCanonicalBuildInput InitialCanonical;
-	std::unique_ptr<Durin::FTextureCubePlatformData> Initial;
-	std::string Error;
-	auto BuildResult1 = Durin::BuildTextureCubeDetached({.Input = Durin::FTextureCubePanoramaBuildInput{.Image = Panorama, .Settings = Settings}});
-	Error = (BuildResult1 ? std::string{} : FormatTextureBuildOperationError(BuildResult1.error()));
-	InitialCanonical = BuildResult1 ? std::move(BuildResult1->CanonicalInput) : Durin::FTextureCubeCanonicalBuildInput{};
-	Initial = BuildResult1 ? std::make_unique<Durin::FTextureCubePlatformData>(std::move(BuildResult1->PlatformData)) : std::unique_ptr<Durin::FTextureCubePlatformData>{};
-	ASSERT_TRUE(BuildResult1) << (BuildResult1 ? std::string{} : FormatTextureBuildOperationError(BuildResult1.error()));
-	ASSERT_NE(Initial, nullptr);
-
-	Durin::FTextureCubeCanonicalBuildInput CachedCanonical;
-	std::unique_ptr<Durin::FTextureCubePlatformData> Cached;
-	auto BuildResult2 = Durin::BuildTextureCubeDetached({.Input = Durin::FTextureCubePanoramaBuildInput{.Image = Panorama, .Settings = Settings}});
-	Error = (BuildResult2 ? std::string{} : FormatTextureBuildOperationError(BuildResult2.error()));
-	CachedCanonical = BuildResult2 ? std::move(BuildResult2->CanonicalInput) : Durin::FTextureCubeCanonicalBuildInput{};
-	Cached = BuildResult2 ? std::make_unique<Durin::FTextureCubePlatformData>(std::move(BuildResult2->PlatformData)) : std::unique_ptr<Durin::FTextureCubePlatformData>{};
-	ASSERT_TRUE(BuildResult2) << (BuildResult2 ? std::string{} : FormatTextureBuildOperationError(BuildResult2.error()));
-	ASSERT_NE(Cached, nullptr);
-	EXPECT_TRUE(std::ranges::equal(Cached->Faces[0].Mips[0].Pixels, Initial->Faces[0].Mips[0].Pixels));
-	EXPECT_TRUE(std::get<Durin::FTextureCubeLDRCanonicalInput>(CachedCanonical.Pixels).FaceImages.IsValid());
-	ASSERT_NE(Cached, nullptr);
-	EXPECT_TRUE(Cached->IsValid());
-
-	Panorama.Pixels.clear();
-	Durin::FTextureCubeCanonicalBuildInput InvalidCanonical;
-	std::unique_ptr<Durin::FTextureCubePlatformData> Invalid;
-	auto BuildResult3 = Durin::BuildTextureCubeDetached({.Input = Durin::FTextureCubePanoramaBuildInput{.Image = std::move(Panorama), .Settings = Settings}});
-	Error = (BuildResult3 ? std::string{} : FormatTextureBuildOperationError(BuildResult3.error()));
-	InvalidCanonical = BuildResult3 ? std::move(BuildResult3->CanonicalInput) : Durin::FTextureCubeCanonicalBuildInput{};
-	Invalid = BuildResult3 ? std::make_unique<Durin::FTextureCubePlatformData>(std::move(BuildResult3->PlatformData)) : std::unique_ptr<Durin::FTextureCubePlatformData>{};
-	EXPECT_FALSE(BuildResult3) << (BuildResult3 ? std::string{} : FormatTextureBuildOperationError(BuildResult3.error()));
-	EXPECT_NE(Error.find("pixel storage"), std::string::npos);
+	Durin::FTextureCubeBuildRequest Request{.Input = Durin::FTextureCubePanoramaBuildInput{
+		.Image = std::move(Panorama), .Settings = Settings}};
+	auto& Input = std::get<Durin::FTextureCubePanoramaBuildInput>(Request.Input);
+	auto& Pixels = std::get<Durin::FTextureCubePanoramaImage>(Input.Image).Pixels;
+	const auto* Original = Pixels.data();
+	auto Built = Durin::BuildTextureCubeDetached(Request);
+	ASSERT_TRUE(Built) << FormatTextureBuildOperationError(Built.error());
+	EXPECT_EQ(Pixels.data(), Original);
+	EXPECT_EQ(Built->Faces[0].Mips[0].Width, 2u);
+	Pixels.pop_back();
+	auto Invalid = Durin::BuildTextureCubeDetached(Request);
+	ASSERT_FALSE(Invalid);
+	EXPECT_NE(FormatTextureBuildOperationError(Invalid.error()).find("pixel storage"), std::string::npos);
 }
 
-TEST(FTextureCubeTests, RejectsInvalidAuthoredSettingsBeforeSourceReplacement)
+TEST(FTextureCubeTests, RejectsInvalidFacesBeforeSourceReplacement)
 {
 	InitializeCubeMount();
 	Durin::FTextureCubeFaceImages Faces;
@@ -660,23 +644,14 @@ TEST(FTextureCubeTests, RejectsInvalidAuthoredSettingsBeforeSourceReplacement)
 	Texture->SetBuildSettings(Durin::ETextureCubeSourceLayout::SixFaces, 1, 0, 1, 1, true);
 	const auto Identity = Texture->GetSource().GetIdentity();
 
-	for (uint32 InvalidField = 0; InvalidField < 4; ++InvalidField)
-	{
-		Durin::FTextureCubeFacesBuildInput Input{
-			.FaceImages = Faces, .OriginalSourceWidth = 1, .OriginalSourceHeight = 1};
-		if (InvalidField == 0) Input.SourceLayout = static_cast<Durin::ETextureCubeSourceLayout>(255);
-		if (InvalidField == 1) Input.PanoramaExposureEV = std::numeric_limits<float>::infinity();
-		if (InvalidField == 2) Input.OriginalSourceWidth = 0;
-		if (InvalidField == 3) Input.OriginalSourceHeight = 0;
-		const auto Result = Texture->CachePlatformData({.Input = std::move(Input)});
-		EXPECT_FALSE(Result);
-		EXPECT_EQ(Result.error().Code, Durin::ETextureBuildOperationFailure::InvalidInput);
-		EXPECT_FALSE(Result.error().InputReason.empty());
-		EXPECT_EQ(Texture->GetSource().GetIdentity(), Identity);
-		EXPECT_EQ(Texture->GetSourceLayout(), Durin::ETextureCubeSourceLayout::SixFaces);
-		EXPECT_EQ(Texture->GetPanoramaExposureEV(), 0.0f);
-		EXPECT_EQ(Texture->GetPlatformData(), nullptr);
-	}
+	Faces.SourceChannelCount = 0;
+	auto Result = Texture->CachePlatformData({.Input = Durin::FTextureCubeFacesBuildInput{.FaceImages = std::move(Faces)}});
+	ASSERT_FALSE(Result);
+	EXPECT_EQ(Result.error().Code, Durin::ETextureBuildOperationFailure::InvalidInput);
+	EXPECT_FALSE(Result.error().InputReason.empty());
+	EXPECT_EQ(Texture->GetSource().GetIdentity(), Identity);
+	EXPECT_EQ(Texture->GetSourceLayout(), Durin::ETextureCubeSourceLayout::SixFaces);
+	EXPECT_EQ(Texture->GetPlatformData(), nullptr);
 }
 
 TEST(FTextureCubeTests, SourceLayoutReflectionRetainsSixFaceCompatibilityValue)
@@ -741,6 +716,9 @@ TEST(FTextureCubeTests, ReimportsPanoramaAtomicallyAndPreservesValidDataOnFailur
 	const auto Dialogs = Durin::FReimportManager::GetSourceFileDialogs(*Texture, DialogError);
 	ASSERT_EQ(Dialogs.size(), 1u) << DialogError;
 	EXPECT_EQ(Dialogs.front().Title, "Reimport TextureCube Panorama From File");
+	EXPECT_EQ(Texture->GetSource().GetKind(), Durin::ETextureSourceKind::LongLatCube);
+	EXPECT_EQ(Texture->GetSource().GetFormat(), Durin::ETextureSourceFormat::RGBA32_FLOAT);
+	EXPECT_EQ(Texture->GetOutput(), Durin::ETextureCubeOutput::LDR);
 	const auto InitialPlatformDataIdentity = Texture->GetPlatformDataShared();
 
 	Durin::FReimportResult Reimported;

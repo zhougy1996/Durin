@@ -140,8 +140,8 @@ TextureCompressor does not own those task handles or return asynchronous tasks.
 Engine calls its fixed module interface for synchronous value-only build operations.
 The interface includes `Texture2DBuildTypes.h`, `TextureCubeBuildTypes.h`, and
 `VolumeTextureBuildTypes.h`; Cube and Volume CPU data live in their respective
-`Data.h` headers, independently of the texture object classes. Cube normalization
-borrows a `FTextureCubeNormalizeRequest` containing input values and target settings.
+`Data.h` headers, independently of the texture object classes. Cube panorama
+validation borrows decoded pixels from the request for one synchronous call.
 Cache policy, cache diagnostics, and object application remain in the Engine
 orchestration headers and do not enter the module request.
 Module inputs use `FTexture2DBuildInput`, `FTextureCubeBuildInput`, and
@@ -243,11 +243,10 @@ mailbox product, task handle and build owner. Cancellation requests neither impl
 quiescence nor bypass these boundaries. Mutation waits for the selected request
 to pass both boundaries before changing the texture.
 
-Cube platform-cache inputs dispatch through the same build request owner. Canonical
-six-face and HDR panorama sources can query cache before reading pixels.
-Noncanonical panoramas acquire source bytes and normalize on the dispatch worker,
-then submit their canonical source to the asynchronous session. Source validation,
-normalization and output assembly are shared with synchronous Cube adapters.
+Cube platform-cache inputs dispatch through the same build request owner.
+Six-face and panorama sources query DDC before reading pixels. The resolver
+acquires source bytes on a miss. The compressor checks cancellation during
+projection. Synchronous and asynchronous builds share the same recipe.
 Current-asset caching and full-object edits use the common texture entry points;
 there is no Cube-only rebuild boundary. Cube result objects
 apply only after successful work and live-owner validation. Mutations finish the

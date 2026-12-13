@@ -31,12 +31,16 @@ The image collection and `ITextureCompressorModule` interface are available only
 has no reflected fields, bulk storage, schema, or independent content identity. `ReadTextureCubeFaces`
 reads the installed `FTextureSource` and returns images sharing its decoded
 allocation; they remain valid after source-memory release or source destruction.
-Current-asset cache requests retain a torn-off `FTextureSource`. Canonical faces
-and HDR panoramas query DDC before acquiring images in both synchronous and
-asynchronous paths, preserving authored source storage and settings.
-For imports, Engine prepares canonical `FTextureSource` values for DDC identity
-and authored installation. Recipes consume image values without package reads. HDR recipes
-continue to consume the linear panorama directly.
+Current-asset cache requests retain a torn-off `FTextureSource`. Both synchronous
+and asynchronous requests query DDC before acquiring face or panorama pixels.
+Engine borrows the decoded request to create the source used for both the
+build and installation. RGBA8 panorama bytes feed source initialization directly.
+Linear RGB requires temporary RGBA32F storage with alpha one. Detached construction
+returns only platform data. Import validation reads layout and dimensions from
+the request. The recipe projects only on a cache miss.
+RGBA8 panoramas produce LDR output. Linear RGBA32F panoramas can produce
+tone-mapped LDR or HDR output. The source format and output mode participate
+independently in the build key.
 
 ## Coordinate System
 
@@ -125,6 +129,11 @@ An equirectangular panorama is retained as the authoritative single-slice
 finite RGBA32F linear data with alpha one. Projection, exposure, tone mapping,
 face generation, and platform encoding are derived recipe work, so changing
 face dimension or exposure rebuilds without reopening the imported file.
+
+Older LDR panorama imports may contain only projected six-face pixels.
+The stored source kind selects the recipe even when import provenance says
+panorama. These assets remain buildable. Reimport the original panorama to
+restore projection controls.
 
 ### Source Layout and Compatibility
 

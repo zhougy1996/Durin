@@ -432,7 +432,7 @@ TEST(FTextureDerivedDataTests, CubeKeysCoverCanonicalSourceLayoutAndBuilderIdent
 	std::string Error;
 	Baseline = Durin::Testing::BuildTextureCubeDerivedDataKey(Input, Error);
 	ASSERT_TRUE(Baseline.IsValid()) << Error;
-	EXPECT_EQ(Baseline.ToString(), "642326fa2e5bd2b1eb8e1ebb62f45418");
+	EXPECT_EQ(Baseline.ToString(), "cf41fdc27411f660b99a66541a5e726d");
 	EXPECT_EQ(Baseline.ToString().size(), 32u);
 
 	auto Changed = Input;
@@ -456,13 +456,14 @@ TEST(FTextureDerivedDataTests, CubeKeysCoverCanonicalSourceLayoutAndBuilderIdent
 	Changed.BuilderVersion = 0x123456789abcdef0ull;
 	Changed.SourceLayout = Durin::ETextureCubeBuildSourceLayout::EquirectangularPanorama;
 	Changed.CanonicalSourceIdentity = {7, 11};
+	Changed.SourceFormat = Durin::ETextureSourceFormat::RGBA32_FLOAT;
 	Changed.FaceDimension = 512;
 	Changed.ExposureEV = 1.0f;
 	Changed.TargetPlatform = Durin::ECookTargetPlatform::Win64;
 	Changed.TargetProfile = Durin::ECookTargetProfile::Game;
 	Baseline = Durin::Testing::BuildTextureCubeDerivedDataKey(Changed, Error);
 	ASSERT_TRUE(Baseline.IsValid()) << Error;
-	EXPECT_EQ(Baseline.ToString(), "8f41c9700086aad38a303f168861310c");
+	EXPECT_EQ(Baseline.ToString(), "cfe3b931bd860cfea49d014d10900086");
 	auto ChangedPanorama = Changed;
 	ChangedPanorama.FaceDimension = 256;
 	Key = Durin::Testing::BuildTextureCubeDerivedDataKey(ChangedPanorama, Error);
@@ -470,6 +471,12 @@ TEST(FTextureDerivedDataTests, CubeKeysCoverCanonicalSourceLayoutAndBuilderIdent
 	EXPECT_NE(Key, Baseline);
 	ChangedPanorama = Changed;
 	ChangedPanorama.ExposureEV = 2.0f;
+	Key = Durin::Testing::BuildTextureCubeDerivedDataKey(ChangedPanorama, Error);
+	ASSERT_TRUE(Key.IsValid()) << Error;
+	EXPECT_NE(Key, Baseline);
+	ChangedPanorama = Changed;
+	ChangedPanorama.Output = Durin::ETextureCubeOutput::HDR;
+	ChangedPanorama.bSRGB = false;
 	Key = Durin::Testing::BuildTextureCubeDerivedDataKey(ChangedPanorama, Error);
 	ASSERT_TRUE(Key.IsValid()) << Error;
 	EXPECT_NE(Key, Baseline);
@@ -553,6 +560,7 @@ TEST(FTextureDerivedDataTests, InvalidCubeKeyInputsFailBeforeWriting)
 	Invalid.ExposureEV = -0.0f;
 	ExpectInvalid(Invalid, EArchiveFailureCode::InvalidData);
 	Invalid = Input;
+	Invalid.SourceLayout = ETextureCubeBuildSourceLayout::EquirectangularPanorama;
 	Invalid.FaceDimension = MaximumTextureCubeDimension + 1;
 	ExpectInvalid(Invalid, EArchiveFailureCode::LimitExceeded);
 	Invalid = Input;
@@ -936,88 +944,6 @@ TEST(FTexturePlatformSharedOutputTests, RejectsInconsistentBlocksAndBoundedLayou
 }
 
 
-TEST(FTexturePlatformSessionTests, PreparedCubeBlocksMustMatchCapturedCanonicalIdentity)
-{
-	using namespace Durin;
-	using namespace Durin::DerivedData;
-	FTextureCubeCanonicalBuildInput Prepared;
-	auto& Faces = std::get<FTextureCubeLDRCanonicalInput>(Prepared.Pixels).FaceImages;
-	Faces.SourceChannelCount = 4;
-	std::array<Image::FImageView, 6> Views;
-	for (size_t Face = 0; Face < Views.size(); ++Face)
-	{
-		Faces.Faces[Face] = Image::FImage::TryCreate({.Width = 4, .Height = 4,
-			.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(64, std::byte{42})).value();
-		Views[Face] = Faces.Faces[Face].GetView();
-	}
-	FTextureSource Source;
-	ASSERT_TRUE(Source.InitCube(Views, 4));
-	auto Definition = TexturePrivate::MakeTextureCubeSessionDefinition({.CanonicalSourceIdentity = Source.GetIdentity(),
-			.BuilderVersion = 0x123456789abcdef0ull,
-			.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game}).value();
-	auto Valid = TexturePrivate::MakeTextureCubeInputResolver(Source, &Prepared);
-	FRequestOwner Owner; FBuildInputMetaResolvedParams Metadata;
-	Valid->ResolveInputMeta(Definition, Owner, [&](auto&& Params) { Metadata = std::move(Params); }); Owner.Wait();
-	ASSERT_EQ(Metadata.Status, EStatus::Ok);
-	const auto Action = Durin::Testing::CreateFixtureBuildAction(Definition,
-		GetTextureBuildDescriptor(ETextureBuildKind::TextureCube), Metadata.Inputs).value();
-	const auto Resolve = [&](const std::shared_ptr<const IBuildInputResolver>& Resolver) {
-		FBuildInputDataResolvedParams Result;
-		{ FRequestBarrier Submission(Owner); Resolver->ResolveInputData(Action, Owner, [&](auto&& Params) { Result = std::move(Params); }); }
-		Owner.Wait(); return Result;
-	};
-	auto Resolved = Resolve(Valid);
-	ASSERT_EQ(Resolved.Status, EStatus::Ok);
-	EXPECT_TRUE(Resolved.Inputs.front().Values[0].Data.SharesStorageWith(Views[0].GetBuffer()));
-	Faces.Faces[0] = Image::FImage::TryCreate({.Width = 4, .Height = 4,
-		.Format = Image::ERawImageFormat::RGBA8}, FByteBuffer(64, std::byte{43})).value();
-	auto Invalid = TexturePrivate::MakeTextureCubeInputResolver(Source, &Prepared);
-
-	auto Rejected = Resolve(Invalid);
-	ASSERT_EQ(Rejected.Status, EStatus::Error);
-	EXPECT_TRUE(Rejected.Inputs.empty());
-	// The first resolver retained the original blocks independently of the caller.
-	EXPECT_EQ(Resolve(Valid).Status, EStatus::Ok);
-	Prepared.Pixels = FTextureCubeHDRCanonicalInput{.AuthoredPanorama = Faces.Faces[0]};
-	auto WrongMode = TexturePrivate::MakeTextureCubeInputResolver(Source, &Prepared);
-	EXPECT_EQ(Resolve(WrongMode).Status, EStatus::Error);
-}
-
-TEST(FTexturePlatformSessionTests, PreparedHDRCubeRejectsLDRAlternativeWithMatchingPanorama)
-{
-	using namespace Durin;
-	using namespace Durin::DerivedData;
-	const auto Panorama = Image::FImage::TryCreate({.Width = 4, .Height = 2,
-		.Format = Image::ERawImageFormat::RGBA32F, .GammaSpace = Image::EImageGammaSpace::Linear},
-		FByteBuffer(4 * 2 * 16)).value();
-	const auto Source = PrepareTextureCubePanoramaSource(Panorama.GetView(), 4, 0);
-	ASSERT_TRUE(Source);
-	const auto Definition = TexturePrivate::MakeTextureCubeSessionDefinition({
-		.SourceLayout = ETextureCubeBuildSourceLayout::EquirectangularPanorama,
-		.CanonicalSourceIdentity = Source->GetIdentity(), .FaceDimension = 1, .bSRGB = false,
-		.BuilderVersion = 0x123456789abcdef0ull,
-		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game}).value();
-	FTextureCubeCanonicalBuildInput Prepared{.Pixels = FTextureCubeHDRCanonicalInput{.AuthoredPanorama = Panorama}};
-	const auto Valid = TexturePrivate::MakeTextureCubeInputResolver(*Source, &Prepared);
-	FRequestOwner Owner; FBuildInputMetaResolvedParams Metadata;
-	Valid->ResolveInputMeta(Definition, Owner, [&](auto&& Params) { Metadata = std::move(Params); }); Owner.Wait();
-	ASSERT_EQ(Metadata.Status, EStatus::Ok);
-	const auto Action = Durin::Testing::CreateFixtureBuildAction(Definition,
-		GetTextureBuildDescriptor(ETextureBuildKind::TextureCube), Metadata.Inputs).value();
-	const auto Resolve = [&](const std::shared_ptr<const IBuildInputResolver>& Resolver) {
-		FBuildInputDataResolvedParams Result;
-		{ FRequestBarrier Submission(Owner); Resolver->ResolveInputData(Action, Owner, [&](auto&& Params) { Result = std::move(Params); }); }
-		Owner.Wait(); return Result;
-	};
-	ASSERT_EQ(Resolve(Valid).Status, EStatus::Ok);
-	// Matching authored bytes do not authorize a different recipe alternative.
-	Prepared.Pixels = FTextureCubeLDRCanonicalInput{.AuthoredPanorama = Panorama,
-		.SourceLayout = ETextureCubeSourceLayout::EquirectangularPanorama, .bSRGB = false};
-	const auto WrongMode = TexturePrivate::MakeTextureCubeInputResolver(*Source, &Prepared);
-	EXPECT_EQ(Resolve(WrongMode).Status, EStatus::Error);
-	EXPECT_EQ(Resolve(Valid).Status, EStatus::Ok);
-}
-
 TEST(FTexturePlatformSessionTests, SyncCompletionCarriesCancellationAndFailureDirectly)
 {
 	using namespace Durin;
@@ -1191,7 +1117,7 @@ TEST(FTextureDerivedDataTests, ProducersRejectWrongSourceVersionsBeforeReadingRe
 		auto Service = CreateBuild();
 		ASSERT_TRUE(Service->Register(std::move(Function)));
 		auto Session = Service->CreateSession("Texture input versions", {}, CreateInlineBuildScheduler());
-		FBuildInput Input{.Identity = MakeTextureSourceInputReference({1, 2}, Kind)};
+		FBuildInput Input{.Identity = MakeTextureSourceInputReference({1, 2}, Kind, ETextureSourceFormat::RGBA32_FLOAT)};
 		const auto Bytes = FSharedByteBuffer::Take(FByteBuffer{std::byte{1}});
 		for (auto& Name : ValueNames) Input.Values.push_back({std::move(Name), Bytes});
 		auto ExpectError = [&](std::string_view Expected) {
@@ -1228,6 +1154,8 @@ TEST(FTextureDerivedDataTests, ProducersRejectWrongSourceVersionsBeforeReadingRe
 	Cube.SourceLayout = ETextureCubeBuildSourceLayout::EquirectangularPanorama;
 	Cube.FaceDimension = 1;
 	Cube.bSRGB = false;
+	Cube.SourceFormat = ETextureSourceFormat::RGBA32_FLOAT;
+	Cube.Output = ETextureCubeOutput::HDR;
 	Check(MakeTextureCubeSessionDefinition(Cube), MakeTextureCubeBuildFunction(), ETextureSourceKind::LongLatCube,
 		{"Panorama"}, "Cube input representation is invalid.", "Cube input metadata is invalid.");
 	Check(MakeVolumeTextureSessionDefinition(FVolumeTextureBuildKeyInput{.Width = 1, .Height = 1, .Depth = 1,

@@ -11,6 +11,7 @@
 #include "Texture/ITextureCompressorModule.h"
 #include "Texture/Texture2DBuildOperations.h"
 #include "Texture/TextureCubeBuildOperations.h"
+#include "Texture/TextureCubeBuilder.h"
 #include "Texture/VolumeTextureBuildOperations.h"
 #include "Texture/TextureDerivedData.h"
 #include "Runtime/Engine/Private/Texture/TextureBuildInternal.h"
@@ -54,13 +55,9 @@ namespace
 			}
 			return Built;
 		}
-		auto NormalizeTextureCube(const FTextureCubeNormalizeRequest& Request)
-			-> std::expected<FTextureCubeCanonicalBuildInput, FTextureBuildOperationError> override
+		auto ValidateTextureCubePanorama(const FTextureCubePanoramaBuildInput& Input) const -> std::string override
 		{
-			auto Normalized = Durin::NormalizeTextureCube(Request);
-			if (!Normalized) return std::unexpected(FTextureBuildOperationError{
-				ETextureBuildOperationFailure::InvalidInput, std::move(Normalized.error().Diagnostic)});
-			return std::move(*Normalized);
+			return TextureCubeBuilder::ValidatePanorama(Input);
 		}
 		auto BuildTextureCube(const FTextureCubeBuildInput& Request)
 			-> std::expected<FTextureCubePlatformData, std::string> override
@@ -293,7 +290,7 @@ TEST_F(FDerivedDataTextureQualificationTests, CubeCancellationDiscardsCompletedR
 		.BuilderVersion = Provider->GetBuildVersion(ETextureBuildKind::TextureCube),
 		.TargetPlatform = ECookTargetPlatform::Win64, .TargetProfile = ECookTargetProfile::Game});
 	ASSERT_TRUE(Definition);
-	CheckCancellation("CanceledCube", *Definition, TexturePrivate::MakeTextureCubeInputResolver(*Source, nullptr));
+	CheckCancellation("CanceledCube", *Definition, TexturePrivate::MakeTextureCubeInputResolver(*Source));
 }
 
 TEST_F(FDerivedDataTextureQualificationTests, VolumeCancellationDiscardsCompletedRecipeProduct)
@@ -338,9 +335,9 @@ TEST_F(FDerivedDataTextureQualificationTests, Texture2DColdAndWarm)
 	}, [&] { Request->Source.ReleaseSourceMemory(); });
 }
 
-TEST_F(FDerivedDataTextureQualificationTests, CubeColdAndWarmIncludingNormalization)
+TEST_F(FDerivedDataTextureQualificationTests, CubeImportColdAndWarm)
 {
-	FTextureCubeFacesBuildInput Input{.OriginalSourceWidth = 256, .OriginalSourceHeight = 256};
+	FTextureCubeFacesBuildInput Input;
 	for (auto& Face : Input.FaceImages.Faces)
 	{
 		auto Image = Image::FImage::TryCreate({.Width = 256, .Height = 256,
@@ -349,17 +346,16 @@ TEST_F(FDerivedDataTextureQualificationTests, CubeColdAndWarmIncludingNormalizat
 		Face = std::move(*Image);
 	}
 	Input.FaceImages.SourceChannelCount = 4;
-	const FTextureCubeBuildRequest Request{.Input = std::move(Input)};
+	FTextureCubeBuildRequest Request{.Input = std::move(Input)};
 	Measure("cube-6x256-rgba8", [&](bool bWrite) -> std::optional<FTextureBaselineValue> {
-		auto Effective = Request;
-		Effective.bPersistDerivedData = bWrite;
-		auto Built = BuildTextureCubeDetached(Effective);
+		Request.bPersistDerivedData = bWrite;
+		auto Built = BuildTextureCubeDetached(Request);
 		if (!Built) return {};
 		FXxHash128Builder Hash;
 		uint64 Bytes = 0;
-		for (const auto& Face : Built->PlatformData.Faces) Bytes += HashMips(Face, Hash);
+		for (const auto& Face : Built->Faces) Bytes += HashMips(Face, Hash);
 		std::vector<FByteView> Blocks;
-		for (const auto& Face : Built->PlatformData.Faces)
+		for (const auto& Face : Built->Faces)
 			for (const auto& Mip : Face.Mips) Blocks.emplace_back(Mip.Pixels);
 		return FTextureBaselineValue{Hash.Finalize(), Bytes,
 			Provider->BuildCalls == 0, 0, false, Provider->CountTransferBytes(Blocks)};
@@ -384,7 +380,7 @@ TEST_F(FDerivedDataTextureQualificationTests, CubeCapturedSourceColdAndWarm)
 	ASSERT_TRUE(Probe);
 	Measure("cube-captured-6x256-rgba8", [&](bool bWrite) -> std::optional<FTextureBaselineValue> {
 		const auto Before = Probe->GetReadStats().RequestCount;
-		auto Built = TexturePrivate::BuildTextureCubeSource(*Source, false, 0, 0.0f,
+		auto Built = TexturePrivate::BuildTextureCubeSource({*Source, false, 0, 0.0f, ETextureCubeOutput::LDR},
 			ECookTargetPlatform::Win64, ECookTargetProfile::Game, bWrite);
 		if (!Built) { ADD_FAILURE() << Built.error().Diagnostic; return {}; }
 		FXxHash128Builder Hash;
@@ -415,29 +411,38 @@ TEST_F(FDerivedDataTextureQualificationTests, CubeCapturedPanoramaColdAndWarm)
 	auto Panorama = Image::FImage::TryCreate({.Width = Width, .Height = Height,
 		.Format = Image::ERawImageFormat::RGBA32F, .GammaSpace = Image::EImageGammaSpace::Linear}, std::move(Pixels));
 	ASSERT_TRUE(Panorama);
-	auto Source = PrepareTextureCubePanoramaSource(Panorama->GetView(), 4, 0);
-	ASSERT_TRUE(Source);
-	Source->ReleaseSourceMemory();
-	const auto Probe = Testing::AttachBuildSourceReadProbe(*Source, Source->GetBulkData(), "Payload");
-	ASSERT_TRUE(Probe);
-	Measure("cube-captured-panorama-512x256-rgba32f", [&](bool bWrite) -> std::optional<FTextureBaselineValue> {
-		const auto Before = Probe->GetReadStats().RequestCount;
-		auto Built = TexturePrivate::BuildTextureCubeSource(*Source, false, 128, 0.0f,
-			ECookTargetPlatform::Win64, ECookTargetProfile::Game, bWrite);
-		if (!Built) { ADD_FAILURE() << Built.error().Diagnostic; return {}; }
-		FXxHash128Builder Hash;
-		uint64 Bytes = 0;
-		std::vector<FByteView> Blocks;
-		for (const auto& Face : (*Built)->Faces)
-		{
-			Bytes += HashMips(Face, Hash);
-			for (const auto& Mip : Face.Mips) Blocks.emplace_back(Mip.Pixels);
-		}
-		const bool bHit = Provider->BuildCalls == 0;
-		const auto Requests = Probe->GetReadStats().RequestCount - Before;
-		EXPECT_EQ(Requests, bHit ? 0u : 1u);
-		return FTextureBaselineValue{Hash.Finalize(), Bytes, bHit, Requests, true, Provider->CountTransferBytes(Blocks)};
-	}, [&] { Source->ReleaseSourceMemory(); });
+	auto Check = [&](const char* Name, const Image::FImage& Image, ETextureCubeOutput Output) {
+		auto Source = PrepareTextureCubePanoramaSource(Image.GetView(), 4, 0);
+		ASSERT_TRUE(Source);
+		Source->ReleaseSourceMemory();
+		const auto Probe = Testing::AttachBuildSourceReadProbe(*Source, Source->GetBulkData(), "Payload");
+		ASSERT_TRUE(Probe);
+		Measure(Name, [&](bool bWrite) -> std::optional<FTextureBaselineValue> {
+			const auto Before = Probe->GetReadStats().RequestCount;
+			auto Built = TexturePrivate::BuildTextureCubeSource({*Source, Output == ETextureCubeOutput::LDR, 128, 0.0f, Output},
+				ECookTargetPlatform::Win64, ECookTargetProfile::Game, bWrite);
+			if (!Built) { ADD_FAILURE() << Built.error().Diagnostic; return {}; }
+			FXxHash128Builder Hash;
+			uint64 Bytes = 0;
+			std::vector<FByteView> Blocks;
+			for (const auto& Face : (*Built)->Faces)
+			{
+				Bytes += HashMips(Face, Hash);
+				for (const auto& Mip : Face.Mips) Blocks.emplace_back(Mip.Pixels);
+			}
+			const bool bHit = Provider->BuildCalls == 0;
+			const auto Requests = Probe->GetReadStats().RequestCount - Before;
+			EXPECT_EQ(Requests, bHit ? 0u : 1u);
+			return FTextureBaselineValue{Hash.Finalize(), Bytes, bHit, Requests, true, Provider->CountTransferBytes(Blocks)};
+		}, [&] { Source->ReleaseSourceMemory(); });
+	};
+	Check("cube-captured-panorama-512x256-rgba32f", *Panorama, ETextureCubeOutput::HDR);
+	Check("cube-captured-panorama-512x256-tonemapped", *Panorama, ETextureCubeOutput::LDR);
+	auto LDR = Image::FImage::TryCreate({.Width = Width, .Height = Height,
+		.Format = Image::ERawImageFormat::RGBA8, .GammaSpace = Image::EImageGammaSpace::SRGB},
+		FByteBuffer(Width * Height * 4, std::byte{255}));
+	ASSERT_TRUE(LDR);
+	Check("cube-captured-panorama-512x256-rgba8", *LDR, ETextureCubeOutput::LDR);
 }
 
 TEST_F(FDerivedDataTextureQualificationTests, VolumeColdAndWarm)

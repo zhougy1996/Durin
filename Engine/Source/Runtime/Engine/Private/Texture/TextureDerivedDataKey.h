@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "Asset/CookedAsset.h"
 #include "Texture/TextureDefines.h"
+#include "Texture/TextureSourceFormat.h"
+#include "Texture/TextureCubeData.h"
 
 #include "Misc/Build.h"
 #if DURIN_WITH_EDITORONLY_DATA
@@ -17,7 +19,7 @@ namespace Durin
 	struct FArchiveFailure;
 
 	inline constexpr uint32 Texture2DBuildFunctionVersion = 3;
-	inline constexpr uint32 TextureCubeBuildFunctionVersion = 2;
+	inline constexpr uint32 TextureCubeBuildFunctionVersion = 3;
 	inline constexpr uint32 VolumeTextureBuildFunctionVersion = 2;
 	inline constexpr uint32 TextureBuildOutputSchemaVersion = 2;
 	inline constexpr uint32 Texture2DOutputSchemaVersion = 3;
@@ -51,6 +53,8 @@ namespace Durin
 	struct FTextureCubeBuildKeyInput
 	{
 		ETextureCubeBuildSourceLayout SourceLayout = ETextureCubeBuildSourceLayout::SixFaces;
+		ETextureSourceFormat SourceFormat = ETextureSourceFormat::RGBA8;
+		ETextureCubeOutput Output = ETextureCubeOutput::LDR;
 		// Identity of the complete ordered canonical source, including every face.
 		FXxHash128 CanonicalSourceIdentity;
 		uint32 FaceDimension = 0;

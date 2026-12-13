@@ -98,7 +98,7 @@ shared `PostEditChange()` compilation path across all three texture families.
 data. False selects synchronous preparation; true requests background work.
 `BeginCachePlatformData()` is the background convenience entry point.
 Current-asset caching preserves authored source storage and package dirty state.
-Canonical cube faces and HDR panoramas use the same source identity and DDC path
+Cube faces and both panorama formats use the same source identity and DDC path
 for synchronous and asynchronous caching, without decoding source bytes on a hit.
 `FinishCachePlatformData(TimeoutSeconds)` only completes existing authored
 compilation or a cooked read/decode request and installs its result on GameThread;
@@ -216,7 +216,7 @@ application options. Cube and volume builds share `FTextureBuildApplicationConte
 for dirty marking; source preservation is internal to current-asset caching,
 not a caller policy. Texture2D retains its optional `SourceReplacement` for
 transactional edits that validate and commit a different source on GameThread.
-Cube import reuses its normalized source for both building and installation.
+Cube import builds from the same source it installs after successful completion.
 The base texture's no-argument `BeginCachePlatformData` and `FinishCachePlatformData`
 remain the ordinary metadata-driven lifecycle operations.
 Admission, synchronous application and editor rebuild helpers return
@@ -229,9 +229,9 @@ accepted work completes exactly once on GameThread. Application validates candid
 before publication. Invalid settings, source changes and failed builds preserve
 existing installed data until a complete candidate is accepted.
 The complete internal 2D build entry, execution controls, build/compiler diagnostics,
-cache-only mip lookup and test metrics live in Engine private headers. Cube normalization
-keeps its detailed validation codes inside TextureCompressor and exposes only actionable
-input text through the module contract. No provider diagnostic type crosses that boundary.
+cache-only mip lookup and test metrics live in Engine private headers. Cube panorama
+validation keeps detailed codes inside TextureCompressor. The module returns
+an empty diagnostic on success or actionable input text on failure. No provider diagnostic type crosses that boundary.
 Detached public construction returns a complete CPU product by value or the same narrow
 operation error; success has no nullable product alternative. Its synchronous 2D entry has
 no cancellation predicate; import orchestration checks cancellation before construction

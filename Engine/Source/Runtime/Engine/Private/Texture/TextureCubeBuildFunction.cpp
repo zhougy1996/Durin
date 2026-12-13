@@ -12,23 +12,28 @@ namespace Durin::TexturePrivate
 		auto Settings(const FBuildContext& Context) -> std::expected<FTextureCubeBuildKeyInput, std::string>
 		{
 			const auto* Layout = Context.FindConstant<uint64>("Layout");
+			const auto* Format = Context.FindConstant<uint64>("SourceFormat");
+			const auto* Output = Context.FindConstant<uint64>("Output");
 			const auto* Dimension = Context.FindConstant<uint64>("FaceDimension");
 			const auto* Exposure = Context.FindConstant<float>("ExposureEV");
 			const auto* SRGB = Context.FindConstant<bool>("SRGB");
 			const auto* BuilderVersion = Context.FindConstant<uint64>("BuilderVersion");
 			const auto* Platform = Context.FindConstant<uint64>("TargetPlatform");
 			const auto* Profile = Context.FindConstant<uint64>("TargetProfile");
-			if (!Layout || !Dimension || !Exposure || !SRGB || !BuilderVersion || !*BuilderVersion || !Platform || !Profile
+			if (!Format || (*Format != uint64(ETextureSourceFormat::RGBA8) && *Format != uint64(ETextureSourceFormat::RGBA32_FLOAT))
+				|| !Output || *Output > uint64(ETextureCubeOutput::HDR)
+				|| !Layout || !Dimension || !Exposure || !SRGB || !BuilderVersion || !*BuilderVersion || !Platform || !Profile
 				|| *Layout > 1 || *Dimension > MaximumTextureCubeDimension
 				|| (*Platform != static_cast<uint64>(ECookTargetPlatform::Win64)
 					&& *Platform != static_cast<uint64>(ECookTargetPlatform::MacOS))
 				|| *Profile != static_cast<uint64>(ECookTargetProfile::Game))
 				return std::unexpected("Cube build constants are invalid.");
 			FTextureCubeBuildKeyInput Result{.SourceLayout = static_cast<ETextureCubeBuildSourceLayout>(*Layout),
+				.SourceFormat = ETextureSourceFormat(*Format), .Output = ETextureCubeOutput(*Output),
 				.FaceDimension = static_cast<uint32>(*Dimension), .ExposureEV = *Exposure, .bSRGB = *SRGB,
 				.BuilderVersion = *BuilderVersion, .TargetPlatform = static_cast<ECookTargetPlatform>(*Platform),
 				.TargetProfile = static_cast<ECookTargetProfile>(*Profile)};
-			if (!Result.IsValid() || (*Layout == 0 && (*Dimension != 0 || *Exposure != 0)) || (*Layout == 1 && *SRGB))
+			if (!Result.IsValid())
 				return std::unexpected("Cube normalization constants are invalid.");
 			return Result;
 		}
@@ -36,26 +41,7 @@ namespace Durin::TexturePrivate
 		class FCubeResolver final : public IBuildInputResolver
 		{
 		public:
-			FCubeResolver(const FTextureSource& Source, const FTextureCubeCanonicalBuildInput* Prepared) : Source(Source.CopyTornOff())
-			{
-				if (!Prepared) return;
-				const bool HDR = Source.GetKind() == ETextureSourceKind::LongLatCube;
-				const auto* LDR = std::get_if<FTextureCubeLDRCanonicalInput>(&Prepared->Pixels);
-				PreparedValid = HDR ? !LDR && Prepared->GetAuthoredPanorama().IsValid()
-					: LDR && LDR->FaceImages.IsValid();
-				if (!PreparedValid) return;
-				if (!HDR) PreparedValid = LDR->FaceImages.TransparencyMask == Source.GetTransparencyMask()
-					&& LDR->FaceImages.SourceChannelCount == Source.GetSourceChannelCount();
-				Captured.emplace();
-				for (uint32 Index = 0; Index < (HDR ? 1u : TextureCubeFaceCount); ++Index)
-				{
-					const auto& Image = HDR ? Prepared->GetAuthoredPanorama() : LDR->FaceImages.Faces[Index];
-					const auto& Info = Image.GetInfo();
-					PreparedValid = PreparedValid && Info.Width == Source.GetWidth() && Info.Height == Source.GetHeight()
-						&& Info.Depth == 1 && Info.SliceCount == 1 && Info.Format == (HDR ? Image::ERawImageFormat::RGBA32F : Image::ERawImageFormat::RGBA8);
-					Captured->push_back({HDR ? "Panorama" : std::format("Face/{}", Index), Image.GetView().GetBuffer()});
-				}
-			}
+			explicit FCubeResolver(const FTextureSource& Source) : Source(Source.CopyTornOff()) {}
 			auto ResolveInputMeta(const FBuildDefinition& Definition, IRequestOwner& Owner, FOnBuildInputMetaResolved&& OnResolved) const -> void override
 			{
 				const auto Sources = Definition.GetSources();
@@ -63,38 +49,34 @@ namespace Durin::TexturePrivate
 				if (Sources.size() != 1 || Sources[0].Name != "Source" || Sources[0].Source != "CapturedSource" || !Source.IsValid()
 					|| (Source.GetKind() != ETextureSourceKind::TextureCube && Source.GetKind() != ETextureSourceKind::LongLatCube))
 					return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-				return OnResolved({std::vector{MakeTextureSourceInputReference(Source.GetIdentity(), Source.GetKind())},
+				return OnResolved({std::vector{MakeTextureSourceInputReference(Source.GetIdentity(), Source.GetKind(), Source.GetFormat())},
 					Owner.IsCanceled() ? EStatus::Canceled : EStatus::Ok});
 			}
 			auto ResolveInputData(const FBuildAction& Action, IRequestOwner& Owner, FOnBuildInputDataResolved&& OnResolved) const -> void override
 			{
 				const auto Inputs = Action.GetInputs();
 				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
-				const bool HDR = Source.GetKind() == ETextureSourceKind::LongLatCube;
-				const auto Kind = HDR ? ETextureSourceKind::LongLatCube : ETextureSourceKind::TextureCube;
-				if (Inputs.size() != 1 || Inputs[0] != MakeTextureSourceInputReference(Source.GetIdentity(), Kind) || !PreparedValid)
-					return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
+				if (Inputs.size() != 1 || Inputs[0] != MakeTextureSourceInputReference(Source.GetIdentity(), Source.GetKind(), Source.GetFormat()))
+					return OnResolved({{}, EStatus::Error});
+				const auto Mips = Source.GetMipData();
+				if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
+				if (!Mips.IsValid()) return OnResolved({{}, EStatus::Error});
 				FBuildInput Result{.Identity = Inputs[0]};
-				if (Captured) Result.Values = *Captured;
+				if (Source.GetKind() == ETextureSourceKind::LongLatCube)
+					Result.Values.push_back({"Panorama", Mips.GetMipData(0, 0, 0)});
 				else
 				{
-					const auto Mips = Source.GetMipData();
-					if (!Mips.IsValid()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-					if (HDR) Result.Values.push_back({"Panorama", Mips.GetMipData(0, 0, 0)});
-					else
-					{
-						const uint64 FaceSize = uint64(Source.GetWidth()) * Source.GetHeight() * 4;
-						if (Mips.GetData().GetSize() != FaceSize * TextureCubeFaceCount)
-							return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
-						for (uint32 Index = 0; Index < TextureCubeFaceCount; ++Index)
-							Result.Values.push_back({std::format("Face/{}", Index), Mips.GetData().MakeView(Index * FaceSize, FaceSize)});
-					}
+					const uint64 FaceSize = uint64(Source.GetWidth()) * Source.GetHeight() * 4;
+					if (Mips.GetData().GetSize() != FaceSize * TextureCubeFaceCount)
+						return OnResolved({{}, EStatus::Error});
+					for (uint32 Index = 0; Index < TextureCubeFaceCount; ++Index)
+						Result.Values.push_back({std::format("Face/{}", Index), Mips.GetData().MakeView(Index * FaceSize, FaceSize)});
 				}
 				FXxHash128Builder Hash;
 				uint64 Size = 0;
 				for (const auto& Value : Result.Values)
 				{
-					if (Owner.IsCanceled()) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
+					if (Owner.IsCanceled()) return OnResolved({{}, EStatus::Canceled});
 					if (Value.Data.GetSize() > MaximumTextureSourceBytes - Size) return OnResolved({{}, Owner.IsCanceled() ? EStatus::Canceled : EStatus::Error});
 					Size += Value.Data.GetSize(); Hash.Update(Value.Data.GetBytes());
 				}
@@ -108,8 +90,6 @@ namespace Durin::TexturePrivate
 			}
 		private:
 			FTextureSource Source;
-			std::optional<std::vector<FBuildInputValue>> Captured;
-			bool PreparedValid = true;
 		};
 
 		class FCubeFunction final : public IBuildFunction
@@ -128,35 +108,37 @@ namespace Durin::TexturePrivate
 				if (!BuilderVersion || !*BuilderVersion || *BuilderVersion != Module->GetBuildVersion(ETextureBuildKind::TextureCube))
 					return Context.FailExecution("TextureCube builder identity does not match the action.");
 				auto Options = Settings(Context); if (!Options) return Fail(std::move(Options.error()));
-				const bool HDR = Options->SourceLayout == ETextureCubeBuildSourceLayout::EquirectangularPanorama;
-				const auto Kind = HDR ? ETextureSourceKind::LongLatCube : ETextureSourceKind::TextureCube;
+				const bool Float = Options->SourceFormat == ETextureSourceFormat::RGBA32_FLOAT;
+				const bool LongLat = Options->SourceLayout == ETextureCubeBuildSourceLayout::EquirectangularPanorama;
+				const auto Kind = LongLat ? ETextureSourceKind::LongLatCube : ETextureSourceKind::TextureCube;
 				const auto* Source = Context.FindInput("Source");
-				if (!Source || !MatchesTextureSourceInputFormat(Source->Identity, Kind)
-					|| Source->Values.size() != (HDR ? 1u : TextureCubeFaceCount)) return Fail("Cube input representation is invalid.");
+				if (!Source || !MatchesTextureSourceInputFormat(Source->Identity, Kind, Options->SourceFormat)
+					|| Source->Values.size() != (LongLat ? 1u : TextureCubeFaceCount)) return Fail("Cube input representation is invalid.");
 				FBinaryReader Metadata(Source->Metadata.GetBytes(), {.MaximumTotalBytes = 16});
 				uint32 Width = 0, Height = 0, Channels = 0, Transparency = 0;
 				if (!Metadata.ReadU32(Width) || !Metadata.ReadU32(Height) || !Metadata.ReadU32(Channels) || !Metadata.ReadU32(Transparency)
 					|| !Metadata.IsAtEnd() || !Width || !Height || Width > MaximumTextureCubePanoramaDimension || Height > MaximumTextureCubePanoramaDimension
-					|| !Channels || Channels > 4 || Transparency > 63 || (HDR && (Channels != 4 || Transparency != 0)))
+					|| !Channels || Channels > 4 || Transparency > 63 || (Float && (Channels != 4 || Transparency != 0)))
 					return Fail("Cube input metadata is invalid.");
 				FTextureCubeFaceImages Faces;
 				Image::FImage Panorama;
-				for (uint32 Index = 0; Index < (HDR ? 1u : TextureCubeFaceCount); ++Index)
+				for (uint32 Index = 0; Index < (LongLat ? 1u : TextureCubeFaceCount); ++Index)
 				{
-					const auto Id = HDR ? "Panorama" : std::format("Face/{}", Index);
+					const auto Id = LongLat ? "Panorama" : std::format("Face/{}", Index);
 					const auto Value = std::find_if(Source->Values.begin(), Source->Values.end(), [&](const auto& Value) { return Value.Name == Id; });
 					if (Value == Source->Values.end()) return Fail("Cube input block is missing.");
 					auto Image = Image::FImage::TryCreate({.Width = Width, .Height = Height,
-						.Format = HDR ? Image::ERawImageFormat::RGBA32F : Image::ERawImageFormat::RGBA8,
-						.GammaSpace = HDR ? Image::EImageGammaSpace::Linear : Image::EImageGammaSpace::Unknown}, Value->Data);
+						.Format = Float ? Image::ERawImageFormat::RGBA32F : Image::ERawImageFormat::RGBA8,
+						.GammaSpace = Float ? Image::EImageGammaSpace::Linear :
+							(LongLat ? Image::EImageGammaSpace::SRGB : Image::EImageGammaSpace::Unknown)}, Value->Data);
 					if (!Image) return Fail(Image.error().ToString());
-					if (HDR) Panorama = std::move(*Image); else Faces.Faces[Index] = std::move(*Image);
+					if (LongLat) Panorama = std::move(*Image); else Faces.Faces[Index] = std::move(*Image);
 				}
 				Faces.SourceChannelCount = static_cast<uint8>(Channels); Faces.TransparencyMask = static_cast<uint8>(Transparency);
 				FTextureCubeBuildInput Request{.Pixels = FTextureCubeLDRBuildInput{.FaceImages = std::cref(Faces), .bSRGB = Options->bSRGB},
 					.TargetPlatform = Options->TargetPlatform, .TargetProfile = Options->TargetProfile};
-				if (HDR) Request.Pixels = FTextureCubeHDRBuildInput{.Panorama = std::cref(Panorama),
-					.FaceDimension = Options->FaceDimension, .ExposureEV = Options->ExposureEV};
+				if (LongLat) Request.Pixels = FTextureCubePanoramaRecipe{std::cref(Panorama),
+					{Options->FaceDimension, Options->ExposureEV, Options->Output}};
 				Request.ShouldCancel = [&Context] { return Context.IsCanceled(); };
 				auto Built = Module->BuildTextureCube(Request);
 				if (Context.IsCanceled()) return;
@@ -168,15 +150,15 @@ namespace Durin::TexturePrivate
 	}
 	auto MakeTextureCubeBuildFunction() -> std::shared_ptr<const IBuildFunction>
 	{ return std::make_shared<FCubeFunction>(); }
-	auto MakeTextureCubeInputResolver(const FTextureSource& Source, const FTextureCubeCanonicalBuildInput* Prepared) -> std::shared_ptr<const IBuildInputResolver>
-	{ return std::make_shared<FCubeResolver>(Source, Prepared); }
+	auto MakeTextureCubeInputResolver(const FTextureSource& Source) -> std::shared_ptr<const IBuildInputResolver>
+	{ return std::make_shared<FCubeResolver>(Source); }
 	auto MakeTextureCubeSessionDefinition(const FTextureCubeBuildKeyInput& Input) -> std::expected<FBuildDefinition, FBuildDefinitionError>
 	{
 		if (!Input.IsValid()) return std::unexpected(FBuildDefinitionError{EBuildDefinitionError::InvalidConstant, "TextureCube"});
-		const bool HDR = Input.SourceLayout == ETextureCubeBuildSourceLayout::EquirectangularPanorama;
 		FBuildDefinitionBuilder Builder("Durin.TextureCube");
 		Builder.AddConstant("BuilderVersion", Input.BuilderVersion).AddConstant("Layout", uint64(Input.SourceLayout)).AddConstant("SRGB", Input.bSRGB)
-			.AddConstant("FaceDimension", uint64(HDR ? Input.FaceDimension : 0)).AddConstant("ExposureEV", HDR ? Input.ExposureEV : 0.0f)
+			.AddConstant("SourceFormat", uint64(Input.SourceFormat)).AddConstant("Output", uint64(Input.Output))
+			.AddConstant("FaceDimension", uint64(Input.FaceDimension)).AddConstant("ExposureEV", Input.ExposureEV)
 			.AddConstant("TargetPlatform", uint64(Input.TargetPlatform))
 			.AddConstant("TargetProfile", uint64(Input.TargetProfile)).AddInput("Source", "CapturedSource");
 		return std::move(Builder).Build();

@@ -10,7 +10,6 @@
 #include "Texture/Texture2DBuildTypes.h"
 #include "Texture/TextureCubeBuildTypes.h"
 #include "Texture/VolumeTextureBuildTypes.h"
-#include "Texture/TextureBuildOperation.h"
 
 namespace Durin
 {
@@ -31,8 +30,8 @@ namespace Durin
 		// Synchronous construction returns an owned diagnostic on failure.
 		virtual auto BuildTexture2D(const FTexture2DBuildInput& Request)
 			-> std::expected<FTexturePlatformData, std::string> = 0;
-		virtual auto NormalizeTextureCube(const FTextureCubeNormalizeRequest& Request)
-			-> std::expected<FTextureCubeCanonicalBuildInput, FTextureBuildOperationError> = 0;
+		// Borrows decoded pixels. An empty diagnostic indicates valid input.
+		virtual auto ValidateTextureCubePanorama(const FTextureCubePanoramaBuildInput& Input) const -> std::string = 0;
 		// Synchronous construction returns an owned diagnostic on failure.
 		virtual auto BuildTextureCube(const FTextureCubeBuildInput& Request)
 			-> std::expected<FTextureCubePlatformData, std::string> = 0;

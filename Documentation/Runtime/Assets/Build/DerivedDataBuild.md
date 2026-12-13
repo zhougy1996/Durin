@@ -163,7 +163,7 @@ typed product.
 | Producer | Request input | Identity-specific fields |
 | --- | --- | --- |
 | Texture2D | Torn-off `FTextureSource`; shared mip blocks materialize after a miss | Usage, resolved sRGB, quality, alpha policy, maximum resolution, target/profile |
-| TextureCube | Canonical faces or HDR panorama retained by capture | Layout, sRGB, builder identity, dimension/exposure, target/profile |
+| TextureCube | Six faces or one RGBA8 or RGBA32F panorama | Layout, source format, output mode, sRGB, builder identity, dimension/exposure, target/profile |
 | VolumeTexture | Torn-off volume source; voxel view materializes after a miss | Shape, format/filter, source schema, target/profile |
 | StaticMesh render | Captured authored bulk and reconciliation metadata | Source/reconciliation identities, slot count, producer/output versions, target |
 | Physics collision | Owned positions/indices captured before the request | Mode, query policy, weld settings, producer/output versions, target |
@@ -643,7 +643,7 @@ retained request data. The 2 GiB product ceiling plus 512 MiB of headroom allows
 large products, including their cache metadata and backing capacity, to enter
 the queue when sufficient budget remains. Codec and backend working-set ceilings
 are independent of this admission budget.
-Noncanonical Cube inputs normalize before submission on the dispatch worker.
+Cube requests submit the source identity directly. Projection runs only on a cache miss.
 All three async paths forward a single move-only completion to the texture
 compilation manager. It checks cancellation before assembling CPU data, extracts
 a failure diagnostic once, and posts one result. Only the game thread applies
@@ -676,8 +676,8 @@ composition, not in Engine's public payload contract.
 
 Engine records the identity as a `BuilderVersion` action constant and checks it
 against the active module before invoking any recipe. Each Engine adapter has
-an independent function version (3 for 2D, 2 for Cube/Volume); constants schemas
-are 2 for 2D, 3 for Cube, and 2 for Volume. Shared-output schemas are 3 for 2D
+an independent function version (3 for 2D and Cube, 2 for Volume). Constants schemas
+are 2 for 2D, 4 for Cube, and 2 for Volume. Shared-output schemas are 3 for 2D
 and 2 for Cube/Volume. Cook recipe
 dependencies include the builder identity, adapter function/constants versions,
 shared-output schema, and payload schema. Algorithms and adapters independently
@@ -692,8 +692,8 @@ the producer word is absent and older payload schemas require recook. StaticMesh
 Cook dependencies include the cooker identity, adapter schemas and DCOL schema.
 
 HDR Cube and Volume builders return complete products through `std::expected`
-with diagnostic strings, so failed candidates remain local. Cube normalization
-retains structured input errors. Family entrypoints share one target-support
+with diagnostic strings, so failed candidates remain local. Cube panorama validation
+borrows the request pixels and returns a diagnostic without producing an image. Family entrypoints share one target-support
 predicate, while panorama limits and decoded image types come directly from
 Engine's recipe contracts. The BC encoder header depends on output data and
 forward declarations rather than the mip-builder interface.
@@ -702,15 +702,12 @@ Cube selects one format for all six faces. A single RGBA8 source mip generates
 the complete chain, while supplied chains remain intact. Shared mip recipes
 return detached platform data and metrics only on success; their result and timing
 types stay private to TextureCompressor. Compression tasks drain before borrowed
-source storage is released. Texture2D, TextureCube, and VolumeTexture module
-entrypoints return optional platform data by value and log failures inside
-TextureCompressor; they accept no cancellation control. The external build system owns
-cancellation and discards completed products for canceled requests. HDR Cube and Volume retain their
-distinct filtering recipes.
-Cube recipe and canonical pixel inputs distinguish LDR faces from HDR panorama
-alternatives; HDR output mode, linear color policy, and panorama layout follow
-the alternative rather than optional flags. Authoring metadata remains available
-for source preservation and application without changing cached representations.
+source storage is released. Cube recipes accept six RGBA8 faces or
+one panorama. The resolver validates the payload hash and size against the
+captured source. The build function checks its representation against the
+definition. The compressor projects RGBA8 and tone-mapped float sources to
+LDR faces before mip generation. HDR output requires a linear float panorama.
+Cancellation stops projection and prevents publication of canceled products.
 
 StaticMesh render and physics collision have separate definitions, actions, and
 captured inputs. Within each family, synchronous and asynchronous callers share

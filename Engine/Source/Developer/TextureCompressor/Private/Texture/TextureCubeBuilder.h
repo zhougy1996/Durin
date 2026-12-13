@@ -8,12 +8,13 @@
 
 namespace Durin::TextureCubeBuilder
 {
-	// Validates linear radiance and the bounded HDR output envelope before allocation.
-	TEXTURECOMPRESSOR_API auto ValidateHDRTextureCubePanorama(const FTextureCubePanoramaFloatImage& Panorama,
-		const FTextureCubePanoramaBuildSettings& Settings) -> std::expected<void, FTextureCompressorDiagnostic>;
+	TEXTURECOMPRESSOR_API auto ValidatePanorama(const FTextureCubePanoramaBuildInput& Input) -> std::string;
 	// Builds ordinary radiance mips directly from the retained panorama, without RGBA8 scratch data.
 	TEXTURECOMPRESSOR_API auto BuildHDRTextureCube(const Image::FImage& Panorama,
 		const FTextureCubePanoramaBuildSettings& Settings, std::function<bool()> ShouldCancel = {}) -> std::expected<FTextureCubePlatformData, std::string>;
+
+	auto ProjectPanoramaToLDR(const Image::FImage& Panorama, const FTextureCubePanoramaBuildSettings& Settings,
+		const std::function<bool()>& ShouldCancel) -> std::expected<FTextureCubeFaceImages, FTextureCompressorDiagnostic>;
 
 	// Selects output resolution and the offline HDR exposure transform.
 	struct FEquirectangularTextureCubeProjectionSettings

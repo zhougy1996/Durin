@@ -268,8 +268,7 @@ namespace Durin
 				RequestState->Progress->BuildStartNanoseconds = BuildStart;
 				RequestState->Progress->Diagnostic.QueuedNanoseconds = BuildStart - RequestState->Progress->EnqueueNanoseconds;
 			}
-			const auto Cancel = [&] { return IsCancelled(RequestState); };
-			if (Cancel())
+			if (IsCancelled(RequestState))
 			{
 				Result.Status = DerivedData::EStatus::Canceled;
 				PostResult(RequestState, std::move(Result));
@@ -306,9 +305,9 @@ namespace Durin
 				catch (...) { Result = MakeIssueResult(*RequestState, DerivedData::EStatus::Error, "Texture build task failed."); }
 				Self->PostResult(RequestState, std::move(Result));
 			};
-			if (Owner.IsCanceled() || Cancel()) return Complete(TexturePrivate::CanceledBuild());
+			if (Owner.IsCanceled() || IsCancelled(RequestState)) return Complete(TexturePrivate::CanceledBuild());
 			if (const auto& Cache = RequestState->Request.PlatformCache)
-				Cache->Dispatch(Owner, Cancel, std::move(Complete));
+				Cache->Dispatch(Owner, std::move(Complete));
 			else
 				TexturePrivate::BuildTexture2DAsync(std::move(RequestState->Request.Build), Owner, std::move(Complete));
 #else

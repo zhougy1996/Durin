@@ -21,7 +21,7 @@ namespace Durin
 		FTextureSource Source;
 		uint64 EstimatedBytes = 0;
 #if DURIN_WITH_EDITOR
-		virtual auto Dispatch(DerivedData::IRequestOwner& Owner, const std::function<bool()>& ShouldCancel,
+		virtual auto Dispatch(DerivedData::IRequestOwner& Owner,
 			TexturePrivate::FTextureBuildCompletion::FCallback Completion) const -> void = 0;
 		virtual auto Assemble(const TexturePrivate::FTextureLayout& Layout) const -> FApplyTexturePlatformData = 0;
 #endif

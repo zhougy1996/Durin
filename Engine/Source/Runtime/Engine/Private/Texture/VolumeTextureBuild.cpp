@@ -70,7 +70,7 @@ namespace Durin
 			}
 			FVolumeTextureBuildSettings Settings;
 #if DURIN_WITH_EDITOR
-			auto Dispatch(DerivedData::IRequestOwner& Owner, const std::function<bool()>&,
+			auto Dispatch(DerivedData::IRequestOwner& Owner,
 				TexturePrivate::FTextureBuildCompletion::FCallback Completion) const -> void override
 			{
 				auto Definition = TexturePrivate::PrepareVolumeDefinition({.Source = Source, .Settings = Settings});

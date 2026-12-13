@@ -560,13 +560,14 @@ TEST(FTexturePlatformDataTests, SynchronousCacheUsesCurrentSourceWithoutAnAsyncR
 		ASSERT_TRUE(Durin::FPackagePath::TryCreate(std::is_same_v<TTexture, Durin::DTexture2D>
 			? "/TextureImportTests/SyncSource2D" : std::is_same_v<TTexture, Durin::DVolumeTexture>
 				? "/TextureImportTests/SyncSourceVolume" : Source.GetKind() == Durin::ETextureSourceKind::LongLatCube
-					? "/TextureImportTests/SyncSourceHDRCube" : "/TextureImportTests/SyncSourceCube", Path));
+					? "/TextureImportTests/SyncSourcePanorama" : "/TextureImportTests/SyncSourceCube", Path));
 		TTexture* Texture = nullptr;
 		ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(Path, Texture));
 		if constexpr (std::is_same_v<TTexture, Durin::DTextureCube>)
 		{
-			const bool bHDR = Source.GetKind() == Durin::ETextureSourceKind::LongLatCube;
-			Texture->SetBuildSettings(bHDR ? Durin::ETextureCubeSourceLayout::EquirectangularPanorama
+			const bool Panorama = Source.GetKind() == Durin::ETextureSourceKind::LongLatCube;
+			const bool bHDR = Source.GetFormat() == Durin::ETextureSourceFormat::RGBA32_FLOAT;
+			Texture->SetBuildSettings(Panorama ? Durin::ETextureCubeSourceLayout::EquirectangularPanorama
 				: Durin::ETextureCubeSourceLayout::SixFaces, 4, 0.0f, Source.GetWidth(), Source.GetHeight(), !bHDR,
 				bHDR ? Durin::ETextureCubeOutput::HDR : Durin::ETextureCubeOutput::LDR);
 		}
@@ -612,6 +613,13 @@ TEST(FTexturePlatformDataTests, SynchronousCacheUsesCurrentSourceWithoutAnAsyncR
 	Durin::FTextureSource SourceCube;
 	ASSERT_TRUE(SourceCube.InitCube(Faces, 4));
 	Check.template operator()<Durin::DTextureCube>(std::move(SourceCube));
+	auto Panorama = Durin::Image::FImage::TryCreate({.Width = 8, .Height = 4,
+		.Format = Durin::Image::ERawImageFormat::RGBA8, .GammaSpace = Durin::Image::EImageGammaSpace::SRGB},
+		Durin::FByteBuffer(8 * 4 * 4, std::byte{255}));
+	ASSERT_TRUE(Panorama);
+	Durin::FTextureSource SourceLDR;
+	ASSERT_TRUE(SourceLDR.InitLongLatCube(Panorama->GetView(), 4));
+	Check.template operator()<Durin::DTextureCube>(std::move(SourceLDR));
 	auto HDRImage = Durin::Image::FImage::TryCreate({.Width = 8, .Height = 4,
 		.Format = Durin::Image::ERawImageFormat::RGBA32F}, Durin::FByteBuffer(8 * 4 * 16));
 	ASSERT_TRUE(HDRImage);
@@ -1575,8 +1583,8 @@ TEST(FTextureCubeTests, RecipeReturnsValuesAndOwnedDiagnostics)
 
 	BuildLog.Reset();
 	const Durin::Image::FImage InvalidPanorama;
-	const auto InvalidHDR = Durin::BuildTextureCube({.Pixels = Durin::FTextureCubeHDRBuildInput{
-		.Panorama = std::cref(InvalidPanorama), .FaceDimension = 1}});
+	const auto InvalidHDR = Durin::BuildTextureCube({.Pixels = Durin::FTextureCubePanoramaRecipe{
+		.Panorama = std::cref(InvalidPanorama), .Settings = {.FaceDimension = 1, .Output = Durin::ETextureCubeOutput::HDR}}});
 	ASSERT_FALSE(InvalidHDR);
 	EXPECT_EQ(InvalidHDR.error(), "HDR cube requires a single linear RGBA32F panorama.");
 	EXPECT_TRUE(BuildLog.empty());
@@ -1600,8 +1608,8 @@ TEST(FTextureCubeTests, RecipeReturnsValuesAndOwnedDiagnostics)
 		.Format = Durin::Image::ERawImageFormat::RGBA32F,
 		.GammaSpace = Durin::Image::EImageGammaSpace::Linear}, Durin::FByteBuffer(4 * 2 * 16));
 	ASSERT_TRUE(Panorama);
-	auto HDR = Durin::BuildTextureCube({.Pixels = Durin::FTextureCubeHDRBuildInput{
-		.Panorama = std::cref(*Panorama), .FaceDimension = 1}});
+	auto HDR = Durin::BuildTextureCube({.Pixels = Durin::FTextureCubePanoramaRecipe{
+		.Panorama = std::cref(*Panorama), .Settings = {.FaceDimension = 1, .Output = Durin::ETextureCubeOutput::HDR}}});
 	ASSERT_TRUE(HDR);
 	EXPECT_TRUE(HDR->IsValid());
 	EXPECT_TRUE(BuildLog.empty());

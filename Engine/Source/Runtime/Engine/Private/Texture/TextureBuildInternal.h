@@ -24,21 +24,18 @@ namespace Durin::TexturePrivate
 
 	auto ToTextureSourceFormat(EVolumeTextureFormat Format) -> ETextureSourceFormat;
 
-	struct FPreparedTextureCubeBuild
+	struct FCubeBuildSource
 	{
-		FTextureCubeCanonicalBuildInput CanonicalInput;
-		FTextureSource Source;
-		uint64 BuilderVersion;
+		const FTextureSource& Source;
+		bool bSRGB;
+		uint32 FaceDimension;
+		float Exposure;
+		ETextureCubeOutput Output;
+		uint64 BuilderVersion = 0;
 	};
-	auto PrepareTextureCubeBuild(const FTextureCubeBuildRequest& Request)
-		-> std::expected<FPreparedTextureCubeBuild, FTextureBuildError>;
-	// Internal worker seam: the platform-cache coordinator owns reporting.
-	auto BuildTextureCubeWithDiagnostic(const FTextureCubeBuildRequest& Request)
-		-> std::expected<FTextureCubeBuildValue, FTextureBuildError>;
 
-	ENGINE_API auto BuildTextureCubeSource(const FTextureSource& Source, bool bSRGB,
-		uint32 FaceDimension, float Exposure, ECookTargetPlatform Platform, ECookTargetProfile Profile, bool bPersist,
-		const FPreparedTextureCubeBuild* Prepared = nullptr, DerivedData::FRequestOwner* RequestOwner = nullptr)
+	ENGINE_API auto BuildTextureCubeSource(const FCubeBuildSource& Input, ECookTargetPlatform Platform,
+		ECookTargetProfile Profile, bool bPersist = true, DerivedData::FRequestOwner* RequestOwner = nullptr)
 		-> std::expected<std::unique_ptr<FTextureCubePlatformData>, FTextureBuildError>;
 
 	inline auto ReportBuildFailure(const FTextureBuildError& Error) -> FTextureBuildOperationError
@@ -64,10 +61,8 @@ namespace Durin::TexturePrivate
 	// Owner outlives dispatch and callback retirement. Each request completes once.
 	auto BuildTexture2DAsync(FTexture2DBuildRequest Request, DerivedData::IRequestOwner& Owner,
 		FTextureBuildCompletion::FCallback Completion) -> void;
-	auto BuildTextureCubeSourceAsync(const FTextureSource& Source, bool bSRGB,
-		uint32 FaceDimension, float Exposure, DerivedData::IRequestOwner& Owner,
-		FTextureBuildCompletion::FCallback Completion,
-		const FPreparedTextureCubeBuild* Prepared = nullptr) -> void;
+	auto BuildTextureCubeSourceAsync(const FCubeBuildSource& Input, DerivedData::IRequestOwner& Owner,
+		FTextureBuildCompletion::FCallback Completion) -> void;
 #endif
 }
 #endif

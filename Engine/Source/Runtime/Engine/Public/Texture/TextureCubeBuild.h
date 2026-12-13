@@ -18,21 +18,15 @@ namespace Durin
 	// Engine-owned input and cache policy for detached construction.
 	struct FTextureCubeBuildRequest
 	{
-		FTextureCubeNormalizationInput Input;
+		std::variant<FTextureCubeFacesBuildInput, FTextureCubePanoramaBuildInput> Input;
 		ECookTargetPlatform TargetPlatform = GetHostCookPlatform();
 		ECookTargetProfile TargetProfile = ECookTargetProfile::Game;
 		bool bPersistDerivedData = true;
 		DerivedData::FRequestOwner* RequestOwner = nullptr;
 	};
 
-	struct FTextureCubeBuildValue
-	{
-		FTextureCubeCanonicalBuildInput CanonicalInput;
-		FTextureCubePlatformData PlatformData;
-	};
-
 	ENGINE_API auto BuildTextureCubeDetached(const FTextureCubeBuildRequest& Request)
-		-> std::expected<FTextureCubeBuildValue, FTextureBuildOperationError>;
+		-> std::expected<FTextureCubePlatformData, FTextureBuildOperationError>;
 
 }
 

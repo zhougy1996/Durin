@@ -32,28 +32,25 @@ namespace Durin
 		struct FCubeCacheInput final : FTexturePlatformCacheInput
 		{
 			explicit FCubeCacheInput(const DTextureCube& Texture)
-				: Width(Texture.GetOriginalSourceWidth()), Height(Texture.GetOriginalSourceHeight()),
-				FaceDimension(Texture.GetPanoramaFaceDimension()), Exposure(Texture.GetPanoramaExposureEV()),
+				: FaceDimension(Texture.GetPanoramaFaceDimension()), Exposure(Texture.GetPanoramaExposureEV()),
 				bSRGB(Texture.IsSRGB()), Output(Texture.GetOutput())
 			{
 				Source = Texture.GetSource().CopyTornOff();
 				EstimatedBytes = Source.GetDecodedPayloadSize() * 4
 					+ static_cast<uint64>(FaceDimension) * FaceDimension * 6 * 32;
 			}
-			uint32 Width, Height, FaceDimension;
+			uint32 FaceDimension;
 			float Exposure;
 			bool bSRGB;
 			ETextureCubeOutput Output;
-			auto CanBuildSourceDirectly() const -> bool
+			auto BuildSource() const -> TexturePrivate::FCubeBuildSource
 			{
-				return Source.GetKind() == ETextureSourceKind::TextureCube
-					|| (Source.GetKind() == ETextureSourceKind::LongLatCube
-						&& Output == ETextureCubeOutput::HDR && Source.GetSourceChannelCount() == 4
-						&& !Source.HasTransparency() && Source.GetFormat() == ETextureSourceFormat::RGBA32_FLOAT);
+				return {Source, bSRGB, FaceDimension, Exposure, Output};
 			}
-			auto Build(ECookTargetPlatform Platform, ECookTargetProfile Profile, DerivedData::FRequestOwner* RequestOwner = nullptr) const -> std::expected<std::unique_ptr<FTextureCubePlatformData>, FTextureBuildError>;
+			auto Build(ECookTargetPlatform Platform, ECookTargetProfile Profile, DerivedData::FRequestOwner* RequestOwner = nullptr) const
+				-> std::expected<std::unique_ptr<FTextureCubePlatformData>, FTextureBuildError>;
 #if DURIN_WITH_EDITOR
-			auto Dispatch(DerivedData::IRequestOwner& Owner, const std::function<bool()>& ShouldCancel,
+			auto Dispatch(DerivedData::IRequestOwner& Owner,
 				TexturePrivate::FTextureBuildCompletion::FCallback Completion) const -> void override;
 
 			auto Assemble(const TexturePrivate::FTextureLayout& Layout) const -> FApplyTexturePlatformData override
@@ -66,104 +63,17 @@ namespace Durin
 #endif
 		};
 
-		auto MakeTextureCubeBuildRequest(const FCubeCacheInput& Input,
-			FTextureCubeBuildRequest& OutRequest, std::string& OutError) -> bool
-		{
-			const FTextureSource& Source = Input.Source;
-			if (Source.GetKind() == ETextureSourceKind::TextureCube)
-			{
-				FTextureCubeFaceImages Faces = ReadTextureCubeFaces(Source);
-				if (!Faces.IsValid()) return false;
-				OutRequest.Input = FTextureCubeFacesBuildInput{
-					.FaceImages = std::move(Faces),
-					.SourceLayout = ETextureCubeSourceLayout::SixFaces,
-					.OriginalSourceWidth = Input.Width,
-					.OriginalSourceHeight = Input.Height,
-					.Settings = {.bSRGB = Input.bSRGB}};
-				return true;
-			}
-			if (Source.GetKind() != ETextureSourceKind::LongLatCube) return false;
-			const FTextureSource::FMipData Mips = Source.GetMipData();
-			const Image::FImageView View = Mips.GetMipImage(0, 0, 0);
-			if (!View.IsValid())
-			{
-				OutError = "TextureCube panorama source payload could not be loaded.";
-				return false;
-			}
-			const auto& Info = View.GetInfo();
-			FTextureCubePanoramaBuildInput Panorama;
-			Panorama.Settings = {.FaceDimension = Input.FaceDimension,
-				.ExposureEV = Input.Exposure, .Output = Input.Output};
-			if (Info.Format == Image::ERawImageFormat::RGBA32F)
-			{
-				FTextureCubePanoramaFloatImage Image;
-				Image.Width = Info.Width;
-				Image.Height = Info.Height;
-				const size_t PixelCount = static_cast<size_t>(Info.Width) * Info.Height;
-				Image.Pixels.resize(PixelCount * 3);
-				for (size_t Index = 0; Index < PixelCount; ++Index)
-					std::memcpy(Image.Pixels.data() + Index * 3,
-						View.GetPixels().data() + Index * 4 * sizeof(float),
-						3 * sizeof(float));
-				Panorama.Image = std::move(Image);
-			}
-			else if (Info.Format == Image::ERawImageFormat::RGBA8)
-			{
-				FTextureCubePanoramaImage Image;
-				Image.Width = Info.Width;
-				Image.Height = Info.Height;
-				Image.SourceChannelCount = Source.GetSourceChannelCount();
-				Image.bHasTransparency = Source.HasTransparency();
-				Image.Pixels.assign(View.GetPixels().begin(), View.GetPixels().end());
-				Panorama.Image = std::move(Image);
-			}
-			else
-			{
-				OutError = "TextureCube panorama source format is unsupported by the projection build.";
-				return false;
-			}
-			OutRequest.Input = std::move(Panorama);
-			return true;
-		}
-
 		auto FCubeCacheInput::Build(ECookTargetPlatform Platform, ECookTargetProfile Profile, DerivedData::FRequestOwner* RequestOwner) const
 			-> std::expected<std::unique_ptr<FTextureCubePlatformData>, FTextureBuildError>
 		{
-			if (CanBuildSourceDirectly())
-				return TexturePrivate::BuildTextureCubeSource(Source, bSRGB, FaceDimension, Exposure,
-					Platform, Profile, true, nullptr, RequestOwner);
-			FTextureCubeBuildRequest Request;
-			std::string Error;
-			if (!MakeTextureCubeBuildRequest(*this, Request, Error))
-				return std::unexpected(FTextureBuildError{ETextureBuildFailure::InvalidInput,
-					ETextureBuildStage::Normalize, Error.empty() ? "Invalid cube source payload." : std::move(Error)});
-			Request.TargetPlatform = Platform;
-			Request.TargetProfile = Profile;
-			Request.RequestOwner = RequestOwner;
-			auto Built = TexturePrivate::BuildTextureCubeWithDiagnostic(Request);
-			if (!Built) return std::unexpected(std::move(Built.error()));
-			return std::make_unique<FTextureCubePlatformData>(std::move(Built->PlatformData));
+			return TexturePrivate::BuildTextureCubeSource(BuildSource(), Platform, Profile, true, RequestOwner);
 		}
 
 #if DURIN_WITH_EDITOR
-		auto FCubeCacheInput::Dispatch(DerivedData::IRequestOwner& Owner, const std::function<bool()>& ShouldCancel,
+		auto FCubeCacheInput::Dispatch(DerivedData::IRequestOwner& Owner,
 			TexturePrivate::FTextureBuildCompletion::FCallback Completion) const -> void
 		{
-			// Existing canonical six-face and HDR panorama identities can query DDC
-			// before reading pixels. Noncanonical panorama input still normalizes on the worker.
-			if (CanBuildSourceDirectly())
-				return TexturePrivate::BuildTextureCubeSourceAsync(Source, bSRGB, FaceDimension, Exposure, Owner, std::move(Completion));
-
-			FTextureCubeBuildRequest Request;
-			std::string Error;
-			if (!MakeTextureCubeBuildRequest(*this, Request, Error))
-				return Completion(TexturePrivate::FailedBuild(Error.empty() ? "Invalid cube source payload." : std::move(Error)));
-			auto Prepared = TexturePrivate::PrepareTextureCubeBuild(Request);
-			if (!Prepared) return Completion(TexturePrivate::FailedBuild(std::move(Prepared.error().Diagnostic)));
-			if (Owner.IsCanceled() || ShouldCancel()) return Completion(TexturePrivate::CanceledBuild());
-			const auto& Canonical = Prepared->CanonicalInput;
-			TexturePrivate::BuildTextureCubeSourceAsync(Prepared->Source, Canonical.GetSRGB(),
-				Canonical.PanoramaFaceDimension, Canonical.PanoramaExposureEV, Owner, std::move(Completion), &*Prepared);
+			TexturePrivate::BuildTextureCubeSourceAsync(BuildSource(), Owner, std::move(Completion));
 		}
 #endif
 

@@ -4,6 +4,7 @@
 
 #include "Serialization/Archive.h"
 #include "Texture/TextureCube.h"
+#include "Texture/TextureCubeBuildTypes.h"
 #include "Texture/TexturePayloadContainer.h"
 
 #if DURIN_WITH_EDITOR
@@ -98,22 +99,21 @@ namespace Durin
 		}
 		if (!std::isfinite(ExposureEV)
 			|| std::bit_cast<uint32>(ExposureEV) == 0x80000000u
-			|| ExposureEV < -32.0f || ExposureEV > 32.0f)
+			|| ExposureEV < MinimumTextureCubePanoramaExposureEV || ExposureEV > MaximumTextureCubePanoramaExposureEV)
 		{
 			return InvalidBuildKey(OutFailure, EArchiveFailureCode::InvalidData,
 				"TextureCube panorama exposure is not canonical.");
 		}
-		if (FaceDimension > MaximumTextureCubeDimension)
-		{
-			return InvalidBuildKey(OutFailure, EArchiveFailureCode::LimitExceeded,
-				"TextureCube requested face dimension exceeds the supported limit.");
-		}
-		if (SourceLayout != ETextureCubeBuildSourceLayout::SixFaces
-			&& SourceLayout != ETextureCubeBuildSourceLayout::EquirectangularPanorama)
-		{
-			return InvalidBuildKey(OutFailure, EArchiveFailureCode::InvalidData,
-				"TextureCube source layout is unsupported.");
-		}
+		const bool Panorama = SourceLayout == ETextureCubeBuildSourceLayout::EquirectangularPanorama;
+		const bool Float = SourceFormat == ETextureSourceFormat::RGBA32_FLOAT;
+		const bool HDR = Output == ETextureCubeOutput::HDR;
+		if ((!Float && SourceFormat != ETextureSourceFormat::RGBA8)
+			|| (!HDR && Output != ETextureCubeOutput::LDR)
+			|| (!Panorama && (SourceLayout != ETextureCubeBuildSourceLayout::SixFaces || Float || HDR || FaceDimension || ExposureEV != 0))
+			|| (Panorama && (bSRGB == HDR || (HDR && !Float) || (!Float && ExposureEV != 0))))
+			return InvalidBuildKey(OutFailure, EArchiveFailureCode::InvalidData, "Invalid cube source and output combination.");
+		if (FaceDimension > (HDR ? 512u : MaximumProjectedTextureCubeFaceDimension))
+			return InvalidBuildKey(OutFailure, EArchiveFailureCode::LimitExceeded, "Cube face dimension exceeds the output limit.");
 		return true;
 	}
 
@@ -142,31 +142,34 @@ namespace Durin
 			constexpr char TextureSourceIdentityScheme[] = "TextureSource";
 			constexpr uint32 TextureSourceRepresentationVersion = 1;
 
-			auto GetTextureSourceRepresentation(ETextureSourceKind Kind) -> std::string_view
+			auto GetTextureSourceRepresentation(ETextureSourceKind Kind, ETextureSourceFormat Format) -> std::string_view
 			{
 				switch (Kind)
 				{
 				case ETextureSourceKind::Texture2D: return "Texture2D.RGBA8";
 				case ETextureSourceKind::TextureCube: return "Cube.RGBA8";
-				case ETextureSourceKind::LongLatCube: return "Panorama.RGBA32F";
+				case ETextureSourceKind::LongLatCube:
+					if (Format == ETextureSourceFormat::RGBA8) return "Panorama.RGBA8";
+					if (Format == ETextureSourceFormat::RGBA32_FLOAT) return "Panorama.RGBA32F";
+					return {};
 				case ETextureSourceKind::Volume: return "Volume.Voxels";
 				default: return {};
 				}
 			}
 		}
 
-		auto MakeTextureSourceInputReference(FXxHash128 SourceIdentity, ETextureSourceKind Kind)
+		auto MakeTextureSourceInputReference(FXxHash128 SourceIdentity, ETextureSourceKind Kind, ETextureSourceFormat Format)
 			-> DerivedData::FBuildInputReference
 		{
-			const auto Representation = GetTextureSourceRepresentation(Kind);
+			const auto Representation = GetTextureSourceRepresentation(Kind, Format);
 			if (Representation.empty()) return {};
 			return {"Source", SourceIdentity, TextureSourceIdentityScheme, TextureSourceSchemaVersion,
 				std::string(Representation), TextureSourceRepresentationVersion};
 		}
 
-		auto MatchesTextureSourceInputFormat(const DerivedData::FBuildInputReference& Input, ETextureSourceKind Kind) -> bool
+		auto MatchesTextureSourceInputFormat(const DerivedData::FBuildInputReference& Input, ETextureSourceKind Kind, ETextureSourceFormat Format) -> bool
 		{
-			const auto Representation = GetTextureSourceRepresentation(Kind);
+			const auto Representation = GetTextureSourceRepresentation(Kind, Format);
 			return !Representation.empty() && Input.IdentityScheme == TextureSourceIdentityScheme
 				&& Input.IdentityVersion == TextureSourceSchemaVersion && Input.Representation == Representation
 				&& Input.RepresentationVersion == TextureSourceRepresentationVersion;
@@ -182,7 +185,7 @@ namespace Durin
 			return {"Durin.Texture2D", Texture2DBuildFunctionVersion, 2,
 				"Texture2D.Output", Texture2DOutputSchemaVersion, FCacheBucket::FromString(Texture2DCacheBucket)};
 		case ETextureBuildKind::TextureCube:
-			return {"Durin.TextureCube", TextureCubeBuildFunctionVersion, 3,
+			return {"Durin.TextureCube", TextureCubeBuildFunctionVersion, 4,
 				"TextureCube.Output", TextureBuildOutputSchemaVersion, FCacheBucket::FromString(TextureCubeCacheBucket)};
 		case ETextureBuildKind::VolumeTexture:
 			return {"Durin.VolumeTexture", VolumeTextureBuildFunctionVersion, 2,

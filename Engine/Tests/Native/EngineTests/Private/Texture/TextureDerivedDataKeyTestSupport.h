@@ -16,14 +16,15 @@ namespace Durin::Testing
 
 	inline auto CreateTextureAction(
 		const std::expected<DerivedData::FBuildDefinition, DerivedData::FBuildDefinitionError>& Definition,
-		ETextureBuildKind Kind, FXxHash128 SourceIdentity, ETextureSourceKind SourceKind, FTextureActionVersionOverrides Versions)
+		ETextureBuildKind Kind, FXxHash128 SourceIdentity, ETextureSourceKind SourceKind, FTextureActionVersionOverrides Versions,
+		ETextureSourceFormat Format = ETextureSourceFormat::Invalid)
 		-> std::expected<DerivedData::FBuildAction, std::string>
 	{
 		if (!Definition) return std::unexpected("Invalid texture build definition.");
 		auto Descriptor = GetTextureBuildDescriptor(Kind);
 		Descriptor.Version = Versions.FunctionVersion.value_or(Descriptor.Version);
 		Descriptor.OutputSchema = Versions.OutputSchemaVersion.value_or(Descriptor.OutputSchema);
-		const std::array Identities{TexturePrivate::MakeTextureSourceInputReference(SourceIdentity, SourceKind)};
+		const std::array Identities{TexturePrivate::MakeTextureSourceInputReference(SourceIdentity, SourceKind, Format)};
 		return CreateFixtureBuildAction(*Definition, std::move(Descriptor), Identities);
 	}
 
@@ -40,7 +41,7 @@ namespace Durin::Testing
 	{
 		const bool Panorama = Input.SourceLayout == ETextureCubeBuildSourceLayout::EquirectangularPanorama;
 		return CreateTextureAction(TexturePrivate::MakeTextureCubeSessionDefinition(Input), ETextureBuildKind::TextureCube,
-			Input.CanonicalSourceIdentity, Panorama ? ETextureSourceKind::LongLatCube : ETextureSourceKind::TextureCube, Versions);
+			Input.CanonicalSourceIdentity, Panorama ? ETextureSourceKind::LongLatCube : ETextureSourceKind::TextureCube, Versions, Input.SourceFormat);
 	}
 
 	inline auto MakeVolumeTextureBuildAction(const FVolumeTextureBuildKeyInput& Input, FTextureActionVersionOverrides Versions = {})
