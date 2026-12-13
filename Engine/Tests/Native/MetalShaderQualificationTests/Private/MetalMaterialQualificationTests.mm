@@ -432,11 +432,13 @@ TEST(FMetalMaterialQualificationTests, ProductionLitAndUnlitMaterialDrawProduceC
 			{
 				float Parameters[4], Camera[4], Viewport[4], ReciprocalViewport[4];
 				float Matrices[3][16], WorldOrigin[2][4];
+				float ViewToClip[16], ClearColor[4];
 			};
-			static_assert(sizeof(FView) == 288);
+			static_assert(sizeof(FView) == 368);
 			FView ViewUniform{};
 			for (auto& Matrix : ViewUniform.Matrices)
 				for (int Index = 0; Index < 4; ++Index) Matrix[Index * 5] = 1;
+			for (int Index = 0; Index < 4; ++Index) ViewUniform.ViewToClip[Index * 5] = 1;
 			id<MTLBuffer> ViewBuffer = [Device newBufferWithBytes:&ViewUniform
 				length:sizeof(ViewUniform) options:MTLResourceStorageModeShared];
 			ASSERT_NE(ViewBuffer, nil);

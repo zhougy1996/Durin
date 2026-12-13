@@ -1,5 +1,5 @@
 module DeferredLocalLight;
-import Lighting.DeferredView;
+import Material.MeshUniforms;
 import Lighting.ViewLightingUniform;
 import Lighting.SurfaceLighting;
 import Material.GBufferDecode;
@@ -10,7 +10,7 @@ struct FLightVolume
     FForwardLocalLightUniform Light;
 };
 ConstantBuffer<FLightVolume> Volume;
-ConstantBuffer<FDeferredDirectionalViewUniform> View;
+ConstantBuffer<MaterialViewUniform> View;
 Texture2D<float4> GBufferMaterial;
 Texture2D<float4> GBufferNormals;
 Texture2D<float4> GBufferSurface;
@@ -44,10 +44,10 @@ float4 VolumePS(float4 pos : SV_Position) : SV_Target0
     FGBufferRecord r = DecodeGBuffer(GBufferMaterial.Load(pixel), GBufferNormals.Load(pixel),
         GBufferSurface.Load(pixel), GBufferModelData.Load(pixel));
     if ((r.flags & GBufferLitModelMask) == 0) discard;
-    float2 uv = (pos.xy - View.ViewOrigin) * View.Params.xy;
+    float2 uv = (pos.xy - View.Viewport.xy) * View.ReciprocalViewport.xy;
     float3 v;
-    if (!ReconstructViewPositionAnalytic(View.ProjectionRow0, View.ProjectionRow1,
-        View.ProjectionRow2, View.ProjectionRow3, 2 * uv - 1, SceneDepth.Load(pixel), v)) discard;
+    if (!ReconstructViewPositionAnalytic(View.ViewToClip[0], View.ViewToClip[1],
+        View.ViewToClip[2], View.ViewToClip[3], 2 * uv - 1, SceneDepth.Load(pixel), v)) discard;
     float4 h = mul(View.ViewToWorld, float4(v, 1));
     if (!all(isfinite(h)) || abs(h.w) <= 1e-8) discard;
     float3 world = h.xyz / h.w;

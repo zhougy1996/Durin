@@ -16,6 +16,7 @@
 #include "Renderers/SceneRenderPlan.h"
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Renderers/SceneRenderTelemetry.h"
+#include "Renderers/RendererProfilingSamples.h"
 #include "Renderers/SceneRenderGraphTypes.h"
 #include "Renderers/VolumetricCloudRendering.h"
 
@@ -52,6 +53,7 @@ namespace Durin
 		struct FObservation final
 		{
 			FSceneRenderTelemetry Telemetry;
+			FSceneColorTiming SceneColorTiming;
 			FRHIDrawCounter* DrawCounter = nullptr;
 			RendererPrivate::FMeshDrawCommandStatsManager MeshDrawCommandStats;
 		};

@@ -12,10 +12,10 @@ namespace Durin
 
 namespace Durin::RendererPrivate
 {
-	template<typename PixelShaderType>
+	template<typename PixelShaderType, typename VertexShaderType = FPostProcessVertexShader>
 	struct TPreparedFullscreenPass
 	{
-		TShaderMapRef<FPostProcessVertexShader> VertexShader;
+		TShaderMapRef<VertexShaderType> VertexShader;
 		TShaderMapRef<PixelShaderType> FragmentShader;
 		// The initializer stores raw shader and vertex declaration pointers.
 		FVertexDeclarationRHIRef VertexDeclaration;

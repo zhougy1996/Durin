@@ -1,6 +1,8 @@
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/ViewInfo.h"
+#include "Renderers/ScreenPass.h"
 #include "Renderers/BaseSceneRendering.h"
+#include "Renderers/DeferredDirectionalLightingRendering.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "Resources/RendererResources.h"
 #include "Renderers/SceneEnvironment.h"
@@ -18,7 +20,6 @@
 namespace Durin
 {
 	DEFINE_RDG_PARAMETERS(FBaseScenePassResources)
-	DEFINE_RDG_PARAMETERS(FProductionDeferredPassParameters)
 
 	namespace
 	{
@@ -60,7 +61,7 @@ namespace Durin
 	{
 		const auto& Resources = View.GraphResources;
 		const auto& Sky = Resources.Environment;
-		const auto& Shadow = Resources.Shadow.Bindings;
+		const auto& Shadow = Resources.Shadow;
 		return Graph.CreateUniformBuffer(FBasePassUniformParameters{
 			.Lighting = View.Resolved.Scene.Lighting,
 			.LocalLights = Resources.LocalLights,
@@ -98,12 +99,10 @@ namespace Durin
 			Shared.FullscreenLighting = Commands.CreateUniformBufferRange(&Scene.Lighting, sizeof(Scene.Lighting));
 	}
 
-	auto AddBaseScenePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		const FSortedLightSetSceneInfo& SortedLightSet, const FBaseSceneFeatureInputs& Inputs) -> std::expected<FSceneColorGraphOutput, ERenderViewResult>
+	auto AddBaseScenePass(FRDGBuilder& Graph, const FBaseSceneFeatureInputs& Inputs) -> std::expected<FSceneColorGraphOutput, ERenderViewResult>
 	{
 		FBaseSceneRecorder Recorder{Inputs.StaticMeshes, Inputs.Resolved};
 		auto RecordInputs = Inputs.Record;
-		const bool bHybrid = Inputs.bDeferredSceneColor;
 		const auto SetGeometryParameters = [&](FBaseScenePassResources& Resources, bool bClear) {
 			Resources.View = RecordInputs.View.GetShaderParameters();
 			Resources.BasePass = RecordInputs.View.GraphResources.BasePassUniformBuffer;
@@ -116,7 +115,7 @@ namespace Durin
 		const auto& View = RecordInputs.View;
 		Raster.ColorClearValues[0] = FClearValueBinding(View.ClearColor.r, View.ClearColor.g, View.ClearColor.b, View.ClearColor.a);
 		Raster.DepthStencilClearValue = FClearValueBinding(View.DepthConvention == ESceneDepthConvention::ReversedZ ? 0.0f : 1.0f, 0u);
-		if (!bHybrid)
+		if (!Inputs.bDeferredSceneColor)
 		{
 			if (!Inputs.SceneTextures.Color || !View.ViewRect.Width || !View.ViewRect.Height)
 				return std::unexpected(ERenderViewResult::InvalidOutput);
@@ -133,46 +132,15 @@ namespace Durin
 		}
 		else
 		{
-			const auto& Resources = Inputs.Deferred.Inputs;
-			auto Selected = SelectDeferredLightingResources(Resources, View, View.GraphResources.FullscreenLighting);
-			auto Draw = Resources.LocalLighting.LocalLights && Inputs.SceneTextures.Color && Selected
-				? DeferredLighting::PrepareProduction(Commands, Inputs.FullscreenGeometry, Inputs.LightingResources, *Selected, View, SortedLightSet) : nullptr;
-			if (!Draw)
-			{
-				return std::unexpected(ERenderViewResult::RendererResourcesUnavailable);
-			}
-			const auto TimingSink = RendererSamples::SceneColor.Get();
-			const auto Query = TimingSink && ShouldSampleRHIGPUTiming() ? GDynamicRHI->RHICreateGPUTimingQuery() : FGPUTimingQueryRHIRef{};
 			auto Bootstrap = Graph.AllocParameters<FBaseScenePassResources>();
 			SetGeometryParameters(Bootstrap.Get(), false);
-			(void)Graph.AddRasterPass(RDG_EVENT_NAME(HybridBootstrapPassName), Bootstrap, [Recorder, RecordInputs, Query](
+			(void)Graph.AddRasterPass(RDG_EVENT_NAME(HybridBootstrapPassName), Bootstrap, [Recorder, RecordInputs](
 				FRHICommandListImmediate& Cmd, const FBaseScenePassResources& P) mutable {
-				if (Query) Cmd.BeginGPUTimingQuery(Query);
+				RecordInputs.View.Observation.SceneColorTiming.BeginSceneColor(Cmd);
 				auto Record = RecordInputs;
 				Record.MeshPassParameters = &P.InstanceCulling;
 				Recorder.RenderBootstrap(Cmd, Record);
 			}, Raster);
-
-			auto Lighting = Graph.AllocParameters<FProductionDeferredPassParameters>();
-			Lighting->Inputs = Resources;
-			if (View.NumStandardDeferredLights() != 0)
-				Lighting->RenderTargets.DepthStencil = {.Texture = Inputs.SceneTextures.Depth,
-					.Range = {ERHITextureAspect::Depth, 0, 1, 0, 1}, .LoadAction = ERHIRenderTargetLoadAction::Load,
-					.Access = SampledDepthRead};
-			Lighting->RenderTargets[0] = {Inputs.SceneTextures.Color, {ERHITextureAspect::Color, 0, 1, 0, 1},
-				ERHIRenderTargetLoadAction::Load, ERHIRenderTargetStoreAction::Store};
-			const auto* Params = &Lighting.Get();
-			Graph.AddRasterPass(RDG_EVENT_NAME(ProductionDeferredPassName), Lighting,
-				[Draw = std::move(Draw), Query, TimingSink, Params](FRHICommandListImmediate& Cmd) {
-					TScopedRendererGPUTimingQuery LightingTiming(Cmd, RendererSamples::DeferredDirectional.Get());
-					DeferredLighting::DrawProduction(Cmd, *Params, *Draw);
-					LightingTiming.Commit();
-					if (Query)
-					{
-						Cmd.EndGPUTimingQuery(Query);
-						TimingSink(Query);
-					}
-				});
 		}
 		const auto& Rect = Inputs.Record.View.ViewRect;
 		return FSceneColorGraphOutput{.Color = {Inputs.SceneTextures.Color, {Rect.X, Rect.Y}, {Rect.Width, Rect.Height}}, .Depth = Inputs.SceneTextures.Depth};

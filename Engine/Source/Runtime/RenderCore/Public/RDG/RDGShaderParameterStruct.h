@@ -15,6 +15,7 @@ namespace Durin::RDGPrivate
 		FShaderParameterMemberMetadata Shader;
 		std::span<const FShaderConstantMember> (*GetConstantMembers)() = nullptr;
 		FRDGParameterMemberMetadata (*GetGraphMember)() = nullptr;
+		const FShaderParametersMetadata* (*GetShaderStruct)() = nullptr;
 	};
 
 	template<typename Parameters, ERHIBindingType BindingType, typename Payload>
@@ -68,6 +69,7 @@ namespace Durin::RDGPrivate
 				if (!IsShaderField(Field)) continue;
 				*Out = Field.Shader;
 				if (Field.GetConstantMembers) Out->ConstantMembers = Field.GetConstantMembers();
+				if (Field.GetShaderStruct) Out->StructMetadata = Field.GetShaderStruct();
 				++Out;
 			}
 			return Result;
@@ -76,6 +78,15 @@ namespace Durin::RDGPrivate
 		return &Metadata;
 	}
 }
+
+// In a split pass/draw declaration the executing pass supplies this reference.
+#define SHADER_PARAMETER_RDG_UNIFORM_BUFFER(UniformType, MemberName) \
+	TRDGUniformBufferRef<UniformType> MemberName; \
+	static auto GetShaderParameterMemberMetadata(TShaderParameterTag<__COUNTER__>) -> FShaderParameterMemberMetadata \
+	{ \
+		return {.Name = #MemberName, .Offset = offsetof(FParameters, MemberName), .Size = sizeof(decltype(MemberName)), \
+			.ArraySize = 1, .Type = ERHIBindingType::UniformBufferDynamic, .bGraphResource = true}; \
+	}
 
 // These declarations live inside a shader class. Each field contributes one
 // record at the actual member offset in the same RDG and shader parameter object.
@@ -88,6 +99,35 @@ public: \
 		static constexpr int FirstField = __COUNTER__ + 1; \
 		static constexpr auto PassDomain = Domain; \
 		static constexpr const char* RDGStructName = GraphStructName;
+
+// Include nested resources in both layouts, preserving the shader's unprefixed names.
+#define RDG_SHADER_STRUCT_INCLUDE(ParameterOwner, MemberName) \
+	ParameterOwner::FParameters MemberName{}; \
+	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
+	{ \
+		return {.Shader = {.Name = #MemberName, .Offset = offsetof(FParameters, MemberName), .Size = sizeof(decltype(MemberName)), \
+				.Kind = EShaderParameterMemberKind::StructInclude}, \
+			.GetGraphMember = [] { return MakeRDGNestedFieldMetadata<FParameters, decltype(MemberName)>( \
+				#MemberName, offsetof(FParameters, MemberName)); }, \
+			.GetShaderStruct = &GetShaderParametersMetadataOrNull<ParameterOwner>}; \
+	}
+
+#define RDG_SHADER_UNIFORM_BUFFER_REF(UniformType, MemberName) \
+	TRDGUniformBufferRef<UniformType> MemberName; \
+	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
+	{ \
+		return {.Shader = {.Name = #MemberName, .Offset = offsetof(FParameters, MemberName), .Size = sizeof(decltype(MemberName)), \
+				.Type = ERHIBindingType::UniformBufferDynamic, .bGraphResource = true}, \
+			.GetGraphMember = [] { return WithRDGShaderBinding(MakeRDGUniformBufferMetadata<UniformType>( \
+				#MemberName, offsetof(FParameters, MemberName)), ERHIBindingType::UniformBufferDynamic); }}; \
+	}
+
+#define RDG_SHADER_CPU_FIELD(FieldType, MemberName) \
+	FieldType MemberName{}; \
+	static constexpr auto DescribeField(RDGPrivate::TShaderFieldTag<__COUNTER__>) -> RDGPrivate::FRDGShaderField \
+	{ \
+		return {.Graph = MakeRDGOpaqueMemberMetadata<FParameters, FieldType>(#MemberName, offsetof(FParameters, MemberName))}; \
+	}
 
 #define RDG_SHADER_TEXTURE_SRV(MemberName, SlangType) \
 	FRDGTextureSRVRef MemberName = nullptr; \

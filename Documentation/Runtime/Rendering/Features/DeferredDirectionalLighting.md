@@ -18,10 +18,15 @@ Deferred lighting consumes completed GBuffer/D32 and optional visibility/AO
 results before cloud composition and sorted translucency.
 
 `FDeferredLightingResources` retains the samplers, additive blend state, and local light volume geometry and states.
-Each deferred pass prepares its own shaders and pipeline descriptions and borrows the shared full-screen geometry. The
-isolated diagnostic branch declares an `RGBA16_FLOAT` graph target, finishes
-it graphics-shader-readable for capture, and leaves selected scene output
-authoritative on failure. Sky, translucency, and editor assistance are outside
+Production, isolated and volume lighting capture the selected shader references.
+During raster recording they build the pipeline initializer and use
+`ApplyCachedRenderTargets` to inherit the active attachments. Volume draws
+switch rasterizer and depth state when the selected face changes. Explicit
+attachment layouts are used for pipeline precaching.
+
+The isolated diagnostic branch clears an `RGBA16_FLOAT` color attachment.
+RDG handles the transition for subsequent readers. Diagnostic failure leaves
+the selected scene output authoritative. Sky, translucency, and editor assistance are outside
 that isolated target.
 
 Base Pass seeds Emissive into SceneColor before the sky/bootstrap load.
@@ -45,28 +50,19 @@ unavailable counters diagnose production deferred outcomes. Main, auxiliary,
 preview, thumbnail, Present, and offscreen views retain independent prepared
 inputs and sequential isolation.
 
-## Inputs and fixed ABI
+## Shader inputs
 
-The fragment shader binds three GBuffer attachments at slots 0..2. Isolated
-diagnostics additionally bind the pre-lighting SceneColor seed at slot 3;
-production omits that binding. The isolated `DeferredDirectionalLighting.LocalBuffer`
-and production `DeferredProductionLighting.LocalBuffer` Shader sets each own their
-vertex/fragment pair with distinct Shader types and matching pipeline layouts.
-Thumbnail preparation includes both sets. Their compile environments
-are separate: the production macro must not remove the isolated seed resource.
-`DeferredProductionLighting.slang` freezes that macro for both authored preparation
-and Cook, without relying on a Cook-only environment modifier.
-The isolated RDG pass declares `BasePassColor` as a color SRV for mip 0 and
-layer 0 of the pre-lighting SceneColor. A missing seed skips this diagnostic.
-Production binds SceneColor as its output attachment.
-Optional ModelData is slot 20, binding the material fallback when absent;
-only ClearCoat records use its channels. Both models call shared direct/local/IBL
-layer helpers. Remaining slots retain their indices: D32, irradiance,
-prefiltered environment, the BRDF LUT, the environment sampler, the selected
-directional-shadow array and comparison sampler, one 192-byte deferred-view
-uniform, the shared 544-byte view lighting uniform, GTAO native raw,
-native filtered, contact visibility, and full-resolution resolved inputs.
-Slot 19 reads the local-light records through a graphics RDG buffer SRV in both
+The fragment shader reads the material, normal, surface and model data
+attachments by name. Missing model data uses the material fallback. Only
+ClearCoat records use the extra channels. Both models share direct, local
+and environment lighting helpers. Isolated diagnostics also read the
+pre-lighting scene color through `BasePassColor`. A missing seed skips
+this diagnostic. Production writes scene color without reading the seed.
+`DeferredProductionLighting.slang` defines the production macro for both
+authored preparation and Cook. Each route has its own shader pair and
+pipeline layout. Thumbnail preparation includes both.
+
+The fragment shader reads the local-light records through a graphics RDG buffer SRV in both
 production and isolated lighting. Both draws bind the SRV from the executing
 pass through the shared shader parameter path. The same declaration supplies
 the graph dependency and the descriptor byte offset and size. A zero light count binds one 64-byte record from the shared
@@ -79,14 +75,19 @@ Both lighting routes select the directional shadow array and comparison sampler 
 
 Production and isolated lighting declare the contact and cloud visibility SRVs independently during graph setup. Each slot reads its producer's first color mip and layer when available. Missing producers share the white SRV used by GTAO. The corresponding enable bits track producer availability.
 
-The deferred-view uniform contains four projection rows, one view-to-world
-matrix, clear color, inverse viewport size, diagnostic identity, contact
-enabled/debug controls, and native-half diagnostic selection. Position is
-reconstructed analytically from D32. Constrained views use
+The fullscreen and volume passes reference the same RDG `View` uniform buffer
+as geometry. Its `ViewToClip` projection, translated `ViewToWorld` transform,
+viewport bounds and reciprocal size support analytic position reconstruction
+from D32. Isolated lighting also uses the view clear color. Constrained views use
 the centered fitted viewport for GBuffer, deferred, and forward drawing; the
 shader derives viewport-local NDC while loading absolute attachment pixels.
 This prevents letterbox regions or an earlier same-size view from becoming
 valid lighting inputs.
+
+Only fullscreen lighting binds the 32-byte `FDeferredLightingUniform`. It holds
+the standard deferred light boundary, shadow and visibility controls, AO
+downsample factor and diagnostic modes. Isolated lighting uses the full grid.
+The volume pass binds the shared view and individual light uniforms.
 
 Missing environment resources bind the same black cube/black LUT fallback as
 forward. Missing or disabled shadow input uses a complete fallback binding and
@@ -111,8 +112,20 @@ BRDF calls, point/spot inverse-square and range/cone attenuation, split-sum
 environment evaluation, and final direct + environment + emissive composition.
 Production splits the visible local lights at `StandardDeferredStart`. The
 volume pass reads the selected scene lights and their world-space bounds
-during graph construction. It stores camera-relative parameters in each draw.
-The fullscreen shader evaluates grid indices below this boundary. It stops at
+during graph construction. `FSceneRenderer::AddLightingPasses` checks the
+view's graph inputs before registering the hybrid bootstrap, fullscreen
+lighting and optional volume pass in that order. Missing inputs skip all
+three passes for that view in the shared family graph. The fullscreen
+and volume passes each prepare their own RDG parameters and draw state.
+Both load scene color. Only the volume pass binds read-only depth and
+prepares per-light draws, and only when the standard deferred range is nonempty.
+
+`FViewInfo::Observation` owns the GPU timing queries for each view. Scene
+color timing starts at bootstrap and deferred lighting timing starts at the
+fullscreen pass. Both end after the final lighting draw. Each interval can
+be sampled independently without adding passes to the graph.
+
+The fullscreen shader evaluates grid indices below `StandardDeferredStart`. It stops at
 the first index outside that range because each cell lists indices in ascending
 order. Standard deferred adds each remaining light to HDR with an indexed draw.
 The default volume path starts at zero. The clustered path starts volume draws
@@ -123,8 +136,12 @@ hardware depth test (near-or-equal under the view's depth convention). Near-plan
 intersections, inside views and orthographic projections use exit faces with depth
 testing disabled. The fragment shader reconstructs the receiver from SceneDepth and the view
 rectangle, tests the physical radius, and adds RGB while preserving destination alpha.
-A nonempty volume range requires the pass to sample SceneDepth while binding
-the same D32 subresource as its read-only depth attachment. Forward surfaces
+The fullscreen `Scene.ProductionDeferred` pass samples depth without a depth
+attachment. A nonempty standard deferred range adds one `Scene.DeferredLightVolumes`
+raster pass that loads scene color and accumulates all volume draws. It shares
+the fullscreen view constants, sets its own viewport and scissor, and reads
+only the GBuffer and scene depth. The same D32 subresource serves as a sampled
+texture and read-only depth attachment. Forward surfaces
 and isolated lighting use the complete grid independently of the production
 split. Forward and deferred both use
 `Lighting/DirectionalShadow.slang` for shadow reception. The GBuffer changes

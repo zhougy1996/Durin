@@ -1052,6 +1052,7 @@ namespace Durin
 				return HDR;
 			};
 			const auto Dark = CaptureHDR(false);
+			EXPECT_FALSE(HasPass("Scene.DeferredLightVolumes"));
 			ASSERT_EQ(Dark.size(), 96u * 64u * 8u);
 			const auto CompareHDR = [&](const char* Name, const FByteBuffer& Reference, const FByteBuffer& Volume, uint32 Tolerance) {
 				SCOPED_TRACE(Name);
@@ -1092,6 +1093,7 @@ namespace Durin
 				const auto Reference = CaptureHDR(true);
 				EXPECT_TRUE(HasPass("Scene.LightGridInjection"));
 				const auto Volume = CaptureHDR(false);
+				Tests::ExpectLivePass(GraphCaptures.back(), "Scene.DeferredLightVolumes");
 				EXPECT_FALSE(HasPass("Scene.LightGridInjection"));
 				CompareHDR(Name, Reference, Volume, 2);
 				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Point);
@@ -1110,8 +1112,10 @@ namespace Durin
 						.InnerConeAngle = 15, .OuterConeAngle = OuterAngle});
 				ASSERT_TRUE(Spot);
 				const auto Clustered = CaptureHDR(true);
+				EXPECT_FALSE(HasPass("Scene.DeferredLightVolumes"));
 				EXPECT_TRUE(HasPass("Scene.LightGridInjection"));
 				const auto Volume = CaptureHDR(false);
+				Tests::ExpectLivePass(GraphCaptures.back(), "Scene.DeferredLightVolumes");
 				EXPECT_FALSE(HasPass("Scene.LightGridInjection"));
 				CompareHDR(Name, Clustered, Volume, 2);
 				FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Spot);

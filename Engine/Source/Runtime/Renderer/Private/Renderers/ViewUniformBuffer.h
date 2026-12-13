@@ -21,6 +21,8 @@ namespace Durin
 			FMatrix4f WorldToClip{1.0f};
 			FVector4f WorldOriginHigh{0.0f};
 			FVector4f WorldOriginLow{0.0f};
+			FMatrix4f ViewToClip{1.0f};
+			FVector4f ClearColor{0.0f};
 		};
 	}
 
@@ -37,7 +39,8 @@ namespace Durin
 	auto MakeViewUniformMetadata(const char* Name, uint32 Offset)
 	{
 		static_assert(std::is_same_v<T, FViewUniformBufferRef>);
-		return MakeRDGUniformBufferMetadata<FViewUniformShaderParameters>(Name, Offset);
+		return WithRDGShaderBinding(MakeRDGUniformBufferMetadata<FViewUniformShaderParameters>(Name, Offset),
+			ERHIBindingType::UniformBufferDynamic);
 	}
 
 	auto CreateViewUniformBuffer(FRDGBuilder& Graph, const FSceneView& View, bool bLighting, FRDGBufferSRVRef WaterData) -> FViewUniformBufferRef;

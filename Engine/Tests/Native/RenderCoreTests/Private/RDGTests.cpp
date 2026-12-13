@@ -3950,6 +3950,46 @@ namespace Durin
 		EXPECT_EQ(Data.back(), &Values.RenderTargets.DepthStencil);
 	}
 
+	TEST_F(FRDGTests, ShaderUniformBindingPreservesNestedGraphUses)
+	{
+		struct FUniform
+		{
+			FRDGTextureParameter Input;
+			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+			{
+				static constexpr std::array Members{
+					MakeRDGTextureReadMetadata<FUniform, decltype(Input)>("Input", offsetof(FUniform, Input))};
+				static const auto Metadata = MakeInlineRDGParametersMetadata<FUniform>("FUniform", Members, true);
+				return &Metadata;
+			}
+		};
+		struct FPass
+		{
+			TRDGUniformBufferRef<FUniform> View;
+			static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+			{
+				static const std::array Members{WithRDGShaderBinding(
+					MakeRDGUniformBufferMetadata<FUniform>("View", offsetof(FPass, View)), ERHIBindingType::UniformBufferDynamic)};
+				static const auto Metadata = MakeInlineRDGParametersMetadata<FPass>("FPass", Members);
+				return &Metadata;
+			}
+		};
+
+		const auto* Layout = GetRDGParameterLayout<FPass>();
+		ASSERT_EQ(Layout->ResourceUniformPaths.size(), 1u);
+		ASSERT_EQ(Layout->Elements.size(), 1u);
+		EXPECT_EQ(Layout->TextureElements.size(), 1u);
+		std::array Resources{FShaderParameterBinding{.Name = "View", .Type = ERHIBindingType::UniformBufferDynamic,
+			.ArraySize = 1, .bGraphResource = true}};
+		const auto Join = MakeTestShaderBindings(Resources).GetRDGLayoutBindings(*Layout);
+		ASSERT_TRUE(Join);
+		ASSERT_EQ((*Join)->size(), 1u);
+		ASSERT_LT((*Join)->front(), Layout->Leaves.size());
+		EXPECT_NE(Layout->Leaves[(*Join)->front()].Metadata->ReadUniform, nullptr);
+		Resources[0].Type = ERHIBindingType::StorageBuffer;
+		EXPECT_FALSE(MakeTestShaderBindings(Resources).GetRDGLayoutBindings(*Layout));
+	}
+
 	TEST_F(FRDGTests, ParameterViewSkipsAbsentUniformsAndChecksGraphOwnership)
 	{
 		struct FUniform

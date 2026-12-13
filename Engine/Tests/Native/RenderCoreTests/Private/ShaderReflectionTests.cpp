@@ -1142,7 +1142,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		ASSERT_EQ(Output.CompiledShaders.size(), 2u);
 		const FShaderCode& Fragment = Output.CompiledShaders[1];
 		EXPECT_EQ(GetSpirvOutputLocations(Fragment), (std::set<uint32>{0}));
-		ASSERT_EQ(Fragment.Reflection.ResourceBindings.size(), 21u);
+		ASSERT_EQ(Fragment.Reflection.ResourceBindings.size(), 22u);
 		ExpectResource(Fragment, "GBufferModelData", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
 		for (uint32 Index = 0; Index <= 7; ++Index)
 		{
@@ -1157,6 +1157,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		ExpectResource(Fragment, "DirectionalShadowTexture", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "DirectionalShadowSampler", ERHIBindingType::Sampler, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "View", ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
+		ExpectResource(Fragment, "Deferred", ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "Lighting", ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "GroundTruthAmbientOcclusionRaw", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "GroundTruthAmbientOcclusionFiltered", ERHIBindingType::Texture, EShaderStageFlags::Fragment);

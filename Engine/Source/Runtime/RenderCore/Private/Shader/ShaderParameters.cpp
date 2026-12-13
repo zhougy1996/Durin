@@ -75,6 +75,7 @@ namespace Durin
 			{
 			case ERHIBindingType::UniformBuffer:
 			case ERHIBindingType::UniformBufferDynamic:
+				requiref(!Binding.bGraphResource, "RDG uniform buffer '{}' requires pass parameters", Binding.Name);
 				AppendBindingElements<FRHIUniformBufferRange>(Binding, Bytes, Resources);
 				break;
 			case ERHIBindingType::StorageBuffer:
@@ -127,7 +128,15 @@ namespace Durin
 						Scope.GetPassName(), Leaf.Path, ArrayElement, ShaderName, Binding.Name);
 					return Resource;
 				};
-				if (Member.Kind == ERDGParameterMemberKind::TextureSRV || Member.Kind == ERDGParameterMemberKind::TextureUAV)
+				if (Member.ReadUniform)
+				{
+					auto* Uniform = RDGPrivate::GetUniformBufferRHI(Member.ReadUniform(ElementData));
+					requiref(Uniform && Uniform->GetSize(), "Render graph pass '{}' has no uniform buffer for '{}' in shader '{}'",
+						Scope.GetPassName(), Leaf.Path, ShaderName);
+					Parameter.Resource = Uniform;
+					Parameter.Size = Uniform->GetSize();
+				}
+				else if (Member.Kind == ERDGParameterMemberKind::TextureSRV || Member.Kind == ERDGParameterMemberKind::TextureUAV)
 				{
 					const FRDGTextureView* View = Member.Kind == ERDGParameterMemberKind::TextureSRV
 						? static_cast<const FRDGTextureView*>(ReadWrapper.template operator()<FRDGTextureSRVRef>())
@@ -292,7 +301,7 @@ namespace Durin
 		{
 			if (RetainedLeaves[Binding.LeafIndex]) continue;
 			const auto& Leaf = Layout.Leaves[Binding.LeafIndex];
-			if (!Leaf.UniformPath.empty()) continue; // Shared uniform buffers are immutable.
+			if (Leaf.Metadata->ReadUniform || !Leaf.UniformPath.empty()) continue; // Shared uniform buffers are immutable.
 			const auto Clear = [&]<typename Resource>() {
 				std::fill_n(reinterpret_cast<Resource*>(Bytes + Leaf.Offset), Leaf.Metadata->ArraySize, Resource{});
 			};

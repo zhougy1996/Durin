@@ -173,14 +173,8 @@ namespace Durin::RenderTargetLayouts
 	{
 		FRHIRenderTargetLayout Layout;
 		Layout.NumColorRenderTargets = 1;
-		Layout.ColorAttachments[0].RenderTarget = MakeColorAttachment(
-			EPixelFormat::RGBA16_FLOAT,
-			ERHIRenderTargetLoadAction::Clear,
-			ERHITextureLayout::Undefined,
-			ERHIAccess::None,
-			ERHITextureLayout::ShaderReadOnly,
-			ERHIAccess::GraphicsShaderRead
-		);
+		Layout.ColorAttachments[0].RenderTarget = MakeRDGAttachmentLayout(
+			EPixelFormat::RGBA16_FLOAT, ERHIAccess::ColorAttachmentReadWrite, ERHIRenderTargetLoadAction::Clear);
 		return Layout;
 	}
 

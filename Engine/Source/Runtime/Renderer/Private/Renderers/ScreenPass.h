@@ -60,12 +60,22 @@ namespace Durin::RendererPrivate
 		Commands.DrawIndexed(3, 0, 0);
 	}
 
-	template<typename PixelShaderType>
+	template<typename PixelShaderType, typename VertexShaderType>
+		requires CRDGParameters<typename PixelShaderType::FParameters>
+	void DrawScreenPass(FRHICommandListImmediate& Commands, const FFullscreenGeometryResources& Geometry,
+		const FSceneViewRect& OutputRect, const TPreparedFullscreenPass<PixelShaderType, VertexShaderType>& Draw,
+		const typename PixelShaderType::FParameters& Parameters)
+	{
+		DrawScreenPass(Commands, Geometry, OutputRect, Draw.Pipeline,
+			[&] { SetShaderParameters(Commands, Draw.FragmentShader, Parameters); });
+	}
+
+	template<typename PixelShaderType, typename VertexShaderType>
 		requires CRDGParameters<typename PixelShaderType::FParameters>
 	auto AddFullscreenPass(FRDGBuilder& Graph, std::string_view Name,
 		TRDGParametersRef<typename PixelShaderType::FParameters>& Parameters,
 		const FFullscreenGeometryResources& Geometry,
-		const TPreparedFullscreenPass<PixelShaderType>& Draw,
+		const TPreparedFullscreenPass<PixelShaderType, VertexShaderType>& Draw,
 		const FSceneViewRect& OutputRect)
 		-> FRDGPassHandle
 	{
@@ -73,8 +83,7 @@ namespace Durin::RendererPrivate
 		return Graph.AddRasterPass(Name, Parameters,
 			[&Geometry, Draw, OutputRect](
 				FRHICommandListImmediate& Commands, const typename PixelShaderType::FParameters& P) {
-				DrawScreenPass(Commands, Geometry, OutputRect, Draw.Pipeline,
-					[&] { SetShaderParameters(Commands, Draw.FragmentShader, P); });
+				DrawScreenPass(Commands, Geometry, OutputRect, Draw, P);
 			});
 	}
 }

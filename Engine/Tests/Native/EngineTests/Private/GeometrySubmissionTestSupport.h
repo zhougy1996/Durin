@@ -278,6 +278,8 @@ struct MaterialViewUniform
     float4x4 WorldToClip;
     float4 WorldOriginHigh;
     float4 WorldOriginLow;
+    float4x4 ViewToClip;
+    float4 ClearColor;
 };
 
 struct MaterialPrimitiveUniform

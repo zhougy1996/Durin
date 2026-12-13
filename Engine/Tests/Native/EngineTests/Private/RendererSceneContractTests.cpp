@@ -229,193 +229,201 @@ static_assert(std::is_move_assignable_v<Durin::FSceneViewStateOwner>);
 TEST(FRendererSceneContractTests, DeferredLightingResolvesDeclaredAliasesAndFailedOptionalProducersLocally)
 {
 	using namespace Durin;
-	for (const bool bProduction : {false, true})
-		for (const auto [bContact, bOptionalProducers] : {std::pair{false, false}, std::pair{false, true},
-			std::pair{true, false}, std::pair{true, true}})
+	for (const auto [bContact, bOptionalProducers] : {std::pair{false, false}, std::pair{false, true},
+		std::pair{true, false}, std::pair{true, true}})
+	{
+		FRHICommandListExecutor Executor;
+		FRDGBuilder Graph;
+		Graph.BeginCapture();
+		Graph.Configure({.bEnablePassCulling = true});
+		std::vector<FTextureRHIRef> Textures;
+		const auto Import = [&](const char* Name, bool bDepth = false, uint16 Layers = 1) {
+			const auto Format = bDepth ? EPixelFormat::D32 : EPixelFormat::RGBA8_UNORM;
+			auto Desc = Layers > 1 ? FRHITextureCreateDesc::Create2DArray(Name).SetExtent(8).SetArraySize(Layers).SetFormat(Format)
+				: FRHITextureCreateDesc::Create2D(Name, 8, 8, Format);
+			auto Texture = MakeRefCount<FRHITexture>(Desc.SetFlags(ETextureCreateFlags::ShaderResource));
+			Textures.push_back(Texture);
+			return Graph.RegisterExternalTexture(Texture, Name, ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+		};
+		auto Parameters = Graph.AllocParameters<FDeferredDirectionalLightingPassResources>();
+		FGBufferTextures Attachments{};
+		for (size_t Index = 0; Index < Attachments.Colors.size(); ++Index)
 		{
-			FRHICommandListExecutor Executor;
-			FRDGBuilder Graph;
-			Graph.BeginCapture();
-			Graph.Configure({.bEnablePassCulling = true});
-			std::vector<FTextureRHIRef> Textures;
-			const auto Import = [&](const char* Name, bool bDepth = false, uint16 Layers = 1) {
-				const auto Format = bDepth ? EPixelFormat::D32 : EPixelFormat::RGBA8_UNORM;
-				auto Desc = Layers > 1 ? FRHITextureCreateDesc::Create2DArray(Name).SetExtent(8).SetArraySize(Layers).SetFormat(Format)
-					: FRHITextureCreateDesc::Create2D(Name, 8, 8, Format);
-				auto Texture = MakeRefCount<FRHITexture>(Desc.SetFlags(ETextureCreateFlags::ShaderResource));
-				Textures.push_back(Texture);
-				return Graph.RegisterExternalTexture(Texture, Name, ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-			};
-			auto Parameters = Graph.AllocParameters<FDeferredDirectionalLightingPassResources>();
-			FGBufferTextures Attachments{};
-			for (size_t Index = 0; Index < Attachments.Colors.size(); ++Index)
-			{
-				const auto Name = "GBuffer" + std::to_string(Index);
-				Attachments.Colors[Index] = Import(Name.c_str());
-			}
-			const auto Seed = Import("BasePassColor");
-			const auto SeedView = bProduction ? nullptr : Graph.CreateSRV(Seed, {ERHITextureAspect::Color, 0, 1, 0, 1});
-			const auto Depth = Import("Depth", true);
-			const auto White = Import("White");
-			const auto ShadowArray = Import("ShadowArray", true, 3);
-			const auto ImportCube = [&](const char* Name) {
-				auto Cube = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::CreateCube(Name).SetExtent(8).SetNumMips(3)
-					.SetFormat(EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::ShaderResource));
-				Textures.push_back(Cube);
-				return Graph.RegisterExternalTexture(Cube, Name, ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-			};
-			const auto Cube = ImportCube("Irradiance");
-			const auto Black = Import("Black");
-			FAmbientOcclusionGraphOutput AO;
-			const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
-			const auto WhiteView = Graph.CreateSRV(White, ColorRange);
-			const auto Contact = bContact ? Import("ContactVisibility") : nullptr;
-			const auto Cloud = bOptionalProducers ? Import("CloudShadowVisibility") : nullptr;
-			Parameters->Visibility = CreateDeferredVisibilityParameters(Graph, Contact, Cloud, WhiteView);
-			AO.Filtered = Graph.CreateSRV(Import("FilteredAO"), ColorRange);
-			if (bOptionalProducers)
-			{
-				AO.RawDiagnostic = Graph.CreateSRV(Import("RawDiagnosticAO"), ColorRange);
-				AO.Selector = Graph.CreateSRV(Import("AOSelector"), ColorRange);
-				AO.Resolved = Graph.CreateSRV(Import("ResolvedAO"), ColorRange);
-			}
-			const auto Prefiltered = bOptionalProducers ? ImportCube("Prefiltered") : Cube;
-			const FRHITextureSubresourceRange CubeRange{ERHITextureAspect::Color, 0, 3, 0, 6};
-			const auto PrefilteredRange = bContact ? FRHITextureSubresourceRange{ERHITextureAspect::Color, 1, 2, 0, 6} : CubeRange;
-			Parameters->Environment = CreateDeferredEnvironmentParameters(Graph, {
-				.Irradiance = {Cube, CubeRange}, .Prefiltered = {Prefiltered, PrefilteredRange}, .BrdfLut = {Black, ColorRange}});
-			if (bOptionalProducers) Attachments.ModelData = Import("ModelData");
-			Parameters->GBuffer = CreateDeferredGBufferSRVs(Graph, Attachments, Depth);
-			const auto Cascades = bOptionalProducers ? Import("Cascades", true, 4) : nullptr;
-			const auto ShadowSampler = MakeRefCount<FRHISampler>();
-			const auto FallbackSampler = MakeRefCount<FRHISampler>();
-			Parameters->Shadow = CreateDeferredShadowParameters(Graph, Cascades, ShadowArray,
-				ShadowSampler.GetReference(), FallbackSampler.GetReference());
-			Parameters->AmbientOcclusion = CreateDeferredAOParameters(AO, WhiteView);
-			auto Disabled = Graph.AllocParameters<FDeferredAOParameters>();
-			Disabled.Get() = CreateDeferredAOParameters({}, WhiteView);
-			const auto DisabledPass = Graph.AddPass("Lighting.WithoutAO", ERDGPassType::Graphics, Disabled,
-				[&](FRHICommandListImmediate&, const FDeferredAOParameters& P) {
-					EXPECT_FALSE(P.bEnabled);
-					EXPECT_FALSE(P.bHalfResolution);
-					ASSERT_TRUE(P.Bindings.GroundTruthAmbientOcclusionRaw);
-					EXPECT_EQ(P.Bindings.GroundTruthAmbientOcclusionRaw->Texture, White);
-					EXPECT_TRUE(P.Bindings.GroundTruthAmbientOcclusionRaw->GetRHI());
-					EXPECT_EQ(P.Bindings.GroundTruthAmbientOcclusionFiltered, P.Bindings.GroundTruthAmbientOcclusionRaw);
-					EXPECT_EQ(P.Bindings.GroundTruthAmbientOcclusionResolved, P.Bindings.GroundTruthAmbientOcclusionRaw);
-					EXPECT_EQ(P.Bindings.GroundTruthAmbientOcclusionSelector, P.Bindings.GroundTruthAmbientOcclusionRaw);
-				});
-			Graph.MarkPassRoot(DisabledPass);
-			const auto Consumer = Graph.AddPass("Lighting", ERDGPassType::Graphics, Parameters,
-				[&](FRHICommandListImmediate&, const FDeferredDirectionalLightingPassResources& Pass) {
-					FSceneView View;
-					FSceneViewRenderOptions Options;
-					Options.DeferredDirectionalDebugMode = EDeferredDirectionalDebugMode::Disabled;
-					const auto Select = [&](const FDeferredDirectionalLightingPassResources& Inputs) {
-						if (bProduction) return SelectDeferredLightingResources(Inputs, View, {});
-						return SelectDeferredLightingResources(FDeferredDirectionalLightingPassParameters{
-							.Inputs = Inputs, .BasePass = {SeedView}}, View, Options, {});
-					};
-					const auto Selected = Select(Pass);
-					ASSERT_TRUE(Selected);
-					const auto& Views = Selected->GBuffer;
-					const std::array ColorViews{Views.GBufferMaterial, Views.GBufferNormals, Views.GBufferSurface, Views.GBufferModelData};
-					for (size_t Index = 0; Index < ColorViews.size(); ++Index)
-					{
-						const auto* Native = ColorViews[Index]->GetRHI();
-						ASSERT_TRUE(Native);
-						EXPECT_EQ(Native->GetDesc().Range, ColorRange);
-						EXPECT_EQ(Native->GetTexture(), Index < 3 ? Textures[Index].GetReference() :
-							Pass.GBuffer.GBufferModelData->GetParentRHI());
-					}
-					EXPECT_EQ(Views.GBufferModelData->Texture, Attachments.ModelData ? Attachments.ModelData : Attachments.Colors[0]);
-					EXPECT_EQ(Views.GBufferModelData == Views.GBufferMaterial, !bOptionalProducers);
-					ASSERT_TRUE(Views.SceneDepth->GetRHI());
-					EXPECT_EQ(Views.SceneDepth->GetRHI()->GetTexture(), Textures[4].GetReference());
-					EXPECT_EQ(Views.SceneDepth->GetRHI()->GetDesc().Range, (FRHITextureSubresourceRange{ERHITextureAspect::Depth, 0, 1, 0, 1}));
-					const auto& Environment = Selected->Environment;
-					const auto* IrradianceView = Environment.EnvironmentIrradiance->GetRHI();
-					const auto* PrefilteredView = Environment.EnvironmentPrefiltered->GetRHI();
-					const auto* BrdfView = Environment.EnvironmentBrdfLut->GetRHI();
-					ASSERT_TRUE(IrradianceView);
-					ASSERT_TRUE(PrefilteredView);
-					ASSERT_TRUE(BrdfView);
-					EXPECT_EQ(IrradianceView->GetTexture(), Textures[7].GetReference());
-					EXPECT_EQ(Environment.EnvironmentPrefiltered->Texture, Prefiltered);
-					EXPECT_EQ(PrefilteredView->GetTexture() == IrradianceView->GetTexture(), !bOptionalProducers);
-					EXPECT_EQ(IrradianceView->GetDesc().Dimension, ERHITextureViewDimension::TextureCube);
-					EXPECT_EQ(IrradianceView->GetDesc().Range, CubeRange);
-					EXPECT_EQ(PrefilteredView->GetDesc().Dimension, ERHITextureViewDimension::TextureCube);
-					EXPECT_EQ(PrefilteredView->GetDesc().Range, PrefilteredRange);
-					EXPECT_EQ(BrdfView->GetTexture(), Textures[8].GetReference());
-					EXPECT_EQ(BrdfView->GetDesc().Dimension, ERHITextureViewDimension::Texture2D);
-					EXPECT_EQ(BrdfView->GetDesc().Range, ColorRange);
-					const auto& Shadow = Selected->Shadow;
-					EXPECT_EQ(Shadow.bEnabled, bOptionalProducers);
-					EXPECT_EQ(Shadow.Bindings.DirectionalShadowSampler, bOptionalProducers ? ShadowSampler.GetReference() : FallbackSampler.GetReference());
-					ASSERT_TRUE(Shadow.Bindings.DirectionalShadowTexture);
-					EXPECT_EQ(Shadow.Bindings.DirectionalShadowTexture->Texture, Cascades ? Cascades : ShadowArray);
-					const auto* ShadowView = Shadow.Bindings.DirectionalShadowTexture->GetRHI();
-					ASSERT_TRUE(ShadowView);
-					EXPECT_EQ(ShadowView->GetDesc().Range, (FRHITextureSubresourceRange{ERHITextureAspect::Depth, 0, 1, 0,
-						bOptionalProducers ? 4u : 3u}));
-					const auto& Visibility = Selected->Visibility;
-					ASSERT_TRUE(Visibility.Bindings.ContactVisibility);
-					ASSERT_TRUE(Visibility.Bindings.VolumetricCloudVisibility);
-					EXPECT_EQ(Visibility.Bindings.ContactVisibility->Texture, Contact ? Contact : White);
-					EXPECT_EQ(Visibility.Bindings.VolumetricCloudVisibility->Texture, Cloud ? Cloud : White);
-					EXPECT_EQ(Visibility.Bindings.ContactVisibility == WhiteView, !bContact);
-					EXPECT_EQ(Visibility.Bindings.VolumetricCloudVisibility == WhiteView, !bOptionalProducers);
-					for (const auto* SRV : {Visibility.Bindings.ContactVisibility, Visibility.Bindings.VolumetricCloudVisibility})
-					{
-						ASSERT_TRUE(SRV->GetRHI());
-						EXPECT_EQ(SRV->GetRHI()->GetDesc().Range, ColorRange);
-					}
-					const auto& Fields = Selected->AmbientOcclusion;
-					EXPECT_TRUE(Fields.bEnabled);
-					EXPECT_EQ(Fields.bHalfResolution, bOptionalProducers);
-					EXPECT_EQ(Fields.Bindings.GroundTruthAmbientOcclusionFiltered, AO.Filtered);
-					EXPECT_EQ(Fields.Bindings.GroundTruthAmbientOcclusionRaw, AO.RawDiagnostic ? AO.RawDiagnostic : AO.Filtered);
-					EXPECT_EQ(Fields.Bindings.GroundTruthAmbientOcclusionResolved, AO.Resolved ? AO.Resolved : AO.Filtered);
-					ASSERT_TRUE(Fields.Bindings.GroundTruthAmbientOcclusionSelector);
-					EXPECT_EQ(Fields.Bindings.GroundTruthAmbientOcclusionSelector->Texture, AO.Selector ? AO.Selector->Texture : White);
-					for (const auto* View : {Fields.Bindings.GroundTruthAmbientOcclusionRaw, Fields.Bindings.GroundTruthAmbientOcclusionFiltered,
-						Fields.Bindings.GroundTruthAmbientOcclusionResolved, Fields.Bindings.GroundTruthAmbientOcclusionSelector})
-					{
-						ASSERT_TRUE(View->GetRHI());
-						EXPECT_EQ(View->GetRHI()->GetDesc().Range, ColorRange);
-					}
-					EXPECT_EQ(Visibility.bContactEnabled, bContact);
-					View.Settings.DirectionalShadow.bShowContactDebug = true;
-					const auto WithContact = Select(Pass);
-					ASSERT_TRUE(WithContact);
-					EXPECT_EQ(WithContact->Visibility.Bindings.ContactVisibility, Visibility.Bindings.ContactVisibility);
-					EXPECT_EQ(WithContact->bContactVisibilityDebug, bContact);
-					EXPECT_EQ(Visibility.bCloudEnabled, bOptionalProducers);
-					for (const auto Member : {&FDeferredGBufferParameters::GBufferMaterial, &FDeferredGBufferParameters::GBufferNormals,
-						&FDeferredGBufferParameters::GBufferSurface, &FDeferredGBufferParameters::SceneDepth})
-					{
-						auto Incomplete = Pass;
-						Incomplete.GBuffer.*Member = nullptr;
-						EXPECT_FALSE(Select(Incomplete));
-					}
-					EXPECT_FALSE(SelectDeferredLightingResources(FDeferredDirectionalLightingPassParameters{.Inputs = Pass}, View, Options, {}));
-				});
-			Graph.MarkPassRoot(Consumer);
-			Graph.Execute(Executor.GetImmediateCommandList());
-
-			const auto Capture = Graph.Capture();
-			for (std::string_view Name : {"GBufferMaterial", "GBufferNormals", "GBufferSurface", "GBufferModelData", "SceneDepth"})
-			{
-				const auto Field = std::ranges::find(Capture.Parameters, Name, &FRDGParameterCapture::ShaderBindingName);
-				ASSERT_NE(Field, Capture.Parameters.end()) << Name;
-				EXPECT_EQ(Field->Kind, ERDGParameterMemberKind::TextureSRV);
-				EXPECT_EQ(Field->ShaderBindingType, ERHIBindingType::Texture);
-				EXPECT_EQ(Field->Access, ERHIAccess::GraphicsShaderRead);
-				EXPECT_EQ(Field->TextureRange, (FRHITextureSubresourceRange{
-					Name == "SceneDepth" ? ERHITextureAspect::Depth : ERHITextureAspect::Color, 0, 1, 0, 1}));
-			}
+			const auto Name = "GBuffer" + std::to_string(Index);
+			Attachments.Colors[Index] = Import(Name.c_str());
 		}
+		const auto Depth = Import("Depth", true);
+		const auto White = Import("White");
+		const auto ShadowArray = Import("ShadowArray", true, 3);
+		const auto ImportCube = [&](const char* Name) {
+			auto Cube = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::CreateCube(Name).SetExtent(8).SetNumMips(3)
+				.SetFormat(EPixelFormat::RGBA8_UNORM).SetFlags(ETextureCreateFlags::ShaderResource));
+			Textures.push_back(Cube);
+			return Graph.RegisterExternalTexture(Cube, Name, ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+		};
+		const auto Cube = ImportCube("Irradiance");
+		const auto Black = Import("Black");
+		FAmbientOcclusionGraphOutput AO;
+		const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
+		const auto WhiteView = Graph.CreateSRV(White, ColorRange);
+		const auto Contact = bContact ? Import("ContactVisibility") : nullptr;
+		const auto Cloud = bOptionalProducers ? Import("CloudShadowVisibility") : nullptr;
+		Parameters->Visibility = CreateDeferredVisibilityParameters(Graph, Contact, Cloud, WhiteView);
+		AO.Filtered = Graph.CreateSRV(Import("FilteredAO"), ColorRange);
+		if (bOptionalProducers)
+		{
+			AO.RawDiagnostic = Graph.CreateSRV(Import("RawDiagnosticAO"), ColorRange);
+			AO.Selector = Graph.CreateSRV(Import("AOSelector"), ColorRange);
+			AO.Resolved = Graph.CreateSRV(Import("ResolvedAO"), ColorRange);
+		}
+		const auto Prefiltered = bOptionalProducers ? ImportCube("Prefiltered") : Cube;
+		const FRHITextureSubresourceRange CubeRange{ERHITextureAspect::Color, 0, 3, 0, 6};
+		const auto PrefilteredRange = bContact ? FRHITextureSubresourceRange{ERHITextureAspect::Color, 1, 2, 0, 6} : CubeRange;
+		Parameters->Environment = CreateDeferredEnvironmentParameters(Graph, {
+			.Irradiance = {Cube, CubeRange}, .Prefiltered = {Prefiltered, PrefilteredRange}, .BrdfLut = {Black, ColorRange}});
+		if (bOptionalProducers) Attachments.ModelData = Import("ModelData");
+		Parameters->GBuffer = CreateDeferredGBufferSRVs(Graph, Attachments, Depth);
+		const auto Cascades = bOptionalProducers ? Import("Cascades", true, 4) : nullptr;
+		const auto ShadowSampler = MakeRefCount<FRHISampler>();
+		const auto FallbackSampler = MakeRefCount<FRHISampler>();
+		Parameters->Shadow = CreateDeferredShadowParameters(Graph, Cascades, ShadowArray,
+			ShadowSampler.GetReference(), FallbackSampler.GetReference());
+		Parameters->AmbientOcclusion = CreateDeferredAOParameters(AO, WhiteView);
+		auto Disabled = Graph.AllocParameters<FDeferredAOParameters>();
+		Disabled.Get() = CreateDeferredAOParameters({}, WhiteView);
+		const auto DisabledPass = Graph.AddPass("Lighting.WithoutAO", ERDGPassType::Graphics, Disabled,
+			[&](FRHICommandListImmediate&, const FDeferredAOParameters& P) {
+				EXPECT_FALSE(P.bEnabled);
+				EXPECT_FALSE(P.bHalfResolution);
+				ASSERT_TRUE(P.GroundTruthAmbientOcclusionRaw);
+				EXPECT_EQ(P.GroundTruthAmbientOcclusionRaw->Texture, White);
+				EXPECT_TRUE(P.GroundTruthAmbientOcclusionRaw->GetRHI());
+				EXPECT_EQ(P.GroundTruthAmbientOcclusionFiltered, P.GroundTruthAmbientOcclusionRaw);
+				EXPECT_EQ(P.GroundTruthAmbientOcclusionResolved, P.GroundTruthAmbientOcclusionRaw);
+				EXPECT_EQ(P.GroundTruthAmbientOcclusionSelector, P.GroundTruthAmbientOcclusionRaw);
+			});
+		Graph.MarkPassRoot(DisabledPass);
+		const auto Consumer = Graph.AddPass("Lighting", ERDGPassType::Graphics, Parameters,
+			[&](FRHICommandListImmediate&, const FDeferredDirectionalLightingPassResources& Pass) {
+				ASSERT_TRUE(Pass.GBuffer.IsComplete());
+				const auto& Views = Pass.GBuffer;
+				const std::array ColorViews{Views.GBufferMaterial, Views.GBufferNormals, Views.GBufferSurface, Views.GBufferModelData};
+				for (size_t Index = 0; Index < ColorViews.size(); ++Index)
+				{
+					const auto* Native = ColorViews[Index]->GetRHI();
+					ASSERT_TRUE(Native);
+					EXPECT_EQ(Native->GetDesc().Range, ColorRange);
+					EXPECT_EQ(Native->GetTexture(), Index < 3 ? Textures[Index].GetReference() :
+						Pass.GBuffer.GBufferModelData->GetParentRHI());
+				}
+				EXPECT_EQ(Views.GBufferModelData->Texture, Attachments.ModelData ? Attachments.ModelData : Attachments.Colors[0]);
+				EXPECT_EQ(Views.GBufferModelData == Views.GBufferMaterial, !bOptionalProducers);
+				ASSERT_TRUE(Views.SceneDepth->GetRHI());
+				EXPECT_EQ(Views.SceneDepth->GetRHI()->GetTexture(), Textures[3].GetReference());
+				EXPECT_EQ(Views.SceneDepth->GetRHI()->GetDesc().Range, (FRHITextureSubresourceRange{ERHITextureAspect::Depth, 0, 1, 0, 1}));
+				const auto& Environment = Pass.Environment;
+				const auto* IrradianceView = Environment.EnvironmentIrradiance->GetRHI();
+				const auto* PrefilteredView = Environment.EnvironmentPrefiltered->GetRHI();
+				const auto* BrdfView = Environment.EnvironmentBrdfLut->GetRHI();
+				ASSERT_TRUE(IrradianceView);
+				ASSERT_TRUE(PrefilteredView);
+				ASSERT_TRUE(BrdfView);
+				EXPECT_EQ(IrradianceView->GetTexture(), Textures[6].GetReference());
+				EXPECT_EQ(Environment.EnvironmentPrefiltered->Texture, Prefiltered);
+				EXPECT_EQ(PrefilteredView->GetTexture() == IrradianceView->GetTexture(), !bOptionalProducers);
+				EXPECT_EQ(IrradianceView->GetDesc().Dimension, ERHITextureViewDimension::TextureCube);
+				EXPECT_EQ(IrradianceView->GetDesc().Range, CubeRange);
+				EXPECT_EQ(PrefilteredView->GetDesc().Dimension, ERHITextureViewDimension::TextureCube);
+				EXPECT_EQ(PrefilteredView->GetDesc().Range, PrefilteredRange);
+				EXPECT_EQ(BrdfView->GetTexture(), Textures[7].GetReference());
+				EXPECT_EQ(BrdfView->GetDesc().Dimension, ERHITextureViewDimension::Texture2D);
+				EXPECT_EQ(BrdfView->GetDesc().Range, ColorRange);
+				const auto& Shadow = Pass.Shadow;
+				EXPECT_EQ(Shadow.bEnabled, bOptionalProducers);
+				EXPECT_EQ(Shadow.DirectionalShadowSampler, bOptionalProducers ? ShadowSampler.GetReference() : FallbackSampler.GetReference());
+				ASSERT_TRUE(Shadow.DirectionalShadowTexture);
+				EXPECT_EQ(Shadow.DirectionalShadowTexture->Texture, Cascades ? Cascades : ShadowArray);
+				const auto* ShadowView = Shadow.DirectionalShadowTexture->GetRHI();
+				ASSERT_TRUE(ShadowView);
+				EXPECT_EQ(ShadowView->GetDesc().Range, (FRHITextureSubresourceRange{ERHITextureAspect::Depth, 0, 1, 0,
+					bOptionalProducers ? 4u : 3u}));
+				const auto& Visibility = Pass.Visibility;
+				ASSERT_TRUE(Visibility.ContactVisibility);
+				ASSERT_TRUE(Visibility.VolumetricCloudVisibility);
+				EXPECT_EQ(Visibility.ContactVisibility->Texture, Contact ? Contact : White);
+				EXPECT_EQ(Visibility.VolumetricCloudVisibility->Texture, Cloud ? Cloud : White);
+				EXPECT_EQ(Visibility.ContactVisibility == WhiteView, !bContact);
+				EXPECT_EQ(Visibility.VolumetricCloudVisibility == WhiteView, !bOptionalProducers);
+				for (const auto* SRV : {Visibility.ContactVisibility, Visibility.VolumetricCloudVisibility})
+				{
+					ASSERT_TRUE(SRV->GetRHI());
+					EXPECT_EQ(SRV->GetRHI()->GetDesc().Range, ColorRange);
+				}
+				const auto& Fields = Pass.AmbientOcclusion;
+				EXPECT_TRUE(Fields.bEnabled);
+				EXPECT_EQ(Fields.bHalfResolution, bOptionalProducers);
+				EXPECT_EQ(Fields.GroundTruthAmbientOcclusionFiltered, AO.Filtered);
+				EXPECT_EQ(Fields.GroundTruthAmbientOcclusionRaw, AO.RawDiagnostic ? AO.RawDiagnostic : AO.Filtered);
+				EXPECT_EQ(Fields.GroundTruthAmbientOcclusionResolved, AO.Resolved ? AO.Resolved : AO.Filtered);
+				ASSERT_TRUE(Fields.GroundTruthAmbientOcclusionSelector);
+				EXPECT_EQ(Fields.GroundTruthAmbientOcclusionSelector->Texture, AO.Selector ? AO.Selector->Texture : White);
+				for (const auto* View : {Fields.GroundTruthAmbientOcclusionRaw, Fields.GroundTruthAmbientOcclusionFiltered,
+					Fields.GroundTruthAmbientOcclusionResolved, Fields.GroundTruthAmbientOcclusionSelector})
+				{
+					ASSERT_TRUE(View->GetRHI());
+					EXPECT_EQ(View->GetRHI()->GetDesc().Range, ColorRange);
+				}
+				EXPECT_EQ(Visibility.bContactEnabled, bContact);
+				EXPECT_EQ(Visibility.bCloudEnabled, bOptionalProducers);
+				for (const auto Member : {&FDeferredGBufferParameters::GBufferMaterial, &FDeferredGBufferParameters::GBufferNormals,
+					&FDeferredGBufferParameters::GBufferSurface, &FDeferredGBufferParameters::SceneDepth})
+				{
+					auto Incomplete = Pass;
+					Incomplete.GBuffer.*Member = nullptr;
+					EXPECT_FALSE(Incomplete.GBuffer.IsComplete());
+				}
+			});
+		Graph.MarkPassRoot(Consumer);
+		Graph.Execute(Executor.GetImmediateCommandList());
+
+		const auto Capture = Graph.Capture();
+		for (std::string_view Name : {"GBufferMaterial", "GBufferNormals", "GBufferSurface", "GBufferModelData", "SceneDepth"})
+		{
+			const auto Field = std::ranges::find(Capture.Parameters, Name, &FRDGParameterCapture::ShaderBindingName);
+			ASSERT_NE(Field, Capture.Parameters.end()) << Name;
+			EXPECT_EQ(Field->Kind, ERDGParameterMemberKind::TextureSRV);
+			EXPECT_EQ(Field->ShaderBindingType, ERHIBindingType::Texture);
+			EXPECT_EQ(Field->Access, ERHIAccess::GraphicsShaderRead);
+			EXPECT_EQ(Field->TextureRange, (FRHITextureSubresourceRange{
+				Name == "SceneDepth" ? ERHITextureAspect::Depth : ERHITextureAspect::Color, 0, 1, 0, 1}));
+		}
+	}
+}
+
+TEST(FRendererSceneContractTests, DeferredFullscreenBindingsAddressTheExecutingPass)
+{
+	using namespace Durin;
+	FShaderParameterMap Map;
+	ASSERT_TRUE(Map.AddParameterAllocation("Deferred", {0, 0, 1, ERHIBindingType::UniformBuffer}));
+	ASSERT_TRUE(Map.AddParameterAllocation("Lighting", {0, 1, 1, ERHIBindingType::UniformBuffer}));
+	ASSERT_TRUE(Map.AddParameterAllocation("EnvironmentSampler", {0, 2, 1, ERHIBindingType::Sampler}));
+	ASSERT_TRUE(Map.AddParameterAllocation("DirectionalShadowSampler", {0, 3, 1, ERHIBindingType::Sampler}));
+
+	const auto CheckPass = [&]<typename Owner>() {
+		typename Owner::FParameters Pass{};
+		FShaderParameterBindings Bindings;
+		ASSERT_TRUE(Bindings.Bind(GetShaderParametersMetadataOrNull<Owner>(), Map));
+		const void* Fields[] = {&Pass.Deferred, &Pass.Inputs.Lighting, &Pass.Inputs.Environment.EnvironmentSampler,
+			&Pass.Inputs.Shadow.DirectionalShadowSampler};
+		ASSERT_EQ(Bindings.GetResources().size(), std::size(Fields));
+		for (const auto& Binding : Bindings.GetResources())
+		{
+			ASSERT_LT(Binding.BindingIndex, std::size(Fields));
+			EXPECT_EQ(reinterpret_cast<const std::byte*>(&Pass) + Binding.Offset, Fields[Binding.BindingIndex]) << Binding.Name;
+		}
+	};
+	CheckPass.operator()<FDeferredProductionFragmentShader>();
+	CheckPass.operator()<FDeferredDirectionalFragmentShader>();
 }
 
 TEST(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecordRange)
@@ -631,9 +639,6 @@ TEST(FRendererSceneContractTests, IsolatedDeferredOutputIsIndependentOfSceneColo
 TEST(FRendererSceneContractTests, MissingContactVisibilityBindsWhite)
 {
 	using namespace Durin;
-	FSceneView View;
-	View.ViewRect = {0, 0, 8, 8};
-	View.Settings.DirectionalShadow.bShowContactDebug = true;
 	class FTargetAllocator final : public FRDGResourceAllocator
 	{
 	public:
@@ -663,11 +668,8 @@ TEST(FRendererSceneContractTests, MissingContactVisibilityBindsWhite)
 	Consumer->GBuffer = CreateDeferredGBufferSRVs(Graph, {.Colors = {WhiteRef, WhiteRef, WhiteRef}}, Depth);
 	const auto Lighting = Graph.AddPass("Lighting", ERDGPassType::Graphics, Consumer,
 		[&](FRHICommandListImmediate&, const auto& P) {
-			const auto Selected = SelectDeferredLightingResources(P, View, {});
-			ASSERT_TRUE(Selected);
-			EXPECT_FALSE(Selected->Visibility.bContactEnabled);
-			EXPECT_FALSE(Selected->bContactVisibilityDebug);
-			ASSERT_EQ(Selected->Visibility.Bindings.ContactVisibility, WhiteView);
+			EXPECT_FALSE(P.Visibility.bContactEnabled);
+			ASSERT_EQ(P.Visibility.ContactVisibility, WhiteView);
 			ASSERT_TRUE(WhiteView->GetRHI());
 			EXPECT_EQ(WhiteView->GetRHI()->GetTexture(), White.GetReference());
 		});

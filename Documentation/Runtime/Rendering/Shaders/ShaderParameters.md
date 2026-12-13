@@ -101,6 +101,22 @@ Include `Shader/Shader.h` for ordinary parameter binding. Include
 
 Declare shader-backed graph fields on the shader's RDG parameter structure. Assign texture or buffer SRVs and UAVs during setup. In the pass, call `SetShaderParameters(Commands, Shader, Parameters)`. The command list and the address of the registered parameter object identify the current recording scope. The graph supplies access and ranges. The selected shader supplies descriptor positions. Ordinary fields such as uniform buffers come from the same parameter object.
 
+Use `RDG_SHADER_STRUCT_INCLUDE` to include a nested RDG shader parameter
+structure in both layouts. Shader names stay unprefixed and ordinary bindings
+use offsets relative to the executing pass. `RDG_SHADER_UNIFORM_BUFFER_REF`
+declares a graph uniform in both layouts. `RDG_SHADER_CPU_FIELD` accounts for
+setup state in the pass layout without adding a shader binding. Deferred
+fullscreen shaders use these declarations to read the view, uniform ranges
+and samplers from the same pass object.
+
+For a shader with separate pass and draw parameters, declare a graph uniform
+with `SHADER_PARAMETER_RDG_UNIFORM_BUFFER(UniformType, View)`. The pass declares
+a `TRDGUniformBufferRef<UniformType>` using `MakeRDGUniformBufferMetadata`
+annotated with `WithRDGShaderBinding` for `UniformBufferDynamic`. The shader
+binding resolves the declared native uniform during pass recording. Its
+nested resources still contribute their usual graph uses. Per-draw uniform
+ranges continue to use `SHADER_PARAMETER_UNIFORM_BUFFER_DYNAMIC`.
+
 Cloud composite binds one reflected `CloudTexture` SRV. Graph setup selects the
 prepared reconstruction target or the current spatial texture. The temporal
 status uniform is used by the history debug view.

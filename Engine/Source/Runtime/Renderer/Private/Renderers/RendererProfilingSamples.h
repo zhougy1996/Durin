@@ -7,6 +7,7 @@
 namespace Durin
 {
 	struct FRDGStatistics;
+	class FRHICommandListImmediate;
 
 	// Recording workers snapshot the callback. Finish submitted work before releasing its destination.
 	template<typename Callback>
@@ -50,6 +51,21 @@ namespace Durin
 	using FGPUQuerySample = void (*)(const FGPUTimingQueryRHIRef&);
 	using FCPUTimingSample = void (*)(uint64 Nanoseconds);
 	using FGraphStatisticsSample = void (*)(const FRDGStatistics&, uint32 SubmissionBatches);
+
+	// Nested GPU intervals spanning the bootstrap and deferred lighting passes of one view.
+	class FSceneColorTiming final
+	{
+	public:
+		void SetupDeferred();
+		void BeginSceneColor(FRHICommandListImmediate& Cmd) const;
+		void BeginLighting(FRHICommandListImmediate& Cmd) const;
+		void Finish(FRHICommandListImmediate& Cmd) const;
+
+	private:
+		FGPUQuerySample SceneSink = nullptr;
+		FGPUQuerySample LightingSink = nullptr;
+		FGPUTimingQueryRHIRef SceneQuery, LightingQuery;
+	};
 
 	namespace RendererSamples
 	{

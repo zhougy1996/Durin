@@ -11,6 +11,7 @@
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/DeferredDirectionalLightingRendering.h"
+#include "Renderers/DeferredLighting.h"
 #include "Renderers/DirectionalShadowRendering.h"
 #include "Renderers/EditorAssistanceRendering.h"
 #include "Renderers/ForwardLighting.h"
@@ -264,12 +265,19 @@ namespace Durin
 				.ContactShadow = ContactShadowOutput, .CloudShadow = CloudShadowOutput,
 				.FullscreenGeometry = SharedResources.FullscreenGeometry, .LightingResources = SharedResources.DeferredLighting,
 				.Telemetry = Telemetry, .Extent = SceneTextures.Extent});
-		const FSceneGeometryRecordInputs GeometryInputs{
-			View, PreparedView.Receiver};
-		const auto BaseSceneOutput = AddBaseScenePasses(Graph, Commands, SortedLightSet, { .Record = GeometryInputs,
-			.Deferred = View.DeferredOutput, .SceneTextures = SceneTextures,
-			.bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,
-			.FullscreenGeometry = SharedResources.FullscreenGeometry, .LightingResources = SharedResources.DeferredLighting,
+		// A failed view must not leave partial scene color passes in the family graph.
+		if (bDeferredSceneColor)
+		{
+			if (!DeferredLighting::HasValidLightingInputs(View, SceneTextures))
+			{
+				View.SceneResult = ERenderViewResult::RendererResourcesUnavailable;
+				return;
+			}
+			View.Observation.SceneColorTiming.SetupDeferred();
+		}
+		const FSceneGeometryRecordInputs GeometryInputs{View, PreparedView.Receiver};
+		const auto BaseSceneOutput = AddBaseScenePass(Graph, { .Record = GeometryInputs,
+			.SceneTextures = SceneTextures, .bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,
 			.StaticMeshes = SharedResources.StaticMeshRenderer,
 			.Resolved = Resolved.Scene,
 			.bDeferredSceneColor = bDeferredSceneColor});
@@ -277,6 +285,13 @@ namespace Durin
 		{
 			View.SceneResult = BaseSceneOutput.error();
 			return;
+		}
+		if (bDeferredSceneColor)
+		{
+			DeferredLighting::AddFullscreenLightingPass(Graph, Commands, View, SceneTextures,
+				SharedResources.FullscreenGeometry, SharedResources.DeferredLighting);
+			DeferredLighting::AddLightVolumePass(Graph, Commands, View, SceneTextures,
+				SortedLightSet, SharedResources.DeferredLighting);
 		}
 		View.SceneColorOutput = AddVolumetricCloudPasses(Graph, {
 			.View = View, .Commands = Commands, .Cloud = VolumetricCloud,

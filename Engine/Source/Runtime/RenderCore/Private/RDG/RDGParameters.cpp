@@ -78,11 +78,30 @@ namespace Durin::RDGPrivate
 				// and validated no further.
 				if (Member.Kind == ERDGParameterMemberKind::Opaque) continue;
 
+				if (Member.bShaderBinding)
+				{
+					requiref(Member.ShaderBindingName != nullptr
+						&& Member.ShaderBindingName[0] != '\0',
+						"shader binding name empty: {}.{}", Metadata->StructName, Member.Name);
+					requiref(!std::ranges::contains(ShaderBindingNames,
+						Member.ShaderBindingName),
+						"shader binding duplicate: {}.{}", Metadata->StructName, Member.Name);
+					ShaderBindingNames.emplace_back(Member.ShaderBindingName);
+				}
+				else
+				{
+					requiref(Member.ShaderBindingName == nullptr,
+						"shader binding authority missing: {}.{}", Metadata->StructName, Member.Name);
+				}
+
 				if (Member.Kind == ERDGParameterMemberKind::Nested)
 				{
 					requiref(Member.NestedParameters != nullptr
 						&& (Member.ReadUniform || Member.ElementSize == Member.NestedParameters->StructSize),
 						"nested metadata invalid: {}.{}", Metadata->StructName, Member.Name);
+					requiref(!Member.bShaderBinding || (Member.ReadUniform && Member.NestedParameters->bResourceUniformBuffer
+						&& Member.ShaderBindingType == ERHIBindingType::UniformBufferDynamic),
+						"uniform buffer shader binding invalid: {}.{}", Metadata->StructName, Member.Name);
 					ValidateParameterMetadata(Member.NestedParameters,
 						Member.NestedParameters->StructSize,
 						Member.NestedParameters->StructAlignment, Depth + 1);
@@ -241,14 +260,6 @@ namespace Durin::RDGPrivate
 
 				if (Member.bShaderBinding)
 				{
-					requiref(Member.ShaderBindingName != nullptr
-						&& Member.ShaderBindingName[0] != '\0',
-						"shader binding name empty: {}.{}", Metadata->StructName, Member.Name);
-					requiref(!std::ranges::contains(ShaderBindingNames,
-						Member.ShaderBindingName),
-						"shader binding duplicate: {}.{}", Metadata->StructName, Member.Name);
-					ShaderBindingNames.emplace_back(Member.ShaderBindingName);
-
 					const bool bInstanceAccess = Member.Kind == ERDGParameterMemberKind::TextureAccess
 						|| Member.Kind == ERDGParameterMemberKind::BufferAccess;
 					const bool bTextureBinding = (Member.Kind
@@ -284,11 +295,6 @@ namespace Durin::RDGPrivate
 					requiref((bTextureBinding || bBufferBinding)
 						&& (bInstanceAccess || bAccessCompatible),
 						"shader declaration incompatible: {}.{}", Metadata->StructName, Member.Name);
-				}
-				else
-				{
-					requiref(Member.ShaderBindingName == nullptr,
-						"shader binding authority missing: {}.{}", Metadata->StructName, Member.Name);
 				}
 			}
 			// The tail must be accounted for as well: the structure ends where the
@@ -602,6 +608,12 @@ namespace Durin
 				if (Member.Kind == ERDGParameterMemberKind::Opaque) continue;
 				if (Member.Kind == ERDGParameterMemberKind::Nested)
 				{
+					// Bind the uniform itself without adding a graph use. Its resources still flatten below.
+					if (Member.bShaderBinding)
+					{
+						Layout->ShaderBindings.push_back({Member.ShaderBindingName, static_cast<uint32>(Layout->Leaves.size())});
+						Layout->Leaves.push_back({&Member, MemberOffset, INDEX_NONE_U32, MemberPath, UniformPath});
+					}
 					for (uint32 ElementIndex = 0;
 						ElementIndex < Member.ArraySize; ++ElementIndex)
 					{

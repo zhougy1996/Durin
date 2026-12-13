@@ -29,6 +29,8 @@ namespace Durin::RendererPrivate
 		Uniform.WorldToView = Math::TransposeToFloat(View.GetTranslatedWorldToView());
 		Uniform.ViewToWorld = Math::TransposeToFloat(ViewToWorld);
 		Uniform.WorldToClip = Math::TransposeToFloat(View.GetTranslatedWorldToClip());
+		Uniform.ViewToClip = Math::TransposeToFloat(View.ProjectionMatrix);
+		Uniform.ClearColor = View.ClearColor;
 		const FVector3f OriginHigh(View.ViewLocation);
 		Uniform.WorldOriginHigh = FVector4f(OriginHigh, 0.0f);
 		Uniform.WorldOriginLow = FVector4f(FVector3f(View.ViewLocation - FVector3(OriginHigh)), 0.0f);

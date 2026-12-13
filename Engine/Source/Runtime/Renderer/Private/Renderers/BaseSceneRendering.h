@@ -11,13 +11,12 @@
 
 #include "IRendererModule.h"
 
-#include "Renderers/DeferredDirectionalLightingRendering.h"
 #include "RDG/RDGParameterStruct.h"
 
 namespace Durin
 {
 	struct FViewInfo;
-	struct FSortedLightSetSceneInfo;
+	struct FResolvedSceneResources;
 	class FStaticMeshRenderer;
 	struct FPreparedReceiverGeometry;
 
@@ -35,11 +34,6 @@ namespace Durin
 		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
 	END_RDG_PARAMETERS();
 
-	BEGIN_RDG_PARAMETERS(FProductionDeferredPassParameters, RENDERER_API)
-		RDG_PARAMETER_FIELD(Inputs, (FDeferredDirectionalLightingPassResources), MakeRDGNestedFieldMetadata)
-		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
-	END_RDG_PARAMETERS();
-
 	struct FSceneColorGraphOutput final
 	{
 		FScreenPassTexture Color;
@@ -49,20 +43,15 @@ namespace Durin
 	struct FBaseSceneFeatureInputs final
 	{
 		FSceneGeometryRecordInputs Record;
-		const FDeferredLightingGraphOutput& Deferred;
 		const FSceneTextures& SceneTextures;
 		bool bLoadSceneTextures = false;
-		FFullscreenGeometryResources& FullscreenGeometry;
-		const FDeferredLightingResources& LightingResources;
 		FStaticMeshRenderer& StaticMeshes;
 		FResolvedSceneResources& Resolved;
-		bool bDeferredSceneColor;
+		bool bDeferredSceneColor = false;
 	};
 
 	inline constexpr std::string_view BaseScenePassName = "Scene.Forward";
 	inline constexpr std::string_view HybridBootstrapPassName = "Scene.HybridBootstrap";
-	inline constexpr std::string_view ProductionDeferredPassName = "Scene.ProductionDeferred";
-	auto AddBaseScenePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
-		const FSortedLightSetSceneInfo& SortedLightSet, const FBaseSceneFeatureInputs& Inputs)
+	auto AddBaseScenePass(FRDGBuilder& Graph, const FBaseSceneFeatureInputs& Inputs)
 		-> std::expected<FSceneColorGraphOutput, ERenderViewResult>;
 } // namespace Durin
