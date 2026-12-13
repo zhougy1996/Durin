@@ -1,13 +1,14 @@
 #include "Renderers/SurfaceMaterial.h"
+#include "Renderers/BasePassRendering.h"
 #include "RHITextureReference.h"
 #include "GPUScene.h"
+#include "Renderers/SingleLayerWaterPass.h"
 #include "Profiling/Profiling.h"
 #include "Shader/ShaderCookedLibrary.h"
 
 #include "Renderers/MeshRenderingCommon.h"
 #include "RenderingThread.h"
 #include "Resources/DefaultTextureResources.h"
-#include "Resources/EnvironmentLightingResources.h"
 
 namespace Durin::RendererPrivate
 {
@@ -63,25 +64,18 @@ namespace Durin::RendererPrivate
 
 	FSurfaceMaterialResources::~FSurfaceMaterialResources() = default;
 
-	auto FSurfaceMaterialResources::Ensure_RenderThread(
-		const FMaterialRenderData& Material,
-		ESurfaceMaterialPass Pass) -> bool
+	auto FSurfaceMaterialResources::Ensure_RenderThread(const FMaterialRenderData& Material) -> bool
 	{
 		check(IsInRenderingThread());
 		const auto& Representation = Material.Representation;
 		if (!Material.IsReadyForRendering()) return false;
 		if (Material.IsError()) return true;
 		for (const auto& Sampler : Representation.GetSamplers()) State->EnsureSampler(Sampler);
-		if (Pass == ESurfaceMaterialPass::Forward) State->EnsureSampler({});
 		return true;
 	}
 
 	auto FSurfaceMaterialResources::Resolve_RenderThread(
 		const FMaterialRenderData& Material,
-		ESurfaceMaterialPass Pass,
-		const std::shared_ptr<const FSkyLightingGeneration>& Environment,
-		FRHITexture* DirectionalShadowTexture,
-		FRHISampler* DirectionalShadowSampler,
 		FResolvedSurfaceMaterial& OutMaterial) const -> bool
 	{
 		check(IsInRenderingThread());
@@ -124,47 +118,14 @@ namespace Durin::RendererPrivate
 			OutMaterial.CompiledSamplers.push_back(Sampler);
 		}
 
-		return RefreshPassResources_RenderThread(Pass, Environment, DirectionalShadowTexture,
-			DirectionalShadowSampler, OutMaterial);
+		return true;
 	}
 
-	auto FSurfaceMaterialResources::RefreshPassResources_RenderThread(
-		ESurfaceMaterialPass Pass, const std::shared_ptr<const FSkyLightingGeneration>& Environment, FRHITexture* DirectionalShadowTexture,
-		FRHISampler* DirectionalShadowSampler, FResolvedSurfaceMaterial& OutMaterial) const -> bool
+	auto FSurfaceMaterialResources::GetFallbackSampler_RenderThread() -> FRHISampler*
 	{
 		check(IsInRenderingThread());
-		if (Pass != ESurfaceMaterialPass::Forward || OutMaterial.bError) return true;
-		FRHISampler* FallbackSampler = nullptr;
-		if (OutMaterial.bCompiledLayout)
-		{
-			FallbackSampler = State->FindSampler({});
-			if (!FallbackSampler) return false;
-		}
-		FRHITexture* Irradiance = (Environment ? Environment->Irradiance.GetReference() : nullptr);
-		FRHITexture* Prefiltered = (Environment ? Environment->Prefiltered.GetReference() : nullptr);
-		FRHITexture* Brdf = (Environment ? Environment->BrdfLut.GetReference() : nullptr);
-		FRHISampler* EnvironmentSampler = (Environment ? Environment->Sampler.GetReference() : nullptr);
-		const bool bCompleteEnvironment = Irradiance != nullptr
-			&& Prefiltered != nullptr && Brdf != nullptr
-			&& EnvironmentSampler != nullptr;
-		OutMaterial.EnvironmentIrradiance = bCompleteEnvironment
-			? Irradiance : DefaultTextures.GetCube_RenderThread();
-		OutMaterial.EnvironmentPrefiltered = bCompleteEnvironment
-			? Prefiltered : DefaultTextures.GetCube_RenderThread();
-		OutMaterial.EnvironmentBrdfLut = bCompleteEnvironment
-			? Brdf : DefaultTextures.Get_RenderThread(EDefaultTexture::Black);
-		OutMaterial.EnvironmentSampler = bCompleteEnvironment
-			? EnvironmentSampler : FallbackSampler;
-		OutMaterial.DirectionalShadowTexture = DirectionalShadowTexture != nullptr
-			? DirectionalShadowTexture : DefaultTextures.GetArray_RenderThread();
-		OutMaterial.DirectionalShadowSampler = DirectionalShadowSampler != nullptr
-			? DirectionalShadowSampler : FallbackSampler;
-		return OutMaterial.EnvironmentIrradiance != nullptr
-			&& OutMaterial.EnvironmentPrefiltered != nullptr
-			&& OutMaterial.EnvironmentBrdfLut != nullptr
-			&& OutMaterial.EnvironmentSampler != nullptr
-			&& OutMaterial.DirectionalShadowTexture != nullptr
-			&& OutMaterial.DirectionalShadowSampler != nullptr;
+		State->EnsureSampler({});
+		return State->FindSampler({});
 	}
 
 	auto FSurfaceMaterialResources::ReleaseResources_RenderThread() -> void
@@ -206,18 +167,25 @@ namespace Durin::RendererPrivate
                 if (M != Metadata->Members.end()) E.StructureBinding = FShaderParameterBinding{
                     B.Name, M->Offset, B.SetIndex, B.BindingIndex, B.RuntimeType, B.ArraySize, false, B.OwnerName, B.Scope};
             }
-            if (B.OwnerName == "Scene") {
+            if (B.OwnerName == "Scene" || B.OwnerName == "WaterScene" || B.OwnerName == "Pass") {
+                const auto* Uniform = B.OwnerName == "Scene" ? FGPUSceneResourceParameters::GetRDGParametersMetadata()
+                    : B.OwnerName == "WaterScene" ? FSingleLayerWaterPassUniformParameters::GetRDGParametersMetadata() : FBasePassUniformParameters::GetRDGParametersMetadata();
                 uint32 ResourceIndex = 0;
-                for (const auto& Member : FGPUSceneResourceParameters::GetRDGParametersMetadata()->Members) {
+                for (const auto& Member : Uniform->Members) {
                     if (!Member.bShaderBinding) continue;
                     if (B.Name == Member.ShaderBindingName) {
                         if (B.RuntimeType != Member.ShaderBindingType || B.ArraySize != Member.ArraySize) return;
-                        E.SceneResourceIndex = ResourceIndex;
+                        E.StaticSlot = Uniform->StaticSlot;
+                        if (Member.ShaderBindingType != ERHIBindingType::UniformBufferDynamic) E.StaticResourceIndex = ResourceIndex;
                         break;
                     }
-                    ++ResourceIndex;
+                    if (Member.ShaderBindingType != ERHIBindingType::UniformBufferDynamic) ++ResourceIndex;
                 }
+                if (B.OwnerName != "Scene" && (E.StaticSlot == ERHIUniformBufferStaticSlot::Count
+                    || B.Scope != EShaderParameterBindingScope::Pass)) return;
             }
+            if (B.Scope == EShaderParameterBindingScope::Pass && B.OwnerName == "View" && B.Name == "MaterialView")
+                E.StaticSlot = ERHIUniformBufferStaticSlot::View;
             Entries.push_back(std::move(E));
         }
         bValid = true;
@@ -228,27 +196,15 @@ namespace Durin::RendererPrivate
         const FRHIUniformBufferRange& Lighting, const FRHIUniformBufferRange& HitProxy,
         const FRHIUniformBufferRange& View, const FRHIUniformBufferRange& Primitive,
         std::span<const FRHIUniformBufferRange> Collections,
-        FMeshDrawShaderBindings& OutBindings, FRHIStorageBufferRange LocalLights, const FMeshGPUSceneBindingSource& GPUScene, const FRHIUniformBufferRange& Sky, const FBufferRHIRef& WaterData) -> bool
+        FMeshDrawShaderBindings& OutBindings, ESurfaceBindingMode Mode, const FRHIUniformBufferRange& Sky) -> bool
     {
         OutBindings = {};
         if (!Shader || !Layout.IsValid() || !Material.bCompiledLayout
             || Material.CompiledTextures.size() != Material.CompiledSamplers.size()) return false;
         FSurfaceParameterProviders::FParameters Values;
         Values.MaterialSky = Sky;
-        if (WaterData) {
-            OutBindings.WaterData = WaterData;
-            Values.WaterData = {WaterData.GetReference(), 0, WaterData->GetSize()};
-        }
         Values.Material = MaterialBuffer; Values.MaterialView = View; Values.MaterialPrimitive = Primitive;
-        Values.Lighting = Lighting; Values.HitProxy = HitProxy; Values.LocalLights = LocalLights;
-        const auto* GraphScene = std::get_if<FRDGMeshGPUSceneBinding>(&GPUScene);
-        const auto* NativeScene = std::get_if<FGPUSceneShaderParameters>(&GPUScene);
-        Values.EnvironmentIrradiance = Material.EnvironmentIrradiance;
-        Values.EnvironmentPrefiltered = Material.EnvironmentPrefiltered;
-        Values.EnvironmentBrdfLut = Material.EnvironmentBrdfLut;
-        Values.EnvironmentSampler = Material.EnvironmentSampler;
-        Values.DirectionalShadowTexture = Material.DirectionalShadowTexture;
-        Values.DirectionalShadowSampler = Material.DirectionalShadowSampler;
+        Values.Lighting = Lighting; Values.HitProxy = HitProxy;
         const auto* Uniform = MaterialBuffer.Buffer && MaterialBuffer.Buffer->GetResourceType() == ERHIResourceType::UniformBuffer
             ? static_cast<const FRHIUniformBuffer*>(MaterialBuffer.Buffer) : nullptr;
         std::vector<FRHIShaderParameterResource> Resources;
@@ -267,29 +223,13 @@ namespace Durin::RendererPrivate
         {
             FRHIShaderParameterResource R;
             R.SetIndex = E.SetIndex; R.BindingIndex = E.BindingIndex; R.Type = E.RuntimeType;
-            if (E.Storage == FCompiledSurfaceBindingLayout::EStorage::StaticOffset) continue;
-            const bool IsInstanceIds = E.Storage == FCompiledSurfaceBindingLayout::EStorage::StaticStorage;
-            if (E.SceneResourceIndex != INDEX_NONE_U32 || IsInstanceIds) {
-                if (E.ArraySize != 1 || E.RuntimeType != ERHIBindingType::StorageBuffer) return false;
-                if (GraphScene) {
-                    OutBindings.bUsesRDGScene = true;
-                    if (!IsInstanceIds) OutBindings.SceneUniformBinding.Slots.push_back({E.SceneResourceIndex, E.SetIndex, E.BindingIndex, E.RuntimeType});
-                    continue;
-                }
-                FRHIStorageBufferRange Native = NativeScene->GPUSceneInstanceIds;
-                if (!IsInstanceIds) {
-                    const std::array SceneResources{
-#define GPU_SCENE_UNIFORM_PARAMETER(Owner, Name, ...) NativeScene->Name,
-#include "Material/GPUSceneUniformParameters.inl"
-#undef GPU_SCENE_UNIFORM_PARAMETER
-                    };
-                    Native = SceneResources[E.SceneResourceIndex];
-                }
-                if (!Native.Buffer) return false;
-                if (IsInstanceIds) { OutBindings.NativeInstanceIds = Native; continue; }
-                R.Resource = Native.Buffer; R.Offset = Native.Offset; R.Size = Native.Size;
-                Resources.push_back(R);
-            } else if (E.Storage == FCompiledSurfaceBindingLayout::EStorage::Structure) {
+            if (Mode == ESurfaceBindingMode::MeshDrawCommand && E.Scope == EShaderParameterBindingScope::Pass) {
+                if (E.OwnerName == "InstanceCulling") continue;
+                if (E.ArraySize != 1 || E.StaticSlot == ERHIUniformBufferStaticSlot::Count) return false;
+                OutBindings.StaticBindings.push_back({E.StaticSlot, E.SetIndex, E.BindingIndex, E.RuntimeType, E.StaticResourceIndex});
+                continue;
+            }
+            if (E.Storage == FCompiledSurfaceBindingLayout::EStorage::Structure) {
                 if (!E.StructureBinding) return false;
                 auto Resolved = ResolveShaderParameterResources(*FSurfaceParameterProviders::GetParametersMetadata(),
                     std::span(&*E.StructureBinding, 1), &Values);
@@ -377,22 +317,17 @@ namespace Durin::RendererPrivate
 			if (Current) return true;
 		}
 		FResolvedSurfaceMaterial Surface;
-		if (!Resolve_RenderThread(Material, ESurfaceMaterialPass::GBuffer, {}, nullptr, nullptr, Surface)) return false;
+		if (!Resolve_RenderThread(Material, Surface)) return false;
 		std::vector<FRHIResource*> Resources;
 		std::vector<FRHIUniformBufferResource> Members;
 		CollectMaterialUniformResources(Surface, Collections, Resources, Members);
 		return Cache.UpdateUniformBuffer(Commands, Representation, Resources, Members);
 	}
 	auto FSurfaceMaterialResources::Prepare_RenderThread(FRHICommandListImmediate& Commands, const FMaterialRenderData& Material,
-		ESurfaceMaterialPass Pass, const std::shared_ptr<const FSkyLightingGeneration>& Environment,
-		FRHITexture* DirectionalShadowTexture, FRHISampler* DirectionalShadowSampler,
 		FPreparedSurfaceMaterial& OutMaterial, const FRHIUniformBufferRange& SharedUniform) const -> bool
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareSurfaceMaterial");
-		if (!Resolve_RenderThread(
-			Material, Pass, Environment,
-			DirectionalShadowTexture, DirectionalShadowSampler,
-			OutMaterial.Surface))
+		if (!Resolve_RenderThread(Material, OutMaterial.Surface))
 		{
 			return false;
 		}

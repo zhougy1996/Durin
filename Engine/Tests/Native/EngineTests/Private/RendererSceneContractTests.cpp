@@ -3345,8 +3345,7 @@ TEST(FRendererSceneContractTests, CompiledSurfaceLayoutsRejectUnsupportedContrac
     const auto Material = std::ranges::find(Layout.GetEntries(), std::string("Material"), &FCompiledSurfaceBindingLayout::FEntry::Name);
     ASSERT_NE(View, Layout.GetEntries().end()); ASSERT_NE(Material, Layout.GetEntries().end());
     EXPECT_EQ(View->SetIndex, 3u); EXPECT_EQ(Material->BindingIndex, 11u);
-	EXPECT_EQ(Layout.ForMaterialParameters(true).GetEntries().size(), 2u);
-	EXPECT_EQ(Layout.ForMaterialParameters(false).GetEntries().size(), 1u);
+	EXPECT_EQ(View->StaticSlot, ERHIUniformBufferStaticSlot::View);
 	for (uint32 Mutation = 0; Mutation < 5; ++Mutation)
 	{
 		auto Invalid = Reflection;

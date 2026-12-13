@@ -87,16 +87,15 @@ namespace Durin
 			-> FCommandPreparationResult;
 		enum class EGPUSceneBindingSource : uint8 { RenderGraph, Native };
 		auto BindDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene, const FSceneView& View,
-			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, EGPUSceneBindingSource BindingSource,
-			const FRHIUniformBufferRange& Lighting = {}, FRHIStorageBufferRange LocalLights = {})
+			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, EGPUSceneBindingSource BindingSource)
 			-> FCommandPreparationResult;
 
 	private:
-		auto CheckDrawResources_RenderThread(FRHICommandListImmediate& Commands, RendererPrivate::FMeshDrawCommandBindingCache& BindingCache,
+		auto CheckDrawResources_RenderThread(FRHICommandListImmediate& Commands,
 			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView) -> bool;
-		auto BindDrawPasses_RenderThread(FRHICommandListImmediate& Commands, RendererPrivate::FMeshDrawCommandBindingCache& BindingCache,
+		auto BindDrawPasses_RenderThread(FRHICommandListImmediate& Commands,
 			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView,
-			EGPUSceneBindingSource BindingSource, const FRHIUniformBufferRange& Lighting, FRHIStorageBufferRange LocalLights) -> bool;
+			EGPUSceneBindingSource BindingSource) -> bool;
 		auto PrepareUniforms_RenderThread(FRHICommandListImmediate& CommandList,
 			FScene* Scene, const FSceneView& View, const FPreparedStaticMeshView& PreparedView,
 			FResolvedStaticMeshView& ResolvedView) -> EUniformPreparation;

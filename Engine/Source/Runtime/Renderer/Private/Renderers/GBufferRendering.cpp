@@ -1,4 +1,5 @@
 #include "Renderers/GBufferRendering.h"
+#include "Renderers/ViewInfo.h"
 #include "GBufferContract.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Renderers/MeshPassProcessor.h"
@@ -6,7 +7,6 @@
 #include "Renderers/RendererRDGAllocator.h"
 #include "Renderers/StaticMeshRenderer.h"
 #include "RDG/RDG.h"
-#include "Renderers/SceneTextureGroupParameters.h"
 
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/SceneRenderTelemetry.h"
@@ -140,6 +140,9 @@ namespace Durin
 		if (GBuffer.ModelData) Parameters->RenderTargets[4] = ColorBinding(GBuffer.ModelData, Bindings.bLoadModelData);
 		Parameters->RenderTargets.DepthStencil = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1},
 			Inputs.bLoadSceneTextures ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear};
+		Parameters->View = Inputs.View.Settings.Mode.RenderMode == ERenderMode::Lit
+			? Inputs.View.GetShaderParameters() : CreateViewUniformBuffer(Graph, Inputs.View, true);
+		if (MeshPass.UsesWaterData()) Parameters->SingleLayerWater = Inputs.Resolved.WaterDataUniformBuffer;
 		Parameters->InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(
 			Graph, Inputs.Resolved.SceneUniformBuffer, DrawParams);
 		FRDGRasterPassOptions Raster;

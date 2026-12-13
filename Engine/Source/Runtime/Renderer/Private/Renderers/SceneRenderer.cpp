@@ -18,6 +18,7 @@
 #include "Renderers/PostProcessPasses.h"
 #include "Renderers/SceneColorRendering.h"
 #include "Renderers/SceneEnvironment.h"
+#include "Renderers/MeshPassProcessor.h"
 #include "Renderers/SingleLayerWaterRendering.h"
 #include "Renderers/VolumetricCloudRendering.h"
 #include "Renderers/SceneRendererProfiling.h"
@@ -115,11 +116,26 @@ namespace Durin
 		const auto Extensions = Family.GetViewExtensions();
 		for (const auto& Extension : Extensions) Extension->PreRenderViewFamily_RenderThread(Graph, Family);
 
+		FWaterPassUniformBufferRef WaterDataUniformBuffer;
+		const auto UsesWaterData = [](const FResolvedStaticMeshView& Meshes) {
+			return std::ranges::any_of(Meshes.MeshDrawCommandPasses, [](const auto& Pass) {
+				return Pass && Pass->UsesWaterData();
+			});
+		};
 		FGBufferFamilyLayout GBufferLayout;
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
-			View.Resolved.Scene.SceneUniformBuffer = SceneUniformBuffer;
+			auto& Resources = View.Resolved.Scene;
+			Resources.SceneUniformBuffer = SceneUniformBuffer;
+			if (UsesWaterData(Resources.Receiver.StaticMeshes)
+				|| (Resources.DirectionalShadow && std::ranges::any_of(Resources.DirectionalShadow->StaticMeshes, UsesWaterData)))
+			{
+				if (!WaterDataUniformBuffer.operator->()) WaterDataUniformBuffer = CreateWaterDataUniformBuffer(Graph, Scene);
+				Resources.WaterDataUniformBuffer = WaterDataUniformBuffer;
+			}
+			View.ViewUniformBuffer = CreateViewUniformBuffer(Graph, View, View.Settings.Mode.RenderMode == ERenderMode::Lit);
+			if (!View.ViewUniformBuffer.operator->()) return false;
 			check(View.Logical.PreparedView.has_value());
 			if (View.PipelineState.bNeedsGBuffer)
 			{
@@ -206,7 +222,7 @@ namespace Durin
 				AddLightGridPass(Graph, Buffer, Lighting);
 				Telemetry.View.Lighting.LocalRecordUploadBytes = Lighting.PackedLocalLights.Records.size() * sizeof(FForwardLocalLightUniform);
 			}
-			Lighting.LocalLights = Graph.CreateSRV(Buffer, Range.Offset, Range.Size);
+			Lighting.BasePass.LocalLights = Graph.CreateSRV(Buffer, Range.Offset, Range.Size);
 		}
 		PrepareGraphResources(Graph, View);
 		View.GBufferOutput = AddGBufferPasses(Graph, Commands, { .View = View,
@@ -269,6 +285,32 @@ namespace Durin
 				.SceneTextures = SceneTextures,
 				.Density = GraphResources.CloudDensity,
 				.Prepared = Resolved.Scene.VolumetricCloudPasses.Shadow});
+		auto& Lighting = Resolved.Scene.Lighting;
+		const auto& Meshes = Resolved.Scene.Receiver.StaticMeshes;
+		const bool bMeshLighting = std::ranges::any_of(Meshes.MeshDrawCommandPasses, [](const auto& Pass) {
+			return Pass && Pass->UsesBasePassUniformBuffer();
+		});
+		FSceneEnvironmentInputs SceneEnvironment;
+		if (bMeshLighting || bDeferredSceneColor || Logical.Requirements.bIsolatedDeferred || Resolved.Scene.WaterReflection)
+			SceneEnvironment = ImportSceneEnvironment(Graph, Meshes.Environment.get(), SharedResources.DefaultTextures);
+		auto& BasePass = Lighting.BasePass;
+		if (bMeshLighting)
+		{
+			auto* FallbackSampler = SharedResources.SurfaceMaterials.GetFallbackSampler_RenderThread();
+			const auto Sky = CreateDeferredEnvironmentParameters(Graph, SceneEnvironment);
+			BasePass.EnvironmentIrradiance = Sky.EnvironmentIrradiance;
+			BasePass.EnvironmentPrefiltered = Sky.EnvironmentPrefiltered;
+			BasePass.EnvironmentBrdfLut = Sky.EnvironmentBrdfLut;
+			BasePass.EnvironmentSampler = Sky.EnvironmentSampler ? Sky.EnvironmentSampler : FallbackSampler;
+			const auto Shadow = CreateDeferredShadowParameters(Graph, DirectionalShadowOutput, GraphResources.DefaultShadowArray,
+				SharedResources.DirectionalShadowRenderer.GetSampler_RenderThread(), FallbackSampler);
+			BasePass.DirectionalShadowTexture = Shadow.Bindings.DirectionalShadowTexture;
+			BasePass.DirectionalShadowSampler = Shadow.Bindings.DirectionalShadowSampler;
+		}
+		// Fullscreen lighting and reflection shaders consume only the constants.
+		if (bDeferredSceneColor || Logical.Requirements.bIsolatedDeferred || Resolved.Scene.WaterReflection)
+			Lighting.UniformBuffer = Commands.CreateUniformBufferRange(&BasePass.Lighting, sizeof(BasePass.Lighting));
+
 		View.DeferredOutput =
 			AddDeferredDirectionalLightingPasses(Graph, Commands, { .View = View,
 				.Options = Options, .DirectionalShadow = DirectionalShadowOutput,
@@ -279,7 +321,7 @@ namespace Durin
 				.Resolved = Resolved.Scene, .Telemetry = Telemetry,
 				.DefaultWhite = GraphResources.DefaultWhite,
 				.DefaultShadowArray = GraphResources.DefaultShadowArray,
-				.Environment = GraphResources.Environment,
+				.Environment = SceneEnvironment,
 				.Extent = SceneTextures.Extent,
 				.bIsolated = Logical.Requirements.bIsolatedDeferred});
 		const FSceneGeometryRecordInputs GeometryInputs{
@@ -287,16 +329,10 @@ namespace Durin
 		const auto BaseSceneOutput = AddBaseScenePasses(Graph, Commands, { .Record = GeometryInputs,
 			.Deferred = View.DeferredOutput, .SceneTextures = SceneTextures,
 			.bLoadSceneTextures = FamilyPipelineState.bFamilyOutput,
-			.DirectionalShadow = DirectionalShadowOutput,
-			.DefaultTextures = SharedResources.DefaultTextures,
-			.DirectionalShadowRenderer = SharedResources.DirectionalShadowRenderer,
 			.FullscreenGeometry = SharedResources.FullscreenGeometry, .LightingResources = SharedResources.DeferredLighting,
 			.StaticMeshes = SharedResources.StaticMeshRenderer,
 			.SkyBox = SharedResources.SkydomeMeshPass,
 			.Resolved = Resolved.Scene,
-			.DefaultWhite = GraphResources.DefaultWhite,
-			.DefaultShadowArray = GraphResources.DefaultShadowArray,
-			.Environment = GraphResources.Environment,
 			.bDeferredSceneColor = bDeferredSceneColor});
 		if (!BaseSceneOutput)
 		{
@@ -313,7 +349,7 @@ namespace Durin
 			.Extent = SceneTextures.Extent});
 		AddSingleLayerWaterPasses(Graph, Commands, View,
 			View.SceneColorOutput, Resolved.Scene, SharedResources.FullscreenGeometry,
-			GraphResources.Environment, DirectionalShadowOutput, SceneTextures.Extent);
+			SceneEnvironment, SceneTextures.Extent);
 		AddSceneColorPasses(Graph, { .Record = GeometryInputs,
 			.BaseScene = View.SceneColorOutput,
 			.StaticMeshes = SharedResources.StaticMeshRenderer,
@@ -387,9 +423,6 @@ namespace Durin
 			SharedResources.DefaultTextures.Get_RenderThread(EDefaultTexture::White));
 		GraphResources.DefaultShadowArray = ImportPersistentTexture(
 			"Scene.Default.ShadowArray", SharedResources.DefaultTextures.GetArray_RenderThread());
-		if (FamilyPipelineState.UsesDeferredSceneColor() || Logical.Requirements.bIsolatedDeferred || Resolved.Scene.AmbientOcclusion)
-			GraphResources.Environment = ImportSceneEnvironment(Graph,
-				Resolved.Scene.Receiver.StaticMeshes.Environment.get(), SharedResources.DefaultTextures);
 	}
 
 } // namespace Durin

@@ -1,7 +1,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Renderers/SingleLayerWaterPass.h"
+#include "Renderers/ViewUniformBuffer.h"
 #include "Renderers/SceneTextures.h"
+#include "Renderers/BasePassRendering.h"
 #include "Renderers/ScreenPassTexture.h"
 #include "Renderers/InstanceCullingDrawParams.h"
 #include "Renderers/MeshPipelineDescription.h"
@@ -14,8 +17,7 @@
 
 namespace Durin
 {
-	class FDefaultTextureResources;
-	class FDirectionalShadowRenderer;
+	struct FViewInfo;
 	class FSkydomeMeshPass;
 	class FStaticMeshRenderer;
 	struct FPreparedEnvironment;
@@ -23,25 +25,21 @@ namespace Durin
 
 	struct FSceneGeometryRecordInputs final
 	{
-		const FSceneView& View;
+		const FViewInfo& View;
 		const FPreparedEnvironment* Environment = nullptr;
 		const FPreparedReceiverGeometry& Receiver;
 		bool bRequireEnvironmentTexture = false;
 		const FInstanceCullingDrawParams* MeshPassParameters = nullptr;
 	};
 
-	auto GetMeshLocalLightsSRV(FRDGBuilder& Graph, const FResolvedSceneResources& Scene,
-		std::initializer_list<RendererPrivate::EMeshPipelinePass> Passes) -> FRDGBufferSRVRef;
+	auto CreateBasePassUniformBuffer(FRDGBuilder& Graph, const FResolvedSceneResources& Scene,
+		std::initializer_list<RendererPrivate::EMeshPipelinePass> Passes) -> TRDGUniformBufferRef<FBasePassUniformParameters>;
 
 	BEGIN_RDG_PARAMETERS(FBaseScenePassResources, RENDERER_API)
+		RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
+		RDG_PARAMETER_FIELD(SingleLayerWater, (FWaterPassUniformBufferRef), MakeWaterPassUniformMetadata)
 		RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
-		RDG_PARAMETER_FIELD(LocalLights, (FRDGBufferSRVRef), MakeMeshShaderBufferReadMetadata)
-		RDG_PARAMETER_FIELD(DirectionalShadow, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
-		RDG_PARAMETER_FIELD(DefaultWhite, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
-		RDG_PARAMETER_FIELD(DefaultShadowArray, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
-		RDG_PARAMETER_FIELD(EnvironmentIrradiance, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
-		RDG_PARAMETER_FIELD(EnvironmentPrefiltered, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
-		RDG_PARAMETER_FIELD(EnvironmentBrdfLut, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
+		RDG_PARAMETER_FIELD(BasePass, (TRDGUniformBufferRef<FBasePassUniformParameters>), MakeBasePassUniformMetadata)
 		RDG_PARAMETER_FIELD(EnvironmentSky, (FRDGTextureParameter), MakeRDGTextureReadMetadata)
 		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
 	END_RDG_PARAMETERS();
@@ -63,17 +61,11 @@ namespace Durin
 		const FDeferredLightingGraphOutput& Deferred;
 		const FSceneTextures& SceneTextures;
 		bool bLoadSceneTextures = false;
-		FRDGTextureRef DirectionalShadow;
-		FDefaultTextureResources& DefaultTextures;
-		FDirectionalShadowRenderer& DirectionalShadowRenderer;
 		FFullscreenGeometryResources& FullscreenGeometry;
 		const FDeferredLightingResources& LightingResources;
 		FStaticMeshRenderer& StaticMeshes;
 		FSkydomeMeshPass& SkyBox;
 		FResolvedSceneResources& Resolved;
-		FRDGTextureRef DefaultWhite = nullptr;
-		FRDGTextureRef DefaultShadowArray = nullptr;
-		FSceneEnvironmentInputs Environment;
 		bool bDeferredSceneColor;
 	};
 

@@ -1,5 +1,6 @@
 #include "Renderers/SceneViewPreparation.h"
 #include "SceneView.h"
+#include "RDG/RDG.h"
 #include "Math/Operations.h"
 #include "RHICommandList.h"
 
@@ -11,8 +12,17 @@ namespace Durin::RendererPrivate
 		Commands.SetScissor(float(Rect.X), float(Rect.Y), float(Rect.Width), float(Rect.Height));
 	}
 
-	auto PrepareMeshViewUniform(FRHICommandListImmediate& CommandList, const FSceneView& View,
-		bool bLighting) -> FRHIUniformBufferRange
+	auto FMaterialViewUniform::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+	{
+		using P = FMaterialViewUniform;
+		static const std::array Members{
+			WithRDGShaderBinding(MakeRDGOpaqueMemberMetadata<P, P>("MaterialView", 0), ERHIBindingType::UniformBufferDynamic)};
+		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FMaterialViewUniform", Members,
+			true, ERHIUniformBufferStaticSlot::View);
+		return &Metadata;
+	}
+
+	static auto BuildViewUniform(const FSceneView& View, bool bLighting) -> std::optional<FMaterialViewUniform>
 	{
 		FMatrix ViewToWorld;
 		if (!Math::TryInverse(View.GetTranslatedWorldToView(), ViewToWorld, 1.0e-12)) return {};
@@ -31,6 +41,21 @@ namespace Durin::RendererPrivate
 		const FVector3f OriginHigh(View.ViewLocation);
 		Uniform.WorldOriginHigh = FVector4f(OriginHigh, 0.0f);
 		Uniform.WorldOriginLow = FVector4f(FVector3f(View.ViewLocation - FVector3(OriginHigh)), 0.0f);
-		return CommandList.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
+		return Uniform;
+	}
+
+	auto PrepareDirectViewUniform(FRHICommandListImmediate& CommandList, const FSceneView& View) -> FRHIUniformBufferRange
+	{
+		const auto Uniform = BuildViewUniform(View, false);
+		return Uniform ? CommandList.CreateUniformBufferRange(&*Uniform, sizeof(*Uniform)) : FRHIUniformBufferRange{};
+	}
+}
+
+namespace Durin
+{
+	auto CreateViewUniformBuffer(FRDGBuilder& Graph, const FSceneView& View, bool bLighting) -> FViewUniformBufferRef
+	{
+		const auto Uniform = RendererPrivate::BuildViewUniform(View, bLighting);
+		return Uniform ? Graph.CreateUniformBuffer(*Uniform) : FViewUniformBufferRef{};
 	}
 }

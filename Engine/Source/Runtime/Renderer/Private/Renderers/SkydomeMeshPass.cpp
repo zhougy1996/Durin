@@ -60,7 +60,6 @@ namespace Durin
 		std::shared_ptr<const FSkyMaterialPipeline> Pipeline;
 		std::array<FVector4f, 3> Projection;
 		RendererPrivate::FMeshDrawCommand Command;
-		RendererPrivate::FMeshPassBindings PassBindings;
 		FBufferRHIRef VertexBuffer, IndexBuffer;
 		std::vector<TRefCountPtr<FRHIResource>> Resources;
 	};
@@ -201,8 +200,8 @@ namespace Durin
 
 		FResolvedSurfaceMaterial Material;
 		if (!IsPreparedMaterialReady(Data, "SkyBackground")
-			|| !Materials.Ensure_RenderThread(Data, ESurfaceMaterialPass::Background)
-			|| !Materials.Resolve_RenderThread(Data, ESurfaceMaterialPass::Background, {}, nullptr, nullptr, Material)) return false;
+			|| !Materials.Ensure_RenderThread(Data)
+			|| !Materials.Resolve_RenderThread(Data, Material)) return false;
 		SkyBoxRendering::FSkyBoxUniform Uniform;
 		if (!SkyBoxRendering::BuildUniform(View, Sky, Uniform)) return false;
 		const auto Payload = Data.Representation.GetUniformPayload();
@@ -216,7 +215,7 @@ namespace Durin
 		const FSkyMaterialUniform SkyUniform{Uniform.RayBasis,
 			{float(View.ViewRect.X), float(View.ViewRect.Y), 1.f / View.ViewRect.Width, 1.f / View.ViewRect.Height}};
 		const auto SkyBuffer = Commands.CreateUniformBufferRange(&SkyUniform, sizeof(SkyUniform));
-		const auto ViewBuffer = PrepareMeshViewUniform(Commands, View, false);
+		const auto ViewBuffer = PrepareDirectViewUniform(Commands, View);
 		std::vector<FRHIUniformBufferRange> Collections;
 		for (const auto& Required : Data.GetActiveCollections())
 		{
@@ -227,7 +226,7 @@ namespace Durin
 		}
 		FMeshDrawShaderBindings Bindings;
 		if (!PrepareCompiledSurfaceMaterial(SkyState.FragmentShader, Draw->Pipeline->Layout, Material, MaterialBuffer,
-			{}, {}, ViewBuffer, {}, Collections, Bindings, {}, {}, SkyBuffer)) return false;
+			{}, {}, ViewBuffer, {}, Collections, Bindings, ESurfaceBindingMode::Direct, SkyBuffer)) return false;
 		// RDG tracks the physical allocation. Admit the draw only if its finalized
 		// texture binding points to that exact allocation after reference resolution.
 		bool bBoundEnvironment = false;
@@ -244,8 +243,7 @@ namespace Durin
 		Mesh.VertexStreams.push_back({0, Draw->VertexBuffer.GetReference(), 0, sizeof(FSkydomeVertex)});
 		Mesh.IndexBuffer = Draw->IndexBuffer;
 		Mesh.DrawParameters = FRHIDrawIndexedArguments{.IndexCount = State->IndexCount};
-		Mesh.VertexBindings.Shader = Draw->PassBindings.Vertex.Shader = SkyState.VertexShader;
-		Draw->PassBindings.Fragment.Shader = SkyState.FragmentShader;
+		Mesh.VertexBindings.Shader = SkyState.VertexShader;
 		Mesh.FragmentBindings = std::move(Bindings);
 		for (const auto& Item : Mesh.FragmentBindings.Parameters)
 			if (Item.Resource) Draw->Resources.emplace_back(Item.Resource);
@@ -261,8 +259,7 @@ namespace Durin
 		if (!Draw) return false;
 		const auto& Mesh = Draw->Command;
 		const auto Projection = std::as_bytes(std::span(Draw->Projection));
-		return Mesh.SubmitVisible(CommandList, Draw->PassBindings.Vertex, Draw->PassBindings.Fragment,
-			Mesh.DepthBias, nullptr, {.VertexPushConstants = Projection});
+		return Mesh.SubmitVisible(CommandList, Mesh.DepthBias, nullptr, {.VertexPushConstants = Projection});
 	}
 
 	auto FSkydomeMeshPass::ReleaseResources_RenderThread() -> void

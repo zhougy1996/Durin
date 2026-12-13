@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "SceneView.h"
+#include "Renderers/ViewUniformBuffer.h"
 #include "Renderers/DeferredDirectionalLightingRendering.h"
 #include "Renderers/GBufferRendering.h"
 #include "Renderers/PostProcessRendering.h"
@@ -56,8 +57,10 @@ namespace Durin
 			FCloudDensityInputs CloudDensity;
 			FRDGTextureRef DefaultWhite = nullptr;
 			FRDGTextureRef DefaultShadowArray = nullptr;
-			FSceneEnvironmentInputs Environment;
 		};
+
+		FViewUniformBufferRef ViewUniformBuffer;
+		auto GetShaderParameters() const -> FViewUniformBufferRef { return ViewUniformBuffer; }
 
 		FLogical Logical;
 		FResolved Resolved;

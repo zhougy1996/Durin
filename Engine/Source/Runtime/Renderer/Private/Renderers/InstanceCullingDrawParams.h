@@ -26,11 +26,6 @@ namespace Durin
 #undef INSTANCE_CULLING_DRAW_OFFSET
 		RENDERER_API static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
 	};
-	struct FMeshDrawUniformBuffers
-	{
-		TRDGUniformBufferRef<FGPUSceneResourceParameters> Scene;
-		TRDGUniformBufferRef<FInstanceIdShaderParameters> InstanceIds;
-	};
 	struct FInstanceCullingDrawParams
 	{
 		TRDGUniformBufferRef<FGPUSceneResourceParameters> Scene;

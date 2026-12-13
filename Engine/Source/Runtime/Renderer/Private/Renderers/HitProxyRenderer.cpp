@@ -1,6 +1,7 @@
 #include "RendererModule.h"
 #include "Resources/RendererResources.h"
 #include "Renderers/SceneVisibility.h"
+#include "Renderers/SingleLayerWaterPass.h"
 #include "Renderers/MaterialShaderInputs.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "RDG/RDG.h"
@@ -121,6 +122,8 @@ namespace Durin
 		}
 
 		BEGIN_RDG_PARAMETERS(FHitProxyPassParameters)
+			RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
+			RDG_PARAMETER_FIELD(SingleLayerWater, (FWaterPassUniformBufferRef), MakeWaterPassUniformMetadata)
 			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
 			RDG_PARAMETER_FIELD(OverlayVertices, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
 		END_RDG_PARAMETERS();
@@ -200,7 +203,6 @@ namespace Durin
 		{
 			if (!Entry.Id || !Entry.PrimitiveId || !Ids.emplace(Entry.PrimitiveId, Entry.Id.Value).second) { return {}; }
 		}
-		const auto ViewUniform = PrepareMeshViewUniform(Commands, View, false);
 		FResolvedStaticMeshView SceneData;
 		FRendererRDGAllocator UploadAllocator(Coordinator);
 		auto DynamicContext = std::make_shared<FGPUSceneDynamicContext>();
@@ -209,9 +211,8 @@ namespace Durin
 		std::vector<FHitProxyDraw> Draws;
 		bool bReady = true;
 		bool bFrameDependent = false;
-		FMeshDrawCommandBindingCache BindingCache;
 		FParallelMeshDrawCommandPass CommandPass(EMeshPipelinePass::HitProxy);
-		FDynamicPassMeshDrawListContext BindingContext(CommandPass, BindingCache);
+		FDynamicPassMeshDrawListContext BindingContext(CommandPass);
 		auto LocalProcessor = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::HitProxy, &BindingContext);
 		ForEachBasePassBucket(Prepared, [&](const auto& Bucket, EMeshBasePass) {
 			for (const auto& Draw : Bucket)
@@ -238,8 +239,8 @@ namespace Durin
 				if (ShaderCompletion.Status == ERenderResourceAvailability::Canceled) { bReady = false; break; }
 				if (!ShaderCompletion) { DURIN_ERROR("Hit proxy material shader failed: {}", std::string(ShaderCompletion.Error)); bReady = false; break; }
 				bFrameDependent |= View.MaterialTimeSeconds < 0.0 && Shaders.MaterialShaders.UsesMaterialView();
-				if (!SurfaceMaterials.Ensure_RenderThread(Draw.Command->Material, ESurfaceMaterialPass::MaskedShadow)
-					|| !SurfaceMaterials.Prepare_RenderThread(Commands, Draw.Command->Material, ESurfaceMaterialPass::MaskedShadow, {}, nullptr, nullptr, Item.Material)) { bReady = false; break; }
+				if (!SurfaceMaterials.Ensure_RenderThread(Draw.Command->Material)
+					|| !SurfaceMaterials.Prepare_RenderThread(Commands, Draw.Command->Material, Item.Material)) { bReady = false; break; }
 				if (!Processor.PreparePipeline(Batch, Shaders, Item.Primitive->CollectedBinding->Declaration, Item.ShaderBindings)) { bReady = false; break; }
 				if (!Factory->SupportsGPUScene()) Item.Transform = PrepareFallbackPrimitiveUniform(Commands, *Item.Primitive);
 				const auto It = Ids.find(Item.Primitive->PrimitiveId.Value);
@@ -263,10 +264,10 @@ namespace Durin
 				if (!bReady) break;
 				const FResolvedStaticMeshView::FMaterialUniform Material{Item.Material.Surface, Item.Material.Uniform, Collections};
 				FMeshDrawCommandBuildInput Input{Commands, *Item.Primitive, Draw, Item.ShaderBindings, Material,
-					Item.Transform, ViewUniform, {}, Item.Id};
+					Item.Transform, Item.Id};
                 const auto& GPU = SceneData.GPUScenePrimitives[Draw.PrimitiveIndex];
                 if (Factory->SupportsGPUScene() && GPU.Buffers)
-                { Input.GPUScene = GPU.Buffers->GetShaderParameters(); Input.InstanceIdOffset = GPU.InstanceIdOffset; }
+                { Input.NativeScene = GPU.Buffers.get(); Input.InstanceIdOffset = GPU.InstanceIdOffset; }
 				if (!LocalProcessor->BuildMeshDrawCommands(Batch, Input)) { bReady = false; break; }
 				Draws.push_back(std::move(Item));
 			}
@@ -334,6 +335,9 @@ namespace Durin
 		if (!Color || !Depth) { return {}; }
 		FRDGBuilder Graph;
 		auto Pass = Graph.AllocParameters<FHitProxyPassParameters>();
+		if (CommandPass.UsesWaterData()) Pass->SingleLayerWater = CreateWaterDataUniformBuffer(Graph, Scene);
+		Pass->View = CreateViewUniformBuffer(Graph, View, false);
+		if (!Pass->View.operator->()) return {};
 		Pass->RenderTargets[0] = {Graph.RegisterExternalTexture(Color, "HitProxyIds", ERHIAccess::Discard, ERHIAccess::TransferRead),
 			{ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
 		Pass->RenderTargets.DepthStencil = {Graph.RegisterExternalTexture(Depth, "HitProxyDepth", ERHIAccess::Discard, ERHIAccess::DepthStencilReadWrite),

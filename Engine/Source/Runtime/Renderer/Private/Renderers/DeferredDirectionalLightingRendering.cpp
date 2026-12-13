@@ -85,7 +85,7 @@ namespace Durin
 		const auto [Width, Height] = Inputs.Extent;
 		auto Parameters = Graph.AllocParameters<
 			FDeferredDirectionalLightingPassParameters>();
-		Parameters->Inputs.LocalLighting.LocalLights = Inputs.Resolved.Lighting.LocalLights;
+		Parameters->Inputs.LocalLighting.LocalLights = Inputs.Resolved.Lighting.BasePass.LocalLights;
 		if (Inputs.GBuffer.Textures)
 			Parameters->Inputs.GBuffer = CreateDeferredGBufferSRVs(Graph, *Inputs.GBuffer.Textures, Inputs.GBuffer.Depth);
 		Parameters->Inputs.Shadow = CreateDeferredShadowParameters(Graph, Inputs.DirectionalShadow, Inputs.DefaultShadowArray,

@@ -369,10 +369,10 @@ namespace Durin
 
 	DEFINE_RDG_PARAMETERS(FRenderTargetBindingSlots)
 
-	auto FRDGParameterLayoutLeaf::ResolveUniformPath(const void* Root, const FRDGBuilder* Graph) const -> const std::byte*
+	auto FRDGParameterLayoutLeaf::ResolveUniformPath(const FUniformPath& Path, const void* Root, const FRDGBuilder* Graph) -> const std::byte*
 	{
 		auto* Base = static_cast<const std::byte*>(Root);
-		for (const auto& Step : UniformPath)
+		for (const auto& Step : Path)
 		{
 			Base = static_cast<const std::byte*>(Step.Member->ReadUniform(Base + Step.Offset));
 			if (!Base) return nullptr;
@@ -588,7 +588,7 @@ namespace Durin
 
 		auto Layout = std::make_unique<FRDGParameterLayout>();
 		Layout->Metadata = Metadata;
-		std::vector<FRDGParameterLayoutLeaf::FUniformStep> UniformPath;
+		FRDGParameterLayoutLeaf::FUniformPath UniformPath;
 		std::function<void(const FRDGParametersMetadata*, uint32,
 			const std::string&)> Flatten;
 		Flatten = [&](const FRDGParametersMetadata* StructMetadata,
@@ -609,7 +609,13 @@ namespace Durin
 						if (Member.ArraySize > 1)
 							ElementPath += "[" + std::to_string(ElementIndex) + "]";
 						const uint32 Offset = MemberOffset + ElementIndex * Member.ElementSize;
-						if (Member.ReadUniform) UniformPath.push_back({Offset, &Member});
+						if (Member.ReadUniform)
+						{
+							UniformPath.push_back({Offset, &Member});
+							// Constant-only uniform buffers have no resource leaves.
+							if (Member.NestedParameters->bResourceUniformBuffer)
+								Layout->ResourceUniformPaths.push_back(UniformPath);
+						}
 						Flatten(Member.NestedParameters, Member.ReadUniform ? 0 : Offset, ElementPath);
 						if (Member.ReadUniform) UniformPath.pop_back();
 					}
@@ -621,11 +627,6 @@ namespace Durin
 					static_cast<uint32>(Layout->Elements.size());
 				Layout->Leaves.push_back({&Member, MemberOffset,
 					FirstElementIndex, MemberPath, UniformPath});
-				if (!UniformPath.empty() && UniformPath.back().Member->NestedParameters->bResourceUniformBuffer
-					&& std::ranges::none_of(Layout->ResourceUniformLeaves, [&](uint32 Index) {
-						return Layout->Leaves[Index].UniformPath == UniformPath;
-					}))
-					Layout->ResourceUniformLeaves.push_back(LeafIndex);
 				if (Member.Kind == ERDGParameterMemberKind::TextureSRV || Member.Kind == ERDGParameterMemberKind::TextureUAV)
 					Layout->TextureViewCount += Member.ArraySize;
 				if (Member.Kind == ERDGParameterMemberKind::BufferSRV || Member.Kind == ERDGParameterMemberKind::BufferUAV)

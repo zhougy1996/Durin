@@ -7,9 +7,9 @@
 
 namespace Durin
 {
+	struct FViewInfo;
 	class FFullscreenGeometryResources;
 	struct FSceneColorGraphOutput;
-	struct FSceneView;
 	struct FPreparedStaticMeshView;
 	struct FResolvedSceneResources;
 	struct FSceneEnvironmentInputs;
@@ -23,9 +23,9 @@ namespace Durin
 		const FPreparedStaticMeshView& Meshes, FResolvedSceneResources& Resolved,
 		bool bEnableReflections) -> bool;
 
-	auto AddSingleLayerWaterPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FSceneView& View,
+	auto AddSingleLayerWaterPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FViewInfo& View,
 		const FSceneColorGraphOutput& Base,
 		const FResolvedSceneResources& Resolved, const FFullscreenGeometryResources& Geometry,
-		const FSceneEnvironmentInputs& Environment, FRDGTextureRef DirectionalShadow,
+		const FSceneEnvironmentInputs& Environment,
 		FSceneTextureExtent Extent) -> void;
 }

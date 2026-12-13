@@ -1,7 +1,9 @@
 #include "Resources/EnvironmentLightingResources.h"
+#include "Renderers/MeshPassProcessor.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGShaderParameters.h"
 #include "RDG/RDGShaderParameterStruct.h"
+#include "Renderers/SingleLayerWaterPass.h"
 #include "Renderers/ComputePass.h"
 #include "Renderers/SceneEnvironment.h"
 #include "Resources/DefaultTextureResources.h"
@@ -79,6 +81,8 @@ namespace Durin
             FVector4f Filter{0};
         };
         BEGIN_RDG_PARAMETERS(FSkyMeshCaptureParameters)
+            RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
+            RDG_PARAMETER_FIELD(SingleLayerWater, (FWaterPassUniformBufferRef), MakeWaterPassUniformMetadata)
             RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
             RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
         END_RDG_PARAMETERS();
@@ -107,6 +111,7 @@ namespace Durin
                 FResolvedStaticMeshView Resolved;
             };
             std::array<FCaptureFace, 6> Faces;
+            FWaterPassUniformBufferRef WaterDataUniformBuffer;
             const std::array<FVector3, 6> Forward{{{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}}};
             const std::array<FVector3, 6> Right{{{0,0,-1},{0,0,1},{1,0,0},{1,0,0},{1,0,0},{-1,0,0}}};
             const std::array<FVector3, 6> Up{{{0,1,0},{0,1,0},{0,0,-1},{0,0,1},{0,1,0},{0,1,0}}};
@@ -154,6 +159,13 @@ namespace Durin
                 if (!RendererPrivate::SetupMeshDrawCommands(Commands, Prepared, Resolved, false, &Graph)) return {};
 
                 auto Parameters = Graph.AllocParameters<FSkyMeshCaptureParameters>();
+                Parameters->View = CreateViewUniformBuffer(Graph, View, View.Settings.Mode.RenderMode == ERenderMode::Lit);
+                if (!Parameters->View.operator->()) return {};
+                if (std::as_const(Resolved).GetMeshDrawCommandPass(RendererPrivate::EMeshPipelinePass::Sky).UsesWaterData())
+                {
+                    if (!WaterDataUniformBuffer.operator->()) WaterDataUniformBuffer = CreateWaterDataUniformBuffer(Graph, &Scene);
+                    Parameters->SingleLayerWater = WaterDataUniformBuffer;
+                }
                 Parameters->InstanceCulling = Resolved.GetInstanceCullingDrawParams(Graph, SceneUniformBuffer);
                 Parameters->RenderTargets[0] = {ColorTarget, {ERHITextureAspect::Color, 0, 1, Face, 1}, ERHIRenderTargetLoadAction::Clear};
                 Parameters->RenderTargets.DepthStencil = {DepthTarget, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};

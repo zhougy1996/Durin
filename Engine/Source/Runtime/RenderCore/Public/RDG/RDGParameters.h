@@ -200,14 +200,14 @@ namespace Durin
 			const FRDGParameterMemberMetadata* Member;
 			bool operator==(const FUniformStep&) const = default;
 		};
-		std::vector<FUniformStep> UniformPath;
+		using FUniformPath = std::vector<FUniformStep>;
+		FUniformPath UniformPath;
 		auto GetBase(const void* Root, const FRDGBuilder* Graph = nullptr) const -> const std::byte*
 		{
-			return UniformPath.empty() ? static_cast<const std::byte*>(Root) : ResolveUniformPath(Root, Graph);
+			return UniformPath.empty() ? static_cast<const std::byte*>(Root) : ResolveUniformPath(UniformPath, Root, Graph);
 		}
 
-	private:
-		RENDERCORE_API auto ResolveUniformPath(const void* Root, const FRDGBuilder* Graph) const -> const std::byte*;
+		RENDERCORE_API static auto ResolveUniformPath(const FUniformPath& Path, const void* Root, const FRDGBuilder* Graph) -> const std::byte*;
 	};
 
 	// Describes one wrapper instance in deterministic metadata order.
@@ -242,8 +242,8 @@ namespace Durin
 		std::vector<uint32> BufferElements;
 		std::vector<uint32> AttachmentElements;
 		std::vector<FRDGParameterShaderBinding> ShaderBindings;
-		// One representative leaf per distinct resource uniform path, in declaration order.
-		std::vector<uint32> ResourceUniformLeaves;
+		// Declared uniform buffer paths, including those with no resource leaves.
+		std::vector<FRDGParameterLayoutLeaf::FUniformPath> ResourceUniformPaths;
 		uint32 TextureViewCount = 0;
 		uint32 BufferViewCount = 0;
 	};
@@ -269,7 +269,7 @@ namespace Durin
 		auto GetMetadata() const -> const FRDGParametersMetadata* { return Layout.Metadata; }
 		auto GetTextureParameterCount() const -> uint32 { return static_cast<uint32>(Layout.TextureElements.size()); }
 		auto GetBufferParameterCount() const -> uint32 { return static_cast<uint32>(Layout.BufferElements.size()); }
-		auto GetUniformBufferParameterCount() const -> uint32 { return static_cast<uint32>(Layout.ResourceUniformLeaves.size()); }
+		auto GetUniformBufferParameterCount() const -> uint32 { return static_cast<uint32>(Layout.ResourceUniformPaths.size()); }
 		auto HasRenderTargets() const -> bool { return !Layout.AttachmentElements.empty(); }
 
 		// Resolve against the submitted parameter block, including nested uniform paths.
@@ -299,8 +299,8 @@ namespace Durin
 		template<typename F>
 		void EnumerateUniformBuffers(F&& Visit) const
 		{
-			for (uint32 Index : Layout.ResourceUniformLeaves)
-				if (const auto* Data = Layout.Leaves[Index].GetBase(Contents, &Graph))
+			for (const auto& Path : Layout.ResourceUniformPaths)
+				if (const auto* Data = FRDGParameterLayoutLeaf::ResolveUniformPath(Path, Contents, &Graph))
 					Visit(Data);
 		}
 

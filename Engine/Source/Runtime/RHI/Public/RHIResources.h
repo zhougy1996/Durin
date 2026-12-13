@@ -232,7 +232,7 @@ namespace Durin
 	};
 
 	// Supplies the stable stage and content identity shared by shader instances.
-	enum class ERHIUniformBufferStaticSlot : uint8 { InstanceCulling, Count };
+	enum class ERHIUniformBufferStaticSlot : uint8 { InstanceCulling, View, Scene, BasePass, SingleLayerWater, Count };
 	struct FRHIShaderStaticSlotLayout
 	{
 		struct FLocation { uint32 SetIndex, BindingIndex; };

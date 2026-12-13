@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Renderers/SingleLayerWaterPass.h"
+#include "Renderers/ViewUniformBuffer.h"
 #include "Renderers/SceneTextures.h"
 #include "Renderers/InstanceCulling.h"
 #include "Renderers/MeshDrawCommandStats.h"
@@ -11,15 +13,17 @@
 
 namespace Durin
 {
+	struct FViewInfo;
 	class FFullscreenGeometryResources;
 	class FRHICommandListImmediate;
 	class FStaticMeshRenderer;
 	struct FPreparedReceiverGeometry;
 	struct FSceneRenderTelemetry;
-	struct FSceneView;
 
 	BEGIN_RDG_PARAMETERS(FGBufferPassParameters, RENDERER_API)
 		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
+		RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
+		RDG_PARAMETER_FIELD(SingleLayerWater, (FWaterPassUniformBufferRef), MakeWaterPassUniformMetadata)
 		RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
 	END_RDG_PARAMETERS();
 
@@ -72,7 +76,7 @@ namespace Durin
 
 	struct FGBufferFeatureInputs final
 	{
-		const FSceneView& View;
+		const FViewInfo& View;
 		const FPreparedReceiverGeometry& Receiver;
 		FResolvedSceneResources& Resolved;
 		FSceneRenderTelemetry& Telemetry;

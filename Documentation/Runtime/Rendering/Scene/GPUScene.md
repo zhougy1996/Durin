@@ -229,10 +229,39 @@ must also match. The view family keeps the scene cache read-only from the end of
 static command updates through culling and parallel recording.
 
 Each mesh draw command owns its `CachedPipelineId` and stable shader bindings.
-Each pass owns its binding groups and dynamic commands by value.
-Each `FVisibleMeshDrawCommand` references those bindings and records its own
-`PrimitiveIdBufferOffset`. Compatible cached and dynamic draws in the same pass share a binding group.
-HitProxy draws with individual picking uniforms bypass group reuse.
+Each prepared section represents one batch element. The processor collects
+its vertex factory and material bindings directly into the command. Each
+shader stage also stores the reflected locations of its pass parameters.
+The command contains no per-view resource values. Mesh passes declare the
+RDG `View` uniform buffer for `MaterialView`. Forward geometry, sky, sorted
+translucency and water share the receiver view. GBuffer always enables the
+lighting flags, so it uses a separate buffer when the receiver is unlit.
+Each shadow cascade uses its caster view. Hit proxies use the picking view.
+Sky capture binds a separate view for each cube face.
+Forward geometry, hybrid sky, sorted translucency and water shading declare
+an RDG `BasePass` uniform buffer when they have mesh draws. It contains inline
+lighting constants, environment and directional shadow SRVs and samplers.
+Only passes reading local lights declare the packed light buffer SRV.
+RDG prepares and binds the table for serial and parallel recording.
+Fullscreen deferred lighting and water reflections use a separate constant
+range when needed.
+
+Water shading declares a `SingleLayerWater` RDG uniform buffer with the
+background color, background depth and coverage SRVs, water view constants
+and an optional `WaterData` SRV. Mesh passes that only evaluate wave displacement
+use the same slot with just the data table populated. This lets depth, shadow
+and picking passes evaluate waves without reading the shading attachments.
+Views in a family share the imported table. Previews without a zone use a
+zero body count. Each material permutation maps these members to its
+reflected descriptor locations during preparation. Water uses the same mesh
+submission path as other surfaces.
+
+Each `FVisibleMeshDrawCommand` records its own `PrimitiveIdBufferOffset`.
+Native draws also borrow their GPU Scene buffer set for the duration of
+recording. Graph draws use the declared scene table. Instance culling and
+direct submission use the same pass resources, including fallback draws.
+HitProxy commands keep the picking ID in their draw-level fragment bindings.
+The skydome submits a self-contained command with projection push constants.
 Recording and submission can outlive the preparation object. Cached draws
 retain matching material preparation data for subsequent frames.
 Dynamic commands are built through a draw-list context.
@@ -290,10 +319,9 @@ records on demand. Culling Setup consumes them synchronously; neither final
 commands nor contexts retain those preparation records or spans. CPU compaction uses source ranges to build the merged ID upload.
 
 `FMeshPassProcessor` binds its draw-list context through CreateMeshPassProcessor
-or SetDrawListContext. The context supplies the build's binding cache; AddMeshBatch
-accepts per-draw batch/input and optional cached-command reuse. Local instances
-and contexts are reused per pass/build destination. Contexts retain storage and
-output lists, never per-command input/output references. AddCommand selects writable
+or SetDrawListContext. AddMeshBatch selects eligible static mesh elements.
+Processors and contexts are reused per pass and build destination. Contexts
+reference the destination storage and output lists for the build. AddCommand selects writable
 build storage: dynamic contexts append a stable frame command, while cached contexts
 reuse the single-command initializer before state bucketing. FinalizeCommand
 publishes the stored dynamic command without moving it again, or deduplicates and
@@ -350,14 +378,16 @@ the primitive, instance and payload SRVs and creates the resource-only RHI
 uniform buffer on first use. Each table
 entry retains a buffer view with its declared byte offset and size. Shader
 reflection maps the table indices to descriptor slots independently for each
-stage. Mesh draws bind the selected Scene as one resource group. Parallel
-recorders share the pass's immutable table. Each shadow cascade uses its own
+stage. RDG installs the declared table in the command list's `Scene` static
+slot. Parallel recorders share the immutable table. The mesh state cache
+compares the uniform buffer and member index at each descriptor location,
+including transitions between native and graph bindings. Each shadow cascade uses its own
 pass declarations. Hit proxies and environment captures prepare native
 descriptor ranges. Each recording batch binds the declared direct, CPU-compacted or GPU-generated
 ID uniform buffer to its command list's `InstanceCulling` static slot on first
 use and whenever the ID view changes. Binding a UB resets its offset to zero.
 Each draw checks its ID range and sets the byte offset relative to that SRV.
-Each RHI shader owns an immutable static-slot mapping derived from its compiled
+Each RHI shader owns an immutable instance ID mapping derived from its compiled
 reflection. The shader and the RDG ID uniform buffer share the declaration in
 `Material/InstanceCullingStaticSlot.inl`. Compiled shaders and shader caches
 carry the expected layout ID independently of descriptor set and binding.

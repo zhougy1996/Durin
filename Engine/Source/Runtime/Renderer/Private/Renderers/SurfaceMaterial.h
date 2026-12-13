@@ -15,8 +15,8 @@
 namespace Durin
 {
 	struct FShaderBindingState;
+	struct FGPUSceneBufferSet;
 	class FDefaultTextureResources;
-	struct FSkyLightingGeneration;
 
 	namespace RendererPrivate
 	{
@@ -57,18 +57,15 @@ namespace Durin
             {
                 EStorage Storage = EStorage::Structure;
                 std::optional<FShaderParameterBinding> StructureBinding;
-                uint32 SceneResourceIndex = INDEX_NONE_U32;
+                ERHIUniformBufferStaticSlot StaticSlot = ERHIUniformBufferStaticSlot::Count;
+                uint32 StaticResourceIndex = INDEX_NONE_U32;
             };
             FCompiledSurfaceBindingLayout() = default;
             RENDERER_API explicit FCompiledSurfaceBindingLayout(std::span<const FMaterialShaderBinding> Bindings);
             auto WithoutSceneInputs() const -> FCompiledSurfaceBindingLayout
             { auto R = *this; std::erase_if(R.Entries, [](const auto& E) { return E.OwnerName == "SceneTextures"; }); return R; }
-            auto WithoutWaterInputs() const -> FCompiledSurfaceBindingLayout
-            { auto R = *this; std::erase_if(R.Entries, [](const auto& E) { return E.OwnerName == "WaterScene"; }); return R; }
             auto IsValid() const -> bool { return bValid; }
             auto GetEntries() const -> std::span<const FEntry> { return Entries; }
-            auto ForMaterialParameters(bool Material) const -> FCompiledSurfaceBindingLayout
-            { auto R = *this; std::erase_if(R.Entries, [=](const auto& E) { return (E.Scope == EShaderParameterBindingScope::Pass) == Material; }); return R; }
         private:
             bool bValid = false;
             std::vector<FEntry> Entries;
@@ -204,12 +201,6 @@ namespace Durin
 			std::vector<FRHITexture*> CompiledTextures;
 			std::vector<FRHITexture*> CompiledTextureFallbacks;
 			std::vector<FRHISampler*> CompiledSamplers;
-			FRHITexture* EnvironmentIrradiance = nullptr;
-			FRHITexture* EnvironmentPrefiltered = nullptr;
-			FRHITexture* EnvironmentBrdfLut = nullptr;
-			FRHISampler* EnvironmentSampler = nullptr;
-			FRHITexture* DirectionalShadowTexture = nullptr;
-			FRHISampler* DirectionalShadowSampler = nullptr;
 		};
 
 		// Resolved material state and the immutable uniform shared by compatible draws.
@@ -219,24 +210,27 @@ namespace Durin
 			FRHIUniformBufferRange Uniform;
 		};
 
-		struct FRDGMeshGPUSceneBinding
-		{
-		};
-		using FMeshGPUSceneBindingSource = std::variant<FGPUSceneShaderParameters, FRDGMeshGPUSceneBinding>;
+		enum class ESurfaceBindingMode : uint8 { Direct, MeshDrawCommand };
 
+		struct FMeshDrawCommandSceneArgs;
 		// Non-owning shader bindings. Sources outlive recording; RHI commands copy their payload.
 		struct FMeshDrawShaderBindings
 		{
 			FRHIShader* Shader = nullptr;
 			std::vector<FRHIShaderParameterResource> Parameters;
-			FRHIShaderUniformBufferBinding SceneUniformBinding;
-			bool bUsesRDGScene = false;
-			FRHIStorageBufferRange NativeInstanceIds{};
-			FBufferRHIRef WaterData;
+			struct FStaticBinding
+			{
+				ERHIUniformBufferStaticSlot Slot;
+				uint32 SetIndex, BindingIndex;
+				ERHIBindingType Type = ERHIBindingType::UniformBufferDynamic;
+				uint32 ResourceIndex = INDEX_NONE_U32;
+				auto operator==(const FStaticBinding&) const -> bool = default;
+			};
+			std::vector<FStaticBinding> StaticBindings;
 			FMeshDrawShaderBindings() = default;
 			auto GetShader() const -> FRHIShader* { return Shader; }
 			auto GetResources() const -> std::span<const FRHIShaderParameterResource> { return Parameters; }
-			RENDERER_API auto SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State, TRDGUniformBufferRef<FGPUSceneResourceParameters> Scene = {}) const -> bool;
+			RENDERER_API auto SetOnCommandList(FRHICommandList& Commands, FShaderBindingState& State, const FMeshDrawCommandSceneArgs* Scene = nullptr) const -> bool;
 			RENDERER_API auto operator==(const FMeshDrawShaderBindings& Other) const -> bool;
 			explicit operator bool() const { return Shader != nullptr; }
 		};
@@ -250,8 +244,8 @@ namespace Durin
 			const FRHIUniformBufferRange& View,
 			const FRHIUniformBufferRange& Primitive,
 			std::span<const FRHIUniformBufferRange> Collections,
-			FMeshDrawShaderBindings& OutBindings, FRHIStorageBufferRange LocalLights = {}, const FMeshGPUSceneBindingSource& GPUScene = {},
-			const FRHIUniformBufferRange& Sky = {}, const FBufferRHIRef& WaterData = {}) -> bool;
+			FMeshDrawShaderBindings& OutBindings, ESurfaceBindingMode Mode = ESurfaceBindingMode::Direct,
+			const FRHIUniformBufferRange& Sky = {}) -> bool;
 		RENDERER_API auto PrepareCompiledSurfaceMaterial(
 			FRHIShader* Shader, const FCompiledSurfaceBindingLayout& Layout,
 			const FResolvedSurfaceMaterial& Material,
@@ -272,27 +266,14 @@ namespace Durin
 			auto operator=(const FSurfaceMaterialResources&)
 				-> FSurfaceMaterialResources& = delete;
 
-			auto Ensure_RenderThread(
-				const FMaterialRenderData& Material,
-				ESurfaceMaterialPass Pass) -> bool;
-			auto Resolve_RenderThread(
-				const FMaterialRenderData& Material,
-				ESurfaceMaterialPass Pass,
-				const std::shared_ptr<const FSkyLightingGeneration>& Environment,
-				FRHITexture* DirectionalShadowTexture,
-				FRHISampler* DirectionalShadowSampler,
-				FResolvedSurfaceMaterial& OutMaterial) const -> bool;
+			auto Ensure_RenderThread(const FMaterialRenderData& Material) -> bool;
+			auto Resolve_RenderThread(const FMaterialRenderData& Material, FResolvedSurfaceMaterial& OutMaterial) const -> bool;
 			RENDERER_API auto UpdateUniformExpressionCache_RenderThread(FRHICommandListImmediate& Commands,
 				const FMaterialRenderData& Material, std::span<const FRHIUniformBufferRange> Collections) const -> bool;
 			auto Prepare_RenderThread(FRHICommandListImmediate& Commands, const FMaterialRenderData& Material,
-				ESurfaceMaterialPass Pass, const std::shared_ptr<const FSkyLightingGeneration>& Environment,
-				FRHITexture* DirectionalShadowTexture, FRHISampler* DirectionalShadowSampler,
 				FPreparedSurfaceMaterial& OutMaterial, const FRHIUniformBufferRange& SharedUniform = {}) const -> bool;
 			auto ReleaseResources_RenderThread() -> void;
-			auto RefreshPassResources_RenderThread(ESurfaceMaterialPass Pass,
-				const std::shared_ptr<const FSkyLightingGeneration>& Environment,
-				FRHITexture* DirectionalShadowTexture, FRHISampler* DirectionalShadowSampler,
-				FResolvedSurfaceMaterial& Material) const -> bool;
+			auto GetFallbackSampler_RenderThread() -> FRHISampler*;
 
 		private:
 			struct FState;

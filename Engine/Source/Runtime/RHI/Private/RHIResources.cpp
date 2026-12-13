@@ -33,12 +33,16 @@ namespace Durin
 	{
 		if (StaticSlot == ERHIUniformBufferStaticSlot::Count) return 0;
 		FXxHash128Builder Hash;
-		UpdateCanonicalHashString(Hash, "InstanceCulling.StructuredUint32.v1");
+		if (StaticSlot == ERHIUniformBufferStaticSlot::InstanceCulling)
+		{
+			UpdateCanonicalHashString(Hash, "InstanceCulling.StructuredUint32.v1");
 #define INSTANCE_CULLING_DRAW_OFFSET(Name) UpdateCanonicalHashString(Hash, #Name);
 #define INSTANCE_CULLING_ID_SRV(Name)
 #include "Material/InstanceCullingStaticSlot.inl"
 #undef INSTANCE_CULLING_ID_SRV
 #undef INSTANCE_CULLING_DRAW_OFFSET
+		}
+		else UpdateCanonicalHashString(Hash, "StaticUniformBuffer.v1");
 		UpdateCanonicalHash(Hash, StaticSlot);
 		UpdateCanonicalHash(Hash, ConstantBufferSize);
 		UpdateCanonicalHash(Hash, uint64(Resources.size()));

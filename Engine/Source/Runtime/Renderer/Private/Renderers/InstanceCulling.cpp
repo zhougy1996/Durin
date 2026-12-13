@@ -182,7 +182,7 @@ namespace Durin
 			if (!Command || !Command->IndexBuffer || !std::holds_alternative<FRHIDrawIndexedArguments>(Command->DrawParameters)
 				|| std::ranges::any_of(DrawSources, [](const auto& Source) { return !Source.bSupportsInstanceCulling; }))
 			{ Diagnostics.IncompatibleCandidates += NumSourceInstances; continue; }
-			if (!Visible.Pass || !Command->CachedPipelineId || !Command->FragmentBindings
+			if (!Command->CachedPipelineId || !Command->FragmentBindings
 				|| std::ranges::any_of(DrawSources, [](const auto& Payload) {
 					const auto& Source = Payload.SceneData;
 					const auto Buffer = Source.Buffers ? Source.Buffers->SceneData[1] : FBufferRHIRef{};

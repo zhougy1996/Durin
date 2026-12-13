@@ -1,14 +1,13 @@
 #include "Renderers/SceneViewPreparation.h"
+#include "Renderers/ViewInfo.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "Renderers/MeshRendererShared.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "RDG/RDG.h"
-#include "Renderers/SceneTextureGroupParameters.h"
-#include "Renderers/DirectionalShadowRenderer.h"
+#include "Resources/TextureSubresourceRange.h"
 #include "Renderers/SkydomeMeshPass.h"
 #include "Renderers/StaticMeshRenderer.h"
-#include "Resources/DefaultTextureResources.h"
 
 #include "Renderers/SceneRendererProfiling.h"
 #include "Profiling/Profiling.h"
@@ -33,35 +32,44 @@ namespace Durin
 		};
 	} // namespace
 
-	auto GetMeshLocalLightsSRV(FRDGBuilder& Graph, const FResolvedSceneResources& Scene,
-		std::initializer_list<RendererPrivate::EMeshPipelinePass> Passes) -> FRDGBufferSRVRef
+	auto FBasePassUniformParameters::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
 	{
-		const auto& Lighting = Scene.Lighting;
-		if (!Lighting.LocalLights) return nullptr;
-		const auto ReadsLights = [&](const FRHIShaderParameterResource& Binding) {
-			return Binding.Type == ERHIBindingType::StorageBuffer
-				&& Binding.Resource == Lighting.LocalBuffer.GetReference();
+		using P = FBasePassUniformParameters;
+		constexpr auto Sampler = [](const char* Name, uint32 Offset) {
+			return WithRDGShaderBinding(MakeRDGOpaqueMemberMetadata<P, FRHISampler*>(Name, Offset), ERHIBindingType::Sampler);
 		};
-		// Preparation gives every permutation the same scene-local light range.
-		// A permutation may omit it entirely. Use the accepted descriptor's bytes.
+		constexpr auto Texture = [](const char* Name, uint32 Offset) {
+			return MakeRDGTextureSRVMetadata<P, FRDGTextureSRVRef, ERDGPassType::Graphics>(Name, Offset);
+		};
+		static const std::array Members{
+			WithRDGShaderBinding(MakeRDGOpaqueMemberMetadata<P, FViewLightingUniform>("Lighting", offsetof(P, Lighting)),
+				ERHIBindingType::UniformBufferDynamic),
+			MakeMeshShaderBufferReadMetadata<P, FRDGBufferSRVRef>("LocalLights", offsetof(P, LocalLights)),
+			Texture("EnvironmentIrradiance", offsetof(P, EnvironmentIrradiance)),
+			Texture("EnvironmentPrefiltered", offsetof(P, EnvironmentPrefiltered)),
+			Texture("EnvironmentBrdfLut", offsetof(P, EnvironmentBrdfLut)),
+			Sampler("EnvironmentSampler", offsetof(P, EnvironmentSampler)),
+			Texture("DirectionalShadowTexture", offsetof(P, DirectionalShadowTexture)),
+			Sampler("DirectionalShadowSampler", offsetof(P, DirectionalShadowSampler))};
+		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FBasePassUniformParameters", Members,
+			true, ERHIUniformBufferStaticSlot::BasePass);
+		return &Metadata;
+	}
+
+	auto CreateBasePassUniformBuffer(FRDGBuilder& Graph, const FResolvedSceneResources& Scene,
+		std::initializer_list<RendererPrivate::EMeshPipelinePass> Passes) -> TRDGUniformBufferRef<FBasePassUniformParameters>
+	{
+		bool bUsesBasePass = false, bUsesLocalLights = false;
 		for (const auto Pass : Passes)
 		{
-			for (const auto& Draw : Scene.Receiver.StaticMeshes.GetMeshDrawCommandPass(Pass).GetMeshDrawCommands())
-			{
-				if (!Draw.Pass) continue;
-				for (const auto* Stage : {&Draw.Pass->Vertex, &Draw.Pass->Fragment})
-				{
-					const auto It = std::ranges::find_if(Stage->Parameters, ReadsLights);
-					if (It != Stage->Parameters.end())
-					{
-						if (It->Offset == Lighting.LocalLights->Offset && It->Size == Lighting.LocalLights->Size)
-							return Lighting.LocalLights;
-						return Graph.CreateSRV(Lighting.LocalLights->Buffer, It->Offset, It->Size);
-					}
-				}
-			}
+			const auto& Draws = Scene.Receiver.StaticMeshes.GetMeshDrawCommandPass(Pass);
+			bUsesBasePass |= Draws.UsesBasePassUniformBuffer();
+			bUsesLocalLights |= Draws.UsesLocalLights();
 		}
-		return nullptr;
+		if (!bUsesBasePass) return {};
+		auto Parameters = Scene.Lighting.BasePass;
+		if (!bUsesLocalLights) Parameters.LocalLights = nullptr;
+		return Graph.CreateUniformBuffer(Parameters);
 	}
 
 	auto AddBaseScenePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FBaseSceneFeatureInputs& Inputs) -> std::expected<FSceneColorGraphOutput, ERenderViewResult>
@@ -75,23 +83,25 @@ namespace Durin
 		if (SkyTexture)
 			Sky = Graph.RegisterExternalTexture(RecordInputs.Environment->Texture, "Scene.Environment.Sky", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 		const auto SetGeometryParameters = [&](FBaseScenePassResources& Resources, bool bClear) {
+			Resources.View = RecordInputs.View.GetShaderParameters();
 			Resources.InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(
 				Graph, Inputs.Resolved.SceneUniformBuffer);
 			Resources.RenderTargets[0] = {Inputs.SceneTextures.Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, bClear ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
 			Resources.RenderTargets.DepthStencil = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}, bClear ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
 			using RendererPrivate::EMeshPipelinePass;
+			const auto BindPasses = [&](std::initializer_list<EMeshPipelinePass> Passes) {
+				Resources.BasePass = CreateBasePassUniformBuffer(Graph, Inputs.Resolved, Passes);
+				for (auto Pass : Passes)
+					if (std::as_const(Inputs.Resolved.Receiver.StaticMeshes).GetMeshDrawCommandPass(Pass).UsesWaterData())
+						Resources.SingleLayerWater = Inputs.Resolved.WaterDataUniformBuffer;
+			};
 			if (!bHybrid && RecordInputs.bRequireEnvironmentTexture)
-				Resources.LocalLights = GetMeshLocalLightsSRV(Graph, Inputs.Resolved, {EMeshPipelinePass::Forward});
+				BindPasses({EMeshPipelinePass::Forward});
 			else if (!bHybrid)
-				Resources.LocalLights = GetMeshLocalLightsSRV(Graph, Inputs.Resolved,
-					{EMeshPipelinePass::Forward, EMeshPipelinePass::Sky});
+				BindPasses({EMeshPipelinePass::Forward, EMeshPipelinePass::Sky});
 			else if (!RecordInputs.bRequireEnvironmentTexture)
-				Resources.LocalLights = GetMeshLocalLightsSRV(Graph, Inputs.Resolved, {EMeshPipelinePass::HybridSky});
-			SceneTextureGroups::FPersistentTextureReads{Resources}.AssignLighting(
-				{Inputs.DirectionalShadow, Inputs.DirectionalShadowRenderer.GetTexture_RenderThread()},
-				{Inputs.DefaultWhite, Inputs.DefaultTextures.Get_RenderThread(EDefaultTexture::White)},
-				{Inputs.DefaultShadowArray, Inputs.DefaultTextures.GetArray_RenderThread()}, Inputs.Environment);
-			SceneTextureGroups::AssignSkyRead(Resources, Sky, SkyTexture);
+				BindPasses({EMeshPipelinePass::HybridSky});
+			if (Sky && SkyTexture) Resources.EnvironmentSky = FRDGTextureParameter{Sky, GetFullTextureSubresourceRange(*SkyTexture)};
 		};
 		FRDGRasterPassOptions Raster;
 		const auto& View = RecordInputs.View;

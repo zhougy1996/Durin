@@ -79,6 +79,16 @@ or builder abandonment. Uniform buffer references borrow parameter storage.
 The builder validates a uniform reference against its registry when resolving
 pass parameters. During recording, only declarations of the current pass can
 resolve to RHI buffers.
+
+An RDG uniform buffer can contain texture SRVs, storage buffer SRVs, samplers
+and one inline constant block. RDG tracks uniform buffer references independently
+of resource fields so a constant-only buffer can supply a static slot without
+adding a resource transition. RDG prepares the declared views before building
+the resource table. Shader-visible SRVs and samplers consume table indices in
+declaration order. An opaque sampler pointer contributes a resource reference
+without a graph transition. A single opaque member marked as a dynamic uniform
+binding supplies the constant bytes. Unbound opaque fields remain CPU-only.
+
 Compiled passes and the final epilogue own `FRDGBarrierBatch` records. Each
 `FRDGBufferTransition` or `FRDGTextureTransition` carries its graph-local
 resource ID, exact range, access handoff, and discard intent together. There

@@ -15,6 +15,7 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "SkyBoxRendering.h"
 #include "Renderers/ForwardLighting.h"
+#include "Renderers/BasePassRendering.h"
 #include "SceneView.h"
 #include "RDG/RDGParameters.h"
 #include "SceneRenderPreparationConfig.h"
@@ -41,7 +42,7 @@ namespace Durin
 		FComputePipelineStateRef GridPipeline;
 		bool bDrawLocalLightVolumes = false;
 		uint32 NumDirectionalLights = 0;
-		FRDGBufferSRVRef LocalLights = nullptr;
+		FBasePassUniformParameters BasePass;
 
 		auto GetLocalRange() const -> FRHIStorageBufferRange
 		{

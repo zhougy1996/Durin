@@ -33,6 +33,7 @@ namespace Durin
 		auto GetDeclaredResource(const TRDGResource<Kind>* Resource) const -> typename TRDGResource<Kind>::FNative*;
 		friend struct FGraphUniformBuffer;
 		auto GetDeclaredBufferView(const FRDGBufferView* View) const -> FRHIBufferView*;
+		auto GetDeclaredTextureView(const FRDGTextureView* View) const -> FRHITextureView*;
 		auto DeclaresTextureView(const FRDGTextureView* View) const -> bool;
 		auto ApplyStaticUniformBuffers(FRHICommandListBase& Target) const -> void;
 		auto GetDeclaredUniformBuffer(const void* Data) const -> FRHIUniformBuffer*;

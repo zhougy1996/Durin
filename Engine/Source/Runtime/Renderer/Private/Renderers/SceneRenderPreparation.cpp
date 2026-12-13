@@ -423,10 +423,6 @@ namespace Durin
 			bShadowEnabled ? SharedResources.DirectionalShadowRenderer.GetTexture_RenderThread() : nullptr;
 		FRHISampler* DirectionalShadowSampler =
 			bShadowEnabled ? SharedResources.DirectionalShadowRenderer.GetSampler_RenderThread() : nullptr;
-		ResolvedSceneResources.Receiver.StaticMeshes.DirectionalShadowTexture =
-			DirectionalShadowTexture;
-		ResolvedSceneResources.Receiver.StaticMeshes.DirectionalShadowSampler =
-			DirectionalShadowSampler;
 
 		auto& Resources = ResolvedSceneResources.Lighting;
 		const auto* Capabilities = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
@@ -500,8 +496,7 @@ namespace Durin
                     Lighting.EnvironmentRotation = FVector4f(float(Q.x),float(Q.y),float(Q.z),float(Q.w));
                 }
             }
-		ResolvedSceneResources.Lighting.UniformBuffer =
-			CommandList.CreateUniformBufferRange(&Lighting, sizeof(Lighting));
+		Resources.BasePass.Lighting = Lighting;
 
 		if (PreparedView.VolumetricCloud)
 		{

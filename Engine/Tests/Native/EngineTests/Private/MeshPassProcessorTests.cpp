@@ -212,9 +212,8 @@ TEST(FRendererSceneContractTests, AddMeshBatchFiltersBeforeBuildingShadersOrComm
             FPreparedStaticMeshPrimitive Primitive; FPreparedStaticMeshDraw Draw;
             FResolvedStaticMeshView::FMaterialUniform Uniform;
             const FMeshDrawCommandBuildInput Input{Commands, Primitive, Draw, {}, Uniform};
-            FMeshDrawCommandBindingCache Cache;
             FParallelMeshDrawCommandPass Published(Pass);
-            FDynamicPassMeshDrawListContext Context(Published, Cache);
+            FDynamicPassMeshDrawListContext Context(Published);
             Processor.SetDrawListContext(&Context);
             const auto Result = Processor.BuildMeshDrawCommands(Batch, Input);
             EXPECT_EQ(Result.Status, Relevant ? EShaderBuildStatus::Error : EShaderBuildStatus::Ok);
@@ -252,18 +251,17 @@ TEST(FRendererSceneContractTests, CachedAndDynamicMeshContextsRejectUnpreparedPa
         auto Pipeline = FMeshPassShaderBindings(EMeshPipelinePass::GBuffer);
         FResolvedStaticMeshView::FMaterialUniform Material;
         FMeshDrawCommandBuildInput Input{Commands, Primitive, Draw, Pipeline, Material};
-        FMeshDrawCommandBindingCache Cache;
         const FMeshPassProcessorBatch Batch{Description->Material.PlanningPassIdentity, *Factory,
             {Description->PipelineKey.Rasterizer, Description->PipelineKey.Depth, Description->PipelineKey.ColorBlend}, Description->PipelineKey.Topology, {}};
         auto ProcessorInstance = FPassProcessorManager::CreateMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward); auto& Processor = *ProcessorInstance;
         FCachedMeshDrawCommandStorage Persistent;
-        FCachedPassMeshDrawListContext Cached(Persistent, EMeshPipelinePass::Forward, Cache);
+        FCachedPassMeshDrawListContext Cached(Persistent, EMeshPipelinePass::Forward);
         Processor.SetDrawListContext(&Cached);
         const auto CachedResult = Processor.BuildMeshDrawCommands(Batch, Input);
         EXPECT_EQ(CachedResult.Status, EShaderBuildStatus::Error); EXPECT_EQ(Persistent.Num(), 0u);
         Pipeline = FMeshPassShaderBindings(EMeshPipelinePass::Forward);
         FParallelMeshDrawCommandPass Pass(EMeshPipelinePass::Forward);
-        FDynamicPassMeshDrawListContext Dynamic(Pass, Cache);
+        FDynamicPassMeshDrawListContext Dynamic(Pass);
         Processor.SetDrawListContext(&Dynamic);
         // Reuse one destination across failed batches; neither failure publishes a command.
         for (uint32 Index = 0; Index < 2; ++Index) {
@@ -421,11 +419,9 @@ TEST(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments
         RendererPrivate::FMeshCommandOneFrameArray Visible(Span.begin(), Span.end());
         auto Sources = RendererPrivate::BuildMeshDrawCommandCullingPayloads(Prepared, Ready, Pipeline.GetPass());
         std::vector<RendererPrivate::FMeshDrawCommand> Commands(Visible.size(), *Visible.front().Command);
-        std::vector<RendererPrivate::FMeshPassBindings> Bindings(Visible.size(), *Visible.front().Pass);
         for (size_t Index = 0; Index < Visible.size(); ++Index) {
             RendererPrivate::FGraphicsMinimalPipelineStateInitializer Initializer{.VertexDeclaration = new FDeclaration};
             Commands[Index].CachedPipelineId = RendererPrivate::FMeshPassShaderBindings(Pipeline.GetPass(), std::move(Initializer)).GetPipelineId(); Visible[Index].Command = &Commands[Index];
-            Visible[Index].Pass = &Bindings[Index];
             auto& Data = Sources[Visible[Index].SourceDrawIndex].SceneData;
             Data.Buffers = std::make_shared<FGPUSceneBufferSet>(*Data.Buffers);
         }
@@ -439,9 +435,9 @@ TEST(FRendererSceneContractTests, GBufferGPUCullingPlanPreservesIndexedArguments
         EXPECT_EQ(Context->GetArguments().size(), 1u); EXPECT_EQ(Context->GetCandidateCount(), 64u);
         Visible[32].DepthBias[0] = 1.f;
         EXPECT_FALSE(Context->SetupDrawCommands(Visible, Sources)); EXPECT_TRUE(Context->GetCandidateCount() == 0);
-        Visible[32].DepthBias[0] = 0.f; Bindings[32].Fragment.Shader = FragmentShader;
+        Visible[32].DepthBias[0] = 0.f; Commands[32].FragmentBindings.Shader = nullptr;
         EXPECT_FALSE(Context->SetupDrawCommands(Visible, Sources));
-        Bindings[32].Fragment.Shader = nullptr;
+        Commands[32].FragmentBindings.Shader = FragmentShader;
         Visible.push_back(Visible.back()); ++Visible.back().SourceDrawIndex;
         Sources.push_back(Sources.back()); Sources.back().bSupportsInstanceCulling = false;
         EXPECT_FALSE(Context->SetupDrawCommands(Visible, Sources));
@@ -662,18 +658,14 @@ TEST(FRendererSceneContractTests, DynamicDrawListContextBuildsInStableStorageBef
     auto& Pass = View.GetMeshDrawCommandPass(PassType);
     const FMeshDrawCommand* Stored = nullptr;
     {
-        FMeshDrawCommandBindingCache Cache;
-        FDynamicPassMeshDrawListContext Context(Pass, Cache);
+        FDynamicPassMeshDrawListContext Context(Pass);
         auto& Command = Context.AddCommand(Initializer);
         EXPECT_NE(&Command, &Initializer);
         EXPECT_TRUE(Pass.GetMeshDrawCommands().empty());
         // Later allocations and an abandoned build cannot move or publish this command.
         for (uint32 Index = 0; Index < 2048; ++Index) Context.AddCommand(Initializer);
         EXPECT_FALSE(Command.bFinalized); Command.DepthBias = {1.f, 2.f, 3.f};
-        FMeshPassBindings Bindings;
-        Bindings.Vertex.Parameters.emplace_back();
-        Context.FinalizeCommand(Input, Command, Pass.StoreUniqueBindings(std::move(Bindings)));
-        for (uint32 Index = 0; Index < 256; ++Index) Pass.StoreUniqueBindings({});
+        Context.FinalizeCommand(Input, Command);
         EXPECT_TRUE(Command.bFinalized);
         ASSERT_EQ(Pass.GetMeshDrawCommands().size(), 1u);
         Stored = &Command;
@@ -687,8 +679,6 @@ TEST(FRendererSceneContractTests, DynamicDrawListContextBuildsInStableStorageBef
     ASSERT_EQ(Pass.GetMeshDrawCommands().size(), 1u);
     EXPECT_EQ(Pass.GetMeshDrawCommands().front().Command, Stored);
     const auto& Visible = Pass.GetMeshDrawCommands().front();
-    ASSERT_TRUE(Visible.Pass);
-    EXPECT_EQ(Visible.Pass->Vertex.Parameters.size(), 1u);
     EXPECT_EQ(Visible.PrimitiveIdBufferOffset, 17u);
     EXPECT_EQ(Stored->DepthBias, (std::array<float, 3>{1.f, 2.f, 3.f}));
 }
@@ -708,13 +698,13 @@ TEST(FRendererSceneContractTests, StaticCommandsAreBorrowedUntilFamilyRecordingE
         ASSERT_TRUE(Published);
         {
             FParallelMeshDrawCommandPass First(Pass);
-            First.AddCachedMeshDrawCommand(*Cache.GetCommand(Published), First.StoreUniqueBindings({}), {});
+            First.AddCachedMeshDrawCommand(*Cache.GetCommand(Published), {});
             ASSERT_EQ(First.GetMeshDrawCommands().size(), 1u);
             const auto* Command = First.GetMeshDrawCommands().front().Command;
             ASSERT_EQ(Command, Cache.GetCommand(Published));
             {
                 FParallelMeshDrawCommandPass Second(Pass);
-                Second.AddCachedMeshDrawCommand(*Cache.GetCommand(Published), Second.StoreUniqueBindings({}), {});
+                Second.AddCachedMeshDrawCommand(*Cache.GetCommand(Published), {});
                 ASSERT_EQ(Second.GetMeshDrawCommands().front().Command, Command);
             }
             EXPECT_EQ(First.GetMeshDrawCommands().front().Command, Command);
@@ -753,6 +743,32 @@ TEST(FRendererSceneContractTests, RemovingASourceUniformSlotInvalidatesItsCached
     FlushRenderingCommands();
 }
 
+TEST(FRendererSceneContractTests, BasePassPermutationsShareResourceIndicesAcrossDescriptorLayouts)
+{
+    using namespace Durin;
+    using namespace RendererPrivate;
+    const auto Member = [](const char* Name, uint32 Location, ERHIBindingType Type) {
+        return FMaterialShaderBinding{.Name = Name, .OwnerName = "Pass", .SetIndex = 1, .BindingIndex = Location,
+            .Type = Type, .RuntimeType = Type, .Scope = EShaderParameterBindingScope::Pass};
+    };
+    const std::array Forward{
+        Member("DirectionalShadowSampler", 7, ERHIBindingType::Sampler),
+        Member("LocalLights", 3, ERHIBindingType::StorageBuffer),
+        Member("EnvironmentIrradiance", 5, ERHIBindingType::Texture)};
+    const std::array Water{
+        Member("EnvironmentIrradiance", 2, ERHIBindingType::Texture),
+        Member("DirectionalShadowSampler", 4, ERHIBindingType::Sampler)};
+    const FCompiledSurfaceBindingLayout A(Forward), B(Water);
+    ASSERT_TRUE(A.IsValid() && B.IsValid());
+    for (const auto& Entry : A.GetEntries()) {
+        EXPECT_EQ(Entry.StaticSlot, ERHIUniformBufferStaticSlot::BasePass);
+        EXPECT_NE(Entry.StaticResourceIndex, INDEX_NONE_U32);
+    }
+    EXPECT_EQ(A.GetEntries()[0].StaticResourceIndex, B.GetEntries()[1].StaticResourceIndex);
+    EXPECT_EQ(A.GetEntries()[2].StaticResourceIndex, B.GetEntries()[0].StaticResourceIndex);
+    EXPECT_NE(A.GetEntries()[1].StaticResourceIndex, A.GetEntries()[2].StaticResourceIndex);
+}
+
 TEST(FRendererSceneContractTests, ShaderBindingsRecordOnlyChangedSlotsAndRespectCacheReset)
 {
     using namespace Durin; using namespace RendererPrivate;
@@ -764,8 +780,13 @@ TEST(FRendererSceneContractTests, ShaderBindingsRecordOnlyChangedSlotsAndRespect
     FMeshDrawShaderBindings Material, Pass;
     Material.Shader = Pass.Shader = Shader.GetReference();
     Material.Parameters = {{A.GetReference(), 1, 0, 0, ERHIBindingType::UniformBuffer, 0, 32}};
-    Pass.Parameters = {{B.GetReference(), 0, 0, 0, ERHIBindingType::UniformBuffer, 0, 32}};
+    constexpr auto View = ERHIUniformBufferStaticSlot::View;
+    constexpr auto BasePass = ERHIUniformBufferStaticSlot::BasePass;
+    Pass.StaticBindings = {{View, 0, 0}, {BasePass, 0, 1}};
     FShaderBindingState State;
+    Commands.SetStaticUniformBuffer(View, A.GetReference());
+    EXPECT_FALSE(Pass.SetOnCommandList(Commands, State));
+    Commands.SetStaticUniformBuffer(BasePass, B.GetReference());
     const auto Before = Commands.GetNumRecordedCommands();
     ASSERT_TRUE(Material.SetOnCommandList(Commands, State));
     ASSERT_TRUE(Pass.SetOnCommandList(Commands, State));
@@ -778,6 +799,14 @@ TEST(FRendererSceneContractTests, ShaderBindingsRecordOnlyChangedSlotsAndRespect
     State = {};
     Material.SetOnCommandList(Commands, State); Pass.SetOnCommandList(Commands, State);
     EXPECT_EQ(Commands.GetNumRecordedCommands(), Before + 5);
+    Commands.SetStaticUniformBuffer(View, B.GetReference());
+    ASSERT_TRUE(Pass.SetOnCommandList(Commands, State));
+    ASSERT_EQ(State.Changed.size(), 1u);
+    EXPECT_EQ(State.Changed[0].BindingIndex, 0u);
+    Commands.SetStaticUniformBuffer(BasePass, A.GetReference());
+    ASSERT_TRUE(Pass.SetOnCommandList(Commands, State));
+    ASSERT_EQ(State.Changed.size(), 1u);
+    EXPECT_EQ(State.Changed[0].BindingIndex, 1u);
 }
 
 TEST(FRendererSceneContractTests, StructuralMaterialPublicationInvalidatesOnlyPrimitivesUsingThatProxy)

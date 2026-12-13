@@ -99,14 +99,13 @@ namespace Durin::RendererPrivate
 	inline auto PrepareMeshVertexMaterial(const FMeshVertexShaderBinding& Shader,
 		FMeshDrawShaderBindings Base,
 		const FResolvedSurfaceMaterial& Material, const FRHIUniformBufferRange& Uniform,
-		const FRHIUniformBufferRange& View, std::span<const FRHIUniformBufferRange> Collections = {}, bool bStableOnly = false)
+		std::span<const FRHIUniformBufferRange> Collections)
 		-> FMeshDrawShaderBindings
 	{
 		if (!Base) return {};
 		FMeshDrawShaderBindings Bindings(std::move(Base));
         auto Remaining = std::vector<FMaterialShaderBinding>(Shader.GetAcceptedParameterBindings().begin(), Shader.GetAcceptedParameterBindings().end());
         std::erase_if(Remaining, [&](const auto& B) {
-            if (bStableOnly && B.Scope == EShaderParameterBindingScope::Pass) return true;
             return std::ranges::any_of(Bindings.GetResources(), [&](const auto& R) {
                 return R.SetIndex == B.SetIndex && R.BindingIndex == B.BindingIndex;
             });
@@ -115,11 +114,9 @@ namespace Durin::RendererPrivate
         FCompiledSurfaceBindingLayout Layout(Remaining);
 		FMeshDrawShaderBindings Additional;
 		if (!PrepareCompiledSurfaceMaterial(Shader.GetRHIShader(false), Layout, Material, Uniform,
-			{}, {}, View, {}, Collections, Additional)) return {};
-		std::vector<FRHIShaderParameterResource> Resources(Bindings.GetResources().begin(), Bindings.GetResources().end());
-		Resources.insert(Resources.end(), Additional.GetResources().begin(), Additional.GetResources().end());
-		Bindings.Parameters = std::move(Resources);
-		if (Additional.NativeInstanceIds.Buffer) Bindings.NativeInstanceIds = Additional.NativeInstanceIds;
+			{}, {}, {}, {}, Collections, Additional, ESurfaceBindingMode::MeshDrawCommand)) return {};
+		Bindings.Parameters.insert(Bindings.Parameters.end(), Additional.Parameters.begin(), Additional.Parameters.end());
+		Bindings.StaticBindings = std::move(Additional.StaticBindings);
 		return Bindings;
 	}
 

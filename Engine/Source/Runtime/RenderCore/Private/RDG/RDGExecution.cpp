@@ -70,20 +70,46 @@ namespace Durin
 	{
 		FRHIUniformBufferLayout UniformLayout;
 		UniformLayout.StaticSlot = Type.StaticSlot;
+		FByteView Constants;
 		std::vector<FRHIResource*> References;
 		for (const auto& Member : Type.Members)
 		{
 			if (!Member.bShaderBinding) continue;
-			require(Member.Kind == ERDGParameterMemberKind::BufferSRV && Member.ArraySize == 1
-				&& Member.ShaderBindingType == ERHIBindingType::StorageBuffer);
-			const auto View = *reinterpret_cast<const FRDGBufferSRVRef*>(Parameters + Member.Offset);
-			auto* StorageView = View ? Resources.GetDeclaredBufferView(View) : nullptr;
-			require(!View || StorageView);
-			References.push_back(StorageView);
+			require(Member.ArraySize == 1);
+			const auto* Address = Parameters + Member.Offset;
+			if (Member.Kind == ERDGParameterMemberKind::Opaque && Member.ShaderBindingType == ERHIBindingType::Sampler)
+			{
+				require(Member.ElementSize == sizeof(FRHISampler*));
+				References.push_back(*reinterpret_cast<FRHISampler* const*>(Address));
+			}
+			else if (Member.Kind == ERDGParameterMemberKind::Opaque)
+			{
+				// One inline constant block shares the uniform buffer with its resource table.
+				require(Member.ShaderBindingType == ERHIBindingType::UniformBufferDynamic && Constants.empty());
+				UniformLayout.ConstantBufferSize = Member.ElementSize;
+				Constants = FByteView(Address, Member.ElementSize);
+				continue;
+			}
+			else if (Member.Kind == ERDGParameterMemberKind::TextureSRV)
+			{
+				require(Member.ShaderBindingType == ERHIBindingType::Texture);
+				const auto View = *reinterpret_cast<const FRDGTextureSRVRef*>(Address);
+				auto* Texture = View ? Resources.GetDeclaredTextureView(View) : nullptr;
+				require(!View || Texture);
+				References.push_back(Texture);
+			}
+			else
+			{
+				require(Member.Kind == ERDGParameterMemberKind::BufferSRV && Member.ShaderBindingType == ERHIBindingType::StorageBuffer);
+				const auto View = *reinterpret_cast<const FRDGBufferSRVRef*>(Address);
+				auto* StorageView = View ? Resources.GetDeclaredBufferView(View) : nullptr;
+				require(!View || StorageView);
+				References.push_back(StorageView);
+			}
 			UniformLayout.Resources.push_back({Member.ShaderBindingType, INDEX_NONE_U32,
 				Type.StaticSlot == ERHIUniformBufferStaticSlot::Count ? "" : Member.ShaderBindingName});
 		}
-		Native = Commands.CreateUniformBuffer(UniformLayout, ERHIBufferLifetimeUsage::SingleFrame, {}, References);
+		Native = Commands.CreateUniformBuffer(UniformLayout, ERHIBufferLifetimeUsage::SingleFrame, Constants, References);
 		require(Native);
 	}
 
@@ -757,6 +783,11 @@ namespace Durin
 	{
 		const auto& Views = Graph.Compiled->RuntimePasses[PassIndex].Declaration.BufferViews;
 		return std::ranges::contains(Views, View) ? View->Native : nullptr;
+	}
+
+	auto FRDGPassResources::GetDeclaredTextureView(const FRDGTextureView* View) const -> FRHITextureView*
+	{
+		return DeclaresTextureView(View) ? View->Native : nullptr;
 	}
 
 	auto FRDGPassResources::DeclaresTextureView(const FRDGTextureView* View) const -> bool

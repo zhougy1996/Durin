@@ -265,14 +265,13 @@ namespace Durin::RendererPrivate
 
 	auto FVisibleMeshDrawCommand::MatchesForDynamicInstancing(const FVisibleMeshDrawCommand& Other) const -> bool
 	{
-		if (!Command || !Other.Command || !Pass || !Other.Pass) return false;
+		if (!Command || !Other.Command) return false;
 		if (!Command->bFinalized || !Other.Command->bFinalized || !Command->CachedPipelineId || !Other.Command->CachedPipelineId
 			|| !Command->CachedPipelineId->VertexDeclaration || !Other.Command->CachedPipelineId->VertexDeclaration
 			|| Command->IndirectArgs || Other.Command->IndirectArgs) return false;
 		const bool SameCommand = Command == Other.Command;
 		return (SameCommand || Command->MatchesForDynamicInstancing(*Other.Command))
-			&& DepthBias == Other.DepthBias
-			&& (Pass == Other.Pass || (Pass->Vertex == Other.Pass->Vertex && Pass->Fragment == Other.Pass->Fragment));
+			&& DepthBias == Other.DepthBias && NativeScene == Other.NativeScene;
 	}
 
 	namespace
@@ -310,7 +309,7 @@ namespace Durin::RendererPrivate
 		for (uint32 Index = 0; Index < Visible.size(); ++Index)
 		{
 			const auto& Current = Visible[Index];
-			if (Current.SourceDrawIndex >= Sources.size() || !Current.Command || !Current.Pass) continue;
+			if (Current.SourceDrawIndex >= Sources.size() || !Current.Command) continue;
 			const auto& Source = Sources[Current.SourceDrawIndex];
 			if ((!Source.bSupportsDynamicInstancing && !Source.bSupportsInstanceCulling) || !Source.SceneData.Buffers) continue;
 			const auto& Instances = Source.SceneData.Buffers->SceneData[1];

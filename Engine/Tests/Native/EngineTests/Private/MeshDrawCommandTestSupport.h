@@ -45,9 +45,8 @@ namespace Durin::RendererPrivate
         FResolvedStaticMeshView::FMaterialUniform Material;
         const FMeshPassShaderBindings Bindings({}, {Initializer.CachedPipelineId, {.Pass = Pass.GetPass()}});
         FMeshDrawCommandBuildInput Input{FRHICommandListImmediate::Get(), Primitive, Draw, Bindings, Material};
-        FMeshDrawCommandBindingCache Cache;
-        FDynamicPassMeshDrawListContext Context(Pass, Cache);
+        FDynamicPassMeshDrawListContext Context(Pass);
         auto& Command = Context.AddCommand(Initializer);
-        Context.FinalizeCommand(Input, Command, Pass.StoreUniqueBindings({}));
+        Context.FinalizeCommand(Input, Command);
     }
 }

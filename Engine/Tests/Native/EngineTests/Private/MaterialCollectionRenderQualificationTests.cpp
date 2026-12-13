@@ -146,7 +146,7 @@ TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBa
 		FlushRenderingCommands();
 		{
 			const auto Root = Testing::CreateTestFixtureDirectory("MaterialCollectionBaseline");
-			std::string Csv = "run,sample,render_view_ns,command_hits,command_misses,surface_preparations,binding_batches\n";
+			std::string Csv = "run,sample,render_view_ns,command_hits,command_misses,surface_preparations\n";
 			EnqueueRenderCommand("CaptureMaterialCollectionView", [&](FRHICommandListImmediate& Commands) {
 				FSceneViewInitOptions View;
 				View.UnconstrainedViewRect.Width = 192; View.UnconstrainedViewRect.Height = 108;
@@ -174,9 +174,9 @@ TEST(FMaterialCollectionRenderQualificationTests, RecordsStableWorldRenderViewBa
 						Commands.GetExecutor().SubmitEndFrame();
 						if (Sample < 0) continue;
 						Samples.push_back(Ns);
-						Csv += std::format("{},{},{},{},{},{},{}\n", Run, Sample, Ns,
+						Csv += std::format("{},{},{},{},{},{}\n", Run, Sample, Ns,
 							Telemetry.StaticMesh.PersistentCommandHits, Telemetry.StaticMesh.PersistentCommandMisses,
-							Telemetry.StaticMesh.SurfaceMaterialPreparations, Telemetry.StaticMesh.PreparedSurfaceBindingBatches);
+							Telemetry.StaticMesh.SurfaceMaterialPreparations);
 					}
 					std::ranges::sort(Samples);
 					std::cout << "[MaterialCollectionBaseline] run=" << Run << " median_ns=" << Samples[59]

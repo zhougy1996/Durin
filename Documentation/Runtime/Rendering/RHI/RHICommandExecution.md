@@ -110,6 +110,9 @@ sets its viewport/scissor and owns a fresh draw-state cache and optional local
 statistics. `NewParallelCommandList` prepares the child on the calling thread and
 schedules recording with the group's prerequisites. A child of the executing RDG
 command list receives the pass declarations and static uniform-buffer defaults.
+RDG installs the declared `View`, `Scene`, `BasePass` and `SingleLayerWater` uniform
+buffers on each recording list. Mesh draws preserve the pass's `View` binding.
+The mesh shader bindings map these slots to stage-specific descriptors.
 Each child starts with zero draw offsets. A child of a native parent records outside
 RDG even if created inside a graph callback. The rendering thread can service
 render-local tasks while joining recorders. For a complete mesh pass the set inserts the children in visible-range order,

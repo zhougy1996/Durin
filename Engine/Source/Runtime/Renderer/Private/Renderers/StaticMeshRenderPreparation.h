@@ -382,8 +382,6 @@ namespace Durin
 		size_t PersistentCommandMisses = 0;
 		size_t MaterialUniformUploads = 0;
 		size_t SurfaceMaterialPreparations = 0;
-		size_t PreparedSurfaceBindingBatches = 0;
-		size_t SurfaceBindingBatchReuses = 0;
 		size_t ResourcePreparationAttemptedDraws = 0;
 		size_t ResourcePreparationSuccessfulDraws = 0;
 		size_t ResourcePreparationRejectedDraws = 0;
@@ -439,7 +437,6 @@ namespace Durin
             const auto Found = FallbackPrimitiveUniforms.find(Index);
             return Found == FallbackPrimitiveUniforms.end() ? FRHIUniformBufferRange{} : Found->second;
         }
-		std::map<RendererPrivate::ESurfaceMaterialPass, FRHIUniformBufferRange> ViewUniforms;
 		// Typed surface resources can be shared by compatible mesh passes.
 		std::vector<std::map<RendererPrivate::ESurfaceMaterialPass, std::optional<FMaterialUniform>>> MaterialUniforms;
 		struct FMeshPassDeleter
@@ -452,8 +449,6 @@ namespace Durin
 		RENDERER_API auto GetMeshDrawCommandPass(RendererPrivate::EMeshPipelinePass Pass) const -> const RendererPrivate::FParallelMeshDrawCommandPass&;
 		RENDERER_API auto GetVisibleMeshDrawCommand(const FPreparedStaticMeshDraw& Draw, RendererPrivate::EMeshPipelinePass Pass) const
 			-> const RendererPrivate::FVisibleMeshDrawCommand*;
-		FRHITexture* DirectionalShadowTexture = nullptr;
-		FRHISampler* DirectionalShadowSampler = nullptr;
 		FStaticMeshRenderObservations Observations;
 		auto CanPublishGBufferFeedback() const -> bool;
 

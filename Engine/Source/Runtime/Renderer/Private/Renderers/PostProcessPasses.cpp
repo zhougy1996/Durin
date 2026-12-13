@@ -318,8 +318,8 @@ namespace Durin::PostProcess
 		MaterialDraw->FallbackPipeline.PipelineLayout = MaterialDraw->FallbackShader.GetPipelineLayout();
 		MaterialDraw->Material = *Data;
 		FResolvedSurfaceMaterial Material;
-		if (!SurfaceMaterials.Ensure_RenderThread(MaterialDraw->Material, ESurfaceMaterialPass::PostProcess)
-			|| !SurfaceMaterials.Resolve_RenderThread(MaterialDraw->Material, ESurfaceMaterialPass::PostProcess, {}, nullptr, nullptr, Material)) return {};
+		if (!SurfaceMaterials.Ensure_RenderThread(MaterialDraw->Material)
+			|| !SurfaceMaterials.Resolve_RenderThread(MaterialDraw->Material, Material)) return {};
 		const auto Layout = FCompiledSurfaceBindingLayout(Pixel.GetShader()->GetAcceptedParameterBindings()).WithoutSceneInputs();
 		if (!Layout.IsValid()) return {};
 
@@ -329,7 +329,7 @@ namespace Durin::PostProcess
 			return Range;
 		};
 		const auto MaterialBuffer = RetainUniform(MaterialDraw->Material.Representation.GetUniformPayload());
-		const auto ViewBuffer = PrepareMeshViewUniform(Commands, View, false);
+		const auto ViewBuffer = PrepareDirectViewUniform(Commands, View);
 		if (!ViewBuffer.Buffer) return {};
 		MaterialDraw->Resources.emplace_back(ViewBuffer.Buffer);
 		std::vector<FRHIUniformBufferRange> Collections;

@@ -501,7 +501,7 @@ namespace Durin
 			const auto MeshCommands = bPrepareOnly
 				? StaticMeshRenderer.CheckDrawCommands_RenderThread(CommandList, Scene, ViewInfo, Receiver, ResolvedReceiver)
 				: StaticMeshRenderer.BindDrawCommands_RenderThread(CommandList, Scene, ViewInfo, Receiver, ResolvedReceiver,
-					FStaticMeshRenderer::EGPUSceneBindingSource::RenderGraph, ResolvedSceneResources.Lighting.UniformBuffer, ResolvedSceneResources.Lighting.GetLocalRange());
+					FStaticMeshRenderer::EGPUSceneBindingSource::RenderGraph);
 			if (MeshCommands.Uniforms == FStaticMeshRenderer::EUniformPreparation::Failed)
 				return ERenderViewResult::RendererResourcesUnavailable;
 			FeatureBatch.Observe(MeshCommands.IsComplete());
