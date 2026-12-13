@@ -1773,7 +1773,7 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	Lights.SortedLights.emplace_back(&Sun);
 	Lights.SubmittedDirectional = 1;
 	const auto LocalOwners = AddAlternatingLocalLights(Lights, 6);
-	Resolved.Lighting.NumDirectionalLights = 1;
+	Resolved.Lighting.Constants.Counts[0] = 1;
 	Resolved.Lighting.PackedLocalLights = Durin::BuildLocalLightRecords(Lights, {});
 	Telemetry.DirectionalShadow.ShadowValidReceiverViews = 1;
 	Telemetry.DirectionalShadow.ShadowCascadeCount = 3;

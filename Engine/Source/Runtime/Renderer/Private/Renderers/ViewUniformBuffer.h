@@ -21,19 +21,24 @@ namespace Durin
 			FMatrix4f WorldToClip{1.0f};
 			FVector4f WorldOriginHigh{0.0f};
 			FVector4f WorldOriginLow{0.0f};
-
-			RENDERER_API static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
 		};
 	}
 
-	using FViewUniformBufferRef = TRDGUniformBufferRef<RendererPrivate::FMaterialViewUniform>;
+	struct FViewUniformShaderParameters
+	{
+		RendererPrivate::FMaterialViewUniform MaterialView;
+		FRDGBufferSRVRef WaterData = nullptr;
+		RENDERER_API static auto GetRDGParametersMetadata() -> const FRDGParametersMetadata*;
+	};
+
+	using FViewUniformBufferRef = TRDGUniformBufferRef<FViewUniformShaderParameters>;
 
 	template<typename P, typename T>
 	auto MakeViewUniformMetadata(const char* Name, uint32 Offset)
 	{
 		static_assert(std::is_same_v<T, FViewUniformBufferRef>);
-		return MakeRDGUniformBufferMetadata<RendererPrivate::FMaterialViewUniform>(Name, Offset);
+		return MakeRDGUniformBufferMetadata<FViewUniformShaderParameters>(Name, Offset);
 	}
 
-	auto CreateViewUniformBuffer(FRDGBuilder& Graph, const FSceneView& View, bool bLighting) -> FViewUniformBufferRef;
+	auto CreateViewUniformBuffer(FRDGBuilder& Graph, const FSceneView& View, bool bLighting, FRDGBufferSRVRef WaterData) -> FViewUniformBufferRef;
 }

@@ -6070,8 +6070,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 					PassMaterial.Uniform = Commands.CreateUniformBufferRange(Publication.GetUniformPayload().data(), static_cast<uint32>(Publication.GetUniformPayload().size()));
 					const auto Transform = BuildFallbackPrimitiveUniform(*Primitive);
 					const auto PrimitiveUniform = Commands.CreateUniformBufferRange(&Transform, sizeof(Transform));
-					FMaterialViewUniform ViewParameters;
-					ViewParameters.Viewport = FVector4f(0, 0, 64, 64);
+					FViewUniformShaderParameters ViewParameters;
+					ViewParameters.MaterialView.Viewport = FVector4f(0, 0, 64, 64);
 					FMeshDrawCommandBuildInput Input{Commands, *Primitive, BindingDraw, Pipeline, PassMaterial,
 						PrimitiveUniform};
 					FRendererResourceCoordinator UploadCoordinator;

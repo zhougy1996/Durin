@@ -7,6 +7,9 @@
 #include "RenderingThread.h"
 #include "RHICommandList.h"
 #include "Scene.h"
+#include "DynamicRHI.h"
+#include "RDG/RDG.h"
+#include "Rendering/WaterSceneData.h"
 #include "UniformBuffer.h"
 
 namespace Durin
@@ -34,10 +37,33 @@ namespace Durin
 		return Config;
 	}
 
+	auto FRendererResources::InitializeDefaultResources_RenderThread(FRHICommandListImmediate& Commands) -> void
+	{
+		DefaultTextures.Initialize_RenderThread(Commands);
+		// The first float4 holds the water body count.
+		const FVector4f Empty(0.f);
+		auto Desc = FRHIBufferCreateDesc::Create("Scene.EmptyWaterData", sizeof(Empty), sizeof(Empty),
+			EBufferUsageFlags::StructuredBuffer | EBufferUsageFlags::Static);
+		Desc.InitialData = {&Empty, sizeof(Empty)};
+		EmptyWaterData = GDynamicRHI->RHICreateBuffer(Commands, Desc);
+		require(EmptyWaterData);
+	}
+
+	auto FRendererResources::GetWaterData(FRDGBuilder& Graph, const FScene* Scene) const -> FRDGBufferSRVRef
+	{
+		const auto Data = Scene ? Scene->GetWaterData_RenderThread() : nullptr;
+		const bool bHasWater = Data && Data->GetBuffer();
+		const auto& Buffer = bHasWater ? Data->GetBuffer() : EmptyWaterData;
+		if (!Buffer) return nullptr;
+		const auto External = Graph.RegisterExternalBuffer(Buffer, bHasWater ? "Scene.WaterData" : "Scene.EmptyWaterData",
+			ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+		return Graph.CreateSRV(External, 0, Buffer->GetSize());
+	}
+
 	auto FRendererResources::UpdateSkyLighting_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene) -> void
 	{
 		FPreparedShaderMapScope ShaderScope(true);
-		EnvironmentLighting.UpdateScene_RenderThread(Commands, Scene, RDGAllocator, StaticMeshRenderer);
+		EnvironmentLighting.UpdateScene_RenderThread(Commands, Scene, *this);
 		if (Scene.SkyLighting->bUpdatePending) PendingSkyScenes.insert(&Scene);
 		else PendingSkyScenes.erase(&Scene);
 	}
@@ -46,6 +72,7 @@ namespace Durin
 	{
 		check(IsInRenderingThread());
 		EmptyLocalLights = nullptr;
+		EmptyWaterData = nullptr;
 		DefaultTextures.ReleaseResources_RenderThread();
 		EnvironmentLighting.ReleaseResources_RenderThread(FRHICommandListImmediate::Get());
 		SurfaceMaterials.ReleaseResources_RenderThread();

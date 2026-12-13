@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RDG/RDGDefinitions.h"
 #include "RenderResourcePreparation.h"
 
 #include "Renderers/StaticMeshRenderPreparation.h"
@@ -37,6 +38,8 @@ namespace Durin
 		auto operator=(const FRendererResources&) -> FRendererResources& = delete;
 
 		auto ReleaseDeviceResources_RenderThread() -> void;
+		auto InitializeDefaultResources_RenderThread(FRHICommandListImmediate& Commands) -> void;
+		auto GetWaterData(FRDGBuilder& Graph, const FScene* Scene) const -> FRDGBufferSRVRef;
 		auto UpdateSkyLighting_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene) -> void;
 		auto GetPreparationConfig_RenderThread(ERHIFeatureLevel FeatureLevel) const -> FSceneRenderPreparationConfig;
 		auto CompleteViewPreparation(FScene* Scene, const FRenderResourcePreparation& Preparation,
@@ -52,6 +55,7 @@ namespace Durin
 		FRendererRDGAllocator RDGAllocator;
 		FDefaultTextureResources DefaultTextures;
 		FBufferRHIRef EmptyLocalLights;
+		FBufferRHIRef EmptyWaterData;
 		FRendererResourceRetirementQueue Retirement;
 		FEnvironmentLightingResources EnvironmentLighting;
 		RendererPrivate::FSurfaceMaterialResources SurfaceMaterials;

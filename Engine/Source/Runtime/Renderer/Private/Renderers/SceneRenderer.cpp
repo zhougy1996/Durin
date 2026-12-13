@@ -7,18 +7,18 @@
 #include "RDG/RDG.h"
 
 #include "Renderers/AmbientOcclusionRendering.h"
+#include "Renderers/BasePassRendering.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/DeferredDirectionalLightingRendering.h"
 #include "Renderers/DirectionalShadowRendering.h"
 #include "Renderers/EditorAssistanceRendering.h"
+#include "Renderers/ForwardLighting.h"
 #include "Renderers/GBufferRendering.h"
 #include "Renderers/GPUSceneRendering.h"
 #include "Renderers/PostProcessRendering.h"
 #include "Renderers/PostProcessPasses.h"
 #include "Renderers/SceneColorRendering.h"
-#include "Renderers/SceneEnvironment.h"
-#include "Renderers/MeshPassProcessor.h"
 #include "Renderers/SingleLayerWaterRendering.h"
 #include "Renderers/VolumetricCloudRendering.h"
 #include "Renderers/SceneRendererProfiling.h"
@@ -116,25 +116,13 @@ namespace Durin
 		const auto Extensions = Family.GetViewExtensions();
 		for (const auto& Extension : Extensions) Extension->PreRenderViewFamily_RenderThread(Graph, Family);
 
-		FWaterPassUniformBufferRef WaterDataUniformBuffer;
-		const auto UsesWaterData = [](const FResolvedStaticMeshView& Meshes) {
-			return std::ranges::any_of(Meshes.MeshDrawCommandPasses, [](const auto& Pass) {
-				return Pass && Pass->UsesWaterData();
-			});
-		};
+		const auto WaterData = SharedResources.GetWaterData(Graph, Scene);
 		FGBufferFamilyLayout GBufferLayout;
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
 			auto& View = Views[Index];
-			auto& Resources = View.Resolved.Scene;
-			Resources.SceneUniformBuffer = SceneUniformBuffer;
-			if (UsesWaterData(Resources.Receiver.StaticMeshes)
-				|| (Resources.DirectionalShadow && std::ranges::any_of(Resources.DirectionalShadow->StaticMeshes, UsesWaterData)))
-			{
-				if (!WaterDataUniformBuffer.operator->()) WaterDataUniformBuffer = CreateWaterDataUniformBuffer(Graph, Scene);
-				Resources.WaterDataUniformBuffer = WaterDataUniformBuffer;
-			}
-			View.ViewUniformBuffer = CreateViewUniformBuffer(Graph, View, View.Settings.Mode.RenderMode == ERenderMode::Lit);
+			View.Resolved.Scene.SceneUniformBuffer = SceneUniformBuffer;
+			View.ViewUniformBuffer = CreateViewUniformBuffer(Graph, View, View.Settings.Mode.RenderMode == ERenderMode::Lit, WaterData);
 			if (!View.ViewUniformBuffer.operator->()) return false;
 			check(View.Logical.PreparedView.has_value());
 			if (View.PipelineState.bNeedsGBuffer)
@@ -208,22 +196,7 @@ namespace Durin
 		const auto& PreparedView = *Logical.PreparedView;
 		const auto& Options = Family.Options;
 		auto& Telemetry = View.Observation.Telemetry;
-		auto& Lighting = Resolved.Scene.Lighting;
-		if (Lighting.LocalBuffer)
-		{
-			const auto Range = Lighting.GetLocalRange();
-			const bool bUpload = Lighting.LocalLightGrid.BufferBytes != 0;
-			const auto Buffer = Graph.RegisterExternalBuffer(Lighting.LocalBuffer,
-				bUpload ? "Scene.LocalLights" : "Scene.EmptyLocalLights",
-				bUpload ? ERHIAccess::None : ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-			if (bUpload)
-			{
-				Graph.QueueBufferUploadOwned(Buffer, Range.Offset, std::move(Lighting.LocalLightGrid.Upload));
-				AddLightGridPass(Graph, Buffer, Lighting);
-				Telemetry.View.Lighting.LocalRecordUploadBytes = Lighting.PackedLocalLights.Records.size() * sizeof(FForwardLocalLightUniform);
-			}
-			Lighting.BasePass.LocalLights = Graph.CreateSRV(Buffer, Range.Offset, Range.Size);
-		}
+		AddLightGridPass(Graph, View);
 		PrepareGraphResources(Graph, View);
 		View.GBufferOutput = AddGBufferPasses(Graph, Commands, { .View = View,
 			.Receiver = PreparedView.Receiver,
@@ -254,7 +227,7 @@ namespace Durin
 		const FResolvedVolumetricCloud* ResolvedCloud =
 			Resolved.Scene.VolumetricCloud ? &*Resolved.Scene.VolumetricCloud : nullptr;
 		const auto DirectionalShadowOutput =
-			AddDirectionalShadowPasses(Graph, { .ShadowRecord = DirectionalShadow,
+			AddDirectionalShadowPasses(Graph, { .ShadowRecord = DirectionalShadow, .View = View.GetShaderParameters(),
 				.Renderer = SharedResources.DirectionalShadowRenderer,
 				.Resolved = Resolved.Scene});
 		const auto AmbientOcclusionOutput =
@@ -283,45 +256,13 @@ namespace Durin
 				.SceneTextures = SceneTextures,
 				.Density = GraphResources.CloudDensity,
 				.Prepared = Resolved.Scene.VolumetricCloudPasses.Shadow});
-		auto& Lighting = Resolved.Scene.Lighting;
-		const auto& Meshes = Resolved.Scene.Receiver.StaticMeshes;
-		const bool bMeshLighting = std::ranges::any_of(Meshes.MeshDrawCommandPasses, [](const auto& Pass) {
-			return Pass && Pass->UsesBasePassUniformBuffer();
-		});
-		FSceneEnvironmentInputs SceneEnvironment;
-		if (bMeshLighting || bDeferredSceneColor || Logical.Requirements.bIsolatedDeferred || Resolved.Scene.WaterReflection)
-			SceneEnvironment = ImportSceneEnvironment(Graph, Meshes.Environment.get(), SharedResources.DefaultTextures);
-		auto& BasePass = Lighting.BasePass;
-		if (bMeshLighting)
-		{
-			auto* FallbackSampler = SharedResources.SurfaceMaterials.GetFallbackSampler_RenderThread();
-			const auto Sky = CreateDeferredEnvironmentParameters(Graph, SceneEnvironment);
-			BasePass.EnvironmentIrradiance = Sky.EnvironmentIrradiance;
-			BasePass.EnvironmentPrefiltered = Sky.EnvironmentPrefiltered;
-			BasePass.EnvironmentBrdfLut = Sky.EnvironmentBrdfLut;
-			BasePass.EnvironmentSampler = Sky.EnvironmentSampler ? Sky.EnvironmentSampler : FallbackSampler;
-			const auto Shadow = CreateDeferredShadowParameters(Graph, DirectionalShadowOutput, GraphResources.DefaultShadowArray,
-				SharedResources.DirectionalShadowRenderer.GetSampler_RenderThread(), FallbackSampler);
-			BasePass.DirectionalShadowTexture = Shadow.Bindings.DirectionalShadowTexture;
-			BasePass.DirectionalShadowSampler = Shadow.Bindings.DirectionalShadowSampler;
-		}
-		// Fullscreen lighting and reflection shaders consume only the constants.
-		if (bDeferredSceneColor || Logical.Requirements.bIsolatedDeferred || Resolved.Scene.WaterReflection)
-			Lighting.UniformBuffer = Commands.CreateUniformBufferRange(&BasePass.Lighting, sizeof(BasePass.Lighting));
-
+		SetupSharedBasePassParameters(Graph, Commands, View, SharedResources, DirectionalShadowOutput, bDeferredSceneColor);
 		View.DeferredOutput =
 			AddDeferredDirectionalLightingPasses(Graph, Commands, { .View = View,
-				.Options = Options, .DirectionalShadow = DirectionalShadowOutput,
-				.GBuffer = View.GBufferOutput, .AmbientOcclusion = AmbientOcclusionOutput,
+				.Options = Options, .AmbientOcclusion = AmbientOcclusionOutput,
 				.ContactShadow = ContactShadowOutput, .CloudShadow = CloudShadowOutput,
-				.DirectionalShadowRenderer = SharedResources.DirectionalShadowRenderer,
 				.FullscreenGeometry = SharedResources.FullscreenGeometry, .LightingResources = SharedResources.DeferredLighting,
-				.Resolved = Resolved.Scene, .Telemetry = Telemetry,
-				.DefaultWhite = GraphResources.DefaultWhite,
-				.DefaultShadowArray = GraphResources.DefaultShadowArray,
-				.Environment = SceneEnvironment,
-				.Extent = SceneTextures.Extent,
-				.bIsolated = Logical.Requirements.bIsolatedDeferred});
+				.Telemetry = Telemetry, .Extent = SceneTextures.Extent});
 		const FSceneGeometryRecordInputs GeometryInputs{
 			View, PreparedView.Receiver};
 		const auto BaseSceneOutput = AddBaseScenePasses(Graph, Commands, { .Record = GeometryInputs,
@@ -344,9 +285,7 @@ namespace Durin
 			.Density = GraphResources.CloudDensity, .Prepared = Resolved.Scene.VolumetricCloudPasses.Spatial,
 			.BaseScene = *BaseSceneOutput, .CloudShadow = CloudShadowOutput,
 			.Extent = SceneTextures.Extent});
-		AddSingleLayerWaterPasses(Graph, Commands, View,
-			View.SceneColorOutput, Resolved.Scene, SharedResources.FullscreenGeometry,
-			SceneEnvironment, SceneTextures.Extent);
+		AddSingleLayerWaterPasses(Graph, Commands, View, SharedResources.FullscreenGeometry, SceneTextures.Extent);
 		AddSceneColorPasses(Graph, { .Record = GeometryInputs,
 			.BaseScene = View.SceneColorOutput,
 			.StaticMeshes = SharedResources.StaticMeshRenderer,

@@ -49,10 +49,8 @@ namespace Durin
 		for (uint32 Cascade = 0; Cascade < Count; ++Cascade)
 		{
 			auto P = Graph.AllocParameters<FDirectionalShadowPassResources>();
-			P->View = CreateViewUniformBuffer(Graph, Shadow->View.Cascades[Cascade].CasterView, false);
+			P->View = CreateViewUniformBuffer(Graph, Shadow->View.Cascades[Cascade].CasterView, false, Inputs.View->WaterData);
 			if (!P->View.operator->()) return nullptr;
-			if (std::as_const(Resolved->StaticMeshes[Cascade]).GetMeshDrawCommandPass(RendererPrivate::EMeshPipelinePass::ShadowDepth).UsesWaterData())
-				P->SingleLayerWater = Inputs.Resolved.WaterDataUniformBuffer;
 			P->InstanceCulling = Resolved->StaticMeshes[Cascade].GetInstanceCullingDrawParams(
 				Graph, Inputs.Resolved.SceneUniformBuffer);
 			P->RenderTargets.DepthStencil = {Array, {ERHITextureAspect::Depth, 0, 1, Cascade, 1}, ERHIRenderTargetLoadAction::Clear};

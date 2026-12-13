@@ -164,9 +164,9 @@ namespace Durin
 		if (GDynamicRHI != nullptr)
 		{
 			CompileGlobalShaderMap();
-			ENQUEUE_RENDER_COMMAND(InitializeDefaultTextures)(
+			ENQUEUE_RENDER_COMMAND(InitializeDefaultResources)(
 				[this](FRHICommandListImmediate& Commands) {
-					State->Resources.DefaultTextures.Initialize_RenderThread(Commands);
+					State->Resources.InitializeDefaultResources_RenderThread(Commands);
 				});
 		}
 	}
@@ -241,7 +241,7 @@ namespace Durin
 				.RecreateStartupResources =
 					[&Resources, &CommandList] {
 						check(GDynamicRHI != nullptr);
-						Resources.DefaultTextures.Initialize_RenderThread(CommandList);
+						Resources.InitializeDefaultResources_RenderThread(CommandList);
 					},
 				.RetryFailedResources = CompileGlobalShaderMap,
 			}

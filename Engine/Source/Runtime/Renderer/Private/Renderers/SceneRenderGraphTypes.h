@@ -8,7 +8,6 @@
 #include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/InstanceCullingDrawParams.h"
 #include "Renderers/PostProcessPasses.h"
-#include "Renderers/SingleLayerWaterPass.h"
 #include "Renderers/SingleLayerWaterRendering.h"
 #include "Renderers/SceneRenderPlan.h"
 #include "Renderers/SceneTextures.h"
@@ -62,7 +61,6 @@ namespace Durin
 	struct FResolvedSceneResources
 	{
 		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer;
-		FWaterPassUniformBufferRef WaterDataUniformBuffer;
 		FPreparedPostProcess PostProcess;
 		FInstanceCullingDrawParams GBufferInstanceCulling;
 		std::optional<uint32> InstanceCullingViewId;

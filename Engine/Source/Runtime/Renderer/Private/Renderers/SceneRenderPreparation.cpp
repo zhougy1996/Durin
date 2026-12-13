@@ -464,24 +464,22 @@ namespace Durin
 					sizeof(FForwardLocalLightUniform), sizeof(FForwardLocalLightUniform), EBufferUsageFlags::StructuredBuffer));
 			Resources.LocalBuffer = SharedResources.EmptyLocalLights;
 		}
-		FViewLightingUniform Lighting = BuildViewLightingUniform(
+		auto& Lighting = Resources.Constants;
+		Lighting = BuildViewLightingUniform(
 			ViewInfo.Logical.MainDirectionalLight, View,
 			bShadowEnabled && DirectionalShadowTexture != nullptr
 				&& DirectionalShadowSampler != nullptr
 				? &PreparedView.DirectionalShadow->View : nullptr);
 		Lighting.Counts[1] = bBuildGrid ? static_cast<uint32>(Records.size()) : 0;
-		Resources.NumDirectionalLights = Lighting.Counts[0];
-        if (Scene)
-            if (const auto Light = Scene->GetSkyLight_RenderThread())
-            {
-                Lighting.EnvironmentControl.x = Light->Intensity;
-                if (Light->SourceMode == ESkyLightSourceMode::SpecifiedCube)
-                {
-                    const auto Q = Math::Inverse(Light->Rotation);
-                    Lighting.EnvironmentRotation = FVector4f(float(Q.x),float(Q.y),float(Q.z),float(Q.w));
-                }
-            }
-		Resources.BasePass.Lighting = Lighting;
+		if (const auto Light = Scene ? Scene->GetSkyLight_RenderThread() : nullptr)
+		{
+			Lighting.EnvironmentControl.x = Light->Intensity;
+			if (Light->SourceMode == ESkyLightSourceMode::SpecifiedCube)
+			{
+				const auto Q = Math::Inverse(Light->Rotation);
+				Lighting.EnvironmentRotation = FVector4f(float(Q.x), float(Q.y), float(Q.z), float(Q.w));
+			}
+		}
 
 		if (PreparedView.VolumetricCloud)
 		{

@@ -2,6 +2,8 @@
 
 #include "Renderers/SceneRenderer.h"
 #include "Renderers/SceneRenderPlan.h"
+#include "Renderers/ViewInfo.h"
+#include "RDG/RDG.h"
 #include "Renderers/ComputePass.h"
 #include "RDG/RDGShaderParameterStruct.h"
 #include "Profiling/Profiling.h"
@@ -299,13 +301,27 @@ namespace Durin
 		return PipelineStateCache::PrecacheComputePipelineState(Init, "Scene.LightGridInjection");
 	}
 
-	void AddLightGridPass(FRDGBuilder& Graph, FRDGBufferRef Buffer, const FResolvedLighting& Lighting)
+	void AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View)
 	{
-		const auto Shader = GetGlobalShaderMap().GetShader<FLightGridInjectionCS>();
-		auto Params = Graph.AllocParameters<FLightGridInjectionCS::FParameters>();
-		Params->LightGrid = Graph.CreateUAV(Buffer, 0, Lighting.LocalLightGrid.BufferBytes);
-		RendererPrivate::AddComputePass(Graph, "Scene.LightGridInjection", Params, Shader,
-			Lighting.GridPipeline, Lighting.LocalLightGrid.Groups);
+		auto& Lighting = View.Resolved.Scene.Lighting;
+		if (!Lighting.LocalBuffer) return;
+
+		auto& Grid = Lighting.LocalLightGrid;
+		const bool bUpload = Grid.BufferBytes != 0;
+		const auto Buffer = Graph.RegisterExternalBuffer(Lighting.LocalBuffer,
+			bUpload ? "Scene.LocalLights" : "Scene.EmptyLocalLights",
+			bUpload ? ERHIAccess::None : ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
+		if (bUpload)
+		{
+			Graph.QueueBufferUploadOwned(Buffer, 0, std::move(Grid.Upload));
+			const auto Shader = GetGlobalShaderMap().GetShader<FLightGridInjectionCS>();
+			auto Params = Graph.AllocParameters<FLightGridInjectionCS::FParameters>();
+			Params->LightGrid = Graph.CreateUAV(Buffer, 0, Grid.BufferBytes);
+			RendererPrivate::AddComputePass(Graph, "Scene.LightGridInjection", Params, Shader, Lighting.GridPipeline, Grid.Groups);
+			View.Observation.Telemetry.View.Lighting.LocalRecordUploadBytes =
+				Lighting.PackedLocalLights.Records.size() * sizeof(FForwardLocalLightUniform);
+		}
+		View.GraphResources.LocalLights = Graph.CreateSRV(Buffer, 0, Lighting.LocalBuffer->GetSize());
 	}
 
 	auto BuildLocalLightGrid(const FSceneView& View, const FPackedLocalLights& Lights,

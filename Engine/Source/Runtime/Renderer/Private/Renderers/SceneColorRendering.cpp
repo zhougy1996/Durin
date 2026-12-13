@@ -1,5 +1,4 @@
 #include "Renderers/SceneColorRendering.h"
-#include "Renderers/MeshPassProcessor.h"
 #include "Renderers/ViewInfo.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "RDG/RDG.h"
@@ -30,12 +29,9 @@ namespace Durin
 		if (!Inputs.bDeferredSceneColor) return;
 		auto Parameters = Graph.AllocParameters<FSceneColorPassResources>();
 		Parameters->View = Inputs.Record.View.GetShaderParameters();
-		if (std::as_const(Inputs.Resolved.Receiver.StaticMeshes).GetMeshDrawCommandPass(RendererPrivate::EMeshPipelinePass::SortedTranslucency).UsesWaterData())
-			Parameters->SingleLayerWater = Inputs.Resolved.WaterDataUniformBuffer;
+		Parameters->BasePass = Inputs.Record.View.GraphResources.BasePassUniformBuffer;
 		Parameters->InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(
 			Graph, Inputs.Resolved.SceneUniformBuffer);
-		Parameters->BasePass = CreateBasePassUniformBuffer(Graph, Inputs.Resolved,
-			{RendererPrivate::EMeshPipelinePass::SortedTranslucency});
 		Parameters->RenderTargets[0] = {
 			.Texture = Inputs.BaseScene.Color.Texture,
 			.Range = {ERHITextureAspect::Color, 0, 1, 0, 1}

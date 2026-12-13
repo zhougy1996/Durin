@@ -7,12 +7,11 @@
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/DeferredLighting.h"
-#include "Renderers/DirectionalShadowRendering.h"
 #include "RDG/RDGParameterStruct.h"
 
 namespace Durin
 {
-	class FDirectionalShadowRenderer;
+	struct FViewInfo;
 	struct FCloudShadowGraphOutput;
 	struct FSceneRenderTelemetry;
 	struct FSceneView;
@@ -52,23 +51,15 @@ namespace Durin
 
 	struct FDeferredLightingFeatureInputs final
 	{
-		const FSceneView& View;
+		const FViewInfo& View;
 		const FSceneViewRenderOptions& Options;
-		FRDGTextureRef DirectionalShadow;
-		const FGBufferGraphOutput& GBuffer;
 		const FAmbientOcclusionGraphOutput& AmbientOcclusion;
 		const FContactShadowGraphOutput& ContactShadow;
 		const FCloudShadowGraphOutput& CloudShadow;
-		FDirectionalShadowRenderer& DirectionalShadowRenderer;
 		FFullscreenGeometryResources& FullscreenGeometry;
 		const FDeferredLightingResources& LightingResources;
-		FResolvedSceneResources& Resolved;
 		FSceneRenderTelemetry& Telemetry;
-		FRDGTextureRef DefaultWhite = nullptr;
-		FRDGTextureRef DefaultShadowArray = nullptr;
-		FSceneEnvironmentInputs Environment;
 		FSceneTextureExtent Extent;
-		bool bIsolated = false;
 	};
 
 	inline constexpr std::string_view DeferredDirectionalLightingPassName = "Scene.DeferredDirectionalLighting";

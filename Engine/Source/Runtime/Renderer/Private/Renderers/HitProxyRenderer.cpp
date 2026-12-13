@@ -2,7 +2,6 @@
 #include "Shader/MaterialShader.h"
 #include "Resources/RendererResources.h"
 #include "Renderers/SceneVisibility.h"
-#include "Renderers/SingleLayerWaterPass.h"
 #include "Renderers/MaterialShaderInputs.h"
 #include "Resources/RenderTargetLayouts.h"
 #include "RDG/RDG.h"
@@ -125,7 +124,6 @@ namespace Durin
 
 		BEGIN_RDG_PARAMETERS(FHitProxyPassParameters)
 			RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
-			RDG_PARAMETER_FIELD(SingleLayerWater, (FWaterPassUniformBufferRef), MakeWaterPassUniformMetadata)
 			RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
 			RDG_PARAMETER_FIELD(OverlayVertices, (FRDGBufferAccess), MakeRDGBufferAccessMetadata)
 		END_RDG_PARAMETERS();
@@ -337,8 +335,7 @@ namespace Durin
 		if (!Color || !Depth) { return {}; }
 		FRDGBuilder Graph;
 		auto Pass = Graph.AllocParameters<FHitProxyPassParameters>();
-		if (CommandPass.UsesWaterData()) Pass->SingleLayerWater = CreateWaterDataUniformBuffer(Graph, Scene);
-		Pass->View = CreateViewUniformBuffer(Graph, View, false);
+		Pass->View = CreateViewUniformBuffer(Graph, View, false, Resources.GetWaterData(Graph, Scene));
 		if (!Pass->View.operator->()) return {};
 		Pass->RenderTargets[0] = {Graph.RegisterExternalTexture(Color, "HitProxyIds", ERHIAccess::Discard, ERHIAccess::TransferRead),
 			{ERHITextureAspect::Color, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};

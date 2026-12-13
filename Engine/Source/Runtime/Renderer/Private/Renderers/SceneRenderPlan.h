@@ -14,33 +14,22 @@
 #include "IRendererModule.h"
 #include "Materials/MaterialRenderProxy.h"
 #include "Renderers/ForwardLighting.h"
-#include "Renderers/BasePassRendering.h"
 #include "SceneView.h"
-#include "RDG/RDGParameters.h"
+#include "PipelineStateCache.h"
 #include "SceneRenderPreparationConfig.h"
 
 namespace Durin
 {
-	// Owns the command-local packed lighting upload resolved for execution.
+	// Lighting inputs prepared before graph construction.
 	struct FResolvedLighting
 	{
-		FRHIUniformBufferRange UniformBuffer;
 		FBufferRHIRef LocalBuffer;
 		FPackedLocalLights PackedLocalLights;
 		FLocalLightGrid LocalLightGrid;
 		FComputePipelineStateRef GridPipeline;
 		bool bDrawLocalLightVolumes = false;
-		uint32 NumDirectionalLights = 0;
-		FBasePassUniformParameters BasePass;
-
-		auto GetLocalRange() const -> FRHIStorageBufferRange
-		{
-			return LocalBuffer ? FRHIStorageBufferRange{LocalBuffer, 0, LocalBuffer->GetSize()} : FRHIStorageBufferRange{};
-		}
+		FViewLightingUniform Constants{};
 	};
-
-	auto PrepareLightGridPipeline() -> FComputePipelineStateRef;
-	void AddLightGridPass(FRDGBuilder& Graph, FRDGBufferRef Buffer, const FResolvedLighting& Lighting);
 
 	// Owns immutable receiver geometry.
 	struct FPreparedReceiverGeometry

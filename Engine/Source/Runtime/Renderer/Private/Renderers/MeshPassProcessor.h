@@ -182,9 +182,6 @@ namespace Durin::RendererPrivate
 		auto GetMeshDrawCommands() const -> std::span<const FVisibleMeshDrawCommand> { return VisibleMeshDrawCommands; }
 		auto ReserveCachedCommands(size_t Count) -> void { VisibleMeshDrawCommands.reserve(Count); }
 		auto GetBasePassRange(EMeshBasePass Bucket) const -> FMeshDrawCommandRun { return BasePassRanges[static_cast<uint32>(Bucket)]; }
-		auto UsesWaterData() const -> bool { return bUsesWaterData && !VisibleMeshDrawCommands.empty(); }
-		auto UsesBasePassUniformBuffer() const -> bool { return bUsesBasePass && !VisibleMeshDrawCommands.empty(); }
-		auto UsesLocalLights() const -> bool { return bUsesLocalLights && !VisibleMeshDrawCommands.empty(); }
 		RENDERER_API auto AddCachedMeshDrawCommand(const FMeshDrawCommand& Command,
 			std::optional<std::array<float, 3>> Bias, uint32 InstanceIdOffset = INDEX_NONE_U32, uint32 SourceDrawIndex = INDEX_NONE_U32, const FGPUSceneBufferSet* NativeScene = nullptr) -> void;
 		RENDERER_API auto GetVisibleForSource(uint32 SourceDrawIndex) const -> const FVisibleMeshDrawCommand*;
@@ -207,10 +204,6 @@ namespace Durin::RendererPrivate
 		friend class FDynamicPassMeshDrawListContext;
 		friend struct FMeshDrawCommandPassTestAccess;
 		friend RENDERER_API auto SetupMeshDrawCommands(FRHICommandListImmediate&, const FPreparedStaticMeshView&, FResolvedStaticMeshView&, bool, FRDGBuilder*) -> bool;
-		auto CollectPassBindings(const FMeshDrawCommand& Command) -> void;
-		bool bUsesWaterData = false;
-		bool bUsesBasePass = false;
-		bool bUsesLocalLights = false;
 		FDynamicMeshDrawCommandStorage MeshDrawCommandStorage;
 		uint64 RenderFrame = GRenderFrameCounterRenderThread;
 		FMeshCommandOneFrameArray VisibleMeshDrawCommands;

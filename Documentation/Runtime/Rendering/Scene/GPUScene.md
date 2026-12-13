@@ -233,28 +233,30 @@ Each prepared section represents one batch element. The processor collects
 its vertex factory and material bindings directly into the command. Each
 shader stage also stores the reflected locations of its pass parameters.
 The command contains no per-view resource values. Mesh passes declare the
-RDG `View` uniform buffer for `MaterialView`. Forward geometry, sky, sorted
+RDG `View` uniform buffer for `MaterialView` constants and the `WaterData` SRV.
+Views in a family share the imported water table. When no zone is registered,
+the renderer reuses a zero-body buffer. Forward geometry, sky, sorted
 translucency and water share the receiver view. GBuffer always enables the
 lighting flags, so it uses a separate buffer when the receiver is unlit.
 Each shadow cascade uses its caster view. Hit proxies use the picking view.
 Sky capture binds a separate view for each cube face.
-Forward geometry, hybrid sky, sorted translucency and water shading declare
-an RDG `BasePass` uniform buffer when they have mesh draws. It contains inline
-lighting constants, environment and directional shadow SRVs and samplers.
-Only passes reading local lights declare the packed light buffer SRV.
-RDG prepares and binds the table for serial and parallel recording.
-Fullscreen deferred lighting and water reflections use a separate constant
-range when needed.
+
+Forward geometry, hybrid sky, sorted translucency and water shading share one
+RDG `BasePass` uniform buffer per view. It contains inline lighting constants,
+the local light buffer SRV, environment and directional shadow SRVs and samplers.
+`FResolvedLighting` holds the inputs prepared before graph construction.
+`AddLightGridPass` uploads the local light records and publishes the grid SRV
+on the view. `SetupSharedBasePassParameters` prepares the environment and
+shadow SRVs once per view. `CreateBasePassUniformBuffer` combines them with
+the lighting constants and the grid SRV for serial and parallel recording.
+Fullscreen deferred lighting and water reflections reuse the relevant SRVs
+and share a separate constant range when needed.
 
 Water shading declares a `SingleLayerWater` RDG uniform buffer with the
-background color, background depth and coverage SRVs, water view constants
-and an optional `WaterData` SRV. Mesh passes that only evaluate wave displacement
-use the same slot with just the data table populated. This lets depth, shadow
-and picking passes evaluate waves without reading the shading attachments.
-Views in a family share the imported table. Previews without a zone use a
-zero body count. Each material permutation maps these members to its
-reflected descriptor locations during preparation. Water uses the same mesh
-submission path as other surfaces.
+background color, background depth and coverage SRVs and water view constants.
+Depth, shadow and picking passes can evaluate waves through `View` without
+binding these shading inputs. Each material permutation maps the uniform
+members to its reflected descriptor locations during preparation.
 
 Each `FVisibleMeshDrawCommand` records its own `PrimitiveIdBufferOffset`.
 Native draws also borrow their GPU Scene buffer set for the duration of

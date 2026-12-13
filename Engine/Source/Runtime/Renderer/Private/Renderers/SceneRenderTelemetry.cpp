@@ -1,5 +1,6 @@
 #include "Renderers/SceneRenderTelemetry.h"
 
+#include "Renderers/ForwardLighting.h"
 #include "Renderers/SceneRenderGraphTypes.h"
 
 namespace Durin
@@ -183,7 +184,7 @@ namespace Durin
 
 		if (!Sink && !OutStatistics) return;
 		const auto& Lights = Resolved.Lighting.PackedLocalLights;
-		const FSceneViewLightStatistics Selected{Resolved.Lighting.NumDirectionalLights, Lights.NumPointLights,
+		const FSceneViewLightStatistics Selected{Resolved.Lighting.Constants.GetNumDirectionalLights(), Lights.NumPointLights,
 			Lights.Records.size() - Lights.NumPointLights};
 		if (const auto& Shadow = Resolved.DirectionalShadow; Shadow && Shadow->bEnabled)
 			ReduceShadowTelemetry(std::span(Shadow->StaticMeshes).first(Prepared.DirectionalShadow->View.CascadeCount),

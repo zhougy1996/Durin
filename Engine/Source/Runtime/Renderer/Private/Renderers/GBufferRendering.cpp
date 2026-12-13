@@ -141,8 +141,7 @@ namespace Durin
 		Parameters->RenderTargets.DepthStencil = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1},
 			Inputs.bLoadSceneTextures ? ERHIRenderTargetLoadAction::Load : ERHIRenderTargetLoadAction::Clear};
 		Parameters->View = Inputs.View.Settings.Mode.RenderMode == ERenderMode::Lit
-			? Inputs.View.GetShaderParameters() : CreateViewUniformBuffer(Graph, Inputs.View, true);
-		if (MeshPass.UsesWaterData()) Parameters->SingleLayerWater = Inputs.Resolved.WaterDataUniformBuffer;
+			? Inputs.View.GetShaderParameters() : CreateViewUniformBuffer(Graph, Inputs.View, true, Inputs.View.ViewUniformBuffer->WaterData);
 		Parameters->InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(
 			Graph, Inputs.Resolved.SceneUniformBuffer, DrawParams);
 		FRDGRasterPassOptions Raster;

@@ -1,5 +1,6 @@
 #include "Renderers/SceneViewPreparation.h"
 #include "SceneView.h"
+#include "Renderers/InstanceCullingDrawParams.h"
 #include "RDG/RDG.h"
 #include "Math/Operations.h"
 #include "RHICommandList.h"
@@ -10,16 +11,6 @@ namespace Durin::RendererPrivate
 	{
 		Commands.SetViewport(float(Rect.X), float(Rect.Y), 0.f, float(Rect.X + Rect.Width), float(Rect.Y + Rect.Height), 1.f);
 		Commands.SetScissor(float(Rect.X), float(Rect.Y), float(Rect.Width), float(Rect.Height));
-	}
-
-	auto FMaterialViewUniform::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
-	{
-		using P = FMaterialViewUniform;
-		static const std::array Members{
-			WithRDGShaderBinding(MakeRDGOpaqueMemberMetadata<P, P>("MaterialView", 0), ERHIBindingType::UniformBufferDynamic)};
-		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FMaterialViewUniform", Members,
-			true, ERHIUniformBufferStaticSlot::View);
-		return &Metadata;
 	}
 
 	static auto BuildViewUniform(const FSceneView& View, bool bLighting) -> std::optional<FMaterialViewUniform>
@@ -53,9 +44,21 @@ namespace Durin::RendererPrivate
 
 namespace Durin
 {
-	auto CreateViewUniformBuffer(FRDGBuilder& Graph, const FSceneView& View, bool bLighting) -> FViewUniformBufferRef
+	auto FViewUniformShaderParameters::GetRDGParametersMetadata() -> const FRDGParametersMetadata*
+	{
+		using P = FViewUniformShaderParameters;
+		static const std::array Members{
+			WithRDGShaderBinding(MakeRDGOpaqueMemberMetadata<P, RendererPrivate::FMaterialViewUniform>("MaterialView", offsetof(P, MaterialView)),
+				ERHIBindingType::UniformBufferDynamic),
+			MakeMeshShaderBufferReadMetadata<P, FRDGBufferSRVRef>("WaterData", offsetof(P, WaterData))};
+		static const auto Metadata = MakeInlineRDGParametersMetadata<P>("FViewUniformShaderParameters", Members,
+			true, ERHIUniformBufferStaticSlot::View);
+		return &Metadata;
+	}
+
+	auto CreateViewUniformBuffer(FRDGBuilder& Graph, const FSceneView& View, bool bLighting, FRDGBufferSRVRef WaterData) -> FViewUniformBufferRef
 	{
 		const auto Uniform = RendererPrivate::BuildViewUniform(View, bLighting);
-		return Uniform ? Graph.CreateUniformBuffer(*Uniform) : FViewUniformBufferRef{};
+		return Uniform ? Graph.CreateUniformBuffer(FViewUniformShaderParameters{*Uniform, WaterData}) : FViewUniformBufferRef{};
 	}
 }

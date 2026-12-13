@@ -1,9 +1,8 @@
 #include "Resources/EnvironmentLightingResources.h"
-#include "Renderers/MeshPassProcessor.h"
+#include "Resources/RendererResources.h"
 #include "RDG/RDG.h"
 #include "RDG/RDGShaderParameters.h"
 #include "RDG/RDGShaderParameterStruct.h"
-#include "Renderers/SingleLayerWaterPass.h"
 #include "Renderers/ComputePass.h"
 #include "Renderers/SceneEnvironment.h"
 #include "Resources/DefaultTextureResources.h"
@@ -82,15 +81,15 @@ namespace Durin
         };
         BEGIN_RDG_PARAMETERS(FSkyMeshCaptureParameters)
             RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
-            RDG_PARAMETER_FIELD(SingleLayerWater, (FWaterPassUniformBufferRef), MakeWaterPassUniformMetadata)
             RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
             RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
         END_RDG_PARAMETERS();
         DEFINE_RDG_PARAMETERS(FSkyMeshCaptureParameters)
 
-        auto CaptureSkyMeshes(FRHICommandListImmediate& Commands, FScene& Scene, FStaticMeshRenderer& Meshes,
-            FRendererRDGAllocator& Allocator, const FVector3& Origin, const FGPUTimingQueryRHIRef& Query) -> FTextureRHIRef
+        auto CaptureSkyMeshes(FRHICommandListImmediate& Commands, FScene& Scene, FRendererResources& Resources, const FVector3& Origin, const FGPUTimingQueryRHIRef& Query) -> FTextureRHIRef
         {
+            auto& Meshes = Resources.StaticMeshRenderer;
+            auto& Allocator = Resources.RDGAllocator;
             constexpr uint32 Size = 128;
             const auto Cube = RHICreateTexture(FRHITextureCreateDesc::CreateCube("Sky.MeshCapture").SetExtent(Size)
                 .SetFormat(EPixelFormat::RGBA16_FLOAT).SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
@@ -111,7 +110,7 @@ namespace Durin
                 FResolvedStaticMeshView Resolved;
             };
             std::array<FCaptureFace, 6> Faces;
-            FWaterPassUniformBufferRef WaterDataUniformBuffer;
+            const auto WaterData = Resources.GetWaterData(Graph, &Scene);
             const std::array<FVector3, 6> Forward{{{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}}};
             const std::array<FVector3, 6> Right{{{0,0,-1},{0,0,1},{1,0,0},{1,0,0},{1,0,0},{-1,0,0}}};
             const std::array<FVector3, 6> Up{{{0,1,0},{0,1,0},{0,0,-1},{0,0,1},{0,1,0},{0,1,0}}};
@@ -159,13 +158,8 @@ namespace Durin
                 if (!RendererPrivate::SetupMeshDrawCommands(Commands, Prepared, Resolved, false, &Graph)) return {};
 
                 auto Parameters = Graph.AllocParameters<FSkyMeshCaptureParameters>();
-                Parameters->View = CreateViewUniformBuffer(Graph, View, View.Settings.Mode.RenderMode == ERenderMode::Lit);
+                Parameters->View = CreateViewUniformBuffer(Graph, View, View.Settings.Mode.RenderMode == ERenderMode::Lit, WaterData);
                 if (!Parameters->View.operator->()) return {};
-                if (std::as_const(Resolved).GetMeshDrawCommandPass(RendererPrivate::EMeshPipelinePass::Sky).UsesWaterData())
-                {
-                    if (!WaterDataUniformBuffer.operator->()) WaterDataUniformBuffer = CreateWaterDataUniformBuffer(Graph, &Scene);
-                    Parameters->SingleLayerWater = WaterDataUniformBuffer;
-                }
                 Parameters->InstanceCulling = Resolved.GetInstanceCullingDrawParams(Graph, SceneUniformBuffer);
                 Parameters->RenderTargets[0] = {ColorTarget, {ERHITextureAspect::Color, 0, 1, Face, 1}, ERHIRenderTargetLoadAction::Clear};
                 Parameters->RenderTargets.DepthStencil = {DepthTarget, {ERHITextureAspect::Depth, 0, 1, 0, 1}, ERHIRenderTargetLoadAction::Clear};
@@ -286,7 +280,7 @@ namespace Durin
     }
 
     auto FEnvironmentLightingResources::UpdateScene_RenderThread(FRHICommandListImmediate& Commands,
-        FScene& Scene, FRendererRDGAllocator& Allocator, FStaticMeshRenderer& Meshes) -> void
+        FScene& Scene, FRendererResources& Resources) -> void
     {
         CheckRenderingThread();
         const double CPUStart=Now();
@@ -412,7 +406,7 @@ namespace Durin
         FTextureRHIRef Capture;
         if (Captured)
         {
-            Capture = CaptureSkyMeshes(Commands, Scene, Meshes, Allocator, Light->CaptureOrigin, Query);
+            Capture = CaptureSkyMeshes(Commands, Scene, Resources, Light->CaptureOrigin, Query);
             if (!Capture) return;
             Source = Capture;
         }
@@ -475,7 +469,7 @@ namespace Durin
         Graph.QueueTextureExtraction(Irradiance,&Candidate->Irradiance,ERHIAccess::GraphicsShaderRead);
         Graph.QueueTextureExtraction(Prefiltered,&Candidate->Prefiltered,ERHIAccess::GraphicsShaderRead);
 
-        Graph.Execute(Commands,&Allocator);
+        Graph.Execute(Commands, &Resources.RDGAllocator);
         if (Query) Commands.EndGPUTimingQuery(Query);
         Commands.SwitchPipeline(ERHIPipeline::Graphics);
         auto Completion = Commands.BeginGPUSubmission({.Queue = GDynamicRHI->RHIGetQueueCapabilities().Graphics});

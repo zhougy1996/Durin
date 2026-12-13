@@ -2,7 +2,7 @@
 #include "Renderers/GBufferRendering.h"
 #include "Renderers/VolumetricCloudRendering.h"
 #include "Renderers/SceneRenderTelemetry.h"
-#include "Renderers/DirectionalShadowRenderer.h"
+#include "Renderers/ViewInfo.h"
 #include "Renderers/RendererRDGAllocator.h"
 #include "Resources/DeferredLightingResources.h"
 
@@ -85,22 +85,26 @@ namespace Durin
 		const auto [Width, Height] = Inputs.Extent;
 		auto Parameters = Graph.AllocParameters<
 			FDeferredDirectionalLightingPassParameters>();
-		Parameters->Inputs.LocalLighting.LocalLights = Inputs.Resolved.Lighting.BasePass.LocalLights;
-		if (Inputs.GBuffer.Textures)
-			Parameters->Inputs.GBuffer = CreateDeferredGBufferSRVs(Graph, *Inputs.GBuffer.Textures, Inputs.GBuffer.Depth);
-		Parameters->Inputs.Shadow = CreateDeferredShadowParameters(Graph, Inputs.DirectionalShadow, Inputs.DefaultShadowArray,
-			Inputs.DirectionalShadowRenderer.GetSampler_RenderThread(), Inputs.LightingResources.FallbackShadowSampler.GetReference());
-		Parameters->Inputs.Environment = CreateDeferredEnvironmentParameters(Graph, Inputs.Environment);
-		const auto WhiteView = Inputs.DefaultWhite ? Graph.CreateSRV(Inputs.DefaultWhite, {ERHITextureAspect::Color, 0, 1, 0, 1}) : nullptr;
+		const auto& Shared = RecordView.GraphResources;
+		const auto& GBuffer = RecordView.GBufferOutput;
+		Parameters->Inputs.LocalLighting.LocalLights = Shared.LocalLights;
+		if (GBuffer.Textures)
+			Parameters->Inputs.GBuffer = CreateDeferredGBufferSRVs(Graph, *GBuffer.Textures, GBuffer.Depth);
+		Parameters->Inputs.Shadow = Shared.Shadow;
+		auto& Shadow = Parameters->Inputs.Shadow.Bindings;
+		if (Shadow.DirectionalShadowTexture && !Shadow.DirectionalShadowSampler)
+			Shadow.DirectionalShadowSampler = Inputs.LightingResources.FallbackShadowSampler.GetReference();
+		Parameters->Inputs.Environment = Shared.Environment;
+		const auto WhiteView = Shared.DefaultWhite ? Graph.CreateSRV(Shared.DefaultWhite, {ERHITextureAspect::Color, 0, 1, 0, 1}) : nullptr;
 		Parameters->Inputs.AmbientOcclusion = CreateDeferredAOParameters(Inputs.AmbientOcclusion, WhiteView);
 		Parameters->Inputs.Visibility = CreateDeferredVisibilityParameters(Graph, Inputs.ContactShadow.Visibility,
 			Inputs.CloudShadow.Visibility, WhiteView);
 		FDeferredLightingGraphOutput Output{.Inputs = Parameters->Inputs};
-		if (!Inputs.bIsolated) return Output;
+		if (!RecordView.Logical.Requirements.bIsolatedDeferred) return Output;
 
-		if (Inputs.GBuffer.BasePassColor)
-			Parameters->BasePass.BasePassColor = Graph.CreateSRV(Inputs.GBuffer.BasePassColor, {ERHITextureAspect::Color, 0, 1, 0, 1});
-		const auto Lighting = Inputs.Resolved.Lighting.UniformBuffer;
+		if (GBuffer.BasePassColor)
+			Parameters->BasePass.BasePassColor = Graph.CreateSRV(GBuffer.BasePassColor, {ERHITextureAspect::Color, 0, 1, 0, 1});
+		const auto Lighting = Shared.FullscreenLighting;
 		auto Selected = SelectDeferredLightingResources(Parameters.Get(), RecordView, Options, Lighting);
 		auto& Telemetry = Inputs.Telemetry.View.Deferred;
 		if (!Selected)

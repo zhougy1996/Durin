@@ -12,9 +12,8 @@
 namespace Durin
 {
     class FRHICommandListImmediate;
-    class FRendererRDGAllocator;
+    struct FRendererResources;
     class FScene;
-    class FStaticMeshRenderer;
     class FRendererResourceRetirementQueue;
 
     struct FSkyLightingGeneration
@@ -78,7 +77,7 @@ namespace Durin
         explicit FEnvironmentLightingResources(FRendererResourceRetirementQueue& InRetirement);
         ~FEnvironmentLightingResources();
         auto UpdateScene_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene,
-            FRendererRDGAllocator& Allocator, FStaticMeshRenderer& Meshes) -> void;
+            FRendererResources& Resources) -> void;
         auto GetSceneBinding_RenderThread(const FScene* Scene) const -> std::shared_ptr<const FSkyLightingGeneration>;
         auto ReleaseScene_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene) -> void;
         auto ReleaseResources_RenderThread(FRHICommandListImmediate& Commands) -> void;

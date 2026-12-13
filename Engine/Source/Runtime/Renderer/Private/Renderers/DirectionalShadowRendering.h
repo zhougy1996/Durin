@@ -1,7 +1,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Renderers/SingleLayerWaterPass.h"
 #include "Renderers/ViewUniformBuffer.h"
 #include "Renderers/InstanceCullingDrawParams.h"
 #include "Renderers/DirectionalShadowView.h"
@@ -16,7 +15,6 @@ namespace Durin
 
 	BEGIN_RDG_PARAMETERS(FDirectionalShadowPassResources, RENDERER_API)
 		RDG_PARAMETER_FIELD(View, (FViewUniformBufferRef), MakeViewUniformMetadata)
-		RDG_PARAMETER_FIELD(SingleLayerWater, (FWaterPassUniformBufferRef), MakeWaterPassUniformMetadata)
 		RDG_PARAMETER_FIELD(InstanceCulling, (FInstanceCullingDrawParams), MakeRDGNestedFieldMetadata)
 		RDG_PARAMETER_FIELD(RenderTargets, (FRenderTargetBindingSlots), MakeRDGNestedFieldMetadata)
 	END_RDG_PARAMETERS();
@@ -24,6 +22,7 @@ namespace Durin
 	struct FDirectionalShadowFeatureInputs final
 	{
 		const FPreparedDirectionalShadow* ShadowRecord;
+		FViewUniformBufferRef View;
 		FDirectionalShadowRenderer& Renderer;
 		FResolvedSceneResources& Resolved;
 	};

@@ -444,6 +444,15 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 		ASSERT_NE(Pass("Water.NearestDepth"), Front.Graph.Passes.end());
 		ASSERT_NE(Pass("Water.Shading"), Front.Graph.Passes.end());
 		ASSERT_NE(Pass("Scene.Color"), Front.Graph.Passes.end());
+		const auto WaterData = std::ranges::find(Front.Graph.Resources, "Scene.EmptyWaterData", &FRDGResourceCapture::Name);
+		ASSERT_NE(WaterData, Front.Graph.Resources.end());
+		for (const auto* Name : {"Water.NearestDepth", "Water.Shading"})
+		{
+			EXPECT_EQ(std::ranges::count_if(Front.Graph.Parameters, [&](const auto& Use) {
+				return Use.PassDeclarationIndex == Pass(Name)->DeclarationIndex && Use.ResourceId == WaterData->ResourceId
+					&& Use.FieldPath.ends_with(".View.WaterData") && Use.Access == ERHIAccess::GraphicsShaderRead;
+			}), 1) << Name;
+		}
 		EXPECT_LT(Snapshot, Pass("Water.NearestDepth"));
 		EXPECT_LT(Pass("Water.NearestDepth"), Pass("Water.Shading"));
 		EXPECT_LT(Pass("Water.Shading"), Pass("Scene.Color"));

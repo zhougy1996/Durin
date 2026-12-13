@@ -2,6 +2,8 @@
 #include "Renderers/ViewInfo.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Resources/RenderTargetLayouts.h"
+#include "Resources/RendererResources.h"
+#include "Renderers/SceneEnvironment.h"
 #include "Renderers/MeshRendererShared.h"
 #include "Renderers/MeshPassProcessor.h"
 #include "RDG/RDG.h"
@@ -53,20 +55,47 @@ namespace Durin
 		return &Metadata;
 	}
 
-	auto CreateBasePassUniformBuffer(FRDGBuilder& Graph, const FResolvedSceneResources& Scene,
-		std::initializer_list<RendererPrivate::EMeshPipelinePass> Passes) -> TRDGUniformBufferRef<FBasePassUniformParameters>
+	static auto CreateBasePassUniformBuffer(FRDGBuilder& Graph, const FViewInfo& View, FRHISampler* FallbackSampler)
+		-> TRDGUniformBufferRef<FBasePassUniformParameters>
 	{
-		bool bUsesBasePass = false, bUsesLocalLights = false;
-		for (const auto Pass : Passes)
-		{
-			const auto& Draws = Scene.Receiver.StaticMeshes.GetMeshDrawCommandPass(Pass);
-			bUsesBasePass |= Draws.UsesBasePassUniformBuffer();
-			bUsesLocalLights |= Draws.UsesLocalLights();
-		}
-		if (!bUsesBasePass) return {};
-		auto Parameters = Scene.Lighting.BasePass;
-		if (!bUsesLocalLights) Parameters.LocalLights = nullptr;
-		return Graph.CreateUniformBuffer(Parameters);
+		const auto& Resources = View.GraphResources;
+		const auto& Sky = Resources.Environment;
+		const auto& Shadow = Resources.Shadow.Bindings;
+		return Graph.CreateUniformBuffer(FBasePassUniformParameters{
+			.Lighting = View.Resolved.Scene.Lighting.Constants,
+			.LocalLights = Resources.LocalLights,
+			.EnvironmentIrradiance = Sky.EnvironmentIrradiance,
+			.EnvironmentPrefiltered = Sky.EnvironmentPrefiltered,
+			.EnvironmentBrdfLut = Sky.EnvironmentBrdfLut,
+			.EnvironmentSampler = Sky.EnvironmentSampler ? Sky.EnvironmentSampler : FallbackSampler,
+			.DirectionalShadowTexture = Shadow.DirectionalShadowTexture,
+			.DirectionalShadowSampler = Shadow.DirectionalShadowSampler ? Shadow.DirectionalShadowSampler : FallbackSampler});
+	}
+
+	void SetupSharedBasePassParameters(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View,
+		FRendererResources& Resources, FRDGTextureRef DirectionalShadow, bool bDeferredSceneColor)
+	{
+		using RendererPrivate::EMeshPipelinePass;
+		const auto& Scene = View.Resolved.Scene;
+		const auto& Meshes = Scene.Receiver.StaticMeshes;
+		const auto HasDraws = [&](EMeshPipelinePass Pass) {
+			return !Meshes.GetMeshDrawCommandPass(Pass).GetMeshDrawCommands().empty();
+		};
+		const bool bMeshLighting = HasDraws(EMeshPipelinePass::Forward) || HasDraws(EMeshPipelinePass::SortedTranslucency)
+			|| HasDraws(EMeshPipelinePass::SingleLayerWater) || HasDraws(EMeshPipelinePass::Sky) || HasDraws(EMeshPipelinePass::HybridSky);
+		const bool bFullscreenLighting = bDeferredSceneColor || View.Logical.Requirements.bIsolatedDeferred || Scene.WaterReflection;
+		if (!bMeshLighting && !bFullscreenLighting) return;
+
+		auto& Shared = View.GraphResources;
+		Shared.Environment = CreateDeferredEnvironmentParameters(Graph,
+			ImportSceneEnvironment(Graph, Meshes.Environment.get(), Resources.DefaultTextures));
+		// Mesh and fullscreen shaders use different fallback samplers for the same shadow SRV.
+		Shared.Shadow = CreateDeferredShadowParameters(Graph, DirectionalShadow, Shared.DefaultShadowArray,
+			Resources.DirectionalShadowRenderer.GetSampler_RenderThread(), nullptr);
+		if (bMeshLighting)
+			Shared.BasePassUniformBuffer = CreateBasePassUniformBuffer(Graph, View, Resources.SurfaceMaterials.GetFallbackSampler_RenderThread());
+		if (bFullscreenLighting)
+			Shared.FullscreenLighting = Commands.CreateUniformBufferRange(&Scene.Lighting.Constants, sizeof(Scene.Lighting.Constants));
 	}
 
 	auto AddBaseScenePasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FBaseSceneFeatureInputs& Inputs) -> std::expected<FSceneColorGraphOutput, ERenderViewResult>
@@ -76,21 +105,11 @@ namespace Durin
 		const bool bHybrid = Inputs.bDeferredSceneColor;
 		const auto SetGeometryParameters = [&](FBaseScenePassResources& Resources, bool bClear) {
 			Resources.View = RecordInputs.View.GetShaderParameters();
+			Resources.BasePass = RecordInputs.View.GraphResources.BasePassUniformBuffer;
 			Resources.InstanceCulling = Inputs.Resolved.Receiver.StaticMeshes.GetInstanceCullingDrawParams(
 				Graph, Inputs.Resolved.SceneUniformBuffer);
 			Resources.RenderTargets[0] = {Inputs.SceneTextures.Color, {ERHITextureAspect::Color, 0, 1, 0, 1}, bClear ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
 			Resources.RenderTargets.DepthStencil = {Inputs.SceneTextures.Depth, {ERHITextureAspect::Depth, 0, 1, 0, 1}, bClear ? ERHIRenderTargetLoadAction::Clear : ERHIRenderTargetLoadAction::Load};
-			using RendererPrivate::EMeshPipelinePass;
-			const auto BindPasses = [&](std::initializer_list<EMeshPipelinePass> Passes) {
-				Resources.BasePass = CreateBasePassUniformBuffer(Graph, Inputs.Resolved, Passes);
-				for (auto Pass : Passes)
-					if (std::as_const(Inputs.Resolved.Receiver.StaticMeshes).GetMeshDrawCommandPass(Pass).UsesWaterData())
-						Resources.SingleLayerWater = Inputs.Resolved.WaterDataUniformBuffer;
-			};
-			if (!bHybrid)
-				BindPasses({EMeshPipelinePass::Forward, EMeshPipelinePass::Sky});
-			else
-				BindPasses({EMeshPipelinePass::HybridSky});
 		};
 		FRDGRasterPassOptions Raster;
 		const auto& View = RecordInputs.View;
@@ -114,7 +133,7 @@ namespace Durin
 		else
 		{
 			const auto& Resources = Inputs.Deferred.Inputs;
-			auto Selected = SelectDeferredLightingResources(Resources, View, Inputs.Resolved.Lighting.UniformBuffer);
+			auto Selected = SelectDeferredLightingResources(Resources, View, View.GraphResources.FullscreenLighting);
 			auto Draw = Resources.LocalLighting.LocalLights && Inputs.SceneTextures.Color && Selected
 				? DeferredLighting::PrepareProduction(Commands, Inputs.FullscreenGeometry, Inputs.LightingResources, *Selected,
 					Inputs.Resolved.Lighting.bDrawLocalLightVolumes ? &Inputs.Resolved.Lighting.PackedLocalLights : nullptr) : nullptr;

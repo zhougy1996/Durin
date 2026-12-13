@@ -5,8 +5,6 @@
 
 namespace Durin
 {
-	class FSceneInterface;
-
 	struct FSingleLayerWaterPassUniformParameters
 	{
 		struct alignas(16) FWaterViewUniform
@@ -14,7 +12,6 @@ namespace Durin
 			std::array<FVector4f, 4> Projection;
 			FVector4f DepthParameters;
 		};
-		FRDGBufferSRVRef WaterData = nullptr;
 		FRDGTextureSRVRef WaterBackgroundColor = nullptr;
 		FRDGTextureSRVRef WaterBackgroundDepth = nullptr;
 		FRDGTextureSRVRef WaterCoverage = nullptr;
@@ -30,6 +27,4 @@ namespace Durin
 		static_assert(std::is_same_v<T, FWaterPassUniformBufferRef>);
 		return MakeRDGUniformBufferMetadata<FSingleLayerWaterPassUniformParameters>(Name, Offset);
 	}
-
-	auto CreateWaterDataUniformBuffer(FRDGBuilder& Graph, const FSceneInterface* Scene) -> FWaterPassUniformBufferRef;
 }

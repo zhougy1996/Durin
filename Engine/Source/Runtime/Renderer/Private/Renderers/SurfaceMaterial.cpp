@@ -3,6 +3,7 @@
 #include "RHITextureReference.h"
 #include "GPUScene.h"
 #include "Renderers/SingleLayerWaterPass.h"
+#include "Renderers/ViewUniformBuffer.h"
 #include "Profiling/Profiling.h"
 #include "Shader/ShaderCookedLibrary.h"
 
@@ -166,8 +167,11 @@ namespace Durin::RendererPrivate
                 if (M != Metadata->Members.end()) E.StructureBinding = FShaderParameterBinding{
                     B.Name, M->Offset, B.SetIndex, B.BindingIndex, B.RuntimeType, B.ArraySize, false, B.OwnerName, B.Scope};
             }
-            if (B.OwnerName == "Scene" || B.OwnerName == "WaterScene" || B.OwnerName == "Pass") {
+            // Fullscreen materials bind the view constants directly as a non-dynamic uniform buffer.
+            const bool bStaticView = B.OwnerName == "View" && B.RuntimeType != ERHIBindingType::UniformBuffer;
+            if (B.OwnerName == "Scene" || bStaticView || B.OwnerName == "WaterScene" || B.OwnerName == "Pass") {
                 const auto* Uniform = B.OwnerName == "Scene" ? FGPUSceneResourceParameters::GetRDGParametersMetadata()
+                    : bStaticView ? FViewUniformShaderParameters::GetRDGParametersMetadata()
                     : B.OwnerName == "WaterScene" ? FSingleLayerWaterPassUniformParameters::GetRDGParametersMetadata() : FBasePassUniformParameters::GetRDGParametersMetadata();
                 uint32 ResourceIndex = 0;
                 for (const auto& Member : Uniform->Members) {
@@ -183,8 +187,6 @@ namespace Durin::RendererPrivate
                 if (B.OwnerName != "Scene" && (E.StaticSlot == ERHIUniformBufferStaticSlot::Count
                     || B.Scope != EShaderParameterBindingScope::Pass)) return;
             }
-            if (B.Scope == EShaderParameterBindingScope::Pass && B.OwnerName == "View" && B.Name == "MaterialView")
-                E.StaticSlot = ERHIUniformBufferStaticSlot::View;
             Entries.push_back(std::move(E));
         }
         bValid = true;

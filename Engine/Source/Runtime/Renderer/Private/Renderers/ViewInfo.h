@@ -3,7 +3,9 @@
 #include "CoreMinimal.h"
 #include "SceneView.h"
 #include "Renderers/ViewUniformBuffer.h"
+#include "Renderers/BasePassRendering.h"
 #include "Renderers/DeferredDirectionalLightingRendering.h"
+#include "Renderers/DeferredLighting.h"
 #include "Renderers/GBufferRendering.h"
 #include "Renderers/PostProcessRendering.h"
 #include "Renderers/MeshDrawCommandStats.h"
@@ -55,6 +57,11 @@ namespace Durin
 		struct FGraphResources
 		{
 			FCloudDensityInputs CloudDensity;
+			FRDGBufferSRVRef LocalLights = nullptr;
+			FDeferredEnvironmentParameters Environment{};
+			FDeferredShadowParameters Shadow{};
+			FRHIUniformBufferRange FullscreenLighting;
+			TRDGUniformBufferRef<FBasePassUniformParameters> BasePassUniformBuffer;
 			FRDGTextureRef DefaultWhite = nullptr;
 			FRDGTextureRef DefaultShadowArray = nullptr;
 		};

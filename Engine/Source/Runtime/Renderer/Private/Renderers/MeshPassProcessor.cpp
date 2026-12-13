@@ -341,7 +341,6 @@ namespace Durin::RendererPrivate
 		std::optional<std::array<float, 3>> Bias, uint32 InstanceIdOffset, uint32 SourceDrawIndex, const FGPUSceneBufferSet* NativeScene) -> void
 	{
 		require(Command.bCached && Command.bFinalized && !bFinalized);
-		CollectPassBindings(Command);
 		auto& List = VisibleMeshDrawCommands;
 		List.push_back({.Command = &Command, .NativeScene = NativeScene, .DepthBias = Bias.value_or(Command.DepthBias),
 			.PrimitiveIdBufferOffset = InstanceIdOffset,
@@ -374,7 +373,6 @@ namespace Durin::RendererPrivate
 		require(!Command.bFinalized && !Command.bCached && Command.CachedPipelineId && Input.ShaderBindings.GetPass() == Pass.GetPass());
 		Command.bFinalized = true;
 		require(!Pass.bFinalized);
-		Pass.CollectPassBindings(Command);
 		Pass.VisibleMeshDrawCommands.push_back({.Command = &Command, .NativeScene = Input.NativeScene, .DepthBias = Command.DepthBias,
 			.PrimitiveIdBufferOffset = Input.InstanceIdOffset, .SourceDrawIndex = Input.Draw.ResolvedIndex});
 	}
@@ -637,21 +635,6 @@ namespace Durin::RendererPrivate
 		if (!Context) return {};
 		Context->FinalizeCommand(Input, *Command);
 		return {};
-	}
-
-	auto FParallelMeshDrawCommandPass::CollectPassBindings(const FMeshDrawCommand& Command) -> void
-	{
-		for (const auto* Stage : {&Command.VertexBindings, &Command.FragmentBindings})
-			for (const auto& Binding : Stage->StaticBindings)
-			{
-				if (Binding.Slot == ERHIUniformBufferStaticSlot::BasePass)
-				{
-					bUsesBasePass = true;
-					bUsesLocalLights |= Binding.Type == ERHIBindingType::StorageBuffer;
-				}
-				else if (Binding.Slot == ERHIUniformBufferStaticSlot::SingleLayerWater)
-					bUsesWaterData |= Binding.Type == ERHIBindingType::StorageBuffer;
-			}
 	}
 
 	auto FMeshPassProcessor::FSelection::GetShaderQuery(const FMeshPassProcessorBatch& Batch,
