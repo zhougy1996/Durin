@@ -81,14 +81,15 @@ namespace Durin
 		return true;
 	}
 
-	auto FGPUSceneDynamicContext::AppendInstanceIds(std::span<FGPUScenePrimitiveData> Results, std::span<const uint32> Counts,
-		const FGPUScenePrimitiveCollector& Dynamic) -> bool
+	auto FGPUSceneDynamicContext::CommitPrimitives(std::span<FGPUScenePrimitiveData> Results, std::span<const uint32> Counts,
+		const FGPUScenePrimitiveCollector& Dynamic, bool bNativeDraw) -> bool
 	{
 		CheckRenderingThread();
 		check(Results.size() == Counts.size());
+		if (std::ranges::none_of(Counts, [](uint32 Count) { return Count != 0; })) return true;
+		// Native hit proxies submit directly without mesh pass grouping.
 		uint64 NumIds = InstanceIds.size();
-		for (const uint32 Count : Counts) NumIds += Count;
-		if (NumIds == InstanceIds.size()) return true;
+		if (bNativeDraw) for (uint32 Count : Counts) NumIds += Count;
 		if (NumIds > UINT32_MAX / sizeof(uint32) || !Dynamic.Commit(*this, Results)) return false;
 
 		auto Buffers = std::make_shared<FGPUSceneBufferSet>();
@@ -100,13 +101,9 @@ namespace Durin
 			if (!Counts[Index]) continue;
 			auto& Result = Results[Index];
 			Result.Buffers = Buffers;
+			if (!bNativeDraw) continue;
 			Result.InstanceIdOffset = static_cast<uint32>(InstanceIds.size());
-			if (Result.InstanceRanges.empty())
-				InstanceIds.insert(InstanceIds.end(), Counts[Index], Result.InstanceId);
-			else
-				for (const auto& Range : Result.InstanceRanges)
-					for (uint32 Offset = 0; Offset < Range.NumInstances; ++Offset)
-						InstanceIds.push_back(Range.FirstInstance + Offset);
+			InstanceIds.insert(InstanceIds.end(), Counts[Index], Result.InstanceId);
 		}
 		PendingBufferSets.push_back(Buffers);
 		return true;

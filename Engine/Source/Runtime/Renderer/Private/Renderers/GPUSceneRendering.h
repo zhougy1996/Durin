@@ -43,7 +43,7 @@ namespace Durin
 	{
 		std::shared_ptr<const FGPUSceneBufferSet> Buffers;
 		uint32 InstanceId = INDEX_NONE_U32;
-		uint32 InstanceIdOffset = 0;
+		uint32 InstanceIdOffset = INDEX_NONE_U32;
 		std::vector<FGPUSceneInstanceRange> InstanceRanges;
 		uint32 RangeInstanceCount = 0;
 	};
@@ -81,8 +81,8 @@ namespace Durin
 		auto GetAttributeUploadRanges() const -> uint32 { return PendingUpdate ? PendingUpdate->UploadRanges : 0; }
 		auto GetGPUScene() const -> FGPUScene& { return *GPUScene; }
 		auto IsUsingPersistentGPUScene() const -> bool { return !bStandaloneScene; }
-		auto AppendInstanceIds(std::span<FGPUScenePrimitiveData> Results, std::span<const uint32> Counts,
-			const FGPUScenePrimitiveCollector& Dynamic) -> bool;
+		auto CommitPrimitives(std::span<FGPUScenePrimitiveData> Results, std::span<const uint32> Counts,
+			const FGPUScenePrimitiveCollector& Dynamic, bool bNativeDraw) -> bool;
 		RENDERER_API auto Upload(FRDGBuilder& Graph) -> bool;
 		RENDERER_API auto UploadImmediate(FRHICommandListImmediate& Commands, FRDGResourceAllocator& Allocator) -> bool;
 

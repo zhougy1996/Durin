@@ -29,7 +29,7 @@ namespace Durin
 	struct FInstanceCullingDrawParams
 	{
 		TRDGUniformBufferRef<FGPUSceneResourceParameters> Scene;
-		enum EInstanceIdStream : uint32 { Direct, Dynamic, Visible, StreamCount };
+		enum EInstanceIdStream : uint32 { Direct, Visible, StreamCount };
 		std::array<TRDGUniformBufferRef<FInstanceIdShaderParameters>, StreamCount> InstanceIds;
 		FRDGBufferParameter DrawIndirectArgsBuffer;
 		uint32 InstanceDataByteOffset = 0;

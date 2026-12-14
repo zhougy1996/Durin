@@ -4,7 +4,7 @@ struct CullingUniform
 {
     float4 planes[6];
     float4 worldOriginAndRelativeTolerance;
-    float4 viewOriginLow;
+    float4 viewOriginLow; // xyz origin, w first unculled output slot
     uint4 counts; // candidate count, planes, first argument, first visible instance
 };
 
@@ -92,5 +92,9 @@ void CullMain(uint3 groupId : SV_GroupID, uint lane : SV_GroupIndex)
     }
     const InstanceRun run = InstanceRuns[first];
     const uint firstCandidate = run.packedOffsets & 0xffffu;
-    CullInstance(run.firstInstance + candidate - firstCandidate, run.packedOffsets >> 16u, view);
+    const uint instanceId = run.firstInstance + candidate - firstCandidate;
+    if (candidate < uint(view.viewOriginLow.w))
+        CullInstance(instanceId, run.packedOffsets >> 16u, view);
+    else
+        VisibleInstances[view.counts.w + candidate] = instanceId;
 }

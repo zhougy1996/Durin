@@ -2055,7 +2055,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	}
 	Durin::FlushRenderingCommands();
 	Durin::FViewRenderTelemetry DirectGPUCullingTelemetry;
-	Durin::FViewRenderTelemetry IndirectGPUCullingTelemetry;
+	Durin::FViewRenderTelemetry UnCulledTelemetry;
 	std::vector<Durin::FGPUTimingQueryRHIRef> GPUCullingQueries;
 	GGPUCullingTimingQueries = &GPUCullingQueries;
 	auto GPUCullingSampling = Durin::RendererSamples::GPUCulling.Observe(CaptureGPUCullingTiming);
@@ -2087,7 +2087,7 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 				EXPECT_EQ(Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&GPUCullingScene, View, Options), Target).Result,
 					Durin::ERenderViewResult::Success);
 				CommandList.GetExecutor().SubmitEndFrame();
-				(bEnableGPUCulling ? IndirectGPUCullingTelemetry
+				(bEnableGPUCulling ? UnCulledTelemetry
 					: DirectGPUCullingTelemetry) = GLastTelemetry;
 			}
 		});
@@ -2095,13 +2095,13 @@ TEST(FGBufferQualificationTests, StaticAndSplinePassMeetsFrozenRTX3090TimingAndM
 	GPUCullingSampling.Stop();
 	GGPUCullingTimingQueries = nullptr;
 	EXPECT_EQ(DirectGPUCullingTelemetry.GBuffer.GPUCullingRequestedViews, 0u);
-	EXPECT_EQ(IndirectGPUCullingTelemetry.GBuffer.GPUCullingRequestedViews, 1u);
-	EXPECT_EQ(IndirectGPUCullingTelemetry.GBuffer.GPUCullingDispatchedViews, 1u);
-	EXPECT_EQ(IndirectGPUCullingTelemetry.GBuffer.GPUCullingDispatchFailureViews, 0u);
-	EXPECT_EQ(IndirectGPUCullingTelemetry.GBuffer.GPUCullingCandidates, 64u);
-	EXPECT_EQ(IndirectGPUCullingTelemetry.GBuffer.GPUCullingGroups, 1u);
-	EXPECT_EQ(IndirectGPUCullingTelemetry.GBuffer.GPUCullingCommands, 1u);
-	EXPECT_EQ(IndirectGPUCullingTelemetry.GBuffer.GPUCullingIndirectDraws, 1u);
+	EXPECT_EQ(UnCulledTelemetry.GBuffer.GPUCullingRequestedViews, 1u);
+	EXPECT_EQ(UnCulledTelemetry.GBuffer.GPUCullingNoEligibleGroupViews, 0u);
+	EXPECT_EQ(UnCulledTelemetry.GBuffer.GPUCullingDispatchedViews, 1u);
+	EXPECT_EQ(UnCulledTelemetry.GBuffer.GPUCullingCandidates, 0u);
+	EXPECT_EQ(UnCulledTelemetry.GBuffer.GPUCullingIndirectDraws, 0u);
+	EXPECT_EQ(UnCulledTelemetry.GBuffer.GPUCullingDirectDraws, 1u);
+	EXPECT_EQ(UnCulledTelemetry.GBuffer.GBufferSuccessfulDraws, 64u);
 	EXPECT_EQ(GPUCullingQueries.size(), 1u);
 	GPUCullingQueries.clear();
 	for (uint32 Index = 0; Index < 64; ++Index)

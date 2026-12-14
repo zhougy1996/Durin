@@ -983,17 +983,13 @@ namespace Durin
 		if (!GPUSceneBuffers) return Parameters;
 		require(SceneUniformBuffer.operator->());
 		Parameters.Scene = SceneUniformBuffer;
-		// Direct and CPU-compacted commands may coexist with indirect draws.
-		// Each fallback command retains its selected ID buffer; the generated stream
-		// in the visible stream overrides it only for admitted indirect draws.
-		const auto RegisterIds = [&](const FBufferRHIRef& Buffer) -> TRDGUniformBufferRef<FInstanceIdShaderParameters> {
+		if (const auto& Buffer = DirectInstanceIds ? DirectInstanceIds : GPUSceneBuffers->InstanceIds)
+		{
 			const auto Range = GPUSceneBuffers->DynamicContext ? GPUSceneBuffers->DynamicContext->GetInstanceIdsParameter(Graph, Buffer)
 				: RegisterGPUSceneBuffer(Graph, Buffer);
-			if (!Range.Buffer) return {};
-			return Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Range.Buffer, Range.Offset, Range.Size)});
-		};
-		Parameters.InstanceIds[Parameters.Direct] = RegisterIds(GPUSceneBuffers->InstanceIds);
-		Parameters.InstanceIds[Parameters.Dynamic] = RegisterIds(DynamicInstancingInstanceIds);
+			if (Range.Buffer)
+				Parameters.InstanceIds[Parameters.Direct] = Graph.CreateUniformBuffer(FInstanceIdShaderParameters{Graph.CreateSRV(Range.Buffer, Range.Offset, Range.Size)});
+		}
 		return Parameters;
 	}
 	static auto ResolvePersistentInstances(FGPUScene& Scene, const FPreparedStaticMeshPrimitive& Primitive,
@@ -1027,7 +1023,8 @@ namespace Durin
 		return true;
 	}
 
-	auto CollectGPUScenePrimitives(const FPreparedStaticMeshView& Prepared, const std::shared_ptr<FGPUSceneDynamicContext>& Context)
+	auto CollectGPUScenePrimitives(const FPreparedStaticMeshView& Prepared, const std::shared_ptr<FGPUSceneDynamicContext>& Context,
+		bool bNativeDraw)
 		-> std::vector<FGPUScenePrimitiveData>
 	{
 		std::vector<uint32> Counts(Prepared.Primitives.size());
@@ -1049,7 +1046,6 @@ namespace Durin
 			if (Context->IsUsingPersistentGPUScene() && Primitive.PrimitiveIdMode == EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo)
 			{
 				if (!ResolvePersistentInstances(Context->GetGPUScene(), Primitive, Results[Index])) return {};
-				if (Primitive.InstanceRuns) Counts[Index] = Primitive.InstanceRuns->NumInstances;
 			}
 			else
 			{
@@ -1059,7 +1055,7 @@ namespace Durin
 				Dynamic.Add(Index, std::move(Record));
 			}
 		}
-		if (!Context->AppendInstanceIds(Results, Counts, Dynamic)) return {};
+		if (!Context->CommitPrimitives(Results, Counts, Dynamic, bNativeDraw)) return {};
 		return Results;
 	}
 

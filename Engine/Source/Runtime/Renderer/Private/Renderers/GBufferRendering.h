@@ -68,10 +68,6 @@ namespace Durin
 
 	auto CreateGBufferTextures(FRDGBuilder& Graph, FSceneTextureExtent Extent, EGBufferLayout Layout) -> FGBufferTextures;
 
-	auto QueueGBufferInstanceCulling(FInstanceCullingManager& CullingManager, const FPreparedReceiverGeometry& Receiver,
-		FResolvedSceneResources& Resolved, FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute,
-		bool bObserveVisibility) -> void;
-
 	struct FGBufferFeatureInputs final
 	{
 		const FViewInfo& View;

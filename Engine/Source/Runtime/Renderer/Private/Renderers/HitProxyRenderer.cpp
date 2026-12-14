@@ -210,7 +210,7 @@ namespace Durin
 		FResolvedStaticMeshView SceneData;
 		FRendererRDGAllocator UploadAllocator(Coordinator);
 		auto DynamicContext = std::make_shared<FGPUSceneDynamicContext>();
-		SceneData.GPUScenePrimitives = CollectGPUScenePrimitives(Prepared, DynamicContext);
+		SceneData.GPUScenePrimitives = CollectGPUScenePrimitives(Prepared, DynamicContext, true);
 		if (SceneData.GPUScenePrimitives.size() != Prepared.Primitives.size() || !DynamicContext->UploadImmediate(Commands, UploadAllocator)) return {};
 		std::vector<FHitProxyDraw> Draws;
 		bool bReady = true;

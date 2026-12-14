@@ -808,14 +808,13 @@ namespace Durin
 		if (!ResolvedView.GPUSceneDynamicContext || ResolvedView.GPUScenePrimitives.size() != PreparedView.Primitives.size()) return false;
 		for (const auto& Primitive : ResolvedView.GPUScenePrimitives)
 			if (const auto& Buffers = Primitive.Buffers; Buffers
-				&& (Buffers->DynamicContext != ResolvedView.GPUSceneDynamicContext
-					|| !Buffers->InstanceIds)) return false;
+				&& Buffers->DynamicContext != ResolvedView.GPUSceneDynamicContext) return false;
 		ResolvedView.MeshDrawCommandPasses = {};
 		if (ResolvedView.SelectedShadowCommands)
 			ResolvedView.GetMeshDrawCommandPass(EMeshPipelinePass::ShadowDepth)
 				.ReserveCachedCommands(ResolvedView.SelectedShadowCommands);
 
-		ResolvedView.DynamicInstancingInstanceIds = {};
+		ResolvedView.DirectInstanceIds = {};
 		struct FDynamicPass
 		{
 			explicit FDynamicPass(FParallelMeshDrawCommandPass& Pass)
@@ -829,10 +828,6 @@ namespace Durin
 			EMeshPipelinePass PassType, const FMeshDrawCommand* Cached) -> FShaderCompletion {
 			const auto& Draw = Input.Draw;
 			auto& MeshPass = ResolvedView.GetMeshDrawCommandPass(PassType);
-			const auto& SceneData = ResolvedView.GPUScenePrimitives[Draw.PrimitiveIndex];
-			const auto* Buffers = Factory.SupportsGPUScene() ? SceneData.Buffers.get() : nullptr;
-			const uint32 InstanceOffset = Buffers ? SceneData.InstanceIdOffset : INDEX_NONE_U32;
-			Input.InstanceIdOffset = InstanceOffset;
 
 			if (!Cached)
 			{
@@ -842,7 +837,7 @@ namespace Durin
 				return Dynamic->Processor->BuildMeshDrawCommands(MakeMeshPassProcessorBatch(Input, Factory), Input);
 			}
 			MeshPass.AddCachedMeshDrawCommand(*Cached,
-				PassType == EMeshPipelinePass::ShadowDepth ? Draw.RasterBias : std::nullopt, InstanceOffset, Draw.ResolvedIndex, Input.NativeScene);
+				PassType == EMeshPipelinePass::ShadowDepth ? Draw.RasterBias : std::nullopt, INDEX_NONE_U32, Draw.ResolvedIndex, Input.NativeScene);
 			return {};
 		};
 

@@ -69,8 +69,9 @@ build/Tracy settings and log/XML alongside each CSV. Debug or nonexclusive runs
 are diagnostic; these fixtures impose no device-independent timing threshold.
 
 The compatible-instance [GBuffer culling path](../../Runtime/Rendering/Pipeline/GBuffer.md#compatible-instance-culling)
-remains explicitly opt-in. Its 64-candidate admission floor is not an automatic
-activation threshold. The 2026-10-18 plan closeout waived complex timing
+remains explicitly opt-in. Eligible ISM draws use per-instance visibility at
+any group size. Standalone meshes use ordered GPU IDs with direct draws when enabled.
+The 2026-10-18 plan closeout waived complex timing
 qualification and makes no speedup, crossover, independent-queue overlap or
 memory-performance claim. Enabling an automatic policy or expanding into
 multi-draw, bindless grouping, GPU Scene or Hi-Z still requires a separate

@@ -27,9 +27,6 @@ namespace Durin
 		bool bIsolatedDeferred = false;
 	};
 
-	// Frozen during resource preparation, before any culling groups or graph buffers exist.
-	enum class EInstanceCullingMode : uint8 { Disabled, Unsupported, ResourcesUnavailable, Enabled };
-
 	enum class ESceneColorRoute : uint8 { Forward, Deferred };
 
 	constexpr auto GetSceneColorRoute(const FSceneViewModeSettings& Mode) -> ESceneColorRoute
@@ -64,8 +61,6 @@ namespace Durin
 		TRDGUniformBufferRef<FGPUSceneResourceParameters> SceneUniformBuffer;
 		FPreparedPostProcess PostProcess;
 		FInstanceCullingDrawParams GBufferInstanceCulling;
-		std::optional<uint32> InstanceCullingViewId;
-		EInstanceCullingMode GBufferInstanceCullingMode = EInstanceCullingMode::Disabled;
 		std::optional<FAmbientOcclusionPassSettings> AmbientOcclusion;
 		std::shared_ptr<const FPreparedContactShadow> ContactShadow;
 		FPreparedVolumetricCloudPasses VolumetricCloudPasses;

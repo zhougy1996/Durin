@@ -208,6 +208,9 @@ namespace Durin
 		FVector3 BoundsCenter{0.0};
 		std::shared_ptr<const FStaticMeshBatchList> StaticMeshes;
 		FPrimitiveSceneInfoRef SceneInfo;
+
+		// Primitive visibility covers the entire ISM proxy, including individually emitted instances.
+		auto NeedsInstanceCulling() const -> bool { return InstanceSceneDataId.IsValid() || InstanceRuns; }
 	};
 
 	// View-independent interpretation of one published element and pass policy.
@@ -409,7 +412,7 @@ namespace Durin
 	struct FSkyLightingGeneration;
 	struct FResolvedStaticMeshView
 	{
-		FBufferRHIRef DynamicInstancingInstanceIds;
+		FBufferRHIRef DirectInstanceIds;
 		std::shared_ptr<const FGPUSceneBufferSet> GPUSceneBuffers;
 		std::array<size_t, 2> GBufferSkippedSources{};
 		std::vector<uint8> GBufferSourceFamilies;
@@ -460,7 +463,8 @@ namespace Durin
 	};
 
 	// Finalize one collection's draw lists in place, preserving stable resolved indices.
-	RENDERER_API auto CollectGPUScenePrimitives(const FPreparedStaticMeshView& Prepared, const std::shared_ptr<FGPUSceneDynamicContext>& Context)
+	RENDERER_API auto CollectGPUScenePrimitives(const FPreparedStaticMeshView& Prepared, const std::shared_ptr<FGPUSceneDynamicContext>& Context,
+		bool bNativeDraw = false)
 		-> std::vector<FGPUScenePrimitiveData>;
 	RENDERER_API auto AdmitStaticMeshDraws(FPreparedStaticMeshView& View, const FResolvedStaticMeshView& Resources) -> size_t;
 

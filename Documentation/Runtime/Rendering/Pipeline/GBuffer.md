@@ -63,26 +63,20 @@ normal/roughness attachment. Later passes consume the scene attachments directly
 
 ## Compatible Instance Culling
 
-`FInstanceCullingManager` owns compute resources, registered views and pass-local
-contexts. GBuffer creates a context for its ordinary mesh pass; there is no
-culling-specific graphics shader, pipeline key or material stage. A group shares
-the retained description, collected inputs, prepared graphics command and material
-bindings. Eligible Local-domain indexed draws have one original instance, valid
-scene IDs, finite authoritative bounds and no instance-frequency input streams.
-Groups need at least 64 candidates. This remains a structural diagnostic floor,
-not a measured performance threshold or a reason to enable culling by default.
+The GBuffer pass uses the existing `FInstanceCullingManager` for both
+instance-processing modes when GPU culling is enabled. Standalone Local
+meshes have already passed primitive visibility. `UnCulled` writes their
+IDs in order and preserves direct draw counts. Eligible indexed ISM draws
+use `Generic` for per-instance visibility and indirect drawing at any group
+size. Both modes use the same graphics shaders and material bindings.
 
 Admission accepts whole groups within 65,536 candidates and 4 MiB of transient
-storage: eight bytes per candidate, four bytes per visible ID and 20 bytes per group
-for indexed arguments. Scene capacity is accounted separately. Smaller or rejected
-groups use ordinary submission, including CPU instancing for compatible runs.
-Each shared run selects indirect or CPU submission as a whole. Failed compute
-admission or dispatch preserves complete CPU fallback through the same selection table.
-CPU and GPU paths consume the same ordered effective-state runs. GPU admission
-adds indexed-draw, valid-ID, domain, threshold and budget checks without rebuilding
-state groups. Production forms runs after mesh batch admission.
-GPU-only eligibility does not split CPU-compatible runs. The table carries one
-dispatch result and one argument selection per run, with no enable-flag repair phase.
+storage. The budget counts compressed runs, workgroups, visible IDs and indexed
+arguments separately from scene capacity. Unsupported or over-budget groups
+use the CPU stream. Setup builds that stream after grouping, only for the
+remaining draws. Both GPU modes require a successful dispatch. Transitions
+between modes split command groups. The shader writes ordered IDs directly
+after the generic output interval, without bounds tests or atomic increments.
 
 Candidates carry Instance ID and argument index. Compute reads persistent and
 dynamic instance bounds and high/low origins from their shared GPUScene.
@@ -94,12 +88,12 @@ world-scale contact margin, with an additional FP32 roundoff allowance. A disabl
 or unsupported frustum supplies zero planes and retains all admitted instances.
 Invalid packed bounds are retained conservatively.
 
-Each group reserves a contiguous visible-ID interval and one 20-byte indexed
+Each generic group reserves a contiguous visible-ID interval and one 20-byte indexed
 argument. `FirstIndex` and signed `VertexOffset` preserve direct geometry;
 `FirstInstance` selects the group's interval. Fixed and generated geometry stages
 add `SV_StartInstanceLocation` to relative `SV_InstanceID`. The 144-byte compute
 uniform contains six translated planes, view origin high/low, relative tolerance,
-candidate/plane counts and padding. Graphics reuses the ordinary
+work and plane counts, view offsets and the first unculled slot. Graphics reuses the ordinary
 command and pass bindings, overriding only the selected ID buffer and indirect
 argument range. See [GPUScene submission](../Scene/GPUScene.md#instance-culling-contexts).
 
@@ -246,7 +240,7 @@ reconstruction debug routes because generic depth-image copies are not an RHI
 contract.
 
 Per-view GPU-culling diagnostics report policy-disabled, unsupported,
-below-floor, incompatible, capacity, preparation and dispatch-admission outcomes,
+no eligible groups, incompatible inputs, capacity, preparation and dispatch-admission outcomes,
 candidate/group/command/transient-byte counts, separately observed scene and
 standalone scene capacity, actual indirect and remaining
 local-domain direct draws. Submission counters advance when the draw command

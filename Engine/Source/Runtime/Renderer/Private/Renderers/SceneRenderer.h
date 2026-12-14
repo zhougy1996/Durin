@@ -63,14 +63,13 @@ namespace Durin
 			FSceneViewStatistics* Statistics) -> ERenderViewResult;
 		static auto FinishShadowCascade(FViewInfo& View, FPreparedDirectionalShadow& Shadow, uint32 Index, size_t WorkIndex) -> void;
 		auto FinishViewCollection(FViewInfo& View) -> ERenderViewResult;
-		auto ResolveViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& View,
-			FInstanceCullingResources& CullingResources) -> ERenderViewResult;
-		auto SetupMeshDrawCommands(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& ViewInfo) -> ERenderViewResult;
+		auto ResolveViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& View) -> ERenderViewResult;
+		auto SetupMeshDrawCommands(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& ViewInfo,
+			FInstanceCullingResources& CullingResources, FInstanceCullingManager& Manager) -> ERenderViewResult;
 		auto FinishViews(FSceneViewFamilyResult& Result) -> void;
 		auto BeginViewSubmission_RenderThread(FViewInfo& ViewInfo) -> void;
 		auto BeginTemporalState_RenderThread(FViewInfo& ViewInfo) -> void;
-		auto PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo,
-			FInstanceCullingResources& CullingResources) -> ERenderViewResult;
+		auto PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo) -> ERenderViewResult;
 		auto PrepareView_RenderThread(
 			FRHICommandListImmediate& CommandList,
 			FViewInfo& ViewInfo

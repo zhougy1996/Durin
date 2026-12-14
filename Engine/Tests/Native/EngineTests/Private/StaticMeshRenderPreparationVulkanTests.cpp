@@ -3589,8 +3589,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 				}
 			}
 		}
-		// Small groups use CPU IDs with either GPU visibility policy. Growing the
-		// scene allocation must late-rebind cached commands to the new attributes.
+		// Expanded ISM draws still use per-instance visibility for small groups.
 		for (const uint32 Count : {3u, 65u})
 		{
 			auto Layout = Instances;
@@ -3607,10 +3606,10 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 			{
 				Render(Instanced.Get(), true, ERenderMode::Lit, Policy);
 				EXPECT_EQ(Policy.Pixels, D.Pixels); EXPECT_EQ(Policy.Telemetry.StaticMesh.NativeDrawSubmissions, 1u);
-				EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingDirectDraws, 1u);
-                EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingNoEligibleGroupViews, 1u);
-                EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingDispatchFailureViews, 0u);
-                EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingResourcesUnavailableViews, 0u);
+				EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
+				EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingCandidates, Count);
+				EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingDispatchFailureViews, 0u);
+				EXPECT_EQ(Policy.Telemetry.GBuffer.GPUCullingResourcesUnavailableViews, 0u);
 			}
 		}
 		Instanced->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1000), std::make_shared<const std::vector<FStaticMeshRenderInstance>>(Instances));
@@ -3682,7 +3681,6 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 			EXPECT_EQ(CPU.Telemetry.StaticMesh.NativeDrawSubmissions, 1u);
 			EXPECT_EQ(Mixed.Telemetry.GBuffer.GPUCullingIndirectDraws, 1u);
 			EXPECT_EQ(Mixed.Telemetry.GBuffer.GPUCullingCandidates, 67u);
-			EXPECT_EQ(Mixed.Telemetry.GBuffer.GPUCullingBelowThresholdCandidates, 0u);
 			EXPECT_EQ(Mixed.Telemetry.GBuffer.GPUCullingDirectDraws, 0u);
 			EXPECT_EQ(Mixed.Telemetry.StaticMesh.NativeDrawSubmissions, 1u);
 
@@ -3934,9 +3932,24 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
                     {
                         const size_t ExpectedSources = bSampleLargeISM ? 1024 : Instances.size();
                         EXPECT_EQ(SourceBatches, (std::array<size_t, 2>{1, 1}));
+                        EXPECT_EQ(OpaqueISM->GPUScene->GetStatistics().InstanceIdBufferCreates, 0u);
                         ReadGeometryTexture(Commands, Target, FamilyPixels);
                         {
                             Family.bCaptureGraph = false;
+                            // Disable CPU merging so the ISM emits one source draw per instance.
+                            Family.Options.bEnableDynamicInstancing = false;
+                            SeenViews = 0;
+                            const auto Expanded = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+                            ASSERT_EQ(Expanded.Result, ERenderViewResult::Success);
+                            ASSERT_EQ(SeenViews, 2u);
+                            EXPECT_EQ(SourceBatches, (std::array<size_t, 2>{ExpectedSources, ExpectedSources}));
+                            EXPECT_EQ(IndirectDraws, (std::array<uint64, 2>{1, 1}));
+                            EXPECT_EQ(OpaqueISM->GPUScene->GetStatistics().InstanceIdBufferCreates, 0u);
+                            EXPECT_EQ(OpaqueISM->GPUScene->GetStatistics().InstanceIdUploadBytes, 0u);
+                            FByteBuffer ExpandedPixels;
+                            ReadGeometryTexture(Commands, Target, ExpandedPixels);
+                            EXPECT_EQ(FamilyPixels, ExpandedPixels);
+                            Family.Options.bEnableDynamicInstancing = true;
                             Family.Options.bEnableGPUCulling = false;
                             SeenViews = 0;
                             const auto Direct = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
@@ -3981,7 +3994,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
             FlushRenderingCommands();
             {
                 std::vector<FStaticMeshRenderInstance> Mirrored;
-                for (uint32 Index = 0; Index < 130; ++Index)
+                for (uint32 Index = 0; Index < 10; ++Index)
                 {
                     auto Instance = Instances[Index % Instances.size()];
                     Instance.Id = Index + 10001;
@@ -3993,26 +4006,45 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
                 std::ranges::reverse(Mirrored);
                 OpaqueISM->UpdateInstancedStaticMeshInstances(FPrimitiveComponentId(1100),
                     std::make_shared<const std::vector<FStaticMeshRenderInstance>>(std::move(Mirrored)));
+                // One ordinary draw must use the unculled tail of each view's shared output.
+                FSceneInterfaceTestAccess::AddPrimitiveProxy(*OpaqueISM, FPrimitiveComponentId(1101),
+                    std::make_unique<FStaticMeshSceneProxy>(Geometry.get(), std::vector{Dynamics.back()->GetRenderProxy()}),
+                    Instances.back().LocalToPrimitive);
                 EnqueueRenderCommand("VerifySparseISMInstanceRuns", [&](FRHICommandListImmediate& Commands) {
                     FGeometryQualificationFrame Frame(Commands);
                     auto Target = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D(
-                        "GPUScene.SparseISMRuns", 192, 192, EPixelFormat::SRGBA8_UNORM)
+                        "GPUScene.SparseISMRuns", 384, 192, EPixelFormat::SRGBA8_UNORM)
                         .SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::SourceCopy));
                     ASSERT_TRUE(Target);
                     FSceneViewFamily Family;
                     Family.Scene = OpaqueISM.Get();
                     Family.Options.bEnableGPUCulling = true;
-                    FSceneViewInitOptions View(Family);
-                    View.UnconstrainedViewRect = {0, 0, 192, 192};
-                    View.Settings.Mode.RenderMode = ERenderMode::Lit;
-                    View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
-                    AddSceneView(std::move(View));
-                    static std::array<size_t, 2> Observed;
+                    Family.bCaptureGraph = true;
+                    for (uint32 Index = 0; Index < 2; ++Index)
+                    {
+                        FSceneViewInitOptions View(Family);
+                        View.UnconstrainedViewRect = {192 * Index, 0, 192, 192};
+                        View.Settings.Mode.RenderMode = ERenderMode::Lit;
+                        View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+                        AddSceneView(std::move(View));
+                    }
+                    static std::array<size_t, 4> Observed;
                     SetViewRenderTelemetrySink(+[](const FViewRenderTelemetry& Telemetry) {
-                        Observed = {Telemetry.StaticMesh.PreparedStaticMeshSections, Telemetry.GBuffer.GPUCullingCandidates};
+                        const auto& G = Telemetry.GBuffer;
+                        Observed = {Telemetry.StaticMesh.PreparedStaticMeshSections, G.GPUCullingCandidates,
+                            G.GPUCullingDirectDraws, G.GPUCullingDispatchedViews};
                     });
-                    ASSERT_EQ(Renderer.RenderViewFamily_RenderThread(Commands, Family, Target).Result, ERenderViewResult::Success);
-                    EXPECT_EQ(Observed, (std::array<size_t, 2>{2, 130}));
+                    const auto Before = OpaqueISM->GPUScene->GetStatistics().InstanceIdUploadBytes;
+                    const auto Mixed = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
+                    ASSERT_EQ(Mixed.Result, ERenderViewResult::Success);
+                    EXPECT_EQ(Observed, (std::array<size_t, 4>{3, 10, 1, 1}));
+                    EXPECT_EQ(OpaqueISM->GPUScene->GetStatistics().InstanceIdUploadBytes, Before);
+                    ASSERT_TRUE(Mixed.GraphCapture);
+                    const auto& Resources = Mixed.GraphCapture->Resources;
+                    const auto Ids = std::ranges::find(Resources, "Scene.InstanceCulling.VisibleInstances", &FRDGResourceCapture::Name);
+                    ASSERT_NE(Ids, Resources.end());
+                    EXPECT_EQ(Ids->BufferSize, 2u * 11u * sizeof(uint32));
+                    Family.bCaptureGraph = false;
                     FByteBuffer GroupedPixels;
                     ReadGeometryTexture(Commands, Target, GroupedPixels);
                     Family.Options.bEnableGPUCulling = false;
@@ -6122,7 +6154,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 					FRendererResourceCoordinator UploadCoordinator;
                     FRendererRDGAllocator UploadAllocator(UploadCoordinator);
                     const auto SceneContext = std::make_shared<FGPUSceneDynamicContext>();
-                    const auto SceneData = CollectGPUScenePrimitives(Prepared, SceneContext);
+                    const auto SceneData = CollectGPUScenePrimitives(Prepared, SceneContext, true);
                     ASSERT_TRUE(SceneContext->UploadImmediate(Commands, UploadAllocator));
 					ASSERT_EQ(SceneData.size(), Prepared.Primitives.size());
 					ASSERT_TRUE(SceneData[BindingDraw.PrimitiveIndex].Buffers);

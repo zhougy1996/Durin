@@ -31,7 +31,7 @@ namespace Durin
 
 	struct FInstanceCullingAdmissionDiagnostics
 	{
-		size_t BelowThresholdCandidates = 0;
+		size_t OverflowCandidates = 0;
 		size_t IncompatibleCandidates = 0;
 		size_t PreparationUnavailableCandidates = 0;
 	};
@@ -39,11 +39,7 @@ namespace Durin
 
 	RENDERER_API auto GetMeshDrawCommandOverrideArgs(const FInstanceCullingDrawParams& Parameters) -> RendererPrivate::FMeshDrawCommandOverrideArgs;
 
-	struct FInstanceCullingView
-	{
-		FVector3 Location{};
-		std::optional<FViewFrustum> Frustum;
-	};
+	struct FInstanceCullingView;
 
 	// One pass's selection, graph-owned output and submission overrides. Shared
 	// ownership keeps recording state alive across deferred graph callbacks.
@@ -51,16 +47,20 @@ namespace Durin
 	{
 	public:
 		static constexpr uint32 InvalidArgument = UINT32_MAX;
-		static constexpr size_t MinimumGroupCandidates = 64;
 		static constexpr size_t MaximumCandidates = 65'536;
 		static constexpr size_t MaximumGeneratedBytes = 4 * 1024 * 1024;
 		RENDERER_API FInstanceCullingContext(std::shared_ptr<const FInstanceCullingView> InView, RendererPrivate::EMeshPipelinePass InPass, FInstanceCullingManager& InManager);
-		RENDERER_API auto SetupDrawCommands(RendererPrivate::FMeshCommandOneFrameArray& VisibleMeshDrawCommands, std::span<const RendererPrivate::FMeshDrawCommandCullingPayload> Sources, size_t* Overflow = nullptr, size_t Budget = MaximumGeneratedBytes, FInstanceCullingAdmissionDiagnostics* Diagnostics = nullptr) -> bool;
+		RENDERER_API auto SetupDrawCommands(RendererPrivate::FMeshCommandOneFrameArray& VisibleMeshDrawCommands, std::span<const RendererPrivate::FMeshDrawCommandCullingPayload> Sources,
+			FInstanceCullingAdmissionDiagnostics* Diagnostics = nullptr, bool bMerge = false, size_t Budget = MaximumGeneratedBytes) -> bool;
 		RENDERER_API auto BuildRenderingCommands(FRDGBuilder& Graph, FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute, bool bObserveVisibility) -> FInstanceCullingDrawParams;
 		RENDERER_API auto SubmitDrawCommands(std::span<const RendererPrivate::FVisibleMeshDrawCommand> VisibleMeshDrawCommands, const RendererPrivate::FMeshDrawCommandOverrideArgs& OverrideArgs, uint32 StartIndex, uint32 NumMeshDrawCommands, FRHICommandList& Commands, FMeshDrawCommandStateCache* Cache = nullptr, RendererPrivate::FMeshDrawCommandPassStats* Statistics = nullptr) const -> RendererPrivate::FMeshDrawCommandPassResult;
+		auto HasIndirectArgs(uint32 Draw) const -> bool
+		{
+			return Draw < ArgumentIndices.size() && ArgumentIndices[Draw] != InvalidArgument;
+		}
 		auto GetArgumentIndex(uint32 Draw) const -> uint32
 		{
-			return bDispatched && Draw < MeshDrawCommandInfos.size() ? MeshDrawCommandInfos[Draw].ArgumentIndex : InvalidArgument;
+			return bDispatched && HasIndirectArgs(Draw) ? ArgumentIndices[Draw] : InvalidArgument;
 		}
 
 		auto GetRuns() const -> std::span<const FInstanceCullingRun> { return Runs; }
@@ -74,16 +74,11 @@ namespace Durin
 		friend struct FInstanceCullingContextTestAccess;
 		auto RecordBuild(FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute) -> void;
 		std::vector<FInstanceCullingRun> Runs;
+		uint32 NumOutputInstances = 0;
 		uint32 CandidateCount = 0;
 		std::vector<FRHIDrawIndexedIndirectArguments> Arguments;
-		struct FMeshDrawCommandInfo
-		{
-			uint32 ArgumentIndex = InvalidArgument;
-			RendererPrivate::FMeshDrawCommandRun Fallback;
-		};
-		// Exactly one entry per final visible command. Only merged GPU groups retain fallback sources.
-		std::vector<FMeshDrawCommandInfo> MeshDrawCommandInfos;
-		RendererPrivate::FMeshCommandOneFrameArray FallbackCommands;
+		// One entry per final command. InvalidArgument selects direct submission.
+		std::vector<uint32> ArgumentIndices;
 		bool bDispatched = false;
 		FInstanceCullingManager& Manager;
 		std::shared_ptr<const FInstanceCullingView> View;
@@ -133,7 +128,7 @@ namespace Durin
 			bool bObserveVisibility;
 		};
 
-		auto BuildDeferredBatch(FRDGBuilder& Graph, std::span<const FDeferredBatch> Batches) -> bool;
+		auto BuildDeferredBatch(FRDGBuilder& Graph, std::span<const FDeferredBatch> Batches) -> void;
 		std::vector<FDeferredBatch> DeferredBatches;
 		const FInstanceCullingResources& Resources;
 		std::vector<std::shared_ptr<const FInstanceCullingView>> Views;

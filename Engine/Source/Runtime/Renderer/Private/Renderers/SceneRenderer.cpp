@@ -127,12 +127,7 @@ namespace Durin
 			if (!View.ViewUniformBuffer.operator->()) return false;
 			check(View.Logical.PreparedView.has_value());
 			if (View.PipelineState.bNeedsGBuffer)
-			{
 				GBufferLayout.AddView(Index, View.Logical.PreparedView->Receiver.StaticMeshes.GBufferLayout);
-				QueueGBufferInstanceCulling(InstanceCullingManager, View.Logical.PreparedView->Receiver, View.Resolved.Scene,
-					View.Observation.Telemetry.View.GBuffer, Family.Options.bEnableAsyncCompute,
-					View.Observation.MeshDrawCommandStats.CollectGPUVisibilityStats());
-			}
 		}
 		if (const auto Layout = GBufferLayout.GetLayout())
 		{

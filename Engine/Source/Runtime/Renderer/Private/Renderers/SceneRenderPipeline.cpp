@@ -3,6 +3,8 @@
 #include "Renderers/AmbientOcclusionRendering.h"
 #include "Renderers/ContactShadowVisibilityRendering.h"
 #include "Renderers/GBufferDebugRendering.h"
+#include "Renderers/GBufferRendering.h"
+#include "Renderers/InstanceCulling.h"
 #include "Renderers/PostProcessPasses.h"
 #include "Renderers/DeferredLighting.h"
 #include "Resources/RendererResources.h"
@@ -79,8 +81,7 @@ namespace Durin
 		return ERenderViewResult::Success;
 	}
 
-	auto FSceneRenderer::ResolveViewForSubmission(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo,
-		FInstanceCullingResources& CullingResources) -> ERenderViewResult
+	auto FSceneRenderer::ResolveViewForSubmission(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo) -> ERenderViewResult
 	{
 		RendererPrivate::FRenderStageTimings Timings("ResolveView");
 		Timings.Next("ResolveSceneResources");
@@ -92,20 +93,44 @@ namespace Durin
 		// mutation while resource routes and component admission are being decided.
 		if (ViewState) ViewInfo.Transaction.Temporal.SuccessfulSequence = ViewState->GetVolumetricCloudHistory().GetSuccessfulSequence();
 		Timings.Next("PrepareFeatureResources");
-		return PrepareFeatureResources_RenderThread(CommandList, ViewInfo, CullingResources);
+		return PrepareFeatureResources_RenderThread(CommandList, ViewInfo);
 	}
 
-	auto FSceneRenderer::SetupMeshDrawCommands(FRDGBuilder& Graph, FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo) -> ERenderViewResult
+	auto FSceneRenderer::SetupMeshDrawCommands(FRDGBuilder& Graph, FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo,
+		FInstanceCullingResources& CullingResources, FInstanceCullingManager& Manager) -> ERenderViewResult
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.SetupMeshDrawCommands");
 		const auto& Options = Family.Options;
 		auto& Telemetry = ViewInfo.Observation.Telemetry;
 		auto& ViewPlan = *ViewInfo.Logical.PreparedView;
-		Telemetry.View.StaticMesh.WithheldPrimitives = AdmitStaticMeshDraws(
-			ViewPlan.Receiver.StaticMeshes, ViewInfo.Resolved.Scene.Receiver.StaticMeshes);
-		if (!RendererPrivate::SetupMeshDrawCommands(CommandList, ViewPlan.Receiver.StaticMeshes,
-			ViewInfo.Resolved.Scene.Receiver.StaticMeshes, Options.bEnableDynamicInstancing, &Graph))
+		auto& SceneResources = ViewInfo.Resolved.Scene;
+		auto& ReceiverMeshes = SceneResources.Receiver.StaticMeshes;
+		Telemetry.View.StaticMesh.WithheldPrimitives = AdmitStaticMeshDraws(ViewPlan.Receiver.StaticMeshes, ReceiverMeshes);
+		std::shared_ptr<FInstanceCullingContext> Culling;
+		auto& Stats = Telemetry.View.GBuffer;
+		if (ViewInfo.PipelineState.bNeedsGBuffer && Options.bEnableGPUCulling)
+		{
+			++Stats.GPUCullingRequestedViews;
+			const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;
+			if (!Caps || !Caps->bSupportsIndirectDraw) ++Stats.GPUCullingUnsupportedViews;
+			else if (!CullingResources.Prepare_RenderThread()) ++Stats.GPUCullingResourcesUnavailableViews;
+			else
+				Culling = Manager.CreateContext(Manager.RegisterView(ViewInfo, ViewPlan.Receiver.CullingFrustum), RendererPrivate::EMeshPipelinePass::GBuffer);
+		}
+		else if (ViewInfo.PipelineState.bNeedsGBuffer) ++Stats.GPUCullingPolicyDisabledViews;
+		FInstanceCullingAdmissionDiagnostics Admission;
+		if (!RendererPrivate::SetupMeshDrawCommands(CommandList, ViewPlan.Receiver.StaticMeshes, ReceiverMeshes,
+			Options.bEnableDynamicInstancing, &Graph, Culling, &Admission))
 			return ERenderViewResult::RendererResourcesUnavailable;
+		if (Culling)
+		{
+			Stats.GPUCullingIncompatibleCandidates += Admission.IncompatibleCandidates;
+			Stats.GPUCullingPreparationUnavailableCandidates += Admission.PreparationUnavailableCandidates;
+			Stats.GPUCullingOverflowCandidates += Admission.OverflowCandidates;
+			if (Culling->GetRuns().empty()) ++Stats.GPUCullingNoEligibleGroupViews;
+			else Manager.AddBatch(*Culling, Stats, SceneResources.GBufferInstanceCulling, Options.bEnableAsyncCompute,
+				ViewInfo.Observation.MeshDrawCommandStats.CollectGPUVisibilityStats());
+		}
 		for (size_t I = 0; I < ViewPlan.DirectionalShadows.size(); ++I)
 		{
 			auto& Shadow = ViewPlan.DirectionalShadows[I];
@@ -203,17 +228,12 @@ namespace Durin
 			auto& View = Views[Index];
 			const auto& Dynamic = View.Resolved.GPUSceneDynamicContext;
 			if (Dynamic && !Dynamic->Upload(Graph)) return ERenderViewResult::RendererResourcesUnavailable;
-			const auto Outcome = ResolveViewForSubmission(Commands, View, CullingResources);
+			const auto Outcome = ResolveViewForSubmission(Commands, View);
 			if (Outcome != ERenderViewResult::Success) return Outcome;
-			const auto DrawSetup = SetupMeshDrawCommands(Graph, Commands, View);
+			const auto DrawSetup = SetupMeshDrawCommands(Graph, Commands, View, CullingResources, InstanceCullingManager);
 			if (DrawSetup != ERenderViewResult::Success) return DrawSetup;
 			auto& ResolvedScene = View.Resolved.Scene;
 			if (Index == 0) Result.bPrimaryViewHasEnvironment = ResolvedScene.Receiver.StaticMeshes.Environment != nullptr;
-			if (ResolvedScene.GBufferInstanceCullingMode == EInstanceCullingMode::Enabled)
-			{
-				ResolvedScene.InstanceCullingViewId = InstanceCullingManager.RegisterView(
-					View, View.Logical.PreparedView->Receiver.CullingFrustum);
-			}
 			BeginTemporalState_RenderThread(View);
 		}
 
@@ -367,8 +387,7 @@ namespace Durin
 		}
 	}
 
-	auto FSceneRenderer::PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo,
-		FInstanceCullingResources& CullingResources) -> ERenderViewResult
+	auto FSceneRenderer::PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo) -> ERenderViewResult
 	{
 		const auto& PreparedView = *ViewInfo.Logical.PreparedView;
 		auto& FeaturePlan = ViewInfo.PipelineState;
@@ -409,19 +428,11 @@ namespace Durin
 				SharedResources.VolumetricCloudRenderer, SharedResources.VolumetricCloudShadowRenderer);
 			const FRHICapabilities* Capabilities = GDynamicRHI
 				? GDynamicRHI->RHIGetCapabilities() : nullptr;
-			ResolvedSceneResources.GBufferInstanceCullingMode = EInstanceCullingMode::Disabled;
 			if (FeaturePlan.bNeedsGBuffer)
 			{
 				if (PreparedView.Receiver.StaticMeshes.GBufferLayout == EGBufferLayout::WithModelData
 					&& (!Capabilities || Capabilities->MaxColorAttachments < 5))
 					return ERenderViewResult::RendererResourcesUnavailable;
-				if (Family.Options.bEnableGPUCulling)
-				{
-					ResolvedSceneResources.GBufferInstanceCullingMode = !Capabilities || !Capabilities->bSupportsIndirectDraw
-						? EInstanceCullingMode::Unsupported
-						: CullingResources.Prepare_RenderThread()
-							? EInstanceCullingMode::Enabled : EInstanceCullingMode::ResourcesUnavailable;
-				}
 				(void)StaticMeshRenderer.PrepareGBufferPipelines_RenderThread(
 					PreparedView.Receiver.StaticMeshes,
 					ResolvedSceneResources.Receiver.StaticMeshes);

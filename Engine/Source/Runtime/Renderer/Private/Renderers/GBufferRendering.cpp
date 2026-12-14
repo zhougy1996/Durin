@@ -54,45 +54,6 @@ namespace Durin
 		return Textures;
 	}
 
-	auto QueueGBufferInstanceCulling(FInstanceCullingManager& CullingManager, const FPreparedReceiverGeometry& Receiver,
-		FResolvedSceneResources& Resolved, FInstanceCullingTelemetry& Telemetry, bool bAsyncCompute,
-		bool bObserveVisibility) -> void
-	{
-		const auto CullingMode = Resolved.GBufferInstanceCullingMode;
-		const bool bUseGPUCulling = CullingMode == EInstanceCullingMode::Enabled;
-		size_t OverflowCandidates = 0;
-		FInstanceCullingAdmissionDiagnostics Admission;
-		auto& MeshPass = Resolved.Receiver.StaticMeshes.GetMeshDrawCommandPass(RendererPrivate::EMeshPipelinePass::GBuffer);
-		bool bHasGPUCandidates = false;
-		if (bUseGPUCulling)
-		{
-			check(Resolved.InstanceCullingViewId);
-			const auto ViewId = *Resolved.InstanceCullingViewId;
-			const auto Sources = RendererPrivate::BuildMeshDrawCommandCullingPayloads(Receiver.StaticMeshes,
-				Resolved.Receiver.StaticMeshes, RendererPrivate::EMeshPipelinePass::GBuffer);
-			bHasGPUCandidates = MeshPass.SetupDrawCommands(CullingManager, ViewId, Sources,
-				&OverflowCandidates, FInstanceCullingContext::MaximumGeneratedBytes, &Admission);
-		}
-		Telemetry.GPUCullingPolicyDisabledViews += CullingMode == EInstanceCullingMode::Disabled ? 1u : 0u;
-		Telemetry.GPUCullingBelowThresholdCandidates += Admission.BelowThresholdCandidates;
-		Telemetry.GPUCullingIncompatibleCandidates += Admission.IncompatibleCandidates;
-		Telemetry.GPUCullingPreparationUnavailableCandidates += Admission.PreparationUnavailableCandidates;
-		Telemetry.GPUCullingOverflowCandidates +=
-			OverflowCandidates;
-		if (CullingMode != EInstanceCullingMode::Disabled) ++Telemetry.GPUCullingRequestedViews;
-		switch (CullingMode)
-		{
-		case EInstanceCullingMode::Unsupported: ++Telemetry.GPUCullingUnsupportedViews; break;
-		case EInstanceCullingMode::ResourcesUnavailable: ++Telemetry.GPUCullingResourcesUnavailableViews; break;
-		case EInstanceCullingMode::Enabled:
-			if (!bHasGPUCandidates) ++Telemetry.GPUCullingNoEligibleGroupViews;
-			break;
-		case EInstanceCullingMode::Disabled: break;
-		}
-		if (auto* Context = MeshPass.GetInstanceCullingContext())
-			CullingManager.AddBatch(*Context, Telemetry, Resolved.GBufferInstanceCulling, bAsyncCompute, bObserveVisibility);
-	}
-
 	auto AddGBufferPasses(
 		FRDGBuilder& Graph, FRHICommandListImmediate& Commands, const FGBufferFeatureInputs& Inputs) -> FGBufferGraphOutput
 	{

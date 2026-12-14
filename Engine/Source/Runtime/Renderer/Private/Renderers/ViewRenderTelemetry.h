@@ -161,7 +161,6 @@ namespace Durin
 	struct FInstanceCullingTelemetry
 	{
 		size_t GPUCullingPolicyDisabledViews = 0;
-		size_t GPUCullingBelowThresholdCandidates = 0;
 		size_t GPUCullingIncompatibleCandidates = 0;
 		size_t GPUCullingPreparationUnavailableCandidates = 0;
 		// Compiled logical roles are distinct from the backend physical topology.

@@ -89,13 +89,13 @@ Per-view GPU binding canonicalization includes compatible packets restored from
 persistent commands. Mixed cache hits and misses therefore share one packet
 when their full material group, shader and primitive-dependency key agrees.
 
-Existing [GBuffer GPU grouping](../Pipeline/GBuffer.md#pass-and-resource-lifecycle) still requires compatible
-Local indexed draws and at least 64 candidates. Eligible instances can share one
-indirect draw despite different numeric values. Compatible Forward/shadow draws and small groups can use ordered CPU ID runs
-independently of the GPU-culling threshold. Different material bindings or
-geometry still prevent merging; custom data alone does not guarantee fewer draws. The 4 MiB transient limit
-charges an eight-byte ID/argument candidate, one four-byte visible ID and one
-20-byte argument per group. Scene-buffer capacity is separate; no transform
+[GBuffer GPU grouping](../Pipeline/GBuffer.md#pass-and-resource-lifecycle)
+requires compatible Local indexed draws. Explicit runs and individually emitted
+ISM instances can share an indirect draw despite different numeric values.
+Standalone meshes use ordered GPU IDs when enabled. Forward and shadow passes use CPU IDs.
+Different material bindings or geometry still prevent merging. The 4 MiB transient limit
+charges eight bytes per run, 16 per workgroup, four per visible ID slot and
+20 per indexed argument. Scene-buffer capacity is separate; no transform
 array is generated per view. Attribute upload bytes and retained scene capacity
 must accompany draw-count comparisons.
 
