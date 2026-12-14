@@ -348,11 +348,6 @@ namespace Durin
 				.CompareOp = GetVisibleDepthCompareOp(Request.DepthConvention)});
 			Initializer.PipelineLayout =
 				FragmentShader.GetPipelineLayout();
-			if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-			{
-				const FName PipelineName(DepthMode == EDepthMode::XRay ? "GizmoSolidXRayPipeline" : "GizmoSolidVisiblePipeline");
-				if (!FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(Initializer, PipelineName)) continue;
-			}
 			Prepared.GizmoPipelines[static_cast<size_t>(DepthMode)] = FPreparedGizmoPipeline{
 				.PipelineVertexDeclaration = Initializer.VertexDeclaration,
 				.PipelineInitializer = Initializer,

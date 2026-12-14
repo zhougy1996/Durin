@@ -25,7 +25,7 @@
 #include "RHICommandList.h"
 #include "RendererModule.h"
 #include "RenderingThread.h"
-#include "RenderResourcePreparation.h"
+#include "../../SceneViewWarmup.h"
 #include "SceneViewProjection.h"
 #include "SceneTestAccess.h"
 #include "Texture/Texture2D.h"
@@ -190,7 +190,6 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 		FByteBuffer Pixels;
 		ERenderViewResult Result = ERenderViewResult::RendererResourcesUnavailable;
 		FTextureRHIRef Output;
-		const auto Preparation = FRenderResourcePreparation::Create();
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 		Result = ERenderViewResult::RendererResourcesPending;
 		do
@@ -206,30 +205,18 @@ TEST(FAssetPackageReloadVulkanTests, DiscardRestoresRenderedWeatherAndVolumeFrom
 				Commands.SwitchPipeline(ERHIPipeline::Graphics);
 				Commands.GetExecutor().SubmitBeginFrame();
 				auto View = MakeSceneCloudView(96, 64);
-				const auto Progress = Renderer.PrepareViewFamilyResources(Commands, Durin::FSceneViewFamily(Scene, View), Output, Preparation);
-				if (Progress.State == ERenderResourcePreparationState::Ready)
+				Result = Durin::Tests::WarmupView(Renderer, Commands, Durin::FSceneViewFamily(Scene, View), Output);
+				if (Result == ERenderViewResult::Success)
 				{
-					Result = Renderer.RenderViewFamily_RenderThread(Commands, Durin::FSceneViewFamily(Scene, View), Output).Result;
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
-					if (Result == ERenderViewResult::Success)
-						EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, Pixels));
+					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Output, 0, 0, Pixels));
 				}
-				else if (Progress.State != ERenderResourcePreparationState::Pending)
-					Result = ERenderViewResult::RendererResourcesUnavailable;
 				Commands.GetExecutor().SubmitEndFrame();
 			});
 			FlushRenderingCommands();
 			if (Result != ERenderViewResult::RendererResourcesPending) break;
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		} while (std::chrono::steady_clock::now() < Deadline);
-		if (Result == ERenderViewResult::RendererResourcesPending)
-		{
-			Preparation.RequestCancel();
-			EnqueueRenderCommand("RetireReloadViewPreparation", [&](FRHICommandListImmediate&) {
-				Preparation.Retire_RenderThread(ERenderResourcePreparationState::Canceled);
-			});
-			FlushRenderingCommands();
-		}
 		EXPECT_EQ(Result, ERenderViewResult::Success);
 		EXPECT_EQ(Pixels.size(), 96u * 64u * 4u);
 		return Pixels;

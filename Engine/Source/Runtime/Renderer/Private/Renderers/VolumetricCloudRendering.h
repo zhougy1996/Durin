@@ -14,7 +14,6 @@ namespace Durin
 	class FVolumetricCloudRenderer;
 	class FSceneViewState;
 	struct FGBufferGraphOutput;
-	struct FViewResourcePreparation;
 	struct FPreparedVolumetricCloud;
 	struct FResolvedVolumetricCloud;
 	struct FSceneColorGraphOutput;
@@ -48,7 +47,7 @@ namespace Durin
 	};
 
 	RENDERER_API auto PrepareVolumetricCloudResources_RenderThread(FRHICommandListImmediate& Commands,
-		const FVolumetricCloudPreparationInputs& Inputs, FViewResourcePreparation& Demand, FVolumetricCloudRenderer& Renderer,
+		const FVolumetricCloudPreparationInputs& Inputs, FVolumetricCloudRenderer& Renderer,
 		FVolumetricCloudShadowRenderer& ShadowRenderer) -> FPreparedVolumetricCloudPasses;
 
 	template<typename Owner, typename Member>

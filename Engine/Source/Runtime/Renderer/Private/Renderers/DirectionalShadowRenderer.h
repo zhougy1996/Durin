@@ -26,7 +26,7 @@ namespace Durin
 		auto PrepareResources_RenderThread(FRHICommandListImmediate& CommandList, FScene* Scene,
 			FStaticMeshRenderer& StaticMeshes, size_t LightIndex, const FPreparedDirectionalShadow& Shadow,
 			FResolvedDirectionalShadow& ResolvedShadow, FViewRenderTelemetry& Telemetry,
-			FStaticMeshSectionResourceContext& ResourceContext, bool bPrepareOnly) -> bool;
+			FStaticMeshSectionResourceContext& ResourceContext) -> void;
 		auto Trim_RenderThread(std::span<const FViewInfo> Views) -> void;
 		auto ReleaseResources_RenderThread() -> void;
 

@@ -26,83 +26,6 @@ namespace Durin
 			auto IsPending() const -> bool override { return bPending; }
 		};
 
-		class FPipelineSlotTestRHI final : public FDynamicRHI
-		{
-		public:
-			FPipelineSlotTestRHI()
-			{
-				FRHICapabilities Caps;
-				Caps.SupportedTextureDimensions = ERHITextureDimensionFlags::Texture2D | ERHITextureDimensionFlags::TextureCube;
-				Caps.MaxTextureDimension2D = 4096;
-				Caps.MaxTextureDimensionCube = 2048;
-				Caps.MaxTextureArrayLayers = 256;
-				Caps.ColorSampleCounts = ERHISampleCountFlags::Samples1;
-				Caps.DepthSampleCounts = ERHISampleCountFlags::Samples1;
-				Caps.MaxComputeWorkGroupCount = {65535, 65535, 65535};
-				PublishCapabilities(Caps);
-				InitializePipelineStateCache(Caps, CreatePipelineCompileBackend());
-			}
-			std::function<void(uint32)> BeforeCreate;
-			std::function<bool(uint32)> FailCreate;
-			std::atomic<uint32> Creations = 0;
-			auto Init(const FRHIInitializationContext&) -> void override {}
-			auto Shutdown() -> void override {}
-			auto RHIBeginFrame(const FRHIBeginFrameArgs&) -> void override {}
-			auto RHIEndFrame() -> void override {}
-			auto RHICreateViewport(const FRHIViewportCreateInfo&) -> FViewportRHIRef override { return {}; }
-			auto RHIResizeViewport(FRHIViewport*, uint32, uint32, bool) -> void override {}
-			auto RHICreateGraphicsPipelineState(FName, const FGraphicsPipelineStateInitializer&) noexcept -> FGraphicsPipelineStateRHIRef override
-			{
-				ADD_FAILURE();
-				return {};
-			}
-			auto RHICreateComputePipelineState(FName, const FComputePipelineStateInitializer&) noexcept -> FComputePipelineStateRHIRef override
-			{
-				ADD_FAILURE();
-				return {};
-			}
-			auto RHIGetDefaultContext() -> IRHICommandContext* override { return nullptr; }
-			auto RHIGetViewportBackBuffer(FRHIViewport*) -> FTextureRHIRef override { return {}; }
-			auto RHICreateVertexDeclaration(const FVertexDeclarationElementList&) noexcept -> FVertexDeclarationRHIRef override { return {}; }
-			auto RHIIsTextureSupported(const FRHITextureCreateDesc&) const -> bool override { return false; }
-			auto RHICreateTexture(FRHICommandListBase&, const FRHITextureCreateDesc&) noexcept -> FTextureRHIRef override
-			{
-				return {};
-			}
-			auto RHICreateSampler(const FRHISamplerDesc&) noexcept -> FSamplerRHIRef override { return {}; }
-			auto RHICreateShader(const FRHIShaderCreateDesc&) noexcept -> FShaderRHIRef override { return {}; }
-			auto RHICreateBuffer(FRHICommandListImmediate&, const FRHIBufferCreateDesc&) noexcept -> FBufferRHIRef override
-			{
-				return {};
-			}
-		protected:
-			auto CreatePipelineCompileBackend() -> FRHIPipelineCompileBackend
-			{
-				return {
-					.FindGraphics = [](const auto&) -> FGraphicsPipelineStateRHIRef { return {}; },
-					.FindCompute = [this](const auto& Key) -> FComputePipelineStateRHIRef {
-						std::lock_guard Lock(Mutex);
-						const auto It = Cache.find(Key);
-						return It == Cache.end() ? nullptr : It->second;
-					},
-					.CreateGraphics = [](const auto&, const auto&) -> FGraphicsPipelineStateRHIRef { return {}; },
-					.CreateCompute = [this](const auto&, const auto& Key) -> FComputePipelineStateRHIRef {
-						++Creations;
-						const auto Slot = Key.PipelineLayout->BindingLayouts[0].BindingLayouts[0].Slot;
-						if (BeforeCreate) BeforeCreate(Slot);
-						if (FailCreate && FailCreate(Slot)) return {};
-						auto Result = MakeRefCount<FRHIComputePipelineState>();
-						std::lock_guard Lock(Mutex);
-						Cache.emplace(Key, Result);
-						return Result;
-					},
-				};
-			}
-		private:
-			std::mutex Mutex;
-			std::unordered_map<FComputePipelineStateKey, FComputePipelineStateRHIRef, FComputePipelineStateKeyHasher> Cache;
-		};
-
 		auto MakeError(
 			EDependency RetryDependencies = EDependency::Shader,
 			ERenderResourceCreateErrorReason Reason =
@@ -161,23 +84,20 @@ namespace Durin
 			uint32 Diagnostics = 0;
 			auto Report = [&](const auto&) { ++Diagnostics; };
 			{
-				FRenderPipelinePreparationBatch Batch;
+				FRenderResourceAttemptState Attempt;
+				FRenderPipelinePreparationScope Scope(Attempt, {});
 				EXPECT_EQ(Parent.Resolve({}, [&] {
 					EXPECT_EQ(Child.Resolve({}, [] { return FResult::Pending(); }, Report), nullptr);
 					return FResult::Failure(MakeError());
 				}, Report), nullptr);
 				EXPECT_EQ(Parent.GetAvailability(), ERenderResourceAvailability::Pending);
 				EXPECT_FALSE(Parent.GetFailure());
-				EXPECT_TRUE(FRenderPipelinePreparationBatch::HasPending());
-				EXPECT_EQ(Batch.GetPipelineCount(), 0u);
-				EXPECT_TRUE(Batch.HasResourcePending());
+				EXPECT_TRUE(Scope.HasPending());
 				EXPECT_EQ(Diagnostics, 0u);
 				EXPECT_EQ(FailedSibling.Resolve({}, [] { return FResult::Failure(MakeError()); }, Report), nullptr);
 				EXPECT_EQ(FailedSibling.GetAvailability(), ERenderResourceAvailability::Failed);
 				EXPECT_EQ(Diagnostics, 1u);
 			}
-			FRenderPipelinePreparationBatch NextBatch;
-			EXPECT_FALSE(FRenderPipelinePreparationBatch::HasPending());
 			EXPECT_NE(Parent.Resolve({}, [] { return FResult::Success(42); }, Report), nullptr);
 			EXPECT_EQ(Parent.GetAvailability(), ERenderResourceAvailability::Ready);
 			EXPECT_EQ(Diagnostics, 1u);
@@ -197,10 +117,10 @@ namespace Durin
 			};
 			for (int Index = 0; Index < 15; ++Index)
 			{
-				FRenderPipelinePreparationBatch Batch;
+				FRenderResourceAttemptState Attempt;
+				FRenderPipelinePreparationScope Scope(Attempt, {});
 				EXPECT_EQ(Slot.Resolve({}, Factory, Report), nullptr);
-				EXPECT_TRUE(FRenderPipelinePreparationBatch::HasPending());
-				EXPECT_TRUE(Batch.HasResourcePending());
+				EXPECT_TRUE(Scope.HasPending());
 			}
 			EXPECT_EQ(Attempts, 1u);
 			Dependency->bPending = false;
@@ -251,12 +171,13 @@ namespace Durin
 			};
 			EXPECT_EQ(Child.Resolve(Generation, Factory, Report), nullptr);
 			{
-				FRenderPipelinePreparationBatch Batch;
+				FRenderResourceAttemptState Attempt;
+				FRenderPipelinePreparationScope Scope(Attempt, {});
 				EXPECT_EQ(Parent.Resolve(Generation, [&] {
 					EXPECT_EQ(Child.Resolve(Generation, Factory, Report), nullptr);
 					return FResult::Success(42);
 				}, Report), nullptr);
-				EXPECT_TRUE(FRenderPipelinePreparationBatch::HasPending());
+				EXPECT_TRUE(Scope.HasPending());
 				EXPECT_EQ(Parent.GetAvailability(), ERenderResourceAvailability::Pending);
 				EXPECT_EQ(Attempts, 1u);
 			}
@@ -352,49 +273,6 @@ namespace Durin
 				ERenderResourceCreateErrorReason::FullscreenGeometryUnavailable);
 			EXPECT_NE(Generic.GetFingerprint(),
 				FullscreenGeometryUnavailable.GetFingerprint());
-		}
-
-		TEST(FRenderResourceCreationTests, PreparationBatchRetainsLargeBatchesAndKeepsNestedStateIndependent)
-		{
-			ASSERT_EQ(GDynamicRHI, nullptr);
-			ASSERT_TRUE(InitializeTaskScheduler(2));
-			struct FCoreGuard { ~FCoreGuard() { GDynamicRHI = nullptr; ShutdownTaskScheduler(); RHIFlushDeferredResources(); } } CoreGuard;
-			FPipelineSlotTestRHI RHI;
-			GDynamicRHI = &RHI;
-			RHI.FailCreate = [](uint32) { return true; };
-			auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
-			FComputePipelineStateInitializer Initializer;
-			Initializer.ComputeShader = Shader;
-			Initializer.PipelineLayout.BindingLayouts.emplace_back().BindingLayouts.emplace_back(
-				EShaderStageFlags::Compute, 0, ERHIBindingType::UniformBuffer);
-			const auto Create = [&](uint32 Index) -> std::shared_ptr<FPipelineState> {
-				Initializer.PipelineLayout.BindingLayouts[0].BindingLayouts[0].Slot = Index;
-				auto Pipeline = PipelineStateCache::PrecacheComputePipelineState(Initializer, "batch failure");
-				EXPECT_TRUE(Pipeline);
-				return Pipeline ? Pipeline : nullptr;
-			};
-			FRenderPipelinePreparationBatch Batch;
-			std::shared_ptr<FPipelineState> Last;
-			for (size_t Index = 0; Index < 4100u; ++Index)
-			{
-				Last = Create(static_cast<uint32>(Index));
-				FRenderPipelinePreparationBatch::Add(Last);
-			}
-			FRenderPipelinePreparationBatch::Add(Last);
-			EXPECT_EQ(Batch.GetPipelineCount(), 4100u);
-			FRenderPipelinePreparationBatch::Add(Create(4100));
-			EXPECT_EQ(Batch.GetPipelineCount(), 4101u);
-			{
-				FRenderPipelinePreparationBatch Nested;
-				EXPECT_EQ(Nested.GetPipelineCount(), 0u);
-			}
-			EXPECT_EQ(Batch.GetPipelineCount(), 4101u);
-			std::vector<std::shared_ptr<FPipelineState>> Requests;
-			Batch.CollectRequests(Requests);
-			EXPECT_EQ(Requests.size(), 4101u);
-			for (const auto& Request : Requests) EXPECT_EQ(Request->Wait(), ERHIPipelineState::Failed);
-			EXPECT_FALSE(Batch.PrecacheComputePipeline(Initializer, "batch failure"));
-			EXPECT_EQ(Batch.GetPipelineCount(), 4101u);
 		}
 
 		TEST(
@@ -685,148 +563,5 @@ namespace Durin
 				Slot.GetAvailability(),
 				ERenderResourceAvailability::Uninitialized);
 		}
-		TEST(FRenderResourceCreationTests, PreparationRequestObservesOwnerLifetimeAndKeepsTerminalFailure)
-		{
-			class FPreparationTask final : public FRunnable
-			{
-			public:
-				auto Run() -> uint32 override
-				{
-					auto Owner = std::make_shared<const uint8>(0);
-					auto Request = FRenderResourcePreparation::Create();
-					auto Alias = Request;
-					auto Peer = FRenderResourcePreparation::Create();
-					Request.Complete_RenderThread(ERenderResourcePreparationState::Ready, {}, Owner);
-					Peer.Complete_RenderThread(ERenderResourcePreparationState::Ready, {}, Owner);
-					EXPECT_FALSE(Request.NeedsPreparation());
-					Alias.RequestCancel();
-					Request.Complete_RenderThread(ERenderResourcePreparationState::Ready);
-					EXPECT_EQ(Request.GetProgress().State, ERenderResourcePreparationState::Canceled);
-					EXPECT_EQ(Peer.GetProgress().State, ERenderResourcePreparationState::Ready);
-					Owner.reset();
-					Peer.Complete_RenderThread(ERenderResourcePreparationState::Ready, {}, std::make_shared<const uint8>(1));
-					Peer.RequestCancel();
-					EXPECT_EQ(Peer.GetProgress().State, ERenderResourcePreparationState::Stale);
-					EXPECT_EQ(Peer.GetProgress().PipelineRequests, 0u);
-					auto Failed = FRenderResourcePreparation::Create();
-					Failed.Complete_RenderThread(ERenderResourcePreparationState::Failed);
-					Failed.RequestCancel();
-					Failed.Retire_RenderThread(ERenderResourcePreparationState::Stale);
-					EXPECT_EQ(Failed.GetProgress().State, ERenderResourcePreparationState::Failed);
-					auto Reloaded = FRenderResourcePreparation::Create();
-					Reloaded.Complete_RenderThread(ERenderResourcePreparationState::Ready);
-					AdvanceShaderReloadGeneration();
-					Reloaded.Complete_RenderThread(ERenderResourcePreparationState::Ready);
-					EXPECT_FALSE(Reloaded.NeedsPreparation());
-					EXPECT_EQ(Reloaded.GetProgress().State, ERenderResourcePreparationState::Stale);
-					return 0;
-				}
-			} Task;
-			std::unique_ptr<FRunnableThread> Thread(FRunnableThread::Create(&Task, "PreparationRequestLifetime", 0,
-				EThreadPriority::Normal, EThreadRole::RenderingThread));
-			ASSERT_NE(Thread, nullptr);
-			Thread->WaitForCompletion();
-		}
-
-		TEST(FRenderResourceCreationTests, PreparedPipelineRequestsSurviveBatchDestruction)
-		{
-			ASSERT_EQ(GDynamicRHI, nullptr);
-			GGameThreadId = FPlatformLTS::GetCurrentThreadId(); GIsGameThreadIdInitialized = true;
-			ASSERT_TRUE(InitializeTaskScheduler(1));
-			struct FStop { ~FStop() { ShutdownTaskScheduler(); RHIFlushDeferredResources(); } } Stop;
-			struct FReset { ~FReset() { GDynamicRHI = nullptr; } } Reset;
-			FPipelineSlotTestRHI RHI; GDynamicRHI = &RHI;
-			class FPreparationTask final : public FRunnable
-			{
-			public:
-				explicit FPreparationTask(FPipelineSlotTestRHI& InRHI) : RHI(InRHI) {}
-				FPipelineSlotTestRHI& RHI;
-				auto Run() -> uint32 override
-				{
-					auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
-					FComputePipelineStateInitializer Initializer;
-					Initializer.ComputeShader = Shader;
-					Initializer.PipelineLayout.BindingLayouts.emplace_back().BindingLayouts.emplace_back(
-						EShaderStageFlags::Compute, 0, ERHIBindingType::UniformBuffer);
-					std::weak_ptr<FPipelineState> PipelineLifetime;
-					auto Preparation = FRenderResourcePreparation::Create();
-					FThreadEvent Entered, Release;
-					RHI.BeforeCreate = [&](uint32) { Entered.Trigger(); Release.Wait(); };
-					{
-						FRenderPipelinePreparationBatch Batch;
-						auto Request = PipelineStateCache::PrecacheComputePipelineState(Initializer, "retained");
-						EXPECT_TRUE(Request);
-						if (!Request) { RHI.BeforeCreate = {}; return 1; }
-						FRenderPipelinePreparationBatch::Add(Request);
-						std::vector<std::shared_ptr<FPipelineState>> Requests;
-						Batch.CollectRequests(Requests);
-						EXPECT_EQ(Requests.size(), 1u);
-						if (Requests.size() != 1u) { Release.Trigger(); (void)Request->Wait(); RHI.BeforeCreate = {}; return 1; }
-						PipelineLifetime = Requests.front();
-						auto Peer = FRenderResourcePreparation::Create();
-						Peer.Complete_RenderThread(ERenderResourcePreparationState::Ready, Requests);
-						Preparation.Complete_RenderThread(ERenderResourcePreparationState::Ready, std::move(Requests));
-						EXPECT_TRUE(Entered.WaitFor(5.0));
-						EXPECT_EQ(Preparation.GetProgress().State, ERenderResourcePreparationState::Pending);
-						EXPECT_FALSE(Preparation.NeedsPreparation());
-						// A duplicate completion cannot discard accepted pending handles.
-						Preparation.Complete_RenderThread(ERenderResourcePreparationState::Ready);
-						EXPECT_EQ(Preparation.GetProgress().State, ERenderResourcePreparationState::Pending);
-						Peer.RequestCancel();
-						EXPECT_EQ(Peer.GetProgress().State, ERenderResourcePreparationState::Canceled);
-						EXPECT_EQ(Preparation.GetProgress().State, ERenderResourcePreparationState::Pending);
-					}
-					Release.Trigger();
-					const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-					while (Preparation.GetProgress().State == ERenderResourcePreparationState::Pending && std::chrono::steady_clock::now() < Deadline)
-						std::this_thread::yield();
-					RHI.BeforeCreate = {};
-					EXPECT_EQ(Preparation.GetProgress().State, ERenderResourcePreparationState::Ready);
-					EXPECT_EQ(RHI.Creations.load(), 1u);
-					auto Activated = PipelineStateCache::PrecacheComputePipelineState(Initializer, "retained");
-					EXPECT_NE(Activated, nullptr);
-					if (!Activated) return 1;
-					EXPECT_EQ(RHI.Creations.load(), 1u);
-					Preparation.Retire_RenderThread(ERenderResourcePreparationState::Canceled);
-					EXPECT_EQ(Activated->GetState(), ERHIPipelineState::Ready);
-					EXPECT_FALSE(PipelineLifetime.expired());
-					Activated.reset();
-					EXPECT_TRUE(PipelineLifetime.expired());
-					RHI.FailCreate = [](uint32) { return true; };
-					Initializer.PipelineLayout.BindingLayouts[0].BindingLayouts[0].Slot = 1;
-					auto Failed = FRenderResourcePreparation::Create();
-					auto Retired = FRenderResourcePreparation::Create();
-					std::shared_ptr<FPipelineState> FailedPipeline;
-					{
-						FRenderPipelinePreparationBatch Batch;
-						auto Request = PipelineStateCache::PrecacheComputePipelineState(Initializer, "failure");
-						EXPECT_TRUE(Request);
-						if (!Request) { RHI.BeforeCreate = {}; return 1; }
-						FRenderPipelinePreparationBatch::Add(Request);
-						std::vector<std::shared_ptr<FPipelineState>> Requests;
-						Batch.CollectRequests(Requests);
-						EXPECT_EQ(Requests.size(), 1u);
-						if (Requests.size() != 1u) return 1;
-						FailedPipeline = Requests.front();
-						Retired.Complete_RenderThread(ERenderResourcePreparationState::Ready, Requests);
-						Failed.Complete_RenderThread(ERenderResourcePreparationState::Ready, std::move(Requests));
-					}
-					const auto FailureDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-					while (FailedPipeline->GetState() == ERHIPipelineState::Pending && std::chrono::steady_clock::now() < FailureDeadline)
-						std::this_thread::yield();
-					// No view-request poll precedes cancellation or retirement.
-					Failed.RequestCancel();
-					Retired.Retire_RenderThread(ERenderResourcePreparationState::Stale);
-					EXPECT_EQ(Retired.GetProgress().State, ERenderResourcePreparationState::Failed);
-					EXPECT_EQ(Failed.GetProgress().State, ERenderResourcePreparationState::Failed);
-					return 0;
-				}
-			} Task(RHI);
-			std::unique_ptr<FRunnableThread> Thread(FRunnableThread::Create(&Task, "PreparationEviction", 0,
-				EThreadPriority::Normal, EThreadRole::RenderingThread));
-			ASSERT_NE(Thread, nullptr); Thread->WaitForCompletion();
-		}
-
-
 	}
 }

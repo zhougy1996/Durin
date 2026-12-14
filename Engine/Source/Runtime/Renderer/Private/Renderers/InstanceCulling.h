@@ -101,7 +101,7 @@ namespace Durin
 	public:
 		RENDERER_API FInstanceCullingResources();
 		RENDERER_API ~FInstanceCullingResources();
-		auto Prepare_RenderThread(bool bPrecachePipeline) -> bool;
+		auto Prepare_RenderThread() -> bool;
 
 	private:
 		friend class FInstanceCullingContext;

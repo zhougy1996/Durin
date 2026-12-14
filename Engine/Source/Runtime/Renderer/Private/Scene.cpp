@@ -262,7 +262,6 @@ namespace Durin
 			if (Renderer)
 			{
 				auto& Resources = GetRendererResources();
-				Resources.PreparationOwners.erase(this);
 				Resources.EnvironmentLighting.ReleaseScene_RenderThread(Commands, *this);
 			}
 			Clear_RenderThread();
@@ -431,12 +430,21 @@ namespace Durin
 		if (DrawLists) DrawLists->Detach(*this);
 		if (Scene)
 		{
-			if (bNeedsStaticMeshUpdate) std::erase(Scene->PrimitivesNeedingStaticMeshUpdate, this);
+			if (StaticMeshUpdateIndex != INDEX_NONE)
+			{
+				auto& Dirty = Scene->PrimitivesNeedingStaticMeshUpdate;
+				check(Dirty[StaticMeshUpdateIndex] == this);
+				Dirty[StaticMeshUpdateIndex] = Dirty.back();
+				Dirty.back()->StaticMeshUpdateIndex = StaticMeshUpdateIndex;
+				Dirty.pop_back();
+				StaticMeshUpdateIndex = INDEX_NONE;
+			}
 			StaticMeshRelevances.clear();
 			StaticMeshes.reset();
 			for (const auto& Material : Proxy->GetUsedMaterials()) if (Material) Material->RemoveSceneReference(*Scene);
 			if (const auto* Mesh = dynamic_cast<const FStaticMeshSceneProxy*>(Proxy.get()); Mesh && Mesh->GetRenderData())
 				Mesh->GetRenderData()->RemoveSceneReference(*Scene);
+			PackedIndex = INDEX_NONE;
 			Scene = nullptr;
 		}
 	}
@@ -452,7 +460,7 @@ namespace Durin
 		std::unordered_set<FMaterialRenderProxy*> Affected;
 		if (Materials.size() > 1) Affected.insert(Materials.begin(), Materials.end());
 		bool Updated = false;
-		for (auto* Primitive : PrimitiveSceneInfos)
+		for (auto* Primitive : Primitives)
 			if (std::ranges::any_of(Primitive->GetProxy().GetUsedMaterials(), [&](const auto& Material) {
 				return Materials.size() == 1 ? Material.GetReference() == Materials.front() : Affected.contains(Material.GetReference());
 			}))
@@ -471,8 +479,8 @@ namespace Durin
 	}
 	auto FPrimitiveSceneInfo::RequestStaticMeshUpdate() -> void
 	{
-		if (!Scene || bNeedsStaticMeshUpdate || !StaticMeshes) return;
-		bNeedsStaticMeshUpdate = true;
+		if (!Scene || StaticMeshUpdateIndex != INDEX_NONE || !StaticMeshes) return;
+		StaticMeshUpdateIndex = static_cast<int32>(Scene->PrimitivesNeedingStaticMeshUpdate.size());
 		Scene->PrimitivesNeedingStaticMeshUpdate.push_back(this);
 	}
 	auto FScene::UpdateStaticMeshes() -> std::vector<FPrimitiveSceneInfo*>
@@ -481,13 +489,13 @@ namespace Durin
 		{
 			CachedDrawLists->bNeedsStaticMeshElementUpdate = false;
 			CachedDrawLists->Reset();
-			for (auto* Primitive : PrimitiveSceneInfos) Primitive->RequestStaticMeshUpdate();
+			for (auto* Primitive : Primitives) Primitive->RequestStaticMeshUpdate();
 		}
 		std::vector<FPrimitiveSceneInfo*> Dirty;
 		Dirty.swap(PrimitivesNeedingStaticMeshUpdate);
 		for (auto* Primitive : Dirty)
 		{
-			Primitive->bNeedsStaticMeshUpdate = false;
+			Primitive->StaticMeshUpdateIndex = INDEX_NONE;
 			if (std::exchange(Primitive->bNeedsStaticMeshResubmission, false)) Primitive->AddStaticMeshes();
 		}
 		return Dirty;
@@ -498,6 +506,20 @@ namespace Durin
 		return static_cast<FSplineMeshSceneProxy&>(*Proxy);
 	}
 
+	auto FPrimitiveSceneInfo::UpdateWorldBounds() -> void
+	{
+		WorldBounds = TransformBounds(LocalBounds, Proxy->GetLocalToWorld());
+		if (IsIndexValid())
+			Scene->PrimitiveBounds[PackedIndex].BoxSphereBounds = FBoxSphereBounds(WorldBounds);
+	}
+
+	auto FPrimitiveSceneInfo::SetVisible(bool bInVisible) -> void
+	{
+		bVisible = bInVisible;
+		if (IsIndexValid())
+			Scene->PrimitiveFlagsCompact[PackedIndex].bVisible = bVisible;
+	}
+
 	auto FPrimitiveSceneInfo::SetTransform(const FMatrix& InTransform) -> void
 	{
 		if (Scene && Proxy->GetLocalToWorld() != InTransform) ++Scene->OcclusionRevision;
@@ -506,7 +528,7 @@ namespace Durin
 		const auto& Current = Proxy->GetPrimitiveSceneTransform();
 		if (Current.bValid != Previous.bValid || (Current.Determinant < 0) != (Previous.Determinant < 0))
 			BeginDeferredUpdateStaticMeshes();
-		WorldBounds = TransformBounds(LocalBounds, Proxy->GetLocalToWorld());
+		UpdateWorldBounds();
 		RequestGPUSceneUpdate(EGPUSceneDirtyState::Transform);
 	}
 
@@ -528,9 +550,27 @@ namespace Durin
 		if (Kind != EPrimitiveSceneProxyKind::SplineMesh
 			|| !GetSplineMeshProxy().UpdateDynamicData_RenderThread(std::move(DynamicData))) return false;
 		LocalBounds = GetSplineMeshProxy().GetLocalBounds();
-		WorldBounds = TransformBounds(LocalBounds, Proxy->GetLocalToWorld());
+		UpdateWorldBounds();
 		RequestGPUSceneUpdate(EGPUSceneDirtyState::Bounds);
 		return true;
+	}
+
+	auto FScene::CheckPrimitiveArrays() const -> void
+	{
+		check(Primitives.size() == PrimitiveBounds.size());
+		check(Primitives.size() == PrimitiveFlagsCompact.size());
+		check(NumOcclusionFlagsReady <= Primitives.size());
+	}
+
+	auto FScene::AttachPrimitive(FPrimitiveSceneInfo& Info) -> void
+	{
+		check(!Info.IsIndexValid());
+		require(Primitives.size() < std::numeric_limits<int32>::max());
+		Info.PackedIndex = static_cast<int32>(Primitives.size());
+		Primitives.push_back(&Info);
+		PrimitiveBounds.push_back({FBoxSphereBounds(Info.GetWorldBounds())});
+		PrimitiveFlagsCompact.push_back({Info.IsVisible()});
+		CheckPrimitiveArrays();
 	}
 
 	auto FScene::DetachPrimitive(FPrimitiveSceneInfo& Info) -> void
@@ -538,9 +578,23 @@ namespace Durin
 		++OcclusionRevision;
 		InvalidateMeshPreparation();
 		GPUScene->RemovePrimitive(Info);
+		const int32 Index = Info.GetIndex();
+		check(Info.IsIndexValid() && Primitives[Index] == &Info);
 		Info.DetachFromScene();
-		std::erase(PrimitiveSceneInfos, &Info);
-
+		if (static_cast<size_t>(Index) != Primitives.size() - 1)
+		{
+			Primitives[Index] = Primitives.back();
+			Primitives[Index]->PackedIndex = Index;
+			PrimitiveBounds[Index] = PrimitiveBounds.back();
+			PrimitiveFlagsCompact[Index] = PrimitiveFlagsCompact.back();
+		}
+		// Moving an unprocessed tail entry into the ready prefix invalidates its suffix.
+		if (NumOcclusionFlagsReady == Primitives.size()) --NumOcclusionFlagsReady;
+		else NumOcclusionFlagsReady = std::min(NumOcclusionFlagsReady, static_cast<size_t>(Index));
+		Primitives.pop_back();
+		PrimitiveBounds.pop_back();
+		PrimitiveFlagsCompact.pop_back();
+		CheckPrimitiveArrays();
 	}
 
 	auto FScene::GetCachedMeshDrawCommands(FRHICommandListBase& Commands, const FRenderResourceGeneration& Generation)
@@ -553,7 +607,7 @@ namespace Durin
 		{
 			Storage.Reset();
 			Storage.Generation = Generation;
-			for (auto* Primitive : PrimitiveSceneInfos) Primitive->RequestStaticMeshUpdate();
+			for (auto* Primitive : Primitives) Primitive->RequestStaticMeshUpdate();
 		}
 		if (!Storage.IsInitialized()) Storage.InitResource(Commands);
 		return Storage;
@@ -567,7 +621,7 @@ namespace Durin
 	auto FScene::OnStaticMeshGeometryChanged_RenderThread(const FStaticMeshRenderData& Mesh) -> void
 	{
 		CheckRenderingThread();
-		for (auto* Primitive : PrimitiveSceneInfos)
+		for (auto* Primitive : Primitives)
 		{
 			const auto* Proxy = dynamic_cast<const FStaticMeshSceneProxy*>(&Primitive->GetProxy());
 			if (Proxy && Proxy->GetRenderData() == &Mesh)
@@ -584,15 +638,15 @@ namespace Durin
 	{
 		CheckRenderingThread();
 		++OcclusionRevision;
-		bOcclusionEligibilityDirty = true;
+		NumOcclusionFlagsReady = 0;
 	}
 
 	auto FScene::UpdatePrimitiveOcclusion_RenderThread() -> void
 	{
 		CheckRenderingThread();
-		if (!std::exchange(bOcclusionEligibilityDirty, false)) return;
-		for (auto* Info : PrimitiveSceneInfos)
-			Info->bCanBeOccluded = Info->GetProxy().CanBeOccluded();
+		for (size_t Index = NumOcclusionFlagsReady; Index < Primitives.size(); ++Index)
+			PrimitiveFlagsCompact[Index].bCanBeOccluded = Primitives[Index]->GetProxy().CanBeOccluded();
+		NumOcclusionFlagsReady = Primitives.size();
 	}
 
 	auto FScene::AddPrimitiveProxy(FPrimitiveComponentId PrimitiveId, std::unique_ptr<FPrimitiveSceneProxy> Proxy, const FMatrix& Transform, bool bVisible) -> void
@@ -611,11 +665,9 @@ namespace Durin
 			Info->SetVisible(bVisible);
 			GPUScene->AddPrimitive(*Info);
 			Info->RequestStaticMeshUpdate();
-			FPrimitiveSceneInfo* RawInfo = Info.get();
-			PrimitiveSceneInfos.push_back(RawInfo);
-
+			AttachPrimitive(*Info);
 			PrimitiveInfosById.emplace(PrimitiveId, std::move(Info));
-			InvalidateOcclusionHistory_RenderThread();
+			++OcclusionRevision;
 		});
 	}
 
@@ -741,7 +793,7 @@ namespace Durin
 	auto FScene::IsEmpty_RenderThread() const -> bool
 	{
 		CheckRenderingThread();
-		return PrimitiveInfosById.empty() && PrimitiveSceneInfos.empty()
+		return PrimitiveInfosById.empty() && Primitives.empty() && PrimitiveBounds.empty() && PrimitiveFlagsCompact.empty()
 			   && Lights->Num() == 0
 			   && VolumetricClouds->Num() == 0 && SkyLights.empty()
 			   && MaterialParameterCollections.empty();
@@ -750,13 +802,16 @@ namespace Durin
 	auto FScene::Clear_RenderThread() -> void
 	{
 		CheckRenderingThread();
-		PrimitivesNeedingStaticMeshUpdate.clear();
-		for (auto* Primitive : PrimitiveSceneInfos)
+		for (auto* Primitive : Primitives)
 		{
 			GPUScene->RemovePrimitive(*Primitive);
 			Primitive->DetachFromScene();
 		}
-		PrimitiveSceneInfos.clear();
+		Primitives.clear();
+		PrimitiveBounds.clear();
+		PrimitiveFlagsCompact.clear();
+		NumOcclusionFlagsReady = 0;
+		check(PrimitivesNeedingStaticMeshUpdate.empty());
 		PrimitiveInfosById.clear();
 		CachedDrawLists.reset();
 		GPUScene.reset();

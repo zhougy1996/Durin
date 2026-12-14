@@ -125,64 +125,20 @@ namespace Durin::DeferredLighting
 	}
 
 	auto PrepareResources(FRHICommandListImmediate& CommandList, FFullscreenGeometryResources& FullscreenGeometry,
-		FDeferredLightingResources& Resources, FViewResourcePreparation::FBatch& Preparation, bool bProduction, bool bIsolated, bool bLightVolumes) -> bool
+		FDeferredLightingResources& Resources, bool bProduction, bool bIsolated, bool bLightVolumes) -> bool
 	{
 		FullscreenGeometry.EnsureResources_RenderThread(CommandList);
-		if (!Preparation.Observe(FullscreenGeometry.GetVertexBuffer_RenderThread()
-			&& FullscreenGeometry.GetIndexBuffer_RenderThread() && FullscreenGeometry.GetRasterizerState_RenderThread()
-			&& Resources.EnsureCommonResources())) return false;
+		if (!FullscreenGeometry.GetVertexBuffer_RenderThread() || !FullscreenGeometry.GetIndexBuffer_RenderThread()
+			|| !FullscreenGeometry.GetRasterizerState_RenderThread() || !Resources.EnsureCommonResources()) return false;
 		const auto& Map = GetGlobalShaderMap();
-		const auto Check = [&]<typename PixelShader>(const auto& Vertex, const TShaderMapRef<PixelShader>& Pixel,
-			bool bAdditive, const char* Name, bool bClear = false) {
-			if (!Preparation.IsPrecaching())
-				return Vertex.GetRHIShader(false) && Pixel.GetRHIShader(false);
-			FGraphicsPipelineStateInitializer Pipeline;
-			if (!MakePipeline(Resources, FullscreenGeometry.GetRasterizerState_RenderThread(),
-				Vertex, Pixel, FullscreenGeometry.GetVertexDeclaration_RenderThread(),
-				bAdditive, Pipeline)) return false;
-			if (bClear)
-				Pipeline.RenderTargetLayout = RenderTargetLayouts::MakeDeferredDirectionalOutput();
-			else
-				Pipeline.RenderTargetLayout = RenderTargetLayouts::MakeGraphHybridDeferredOutput();
-			return Preparation.PrecacheGraphicsPipeline(Pipeline, Name);
-		};
-		const bool bIsolatedReady = Preparation.PrepareVariant(bIsolated, [&] {
-			return Check(Map.GetShader<FDeferredIsolatedCompositionVS>(), Map.GetShader<FDeferredIsolatedCompositionPS>(),
-				false, "DeferredIsolatedComposition", true);
-		});
-		const bool bProductionReady = Preparation.PrepareVariant(bProduction, [&] {
-			return Check(Map.GetShader<FDeferredProductionVertexShader>(), Map.GetShader<FDeferredProductionFragmentShader>(),
-				true, "DeferredProductionLightingPipeline");
-		});
-		const auto Light = Map.GetShader<FDeferredDirectionalLightPS>();
-		const auto LightVertex = Map.GetShader<FDeferredDirectionalVertexShader>();
-		const bool bLightReady = Preparation.PrepareVariant(bIsolated || bProduction, [&] {
-			return Check(LightVertex, Light, true, "DeferredDirectionalLight");
-		});
-		Preparation.PrepareVariant(false, [&] { return Check(LightVertex, Light, false, "DeferredLightDiagnostic"); });
-		Preparation.PrepareVariant(false, [&] { return Check(LightVertex, Light, false, "IsolatedLightDiagnostic", true); });
-		if (bLightVolumes)
-		{
-			if (!Resources.EnsureVolumeMesh(CommandList)) return false;
-			const auto Vertex = Map.GetShader<FLightVolumeVS>();
-			const auto Pixel = Map.GetShader<FLightVolumePS>();
-			if (!Vertex.GetRHIShader(false) || !Pixel.GetRHIShader(false)) return false;
-			if (Preparation.IsPrecaching())
-			{
-				FGraphicsPipelineStateInitializer Pipeline;
-				if (!MakePipeline(Resources, Resources.ExitRasterizer, Vertex, Pixel, Resources.VolumeDeclaration, true, Pipeline))
-					return false;
-				Pipeline.RenderTargetLayout = RenderTargetLayouts::MakeGraphHybridDeferredOutput(true);
-				if (!Preparation.PrecacheGraphicsPipeline(Pipeline, "DeferredLocalLight")) return false;
-				const auto ExitDepth = Pipeline.DepthStencilState;
-				for (const bool Reversed : {false, true})
-				{
-					SetVolumeState(Pipeline, Resources, ExitDepth, true, Reversed);
-					if (!Preparation.PrecacheGraphicsPipeline(Pipeline, "DeferredLocalLight.Entry")) return false;
-				}
-			}
-		}
-		return bIsolatedReady && bLightReady && bProductionReady;
+		if (bIsolated && (!Map.GetShader<FDeferredIsolatedCompositionVS>().GetRHIShader(false)
+			|| !Map.GetShader<FDeferredIsolatedCompositionPS>().GetRHIShader(false))) return false;
+		if (bProduction && (!Map.GetShader<FDeferredProductionVertexShader>().GetRHIShader(false)
+			|| !Map.GetShader<FDeferredProductionFragmentShader>().GetRHIShader(false))) return false;
+		if ((bIsolated || bProduction) && (!Map.GetShader<FDeferredDirectionalVertexShader>().GetRHIShader(false)
+			|| !Map.GetShader<FDeferredDirectionalLightPS>().GetRHIShader(false))) return false;
+		return !bLightVolumes || (Resources.EnsureVolumeMesh(CommandList)
+			&& Map.GetShader<FLightVolumeVS>().GetRHIShader(false) && Map.GetShader<FLightVolumePS>().GetRHIShader(false));
 	}
 
 	static bool IsDirectionalDiagnosticEnabled(const FViewInfo& View)

@@ -1,3 +1,4 @@
+#include "../../SceneViewWarmup.h"
 #include "RenderGraphAssertionTestSupport.h"
 #include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
@@ -89,12 +90,10 @@ namespace Durin
 	{
 		std::vector<FGPUTimingQueryRHIRef>* GPostProcessTimingQueries = nullptr;
 		FViewRenderTelemetry GLastViewTelemetry;
-		size_t GViewTelemetryCaptureCount = 0;
 
 		auto CaptureViewTelemetry(const FViewRenderTelemetry& Telemetry) -> void
 		{
 			GLastViewTelemetry = Telemetry;
-			++GViewTelemetryCaptureCount;
 		}
 
 		auto CapturePostProcessTiming(
@@ -140,30 +139,25 @@ namespace Durin
 		}
 
 		auto PrepareValidationView(FRendererModule& Renderer, FRHICommandListImmediate& Commands,
-			const FSceneViewFamily& Family, FRHITexture* Target, const FRenderResourcePreparation& Preparation)
-			-> ERenderResourcePreparationState
+			const FSceneViewFamily& Family, FRHITexture* Target)
+			-> ERenderViewResult
 		{
 			Renderer.BeginFrame_RenderThread(Commands);
-			const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
-			const auto TelemetryBefore = GViewTelemetryCaptureCount;
-			const auto QueriesBefore = GPostProcessTimingQueries ? GPostProcessTimingQueries->size() : 0;
-			Renderer.PrepareViewFamilyResources(Commands, Family, Target, Preparation);
-			EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
-			EXPECT_EQ(GViewTelemetryCaptureCount, TelemetryBefore);
-			if (GPostProcessTimingQueries) EXPECT_EQ(GPostProcessTimingQueries->size(), QueriesBefore);
-			return Preparation.GetProgress().State;
+			auto* Queries = std::exchange(GPostProcessTimingQueries, nullptr);
+			const auto Result = Durin::Tests::WarmupView(Renderer, Commands, Family, Target);
+			GPostProcessTimingQueries = Queries;
+			return Result;
 		}
 
 		auto RenderPreparedView(FRendererModule& Renderer, FSceneViewFamily Family, FRHITexture* Target,
 			const std::function<void(FRHICommandListImmediate&)>& AfterDraw,
 			uint64* RecordedDraws = nullptr, const char* ExpectedPass = nullptr) -> ERenderViewResult
 		{
-			const auto Preparation = FRenderResourcePreparation::Create();
 			auto Result = ERenderViewResult::RendererResourcesPending;
 			PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
-				const auto State = PrepareValidationView(Renderer, Commands, Family, Target, Preparation);
-				if (State == ERenderResourcePreparationState::Pending) return false;
-				if (State != ERenderResourcePreparationState::Ready)
+				const auto State = PrepareValidationView(Renderer, Commands, Family, Target);
+				if (State == ERenderViewResult::RendererResourcesPending) return false;
+				if (State != ERenderViewResult::Success)
 				{
 					ADD_FAILURE() << "View preparation reached terminal state " << static_cast<int>(State);
 					Result = ERenderViewResult::RendererResourcesUnavailable;
@@ -182,7 +176,6 @@ namespace Durin
 				if (Result == ERenderViewResult::Success) AfterDraw(Commands);
 				return true;
 			});
-			if (Result == ERenderViewResult::RendererResourcesPending) Preparation.RequestCancel();
 			return Result;
 		}
 
@@ -331,10 +324,6 @@ namespace Durin
 			);
 			FlushRenderingCommands();
 			FSceneViewFamily Family(Scene, View);
-			Family.GetViewPreparations = [](std::span<FViewPreparationRequest> Views) {
-				ASSERT_EQ(Views.size(), 1u);
-				EXPECT_TRUE(Views.front().View.SimpleElements.IsSealed());
-			};
 			EXPECT_EQ(RenderPreparedView(Renderer, Family, Target,
 				[&](FRHICommandListImmediate& Commands) {
 					EXPECT_TRUE(GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, *Pixels));
@@ -1019,10 +1008,7 @@ namespace Durin
 				.DebugMode = bHalf ? EGroundTruthAmbientOcclusionDebugMode::Raw : EGroundTruthAmbientOcclusionDebugMode::Disabled}};
 			std::optional<FAmbientOcclusionPassSettings> Prepared;
 			const bool bPrepared = PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
-				std::vector<std::shared_ptr<FPipelineState>> Requests;
-				FViewResourcePreparation Demand{bHalf ? nullptr : &Requests};
-				Prepared = PrepareAmbientOcclusion_RenderThread(Commands, FullscreenGeometry, Demand, Request);
-				if (Prepared) EXPECT_EQ(Requests.size(), bHalf ? 0u : 6u);
+				Prepared = PrepareAmbientOcclusion_RenderThread(Commands, FullscreenGeometry, Request);
 				return Prepared.has_value();
 			});
 			EXPECT_TRUE(bPrepared);
@@ -1107,24 +1093,19 @@ namespace Durin
 
 		FFullscreenGeometryResources FullscreenGeometry;
 		FDeferredLightingResources Resources;
-		auto PrepareDeferred = [&](bool bPrecache, bool bLightVolumes) {
+		auto PrepareDeferred = [&](bool bLightVolumes) {
 			return PumpValidationFrames([&](FRHICommandListImmediate& Commands) {
-				std::vector<std::shared_ptr<FPipelineState>> Requests;
-				FViewResourcePreparation Demand{bPrecache ? &Requests : nullptr};
-				FViewResourcePreparation::FBatch Batch(Demand);
-				if (!DeferredLighting::PrepareResources(Commands, FullscreenGeometry, Resources, Batch,
-					true, true, bLightVolumes)) return false;
-				EXPECT_EQ(Batch.GetPipelineCount(), bPrecache ? 3u : 0u);
-				return true;
+				return DeferredLighting::PrepareResources(Commands, FullscreenGeometry, Resources,
+						true, true, bLightVolumes);
 			});
 		};
-		EXPECT_TRUE(PrepareDeferred(true, false));
+		EXPECT_TRUE(PrepareDeferred(false));
 		EXPECT_FALSE(Resources.VolumeVertices);
-		EXPECT_TRUE(PrepareDeferred(false, true));
+		EXPECT_TRUE(PrepareDeferred(true));
 		EXPECT_TRUE(Resources.VolumeVertices && Resources.VolumeIndices && Resources.FallbackShadowSampler);
 		const auto* Vertices = Resources.VolumeVertices.GetReference();
 		const auto* Sampler = Resources.FallbackShadowSampler.GetReference();
-		EXPECT_TRUE(PrepareDeferred(false, true));
+		EXPECT_TRUE(PrepareDeferred(true));
 		EXPECT_EQ(Resources.VolumeVertices.GetReference(), Vertices);
 		EXPECT_EQ(Resources.FallbackShadowSampler.GetReference(), Sampler);
 
@@ -1136,7 +1117,7 @@ namespace Durin
 			FlushRenderingCommands();
 		};
 		Release();
-		EXPECT_TRUE(PrepareDeferred(false, true));
+		EXPECT_TRUE(PrepareDeferred(true));
 		EXPECT_TRUE(Resources.VolumeVertices && Resources.VolumeIndices && Resources.FallbackShadowSampler);
 		Release();
 		ShutdownRenderingThread();
@@ -1209,7 +1190,6 @@ namespace Durin
 								 bool bEditorAssistance,
 								 bool bGBufferDebug = false, const char* ExpectedPass = nullptr
 							 ) {
-			const auto Preparation = FRenderResourcePreparation::Create();
 			FTextureRHIRef PreparationTarget;
 			FSceneViewInitOptions View = bGBufferDebug ? MakeGridView({1.0, 1.0, -0.5}) : FSceneViewInitOptions{};
 			View.EditorGrid.bVisible = bEditorAssistance;
@@ -1230,9 +1210,9 @@ namespace Durin
 						FRHITextureCreateDesc::Create2D("PresentPreparation", Width, Height, Viewport->GetFormat())
 						.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource));
 				const auto State = PrepareValidationView(Renderer, Commands,
-					Durin::FSceneViewFamily(Scene.get(), View, Options, true), PreparationTarget, Preparation);
-				if (State == ERenderResourcePreparationState::Pending) return false;
-				if (State != ERenderResourcePreparationState::Ready)
+					Durin::FSceneViewFamily(Scene.get(), View, Options, true), PreparationTarget);
+				if (State == ERenderViewResult::RendererResourcesPending) return false;
+				if (State != ERenderViewResult::Success)
 				{
 					Result = ERenderViewResult::RendererResourcesUnavailable;
 					return true;

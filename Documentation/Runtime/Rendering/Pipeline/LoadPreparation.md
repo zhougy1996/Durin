@@ -1,10 +1,10 @@
 # Load Preparation
 
-Summary: Define ownership, readiness and invalidation for material programs, exact-view preparation and component PSO precaching.
+Summary: Define ownership, readiness and invalidation for material programs, draw-time resource resolution and component PSO precaching.
 
 Modules: Engine, RenderCore, Renderer, DurinEd, LevelEditor
 
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-14
 
 ## Object and program readiness
 
@@ -22,32 +22,19 @@ callers use `FinishCachePlatformData`. See the
 [texture cache contract](../../Assets/Families/TextureSystem.md#derived-platform-data).
 
 MapChange neither scans component PSOs nor renders a candidate offscreen view.
-Components own proxy readiness, and the committed viewport owns view preparation.
+Components own proxy readiness. The viewport submits the committed scene for drawing.
 Startup keeps its generation-scoped output/presentation gates. Shader or PSO
 failure remains with its resource owner rather than changing asset-load success.
 
 ## Scene resource readiness
 
-`FRenderResourcePreparation` is a caller-owned request handle for one actual
-scene/view/output/options configuration. Pump `IRendererModule::PrepareViewFamilyResources`
-on the render thread while resource descriptions need resolution. Preserve that
-configuration through use; create a new request for changed coverage.
+The viewport submits one view family. After layout validation the renderer
+collects visible primitives and resolves resources for the selected passes.
+A missing resource can withhold an individual draw or disable an optional
+feature. The family result reports the outcome of that submission. No viewport
+request tracks readiness across frames.
 
-Preparation runs the normal logical and resource phases, stopping before graph
-authoring, temporal-history mutation, drawing or readback. For static mesh receivers and directional shadow casters it checks geometry,
-material resources, selected shaders and pipelines, and persistent mesh command readiness.
-The draw submission collects GPUScene ranges, uploads scene attributes and instance IDs,
-and binds its mesh passes. Each preparation call builds its own snapshot; borrowed frame/proxy values never escape to workers. Ready means
-all selected resources and native PSOs completed, not coverage of future routes.
-
-| Unfinished work | Owner and progress rule |
-| --- | --- |
-| CPU Shader compilation | `FShaderMapPreparation` and compiler requests; unchanged dependencies suppress the slot factory until progress or invalidation. |
-| Unsubmitted PSO descriptions | The resource/material owner submits through the shared cache, preserving accepted identities without synthetic capacity rejection. |
-| Accepted native PSO compilation | Shared `FPipelineState` handles; polling reads completion without resubmission or scene traversal. |
-| Terminal error, cancellation or stale generation | No automatic retry of that handle; retain diagnostics and create a new request when appropriate. |
-
-Native Shaders are created lazily by `FShaderMapResource`. Preparation uses
+Native Shaders are created lazily by `FShaderMapResource`. Component precaching uses
 `PipelineStateCache::Precache*PipelineState`; required draw acquisition uses
 `GetAndOrCreate*PipelineState` with a command list. Renderer payloads retain cached
 `FGraphicsPipelineStateRef` / `FComputePipelineStateRef` before native completion.
@@ -56,28 +43,6 @@ dependency. The RHI executor gates replay at closed command scopes. There is no
 general frame quota or render-thread compile wait. See
 [RHI command execution](../RHI/RHICommandExecution.md) and
 [resource recovery](RendererResourceRecovery.md).
-
-Preparation batches collect shared PSO handles, including ready cache hits,
-without waiting or an artificial handle-count admission cap. Completed resource
-descriptions are not rerun just because a
-native PSO is Pending. A view reports description readiness separately from its draw
-outcome. A missing CPU prerequisite can require another pump while the viewport
-draws admitted content. A required resource failure fails the request even when
-another resource or an accepted native compilation is pending.
-
-The request retains PSO handles only. ShaderMaps, renderer slots and recorded RHI
-commands own their respective code, payloads and native resources. Copies alias
-one request; independent requests share compilation. Canceling or dropping an
-observer releases its references without canceling another owner's compilation.
-No service registry retains view requests or scans them each frame.
-
-A scene-resource lifetime token is observed weakly. Scene release, preparation
-configuration changes and renderer invalidation retire that token; Shader reload
-also invalidates the captured generation. Every query or transition observes
-existing native outcomes and invalidation before changing state. Failed,
-Canceled and Stale are terminal. A completed failure is preserved even if the
-caller cancels before its first progress query. Late or duplicate completion
-cannot revive a terminal request or discard already accepted PSO handles.
 
 Authored Shader demand uses asynchronous `FShaderCompilingManager` requests.
 `InitializeShaderMapFromTypes` never compiles inline or waits. Explicit synchronous
@@ -90,16 +55,14 @@ compiler products. See [shader cache and delivery](../Shaders/ShaderCache.md).
 
 ## Activation and uncovered work
 
-`FSceneViewport::RequestResourcePreparation` enables background preparation.
-The viewport pumps it and draws independently, so already ready content remains
-visible while other resources are Pending. Ready stops background preparation;
-an explicit request or Stale observation starts a new request. Failure remains
-observable without hiding unrelated scene content.
+Tests that need a stable capture can call `Durin::Tests::WarmupView` with a
+disposable view family and retry pending CPU resources within a bounded loop.
+Warmup records a real draw, including GPUScene uploads. It clears the view state
+IDs to preserve the measured views' temporal histories. Attach readbacks and
+timing observers to the measured draw only.
 
 Scene thumbnail renderers wait for preview mesh and material resources before
-submitting a regular view family. Explicit
-warmup clients can retain a preparation handle and observe Failed, Canceled
-and Stale. Component gates use `IsReadyForProxyCreation` because unrelated
+submitting a regular view family. Component gates use `IsReadyForProxyCreation` because unrelated
 optional PSOs must not delay capture. Once an image
 renderer has submitted valid drawing and readback, native PSO dependencies belong
 to that submission; a Pending observation must not restart capture. Missing CPU
@@ -117,7 +80,7 @@ the same snapshot.
 
 `SetPreparationSettings` publishes on GameThread and applies through ordered
 render commands. Equal settings preserve the version. Changed settings make old
-observers non-current and retire obsolete collection/view preparation and view
+observers non-current and retire obsolete collection requests and view
 history. Newly admitted requests wait for their matching render-thread snapshot.
 Configuration identity governs coverage; equal native PSOs can still share the
 device cache across policy changes. HitProxy cache identity includes the version.
@@ -201,7 +164,7 @@ raster variants. Main-pass active raster/depth variants and both shadow winding
 variants are required; other warming variants and HitProxy are optional. Excluded
 components emit no requests. Ordinary transforms and instance numeric data do not
 recreate the PSO set. Global, GPU-culling and ErrorMaterial fallback PSOs are outside
-component coverage; exact-view preparation covers the selected drawing route.
+component coverage; draw-time resource resolution covers the selected drawing route.
 
 Default `DelayUntilPSOPrecached` withholds a proxy until every required request is
 ready. Failed/canceled/stale required work never authorizes publication. Optional

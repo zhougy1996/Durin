@@ -87,17 +87,6 @@ namespace Durin
 				.OutputFormat = OutputFormat,
 			};
 		}
-
-		auto MakePipelineName(const FSimplePipelineKey& Key) -> std::string
-		{
-			return std::format("SimpleElement{}{}{}Pipeline",
-				Key.ShaderClass == ESimpleElementShaderClass::Textured
-					? "Textured" : "Untextured",
-				Key.BlendMode == ESimpleElementBlendMode::Translucent
-					? "Translucent" : "Opaque",
-				Key.DepthPriorityGroup == ESceneDepthPriorityGroup::Foreground
-					? "Foreground" : "World");
-		}
 	} // namespace
 
 	struct FSimpleElementUploadBuffers
@@ -307,8 +296,6 @@ namespace Durin
 					.CompareOp = GetVisibleDepthCompareOp(Key.DepthConvention)});
 				Initializer.PipelineLayout = bTextured ? SpriteFragmentShader.GetPipelineLayout() : LineFragmentShader.GetPipelineLayout();
 
-				if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines()
-					&& !FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(Initializer, FName(MakePipelineName(Key)))) continue;
 				Prepared.Pipelines.push_back({Key, Initializer.VertexDeclaration, std::move(Initializer)});
 			}
 			Prepared.Draws.push_back({

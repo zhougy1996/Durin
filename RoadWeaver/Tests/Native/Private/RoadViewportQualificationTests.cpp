@@ -1,3 +1,4 @@
+#include "RenderResourceCreation.h"
 #include "LevelEditorModeTestHost.h"
 #include "Tasks/TaskScheduler.h"
 #include "Modules/ModuleManager.h"
@@ -195,7 +196,6 @@ namespace
 		auto Render(const FSceneViewInitOptions& View) -> FByteBuffer
 		{
 			FByteBuffer Pixels;
-			const auto Preparation = FRenderResourcePreparation::Create();
 			FSceneViewStatistics Statistics;
 			ERenderViewResult Result = ERenderViewResult::RendererResourcesPending;
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
@@ -214,16 +214,11 @@ namespace
 					Renderer->BeginFrame_RenderThread(Commands);
 					FSceneViewFamily Family(Engine->GetMainScene(), View);
 					Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
-					const auto State = Renderer->PrepareViewFamilyResources(Commands, Family, Target, Preparation).State;
-					if (State == ERenderResourcePreparationState::Ready)
-					{
-						const auto Outcome = Renderer->RenderViewFamily_RenderThread(Commands, Family, Target);
-						Result = Outcome.Result;
-						if (!Outcome.PerViewStatistics.empty()) Statistics = Outcome.PerViewStatistics.front();
-					}
-					else
-						Result = State == ERenderResourcePreparationState::Pending
-							? ERenderViewResult::RendererResourcesPending : ERenderViewResult::RendererResourcesUnavailable;
+					FRenderResourceAttemptState Attempt;
+					FRenderPipelinePreparationScope Resources(Attempt, {});
+					const auto Outcome = Renderer->RenderViewFamily_RenderThread(Commands, Family, Target);
+					Result = Resources.HasPending() ? ERenderViewResult::RendererResourcesPending : Outcome.Result;
+					if (!Outcome.PerViewStatistics.empty()) Statistics = Outcome.PerViewStatistics.front();
 					Commands.GetExecutor().SubmitEndFrame();
 					if (Result == ERenderViewResult::Success)
 						GDynamicRHI->RHIReadTexture2D(Commands, Target, 0, 0, Pixels);

@@ -7,7 +7,6 @@
 #include "ViewRenderStatistics.h"
 #include "InstanceCullingCapture.h"
 #include "SceneViewState.h"
-#include "RenderResourcePreparation.h"
 
 #include "MonaCoreFwd.h"
 
@@ -16,7 +15,6 @@ namespace Durin
 	class FRHICommandListImmediate;
 	struct FRDGCapture;
 	struct FSceneView;
-	struct FViewPreparationRequest;
 	struct FSceneViewRenderOptions;
 	class FViewportClient;
 	class IRendererModule;
@@ -74,14 +72,6 @@ namespace Durin
 		ENGINE_API auto RequestHistoryReset() const -> void;
 		ENGINE_API auto ConsumeHistoryReset() const -> bool;
 
-		// Explicit loading barrier; later streamed combinations use demand preparation.
-		auto RequestResourcePreparation() -> void { bResourcePreparationRequested = true; }
-		ENGINE_API auto GetViewPreparations_RenderThread(std::span<FViewPreparationRequest> Views) -> void;
-		ENGINE_API auto RenderViewFamily_RenderThread(IRendererModule& Renderer, FRHICommandListImmediate& Commands,
-			FSceneViewFamily Family, FRHITexture* Output) -> FSceneViewFamilyResult;
-		auto GetResourcePreparation_RenderThread() const -> const FRenderResourcePreparation& { return ResourcePreparations.front(); }
-		auto GetResourcePreparationProgress_RenderThread() const -> FRenderResourcePreparationProgress
-		{ return ResourcePreparations.front().GetProgress(); }
 		auto SetSceneGeneration(uint64 Generation) -> void
 		{ SceneGeneration = Generation; OutputReceipt = std::make_shared<FViewportOutputReceipt>(); FailedSceneGeneration = 0; }
 		auto GetSceneGeneration() const -> uint64 { return SceneGeneration; }
@@ -137,12 +127,10 @@ namespace Durin
 
 		static auto SanitizeDisplayExtent(const FVector2f& DesiredSize) -> FVector2f;
 
-		std::atomic_bool bResourcePreparationRequested = false;
 		uint64 SceneGeneration = 0;
 		std::shared_ptr<FViewportOutputReceipt> OutputReceipt = std::make_shared<FViewportOutputReceipt>();
 		std::atomic<uint64> FailedSceneGeneration = 0;
 		bool bDisplayRequested = false;
-		std::vector<FRenderResourcePreparation> ResourcePreparations{1};
 		EOutputPolicy OutputPolicy = EOutputPolicy::Window;
 		std::weak_ptr<MWindow> Window;
 		FVector2f OffscreenExtent = {640.0f, 360.0f};

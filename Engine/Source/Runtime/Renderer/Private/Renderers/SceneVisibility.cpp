@@ -192,21 +192,23 @@ namespace Durin
 		return Policy;
 	}
 
-	static auto ClassifySceneVisibility(std::vector<FPrimitiveVisibilityInput> Inputs, const FMainViewCullingPolicy& Policy,
+	static auto ClassifySceneVisibility(std::span<const FPrimitiveBounds> Inputs,
+		std::span<const FPrimitiveFlagsCompact> Flags, const FMainViewCullingPolicy& Policy,
 		bool bAllowTasks) -> FSceneVisibilityClassification
 	{
+		check(Inputs.size() == Flags.size());
 		using EClass = EPrimitiveVisibilityClassification;
 		FSceneVisibilityClassification Result;
 		Result.Primitives.resize(Inputs.size());
 		const auto Classify = [&](size_t Index) {
 			const auto& Input = Inputs[Index];
 			EClass Classification;
-			if (!Input.bVisible) Classification = EClass::Hidden;
+			if (!Flags[Index].bVisible) Classification = EClass::Hidden;
 			else if (!Policy.bEnabled) Classification = EClass::VisibleCullingDisabled;
 			else if (!Policy.Frustum) Classification = EClass::VisibleInvalidViewFallback;
 			else
 			{
-				switch (ClassifyWorldBounds(*Policy.Frustum, Input.WorldBounds))
+				switch (ClassifyPrimitiveBounds(*Policy.Frustum, Input.BoxSphereBounds))
 				{
 				case EViewBoundsClassification::Inside: Classification = EClass::VisibleInside; break;
 				case EViewBoundsClassification::Intersecting: Classification = EClass::VisibleIntersecting; break;
@@ -222,10 +224,11 @@ namespace Durin
 		return Result;
 	}
 
-	auto ClassifySceneVisibility(std::vector<FPrimitiveVisibilityInput> Inputs,
+	auto ClassifySceneVisibility(std::span<const FPrimitiveBounds> Inputs,
+		std::span<const FPrimitiveFlagsCompact> Flags,
 		const FSceneView& View, bool bAllowTasks) -> FSceneVisibilityClassification
 	{
-		return ClassifySceneVisibility(std::move(Inputs), ResolveMainViewCullingPolicy(View), bAllowTasks);
+		return ClassifySceneVisibility(Inputs, Flags, ResolveMainViewCullingPolicy(View), bAllowTasks);
 	}
 
 	auto PrepareSceneVisibility(
@@ -242,11 +245,9 @@ namespace Durin
 		if (bCollectPrimitiveRecords)
 			Result.PrimitiveRecords.reserve(SceneInfos.size());
 
-		std::vector<FPrimitiveVisibilityInput> Inputs;
-		Inputs.reserve(SceneInfos.size());
-		for (const auto* Info : SceneInfos)
-			Inputs.push_back({Info ? Info->GetWorldBounds() : FBox{}, Info && Info->IsVisible()});
-		const auto Classified = ClassifySceneVisibility(std::move(Inputs), Policy, true);
+		const auto Bounds = Scene.GetPrimitiveBounds();
+		check(Bounds.size() == SceneInfos.size());
+		const auto Classified = ClassifySceneVisibility(Bounds, Scene.GetPrimitiveFlagsCompact(), Policy, true);
 		for (size_t Index = 0; Index < SceneInfos.size(); ++Index)
 		{
 			const auto* SceneInfo = SceneInfos[Index];

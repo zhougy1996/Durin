@@ -69,6 +69,8 @@ namespace Durin
 		auto RequestStaticMeshUpdate() -> void;
 		auto GetScene() const -> FScene* { return Scene; }
 		auto GetId() const -> FPrimitiveComponentId { return Id; }
+		auto GetIndex() const -> int32 { return PackedIndex; }
+		auto IsIndexValid() const -> bool { return PackedIndex != INDEX_NONE; }
 		auto GetPersistentIndex() const -> FPersistentPrimitiveIndex { return GPUSceneHandle.PersistentPrimitiveIndex; }
 		RENDERER_API auto RequestGPUSceneUpdate(EGPUSceneDirtyState Dirty) -> void;
 		FGPUScenePrimitiveHandle GPUSceneHandle;
@@ -86,12 +88,11 @@ namespace Durin
 		auto GetLocalBounds() const -> const FBox& { return LocalBounds; }
 		auto GetWorldBounds() const -> const FBox& { return WorldBounds; }
 		auto GetOcclusionBounds() const -> const FBox& { return WorldBounds; }
-		auto CanBeOccluded() const -> bool { return bCanBeOccluded; }
 		auto IsVisible() const -> bool { return bVisible; }
 		auto GetProxy() const -> FPrimitiveSceneProxy& { return *Proxy; }
 		RENDERER_API auto GetSplineMeshProxy() const -> FSplineMeshSceneProxy&;
 		RENDERER_API auto SetTransform(const FMatrix& InTransform) -> void;
-		auto SetVisible(bool bInVisible) -> void { bVisible = bInVisible; }
+		RENDERER_API auto SetVisible(bool bInVisible) -> void;
 		auto RefreshBounds() -> void
 		{
 			LocalBounds = Proxy->GetLocalBounds();
@@ -111,10 +112,12 @@ namespace Durin
 		std::map<uint64, std::shared_ptr<FUniformBuffer>> PrimitiveUniformBuffers;
 		FScene* Scene = nullptr;
 		auto AddStaticMeshes() -> void;
+		auto UpdateWorldBounds() -> void;
+		// Dense scene order is independent of persistent GPUScene identity.
+		int32 PackedIndex = INDEX_NONE;
 		std::shared_ptr<const FStaticMeshBatchList> StaticMeshes;
-		bool bNeedsStaticMeshUpdate = false;
+		int32 StaticMeshUpdateIndex = INDEX_NONE;
 		bool bNeedsStaticMeshResubmission = false;
-		bool bCanBeOccluded = false;
 		FPrimitiveComponentId Id = InvalidPrimitiveComponentId;
 		std::shared_ptr<FPrimitiveSceneProxy> Proxy;
 		EPrimitiveSceneProxyKind Kind = EPrimitiveSceneProxyKind::StaticMesh;

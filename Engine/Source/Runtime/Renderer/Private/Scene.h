@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "UniformBuffer.h"
 
+#include "PrimitiveBounds.h"
 #include "RendererAPI.h"
 #include "Resources/EnvironmentLightingResources.h"
 
@@ -89,7 +90,9 @@ namespace Durin
 		auto OnStaticMeshGeometryChanged_RenderThread(const FStaticMeshRenderData& Mesh) -> void override;
 		auto UpdatePrimitiveOcclusion_RenderThread() -> void;
 
-		auto GetPrimitiveSceneInfos() const -> const std::vector<FPrimitiveSceneInfo*>& { return PrimitiveSceneInfos; }
+		auto GetPrimitiveSceneInfos() const -> const std::vector<FPrimitiveSceneInfo*>& { return Primitives; }
+		auto GetPrimitiveBounds() const -> std::span<const FPrimitiveBounds> { return PrimitiveBounds; }
+		auto GetPrimitiveFlagsCompact() const -> std::span<const FPrimitiveFlagsCompact> { return PrimitiveFlagsCompact; }
 		RENDERER_API auto GetLightSceneInfos() const -> std::span<FLightSceneInfo* const>;
 		RENDERER_API auto GetActiveVolumetricCloudSceneInfo_RenderThread() const
 			-> const FVolumetricCloudSceneInfo*;
@@ -101,7 +104,8 @@ namespace Durin
 		RENDERER_API auto GetRendererResources() const -> FRendererResources&;
 		uint64 HitProxyRevision = 1;
 		uint64 OcclusionRevision = 1;
-		bool bOcclusionEligibilityDirty = false;
+		// Entries appended after this prefix are evaluated together on the next HZB request.
+		size_t NumOcclusionFlagsReady = 0;
 		RENDERER_API ~FScene() override;
 
 		enum class ELifecycleState : uint8
@@ -128,11 +132,15 @@ namespace Durin
 		static auto GetActiveSceneCount() -> size_t;
 		static auto GetAllocatedSceneCount() -> size_t;
 		auto Clear_RenderThread() -> void;
+		auto AttachPrimitive(FPrimitiveSceneInfo& Info) -> void;
+		auto CheckPrimitiveArrays() const -> void;
 		auto DetachPrimitive(FPrimitiveSceneInfo& Info) -> void;
 		auto InvalidateMeshPreparation() -> void;
 		std::shared_ptr<RendererPrivate::FCachedMeshDrawCommandStorage> CachedDrawLists;
 		std::unordered_map<FPrimitiveComponentId, std::unique_ptr<FPrimitiveSceneInfo>, FPrimitiveComponentIdHash> PrimitiveInfosById;
-		std::vector<FPrimitiveSceneInfo*> PrimitiveSceneInfos;
+		std::vector<FPrimitiveSceneInfo*> Primitives;
+		std::vector<FPrimitiveBounds> PrimitiveBounds;
+		std::vector<FPrimitiveFlagsCompact> PrimitiveFlagsCompact;
 		std::unique_ptr<FLightSceneRegistry> Lights;
 		std::unique_ptr<FVolumetricCloudSceneRegistry> VolumetricClouds;
 		std::unordered_map<const FSkyLightSceneProxy*, std::shared_ptr<const FSkyLightSceneProxy>> SkyLights;

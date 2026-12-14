@@ -178,37 +178,23 @@ namespace Durin
 	}
 
 	auto PrepareAmbientOcclusion_RenderThread(FRHICommandListImmediate& Commands,
-		FFullscreenGeometryResources& FullscreenGeometry, FViewResourcePreparation& Demand,
+		FFullscreenGeometryResources& FullscreenGeometry,
 		const std::optional<FAmbientOcclusionPassSettings>& Request)
 		-> std::optional<FAmbientOcclusionPassSettings>
 	{
 		if (!Request) return std::nullopt;
-		FViewResourcePreparation::FBatch Preparation(Demand);
 		FullscreenGeometry.EnsureResources_RenderThread(Commands);
 		const auto& Rasterizer = FullscreenGeometry.GetRasterizerState_RenderThread();
-		if (!Preparation.Observe(Rasterizer != nullptr)) return std::nullopt;
 		const auto& Map = GetGlobalShaderMap();
-		const auto Vertex = Map.GetShader<FGTAOVertexShader>();
-		if (!Preparation.Observe(Vertex.GetRHIShader(false) != nullptr)) return std::nullopt;
-		const auto Check = [&](const auto& Pixel, const char* Name) {
-			if (!Preparation.IsPrecaching()) return Pixel.GetRHIShader(false) != nullptr;
-			FGraphicsPipelineStateInitializer Pipeline;
-			if (!MakeGTAOPipeline(Vertex, Pixel, FullscreenGeometry.GetVertexDeclaration_RenderThread(), Rasterizer, Pipeline))
-				return false;
-			return Preparation.PrecacheGraphicsPipeline(Pipeline, Name);
-		};
-		const bool bFull = Request->Quality != EGroundTruthAmbientOcclusionQuality::HalfResolution;
-		const bool bHalf = Request->Quality != EGroundTruthAmbientOcclusionQuality::FullResolution;
-		const bool bFullReady = Preparation.PrepareVariant(bFull, [&] {
-			return Check(Map.GetShader<FGTAORawFragmentShader>(), "GroundTruthAmbientOcclusionRawPipeline")
-				&& Check(Map.GetShader<FGTAOFilterFragmentShader>(), "GroundTruthAmbientOcclusionFilterPipeline");
-		});
-		const bool bHalfReady = Preparation.PrepareVariant(bHalf, [&] {
-			return Check(Map.GetShader<FGTAOSelectorFragmentShader>(), "GroundTruthAmbientOcclusionSelectorPipeline")
-				&& Check(Map.GetShader<FGTAOHalfRawFragmentShader>(), "GroundTruthAmbientOcclusionHalfRawPipeline")
-				&& Check(Map.GetShader<FGTAOHalfFilterFragmentShader>(), "GroundTruthAmbientOcclusionHalfFilterPipeline")
-				&& Check(Map.GetShader<FGTAOResolveFragmentShader>(), "GroundTruthAmbientOcclusionResolvePipeline");
-		});
+		if (!Rasterizer || !Map.GetShader<FGTAOVertexShader>().GetRHIShader(false)) return std::nullopt;
+		const bool bFullReady = Request->Quality == EGroundTruthAmbientOcclusionQuality::HalfResolution
+			|| (Map.GetShader<FGTAORawFragmentShader>().GetRHIShader(false)
+				&& Map.GetShader<FGTAOFilterFragmentShader>().GetRHIShader(false));
+		const bool bHalfReady = Request->Quality == EGroundTruthAmbientOcclusionQuality::FullResolution
+			|| (Map.GetShader<FGTAOSelectorFragmentShader>().GetRHIShader(false)
+				&& Map.GetShader<FGTAOHalfRawFragmentShader>().GetRHIShader(false)
+				&& Map.GetShader<FGTAOHalfFilterFragmentShader>().GetRHIShader(false)
+				&& Map.GetShader<FGTAOResolveFragmentShader>().GetRHIShader(false));
 		return bFullReady && bHalfReady ? Request : std::nullopt;
 	}
 

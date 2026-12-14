@@ -134,11 +134,9 @@ namespace Durin
 	}
 
 	auto PrepareGBufferDebug_RenderThread(FRHICommandListImmediate& Commands,
-		FFullscreenGeometryResources& FullscreenGeometry, bool bPrecachePipeline) -> bool
+		FFullscreenGeometryResources& FullscreenGeometry) -> bool
 	{
-		const auto Draw = BuildGBufferDebugDraw(Commands, FullscreenGeometry);
-		return Draw && (!bPrecachePipeline || FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(
-			Draw->PipelineInitializer, "GBufferDebugPipeline"));
+		return BuildGBufferDebugDraw(Commands, FullscreenGeometry).has_value();
 	}
 
 	auto AddVisualizeGBufferPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,

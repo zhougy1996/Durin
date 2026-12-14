@@ -252,7 +252,7 @@ namespace Durin
 			bResolving = false;
 			if (Result.IsPending() || PipelineScope.HasPending())
 			{
-				PipelineScope.PropagatePending(Result.IsPending());
+				PipelineScope.PropagatePending();
 				return nullptr;
 			}
 			PipelineScope.ReleasePreparations();

@@ -113,13 +113,17 @@ namespace Durin
 		const FViewFrustum& Frustum,
 		const FBox& WorldBounds) -> EViewBoundsClassification
 	{
-		if (!IsFiniteBounds(WorldBounds))
-		{
-			return EViewBoundsClassification::InvalidBounds;
-		}
-		const FVector3 Center = WorldBounds.GetCenter();
-		const FVector3 Extent = WorldBounds.GetExtent();
-		const double Epsilon = PlaneTouchRelativeEpsilon * GetBoundsScale(WorldBounds);
+		return ClassifyPrimitiveBounds(Frustum, FBoxSphereBounds(WorldBounds));
+	}
+
+	auto ClassifyPrimitiveBounds(const FViewFrustum& Frustum,
+		const FBoxSphereBounds& Bounds) -> EViewBoundsClassification
+	{
+		if (!Bounds.IsValid()) return EViewBoundsClassification::InvalidBounds;
+		const auto& Center = Bounds.Origin;
+		const auto& Extent = Bounds.BoxExtent;
+		const FVector3 Magnitude = Math::Abs(Center) + Extent;
+		const double Epsilon = PlaneTouchRelativeEpsilon * std::max({1.0, Magnitude.x, Magnitude.y, Magnitude.z});
 		bool bIntersects = false;
 		for (const FVector4& Plane : Frustum.Planes)
 		{

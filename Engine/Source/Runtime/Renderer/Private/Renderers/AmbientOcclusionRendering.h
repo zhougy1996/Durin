@@ -12,7 +12,6 @@ namespace Durin
 	class FRendererRDGAllocator;
 	struct FGBufferGraphOutput;
 	struct FSceneRenderTelemetry;
-	struct FViewResourcePreparation;
 
 	struct FAmbientOcclusionPassSettings final
 	{
@@ -25,7 +24,7 @@ namespace Durin
 		-> std::optional<FAmbientOcclusionPassSettings>;
 
 	RENDERER_API auto PrepareAmbientOcclusion_RenderThread(FRHICommandListImmediate& Commands,
-		FFullscreenGeometryResources& FullscreenGeometry, FViewResourcePreparation& Demand,
+		FFullscreenGeometryResources& FullscreenGeometry,
 		const std::optional<FAmbientOcclusionPassSettings>& Request)
 		-> std::optional<FAmbientOcclusionPassSettings>;
 

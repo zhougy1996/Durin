@@ -379,7 +379,6 @@ namespace Durin::RendererPrivate
 		auto SelectMaterial(const FMaterialRenderData& Requested, FMaterialRenderProxy* Proxy,
 			const FMeshVertexFactoryImplementation& Factory, ERHIFeatureLevel FeatureLevel,
 			bool bSupportsGBuffer) const -> const FMaterialRenderData*;
-		auto CheckMeshDrawResources(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input) const -> FShaderCompletion;
 		// Filter prospective batches before requesting shader or pipeline resources.
 		RENDERER_API auto ShouldDrawBatch(const FMaterialPlanningPassIdentity& Material, const FMeshVertexFactoryImplementation& Factory,
 			const FPrimitiveRenderParticipation& Participation, bool bSupportsGBuffer) const -> bool;
@@ -389,7 +388,6 @@ namespace Durin::RendererPrivate
 		}
 		RENDERER_API auto PrepareShaders(const FMeshPassProcessorBatch& Batch,
 			const std::shared_ptr<const FMaterialShaderMap>& Program, const FShaderCompileOptions& Options, FMeshPassShaders& Out) const -> FShaderMapQueryResult;
-		static auto PrecachePipelineIfRequested(const FGraphicsMinimalPipelineStateInitializer& State, const FRHIRenderTargetLayout& Targets) -> FShaderCompletion;
 		auto ResolvePipeline(const FMeshPassProcessorBatch& Batch, const std::shared_ptr<const FMaterialShaderMap>& Program,
 			const FRenderResourceGeneration& Generation,
 			FRHIVertexDeclaration* Declaration) const -> FMeshPassShaderBindings;
@@ -424,8 +422,6 @@ namespace Durin::RendererPrivate
 			const FPSOPrecacheParams& Params, uint8 Count, bool bShadow = false, bool bPicking = false)
 			-> std::vector<FMeshPSOPrecacheVariant>;
 	private:
-		auto PrepareMeshDrawCommand(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,
-			FMeshPassDrawListContext* Context) const -> FShaderCompletion;
 		FMeshPassDrawListContext* DrawListContext = nullptr;
 		auto GetPSOPrecacheFactory(const FMaterialPSOPrecacheParams& Params) const -> std::shared_ptr<const FMeshVertexFactoryImplementation>;
 		struct FPSOResources;

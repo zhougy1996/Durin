@@ -43,7 +43,7 @@
 #include "RHICommandList.h"
 #include "RHIGlobals.h"
 #include "RenderingThread.h"
-#include "RenderResourcePreparation.h"
+#include "../../../SceneViewWarmup.h"
 #include "SceneTestAccess.h"
 #include "Serialization/Archive.h"
 #include "StaticMesh/StaticMesh.h"
@@ -500,13 +500,12 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 		Durin::FByteBuffer SamplePixels;
 	};
 	auto UploadResult = std::make_shared<FTextureCookUploadResult>();
-	auto Preparation = Durin::FRenderResourcePreparation::Create();
 	bool Pending = false;
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 	do
 	{
 	Durin::EnqueueRenderCommand("ValidateCookedTextureUpload",
-		[&Renderer, &Scene, TextureReference, ExpectedPlatformData, UploadResult, MaterialProxy, SampleProxy, Preparation, &Pending](
+		[&Renderer, &Scene, TextureReference, ExpectedPlatformData, UploadResult, MaterialProxy, SampleProxy, &Pending](
 			Durin::FRHICommandListImmediate& CommandList) {
 			++Durin::GRenderFrameCounterRenderThread;
 			CommandList.GetExecutor().SubmitBeginFrame();
@@ -551,11 +550,10 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 			View.UnconstrainedViewRect.Width = 17;
 			View.UnconstrainedViewRect.Height = 17;
 			Renderer.BeginFrame_RenderThread(CommandList);
-			Renderer.PrepareViewFamilyResources(CommandList, Durin::FSceneViewFamily(&Scene, View), Color, Preparation);
-			Pending = Preparation.GetProgress().State == Durin::ERenderResourcePreparationState::Pending;
+			const auto Result = Durin::Tests::WarmupView(Renderer, CommandList, Durin::FSceneViewFamily(&Scene, View), Color);
+			Pending = Result == Durin::ERenderViewResult::RendererResourcesPending;
 			if (Pending) return;
-			if (Renderer.RenderViewFamily_RenderThread(CommandList, Durin::FSceneViewFamily(&Scene, View), Color).Result
-				!= Durin::ERenderViewResult::Success)
+			if (Result != Durin::ERenderViewResult::Success)
 			{
 				UploadResult->bSucceeded = false;
 				UploadResult->Error =
@@ -604,8 +602,6 @@ TEST_F(FTextureCookTests, CookedPackageIsDeterministicAndLoadsWithoutSourceOrDdc
 	EXPECT_EQ(CookedTexture->GetResource()->GetTextureRHI_GameThread(), PublishedBeforeFailure);
 	}
 
-	// The preparation handle retains pipeline requests belonging to this RHI device.
-	Preparation = {};
 	Durin::FSceneInterfaceTestAccess::ReleaseScene(SceneOwner);
 	Durin::FlushRenderingCommands();
 	Durin::MarkAsGarbage(SampleComponent);

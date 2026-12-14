@@ -529,7 +529,6 @@ namespace Durin
 		if (MainSceneViewport)
 		{
 			MainSceneViewport->SetSceneGeneration(Generation);
-			if (MainSceneViewport->IsWindowBacked()) MainSceneViewport->RequestResourcePreparation();
 		}
 		for (const auto& Viewport : AuxiliarySceneViewports) if (Viewport) Viewport->SetSceneGeneration(Generation);
 		SetWorld(World);

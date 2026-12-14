@@ -577,21 +577,10 @@ namespace Durin::RendererPrivate
 	{
 		if (!ShouldDrawBatch(Batch)) return {};
 		if (!DrawListContext) return FShaderCompletion::Failure("Mesh command build requires a local draw-list context.");
-		return PrepareMeshDrawCommand(Batch, Input, DrawListContext);
-	}
-	auto FMeshPassProcessor::CheckMeshDrawResources(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input) const -> FShaderCompletion
-	{
-		if (!ShouldDrawBatch(Batch)) return {};
-		return PrepareMeshDrawCommand(Batch, Input, nullptr);
-	}
-	auto FMeshPassProcessor::PrepareMeshDrawCommand(const FMeshPassProcessorBatch& Batch, const FMeshDrawCommandBuildInput& Input,
-		FMeshPassDrawListContext* Context) const -> FShaderCompletion
-	{
 		FSelection Selection;
 		std::string Error;
 		if (!SelectMeshPass(Batch, Selection, Error)) return FShaderCompletion::Failure(std::move(Error));
-		auto* DynamicPass = Context ? Context->GetDynamicPass() : nullptr;
-		const bool bCached = Context && !DynamicPass;
+		const bool bCached = !DrawListContext->GetDynamicPass();
 		const auto MeshPass = Selection.MeshPass;
 		const auto& Description = Selection.Description;
 		const auto& Draw = Input.Draw;
@@ -611,7 +600,7 @@ namespace Durin::RendererPrivate
 		if (!Pipeline.VertexShader)
 		{ return FShaderCompletion::Failure("Mesh command binding requires prepared native resources."); }
 		FMeshDrawCommand Initializer;
-		auto* Command = Context ? &Context->AddCommand(Initializer) : &Initializer;
+		auto* Command = &DrawListContext->AddCommand(Initializer);
 		Command->CachedPipelineId = Pipeline.GetPipelineId();
 #if MESH_DRAW_COMMAND_DEBUG_DATA
 		Command->DebugData = {.VertexFactoryType = &Batch.Factory.GetType(), .PSOCollectorIndex = PSOCollectorIndex};
@@ -632,8 +621,7 @@ namespace Durin::RendererPrivate
 			*Pipeline.FragmentLayout, Input.Material.Surface, Input.Material.Uniform,
 			{}, Input.HitProxy, {}, Input.PrimitiveUniform, Input.Material.CollectionUniforms, Command->FragmentBindings, ESurfaceBindingMode::MeshDrawCommand))
 			return FShaderCompletion::Failure("Mesh stable fragment binding collection failed.");
-		if (!Context) return {};
-		Context->FinalizeCommand(Input, *Command);
+		DrawListContext->FinalizeCommand(Input, *Command);
 		return {};
 	}
 
@@ -715,16 +703,6 @@ namespace Durin::RendererPrivate
 			return FShaderCompletion::Failure("Mesh pipeline preparation does not match the selected pass shaders.");
 		return {};
 	}
-	auto FMeshPassProcessor::PrecachePipelineIfRequested(const FGraphicsMinimalPipelineStateInitializer& State,
-		const FRHIRenderTargetLayout& Targets) -> FShaderCompletion
-	{
-		if (!FRenderPipelinePreparationBatch::ShouldPrecachePipelines()) return {};
-		auto Initializer = State.AsGraphicsPipelineStateInitializer();
-		Initializer.SetRenderTargets(Targets);
-		if (!FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(Initializer))
-			return FShaderCompletion::Failure("Mesh pipeline precache did not complete successfully.");
-		return {};
-	}
 	auto FMeshPassProcessor::ResolvePipeline(const FMeshPassProcessorBatch& Batch,
 		const std::shared_ptr<const FMaterialShaderMap>& Program, const FRenderResourceGeneration& Generation,
 		FRHIVertexDeclaration* Declaration) const -> FMeshPassShaderBindings
@@ -751,7 +729,6 @@ namespace Durin::RendererPrivate
 			Shaders.FragmentShader, Declaration, Shaders.MaterialShaders.GetPipelineLayout());
 		FMeshPassShaderBindings Pipeline(GetPass(), std::move(State), Shaders,
 			Selection.Description.RenderTargets.NumColorRenderTargets);
-		if (auto Result = PrecachePipelineIfRequested(Pipeline.GetState(), Selection.Description.RenderTargets); !Result) return Result;
 		Out = std::move(Pipeline);
 		return FShaderCompletion{};
 	}

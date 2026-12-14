@@ -6,7 +6,7 @@
 #include "Renderers/ViewPreparationMath.h"
 
 #include "SceneView.h"
-#include "Math/Box.h"
+#include "PrimitiveBounds.h"
 
 namespace Durin
 {
@@ -62,18 +62,14 @@ namespace Durin
 			EPrimitiveVisibilityClassification::Invalid;
 	};
 
-	struct FPrimitiveVisibilityInput
-	{
-		FBox WorldBounds;
-		bool bVisible = false;
-	};
 	struct FSceneVisibilityClassification
 	{
 		std::vector<EPrimitiveVisibilityClassification> Primitives;
 		size_t TaskCount = 0;
 	};
-	// Consumes owned values only; no worker retains or reads a scene pointer.
-	RENDERER_API auto ClassifySceneVisibility(std::vector<FPrimitiveVisibilityInput> Inputs,
+	// All classification tasks join before the borrowed bounds can be mutated.
+	RENDERER_API auto ClassifySceneVisibility(std::span<const FPrimitiveBounds> Inputs,
+		std::span<const FPrimitiveFlagsCompact> Flags,
 		const FSceneView& View, bool bAllowTasks = true) -> FSceneVisibilityClassification;
 
 	struct FSceneVisibilityCounts

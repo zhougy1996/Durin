@@ -95,18 +95,4 @@ namespace Durin
 		FullscreenGeometry.ReleaseResources_RenderThread();
 		RDGAllocator.Release_RenderThread();
 	}
-
-	auto FRendererResources::CompleteViewPreparation(FScene* Scene, const FRenderResourcePreparation& Preparation,
-		ERenderResourcePreparationState Result, std::vector<std::shared_ptr<FPipelineState>> Requests) -> void
-	{
-		if (!Scene)
-		{
-			Preparation.Retire_RenderThread(ERenderResourcePreparationState::Failed);
-			return;
-		}
-		auto& Owner = PreparationOwners[Scene];
-		if (!Owner) Owner = std::make_shared<const uint8>(0);
-		Preparation.Complete_RenderThread(Result, std::move(Requests), Owner);
-	}
-
 } // namespace Durin

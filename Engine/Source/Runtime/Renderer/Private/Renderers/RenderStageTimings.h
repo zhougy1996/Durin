@@ -11,8 +11,8 @@ namespace Durin::RendererPrivate
 	class FRenderStageTimings final
 	{
 	public:
-		explicit FRenderStageTimings(bool InPrepareOnly, const char* InGroup = "RenderView", double InMinimumMS = 20.0)
-			: bEnabled(Profiling::AreStartupDiagnosticsEnabled()), bPrepareOnly(InPrepareOnly), Group(InGroup), MinimumMS(InMinimumMS)
+		explicit FRenderStageTimings(const char* InGroup = "RenderView", double InMinimumMS = 20.0)
+			: bEnabled(Profiling::AreStartupDiagnosticsEnabled()), Group(InGroup), MinimumMS(InMinimumMS)
 		{
 			if (bEnabled) { Started = Last = std::chrono::steady_clock::now(); Stats = GCommandListExecutor.GetStats(); }
 		}
@@ -22,7 +22,7 @@ namespace Durin::RendererPrivate
 			Next(nullptr);
 			const double Total = std::chrono::duration<double, std::milli>(Last - Started).count();
 			if (Total < MinimumMS) return;
-			DURIN_DEBUG("Render stages: group={} | frame={} | prepare={} | total={:.3f} ms", Group, GRenderFrameCounterRenderThread, bPrepareOnly, Total);
+			DURIN_DEBUG("Render stages: group={} | frame={} | total={:.3f} ms", Group, GRenderFrameCounterRenderThread, Total);
 			for (size_t Index = 0; Index < Count; ++Index)
 				DURIN_DEBUG("Render stage: group={} | {} | wall={:.3f} ms | rhi-wait={:.3f} ms | sync-ops={}",
 					Group, Entries[Index].Name, Entries[Index].WallMS, Entries[Index].WaitMS, Entries[Index].SyncOps);
@@ -45,7 +45,6 @@ namespace Durin::RendererPrivate
 		std::array<FEntry, 16> Entries{};
 		size_t Count = 0;
 		bool bEnabled;
-		bool bPrepareOnly;
 		const char* Group;
 		double MinimumMS;
 		const char* Stage = "Setup";

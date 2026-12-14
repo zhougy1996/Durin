@@ -217,8 +217,6 @@ namespace Durin
 		Initializer.ComputeShader = ComputeRHI;
 		Initializer.PipelineLayout = Candidate.ComputeShader.GetPipelineLayout();
 		Candidate.PipelineInitializer = Initializer;
-		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines()
-			&& !FRenderPipelinePreparationBatch::PrecacheComputePipeline(Candidate.PipelineInitializer)) return std::nullopt;
 		return Candidate;
 	}
 
@@ -245,8 +243,6 @@ namespace Durin
 		Initializer.RasterizerState = FullscreenGeometry.GetRasterizerState_RenderThread();
 		Initializer.PipelineLayout = Candidate.FragmentShader.GetPipelineLayout();
 		Candidate.PipelineInitializer = Initializer;
-		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines()
-			&& !FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(Candidate.PipelineInitializer)) return std::nullopt;
 		return Candidate;
 	}
 

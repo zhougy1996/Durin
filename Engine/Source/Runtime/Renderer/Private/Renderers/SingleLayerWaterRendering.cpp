@@ -83,8 +83,7 @@ namespace Durin
 			Out.VertexDeclaration = Geometry.GetVertexDeclaration_RenderThread();
 			Out.Pipeline = CreateScreenPassPipeline(Vertex, Fragment, Out.VertexDeclaration,
 				Out.FragmentShader.GetPipelineLayout(), Targets);
-			return !FRenderPipelinePreparationBatch::ShouldPrecachePipelines()
-				|| FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(Out.Pipeline);
+			return true;
 		}
 
 		auto PrepareWaterReflection_RenderThread(const FFullscreenGeometryResources& Geometry) -> std::optional<FPreparedWaterReflection>
@@ -102,12 +101,9 @@ namespace Durin
 			Out.Pipeline.BlendState = RHICreateBlendState({FRHIColorBlendState{
 				.bEnable = true, .SrcColorFactor = ERHIBlendFactor::One, .DstColorFactor = ERHIBlendFactor::One,
 				.ColorWriteMask = ERHIColorWriteMask::Red | ERHIColorWriteMask::Green | ERHIColorWriteMask::Blue}});
-			// A failed optional PSO must not fail the view's required preparation requests.
 			const auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Out.Pipeline);
 			if (!Request) return {};
 			const auto Status = Request->GetState();
-			if (Status == ERHIPipelineState::Pending && FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-				FRenderPipelinePreparationBatch::MarkResourcePending();
 			if (Status == ERHIPipelineState::Failed || Status == ERHIPipelineState::Canceled) return {};
 			return Out;
 		}

@@ -151,8 +151,7 @@ namespace Durin
             {
                 auto& [View, Prepared, Resolved] = Faces[Face];
                 if (!Meshes.PrepareResources_RenderThread(Commands, Prepared, Resolved)) return {};
-                const auto DrawCommands = Meshes.BindDrawCommands_RenderThread(Commands, &Scene, View, Prepared, Resolved,
-                    FStaticMeshRenderer::EGPUSceneBindingSource::RenderGraph);
+                const auto DrawCommands = Meshes.BindDrawCommands_RenderThread(Commands, &Scene, View, Prepared, Resolved);
                 if (!DrawCommands.IsComplete()) return {};
                 AdmitStaticMeshDraws(Prepared, Resolved);
                 if (!RendererPrivate::SetupMeshDrawCommands(Commands, Prepared, Resolved, false, &Graph)) return {};
@@ -264,8 +263,6 @@ namespace Durin
         State->PipelineInitializer = Initializer;
         if (!State->Sampler) State->Sampler = RHICreateSampler(FRHISamplerDesc::LinearClamp());
         if (!State->Sampler) return ERenderResourceAvailability::Failed;
-        if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines()
-            && !FRenderPipelinePreparationBatch::PrecacheComputePipeline(State->PipelineInitializer, "SkyLightingCompute")) return ERenderResourceAvailability::Failed;
 		return ERenderResourceAvailability::Ready;
 	}
 

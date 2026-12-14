@@ -4,7 +4,7 @@ Summary: Define asynchronous Renderer readiness, asset/shader preparation errors
 
 Modules: RenderCore, Renderer, RHI, VulkanRHI, TextureEditor
 
-Last reviewed: 2026-11-20
+Last reviewed: 2026-12-14
 
 ## Required-Success Native Construction
 
@@ -217,24 +217,17 @@ the explicit native creation factories.
 Resource factories return exactly one owned result: Pending, Canceled, payload or
 error. A tagged union prevents empty or contradictory result combinations.
 
-With Core running, production fixed graphics/compute and static-mesh PSO
-factories use `FRenderPipelinePreparationScope` inside their owning slot. Logical
-resource preparation before consuming passes is the prewarm trigger. A slot
-retains normalized shared cache identities across attempts without a key-count
-or metadata-size admission cap. Precache and drawing share the same compilation;
-resetting a slot releases its handle without canceling queued or active creation.
-CPU preparation retries on later preparation without a failure diagnostic or a
-synchronous wait in the factory. Accepted native PSOs
-publish cached handles before compilation completes. Scene preparation collects
-these handles explicitly at each resource phase, including ready cache hits,
-and the caller-owned view request observes native completion without revisiting
-resolved phases. Normal drawing records required PSO waits at acquisition.
-Resource-phase batches collect shared dependencies without joining compilation.
-CPU preparation and admission errors remain owned by their slots. View
-observations have no artificial handle-count admission limit.
-Multi-PSO metadata publishes after all handles are accepted, while explicit
-prewarm readiness requires native completion. Request ownership, cancellation
-and invalidation follow [load preparation](LoadPreparation.md#scene-resource-readiness).
+Resource slots use `FRenderPipelinePreparationScope` to track pending CPU
+dependencies while resolving the current draw. The slot retries when a dependency
+changes or its generation is invalidated. Pending work does not consume a failure
+retry or require a synchronous compiler wait.
+
+Component precaching and draw-time acquisition share the pipeline cache.
+An accepted native PSO can publish its handle before compilation finishes.
+Recording a draw attaches the dependency to the command list. The RHI executor
+waits before replaying the commands that consume it. See
+[load preparation](LoadPreparation.md#scene-resource-readiness).
+
 A slot invalidates its previous payload before attempting the requested generation;
 neither Pending nor Failed returns an earlier shader/PSO/binding version.
 Generation changes release obsolete cache identities. Late results may populate
@@ -363,8 +356,8 @@ Renderer owns these development commands:
 
 Console callbacks enqueue one render command. Views submitted before that
 command retain the old generation; later views observe the new one. Resource
-preparation remains demand-driven on the rendering thread; pipeline requests
-finish asynchronously and are consumed on a later preparation attempt.
+resolution remains demand-driven on the rendering thread. Later draws can
+reuse completed shader and pipeline work.
 New failures and changed fingerprints produce one diagnostic, and successful
 retry reports one recovery transition.
 

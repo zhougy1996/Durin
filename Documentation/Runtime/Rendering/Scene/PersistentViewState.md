@@ -55,8 +55,10 @@ Resource preparation only reads that sequence; it does not begin a candidate.
 `Begin` does not change published state. Cloud reconstruction publishes both
 after successfully recording its commands. Later cloud composition, translucency,
 post-process, or presentation failure does not revoke that publication.
-The outer scope calls `Abort` only to recycle unfinished candidates. A candidate
-with no texture or explicit clear cannot advance camera metadata alone.
+The pass calls `Publish` with the completed texture or an explicit null texture
+for a spatial-only result. The outer scope calls `Abort` to discard any
+unpublished camera metadata. Skipping reconstruction leaves the previous
+texture, camera, and sequence intact.
 
 Cloud history rejects first use, explicit camera cuts, scene/output/viewport/
 projection/depth changes, inactivity, device/manual invalidation, and interleaved
@@ -71,6 +73,12 @@ and compatibility are rechecked when they next run. Future temporal features
 own their own paired resources, metadata, compatibility, and publication point.
 
 ## Main-view occlusion history
+
+During InitViews, the renderer reserves each persistent view state before
+visibility collection and releases it on every exit from family execution.
+Interleaved draws run statelessly and leave the active view's HZB untouched.
+Cloud publication does not release the reservation. Resource preparation
+only reads the cloud sequence and never reserves the view.
 
 Occlusion history is enabled by default for eligible persistent main views.
 The level viewport's **Occlusion Culling** setting is under
@@ -111,9 +119,11 @@ rejects the draw.
 Switching device generations drops the entire feedback ring.
 
 The scene maintains each primitive's occlusion eligibility and world-space
-occlusion bounds. Eligibility comes from the proxy's `CanBeOccluded()` and
-is refreshed before visibility when scene publications make it dirty. The
-ordinary static mesh proxy checks opaque depth eligibility only for slots
+occlusion bounds. Before HZB testing, the scene evaluates `CanBeOccluded()`
+for newly appended primitives in one batch and stores the result in
+`PrimitiveFlagsCompact`. Moving an unevaluated entry into the evaluated
+prefix restarts the batch at that slot. Material or geometry invalidation
+requests a full refresh. The ordinary static mesh proxy checks opaque depth eligibility only for slots
 referenced by published LOD sections. An unsupported candidate keeps the
 whole view on frustum admission because unsupported geometry can contribute
 depth that changes independently. The occlusion tester consumes the scene's

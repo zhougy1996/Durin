@@ -1,3 +1,4 @@
+#include "../../SceneViewWarmup.h"
 #include "RenderGraphAssertionTestSupport.h"
 #include "PreDisplayReadbackTestSupport.h"
 #include "GBufferReadbackTestSupport.h"
@@ -143,7 +144,6 @@ namespace
 	void CaptureReadyShadowFrame(Durin::FRendererModule& Renderer, TCapture Capture, std::optional<uint64> FrameNumber = {})
 	{
 		using namespace Durin;
-		const auto Preparation = FRenderResourcePreparation::Create();
 		ERenderViewResult Result = ERenderViewResult::RendererResourcesPending;
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 		do
@@ -155,14 +155,8 @@ namespace
 				Commands.GetExecutor().SubmitBeginFrame();
 				Renderer.BeginFrame_RenderThread(Commands);
 				Capture(Commands, [&](FSceneViewFamily Family, FRHITexture* Target, std::shared_ptr<const FRDGCapture>* OutGraph = nullptr) {
-					const auto& GPUScene = *static_cast<FScene*>(Family.Scene)->GPUScene;
-					const auto Before = GPUScene.GetStatistics();
-					const auto State = Renderer.PrepareViewFamilyResources(Commands, Family, Target, Preparation).State;
-					const auto After = GPUScene.GetStatistics();
-					EXPECT_EQ(After.UploadBytes, Before.UploadBytes);
-					EXPECT_EQ(After.InstanceIdUploadBytes, Before.InstanceIdUploadBytes);
-					EXPECT_EQ(After.InstanceIdBufferReuses, Before.InstanceIdBufferReuses);
-					if (State == ERenderResourcePreparationState::Ready)
+					const auto State = Durin::Tests::WarmupView(Renderer, Commands, Family, Target);
+					if (State == ERenderViewResult::Success)
 					{
 						Family.bCaptureGraph = OutGraph != nullptr;
 						const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Target);
@@ -170,8 +164,7 @@ namespace
 						if (OutGraph) *OutGraph = Outcome.GraphCapture;
 					}
 					else
-						Result = State == ERenderResourcePreparationState::Pending
-							? ERenderViewResult::RendererResourcesPending : ERenderViewResult::RendererResourcesUnavailable;
+						Result = State;
 					return Result == ERenderViewResult::Success;
 				});
 				Commands.GetExecutor().SubmitEndFrame();
@@ -295,7 +288,7 @@ namespace
 	std::vector<Durin::FGPUTimingQueryRHIRef>* GPreparationTimingQueries = nullptr;
 	auto CapturePreparationTiming(const Durin::FGPUTimingQueryRHIRef& Query) -> void
 	{
-		if (GPreparationTimingQueries) GPreparationTimingQueries->push_back(Query);
+		if (!Durin::Tests::GQualificationWarmup && GPreparationTimingQueries) GPreparationTimingQueries->push_back(Query);
 	}
 
 	auto MakeBoxRenderData() -> std::unique_ptr<Durin::FStaticMeshRenderData>
@@ -1582,7 +1575,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		uint64 FrameNumber = 0;
 		EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate&) { FrameNumber = GRenderFrameCounterRenderThread; });
 		FlushRenderingCommands();
-		auto Frame = [&](bool bWarmupWithoutHistory = false) {
+		auto Frame = [&]() {
 			FByteBuffer Pixels;
 			CaptureReadyShadowFrame(Renderer, [&](FRHICommandListImmediate& Commands, const auto& RenderReady) {
 				const auto Target = GDynamicRHI->RHICreateTexture(Commands,
@@ -1602,13 +1595,6 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 					ReceiverPresent = std::ranges::find(MainPrimitiveIds, 2u) != MainPrimitiveIds.end();
 					CasterPresent = Plan.GetMainShadow() && std::ranges::any_of(Plan.GetMainShadow()->StaticMeshes, ContainsReceiver);
 				};
-				if (bWarmupWithoutHistory)
-				{
-					auto WarmupOptions = Options;
-					WarmupOptions.bEnableOcclusionHistory = false;
-					Renderer.PrepareViewFamilyResources(Commands, FSceneViewFamily(Scene, View, WarmupOptions),
-						Target, FRenderResourcePreparation::Create());
-				}
 				Durin::FSceneViewFamily Family(Scene, View, Options);
 				Capture.AttachTo(Family);
 				if (RenderReady(std::move(Family), Target))
@@ -1650,7 +1636,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		ASSERT_TRUE(RequireReadyHistory());
 		EXPECT_EQ(GLastTelemetry.DirectionalShadow.ShadowSuccessfulDraws, ShadowDraws);
 		EXPECT_TRUE(CasterPresent);
-		EXPECT_EQ(Frame(true), Reference);
+		EXPECT_EQ(Frame(), Reference);
 		EXPECT_EQ(GLastTelemetry.Visibility.OcclusionCulledPrimitives, 1u);
 		EXPECT_FALSE(ReceiverPresent);
 		EXPECT_TRUE(CasterPresent);

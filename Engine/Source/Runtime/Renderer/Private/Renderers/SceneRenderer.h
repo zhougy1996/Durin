@@ -18,8 +18,6 @@ namespace Durin
 {
 	class FScene;
 	struct FRendererResources;
-	class FSceneViewState;
-	struct FViewResourcePreparation;
 
 	// One submission owns all prepared views and their shared graph textures.
 	class FSceneRenderer final
@@ -30,7 +28,6 @@ namespace Durin
 		auto operator=(const FSceneRenderer&) -> FSceneRenderer& = delete;
 		FSceneRenderer(FSceneRenderer&&) = delete;
 		auto operator=(FSceneRenderer&&) -> FSceneRenderer& = delete;
-		auto PrepareFamilyResources(FRHICommandListImmediate& Commands, FViewResourcePreparation& Demand) -> ERenderViewResult;
 		auto ExecuteFamily(FRHICommandListImmediate& Commands) -> FSceneViewFamilyResult;
 		// Authors the staged graph for the prepared views.
 		RENDERER_API auto Render(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FInstanceCullingManager& InstanceCullingManager) -> bool;
@@ -54,7 +51,6 @@ namespace Durin
 		auto AddOutputPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& View) -> void;
 		auto PrepareGraphResources(FRDGBuilder& Graph, FViewInfo& View) -> void;
 
-		struct FHistoryCandidates;
 		RENDERER_API void PrepareFamilyLights();
 		void ComputeLightVisibility();
 		void GatherAndSortLights(FSortedLightSetSceneInfo& OutSortedLights) const;
@@ -62,26 +58,26 @@ namespace Durin
 		auto InitFamilyLayout() -> ERenderViewResult;
 		auto UpdateStaticMeshDrawCommands(FRHICommandListImmediate& Commands) -> void;
 		auto InitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
-			FHistoryCandidates& Histories, FInstanceCullingResources& CullingResources, FInstanceCullingManager& InstanceCullingManager) -> ERenderViewResult;
+			FInstanceCullingResources& CullingResources, FInstanceCullingManager& InstanceCullingManager) -> ERenderViewResult;
 		auto CollectViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& ViewInfo,
-			FSceneViewStatistics* Statistics, FViewResourcePreparation& Preparation, bool bPrepareOnly) -> ERenderViewResult;
+			FSceneViewStatistics* Statistics) -> ERenderViewResult;
 		static auto FinishShadowCascade(FViewInfo& View, FPreparedDirectionalShadow& Shadow, uint32 Index, size_t WorkIndex) -> void;
 		auto CollectViewGPUScene(FViewInfo& View) -> ERenderViewResult;
 		auto ResolveViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& View,
-			FViewResourcePreparation& Preparation, FInstanceCullingResources& CullingResources, bool bPrepareOnly) -> ERenderViewResult;
+			FInstanceCullingResources& CullingResources) -> ERenderViewResult;
 		auto SetupMeshDrawCommands(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& ViewInfo) -> ERenderViewResult;
 		auto FinishViews(FSceneViewFamilyResult& Result) -> void;
-		auto SelectViewState_RenderThread(FViewInfo& ViewInfo) -> void;
+		auto BeginViewSubmission_RenderThread(FViewInfo& ViewInfo) -> void;
 		auto BeginTemporalState_RenderThread(FViewInfo& ViewInfo) -> void;
 		auto PrepareFeatureResources_RenderThread(FRHICommandListImmediate& CommandList, FViewInfo& ViewInfo,
-			FViewResourcePreparation& Preparation, FInstanceCullingResources& CullingResources, bool bPrepareOnly) -> ERenderViewResult;
+			FInstanceCullingResources& CullingResources) -> ERenderViewResult;
 		auto PrepareView_RenderThread(
 			FRHICommandListImmediate& CommandList,
-			FViewInfo& ViewInfo, FSceneViewState* DrawViewState
+			FViewInfo& ViewInfo
 		) -> std::expected<FSceneRenderPlan, ERenderViewResult>;
 		auto ResolveSceneRenderResources_RenderThread(
 			FRHICommandListImmediate& CommandList,
-			FViewInfo& ViewInfo, FViewResourcePreparation& Preparation, bool bPrepareOnly
+			FViewInfo& ViewInfo
 		) -> ERenderViewResult;
 		auto BuildPerViewPipelineState(const FViewInfo& View) const -> FPerViewPipelineState;
 		auto ExecuteGraph_RenderThread(

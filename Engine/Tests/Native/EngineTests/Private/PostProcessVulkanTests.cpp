@@ -1,3 +1,4 @@
+#include "../../SceneViewWarmup.h"
 #include <gtest/gtest.h>
 #include "Tasks/TaskScheduler.h"
 
@@ -72,7 +73,7 @@ namespace Durin
 			bool Bloom = false, float Brightness = 0.0f, FRDGCapture* Capture = nullptr,
 			EBloomResolution BloomResolution = EBloomResolution::Half) {
 			FTextureRHIRef Output;
-			const auto Preparation = FRenderResourcePreparation::Create();
+			auto State = ERenderViewResult::RendererResourcesPending;
 			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 			do
 			{
@@ -91,16 +92,14 @@ namespace Durin
 					View.Settings.PostProcess.bEnableFXAA = FXAA;
 					View.Settings.PostProcess.bEnableBloom = Bloom;
 					View.Settings.PostProcess.BloomResolution = BloomResolution;
-					const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
-					Renderer.PrepareViewFamilyResources(Commands, Durin::FSceneViewFamily(Scene.get(), View), Output, Preparation);
-					EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
+					State = Durin::Tests::WarmupView(Renderer, Commands, Durin::FSceneViewFamily(Scene.get(), View), Output);
 					Commands.GetExecutor().SubmitEndFrame();
 				});
 				FlushRenderingCommands();
-				if (Preparation.GetProgress().State != ERenderResourcePreparationState::Pending) break;
+				if (State != ERenderViewResult::RendererResourcesPending) break;
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			} while (std::chrono::steady_clock::now() < Deadline);
-			EXPECT_EQ(Preparation.GetProgress().State, ERenderResourcePreparationState::Ready);
+			EXPECT_EQ(State, ERenderViewResult::Success);
 			if (Pixels)
 			{
 				EnqueueRenderCommand("DrawPostProcess", [&](FRHICommandListImmediate& Commands) {

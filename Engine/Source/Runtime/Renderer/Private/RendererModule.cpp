@@ -88,7 +88,6 @@ namespace Durin
 				RendererPrivate::FCachedMeshDrawCommandStorage::InvalidateMeshPreparationForAllResources(true);
 			Resources.PreparationConfigRenderThread = Config;
 			State->MaterialPSORequests.InvalidateOutdatedPreparationConfigs();
-			Resources.PreparationOwners.clear();
 			Resources.ViewStates.InvalidateAll(ESceneViewDiscontinuity::ManualInvalidation);
 		});
 		return true;
@@ -107,8 +106,7 @@ namespace Durin
 		CheckRenderingThread();
 		if (!State) return;
 		auto& Resources = State->Resources;
-		if (GetGlobalShaderMap().ProcessCompilationResults_RenderThread())
-			Resources.PreparationOwners.clear();
+		(void)GetGlobalShaderMap().ProcessCompilationResults_RenderThread();
 		Resources.Retirement.Collect();
 		State->MaterialPSORequests.Pump([&Resources](const auto& Params, auto& Collection, auto& Initializers) {
 			// A game-thread request can precede its ordered configuration update.
@@ -189,7 +187,6 @@ namespace Durin
 #if PSO_PRECACHING_VALIDATE
 				PSOPrecacheValidation::Clear();
 #endif
-				Resources.PreparationOwners.clear();
 				Resources.ReleaseDeviceResources_RenderThread();
 				Resources.Retirement.Shutdown(Commands);
 				Resources.Coordinator.ReleaseResources_RenderThread();
@@ -223,7 +220,6 @@ namespace Durin
 #if PSO_PRECACHING_VALIDATE
 		PSOPrecacheValidation::Clear();
 #endif
-		Resources.PreparationOwners.clear();
 		if (Cause == ERendererResourceInvalidationCause::Device)
 			Resources.ViewStates.InvalidateAll(
 				ESceneViewDiscontinuity::DeviceInvalidation
@@ -352,24 +348,6 @@ namespace Durin
 				Renderer->ViewStates.InvalidateAll(ESceneViewDiscontinuity::ManualInvalidation);
 			}
 		);
-	}
-
-	auto FRendererModule::PrepareViewFamilyResources(FRHICommandListImmediate& CommandList,
-		const FSceneViewFamily& Family, FRHITexture* Output, const FRenderResourcePreparation& Preparation) -> FRenderResourcePreparationProgress
-	{
-		if (!Preparation.NeedsPreparation()) return Preparation.GetProgress();
-		CheckRenderingThread();
-		auto* Scene = dynamic_cast<FScene*>(Family.Scene);
-		if (!State || !Scene || Family.GetViews().empty() || !Output || !GDynamicRHI)
-		{
-			Preparation.Retire_RenderThread(ERenderResourcePreparationState::Failed);
-			return Preparation.GetProgress();
-		}
-		std::vector<std::shared_ptr<FPipelineState>> Requests;
-		FViewResourcePreparation Demand{&Requests};
-		Demand.ObserveDraw(FSceneRenderer(State->Resources, Family, *Output).PrepareFamilyResources(CommandList, Demand));
-		State->Resources.CompleteViewPreparation(Scene, Preparation, Demand.Descriptions, std::move(Requests));
-		return Preparation.GetProgress();
 	}
 
 	auto FRendererModule::RenderViewFamily_RenderThread(FRHICommandListImmediate& Commands,

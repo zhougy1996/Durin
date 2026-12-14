@@ -29,83 +29,35 @@ namespace Durin
 			   && CommittedTexture->GetSizeY() == Height;
 	}
 
-	auto FVolumetricCloudViewHistory::SetPending(FTextureRHIRef Texture, uint64 PolicyKey, uint64 CloudKey) -> void
-	{
-		PendingTexture = std::move(Texture);
-		PendingPolicyKey = PolicyKey;
-		PendingCloudKey = CloudKey;
-		bPendingClear = false;
-	}
-
-	auto FVolumetricCloudViewHistory::SetPendingClear(
-		uint64 PolicyKey, uint64 CloudKey
-	) -> void
-	{
-		PendingTexture = nullptr;
-		PendingPolicyKey = PolicyKey;
-		PendingCloudKey = CloudKey;
-		bPendingClear = true;
-	}
-
-	auto FVolumetricCloudViewHistory::Commit() -> void
+	auto FVolumetricCloudViewHistory::Publish(FTextureRHIRef Texture, uint64 PolicyKey, uint64 CloudKey) -> void
 	{
 		check(IsInRenderingThread());
-		check(bSubmissionActive);
 		check(Pending.has_value());
-		if (PendingTexture == nullptr && !bPendingClear)
-		{
-			Abort();
-			return;
-		}
 		Committed = std::move(Pending);
+		Pending.reset();
 		LastSuccessfulRenderFrame = PendingRenderFrame;
-		PendingRenderFrame = 0;
 		PendingInvalidation = ESceneViewDiscontinuity::None;
 		if (SuccessfulSequence != std::numeric_limits<uint64>::max())
 			++SuccessfulSequence;
-		bSubmissionActive = false;
-		if (bPendingClear)
-		{
-			CommittedTexture = nullptr;
-			SpareTexture = nullptr;
-			CommittedPolicyKey = PendingPolicyKey;
-			CommittedCloudKey = PendingCloudKey;
-		}
-		else if (PendingTexture != nullptr)
-		{
-			SpareTexture = std::move(CommittedTexture);
-			CommittedTexture = std::move(PendingTexture);
-			CommittedPolicyKey = PendingPolicyKey;
-			CommittedCloudKey = PendingCloudKey;
-		}
-		PendingPolicyKey = 0;
-		PendingCloudKey = 0;
-		bPendingClear = false;
+		if (Texture) SpareTexture = std::move(CommittedTexture);
+		else SpareTexture = nullptr;
+		CommittedTexture = std::move(Texture);
+		CommittedPolicyKey = PolicyKey;
+		CommittedCloudKey = CloudKey;
 	}
 
 	auto FVolumetricCloudViewHistory::Abort() -> void
 	{
 		check(IsInRenderingThread());
 		Pending.reset();
-		PendingRenderFrame = 0;
-		bSubmissionActive = false;
-		if (PendingTexture != nullptr)
-			SpareTexture = std::move(PendingTexture);
-		PendingPolicyKey = 0;
-		PendingCloudKey = 0;
-		bPendingClear = false;
 	}
 
 	auto FVolumetricCloudViewHistory::Reset() -> void
 	{
 		CommittedPolicyKey = 0;
 		CommittedCloudKey = 0;
-		PendingPolicyKey = 0;
-		PendingCloudKey = 0;
 		CommittedTexture = nullptr;
-		PendingTexture = nullptr;
 		SpareTexture = nullptr;
-		bPendingClear = false;
 	}
 
 	auto FVolumetricCloudViewHistory::GetRetainedBytes() const -> uint64
@@ -113,7 +65,7 @@ namespace Durin
 		auto Bytes = [](const FTextureRHIRef& Texture) -> uint64 {
 			return Texture != nullptr ? static_cast<uint64>(Texture->GetSizeX()) * Texture->GetSizeY() * 8ull : 0;
 		};
-		return Bytes(CommittedTexture) + Bytes(PendingTexture) + Bytes(SpareTexture);
+		return Bytes(CommittedTexture) + Bytes(SpareTexture);
 	}
 
 	auto FVolumetricCloudViewHistory::Begin(
@@ -128,14 +80,13 @@ namespace Durin
 		Context.OutputHeight = Current.OutputHeight;
 		Context.RenderFrame = RenderFrame;
 		Context.SuccessfulSequence = SuccessfulSequence;
-		if (bSubmissionActive)
+		if (IsSubmissionActive())
 		{
 			Context.Discontinuities =
 				ESceneViewDiscontinuity::DuplicateSubmission;
 			return Context;
 		}
 
-		bSubmissionActive = true;
 		Pending = Current;
 		PendingRenderFrame = RenderFrame;
 		if (bDiscardHistory)
@@ -177,12 +128,6 @@ namespace Durin
 
 		Context.bHistoryValid = Committed.has_value()
 								&& !IsHistoryInvalidating(Context.Discontinuities);
-		if (!Context.bHistoryValid)
-		{
-			// Keep the old texture until a replacement or clear is published.
-			// A failed cloud reconstruction must not advance its camera metadata.
-			SetPendingClear(0, 0);
-		}
 		return Context;
 	}
 

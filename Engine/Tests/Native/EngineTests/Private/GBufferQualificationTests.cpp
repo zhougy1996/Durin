@@ -97,12 +97,12 @@ namespace
 	std::vector<uint32>* GGraphBatchCounts = nullptr;
 	auto CaptureGraphAuthoring(uint64 Nanoseconds) -> void
 	{
-		if (GGraphAuthoringDurations) GGraphAuthoringDurations->push_back(Nanoseconds);
+		if (!Durin::Tests::GQualificationWarmup && GGraphAuthoringDurations) GGraphAuthoringDurations->push_back(Nanoseconds);
 	}
 	auto CaptureGraphCPU(const Durin::FRDGStatistics& Statistics, uint32 SubmissionBatches) -> void
 	{
-		if (GGraphCPUStatistics) GGraphCPUStatistics->push_back(Statistics);
-		if (GGraphBatchCounts) GGraphBatchCounts->push_back(SubmissionBatches);
+		if (!Durin::Tests::GQualificationWarmup && GGraphCPUStatistics) GGraphCPUStatistics->push_back(Statistics);
+		if (!Durin::Tests::GQualificationWarmup && GGraphBatchCounts) GGraphBatchCounts->push_back(SubmissionBatches);
 	}
 
 	class FGBufferQualificationEnvironment final : public testing::Environment
@@ -234,59 +234,59 @@ namespace
 
 	auto CaptureGBufferTiming(const Durin::FGPUTimingQueryRHIRef& Query) -> void
 	{
-		if (GGBufferTimingQueries != nullptr)
+		if (!Durin::Tests::GQualificationWarmup && GGBufferTimingQueries)
 			GGBufferTimingQueries->push_back(Query);
 	}
 
 	auto CaptureGPUCullingTiming(
 		const Durin::FGPUTimingQueryRHIRef& Query) -> void
 	{
-		if (GGPUCullingTimingQueries != nullptr)
+		if (!Durin::Tests::GQualificationWarmup && GGPUCullingTimingQueries)
 			GGPUCullingTimingQueries->push_back(Query);
 	}
 
 	auto CaptureSceneTiming(const Durin::FGPUTimingQueryRHIRef& Query) -> void
 	{
-		if (GSceneTimingQueries != nullptr)
+		if (!Durin::Tests::GQualificationWarmup && GSceneTimingQueries)
 			GSceneTimingQueries->push_back(Query);
 	}
 
 	auto CaptureDeferredTiming(const Durin::FGPUTimingQueryRHIRef& Query) -> void
 	{
-		if (GDeferredTimingQueries != nullptr)
+		if (!Durin::Tests::GQualificationWarmup && GDeferredTimingQueries)
 			GDeferredTimingQueries->push_back(Query);
 	}
 
 	auto CaptureVolumetricCloudTiming(
 		const Durin::FGPUTimingQueryRHIRef& Query) -> void
 	{
-		if (GVolumetricCloudTimingQueries != nullptr)
+		if (!Durin::Tests::GQualificationWarmup && GVolumetricCloudTimingQueries)
 			GVolumetricCloudTimingQueries->push_back(Query);
 	}
 
 	auto CaptureSortedTranslucencyTiming(
 		const Durin::FGPUTimingQueryRHIRef& Query) -> void
 	{
-		if (GSortedTranslucencyTimingQueries != nullptr)
+		if (!Durin::Tests::GQualificationWarmup && GSortedTranslucencyTimingQueries)
 			GSortedTranslucencyTimingQueries->push_back(Query);
 	}
 
 	auto CapturePostProcessTiming(const Durin::FGPUTimingQueryRHIRef& Query) -> void
 	{
-		if (GPostProcessTimingQueries != nullptr)
+		if (!Durin::Tests::GQualificationWarmup && GPostProcessTimingQueries)
 			GPostProcessTimingQueries->push_back(Query);
 	}
 
 	auto CaptureShadowTiming(const Durin::FGPUTimingQueryRHIRef& Query) -> void
 	{
-		if (GShadowTimingQueries != nullptr)
+		if (!Durin::Tests::GQualificationWarmup && GShadowTimingQueries)
 			GShadowTimingQueries->push_back(Query);
 	}
 
 	auto CaptureContactTiming(const Durin::FGPUTimingQueryRHIRef& Query,
 		Durin::ContactShadow::ERoute Route) -> void
 	{
-		if (GContactTimingQueries != nullptr && Route == GExpectedContactRoute)
+		if (!Durin::Tests::GQualificationWarmup && GContactTimingQueries && Route == GExpectedContactRoute)
 			GContactTimingQueries->push_back(Query);
 	}
 
@@ -294,7 +294,7 @@ namespace
 		const Durin::FGPUTimingQueryRHIRef& Query
 	) -> void
 	{
-		if (GGroundTruthAmbientOcclusionTimingQueries != nullptr)
+		if (!Durin::Tests::GQualificationWarmup && GGroundTruthAmbientOcclusionTimingQueries)
 			GGroundTruthAmbientOcclusionTimingQueries->push_back(Query);
 	}
 
@@ -302,21 +302,21 @@ namespace
 		const Durin::FGPUTimingQueryRHIRef& Query
 	) -> void
 	{
-		if (GGroundTruthAmbientOcclusionFilterTimingQueries != nullptr)
+		if (!Durin::Tests::GQualificationWarmup && GGroundTruthAmbientOcclusionFilterTimingQueries)
 			GGroundTruthAmbientOcclusionFilterTimingQueries->push_back(Query);
 	}
 
 	auto CaptureGroundTruthAmbientOcclusionResolveTiming(
 		const Durin::FGPUTimingQueryRHIRef& Query) -> void
 	{
-		if (GGroundTruthAmbientOcclusionResolveTimingQueries != nullptr)
+		if (!Durin::Tests::GQualificationWarmup && GGroundTruthAmbientOcclusionResolveTimingQueries)
 			GGroundTruthAmbientOcclusionResolveTimingQueries->push_back(Query);
 	}
 
 	auto CaptureGroundTruthAmbientOcclusionFeatureTiming(
 		const Durin::FGPUTimingQueryRHIRef& Query) -> void
 	{
-		if (GGroundTruthAmbientOcclusionFeatureTimingQueries != nullptr)
+		if (!Durin::Tests::GQualificationWarmup && GGroundTruthAmbientOcclusionFeatureTimingQueries)
 			GGroundTruthAmbientOcclusionFeatureTimingQueries->push_back(Query);
 	}
 

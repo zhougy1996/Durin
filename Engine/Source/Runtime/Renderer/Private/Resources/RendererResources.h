@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "RDG/RDGDefinitions.h"
-#include "RenderResourcePreparation.h"
 
 #include "Renderers/StaticMeshRenderPreparation.h"
 
@@ -42,14 +41,8 @@ namespace Durin
 		auto GetWaterData(FRDGBuilder& Graph, const FScene* Scene) const -> FRDGBufferSRVRef;
 		auto UpdateSkyLighting_RenderThread(FRHICommandListImmediate& Commands, FScene& Scene) -> void;
 		auto GetPreparationConfig_RenderThread(ERHIFeatureLevel FeatureLevel) const -> FSceneRenderPreparationConfig;
-		auto CompleteViewPreparation(FScene* Scene, const FRenderResourcePreparation& Preparation,
-			ERenderResourcePreparationState Result, std::vector<std::shared_ptr<FPipelineState>> Requests) -> void;
-
 		std::unordered_set<FScene*> PendingSkyScenes;
 		std::function<void(FGPUTimingQueryRHIRef)> ViewGPUTimingSink;
-		// Scene lifetime tokens invalidate observations without retaining requests or
-		// their PSOs. Request handles belong to viewports and capture owners.
-		std::unordered_map<FScene*, std::shared_ptr<const void>> PreparationOwners;
 		FSceneRenderPreparationConfig PreparationConfigRenderThread;
 		FRendererResourceCoordinator Coordinator;
 		FRendererRDGAllocator RDGAllocator;

@@ -82,20 +82,13 @@ namespace Durin
 			bool bBindingsReady;
 			auto IsComplete() const -> bool { return Uniforms == EUniformPreparation::Complete && bBindingsReady; }
 		};
-		auto CheckDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene, const FSceneView& View,
-			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved)
-			-> FCommandPreparationResult;
-		enum class EGPUSceneBindingSource : uint8 { RenderGraph, Native };
 		auto BindDrawCommands_RenderThread(FRHICommandListImmediate& Commands, FScene* Scene, const FSceneView& View,
-			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved, EGPUSceneBindingSource BindingSource)
+			const FPreparedStaticMeshView& Prepared, FResolvedStaticMeshView& Resolved)
 			-> FCommandPreparationResult;
 
 	private:
-		auto CheckDrawResources_RenderThread(FRHICommandListImmediate& Commands,
-			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView) -> bool;
 		auto BindDrawPasses_RenderThread(FRHICommandListImmediate& Commands,
-			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView,
-			EGPUSceneBindingSource BindingSource) -> bool;
+			const FPreparedStaticMeshView& PreparedView, FResolvedStaticMeshView& ResolvedView) -> bool;
 		auto PrepareUniforms_RenderThread(FRHICommandListImmediate& CommandList,
 			FScene* Scene, const FSceneView& View, const FPreparedStaticMeshView& PreparedView,
 			FResolvedStaticMeshView& ResolvedView) -> EUniformPreparation;

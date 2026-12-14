@@ -86,7 +86,7 @@ namespace Durin
 	};
 
 	// Cloud-owned texture and camera history. Publish after cloud reconstruction;
-	// later view failures cannot revoke it. Unfinished candidates remain reusable.
+	// later view failures cannot revoke it. Only camera metadata is staged.
 	struct FVolumetricCloudViewHistory
 	{
 		RENDERER_API auto Begin(
@@ -96,23 +96,16 @@ namespace Durin
 		) -> FSceneViewTemporalContext;
 		RENDERER_API auto Invalidate(ESceneViewDiscontinuity Cause) -> void;
 		auto GetSuccessfulSequence() const -> uint64 { return SuccessfulSequence; }
-		auto IsSubmissionActive() const -> bool { return bSubmissionActive; }
+		auto IsSubmissionActive() const -> bool { return Pending.has_value(); }
 
 		uint64 CommittedPolicyKey = 0;
 		uint64 CommittedCloudKey = 0;
-		uint64 PendingPolicyKey = 0;
-		uint64 PendingCloudKey = 0;
 		FTextureRHIRef CommittedTexture;
-		FTextureRHIRef PendingTexture;
 		FTextureRHIRef SpareTexture;
-		bool bPendingClear = false;
 
 		[[nodiscard]] RENDERER_API auto CanReproject(uint64 PolicyKey, uint64 CloudKey, uint32 Width, uint32 Height) const -> bool;
-		RENDERER_API auto SetPending(FTextureRHIRef Texture, uint64 PolicyKey, uint64 CloudKey) -> void;
-		RENDERER_API auto SetPendingClear(
-			uint64 PolicyKey, uint64 CloudKey
-		) -> void;
-		RENDERER_API auto Commit() -> void;
+		// A null texture explicitly clears history after a successful spatial-only pass.
+		RENDERER_API auto Publish(FTextureRHIRef Texture, uint64 PolicyKey, uint64 CloudKey) -> void;
 		RENDERER_API auto Abort() -> void;
 		RENDERER_API auto Reset() -> void;
 		[[nodiscard]] RENDERER_API auto GetRetainedBytes() const -> uint64;
@@ -125,13 +118,21 @@ namespace Durin
 		uint64 SuccessfulSequence = 0;
 		ESceneViewDiscontinuity PendingInvalidation =
 			ESceneViewDiscontinuity::None;
-		bool bSubmissionActive = false;
 	};
 
 	// Identity owns feature-local state; each feature publishes its own history.
 	class FSceneViewState
 	{
 	public:
+		// Held from visibility collection through graph execution, even without clouds.
+		auto TryBeginSubmission() -> bool { return !std::exchange(bSubmissionActive, true); }
+		auto EndSubmission() -> void
+		{
+			check(bSubmissionActive);
+			VolumetricCloudHistory.Abort();
+			bSubmissionActive = false;
+		}
+
 		auto Invalidate(ESceneViewDiscontinuity Cause) -> void
 		{
 			VolumetricCloudHistory.Invalidate(Cause);
@@ -146,6 +147,7 @@ namespace Durin
 		FHZBOcclusionTester HZBOcclusionTester;
 
 	private:
+		bool bSubmissionActive = false;
 		FVolumetricCloudViewHistory VolumetricCloudHistory;
 	};
 

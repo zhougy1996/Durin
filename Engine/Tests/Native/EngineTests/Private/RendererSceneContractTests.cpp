@@ -756,28 +756,8 @@ namespace
 		}
 		auto InvalidateViewState(Durin::FSceneViewStateId) -> void override {}
 		auto InvalidateAllViewStates() -> void override {}
-		Durin::FMatrix PreparedClip{1.0};
-		Durin::FMatrix RenderedClip{1.0};
-		uint32 PrepareCount = 0;
-		uint32 RenderCount = 0;
 		auto RenderViewFamily_RenderThread(Durin::FRHICommandListImmediate&, const Durin::FSceneViewFamily& Family, Durin::FRHITexture*) -> Durin::FSceneViewFamilyResult override
 		{
-			const auto& View = Family.GetViews().front();
-			if (Family.GetViewPreparations)
-			{
-				Durin::FViewPreparationRequest Request{View, {}};
-				Family.GetViewPreparations(std::span(&Request, 1));
-				const auto& Preparation = Request.Handle;
-				if (Preparation.NeedsPreparation())
-				{
-					++PrepareCount;
-					PreparedClip = View.ViewProjectionMatrix;
-					Preparation.Complete_RenderThread(View.UnconstrainedViewRect.Width == 64 ? Durin::ERenderResourcePreparationState::Ready
-						: Durin::ERenderResourcePreparationState::Pending);
-				}
-			}
-			++RenderCount;
-			RenderedClip = Family.GetViews().front().ViewProjectionMatrix;
 			return {.Result = Durin::ERenderViewResult::Success};
 		}
 
@@ -894,15 +874,14 @@ TEST(FRendererSceneContractTests, CloudInitializationSeparatesShadowAndSpatialNe
 		View.Settings.VolumetricCloud.Quality = EVolumetricCloudQuality::Reference;
 		bool bHasCloudShadowLight = true;
 		FPreparedVolumetricCloud Cloud;
-		const auto Initialize = [&](bool bDeferred, FViewResourcePreparation& Demand) {
+		const auto Initialize = [&](bool bDeferred) {
 			return PrepareVolumetricCloudResources_RenderThread(Commands,
 				{.View = View, .Cloud = &Cloud, .bHasCloudShadowLight = bHasCloudShadowLight,
 				 .OutputExtent = {16, 8}, .bProductionDeferred = bDeferred},
-				Demand, Renderer, ShadowRenderer);
+				Renderer, ShadowRenderer);
 		};
 
-		FViewResourcePreparation Demand;
-		const auto ShadowOnly = Initialize(true, Demand);
+		const auto ShadowOnly = Initialize(true);
 		ASSERT_TRUE(ShadowOnly.Shadow);
 		EXPECT_EQ(ShadowOnly.Shadow->Route, FVolumetricCloudShadowRenderer::ERoute::FactorOne);
 		EXPECT_FALSE(ShadowOnly.Spatial);
@@ -910,15 +889,12 @@ TEST(FRendererSceneContractTests, CloudInitializationSeparatesShadowAndSpatialNe
 		const auto Density = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D(
 			"CloudInitializationDensity", 1, 1, EPixelFormat::RGBA8_UNORM));
 		Cloud.Textures.BaseDensity = Density.GetReference();
-		EXPECT_FALSE(Initialize(true, Demand).Spatial);
-		EXPECT_EQ(Demand.Descriptions, ERenderResourcePreparationState::Ready);
+		EXPECT_FALSE(Initialize(true).Spatial);
 
 		Cloud.Textures.DetailDensity = Density.GetReference();
-		FViewResourcePreparation ForwardDemand;
-		const auto Forward = Initialize(false, ForwardDemand);
+		const auto Forward = Initialize(false);
 		EXPECT_FALSE(Forward.Shadow);
 		EXPECT_FALSE(Forward.Spatial);
-		EXPECT_EQ(ForwardDemand.Descriptions, ERenderResourcePreparationState::Ready);
 	});
 	FlushRenderingCommands();
 }
@@ -1160,8 +1136,7 @@ TEST(FRendererSceneContractTests, ViewStateTransactionsPreserveLastSuccessfulFit
 					View, nullptr, 640, 360
 				);
 			Result->push_back(State->GetVolumetricCloudHistory().Begin(First, 1, false));
-			State->GetVolumetricCloudHistory().SetPendingClear(11, 1);
-			State->GetVolumetricCloudHistory().Commit();
+			State->GetVolumetricCloudHistory().Publish(nullptr, 11, 1);
 			HistoryPolicies->push_back(
 				State->GetVolumetricCloudHistory().CommittedPolicyKey
 			);
@@ -1169,21 +1144,19 @@ TEST(FRendererSceneContractTests, ViewStateTransactionsPreserveLastSuccessfulFit
 			Durin::FSceneViewTemporalMetadata Moved = First;
 			Moved.ViewProjectionMatrix[3][0] = 5.0;
 			Result->push_back(State->GetVolumetricCloudHistory().Begin(Moved, 2, false));
-			State->GetVolumetricCloudHistory().SetPendingClear(22, 1);
 			State->GetVolumetricCloudHistory().Abort();
 			HistoryPolicies->push_back(
 				State->GetVolumetricCloudHistory().CommittedPolicyKey
 			);
 
 			Result->push_back(State->GetVolumetricCloudHistory().Begin(Moved, 3, false));
-			State->GetVolumetricCloudHistory().SetPendingClear(33, 1);
-			State->GetVolumetricCloudHistory().Commit();
+			State->GetVolumetricCloudHistory().Publish(nullptr, 33, 1);
 			HistoryPolicies->push_back(
 				State->GetVolumetricCloudHistory().CommittedPolicyKey
 			);
 
 			(void)State->GetVolumetricCloudHistory().Begin(Moved, 4, false);
-			State->GetVolumetricCloudHistory().Commit();
+			State->GetVolumetricCloudHistory().Abort();
 			HistoryPolicies->push_back(
 				State->GetVolumetricCloudHistory().CommittedPolicyKey
 			);
@@ -1259,19 +1232,16 @@ TEST(FRendererSceneContractTests, VolumetricCloudHistoryPublishesIndependentlyAn
 				View, nullptr, 640, 360
 			);
 			(void)State.GetVolumetricCloudHistory().Begin(Metadata, 1, false);
-			State.GetVolumetricCloudHistory().SetPendingClear(11, 101);
-			State.GetVolumetricCloudHistory().Commit();
+			State.GetVolumetricCloudHistory().Publish(nullptr, 11, 101);
 			Observed->push_back(State.GetVolumetricCloudHistory().CommittedPolicyKey);
 
 			(void)State.GetVolumetricCloudHistory().Begin(Metadata, 2, false);
-			State.GetVolumetricCloudHistory().SetPendingClear(22, 202);
 			State.GetVolumetricCloudHistory().Abort();
 			Observed->push_back(State.GetVolumetricCloudHistory().CommittedPolicyKey);
 			Observed->push_back(State.GetVolumetricCloudHistory().CommittedCloudKey);
 
 			(void)State.GetVolumetricCloudHistory().Begin(Metadata, 3, false);
-			State.GetVolumetricCloudHistory().SetPendingClear(33, 303);
-			State.GetVolumetricCloudHistory().Commit();
+			State.GetVolumetricCloudHistory().Publish(nullptr, 33, 303);
 			Observed->push_back(State.GetVolumetricCloudHistory().CommittedPolicyKey);
 			Observed->push_back(State.GetVolumetricCloudHistory().CommittedCloudKey);
 
@@ -1284,7 +1254,7 @@ TEST(FRendererSceneContractTests, VolumetricCloudHistoryPublishesIndependentlyAn
 			Observed->push_back(State.GetVolumetricCloudHistory().CommittedCloudKey);
 
 			(void)State.GetVolumetricCloudHistory().Begin(Resized, 5, false);
-			State.GetVolumetricCloudHistory().Commit();
+			State.GetVolumetricCloudHistory().Publish(nullptr, 0, 0);
 			Observed->push_back(State.GetVolumetricCloudHistory().CommittedPolicyKey);
 			Observed->push_back(State.GetVolumetricCloudHistory().CommittedCloudKey);
 
@@ -1308,14 +1278,12 @@ TEST(FRendererSceneContractTests, CloudHistoryKeepsPublishedCameraAfterOuterFail
 			First.OutputWidth = 640;
 			First.OutputHeight = 360;
 			(void)History.Begin(First, 10, false);
-			History.SetPendingClear(11, 101);
-			History.Commit();
+			History.Publish(nullptr, 11, 101);
 
 			auto Moved = First;
 			Moved.ViewProjectionMatrix[3][0] = 5.0;
 			(void)History.Begin(Moved, 11, false);
-			History.SetPendingClear(22, 202);
-			History.Commit();
+			History.Publish(nullptr, 22, 202);
 			// The outer view fails after cloud publication; scope cleanup must
 			// preserve both the published camera and its matching cloud policy.
 			History.Abort();
@@ -1330,7 +1298,7 @@ TEST(FRendererSceneContractTests, CloudHistoryKeepsPublishedCameraAfterOuterFail
 			}
 			// Recording no cloud output cannot advance the camera alone.
 			(void)History.Begin(First, 12, false);
-			History.Commit();
+			History.Abort();
 			const auto Boundary = History.Begin(First, 131, false);
 			EXPECT_EQ(Boundary.OutputWidth, First.OutputWidth);
 			EXPECT_EQ(Boundary.OutputHeight, First.OutputHeight);
@@ -1455,8 +1423,7 @@ TEST(FRendererSceneContractTests, ViewStateReportsEveryFrozenDiscontinuityCause)
 					View, nullptr, 320, 180
 				);
 			(void)State.GetVolumetricCloudHistory().Begin(Baseline, 1, false);
-			State.GetVolumetricCloudHistory().SetPendingClear(0, 0);
-			State.GetVolumetricCloudHistory().Commit();
+			State.GetVolumetricCloudHistory().Publish(nullptr, 0, 0);
 
 			auto ObserveAbort = [&](Durin::FSceneViewTemporalMetadata Candidate,
 									uint64 Serial) {
@@ -2029,12 +1996,18 @@ TEST(FRendererSceneContractTests, DirectionalShadowCasterTableBuildsZeroThroughA
 	}
 	const Durin::FDirectionalShadowCasterTable Table =
 		Durin::PrepareDirectionalShadowCasterTable(Scene, Shadow.GetProjections());
-	ASSERT_EQ(Table.Records.size(), 4u);
+	EXPECT_EQ(Table.UniqueSubmitted, 4u);
 	std::array<uint8, 4> Masks{};
-	for (const Durin::FDirectionalShadowCasterRecord& Record : Table.Records)
+	for (uint32 Index = 0; Index < Shadow.GetProjections().size(); ++Index)
 	{
-		ASSERT_NE(Record.SceneInfo, nullptr);
-		Masks[Record.SceneInfo->GetId().Value - 1] = Record.CascadeMask;
+		for (const auto* Info : Table.Cascades[Index].SceneInfos)
+		{
+			ASSERT_NE(Info, nullptr);
+			const auto Id = Info->GetId().Value;
+			ASSERT_GE(Id, 1u);
+			ASSERT_LE(Id, Masks.size());
+			Masks[Id - 1] |= static_cast<uint8>(1u << Index);
+		}
 	}
 	EXPECT_EQ(Masks[0], 0b111u);
 	EXPECT_EQ(Masks[1], 0b110u);
@@ -2066,7 +2039,7 @@ TEST(FRendererSceneContractTests, PrimitiveMembershipOwnsClassificationBoundsAnd
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Id, std::make_unique<Durin::FStaticMeshSceneProxy>(&RenderData, std::vector<Durin::FMaterialRenderProxyRef>{}), InitialTransform);
 	Durin::FlushRenderingCommands();
 	ASSERT_EQ(Scene.GetPrimitiveSceneInfos().size(), 1u);
-	ASSERT_EQ(Scene.GetPrimitiveSceneInfos().size(), 1u);
+	ASSERT_EQ(Scene.GetPrimitiveBounds().size(), 1u);
 	const Durin::FPrimitiveSceneInfo* Info = Scene.GetPrimitiveSceneInfos().front();
 	EXPECT_EQ(Info->GetId(), Id);
 	EXPECT_TRUE(Info->GetLocalBounds().bIsValid);
@@ -2075,9 +2048,11 @@ TEST(FRendererSceneContractTests, PrimitiveMembershipOwnsClassificationBoundsAnd
 	Scene.UpdatePrimitiveVisibility(Id, false);
 	Durin::FlushRenderingCommands();
 	EXPECT_FALSE(Info->IsVisible());
+	EXPECT_FALSE(Scene.GetPrimitiveFlagsCompact()[0].bVisible);
 	Scene.UpdatePrimitiveVisibility(Id, true);
 	Durin::FlushRenderingCommands();
 	EXPECT_TRUE(Info->IsVisible());
+	EXPECT_TRUE(Scene.GetPrimitiveFlagsCompact()[0].bVisible);
 	Scene.UpdatePrimitiveTransform(
 		Id,
 		Durin::Math::ScaleMatrix(Durin::FVector3(-2.0, 3.0, 0.5))
@@ -2085,6 +2060,9 @@ TEST(FRendererSceneContractTests, PrimitiveMembershipOwnsClassificationBoundsAnd
 	Durin::FlushRenderingCommands();
 	EXPECT_EQ(Info->GetWorldBounds().Min, Durin::FVector3(-2.0, -6.0, -1.5));
 	EXPECT_EQ(Info->GetWorldBounds().Max, Durin::FVector3(2.0, 6.0, 1.5));
+	EXPECT_EQ(Scene.GetPrimitiveBounds()[0].BoxSphereBounds.Origin, Info->GetWorldBounds().GetCenter());
+	EXPECT_EQ(Scene.GetPrimitiveBounds()[0].BoxSphereBounds.BoxExtent, Info->GetWorldBounds().GetExtent());
+	EXPECT_DOUBLE_EQ(Scene.GetPrimitiveBounds()[0].BoxSphereBounds.SphereRadius, 6.5);
 
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Id, nullptr, Durin::FMatrix(1.0));
 	Durin::FlushRenderingCommands();
@@ -2094,6 +2072,8 @@ TEST(FRendererSceneContractTests, PrimitiveMembershipOwnsClassificationBoundsAnd
 	Scene.UpdatePrimitiveTransform(Id, Durin::FMatrix(2.0));
 	Durin::FlushRenderingCommands();
 	EXPECT_TRUE(Scene.GetPrimitiveSceneInfos().empty());
+	EXPECT_TRUE(Scene.GetPrimitiveBounds().empty());
+	EXPECT_TRUE(Scene.GetPrimitiveFlagsCompact().empty());
 
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Id, std::make_unique<Durin::FStaticMeshSceneProxy>(&RenderData, std::vector<Durin::FMaterialRenderProxyRef>{}), Durin::FMatrix(1.0));
 	Durin::FlushRenderingCommands();
@@ -2173,6 +2153,43 @@ TEST(FRendererSceneContractTests, VisibilityClassifiesOnceAndKeepsFallbacksVisib
 	EXPECT_EQ(InvalidView.Counts.HiddenPrimitives, 1u);
 	EXPECT_EQ(InvalidView.Counts.InvalidViewFallbacks, 3u);
 	EXPECT_EQ(InvalidView.SceneInfos.size(), 3u);
+
+	// A moved primitive keeps its GPUScene identity and receives subsequent updates at its new slot.
+	const auto* Last = Scene.GetPrimitiveSceneInfos().back();
+	ASSERT_TRUE(Last->IsIndexValid());
+	EXPECT_EQ(Last->GetIndex(), 3);
+	const auto Persistent = Last->GetPersistentIndex();
+	Durin::FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(2));
+	Scene.UpdatePrimitiveTransform(Durin::FPrimitiveComponentId(3),
+		Durin::Math::TranslationMatrix(Durin::FVector3(3.0, 0.0, 0.0)));
+	Scene.UpdatePrimitiveVisibility(Durin::FPrimitiveComponentId(4), false);
+	Durin::FlushRenderingCommands();
+	ASSERT_EQ(Scene.GetPrimitiveBounds().size(), 3u);
+	ASSERT_EQ(Scene.GetPrimitiveFlagsCompact().size(), 3u);
+	EXPECT_EQ(Scene.GetPrimitiveSceneInfos()[1], Last);
+	EXPECT_EQ(Last->GetIndex(), 1);
+	EXPECT_EQ(Last->GetPersistentIndex(), Persistent);
+	EXPECT_FALSE(Scene.GetPrimitiveFlagsCompact()[1].bVisible);
+	EXPECT_FALSE(Scene.GetPrimitiveBounds()[1].BoxSphereBounds.IsValid());
+	EXPECT_TRUE(Scene.GetPrimitiveFlagsCompact()[2].bVisible);
+	EXPECT_EQ(Scene.GetPrimitiveSceneInfos()[2]->GetIndex(), 2);
+	EXPECT_EQ(Scene.GetPrimitiveBounds()[2].BoxSphereBounds.Origin, Durin::FVector3(3.0, 0.0, 0.0));
+	View.ProjectionMatrix = MakePerspectiveProjection();
+	Durin::PrepareSceneVisibility(Scene, View, Visibility);
+	ASSERT_EQ(Visibility.SceneInfos.size(), 2u);
+	EXPECT_EQ(Visibility.SceneInfos[0]->GetId().Value, 1u);
+	EXPECT_EQ(Visibility.SceneInfos[1]->GetId().Value, 3u);
+	EXPECT_EQ(Visibility.Counts.HiddenPrimitives, 1u);
+	EXPECT_EQ(Visibility.Counts.FrustumCulledPrimitives, 0u);
+
+	// Delete the moved entry while static mesh updates are still queued.
+	Durin::FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(4));
+	Scene.UpdatePrimitiveVisibility(Durin::FPrimitiveComponentId(3), false);
+	Durin::FlushRenderingCommands();
+	ASSERT_EQ(Scene.GetPrimitiveSceneInfos().size(), 2u);
+	EXPECT_EQ(Scene.GetPrimitiveSceneInfos()[1]->GetId().Value, 3u);
+	EXPECT_EQ(Scene.GetPrimitiveSceneInfos()[1]->GetIndex(), 1);
+	EXPECT_FALSE(Scene.GetPrimitiveFlagsCompact()[1].bVisible);
 }
 
 TEST(FRendererSceneContractTests, VisibilityPolicyAndSequentialViewsAreIndependent)
@@ -2684,6 +2701,8 @@ TEST(FRendererSceneContractTests, SplineDeformationAndBoundsUpdateAtomicallyInTy
 	EXPECT_EQ(Info->GetSplineMeshProxy().GetAcceptedDynamicUpdateCount(), 1u);
 	EXPECT_EQ(Info->GetLocalBounds().Min.x, -2.0);
 	EXPECT_EQ(Info->GetWorldBounds().Min.x, 0.0);
+	ASSERT_EQ(Scene.GetPrimitiveBounds().size(), 1u);
+	EXPECT_EQ(Scene.GetPrimitiveBounds()[0].BoxSphereBounds.Origin, Info->GetWorldBounds().GetCenter());
 	auto Invalid = Second;
 	Invalid.LocalBounds = {};
 	Scene.UpdateSplineMeshDynamicData(Id, Invalid);
@@ -3638,86 +3657,35 @@ namespace Durin
 	}
 
 
-	TEST(FRendererSceneContractTests, AcceptedPipelineDoesNotRetryDescriptionsOrHideRequiredFailure)
+	TEST(FRendererSceneContractTests, ViewSubmissionGuardsOcclusionBeforeAndAfterCloudPublication)
 	{
 		FRenderingThreadScope RenderingThread;
-		FThreadEvent Release;
-		FRHICapabilities Caps;
-		Caps.MaxComputeWorkGroupCount = {65535, 65535, 65535};
-		FRHIPipelineStateCache Cache(Caps, {
-			.FindGraphics = [](const auto&) -> FGraphicsPipelineStateRHIRef { return {}; },
-			.FindCompute = [](const auto&) -> FComputePipelineStateRHIRef { return {}; },
-			.CreateGraphics = [](const auto&, const auto&) -> FGraphicsPipelineStateRHIRef { return {}; },
-			.CreateCompute = [&](const auto&, const auto&) {
-				Release.Wait();
-				return MakeRefCount<FRHIComputePipelineState>();
-			}
+		EnqueueRenderCommand("ViewSubmissionGuard", [](FRHICommandListImmediate&) {
+			FSceneViewState State;
+			auto& Cloud = State.GetVolumetricCloudHistory();
+			ASSERT_TRUE(State.TryBeginSubmission());
+			EXPECT_FALSE(Cloud.IsSubmissionActive());
+			EXPECT_FALSE(State.TryBeginSubmission());
+			State.EndSubmission();
+
+			ASSERT_TRUE(State.TryBeginSubmission());
+			(void)Cloud.Begin({}, 1, false);
+			Cloud.Publish(nullptr, 1, 1);
+			EXPECT_FALSE(State.TryBeginSubmission());
+			State.EndSubmission();
+
+			ASSERT_TRUE(State.TryBeginSubmission());
+			(void)Cloud.Begin({}, 2, false);
+			State.EndSubmission();
+			EXPECT_FALSE(Cloud.IsSubmissionActive());
+			EXPECT_EQ(Cloud.GetSuccessfulSequence(), 1u);
+			ASSERT_TRUE(State.TryBeginSubmission());
+			State.EndSubmission();
 		});
-		auto Shader = MakeRefCount<FRHIShader>(FRHIShaderDesc(EShaderFrequency::Compute, {}));
-		FComputePipelineStateInitializer Initializer;
-		Initializer.ComputeShader = Shader;
-		Initializer.PipelineLayout.BindingLayouts.emplace_back().BindingLayouts.emplace_back(
-			EShaderStageFlags::Compute, 0, ERHIBindingType::UniformBuffer);
-		auto Pipeline = Cache.GetCompute(Initializer, "ViewPreparationTest");
-		std::vector<std::shared_ptr<FPipelineState>> Requests;
-		FViewResourcePreparation Preparation{&Requests};
-		if (Pipeline)
-		{
-			{
-				FViewResourcePreparation::FBatch Batch(Preparation);
-				Batch.Add(Pipeline);
-			}
-			EXPECT_EQ(Pipeline->GetState(), ERHIPipelineState::Pending);
-			EXPECT_EQ(Requests.size(), 1u);
-			EXPECT_EQ(Preparation.Descriptions, ERenderResourcePreparationState::Ready);
-			Preparation.ObserveDraw(ERenderViewResult::RendererResourcesUnavailable);
-			EXPECT_EQ(Preparation.Descriptions, ERenderResourcePreparationState::Failed);
-		}
-		Release.Trigger();
-		ASSERT_TRUE(Pipeline);
+		FlushRenderingCommands();
 	}
 
-	TEST(FRendererSceneContractTests, ExtraPipelineVariantsAffectOnlyPrecacheCoverage)
-	{
-		bool bAttempted = false;
-		auto MissingVariant = [&] { bAttempted = true; return false; };
-		FViewResourcePreparation Draw;
-		{
-			FViewResourcePreparation::FBatch Batch(Draw);
-			EXPECT_TRUE(Batch.PrepareVariant(false, MissingVariant));
-			EXPECT_FALSE(bAttempted);
-			EXPECT_FALSE(Batch.PrepareVariant(true, MissingVariant));
-			EXPECT_TRUE(bAttempted);
-		}
-		std::vector<std::shared_ptr<FPipelineState>> Requests;
-		FViewResourcePreparation Warmup{&Requests};
-		{
-			FViewResourcePreparation::FBatch Batch(Warmup);
-			EXPECT_TRUE(Batch.PrepareVariant(false, MissingVariant));
-			EXPECT_TRUE(Batch.PrepareVariant(true, [] { return true; }));
-		}
-		EXPECT_EQ(Warmup.Descriptions, ERenderResourcePreparationState::Failed);
-	}
-
-	TEST(FRendererSceneContractTests, RequiredFailureSurvivesIndependentPendingPreparation)
-	{
-		FViewResourcePreparation Preparation;
-		{
-			FViewResourcePreparation::FBatch Material(Preparation);
-			Material.MarkResourcePending();
-			Material.Observe(false);
-		}
-		Preparation.ObserveDraw(ERenderViewResult::Success);
-		EXPECT_EQ(Preparation.Descriptions, ERenderResourcePreparationState::Pending);
-		Preparation.ObserveDraw(ERenderViewResult::RendererResourcesUnavailable);
-		EXPECT_EQ(Preparation.Descriptions, ERenderResourcePreparationState::Failed);
-
-		// A later view in the same preparation request can also be waiting on a shader.
-		Preparation.ObserveDraw(ERenderViewResult::RendererResourcesPending);
-		EXPECT_EQ(Preparation.Descriptions, ERenderResourcePreparationState::Failed);
-	}
-
-	TEST(FRendererSceneContractTests, ResourcePreparationReadsSamplingSequenceWithoutBeginningHistory)
+	TEST(FRendererSceneContractTests, CloudSamplingSequenceAdvancesOnlyOnPublication)
 	{
 		FRenderingThreadScope RenderingThread;
 		EnqueueRenderCommand("RDGAllocatorTest", [](FRHICommandListImmediate&) {
@@ -3727,8 +3695,7 @@ namespace Durin
 			FSceneViewTemporalMetadata Metadata;
 			auto First = State.GetVolumetricCloudHistory().Begin(Metadata, 1, false);
 			EXPECT_EQ(First.SuccessfulSequence, State.GetVolumetricCloudHistory().GetSuccessfulSequence());
-			State.GetVolumetricCloudHistory().SetPendingClear(0, 0);
-			State.GetVolumetricCloudHistory().Commit();
+			State.GetVolumetricCloudHistory().Publish(nullptr, 0, 0);
 			const auto PreparedSequence = State.GetVolumetricCloudHistory().GetSuccessfulSequence();
 			EXPECT_EQ(PreparedSequence, 1u);
 			EXPECT_FALSE(State.GetVolumetricCloudHistory().IsSubmissionActive());
@@ -4011,64 +3978,6 @@ TEST(FRendererSceneContractTests, HitProxyCacheRetainsTextureIdentityUntilInvali
         EXPECT_TRUE(bDestroyed);
     });
     FlushRenderingCommands();
-}
-
-TEST(FRendererSceneContractTests, ViewportPreparationNeverBlocksInteractiveRendering)
-{
-    using namespace Durin;
-    FRenderingThreadScope RenderingThread;
-    auto Viewport = FSceneViewport::CreateOffscreen(nullptr);
-    Viewport->RequestResourcePreparation();
-    EnqueueRenderCommand("RecheckViewportPreparation", [&](FRHICommandListImmediate& Commands) {
-        FTestViewStateRenderer Renderer;
-        FSceneViewInitOptions View;
-        auto Output = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("Viewport", 128, 64, EPixelFormat::RGBA16_FLOAT));
-        View.UnconstrainedViewRect = {0, 0, 64, 64};
-        const FMatrix CaptureClip = Math::TranslationMatrix(FVector3(4.0, 2.0, 1.0));
-        View.ViewProjectionMatrixOverride = CaptureClip;
-        EXPECT_EQ(Viewport->RenderViewFamily_RenderThread(Renderer, Commands, FSceneViewFamily(nullptr, View), Output).Result, ERenderViewResult::Success);
-        View.UnconstrainedViewRect.Width = 128;
-        EXPECT_EQ(Viewport->RenderViewFamily_RenderThread(Renderer, Commands, FSceneViewFamily(nullptr, View), Output).Result, ERenderViewResult::Success);
-        EXPECT_EQ(Viewport->GetResourcePreparationProgress_RenderThread().State, ERenderResourcePreparationState::Ready);
-        EXPECT_EQ(Renderer.PrepareCount, 1u);
-        EXPECT_EQ(Renderer.RenderCount, 2u);
-        EXPECT_EQ(Renderer.PreparedClip, CaptureClip);
-        EXPECT_EQ(Renderer.RenderedClip, CaptureClip);
-        View.UnconstrainedViewRect.Width = 64;
-        EXPECT_EQ(Viewport->RenderViewFamily_RenderThread(Renderer, Commands, FSceneViewFamily(nullptr, View), Output).Result, ERenderViewResult::Success);
-        EXPECT_EQ(Renderer.RenderCount, 3u);
-        Viewport->RequestResourcePreparation();
-        View.UnconstrainedViewRect.Width = 128;
-        EXPECT_EQ(Viewport->RenderViewFamily_RenderThread(Renderer, Commands, FSceneViewFamily(nullptr, View), Output).Result, ERenderViewResult::Success);
-        EXPECT_EQ(Renderer.PrepareCount, 2u);
-        EXPECT_EQ(Viewport->GetResourcePreparationProgress_RenderThread().State, ERenderResourcePreparationState::Pending);
-    });
-    FlushRenderingCommands();
-}
-
-TEST(FRendererSceneContractTests, ViewportRefreshesOnlyTheStaleFamilyPreparation)
-{
-	using namespace Durin;
-	FRenderingThreadScope RenderingThread;
-	auto Viewport = FSceneViewport::CreateOffscreen(nullptr);
-	Viewport->RequestResourcePreparation();
-	EnqueueRenderCommand("RefreshSplitViewportPreparation", [&](FRHICommandListImmediate&) {
-		FSceneView Left, Right;
-		std::array Requests{FViewPreparationRequest{Left, {}}, FViewPreparationRequest{Right, {}}};
-		Viewport->GetViewPreparations_RenderThread(Requests);
-		const auto First = Requests[0].Handle;
-		const auto Second = Requests[1].Handle;
-		Second.Complete_RenderThread(ERenderResourcePreparationState::Ready);
-		EXPECT_TRUE(First.NeedsPreparation());
-		First.Retire_RenderThread(ERenderResourcePreparationState::Stale);
-		Viewport->GetViewPreparations_RenderThread(Requests);
-		EXPECT_EQ(Requests[1].Handle.GetProgress().State, ERenderResourcePreparationState::Ready);
-		EXPECT_TRUE(Requests[0].Handle.NeedsPreparation());
-		Requests[0].Handle.Complete_RenderThread(ERenderResourcePreparationState::Ready);
-		EXPECT_EQ(First.GetProgress().State, ERenderResourcePreparationState::Stale);
-		EXPECT_EQ(Viewport->GetResourcePreparationProgress_RenderThread().State, ERenderResourcePreparationState::Ready);
-	});
-	FlushRenderingCommands();
 }
 
 TEST(FRendererSceneContractTests, RetirementShutdownDrainsDeviceBeforeReleasingFailedLeases)

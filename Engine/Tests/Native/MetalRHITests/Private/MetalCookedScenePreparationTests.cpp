@@ -1,3 +1,4 @@
+#include "../../SceneViewWarmup.h"
 #include "Rendering/InstancedStaticMeshSceneProxy.h"
 #include "Tasks/TaskScheduler.h"
 #include "MaterialRenderProxyUpdateTestSupport.h"
@@ -107,8 +108,7 @@ namespace Durin
 			ASSERT_TRUE(FSceneInterfaceTestAccess::TryAddLightProxy(*static_cast<FScene*>(Scene.get()),
 				std::make_unique<FDirectionalLightSceneProxy>(FLightComponentId(40004), FDirectionalLightSceneData{.Intensity = 1, .AmbientIntensity = 0.2f})));
 			FlushRenderingCommands();
-			auto Preparation = FRenderResourcePreparation::Create();
-			auto Peer = FRenderResourcePreparation::Create();
+			auto State = ERenderViewResult::RendererResourcesPending;
 			EnqueueRenderCommand("PrepareCookedScene", [&](FRHICommandListImmediate& Commands) {
 				auto Output = GDynamicRHI->RHICreateTexture(Commands, FRHITextureCreateDesc::Create2D("PreparedScene", 96, 64, EPixelFormat::SRGBA8_UNORM)
 					.SetFlags(ETextureCreateFlags::RenderTargetable | ETextureCreateFlags::ShaderResource | ETextureCreateFlags::CPUReadback));
@@ -119,16 +119,14 @@ namespace Durin
 				View.Settings.AmbientOcclusion.bEnabled = true;
 				View.Settings.DirectionalShadow.bEnableContactShadows = true;
 				const auto Initial = GetMetalShaderCreationStatistics();
-				const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
 				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 				do {
 					++GRenderFrameCounterRenderThread;
-					Renderer.PrepareViewFamilyResources(Commands, Durin::FSceneViewFamily(Scene.get(), View), Output, Preparation);
+					State = Durin::Tests::WarmupView(Renderer, Commands, Durin::FSceneViewFamily(Scene.get(), View), Output);
 					Commands.ImmediateFlush(EImmediateFlushType::FlushRHIThread);
 					std::this_thread::yield();
-				} while (Preparation.GetProgress().State == ERenderResourcePreparationState::Pending && std::chrono::steady_clock::now() < Deadline);
-				ASSERT_EQ(Preparation.GetProgress().State, ERenderResourcePreparationState::Ready);
-				EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
+				} while (State == ERenderViewResult::RendererResourcesPending && std::chrono::steady_clock::now() < Deadline);
+				ASSERT_EQ(State, ERenderViewResult::Success);
 				const auto Prepared = GetMetalShaderCreationStatistics();
 				EXPECT_GT(Prepared.BinaryLoadAttempts, Initial.BinaryLoadAttempts);
 				EXPECT_GT(Prepared.ComputePipelinesCreated, Initial.ComputePipelinesCreated);
@@ -142,11 +140,6 @@ namespace Durin
 				EXPECT_GT(Statistics.Summary.DrawCalls, 0u);
 				EXPECT_GT(Statistics.StaticMesh.DrawCalls, 0u);
 				EXPECT_GT(Statistics.SplineMesh.Primitives, 0u);
-				Renderer.PrepareViewFamilyResources(Commands, Durin::FSceneViewFamily(Scene.get(), View), Output, Peer);
-				EXPECT_EQ(Peer.GetProgress().State, ERenderResourcePreparationState::Ready);
-				Preparation.RequestCancel();
-				Renderer.PrepareViewFamilyResources(Commands, Durin::FSceneViewFamily(Scene.get(), View), Output, Peer);
-				EXPECT_EQ(Peer.GetProgress().State, ERenderResourcePreparationState::Ready);
 				const auto Drawn = GetMetalShaderCreationStatistics();
 				EXPECT_EQ(Drawn.FunctionsCreated, Prepared.FunctionsCreated);
 				EXPECT_EQ(Drawn.GraphicsPipelinesCreated, Prepared.GraphicsPipelinesCreated);
@@ -171,12 +164,10 @@ namespace Durin
 			FlushRenderingCommands();
 			EnqueueRenderCommand("InvalidatePreparedShaderGeneration", [&](FRHICommandListImmediate& Commands) {
 				AdvanceShaderReloadGeneration();
-				EXPECT_EQ(Peer.GetProgress().State, ERenderResourcePreparationState::Stale);
 				Renderer.BeginFrame_RenderThread(Commands);
 			});
 			FlushRenderingCommands();
 			Scene->Release(); Scene.reset(); FlushRenderingCommands();
-			EXPECT_EQ(Peer.GetProgress().State, ERenderResourcePreparationState::Stale);
 			EnqueueRenderCommand("ReleaseCookedSceneResources", [&](FRHICommandListImmediate&) { Geometry->ReleaseResources(); Material = nullptr; MaskedMaterial = nullptr; InstanceMaterial = nullptr; });
 			FlushRenderingCommands(); Lifecycle.Shutdown(); FlushRenderingCommands();
 			ShutdownRenderingThread(); FRHICommandListImmediate::Get().SwitchPipeline(ERHIPipeline::None); RHIExit();

@@ -32,7 +32,7 @@ namespace Durin
 
 		auto CaptureDisplayTiming(const FGPUTimingQueryRHIRef& Query) -> void
 		{
-			if (GDisplayTimingQueries != nullptr)
+			if (!Durin::Tests::GQualificationWarmup && GDisplayTimingQueries)
 				GDisplayTimingQueries->push_back(Query);
 		}
 

@@ -259,13 +259,6 @@ namespace Durin::PostProcess
 			ERHIRenderTargetLoadAction::Clear);
 		auto Pipeline = RendererPrivate::CreateScreenPassPipeline(Draw.VertexShader.GetRHIShader(false), Fragment,
 			Draw.VertexDeclaration, Shader.GetPipelineLayout(), Targets);
-		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-		{
-			auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Pipeline);
-			if (!Request || Request->GetState() == ERHIPipelineState::Failed
-				|| Request->GetState() == ERHIPipelineState::Canceled) return;
-			FRenderPipelinePreparationBatch::Add(Request);
-		}
 		Draw.Bloom = std::make_shared<FPreparedBloom>(FPreparedBloom{
 			{Draw.VertexShader, std::move(Shader), Draw.VertexDeclaration, std::move(Pipeline)}, Draw.SceneColorSampler});
 	}
@@ -350,13 +343,6 @@ namespace Durin::PostProcess
 		{
 			if (Binding.Resource) MaterialDraw->Resources.emplace_back(Binding.Resource);
 		}
-		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-		{
-			for (const auto* Initializer : {&MaterialDraw->PipelineInitializer, &MaterialDraw->FallbackPipeline})
-			{
-				if (!FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(*Initializer)) return {};
-			}
-		}
 		return MaterialDraw;
 	}
 
@@ -389,8 +375,6 @@ namespace Durin::PostProcess
 		Draw.VertexDeclaration = FullscreenGeometry.GetVertexDeclaration_RenderThread();
 		Draw.PipelineInitializer = RendererPrivate::CreateScreenPassPipeline(Vertex, Fragment, Draw.VertexDeclaration,
 			bEnableFXAA ? Draw.FXAAFragmentShader.GetPipelineLayout() : Draw.CopyFragmentShader.GetPipelineLayout(), Targets);
-		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines()
-			&& !FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(Draw.PipelineInitializer)) return false;
 		if (!HasPostProcessDiagnostic(View, Options))
 		{
 			PrepareBloom(View, Draw);

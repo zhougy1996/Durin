@@ -676,14 +676,12 @@ namespace Durin
 					Input.Width = 64;
 					Input.Height = 32;
 					Input.QualityTier = FVolumetricCloudRenderer::EQualityTier::Reference;
-					FRenderPipelinePreparationBatch Batch;
 					FPSOPrecacheDataArray Initializers;
 					Clouds.PrepareRoute_RenderThread(Commands, Input, true, false, &Initializers);
 					Clouds.PrepareRoute_RenderThread(Commands, Input, false, true, &Initializers);
 					if (Clouds.EnsureCompositeResources_RenderThread(Commands))
 						Clouds.CollectCompositePSOInitializers(Initializers);
 					EXPECT_EQ(Initializers.size(), 3u);
-					EXPECT_EQ(Batch.GetPipelineCount(), 0u);
 					for (const auto& Initializer : Initializers)
 					{
 						std::shared_ptr<FPipelineState> Pipeline;
@@ -692,9 +690,8 @@ namespace Durin
 						else
 							Pipeline = PipelineStateCache::PrecacheComputePipelineState(Initializer.GetComputeInitializer());
 						EXPECT_TRUE(Pipeline);
-						if (Pipeline) Batch.Add(Pipeline);
+						if (Pipeline) Pipelines.push_back(std::move(Pipeline));
 					}
-					Batch.CollectRequests(Pipelines);
 					Commands.GetExecutor().SubmitEndFrame();
 				});
 				FlushRenderingCommands();

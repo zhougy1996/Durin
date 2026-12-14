@@ -23,7 +23,7 @@ namespace Durin
 
 	auto UsesBasePassDebugColor(EGBufferDebugMode Mode) -> bool;
 	auto PrepareGBufferDebug_RenderThread(FRHICommandListImmediate& Commands,
-		FFullscreenGeometryResources& FullscreenGeometry, bool bPrecachePipeline) -> bool;
+		FFullscreenGeometryResources& FullscreenGeometry) -> bool;
 	auto AddVisualizeGBufferPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 		FFullscreenGeometryResources& FullscreenGeometry, std::string_view Name,
 		const FGBufferDebugPassInputs& Inputs) -> FRDGTextureRef;

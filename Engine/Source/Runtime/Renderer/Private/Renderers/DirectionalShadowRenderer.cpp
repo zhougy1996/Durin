@@ -58,11 +58,11 @@ namespace Durin
 	auto FDirectionalShadowRenderer::PrepareResources_RenderThread(FRHICommandListImmediate& CommandList, FScene* Scene,
 		FStaticMeshRenderer& StaticMeshes, size_t LightIndex, const FPreparedDirectionalShadow& Shadow,
 		FResolvedDirectionalShadow& ResolvedShadow, FViewRenderTelemetry& Telemetry,
-		FStaticMeshSectionResourceContext& ResourceContext, bool bPrepareOnly) -> bool
+		FStaticMeshSectionResourceContext& ResourceContext) -> void
 	{
 		check(IsInRenderingThread());
 		check(!CommandList.IsInsideRenderPass());
-		RendererPrivate::FRenderStageTimings Timings(false, "DirectionalShadow",
+		RendererPrivate::FRenderStageTimings Timings("DirectionalShadow",
 			GRenderFrameCounterRenderThread <= 5 ? 0.0 : 20.0);
 		Timings.Next("TargetResources");
 		const auto PreparationStart = std::chrono::steady_clock::now();
@@ -80,7 +80,7 @@ namespace Durin
 			PreparationStart, Telemetry.DirectionalShadow.ShadowResourcePreparationNanoseconds};
 		using FResult = TRenderResourceCreateResult<FDirectionalShadowTarget>;
 		ResolvedShadow.Target = {};
-		if (!Shadow.View.bEnabled) return true;
+		if (!Shadow.View.bEnabled) return;
 		const uint32 Resolution = Shadow.View.Resolution;
 		const uint32 CascadeCount = Shadow.View.CascadeCount;
 		const auto It = std::ranges::find_if(Slots, [&](const FSlot& Slot) { return Slot.Matches(LightIndex, Shadow.View); });
@@ -122,36 +122,29 @@ namespace Durin
 				CommandList.TransitionTextures(InitialTransition);
 				return FResult::Success(std::move(Candidate));
 			}, ReportRendererResourceCreateDiagnostic);
-		if (!Resources) return false;
+		if (!Resources) return;
 		Telemetry.DirectionalShadow.ShadowTargetLogicalBytes +=
 			static_cast<uint64>(Resources->Layout.Width) * Resources->Layout.Height * sizeof(float);
 		Telemetry.DirectionalShadow.ShadowTargetBackendBytes += static_cast<size_t>(
 			Resources->Depth->GetBackendAllocationBytes());
 
 		bool bCanRender = true;
-		bool bComplete = true;
 		for (uint32 Cascade = 0; Cascade < Shadow.View.CascadeCount; ++Cascade)
 		{
 			const auto& PreparedMeshes = Shadow.StaticMeshes[Cascade];
 			auto& ResolvedMeshes = ResolvedShadow.StaticMeshes[Cascade];
 			Timings.Next("CascadeGeometry");
-			const auto Geometry = StaticMeshes.PrepareShadowResources_RenderThread(CommandList, PreparedMeshes, ResolvedMeshes, &ResourceContext);
-			bComplete &= !PreparedMeshes.HasResourceFailure() && bool(Geometry);
+			(void)StaticMeshes.PrepareShadowResources_RenderThread(CommandList, PreparedMeshes, ResolvedMeshes, &ResourceContext);
 			if (PreparedMeshes.bPreparationFailed) bCanRender = false;
 			if (!bCanRender) continue;
 
 			Timings.Next("CascadeCommands");
 			const auto& CasterView = Shadow.View.Cascades[Cascade].CasterView;
-			const auto Result = bPrepareOnly
-				? StaticMeshes.CheckDrawCommands_RenderThread(CommandList, Scene, CasterView, PreparedMeshes, ResolvedMeshes)
-				: StaticMeshes.BindDrawCommands_RenderThread(CommandList, Scene, CasterView, PreparedMeshes, ResolvedMeshes,
-					FStaticMeshRenderer::EGPUSceneBindingSource::RenderGraph);
-			bComplete &= Result.IsComplete();
+			const auto Result = StaticMeshes.BindDrawCommands_RenderThread(CommandList, Scene, CasterView, PreparedMeshes, ResolvedMeshes);
 			bCanRender = Result.Uniforms != FStaticMeshRenderer::EUniformPreparation::Failed;
 		}
 		if (!bCanRender) ++Telemetry.DirectionalShadow.ShadowPreparationFailures;
 		if (bCanRender) ResolvedShadow.Target = *Resources;
-		return bComplete;
 	}
 
 	auto FDirectionalShadowRenderer::ReleaseResources_RenderThread() -> void

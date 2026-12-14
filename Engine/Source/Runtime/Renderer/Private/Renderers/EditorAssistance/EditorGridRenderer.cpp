@@ -94,8 +94,6 @@ namespace Durin
 		Initializer.PipelineLayout =
 			FragmentShader.GetPipelineLayout();
 
-		if (FRenderPipelinePreparationBatch::ShouldPrecachePipelines()
-			&& !FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(Initializer, "EditorGridPipeline")) return;
 		Prepared.Grid = FPreparedGrid{
 			.Uniform = Uniform,
 			.PipelineVertexDeclaration = Initializer.VertexDeclaration,

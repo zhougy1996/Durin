@@ -194,7 +194,7 @@ namespace Durin
 		static_assert(sizeof(FDirectionalLightUniform) == 96);
 
 		RENDERER_API auto PrepareResources(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& Geometry,
-			FDeferredLightingResources& Resources, FViewResourcePreparation::FBatch& Preparation,
+			FDeferredLightingResources& Resources,
 			bool bProduction, bool bIsolated, bool bLightVolumes) -> bool;
 
 		auto AddIsolatedLightingPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,

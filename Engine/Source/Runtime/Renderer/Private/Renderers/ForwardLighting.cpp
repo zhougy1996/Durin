@@ -145,13 +145,6 @@ namespace Durin
 		return Packed;
 	}
 
-	auto PrecacheLightGridPipeline() -> bool
-	{
-		const auto Shader = GetGlobalShaderMap().GetShader<FLightGridInjectionCS>();
-		const auto Init = RendererPrivate::MakeComputePipelineInitializer(Shader, false);
-		return Init.ComputeShader && FRenderPipelinePreparationBatch::PrecacheComputePipeline(Init, "Scene.LightGridInjection");
-	}
-
 	auto FSceneRenderer::AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View, const FSortedLightSetSceneInfo& SortedLightSet) -> bool
 	{
 		const auto* Caps = GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr;

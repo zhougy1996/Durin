@@ -47,7 +47,7 @@ disjoint. Persistent view identities must be distinct.
 `CalcSceneViewFamily` adds the client's single camera to the destination family with the viewport's persistent view identity and the client's settings. A split-view client can override it to add multiple cameras. The level editor builds its projection and full view rectangle from the offscreen target's pixel extent. When the client yields the primary view during play, the engine supplies the active game camera.
 
 Synchronous drawing and resource preparation take the same `FSceneViewFamily` and caller-supplied output texture. A single camera constructs a family from its scene and view initialization options. A capture can set `ViewProjectionMatrixOverride`
-when it supplies its own world-to-clip transform. The editor's main offscreen viewport uses ordinary draw-time resource resolution. The renderer and RHI reuse material resources and pipeline states across frames; the persistent view state carries temporal history. For viewport paths with an explicit preparation provider, `InitViews` obtains each handle after validating the full layout.
+when it supplies its own world-to-clip transform. The editor's main offscreen viewport uses ordinary draw-time resource resolution. The renderer and RHI reuse material resources and pipeline states across frames; the persistent view state carries temporal history.
 
 Both queued submission overloads seal each view's simple elements before transferring the family to the render thread. A directly invoked render-thread draw or resource warmup seals its private view copy, so the caller can continue editing its own family. Gizmo meshes travel in the view's separate overlay primitive array.
 
@@ -81,9 +81,8 @@ A requested `GraphCapture` describes the whole family, including all split views
 names carry a view index. The viewport diagnostics panel displays the first
 view. Window presentation and its receipt follow completion. Scene lifetime must extend through queued rendering.
 
-Strict captures can pump `PrepareViewFamilyResources` until ready before calling
-`RenderViewFamily_RenderThread` on the render thread. Interactive viewports can pump a requested
-preparation and still draw available components in that frame.
+Interactive viewports and synchronous captures use the same draw path. Tests
+can issue a stateless warmup draw before collecting the measured image.
 
 ## Ownership
 

@@ -15,7 +15,7 @@
 #include "Actors/SkyLightActor.h"
 #include "Components/SkyLightComponent.h"
 #include <glm/gtc/packing.hpp>
-#include "RenderResourcePreparation.h"
+#include "../../../SceneViewWarmup.h"
 #include "NativeAssetTestSupport.h"
 #include "Misc/MountPathTestSupport.h"
 #include "VulkanEngineTestSupport.h"
@@ -106,7 +106,6 @@ namespace
 		std::shared_ptr<const Durin::FRDGCapture>* OutGraph = nullptr) -> Durin::ERenderViewResult
 	{
 		using namespace Durin;
-		const auto Preparation = FRenderResourcePreparation::Create();
 		auto Result = ERenderViewResult::RendererResourcesPending;
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 		do
@@ -114,14 +113,11 @@ namespace
 			ProcessThreadUntilIdle();
 			EnqueueRenderCommand("PrepareSkyValidationView", [&](FRHICommandListImmediate& Commands) {
 				FSkyValidationFrame Frame(Commands);
-				const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
 				FSceneViewFamily Family(&Scene, View, Options);
 				Family.StatisticsScope = Statistics ? EViewStatisticsScope::PrimaryView : EViewStatisticsScope::None;
-				Renderer.PrepareViewFamilyResources(Commands, Family, Color, Preparation);
-				EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
-				const auto State = Preparation.GetProgress().State;
-				if (State == ERenderResourcePreparationState::Pending) return;
-				if (State != ERenderResourcePreparationState::Ready)
+				const auto State = Durin::Tests::WarmupView(Renderer, Commands, Family, Color);
+				if (State == ERenderViewResult::RendererResourcesPending) return;
+				if (State != ERenderViewResult::Success)
 				{ Result = ERenderViewResult::RendererResourcesUnavailable; return; }
 				Family.bCaptureGraph = OutGraph != nullptr;
 				const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, Family, Color);
@@ -134,14 +130,6 @@ namespace
 			if (Result != ERenderViewResult::RendererResourcesPending || testing::Test::HasFatalFailure()) break;
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		} while (std::chrono::steady_clock::now() < Deadline);
-		if (Result == ERenderViewResult::RendererResourcesPending)
-		{
-			Preparation.RequestCancel();
-			EnqueueRenderCommand("RetireSkyValidationPreparation", [&](FRHICommandListImmediate&) {
-				Preparation.Retire_RenderThread(ERenderResourcePreparationState::Canceled);
-			});
-			FlushRenderingCommands();
-		}
 		return Result;
 	}
 
@@ -482,18 +470,16 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 			}
 			Durin::FVolumetricCloudViewHistory History;
 			(void)History.Begin({}, 1, false);
-			History.SetPending(Color, 1, 1);
-			History.Commit();
+			History.Publish(Color, 1, 1);
 			Result->bTypedHistoryCandidateCommitted =
 				History.CommittedPolicyKey == 1
 				&& History.CommittedTexture == Color;
 			(void)History.Begin({}, 2, false);
-			History.SetPending(Color, 2, 1);
 			History.Abort();
 			Result->bTypedHistoryAbortRetainedCommitted =
 				History.CommittedPolicyKey == 1
 				&& History.CommittedTexture == Color
-				&& History.PendingTexture == nullptr;
+				&& !History.IsSubmissionActive() && History.GetSuccessfulSequence() == 1;
 			History.Reset();
 			Result->bTypedHistoryResetReleased =
 				History.CommittedPolicyKey == 0
@@ -664,8 +650,7 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 			Invalid.GetViews()[0].UnconstrainedViewRect = {0, 0, 8, 17};
 			FViewFamilyOutput InvalidOutput;
 			InvalidOutput.AcquireOutput = [&](FRHICommandListImmediate&) { return Color; };
-			uint32 InvalidPrepares = 0, InvalidFinishes = 0;
-			Invalid.GetViewPreparations = [&](std::span<FViewPreparationRequest>) { ++InvalidPrepares; };
+			uint32 InvalidFinishes = 0;
 			InvalidOutput.FinishOutput = [&](FRHICommandListImmediate&, FRHITexture*, FSceneViewFamilyResult Outcome) {
 				++InvalidFinishes;
 				EXPECT_EQ(Outcome.Result, ERenderViewResult::InvalidOutput);
@@ -676,24 +661,8 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 				Renderer.BeginRenderingViewFamily(Invalid, InvalidOutput);
 			}
 			FlushRenderingCommands();
-			EXPECT_EQ(InvalidPrepares, 0u);
 			EXPECT_EQ(InvalidFinishes, 3u);
 
-			std::array<FRenderResourcePreparation, 2> Preparations;
-			Family.GetViewPreparations = [&, RightState = OtherState.GetId()](std::span<FViewPreparationRequest> Views) {
-				ASSERT_EQ(Views.size(), Preparations.size());
-				for (size_t Index = 0; Index < Views.size(); ++Index)
-				{
-					const auto& View = Views[Index].View;
-					EXPECT_TRUE(View.SimpleElements.IsSealed());
-					EXPECT_EQ(View.ViewStateId, Index == 0 ? ViewStateId : RightState);
-					const uint32 X = 17u * uint32(Index);
-					EXPECT_EQ(View.UnconstrainedViewRect, (FSceneViewRect{X, 0, 17, 17}));
-					const bool bConstrained = View.AspectRatioConstraint == 0.5f;
-					EXPECT_EQ(View.ViewRect, (bConstrained ? FSceneViewRect{X + 4, 0, 9, 17} : FSceneViewRect{X, 0, 17, 17}));
-					Views[Index].Handle = Preparations[Index];
-				}
-			};
 			size_t Completions = 0;
 			FByteBuffer SplitPixels;
 			FTextureRHIRef SplitTarget;
@@ -940,18 +909,12 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 			{
 				auto MixedFamily = Family;
 				MixedFamily.GetViews()[1].Settings.Mode.RenderMode = ERenderMode::Lit;
-				MixedFamily.GetViewPreparations = [](std::span<FViewPreparationRequest>) {
-					ADD_FAILURE() << "A mixed-route family reached view preparation";
-				};
 				EnqueueRenderCommand("RejectMixedSceneColorRoutes", [&](FRHICommandListImmediate& Commands) {
 					FSkyValidationFrame Frame(Commands);
 					const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
 					const auto Outcome = Renderer.RenderViewFamily_RenderThread(Commands, MixedFamily, SplitTarget);
 					EXPECT_EQ(Outcome.Result, ERenderViewResult::InvalidOutput);
 					EXPECT_FALSE(Outcome.GraphCapture);
-					const auto Preparation = FRenderResourcePreparation::Create();
-					EXPECT_EQ(Renderer.PrepareViewFamilyResources(Commands, MixedFamily, SplitTarget, Preparation).State,
-						ERenderResourcePreparationState::Failed);
 					EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
 				});
 				FlushRenderingCommands();
@@ -980,30 +943,6 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 					std::span(Result->PrincipalAxes[0]).subspan(Row * 17 * 4, 17 * 4)));
 				EXPECT_TRUE(std::ranges::equal(std::span(SplitPixels).subspan((Row * 34 + 17) * 4, 17 * 4),
 					std::span(Constrained).subspan(Row * 17 * 4, 17 * 4)));
-			}
-
-			{
-				auto WarmupFamily = Family;
-				for (auto& View : WarmupFamily.GetViews())
-					View.Settings.Mode.RenderMode = ERenderMode::Lit;
-				WarmupFamily.GetViews()[0].Settings.AmbientOcclusion.bEnabled = true;
-				WarmupFamily.GetViews()[1].Settings.AmbientOcclusion.bEnabled = false;
-				WarmupFamily.GetViewPreparations = [](std::span<FViewPreparationRequest>) {
-					ADD_FAILURE() << "Family warmup requested a per-draw preparation handle";
-				};
-				const auto Preparation = FRenderResourcePreparation::Create();
-				EnqueueRenderCommand("WarmupSplitViews", [&](FRHICommandListImmediate& Commands) {
-					FSkyValidationFrame Frame(Commands);
-					// With no sky light, servicing the scene consumes this pending update without drawing.
-					Scene.SkyLighting->bUpdatePending = true;
-					const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
-					const auto Progress = Renderer.PrepareViewFamilyResources(Commands, WarmupFamily, SplitTarget, Preparation);
-					EXPECT_TRUE(Progress.State == ERenderResourcePreparationState::Ready
-						|| Progress.State == ERenderResourcePreparationState::Pending);
-					EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
-					EXPECT_TRUE(Scene.SkyLighting->bUpdatePending);
-				});
-				FlushRenderingCommands();
 			}
 
 			// Both cameras see the same opaque triangle at different positions in their rectangles.
@@ -1042,34 +981,11 @@ TEST_F(FSkyBoxVulkanTests, SamplesPanoramaFacesMipsBoundariesAndHdrOnSkyMesh)
 			auto* CollectionProbe = Probe.get();
 			const FPrimitiveComponentId ProbeId(5);
 			FSceneInterfaceTestAccess::AddPrimitiveProxy(Scene, ProbeId, std::move(Probe), FMatrix(1));
-			for (auto& Preparation : Preparations) Preparation = FRenderResourcePreparation::Create();
-			const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-			size_t ExpectedCompletions = Completions;
-			size_t ExpectedCollections = 0;
-			const auto GetPreparation = Family.GetViewPreparations;
-			size_t HandleCollections = 0;
-			Family.GetViewPreparations = [&](std::span<FViewPreparationRequest> Views) {
-				++HandleCollections;
-				EXPECT_EQ(CollectionProbe->Collections, ExpectedCollections);
-				GetPreparation(Views);
-			};
-			do
-			{
+			const auto Before = Completions;
 				Renderer.BeginRenderingViewFamily(Family, Output);
-				FlushRenderingCommands();
-				ASSERT_EQ(Completions, ++ExpectedCompletions);
-				ExpectedCollections += Family.GetViews().size();
-				EXPECT_EQ(HandleCollections * Family.GetViews().size(), ExpectedCollections);
-				EXPECT_EQ(CollectionProbe->Collections, ExpectedCollections);
-			} while (std::ranges::any_of(Preparations, [](const auto& Handle) {
-				return Handle.GetProgress().State == ERenderResourcePreparationState::Pending;
-			}) && std::chrono::steady_clock::now() < Deadline);
-			for (const auto& Handle : Preparations)
-			{
-				const auto Progress = Handle.GetProgress();
-				ASSERT_EQ(Progress.State, ERenderResourcePreparationState::Ready);
-				EXPECT_GT(Progress.PipelineRequests, 0u);
-			}
+			FlushRenderingCommands();
+			ASSERT_EQ(Completions, Before + 1);
+			EXPECT_EQ(CollectionProbe->Collections, Family.GetViews().size());
 			ASSERT_EQ(SplitPixels.size(), 34u * 17u * 4u);
 			for (size_t Row = 0; Row < 17; ++Row)
 				for (size_t Eye = 0; Eye < 2; ++Eye)

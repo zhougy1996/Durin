@@ -498,12 +498,6 @@ namespace Durin
 			InvalidBoundsFallback,
 		};
 
-		struct FCasterWorldBox
-		{
-			FVector3 Center;
-			FVector3 Extent;
-		};
-
 		struct FCasterProjectionBasis
 		{
 			FVector3 Right;
@@ -533,15 +527,6 @@ namespace Durin
 					Forward.x + Forward.y + Forward.z})};
 		}
 
-		auto PrepareCasterWorldBox(const FBox& Bounds) -> std::optional<FCasterWorldBox>
-		{
-			if (!Bounds.bIsValid || !Math::IsFinite(Bounds.Min) || !Math::IsFinite(Bounds.Max)
-				|| Math::AnyGreaterThan(Bounds.Min, Bounds.Max)) return {};
-			// Halve first so finite world endpoints do not overflow during addition/subtraction.
-			return FCasterWorldBox{Bounds.Min * 0.5 + Bounds.Max * 0.5,
-				Bounds.Max * 0.5 - Bounds.Min * 0.5};
-		}
-
 		auto ShadowBoundsContactEpsilon(const FVector3& Minimum, const FVector3& Maximum) -> double
 		{
 			const auto Min = Math::Abs(Minimum);
@@ -549,17 +534,17 @@ namespace Durin
 			return BoundsContactEpsilon * std::max({1.0, Min.x, Min.y, Min.z, Max.x, Max.y, Max.z});
 		}
 
-		auto ProjectCasterBox(const FCasterProjectionBasis& Basis, const FCasterWorldBox& Box)
+		auto ProjectCasterBox(const FCasterProjectionBasis& Basis, const FBoxSphereBounds& Box)
 			-> std::optional<FProjectedCasterBox>
 		{
-			const FVector3 Center{Math::Dot(Basis.Right, Box.Center), Math::Dot(Basis.Up, Box.Center),
-				Math::Dot(Basis.Forward, Box.Center)};
-			const FVector3 Extent{Math::Dot(Basis.AbsoluteRight, Box.Extent),
-				Math::Dot(Basis.AbsoluteUp, Box.Extent), Math::Dot(Basis.AbsoluteForward, Box.Extent)};
+			const FVector3 Center{Math::Dot(Basis.Right, Box.Origin), Math::Dot(Basis.Up, Box.Origin),
+				Math::Dot(Basis.Forward, Box.Origin)};
+			const FVector3 Extent{Math::Dot(Basis.AbsoluteRight, Box.BoxExtent),
+				Math::Dot(Basis.AbsoluteUp, Box.BoxExtent), Math::Dot(Basis.AbsoluteForward, Box.BoxExtent)};
 			const FVector3 Minimum = Center - Extent;
 			const FVector3 Maximum = Center + Extent;
 			if (!Math::IsFinite(Minimum) || !Math::IsFinite(Maximum)) return {};
-			const FVector3 Magnitude = Math::Abs(Box.Center) + Box.Extent;
+			const FVector3 Magnitude = Math::Abs(Box.Origin) + Box.BoxExtent;
 			const double ArithmeticScale = std::max({1.0, Magnitude.x, Magnitude.y, Magnitude.z})
 				* Basis.MaximumAxisSum;
 			return FProjectedCasterBox{Minimum, Maximum, ShadowBoundsContactEpsilon(Minimum, Maximum),
@@ -633,12 +618,10 @@ namespace Durin
 		std::span<const FProjectedShadowInfo> Projections,
 		bool bDisableCulling) -> FDirectionalShadowCasterTable
 	{
-		static_assert(DirectionalShadowCascadeCount <= 8);
 		FDirectionalShadowCasterTable Result;
 		check(Projections.size() <= DirectionalShadowCascadeCount);
 		if (Projections.size() > DirectionalShadowCascadeCount) return Result;
 		Result.SceneTraversals = 1;
-		Result.Records.reserve(Scene.GetPrimitiveSceneInfos().size());
 		std::array<FCasterProjectionBasis, DirectionalShadowCascadeCount> ProjectionBases;
 		std::array<uint32, DirectionalShadowCascadeCount> ProjectionOwners{};
 		uint32 ProjectionCount = 0;
@@ -658,18 +641,20 @@ namespace Durin
 				ProjectionOwners[Index] = Owner;
 			}
 		}
-		for (const FPrimitiveSceneInfo* Info : Scene.GetPrimitiveSceneInfos())
+		const auto& Primitives = Scene.GetPrimitiveSceneInfos();
+		const auto Bounds = Scene.GetPrimitiveBounds();
+		const auto Flags = Scene.GetPrimitiveFlagsCompact();
+		for (size_t Index = 0; Index < Primitives.size(); ++Index)
 		{
+			const auto* Info = Primitives[Index];
 			check(Info != nullptr);
 			if (Info == nullptr) continue;
 			++Result.UniqueSubmitted;
-			if (!Info->IsVisible())
+			if (!Flags[Index].bVisible)
 			{
 				++Result.UniqueHidden;
 				continue;
 			}
-			FDirectionalShadowCasterRecord Record;
-			Record.SceneInfo = Info;
 			if (Info->GetKind() == EPrimitiveSceneProxyKind::SplineMesh)
 				++Result.UniqueEligibleSplineMeshes;
 			else if (Info->GetKind() == EPrimitiveSceneProxyKind::StaticMesh)
@@ -677,9 +662,9 @@ namespace Durin
 			std::array<std::optional<FProjectedCasterBox>, DirectionalShadowCascadeCount> ProjectedBoxes;
 			if (!bDisableCulling && ProjectionCount > 0)
 			{
-				if (const auto Box = PrepareCasterWorldBox(Info->GetWorldBounds()))
+				if (const auto& Box = Bounds[Index].BoxSphereBounds; Box.IsValid())
 					for (uint32 Owner = 0; Owner < ProjectionCount; ++Owner)
-						ProjectedBoxes[Owner] = ProjectCasterBox(ProjectionBases[Owner], *Box);
+						ProjectedBoxes[Owner] = ProjectCasterBox(ProjectionBases[Owner], Box);
 			}
 			for (uint32 CascadeIndex = 0;
 				 CascadeIndex < Projections.size(); ++CascadeIndex)
@@ -694,43 +679,24 @@ namespace Durin
 							ProjectedBoxes[ProjectionOwners[CascadeIndex]], Info->GetWorldBounds());
 				if (Classification == EDirectionalShadowBoundsClassification::Outside)
 					continue;
-				const uint8 Bit = static_cast<uint8>(1u << CascadeIndex);
-				Record.CascadeMask |= Bit;
-				if (Classification
-					== EDirectionalShadowBoundsClassification::InvalidBoundsFallback)
-					Record.InvalidBoundsFallbackMask |= Bit;
+				auto& Candidates = Result.Cascades[CascadeIndex];
+				Candidates.SceneInfos.push_back(Info);
+				if (Classification == EDirectionalShadowBoundsClassification::InvalidBoundsFallback)
+					++Candidates.InvalidBoundsFallbacks;
 			}
-			Result.Records.push_back(Record);
 		}
-		size_t EnabledCascades = 0;
-		for (uint32 CascadeIndex = 0;
-			 CascadeIndex < Projections.size(); ++CascadeIndex)
-			EnabledCascades += Projections[CascadeIndex].bEnabled ? 1u : 0u;
-		check(Result.CascadeClassificationTests
-			== Result.Records.size() * EnabledCascades);
-		for (uint32 CascadeIndex = 0;
-			 CascadeIndex < Projections.size(); ++CascadeIndex)
+		const size_t Visible = Result.UniqueSubmitted - Result.UniqueHidden;
+		for (size_t Index = 0; Index < Projections.size(); ++Index)
 		{
-			auto& Candidates = Result.Cascades[CascadeIndex];
+			auto& Candidates = Result.Cascades[Index];
 			Candidates.Submitted = Result.UniqueSubmitted;
 			Candidates.Hidden = Result.UniqueHidden;
-			const uint8 Bit = static_cast<uint8>(1u << CascadeIndex);
-			const size_t Count = std::ranges::count_if(Result.Records,
-				[Bit](const auto& Record) { return (Record.CascadeMask & Bit) != 0; });
-			Candidates.SceneInfos.reserve(Count);
-			for (const FDirectionalShadowCasterRecord& Record : Result.Records)
-			{
-				if ((Record.CascadeMask & Bit) == 0) continue;
-				++Result.MembershipPopcount;
-				if ((Record.InvalidBoundsFallbackMask & Bit) != 0)
-					++Candidates.InvalidBoundsFallbacks;
-				Candidates.SceneInfos.push_back(Record.SceneInfo);
-			}
-			const size_t Memberships = Candidates.SceneInfos.size();
-			Candidates.Culled = Result.Records.size() - Memberships;
-			check(Candidates.Submitted == Candidates.Hidden + Candidates.Culled
-				+ Memberships);
+			check(Candidates.SceneInfos.size() <= Visible);
+			Candidates.Culled = Visible - Candidates.SceneInfos.size();
+			Result.MembershipPopcount += Candidates.SceneInfos.size();
 		}
+		check(Result.CascadeClassificationTests == Visible * std::ranges::count_if(Projections,
+			[](const auto& Projection) { return Projection.bEnabled; }));
 		return Result;
 	}
 }

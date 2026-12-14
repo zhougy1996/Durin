@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../SceneViewWarmup.h"
 #include "RenderGraphAssertionTestSupport.h"
 #include "Tasks/TaskScheduler.h"
 
@@ -337,9 +338,7 @@ namespace Durin
 			ERenderMode RenderMode = ERenderMode::Lit,
 			uint32 Width = 96, uint32 Height = 64, ERasterMode RasterMode = ERasterMode::Solid
 							   ) {
-			const auto Preparation = FRenderResourcePreparation::Create();
 			const bool bDetailed = bObserveTelemetry && !OutStatistics;
-			if (bDetailed) SetViewRenderTelemetrySink(CaptureSceneCloudTelemetry);
 			const uint32 PublicationsBefore = GSceneCloudTelemetryPublications;
 			auto Pixels = std::make_shared<Durin::FByteBuffer>();
 			auto Result = std::make_shared<ERenderViewResult>(
@@ -349,8 +348,8 @@ namespace Durin
 			do
 			{
 			EnqueueRenderCommand("SceneCloudRender",
-				[&GraphCaptures, OutStatistics, bCaptureGraph, OutCulling, &Renderer, Scene, Pixels, Result, bForceFragment, bAmbientOcclusion, AOQuality, RenderMode, RasterMode,
-					Width, Height, Options = ExtraOptions, SubmissionReads = Reads, bContactShadows, ContactRoute, bDisableFrustumCulling, WorldShift, HistoryId, bEditorAssistance, bTimeLocalLights, ObservePreparedDraw, Preparation](
+				[&GraphCaptures, bDetailed, OutStatistics, bCaptureGraph, OutCulling, &Renderer, Scene, Pixels, Result, bForceFragment, bAmbientOcclusion, AOQuality, RenderMode, RasterMode,
+					Width, Height, Options = ExtraOptions, SubmissionReads = Reads, bContactShadows, ContactRoute, bDisableFrustumCulling, WorldShift, HistoryId, bEditorAssistance, bTimeLocalLights, ObservePreparedDraw](
 					FRHICommandListImmediate& CommandList
 				) mutable {
 					FTextureRHIRef Output = GDynamicRHI->RHICreateTexture(
@@ -378,22 +377,19 @@ namespace Durin
 					Options.bAllowVolumetricCloudCompute = !bForceFragment;
 					Renderer.BeginFrame_RenderThread(CommandList);
 					{
-						const auto DrawsBefore = CommandList.GetNumRecordedDrawCommands();
 						auto* StateBefore = HistoryId.IsValid() ? FSceneInterfaceTestAccess::FindViewState_RenderThread(*Scene, HistoryId) : nullptr;
 						EXPECT_EQ(StateBefore != nullptr, HistoryId.IsValid());
 						const auto SequenceBefore = StateBefore ? StateBefore->GetVolumetricCloudHistory().GetSuccessfulSequence() : 0;
-						Renderer.PrepareViewFamilyResources(CommandList, Durin::FSceneViewFamily(Scene, View, Options), Output, Preparation);
-						EXPECT_EQ(CommandList.GetNumRecordedDrawCommands(), DrawsBefore);
+						const auto State = Durin::Tests::WarmupView(Renderer, CommandList, Durin::FSceneViewFamily(Scene, View, Options), Output);
 						if (StateBefore)
 						{
 							const auto& History = StateBefore->GetVolumetricCloudHistory();
 							EXPECT_FALSE(History.IsSubmissionActive());
 							EXPECT_EQ(History.GetSuccessfulSequence(), SequenceBefore);
 						}
-						const auto State = Preparation.GetProgress().State;
-						if (State != ERenderResourcePreparationState::Ready)
+						if (State != ERenderViewResult::Success)
 						{
-							*Result = State == ERenderResourcePreparationState::Pending ? ERenderViewResult::RendererResourcesPending
+							*Result = State == ERenderViewResult::RendererResourcesPending ? ERenderViewResult::RendererResourcesPending
 								: ERenderViewResult::RendererResourcesUnavailable;
 							CommandList.GetExecutor().SubmitEndFrame();
 							return;
@@ -411,7 +407,9 @@ namespace Durin
 					SubmissionReads.AttachTo(Family);
 					Family.bCaptureGraph = bCaptureGraph || OutCulling;
 					if (OutStatistics) Family.StatisticsScope = EViewStatisticsScope::PrimaryView;
+					if (bDetailed) SetViewRenderTelemetrySink(CaptureSceneCloudTelemetry);
 					const auto Outcome = Renderer.RenderViewFamily_RenderThread(CommandList, Family, Output);
+					if (bDetailed) SetViewRenderTelemetrySink(nullptr);
 					*Result = Outcome.Result;
 					if (OutStatistics && Outcome.Result == ERenderViewResult::Success)
 					{
@@ -443,7 +441,6 @@ namespace Durin
 				if (*Result != ERenderViewResult::RendererResourcesPending) break;
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			} while (std::chrono::steady_clock::now() < Deadline);
-			if (bDetailed) SetViewRenderTelemetrySink(nullptr);
 			EXPECT_EQ(*Result, ERenderViewResult::Success);
 			++OffscreenOrdinal;
 			std::cout << "RDG_SCENE_CASE index=" << OffscreenOrdinal
@@ -517,12 +514,11 @@ namespace Durin
 				auto Result = std::make_shared<ERenderViewResult>(
 					ERenderViewResult::RendererResourcesUnavailable
 				);
-				const auto Preparation = FRenderResourcePreparation::Create();
 				const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
 				do
 				{
 				EnqueueRenderCommand("SceneCloudRender",
-					[&GraphCaptures, &Renderer, Scene, Viewport, Result, bForceFragment, Preparation](
+					[&GraphCaptures, &Renderer, Scene, Viewport, Result, bForceFragment](
 						FRHICommandListImmediate& CommandList
 					) {
 						++GRenderFrameCounterRenderThread;
@@ -535,9 +531,8 @@ namespace Durin
 							FSceneViewInitOptions View = MakeSceneCloudView(BackBuffer->GetSizeX(), BackBuffer->GetSizeY());
 							Renderer.BeginFrame_RenderThread(CommandList);
 							FSceneViewFamily Family(Scene, View, {.bAllowVolumetricCloudCompute = !bForceFragment}, true);
-							Renderer.PrepareViewFamilyResources(CommandList, Family, BackBuffer, Preparation);
-							const auto State = Preparation.GetProgress().State;
-							if (State == ERenderResourcePreparationState::Ready)
+							const auto State = Durin::Tests::WarmupView(Renderer, CommandList, Family, BackBuffer);
+							if (State == ERenderViewResult::Success)
 							{
 								Family.bCaptureGraph = true;
 								const auto Outcome = Renderer.RenderViewFamily_RenderThread(CommandList, Family, BackBuffer);
@@ -546,7 +541,7 @@ namespace Durin
 								GraphCaptures.push_back(*Outcome.GraphCapture);
 							}
 							else
-								*Result = State == ERenderResourcePreparationState::Pending ? ERenderViewResult::RendererResourcesPending
+								*Result = State == ERenderViewResult::RendererResourcesPending ? ERenderViewResult::RendererResourcesPending
 									: ERenderViewResult::RendererResourcesUnavailable;
 						}
 						if (*Result != ERenderViewResult::Success && BackBuffer)

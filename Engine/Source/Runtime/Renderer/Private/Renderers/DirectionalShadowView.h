@@ -106,18 +106,9 @@ namespace Durin
 		size_t InvalidBoundsFallbacks = 0;
 	};
 
-	// Non-owning frame-local caster identity and membership snapshot.
-	struct FDirectionalShadowCasterRecord
-	{
-		const FPrimitiveSceneInfo* SceneInfo = nullptr;
-		uint8 CascadeMask = 0;
-		uint8 InvalidBoundsFallbackMask = 0;
-	};
-
 	// Owns one authoritative scene traversal and cascade-local reference lists.
 	struct FDirectionalShadowCasterTable
 	{
-		std::vector<FDirectionalShadowCasterRecord> Records;
 		std::array<FDirectionalShadowCasterCandidates,
 			DirectionalShadowCascadeCount> Cascades;
 		size_t SceneTraversals = 0;

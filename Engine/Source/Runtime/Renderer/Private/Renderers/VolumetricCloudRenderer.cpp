@@ -801,11 +801,9 @@ namespace Durin
 		const auto Policy = FSpatial::ResolveQualityPolicy(Input.QualityTier);
 		const auto PolicyKey = FSpatial::CalculatePolicyKey(Input.QualityTier);
 		auto& History = Input.ViewState->GetVolumetricCloudHistory();
-		const auto CommitHistory = [&History, PolicyKey, CloudKey = Input.CloudHistoryKey, Telemetry](
+		const auto PublishHistory = [&History, PolicyKey, CloudKey = Input.CloudHistoryKey, Telemetry](
 			FRHITexture* Candidate, bool bAccepted) {
-			if (Candidate) History.SetPending(Candidate, PolicyKey, CloudKey);
-			else History.SetPendingClear(PolicyKey, CloudKey);
-			History.Commit();
+			History.Publish(Candidate, PolicyKey, CloudKey);
 			if (!Telemetry) return;
 			auto& Stats = Telemetry->View.VolumetricCloud;
 			Stats.VolumetricCloudHistoryBytes = History.GetRetainedBytes();
@@ -820,7 +818,7 @@ namespace Durin
 		if (Policy.IsFullResolution() || Policy.HistoryWeight <= 0.0f)
 		{
 			const auto Pass = Graph.AddPass(RDG_EVENT_NAME(VolumetricCloudTemporalPassName), ERDGPassType::Graphics, Parameters,
-				[CommitHistory](FRHICommandListImmediate&) { CommitHistory(nullptr, false); });
+				[PublishHistory](FRHICommandListImmediate&) { PublishHistory(nullptr, false); });
 			Graph.MarkPassRoot(Pass, "cloud-view-history");
 			return {Spatial, ECloudHistoryStatus::Rejected};
 		}
@@ -845,14 +843,14 @@ namespace Durin
 		const FSceneViewRect OutputRect{0, 0, Extent.Width, Extent.Height};
 		const auto Pass = Graph.AddRasterPass(RDG_EVENT_NAME(VolumetricCloudTemporalPassName), Parameters,
 			[Params, Payload = *State->TemporalResources, &Geometry = FullscreenGeometry,
-			 OutputRect, Draw, CommitHistory, bAccepted, TimingSink = Telemetry ? RendererSamples::VolumetricCloud.Get() : nullptr](FRHICommandListImmediate& Commands) {
+			 OutputRect, Draw, PublishHistory, bAccepted, TimingSink = Telemetry ? RendererSamples::VolumetricCloud.Get() : nullptr](FRHICommandListImmediate& Commands) {
 				auto* Output = Params->RenderTargets[0].Texture->GetRHI();
 				TScopedRendererGPUTimingQuery Timing(Commands, TimingSink);
 				RendererPrivate::DrawScreenPass(Commands, Geometry, OutputRect, Payload.PipelineInitializer, [&] {
 					SetShaderParameters(Commands, Payload.FragmentShader, *Params, {.HistorySampler = Draw.Sampler, .Params = Draw.Uniform});
 				});
 				Timing.Commit();
-				CommitHistory(Output, bAccepted);
+				PublishHistory(Output, bAccepted);
 			}, CloudRasterOptions());
 		Graph.MarkPassRoot(Pass, "cloud-view-history");
 		return {Candidate, bAccepted ? ECloudHistoryStatus::Accepted : ECloudHistoryStatus::Rejected};

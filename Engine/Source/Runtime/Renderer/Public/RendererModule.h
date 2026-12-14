@@ -35,11 +35,6 @@ namespace Durin
 			ERendererResourceInvalidationCause Cause) -> FConsoleCommandResult;
 		RENDERER_API auto GetResourceInvalidationSnapshot_RenderThread() const
 			-> FRendererResourceInvalidationSnapshot;
-		// Pump on the render thread with the actual upcoming scene/view/output.
-		// Pending never joins PSOs or draws; callers retain the handle through activation.
-		RENDERER_API auto PrepareViewFamilyResources(FRHICommandListImmediate& CommandList,
-			const FSceneViewFamily& Family, FRHITexture* Output, const FRenderResourcePreparation& Preparation) -> FRenderResourcePreparationProgress override;
-
 		RENDERER_API auto RenderViewFamily_RenderThread(FRHICommandListImmediate& Commands,
 			const FSceneViewFamily& Family, FRHITexture* Output) -> FSceneViewFamilyResult override;
 

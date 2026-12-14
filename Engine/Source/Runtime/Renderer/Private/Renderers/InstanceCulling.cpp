@@ -110,7 +110,7 @@ namespace Durin
 	FInstanceCullingResources::FInstanceCullingResources() = default;
 	FInstanceCullingResources::~FInstanceCullingResources() = default;
 
-	auto FInstanceCullingResources::Prepare_RenderThread(bool bPrecachePipeline) -> bool
+	auto FInstanceCullingResources::Prepare_RenderThread() -> bool
 	{
 		if (!State)
 		{
@@ -122,8 +122,7 @@ namespace Durin
 			Initializer.PipelineLayout = Shader.GetPipelineLayout();
 			State = std::make_unique<FState>(FState{std::move(Shader), std::move(Initializer)});
 		}
-		if (!bPrecachePipeline) return true;
-		return FRenderPipelinePreparationBatch::PrecacheComputePipeline(State->PipelineInitializer, "InstanceCullingPipeline");
+		return true;
 	}
 
 	FInstanceCullingManager::FInstanceCullingManager(FSceneUniformBuffer& InSceneUniforms, const FInstanceCullingResources& InResources)

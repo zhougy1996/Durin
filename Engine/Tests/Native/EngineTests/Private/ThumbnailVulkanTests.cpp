@@ -490,9 +490,8 @@ TEST_F(FThumbnailVulkanTests, SharedImageTargetReturnsIndependentReadbacksWhileN
 	std::atomic<uint32> ImageCalls = 0;
 	std::atomic<uint32> FailedDrawCalls = 0;
 	FThumbnailRenderTarget Capture(Contract.Output);
-	auto FailedSubmission = Capture.SubmitImage([Pending, &FailedDrawCalls](FRHICommandListImmediate&, const FTextureRHIRef&) {
+	auto FailedSubmission = Capture.SubmitImage([&FailedDrawCalls](FRHICommandListImmediate&, const FTextureRHIRef&) {
 		++FailedDrawCalls;
-		FRenderPipelinePreparationBatch::Add(Pending);
 		return false;
 	});
 	ASSERT_TRUE(FailedSubmission);
@@ -503,9 +502,8 @@ TEST_F(FThumbnailVulkanTests, SharedImageTargetReturnsIndependentReadbacksWhileN
 	EXPECT_TRUE(MissingPixels.empty());
 	EXPECT_EQ(FailedDrawCalls.load(), 1u);
 	auto Submit = [&](std::byte Value) {
-		return Capture.SubmitImage([Pending, &ImageCalls, Value](FRHICommandListImmediate& Commands, const FTextureRHIRef& Output) {
+		return Capture.SubmitImage([&ImageCalls, Value](FRHICommandListImmediate& Commands, const FTextureRHIRef& Output) {
 			++ImageCalls;
-			FRenderPipelinePreparationBatch::Add(Pending);
 			auto W = Output->GetSizeX(), H = Output->GetSizeY();
 			const FByteBuffer Pixels(static_cast<size_t>(W) * H * 4, Value);
 			Commands.UpdateTexture2D(Output, 0, 0, FUpdateTextureRegion2D(0, 0, 0, 0, W, H), W * 4, Pixels);

@@ -96,7 +96,6 @@ namespace Durin
 	RENDERER_API auto BuildLocalLightGrid(const FViewInfo& View, const FSortedLightSetSceneInfo& SortedLightSet,
 		uint32 MaxBytes) -> FLocalLightGrid;
 
-	auto PrecacheLightGridPipeline() -> bool;
 
 	RENDERER_API auto BuildViewLightingUniform(
 		const FDirectionalLightSceneProxy* MainDirectionalLight,

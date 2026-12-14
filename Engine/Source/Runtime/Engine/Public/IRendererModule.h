@@ -11,7 +11,6 @@
 #include "InstanceCullingCapture.h"
 #include "RHIResources.h"
 #include "RHIFeatureLevel.h"
-#include "RenderResourcePreparation.h"
 #include "PSOPrecacheMaterial.h"
 
 namespace Durin
@@ -29,14 +28,6 @@ namespace Durin
 		RendererResourcesUnavailable,
 		RendererResourcesPending
 	};
-
-	// One render-thread call after layout validation. Entries are in family order.
-	struct FViewPreparationRequest
-	{
-		const FSceneView& View;
-		FRenderResourcePreparation Handle;
-	};
-	using FViewPreparationProvider = std::function<void(std::span<FViewPreparationRequest>)>;
 
 	enum class EViewStatisticsScope : uint8 { None, PrimaryView, AllViews };
 
@@ -77,7 +68,6 @@ namespace Durin
 		bool bPresentOutput = false;
 		EViewStatisticsScope StatisticsScope = EViewStatisticsScope::None;
 		bool bCaptureGraph = false;
-		FViewPreparationProvider GetViewPreparations;
 
 		// Explicit extensions also work for synchronous render-thread submissions.
 		ENGINE_API void AddViewExtension(FSceneViewExtensionRef Extension);
@@ -117,11 +107,6 @@ namespace Durin
 		virtual auto CreateViewState() -> FSceneViewStateOwner = 0;
 		virtual auto InvalidateViewState(FSceneViewStateId Id) -> void = 0;
 		virtual auto InvalidateAllViewStates() -> void = 0;
-		// Pump on the render thread with the actual upcoming scene/view/output.
-		// Pending never joins PSOs or draws; callers retain the handle through activation.
-		virtual auto PrepareViewFamilyResources(FRHICommandListImmediate& CommandList,
-			const FSceneViewFamily& Family, FRHITexture* Output, const FRenderResourcePreparation& Preparation) -> FRenderResourcePreparationProgress
-		{ Preparation.Retire_RenderThread(ERenderResourcePreparationState::Failed); return Preparation.GetProgress(); }
 		// Synchronous draw into the supplied target inside the current render-thread frame.
 		virtual auto RenderViewFamily_RenderThread(FRHICommandListImmediate& Commands,
 			const FSceneViewFamily& Family, FRHITexture* Output) -> FSceneViewFamilyResult = 0;

@@ -54,7 +54,7 @@ namespace Durin
 
 	auto FSceneRenderer::PrepareView_RenderThread(
 		FRHICommandListImmediate& CommandList,
-		FViewInfo& ViewInfo, FSceneViewState* DrawViewState
+		FViewInfo& ViewInfo
 	) -> std::expected<FSceneRenderPlan, ERenderViewResult>
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareView");
@@ -99,10 +99,9 @@ namespace Durin
 				.InvalidBoundsFallbacks = Visibility.Counts.InvalidBoundsFallbacks,
 				.InvalidViewFallbacks = Visibility.Counts.InvalidViewFallbacks
 			};
-			if (DrawViewState)
+			if (auto* DrawViewState = ViewInfo.Transaction.ViewState)
 			{
 				if (ViewInfo.Settings.Mode.bEnableOcclusionCulling && Options.bEnableOcclusionHistory
-					&& !DrawViewState->GetVolumetricCloudHistory().IsSubmissionActive()
 					&& ViewInfo.Logical.Requirements.MainViewCulling.Frustum)
 				{
 					const auto Before = Visibility.SceneInfos.size();
@@ -386,11 +385,11 @@ namespace Durin
 
 	auto FSceneRenderer::ResolveSceneRenderResources_RenderThread(
 		FRHICommandListImmediate& CommandList,
-		FViewInfo& ViewInfo, FViewResourcePreparation& Demand, bool bPrepareOnly
+		FViewInfo& ViewInfo
 	) -> ERenderViewResult
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.ResolveSceneResources");
-		RendererPrivate::FRenderStageTimings Timings(bPrepareOnly, "ResolveSceneResources");
+		RendererPrivate::FRenderStageTimings Timings("ResolveSceneResources");
 		const auto& PreparedView = *ViewInfo.Logical.PreparedView;
 		FResolvedSceneResources& ResolvedSceneResources = ViewInfo.Resolved.Scene;
 		Timings.Next("StaticMeshResources");
@@ -400,24 +399,15 @@ namespace Durin
 		if (ReceiverMeshes.bPreparationFailed) return ERenderViewResult::RendererResourcesUnavailable;
 		ResolvedSceneResources.Receiver.StaticMeshes.Environment = SharedResources.EnvironmentLighting.GetSceneBinding_RenderThread(Scene);
 		FStaticMeshSectionResourceContext SectionResources;
-		{
-			FViewResourcePreparation::FBatch GeometryBatch(Demand);
-			if (ReceiverMeshes.HasResourceFailure()) Demand.Fail();
-			const FGeometryResolutionResult GeometryResolution =
-				SharedResources.StaticMeshRenderer.PrepareResources_RenderThread(CommandList, ReceiverMeshes,
-					ResolvedSceneResources.Receiver.StaticMeshes, &SectionResources);
-			GeometryBatch.Observe(bool(GeometryResolution));
-		}
+		(void)SharedResources.StaticMeshRenderer.PrepareResources_RenderThread(CommandList, ReceiverMeshes,
+			ResolvedSceneResources.Receiver.StaticMeshes, &SectionResources);
 		Timings.Next("DirectionalShadowResources");
 		for (size_t I = 0; I < PreparedView.DirectionalShadows.size(); ++I)
 		{
 			const auto& Shadow = PreparedView.DirectionalShadows[I];
-			FViewResourcePreparation::FBatch ShadowBatch(Demand);
-			for (uint32 Index = 0; Index < Shadow.View.CascadeCount; ++Index)
-				if (Shadow.StaticMeshes[Index].HasResourceFailure()) Demand.Fail();
-			ShadowBatch.Observe(SharedResources.DirectionalShadowRenderer.PrepareResources_RenderThread(CommandList, Scene,
+			SharedResources.DirectionalShadowRenderer.PrepareResources_RenderThread(CommandList, Scene,
 				SharedResources.StaticMeshRenderer, I, Shadow, ResolvedSceneResources.DirectionalShadows[I],
-				Telemetry.View, SectionResources, bPrepareOnly));
+				Telemetry.View, SectionResources);
 		}
 
 		Timings.Next("LocalLightResources");
@@ -434,11 +424,6 @@ namespace Durin
 
 		const bool bBuildGrid = Receivers.bForward || (Receivers.bDeferred &&
 			(Requirements.bIsolatedDeferred || ViewInfo.StandardDeferredStart != 0));
-		if (bBuildGrid && Demand.Requests)
-		{
-			FViewResourcePreparation::FBatch GridBatch(Demand);
-			if (!GridBatch.Observe(PrecacheLightGridPipeline())) return ERenderViewResult::RendererResourcesUnavailable;
-		}
 		auto& Lighting = ResolvedSceneResources.Lighting;
 		Lighting = bShadowEnabled
 			? BuildViewLightingUniform(ViewInfo.GetMainDirectionalLight(), View, MainShadow->View,

@@ -7,7 +7,7 @@
 #include "DynamicRHI.h"
 #include "Modules/ModuleTestSupport.h"
 #include "RendererModule.h"
-#include "RenderResourcePreparation.h"
+#include "../../SceneViewWarmup.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
 #include <gtest/gtest.h>
@@ -73,7 +73,6 @@ namespace Durin::Tests::Water
 		Durin::FRDGCapture* OutGraph = nullptr, Durin::FSceneViewExtensionRef Extension = {}) -> Durin::ERenderViewResult
 	{
 		using namespace Durin;
-		const auto Preparation = FRenderResourcePreparation::Create();
 		FTextureRHIRef Target;
 		auto Result = ERenderViewResult::RendererResourcesPending;
 		const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
@@ -86,12 +85,9 @@ namespace Durin::Tests::Water
 				FGeometryQualificationFrame Frame(Commands);
 				if (!Target) Target = GDynamicRHI->RHICreateTexture(Commands, TargetDesc);
 				if (!Target) { Result = ERenderViewResult::RendererResourcesUnavailable; return; }
-				const auto DrawsBefore = Commands.GetNumRecordedDrawCommands();
-				Renderer.PrepareViewFamilyResources(Commands, Durin::FSceneViewFamily(&Scene, View, Options), Target, Preparation);
-				EXPECT_EQ(Commands.GetNumRecordedDrawCommands(), DrawsBefore);
-				const auto State = Preparation.GetProgress().State;
-				if (State == ERenderResourcePreparationState::Pending) return;
-				if (State != ERenderResourcePreparationState::Ready)
+				const auto State = Durin::Tests::WarmupView(Renderer, Commands, FSceneViewFamily(&Scene, View, Options), Target);
+				if (State == ERenderViewResult::RendererResourcesPending) return;
+				if (State != ERenderViewResult::Success)
 				{ Result = ERenderViewResult::RendererResourcesUnavailable; return; }
 				if (BeforeDraw) BeforeDraw();
 				if (testing::Test::HasFatalFailure())
@@ -106,10 +102,6 @@ namespace Durin::Tests::Water
 					ASSERT_TRUE(Outcome.GraphCapture);
 					*OutGraph = *Outcome.GraphCapture;
 				}
-				ASSERT_NE(Result, ERenderViewResult::RendererResourcesPending)
-					<< "A ready view must finish recording even when capture exceeds the preparation time budget.";
-				if (Result == ERenderViewResult::Success)
-					EXPECT_EQ(Preparation.GetProgress().State, ERenderResourcePreparationState::Ready);
 				if (Result == ERenderViewResult::Success && AfterDraw) AfterDraw(Commands, Target);
 			});
 			FlushRenderingCommands();
@@ -117,10 +109,7 @@ namespace Durin::Tests::Water
 			// Only the host yields between frames; the render thread never joins Shader work.
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		} while (std::chrono::steady_clock::now() < Deadline);
-		if (Result == ERenderViewResult::RendererResourcesPending) Preparation.RequestCancel();
 		EnqueueRenderCommand("WaterCapture", [&](FRHICommandListImmediate&) {
-			if (Result == ERenderViewResult::RendererResourcesPending)
-				Preparation.Retire_RenderThread(ERenderResourcePreparationState::Canceled);
 			Target = {};
 		});
 		FlushRenderingCommands();

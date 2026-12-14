@@ -2,7 +2,7 @@
 
 Summary: Define scene-owned Primitive and Instance records, incremental uploads, selected-instance shader access and allocation retirement.
 Modules: RenderCore, Engine, Renderer
-Last reviewed: 2026-12-06
+Last reviewed: 2026-12-14
 
 ## Scope and Ownership
 
@@ -20,6 +20,12 @@ and CPU scene-vector indices are separate identities. CPU handles include a
 generation to reject stale updates. Instance GPU addresses can change when
 their range moves; stable nonzero `FPrimitiveInstanceId` values remain scoped
 to a Primitive.
+
+`FPrimitiveSceneInfo::GetIndex()` returns the current CPU `PackedIndex`.
+It addresses matching entries in `Primitives`, `PrimitiveBounds` and
+`PrimitiveFlagsCompact`. Removal fills the gap with the last entry and updates
+the moved primitive's index. Reacquire the index after membership changes.
+Draw ordering uses explicit sort keys, independent of packed storage order.
 
 `FPersistentPrimitiveIndex` follows UE's scene-scoped index contract: it survives
 packed scene-list movement during a Primitive's lifetime, but removal permits

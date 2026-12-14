@@ -74,9 +74,6 @@ namespace Durin
 		}
 
 		const auto WindowTarget = Viewport->GetRHIViewport();
-		Family.GetViewPreparations = [Viewport](std::span<FViewPreparationRequest> Views) {
-			Viewport->GetViewPreparations_RenderThread(Views);
-		};
 		FViewFamilyOutput Output;
 		if (WindowTarget)
 		{
@@ -111,36 +108,6 @@ namespace Durin
 	{
 		FailedSceneGeneration = Result != ERenderViewResult::Success && Result != ERenderViewResult::RendererResourcesPending ? Generation : 0;
 	}
-	auto FSceneViewport::RenderViewFamily_RenderThread(IRendererModule& Renderer, FRHICommandListImmediate& Commands,
-		FSceneViewFamily Family, FRHITexture* Output) -> FSceneViewFamilyResult
-	{
-		Family.GetViewPreparations = [this](std::span<FViewPreparationRequest> Views) {
-			GetViewPreparations_RenderThread(Views);
-		};
-		return Renderer.RenderViewFamily_RenderThread(Commands, Family, Output);
-	}
-
-	auto FSceneViewport::GetViewPreparations_RenderThread(std::span<FViewPreparationRequest> Views) -> void
-	{
-		CheckRenderingThread();
-		if (Views.empty()) return;
-		const bool Requested = bResourcePreparationRequested.exchange(false);
-		if (Requested || Views.size() != ResourcePreparations.size())
-		{
-			const bool Active = ResourcePreparations.front().IsValid();
-			ResourcePreparations.assign(Views.size(), {});
-			if (Requested || Active)
-				for (auto& Handle : ResourcePreparations) Handle = FRenderResourcePreparation::Create();
-		}
-		for (size_t Index = 0; Index < Views.size(); ++Index)
-		{
-			auto& Handle = ResourcePreparations[Index];
-			if (Handle.GetProgress().State == ERenderResourcePreparationState::Stale)
-				Handle = FRenderResourcePreparation::Create();
-			Views[Index].Handle = Handle;
-		}
-	}
-
 	auto FSceneViewport::CreateWindowBacked(
 		FViewportClient* InViewportClient,
 		const std::shared_ptr<MWindow>& InWindow) -> std::shared_ptr<FSceneViewport>

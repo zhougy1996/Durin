@@ -5,6 +5,7 @@
 #include "RendererAPI.h"
 
 #include "Math/Box.h"
+#include "PrimitiveBounds.h"
 #include "SceneView.h"
 #include "StaticMesh/StaticMeshLODSelection.h"
 
@@ -85,6 +86,9 @@ namespace Durin
 	RENDERER_API auto ClassifyWorldBounds(
 		const FViewFrustum& Frustum,
 		const FBox& WorldBounds) -> EViewBoundsClassification;
+
+	auto ClassifyPrimitiveBounds(const FViewFrustum& Frustum,
+		const FBoxSphereBounds& Bounds) -> EViewBoundsClassification;
 
 	// Measures projected AABB diameter relative to the fitted content viewport's smaller dimension.
 	RENDERER_API auto ComputeProjectedScreenSize(

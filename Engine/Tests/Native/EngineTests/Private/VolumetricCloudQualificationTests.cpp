@@ -266,7 +266,7 @@ namespace Durin
 						.Width = FVolumetricCloudShadowRenderer::MapResolution, .Height = FVolumetricCloudShadowRenderer::MapResolution};
 					Ready &= Shadows->PrepareRoute_RenderThread(Commands, Shadow, true, true).Route == FVolumetricCloudShadowRenderer::ERoute::Compute;
 				}
-				return Ready ? ERenderResourcePreparationState::Ready : ERenderResourcePreparationState::Pending;
+				return Ready ? ERenderViewResult::Success : ERenderViewResult::RendererResourcesPending;
 			});
 		}
 	} // namespace

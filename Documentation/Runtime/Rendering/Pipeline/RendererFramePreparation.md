@@ -13,23 +13,20 @@ preparation data through `GetCachedMeshDrawCommands`.
 A view-family submission creates one `FSceneRenderer`. It owns a fixed collection
 of `FViewInfo` records and the family scene color,
 depth, GBuffer and output handles. Queued submissions acquire the output on the render thread. Synchronous callers supply their output directly to `RenderViewFamily_RenderThread`. Both paths invoke the family renderer.
-`InitViews` runs each view's preparation callback, resolves its resources and
-begins its temporal transaction. The renderer then builds one graph in stages
+`InitViews` validates the layout, collects all views, then resolves each view's
+resources and begins its temporal transaction. The renderer then builds one graph in stages
 across those same views and executes it once. After execution, `FinishViews`
 reads each completion and collects per-view statistics. Queued submissions deliver the family result to the output callback. Synchronous draws return it to the caller. Each `FViewInfo` inherits `FSceneView`
 and owns its resources, temporal transaction, observations and graph outputs.
-Synchronous rendering, resource preparation and split-screen clients add their
+Synchronous rendering and split-screen clients add their
 views with `FSceneViewInitOptions`. The options carry camera transforms and drawing settings along with the
 destination family, view-state identity and assigned rectangle in shared-target
 pixels. Capture cameras that supply an independent world-to-clip transform set
 `ViewProjectionMatrixOverride` explicitly.
 `InitViews` resolves an all-zero singleton rectangle against the acquired target,
 validates the entire layout and derives the centered, aspect-fitted `ViewRect`.
-The family’s preparation provider receives the resolved view and returns its resource handle.
-Each view collects the scene and resolves its resources once per submission. When its handle
-needs preparation, these stages also record that view’s PSO requests. The renderer publishes
-readiness before draw admission, so interactive draws can use the ready subset while the
-handle awaits missing resources or native PSO completion. BasePass, lighting, overlays and scene-texture inputs use
+Each view collects the scene and resolves the resources selected for the draw.
+BasePass, lighting, overlays and scene-texture inputs use
 `ViewRect`. Family clear and final display mapping cover `UnconstrainedViewRect`
 so each view retains its own clear color in the bars. Final color sampling
 is clamped to the same assigned region.
@@ -242,7 +239,6 @@ records and services outlive synchronous Execute and publication.
 1. Validate output, fit the view, snapshot qualification policy and prepare logical inputs.
 2. Resolve resources for each receiver and shadow cascade independently. An unready
    section withholds its mesh batch. Other batches on the same primitive remain eligible.
-   Resource preparation reports incomplete demand even when ready batches draw.
 3. Publish immutable feature routes; begin temporal candidates only after readiness.
 4. Author shadow/GBuffer, optional visibility and lighting dependencies, opaque/base
    color, cloud reconstruction/composition, stable sorted translucency, postprocess
@@ -259,9 +255,8 @@ Contact shadows use the view's route preference. Each view snapshots the private
 qualification policy at collection. Algorithm comparisons live
 in `FRendererComparisonSettings`. `FRendererFaultInjection` controls pending
 resources, rejected draws and simulated failures. Resource pools and callbacks
-use the snapshot. Preparation-only calls never open temporal candidates.
-Capture owners wait for readiness first. Recording
-and readback have no preparation-time budget. Request ownership and readiness are defined by
+use the snapshot. Test captures can warm up with a separate stateless draw.
+Resource ownership and readiness are defined by
 [Load Preparation](LoadPreparation.md#scene-resource-readiness).
 
 ## Typed Results and Failure Policy

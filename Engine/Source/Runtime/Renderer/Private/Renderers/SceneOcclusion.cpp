@@ -222,10 +222,13 @@ namespace Durin
 			Batch->Bounds.reserve(Candidates.size());
 			Batch->TestIndices.reserve(Candidates.size());
 			const auto Matrix = View.GetTranslatedWorldToClip();
+			const auto Flags = Scene.GetPrimitiveFlagsCompact();
 			for (const uint32 Index : CandidateOrder)
 			{
 				const auto* Info = Candidates[Index];
-				if (!Info->CanBeOccluded() || !Info->GetId().IsValid()
+				if (!Info->IsIndexValid() || static_cast<size_t>(Info->GetIndex()) >= Flags.size()
+					|| Scene.GetPrimitiveSceneInfos()[Info->GetIndex()] != Info || !Flags[Info->GetIndex()].bCanBeOccluded
+					|| !Info->GetId().IsValid()
 					|| !Batch->TestIndices.emplace(Info->GetId(), uint32(Batch->Bounds.size())).second)
 				{
 					Invalidate();

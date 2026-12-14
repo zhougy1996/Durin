@@ -303,7 +303,6 @@ namespace Durin
 			{
 				EXPECT_EQ(Family.RenderTarget.GetReference(), Target);
 				EXPECT_FALSE(Family.bPresentOutput);
-				EXPECT_FALSE(Family.GetViewPreparations);
 				EXPECT_EQ(Family.GetViews().size(), 1u);
 				const auto& View = Family.GetViews().front();
 				EXPECT_TRUE(View.SimpleElements.IsSealed());

@@ -66,7 +66,6 @@ namespace Durin::LevelEditor
 		CameraPreviewViewportClient = std::make_unique<FCameraPreviewViewportClient>();
 		CameraPreviewViewportWidget = std::make_shared<MViewport>();
 		CameraPreviewSceneViewport = FSceneViewport::CreateOffscreen(CameraPreviewViewportClient.get());
-		CameraPreviewSceneViewport->RequestResourcePreparation();
 		CameraPreviewViewportWidget->SetDisplaySource(CameraPreviewSceneViewport);
 		if (EditorOwner.Get() != nullptr) EditorOwner.Get()->RegisterAuxiliarySceneViewport(CameraPreviewSceneViewport);
 		RegisterViewportConsoleCommands();
@@ -257,7 +256,6 @@ namespace Durin::LevelEditor
 	{
 		if (ViewportClient != nullptr) ViewportClient->InitializeForLevel(Level, State);
 		if (SceneViewport) SceneViewport->RequestHistoryReset();
-		if (CameraPreviewSceneViewport) CameraPreviewSceneViewport->RequestResourcePreparation();
 	}
 
 	auto FSceneViewportPanel::FinalizeViewportFrame(FLevelEditorContext& Context) -> void

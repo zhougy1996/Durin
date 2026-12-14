@@ -1,6 +1,4 @@
 #include "Renderers/VolumetricCloudRendering.h"
-#include "PSOPrecache.h"
-#include "RenderPipelineCreation.h"
 #include "Renderers/BaseSceneRendering.h"
 #include "Renderers/SceneRenderPlan.h"
 #include "Renderers/SceneViewPreparation.h"
@@ -17,24 +15,6 @@ namespace Durin
 	DEFINE_RDG_PARAMETERS(FCloudTemporalPassParameters)
 	DEFINE_RDG_PARAMETERS(FVolumetricCloudCompositePassParameters)
 
-	namespace
-	{
-		auto PrecacheCloudPipeline(const FPSOPrecacheData& Initializer, FName Name = {}) -> bool
-		{
-			if (Initializer.GetType() == FPSOPrecacheData::EType::Graphics)
-				return FRenderPipelinePreparationBatch::PrecacheGraphicsPipeline(Initializer.GetGraphicsInitializer(), Name);
-			return FRenderPipelinePreparationBatch::PrecacheComputePipeline(Initializer.GetComputeInitializer(), Name);
-		}
-
-		auto PrecacheCloudPipelines(std::span<const FPSOPrecacheData> Initializers, FName Name) -> bool
-		{
-			return std::ranges::all_of(Initializers, [Name](const FPSOPrecacheData& Initializer) {
-				return PrecacheCloudPipeline(Initializer, Name);
-			});
-		}
-
-	} // namespace
-
 	auto DescribeCloudDensityReads(const FCloudDensityInputs& Density, const FRHITexture* BaseDensity,
 		const FRHITexture* DetailDensity, const FRHITexture* Weather) -> FCloudDensityReads
 	{
@@ -50,7 +30,7 @@ namespace Durin
 	}
 
 	auto PrepareVolumetricCloudResources_RenderThread(FRHICommandListImmediate& Commands,
-		const FVolumetricCloudPreparationInputs& Inputs, FViewResourcePreparation& Demand, FVolumetricCloudRenderer& Renderer,
+		const FVolumetricCloudPreparationInputs& Inputs, FVolumetricCloudRenderer& Renderer,
 		FVolumetricCloudShadowRenderer& ShadowRenderer) -> FPreparedVolumetricCloudPasses
 	{
 		if (!Inputs.bProductionDeferred || !Inputs.Cloud) return {};
@@ -60,13 +40,6 @@ namespace Durin
 		const auto& Cloud = *Inputs.Cloud;
 		const auto [Width, Height] = Inputs.OutputExtent;
 		const bool bAllowCompute = Inputs.bAllowCompute;
-		FPSOPrecacheDataArray Initializers;
-		auto* RouteInitializers = FRenderPipelinePreparationBatch::ShouldPrecachePipelines() ? &Initializers : nullptr;
-		const auto PrecacheRoutePipelines = [&] {
-			for (const auto& Initializer : Initializers)
-				PrecacheCloudPipeline(Initializer);
-			Initializers.clear();
-		};
 		if (Inputs.bHasCloudShadowLight)
 		{
 			// Keep a requested shadow's factor-one result when its inputs are unresolved.
@@ -75,8 +48,7 @@ namespace Durin
 				*Prepared.Shadow = ShadowRenderer.PrepareRoute_RenderThread(Commands,
 					{.bRequested = true, .Parameters = Cloud.Parameters, .View = &View,
 						.Width = FVolumetricCloudShadowRenderer::MapResolution,
-						.Height = FVolumetricCloudShadowRenderer::MapResolution}, true, bAllowCompute, RouteInitializers);
-			PrecacheRoutePipelines();
+						.Height = FVolumetricCloudShadowRenderer::MapResolution}, true, bAllowCompute, nullptr);
 		}
 
 		if (!Cloud.Textures.BaseDensity || !Cloud.Textures.DetailDensity) return Prepared;
@@ -88,28 +60,10 @@ namespace Durin
 			Spatial.Decision = Renderer.PrepareRoute_RenderThread(Commands,
 				{.bRequested = true, .Parameters = Cloud.Parameters, .View = &View, .QualityTier = Quality,
 					.Width = Spatial.Extent.Width, .Height = Spatial.Extent.Height,
-					.OutputWidth = Width, .OutputHeight = Height}, true, bAllowCompute, RouteInitializers);
-		PrecacheRoutePipelines();
-
-		FViewResourcePreparation::FBatch Batch(Demand);
-		bool bCompositeReady = Renderer.EnsureCompositeResources_RenderThread(Commands);
-		if (bCompositeReady && Batch.IsPrecaching())
-		{
-			Renderer.CollectCompositePSOInitializers(Initializers);
-			bCompositeReady = PrecacheCloudPipelines(Initializers, "VolumetricCloudCompositePipeline");
-			Initializers.clear();
-		}
-		Spatial.bCompositeReady = Batch.Observe(bCompositeReady);
+					.OutputWidth = Width, .OutputHeight = Height}, true, bAllowCompute, nullptr);
+		Spatial.bCompositeReady = Renderer.EnsureCompositeResources_RenderThread(Commands);
 		if (!Policy.IsFullResolution())
-		{
-			bool bTemporalReady = Renderer.EnsureTemporalResources_RenderThread(Commands);
-			if (bTemporalReady && Batch.IsPrecaching())
-			{
-				Renderer.CollectTemporalPSOInitializers(Initializers);
-				bTemporalReady = PrecacheCloudPipelines(Initializers, "VolumetricCloudTemporalPipeline");
-			}
-			Spatial.bTemporalReady = Batch.Observe(bTemporalReady);
-		}
+			Spatial.bTemporalReady = Renderer.EnsureTemporalResources_RenderThread(Commands);
 		return Prepared;
 	}
 

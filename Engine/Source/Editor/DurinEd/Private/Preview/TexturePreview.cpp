@@ -289,13 +289,6 @@ namespace Durin
 						Diagnostic.Error->AttemptedGeneration.Manual,
 						FormatRenderResourceCreateError(*Diagnostic.Error));
 				});
-			if (Payload && FRenderPipelinePreparationBatch::ShouldPrecachePipelines())
-			{
-				auto Request = PipelineStateCache::PrecacheGraphicsPipelineState(Payload->PipelineInitializer, TFragment::StaticType().GetName());
-				if (!Request) return nullptr;
-				FRenderPipelinePreparationBatch::Add(Request);
-				if (Request->GetState() == ERHIPipelineState::Failed || Request->GetState() == ERHIPipelineState::Canceled) return nullptr;
-			}
 			return Payload;
 		}
 
