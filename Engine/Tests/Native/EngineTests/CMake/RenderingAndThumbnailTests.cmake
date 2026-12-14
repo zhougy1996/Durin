@@ -49,6 +49,7 @@ durin_add_native_test(SceneImportVulkanTests
 		${CMAKE_CURRENT_SOURCE_DIR}/Private
 		${DURIN_PROJECT_SOURCE_DIR}
 		${CMAKE_SOURCE_DIR}/Engine/Source/Editor/StaticMeshEditor/Public
+		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Engine/Private
 		${CMAKE_SOURCE_DIR}/Engine/Source/Runtime/Renderer/Private
 		${DURIN_PROJECT_ROOT_DIR}/Source/Editor/AssetForgeBuiltins/Private
 		${DURIN_PROJECT_SOURCE_DIR}/Runtime/VulkanRHI/Private
