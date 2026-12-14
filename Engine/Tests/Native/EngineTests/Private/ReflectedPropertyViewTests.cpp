@@ -44,6 +44,25 @@ namespace
 {
 	using FPropertyViewTestTransactorOwner = Durin::Tests::FTestEditorTransactorOwner;
 
+	auto CreatePropertyViewTestContext(ImVec2 DisplaySize = {800, 600})
+	{
+		std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> Context(ImGui::CreateContext(), ImGui::DestroyContext);
+		auto& IO = ImGui::GetIO();
+		IO.DisplaySize = DisplaySize;
+		IO.DeltaTime = 1.f / 60;
+		IO.IniFilename = nullptr;
+		IO.Fonts->AddFontDefault();
+		IO.Fonts->Build();
+		return Context;
+	}
+
+	auto AssignInt32(int32 Value)
+	{
+		return [Value](Durin::FProperty* Field, void* Container, uint32 Index) {
+			*Field->ContainerPtrToValuePtr<int32>(Container, Index) = Value;
+		};
+	}
+
 	using FSoftObjectViewValue = Durin::TSoftObjectPtr<Durin::DObject>;
 	using FSoftObjectViewArray = std::vector<FSoftObjectViewValue>;
 	using FSoftObjectViewMap = std::unordered_map<std::string, FSoftObjectViewValue>;
@@ -390,14 +409,7 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesCollapseAndRenderNamedChanne
 	ASSERT_NE(ResponseEnum, nullptr);
 	EXPECT_EQ(ResponseEnum->GetValues().size(), 3u);
 
-	ImGuiContext* ImContext = ImGui::CreateContext();
-	ASSERT_NE(ImContext, nullptr);
-	ImGuiIO& IO = ImGui::GetIO();
-	IO.DisplaySize = {800.0f, 600.0f};
-	IO.DeltaTime = 1.0f / 60.0f;
-	IO.IniFilename = nullptr;
-	IO.Fonts->AddFontDefault();
-	IO.Fonts->Build();
+	auto ImContext = CreatePropertyViewTestContext();
 	auto DrawFrame = [&](bool bExpandResponses) {
 		ImGui::NewFrame();
 		ImGui::SetNextWindowSize({600.0f, 400.0f}, ImGuiCond_Always);
@@ -426,7 +438,7 @@ TEST(FReflectedPropertyViewTests, CollisionResponsesCollapseAndRenderNamedChanne
 	};
 	DrawFrame(false);
 	DrawFrame(true);
-	ImGui::DestroyContext(ImContext);
+	ImContext.reset();
 
 	ASSERT_TRUE(Component->SetCollisionProfileName(CollisionProfile::Trigger));
 	const auto Handle = Component->GetPhysicsActorHandle();
@@ -555,11 +567,9 @@ TEST(FReflectedPropertyViewTests, ReleaseEscapeAndDisappearanceCommitOneDrag)
 	const FPropertyViewContext Context{.ReportPropertyError = [&](std::string) { ++Errors; }};
 	const auto Target = FPropertyEditTarget::ForMember(Object.Get(), Reflection.Property);
 	bool bLastSucceeded = false;
-	const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(ImGui::CreateContext(), ImGui::DestroyContext);
+	auto ImContext = CreatePropertyViewTestContext({600, 400});
 	auto& IO = ImGui::GetIO();
 	IO.ConfigInputTrickleEventQueue = false;
-	IO.DisplaySize = {600, 400}; IO.DeltaTime = 1.f / 60; IO.IniFilename = nullptr;
-	IO.Fonts->AddFontDefault(); IO.Fonts->Build();
 	const auto Frame = [&](int Value, bool bActive = true, bool bVisible = true) {
 		ImGui::NewFrame();
 		ImGui::Begin("Continuous interaction");
@@ -567,21 +577,25 @@ TEST(FReflectedPropertyViewTests, ReleaseEscapeAndDisappearanceCommitOneDrag)
 		{
 			const auto Interaction = FPropertyInteractionState::FromWidget(ImGui::GetID("Value"), {bActive, !bActive}, false, Value >= 0);
 			std::function<void(FProperty*, void*, uint32)> Assign;
-			if (Value >= 0) Assign = [Value](FProperty* Property, void* Container, uint32 Index) {
-				*Property->ContainerPtrToValuePtr<int32>(Container, Index) = Value;
-			};
+			if (Value >= 0) Assign = AssignInt32(Value);
 			bLastSucceeded = View.UpdatePropertyValueEdit(Context, Target, Interaction, Assign);
 		}
-		View.EndInteractionFrame(Context);
+		EXPECT_TRUE(View.EndInteractionFrame(Context));
 		ImGui::End(); ImGui::Render();
 	};
 	Frame(-1);
 	EXPECT_TRUE(bLastSucceeded);
 	EXPECT_FALSE(View.IsEditing());
+	EXPECT_FALSE(Transactions->IsActive());
+	Frame(-1, false);
+	EXPECT_TRUE(Object->ChangeTypes.empty());
+	EXPECT_FALSE(Transactions->IsActive());
+	EXPECT_FALSE(Transactions->CanUndo());
 	Frame(7); Frame(8);
 	EXPECT_TRUE(bLastSucceeded);
 	EXPECT_TRUE(View.IsEditing());
 	Frame(8, false);
+	EXPECT_FALSE(Transactions->IsActive());
 	EXPECT_EQ(Object->ChangeTypes, (std::vector{EPropertyChangeType::Interactive, EPropertyChangeType::Interactive, EPropertyChangeType::ValueSet}));
 	EXPECT_FALSE(View.IsEditing());
 	ASSERT_TRUE(Transactions.Get()->Undo());
@@ -591,6 +605,7 @@ TEST(FReflectedPropertyViewTests, ReleaseEscapeAndDisappearanceCommitOneDrag)
 	Frame(8);
 	IO.AddKeyEvent(ImGuiKey_Escape, true);
 	Frame(9, false);
+	EXPECT_FALSE(Transactions->IsActive());
 	EXPECT_EQ(Object->Value, 8);
 	ASSERT_TRUE(Transactions.Get()->Undo());
 	EXPECT_EQ(Object->Value, 5);
@@ -599,6 +614,7 @@ TEST(FReflectedPropertyViewTests, ReleaseEscapeAndDisappearanceCommitOneDrag)
 	IO.AddKeyEvent(ImGuiKey_Escape, false);
 	Frame(8);
 	Frame(-1, false, false);
+	EXPECT_FALSE(Transactions->IsActive());
 	EXPECT_EQ(Object->Value, 8);
 	ASSERT_TRUE(Transactions.Get()->Undo());
 	EXPECT_EQ(Object->Value, 5);
@@ -613,24 +629,22 @@ TEST(FReflectedPropertyViewTests, SwitchCommitsOutgoingControlBeforeIncomingCanc
 	Testing::InitializeAssetSystemForTests();
 	auto& Reflection = GetPropertyViewHostTestReflection();
 	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
-	const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(ImGui::CreateContext(), ImGui::DestroyContext);
-	auto& IO = ImGui::GetIO();
-	IO.DisplaySize = {600, 400}; IO.DeltaTime = 1.f / 60; IO.IniFilename = nullptr;
-	IO.Fonts->AddFontDefault(); IO.Fonts->Build();
+	auto ImContext = CreatePropertyViewTestContext({600, 400});
 	ImGui::NewFrame();
 	FPropertyViewTestTransactorOwner Transactions;
 	FPropertyView View;
 	const FPropertyViewContext Context{};
 	const auto Target = FPropertyEditTarget::ForMember(Object.Get(), Reflection.Property);
 	const auto Write = [&](ImGuiID Id, int Value) {
-		return View.UpdatePropertyValueEdit(Context, Target, {.Id = Id},
-			[Value](FProperty* Property, void* Container, uint32 Index) {
-				*Property->ContainerPtrToValuePtr<int32>(Container, Index) = Value;
-			});
+		return View.UpdatePropertyValueEdit(Context, Target, {.Id = Id}, AssignInt32(Value));
 	};
 	ASSERT_TRUE(Write(1, 7));
+	EXPECT_EQ(Object->Value, 5);
+	ASSERT_TRUE(View.EndInteractionFrame(Context));
+	EXPECT_EQ(Object->Value, 7);
 	ASSERT_TRUE(Write(2, 9));
-	ASSERT_TRUE(View.FinishActiveEdit(&Context, true));
+	ASSERT_TRUE(View.EndInteractionFrame(Context));
+	ASSERT_TRUE(View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Cancel));
 	EXPECT_EQ(Object->Value, 9);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Object->Value, 7);
@@ -938,24 +952,29 @@ TEST(FReflectedPropertyViewTests, MapKeyInteractionRetainsIdentityAndCommitsHidd
 	using namespace Durin;
 	Testing::InitializeAssetSystemForTests();
 	auto& Reflection = GetPropertyViewHostTestReflection();
-	for (int EndMode = 0; EndMode < 4; ++EndMode)
+	enum class ECase { Enter, Escape, Hidden, Duplicate, Erased, Reordered, LateDuplicate, Disappeared };
+	for (auto Case : {ECase::Enter, ECase::Escape, ECase::Hidden, ECase::Duplicate,
+		ECase::Erased, ECase::Reordered, ECase::LateDuplicate, ECase::Disappeared})
 	{
 		TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
-		Object->SoftMap["Alpha"] = nullptr;
-		if (EndMode == 3) Object->SoftMap["Reserved"] = nullptr;
+		SCOPED_TRACE(static_cast<int>(Case));
+		const auto Original = MakeSoftObjectPropertyViewPath("Original");
+		const auto Sibling = MakeSoftObjectPropertyViewPath("Sibling");
+		Object->SoftMap["Alpha"] = Original;
+		if (Case == ECase::Duplicate) Object->SoftMap["Reserved"] = Sibling;
+		std::vector<std::string> Errors;
 		FPropertyViewTestTransactorOwner Transactions;
 		FPropertyView View;
 		const FPropertyViewContext Context{.ReportPropertyError = [&](std::string Error) {
-			if (EndMode == 3) EXPECT_EQ(Error, "Map keys must be unique.");
-			else ADD_FAILURE() << Error;
+			Errors.push_back(std::move(Error));
 		}};
-		const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(ImGui::CreateContext(), ImGui::DestroyContext);
+		auto ImContext = CreatePropertyViewTestContext({900, 600});
 		auto& IO = ImGui::GetIO();
 		IO.ConfigInputTrickleEventQueue = false;
 		IO.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-		IO.DisplaySize = {900, 600}; IO.DeltaTime = 1.f / 60; IO.IniFilename = nullptr;
-		IO.Fonts->AddFontDefault(); IO.Fonts->Build();
-		const auto Frame = [&](bool bVisible = true) {
+		bool bSettled = false;
+		bool bChanged = false;
+		const auto Frame = [&](bool bVisible = true, const std::function<void()>& BeforeSettlement = {}) {
 			ImGui::NewFrame();
 			ImGui::SetNextWindowSize({800, 500});
 			ImGui::Begin("Map interaction");
@@ -965,7 +984,9 @@ TEST(FReflectedPropertyViewTests, MapKeyInteractionRetainsIdentityAndCommitsHidd
 				View.EditProperty(Context, Object.Get(), Reflection.MapProperty);
 				MonaImGui::PropertyEdit::EndTable();
 			}
-			View.EndInteractionFrame(Context);
+			if (BeforeSettlement) BeforeSettlement();
+			bChanged = false;
+			bSettled = View.EndInteractionFrame(Context, &bChanged);
 			ImGui::End(); ImGui::Render();
 		};
 		const auto FocusKey = [&] {
@@ -984,46 +1005,99 @@ TEST(FReflectedPropertyViewTests, MapKeyInteractionRetainsIdentityAndCommitsHidd
 			ASSERT_NE(ImGui::GetInputTextState(GImGui->ActiveId), nullptr);
 			EXPECT_STREQ(GImGui->InputTextState.TextA.Data, "Alpha");
 		};
-		const auto Rename = [&](const char* Name) {
+		const auto TypeKey = [&](const char* Name, const std::function<void()>& BeforeSettlement = {}) {
 			IO.AddKeyEvent(ImGuiMod_Ctrl, true); IO.AddKeyEvent(ImGuiKey_A, true); Frame();
 			IO.AddKeyEvent(ImGuiKey_A, false); IO.AddKeyEvent(ImGuiMod_Ctrl, false);
-			IO.AddInputCharactersUTF8(Name); Frame(); Frame();
-			EXPECT_TRUE(Object->SoftMap.contains(Name)) << "Expected " << Name << ", actual "
-				<< Object->SoftMap.begin()->first << ", active widget " << GImGui->ActiveId;
+			IO.AddInputCharactersUTF8(Name);
+			Frame(true, BeforeSettlement);
 		};
 		Frame(); Frame(); FocusKey();
-		Rename("Beta"); Rename("Gamma");
-		EXPECT_TRUE(View.IsEditing());
-		if (EndMode == 0)
+		TypeKey("Beta", [&] {
+			ASSERT_TRUE(Object->SoftMap.contains("Alpha"));
+			EXPECT_FALSE(Object->SoftMap.contains("Beta"));
+			if (Case == ECase::Erased) Object->SoftMap.erase("Alpha");
+			if (Case == ECase::Erased || Case == ECase::Reordered)
+			{
+				Object->SoftMap["Other"] = Sibling;
+				Object->SoftMap.rehash(128);
+			}
+			if (Case == ECase::LateDuplicate) Object->SoftMap["Beta"] = Sibling;
+		});
+		if (Case == ECase::Erased || Case == ECase::LateDuplicate)
 		{
-			IO.AddKeyEvent(ImGuiKey_Enter, true); Frame();
-			IO.AddKeyEvent(ImGuiKey_Enter, false); Frame();
+			EXPECT_FALSE(bChanged);
+			EXPECT_EQ(bSettled, Case == ECase::LateDuplicate);
+			ASSERT_EQ(Errors.size(), 1u);
+			if (Case == ECase::Erased)
+			{
+				EXPECT_NE(Errors.front().find("map key is unavailable"), std::string::npos);
+				EXPECT_EQ(Object->SoftMap.size(), 1u);
+				EXPECT_EQ(Object->SoftMap.at("Other").ToSoftObjectPath(), Sibling);
+			}
+			else
+			{
+				EXPECT_EQ(Errors.front(), "Map keys must be unique.");
+				EXPECT_EQ(Object->SoftMap.at("Alpha").ToSoftObjectPath(), Original);
+				EXPECT_EQ(Object->SoftMap.at("Beta").ToSoftObjectPath(), Sibling);
+			}
+			Frame(false);
 			EXPECT_FALSE(View.IsEditing());
-			ASSERT_TRUE(Transactions.Get()->Undo());
+			EXPECT_FALSE(Transactions->IsActive());
+			EXPECT_FALSE(Transactions->CanUndo());
+			continue;
 		}
-		else if (EndMode == 1)
+		ASSERT_TRUE(bSettled && bChanged);
+		EXPECT_EQ(Object->SoftMap.at("Beta").ToSoftObjectPath(), Original);
+		if (Case == ECase::Disappeared)
 		{
-			IO.AddKeyEvent(ImGuiKey_Escape, true); Frame();
-			IO.AddKeyEvent(ImGuiKey_Escape, false); Frame();
+			Object->SoftMap.erase("Beta");
+			Object->SoftMap["Other"] = Sibling;
+			Frame();
+			EXPECT_FALSE(View.IsEditing());
+			EXPECT_FALSE(Transactions->IsActive());
+			EXPECT_EQ(Object->SoftMap.at("Other").ToSoftObjectPath(), Sibling);
+			EXPECT_TRUE(Errors.empty());
+			continue;
 		}
-		else if (EndMode == 2) Frame(false);
-		else if (EndMode == 3)
+		if (Case == ECase::Reordered) Object->SoftMap["Alpha"] = Sibling;
+		Frame();
+		TypeKey("Gamma", [&] { EXPECT_TRUE(Object->SoftMap.contains("Beta")); });
+		ASSERT_TRUE(bSettled && bChanged);
+		if (Case == ECase::Reordered) EXPECT_EQ(Object->SoftMap.at("Alpha").ToSoftObjectPath(), Sibling);
+		EXPECT_TRUE(View.IsEditing());
+		if (Case == ECase::Duplicate)
 		{
-			Rename("Reserved");
-			EXPECT_TRUE(Object->SoftMap.contains("Gamma"));
+			TypeKey("Reserved");
+			EXPECT_TRUE(bSettled);
+			EXPECT_FALSE(bChanged);
+			EXPECT_EQ(Errors, (std::vector<std::string>{"Map keys must be unique."}));
+			EXPECT_EQ(Object->SoftMap.at("Reserved").ToSoftObjectPath(), Sibling);
+			EXPECT_EQ(Object->SoftMap.at("Gamma").ToSoftObjectPath(), Original);
 			EXPECT_TRUE(View.IsEditing());
-			IO.AddKeyEvent(ImGuiKey_Escape, true); Frame();
-			IO.AddKeyEvent(ImGuiKey_Escape, false); Frame();
-			EXPECT_TRUE(Object->SoftMap.contains("Reserved"));
+			TypeKey("Delta");
+			ASSERT_TRUE(bSettled && bChanged);
+			// Selecting the rejected text can resubmit it before the replacement arrives.
+			for (const auto& Error : Errors) EXPECT_EQ(Error, "Map keys must be unique.");
+			Errors.clear();
 		}
-		if (EndMode != 0)
+		if (Case == ECase::Hidden) Frame(false);
+		else
 		{
-			EXPECT_TRUE(Object->SoftMap.contains("Gamma"));
-			ASSERT_TRUE(Transactions.Get()->Undo());
+			const auto Key = Case == ECase::Escape ? ImGuiKey_Escape : ImGuiKey_Enter;
+			IO.AddKeyEvent(Key, true); Frame();
+			IO.AddKeyEvent(Key, false); Frame();
 		}
-		EXPECT_TRUE(Object->SoftMap.contains("Alpha"));
+		const auto* Final = Case == ECase::Duplicate ? "Delta" : "Gamma";
+		EXPECT_TRUE(Errors.empty());
 		EXPECT_FALSE(View.IsEditing());
-		EXPECT_FALSE(Transactions.Get()->CanUndo());
+		EXPECT_EQ(Object->SoftMap.at(Final).ToSoftObjectPath(), Original);
+		ASSERT_TRUE(Transactions->Undo());
+		EXPECT_EQ(Object->SoftMap.at("Alpha").ToSoftObjectPath(), Original);
+		EXPECT_FALSE(Transactions->CanUndo());
+		ASSERT_TRUE(Transactions->Redo());
+		EXPECT_EQ(Object->SoftMap.at(Final).ToSoftObjectPath(), Original);
+		EXPECT_FALSE(Transactions->CanRedo());
+		if (Case == ECase::Reordered) EXPECT_EQ(Object->SoftMap.at("Other").ToSoftObjectPath(), Sibling);
 	}
 }
 
@@ -1060,11 +1134,9 @@ TEST(FReflectedPropertyViewTests, NumberAndTextHandoffHasTheSameUndoBoundariesIn
 		FPropertyViewTestTransactorOwner Transactions;
 		FPropertyView View;
 		const FPropertyViewContext Context{.ReportPropertyError = [](std::string Error) { ADD_FAILURE() << Error; }};
-		const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(ImGui::CreateContext(), ImGui::DestroyContext);
+		auto ImContext = CreatePropertyViewTestContext();
 		auto& IO = ImGui::GetIO();
 		IO.ConfigInputTrickleEventQueue = false;
-		IO.DisplaySize = {800, 600}; IO.DeltaTime = 1.f / 60; IO.IniFilename = nullptr;
-		IO.Fonts->AddFontDefault(); IO.Fonts->Build();
 		ImVec2 NumberPos, TextPos;
 		const auto Draw = [&](bool bHandoff = false) {
 			ImGui::NewFrame();
@@ -1123,11 +1195,309 @@ TEST(FReflectedPropertyViewTests, NumberAndTextHandoffHasTheSameUndoBoundariesIn
 	}
 }
 
+TEST(FReflectedPropertyViewTests, ViewDestructionFinalizesPublishedDragWithoutAnotherFrame)
+{
+	using namespace Durin;
+	Testing::InitializeAssetSystemForTests();
+	GetPropertyViewHostTestReflection();
+	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
+	FPropertyViewTestTransactorOwner Transactions;
+	{
+		FPropertyView View;
+		ASSERT_TRUE(BeginPropertyViewHostPreview(View, {}, *Object.Get()));
+		ASSERT_TRUE(Transactions->IsActive());
+	}
+	EXPECT_FALSE(Transactions->IsActive());
+	EXPECT_EQ(Object->Value, 8);
+	EXPECT_EQ(Object->ChangeTypes, (std::vector{EPropertyChangeType::Interactive, EPropertyChangeType::ValueSet}));
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_EQ(Object->Value, 5);
+	EXPECT_FALSE(Transactions->CanUndo());
+	ASSERT_TRUE(Transactions->Redo());
+	EXPECT_EQ(Object->Value, 8);
+}
+
+TEST(FReflectedPropertyViewTests, FrameKeepsLastIncomingProposalAfterOutgoingFinalValue)
+{
+	using namespace Durin;
+	using EEnd = MonaImGui::PropertyEdit::EPropertyInteractionEnd;
+	PropertyEditor::TPropertyControlFrame<int, int, int> Frame;
+	std::vector<std::pair<int, int>> Published;
+	int Active = 0;
+	const auto Settle = [&] {
+		return Frame.EndFrame(
+			[&](int Id, int Target) {
+				EXPECT_EQ(Active, 0);
+				Active = Target;
+				return Id == Target;
+			},
+			[&](int Value) {
+				Published.emplace_back(Active, Value);
+				return true;
+			},
+			[&](PropertyEditor::EEditEndReason Reason) {
+				Active = 0;
+				return !ShouldRestorePreview(Reason);
+			});
+	};
+	Frame.Observe(1, 1, EEnd::None, 1);
+	ASSERT_TRUE(Settle());
+	Frame.Observe(2, 2, EEnd::Commit, 2);
+	Frame.Observe(1, 1, EEnd::Commit, 3);
+	Frame.Observe(3, 3, EEnd::Commit, 4);
+	ASSERT_TRUE(Settle());
+	EXPECT_EQ(Published, (std::vector<std::pair<int, int>>{{1, 1}, {1, 3}, {3, 4}}));
+	EXPECT_FALSE(Frame.IsActive());
+}
+
+TEST(FReflectedPropertyViewTests, FrameReplacesReusedIdAndCommitsReleaseWithoutValue)
+{
+	using namespace Durin::PropertyEditor;
+	using EEnd = Durin::MonaImGui::PropertyEdit::EPropertyInteractionEnd;
+	TPropertyControlFrame<int, int, int> Frame;
+	std::vector<int> Writes;
+	std::vector<EEditEndReason> Ends;
+	int Active = 0;
+	const auto Settle = [&] {
+		return Frame.EndFrame(
+			[&](int, int Target) { EXPECT_EQ(Active, 0); Active = Target; return true; },
+			[&](int Value) { EXPECT_EQ(Active, Value); Writes.push_back(Value); return true; },
+			[&](EEditEndReason Reason) { Active = 0; Ends.push_back(Reason); return true; });
+	};
+	Frame.Observe(7, 1, EEnd::None, 1);
+	ASSERT_TRUE(Settle());
+	Frame.Observe(7, 2, EEnd::None, 2, false);
+	ASSERT_TRUE(Settle());
+	EXPECT_EQ(Active, 2);
+	Frame.Observe(7, 2, EEnd::None, std::nullopt);
+	ASSERT_TRUE(Settle());
+	EXPECT_TRUE(Frame.IsActive());
+	Frame.Observe(7, 2, EEnd::Commit, std::nullopt);
+	ASSERT_TRUE(Settle());
+	EXPECT_FALSE(Frame.IsActive());
+	Frame.Observe(8, 3, EEnd::Commit, 3);
+	ASSERT_TRUE(Settle());
+	EXPECT_FALSE(Frame.IsActive());
+	EXPECT_EQ(Writes, (std::vector{1, 2, 3}));
+	EXPECT_EQ(Ends, (std::vector{EEditEndReason::Missing, EEditEndReason::Commit, EEditEndReason::Commit}));
+}
+
+TEST(FReflectedPropertyViewTests, FailedOrReentrantSettlementBlocksIncomingControl)
+{
+	using namespace Durin::PropertyEditor;
+	using EEnd = Durin::MonaImGui::PropertyEdit::EPropertyInteractionEnd;
+	enum class ECase { ApplyFailure, RestoreFailure, FinishDuringInput, FinishDuringClose };
+	for (const auto Case : {ECase::ApplyFailure, ECase::RestoreFailure, ECase::FinishDuringInput, ECase::FinishDuringClose})
+	{
+		SCOPED_TRACE(static_cast<int>(Case));
+		TPropertyControlFrame<int, int, int> Frame;
+		int Starts = 0;
+		std::vector<EEditEndReason> Ends;
+		const auto RequestFinish = [&] {
+			EXPECT_FALSE(Frame.Finish(EEditEndReason::Cancel, [](auto) { ADD_FAILURE(); return false; }));
+		};
+		const auto Settle = [&] {
+			return Frame.EndFrame(
+				[&](int, int) { ++Starts; return true; },
+				[&](int Value) {
+					if (Value == 2 && Case == ECase::FinishDuringInput) RequestFinish();
+					return Value != 2 || Case != ECase::ApplyFailure;
+				},
+				[&](EEditEndReason Reason) {
+					Ends.push_back(Reason);
+					if (Starts == 1 && Case == ECase::FinishDuringClose) RequestFinish();
+					return Starts != 1 || Case != ECase::RestoreFailure;
+				});
+		};
+		Frame.Observe(1, 1, EEnd::None, 1);
+		ASSERT_TRUE(Settle());
+		Frame.Observe(1, 1, Case == ECase::RestoreFailure ? EEnd::Cancel : EEnd::Commit, 2);
+		Frame.Observe(2, 2, EEnd::None, 3);
+		EXPECT_FALSE(Settle());
+		EXPECT_EQ(Starts, 1);
+		ASSERT_EQ(Ends.size(), 1u);
+		EXPECT_EQ(Ends.front(), Case == ECase::ApplyFailure ? EEditEndReason::WriteFailed :
+			Case == ECase::FinishDuringClose ? EEditEndReason::Commit : EEditEndReason::Cancel);
+		EXPECT_FALSE(Frame.IsActive());
+		ASSERT_TRUE(Settle());
+		EXPECT_EQ(Starts, 1);
+		Frame.Observe(2, 2, EEnd::Commit, 4);
+		EXPECT_TRUE(Settle());
+		EXPECT_EQ(Starts, 2);
+		EXPECT_FALSE(Frame.IsActive());
+	}
+}
+
+TEST(FReflectedPropertyViewTests, QueuedInputCannotWriteIntoReplacementRecording)
+{
+	using namespace Durin;
+	Testing::InitializeAssetSystemForTests();
+	auto& Reflection = GetPropertyViewHostTestReflection();
+	TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
+	FPropertyViewTestTransactorOwner Transactions;
+	FPropertyView View;
+	std::vector<std::string> Reports;
+	const FPropertyViewContext Context{.ReportPropertyError = [&](std::string Error) { Reports.push_back(std::move(Error)); }};
+	const auto Target = FPropertyEditTarget::ForMember(Object.Get(), Reflection.Property);
+	const auto Queue = [&](int32 Value) {
+		return View.UpdatePropertyValueEdit(Context, Target, {.Id = 7}, AssignInt32(Value));
+	};
+	ASSERT_TRUE(Queue(7));
+	ASSERT_TRUE(View.EndInteractionFrame(Context));
+	ASSERT_EQ(Object->Value, 7);
+	ASSERT_TRUE(Queue(9));
+	Transactions->Cancel();
+	Object->Value = 8;
+	{
+		FScopedTransaction Replacement("Replacement");
+		bool bChanged = false;
+		EXPECT_FALSE(View.EndInteractionFrame(Context, &bChanged));
+		EXPECT_FALSE(bChanged);
+		EXPECT_FALSE(View.IsEditing());
+		EXPECT_EQ(Object->Value, 8);
+		EXPECT_TRUE(Replacement.IsOutstanding());
+		EXPECT_EQ(Reports, (std::vector<std::string>{"The property transaction is no longer active."}));
+	}
+	EXPECT_FALSE(Transactions->IsActive());
+	ASSERT_TRUE(Queue(10));
+	ASSERT_TRUE(View.EndInteractionFrame(Context));
+	EXPECT_EQ(Object->Value, 10);
+	// The next frame omits the widget and closes the new gesture.
+	ASSERT_TRUE(View.EndInteractionFrame(Context));
+	EXPECT_FALSE(Transactions->IsActive());
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_EQ(Object->Value, 8);
+}
+
+TEST(FReflectedPropertyViewTests, CustomWidgetReusedIdAndSynchronousCommandRespectQueuedValues)
+{
+	using namespace Durin;
+	Testing::InitializeAssetSystemForTests();
+	auto& Reflection = GetPropertyViewHostTestReflection();
+	TStrongObjectPtr<DPropertyViewHostTestObject> First(NewObject<DPropertyViewHostTestObject>());
+	TStrongObjectPtr<DPropertyViewHostTestObject> Second(NewObject<DPropertyViewHostTestObject>());
+	FPropertyViewTestTransactorOwner Transactions;
+	FPropertyView View;
+	const FPropertyViewContext Context{.ReportPropertyError = [](std::string Error) { ADD_FAILURE() << Error; }};
+	const auto A = FPropertyEditTarget::ForMember(First.Get(), Reflection.Property);
+	const auto B = FPropertyEditTarget::ForMember(Second.Get(), Reflection.Property);
+	EXPECT_FALSE(View.UpdatePropertyValueEdit(Context, A, {}, AssignInt32(6)));
+	ASSERT_TRUE(View.UpdatePropertyValueEdit(Context, A, {.Id = 7}, AssignInt32(6)));
+	EXPECT_EQ(First->Value, 5);
+	bool bChanged = false;
+	ASSERT_TRUE(View.EndInteractionFrame(Context, &bChanged));
+	EXPECT_TRUE(bChanged);
+	ASSERT_TRUE(View.UpdatePropertyValueEdit(Context, B, {.Id = 7}, AssignInt32(8)));
+	ASSERT_TRUE(View.EndInteractionFrame(Context));
+	EXPECT_EQ(First->Value, 6);
+	EXPECT_EQ(Second->Value, 8);
+	ASSERT_TRUE(View.UpdatePropertyValueEdit(Context, B, {.Id = 7}, AssignInt32(9)));
+	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, A, AssignInt32(10), false));
+	EXPECT_FALSE(View.IsEditing());
+	EXPECT_EQ(Second->Value, 9);
+	EXPECT_EQ(First->Value, 10);
+	bChanged = false;
+	EXPECT_TRUE(View.EndInteractionFrame(Context, &bChanged));
+	EXPECT_TRUE(bChanged);
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_EQ(First->Value, 6);
+	EXPECT_EQ(Second->Value, 9);
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_EQ(Second->Value, 5);
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_EQ(First->Value, 5);
+	EXPECT_FALSE(Transactions->CanUndo());
+}
+
+TEST(FReflectedPropertyViewTests, MixedWidgetHandoffCommitsTwoEntriesInBothDrawOrders)
+{
+	using namespace Durin;
+	using namespace MonaImGui::PropertyEdit;
+	Testing::InitializeAssetSystemForTests();
+	auto& Reflection = GetPropertyViewHostTestReflection();
+	for (bool bNumberOutgoing : {false, true})
+	for (bool bCustomFirst : {false, true})
+	{
+		SCOPED_TRACE(bNumberOutgoing);
+		SCOPED_TRACE(bCustomFirst);
+		TStrongObjectPtr<DPropertyViewHostTestObject> Object(NewObject<DPropertyViewHostTestObject>());
+		FPropertyViewTestTransactorOwner Transactions;
+		auto ImContext = CreatePropertyViewTestContext();
+		auto& IO = ImGui::GetIO();
+		IO.ConfigInputTrickleEventQueue = false;
+		FPropertyView View;
+		const FPropertyViewContext Context{.ReportPropertyError = [](std::string Error) { ADD_FAILURE() << Error; }};
+		const auto Text = FPropertyEditTarget::ForMember(Object.Get(), Reflection.TextProperty);
+		ImVec2 Position;
+		const auto Draw = [&](const char* Value = nullptr, bool bCommit = false) {
+			ImGui::NewFrame();
+			ImGui::SetNextWindowSize({600, 300});
+			ImGui::Begin("Mixed handoff");
+			const auto Custom = [&] {
+				if (!Value) return;
+				const auto State = FPropertyInteractionState::FromWidget(ImGui::GetID("Custom"), {!bCommit, bCommit}, false, true);
+				EXPECT_TRUE(View.UpdatePropertyValueEdit(Context, Text, State,
+					[Owned = std::string(Value)](FProperty* Field, void* Container, uint32 Index) {
+						*Field->ContainerPtrToValuePtr<std::string>(Container, Index) = Owned;
+					}));
+			};
+			if (bCustomFirst) Custom();
+			if (BeginTable("Mixed rows"))
+			{
+				View.EditProperty(Context, Object.Get(), Reflection.Property);
+				const auto Min = ImGui::GetItemRectMin(), Max = ImGui::GetItemRectMax();
+				Position = {(Min.x + Max.x) * .5f, (Min.y + Max.y) * .5f};
+				EndTable();
+			}
+			if (!bCustomFirst) Custom();
+			EXPECT_TRUE(View.EndInteractionFrame(Context));
+			ImGui::End(); ImGui::Render();
+		};
+		Draw(); Draw();
+		IO.AddMousePosEvent(Position.x, Position.y);
+		IO.AddKeyEvent(ImGuiMod_Ctrl, true);
+		IO.AddMouseButtonEvent(ImGuiMouseButton_Left, true); Draw();
+		IO.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+		IO.AddKeyEvent(ImGuiMod_Ctrl, false); Draw();
+		if (bNumberOutgoing) IO.AddInputCharactersUTF8("1");
+		Draw(bNumberOutgoing ? nullptr : "a");
+		ASSERT_TRUE(View.IsEditing());
+		EXPECT_EQ(Object->Value, bNumberOutgoing ? 1 : 5);
+		EXPECT_EQ(Object->Text, bNumberOutgoing ? "" : "a");
+		IO.AddInputCharactersUTF8(bNumberOutgoing ? "0" : "7");
+		Draw("ab", true);
+		const int32 FinalNumber = bNumberOutgoing ? 10 : 7;
+		EXPECT_EQ(Object->Value, FinalNumber);
+		EXPECT_EQ(Object->Text, "ab");
+		IO.AddKeyEvent(ImGuiKey_Enter, true); Draw();
+		IO.AddKeyEvent(ImGuiKey_Enter, false); Draw();
+		ASSERT_FALSE(View.IsEditing());
+		using EPropertyChangeType::Interactive;
+		using EPropertyChangeType::ValueSet;
+		const auto Check = [&](int32 Number, const char* String) {
+			EXPECT_EQ(Object->Value, Number);
+			EXPECT_EQ(Object->Text, String);
+		};
+		EXPECT_EQ(Object->ChangeTypes, (std::vector{Interactive, Interactive, ValueSet, Interactive, ValueSet}));
+		Check(FinalNumber, "ab");
+		ASSERT_TRUE(Transactions->Undo());
+		Check(bNumberOutgoing ? 10 : 5, bNumberOutgoing ? "" : "ab");
+		ASSERT_TRUE(Transactions->Undo());
+		Check(5, "");
+		EXPECT_FALSE(Transactions->CanUndo());
+		ASSERT_TRUE(Transactions->Redo());
+		Check(bNumberOutgoing ? 10 : 5, bNumberOutgoing ? "" : "ab");
+		ASSERT_TRUE(Transactions->Redo());
+		Check(FinalNumber, "ab");
+		EXPECT_FALSE(Transactions->CanRedo());
+	}
+}
+
 TEST(FReflectedPropertyViewTests, ColorPickerHandoffToIntegerHasTheSameHistoryInBothDrawOrders)
 {
 	using namespace Durin;
 	using namespace Durin::PropertyEditor;
-	using EEnd = MonaImGui::PropertyEdit::EPropertyInteractionEnd;
+	using EEnd = Durin::MonaImGui::PropertyEdit::EPropertyInteractionEnd;
 	Testing::InitializeAssetSystemForTests();
 	auto& Reflection = GetPropertyViewHostTestReflection();
 	const FLinearColor Preview{0.25f, 0.5f, 0.75f};
@@ -1142,30 +1512,34 @@ TEST(FReflectedPropertyViewTests, ColorPickerHandoffToIntegerHasTheSameHistoryIn
 		FPropertyViewTestTransactorOwner Transactions;
 		const auto* ColorProperty = Light->GetClass()->FindPropertyByName("Color");
 		ASSERT_NE(ColorProperty, nullptr);
-		const auto ColorHandle = MakePropertyHandle(FPropertyEditTarget::ForMember(Light.Get(), ColorProperty));
-		const auto NumberHandle = MakePropertyHandle(*Object, Reflection.Property->NamePrivate);
+		const auto ColorTarget = FPropertyEditTarget::ForMember(Light.Get(), ColorProperty);
+		const auto NumberTarget = FPropertyEditTarget::ForMember(Object.Get(), Reflection.Property);
+		const auto ColorHandle = MakePropertyHandle(ColorTarget);
 		FLinearColor Original;
 		ASSERT_EQ(ColorHandle->GetValue(Original), Durin::PropertyEditor::FPropertyAccess::Success);
-		using FValue = std::variant<int32, FLinearColor>;
-		TPropertyControlFrame<ImGuiID, std::shared_ptr<IPropertyHandle>, FValue> Frame;
-		FPropertyControl Control;
-		const auto EndFrame = [&] {
-			return Frame.EndFrame(false,
-				[&](ImGuiID, const auto& Handle) { return Control.BeginGesture(Handle, true, Handle == ColorHandle); },
-				[&](const FValue& Value) { return std::visit([&](const auto& V) { return Testing::ApplyControlInput(Control, V); }, Value); },
-				[&](bool bRestore) { return Control.Finish(bRestore); });
+		FPropertyView View;
+		const FPropertyViewContext Context{.ReportPropertyError = [](std::string Error) { ADD_FAILURE() << Error; }};
+		const auto Picker = [&](FLinearColor Value, EEnd End) {
+			return View.UpdatePropertyValueEdit(Context, ColorTarget,
+				{1, MonaImGui::PropertyEdit::EPropertyInteractionBoundary::Popup, End},
+				[Value](FProperty* Field, void* Data, uint32 Index) {
+					*Field->ContainerPtrToValuePtr<FLinearColor>(Data, Index) = Value;
+				});
 		};
+		ASSERT_TRUE(Picker(Preview, EEnd::None));
+		ASSERT_TRUE(View.EndInteractionFrame(Context));
+		ASSERT_TRUE(View.IsEditing());
 
-		Frame.Observe(1, ColorHandle, EEnd::None, Preview);
-		ASSERT_TRUE(EndFrame());
-		ASSERT_TRUE(Frame.IsActive());
-
-		const auto DrawPicker = [&] { Frame.Observe(1, ColorHandle, EEnd::Commit, Committed); };
-		const auto DrawNumber = [&] { Frame.Observe(2, NumberHandle, EEnd::Commit, 9); };
+		const auto DrawPicker = [&] { EXPECT_TRUE(Picker(Committed, EEnd::Commit)); };
+		const auto DrawNumber = [&] {
+			EXPECT_TRUE(View.UpdatePropertyValueEdit(Context, NumberTarget, {.Id = 2, .End = EEnd::Commit},
+				[](FProperty* Field, void* Data, uint32 Index) { *Field->ContainerPtrToValuePtr<int32>(Data, Index) = 9; }));
+		};
 		if (bDrawIncomingFirst) { DrawNumber(); DrawPicker(); }
 		else { DrawPicker(); DrawNumber(); }
-		ASSERT_TRUE(EndFrame());
-		EXPECT_FALSE(Frame.IsActive());
+		EXPECT_EQ(Object->Value, 5);
+		ASSERT_TRUE(View.EndInteractionFrame(Context));
+		EXPECT_FALSE(View.IsEditing());
 
 		FLinearColor Color;
 		ASSERT_EQ(ColorHandle->GetValue(Color), Durin::PropertyEditor::FPropertyAccess::Success);
@@ -1278,15 +1652,10 @@ TEST(FReflectedPropertyViewTests, NumericWidgetClampsDraggingAndManualInputWitho
 		.bShouldTransact = false,
 			.ReportPropertyError = [&](std::string) { ++ErrorReports; },
 		};
-		ImGuiContext* ImContext = ImGui::CreateContext();
-		ImGuiIO& IO = ImGui::GetIO();
+		auto ImContext = CreatePropertyViewTestContext();
+		auto& IO = ImGui::GetIO();
 		IO.ConfigInputTrickleEventQueue = false;
 		IO.ConfigMacOSXBehaviors = false;
-		IO.DisplaySize = {800.0f, 600.0f};
-		IO.DeltaTime = 1.0f / 60.0f;
-		IO.IniFilename = nullptr;
-		IO.Fonts->AddFontDefault();
-		IO.Fonts->Build();
 		ImVec2 WidgetPosition;
 		const auto DrawFrame = [&] {
 			ImGui::NewFrame();
@@ -1336,8 +1705,7 @@ TEST(FReflectedPropertyViewTests, NumericWidgetClampsDraggingAndManualInputWitho
 		DrawFrame();
 		EXPECT_EQ(Object->Value, Case.Maximum.Kind == EPropertyMetadataNumericKind::None ? 999 : Case.Maximum.Signed);
 		EXPECT_EQ(ErrorReports, 0u);
-		EXPECT_TRUE(View.FinishActiveEdit(&Context, false));
-		ImGui::DestroyContext(ImContext);
+		EXPECT_TRUE(View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Commit));
 	}
 	Reflection.Property->SetTypedMetadata(&OriginalParams);
 }
@@ -1355,17 +1723,12 @@ TEST(FReflectedPropertyViewTests, ColorPickerGroupsMultipleDragsAndCancelsAbando
 	FPropertyViewTestTransactorOwner Transactions;
 	FPropertyView View;
 	const FPropertyViewContext Context{.ReportPropertyError = [](std::string Error) { ADD_FAILURE() << Error; }};
-	const std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ImContext(ImGui::CreateContext(), ImGui::DestroyContext);
-	ImGuiIO& IO = ImGui::GetIO();
+	auto ImContext = CreatePropertyViewTestContext({1200, 900});
+	auto& IO = ImGui::GetIO();
 	IO.ConfigInputTrickleEventQueue = false;
-	IO.DisplaySize = {1200.0f, 900.0f};
-	IO.DeltaTime = 1.0f / 60.0f;
-	IO.IniFilename = nullptr;
-	IO.Fonts->AddFontDefault();
-	IO.Fonts->Build();
 	ImGui::SetColorEditOptions(ImGuiColorEditFlags_PickerHueBar);
 	ImGuiID PickerId = 0;
-	const auto DrawFrame = [&](bool bOpenPicker = false, bool bDrawColor = true) {
+	const auto DrawFrame = [&](bool bOpenPicker = false, bool bDrawColor = true, bool bReadOnlyAtEnd = false) {
 		const FLinearColor BeforeDraw = *Color;
 		ImGui::NewFrame();
 		ImGui::SetNextWindowPos({0.0f, 0.0f});
@@ -1388,7 +1751,11 @@ TEST(FReflectedPropertyViewTests, ColorPickerGroupsMultipleDragsAndCancelsAbando
 			MonaImGui::PropertyEdit::EndTable();
 		}
 		EXPECT_EQ(*Color, BeforeDraw);
-		EXPECT_TRUE(View.EndInteractionFrame(Context));
+		auto EndContext = Context;
+		EndContext.bReadOnly = bReadOnlyAtEnd;
+		bool bChanged = false;
+		EXPECT_TRUE(View.EndInteractionFrame(EndContext, &bChanged));
+		EXPECT_EQ(bChanged, BeforeDraw != *Color);
 		ImGui::End();
 		ImGui::Render();
 	};
@@ -1451,6 +1818,32 @@ TEST(FReflectedPropertyViewTests, ColorPickerGroupsMultipleDragsAndCancelsAbando
 	EXPECT_EQ(*Color, FinalPreview);
 	EXPECT_FALSE(Transactions.Get()->IsActive());
 	EXPECT_FALSE(Transactions.Get()->CanUndo());
+	DrawFrame();
+	DrawFrame(true);
+	DrawFrame();
+	EditPicker(10.0f);
+	const auto Escaped = *Color;
+	ASSERT_NE(Escaped, FinalPreview);
+	IO.AddKeyEvent(ImGuiKey_Escape, true); DrawFrame();
+	IO.AddKeyEvent(ImGuiKey_Escape, false); DrawFrame();
+	EXPECT_FALSE(View.IsEditing());
+	EXPECT_EQ(*Color, Escaped);
+	ASSERT_TRUE(Transactions->Undo());
+	EXPECT_EQ(*Color, FinalPreview);
+	EXPECT_FALSE(Transactions->CanUndo());
+	ASSERT_TRUE(Transactions->Redo());
+	EXPECT_EQ(*Color, Escaped);
+	Transactions.Get()->Reset();
+	DrawFrame();
+	DrawFrame(true);
+	DrawFrame();
+	EditPicker(20.0f);
+	ASSERT_NE(*Color, Escaped);
+	DrawFrame(false, true, true);
+	EXPECT_EQ(*Color, Escaped);
+	EXPECT_FALSE(View.IsEditing());
+	EXPECT_FALSE(Transactions->IsActive());
+	EXPECT_FALSE(Transactions->CanUndo());
 }
 
 TEST(FReflectedPropertyViewTests, PickerCancellationRestoresColorAndPreservesOuterUndo)

@@ -249,7 +249,7 @@ namespace Durin::MaterialEditor
 
 	auto FMaterialGraphCanvas::ApplyParameterFrame(std::string& Error) -> bool
 	{
-		return ParameterFrame.EndFrame(false,
+		return ParameterFrame.EndFrame(
 			[&](ImGuiID, const FParameterWidget& Widget) {
 				return ParameterControl.BeginGesture(Widget.Handle, true, Widget.bColorPicker, &Error);
 			},
@@ -259,11 +259,14 @@ namespace Durin::MaterialEditor
 				const auto Result = std::visit([&](const auto& V) { return Input->SetValue(V, PropertyEditor::FPropertyControl::InteractiveFlags); }, Value);
 				if (Result == PropertyEditor::FPropertyAccess::Success) return true;
 				Error = Input->GetLastError();
-				ParameterFrame = {};
-				ParameterControl.Finish(false);
 				return false;
 			},
-			[&](bool bCancel) { ParameterControl.Finish(bCancel, &Error); return !ParameterControl.IsActive(); });
+			[&](PropertyEditor::EEditEndReason Reason) {
+				const bool bRestore = Reason != PropertyEditor::EEditEndReason::WriteFailed && ShouldRestorePreview(Reason);
+				using EResult = PropertyEditor::FPropertyControl::EFinishResult;
+				const auto Result = ParameterControl.FinishSession(bRestore, &Error, nullptr);
+				return !ParameterControl.IsActive() && (Result == EResult::Closed || Result == EResult::NoLongerEditable);
+			});
 	}
 
 	auto FMaterialGraphCanvas::DrawParameterText(const char* Label, EParameterTextField Field, const FGuid& TargetId,
@@ -347,12 +350,13 @@ namespace Durin::MaterialEditor
 	{
 		const auto* Material = Cast<DMaterial>(EditorGraph->GetMaterialOrFunction());
 		const bool bStale = RootInputDraft && (!Material || RootInputRevision != Material->GetMaterialContentRevision());
-		if (!bStale && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+		const auto Finish = [this](PropertyEditor::EEditEndReason Reason) { return FinishRootInputEdit(ShouldRestorePreview(Reason)); };
+		if (bStale || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
 		{
-			RootInputFrame.Finish(false, [this](bool bCancel) { return FinishRootInputEdit(bCancel); });
+			RootInputFrame.Finish(bStale ? PropertyEditor::EEditEndReason::Cancel : PropertyEditor::EEditEndReason::Escape, Finish);
 			return;
 		}
-		RootInputFrame.EndFrame(bStale,
+		RootInputFrame.EndFrame(
 			[this](const FRootInputControlId& Id, uint64 Revision) {
 				RootInputRevision = Revision;
 				RootInputDraft.emplace(Id.first, FMaterialInputDefault{});
@@ -362,14 +366,15 @@ namespace Durin::MaterialEditor
 				RootInputDraft->second = Value;
 				return true;
 			},
-			[this](bool bCancel) { return FinishRootInputEdit(bCancel); });
+			Finish);
 	}
 
 	auto FMaterialGraphCanvas::FinishRootInputEdit(bool bCancel) -> bool
 	{
 		const auto Draft = std::exchange(RootInputDraft, std::nullopt);
+		if (!Draft || bCancel) return true;
 		auto* Material = Cast<DMaterial>(EditorGraph->GetMaterialOrFunction());
-		if (!bCancel && Draft && Material && RootInputRevision == Material->GetMaterialContentRevision())
+		if (Material && RootInputRevision == Material->GetMaterialContentRevision())
 		{
 			const auto Result = GraphEditInternals::WriteInputDefault(Material, Draft->first, Draft->second);
 			CheckCommand(Result);

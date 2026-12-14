@@ -176,7 +176,7 @@ TEST(FMaterialParameterPanelModelTests, GuidRootEditsSurviveIndexChangesAndCoale
 	auto FinalValue = Opacity->Value;
 	FinalValue.GetScalar() = 0.25f;
 	ASSERT_TRUE(EditModel.SubmitValueEdit(PropertyView, Context, *Opacity, FinalValue, true));
-	ASSERT_TRUE(PropertyView.FinishActiveEdit(&Context, false));
+	ASSERT_TRUE(PropertyView.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Commit));
 	float Value = 0.0f;
 	ASSERT_TRUE(Instance->GetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), Value));
 	EXPECT_FLOAT_EQ(Value, 0.25f);
@@ -194,7 +194,7 @@ TEST(FMaterialParameterPanelModelTests, GuidRootEditsSurviveIndexChangesAndCoale
 	auto CancelValue = CancelOpacity->Value;
 	CancelValue.GetScalar() = 0.8f;
 	ASSERT_TRUE(CancelModel.SubmitValueEdit(PropertyView, Context, *CancelOpacity, CancelValue, true));
-	ASSERT_TRUE(PropertyView.FinishActiveEdit(&Context, true));
+	ASSERT_TRUE(PropertyView.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Cancel));
 	ASSERT_TRUE(Instance->GetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), Value));
 	EXPECT_FLOAT_EQ(Value, 0.8f);
 	ASSERT_TRUE(Transactions->Undo());
@@ -375,6 +375,7 @@ TEST(FMaterialParameterPanelModelTests, ColorPopupCoalescesReflectedOverridesAnd
 	TStrongObjectPtr<DMaterial> Base(MakeExpandedBase("ColorPopupBase"));
 	TStrongObjectPtr<DMaterialInstanceConstant> Instance(NewObject<DMaterialInstanceConstant>());
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base.Get()));
+	ASSERT_TRUE(Instance->SetVectorParameterValue(EmissiveName(), FVector3(.125, .25, .75)));
 	ASSERT_TRUE(Instance->SetVectorParameterValue(BaseColorName(), FVector3(0.25, 0.5, 0.75)));
 	const auto Id = GetBuiltinParameterIds(EMaterialBuiltinParameterRole::BaseColor).Value;
 	const auto Read = [&] {
@@ -394,7 +395,7 @@ TEST(FMaterialParameterPanelModelTests, ColorPopupCoalescesReflectedOverridesAnd
 	IO.ConfigInputTrickleEventQueue = false;
 	IO.DisplaySize = {900, 600}; IO.DeltaTime = 1.f / 60; IO.IniFilename = nullptr;
 	IO.Fonts->AddFontDefault(); IO.Fonts->Build();
-	const auto Frame = [&](const FMaterialParameterValue* Edited = nullptr, bool bOpen = false, bool bClose = false) {
+	const auto Frame = [&](const FMaterialParameterValue* Edited = nullptr, bool bOpen = false, bool bClose = false, bool bCancel = false) {
 		ImGui::NewFrame();
 		ImGui::Begin("Instance color parameter");
 		const ImGuiID PopupId = ImGui::GetID("##Picker");
@@ -405,12 +406,16 @@ TEST(FMaterialParameterPanelModelTests, ColorPopupCoalescesReflectedOverridesAnd
 			if (bClose) ImGui::CloseCurrentPopup();
 			ImGui::EndPopup();
 		}
-		const auto Picker = FPropertyInteractionState::FromPopup(PopupId, bIsOpen);
+		const auto Picker = FPropertyInteractionState::FromPopup(PopupId, bIsOpen, bCancel);
+		const auto Before = Read();
 		const FMaterialParameterPanelModel Model(Instance.Get());
 		const auto* Entry = FindEntry(Model, Id);
 		ASSERT_NE(Entry, nullptr);
 		EXPECT_TRUE(Model.UpdateValueEdit(View, Context, *Entry, Picker, Edited));
-		EXPECT_TRUE(View.EndInteractionFrame(Context));
+		EXPECT_EQ(Read(), Before);
+		bool bChanged = false;
+		EXPECT_TRUE(View.EndInteractionFrame(Context, &bChanged));
+		EXPECT_EQ(bChanged, Before != Read());
 		ImGui::End(); ImGui::Render();
 	};
 	Frame(nullptr, true);
@@ -428,6 +433,17 @@ TEST(FMaterialParameterPanelModelTests, ColorPopupCoalescesReflectedOverridesAnd
 	ASSERT_TRUE(Transactions->Redo());
 	EXPECT_EQ(Read(), Final);
 	Transactions->Reset();
+	Frame(nullptr, true);
+	Frame(&First);
+	ASSERT_TRUE(Instance->ClearParameterValueByInfo({.Name = EmissiveName()}));
+	ASSERT_TRUE(Instance->SetVectorParameterValue(EmissiveName(), FVector3(.5, .25, .75)));
+	Frame(nullptr, false, true, true);
+	EXPECT_EQ(Read(), Final);
+	FMaterialParameterValue Sibling;
+	ASSERT_TRUE(Instance->GetLocalParameterValueByInfo({.Name = EmissiveName()}, Sibling));
+	EXPECT_EQ(Sibling.GetVector4().x, .5);
+	EXPECT_FALSE(View.IsEditing());
+	EXPECT_FALSE(Transactions->CanUndo());
 	Frame(nullptr, true);
 	Frame(&First);
 	EXPECT_EQ(Read(), First);
@@ -674,7 +690,7 @@ TEST(FMaterialParameterPanelModelTests, ReflectedDefaultEditsUpdateInheritedValu
 	BaseModel.Refresh();
 	EXPECT_FLOAT_EQ(FindEntry(Model, Id)->Value.GetScalar(), 0.35f);
 	EXPECT_FLOAT_EQ(FindEntry(BaseModel, Id)->Definition->Value.GetScalar(), 0.35f);
-	ASSERT_TRUE(PropertyView.FinishActiveEdit(&Context, false));
+	ASSERT_TRUE(PropertyView.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Commit));
 	ASSERT_TRUE(Transactions->Undo());
 	Model.Refresh();
 	EXPECT_FLOAT_EQ(FindEntry(Model, Id)->Value.GetScalar(), 1.0f);

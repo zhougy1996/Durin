@@ -41,20 +41,6 @@ namespace Durin::MonaImGui::PropertyEdit
 	};
 	enum class EColorPickerMode { SRGB, Linear, LinearHDR };
 
-	class FPropertyEditInteraction
-	{
-	public:
-		MONAIMGUI_API auto Observe(const FPropertyInteractionState& State) -> bool;
-		MONAIMGUI_API auto ShouldCancel(bool bEndOfFrame = false) const -> bool;
-		auto Matches(const FPropertyInteractionState& State) const -> bool { return IsActive() && State.Id == Id && State.Boundary == Boundary; }
-		auto IsActive() const -> bool { return Id != 0; }
-
-	private:
-		ImGuiID Id = 0;
-		EPropertyInteractionBoundary Boundary = EPropertyInteractionBoundary::Widget;
-		int LastDrawFrame = 0;
-	};
-
 	MONAIMGUI_API auto DrawColorPicker(FLinearColor& Color, EColorPickerMode Mode,
 		bool bShowAlpha, bool bReadOnly, FPropertyInteractionState* OutPickerState,
 		FWidgetState* OutState = nullptr) -> bool;

@@ -613,7 +613,7 @@ TEST(FMaterialPropertyEditingTests, ReflectedParameterEditCoalescesAndInvalidate
 			*ValueProperty->ContainerPtrToValuePtr<float>(Container, ArrayIndex) = 0.4f;
 		}, true));
 	EXPECT_GT(Material->GetRenderChangeCount(), BeforeVersion);
-	PropertyView.FinishActiveEdit(&Context, false);
+	PropertyView.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Commit);
 	EXPECT_TRUE(Error.empty());
 	float Opacity = 0.0f;
 	ASSERT_TRUE(Material->GetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), Opacity));

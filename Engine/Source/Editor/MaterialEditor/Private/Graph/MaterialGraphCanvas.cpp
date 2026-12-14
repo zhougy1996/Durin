@@ -330,7 +330,7 @@ namespace Durin::MaterialEditor
 		ParameterTextDraft.reset();
 		NodeLiteralDraft.reset();
 		if (!FinishDetailsEdit(true)) return false;
-		RootInputFrame.Finish(true, [this](bool bCancel) { return FinishRootInputEdit(bCancel); });
+		RootInputFrame.Finish(PropertyEditor::EEditEndReason::Cancel, [this](auto Reason) { return FinishRootInputEdit(ShouldRestorePreview(Reason)); });
 		std::string Error;
 		ParameterFrame = {};
 		const bool bFinished = ParameterControl.Finish(true, &Error);

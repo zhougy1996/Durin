@@ -101,23 +101,27 @@ namespace Durin
 		DURINED_API auto EditProperty(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
 			const FPropertyViewOptions& Options = {}) -> bool;
 
+		// Explicit commands are synchronous. A continuous command uses the target path as its identity.
 		DURINED_API auto SubmitPropertyValueEdit(
 			const FPropertyViewContext& Context,
 			const FPropertyEditTarget& Target,
 			const std::function<void(FProperty*, void*, uint32)>& AssignValue,
 			bool bContinuous
 		) -> bool;
+		// Returns observation acceptance. Capture by value and read publication from EndInteractionFrame.
+		// RefreshPath may rebind a logical row on the live owner before use, including preview restoration.
 		DURINED_API auto UpdatePropertyValueEdit(
 			const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
 			const MonaImGui::PropertyEdit::FPropertyInteractionState& Interaction,
-			const std::function<void(FProperty*, void*, uint32)>& AssignValue = {}
+			const std::function<void(FProperty*, void*, uint32)>& AssignValue = {},
+			std::function<void(FPropertyEditTarget&)> RefreshPath = {}
 		) -> bool;
 		DURINED_API auto EndInteractionFrame(const FPropertyViewContext& Context, bool* OutChanged = nullptr) -> bool;
 
 		DURINED_API auto ReportEditError(const FPropertyViewContext& Context, std::string Error) -> void;
 
-		// Reports whether the active edit has ended.
-		DURINED_API auto FinishActiveEdit(const FPropertyViewContext* Context, bool bCancel) -> bool;
+		// Returns false on failure or a finish deferred by an active callback.
+		DURINED_API auto FinishActiveEdit(const FPropertyViewContext* Context, PropertyEditor::EEditEndReason Reason) -> bool;
 		DURINED_API auto HandleOwnerContext(const FPropertyViewContext& Context, DObject* Object) -> bool;
 		auto IsEditing() const -> bool { return Gesture.IsActive(); }
 		auto IsEditingObject(const DObject* Object) const -> bool
@@ -185,10 +189,8 @@ namespace Durin
 		auto EditMapProperty(const FPropertyViewContext& Context, DObject* Object, FMapProperty* Property,
 			void* Container, uint32 ArrayIndex, const std::string& Label, bool bReadOnly,
 			const FPropertyEditTarget& EditTarget) -> bool;
-		auto FinishSession(const FPropertyViewContext* Context, bool bCancel, bool* OutChanged = nullptr) -> bool;
-		auto ReconcileInteraction(const FPropertyViewContext& Context, bool bEndOfFrame = false) -> bool;
-		auto PreparePropertyWrite(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
-			const MonaImGui::PropertyEdit::FPropertyInteractionState* Interaction = nullptr) -> bool;
+		auto FinishSession(const FPropertyViewContext* Context, PropertyEditor::EEditEndReason Reason, bool* OutChanged = nullptr) -> bool;
+		auto PreparePropertyWrite(const FPropertyViewContext& Context) -> bool;
 		auto BeginEdit(const FPropertyViewContext& Context, const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle, bool bColorPicker = false) -> bool;
 		auto WritePropertyValue(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
 			const std::function<void(FProperty*, void*, uint32)>& AssignValue, bool bContinuous, bool* OutChanged) -> bool;
@@ -196,16 +198,30 @@ namespace Durin
 		auto ApplyPropertyDraft(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
 			bool bContinuous, bool* OutChanged, TWrite&& Write) -> bool;
 		auto ApplyPropertyValueEdit(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
-			const std::function<void(FProperty*, void*, uint32)>& AssignValue, bool bContinuous,
-			const MonaImGui::PropertyEdit::FPropertyInteractionState* Interaction = nullptr, bool* OutChanged = nullptr) -> bool;
+			const FWidgetAssignment& AssignValue, bool* OutChanged = nullptr) -> bool;
+		auto ObserveWidget(std::shared_ptr<PropertyEditor::IPropertyHandle> Handle, const MonaImGui::PropertyEdit::FPropertyInteractionState& Interaction,
+			const FWidgetAssignment& AssignValue) -> void;
+		auto SettleControls(const FPropertyViewContext& Context, bool* OutChanged, bool bCheckEscape = true) -> bool;
+		bool bPublishedBeforeFrameEnd = false;
 
 		std::array<char, 256> AssetSearchText{};
 		FMapInsertDraft MapInsertDraft;
-		struct FMapKeyInteraction
+		struct FMapKeyIdentity
 		{
 			FPropertyValueSnapshot Value;
+			FByteBuffer SerializedKey;
 			ImGuiID Id = 0;
-		} MapKeyInteraction;
+		};
+		struct FMapKeyRename
+		{
+			std::shared_ptr<FMapKeyIdentity> Row;
+			FPropertyValueSnapshot Proposed;
+		};
+		auto ObserveMapKey(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
+			const FPropertyWidgetEditResult& Edit, ImGuiID RowId, const FPropertyValueSnapshot& Key, bool bCurrent) -> void;
+		auto ApplyMapKeyRename(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
+			const FMapKeyRename& Rename, bool* OutChanged) -> bool;
+		std::shared_ptr<FMapKeyIdentity> ActiveMapKey;
 		std::string LastTransientError;
 		double LastTransientErrorTime = 0.0;
 		PropertyEditor::FPropertyControl Gesture;
@@ -214,10 +230,10 @@ namespace Durin
 			std::shared_ptr<PropertyEditor::IPropertyHandle> Handle;
 			bool bColorPicker;
 		};
-		PropertyEditor::TPropertyControlFrame<ImGuiID, FWidgetTarget, FWidgetAssignment> Controls;
+		using FWidgetValue = std::variant<FWidgetAssignment, FMapKeyRename>;
+		PropertyEditor::TPropertyControlFrame<ImGuiID, FWidgetTarget, FWidgetValue> Controls;
 		DObject* OwnerContextObject = nullptr;
 		DObject* ActiveEditOwnerObject = nullptr;
-		MonaImGui::PropertyEdit::FPropertyEditInteraction EditInteraction;
 	};
 
 	DURINED_API auto MakePropertyDisplayName(

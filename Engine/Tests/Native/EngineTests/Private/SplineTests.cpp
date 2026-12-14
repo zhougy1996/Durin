@@ -615,7 +615,7 @@ TEST(FSplineEditingTests, SharedTransactionsPublishSnapshotsAndPreserveStablePat
 
 	ASSERT_TRUE(SubmitPosition({20.0, 0.0, 0.0}, true));
 	ASSERT_TRUE(SubmitPosition({30.0, 0.0, 0.0}, true));
-	View.FinishActiveEdit(&Context, false);
+	View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Commit);
 	EXPECT_TRUE(Error.empty());
 	EXPECT_NEAR(Spline->GetLocalSplineLength(), 30.0, 1.e-8);
 	ASSERT_TRUE(Transactions->Undo());
@@ -695,7 +695,7 @@ TEST(FSplineMeshActorEditingTests, InterruptedDragUndoAndRedoRecreateSegmentsWit
 	ASSERT_TRUE(SubmitPosition({120.0, 25.0, 0.0}, true));
 	Segments = Actor->FindComponentsByClass<Durin::DSplineMeshComponent>();
 	EXPECT_EQ(std::ranges::find(Segments, StableFirst), Segments.end());
-	ASSERT_TRUE(View.FinishActiveEdit(&Context, true));
+	ASSERT_TRUE(View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Cancel));
 	ExpectVectorNear(Actor->GetSplineComponent()->GetSplinePoint(1)->Position, {120.0, 25.0, 0.0});
 	EXPECT_TRUE(Level->GetPackage()->IsDirty());
 	ASSERT_TRUE(Transactions->Undo());
@@ -703,7 +703,7 @@ TEST(FSplineMeshActorEditingTests, InterruptedDragUndoAndRedoRecreateSegmentsWit
 	EXPECT_FALSE(Level->GetPackage()->IsDirty());
 
 	ASSERT_TRUE(SubmitPosition({130.0, 30.0, 0.0}, true));
-	ASSERT_TRUE(View.FinishActiveEdit(&Context, false));
+	ASSERT_TRUE(View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Commit));
 	EXPECT_TRUE(Transactions->CanUndo());
 	ASSERT_TRUE(Transactions->Undo());
 	ExpectVectorNear(Actor->GetSplineComponent()->GetSplinePoint(1)->Position, {100.0, 0.0, 0.0});

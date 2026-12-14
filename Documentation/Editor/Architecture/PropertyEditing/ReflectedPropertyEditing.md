@@ -4,7 +4,7 @@ Summary: Define detached property validation, stable edit targets, notifications
 
 Modules: DurinEd, CoreDObject
 
-Last reviewed: 2026-11-28
+Last reviewed: 2026-12-14
 
 ## Scope And Ownership
 
@@ -156,28 +156,49 @@ change synchronously. The snapshot setter accepts complete detached values,
 including structures and containers. Access and validation failures carry
 diagnostics for the caller.
 
-An active control holds the same handle throughout a drag. Each update uses
+Activation alone creates no recording, notification or Undo entry. An active
+control holds the same handle throughout a drag. Each update uses
 `InteractiveChange | NotTransactable` inside the gesture transaction. On
 release, the handle sends one final `ValueSet` if an interactive change was
 published. It can finish with the same value as the last frame. Further
 identical writes are silent. Escape, a hidden control and owner changes end
 ordinary drags at the last published value. Undo reverses the whole drag.
 
-Details settles the outgoing control before starting an incoming assignment.
-`UpdatePropertyValueEdit` can observe a widget without supplying a value.
-`SubmitPropertyValueEdit` accepts a detached assignment for explicit edits.
-Map keys retain widget identity across renames and validate uniqueness before
-publication.
+Ordinary widgets, custom `UpdatePropertyValueEdit` observations and Map key
+renames share one `TPropertyControlFrame` per view. At frame end the view
+applies the outgoing final value and closes its gesture before applying the
+last eligible incoming assignment, independent of row order. Failed or
+reentrant settlement blocks the incoming write. The widget ID, popup boundary
+and target path together identify the gesture. A retained path callback can
+locate a logical row on the live owner again before writing or restoring it.
+
+`SubmitPropertyValueEdit` settles queued widget input before an explicit
+command. Continuous explicit submissions use the target path and logical
+identity and publish synchronously. A later `EndInteractionFrame` still
+reports widget changes published early by the command.
+
+Map key edits use the same frame and gesture as other continuous widgets.
+Settlement resolves the old key by snapshot in a fresh draft, so a change in
+iteration order cannot redirect a rename. A missing key fails the write.
+A duplicate leaves the last published key in place and the active input can
+continue. Only a successful change advances the key used by the retained
+handle. Undo and Redo replay the whole gesture.
 
 A color picker keeps its original color through multiple drags in the popup.
-Normal dismissal accepts the result. The Cancel button restores the original
-color. A failed restoration reports its diagnostic and ends the owned
-transaction normally so an outstanding change can be undone. A picker that
-joins an outer transaction leaves it open.
+Commit and handoff with a context flush queued observations before closing.
+Escape discards the pending proposal and accepts the last published value.
+Cancel, disappearance, a change of owner, a read-only transition or a failed
+write request restoration of the original color. Ordinary drags have no
+preview to restore.
+A failed restoration reports its diagnostic and ends the owned
+transaction normally so an outstanding change can be undone. Successful
+restoration cancels an owned recording. A picker that joins an outer
+transaction restores only its own value and leaves the outer recording open.
 
 Gesture state belongs to the control. A stale recording is checked against
-both its transactor and transaction ID, so late input cannot close an
-independent recording. Finishing from within a protected transaction operation
+both its transactor and transaction ID before writing or finishing. Late input
+reports an error and retires the stale gesture without writing to or closing
+the replacement recording. Finishing from within a protected transaction operation
 is invalid.
 
 ## History Submission

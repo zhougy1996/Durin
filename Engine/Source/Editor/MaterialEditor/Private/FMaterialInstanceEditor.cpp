@@ -144,19 +144,7 @@ namespace Durin::MaterialEditor
 			const MonaImGui::PropertyEdit::FPropertyInteractionState& Picker) -> void
 		{
 			if (!bOverrideEnabled) return;
-			auto& Original = Editor.OriginalPickerColor;
-			const auto Context = Editor.MakePropertyViewContext();
-			if (bChanged && (!Original || Original->first != Picker.Id || !Editor.PropertyView.IsEditing()))
-				Original.emplace(Picker.Id, Entry.Value.GetVector4());
-			if (Picker.End == MonaImGui::PropertyEdit::EPropertyInteractionEnd::Cancel && Original && Original->first == Picker.Id
-				&& !bDisabled && Editor.PropertyView.IsEditing())
-			{
-				auto Restored = Entry.Value;
-				Restored.GetVector4() = Original->second;
-				Model.SubmitValueEdit(Editor.PropertyView, Context, Entry, Restored, false);
-			}
-			else Model.UpdateValueEdit(Editor.PropertyView, Context, Entry, Picker, bChanged ? &Value : nullptr);
-			if (Original && Original->first == Picker.Id && !Editor.PropertyView.IsEditing()) Original.reset();
+			Model.UpdateValueEdit(Editor.PropertyView, Editor.MakePropertyViewContext(), Entry, Picker, bChanged ? &Value : nullptr);
 		}
 
 		auto IsReadOnly() const -> bool { return bDisabled; }
@@ -539,7 +527,7 @@ namespace Durin::MaterialEditor
 			if (auto* Property = Instance->GetClass()->FindPropertyByName(FName("PropertyOverrides")))
 				PropertyView.SubmitPropertyValueEdit(MakePropertyViewContext(),
 					FPropertyEditTarget::ForMember(Instance, Property),
-					[&](FProperty* ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
+					[Overrides](FProperty* ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
 						*ScratchProperty->ContainerPtrToValuePtr<FMaterialPropertyOverrides>(ScratchContainer, ScratchArrayIndex) = Overrides;
 					}, false);
 		}
@@ -575,7 +563,7 @@ namespace Durin::MaterialEditor
 				auto Context = MakePropertyViewContext();
 				Context.ReportPropertyError = [&](std::string Error) { OutError = std::move(Error); };
 				return PropertyView.SubmitPropertyValueEdit(Context,
-					FPropertyEditTarget::ForMember(Instance, Property), [&](FProperty* ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
+					FPropertyEditTarget::ForMember(Instance, Property), [Parent](FProperty* ScratchProperty, void* ScratchContainer, uint32 ScratchArrayIndex) {
 					static_cast<FObjectProperty*>(ScratchProperty)->SetObjectPropertyValue(ScratchContainer, Parent, ScratchArrayIndex);
 				}, false);
 			},
@@ -814,7 +802,7 @@ namespace Durin::MaterialEditor
 	auto FMaterialInstanceEditor::FinishActivePropertyEdit(bool bCancel) -> bool
 	{
 		const FPropertyViewContext Context = MakePropertyViewContext();
-		return PropertyView.FinishActiveEdit(&Context, bCancel);
+		return PropertyView.FinishActiveEdit(&Context, bCancel ? PropertyEditor::EEditEndReason::Cancel : PropertyEditor::EEditEndReason::Commit);
 	}
 
 	auto FMaterialInstanceEditor::MakePropertyViewContext() -> FPropertyViewContext

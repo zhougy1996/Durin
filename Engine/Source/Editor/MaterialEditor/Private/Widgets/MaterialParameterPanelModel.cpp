@@ -244,8 +244,33 @@ namespace Durin::MaterialEditor
 	{
 		FPropertyEditTarget Target;
 		std::function<void(FProperty*, void*, uint32)> Assign;
-		return PrepareValueEdit(Entry, ProposedValue, Target, Assign)
-			&& PropertyView.UpdatePropertyValueEdit(Context, Target, Interaction, Assign);
+		if (!PrepareValueEdit(Entry, ProposedValue, Target, Assign)) return false;
+		if (Interaction.Boundary != MonaImGui::PropertyEdit::EPropertyInteractionBoundary::Popup)
+			return PropertyView.UpdatePropertyValueEdit(Context, Target, Interaction, Assign);
+
+		// Restore only this color. Other overrides can move the row while the popup is open.
+		if (Entry.Definition->Type != EMaterialParameterType::Vector4) return false;
+		const auto* Array = static_cast<const FArrayProperty*>(Target.MemberProperty);
+		const auto* Record = static_cast<const FStructProperty*>(Array->GetInner());
+		const auto* Color = Record->GetStruct()->FindPropertyByName("Value");
+		if (!Color) return false;
+		Target = Target.ForArrayElement(Record, 0).ForStructMember(Color);
+		if (ProposedValue)
+			Assign = [Value = FVector4f(ProposedValue->GetVector4())](FProperty* Field, void* Container, uint32 Slot) {
+				*Field->ContainerPtrToValuePtr<FVector4f>(Container, Slot) = Value;
+			};
+		return PropertyView.UpdatePropertyValueEdit(Context, Target, Interaction, Assign,
+			[Info = Entry.ParameterInfo](FPropertyEditTarget& Current) {
+				const auto* Property = static_cast<const FArrayProperty*>(Current.MemberProperty);
+				const uint64 Count = Property->Num(Current.Object, 0);
+				auto& Index = Current.Path.front().Index;
+				// A missing row resolves out of bounds and rejects publication.
+				for (Index = 0; Index < Count; ++Index)
+				{
+					const auto* Row = static_cast<const FMaterialVectorParameterValue*>(Property->GetMutableElementPtr(Current.Object, Index, 0));
+					if (Row && Row->ParameterInfo == Info) break;
+				}
+			});
 	}
 
 	auto FMaterialParameterPanelModel::PrepareValueEdit(const FMaterialParameterPanelEntry& Entry,

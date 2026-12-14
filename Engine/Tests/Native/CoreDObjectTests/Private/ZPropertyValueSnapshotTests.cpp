@@ -839,6 +839,24 @@ TEST(FReflectedContainerOpsTests, ArchiveLoadingRollsBackFailureAndRejectsDuplic
 		EXPECT_TRUE(Values.empty());
 	}
 
+	TEST(FReflectedContainerOpsTests, KeyRenamePreservesMappedValueAcrossRehash)
+	{
+		using FMap = std::unordered_map<int32, int32>;
+		FMap Map;
+		Map.max_load_factor(1.0f);
+		Map.rehash(8);
+		const auto Buckets = Map.bucket_count();
+		for (int32 Key = 0; Key < static_cast<int32>(Buckets); ++Key) Map.emplace(Key, Key + 10);
+		const int32 NewKey = -1;
+		const auto* OldKey = &Map.find(0)->first;
+		ASSERT_EQ(Durin::ResolveMapOps<FMap>()->RenameKey(&Map, OldKey, &NewKey), Durin::EContainerOpResult::Success);
+		EXPECT_GT(Map.bucket_count(), Buckets);
+		EXPECT_EQ(Map.size(), Buckets);
+		EXPECT_FALSE(Map.contains(0));
+		EXPECT_EQ(Map.at(NewKey), 10);
+		EXPECT_EQ(Map.at(1), 11);
+	}
+
 	TEST(FReflectedContainerOpsTests, ValueStorageCopiesNestedContainersWithoutAliasing)
 	{
 		using FMap = std::unordered_map<int32, std::vector<std::string>>;

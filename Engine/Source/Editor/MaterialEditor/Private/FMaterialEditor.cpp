@@ -871,7 +871,7 @@ namespace Durin::MaterialEditor
 	{
 		const auto Session = GetMaterialSession();
 		const FPropertyViewContext Context = MakePropertyViewContext();
-		if (!PropertyView.FinishActiveEdit(&Context, bCancel) || Session != GetMaterialSession()) return false;
+		if (!PropertyView.FinishActiveEdit(&Context, bCancel ? PropertyEditor::EEditEndReason::Cancel : PropertyEditor::EEditEndReason::Commit) || Session != GetMaterialSession()) return false;
 		return !Session || !Session->Canvas || Session->Canvas->FinishDetailsEdit(bCancel);
 	}
 

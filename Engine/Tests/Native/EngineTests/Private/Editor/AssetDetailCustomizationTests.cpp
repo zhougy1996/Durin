@@ -71,7 +71,7 @@ TEST(FAssetDetailCustomizationTests, PreservesPreviewCancellationAndAssetUndoRed
 	};
 	ASSERT_TRUE(View.SubmitPropertyValueEdit(Context, Target, AssignResolution, true)) << Error;
 	EXPECT_EQ(Texture->GetMaxResolution(), 512u);
-	ASSERT_TRUE(View.FinishActiveEdit(&Context, true));
+	ASSERT_TRUE(View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Cancel));
 	EXPECT_EQ(Texture->GetMaxResolution(), 512u);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Texture->GetMaxResolution(), Original);

@@ -37,7 +37,7 @@ namespace Durin
 
 			auto FinishActiveEdit(const FPropertyViewContext& Context, bool bCancel) -> bool override
 			{
-				return PropertyView.FinishActiveEdit(&Context, bCancel);
+				return PropertyView.FinishActiveEdit(&Context, bCancel ? PropertyEditor::EEditEndReason::Cancel : PropertyEditor::EEditEndReason::Commit);
 			}
 
 		private:
@@ -95,8 +95,8 @@ namespace Durin
 		Result.VisibleRowCount = Declared.VisibleRowCount;
 		Result.bChanged = Declared.bChanged;
 		MonaImGui::PropertyEdit::EndTable();
-		PropertyView.EndInteractionFrame(Context, &Result.bChanged);
-		if (Declared.FunctionRequest)
+		const bool bSettled = PropertyView.EndInteractionFrame(Context, &Result.bChanged);
+		if (bSettled && Declared.FunctionRequest)
 		{
 			const auto Action = ExecuteEditorFunction(PropertyView, Context, *Declared.FunctionRequest);
 			Result.bActionInvoked = Action.bInvoked;

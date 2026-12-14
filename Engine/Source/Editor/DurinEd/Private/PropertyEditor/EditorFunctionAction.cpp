@@ -66,7 +66,7 @@ namespace Durin
 		// Do not touch an edit session from another thread or a recursive invocation.
 		if (!IsInGameThread()) { Result.Error = EEditorFunctionError::WrongThread; return Report(); }
 		if (bExecutingFunction) { Result.Error = EEditorFunctionError::Reentrant; return Report(); }
-		if (!View.FinishActiveEdit(&Context, false))
+		if (!View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Commit))
 		{ Result.Error = EEditorFunctionError::ActiveEdit; return Report(); }
 		Result.Error = CanExecuteEditorFunction(Context, Request);
 		if (Result.Error != EEditorFunctionError::None) return Report();

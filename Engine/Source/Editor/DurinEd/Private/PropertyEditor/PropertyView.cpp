@@ -1,4 +1,5 @@
 #include "PropertyEditor/PropertyHandle.h"
+#include "PropertyEditor/PropertyHandleImpl.h"
 #include "PropertyEditor/PropertyView.h"
 #include "Misc/UnifiedError.h"
 #include "Asset/LoadErrors.h"
@@ -28,6 +29,7 @@
 
 namespace Durin
 {
+	using PropertyEditor::EEditEndReason;
 	namespace
 	{
 		auto AcceptPropertyResult(const std::expected<void, FPropertyValueError>& Result, std::string& OutError) -> bool
@@ -328,10 +330,8 @@ namespace Durin
 			return bChanged;
 		}
 
-		auto CaptureMapPathKey(const FProperty* KeyProperty, const void* Key) -> FByteBuffer
+		auto SerializeMapPathKey(const FPropertyValueSnapshot& Snapshot) -> FByteBuffer
 		{
-			FPropertyValueSnapshot Snapshot;
-			if (!CapturePropertyValue(KeyProperty, Key, 0, Snapshot)) return {};
 			FByteBuffer Result = Snapshot.GetBytes();
 			// Snapshot object tokens are local indices. Pointer identities keep distinct
 			// object keys from collapsing to the same synchronous event path.
@@ -495,14 +495,13 @@ namespace Durin
 	) -> bool
 	{
 		DURIN_PROFILE_CPU_ZONE_NAMED("Details.ReflectedRow");
-		if (!ReconcileInteraction(Context)) return false;
 		return DrawPropertyRow(Context, Object, Property, Object, ArrayIndex, Options, nullptr);
 	}
 
 	auto FPropertyView::EditProperty(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
 		const FPropertyViewOptions& Options) -> bool
 	{
-		if (!ReconcileInteraction(Context) || !IsValid(Target.Object)) return false;
+		if (!IsValid(Target.Object)) return false;
 		FResolvedPropertyValue Leaf;
 		if (auto Result = ResolveReflectedPropertyValue(Target, Leaf); !Result)
 		{
@@ -1076,13 +1075,11 @@ namespace Durin
 		DURIN_PROFILE_CPU_ZONE_NAMED("Details.Property.SubmitEdit");
 		if (Edit.bContinuous)
 		{
-			Controls.Observe(Edit.Interaction.Id, {PropertyEditor::MakePropertyHandle(EditTarget),
-				Edit.Interaction.Boundary == MonaImGui::PropertyEdit::EPropertyInteractionBoundary::Popup}, Edit.Interaction.End,
-				Edit.AssignValue ? std::optional(Edit.AssignValue) : std::nullopt);
+			UpdatePropertyValueEdit(Context, EditTarget, Edit.Interaction, Edit.AssignValue);
 			return false;
 		}
 		bool bChanged = false;
-		return Edit.bChanged && ApplyPropertyValueEdit(Context, EditTarget, Edit.AssignValue, false, nullptr, &bChanged) && bChanged;
+		return Edit.bChanged && ApplyPropertyValueEdit(Context, EditTarget, Edit.AssignValue, &bChanged) && bChanged;
 	}
 
 	template<typename TWrite>
@@ -1107,7 +1104,7 @@ namespace Durin
 		FPropertyValueSnapshot References;
 		if (auto Result = Draft.Capture(References); !Result) return Reject(FormatPropertyValueDraftError(Result.error()));
 
-		if (!bContinuous && !Gesture.IsActive())
+		if (!bContinuous)
 		{
 			const auto Handle = PropertyEditor::MakePropertyHandle(Target);
 			const auto Result = Handle->SetValueFromDraft(Draft, Context.bShouldTransact
@@ -1115,7 +1112,6 @@ namespace Durin
 			if (OutChanged) *OutChanged = Result.value_or(false);
 			return Result.has_value() || Reject(Handle->GetLastError());
 		}
-		if (!Gesture.IsActive() && !BeginEdit(Context, PropertyEditor::MakePropertyHandle(Target))) return false;
 		if (OutChanged) *OutChanged = false;
 		std::string Error;
 		bool bWritten = false;
@@ -1132,10 +1128,9 @@ namespace Durin
 		if (!bWritten || !Error.empty())
 		{
 			ReportEditError(Context, std::move(Error));
-			FinishActiveEdit(&Context, true);
 			return false;
 		}
-		return bContinuous || FinishActiveEdit(&Context, false);
+		return true;
 	}
 
 	auto FPropertyView::EditArrayProperty(
@@ -1178,7 +1173,7 @@ namespace Durin
 		auto SubmitStructure = [&](EPropertyChangeType::Type ChangeType, auto&& Mutation) -> bool {
 			FPropertyEditTarget StructuralTarget = EditTarget;
 			StructuralTarget.ChangeType = ChangeType;
-			if (!PreparePropertyWrite(Context, StructuralTarget)) return false;
+			if (!PreparePropertyWrite(Context)) return false;
 			bool bAppliedChange = false;
 			return ApplyPropertyDraft(Context, StructuralTarget, false, &bAppliedChange,
 				[&](const FResolvedPropertyValue& Leaf, FPropertyValueDraft&) -> std::expected<void, std::string> {
@@ -1270,12 +1265,11 @@ namespace Durin
 		ImGui::TableSetColumnIndex(1);
 		if (bReadOnly) ImGui::BeginDisabled();
 		bool bChanged = false;
-		auto SubmitStructure = [&](FPropertyEditTarget StructuralTarget, EPropertyChangeType::Type ChangeType, auto&& Mutation,
-			bool bContinuous = false, const MonaImGui::PropertyEdit::FPropertyInteractionState* Interaction = nullptr) -> bool {
+		auto SubmitStructure = [&](FPropertyEditTarget StructuralTarget, EPropertyChangeType::Type ChangeType, auto&& Mutation) -> bool {
 			StructuralTarget.ChangeType = ChangeType;
-			if (!PreparePropertyWrite(Context, StructuralTarget, Interaction)) return false;
+			if (!PreparePropertyWrite(Context)) return false;
 			bool bAppliedChange = false;
-			return ApplyPropertyDraft(Context, StructuralTarget, bContinuous, &bAppliedChange, Mutation) && bAppliedChange;
+			return ApplyPropertyDraft(Context, StructuralTarget, false, &bAppliedChange, Mutation) && bAppliedChange;
 		};
 		if (ImGui::SmallButton("+ Add"))
 		{
@@ -1367,7 +1361,7 @@ namespace Durin
 						{
 							FPropertyEditTarget InsertTarget = EditTarget;
 							InsertTarget.Path.back().Selector = EPropertyPathSelector::MapKey;
-							InsertTarget.Path.back().MapKeyData = CaptureMapPathKey(Property->GetKeyProp(), DraftKey);
+							InsertTarget.Path.back().MapKeyData = SerializeMapPathKey(MapInsertDraft.Key);
 							InsertTarget.Path.back().MapKey = MapInsertDraft.Key.GetPayload();
 							bChanged = SubmitStructure(std::move(InsertTarget), EPropertyChangeType::ArrayAdd,
 								[&](const FResolvedPropertyValue& DraftMap, FPropertyValueDraft&) -> std::expected<void, std::string> {
@@ -1407,27 +1401,22 @@ namespace Durin
 				{
 					continue;
 				}
-				const FByteBuffer SerializedKey = CaptureMapPathKey(Property->GetKeyProp(), Key);
+				const FByteBuffer SerializedKey = SerializeMapPathKey(KeySnapshot);
 
 				FPropertyEditTarget KeyTarget = EditTarget.ForMapEntry(
 					Property->GetKeyProp(), KeySnapshot, SerializedKey);
 
-				const bool bCurrentKey = IsEditingTarget(KeyTarget) && MapKeyInteraction.Value == KeySnapshot;
-				const ImGuiID KeyId = bCurrentKey ? MapKeyInteraction.Id
+				const bool bCurrentKey = ActiveMapKey && ActiveMapKey->Value == KeySnapshot && IsEditingTarget(KeyTarget);
+				ImGuiID KeyId = bCurrentKey ? ActiveMapKey->Id
 					: ImHashData(SerializedKey.data(), SerializedKey.size(), ImGui::GetID("MapEntry"));
+				// A new entry can reuse the original key while the renamed row still owns its ID.
+				if (!bCurrentKey && ActiveMapKey && KeyId == ActiveMapKey->Id)
+					KeyId = ImHashStr("Replacement", 0, KeyId);
 				ImGui::PushOverrideID(KeyId);
 				ImGui::PushID("Key");
 				const FPropertyWidgetEditResult KeyEdit = EditPropertyWidget(
 					Context, Property->GetKeyProp(), const_cast<void*>(Key), 0, "Key", bReadOnly);
 				ImGui::PopID();
-				const bool bCancelKey = KeyEdit.Interaction.IsCancelled();
-				if (bCurrentKey && bCancelKey)
-				{
-					UpdatePropertyValueEdit(Context, KeyTarget, KeyEdit.Interaction, {});
-					ImGui::PopID();
-					break;
-				}
-				const bool bKeyChanged = KeyEdit.bChanged && !bCancelKey;
 				const FPropertyEditTarget ValueTarget = EditTarget.ForMapEntry(Property->GetValueProp(), KeySnapshot, SerializedKey);
 				const bool bValueChanged = EditPropertyValue(Context, Object, Property->GetValueProp(), Value, 0, std::format("[{}] Value", Index), bReadOnly, ValueTarget);
 				bChanged |= bValueChanged;
@@ -1442,7 +1431,7 @@ namespace Durin
 				MonaImGui::PropertyEdit::EndRow(bReadOnly);
 				// Finishing another edit can replace map storage before the mutation runs.
 				FReflectedValueStorage KeyStorage;
-				if ((bRemove || bKeyChanged) && (!KeyStorage.DefaultConstruct(Property->GetKeyProp(), 0)
+				if (bRemove && (!KeyStorage.DefaultConstruct(Property->GetKeyProp(), 0)
 					|| !RestorePropertyValue(Property->GetKeyProp(), KeyStorage.GetContainer(), 0, KeySnapshot)))
 				{
 					ImGui::PopID();
@@ -1462,96 +1451,100 @@ namespace Durin
 							return CheckMapMutation(Result, "removal");
 						});
 				}
-				else if (bKeyChanged)
-				{
-					if (IsEditingTarget(KeyTarget) && !bCurrentKey && !FinishActiveEdit(&Context, false))
-					{
-						ImGui::PopID();
-						break;
-					}
-					FReflectedValueStorage ProposedKeyStorage;
-					std::string ProposedKeyError;
-					if (!AcceptPropertyResult(ProposedKeyStorage.DefaultConstruct(Property->GetKeyProp(), 0), ProposedKeyError)
-						|| !KeyEdit.AssignValue)
-					{
-						ReportEditError(Context, ProposedKeyError.empty()
-							? "Unable to materialize the proposed map key."
-							: std::move(ProposedKeyError));
-					}
-					else
-					{
-						void* ProposedKey = ProposedKeyStorage.GetValue();
-						KeyEdit.AssignValue(Property->GetKeyProp(), ProposedKeyStorage.GetContainer(), 0);
-						FPropertyValueSnapshot ProposedKeySnapshot;
-						std::string CaptureError;
-						if (!AcceptPropertyResult(CapturePropertyValue(Property->GetKeyProp(), ProposedKey, 0, ProposedKeySnapshot), CaptureError))
-						{
-							ReportEditError(Context, std::move(CaptureError));
-						}
-						else
-						{
-							const bool bRenamed = SubmitStructure(KeyTarget, EPropertyChangeType::ValueSet,
-								[&](const FResolvedPropertyValue&, FPropertyValueDraft& Draft) -> std::expected<void, std::string> {
-									const FProperty* DraftProperty = nullptr;
-									void* DraftContainer = nullptr;
-									uint32 DraftArrayIndex = 0;
-									if (const auto Result = Draft.Resolve(EditTarget, DraftProperty, DraftContainer, DraftArrayIndex); !Result)
-									{
-										return std::unexpected(FormatPropertyValueDraftError(Result.error()));
-									}
-									auto* DraftMap = static_cast<const FMapProperty*>(DraftProperty);
-									const void* ExistingValue = nullptr;
-									if (!(ProposedKeySnapshot == KeySnapshot)
-										&& DraftMap->FindValue(DraftContainer, ProposedKey, &ExistingValue, DraftArrayIndex)
-											== EContainerOpResult::Success)
-										return std::unexpected(std::string("Map keys must be unique."));
-									const EContainerOpResult Result = DraftMap->RenameKeyChecked(
-										DraftContainer, KeyStorage.GetValue(), ProposedKey, DraftArrayIndex);
-									return CheckMapMutation(Result, "key rename");
-								}, true, &KeyEdit.Interaction);
-							bChanged |= bRenamed;
-							if (bRenamed)
-							{
-								MapKeyInteraction = {ProposedKeySnapshot, KeyId};
-							}
-						}
-					}
-				}
-				if (IsEditingTarget(KeyTarget) && MapKeyInteraction.Id == KeyId)
-				{
-					if (EditInteraction.Observe(KeyEdit.Interaction)) FinishActiveEdit(&Context, false);
-					else ReconcileInteraction(Context);
-				}
+				else if (bCurrentKey || KeyEdit.bChanged)
+					ObserveMapKey(Context, KeyTarget, KeyEdit, KeyId, KeySnapshot, bCurrentKey);
 				ImGui::PopID();
-				// Rename and erase may change iteration order, so resume traversal next frame.
-				if (bRemove || bKeyChanged) break;
+				if (bRemove) break;
 			}
 			ImGui::TreePop();
 		}
 		return bChanged;
 	}
 
-	auto FPropertyView::PreparePropertyWrite(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
-		const MonaImGui::PropertyEdit::FPropertyInteractionState* Interaction) -> bool
+	auto FPropertyView::ObserveMapKey(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
+		const FPropertyWidgetEditResult& Edit, ImGuiID RowId, const FPropertyValueSnapshot& Key, bool bCurrent) -> void
 	{
-		if (Context.bReadOnly)
-			return false;
-		if (Controls.IsActive() && !FinishActiveEdit(&Context, ImGui::GetCurrentContext()
-			&& ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
-			return false;
-		if (!Gesture.IsActive()) return true;
-		const bool bSameTarget = IsEditingTarget(Target);
-		const bool bCancel = EditInteraction.ShouldCancel();
-		const bool bDifferentWidget = Interaction && EditInteraction.IsActive() && !EditInteraction.Matches(*Interaction);
-		if (bCancel || !bSameTarget || bDifferentWidget)
+		using EEnd = MonaImGui::PropertyEdit::EPropertyInteractionEnd;
+		auto End = Edit.Interaction.End;
+		if (End != EEnd::Cancel && !Edit.bContinuous && Edit.bChanged) End = EEnd::Commit;
+		const auto Id = Edit.Interaction.Id ? Edit.Interaction.Id : RowId;
+		const auto& Segment = Target.Path[Target.Path.size() - 2];
+		auto Row = bCurrent ? ActiveMapKey : std::make_shared<FMapKeyIdentity>(Key, Segment.MapKeyData, RowId);
+		std::optional<FWidgetValue> Value;
+		if (Edit.bChanged && End != EEnd::Cancel && Edit.AssignValue)
 		{
-			if (!FinishActiveEdit(&Context, bCancel))
-				return false;
-			// A proposal from the cancelled gesture must never restart that gesture.
-			if (bCancel && bSameTarget && !bDifferentWidget)
-				return false;
+			auto* KeyProperty = static_cast<const FMapProperty*>(Segment.Property)->GetKeyProp();
+			FReflectedValueStorage Storage;
+			FPropertyValueSnapshot Proposed;
+			std::string Error;
+			if (AcceptPropertyResult(Storage.DefaultConstruct(KeyProperty, 0), Error))
+			{
+				Edit.AssignValue(KeyProperty, Storage.GetContainer(), 0);
+				if (AcceptPropertyResult(CapturePropertyValue(KeyProperty, Storage.GetValue(), 0, Proposed), Error)
+					&& !(Proposed == Key))
+					Value = FMapKeyRename{Row, std::move(Proposed)};
+			}
+			if (!Error.empty()) ReportEditError(Context, std::move(Error));
 		}
-		return true;
+
+		if (bCurrent && Controls.Matches(Id))
+		{
+			Controls.Observe(Id, {}, End, std::move(Value));
+			return;
+		}
+		// The handle follows successful renames. Its logical widget ID stays fixed.
+		auto Handle = std::make_shared<PropertyEditor::FPropertyHandleBase>(Target, [Row](FPropertyEditTarget& Current) {
+			auto& CurrentKey = Current.Path[Current.Path.size() - 2];
+			CurrentKey.MapKey = Row->Value.GetPayload();
+			CurrentKey.MapKeyData = Row->SerializedKey;
+		});
+		Controls.Observe(Id, {std::move(Handle), false}, End, std::move(Value), bCurrent);
+	}
+
+	auto FPropertyView::ApplyMapKeyRename(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
+		const FMapKeyRename& Rename, bool* OutChanged) -> bool
+	{
+		bool bChanged = false;
+		bool bDuplicate = false;
+		const bool bWritten = ApplyPropertyDraft(Context, Target, true, &bChanged,
+			[&](const FResolvedPropertyValue& OldKey, FPropertyValueDraft& Draft) -> std::expected<void, std::string> {
+				// OldKey was resolved by snapshot in this draft, independent of iteration order.
+				auto Parent = Target;
+				Parent.Path.pop_back();
+				Parent.LeafProperty = Parent.Path.back().Property;
+				FResolvedPropertyValue Map;
+				if (auto Result = Draft.Resolve(Parent, Map.Property, Map.Container, Map.ArrayIndex); !Result)
+					return std::unexpected(FormatPropertyValueDraftError(Result.error()));
+				const auto* Property = static_cast<const FMapProperty*>(Map.Property);
+				FReflectedValueStorage Proposed;
+				std::string Error;
+				if (!AcceptPropertyResult(Proposed.DefaultConstruct(Property->GetKeyProp(), 0), Error)
+					|| !AcceptPropertyResult(RestorePropertyValue(Property->GetKeyProp(), Proposed.GetContainer(), 0, Rename.Proposed), Error))
+					return std::unexpected(std::move(Error));
+				const auto Result = Property->RenameKeyChecked(Map.Container, OldKey.Container, Proposed.GetValue(), Map.ArrayIndex);
+				if (Result == EContainerOpResult::DuplicateKey)
+				{
+					bDuplicate = true;
+					return std::unexpected(std::string("Map keys must be unique."));
+				}
+				return CheckMapMutation(Result, "key rename");
+			});
+		// A duplicate is a rejected keystroke. Keep the last published key editable.
+		if (bDuplicate) return true;
+		if (OutChanged) *OutChanged |= bChanged;
+		if (bWritten && bChanged)
+		{
+			Rename.Row->Value = Rename.Proposed;
+			Rename.Row->SerializedKey = SerializeMapPathKey(Rename.Proposed);
+			ActiveMapKey = Rename.Row;
+		}
+		return bWritten;
+	}
+
+	auto FPropertyView::PreparePropertyWrite(const FPropertyViewContext& Context) -> bool
+	{
+		if (Context.bReadOnly || Controls.IsSettling()) return false;
+		return (!Controls.IsActive() && !Controls.HasObservations()) || FinishActiveEdit(&Context, EEditEndReason::Handoff);
 	}
 
 	auto FPropertyView::BeginEdit(const FPropertyViewContext& Context, const std::shared_ptr<PropertyEditor::IPropertyHandle>& Handle, bool bColorPicker) -> bool
@@ -1573,20 +1566,34 @@ namespace Durin
 		bool bContinuous
 	) -> bool
 	{
-		return ApplyPropertyValueEdit(Context, Target, AssignValue, bContinuous);
+		if (!bContinuous) return ApplyPropertyValueEdit(Context, Target, AssignValue);
+		if (Context.bReadOnly || Controls.IsSettling() || !AssignValue) return false;
+
+		// Reserve zero for explicit, target-identified submissions outside ImGui.
+		auto Handle = PropertyEditor::MakePropertyHandle(Target);
+		if ((Controls.HasObservations() || (Controls.IsActive() && !Controls.Matches(0)))
+			&& !FinishActiveEdit(&Context, EEditEndReason::Handoff)) return false;
+		ObserveWidget(std::move(Handle), {}, AssignValue);
+		return SettleControls(Context, nullptr, false);
 	}
 
 	auto FPropertyView::ApplyPropertyValueEdit(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
-		const std::function<void(FProperty*, void*, uint32)>& AssignValue, bool bContinuous,
-		const MonaImGui::PropertyEdit::FPropertyInteractionState* Interaction, bool* OutChanged) -> bool
+		const FWidgetAssignment& AssignValue, bool* OutChanged) -> bool
 	{
 		if (!AssignValue)
 		{
 			ReportEditError(Context, "The reflected property assignment is unavailable.");
 			return false;
 		}
-		if (!PreparePropertyWrite(Context, Target, Interaction)) return false;
-		return WritePropertyValue(Context, Target, AssignValue, bContinuous, OutChanged);
+		const auto Handle = PropertyEditor::MakePropertyHandle(Target);
+		if (!PreparePropertyWrite(Context)) return false;
+		const auto Current = Handle->ResolveTarget();
+		if (!Current.Object)
+		{
+			ReportEditError(Context, "The property edit target is unavailable.");
+			return false;
+		}
+		return WritePropertyValue(Context, Current, AssignValue, false, OutChanged);
 	}
 
 	auto FPropertyView::WritePropertyValue(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
@@ -1601,87 +1608,98 @@ namespace Durin
 
 	auto FPropertyView::UpdatePropertyValueEdit(const FPropertyViewContext& Context, const FPropertyEditTarget& Target,
 		const MonaImGui::PropertyEdit::FPropertyInteractionState& Interaction,
-		const std::function<void(FProperty*, void*, uint32)>& AssignValue) -> bool
+		const FWidgetAssignment& AssignValue, std::function<void(FPropertyEditTarget&)> RefreshPath) -> bool
 	{
-		if (Controls.IsActive() && !AssignValue) return true;
-		if (Interaction.IsCancelled() || Context.bReadOnly)
-		{
-			if (!Gesture.MatchesTarget(Target)) return true;
-			return FinishActiveEdit(&Context, true);
-		}
-
-		const bool bApplied = !AssignValue || ApplyPropertyValueEdit(Context, Target, AssignValue, true, &Interaction);
-		if (!Gesture.MatchesTarget(Target)) return bApplied;
-		if (EditInteraction.Observe(Interaction))
-			return FinishActiveEdit(&Context, false) && bApplied;
-		return ReconcileInteraction(Context) && bApplied;
+		if (!Interaction.Id || Controls.IsSettling()) return false;
+		if (!AssignValue && !Controls.Matches(Interaction.Id)) return true;
+		auto Observation = Interaction;
+		if (Context.bReadOnly) Observation.End = MonaImGui::PropertyEdit::EPropertyInteractionEnd::Cancel;
+		ObserveWidget(std::make_shared<PropertyEditor::FPropertyHandleBase>(Target, std::move(RefreshPath)), Observation, AssignValue);
+		return true;
 	}
 
-	auto FPropertyView::FinishActiveEdit(const FPropertyViewContext* Context, bool bCancel) -> bool
+	auto FPropertyView::ObserveWidget(std::shared_ptr<PropertyEditor::IPropertyHandle> Handle,
+		const MonaImGui::PropertyEdit::FPropertyInteractionState& Interaction, const FWidgetAssignment& AssignValue) -> void
 	{
-		const bool bFinished = FinishSession(Context, bCancel);
-		Controls = {};
-		return bFinished;
+		const bool bPicker = Interaction.Boundary == MonaImGui::PropertyEdit::EPropertyInteractionBoundary::Popup;
+		const bool bSameTarget = Controls.Matches(Interaction.Id) && Gesture.HasPreview() == bPicker
+			&& Gesture.MatchesTarget(Handle->ResolveTarget());
+		Controls.Observe(Interaction.Id, {std::move(Handle), bPicker}, Interaction.End,
+			AssignValue ? std::optional(AssignValue) : std::nullopt, bSameTarget);
 	}
 
-	auto FPropertyView::FinishSession(const FPropertyViewContext* Context, bool bCancel, bool* OutChanged) -> bool
+	auto FPropertyView::FinishActiveEdit(const FPropertyViewContext* Context, EEditEndReason Reason) -> bool
+	{
+		if (Context && (Reason == EEditEndReason::Commit || Reason == EEditEndReason::Handoff)
+			&& Controls.HasObservations() && !SettleControls(*Context, &bPublishedBeforeFrameEnd)) return false;
+		return Controls.Finish(Reason, [&](EEditEndReason End) { return FinishSession(Context, End); });
+	}
+
+	auto FPropertyView::FinishSession(const FPropertyViewContext* Context, EEditEndReason Reason, bool* OutChanged) -> bool
 	{
 		std::string Error;
-		Gesture.Finish(bCancel, &Error, OutChanged);
+		using EResult = PropertyEditor::FPropertyControl::EFinishResult;
+		const auto Result = Gesture.FinishSession(ShouldRestorePreview(Reason), &Error, OutChanged);
 		if (!Gesture.IsActive())
 		{
 			ActiveEditOwnerObject = nullptr;
-			EditInteraction = {};
-			MapKeyInteraction = {};
+			ActiveMapKey.reset();
 		}
 		if (!Error.empty())
 		{
 			if (Context) ReportEditError(*Context, std::move(Error));
 			else DURIN_ERROR("Could not finish the property edit: {}", Error);
 		}
-		return !Gesture.IsActive();
+		// A published drag can lose editability before a synchronous handoff.
+		// Its final notification was skipped, but the next independent command may proceed.
+		return !Gesture.IsActive() && (Result == EResult::Closed
+			|| (Reason == EEditEndReason::Handoff && Result == EResult::NoLongerEditable));
 	}
 
 	auto FPropertyView::HandleOwnerContext(const FPropertyViewContext& Context, DObject* Object) -> bool
 	{
-		if (Gesture.IsActive() && (ActiveEditOwnerObject != Object || Context.bReadOnly))
+		const bool bEndGesture = Gesture.IsActive() && (ActiveEditOwnerObject != Object || Context.bReadOnly);
+		const bool bDropProposal = Controls.HasObservations() && (OwnerContextObject != Object || Context.bReadOnly);
+		if (bEndGesture || bDropProposal)
 		{
-			if (!FinishActiveEdit(&Context, true)) return false;
+			if (!FinishActiveEdit(&Context, Context.bReadOnly ? EEditEndReason::ReadOnly : EEditEndReason::OwnerChanged)) return false;
 		}
 		if (OwnerContextObject != Object || Context.bReadOnly) MapInsertDraft = {};
 		OwnerContextObject = Object;
-		return ReconcileInteraction(Context);
+		return true;
 	}
 
 	auto FPropertyView::EndInteractionFrame(const FPropertyViewContext& Context, bool* OutChanged) -> bool
 	{
-		const bool bCancel = Context.bReadOnly || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-		if (bCancel) return FinishActiveEdit(&Context, false);
-		const bool bFinished = Controls.EndFrame(false,
-			[&](ImGuiID, const FWidgetTarget& Target) {
-				if (Gesture.IsActive() && !FinishSession(&Context, EditInteraction.ShouldCancel(true))) return false;
-				return BeginEdit(Context, Target.Handle, Target.bColorPicker);
-			},
-			[&](const FWidgetAssignment& AssignValue) {
-				bool bChanged = false;
-				const auto Target = Gesture.GetHandle()->ResolveTarget();
-				if (!Target.Object || !WritePropertyValue(Context, Target, AssignValue, true, &bChanged))
-				{
-					FinishActiveEdit(&Context, true);
-					return false;
-				}
-				if (OutChanged) *OutChanged |= bChanged;
-				return true;
-			},
-			[&](bool bRestore) { return FinishSession(&Context, bRestore, OutChanged); });
-		return ReconcileInteraction(Context, true) && bFinished;
+		const bool bPublished = std::exchange(bPublishedBeforeFrameEnd, false);
+		if (OutChanged) *OutChanged |= bPublished;
+		return SettleControls(Context, OutChanged);
 	}
 
-	auto FPropertyView::ReconcileInteraction(const FPropertyViewContext& Context, bool bEndOfFrame) -> bool
+	auto FPropertyView::SettleControls(const FPropertyViewContext& Context, bool* OutChanged, bool bCheckEscape) -> bool
 	{
-		if ((Context.bReadOnly && EditInteraction.IsActive()) || EditInteraction.ShouldCancel(bEndOfFrame))
-			return FinishActiveEdit(&Context, true);
-		return true;
+		const auto Finish = [&](EEditEndReason Reason) { return FinishSession(&Context, Reason, OutChanged); };
+		if (Context.bReadOnly) return Controls.Finish(EEditEndReason::ReadOnly, Finish);
+		if (bCheckEscape && ImGui::GetCurrentContext() && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+			return Controls.Finish(EEditEndReason::Escape, Finish);
+		return Controls.EndFrame(
+			[&](ImGuiID, const FWidgetTarget& Target) {
+				return BeginEdit(Context, Target.Handle, Target.bColorPicker);
+			},
+			[&](const FWidgetValue& Value) {
+				bool bChanged = false;
+				const auto Target = Gesture.GetHandle()->ResolveTarget();
+				if (!Target.Object)
+				{
+					ReportEditError(Context, "The property edit target is unavailable.");
+					return false;
+				}
+				if (const auto* Rename = std::get_if<FMapKeyRename>(&Value))
+					return ApplyMapKeyRename(Context, Target, *Rename, OutChanged);
+				const bool bWritten = WritePropertyValue(Context, Target, std::get<FWidgetAssignment>(Value), true, &bChanged);
+				if (OutChanged) *OutChanged |= bChanged;
+				return bWritten;
+			}, Finish);
 	}
 
 	auto FPropertyView::ReportEditError(const FPropertyViewContext& Context, std::string Error) -> void

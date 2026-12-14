@@ -19,7 +19,7 @@ namespace Durin::PropertyEditor
 		};
 
 		FPropertyHandleBase(DObject& Object, FName Member, std::optional<uint32> ArrayIndex);
-		explicit FPropertyHandleBase(FPropertyEditTarget Target);
+		explicit FPropertyHandleBase(FPropertyEditTarget Target, std::function<void(FPropertyEditTarget&)> RefreshPath = {});
 		auto GetLayoutProperty() const -> FLayoutProperty;
 		auto SetValueFromSnapshot(const FPropertyValueSnapshot& Value, EPropertyValueSetFlags::Type Flags = EPropertyValueSetFlags::DefaultFlags)
 			-> std::expected<bool, EPropertyWriteFailure> override;
@@ -48,7 +48,6 @@ namespace Durin::PropertyEditor
 			FPropertyValueSnapshotPayload& LiveValue) -> std::expected<bool, std::string>;
 		auto NotifyValueSet(const FPropertyEditTarget& Target, EPropertyValueSetFlags::Type Flags, bool bChanged) -> void;
 		auto ResolveTarget() const -> FPropertyEditTarget override;
-		auto ResolveEditablePath() const -> const FPropertyEditTarget*;
 		auto ResolveMember(DObject*& OutOwner) const -> const FProperty*;
 		template<typename TValue>
 		auto ReadValue(TValue& OutValue) const -> bool;
@@ -62,5 +61,6 @@ namespace Durin::PropertyEditor
 		FName Member;
 		std::optional<uint32> ArrayIndex;
 		std::optional<FPropertyEditTarget> PathTarget;
+		std::function<void(FPropertyEditTarget&)> RefreshPath;
 	};
 }

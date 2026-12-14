@@ -108,8 +108,8 @@ namespace Durin::PropertyEditor
 		: Object(&InObject), Member(InMember), ArrayIndex(InArrayIndex)
 	{}
 
-	FPropertyHandleBase::FPropertyHandleBase(FPropertyEditTarget Target)
-		: Object(Target.Object), PathTarget(std::move(Target))
+	FPropertyHandleBase::FPropertyHandleBase(FPropertyEditTarget Target, std::function<void(FPropertyEditTarget&)> InRefreshPath)
+		: Object(Target.Object), PathTarget(std::move(Target)), RefreshPath(std::move(InRefreshPath))
 	{}
 
 	auto FPropertyHandleBase::ResolveMember(DObject*& OutOwner) const -> const FProperty*
@@ -157,7 +157,7 @@ namespace Durin::PropertyEditor
 		FResolvedPropertyValue Resolved;
 		if (PathTarget)
 		{
-			if (!ResolveBoundPath(Object.Get(), *PathTarget, Resolved)) return false;
+			if (!ResolveBoundPath(Object.Get(), ResolveTarget(), Resolved)) return false;
 		}
 		else
 		{
@@ -173,17 +173,14 @@ namespace Durin::PropertyEditor
 	auto FPropertyHandleBase::IsEditable() const -> bool
 	{
 		if (PathTarget)
-			return ResolveEditablePath() && IsSupportedMember(PathTarget->LeafProperty);
+		{
+			const auto Target = ResolveTarget();
+			FResolvedPropertyValue Leaf;
+			return ResolveBoundPath(Object.Get(), Target, Leaf) && IsEditablePath(Target) && IsSupportedMember(Target.LeafProperty);
+		}
 		DObject* Owner = nullptr;
 		const auto* Property = ResolveMember(Owner);
 		return Owner && IsSupportedMember(Property) && Owner->CanEditChange(Property);
-	}
-
-	auto FPropertyHandleBase::ResolveEditablePath() const -> const FPropertyEditTarget*
-	{
-		FResolvedPropertyValue Leaf;
-		return PathTarget && ResolveBoundPath(Object.Get(), *PathTarget, Leaf) && IsEditablePath(*PathTarget)
-			? &*PathTarget : nullptr;
 	}
 
 	auto FPropertyHandleBase::ResolveTarget() const -> FPropertyEditTarget
@@ -192,6 +189,7 @@ namespace Durin::PropertyEditor
 		{
 			auto Target = *PathTarget;
 			Target.Object = Object.Get();
+			if (Target.Object && RefreshPath) RefreshPath(Target);
 			return Target;
 		}
 		DObject* Owner = nullptr;

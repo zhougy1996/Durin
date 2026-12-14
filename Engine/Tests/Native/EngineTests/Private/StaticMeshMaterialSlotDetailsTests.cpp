@@ -148,7 +148,7 @@ TEST(FStaticMeshMaterialSlotDetailsTests, FiltersMaterialTypesAndUsesIndexScoped
 	Durin::LevelEditor::FStaticMeshMaterialSlotDetailsModel Replace(Component, false);
 	ASSERT_TRUE(Replace.AssignMaterial(PropertyView, Context, Replace.GetCurrentEntries()[0], Second, true));
 	EXPECT_EQ(Component->GetMaterialOverride(0), Second);
-	ASSERT_TRUE(PropertyView.FinishActiveEdit(&Context, true));
+	ASSERT_TRUE(PropertyView.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Cancel));
 	EXPECT_EQ(Component->GetMaterialOverride(0), Second);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_EQ(Component->GetMaterialOverride(0), First);

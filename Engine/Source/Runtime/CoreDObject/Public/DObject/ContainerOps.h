@@ -414,7 +414,8 @@ namespace Durin
 					const auto [NewIt, bInserted] = Map.emplace(New, OldIt->second);
 					if (!bInserted) return EContainerOpResult::DuplicateKey;
 					(void)NewIt;
-					Map.erase(OldIt);
+					// Insertion may rehash the map. References survive a rehash, iterators do not.
+					Map.erase(Old);
 					return EContainerOpResult::Success;
 				}
 				catch (const std::bad_alloc&) { return EContainerOpResult::AllocationFailure; }

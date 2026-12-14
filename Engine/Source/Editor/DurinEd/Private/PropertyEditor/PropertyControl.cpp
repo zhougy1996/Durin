@@ -126,41 +126,52 @@ namespace Durin::PropertyEditor
 			Control.Finish(*std::exchange(Control.PendingFinish, {}), Error);
 	}
 
-	auto FPropertyControl::Finish(bool bCancelPicker, std::string* OutError, bool* OutChanged) -> bool
+	auto FPropertyControl::FinishSession(bool bRestorePreview, std::string* OutError, bool* OutChanged) -> EFinishResult
 	{
 		if (InputDepth)
 		{
-			PendingFinish = bCancelPicker;
-			return true;
+			PendingFinish = bRestorePreview;
+			return EFinishResult::Deferred;
 		}
 		if (Recording && HasRecording())
 			requiref(History.Get()->CanTransact(), "cannot finish a property gesture during a protected transaction operation");
 		auto Handle = std::move(ActiveHandle);
-		if (!Handle) return true;
+		if (!Handle) return EFinishResult::Closed;
 		auto TargetOwner = std::move(Owner);
 		auto Color = std::exchange(Picker, {});
 		const bool bLive = HasRecording();
 		const auto Id = std::exchange(Recording, 0);
 		const auto Buffer = std::exchange(History, {});
 		const bool bEnd = std::exchange(bOwnsRecording, false);
-		if (!bLive) return Report(OutError, "The property transaction is no longer active.");
-		bool bSuccess = true;
-		if (bCancelPicker && Color)
+		if (!bLive)
+		{
+			Report(OutError, "The property transaction is no longer active.");
+			return EFinishResult::Failed;
+		}
+		auto Status = EFinishResult::Closed;
+		if (bRestorePreview && Color)
 		{
 			const auto Result = TargetOwner.IsValid() ? Color->Restore(*Handle, Handle->ResolveTarget())
 				: std::expected<bool, std::string>(std::unexpected("The property edit target is unavailable."));
 			if (OutChanged) *OutChanged |= Result.value_or(false);
-			if (!Result) bSuccess = Report(OutError, Result.error());
+			if (!Result)
+			{
+				Report(OutError, Result.error());
+				Status = EFinishResult::Failed;
+			}
 		}
 		else if (!TargetOwner.IsValid() || !TargetOwner->CanEditChange(Handle->ResolveTarget().MemberProperty))
-			bSuccess = Report(OutError, "The property is no longer editable.");
+		{
+			Report(OutError, "The property is no longer editable.");
+			Status = TargetOwner.IsValid() ? EFinishResult::NoLongerEditable : EFinishResult::Failed;
+		}
 		else Handle->FinishInteractiveChange();
 		if (bEnd && GEditor && Buffer.IsValid() && Buffer.Get() == GEditor->GetTransactor() && GUndo && GUndo->GetContext().TransactionId == Id)
 		{
-			if (bCancelPicker && Color && bSuccess) Buffer.Get()->Cancel();
+			if (bRestorePreview && Color && Status == EFinishResult::Closed) Buffer.Get()->Cancel();
 			else Buffer.Get()->End();
 		}
-		return bSuccess;
+		return Status;
 	}
 
 }

@@ -36,8 +36,15 @@ namespace Durin::PropertyEditor
 		auto operator=(const FPropertyControl&) -> FPropertyControl& = delete;
 		DURINED_API auto BeginGesture(std::shared_ptr<IPropertyHandle> Handle, bool bShouldTransact,
 			bool bColorPicker = false, std::string* OutError = nullptr) -> bool;
-		DURINED_API auto Finish(bool bCancelPicker, std::string* OutError = nullptr, bool* OutChanged = nullptr) -> bool;
+		enum class EFinishResult { Closed, Deferred, NoLongerEditable, Failed };
+		DURINED_API auto FinishSession(bool bRestorePreview, std::string* OutError, bool* OutChanged) -> EFinishResult;
+		auto Finish(bool bRestorePreview, std::string* OutError = nullptr, bool* OutChanged = nullptr) -> bool
+		{
+			const auto Result = FinishSession(bRestorePreview, OutError, OutChanged);
+			return Result == EFinishResult::Closed || Result == EFinishResult::Deferred;
+		}
 		auto IsActive() const -> bool { return ActiveHandle != nullptr; }
+		auto HasPreview() const -> bool { return Picker.has_value(); }
 		auto IsEditingObject(const DObject* Object) const -> bool { return ActiveHandle && Owner.Get() == Object; }
 		auto MatchesTarget(const FPropertyEditTarget& Target) const -> bool
 		{ return ActiveHandle && ActiveHandle->ResolveTarget().MatchesContinuousEdit(Target); }

@@ -407,7 +407,7 @@ TEST(FCameraEditingTests, SharedTransactionsPreserveAtomicProjectionSemanticsAnd
 
 	ASSERT_TRUE(SubmitFloat(FieldOfView, 80.0f, true));
 	ASSERT_TRUE(SubmitFloat(FieldOfView, 90.0f, true));
-	View.FinishActiveEdit(&Context, false);
+	View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Commit);
 	EXPECT_TRUE(Error.empty());
 	EXPECT_FLOAT_EQ(Camera->GetFieldOfViewDegrees(), 90.0f);
 	ASSERT_TRUE(Transactions->Undo());
@@ -419,7 +419,7 @@ TEST(FCameraEditingTests, SharedTransactionsPreserveAtomicProjectionSemanticsAnd
 	ASSERT_TRUE(SubmitFloat(NearClip, 2000.0f, true));
 	EXPECT_FLOAT_EQ(Camera->GetNearClip(), 2000.0f);
 	EXPECT_FLOAT_EQ(Camera->GetFarClip(), 500000.0f);
-	View.FinishActiveEdit(&Context, true);
+	View.FinishActiveEdit(&Context, Durin::PropertyEditor::EEditEndReason::Cancel);
 	EXPECT_FLOAT_EQ(Camera->GetNearClip(), 2000.0f);
 	ASSERT_TRUE(Transactions->Undo());
 	EXPECT_FLOAT_EQ(Camera->GetNearClip(), 0.1f);

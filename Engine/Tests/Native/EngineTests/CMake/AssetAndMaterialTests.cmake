@@ -473,6 +473,8 @@ durin_add_native_test(AssetEditorFamilyTests
 
 durin_add_native_test(MaterialEditorInteractionTests
 	KIND feature
+	RUNTIME_ONLY_TARGETS TextureCompressor
+	RUNTIME_ONLY_RATIONALE "Material preview fixtures load TextureCompressor dynamically for texture and cube builds."
 	DOMAINS material material-editing material-editor-interaction
 	MODULES engine material-editor renderer asset-tools asset-forge-builtins static-mesh-build
 	STACKS editor renderer

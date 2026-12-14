@@ -380,21 +380,6 @@ namespace Durin::MonaImGui::PropertyEdit
 		return End == EPropertyInteractionEnd::Cancel || (ImGui::GetCurrentContext() && ImGui::IsKeyPressed(ImGuiKey_Escape, false));
 	}
 
-	auto FPropertyEditInteraction::Observe(const FPropertyInteractionState& State) -> bool
-	{
-		if (State.Id == 0 || (IsActive() && !Matches(State))) return false;
-		Id = State.Id;
-		Boundary = State.Boundary;
-		LastDrawFrame = ImGui::GetFrameCount();
-		return State.End == EPropertyInteractionEnd::Commit;
-	}
-
-	auto FPropertyEditInteraction::ShouldCancel(bool bEndOfFrame) const -> bool
-	{
-		return IsActive() && (ImGui::IsKeyPressed(ImGuiKey_Escape, false)
-			|| ImGui::GetFrameCount() - LastDrawFrame > (bEndOfFrame ? 0 : 1));
-	}
-
 	auto DrawColorPicker(FLinearColor& Color, EColorPickerMode Mode, bool bShowAlpha,
 		bool bReadOnly, FPropertyInteractionState* OutPickerState, FWidgetState* OutState) -> bool
 	{

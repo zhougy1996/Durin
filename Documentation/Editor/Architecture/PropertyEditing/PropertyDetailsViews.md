@@ -4,7 +4,7 @@ Summary: Define Details composition, layout cache invalidation, and property vie
 
 Modules: DurinEd, MonaImGui, CoreDObject
 
-Last reviewed: 2026-12-09
+Last reviewed: 2026-12-14
 
 ## View Ownership And Submission
 
@@ -15,14 +15,36 @@ and call `EditProperty()` directly.
 
 Keep the presented owner separate from an edited object so Actor Details can
 edit a component through the same view. Reconcile owner and read-only state
-before drawing controls. Hosts with separate headers can call `PrepareToDraw()`
-and use `EndInteractionFrame()` when no table is drawn. Check
-`FinishActiveEdit()` before transitions that require committing or cancelling
-a preview, and report a failed terminal operation before abandoning it.
+before drawing controls. The Details panel settles its own rows. Hosts with
+separate headers can call `PrepareToDraw()` and must still call
+`EndInteractionFrame()` when they skip the table.
 
-Use `SubmitPropertyValueEdit()` for a custom control backed by a reflected
-edit target. Its callback writes only to resolved draft storage. Session,
-notification, validation, and history rules live in
+Use `UpdatePropertyValueEdit()` for continuous custom widgets. Supply a stable
+nonzero ImGui ID and observe the widget even on release without a new value.
+Capture proposed values and row identities by value. The assignment runs on
+resolved draft storage and may outlive the draw call. A successful observation
+only means the view accepted the input. For an embedded view, call
+`EndInteractionFrame()` once after all rows. Check its return for success and
+pass a change flag initialized to false for refresh decisions. The view ORs
+changes into that flag, including widget writes flushed by an earlier command.
+
+Use `SubmitPropertyValueEdit()` for explicit synchronous edits. Check its
+result before performing a dependent action.
+
+## Host Transitions And Teardown
+
+When hiding or replacing a panel without another frame, finish the edit while
+the target and error callback are still available. Before saving or invoking
+an editor function, require successful settlement. Pass `false` to
+`IDetailsView::FinishActiveEdit(Context, bCancel)` to commit or `true` to
+abandon a preview. Embedded views use `FPropertyView::FinishActiveEdit` with
+the context pointer and `EEditEndReason::Commit` or `Cancel` respectively.
+
+Report failures through `ReportPropertyError`. A failed finish may already
+have closed the gesture. Check `IsEditing()` separately when needed.
+Destruction only finalizes previously published input. It cannot flush queued
+values or infer that the host intended to restore a preview.
+Session, notification, validation and history rules live in
 [Reflected Property Editing](ReflectedPropertyEditing.md).
 
 ## Object View Customization
@@ -71,8 +93,10 @@ and hard bounds live in
 ## Container Controls
 
 Stop traversing a container after structural edits invalidate its elements.
-Map insertion drafts the key and value until confirmation. Key rename uses a
-detached proposal and a stable snapshot root. See the
+Map insertion drafts the key and value until confirmation. Key rename queues
+owned snapshots of the current and proposed keys. The row keeps its widget ID
+across successful renames. The frame reports the change after publication.
+See the
 [property editing pipeline](ReflectedPropertyEditing.md#container-edits).
 
 ## Reference Controls
