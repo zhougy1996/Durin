@@ -176,6 +176,7 @@ TEST(FCookedWaterBodiesDemoVulkanTests, LoadsAndDrawsTheSandboxWaterBodies)
 			EnqueueRenderCommand("InspectDemoRiverLOD", [&](FRHICommandListImmediate& Commands) {
 				FSceneView SceneView(View);
 				SceneView.SetViewRectangle(View.UnconstrainedViewRect);
+				Scene->UpdateAllPrimitiveSceneInfos();
 				const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Scene->GetPrimitiveSceneInfos(),
 					SceneView, ERasterMode::Solid, ERenderPreparationMode::Full);
 				for (const auto& Mesh : Prepared.Primitives)

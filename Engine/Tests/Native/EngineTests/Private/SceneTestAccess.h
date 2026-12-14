@@ -21,6 +21,14 @@ namespace Durin
 			return Scene.GetRendererResources().ViewStates.Find(Id);
 		}
 
+		static auto FlushPrimitiveUpdates(FScene& Scene) -> void
+		{
+			EnqueueRenderCommand("UpdateTestScene", [&Scene](FRHICommandListImmediate&) {
+				Scene.UpdateAllPrimitiveSceneInfos();
+			});
+			FlushRenderingCommands();
+		}
+
 		static auto CreateScene() -> FScenePtr
 		{
 			return FScenePtr(new FScene(), FSceneDeleter(&FScene::DestroyScene));

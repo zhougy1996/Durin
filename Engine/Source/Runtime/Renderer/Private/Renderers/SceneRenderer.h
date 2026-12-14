@@ -56,13 +56,13 @@ namespace Durin
 		void GatherAndSortLights(FSortedLightSetSceneInfo& OutSortedLights) const;
 		auto AddLightGridPass(FRDGBuilder& Graph, FViewInfo& View, const FSortedLightSetSceneInfo& SortedLightSet) -> bool;
 		auto InitFamilyLayout() -> ERenderViewResult;
-		auto UpdateStaticMeshDrawCommands(FRHICommandListImmediate& Commands) -> void;
-		auto InitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
+		auto BeginInitViews(FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result) -> ERenderViewResult;
+		auto EndInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
 			FInstanceCullingResources& CullingResources, FInstanceCullingManager& InstanceCullingManager) -> ERenderViewResult;
 		auto CollectViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& ViewInfo,
 			FSceneViewStatistics* Statistics) -> ERenderViewResult;
 		static auto FinishShadowCascade(FViewInfo& View, FPreparedDirectionalShadow& Shadow, uint32 Index, size_t WorkIndex) -> void;
-		auto CollectViewGPUScene(FViewInfo& View) -> ERenderViewResult;
+		auto FinishViewCollection(FViewInfo& View) -> ERenderViewResult;
 		auto ResolveViewForSubmission(FRHICommandListImmediate& Commands, FViewInfo& View,
 			FInstanceCullingResources& CullingResources) -> ERenderViewResult;
 		auto SetupMeshDrawCommands(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FViewInfo& ViewInfo) -> ERenderViewResult;

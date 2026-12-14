@@ -1,7 +1,5 @@
 #include "Renderers/GPUSceneRendering.h"
-#include "Rendering/MeshBatch.h"
 #include "Renderers/InstanceCullingDrawParams.h"
-#include "SceneInfo.h"
 #include "GPUScene.h"
 #include "PrimitiveSceneShaderData.h"
 #include "DynamicRHI.h"
@@ -57,112 +55,60 @@ namespace Durin
 		}
 		return bCommitted;
 	}
-	auto FGPUScenePrimitiveCollector::Add(std::shared_ptr<const FGPUSceneDynamicPrimitiveData> MeshBatchData, uint32 NumInstances) -> uint32
+	auto FGPUScenePrimitiveCollector::Commit(FGPUSceneDynamicContext& Context, std::span<FGPUScenePrimitiveData> Results) const -> bool
 	{
-		require(!bCommitted && Context && MeshBatchData && NumInstances && Primitives.size() < UINT32_MAX);
-		Primitives.push_back({.DynamicData = std::move(MeshBatchData), .NumInstances = NumInstances});
-		return static_cast<uint32>(Primitives.size() - 1);
-	}
-	auto FGPUScenePrimitiveCollector::Add(FPersistentPrimitiveIndex PrimitiveIndex, FPrimitiveInstanceId InstanceId, uint32 NumInstances,
-		std::shared_ptr<const FMeshInstanceRuns> Runs) -> uint32
-	{
-		require(!bCommitted && Context && Context->IsUsingPersistentGPUScene() && PrimitiveIndex.IsValid()
-			&& NumInstances && Primitives.size() < UINT32_MAX);
-		CheckRenderingThread();
-		const auto* Info = Context->GPUScene->GetPrimitiveSceneInfo(PrimitiveIndex);
-		Primitives.push_back({.Source = {Context->GPUScene, Info ? Info->GPUSceneHandle : FGPUScenePrimitiveHandle{}},
-			.InstanceId = InstanceId, .NumInstances = NumInstances, .Runs = std::move(Runs)});
-		return static_cast<uint32>(Primitives.size() - 1);
-	}
-	auto FGPUScenePrimitiveCollector::Commit() -> bool
-	{
-		require(!bCommitted && Context); bCommitted = true;
-		return Context->CommitPrimitiveCollector(*this);
-	}
-	auto FGPUScenePrimitiveCollector::GetPrimitiveData(uint32 PrimitiveIndex) const -> const FGPUScenePrimitiveData&
-	{
-		require(bCommitted && PrimitiveIndex < Results.size());
-		return Results[PrimitiveIndex];
-	}
-	auto FGPUSceneDynamicContext::CommitPrimitiveCollector(FGPUScenePrimitiveCollector& Collector) -> bool
-	{
-		CheckRenderingThread();
-		if (Collector.Primitives.empty()) return true;
-		GPUScene->UpdateCPUData();
-		std::vector<FGPUScenePrimitiveData> Results(Collector.Primitives.size());
-		std::vector<std::shared_ptr<const FGPUSceneDynamicPrimitiveData>> NewRecords;
-		std::set<std::shared_ptr<const FGPUSceneDynamicPrimitiveData>, std::owner_less<std::shared_ptr<const FGPUSceneDynamicPrimitiveData>>> NewIdentities;
-		uint64 NumIds = InstanceIds.size();
-		for (size_t Index = 0; Index < Collector.Primitives.size(); ++Index)
-		{
-			const auto& Primitive = Collector.Primitives[Index];
-			NumIds += Primitive.NumInstances;
-			if (NumIds > UINT32_MAX / sizeof(uint32)) return false;
-			if (Primitive.DynamicData)
-			{
-				if (!DynamicInstances.contains(Primitive.DynamicData) && NewIdentities.insert(Primitive.DynamicData).second)
-					NewRecords.push_back(Primitive.DynamicData);
-			}
-			else
-			{
-				const auto* Info = Primitive.Source.Resolve();
-				if (Primitive.Source.GPUScene.lock() != GPUScene || !Info) return false;
-				const auto PrimitiveIndex = Primitive.Source.Handle.PersistentPrimitiveIndex;
-				auto& Result = Results[Index];
-				if (Primitive.Runs)
-				{
-					const uint64 End = uint64(Info->InstanceSceneDataOffset) + Info->NumInstanceSceneDataEntries;
-					Result.InstanceRanges.reserve(Primitive.Runs->Runs.size());
-					uint64 Count = 0;
-					for (const auto& Run : Primitive.Runs->Runs)
-					{
-						const auto First = GPUScene->FindInstanceId(PrimitiveIndex, Run.FirstInstance);
-						if (!First || !Run.NumInstances || uint64(*First) + Run.NumInstances > End) return false;
-						Result.InstanceRanges.push_back({*First, Run.NumInstances});
-						Count += Run.NumInstances;
-					}
-					if (Count != Primitive.NumInstances || Result.InstanceRanges.empty()) return false;
-					Result.RangeInstanceCount = Primitive.NumInstances;
-					Result.InstanceId = Result.InstanceRanges.front().FirstInstance;
-				}
-				else
-				{
-					const auto Existing = GPUScene->FindInstanceId(PrimitiveIndex, Primitive.InstanceId);
-					if (!Existing) return false;
-					Result.InstanceId = *Existing;
-				}
-			}
-		}
-		const auto Allocation = GPUScene->AllocateDynamicPrimitiveRange(static_cast<uint32>(NewRecords.size()));
-		if (Allocation.Count != NewRecords.size()) return false;
-		if (Allocation.Count) Allocations.push_back(Allocation);
-		for (uint32 Index = 0; Index < NewRecords.size(); ++Index)
-		{
-			const auto& Record = NewRecords[Index];
-			if (!GPUScene->WriteDynamicPrimitive(Allocation, Index, Record->LocalToWorld, Record->WorldBounds,
-				Record->CustomPrimitiveData, Record->CustomInstanceData)) return false;
-		}
-		for (uint32 Index = 0; Index < NewRecords.size(); ++Index)
-			DynamicInstances.emplace(NewRecords[Index], Allocation.InstanceOffset + Index);
+		if (Primitives.empty()) return true;
+		decltype(Context.DynamicInstances) NewRecords;
+		for (const auto& [Index, Record] : Primitives)
+			if (!Context.DynamicInstances.contains(Record))
+				NewRecords.try_emplace(Record, static_cast<uint32>(NewRecords.size()));
 
-		auto Buffers = std::make_shared<FGPUSceneBufferSet>(); Buffers->DynamicContext = shared_from_this(); Buffers->bStandaloneScene = bStandaloneScene;
-		InstanceIds.reserve(static_cast<size_t>(NumIds));
-		for (size_t Index = 0; Index < Collector.Primitives.size(); ++Index)
+		if (!NewRecords.empty())
 		{
-			const auto& Primitive = Collector.Primitives[Index];
+			const auto Allocation = Context.GPUScene->AllocateDynamicPrimitiveRange(static_cast<uint32>(NewRecords.size()));
+			if (Allocation.Count != NewRecords.size()) return false;
+			Context.Allocations.push_back(Allocation);
+			for (auto& [Record, Offset] : NewRecords)
+			{
+				if (!Context.GPUScene->WriteDynamicPrimitive(Allocation, Offset, Record->LocalToWorld, Record->WorldBounds,
+					Record->CustomPrimitiveData, Record->CustomInstanceData)) return false;
+				Offset += Allocation.InstanceOffset;
+			}
+			Context.DynamicInstances.merge(NewRecords);
+		}
+		for (const auto& [Index, Record] : Primitives)
+			Results[Index].InstanceId = Context.DynamicInstances.at(Record);
+		return true;
+	}
+
+	auto FGPUSceneDynamicContext::AppendInstanceIds(std::span<FGPUScenePrimitiveData> Results, std::span<const uint32> Counts,
+		const FGPUScenePrimitiveCollector& Dynamic) -> bool
+	{
+		CheckRenderingThread();
+		check(Results.size() == Counts.size());
+		uint64 NumIds = InstanceIds.size();
+		for (const uint32 Count : Counts) NumIds += Count;
+		if (NumIds == InstanceIds.size()) return true;
+		if (NumIds > UINT32_MAX / sizeof(uint32) || !Dynamic.Commit(*this, Results)) return false;
+
+		auto Buffers = std::make_shared<FGPUSceneBufferSet>();
+		Buffers->DynamicContext = shared_from_this();
+		Buffers->bStandaloneScene = bStandaloneScene;
+		InstanceIds.reserve(static_cast<size_t>(NumIds));
+		for (size_t Index = 0; Index < Results.size(); ++Index)
+		{
+			if (!Counts[Index]) continue;
 			auto& Result = Results[Index];
 			Result.Buffers = Buffers;
-			if (Primitive.DynamicData) Result.InstanceId = DynamicInstances.at(Primitive.DynamicData);
 			Result.InstanceIdOffset = static_cast<uint32>(InstanceIds.size());
 			if (Result.InstanceRanges.empty())
-				InstanceIds.insert(InstanceIds.end(), Primitive.NumInstances, Result.InstanceId);
+				InstanceIds.insert(InstanceIds.end(), Counts[Index], Result.InstanceId);
 			else
 				for (const auto& Range : Result.InstanceRanges)
 					for (uint32 Offset = 0; Offset < Range.NumInstances; ++Offset)
 						InstanceIds.push_back(Range.FirstInstance + Offset);
 		}
 		PendingBufferSets.push_back(Buffers);
-		Collector.Results = std::move(Results);
 		return true;
 	}
 	auto FGPUSceneDynamicContext::UploadImmediate(FRHICommandListImmediate& Commands, FRDGResourceAllocator& Allocator) -> bool

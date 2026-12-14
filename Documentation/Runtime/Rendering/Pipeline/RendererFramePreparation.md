@@ -2,7 +2,7 @@
 
 Summary: Define submission ownership, CPU preparation, resource resolution, graph execution and transactional output.
 Modules: Engine, Renderer, RenderCore, RHI
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-14
 
 ## Ownership Boundary
 
@@ -13,8 +13,11 @@ preparation data through `GetCachedMeshDrawCommands`.
 A view-family submission creates one `FSceneRenderer`. It owns a fixed collection
 of `FViewInfo` records and the family scene color,
 depth, GBuffer and output handles. Queued submissions acquire the output on the render thread. Synchronous callers supply their output directly to `RenderViewFamily_RenderThread`. Both paths invoke the family renderer.
-`InitViews` validates the layout, collects all views, then resolves each view's
-resources and begins its temporal transaction. The renderer then builds one graph in stages
+`BeginInitViews` validates the layout and calls `FScene::UpdateAllPrimitiveSceneInfos`
+before collecting visibility and starting shadow preparation for all views.
+`EndInitViews` finishes shadow collection and gathers GPUScene inputs for every
+view. It uploads the shared scene revision, resolves per-view resources,
+sets up mesh draw commands and begins temporal transactions. The renderer then builds one graph in stages
 across those same views and executes it once. After execution, `FinishViews`
 reads each completion and collects per-view statistics. Queued submissions deliver the family result to the output callback. Synchronous draws return it to the caller. Each `FViewInfo` inherits `FSceneView`
 and owns its resources, temporal transaction, observations and graph outputs.
@@ -23,7 +26,7 @@ views with `FSceneViewInitOptions`. The options carry camera transforms and draw
 destination family, view-state identity and assigned rectangle in shared-target
 pixels. Capture cameras that supply an independent world-to-clip transform set
 `ViewProjectionMatrixOverride` explicitly.
-`InitViews` resolves an all-zero singleton rectangle against the acquired target,
+`BeginInitViews` resolves an all-zero singleton rectangle against the acquired target,
 validates the entire layout and derives the centered, aspect-fitted `ViewRect`.
 Each view collects the scene and resolves the resources selected for the draw.
 BasePass, lighting, overlays and scene-texture inputs use

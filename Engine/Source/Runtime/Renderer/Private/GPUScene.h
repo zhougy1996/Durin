@@ -117,7 +117,7 @@ namespace Durin
 		RENDERER_API auto AddPrimitive(FPrimitiveSceneInfo& Info) -> void;
 		RENDERER_API auto RemovePrimitive(FPrimitiveSceneInfo& Info) -> void;
 		RENDERER_API auto AddPrimitiveToUpdate(FPersistentPrimitiveIndex PrimitiveIndex, EGPUSceneDirtyState Dirty = EGPUSceneDirtyState::All) -> bool;
-		RENDERER_API auto UpdateCPUData() -> void;
+		auto UpdateCPUData() -> void;
 		RENDERER_API auto Update(FRDGBuilder& GraphBuilder) -> FGPUSceneUpdateResult;
 		auto PrepareDrawBuffers(FRDGBuilder& Graph, std::array<FBufferRHIRef, 3>& Buffers,
 			std::optional<FGPUSceneUpdateResult>& OwnedUpdate) -> bool;

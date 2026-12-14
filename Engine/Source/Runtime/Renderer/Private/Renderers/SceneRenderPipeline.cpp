@@ -76,12 +76,6 @@ namespace Durin
 		if ((!FamilyPipelineState.UsesDeferredSceneColor() && !Settings.bForward)
 			|| (ViewInfo.PipelineState.bNeedsGBuffer && !Settings.bHybrid))
 			return ERenderViewResult::RendererResourcesUnavailable;
-		ViewInfo.Resolved.Scene.DirectionalShadows.resize(PreparedView.DirectionalShadows.size());
-		size_t WorkIndex = 0;
-		for (auto& Shadow : PreparedView.DirectionalShadows)
-			for (uint32 Cascade = 0; Cascade < Shadow.View.CascadeCount; ++Cascade)
-				FinishShadowCascade(ViewInfo, Shadow, Cascade, WorkIndex++);
-		check(WorkIndex == ViewInfo.Logical.PendingShadowCascades.size());
 		return ERenderViewResult::Success;
 	}
 
@@ -171,24 +165,11 @@ namespace Durin
 		return ERenderViewResult::Success;
 	}
 
-	auto FSceneRenderer::UpdateStaticMeshDrawCommands(FRHICommandListImmediate& Commands) -> void
-	{
-		if (!Scene) return;
-		const auto Config = SharedResources.GetPreparationConfig_RenderThread(Scene->GetFeatureLevel());
-		if (!Config.Version) return;
-		// Publish dirty commands once before any receiver or shadow view selects them.
-		Scene->GetCachedMeshDrawCommands(Commands, SharedResources.Coordinator.GetGeneration_RenderThread());
-		const auto Dirty = Scene->UpdateStaticMeshes();
-		FPrimitiveSceneInfo::CacheMeshDrawCommands(Scene, Dirty, SharedResources.StaticMeshRenderer, Config);
-	}
-
-	auto FSceneRenderer::InitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
-		FInstanceCullingResources& CullingResources, FInstanceCullingManager& InstanceCullingManager) -> ERenderViewResult
+	auto FSceneRenderer::BeginInitViews(FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result) -> ERenderViewResult
 	{
 		const auto Layout = InitFamilyLayout();
 		if (Layout != ERenderViewResult::Success) return Layout;
-		// Finish collection for every view before freezing a shared scene revision for GPU upload.
-		UpdateStaticMeshDrawCommands(Commands);
+		if (Scene) Scene->UpdateAllPrimitiveSceneInfos(&SharedResources);
 		PrepareFamilyLights();
 		for (size_t Index = 0; Index < Views.size(); ++Index)
 		{
@@ -197,10 +178,20 @@ namespace Durin
 			BeginViewSubmission_RenderThread(View);
 			const auto Collected = CollectViewForSubmission(Commands, View, Statistics);
 			if (Collected != ERenderViewResult::Success) return Collected;
-			const auto GPUSceneResult = CollectViewGPUScene(View);
-			if (GPUSceneResult != ERenderViewResult::Success) return GPUSceneResult;
 		}
 		SharedResources.DirectionalShadowRenderer.Trim_RenderThread(Views);
+		return ERenderViewResult::Success;
+	}
+
+	auto FSceneRenderer::EndInitViews(FRDGBuilder& Graph, FRHICommandListImmediate& Commands, FSceneViewFamilyResult& Result,
+		FInstanceCullingResources& CullingResources, FInstanceCullingManager& InstanceCullingManager) -> ERenderViewResult
+	{
+		// Finish collection for every view before freezing a shared scene revision for GPU upload.
+		for (auto& View : Views)
+		{
+			const auto CollectionResult = FinishViewCollection(View);
+			if (CollectionResult != ERenderViewResult::Success) return CollectionResult;
+		}
 		// World ticks already service their scene at frame start. Direct draws service
 		// it once for the family before any view resolves its environment binding.
 		if (Scene && Scene->SkyLighting->WorldUpdateFrame != GRenderFrameCounterRenderThread)
@@ -256,7 +247,9 @@ namespace Durin
 		auto& InstanceCullingManager = *Graph.AllocObject<FInstanceCullingManager>(GetSceneUniforms(), CullingResources);
 		const auto InitViewsTimingSink = RendererSamples::SceneInitViews.Get();
 		const auto InitViewsStart = InitViewsTimingSink ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-		const auto Initialized = InitViews(Graph, Commands, Result, CullingResources, InstanceCullingManager);
+		auto Initialized = BeginInitViews(Commands, Result);
+		if (Initialized == ERenderViewResult::Success)
+			Initialized = EndInitViews(Graph, Commands, Result, CullingResources, InstanceCullingManager);
 		if (InitViewsTimingSink)
 			InitViewsTimingSink(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - InitViewsStart).count());
 		Result.Result = Initialized;

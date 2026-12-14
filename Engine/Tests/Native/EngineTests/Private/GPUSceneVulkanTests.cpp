@@ -146,6 +146,7 @@ namespace Durin
 				EnqueueRenderCommand("GPUSceneNativeUpload", [&](FRHICommandListImmediate& Commands) {
 					FRendererResourceCoordinator Coordinator;
 					FRendererRDGAllocator Allocator(Coordinator);
+					Scene->UpdateAllPrimitiveSceneInfos();
 					if (Recover) Scene->GPUScene->ReleaseRHI();
 					FRDGBuilder Graph;
 					Graph.Configure({.bEnablePassCulling = true});

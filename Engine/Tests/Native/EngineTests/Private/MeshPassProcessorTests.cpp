@@ -692,6 +692,7 @@ TEST(FRendererSceneContractTests, StaticCommandsAreBorrowedUntilFamilyRecordingE
         FStoredCommandSource DrawSource(Pass);
         FPrimitiveSceneInfo Source(FPrimitiveComponentId(1),
             std::make_shared<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxyRef>{}), FMatrix(1.0), Scene.Get());
+        Source.AddStaticMeshes();
         const auto Key = DrawSource.Key(Source);
         FCachedMeshDrawCommandStorage Cache;
         const auto Published = Cache.Publish(Key, DrawSource.MakeCommand(), Source, DrawSource.Pipeline);
@@ -723,6 +724,7 @@ TEST(FRendererSceneContractTests, RemovingASourceUniformSlotInvalidatesItsCached
     FSceneTestOwner Scene;
     EnqueueRenderCommand("RemoveSourceUniformSlot", [&](FRHICommandListImmediate& Commands) {
         auto Source = std::make_shared<FPrimitiveSceneInfo>(FPrimitiveComponentId(1), std::make_shared<FStaticCommandTestProxy>(nullptr, std::vector<FMaterialRenderProxyRef>{}), FMatrix(1.0), Scene.Get());
+        Source->AddStaticMeshes();
         auto& Uniform = Source->GetPrimitiveUniformBuffer(45);
         ASSERT_TRUE(Uniform.Update(Commands, FByteBuffer(16)));
         const TRefCountPtr<FRHIResource> ObservedBuffer(Uniform.GetRange().Buffer);
@@ -821,6 +823,7 @@ TEST(FRendererSceneContractTests, StructuralMaterialPublicationInvalidatesOnlyPr
         std::make_unique<FStaticCommandTestProxy>(nullptr, std::vector{B}), FMatrix(1));
     FlushRenderingCommands();
     EnqueueRenderCommand("MaterialSceneInvalidation", [&](FRHICommandListImmediate& Commands) {
+        Scene->UpdateAllPrimitiveSceneInfos();
         auto& DrawLists = Scene->GetCachedMeshDrawCommands(Commands, {});
         const auto& Primitives = Scene->GetPrimitiveSceneInfos(); ASSERT_EQ(Primitives.size(), 2u);
         FStoredCommandSource DrawSource(EMeshPipelinePass::Forward);
@@ -881,6 +884,7 @@ TEST(FRendererSceneContractTests, PreparationCacheFollowsSceneAndGenerationLifet
     const FMeshDrawDescriptionCache::FKey Key{1};
     std::weak_ptr<const FMeshDrawDescription> Lifetime;
     EnqueueRenderCommand("PopulateScenePreparation", [&](FRHICommandListImmediate& Commands) {
+        SceneA->UpdateAllPrimitiveSceneInfos();
         auto& A = SceneA->GetCachedMeshDrawCommands(Commands, {}).MeshPreparation;
         auto& B = SceneB->GetCachedMeshDrawCommands(Commands, {}).MeshPreparation;
         auto Description = std::make_shared<FMeshDrawDescription>();
@@ -896,7 +900,7 @@ TEST(FRendererSceneContractTests, PreparationCacheFollowsSceneAndGenerationLifet
     FlushRenderingCommands();
     ASSERT_FALSE(Lifetime.expired());
     FSceneInterfaceTestAccess::RemovePrimitiveProxy(*SceneA, Id);
-    FlushRenderingCommands();
+    FSceneInterfaceTestAccess::FlushPrimitiveUpdates(*SceneA);
     EXPECT_TRUE(Lifetime.expired());
 
     EnqueueRenderCommand("PopulateSceneForRelease", [&](FRHICommandListImmediate& Commands) {

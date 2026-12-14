@@ -117,6 +117,7 @@ namespace Durin
 		// A sky update may requeue itself while dependencies are pending.
 		for (auto* Scene : std::exchange(Resources.PendingSkyScenes, {}))
 		{
+			Scene->UpdateAllPrimitiveSceneInfos();
 			Resources.UpdateSkyLighting_RenderThread(Commands, *Scene);
 			Scene->SkyLighting->WorldUpdateFrame = GRenderFrameCounterRenderThread;
 		}

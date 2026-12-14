@@ -65,6 +65,7 @@ namespace Durin
 			const FMatrix& InTransform, FScene* InScene = nullptr);
 
 		RENDERER_API ~FPrimitiveSceneInfo();
+		RENDERER_API auto AddStaticMeshes() -> void;
 		RENDERER_API auto BeginDeferredUpdateStaticMeshes() -> void;
 		auto RequestStaticMeshUpdate() -> void;
 		auto GetScene() const -> FScene* { return Scene; }
@@ -111,12 +112,12 @@ namespace Durin
 		std::vector<FStaticMeshBatchRelevance> StaticMeshRelevances;
 		std::map<uint64, std::shared_ptr<FUniformBuffer>> PrimitiveUniformBuffers;
 		FScene* Scene = nullptr;
-		auto AddStaticMeshes() -> void;
 		auto UpdateWorldBounds() -> void;
 		// Dense scene order is independent of persistent GPUScene identity.
 		int32 PackedIndex = INDEX_NONE;
 		std::shared_ptr<const FStaticMeshBatchList> StaticMeshes;
 		int32 StaticMeshUpdateIndex = INDEX_NONE;
+		int32 TransformUpdateIndex = INDEX_NONE;
 		bool bNeedsStaticMeshResubmission = false;
 		FPrimitiveComponentId Id = InvalidPrimitiveComponentId;
 		std::shared_ptr<FPrimitiveSceneProxy> Proxy;

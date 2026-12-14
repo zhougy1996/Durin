@@ -344,6 +344,7 @@ namespace
 	{
 		FSceneSnapshot Snapshot;
 		Durin::EnqueueRenderCommand("CaptureMaterialTestScene", [Scene, &Snapshot](Durin::FRHICommandListImmediate& CommandList) {
+			Scene->UpdateAllPrimitiveSceneInfos();
 			Snapshot.ProxyCount = Scene->GetPrimitiveSceneInfos().size();
 			if (Scene->GetPrimitiveSceneInfos().empty()) return;
 			const Durin::FPrimitiveSceneInfo* Info = Scene->GetPrimitiveSceneInfos().front();
@@ -361,6 +362,7 @@ namespace
 	{
 		FMaterialSlotsSnapshot Snapshot;
 		Durin::EnqueueRenderCommand("CaptureMaterialSlots", [Scene, &Snapshot](Durin::FRHICommandListImmediate&) {
+			Scene->UpdateAllPrimitiveSceneInfos();
 			if (Scene->GetPrimitiveSceneInfos().empty()) return;
 			Snapshot.Proxy = dynamic_cast<Durin::FStaticMeshSceneProxy*>(&Scene->GetPrimitiveSceneInfos().front()->GetProxy());
 			if (Snapshot.Proxy == nullptr) return;

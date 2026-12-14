@@ -109,6 +109,7 @@ TEST(FStaticMeshRenderPreparationQualificationTests,
 				size_t PeakContainerBytes = 0;
 				for (size_t Frame = 0; Frame < WarmupFrames + MeasuredFrames; ++Frame)
 				{
+					Scene.UpdateAllPrimitiveSceneInfos();
 					const auto Start = std::chrono::steady_clock::now();
 					const auto Prepared = Durin::PrepareStaticMeshView_RenderThread(
 						CommandList, Scene.GetPrimitiveSceneInfos(), Durin::FSceneView{},

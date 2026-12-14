@@ -500,7 +500,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests,
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene,
 		PrimitiveId, std::move(QueuedProxy), Durin::FMatrix(1.0));
 	RenderThreadBlocker.Release();
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	EXPECT_TRUE(CookedMesh->RequestRenderDataAndResources());
 	EXPECT_NE(CookedMesh->GetRenderData(), nullptr);
 	EXPECT_EQ(CookedMesh->GetRenderResourceStatus().Readiness, Durin::EStaticMeshRenderResourceReadiness::Ready);
@@ -689,7 +689,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(SplineScene, Durin::FPrimitiveComponentId(72),
 		std::make_unique<Durin::FSplineMeshSceneProxy>(RenderData.get(),
 			std::vector<Durin::FMaterialRenderProxyRef>{Opaque, Masked, Translucent, Opaque}, SplineDynamic), Durin::FMatrix(1.0));
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(SplineScene);
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
 		[&SplineScene](Durin::FRHICommandListImmediate& CommandList) {
 			const Durin::FPreparedStaticMeshView Prepared =
@@ -710,6 +710,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
 		[&](Durin::FRHICommandListImmediate& CommandList) {
 			using namespace Durin;
+			SplineScene.UpdateAllPrimitiveSceneInfos();
 			const auto& Infos = SplineScene.GetPrimitiveSceneInfos();
 			ASSERT_EQ(Infos.size(), 1u);
 			const auto& List = Infos.front()->GetStaticMeshes();
@@ -918,7 +919,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 	Durin::FlushRenderingCommands();
 	const Durin::FPrimitiveComponentId Id(71);
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Id, std::make_unique<Durin::FStaticMeshSceneProxy>(RenderData.get(), std::vector<Durin::FMaterialRenderProxyRef>{Opaque, Masked, Translucent}), Durin::Math::ScaleMatrix(Durin::FVector3(-1.0, 1.0, 1.0)));
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
 		[&Scene, Summary](Durin::FRHICommandListImmediate& CommandList) {
@@ -1087,7 +1088,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			RenderData.get(),
 			std::vector<Durin::FMaterialRenderProxyRef>(4, Translucent)),
 		Durin::FMatrix(1.0));
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(OrderingScene);
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
 		[&OrderingScene](Durin::FRHICommandListImmediate& CommandList) {
 			Durin::FSceneView OriginView;
@@ -1154,7 +1155,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 	};
 	AddGroupingPrimitive(100);
 	AddGroupingPrimitive(200);
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(GroupingScene);
 	auto GroupedOrder = std::make_shared<
 		std::vector<std::pair<uint64, uint64>>>();
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
@@ -1201,7 +1202,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 	Durin::FSceneInterfaceTestAccess::RemovePrimitiveProxy(GroupingScene, Durin::FPrimitiveComponentId(100));
 	Durin::FlushRenderingCommands();
 	AddGroupingPrimitive(100);
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(GroupingScene);
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
 		[&GroupingScene, GroupedOrder](
 			Durin::FRHICommandListImmediate& CommandList) {
@@ -1234,7 +1235,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			MultiLODRenderData.get(),
 			std::vector<Durin::FMaterialRenderProxyRef>{Opaque}),
 		Durin::FMatrix(1.0));
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(MultiLODScene);
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
 		[&MultiLODScene, &MultiLODRenderData](
 			Durin::FRHICommandListImmediate& CommandList) {
@@ -1430,7 +1431,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			MultiLODRenderData.get(),
 			std::vector<Durin::FMaterialRenderProxyRef>{Opaque}),
 		Durin::Math::ScaleMatrix(Durin::FVector3(1.0, 0.5, 2.0)));
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(MultiLODScene);
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
 		[&MultiLODScene](Durin::FRHICommandListImmediate& CommandList) {
 			Durin::FSceneView View;
@@ -1475,7 +1476,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 			MultiLODRenderData.get(),
 			std::vector<Durin::FMaterialRenderProxyRef>{Opaque}),
 		Durin::Math::ScaleMatrix(Durin::FVector3(1.0e-12, 1.0, 1.0)));
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(DegenerateTransformScene);
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
 		[&DegenerateTransformScene](
 			Durin::FRHICommandListImmediate& CommandList) {
@@ -1494,7 +1495,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 	Durin::FlushRenderingCommands();
 
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Id, std::make_unique<Durin::FStaticMeshSceneProxy>(RenderData.get(), std::vector<Durin::FMaterialRenderProxyRef>{Opaque, Masked, Translucent}), Durin::FMatrix(1.0));
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
 		[&Scene](Durin::FRHICommandListImmediate& CommandList) {
 			const Durin::FPreparedStaticMeshView Replaced =
@@ -1509,7 +1510,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 	Durin::FlushRenderingCommands();
 
 	Durin::FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, Id);
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	EXPECT_TRUE(Scene.GetPrimitiveSceneInfos().empty());
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
 		[&](Durin::FRHICommandListImmediate& CommandList) {
@@ -1525,6 +1526,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ClassifiesResolvedSectionsAndRecom
 					std::vector<Durin::FMaterialRenderProxyRef>{Opaque, Masked, Translucent, Opaque});
 				RetainedProxy->SetFeatureLevel(Scene.GetFeatureLevel());
 				auto RetainedInfo = std::make_unique<Durin::FPrimitiveSceneInfo>(Durin::FPrimitiveComponentId(710), RetainedProxy, Durin::FMatrix(1.0), &Scene);
+				RetainedInfo->AddStaticMeshes();
 				Scene.GPUScene->AddPrimitive(*RetainedInfo);
 				const std::array<const Durin::FPrimitiveSceneInfo*, 1> RetainedInfos{RetainedInfo.get()};
 				Durin::FSceneView SourceView;
@@ -1652,7 +1654,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests,
 			Scene, Durin::FPrimitiveComponentId(1000 + Index), std::move(Proxy),
 			Durin::FMatrix(1.0));
 	}
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 
 	Durin::EnqueueRenderCommand("CapturePreparedStaticMeshView",
 		[&](Durin::FRHICommandListImmediate& CommandList) {
@@ -2055,6 +2057,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 		FSceneView View;
 		View.ViewRect.Width = 192; View.ViewRect.Height = 108;
 		View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
+		Scene.UpdateAllPrimitiveSceneInfos();
 		const auto Visible = PrepareSceneVisibility(Scene, View);
 		ASSERT_EQ(Visible.SceneInfos.size(), 2u);
 		Snapshot = PrepareStaticMeshView_RenderThread(CommandList, Visible.SceneInfos, View, ERasterMode::Solid);
@@ -2494,6 +2497,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 			View.Settings.Mode.VisibilityMode = EViewVisibilityMode::FrustumCullingDisabled;
 			View.Settings.Mode.RenderMode = ERenderMode::Lit;
 			View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
+			ForwardOwner->UpdateAllPrimitiveSceneInfos();
 			const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, ForwardOwner->GetPrimitiveSceneInfos(), View, ERasterMode::Solid);
 			EXPECT_EQ(Prepared.HasResourceFailure(), FailedPurpose == EMeshCollectionPurpose::Receiver);
 			EXPECT_FALSE(Prepared.bPreparationFailed);
@@ -2577,6 +2581,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 		View.Settings.Mode.RenderMode = ERenderMode::Lit;
 		View.Settings.DirectionalShadow.Candidate = EDirectionalShadowCandidate::SingleMap;
 		EnqueueRenderCommand("SelectMeshPassMaterial", [&](FRHICommandListImmediate& Commands) {
+			ForwardOwner->UpdateAllPrimitiveSceneInfos();
 			const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, ForwardOwner->GetPrimitiveSceneInfos(), FSceneView(View), ERasterMode::Solid);
 			ASSERT_EQ(Prepared.Opaque.size(), 1u);
 			EXPECT_EQ(Prepared.Opaque.front().Command->Material.ShaderMap == Authored, bMissingTranslucent || Publication == EPublication::Ready);
@@ -2618,7 +2623,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, QualifiesIndependentMultiBatchGeom
 		auto Proxy = std::make_unique<FProceduralProxy>();
 		Proxy->Geometry = Geometries[0]; Proxy->Materials = {Materials[1], Materials[0]};
 		ASSERT_TRUE(FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, FPrimitiveComponentId(100), std::move(Proxy), FMatrix(1.0)));
-		FlushRenderingCommands();
+		Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 		EXPECT_EQ(Scene.GetPrimitiveSceneInfos().size(), 2u);
 		if (Cycle > 0) EXPECT_TRUE(Retired.expired()) << Cycle;
 	}
@@ -2786,6 +2791,7 @@ TEST(FMaterialAnimationVulkanTests, DynamicBatchesReflectResourceAndNumericUpdat
 				if (Frame == 4)
 				{
 					Reference.Clear_RenderThread();
+					Owner->UpdateAllPrimitiveSceneInfos();
 					const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Owner->GetPrimitiveSceneInfos(), MakeGeometryTestView(View), ERasterMode::Solid);
 					ASSERT_FALSE(Prepared.Opaque.empty());
 					OldDraw = Prepared.Opaque.front().Command;
@@ -2931,6 +2937,7 @@ TEST(FMaterialAnimationVulkanTests, MaterialTimeChangesPixelsWithoutReplacingCac
 				Templates.BeginSubmission();
 				FStaticMeshPreparationCache Cache;
 				Cache.Commands = &Templates;
+				Owner->UpdateAllPrimitiveSceneInfos();
 				const auto Prepared = PrepareStaticMeshView_RenderThread(Commands,
 					Owner->GetPrimitiveSceneInfos(), MakeGeometryTestView(View), ERasterMode::Solid, ERenderPreparationMode::Full, &Cache);
 				Templates.EndSubmission();
@@ -3264,6 +3271,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 			View.Settings.DirectionalShadow.Candidate = ShadowCandidate;
 			FSceneViewRenderOptions Options; Options.bEnableGPUCulling = GPU; Options.bEnableDynamicInstancing = bDynamicInstancing; Options.bEnableAsyncCompute = bAsyncCompute;
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
+				Scene->UpdateAllPrimitiveSceneInfos();
 				Result.MaterialGroups = PrepareStaticMeshView_RenderThread(Commands, Scene->GetPrimitiveSceneInfos(),
 					MakeGeometryTestView(View), ERasterMode::Solid).MaterialUniformGroups.size();
 			});
@@ -3642,6 +3650,7 @@ TEST(FMaterialCustomDataVulkanTests, StableInstancesMatchDynamicMaterialsAcrossP
 				Proxy->bDynamicSceneData = true;
 				FSceneInterfaceTestAccess::AddPrimitiveProxy(*CustomScene, FPrimitiveComponentId(1003), std::move(Proxy), FMatrix(1.0));
 				EnqueueRenderCommand("CheckCustomMeshCollection", [&](FRHICommandListImmediate& Commands) {
+					CustomScene->UpdateAllPrimitiveSceneInfos();
 					const auto View = CollectStaticMeshView_RenderThread(Commands, CustomScene->GetPrimitiveSceneInfos(),
 						FSceneView{}, ERasterMode::Solid);
 					ASSERT_EQ(View->Primitives.size(), 1u);
@@ -4817,6 +4826,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransforms
 						for (const auto Mode : {ERenderPreparationMode::Full, ERenderPreparationMode::ShadowDepth})
 						{
 							FSceneView View;
+							Reference->UpdateAllPrimitiveSceneInfos();
+							Spline->UpdateAllPrimitiveSceneInfos();
 							const auto A = PrepareStaticMeshView_RenderThread(Commands, Reference->GetPrimitiveSceneInfos(), View, ERasterMode::Solid, Mode);
 							const auto B = PrepareStaticMeshView_RenderThread(Commands, Spline->GetPrimitiveSceneInfos(), View, ERasterMode::Solid, Mode);
 							ASSERT_EQ(A.Opaque.size(), 1u);
@@ -4889,6 +4900,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SplineMirrorsMatchStaticTransforms
 				EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 					for (const auto Mode : {ERenderPreparationMode::Full, ERenderPreparationMode::ShadowDepth})
 					{
+						Spline->UpdateAllPrimitiveSceneInfos();
 						const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Spline->GetPrimitiveSceneInfos(),
 							FSceneView{}, ERasterMode::Solid, Mode);
 						ASSERT_EQ(Prepared.Opaque.size(), 1u);
@@ -5106,7 +5118,10 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 		for (const auto& Request : OldRequests) EXPECT_EQ(Request.GetPriority(), EPSOPrecachePriority::Highest);
 		auto Count = [&] {
 			size_t Result = 0;
-			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate&) { Result = Scene.GetPrimitiveSceneInfos().size(); });
+			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate&) {
+				Scene.UpdateAllPrimitiveSceneInfos();
+				Result = Scene.GetPrimitiveSceneInfos().size();
+			});
 			FlushRenderingCommands(); return Result;
 		};
 		EXPECT_EQ(Count(), 0u); // No explicit precache or first draw has occurred.
@@ -5237,6 +5252,7 @@ TEST(FStaticMeshRenderPreparationVulkanTests, ComponentsAutomaticallyPrecacheAnd
 			EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate& Commands) {
 				FSceneView View;
 				View.ViewRect.Width = View.ViewRect.Height = 64;
+				Scene.UpdateAllPrimitiveSceneInfos();
 				for (const auto* Info : Scene.GetPrimitiveSceneInfos()) {
 					EXPECT_EQ(Info->GetProxy().GetRenderParticipation().bRenderInMainPass, bMain);
 					EXPECT_EQ(Info->GetProxy().GetRenderParticipation().bCastShadow, bShadow);
@@ -5884,6 +5900,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, SceneFeatureLevelMatchesComponentM
 		});
 		FlushRenderingCommands(); DPrimitiveComponent::ProcessPSOPrecacheRequests(HighWorld.Get()); DPrimitiveComponent::ProcessPSOPrecacheRequests(LowWorld.Get());
 		EnqueueRenderCommand("CapturePreparedStaticMeshView", [&](FRHICommandListImmediate&) {
+			static_cast<FScene*>(HighScene.get())->UpdateAllPrimitiveSceneInfos();
+			static_cast<FScene*>(LowScene.get())->UpdateAllPrimitiveSceneInfos();
 			Ready = static_cast<FScene*>(HighScene.get())->GetPrimitiveSceneInfos().size() == 1
 				&& static_cast<FScene*>(LowScene.get())->GetPrimitiveSceneInfos().size() == 1;
 		});

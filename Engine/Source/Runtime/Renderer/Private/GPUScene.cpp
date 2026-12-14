@@ -91,7 +91,7 @@ namespace Durin
 		std::vector<FInstanceSceneShaderData> Instances;
 		std::vector<FPrimitiveCustomData> Payload;
 		FDirtyRecords PrimitiveDirty, InstanceDirty, PayloadDirty;
-		std::vector<FGPUScenePrimitiveHandle> PrimitivesToUpdate, PrimitiveUpdateScratch;
+		std::vector<FGPUScenePrimitiveHandle> PrimitivesToUpdate;
 		std::vector<FRetiredRange> FreePrimitives, FreeInstances;
 		FBufferRHIRef PrimitiveBuffer, InstanceBuffer, PayloadBuffer;
 		uint32 CommittedNumPrimitives = 0, CommittedNumInstances = 0;
@@ -347,18 +347,18 @@ namespace Durin
 	auto FGPUScene::UpdateCPUData() -> void
 	{
 		CheckRenderingThread();
-		if (const auto Active = State->Pending.lock(); Active && !Active->bCompleted && State->PrimitivesToUpdate.empty()) return;
+		if (State->PrimitivesToUpdate.empty()) return;
 		State->RequireNoPendingUpdate(); State->DrainDynamicReleases();
-		State->PrimitivesToUpdate.swap(State->PrimitiveUpdateScratch);
-		for (const auto Handle : State->PrimitiveUpdateScratch)
+		for (size_t Index = 0; Index < State->PrimitivesToUpdate.size(); ++Index)
 		{
+			const auto Handle = State->PrimitivesToUpdate[Index];
 			++State->Statistics.CPUPrimitiveUpdateVisits;
 			auto& Entry = State->Entries[Handle.PersistentPrimitiveIndex.Index];
 			if (!Entry.Info || Entry.Generation != Handle.Generation || !Entry.DirtyState) continue;
 			const auto Dirty = std::exchange(Entry.DirtyState, uint8(0));
 			State->Refresh(*Entry.Info, Dirty);
 		}
-		State->PrimitiveUpdateScratch.clear();
+		State->PrimitivesToUpdate.clear();
 	}
 	auto FGPUScene::Update(FRDGBuilder& Graph) -> FGPUSceneUpdateResult
 	{
@@ -388,7 +388,7 @@ namespace Durin
 		State->RequireNoPendingUpdate();
 		if (const auto Previous = State->Pending.lock())
 			requiref(Previous->Graph != &Graph, "GPUScene update requires a fresh graph");
-		UpdateCPUData();
+		requiref(State->PrimitivesToUpdate.empty(), "Publish scene changes before recording GPUScene uploads.");
 		if (!IsInitialized()) InitResource(FRHICommandListImmediate::Get());
 
 		auto Transaction = std::make_shared<FGPUSceneUpdate>();
@@ -504,7 +504,7 @@ namespace Durin
             + State->Instances.capacity() * sizeof(FInstanceSceneShaderData) + State->Payload.capacity() * sizeof(FPrimitiveCustomData);
         for (const auto& Buffer : GetResourceBuffers()) if (Buffer) Result.CapacityBytes += Buffer->GetSize();
         for (const auto& Entry : State->InstanceIdBuffers) Result.InstanceIdCapacityBytes += Entry->Buffer->GetSize();
-		Result.UpdateQueueCapacityBytes = (State->PrimitivesToUpdate.capacity() + State->PrimitiveUpdateScratch.capacity()) * sizeof(FGPUScenePrimitiveHandle);
+		Result.UpdateQueueCapacityBytes = State->PrimitivesToUpdate.capacity() * sizeof(FGPUScenePrimitiveHandle);
 		for (const auto* Dirty : {&State->PrimitiveDirty, &State->InstanceDirty, &State->PayloadDirty})
 			Result.UpdateQueueCapacityBytes += Dirty->Indices.capacity() * sizeof(uint32) + (Dirty->Membership.capacity() + 7) / 8;
         return Result;

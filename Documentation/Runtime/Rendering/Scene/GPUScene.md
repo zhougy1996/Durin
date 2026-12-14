@@ -77,13 +77,17 @@ component LOD and conservative authored WPO bounds remain unchanged.
 
 ## Update Transactions
 
-Scene Add/Remove/Transform/CustomData/Instance and Spline bounds commands feed
-`RequestGPUSceneUpdate`. Requests coalesce before mirror refresh. Removal wins
+`UpdateAllPrimitiveSceneInfos` applies membership and transform changes to
+GPUScene before view collection. Custom data, instance and spline updates also
+feed the existing dirty queue. Requests coalesce before mirror refresh. Removal wins
 over pending source work. SceneInfo validates its generation-checked source
 reference before calling `AddPrimitiveToUpdate(FPersistentPrimitiveIndex, DirtyState)`.
 The deduplicated `PrimitivesToUpdate` queue stamps each entry's generation;
-removal/reuse cannot apply a queued request to another primitive. CPU refresh
-visits queued entries only, including updates admitted between collector phases.
+removal/reuse cannot apply a queued request to another primitive. `FScene::UpdateAllPrimitiveSceneInfos`
+calls `UpdateCPUData` to refresh persistent CPU mirrors and instance ID lookup
+from the queue before any collector reads them. Later edits in the same frame
+require another scene update before collection. Recording an upload requires
+an empty primitive update queue.
 Packed Primitive/Instance/payload dirty membership uses sparse index lists.
 Upload sorts only those indices to coalesce adjacent patches, and successful
 commit clears only their membership. IsDirty is a constant-time queue check.
@@ -185,18 +189,18 @@ released and the last consuming graph completes. Unpublished/failed use never
 authorizes overwrite. Retained native ID capacity is bounded to 4 MiB and 32
 entries per scene; excess uploads remain submission-owned. ReleaseRHI clears
 the retained pool. Standalone requests preserve independent scene domains.
-`FGPUScenePrimitiveCollector` is a stack-owned generic collector. `Add` accepts
-an immutable dynamic record or a persistent primitive/instance selector plus an
-instance count, returning a collector-local index. Argument-free `Commit()`
-resolves those sources and publishes their selections; `GetPrimitiveData(index)`
-is valid only after successful commit. Counts repeat the selected ID for existing
-multi-instance geometry, preserving the current shader ABI. Missing persistent
-selectors and ID-count overflow fail before dynamic allocation or ID publication.
-Persistent `Add` captures the current scene's existing internal source handle on
-the render thread. `Commit` validates that captured source before resolving its
-stable Instance ID, rejecting removal or slot reuse between the two calls.
-The StaticMesh adapter also rejects stale or foreign prepared SceneInfo references.
-Callers do not supply an additional generation argument or public identity type.
+
+`CollectGPUScenePrimitives` resolves published scene instances directly into
+the prepared primitive order. It validates scene ownership and generation for
+bound references, maps stable IDs to instance offsets and checks each run
+against the owning primitive's range. A missing instance, stale reference or
+ID-count overflow rejects the draw list before allocation or ID publication.
+
+`FGPUScenePrimitiveCollector` stores only dynamic records and their output
+indices. Its commit writes the allocated IDs directly into the same result
+array. Persistent-only views skip dynamic allocation and identity tracking.
+The context appends direct IDs in draw order across both sources, expanding
+runs and repeating IDs for hardware instances.
 
 Sharing a dynamic record reuses its allocation; distinct records remain distinct
 even when their transported bytes match. A changed record is a new identity.
@@ -205,13 +209,9 @@ Buffer sets directly retain DynamicContext; the context tracks pending buffer
 sets weakly. Collectors may be destroyed before upload, and dropping the last
 buffer/context owner releases the scope without a collector/context ownership cycle.
 
-`CollectGPUScenePrimitives` is the StaticMesh preparation adapter. It owns factory
-eligibility, hardware-instance counts, persistent/dynamic source selection,
-fallback record creation and projection into the prepared primitive order. Neither
-the collector nor DynamicContext receives a prepared StaticMesh view.
-Receiver and cascade collectors share a per-view context. All family collectors
-commit before the first upload, so dynamic ranges can grow before the scene
-revision is frozen. `UpdateCPUData` refreshes membership and ID lookup.
+Receiver and cascade draws share a per-view context. The renderer finishes
+collection for the entire family before uploading, so dynamic ranges can grow
+before the scene revision is frozen.
 Standalone picking uses the immediate upload adapter for its native draw path.
 Factories opt in through `SupportsGPUScene`; unsupported factories retain uniform access.
 The collector creates a direct ID list, repeating the selected ID for existing multi-instance
@@ -454,11 +454,10 @@ consumes those ranges together with the per-submission ID stream used by direct
 fallback. LODs with other material routes or native instance streams use
 individual batch collection.
 
-The render graph allocates one `FInstanceCullingManager` before `InitViews`.
+The render graph allocates one `FInstanceCullingManager` before `BeginInitViews`.
 The manager borrows the renderer's `SceneUniforms` and the graph's prepared
-compute state. `InitViews` registers eligible views and passes their IDs to
-GBuffer. Resource-only preparation checks shaders and precaches the pipeline
-through the same preparation code without creating a manager. Graph passes
+compute state. `EndInitViews` registers eligible views and passes their IDs to
+GBuffer. Graph passes
 retain their contexts through recording.
 Setup validates scene IDs and admits complete consecutive runs by effective
 command, scene buffers, bindings and bias. Intervening incompatible

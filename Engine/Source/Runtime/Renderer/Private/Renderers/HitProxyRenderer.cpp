@@ -171,7 +171,11 @@ namespace Durin
 			~FReleasePreparations() { if (!Scope.HasPending()) Scope.ReleasePreparations(); }
 		} ReleasePreparations{PreparationScope};
 		FSceneVisibilityResult Visibility;
-		if (Request.bSceneGeometry) PrepareSceneVisibility(*Scene, View, Visibility);
+		if (Request.bSceneGeometry)
+		{
+			Scene->UpdateAllPrimitiveSceneInfos();
+			PrepareSceneVisibility(*Scene, View, Visibility);
+		}
 		const auto Prepared = PrepareStaticMeshView_RenderThread(Commands, Visibility.SceneInfos, View, ERasterMode::Solid, ERenderPreparationMode::HitProxy);
 		if (Prepared.HasResourceFailure()) return {};
 		FXxHash128Builder MaterialHash;

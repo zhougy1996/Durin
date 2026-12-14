@@ -945,6 +945,7 @@ TEST(FRendererSceneContractTests, OwningScenePointerDefersDeletionBehindQueuedCo
 		[ConcreteScene, ObservedQueuedMutation](
 			Durin::FRHICommandListImmediate&
 		) {
+			ConcreteScene->UpdateAllPrimitiveSceneInfos();
 			ObservedQueuedMutation->store(
 				ConcreteScene->GetPrimitiveSceneInfos().size() == 1,
 				std::memory_order_release
@@ -1919,7 +1920,7 @@ TEST(FRendererSceneContractTests, DirectionalShadowCandidatesStartFromSceneAndKe
 	Add(1, {3.0, 0.0, 0.0});
 	Add(2, {3.0, 10.0, 0.0});
 	Add(3, {3.0, 1000.0, 0.0});
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	Durin::FSceneView View;
 	View.ProjectionMatrix = MakePerspectiveProjection();
 	View.ViewProjectionMatrix = View.ProjectionMatrix;
@@ -1977,7 +1978,7 @@ TEST(FRendererSceneContractTests, DirectionalShadowCasterTableBuildsZeroThroughA
 	{
 		Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(Id), std::make_unique<Durin::FStaticMeshSceneProxy>(&RenderData, std::vector<Durin::FMaterialRenderProxyRef>{}), Durin::Math::TranslationMatrix(Durin::FVector3(X, 0.0, 0.0)));
 	}
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 
 	Durin::FPreparedDirectionalShadowView Shadow;
 	Shadow.bEnabled = true;
@@ -2037,7 +2038,7 @@ TEST(FRendererSceneContractTests, PrimitiveMembershipOwnsClassificationBoundsAnd
 	);
 
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Id, std::make_unique<Durin::FStaticMeshSceneProxy>(&RenderData, std::vector<Durin::FMaterialRenderProxyRef>{}), InitialTransform);
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	ASSERT_EQ(Scene.GetPrimitiveSceneInfos().size(), 1u);
 	ASSERT_EQ(Scene.GetPrimitiveBounds().size(), 1u);
 	const Durin::FPrimitiveSceneInfo* Info = Scene.GetPrimitiveSceneInfos().front();
@@ -2057,7 +2058,7 @@ TEST(FRendererSceneContractTests, PrimitiveMembershipOwnsClassificationBoundsAnd
 		Id,
 		Durin::Math::ScaleMatrix(Durin::FVector3(-2.0, 3.0, 0.5))
 	);
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	EXPECT_EQ(Info->GetWorldBounds().Min, Durin::FVector3(-2.0, -6.0, -1.5));
 	EXPECT_EQ(Info->GetWorldBounds().Max, Durin::FVector3(2.0, 6.0, 1.5));
 	EXPECT_EQ(Scene.GetPrimitiveBounds()[0].BoxSphereBounds.Origin, Info->GetWorldBounds().GetCenter());
@@ -2070,13 +2071,13 @@ TEST(FRendererSceneContractTests, PrimitiveMembershipOwnsClassificationBoundsAnd
 
 	Durin::FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, Id);
 	Scene.UpdatePrimitiveTransform(Id, Durin::FMatrix(2.0));
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	EXPECT_TRUE(Scene.GetPrimitiveSceneInfos().empty());
 	EXPECT_TRUE(Scene.GetPrimitiveBounds().empty());
 	EXPECT_TRUE(Scene.GetPrimitiveFlagsCompact().empty());
 
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Id, std::make_unique<Durin::FStaticMeshSceneProxy>(&RenderData, std::vector<Durin::FMaterialRenderProxyRef>{}), Durin::FMatrix(1.0));
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	EXPECT_EQ(Scene.GetPrimitiveSceneInfos().size(), 1u);
 }
 
@@ -2098,7 +2099,7 @@ TEST(FRendererSceneContractTests, VisibilityClassifiesOnceAndKeepsFallbacksVisib
 	AddStaticMesh(2, {3.0, 0.0, 0.0}, false, &ValidRenderData);
 	AddStaticMesh(3, {3.0, 20.0, 0.0}, true, &ValidRenderData);
 	AddStaticMesh(4, {3.0, 0.0, 0.0}, true, &InvalidBoundsRenderData);
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 
 	Durin::FSceneView View;
 	View.ProjectionMatrix = MakePerspectiveProjection();
@@ -2163,7 +2164,7 @@ TEST(FRendererSceneContractTests, VisibilityClassifiesOnceAndKeepsFallbacksVisib
 	Scene.UpdatePrimitiveTransform(Durin::FPrimitiveComponentId(3),
 		Durin::Math::TranslationMatrix(Durin::FVector3(3.0, 0.0, 0.0)));
 	Scene.UpdatePrimitiveVisibility(Durin::FPrimitiveComponentId(4), false);
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	ASSERT_EQ(Scene.GetPrimitiveBounds().size(), 3u);
 	ASSERT_EQ(Scene.GetPrimitiveFlagsCompact().size(), 3u);
 	EXPECT_EQ(Scene.GetPrimitiveSceneInfos()[1], Last);
@@ -2185,7 +2186,7 @@ TEST(FRendererSceneContractTests, VisibilityClassifiesOnceAndKeepsFallbacksVisib
 	// Delete the moved entry while static mesh updates are still queued.
 	Durin::FSceneInterfaceTestAccess::RemovePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(4));
 	Scene.UpdatePrimitiveVisibility(Durin::FPrimitiveComponentId(3), false);
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	ASSERT_EQ(Scene.GetPrimitiveSceneInfos().size(), 2u);
 	EXPECT_EQ(Scene.GetPrimitiveSceneInfos()[1]->GetId().Value, 3u);
 	EXPECT_EQ(Scene.GetPrimitiveSceneInfos()[1]->GetIndex(), 1);
@@ -2202,7 +2203,7 @@ TEST(FRendererSceneContractTests, VisibilityPolicyAndSequentialViewsAreIndepende
 		Durin::FVector3(-0.5), Durin::FVector3(0.5)
 	);
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Durin::FPrimitiveComponentId(9), std::make_unique<Durin::FStaticMeshSceneProxy>(&RenderData, std::vector<Durin::FMaterialRenderProxyRef>{}), Durin::Math::TranslationMatrix(Durin::FVector3(3.0, 0.0, 0.0)));
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 
 	Durin::FSceneView MainView;
 	MainView.ProjectionMatrix = MakePerspectiveProjection();
@@ -2685,7 +2686,7 @@ TEST(FRendererSceneContractTests, SplineDeformationAndBoundsUpdateAtomicallyInTy
 	};
 	const Durin::FPrimitiveComponentId Id(92);
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Id, std::make_unique<Durin::FSplineMeshSceneProxy>(&RenderData, std::vector<Durin::FMaterialRenderProxyRef>{}, First), Durin::Math::TranslationMatrix(Durin::FVector3(2.0, 0.0, 0.0)));
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	ASSERT_EQ(Scene.GetPrimitiveSceneInfos().size(), 1u);
 	const Durin::FPrimitiveSceneInfo* Info = Scene.GetPrimitiveSceneInfos().front();
 	EXPECT_EQ(Info->GetSplineMeshProxy().GetDynamicData().Params, First.Params);
@@ -2722,7 +2723,7 @@ TEST(FRendererSceneContractTests, SplineDeformationAndBoundsUpdateAtomicallyInTy
 	Scene.UpdateSplineMeshDynamicData(Id, Second); // No membership; cannot affect the replacement.
 	Durin::FSceneInterfaceTestAccess::ReplacePrimitiveProxy(Scene, Id, std::make_unique<Durin::FSplineMeshSceneProxy>(&RenderData,
 		std::vector<Durin::FMaterialRenderProxyRef>{}, First), Durin::FMatrix(1.0));
-	Durin::FlushRenderingCommands();
+	Durin::FSceneInterfaceTestAccess::FlushPrimitiveUpdates(Scene);
 	ASSERT_EQ(Scene.GetPrimitiveSceneInfos().size(), 1u);
 	EXPECT_EQ(Scene.GetPrimitiveSceneInfos().front()->GetSplineMeshProxy().GetDynamicData().Params, First.Params);
 	Scene.UpdateSplineMeshDynamicData(Id, Second);

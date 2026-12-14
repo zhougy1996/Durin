@@ -224,6 +224,7 @@ TEST(FWaterZoneVulkanTests, SharedTilesMatchWorldQueriesAtFixedTime)
 		EnqueueRenderCommand("InspectWaterTileLOD", [&](FRHICommandListImmediate& Commands) {
 			FSceneView LODView(View);
 			LODView.SetViewRectangle(View.UnconstrainedViewRect);
+			Scene->UpdateAllPrimitiveSceneInfos();
 			const auto Meshes = PrepareStaticMeshView_RenderThread(Commands, Scene->GetPrimitiveSceneInfos(),
 				LODView, ERasterMode::Solid, ERenderPreparationMode::Full);
 			for (const auto& Mesh : Meshes.Primitives)

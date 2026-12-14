@@ -4,7 +4,7 @@ Summary: Define optional renderer-owned identity, previous-view metadata, discon
 
 Modules: RenderCore, Renderer, Engine
 
-Last reviewed: 2026-11-23
+Last reviewed: 2026-12-14
 
 ## Public Boundary and Ownership
 
@@ -74,11 +74,11 @@ own their own paired resources, metadata, compatibility, and publication point.
 
 ## Main-view occlusion history
 
-During InitViews, the renderer reserves each persistent view state before
+During `BeginInitViews`, the renderer reserves each persistent view state before
 visibility collection and releases it on every exit from family execution.
 Interleaved draws run statelessly and leave the active view's HZB untouched.
-Cloud publication does not release the reservation. Resource preparation
-only reads the cloud sequence and never reserves the view.
+Cloud publication does not release the reservation. `EndInitViews` begins temporal history
+only after resource and draw setup for the view succeeds.
 
 Occlusion history is enabled by default for eligible persistent main views.
 The level viewport's **Occlusion Culling** setting is under

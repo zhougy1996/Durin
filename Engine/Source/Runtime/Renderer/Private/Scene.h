@@ -60,6 +60,8 @@ namespace Durin
 		RENDERER_API auto GetCachedMeshDrawCommands(FRHICommandListBase& Commands, const FRenderResourceGeneration& Generation)
 			-> RendererPrivate::FCachedMeshDrawCommandStorage&;
 		std::shared_ptr<FGPUScene> GPUScene;
+		// Publish queued primitive changes before any consumer reads the packed scene.
+		RENDERER_API auto UpdateAllPrimitiveSceneInfos(FRendererResources* Resources = nullptr) -> void;
 		RENDERER_API auto UpdateStaticMeshes() -> std::vector<FPrimitiveSceneInfo*>;
 		RENDERER_API auto UpdateStaticDrawListsForMaterials(std::span<FMaterialRenderProxy* const> Materials) -> void override;
 		// Stable world identity; renderer resource caches own native allocations.
@@ -138,6 +140,9 @@ namespace Durin
 		auto InvalidateMeshPreparation() -> void;
 		std::shared_ptr<RendererPrivate::FCachedMeshDrawCommandStorage> CachedDrawLists;
 		std::unordered_map<FPrimitiveComponentId, std::unique_ptr<FPrimitiveSceneInfo>, FPrimitiveComponentIdHash> PrimitiveInfosById;
+		std::vector<FPrimitiveSceneInfo*> AddedPrimitives;
+		std::vector<std::unique_ptr<FPrimitiveSceneInfo>> RemovedPrimitives;
+		std::vector<std::pair<FPrimitiveSceneInfo*, FMatrix>> UpdatedTransforms;
 		std::vector<FPrimitiveSceneInfo*> Primitives;
 		std::vector<FPrimitiveBounds> PrimitiveBounds;
 		std::vector<FPrimitiveFlagsCompact> PrimitiveFlagsCompact;

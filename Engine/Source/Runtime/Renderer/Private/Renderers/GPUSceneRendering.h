@@ -11,8 +11,6 @@
 namespace Durin
 {
 	class FGPUSceneDynamicContext;
-	class FGPUScenePrimitiveCollector;
-	struct FMeshInstanceRuns;
 	// Owned by the author of a single scene graph, including standalone captures.
 	class FSceneUniformBuffer
 	{
@@ -56,33 +54,17 @@ namespace Durin
 		FBox WorldBounds;
 		FPrimitiveCustomData CustomPrimitiveData, CustomInstanceData;
 	};
-	// Generic submission inputs. Provider filtering and prepared-view projection stay outside.
+	// Only dynamic records need allocation. Indices address the final draw data directly.
 	class FGPUScenePrimitiveCollector
 	{
 	public:
-		explicit FGPUScenePrimitiveCollector(std::shared_ptr<FGPUSceneDynamicContext> InContext) : Context(std::move(InContext)) {}
-		FGPUScenePrimitiveCollector(const FGPUScenePrimitiveCollector&) = delete;
-		auto operator=(const FGPUScenePrimitiveCollector&) -> FGPUScenePrimitiveCollector& = delete;
-		RENDERER_API auto Add(std::shared_ptr<const FGPUSceneDynamicPrimitiveData> MeshBatchData, uint32 NumInstances = 1) -> uint32;
-		RENDERER_API auto Add(FPersistentPrimitiveIndex PrimitiveIndex, FPrimitiveInstanceId InstanceId, uint32 NumInstances = 1,
-			std::shared_ptr<const FMeshInstanceRuns> Runs = {}) -> uint32;
-		RENDERER_API auto Commit() -> bool;
-		RENDERER_API auto GetPrimitiveData(uint32 PrimitiveIndex) const -> const FGPUScenePrimitiveData&;
-		auto Num() const -> size_t { return Primitives.size(); }
-	private:
-		friend class FGPUSceneDynamicContext;
-		struct FPrimitiveData
+		auto Add(uint32 Index, std::shared_ptr<const FGPUSceneDynamicPrimitiveData> Record) -> void
 		{
-			std::shared_ptr<const FGPUSceneDynamicPrimitiveData> DynamicData;
-			FPrimitiveSceneInfoRef Source;
-			FPrimitiveInstanceId InstanceId;
-			uint32 NumInstances = 1;
-			std::shared_ptr<const FMeshInstanceRuns> Runs;
-		};
-		std::shared_ptr<FGPUSceneDynamicContext> Context;
-		std::vector<FPrimitiveData> Primitives;
-		std::vector<FGPUScenePrimitiveData> Results;
-		bool bCommitted = false;
+			Primitives.emplace_back(Index, std::move(Record));
+		}
+		auto Commit(FGPUSceneDynamicContext& Context, std::span<FGPUScenePrimitiveData> Results) const -> bool;
+	private:
+		std::vector<std::pair<uint32, std::shared_ptr<const FGPUSceneDynamicPrimitiveData>>> Primitives;
 	};
 	// A submission-scoped upload owner for dynamic/unpublished mesh facts. Scene
 	// members reuse persistent attributes; ID lists belong to this submission.
@@ -99,12 +81,13 @@ namespace Durin
 		auto GetAttributeUploadRanges() const -> uint32 { return PendingUpdate ? PendingUpdate->UploadRanges : 0; }
 		auto GetGPUScene() const -> FGPUScene& { return *GPUScene; }
 		auto IsUsingPersistentGPUScene() const -> bool { return !bStandaloneScene; }
+		auto AppendInstanceIds(std::span<FGPUScenePrimitiveData> Results, std::span<const uint32> Counts,
+			const FGPUScenePrimitiveCollector& Dynamic) -> bool;
 		RENDERER_API auto Upload(FRDGBuilder& Graph) -> bool;
 		RENDERER_API auto UploadImmediate(FRHICommandListImmediate& Commands, FRDGResourceAllocator& Allocator) -> bool;
 
 	private:
 		friend class FGPUScenePrimitiveCollector;
-		RENDERER_API auto CommitPrimitiveCollector(FGPUScenePrimitiveCollector& Collector) -> bool;
 		std::shared_ptr<FGPUScene> GPUScene;
 		std::vector<FGPUSceneDynamicAllocation> Allocations;
 		bool bStandaloneScene = false;

@@ -249,6 +249,7 @@ TEST(FMaterialRenderProxyTests, StructuralUpdatesRetireSharedSceneBindingsOnceBe
 	auto Revision = [&] {
 		uint64 Result = 0;
 		EnqueueRenderCommand("ReadMaterialSceneRevision", [&](FRHICommandListImmediate&) {
+			Harness.Scene->UpdateAllPrimitiveSceneInfos();
 			Result = Harness.Scene->GetHitProxyRevision_RenderThread();
 		});
 		WaitForRenderingThread();
@@ -989,6 +990,7 @@ TEST(FMaterialRenderProxyTests, SharedUsersAndSlotsPreserveInterleavedPublicatio
 		Durin::EnqueueRenderCommand("CaptureMaterialInterleavedPrimitiveCount",
 			[&Count, Scene = Harness.Scene](
 				Durin::FRHICommandListImmediate&) {
+				Scene->UpdateAllPrimitiveSceneInfos();
 				Count = Scene->GetPrimitiveSceneInfos().size();
 			});
 		WaitForRenderingThread();

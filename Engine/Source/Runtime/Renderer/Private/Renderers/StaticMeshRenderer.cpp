@@ -650,7 +650,6 @@ namespace Durin
 		const FCachedMeshDrawCommandStorage* CachedDrawLists = nullptr;
 		if (Scene)
 		{
-			Scene->GPUScene->UpdateCPUData();
 			ResolvedView.GPUScene = Scene->GPUScene.get();
 			CachedDrawLists = Scene->FindCachedMeshDrawCommands();
 			if (CachedDrawLists && CachedDrawLists->Generation != Generation) CachedDrawLists = nullptr;

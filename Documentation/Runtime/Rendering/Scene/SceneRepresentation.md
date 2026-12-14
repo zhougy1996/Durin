@@ -4,7 +4,7 @@ Summary: Define engine-to-renderer scene publication, proxies, infos, mutation, 
 
 Modules: Engine, RenderCore, Renderer
 
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-14
 
 Durin represents renderable world residents with Engine-created SceneProxy
 values and Renderer-owned scene entries. Components call only the public
@@ -94,11 +94,23 @@ the cloud proxy carries a unique immutable history key for temporal invalidation
 
 Renderer-private `FScene` composes
 `FLightSceneRegistry` and `FVolumetricCloudSceneRegistry`. They own the family-specific membership,
-indexes, and candidate policy. Primitive membership remains directly
-owned and keyed by Scene ID while its registry extraction is deferred. A
-Primitive proxy rebuild submits Remove-old and Add-new; duplicate membership is
-a contract violation rather than an implicit replacement. Attach, detach, and
-release update ownership and every relevant view in one render command. Light visibility and sorting share a scene light array.
+indexes, and candidate policy. `FScene` owns primitive membership by component ID.
+A proxy rebuild submits Remove-old and Add-new in order. Duplicate registration
+is a contract violation. Removal drops borrowed mesh data and cache references
+in the render command so asset release can proceed safely.
+
+`FScene::UpdateAllPrimitiveSceneInfos` publishes the packed scene. It retires
+removed slots, applies the last transform per live scene info and attaches new
+primitives in registration order. A primitive removed before publication never
+gets a packed or GPUScene slot. A replacement with the same ID has its own scene
+info and cannot inherit an old pending transform. Scene release discards remaining
+updates without creating draw commands.
+
+View families, sky capture and scene picking apply pending changes before
+collection. A render-command fence alone does not publish packed membership.
+Direct tests that inspect packed arrays call the update explicitly.
+
+Light visibility and sorting share a scene light array.
 The renderer identifies each light type through its scene info. Render-thread selection, counts, and SceneInfo
 access remain concrete `FScene` operations and are not part of the publication
 interface. SplineMesh visibility and preparation counters

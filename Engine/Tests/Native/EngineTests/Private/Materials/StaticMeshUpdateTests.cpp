@@ -52,6 +52,7 @@ namespace
 		FPrimitiveSnapshot Snapshot;
 		Durin::EnqueueRenderCommand("CapturePrimitives",
 			[Scene, &Snapshot](Durin::FRHICommandListImmediate&) {
+				Scene->UpdateAllPrimitiveSceneInfos();
 				Snapshot.Count = Scene->GetPrimitiveSceneInfos().size();
 				Snapshot.HitProxyRevision = Scene->GetHitProxyRevision_RenderThread();
 				if (Snapshot.Count == 1)

@@ -996,45 +996,71 @@ namespace Durin
 		Parameters.InstanceIds[Parameters.Dynamic] = RegisterIds(DynamicInstancingInstanceIds);
 		return Parameters;
 	}
+	static auto ResolvePersistentInstances(FGPUScene& Scene, const FPreparedStaticMeshPrimitive& Primitive,
+		FGPUScenePrimitiveData& Result) -> bool
+	{
+		const auto Index = Primitive.PersistentPrimitiveIndex;
+		const auto* Info = Scene.GetPrimitiveSceneInfo(Index);
+		if (!Info || (Primitive.SceneInfo.IsSceneBound() && Primitive.SceneInfo.Resolve() != Info)) return false;
+		if (!Primitive.InstanceRuns)
+		{
+			const auto Id = Scene.FindInstanceId(Index, Primitive.InstanceSceneDataId);
+			if (!Id) return false;
+			Result.InstanceId = *Id;
+			return true;
+		}
+
+		const auto& Runs = *Primitive.InstanceRuns;
+		const uint64 End = uint64(Info->InstanceSceneDataOffset) + Info->NumInstanceSceneDataEntries;
+		Result.InstanceRanges.reserve(Runs.Runs.size());
+		uint64 Count = 0;
+		for (const auto& Run : Runs.Runs)
+		{
+			const auto First = Scene.FindInstanceId(Index, Run.FirstInstance);
+			if (!First || !Run.NumInstances || uint64(*First) + Run.NumInstances > End) return false;
+			Result.InstanceRanges.push_back({*First, Run.NumInstances});
+			Count += Run.NumInstances;
+		}
+		if (!Count || Count != Runs.NumInstances) return false;
+		Result.RangeInstanceCount = Runs.NumInstances;
+		Result.InstanceId = Result.InstanceRanges.front().FirstInstance;
+		return true;
+	}
+
 	auto CollectGPUScenePrimitives(const FPreparedStaticMeshView& Prepared, const std::shared_ptr<FGPUSceneDynamicContext>& Context)
 		-> std::vector<FGPUScenePrimitiveData>
 	{
-		std::vector<uint32> Counts(Prepared.Primitives.size(), 1), Indices(Prepared.Primitives.size(), INDEX_NONE_U32);
-		std::vector<bool> Supported(Prepared.Primitives.size());
+		std::vector<uint32> Counts(Prepared.Primitives.size());
 		for (uint32 Index = 0; Index < Prepared.GetNumSections(); ++Index)
 		{
 			const auto& Draw = Prepared.GetDraw(Index);
 			if (!Draw.Command) continue;
-			Counts[Draw.PrimitiveIndex] = std::max(Counts[Draw.PrimitiveIndex], Draw.Command->Geometry.InstanceCount);
 			const auto Factory = FindMeshVertexFactory(Draw.Command->PipelineKey.FactoryKey);
-			if (Factory && Factory->SupportsGPUScene()) Supported[Draw.PrimitiveIndex] = true;
+			if (Factory && Factory->SupportsGPUScene())
+				Counts[Draw.PrimitiveIndex] = std::max({Counts[Draw.PrimitiveIndex], 1u, Draw.Command->Geometry.InstanceCount});
 		}
-		FGPUScenePrimitiveCollector Collector(Context);
+
+		std::vector<FGPUScenePrimitiveData> Results(Prepared.Primitives.size());
+		FGPUScenePrimitiveCollector Dynamic;
 		for (uint32 Index = 0; Index < Prepared.Primitives.size(); ++Index)
 		{
-			if (!Supported[Index]) continue;
+			if (!Counts[Index]) continue;
 			const auto& Primitive = Prepared.Primitives[Index];
 			if (Context->IsUsingPersistentGPUScene() && Primitive.PrimitiveIdMode == EPrimitiveIdMode::PrimID_FromPrimitiveSceneInfo)
-				{
-				if (!Primitive.PersistentPrimitiveIndex.IsValid()) return {};
-				if (Primitive.SceneInfo.IsSceneBound() && (!Primitive.SceneInfo.Resolve()
-					|| Primitive.SceneInfo.Resolve() != Context->GetGPUScene().GetPrimitiveSceneInfo(Primitive.PersistentPrimitiveIndex))) return {};
-				Indices[Index] = Collector.Add(Primitive.PersistentPrimitiveIndex, Primitive.InstanceSceneDataId,
-					Primitive.InstanceRuns ? Primitive.InstanceRuns->NumInstances : Counts[Index], Primitive.InstanceRuns);
+			{
+				if (!ResolvePersistentInstances(Context->GetGPUScene(), Primitive, Results[Index])) return {};
+				if (Primitive.InstanceRuns) Counts[Index] = Primitive.InstanceRuns->NumInstances;
 			}
 			else
 			{
 				auto Record = Primitive.DynamicPrimitiveData;
 				if (!Record) Record = std::make_shared<FGPUSceneDynamicPrimitiveData>(FGPUSceneDynamicPrimitiveData{
 					Primitive.LocalToWorld, Primitive.WorldBounds, Primitive.CustomPrimitiveData, Primitive.CustomInstanceData});
-				Indices[Index] = Collector.Add(std::move(Record), Counts[Index]);
+				Dynamic.Add(Index, std::move(Record));
 			}
 		}
-		if (!Collector.Commit()) return {};
-		std::vector<FGPUScenePrimitiveData> Result(Prepared.Primitives.size());
-		for (uint32 Index = 0; Index < Result.size(); ++Index)
-			if (Indices[Index] != INDEX_NONE_U32) Result[Index] = Collector.GetPrimitiveData(Indices[Index]);
-		return Result;
+		if (!Context->AppendInstanceIds(Results, Counts, Dynamic)) return {};
+		return Results;
 	}
 
 	auto AdmitStaticMeshDraws(FPreparedStaticMeshView& View, const FResolvedStaticMeshView& Resources) -> size_t

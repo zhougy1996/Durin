@@ -1713,6 +1713,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ConsumesReadyMainViewOcclusionAndKee
 		auto ReadWallPublication = [&] {
 			std::pair<FGPUScenePrimitiveHandle, FBox> Result;
 			EnqueueRenderCommand("ShadowBaselineCapture", [&](FRHICommandListImmediate&) {
+				Scene->UpdateAllPrimitiveSceneInfos();
 				const auto& Infos = Scene->GetPrimitiveSceneInfos();
 				const auto Found = std::ranges::find_if(Infos, [](const auto* Info) { return Info->GetId().Value == 1u; });
 				ASSERT_NE(Found, Infos.end());
