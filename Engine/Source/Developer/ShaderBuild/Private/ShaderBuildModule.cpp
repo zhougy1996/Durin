@@ -89,7 +89,7 @@ namespace Durin
 			{
 				WarmupOptions = Options;
 				Warmup = std::async(std::launch::async, [Builder = Builder.get(), Options = std::move(Options)] {
-					Builder->BuildSourceTree(Options.VirtualShaderPath, Options);
+					static_cast<void>(Builder->BuildSourceTree(Options.VirtualShaderPath, Options));
 				}).share();
 			}
 			catch (const std::system_error& Error)
