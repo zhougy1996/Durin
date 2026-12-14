@@ -723,10 +723,10 @@ callback exception is fatal under the ordinary task contract on both caller and 
 ParallelFor uses low-level deliveries and a shared completion signal. Workers
 do not contribute graph nodes to scheduler diagnostics. The caller can expedite
 queued deliveries and releases the loop body on return even if a queue entry
-still awaits retirement. Worker calls to `AddNested` share a lazily created
-completion event that the caller joins after all batches finish. Caller-side
-iterations retain the enclosing task context.
-By default a join helps only its loop tasks and their dependencies.
+still awaits retirement. The loop joins only its batches and creates no graph
+parent for `AddNested`. Caller-side iterations retain any enclosing task context.
+Worker iterations without a current graph task reject `AddNested`. Register
+asynchronous children explicitly in the enclosing task outside the loop.
 Pass `EParallelForFlags::PumpRenderingThread` to let a waiting render owner service
 its local task queue. The queue's reentry guard applies. Combining the flag with
 `ForceSingleThread` runs the loop on the caller without a join. The loop owns the callable
@@ -760,24 +760,37 @@ Pending requests not yet launched remain in the owner queue.
 ## Shutdown And Diagnostics
 
 Engine startup/exit placement is defined by [Runtime Lifecycle](../Application/RuntimeLifecycle.md).
-The process runs one task scheduler at a time. Shutdown drains accepted work before
-another scheduler can start. Before final shutdown the host stops and joins
+The process owns one permanent task scheduler. Only the registered GameThread
+may start or stop it, including in hosts that use workers without installing
+Game queues. The native test host registers its main thread before running tests.
+Initialization validates the
+configuration before starting workers. Failure to create a worker thread,
+including an on-demand standby, is fatal. Shutdown drains accepted work and
+joins the workers before another run can start. Before shutdown the host stops and joins
 external callers that submit tasks, trigger dependencies or help execute work.
 Their calls must have returned, including any delivery following early execution.
 
-`ShutdownTaskSystem()` closes submission, retains internal dispatch, pumps
-Game main and local separately until idle, repeating as accepted dependencies become ready, and drains the entire graph before
-detaching the Game owner and joining pools. Owners request cancellation through their
+Graph tasks and limiter items carry no scheduler ownership. Closing admission
+still permits dispatch of accepted work. Terminal accounting updates completion
+statistics before dropping the tracked count and waking shutdown waiters.
+Task events remain independent of admission and terminal accounting. Each
+start clears diagnostic history. Waits that started before the current run
+are excluded from its long-wait statistics.
+
+`ShutdownTaskScheduler()` forwards to `ShutdownTaskSystem()`. Shutdown closes
+submission and retains internal dispatch. It drains the graph and limiter items,
+pumping both Game queues when installed. It then joins workers, retires remaining
+queue entries and detaches the Game owner. Owners request cancellation through their
 own tokens before shutdown; shutdown cannot cancel captured user tokens. Accepted tasks can still signal their dependencies, queued bodies still execute, and queued Game work must
 still be pumped on GameThread. A closed executor rejects new work during construction. Accepted work runs before its executor closes. Owners reap producers and publications even when their results report a business error.
 The Game owner retains internal dispatch until the accepted graph is
 terminal, including completion publications from accepted tasks and capture
 destructors during shutdown. Only then is its queue closed and uninstalled. Game queue diagnostics return
 default values while uninstalled. Reinstalling starts fresh counters and reopens the queue for submissions.
-Worker-only owners may use `ShutdownTaskScheduler()` to drain accepted work. Shutdown from a Game callback is rejected. Queue depth, running bodies and
+Recursive shutdown and shutdown from a Game callback are rejected. Queue depth, running bodies and
 tracked task counts are zero at successful shutdown.
 
-Snapshots count graph tasks awaiting deregistration. Under the scheduler lock, shutdown
+Snapshots count graph tasks awaiting deregistration. Shutdown
 also checks limiter work awaiting capture retirement. Each named-thread owner counts accepted tasks across its main and local
 lanes until completion publication. Publication and admission closure synchronize on the owner mutex, so a successful
 wait on the last owner task permits immediate closure even while the task is still retiring its subsequents.
@@ -804,7 +817,15 @@ See [CPU Profiling](../../Development/Build/Profiling.md).
 - `Engine/Source/Runtime/Core/Public/Tasks/Pipe.h`
 - `Engine/Source/Runtime/Core/Public/Tasks/Task.h`
 - `Engine/Source/Runtime/Core/Private/Tasks/Task.cpp` (ordinary API adapters)
-- `Engine/Source/Runtime/Core/Private/Tasks/TaskPrivate.cpp` (scheduler runtime)
+- `Engine/Source/Runtime/Core/Private/Tasks/TaskPrivate.cpp` (task graph, retraction, execution and waits)
+- `Engine/Source/Runtime/Core/Private/Tasks/TaskSchedulerInternal.h` (private scheduler declaration and counters)
+- `Engine/Source/Runtime/Core/Private/Tasks/TaskScheduler.cpp` (scheduler lifecycle, admission and diagnostics)
+- `Engine/Source/Runtime/Core/Private/Tasks/TaskRuntime.h` (execution context, deadlines and worker interfaces)
+- `Engine/Source/Runtime/Core/Private/Tasks/Pipe.cpp` (serial task chaining and draining)
+- `Engine/Source/Runtime/Core/Private/Tasks/NamedTaskThread.cpp` (queue ownership, dispatch and return tasks)
+- `Engine/Source/Runtime/Core/Private/Tasks/NamedTaskThreadInternal.h` (queue routing and scoped waiters)
+- `Engine/Source/Runtime/Core/Private/Tasks/ParallelFor.cpp` (batch dispatch and synchronous join)
+- `Engine/Source/Runtime/Core/Private/Tasks/TaskConcurrencyLimiter.cpp` (slot handoff and draining)
 - `Engine/Source/Runtime/Launch/Private/EngineLoop.cpp`
 
 CoreConcurrencyTests groups ordinary task API coverage in TaskTests.cpp,

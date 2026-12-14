@@ -1,7 +1,5 @@
 #include "CoreMinimal.h"
 
-#include "CoreGlobals.h"
-#include "HAL/PlatformLTS.h"
 #include "Modules/ModuleManager.h"
 
 #include <gtest/gtest.h>
@@ -15,11 +13,6 @@ namespace Durin
 		public:
 			auto SetUp() -> void override
 			{
-				if (!GIsGameThreadIdInitialized)
-				{
-					GGameThreadId = FPlatformLTS::GetCurrentThreadId();
-					GIsGameThreadIdInitialized = true;
-				}
 				FModuleManager::Get().LoadModuleChecked("ShaderBuild");
 			}
 

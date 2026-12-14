@@ -169,11 +169,13 @@ durin_add_native_test(CoreConcurrencyTests
 		Private/ThreadingTests.cpp
 		Private/FutureTests.cpp
 		Private/TaskTests.cpp
+		Private/LocalTaskQueueTests.cpp
 		Private/TaskLifecycleTests.cpp
 		Private/TaskPipeTests.cpp
 		Private/TaskConcurrencyLimiterTests.cpp
 		Private/TaskSchedulerTests.cpp
 	LIBRARIES Core
+	INCLUDE_DIRECTORIES "${DURIN_PROJECT_SOURCE_DIR}/Runtime/Core/Private"
 	DATA_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/Data"
 	DATA_FILES "${DURIN_PROJECT_ROOT_DIR}/Configs/TP_DurinEditor.yaml"
 )

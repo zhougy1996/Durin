@@ -1032,8 +1032,11 @@ namespace
 TEST(FTextureCompilationDeathTest, ShutdownDeliversAcceptedRequestBeforeReturning)
 {
 	GTEST_FLAG_SET(death_test_style, "threadsafe");
-	EXPECT_EXIT({ CheckTextureCompilerShutdown(); std::_Exit(testing::Test::HasFailure() ? 1 : 0); },
-		testing::ExitedWithCode(0), "");
+	EXPECT_EXIT({
+		CheckTextureCompilerShutdown();
+		Durin::ShutdownTaskSystem();
+		std::_Exit(testing::Test::HasFailure() ? 1 : 0);
+	}, testing::ExitedWithCode(0), "");
 }
 
 TEST(FTexture2DBuildModuleTests, RepairsInvalidCachedMipsWithoutChangingTheSource)

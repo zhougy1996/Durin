@@ -9,7 +9,6 @@ namespace Durin::Tasks { enum class ETaskThread : uint8; }
 namespace Durin
 {
 	class FTaskBase;
-	class FTaskScheduler;
 	struct FGameThreadTaskQueueConfig;
 	struct FGameThreadTaskQueueDiagnostics;
 }
@@ -30,10 +29,7 @@ namespace Durin::Private
 		static auto Open(Tasks::ETaskThread Main, const FGameThreadTaskQueueConfig* Config = nullptr) -> std::shared_ptr<FNamedTaskThread>;
 		auto AttachToCurrentThread() -> void;
 		auto DetachFromCurrentThread() -> void;
-		struct FReturnTask;
-		auto ProcessThreadUntilRequestReturn(Tasks::ETaskThread Queue) -> void;
-		auto RequestReturn(Tasks::ETaskThread Queue) -> void;
-		auto TryExecuteTask(FTaskScheduler& Scheduler, const TRefCountPtr<FTaskBase>& Task) -> bool;
+		auto TryExecuteTask(FTaskBase& Task) -> bool;
 		auto IsProcessing(Tasks::ETaskThread Queue) const -> bool;
 		auto ProcessOne(Tasks::ETaskThread Queue) -> bool;
 		auto ProcessThreadUntilIdle(Tasks::ETaskThread Queue) -> uint64;
@@ -51,8 +47,14 @@ namespace Durin::Private
 		auto ExchangeWaiter(Tasks::ETaskThread Queue, FEventCount* Next) -> FEventCount*;
 
 	private:
-		friend Durin::FTaskScheduler;
 		friend Durin::FTaskBase;
+		// Hold the queue lock through task admission or completion publication.
+		auto LockForAdmission(const FTaskBase& Task) -> std::unique_lock<std::mutex>;
+		auto LockForCompletion() -> std::unique_lock<std::mutex>;
+		struct FReturnTask;
+		static auto WaitForTask(const std::shared_ptr<FNamedTaskThread>& Owner, FTaskBase& Task) -> void;
+		auto ProcessThreadUntilRequestReturn(Tasks::ETaskThread Queue) -> void;
+		auto RequestReturn(Tasks::ETaskThread Queue) -> void;
 		explicit FNamedTaskThread(Tasks::ETaskThread Main);
 		const Tasks::ETaskThread MainThread;
 		auto ProcessEntry(Tasks::ETaskThread Queue, bool bServiceCommands, uint64* ExecutedCallbacks = nullptr) -> bool;

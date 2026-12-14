@@ -20,7 +20,7 @@ namespace Durin
 		uint64 PeakRunningBodies = 0;
 	};
 
-	// Aggregate counters for one scheduler lifetime.
+	// Aggregate counters for one run of the process scheduler.
 	struct FTaskSchedulerDiagnostics
 	{
 		uint32 WorkerCount = 0;
@@ -75,11 +75,12 @@ namespace Durin
 		uint64 TaskWarningThreshold = 16'384;
 	};
 
-	// Starts the process-owned CPU scheduler. Engine lifecycle starts it once during PreInit.
+	// Only the registered GameThread may start or stop the process scheduler.
+	// Invalid configuration is rejected before startup. Failure to create a worker thread is fatal.
 	CORE_API auto InitializeTaskScheduler(uint32 InNumThreads = 0) -> bool;
 	CORE_API auto InitializeTaskScheduler(const FTaskSchedulerConfig& Config) -> bool;
 	// The host joins external submitters, signalers and helping waiters before final shutdown.
-	// Closes admission and drains accepted work before returning.
+	// Same shutdown as ShutdownTaskSystem(), including any installed Game queues.
 	CORE_API auto ShutdownTaskScheduler() -> void;
 	CORE_API auto InitializeGameThreadTaskExecutor(const FGameThreadTaskQueueConfig& Config = {}) -> bool;
 	// Snapshot of the published Game queue admission state.
@@ -87,7 +88,7 @@ namespace Durin
 	// Run ready tasks on the calling named thread's selected main or local queue. Return the number of entries removed, including previously claimed tasks. Ordered commands belong to the host loop.
 	CORE_API auto ProcessThreadUntilIdle(Tasks::ETaskThread Queue = Tasks::ETaskThread::GameThread) -> uint64;
 	CORE_API auto GetGameThreadTaskQueueDiagnostics() -> FGameThreadTaskQueueDiagnostics;
-	// Game-thread shutdown has the same producer retirement requirement as ShutdownTaskScheduler.
+	// GameThread closes admission, drains accepted work and joins workers before returning.
 	CORE_API auto ShutdownTaskSystem() -> void;
 	CORE_API auto IsTaskSchedulerRunning() -> bool;
 	// Lightweight execution capacity query; zero when the scheduler is closed.

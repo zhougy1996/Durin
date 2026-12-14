@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Tasks/TaskPriority.h"
+#include "Misc/AssertionMacros.h"
 #include "Misc/CoreStd.h"
 
 namespace Durin::LowLevelTasks
@@ -17,11 +18,19 @@ namespace Durin::LowLevelTasks
 			return Priority == Tasks::ETaskPriority::Inherit ? ActivePriority : Priority;
 		}
 		auto GetPriority() const -> Tasks::ETaskPriority { return Priority; }
-		using FEntry = void (*)(void*);
-		template<typename T>
-		FTask(T* InOwner, FEntry InEntry, Tasks::ETaskPriority InPriority)
-			: Owner(InOwner), Entry(InEntry), ReleaseOwner([](void* P) { static_cast<T*>(P)->Release(); }),
-			  Priority(ResolvePriority(InPriority)) {}
+
+		// Init requires exclusive access and a fully retired previous delivery.
+		// The caller supplies one reference before publishing the ready task.
+		template<auto Method, typename T>
+		auto Init(T& InOwner, Tasks::ETaskPriority InPriority) -> void
+		{
+			requiref(IsCompleted(), "Cannot initialize an outstanding low-level task.");
+			Owner = std::addressof(InOwner);
+			Entry = [](void* P) { (static_cast<T*>(P)->*Method)(); };
+			ReleaseOwner = [](void* P) { static_cast<T*>(P)->Release(); };
+			Priority = ResolvePriority(InPriority);
+			State.store(EState::Ready, std::memory_order_release);
+		}
 
 		auto IsReady() const -> bool { return State.load(std::memory_order_relaxed) == EState::Ready; }
 		auto IsCompleted() const -> bool { return State.load(std::memory_order_acquire) == EState::Completed; }
@@ -58,7 +67,7 @@ namespace Durin::LowLevelTasks
 		auto TryPrepareLaunch() -> bool
 		{
 			auto Expected = EState::Ready;
-			return State.compare_exchange_strong(Expected, EState::Scheduled, std::memory_order_release);
+			return State.compare_exchange_strong(Expected, EState::Scheduled, std::memory_order_acq_rel);
 		}
 
 		auto TryClaimScheduled() -> bool
@@ -101,10 +110,11 @@ namespace Durin::LowLevelTasks
 		}
 
 		inline static thread_local Tasks::ETaskPriority ActivePriority = Tasks::ETaskPriority::Normal;
-		void* const Owner;
-		const FEntry Entry;
-		const FEntry ReleaseOwner;
-		const Tasks::ETaskPriority Priority;
-		std::atomic<EState> State = EState::Ready;
+		using FEntry = void (*)(void*);
+		void* Owner = nullptr;
+		FEntry Entry = nullptr;
+		FEntry ReleaseOwner = nullptr;
+		Tasks::ETaskPriority Priority = Tasks::ETaskPriority::Normal;
+		std::atomic<EState> State = EState::Completed;
 	};
 }

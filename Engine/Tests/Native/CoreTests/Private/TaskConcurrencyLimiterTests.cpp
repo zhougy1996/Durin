@@ -143,6 +143,48 @@ namespace Durin
 		EXPECT_EQ(2, Runs.load());
 	}
 
+	TEST(FTaskConcurrencyLimiterTests, HelpedCallbackPreservesPipeAndRestoresGraphParent)
+	{
+		FTaskSchedulerTestScope Guard;
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
+		Tasks::FPipe Pipe;
+		Tasks::FTaskEvent Child("Hold graph parent");
+		FThreadEvent Registered;
+		auto Parent = Pipe.Launch("Only worker", [&] {
+			Tasks::FTaskConcurrencyLimiter Limiter(1);
+			Limiter.Push("Help inside pipe", [&](uint32) {
+				EXPECT_TRUE(Pipe.IsInContext());
+			});
+			EXPECT_TRUE(Limiter.Wait());
+			EXPECT_TRUE(Pipe.IsInContext());
+			Tasks::AddNested(Child);
+			Registered.Trigger();
+		});
+		EXPECT_TRUE(Registered.WaitFor(2));
+		EXPECT_FALSE(Parent.IsCompleted());
+		Child.Trigger();
+		EXPECT_TRUE(Pipe.WaitUntilEmpty(2));
+		EXPECT_TRUE(Parent.IsCompleted());
+	}
+
+	TEST(FTaskConcurrencyLimiterTests, HelpedCallbackCannotAddNestedToWaitingTask)
+	{
+		EXPECT_DEATH({
+			FTaskSchedulerTestScope Guard;
+			InitializeTaskScheduler(1);
+			FThreadEvent Done;
+			Tasks::Launch("Only worker", [&] {
+				Tasks::FTaskEvent Child("Already completed");
+				Child.Trigger();
+				Tasks::FTaskConcurrencyLimiter Limiter(1);
+				Limiter.Push("No graph parent", [&](uint32) { Tasks::AddNested(Child); });
+				Limiter.Wait();
+				Done.Trigger();
+			});
+			Done.WaitFor(5);
+		}, "AddNested requires a running task body");
+	}
+
 	TEST(FTaskConcurrencyLimiterTests, SlotAndWaitCompleteBeforeCaptureDestruction)
 	{
 		FTaskSchedulerTestScope Guard;

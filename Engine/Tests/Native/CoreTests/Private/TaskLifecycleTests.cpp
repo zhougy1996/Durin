@@ -2,6 +2,7 @@
 #include "Tasks/TaskScheduler.h"
 #include "Tasks/Pipe.h"
 #include "TaskLifecycleTestSupport.h"
+#include "HAL/PlatformLTS.h"
 #include "Threading/ThreadEvent.h"
 #include "Threading/RunnableThread.h"
 #include "Tasks/Private/TaskPrerequisites.h"
@@ -141,6 +142,24 @@ namespace Durin
 		Resume.Trigger();
 		ShutdownTaskScheduler();
 		EXPECT_EQ(Runs.load(), Iterations);
+	}
+
+	TEST_F(FTaskCloseTests, EqualPriorityPrefersWorkerLocalThenGameThenGlobal)
+	{
+		ASSERT_TRUE(InitializeTaskScheduler({.NumBackgroundWorkers = 1, .OversubscriptionRatio = 1.0f}));
+		FThreadEvent Started, Release;
+		std::vector<int> Order;
+		auto Parent = Tasks::Launch("Hold worker", [&] { Started.Trigger(); Release.WaitFor(5); });
+		ASSERT_TRUE(Started.WaitFor(2));
+		std::thread Producer([&] {
+			Tasks::Launch("Global", [&] { Order.push_back(3); });
+		});
+		Producer.join();
+		Tasks::Launch("Game producer", [&] { Order.push_back(2); });
+		Tasks::Launch("Local successor", [&] { Order.push_back(1); }, Parent);
+		Release.Trigger();
+		ShutdownTaskScheduler();
+		EXPECT_EQ(Order, (std::vector<int>{1, 2, 3}));
 	}
 
 	TEST_F(FTaskCloseTests, IdleWorkerStealsReadySuccessorFromBusyWorker)

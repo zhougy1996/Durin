@@ -3,6 +3,8 @@
 #include "NativeTestSupportInternal.h"
 
 #include "CoreMinimal.h"
+#include "CoreGlobals.h"
+#include "HAL/PlatformLTS.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/Guid.h"
 #include "Modules/ModuleManager.h"
@@ -381,6 +383,9 @@ namespace Durin::Testing
 		const std::filesystem::path& WorkRoot,
 		bool bUsesDerivedDataCache) -> int
 	{
+		// The native test host owns scheduler startup and teardown, including in death-test children.
+		GGameThreadId = FPlatformLTS::GetCurrentThreadId();
+		GIsGameThreadIdInitialized = true;
 		Profiling::FProcessSession ProfilingSession;
 		// Flag parsing compacts argv. Keep the process's original array intact:
 		// macOS Foundation may read it lazily from a background runtime thread.

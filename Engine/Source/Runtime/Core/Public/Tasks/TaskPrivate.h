@@ -30,7 +30,6 @@ namespace Durin
 		// Public generic completion handle for any task or event.
 		using FTask = Private::FTaskHandle;
 	}
-	class FTaskScheduler;
 	class FTaskBase;
 
 	enum class ETaskDiagnosticState : uint8;
@@ -83,7 +82,6 @@ namespace Durin
 
 		private:
 			explicit FTaskHandle(TRefCountPtr<FTaskBase> InState);
-			friend class Durin::FTaskScheduler;
 			friend class Durin::FTaskBase;
 			friend class Durin::Tasks::FTaskEvent;
 			friend struct Durin::Private::FTaskRuntimeAccess;
@@ -126,7 +124,7 @@ namespace Durin
 	using FSubsequentRef = std::variant<FTaskBase*, std::shared_ptr<FTaskSubsequent>>;
 
 	// Owns one scheduler task node independently of public handles and pool work items.
-	class FTaskBase : public Private::FTaskRefCount, public FTaskSubsequent
+	class FTaskBase : public Private::FTaskRefCount
 	{
 	public:
 		template<typename R> requires std::ranges::sized_range<const R>
@@ -146,6 +144,7 @@ namespace Durin
 		CORE_API FTaskBase();
 		CORE_API FTaskBase(const char* Name, Tasks::ETaskPriority Priority, Tasks::EExtendedTaskPriority ExtendedPriority);
 		auto Wait() -> void;
+		auto TryRetractAndExecute(const FTaskWaitDeadline& Deadline, uint32 Depth = 0) -> void;
 		auto WaitImpl(const FTaskWaitDeadline& Deadline, FNamedThreadWaitTarget Queue) -> bool;
 		CORE_API ~FTaskBase() override;
 
@@ -154,13 +153,13 @@ namespace Durin
 
 		auto AddSubsequent(FSubsequentRef Dependent) -> bool;
 
-		CORE_API auto Unlock() noexcept -> void override;
+		CORE_API auto Unlock() noexcept -> void;
 		// The executing thread invokes and retires the callable outside the node mutex.
 		CORE_API virtual auto ExecuteBody() -> void;
 
 		auto Unlock(bool& bWakeWorker) noexcept -> void;
 
-		auto TryExecuteTask(FTaskScheduler& Host, bool bWorkerExecution) -> bool;
+		auto TryExecuteTask(bool bWorkerExecution) -> bool;
 
 		auto PinOwnerQueue() const -> std::shared_ptr<Private::FNamedTaskThread>;
 
@@ -173,17 +172,14 @@ namespace Durin
 
 		auto GetDebugName() const -> const char*;
 		auto GetTaskId() const -> uint64;
-		auto PinScheduler() const -> std::shared_ptr<FTaskScheduler>;
 		auto GetTarget() const -> Tasks::ETaskThread;
 		// Publication follows queue insertion and accounting, before a waiter may claim the body.
 		auto PublishNamedQueueEntry() -> void { bNamedQueuePublished.store(true, std::memory_order_release); }
 		auto GetNamedPriority() const -> ENamedTaskPriority { return NamedPriority; }
 
 	private:
-		friend class FTaskScheduler;
 		auto TryMarkRunning() -> bool;
-		auto Schedule(FTaskScheduler& Host, bool& bWakeWorker) -> void;
-		auto CheckRetractionAllowed(const FTaskBase* Root) const -> void;
+		auto Schedule(bool& bWakeWorker) -> void;
 		friend class Tasks::FTaskEvent;
 		using FPrerequisites = Private::TTaskPrerequisites<FTaskBase>;
 		template<typename R>
@@ -211,7 +207,7 @@ namespace Durin
 		}
 		CORE_API auto AccountSatisfiedPrerequisites(uint32 Satisfied) -> void;
 		CORE_API auto SetPipe(Tasks::FPipe& InPipe) -> void;
-		CORE_API auto Admit() -> void;
+		CORE_API auto Admit() noexcept -> void;
 		// The launch, body or event trigger lock keeps this node open during registration.
 		CORE_API auto TryAddPrerequisite(const TRefCountPtr<FTaskBase>& Prerequisite, FPrerequisites::FWriteBatch& Batch) -> bool;
 		static auto AddCompletionDependency(const TRefCountPtr<FTaskBase>& Parent,
@@ -225,11 +221,10 @@ namespace Durin
 		auto Close() noexcept -> void;
 		friend struct Private::FTaskRuntimeAccess;
 
-		static auto ExecuteDelivery(void* Context) -> void;
-		LowLevelTasks::FTask LowLevelTask{this, ExecuteDelivery, Tasks::ETaskPriority::Normal};
+		auto ExecuteDelivery() -> void;
+		LowLevelTasks::FTask LowLevelTask;
 		uint64 TaskId = 0;
 		std::string DebugName;
-		std::weak_ptr<FTaskScheduler> Scheduler;
 		Private::FEventCount StateChangeEvent;
 		// A named queue can also wake this event. Only task progress warrants retraction.
 		std::atomic<uint64> TaskProgress = 0;

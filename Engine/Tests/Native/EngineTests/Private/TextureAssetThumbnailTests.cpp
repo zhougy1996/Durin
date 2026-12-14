@@ -11,6 +11,7 @@
 #include "TextureEditorModule.h"
 #include "ContentBrowser/ContentBrowserContracts.h"
 #include "Misc/CoreDelegates.h"
+#include "Tasks/TaskScheduler.h"
 #include "VolumeTexturePreview.h"
 #include "Toolkits/AssetEditor.h"
 #include "Subsystems/AssetEditorSubsystem.h"
@@ -206,6 +207,7 @@ TEST(FTextureEditorPreExitDeathTest, RetiresImportActionsBeforeModuleShutdown)
 		EXPECT_FALSE(HasAction("texture.retry-import-save"));
 		EXPECT_TRUE(GetDefaultThumbnailManager().Find(DTexture2D::StaticClass()->GetQualifiedName().ToString()));
 		Harness.Shutdown();
+		ShutdownTaskSystem();
 		std::_Exit(testing::Test::HasFailure() ? 1 : 0);
 	}, testing::ExitedWithCode(0), "");
 }

@@ -615,47 +615,35 @@ namespace Durin
 
 	TEST_F(FRenderResourceLifecycleTests, ParallelForJoinsWorkerBodiesAndKeepsMainCommandsOrdered)
 	{
-		for (bool WithNestedCompletion : {false, true})
-		{
-			SCOPED_TRACE(WithNestedCompletion);
-			FThreadEvent WorkerStarted, WorkerFinished, LaterCommandFinished;
-			Tasks::FTaskEvent Nested("External nested completion");
-			std::vector<int> Order;
-			EnqueueRenderCommand("ParallelLoop", [&](FRHICommandListImmediate&) {
-				Order.push_back(1);
-				EnqueueRenderCommandDeferred("AfterParallelLoop", [&](FRHICommandListImmediate&) {
-					Order.push_back(4);
-					LaterCommandFinished.Trigger();
-				});
-				Tasks::ParallelFor("TwoChunks", 2, 1, [&](uint64) {
-					if (IsInRenderingThread())
-					{
-						EXPECT_TRUE(WorkerStarted.WaitFor(5));
-						return;
-					}
-					EXPECT_TRUE(IsInWorkerThread());
-					if (WithNestedCompletion) Tasks::AddNested(Nested);
-					auto Local = Tasks::Launch("LocalChunkDependency", [&] {
-						EXPECT_TRUE(IsInRenderingThread());
-						Order.push_back(2);
-						Nested.Trigger();
-					}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
-					WorkerStarted.Trigger();
-					EXPECT_TRUE(Local.Wait(5));
-					WorkerFinished.Trigger();
-				}, Tasks::EParallelForFlags::PumpRenderingThread);
-				EXPECT_TRUE(WorkerFinished.IsTriggered());
-				Order.push_back(3);
-				Nested.Trigger();
+		FThreadEvent WorkerStarted, WorkerFinished, LaterCommandFinished;
+		std::vector<int> Order;
+		EnqueueRenderCommand("ParallelLoop", [&](FRHICommandListImmediate&) {
+			Order.push_back(1);
+			EnqueueRenderCommandDeferred("AfterParallelLoop", [&](FRHICommandListImmediate&) {
+				Order.push_back(4);
+				LaterCommandFinished.Trigger();
 			});
-			if (!LaterCommandFinished.WaitFor(15))
-			{
-				ADD_FAILURE() << "ParallelFor did not release the render thread";
-				Nested.Trigger();
-			}
-			FlushRenderingCommands();
-			EXPECT_EQ(Order, (std::vector<int>{1, 2, 3, 4}));
-		}
+			Tasks::ParallelFor("TwoChunks", 2, 1, [&](uint64) {
+				if (IsInRenderingThread())
+				{
+					EXPECT_TRUE(WorkerStarted.WaitFor(5));
+					return;
+				}
+				EXPECT_TRUE(IsInWorkerThread());
+				auto Local = Tasks::Launch("LocalChunkDependency", [&] {
+					EXPECT_TRUE(IsInRenderingThread());
+					Order.push_back(2);
+				}, Tasks::ETaskPriority::Default, Tasks::EExtendedTaskPriority::RenderThreadNormalPriLocalQueue);
+				WorkerStarted.Trigger();
+				EXPECT_TRUE(Local.Wait(5));
+				WorkerFinished.Trigger();
+			}, Tasks::EParallelForFlags::PumpRenderingThread);
+			EXPECT_TRUE(WorkerFinished.IsTriggered());
+			Order.push_back(3);
+		});
+		EXPECT_TRUE(LaterCommandFinished.WaitFor(15));
+		FlushRenderingCommands();
+		EXPECT_EQ(Order, (std::vector<int>{1, 2, 3, 4}));
 	}
 
 	TEST_F(FRenderResourceLifecycleTests, NestedNamedWaitCanClaimItsTargetButCannotDriveTheQueue)
