@@ -76,7 +76,10 @@ namespace Durin
 				if (!(Options & EOptions::SkipRecacheStaticPermutations) && !Owner->IsDynamicInstance()
 					&& Owner->OwnsCookedShaderResource() && CanonicalizeMaterialShaderProperties(Owner->GetStaticProperties())
 						!= Owner->CompilationState.LastObservedShaderProperties)
-					Owner->RequestProgramCompile(&Objects);
+				{
+					Owner->CompilationState.AdvanceAuthoredRevision();
+					Owner->ScheduleMaterialEdit(&Objects);
+				}
 			}
 			Owner->PSOPrecacheOwner.Invalidate();
 			if (!++Owner->RenderChangeCount) ++Owner->RenderChangeCount;
@@ -94,7 +97,7 @@ namespace Durin
 		}
 	}
 
-	auto FMaterialUpdateContext::AddProxy(const DMaterialInterface& Owner, FMaterialRenderProxy& Proxy, const FMaterial* Resource) -> void
+	auto FMaterialUpdateContext::AddProxy(const DMaterialInterface& Owner, FMaterialRenderProxy& Proxy, const FMaterialResource* Resource) -> void
 	{
 		auto& Item = Publications.emplace_back();
 		Item.Proxy = FMaterialRenderProxyRef(&Proxy);
@@ -102,7 +105,7 @@ namespace Durin
 		{
 			Item.ShaderMap = Resource->GetGameThreadShaderMap();
 			Item.Collections = Resource->CollectionBindings;
-			Item.Properties = Owner.ResolveResourceProperties(*Resource);
+			Item.Properties = Resource->GetEffectiveProperties(Owner);
 			Item.Parameters = Owner.BuildMaterialRenderParameters(*Resource);
 		}
 		Item.Compiling = Resource && Resource->HasPendingPreparation();

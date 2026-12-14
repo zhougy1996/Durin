@@ -30,7 +30,7 @@ namespace Durin
 		{
 			if (CompileStatus.State == EMaterialCompileState::Running || CompileStatus.HasScheduledEdits())
 				return std::nullopt;
-			const auto Diagnostics = Resource ? std::span<const FMaterialProgramDiagnostic>(Resource->Diagnostics) : std::span<const FMaterialProgramDiagnostic>{};
+			const auto Diagnostics = Resource ? Resource->GetCompileDiagnostics() : std::span<const FMaterialProgramDiagnostic>{};
 			return std::unexpected(!Diagnostics.empty() && !Diagnostics.front().Message.empty()
 				? Diagnostics.front().Message
 				: "The material has no current compiled program.");

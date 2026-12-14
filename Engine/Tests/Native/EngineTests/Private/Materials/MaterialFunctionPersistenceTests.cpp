@@ -388,7 +388,7 @@ TEST_F(FMaterialFunctionDocumentTests, PreviewRequestsRetireOnGraphEditAndDocume
 	FAssetCompilingManager::Get().FinishAllCompilation();
 	EXPECT_FALSE(Preview);
 	EXPECT_FALSE(Resource->HasPendingPreparation());
-	EXPECT_EQ(Resource->Outcome, EMaterialCompileState::Canceled);
+	EXPECT_EQ(Resource->GetCompileStatus().State, EMaterialCompileState::Canceled);
 	EXPECT_EQ(Resource->GetGameThreadShaderMap(), Installed);
 }
 

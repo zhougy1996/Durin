@@ -34,6 +34,8 @@ namespace Durin::MaterialBuildPrivate
 			if (Captured == Collections.end() && (Source == EMaterialCollectionSource::RequestSnapshot || !ExpressionOwner)) return Fail("missing from compile request");
 			if (Captured != Collections.end() && !Layout.HasCompatibleSchema(*Captured)) return Fail("request schema differs from compiled shader map");
 			if (Source == EMaterialCollectionSource::RequestSnapshot) {
+				if (Captured->DefaultPayload.size() != Layout.UniformLayout.UniformPayloadSize)
+					return Fail("default payload size differs from compiled layout");
 				Bound.push_back(*Captured);
 				continue;
 			}

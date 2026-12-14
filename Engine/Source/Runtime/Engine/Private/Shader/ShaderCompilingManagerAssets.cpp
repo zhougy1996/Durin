@@ -1,6 +1,7 @@
 #include "Shader/ShaderCompilingManager.h"
 #include "Tasks/TaskScheduler.h"
 #include "Materials/MaterialShaderReload.h"
+#include "Materials/MaterialTranslatedProgram.h"
 #include "Materials/MaterialCompileTypes.h"
 #include "Asset/AssetCompilationNotifications.h"
 #include "Asset/Asset.h"
@@ -9,7 +10,7 @@
 #include "Materials/MaterialUpdateContext.h"
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialShaderMap.h"
-#include "Materials/MaterialPreparationQueue.h"
+#include "Materials/MaterialEditCompileQueue.h"
 #include "Shader/ShaderMapPreparation.h"
 #include "DObject/DObjectArray.h"
 #include "DObject/ObjectLifecycle.h"
@@ -18,21 +19,10 @@
 
 namespace Durin
 {
-	using MaterialBuildPrivate::FMaterialProgramCompileHandle;
-
 	namespace
 	{
 		std::atomic<EMaterialShaderReloadScope> GPendingShaderReloadScope = EMaterialShaderReloadScope::None;
 		auto CheckMaterialCompileGameThread() -> void { if (GIsGameThreadIdInitialized) CheckGameThread(); }
-	}
-	namespace Private
-	{
-		auto GetMaterialPreparationQueue() -> FMaterialPreparationQueue&
-		{
-			CheckMaterialCompileGameThread();
-			static FMaterialPreparationQueue Queue;
-			return Queue;
-		}
 	}
 
 	auto NotifyMaterialShaderReload(EMaterialShaderReloadScope Scope) -> void
@@ -54,22 +44,17 @@ namespace Durin
 			+ Private::GetMaterialEditCompileQueue().Num()
 			+ GetNumRemainingShaderJobs() + GetNumRemainingMaterialShaderMaps();
 	}
-	auto FShaderCompilingManager::FinishResourceCompilation(const std::shared_ptr<FMaterialResource>& Resource) -> void
+	auto FShaderCompilingManager::FinishResourceCompilation(const std::shared_ptr<const FMaterial>& Resource) -> void
 	{
 		std::vector<FWeakObjectPtr> CompiledAssets;
-		while (const auto Association = Resource->Compilation.lock())
+		while (const auto Id = Resource->GetGameThreadCompilingShaderMapId())
 		{
-			FMaterialProgramCompileHandle Producer;
-			{
-				std::lock_guard Lock(MaterialMutex);
-				const auto Entry = MaterialRequests.find(Resource);
-				if (Entry != MaterialRequests.end() && Entry->second.Association == Association) Producer = Entry->second.Request;
-			}
-			if (Producer) { PrioritizeCompilation(Producer); FinishCompilation(Producer); }
+			FinishCompilation(Id);
 			ProcessMaterialResults(
-				std::numeric_limits<uint32>::max(), {}, CompiledAssets, Resource);
+				std::numeric_limits<uint32>::max(), {}, CompiledAssets, Resource.get());
 		}
-		AssetPrivate::PublishCompiledAssets(FName("Durin.Shader"), std::move(CompiledAssets));
+		CleanupFinishedShaderMaps();
+		if (!CompiledAssets.empty()) AssetPrivate::PublishCompiledAssets(FName("Durin.Shader"), std::move(CompiledAssets));
 	}
 
 	auto FShaderCompilingManager::FinishCompilationForObjects(std::span<DObject* const> Objects) -> void
@@ -78,14 +63,9 @@ namespace Durin
 			if (auto* Material = Cast<DMaterialInterface>(Object); IsValid(Material))
 			{
 				if (Material->GetMaterialCompileStatus().HasScheduledEdits())
-					Private::FMaterialCompilationLifecycle::RequestCurrent(*Material);
+					RequestMaterialRecompile(*Material);
 				const auto Resources = Material->CompilationState.Resources;
-				for (const auto& Resource : Resources)
-				{
-					if (!Resource->HasPendingPreparation() && (!Resource->bRequested
-						|| Material->CompilationState.SubmittedRevision != Material->CompilationState.AuthoredRevision)) continue;
-					Resource->BeginCacheShaders(EMaterialShaderPrecompileMode::Synchronous);
-				}
+				for (const auto& Resource : Resources) Resource->FinishCompilation();
 			}
 	}
 
@@ -96,15 +76,13 @@ namespace Durin
 		for (DObject* Object : Objects)
 			if (auto* Material = Cast<DMaterialInterface>(Object); IsValid(Material))
 			{
-				Private::FMaterialCompilationLifecycle::MarkCanceled(*Material);
+				Material->CancelResourceCompilation();
 			}
 	}
 	auto FShaderCompilingManager::ProcessAsyncTasks(const FAssetCompileProcessParams& Params) -> void
 	{
 		CheckMaterialCompileGameThread();
 		if (Params.Deadline && std::chrono::steady_clock::now() >= *Params.Deadline) return;
-		PollMaterialCancellation();
-		CleanupFinishedShaderMaps();
 		const auto Scope = GPendingShaderReloadScope.exchange(
 			EMaterialShaderReloadScope::None, std::memory_order_acq_rel);
 		if (Scope == EMaterialShaderReloadScope::Changed)
@@ -113,13 +91,14 @@ namespace Durin
 			FObjectCacheContext Cache(Updates);
 			for (auto& Weak : MaterialReload::TakeAffected())
 				if (auto Resource = Weak.lock())
-					if (auto* Material = Cast<DMaterialInterface>(Resource->Material.Get()); IsValid(Material))
+					if (auto* Material = Resource->GetMaterialInterface(); IsValid(Material))
 						Material->ReloadResourceShaders(Resource, Scope, Cache);
 		}
 		else if (Scope == EMaterialShaderReloadScope::All)
 		{
 			FMaterialUpdateContext Updates(FMaterialUpdateContext::EOptions::SkipRecacheStaticPermutations);
 			FObjectCacheContext Cache(Updates);
+			ClearMaterialShaderMapLayouts();
 			MaterialReload::TakeAffected();
 			for (auto* Material : GDObjectArray.GetObjectsOfClass<DMaterialInterface>(EObjectQueryScope::LiveOnly))
 			{
@@ -136,19 +115,16 @@ namespace Durin
 		}
 
 		std::vector<FWeakObjectPtr> CompiledAssets;
-		if (!Params.Deadline || std::chrono::steady_clock::now() < *Params.Deadline)
-			Private::GetMaterialPreparationQueue().Process(Private::MaterialPreparationMaxChecks, [&](FWeakObjectPtr Owner) {
-				auto* Material = Cast<DMaterialInterface>(Owner.Get());
-				return IsValid(Material) && Material->PumpResourcePreparations({.Deadline = Params.Deadline});
-			});
 		ProcessMaterialResults(Params.Deadline ? 64u : std::numeric_limits<uint32>::max(), Params.Deadline, CompiledAssets);
+		CleanupFinishedShaderMaps();
 		if (!Params.Deadline || std::chrono::steady_clock::now() < *Params.Deadline)
-			Private::GetMaterialEditCompileQueue().Process(Private::MaterialPreparationMaxChecks, [&](FWeakObjectPtr Owner) {
+			Private::GetMaterialEditCompileQueue().Process(Private::FMaterialEditCompileQueue::MaxChecks, [&](FWeakObjectPtr Owner) {
 				auto* Material = Cast<DMaterialInterface>(Owner.Get());
 				if (!IsValid(Material)) return false;
 				if (Params.Deadline && std::chrono::steady_clock::now() >= *Params.Deadline) return true;
-				if (IsAcceptingMaterialRequests()) Private::FMaterialCompilationLifecycle::SubmitScheduledEdit(*Material);
-				else Material->CompilationState.EditCompileDeadline.reset();
+				auto& Deadline = Material->CompilationState.EditCompileDeadline;
+				if (!IsAcceptingMaterialRequests()) Deadline.reset();
+				else if (Deadline && std::chrono::steady_clock::now() >= *Deadline) RequestMaterialRecompile(*Material);
 				return Material->GetMaterialCompileStatus().HasScheduledEdits();
 			});
 		AssetPrivate::PublishCompiledAssets(FName("Durin.Shader"), std::move(CompiledAssets));
@@ -156,7 +132,6 @@ namespace Durin
 	auto FShaderCompilingManager::FinishAllCompilation() -> void
 	{
 		for (;;) {
-			RaiseMaterialPriority();
 			FinishMaterialCompilation();
 			FinishShaderJobs();
 			ProcessAsyncTasks({});
@@ -173,26 +148,29 @@ namespace Durin
 			return false;
 		});
 		if (GetNumRemainingAssets() != 0) FinishAllCompilation();
-		auto& Resources = Private::GetMaterialPreparationQueue();
-		Resources.Process(Resources.Num(), [](FWeakObjectPtr Owner) {
-			if (auto* Material = Cast<DMaterialInterface>(Owner.Get()); IsValid(Material))
-				Private::FMaterialCompilationLifecycle::MarkCanceled(*Material);
-			return false;
-		});
 		CancelAllCompilation();
 		FinishMaterialCompilation();
 		FinishShaderJobs();
 		{
 			std::lock_guard Lock(MaterialMutex);
 			MaterialStatistics.CanceledRequests += OutstandingMaterialConsumers;
-			InFlightMaterialRequests.clear();
-			for (const auto& [Resource, Association] : MaterialRequests)
+#if DURIN_WITH_EDITOR
+			for (auto& [Id, Compilation] : CompilingShaderMaps)
 			{
-				Resource->Compilation.reset();
-				Resource->Outcome = EMaterialCompileState::Canceled;
+				for (const auto& Resource : Compilation->CompilingMaterialDependencies)
+				{
+					Resource->GameThreadCompilingShaderMapId = 0;
+					Resource->PendingShaderMapLayout.reset();
+					Resource->GraphCapture.reset();
+					Resource->Outcome = EMaterialCompileState::Canceled;
+				}
+				Compilation->CompilingMaterialDependencies.clear();
 			}
-			MaterialRequests.clear(); MaterialResults.clear(); OutstandingMaterialConsumers = 0;
+#endif
+			ShaderMapsToUpdate.clear();
+			OutstandingMaterialConsumers = 0;
 		}
+		CleanupFinishedShaderMaps();
 		FMaterialShaderMap::ClearCache();
 		ClearShaderMapPreparations();
 	}

@@ -3,5 +3,5 @@
 
 namespace Durin::MaterialBuildPrivate
 {
-	auto HashMaterialInput(const MIR::FCompilerInput& Input, const FMaterialShaderEntrySet& Entries) -> FXxHash128;
+	auto HashMaterialInput(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment, const FMaterialShaderEntrySet& Entries) -> FXxHash128;
 }

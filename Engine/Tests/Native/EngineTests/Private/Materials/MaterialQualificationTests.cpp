@@ -1,3 +1,4 @@
+#include "../../../MaterialTestCompilation.h"
 #include "MaterialGraph.h"
 #include "MaterialFunctionTestSupport.h"
 #include "Materials/MaterialExpressionArithmetic.h"
@@ -193,14 +194,25 @@ TEST_F(FMaterialQualificationTests, StagedBuildWorkloadBaseline)
 					auto Translation = MaterialBuildPrivate::TranslateMaterialInput(Captured.Snapshot->Input);
 					const auto TranslationUs = Micros(TranslationBegin);
 					ASSERT_TRUE(Translation);
-					auto Output = FShaderCompilingManager::Get().CompileGeneratedSync(MakeMaterialShaderCompileRequest(Translation));
-					ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
-					auto Candidate = MaterialBuildPrivate::FinalizeMaterialShaderMap(std::move(Translation), std::move(Output));
-					ASSERT_TRUE(Candidate);
+					auto Jobs = PrepareMaterialShaderJobs(Translation, nullptr);
+					ASSERT_TRUE(Jobs);
+					ASSERT_EQ(Jobs->size(), Translation.Entries.size());
+					ASSERT_FALSE(Jobs->empty());
+					for (auto& Job : *Jobs)
+					{
+						auto Stage = FShaderCompilingManager::Get().CompileGeneratedSync(Job.Request);
+						ASSERT_TRUE(Stage) << FormatShaderCompilerErrors(Stage.Errors);
+						ASSERT_EQ(Stage.CompiledShaders.size(), 1u);
+						static_cast<FShaderCode&>(*Job.MaterialStage) = std::move(Stage.CompiledShaders.front());
+					}
+					FMaterialShaderMap Candidate;
+					std::vector<FMaterialProgramDiagnostic> Diagnostics;
+					ASSERT_EQ(Candidate.ProcessCompilationResults(std::move(Translation), {.Status = EShaderBuildStatus::Ok}, Diagnostics),
+						EMaterialProgramStatus::Ok) << FormatMaterialProgramDiagnostics(Diagnostics);
 					const auto TotalUs = Micros(Begin);
 					const auto After = GetShaderBuildStats();
 					if (Mode > 0 || Consumer > 0) EXPECT_EQ(After.Compilations, Before.Compilations);
-					else EXPECT_EQ(After.Compilations, Before.Compilations + 1);
+					else EXPECT_EQ(After.Compilations, Before.Compilations + Jobs->size());
 					const auto Row = std::format("{},{},{},{},{},{},{},{},{},{},{},{}\n", Workload, Sample, Mode, Consumer,
 						CaptureUs, TranslationUs, After.ProducerMicroseconds - Before.ProducerMicroseconds,
 						After.CacheMicroseconds - Before.CacheMicroseconds, TotalUs, After.Compilations - Before.Compilations,
@@ -245,21 +257,18 @@ TEST_F(FMaterialQualificationTests, ParallelProgramCompilationWorkloads)
 				ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input->Environment)); Inputs.push_back(std::move(Input));
 			}
 			const auto Before = GetShaderBuildStats(); const auto Begin = std::chrono::steady_clock::now();
-			std::vector<FMaterialProgramCompileHandle> Handles;
-			std::vector<FMaterialCompilerResult> Results(Count);
-			for (uint32 Index = 0; Index < Count; ++Index) {
-				auto Compile = FShaderCompilingManager::Get().CompileMaterial(Inputs[Index], {}, [&, Index](auto Result) { Results[Index] = std::move(Result); });
-				ASSERT_TRUE(Compile); Handles.push_back(std::move(*Compile));
-			}
-			for (const auto& Handle : Handles) Manager.FinishCompilation(Handle);
+			std::vector<std::shared_ptr<FMaterialResource>> Resources;
+			for (const auto& Input : Inputs)
+				Resources.push_back(FMaterialProxyTestAccess::SubmitForCook(*Input, PrepareMaterialProgram(*Input).Identity));
+			for (const auto& Resource : Resources) Resource->FinishCompilation();
 			const auto Us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count();
-			for (const auto& Result : Results) ASSERT_TRUE(Result);
-			const auto After = GetShaderBuildStats(); const auto Peaks = FShaderCompilingManager::Get().GetPeakJobStats();
+			for (const auto& Resource : Resources) ASSERT_TRUE(Resource->GetGameThreadShaderMap());
+			const auto After = GetShaderBuildStats(); const auto Peaks = Manager.GetPeakJobStats();
 			if (Workload == 0) EXPECT_EQ(After.Compilations - Before.Compilations, GetDefaultMaterialShaderEntries().size());
 			if (Workload == 2)
 			{
 				// Only the roughness constant changed since the preceding workload.
-				const auto& Entries = Results.front().GetShaderMap().GetCompilationOutput().Entries;
+				const auto& Entries = Resources.front()->GetGameThreadShaderMap()->GetCompilationOutput().Entries;
 				const auto Roughness = FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Roughness);
 				const size_t Changed = std::ranges::count_if(Entries, [&](const auto& Entry) {
 					return std::ranges::contains(Entry.Requirements.AttributeIDs, Roughness);
@@ -324,7 +333,6 @@ static void MeasurePublicationWorkloads(bool Async)
 					const auto Submission = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count();
 					if (Async) FAssetCompilingManager::Get().FinishCompilationForObject(*Owners[Consumer]);
 					ASSERT_TRUE(Owners[Consumer]->GetMaterialCompileStatus().IsCurrent());
-					ASSERT_TRUE(Owners[Consumer]->GetGameThreadShaderMap());
 					const auto Duration = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Begin).count();
 					const auto After = GetShaderBuildStats();
 					const auto TranslationAfter = MaterialBuildPrivate::GetTranslationStats();
@@ -334,7 +342,13 @@ static void MeasurePublicationWorkloads(bool Async)
 						After.Compilations - Before.Compilations, After.DdcHits - Before.DdcHits, After.MemoryHits - Before.MemoryHits, TranslationAfter.Producers - TranslationBefore.Producers, TranslationAfter.ProducerMicroseconds - TranslationBefore.ProducerMicroseconds, After.ProducerMicroseconds - Before.ProducerMicroseconds, After.CacheMicroseconds - Before.CacheMicroseconds, TranslationAfter.GameThreadProducers - TranslationBefore.GameThreadProducers);
 					Csv += Row; std::printf("[%s] %s", Label, Row.c_str());
 					if (Mode > 0 || Consumer > 0) EXPECT_EQ(After.Compilations, Before.Compilations);
-					if (Consumer > 0) EXPECT_EQ(TranslationAfter.Producers, TranslationBefore.Producers);
+					if (Consumer > 0)
+					{
+						// Explicit requests compile local resources. Rendering may inherit the uncompiled parent.
+						EXPECT_EQ(Owners[Consumer]->GetMaterialCompileDebugInfo().CompiledIdentity,
+							Owners.front()->GetMaterialCompileDebugInfo().CompiledIdentity);
+						EXPECT_EQ(TranslationAfter.Producers, TranslationBefore.Producers);
+					}
 					if (Async) { EXPECT_EQ(TranslationAfter.GameThreadProducers, TranslationBefore.GameThreadProducers); }
 				}
 				for (auto* Owner : Owners) if (Owner != Material) MarkAsGarbage(Owner);
@@ -650,7 +664,7 @@ TEST_F(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 		ASSERT_TRUE(MIR::FGraphBuilder::ValidateSurface(Expressions, Graph.Outputs));
 		FMaterialCompilerEnvironment BaseEnvironment;
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(BaseEnvironment));
-		std::vector<FMaterialCompilerResult> Programs;
+		std::vector<std::shared_ptr<const FMaterialShaderMap>> Programs;
 		uint64 MaximumCanonicalBytes = 0, MaximumGeneratedBytes = 0;
 		for (const auto QualityLevel : {EMaterialQualityLevel::Low,
 			EMaterialQualityLevel::High})
@@ -661,7 +675,7 @@ TEST_F(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 					.FeatureLevel = FeatureLevel, .StaticBools = StaticBools});
 				auto Built = Builder.FinishSurface(Graph.Outputs);
 				ASSERT_TRUE(Built);
-				MIR::FCompilerInput Input{.IR = std::move(Built.IR)};
+				MIR::FCompilerInput Input{{.IR = std::move(Built.IR)}};
 				Input.Environment = BaseEnvironment;
 				Input.Environment.Quality = QualityLevel;
 				Input.Environment.FeatureLevel = FeatureLevel;
@@ -670,16 +684,16 @@ TEST_F(FMaterialQualificationTests, BoundedStaticSelectorVariantGrowth)
 				ASSERT_TRUE(Normalized);
 				MaximumCanonicalBytes = std::max<uint64>(MaximumCanonicalBytes,
 					Normalized.CanonicalBytes.size());
-				auto Program = MIR::Compile(Input);
+				auto Program = Testing::CompileMaterial(Input);
 				ASSERT_TRUE(Program);
 				MaximumGeneratedBytes = std::max<uint64>(MaximumGeneratedBytes,
-					Durin::GenerateMaterialProgramSlang(Program.GetShaderMap()).Source.size());
+					Durin::GenerateMaterialProgramSlang(*Program).Source.size());
 				Programs.push_back(std::move(Program));
 			}
 		std::unordered_set<FMaterialShaderMapId> Identities;
 		for (const auto& Program : Programs)
 		{
-			Identities.insert(Program.GetShaderMap().ShaderMapId);
+			Identities.insert(Program->ShaderMapId);
 		}
 		EXPECT_EQ(Programs.size(), MaterialSupportedConfigurationCount);
 		EXPECT_LE(Identities.size(), Programs.size());

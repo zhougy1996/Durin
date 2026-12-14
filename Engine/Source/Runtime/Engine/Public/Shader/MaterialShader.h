@@ -301,7 +301,7 @@ namespace Durin
 	struct FMeshMaterialShaderMapCompileInput
 	{
 		FMeshMaterialShaderMapIdentity Identity;
-		std::string Target;
+		FShaderTargetIdentity Target;
 		const FVertexFactoryType* VertexFactoryType = nullptr;
 		uint32 MeshPassKey = 0;
 		uint32 MeshPermutationId = 0;

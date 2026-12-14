@@ -1,3 +1,4 @@
+#include "../../MaterialTestCompilation.h"
 #include "PreDisplayReadbackTestSupport.h"
 #include "RHITransition.h"
 #include "ShaderCore.h"
@@ -7715,8 +7716,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, PostProcessMaterialsRunBeforeDispl
 				}
 			}
 			auto& Root=Input.IR.GetAttribute(EMaterialProperty::MP_EmissiveColor); Root.bExpression=true; Root.ExpressionIndex=Color;
-			const auto Compiled=MIR::Compile(Input); ASSERT_TRUE(Compiled) << FormatMaterialProgramDiagnostics(Compiled.Diagnostics);
-			Programs[Mode] = Compiled.ShaderMap;
+			const auto Compiled=Testing::CompileMaterial(Input); ASSERT_TRUE(Compiled);
+			Programs[Mode] = Compiled;
 			EXPECT_FALSE(Programs[Mode]->GetCompilationOutput().Entries[0].Mesh);
 		}
 		TStrongObjectPtr<DMaterial> Material(NewObject<DMaterial>());

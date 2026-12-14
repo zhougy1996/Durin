@@ -249,7 +249,7 @@ namespace Durin
 		if (bShaderChanged)
 		{
 			AdvanceAuthoredRevision(&Context);
-			Private::FMaterialCompilationLifecycle::ScheduleEdit(*this, &Context);
+			ScheduleMaterialEdit(&Context);
 		}
 		MarkPackageDirty();
 		auto DirtyFlags = bShaderChanged ? EMaterialRenderDirtyFlags::ShaderMap : EMaterialRenderDirtyFlags::DynamicParameters;

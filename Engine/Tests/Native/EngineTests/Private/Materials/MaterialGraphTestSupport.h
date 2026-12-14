@@ -136,7 +136,7 @@ namespace
 	{
 		FMaterialCompilerEnvironment Environment;
 		Environment.CompilerIdentity = "material-graph-operations-test";
-		Environment.Target = "vulkan-spirv-1.5";
+		Environment.Target = Durin::VulkanShaderTarget;
 		auto Capture = SnapshotMaterialCompilerInput(Material, Environment);
 		if (!Capture) return {.Diagnostics = std::move(Capture.Diagnostics)};
 		return PrepareMaterialProgram(Capture.Snapshot->Input);

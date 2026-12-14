@@ -255,28 +255,13 @@ namespace Durin
 		return Options;
 	}
 
-	auto MakeMaterialShaderCompileOptions(FShaderTargetIdentity Target, const FMaterialStaticProperties& Properties) -> FShaderCompileOptions
-	{
-		auto Options = MakeMaterialShaderMacroOptions(Target, Properties);
-		auto OrderedEntries = GetDefaultMaterialShaderEntries();
-		std::ranges::sort(OrderedEntries);
-		for (const auto& Name : OrderedEntries)
-		{
-			const auto& Entry = *FindMaterialShaderEntry(Name.ShaderType);
-			if (!std::ranges::contains(Options.EntryPoints, std::string(Entry.Name))) {
-				Options.EntryPoints.emplace_back(Entry.Name.data()); Options.Frequencies.push_back(Entry.Frequency);
-			}
-		}
-		return Options;
-	}
-
-	static auto GetMaterialShaderSourceRoots(const FMaterialShaderEntryDescriptor* Entry = nullptr) -> std::vector<std::string>
+	static auto GetMaterialShaderSourceRoots(const FMaterialShaderEntryDescriptor* Entry = nullptr, const FVertexFactoryType* Factory = nullptr) -> std::vector<std::string>
 	{
 		std::set<std::string> ExtraRoots;
 		const auto AddEntry = [&](const FMaterialShaderEntryDescriptor& D) {
 			if (!D.PassSource.empty()) ExtraRoots.insert("/Engine/" + std::string(D.PassSource));
 			if (!D.VertexFactory) return;
-			const auto& VF = D.VertexFactory()->GetShaderDescription();
+			const auto& VF = (Factory ? Factory : D.VertexFactory())->GetShaderDescription();
 			for (const auto ModuleName : VF.ShaderModules) {
 				std::string Module(ModuleName); std::ranges::replace(Module, '.', '/');
 				ExtraRoots.insert("/Engine/" + Module);
@@ -290,71 +275,55 @@ namespace Durin
 		return {ExtraRoots.begin(), ExtraRoots.end()};
 	}
 
-	static auto ResolveMaterialGraphRoots(FResolvedMaterialShaders& Selection, const FMaterialStaticProperties& Properties,
-		const FMaterialCompilerEnvironment& Environment, EMaterialDomain Domain) -> void;
-	static auto ValidateMaterialCompilerEnvironment(const MIR::FCompilerInput& Input) -> std::string;
+	static auto ValidateMaterialCompilerEnvironment(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment) -> std::string;
 
-	static auto CaptureShaderContracts(FResolvedMaterialShaders& Selection, const FMaterialStaticProperties& Properties,
-		const FMaterialCompilerEnvironment& Environment, EMaterialDomain Domain) -> void;
+	// Only permutation inputs belong here. File hashes are specific to a compilation.
+	using FLayoutKey = std::tuple<FMaterialStaticProperties, FShaderTargetIdentity, ERHIFeatureLevel,
+		EMaterialQualityLevel, EMaterialDomain, bool>;
+	static std::mutex LayoutMutex;
+	static std::vector<std::pair<FLayoutKey, FMaterialShaderMapLayoutPtr>> Layouts;
 
-	static auto BindShaderDependencies(FResolvedMaterialShaders& Selection, const FMaterialCompilerEnvironment& Environment) -> void
+	auto ClearMaterialShaderMapLayouts() -> void
 	{
-		// A material-specific environment already contains only its selected roots.
-		// Detached callers may supply the entire registry inventory plus explicit roots.
-		std::optional<std::set<std::string>> UnselectedRoots;
-		auto Dependencies = Environment.Dependencies;
-		std::ranges::sort(Dependencies, {}, &FMaterialCompilerDependency::VirtualPath);
-		for (const auto& Root : Dependencies)
-		{
-			const bool Common = Root.VirtualPath == MaterialEnvironmentPath;
-			bool Used = false;
-			for (auto& [Name, Entry] : Selection.Entries)
-			{
-				if (!Common && !std::ranges::binary_search(Entry.SourceRoots, Root.VirtualPath)) continue;
-				Entry.SourceTrees.push_back(Selection.Dependencies.size());
-				Used = true;
-			}
-			if (Used || Common) Selection.SourceTrees.push_back(Selection.Dependencies.size());
-			else
-			{
-				if (!UnselectedRoots)
-				{
-					UnselectedRoots.emplace();
-					for (const auto& Descriptor : GetMaterialShaderEntries())
-						if (!std::ranges::contains(Selection.Names, Descriptor.ShaderType, &FMaterialShaderVariant::ShaderType))
-							for (auto& Path : GetMaterialShaderSourceRoots(&Descriptor)) UnselectedRoots->insert(std::move(Path));
-				}
-				if (UnselectedRoots->contains(Root.VirtualPath)) continue;
-			}
-			if (!Used) Selection.ExplicitDependencies.push_back(Selection.Dependencies.size());
-			Selection.Dependencies.push_back(Root);
-		}
+		std::lock_guard Lock(LayoutMutex);
+		Layouts.clear();
 	}
 
-	auto ResolveMaterialShaders(const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment,
-		EMaterialDomain Domain) -> FMaterialShaderSelection
+	auto AcquireMaterialShaderMapLayout(const FMaterialStaticProperties& Properties, const FMaterialCompilerEnvironment& Environment,
+		EMaterialDomain Domain) -> FMaterialShaderMapLayoutPtr
 	{
-		auto Result = std::make_shared<FResolvedMaterialShaders>();
-		CaptureShaderContracts(*Result, Properties, Environment, Domain);
-		const auto Target = Environment.Target == "metal-library-1" ? MetalLibraryShaderTarget
-			: Environment.Target.starts_with("metal") ? MetalShaderTarget : VulkanShaderTarget;
-		Result->ManifestOptions = MakeMaterialShaderCompileOptions(Target, {.OpacityMaskThreshold = 0.5f});
-		BindShaderDependencies(*Result, Environment);
-		return Result;
+		const auto Canonical = CanonicalizeMaterialShaderProperties(Properties);
+		const FLayoutKey Key{Canonical, Environment.Target, Environment.FeatureLevel, Environment.Quality, Domain, Environment.bIncludeEditorPasses};
+		std::lock_guard Lock(LayoutMutex);
+		for (const auto& [Existing, Layout] : Layouts)
+			if (Existing == Key) return Layout;
+		auto Layout = std::make_shared<FMaterialShaderMapLayout>(Canonical, Environment, Domain);
+		// Animated mask thresholds and refraction bias can produce arbitrarily many keys.
+		if (Layouts.size() == 256) Layouts.erase(Layouts.begin());
+		Layouts.emplace_back(Key, Layout);
+		return Layout;
 	}
 
-	static constexpr std::string_view GMaterialCompilerEnvironmentPath = "/Engine/MaterialCompilerEnvironment";
+	// Detached inputs can supply the registry inventory plus explicit dependencies.
+	auto FMaterialShaderMapLayout::SelectDependencies(FMaterialCompilerEnvironment& Environment) const -> void
+	{
+		const auto Inventory = GetMaterialShaderSourceRoots();
+		std::erase_if(Environment.Dependencies, [&](const auto& Root) {
+			return !SourceRoots.contains(Root.VirtualPath) && std::ranges::binary_search(Inventory, Root.VirtualPath);
+		});
+		std::ranges::sort(Environment.Dependencies, {}, &FMaterialCompilerDependency::VirtualPath);
+	}
 
 	auto StartMaterialCompilerEnvironmentWarmup() -> void
 	{
 		if (auto* ShaderBuild = IShaderBuildModule::Get())
-			ShaderBuild->StartSourceTreeWarmup(GMaterialCompilerEnvironmentPath,
+			ShaderBuild->StartSourceTreeWarmup(MaterialEnvironmentPath,
 				MakeMaterialShaderMacroOptions(FShaderCompileOptions{}.Target, {.OpacityMaskThreshold = 0.5f}));
 	}
 
 	static auto BuildCompilerEnvironment(FMaterialCompilerEnvironment& OutEnvironment, std::optional<FShaderTargetIdentity> Target,
 		const FMaterialStaticProperties* Properties, EMaterialDomain Domain, const FMaterialCompilationConfiguration* Configuration,
-		bool IncludeEditor, FMaterialShaderSelection* Selection = nullptr, const DMaterialInterface* Material = nullptr) -> std::expected<void, std::string>
+		bool IncludeEditor, FMaterialShaderMapLayoutPtr* Selection = nullptr, const DMaterialInterface* Material = nullptr) -> std::expected<void, std::string>
 	{
 		FShaderCompileOptions Options;
 		const auto SelectedTarget = Target.value_or(Options.Target);
@@ -364,16 +333,15 @@ namespace Durin
 			: nullptr;
 		if (!Resolved || (Resolved->GetShaderTarget() != SelectedTarget && Resolved->GetCookedShaderTarget() != SelectedTarget)) return std::unexpected("Material shader target is unsupported.");
 #endif
-		const bool bMetal = IsMetalShaderTarget(SelectedTarget);
+		if (GetMaterialTargetLabel(SelectedTarget).empty()) return std::unexpected("Unsupported material target profile.");
 		Options = MakeMaterialShaderCompileOptions(SelectedTarget, {.OpacityMaskThreshold = 0.5f});
 		auto* ShaderBuild = IShaderBuildModule::Get();
 		if (!ShaderBuild) return std::unexpected("ShaderBuild module is unavailable.");
-		auto BaseTree = ShaderBuild->BuildSourceTree(GMaterialCompilerEnvironmentPath, Options);
+		auto BaseTree = ShaderBuild->BuildSourceTree(MaterialEnvironmentPath, Options);
 		if (!BaseTree) return std::unexpected(std::move(BaseTree.error()));
 
 		FMaterialCompilerEnvironment Environment;
-		Environment.Target = SelectedTarget == MetalLibraryShaderTarget ? "metal-library-1"
-			: bMetal ? "metal-msl-2.0" : "vulkan-spirv-1.5";
+		Environment.Target = SelectedTarget;
 		if (const auto* Capabilities = !Target && GDynamicRHI ? GDynamicRHI->RHIGetCapabilities() : nullptr)
 		{
 			Environment.FeatureLevel = Capabilities->FeatureLevel;
@@ -401,20 +369,14 @@ namespace Durin
 		Environment.bIncludeEditorPasses = IncludeEditor;
 		const auto& Base = **BaseTree;
 		Environment.Dependencies.push_back({Base.Fingerprint.VirtualPath, Base.Fingerprint.ContentHash});
-		std::set<std::string> ExtraRoots;
-		auto ResolvedShaders = Selection ? std::make_shared<FResolvedMaterialShaders>() : nullptr;
-		if (ResolvedShaders)
-		{
-			CaptureShaderContracts(*ResolvedShaders, *Properties, Environment, Domain);
-			for (const auto& [Name, Entry] : ResolvedShaders->Entries)
-				ExtraRoots.insert(Entry.SourceRoots.begin(), Entry.SourceRoots.end());
-		}
-		else
+		if (Selection) *Selection = AcquireMaterialShaderMapLayout(*Properties, Environment, Domain);
+		std::set<std::string> Inventory;
+		if (!Selection)
 		{
 			const auto Roots = GetMaterialShaderSourceRoots();
-			ExtraRoots.insert(Roots.begin(), Roots.end());
+			Inventory.insert(Roots.begin(), Roots.end());
 		}
-		for (const auto& Root : ExtraRoots) {
+		for (const auto& Root : Selection ? (*Selection)->SourceRoots : Inventory) {
 			if (std::ranges::binary_search(Base.DependencyPaths, Root)) continue;
 			FShaderSourceDependencyFingerprint Extra;
 			if (auto R = ShaderBuild->BuildSourceTreeFingerprint(Root, Options, Extra); !R) return std::unexpected(R.error());
@@ -424,12 +386,6 @@ namespace Durin
 		if (Material)
 			if (auto Result = ResolveMaterialExpressionDependencies(*Material, Environment); !Result) return Result;
 		std::ranges::sort(Environment.Dependencies, {}, &FMaterialCompilerDependency::VirtualPath);
-		if (ResolvedShaders)
-		{
-			ResolvedShaders->ManifestOptions = std::move(Options);
-			BindShaderDependencies(*ResolvedShaders, Environment);
-			*Selection = std::move(ResolvedShaders);
-		}
 		OutEnvironment = std::move(Environment);
 		return {};
 	}
@@ -441,21 +397,25 @@ namespace Durin
 		return BuildCompilerEnvironment(OutEnvironment, Target, nullptr, EMaterialDomain::Surface, {}, true);
 	}
 
-	auto BuildMaterialCompilerEnvironment(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
-		const FMaterialCompilationConfiguration& Configuration, FMaterialShaderSelection& Selection, std::optional<FShaderTargetIdentity> CookTarget) -> std::expected<void, std::string>
+	auto BuildMaterialShaderMapId(FMaterialCompilerEnvironment& OutEnvironment, const DMaterialInterface& Material,
+		const FMaterialCompilationConfiguration& Configuration, FMaterialShaderMapLayoutPtr& Selection, std::optional<FShaderTargetIdentity> CookTarget,
+		FXxHash128* GraphKey) -> std::expected<FMaterialShaderMapId, std::string>
 	{
 		FResolvedMaterialProperties Resolved;
-		if (auto Result = ResolveMaterialProperties(Material, Resolved); !Result) return Result;
+		if (auto Result = ResolveMaterialProperties(Material, Resolved); !Result) return std::unexpected(Result.error());
 		const auto* Root = Cast<DMaterial>(ResolveObjectKey(Resolved.Root));
 		if (!Root) return std::unexpected("Material compiler root is unavailable.");
-		return BuildCompilerEnvironment(OutEnvironment, CookTarget, &Resolved.Properties, Root->GetDomain(),
-			&Configuration, !CookTarget, &Selection, &Material);
+		if (auto Result = BuildCompilerEnvironment(OutEnvironment, CookTarget, &Resolved.Properties, Root->GetDomain(),
+			&Configuration, !CookTarget, &Selection, &Material); !Result) return std::unexpected(Result.error());
+		const auto Id = BuildAuthoredShaderMapId(OutEnvironment, *Selection, GraphKey);
+		if (!Id.IsValid()) return std::unexpected("Material compilation requires a valid shader map ID.");
+		return Id;
 	}
 
-	auto ValidateMaterialCompileRequest(const MIR::FCompilerInput& Input) -> std::string
+	auto ValidateMaterialCompileRequest(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment) -> std::string
 	{
-		if (auto Error = ValidateMaterialCompilerEnvironment(Input); !Error.empty()) return Error;
-		if (Input.Environment.BuilderVersion != GetMaterialBuildVersion() || Input.Environment.AdapterVersion != GetMaterialCompileAdapterVersion())
+		if (auto Error = ValidateMaterialCompilerEnvironment(Input, Environment); !Error.empty()) return Error;
+		if (Environment.BuilderVersion != GetMaterialBuildVersion() || Environment.AdapterVersion != GetMaterialCompileAdapterVersion())
 			return "Material compiler environment identity, target, pass contract, or dependency bounds are invalid.";
 		if (Input.Sources.size() > MaterialFunctionMaxExpandedNodes) return "IR source metadata count exceeds its bound.";
 		uint64 Bytes = 0;
@@ -469,7 +429,7 @@ namespace Durin
 		return {};
 	}
 
-	static auto ValidateMaterialCompilerEnvironment(const MIR::FCompilerInput& Input) -> std::string
+	static auto ValidateMaterialCompilerEnvironment(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment) -> std::string
 	{
 		const auto StaticPropertiesError = ValidateMaterialStaticProperties(
 			Input.StaticProperties);
@@ -477,38 +437,36 @@ namespace Durin
 		{
 			return StaticPropertiesError.error();
 		}
-		if (Input.Environment.CompilerIdentity.empty()
-			|| Input.Environment.BuilderVersion == 0
-			|| Input.Environment.AdapterVersion == 0
-			|| Input.Environment.Target.empty()
-			|| Input.Environment.CompilerIdentity.size()
+		if (Environment.CompilerIdentity.empty()
+			|| Environment.BuilderVersion == 0
+			|| Environment.AdapterVersion == 0
+			|| GetMaterialTargetLabel(Environment.Target).empty()
+			|| Environment.CompilerIdentity.size()
 				> MaterialProgramMaxStringBytes
-			|| Input.Environment.Target.size()
-				> MaterialProgramMaxStringBytes
-			|| Input.Environment.PassContractVersion == 0
-			|| Input.Environment.Dependencies.size() > 64)
+			|| Environment.PassContractVersion == 0
+			|| Environment.Dependencies.size() > 64)
 		{
 			return "Material compiler environment identity, target, pass contract, or dependency bounds are invalid.";
 		}
-		if (!IsSupportedMaterialQualityLevel(Input.Environment.Quality)
-			|| !IsSupportedMaterialFeatureLevel(Input.Environment.FeatureLevel)
-			|| Input.Environment.StaticBools.size() > MaterialMaxStaticBoolDeclarations
-			|| !std::ranges::is_sorted(Input.Environment.StaticBools, {},
+		if (!IsSupportedMaterialQualityLevel(Environment.Quality)
+			|| !IsSupportedMaterialFeatureLevel(Environment.FeatureLevel)
+			|| Environment.StaticBools.size() > MaterialMaxStaticBoolDeclarations
+			|| !std::ranges::is_sorted(Environment.StaticBools, {},
 				&FMaterialStaticBoolValue::DeclarationId))
 		{
 			return "Material compiler environment identity, target, pass contract, or dependency bounds are invalid.";
 		}
-		for (size_t Index = 0; Index < Input.Environment.StaticBools.size(); ++Index)
-			if (!Input.Environment.StaticBools[Index].DeclarationId.IsValid()
-				|| (Index && Input.Environment.StaticBools[Index - 1].DeclarationId
-					== Input.Environment.StaticBools[Index].DeclarationId))
+		for (size_t Index = 0; Index < Environment.StaticBools.size(); ++Index)
+			if (!Environment.StaticBools[Index].DeclarationId.IsValid()
+				|| (Index && Environment.StaticBools[Index - 1].DeclarationId
+					== Environment.StaticBools[Index].DeclarationId))
 			{
 				return "Material compiler environment identity, target, pass contract, or dependency bounds are invalid.";
 			}
 		for (size_t Index = 0;
-			Index < Input.Environment.Dependencies.size(); ++Index)
+			Index < Environment.Dependencies.size(); ++Index)
 		{
-			const auto& Dependency = Input.Environment.Dependencies[Index];
+			const auto& Dependency = Environment.Dependencies[Index];
 			if (Dependency.VirtualPath.empty()
 				|| Dependency.VirtualPath.size() > MaterialProgramMaxStringBytes
 				|| !Dependency.VirtualPath.starts_with('/')
@@ -524,7 +482,7 @@ namespace Durin
 				return "Material compiler dependency manifest contains an invalid entry.";
 			}
 			for (size_t Other = 0; Other < Index; ++Other)
-				if (Input.Environment.Dependencies[Other].VirtualPath
+				if (Environment.Dependencies[Other].VirtualPath
 					== Dependency.VirtualPath)
 				{
 					return "Material compiler dependency manifest contains a duplicate virtual path.";
@@ -534,9 +492,9 @@ namespace Durin
 		return {};
 	}
 
-	namespace MIR { static auto NormalizeSelectedGraph(const FCompilerInput& Input, const FMaterialGraphRoots& Roots) -> FNormalizationResult; }
+	namespace MIR { static auto NormalizeSelectedGraph(const FGraphSnapshot& Input, const FMaterialGraphRoots& Roots) -> FNormalizationResult; }
 
-	auto MIR::NormalizeSelectedGraph(const FCompilerInput& Input, const FMaterialGraphRoots& Roots) -> FNormalizationResult
+	auto MIR::NormalizeSelectedGraph(const FGraphSnapshot& Input, const FMaterialGraphRoots& Roots) -> FNormalizationResult
 	{
 		FNormalizationResult Result;
 		auto Validation = MIR::Validate(Input.IR, Input.Parameters);
@@ -726,22 +684,24 @@ namespace Durin
 	{
 		if (const auto Valid = ValidateMaterialConfiguration(Input.IR.Domain, Input.StaticProperties); !Valid)
 			return {.Diagnostics = {MakeNormalizationFailure(Valid.error())}};
-		FResolvedMaterialShaders Selection;
-		ResolveMaterialGraphRoots(Selection, Input.StaticProperties, Input.Environment, Input.IR.Domain);
-		return NormalizeSelectedGraph(Input, Selection.GraphRoots);
+		const auto Selection = AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment, Input.IR.Domain);
+		return NormalizeSelectedGraph(Input, Selection->GraphRoots);
 	}
 
 	auto PrepareMaterialProgram(const MIR::FCompilerInput& Input) -> FMaterialProgramPreparationResult
 	{
-		return PrepareMaterialProgram(Input, *ResolveMaterialShaders(Input.StaticProperties, Input.Environment, Input.IR.Domain), nullptr);
+		if (auto Error = ValidateMaterialCompilerEnvironment(Input, Input.Environment); !Error.empty())
+			return {.Diagnostics = {MakeNormalizationFailure(std::move(Error))}};
+		const auto Layout = AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment, Input.IR.Domain);
+		auto Environment = Input.Environment;
+		Layout->SelectDependencies(Environment);
+		return PrepareMaterialProgram(Input, Environment, *Layout, nullptr);
 	}
 
-	auto PrepareMaterialProgram(const MIR::FCompilerInput& Input, const FResolvedMaterialShaders& Selection,
-		std::vector<FMaterialCompiledShader>* Stages) -> FMaterialProgramPreparationResult
+	static auto NormalizeMaterialProgram(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
+		const FMaterialShaderMapLayout& Selection) -> FMaterialProgramPreparationResult
 	{
 		FMaterialProgramPreparationResult Result;
-		if (auto Error = ValidateMaterialCompilerEnvironment(Input); !Error.empty())
-			return {.Diagnostics = {MakeNormalizationFailure(std::move(Error))}};
 		if (const auto Valid = ValidateMaterialConfiguration(Input.IR.Domain, Input.StaticProperties); !Valid)
 			return {.Diagnostics = {MakeNormalizationFailure(Valid.error())}};
 		if (Input.Collections.size() > MaterialParameterCollectionMaxPerMaterial)
@@ -750,7 +710,7 @@ namespace Durin
 				"IR parameter declaration count exceeds its bound."));
 			return Result;
 		}
-		if (Input.Collections.size() + 5 > Input.Environment.ResourceLimits.UniformBuffers)
+		if (Input.Collections.size() + 5 > Environment.ResourceLimits.UniformBuffers)
 		{
 			Result.Diagnostics.push_back(MakeNormalizationFailure(
 				"IR parameter declaration count exceeds its bound."));
@@ -762,7 +722,7 @@ namespace Durin
 				|| Collection.SchemaVersion != CurrentMaterialParameterCollectionSchemaVersion
 				|| !CollectionIds.insert(Collection.CollectionId).second
 				|| !ValidateCompiledMaterialLayout(Collection.UniformLayout,
-					Input.Environment.ResourceLimits))
+					Environment.ResourceLimits))
 			{
 				Result.Diagnostics.push_back(MakeNormalizationFailure(
 					"IR parameter declaration is invalid or duplicated."));
@@ -812,7 +772,7 @@ namespace Durin
 			}
 		std::ranges::sort(Result.ActiveParameters, {}, &FMaterialCompilerParameterDeclaration::Id);
 		std::ranges::sort(Result.ActiveCollections, {}, &FMaterialParameterCollectionLayout::CollectionId);
-		auto Layout = CompileMaterialLayout(Result.ActiveParameters, Input.Environment.ResourceLimits);
+		auto Layout = CompileMaterialLayout(Result.ActiveParameters, Environment.ResourceLimits);
 		if (!Layout)
 		{
 			Result.Diagnostics.push_back(MakeNormalizationFailure(std::format("{}{} [index {}]", GetMaterialLayoutErrorText(Layout.Validation.Error), Layout.Validation.ParameterId.IsValid() ? std::format(" [parameter {}]", Layout.Validation.ParameterId.ToString()) : "", Layout.Validation.FieldIndex)));
@@ -825,14 +785,12 @@ namespace Durin
 			return Result;
 		}
 		Result.Layout = std::move(Layout.Layout);
-		Result.ConfigurationIdentity = BuildMaterialConfigurationIdentity(Input.StaticProperties, Input.Environment,
+		Result.ConfigurationIdentity = BuildMaterialConfigurationIdentity(Environment,
 			Result.ActiveCollections, Result.Layout, Selection);
 		Result.MaterialIdentity = HashMaterialIdentity(Result.CanonicalBytes, Result.ConfigurationIdentity);
-		Result.Identity = ResolveMaterialShaderMapIdentity(Input.Environment, Input.StaticProperties, Result.MaterialIdentity, Selection, Stages);
 		Result.IR = std::move(IR);
 		Result.Sources = std::move(Graph.Sources);
-		Result.bSucceeded = Result.Identity.IsValid();
-		if (!Result.bSucceeded) Result.Diagnostics.push_back(MakeNormalizationFailure("Material IR identity unexpectedly resolved to zero."));
+		Result.bSucceeded = true;
 		return Result;
 	}
 
@@ -909,69 +867,77 @@ namespace Durin
 		return {};
 	}
 
-	static auto ResolveMaterialGraphRoots(FResolvedMaterialShaders& Selection, const FMaterialStaticProperties& Properties,
-		const FMaterialCompilerEnvironment& Environment, EMaterialDomain Domain) -> void
+	// Hash the immutable selection once for all maps sharing this layout.
+	FMaterialShaderMapLayout::FMaterialShaderMapLayout(const FMaterialStaticProperties& Properties,
+		const FMaterialCompilerEnvironment& Environment, EMaterialDomain Domain)
 	{
-		Selection.Names = SelectMaterialShaderEntries(Properties, Environment.bIncludeEditorPasses, Domain, &Environment);
-		for (const auto& Family : GetMaterialCustomOutputs())
-			if (Family.ShadingModel == Properties.ShadingModel)
-				Selection.GraphRoots.RequiredCustomOutputs.push_back(Family);
-		for (const auto& Name : Selection.Names)
+		ShaderProperties = Properties;
+		Select(Properties, Environment, Domain);
+		ManifestOptions = MakeMaterialShaderCompileOptions(Environment.Target, {.OpacityMaskThreshold = 0.5f});
+		FByteBuffer Contract;
+		AppendLittleEndian(Contract, Domain);
+		AppendLittleEndian(Contract, ShaderProperties.GeometryUsage);
+		AppendLittleEndian(Contract, ShaderProperties.PassUsage);
+		AppendLittleEndian(Contract, ShaderProperties.RefractionMethod);
+		AppendLittleEndian(Contract, std::bit_cast<uint32>(ShaderProperties.RefractionDepthBias));
+		AppendLittleEndian(Contract, uint8(Environment.bIncludeEditorPasses));
+		AppendLittleEndian(Contract, ShaderProperties.BlendMode);
+		AppendLittleEndian(Contract, ShaderProperties.ShadingModel);
+		AppendLittleEndian(Contract, uint8(ShaderProperties.bTwoSided));
+		AppendLittleEndian(Contract, CanonicalFloatBits(
+			ShaderProperties.OpacityMaskThreshold));
+		AppendLittleEndian(Contract, static_cast<uint32>(GraphRoots.RequiredCustomOutputs.size()));
+		for (const auto& Family : GraphRoots.RequiredCustomOutputs)
 		{
-			auto& Roots = Selection.Entries[Name].Roots;
-			Roots = ResolveMaterialEntryRoots(*FindMaterialShaderEntry(Name.ShaderType), Properties);
-			Selection.GraphRoots.Attributes.insert(Roots.Attributes.begin(), Roots.Attributes.end());
+			AppendLittleEndian(Contract, static_cast<uint32>(Family.Outputs.size()));
+			for (const auto& Slot : Family.Outputs) AppendGuid(Contract, Slot.Id);
 		}
-	}
-
-	// Both the pre-translation request and final map depend on the effective registered permutations.
-	static auto CaptureShaderContracts(FResolvedMaterialShaders& Selection, const FMaterialStaticProperties& StaticProperties,
-		const FMaterialCompilerEnvironment& Environment, EMaterialDomain Domain) -> void
-	{
-		const auto ShaderProperties = CanonicalizeMaterialShaderProperties(StaticProperties);
-		ResolveMaterialGraphRoots(Selection, StaticProperties, Environment, Domain);
-		auto& Bytes = Selection.Contract;
-		AppendLittleEndian(Bytes, static_cast<uint32>(Selection.Names.size()));
-		for (const auto& Name : Selection.Names)
+		AppendLittleEndian(Contract, static_cast<uint32>(Variants.size()));
+		for (const auto& Variant : Variants)
 		{
-			const auto& D = *FindMaterialShaderEntry(Name.ShaderType);
-			AppendString(Bytes, D.ShaderType); AppendString(Bytes, D.Name); AppendString(Bytes, D.PassSource);
-			auto& Entry = Selection.Entries.at(Name);
-			Entry.SourceRoots = GetMaterialShaderSourceRoots(&D);
-			const auto Parameters = BuildMaterialParameterSchema(Name.ShaderType, {}, {});
+			auto& Entry = Entries.at(Variant);
+			const auto& D = *Entry.Descriptor;
+			Entry.SourceRoots = GetMaterialShaderSourceRoots(&D, Entry.Factory);
+			SourceRoots.insert(Entry.SourceRoots.begin(), Entry.SourceRoots.end());
+			const auto Parameters = BuildMaterialParameterSchema(Variant.ShaderType, {}, {});
 			const auto Schema = Parameters ? Parameters->Identity : FXxHash128{};
-			AppendLittleEndian(Bytes, Schema.HashLow); AppendLittleEndian(Bytes, Schema.HashHigh);
-			AppendLittleEndian(Bytes, static_cast<uint8>(D.Frequency)); AppendLittleEndian(Bytes, Name.PermutationId);
-			Entry.Macros = GetMaterialShaderCompilationOptions(Name, ShaderProperties, Domain, Environment).Macros;
-			AppendLittleEndian(Bytes, uint32(Entry.Macros.size()));
-			for (const auto& M : Entry.Macros) { AppendString(Bytes, M.Name); AppendLittleEndian(Bytes, uint8(M.Value.has_value())); if (M.Value) AppendString(Bytes, *M.Value); }
-			if (D.VertexFactory) {
-				const auto* VF = D.VertexFactory(); AppendString(Bytes, VF->GetName());
-				for (const auto Module : VF->GetShaderDescription().ShaderModules) AppendString(Bytes, Module); AppendString(Bytes, VF->GetShaderDescription().MaterialEntryInclude);
+			AppendString(Contract, D.ShaderType);
+			AppendString(Contract, D.Name);
+			AppendString(Contract, D.PassSource);
+			AppendLittleEndian(Contract, Schema.HashLow);
+			AppendLittleEndian(Contract, Schema.HashHigh);
+			AppendLittleEndian(Contract, static_cast<uint8>(D.Frequency));
+			AppendLittleEndian(Contract, Variant.PermutationId);
+			const auto Required = Entry.Roots.GetRequiredIDs();
+			AppendLittleEndian(Contract, static_cast<uint32>(Required.size()));
+			for (const auto& Id : Required) AppendGuid(Contract, Id);
+			AppendLittleEndian(Contract, uint32(Entry.Macros.size()));
+			for (const auto& Macro : Entry.Macros)
+			{
+				AppendString(Contract, Macro.Name);
+				AppendLittleEndian(Contract, uint8(Macro.Value.has_value()));
+				if (Macro.Value) AppendString(Contract, *Macro.Value);
+			}
+			if (const auto* VF = Entry.Factory)
+			{
+				AppendString(Contract, Variant.VertexFactoryType);
+				for (const auto Module : VF->GetShaderDescription().ShaderModules) AppendString(Contract, Module);
+				AppendString(Contract, VF->GetShaderDescription().MaterialEntryInclude);
 			}
 		}
+		ContractHash = FXxHash128::HashBuffer(Contract);
 	}
 
-	auto BuildMaterialConfigurationIdentity(const FMaterialStaticProperties& StaticProperties,
-		const FMaterialCompilerEnvironment& Environment, std::span<const FMaterialParameterCollectionLayout> ActiveCollections,
-		const FMaterialRenderLayout& Layout, const FResolvedMaterialShaders& Selection) -> FXxHash128
+	auto BuildMaterialConfigurationIdentity(const FMaterialCompilerEnvironment& Environment, std::span<const FMaterialParameterCollectionLayout> ActiveCollections,
+		const FMaterialRenderLayout& Layout, const FMaterialShaderMapLayout& Selection) -> FXxHash128
 	{
 		FByteBuffer Bytes;
-		const auto ShaderProperties = CanonicalizeMaterialShaderProperties(StaticProperties);
-		AppendLittleEndian(Bytes, ShaderProperties.GeometryUsage);
-		AppendLittleEndian(Bytes, ShaderProperties.PassUsage);
-		AppendLittleEndian(Bytes, ShaderProperties.RefractionMethod);
-		AppendLittleEndian(Bytes, std::bit_cast<uint32>(ShaderProperties.RefractionDepthBias));
-		AppendLittleEndian(Bytes, uint8(Environment.bIncludeEditorPasses));
-		AppendLittleEndian(Bytes, ShaderProperties.BlendMode);
-		AppendLittleEndian(Bytes, ShaderProperties.ShadingModel);
-		AppendLittleEndian(Bytes, uint8(ShaderProperties.bTwoSided));
-		AppendLittleEndian(Bytes, CanonicalFloatBits(
-			ShaderProperties.OpacityMaskThreshold));
+		AppendLittleEndian(Bytes, Selection.ContractHash.HashLow);
+		AppendLittleEndian(Bytes, Selection.ContractHash.HashHigh);
 		AppendLittleEndian(Bytes, Environment.BuilderVersion);
 		AppendLittleEndian(Bytes, Environment.AdapterVersion);
 		AppendString(Bytes, Environment.CompilerIdentity);
-		AppendString(Bytes, Environment.Target);
+		AppendString(Bytes, GetMaterialTargetLabel(Environment.Target));
 		AppendLittleEndian(Bytes, Layout.Identity.Version);
 		AppendGuid(Bytes, Layout.Identity.Id);
 		std::vector<const FMaterialParameterCollectionLayout*> Collections;
@@ -991,10 +957,6 @@ namespace Durin
 		AppendLittleEndian(Bytes, Environment.ResourceLimits.StageResources);
 		AppendLittleEndian(Bytes, Environment.ResourceLimits.UniformBufferBytes);
 		AppendLittleEndian(Bytes, Environment.PassContractVersion);
-		// Static selection is already represented by the selected normalized MIR.
-		// Do not salt the program identity with the request configuration itself:
-		// distinct configurations that select identical code share one retained program.
-		Bytes.insert(Bytes.end(), Selection.Contract.begin(), Selection.Contract.end());
 		return FXxHash128::HashBuffer(Bytes);
 	}
 
@@ -1006,13 +968,14 @@ namespace Durin
 		return Hash.Finalize();
 	}
 
-	auto BuildAuthoredShaderMapId(const FMaterialCompilerEnvironment& Environment, const FMaterialStaticProperties& Properties,
-		const FResolvedMaterialShaders& Selection) -> FMaterialShaderMapId
+	auto BuildAuthoredShaderMapId(const FMaterialCompilerEnvironment& Environment,
+		const FMaterialShaderMapLayout& Selection, FXxHash128* GraphKey) -> FMaterialShaderMapId
 	{
+		if (GetMaterialTargetLabel(Environment.Target).empty()) return {};
 		FBinaryWriter Key;
-		Key.WriteString("Durin.AuthoredMaterialShaderMap.v3");
+		Key.WriteString("Durin.AuthoredMaterialShaderMap.v4");
 		Key.WriteGuid(Environment.BaseMaterialId);
-		Key.WriteHash128(BuildMaterialConfigurationIdentity(Properties, Environment, {}, {}, Selection));
+		Key.WriteHash128(BuildMaterialConfigurationIdentity(Environment, {}, {}, Selection));
 		Key.WriteHash128(Environment.ExpressionDependencies);
 		Key.WriteU8(uint8(Environment.Quality));
 		Key.WriteU8(uint8(Environment.FeatureLevel));
@@ -1022,7 +985,9 @@ namespace Durin
 			Key.WriteGuid(Value.DeclarationId);
 			Key.WriteU8(Value.Value);
 		}
-		for (const auto& Dependency : Selection.Dependencies)
+		// A source-only revision changes the map ID while the selected graph remains reusable.
+		if (GraphKey) *GraphKey = FXxHash128::HashBuffer(Key.GetBytes());
+		for (const auto& Dependency : Environment.Dependencies)
 		{
 			Key.WriteString(Dependency.VirtualPath);
 			Key.WriteHash128(Dependency.ContentHash);
@@ -1031,77 +996,49 @@ namespace Durin
 	}
 
 	template<class F>
-	static auto VisitMaterialStageDependencies(FXxHash128 MaterialIdentity, const FResolvedMaterialShaders& Selection,
-		const FMaterialShaderMap* Previous, F Visit) -> void
+	static auto VisitMaterialStageDependencies(const FMaterialShaderMapLayout& Selection, const FMaterialCompilerEnvironment& Environment, F Visit) -> void
 	{
-		const auto& Entries = Selection.Names;
-		const bool CanReuse = Previous && Previous->MaterialIdentity == MaterialIdentity
-			&& Previous->RequiredEntries == Entries;
-		std::set<std::string_view> Changed;
-		if (CanReuse)
+		for (const auto& Name : Selection.GetVariants())
 		{
-			const auto MarkDifferences = [&](const auto& From, const auto& To) {
-				for (const auto& Root : From)
-				{
-					const auto It = std::ranges::lower_bound(To, Root.VirtualPath, {}, &FMaterialCompilerDependency::VirtualPath);
-					if (It == To.end() || *It != Root) Changed.insert(Root.VirtualPath);
-				}
-			};
-			MarkDifferences(Selection.Dependencies, Previous->Dependencies);
-			MarkDifferences(Previous->Dependencies, Selection.Dependencies);
-		}
-		for (const auto& Name : Entries)
-		{
-			const auto* Entry = FindMaterialShaderEntry(Name.ShaderType);
-			const auto& Resolved = Selection.Entries.at(Name);
-			const auto* Prior = CanReuse ? Previous->FindCompiledShader(Name) : nullptr;
-			FXxHash128 Fingerprint;
-			if (Prior && !Prior->DependencyHash.IsZero() && !Changed.contains(MaterialEnvironmentPath)
-				&& std::ranges::none_of(Resolved.SourceRoots, [&](const auto& Path) { return Changed.contains(Path); }))
-				Fingerprint = Prior->DependencyHash;
-			else
+			FXxHash128Builder Hash;
+			const auto& Entry = Selection.Entries.at(Name);
+			for (const auto& Root : Environment.Dependencies)
 			{
-				FXxHash128Builder Hash;
-				for (const auto Index : Resolved.SourceTrees)
-				{
-					const auto& Root = Selection.Dependencies[Index];
-					UpdateCanonicalHashString(Hash, Root.VirtualPath);
-					UpdateCanonicalHash(Hash, Root.ContentHash);
-				}
-				Fingerprint = Hash.Finalize();
+				if (!Entry.UsesSource(Root.VirtualPath)) continue;
+				UpdateCanonicalHashString(Hash, Root.VirtualPath);
+				UpdateCanonicalHash(Hash, Root.ContentHash);
 			}
-			Visit(Name, Fingerprint);
+			Visit(Name, Hash.Finalize());
 		}
 	}
 
-	auto ResolveMaterialShaderMapIdentity(const FMaterialCompilerEnvironment& Environment, const FMaterialStaticProperties& Properties,
-		FXxHash128 MaterialIdentity, const FResolvedMaterialShaders& Selection, std::vector<FMaterialCompiledShader>* Stages,
-		const FMaterialShaderMap* Previous) -> FMaterialShaderMapId
+	static auto ResolveMaterialShaderMapIdentity(const FMaterialCompilerEnvironment& Environment,
+		FXxHash128 MaterialIdentity, const FMaterialShaderMapLayout& Selection, std::vector<FMaterialCompiledShader>* Stages,
+		FMaterialShaderMapId Id) -> FMaterialShaderMapId
 	{
 		if (Stages) Stages->clear();
 		const auto CollectStage = [&](const FMaterialShaderVariant& Name, FXxHash128 Fingerprint) {
 			if (Stages) Stages->push_back({.Variant = Name, .DependencyHash = Fingerprint});
 		};
-		FMaterialShaderMapId Id;
-		if (Environment.BaseMaterialId.IsValid())
+		if (Id.IsValid() || Environment.BaseMaterialId.IsValid())
 		{
-			Id = BuildAuthoredShaderMapId(Environment, Properties, Selection);
-			if (Stages) VisitMaterialStageDependencies(MaterialIdentity, Selection, Previous, CollectStage);
+			if (!Id.IsValid()) Id = BuildAuthoredShaderMapId(Environment, Selection);
+			if (Stages) VisitMaterialStageDependencies(Selection, Environment, CollectStage);
 		}
 		else
 		{
 			FXxHash128Builder Map;
 			UpdateCanonicalHashString(Map, "DurinMaterialShaderMap");
 			UpdateCanonicalHash(Map, MaterialIdentity);
-			UpdateCanonicalHash(Map, uint64(Selection.Names.size()));
-			VisitMaterialStageDependencies(MaterialIdentity, Selection, Previous, [&](const auto& Name, FXxHash128 Fingerprint) {
+			UpdateCanonicalHash(Map, uint64(Selection.GetVariants().size()));
+			VisitMaterialStageDependencies(Selection, Environment, [&](const auto& Name, FXxHash128 Fingerprint) {
 				UpdateCanonicalHash(Map, Fingerprint);
 				CollectStage(Name, Fingerprint);
 			});
 			// Explicit caller roots also participate when no entry declares them.
-			for (const auto Index : Selection.ExplicitDependencies)
+			for (const auto& Root : Environment.Dependencies)
 			{
-				const auto& Root = Selection.Dependencies[Index];
+				if (Root.VirtualPath == MaterialEnvironmentPath || Selection.SourceRoots.contains(Root.VirtualPath)) continue;
 				UpdateCanonicalHashString(Map, Root.VirtualPath);
 				UpdateCanonicalHash(Map, Root.ContentHash);
 			}
@@ -1109,5 +1046,29 @@ namespace Durin
 		}
 		if (Stages) std::ranges::sort(*Stages, {}, &FMaterialCompiledShader::Variant);
 		return Id;
+	}
+
+	auto PrepareMaterialProgram(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
+		const FMaterialShaderMapLayout& Selection, std::vector<FMaterialCompiledShader>* Stages,
+		const FMaterialShaderMap* Reusable, FMaterialShaderMapId AdmittedId) -> FMaterialProgramPreparationResult
+	{
+		FMaterialProgramPreparationResult Result;
+		if (Reusable)
+		{
+			const auto& Uniforms = Reusable->GetUniformExpressionSet();
+			Result.MaterialIdentity = Reusable->MaterialIdentity;
+			Result.Layout = Uniforms.Layout;
+			Result.ActiveParameters = Uniforms.ActiveParameters;
+			Result.ActiveCollections = Uniforms.CollectionLayouts;
+		}
+		else
+		{
+			Result = NormalizeMaterialProgram(Input, Environment, Selection);
+			if (!Result) return Result;
+		}
+		Result.Identity = ResolveMaterialShaderMapIdentity(Environment, Result.MaterialIdentity, Selection, Stages, AdmittedId);
+		Result.bSucceeded = Result.Identity.IsValid();
+		if (!Result.bSucceeded) Result.Diagnostics.push_back(MakeNormalizationFailure("Material IR identity unexpectedly resolved to zero."));
+		return Result;
 	}
 }

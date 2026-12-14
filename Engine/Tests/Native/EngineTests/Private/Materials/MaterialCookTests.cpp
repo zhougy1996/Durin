@@ -1,3 +1,4 @@
+#include "../../../MaterialTestCompilation.h"
 #include "Asset/Cook.h"
 #include "Asset/Asset.h"
 #include "Asset/OfflinePreparation.h"
@@ -138,9 +139,9 @@ TEST(FMaterialCookTests, StaticSwitchAndTextureOverridesCookWithTheirDependencie
 			Env.BaseMaterialId = Base->GetStateId();
 			auto Snapshot = SnapshotMaterialCompilerInput(*Owner, Env);
 			ASSERT_TRUE(Snapshot);
-			const auto Result = MIR::Compile(Snapshot.Snapshot->Input);
-			ASSERT_TRUE(Result) << FormatMaterialProgramDiagnostics(Result.Diagnostics);
-			const auto& Map = Result.GetShaderMap();
+			const auto Result = Testing::CompileMaterial(Snapshot.Snapshot->Input);
+			ASSERT_TRUE(Result);
+			const auto& Map = *Result;
 			if (HighStages)
 				for (const auto& Shader : Map.CompiledShaders) HighStages->insert(Shader.CodeHash);
 			Expected += Map.ShaderMapId.ToString() + " ";

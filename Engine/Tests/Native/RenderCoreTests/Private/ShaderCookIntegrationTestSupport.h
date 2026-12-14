@@ -126,7 +126,7 @@ namespace Durin
 				for (const auto* Type : RuntimeTypes) VertexStages.AddShaderType(Type);
 				ASSERT_TRUE((ShaderResult = FMeshMaterialShaderMap::TryCompileSync({
 					.Identity = {.ProgramIdentity = {.Digest = {.HashLow = 17, .HashHigh = 23}}},
-					.Target = (Metal ? "metal-library-1" : "vulkan-spirv-1.5"),
+					.Target = (Metal ? MetalLibraryShaderTarget : VulkanShaderTarget),
 					.VertexFactoryType = *Factory,
 					.ShaderTypes = VertexStages,
 					.FixedShaderRuntimeRequest = Request.Name,
@@ -146,7 +146,7 @@ namespace Durin
 					ASSERT_NE(Description, nullptr);
 					FMaterialShaderEntryRequest Entry{.Shader = {
 						.Material = {.ProgramIdentity = Program}, .ShaderType = std::string(Type->GetName()),
-						.EntryPoint = std::string(Type->GetEntryPoint()), .Target = (Metal ? "metal-library-1" : "vulkan-spirv-1.5"),
+						.EntryPoint = std::string(Type->GetEntryPoint()), .Target = (Metal ? MetalLibraryShaderTarget : VulkanShaderTarget),
 						.Frequency = Type->GetFrequency(), .PassContractVersion = MaterialProgramFormatVersion,
 						.OutputLayout = GetMaterialShaderOutputLayout(*Description, {})}};
 					if (Description->VertexFactory) Entry.Mesh = FMaterialMeshPermutation{.VertexFactoryType = std::string((*Factory)->GetName())};
@@ -174,7 +174,7 @@ namespace Durin
 				auto ComposedShaderTypes = VertexStages;
 				ComposedShaderTypes.AddShaderType(ComposedTypes[1]);
 				ASSERT_TRUE((ShaderResult = FMeshMaterialShaderMap::TryCompileSync({
-					.Identity = {.ProgramIdentity = Program}, .Target = (Metal ? "metal-library-1" : "vulkan-spirv-1.5"),
+					.Identity = {.ProgramIdentity = Program}, .Target = (Metal ? MetalLibraryShaderTarget : VulkanShaderTarget),
 					.VertexFactoryType = *Factory, .MeshPassKey = static_cast<uint32>(Pass),
 					.ShaderTypes = ComposedShaderTypes, .FixedShaderRuntimeRequest = Request.Name,
 					.AcceptedMap = Accepted, .bUseFixedVertexStage = Pass == 2, .bCreateRHIShaders = false}, Map))) << Request.Name << ": " << ShaderResult.Error;
@@ -183,7 +183,7 @@ namespace Durin
 					auto OpaqueTypes = VertexStages;
 					OpaqueTypes.AddShaderType(FragmentTypes[3]);
 					ASSERT_TRUE((ShaderResult = FMeshMaterialShaderMap::TryCompileSync({
-						.Identity = {.ProgramIdentity = Program}, .Target = (Metal ? "metal-library-1" : "vulkan-spirv-1.5"),
+						.Identity = {.ProgramIdentity = Program}, .Target = (Metal ? MetalLibraryShaderTarget : VulkanShaderTarget),
 						.VertexFactoryType = *Factory, .MeshPassKey = 2,
 						.ShaderTypes = OpaqueTypes, .FixedShaderRuntimeRequest = Request.Name,
 						.FixedFragmentRuntimeRequest = "Surface.OpaqueShadow",

@@ -1,5 +1,4 @@
 #include "Shader/ShaderCompilerCore.h"
-#include "Tasks/CancellationToken.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Materials/MaterialCompilationConfiguration.h"
@@ -22,106 +21,131 @@
 
 namespace Durin
 {
-	namespace
-	{
 #if DURIN_WITH_EDITOR
-		// Shared authored preparation; callers own admission, waiting and publication.
-		auto BeginMaterialCookPreparation(DMaterialInterface& Material, FCookedPlatformData& Preparation) -> void
+	auto DMaterialInterface::BeginMaterialCookPreparation(FCookedPlatformData& Preparation) -> void
+	{
+		const auto Target = Preparation.GetPlatform();
+		if (!Target) { Preparation.Result = {EObjectCookError::InvalidInput, "Material Cook target or configuration is unsupported."}; return; }
+		const auto Count = std::size(SupportedMaterialFeatureLevels) * std::size(SupportedMaterialQualityLevels);
+		if (!Preparation.ReserveWorkingSet(Count * 64ull * 1024 * 1024)) return;
+
+		struct FMaterialCookWork
 		{
-			std::vector<FMaterialCompilationConfiguration> Configurations;
-			for (auto Level : SupportedMaterialFeatureLevels)
-				for (auto Quality : SupportedMaterialQualityLevels) Configurations.push_back({Level, Quality});
-			const auto Target = Preparation.GetPlatform();
-			if (!Target) { Preparation.Result = {EObjectCookError::InvalidInput, "Material Cook target or configuration is unsupported."}; return; }
-			// Reserve space for overlapping snapshots, compiler results and the encoded maps.
-			if (!Preparation.ReserveWorkingSet(Configurations.size() * 64ull * 1024 * 1024)) return;
-			struct FMaterialCookWork
+			std::vector<std::shared_ptr<FMaterialResource>> Resources;
+			// A canceled batch drains only tasks that lost their last consumer.
+			std::vector<uint64> Draining;
+
+			auto Cancel() -> void
 			{
-				std::vector<MaterialBuildPrivate::FMaterialProgramCompileHandle> Compiles;
-				std::vector<FMaterialCompilerResult> Results;
-				std::mutex Mutex;
-				std::atomic<bool> Failed = false;
-				std::string Failure;
-				Tasks::FCancellationToken Cancellation;
-				auto Cancel() -> void {
-					Cancellation.Cancel();
-					for (const auto& Compile : Compiles) FShaderCompilingManager::Get().CancelCompilation(Compile);
+				auto& Manager = FShaderCompilingManager::Get();
+				for (const auto& Resource : Resources)
+					if (const auto Id = Manager.RemoveCompilingDependency(Resource, true)) Draining.push_back(Id);
+			}
+		};
+		auto Work = std::make_shared<FMaterialCookWork>();
+		Work->Resources.reserve(Count);
+		Preparation.CancelWork = [Work] { Work->Cancel(); };
+		Preparation.WaitWork = [Work] {
+			for (const auto Id : Work->Draining) FShaderCompilingManager::Get().FinishCompilation(Id);
+		};
+		Preparation.PollWork = [Work, &Preparation, Platform = Preparation.GetTargetPlatform()] {
+			auto& Manager = FShaderCompilingManager::Get();
+			if (Preparation.Result && !Preparation.CheckCancellation())
+			{
+				bool Pending = false;
+				for (const auto& Resource : Work->Resources)
+				{
+					const auto Id = Resource->GetGameThreadCompilingShaderMapId();
+					if (Id && Manager.IsCompiling(Id)) { Pending = true; continue; }
+					if (Id) Resource->FinishCompilation();
+					if (!Resource->GetGameThreadShaderMap())
+					{
+						Preparation.Result = {EObjectCookError::Preparation,
+							FormatMaterialProgramDiagnostics(Resource->GetCompileDiagnostics(), "Material Cook compilation failed.")};
+						Work->Cancel();
+						break;
+					}
 				}
-			};
-			auto Work = std::make_shared<FMaterialCookWork>();
-			struct FCookInput { std::shared_ptr<const MIR::FCompilerInput> Graph; FMaterialShaderSelection Selection; };
-			std::vector<FCookInput> Inputs;
-			Work->Results.resize(Configurations.size());
-			for (const auto& Configuration : Configurations) {
+				if (Pending && Preparation.Result) return false;
+			}
+			if (!Preparation.Result || Preparation.CheckCancellation())
+			{
+				for (const auto Id : Work->Draining)
+					if (Manager.IsCompiling(Id)) return false;
+				Manager.CleanupFinishedShaderMaps();
+				return true;
+			}
+			FByteBuffer Bytes;
+			const auto Encoded = EncodeMaterialCookedMaps(Work->Resources, Platform, Bytes);
+			if (!Encoded) { Preparation.Result = {EObjectCookError::Preparation, Encoded.error()}; return true; }
+			auto Bulk = FBulkData::TryCreateDetached(Bytes);
+			if (!Bulk) { Preparation.Result = {EObjectCookError::Preparation, FormatBulkDataError(Bulk.error())}; return true; }
+			Preparation.Primary = std::move(*Bulk);
+			for (const auto& Resource : Work->Resources)
+				for (const auto& Shader : Resource->GetGameThreadShaderMap()->CompiledShaders)
+					Preparation.MaterialShaderCode.try_emplace(Shader.CodeHash, Shader.Code);
+			return true;
+		};
+
+		const auto ShaderTarget = Target->GetCookedShaderTarget();
+		const auto Backend = IsMetalShaderTarget(ShaderTarget) ? ERHIBackend::Metal : ERHIBackend::Vulkan;
+		for (auto Level : SupportedMaterialFeatureLevels)
+		{
+			for (auto Quality : SupportedMaterialQualityLevels)
+			{
 				if (Preparation.CheckCancellation()) return;
+				const FMaterialCompilationConfiguration Configuration{Level, Quality, Backend};
 				FMaterialCompilerEnvironment Environment;
-				FMaterialShaderSelection Selection;
-				if (auto Built = BuildMaterialCompilerEnvironment(Environment, Material, Configuration, Selection, Target->GetCookedShaderTarget()); !Built) {
-					Preparation.Result = {EObjectCookError::Preparation, Built.error()}; return;
+				FMaterialShaderMapLayoutPtr Selection;
+				const auto Built = BuildMaterialShaderMapId(Environment, *this, Configuration, Selection, ShaderTarget);
+				if (!Built)
+				{
+					Preparation.Result = {EObjectCookError::Preparation, Built.error()};
+					Work->Cancel();
+					return;
 				}
-				auto Snapshot = SnapshotMaterialCompilerInput(Material, std::move(Environment), Selection);
-				if (!Snapshot) { Preparation.Result = {EObjectCookError::Preparation, FormatMaterialProgramDiagnostics(Snapshot.Diagnostics, "Material Cook snapshot failed.")}; return; }
-				Inputs.push_back({std::make_shared<const MIR::FCompilerInput>(std::move(Snapshot.Snapshot->Input)), std::move(Selection)});
-			}
-			struct FOwnerStamp { FObjectKey Owner; uint64 Authored; };
-			std::vector<FOwnerStamp> Owners;
-			for (const DMaterialInterface* Owner = &Material; Owner; Owner = Owner->GetParent()) {
-				const auto Revision = Owner->GetMaterialContentRevision();
-				Owners.push_back({FObjectKey(Owner), Revision});
-			}
-			const auto* Base = Cast<DMaterial>(ResolveObjectKey(Owners.back().Owner));
-			check(Base);
-			Preparation.ValidatePreparedInputs = [Summary = Base->GetCachedExpressionData(), Owners = std::move(Owners), ShaderRevision = GetShaderReloadGeneration()] {
-				if (ShaderRevision != GetShaderReloadGeneration()) return false;
-				const auto* Root = Cast<DMaterial>(ResolveObjectKey(Owners.back().Owner));
-				if (!IsValid(Root) || Summary != Root->GetCachedExpressionData()) return false;
-				for (const auto& Stamp : Owners) {
-					const auto* Owner = Cast<DMaterialInterface>(ResolveObjectKey(Stamp.Owner));
-					if (!Owner) return false;
-					const auto Revision = Owner->GetMaterialContentRevision();
-					if (Stamp.Authored != Revision) return false;
+				auto Snapshot = SnapshotMaterialCompilerInput(*this, std::move(Environment), Selection);
+				if (!Snapshot)
+				{
+					Preparation.Result = {EObjectCookError::Preparation, FormatMaterialProgramDiagnostics(Snapshot.Diagnostics, "Material Cook snapshot failed.")};
+					Work->Cancel();
+					return;
 				}
-				return true;
-			};
-			Preparation.CancelWork = [Work] { Work->Cancel(); };
-			Preparation.WaitWork = [Work] { for (const auto& Compile : Work->Compiles) FShaderCompilingManager::Get().FinishCompilation(Compile); };
-			Preparation.PollWork = [Work, &Preparation, Platform = Preparation.GetTargetPlatform()] {
-				if (Preparation.CheckCancellation() || Work->Failed.load()) Work->Cancel();
-				for (const auto& Compile : Work->Compiles)
-					if (FShaderCompilingManager::Get().IsCompiling(Compile)) return false;
-				if (Preparation.CheckCancellation()) return true;
-				if (Work->Failed.load()) { Preparation.Result = {EObjectCookError::Preparation, Work->Failure}; return true; }
-				FByteBuffer Bytes;
-				const auto Encoded = EncodeMaterialCookedMaps(Work->Results, Platform, Bytes);
-				if (!Encoded) { Preparation.Result = {EObjectCookError::Preparation, Encoded.error()}; return true; }
-				auto Bulk = FBulkData::TryCreateDetached(Bytes);
-				if (!Bulk) { Preparation.Result = {EObjectCookError::Preparation, FormatBulkDataError(Bulk.error())}; return true; }
-				Preparation.Primary = std::move(*Bulk);
-				for (const auto& Result : Work->Results)
-					for (const auto& Shader : Result.GetShaderMap().CompiledShaders)
-						Preparation.MaterialShaderCode.try_emplace(Shader.CodeHash, Shader.Code);
-				return true;
-			};
-			for (size_t Index = 0; Index < Inputs.size(); ++Index) {
-				auto Submitted = FShaderCompilingManager::Get().CompileMaterial(Inputs[Index].Graph,
-					{.IsCancellationRequested = [Weak = std::weak_ptr(Work)] { auto Owner = Weak.lock(); return !Owner || Owner->Cancellation.IsCanceled(); }, .Selection = Inputs[Index].Selection},
-					[Work, Index](FMaterialCompilerResult Result) {
-						std::lock_guard Lock(Work->Mutex);
-						if (!Result && Result.Status != EMaterialProgramStatus::Canceled && !Work->Failed.load()) {
-							Work->Failure = FormatMaterialProgramDiagnostics(Result.Diagnostics, "Material Cook compilation failed.");
-							Work->Failed.store(true);
-						}
-						Work->Results[Index] = std::move(Result);
-					});
-				if (!Submitted) {
-					{ std::lock_guard Lock(Work->Mutex); Work->Failure = Submitted.error(); Work->Failed.store(true); }
-					Work->Cancel(); break;
+				auto& Input = Snapshot.Snapshot->Input;
+				auto Capture = std::make_shared<const FMaterialGraphCapture>(std::move(Input), Input.Environment, *Selection);
+				auto& Resource = Work->Resources.emplace_back(std::make_shared<FMaterialResource>(Configuration));
+				if (!Resource->BeginCompileShaderMap(std::move(Capture), std::move(Input.Environment), nullptr, std::move(Selection), *Built))
+				{
+					Preparation.Result = {EObjectCookError::Preparation,
+						FormatMaterialProgramDiagnostics(Resource->GetCompileDiagnostics(), "Material Cook submission failed.")};
+					Work->Cancel();
+					return;
 				}
-				Work->Compiles.push_back(std::move(*Submitted));
 			}
 		}
-#endif
+
+		struct FOwnerStamp { FObjectKey Owner; uint64 Authored; };
+		std::vector<FOwnerStamp> Owners;
+		for (const DMaterialInterface* Owner = this; Owner; Owner = Owner->GetParent()) {
+			const auto Revision = Owner->GetMaterialContentRevision();
+			Owners.push_back({FObjectKey(Owner), Revision});
+		}
+		const auto* Base = Cast<DMaterial>(ResolveObjectKey(Owners.back().Owner));
+		check(Base);
+		Preparation.ValidatePreparedInputs = [Summary = Base->GetCachedExpressionData(), Owners = std::move(Owners), ShaderRevision = GetShaderReloadGeneration()] {
+			if (ShaderRevision != GetShaderReloadGeneration()) return false;
+			const auto* Root = Cast<DMaterial>(ResolveObjectKey(Owners.back().Owner));
+			if (!IsValid(Root) || Summary != Root->GetCachedExpressionData()) return false;
+			for (const auto& Stamp : Owners) {
+				const auto* Owner = Cast<DMaterialInterface>(ResolveObjectKey(Stamp.Owner));
+				if (!Owner) return false;
+				const auto Revision = Owner->GetMaterialContentRevision();
+				if (Stamp.Authored != Revision) return false;
+			}
+			return true;
+		};
 	}
+#endif
 
 	auto DMaterialInterface::OnCookEvent(ECookEvent Event, FObjectCookContext& Context) const -> void
 	{
@@ -146,14 +170,14 @@ namespace Durin
 			{
 				if (Context.CheckCancellation()) return;
 				FMaterialCompilerEnvironment Environment;
-				FMaterialShaderSelection Selection;
-				if (auto Built = BuildMaterialCompilerEnvironment(Environment, *this, {Level, Quality}, Selection,
-					Target->GetCookedShaderTarget()); !Built)
+				FMaterialShaderMapLayoutPtr Selection;
+				const auto Built = BuildMaterialShaderMapId(Environment, *this, {Level, Quality}, Selection, Target->GetCookedShaderTarget());
+				if (!Built)
 				{
 					Context.Result = {EObjectCookError::Preparation, Built.error()};
 					return;
 				}
-				Recipe.WriteHash128(BuildAuthoredShaderMapId(Environment, GetStaticProperties(), *Selection).Digest);
+				Recipe.WriteHash128(Built->Digest);
 			}
 		}
 		Context.Dependencies.push_back({ECookBuildDependencyKind::ConfigurationValue,
@@ -196,7 +220,7 @@ namespace Durin
 				return;
 			}
 #if DURIN_WITH_EDITOR
-			BeginMaterialCookPreparation(*this, Context);
+			BeginMaterialCookPreparation(Context);
 #else
 			Context.Result = {EObjectCookError::Preparation, "Authored material Cook preparation is unavailable in this runtime."};
 #endif

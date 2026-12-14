@@ -556,7 +556,7 @@ namespace Durin
 				.ShadingModel = FMaterialShaderShadingModelKey(0)},
 			.ShaderType = "Fixture",
 			.EntryPoint = "fragmentMain",
-			.Target = "vulkan-spirv-1.5",
+			.Target = Durin::VulkanShaderTarget,
 			.PermutationId = 3,
 			.Frequency = EShaderFrequency::Fragment};
 		FMaterialShaderPermutationIdentity Same = First;
@@ -597,7 +597,7 @@ namespace Durin
 			.ShadingModel = FMaterialShaderShadingModelKey(1)};
 		auto Accepted = std::make_shared<FMaterialShaderMap>();
 		Accepted->ShaderMapId = Identity.ProgramIdentity;
-		Accepted->Target = "vulkan-spirv-1.5";
+		Accepted->Target = Durin::VulkanShaderTarget;
 		const std::array<const FShaderType*, 2> TypesA{&VertexType, &FragmentType};
 		for (const auto* Type : TypesA)
 			Accepted->CompilationOutput.Entries.push_back({.Shader = {.Material = Identity, .ShaderType = std::string(Type->GetName()),
@@ -652,7 +652,7 @@ namespace Durin
 		Types.AddShaderType(&FragmentType);
 		auto Accepted = std::make_shared<FMaterialShaderMap>();
 		Accepted->ShaderMapId = {.Digest = {.HashLow = 2, .HashHigh = 2}};
-		Accepted->Target = "vulkan-spirv-1.5";
+		Accepted->Target = Durin::VulkanShaderTarget;
 		const FMeshMaterialShaderMapIdentity Identity{.ProgramIdentity = Accepted->ShaderMapId};
 		Accepted->CompilationOutput.Entries.push_back({.Shader = {.Material = Identity, .ShaderType = std::string(FragmentType.GetName()),
 			.EntryPoint = "fragmentMain", .Target = Accepted->Target, .Frequency = EShaderFrequency::Fragment}});

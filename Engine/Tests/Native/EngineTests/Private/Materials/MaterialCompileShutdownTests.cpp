@@ -1,4 +1,4 @@
-#include "MaterialResultFanoutTestSupport.h"
+#include "QueuedMaterialTestSupport.h"
 #include "MaterialCompileGate.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionCall.h"
@@ -8,7 +8,7 @@
 
 // Asset compiler shutdown is terminal for the process. Keep it in a dedicated
 // target so ordinary lifecycle cases can run independently and in any order.
-TEST(FMaterialCompileShutdownTests, ShutdownDrainsFunctionOwnersAndDetachedFanout)
+TEST(FMaterialCompileShutdownTests, ShutdownDrainsFunctionOwnersAndQueuedMaterials)
 {
 	using namespace Durin;
 	InitializeDObjectSystem();
@@ -37,7 +37,7 @@ TEST(FMaterialCompileShutdownTests, ShutdownDrainsFunctionOwnersAndDetachedFanou
 		ASSERT_TRUE(Gate.WaitForStart());
 		EXPECT_GE(GetMaterialCompilationStatistics().OutstandingConsumerCount, 2u);
 	}
-	ASSERT_NO_FATAL_FAILURE(Testing::CheckDetachedMaterialResultFanout(true));
+	ASSERT_NO_FATAL_FAILURE(Testing::CheckQueuedMaterials(true));
 	const auto Shutdown = GetMaterialCompilationStatistics();
 	EXPECT_FALSE(Shutdown.bAcceptingRequests);
 	EXPECT_EQ(Shutdown.InFlightCount, 0u);

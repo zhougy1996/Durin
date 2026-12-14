@@ -1,3 +1,4 @@
+#include "../../../MaterialTestCompilation.h"
 #include "DObject/PackagePersistence.h"
 #include "DObject/Package.h"
 #include "DObject/ObjectLifecycle.h"
@@ -1166,7 +1167,7 @@ TEST(FMaterialExpressionTests, BuildSamplesAndSurfaceAttributesWithoutProgramNod
 	EXPECT_EQ(Built.Parameters[0].Id, Sample->Metadata.Name.ToString());
 	Built.IR.bAggregateAttributes = true;
 	Built.IR.AggregateAttributesIndex = Built.Roots[0];
-	MIR::FCompilerInput CompilerInput{.IR = Built.IR, .Parameters = Built.Parameters, .Sources = Built.Sources};
+	MIR::FCompilerInput CompilerInput{{.IR = Built.IR, .Parameters = Built.Parameters, .Sources = Built.Sources}};
 
 	const auto CompilerEnvironmentResult = BuildDefaultMaterialCompilerEnvironment(CompilerInput.Environment);
 	ASSERT_TRUE(CompilerEnvironmentResult) << CompilerEnvironmentResult.error();
@@ -1175,9 +1176,9 @@ TEST(FMaterialExpressionTests, BuildSamplesAndSurfaceAttributesWithoutProgramNod
 	const auto Source = GenerateMaterialProgramSlang(Normalized.IR, Normalized.Layout);
 	ASSERT_TRUE(Source);
 	EXPECT_NE(Source.Source.find("Sample("), std::string::npos);
-	const auto Compiled = MIR::Compile(CompilerInput);
-	ASSERT_TRUE(Compiled) << (Compiled.Diagnostics.empty() ? "Missing diagnostic" : Compiled.Diagnostics.front().Message);
-	EXPECT_EQ(Compiled.GetShaderMap().CompiledShaders.size(), GetDefaultMaterialShaderEntries().size());
+	const auto Compiled = Testing::CompileMaterial(CompilerInput);
+	ASSERT_TRUE(Compiled);
+	EXPECT_EQ(Compiled->CompiledShaders.size(), GetDefaultMaterialShaderEntries().size());
 	Get->AttributeIDs = {FMaterialAttributeDefinitionMap::GetID(EMaterialProperty::MP_Normal)};
 	EXPECT_FALSE(MIR::BuildGraph(Expressions, Roots));
 }
@@ -2452,7 +2453,7 @@ TEST(FMaterialExpressionTests, SceneReadsInFunctionsInheritTheExecutingDomain)
     const std::array<DMaterialExpression*,1> Nodes{Call.Get()}; MIR::FGraphBuilder Builder(Nodes,Environment);
     FMaterialRootInputs Roots; Roots.Get(EMaterialProperty::MP_EmissiveColor) = {Call.Get(),0,Output->Port.Id};
     auto Built = Builder.FinishSurface(Roots); ASSERT_TRUE(Built) << FormatMaterialProgramDiagnostics(Built.Diagnostics);
-    MIR::FCompilerInput Input{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters)};
+    MIR::FCompilerInput Input{{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters)}};
     Input.StaticProperties.ShadingModel = EMaterialShadingModel::Unlit;
     ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment));
     EXPECT_FALSE(PrepareMaterialProgram(Input));

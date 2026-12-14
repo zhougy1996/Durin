@@ -546,7 +546,7 @@ TEST(FMaterialPropertyEditingTests, ReflectedConstantDragSubmitsFinalValueOnceOn
 	const auto FinalMap = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(FinalMap);
 	EXPECT_NE(FinalMap->ShaderMapId, InitialMap->ShaderMapId);
-	EXPECT_EQ(Material->GetMaterialCompileDebugInfo().CompiledRevision, Material->GetMaterialContentRevision());
+	EXPECT_TRUE(Material->GetMaterialCompileStatus().IsCurrent());
 	EXPECT_FLOAT_EQ(Constant->Value, .8125f);
 	Manager.FinishCompilationForObject(*Dependent);
 }

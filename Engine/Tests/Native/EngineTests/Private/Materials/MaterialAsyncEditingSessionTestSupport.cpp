@@ -84,15 +84,14 @@ auto QualifyMaterialEditingSessionAsync() -> void
 	FAssetCompilingManager::Get().FinishCompilationForObject(*Draft);
 	EXPECT_TRUE(Draft->GetMaterialCompileStatus().IsCurrent());
 	EXPECT_NE(Source->CaptureRootInputs(), Outputs);
-	// Apply must wait for a pending attempt even when the installed content is current.
+	// Evicting resident maps leaves the draft's installed map valid for Apply.
+	const auto Request = Draft->GetMaterialCompileDebugInfo().RequestId;
 	FMaterialShaderMap::ClearCache();
 	ASSERT_TRUE(RequestMaterialRecompile(*Draft));
-	const auto ForcedRequest = Draft->GetMaterialCompileDebugInfo().RequestId;
-	ASSERT_TRUE(Draft->GetMaterialCompileStatus().IsCurrent());
-	ASSERT_FALSE(Draft->IsCompilationFinished());
+	ASSERT_TRUE(Draft->IsCompilationFinished());
 	Error.clear();
 	ASSERT_TRUE(Session.FinishAndApply(Error)) << Error;
 	EXPECT_TRUE(Draft->IsCompilationFinished());
-	EXPECT_EQ(Draft->GetMaterialCompileDebugInfo().RequestId, ForcedRequest);
+	EXPECT_EQ(Draft->GetMaterialCompileDebugInfo().RequestId, Request);
 	EXPECT_EQ(CaptureMaterialOutputBindings(*Source), CaptureMaterialOutputBindings(Outputs));
 }

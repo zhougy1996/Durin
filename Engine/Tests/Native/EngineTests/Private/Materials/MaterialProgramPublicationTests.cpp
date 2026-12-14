@@ -1,5 +1,6 @@
 #include "MaterialResourceTestSupport.h"
 #include "Materials/MaterialShaderMap.h"
+#include "Materials/MaterialTranslatedProgram.h"
 #include "Materials/MaterialExpressionIO.h"
 #include "AssetForge/Builtins/PBRMaterialParameters.h"
 #include "MaterialProgramTestFixture.h"

@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "RHIDefinitions.h"
 #include "EngineAPI.h"
 #include "Hash/XxHash.h"
 #include "Materials/MaterialBindingSchema.h"
@@ -20,8 +21,15 @@ namespace Durin
 	struct FShaderMapQueryResult;
 	class FVertexFactoryType;
 	class FShaderCompilingManager;
-	struct FMaterialCompileRequest;
-	namespace MaterialBuildPrivate { class FMaterialCompilation; }
+	struct FMaterial;
+	struct FMaterialCompilerEnvironment;
+	struct FMaterialShaderMapLayout;
+	struct FMaterialTranslatedProgram;
+	struct FShaderCompilerOutput;
+	class FShaderBuildHandle;
+	enum class EMaterialProgramStatus : uint8;
+	namespace DerivedData { class FRequestOwner; }
+	struct FMaterialGraphCapture;
 
 	struct FMaterialProgramTranslationData;
 
@@ -125,17 +133,34 @@ namespace Durin
 	};
 
 	ENGINE_API auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
-		FMaterialShaderMapId Identity, std::string_view Target, std::span<const FShaderCode> Stages)
+		FMaterialShaderMapId Identity, const FShaderTargetIdentity& Target, std::span<const FShaderCode> Stages)
 		-> FMaterialLayoutValidationResult;
 	ENGINE_API auto ValidateMaterialCompilationOutput(const FMaterialCompilationOutput& Output,
-		FMaterialShaderMapId Identity, std::string_view Target, std::span<const FMaterialCompiledShader> Stages)
+		FMaterialShaderMapId Identity, const FShaderTargetIdentity& Target, std::span<const FMaterialCompiledShader> Stages)
 		-> FMaterialLayoutValidationResult;
 
 	struct FMaterialTranslationSourceIndex { uint32 SourceOrdinal, ExpressionIndex; };
 	using FMaterialTranslationSourceMap = std::vector<FMaterialTranslationSourceIndex>;
 
-	// Owns finalized material program content, shared as const after publication.
-	class FMaterialShaderMap final
+	// Only these fields cross the publication boundary.
+	struct FMaterialShaderMapContent
+	{
+		FMaterialCompilationOutput CompilationOutput;
+		std::vector<FMaterialCompilerDependency> Dependencies;
+		std::vector<FMaterialCompiledShader> CompiledShaders;
+		FMaterialShaderMapId ShaderMapId;
+		std::string CompilerIdentity;
+		FShaderTargetIdentity Target;
+		uint32 PassContractVersion = MaterialProgramFormatVersion;
+		FMaterialShaderEntrySet RequiredEntries;
+		std::shared_ptr<const FMaterialProgramTranslationData> TranslationData;
+		std::shared_ptr<const FMaterialTranslationSourceMap> SourceMap;
+		FXxHash128 MaterialIdentity{};
+		// Elapsed seconds for this map's shader-job stage; retained hits reuse this value.
+		float CompileTime = 0;
+	};
+
+	class FMaterialShaderMap final : public FMaterialShaderMapContent
 	{
 	public:
 		ENGINE_API FMaterialShaderMap();
@@ -143,22 +168,8 @@ namespace Durin
 		// Copies finalized program content.
 		ENGINE_API FMaterialShaderMap(const FMaterialShaderMap& Other);
 		auto operator=(const FMaterialShaderMap&) -> FMaterialShaderMap& = delete;
-
-		FMaterialCompilationOutput CompilationOutput;
 		auto GetCompilationOutput() const -> const FMaterialCompilationOutput& { return CompilationOutput; }
-		std::vector<FMaterialCompilerDependency> Dependencies;
-		std::vector<FMaterialCompiledShader> CompiledShaders;
-		FMaterialShaderMapId ShaderMapId;
-		std::string CompilerIdentity;
-		std::string Target;
-		uint32 PassContractVersion = MaterialProgramFormatVersion;
-		FMaterialShaderEntrySet RequiredEntries;
-		std::shared_ptr<const FMaterialProgramTranslationData> TranslationData;
-		std::shared_ptr<const FMaterialTranslationSourceMap> SourceMap;
 		auto HasAuthoredTranslation() const -> bool { return TranslationData && SourceMap; }
-		FXxHash128 MaterialIdentity{};
-		// Elapsed seconds for this map's shader-job stage; retained hits reuse this value.
-		float CompileTime = 0;
 
 		// Pass processors supply their selected shader type. Shared vertex entries serve multiple passes.
 		auto FindCompiledShader(const FMaterialShaderVariant& Variant) const -> const FMaterialCompiledShader*
@@ -177,9 +188,6 @@ namespace Durin
 		ENGINE_API auto IsComplete(const FMaterialShaderEntrySet& Required) const -> bool;
 		ENGINE_API auto FindParameterField(const FMaterialParameterInfo& Info) const -> std::optional<uint32>;
 		ENGINE_API auto GetShaderMapId() const -> FMaterialShaderMapId;
-		// Zero for finalized maps. A compiling map is discoverable only while its build is active.
-		auto GetCompilingId() const -> uint64 { return CompilingId.load(std::memory_order_relaxed); }
-		ENGINE_API static auto FindCompilingShaderMap(uint64 Id) -> std::shared_ptr<const FMaterialShaderMap>;
 		// Looks up a resident map. An invalid or evicted ID returns null.
 		ENGINE_API static auto FindId(FMaterialShaderMapId Identity) -> std::shared_ptr<const FMaterialShaderMap>;
 		// Returns the map to use, including when residency limits prevent retention.
@@ -191,24 +199,36 @@ namespace Durin
 		ENGINE_API auto GetRetainedBytes() const -> uint64;
 		// Called on an unpublished map during assembly.
 		ENGINE_API auto SetCollectionLayouts(std::span<const FMaterialParameterCollectionLayout> Collections) -> void;
+#if DURIN_WITH_EDITOR
+		// Commit stage records to an unpublished map only after validation.
+		ENGINE_API auto ProcessCompilationResults(FMaterialTranslatedProgram Translation, FShaderCompilerOutput Output,
+			std::vector<FMaterialProgramDiagnostic>& Diagnostics) -> EMaterialProgramStatus;
 
 	private:
 		friend class FShaderCompilingManager;
-		std::atomic_uint64_t CompilingId = 0;
-		// The manager serializes membership. Inputs that converge after translation retain
-		// their own completion callback and diagnostic source ordinals.
-		using FDependencies = std::vector<std::shared_ptr<FMaterialCompileRequest>>;
-		using FCompilation = MaterialBuildPrivate::FMaterialCompilation;
-		// The caller holds MaterialMutex across the cache lookup or publication and the ID change.
-		auto AcquireCompilingId(const std::shared_ptr<FCompilation>& Producer) -> uint64;
-		void ReleaseCompilingId(const FCompilation& CompletingRequest);
-		void AddCompilingDependency(const FCompilation& Compilation, std::shared_ptr<FMaterialCompileRequest> Request);
-		// Returns true when removing this request emptied its compilation group.
-		bool RemoveCompilingDependency(const FCompilation& Compilation, const std::shared_ptr<const FMaterialCompileRequest>& Request);
-		void TransferCompilingDependenciesTo(FMaterialShaderMap& Destination);
-		auto GetCompilingDependencies(const FCompilation& Compilation) const -> FDependencies;
-		auto TakeCompilingDependencies(const FCompilation& Compilation) -> FDependencies;
-		std::map<const FCompilation*, FDependencies> CompilingMaterialDependencies;
+		friend struct FMaterial;
+		// Lookup, registration and attachment share the manager lock with publication.
+		static auto FindCompiling(FMaterialShaderMapId Id) -> std::shared_ptr<FMaterialShaderMap>;
+		static auto AcquireCompilingId(const std::shared_ptr<FMaterialShaderMap>& Map) -> void;
+		auto AddCompilingDependency(std::shared_ptr<FMaterial> Material) -> void;
+		auto CanReuseTranslation(const FMaterialGraphCapture& Capture, const FMaterialCompilerEnvironment& Environment,
+			const FMaterialShaderMapLayout& Layout) const -> bool;
+		static auto Compile(const std::shared_ptr<FMaterialShaderMap>& Map, const FMaterialCompilerEnvironment& Environment,
+			std::shared_ptr<const FMaterialShaderMapLayout> Selection, const FMaterialShaderMap* Previous) -> void;
+		auto CompleteCompilation(EMaterialProgramStatus Status) -> void;
+
+		// The manager holds this map until the last consumer detaches and all callbacks drain.
+		uint64 CompilingId = 0;
+		std::vector<std::shared_ptr<FMaterial>> CompilingMaterialDependencies;
+		std::unique_ptr<DerivedData::FRequestOwner> Owner;
+		std::shared_ptr<FShaderBuildHandle> ShaderJobs;
+		std::shared_ptr<const FMaterialGraphCapture> CompileInput;
+		std::shared_ptr<const FMaterialShaderMap> FinalizedShaderMap;
+		std::vector<FMaterialProgramDiagnostic> CompileDiagnostics;
+		std::atomic_bool bCanceled = false;
+		bool bFinalized = false;
+		bool Inline = false;
+#endif
 	};
 }
 

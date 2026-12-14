@@ -1,3 +1,4 @@
+#include "../../MaterialTestCompilation.h"
 #include "MeshDrawCommandTestSupport.h"
 #include "RHITransition.h"
 #include "Tasks/TaskScheduler.h"
@@ -312,16 +313,16 @@ namespace
 		MIR::FGraphBuilder Graph(std::span<DMaterialExpression* const>{});
 		auto Surface = Graph.FinishSurface({});
 		ASSERT_TRUE(Surface);
-		MIR::FCompilerInput Input{.IR = std::move(Surface.IR)};
+		MIR::FCompilerInput Input{{.IR = std::move(Surface.IR)}};
 		ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Input.Environment, VulkanShaderTarget));
-		const auto Compiled = MIR::Compile(Input);
-		ASSERT_TRUE(Compiled) << (Compiled.Diagnostics.empty() ? "" : Compiled.Diagnostics.front().Message);
+		const auto Compiled = Testing::CompileMaterial(Input);
+		ASSERT_TRUE(Compiled);
 		EnqueueRenderCommand("MeshPassShaderFailureRetry", [&](FRHICommandListImmediate&) {
 			const auto Factory = FindMeshVertexFactory(FStaticMeshBatchBinding{}.GetFactoryKey());
 			ASSERT_TRUE(Factory);
 			const auto& Processor = FPassProcessorManager::GetMeshPassProcessor(EShadingPath::Deferred, EMeshPipelinePass::Forward);
 			FMaterialPlanningPassIdentity Material;
-			Material.ShaderMap = Compiled.GetShaderMap().CompilationOutput.Entries.front().Shader.Material;
+			Material.ShaderMap = Compiled->CompilationOutput.Entries.front().Shader.Material;
 			const FMeshPassProcessorBatch Batch{Material, *Factory, {}, EGeometryTopology::TriangleList, {}};
 			for (const bool InvalidConfiguration : {false, true})
 			{
@@ -334,7 +335,7 @@ namespace
 						++Attempts;
 						using FResult = TRenderResourceCreateResult<FMeshPassShaders>;
 						FMeshPassShaders Shaders;
-						const auto Result = Processor.PrepareShaders(Batch, Compiled.ShaderMap, {}, Shaders);
+						const auto Result = Processor.PrepareShaders(Batch, Compiled, {}, Shaders);
 						if (Result) return FResult::Success(std::move(Shaders));
 						EXPECT_EQ(Result.Status, ERenderResourceAvailability::Failed);
 						return FResult::Failure(MakeRendererResourceCreateError(Result, "MeshPass", "Forward"));

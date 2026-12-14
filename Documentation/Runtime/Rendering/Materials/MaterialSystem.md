@@ -4,7 +4,7 @@ Summary: Define the ownership, compilation, publication, and rendering contracts
 
 Modules: Engine, Renderer, RenderCore
 
-Last reviewed: 2026-12-13
+Last reviewed: 2026-12-14
 
 Engine owns authored material assets, resolves instances and prepares render
 resources. RenderCore defines shader and binding contracts. Renderer consumes
@@ -145,6 +145,14 @@ for expansion and invocation.
 
 ## Compile Lifecycle
 
+Material selection, generated jobs, reload subscriptions, map validation and
+PSO preparation share the full `FShaderTargetIdentity`. Platform, backend,
+intermediate and output formats and the immutable settings digest must match
+a supported profile. `GetMaterialTargetLabel` and `ParseMaterialTargetLabel`
+preserve the existing key and archive labels for Vulkan SPIR-V, Metal source
+and Metal libraries. Unknown labels and inconsistent profiles fail validation.
+Cooked stages must match the map target and the requested platform.
+
 Compiler preparation is per `FMaterialResource`, keyed by Backend, FeatureLevel,
 and Quality. A preview selection chooses an existing configuration or requests
 that configuration. It leaves other resource keys and their proxies intact.
@@ -160,30 +168,76 @@ the resource returned by the render lookup, including inherited resources.
 1. The game thread captures effective properties, typed expressions, dependency
    fingerprints, and source locations. Worker input is detached from mutable
    authoring objects.
-2. Authored requests can look up a resident `FMaterialShaderMap` by shader-map
-   ID before translation. The authored ID accounts for base material state,
-   effective static overrides, referenced function and collection schema state,
-   and shader configuration and dependencies. Detached compiler requests can
-   join or reuse a map after deriving their program identity from normalized
-   input.
+2. Material resources and Cook resolve the shader-map ID before translation.
+   The ID accounts for base material state, effective static overrides,
+   referenced function and collection schema state, shader configuration
+   and dependencies. A compatible in-flight or resident map can be reused.
 3. On a miss, material translation runs in memory. It normalizes the selected
    roots, derives requirements and the uniform expression layout, and generates
    evaluation source. ShaderBuild compiles or reuses the required stage products.
    The [shader cache contract](../Shaders/ShaderCache.md) owns persisted compiled
    stage data and repair after cache corruption.
-4. `FShaderCompilingManager` assembles the complete map and makes it available
-   to compatible consumers. A resident hit and a new result use the same
-   resource validation and publication rules. The game thread checks the
-   current request association and binds the owner's collections and parameters
+4. `FMaterialShaderMap::ProcessCompilationResults` validates the stage records
+   and assembles the map. A resident hit and a new result use the same
+   resource validation and publication rules. The game thread checks shader
+   dependencies and binds the owner's collections and parameters
    before installing the result. The proxy publication is ordered on the render
    command stream.
 
-The manager owns compilation, shared in-flight work, and completion delivery.
-The material lifecycle owns scheduling and installation. Subscribers keep their
-own request associations, cancellation, and diagnostic locations. Detaching
-one requester can leave a shared producer running for others. Selected asset
-finish resolves current work for that asset. Global finish and shutdown also
-drain detached work before task-system teardown. See
+The manager uses `FMaterialShaderMapId` to find work with matching content.
+It assigns a nonzero `CompilingId` to a writable `FMaterialShaderMap`. The
+map tracks its material dependencies, cancellation, job handle, diagnostics
+and request owner. Joining the map reuses its compile ID. The translation
+task captures the environment and layout. Slang jobs write directly to
+stage records that stay alive through the completion callback.
+The game thread installs complete resident maps immediately. A final cache
+lookup under the manager lock covers publication during graph capture.
+A hit consumes no compile ID or delivery budget and emits no asset compilation
+notification. Cancellation cannot undo an installed map.
+
+Rendering, offline preparation and Cook register dependencies only when
+starting or joining compilation. Each resource retains its compile ID,
+graph capture and layout until delivery or cancellation. Offline preparation
+finishes its resource synchronously. Cook owns a separate resource per
+configuration and polls only resources with a nonzero compile ID.
+It binds collections from the captured snapshot and encodes the installed
+maps without updating render proxies, tracking reloads or notifying assets.
+The Cook batch validates the captured inputs before reuse.
+
+The last consumer to detach cancels unfinished work. Cook waits only for
+tasks that lost their last consumer. A canceled task can drain while
+a replacement runs under the same content key with a different compile ID.
+The manager removes the content lookup at publication and keeps the ID
+registered until worker completion and release of all dependencies.
+
+A published shader map contains only finalized content. The shader map ID
+is the sole cache key for installed, in-flight and resident shader maps.
+Rendering and Cook build it from the same resolved inputs. Layouts share
+permutation selection, graph roots, macros and source paths across matching
+configurations. Each compile environment supplies current source hashes.
+A full reload clears the layout cache before resolving IDs again.
+
+`FMaterial::BeginCacheShaders` reuses a matching live request or installed map
+without advancing the request ID. A new request advances the ID even on a
+resident hit. Edits detach obsolete consumers before scheduling replacement
+work. Failed, canceled and discarded requests can be retried.
+
+On success, the compiling map moves its validated `FMaterialShaderMapContent`
+into a read-only snapshot for registration. A resident hit reuses the existing
+snapshot. Failure and cancellation publish nothing. The manager queues the
+compile ID once for remaining consumers. Diagnostics stay on the compiling
+map until delivery. Slang generation reads the collection schemas from the
+compilation output. Each consumer resolves collection defaults separately.
+Delivery budgets count individual materials.
+Finishing a selected resource removes only that resource from the task's
+dependency list. Each resource remaps diagnostics and binds its collections.
+Rendering resources rebind expression
+sources through the registered shader map's `SourceMap`. A resident hit
+counts only after successful installation. Submission failure returns
+`false` and leaves diagnostics on the resource.
+Use `HasPendingPreparation` for readiness queries that include pending delivery.
+Selected asset finish resolves current work for that asset. Global finish and
+shutdown also drain detached work before task-system teardown. See
 [asset compilation](../../Assets/Build/AssetCompilation.md) for aggregate
 finish, cancellation, and shutdown.
 
@@ -192,11 +246,16 @@ replacement. Structural edits that invalidate the installed contract clear
 incompatible resources and detach obsolete requests. An obsolete or canceled
 result cannot replace installed data. A current failure retires only its
 affected layer. A different configuration cannot inherit readiness from the
-previous selection. Shader reload refreshes demanded resources, while cold
-resources prepare again on demand.
+previous selection. Changed shader sources refresh pending or referenced
+resources. A full shader reload checks the complete shader map ID, including
+the compiler and permutation environment, even when source hashes match.
+`RequestMaterialRecompile` selects the default configuration and referenced
+configurations on the active backend. All use the same resource cache checks.
+The return value covers all selected configurations. Asynchronous failures
+are reported per resource. Proxy publication alone never requests compilation.
 
 `CacheResourceShadersForRendering` supports `None`, `Background`, and
-`Synchronous`. A resident hit can install on the game thread even in background
+`Synchronous`. A resident hit installs on the game thread even in background
 mode. Synchronous preparation finishes the selected resource before returning.
 The [editor lifecycle](../../../Editor/Architecture/Materials/MaterialEditorLifecycle.md#compile-apply-and-save)
 owns working-copy scheduling and Compile / Apply / Save.
@@ -209,7 +268,11 @@ valid, while an incomplete result may carry diagnostic context. A failed
 candidate cannot publish a partial map. Cancellation, compiler failure, and
 installation failure remain distinguishable in the request lifecycle.
 
-Diagnostics retain typed node, input, and function origins where available.
+Use `FMaterial::GetCompileDiagnostics` for the selected rendering resource,
+including a resource inherited from a parent. `GetMaterialCompileDiagnostics`
+on the asset reports only its local configuration. Both return read-only views
+on the game thread. Copy any diagnostics needed across edits or compilation
+updates. Diagnostics retain typed node, input, and function origins where available.
 Editor navigation uses the request generation to reject obsolete locations.
 See [expression validation and publication](MaterialExpressionBuilding.md#validation-and-publication)
 for location contracts. `GetMaterialCompileDebugInfo` exposes request state,
@@ -277,9 +340,16 @@ resource list empty through loading, proxy publication, and drawing.
 - `FMaterialShaderMap` owns accepted stages, compilation output, and the shared
   `FUniformExpressionSet`. It carries exact stage requirements and bindings.
   Identical stage code can share storage across maps.
-- `FMaterialResource` owns the installed map and the current request association
-  for the asset's configuration. It retains effective properties and resolved
-  collection bindings. Asset properties can describe a newer authored revision.
+- `FMaterial` owns the installed map, its effective properties, resolved collection
+  bindings and pending shader layout. `GetShaderMapId` computes the
+  authored identity or reads the installed cooked identity. `BeginCacheShaders`
+  starts or joins preparation. `FinishCompilation` waits for existing work.
+- `FMaterialResource` derives from `FMaterial` and binds one weak asset owner.
+  It resolves the base material through the current parent chain, identifies
+  an optional instance and captures the selected graph. Asset properties may
+  already describe a newer revision than the installed map. A drawing instance
+  can supply its own pipeline properties
+  while inheriting its parent's map.
 - Each material interface owns its render proxies. A configuration-specific proxy
   can be acquired before shader preparation and receives the resolved owner's
   map when published. Looking up a proxy allocates no compilation resource.

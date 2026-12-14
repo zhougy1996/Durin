@@ -49,14 +49,21 @@ namespace Durin::MaterialReload
 		// Accepted programs and in-flight requests can reference different versions of the same tree.
 		struct FRootKey
 		{
-			std::string Path, Target;
+			std::string Path;
+			FShaderTargetIdentity Target;
 			uint64 Low, High;
-			auto operator<=>(const FRootKey&) const = default;
+			auto operator<(const FRootKey& Other) const -> bool
+			{
+				const auto Key = [](const FRootKey& Root) {
+					return std::tuple(std::string_view(Root.Path), GetMaterialTargetLabel(Root.Target), Root.Low, Root.High);
+				};
+				return Key(*this) < Key(Other);
+			}
 		};
 		struct FRoot
 		{
 			std::vector<std::string> Files;
-			std::map<FMaterialResource*, std::weak_ptr<FMaterialResource>> Subscribers;
+			std::map<FMaterial*, std::weak_ptr<FMaterial>> Subscribers;
 			std::optional<FXxHash128> LastHash;
 		};
 		struct FIndex
@@ -64,18 +71,16 @@ namespace Durin::MaterialReload
 			uint64 Generation = 0;
 			std::map<FRootKey, FRoot> Roots;
 			std::map<std::string, std::set<FRootKey>> ByFile;
-			std::map<FMaterialResource*, std::set<FRootKey>> ByResource;
+			std::map<FMaterial*, std::set<FRootKey>> ByResource;
 			std::set<FRootKey> Unresolved;
-			std::map<FMaterialResource*, std::weak_ptr<FMaterialResource>> FailedEnvironments;
-			std::map<FMaterialResource*, std::weak_ptr<FMaterialResource>> Affected;
+			std::map<FMaterial*, std::weak_ptr<FMaterial>> FailedEnvironments;
+			std::map<FMaterial*, std::weak_ptr<FMaterial>> Affected;
 		};
 		auto Index() -> FIndex& { static FIndex State; return State; }
 
 		auto Options(const FRootKey& Key) -> FShaderCompileOptions
 		{
-			const auto Target = Key.Target == "metal-library-1" ? MetalLibraryShaderTarget
-				: Key.Target == "metal-msl-2.0" ? MetalShaderTarget : VulkanShaderTarget;
-			return MakeMaterialShaderCompileOptions(Target, {.OpacityMaskThreshold = 0.5f});
+			return MakeMaterialShaderCompileOptions(Key.Target, {.OpacityMaskThreshold = 0.5f});
 		}
 
 		auto SetRootFiles(FIndex& State, const FRootKey& Key, FRoot& Root, std::vector<std::string> Files) -> void
@@ -121,7 +126,7 @@ namespace Durin::MaterialReload
 			return {};
 		}
 
-		auto Unsubscribe(FIndex& State, FMaterialResource& Resource, const FRootKey& Key) -> void
+		auto Unsubscribe(FIndex& State, FMaterial& Resource, const FRootKey& Key) -> void
 		{
 			const auto It = State.Roots.find(Key);
 			auto& Root = It->second;
@@ -133,7 +138,7 @@ namespace Durin::MaterialReload
 		}
 	}
 
-	auto Forget(FMaterialResource& Resource) -> void
+	auto Forget(FMaterial& Resource) -> void
 	{
 		auto& State = Index();
 		State.Affected.erase(&Resource);
@@ -146,12 +151,12 @@ namespace Durin::MaterialReload
 	}
 
 	// With a missing import there may be no complete manifest until the next source edit.
-	auto TrackFailedEnvironment(const std::shared_ptr<FMaterialResource>& Resource) -> void
+	auto TrackFailedEnvironment(const std::shared_ptr<FMaterial>& Resource) -> void
 	{
 		Index().FailedEnvironments.insert_or_assign(Resource.get(), Resource);
 	}
 
-	auto Track(const std::shared_ptr<FMaterialResource>& Resource) -> void
+	auto Track(const std::shared_ptr<FMaterial>& Resource, const FMaterialCompilerEnvironment* Pending) -> void
 	{
 		if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) { Forget(*Resource); return; }
 		auto& State = Index();
@@ -166,10 +171,7 @@ namespace Durin::MaterialReload
 			const auto& Map = *Resource->GetGameThreadShaderMap();
 			Add(Map.Target, Map.Dependencies);
 		}
-		if (auto Pending = Resource->Compilation.lock(); Pending && Pending->Selection)
-		{
-			Add(Pending->CompilerInput->Environment.Target, Pending->Selection->Dependencies);
-		}
+		if (Pending) Add(Pending->Target, Pending->Dependencies);
 
 		if (Keys.empty()) { Forget(*Resource); return; }
 		auto& Previous = State.ByResource[Resource.get()];
@@ -187,8 +189,9 @@ namespace Durin::MaterialReload
 		Previous = std::move(Keys);
 	}
 
-	auto AreCurrent(const std::string& Target, std::span<const FMaterialCompilerDependency> Dependencies) -> bool
+	auto AreCurrent(const FShaderTargetIdentity& Target, std::span<const FMaterialCompilerDependency> Dependencies) -> bool
 	{
+		Discover();
 		const auto& Roots = Index().Roots;
 		return std::ranges::all_of(Dependencies, [&](const auto& D) {
 			const auto It = Roots.find({D.VirtualPath, Target, D.ContentHash.HashLow, D.ContentHash.HashHigh});
@@ -209,7 +212,6 @@ namespace Durin::MaterialReload
 			for (const auto& [Ptr, Weak] : Subscribers)
 				if (auto Resource = Weak.lock())
 				{
-					Resource->ShaderDependencyGeneration = Generation;
 					State.Affected.insert_or_assign(Ptr, Weak);
 				}
 		};
@@ -247,10 +249,10 @@ namespace Durin::MaterialReload
 		}
 	}
 
-	auto TakeAffected() -> std::vector<std::weak_ptr<FMaterialResource>>
+	auto TakeAffected() -> std::vector<std::weak_ptr<FMaterial>>
 	{
 		Discover();
-		std::vector<std::weak_ptr<FMaterialResource>> Result;
+		std::vector<std::weak_ptr<FMaterial>> Result;
 		for (const auto& [Ptr, Weak] : Index().Affected) Result.push_back(Weak);
 		Index().Affected.clear();
 		return Result;

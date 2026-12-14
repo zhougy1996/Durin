@@ -1,3 +1,4 @@
+#include "../../MaterialTestCompilation.h"
 #include "PreDisplayReadbackTestSupport.h"
 #include "TextureCopyReadbackTestSupport.h"
 #include "Materials/MaterialExpressionSingleLayerWaterOutput.h"
@@ -156,12 +157,10 @@ TEST(FWaterRenderingPathVulkanTests, FiniteGerstnerGridMatchesCPUAndRemainsSelec
 		AnimatedInput.Environment.FeatureLevel = FSceneInterface::GetDefaultFeatureLevel();
 		AnimatedInput.Environment.Quality = GetMaterialQualityLevel();
 		ReferenceInput.Environment = AnimatedInput.Environment;
-		const auto AnimatedResult = MIR::Compile(AnimatedInput);
-		const auto ReferenceResult = MIR::Compile(ReferenceInput);
-		ASSERT_TRUE(AnimatedResult) << FormatMaterialProgramDiagnostics(AnimatedResult.Diagnostics);
-		ASSERT_TRUE(ReferenceResult) << FormatMaterialProgramDiagnostics(ReferenceResult.Diagnostics);
-		const auto Animated = AnimatedResult.ShaderMap;
-		const auto Reference = ReferenceResult.ShaderMap;
+		const auto Animated = Testing::CompileMaterial(AnimatedInput);
+		const auto Reference = Testing::CompileMaterial(ReferenceInput);
+		ASSERT_TRUE(Animated);
+		ASSERT_TRUE(Reference);
 		const auto AnimatedProperties = AnimatedInput.StaticProperties, ReferenceProperties = ReferenceInput.StaticProperties;
 		ASSERT_TRUE(ValidateMaterialShaderMap(*Animated));
 		ASSERT_TRUE(ValidateMaterialShaderMap(*Reference));
@@ -276,7 +275,7 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 	Environment.FeatureLevel = FSceneInterface::GetDefaultFeatureLevel();
 	Environment.Quality = GetMaterialQualityLevel();
 	const auto Material = [&](FMaterialStaticProperties Properties, FMaterialProgramLiteral Emissive, bool bMaskHole = false) {
-		MIR::FCompilerInput Input{.StaticProperties = Properties, .Environment = Environment};
+		MIR::FCompilerInput Input{{.StaticProperties = Properties}, Environment};
 		Input.IR.GetAttribute(P::MP_EmissiveColor).Literal = Emissive;
 		if (Properties.ShadingModel == EMaterialShadingModel::SingleLayerWater)
 			Input.IR.GetAttribute(P::MP_Opacity).Literal = {0};
@@ -302,11 +301,11 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 			Mask.bExpression = true;
 			Mask.ExpressionIndex = 3;
 		}
-		const auto Compiled = MIR::Compile(Input);
-		EXPECT_TRUE(Compiled) << FormatMaterialProgramDiagnostics(Compiled.Diagnostics);
+		const auto Compiled = Testing::CompileMaterial(Input);
+		EXPECT_TRUE(Compiled);
 		auto Proxy = MakeRefCount<FMaterialRenderProxy>();
 		if (Compiled) Durin::Testing::QueueMaterialTestState(*Proxy, {
-			.StaticProperties = Properties, .ShaderMap = Compiled.ShaderMap});
+			.StaticProperties = Properties, .ShaderMap = Compiled});
 		return Proxy;
 	};
 	const auto Sky = Material({.ShadingModel = EMaterialShadingModel::Unlit, .bIsSky = true}, {.1f, .35f, .8f});
@@ -321,11 +320,11 @@ TEST(FWaterRenderingPathVulkanTests, SingleLayerWaterSnapshotsAndKeepsNearestDep
 	AnimatedInput.Environment = Environment;
 	AnimatedInput.StaticProperties.ShadingModel = EMaterialShadingModel::SingleLayerWater;
 	AnimatedInput.IR.GetAttribute(P::MP_Opacity).Literal = {0};
-	const auto AnimatedProgram = MIR::Compile(AnimatedInput);
-	ASSERT_TRUE(AnimatedProgram) << FormatMaterialProgramDiagnostics(AnimatedProgram.Diagnostics);
+	const auto AnimatedProgram = Testing::CompileMaterial(AnimatedInput);
+	ASSERT_TRUE(AnimatedProgram);
 	auto Animated = MakeRefCount<FMaterialRenderProxy>();
 	Durin::Testing::QueueMaterialTestState(*Animated, {.StaticProperties = AnimatedInput.StaticProperties,
-		.ShaderMap = AnimatedProgram.ShaderMap});
+		.ShaderMap = AnimatedProgram});
 	ASSERT_FALSE(HasFailure());
 	auto Grid = MakeWaterPathGrid();
 	auto DisplacedGrid = MakeWaterPathGrid(.7);
@@ -532,14 +531,13 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	ASSERT_TRUE(BuildDefaultMaterialCompilerEnvironment(Environment, VulkanShaderTarget));
 	Environment.FeatureLevel = FSceneInterface::GetDefaultFeatureLevel();
 	Environment.Quality = GetMaterialQualityLevel();
-	MIR::FCompilerInput Input{.StaticProperties = {.ShadingModel = EMaterialShadingModel::Unlit, .bTwoSided = true},
-		.Environment = Environment};
+	MIR::FCompilerInput Input{{.StaticProperties = {.ShadingModel = EMaterialShadingModel::Unlit, .bTwoSided = true}}, Environment};
 	Input.IR.GetAttribute(P::MP_EmissiveColor).Literal = {1, 1, 1};
-	const auto BedProgram = MIR::Compile(Input);
-	ASSERT_TRUE(BedProgram) << FormatMaterialProgramDiagnostics(BedProgram.Diagnostics);
+	const auto BedProgram = Testing::CompileMaterial(Input);
+	ASSERT_TRUE(BedProgram);
 	auto Bed = MakeRefCount<FMaterialRenderProxy>();
 	Durin::Testing::QueueMaterialTestState(*Bed, {.StaticProperties = Input.StaticProperties,
-		.ShaderMap = BedProgram.ShaderMap});
+		.ShaderMap = BedProgram});
 
 	Input.StaticProperties.ShadingModel = EMaterialShadingModel::SingleLayerWater;
 	Input.StaticProperties.RefractionMethod = EMaterialRefractionMethod::IndexOfRefractionFromF0;
@@ -550,10 +548,10 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {1.f, 1.f, 1.f};
 	auto Water = MakeRefCount<FMaterialRenderProxy>();
 	const auto PublishWater = [&] {
-		const auto Program = MIR::Compile(Input);
-		ASSERT_TRUE(Program) << FormatMaterialProgramDiagnostics(Program.Diagnostics);
+		const auto Program = Testing::CompileMaterial(Input);
+		ASSERT_TRUE(Program);
 		Durin::Testing::QueueMaterialTestState(*Water, {.StaticProperties = Input.StaticProperties,
-			.ShaderMap = Program.ShaderMap});
+			.ShaderMap = Program});
 	};
 	PublishWater();
 	ASSERT_FALSE(HasFailure());
@@ -677,14 +675,13 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	Input.IR.GetCustomOutput(SingleLayerWater::Absorption).Literal = {};
 	// Expected native-resolution distortion for the half-strength normal at IOR 1.329431.
 	constexpr float Offset = 26.8772f;
-	MIR::FCompilerInput ForegroundInput{.StaticProperties = {.ShadingModel = EMaterialShadingModel::Unlit, .bTwoSided = true},
-		.Environment = Environment};
+	MIR::FCompilerInput ForegroundInput{{.StaticProperties = {.ShadingModel = EMaterialShadingModel::Unlit, .bTwoSided = true}}, Environment};
 	ForegroundInput.IR.GetAttribute(P::MP_EmissiveColor).Literal = {0, 1, 0};
-	const auto ForegroundProgram = MIR::Compile(ForegroundInput);
-	ASSERT_TRUE(ForegroundProgram) << FormatMaterialProgramDiagnostics(ForegroundProgram.Diagnostics);
+	const auto ForegroundProgram = Testing::CompileMaterial(ForegroundInput);
+	ASSERT_TRUE(ForegroundProgram);
 	auto Foreground = MakeRefCount<FMaterialRenderProxy>();
 	Durin::Testing::QueueMaterialTestState(*Foreground, {.StaticProperties = ForegroundInput.StaticProperties,
-		.ShaderMap = ForegroundProgram.ShaderMap});
+		.ShaderMap = ForegroundProgram});
 	const double PostY = double(Offset) * (2.0 / 320.0) * 2.8 / std::sqrt(3.0);
 	Add(716, 0.0, .2, .16, .15, Foreground, PostY);
 	PublishWater();
@@ -863,16 +860,16 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	Environment.Quality = GetMaterialQualityLevel();
 	auto Water = MakeRefCount<FMaterialRenderProxy>();
 	const auto PublishWater = [&](float Roughness, bool bMasked = false) {
-		MIR::FCompilerInput Input{.StaticProperties = {
+		MIR::FCompilerInput Input{{.StaticProperties = {
 			.BlendMode = bMasked ? EMaterialBlendMode::Masked : EMaterialBlendMode::Opaque,
-			.ShadingModel = EMaterialShadingModel::SingleLayerWater, .bTwoSided = true}, .Environment = Environment};
+			.ShadingModel = EMaterialShadingModel::SingleLayerWater, .bTwoSided = true}}, Environment};
 		Input.IR.GetAttribute(P::MP_Roughness).Literal = {Roughness};
 		Input.IR.GetAttribute(P::MP_Specular).Literal = {.25f};
 		if (bMasked) Input.IR.GetAttribute(P::MP_OpacityMask).Literal = {};
-		const auto Program = MIR::Compile(Input);
-		ASSERT_TRUE(Program) << FormatMaterialProgramDiagnostics(Program.Diagnostics);
+		const auto Program = Testing::CompileMaterial(Input);
+		ASSERT_TRUE(Program);
 		Durin::Testing::QueueMaterialTestState(*Water, {.StaticProperties = Input.StaticProperties,
-			.ShaderMap = Program.ShaderMap});
+			.ShaderMap = Program});
 	};
 	PublishWater(.1f);
 	ASSERT_FALSE(HasFailure());
@@ -1007,13 +1004,13 @@ TEST(FWaterRenderingPathVulkanTests, WaterSkyReflectionCompositesOnlyTheNearestC
 	PublishWater(.1f);
 	Aim({0, 0, 3});
 	auto ForegroundMaterial = MakeRefCount<FMaterialRenderProxy>();
-	MIR::FCompilerInput ForegroundInput{.StaticProperties = {
-		.ShadingModel = EMaterialShadingModel::Unlit, .bTwoSided = true}, .Environment = Environment};
+	MIR::FCompilerInput ForegroundInput{{.StaticProperties = {
+		.ShadingModel = EMaterialShadingModel::Unlit, .bTwoSided = true}}, Environment};
 	ForegroundInput.IR.GetAttribute(P::MP_EmissiveColor).Literal = {.3f, .2f, .1f};
-	const auto ForegroundProgram = MIR::Compile(ForegroundInput);
-	ASSERT_TRUE(ForegroundProgram) << FormatMaterialProgramDiagnostics(ForegroundProgram.Diagnostics);
+	const auto ForegroundProgram = Testing::CompileMaterial(ForegroundInput);
+	ASSERT_TRUE(ForegroundProgram);
 	Durin::Testing::QueueMaterialTestState(*ForegroundMaterial, {.StaticProperties = ForegroundInput.StaticProperties,
-		.ShaderMap = ForegroundProgram.ShaderMap});
+		.ShaderMap = ForegroundProgram});
 	FMatrix ForegroundTransform(1.0);
 	ForegroundTransform[3][2] = .2;
 	FSceneInterfaceTestAccess::AddPrimitiveProxy(*Scene, FPrimitiveComponentId(722),

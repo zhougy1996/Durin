@@ -132,7 +132,7 @@ namespace Durin
 				{
 					const auto* Resource = Material->GetMaterialResource(FeatureLevel, Quality);
 					const auto State = Resource ? Resource->GetCompileStatus().State : EMaterialCompileState::NeverRequested;
-					const auto Diagnostics = Resource ? std::span<const FMaterialProgramDiagnostic>(Resource->Diagnostics)
+					const auto Diagnostics = Resource ? Resource->GetCompileDiagnostics()
 						: Material->GetMaterialCompileDiagnostics(FeatureLevel, Quality);
 					if (State == EMaterialCompileState::Failed || State == EMaterialCompileState::Canceled || !Diagnostics.empty())
 					{

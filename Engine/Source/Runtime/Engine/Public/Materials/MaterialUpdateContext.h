@@ -12,7 +12,7 @@ namespace Durin
 	class DMaterialInstance;
 	class FComponentReregisterContext;
 	class FObjectCacheContext;
-	struct FMaterial;
+	struct FMaterialResource;
 
 	// Game thread only. Register edited interfaces explicitly and finish before GC.
 	class FMaterialUpdateContext final
@@ -46,7 +46,7 @@ namespace Durin
 	private:
 		friend class DMaterialInterface;
 		auto Update(FObjectCacheContext& Objects, DMaterialInterface* Notify, bool ParentChanged) -> void;
-		auto AddProxy(const DMaterialInterface& Owner, FMaterialRenderProxy& Proxy, const FMaterial* Resource) -> void;
+		auto AddProxy(const DMaterialInterface& Owner, FMaterialRenderProxy& Proxy, const FMaterialResource* Resource) -> void;
 		auto Submit() -> void;
 		struct FPublication
 		{

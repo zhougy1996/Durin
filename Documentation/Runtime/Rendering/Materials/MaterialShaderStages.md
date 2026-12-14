@@ -3,7 +3,7 @@
 Summary: Material geometry and Pass usages select an atomic required stage set whose compatible binaries share independently through ShaderBuild.
 Modules: Engine, RenderCore, Renderer, ShaderBuild
 
-Last reviewed: 2026-12-06
+Last reviewed: 2026-12-14
 
 ## Declared usages
 
@@ -101,8 +101,15 @@ remains conservative and reads no uncaptured filesystem fallback. Registered
 VF sources need not reside in the built-in VertexFactory directory. The Engine
 mount prefix bounds imports; the verified capture determines the available files.
 
-Shader selection resolves each entry's attribute and custom output roots
-before graph capture. After normalization, `LinkMaterialEvaluation` uses
+Before graph capture, `FMaterialShaderMapLayout` resolves the ordered variants,
+registered descriptors, factories, macros, source roots and attribute and custom
+output roots. The compiler binds current source fingerprints before sharing the
+immutable layout. Capture, identity, stage projection and finalization consume
+that layout. Completed maps keep the required variants for completeness checks.
+Cooked input validation independently derives expected variants and roots.
+The source manifest uses a separate default inventory across materials.
+
+After normalization, `LinkMaterialEvaluation` uses
 those roots to produce projected roots, ordered MIR node indices and resource
 requirements. It also records the shared interpolator and custom-data slots. Slang emission
 uses the linked roots and evaluation order, and compilation output publishes
@@ -116,12 +123,13 @@ The whole-module layout and context are conservative; they do not replace these
 per-entry requirements or the pass adapter's own camera/lighting bindings.
 
 Stage generation reads values from the normalized module through the linked
-plan. Authored maps retain that module and the translation identities in
-`TranslationData`. Hot reload reconstructs the plan from this payload and
-uses the separately retained source map to rebind diagnostics. Ordinary
-compilation emits selected stages. Explicit whole-material source and combined
-compile requests link and emit the whole material on demand. The returned
-source belongs to the caller. Cooked admission derives expected entry and root
+plan. Authored maps retain the normalized module, linked evaluation and
+translation identities together in immutable `TranslationData`. Compatible
+source-only reloads reuse the linked evaluation and the separate source map.
+Fresh and reused analysis produce the same semantic output before finalization
+checks reflection and installs bindings. Job inspection and compilation use
+the same stage projection. Only explicit source inspection emits the whole
+material on demand. The returned source belongs to the caller. Cooked admission derives expected entry and root
 identities from descriptors and validates the stored contract and reflection.
 Shadow/HitProxy
 therefore do not gain bindings from unrelated surface expressions. Shared
@@ -253,3 +261,18 @@ in [Shader Development](https://dev.epicgames.com/documentation/en-us/unreal-eng
 and [FMeshMaterialShaderType](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/Engine/FMeshMaterialShaderType).
 Durin uses registered Shader/VF descriptions, bounded authored usage declarations
 and sparse typed requests. Full UE permutation domains remain outside this contract.
+
+### UE 5.8 alignment and Slang differences
+
+Durin follows UE's separation of the material resource, shader map layout,
+MIR analysis and target translation. A resource resolves its base through a
+weak owner so that editor reparenting and garbage collection do not leave a
+stale base pointer. Owner-side traversal detaches graph values before worker
+analysis to keep mutable assets off the compiler threads.
+
+`FMaterialIRToSlangTranslation` projects one linked entry at a time. This
+lets a pixel edit reuse compatible vertex binaries and gives ShaderBuild a
+bounded job with explicit module dependencies. Slang reflection provides the
+physical allocations. Finalization checks those allocations against the
+logical parameter schema before publication. Cook retains the target-specific
+stage products so Game can load them without authoring data or a compiler.

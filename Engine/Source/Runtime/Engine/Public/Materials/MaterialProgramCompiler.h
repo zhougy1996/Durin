@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "RHIDefinitions.h"
 #include "ShaderCore.h"
 
 #include "EngineAPI.h"
@@ -30,8 +31,6 @@ namespace Durin
 		bool bIncludeEditorPasses = true, EMaterialDomain Domain = EMaterialDomain::Surface,
 		const FMaterialCompilerEnvironment* Environment = nullptr) -> FMaterialShaderEntrySet;
 	ENGINE_API auto GetMaterialCompiledEntryPoints() -> std::vector<std::string_view>;
-	ENGINE_API auto GetMaterialShaderCompilationOptions(const FMaterialShaderVariant& Variant, const FMaterialStaticProperties& Properties,
-		EMaterialDomain Domain, const FMaterialCompilerEnvironment& Environment) -> FShaderCompileOptions;
 	inline auto GetDefaultMaterialShaderEntries() -> FMaterialShaderEntrySet { return SelectMaterialShaderEntries({}); }
 
 	struct FMaterialCompilerEnvironment
@@ -41,7 +40,7 @@ namespace Durin
 		std::string CompilerIdentity;
 		uint64 BuilderVersion = GetMaterialBuildVersion();
 		uint32 AdapterVersion = GetMaterialCompileAdapterVersion();
-		std::string Target = "vulkan-spirv-1.5";
+		FShaderTargetIdentity Target;
 		uint32 PassContractVersion = MaterialProgramFormatVersion;
 		bool bIncludeEditorPasses = true;
 		EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
@@ -66,16 +65,20 @@ namespace Durin
 			explicit operator bool() const { return bSucceeded; }
 		};
 
-		// Final compiler input: detached typed IR and its binding/environment contract.
-		// Authored Program nodes, function call tables, and object references are absent.
-		struct FCompilerInput
+		// Graph data is immutable once published and can outlive a shader source revision.
+		struct FGraphSnapshot
 		{
 			FModule IR;
 			std::vector<FMaterialCompilerParameterDeclaration> Parameters;
 			std::vector<FMaterialParameterCollectionLayout> Collections;
 			FMaterialStaticProperties StaticProperties;
-			FMaterialCompilerEnvironment Environment;
 			std::vector<FSource> Sources;
+		};
+
+		// Owning value for detached callers. Workers receive graph and configuration separately.
+		struct FCompilerInput : FGraphSnapshot
+		{
+			FMaterialCompilerEnvironment Environment;
 		};
 	}
 
@@ -97,26 +100,6 @@ namespace Durin
 	};
 
 	enum class EMaterialProgramStatus : uint8 { Ok, Error, Canceled };
-	// Retained by authored shader maps so their stage requests can be rebuilt.
-	struct FMaterialProgramTranslationData
-	{
-		MIR::FModule IR;
-		FXxHash128 InputIdentity{};
-		FXxHash128 ConfigurationIdentity{};
-	};
-	// Compilation and snapshot-specific bindings returned to the requesting compiler client.
-	struct FMaterialCompilerResult
-	{
-		EMaterialQualityLevel Quality = EMaterialQualityLevel::High;
-		ERHIFeatureLevel FeatureLevel = ERHIFeatureLevel::SM5;
-		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
-		std::vector<FMaterialParameterCollectionLayout> ActiveCollections;
-		EMaterialProgramStatus Status = EMaterialProgramStatus::Error;
-		std::vector<FMaterialProgramDiagnostic> Diagnostics;
-		ENGINE_API auto GetShaderMap() const -> const FMaterialShaderMap&;
-		explicit operator bool() const { return Status == EMaterialProgramStatus::Ok; }
-	};
-
 	struct FMaterialCompilerSnapshot
 	{
 		MIR::FCompilerInput Input;
@@ -170,8 +153,6 @@ namespace Durin
 
 	[[nodiscard]] ENGINE_API auto ValidateMaterialShaderMap(
 		const FMaterialShaderMap& Result) -> FMaterialLayoutValidationResult;
-	[[nodiscard]] ENGINE_API auto ValidateMaterialCompilerResult(
-		const FMaterialCompilerResult& Result) -> FMaterialLayoutValidationResult;
 	// Aggregate authoring must be lowered by MIR::Normalize before source generation.
 	[[nodiscard]] ENGINE_API auto GenerateMaterialProgramSlang(
 		const MIR::FModule& IR, const FMaterialRenderLayout& Layout) -> FMaterialSourceGenerationResult;
@@ -193,8 +174,4 @@ namespace Durin
 		-> FMaterialLayoutValidationResult;
 	[[nodiscard]] ENGINE_API auto GenerateMaterialProgramSlang(
 		const MIR::FModule& IR) -> FMaterialSourceGenerationResult;
-	namespace MIR
-	{
-		ENGINE_API auto Compile(const FCompilerInput& Input) -> FMaterialCompilerResult;
-	}
 }

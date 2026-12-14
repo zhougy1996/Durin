@@ -1,11 +1,47 @@
 #pragma once
 
 #include "Materials/MaterialInterface.h"
+#if DURIN_WITH_EDITOR
+#include "../../../../../Source/Runtime/Engine/Private/Materials/MaterialTranslatedProgram.h"
+#endif
 
 namespace Durin
 {
 	struct FMaterialProxyTestAccess
 	{
+#if DURIN_WITH_EDITOR
+		static auto GraphCapture(const FMaterial& Resource) -> std::shared_ptr<const FMaterialGraphCapture>
+		{
+			return Resource.GraphCapture;
+		}
+
+		static auto DropGraphCapture(DMaterialInterface& Material) -> void
+		{
+			const auto Config = Material.GetRenderingConfiguration();
+			Material.GetCompilationResource(Config.FeatureLevel, Config.Quality)->GraphCapture.reset();
+		}
+
+		static auto SubmitForCook(MIR::FCompilerInput Input, FMaterialShaderMapId Id,
+			std::shared_ptr<const FMaterialShaderMapLayout> Layout = {}) -> std::shared_ptr<FMaterialResource>
+		{
+			auto Resource = std::make_shared<FMaterialResource>(
+				FMaterialCompilationConfiguration{Input.Environment.FeatureLevel, Input.Environment.Quality});
+			if (!Layout) Layout = AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment, Input.IR.Domain);
+			auto Capture = std::make_shared<const FMaterialGraphCapture>(std::move(Input), Input.Environment, *Layout);
+			Resource->BeginCompileShaderMap(std::move(Capture), std::move(Input.Environment), nullptr, std::move(Layout), Id);
+			return Resource;
+		}
+
+		// Supply detached inputs for cancellation, diagnostic and invalid-input fixtures.
+		static auto Submit(DMaterialInterface& Material, MIR::FCompilerInput Input) -> bool
+		{
+			auto Resource = Material.GetCompilationResource(Input.Environment.FeatureLevel, Input.Environment.Quality, true);
+			auto Layout = AcquireMaterialShaderMapLayout(Input.StaticProperties, Input.Environment, Input.IR.Domain);
+			auto Capture = std::make_shared<const FMaterialGraphCapture>(std::move(Input), Input.Environment, *Layout);
+			Resource->BeginRequest(Material);
+			return Resource->BeginCompileShaderMap(std::move(Capture), std::move(Input.Environment), nullptr, std::move(Layout));
+		}
+#endif
 		static auto LocalCompilingShaderMapId(const DMaterialInterface& Material) -> uint64
 		{
 			for (const auto& Resource : Material.CompilationState.Resources)

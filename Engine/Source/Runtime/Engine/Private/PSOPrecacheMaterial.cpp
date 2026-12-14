@@ -7,6 +7,7 @@
 #include "Templates/AtomicSharedPtr.h"
 
 #include "Shader/ShaderCompilerCore.h"
+#include "RHIDefinitions.h"
 #include "RHIResources.h"
 #include "Materials/MaterialShaderMap.h"
 
@@ -51,7 +52,7 @@ namespace Durin
 	struct FMaterialPSOPrecacheWork
 	{
 		uint64 Id = 0, ShaderGeneration = 0;
-		std::optional<std::string> Target;
+		std::optional<FShaderTargetIdentity> Target;
 		FMaterialPSOPrecacheParams Params;
 		std::shared_ptr<const std::atomic<uint64>> PreparationConfigVersion;
 		auto IsPreparationConfigCurrent() const -> bool

@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
+#include "../../MaterialTestCompilation.h"
 #include "Materials/MaterialExpressionBuild.h"
 #include "ShaderCore.h"
 #include "Materials/MaterialProgramCompiler.h"
@@ -240,14 +241,17 @@ TEST(FMetalMaterialQualificationTests, ProductionMaterialDirectMslCompiles)
 			const auto Environment = Durin::BuildDefaultMaterialCompilerEnvironment(
 			Input.Environment, Durin::VulkanShaderTarget);
 			ASSERT_TRUE(Environment) << Environment.error();
-			const auto Compiled = Durin::MIR::Compile(Input);
+			const auto Compiled = Durin::Testing::CompileMaterial(Input);
 			ASSERT_TRUE(Compiled);
-			for (size_t Index = 0; Index < Durin::GetMaterialCompiledEntryPoints().size(); ++Index)
+			const auto Generated = Durin::GenerateMaterialProgramSlang(*Compiled);
+			ASSERT_TRUE(Generated) << Durin::FormatMaterialProgramDiagnostics(Generated.Diagnostics);
+			const auto Entries = Durin::GetMaterialCompiledEntryPoints();
+			for (size_t Index = 0; Index < Entries.size(); ++Index)
 			{
-				const auto Entry = Durin::GetMaterialCompiledEntryPoints()[Index];
+				const auto Entry = Entries[Index];
 				SCOPED_TRACE(std::string(bTextured ? "lit masked " : "unlit ") + std::string(Entry));
 				std::string Error;
-				const auto MSL = CompileMaterialDirectMSL(Compiled.GetDebugData().GeneratedSource, Entry, Error);
+				const auto MSL = CompileMaterialDirectMSL(Generated.Source, Entry, Error);
 				ASSERT_FALSE(MSL.empty()) << Error;
 				NSString* Source = [[NSString alloc] initWithBytes:MSL.data()
 					length:MSL.size() encoding:NSUTF8StringEncoding];
@@ -279,15 +283,14 @@ TEST(FMetalMaterialQualificationTests, ProductionMaterialVariantsCompileAsMetalL
 			const auto Environment = Durin::BuildDefaultMaterialCompilerEnvironment(
 			Input.Environment, Durin::VulkanShaderTarget);
 			ASSERT_TRUE(Environment) << Environment.error();
-			const auto Compiled = Durin::MIR::Compile(Input);
-			ASSERT_TRUE(Compiled) << (Compiled.Diagnostics.empty() ? "missing diagnostic"
-				: Compiled.Diagnostics.front().Message);
-			ASSERT_EQ(Compiled.GetShaderMap().CompiledShaders.size(), Compiled.GetShaderMap().RequiredEntries.size());
-			EXPECT_EQ(Compiled.GetShaderMap().GetUniformExpressionSet().Layout.ResourceFieldCount, bTextured ? 1u : 0u);
-			EXPECT_EQ(Compiled.GetShaderMap().GetUniformExpressionSet().Layout.Fields.size(), bTextured ? 4u : 0u);
+			const auto Compiled = Durin::Testing::CompileMaterial(Input);
+			ASSERT_TRUE(Compiled);
+			ASSERT_EQ(Compiled->CompiledShaders.size(), Compiled->RequiredEntries.size());
+			EXPECT_EQ(Compiled->GetUniformExpressionSet().Layout.ResourceFieldCount, bTextured ? 1u : 0u);
+			EXPECT_EQ(Compiled->GetUniformExpressionSet().Layout.Fields.size(), bTextured ? 4u : 0u);
 			ASSERT_TRUE(Durin::ValidateMaterialCompiledStages(
-				Compiled.GetShaderMap().CompiledShaders, Compiled.GetShaderMap().GetUniformExpressionSet().Layout, {}, {}, Compiled.GetShaderMap().RequiredEntries));
-			for (const auto& Shader : Compiled.GetShaderMap().CompiledShaders)
+				Compiled->CompiledShaders, Compiled->GetUniformExpressionSet().Layout, {}, {}, Compiled->RequiredEntries));
+			for (const auto& Shader : Compiled->CompiledShaders)
 			{
 				SCOPED_TRACE(Shader.SourceEntryPoint);
 				std::string CrossError;
@@ -322,16 +325,15 @@ TEST(FMetalMaterialQualificationTests, ProductionLitAndUnlitMaterialDrawProduceC
 			const auto Environment = Durin::BuildDefaultMaterialCompilerEnvironment(
 			Input.Environment, Durin::VulkanShaderTarget);
 			ASSERT_TRUE(Environment) << Environment.error();
-			const auto Compiled = Durin::MIR::Compile(Input);
-			ASSERT_TRUE(Compiled) << (Compiled.Diagnostics.empty() ? "missing diagnostic"
-				: Compiled.Diagnostics.front().Message);
+			const auto Compiled = Durin::Testing::CompileMaterial(Input);
+			ASSERT_TRUE(Compiled);
 			id<MTLDevice> Device = MTLCreateSystemDefaultDevice();
 			ASSERT_NE(Device, nil);
 			id<MTLFunction> VertexFunction = nil;
 			id<MTLFunction> FragmentFunction = nil;
 			for (const int Index : {bLit ? 1 : 0, 4})
 			{
-				const auto& Shader = Compiled.GetShaderMap().CompiledShaders[Index];
+				const auto& Shader = Compiled->CompiledShaders[Index];
 				std::string CrossError;
 				const std::string MetalCode = TranslateMaterialStage(Shader, CrossError);
 				ASSERT_FALSE(MetalCode.empty()) << CrossError;
@@ -492,12 +494,11 @@ TEST(FMetalMaterialQualificationTests, MaskedMaterialSamplesTextureAndDiscardsBe
 		const auto Environment = Durin::BuildDefaultMaterialCompilerEnvironment(
 			Input.Environment, Durin::VulkanShaderTarget);
 		ASSERT_TRUE(Environment) << Environment.error();
-		const auto Compiled = Durin::MIR::Compile(Input);
-		ASSERT_TRUE(Compiled) << (Compiled.Diagnostics.empty() ? "missing diagnostic"
-			: Compiled.Diagnostics.front().Message);
-		ASSERT_EQ(Compiled.GetShaderMap().GetUniformExpressionSet().Layout.UniformPayloadSize, 64u);
-		ASSERT_EQ(Compiled.GetShaderMap().GetUniformExpressionSet().Layout.ResourceFieldCount, 1u);
-		const auto& Shader = Compiled.GetShaderMap().CompiledShaders[0];
+		const auto Compiled = Durin::Testing::CompileMaterial(Input);
+		ASSERT_TRUE(Compiled);
+		ASSERT_EQ(Compiled->GetUniformExpressionSet().Layout.UniformPayloadSize, 64u);
+		ASSERT_EQ(Compiled->GetUniformExpressionSet().Layout.ResourceFieldCount, 1u);
+		const auto& Shader = Compiled->CompiledShaders[0];
 		ASSERT_EQ(Shader.SourceEntryPoint, "FragmentMain");
 		std::string CrossError;
 		const std::string MetalCode = TranslateMaterialStage(Shader, CrossError);
@@ -558,7 +559,7 @@ TEST(FMetalMaterialQualificationTests, MaskedMaterialSamplesTextureAndDiscardsBe
 			SCOPED_TRACE(bDiscard ? "masked fragment discarded" : "textured fragment retained");
 			std::array<float, 16> Uniform{};
 			unsigned MatchedFields = 0;
-			for (const auto& Field : Compiled.GetShaderMap().GetUniformExpressionSet().Layout.Fields)
+			for (const auto& Field : Compiled->GetUniformExpressionSet().Layout.Fields)
 			{
 				if (Field.Storage != Durin::EMaterialRenderFieldStorage::Uniform) continue;
 				ASSERT_EQ(Field.Offset % sizeof(float), 0u);

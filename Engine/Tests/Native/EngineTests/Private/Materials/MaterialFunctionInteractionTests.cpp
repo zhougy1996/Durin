@@ -1,9 +1,11 @@
 #include "MaterialGraph.h"
+#include "Materials/MaterialTranslatedProgram.h"
 #include "Editor/EditorTransactionTestSupport.h"
 #include "Materials/MaterialExpression.h"
 #include "Materials/MaterialExpressionFunctionIO.h"
 #include "FunctionPortTestFixture.h"
 #include "MaterialFunctionTestSupport.h"
+#include "MaterialProxyTestAccess.h"
 
 TEST(FMaterialFunctionInteractionTests, PreviewSnapshotsCompileEveryOutputTypeWithoutChangingTheFunction)
 {
@@ -45,11 +47,12 @@ TEST(FMaterialFunctionInteractionTests, PreviewSnapshotsCompileEveryOutputTypeWi
 		ASSERT_TRUE(Preview->GetGameThreadShaderMap());
 		if (bNormalFallback)
 		{
-			const auto& Captured = Preview->GetMaterialResource()->AcceptedGraphInput;
-			ASSERT_TRUE(Captured);
-			const auto& Root = Captured->IR.GetAttribute(EMaterialProperty::MP_EmissiveColor);
+			const auto Capture = FMaterialProxyTestAccess::GraphCapture(*Preview->GetMaterialResource());
+			ASSERT_TRUE(Capture);
+			const auto& Captured = Capture->Graph;
+			const auto& Root = Captured.IR.GetAttribute(EMaterialProperty::MP_EmissiveColor);
 			ASSERT_TRUE(Root.bExpression);
-			EXPECT_TRUE(MIR::Matches(Captured->IR.Nodes.at(Root.ExpressionIndex).GetInstruction(), MIR::EOperator::DecodeNormalRG));
+			EXPECT_TRUE(MIR::Matches(Captured.IR.Nodes.at(Root.ExpressionIndex).GetInstruction(), MIR::EOperator::DecodeNormalRG));
 		}
 		EXPECT_EQ(Function->GetFunctionSignature(), Signature);
 		EXPECT_EQ(Function->GetExpressionCollection().Expressions, SourceExpressions);

@@ -233,6 +233,6 @@ namespace Durin
 		uint64 MaterialProgramRevision = 1;
 
 
-		friend struct Private::FMaterialCompilationLifecycle;
+		friend struct FMaterial;
 	};
 }

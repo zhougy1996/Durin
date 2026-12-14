@@ -1,6 +1,5 @@
 #include "Shader/ShaderCompilingManager.h"
 #include "ShaderCore.h"
-#include "Materials/MaterialCompilation.h"
 #include "Shader/IShaderBuildModule.h"
 #include "Threading/RunnableThread.h"
 #include "Materials/MaterialTranslatedProgram.h"
@@ -12,8 +11,6 @@
 
 namespace Durin
 {
-	using MaterialBuildPrivate::FMaterialProgramCompileHandle;
-
 	namespace
 	{
 		thread_local std::vector<const IShaderBuildRequest*> ShaderGroupCallbacks;
@@ -299,25 +296,26 @@ namespace Durin
 		return std::ranges::count_if(Pending, [](const auto& Group) { return !Group->bMaterialCompilation && !Group->IsComplete(); });
 	}
 #if DURIN_WITH_EDITOR
-	auto FShaderCompilingManager::SubmitCompileJobs(FMaterialProgramCompileHandle Compilation) -> void
+	auto FShaderCompilingManager::SubmitCompileJobs(const std::shared_ptr<FMaterialShaderMap>& Map,
+		std::shared_ptr<FMaterialTranslatedProgram> Translation, const FMaterialShaderMap* Previous) -> void
 	{
-		DerivedData::FRequestBarrier Submission(*Compilation->BuildOwner, DerivedData::ERequestBarrierFlags::Priority);
-		EShaderBuildPriority Priority;
-		{ std::lock_guard Lock(Compilation->Mutex); Priority = static_cast<EShaderBuildPriority>(Compilation->BuildOwner->GetPriority()); }
+		const auto Begin = std::chrono::steady_clock::now();
+		DerivedData::FRequestBarrier Submission(*Map->Owner, DerivedData::ERequestBarrierFlags::Priority);
+		const auto Priority = static_cast<EShaderBuildPriority>(Map->Owner->GetPriority());
 		auto Group = std::make_shared<FJobGroup>();
 		Group->Manager = &Get(); Group->bMaterialCompilation = true;
-		const auto Previous = std::move(Compilation->PreviousShaderMap);
-		auto Pending = PrepareMaterialShaderJobs(*Compilation->Translation, Previous.get());
-		Group->Options = {.Priority = Priority, .IsCancelled = [Weak = std::weak_ptr(Compilation)] { const auto Value = Weak.lock(); return !Value || PollBuildCancellation(Value); }, .bInlineExecution = Compilation->Inline};
-		Group->Completion =
-			[Compilation](FShaderCompilerOutput Output) {
-				Compilation->Translation->CompileTime = std::chrono::duration<float>(
-					std::chrono::steady_clock::now() - Compilation->CompilationBegin).count();
-				LaunchTask(Compilation, [Compilation, Output = std::move(Output)]() mutable {
-					MaterialBuildPrivate::FMaterialCompilation::CompleteCompilation(Compilation,
-						{.Output = MaterialBuildPrivate::FinalizeMaterialShaderMap(std::move(*Compilation->Translation), std::move(Output))});
-				});
-			};
+		auto Pending = PrepareMaterialShaderJobs(*Translation, Previous);
+		Group->Options = {.Priority = Priority, .IsCancelled = [Weak = std::weak_ptr(Map)] {
+			const auto Value = Weak.lock();
+			return !Value || Value->bCanceled;
+		}, .bInlineExecution = Map->Inline};
+		// Jobs write directly into the translation's stage records. Keep them alive through the final callback.
+		Group->Completion = [Map, Translation = std::move(Translation), Begin](FShaderCompilerOutput Output) {
+			Translation->CompileTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - Begin).count();
+			LaunchTask(Map, [Map, Translation, Output = std::move(Output)]() mutable {
+				Map->CompleteCompilation(Map->ProcessCompilationResults(std::move(*Translation), std::move(Output), Map->CompileDiagnostics));
+			});
+		};
 		if (!Pending || Pending->empty())
 		{
 			Group->Completion(Pending ? FShaderCompilerOutput{.Status = EShaderBuildStatus::Ok}
@@ -329,14 +327,14 @@ namespace Durin
 		Group->MaximumBytes = std::numeric_limits<uint64>::max();
 		auto Jobs = std::make_shared<FShaderBuildHandle>(Group);
 		auto Request = MakeRefCount<FShaderJobsRequest>(); Request->Jobs = Jobs;
-		Request->Owner = &static_cast<DerivedData::IRequestOwner&>(*Compilation->BuildOwner);
+		Request->Owner = &static_cast<DerivedData::IRequestOwner&>(*Map->Owner);
 		auto Notify = std::move(Group->Completion);
 		Group->Completion = [Request, Notify = std::move(Notify)](FShaderCompilerOutput Output) mutable {
 			Request->Owner->End(Request.GetReference(), [&] { Notify(std::move(Output)); Notify = {}; });
 		};
 		Request->Owner->Begin(Request.GetReference());
-		{ std::lock_guard Lock(Compilation->Mutex); Compilation->ShaderJobs = Jobs; }
-		if (PollBuildCancellation(Compilation)) Jobs->RequestCancel();
+		{ std::lock_guard Lock(Get().MaterialMutex); Map->ShaderJobs = Jobs; }
+		if (Map->bCanceled) Jobs->RequestCancel();
 		Get().SubmitJobs(*Jobs);
 	}
 #endif

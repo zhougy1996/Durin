@@ -6,7 +6,9 @@ namespace Durin::MaterialBuildPrivate
 {
 	struct FTranslationStats { uint64 Producers, ProducerMicroseconds, GameThreadProducers; };
 	ENGINE_API auto GetTranslationStats() -> FTranslationStats;
-	ENGINE_API auto TranslateMaterialInput(const MIR::FCompilerInput& Input, FMaterialShaderSelection Selection = {},
+	auto TranslateValidatedMaterialGraph(const MIR::FGraphSnapshot& Input, const FMaterialCompilerEnvironment& Environment,
+		FMaterialShaderMapLayoutPtr Selection, FXxHash128 InputIdentity, FMaterialShaderMapId AdmittedId, const FMaterialShaderMap* Reusable) -> FMaterialTranslatedProgram;
+	ENGINE_API auto TranslateMaterialInput(const MIR::FCompilerInput& Input, FMaterialShaderMapLayoutPtr Selection = {},
 		FXxHash128 InputIdentity = {}) -> FMaterialTranslatedProgram;
 }
 #endif

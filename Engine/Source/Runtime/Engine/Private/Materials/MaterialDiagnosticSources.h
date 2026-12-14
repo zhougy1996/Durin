@@ -1,6 +1,7 @@
 #pragma once
 
-#include "Materials/MaterialProgramCompiler.h"
+#include "CoreMinimal.h"
+#include "Materials/MaterialCompileTypes.h"
 
 namespace Durin::MaterialBuildPrivate
 {
@@ -37,5 +38,17 @@ namespace Durin::MaterialBuildPrivate
 		Diagnostic.PortId = Source.PortId;
 		Diagnostic.FunctionAssetPath = Source.FunctionAssetPath;
 		Diagnostic.CallPath = Source.CallPath;
+	}
+
+	inline auto RemapMaterialDiagnostic(FMaterialProgramDiagnostic& Diagnostic, const MIR::FGraphSnapshot& From,
+		const MIR::FGraphSnapshot& To) -> void
+	{
+		if (!Diagnostic.NodeId.IsValid()) return;
+		const auto Origin = std::ranges::find_if(From.Sources, [&](const auto& Source) {
+			return MatchesDiagnosticOrigin(Source, Diagnostic);
+		});
+		if (Origin == From.Sources.end()) return;
+		const auto Index = static_cast<size_t>(Origin - From.Sources.begin());
+		if (Index < To.Sources.size()) SetDiagnosticOrigin(Diagnostic, To.Sources[Index]);
 	}
 }

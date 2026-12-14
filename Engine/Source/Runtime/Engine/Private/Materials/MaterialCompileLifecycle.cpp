@@ -1,12 +1,18 @@
+#include "MaterialDiagnosticSources.h"
 #include "MaterialShaderReload.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialRenderProxy.h"
 #include "MaterialTranslatedProgram.h"
+#include "MaterialCompileTestSupport.h"
+#if DURIN_WITH_EDITOR
+#include "DerivedDataRequestOwner.h"
+#endif
 #include "Materials/ObjectCacheContext.h"
 #include "Materials/MaterialCompileTypes.h"
 #include "Materials/MaterialShaderMap.h"
 #include "Shader/ShaderCompilingManager.h"
 #include "MaterialCollectionBinding.h"
-#include "MaterialPreparationQueue.h"
+#include "MaterialEditCompileQueue.h"
 #include "Asset/OfflinePreparation.h"
 #include "Asset/Load.h"
 #include "Asset/Asset.h"
@@ -23,6 +29,13 @@
 
 namespace Durin
 {
+	namespace {
+		thread_local std::function<void()> MaterialCompileStartHook;
+	}
+	auto MaterialBuildPrivate::SetMaterialCompileStartHookForTests(std::function<void()> Hook) -> void
+	{
+		MaterialCompileStartHook = std::move(Hook);
+	}
 	namespace
 	{
 		auto CheckMaterialCompileGameThread() -> void
@@ -37,46 +50,66 @@ namespace Durin
 
 	}
 
-	auto FMaterial::RetireProgram(DMaterialInterface& Owner, FObjectCacheContext* Context) -> void
+	FMaterialResource::FMaterialResource(FMaterialCompilationConfiguration Key) : FMaterial(Key)
 	{
-		Outcome = EMaterialCompileState::Failed;
-		ClearAcceptedProgram();
-		Owner.MarkRenderDataDirty(EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState, false, Context);
+		bForCooking = true;
 	}
 
-	auto FMaterial::SetGameThreadShaderMap(DMaterialInterface& Owner,
-		std::shared_ptr<const FMaterialShaderMap> ShaderMap, const FMaterialCompilerEnvironment& Environment,
+	auto FMaterial::RetireProgram(FObjectCacheContext* Context) -> void
+	{
+		Outcome = EMaterialCompileState::Failed;
+		CacheInfo.bRetainedHit = false;
+		ClearAcceptedProgram();
+		if (!bForCooking)
+			GetMaterialInterface()->MarkRenderDataDirty(EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState, false, Context);
+	}
+
+	auto FMaterial::SetGameThreadShaderMap(DMaterialInterface* Owner,
+		std::shared_ptr<const FMaterialShaderMap> ShaderMap, const FShaderTargetIdentity& Target,
 		const FMaterialShaderEntrySet& RequiredEntries, std::span<const FMaterialParameterCollectionLayout> Collections, const FMaterialStaticProperties& StaticProperties,
-		bool bFromMaterialGraph, std::optional<std::vector<MIR::FSource>> ExpressionSources, FObjectCacheContext* Context) -> bool
+		bool bFromMaterialGraph, FObjectCacheContext* Context) -> bool
 	{
 		std::vector<FMaterialParameterCollectionLayout> Bound;
-		if (!MaterialBuildPrivate::BindMaterialCollections(Bound, ShaderMap, Collections,
-			MaterialBuildPrivate::EMaterialCollectionSource::LiveObjects, Diagnostics, bFromMaterialGraph ? &Owner : nullptr)) {
-			RetireProgram(Owner, Context);
+		using MaterialBuildPrivate::EMaterialCollectionSource;
+		const auto Source = bForCooking ? EMaterialCollectionSource::RequestSnapshot : EMaterialCollectionSource::LiveObjects;
+		if (!MaterialBuildPrivate::BindMaterialCollections(Bound, ShaderMap, Collections, Source, Diagnostics,
+			bFromMaterialGraph ? Owner : nullptr))
+		{
+			RetireProgram(Context);
 			return false;
 		}
-		const auto ShaderProperties = CanonicalizeMaterialShaderProperties(StaticProperties);
-		auto Properties = Owner.GetStaticProperties();
-		Properties.OpacityMaskThreshold = ShaderProperties.OpacityMaskThreshold;
-		Properties.RefractionMethod = ShaderProperties.RefractionMethod;
-		Properties.RefractionDepthBias = ShaderProperties.RefractionDepthBias;
-		if ((Environment.BaseMaterialId.IsValid() && ShaderMap->GetCompilationOutput().Quality != Environment.Quality)
-			|| ShaderMap->GetCompilationOutput().FeatureLevel != Environment.FeatureLevel || ShaderMap->Target != Environment.Target
-			|| !ShaderMap->IsComplete(RequiredEntries) || !ShaderMap->HasCompatibleParameters(Owner))
+		if ((bFromMaterialGraph && ShaderMap->GetCompilationOutput().Quality != Configuration.Quality)
+			|| ShaderMap->GetCompilationOutput().FeatureLevel != Configuration.FeatureLevel || ShaderMap->Target != Target
+			|| !ShaderMap->IsComplete(RequiredEntries) || (!bForCooking && !ShaderMap->HasCompatibleParameters(*Owner)))
 		{
 			Diagnostics.push_back({.Message = "Material parameters or compilation configuration differ from the shader map."});
-			RetireProgram(Owner, Context);
+			RetireProgram(Context);
 			return false;
 		}
 		this->ShaderMap = std::move(ShaderMap);
 		CollectionBindings = Bound.empty() ? nullptr : std::make_shared<const std::vector<FMaterialParameterCollectionLayout>>(std::move(Bound));
+		Outcome = EMaterialCompileState::Ready;
+		if (CacheInfo.bRetainedHit) FShaderCompilingManager::Get().RecordResidentHit();
+		if (bForCooking) return true;
+
+		const auto ShaderProperties = CanonicalizeMaterialShaderProperties(StaticProperties);
+		auto Properties = Owner->GetStaticProperties();
+		Properties.OpacityMaskThreshold = ShaderProperties.OpacityMaskThreshold;
+		Properties.RefractionMethod = ShaderProperties.RefractionMethod;
+		Properties.RefractionDepthBias = ShaderProperties.RefractionDepthBias;
 		MaterialReload::Track(shared_from_this());
 		AcceptedProperties = std::move(Properties);
-		AcceptedExpressionSources = std::move(ExpressionSources);
-		Outcome = EMaterialCompileState::Ready;
-		CompiledRevision = RequestedInput.ContentRevision;
-		CompiledDependencyRevision = RequestedInput.ShaderRevision;
-		Owner.MarkRenderDataDirty(
+		AcceptedExpressionSources.reset();
+#if DURIN_WITH_EDITORONLY_DATA
+		if (bFromMaterialGraph && GraphCapture)
+		{
+			const auto& Sources = GraphCapture->Graph.Sources;
+			if (const auto& Indices = this->ShaderMap->SourceMap)
+				AcceptedExpressionSources = MaterialBuildPrivate::RebindMaterialSources(Sources, *Indices);
+			if (!AcceptedExpressionSources || AcceptedExpressionSources->empty()) AcceptedExpressionSources = Sources;
+		}
+#endif
+		Owner->MarkRenderDataDirty(
 			EMaterialRenderDirtyFlags::ShaderMap
 				| EMaterialRenderDirtyFlags::PipelineState, false, Context);
 		return true;
@@ -84,197 +117,204 @@ namespace Durin
 
 	namespace Private
 	{
-		auto GetMaterialEditCompileQueue() -> FMaterialPreparationQueue&
+		auto GetMaterialEditCompileQueue() -> FMaterialEditCompileQueue&
 		{
 			CheckMaterialCompileGameThread();
-			static FMaterialPreparationQueue Queue;
+			static FMaterialEditCompileQueue Queue;
 			return Queue;
 		}
+	}
 
-		auto FMaterialCompilationLifecycle::ResetRequest(DMaterialInterface& Material,
-			const std::shared_ptr<FMaterialResource>& Resource) -> void
+	auto FMaterial::BeginRequest(DMaterialInterface& Material) -> void
+	{
+		CheckMaterialCompileGameThread();
+		FShaderCompilingManager::Get().RemoveCompilingDependency(shared_from_this());
+		RequestId = Material.CompilationState.NextRequestId = AdvanceNonzero(Material.CompilationState.NextRequestId);
+		Outcome = EMaterialCompileState::NeverRequested;
+		CacheInfo = {};
+		Diagnostics.clear();
+		if (Configuration == Material.GetRenderingConfiguration())
 		{
-			CheckMaterialCompileGameThread();
-			FShaderCompilingManager::Get().CancelCompilation(Resource);
-			Resource->RequestedInput = Material.CaptureCompilationInputStamp(*Resource);
-			Resource->RequestId = Material.CompilationState.NextRequestId = AdvanceNonzero(Material.CompilationState.NextRequestId);
-			Resource->Outcome = EMaterialCompileState::NeverRequested;
-			Resource->CacheInfo = {};
-			Resource->Diagnostics.clear();
-			if (Resource->Configuration == Material.GetRenderingConfiguration())
-			{
-				Material.CompilationState.SubmittedRevision = Material.CompilationState.AuthoredRevision;
-				Material.CompilationState.EditCompileDeadline.reset();
-				GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(&Material));
-			}
-		}
-
-		auto FMaterialCompilationLifecycle::Invalidate(DMaterialInterface& Material) -> void
-		{
-			const auto Detach = [&](const auto& Resource) {
-				if (!Resource || Resource->RequestedInput.ContentRevision == Material.CompilationState.AuthoredRevision) return;
-				FShaderCompilingManager::Get().CancelCompilation(Resource);
-				Resource->ClearAcceptedProgram();
-				MaterialReload::Forget(*Resource);
-			};
-			for (const auto& Resource : Material.CompilationState.Resources) Detach(Resource);
-		}
-
-		auto FMaterialCompilationLifecycle::ScheduleEdit(DMaterialInterface& Material, FObjectCacheContext* Context) -> void
-		{
-			CheckMaterialCompileGameThread();
-#if DURIN_WITH_EDITORONLY_DATA
-			if (Material.IsDynamicInstance()) return;
-			Invalidate(Material);
-			Material.PublishMaterialRenderProxyState(EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState);
-			if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
-			DMaterialInterface* Root = &Material;
-			for (uint32 Depth = 0; Root && Root->GetParent() && Depth < MaterialMaximumParentDepth; ++Depth)
-				Root = Root->GetParent();
-			const auto* Base = Cast<DMaterial>(Root);
-			const auto Mode = Base ? Base->GetEditCompileMode() : EMaterialEditCompileMode::Immediate;
-			if (Mode == EMaterialEditCompileMode::Immediate)
-			{
-				RequestCurrent(Material, Context);
-				return;
-			}
-			GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(&Material));
-			Material.CompilationState.LastObservedShaderProperties =
-				CanonicalizeMaterialShaderProperties(Material.GetStaticProperties());
-			if (const auto Resource = Material.GetDefaultCompilationResource())
-			{
-				Resource->CacheInfo = {};
-				Resource->Diagnostics.clear();
-			}
+			Material.CompilationState.SubmittedRevision = Material.CompilationState.AuthoredRevision;
 			Material.CompilationState.EditCompileDeadline.reset();
-			if (Mode == EMaterialEditCompileMode::Automatic)
-				Material.CompilationState.EditCompileDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
-			if (Material.CompilationState.EditCompileDeadline)
-				GetMaterialEditCompileQueue().Add(FWeakObjectPtr(&Material));
-#endif
-		}
-
-		auto FMaterialCompilationLifecycle::Submit(
-			DMaterialInterface& Material,
-			MIR::FCompilerInput Input,
-			FObjectCacheContext* Context,
-			std::shared_ptr<FMaterialResource> Resource) -> bool
-		{
-			CheckMaterialCompileGameThread();
-			if (!Resource)
-			{
-				Resource = Material.GetCompilationResource(Input.Environment.FeatureLevel, Input.Environment.Quality, true);
-			}
-			return SubmitRequest(Material, std::make_shared<FMaterialCompileRequest>(
-				Resource, std::make_shared<const MIR::FCompilerInput>(std::move(Input))), Context);
-		}
-
-		auto FMaterialCompilationLifecycle::SubmitRequest(DMaterialInterface& Material,
-			std::shared_ptr<FMaterialCompileRequest> Request, FObjectCacheContext* Context) -> bool
-		{
-			const auto Resource = Request->Resource;
-
-			ResetRequest(Material, Resource);
-			Resource->Material = FWeakObjectPtr(&Material);
-			Resource->bRequested = true;
-			if (!Request->Selection)
-				Request->Selection = ResolveMaterialShaders(Request->CompilerInput->StaticProperties, Request->CompilerInput->Environment, Request->CompilerInput->IR.Domain);
-			Resource->Compilation = Request;
-			MaterialReload::Track(Resource);
-			GetMaterialPreparationQueue().Add(FWeakObjectPtr(&Material));
-#if DURIN_WITH_EDITOR
-			auto& Manager = FShaderCompilingManager::Get();
-			const bool Queue = Manager.IsAcceptingMaterialRequests() && !FScopedOfflinePreparation::IsActive();
-			if (Queue)
-			{
-				Manager.CacheMaterialShaders(std::move(Request));
-				return true;
-			}
-			MaterialBuildPrivate::FMaterialBuildResult Build;
-			const auto Handle = Manager.Submit(Request->CompilerInput, {.Selection = Request->Selection, .InputIdentity = Request->InputIdentity},
-				[&](auto Result) { Build = std::move(Result); });
-			if (Handle) Manager.FinishCompilation(*Handle);
-			else Build.Output.Diagnostics.push_back({.Message = Handle.error()});
-#else
-			auto Build = MaterialBuildPrivate::CompileMaterialInput(*Request->CompilerInput);
-#endif
-			Admit(Material, FShaderCompilingManager::MakeMaterialResult(Request, Build), Context);
-			return Resource->Outcome == EMaterialCompileState::Ready;
-		}
-
-		auto FMaterialCompilationLifecycle::Admit(
-			DMaterialInterface& Material, FMaterialCompileResult Result, FObjectCacheContext* Context) -> bool
-		{
-			CheckMaterialCompileGameThread();
-			const auto Resource = Result.Request->Resource;
-			if (Resource->Compilation.lock() != Result.Request) return false;
-			Resource->RefreshShaderDependencies();
-			Resource->Compilation.reset();
-			if (Resource->RequestedInput != Material.CaptureCompilationInputStamp(*Resource)) return false;
-			Resource->bRequested = false;
-		#if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
-			if (const auto* Base = Cast<DMaterial>(&Material); Base && Base->GetFunctionPreviewOutput().IsValid()
-				&& Resource->CachedCompilerInput && !Resource->CachedCompilerInput->MatchesExpressionData(Material))
-			{
-				Resource->Outcome = EMaterialCompileState::Canceled;
-				return false;
-			}
-		#endif
-			auto& Status = *Resource;
-
-			Status.Outcome = Result.Outcome == EMaterialProgramStatus::Ok ? EMaterialCompileState::Ready
-				: Result.Outcome == EMaterialProgramStatus::Canceled ? EMaterialCompileState::Canceled : EMaterialCompileState::Failed;
-			Status.CacheInfo = Result.CacheInfo;
-			Resource->Diagnostics = std::move(Result.Diagnostics);
-			if (Result.Outcome == EMaterialProgramStatus::Ok)
-			{
-				const auto& Request = *Result.Request;
-				Resource->AcceptedGraphInput = Request.bFromMaterialGraph && !Request.InputIdentity.IsZero() ? Request.CompilerInput : nullptr;
-				Resource->AcceptedInputIdentity = Request.InputIdentity;
-				return Resource->SetGameThreadShaderMap(Material, std::move(Result.CompiledShaderMap), Request.CompilerInput->Environment,
-					Request.Selection->Names,
-					Request.CompilerInput->Collections, Result.StaticProperties, Request.bFromMaterialGraph, std::move(Result.ExpressionSources), Context);
-			}
-			if (Status.Outcome == EMaterialCompileState::Failed) Resource->RetireProgram(Material, Context);
-			return false;
-		}
-
-		auto FMaterialCompilationLifecycle::MarkCanceled(
-			DMaterialInterface& Material) -> void
-		{
-			Material.CancelResourceCompilation();
-			GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(&Material));
-			GetMaterialPreparationQueue().Remove(FWeakObjectPtr(&Material));
-			Material.CompilationState.EditCompileDeadline.reset();
-		}
-
-		auto FMaterialCompilationLifecycle::SubmitScheduledEdit(DMaterialInterface& Material) -> void
-		{
-			if (!Material.CompilationState.EditCompileDeadline
-				|| std::chrono::steady_clock::now() < *Material.CompilationState.EditCompileDeadline) return;
-			RequestCurrent(Material);
-		}
-
-		auto FMaterialCompilationLifecycle::RequestCurrent(
-			DMaterialInterface& Material, FObjectCacheContext* Context) -> bool
-		{
-			if (Material.IsDynamicInstance()) return false;
-			if (GetAssetRuntimeConfiguration().RequiresCookedPayload()) return false;
-			FResolvedMaterialProperties Resolved;
-			const auto Error = ResolveMaterialProperties(Material, Resolved);
-			if (!Error)
-			{
-				const auto Resource = Material.GetDefaultCompilationResource(true);
-				ResetRequest(Material, Resource);
-				Resource->Outcome = EMaterialCompileState::Failed;
-				Resource->Diagnostics = {{
-					.Message = Error.error()}};
-				Material.RetireFailedMaterialGeneration(Context);
-				return false;
-			}
-			return Material.RequestProgramCompile(Context);
+			Private::GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(&Material));
 		}
 	}
+
+	auto DMaterialInterface::ScheduleMaterialEdit(FObjectCacheContext* Context) -> void
+	{
+		CheckMaterialCompileGameThread();
+#if DURIN_WITH_EDITORONLY_DATA
+		if (IsDynamicInstance()) return;
+		for (const auto& Resource : CompilationState.Resources)
+		{
+			FShaderCompilingManager::Get().RemoveCompilingDependency(Resource);
+			Resource->ClearAcceptedProgram();
+			MaterialReload::Forget(*Resource);
+		}
+		PublishMaterialRenderProxyState(EMaterialRenderDirtyFlags::ShaderMap | EMaterialRenderDirtyFlags::PipelineState);
+		RescheduleMaterialEdit(Context);
+#endif
+	}
+
+	auto DMaterialInterface::RescheduleMaterialEdit(FObjectCacheContext* Context) -> void
+	{
+#if DURIN_WITH_EDITORONLY_DATA
+		if (IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return;
+		DMaterialInterface* Root = this;
+		for (uint32 Depth = 0; Root && Root->GetParent() && Depth < MaterialMaximumParentDepth; ++Depth)
+			Root = Root->GetParent();
+		const auto* Base = Cast<DMaterial>(Root);
+		const auto Mode = Base ? Base->GetEditCompileMode() : EMaterialEditCompileMode::Immediate;
+		if (Mode == EMaterialEditCompileMode::Immediate)
+		{
+			RequestMaterialRecompile(*this, Context);
+			return;
+		}
+		Private::GetMaterialEditCompileQueue().Remove(FWeakObjectPtr(this));
+		CompilationState.LastObservedShaderProperties =
+			CanonicalizeMaterialShaderProperties(GetStaticProperties());
+		if (const auto Resource = GetDefaultCompilationResource())
+		{
+			Resource->CacheInfo = {};
+			Resource->Diagnostics.clear();
+		}
+		CompilationState.EditCompileDeadline.reset();
+		if (Mode == EMaterialEditCompileMode::Automatic)
+			CompilationState.EditCompileDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+		if (CompilationState.EditCompileDeadline)
+			Private::GetMaterialEditCompileQueue().Add(FWeakObjectPtr(this));
+#endif
+	}
+
+#if DURIN_WITH_EDITOR
+	auto FMaterial::SetCompilingShaderMap(FMaterialShaderMap& Map, std::shared_ptr<const FMaterialGraphCapture> Capture,
+		FMaterialShaderMapLayoutPtr Layout) -> void
+	{
+		check(!GameThreadCompilingShaderMapId);
+		GameThreadCompilingShaderMapId = Map.CompilingId;
+		GraphCapture = std::move(Capture);
+		PendingShaderMapLayout = std::move(Layout);
+		Map.AddCompilingDependency(shared_from_this());
+	}
+#endif
+
+	auto FMaterial::BeginCompileShaderMap(std::shared_ptr<const FMaterialGraphCapture> Capture,
+		FMaterialCompilerEnvironment Environment, FObjectCacheContext* Context,
+		FMaterialShaderMapLayoutPtr Layout, FMaterialShaderMapId Id) -> bool
+	{
+		CheckMaterialCompileGameThread();
+#if DURIN_WITH_EDITOR
+		auto& Manager = FShaderCompilingManager::Get();
+		const auto& Input = Capture->Graph;
+		const auto Fail = [&](std::string Error) {
+			Diagnostics.push_back({.Message = std::move(Error)});
+			RetireProgram(Context);
+			return false;
+		};
+		if (auto Error = ValidateMaterialCompileRequest(Input, Environment); !Error.empty()) return Fail(std::move(Error));
+		if (!Id.IsValid() && Environment.BaseMaterialId.IsValid())
+			Id = BuildAuthoredShaderMapId(Environment, *Layout);
+		if (!Id.IsValid()) return Fail("Material compilation requires a valid shader map ID.");
+		if (Capture->InputIdentity.IsZero()) return Fail("Material input exceeds the fingerprint bounds.");
+		if (!Manager.Accepting) return Fail("Shader compilation manager is stopped.");
+
+		Manager.CleanupFinishedShaderMaps();
+		// A worker can publish during capture. Keep this final lookup and attachment atomic with publication.
+		std::unique_lock Lock(Manager.MaterialMutex);
+		if (auto Resident = FMaterialShaderMap::FindId(Id); Resident && Resident->HasAuthoredTranslation())
+		{
+			Lock.unlock();
+			CacheInfo.bRetainedHit = true;
+#if DURIN_WITH_EDITORONLY_DATA
+			if (!bForCooking) GraphCapture = Capture;
+#endif
+			return SetGameThreadShaderMap(bForCooking ? nullptr : GetMaterialInterface(), std::move(Resident),
+				Layout->ManifestOptions.Target, Layout->GetVariants(), Input.Collections, Input.StaticProperties, true, Context);
+		}
+		auto Map = FMaterialShaderMap::FindCompiling(Id);
+		const bool Joined = Map != nullptr;
+		if (!Joined)
+		{
+			Map = std::make_shared<FMaterialShaderMap>();
+			Map->ShaderMapId = Id;
+			Map->CompileInput = Capture;
+			FMaterialShaderMap::AcquireCompilingId(Map);
+		}
+		CacheInfo.bSharedCompilation = Joined;
+		SetCompilingShaderMap(*Map, std::move(Capture), std::move(Layout));
+		const auto Track = [&] {
+			Lock.unlock();
+			if (!bForCooking) MaterialReload::Track(shared_from_this(), &Environment);
+		};
+		if (Joined) Track();
+		else
+		{
+			DerivedData::FRequestBarrier Submission(*Map->Owner);
+			Track();
+			auto Hook = !bForCooking && !Map->Inline ? MaterialCompileStartHook : nullptr;
+			Manager.LaunchTask(Map, [Map, Previous = GetGameThreadShaderMap(), Environment = std::move(Environment),
+				Selection = PendingShaderMapLayout, Hook = std::move(Hook)] {
+				if (Hook) Hook();
+				FMaterialShaderMap::Compile(Map, Environment, Selection, Previous.get());
+			});
+		}
+		if (bForCooking || (Manager.IsAcceptingMaterialRequests() && !FScopedOfflinePreparation::IsActive())) return true;
+		Manager.FinishCompilation(GameThreadCompilingShaderMapId);
+		std::vector<FWeakObjectPtr> CompiledAssets;
+		Manager.ProcessMaterialResults(1, {}, CompiledAssets, this, Context);
+		return Outcome == EMaterialCompileState::Ready;
+#else
+		Diagnostics.push_back({.Message = "Authored compilation requires the editor."});
+		RetireProgram(Context);
+		return false;
+#endif
+	}
+
+#if DURIN_WITH_EDITOR
+	auto FMaterial::ApplyCompilationResult(DMaterialInterface* Material, const FMaterialShaderMap& CompilingMap,
+		FObjectCacheContext* Context) -> bool
+	{
+		CheckMaterialCompileGameThread();
+		check(!GameThreadCompilingShaderMapId && GraphCapture && PendingShaderMapLayout);
+		const auto Layout = std::move(PendingShaderMapLayout);
+		const auto Capture = std::move(GraphCapture);
+#if DURIN_WITH_EDITOR && DURIN_WITH_EDITORONLY_DATA
+		if (const auto* Base = Cast<DMaterial>(Material); Base && Base->GetFunctionPreviewOutput().IsValid()
+			&& !Capture->MatchesExpressionData(*Material))
+		{
+			Outcome = EMaterialCompileState::Canceled;
+			return false;
+		}
+#endif
+		const auto& Result = CompilingMap.FinalizedShaderMap;
+		if (CompilingMap.bCanceled || (Material && Result && !MaterialReload::AreCurrent(Result->Target, Result->Dependencies)))
+		{
+			Outcome = EMaterialCompileState::Canceled;
+			return false;
+		}
+		const auto& Input = Capture->Graph;
+		for (const auto& Diagnostic : CompilingMap.CompileDiagnostics)
+		{
+			if (Diagnostics.size() >= MaterialProgramMaxDiagnosticCount) break;
+			auto& Local = Diagnostics.emplace_back(Diagnostic);
+			if (CompilingMap.CompileInput != Capture) MaterialBuildPrivate::RemapMaterialDiagnostic(Local, CompilingMap.CompileInput->Graph, Input);
+			if (Local.Message.size() > MaterialProgramMaxDiagnosticMessageBytes)
+				Local.Message.resize(MaterialProgramMaxDiagnosticMessageBytes);
+		}
+		if (!Result)
+		{
+			if (Diagnostics.empty()) Diagnostics.push_back({.Message = "Material compile request completed without a result."});
+			RetireProgram(Context);
+			return false;
+		}
+#if DURIN_WITH_EDITORONLY_DATA
+		if (!bForCooking) GraphCapture = Capture;
+#endif
+		return SetGameThreadShaderMap(Material, Result, Layout->ManifestOptions.Target,
+			Layout->GetVariants(), Input.Collections, Input.StaticProperties, true, Context);
+	}
+#endif
 
 	auto IsMaterialCompilationAcceptingRequests() -> bool
 	{
@@ -296,11 +336,24 @@ namespace Durin
 		return FShaderCompilingManager::Get().GetMaterialStatistics();
 	}
 
-	auto RequestMaterialRecompile(
-		DMaterialInterface& Material) -> bool
+	auto RequestMaterialRecompile(DMaterialInterface& Material, FObjectCacheContext* Context) -> bool
 	{
-		return Private::FMaterialCompilationLifecycle::RequestCurrent(
-			Material);
+		if (Material.IsDynamicInstance() || GetAssetRuntimeConfiguration().RequiresCookedPayload()) return false;
+		if (FWeakObjectPtr(&Material).GetKey().IsNull() && IsMaterialCompilationAcceptingRequests()) return true;
+		const auto Default = Material.GetDefaultCompilationResource(true);
+		// A resident hit can publish proxies inline, so select configurations before submitting.
+		std::vector<std::shared_ptr<FMaterialResource>> Resources{Default};
+		if (Material.ResolveShaderResourceOwner() == &Material)
+		{
+			for (const auto& [Key, Entry] : Material.ConfiguredRenderProxies)
+				if (Key != Default->Configuration && Key.Backend == Default->Configuration.Backend && Entry.Proxy->GetRefCount() > 1)
+					Resources.push_back(Material.GetCompilationResource(Key, true));
+		}
+
+		bool Accepted = true;
+		for (const auto& Resource : Resources)
+			Accepted = Resource->BeginCacheShaders(EMaterialShaderPrecompileMode::Background, Context) && Accepted;
+		return Accepted;
 	}
 
 }

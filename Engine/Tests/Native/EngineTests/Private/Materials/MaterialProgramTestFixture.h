@@ -51,10 +51,10 @@ namespace
 		Durin::MIR::FGraphBuilder Context(Expressions);
 		auto Built = Context.FinishSurface(Recipe.Outputs);
 		check(Built);
-		Durin::MIR::FCompilerInput Input{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters),
-			.Sources = std::move(Built.Sources)};
+		Durin::MIR::FCompilerInput Input{{.IR = std::move(Built.IR), .Parameters = std::move(Built.Parameters),
+			.Sources = std::move(Built.Sources)}};
 		Input.Environment.CompilerIdentity = "slang-test-build;target=spirv;profile=spirv_1_5";
-		Input.Environment.Target = "vulkan-spirv-1.5";
+		Input.Environment.Target = Durin::VulkanShaderTarget;
 		Input.Environment.Dependencies = {
 			{"/Engine/MaterialTemplate.slang", {11, 12}},
 			{"/Engine/StaticMeshBasePass.slang", {21, 22}}};

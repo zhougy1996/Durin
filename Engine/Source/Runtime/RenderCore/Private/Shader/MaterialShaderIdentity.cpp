@@ -4,6 +4,34 @@ namespace Durin
 {
 	namespace
 	{
+		struct FMaterialTargetProfile
+		{
+			std::string_view Label;
+			const FShaderTargetIdentity& Target;
+		};
+		const FMaterialTargetProfile Profiles[] = {
+			{"vulkan-spirv-1.5", VulkanShaderTarget},
+			{"metal-msl-2.0", MetalShaderTarget},
+			{"metal-library-1", MetalLibraryShaderTarget}
+		};
+	}
+
+	auto GetMaterialTargetLabel(const FShaderTargetIdentity& Target) -> std::string_view
+	{
+		for (const auto& Profile : Profiles)
+			if (Target == Profile.Target) return Profile.Label;
+		return {};
+	}
+
+	auto ParseMaterialTargetLabel(std::string_view Label) -> std::optional<FShaderTargetIdentity>
+	{
+		for (const auto& Profile : Profiles)
+			if (Label == Profile.Label) return Profile.Target;
+		return std::nullopt;
+	}
+
+	namespace
+	{
 		auto UpdateMaterialIdentity(
 			FXxHash128Builder& Builder,
 			const FMaterialShaderPermutationIdentity& Identity) -> void
@@ -23,7 +51,7 @@ namespace Durin
 			Builder.UpdateValue(uint8{0});
 			Builder.Update(Identity.EntryPoint);
 			Builder.UpdateValue(uint8{0});
-			Builder.Update(Identity.Target);
+			Builder.Update(GetMaterialTargetLabel(Identity.Target));
 			Builder.UpdateValue(uint8{0});
 			Builder.UpdateValue(Identity.PermutationId);
 			Builder.UpdateValue(static_cast<uint8>(Identity.Frequency));
@@ -45,7 +73,8 @@ namespace Durin
 				Identity.Material.OpacityMaskThreshold,
 				Identity.ShaderType,
 				Identity.EntryPoint,
-				Identity.Target,
+				Identity.Target.Platform, Identity.Target.Backend, Identity.Target.IntermediateFormat,
+				Identity.Target.OutputFormat, Identity.Target.SettingsDigest.HashLow, Identity.Target.SettingsDigest.HashHigh,
 				Identity.PermutationId,
 				Identity.Frequency, Identity.PassContractVersion, Identity.OutputLayout);
 		}
@@ -82,7 +111,7 @@ namespace Durin
 			Identity.Material.BlendMode.Value,
 			Identity.Material.ShadingModel.Value,
 			std::bit_cast<uint32>(Identity.Material.OpacityMaskThreshold),
-			Identity.ShaderType, Identity.EntryPoint, Identity.Target,
+			Identity.ShaderType, Identity.EntryPoint, GetMaterialTargetLabel(Identity.Target),
 			Identity.PermutationId, static_cast<uint8>(Identity.Frequency), Identity.PassContractVersion,
 			Identity.OutputLayout.Version, Identity.OutputLayout.Id.ToString());
 	}

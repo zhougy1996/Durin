@@ -1,4 +1,5 @@
 #include "MaterialResourceTestSupport.h"
+#include "MaterialProxyTestAccess.h"
 #include "Texture/Texture.h"
 #include "Texture/Texture2D.h"
 #include "Materials/MaterialCompileTestSupport.h"
@@ -42,12 +43,10 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 	ASSERT_TRUE(Base->GetGameThreadShaderMap());
 	const auto Installed = Base->GetGameThreadShaderMap()->ShaderMapId;
 	ASSERT_TRUE(Installed.IsValid());
-	// Drop both producer references while its shader map stays installed.
-	auto& Producer = const_cast<FMaterialResource&>(*Base->GetMaterialResource());
-	std::weak_ptr<const MIR::FCompilerInput> Input = Producer.AcceptedGraphInput;
+	// Drop the captured graph while its shader map stays installed.
+	std::weak_ptr<const FMaterialGraphCapture> Input = FMaterialProxyTestAccess::GraphCapture(*Base->GetMaterialResource());
 	ASSERT_FALSE(Input.expired());
-	Producer.CachedCompilerInput.reset();
-	Producer.AcceptedGraphInput.reset();
+	FMaterialProxyTestAccess::DropGraphCapture(*Base);
 	ASSERT_TRUE(Input.expired());
 	ASSERT_TRUE(ClearCachedExpressionSourcesForTests(*Base, Installed));
 
@@ -62,7 +61,7 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 	const auto Published = GetMaterialCompilationStatistics();
 	const auto* Resource = Instance->GetMaterialResource();
 	ASSERT_TRUE(Resource);
-	EXPECT_EQ(Resource->BuildShaderMapId(), Installed);
+	EXPECT_EQ(Resource->GetShaderMapId(), Installed);
 	EXPECT_EQ(Published.AcceptedRequests, Before.AcceptedRequests);
 	EXPECT_EQ(Published.CompletedRequests, Before.CompletedRequests);
 	EXPECT_EQ(Published.PendingPublicationCount, Before.PendingPublicationCount);
@@ -74,9 +73,8 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 	const auto Program = Instance->GetGameThreadShaderMap();
 	ASSERT_TRUE(Program);
 	EXPECT_EQ(Program, Base->GetGameThreadShaderMap());
-	EXPECT_TRUE(Resource->CacheInfo.bRetainedHit);
-	EXPECT_FALSE(Resource->CachedCompilerInput);
-	EXPECT_FALSE(Resource->AcceptedGraphInput);
+	EXPECT_TRUE(Instance->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
+	EXPECT_FALSE(FMaterialProxyTestAccess::GraphCapture(*Resource));
 	const auto Sources = Instance->GetAcceptedExpressionSources();
 	EXPECT_EQ(Instance->GetAcceptedExpressionSources().data(), Sources.data());
 	const auto BaseSources = Base->GetAcceptedExpressionSources();
@@ -99,7 +97,7 @@ TEST(FMaterialPackageTests, FreshInstanceQueriesBaseShaderMapIdWithoutCapturingG
 	}
 	EXPECT_FLOAT_EQ(GetMaterialBinding(Testing::CaptureMaterialRenderData(*Instance)).Metallic, 0.81f);
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UseDetail"}, false));
-	const auto Different = Resource->BuildShaderMapId();
+	const auto Different = Resource->GetShaderMapId();
 	EXPECT_TRUE(Different.IsValid());
 	EXPECT_NE(Different, Installed);
 }
@@ -274,7 +272,7 @@ TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 	StaticProperties.OpacityMaskThreshold = 0.4f;
 	ASSERT_TRUE(Base->SetStaticProperties(StaticProperties));
 	const auto SavedStateId = Base->GetStateId();
-	const auto SavedMapId = Base->GetMaterialResource()->BuildShaderMapId();
+	const auto SavedMapId = Base->GetMaterialResource()->GetShaderMapId();
 	ASSERT_TRUE(SavedMapId.IsValid());
 	EXPECT_NE(SavedStateId, GraphStateId);
 	ASSERT_TRUE(Durin::SavePackage(Base->GetPackage()));
@@ -282,8 +280,11 @@ TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 	Durin::DMaterialInstanceConstant* Instance = nullptr;
 	ASSERT_TRUE(Durin::CreatePackageLeafAssetForTesting(InstancePath, Instance));
 	ASSERT_TRUE(Instance->SetParentEditorOnly(Base));
+	EXPECT_EQ(Instance->GetMaterialResource(), Base->GetMaterialResource());
+	EXPECT_EQ(Instance->GetMaterialResource()->GetMaterialInstance(), nullptr);
 	EXPECT_EQ(Instance->GetMaterialResource()->GetMaterialId(), SavedStateId);
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UsePackageDetail"}, true, false));
+	EXPECT_EQ(Instance->GetMaterialResource(), Base->GetMaterialResource());
 	(void)Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	ASSERT_TRUE(Instance->GetGameThreadShaderMap());
 	const auto DisabledMapId = Instance->GetGameThreadShaderMap()->ShaderMapId;
@@ -293,13 +294,18 @@ TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 	(void)Durin::FAssetCompilingManager::Get().FinishAllCompilation();
 	ASSERT_TRUE(Instance->GetGameThreadShaderMap());
 	EXPECT_NE(Instance->GetGameThreadShaderMap()->ShaderMapId, DisabledMapId);
+	ASSERT_NE(Instance->GetMaterialResource(), nullptr);
+	EXPECT_EQ(Instance->GetMaterialResource()->GetMaterial(), Base);
+	EXPECT_EQ(Instance->GetMaterialResource()->GetMaterialInstance(), Instance);
 	auto* Dynamic = Durin::DMaterialInstanceDynamic::Create(
 		Instance, nullptr, "StaticOverrideDynamic");
 	ASSERT_NE(Dynamic, nullptr);
+	EXPECT_EQ(Dynamic->GetMaterialResource(), Instance->GetMaterialResource());
 	EXPECT_EQ(Dynamic->GetMaterialResource()->GetMaterialId(), SavedStateId);
 	EXPECT_FALSE(Dynamic->SetStaticBoolOverrideByInfo({.Name = "UsePackageDetail"}, false));
 	Durin::MarkAsGarbage(Dynamic);
 	ASSERT_TRUE(Instance->SetStaticBoolOverrideByInfo({.Name = "UsePackageDetail"}, true, false));
+	EXPECT_EQ(Instance->GetMaterialResource(), Base->GetMaterialResource());
 	Instance->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::OpacityName(), 0.35f);
 	Instance->SetScalarParameterValue(Durin::AssetForge::Builtins::MaterialParameters::MetallicName(), 0.8f);
 	Instance->SetScalarParameterValue(Durin::FName("BaseColorUVChannel"), 2.0f);
@@ -381,7 +387,7 @@ TEST(FMaterialPackageTests, MaterialInstanceAssetsRoundTripParentAndOverrides)
 	auto* LoadedBase = Durin::Cast<Durin::DMaterial>(Loaded->GetParent());
 	ASSERT_NE(LoadedBase, nullptr);
 	EXPECT_EQ(LoadedBase->GetStateId(), SavedStateId);
-	EXPECT_EQ(LoadedBase->GetMaterialResource()->BuildShaderMapId(), SavedMapId);
+	EXPECT_EQ(LoadedBase->GetMaterialResource()->GetShaderMapId(), SavedMapId);
 	EXPECT_EQ(Loaded->GetMaterialResource()->GetMaterialId(), SavedStateId);
 	const auto& LoadedExpressions = LoadedBase->GetExpressionCollection().Expressions;
 	const auto* LoadedDeclaration = Durin::Cast<Durin::DMaterialExpressionStaticBool>(

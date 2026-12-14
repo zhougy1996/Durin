@@ -26,7 +26,7 @@ a typed `FInstruction` and its result and operand links. For example, an
 mode, and an `FTransform` carries its coordinate spaces. `FValue` represents
 an emitted index or a function texture default. `FEmitter` and `FGraphBuilder`
 construct the module. `FCompilerInput` carries it to `MIR::Validate`,
-`MIR::Normalize`, `MIR::EncodeCanonical`, and `MIR::Compile`.
+`MIR::Normalize`, and `MIR::EncodeCanonical`.
 `MIR::Normalize` returns the normalized value graph, roots and remapped source
 locations. `PrepareMaterialProgram` validates the compiler environment and
 bindings, builds the material layout, encodes the normalized graph and
@@ -394,7 +394,13 @@ PostProcess reads Emissive Color from the selected root mode. An open packed
 input supplies the default attribute set, whose Emissive Color is black.
 Only traversed function bodies contribute owner stamps. Each stamp records the
 object key, path and revision for freshness checks on the owning thread.
-Workers receive detached input data.
+The owner retains a shared immutable `MIR::FGraphSnapshot` with the selected
+IR, declarations, collections and source ordinals. Reuse requires current
+function stamps, compatible collection data, roots and effective static state.
+Each request pairs the graph with its current environment and shader dependencies.
+Workers consume that detached data. Owner references stay on the owning thread.
+A resident shader map can be installed without capturing the graph. Diagnostic
+navigation recaptures source locations on demand.
 
 Asset validation traverses every stored connection in both root modes.
 Authoring parameter reachability uses the owner's stored mode independently of

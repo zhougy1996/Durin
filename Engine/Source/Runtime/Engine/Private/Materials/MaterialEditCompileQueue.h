@@ -6,16 +6,16 @@
 
 namespace Durin::Private
 {
-	inline constexpr uint32 MaterialPreparationMaxChecks = 256;
-
 	// Game-thread only. Handles do not keep materials alive; generation is part
 	// of the key so a reused object slot never inherits an old registration.
-	class FMaterialPreparationQueue
+	class FMaterialEditCompileQueue
 	{
 	public:
-		FMaterialPreparationQueue() = default;
-		FMaterialPreparationQueue(const FMaterialPreparationQueue&) = delete;
-		auto operator=(const FMaterialPreparationQueue&) -> FMaterialPreparationQueue& = delete;
+		static constexpr uint32 MaxChecks = 256;
+
+		FMaterialEditCompileQueue() = default;
+		FMaterialEditCompileQueue(const FMaterialEditCompileQueue&) = delete;
+		auto operator=(const FMaterialEditCompileQueue&) -> FMaterialEditCompileQueue& = delete;
 
 		auto Add(FWeakObjectPtr Owner) -> void
 		{
@@ -33,12 +33,6 @@ namespace Durin::Private
 		}
 
 		auto Num() const -> size_t { return Owners.size(); }
-
-		template <typename Predicate>
-		auto CountIf(Predicate&& Matches) const -> size_t
-		{
-			return std::ranges::count_if(Owners, Matches);
-		}
 
 		// Every visited entry costs budget, including stale or not-yet-due ones.
 		// Pop before calling out, since submission/cancellation may mutate the queue.
@@ -60,6 +54,5 @@ namespace Durin::Private
 	};
 
 	// Shared by lifecycle and owner teardown, including edits before manager start.
-	auto GetMaterialPreparationQueue() -> FMaterialPreparationQueue&;
-	auto GetMaterialEditCompileQueue() -> FMaterialPreparationQueue&;
+	auto GetMaterialEditCompileQueue() -> FMaterialEditCompileQueue&;
 }

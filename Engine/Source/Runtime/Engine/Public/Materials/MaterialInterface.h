@@ -25,22 +25,22 @@
 
 namespace Durin
 {
+	struct FCookedPlatformData;
+	class DMaterial;
 	class DMaterialParameterCollection;
 	class FMaterialShaderMap;
-	namespace Private { struct FMaterialCompilationLifecycle; }
-	namespace MIR { struct FCompilerInput; }
+	namespace MIR { struct FCompilerInput; struct FGraphSnapshot; }
 	struct FMaterialCompilerEnvironment;
-	struct FMaterialCompileRequest;
+	struct FShaderTargetIdentity;
 	struct FMaterialCachedExpressionData;
-	struct FMaterialCachedCompilerInput;
+	struct FMaterialGraphCapture;
 	struct FPSOPrecacheParams;
 	struct FPSOPrecacheVertexFactoryData;
 	enum class EPSOPrecachePriority : uint8;
-	struct FResolvedMaterialShaders;
+	struct FMaterialShaderMapLayout;
 	class IRendererModule;
 	class FObjectCacheContext;
 	class FMaterialUpdateContext;
-	struct FAssetCompileProcessParams;
 	template<typename T> class TObjectCacheIterator;
 	// Owning-thread invalidation of parameter definitions, values, ancestry or reachability.
 	DECLARE_MULTICAST_DELEGATE(FMaterialParameterChangedEvent)
@@ -117,78 +117,106 @@ namespace Durin
 		auto operator<=>(const FMaterialCompilationConfiguration&) const = default;
 	};
 
-	struct FMaterialCompilationInputStamp
-	{
-		uint64 ContentRevision = 0;
-		uint64 ShaderRevision = 0;
-		auto operator==(const FMaterialCompilationInputStamp&) const -> bool = default;
-	};
-
 	// Game-thread configuration owner. Accepted data is stored once; proxy updates
 	// never carry request ownership or scheduling state.
 	struct FMaterial : std::enable_shared_from_this<FMaterial>
 	{
 		explicit FMaterial(FMaterialCompilationConfiguration InConfiguration) : Configuration(InConfiguration) {}
+		virtual ~FMaterial() = default;
+		virtual auto GetMaterialInterface() const -> DMaterialInterface* = 0;
 		// Prepare this configuration on the game thread. Synchronous waits for installation.
-		ENGINE_API auto BeginCacheShaders(EMaterialShaderPrecompileMode Mode = EMaterialShaderPrecompileMode::Default) -> void;
+		ENGINE_API auto BeginCacheShaders(EMaterialShaderPrecompileMode Mode = EMaterialShaderPrecompileMode::Default,
+			FObjectCacheContext* Context = nullptr) -> bool;
 		// Wait for work already submitted for this configuration on the game thread.
 		ENGINE_API auto FinishCompilation() const -> void;
 		ENGINE_API auto GetCompileStatus() const -> FMaterialCompileStatus;
 		ENGINE_API auto CancelCompilation() -> void;
 		// Computes this configuration's ID from authored dependencies. Returns an invalid ID if they cannot be resolved.
-		ENGINE_API auto BuildShaderMapId() const -> FMaterialShaderMapId;
+		ENGINE_API auto GetShaderMapId() const -> FMaterialShaderMapId;
 		// Game-thread identity of the base material shared by this instance chain.
-		ENGINE_API auto GetMaterialId() const -> FGuid;
+		virtual auto GetMaterialId() const -> FGuid = 0;
 		ENGINE_API auto GetGameThreadCompilingShaderMapId() const -> uint64;
 		const FMaterialCompilationConfiguration Configuration;
-		FWeakObjectPtr Material;
-		FMaterialCollectionBindings CollectionBindings;
-#if DURIN_WITH_EDITORONLY_DATA
-		mutable std::shared_ptr<const FMaterialCachedCompilerInput> CachedCompilerInput;
-#endif
 		auto GetGameThreadShaderMap() const -> const std::shared_ptr<const FMaterialShaderMap>& { return ShaderMap; }
-		std::shared_ptr<const MIR::FCompilerInput> AcceptedGraphInput;
-		FXxHash128 AcceptedInputIdentity{};
-		std::optional<FMaterialStaticProperties> AcceptedProperties;
-		mutable FMaterialCompilationInputStamp RequestedInput;
-		std::weak_ptr<const FMaterialCompileRequest> Compilation;
-		auto HasPendingPreparation() const -> bool { return !Compilation.expired(); }
-		uint64 CompiledRevision = 0;
-		mutable uint64 CompiledDependencyRevision = 0;
-		uint64 ShaderDependencyGeneration = 1;
-		mutable uint64 LastShaderDependencyCheck = 0;
-		uint64 RequestId = 0;
+		auto GetCollectionBindings() const -> const FMaterialCollectionBindings& { return CollectionBindings; }
+		// The association survives worker completion until delivery or cancellation.
+		auto HasPendingPreparation() const -> bool { return GameThreadCompilingShaderMapId != 0; }
+		// Borrowed until the next edit, request or result on the game thread.
+		auto GetCompileDiagnostics() const -> std::span<const FMaterialProgramDiagnostic> { return Diagnostics; }
+
+	private:
+		FMaterialCollectionBindings CollectionBindings;
+		bool bForCooking = false;
+		uint64 GameThreadCompilingShaderMapId = 0;
+		// Each consumer keeps its own input during compilation, then may retain it for graph reuse.
+		std::shared_ptr<const FMaterialGraphCapture> GraphCapture;
+		std::shared_ptr<const FMaterialShaderMapLayout> PendingShaderMapLayout;
 		EMaterialCompileState Outcome = EMaterialCompileState::NeverRequested;
 		FMaterialCompileCacheInfo CacheInfo;
+		std::vector<FMaterialProgramDiagnostic> Diagnostics;
+		uint64 RequestId = 0;
 		// A resident map may defer resolving its expression locations until queried.
 		std::optional<std::vector<MIR::FSource>> AcceptedExpressionSources{std::in_place};
-		std::vector<FMaterialProgramDiagnostic> Diagnostics;
-		bool bRequested = false;
 		auto ClearAcceptedProgram() -> void
 		{
 			ShaderMap.reset();
 			CollectionBindings.reset();
-			AcceptedGraphInput.reset();
+			if (!HasPendingPreparation()) GraphCapture.reset();
 			AcceptedExpressionSources.emplace();
-			AcceptedInputIdentity = {};
 			AcceptedProperties.reset();
 		}
-	private:
-		friend struct Private::FMaterialCompilationLifecycle;
-		auto RefreshShaderDependencies() const -> void;
+		friend struct FMaterialResource;
+		friend struct FMaterialProxyTestAccess;
+		friend class FShaderCompilingManager;
 		std::shared_ptr<const FMaterialShaderMap> ShaderMap;
-		auto RetireProgram(DMaterialInterface& Owner, FObjectCacheContext* Context) -> void;
-		auto SetGameThreadShaderMap(DMaterialInterface& Owner, std::shared_ptr<const FMaterialShaderMap> ShaderMap,
-			const FMaterialCompilerEnvironment& Environment, const FMaterialShaderEntrySet& RequiredEntries, std::span<const FMaterialParameterCollectionLayout> Collections,
-			const FMaterialStaticProperties& StaticProperties, bool bFromMaterialGraph,
-			std::optional<std::vector<MIR::FSource>> ExpressionSources, FObjectCacheContext* Context) -> bool;
 		friend class DMaterialInterface;
-		auto BeginCacheShaders(FMaterialShaderMapId Id, DMaterialInterface& Owner, FMaterialCompilerEnvironment Environment,
-			std::shared_ptr<const FResolvedMaterialShaders> Selection, FObjectCacheContext* Context) -> bool;
+		friend class FMaterialUpdateContext;
+		std::optional<FMaterialStaticProperties> AcceptedProperties;
+		ENGINE_API auto BeginRequest(DMaterialInterface& Owner) -> void;
+		auto CacheAuthoredShaders(DMaterialInterface& Owner, FObjectCacheContext* Context) -> bool;
+		ENGINE_API auto BeginCompileShaderMap(std::shared_ptr<const FMaterialGraphCapture> Capture,
+			FMaterialCompilerEnvironment Environment, FObjectCacheContext* Context,
+			std::shared_ptr<const FMaterialShaderMapLayout> Layout, FMaterialShaderMapId Id = {}) -> bool;
+#if DURIN_WITH_EDITOR
+		auto SetCompilingShaderMap(FMaterialShaderMap& Map, std::shared_ptr<const FMaterialGraphCapture> Capture,
+			std::shared_ptr<const FMaterialShaderMapLayout> Layout) -> void;
+		auto ApplyCompilationResult(DMaterialInterface* Owner, const FMaterialShaderMap& CompilingMap, FObjectCacheContext* Context) -> bool;
+#endif
+		auto RetireProgram(FObjectCacheContext* Context) -> void;
+		auto SetGameThreadShaderMap(DMaterialInterface* Owner, std::shared_ptr<const FMaterialShaderMap> ShaderMap,
+			const FShaderTargetIdentity& Target, const FMaterialShaderEntrySet& RequiredEntries, std::span<const FMaterialParameterCollectionLayout> Collections,
+			const FMaterialStaticProperties& StaticProperties, bool bFromMaterialGraph, FObjectCacheContext* Context) -> bool;
+		virtual auto CaptureGraph(const DMaterialInterface& Owner, FMaterialShaderMapId Id, FXxHash128 GraphKey,
+			FMaterialCompilerEnvironment& Environment, std::shared_ptr<const FMaterialShaderMapLayout>& Selection,
+			std::vector<FMaterialProgramDiagnostic>& Errors) const -> std::shared_ptr<const FMaterialGraphCapture> = 0;
+	};
+
+	// One weak owner per configuration. Resolve the base on demand so reparenting cannot leave a stale root.
+	struct FMaterialResource final : FMaterial
+	{
+		// Cook resources use detached inputs and never publish to a render proxy.
+		ENGINE_API explicit FMaterialResource(FMaterialCompilationConfiguration Key);
+		FMaterialResource(FMaterialCompilationConfiguration Key, FObjectKey Owner) : FMaterial(Key) { Material.SetKey(Owner); }
+		ENGINE_API auto GetMaterialInterface() const -> DMaterialInterface* override;
+		ENGINE_API auto GetMaterial() const -> const DMaterial*;
+		ENGINE_API auto GetMaterialInstance() const -> const DMaterialInstance*;
+		ENGINE_API auto GetMaterialId() const -> FGuid override;
+		auto GetEffectiveProperties(const DMaterialInterface& DrawingMaterial) const -> FMaterialStaticProperties;
+	private:
+		friend class DMaterialInterface;
+		FWeakObjectPtr Material;
+		auto CaptureGraph(const DMaterialInterface& Owner, FMaterialShaderMapId Id, FXxHash128 GraphKey,
+			FMaterialCompilerEnvironment& Environment, std::shared_ptr<const FMaterialShaderMapLayout>& Selection,
+			std::vector<FMaterialProgramDiagnostic>& Errors) const -> std::shared_ptr<const FMaterialGraphCapture> override;
 	};
 
 	struct FMaterialCompilationState
 	{
+		auto AdvanceAuthoredRevision() -> void
+		{
+			if (!++AuthoredRevision) ++AuthoredRevision;
+		}
+
 		uint64 AuthoredRevision = 1;
 		uint64 SubmittedRevision = 1;
 		uint64 NextRequestId = 0;
@@ -339,9 +367,6 @@ namespace Durin
 		// The local static overrides survive Cook and determine who supplies the program.
 		auto OwnsCookedShaderResource() const -> bool;
 		FBulkData CookedProgramData;
-		ENGINE_API auto RequestProgramCompile(
-			FObjectCacheContext* Context = nullptr,
-			std::shared_ptr<FMaterialResource> Resource = {}) -> bool;
 		// Invalidates authored dependencies before requesting detached replacements.
 		ENGINE_API auto InvalidateMaterialCompilation(bool bIncludeSelf = true,
 			bool bOnlyIfShaderChanged = false, FObjectCacheContext* Context = nullptr) -> void;
@@ -355,27 +380,29 @@ namespace Durin
 			bool bNotifyParameterChanges = false, FObjectCacheContext* Context = nullptr, std::span<const FMaterialParameterInfo> ChangedParameters = {}) -> void;
 
 	private:
-		auto ResolveResourceProperties(const FMaterialResource& Resource) const -> FMaterialStaticProperties;
 		auto BuildMaterialRenderParameters(const FMaterialResource& Resource) const -> FMaterialInstanceParameterSet;
 		auto PublishCompilationResources(EMaterialRenderDirtyFlags Flags = EMaterialRenderDirtyFlags::AllRenderState, std::span<const FMaterialParameterInfo> ChangedParameters = {}, FMaterialUpdateContext* Updates = nullptr) const -> void;
 		auto ReleaseCompilationResources() -> void;
-		auto PumpResourcePreparations(const FAssetCompileProcessParams& Params) -> bool;
+#if DURIN_WITH_EDITOR
+		auto BeginMaterialCookPreparation(FCookedPlatformData& Preparation) -> void;
+#endif
 		auto CancelResourceCompilation() -> void;
-		auto ReloadResourceShaders(const std::shared_ptr<FMaterialResource>& Resource, EMaterialShaderReloadScope Scope, FObjectCacheContext& Objects) -> void;
+		auto ReloadResourceShaders(const std::shared_ptr<FMaterial>& Resource, EMaterialShaderReloadScope Scope, FObjectCacheContext& Objects) -> void;
 		friend class FMaterialUpdateContext;
 		friend class FShaderCompilingManager;
 		friend ENGINE_API auto HasPendingMaterialCompilation(const DMaterialInterface&) -> bool;
 		ENGINE_API static auto GetRenderingConfiguration() -> FMaterialCompilationConfiguration;
 		auto GetDefaultCompilationResource(bool Create = false) const -> std::shared_ptr<FMaterialResource>
 		{ return GetCompilationResource(GetRenderingConfiguration(), Create); }
-		auto CaptureCompilationInputStamp(const FMaterialResource& Resource) const -> FMaterialCompilationInputStamp;
 		friend struct FMaterialProxyTestAccess;
 		auto GetCompilationResource(const FMaterialCompilationConfiguration& Key, bool Create) const -> std::shared_ptr<FMaterialResource>;
-		auto GetCompilationResource(ERHIFeatureLevel Level, EMaterialQualityLevel Quality, bool Create = false) const -> std::shared_ptr<FMaterialResource>;
+		ENGINE_API auto GetCompilationResource(ERHIFeatureLevel Level, EMaterialQualityLevel Quality, bool Create = false) const -> std::shared_ptr<FMaterialResource>;
 		friend struct FMaterial;
+		friend struct FMaterialResource;
 		auto BroadcastParameterChanges(const TObjectCacheIterator<DMaterialInterface>& Dependents) -> void;
-	private:
-		friend struct Private::FMaterialCompilationLifecycle;
+		friend ENGINE_API auto RequestMaterialRecompile(DMaterialInterface& Material, FObjectCacheContext* Context) -> bool;
+		auto ScheduleMaterialEdit(FObjectCacheContext* Context = nullptr) -> void;
+		auto RescheduleMaterialEdit(FObjectCacheContext* Context) -> void;
 #if DURIN_WITH_EDITORONLY_DATA
 		DPROPERTY(EditorOnly, AlwaysSerialize)
 		TObjectPtr<DMaterialInterfaceEditorOnlyData> EditorOnlyData;
@@ -383,7 +410,6 @@ namespace Durin
 		TObjectPtr<DAssetImportData> AssetImportData;
 #endif
 		// Retires the failed owner's complete renderable generation and publishes ErrorMaterial.
-		auto RetireFailedMaterialGeneration(FObjectCacheContext* Context = nullptr) -> void;
 
 		auto SubmitMaterialRenderProxyState(EMaterialRenderDirtyFlags Flags = EMaterialRenderDirtyFlags::AllRenderState, std::span<const FMaterialParameterInfo> ChangedParameters = {}, FMaterialUpdateContext* Updates = nullptr) const -> void;
 		auto SubmitMaterialProxyUpdates(FMaterialRenderProxy& Proxy, const FMaterialResource* Resource, EMaterialRenderDirtyFlags Flags, std::span<const FMaterialParameterInfo> ChangedParameters = {}, FMaterialUpdateContext* Updates = nullptr) const -> void;

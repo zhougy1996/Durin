@@ -62,14 +62,14 @@ namespace Durin
 		if (GetEditorOnlyData()) ValidateExpressionGraph(&ObservedExpressionCode);
 #endif
 		if (!IsMaterialCompilationAcceptingRequests())
-			RequestProgramCompile();
+			RequestMaterialRecompile(*this);
 		PublishMaterialRenderProxyState();
 	}
 
 	auto DMaterial::AdvanceAuthoredRevision(FObjectCacheContext* Context) -> void
 	{
 		StateId = FGuid::NewGuid();
-		AdvanceRevision(CompilationState.AuthoredRevision);
+		CompilationState.AdvanceAuthoredRevision();
 		InvalidateMaterialCompilation(false, false, Context);
 	}
 
@@ -92,23 +92,23 @@ namespace Durin
 			if (IsValid(Owner))
 			{
 				if (Owner->GetMaterialCompileStatus().HasUnsubmittedEdits())
-					Private::FMaterialCompilationLifecycle::ScheduleEdit(*Owner, &Context);
+					Owner->RescheduleMaterialEdit(&Context);
 			}
 	}
 
 	auto DMaterial::UpdatePreviewMaterial() -> void
 	{
 		if (EditCompileMode == EMaterialEditCompileMode::Automatic && GetMaterialCompileStatus().HasUnsubmittedEdits())
-			Private::FMaterialCompilationLifecycle::RequestCurrent(*this);
+			RequestMaterialRecompile(*this);
 	}
 
 	auto DMaterial::CompileEdits() -> bool
 	{
 		FObjectCacheContext Context;
-		bool bAccepted = Private::FMaterialCompilationLifecycle::RequestCurrent(*this, &Context);
+		bool bAccepted = RequestMaterialRecompile(*this, &Context);
 		for (auto* Owner : Context.GetMaterialsAffectedByMaterial(this))
 			if (IsValid(Owner) && Owner != this && (Owner->OwnsCookedShaderResource() || Owner->GetMaterialCompileStatus().HasUnsubmittedEdits()))
-				bAccepted = Private::FMaterialCompilationLifecycle::RequestCurrent(*Owner, &Context) && bAccepted;
+				bAccepted = RequestMaterialRecompile(*Owner, &Context) && bAccepted;
 		return bAccepted;
 	}
 
@@ -211,8 +211,8 @@ namespace Durin
 		if (bShaderChanged)
 		{
 			StateId = FGuid::NewGuid();
-			AdvanceRevision(CompilationState.AuthoredRevision);
-			Private::FMaterialCompilationLifecycle::ScheduleEdit(*this, &Context);
+			CompilationState.AdvanceAuthoredRevision();
+			ScheduleMaterialEdit(&Context);
 		}
 		if (bConfigurationChanged || bGraphCodeChanged)
 			InvalidateMaterialCompilation(false, !bDomainChanged && !bGraphCodeChanged, &Context);
@@ -520,7 +520,7 @@ namespace Durin
 		CachedExpressionData.reset();
 		AdvanceRevision(MaterialProgramRevision);
 		// The editor submits the first preview after the working graph and compile mode are ready.
-		if (!MaterialWorkingPackage || GetOuter() != MaterialWorkingPackage) RequestProgramCompile();
+		if (!MaterialWorkingPackage || GetOuter() != MaterialWorkingPackage) RequestMaterialRecompile(*this);
 		PublishMaterialRenderProxyState();
 		NotifyParameterChanges();
 		GraphChanges.Publish(*this);

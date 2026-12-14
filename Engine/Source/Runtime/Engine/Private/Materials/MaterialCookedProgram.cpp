@@ -23,6 +23,19 @@ namespace Durin
 			if (!Key.GetName() || !Key.IsValid()) Ar.Fail(EArchiveFailureCode::InvalidData, "Invalid material parameter name.");
 		}
 
+		auto SerializeMaterialTarget(FArchive& Ar, FShaderTargetIdentity& Target) -> void
+		{
+			std::string Label;
+			if (!Ar.IsLoading()) Label = GetMaterialTargetLabel(Target);
+			SerializeBoundedString(Ar, Label, 128);
+			if (Ar.IsLoading())
+			{
+				if (const auto Profile = ParseMaterialTargetLabel(Label)) { Target = *Profile; return; }
+			}
+			else if (!Label.empty()) return;
+			Ar.Fail(EArchiveFailureCode::InvalidData, "Unknown material shader target profile.");
+		}
+
 		struct FEntryArchiveTransfer
 		{
 			FArchive& Ar;
@@ -59,7 +72,7 @@ namespace Durin
 				Transfer.Value(Key.Material.ProgramIdentity.Digest);
 				Transfer.Value(Key.Material.BlendMode.Value); Transfer.Value(Key.Material.ShadingModel.Value);
 				Transfer.Value(Key.Material.OpacityMaskThreshold);
-				Transfer.String(Key.ShaderType, 128); Transfer.String(Key.EntryPoint, 128); Transfer.String(Key.Target, 128);
+				Transfer.String(Key.ShaderType, 128); Transfer.String(Key.EntryPoint, 128); SerializeMaterialTarget(Transfer.Ar, Key.Target);
 				Transfer.Value(Key.PermutationId); Transfer.Value(Key.Frequency); Transfer.Value(Key.PassContractVersion);
 				Transfer.Value(Key.OutputLayout.Version); Transfer.Value(Key.OutputLayout.Id);
 				bool Mesh = Entry.Mesh.has_value(); Transfer.Value(Mesh);
@@ -245,7 +258,7 @@ namespace Durin
 			auto& Uniforms = Output.UniformExpressionSet;
 			SerializeHash(Ar, Map.ShaderMapId.Digest);
 			Ar << Map.PassContractVersion;
-			SerializeBoundedString(Ar, Map.Target, 128);
+			SerializeMaterialTarget(Ar, Map.Target);
 			SerializeStaticProperties(Ar, Output.StaticProperties);
 			FEntryArchiveTransfer Transfer{Ar};
 			TransferMaterialEntrySet(Transfer, Map.RequiredEntries);
@@ -268,17 +281,19 @@ namespace Durin
 		}
 	}
 
-	auto EncodeMaterialCookedMaps(std::span<const FMaterialCompilerResult> Results, ECookTargetPlatform Platform,
+	auto EncodeMaterialCookedMaps(std::span<const std::shared_ptr<FMaterialResource>> Resources, ECookTargetPlatform Platform,
 		FByteBuffer& Bytes) -> std::expected<void, std::string>
 	{
 		FCanonicalMemoryWriter Ar(Bytes, EArchivePurpose::CookedPayload);
 		uint32 Magic = MaterialCookedProgramMagic, Version = MaterialCookedMapSchemaVersion;
 		Ar << Magic << Version << Platform;
-		for (const auto& Result : Results)
+		for (const auto& Resource : Resources)
 		{
-			if (!Result || !Result.ShaderMap) return std::unexpected("Missing cooked material shader map.");
-			FMaterialShaderMap Map(Result.GetShaderMap());
-			auto Collections = Result.ActiveCollections;
+			const auto& Program = Resource->GetGameThreadShaderMap();
+			if (!Program) return std::unexpected("Missing cooked material shader map.");
+			FMaterialShaderMap Map(*Program);
+			std::vector<FMaterialParameterCollectionLayout> Collections;
+			if (const auto& Bound = Resource->GetCollectionBindings()) Collections = *Bound;
 			FByteBuffer Payload;
 			FCanonicalMemoryWriter Writer(Payload, EArchivePurpose::CookedPayload);
 			SerializeMap(Writer, Map, Collections);
@@ -333,7 +348,10 @@ namespace Durin
 				if (Reader.IsError()) return Fail(Reader.GetFailure()->Message);
 				if (!RequireArchiveEnd(Reader) || Map->CompilationOutput.bIncludeEditorPasses
 					|| Map->CompilationOutput.FeatureLevel != Level || Map->CompilationOutput.Quality != Quality
-					|| Map->Target != (Platform == ECookTargetPlatform::MacOS ? "metal-library-1" : "vulkan-spirv-1.5")
+					|| Map->Target != Target
+					|| !std::ranges::all_of(Collections, [](const auto& Collection) {
+						return Collection.DefaultPayload.size() == Collection.UniformLayout.UniformPayloadSize;
+					})
 					|| !std::ranges::all_of(Map->CompiledShaders, [&](const auto& Shader) { return Shader.Target == Target; })
 					|| !ValidateMaterialShaderMap(*Map))
 					return Fail("Invalid cooked material shader map or binding contract.");

@@ -1,4 +1,5 @@
 #include "MaterialInputFingerprint.h"
+#include "Shader/MaterialShaderIdentity.h"
 #include "MaterialInstructionEncoding.h"
 #include "Hash/CanonicalHash.h"
 
@@ -92,7 +93,7 @@ namespace Durin::MaterialBuildPrivate
 		};
 	}
 
-	auto HashMaterialInput(const MIR::FCompilerInput& Captured, const FMaterialShaderEntrySet& Selected) -> FXxHash128
+	auto HashMaterialInput(const MIR::FGraphSnapshot& Captured, const FMaterialCompilerEnvironment& Environment, const FMaterialShaderEntrySet& Selected) -> FXxHash128
 	{
 		auto Parameters = Captured.Parameters;
 		std::ranges::sort(Parameters, {}, &FMaterialCompilerParameterDeclaration::Id);
@@ -105,12 +106,11 @@ namespace Durin::MaterialBuildPrivate
 		Fingerprint.Parameters(Parameters);
 		Fingerprint.Collections(Collections);
 		Fingerprint.Properties(Properties);
-		const auto& Environment = Captured.Environment;
 		Fingerprint.Limits(Environment.ResourceLimits);
 		Fingerprint.Value(Environment.bIncludeEditorPasses);
 		Fingerprint.Value(Environment.Quality);
 		Fingerprint.Value(Environment.FeatureLevel);
-		Fingerprint.String(Environment.Target, 128);
+		Fingerprint.String(GetMaterialTargetLabel(Environment.Target), 128);
 		Fingerprint.Sequence(Environment.StaticBools, MaterialMaxStaticBoolDeclarations, [&](const auto& Item) {
 			Fingerprint.Value(Item.DeclarationId); Fingerprint.Value(Item.Value);
 		});

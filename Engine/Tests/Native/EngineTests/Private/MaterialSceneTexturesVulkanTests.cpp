@@ -1,3 +1,4 @@
+#include "../../MaterialTestCompilation.h"
 #include "Materials/MaterialCompilationConfiguration.h"
 #include "Tasks/TaskScheduler.h"
 #include "Materials/MaterialProgramCompiler.h"
@@ -85,8 +86,8 @@ TEST(FMaterialSceneTextureVulkanTests, SourceFreeInputsOwnRDGLifetimesAcrossFilt
 		if (!Depth) { Color = 2; Input.IR.Nodes.push_back({.Instruction = MIR::FSwizzle{3,{0,1,2}}, .ResultType = Type::Float3,
 			.LegalStages = EMaterialEvaluationStage::Pixel, .Inputs = {1}}); }
 		auto& Root = Input.IR.GetAttribute(EMaterialProperty::MP_EmissiveColor); Root.bExpression = true; Root.ExpressionIndex = Color;
-		const auto Compiled = MIR::Compile(Input); ASSERT_TRUE(Compiled) << FormatMaterialProgramDiagnostics(Compiled.Diagnostics);
-		Programs[Mode] = Compiled.ShaderMap;
+		const auto Compiled = Testing::CompileMaterial(Input); ASSERT_TRUE(Compiled);
+		Programs[Mode] = Compiled;
 	}
 	FModuleManager::Get().ShutdownModule("ShaderBuild"); // GPU execution consumes cooked metadata and code only.
 	RHIInit(Tests::GetVulkanEngineTestInitializationContext()); ASSERT_NE(GDynamicRHI, nullptr); InitRenderingThread();

@@ -4,7 +4,7 @@ Summary: Define material preview resources, compilation controls, Apply and Save
 
 Modules: MaterialEditor, Engine, DurinEd
 
-Last reviewed: 2026-12-06
+Last reviewed: 2026-12-14
 
 Expression ownership and command publication are defined in
 [Material Graph Operations](MaterialGraphOperations.md#ownership). Panels and
@@ -48,9 +48,11 @@ does not alter the asset, global game quality, or RHI capability. Unsupported
 feature choices are clamped to the active device capability. Preview, Apply, and
 Save continue to use the same compiler lifecycle and accepted-program rules;
 there is no editor-only selector evaluator.
-Preview selection references an immutable Backend/FeatureLevel/Quality resource.
-Changing selectors preserves other configuration resources and their proxies;
-resource-specific synchronous preparation does not wait for another configuration.
+Preview selection holds an `FMaterialResource` with an immutable backend,
+feature level and quality key. Switching selectors preserves the other resources
+and their proxies. `FinishCompilation` waits for the selected request, including
+installation. Canceling a preview detaches that subscriber. Another preview
+can still receive the same producer's result with its own diagnostic locations.
 Thumbnail sessions and texture-node images follow the shared
 [texture preview contract](../Assets/AssetThumbnails.md#identity-and-output-size). Texture
 nodes sample published built allocations for every usage, including normals;
@@ -123,6 +125,9 @@ layout, resource, shader-code, dependency, and phase-timing facts, reports
 loaded authored-family variant counts, and presents process aggregate compilation
 and proxy work. Refreshing the panel is read-only. **Measure source size**
 generates whole-material Slang on request from the accepted authored program.
+Inspection creates no ShaderBuild jobs. The compiler projects individual stages
+from the same analyzed MIR as described in
+[Material Shader Stage Selection and Sharing](../../../Runtime/Rendering/Materials/MaterialShaderStages.md).
 
 MaterialEditor consumes Engine's detached `InspectMaterialParameterDependencies`
 projection for reachable instance controls in Parameters. Base Parameters lists

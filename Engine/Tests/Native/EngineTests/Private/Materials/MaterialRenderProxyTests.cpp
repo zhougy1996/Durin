@@ -4,6 +4,7 @@
 #include "RHITextureReference.h"
 #include "DObject/Package.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
+#include "MaterialProxyTestAccess.h"
 #include "Materials/MaterialCompileTypes.h"
 #include "MaterialCompileFailureTestSupport.h"
 #include "MaterialResourceTestSupport.h"
@@ -1247,7 +1248,7 @@ TEST(FMaterialRenderProxyTests, FailedCompilationPublishesErrorAndRecoveryForEac
 
 		const auto CompilerEnvironmentResult = Durin::BuildDefaultMaterialCompilerEnvironment(InvalidInput.Environment);
 		ASSERT_TRUE(CompilerEnvironmentResult) << CompilerEnvironmentResult.error();
-		EXPECT_FALSE(Durin::Private::FMaterialCompilationLifecycle::Submit(*Owner, std::move(InvalidInput)));
+		EXPECT_FALSE(Durin::FMaterialProxyTestAccess::Submit(*Owner, std::move(InvalidInput)));
 		EXPECT_EQ(Owner->GetMaterialCompileStatus().State, Durin::EMaterialCompileState::Failed);
 		ExpectRenderDataMatches(CaptureMaterialProxy(Proxy).RenderData, Durin::GetErrorMaterialRenderData());
 		ASSERT_TRUE(Durin::RequestMaterialRecompile(*Owner));

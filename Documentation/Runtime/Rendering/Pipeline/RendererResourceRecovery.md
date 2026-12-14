@@ -322,8 +322,8 @@ transaction, such as the texture update protocol above. The generic slot supplie
 no installed-version fallback. Device-generation changes always discard dependent
 RHI payloads. This seam does not recover a lost Vulkan device or a failed RHI executor.
 
-Compiled materials retain one immutable accepted `FMaterialCompilerResult` in
-Engine render data. The Renderer adapter verifies its identity, target, pass
+Engine render data retains the accepted `FMaterialShaderMap`. Each material
+resource owns its collection bindings. The Renderer adapter verifies the map's identity, target, pass
 contract, and generated entry point before combining accepted fragments with
 fixed mesh stages in one exact typed candidate. RenderCore validates reflection,
 bindings, set identity, and merged layout. Shader reload may refresh a fixed

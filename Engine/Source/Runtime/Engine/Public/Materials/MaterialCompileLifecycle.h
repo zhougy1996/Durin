@@ -9,7 +9,8 @@ namespace Durin
 {
 	class DMaterialInterface;
 	struct FMaterial;
-	using FMaterialResource = FMaterial;
+	struct FMaterialResource;
+	class FObjectCacheContext;
 
 	enum class EMaterialShaderPrecompileMode : uint8
 	{
@@ -61,8 +62,6 @@ namespace Durin
 	{
 		uint64 AuthoredRevision = 1;
 		uint64 SubmittedRevision = 1;
-		uint64 CompiledRevision = 0;
-		uint64 CompiledDependencyRevision = 0;
 		uint64 RequestId = 0;
 		FMaterialCompileCacheInfo CacheInfo;
 		FMaterialShaderMapId CompiledIdentity;
@@ -121,5 +120,5 @@ namespace Durin
 	// Thread-safe reload notification; object discovery and requests remain GameThread-only.
 	ENGINE_API auto NotifyMaterialShaderReload(EMaterialShaderReloadScope Scope) -> void;
 	ENGINE_API auto RequestMaterialRecompile(
-		DMaterialInterface& Material) -> bool;
+		DMaterialInterface& Material, FObjectCacheContext* Context = nullptr) -> bool;
 }

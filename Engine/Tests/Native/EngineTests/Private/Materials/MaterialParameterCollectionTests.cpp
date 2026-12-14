@@ -1,4 +1,5 @@
 #include "TypedMaterialGraphTestFixture.h"
+#include "MaterialProxyTestAccess.h"
 #include "DObject/Package.h"
 #include "MaterialGraph.h"
 #include "Graph/MaterialGraphCatalog.h"
@@ -294,16 +295,27 @@ TEST_F(FMaterialParameterCollectionTests,
 	(void)FAssetCompilingManager::Get().FinishAllCompilation();
 	const auto First = Material->GetGameThreadShaderMap();
 	ASSERT_TRUE(First);
-	const auto FirstBindings = Material->GetMaterialResource()->CollectionBindings;
+	const auto FirstBindings = Material->GetMaterialResource()->GetCollectionBindings();
 	ASSERT_TRUE(FirstBindings);
 	ASSERT_EQ(FirstBindings->size(), 1u);
 	ASSERT_EQ(First->GetUniformExpressionSet().CollectionLayouts.size(), 1u);
-	FMaterialCompilerResult MissingConsumerCollection{.ShaderMap = First, .Status = EMaterialProgramStatus::Ok};
-	MissingConsumerCollection.ActiveCollections.clear();
-	EXPECT_FALSE(ValidateMaterialCompilerResult(MissingConsumerCollection));
-	FMaterialCompilerResult WrongConsumerCollection{.ShaderMap = First, .ActiveCollections = *FirstBindings, .Status = EMaterialProgramStatus::Ok};
-	WrongConsumerCollection.ActiveCollections.front().CollectionId = FGuid::NewGuid();
-	EXPECT_FALSE(ValidateMaterialCompilerResult(WrongConsumerCollection));
+	{
+		std::vector<FMaterialParameterCollectionLayout> Bound;
+		std::vector<FMaterialProgramDiagnostic> Diagnostics;
+		const auto Bind = [&](std::span<const FMaterialParameterCollectionLayout> Collections) {
+			return MaterialBuildPrivate::BindMaterialCollections(Bound, First, Collections,
+				MaterialBuildPrivate::EMaterialCollectionSource::RequestSnapshot, Diagnostics);
+		};
+		EXPECT_FALSE(Bind({}));
+		auto Snapshot = *FirstBindings;
+		++Snapshot.front().SchemaVersion;
+		EXPECT_FALSE(Bind(Snapshot));
+		Snapshot = *FirstBindings;
+		Snapshot.front().DefaultPayload.clear();
+		EXPECT_FALSE(Bind(Snapshot));
+		EXPECT_TRUE(Bind(*FirstBindings));
+		EXPECT_EQ(Bound, *FirstBindings);
+	}
 	EXPECT_TRUE(First->GetUniformExpressionSet().CollectionLayouts.front().DefaultPayload.empty());
 	EXPECT_TRUE(First->GetUniformExpressionSet().CollectionLayouts.front().AssetPath.empty());
 	{
@@ -327,13 +339,14 @@ TEST_F(FMaterialParameterCollectionTests,
 	EXPECT_EQ(Refreshed, First);
 	EXPECT_TRUE(Material->GetMaterialCompileDebugInfo().CacheInfo.bRetainedHit);
 	EXPECT_EQ(FirstBindings->front().DefaultPayload, FirstDefaults);
-	ASSERT_EQ(Material->GetMaterialResource()->CollectionBindings->size(), 1u);
-	EXPECT_NE(Material->GetMaterialResource()->CollectionBindings->front().DefaultPayload,
-		FirstDefaults);
+	const auto RefreshedBindings = Material->GetMaterialResource()->GetCollectionBindings();
+	ASSERT_TRUE(RefreshedBindings);
+	ASSERT_EQ(RefreshedBindings->size(), 1u);
+	EXPECT_NE(RefreshedBindings->front().DefaultPayload, FirstDefaults);
 
 	const auto Extra = MakeDeclaration("Extra");
 	ASSERT_TRUE(Collection->SetDeclarations(std::array{Value, Extra}));
-	const auto LayoutIdentity = Material->GetMaterialResource()->BuildShaderMapId();
+	const auto LayoutIdentity = Material->GetMaterialResource()->GetShaderMapId();
 	EXPECT_TRUE(LayoutIdentity.IsValid());
 	EXPECT_NE(LayoutIdentity, FirstIdentity);
 	FAssetCompilingManager::Get().FinishAllCompilation();

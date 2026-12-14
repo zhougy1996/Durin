@@ -1,3 +1,4 @@
+#include "../../../MaterialTestCompilation.h"
 #include "Asset/SceneAssetImportData.h"
 #include "Texture/Texture2D.h"
 #include "Asset/Load.h"
@@ -1178,10 +1179,10 @@ TEST(FMaterialFunctionTests, NestedTextureDefaultsYieldToConnectedRootResource)
 
 	const auto CompilerEnvironmentResult = BuildDefaultMaterialCompilerEnvironment(Input.Environment);
 	ASSERT_TRUE(CompilerEnvironmentResult) << CompilerEnvironmentResult.error();
-	const auto Compiled = MIR::Compile(Input);
-	ASSERT_TRUE(Compiled) << (Compiled.Diagnostics.empty() ? "" : Compiled.Diagnostics[0].Message);
-	EXPECT_EQ(Compiled.GetShaderMap().GetUniformExpressionSet().Layout.ResourceFieldCount, 1u);
-	EXPECT_FALSE(Compiled.GetShaderMap().CompiledShaders.empty());
+	const auto Compiled = Testing::CompileMaterial(Input);
+	ASSERT_TRUE(Compiled);
+	EXPECT_EQ(Compiled->GetUniformExpressionSet().Layout.ResourceFieldCount, 1u);
+	EXPECT_FALSE(Compiled->CompiledShaders.empty());
 	for (auto* Expression : Expressions) MarkAsGarbage(Expression);
 	MarkAsGarbage(Wrapper);
 	MarkAsGarbage(Leaf);
@@ -1621,7 +1622,7 @@ TEST(FMaterialFunctionTests, CachedExpressionDependenciesSpanQualityLevelsAndRef
 		ASSERT_TRUE(Material->RequestPreviewProgramCompile(Qualities[Index], ERHIFeatureLevel::SM5));
 		auto* Resource = Material->GetMaterialResource(ERHIFeatureLevel::SM5, Qualities[Index]);
 		ASSERT_TRUE(Resource && Resource->GetGameThreadShaderMap());
-		Ids[Index] = Resource->BuildShaderMapId();
+		Ids[Index] = Resource->GetShaderMapId();
 		EXPECT_EQ(Ids[Index], Resource->GetGameThreadShaderMap()->ShaderMapId);
 		EXPECT_EQ(Before, Material->GetCachedExpressionData());
 	}
@@ -1636,7 +1637,7 @@ TEST(FMaterialFunctionTests, CachedExpressionDependenciesSpanQualityLevelsAndRef
 	{
 		auto* Resource = Material->GetMaterialResource(ERHIFeatureLevel::SM5, Qualities[Index]);
 		ASSERT_TRUE(Resource);
-		const auto NewId = Resource->BuildShaderMapId();
+		const auto NewId = Resource->GetShaderMapId();
 		EXPECT_TRUE(NewId.IsValid());
 		EXPECT_NE(NewId, Ids[Index]);
 		ASSERT_TRUE(Material->RequestPreviewProgramCompile(Qualities[Index], ERHIFeatureLevel::SM5));
