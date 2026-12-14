@@ -1126,11 +1126,33 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 
 	TEST_F(FShaderReflectionTests, DeferredDirectionalLightingPublishesNamedInputs)
 	{
-		const std::filesystem::path ShaderPath =
-			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
-			/ "DeferredDirectionalLighting.slang";
+		const auto Path = std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR) / "DeferredDirectionalLighting.slang";
 		FShaderCompileOptions Options;
 		Options.VirtualShaderPath = "/Engine/DeferredDirectionalLighting";
+		Options.EntryPoints = {"VertexMain", "DirectionalLightMain"};
+		Options.Frequencies = {EShaderFrequency::Vertex, EShaderFrequency::Fragment};
+		const auto Output = FSlangShaderCompiler().Compile(Path.string(), Options);
+		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
+		ASSERT_EQ(Output.CompiledShaders.size(), 2u);
+		const auto& Fragment = Output.CompiledShaders[1];
+		EXPECT_EQ(GetSpirvOutputLocations(Fragment), (std::set<uint32>{0}));
+		ASSERT_EQ(Fragment.Reflection.ResourceBindings.size(), 12u);
+		for (const auto Name : {"GBufferMaterial", "GBufferNormals", "GBufferSurface", "GBufferModelData", "SceneDepth",
+			"DirectionalShadowTexture", "ContactVisibility", "VolumetricCloudVisibility"})
+			ExpectResource(Fragment, Name, ERHIBindingType::Texture, EShaderStageFlags::Fragment);
+		for (const auto Name : {"View", "Lighting", "Directional"})
+			ExpectResource(Fragment, Name, ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
+		EXPECT_EQ(FindBinding(Fragment, "DirectionalLights"), nullptr);
+		ExpectResource(Fragment, "DirectionalShadowSampler", ERHIBindingType::Sampler, EShaderStageFlags::Fragment);
+	}
+
+	TEST_F(FShaderReflectionTests, DeferredCompositionPublishesNamedInputs)
+	{
+		const std::filesystem::path ShaderPath =
+			std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR)
+			/ "DeferredComposition.slang";
+		FShaderCompileOptions Options;
+		Options.VirtualShaderPath = "/Engine/DeferredComposition";
 		Options.EntryPoints = {"VertexMain", "FragmentMain"};
 		Options.Frequencies = {
 			EShaderFrequency::Vertex, EShaderFrequency::Fragment
@@ -1142,7 +1164,7 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 		ASSERT_EQ(Output.CompiledShaders.size(), 2u);
 		const FShaderCode& Fragment = Output.CompiledShaders[1];
 		EXPECT_EQ(GetSpirvOutputLocations(Fragment), (std::set<uint32>{0}));
-		ASSERT_EQ(Fragment.Reflection.ResourceBindings.size(), 22u);
+		ASSERT_EQ(Fragment.Reflection.ResourceBindings.size(), 18u);
 		ExpectResource(Fragment, "GBufferModelData", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
 		for (uint32 Index = 0; Index <= 7; ++Index)
 		{
@@ -1154,30 +1176,31 @@ void ComputeMain(uint3 id : SV_DispatchThreadID)
 			ExpectResource(Fragment, Names[Index], ERHIBindingType::Texture, EShaderStageFlags::Fragment);
 		}
 		ExpectResource(Fragment, "EnvironmentSampler", ERHIBindingType::Sampler, EShaderStageFlags::Fragment);
-		ExpectResource(Fragment, "DirectionalShadowTexture", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Fragment, "DirectionalShadowSampler", ERHIBindingType::Sampler, EShaderStageFlags::Fragment);
+
+
 		ExpectResource(Fragment, "View", ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "Deferred", ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "Lighting", ERHIBindingType::UniformBuffer, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "GroundTruthAmbientOcclusionRaw", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "GroundTruthAmbientOcclusionFiltered", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Fragment, "ContactVisibility", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
+
 		ExpectResource(Fragment, "GroundTruthAmbientOcclusionResolved", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
 		ExpectResource(Fragment, "GroundTruthAmbientOcclusionSelector", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
-		ExpectResource(Fragment, "VolumetricCloudVisibility", ERHIBindingType::Texture, EShaderStageFlags::Fragment);
+
 		ExpectResource(Fragment, "LocalLights", ERHIBindingType::StorageBuffer, EShaderStageFlags::Fragment);
 	}
 	TEST_F(FShaderReflectionTests, ProductionDeferredDoesNotSampleItsSceneColorAttachment)
 	{
-		const auto Path = std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR) / "DeferredDirectionalLighting.slang";
+		const auto Path = std::filesystem::path(DURIN_ENGINE_SHADER_SOURCE_DIR) / "DeferredComposition.slang";
 		FShaderCompileOptions Options;
-		Options.VirtualShaderPath = "/Engine/DeferredDirectionalLighting";
+		Options.VirtualShaderPath = "/Engine/DeferredComposition";
 		Options.EntryPoints = {"ProductionFragmentMain"};
 		Options.Frequencies = {EShaderFrequency::Fragment};
 		Options.Macros.emplace_back("DURIN_DEFERRED_PRODUCTION", "1");
 		const auto Output = FSlangShaderCompiler().Compile(Path.string(), Options);
 		ASSERT_TRUE(Output) << FormatShaderCompilerErrors(Output.Errors);
 		ASSERT_EQ(Output.CompiledShaders.size(), 1u);
+		EXPECT_EQ(Output.CompiledShaders[0].Reflection.ResourceBindings.size(), 17u);
 		EXPECT_EQ(FindBinding(Output.CompiledShaders[0], "BasePassColor"), nullptr);
 	}
 

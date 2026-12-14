@@ -154,7 +154,7 @@ namespace Durin
 		for (auto& View : Views)
 		{
 			View.UpdateLocalLightCounts(SortedLights);
-			View.Logical.MainDirectionalLight = SortedLights.FindMainDirectionalLight(View);
+			View.SelectDirectionalLights(SortedLights);
 		}
 		if (GatherSample) GatherSample(FTime::Nanoseconds() - Start);
 	}
@@ -468,7 +468,7 @@ namespace Durin
 			ResolvedSceneResources.VolumetricCloudPasses = PrepareVolumetricCloudResources_RenderThread(CommandList,
 				{.View = ViewInfo,
 				 .Cloud = PreparedView.VolumetricCloud ? &*PreparedView.VolumetricCloud : nullptr,
-				 .bHasMainDirectionalLight = ViewInfo.Logical.MainDirectionalLight != nullptr,
+				 .bHasMainDirectionalLight = ViewInfo.GetMainDirectionalLight() != nullptr,
 				 .Resolved = ResolvedSceneResources.VolumetricCloud ? &*ResolvedSceneResources.VolumetricCloud : nullptr,
 				 .bAllowCompute = Family.Options.bAllowVolumetricCloudCompute,
 				 .OutputExtent = OutputExtent, .bProductionDeferred = bWantsProductionDeferred},

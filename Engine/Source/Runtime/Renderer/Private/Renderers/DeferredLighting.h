@@ -4,6 +4,7 @@
 
 #include "Math/DurinMath.h"
 #include "RendererAPI.h"
+#include "Renderers/DirectionalLightParameters.h"
 #include "Renderers/SceneViewPreparation.h"
 #include "Shader/GlobalShader.h"
 #include "Renderers/ViewUniformBuffer.h"
@@ -98,19 +99,43 @@ namespace Durin
 		END_RDG_SHADER_PARAMETER_STRUCT()
 	};
 
-	struct FDeferredLightingShaderParameters
+	struct FDeferredCompositionShaderParameters
 	{
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredLightingShaderParameters, "FDeferredDirectionalLightingPassResources", ERDGPassType::Graphics)
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredCompositionShaderParameters, "FDeferredCompositionInputs", ERDGPassType::Graphics)
 			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Lighting)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredLocalLightParameters, LocalLighting)
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredShadowShaderParameters, Shadow)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredAOShaderParameters, AmbientOcclusion)
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredVisibilityShaderParameters, Visibility)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredEnvironmentShaderParameters, Environment)
 		END_RDG_SHADER_PARAMETER_STRUCT()
 	};
+
+	// Prepared once per view. Only the relevant subset is submitted to each raster pass.
+	struct FDeferredLightingShaderParameters
+	{
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredLightingShaderParameters, "FDeferredDirectionalLightingPassResources", ERDGPassType::Graphics)
+			RDG_SHADER_STRUCT_INCLUDE(FDeferredCompositionShaderParameters, Composition)
+			RDG_SHADER_STRUCT_INCLUDE(FDeferredShadowShaderParameters, Shadow)
+			RDG_SHADER_STRUCT_INCLUDE(FDeferredVisibilityShaderParameters, Visibility)
+		END_RDG_SHADER_PARAMETER_STRUCT()
+	};
 	using FDeferredDirectionalLightingPassResources = FDeferredLightingShaderParameters::FParameters;
+
+	class FDeferredDirectionalLightPS final : public FGlobalShader
+	{
+	public:
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredDirectionalLightPS, "FDeferredDirectionalLightParameters", ERDGPassType::Graphics)
+			RDG_SHADER_UNIFORM_BUFFER_REF(FViewUniformShaderParameters, View)
+			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Directional)
+			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Lighting)
+			RDG_SHADER_STRUCT_INCLUDE(FDeferredGBufferShaderParameters, GBuffer)
+			RDG_SHADER_STRUCT_INCLUDE(FDeferredShadowShaderParameters, Shadow)
+			RDG_SHADER_STRUCT_INCLUDE(FDeferredVisibilityShaderParameters, Visibility)
+			RENDER_TARGET_BINDING_SLOTS()
+		END_RDG_SHADER_PARAMETER_STRUCT()
+		DURIN_DECLARE_GLOBAL_SHADER(FDeferredDirectionalLightPS, FGlobalShader, "/Engine/DeferredDirectionalLighting",
+			EShaderFrequency::Fragment, "DirectionalLightMain");
+	};
 
 	class FDeferredProductionFragmentShader final : public FGlobalShader
 	{
@@ -118,7 +143,7 @@ namespace Durin
 		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredProductionFragmentShader, "FProductionDeferredPassParameters", ERDGPassType::Graphics)
 			RDG_SHADER_UNIFORM_BUFFER_REF(FViewUniformShaderParameters, View)
 			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Deferred)
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredLightingShaderParameters, Inputs)
+			RDG_SHADER_STRUCT_INCLUDE(FDeferredCompositionShaderParameters, Inputs)
 			RENDER_TARGET_BINDING_SLOTS()
 		END_RDG_SHADER_PARAMETER_STRUCT()
 		DURIN_DECLARE_GLOBAL_SHADER(FDeferredProductionFragmentShader, FGlobalShader, "/Engine/DeferredProductionLighting",
@@ -126,20 +151,20 @@ namespace Durin
 	};
 	using FProductionDeferredPassParameters = FDeferredProductionFragmentShader::FParameters;
 
-	class FDeferredDirectionalFragmentShader final : public FGlobalShader
+	class FDeferredIsolatedCompositionPS final : public FGlobalShader
 	{
 	public:
-		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredDirectionalFragmentShader, "FDeferredDirectionalLightingPassParameters", ERDGPassType::Graphics)
+		BEGIN_RDG_SHADER_PARAMETER_STRUCT(FDeferredIsolatedCompositionPS, "FDeferredIsolatedCompositionParameters", ERDGPassType::Graphics)
 			RDG_SHADER_UNIFORM_BUFFER_REF(FViewUniformShaderParameters, View)
 			RDG_SHADER_UNIFORM_BUFFER_DYNAMIC(Deferred)
-			RDG_SHADER_STRUCT_INCLUDE(FDeferredLightingShaderParameters, Inputs)
+			RDG_SHADER_STRUCT_INCLUDE(FDeferredCompositionShaderParameters, Inputs)
 			RDG_SHADER_STRUCT_INCLUDE(FDeferredBasePassColorParameters, BasePass)
 			RENDER_TARGET_BINDING_SLOTS()
 		END_RDG_SHADER_PARAMETER_STRUCT()
-		DURIN_DECLARE_GLOBAL_SHADER(FDeferredDirectionalFragmentShader, FGlobalShader, "/Engine/DeferredDirectionalLighting",
+		DURIN_DECLARE_GLOBAL_SHADER(FDeferredIsolatedCompositionPS, FGlobalShader, "/Engine/DeferredComposition",
 			EShaderFrequency::Fragment, "FragmentMain");
 	};
-	using FDeferredDirectionalLightingPassParameters = FDeferredDirectionalFragmentShader::FParameters;
+	using FDeferredIsolatedCompositionParameters = FDeferredIsolatedCompositionPS::FParameters;
 
 	namespace DeferredLighting
 	{
@@ -158,13 +183,20 @@ namespace Durin
 			uint32 DiagnosticMode = 0;
 			uint32 AmbientOcclusionDebugMode = 0;
 			uint32 StandardDeferredStart = UINT32_MAX;
+			uint32 AmbientOcclusionDownsampleFactor = 0;
+		};
+		static_assert(sizeof(FDeferredLightingUniform) == 16);
+
+		struct alignas(16) FDirectionalLightUniform
+		{
+			FDirectionalLightParameters Light;
 			uint32 DirectionalShadowEnabled = 0;
 			uint32 ContactVisibilityEnabled = 0;
-			uint32 ContactVisibilityDebug = 0;
-			uint32 AmbientOcclusionDownsampleFactor = 0;
 			uint32 CloudVisibilityEnabled = 0;
+			uint32 ContactVisibilityDebug = 0;
 		};
-		static_assert(sizeof(FDeferredLightingUniform) == 32);
+		static_assert(offsetof(FDirectionalLightUniform, DirectionalShadowEnabled) == 32);
+		static_assert(sizeof(FDirectionalLightUniform) == 48);
 
 		RENDERER_API auto PrepareResources(FRHICommandListImmediate& Commands, FFullscreenGeometryResources& Geometry,
 			FDeferredLightingResources& Resources, FViewResourcePreparation::FBatch& Preparation,

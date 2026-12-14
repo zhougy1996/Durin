@@ -746,7 +746,13 @@ TEST(FWaterRenderingPathVulkanTests, WaterVolumeMatchesThreeLinearHDRBedProbes)
 	Sun.Direction = {std::sqrt(.75), 0.0, -.5};
 	Sun.Intensity = 1.0f;
 	Sun.bCastShadows = false;
+	Sun.ForwardShadingPriority = 1;
 	ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(*Scene, FLightComponentId(717), Sun), nullptr);
+	// A brighter secondary sun must not affect the single-layer water scattering or highlight.
+	auto Secondary = Sun;
+	Secondary.ForwardShadingPriority = 0;
+	Secondary.Intensity = 8.0f;
+	ASSERT_NE(PublishLightForTest<FDirectionalLightSceneProxy>(*Scene, FLightComponentId(719), Secondary), nullptr);
 	for (const auto& [Phase, Expected] : std::array{std::pair{-.5f, .095317f}, std::pair{0.0f, .079577f}, std::pair{.5f, .021784f}})
 	{
 		Input.IR.GetCustomOutput(SingleLayerWater::PhaseG).Literal = {Phase};

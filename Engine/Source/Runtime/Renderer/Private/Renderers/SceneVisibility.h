@@ -13,6 +13,36 @@ namespace Durin
 	class FPrimitiveSceneInfo;
 	class FScene;
 
+	struct FVisibleLightViewInfo
+	{
+		bool bVisible = false;
+	};
+
+	class FLightSceneInfo;
+
+	// Durin batches point and spot records together and handles directionals separately.
+	struct FSortedLightSceneInfo
+	{
+		enum class ESortKey : uint8 { Point, Spot, Directional };
+
+		RENDERER_API explicit FSortedLightSceneInfo(const FLightSceneInfo* InLightSceneInfo);
+
+		const FLightSceneInfo* LightSceneInfo;
+		ESortKey SortKey;
+		bool bClusteredDeferredNotSupported = false;
+	};
+
+	struct FSortedLightSetSceneInfo
+	{
+		std::vector<FSortedLightSceneInfo> SortedLights;
+		size_t ClusteredSupportedEnd = 0;
+		size_t LocalLightsEnd = 0;
+
+		RENDERER_API void SortLights();
+		auto GetLocalLights() const { return std::span(SortedLights).first(LocalLightsEnd); }
+		auto GetDirectionalLights() const { return std::span(SortedLights).subspan(LocalLightsEnd); }
+	};
+
 	enum class EPrimitiveVisibilityClassification : uint8
 	{
 		Invalid,

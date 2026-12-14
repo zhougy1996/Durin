@@ -116,12 +116,12 @@ namespace Durin
 			ReceiverWork.emplace(BeginStaticMeshView_RenderThread(CommandList, Visibility.SceneInfos, ViewInfo,
 				ViewInfo.Settings.Mode.RasterMode, ERenderPreparationMode::Full, &MeshPreparationCache));
 			Visibility.SceneInfos.clear();
-			if (ViewInfo.Logical.Requirements.bDirectionalShadow && ViewInfo.Logical.MainDirectionalLight)
+			if (ViewInfo.Logical.Requirements.bDirectionalShadow && ViewInfo.GetMainDirectionalLight())
 			{
 				DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.PrepareDirectionalShadows");
 				++Telemetry.View.DirectionalShadow.ShadowSelectedLights;
 				const auto& Selected =
-					*ViewInfo.Logical.MainDirectionalLight;
+					*ViewInfo.GetMainDirectionalLight();
 				const auto ShadowPreparationStart =
 					std::chrono::steady_clock::now();
 				PreparedView.DirectionalShadow.emplace();
@@ -261,10 +261,10 @@ namespace Durin
 				PreparedView.VolumetricCloud.emplace();
 				PreparedView.VolumetricCloud->HistoryKey = Cloud.Desc.HistoryKey;
 				PreparedView.VolumetricCloud->HistoryKey ^=
-					CalculateVolumetricCloudLightingKey(ViewInfo.Logical.MainDirectionalLight);
+					CalculateVolumetricCloudLightingKey(ViewInfo.GetMainDirectionalLight());
 				PreparedView.VolumetricCloud->Parameters =
 					BuildVolumetricCloudParameters(
-						Cloud.Desc.Data, ViewInfo.Logical.MainDirectionalLight);
+						Cloud.Desc.Data, ViewInfo.GetMainDirectionalLight());
 				auto ResolveDimension = [](const FRHITextureReferenceRef& Reference,
 										   ETextureDimension Dimension) -> FRHITexture* {
 					FRHITexture* Texture = Reference != nullptr ? Reference->GetReferencedTexture_RenderThread() : nullptr;
@@ -424,11 +424,11 @@ namespace Durin
 		}
 		auto& Lighting = ResolvedSceneResources.Lighting;
 		Lighting = BuildViewLightingUniform(
-			ViewInfo.Logical.MainDirectionalLight, View,
+			ViewInfo.GetMainDirectionalLight(), View,
 			bShadowEnabled && DirectionalShadowTexture != nullptr
 				&& DirectionalShadowSampler != nullptr
 				? &PreparedView.DirectionalShadow->View : nullptr);
-		Lighting.Counts[1] = bBuildGrid ? static_cast<uint32>(ViewInfo.NumVisibleLocalLights) : 0;
+		Lighting.NumGridLights = bBuildGrid ? static_cast<uint32>(ViewInfo.NumVisibleLocalLights) : 0;
 		if (const auto Light = Scene ? Scene->GetSkyLight_RenderThread() : nullptr)
 		{
 			Lighting.EnvironmentControl.x = Light->Intensity;

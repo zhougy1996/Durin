@@ -5,6 +5,7 @@
 #include "CoreGlobals.h"
 #include "DObject/AssetPath.h"
 #include "DurinEdAPI.h"
+#include "Math/Vector.h"
 #include "Preview/PreviewMeshPaths.h"
 
 namespace Durin
@@ -59,6 +60,15 @@ namespace Durin
 		auto operator==(const FAssetThumbnailOutputSettings&) const -> bool = default;
 	};
 
+	struct FThumbnailDirectionalLight
+	{
+		FVector3 Direction = FVectorConstants::Forward;
+		float Intensity = 0.0f;
+		int32 ForwardShadingPriority = 0;
+		float AmbientIntensity = 0.0f;
+		float RimIntensity = 0.0f;
+	};
+
 	// Defines the shared rendered-thumbnail visual fixture.
 	struct FThumbnailVisualContract
 	{
@@ -79,12 +89,9 @@ namespace Durin
 		float VerticalFieldOfViewDegrees = 42.0f;
 		float NearClipDistance = 0.1f;
 		float FarClipDistance = 100.0f;
-		float KeyLightDirectionX = -2.6f;
-		float KeyLightDirectionY = 2.6f;
-		float KeyLightDirectionZ = -2.4f;
-		float KeyLightIntensity = 1.0f;
-		float FillLightIntensity = 0.15f;
-		float RimLightIntensity = 0.16f;
+		// Up to three studio lights. Non-material thumbnails keep the original single light.
+		std::array<FThumbnailDirectionalLight, 3> DirectionalLights{{
+			{{-2.6f, 2.6f, -2.4f}, 1.0f, 0, 0.15f, 0.16f}}};
 		float SkyLightIntensity = 1.0f;
 		std::string_view EnvironmentCubePath = "/Engine/Renderer/ThumbnailStudioCube.ThumbnailStudioCube";
 		float Exposure = 1.0f;

@@ -52,7 +52,7 @@ namespace Durin
 		// Receiver native submissions already include GBuffer and forward/translucent draws.
 		Result.StaticMesh.DrawCalls = Resolved.Receiver.StaticMeshes.Observations.NativeDrawSubmissions;
 		Result.Shadow.DrawCalls = Telemetry.DirectionalShadow.ShadowNativeDrawSubmissions;
-		Result.Lights.Directional = Resolved.Lighting.GetNumDirectionalLights();
+		Result.Lights.Directional = static_cast<uint32>(RenderView.VisibleDirectionalLights.size());
 		for (const auto& Light : RenderView.GetVisibleLocalLights(SortedLightSet))
 		{
 			if (Light.SortKey == FSortedLightSceneInfo::ESortKey::Point) ++Result.Lights.Point;
@@ -196,7 +196,7 @@ namespace Durin
 				View, Sink != nullptr);
 		if (Sink)
 		{
-			View.LocalRecordUploadBytes = Resolved.Lighting.GetNumGridLights() * sizeof(FForwardLocalLightUniform);
+			View.LocalRecordUploadBytes = Resolved.Lighting.NumGridLights * sizeof(FForwardLocalLightUniform);
 			ReduceDetailedStaticMeshTelemetry(Prepared.Receiver.StaticMeshes, Resolved.Receiver.StaticMeshes, View);
 			Sink(View);
 		}

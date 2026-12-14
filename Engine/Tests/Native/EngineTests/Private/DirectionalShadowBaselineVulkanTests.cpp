@@ -1080,7 +1080,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 		const auto CheckDeferredShadowSlot = [&](std::string_view Name, uint32 Layers) {
 			const auto& Capture = *GraphCapture;
 			const auto Texture = std::ranges::find(Capture.Resources, Name, &Durin::FRDGResourceCapture::Name);
-			const auto Lighting = std::ranges::find(Capture.Passes, "Scene.ProductionDeferred", &Durin::FRDGPassCapture::Name);
+			const auto Lighting = std::ranges::find(Capture.Passes, "Scene.DeferredDirectionalLight", &Durin::FRDGPassCapture::Name);
 			ASSERT_NE(Texture, Capture.Resources.end()) << Name;
 			ASSERT_NE(Lighting, Capture.Passes.end());
 			const Durin::FRHITextureSubresourceRange Range{Durin::ERHITextureAspect::Depth, 0, 1, 0, Layers};
@@ -1109,8 +1109,12 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				if (!Parameter.FieldPath.ends_with(".RenderTargets.DepthStencil")) continue;
 				const auto& Passes = GraphCapture->Passes;
 				const auto Raster = std::ranges::find(Passes, Parameter.PassDeclarationIndex, &Durin::FRDGPassCapture::DeclarationIndex);
-				ASSERT_NE(Raster, Passes.end());
-				if (!Raster->Name.starts_with("Scene.DirectionalShadow.Cascade")) continue;
+				// Parameter capture includes culled producers, while Passes only lists scheduled work.
+				ASSERT_LT(Parameter.PassDeclarationIndex, GraphCapture->CullingDecisions.size());
+				const auto& Decision = GraphCapture->CullingDecisions[Parameter.PassDeclarationIndex];
+				if (!Decision.Name.starts_with("Scene.DirectionalShadow.Cascade")) continue;
+				ASSERT_FALSE(Decision.bCulled) << Decision.Name;
+				ASSERT_NE(Raster, Passes.end()) << Decision.Name;
 				ASSERT_TRUE(Parameter.bPresent);
 				EXPECT_EQ(Parameter.Access, Durin::ERHIAccess::DepthStencilReadWrite);
 				EXPECT_EQ(Parameter.LoadAction, Durin::ERHIRenderTargetLoadAction::Clear);
@@ -1141,7 +1145,7 @@ TEST(FDirectionalShadowBaselineVulkanTests, ValidatesShadowBehaviorAndSubTexelMo
 				const auto& Capture = *GraphCapture;
 				const auto Array = std::ranges::find(Capture.Resources, "Scene.DirectionalShadow", &Durin::FRDGResourceCapture::Name);
 				ASSERT_NE(Array, Capture.Resources.end());
-				const auto Receiver = std::ranges::find(Capture.Passes, "Scene.ProductionDeferred", &Durin::FRDGPassCapture::Name);
+				const auto Receiver = std::ranges::find(Capture.Passes, "Scene.DeferredDirectionalLight", &Durin::FRDGPassCapture::Name);
 				ASSERT_NE(Receiver, Capture.Passes.end());
 				uint32 ReadLayers = 0;
 				for (const auto& Readback : Capture.Passes)

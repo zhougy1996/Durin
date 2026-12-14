@@ -74,22 +74,23 @@ namespace Durin
 			Sky->SetIntensity(Contract.SkyLightIntensity);
 			Sky->SetSource(ESkyLightSourceMode::SpecifiedCube, EnvironmentCube);
 			SkyStatus = Sky->GetUpdateStatus();
-			AActor* LightActor = PreviewScene->GetWorld()->SpawnActor<AActor>(
-				"RenderedAssetThumbnailLightActor"
-			);
-			auto* Light = LightActor ? Cast<DDirectionalLightComponent>(LightActor->AddInstanceComponent(
-									 DDirectionalLightComponent::StaticClass(), "PreviewLight"
-								 )) :
-								 nullptr;
-			if (Light == nullptr)
+			for (const auto& Settings : Contract.DirectionalLights)
 			{
-				Error = "The rendered-thumbnail preview light could not be created.";
-				return;
+				if (Settings.Intensity <= 0.0f) continue;
+				auto* LightActor = PreviewScene->GetWorld()->SpawnActor<AActor>("RenderedAssetThumbnailLightActor");
+				auto* Light = LightActor ? Cast<DDirectionalLightComponent>(LightActor->AddInstanceComponent(
+					DDirectionalLightComponent::StaticClass(), "PreviewLight")) : nullptr;
+				if (!Light)
+				{
+					Error = "The rendered-thumbnail preview light could not be created.";
+					return;
+				}
+				Light->SetWorldRotation(RotationFromForward(Settings.Direction));
+				Light->SetIntensity(Settings.Intensity);
+				Light->SetForwardShadingPriority(Settings.ForwardShadingPriority);
+				Light->SetAmbientIntensity(Settings.AmbientIntensity);
+				Light->SetRimLightIntensity(Settings.RimIntensity);
 			}
-			Light->SetWorldRotation(RotationFromForward({Contract.KeyLightDirectionX, Contract.KeyLightDirectionY, Contract.KeyLightDirectionZ}));
-			Light->SetIntensity(Contract.KeyLightIntensity);
-			Light->SetAmbientIntensity(Contract.FillLightIntensity);
-			Light->SetRimLightIntensity(Contract.RimLightIntensity);
 		}
 		~FImpl()
 		{

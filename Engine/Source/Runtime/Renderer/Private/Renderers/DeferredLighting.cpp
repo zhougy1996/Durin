@@ -3,6 +3,7 @@
 #include "RDG/RDGShaderParameters.h"
 #include "Renderers/SceneTextures.h"
 #include "Renderers/DeferredDirectionalLightingRendering.h"
+#include "Renderers/DirectionalLightParameters.h"
 #include "Renderers/ForwardLighting.h"
 #include "Renderers/SceneRendererProfiling.h"
 #include "Renderers/SceneRenderTelemetry.h"
@@ -63,6 +64,12 @@ namespace Durin
 		DURIN_DECLARE_GLOBAL_SHADER(FDeferredDirectionalVertexShader, FGlobalShader, "/Engine/DeferredDirectionalLighting", EShaderFrequency::Vertex, "VertexMain");
 	};
 
+	class FDeferredIsolatedCompositionVS final : public FGlobalShader
+	{
+	public:
+		DURIN_DECLARE_GLOBAL_SHADER(FDeferredIsolatedCompositionVS, FGlobalShader, "/Engine/DeferredComposition", EShaderFrequency::Vertex, "VertexMain");
+	};
+
 	class FDeferredProductionVertexShader final : public FGlobalShader
 	{
 	public:
@@ -71,13 +78,19 @@ namespace Durin
 
 	DURIN_IMPLEMENT_GLOBAL_SHADER(FDeferredDirectionalVertexShader);
 	DURIN_IMPLEMENT_GLOBAL_SHADER(FDeferredProductionVertexShader);
-	DURIN_IMPLEMENT_GLOBAL_SHADER(FDeferredDirectionalFragmentShader);
+	DURIN_IMPLEMENT_GLOBAL_SHADER(FDeferredIsolatedCompositionVS);
+	DURIN_IMPLEMENT_GLOBAL_SHADER(FDeferredIsolatedCompositionPS);
+	DURIN_IMPLEMENT_GLOBAL_SHADER(FDeferredDirectionalLightPS);
 	DURIN_IMPLEMENT_GLOBAL_SHADER(FDeferredProductionFragmentShader);
 	const FGlobalShaderSetRegistration GDeferredDirectionalShaderSet(
 		"Renderer", "DeferredDirectionalLighting.LocalBuffer",
 		EShaderRequestEligibility::GameAndEditor,
 		{&FDeferredDirectionalVertexShader::StaticType(),
-		 &FDeferredDirectionalFragmentShader::StaticType()});
+		 &FDeferredDirectionalLightPS::StaticType()});
+	const FGlobalShaderSetRegistration GDeferredIsolatedCompositionShaderSet(
+		"Renderer", "DeferredComposition",
+		EShaderRequestEligibility::GameAndEditor,
+		{&FDeferredIsolatedCompositionVS::StaticType(), &FDeferredIsolatedCompositionPS::StaticType()});
 	const FGlobalShaderSetRegistration GDeferredProductionShaderSet(
 		"Renderer", "DeferredProductionLighting.LocalBuffer",
 		EShaderRequestEligibility::GameAndEditor,
@@ -120,31 +133,34 @@ namespace Durin::DeferredLighting
 			&& Resources.EnsureCommonResources())) return false;
 		const auto& Map = GetGlobalShaderMap();
 		const auto Check = [&]<typename PixelShader>(const auto& Vertex, const TShaderMapRef<PixelShader>& Pixel,
-			bool bAdditive, const char* Name) {
+			bool bAdditive, const char* Name, bool bClear = false) {
 			if (!Preparation.IsPrecaching())
 				return Vertex.GetRHIShader(false) && Pixel.GetRHIShader(false);
 			FGraphicsPipelineStateInitializer Pipeline;
 			if (!MakePipeline(Resources, FullscreenGeometry.GetRasterizerState_RenderThread(),
 				Vertex, Pixel, FullscreenGeometry.GetVertexDeclaration_RenderThread(),
 				bAdditive, Pipeline)) return false;
-			if constexpr (std::same_as<PixelShader, FDeferredDirectionalFragmentShader>)
+			if (bClear)
 				Pipeline.RenderTargetLayout = RenderTargetLayouts::MakeDeferredDirectionalOutput();
 			else
 				Pipeline.RenderTargetLayout = RenderTargetLayouts::MakeGraphHybridDeferredOutput();
 			return Preparation.PrecacheGraphicsPipeline(Pipeline, Name);
 		};
 		const bool bIsolatedReady = Preparation.PrepareVariant(bIsolated, [&] {
-			return Check(Map.GetShader<FDeferredDirectionalVertexShader>(), Map.GetShader<FDeferredDirectionalFragmentShader>(),
-				false, "DeferredDirectionalLightingPipeline");
+			return Check(Map.GetShader<FDeferredIsolatedCompositionVS>(), Map.GetShader<FDeferredIsolatedCompositionPS>(),
+				false, "DeferredIsolatedComposition", true);
 		});
-		const auto Production = [&](bool bAdditive, const char* Name) {
-			return Check(Map.GetShader<FDeferredProductionVertexShader>(), Map.GetShader<FDeferredProductionFragmentShader>(),
-				bAdditive, Name);
-		};
 		const bool bProductionReady = Preparation.PrepareVariant(bProduction, [&] {
-			return Production(true, "DeferredProductionLightingPipeline");
+			return Check(Map.GetShader<FDeferredProductionVertexShader>(), Map.GetShader<FDeferredProductionFragmentShader>(),
+				true, "DeferredProductionLightingPipeline");
 		});
-		Preparation.PrepareVariant(false, [&] { return Production(false, "DeferredProductionDiagnosticPipeline"); });
+		const auto Light = Map.GetShader<FDeferredDirectionalLightPS>();
+		const auto LightVertex = Map.GetShader<FDeferredDirectionalVertexShader>();
+		const bool bLightReady = Preparation.PrepareVariant(bIsolated || bProduction, [&] {
+			return Check(LightVertex, Light, true, "DeferredDirectionalLight");
+		});
+		Preparation.PrepareVariant(false, [&] { return Check(LightVertex, Light, false, "DeferredLightDiagnostic"); });
+		Preparation.PrepareVariant(false, [&] { return Check(LightVertex, Light, false, "IsolatedLightDiagnostic", true); });
 		if (bLightVolumes)
 		{
 			if (!Resources.EnsureVolumeMesh(CommandList)) return false;
@@ -166,7 +182,7 @@ namespace Durin::DeferredLighting
 				}
 			}
 		}
-		return bIsolatedReady && bProductionReady;
+		return bIsolatedReady && bLightReady && bProductionReady;
 	}
 
 	static bool IsContactVisibilityDebugEnabled(const FViewInfo& View, const FDeferredDirectionalLightingPassResources& Parameters)
@@ -174,8 +190,29 @@ namespace Durin::DeferredLighting
 		return Parameters.Visibility.bContactEnabled && View.Settings.DirectionalShadow.bShowContactDebug;
 	}
 
-	static auto CreateDeferredUniform(FRHICommandListImmediate& CommandList, const FViewInfo& View,
-		const FDeferredDirectionalLightingPassResources& Parameters, const FSceneViewRenderOptions* IsolatedOptions = nullptr)
+	static bool IsShadowDiagnosticEnabled(const FViewInfo& View, const FDeferredDirectionalLightingPassResources& Inputs)
+	{
+		return Inputs.Shadow.bEnabled && View.GetMainDirectionalLight()
+			&& View.Settings.DirectionalShadow.DiagnosticMode != EDirectionalShadowDiagnosticMode::Lit;
+	}
+
+	static auto MakeDirectionalUniform(const FViewInfo& View, const FDeferredDirectionalLightingPassResources& Inputs,
+		const FDirectionalLightSceneProxy& Light) -> FDirectionalLightUniform
+	{
+		FDirectionalLightUniform Uniform;
+		Uniform.Light = PackDirectionalLight(Light);
+		if (&Light == View.GetMainDirectionalLight())
+		{
+			Uniform.DirectionalShadowEnabled = Inputs.Shadow.bEnabled;
+			Uniform.ContactVisibilityEnabled = Inputs.Visibility.bContactEnabled;
+			Uniform.ContactVisibilityDebug = IsContactVisibilityDebugEnabled(View, Inputs);
+			Uniform.CloudVisibilityEnabled = Inputs.Visibility.bCloudEnabled;
+		}
+		return Uniform;
+	}
+
+	static auto CreateCompositionUniform(FRHICommandListImmediate& CommandList, const FViewInfo& View,
+		const FDeferredCompositionShaderParameters::FParameters& Parameters, const FSceneViewRenderOptions* IsolatedOptions = nullptr)
 		-> FRHIUniformBufferRange
 	{
 		check(IsInRenderingThread());
@@ -192,29 +229,26 @@ namespace Durin::DeferredLighting
 		{
 			Uniform.StandardDeferredStart = static_cast<uint32>(View.StandardDeferredStart);
 		}
-		Uniform.DirectionalShadowEnabled = Parameters.Shadow.bEnabled;
-		Uniform.ContactVisibilityEnabled = Parameters.Visibility.bContactEnabled;
-		Uniform.ContactVisibilityDebug = IsContactVisibilityDebugEnabled(View, Parameters);
 		if (Parameters.AmbientOcclusion.bEnabled)
 			Uniform.AmbientOcclusionDownsampleFactor = Parameters.AmbientOcclusion.bHalfResolution ? 2u : 1u;
-		Uniform.CloudVisibilityEnabled = Parameters.Visibility.bCloudEnabled;
 		return CommandList.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
 	}
 
 	static bool HasValidInputs(const FDeferredDirectionalLightingPassResources& Parameters)
 	{
-		return Parameters.GBuffer.IsComplete()
-			&& Parameters.Environment.EnvironmentIrradiance
-			&& Parameters.Environment.EnvironmentPrefiltered
-			&& Parameters.Environment.EnvironmentBrdfLut
+		const auto& Composition = Parameters.Composition;
+		return Composition.GBuffer.IsComplete()
+			&& Composition.Environment.EnvironmentIrradiance
+			&& Composition.Environment.EnvironmentPrefiltered
+			&& Composition.Environment.EnvironmentBrdfLut
 			&& Parameters.Shadow.DirectionalShadowTexture && Parameters.Shadow.DirectionalShadowSampler
-			&& Parameters.AmbientOcclusion.GroundTruthAmbientOcclusionRaw
-			&& Parameters.AmbientOcclusion.GroundTruthAmbientOcclusionFiltered
-			&& Parameters.AmbientOcclusion.GroundTruthAmbientOcclusionResolved
-			&& Parameters.AmbientOcclusion.GroundTruthAmbientOcclusionSelector
+			&& Composition.AmbientOcclusion.GroundTruthAmbientOcclusionRaw
+			&& Composition.AmbientOcclusion.GroundTruthAmbientOcclusionFiltered
+			&& Composition.AmbientOcclusion.GroundTruthAmbientOcclusionResolved
+			&& Composition.AmbientOcclusion.GroundTruthAmbientOcclusionSelector
 			&& Parameters.Visibility.ContactVisibility
 			&& Parameters.Visibility.VolumetricCloudVisibility
-			&& Parameters.LocalLighting.LocalLights && Parameters.Lighting.Buffer;
+			&& Composition.LocalLighting.LocalLights && Composition.Lighting.Buffer;
 	}
 
 	auto HasValidLightingInputs(const FViewInfo& View, const FSceneTextures& SceneTextures) -> bool
@@ -236,6 +270,70 @@ namespace Durin::DeferredLighting
 			[&] { SetShaderParameters(Cmd, Pixel, Parameters); });
 	}
 
+	template<typename ParametersType, typename VS, typename PS, typename BeginDraw, typename EndDraw>
+	static void AddCompositionAndDirectionalPasses(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
+		const FViewInfo& View, const FDeferredDirectionalLightingPassResources& Inputs,
+		const ParametersType& Base, FRDGEventName CompositionName, const FRDGRasterPassOptions& Raster,
+		bool bAccumulate, FFullscreenGeometryResources& Geometry, const FDeferredLightingResources& Resources,
+		TShaderMapRef<VS> Vertex, TShaderMapRef<PS> Pixel, BeginDraw Begin, EndDraw End)
+	{
+		constexpr bool bIsolated = std::same_as<ParametersType, FDeferredIsolatedCompositionParameters>;
+		constexpr auto LightPass = bIsolated ? RDG_EVENT_NAME("Scene.IsolatedDirectionalLight")
+			: RDG_EVENT_NAME("Scene.DeferredDirectionalLight");
+		const auto Rect = View.ViewRect;
+		const bool bDiagnostic = IsShadowDiagnosticEnabled(View, Inputs) || IsContactVisibilityDebugEnabled(View, Inputs);
+		const auto* MainLight = View.GetMainDirectionalLight();
+		std::span<const FDirectionalLightSceneProxy* const> Lights;
+		if (bDiagnostic)
+		{
+			check(MainLight);
+			Lights = {&MainLight, 1};
+		}
+		else if (bAccumulate)
+			Lights = View.VisibleDirectionalLights;
+		const bool bHasLights = !Lights.empty();
+
+		if (!bDiagnostic)
+		{
+			auto Composition = Graph.AllocParameters<ParametersType>();
+			Composition.Get() = Base;
+			const auto Pass = Graph.AddRasterPass(CompositionName, Composition,
+				[&Geometry, &Resources, Rect, Vertex, Pixel, Begin, End, bHasLights](FRHICommandListImmediate& Cmd, const ParametersType& Params) {
+					Begin(Cmd);
+					DrawFullscreen(Cmd, Geometry, Rect, Resources, Vertex, Pixel, !bIsolated, Params);
+					if (!bHasLights) End(Cmd);
+				}, Raster);
+			if (bIsolated && !bHasLights) Graph.MarkPassRoot(Pass, "Requested isolated composition");
+		}
+
+		if (!bHasLights) return;
+		const auto& Map = GetGlobalShaderMap();
+		const auto LightVertex = Map.GetShader<FDeferredDirectionalVertexShader>();
+		const auto LightPixel = Map.GetShader<FDeferredDirectionalLightPS>();
+		for (const auto* Light : Lights)
+		{
+			auto Parameters = Graph.AllocParameters<FDeferredDirectionalLightPS::FParameters>();
+			Parameters->View = Base.View;
+			Parameters->Lighting = Base.Inputs.Lighting;
+			Parameters->GBuffer = Base.Inputs.GBuffer;
+			Parameters->Shadow = Inputs.Shadow;
+			Parameters->Visibility = Inputs.Visibility;
+			const auto Uniform = MakeDirectionalUniform(View, Inputs, *Light);
+			Parameters->Directional = Commands.CreateUniformBufferRange(&Uniform, sizeof(Uniform));
+			Parameters->RenderTargets = Base.RenderTargets;
+			if (!bDiagnostic) Parameters->RenderTargets[0].LoadAction = ERHIRenderTargetLoadAction::Load;
+			const bool bLast = Light == Lights.back();
+			const auto Pass = Graph.AddRasterPass(LightPass, Parameters,
+				[&Geometry, &Resources, Rect, LightVertex, LightPixel, Begin, End, bDiagnostic, bLast](
+					FRHICommandListImmediate& Cmd, const FDeferredDirectionalLightPS::FParameters& Params) {
+					if (bDiagnostic) Begin(Cmd);
+					DrawFullscreen(Cmd, Geometry, Rect, Resources, LightVertex, LightPixel, !bDiagnostic, Params);
+					if (bLast) End(Cmd);
+				}, bDiagnostic ? Raster : FRDGRasterPassOptions{});
+			if (bIsolated && bLast) Graph.MarkPassRoot(Pass, "Requested isolated directional lighting");
+		}
+	}
+
 	auto AddIsolatedLightingPass(FRDGBuilder& Graph, FRHICommandListImmediate& Commands,
 		const FDeferredLightingFeatureInputs& Inputs, const FDeferredDirectionalLightingPassResources& Lighting) -> FRDGTextureRef
 	{
@@ -243,22 +341,22 @@ namespace Durin::DeferredLighting
 		const auto& GBuffer = View.GBufferOutput;
 		const auto& Options = Inputs.Options;
 		const auto [Width, Height] = Inputs.Extent;
-		auto Parameters = Graph.AllocParameters<FDeferredDirectionalLightingPassParameters>();
-		Parameters->Inputs = Lighting;
+		FDeferredIsolatedCompositionParameters Parameters{};
+		Parameters.Inputs = Lighting.Composition;
 		if (GBuffer.BasePassColor)
-			Parameters->BasePass.BasePassColor = Graph.CreateSRV(GBuffer.BasePassColor, {ERHITextureAspect::Color, 0, 1, 0, 1});
+			Parameters.BasePass.BasePassColor = Graph.CreateSRV(GBuffer.BasePassColor, {ERHITextureAspect::Color, 0, 1, 0, 1});
 		auto& Telemetry = Inputs.Telemetry.View.Deferred;
-		if (!Parameters->BasePass.BasePassColor || !Parameters->Inputs.GBuffer.IsComplete())
+		if (!Parameters.BasePass.BasePassColor || !Parameters.Inputs.GBuffer.IsComplete())
 		{
 			++Telemetry.DeferredDirectionalUnavailableViews;
 			return nullptr;
 		}
-		Parameters->View = View.GetShaderParameters();
-		Parameters->Deferred = CreateDeferredUniform(Commands, View, Parameters->Inputs, &Options);
+		Parameters.View = View.GetShaderParameters();
+		Parameters.Deferred = CreateCompositionUniform(Commands, View, Parameters.Inputs, &Options);
 		const auto& Map = GetGlobalShaderMap();
-		const auto Vertex = Map.GetShader<FDeferredDirectionalVertexShader>();
-		const auto Pixel = Map.GetShader<FDeferredDirectionalFragmentShader>();
-		if (!Parameters->Deferred.Buffer || !HasValidInputs(Lighting) || !Vertex.GetRHIShader(false) || !Pixel.GetRHIShader(false))
+		const auto Vertex = Map.GetShader<FDeferredIsolatedCompositionVS>();
+		const auto Pixel = Map.GetShader<FDeferredIsolatedCompositionPS>();
+		if (!Parameters.Deferred.Buffer || !HasValidInputs(Lighting) || !Vertex.GetRHIShader(false) || !Pixel.GetRHIShader(false))
 		{
 			++Telemetry.DeferredDirectionalPassFailures;
 			return nullptr;
@@ -270,24 +368,30 @@ namespace Durin::DeferredLighting
 			.ObservationTag = static_cast<uint32>(ERDGAllocationObservation::DeferredDirectional)},
 			"Scene.DeferredDirectionalLighting.Isolated");
 		const FRHITextureSubresourceRange ColorRange{ERHITextureAspect::Color, 0, 1, 0, 1};
-		Parameters->RenderTargets[0] = {Target, ColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
+		Parameters.RenderTargets[0] = {Target, ColorRange, ERHIRenderTargetLoadAction::Clear, ERHIRenderTargetStoreAction::Store};
 		const auto& Clear = View.ClearColor;
 		FRDGRasterPassOptions Raster;
 		Raster.ColorClearValues[0] = FClearValueBinding(Clear.r, Clear.g, Clear.b, Clear.a);
-		const auto IsolatedPass = Graph.AddRasterPass(RDG_EVENT_NAME(DeferredDirectionalLightingPassName), Parameters,
-			[Vertex, Pixel, &Geometry = Inputs.FullscreenGeometry, &Resources = Inputs.LightingResources, Rect = View.ViewRect,
-			 &Telemetry, OutputBytes = CalculateTargetBytes(Width, Height),
-			 bDebug = Options.DeferredDirectionalDebugMode != EDeferredDirectionalDebugMode::Disabled](
-				FRHICommandListImmediate& Cmd, const FDeferredDirectionalLightingPassParameters& Params) {
-				TScopedRendererGPUTimingQuery Timing(Cmd, RendererSamples::DeferredDirectional.Get());
-				DrawFullscreen(Cmd, Geometry, Rect, Resources, Vertex, Pixel, false, Params);
-				Timing.End();
+		const auto Mode = Options.DeferredDirectionalDebugMode;
+		const bool bAccumulate = Options.GroundTruthAmbientOcclusionDebugMode == EGroundTruthAmbientOcclusionDebugMode::Disabled
+			&& (Mode == EDeferredDirectionalDebugMode::Disabled || Mode == EDeferredDirectionalDebugMode::Final
+				|| Mode == EDeferredDirectionalDebugMode::Directional);
+		const auto Sink = RendererSamples::DeferredDirectional.Get();
+		const auto Query = Sink && ShouldSampleRHIGPUTiming() ? GDynamicRHI->RHICreateGPUTimingQuery() : FGPUTimingQueryRHIRef{};
+		AddCompositionAndDirectionalPasses(Graph, Commands, View, Lighting, Parameters, RDG_EVENT_NAME(DeferredDirectionalLightingPassName), Raster, bAccumulate,
+			Inputs.FullscreenGeometry, Inputs.LightingResources, Vertex, Pixel,
+			[Query](FRHICommandListImmediate& Cmd) { if (Query) Cmd.BeginGPUTimingQuery(Query); },
+			[&Telemetry, OutputBytes = CalculateTargetBytes(Width, Height), Query, Sink,
+			 bDebug = Mode != EDeferredDirectionalDebugMode::Disabled](FRHICommandListImmediate& Cmd) {
+				if (Query)
+				{
+					Cmd.EndGPUTimingQuery(Query);
+					Sink(Query);
+				}
 				++Telemetry.DeferredDirectionalEnabledViews;
 				Telemetry.DeferredDirectionalOutputBytes = OutputBytes;
 				if (bDebug) ++Telemetry.DeferredDirectionalDebugViews;
-				Timing.Commit();
-			}, Raster);
-		Graph.MarkPassRoot(IsolatedPass, "Requested isolated lighting diagnostic");
+			});
 		return Target;
 	}
 
@@ -301,22 +405,19 @@ namespace Durin::DeferredLighting
 		const FViewInfo& View, const FSceneTextures& SceneTextures, FFullscreenGeometryResources& Geometry,
 		const FDeferredLightingResources& Resources)
 	{
-		auto Parameters = Graph.AllocParameters<FProductionDeferredPassParameters>();
-		Parameters->View = View.GetShaderParameters();
-		Parameters->Inputs = View.DeferredOutput.Inputs;
-		Parameters->Deferred = CreateDeferredUniform(Commands, View, Parameters->Inputs);
-		Parameters->RenderTargets[0] = LoadSceneColor(SceneTextures);
-		const bool bAdditive = !IsContactVisibilityDebugEnabled(View, Parameters->Inputs)
-			&& View.Settings.DirectionalShadow.DiagnosticMode == EDirectionalShadowDiagnosticMode::Lit;
+		FProductionDeferredPassParameters Parameters{};
+		Parameters.View = View.GetShaderParameters();
+		const auto& Lighting = View.DeferredOutput.Inputs;
+		Parameters.Inputs = Lighting.Composition;
+		Parameters.Deferred = CreateCompositionUniform(Commands, View, Parameters.Inputs);
+		Parameters.RenderTargets[0] = LoadSceneColor(SceneTextures);
 		const auto& Map = GetGlobalShaderMap();
 		const auto Vertex = Map.GetShader<FDeferredProductionVertexShader>();
 		const auto Pixel = Map.GetShader<FDeferredProductionFragmentShader>();
-		Graph.AddRasterPass(RDG_EVENT_NAME("Scene.ProductionDeferred"), Parameters,
-			[Vertex, Pixel, &Geometry, &Resources, bAdditive, Rect = View.ViewRect, &Timing = View.Observation.SceneColorTiming,
-			 bLastPass = View.NumStandardDeferredLights() == 0](FRHICommandListImmediate& Cmd,
-				const FProductionDeferredPassParameters& Params) {
-				Timing.BeginLighting(Cmd);
-				DrawFullscreen(Cmd, Geometry, Rect, Resources, Vertex, Pixel, bAdditive, Params);
+		AddCompositionAndDirectionalPasses(Graph, Commands, View, Lighting, Parameters, RDG_EVENT_NAME("Scene.ProductionDeferred"), {}, true,
+			Geometry, Resources, Vertex, Pixel,
+			[&Timing = View.Observation.SceneColorTiming](FRHICommandListImmediate& Cmd) { Timing.BeginLighting(Cmd); },
+			[&Timing = View.Observation.SceneColorTiming, bLastPass = View.NumStandardDeferredLights() == 0](FRHICommandListImmediate& Cmd) {
 				if (bLastPass) Timing.Finish(Cmd);
 			});
 	}
@@ -328,7 +429,7 @@ namespace Durin::DeferredLighting
 		if (!View.NumStandardDeferredLights()) return;
 		auto Parameters = Graph.AllocParameters<FDeferredLightVolumePassParameters>();
 		Parameters->View = View.GetShaderParameters();
-		Parameters->GBuffer = View.DeferredOutput.Inputs.GBuffer;
+		Parameters->GBuffer = View.DeferredOutput.Inputs.Composition.GBuffer;
 		Parameters->RenderTargets[0] = LoadSceneColor(SceneTextures);
 		Parameters->RenderTargets.DepthStencil = {.Texture = SceneTextures.Depth,
 			.Range = {ERHITextureAspect::Depth, 0, 1, 0, 1}, .LoadAction = ERHIRenderTargetLoadAction::Load,

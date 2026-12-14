@@ -4,6 +4,7 @@
 #include "GBufferContract.h"
 #include "Renderers/StaticMeshRenderPreparation.h"
 #include "Renderers/ForwardLighting.h"
+#include "Renderers/SceneVisibility.h"
 #include "Renderers/ViewInfo.h"
 #include "Renderers/VolumetricCloudSpatialRenderer.h"
 #include "Renderers/DisplayMapping.h"

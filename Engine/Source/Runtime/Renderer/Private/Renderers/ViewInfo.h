@@ -4,6 +4,7 @@
 #include "SceneView.h"
 #include "SceneInfo.h"
 #include "Renderers/ForwardLighting.h"
+#include "Renderers/SceneVisibility.h"
 #include "Renderers/ViewUniformBuffer.h"
 #include "Renderers/BasePassRendering.h"
 #include "Renderers/DeferredDirectionalLightingRendering.h"
@@ -31,7 +32,6 @@ namespace Durin
 		struct FLogical final
 		{
 			FSceneViewRequirements Requirements;
-			const FDirectionalLightSceneProxy* MainDirectionalLight = nullptr;
 			std::optional<FSceneRenderPlan> PreparedView;
 			// Shared view collection joins the cascade tasks. Unconsumed work drains on teardown.
 			std::vector<FStaticMeshPreparationWork> PendingShadowCascades;
@@ -72,6 +72,11 @@ namespace Durin
 
 		// Scene indices address visibility. Deferred and grid indices count only visible local lights.
 		std::vector<FVisibleLightViewInfo> VisibleLightInfos;
+		// Ordered by component ID. Forward shading and shadow consumers select one entry.
+		std::vector<const FDirectionalLightSceneProxy*> VisibleDirectionalLights;
+		const FDirectionalLightSceneProxy* MainDirectionalLight = nullptr;
+		RENDERER_API auto SelectDirectionalLights(const FSortedLightSetSceneInfo& Lights) -> void;
+		auto GetMainDirectionalLight() const -> const FDirectionalLightSceneProxy* { return MainDirectionalLight; }
 		size_t NumVisibleLocalLights = 0;
 		size_t StandardDeferredStart = 0;
 		RENDERER_API void ComputeLightVisibility(std::span<const FLightSceneInfo* const> Lights);

@@ -7,6 +7,7 @@
 
 #include "Scene.h"
 #include "SceneInfo.h"
+#include "Math/Operations.h"
 #include "Profiling/Profiling.h"
 
 namespace Durin
@@ -23,6 +24,129 @@ namespace Durin
 	auto FLightSceneInfo::ShouldRenderLight(const FViewInfo& View) const -> bool
 	{
 		return View.VisibleLightInfos[GetSceneIndex()].bVisible;
+	}
+
+	namespace
+	{
+		auto IsValidColor(const FVector3f& Color) -> bool
+		{
+			return Math::IsFinite(Color) && Color.x >= 0.0f
+				&& Color.y >= 0.0f && Color.z >= 0.0f;
+		}
+
+		auto IsValidDirection(const FVector3& Direction) -> bool
+		{
+			return Math::IsFinite(Direction)
+				&& Math::LengthSquared(Direction) > 1.0e-8;
+		}
+
+		auto IsEnabled(float Intensity) -> bool
+		{
+			return std::isfinite(Intensity) && Intensity > 0.0f;
+		}
+	}
+
+	static bool IsValidLight(const FLightSceneInfo& Info)
+	{
+		const auto IsValidLocal = [](const auto& Data) {
+			return Math::IsFinite(Data.Position) && IsValidColor(Data.Color) && IsEnabled(Data.Intensity)
+				&& std::isfinite(Data.Range) && Data.Range > 0.0f;
+		};
+		switch (Info.GetKind())
+		{
+		case ELightSceneProxyKind::Directional:
+		{
+			const auto& Data = Info.GetDirectionalProxy().GetData();
+			return IsValidDirection(Data.Direction) && IsValidColor(Data.Color) && IsEnabled(Data.Intensity);
+		}
+		case ELightSceneProxyKind::Point:
+			return IsValidLocal(Info.GetPointProxy().GetData());
+		case ELightSceneProxyKind::Spot:
+		{
+			const auto& Data = Info.GetSpotProxy().GetData();
+			return IsValidLocal(Data) && IsValidDirection(Data.Direction)
+				&& std::isfinite(Data.InnerConeAngle) && std::isfinite(Data.OuterConeAngle)
+				&& Data.InnerConeAngle >= 0.0f && Data.InnerConeAngle <= Data.OuterConeAngle && Data.OuterConeAngle < 90.0f;
+		}
+		}
+		return false;
+	}
+
+	void FSceneRenderer::GatherAndSortLights(FSortedLightSetSceneInfo& Result) const
+	{
+		DURIN_PROFILE_CPU_ZONE_NAMED("Renderer.GatherAndSortLights");
+		Result = {};
+		for (const auto* Info : Scene->GetLightSceneInfos())
+		{
+			if (std::ranges::any_of(Views, [Info](const FViewInfo& View) { return Info->ShouldRenderLight(View); })
+				&& IsValidLight(*Info))
+				Result.SortedLights.emplace_back(Info);
+		}
+		Result.SortLights();
+	}
+
+	FSortedLightSceneInfo::FSortedLightSceneInfo(const FLightSceneInfo* InLightSceneInfo)
+		: LightSceneInfo(InLightSceneInfo)
+	{
+		switch (LightSceneInfo->GetKind())
+		{
+		case ELightSceneProxyKind::Point: SortKey = ESortKey::Point; break;
+		case ELightSceneProxyKind::Spot: SortKey = ESortKey::Spot; break;
+		case ELightSceneProxyKind::Directional:
+			SortKey = ESortKey::Directional;
+			bClusteredDeferredNotSupported = true;
+			break;
+		}
+	}
+
+	void FSortedLightSetSceneInfo::SortLights()
+	{
+		std::ranges::sort(SortedLights, [](const auto& A, const auto& B) {
+			if (A.bClusteredDeferredNotSupported != B.bClusteredDeferredNotSupported)
+				return !A.bClusteredDeferredNotSupported;
+			if (A.SortKey != B.SortKey) return A.SortKey < B.SortKey;
+			return A.LightSceneInfo->GetId().Value < B.LightSceneInfo->GetId().Value;
+		});
+		const auto FirstStandard = std::ranges::partition_point(SortedLights,
+			[](const auto& Light) { return !Light.bClusteredDeferredNotSupported; });
+		const auto FirstDirectional = std::ranges::partition_point(SortedLights,
+			[](const auto& Light) { return Light.SortKey != FSortedLightSceneInfo::ESortKey::Directional; });
+		ClusteredSupportedEnd = static_cast<size_t>(FirstStandard - SortedLights.begin());
+		LocalLightsEnd = static_cast<size_t>(FirstDirectional - SortedLights.begin());
+	}
+
+	void FViewInfo::UpdateLocalLightCounts(const FSortedLightSetSceneInfo& SortedLightSet)
+	{
+		const auto LocalLights = SortedLightSet.GetLocalLights();
+		NumVisibleLocalLights = LocalLights.size();
+		StandardDeferredStart = SortedLightSet.ClusteredSupportedEnd;
+		for (size_t Index = 0; Index < LocalLights.size(); ++Index)
+		{
+			if (LocalLights[Index].LightSceneInfo->ShouldRenderLight(*this)) continue;
+			--NumVisibleLocalLights;
+			if (Index < SortedLightSet.ClusteredSupportedEnd) --StandardDeferredStart;
+		}
+	}
+
+	auto FViewInfo::SelectDirectionalLights(const FSortedLightSetSceneInfo& Lights) -> void
+	{
+		VisibleDirectionalLights.clear();
+		MainDirectionalLight = nullptr;
+		std::pair<int32, double> SelectedRank{};
+		for (const auto& Entry : Lights.GetDirectionalLights())
+		{
+			if (!Entry.LightSceneInfo->ShouldRenderLight(*this)) continue;
+			const auto& Light = Entry.LightSceneInfo->GetDirectionalProxy();
+			const auto& Data = Light.GetData();
+			const auto Rank = std::pair{Data.ForwardShadingPriority,
+				Math::LengthSquared(FVector3(Data.Color) * static_cast<double>(Data.Intensity))};
+			if (!MainDirectionalLight || Rank > SelectedRank)
+			{
+				MainDirectionalLight = &Light;
+				SelectedRank = Rank;
+			}
+			VisibleDirectionalLights.push_back(&Light);
+		}
 	}
 
 	void FSceneRenderer::ComputeLightVisibility()

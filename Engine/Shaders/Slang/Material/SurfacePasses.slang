@@ -76,7 +76,7 @@ float4 FragmentMain(
         input.worldPosition, shading.normalFrame.shadingNormal,
         Lighting.ViewPosition.xyz);
     float3 direct = float3(0.0);
-    if (Lighting.Counts.x > 0u)
+    if (Lighting.HasDirectionalLight > 0u)
     {
         float3 toLight = SafeSurfaceNormal(-Lighting.DirectionalDirection.xyz);
         float3 radiance = Lighting.DirectionalColorIntensity.rgb
@@ -102,7 +102,7 @@ float4 FragmentMain(
             shadow.attenuation, s.clearCoat, s.clearCoatRoughness);
     }
     direct = AccumulateViewLocalLights(direct, s.baseColor, s.metallic, s.specular, shading.effectiveRoughness,
-        input.worldPosition, lightingFrame, LocalLights, Lighting.Counts.y, uint2(input.pos.xy), s.clearCoat, s.clearCoatRoughness);
+        input.worldPosition, lightingFrame, LocalLights, Lighting.NumGridLights, uint2(input.pos.xy), s.clearCoat, s.clearCoatRoughness);
     float3 environment = EvaluateSurfaceEnvironmentLighting(s.baseColor,
         s.metallic, s.specular, shading.effectiveRoughness, s.ambientOcclusion,
         lightingFrame, EnvironmentIrradiance, EnvironmentPrefiltered,

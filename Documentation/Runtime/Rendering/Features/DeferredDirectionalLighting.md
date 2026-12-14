@@ -52,28 +52,31 @@ inputs and sequential isolation.
 
 ## Shader inputs
 
-The fragment shader reads the material, normal, surface and model data
+`DeferredSurface.inl` shares GBuffer decoding, position reconstruction
+and the fullscreen vertex entry across the two pixel shader modules.
+Both shaders read the material, normal, surface and model data
 attachments by name. Missing model data uses the material fallback. Only
 ClearCoat records use the extra channels. Both models share direct, local
 and environment lighting helpers. Isolated diagnostics also read the
 pre-lighting scene color through `BasePassColor`. A missing seed skips
 this diagnostic. Production writes scene color without reading the seed.
 `DeferredProductionLighting.slang` defines the production macro for both
-authored preparation and Cook. Each route has its own shader pair and
-pipeline layout. Thumbnail preparation includes both.
+authored preparation and Cook. The production and isolated composition variants use
+`DeferredComposition.slang`. Both routes share `DirectionalLightMain` in
+`DeferredDirectionalLighting.slang`. Each module declares its own descriptors.
 
-The fragment shader reads the local-light records through a graphics RDG buffer SRV in both
+Only composition reads the local-light records through a graphics RDG buffer SRV in both
 production and isolated lighting. Both draws bind the SRV from the executing
 pass through the shared shader parameter path. The same declaration supplies
-the graph dependency and the descriptor byte offset and size. A zero light count binds one 64-byte record from the shared
+the graph dependency and the descriptor byte offset and size. A zero grid count binds one 64-byte record from the shared
 empty buffer with no upload. Lit forward draws use the same SRV when their
 descriptor covers the same bytes. Both routes use the common directional and cascade constants.
 
-Both lighting routes declare independent SRVs for irradiance, prefiltered environment, and the BRDF LUT during graph setup. Each cubemap view preserves the imported face and mip range. With no complete sky generation, both cube slots sample the shared default cube and the LUT samples the default black 2D texture.
+Both composition variants declare independent SRVs for irradiance, prefiltered environment, and the BRDF LUT during graph setup. Each cubemap view preserves the imported face and mip range. With no complete sky generation, both cube slots sample the shared default cube and the LUT samples the default black 2D texture.
 
-Both lighting routes select the directional shadow array and comparison sampler at graph setup. The declared depth SRV covers every layer of the selected array. When cascades are unavailable, lighting binds the default depth array and fallback comparison sampler and disables shadow sampling.
+Only directional draws select the directional shadow array and comparison sampler at graph setup. The declared depth SRV covers every layer of the selected array. When cascades are unavailable, lighting binds the default depth array and fallback comparison sampler and disables shadow sampling.
 
-Production and isolated lighting declare the contact and cloud visibility SRVs independently during graph setup. Each slot reads its producer's first color mip and layer when available. Missing producers share the white SRV used by GTAO. The corresponding enable bits track producer availability.
+Directional draws declare the contact and cloud visibility SRVs independently during graph setup. Each slot reads its producer's first color mip and layer when available. Missing producers share the white SRV used by GTAO. The corresponding enable bits track producer availability.
 
 The fullscreen and volume passes reference the same RDG `View` uniform buffer
 as geometry. Its `ViewToClip` projection, translated `ViewToWorld` transform,
@@ -84,9 +87,12 @@ shader derives viewport-local NDC while loading absolute attachment pixels.
 This prevents letterbox regions or an earlier same-size view from becoming
 valid lighting inputs.
 
-Only fullscreen lighting binds the 32-byte `FDeferredLightingUniform`. It holds
-the standard deferred light boundary, shadow and visibility controls, AO
-downsample factor and diagnostic modes. Isolated lighting uses the full grid.
+Composition binds the 16-byte `FDeferredLightingUniform` with the grid
+boundary, AO downsample factor and diagnostic modes. Isolated composition
+uses the full grid. Each directional draw binds a 48-byte `FDirectionalLightUniform`.
+The first 32 bytes store travel direction and linear RGB with intensity.
+Four 32-bit fields control cascades, contact visibility, cloud visibility
+and contact diagnostics.
 The volume pass binds the shared view and individual light uniforms.
 
 Missing environment resources bind the same black cube/black LUT fallback as
@@ -107,18 +113,42 @@ contact factor to one and disables contact debug output.
 
 ## Shared lighting semantics
 
+During graph construction, production and isolated draws copy each visible
+proxy's parameters into a dynamic uniform range. `PackDirectionalLight`
+provides the same direction, color and intensity layout for forward shading.
+The view retains the selected main proxy for visibility controls. A view
+with no directional lights allocates no directional ranges or fallback buffer.
+The [local light grid](ForwardLighting.md#shared-view-lighting-abi) retains
+its own storage and upload rules.
+
+The composition pass (`Scene.ProductionDeferred` or the isolated
+`Scene.DeferredDirectionalLighting`) runs once per lit view and route.
+It evaluates environment lighting and the local grid, including when no
+directional lights are visible. The isolated directional diagnostic
+initializes lit RGB to zero and preserves material opacity.
+
+Every visible directional light gets one `Scene.DeferredDirectionalLight` or
+`Scene.IsolatedDirectionalLight` raster pass in ascending component ID order.
+The directional shader reads its light directly from the uniform and has
+no light list, environment, grid, AO or emissive descriptors. Each draw loads the target, adds
+direct RGB, preserves alpha and discards unlit or invalid pixels. Only the
+main light enables cascade, contact and cloud attenuation. Diagnostics for
+other terms skip directional draws. Contact and shadow diagnostics use the directional shader
+in a replacement pass when the corresponding visibility data is available.
+Without that data the view retains normal composition and per-light draws.
+
 `Lighting/SurfaceLighting.slang` owns the surface frame, directional and local
 BRDF calls, point/spot inverse-square and range/cone attenuation, split-sum
 environment evaluation, and final direct + environment + emissive composition.
 Production splits the visible local lights at `StandardDeferredStart`. The
 volume pass reads the selected scene lights and their world-space bounds
 during graph construction. `FSceneRenderer::AddLightingPasses` checks the
-view's graph inputs before registering the hybrid bootstrap, fullscreen
-lighting and optional volume pass in that order. Missing inputs skip all
-three passes for that view in the shared family graph. The fullscreen
+view's graph inputs before registering the hybrid bootstrap, composition,
+directional draws and optional volume pass in that order. Missing inputs
+skip these stages for that view in the shared family graph. The fullscreen
 and volume passes each prepare their own RDG parameters and draw state.
-Both load scene color. Only the volume pass binds read-only depth and
-prepares per-light draws, and only when the standard deferred range is nonempty.
+Both load scene color. The volume pass binds read-only depth and runs only
+when the standard deferred range is nonempty.
 
 `FViewInfo::Observation` owns the GPU timing queries for each view. Scene
 color timing starts at bootstrap and deferred lighting timing starts at the

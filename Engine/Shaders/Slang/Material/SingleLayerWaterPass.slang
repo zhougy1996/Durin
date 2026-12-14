@@ -98,7 +98,7 @@ SingleLayerWaterMaterialOutput SingleLayerWaterFragmentMain(VSOutput input, bool
         * Lighting.EnvironmentControl.x * surface.ambientOcclusion;
     float3 incoming = ambient * 0.079577471546;
     float3 direct = 0.0;
-    if (Lighting.Counts.x > 0u)
+    if (Lighting.HasDirectionalLight > 0u)
     {
         float3 lightDirection = SafeSurfaceNormal(Lighting.DirectionalDirection.xyz);
         float3 radiance = Lighting.DirectionalColorIntensity.rgb * Lighting.DirectionalColorIntensity.a;

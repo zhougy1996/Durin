@@ -3032,6 +3032,8 @@ TEST(FStaticMeshRenderPreparationVulkanTests, FamilyPacksAllChannelVisibleLights
 		{
 			FGeometryQualificationFrame Frame(Commands);
 			FSceneViewFamily Family;
+			Family.Options.DeferredDirectionalDebugMode = RightMask == 2
+				? EDeferredDirectionalDebugMode::Environment : EDeferredDirectionalDebugMode::Final;
 			Family.Scene = Scene.Get();
 			Family.bCaptureGraph = true;
 			Family.StatisticsScope = EViewStatisticsScope::AllViews;
@@ -3053,6 +3055,43 @@ TEST(FStaticMeshRenderPreparationVulkanTests, FamilyPacksAllChannelVisibleLights
 			EXPECT_EQ(std::ranges::count(Result.GraphCapture->Passes, "View[1]/Scene.LightGridInjection", &FRDGPassCapture::Name), 0);
 
 			ASSERT_EQ(Result.PerViewStatistics.size(), 2u);
+			for (const auto& Pass : Result.GraphCapture->Passes)
+			{
+				const bool bLight = Pass.Name.ends_with("/Scene.DeferredDirectionalLight")
+					|| Pass.Name.ends_with("/Scene.IsolatedDirectionalLight");
+				if (!bLight && !Pass.Name.ends_with("/Scene.ProductionDeferred")
+					&& !Pass.Name.ends_with("/Scene.DeferredDirectionalLighting")) continue;
+				const auto HasBinding = [&](std::string_view Name) {
+					return std::ranges::any_of(Result.GraphCapture->Parameters, [&](const auto& Field) {
+						return Field.PassDeclarationIndex == Pass.DeclarationIndex && Field.ShaderBindingName == Name;
+					});
+				};
+				EXPECT_FALSE(HasBinding("DirectionalLights")) << Pass.Name;
+				for (const auto Name : {"DirectionalShadowTexture", "ContactVisibility", "VolumetricCloudVisibility"})
+					EXPECT_EQ(HasBinding(Name), bLight) << Pass.Name << " " << Name;
+				for (const auto Name : {"LocalLights", "EnvironmentIrradiance", "EnvironmentPrefiltered", "EnvironmentBrdfLut",
+					"GroundTruthAmbientOcclusionResolved"})
+					EXPECT_EQ(HasBinding(Name), !bLight) << Pass.Name << " " << Name;
+				EXPECT_EQ(HasBinding("BasePassColor"), Pass.Name.ends_with("/Scene.DeferredDirectionalLighting"));
+			}
+			EXPECT_TRUE(std::ranges::none_of(Result.GraphCapture->Resources, [](const auto& Resource) {
+				return Resource.Name.ends_with("Scene.DirectionalLights");
+			}));
+			for (uint32 Eye = 0; Eye < 2; ++Eye)
+			{
+				const auto Count = Result.PerViewStatistics[Eye].Lights.Directional;
+				const auto PassCount = [&](std::string_view Pass) {
+					return std::ranges::count(Result.GraphCapture->Passes, std::format("View[{}]/Scene.{}", Eye, Pass),
+						&FRDGPassCapture::Name);
+				};
+				EXPECT_EQ(PassCount("ProductionDeferred"), 1);
+				EXPECT_EQ(PassCount("DeferredDirectionalLight"), Count);
+				EXPECT_EQ(PassCount("DeferredDirectionalLighting"), 1);
+				EXPECT_EQ(PassCount("IsolatedDirectionalLight"),
+					Family.Options.DeferredDirectionalDebugMode == EDeferredDirectionalDebugMode::Environment ? 0u : Count);
+			}
+			EXPECT_EQ(Result.PerViewStatistics[0].Lights.Directional, 2u);
+			EXPECT_EQ(Result.PerViewStatistics[1].Lights.Directional, RightMask == 1 ? 2u : RightMask == 2 ? 1u : 0u);
 			EXPECT_EQ(Result.PerViewStatistics[0].Lights.Point, 1u);
 			EXPECT_EQ(Result.PerViewStatistics[0].Lights.Spot, 1u);
 			EXPECT_EQ(Result.PerViewStatistics[1].Lights.Point, RightMask != 0 ? 1u : 0u);

@@ -1,162 +1,34 @@
 module DeferredDirectionalLighting;
 
-import Lighting.DirectionalShadow;
-import Material.MeshUniforms;
-import Lighting.DeferredView;
-import Lighting.ViewLightingUniform;
-import Lighting.PBRLighting;
-import Lighting.SurfaceLighting;
-import Material.GBufferDecode;
+#include "DeferredSurface.inl"
 
-// Numeric values match EDeferredDirectionalDebugMode in SceneView.h.
-// These constants describe the existing CPU uniform encoding.
-static const uint DeferredDebugDisabled = 0u;
-static const uint DeferredDebugDecodedMaterial = 1u;
-static const uint DeferredDebugDirectional = 2u;
-static const uint DeferredDebugLocal = 3u;
-static const uint DeferredDebugEnvironment = 4u;
-static const uint DeferredDebugEmissive = 5u;
-static const uint DeferredDebugAlpha = 6u;
-static const uint DeferredDebugFinal = 7u;
-
-// Numeric values match EGroundTruthAmbientOcclusionDebugMode in SceneView.h.
-// These constants describe the existing CPU uniform encoding.
-static const uint AmbientOcclusionDebugDisabled = 0u;
-static const uint AmbientOcclusionDebugRaw = 1u;
-static const uint AmbientOcclusionDebugConfidence = 2u;
-static const uint AmbientOcclusionDebugFiltered = 3u;
-static const uint AmbientOcclusionDebugFinalFactor = 4u;
-
-struct VSInput
-{
-    float2 pos : POSITION;
-    float2 uv : TEXCOORD;
-};
-
-struct VSOutput
-{
-    float4 pos : SV_Position;
-    float2 uv : TEXCOORD;
-};
-
-struct FDeferredLightingOutput
-{
-    float4 Color : SV_Target0;
-};
-
-FDeferredLightingOutput MakeDeferredLightingOutput(
-    float4 color, float3 directionalDirect)
-{
-    FDeferredLightingOutput output;
-    output.Color = color;
-    return output;
-}
-
-Texture2D<float4> GBufferModelData;
-Texture2D<float4> GBufferMaterial;
-Texture2D<float4> GBufferNormals;
-Texture2D<float4> GBufferSurface;
-#if !DURIN_DEFERRED_PRODUCTION
-Texture2D<float4> BasePassColor;
-#endif
-Texture2D<float> SceneDepth;
-TextureCube<float4> EnvironmentIrradiance;
-TextureCube<float4> EnvironmentPrefiltered;
-Texture2D<float4> EnvironmentBrdfLut;
-SamplerState EnvironmentSampler;
 Texture2DArray<float> DirectionalShadowTexture;
 SamplerComparisonState DirectionalShadowSampler;
-ConstantBuffer<MaterialViewUniform> View;
-ConstantBuffer<FDeferredLightingUniform> Deferred;
-ConstantBuffer<FViewLightingUniform> Lighting;
-ByteAddressBuffer LocalLights;
-Texture2D<float> GroundTruthAmbientOcclusionRaw;
-Texture2D<float> GroundTruthAmbientOcclusionFiltered;
+ConstantBuffer<FDirectionalLightUniform> Directional;
 Texture2D<float> ContactVisibility;
-Texture2D<float> GroundTruthAmbientOcclusionResolved;
-Texture2D<float> GroundTruthAmbientOcclusionSelector;
 Texture2D<float> VolumetricCloudVisibility;
 
-[shader("vertex")]
-VSOutput VertexMain(VSInput input)
-{
-    VSOutput output;
-    output.pos = float4(input.pos, 0.0, 1.0);
-    output.uv = input.uv;
-    return output;
-}
-
-FDeferredLightingOutput EvaluateDeferredLighting(VSOutput input, bool isolated)
+[shader("fragment")]
+FDeferredLightingOutput DirectionalLightMain(VSOutput input)
 {
     int2 pixel = int2(input.pos.xy);
-    FGBufferRecord record = DecodeGBuffer(
-        GBufferMaterial.Load(int3(pixel, 0)),
-        GBufferNormals.Load(int3(pixel, 0)),
-        GBufferSurface.Load(int3(pixel, 0)), GBufferModelData.Load(int3(pixel, 0)));
-    uint aoDiagnostic = Deferred.AmbientOcclusionDebugMode;
-    bool gtaoEnabled = Deferred.AmbientOcclusionDownsampleFactor != 0;
-    int2 aoNativePixel = Deferred.AmbientOcclusionDownsampleFactor == 2 ? pixel / 2 : pixel;
+    FGBufferRecord record = LoadDeferredRecord(pixel);
     if ((record.flags & GBufferLitModelMask) == 0u)
-    {
-		if (aoDiagnostic != AmbientOcclusionDebugDisabled)
-			return MakeDeferredLightingOutput(float4(0.0, 0.0, 0.0, 1.0), float3(0.0));
-        if (!isolated)
-            discard;
-        return MakeDeferredLightingOutput(View.ClearColor, float3(0.0));
-    }
-
-    float depth = SceneDepth.Load(int3(pixel, 0));
-    float2 uv = input.uv;
-    int2 viewportOrigin = int2(View.Viewport.xy);
-    int2 viewportEnd = viewportOrigin + int2(View.Viewport.zw);
-    float3 viewPosition;
-    if (!ReconstructViewPositionAnalytic(
-            View.ViewToClip[0],
-            View.ViewToClip[1],
-            View.ViewToClip[2],
-            View.ViewToClip[3],
-            uv * 2.0 - 1.0,
-            depth,
-            viewPosition))
-    {
-        if (!isolated)
-            discard;
-        return MakeDeferredLightingOutput(View.ClearColor, float3(0.0));
-    }
-    float4 worldPositionH = mul(
-        View.ViewToWorld, float4(viewPosition, 1.0));
-    if (!all(isfinite(worldPositionH)) || abs(worldPositionH.w) <= 1.0e-8)
-    {
-        if (!isolated)
-            discard;
-        return MakeDeferredLightingOutput(View.ClearColor, float3(0.0));
-    }
-    float3 worldPosition = worldPositionH.xyz / worldPositionH.w;
+        discard;
+    float3 viewPosition, worldPosition;
+    if (!ReconstructDeferredPosition(input, pixel, viewPosition, worldPosition))
+        discard;
     FSurfaceLightingFrame frame = BuildSurfaceLightingFrame(
         worldPosition, record.shadingNormal, Lighting.ViewPosition.xyz);
-
-    float3 directional = float3(0.0);
-	float contactVisibility = Deferred.ContactVisibilityEnabled != 0
-		? ContactVisibility.Load(int3(pixel, 0)) : 1.0;
-	float cloudVisibility = Deferred.CloudVisibilityEnabled != 0
-		? VolumetricCloudVisibility.Load(int3(pixel, 0)) : 1.0;
-    if (Lighting.Counts.x > 0u)
+    float3 toLight = normalize(-Directional.Direction.xyz);
+    float attenuation = 1.0;
+    if (Directional.DirectionalShadowEnabled != 0)
     {
-        float3 lightVector = -Lighting.DirectionalDirection.xyz;
-        float lightLengthSquared = dot(lightVector, lightVector);
-        float3 toLight = lightLengthSquared > 1.0e-8
-            ? lightVector * rsqrt(lightLengthSquared)
-            : float3(0.0, 0.0, 1.0);
-        float3 radiance = Lighting.DirectionalColorIntensity.rgb
-            * Lighting.DirectionalColorIntensity.a;
-        FDirectionalShadowSample shadow;
-        shadow.attenuation = 1.0;
-        shadow.diagnosticColor = float3(1.0);
-        // Use the BRDF's shading normal; normal maps can face the light even
-        // when the geometric normal does not. Diagnostics still sample both sides.
-        if (Deferred.DirectionalShadowEnabled != 0 && (Lighting.DirectionalShadowControl.y > 0.5
-            || dot(frame.normal, toLight) > 0.0))
-            shadow = EvaluateDirectionalShadow(
+        // Normal maps can face the light even when the geometric normal does not.
+        bool diagnostic = Lighting.DirectionalShadowControl.y > 0.5;
+        if (diagnostic || dot(frame.normal, toLight) > 0.0)
+        {
+            FDirectionalShadowSample shadow = EvaluateDirectionalShadow(
                 worldPosition,
                 record.geometricNormal,
                 Lighting.DirectionalShadowControl,
@@ -166,201 +38,23 @@ FDeferredLightingOutput EvaluateDeferredLighting(VSOutput input, bool isolated)
                 Lighting.DirectionalShadowCascades,
                 DirectionalShadowTexture,
                 DirectionalShadowSampler);
-        if (Lighting.DirectionalShadowControl.y > 0.5)
-            return MakeDeferredLightingOutput(
-                float4(shadow.diagnosticColor, record.effectiveOpacity),
-                float3(0.0));
-        directional = EvaluateSurfaceDirectionalLighting(
-            record.baseColor,
-            record.metallic,
-        record.specular,
-            record.roughness,
-            frame,
-            toLight,
-            radiance,
-			shadow.attenuation * contactVisibility * cloudVisibility, record.clearCoat, record.clearCoatRoughness);
+            if (diagnostic)
+                return MakeDeferredLightingOutput(float4(shadow.diagnosticColor, record.effectiveOpacity));
+            attenuation = shadow.attenuation;
+        }
     }
-	if (Deferred.ContactVisibilityDebug != 0)
-		return MakeDeferredLightingOutput(
-			float4(1.0 - contactVisibility, 0.0, 0.0, 1.0), directional);
-
-    float3 local = AccumulateViewLocalLights(float3(0.0), record.baseColor, record.metallic, record.specular, record.roughness,
-        worldPosition, frame, LocalLights, min(Deferred.StandardDeferredStart, Lighting.Counts.y), uint2(input.pos.xy), record.clearCoat, record.clearCoatRoughness);
-
-    float3 environment = EvaluateSurfaceEnvironmentLighting(
-        record.baseColor,
-        record.metallic,
-        record.specular,
-        record.roughness,
-		record.ambientOcclusion * (gtaoEnabled
-			? GroundTruthAmbientOcclusionResolved.Load(int3(pixel, 0)) : 1.0),
-        frame,
-        EnvironmentIrradiance,
-        EnvironmentPrefiltered,
-        EnvironmentBrdfLut,
-        EnvironmentSampler, Lighting.EnvironmentRotation, Lighting.EnvironmentControl, record.clearCoat, record.clearCoatRoughness);
-#if DURIN_DEFERRED_PRODUCTION
-    float3 emissive = float3(0.0);
-#else
-    float3 emissive = isolated ? BasePassColor.Load(int3(pixel, 0)).rgb : float3(0.0);
-#endif
-    float4 composed = ComposeSurfaceLighting(
-        directional + local,
-        environment,
-        emissive,
-        record.effectiveOpacity);
-    uint diagnostic = Deferred.DiagnosticMode;
-	if (aoDiagnostic == AmbientOcclusionDebugRaw)
-	{
-		float visibility = gtaoEnabled
-			? GroundTruthAmbientOcclusionRaw.Load(int3(aoNativePixel, 0)) : 1.0;
-		return MakeDeferredLightingOutput(
-			float4(visibility.xxx, 1.0), directional);
-	}
-	if (aoDiagnostic == AmbientOcclusionDebugConfidence)
-	{
-		if (Deferred.AmbientOcclusionDownsampleFactor == 2)
-		{
-			float2 halfCoordinate = (float2(pixel) + 0.5) * 0.5 - 0.5;
-			int2 halfBase = int2(floor(halfCoordinate));
-			uint halfWidth;
-			uint halfHeight;
-			GroundTruthAmbientOcclusionSelector.GetDimensions(
-				halfWidth, halfHeight);
-			uint acceptedCount = 0u;
-			bool rejectedDepth = false;
-			bool rejectedNormal = false;
-			[unroll]
-			for (uint index = 0u; index < 4u; ++index)
-			{
-				int2 offset = int2(index & 1u, index >> 1u);
-				int2 halfPixel = halfBase + offset;
-				if (any(halfPixel < int2(0, 0))
-					|| any(halfPixel >= int2(halfWidth, halfHeight)))
-					continue;
-				uint selector = (uint)round(saturate(
-					GroundTruthAmbientOcclusionSelector.Load(
-						int3(halfPixel, 0))) * 255.0);
-				if (selector < 1u || selector > 4u)
-					continue;
-				uint local = selector - 1u;
-				int2 representativePixel = halfPixel * 2
-					+ int2(local & 1u, local >> 1u);
-				if (any(representativePixel < viewportOrigin)
-					|| any(representativePixel
-						>= viewportEnd))
-					continue;
-				FGBufferRecord representativeRecord = DecodeGBuffer(
-					GBufferMaterial.Load(int3(representativePixel, 0)),
-					GBufferNormals.Load(int3(representativePixel, 0)),
-					GBufferSurface.Load(int3(representativePixel, 0)));
-				float2 representativeUv =
-					(float2(representativePixel) + 0.5 - viewportOrigin)
-					* View.ReciprocalViewport.xy;
-				float3 representativePosition;
-				if (!ReconstructViewPositionAnalytic(
-						View.ViewToClip[0], View.ViewToClip[1],
-						View.ViewToClip[2], View.ViewToClip[3],
-						representativeUv * 2.0 - 1.0,
-						SceneDepth.Load(int3(representativePixel, 0)),
-						representativePosition)
-					|| abs(representativePosition.x - viewPosition.x)
-						> abs(viewPosition.x) * 0.01 + 0.01)
-				{
-					rejectedDepth = true;
-					continue;
-				}
-				if (dot(record.geometricNormal,
-						representativeRecord.geometricNormal) < 0.90)
-				{
-					rejectedNormal = true;
-					continue;
-				}
-				++acceptedCount;
-			}
-			float3 confidence = acceptedCount > 0u
-				? float3(0.0, float(acceptedCount) * 0.25, 0.0)
-				: rejectedDepth && rejectedNormal ? float3(1.0, 0.0, 1.0)
-				: rejectedDepth ? float3(1.0, 0.0, 0.0)
-				: rejectedNormal ? float3(0.0, 0.25, 1.0)
-				: float3(1.0);
-			return MakeDeferredLightingOutput(
-				float4(confidence, 1.0), directional);
-		}
-		bool acceptedNeighbor = false;
-		bool rejectedEdge = false;
-		static const int2 offsets[4] = {
-			int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
-		float3 centerNormal = record.geometricNormal;
-		[unroll]
-		for (uint index = 0u; index < 4u; ++index)
-		{
-			int2 neighbor = pixel + offsets[index];
-			if (any(neighbor < viewportOrigin)
-				|| any(neighbor >= viewportEnd))
-			{
-				rejectedEdge = true;
-				continue;
-			}
-			FGBufferRecord neighborRecord = DecodeGBuffer(
-				GBufferMaterial.Load(int3(neighbor, 0)),
-				GBufferNormals.Load(int3(neighbor, 0)),
-				GBufferSurface.Load(int3(neighbor, 0)));
-			if ((neighborRecord.flags & GBufferLitModelMask) == 0u
-				|| dot(centerNormal, neighborRecord.geometricNormal) < 0.90)
-				rejectedEdge = true;
-			else
-				acceptedNeighbor = true;
-		}
-		float3 confidence = rejectedEdge ? float3(1.0, 0.75, 0.0)
-			: acceptedNeighbor ? float3(0.0, 1.0, 0.0)
-			: float3(0.0, 0.25, 1.0);
-		return MakeDeferredLightingOutput(float4(confidence, 1.0), directional);
-	}
-	if (aoDiagnostic == AmbientOcclusionDebugFiltered)
-	{
-		float visibility = gtaoEnabled
-			? GroundTruthAmbientOcclusionFiltered.Load(int3(aoNativePixel, 0)) : 1.0;
-		return MakeDeferredLightingOutput(
-			float4(visibility.xxx, 1.0), directional);
-	}
-	if (aoDiagnostic == AmbientOcclusionDebugFinalFactor)
-	{
-		float factor = record.ambientOcclusion * (gtaoEnabled
-			? GroundTruthAmbientOcclusionResolved.Load(int3(pixel, 0)) : 1.0);
-		return MakeDeferredLightingOutput(float4(factor.xxx, 1.0), directional);
-	}
-    if (diagnostic == DeferredDebugDecodedMaterial)
-        return MakeDeferredLightingOutput(
-            float4(record.baseColor, record.metallic), directional);
-    if (diagnostic == DeferredDebugDirectional)
-        return MakeDeferredLightingOutput(
-            float4(directional, record.effectiveOpacity), directional);
-    if (diagnostic == DeferredDebugLocal)
-        return MakeDeferredLightingOutput(
-            float4(local, record.effectiveOpacity), directional);
-    if (diagnostic == DeferredDebugEnvironment)
-        return MakeDeferredLightingOutput(
-            float4(environment, record.effectiveOpacity), directional);
-    if (diagnostic == DeferredDebugEmissive)
-        return MakeDeferredLightingOutput(
-            float4(emissive, record.effectiveOpacity), directional);
-    if (diagnostic == DeferredDebugAlpha)
-        return MakeDeferredLightingOutput(
-            float4(record.effectiveOpacity.xxx, record.effectiveOpacity),
-            directional);
-    // DeferredDebugDisabled and DeferredDebugFinal both use the composed output.
-    return MakeDeferredLightingOutput(composed, directional);
-}
-
-[shader("fragment")]
-float4 FragmentMain(VSOutput input) : SV_Target0
-{
-    return EvaluateDeferredLighting(input, true).Color;
-}
-
-[shader("fragment")]
-FDeferredLightingOutput ProductionFragmentMain(VSOutput input)
-{
-    return EvaluateDeferredLighting(input, false);
+    if (Directional.ContactVisibilityDebug != 0)
+    {
+        float visibility = ContactVisibility.Load(int3(pixel, 0));
+        return MakeDeferredLightingOutput(float4(1.0 - visibility, 0.0, 0.0, 1.0));
+    }
+    if (Directional.ContactVisibilityEnabled != 0)
+        attenuation *= ContactVisibility.Load(int3(pixel, 0));
+    if (Directional.CloudVisibilityEnabled != 0)
+        attenuation *= VolumetricCloudVisibility.Load(int3(pixel, 0));
+    float3 direct = EvaluateSurfaceDirectionalLighting(
+        record.baseColor, record.metallic, record.specular, record.roughness,
+        frame, toLight, Directional.ColorIntensity.rgb * Directional.ColorIntensity.a, attenuation,
+        record.clearCoat, record.clearCoatRoughness);
+    return MakeDeferredLightingOutput(float4(direct, 0.0));
 }

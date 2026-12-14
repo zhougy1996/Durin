@@ -580,7 +580,9 @@ namespace Durin
 		ASSERT_EQ(GraphCaptures.size(), 6u);
 		const auto CheckDeferredTextureSlot = [](const auto& Capture, std::string_view Binding, uint32 ResourceId,
 			FRHITextureSubresourceRange Range = {ERHITextureAspect::Color, 0, 1, 0, 1}) {
-			const auto Lighting = std::ranges::find(Capture.Passes, "Scene.ProductionDeferred", &FRDGPassCapture::Name);
+			const auto Consumer = Binding == "ContactVisibility" || Binding == "VolumetricCloudVisibility"
+				? "Scene.DeferredDirectionalLight" : "Scene.ProductionDeferred";
+			const auto Lighting = std::ranges::find(Capture.Passes, Consumer, &FRDGPassCapture::Name);
 			ASSERT_NE(Lighting, Capture.Passes.end());
 			EXPECT_EQ(std::ranges::count_if(Capture.Parameters, [&](const auto& Parameter) {
 				return Parameter.PassDeclarationIndex == Lighting->DeclarationIndex && Parameter.ShaderBindingName == Binding
@@ -780,7 +782,7 @@ namespace Durin
 				}
 				else
 					CheckCloudRasterOutput(Capture, "Scene.VolumetricCloudShadow", "Scene.VolumetricCloudShadow.Fragment");
-				for (const auto Consumer : {"Scene.ProductionDeferred", "Scene.VolumetricCloud"})
+				for (const auto Consumer : {"Scene.DeferredDirectionalLight", "Scene.VolumetricCloud"})
 				{
 					const auto Pass = std::ranges::find(Capture.Passes, Consumer, &FRDGPassCapture::Name);
 					ASSERT_NE(Pass, Capture.Passes.end());
@@ -1294,16 +1296,24 @@ namespace Durin
 				Component->SetEnabled(false);
 				return RenderOffscreen(false, false);
 			};
-			const auto BrighterSurface = CheckWinner(RivalId, RivalData);
+			// The opaque receiver gets both lights. The translucent receiver follows the forward winner.
+			const auto DeferredBoth = CheckWinner(RivalId, RivalData);
+			SetReceiver(TranslucentMaterial);
+			const auto BrighterSurface = RenderOffscreen(false, false);
 			Primary->SetForwardShadingPriority(1);
 			const auto PrioritySurface = CheckWinner(Primary->GetLightComponentId(), PrimaryData);
+			EXPECT_NE(*BrighterSurface, *PrioritySurface);
+			SetReceiver(LitMaterial);
+			EXPECT_EQ(*DeferredBoth, *RenderOffscreen(false, false));
+			SetReceiver(TranslucentMaterial);
 			Primary->SetIntensity(0);
 			EXPECT_EQ(*BrighterSurface, *RenderOffscreen(false, false));
-			EXPECT_NE(*BrighterSurface, *PrioritySurface);
 			ASSERT_TRUE(FSceneInterfaceTestAccess::TryRemoveLightProxy(*Scene, Rival));
 			Primary->SetIntensity(PrimaryData.Intensity);
 			Primary->SetForwardShadingPriority(0);
 			EXPECT_EQ(*PrioritySurface, *RenderOffscreen(false, false));
+			SetReceiver(LitMaterial);
+			EXPECT_NE(*DeferredBoth, *RenderOffscreen(false, false));
 		}
 
 		// The lit and emissive quads overlap. Keep the emissive receiver in front
@@ -1456,7 +1466,7 @@ namespace Durin
 				return Resource.Name.starts_with("Scene.ContactShadowVisibility.");
 			}), 1);
 			const auto Texture = std::ranges::find(Capture.Resources, TextureName, &FRDGResourceCapture::Name);
-			const auto Lighting = std::ranges::find(Capture.Passes, "Scene.ProductionDeferred", &FRDGPassCapture::Name);
+			const auto Lighting = std::ranges::find(Capture.Passes, "Scene.DeferredDirectionalLight", &FRDGPassCapture::Name);
 			ASSERT_NE(Texture, Capture.Resources.end());
 			CheckDeferredTextureSlot(Capture, "ContactVisibility", Texture->ResourceId);
 			ASSERT_NE(Lighting, Capture.Passes.end());

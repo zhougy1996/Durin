@@ -509,7 +509,8 @@ namespace Durin
 		EXPECT_EQ(Color.FinalLayout, ERHITextureLayout::ColorAttachment);
 		EXPECT_EQ(Color.InitialAccess, ERHIAccess::ColorAttachmentReadWrite);
 		EXPECT_EQ(Color.FinalAccess, ERHIAccess::ColorAttachmentReadWrite);
-		EXPECT_EQ(sizeof(DeferredLighting::FDeferredLightingUniform), 32u);
+		EXPECT_EQ(sizeof(DeferredLighting::FDeferredLightingUniform), 16u);
+		EXPECT_EQ(sizeof(DeferredLighting::FDirectionalLightUniform), 48u);
 		EXPECT_EQ(DeferredLighting::BytesPerPixel, 8u);
 		EXPECT_EQ(DeferredLighting::CalculateTargetBytes(1920, 1080), 16'588'800u);
 		EXPECT_EQ(DeferredLighting::CalculateTargetBytes(std::numeric_limits<uint32>::max(), std::numeric_limits<uint32>::max()), std::numeric_limits<uint64>::max());

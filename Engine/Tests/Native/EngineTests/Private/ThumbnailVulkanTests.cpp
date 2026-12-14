@@ -49,6 +49,9 @@
 #include "Thumbnail/ThumbnailRenderTarget.h"
 #include "Thumbnail/AssetThumbnailTestFixtures.h"
 #include "Thumbnail/MaterialThumbnailRenderer.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Engine/Level.h"
+#include "Rendering/LightSceneProxy.h"
 #include "Thumbnail/AssetThumbnailPool.h"
 #include "Thumbnail/AssetThumbnail.h"
 #include "Thumbnail/ThumbnailRenderer.h"
@@ -754,6 +757,51 @@ TEST_F(FThumbnailVulkanTests, MaterialSphereRetriesColdPSOsAndIsolatesConsecutiv
 	ASSERT_TRUE(Tests::FinishThumbnailCapture(FThumbnailManagerTestAccess::Result(ContextA), RedPixels, Error)) << Error;
 	EXPECT_EQ(RedPixels, RedReference);
 	EXPECT_EQ(GreenPixels, GreenReference);
+
+	// Removing any one studio light must change the deferred material sphere.
+	std::vector<DDirectionalLightComponent*> Lights;
+	for (const auto& Actor : Renderer->GetPreviewScene().GetWorld()->GetRootLevel()->GetActors())
+		if (auto* Light = Actor->FindComponentByExactClass<DDirectionalLightComponent>())
+			Lights.push_back(Light);
+	ASSERT_EQ(Lights.size(), 3u);
+	for (auto* Light : Lights)
+	{
+		const auto Data = Light->GetSceneData();
+		SCOPED_TRACE(Data.Intensity);
+		Light->SetIntensity(0.0f);
+		ASSERT_NO_FATAL_FAILURE(Draw(Red, ContextA, SharedTarget));
+		FByteBuffer WithoutLight;
+		ASSERT_TRUE(Tests::FinishThumbnailCapture(FThumbnailManagerTestAccess::Result(ContextA), WithoutLight, Error)) << Error;
+		EXPECT_NE(WithoutLight, RedReference);
+		Light->SetIntensity(Data.Intensity);
+	}
+
+	// Translucency uses the forward shader even in a deferred family.
+	auto Properties = Green->GetStaticProperties();
+	Properties.BlendMode = EMaterialBlendMode::Translucent;
+	ASSERT_TRUE(Green->SetStaticProperties(Properties));
+	ASSERT_TRUE(RequestMaterialRecompile(*Green));
+	FAssetCompilingManager::Get().FinishCompilationForObject(*Green);
+	FThumbnailDrawContext ForwardContext(Green);
+	ASSERT_NO_FATAL_FAILURE(Prepare(Green, ForwardContext));
+	auto CaptureForward = [&](FByteBuffer& Pixels) {
+		ASSERT_NO_FATAL_FAILURE(Draw(Green, ForwardContext, SharedTarget));
+		ASSERT_TRUE(Tests::FinishThumbnailCapture(FThumbnailManagerTestAccess::Result(ForwardContext), Pixels, Error)) << Error;
+	};
+	FByteBuffer AllLights, MainOnly, NoLights;
+	ASSERT_NO_FATAL_FAILURE(CaptureForward(AllLights));
+	DDirectionalLightComponent* Main = nullptr;
+	for (auto* Light : Lights)
+	{
+		if (Light->GetSceneData().ForwardShadingPriority == 2) Main = Light;
+		else Light->SetIntensity(0.0f);
+	}
+	ASSERT_NE(Main, nullptr);
+	ASSERT_NO_FATAL_FAILURE(CaptureForward(MainOnly));
+	EXPECT_EQ(MainOnly, AllLights);
+	Main->SetIntensity(0.0f);
+	ASSERT_NO_FATAL_FAILURE(CaptureForward(NoLights));
+	EXPECT_NE(NoLights, MainOnly);
 }
 
 TEST_F(FThumbnailVulkanTests, StaticMeshDrawWaitsForMaterialPublication)

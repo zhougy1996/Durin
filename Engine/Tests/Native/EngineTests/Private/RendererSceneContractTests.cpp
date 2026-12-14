@@ -279,16 +279,16 @@ TEST(FRendererSceneContractTests, DeferredLightingResolvesDeclaredAliasesAndFail
 		const auto Prefiltered = bOptionalProducers ? ImportCube("Prefiltered") : Cube;
 		const FRHITextureSubresourceRange CubeRange{ERHITextureAspect::Color, 0, 3, 0, 6};
 		const auto PrefilteredRange = bContact ? FRHITextureSubresourceRange{ERHITextureAspect::Color, 1, 2, 0, 6} : CubeRange;
-		Parameters->Environment = CreateDeferredEnvironmentParameters(Graph, {
+		Parameters->Composition.Environment = CreateDeferredEnvironmentParameters(Graph, {
 			.Irradiance = {Cube, CubeRange}, .Prefiltered = {Prefiltered, PrefilteredRange}, .BrdfLut = {Black, ColorRange}});
 		if (bOptionalProducers) Attachments.ModelData = Import("ModelData");
-		Parameters->GBuffer = CreateDeferredGBufferSRVs(Graph, Attachments, Depth);
+		Parameters->Composition.GBuffer = CreateDeferredGBufferSRVs(Graph, Attachments, Depth);
 		const auto Cascades = bOptionalProducers ? Import("Cascades", true, 4) : nullptr;
 		const auto ShadowSampler = MakeRefCount<FRHISampler>();
 		const auto FallbackSampler = MakeRefCount<FRHISampler>();
 		Parameters->Shadow = CreateDeferredShadowParameters(Graph, Cascades, ShadowArray,
 			ShadowSampler.GetReference(), FallbackSampler.GetReference());
-		Parameters->AmbientOcclusion = CreateDeferredAOParameters(AO, WhiteView);
+		Parameters->Composition.AmbientOcclusion = CreateDeferredAOParameters(AO, WhiteView);
 		auto Disabled = Graph.AllocParameters<FDeferredAOParameters>();
 		Disabled.Get() = CreateDeferredAOParameters({}, WhiteView);
 		const auto DisabledPass = Graph.AddPass("Lighting.WithoutAO", ERDGPassType::Graphics, Disabled,
@@ -305,8 +305,8 @@ TEST(FRendererSceneContractTests, DeferredLightingResolvesDeclaredAliasesAndFail
 		Graph.MarkPassRoot(DisabledPass);
 		const auto Consumer = Graph.AddPass("Lighting", ERDGPassType::Graphics, Parameters,
 			[&](FRHICommandListImmediate&, const FDeferredDirectionalLightingPassResources& Pass) {
-				ASSERT_TRUE(Pass.GBuffer.IsComplete());
-				const auto& Views = Pass.GBuffer;
+				ASSERT_TRUE(Pass.Composition.GBuffer.IsComplete());
+				const auto& Views = Pass.Composition.GBuffer;
 				const std::array ColorViews{Views.GBufferMaterial, Views.GBufferNormals, Views.GBufferSurface, Views.GBufferModelData};
 				for (size_t Index = 0; Index < ColorViews.size(); ++Index)
 				{
@@ -314,14 +314,14 @@ TEST(FRendererSceneContractTests, DeferredLightingResolvesDeclaredAliasesAndFail
 					ASSERT_TRUE(Native);
 					EXPECT_EQ(Native->GetDesc().Range, ColorRange);
 					EXPECT_EQ(Native->GetTexture(), Index < 3 ? Textures[Index].GetReference() :
-						Pass.GBuffer.GBufferModelData->GetParentRHI());
+						Pass.Composition.GBuffer.GBufferModelData->GetParentRHI());
 				}
 				EXPECT_EQ(Views.GBufferModelData->Texture, Attachments.ModelData ? Attachments.ModelData : Attachments.Colors[0]);
 				EXPECT_EQ(Views.GBufferModelData == Views.GBufferMaterial, !bOptionalProducers);
 				ASSERT_TRUE(Views.SceneDepth->GetRHI());
 				EXPECT_EQ(Views.SceneDepth->GetRHI()->GetTexture(), Textures[3].GetReference());
 				EXPECT_EQ(Views.SceneDepth->GetRHI()->GetDesc().Range, (FRHITextureSubresourceRange{ERHITextureAspect::Depth, 0, 1, 0, 1}));
-				const auto& Environment = Pass.Environment;
+				const auto& Environment = Pass.Composition.Environment;
 				const auto* IrradianceView = Environment.EnvironmentIrradiance->GetRHI();
 				const auto* PrefilteredView = Environment.EnvironmentPrefiltered->GetRHI();
 				const auto* BrdfView = Environment.EnvironmentBrdfLut->GetRHI();
@@ -359,7 +359,7 @@ TEST(FRendererSceneContractTests, DeferredLightingResolvesDeclaredAliasesAndFail
 					ASSERT_TRUE(SRV->GetRHI());
 					EXPECT_EQ(SRV->GetRHI()->GetDesc().Range, ColorRange);
 				}
-				const auto& Fields = Pass.AmbientOcclusion;
+				const auto& Fields = Pass.Composition.AmbientOcclusion;
 				EXPECT_TRUE(Fields.bEnabled);
 				EXPECT_EQ(Fields.bHalfResolution, bOptionalProducers);
 				EXPECT_EQ(Fields.GroundTruthAmbientOcclusionFiltered, AO.Filtered);
@@ -378,9 +378,9 @@ TEST(FRendererSceneContractTests, DeferredLightingResolvesDeclaredAliasesAndFail
 				for (const auto Member : {&FDeferredGBufferParameters::GBufferMaterial, &FDeferredGBufferParameters::GBufferNormals,
 					&FDeferredGBufferParameters::GBufferSurface, &FDeferredGBufferParameters::SceneDepth})
 				{
-					auto Incomplete = Pass;
-					Incomplete.GBuffer.*Member = nullptr;
-					EXPECT_FALSE(Incomplete.GBuffer.IsComplete());
+					auto Incomplete = Views;
+					Incomplete.*Member = nullptr;
+					EXPECT_FALSE(Incomplete.IsComplete());
 				}
 			});
 		Graph.MarkPassRoot(Consumer);
@@ -407,14 +407,12 @@ TEST(FRendererSceneContractTests, DeferredFullscreenBindingsAddressTheExecutingP
 	ASSERT_TRUE(Map.AddParameterAllocation("Deferred", {0, 0, 1, ERHIBindingType::UniformBuffer}));
 	ASSERT_TRUE(Map.AddParameterAllocation("Lighting", {0, 1, 1, ERHIBindingType::UniformBuffer}));
 	ASSERT_TRUE(Map.AddParameterAllocation("EnvironmentSampler", {0, 2, 1, ERHIBindingType::Sampler}));
-	ASSERT_TRUE(Map.AddParameterAllocation("DirectionalShadowSampler", {0, 3, 1, ERHIBindingType::Sampler}));
 
 	const auto CheckPass = [&]<typename Owner>() {
 		typename Owner::FParameters Pass{};
 		FShaderParameterBindings Bindings;
 		ASSERT_TRUE(Bindings.Bind(GetShaderParametersMetadataOrNull<Owner>(), Map));
-		const void* Fields[] = {&Pass.Deferred, &Pass.Inputs.Lighting, &Pass.Inputs.Environment.EnvironmentSampler,
-			&Pass.Inputs.Shadow.DirectionalShadowSampler};
+		const void* Fields[] = {&Pass.Deferred, &Pass.Inputs.Lighting, &Pass.Inputs.Environment.EnvironmentSampler};
 		ASSERT_EQ(Bindings.GetResources().size(), std::size(Fields));
 		for (const auto& Binding : Bindings.GetResources())
 		{
@@ -423,7 +421,22 @@ TEST(FRendererSceneContractTests, DeferredFullscreenBindingsAddressTheExecutingP
 		}
 	};
 	CheckPass.operator()<FDeferredProductionFragmentShader>();
-	CheckPass.operator()<FDeferredDirectionalFragmentShader>();
+	CheckPass.operator()<FDeferredIsolatedCompositionPS>();
+
+	FShaderParameterMap LightMap;
+	ASSERT_TRUE(LightMap.AddParameterAllocation("Directional", {0, 0, 1, ERHIBindingType::UniformBuffer}));
+	ASSERT_TRUE(LightMap.AddParameterAllocation("Lighting", {0, 1, 1, ERHIBindingType::UniformBuffer}));
+	ASSERT_TRUE(LightMap.AddParameterAllocation("DirectionalShadowSampler", {0, 2, 1, ERHIBindingType::Sampler}));
+	FShaderParameterBindings LightBindings;
+	ASSERT_TRUE(LightBindings.Bind(GetShaderParametersMetadataOrNull<FDeferredDirectionalLightPS>(), LightMap));
+	FDeferredDirectionalLightPS::FParameters Light{};
+	const void* Fields[] = {&Light.Directional, &Light.Lighting, &Light.Shadow.DirectionalShadowSampler};
+	ASSERT_EQ(LightBindings.GetResources().size(), std::size(Fields));
+	for (const auto& Binding : LightBindings.GetResources())
+	{
+		ASSERT_LT(Binding.BindingIndex, std::size(Fields));
+		EXPECT_EQ(reinterpret_cast<const std::byte*>(&Light) + Binding.Offset, Fields[Binding.BindingIndex]);
+	}
 }
 
 TEST(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecordRange)
@@ -440,7 +453,7 @@ TEST(FRendererSceneContractTests, DeferredLocalLightsBindOnlyTheDeclaredRecordRa
 	Graph.BeginCapture();
 	const auto Imported = Graph.RegisterExternalBuffer(Buffer, "Lights", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 	auto Pass = Graph.AllocParameters<FDeferredDirectionalLightingPassResources>();
-	Pass->LocalLighting.LocalLights = Graph.CreateSRV(Imported, Offset, Size);
+	Pass->Composition.LocalLighting.LocalLights = Graph.CreateSRV(Imported, Offset, Size);
 	const auto Consumer = Graph.AddPass("DeferredLights", ERDGPassType::Graphics, Pass,
 		[&](FRHICommandListImmediate& Commands, const FDeferredDirectionalLightingPassResources& P) {
 			FShaderParameterMap Map;
@@ -496,7 +509,7 @@ TEST(FRendererSceneContractTests, OrdinaryDrawResourceWinsOverSameNamedPassSRV)
 	FRDGBuilder Graph;
 	const auto Imported = Graph.RegisterExternalBuffer(GraphBuffer, "GraphLights", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
 	auto Pass = Graph.AllocParameters<FDeferredDirectionalLightingPassResources>();
-	Pass->LocalLighting.LocalLights = Graph.CreateSRV(Imported, 256, 128);
+	Pass->Composition.LocalLighting.LocalLights = Graph.CreateSRV(Imported, 256, 128);
 	const auto Consumer = Graph.AddPass("DrawLights", ERDGPassType::Graphics, Pass,
 		[&](FRHICommandListImmediate& Commands, const FDeferredDirectionalLightingPassResources& P) {
 			const auto* Metadata = GetShaderParametersMetadataOrNull<FDrawLocalLightsFixture>();
@@ -661,11 +674,11 @@ TEST(FRendererSceneContractTests, MissingContactVisibilityBindsWhite)
 	const FRDGTextureParameter ReadWhite{WhiteRef, {ERHITextureAspect::Color, 0, 1, 0, 1}};
 	const auto WhiteView = Graph.CreateSRV(WhiteRef, ReadWhite.Range);
 	Consumer->Visibility = CreateDeferredVisibilityParameters(Graph, nullptr, nullptr, WhiteView);
-	Consumer->AmbientOcclusion = CreateDeferredAOParameters({}, WhiteView);
+	Consumer->Composition.AmbientOcclusion = CreateDeferredAOParameters({}, WhiteView);
 	auto DepthTexture = MakeRefCount<FRHITexture>(FRHITextureCreateDesc::Create2D("LightingDepth", 1, 1, EPixelFormat::D32)
 		.SetFlags(ETextureCreateFlags::ShaderResource));
 	const auto Depth = Graph.RegisterExternalTexture(DepthTexture, "LightingDepth", ERHIAccess::GraphicsShaderRead, ERHIAccess::GraphicsShaderRead);
-	Consumer->GBuffer = CreateDeferredGBufferSRVs(Graph, {.Colors = {WhiteRef, WhiteRef, WhiteRef}}, Depth);
+	Consumer->Composition.GBuffer = CreateDeferredGBufferSRVs(Graph, {.Colors = {WhiteRef, WhiteRef, WhiteRef}}, Depth);
 	const auto Lighting = Graph.AddPass("Lighting", ERDGPassType::Graphics, Consumer,
 		[&](FRHICommandListImmediate&, const auto& P) {
 			EXPECT_FALSE(P.Visibility.bContactEnabled);
@@ -1778,7 +1791,7 @@ TEST(FRendererSceneContractTests, ViewStatisticsPreserveStableMetricSemantics)
 	const Durin::FLightSceneInfo Sun(std::make_shared<Durin::FDirectionalLightSceneProxy>(Durin::FLightComponentId(1), Durin::FDirectionalLightSceneData{}), 0);
 	Lights.SortedLights.emplace_back(&Sun);
 	const auto LocalOwners = AddAlternatingLocalLights(Lights, 6);
-	Resolved.Lighting.Counts[0] = 1;
+	RenderView.VisibleDirectionalLights.push_back(&Sun.GetDirectionalProxy());
 	RenderView.VisibleLightInfos.resize(Lights.SortedLights.size(), {true});
 	Telemetry.DirectionalShadow.ShadowValidReceiverViews = 1;
 	Telemetry.DirectionalShadow.ShadowCascadeCount = 3;
@@ -2475,8 +2488,10 @@ TEST(FRendererSceneContractTests, PreparedLightsKeepStableTypeAndIdOrder)
 		ASSERT_EQ(Observed->GetDirectionalLights().size(), 2u);
 		Durin::FViewInfo RenderView;
 		RenderView.VisibleLightInfos.resize(Scene.GetLightSceneInfos().size(), {true});
-		ASSERT_NE(Observed->FindMainDirectionalLight(RenderView), nullptr);
-		EXPECT_EQ(Observed->FindMainDirectionalLight(RenderView)->GetDesc().Id.Value, 100u);
+		RenderView.SelectDirectionalLights(*Observed);
+		ASSERT_EQ(RenderView.VisibleDirectionalLights.size(), 2u);
+		ASSERT_NE(RenderView.GetMainDirectionalLight(), nullptr);
+		EXPECT_EQ(RenderView.GetMainDirectionalLight()->GetDesc().Id.Value, 100u);
 		ASSERT_EQ(Observed->GetLocalLights().size(), 6u);
 		const std::array ExpectedIds{2u, 4u, 6u, 1u, 3u, 5u};
 		for (size_t Index = 0; Index < Observed->GetLocalLights().size(); ++Index)
@@ -2550,6 +2565,40 @@ TEST(FRendererSceneContractTests, ClusteredDeferredBoundaryFollowsVisibleRecords
 	}
 }
 
+TEST(FRendererSceneContractTests, ForwardDirectionalSelectionPrefersPriorityThenBrightnessAndFiltersHiddenLights)
+{
+	using namespace Durin;
+	FViewInfo View;
+	View.VisibleLightInfos.resize(3, {true});
+	FSortedLightSetSceneInfo Lights;
+	std::vector<std::unique_ptr<FLightSceneInfo>> Owners;
+	for (uint32 Index = 0; Index < 3; ++Index)
+	{
+		FDirectionalLightSceneData Data;
+		Data.ForwardShadingPriority = Index == 0 ? 0 : 1;
+		Data.Intensity = Index == 0 ? 10.0f : float(Index);
+		auto& Owner = Owners.emplace_back(std::make_unique<FLightSceneInfo>(
+			std::make_shared<FDirectionalLightSceneProxy>(FLightComponentId(Index + 1), Data), Index));
+		Lights.SortedLights.emplace_back(Owner.get());
+	}
+	Lights.SortLights();
+	for (uint32 Remaining = 3; Remaining > 0; --Remaining)
+	{
+		View.SelectDirectionalLights(Lights);
+		ASSERT_EQ(View.VisibleDirectionalLights.size(), Remaining);
+		EXPECT_EQ(View.GetMainDirectionalLight(), View.VisibleDirectionalLights.back());
+		const auto* Main = View.GetMainDirectionalLight();
+		ASSERT_NE(Main, nullptr);
+		EXPECT_EQ(Main->GetDesc().Id.Value, Remaining);
+		EXPECT_EQ(BuildViewLightingUniform(Main, View).HasDirectionalLight, 1u);
+		View.VisibleLightInfos[Remaining - 1].bVisible = false;
+	}
+	View.SelectDirectionalLights(Lights);
+	EXPECT_TRUE(View.VisibleDirectionalLights.empty());
+	EXPECT_EQ(View.GetMainDirectionalLight(), nullptr);
+	EXPECT_EQ(BuildViewLightingUniform(View.GetMainDirectionalLight(), View).HasDirectionalLight, 0u);
+}
+
 TEST(FRendererSceneContractTests, LocalLightGridSeparatesScreenAndDepthAndHonorsDeviceCapacity)
 {
 	using namespace Durin;
@@ -2598,6 +2647,12 @@ TEST(FRendererSceneContractTests, LocalLightGridSeparatesScreenAndDepthAndHonors
 	const uint32 Minimum = uint32(Grid.Upload.size()) + 8 + uint32(View.NumVisibleLocalLights) * 4;
 	EXPECT_EQ(BuildLocalLightGrid(View, Family, Minimum).BufferBytes, Minimum);
 	EXPECT_EQ(BuildLocalLightGrid(View, Family, Minimum - 1).BufferBytes, 0u);
+
+	// Visible directionals do not consume local grid capacity or change cell offsets.
+	FDirectionalLightSceneProxy Sun(FLightComponentId(100), FDirectionalLightSceneData{.Intensity = 1});
+	View.VisibleDirectionalLights.push_back(&Sun);
+	EXPECT_EQ(BuildLocalLightGrid(View, Family, Minimum).BufferBytes, Minimum);
+	EXPECT_EQ(BuildLocalLightGrid(View, Family, UINT32_MAX).Upload, Grid.Upload);
 
 	auto& Frustum = View.Logical.Requirements.MainViewCulling.Frustum.emplace();
 	Frustum.Planes.fill(FVector4(0, 0, 0, 1));

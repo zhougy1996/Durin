@@ -69,15 +69,15 @@ namespace Durin
 	{
 		const auto& View = Inputs.View;
 		FDeferredLightingGraphOutput Output{};
-		auto& Parameters = Output.Inputs;
+		auto& Parameters = Output.Inputs.Composition;
 		const auto& Shared = View.GraphResources;
 		const auto& GBuffer = View.GBufferOutput;
+		if (!GBuffer.Textures) return Output;
 		Parameters.Lighting = Shared.FullscreenLighting;
 		Parameters.LocalLighting.LocalLights = Shared.LocalLights;
-		if (GBuffer.Textures)
-			Parameters.GBuffer = CreateDeferredGBufferSRVs(Graph, *GBuffer.Textures, GBuffer.Depth);
-		Parameters.Shadow = Shared.Shadow;
-		auto& Shadow = Parameters.Shadow;
+		Parameters.GBuffer = CreateDeferredGBufferSRVs(Graph, *GBuffer.Textures, GBuffer.Depth);
+		Output.Inputs.Shadow = Shared.Shadow;
+		auto& Shadow = Output.Inputs.Shadow;
 		if (Shadow.DirectionalShadowTexture && !Shadow.DirectionalShadowSampler)
 			Shadow.DirectionalShadowSampler = Inputs.LightingResources.FallbackShadowSampler.GetReference();
 		Parameters.Environment = Shared.Environment;
@@ -85,10 +85,10 @@ namespace Durin
 			Parameters.Environment.EnvironmentSampler = Inputs.LightingResources.FallbackEnvironmentSampler.GetReference();
 		const auto WhiteView = Shared.DefaultWhite ? Graph.CreateSRV(Shared.DefaultWhite, {ERHITextureAspect::Color, 0, 1, 0, 1}) : nullptr;
 		Parameters.AmbientOcclusion = CreateDeferredAOParameters(Inputs.AmbientOcclusion, WhiteView);
-		Parameters.Visibility = CreateDeferredVisibilityParameters(Graph, Inputs.ContactShadow.Visibility,
+		Output.Inputs.Visibility = CreateDeferredVisibilityParameters(Graph, Inputs.ContactShadow.Visibility,
 			Inputs.CloudShadow.Visibility, WhiteView);
 		if (View.Logical.Requirements.bIsolatedDeferred)
-			Output.IsolatedLighting = DeferredLighting::AddIsolatedLightingPass(Graph, Commands, Inputs, Parameters);
+			Output.IsolatedLighting = DeferredLighting::AddIsolatedLightingPass(Graph, Commands, Inputs, Output.Inputs);
 		return Output;
 	}
 } // namespace Durin

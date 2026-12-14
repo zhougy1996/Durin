@@ -17,11 +17,22 @@ namespace Durin::MaterialEditor
 {
 	namespace
 	{
-		constexpr FThumbnailVisualContract MaterialStudio{
-			.KeyLightIntensity = 1.0f,
-			.FillLightIntensity = 0.15f,
-			.RimLightIntensity = 0.16f,
-			.SkyLightIntensity = 1.0f,
+		auto StudioLight(double PitchDegrees, double YawDegrees, float Intensity, int32 Priority = 0)
+			-> FThumbnailDirectionalLight
+		{
+			const double Pitch = Math::DegreesToRadians(PitchDegrees);
+			const double Yaw = Math::DegreesToRadians(YawDegrees);
+			return {{std::cos(Pitch) * std::cos(Yaw), std::cos(Pitch) * std::sin(Yaw), std::sin(Pitch)},
+				Intensity, Priority};
+		}
+
+		// UE 5.8 thumbnail studio angles and intensities. The strongest light wins forward shading.
+		const FThumbnailVisualContract MaterialStudio{
+			.DirectionalLights = {
+				StudioLight(304.736, 39.84, 0.2f),
+				StudioLight(-40.0, -144.678, 5.0f, 2),
+				StudioLight(299.235, 144.993, 1.0f)},
+			.SkyLightIntensity = 1.69f,
 			.SphereUniformScale = 1.65f};
 
 		void BindPreviewMaterial(DStaticMeshComponent& Component, DMaterialInterface* Material)
