@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Misc/AssertionMacros.h"
 #include "Tasks/TaskScheduler.h"
 #include "Templates/RefCounting.h"
 #include "Threading/Private/EventCount.h"
@@ -29,26 +28,6 @@ namespace Durin
 		static auto RecordWaitDuration(const TRefCountPtr<FTaskBase>& TaskState, const FTaskBase* Waiter,
 			std::chrono::steady_clock::time_point Start) -> void;
 
-		auto OnTaskBodyStarted(Tasks::ETaskThread Target, bool bWorkerExecution) -> void
-		{
-			auto& Storage = ExecutorStorage[static_cast<size_t>(Target)];
-			--Storage.CurrentPendingNodes;
-			UpdatePeak(Storage.PeakRunningBodies, ++Storage.CurrentRunningBodies);
-			if (bWorkerExecution) ActiveWorkerCount.fetch_add(1, std::memory_order::acq_rel);
-		}
-
-		auto OnTaskBodyFinished(Tasks::ETaskThread Target) -> void
-		{
-			--ExecutorStorage[static_cast<size_t>(Target)].CurrentRunningBodies;
-		}
-
-		// Worker delivery includes completion and any inline work it unlocks.
-		auto OnWorkerFinished() -> void
-		{
-			const uint32 PreviousCount = ActiveWorkerCount.fetch_sub(1, std::memory_order::acq_rel);
-			check(PreviousCount > 0);
-		}
-
 	private:
 		FTaskScheduler() = default;
 		auto GetActiveTaskCount() const -> uint64;
@@ -64,7 +43,6 @@ namespace Durin
 		}
 
 		Private::FEventCount Quiescence;
-		std::atomic<uint32> ActiveWorkerCount = 0;
 		std::atomic<uint64> CompletedTaskCount = 0;
 		std::atomic<uint64> CurrentTrackedTaskCount = 0;
 		std::atomic<uint64> LimiterItems = 0;
@@ -78,7 +56,7 @@ namespace Durin
 		float OversubscriptionRatio = 0;
 		struct FExecutorCounters
 		{
-			std::atomic<uint64> CurrentNodes{}, OverloadCrossings{}, CurrentPendingNodes{}, CurrentRunningBodies{}, PeakRunningBodies{};
+			std::atomic<uint64> CurrentNodes{}, OverloadCrossings{};
 		};
 		std::array<FExecutorCounters, std::tuple_size_v<decltype(FTaskSchedulerDiagnostics::ExecutorStorage)>> ExecutorStorage;
 		uint64 TaskWarningThreshold = 0;

@@ -1803,7 +1803,6 @@ namespace Durin
 		ASSERT_TRUE(ProbeRan.WaitFor(2));
 		EXPECT_TRUE(Probe.Wait());
 		EXPECT_FALSE(Parent.IsCompleted());
-		EXPECT_EQ(GetTaskSchedulerDiagnostics().ExecutorStorage[0].CurrentRunningBodies, 0u);
 		FThreadEvent ReaderStarted, ReaderFinished;
 		std::thread Reader([&] {
 			ReaderStarted.Trigger();
@@ -2415,9 +2414,6 @@ namespace Durin
 		const auto Peak = GetTaskSchedulerDiagnostics();
 		EXPECT_GT(Peak.CurrentTrackedTaskCount, 16384u);
 		EXPECT_EQ(1100u, GetGameThreadTaskQueueDiagnostics().QueueDepth);
-		EXPECT_EQ(17000u, Peak.ExecutorStorage[0].CurrentPendingNodes);
-		EXPECT_EQ(1u, Peak.ExecutorStorage[0].CurrentRunningBodies);
-		EXPECT_EQ(1100u, Peak.ExecutorStorage[1].CurrentPendingNodes);
 		EXPECT_GT(GetGameThreadTaskQueueDiagnostics().OverloadCrossings, 0u);
 #ifdef _WIN32
 		PROCESS_MEMORY_COUNTERS Memory{};

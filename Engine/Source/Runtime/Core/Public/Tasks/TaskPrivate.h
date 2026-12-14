@@ -159,7 +159,7 @@ namespace Durin
 
 		auto Unlock(bool& bWakeWorker) noexcept -> void;
 
-		auto TryExecuteTask(bool bWorkerExecution) -> bool;
+		auto TryExecuteTask() -> bool;
 
 		auto PinOwnerQueue() const -> std::shared_ptr<Private::FNamedTaskThread>;
 
@@ -221,7 +221,6 @@ namespace Durin
 		auto Close() noexcept -> void;
 		friend struct Private::FTaskRuntimeAccess;
 
-		auto ExecuteDelivery() -> void;
 		LowLevelTasks::FTask LowLevelTask;
 		uint64 TaskId = 0;
 		std::string DebugName;

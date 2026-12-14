@@ -15,9 +15,6 @@ namespace Durin
 	{
 		uint64 CurrentNodes = 0;
 		uint64 OverloadCrossings = 0;
-		uint64 CurrentPendingNodes = 0;
-		uint64 CurrentRunningBodies = 0;
-		uint64 PeakRunningBodies = 0;
 	};
 
 	// Aggregate counters for one run of the process scheduler.
@@ -33,7 +30,6 @@ namespace Durin
 		uint64 CurrentTrackedTaskCount = 0;
 		uint64 PeakTrackedTaskCount = 0;
 		uint32 QueueDepth = 0;
-		uint32 ActiveWorkerCount = 0;
 		uint64 CompletedTaskCount = 0;
 
 		uint64 LongWaitCount = 0;

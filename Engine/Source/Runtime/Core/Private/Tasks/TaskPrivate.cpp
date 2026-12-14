@@ -145,7 +145,7 @@ namespace Durin
 		if (IsTaskEvent() || bInline || Deadline.IsExpired()) return;
 		const bool bExecuted = Owner
 			? bNamedQueuePublished.load(std::memory_order_acquire) && Owner->TryExecuteTask(*this)
-			: TryExecuteTask(false);
+			: TryExecuteTask();
 		if (bExecuted) RetractDependencies(Prerequisites.PopAll());
 	}
 
@@ -196,26 +196,17 @@ namespace Durin
 		NotifyStateChanged();
 	}
 
-	auto FTaskBase::TryExecuteTask(bool bWorkerExecution) -> bool
+	auto FTaskBase::TryExecuteTask() -> bool
 	{
 		if (!TryMarkRunning()) return false;
-		auto& Host = FTaskScheduler::Get();
-		Host.OnTaskBodyStarted(Target, bWorkerExecution);
 		DURIN_PROFILE_CPU_ZONE_NAMED("Task.Execute");
 
 		{
 			FTaskExecutionScope Scope(*this, Pipe);
 			InvokeTaskBody(GetDebugName(), [&] { ExecuteBody(); });
-			Host.OnTaskBodyFinished(Target);
 		}
 		FinishBody();
-		if (bWorkerExecution) Host.OnWorkerFinished();
 		return true;
-	}
-
-	auto FTaskBase::ExecuteDelivery() -> void
-	{
-		TryExecuteTask(true);
 	}
 
 	namespace
@@ -331,7 +322,7 @@ namespace Durin
 			NumLocks.store(0, std::memory_order_release);
 		}
 		if (bInline)
-			TryExecuteTask(false);
+			TryExecuteTask();
 		else Schedule(bWakeWorker);
 	}
 	catch (const std::bad_alloc&) { Tasks::Detail::FailTaskAllocation(); }
@@ -402,7 +393,7 @@ namespace Durin
 		requiref(Priority <= Tasks::ETaskPriority::Inherit, "Unsupported task priority {}.", static_cast<uint32>(Priority));
 		switch (ExtendedPriority)
 		{
-		case None: LowLevelTask.Init<&FTaskBase::ExecuteDelivery>(*this, Priority); break;
+		case None: LowLevelTask.Init<&FTaskBase::TryExecuteTask>(*this, Priority); break;
 		case Inline: break;
 		case GameThreadNormalPri: Target = Tasks::ETaskThread::GameThread; break;
 		case GameThreadHiPri: Target = Tasks::ETaskThread::GameThread; NamedPriority = ENamedTaskPriority::High; break;

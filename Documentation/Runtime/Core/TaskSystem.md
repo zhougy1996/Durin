@@ -111,11 +111,11 @@ Domain payload budgets remain with their resource owners. Game shutdown and
 selected module drain see the entire accepted queue.
 
 `FTaskSchedulerDiagnostics::ExecutorStorage` is indexed by `Tasks::ETaskThread`.
-Its counters are sampled independently while tasks are active. It reports current node and pending-node counts,
-current/peak running bodies, and node-threshold crossings. Pending includes
-admitted tasks awaiting prerequisites or dispatch; events alone do not register
-scheduler work. Running bodies include suspended parents while helping a child. Threshold transitions emit
-power-of-two rate-limited warnings outside internal locks.
+Each executor reports its current node count and node-threshold crossings.
+The counters are sampled independently. Nodes count from admission through terminal
+accounting, including time spent waiting for prerequisites or dispatch. Events alone
+do not register scheduler work. Threshold transitions emit power-of-two rate-limited
+warnings outside internal locks.
 Game queue diagnostics track current and peak depth across main and local queues,
 current depth per priority, and entry-threshold crossings. Warnings are logged on
 crossings 1, 2, 4, 8 and subsequent powers of two. If a waiter already claimed its body, the pump counts the skipped entry even when nested completion is pending. Requesting cancellation keeps a pending callback in its original
@@ -787,7 +787,7 @@ The Game owner retains internal dispatch until the accepted graph is
 terminal, including completion publications from accepted tasks and capture
 destructors during shutdown. Only then is its queue closed and uninstalled. Game queue diagnostics return
 default values while uninstalled. Reinstalling starts fresh counters and reopens the queue for submissions.
-Recursive shutdown and shutdown from a Game callback are rejected. Queue depth, running bodies and
+Recursive shutdown and shutdown from a Game callback are rejected. Queue depth and
 tracked task counts are zero at successful shutdown.
 
 Snapshots count graph tasks awaiting deregistration. Shutdown

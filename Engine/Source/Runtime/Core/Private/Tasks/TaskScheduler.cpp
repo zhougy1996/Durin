@@ -50,7 +50,7 @@ namespace Durin
 		OversubscriptionRatio = std::max(1.0f, Config.OversubscriptionRatio);
 		TaskWarningThreshold = Config.TaskWarningThreshold;
 		// Live counts drain to zero. Only history needs resetting between runs.
-		check(GetActiveTaskCount() == 0 && ActiveWorkerCount == 0);
+		check(GetActiveTaskCount() == 0);
 		CompletedTaskCount = 0;
 		PeakTrackedTaskCount = 0;
 		LongWaitCount = 0;
@@ -61,9 +61,8 @@ namespace Durin
 		LastLongWaitTargetState = ETaskDiagnosticState::Invalid;
 		for (auto& Storage : ExecutorStorage)
 		{
-			check(Storage.CurrentNodes == 0 && Storage.CurrentPendingNodes == 0 && Storage.CurrentRunningBodies == 0);
+			check(Storage.CurrentNodes == 0);
 			Storage.OverloadCrossings = 0;
-			Storage.PeakRunningBodies = 0;
 		}
 		return true;
 	}
@@ -161,7 +160,6 @@ namespace Durin
 		Snapshot.LastLongWaitElapsedNanoseconds = LastLongWaitElapsedNanoseconds;
 		Snapshot.TaskWarningThreshold = TaskWarningThreshold;
 		Snapshot.QueueDepth = Workers.GetNumQueuedTasks();
-		Snapshot.ActiveWorkerCount = ActiveWorkerCount.load(std::memory_order::acquire);
 		Snapshot.CompletedTaskCount = CompletedTaskCount.load(std::memory_order::acquire);
 		Snapshot.LongWaitCount = LongWaitCount.load(std::memory_order::acquire);
 		Snapshot.bRunning = bInRunning;
@@ -184,7 +182,6 @@ namespace Durin
 		UpdatePeak(PeakTrackedTaskCount, ++CurrentTrackedTaskCount);
 		auto& Storage = ExecutorStorage[static_cast<size_t>(Target)];
 		const auto CurrentNodes = ++Storage.CurrentNodes;
-		++Storage.CurrentPendingNodes;
 		if (CurrentNodes == TaskWarningThreshold + 1)
 		{
 			const uint64 Crossings = ++Storage.OverloadCrossings;
@@ -199,8 +196,7 @@ namespace Durin
 		for (size_t Index = 0; Index < Result.size(); ++Index)
 		{
 			const auto& S = ExecutorStorage[Index];
-			Result[Index] = {S.CurrentNodes.load(), S.OverloadCrossings.load(), S.CurrentPendingNodes.load(),
-				S.CurrentRunningBodies.load(), S.PeakRunningBodies.load()};
+			Result[Index] = {S.CurrentNodes.load(), S.OverloadCrossings.load()};
 		}
 		return Result;
 	}

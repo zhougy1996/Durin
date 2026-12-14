@@ -328,7 +328,7 @@ namespace Durin
 		TGuardValue ExecutingGameTask(GExecutingGameTask, bGame);
 		const bool bCollectTiming = bGame && State->Config.bCollectQueueTimings;
 		const auto Start = bCollectTiming ? MonotonicNanoseconds() : 0;
-		if (!Task.TryExecuteTask(false)) return false;
+		if (!Task.TryExecuteTask()) return false;
 		if (bCollectTiming)
 		{
 			const auto Elapsed = MonotonicNanoseconds() - Start;

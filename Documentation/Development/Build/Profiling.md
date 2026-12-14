@@ -308,8 +308,9 @@ CPU recording work, not GPU execution time.
 ### Task Execution
 
 A task opens the `Task.Execute` CPU zone after it claims execution and releases
-the scheduler and queue locks. Scheduler diagnostics report worker queue depth,
-active workers, completed tasks, and pending and running work by executor.
+the scheduler and queue locks. Use these zones to inspect overlapping task execution.
+Scheduler diagnostics report worker queue depth, completed tasks, and each
+executor's current node count and overload threshold crossings.
 
 ## Runtime Ownership
 

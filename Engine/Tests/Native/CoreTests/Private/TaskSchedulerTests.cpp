@@ -1109,26 +1109,13 @@ namespace Durin
 			ReleaseBlocker.Wait();
 		});
 		ASSERT_TRUE(BlockerStarted.WaitFor(1.0));
-		constexpr auto Worker = static_cast<size_t>(Tasks::ETaskThread::Worker);
-		Tasks::FTask Queued = Tasks::Launch("DiagnosticQueued", [] {
-			// Retraction runs a second body on the caller while the only worker is blocked.
-			const auto During = GetTaskSchedulerDiagnostics();
-			EXPECT_EQ(1u, During.ActiveWorkerCount);
-			EXPECT_EQ(0u, During.ExecutorStorage[Worker].CurrentPendingNodes);
-			EXPECT_EQ(2u, During.ExecutorStorage[Worker].CurrentRunningBodies);
-		});
+		Tasks::FTask Queued = Tasks::Launch("DiagnosticQueued", [] {});
 
-		FTaskSchedulerDiagnostics ActiveDiagnostics = GetTaskSchedulerDiagnostics();
+		const auto ActiveDiagnostics = GetTaskSchedulerDiagnostics();
 		EXPECT_TRUE(ActiveDiagnostics.bRunning);
 		EXPECT_EQ(1u, ActiveDiagnostics.WorkerCount);
-		EXPECT_EQ(1u, ActiveDiagnostics.ActiveWorkerCount);
 		EXPECT_GE(ActiveDiagnostics.QueueDepth, 1u);
 		EXPECT_EQ(2u, ActiveDiagnostics.CurrentTrackedTaskCount);
-		EXPECT_EQ(1u, ActiveDiagnostics.ExecutorStorage[Worker].CurrentPendingNodes);
-		EXPECT_TRUE(Queued.TryRetractAndExecute());
-		const auto After = GetTaskSchedulerDiagnostics();
-		EXPECT_EQ(1u, After.ExecutorStorage[Worker].CurrentRunningBodies);
-		EXPECT_EQ(2u, After.ExecutorStorage[Worker].PeakRunningBodies);
 
 		std::thread Waiter([&]() {
 			EXPECT_FALSE(Blocker.Wait(0.25));
@@ -1145,23 +1132,10 @@ namespace Durin
 		EXPECT_TRUE(Blocker.Wait());
 		EXPECT_TRUE(Queued.Wait());
 
-		FThreadEvent AllowParentWork;
-		Tasks::FTask Child;
-		Tasks::FTask Parent = Tasks::Launch("DiagnosticParent", [&]() {
-			AllowParentWork.Wait();
-			Child = Tasks::Launch("DiagnosticChild", []() {});
-			EXPECT_TRUE(Child.Wait());
-		});
-		AllowParentWork.Trigger();
-		ASSERT_TRUE(Parent.Wait());
-		ASSERT_TRUE(Child.IsValid());
-		EXPECT_TRUE(Child.IsCompleted());
-
 		ShutdownTaskScheduler();
 		const FTaskSchedulerDiagnostics ShutdownDiagnostics = GetTaskSchedulerDiagnostics();
 		EXPECT_FALSE(ShutdownDiagnostics.bRunning);
 		EXPECT_EQ(0u, ShutdownDiagnostics.CurrentTrackedTaskCount);
-		EXPECT_EQ(0u, ShutdownDiagnostics.ActiveWorkerCount);
 		EXPECT_EQ(0u, ShutdownDiagnostics.PeakTrackedTaskCount);
 		EXPECT_EQ(0u, ShutdownDiagnostics.CompletedTaskCount);
 		EXPECT_EQ(0u, ShutdownDiagnostics.LongWaitCount);
@@ -1171,7 +1145,6 @@ namespace Durin
 		const auto Restarted = GetTaskSchedulerDiagnostics();
 		EXPECT_EQ(1u, Restarted.ForegroundWorkerCount);
 		EXPECT_EQ(0u, Restarted.BackgroundWorkerCount);
-		EXPECT_EQ(0u, Restarted.ExecutorStorage[Worker].PeakRunningBodies);
 		EXPECT_EQ(0u, Restarted.LongWaitCount);
 		EXPECT_TRUE(Restarted.LastLongWaitTargetName.empty());
 		EXPECT_EQ(ETaskDiagnosticState::Invalid, Restarted.LastLongWaitTargetState);
